@@ -1,0 +1,89 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::db_orm;
+$buf[uint8:2048] ob;
+$buf[SaTable:8] tabs;
+$buf[SaColumn:32] cols;
+$buf[SaConstraint:4] cons;
+$buf[OrmModel:8] models;
+$buf[SaTable:8] tabs2;
+$buf[SaColumn:32] cols2;
+$buf[SaConstraint:4] cons2;
+$buf[OrmModel:8] models2;
+$buf[OrmObj:16] objs;
+$buf[OrmOp:16] ops;
+$buf[OrmMig:16] migs;
+$static: OrmReg reg;
+$static: OrmReg reg2;
+$static: OrmSession sess;
+$static: DbSink s;
+$fn:"build"(&OrmReg r, uint64 extra) {
+    $var: int64 f <- 0;
+    orm_model_add(r, "Post", "posts");
+    f <- orm_field_add(r, "id", SA_T_INTEGER, SA_F_PK | SA_F_AUTOINC);
+    f <- orm_field_add(r, "author_id", SA_T_INTEGER, SA_F_NOT_NULL); orm_field_fk(r, f, "users", "id", SA_FK_CASCADE);
+    f <- orm_field_add(r, "title", SA_T_VARCHAR, 0); orm_field_length(r, f, 40 + extra * 20);
+    f <- orm_field_add(r, "ver", SA_T_INTEGER, SA_F_NOT_NULL); orm_model_version(r, f);
+    orm_model_add(r, "User", "users");
+    f <- orm_field_add(r, "id", SA_T_INTEGER, SA_F_PK | SA_F_AUTOINC);
+    f <- orm_field_add(r, "name", SA_T_TEXT, 0);
+    $if (extra == 1) { f <- orm_field_add(r, "email", SA_T_TEXT, 0); }
+    $ret;
+}
+$fn:"dump"(uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < n) { tk_u64(ops[i].kind); tk_str(":"); tk_u64(ops[i].obj); tk_str(":"); tk_u64(ops[i].model); tk_str(":"); tk_u64(ops[i].mask); tk_str(" "); i += 1; }
+    tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 h1 <- 0; $var: uint64 h2 <- 0; $var: uint64 h3 <- 0; $var: uint64 h4 <- 0; $var: uint64 hp <- 0; $var: uint64 n <- 0; $var: uint64 k <- 0; $var: int64 st <- 0;
+    tk_init();
+    orm_reg_init(&reg, tabs[0:8], cols[0:32], cons[0:4], models[0:8]);
+    build(&reg, 0);
+    tk_i64(orm_validate(&reg)); tk_nl();
+    # identity map and unit of work: Post (model 0) references User (model 1), so a User insert comes first
+    orm_sess_init(&sess, objs[0:16]);
+    tk_i64(orm_sess_add(&sess, 0, 0, &h1)); tk_i64(orm_sess_add(&sess, 1, 0, &h2)); tk_i64(orm_sess_add(&sess, 1, 5, &h3));
+    tk_i64(orm_sess_add(&sess, 1, 5, &h4)); tk_i64(orm_sess_load(&sess, 1, 5, 0, &h4)); tk_u64((h4 == h3) as uint64); tk_nl();
+    tk_i64(orm_sess_load(&sess, 0, 77, 3, &h4)); tk_i64(orm_sess_touch(&sess, h4, 2)); tk_i64(orm_sess_touch(&sess, h4, 0)); tk_u64(sess.objs[h4].dirty); tk_u64(sess.objs[h4].state); tk_nl();
+    tk_i64(orm_sess_flush(&reg, &sess, ops[0:16], &n)); tk_u64(n); tk_nl(); dump(n);
+    # apply: inserts get keys, update bumps the version, a zero rowcount is a lost optimistic lock
+    k <- 0;
+    $while (k < n) {
+        st <- 1;
+        $if (ops[k].kind == OP_INSERT) { st <- orm_sess_applied(&reg, &sess, &ops[k], 1, 100 + k); } $else { st <- orm_sess_applied(&reg, &sess, &ops[k], 0, 0); }
+        tk_i64(st); k += 1;
+    }
+    tk_nl();
+    tk_u64(sess.objs[h1].pk); tk_u64(sess.objs[h1].state); tk_u64(sess.objs[h1].version); tk_u64(sess.objs[h4].state); tk_u64(sess.objs[h4].version);
+    tk_i64(orm_sess_applied(&reg, &sess, &ops[n - 1], 1, 0)); tk_u64(sess.objs[h4].state); tk_u64(sess.objs[h4].version); tk_nl();
+    # delete: a pending instance is evicted at once, clean ones are deleted at flush, children before parents
+    tk_i64(orm_sess_add(&sess, 1, 9, &hp)); tk_i64(orm_sess_delete(&sess, hp)); tk_u64(sess.objs[hp].state); tk_nl();
+    tk_i64(orm_sess_delete(&sess, h2)); tk_i64(orm_sess_delete(&sess, h3)); tk_i64(orm_sess_delete(&sess, h1));
+    tk_u64(sess.objs[h2].state); tk_u64(sess.objs[h3].state); tk_u64(sess.objs[h1].state);
+    tk_i64(orm_sess_flush(&reg, &sess, ops[0:16], &n)); dump(n);
+    tk_i64(orm_sess_touch(&sess, h3, 0)); tk_i64(orm_sess_access(&sess, 99)); tk_i64(orm_sess_flush(&reg, &sess, ops[0:2], &n)); tk_nl();
+    orm_sess_rollback(&sess); tk_u64(sess.objs[h1].state); tk_u64(sess.objs[h3].state);
+    orm_sess_close(&sess); tk_u64(sess.objs[h1].state); tk_i64(orm_sess_access(&sess, h1)); tk_i64(orm_sess_flush(&reg, &sess, ops[0:16], &n)); tk_i64(orm_sess_add(&sess, 1, 1, &h1)); tk_nl();
+    tk_u64(orm_nplus_one(21, 20) as uint64); tk_u64(orm_nplus_one(20, 20) as uint64); tk_nl();
+    # migration diff
+    orm_reg_init(&reg2, tabs2[0:8], cols2[0:32], cons2[0:4], models2[0:8]);
+    build(&reg2, 1);
+    tk_i64(orm_check_drift(&reg, &reg)); tk_i64(orm_check_drift(&reg, &reg2));
+    tk_i64(orm_diff(&reg, &reg2, migs[0:16], &n)); tk_u64(n);
+    k <- 0; $while (k < n) { tk_str(" "); tk_u64(migs[k].kind); tk_str(":"); tk_u64(migs[k].table); tk_str(":"); tk_u64(migs[k].col); k += 1; }
+    tk_nl();
+    dbs_init(&s, ob[0:2048]); st <- orm_migrate_sql(&s, DB_POSTGRES, &reg, &reg2, migs[0:16], n); tk_i64(st); tk_nl(); tk_bytes(dbs_text(&s));
+    dbs_init(&s, ob[0:2048]); st <- orm_migrate_sql(&s, DB_SQLITE, &reg, &reg2, migs[0:16], n); tk_i64(st); tk_nl();
+    dbs_init(&s, ob[0:2048]); st <- orm_migrate_sql(&s, DB_MYSQL, &reg, &reg2, migs[0:16], n); tk_i64(st); tk_nl(); tk_bytes(dbs_text(&s));
+    # reverse: drops, and a whole new registry
+    tk_i64(orm_diff(&reg2, &reg, migs[0:16], &n)); tk_u64(n);
+    k <- 0; $while (k < n) { tk_str(" "); tk_u64(migs[k].kind); tk_str(":"); tk_u64(migs[k].table); tk_str(":"); tk_u64(migs[k].col); k += 1; }
+    tk_nl();
+    dbs_init(&s, ob[0:2048]); orm_migrate_sql(&s, DB_POSTGRES, &reg2, &reg, migs[0:16], n); tk_bytes(dbs_text(&s));
+    orm_reg_init(&reg2, tabs2[0:8], cols2[0:32], cons2[0:4], models2[0:8]);
+    tk_i64(orm_diff(&reg, &reg2, migs[0:16], &n)); tk_u64(n); k <- 0; $while (k < n) { tk_str(" "); tk_u64(migs[k].kind); tk_str(":"); tk_u64(migs[k].table); k += 1; } tk_nl();
+    tk_i64(orm_diff(&reg, &reg2, migs[0:1], &n)); tk_nl();
+    $ret tk_finish();
+}

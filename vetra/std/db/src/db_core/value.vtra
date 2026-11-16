@@ -1,0 +1,134 @@
+$lang: 1;
+# value.vtra : the SQL value model (doc sections 2 and 5B: type constructors, NULL handling) and literal rendering per dialect.
+#   $struct:DbVal { kind i s }     kinds DBV_NULL 0, DBV_INT 1 (i), DBV_TEXT 2 (s), DBV_BYTES 3 (s), DBV_BOOL 4 (i is 0 or 1)
+#   dbv_null(&DbVal v), dbv_int(&DbVal v, int64 x), dbv_text(&DbVal v, &[uint8] s), dbv_bytes(&DbVal v, &[uint8] s), dbv_bool(&DbVal v, uint64 b)
+#   dbv_kind_name(uint64 k) -> &[uint8]
+#   dbv_eq(&DbVal a, &DbVal b) -> bool         same kind and payload; NULL equals NULL here (identity), SQL three valued equality is dbv_sql_eq
+#   dbv_sql_eq(&DbVal a, &DbVal b) -> int64    1 equal, 0 different, -1 unknown (either side NULL); an int and a bool compare by number
+#   dbv_cmp(&DbVal a, &DbVal b) -> int64       -1, 0, 1 total order: NULL < numbers (int, bool) < text < bytes; text and bytes bytewise
+#   dbv_write_literal(&DbSink s, uint64 dialect, &DbVal v) -> int64    0 or ERR_DB_DATA (embedded zero byte in text)
+#       text '..' with the quote doubled (MySQL also doubles backslashes); bytes '\x..' (PostgreSQL), X'..' (MySQL, SQLite), 0x.. (MSSQL), HEXTORAW('..') (Oracle);
+#       bool TRUE/FALSE where the dialect has them, else 1/0
+
+$const: uint64 DBV_NULL <- 0;
+$const: uint64 DBV_INT <- 1;
+$const: uint64 DBV_TEXT <- 2;
+$const: uint64 DBV_BYTES <- 3;
+$const: uint64 DBV_BOOL <- 4;
+
+$import: ./errors;
+$import: ./dialect;
+
+$struct:DbVal {
+    uint64 kind;
+    int64 i;
+    &[uint8] s;
+}
+
+$fn:"dbv_null"(&DbVal v) { v.kind <- DBV_NULL; v.i <- 0; v.s <- ""; $ret; }
+$fn:"dbv_int"(&DbVal v, int64 x) { v.kind <- DBV_INT; v.i <- x; v.s <- ""; $ret; }
+$fn:"dbv_text"(&DbVal v, &[uint8] s) { v.kind <- DBV_TEXT; v.i <- 0; v.s <- s; $ret; }
+$fn:"dbv_bytes"(&DbVal v, &[uint8] s) { v.kind <- DBV_BYTES; v.i <- 0; v.s <- s; $ret; }
+$fn:"dbv_bool"(&DbVal v, uint64 b) {
+    v.kind <- DBV_BOOL; v.s <- "";
+    $if (b != 0) { v.i <- 1; } $else { v.i <- 0; }
+    $ret;
+}
+
+$fn:"dbv_kind_name"(uint64 k) -> &[uint8] {
+    $switch (k) {
+        $case 0: { $ret "null"; }
+        $case 1: { $ret "int"; }
+        $case 2: { $ret "text"; }
+        $case 3: { $ret "bytes"; }
+        $case 4: { $ret "bool"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"dbv_eq"(&DbVal a, &DbVal b) -> bool {
+    $if (a.kind != b.kind) { $ret false; }
+    $if (a.kind == DBV_NULL) { $ret true; }
+    $if (a.kind == DBV_INT || a.kind == DBV_BOOL) { $ret a.i == b.i; }
+    $ret a.s == b.s;
+}
+
+$fn:"dbv_numeric"(&DbVal v) -> bool {
+    $ret v.kind == DBV_INT || v.kind == DBV_BOOL;
+}
+
+$fn:"dbv_sql_eq"(&DbVal a, &DbVal b) -> int64 {
+    $if (a.kind == DBV_NULL || b.kind == DBV_NULL) { $ret -1; }
+    $if (dbv_numeric(a) && dbv_numeric(b)) { $if (a.i == b.i) { $ret 1; } $ret 0; }
+    $if (a.kind != b.kind) { $ret 0; }
+    $if (a.s == b.s) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"dbv_rank"(&DbVal v) -> uint64 {
+    $if (v.kind == DBV_NULL) { $ret 0; }
+    $if (dbv_numeric(v)) { $ret 1; }
+    $if (v.kind == DBV_TEXT) { $ret 2; }
+    $ret 3;
+}
+
+$fn:"dbv_bytes_cmp"(&[uint8] a, &[uint8] b) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- a.len;
+    $if (b.len < n) { n <- b.len; }
+    $while (i < n) {
+        $if (a[i] < b[i]) { $ret -1; }
+        $if (a[i] > b[i]) { $ret 1; }
+        i += 1;
+    }
+    $if (a.len < b.len) { $ret -1; }
+    $if (a.len > b.len) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"dbv_cmp"(&DbVal a, &DbVal b) -> int64 {
+    $var: uint64 ra <- dbv_rank(a);
+    $var: uint64 rb <- dbv_rank(b);
+    $if (ra < rb) { $ret -1; }
+    $if (ra > rb) { $ret 1; }
+    $if (ra == 0) { $ret 0; }
+    $if (ra == 1) {
+        $if (a.i < b.i) { $ret -1; }
+        $if (a.i > b.i) { $ret 1; }
+        $ret 0;
+    }
+    $ret dbv_bytes_cmp(a.s, b.s);
+}
+
+$fn:"dbv_write_literal"(&DbSink s, uint64 d, &DbVal v) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $if (v.kind == DBV_NULL) { dbs_str(s, "NULL"); $ret 0; }
+    $if (v.kind == DBV_INT) { dbs_i64(s, v.i); $ret 0; }
+    $if (v.kind == DBV_BOOL) {
+        $if (db_supports_bool_literal(d)) {
+            $if (v.i != 0) { dbs_str(s, "TRUE"); } $else { dbs_str(s, "FALSE"); }
+        } $else { dbs_u64(s, v.i as uint64); }
+        $ret 0;
+    }
+    $if (v.kind == DBV_TEXT) {
+        $while (i < v.s.len) { $if (v.s[i] == 0) { $ret ERR_DB_DATA; } i += 1; }
+        i <- 0;
+        dbs_byte(s, 39);
+        $while (i < v.s.len) {
+            c <- v.s[i] as uint64;
+            $if (c == 39) { dbs_byte(s, 39); }
+            $if (c == 92 && d == DB_MYSQL) { dbs_byte(s, 92); }
+            dbs_byte(s, c);
+            i += 1;
+        }
+        dbs_byte(s, 39);
+        $ret 0;
+    }
+    $if (d == DB_MSSQL) { dbs_str(s, "0x"); dbs_hex(s, v.s); $ret 0; }
+    $if (d == DB_POSTGRES) { dbs_str(s, "'\\x"); dbs_hex(s, v.s); dbs_byte(s, 39); $ret 0; }
+    $if (d == DB_ORACLE) { dbs_str(s, "HEXTORAW('"); dbs_hex(s, v.s); dbs_str(s, "')"); $ret 0; }
+    dbs_str(s, "X'"); dbs_hex(s, v.s); dbs_byte(s, 39);
+    $ret 0;
+}

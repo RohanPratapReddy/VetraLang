@@ -1,0 +1,14 @@
+# db_core: status of the document sections
+
+Rigorous tests still to write: placeholder scanner corpus (comments, nested quotes, dollar quoting), SQLSTATE table over every class, literal escaping per dialect against real servers, DSN corpus (IPv6, userinfo with escapes), transaction and savepoint state sequences, pool fairness.
+
+| Section | Status | Notes |
+| :--- | :--- | :--- |
+| 2 PEP 249 type constructors, value model | subset | null, int64, text, bytes, bool; no floats, decimals, dates |
+| 3 to 5 drivers (psycopg, asyncpg, MySQL, Oracle, ODBC) | blocked | need sockets, TLS, async; stubs return `ERR_DB_DRIVER_UNAVAILABLE` |
+| 5B exceptions and SQLSTATE map | subset | classes and the specific states 40001, 40P01, 57014, 25xxx, 34000, 08xxx |
+| 5C connection configuration | subset | URL parser; no percent decoding of fields inside the parser (`db_pct_decode` is separate) |
+| 5C COPY, LISTEN/NOTIFY, two step commit, pipeline | blocked | need a connection |
+| 6 pool and transaction state machine | subset | counters and states; no waiting, timeouts or idle reaping |
+| 8.4 `DbErrorKind` | done | all 18 codes (the two step commit failure is `ERR_DB_TWO_STEP_COMMIT_FAILED`) |
+| bound parameters | done | five styles plus dollar; quotes, comments, casts, percent doubling; dollar quoted strings are not scanned |

@@ -1,0 +1,92 @@
+$lang: 1;
+# dialect.vtra : SQL dialect ids and their text rules (identifier quoting, placeholders, literals, capabilities).
+#   dialects DB_GENERIC 0, DB_POSTGRES 1, DB_MYSQL 2, DB_SQLITE 3, DB_MSSQL 4, DB_ORACLE 5
+#   parameter styles DB_STYLE_QMARK 0 (?), DB_STYLE_NUMERIC 1 (:1), DB_STYLE_NAMED 2 (:name), DB_STYLE_FORMAT 3 (%s), DB_STYLE_PYFORMAT 4 (%(name)s), DB_STYLE_DOLLAR 5 ($1)
+#   db_dialect_name(d) -> &[uint8]            db_dialect_by_name(&[uint8] n) -> int64 (-1 unknown; accepts postgres, postgresql, pg, mysql, mariadb, sqlite, mssql, sqlserver, oracle, generic)
+#   db_default_style(d) -> uint64             style of the usual driver of the dialect
+#   db_quote_ident(&DbSink s, d, &[uint8] name)   quoted identifier ("x", `x`, [x]); the closing quote inside the name is doubled; dotted names are not split
+#   db_write_placeholder(&DbSink s, style, uint64 index, &[uint8] name)   index is 1 based
+#   db_supports_returning(d) -> bool          db_supports_ilike(d) -> bool          db_supports_bool_literal(d) -> bool
+
+$const: uint64 DB_GENERIC <- 0;
+$const: uint64 DB_POSTGRES <- 1;
+$const: uint64 DB_MYSQL <- 2;
+$const: uint64 DB_SQLITE <- 3;
+$const: uint64 DB_MSSQL <- 4;
+$const: uint64 DB_ORACLE <- 5;
+$const: uint64 DB_STYLE_QMARK <- 0;
+$const: uint64 DB_STYLE_NUMERIC <- 1;
+$const: uint64 DB_STYLE_NAMED <- 2;
+$const: uint64 DB_STYLE_FORMAT <- 3;
+$const: uint64 DB_STYLE_PYFORMAT <- 4;
+$const: uint64 DB_STYLE_DOLLAR <- 5;
+
+$import: ./sink;
+
+$fn:"db_dialect_name"(uint64 d) -> &[uint8] {
+    $switch (d) {
+        $case 0: { $ret "generic"; }
+        $case 1: { $ret "postgresql"; }
+        $case 2: { $ret "mysql"; }
+        $case 3: { $ret "sqlite"; }
+        $case 4: { $ret "mssql"; }
+        $case 5: { $ret "oracle"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"db_dialect_by_name"(&[uint8] n) -> int64 {
+    $if (n == "generic") { $ret 0; }
+    $if (n == "postgres" || n == "postgresql" || n == "pg") { $ret 1; }
+    $if (n == "mysql" || n == "mariadb") { $ret 2; }
+    $if (n == "sqlite") { $ret 3; }
+    $if (n == "mssql" || n == "sqlserver") { $ret 4; }
+    $if (n == "oracle") { $ret 5; }
+    $ret -1;
+}
+
+$fn:"db_default_style"(uint64 d) -> uint64 {
+    $if (d == DB_POSTGRES) { $ret DB_STYLE_DOLLAR; }
+    $if (d == DB_MYSQL) { $ret DB_STYLE_FORMAT; }
+    $if (d == DB_ORACLE) { $ret DB_STYLE_NUMERIC; }
+    $ret DB_STYLE_QMARK;
+}
+
+$fn:"db_quote_ident"(&DbSink s, uint64 d, &[uint8] name) {
+    $var: uint64 open <- '"';
+    $var: uint64 close <- '"';
+    $var: uint64 i <- 0;
+    $if (d == DB_MYSQL) { open <- '`'; close <- '`'; }
+    $if (d == DB_MSSQL) { open <- '['; close <- ']'; }
+    dbs_byte(s, open);
+    $while (i < name.len) {
+        $if (name[i] == close) { dbs_byte(s, close); }
+        dbs_byte(s, name[i] as uint64);
+        i += 1;
+    }
+    dbs_byte(s, close);
+    $ret;
+}
+
+$fn:"db_write_placeholder"(&DbSink s, uint64 style, uint64 index, &[uint8] name) {
+    $if (style == DB_STYLE_QMARK) { dbs_byte(s, '?'); }
+    $else $if (style == DB_STYLE_NUMERIC) { dbs_byte(s, ':'); dbs_u64(s, index); }
+    $else $if (style == DB_STYLE_NAMED) { dbs_byte(s, ':'); dbs_str(s, name); }
+    $else $if (style == DB_STYLE_FORMAT) { dbs_str(s, "%s"); }
+    $else $if (style == DB_STYLE_PYFORMAT) { dbs_str(s, "%("); dbs_str(s, name); dbs_str(s, ")s"); }
+    $else { dbs_byte(s, '$'); dbs_u64(s, index); }
+    $ret;
+}
+
+$fn:"db_supports_returning"(uint64 d) -> bool {
+    $ret d == DB_POSTGRES || d == DB_SQLITE || d == DB_MSSQL || d == DB_ORACLE || d == DB_GENERIC;
+}
+
+$fn:"db_supports_ilike"(uint64 d) -> bool {
+    $ret d == DB_POSTGRES;
+}
+
+$fn:"db_supports_bool_literal"(uint64 d) -> bool {
+    $ret d == DB_POSTGRES || d == DB_MYSQL || d == DB_GENERIC;
+}

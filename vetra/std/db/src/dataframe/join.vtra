@@ -1,0 +1,95 @@
+$lang: 1;
+# join.vtra : inner and left join of two frames on one key column each (doc section 9.1: merge).
+#   DFJ_INNER 1, DFJ_LEFT 2
+#   df_join(&DfFrame l, &DfFrame r, &DfFrame dst, &[uint8] lkey, &[uint8] rkey, uint64 how) -> int64
+#       dst has every column of l, then every column of r except rkey; a right column whose name is already taken gets the suffix _r; output rows follow the left order, and for one left row
+#       the right order (every matching pair is produced); a left join without a match gives null right cells; null keys never match; keys must be both text or both int/bool (ERR_DF_DTYPE_CAST)
+#       errors: ERR_DF_KEY_NOT_FOUND, ERR_DF_VALUE (how), ERR_DF_RESOURCE_EXHAUSTED; l, r and dst must share one store
+
+$import: ./errors;
+$import: ./frame;
+$import: ./ops;
+
+$const: uint64 DFJ_INNER <- 1;
+$const: uint64 DFJ_LEFT <- 2;
+
+$fn:"df_key_match"(&DfFrame l, uint64 lc, uint64 lr, &DfFrame r, uint64 rc, uint64 rr) -> bool {
+    $if (df_is_null(l, lc, lr) || df_is_null(r, rc, rr)) { $ret false; }
+    $if (l.cols[lc].dtype == DF_STR) { $ret df_get_str(l, lc, lr) == df_get_str(r, rc, rr); }
+    $ret df_get_int(l, lc, lr) == df_get_int(r, rc, rr);
+}
+
+$fn:"df_join"(&DfFrame l, &DfFrame r, &DfFrame dst, &[uint8] lkey, &[uint8] rkey, uint64 how) -> int64 {
+    $var: int64 lk <- df_col_index(l, lkey);
+    $var: int64 rk <- df_col_index(r, rkey);
+    $var: uint64 pass <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 matched <- 0;
+    $var: uint64 dc <- 0;
+    $var: int64 st <- 0;
+    $var: int64 off <- 0;
+    $var: &[uint8] nm <- "";
+    $if (lk < 0 || rk < 0) { $ret ERR_DF_KEY_NOT_FOUND; }
+    $if (how != DFJ_INNER && how != DFJ_LEFT) { $ret ERR_DF_VALUE; }
+    $if ((l.cols[lk as uint64].dtype == DF_STR) != (r.cols[rk as uint64].dtype == DF_STR)) { $ret ERR_DF_DTYPE_CAST; }
+    $while (pass < 2) {
+        $if (pass == 1) {
+            dst.ncols <- 0; dst.nrows <- 0;
+            c <- 0;
+            $while (c < l.ncols) {
+                st <- df_col_alloc(dst, l.cols[c].name, l.cols[c].dtype, n);
+                $if (st < 0) { $ret df_neg(st); }
+                c += 1;
+            }
+            c <- 0;
+            $while (c < r.ncols) {
+                $if (c != rk as uint64) {
+                    nm <- r.cols[c].name;
+                    $if (df_col_index(dst, nm) >= 0) {
+                        off <- df_put_bytes(dst.st, nm);
+                        $if (off < 0 || df_put_bytes(dst.st, "_r") < 0) { $ret ERR_DF_RESOURCE_EXHAUSTED; }
+                        nm <- dst.st.bytes[off as uint64:off as uint64 + nm.len + 2];
+                    }
+                    st <- df_col_alloc(dst, nm, r.cols[c].dtype, n);
+                    $if (st < 0) { $ret df_neg(st); }
+                }
+                c += 1;
+            }
+        }
+        i <- 0; o <- 0;
+        $while (i < l.nrows) {
+            matched <- 0; j <- 0;
+            $while (j < r.nrows) {
+                $if (df_key_match(l, lk as uint64, i, r, rk as uint64, j)) {
+                    matched += 1;
+                    $if (pass == 1) {
+                        c <- 0;
+                        $while (c < l.ncols) { st <- df_copy_cell(l, c, i, dst, c, o); $if (st != 0) { $ret st; } c += 1; }
+                        c <- 0; dc <- l.ncols;
+                        $while (c < r.ncols) {
+                            $if (c != rk as uint64) { st <- df_copy_cell(r, c, j, dst, dc, o); $if (st != 0) { $ret st; } dc += 1; }
+                            c += 1;
+                        }
+                    }
+                    o += 1;
+                }
+                j += 1;
+            }
+            $if (matched == 0 && how == DFJ_LEFT) {
+                $if (pass == 1) {
+                    c <- 0;
+                    $while (c < l.ncols) { st <- df_copy_cell(l, c, i, dst, c, o); $if (st != 0) { $ret st; } c += 1; }
+                }
+                o += 1;
+            }
+            i += 1;
+        }
+        $if (pass == 0) { n <- o; }
+        pass += 1;
+    }
+    $ret 0;
+}

@@ -1,0 +1,211 @@
+$lang: 1;
+# schema.vtra : schema metadata (doc section 2: MetaData, Table, Column, constraints, types) in caller storage, with lookups, checks and dependency ordering.
+#   $struct:SaColumn { name type length prec scale flags default_sql fk_table fk_col fk_ondelete check }
+#   $struct:SaTable { name first ncols }          columns of a table are contiguous: add a table, then its columns
+#   $struct:SaConstraint { kind table name text } kinds SA_C_UNIQUE 1, SA_C_CHECK 2, SA_C_PK 3, SA_C_INDEX 4, SA_C_UNIQUE_INDEX 5; text: comma separated column names or the check expression
+#   $struct:SaMeta { tables ntables cols ncols cons ncons }
+#   types SA_T_INTEGER 1, BIGINT 2, SMALLINT 3, BOOLEAN 4, TEXT 5, VARCHAR 6 (length), BLOB 7, TIMESTAMP 8, DATE 9, NUMERIC 10 (prec, scale), JSON 11, UUID 12, FLOAT 13
+#   column flags SA_F_PK 1, SA_F_NOT_NULL 2, SA_F_UNIQUE 4, SA_F_AUTOINC 8, SA_F_INDEX 16; ON DELETE actions SA_FK_NONE 0, CASCADE 1, SET_NULL 2, RESTRICT 3, NO_ACTION 4, SET_DEFAULT 5
+#   sa_meta_init(&SaMeta m, &[SaTable] t, &[SaColumn] c, &[SaConstraint] k)
+#   sa_table_add(&SaMeta m, &[uint8] name) -> int64          the table index, -1 when full
+#   sa_column_add(&SaMeta m, &[uint8] name, uint64 type, uint64 flags) -> int64     the column index in m.cols (belongs to the last table), -1 when full or no table
+#   sa_col_length(&SaMeta m, int64 col, uint64 n), sa_col_numeric(.. prec scale), sa_col_default(.. &[uint8] sql), sa_col_fk(.. &[uint8] table, &[uint8] col, uint64 ondelete), sa_col_check(.. &[uint8] expr)
+#   sa_con_add(&SaMeta m, uint64 table, uint64 kind, &[uint8] name, &[uint8] text) -> int64
+#   sa_meta_table(&SaMeta m, &[uint8] name) -> int64          -1 when absent;  sa_meta_col(&SaMeta m, uint64 table, &[uint8] name) -> int64 (index in m.cols)
+#   sa_meta_check(&SaMeta m) -> int64       0; ERR_SQL_ALCHEMY_ARGUMENT (duplicate table or column, table without columns, autoincrement that is not an integer primary key);
+#                                           ERR_SQL_ALCHEMY_NO_REFERENCED_TABLE (foreign key to a missing table or column)
+#   sa_meta_order(&SaMeta m, &[uint64] order) -> int64    tables sorted so that referenced tables come first (stable); ERR_SQL_ALCHEMY_CIRCULAR_DEPENDENCY on a cycle
+
+$import: $sd::db_core;
+$import: ./errors;
+
+$const: uint64 SA_T_INTEGER <- 1;
+$const: uint64 SA_T_BIGINT <- 2;
+$const: uint64 SA_T_SMALLINT <- 3;
+$const: uint64 SA_T_BOOLEAN <- 4;
+$const: uint64 SA_T_TEXT <- 5;
+$const: uint64 SA_T_VARCHAR <- 6;
+$const: uint64 SA_T_BLOB <- 7;
+$const: uint64 SA_T_TIMESTAMP <- 8;
+$const: uint64 SA_T_DATE <- 9;
+$const: uint64 SA_T_NUMERIC <- 10;
+$const: uint64 SA_T_JSON <- 11;
+$const: uint64 SA_T_UUID <- 12;
+$const: uint64 SA_T_FLOAT <- 13;
+$const: uint64 SA_F_PK <- 1;
+$const: uint64 SA_F_NOT_NULL <- 2;
+$const: uint64 SA_F_UNIQUE <- 4;
+$const: uint64 SA_F_AUTOINC <- 8;
+$const: uint64 SA_F_INDEX <- 16;
+$const: uint64 SA_FK_NONE <- 0;
+$const: uint64 SA_FK_CASCADE <- 1;
+$const: uint64 SA_FK_SET_NULL <- 2;
+$const: uint64 SA_FK_RESTRICT <- 3;
+$const: uint64 SA_FK_NO_ACTION <- 4;
+$const: uint64 SA_FK_SET_DEFAULT <- 5;
+$const: uint64 SA_C_UNIQUE <- 1;
+$const: uint64 SA_C_CHECK <- 2;
+$const: uint64 SA_C_PK <- 3;
+$const: uint64 SA_C_INDEX <- 4;
+$const: uint64 SA_C_UNIQUE_INDEX <- 5;
+
+$struct:SaColumn {
+    &[uint8] name;
+    uint64 type;
+    uint64 length;
+    uint64 prec;
+    uint64 scale;
+    uint64 flags;
+    &[uint8] default_sql;
+    &[uint8] fk_table;
+    &[uint8] fk_col;
+    uint64 fk_ondelete;
+    &[uint8] check;
+}
+
+$struct:SaTable {
+    &[uint8] name;
+    uint64 first;
+    uint64 ncols;
+}
+
+$struct:SaConstraint {
+    uint64 kind;
+    uint64 table;
+    &[uint8] name;
+    &[uint8] text;
+}
+
+$struct:SaMeta {
+    &[SaTable] tables;
+    uint64 ntables;
+    &[SaColumn] cols;
+    uint64 ncols;
+    &[SaConstraint] cons;
+    uint64 ncons;
+}
+
+$fn:"sa_meta_init"(&SaMeta m, &[SaTable] t, &[SaColumn] c, &[SaConstraint] k) {
+    m.tables <- t; m.ntables <- 0; m.cols <- c; m.ncols <- 0; m.cons <- k; m.ncons <- 0;
+    $ret;
+}
+
+$fn:"sa_table_add"(&SaMeta m, &[uint8] name) -> int64 {
+    $if (m.ntables >= m.tables.len) { $ret -1; }
+    m.tables[m.ntables].name <- name; m.tables[m.ntables].first <- m.ncols; m.tables[m.ntables].ncols <- 0;
+    m.ntables += 1;
+    $ret (m.ntables - 1) as int64;
+}
+
+$fn:"sa_column_add"(&SaMeta m, &[uint8] name, uint64 type, uint64 flags) -> int64 {
+    $var: uint64 i <- m.ncols;
+    $if (m.ntables == 0 || i >= m.cols.len) { $ret -1; }
+    m.cols[i].name <- name; m.cols[i].type <- type; m.cols[i].length <- 0; m.cols[i].prec <- 0; m.cols[i].scale <- 0;
+    m.cols[i].flags <- flags; m.cols[i].default_sql <- ""; m.cols[i].fk_table <- ""; m.cols[i].fk_col <- ""; m.cols[i].fk_ondelete <- 0; m.cols[i].check <- "";
+    m.ncols += 1;
+    m.tables[m.ntables - 1].ncols += 1;
+    $ret i as int64;
+}
+
+$fn:"sa_col_length"(&SaMeta m, int64 col, uint64 n) { m.cols[col as uint64].length <- n; $ret; }
+$fn:"sa_col_numeric"(&SaMeta m, int64 col, uint64 prec, uint64 scale) { m.cols[col as uint64].prec <- prec; m.cols[col as uint64].scale <- scale; $ret; }
+$fn:"sa_col_default"(&SaMeta m, int64 col, &[uint8] sql) { m.cols[col as uint64].default_sql <- sql; $ret; }
+$fn:"sa_col_check"(&SaMeta m, int64 col, &[uint8] expr) { m.cols[col as uint64].check <- expr; $ret; }
+$fn:"sa_col_fk"(&SaMeta m, int64 col, &[uint8] table, &[uint8] c, uint64 ondelete) {
+    m.cols[col as uint64].fk_table <- table; m.cols[col as uint64].fk_col <- c; m.cols[col as uint64].fk_ondelete <- ondelete;
+    $ret;
+}
+
+$fn:"sa_con_add"(&SaMeta m, uint64 table, uint64 kind, &[uint8] name, &[uint8] text) -> int64 {
+    $if (m.ncons >= m.cons.len) { $ret -1; }
+    m.cons[m.ncons].kind <- kind; m.cons[m.ncons].table <- table; m.cons[m.ncons].name <- name; m.cons[m.ncons].text <- text;
+    m.ncons += 1;
+    $ret (m.ncons - 1) as int64;
+}
+
+$fn:"sa_meta_table"(&SaMeta m, &[uint8] name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < m.ntables) { $if (m.tables[i].name == name) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+$fn:"sa_meta_col"(&SaMeta m, uint64 table, &[uint8] name) -> int64 {
+    $var: uint64 i <- m.tables[table].first;
+    $var: uint64 e <- m.tables[table].first + m.tables[table].ncols;
+    $while (i < e) { $if (m.cols[i].name == name) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+$fn:"sa_meta_check"(&SaMeta m) -> int64 {
+    $var: uint64 t <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 e <- 0;
+    $var: int64 rt <- 0;
+    $while (t < m.ntables) {
+        $if (m.tables[t].ncols == 0) { $ret ERR_SQL_ALCHEMY_ARGUMENT; }
+        u <- t + 1;
+        $while (u < m.ntables) { $if (m.tables[u].name == m.tables[t].name) { $ret ERR_SQL_ALCHEMY_ARGUMENT; } u += 1; }
+        i <- m.tables[t].first; e <- i + m.tables[t].ncols;
+        $while (i < e) {
+            j <- i + 1;
+            $while (j < e) { $if (m.cols[j].name == m.cols[i].name) { $ret ERR_SQL_ALCHEMY_ARGUMENT; } j += 1; }
+            $if ((m.cols[i].flags & SA_F_AUTOINC) != 0 && (m.cols[i].type != SA_T_INTEGER && m.cols[i].type != SA_T_BIGINT && m.cols[i].type != SA_T_SMALLINT)) { $ret ERR_SQL_ALCHEMY_ARGUMENT; }
+            $if (m.cols[i].fk_table.len > 0) {
+                rt <- sa_meta_table(m, m.cols[i].fk_table);
+                $if (rt < 0) { $ret ERR_SQL_ALCHEMY_NO_REFERENCED_TABLE; }
+                $if (sa_meta_col(m, rt as uint64, m.cols[i].fk_col) < 0) { $ret ERR_SQL_ALCHEMY_NO_REFERENCED_TABLE; }
+            }
+            i += 1;
+        }
+        t += 1;
+    }
+    $ret 0;
+}
+
+# true when table t has a foreign key to table r (other than itself)
+$fn:"sa_meta_refs"(&SaMeta m, uint64 t, uint64 r) -> bool {
+    $var: uint64 i <- m.tables[t].first;
+    $var: uint64 e <- i + m.tables[t].ncols;
+    $while (i < e) {
+        $if (m.cols[i].fk_table.len > 0 && m.cols[i].fk_table == m.tables[r].name && t != r) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"sa_meta_order"(&SaMeta m, &[uint64] order) -> int64 {
+    $var: uint64 done <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 ready <- 0;
+    $var: uint64 progress <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 placed <- 0;
+    $var: uint64 mark <- 0;
+    $if (order.len < m.ntables) { $ret ERR_SQL_ALCHEMY_ARGUMENT; }
+    # placed tables are marked by value m.ntables + 1 in a second pass over order: a table is placed when it appears in order[0..done]
+    $while (done < m.ntables) {
+        progress <- 0; t <- 0;
+        $while (t < m.ntables) {
+            placed <- 0; k <- 0;
+            $while (k < done) { $if (order[k] == t) { placed <- 1; } k += 1; }
+            $if (placed == 0) {
+                ready <- 1; r <- 0;
+                $while (r < m.ntables) {
+                    $if (sa_meta_refs(m, t, r)) {
+                        mark <- 0; k <- 0;
+                        $while (k < done) { $if (order[k] == r) { mark <- 1; } k += 1; }
+                        $if (mark == 0) { ready <- 0; }
+                    }
+                    r += 1;
+                }
+                $if (ready == 1) { order[done] <- t; done += 1; progress <- 1; }
+            }
+            t += 1;
+        }
+        $if (progress == 0) { $ret ERR_SQL_ALCHEMY_CIRCULAR_DEPENDENCY; }
+    }
+    $ret 0;
+}

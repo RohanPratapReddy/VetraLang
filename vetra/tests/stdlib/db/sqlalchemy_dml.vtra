@@ -1,0 +1,89 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::db_sqlalchemy;
+$buf[SaNode:512] nodes;
+$buf[uint8:3072] ob;
+$buf[DbParam:16] binds;
+$buf[SaTable:8] tabs;
+$buf[SaColumn:32] cols;
+$buf[SaConstraint:8] cons;
+$buf[uint64:8] order;
+$static: SaAst x;
+$static: SaCtx c;
+$static: DbSink s;
+$fn:"emit"(uint64 d, uint64 q) {
+    $var: int64 st <- 0;
+    dbs_init(&s, ob[0:3072]);
+    sa_ctx_init(&c, &x, &s, d, binds[0:16]);
+    c.bind_literals <- 0;
+    st <- sa_render(&c, q);
+    tk_u64(d); tk_str(" "); tk_i64(st); tk_str(" ");
+    $if (st == 0) { tk_bytes(dbs_text(&s)); }
+    tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 q <- 0; $var: uint64 d <- 0; $var: uint64 r <- 0; $var: SaMeta m; $var: int64 t <- 0; $var: int64 ci <- 0; $var: int64 st <- 0; $var: SaEngine e;
+    tk_init();
+    sa_ast_init(&x, nodes[0:512]);
+    # insert, two rows, returning
+    q <- sa_insert(&x, "users"); sa_ins_col(&x, q, "name"); sa_ins_col(&x, q, "age");
+    r <- sa_ins_row(&x, q); sa_push(&x, r, sa_text(&x, "ann")); sa_push(&x, r, sa_int(&x, 30));
+    r <- sa_ins_row(&x, q); sa_push(&x, r, sa_text(&x, "bob")); sa_push(&x, r, sa_null(&x));
+    sa_ins_returning(&x, q, sa_col(&x, "", "id"));
+    d <- 0; $while (d < 6) { emit(d, q); d += 1; }
+    # upsert do nothing and do update
+    q <- sa_insert(&x, "kv"); sa_ins_col(&x, q, "k"); sa_ins_col(&x, q, "v");
+    r <- sa_ins_row(&x, q); sa_push(&x, r, sa_text(&x, "a")); sa_push(&x, r, sa_int(&x, 1));
+    sa_ins_target(&x, q, "k"); sa_ins_conflict_do_nothing(&x, q);
+    emit(DB_POSTGRES, q); emit(DB_SQLITE, q); emit(DB_MYSQL, q); emit(DB_MSSQL, q);
+    q <- sa_insert(&x, "kv"); sa_ins_col(&x, q, "k"); sa_ins_col(&x, q, "v");
+    r <- sa_ins_row(&x, q); sa_push(&x, r, sa_text(&x, "a")); sa_push(&x, r, sa_int(&x, 1));
+    sa_ins_target(&x, q, "k"); sa_ins_conflict_update(&x, q, "v", sa_col(&x, "excluded", "v"));
+    emit(DB_POSTGRES, q); emit(DB_MYSQL, q); emit(DB_ORACLE, q);
+    # default values and insert select
+    q <- sa_insert(&x, "t"); emit(DB_POSTGRES, q); emit(DB_MYSQL, q); emit(DB_ORACLE, q);
+    q <- sa_insert(&x, "t"); sa_ins_col(&x, q, "a"); r <- sa_select(&x); sa_sel_col(&x, r, sa_col(&x, "", "b")); sa_sel_from(&x, r, sa_table(&x, "u", ""));
+    x.nodes[q].d <- r; emit(DB_POSTGRES, q);
+    # update and delete
+    q <- sa_update(&x, "users"); sa_upd_set(&x, q, "age", sa_bin(&x, SA_ADD, sa_col(&x, "", "age"), sa_int(&x, 1))); sa_upd_set(&x, q, "name", sa_text(&x, "z"));
+    sa_upd_where(&x, q, sa_bin(&x, SA_EQ, sa_col(&x, "", "id"), sa_int(&x, 7))); sa_upd_returning(&x, q, sa_col(&x, "", "age"));
+    emit(DB_POSTGRES, q); emit(DB_MSSQL, q); emit(DB_MYSQL, q);
+    q <- sa_delete(&x, "users"); sa_del_where(&x, q, sa_bin(&x, SA_LT, sa_col(&x, "", "age"), sa_int(&x, 0))); sa_del_returning(&x, q, sa_star(&x, ""));
+    emit(DB_SQLITE, q); emit(DB_MSSQL, q);
+    q <- sa_update(&x, "t"); emit(DB_POSTGRES, q);
+    # schema and DDL
+    sa_meta_init(&m, tabs[0:8], cols[0:32], cons[0:8]);
+    t <- sa_table_add(&m, "orders");
+    ci <- sa_column_add(&m, "id", SA_T_INTEGER, SA_F_PK | SA_F_AUTOINC);
+    ci <- sa_column_add(&m, "user_id", SA_T_INTEGER, SA_F_NOT_NULL | SA_F_INDEX); sa_col_fk(&m, ci, "users", "id", SA_FK_CASCADE);
+    ci <- sa_column_add(&m, "total", SA_T_NUMERIC, 0); sa_col_numeric(&m, ci, 10, 2); sa_col_default(&m, ci, "0");
+    ci <- sa_column_add(&m, "note", SA_T_VARCHAR, 0); sa_col_length(&m, ci, 80); sa_col_check(&m, ci, "length(note) > 0");
+    t <- sa_table_add(&m, "users");
+    ci <- sa_column_add(&m, "id", SA_T_BIGINT, SA_F_PK | SA_F_AUTOINC);
+    ci <- sa_column_add(&m, "email", SA_T_TEXT, SA_F_UNIQUE | SA_F_NOT_NULL);
+    ci <- sa_column_add(&m, "active", SA_T_BOOLEAN, 0); sa_col_default(&m, ci, "1");
+    sa_con_add(&m, 1, SA_C_UNIQUE_INDEX, "ix_users_email_active", "email,active");
+    tk_i64(sa_meta_check(&m)); tk_i64(sa_meta_order(&m, order[0:8])); tk_u64(order[0]); tk_u64(order[1]); tk_nl();
+    d <- 0;
+    $while (d < 6) {
+        dbs_init(&s, ob[0:3072]); st <- sa_create_table(&s, d, &m, 1, 0); tk_u64(d); tk_str(" "); tk_i64(st); tk_str(" "); tk_bytes(dbs_text(&s)); tk_nl();
+        d += 1;
+    }
+    dbs_init(&s, ob[0:3072]); sa_create_table(&s, DB_POSTGRES, &m, 0, 1); tk_bytes(dbs_text(&s)); tk_nl();
+    dbs_init(&s, ob[0:3072]); st <- sa_create_all(&s, DB_SQLITE, &m, order[0:8]); tk_i64(st); tk_nl(); tk_bytes(dbs_text(&s));
+    dbs_init(&s, ob[0:3072]); st <- sa_drop_all(&s, DB_POSTGRES, &m, order[0:8]); tk_i64(st); tk_nl(); tk_bytes(dbs_text(&s));
+    dbs_init(&s, ob[0:3072]); sa_add_column(&s, DB_POSTGRES, &m, 1, 6); tk_bytes(dbs_text(&s)); tk_nl();
+    dbs_init(&s, ob[0:3072]); sa_add_column(&s, DB_MSSQL, &m, 1, 6); tk_bytes(dbs_text(&s)); tk_nl();
+    dbs_init(&s, ob[0:3072]); sa_drop_column(&s, DB_MYSQL, "users", "active"); tk_bytes(dbs_text(&s)); tk_nl();
+    dbs_init(&s, ob[0:3072]); tk_i64(sa_rename_table(&s, DB_MSSQL, "a", "b")); tk_i64(sa_rename_table(&s, DB_POSTGRES, "a", "b")); tk_bytes(dbs_text(&s)); tk_nl();
+    # checks: dangling foreign key, cycle, duplicate column
+    sa_col_fk(&m, 1, "ghost", "id", 0); tk_i64(sa_meta_check(&m)); sa_col_fk(&m, 1, "users", "nope", 0); tk_i64(sa_meta_check(&m));
+    sa_col_fk(&m, 1, "users", "id", 0); sa_col_fk(&m, 5, "orders", "id", 0); tk_i64(sa_meta_check(&m)); tk_i64(sa_meta_order(&m, order[0:8])); tk_nl();
+    sa_meta_init(&m, tabs[0:8], cols[0:32], cons[0:8]); sa_table_add(&m, "t"); sa_column_add(&m, "a", SA_T_TEXT, SA_F_AUTOINC); tk_i64(sa_meta_check(&m));
+    sa_column_add(&m, "v", SA_T_VARCHAR, 0); dbs_init(&s, ob[0:3072]); tk_i64(sa_create_table(&s, DB_MYSQL, &m, 0, 0)); tk_nl();
+    # engine
+    tk_i64(sa_create_engine("postgresql://u:p@h/db", &e, 2)); tk_u64(e.dialect); tk_u64(e.style); tk_i64(sa_engine_connect(&e)); tk_i64(sa_create_engine("foo://h/x", &e, 2)); tk_i64(sa_create_engine("bad", &e, 2));
+    sa_create_engine("sqlite:///:memory:", &e, 1); tk_i64(sa_engine_begin(&e)); tk_i64(sa_engine_commit(&e)); tk_i64(sa_engine_rollback(&e)); tk_bytes(sa_error_name(8059)); tk_nl();
+    $ret tk_finish();
+}

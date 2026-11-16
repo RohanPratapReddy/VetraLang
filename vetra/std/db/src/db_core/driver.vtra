@@ -1,0 +1,22 @@
+$lang: 1;
+# driver.vtra : driver entry points. No network or database client is linked in: every call that needs a server returns ERR_DB_DRIVER_UNAVAILABLE (doc sections 3 to 5).
+#   db_driver_available(uint64 dialect) -> bool                       always false
+#   db_connect(&DbDsn d) -> int64                                      ERR_DB_DRIVER_UNAVAILABLE for a known scheme, ERR_DB_PROGRAMMING for an unknown one
+#   db_execute(&[uint8] sql, &[DbVal] vals) -> int64                   ERR_DB_DRIVER_UNAVAILABLE
+#   db_fetch_row(&[DbVal] row) -> int64                                ERR_DB_DRIVER_UNAVAILABLE
+
+$import: ./errors;
+$import: ./dialect;
+$import: ./value;
+$import: ./dsn;
+
+$fn:"db_driver_available"(uint64 dialect) -> bool { $ret false; }
+
+$fn:"db_connect"(&DbDsn d) -> int64 {
+    $if (!db_dsn_known(d)) { $ret ERR_DB_PROGRAMMING; }
+    $ret ERR_DB_DRIVER_UNAVAILABLE;
+}
+
+$fn:"db_execute"(&[uint8] sql, &[DbVal] vals) -> int64 { $ret ERR_DB_DRIVER_UNAVAILABLE; }
+
+$fn:"db_fetch_row"(&[DbVal] row) -> int64 { $ret ERR_DB_DRIVER_UNAVAILABLE; }

@@ -1,0 +1,102 @@
+$lang: 1;
+# sink.vtra : bounded text sink shared by every db module (SQL text, DDL, JSON-like output). Nothing allocates; the buffer is the caller's.
+#   $struct:DbSink { buf len over }     over is 1 once a write did not fit; later writes are dropped, len stays at the last complete write
+#   dbs_init(&DbSink s, &[uint8] buf)
+#   dbs_byte(&DbSink s, uint64 b), dbs_str(&DbSink s, &[uint8] t)
+#   dbs_u64(&DbSink s, uint64 v), dbs_i64(&DbSink s, int64 v)
+#   dbs_hex(&DbSink s, &[uint8] t)            two lowercase digits per byte
+#   dbs_text(&DbSink s) -> &[uint8]           the bytes written so far
+#   dbs_mark(&DbSink s) -> uint64, dbs_rewind(&DbSink s, uint64 mark)    undo back to an earlier length
+
+$struct:DbSink {
+    &[uint8] buf;
+    uint64 len;
+    uint64 over;
+}
+
+$fn:"dbs_init"(&DbSink s, &[uint8] buf) {
+    s.buf <- buf; s.len <- 0; s.over <- 0;
+    $ret;
+}
+
+$fn:"dbs_byte"(&DbSink s, uint64 b) {
+    $if (s.len < s.buf.len) { s.buf[s.len] <- b as uint8; s.len += 1; } $else { s.over <- 1; }
+    $ret;
+}
+
+$fn:"dbs_str"(&DbSink s, &[uint8] t) {
+    $var: uint64 i <- 0;
+    $while (i < t.len) { dbs_byte(s, t[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"dbs_u64"(&DbSink s, uint64 v) {
+    $var: Arr[uint8:24] tmp;
+    $var: uint64 n <- 0;
+    $var: uint64 r <- v;
+    $if (r == 0) { dbs_byte(s, '0'); $ret; }
+    $while (r > 0) { tmp[n] <- ('0' + r % 10) as uint8; r //= 10; n += 1; }
+    $while (n > 0) { n -= 1; dbs_byte(s, tmp[n] as uint64); }
+    $ret;
+}
+
+$fn:"dbs_i64"(&DbSink s, int64 v) {
+    $if (v < 0) { dbs_byte(s, '-'); dbs_u64(s, (0 - v) as uint64); $ret; }
+    dbs_u64(s, v as uint64);
+    $ret;
+}
+
+$fn:"dbs_hex"(&DbSink s, &[uint8] t) {
+    $var: uint64 i <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $while (i < t.len) {
+        hi <- (t[i] as uint64) >&s 4; lo <- (t[i] as uint64) & 15;
+        $if (hi < 10) { dbs_byte(s, '0' + hi); } $else { dbs_byte(s, 'a' + hi - 10); }
+        $if (lo < 10) { dbs_byte(s, '0' + lo); } $else { dbs_byte(s, 'a' + lo - 10); }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"dbs_text"(&DbSink s) -> &[uint8] {
+    $ret s.buf[0:s.len];
+}
+
+$fn:"dbs_mark"(&DbSink s) -> uint64 {
+    $ret s.len;
+}
+
+$fn:"dbs_rewind"(&DbSink s, uint64 mark) {
+    $if (mark <= s.len) { s.len <- mark; }
+    $ret;
+}
+
+# dbs_eq(&[uint8] a, &[uint8] b) -> bool       same length and bytes
+$fn:"dbs_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $ret a == b;
+}
+
+# dbs_find(&[uint8] s, uint64 b) -> int64      index of the first byte b, or -1
+$fn:"dbs_find"(&[uint8] s, uint64 b) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (s[i] == b) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+# dbs_parse_u64(&[uint8] s, &uint64 out) -> int64     0 and *out, or 1 when s is empty, holds a non digit or overflows
+$fn:"dbs_parse_u64"(&[uint8] s, &uint64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 d <- 0;
+    $if (s.len == 0) { $ret 1; }
+    $while (i < s.len) {
+        $if (s[i] < '0' || s[i] > '9') { $ret 1; }
+        d <- s[i] - '0';
+        $if (v > (0xFFFFFFFFFFFFFFFF - d) // 10) { $ret 1; }
+        v <- v * 10 + d;
+        i += 1;
+    }
+    *out <- v;
+    $ret 0;
+}

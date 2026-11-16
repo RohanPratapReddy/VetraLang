@@ -1,0 +1,41 @@
+0 0 SELECT id, name AS n FROM public."user" WHERE age >= 18 AND name LIKE 'o''%' ORDER BY id DESC LIMIT 10 OFFSET 20
+1 0 SELECT id, name AS n FROM public."user" WHERE age >= 18 AND name LIKE 'o''%' ORDER BY id DESC LIMIT 10 OFFSET 20
+2 0 SELECT id, name AS n FROM public.`user` WHERE age >= 18 AND name LIKE 'o''%' ORDER BY id DESC LIMIT 10 OFFSET 20
+3 0 SELECT id, name AS n FROM public."user" WHERE age >= 18 AND name LIKE 'o''%' ORDER BY id DESC LIMIT 10 OFFSET 20
+4 0 SELECT id, name AS n FROM public.[user] WHERE age >= 18 AND name LIKE 'o''%' ORDER BY id DESC OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY
+5 0 SELECT id, name AS n FROM public."user" WHERE age >= 18 AND name LIKE 'o''%' ORDER BY id DESC OFFSET 20 ROWS FETCH FIRST 10 ROWS ONLY
+1 0 SELECT id, name AS n FROM public."user" WHERE age >= $1 AND name LIKE $2 ORDER BY id DESC LIMIT 10 OFFSET 20 binds=2
+2 0 SELECT id, name AS n FROM public.`user` WHERE age >= %s AND name LIKE %s ORDER BY id DESC LIMIT 10 OFFSET 20 binds=2
+5 0 SELECT id, name AS n FROM public."user" WHERE age >= :1 AND name LIKE :2 ORDER BY id DESC OFFSET 20 ROWS FETCH FIRST 10 ROWS ONLY binds=2
+4 0 SELECT TOP (3) * FROM t
+3 0 SELECT * FROM t LIMIT 3
+3 0 SELECT * FROM t LIMIT -1 OFFSET 3
+2 0 SELECT * FROM t LIMIT 18446744073709551615 OFFSET 3
+4 0 SELECT * FROM t ORDER BY (SELECT NULL) OFFSET 3 ROWS
+5 0 SELECT 1 FROM DUAL
+1 0 SELECT 1
+5 0 SELECT DISTINCT u.* FROM users u
+1 0 SELECT DISTINCT u.* FROM users AS u
+1 0 SELECT u.name, count(*) AS cnt FROM users AS u LEFT OUTER JOIN orders AS o ON u.id = o.user_id GROUP BY u.name HAVING count(*) > 2 ORDER BY cnt DESC NULLS LAST
+2 8059 
+1 0 SELECT a FROM t WHERE z = $1 OR id IN ($2, $3, $4) AND age NOT BETWEEN $5 AND $6 binds=6
+3 0 SELECT a FROM t WHERE z = ? OR id IN (?, ?, ?) AND age NOT BETWEEN ? AND ? binds=6
+1 0 SELECT a FROM t WHERE a = :k AND b = :k binds=1
+0 0 SELECT (a + b) * c, a - (b - c), NOT (p OR q), a || '-', lower(n) LIKE lower('x%'), n IS NULL, now(), length(n)
+1 0 SELECT (a + b) * c, a - (b - c), NOT (p OR q), a || '-', n ILIKE 'x%', n IS NULL, now(), length(n)
+2 0 SELECT (a + b) * c, a - (b - c), NOT (p OR q), concat(a, '-'), lower(n) LIKE lower('x%'), n IS NULL, now(), length(n)
+3 0 SELECT (a + b) * c, a - (b - c), NOT (p OR q), a || '-', lower(n) LIKE lower('x%'), n IS NULL, CURRENT_TIMESTAMP, length(n)
+4 0 SELECT (a + b) * c, a - (b - c), NOT (p OR q), a + '-', lower(n) LIKE lower('x%'), n IS NULL, getdate(), len(n)
+5 0 SELECT (a + b) * c, a - (b - c), NOT (p OR q), a || '-', lower(n) LIKE lower('x%'), n IS NULL, CURRENT_TIMESTAMP, length(n) FROM DUAL
+1 0 SELECT t."order", "Mixed", "a b" FROM "select"
+2 0 SELECT t.`order`, `Mixed`, `a b` FROM `select`
+4 0 SELECT t.[order], [Mixed], [a b] FROM [select]
+1 0 WITH adm AS (SELECT id FROM admins) SELECT * FROM adm
+1 0 SELECT id FROM a UNION ALL SELECT id FROM b ORDER BY id
+1 0 SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.k = a.k)
+1 0 SELECT s.id FROM (SELECT id FROM admins) AS s
+5 0 SELECT s.id FROM (SELECT id FROM admins) s
+1 0 SELECT * FROM t WHERE (1 != 1)
+1 0 SELECT 1 + 1
+8059
+18058
