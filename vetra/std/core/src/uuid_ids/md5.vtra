@@ -1,0 +1,211 @@
+$lang: 1;
+# md5.vtra : MD5 (RFC 1321) for uuid version three only; not a security primitive. md5_digest(&[uint8] data, &[uint8] out16), streaming md5_init/update/finish.
+$import: ../hash/bytes;
+$struct:Md5Ctx {
+    Arr[uint64:4] state;
+    Arr[uint8:64] buffer;
+    uint64 buflen;
+    uint64 total;
+}
+$buf[uint64:64] md5_k;
+$buf[uint64:64] md5_s;
+$static: bool md5_ready <- false;
+$fn:"md5_tables"() {
+    $if (md5_ready) { $ret; }
+    md5_ready <- true;
+    md5_k[0] <- 3614090360;
+    md5_k[1] <- 3905402710;
+    md5_k[2] <- 606105819;
+    md5_k[3] <- 3250441966;
+    md5_k[4] <- 4118548399;
+    md5_k[5] <- 1200080426;
+    md5_k[6] <- 2821735955;
+    md5_k[7] <- 4249261313;
+    md5_k[8] <- 1770035416;
+    md5_k[9] <- 2336552879;
+    md5_k[10] <- 4294925233;
+    md5_k[11] <- 2304563134;
+    md5_k[12] <- 1804603682;
+    md5_k[13] <- 4254626195;
+    md5_k[14] <- 2792965006;
+    md5_k[15] <- 1236535329;
+    md5_k[16] <- 4129170786;
+    md5_k[17] <- 3225465664;
+    md5_k[18] <- 643717713;
+    md5_k[19] <- 3921069994;
+    md5_k[20] <- 3593408605;
+    md5_k[21] <- 38016083;
+    md5_k[22] <- 3634488961;
+    md5_k[23] <- 3889429448;
+    md5_k[24] <- 568446438;
+    md5_k[25] <- 3275163606;
+    md5_k[26] <- 4107603335;
+    md5_k[27] <- 1163531501;
+    md5_k[28] <- 2850285829;
+    md5_k[29] <- 4243563512;
+    md5_k[30] <- 1735328473;
+    md5_k[31] <- 2368359562;
+    md5_k[32] <- 4294588738;
+    md5_k[33] <- 2272392833;
+    md5_k[34] <- 1839030562;
+    md5_k[35] <- 4259657740;
+    md5_k[36] <- 2763975236;
+    md5_k[37] <- 1272893353;
+    md5_k[38] <- 4139469664;
+    md5_k[39] <- 3200236656;
+    md5_k[40] <- 681279174;
+    md5_k[41] <- 3936430074;
+    md5_k[42] <- 3572445317;
+    md5_k[43] <- 76029189;
+    md5_k[44] <- 3654602809;
+    md5_k[45] <- 3873151461;
+    md5_k[46] <- 530742520;
+    md5_k[47] <- 3299628645;
+    md5_k[48] <- 4096336452;
+    md5_k[49] <- 1126891415;
+    md5_k[50] <- 2878612391;
+    md5_k[51] <- 4237533241;
+    md5_k[52] <- 1700485571;
+    md5_k[53] <- 2399980690;
+    md5_k[54] <- 4293915773;
+    md5_k[55] <- 2240044497;
+    md5_k[56] <- 1873313359;
+    md5_k[57] <- 4264355552;
+    md5_k[58] <- 2734768916;
+    md5_k[59] <- 1309151649;
+    md5_k[60] <- 4149444226;
+    md5_k[61] <- 3174756917;
+    md5_k[62] <- 718787259;
+    md5_k[63] <- 3951481745;
+    md5_s[0] <- 7;
+    md5_s[1] <- 12;
+    md5_s[2] <- 17;
+    md5_s[3] <- 22;
+    md5_s[4] <- 7;
+    md5_s[5] <- 12;
+    md5_s[6] <- 17;
+    md5_s[7] <- 22;
+    md5_s[8] <- 7;
+    md5_s[9] <- 12;
+    md5_s[10] <- 17;
+    md5_s[11] <- 22;
+    md5_s[12] <- 7;
+    md5_s[13] <- 12;
+    md5_s[14] <- 17;
+    md5_s[15] <- 22;
+    md5_s[16] <- 5;
+    md5_s[17] <- 9;
+    md5_s[18] <- 14;
+    md5_s[19] <- 20;
+    md5_s[20] <- 5;
+    md5_s[21] <- 9;
+    md5_s[22] <- 14;
+    md5_s[23] <- 20;
+    md5_s[24] <- 5;
+    md5_s[25] <- 9;
+    md5_s[26] <- 14;
+    md5_s[27] <- 20;
+    md5_s[28] <- 5;
+    md5_s[29] <- 9;
+    md5_s[30] <- 14;
+    md5_s[31] <- 20;
+    md5_s[32] <- 4;
+    md5_s[33] <- 11;
+    md5_s[34] <- 16;
+    md5_s[35] <- 23;
+    md5_s[36] <- 4;
+    md5_s[37] <- 11;
+    md5_s[38] <- 16;
+    md5_s[39] <- 23;
+    md5_s[40] <- 4;
+    md5_s[41] <- 11;
+    md5_s[42] <- 16;
+    md5_s[43] <- 23;
+    md5_s[44] <- 4;
+    md5_s[45] <- 11;
+    md5_s[46] <- 16;
+    md5_s[47] <- 23;
+    md5_s[48] <- 6;
+    md5_s[49] <- 10;
+    md5_s[50] <- 15;
+    md5_s[51] <- 21;
+    md5_s[52] <- 6;
+    md5_s[53] <- 10;
+    md5_s[54] <- 15;
+    md5_s[55] <- 21;
+    md5_s[56] <- 6;
+    md5_s[57] <- 10;
+    md5_s[58] <- 15;
+    md5_s[59] <- 21;
+    md5_s[60] <- 6;
+    md5_s[61] <- 10;
+    md5_s[62] <- 15;
+    md5_s[63] <- 21;
+    $ret;
+}
+$fn:"md5_init"(&Md5Ctx s) {
+    md5_tables();
+    s.state[0] <- 0x67452301;
+    s.state[1] <- 0xEFCDAB89;
+    s.state[2] <- 0x98BADCFE;
+    s.state[3] <- 0x10325476;
+    s.buflen <- 0;
+    s.total <- 0;
+    $ret;
+}
+$fn:"md5_compress"(&Md5Ctx s, &[uint8] block, uint64 at) {
+    $var: uint64 a <- s.state[0];
+    $var: uint64 b <- s.state[1];
+    $var: uint64 c <- s.state[2];
+    $var: uint64 d <- s.state[3];
+    $var: uint64 f <- 0;
+    $var: uint64 g <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 64) {
+        $if (i < 16) { f <- (b & c) | ((b ^ 0xFFFFFFFF) & d); g <- i; }
+        $else { $if (i < 32) { f <- (d & b) | ((d ^ 0xFFFFFFFF) & c); g <- (5 * i + 1) % 16; } $else {
+        $if (i < 48) { f <- b ^ c ^ d; g <- (3 * i + 5) % 16; } $else {
+        f <- c ^ (b | (d ^ 0xFFFFFFFF)); g <- (7 * i) % 16; } } }
+        t <- d; d <- c; c <- b;
+        b <- (b + hash_rotl32((a + f + md5_k[i] + hash_load_le32(block, at + g * 4)) & 0xFFFFFFFF, md5_s[i])) & 0xFFFFFFFF;
+        a <- t;
+        i += 1;
+    }
+    s.state[0] <- (s.state[0] + a) & 0xFFFFFFFF;
+    s.state[1] <- (s.state[1] + b) & 0xFFFFFFFF;
+    s.state[2] <- (s.state[2] + c) & 0xFFFFFFFF;
+    s.state[3] <- (s.state[3] + d) & 0xFFFFFFFF;
+    $ret;
+}
+$fn:"md5_update"(&Md5Ctx s, &[uint8] data) {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- data.len;
+    s.total <- s.total + n;
+    $if (s.buflen > 0) {
+        $while (i < n && s.buflen < 64) { s.buffer[s.buflen] <- data[i]; s.buflen <- s.buflen + 1; i += 1; }
+        $if (s.buflen == 64) { md5_compress(s, s.buffer[0:64], 0); s.buflen <- 0; }
+    }
+    $while (n - i >= 64) { md5_compress(s, data, i); i += 64; }
+    $while (i < n) { s.buffer[s.buflen] <- data[i]; s.buflen <- s.buflen + 1; i += 1; }
+    $ret;
+}
+$fn:"md5_finish"(&Md5Ctx s, &[uint8] out) {
+    $var: uint64 bits <- s.total * 8;
+    $var: uint64 i <- 0;
+    $var: Arr[uint8:72] pad;
+    $var: uint64 padlen <- 56 - s.buflen;
+    pad[0] <- 0x80;
+    $if (s.buflen >= 56) { padlen <- 120 - s.buflen; }
+    hash_store_le64(pad[0:72], padlen, bits);
+    md5_update(s, pad[0:padlen + 8]);
+    $while (i < 4) { hash_store_le32(out, i * 4, s.state[i]); i += 1; }
+    $ret;
+}
+$fn:"md5_digest"(&[uint8] data, &[uint8] out) {
+    $var: Md5Ctx s;
+    md5_init(&s);
+    md5_update(&s, data);
+    md5_finish(&s, out);
+    $ret;
+}

@@ -1,0 +1,64 @@
+$lang: 1;
+# repr.vtra : reprlib Repr and the bounded repr (doc 2.2) for integers, strings and int lists. Strings are shown in single quotes without escaping (GAPS.md).
+$import: ./buffer;
+$struct:Repr {
+    uint64 maxlevel;
+    uint64 maxtuple;
+    uint64 maxlist;
+    uint64 maxarray;
+    uint64 maxdict;
+    uint64 maxset;
+    uint64 maxfrozenset;
+    uint64 maxdeque;
+    uint64 maxstring;
+    uint64 maxlong;
+    uint64 maxother;
+    bool has_indent;
+    uint64 indent;
+}
+# the shared default instance A_REPR
+$fn:"repr_new"() -> Repr {
+    $ret Repr { maxlevel: 6, maxtuple: 6, maxlist: 6, maxarray: 5, maxdict: 4, maxset: 6, maxfrozenset: 6, maxdeque: 6, maxstring: 30, maxlong: 40, maxother: 30, has_indent: false, indent: 0 };
+}
+$fn:"repr_a_repr"() -> Repr { $ret repr_new(); }
+# integer text; over maxlong characters the middle is replaced by the fill value
+$fn:"repr_int"(&Repr r, int64 x, &[uint8] out) -> uint64 {
+    $var: uint64 n <- pp_int_text(x, false, pp_tmp[0:32]);
+    $if (n <= r.maxlong) { $ret pp_put_bytes(out, 0, pp_tmp[0:n]); }
+    $var: uint64 i <- 0;
+    $if (r.maxlong > 3) { i <- (r.maxlong - 3) // 2; }
+    $var: uint64 j <- 0;
+    $if (r.maxlong > 3 + i) { j <- r.maxlong - 3 - i; }
+    $var: uint64 p <- pp_put_bytes(out, 0, pp_tmp[0:i]);
+    p <- pp_put_str(out, p, "...");
+    $ret pp_put_bytes(out, p, pp_tmp[n - j:n]);
+}
+# string text in single quotes; longer than maxstring the middle is replaced by the fill value
+$fn:"repr_string"(&Repr r, &[uint8] x, &[uint8] out) -> uint64 {
+    $if (x.len + 2 <= r.maxstring || r.maxstring < 5) {
+        $var: uint64 q <- pp_put_str(out, 0, "'");
+        q <- pp_put_bytes(out, q, x);
+        $ret pp_put_str(out, q, "'");
+    }
+    $var: uint64 i <- (r.maxstring - 3) // 2;
+    $var: uint64 j <- r.maxstring - 3 - i;
+    $var: uint64 p <- pp_put_str(out, 0, "'");
+    p <- pp_put_bytes(out, p, x[0:i - 1]);
+    p <- pp_put_str(out, p, "...");
+    p <- pp_put_bytes(out, p, x[x.len - (j - 1):x.len]);
+    $ret pp_put_str(out, p, "'");
+}
+# list of ints: at most maxlist items, then the fill value
+$fn:"repr_list_ints"(&Repr r, &[int64] x, &[uint8] out) -> uint64 {
+    $var: uint64 p <- pp_put_str(out, 0, "[");
+    $var: uint64 i <- 0;
+    $while (i < x.len && i < r.maxlist) {
+        $if (i > 0) { p <- pp_put_str(out, p, ", "); }
+        p <- pp_put_int(out, p, x[i], false);
+        i += 1;
+    }
+    $if (x.len > r.maxlist) { p <- pp_put_str(out, p, ", "); p <- pp_put_str(out, p, "..."); }
+    $ret pp_put_str(out, p, "]");
+}
+# the level guard of Python: at maxlevel the container shows as its fill value
+$fn:"repr_level_exceeded"(&Repr r, uint64 level) -> bool { $ret level == 0 || r.maxlevel < level; }

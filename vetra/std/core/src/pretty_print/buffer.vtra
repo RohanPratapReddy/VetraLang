@@ -1,0 +1,60 @@
+$lang: 1;
+# buffer.vtra : writers into a caller byte buffer. Every writer takes the current position and returns the new one; bytes past the end of the buffer are dropped but the position still advances, so a result above out.len means the buffer was too small.
+# scratch of the number writers (single threaded)
+$buf[uint8:32] pp_tmp;
+$buf[uint64:24] pp_digits;
+$fn:"pp_put_byte"(&[uint8] out, uint64 pos, uint8 b) -> uint64 {
+    $if (pos < out.len) { out[pos] <- b; }
+    $ret pos + 1;
+}
+$fn:"pp_put_str"(&[uint8] out, uint64 pos, str s) -> uint64 {
+    $var: uint64 p <- pos;
+    $var: uint64 i <- 0;
+    $while (i < s.len) { p <- pp_put_byte(out, p, s[i]); i += 1; }
+    $ret p;
+}
+$fn:"pp_put_bytes"(&[uint8] out, uint64 pos, &[uint8] s) -> uint64 {
+    $var: uint64 p <- pos;
+    $var: uint64 i <- 0;
+    $while (i < s.len) { p <- pp_put_byte(out, p, s[i]); i += 1; }
+    $ret p;
+}
+$fn:"pp_put_spaces"(&[uint8] out, uint64 pos, uint64 n) -> uint64 {
+    $var: uint64 p <- pos;
+    $var: uint64 i <- 0;
+    $while (i < n) { p <- pp_put_byte(out, p, ' ' as uint8); i += 1; }
+    $ret p;
+}
+# the decimal digits of v (with a leading minus), grouped by underscores every three digits when underscore is true; written to tmp (at least 32 bytes), returns the length
+$fn:"pp_int_text"(int64 v, bool underscore, &[uint8] tmp) -> uint64 {
+    $var: uint64 u <- 0;
+    $var: uint64 nd <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (v < 0) { u <- (0 - v) as uint64; } $else { u <- v as uint64; }
+    $if (u == 0) { pp_digits[0] <- 0; nd <- 1; }
+    $while (u > 0) { pp_digits[nd] <- u % 10; u <- u // 10; nd += 1; }
+    $if (v < 0) { tmp[n] <- '-' as uint8; n += 1; }
+    i <- nd;
+    $while (i > 0) {
+        i -= 1;
+        tmp[n] <- ('0' as uint64 + pp_digits[i]) as uint8; n += 1;
+        $if (underscore && i > 0 && i % 3 == 0) { tmp[n] <- '_' as uint8; n += 1; }
+    }
+    $ret n;
+}
+$fn:"pp_put_int"(&[uint8] out, uint64 pos, int64 v, bool underscore) -> uint64 {
+    $var: uint64 n <- pp_int_text(v, underscore, pp_tmp[0:32]);
+    $ret pp_put_bytes(out, pos, pp_tmp[0:n]);
+}
+$fn:"pp_int_text_len"(int64 v, bool underscore) -> uint64 {
+    $ret pp_int_text(v, underscore, pp_tmp[0:32]);
+}
+# the marker of saferepr for a cycle: <Recursion on NAME with id=N>
+$fn:"pp_recursion_marker"(str type_name, uint64 id, &[uint8] out) -> uint64 {
+    $var: uint64 p <- pp_put_str(out, 0, "<Recursion on ");
+    p <- pp_put_str(out, p, type_name);
+    p <- pp_put_str(out, p, " with id=");
+    p <- pp_put_int(out, p, id as int64, false);
+    $ret pp_put_str(out, p, ">");
+}

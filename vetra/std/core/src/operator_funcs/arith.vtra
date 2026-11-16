@@ -1,0 +1,73 @@
+$lang: 1;
+# arith.vtra : arithmetic and bitwise operators of operator_funcs (doc 2.2) over int64.
+# Fallible forms return a status (0 success) and write the result through `out`.
+$const: int64 OP_OK <- 0;
+$const: int64 OP_ERR_DIV_BY_ZERO <- 1;
+$const: int64 OP_ERR_BAD_SHIFT <- 2;
+$const: int64 OP_ERR_NOT_FOUND <- 3;
+$const: int64 OP_ERR_KEY_ERROR <- 4;
+$const: int64 OP_ERR_INDEX_RANGE <- 5;
+$const: int64 OP_ERR_NO_FIELD <- 6;
+$const: int64 OP_ERR_NO_METHOD <- 7;
+$const: int64 OP_ERR_OVERFLOW <- 8;
+
+$fn:"op_add"(int64 a, int64 b) -> int64 { $ret a + b; }
+$fn:"op_sub"(int64 a, int64 b) -> int64 { $ret a - b; }
+$fn:"op_mul"(int64 a, int64 b) -> int64 { $ret a * b; }
+$fn:"op_neg"(int64 a) -> int64 { $ret 0 - a; }
+$fn:"op_pos"(int64 a) -> int64 { $ret a; }
+$fn:"op_abs"(int64 a) -> int64 { $if (a < 0) { $ret 0 - a; } $ret a; }
+$fn:"op_invert"(int64 a) -> int64 { $ret (0 - a) - 1; }
+$fn:"op_inv"(int64 a) -> int64 { $ret op_invert(a); }
+$fn:"op_bit_and"(int64 a, int64 b) -> int64 { $ret a & b; }
+$fn:"op_bit_or"(int64 a, int64 b) -> int64 { $ret a | b; }
+$fn:"op_bit_xor"(int64 a, int64 b) -> int64 { $ret a ^ b; }
+$fn:"op_index"(int64 a) -> int64 { $ret a; }
+
+# floor division, rounded toward negative infinity as in Python
+$fn:"op_floordiv"(int64 a, int64 b, &int64 out) -> int64 {
+    $if (b == 0) { $ret OP_ERR_DIV_BY_ZERO; }
+    $var: int64 q <- a // b;
+    $var: int64 r <- a - q * b;
+    $if ((r < 0 && b > 0) || (r > 0 && b < 0)) { q -= 1; }
+    *out <- q;
+    $ret OP_OK;
+}
+# remainder, the sign follows the divisor
+$fn:"op_mod"(int64 a, int64 b, &int64 out) -> int64 {
+    $if (b == 0) { $ret OP_ERR_DIV_BY_ZERO; }
+    $var: int64 q <- a // b;
+    $var: int64 r <- a - q * b;
+    $if ((r < 0 && b > 0) || (r > 0 && b < 0)) { r += b; }
+    *out <- r;
+    $ret OP_OK;
+}
+# integer power, exponent at least zero; a negative exponent has no integer result
+$fn:"op_pow"(int64 a, int64 e, &int64 out) -> int64 {
+    $if (e < 0) { $ret OP_ERR_OVERFLOW; }
+    $var: int64 r <- 1;
+    $var: int64 i <- 0;
+    $while (i < e) {
+        $if (a != 0 && op_abs(r) > 9223372036854775807 // op_abs(a)) { $ret OP_ERR_OVERFLOW; }
+        r <- r * a;
+        i += 1;
+    }
+    *out <- r;
+    $ret OP_OK;
+}
+$fn:"op_lshift"(int64 a, int64 n, &int64 out) -> int64 {
+    $if (n < 0 || n >= 63) { $ret OP_ERR_BAD_SHIFT; }
+    $var: int64 m <- 1 <&s n;
+    $if (op_abs(a) > 9223372036854775807 // m) { $ret OP_ERR_OVERFLOW; }
+    *out <- a * m;
+    $ret OP_OK;
+}
+# arithmetic right shift: floor division by two to the n
+$fn:"op_rshift"(int64 a, int64 n, &int64 out) -> int64 {
+    $if (n < 0) { $ret OP_ERR_BAD_SHIFT; }
+    $if (n >= 63) { $if (a < 0) { *out <- 0 - 1; } $else { out <- 0; } $ret OP_OK; }
+    $var: int64 d <- 1 <&s n;
+    $ret op_floordiv(a, d, out);
+}
+# float true division and matrix product need the float gate and generics
+$fn:"op_truediv"(int64 a, int64 b, &int64 out) -> int64 { $ret OP_ERR_OVERFLOW; }

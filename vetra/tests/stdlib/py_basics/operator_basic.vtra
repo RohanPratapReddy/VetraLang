@@ -1,0 +1,28 @@
+$lang: 1;
+# operator_basic : known answers for operator_funcs.
+$import: $tk::testkit;
+$import: $sc::operator_funcs;
+$buf[int64:8] a;
+$buf[int64:8] o;
+$fn:"main"() -> int64 {
+    $var: int64 r <- 0; $var: uint64 ix <- 0; $var: ItemGetter g <- op_item_getter_two(2, 1);
+    tk_init();
+    tk_check("compare", op_lt(1, 2) && op_ge(2, 2) && !op_eq(1, 2) && op_ne(1, 2));
+    tk_check("floordiv_neg", op_floordiv(0 - 7, 2, &r) == 0 && r == 0 - 4);
+    tk_check("floordiv_pos_neg", op_floordiv(7, 0 - 2, &r) == 0 && r == 0 - 4);
+    tk_check("mod_sign_divisor", op_mod(0 - 7, 3, &r) == 0 && r == 2);
+    tk_check("mod_neg_divisor", op_mod(7, 0 - 3, &r) == 0 && r == 0 - 2);
+    tk_check("div_zero", op_floordiv(1, 0, &r) == OP_ERR_DIV_BY_ZERO);
+    tk_check("pow", op_pow(3, 4, &r) == 0 && r == 81);
+    tk_check("pow_overflow", op_pow(10, 30, &r) == OP_ERR_OVERFLOW);
+    tk_check("shifts", op_lshift(3, 4, &r) == 0 && r == 48 && op_rshift(0 - 5, 1, &r) == 0 && r == 0 - 3);
+    tk_check("bad_shift", op_lshift(1, 0 - 1, &r) == OP_ERR_BAD_SHIFT);
+    tk_check("invert_abs", op_invert(5) == 0 - 6 && op_abs(0 - 9) == 9);
+    a[0] <- 5; a[1] <- 7; a[2] <- 5;
+    tk_check("count_contains", op_count_of(a[0:3], 5) == 2 && op_contains(a[0:3], 7) && !op_contains(a[0:3], 9));
+    tk_check("index_of", op_index_of(a[0:3], 7, &ix) == 0 && ix == 1 && op_index_of(a[0:3], 9, &ix) == OP_ERR_NOT_FOUND);
+    tk_check("get_item", op_get_item(a[0:3], 2, &r) == 0 && r == 5 && op_get_item(a[0:3], 3, &r) == OP_ERR_INDEX_RANGE);
+    tk_check("concat", op_concat(a[0:2], a[1:3], o[0:8]) == 0 && o[3] == 5 && o[2] == 7);
+    tk_check("item_getter", op_item_getter_call(&g, a[0:3], o[0:2]) == 0 && o[0] == 5 && o[1] == 7);
+    $ret tk_finish();
+}

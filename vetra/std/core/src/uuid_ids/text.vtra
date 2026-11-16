@@ -1,0 +1,74 @@
+$lang: 1;
+# text.vtra : hex, canonical and urn text of Uuid and the parser (doc 2.3). Writers take an output slice of exactly the needed size or more: hex 32, canonical 36, urn 45.
+$import: ./model;
+$fn:"uuid_hex_digit"(uint64 n) -> uint8 {
+    $if (n < 10) { $ret ('0' as uint64 + n) as uint8; }
+    $ret ('a' as uint64 + n - 10) as uint8;
+}
+$fn:"uuid_put_hex"(&[uint8] out, uint64 at, uint64 v, uint64 digits) {
+    $var: uint64 i <- 0;
+    $while (i < digits) {
+        out[at + i] <- uuid_hex_digit((v >&s ((digits - 1 - i) * 4)) & 0xF);
+        i += 1;
+    }
+    $ret;
+}
+$fn:"uuid_hex"(&Uuid u, &[uint8] out) -> int64 {
+    $if (out.len < 32) { $ret UUID_ERR_BAD_LENGTH; }
+    uuid_put_hex(out, 0, u.hi, 16);
+    uuid_put_hex(out, 16, u.lo, 16);
+    $ret UUID_OK;
+}
+$fn:"uuid_to_str"(&Uuid u, &[uint8] out) -> int64 {
+    $if (out.len < 36) { $ret UUID_ERR_BAD_LENGTH; }
+    uuid_put_hex(out, 0, u.hi >&s 32, 8);
+    out[8] <- '-' as uint8;
+    uuid_put_hex(out, 9, (u.hi >&s 16) & 0xFFFF, 4);
+    out[13] <- '-' as uint8;
+    uuid_put_hex(out, 14, u.hi & 0xFFFF, 4);
+    out[18] <- '-' as uint8;
+    uuid_put_hex(out, 19, u.lo >&s 48, 4);
+    out[23] <- '-' as uint8;
+    uuid_put_hex(out, 24, u.lo & 0xFFFFFFFFFFFF, 12);
+    $ret UUID_OK;
+}
+$fn:"uuid_urn"(&Uuid u, &[uint8] out) -> int64 {
+    $if (out.len < 45) { $ret UUID_ERR_BAD_LENGTH; }
+    $var: str p <- "urn:uuid:";
+    $var: uint64 i <- 0;
+    $while (i < 9) { out[i] <- p[i]; i += 1; }
+    $ret uuid_to_str(u, out[9:45]);
+}
+$fn:"uuid_from_hex_digit"(uint8 c) -> int64 {
+    $if (c >= '0' as uint8 && c <= '9' as uint8) { $ret (c - '0' as uint8) as int64; }
+    $if (c >= 'a' as uint8 && c <= 'f' as uint8) { $ret (c - 'a' as uint8) as int64 + 10; }
+    $if (c >= 'A' as uint8 && c <= 'F' as uint8) { $ret (c - 'A' as uint8) as int64 + 10; }
+    $ret 0 - 1;
+}
+# UUID(hex=...): a leading "urn:uuid:", braces and hyphens are dropped, then exactly 32 hex digits are required
+$fn:"uuid_from_hex"(&[uint8] s, &Uuid out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $var: int64 d <- 0;
+    $var: str prefix <- "urn:uuid:";
+    $var: bool has <- s.len >= 9;
+    $while (has && i < 9) { $if (s[i] != prefix[i]) { has <- false; } i += 1; }
+    i <- 0;
+    $if (has) { i <- 9; }
+    $while (i < s.len) {
+        $if (s[i] == '-' as uint8 || s[i] == '{' as uint8 || s[i] == '}' as uint8) { i += 1; }
+        $else {
+            d <- uuid_from_hex_digit(s[i]);
+            $if (d < 0 || n >= 32) { $ret UUID_ERR_BAD_HEX; }
+            $if (n < 16) { hi <- (hi <&s 4) | (d as uint64); } $else { lo <- (lo <&s 4) | (d as uint64); }
+            n += 1;
+            i += 1;
+        }
+    }
+    $if (n != 32) { $ret UUID_ERR_BAD_HEX; }
+    out.hi <- hi;
+    out.lo <- lo;
+    $ret UUID_OK;
+}
