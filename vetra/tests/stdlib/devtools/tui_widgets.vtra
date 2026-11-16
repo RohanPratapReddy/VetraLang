@@ -1,0 +1,19 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sd::devtools_tui;
+$buf[uint8:256] ob;
+$static: TuiLabel lb;
+$static: TuiProgress pg;
+$static: TuiRule ru;
+$fn:"main"() -> int64 {
+    tk_init();
+    lb.text <- "hello world";
+    pg.done <- 3; pg.total <- 8;
+    ru.height <- 2; ru.ch <- 45;
+    tk_u64(tui_render_all[TuiLabel](&lb, ob[0:256], 8)); tk_bytes(ob[0:9]);
+    tk_u64(tui_render_all[TuiProgress](&pg, ob[0:256], 20)); tk_bytes(ob[0:21]);
+    pg.done <- 8; tk_u64(tui_render_all[TuiProgress](&pg, ob[0:256], 12)); tk_bytes(ob[0:13]);
+    tk_u64(tui_render_all[TuiRule](&ru, ob[0:256], 5)); tk_bytes(ob[0:12]);
+    tk_u64(tui_render_all[TuiRule](&ru, ob[0:8], 5)); tk_nl();
+    $ret tk_finish();
+}

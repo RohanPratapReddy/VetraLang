@@ -1,0 +1,29 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sb::backend_workers;
+$buf[int64:8] a;
+$buf[int64:8] b;
+$buf[float64:8] sc;
+$fn:"sumc"(&[int64] s) -> int64 {
+    $var: uint64 i <- 0; $var: int64 t <- 0;
+    $while (i < s.len) { t <- t + s[i]; i += 1; }
+    $ret t;
+}
+$fn:"main"() -> int64 {
+    $var: int64 k <- 10;
+    $var: int64 r <- 0;
+    $var: uint64 i <- 0;
+    tk_init();
+    a[0] <- 1; a[1] <- 2; a[2] <- 3; a[3] <- 4; a[4] <- 5;
+    r <- bwk_canvas_chain(3, |int64 x| -> int64 x + k, |int64 y| -> int64 y * 2); tk_i64(r);
+    tk_i64(bwk_canvas_map(a[0:5], b[0:8], |int64 x| -> int64 x * k)); tk_i64(b[4]);
+    tk_i64(bwk_canvas_chord(a[0:5], |int64 x| -> int64 x * x, |int64 p, int64 q| -> int64 p + q, 0));
+    tk_i64(bwk_canvas_chunks(a[0:5], 2, |&[int64] s| -> int64 sumc(s), b[0:8])); tk_i64(b[0]); tk_i64(b[1]); tk_i64(b[2]); tk_nl();
+    tk_i64(bwk_canvas_map(a[0:5], b[0:2], |int64 x| -> int64 x)); tk_i64(bwk_canvas_chunks(a[0:5], 0, |&[int64] s| -> int64 sumc(s), b[0:8])); tk_nl();
+    tk_u64((bwk_ln(2.718281828459045) * 1000000.0) as uint64); tk_u64((bwk_ln(10.0) * 1000000.0) as uint64); tk_u64((bwk_ln(0.5) * -1000000.0) as uint64); tk_nl();
+    tk_i64(bwk_bm25_scan("the cat sat\nthe dog\ncat cat cat dog\n", "CAT", sc[0:8]));
+    $while (i < 3) { tk_u64((sc[i] * 10000.0) as uint64); i += 1; }
+    tk_nl();
+    tk_i64(bwk_bm25_scan("x", "", sc[0:8]));
+    $ret tk_finish();
+}

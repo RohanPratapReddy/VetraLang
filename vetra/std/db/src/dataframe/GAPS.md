@@ -4,7 +4,7 @@ Rigorous tests still to write: pandas parity corpus (sort stability, group order
 
 | Section | Status | Notes |
 | :--- | :--- | :--- |
-| 2 dtypes, nulls | subset | int64, text, bool, null; no floats, decimals, categoricals, timestamps, time zones |
+| 2 dtypes, nulls | subset | int64, text, bool, null; float64 only as the separate `DfFloatCol` (floatcol part: push, parse, fixed point text, sum mean min max var std; sample variance); not yet a `DfFrame` dtype (no bit cast between float64 and the int64 slots); no decimals, categoricals, timestamps, time zones |
 | 3 indexes | blocked | implicit range index only |
 | 4 Series, 5 DataFrame | subset | construct, select, head, tail, take, filter, sort (multi key, stable, nulls last), dropna, derived column, cumsum, statistics |
 | 6 indexers, query/eval | blocked | no expression engine; filters are column-op-scalar |

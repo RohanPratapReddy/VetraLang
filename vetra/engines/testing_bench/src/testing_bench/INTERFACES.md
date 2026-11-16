@@ -11,3 +11,4 @@ Import `$import: $en::testing_bench;` with roots `en` (`engines/testing_bench/sr
 | stubs | `tb_run_suite/bench/fuzz`, `tb_verify`, `tb_cycle_counter` |
 
 Enums are `$const` values with a name function; `Result[T, E]` is an `int64` status with out parameters (no payload enums at this language level).
+Part `fstats` (float64 statistics) needs `$lang: 6`; its unit builds at level nine (see tests/engines/testing_bench/build_unit.sh).

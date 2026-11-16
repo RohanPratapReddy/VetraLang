@@ -10,4 +10,5 @@
 | 4.1 braille canvas | subset | dot bit and code point |
 | 5.1 layout solver | subset | length, percentage, min, fill; no ratio, max, flex, spacing |
 | 1, 2, 7, 8 session, input parser, runtime, vt | blocked | needs termios, async; stubs |
-| 6 widget suite, 9 console, 10 snapshot tests, 19 curses layer | blocked | needs traits, styled text values |
+| 6 widget suite | subset | `TuiWidget` trait with label, progress, rule and generic `tui_render_all[T: TuiWidget]` (widgets part, level eight); table, tree, input widgets and styled text blocked |
+| 9 console, 10 snapshot tests, 19 curses layer | blocked | need styled text values, terminal |

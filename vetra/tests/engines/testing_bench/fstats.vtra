@@ -1,0 +1,19 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $en::testing_bench;
+$buf[float64:8] smp;
+$buf[float64:8] scr;
+$buf[uint64:4] bins;
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0;
+    tk_init();
+    smp[0] <- 4.0; smp[1] <- 1.0; smp[2] <- 3.0; smp[3] <- 2.0; smp[4] <- 10.0;
+    tk_u64(tb_fmean(smp[0:8], 5) as uint64); tk_u64((tb_fstddev(smp[0:8], 5) * 1000.0) as uint64); tk_nl();
+    tk_u64((tb_fpercentile(smp[0:8], 5, 50.0, scr[0:8]) * 100.0) as uint64); tk_u64((tb_fpercentile(smp[0:8], 5, 90.0, scr[0:8]) * 100.0) as uint64);
+    tk_u64((tb_fpercentile(smp[0:8], 4, 25.0, scr[0:8]) * 100.0) as uint64); tk_nl();
+    tb_fhistogram(smp[0:8], 5, 0.0, 12.0, bins[0:4]);
+    $while (i < 4) { tk_u64(bins[i]); i += 1; }
+    tk_nl();
+    tk_check("regress up", tb_fregress(100.0, 111.0, 10.0)); tk_check("regress flat", !tb_fregress(100.0, 109.5, 10.0)); tk_check("regress zero", tb_fregress(0.0, 1.5, 10.0));
+    $ret tk_finish();
+}

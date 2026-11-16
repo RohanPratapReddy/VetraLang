@@ -1,0 +1,175 @@
+$lang: 6;
+# floatcol.vtra : float64 columns (doc section 2 dtype float64) over caller storage: construction, decimal text in and out, statistics.
+#   $struct:DfFloatCol { data valid n }       data holds float64 cells, valid one byte per cell (0 = null); n is the row count
+#   dfl_init(&DfFloatCol c, &[float64] data, &[uint8] valid)
+#   dfl_push(&DfFloatCol c, float64 v) -> int64, dfl_push_null(&DfFloatCol c) -> int64     ERR_DF_RESOURCE_EXHAUSTED when full
+#   dfl_get(&DfFloatCol c, uint64 row, &float64 out) -> int64    ERR_DF_INDEX_OUT_OF_BOUNDS, ERR_DF_VALUE for a null cell
+#   dfl_from_int(&DfFrame f, uint64 col, &DfFloatCol out) -> int64       DF_INT or DF_BOOL column cast to float64 (nulls stay null)
+#   dfl_parse(&[uint8] s, &float64 out) -> int64         [-]digits[.digits], at most fifteen mantissa digits and twenty two decimals; ERR_DF_PARSE
+#   dfl_put(&DbSink out, float64 v, uint64 decimals)     fixed point text, half away from zero, decimals at most 15; NaN and infinities print nan, inf, -inf
+#   dfl_stat(&DfFloatCol c, uint64 which, &float64 out) -> int64
+#       which DFL_SUM 1, DFL_MEAN 2, DFL_MIN 3, DFL_MAX 4, DFL_VAR 5 (sample, ddof 1), DFL_STD 6, DFL_COUNT 7; no values: ERR_DF_EMPTY_DATA; var and std need two values
+
+$import: $sd::db_core;
+$import: ./errors;
+$import: ./frame;
+
+$const: uint64 DFL_SUM <- 1;
+$const: uint64 DFL_MEAN <- 2;
+$const: uint64 DFL_MIN <- 3;
+$const: uint64 DFL_MAX <- 4;
+$const: uint64 DFL_VAR <- 5;
+$const: uint64 DFL_STD <- 6;
+$const: uint64 DFL_COUNT <- 7;
+
+$struct:DfFloatCol {
+    &[float64] data;
+    &[uint8] valid;
+    uint64 n;
+}
+
+$fn:"dfl_init"(&DfFloatCol c, &[float64] data, &[uint8] valid) {
+    c.data <- data; c.valid <- valid; c.n <- 0;
+    $ret;
+}
+
+$fn:"dfl_push"(&DfFloatCol c, float64 v) -> int64 {
+    $if (c.n >= c.data.len || c.n >= c.valid.len) { $ret ERR_DF_RESOURCE_EXHAUSTED as int64 * -1; }
+    c.data[c.n] <- v; c.valid[c.n] <- 1; c.n += 1;
+    $ret 0;
+}
+
+$fn:"dfl_push_null"(&DfFloatCol c) -> int64 {
+    $if (c.n >= c.data.len || c.n >= c.valid.len) { $ret ERR_DF_RESOURCE_EXHAUSTED as int64 * -1; }
+    c.data[c.n] <- 0.0; c.valid[c.n] <- 0; c.n += 1;
+    $ret 0;
+}
+
+$fn:"dfl_get"(&DfFloatCol c, uint64 row, &float64 out) -> int64 {
+    $if (row >= c.n) { $ret ERR_DF_INDEX_OUT_OF_BOUNDS as int64 * -1; }
+    $if (c.valid[row] == 0) { $ret ERR_DF_VALUE as int64 * -1; }
+    *out <- c.data[row];
+    $ret 0;
+}
+
+$fn:"dfl_from_int"(&DfFrame f, uint64 col, &DfFloatCol out) -> int64 {
+    $var: uint64 r <- 0;
+    $var: int64 e <- 0;
+    $if (col >= f.ncols) { $ret ERR_DF_KEY_NOT_FOUND as int64 * -1; }
+    $if (f.cols[col].dtype != DF_INT && f.cols[col].dtype != DF_BOOL) { $ret ERR_DF_DTYPE_CAST as int64 * -1; }
+    $while (r < f.nrows) {
+        $if (df_is_null(f, col, r)) { e <- dfl_push_null(out); }
+        $else { e <- dfl_push(out, df_get_int(f, col, r) as float64); }
+        $if (e < 0) { $ret e; }
+        r += 1;
+    }
+    $ret 0;
+}
+
+$fn:"dfl_pow10"(uint64 k) -> float64 {
+    $var: float64 p <- 1.0;
+    $var: uint64 i <- 0;
+    $while (i < k) { p <- p * 10.0; i += 1; }
+    $ret p;
+}
+
+$fn:"dfl_parse"(&[uint8] s, &float64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: bool neg <- false;
+    $var: uint64 mant <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 dec <- 0;
+    $var: bool dot <- false;
+    $var: uint64 seen <- 0;
+    $var: float64 v <- 0.0;
+    $if (s.len > 0 && s[0] == 45) { neg <- true; i <- 1; }
+    $while (i < s.len) {
+        $var: uint64 ch <- s[i] as uint64;
+        $if (ch == 46) {
+            $if (dot) { $ret ERR_DF_PARSE as int64 * -1; }
+            dot <- true;
+        } $else {
+            $if (ch < 48 || ch > 57 || digits >= 15) { $ret ERR_DF_PARSE as int64 * -1; }
+            $if (mant > 0 || ch != 48) { digits += 1; }
+            mant <- mant * 10 + (ch - 48);
+            seen += 1;
+            $if (dot) { dec += 1; }
+        }
+        i += 1;
+    }
+    $if (dec > 22 || seen == 0) { $ret ERR_DF_PARSE as int64 * -1; }
+    v <- (mant as float64) / dfl_pow10(dec);
+    $if (neg) { v <- -v; }
+    *out <- v;
+    $ret 0;
+}
+
+$fn:"dfl_put"(&DbSink out, float64 v, uint64 decimals) {
+    $var: float64 a <- fabs(v);
+    $var: float64 sc <- 1.0;
+    $var: uint64 d <- decimals;
+    $var: uint64 q <- 0;
+    $var: uint64 ip <- 0;
+    $var: uint64 fp <- 0;
+    $var: uint64 p <- 1;
+    $var: uint64 i <- 0;
+    $var: uint64 z <- 0;
+    $if (v != v) { dbs_str(out, "nan"); $ret; }
+    $if (a > 1000000000000.0) {
+        $if (v < 0.0) { dbs_str(out, "-inf"); } $else { dbs_str(out, "inf"); }
+        $ret;
+    }
+    $if (d > 6) { d <- 6; }
+    sc <- dfl_pow10(d);
+    q <- (a * sc + 0.5) as uint64;
+    i <- 0;
+    $while (i < d) { p <- p * 10; i += 1; }
+    ip <- q // p; fp <- q % p;
+    $if (v < 0.0 && q != 0) { dbs_byte(out, 45); }
+    dbs_u64(out, ip);
+    $if (d > 0) {
+        dbs_byte(out, 46);
+        z <- p // 10;
+        $while (z > 1 && fp < z) { dbs_byte(out, 48); z <- z // 10; }
+        $if (d > 0 && fp == 0) { dbs_byte(out, 48); } $else { dbs_u64(out, fp); }
+    }
+    $ret;
+}
+
+$fn:"dfl_stat"(&DfFloatCol c, uint64 which, &float64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 cnt <- 0;
+    $var: float64 sum <- 0.0;
+    $var: float64 mn <- 0.0;
+    $var: float64 mx <- 0.0;
+    $var: float64 mean <- 0.0;
+    $var: float64 ss <- 0.0;
+    $var: float64 dv <- 0.0;
+    $while (i < c.n) {
+        $if (c.valid[i] != 0) {
+            $var: float64 x <- c.data[i];
+            $if (cnt == 0) { mn <- x; mx <- x; }
+            $if (x < mn) { mn <- x; }
+            $if (x > mx) { mx <- x; }
+            sum <- sum + x; cnt += 1;
+        }
+        i += 1;
+    }
+    $if (which == DFL_COUNT) { *out <- cnt as float64; $ret 0; }
+    $if (which < DFL_SUM || which > DFL_STD) { $ret ERR_DF_VALUE as int64 * -1; }
+    $if (cnt == 0) { $ret ERR_DF_EMPTY_DATA as int64 * -1; }
+    $if (which == DFL_SUM) { *out <- sum; $ret 0; }
+    $if (which == DFL_MIN) { *out <- mn; $ret 0; }
+    $if (which == DFL_MAX) { *out <- mx; $ret 0; }
+    mean <- sum / (cnt as float64);
+    $if (which == DFL_MEAN) { *out <- mean; $ret 0; }
+    $if (cnt < 2) { $ret ERR_DF_EMPTY_DATA as int64 * -1; }
+    i <- 0;
+    $while (i < c.n) {
+        $if (c.valid[i] != 0) { dv <- c.data[i] - mean; ss <- ss + dv * dv; }
+        i += 1;
+    }
+    ss <- ss / ((cnt - 1) as float64);
+    $if (which == DFL_VAR) { *out <- ss; } $else { *out <- sqrt(ss); }
+    $ret 0;
+}
