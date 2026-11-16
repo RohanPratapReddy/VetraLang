@@ -14,3 +14,5 @@ Facade `../cli_args.vtra`, parts here. Import `$import: $sc::cli_args;` or `$std
 | `ARG_*` types | `CLI_T_*`; actions `CLI_A_*`; nargs `CLI_N_*` |
 
 Detail of each signature: header comment of its part.
+
+`numbers` (level 6): `cli_parse_float`, `cli_float_to_scaled`, `cli_float_value`; `CLI_T_FLOAT` is accepted by add_argument and optparse checks.

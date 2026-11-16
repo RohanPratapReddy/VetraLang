@@ -9,3 +9,5 @@ Rigorous tests still to write: every error code of the band produced by its real
 | 4 to 5 concepts, subsumption | blocked | traits and generics |
 | 6 state machine | blocked | `$stmac` |
 | 8.3 RttiError | done | numbers and names |
+
+| 4 to 5 concepts (`traits`, level 8) | subset | traits Eq, Ord, Default, Numeric with impls for int64, uint64 and float64 and bounded generics concept_max, concept_min, concept_contains, concept_sum, concept_dot; supertraits, subsumption, blanket impls and dyn are not built in the compiler |

@@ -1,0 +1,65 @@
+$lang: 8;
+# generic.vtra : the closure algorithms over any element type (doc 2.4, 2.5, 4): map, filter, fold, any, all, count_if, find_if, for_each, accumulate and zip_with into caller slices. Statuses 0 ok, positive ITER_E_RANGE for a short destination.
+$fn:"iter_map_into"[T, U](&[T] s, &[U] dst, fn(T) -> U f) -> int64 {
+    $if (dst.len < s.len) { $ret 1; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { dst[i] <- f(s[i]); i += 1; }
+    $ret 0;
+}
+# keeps the items for which pred is true; returns the count kept, or -1 for a short destination
+$fn:"iter_filter_into"[T](&[T] s, &[T] dst, fn(T) -> bool pred) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $while (i < s.len) {
+        $if (pred(s[i])) { $if (k >= dst.len) { $ret -1; } dst[k] <- s[i]; k += 1; }
+        i += 1;
+    }
+    $ret k as int64;
+}
+$fn:"iter_fold"[T, A](&[T] s, A init, fn(A, T) -> A f) -> A {
+    $var: A acc <- init; $var: uint64 i <- 0;
+    $while (i < s.len) { acc <- f(acc, s[i]); i += 1; }
+    $ret acc;
+}
+$fn:"iter_any_by"[T](&[T] s, fn(T) -> bool pred) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (pred(s[i])) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"iter_all_by"[T](&[T] s, fn(T) -> bool pred) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (!pred(s[i])) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"iter_count_by"[T](&[T] s, fn(T) -> bool pred) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < s.len) { $if (pred(s[i])) { n += 1; } i += 1; }
+    $ret n;
+}
+# index of the first match, or s.len
+$fn:"iter_find_by"[T](&[T] s, fn(T) -> bool pred) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (pred(s[i])) { $ret i; } i += 1; }
+    $ret s.len;
+}
+$fn:"iter_for_each_by"[T](&[T] s, fn(T) -> void f) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { f(s[i]); i += 1; }
+    $ret;
+}
+$fn:"iter_zip_with_into"[A, B, C](&[A] a, &[B] b, &[C] dst, fn(A, B) -> C f) -> int64 {
+    $var: uint64 n <- a.len;
+    $if (b.len < n) { n <- b.len; }
+    $if (dst.len < n) { $ret 1; }
+    $var: uint64 i <- 0;
+    $while (i < n) { dst[i] <- f(a[i], b[i]); i += 1; }
+    $ret 0;
+}
+# running fold: dst[i] = f(dst[i - 1], s[i]) with dst[0] = s[0]
+$fn:"iter_scan_into"[T](&[T] s, &[T] dst, fn(T, T) -> T f) -> int64 {
+    $if (dst.len < s.len) { $ret 1; }
+    $var: uint64 i <- 1;
+    $if (s.len == 0) { $ret 0; }
+    dst[0] <- s[0];
+    $while (i < s.len) { dst[i] <- f(dst[i - 1], s[i]); i += 1; }
+    $ret 0;
+}

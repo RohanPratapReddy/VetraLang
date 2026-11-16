@@ -1,4 +1,4 @@
-$lang: 1;
+$lang: 6;
 # cli_args/parser.vtra : the argparse engine over caller storage (doc 4.1, 4.3, 4.4, 4.5). Arguments are one zero separated text (see text.vtra).
 #   CliArg { kind (CLI_K_OPT or CLI_K_POS), flag_a, flag_b (option strings, empty when unused), dest, action, nargs, vtype, required, help, metavar, choices ("a,b,c"),
 #            has_default, def_int, def_text, const_int, group (mutually exclusive group id, zero none) }
@@ -11,6 +11,7 @@ $lang: 1;
 #   Boolean optional: option string flag_b "--x" also accepts "--no-x".  Abbreviations of long options obey allow_abbrev (ambiguity: CLI_E_AMBIGUOUS_OPTION).
 $import: ./errors;
 $import: ./text;
+$import: ./numbers;
 $import: ./consts;
 
 $const: uint64 CLI_K_OPT <- 0;
@@ -89,7 +90,6 @@ $fn:"cli_add_argument"(&CliParser p, &[CliArg] tbl, &CliArg spec) -> int64 {
     $var: uint64 i <- 0;
     $if (p.count >= tbl.len) { $ret CLI_E_PARSE; }
     $if (spec.action > CLI_A_PARSERS) { $ret CLI_E_BAD_ACTION; }
-    $if (spec.vtype == CLI_T_FLOAT) { $ret CLI_E_TYPE_UNAVAILABLE; }
     $if (spec.dest.len == 0) { $ret CLI_E_BAD_DEST; }
     $if (spec.action == CLI_A_STORE && spec.nargs == 0) { $ret CLI_E_BAD_NARGS; }
     $if (spec.kind == CLI_K_POS && spec.nargs == 0) { $ret CLI_E_BAD_NARGS; }
@@ -160,7 +160,7 @@ $fn:"cli_convert"(&CliArg a, &[uint8] text, &CliNum n) -> int64 {
     $if (a.vtype == CLI_T_INT) { $ret cli_parse_int(text, n); }
     $if (a.vtype == CLI_T_UINT) { $ret cli_parse_uint(text, n); }
     $if (a.vtype == CLI_T_BOOL) { $ret cli_parse_bool(text, n); }
-    $if (a.vtype == CLI_T_FLOAT) { $ret CLI_E_TYPE_UNAVAILABLE; }
+    $if (a.vtype == CLI_T_FLOAT) { $var: float64 fv <- 0.0; $var: int64 fs <- cli_parse_float(text, &fv); $if (fs == 0) { n.v <- cli_float_to_scaled(fv); } $ret fs; }
     $ret 0;
 }
 

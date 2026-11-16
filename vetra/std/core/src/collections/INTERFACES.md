@@ -48,3 +48,5 @@ Documents: `std-collections-library.md` (the hardware containers), `std-collecti
 * `DoublyList` splice and merge refuse lists with different allocator states (`ERR_STL_ALLOCATOR_MISMATCH`, 14084); `sort` is a stable merge sort that relinks nodes and allocates nothing.
 * The `Bitset` keeps the bits above its size at zero, `shift_left` moves bit `i` to `i + n` (the std::bitset `<<`).
 * Everything is single threaded: plain loads and stores (see `sync/GAPS.md` for the atomic rung). The `RingBuffer` keeps the Vyukov cell layout so its bodies become atomic operations without a layout change.
+
+`generic` (level 8): `GVec[T]` (`gvec_over/push/pop/get/insert/remove/find_by/retain/sort_by/for_each`), `GRing[T]` (`gring_over/push_back/push_front/pop_front/pop_back/get`); statuses 0, 1 empty or range, 2 full.

@@ -1,0 +1,60 @@
+$lang: 8;
+# generic.vtra : sort_by, stable merge sort and binary_search_by over any element type with closures (doc 2.1, 2.2). `less` is the strict order; the caller passes scratch of at least the same length.
+$fn:"algo_insertion_sort_by"[T](&[T] a, fn(T, T) -> bool less) {
+    $var: uint64 i <- 1; $var: uint64 j <- 0; $var: T v <- a[0];
+    $if (a.len < 2) { $ret; }
+    $while (i < a.len) {
+        v <- a[i]; j <- i;
+        $while (j > 0 && less(v, a[j - 1])) { a[j] <- a[j - 1]; j -= 1; }
+        a[j] <- v;
+        i += 1;
+    }
+    $ret;
+}
+# stable top down merge sort; returns 1 when scratch is too short
+$fn:"algo_sort_by"[T](&[T] a, &[T] scratch, fn(T, T) -> bool less) -> int64 {
+    $if (scratch.len < a.len) { $ret 1; }
+    $var: uint64 width <- 1; $var: uint64 lo <- 0; $var: uint64 mid <- 0; $var: uint64 hi <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0;
+    $while (width < a.len) {
+        lo <- 0;
+        $while (lo < a.len) {
+            mid <- lo + width; hi <- lo + 2 * width;
+            $if (mid > a.len) { mid <- a.len; }
+            $if (hi > a.len) { hi <- a.len; }
+            i <- lo; j <- mid; k <- lo;
+            $while (i < mid && j < hi) {
+                $if (less(a[j], a[i])) { scratch[k] <- a[j]; j += 1; } $else { scratch[k] <- a[i]; i += 1; }
+                k += 1;
+            }
+            $while (i < mid) { scratch[k] <- a[i]; i += 1; k += 1; }
+            $while (j < hi) { scratch[k] <- a[j]; j += 1; k += 1; }
+            lo <- hi;
+        }
+        i <- 0;
+        $while (i < a.len) { a[i] <- scratch[i]; i += 1; }
+        width <- width * 2;
+    }
+    $ret 0;
+}
+$fn:"algo_is_sorted_by"[T](&[T] a, fn(T, T) -> bool less) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < a.len) { $if (less(a[i], a[i - 1])) { $ret false; } i += 1; }
+    $ret true;
+}
+# cmp(x) is negative when x sorts before the target, zero on a hit, positive after; returns 1 and sets *at to the hit, else 0 and *at to the insertion point
+$fn:"algo_binary_search_by"[T](&[T] a, fn(T) -> int64 cmp, &uint64 at) -> int64 {
+    $var: uint64 l <- 0; $var: uint64 h <- a.len; $var: uint64 mid <- 0; $var: int64 c <- 0;
+    $while (l < h) {
+        mid <- l + (h - l) // 2; c <- cmp(a[mid]);
+        $if (c == 0) { *at <- mid; $ret 1; }
+        $if (c < 0) { l <- mid + 1; } $else { h <- mid; }
+    }
+    *at <- l;
+    $ret 0;
+}
+# index of the smallest element under less
+$fn:"algo_min_by"[T](&[T] a, fn(T, T) -> bool less) -> uint64 {
+    $var: uint64 i <- 1; $var: uint64 m <- 0;
+    $while (i < a.len) { $if (less(a[i], a[m])) { m <- i; } i += 1; }
+    $ret m;
+}

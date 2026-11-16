@@ -1,0 +1,89 @@
+$lang: 8;
+# generic.vtra : typed containers over any element type T (doc 1 to 2, 5): GVec[T] over a caller buffer, GRing[T] ring over a caller buffer, with closure based find, retain, sort and for_each. The stamped containers stay for existing callers.
+# Statuses: 0 ok, 1 empty or out of range, 2 full (fixed capacity = buffer length).
+$struct: GVec[T] { &[T] buf; uint64 len; }
+$fn:"gvec_over"[T](&GVec[T] v, &[T] buf) { v.buf <- buf; v.len <- 0; $ret; }
+$fn:"gvec_push"[T](&GVec[T] v, T x) -> int64 {
+    $if (v.len >= v.buf.len) { $ret 2; }
+    v.buf[v.len] <- x; v.len += 1;
+    $ret 0;
+}
+$fn:"gvec_pop"[T](&GVec[T] v, &T out) -> int64 {
+    $if (v.len == 0) { $ret 1; }
+    v.len -= 1; *out <- v.buf[v.len];
+    $ret 0;
+}
+$fn:"gvec_get"[T](&GVec[T] v, uint64 i, &T out) -> int64 {
+    $if (i >= v.len) { $ret 1; }
+    *out <- v.buf[i];
+    $ret 0;
+}
+$fn:"gvec_insert"[T](&GVec[T] v, uint64 at, T x) -> int64 {
+    $if (at > v.len) { $ret 1; }
+    $if (v.len >= v.buf.len) { $ret 2; }
+    $var: uint64 i <- v.len;
+    $while (i > at) { v.buf[i] <- v.buf[i - 1]; i -= 1; }
+    v.buf[at] <- x; v.len += 1;
+    $ret 0;
+}
+$fn:"gvec_remove"[T](&GVec[T] v, uint64 at, &T out) -> int64 {
+    $if (at >= v.len) { $ret 1; }
+    *out <- v.buf[at];
+    $var: uint64 i <- at;
+    $while (i + 1 < v.len) { v.buf[i] <- v.buf[i + 1]; i += 1; }
+    v.len -= 1;
+    $ret 0;
+}
+$fn:"gvec_find_by"[T](&GVec[T] v, fn(T) -> bool pred) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < v.len) { $if (pred(v.buf[i])) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+$fn:"gvec_retain"[T](&GVec[T] v, fn(T) -> bool pred) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $while (i < v.len) { $if (pred(v.buf[i])) { v.buf[k] <- v.buf[i]; k += 1; } i += 1; }
+    v.len <- k;
+    $ret k;
+}
+$fn:"gvec_sort_by"[T](&GVec[T] v, fn(T, T) -> bool less) {
+    $var: uint64 i <- 1; $var: uint64 j <- 0; $var: T t <- v.buf[0];
+    $if (v.len < 2) { $ret; }
+    $while (i < v.len) {
+        t <- v.buf[i]; j <- i;
+        $while (j > 0 && less(t, v.buf[j - 1])) { v.buf[j] <- v.buf[j - 1]; j -= 1; }
+        v.buf[j] <- t; i += 1;
+    }
+    $ret;
+}
+$fn:"gvec_for_each"[T](&GVec[T] v, fn(T) -> void f) {
+    $var: uint64 i <- 0;
+    $while (i < v.len) { f(v.buf[i]); i += 1; }
+    $ret;
+}
+$struct: GRing[T] { &[T] buf; uint64 head; uint64 len; }
+$fn:"gring_over"[T](&GRing[T] r, &[T] buf) { r.buf <- buf; r.head <- 0; r.len <- 0; $ret; }
+$fn:"gring_push_back"[T](&GRing[T] r, T x) -> int64 {
+    $if (r.len >= r.buf.len) { $ret 2; }
+    r.buf[(r.head + r.len) % r.buf.len] <- x; r.len += 1;
+    $ret 0;
+}
+$fn:"gring_push_front"[T](&GRing[T] r, T x) -> int64 {
+    $if (r.len >= r.buf.len) { $ret 2; }
+    r.head <- (r.head + r.buf.len - 1) % r.buf.len; r.buf[r.head] <- x; r.len += 1;
+    $ret 0;
+}
+$fn:"gring_pop_front"[T](&GRing[T] r, &T out) -> int64 {
+    $if (r.len == 0) { $ret 1; }
+    *out <- r.buf[r.head]; r.head <- (r.head + 1) % r.buf.len; r.len -= 1;
+    $ret 0;
+}
+$fn:"gring_pop_back"[T](&GRing[T] r, &T out) -> int64 {
+    $if (r.len == 0) { $ret 1; }
+    r.len -= 1; *out <- r.buf[(r.head + r.len) % r.buf.len];
+    $ret 0;
+}
+$fn:"gring_get"[T](&GRing[T] r, uint64 i, &T out) -> int64 {
+    $if (i >= r.len) { $ret 1; }
+    *out <- r.buf[(r.head + i) % r.buf.len];
+    $ret 0;
+}

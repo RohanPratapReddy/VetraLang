@@ -1,0 +1,41 @@
+$lang: 9;
+# futures.vtra : cooperative futures over the compiler poll protocol (doc 3, 6): YieldNow, an async counting task, block_on, join_two, a closure based task runner. No threads: single thread polling.
+$struct: ConcYield { int64 yielded; }
+$fn:"poll"(&ConcYield f) -> int64 {
+    $if (f.yielded == 0) { f.yielded <- 1; $ret 0; }
+    $ret 1;
+}
+$fn:"conc_yield_new"() -> ConcYield { $var: ConcYield y; y.yielded <- 0; $ret y; }
+# adds 1 .. n, giving control back to the poller after every item
+$async $fn:"conc_sum_yielding"(int64 n) -> int64 {
+    $var: int64 i <- 1; $var: int64 s <- 0; $var: ConcYield y;
+    $while (i <= n) {
+        s <- s + i;
+        y.yielded <- 0;
+        $await y;
+        i <- i + 1;
+    }
+    $ret s;
+}
+# polls f to completion; returns the number of pending polls
+$fn:"conc_block_on"[F](&F f) -> int64 {
+    $var: int64 pending <- 0;
+    $while (poll(f) == 0) { pending += 1; }
+    $ret pending;
+}
+# polls both futures alternately until both are ready; returns the number of rounds
+$fn:"conc_join_two"[A, B](&A a, &B b) -> int64 {
+    $var: int64 da <- 0; $var: int64 db <- 0; $var: int64 rounds <- 0;
+    $while (da == 0 || db == 0) {
+        $if (da == 0) { da <- poll(a); }
+        $if (db == 0) { db <- poll(b); }
+        rounds += 1;
+    }
+    $ret rounds;
+}
+# single threaded scope: runs two closures in order, result is the sum of their results
+$fn:"conc_scope_run_two"(fn() -> int64 a, fn() -> int64 b) -> int64 {
+    $var: int64 x <- a();
+    $var: int64 y <- b();
+    $ret x + y;
+}

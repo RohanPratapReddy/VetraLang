@@ -11,3 +11,5 @@ Rigorous tests still to write: differential tests of the multi containers agains
 | 4 UnorderedMultiMap, UnorderedMultiSet | subset | uint64 and byte string keys; UnorderedNodeMap not built |
 | 7.2 Span, 7.3 Mdspan | subset | checked views, rank 2, three layouts |
 | 8, 9, 10, 12 | blocked | traits, `$stmac`, export lists, generics |
+
+| std-stl-containers-library#7.2 generic | done (`generic`, level 8) | `stl_span_first`, `stl_span_last`, `stl_span_subspan`, `stl_array_fill`, `stl_array_fill_by`, `stl_array_swap_with`, `stl_md_at`, `stl_md_set` over any element type |

@@ -1,0 +1,17 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sc::hooks;
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: HookChain[int64] c; $var: int64 h1 <- 0; $var: int64 h2 <- 0; $var: int64 h3 <- 0; $var: int64 o <- 0; $var: int64 k <- 3;
+    tk_i64(hook_chain_init[int64](&c, 0));
+    hook_chain_register[int64](&c, |int64 x| -> int64 x * k, 5, true, &h1);
+    hook_chain_register[int64](&c, |int64 x| -> int64 x + 1, 1, true, &h2);
+    hook_chain_register[int64](&c, |int64 x| -> int64 x - 100, 5, false, &h3);
+    tk_i64(hook_chain_dispatch[int64](&c, 10, &o)); tk_i64(o); tk_i64(c.ran); tk_nl();
+    c.policy <- 1; hook_chain_dispatch[int64](&c, 10, &o); tk_i64(o); tk_i64(c.ran);
+    c.policy <- 2; hook_chain_dispatch[int64](&c, 10, &o); tk_i64(o); tk_nl();
+    tk_i64(hook_chain_enable[int64](&c, h2, false)); c.policy <- 0; hook_chain_dispatch[int64](&c, 10, &o); tk_i64(o);
+    tk_i64(hook_chain_remove[int64](&c, h1)); tk_i64(hook_chain_remove[int64](&c, h1)); hook_chain_dispatch[int64](&c, 10, &o); tk_i64(o); tk_nl();
+    $ret tk_finish();
+}

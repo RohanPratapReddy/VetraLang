@@ -1,0 +1,40 @@
+$lang: 8;
+# dynamic.vtra : the operator forms that need floats, generics or closures (doc 2.1 to 2.5): truediv, matmul, generic comparison with a closure order, attrgetter and methodcaller as closure calls, itemgetter over any element type.
+$import: ./arith;
+$fn:"op_truediv"(int64 a, int64 b, &float64 out) -> int64 {
+    $if (b == 0) { $ret OP_ERR_DIV_BY_ZERO; }
+    *out <- (a as float64) / (b as float64);
+    $ret 0;
+}
+$fn:"op_truediv_f"(float64 a, float64 b, &float64 out) -> int64 {
+    $if (b == 0.0) { $ret OP_ERR_DIV_BY_ZERO; }
+    *out <- a / b;
+    $ret 0;
+}
+# n by n row major matrix product
+$fn:"op_matmul"(&[float64] a, &[float64] b, uint64 n, &[float64] out) -> int64 {
+    $if (a.len < n * n || b.len < n * n || out.len < n * n) { $ret OP_ERR_INDEX_RANGE; }
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0; $var: float64 s <- 0.0;
+    $while (i < n) {
+        j <- 0;
+        $while (j < n) {
+            s <- 0.0; k <- 0;
+            $while (k < n) { s <- s + a[i * n + k] * b[k * n + j]; k += 1; }
+            out[i * n + j] <- s;
+            j += 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"op_lt_by"[T](T a, T b, fn(T, T) -> bool less) -> bool { $ret less(a, b); }
+$fn:"op_le_by"[T](T a, T b, fn(T, T) -> bool less) -> bool { $ret !less(b, a); }
+$fn:"op_eq_by"[T](T a, T b, fn(T, T) -> bool less) -> bool { $ret !less(a, b) && !less(b, a); }
+# attrgetter: the closure reads the field; methodcaller: the closure takes the receiver and one argument
+$fn:"op_field_getter_call"[T, R](fn(T) -> R get, T x) -> R { $ret get(x); }
+$fn:"op_method_caller_call"[T, A, R](fn(T, A) -> R m, T x, A arg) -> R { $ret m(x, arg); }
+$fn:"op_item_at"[T](&[T] c, uint64 i, &T out) -> int64 {
+    $if (i >= c.len) { $ret OP_ERR_INDEX_RANGE; }
+    *out <- c[i];
+    $ret 0;
+}

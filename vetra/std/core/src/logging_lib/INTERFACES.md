@@ -12,3 +12,5 @@ Facade `../logging_lib.vtra`, parts here. Import `$import: $sc::logging_lib;` or
 | level and syslog constants | `LEVEL_*`, `LOG_EMERG`..`LOG_LOCAL7`, `log_level_name`, `log_level_value` |
 
 Detail of each signature: header comment of its part.
+
+`dispatch` (level 8): `log_emit[R]`, `log_emit_two[R]`: statuses 0 handled, 1 below level, 2 filtered.

@@ -8,3 +8,5 @@ Facade `../operator_funcs.vtra`; import `$import: $sc::operator_funcs;`. Level 1
 * `sequence`: concat, count_of, contains, index_of, get_item, set_item, del_item, length_hint over `&[int64]`.
 * `inplace`: `op_i*` return the new value (no mutable scalar reference); `op_iconcat` extends within capacity.
 * `getters`: `ItemGetter` record + `op_item_getter_one/two/call`.
+
+`dynamic` (level 8): `op_truediv(int64, int64, &float64)`, `op_truediv_f`, `op_matmul`, `op_lt_by`, `op_le_by`, `op_eq_by`, `op_field_getter_call`, `op_method_caller_call`, `op_item_at[T]`.

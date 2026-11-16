@@ -5,8 +5,9 @@ Rigorous tests still to write: every error code of the band produced by its real
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 2 threads | blocked | OS threads, stub answers ENOSYS |
-| 3 mutexes, 4 condition variables, atomics, futures | blocked | atomics, threads, async (see sync for the plain models) |
+| 3 futures, cooperative polling | done (`futures`, level 9) | `ConcYield`, async `conc_sum_yielding`, `conc_block_on[F]`, `conc_join_two[A, B]` over the poll protocol, `conc_scope_run_two` with closures; no scheduler or wakers |
+| 3 mutexes, 4 condition variables, atomics | blocked | atomics, threads (see sync for the plain models) |
 | 5 semaphore, latch, barrier | subset | single threaded counting models |
-| 6 executors | blocked | threads, closures |
+| 6 executors | subset | single thread closure runner only; thread pool blocked (threads) |
 | 7 state machines | blocked | `$stmac` |
 | 12.2 ConcError | done | numbers and names |

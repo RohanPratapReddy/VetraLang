@@ -1,0 +1,13 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sc::routines;
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: Arr[float64:3] a; $var: Arr[float64:3] b; $var: Arr[int64:4] r; $var: int64 base <- 100;
+    a[0] <- 1.0; a[1] <- 2.0; a[2] <- 3.0;
+    tk_i64(rtn_pipe_two[float64](a[0:3], b[0:3], |float64 x| -> float64 x * 2.0, |float64 x| -> float64 x + 0.5)); tk_i64((b[2] * 10.0) as int64);
+    tk_i64(rtn_pipe_three[float64](a[0:3], b[0:2], |float64 x| -> float64 x, |float64 x| -> float64 x, |float64 x| -> float64 x));
+    tk_i64(rtn_workers_run[int64](6, r[0:4], |uint64 k| -> int64 base + (k as int64))); tk_i64(r[3]);
+    tk_i64(rtn_workers_reduce[int64](5, 0, |uint64 k| -> int64 (k as int64) * 2, |int64 x, int64 y| -> int64 x + y)); tk_nl();
+    $ret tk_finish();
+}

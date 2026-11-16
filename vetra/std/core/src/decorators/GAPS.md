@@ -5,6 +5,6 @@ Rigorous tests still to write: every error code of the band produced by its real
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 1 to 5 `$dec` syntax, builders, hook phases | blocked | compile time expansion, closures, classes |
-| 15 Retry, RateLimit arithmetic | subset | delay with cap (no jitter: needs a generator), token bucket, parameter checks; Memoize, CircuitBreaker, Timed, Once not built |
+| 15 Retry, RateLimit, Memoize, Once, CircuitBreaker, Timed | done (`wrappers`) | higher order functions over closures: `dec_retry` (delay arithmetic, no jitter), `dec_memo_call` (32 slots), `dec_once_call`, `dec_breaker_call`, `dec_timed_call` (clock closure), `dec_rate_limited_call`; jitter needs a generator |
 | 7 state machines | blocked | `$stmac` |
 | 13.2 DecoratorError | done | numbers and names |

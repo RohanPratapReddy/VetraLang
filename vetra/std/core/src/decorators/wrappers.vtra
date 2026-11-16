@@ -1,0 +1,74 @@
+$lang: 8;
+# wrappers.vtra : the Retry, Memoize, Once, CircuitBreaker, Timed and RateLimit decorators of std-decorators-library section 15 as higher order functions over closures (the `$dec` syntax stays compile time sugar).
+# A wrapped call is a closure `fn(int64) -> int64` (argument in, result out) or `fn(int64) -> int64` returning a status for retry (0 success). Statuses 0 ok or a registered DecoratorError code.
+$import: ./errors;
+$import: ./policy;
+# calls f(attempt) up to max_tries times until it returns 0; total_delay_ms collects the backoff that a real clock would sleep (no jitter); DEC_E_RETRY_EXHAUSTED after the last failure
+$fn:"dec_retry"(fn(int64) -> int64 f, uint64 max_tries, uint64 backoff_ms, &uint64 total_delay_ms, &int64 last_status) -> int64 {
+    $var: int64 s <- dec_check_retry(max_tries);
+    $if (s != 0) { $ret s; }
+    $var: uint64 attempt <- 1; $var: int64 r <- 0;
+    *total_delay_ms <- 0;
+    $while (attempt <= max_tries) {
+        r <- f(attempt as int64);
+        *last_status <- r;
+        $if (r == 0) { $ret DEC_OK; }
+        $if (attempt < max_tries) { *total_delay_ms <- *total_delay_ms + dec_retry_delay_ms(backoff_ms, attempt); }
+        attempt += 1;
+    }
+    $ret 14065;
+}
+# memoize table over int64 keys with 32 slots (linear probing, no eviction); a full table calls through
+$struct: MemoTable { Arr[int64:32] key; Arr[int64:32] val; Arr[int64:32] used; int64 hits; int64 misses; }
+$fn:"dec_memo_init"(&MemoTable m) {
+    $var: uint64 i <- 0;
+    $while (i < 32) { m.used[i] <- 0; i += 1; }
+    m.hits <- 0; m.misses <- 0;
+    $ret;
+}
+$fn:"dec_memo_call"(&MemoTable m, int64 k, fn(int64) -> int64 f) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 free <- 32; $var: int64 v <- 0;
+    $while (i < 32) {
+        $if (m.used[i] != 0 && m.key[i] == k) { m.hits += 1; $ret m.val[i]; }
+        $if (m.used[i] == 0 && free == 32) { free <- i; }
+        i += 1;
+    }
+    m.misses += 1;
+    v <- f(k);
+    $if (free < 32) { m.used[free] <- 1; m.key[free] <- k; m.val[free] <- v; }
+    $ret v;
+}
+$struct: OnceCell { int64 done; int64 val; }
+$fn:"dec_once_call"(&OnceCell o, fn() -> int64 f) -> int64 {
+    $if (o.done == 0) { o.val <- f(); o.done <- 1; }
+    $ret o.val;
+}
+# circuit breaker: state 0 closed, 1 open; opens after `threshold` consecutive failures, a success resets; an open breaker answers DEC_E_RATE_LIMITED (the registered reject code) without calling f
+$struct: Breaker { int64 state; int64 fails; int64 threshold; }
+$fn:"dec_breaker_init"(&Breaker b, int64 threshold) -> int64 {
+    $if (threshold <= 0) { $ret DEC_E_INVALID_PARAM; }
+    b.state <- 0; b.fails <- 0; b.threshold <- threshold;
+    $ret DEC_OK;
+}
+$fn:"dec_breaker_call"(&Breaker b, fn() -> int64 f) -> int64 {
+    $if (b.state != 0) { $ret DEC_E_RATE_LIMITED; }
+    $var: int64 r <- f();
+    $if (r == 0) { b.fails <- 0; $ret 0; }
+    b.fails += 1;
+    $if (b.fails >= b.threshold) { b.state <- 1; }
+    $ret r;
+}
+# timed: elapsed time read through a clock closure around the call
+$fn:"dec_timed_call"(fn() -> uint64 clock, fn(int64) -> int64 f, int64 arg, &uint64 elapsed) -> int64 {
+    $var: uint64 t0 <- clock();
+    $var: int64 r <- f(arg);
+    *elapsed <- clock() - t0;
+    $ret r;
+}
+# rate limited call: Reject policy; f is not called when no token exists
+$fn:"dec_rate_limited_call"(&TokenBucket b, uint64 now_ms, fn(int64) -> int64 f, int64 arg, &int64 out) -> int64 {
+    $var: int64 s <- dec_bucket_acquire(b, now_ms);
+    $if (s != 0) { $ret s; }
+    *out <- f(arg);
+    $ret DEC_OK;
+}

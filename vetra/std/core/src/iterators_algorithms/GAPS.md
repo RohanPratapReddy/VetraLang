@@ -5,7 +5,7 @@ Rigorous tests still to write: differential tests of every algorithm against awk
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 2.1 iterator taxonomy | subset | category numbers and index cursors; tag structs and traits blocked (traits) |
-| 2.3 to 2.5 sources, adaptors, consumers | subset | range source with step and reverse, size arithmetic of take, skip, step_by, windows, chunks, zip_eq and exactly_one checks; lazy adaptor chains and collectors need closures and traits |
+| 2.3 to 2.5 sources, adaptors, consumers | subset | range source, size arithmetic, windows, chunks; eager closure adaptors in `generic` (map, filter, fold, any, all, count, find, for_each, zip_with, scan into caller slices); lazy adaptor chains need traits on generic instances |
 | 3 execution policies | subset | policy records and chunking arithmetic; seq and unseq run inline, par and par_unseq answer ENOSYS (no worker pool) |
 | 4.1 non-modifying | done | all names but `for_each_n`, `find_last_if`, `lexicographical_compare` returns -1, 0, 1 |
 | 4.2 modifying | subset | copy, copy_if, fill, transform, generate, replace, remove, swap_ranges, reverse, rotate, shift, unique, is_permutation; `copy_n`, `move_range`, `sample`, `shuffle` (see algo) not here |

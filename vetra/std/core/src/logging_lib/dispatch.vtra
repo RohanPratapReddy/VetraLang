@@ -1,0 +1,16 @@
+$lang: 8;
+# dispatch.vtra : filters and handlers as closures (doc 4.1, 4.6): a record of any type R goes through the logger level, the filter chain and the handlers.
+# Statuses: 0 handled, 1 below the logger level, 2 rejected by a filter; a handler status other than 0 is returned as is.
+$fn:"log_emit"[R](R rec, int64 rec_level, int64 logger_level, fn(R) -> bool filter, fn(R) -> int64 handler) -> int64 {
+    $if (rec_level < logger_level) { $ret 1; }
+    $if (!filter(rec)) { $ret 2; }
+    $ret handler(rec);
+}
+# two handlers, both called; the first nonzero status wins
+$fn:"log_emit_two"[R](R rec, int64 rec_level, int64 logger_level, fn(R) -> bool filter, fn(R) -> int64 h1, fn(R) -> int64 h2) -> int64 {
+    $if (rec_level < logger_level) { $ret 1; }
+    $if (!filter(rec)) { $ret 2; }
+    $var: int64 a <- h1(rec); $var: int64 b <- h2(rec);
+    $if (a != 0) { $ret a; }
+    $ret b;
+}

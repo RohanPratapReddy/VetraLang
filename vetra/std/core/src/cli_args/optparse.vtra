@@ -1,10 +1,11 @@
-$lang: 1;
+$lang: 6;
 # cli_args/optparse.vtra : the optparse helpers that are not the parser (doc 5). OptionParser itself runs on the argparse engine of parser.vtra (arguments added with cli_add_argument).
 #   cli_match_abbrev(&[uint8] s, &[uint8] wordmap, &CliAbbrev out) -> status  wordmap is zero separated; exact match wins, a unique prefix is accepted, else CLI_E_OPT_BAD or CLI_E_OPT_AMBIGUOUS
 #   cli_check_choice(&[uint8] choices, &[uint8] value) -> status (CLI_E_OPT_VALUE), cli_check_builtin(vtype, &[uint8] value) -> status (CLI_E_OPT_VALUE)
 #   OptParseError ids: cli_opt_error_text(status) -> str, cli_no_default() -> str, cli_suppress_help_text() -> str, cli_suppress_usage_text() -> str
 $import: ./errors;
 $import: ./text;
+$import: ./numbers;
 $import: ./consts;
 
 $struct:CliAbbrev {
@@ -38,7 +39,7 @@ $fn:"cli_check_builtin"(uint64 vtype, &[uint8] v) -> int64 {
     $if (vtype == CLI_T_INT && cli_parse_int(v, &n) != 0) { $ret CLI_E_OPT_VALUE; }
     $if (vtype == CLI_T_UINT && cli_parse_uint(v, &n) != 0) { $ret CLI_E_OPT_VALUE; }
     $if (vtype == CLI_T_BOOL && cli_parse_bool(v, &n) != 0) { $ret CLI_E_OPT_VALUE; }
-    $if (vtype == CLI_T_FLOAT) { $ret CLI_E_TYPE_UNAVAILABLE; }
+    $if (vtype == CLI_T_FLOAT) { $var: float64 fv <- 0.0; $if (cli_parse_float(v, &fv) != 0) { $ret CLI_E_OPT_VALUE; } }
     $ret 0;
 }
 

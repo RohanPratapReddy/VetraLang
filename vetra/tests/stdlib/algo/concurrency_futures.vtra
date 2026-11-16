@@ -1,0 +1,13 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sc::concurrency;
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: async__conc_sum_yielding f <- conc_sum_yielding(4);
+    $var: async__conc_sum_yielding g <- conc_sum_yielding(2);
+    $var: int64 k <- 10;
+    tk_i64(conc_block_on(&f)); tk_i64(take(&f));
+    tk_i64(conc_join_two(&g, &f)); tk_i64(take(&g)); tk_nl();
+    tk_i64(conc_scope_run_two(|| -> int64 k + 1, || -> int64 k * 2)); tk_nl();
+    $ret tk_finish();
+}

@@ -1,0 +1,17 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::pretty_print;
+$import: $sc::logging_lib;
+$buf[uint8:64] o;
+$struct: Rec { int64 lvl; int64 code; }
+$fn:"show"(str name, uint64 n) { tk_label(name); tk_bytes(o[0:n]); tk_nl(); $ret; }
+$fn:"main"() -> int64 {
+    tk_init();
+    show("a", repr_float_fixed(3.14159, 3, o[0:64])); show("b", repr_float_fixed(-0.5, 1, o[0:64])); show("c", repr_float_fixed(1234567.0, 0, o[0:64])); show("d", repr_float_fixed(0.007, 2, o[0:64]));
+    $var: Rec r; r.lvl <- 20; r.code <- 7; $var: int64 seen <- 0; $var: int64 min <- 10;
+    tk_i64(log_emit[Rec](r, 20, 30, |Rec x| -> bool true, |Rec x| -> int64 0));
+    tk_i64(log_emit[Rec](r, 20, 10, |Rec x| -> bool x.code > min, |Rec x| -> int64 0));
+    tk_i64(log_emit[Rec](r, 20, 10, |Rec x| -> bool x.code < min, |Rec x| -> int64 x.code * 2));
+    tk_i64(log_emit_two[Rec](r, 20, 10, |Rec x| -> bool true, |Rec x| -> int64 0, |Rec x| -> int64 x.code)); tk_nl();
+    $ret tk_finish();
+}

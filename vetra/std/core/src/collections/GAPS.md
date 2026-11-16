@@ -91,3 +91,5 @@ Doc example census for these documents: `tests/stdlib/collections/doc_census.sh`
 Beyond the documents: `Heap_<s>_is_heap`, `BTreeMap_<s>_validate`, `HashMap` `hm_tombstones`, `Vec_<s>_sort/dedup/binary_search/lower_bound` exist for the tests and as small conveniences; the sort is a heap sort (not stable); `DoublyList` and `ForwardList` sorts are stable.
 
 State machine struct names of the documents (all blocked-by-rung 7, not built): $state_map_idle, $state_map_probing, $state_map_load_exceeded, $state_map_allocating_table, $state_map_migrating_keys, $state_map_complete, $state_stl_empty, $state_stl_populated, $state_stl_reallocating, $state_stl_it_invalidated, $state_stl_moved_from, $state_stl_span_borrowed.
+
+Filled with the ladder (level 8): generic containers `GVec[T]` and `GRing[T]` over caller buffers with closure find, retain and sort_by are in `collections/generic.vtra`; the growable and hashed containers keep the stamped instances (allocation and traits on generic instances are not built).

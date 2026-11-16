@@ -1,0 +1,154 @@
+$lang: 8;
+# floats.vtra : float64 statistics (doc 2.1, 2.2): means, spread, correlation, kernel density with closure kernels, NormalDist as a struct with methods. Status int64 (0 ok), results through `&float64`.
+$import: ./errors;
+$struct: NormalDist { float64 mu; float64 sigma; }
+$fn:"stats_fexp"(float64 x) -> float64 {
+    $var: float64 r <- x; $var: int64 k <- 0;
+    $while (r > 0.5) { r <- r * 0.5; k += 1; }
+    $while (r < -0.5) { r <- r * 0.5; k += 1; }
+    $var: float64 term <- 1.0; $var: float64 s <- 1.0; $var: int64 i <- 1;
+    $while (i < 30) { term <- term * r / (i as float64); s <- s + term; i += 1; }
+    $while (k > 0) { s <- s * s; k -= 1; }
+    $ret s;
+}
+$fn:"stats_flog"(float64 x) -> float64 {
+    $var: float64 m <- x; $var: float64 e <- 0.0;
+    $while (m > 1.5) { m <- m * 0.5; e <- e + 1.0; }
+    $while (m < 0.75) { m <- m * 2.0; e <- e - 1.0; }
+    $var: float64 z <- (m - 1.0) / (m + 1.0); $var: float64 z2 <- z * z; $var: float64 t <- z; $var: float64 s <- 0.0; $var: int64 i <- 1;
+    $while (i < 60) { s <- s + t / (i as float64); t <- t * z2; i += 2; }
+    $ret 2.0 * s + e * 0.6931471805599453;
+}
+$fn:"stats_fsum"(&[float64] a) -> float64 {
+    $var: float64 s <- 0.0; $var: uint64 i <- 0;
+    $while (i < a.len) { s <- s + a[i]; i += 1; }
+    $ret s;
+}
+$fn:"stats_fmean"(&[float64] a, &float64 out) -> int64 {
+    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
+    *out <- stats_fsum(a) / (a.len as float64);
+    $ret STATS_OK;
+}
+$fn:"stats_fmean_weighted"(&[float64] a, &[float64] w, &float64 out) -> int64 {
+    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
+    $if (a.len != w.len) { $ret ERR_STATS_WEIGHT_MISMATCH; }
+    $var: float64 sw <- 0.0; $var: float64 sx <- 0.0; $var: uint64 i <- 0;
+    $while (i < a.len) { sw <- sw + w[i]; sx <- sx + w[i] * a[i]; i += 1; }
+    $if (sw == 0.0) { $ret ERR_STATS_WEIGHT_MISMATCH; }
+    *out <- sx / sw;
+    $ret STATS_OK;
+}
+$fn:"stats_geometric_mean"(&[float64] a, &float64 out) -> int64 {
+    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
+    $var: float64 s <- 0.0; $var: uint64 i <- 0;
+    $while (i < a.len) { $if (a[i] <= 0.0) { $ret ERR_STATS_DOMAIN; } s <- s + stats_flog(a[i]); i += 1; }
+    *out <- stats_fexp(s / (a.len as float64));
+    $ret STATS_OK;
+}
+$fn:"stats_harmonic_mean"(&[float64] a, &float64 out) -> int64 {
+    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
+    $var: float64 s <- 0.0; $var: uint64 i <- 0;
+    $while (i < a.len) {
+        $if (a[i] < 0.0) { $ret ERR_STATS_DOMAIN; }
+        $if (a[i] == 0.0) { *out <- 0.0; $ret STATS_OK; }
+        s <- s + 1.0 / a[i]; i += 1;
+    }
+    *out <- (a.len as float64) / s;
+    $ret STATS_OK;
+}
+# sum of squared deviations from mu
+$fn:"stats_fss"(&[float64] a, float64 mu) -> float64 {
+    $var: float64 s <- 0.0; $var: uint64 i <- 0; $var: float64 d <- 0.0;
+    $while (i < a.len) { d <- a[i] - mu; s <- s + d * d; i += 1; }
+    $ret s;
+}
+$fn:"stats_fpvariance"(&[float64] a, &float64 out) -> int64 {
+    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
+    *out <- stats_fss(a, stats_fsum(a) / (a.len as float64)) / (a.len as float64);
+    $ret STATS_OK;
+}
+$fn:"stats_fvariance"(&[float64] a, &float64 out) -> int64 {
+    $if (a.len < 2) { $ret ERR_STATS_TOO_FEW; }
+    *out <- stats_fss(a, stats_fsum(a) / (a.len as float64)) / ((a.len - 1) as float64);
+    $ret STATS_OK;
+}
+$fn:"stats_fpstdev"(&[float64] a, &float64 out) -> int64 {
+    $var: float64 v <- 0.0; $var: int64 s <- stats_fpvariance(a, &v);
+    $if (s != 0) { $ret s; }
+    *out <- sqrt(v); $ret STATS_OK;
+}
+$fn:"stats_fstdev"(&[float64] a, &float64 out) -> int64 {
+    $var: float64 v <- 0.0; $var: int64 s <- stats_fvariance(a, &v);
+    $if (s != 0) { $ret s; }
+    *out <- sqrt(v); $ret STATS_OK;
+}
+$fn:"stats_fcorrelation"(&[float64] x, &[float64] y, &float64 out) -> int64 {
+    $if (x.len != y.len) { $ret ERR_STATS_LENGTH_MISMATCH; }
+    $if (x.len < 2) { $ret ERR_STATS_TOO_FEW; }
+    $var: float64 n <- x.len as float64; $var: float64 mx <- stats_fsum(x) / n; $var: float64 my <- stats_fsum(y) / n;
+    $var: float64 sxy <- 0.0; $var: float64 sxx <- 0.0; $var: float64 syy <- 0.0; $var: uint64 i <- 0;
+    $while (i < x.len) { sxy <- sxy + (x[i] - mx) * (y[i] - my); sxx <- sxx + (x[i] - mx) * (x[i] - mx); syy <- syy + (y[i] - my) * (y[i] - my); i += 1; }
+    $if (sxx == 0.0 || syy == 0.0) { $ret ERR_STATS_DEGENERATE; }
+    *out <- sxy / sqrt(sxx * syy);
+    $ret STATS_OK;
+}
+# kernel density estimate at x: (1 / (n h)) * sum k((x - a_i) / h); the kernel is a closure
+$fn:"stats_kde_eval"(&[float64] a, float64 h, fn(float64) -> float64 k, float64 x) -> float64 {
+    $var: float64 s <- 0.0; $var: uint64 i <- 0;
+    $while (i < a.len) { s <- s + k((x - a[i]) / h); i += 1; }
+    $ret s / ((a.len as float64) * h);
+}
+$fn:"stats_kernel_normal"(float64 u) -> float64 { $ret 0.3989422804014327 * stats_fexp(-0.5 * u * u); }
+$fn:"stats_kernel_rectangular"(float64 u) -> float64 { $if (u < -1.0 || u > 1.0) { $ret 0.0; } $ret 0.5; }
+$fn:"stats_kernel_triangular"(float64 u) -> float64 { $var: float64 v <- fabs(u); $if (v >= 1.0) { $ret 0.0; } $ret 1.0 - v; }
+$fn:"stats_kernel_parabolic"(float64 u) -> float64 { $if (u < -1.0 || u > 1.0) { $ret 0.0; } $ret 0.75 * (1.0 - u * u); }
+# density at x through a kernel code (KDE_* constants of gated)
+$fn:"stats_kde"(&[float64] a, float64 h, int64 kernel, float64 x, &float64 out) -> int64 {
+    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
+    $if (h <= 0.0) { $ret ERR_STATS_BAD_PARAM; }
+    $if (kernel == 0) { *out <- stats_kde_eval(a, h, |float64 u| -> float64 stats_kernel_normal(u), x); $ret STATS_OK; }
+    $if (kernel == 3) { *out <- stats_kde_eval(a, h, |float64 u| -> float64 stats_kernel_rectangular(u), x); $ret STATS_OK; }
+    $if (kernel == 4) { *out <- stats_kde_eval(a, h, |float64 u| -> float64 stats_kernel_triangular(u), x); $ret STATS_OK; }
+    $if (kernel == 5) { *out <- stats_kde_eval(a, h, |float64 u| -> float64 stats_kernel_parabolic(u), x); $ret STATS_OK; }
+    $ret ERR_STATS_NOT_IMPLEMENTED;
+}
+$fn:"stats_normaldist_new"(float64 mu, float64 sigma, &NormalDist out) -> int64 {
+    $if (sigma < 0.0) { $ret ERR_STATS_BAD_PARAM; }
+    out.mu <- mu; out.sigma <- sigma;
+    $ret STATS_OK;
+}
+$fn:"stats_normaldist_from_samples"(&[float64] a, &NormalDist out) -> int64 {
+    $var: float64 m <- 0.0; $var: float64 s <- 0.0; $var: int64 r <- stats_fmean(a, &m);
+    $if (r != 0) { $ret r; }
+    r <- stats_fstdev(a, &s);
+    $if (r != 0) { $ret r; }
+    out.mu <- m; out.sigma <- s;
+    $ret STATS_OK;
+}
+$fn:"stats_normaldist_variance"(&NormalDist d) -> float64 { $ret d.sigma * d.sigma; }
+$fn:"stats_normaldist_pdf"(&NormalDist d, float64 x, &float64 out) -> int64 {
+    $if (d.sigma == 0.0) { $ret ERR_STATS_DEGENERATE; }
+    $var: float64 z <- (x - d.mu) / d.sigma;
+    *out <- 0.3989422804014327 * stats_fexp(-0.5 * z * z) / d.sigma;
+    $ret STATS_OK;
+}
+# erf by its Maclaurin series, saturated beyond |x| of 5
+$fn:"stats_erf"(float64 x) -> float64 {
+    $if (x > 5.0) { $ret 1.0; }
+    $if (x < -5.0) { $ret -1.0; }
+    $var: float64 t <- x; $var: float64 s <- x; $var: float64 x2 <- x * x; $var: int64 n <- 1;
+    $while (n < 120) { t <- -t * x2 / (n as float64); s <- s + t / ((2 * n + 1) as float64); n += 1; }
+    $ret 1.128379167095513 * s;
+}
+$fn:"stats_normaldist_cdf"(&NormalDist d, float64 x, &float64 out) -> int64 {
+    $if (d.sigma == 0.0) { $ret ERR_STATS_DEGENERATE; }
+    *out <- 0.5 * (1.0 + stats_erf((x - d.mu) / (d.sigma * 1.414213562373095)));
+    $ret STATS_OK;
+}
+# integer data: floor of the geometric mean, or the negated status
+$fn:"stats_geometric_mean"(&[int64] a) -> int64 {
+    $if (a.len == 0) { $ret 0 - ERR_STATS_EMPTY; }
+    $var: float64 s <- 0.0; $var: uint64 i <- 0;
+    $while (i < a.len) { $if (a[i] <= 0) { $ret 0 - ERR_STATS_DOMAIN; } s <- s + stats_flog(a[i] as float64); i += 1; }
+    $ret (stats_fexp(s / (a.len as float64)) + 0.0000001) as int64;
+}

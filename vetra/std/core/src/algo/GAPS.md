@@ -5,8 +5,8 @@
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 1 architecture, execution classes | informative | cooperative `$yield` points and async variants are blocked |
-| 2.1 sorting | subset | insertion, heap, introsort, merge (caller scratch), Shell (Ciura), radix LSD, counting, argsort, partial sort, top k; not built: Timsort, pdqsort, sample sort, SIMD sort, sorting networks, bucket sort (floats), in-place SymMerge, `sort_by`/`sort_by_key` (closures), `SortMetrics` |
-| 2.2 search and selection | subset | binary family, exponential, interpolation, partition_point, quickselect; not built: median of medians, `binary_search_by` (closures) |
+| 2.1 sorting | subset | `algo_sort_by` (stable merge sort with a `less` closure, generic) and `algo_insertion_sort_by` in `generic`; insertion, heap, introsort, merge (caller scratch), Shell (Ciura), radix LSD, counting, argsort, partial sort, top k; not built: Timsort, pdqsort, sample sort, SIMD sort, sorting networks, bucket sort (floats), in-place SymMerge, `SortMetrics` |
+| 2.2 search and selection | subset | `algo_binary_search_by` (closure) in `generic`; binary family, exponential, interpolation, partition_point, quickselect; not built: median of medians, `binary_search_by` (closures) |
 | 3 graph | subset | DSU, BFS, Dijkstra (array scan, int64 weights), Bellman-Ford, Floyd-Warshall, Kahn, Kruskal; not built: A*, Tarjan, Johnson, Prim, Hopcroft-Karp, bridges, `Graph` type |
 | 4 trees | subset | Fenwick, sparse table (min), segment tree (sum, min, max, point update); not built: lazy propagation, KD-tree, R-tree, interval tree |
 | 5 string | subset | KMP, Horspool, Rabin-Karp, Z, Manacher, Hamming, Levenshtein, LCS, suffix array (quadratic merge), LCP; not built: Aho-Corasick, Damerau, Jaro-Winkler, Myers diff |
