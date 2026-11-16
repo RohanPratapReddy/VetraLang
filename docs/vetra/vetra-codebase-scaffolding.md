@@ -1,15 +1,15 @@
-# PURE-VETRA CODEBASE SCAFFOLDING SPECIFICATION (`d:\MODEL PLATFORM\Vetra\vetra\`)
+# PURE-VETRA CODEBASE SCAFFOLDING SPECIFICATION (`vetra/`)
 
-- **NOTE**: This specification defines the complete, end-to-end, **100% pure-Vetra-language-only** codebase scaffolding inside the `vetra/` workspace (`*.vtra` source modules + native `registrar.pkg.yml` workspace manifests + `$build` profiles, with **zero Rust, C, CMake, LLVM or Python host scaffolding**; the only non-Vetra sources are the two hand-written Stage-0 assembly files), mapped **1-to-1** to all **183** classic specification documents (the 196 counted documents = 183 classic specifications + 11 in `docs/vetra/` + 2 rule books in `docs/others/`, excluding `targets.md`; computed by `tools/spec_counts.py`; the 11 are this document family and are not mapped into themselves): specification documents across [`../conventions/`](../conventions/language-keywords-and-state-machines-reference.md) (17), [`../engines/`](../engines/compilation-engine.md) (16), [`../cli/`](../cli/vetra-cli-architecture-and-commands.md) (3), [`../std/`](../std/core/std-utilities-library.md) (129) and [`../non-std/`](../non-std/sys/lib-sys-cluster-library.md) (16), **plus, provisionally and NOT included in the 196**, the 23 tree-container specs of [`../adv-math-calc/`](../adv-math-calc/calculus/grad/gradient-tree-container.md). These numbers are **computed by walking `docs/`** (Section 6.2), not hand-maintained; earlier revisions hard-coded stale totals.
+- **NOTE**: This specification defines the complete, end-to-end, **100% pure-Vetra-language-only** codebase scaffolding inside the `vetra/` workspace (`*.vtra` source modules + native `registrar.pkg.yml` workspace manifests + `$build` profiles, with **zero Rust, C, CMake, LLVM or Python host scaffolding**; the only non-Vetra product sources are the hand-written Stage-0 assembly files, `primitive_x86_64.asm` (built) and `primitive_aarch64.s` (planned); repository tooling is POSIX `sh` and `awk` only, Section 2.2), mapped **1-to-1** to all **190** classic specification documents (the 210 counted documents = 190 classic specifications + 18 in `docs/vetra/` + 2 rule books in `docs/others/`, excluding `targets.md`; computed by the `sh`/`awk` walk of `tests/tools/cover.sh` and `tests/tools/check_layout.sh`, and by `vetra check --verify-scaffolding` once the CLI exists; the 18 are this document family and are not mapped into themselves): specification documents across [`../conventions/`](../conventions/language-keywords-and-state-machines-reference.md) (18), [`../engines/`](../engines/compilation-engine.md) (16), [`../cli/`](../cli/vetra-cli-architecture-and-commands.md) (4), [`../std/`](../std/core/std-utilities-library.md) (136) and [`../non-std/`](../non-std/sys/lib-sys-cluster-library.md) (16), **plus, counted separately and NOT included in the 210**, the 105 documents of [`../platform/`](../platform/0-index.md) (VBF, seal, VC, DCVBF, VVM, VRE, VDK; Section 3.5c) **and, provisionally**, the 23 tree-container specs of [`../adv-math-calc/`](../adv-math-calc/calculus/grad/gradient-tree-container.md). These numbers are **computed by walking `docs/`** (Section 6.2), not hand-maintained; earlier revisions hard-coded stale totals.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard ([`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)). Phase-0 `__xxx__` controls are permitted **exclusively** at top-level compiler/memory setup inside `vetra/engine_controls/` (enforcing the `12`/`28`/`60` inner-char bit-width law and closed static registry); all `$fn`, `$cls`, `$struct`, `$trait`, `$stmac`, `$export`, and normal expressions forbid `__xxx__` (`E0801`-`E0810`, `ERR_MOD_501`), using `$_` / `_$` anti-dunder rules inside `$cls`.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`).
-- **NOTE**: docs/adv-math-calc (owner-managed, locked while another session expands it; this document only maps its *folder and file structure*, never edits it): 48 documents (23 tree-container specs + 23 catalogs + `derivatives-id-map.md` + `gradient-shadow-tree-engine.md`) and 2 CSV tables, mapped provisionally in the math/ml-dl table Section 3 and in Section 3.6 below, NOT included in the 196. The four trigonometric lookup families under `.dmp/.oth/adv-math-calc/` (trig, hyperbolic, inv-trig, inv-hyperbolic; each a markdown spec plus a `lookup.xlsx` workbook) are not built yet and appear in this document **as directory and file structure only** (Sections 2 and 3.6.3). `docs/adv-math-calc/` has two kinds of main files: 23 Vetra tree-container specs (mapped in Section 3.6) and 23 owner-authored catalogs (formula tables, the source of truth; they are *inputs* of the tree generators, not specs, and are never edited by documentation waves).
+- **NOTE**: docs/adv-math-calc (owner-managed, locked while another session expands it; this document only maps its *folder and file structure*, never edits it): 48 documents (23 tree-container specs + 23 catalogs + `derivatives-id-map.md` + `gradient-shadow-tree-engine.md`) and 2 CSV tables, mapped provisionally in the math/ml-dl table Section 3 and in Section 3.6 below, NOT included in the 210. The four trigonometric lookup families under `.dmp/.oth/adv-math-calc/` (trig, hyperbolic, inv-trig, inv-hyperbolic; each a markdown spec plus a `lookup.xlsx` workbook) are not built yet and appear in this document **as directory and file structure only** (Sections 2 and 3.6.3). `docs/adv-math-calc/` has two kinds of main files: 23 Vetra tree-container specs (mapped in Section 3.6) and 23 owner-authored catalogs (formula tables, the source of truth; they are *inputs* of the tree generators, not specs, and are never edited by documentation waves).
 
 ## Table of Contents
 
 1. [Pure-Vetra Workspace Manifest & Build Profiles](#1-pure-vetra-workspace-manifest--build-profiles)
-2. [Directory Architecture](#2-complete-dmodel-platformvetravetra-directory-architecture)
-3. [1-to-1 Traceability Matrix](#3-1-to-1-traceability-matrix-183-classic-specs--provisional-tree-containers---vetra-implementation)
+2. [Directory Architecture](#2-complete-vetra-directory-architecture)
+3. [1-to-1 Traceability Matrix](#3-1-to-1-traceability-matrix-190-classic-specs--platform-specs--provisional-tree-containers---vetra-implementation)
 4. [Build DAG, Object/Linker Contract, Target Matrix & Bootstrap Verification](#4-build-dag-scaffoldingbuildfsm--bootstrap-verification)
 5. [Hyper-Async Architecture, Ring-0 `__pipeline__`, Lookahead, Rate Limiting & Fallback](#5-hyper-async-architecture-with-minimal-internalbackend-synchronous-gates-ring-0-__pipeline__-lookahead-rate-limiting--catastrophic-fallback-invariants)
 6. [Reference Supplement](#6-reference-supplement-workspace-contract-crate-boundaries-edge-cases--cross-language-parity)
@@ -49,6 +49,7 @@ $targets:                                   # the 10 targets of targets.md first
   - "aarch64-pc-windows-msvc"               # extra (not in targets.md)
   - "riscv64-unknown-none"                  # extra (not in targets.md; spec GAP, Section 6.6)
   - "vetra-mpu-v1"                          # extra (not in targets.md)
+# comment key: the number is the target id of targets.md Section 1; a repeated number means several triples of the same target
 
 $profiles:
   $dev:       { $opt: 0, $debug_ttd: true,  $borrow_audit: "strict", $vmem_ecc: "soft" }
@@ -66,19 +67,25 @@ $members:
   - "data/*"
   - "bootstrap"
   - "tests"
+  - "platform/*"
   - "examples"
 ```
 
-Notes on the manifest: `$vmem_tiers: [0, 1, 2]` in `$baremetal` selects the first three of the six canonical tiers (`$tier0_cache`, `$tier1_vram`, `$tier2_dram`); `$bootstrap` fixes `$opt: 2` because Stage 1 (`Vetra-0`) implements only the optimisations that are bit-reproducible (constant folding, dead-code elimination) and Stage 2 must produce the same bytes as Stage 3 under the *same* optimiser. Profile names `dev`/`release`/`bootstrap`/`baremetal` follow [`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md) (PENDING R2-A4-07 reconciles them with the CLI's `realtime`/`size_opt`). Target triples are exactly those of [`targets.md`](targets.md).
+`examples` is a member of showcase programs only: no row of Section 3 maps them to a specification (they exercise several specifications at once). `platform/*` holds the products of `docs/platform/` (Section 3.5c).
+
+Notes on the manifest: `$vmem_tiers: [0, 1, 2]` in `$baremetal` selects the first three of the six canonical tiers (`$tier0_cache`, `$tier1_vram`, `$tier2_dram`); `$bootstrap` fixes `$opt: 2` because Stage 1 (`Vetra-0`) implements only the optimisations that are bit-reproducible (constant folding, dead-code elimination) and Stage 2 must produce the same bytes as Stage 3 under the *same* optimiser. Profile names `dev`/`release`/`bootstrap`/`baremetal` follow [`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md) (PENDING R2-A4-07 reconciles them with the CLI's `realtime`/`size_opt`). The manifest below is the **planned** root manifest: no `registrar.pkg.yml` exists in `vetra/` yet (status marks of Section 2). The key `$stages` of `$bootstrap` follows the stage vocabulary of this document only; when the real manifest is written it must be renamed so that no stage-number word enters `vetra/` (note R2-I1-04 below and Section 2.2). Target triples are exactly those of [`targets.md`](targets.md).
 
 ---
 
-# 2. COMPLETE `d:\MODEL PLATFORM\Vetra\vetra\` DIRECTORY ARCHITECTURE
+# 2. COMPLETE `vetra/` DIRECTORY ARCHITECTURE
+
+Status marks: an entry whose comment starts with `BUILT` exists in the repository today; every entry without that word is **planned** (target layout, not yet written). `PROVISIONAL` marks a name that is a structure proposal. A comment that continues on the next line starts that line with `#+`. Until `build.vtramk` and `registrar.pkg.yml` exist, the tree is built and checked by the `sh` and `awk` tools under `bootstrap/` and `tests/tools/` (Section 4.7). The facade plus parts-folder convention of the std modules, the naming rules and the test layout are in Sections 2.1 to 2.3.
 
 ```text
 vetra/
-├── registrar.pkg.yml                            # Root workspace manifest & build profiles
-├── build.vtramk                                 # Root .vtramk Makefile (top-of-file __mk_*__ engine controls + $mk_* DAG)
+├── README.md                                    # BUILT: map of the top-level folders (also std/README.md, engines/README.md, tests/README.md)
+├── registrar.pkg.yml                            # PLANNED: root workspace manifest & build profiles
+├── build.vtramk                                 # PLANNED: root .vtramk Makefile (top-of-file __mk_*__ engine controls + $mk_* DAG); the empty placeholder was removed
 │
 ├── engine_controls/                             # compiler-first __xxx__ engine controls (the Phase-0 dunder engine of the conventions)
 │   ├── registrar.pkg.yml
@@ -100,6 +107,7 @@ vetra/
 │   ├── ast/src/
 │   │   ├── decls.vtra                           # $fn, $cls, $struct, $trait, $enum, $stmac, $routine*, $pl, $ppl
 │   │   ├── exprs.vtra                           # Expressions, $buf, $reg, Arr[T:N], at $env:$path::$default
+│   │   ├── containers_linalg.vtra               # vector / matrix / tensor / polynomial container nodes (containers-vector,matrix,tensor-and-polynomials.md)
 │   │   └── modules.vtra                         # $import, $export, $pkg, $overload, $@ decorators, @cfg
 │   ├── parser/src/
 │   │   ├── parser_core.vtra                     # Recursive-descent + Pratt operator parser
@@ -109,11 +117,14 @@ vetra/
 │   │   ├── stmac_checker.vtra                   # $stmac `$struct: $state_*` invariant verifier (E4001)
 │   │   ├── anti_dunder_audit.vtra               # $_ / _$ inheritance & encapsulation verifier (E0809/E0810)
 │   │   ├── export_guard.vtra                    # $export __* halt (ERR_MOD_501) & _* warn (WARN_MOD_401)
+│   │   ├── naming_rules.vtra                    # strict snake_case categories, reserved forms & $lint naming rules (naming-and-identifiers.md)
 │   │   ├── type_resolver.vtra                   # Generics, $spec, NTTPs, TypeList, $std::typing bridge
+│   │   ├── linalg_type_checker.vtra             # shape / rank / dtype checks of the linear-algebra containers
 │   │   └── borrow_sema.vtra                     # $own / $move / lifetime borrow checking (E0382)
 │   ├── vir/src/
 │   │   ├── vir_nodes.vtra                       # Target-independent Vetra SSA IR + $vmem tier tags (six tiers)
 │   │   ├── lowering.vtra                        # AST -> VIR lowering ($fn, $cls, $stmac, $pl, $ppl)
+│   │   ├── async_lowering.vtra                  # asynchronous compilation passes, non-blocking pipeline lowering & deterministic codegen
 │   │   ├── passes.vtra                          # Fold, DCE, CSE, LICM, SIME vectorization, memory barriers
 │   │   └── autograd_ir.vtra                     # Differentiable $ppl lowering for WUBE
 │   ├── backends/
@@ -146,10 +157,18 @@ vetra/
 │       ├── vetrac_main.vtra                     # `vetrac` compiler entrypoint delegating to `cli/`
 │       └── targets.vtra                         # targets.md Section 3: BootstrapTarget (10 ids), TargetClass, TargetDescriptor, $TargetBootstrapFSM, describe_target, @cfg(target) predicates
 │
-├── cli/                                         # Pure-Vetra unified CLI (see ../cli/*.md)
+├── cli/                                         # Pure-Vetra unified CLI (see ../cli/*.md and the tool catalog of ../platform/vdk/)
 │   ├── registrar.pkg.yml
 │   └── src/
 │       ├── cli_main.vtra                        # Unified `vetra` / `vetrac` dispatcher & $CliDispatchFSM
+│       ├── arg_parser.vtra                      # Argument parser: global options, toggles, `--` handling, exit codes
+│       ├── command_registry.vtra                # Command registry: name, aliases, help text, owner module of every `vetra` / `vetrac` command
+│       ├── cmd_vbf.vtra                         # `vetra vbf` (asm, dis, verify, inspect, canon, hash, strip, lower, link, diff, patch, upgrade; platform/vbf)
+│       ├── cmd_seal.vtra                        # `vetra seal` (verify, inspect, materialize, rewrap, export, cache, audit; platform/seal)
+│       ├── cmd_keys.vtra                        # `vetra keys` (init, enroll, trust, untrust, show, import-public, restore, sync-revocations; seal key store)
+│       ├── cmd_vc.vtra                          # `vetra vc` (issue, csr, verify, revoke, vrl, show, list, import, export; platform/vc)
+│       ├── cmd_dcvbf.vtra                       # `vetra dcvbf` (emit, inspect, verify, decompile, approve, rewrap, strip-recovery; platform/dcvbf)
+│       ├── cmd_vre.vtra                         # `vetra vre` (launcher, config, policy, install, doctor; platform/vre)
 │       ├── cmd_makefile.vtra                    # `vetra make` (.vtramk SHA-256 DAG & $BuildGraphFSM)
 │       ├── cmd_compile.vtra                     # `vetrac compile`, `build`, `emit-ir`, `emit-asm`, `check`, `bootstrap`
 │       ├── cmd_execute.vtra                     # `vetra run` / `exec` ($vmem singleton, clones, ECC, $tc QoS)
@@ -176,10 +195,20 @@ vetra/
 │   │   └── sync_fallback_engine.vtra            # Catastrophic failure recovery engine & deterministic synchronous fallback
 │   ├── memory_safety/src/                       # $borrow_checker, ARC, MTE/MPK, zero-UB slab guards, free-only vmem guard
 │   │   └── vmem_boundary_guard.vtra             # Strict free-memory invariant guard (forbidding OS/external allocated spaces, E8316)
-│   ├── interpreter/src/                         # Tier-up JIT VM, i-cache, OSR map, async execution dispatch
+│   ├── interpreter/                             # BUILT: the interpreter engine (container, verifier, bytecode compiler, machine, debugger); engine folder pattern, Section 2.3
+│   │   ├── README.md                            # BUILT: what the engine is and how to build and test it
+│   │   ├── build.sh                             # BUILT: `sh build.sh` amalgamates src/ into unit/ (`--check` proves the committed unit is current)
+│   │   ├── spec/                                # BUILT: the engine's own specification tables and documents (isa.tbl, instruction_set.md, container_format.md, verifier.md, ...)
+│   │   ├── tools/                               # BUILT: sh and awk generators and the assembler (assemble.sh, gen_isa.sh, gen_messages.sh, ...)
+│   │   ├── unit/                                # BUILT: generated amalgamated unit (`vmtool.vtra`) plus the hand-written entry point `entry.vtra`
+│   │   └── src/                                 # BUILT: part files (*.vtra) plus the data they read (*.tbl, order.txt, frontend_order.txt); Tier-up JIT VM, i-cache, OSR map, async dispatch
 │   ├── debug/src/                               # Time-Travel Debugging (TTD), DWARF, hardware watchpoints, async trace
-│   ├── flowchart_parser/src/                    # Mermaid v11 + Vetra executable flowchart DSL parser, async DAG routing
-│   ├── regex_parser/src/                        # NFA/DFA/SIMD regex engine, non-blocking stream scanning
+│   ├── flowchart_parser/                        # Mermaid v11 + Vetra executable flowchart DSL parser, async DAG routing
+│   │   ├── src/                                 #   parser modules
+│   │   └── rules/                               #   rule tables of docs/others/flowchart-rules.md consumed by the engine and std/core/flowchart
+│   ├── regex_parser/                            # NFA/DFA/SIMD regex engine, non-blocking stream scanning
+│   │   ├── src/                                 #   engine modules
+│   │   └── rules/                               #   rule tables of docs/others/regex-rules.md consumed by the engine and std/core/regex
 │   ├── translational/src/                       # Polyglot C/C++/Rust/Go/CUDA/Python -> Vetra AST/VIR bridge, async FFI
 │   ├── database/src/                            # Native transactional B+Tree/LSM storage & query engine, non-blocking I/O
 │   ├── network/src/                             # Native DPDK/io_uring/IOCP/QUIC packet & transport engine, async poller
@@ -191,32 +220,38 @@ vetra/
 │   ├── tensor/src/                              # Fused tensor engine, $diagconv, $einsum, zero-copy DMA, async contractions
 │   └── testing_bench/src/                       # `$test`, `$bench`, fuzzing, property testing & coverage runner
 │
-├── std/                                         # All 136 Pure-Vetra Standard Library implementations (13 domains)
+├── std/                                         # All 136 Pure-Vetra Standard Library implementations (13 domains); README.md BUILT; each module = facade <module>.vtra + parts folder <module>/ (Section 2.1)
 │   ├── core/src/                                # 39 modules: algo, clib, collections, collections_abc, compress,
-│   │                                            #   concepts_traits, concurrency, debug, decorators, encoding, errors,
-│   │                                            #   exceptions, flowchart, fs, functional_dataclasses, future_typing_annotations,
-│   │                                            #   generics_templates, hash, hooks, io, iterators_algorithms, lint_analysis, mem,
-│   │                                            #   memory_ops_casting, memory_resources, profiler, profiling_inspection, regex, routines,
-│   │                                            #   serialization_marshal, stl_containers, streams, strings_format, string_methods, sync, syntax_highlighting, testing, time, utilities
-│   ├── file/src/                                # 12 modules: archive, csv_tsv, excel, external_store_formats, json_jsonl, media,
-│   │                                            #   parquet_arrow, pdf_docx, sqlite_hdf5_binary, text_markdown, xml_html, yaml_toml_ini
-│   ├── crypto/src/                              # 9 modules: core, dh_ecc, hash_kdf, math_rng, pq_protocols,
-│   │                                            #   symmetric, x509_pki, zk_mpc_fhe, ssl_tls
+│   │                                            #+ concepts_traits, concurrency, debug, decorators, encoding, errors,
+│   │                                            #+ exceptions, flowchart, fs, functional_dataclasses, future_typing_annotations,
+│   │                                            #+ generics_templates, hash, hooks, io, iterators_algorithms, lint_analysis, mem,
+│   │                                            #+ memory_ops_casting, memory_resources, profiler, profiling_inspection, regex, routines,
+│   │                                            #+ serialization_marshal, stl_containers, streams, strings_format, string_methods, sync, syntax_highlighting, testing, time, utilities
+│   │                                            #+ compress/ holds the VLZ codec and dictionary generator parts (vlz_decoder, vlz_reference_encoder, vlz_dictionary) used by platform/vbf
+│   ├── file/src/                                # 12 modules: archive_bundle, csv_tsv, excel, external_store_formats, json_jsonl, media_formats,
+│   │                                            #+ parquet_arrow, pdf_docx, sqlite_hdf5_binary, text_markdown, xml_html, yaml_toml_ini
+│   ├── crypto/src/                              # 9 modules: crypto_core, dh_ecc, hash_kdf, math_rng, pq_protocols,
+│   │                                            #+ symmetric, x509_pki, zk_mpc_fhe, ssl_tls
 │   ├── net/src/                                 # 4 modules: net, net_automation, http_client, browser_scraping
-│   ├── db/src/                                  # 5 modules: db, sqlalchemy, orm, nosql, dataframe
-│   ├── math/src/                                # 17 modules: math, numerics, advanced_math, 6 advmath_*, 4 linalg_*,
-│   │   │                                        #   matrix_tensor, signals, transforms, control
+│   ├── db/src/                                  # 5 modules: db_core, db_sqlalchemy, db_orm, db_nosql, dataframe
+│   ├── math/src/                                # 17 modules: math, numerics, advanced_math, advmath_calculus_limits, advmath_combinatorics_prob,
+│   │   │                                        #+ advmath_diffeq, advmath_geometry_fields, advmath_roots_optimize, advmath_series_approx,
+│   │   │                                        #+ linalg_decompositions_solvers, linalg_polynomials, linalg_tensors, linalg_vectors_matrices,
+│   │   │                                        #+ matrix_tensor, signals, transforms, control
 │   │   └── lookup/                              # PROVISIONAL (structure only, not built): 2^n geometric-progression lookup tables, O(1) index + 1-FMA interpolation
 │   │       ├── lookup_index.vtra                #   shared: exponent-bit index, interpolation, range/parity reduction helpers
 │   │       ├── trig.vtra                        #   sin cos tan cot sec cosec        (source: .dmp/.oth/adv-math-calc/trig/)
 │   │       ├── hyperbolic.vtra                  #   sinh cosh tanh coth sech csch    (source: .dmp/.oth/adv-math-calc/hyperbolic/)
 │   │       ├── inv_trig.vtra                    #   arcsin arccos arctan arccot arcsec arccosec (source: .dmp/.oth/adv-math-calc/inv-trig/)
 │   │       └── inv_hyperbolic.vtra              #   arsinh arcosh artanh arcoth arsech arcsch   (source: .dmp/.oth/adv-math-calc/inv-hyperbolic/)
-│   ├── ml_dl/src/                               # 15 modules: ml, 5 ml_*, dl, 5 dl_*, dataloader_tensordata, model_format, quantization_compression
+│   ├── ml_dl/src/                               # 15 modules: ml_core, ml_eval_pipelines_datasets, ml_linear_svm_neighbors, ml_preprocessing_features,
+│   │                                            #+ ml_trees_ensembles, ml_unsupervised_manifold, dl_core, dl_data_amp_distributions,
+│   │                                            #+ dl_distributed_compiler_deploy, dl_domains_vision_text_audio, dl_layers_functional,
+│   │                                            #+ dl_optimizers_schedules, dataloader_tensordata, model_format, quantization_compression
 │   ├── science/src/                             # 7 modules: science, mechanics, electrodynamics, thermodynamics,
-│   │                                            #   electrical_powersystems, optics, quantum
+│   │                                            #+ electrical_powersystems, optics, quantum
 │   ├── systems/src/                             # 10 modules: kernel, firmware, driver, bus, interrupts, process,
-│   │                                            #   daemon, simd, engine, supervisor_sync
+│   │                                            #+ daemon, simd, engine, supervisor_sync (ring-0 synchronizers, std-ring0-synchronizers-library.md)
 │   ├── backend/src/                             # 6 modules: backend, api, fullstack, orm_auth, workers, desktop
 │   ├── devtools/src/                            # 7 modules: devtools, cli, tui, gui, webui, sysdev, firmware
 │   ├── graphics_flow/src/                       # 2 modules: graphics, disp
@@ -225,29 +260,29 @@ vetra/
 │       │   ├── tree_rule_arena.vtra             #   shared arena + file-format helpers (header with CRC32C + SHA-256 of the source catalog)
 │       │   ├── tree_phf.vtra                    #   shared perfect-hash builder + O(1) probe used by every HeadIndex (PROVISIONAL name)
 │       │   ├── tree_reader.vtra                 #   shared epoch-pinned read-only reader (PROVISIONAL name)
-│       │   ├── grad.vtra                   #   container file extension `.vgt`
-│       │   ├── integral.vtra               #   container file extension `.vit`
-│       │   ├── limit.vtra                  #   container file extension `.vlim`
-│       │   ├── residue.vtra                #   container file extension `.vres`
-│       │   ├── curl.vtra                   #   container file extension `.vcrl`
-│       │   ├── divergence.vtra             #   container file extension `.vdiv`
-│       │   ├── ode.vtra                    #   container file extension `.vode`
-│       │   ├── pde.vtra                    #   container file extension `.vpde`
-│       │   ├── factor_expand.vtra          #   container file extension `.vfex`
-│       │   ├── solve.vtra                  #   container file extension `.vsol`
-│       │   ├── eigen.vtra                  #   container file extension `.veig`
-│       │   ├── matrix.vtra                 #   container file extension `.vmat`
-│       │   ├── partial_fraction.vtra       #   container file extension `.vpfe`
-│       │   ├── sequence.vtra               #   container file extension `.vseq`
-│       │   ├── series.vtra                 #   container file extension `.vser`
-│       │   ├── fourier.vtra                #   container file extension `.vft`
-│       │   ├── inv_fourier.vtra            #   container file extension `.vift`
-│       │   ├── laplace.vtra                #   container file extension `.vlt`
-│       │   ├── inv_laplace.vtra            #   container file extension `.vilt`
-│       │   ├── z_transform.vtra            #   container file extension `.vzt`
-│       │   ├── inv_z_transform.vtra        #   container file extension `.vizt`
-│       │   ├── mellin.vtra                 #   container file extension `.vmel`
-│       │   └── hankel.vtra                 #   container file extension `.vhnk`
+│       │   ├── grad.vtra                        #   container file extension `.vgt`
+│       │   ├── integral.vtra                    #   container file extension `.vit`
+│       │   ├── limit.vtra                       #   container file extension `.vlim`
+│       │   ├── residue.vtra                     #   container file extension `.vres`
+│       │   ├── curl.vtra                        #   container file extension `.vcrl`
+│       │   ├── divergence.vtra                  #   container file extension `.vdiv`
+│       │   ├── ode.vtra                         #   container file extension `.vode`
+│       │   ├── pde.vtra                         #   container file extension `.vpde`
+│       │   ├── factor_expand.vtra               #   container file extension `.vfex`
+│       │   ├── solve.vtra                       #   container file extension `.vsol`
+│       │   ├── eigen.vtra                       #   container file extension `.veig`
+│       │   ├── matrix.vtra                      #   container file extension `.vmat`
+│       │   ├── partial_fraction.vtra            #   container file extension `.vpfe`
+│       │   ├── sequence.vtra                    #   container file extension `.vseq`
+│       │   ├── series.vtra                      #   container file extension `.vser`
+│       │   ├── fourier.vtra                     #   container file extension `.vft`
+│       │   ├── inv_fourier.vtra                 #   container file extension `.vift`
+│       │   ├── laplace.vtra                     #   container file extension `.vlt`
+│       │   ├── inv_laplace.vtra                 #   container file extension `.vilt`
+│       │   ├── z_transform.vtra                 #   container file extension `.vzt`
+│       │   ├── inv_z_transform.vtra             #   container file extension `.vizt`
+│       │   ├── mellin.vtra                      #   container file extension `.vmel`
+│       │   └── hankel.vtra                      #   container file extension `.vhnk`
 │       ├── shadow/                              # Gradient Shadow Tree (GST), AST-aligned derivative traversal (docs/adv-math-calc/calculus/grad/gradient-shadow-tree-engine.md)
 │       │   └── gst.vtra                         #   PROVISIONAL: module split pending the owning session's spec
 │       └── gen/                                 # generators written in Vetra (no Python): catalog -> .cat embed -> frozen container; lookup workbook -> table image
@@ -259,39 +294,79 @@ vetra/
 ├── non_std/                                     # All 16 Pure-Vetra Non-Standard Library implementations
 │   ├── net/src/                                 # 2 modules: net_edge, net_nat
 │   ├── sys/src/                                 # 6 modules: sys_cluster, sys_ipc, sys_mq_streaming,
-│   │                                            #   sys_observability_security, sys_proc_sandbox, sys_storage_distrib
+│   │                                            #+ sys_observability_security, sys_proc_sandbox, sys_storage_distrib
 │   └── virt/src/                                # 8 modules: virt_cgroup, virt_container, virt_enclave, virt_hypervisor,
-│                                                #   virt_memory, virt_sandbox, virt_virtio, virt_wasm
+│                                                #+ virt_memory, virt_sandbox, virt_virtio, virt_wasm
+│
+├── platform/                                    # The libraries of docs/platform (Section 3.5c); every product is `<product>/src/` with facade + parts folders as in std (Section 2.1)
+│   ├── vbf/src/                                 # VBF v2 bytecode container: vbf_container, vbf_pools, vbf_functions, vbf_operations, vbf_layout, vbf_debug_sections,
+│   │                                            #+ vbf_canonical, vbf_hashes, vbf_writer, vbf_reader, vbf_verifier, vbf_text (textual form .vbfs assembler + disassembler),
+│   │                                            #+ vbf_lowering (back-end lowering driver), vbf_recompile, vbf_link (linker, import closure), vbf_version, vbf_tools
+│   ├── seal/src/                                # seal: seal_design, seal_container (builder + parser), seal_keystore (keys, trust, distribution), seal_verify (pipeline),
+│   │                                            #+ seal_rematerialize (transaction), seal_hardening (hardening + key-store adapters), seal_cli
+│   ├── vc/src/                                  # VC certificates: vc_format (binary + PEM armor), vc_scopes, vc_chain (chains, trust stores, validation), vc_issue (issuance, enrollment, CSR),
+│   │                                            #+ vc_revoke (revocation, rotation, expiry), vc_keystore, vc_recovery_audit, vc_errors, vc_cli
+│   ├── dcvbf/src/                               # DCVBF recovery layer: dcvbf_manifest (recovery manifest + wrap sections), dcvbf_sections (source tree, name table, payload),
+│   │                                            #+ dcvbf_crypto (recovery encryption, key wrapping), dcvbf_emit (emission + back conversion), dcvbf_strip (strip, downgrade resistance),
+│   │                                            #+ dcvbf_authorize, dcvbf_errors, dcvbf_cli
+│   ├── vvm/src/                                 # VVM: vvm_image (bytecode + image format), vvm_loader (loading, linking, initialization), vvm_verifier, vvm_exec (links to engines/interpreter + tiered JIT),
+│   │                                            #+ vvm_memory, vvm_threads, vvm_native, vvm_traps, vvm_sandbox, vvm_debug, vvm_launcher
+│   ├── vre/src/                                 # VRE: vre_layout, vre_launcher, vre_modules (discovery, resolution, versioning), vre_config, vre_policy (memory limits, security policy),
+│   │                                            #+ vre_install, vre_profiles (slim profiles, containers, embedding), vre_rematerialize (rematerialization agent)
+│   └── vdk/src/                                 # VDK: vdk_layout, vdk_catalog (tool catalog; commands live in cli/), vdk_pipeline, vdk_linktools, vdk_workflow, vdk_status
 │
 ├── data/                                        # Read-only inputs embedded by generators (never hand-edited, hash-checked)
 │   └── adv_math_calc/                           # generated from docs/adv-math-calc and .dmp/.oth/adv-math-calc
 │       ├── catalogs/                            # 23 `<name>.cat` embeds of the owner catalogs (formula tables; source of truth stays in docs/)
 │       ├── aux/                                 # embeds of the grad support tables: derivatives-id-map, derivatives.csv, derivatives-domains.csv
 │       ├── trees/                               # 23 built frozen containers `<name>.<ext>` (.vgt .vit .vlim .vres .vcrl .vdiv .vode .vpde .vfex .vsol .veig .vmat
-│       │                                        #   .vpfe .vseq .vser .vft .vift .vlt .vilt .vzt .vizt .vmel .vhnk), each with its perfect-hash index
+│       │                                        #+ .vpfe .vseq .vser .vft .vift .vlt .vilt .vzt .vizt .vmel .vhnk), each with its perfect-hash index
 │       └── lookup/                              # PROVISIONAL (not built): 4 table images `trig.vlut hyperbolic.vlut inv_trig.vlut inv_hyperbolic.vlut`
 │
 ├── bootstrap/                                   # 6-step ASM-rooted Stage 0 -> 1 -> 2 -> 3 self-hosting (see vetra-asm-self-hosting-bootstrap.md)
-│   ├── registrar.pkg.yml
+│   ├── README.md                                # BUILT: bootstrap overview
+│   ├── build_chain.sh                           # BUILT: the reproducibility chain (primitive -> bootstrap compiler -> rebuilt compiler, byte comparison)
+│   ├── registrar.pkg.yml                        # PLANNED
 │   ├── primitive/                               # Step 2: the primitive host compilers in assembly (no C/Rust/Python/LLVM)
 │   │   ├── primitive_x86_64.asm                 # BUILT (Linux): x86-64 primitive compiler, GNU as Intel syntax, one unit of .include parts (Win64/macOS output: not built)
-│   │   ├── src/                                 # definitions entry syscalls diagnostics arena strings hash lexer symbols emitter expressions statements declarations intrinsics elf_writer output debug_dump selftest (.inc)
-│   │   ├── INTERFACES.md  README.md  VERSION  build.sh   # module contract, decisions/deviations, release version, `build.sh release|debug|selftest`
-│   │   └── primitive_aarch64.s                  # ARM64 / AArch64 (AAPCS64; Linux ELF + Darwin Mach-O flavours via .ifdef DARWIN) Vetra-0 -> machine-code host
+│   │   ├── src/                                 # BUILT: 18 parts (.inc): definitions entry syscalls diagnostics arena strings hash lexer symbols emitter expressions statements declarations intrinsics elf_writer output debug_dump selftest
+│   │   ├── INTERFACES.md                        # BUILT: module contract
+│   │   ├── README.md                            # BUILT: decisions and deviations
+│   │   ├── VERSION                              # BUILT: release version
+│   │   ├── build.sh                             # BUILT: `build.sh release|debug|selftest`
+│   │   └── primitive_aarch64.s                  # PLANNED: ARM64 / AArch64 (AAPCS64; Linux ELF + Darwin Mach-O flavours via .ifdef DARWIN) Vetra-0 -> machine-code host
+│   ├── gate/                                    # BUILT: the self-hosted gate programs (sha256, sha256sum, compare_files, gate_common) and build_gate.sh
+│   ├── lib/                                     # BUILT: bootstrap-language support libraries (mem, str, hash, fmt, diag) and README.md
+│   ├── spec/                                    # BUILT: the bootstrap compiler contract, language ladder, level grammars, semantics and diagnostics, message and template tables
+│   ├── tools/                                   # BUILT: sh and awk tools (amalgam.sh, decls.awk, subst_consts.awk, gen_messages.sh, generate_templates.sh, lint_names.sh and its allow list)
 │   └── src/
-│       ├── bootstrap_compiler.vtra                 # Step 3: the bootstrap compiler written strictly in Vetra-0 (Language-0)
-│       ├── rehost_compiler.vtra                    # Step 5: Compiles full Language-1 compiler/engines/std using the bootstrap compiler
-│       └── verify_reproducibility.vtra             # Step 6: Bit-identical Stage 2 == Stage 3 SHA-256 self-hosting test
+│       ├── bootstrap_compiler.vtra              # BUILT: generated unit (Step 3): the bootstrap compiler in Vetra-0, amalgamated from compiler/ by tools/amalgam.sh, committed, checked by `amalgam.sh --check`
+│       ├── compiler/                            # BUILT: the part files of the bootstrap compiler (*.vtra, order.txt, constants.tbl, messages tables) and its interface documents (INTERFACES.md, FRONTEND_, BACKEND_, LADDER_*)
+│       ├── rehost_compiler.vtra                 # PLANNED: Step 5: compiles full Language-1 compiler/engines/std using the bootstrap compiler
+│       └── verify_reproducibility.vtra          # BUILT: Step 6: bit-identical Stage 2 == Stage 3 SHA-256 self-hosting test
 │
-├── tests/                                       # Pure-Vetra verification suites
-│   ├── primitive/                               # BUILT: suite of the x86-64 primitive compiler, 14 layers run by run.sh: base lex symtab bytes parse codegen disasm end_to_end arith diag limits fuzz determinism selfhost
-│   ├── conventions/                             # Phase-0, anti-dunder, $stmac $state_*, $export guard tests
+├── tests/                                       # Pure-Vetra verification suites (runners and tools are sh and awk; Section 2.3)
+│   ├── README.md                                # BUILT: every layer and tool, conventions of the cases, executable-bit policy
+│   ├── primitive/                               # BUILT: suite of the x86-64 primitive compiler, 15 layers run by run.sh: base lex symtab bytes parse codegen disasm end_to_end arith diag limits fuzz determinism selfhost scale
+│   ├── bootstrap_compiler/                      # BUILT: suite of the bootstrap compiler, 19 layers run by run.sh: lexical frontend backend driver chain core differential gate memory_types sum_types aggregate_types aggregate_stress ladder_levels ladder_types ladder_options ladder_intrinsics ladder_memory_front ladder_sum_front ladder_aggregate_front (+ tools/ self-tests of the suite tools)
+│   ├── interpreter/                             # BUILT: suite of the interpreter engine, 12 layers run by run.sh: arithmetic bytecode_compiler container debugger determinism differential fuzz machine random_programs selfcheck tables verifier (FORMAT.md describes the case format)
+│   ├── tools/                                   # BUILT: layout check (check_layout.sh, layout.allow, layout_digit_names.table), coverage (cover.sh), document example extraction, stamp check (stamp.awk, stamp_check.sh), test harness (vtest.sh), rungs.table, doc_waves.table; `sh tools/run.sh` runs their tests
+│   ├── platform/                                # PLANNED: one suite per platform product (vbf, seal, vc, dcvbf, vvm, vre, vdk) with `run.sh`
+│   ├── conventions/                             # Phase-0, anti-dunder, $stmac $state_*, $export guard tests (planned)
 │   ├── backends/                                # one suite per targets.md target: x86_64, ARM_64, NVIDIA_GPU, AMD_GPU, INTEL_GPU, GOOGLE_TPU,
 │   │                                            #   AWS_TRAINIUM_INFERENTIA, QUALCOMM_SNAPDRAGON, INTEL_APPLE_CHIP, APPLE_SILICON; + ELF64/PE32+/Mach-O/HSACO/SPIR-V/NEFF container tests
 │   ├── vmem_resilience/                         # ECC failover, async clones, hot checkpoint TTL/resume tests
-│   └── stdlib/                                  # End-to-end smoke & conformance tests for all 145 std+non_std packages
+│   └── stdlib/                                  # End-to-end smoke & conformance tests for all 152 std+non_std packages (136 + 16); BUILT for the modules whose std facade exists
+│       ├── <module>/                            #   one folder per module with `run.sh [--selftest]`, cases (NAME.vtra + NAME.expect), generators (gen.sh), tables, RENAMES.md where a part was renamed
+│       ├── core/                                #   aggregate run.sh over the text-module suites (encoding, hash, strings_format, utilities)
+│       ├── support_text/                        #   shared by the text modules: build_unit.sh, run_suites.sh, selftest_wrong.sh, doc_census.*, oracle.awk, testkit.vtra, compiler request table
+│       ├── support_runtime/                     #   shared by the runtime modules (mem, errors, sync, ...): unit builder, contract checks, fuzz helpers
+│       ├── support_platform/                    #   shared by the platform modules (io, fs, time): request table, library generator, document census
+│       ├── support_crypto/                      #   shared by the crypto modules: unit builder, contract checks, cryptokit.vtra, mutation self-test
+│       ├── trace/                               #   expected_paths.table: paths that trace rows may name before they exist (read by tools/cover.sh)
+│       └── doc_examples.manifest                #   manifest of the document examples that the stdlib suites run
 │
-└── examples/                                    # End-to-end pure-Vetra showcase programs
+└── examples/                                    # PLANNED: end-to-end pure-Vetra showcase programs
     ├── hello_x86_aarch64.vtra
     ├── hybrid_ml_dl_pipeline.vtra
     ├── vmem_checkpoint_resume.vtra
@@ -300,20 +375,61 @@ vetra/
 
 The `data/adv_math_calc/` inputs are *generated* by the `vetra/std/graphs/src/gen/` tools (written in Vetra; no Python) from the owner catalogs under `docs/adv-math-calc/` (and, for the provisional `lookup/` images, from the workbooks under `.dmp/.oth/adv-math-calc/`); the generator stores the source CRC32C and SHA-256 in each container header, and `vetra check --verify-scaffolding` fails when a catalog changed without regenerating its container.
 
+## 2.1 Module folder: facade plus parts folder (std and platform)
+
+Every module of `std/`, `non_std/` and `platform/` is a **facade** `<module>.vtra` next to a **parts folder** `<module>/`; there is exactly one parts folder per facade.
+
+| Entry | Rule |
+| :--- | :--- |
+| `<module>.vtra` | public facade; imports the parts and re-exports the public surface; the row of Section 3 names this file |
+| `<module>/*.vtra` | the parts, named by function (no numbers, no stage words) |
+| `<module>/INTERFACES.md` | the module contract (exports, error ranges, decisions); required |
+| `<module>/GAPS.md` | open points against the library document; required |
+| `<module>/<name>.stamp` and `<module>/stamp.list` | optional: templates of generated parts and the list that names them; `tests/tools/stamp.awk` regenerates a part, `tests/tools/stamp_check.sh` and the module gate fail when the committed file differs |
+| `tests/stdlib/<module>/` | the tests of the module, started with `sh tests/stdlib/<module>/run.sh [--selftest]`; shared helpers live in the support folders of `tests/stdlib/` (Section 2) |
+| `tests/stdlib/<module>/RENAMES.md` | optional: part or case renames of the module with the reason, so a trace row can still be resolved |
+
+Generated units (`bootstrap/src/bootstrap_compiler.vtra`, `engines/interpreter/unit/vmtool.vtra`) are committed on purpose and checked by `amalgam.sh --check` and `build.sh --check`; they are never edited by hand and carry the generator's header.
+
+## 2.2 Naming and format rules
+
+These rules are enforced by `bootstrap/tools/lint_names.sh` and `tests/tools/check_layout.sh` (exceptions are listed one per line, with a reason, in `tests/tools/layout.allow`).
+
+- **File and folder names** are lowercase snake_case: letters and `_` only. No digits and no hyphens. The documented upper-case names are `README.md`, `INTERFACES.md`, `GAPS.md`, `RENAMES.md`, `FORMAT.md`, `RESULTS.md`, `VERSION`, `CATEGORY`, `GENERATORS`, and the interface documents of the bootstrap compiler (`FRONTEND_INTERFACES.md`, `BACKEND_INTERFACES.md`, `LADDER_INTERFACES*.md`).
+- **Digit exemptions** are name tokens that a specification mandates (`x86_64`, `aarch64`, `riscv64`, `elf64`, `sha256`, `x509`, `uint8` ... `float64`, ...). They are listed one per line in `tests/tools/layout_digit_names.table`; a name is accepted when no digit remains after removing those tokens. A new mandated token is added to the table in the same change that introduces the name.
+- **No phase, plan, stage, wave, round or ordinal words** in file names, folder names, identifiers, comments or generated text under `vetra/`. (This document uses stage and phase words because it describes the bootstrap chain; `vetra/` does not. The manifest key `$stages` of Section 1 is renamed when the real manifest is written.)
+- **No reference to `.dmp/`** from anything under `vetra/` (code, generators, READMEs, tests). Documents under `docs/`, such as this one, may cite `.dmp/` paths as plain text (Sections 3.6.3 and 3.6.4); the only files under `vetra/` that spell the pattern are the linter and its test, listed in `layout.allow`.
+- **Vetra-only product code**: product code, generators, tests and examples are `.vtra`; the only assembly are the Stage-0 files of `bootstrap/primitive/`. **No Python, no C** (or Rust, Go, Java, JavaScript) anywhere in `vetra/`.
+- **One-codec rule**: a data format has exactly one implementation in the repository, the Vetra module that owns it. Repository tooling (generators of cases, layout and coverage checks, amalgamation) is POSIX `sh` and `awk` only; a host tool such as `openssl` may serve as a *test oracle* (with `SKIP(tool)` when absent) but never as a second codec.
+- **Format**: LF line ends and a final newline in every text file; CR bytes only in deliberate test fixtures; no symlinks or hidden files; no `*.tmp`, `*.log`, `*.bak`, `*.o`, `a.out`; no absolute host paths outside test data; no stray file in the root of `vetra/` other than `README.md`, the manifest and `build.vtramk`; no empty file outside `tests/`; no file over 1 MB.
+- **Scripts** are started through the interpreter (`sh path/script.sh`); the executable bit has no meaning (`tests/README.md`).
+- **Open exceptions** (owner decision pending, kept visible in `layout.allow`): hyphenated names and digit-bearing test case names (limit and size cases) under `tests/`.
+
+## 2.3 Engine folder and test layout
+
+| Folder | Pattern |
+| :--- | :--- |
+| `engines/<engine>/` | `src/` (part files plus the data they read: `*.tbl`, `order.txt`); optional `rules/`; for an engine with its own toolchain also `spec/` (tables and documents of the engine), `tools/` (sh and awk generators), `unit/` (generated amalgamated unit plus the hand-written entry point), `build.sh`, `README.md`. `engines/interpreter/` is the built example |
+| `bootstrap/<part>/` | `primitive/` (assembly), `gate/`, `lib/`, `spec/`, `tools/`, `src/` (generated unit plus `compiler/` parts); each has a README or interface document |
+| `tests/<layer>/` | one folder per suite with `run.sh [layer ...]`; cases are `NAME.vtra` plus `NAME.expect`, `NAME.rc`, `NAME.err` or `NAME.tok`; generated cases come with their generator and a `--check` or byte comparison; every suite has a way to fail (`--selftest`, `selftest.sh`, mutation tables) |
+| `tests/tools/` | the tools of the tree: `check_layout.sh`, `cover.sh`, document example extraction, stamp check, harness (`vtest.sh`), tables; their own tests run with `sh tests/tools/run.sh` |
+
 ---
 
-# 3. 1-TO-1 TRACEABILITY MATRIX (183 CLASSIC SPECS + PROVISIONAL TREE CONTAINERS -> `vetra/` IMPLEMENTATION)
+# 3. 1-TO-1 TRACEABILITY MATRIX (190 CLASSIC SPECS + PLATFORM SPECS + PROVISIONAL TREE CONTAINERS -> `vetra/` IMPLEMENTATION)
 
 Every table below is generated from the files actually present under `docs/`; a spec without a row, or a row without a spec, fails `vetra check --verify-scaffolding`.
 
-## 3.1 Language & Code Conventions (`docs/conventions/` — 17 Specs)
+## 3.1 Language & Code Conventions (`docs/conventions/` — 18 Specs)
+
+Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tools/check_layout.sh` compares module names only and cannot test them.
 | Specification Document | `vetra/` Implementation Target |
 | :--- | :--- |
 | [`collections-and-data-structures.md`](../conventions/collections-and-data-structures.md) | `compiler/ast/src/exprs.vtra`, `std/core/src/collections.vtra` |
 | [`conditional,control-and-loops.md`](../conventions/conditional,control-and-loops.md) | `compiler/parser/src/parser_core.vtra`, `compiler/vir/src/lowering.vtra` |
 | [`constants,notations-and-operators.md`](../conventions/constants,notations-and-operators.md) | `compiler/lexer/src/tokens.vtra`, `compiler/sema/src/type_resolver.vtra` |
 | [`containers-and-constants.md`](../conventions/containers-and-constants.md) | `compiler/ast/src/exprs.vtra`, `compiler/sema/src/type_resolver.vtra` |
-| [`containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md) | `compiler/ast/src/containers_linalg.vtra`, `compiler/sema/src/linalg_type_checker.vtra`, `std/core/src/linalg_containers.vtra` |
+| [`containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md) | `compiler/ast/src/containers_linalg.vtra`, `compiler/sema/src/linalg_type_checker.vtra`, `std/math/src/linalg_vectors_matrices.vtra` |
 | [`datatypes,buffers,registers-and-containers.md`](../conventions/datatypes,buffers,registers-and-containers.md) | `compiler/lexer/src/scalars.vtra`, `compiler/vir/src/vir_nodes.vtra` |
 | [`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md) | `compiler/parser/src/parser_cfg.vtra`, `vetra/registrar.pkg.yml` |
 | [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) | `engine_controls/src/*.vtra`, `compiler/sema/src/anti_dunder_audit.vtra` |
@@ -321,6 +437,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`imports-and-exports.md`](../conventions/imports-and-exports.md) | `compiler/ast/src/modules.vtra`, `compiler/sema/src/export_guard.vtra` |
 | [`language-keywords-and-state-machines-reference.md`](../conventions/language-keywords-and-state-machines-reference.md) | `compiler/lexer/src/tokens.vtra`, `compiler/sema/src/stmac_checker.vtra` |
 | [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) | `vetra/registrar.pkg.yml`, `compiler/driver/src/vetrac_main.vtra` |
+| [`naming-and-identifiers.md`](../conventions/naming-and-identifiers.md) | `compiler/sema/src/naming_rules.vtra` (casing categories, reserved forms, `$lint` naming rules), `compiler/lexer/src/scanner.vtra` (identifier grammar), `std/core/src/lint_analysis.vtra` |
 | [`oop-and-meta-programming.md`](../conventions/oop-and-meta-programming.md) | `compiler/ast/src/decls.vtra`, `compiler/sema/src/anti_dunder_audit.vtra` |
 | [`operations.md`](../conventions/operations.md) | `compiler/vir/src/lowering.vtra` |
 | [`state-machines.md`](../conventions/state-machines.md) | `compiler/parser/src/parser_stmac_pl.vtra`, `compiler/sema/src/stmac_checker.vtra` |
@@ -335,11 +452,11 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`debug-engine.md`](../engines/debug-engine.md) | `engines/debug/src/*.vtra` (asynchronous TTD tracing, Ring-0 `__pipeline__` state inspector, hardware watchpoint non-blocking monitors) |
 | [`execution-engine.md`](../engines/execution-engine.md) | `engines/execution/src/*.vtra` (host singleton `$vmem`, Ring-0 `__pipeline__` PB-FCFE waitlist, self-sustaining kernel rate limiter, elastic worker pools, OS giveaway, catastrophic synchronous fallback) |
 | [`flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) | `engines/flowchart_parser/src/*.vtra` (asynchronous DAG node dispatch, non-blocking Sugiyama layout solver, reactive stream pipelines) |
-| [`interpreter-engine.md`](../engines/interpreter-engine.md) | `engines/interpreter/src/*.vtra` (asynchronous bytecode dispatch loop, non-blocking OSR tier-up, speculative branch prediction hooks) |
-| [`memory-safety.md`](../engines/memory-safety.md) | `engines/memory_safety/src/*.vtra`, `engines/memory_safety/src/vmem_boundary_guard.vtra` (strict free-memory invariant, zero illegal host access, async borrow checker, non-blocking ARC) |
+| [`interpreter-engine.md`](../engines/interpreter-engine.md) | `engines/interpreter/src/*.vtra`, `engines/interpreter/{spec,tools,unit}/` (BUILT; asynchronous bytecode dispatch loop, non-blocking OSR tier-up, speculative branch prediction hooks) |
+| [`memory-safety.md`](../engines/memory-safety.md) | `engines/memory_safety/src/*.vtra` (includes `vmem_boundary_guard.vtra`; strict free-memory invariant, zero illegal host access, async borrow checker, non-blocking ARC) |
 | [`network-engine.md`](../engines/network-engine.md) | `engines/network/src/*.vtra` (zero-copy DPDK/io_uring/IOCP, asynchronous event loop, non-blocking socket state machines) |
 | [`networking-and-distributed.md`](../engines/networking-and-distributed.md) | `engines/distributed/src/*.vtra` (asynchronous Raft/Paxos consensus, non-blocking RDMA `$pshard` mesh, zero-wait RPC queues) |
-| [`process-and-hardware-control.md`](../engines/process-and-hardware-control.md) | `engines/hw_control/src/*.vtra`, `engines/hw_control/src/mpu_prearm_controller.vtra` (multi-step lookahead `$spec_predict` MPU tile pre-arming, asynchronous NUMA migration, zero-wait hardware telemetry) |
+| [`process-and-hardware-control.md`](../engines/process-and-hardware-control.md) | `engines/hw_control/src/*.vtra` (includes `mpu_prearm_controller.vtra`; multi-step lookahead `$spec_predict` MPU tile pre-arming, asynchronous NUMA migration, zero-wait hardware telemetry) |
 | [`regex-parser-engine.md`](../engines/regex-parser-engine.md) | `engines/regex_parser/src/*.vtra` (non-blocking streaming DFA scanner, SIMD asynchronous buffer matching) |
 | [`security-and-cryptography.md`](../engines/security-and-cryptography.md) | `engines/security/src/*.vtra` (asynchronous crypto coprocessor offloading, zero-wait enclave attestation, non-blocking audit logging) |
 | [`tensor-engine.md`](../engines/tensor-engine.md) | `engines/tensor/src/*.vtra` (asynchronous tensor contractions, zero-wait streaming DMA, non-blocking `$diagconv` / `$einsum` pipelines) |
@@ -567,11 +684,12 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`lib-virt-virtio-library.md`](../non-std/virt/lib-virt-virtio-library.md) | `virt_virtio.vtra` |
 | [`lib-virt-wasm-library.md`](../non-std/virt/lib-virt-wasm-library.md) | `virt_wasm.vtra` |
 
-## 3.5 CLI (`docs/cli/` — 3 Specs)
+## 3.5 CLI (`docs/cli/` — 4 Specs)
 | Specification | `vetra/` Implementation Target |
 | :--- | :--- |
-| [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) | `cli/src/cli_main.vtra`, `cli/src/cmd_compile.vtra`, `cli/src/cmd_pkg.vtra`, `cli/src/cmd_test_bench.vtra`, `cli/src/cmd_translate.vtra`, `cli/src/completions.vtra` |
-| [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) | `cli/src/cmd_makefile.vtra` (`.vtramk` SHA-256 DAG, `$BuildGraphFSM`), `build.vtramk` |
+| [`vetra-seal-keys-and-vbf-cli.md`](../cli/vetra-seal-keys-and-vbf-cli.md) | `cli/src/cmd_seal.vtra`, `cli/src/cmd_keys.vtra`, `cli/src/cmd_vbf.vtra`, `cli/src/cmd_vc.vtra`, `cli/src/cmd_dcvbf.vtra`, `cli/src/cmd_vre.vtra`, `platform/vvm/src/vvm_launcher.vtra` (the `vvm` front door) |
+| [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) | `cli/src/cli_main.vtra`, `cli/src/arg_parser.vtra`, `cli/src/command_registry.vtra`, `cli/src/cmd_compile.vtra`, `cli/src/cmd_pkg.vtra`, `cli/src/cmd_test_bench.vtra`, `cli/src/cmd_translate.vtra`, `cli/src/completions.vtra` |
+| [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) | `cli/src/cmd_makefile.vtra` (`.vtramk` SHA-256 DAG, `$BuildGraphFSM`), `build.vtramk` (PLANNED, root file) |
 | [`vetra-debug-execute-and-checkpoint-cli.md`](../cli/vetra-debug-execute-and-checkpoint-cli.md) | `cli/src/cmd_execute.vtra`, `cli/src/cmd_debug.vtra`, `cli/src/cmd_checkpoint_load.vtra` |
 
 ## 3.5b Rule Books (`docs/others/` — 2 Documents)
@@ -580,33 +698,192 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`regex-rules.md`](../others/regex-rules.md) | `vetra/engines/regex_parser/rules/` (rule tables consumed by the regex parser engine and `std/core/regex`) |
 | [`flowchart-rules.md`](../others/flowchart-rules.md) | `vetra/engines/flowchart_parser/rules/` (rule tables consumed by the flowchart parser engine and `std/core/flowchart`) |
 
+## 3.5c Platform Products (`docs/platform/` — 105 Documents, counted separately from the 210)
+
+The platform documents specify the products that sit on top of the language: the bytecode container VBF and its tools, code sealing (`seal`) and certificates (`VC`), the recoverable format DCVBF, the virtual machine VVM, the runtime environment VRE and the development kit VDK. They live under the top-level `platform/` folder of `vetra/` (Section 2), one folder per product, each module being a facade plus parts folder (Section 2.1). Rules for this table:
+
+- The VLZ codec and the dictionary generator are **not duplicated**: they are built as parts of `std/core/src/compress/` (`vlz_decoder`, `vlz_reference_encoder`, `vlz_dictionary`, all present) and VBF rows reference them.
+- The VVM execution engine is `engines/interpreter/` (container, verifier, machine; BUILT); `platform/vvm/src/` holds the loader, launcher and the rest of the VVM surface around it and links to the engine parts named in the rows.
+- The tool catalog of the VDK is realised by the commands under `cli/src/` (`cmd_vbf`, `cmd_seal`, `cmd_keys`, `cmd_vc`, `cmd_dcvbf`, `cmd_vre`, plus the existing `cmd_compile`, `cmd_makefile`, `cmd_debug`, ...), the argument parser and the command registry; `platform/vdk/src/` holds only the layout, the catalog data and the workflow glue.
+- Hardening and key-store adapters (`seal_hardening`) call `std/crypto` (`symmetric`, `dh_ecc`, `hash_kdf`, `x509_pki`); no cryptographic primitive is written twice (one-codec rule, Section 2.2).
+- Every module here is PLANNED: the platform documents are DESIGN; module names are structure proposals until each owner document is implemented. Tests are planned under `tests/platform/<product>/`.
+
+### `platform/` (2 Specs; index and overview)
+| Specification | `vetra/` Implementation Target |
+| :--- | :--- |
+| [`0-index.md`](../platform/0-index.md) | none (index of the set) |
+| [`1-platform-overview-and-layering.md`](../platform/1-platform-overview-and-layering.md) | none (overview and layering; the products map to `platform/{vbf,seal,vc,dcvbf,vvm,vre,vdk}/`) |
+
+### `platform/vbf/` (23 Specs; VBF writer, reader, verifier, textual form, lowering, linker; VLZ parts stay in `std/core/src/compress/`)
+| Specification | `vetra/` Implementation Target |
+| :--- | :--- |
+| [`1-overview-and-goals.md`](../platform/vbf/1-overview-and-goals.md) | `platform/vbf/src/vbf_container.vtra` |
+| [`2-relation-to-vir-vmar-and-conversions.md`](../platform/vbf/2-relation-to-vir-vmar-and-conversions.md) | `platform/vbf/src/vbf_container.vtra`, `platform/vbf/src/vbf_lowering.vtra` |
+| [`3-container-header-and-section-table.md`](../platform/vbf/3-container-header-and-section-table.md) | `platform/vbf/src/vbf_container.vtra`, `platform/vbf/src/vbf_writer.vtra`, `platform/vbf/src/vbf_reader.vtra` |
+| [`4-pools-types-and-symbol-tables.md`](../platform/vbf/4-pools-types-and-symbol-tables.md) | `platform/vbf/src/vbf_pools.vtra`, `platform/vbf/src/vbf_writer.vtra`, `platform/vbf/src/vbf_reader.vtra` |
+| [`5-function-bodies-ssa-and-control-flow.md`](../platform/vbf/5-function-bodies-ssa-and-control-flow.md) | `platform/vbf/src/vbf_functions.vtra`, `platform/vbf/src/vbf_writer.vtra`, `platform/vbf/src/vbf_reader.vtra` |
+| [`6-operation-set.md`](../platform/vbf/6-operation-set.md) | `platform/vbf/src/vbf_operations.vtra` |
+| [`7-target-independence-and-layout.md`](../platform/vbf/7-target-independence-and-layout.md) | `platform/vbf/src/vbf_layout.vtra` |
+| [`8-debug-and-optional-sections.md`](../platform/vbf/8-debug-and-optional-sections.md) | `platform/vbf/src/vbf_debug_sections.vtra` |
+| [`9-canonical-form-and-determinism.md`](../platform/vbf/9-canonical-form-and-determinism.md) | `platform/vbf/src/vbf_canonical.vtra` |
+| [`10-integrity-hashes-and-seal-binding.md`](../platform/vbf/10-integrity-hashes-and-seal-binding.md) | `platform/vbf/src/vbf_hashes.vtra` |
+| [`11-compression-and-size-analysis.md`](../platform/vbf/11-compression-and-size-analysis.md) | `std/core/src/compress/vlz_decoder.vtra`, `std/core/src/compress/vlz_reference_encoder.vtra`, `std/core/src/compress/vlz_dictionary.vtra` |
+| [`12-versioning-and-compatibility.md`](../platform/vbf/12-versioning-and-compatibility.md) | `platform/vbf/src/vbf_version.vtra` |
+| [`13-verifier-rules-and-errors.md`](../platform/vbf/13-verifier-rules-and-errors.md) | `platform/vbf/src/vbf_verifier.vtra` |
+| [`14-lowering-to-backends.md`](../platform/vbf/14-lowering-to-backends.md) | `platform/vbf/src/vbf_lowering.vtra` |
+| [`15-cross-platform-recompilation-procedure.md`](../platform/vbf/15-cross-platform-recompilation-procedure.md) | `platform/vbf/src/vbf_recompile.vtra` |
+| [`16-libraries-modules-and-linking.md`](../platform/vbf/16-libraries-modules-and-linking.md) | `platform/vbf/src/vbf_link.vtra` |
+| [`17-textual-form-vbfs.md`](../platform/vbf/17-textual-form-vbfs.md) | `platform/vbf/src/vbf_text.vtra` |
+| [`18-worked-example.md`](../platform/vbf/18-worked-example.md) | `platform/vbf/src/vbf_writer.vtra`, `platform/vbf/src/vbf_reader.vtra`, `platform/vbf/src/vbf_text.vtra` |
+| [`19-tooling-and-cli-commands.md`](../platform/vbf/19-tooling-and-cli-commands.md) | `platform/vbf/src/vbf_tools.vtra`, `cli/src/cmd_vbf.vtra` |
+| [`20-conformance-and-test-plan.md`](../platform/vbf/20-conformance-and-test-plan.md) | `platform/vbf/src/vbf_verifier.vtra`, `tests/platform/vbf/` |
+| [`21-security-considerations.md`](../platform/vbf/21-security-considerations.md) | `platform/vbf/src/vbf_verifier.vtra`, `platform/vbf/src/vbf_hashes.vtra` |
+| [`22-comparison-with-other-formats.md`](../platform/vbf/22-comparison-with-other-formats.md) | none (comparison, status or index document; no module) |
+| [`23-implementation-status-and-pending-conventions.md`](../platform/vbf/23-implementation-status-and-pending-conventions.md) | none (comparison, status or index document; no module) |
+
+### `platform/seal/` (10 Specs; container, key store and trust, verification, rematerialization, hardening)
+| Specification | `vetra/` Implementation Target |
+| :--- | :--- |
+| [`1-overview-goals-and-threat-model.md`](../platform/seal/1-overview-goals-and-threat-model.md) | `platform/seal/src/seal_design.vtra` |
+| [`2-cryptographic-design.md`](../platform/seal/2-cryptographic-design.md) | `platform/seal/src/seal_design.vtra`, `std/crypto/src/symmetric.vtra`, `std/crypto/src/dh_ecc.vtra`, `std/crypto/src/hash_kdf.vtra` |
+| [`3-container-format.md`](../platform/seal/3-container-format.md) | `platform/seal/src/seal_container.vtra` |
+| [`4-keys-trust-and-distribution.md`](../platform/seal/4-keys-trust-and-distribution.md) | `platform/seal/src/seal_keystore.vtra` |
+| [`5-cli-commands-and-toggles.md`](../platform/seal/5-cli-commands-and-toggles.md) | `platform/seal/src/seal_cli.vtra`, `cli/src/cmd_seal.vtra`, `cli/src/cmd_keys.vtra` |
+| [`6-verification-pipeline-and-error-codes.md`](../platform/seal/6-verification-pipeline-and-error-codes.md) | `platform/seal/src/seal_verify.vtra` |
+| [`7-rematerialization-transaction.md`](../platform/seal/7-rematerialization-transaction.md) | `platform/seal/src/seal_rematerialize.vtra` |
+| [`8-hardening-and-key-stores.md`](../platform/seal/8-hardening-and-key-stores.md) | `platform/seal/src/seal_hardening.vtra`, `platform/seal/src/seal_keystore.vtra` |
+| [`9-test-vectors-and-worked-example.md`](../platform/seal/9-test-vectors-and-worked-example.md) | `platform/seal/src/seal_container.vtra`, `platform/seal/src/seal_verify.vtra`, `tests/platform/seal/` |
+| [`10-conformance-failure-modes-and-pending.md`](../platform/seal/10-conformance-failure-modes-and-pending.md) | `platform/seal/src/seal_verify.vtra` |
+
+### `platform/vc/` (12 Specs, files `seal/11` to `seal/22`; VC certificates: format, chains, issuance, revocation, recovery audit)
+| Specification | `vetra/` Implementation Target |
+| :--- | :--- |
+| [`11-vc-overview-and-relation-to-x509.md`](../platform/seal/11-vc-overview-and-relation-to-x509.md) | `platform/vc/src/vc_format.vtra`, `std/crypto/src/x509_pki.vtra` |
+| [`12-vc-binary-format-and-pem-armor.md`](../platform/seal/12-vc-binary-format-and-pem-armor.md) | `platform/vc/src/vc_format.vtra` |
+| [`13-vc-scopes-constraints-and-extensions.md`](../platform/seal/13-vc-scopes-constraints-and-extensions.md) | `platform/vc/src/vc_scopes.vtra` |
+| [`14-vc-chains-trust-stores-and-validation.md`](../platform/seal/14-vc-chains-trust-stores-and-validation.md) | `platform/vc/src/vc_chain.vtra` |
+| [`15-vc-issuance-enrollment-and-csr.md`](../platform/seal/15-vc-issuance-enrollment-and-csr.md) | `platform/vc/src/vc_issue.vtra` |
+| [`16-vc-revocation-rotation-and-expiry.md`](../platform/seal/16-vc-revocation-rotation-and-expiry.md) | `platform/vc/src/vc_revoke.vtra` |
+| [`17-vc-key-storage.md`](../platform/seal/17-vc-key-storage.md) | `platform/vc/src/vc_keystore.vtra` |
+| [`18-vc-recovery-authorization-workflow-and-audit-log.md`](../platform/seal/18-vc-recovery-authorization-workflow-and-audit-log.md) | `platform/vc/src/vc_recovery_audit.vtra` |
+| [`19-vc-error-enum.md`](../platform/seal/19-vc-error-enum.md) | `platform/vc/src/vc_errors.vtra` |
+| [`20-vc-test-vectors-and-worked-example.md`](../platform/seal/20-vc-test-vectors-and-worked-example.md) | `platform/vc/src/vc_format.vtra`, `platform/vc/src/vc_chain.vtra`, `tests/platform/vc/` |
+| [`21-vc-conformance-and-pending.md`](../platform/seal/21-vc-conformance-and-pending.md) | `platform/vc/src/vc_chain.vtra` |
+| [`22-vc-cli-commands.md`](../platform/seal/22-vc-cli-commands.md) | `platform/vc/src/vc_cli.vtra`, `cli/src/cmd_vc.vtra` |
+
+### `platform/dcvbf/` (19 Specs; recovery sections, source tree, name table, back conversion, strip)
+| Specification | `vetra/` Implementation Target |
+| :--- | :--- |
+| [`1-overview-and-goals.md`](../platform/dcvbf/1-overview-and-goals.md) | `platform/dcvbf/src/dcvbf_manifest.vtra` |
+| [`2-relation-to-vbf-and-extension-mechanism.md`](../platform/dcvbf/2-relation-to-vbf-and-extension-mechanism.md) | `platform/dcvbf/src/dcvbf_manifest.vtra`, `platform/vbf/src/vbf_container.vtra` |
+| [`3-inventory-of-recovered-information.md`](../platform/dcvbf/3-inventory-of-recovered-information.md) | `platform/dcvbf/src/dcvbf_sections.vtra` |
+| [`4-round-trip-fidelity-levels.md`](../platform/dcvbf/4-round-trip-fidelity-levels.md) | `platform/dcvbf/src/dcvbf_emit.vtra` |
+| [`5-recovery-manifest-and-wrap-sections.md`](../platform/dcvbf/5-recovery-manifest-and-wrap-sections.md) | `platform/dcvbf/src/dcvbf_manifest.vtra` |
+| [`6-recovery-payload-sections.md`](../platform/dcvbf/6-recovery-payload-sections.md) | `platform/dcvbf/src/dcvbf_sections.vtra` |
+| [`7-recovery-encryption-and-key-wrapping.md`](../platform/dcvbf/7-recovery-encryption-and-key-wrapping.md) | `platform/dcvbf/src/dcvbf_crypto.vtra` |
+| [`8-emission-and-back-conversion-procedures.md`](../platform/dcvbf/8-emission-and-back-conversion-procedures.md) | `platform/dcvbf/src/dcvbf_emit.vtra` |
+| [`9-strip-recovery-and-downgrade-resistance.md`](../platform/dcvbf/9-strip-recovery-and-downgrade-resistance.md) | `platform/dcvbf/src/dcvbf_strip.vtra` |
+| [`10-recovery-authorization-rules.md`](../platform/dcvbf/10-recovery-authorization-rules.md) | `platform/dcvbf/src/dcvbf_authorize.vtra` |
+| [`11-relation-to-sealing.md`](../platform/dcvbf/11-relation-to-sealing.md) | `platform/dcvbf/src/dcvbf_authorize.vtra`, `platform/seal/src/seal_container.vtra` |
+| [`12-dcvbf-error-enum.md`](../platform/dcvbf/12-dcvbf-error-enum.md) | `platform/dcvbf/src/dcvbf_errors.vtra` |
+| [`13-cli-commands.md`](../platform/dcvbf/13-cli-commands.md) | `platform/dcvbf/src/dcvbf_cli.vtra`, `cli/src/cmd_dcvbf.vtra` |
+| [`14-threat-model-and-limits.md`](../platform/dcvbf/14-threat-model-and-limits.md) | `platform/dcvbf/src/dcvbf_crypto.vtra`, `platform/dcvbf/src/dcvbf_strip.vtra` |
+| [`15-conformance-tests.md`](../platform/dcvbf/15-conformance-tests.md) | `platform/dcvbf/src/dcvbf_emit.vtra`, `tests/platform/dcvbf/` |
+| [`16-test-vectors-and-worked-example.md`](../platform/dcvbf/16-test-vectors-and-worked-example.md) | `platform/dcvbf/src/dcvbf_sections.vtra`, `platform/dcvbf/src/dcvbf_emit.vtra` |
+| [`17-versioning-and-compatibility.md`](../platform/dcvbf/17-versioning-and-compatibility.md) | `platform/dcvbf/src/dcvbf_manifest.vtra` |
+| [`18-comparison-with-other-formats.md`](../platform/dcvbf/18-comparison-with-other-formats.md) | none (comparison, status or index document; no module) |
+| [`19-status-licensing-and-pending-conventions.md`](../platform/dcvbf/19-status-licensing-and-pending-conventions.md) | none (comparison, status or index document; no module) |
+
+### `platform/vvm/` (15 Specs; loader, verifier, execution links to `engines/interpreter`, launcher)
+| Specification | `vetra/` Implementation Target |
+| :--- | :--- |
+| [`1-architecture-and-goals.md`](../platform/vvm/1-architecture-and-goals.md) | `platform/vvm/src/vvm_loader.vtra`, `platform/vvm/src/vvm_exec.vtra` |
+| [`2-bytecode-and-vmar-image-format.md`](../platform/vvm/2-bytecode-and-vmar-image-format.md) | `platform/vvm/src/vvm_image.vtra`, `engines/interpreter/src/container.vtra` |
+| [`3-instruction-set-reference.md`](../platform/vvm/3-instruction-set-reference.md) | `platform/vvm/src/vvm_image.vtra`, `engines/interpreter/src/isa_tables.vtra`, `engines/interpreter/src/dispatch_tree.vtra` |
+| [`4-loading-linking-verification-and-initialization.md`](../platform/vvm/4-loading-linking-verification-and-initialization.md) | `platform/vvm/src/vvm_loader.vtra`, `platform/vvm/src/vvm_verifier.vtra`, `engines/interpreter/src/verify_driver.vtra` |
+| [`5-execution-engine-interpreter-and-tiered-jit.md`](../platform/vvm/5-execution-engine-interpreter-and-tiered-jit.md) | `platform/vvm/src/vvm_exec.vtra`, `engines/interpreter/src/machine_run.vtra` |
+| [`6-memory-model-vmem-heap-stacks-and-safety.md`](../platform/vvm/6-memory-model-vmem-heap-stacks-and-safety.md) | `platform/vvm/src/vvm_memory.vtra` |
+| [`7-threading-async-pipelines-and-scheduling.md`](../platform/vvm/7-threading-async-pipelines-and-scheduling.md) | `platform/vvm/src/vvm_threads.vtra` |
+| [`8-native-interface-and-system-call-bridge.md`](../platform/vvm/8-native-interface-and-system-call-bridge.md) | `platform/vvm/src/vvm_native.vtra` |
+| [`9-exceptions-traps-and-error-enums.md`](../platform/vvm/9-exceptions-traps-and-error-enums.md) | `platform/vvm/src/vvm_traps.vtra` |
+| [`10-security-sandboxing-and-capabilities.md`](../platform/vvm/10-security-sandboxing-and-capabilities.md) | `platform/vvm/src/vvm_sandbox.vtra` |
+| [`11-debugging-profiling-and-checkpoint-interfaces.md`](../platform/vvm/11-debugging-profiling-and-checkpoint-interfaces.md) | `platform/vvm/src/vvm_debug.vtra`, `engines/interpreter/src/monitor.vtra` |
+| [`12-launcher-command-line-and-environment.md`](../platform/vvm/12-launcher-command-line-and-environment.md) | `platform/vvm/src/vvm_launcher.vtra` |
+| [`13-conformance-and-testing.md`](../platform/vvm/13-conformance-and-testing.md) | `platform/vvm/src/vvm_exec.vtra`, `tests/platform/vvm/` |
+| [`14-versioning-and-compatibility.md`](../platform/vvm/14-versioning-and-compatibility.md) | `platform/vvm/src/vvm_image.vtra` |
+| [`15-jvm-comparison.md`](../platform/vvm/15-jvm-comparison.md) | none (comparison, status or index document; no module) |
+
+### `platform/vre/` (9 Specs; runtime layout, launcher, configuration, policy, rematerialization agent)
+| Specification | `vetra/` Implementation Target |
+| :--- | :--- |
+| [`1-runtime-contents-and-installed-layout.md`](../platform/vre/1-runtime-contents-and-installed-layout.md) | `platform/vre/src/vre_layout.vtra` |
+| [`2-launcher-command-line-and-environment.md`](../platform/vre/2-launcher-command-line-and-environment.md) | `platform/vre/src/vre_launcher.vtra`, `platform/vre/src/vre_rematerialize.vtra`, `cli/src/cmd_vre.vtra` |
+| [`3-module-discovery-resolution-and-versioning.md`](../platform/vre/3-module-discovery-resolution-and-versioning.md) | `platform/vre/src/vre_modules.vtra` |
+| [`4-standard-library-as-shipped.md`](../platform/vre/4-standard-library-as-shipped.md) | `platform/vre/src/vre_layout.vtra`, `platform/vre/src/vre_modules.vtra` |
+| [`5-runtime-configuration-system.md`](../platform/vre/5-runtime-configuration-system.md) | `platform/vre/src/vre_config.vtra` |
+| [`6-memory-limits-security-policy-and-diagnostics.md`](../platform/vre/6-memory-limits-security-policy-and-diagnostics.md) | `platform/vre/src/vre_policy.vtra`, `platform/vre/src/vre_rematerialize.vtra` |
+| [`7-installation-upgrade-and-distribution.md`](../platform/vre/7-installation-upgrade-and-distribution.md) | `platform/vre/src/vre_install.vtra` |
+| [`8-slim-profiles-containers-and-embedding.md`](../platform/vre/8-slim-profiles-containers-and-embedding.md) | `platform/vre/src/vre_profiles.vtra` |
+| [`9-conformance-testing-and-jre-comparison.md`](../platform/vre/9-conformance-testing-and-jre-comparison.md) | `tests/platform/vre/` |
+
+### `platform/vdk/` (15 Specs; tool catalog entries live in `cli/`)
+| Specification | `vetra/` Implementation Target |
+| :--- | :--- |
+| [`1-contents-and-installed-layout.md`](../platform/vdk/1-contents-and-installed-layout.md) | `platform/vdk/src/vdk_layout.vtra` |
+| [`2-tool-catalog-and-command-line-reference.md`](../platform/vdk/2-tool-catalog-and-command-line-reference.md) | `platform/vdk/src/vdk_catalog.vtra`, `cli/src/command_registry.vtra`, `cli/src/cmd_vbf.vtra`, `cli/src/cmd_seal.vtra`, `cli/src/cmd_keys.vtra`, `cli/src/cmd_vc.vtra`, `cli/src/cmd_dcvbf.vtra`, `cli/src/cmd_vre.vtra` |
+| [`3-compiler-pipeline-and-bytecode-generation.md`](../platform/vdk/3-compiler-pipeline-and-bytecode-generation.md) | `platform/vdk/src/vdk_pipeline.vtra`, `cli/src/cmd_compile.vtra` |
+| [`4-assembler-linker-and-image-tools.md`](../platform/vdk/4-assembler-linker-and-image-tools.md) | `platform/vdk/src/vdk_linktools.vtra`, `cli/src/cmd_vbf.vtra`, `platform/vbf/src/vbf_link.vtra` |
+| [`5-build-system-and-vtramk-makefiles.md`](../platform/vdk/5-build-system-and-vtramk-makefiles.md) | `cli/src/cmd_makefile.vtra` |
+| [`6-package-manager-and-registry.md`](../platform/vdk/6-package-manager-and-registry.md) | `cli/src/cmd_pkg.vtra` |
+| [`7-debugger-profiler-and-checkpoint-tools.md`](../platform/vdk/7-debugger-profiler-and-checkpoint-tools.md) | `cli/src/cmd_debug.vtra`, `cli/src/cmd_checkpoint_load.vtra` |
+| [`8-test-benchmark-and-fuzz-tools.md`](../platform/vdk/8-test-benchmark-and-fuzz-tools.md) | `cli/src/cmd_test_bench.vtra` |
+| [`9-documentation-formatting-and-lint-tools.md`](../platform/vdk/9-documentation-formatting-and-lint-tools.md) | `platform/vdk/src/vdk_catalog.vtra`, `std/core/src/lint_analysis.vtra` |
+| [`10-cross-compilation-and-target-matrices.md`](../platform/vdk/10-cross-compilation-and-target-matrices.md) | `cli/src/cmd_compile.vtra`, `compiler/driver/src/targets.vtra` |
+| [`11-development-workflow-and-editor-integration.md`](../platform/vdk/11-development-workflow-and-editor-integration.md) | `platform/vdk/src/vdk_workflow.vtra`, `cli/src/completions.vtra` |
+| [`12-bootstrap-and-reproducible-builds.md`](../platform/vdk/12-bootstrap-and-reproducible-builds.md) | `cli/src/cmd_compile.vtra`, `bootstrap/src/verify_reproducibility.vtra` |
+| [`13-implementation-status-and-build-plan-modules.md`](../platform/vdk/13-implementation-status-and-build-plan-modules.md) | `platform/vdk/src/vdk_status.vtra` |
+| [`14-jdk-comparison.md`](../platform/vdk/14-jdk-comparison.md) | none (comparison, status or index document; no module) |
+| [`15-versioning-compatibility-and-conformance.md`](../platform/vdk/15-versioning-compatibility-and-conformance.md) | `platform/vdk/src/vdk_layout.vtra` |
+
+## 3.5d Engine Controls (`vetra/engine_controls/`)
+
+The four modules of the Phase-0 dunder engine of the conventions. They are the only place where `__xxx__` controls are legal (Section 1, notes); the owner documents are the conventions and engine specifications below.
+
+| Specification | `vetra/` Implementation Target |
+| :--- | :--- |
+| [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) | `engine_controls/src/control_registry.vtra` (closed control registry), `engine_controls/src/width_validator.vtra` (12/28/60 inner-character width law, E0806, legacy dunder ban E0807), `engine_controls/src/dunder_evaluator.vtra` (pre-AST evaluator, 1-to-1 engine mutation lock) |
+| [`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md) | `engine_controls/src/control_registry.vtra` (the `__comp_opt__` and `__mk_*__` entries) |
+| [`execution-engine.md`](../engines/execution-engine.md) | `engine_controls/src/vmem_startup.vtra` (tier 0..5 and `$boot_hot_ckpt_zone` startup reservation, read by `engines/execution/src/vmem_controller.vtra`) |
+
+The ring-0 synchronizers library [`std-ring0-synchronizers-library.md`](../std/systems/std-ring0-synchronizers-library.md) is the module `supervisor_sync` of `std/systems` (Section 3.3); it is not part of `engine_controls/`.
+
 ## 3.6 Advanced Math & Calculus Rule Trees, Hash Tables and Lookup Tables (`docs/adv-math-calc/` — 48 documents + 2 CSV; `.dmp/.oth/adv-math-calc/` — 4 lookup families)
 Implemented as members of the `std-graph-tree` package ([`../std/graphs/std-trees-containers-library.md`](../std/graphs/std-trees-containers-library.md)); each is a frozen, arena-packed rule index built from its catalog by a generator written in Vetra.
 | Specification (`$std::tree::*`) | Target `.vtra` module (`vetra/std/graphs/src/tree/`) | Catalog consumed (read-only data, not a spec) |
 | :--- | :--- | :--- |
-| [`ode-tree-container.md`](../adv-math-calc/calculus/differential-equations/ode/ode-tree-container.md) | `ode.vtra` | [`ode.md`](../adv-math-calc/calculus/differential-equations/ode/ode.md) -> embedded by the generator as `vetra/data/adv_math_calc/ode.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`pde-tree-container.md`](../adv-math-calc/calculus/differential-equations/pde/pde-tree-container.md) | `pde.vtra` | [`pde.md`](../adv-math-calc/calculus/differential-equations/pde/pde.md) -> embedded by the generator as `vetra/data/adv_math_calc/pde.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`gradient-tree-container.md`](../adv-math-calc/calculus/grad/gradient-tree-container.md) | `grad.vtra` | [`derivatives.md`](../adv-math-calc/calculus/grad/derivatives.md) -> embedded by the generator as `vetra/data/adv_math_calc/grad.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`integral-tree-container.md`](../adv-math-calc/calculus/integral/integral-tree-container.md) | `integral.vtra` | [`integrals.md`](../adv-math-calc/calculus/integral/integrals.md) -> embedded by the generator as `vetra/data/adv_math_calc/integral.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`limit-tree-container.md`](../adv-math-calc/calculus/limits/limit-tree-container.md) | `limit.vtra` | [`limits.md`](../adv-math-calc/calculus/limits/limits.md) -> embedded by the generator as `vetra/data/adv_math_calc/limit.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`residue-tree-container.md`](../adv-math-calc/calculus/residues/residue-tree-container.md) | `residue.vtra` | [`residues.md`](../adv-math-calc/calculus/residues/residues.md) -> embedded by the generator as `vetra/data/adv_math_calc/residue.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`curl-tree-container.md`](../adv-math-calc/calculus/vector-calc/curl/curl-tree-container.md) | `curl.vtra` | [`curl.md`](../adv-math-calc/calculus/vector-calc/curl/curl.md) -> embedded by the generator as `vetra/data/adv_math_calc/curl.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`divergence-tree-container.md`](../adv-math-calc/calculus/vector-calc/divergence/divergence-tree-container.md) | `divergence.vtra` | [`divergence.md`](../adv-math-calc/calculus/vector-calc/divergence/divergence.md) -> embedded by the generator as `vetra/data/adv_math_calc/divergence.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`factor-expand-tree-container.md`](../adv-math-calc/math/algebra/factor-expand/factor-expand-tree-container.md) | `factor_expand.vtra` | [`factor-expand.md`](../adv-math-calc/math/algebra/factor-expand/factor-expand.md) -> embedded by the generator as `vetra/data/adv_math_calc/factor_expand.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`solve-tree-container.md`](../adv-math-calc/math/algebra/solve/solve-tree-container.md) | `solve.vtra` | [`solve.md`](../adv-math-calc/math/algebra/solve/solve.md) -> embedded by the generator as `vetra/data/adv_math_calc/solve.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`eigen-tree-container.md`](../adv-math-calc/math/linear-algebra/eigen/eigen-tree-container.md) | `eigen.vtra` | [`eigen.md`](../adv-math-calc/math/linear-algebra/eigen/eigen.md) -> embedded by the generator as `vetra/data/adv_math_calc/eigen.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`matrix-tree-container.md`](../adv-math-calc/math/linear-algebra/matrix/matrix-tree-container.md) | `matrix.vtra` | [`matrix.md`](../adv-math-calc/math/linear-algebra/matrix/matrix.md) -> embedded by the generator as `vetra/data/adv_math_calc/matrix.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`partial-fraction-tree-container.md`](../adv-math-calc/math/partial-fractions/partial-fraction-tree-container.md) | `partial_fraction.vtra` | [`partial-fractions.md`](../adv-math-calc/math/partial-fractions/partial-fractions.md) -> embedded by the generator as `vetra/data/adv_math_calc/partial_fraction.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`sequence-tree-container.md`](../adv-math-calc/math/sequences/sequence-tree-container.md) | `sequence.vtra` | [`sequences.md`](../adv-math-calc/math/sequences/sequences.md) -> embedded by the generator as `vetra/data/adv_math_calc/sequence.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`series-tree-container.md`](../adv-math-calc/math/series/series-tree-container.md) | `series.vtra` | [`series.md`](../adv-math-calc/math/series/series.md) -> embedded by the generator as `vetra/data/adv_math_calc/series.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`fourier-tree-container.md`](../adv-math-calc/transforms/fourier/fourier-tree-container.md) | `fourier.vtra` | [`fourier-transforms.md`](../adv-math-calc/transforms/fourier/fourier-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/fourier.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`hankel-tree-container.md`](../adv-math-calc/transforms/hankel-transform/hankel-tree-container.md) | `hankel.vtra` | [`hankel-transforms.md`](../adv-math-calc/transforms/hankel-transform/hankel-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/hankel.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`inv-fourier-tree-container.md`](../adv-math-calc/transforms/inv-fourier/inv-fourier-tree-container.md) | `inv_fourier.vtra` | [`inv-fourier-transforms.md`](../adv-math-calc/transforms/inv-fourier/inv-fourier-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/inv_fourier.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`inv-laplace-tree-container.md`](../adv-math-calc/transforms/inv-laplacian/inv-laplace-tree-container.md) | `inv_laplace.vtra` | [`inv-laplace-transforms.md`](../adv-math-calc/transforms/inv-laplacian/inv-laplace-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/inv_laplace.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`inv-z-tree-container.md`](../adv-math-calc/transforms/inv-z-transform/inv-z-tree-container.md) | `inv_z_transform.vtra` | [`inv-z-transforms.md`](../adv-math-calc/transforms/inv-z-transform/inv-z-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/inv_z_transform.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`laplace-tree-container.md`](../adv-math-calc/transforms/laplacian/laplace-tree-container.md) | `laplace.vtra` | [`laplace-transforms.md`](../adv-math-calc/transforms/laplacian/laplace-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/laplace.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`mellin-tree-container.md`](../adv-math-calc/transforms/mellin-transform/mellin-tree-container.md) | `mellin.vtra` | [`mellin-transforms.md`](../adv-math-calc/transforms/mellin-transform/mellin-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/mellin.cat` (CRC32C + SHA-256 of the source stored in the container header) |
-| [`z-tree-container.md`](../adv-math-calc/transforms/z-tranform/z-tree-container.md) | `z_transform.vtra` | [`z-transforms.md`](../adv-math-calc/transforms/z-tranform/z-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/z_transform.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`ode-tree-container.md`](../adv-math-calc/calculus/differential-equations/ode/ode-tree-container.md) | `ode.vtra` | [`ode.md`](../adv-math-calc/calculus/differential-equations/ode/ode.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/ode.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`pde-tree-container.md`](../adv-math-calc/calculus/differential-equations/pde/pde-tree-container.md) | `pde.vtra` | [`pde.md`](../adv-math-calc/calculus/differential-equations/pde/pde.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/pde.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`gradient-tree-container.md`](../adv-math-calc/calculus/grad/gradient-tree-container.md) | `grad.vtra` | [`derivatives.md`](../adv-math-calc/calculus/grad/derivatives.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/grad.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`integral-tree-container.md`](../adv-math-calc/calculus/integral/integral-tree-container.md) | `integral.vtra` | [`integrals.md`](../adv-math-calc/calculus/integral/integrals.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/integral.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`limit-tree-container.md`](../adv-math-calc/calculus/limits/limit-tree-container.md) | `limit.vtra` | [`limits.md`](../adv-math-calc/calculus/limits/limits.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/limit.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`residue-tree-container.md`](../adv-math-calc/calculus/residues/residue-tree-container.md) | `residue.vtra` | [`residues.md`](../adv-math-calc/calculus/residues/residues.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/residue.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`curl-tree-container.md`](../adv-math-calc/calculus/vector-calc/curl/curl-tree-container.md) | `curl.vtra` | [`curl.md`](../adv-math-calc/calculus/vector-calc/curl/curl.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/curl.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`divergence-tree-container.md`](../adv-math-calc/calculus/vector-calc/divergence/divergence-tree-container.md) | `divergence.vtra` | [`divergence.md`](../adv-math-calc/calculus/vector-calc/divergence/divergence.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/divergence.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`factor-expand-tree-container.md`](../adv-math-calc/math/algebra/factor-expand/factor-expand-tree-container.md) | `factor_expand.vtra` | [`factor-expand.md`](../adv-math-calc/math/algebra/factor-expand/factor-expand.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/factor_expand.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`solve-tree-container.md`](../adv-math-calc/math/algebra/solve/solve-tree-container.md) | `solve.vtra` | [`solve.md`](../adv-math-calc/math/algebra/solve/solve.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/solve.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`eigen-tree-container.md`](../adv-math-calc/math/linear-algebra/eigen/eigen-tree-container.md) | `eigen.vtra` | [`eigen.md`](../adv-math-calc/math/linear-algebra/eigen/eigen.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/eigen.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`matrix-tree-container.md`](../adv-math-calc/math/linear-algebra/matrix/matrix-tree-container.md) | `matrix.vtra` | [`matrix.md`](../adv-math-calc/math/linear-algebra/matrix/matrix.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/matrix.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`partial-fraction-tree-container.md`](../adv-math-calc/math/partial-fractions/partial-fraction-tree-container.md) | `partial_fraction.vtra` | [`partial-fractions.md`](../adv-math-calc/math/partial-fractions/partial-fractions.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/partial_fraction.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`sequence-tree-container.md`](../adv-math-calc/math/sequences/sequence-tree-container.md) | `sequence.vtra` | [`sequences.md`](../adv-math-calc/math/sequences/sequences.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/sequence.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`series-tree-container.md`](../adv-math-calc/math/series/series-tree-container.md) | `series.vtra` | [`series.md`](../adv-math-calc/math/series/series.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/series.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`fourier-tree-container.md`](../adv-math-calc/transforms/fourier/fourier-tree-container.md) | `fourier.vtra` | [`fourier-transforms.md`](../adv-math-calc/transforms/fourier/fourier-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/fourier.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`hankel-tree-container.md`](../adv-math-calc/transforms/hankel-transform/hankel-tree-container.md) | `hankel.vtra` | [`hankel-transforms.md`](../adv-math-calc/transforms/hankel-transform/hankel-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/hankel.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`inv-fourier-tree-container.md`](../adv-math-calc/transforms/inv-fourier/inv-fourier-tree-container.md) | `inv_fourier.vtra` | [`inv-fourier-transforms.md`](../adv-math-calc/transforms/inv-fourier/inv-fourier-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/inv_fourier.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`inv-laplace-tree-container.md`](../adv-math-calc/transforms/inv-laplacian/inv-laplace-tree-container.md) | `inv_laplace.vtra` | [`inv-laplace-transforms.md`](../adv-math-calc/transforms/inv-laplacian/inv-laplace-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/inv_laplace.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`inv-z-tree-container.md`](../adv-math-calc/transforms/inv-z-transform/inv-z-tree-container.md) | `inv_z_transform.vtra` | [`inv-z-transforms.md`](../adv-math-calc/transforms/inv-z-transform/inv-z-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/inv_z_transform.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`laplace-tree-container.md`](../adv-math-calc/transforms/laplacian/laplace-tree-container.md) | `laplace.vtra` | [`laplace-transforms.md`](../adv-math-calc/transforms/laplacian/laplace-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/laplace.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`mellin-tree-container.md`](../adv-math-calc/transforms/mellin-transform/mellin-tree-container.md) | `mellin.vtra` | [`mellin-transforms.md`](../adv-math-calc/transforms/mellin-transform/mellin-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/mellin.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+| [`z-tree-container.md`](../adv-math-calc/transforms/z-tranform/z-tree-container.md) | `z_transform.vtra` | [`z-transforms.md`](../adv-math-calc/transforms/z-tranform/z-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/catalogs/z_transform.cat` (CRC32C + SHA-256 of the source stored in the container header) |
 
 
 > **PENDING CONVENTION (R3-ADV-01)**: the shared module names `tree_phf`, `tree_reader`, `gst`, the generator names, the `data/adv_math_calc/{catalogs,aux,trees,lookup}` subfolders and the `.vlut` extension are structure proposals so that the folder layout exists before the contents do. The container extensions (`.vgt` ... `.vhnk`) are taken from the 23 tree-container specs. Nothing under `docs/adv-math-calc/` is edited to match; when the owning session changes a spec, only this table moves.
@@ -624,8 +901,8 @@ Implemented as members of the `std-graph-tree` package ([`../std/graphs/std-tree
 
 Every one of the 23 tree-container specs defines a perfect-hash point-lookup index over its rule leaves (the `grad` spec names it `HeadIndex`: `(head, shape)` or canonical key to leaf, O(1), at most 2 probes, about 6 bytes per slot); lookups never walk the tree. The tree is kept for ordered, prefix and range queries and for the cold text tier. Hash-consed rule programs live in a bytecode arena (`RuleProgramPool` in the `grad` spec). Per-tree structure:
 
-| # | Tree (`$std::tree::*`) | Module (`vetra/std/graphs/src/tree/`) | Container extension | Built container | Embedded catalog |
-| :-: | :--- | :--- | :--- | :--- | :--- |
+| # | Module (`vetra/std/graphs/src/tree/`; one per `$std::tree::*` tree) | Container extension | Built container | Embedded catalog |
+| :-: | :--- | :--- | :--- | :--- |
 | 1 | `ode.vtra` | `.vode` | `data/adv_math_calc/trees/ode.vode` | `data/adv_math_calc/catalogs/ode.cat` |
 | 2 | `pde.vtra` | `.vpde` | `data/adv_math_calc/trees/pde.vpde` | `data/adv_math_calc/catalogs/pde.cat` |
 | 3 | `grad.vtra` | `.vgt` | `data/adv_math_calc/trees/grad.vgt` | `data/adv_math_calc/catalogs/grad.cat` |
@@ -796,6 +1073,20 @@ Scaffolding rules derived from `targets.md`:
 - `OffloadMpuGpu` targets (3 to 7) never run Stage 0; a Stage-0 request for them is rejected with `E9301` (`targets.md` Section 4). The page-alignment check for target 10 (`16384`) is `E9302`, enforced in `compiler/obj/src/mach_o.vtra` and in `$vmem` segment emission.
 - Every target carries a `sync_gate_ns_budget` in its descriptor (50 ns for the host CPUs, 60 to 80 ns for SoCs, 150 to 200 ns for offload targets); the engines of Section 5 read it when they arm a gate, and gate bodies obey the Non-Blocking Contract ([`../engines/compilation-engine.md`](../engines/compilation-engine.md) Section 15.8).
 - Backends for targets 3 to 7 are exercised in CI only through emit-and-verify tests (container structure, instruction text) unless the runner has the device; a missing device marks the test SKIP, never PASS.
+
+## 4.7 What Builds and Checks the Tree Today
+
+The commands of 4.1 and 4.3 (`vetra make`, `vetrac build`, `vetra bootstrap`, `vetra test`) describe the **target** build: neither `build.vtramk` nor `registrar.pkg.yml` exists yet and no `vetrac` is built. Today the tree is produced and verified only by the `sh` and `awk` tools:
+
+| Concern | Tool |
+| :--- | :--- |
+| Stage-0 compiler and bootstrap chain | `bootstrap/primitive/build.sh`, `bootstrap/build_chain.sh`, `bootstrap/gate/build_gate.sh` |
+| Generated units (bootstrap compiler, interpreter unit) | `bootstrap/tools/amalgam.sh [--check]`, `engines/interpreter/build.sh [--check]` |
+| Naming and style rules | `bootstrap/tools/lint_names.sh` |
+| Layout against this document | `tests/tools/check_layout.sh` (module tables of Section 3 and the tree of Section 2; exceptions in `tests/tools/layout.allow`) |
+| Coverage of documents by modules and tests | `tests/tools/cover.sh` |
+| Document examples, generated parts | `tests/tools/doc_examples.sh`, `tests/tools/stamp_check.sh` |
+| Test layers | `sh tests/<layer>/run.sh`, `sh tests/stdlib/<module>/run.sh`, `sh tests/tools/run.sh` |
 
 ---
 
@@ -1148,7 +1439,7 @@ $stmac: $AsyncScaffoldingArchitectureFSM {
 | Build scripts | any | any | `setup.py` | `build.rs` | plugins | Vetra `$build` blocks only (no host language) |
 | Feature selection | `option()` | `config_setting` | extras | `[features]` | profiles | `$features` + `@cfg` pruning |
 | Lockfile | none | `MODULE.bazel.lock` | `uv.lock`/`poetry.lock` | `Cargo.lock` | `gradle.lockfile` | `registrar.lock` (content hashes) |
-| 1-to-1 spec traceability | manual | manual | manual | crate docs | Javadoc | Exhaustive 183-spec (+ provisional tree containers) -> `vetra/` mapping (Section 3), verified by `vetra check --verify-scaffolding` |
+| 1-to-1 spec traceability | manual | manual | manual | crate docs | Javadoc | Exhaustive 190-spec (+ 105 platform documents + provisional tree containers) -> `vetra/` mapping (Section 3), verified by `vetra check --verify-scaffolding` |
 
 ## 6.2 Computed Inventory and `vetra check --verify-scaffolding`
 
@@ -1156,16 +1447,20 @@ The numbers in this document come from walking `docs/`; the same walk is what `v
 
 | Folder | `.md` files |
 | :--- | -: |
-| `conventions` | 17 |
+| `conventions` | 18 |
 | `engines` | 16 |
-| `cli` | 3 |
-| `std` (all domains) | 136 |
+| `cli` | 4 |
+| `std` (all domains: core 39, file 12, crypto 9, net 4, db 5, math 17, ml-dl 15, science 7, systems 10, backend 6, devtools 7, graphics-flow 2, graphs 3) | 136 |
 | `non-std` (all domains) | 16 |
-| classic spec set | 183 |
-| `docs/vetra/` documents (excl. `targets.md`) | 11 |
-| **counted documents (classic 183 + vetra 11 + others 2), `tools/spec_counts.py`** | **196** |
-| *provisional, NOT in the 196*: `adv-math-calc` tree containers | 23 |
-| *provisional, NOT in the 196*: `adv-math-calc` catalogs (inputs, not specs) | 23 |
+| classic spec set | 190 |
+| `docs/vetra/` documents (excl. `targets.md`; this family, 11 at top level + 7 under `x86_64/`) | 18 |
+| `docs/others/` rule books | 2 |
+| **counted documents (classic 190 + vetra 18 + others 2), computed by the `sh`/`awk` walk of `tests/tools/cover.sh` and `check_layout.sh`** | **210** |
+| *separate, NOT in the 210*: `docs/platform/` (index 1 + overview 1 + vbf 23 + seal and vc 22 + dcvbf 19 + vvm 15 + vre 9 + vdk 15) | 105 |
+| *provisional, NOT in the 210*: `adv-math-calc` tree containers | 23 |
+| *provisional, NOT in the 210*: `adv-math-calc` catalogs (inputs, not specs) | 23 |
+
+Section 3 has one row per document: 190 classic rows (3.1 to 3.4 and 3.5), 2 rule-book rows (3.5b), 105 platform rows (3.5c), plus the 23 provisional tree rows (3.6). Rows that name a folder or a `*.vtra` wildcard (marked in 3.1) are not testable by module name.
 
 ## 6.3 Workspace Contracts, Edge Cases & Failure Modes
 
@@ -1195,14 +1490,14 @@ $fn:"verify_workspace_crate_dag"(uint32 total_specs, uint32 mapped_crates, bool 
 }
 
 $test: "gate_rejects_missing_extra_and_cyclic" {
-    assert_eq(verify_workspace_crate_dag(183, 183, false), Ok(true));
-    assert_eq(verify_workspace_crate_dag(183, 182, false), Err("missing_spec_to_crate_mapping"));
-    assert_eq(verify_workspace_crate_dag(183, 184, false), Err("mapping_references_unknown_spec"));
-    assert_eq(verify_workspace_crate_dag(183, 183, true), Err("workspace_dag_cycle_detected"));
+    assert_eq(verify_workspace_crate_dag(190, 190, false), Ok(true));
+    assert_eq(verify_workspace_crate_dag(190, 189, false), Err("missing_spec_to_crate_mapping"));
+    assert_eq(verify_workspace_crate_dag(190, 191, false), Err("mapping_references_unknown_spec"));
+    assert_eq(verify_workspace_crate_dag(190, 190, true), Err("workspace_dag_cycle_detected"));
 }
 ```
 
-(The literals in the `$test` are the snapshot of Section 6.2; the real `vetra check` obtains both arguments from the file system walk.)
+(The literals in the `$test` are the snapshot of Section 6.2 (190 classic specs); the real `vetra check` obtains both arguments from the file system walk.)
 
 ## 6.5 Performance, Platform & Test Guidance
 
@@ -1215,7 +1510,7 @@ $test: "gate_rejects_missing_extra_and_cyclic" {
 
 > **PENDING CONVENTION (R3-TGT-01)**: `AWS_TRAINIUM_INFERENTIA` (target 7 of `targets.md`) has no architecture specification: `targets.md` Section 2.7 is the only text, and the other nine targets link to a `vetra-bootstrap-arch-*.md`. The scaffolding reserves `compiler/backends/neuron/` and `compiler/obj/src/neff.vtra` and marks them provisional; a `vetra-bootstrap-arch-aws-neuron.md` (register/engine model, SBUF/PSUM allocation, NEFF layout, NeuronLink collectives, `E9501`) is proposed, not written. Likewise the Intel/Apple-T2 target 9 and the Adreno part of target 8 are specified only inside `targets.md` Section 2.
 
-> **PENDING CONVENTION (R2-I1-04)**: `registrar.pkg.yml` keys used here (`$language`, `$edition`, `$prelude`, `$stages`, `$deterministic_sha256`, `$no_os`, `$vmem_tiers`) and `registrar.lock` are not enumerated in the conventions (the package manager document lists the canonical keys); they follow the existing manifest in this file and must be reconciled with [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+> **PENDING CONVENTION (R2-I1-04)**: `registrar.pkg.yml` keys used here (`$language`, `$edition`, `$prelude`, `$stages`, `$deterministic_sha256`, `$no_os`, `$vmem_tiers`) and `registrar.lock` are not enumerated in the conventions (the package manager document lists the canonical keys); the key `$stages` and the value `$bootstrap` stage list must be renamed when the real manifest is written, because the naming rule of Section 2.2 forbids stage-number words under `vetra/`; they follow the existing manifest in this file and must be reconciled with [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
 
 ## 6.7 Cross-Links
 [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-bootstrap-tables-cli-conv-eng-nonstd.md`](vetra-bootstrap-tables-cli-conv-eng-nonstd.md) · [`vetra-bootstrap-tables-std-core-file.md`](vetra-bootstrap-tables-std-core-file.md) · [`vetra-bootstrap-tables-std-math-mldl.md`](vetra-bootstrap-tables-std-math-mldl.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md)

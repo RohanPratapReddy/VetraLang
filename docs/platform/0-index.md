@@ -380,7 +380,7 @@ When a statement mixes marks, each sentence or table row carries its own.
 | `docs/engines/process-and-hardware-control.md` | processes, timers, interrupts |
 | `docs/cli/*.md` | launcher conventions, flags, exit codes, environment |
 | `docs/conventions/error-handling-and-diagnostics.md` | error registry |
-| `docs/vetra/*.md` | bootstrap and scaffolding context |
+| `docs/vetra/*.md` | bootstrap and scaffolding context; [`../vetra/vetra-codebase-scaffolding.md`](../vetra/vetra-codebase-scaffolding.md) Section 3.5c maps every platform document to its module under `vetra/platform/` |
 | the plans for runtime, interpreter, JIT, debugger and build | design of the unimplemented parts and the capability ladder |
 
 ---
