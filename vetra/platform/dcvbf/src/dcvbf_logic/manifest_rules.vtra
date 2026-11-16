@@ -1,0 +1,29 @@
+$lang: 8;
+# manifest_rules.vtra : acceptance rules of the manifest section DCVM and the versioning rules (docs/platform/dcvbf/5 and 17), over a head record and the kinds of the entries.
+#   $struct:DcvmHead { major, minor, recovery_features, section_count, inner_comp }
+#   dcv_manifest_check(&DcvmHead h, &[uint64] kinds) -> Result[uint64, int64]
+#       Err(ERR_DCV_UNSUPPORTED_VERSION) major other than one; Err(ERR_DCV_UNSUPPORTED_FEATURE) an unknown recovery_features bit or inner_comp above two;
+#       Err(ERR_DCV_MANIFEST_INVALID) section_count differs from the entries, a kind outside 48 to 59, or kinds not strictly ascending; Ok(entry count)
+$import: $dcv::dcvbf_errors;
+$import: $vbf::vbf_version;
+
+$struct:DcvmHead {
+    uint64 major;
+    uint64 minor;
+    uint64 recovery_features;
+    uint64 section_count;
+    uint64 inner_comp;
+}
+
+$fn:"dcv_manifest_check"(&DcvmHead h, &[uint64] kinds) -> Result[uint64, int64] {
+    $var: uint64 i <- 0;
+    $if (h.major != 1) { $ret Result[uint64, int64]::Err(ERR_DCV_UNSUPPORTED_VERSION); }
+    $if (h.recovery_features >&s 8 != 0 || h.inner_comp > 2) { $ret Result[uint64, int64]::Err(ERR_DCV_UNSUPPORTED_FEATURE); }
+    $if (h.section_count != kinds.len) { $ret Result[uint64, int64]::Err(ERR_DCV_MANIFEST_INVALID); }
+    $while (i < kinds.len) {
+        $if (kinds[i] < 48 || kinds[i] > 59) { $ret Result[uint64, int64]::Err(ERR_DCV_MANIFEST_INVALID); }
+        $if (i > 0 && kinds[i] <= kinds[i - 1]) { $ret Result[uint64, int64]::Err(ERR_DCV_MANIFEST_INVALID); }
+        i += 1;
+    }
+    $ret Result[uint64, int64]::Ok(kinds.len);
+}

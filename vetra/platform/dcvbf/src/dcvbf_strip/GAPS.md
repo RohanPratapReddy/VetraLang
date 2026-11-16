@@ -12,3 +12,5 @@ The document was consulted through the prototype oracle and the format contract 
 | rigorous tests (stripped module with debug sections kept, hash of every projection, repeated strip) | open |
 
 Update: `dcv_strip_result` (part `strip_result`) is the `Result[uint64, int64]` form of `dcv_strip`.
+
+Done in `dcvbf_logic::checks`: downgrade check, projection check against `plain_core_hash`; the seal manifest binding stays blocked.

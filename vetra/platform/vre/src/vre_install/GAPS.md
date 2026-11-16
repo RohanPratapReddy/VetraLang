@@ -10,3 +10,5 @@
 | 7 sections 8 to 11 (licensing, SBOM, packaging an application, signing, release channels) | blocked: no model; `vre-trim` is the closure in `vre_profiles` (done) without the data file rules |
 
 Rigorous tests needed later: uninstall with operator additions, upgrade across a major, removal of the previous default, config diff with removed keys.
+
+Typed forms (Result/Option, traits, closures) of part of this module: `vre_typed/GAPS.md`.

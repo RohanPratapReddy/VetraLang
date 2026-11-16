@@ -11,3 +11,5 @@
 | `vre-pkg`, `vre-verify`, `vre-info` tools | stubs (not built) |
 
 Rigorous tests needed later: every flag with a good and a bad value, repeatable flag orders, runtime options conflicts, exit pick table, all subcommands.
+
+Typed forms (Result/Option, traits, closures) of part of this module: `vre_typed/GAPS.md`.

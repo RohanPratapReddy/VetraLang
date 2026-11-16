@@ -11,3 +11,5 @@ Status words: done, subset (works for the stated subset), open (not built, rigor
 | 14 section 5 image format evolution | done: flags, header size, section count, reserved |
 | 14 section 2.2 product version string, semver rules | open: `vvm version` text not produced |
 | 14 deprecation, conformance levels (R6-VVM-05) | open |
+
+| pointer | pure logic of this layer is in `vvm_runtime/options` (Result and closure forms) |

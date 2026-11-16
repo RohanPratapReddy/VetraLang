@@ -10,3 +10,5 @@
 | built-in alias commands (`alias.*` of the config) | not built |
 
 Rigorous tests still to write: help output per row against the tables, the exit-map check of every row, a row-count and duplicate-name audit, suggestions over the whole command list.
+
+| typed handler interface | done in `cli_handlers` (trait, Result exit mapping, closures); bodies remain blocked |

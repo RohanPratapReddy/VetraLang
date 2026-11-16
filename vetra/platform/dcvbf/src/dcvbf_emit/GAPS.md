@@ -13,3 +13,5 @@ The documents were consulted through the prototype oracle (`dcv2.py`, `dcvsrc.py
 | check 18 recovery consistency | subset: checks 1 (core_uid_count), 2 (uid, literal and import references), 3 (names), 4 (segment counts), 6 (RAST structure), 7 (RTX2 needs RTX1), and 5 only for the function uids and entity and node ranges of `RMAP` (block and instruction indices are not compared with the decoded `FLOW`) |
 | constructs outside the printer subset (generics, floats, traits, closures, `$match`, methods, overloads, enums, switch) | blocked; an unknown construct code is `ERR_DCV_SOURCE_INVALID` |
 | conformance tests (document 15) and negative tests | open: only four small checks in `tests/platform/dcvbf/check.vtra` |
+
+Done in `dcvbf_logic::checks`: fidelity check and the recompile check (`ERR_DCV_CORE_MISMATCH`) over a closure; the front end that produces the recompiled core stays blocked.

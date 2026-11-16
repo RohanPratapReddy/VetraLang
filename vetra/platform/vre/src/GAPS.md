@@ -18,3 +18,5 @@ Per module files: `<module>/INTERFACES.md` and `<module>/GAPS.md`. Summary again
 Dependencies: `vre_rematerialize` imports the seal library (level 4, so that part is level 4); everything else is level 2 and imports only the runtime library itself and the compiler root `bt`/`sc` roots in tests. Not imported (not needed by the subset): `platform/vvm` (no INTERFACES.md yet, the engine side: loader, memory limits, traps), `platform/vbf`, `platform/vc`, `engine_controls`. Stubs: hosting API C ABI, installers, crash dump formats, OS key stores, YAML reader, tool programs `vre-info`, `vre-verify`, `vre-pkg`, `vre-trim`, `cmd_vre` of the CLI.
 
 Tests: `sh tests/platform/vre/run.sh` (five cases). The shipped table is regenerated with `tests/platform/vre/gen_shipped.sh`.
+
+| vre_typed | typed forms of launcher, config, modules, policy, install, rematerialize, profiles, layout (level 8) |

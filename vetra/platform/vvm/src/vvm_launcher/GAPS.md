@@ -18,3 +18,5 @@ Status words: done, subset (works for the stated subset), open (not built, rigor
 | 12 exit status | done (data) in vvm_traps |
 | 13 signals | blocked (host) |
 Rigorous tests needed later: fuzzed option lines, duplicate and repeatable flags, quoting convention.
+
+| pointer | pure logic of this layer is in `vvm_runtime/options` (Result and closure forms) |

@@ -1,0 +1,53 @@
+$lang: 8;
+# cipher.vtra : the encryption interface of the recovery sections (docs/platform/dcvbf/7), without a cipher: the trait, the nonce of a segment, the segment count and the constant time key commitment check.
+#   $trait: DcvCipher { dcv_cipher_seal(&Self self, uint64 segment, &[uint8] plain, &[uint8] out) -> Result[uint64, int64]; dcv_cipher_open(same) }
+#   dcv_seal_all[T: DcvCipher](&T c, &[uint8] plain, uint64 seg_size, &[uint8] out) -> Result[uint64, int64]   segment by segment, Ok(total bytes); Err(ERR_DCV_RESOURCE_LIMIT) when out is short or seg_size is zero
+#   dcv_nonce(uint64 segment, &[uint8] out) -> Result[uint64, int64]   twelve bytes: four zero bytes then the segment number big endian; Err(ERR_DCV_RESOURCE_LIMIT) if out is shorter
+#   dcv_segments(uint64 total, uint64 seg_size) -> uint64   ceiling division, zero for empty
+#   dcv_commit_check(&[uint8] a, &[uint8] b) -> Result[uint64, int64]   Err(ERR_DCV_KEY_COMMIT_FAILED) unless equal; compares every byte
+$import: $dcv::dcvbf_errors;
+$import: $vbf::vbf_version;
+
+$trait: DcvCipher {
+    $fn:"dcv_cipher_seal"(&Self self, uint64 segment, &[uint8] plain, &[uint8] out) -> Result[uint64, int64];
+    $fn:"dcv_cipher_open"(&Self self, uint64 segment, &[uint8] sealed, &[uint8] out) -> Result[uint64, int64];
+}
+
+$fn:"dcv_segments"(uint64 total, uint64 seg_size) -> uint64 {
+    $if (seg_size == 0) { $ret 0; }
+    $ret (total + seg_size - 1) // seg_size;
+}
+
+$fn:"dcv_nonce"(uint64 segment, &[uint8] out) -> Result[uint64, int64] {
+    $var: uint64 k <- 0;
+    $if (out.len < 12) { $ret Result[uint64, int64]::Err(ERR_DCV_RESOURCE_LIMIT); }
+    $while (k < 4) { out[k] <- 0; k += 1; }
+    $while (k < 12) { out[k] <- ((segment >&s ((11 - k) * 8)) & 255) as uint8; k += 1; }
+    $ret Result[uint64, int64]::Ok(12);
+}
+
+$fn:"dcv_commit_check"(&[uint8] a, &[uint8] b) -> Result[uint64, int64] {
+    $var: uint64 diff <- (a.len != b.len) as uint64;
+    $var: uint64 k <- 0;
+    $while (k < a.len && k < b.len) { diff |= (a[k] ^ b[k]) as uint64; k += 1; }
+    $if (diff != 0) { $ret Result[uint64, int64]::Err(ERR_DCV_KEY_COMMIT_FAILED); }
+    $ret Result[uint64, int64]::Ok(a.len);
+}
+
+$fn:"dcv_seal_all"[T: DcvCipher](&T c, &[uint8] plain, uint64 seg_size, &[uint8] out) -> Result[uint64, int64] {
+    $var: uint64 n <- dcv_segments(plain.len, seg_size);
+    $var: uint64 s <- 0;
+    $var: uint64 used <- 0;
+    $if (seg_size == 0) { $ret Result[uint64, int64]::Err(ERR_DCV_RESOURCE_LIMIT); }
+    $while (s < n) {
+        $var: uint64 from <- s * seg_size;
+        $var: uint64 to <- from + seg_size;
+        $if (to > plain.len) { to <- plain.len; }
+        $match: c.dcv_cipher_seal(s, plain[from:to], out[used:out.len]) {
+            Result[uint64, int64]::Ok(w) => { used += w; },
+            Result[uint64, int64]::Err(e) => { $ret Result[uint64, int64]::Err(e); }
+        }
+        s += 1;
+    }
+    $ret Result[uint64, int64]::Ok(used);
+}

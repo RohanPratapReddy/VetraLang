@@ -12,3 +12,5 @@
 | YAML syntax of the files | blocked: no YAML reader in the tree for this use; the flat subset stands in |
 
 Rigorous tests needed later: every catalog row with a valid and an invalid value, every ceiling key in both directions, enum order for `en` keys, list replace after append, size and duration edge values.
+
+Typed forms (Result/Option, traits, closures) of part of this module: `vre_typed/GAPS.md`.

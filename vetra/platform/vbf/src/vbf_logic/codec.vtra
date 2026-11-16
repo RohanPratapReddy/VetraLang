@@ -1,0 +1,42 @@
+$lang: 8;
+# codec.vtra : the section codec interface of the container (docs/platform/vbf/3 and 11): a trait over compression methods, the stored method and the refused zstd method, and the ratio rule V1.13.
+#   $trait: VbfCodec { vbf_codec_method(&Self self) -> uint64; vbf_codec_decode(&Self self, &[uint8] src, &[uint8] dst) -> Result[uint64, int64] }
+#   VbfStore (method 0, copies), VbfZstd (method 1, Err(110): feature not supported, V1.10)
+#   vbf_codec_run[T: VbfCodec](&T c, &[uint8] src, &[uint8] dst, uint64 ratio_cap) -> Result[uint64, int64]   Err(113) when the output exceeds ratio_cap times the input or dst is short
+$import: $vbf::vbf_version;
+
+$trait: VbfCodec {
+    $fn:"vbf_codec_method"(&Self self) -> uint64;
+    $fn:"vbf_codec_decode"(&Self self, &[uint8] src, &[uint8] dst) -> Result[uint64, int64];
+}
+
+$struct:VbfStore { uint64 id; }
+$struct:VbfZstd { uint64 id; }
+
+$impl: VbfCodec for VbfStore {
+    $fn:"vbf_codec_method"(&VbfStore self) -> uint64 { $ret 0; }
+    $fn:"vbf_codec_decode"(&VbfStore self, &[uint8] src, &[uint8] dst) -> Result[uint64, int64] {
+        $var: uint64 i <- 0;
+        $if (dst.len < src.len) { $ret Result[uint64, int64]::Err(113); }
+        $while (i < src.len) { dst[i] <- src[i]; i += 1; }
+        $ret Result[uint64, int64]::Ok(src.len);
+    }
+}
+
+$impl: VbfCodec for VbfZstd {
+    $fn:"vbf_codec_method"(&VbfZstd self) -> uint64 { $ret 1; }
+    $fn:"vbf_codec_decode"(&VbfZstd self, &[uint8] src, &[uint8] dst) -> Result[uint64, int64] {
+        $ret Result[uint64, int64]::Err(110);
+    }
+}
+
+$fn:"vbf_codec_run"[T: VbfCodec](&T c, &[uint8] src, &[uint8] dst, uint64 ratio_cap) -> Result[uint64, int64] {
+    $match: c.vbf_codec_decode(src, dst) {
+        Result[uint64, int64]::Ok(n) => {
+            $if (src.len != 0 && n > src.len * ratio_cap) { $ret Result[uint64, int64]::Err(113); }
+            $ret Result[uint64, int64]::Ok(n);
+        },
+        Result[uint64, int64]::Err(e) => { $ret Result[uint64, int64]::Err(e); }
+    }
+    $ret Result[uint64, int64]::Err(113);
+}

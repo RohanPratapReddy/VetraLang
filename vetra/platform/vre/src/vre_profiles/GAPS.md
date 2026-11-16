@@ -12,3 +12,5 @@
 | 9 (conformance, comparison) | tests under `tests/platform/vre`: small samples only |
 
 Rigorous tests needed later: add-on sets and trimmed runtimes, custom subsets from image import tables, runtime manifest for every profile, the six unlisted modules of the table (they are in no profile).
+
+Typed forms (Result/Option, traits, closures) of part of this module: `vre_typed/GAPS.md`.

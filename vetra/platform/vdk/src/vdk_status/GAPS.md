@@ -13,3 +13,5 @@
 | 15 sections 8 and 10 deprecation, source conflicts | open |
 
 Rigorous tests needed later: status table against the repository (components marked implemented exist and pass their suites), gate counts against the rung table of the tests, a consistency check that every pending id of the documents appears in the table.
+
+Typed forms (Result/Option/closures) of part of this module: `vdk_typed/GAPS.md`.

@@ -1,0 +1,49 @@
+$lang: 8;
+# typed_vectors : Result/Option/closure forms of semver, command resolution, gate sums and color.
+$import: $tk::testkit;
+$import: $vdk::vdk_typed;
+
+$fn:"vcode"(Result[VtSemver, int64] r) -> int64 {
+    $match: r { Result[VtSemver, int64]::Ok(v) => { $ret (v.major * 10000 + v.minor * 100 + v.patch) as int64; }, Result[VtSemver, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+$fn:"scode"(Result[str, int64] r) -> int64 {
+    $match: r { Result[str, int64]::Ok(v) => { $ret v.len as int64; }, Result[str, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+$fn:"ccode"(Result[bool, int64] r) -> int64 {
+    $match: r { Result[bool, int64]::Ok(v) => { $if (v) { $ret 1; } $ret 0; }, Result[bool, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+$fn:"al"(str s) -> Option[str] {
+    $if (vt_eq(s, "b")) { $ret Option[str]::Some("build"); }
+    $if (vt_eq(s, "x")) { $ret Option[str]::Some("y"); }
+    $if (vt_eq(s, "y")) { $ret Option[str]::Some("x"); }
+    $ret Option[str]::None;
+}
+$fn:"bi"(str s) -> bool { $ret vt_eq(s, "build"); }
+$fn:"ex"(str s) -> bool { $ret vt_eq(s, "fmt"); }
+
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: VtSemver a;
+    $var: VtSemver b;
+    tk_check("sv_ok", vcode(vt_semver_parse("1.2.3")) == 10203);
+    tk_check("sv_bad", vcode(vt_semver_parse("1.2")) == -9301);
+    tk_check("sv_zero", vcode(vt_semver_parse("1.02.3")) == -9301);
+    a.major <- 1; a.minor <- 2; a.patch <- 3; a.pre <- false;
+    b <- a; b.pre <- true;
+    tk_check("sv_pre_lt", vt_semver_cmp(&b, &a) == -1);
+    tk_check("sv_bump", vcode(vt_semver_bump(a, "minor")) == 10300);
+    tk_check("sv_bump_bad", vcode(vt_semver_bump(a, "huge")) == -9301);
+    tk_check("cmd_alias", scode(vt_cmd_resolve("b", |str s| -> Option[str] al(s), |str s| -> bool bi(s), |str s| -> bool ex(s))) == 5);
+    tk_check("cmd_ext", scode(vt_cmd_resolve("fmt", |str s| -> Option[str] al(s), |str s| -> bool bi(s), |str s| -> bool ex(s))) == 3);
+    tk_check("cmd_none", scode(vt_cmd_resolve("zzz", |str s| -> Option[str] al(s), |str s| -> bool bi(s), |str s| -> bool ex(s))) == -9302);
+    tk_check("cmd_loop", scode(vt_cmd_resolve("x", |str s| -> Option[str] al(s), |str s| -> bool bi(s), |str s| -> bool ex(s))) == -9303);
+    tk_check("gate_sum", vt_gate_sum(4, |uint64 i| -> uint64 i * 2 + 1) == 16);
+    tk_check("color_flag", ccode(vt_color("always", "1", "", "", false)) == 1);
+    tk_check("color_bad", ccode(vt_color("sometimes", "", "", "", true)) == -9304);
+    tk_check("color_no", ccode(vt_color("", "1", "1", "", true)) == 0);
+    tk_check("color_tty", ccode(vt_color("auto", "", "", "", true)) == 1);
+    $ret tk_finish();
+}

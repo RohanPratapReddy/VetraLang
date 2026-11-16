@@ -1,0 +1,38 @@
+$lang: 9;
+# handlers_vectors : trait handler, exit mapping, chaining and lookup of cli_handlers.
+$import: $tk::testkit;
+$import: $cli::cli_handlers::handlers;
+
+$struct: Okh { int64 v; }
+$struct: Badh { int64 code; }
+
+$impl: CmdHandler for Okh {
+    $fn:"run"(&Okh self, &[int64] args) -> Result[int64, int64] {
+        $ret Result[int64, int64]::Ok(self.v + args.len);
+    }
+}
+
+$impl: CmdHandler for Badh {
+    $fn:"run"(&Badh self, &[int64] args) -> Result[int64, int64] {
+        $ret Result[int64, int64]::Err(self.code);
+    }
+}
+
+$buf[int64:3] av;
+
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: Okh o <- Okh { v: 1 };
+    $var: Badh b <- Badh { code: 13 };
+    $var: Badh u <- Badh { code: 7 };
+    av[0] <- 5; av[1] <- 6; av[2] <- 7;
+    tk_check("ok_exit", cli_run_handler[Okh](&o, av[0:3], |int64 e| -> int64 cli_default_exit(e)) == 0);
+    tk_check("rejected_exit", cli_run_handler[Badh](&b, av[0:3], |int64 e| -> int64 cli_default_exit(e)) == 65);
+    tk_check("stub_exit", cli_run_handler[Badh](&u, av[0:3], |int64 e| -> int64 cli_default_exit(e)) == 1);
+    tk_check("custom_map", cli_run_handler[Badh](&u, av[0:3], |int64 e| -> int64 e + 100) == 107);
+    $match: cli_then[Okh, Okh](&o, &o, av[0:3]) { Result[int64, int64]::Ok(v) => { tk_check("then_ok", v == 4); }, Result[int64, int64]::Err(e) => { tk_check("then_ok", false); } }
+    $match: cli_then[Badh, Okh](&b, &o, av[0:3]) { Result[int64, int64]::Ok(v) => { tk_check("then_err", false); }, Result[int64, int64]::Err(e) => { tk_check("then_err", e == 13); } }
+    $match: cli_find(av[0:3], 6) { Option[uint64]::Some(i) => { tk_check("find", i == 1); }, Option[uint64]::None => { tk_check("find", false); } }
+    $match: cli_find(av[0:3], 9) { Option[uint64]::Some(i) => { tk_check("find_none", false); }, Option[uint64]::None => { tk_check("find_none", true); } }
+    $ret tk_finish();
+}

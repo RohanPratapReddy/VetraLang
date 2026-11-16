@@ -11,3 +11,5 @@ Status words: done, subset (works for the stated subset), open (not built, rigor
 | 9 section 10 other enums (memory, execution, debug bands) | open: only the members the launcher needs are present |
 | 12 section 12 exit status | done: all eleven outcomes |
 | 12 section 13 signals | subset: the exit number only; delivery is blocked (host) |
+
+| pointer | pure logic of this layer is in `vvm_runtime/options` (Result and closure forms) |

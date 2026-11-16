@@ -8,3 +8,5 @@
 | `--seal-*` build-side options on other commands | not built (those commands are planned rows) |
 
 Rigorous tests still to write: every option of every row against the document table (names, kinds, defaults), the exit map of every row, the error paths of each library call once bound.
+
+| typed handler interface | done in `cli_handlers` (trait, Result exit mapping, closures); bodies remain blocked |

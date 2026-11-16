@@ -1,0 +1,107 @@
+$lang: 8;
+# ops.vtra : evaluators for the operations that the table refused with V9.05 (docs/platform/vbf/6): checked, saturating and bit forms over int64 and uint64, floating point over float64.
+#   vbf_op_add_checked(int64 a, int64 b) -> Result[int64, int64]    Err(1) on overflow; also sub_checked, mul_checked
+#   vbf_op_add_sat / vbf_op_sub_sat(int64 a, int64 b) -> int64      clamp to the int64 range
+#   vbf_op_rotl / vbf_op_rotr(uint64 x, uint64 n) -> uint64         n modulo 64
+#   vbf_op_popcnt / vbf_op_clz / vbf_op_ctz(uint64 x) -> uint64     clz and ctz of zero are 64
+#   vbf_op_fadd fsub fmul(float64, float64), vbf_op_fdiv(float64, float64) -> Result[float64, int64] (Err(2) for a zero divisor)
+#   vbf_op_flt(float64 a, float64 b) -> bool ordered less (false with a NaN); vbf_op_fsqrt, vbf_op_fabs
+#   vbf_op_f2i(float64 x) -> int64 saturating, NaN is 0; vbf_op_fclose(float64 a, float64 b, float64 tol) -> bool
+$import: $vbf::vbf_version;
+
+$fn:"vbf_op_min"() -> int64 { $ret -9223372036854775807 - 1; }
+$fn:"vbf_op_max"() -> int64 { $ret 9223372036854775807; }
+
+$fn:"vbf_op_add_checked"(int64 a, int64 b) -> Result[int64, int64] {
+    $var: int64 r <- a + b;
+    $if ((b > 0 && r < a) || (b < 0 && r > a)) { $ret Result[int64, int64]::Err(1); }
+    $ret Result[int64, int64]::Ok(r);
+}
+
+$fn:"vbf_op_sub_checked"(int64 a, int64 b) -> Result[int64, int64] {
+    $var: int64 r <- a - b;
+    $if ((b < 0 && r < a) || (b > 0 && r > a)) { $ret Result[int64, int64]::Err(1); }
+    $ret Result[int64, int64]::Ok(r);
+}
+
+$fn:"vbf_op_mul_checked"(int64 a, int64 b) -> Result[int64, int64] {
+    $var: int64 r <- 0;
+    $if (a == 0 || b == 0) { $ret Result[int64, int64]::Ok(0); }
+    $if (a == -1) {
+        $if (b == vbf_op_min()) { $ret Result[int64, int64]::Err(1); }
+        $ret Result[int64, int64]::Ok(0 - b);
+    }
+    r <- a * b;
+    $if (r // a != b) { $ret Result[int64, int64]::Err(1); }
+    $if (b == -1 && a == vbf_op_min()) { $ret Result[int64, int64]::Err(1); }
+    $ret Result[int64, int64]::Ok(r);
+}
+
+$fn:"vbf_op_add_sat"(int64 a, int64 b) -> int64 {
+    $match: vbf_op_add_checked(a, b) {
+        Result[int64, int64]::Ok(v) => { $ret v; },
+        Result[int64, int64]::Err(e) => { $if (b > 0) { $ret vbf_op_max(); } $ret vbf_op_min(); }
+    }
+    $ret 0;
+}
+
+$fn:"vbf_op_sub_sat"(int64 a, int64 b) -> int64 {
+    $match: vbf_op_sub_checked(a, b) {
+        Result[int64, int64]::Ok(v) => { $ret v; },
+        Result[int64, int64]::Err(e) => { $if (b < 0) { $ret vbf_op_max(); } $ret vbf_op_min(); }
+    }
+    $ret 0;
+}
+
+$fn:"vbf_op_rotl"(uint64 x, uint64 n) -> uint64 {
+    $var: uint64 k <- n % 64;
+    $if (k == 0) { $ret x; }
+    $ret (x <&s k) | (x >&s (64 - k));
+}
+
+$fn:"vbf_op_rotr"(uint64 x, uint64 n) -> uint64 {
+    $var: uint64 k <- n % 64;
+    $if (k == 0) { $ret x; }
+    $ret (x >&s k) | (x <&s (64 - k));
+}
+
+$fn:"vbf_op_popcnt"(uint64 x) -> uint64 {
+    $var: uint64 c <- 0;
+    $var: uint64 v <- x;
+    $while (v != 0) { c += v & 1; v >&s= 1; }
+    $ret c;
+}
+
+$fn:"vbf_op_ctz"(uint64 x) -> uint64 {
+    $var: uint64 c <- 0;
+    $var: uint64 v <- x;
+    $if (x == 0) { $ret 64; }
+    $while ((v & 1) == 0) { c += 1; v >&s= 1; }
+    $ret c;
+}
+
+$fn:"vbf_op_clz"(uint64 x) -> uint64 {
+    $var: uint64 c <- 0;
+    $var: uint64 v <- x;
+    $if (x == 0) { $ret 64; }
+    $while ((v >&s 63) == 0) { c += 1; v <&s= 1; }
+    $ret c;
+}
+
+$fn:"vbf_op_fadd"(float64 a, float64 b) -> float64 { $ret a + b; }
+$fn:"vbf_op_fsub"(float64 a, float64 b) -> float64 { $ret a - b; }
+$fn:"vbf_op_fmul"(float64 a, float64 b) -> float64 { $ret a * b; }
+
+$fn:"vbf_op_fdiv"(float64 a, float64 b) -> Result[float64, int64] {
+    $if (b == 0.0) { $ret Result[float64, int64]::Err(2); }
+    $ret Result[float64, int64]::Ok(a / b);
+}
+
+$fn:"vbf_op_flt"(float64 a, float64 b) -> bool { $ret a < b; }
+$fn:"vbf_op_fsqrt"(float64 a) -> float64 { $ret sqrt(a); }
+$fn:"vbf_op_fabs"(float64 a) -> float64 { $ret fabs(a); }
+$fn:"vbf_op_f2i"(float64 x) -> int64 { $ret x as int64; }
+
+$fn:"vbf_op_fclose"(float64 a, float64 b, float64 tol) -> bool {
+    $ret fabs(a - b) <= tol;
+}

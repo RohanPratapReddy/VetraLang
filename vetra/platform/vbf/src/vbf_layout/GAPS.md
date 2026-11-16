@@ -10,3 +10,5 @@ The document was consulted through the prototype oracle; the layout rules were t
 | the erased and parameterized property tables, the escape hatch | document only, nothing to implement in this module |
 | layout.size, layout.align, layout.offset and target.query operations | blocked: operations not implemented |
 | rigorous tests (layouts against a C compiler as oracle, packed and aligned cases) | open |
+
+Done in `vbf_logic::layout_union`: union, tagged enum, niche option layout and the offset query over size and alignment arrays; per-ABI repr(C) stays blocked.

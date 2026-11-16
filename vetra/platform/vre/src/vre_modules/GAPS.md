@@ -23,3 +23,5 @@ Rigorous tests needed later: every rank combination, hash equality with real loc
 | existing std and platform facades | not migrated; the `<m>.vtra` plus `<m>/` form stays valid until `pk.vtra` is resolved by the compiler |
 
 Rigorous tests needed later: orders over many siblings (255), case-insensitive listings, real `.vlib` directory tables, interaction with lock hashes.
+
+Typed forms (Result/Option, traits, closures) of part of this module: `vre_typed/GAPS.md`.

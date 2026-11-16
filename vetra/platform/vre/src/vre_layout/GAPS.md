@@ -12,3 +12,5 @@
 Document inconsistencies found: the table of 4 says 135 modules and `core` 38, the layout of 1 says `core` 33 and 129, the matrix of 8 has 129 rows. Eight dependency edges of the table go from a lower layer to a higher one (`vre_mod_layer_violations`), against the layer rule of 4 section 8.1.
 
 Rigorous tests needed later: round trip of `release` with every key malformed, a full tree listing against `vre_layout_missing`, regeneration check of `shipped` in the tools suite, per platform layout equivalence table.
+
+Typed forms (Result/Option, traits, closures) of part of this module: `vre_typed/GAPS.md`.

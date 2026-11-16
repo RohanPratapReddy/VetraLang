@@ -12,3 +12,5 @@ The document was consulted through the prototype that served as oracle and the f
 | optional and unknown sections | subset: unknown kinds without the OPTIONAL flag are refused (V1.08); optional kinds are carried only as opaque hashed bytes by the reader |
 | capacity | 64 sections (format limit), 512 KiB of decompressed section text per file |
 | rigorous tests (every V1 row with a mutated file, LEB128 boundary values, truncation at every offset) | open, a separate pass writes them |
+
+Done in `vbf_logic::codec`: the `VbfCodec` trait, stored method, ratio rule; zstd answers Err(110) and stays blocked.

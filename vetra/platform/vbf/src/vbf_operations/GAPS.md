@@ -12,3 +12,5 @@ The document was consulted through the prototype oracle and the format contract 
 | layout.* and target.query operations | blocked |
 | gaddr (needs global entities) | blocked: typing refuses it with V9.05 |
 | rigorous tests (every operation with accepted and rejected operand types) | open |
+
+Done in `vbf_logic::ops` (level eight): checked, saturating, rotate, bit count and float64 evaluators (the refused rows of the table are still refused by the typing in `table.vtra`); vector, atomic and domain operations stay blocked.

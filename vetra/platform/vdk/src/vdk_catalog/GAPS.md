@@ -23,3 +23,5 @@ Rigorous tests needed later: every flag with boundary values, bundled short flag
 | `--path` default | the manifest source root is assumed, not computed |
 | exit status | the documented rule (1 under `--check`) only; the registry status of a failed check is pending with the ordinals of the `ERR_PKG_PK_*` family |
 | `vetra new --template lib` scaffolding `src/pk.vtra` | not built (pending owner confirmation) |
+
+Typed forms (Result/Option/closures) of part of this module: `vdk_typed/GAPS.md`.

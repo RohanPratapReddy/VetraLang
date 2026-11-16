@@ -11,3 +11,5 @@ The documents were consulted through the prototype oracle and the format contrac
 | `RRES` residue section (kind 57) | blocked: not written, not read |
 | versioning rules (17): unknown `recovery_features` bits, unknown major | blocked until `DCVM` exists |
 | rigorous tests (every container rule of a DCVBF file with a mutated byte, section order permutations, kinds 60 to 63) | open, a separate pass writes them |
+
+Done in `dcvbf_logic::manifest_rules`: DCVM head and kind acceptance, version and feature rules (17); the byte layout and the encryption layer stay blocked.

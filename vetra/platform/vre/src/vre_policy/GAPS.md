@@ -12,3 +12,5 @@
 | 6 section 14 (error and exit mapping) | done through `vre_exit_of` and `vre_limit_exit` |
 
 Rigorous tests needed later: every limit default per profile, evaluation order permutations, trust windows at the boundaries, rollback marks, revoked after valid.
+
+Typed forms (Result/Option, traits, closures) of part of this module: `vre_typed/GAPS.md`.

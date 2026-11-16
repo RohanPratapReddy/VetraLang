@@ -7,3 +7,5 @@
 | `vvm` front door | planned row only |
 
 Rigorous tests still to write: every option of every row against the document table (names, kinds, defaults), the exit map of every row, the error paths of each library call once bound.
+
+| typed handler interface | done in `cli_handlers` (trait, Result exit mapping, closures); bodies remain blocked |

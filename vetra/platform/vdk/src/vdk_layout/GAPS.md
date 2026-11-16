@@ -25,3 +25,5 @@ Rigorous tests needed later: SemVer precedence against the 2.0.0 test corpus, re
 | registry ordinals | pending (owner decision, modules document section 10.10 item 4); replace the local values and extend `vdk_error_number` then |
 | message texts | notes only; full message text not built |
 | `ERR_MOD_001`, `ERR_MOD_002`, `ERR_MOD_003`, `ERR_MOD_501` (module level ids that stay) | not in this table |
+
+Typed forms (Result/Option/closures) of part of this module: `vdk_typed/GAPS.md`.

@@ -13,3 +13,5 @@
 | 17 gaps W-1 to W-6 | done as a table |
 
 Rigorous tests needed later: color resolution over the full cross product of flag, NO_COLOR, CLICOLOR_FORCE, VETRA_COLOR and tty, package name boundary matrix, template file lists against the committed samples.
+
+Typed forms (Result/Option/closures) of part of this module: `vdk_typed/GAPS.md`.
