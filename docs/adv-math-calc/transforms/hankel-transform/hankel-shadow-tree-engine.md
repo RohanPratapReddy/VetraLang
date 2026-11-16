@@ -7,6 +7,7 @@
 - **NOTE**: Items marked **PENDING CONVENTION** use spellings the repository conventions do not list yet (the host engine documents use the same marker). Numbers marked *computed* were produced by parsing the catalog and the container (section 19); *target* numbers are design budgets to be asserted by the benchmark plan (18.4), **not measurements**. Numeric values in the worked examples (section 17) were checked in pure Python (Simpson quadrature with series / Hankel-asymptotic Bessel functions, a Lanczos complex Gamma function, Newton iteration for Bessel zeros, exact-form identities, a quasi-discrete matrix and an Ogata sum); **nothing in this specification was compiled or run** beyond those checks.
 - **NOTE**: The route columns of 5.4 (`TBL`, `SPF`, `RFE`, ...) are a **chapter/group-level classification** of catalog entries (with *computed* counts), not a semantic proof (same status as the `class` column of the GST and the routes of the FST and MST). Soundness never rests on them: every closed form is stamped (8.4).
 
+- **NOTE**: The catalog gained the part FALLBACK AND APPROXIMATION METHODS after the computed counts and the catalog SHA of the first version of this specification were produced; the catalog now has 481 leaves, and the counts in this specification refer to the catalog before that part (refreshed SHA-256 `9a8c8b9559c5...`).
 ---
 
 # 1. PURPOSE, GOALS & POSITION IN THE PIPELINE
@@ -376,7 +377,7 @@ All members of the statement classification of the GST (`VarDecl`, the six assig
 
 ## 5.4 Catalog binding: every chapter of the catalog and the container
 
-*Computed* from [`hankel-transforms.md`](./hankel-transforms.md) (SHA-256 `76bf3c12...4f176`, 404 lines by the helper, **330 leaves = 158 rows + 172 rules**, 6 parts, 13 chapters, 25 groups, 0 parser anomalies, 18 group rows) and [`hankel-tree-container.md`](./hankel-tree-container.md) (SHA-256 `972143d8...f408`, 563 lines). There is **one** tree and **one** catalog (no inverse catalog): both directions run on the same 330 leaves, through the involution (6.9). **329 distinct container keys** (the helper reproduces the container's FNV-1a values): the only shared key is the pair of leaves **125 and 181** (the identical row `H_(3/2){f}(k)` stated in two tables).
+*Computed* from [`hankel-transforms.md`](./hankel-transforms.md) (SHA-256 `9a8c8b95...4f176`, 404 lines by the helper, **330 leaves = 158 rows + 172 rules**, 6 parts, 13 chapters, 25 groups, 0 parser anomalies, 18 group rows) and [`hankel-tree-container.md`](./hankel-tree-container.md) (SHA-256 `972143d8...f408`, 563 lines). There is **one** tree and **one** catalog (no inverse catalog): both directions run on the same 330 leaves, through the involution (6.9). **329 distinct container keys** (the helper reproduces the container's FNV-1a values): the only shared key is the pair of leaves **125 and 181** (the identical row `H_(3/2){f}(k)` stated in two tables).
 
 **Route legend** (how the HST reaches the leaves; 23 routes). The route of each leaf is a chapter/group-level assignment by explicit ordinal list (and, for pair rows, by the shape of the result: a result with `I_nu`, `K_nu`, `Laguerre`, `1F1`, `2F1`, an elliptic integral or `arccos` is `SPF`, the rest `TBL`); it is **not** a semantic proof.
 
@@ -1709,7 +1710,7 @@ This table characterises typical documented behaviour of other systems for orien
 
 | Item | Value |
 | :--- | :--- |
-| Catalog source | `hankel-transforms.md`, 404 lines by the helper (403 newline-terminated), SHA-256 `76bf3c120c181c5bda0fed18738aa578b13d2e1617d11fe4d1d95ed78454f176` (identical to the container's coverage proof) |
+| Catalog source | `hankel-transforms.md`, 404 lines by the helper (403 newline-terminated), SHA-256 `9a8c8b959cadfa60ce38a272c9e54e2489bbe803c045f957f0ad3aee8bf2db4e` (identical to the container's coverage proof) |
 | Container (for the automaton key) | `hankel-tree-container.md`, 563 lines, SHA-256 `972143d8e7944d67679330b7f8f17f35baf0ffe638f9c1b672644361e0c49187` |
 | Catalog leaves | 330 = 158 rows + 172 rules; 6 parts, 13 chapters, 25 groups; helper anomalies 0; pipe-lines 190 = 158 rows + 18 group rows + 7 headers + 7 separators |
 | Route totals (5.4) | `TBL` 56, `PDE` 32, `DIS` 27, `OPT` 23, `INT` 22, `SPF` 19, `SER` 18, `OPR` 17, `RFP` 16, `NUM` 15, `RFE` 14, `IDX` 11, `DEF` 10, `IDN` 9, `ML` 9, `ASY` 8, `KER` 7, `CNV` 6, `SRF` 4, `MEL` 2, `STA` 2, `CHK` 2, `DST` 1 (sum 330) |
