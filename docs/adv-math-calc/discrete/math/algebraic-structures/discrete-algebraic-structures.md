@@ -1,4 +1,4 @@
-Scope: Discrete algebraic structures: magmas, semigroups, monoids, quasigroups and loops (small-order counts, Green relations, transformation monoids), finite group theory (Lagrange, Cauchy, Sylow, Hall, Schur-Zassenhaus, nilpotent and solvable groups, p-groups, group counts by order, presentations), a machine-computed table of all groups of order up to 31 with invariants, permutation groups (S_n, A_n, Landau, transitivity, Mathieu groups, Schreier-Sims), simple groups and classification statements with orders, matrix groups over finite fields, group actions and polyhedron colourings, representation theory and character tables of small groups, finite rings and Galois rings, finite fields GF(p**n) with counts, primitive and irreducible polynomial tables, polynomial factorisation, universal algebra and varieties, quaternions, octonions, Cayley-Dickson algebras, Gaussian and Eisenstein structure tables, Coxeter groups, and a final part of fallback and approximation methods (randomised group algorithms, fast polynomial factorisation, index calculus heuristics, character table computation).
+Scope: Discrete algebraic structures: magmas, semigroups, monoids, quasigroups and loops (small-order counts, Green relations, transformation monoids), finite group theory (Lagrange, Cauchy, Sylow, Hall, Schur-Zassenhaus, nilpotent and solvable groups, p-groups, group counts by order, presentations), a machine-computed table of all groups of order up to 31 with invariants, permutation groups (S_n, A_n, Landau, transitivity, Mathieu groups, Schreier-Sims), simple groups and classification statements with orders, matrix groups over finite fields, group actions and polyhedron colourings, representation theory and character tables of small groups, finite rings and Galois rings, finite fields GF(p**n) with counts, primitive and irreducible polynomial tables, polynomial factorisation, universal algebra and varieties, quaternions, octonions, Cayley-Dickson algebras, Gaussian and Eisenstein structure tables, Coxeter groups, and a final part of fallback and approximation methods (randomised group algorithms, fast polynomial factorisation, index calculus heuristics, character table computation).; finite field element tables (GF(4) to GF(32) antilog, Zech, minimal polynomial, trace, norm, normal basis data), primitive polynomials by degree, irreducible trinomials, subfield lattices, Conway polynomials, group counts and computed invariants of selected groups of orders 32 to 720, class equations, presentations, further character tables, cycle indices and Polya counts, Z/nZ and quotient ring tables, lattice, poset, topology and Boolean function counts, universal algebra varieties and clones, Weyl group data
 
 ==================== MAGMAS, SEMIGROUPS, MONOIDS, QUASIGROUPS AND LOOPS ====================
 
@@ -652,6 +652,632 @@ Cartan Matrix of Simply-Laced Types: A_n, D_n, E_n have all off-diagonal entries
 Hurwitz Surfaces and Triangle Groups: the Klein quartic has automorphism group PSL(2,7) of order 168 = 84*(g-1) with g = 3, attaining the Hurwitz bound 84*(g-1) on orientation-preserving automorphisms of a genus g >= 2 surface
 
 Triangle Groups: the rotation group (p,q,r) = <a,b,c | a**p = b**q = c**r = abc = 1> is spherical, Euclidean or hyperbolic as 1/p+1/q+1/r is > 1, = 1 or < 1; the spherical cases (2,2,n), (2,3,3), (2,3,4), (2,3,5) are D_n, A4, S4, A5; the Coxeter groups (2,3,3), (2,3,4), (2,3,5) are A3, B3, H3
+
+==================== FINITE FIELD ARITHMETIC TABLES AND POLYNOMIAL DATA ====================
+
+GF(4) Element Tables, Zech Logarithms and Trace Data:
+GF(4) Modulus and Representation: GF(4) = GF(2)[x]/(x**2 + x + 1) with alpha = class of x primitive of order 3; elements written as digit strings c_(1)...c_0 for c_0 + c_1*alpha + ... (the digits are bits)
+GF(4) Antilog Table: alpha**i for i = 0..2 is 0:01, 1:10, 2:11
+GF(4) Zech Logarithm Table: Z(i) defined by 1 + alpha**i = alpha**Z(i) (written inf where the sum is 0, which happens only for i = 0): Z(0)=inf, Z(1)=2, Z(2)=1
+GF(4) Minimal Polynomials: over GF(2) the minimal polynomials of alpha**i by cyclotomic coset of i mod 3 are coset {0}: x + 1; coset {1,2}: x**2 + x + 1 (their product with x is x**4 - x; machine-checked that all coefficients lie in GF(2))
+GF(4) Trace Table: Tr(alpha**i) in GF(2) for i = 0..2 is 0, 1, 1, Tr(0) = 0; each value of GF(2) is taken 2 times over GF(4)
+GF(4) Norm Table: N(alpha**i) = alpha**(i*3) = (alpha**3)**i, which lies in GF(2)*, so the norm maps GF(4)* onto GF(2)* with each value taken 3 times
+GF(4) Normal Basis: the smallest i with {alpha**(2**k*i)} linearly independent over GF(2), k = 0..1, is i = 1, so alpha**1 is a normal element; 2 of the 3 nonzero elements are normal (machine-checked by rank over GF(2))
+
+GF(8) Element Tables, Zech Logarithms and Trace Data:
+GF(8) Modulus and Representation: GF(8) = GF(2)[x]/(x**3 + x + 1) with alpha = class of x primitive of order 7; elements written as digit strings c_(2)...c_0 for c_0 + c_1*alpha + ... (the digits are bits)
+GF(8) Antilog Table: alpha**i for i = 0..6 is 0:001, 1:010, 2:100, 3:011, 4:110, 5:111, 6:101
+GF(8) Zech Logarithm Table: Z(i) defined by 1 + alpha**i = alpha**Z(i) (written inf where the sum is 0, which happens only for i = 0): Z(0)=inf, Z(1)=3, Z(2)=6, Z(3)=1, Z(4)=5, Z(5)=4, Z(6)=2
+GF(8) Minimal Polynomials: over GF(2) the minimal polynomials of alpha**i by cyclotomic coset of i mod 7 are coset {0}: x + 1; coset {1,2,4}: x**3 + x + 1; coset {3,6,5}: x**3 + x**2 + 1 (their product with x is x**8 - x; machine-checked that all coefficients lie in GF(2))
+GF(8) Trace Table: Tr(alpha**i) in GF(2) for i = 0..6 is 1, 0, 0, 1, 0, 1, 1, Tr(0) = 0; each value of GF(2) is taken 4 times over GF(8)
+GF(8) Norm Table: N(alpha**i) = alpha**(i*7) = (alpha**7)**i, which lies in GF(2)*, so the norm maps GF(8)* onto GF(2)* with each value taken 7 times
+GF(8) Normal Basis: the smallest i with {alpha**(2**k*i)} linearly independent over GF(2), k = 0..2, is i = 3, so alpha**3 is a normal element; 3 of the 7 nonzero elements are normal (machine-checked by rank over GF(2))
+
+GF(9) Element Tables, Zech Logarithms and Trace Data:
+GF(9) Modulus and Representation: GF(9) = GF(3)[x]/(x**2 + x + 2) with alpha = class of x primitive of order 8; elements written as digit strings c_(1)...c_0 for c_0 + c_1*alpha + ...
+GF(9) Antilog Table: alpha**i for i = 0..7 is 0:01, 1:10, 2:21, 3:22, 4:02, 5:20, 6:12, 7:11
+GF(9) Zech Logarithm Table: Z(i) defined by 1 + alpha**i = alpha**Z(i) (written inf where the sum is 0, which happens only for i = 4): Z(0)=4, Z(1)=7, Z(2)=3, Z(3)=5, Z(4)=inf, Z(5)=2, Z(6)=1, Z(7)=6
+GF(9) Minimal Polynomials: over GF(3) the minimal polynomials of alpha**i by cyclotomic coset of i mod 8 are coset {0}: x + 2; coset {1,3}: x**2 + x + 2; coset {2,6}: x**2 + 1; coset {4}: x + 1; coset {5,7}: x**2 + 2*x + 2 (their product with x is x**9 - x; machine-checked that all coefficients lie in GF(3))
+GF(9) Trace Table: Tr(alpha**i) in GF(3) for i = 0..7 is 2, 2, 0, 2, 1, 1, 0, 1, Tr(0) = 0; each value of GF(3) is taken 3 times over GF(9)
+GF(9) Norm Table: N(alpha**i) = alpha**(i*4) = (alpha**4)**i, which lies in GF(3)*, so the norm maps GF(9)* onto GF(3)* with each value taken 4 times
+GF(9) Normal Basis: the smallest i with {alpha**(3**k*i)} linearly independent over GF(3), k = 0..1, is i = 1, so alpha**1 is a normal element; 4 of the 8 nonzero elements are normal (machine-checked by rank over GF(3))
+
+GF(16) Element Tables, Zech Logarithms and Trace Data:
+GF(16) Modulus and Representation: GF(16) = GF(2)[x]/(x**4 + x + 1) with alpha = class of x primitive of order 15; elements written as digit strings c_(3)...c_0 for c_0 + c_1*alpha + ... (the digits are bits)
+GF(16) Antilog Table: alpha**i for i = 0..14 is 0:0001, 1:0010, 2:0100, 3:1000, 4:0011, 5:0110, 6:1100, 7:1011, 8:0101, 9:1010, 10:0111, 11:1110, 12:1111, 13:1101, 14:1001
+GF(16) Zech Logarithm Table: Z(i) defined by 1 + alpha**i = alpha**Z(i) (written inf where the sum is 0, which happens only for i = 0): Z(0)=inf, Z(1)=4, Z(2)=8, Z(3)=14, Z(4)=1, Z(5)=10, Z(6)=13, Z(7)=9, Z(8)=2, Z(9)=7, Z(10)=5, Z(11)=12, Z(12)=11, Z(13)=6, Z(14)=3
+GF(16) Minimal Polynomials: over GF(2) the minimal polynomials of alpha**i by cyclotomic coset of i mod 15 are coset {0}: x + 1; coset {1,2,4,8}: x**4 + x + 1; coset {3,6,12,9}: x**4 + x**3 + x**2 + x + 1; coset {5,10}: x**2 + x + 1; coset {7,14,13,11}: x**4 + x**3 + 1 (their product with x is x**16 - x; machine-checked that all coefficients lie in GF(2))
+GF(16) Trace Table: Tr(alpha**i) in GF(2) for i = 0..14 is 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, Tr(0) = 0; each value of GF(2) is taken 8 times over GF(16)
+GF(16) Norm Table: N(alpha**i) = alpha**(i*15) = (alpha**15)**i, which lies in GF(2)*, so the norm maps GF(16)* onto GF(2)* with each value taken 15 times
+GF(16) Normal Basis: the smallest i with {alpha**(2**k*i)} linearly independent over GF(2), k = 0..3, is i = 3, so alpha**3 is a normal element; 8 of the 15 nonzero elements are normal (machine-checked by rank over GF(2))
+
+GF(25) Element Tables, Zech Logarithms and Trace Data:
+GF(25) Modulus and Representation: GF(25) = GF(5)[x]/(x**2 + x + 2) with alpha = class of x primitive of order 24; elements written as digit strings c_(1)...c_0 for c_0 + c_1*alpha + ...
+GF(25) Antilog Table: alpha**i for i = 0..23 is 0:01, 1:10, 2:43, 3:42, 4:32, 5:44, 6:02, 7:20, 8:31, 9:34, 10:14, 11:33, 12:04, 13:40, 14:12, 15:13, 16:23, 17:11, 18:03, 19:30, 20:24, 21:21, 22:41, 23:22
+GF(25) Zech Logarithm Table: Z(i) defined by 1 + alpha**i = alpha**Z(i) (written inf where the sum is 0, which happens only for i = 12): Z(0)=6, Z(1)=17, Z(2)=5, Z(3)=2, Z(4)=11, Z(5)=13, Z(6)=18, Z(7)=21, Z(8)=4, Z(9)=19, Z(10)=1, Z(11)=9, Z(12)=inf, Z(13)=22, Z(14)=15, Z(15)=10, Z(16)=20, Z(17)=14, Z(18)=12, Z(19)=8, Z(20)=7, Z(21)=23, Z(22)=3, Z(23)=16
+GF(25) Minimal Polynomials: over GF(5) the minimal polynomials of alpha**i by cyclotomic coset of i mod 24 are coset {0}: x + 4; coset {1,5}: x**2 + x + 2; coset {2,10}: x**2 + 3*x + 4; coset {3,15}: x**2 + 3; coset {4,20}: x**2 + 4*x + 1; coset {6}: x + 3; coset {7,11}: x**2 + 2*x + 3; coset {8,16}: x**2 + x + 1; coset {9,21}: x**2 + 2; coset {12}: x + 1; coset {13,17}: x**2 + 4*x + 2; coset {14,22}: x**2 + 2*x + 4; coset {18}: x + 2; coset {19,23}: x**2 + 3*x + 3 (their product with x is x**25 - x; machine-checked that all coefficients lie in GF(5))
+GF(25) Trace Table: Tr(alpha**i) in GF(5) for i = 0..23 is 2, 4, 2, 0, 1, 4, 4, 3, 4, 0, 2, 3, 3, 1, 3, 0, 4, 1, 1, 2, 1, 0, 3, 2, Tr(0) = 0; each value of GF(5) is taken 5 times over GF(25)
+GF(25) Norm Table: N(alpha**i) = alpha**(i*6) = (alpha**6)**i, which lies in GF(5)*, so the norm maps GF(25)* onto GF(5)* with each value taken 6 times
+GF(25) Normal Basis: the smallest i with {alpha**(5**k*i)} linearly independent over GF(5), k = 0..1, is i = 1, so alpha**1 is a normal element; 16 of the 24 nonzero elements are normal (machine-checked by rank over GF(5))
+
+GF(27) Element Tables, Zech Logarithms and Trace Data:
+GF(27) Modulus and Representation: GF(27) = GF(3)[x]/(x**3 + 2*x + 1) with alpha = class of x primitive of order 26; elements written as digit strings c_(2)...c_0 for c_0 + c_1*alpha + ...
+GF(27) Antilog Table: alpha**i for i = 0..25 is 0:001, 1:010, 2:100, 3:012, 4:120, 5:212, 6:111, 7:122, 8:202, 9:011, 10:110, 11:112, 12:102, 13:002, 14:020, 15:200, 16:021, 17:210, 18:121, 19:222, 20:211, 21:101, 22:022, 23:220, 24:221, 25:201
+GF(27) Zech Logarithm Table: Z(i) defined by 1 + alpha**i = alpha**Z(i) (written inf where the sum is 0, which happens only for i = 13): Z(0)=13, Z(1)=9, Z(2)=21, Z(3)=1, Z(4)=18, Z(5)=17, Z(6)=11, Z(7)=4, Z(8)=15, Z(9)=3, Z(10)=6, Z(11)=10, Z(12)=2, Z(13)=inf, Z(14)=16, Z(15)=25, Z(16)=22, Z(17)=20, Z(18)=7, Z(19)=23, Z(20)=5, Z(21)=12, Z(22)=14, Z(23)=24, Z(24)=19, Z(25)=8
+GF(27) Minimal Polynomials: over GF(3) the minimal polynomials of alpha**i by cyclotomic coset of i mod 26 are coset {0}: x + 2; coset {1,3,9}: x**3 + 2*x + 1; coset {2,6,18}: x**3 + x**2 + x + 2; coset {4,12,10}: x**3 + x**2 + 2; coset {5,15,19}: x**3 + 2*x**2 + x + 1; coset {7,21,11}: x**3 + x**2 + 2*x + 1; coset {8,24,20}: x**3 + 2*x**2 + 2*x + 2; coset {13}: x + 1; coset {14,16,22}: x**3 + 2*x + 2; coset {17,25,23}: x**3 + 2*x**2 + 1 (their product with x is x**27 - x; machine-checked that all coefficients lie in GF(3))
+GF(27) Trace Table: Tr(alpha**i) in GF(3) for i = 0..25 is 0, 0, 2, 0, 2, 1, 2, 2, 1, 0, 2, 2, 2, 0, 0, 1, 0, 1, 2, 1, 1, 2, 0, 1, 1, 1, Tr(0) = 0; each value of GF(3) is taken 9 times over GF(27)
+GF(27) Norm Table: N(alpha**i) = alpha**(i*13) = (alpha**13)**i, which lies in GF(3)*, so the norm maps GF(27)* onto GF(3)* with each value taken 13 times
+GF(27) Normal Basis: the smallest i with {alpha**(3**k*i)} linearly independent over GF(3), k = 0..2, is i = 2, so alpha**2 is a normal element; 18 of the 26 nonzero elements are normal (machine-checked by rank over GF(3))
+
+GF(32) Element Tables, Zech Logarithms and Trace Data:
+GF(32) Modulus and Representation: GF(32) = GF(2)[x]/(x**5 + x**2 + 1) with alpha = class of x primitive of order 31; elements written as digit strings c_(4)...c_0 for c_0 + c_1*alpha + ... (the digits are bits)
+GF(32) Antilog Table: alpha**i for i = 0..30 is 0:00001, 1:00010, 2:00100, 3:01000, 4:10000, 5:00101, 6:01010, 7:10100, 8:01101, 9:11010, 10:10001, 11:00111, 12:01110, 13:11100, 14:11101, 15:11111, 16:11011, 17:10011, 18:00011, 19:00110, 20:01100, 21:11000, 22:10101, 23:01111, 24:11110, 25:11001, 26:10111, 27:01011, 28:10110, 29:01001, 30:10010
+GF(32) Zech Logarithm Table: Z(i) defined by 1 + alpha**i = alpha**Z(i) (written inf where the sum is 0, which happens only for i = 0): Z(0)=inf, Z(1)=18, Z(2)=5, Z(3)=29, Z(4)=10, Z(5)=2, Z(6)=27, Z(7)=22, Z(8)=20, Z(9)=16, Z(10)=4, Z(11)=19, Z(12)=23, Z(13)=14, Z(14)=13, Z(15)=24, Z(16)=9, Z(17)=30, Z(18)=1, Z(19)=11, Z(20)=8, Z(21)=25, Z(22)=7, Z(23)=12, Z(24)=15, Z(25)=21, Z(26)=28, Z(27)=6, Z(28)=26, Z(29)=3, Z(30)=17
+GF(32) Minimal Polynomials: over GF(2) the minimal polynomials of alpha**i by cyclotomic coset of i mod 31 are coset {0}: x + 1; coset {1,2,4,8,16}: x**5 + x**2 + 1; coset {3,6,12,24,17}: x**5 + x**4 + x**3 + x**2 + 1; coset {5,10,20,9,18}: x**5 + x**4 + x**2 + x + 1; coset {7,14,28,25,19}: x**5 + x**3 + x**2 + x + 1; coset {11,22,13,26,21}: x**5 + x**4 + x**3 + x + 1; coset {15,30,29,27,23}: x**5 + x**3 + 1 (their product with x is x**32 - x; machine-checked that all coefficients lie in GF(2))
+GF(32) Trace Table: Tr(alpha**i) in GF(2) for i = 0..30 is 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, Tr(0) = 0; each value of GF(2) is taken 16 times over GF(32)
+GF(32) Norm Table: N(alpha**i) = alpha**(i*31) = (alpha**31)**i, which lies in GF(2)*, so the norm maps GF(32)* onto GF(2)* with each value taken 31 times
+GF(32) Normal Basis: the smallest i with {alpha**(2**k*i)} linearly independent over GF(2), k = 0..4, is i = 3, so alpha**3 is a normal element; 15 of the 31 nonzero elements are normal (machine-checked by rank over GF(2))
+
+Smallest Primitive Polynomials Over Small Prime Fields by Degree:
+| name | data |
+|---|---|
+| **Smallest Primitive Polynomial Over GF(2) by Degree** | |
+| GF(2) Primitive Degree 2 | x**2 + x + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 3 | x**3 + x + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 4 | x**4 + x + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 5 | x**5 + x**2 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 6 | x**6 + x + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 7 | x**7 + x + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 8 | x**8 + x**4 + x**3 + x**2 + 1 (smallest low-order bit pattern; 5 terms) |
+| GF(2) Primitive Degree 9 | x**9 + x**4 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 10 | x**10 + x**3 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 11 | x**11 + x**2 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 12 | x**12 + x**6 + x**4 + x + 1 (smallest low-order bit pattern; 5 terms) |
+| GF(2) Primitive Degree 13 | x**13 + x**4 + x**3 + x + 1 (smallest low-order bit pattern; 5 terms) |
+| GF(2) Primitive Degree 14 | x**14 + x**5 + x**3 + x + 1 (smallest low-order bit pattern; 5 terms) |
+| GF(2) Primitive Degree 15 | x**15 + x + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 16 | x**16 + x**5 + x**3 + x**2 + 1 (smallest low-order bit pattern; 5 terms) |
+| GF(2) Primitive Degree 17 | x**17 + x**3 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 18 | x**18 + x**5 + x**2 + x + 1 (smallest low-order bit pattern; 5 terms) |
+| GF(2) Primitive Degree 19 | x**19 + x**5 + x**2 + x + 1 (smallest low-order bit pattern; 5 terms) |
+| GF(2) Primitive Degree 20 | x**20 + x**3 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 21 | x**21 + x**2 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 22 | x**22 + x + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 23 | x**23 + x**5 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 24 | x**24 + x**4 + x**3 + x + 1 (smallest low-order bit pattern; 5 terms) |
+| GF(2) Primitive Degree 25 | x**25 + x**3 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 26 | x**26 + x**6 + x**2 + x + 1 (smallest low-order bit pattern; 5 terms) |
+| GF(2) Primitive Degree 27 | x**27 + x**5 + x**2 + x + 1 (smallest low-order bit pattern; 5 terms) |
+| GF(2) Primitive Degree 28 | x**28 + x**3 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 29 | x**29 + x**2 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 30 | x**30 + x**6 + x**4 + x + 1 (smallest low-order bit pattern; 5 terms) |
+| GF(2) Primitive Degree 31 | x**31 + x**3 + 1 (smallest low-order bit pattern; 3 terms) |
+| GF(2) Primitive Degree 32 | x**32 + x**7 + x**5 + x**3 + x**2 + x + 1 (smallest low-order bit pattern; 7 terms) |
+| **Smallest Primitive Polynomial Over GF(3) by Degree** | |
+| GF(3) Primitive Degree 2 | x**2 + x + 2 (smallest base-3 low-order pattern) |
+| GF(3) Primitive Degree 3 | x**3 + 2*x + 1 (smallest base-3 low-order pattern) |
+| GF(3) Primitive Degree 4 | x**4 + x + 2 (smallest base-3 low-order pattern) |
+| GF(3) Primitive Degree 5 | x**5 + 2*x + 1 (smallest base-3 low-order pattern) |
+| GF(3) Primitive Degree 6 | x**6 + x + 2 (smallest base-3 low-order pattern) |
+| GF(3) Primitive Degree 7 | x**7 + x**2 + 2*x + 1 (smallest base-3 low-order pattern) |
+| GF(3) Primitive Degree 8 | x**8 + x**3 + 2 (smallest base-3 low-order pattern) |
+| GF(3) Primitive Degree 9 | x**9 + 2*x**3 + x**2 + 1 (smallest base-3 low-order pattern) |
+| GF(3) Primitive Degree 10 | x**10 + x**3 + x + 2 (smallest base-3 low-order pattern) |
+| **Smallest Primitive Polynomial Over GF(5) by Degree** | |
+| GF(5) Primitive Degree 2 | x**2 + x + 2 |
+| GF(5) Primitive Degree 3 | x**3 + 3*x + 2 |
+| GF(5) Primitive Degree 4 | x**4 + x**2 + 2*x + 2 |
+| GF(5) Primitive Degree 5 | x**5 + 4*x + 2 |
+| GF(5) Primitive Degree 6 | x**6 + x + 2 |
+| **Smallest Primitive Polynomial Over GF(7) by Degree** | |
+| GF(7) Primitive Degree 2 | x**2 + x + 3 |
+| GF(7) Primitive Degree 3 | x**3 + 3*x + 2 |
+| GF(7) Primitive Degree 4 | x**4 + x**2 + 3*x + 5 |
+
+Irreducible Trinomials Over GF(2) Up To Degree 40:
+| name | data |
+|---|---|
+| **Irreducible Trinomials x**n + x**k + 1 Over GF(2)** | |
+| Trinomial Degree 2 | k = 1 (k and 2-k give reciprocal pairs) |
+| Trinomial Degree 3 | k = 1 (k and 3-k give reciprocal pairs) |
+| Trinomial Degree 4 | k = 1 (k and 4-k give reciprocal pairs) |
+| Trinomial Degree 5 | k = 2 (k and 5-k give reciprocal pairs) |
+| Trinomial Degree 6 | k = 1, 3 (k and 6-k give reciprocal pairs) |
+| Trinomial Degree 7 | k = 1, 3 (k and 7-k give reciprocal pairs) |
+| Trinomial Degree 8 | none |
+| Trinomial Degree 9 | k = 1, 4 (k and 9-k give reciprocal pairs) |
+| Trinomial Degree 10 | k = 3 (k and 10-k give reciprocal pairs) |
+| Trinomial Degree 11 | k = 2 (k and 11-k give reciprocal pairs) |
+| Trinomial Degree 12 | k = 3, 5 (k and 12-k give reciprocal pairs) |
+| Trinomial Degree 13 | none |
+| Trinomial Degree 14 | k = 5 (k and 14-k give reciprocal pairs) |
+| Trinomial Degree 15 | k = 1, 4, 7 (k and 15-k give reciprocal pairs) |
+| Trinomial Degree 16 | none |
+| Trinomial Degree 17 | k = 3, 5, 6 (k and 17-k give reciprocal pairs) |
+| Trinomial Degree 18 | k = 3, 7, 9 (k and 18-k give reciprocal pairs) |
+| Trinomial Degree 19 | none |
+| Trinomial Degree 20 | k = 3, 5 (k and 20-k give reciprocal pairs) |
+| Trinomial Degree 21 | k = 2, 7 (k and 21-k give reciprocal pairs) |
+| Trinomial Degree 22 | k = 1 (k and 22-k give reciprocal pairs) |
+| Trinomial Degree 23 | k = 5, 9 (k and 23-k give reciprocal pairs) |
+| Trinomial Degree 24 | none |
+| Trinomial Degree 25 | k = 3, 7 (k and 25-k give reciprocal pairs) |
+| Trinomial Degree 26 | none |
+| Trinomial Degree 27 | none |
+| Trinomial Degree 28 | k = 1, 3, 9, 13 (k and 28-k give reciprocal pairs) |
+| Trinomial Degree 29 | k = 2 (k and 29-k give reciprocal pairs) |
+| Trinomial Degree 30 | k = 1, 9 (k and 30-k give reciprocal pairs) |
+| Trinomial Degree 31 | k = 3, 6, 7, 13 (k and 31-k give reciprocal pairs) |
+| Trinomial Degree 32 | none |
+| Trinomial Degree 33 | k = 10, 13 (k and 33-k give reciprocal pairs) |
+| Trinomial Degree 34 | k = 7 (k and 34-k give reciprocal pairs) |
+| Trinomial Degree 35 | k = 2 (k and 35-k give reciprocal pairs) |
+| Trinomial Degree 36 | k = 9, 11, 15 (k and 36-k give reciprocal pairs) |
+| Trinomial Degree 37 | none |
+| Trinomial Degree 38 | none |
+| Trinomial Degree 39 | k = 4, 8, 14 (k and 39-k give reciprocal pairs) |
+| Trinomial Degree 40 | none |
+
+Primitive Element and Polynomial Counts for Small Fields:
+| name | data |
+|---|---|
+| **Primitive Elements of Small Fields** | |
+| Primitive Elements of GF(4) | 2 primitive elements (phi(3)), 1 primitive polynomials of degree 2 over GF(2) (phi(3)/2) |
+| Primitive Elements of GF(5) | 2 primitive roots modulo 5 (phi(4)), generators of the cyclic group of order 4 |
+| Primitive Elements of GF(7) | 2 primitive roots modulo 7 (phi(6)), generators of the cyclic group of order 6 |
+| Primitive Elements of GF(8) | 6 primitive elements (phi(7)), 2 primitive polynomials of degree 3 over GF(2) (phi(7)/3) |
+| Primitive Elements of GF(9) | 4 primitive elements (phi(8)), 2 primitive polynomials of degree 2 over GF(3) (phi(8)/2) |
+| Primitive Elements of GF(16) | 8 primitive elements (phi(15)), 2 primitive polynomials of degree 4 over GF(2) (phi(15)/4) |
+| Primitive Elements of GF(25) | 8 primitive elements (phi(24)), 4 primitive polynomials of degree 2 over GF(5) (phi(24)/2) |
+| Primitive Elements of GF(27) | 12 primitive elements (phi(26)), 4 primitive polynomials of degree 3 over GF(3) (phi(26)/3) |
+| Primitive Elements of GF(32) | 30 primitive elements (phi(31)), 6 primitive polynomials of degree 5 over GF(2) (phi(31)/5) |
+| **Primitive Polynomial Counts** | |
+| Primitive Polynomials Over GF(4) | degree n = 1..6: 2, 4, 12, 32, 120, 288 (phi(4**n - 1)/n) |
+| Primitive Polynomials Over GF(5) | degree n = 1..6: 2, 4, 20, 48, 280, 720 (phi(5**n - 1)/n) |
+| Primitive Polynomials Over GF(7) | degree n = 1..6: 2, 8, 36, 160, 1120, 6048 (phi(7**n - 1)/n) |
+| Primitive Polynomials Over GF(8) | degree n = 1..6: 6, 18, 144, 432, 5400, 23328 (phi(8**n - 1)/n) |
+| Primitive Polynomials Over GF(9) | degree n = 1..6: 4, 16, 96, 640, 5280, 27648 (phi(9**n - 1)/n) |
+
+Element Degrees, Subfield Lattices and Conway Polynomials:
+Element Degree Distribution of GF(2**6): the 64 elements have degree d over GF(2) for d dividing 6 with counts (Moebius inversion) degree 1: 2, degree 2: 2, degree 3: 6, degree 6: 54; they sum to 64
+Element Degree Distribution of GF(2**8): the 256 elements have degree d over GF(2) for d dividing 8 with counts (Moebius inversion) degree 1: 2, degree 2: 2, degree 4: 12, degree 8: 240; they sum to 256
+Element Degree Distribution of GF(2**9): the 512 elements have degree d over GF(2) for d dividing 9 with counts (Moebius inversion) degree 1: 2, degree 3: 6, degree 9: 504; they sum to 512
+Element Degree Distribution of GF(2**10): the 1024 elements have degree d over GF(2) for d dividing 10 with counts (Moebius inversion) degree 1: 2, degree 2: 2, degree 5: 30, degree 10: 990; they sum to 1024
+Element Degree Distribution of GF(2**12): the 4096 elements have degree d over GF(2) for d dividing 12 with counts (Moebius inversion) degree 1: 2, degree 2: 2, degree 3: 6, degree 4: 12, degree 6: 54, degree 12: 4020; they sum to 4096
+Element Degree Distribution of GF(2**16): the 65536 elements have degree d over GF(2) for d dividing 16 with counts (Moebius inversion) degree 1: 2, degree 2: 2, degree 4: 12, degree 8: 240, degree 16: 65280; they sum to 65536
+Element Degree Distribution of GF(3**4): the 81 elements have degree d over GF(3) for d dividing 4 with counts (Moebius inversion) degree 1: 3, degree 2: 6, degree 4: 72; they sum to 81
+Element Degree Distribution of GF(3**6): the 729 elements have degree d over GF(3) for d dividing 6 with counts (Moebius inversion) degree 1: 3, degree 2: 6, degree 3: 24, degree 6: 696; they sum to 729
+Element Degree Distribution of GF(5**4): the 625 elements have degree d over GF(5) for d dividing 4 with counts (Moebius inversion) degree 1: 5, degree 2: 20, degree 4: 600; they sum to 625
+Element Degree Distribution of GF(7**4): the 2401 elements have degree d over GF(7) for d dividing 4 with counts (Moebius inversion) degree 1: 7, degree 2: 42, degree 4: 2352; they sum to 2401
+Element Degree Distribution of GF(2**24): the 16777216 elements have degree d over GF(2) for d dividing 24 with counts (Moebius inversion) degree 1: 2, degree 2: 2, degree 3: 6, degree 4: 12, degree 6: 54, degree 8: 240, degree 12: 4020, degree 24: 16772880; they sum to 16777216
+Element Degree Distribution of GF(3**12): the 531441 elements have degree d over GF(3) for d dividing 12 with counts (Moebius inversion) degree 1: 3, degree 2: 6, degree 3: 24, degree 4: 72, degree 6: 696, degree 12: 530640; they sum to 531441
+| **Subfield Lattice Sizes** | |
+| Subfields of GF(2**12) | 6 subfields GF(2**d) for d = 1, 2, 3, 4, 6, 12, lattice isomorphic to the divisor lattice of 12 (inclusion iff d divides d') |
+| Subfields of GF(2**24) | 8 subfields GF(2**d) for d = 1, 2, 3, 4, 6, 8, 12, 24, lattice isomorphic to the divisor lattice of 24 (inclusion iff d divides d') |
+| Subfields of GF(2**30) | 8 subfields GF(2**d) for d = 1, 2, 3, 5, 6, 10, 15, 30, lattice isomorphic to the divisor lattice of 30 (inclusion iff d divides d') |
+| Subfields of GF(2**36) | 9 subfields GF(2**d) for d = 1, 2, 3, 4, 6, 9, 12, 18, 36, lattice isomorphic to the divisor lattice of 36 (inclusion iff d divides d') |
+| Subfields of GF(2**60) | 12 subfields GF(2**d) for d = 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60, lattice isomorphic to the divisor lattice of 60 (inclusion iff d divides d') |
+| Subfields of GF(3**12) | 6 subfields GF(3**d) for d = 1, 2, 3, 4, 6, 12, lattice isomorphic to the divisor lattice of 12 (inclusion iff d divides d') |
+| Subfields of GF(2**64) | 7 subfields GF(2**d) for d = 1, 2, 4, 8, 16, 32, 64, lattice isomorphic to the divisor lattice of 64 (inclusion iff d divides d') |
+| Subfields of GF(5**18) | 6 subfields GF(5**d) for d = 1, 2, 3, 6, 9, 18, lattice isomorphic to the divisor lattice of 18 (inclusion iff d divides d') |
+Conway Polynomials Small Cases: Conway polynomial C(p,n) is the lexicographically least primitive polynomial of degree n over GF(p) whose roots map to roots of C(p,m) for m dividing n; the table of Luebeck gives GF(2**2): x**2 + x + 1; GF(2**3): x**3 + x + 1; GF(2**4): x**4 + x + 1; GF(2**5): x**5 + x**2 + 1; GF(2**6): x**6 + x**4 + x**3 + x + 1; GF(2**7): x**7 + x + 1; GF(2**8): x**8 + x**4 + x**3 + x**2 + 1; GF(3**2): x**2 + 2*x + 2; GF(3**3): x**3 + 2*x + 1; GF(3**4): x**4 + 2*x**3 + 2; GF(3**5): x**5 + 2*x + 1; GF(5**2): x**2 + 4*x + 2; GF(5**3): x**3 + 3*x + 3; GF(7**2): x**2 + 6*x + 3; GF(7**3): x**3 + 6*x**2 + 4; GF(11**2): x**2 + 7*x + 2 (the primitivity of every listed polynomial is machine-checked, the compatibility and minimality conditions are not rechecked)
+
+Finite Field Computation Identities and Structure Facts:
+Zech Logarithm Addition Rule: with alpha primitive and Z(i) defined by 1 + alpha**i = alpha**Z(i), alpha**i + alpha**j = alpha**(i + Z(j-i)) (exponents mod q-1), so one addition costs one table lookup and two integer additions; the sum is 0 exactly when j - i = (q-1)/2 (q odd) or i = j (q even)
+Zech Logarithm Symmetries: Z(-i) = Z(i) - i, Z(p*i) = p*Z(i) mod q-1 (Frobenius), and in characteristic 2 Z(Z(i)) = i (an involution on the nonzero exponents), so only about q/(2*n) values need storing
+Frobenius Automorphism Group: Gal(GF(p**n)/GF(p)) is cyclic of order n generated by x -> x**p; the fixed field of x -> x**(p**d) inside GF(p**n) is GF(p**gcd(d,n))
+Subfield Criterion: GF(p**m) is contained in GF(p**n) iff m divides n, and then the subfield is unique and equals the set of roots of x**(p**m) - x; GF(p**n) has exactly tau(n) subfields
+Sum of Powers Over a Finite Field: for k >= 1 the sum over x in GF(q) of x**k equals -1 if (q-1) divides k and 0 otherwise; the sum of all elements is 0 for q > 2 and the product of all nonzero elements is -1 (Wilson)
+Trace Map Properties: Tr(x) = x + x**p + ... + x**(p**(n-1)) is GF(p)-linear and onto, Tr(x**p) = Tr(x), each value is taken q/p times, and every GF(p)-linear functional on GF(q) is x -> Tr(a*x) for a unique a
+Additive Hilbert 90: for x in GF(p**n), Tr(x) = 0 iff x = y**p - y for some y in GF(p**n); consequently x**p - x - a is irreducible over GF(q) iff Tr(a) != 0 (Artin-Schreier polynomial), for a in GF(q) with q = p**n
+Norm Map Properties: N(x) = x**((q-1)/(p-1)) is multiplicative and maps GF(q)* onto GF(p)* with kernel of order (q-1)/(p-1); multiplicative Hilbert 90 says N(x) = 1 iff x = y**(p-1) for some y
+Dual Basis: for a basis {b_i} of GF(q**n) over GF(q) the dual basis {c_j} with Tr(b_i*c_j) = delta_ij is unique; for the polynomial basis {1, alpha, ..., alpha**(n-1)} with f(x)/(x-alpha) = beta_0 + beta_1*x + ... + beta_(n-1)*x**(n-1), the dual basis is {beta_j / f'(alpha)} (Euler)
+Normal Basis Count: GF(q**n) has a normal basis over GF(q) (normal basis theorem); the number of normal elements is the number of units of GF(q)[x]/(x**n-1), i.e. Phi_q(x**n-1) = q**n * prod over irreducible factors g of x**n - 1 of (1 - q**(-deg g))
+Primitive Normal Basis Theorem: every extension of finite fields GF(q**n)/GF(q) contains a primitive normal element (Lenstra-Schoof 1987 with the remaining cases settled by Cohen-Huczynska 2003)
+Power Equation Solutions: x**d = a with a != 0 in GF(q) has gcd(d,q-1) solutions if a**((q-1)/gcd(d,q-1)) = 1 and none otherwise; so the number of nonzero d-th powers is (q-1)/gcd(d,q-1)
+Quadratic Elements: GF(q), q odd, has (q-1)/2 nonzero squares; -1 is a square iff q = 1 mod 4; 2 is a square in GF(p) iff p = +-1 mod 8
+Gauss Sum Magnitude: for a nontrivial multiplicative character chi and nontrivial additive character psi of GF(q), abs(sum_x chi(x)*psi(x)) = sqrt(q); for the quadratic character over GF(p) the sum is sqrt(p) (p = 1 mod 4) or i*sqrt(p) (p = 3 mod 4)
+Permutation Monomials and Dickson Polynomials: x**d permutes GF(q) iff gcd(d, q-1) = 1; the Dickson polynomial D_d(x,a), a != 0, permutes GF(q) iff gcd(d, q**2-1) = 1; there are q! permutation polynomials of degree < q
+Linearized Polynomials: L(x) = sum_(i=0..m) a_i*x**(q**i) is GF(q)-linear on any extension, its roots in GF(q**n) form a GF(q)-subspace of dimension at most m, and composition corresponds to the symbolic product of the associated conventional polynomials modulo x**n - 1
+Self-Reciprocal Irreducible Polynomials: the number of monic irreducible self-reciprocal polynomials of degree 2n over GF(2) is (1/(2n)) * sum over odd d dividing n of mu(d)*2**(n/d), giving 1, 1, 1 for n = 1, 2, 3 (x**2+x+1, x**4+x**3+x**2+x+1, x**6+x**3+1)
+Irreducibility of Trinomials by Swan: Stickelberger-Swan parity criterion decides the number of irreducible factors of x**n + x**k + 1 over GF(2) by the discriminant; for n = 0 mod 8 no trinomial is irreducible, so the trinomial table is empty at degrees 8, 16, 24, 32, 40 (machine-checked), and also at 13, 19, 26, 27, 37, 38 up to degree 40
+
+
+==================== SMALL GROUP DATA, CLASS EQUATIONS, PRESENTATIONS AND CHARACTER TABLES ====================
+
+Group Counts by Order 33 to 100 With Abelian and Nilpotent Counts:
+| name | data |
+|---|---|
+| **Groups of Order 33 to 100: Total, Abelian, Nilpotent** | |
+| Count at Order 33 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 34 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 35 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 36 | 14 groups, 4 abelian, 4 nilpotent, 10 nonabelian |
+| Count at Order 37 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 38 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 39 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 40 | 14 groups, 3 abelian, 5 nilpotent, 11 nonabelian |
+| Count at Order 41 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 42 | 6 groups, 1 abelian, 1 nilpotent, 5 nonabelian |
+| Count at Order 43 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 44 | 4 groups, 2 abelian, 2 nilpotent, 2 nonabelian |
+| Count at Order 45 | 2 groups, 2 abelian, 2 nilpotent, 0 nonabelian |
+| Count at Order 46 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 47 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 48 | 52 groups, 5 abelian, 14 nilpotent, 47 nonabelian |
+| Count at Order 49 | 2 groups, 2 abelian, 2 nilpotent, 0 nonabelian |
+| Count at Order 50 | 5 groups, 2 abelian, 2 nilpotent, 3 nonabelian |
+| Count at Order 51 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 52 | 5 groups, 2 abelian, 2 nilpotent, 3 nonabelian |
+| Count at Order 53 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 54 | 15 groups, 3 abelian, 5 nilpotent, 12 nonabelian |
+| Count at Order 55 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 56 | 13 groups, 3 abelian, 5 nilpotent, 10 nonabelian |
+| Count at Order 57 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 58 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 59 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 60 | 13 groups, 2 abelian, 2 nilpotent, 11 nonabelian |
+| Count at Order 61 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 62 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 63 | 4 groups, 2 abelian, 2 nilpotent, 2 nonabelian |
+| Count at Order 64 | 267 groups, 11 abelian, 267 nilpotent, 256 nonabelian |
+| Count at Order 65 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 66 | 4 groups, 1 abelian, 1 nilpotent, 3 nonabelian |
+| Count at Order 67 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 68 | 5 groups, 2 abelian, 2 nilpotent, 3 nonabelian |
+| Count at Order 69 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 70 | 4 groups, 1 abelian, 1 nilpotent, 3 nonabelian |
+| Count at Order 71 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 72 | 50 groups, 6 abelian, 10 nilpotent, 44 nonabelian |
+| Count at Order 73 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 74 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 75 | 3 groups, 2 abelian, 2 nilpotent, 1 nonabelian |
+| Count at Order 76 | 4 groups, 2 abelian, 2 nilpotent, 2 nonabelian |
+| Count at Order 77 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 78 | 6 groups, 1 abelian, 1 nilpotent, 5 nonabelian |
+| Count at Order 79 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 80 | 52 groups, 5 abelian, 14 nilpotent, 47 nonabelian |
+| Count at Order 81 | 15 groups, 5 abelian, 15 nilpotent, 10 nonabelian |
+| Count at Order 82 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 83 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 84 | 15 groups, 2 abelian, 2 nilpotent, 13 nonabelian |
+| Count at Order 85 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 86 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 87 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 88 | 12 groups, 3 abelian, 5 nilpotent, 9 nonabelian |
+| Count at Order 89 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 90 | 10 groups, 2 abelian, 2 nilpotent, 8 nonabelian |
+| Count at Order 91 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 92 | 4 groups, 2 abelian, 2 nilpotent, 2 nonabelian |
+| Count at Order 93 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 94 | 2 groups, 1 abelian, 1 nilpotent, 1 nonabelian |
+| Count at Order 95 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 96 | 231 groups, 7 abelian, 51 nilpotent, 224 nonabelian |
+| Count at Order 97 | 1 groups, 1 abelian, 1 nilpotent, cyclic only |
+| Count at Order 98 | 5 groups, 2 abelian, 2 nilpotent, 3 nonabelian |
+| Count at Order 99 | 2 groups, 2 abelian, 2 nilpotent, 0 nonabelian |
+| Count at Order 100 | 16 groups, 4 abelian, 4 nilpotent, 12 nonabelian |
+
+Computed Invariants of Selected Groups of Order 32 to 720:
+| name | data |
+|---|---|
+| **Order 32** | |
+| D16 | nonabelian, classes 11, centre 2, derived 8, exponent 16, elements by order {1:1,2:17,4:2,8:4,16:8}, Sylow counts n_2 = 1, abs(Aut) 128 |
+| Q32 | nonabelian, classes 11, centre 2, derived 8, exponent 16, elements by order {1:1,2:1,4:18,8:4,16:8}, Sylow counts n_2 = 1, abs(Aut) 128 |
+| SD32 | nonabelian, classes 11, centre 2, derived 8, exponent 16, elements by order {1:1,2:9,4:10,8:4,16:8}, Sylow counts n_2 = 1, abs(Aut) 64 |
+| M32 | nonabelian, classes 20, centre 8, derived 2, exponent 16, elements by order {1:1,2:3,4:4,8:8,16:16}, Sylow counts n_2 = 1, abs(Aut) 32 |
+| C2xD8 | nonabelian, classes 14, centre 4, derived 4, exponent 8, elements by order {1:1,2:19,4:4,8:8}, Sylow counts n_2 = 1, abs(Aut) 256 |
+| C2xQ16 | nonabelian, classes 14, centre 4, derived 4, exponent 8, elements by order {1:1,2:3,4:20,8:8}, Sylow counts n_2 = 1, abs(Aut) 256 |
+| C4xD4 | nonabelian, classes 20, centre 8, derived 2, exponent 4, elements by order {1:1,2:11,4:20}, Sylow counts n_2 = 1, abs(Aut) 128 |
+| C4xQ8 | nonabelian, classes 20, centre 8, derived 2, exponent 4, elements by order {1:1,2:3,4:28}, Sylow counts n_2 = 1, abs(Aut) 384 |
+| C2^2xD4 | nonabelian, classes 20, centre 8, derived 2, exponent 4, elements by order {1:1,2:23,4:8}, Sylow counts n_2 = 1 |
+| C8:C4 (x**8 = 1, y**4 = 1, y*x*y**-1 = x**5) | nonabelian, classes 20, centre 8, derived 2, exponent 8, elements by order {1:1,2:3,4:12,8:16}, Sylow counts n_2 = 1 |
+| **Order 36** | |
+| D18 | nonabelian, classes 12, centre 2, derived 9, exponent 18, elements by order {1:1,2:19,3:2,6:2,9:6,18:6}, Sylow counts n_2 = 9, n_3 = 1, abs(Aut) 108 |
+| Dic9 | nonabelian, classes 12, centre 2, derived 9, exponent 36, elements by order {1:1,2:1,3:2,4:18,6:2,9:6,18:6}, Sylow counts n_2 = 9, n_3 = 1, abs(Aut) 108 |
+| S3xS3 | nonabelian, classes 9, centre 1, derived 9, exponent 6, elements by order {1:1,2:15,3:8,6:12}, Sylow counts n_2 = 9, n_3 = 1, abs(Aut) 72 |
+| C3xA4 | nonabelian, classes 12, centre 3, derived 4, exponent 6, elements by order {1:1,2:3,3:26,6:6}, Sylow counts n_2 = 1, n_3 = 4, abs(Aut) 144 |
+| C3xDic3 | nonabelian, classes 18, centre 6, derived 3, exponent 12, elements by order {1:1,2:1,3:8,4:6,6:8,12:12}, Sylow counts n_2 = 3, n_3 = 1, abs(Aut) 24 |
+| C6xS3 | nonabelian, classes 18, centre 6, derived 3, exponent 6, elements by order {1:1,2:7,3:8,6:20}, Sylow counts n_2 = 3, n_3 = 1, abs(Aut) 24 |
+| **Order 39** | |
+| C13:C3 | nonabelian, classes 7, centre 1, derived 13, exponent 39, elements by order {1:1,3:26,13:12}, Sylow counts n_3 = 13, n_13 = 1, abs(Aut) 156 |
+| **Order 40** | |
+| D20 | nonabelian, classes 13, centre 2, derived 10, exponent 20, elements by order {1:1,2:21,4:2,5:4,10:4,20:8}, Sylow counts n_2 = 5, n_5 = 1, abs(Aut) 160 |
+| Dic10 | nonabelian, classes 13, centre 2, derived 10, exponent 20, elements by order {1:1,2:1,4:22,5:4,10:4,20:8}, Sylow counts n_2 = 5, n_5 = 1, abs(Aut) 160 |
+| C5:C8 (y acts on C5 by inversion) | nonabelian, classes 16, centre 4, derived 5, exponent 40, elements by order {1:1,2:1,4:2,5:4,8:20,10:4,20:8}, Sylow counts n_2 = 5, n_5 = 1, abs(Aut) 80 |
+| C5xD4 | nonabelian, classes 25, centre 10, derived 2, exponent 20, elements by order {1:1,2:5,4:2,5:4,10:20,20:8}, Sylow counts n_2 = 1, n_5 = 1, abs(Aut) 32 |
+| C5xQ8 | nonabelian, classes 25, centre 10, derived 2, exponent 20, elements by order {1:1,2:1,4:6,5:4,10:4,20:24}, Sylow counts n_2 = 1, n_5 = 1, abs(Aut) 96 |
+| C2xF20 | nonabelian, classes 10, centre 2, derived 5, exponent 20, elements by order {1:1,2:11,4:20,5:4,10:4}, Sylow counts n_2 = 5, n_5 = 1, abs(Aut) 40 |
+| C4xD5 | nonabelian, classes 16, centre 4, derived 5, exponent 20, elements by order {1:1,2:11,4:12,5:4,10:4,20:8}, Sylow counts n_2 = 5, n_5 = 1, abs(Aut) 80 |
+| **Order 42** | |
+| D21 | nonabelian, classes 12, centre 1, derived 21, exponent 42, elements by order {1:1,2:21,3:2,7:6,21:12}, Sylow counts n_2 = 21, n_3 = 1, n_7 = 1, abs(Aut) 252 |
+| F42 = C7:C6 = AGL(1,7) | nonabelian, classes 7, centre 1, derived 7, exponent 42, elements by order {1:1,2:7,3:14,6:14,7:6}, Sylow counts n_2 = 7, n_3 = 7, n_7 = 1, abs(Aut) 42 |
+| C3xD7 | nonabelian, classes 15, centre 3, derived 7, exponent 42, elements by order {1:1,2:7,3:2,6:14,7:6,21:12}, Sylow counts n_2 = 7, n_3 = 1, n_7 = 1, abs(Aut) 84 |
+| C7xS3 | nonabelian, classes 21, centre 7, derived 3, exponent 42, elements by order {1:1,2:3,3:2,7:6,14:18,21:12}, Sylow counts n_2 = 3, n_3 = 1, n_7 = 1, abs(Aut) 36 |
+| C2xF21 | nonabelian, classes 10, centre 2, derived 7, exponent 42, elements by order {1:1,2:1,3:14,6:14,7:6,14:6}, Sylow counts n_2 = 1, n_3 = 7, n_7 = 1, abs(Aut) 42 |
+| **Order 48** | |
+| D24 | nonabelian, classes 15, centre 2, derived 12, exponent 24, elements by order {1:1,2:25,3:2,4:2,6:2,8:4,12:4,24:8}, Sylow counts n_2 = 3, n_3 = 1, abs(Aut) 192 |
+| Dic12 | nonabelian, classes 15, centre 2, derived 12, exponent 24, elements by order {1:1,2:1,3:2,4:26,6:2,8:4,12:4,24:8}, Sylow counts n_2 = 3, n_3 = 1, abs(Aut) 192 |
+| C2xS4 | nonabelian, classes 10, centre 2, derived 12, exponent 12, elements by order {1:1,2:19,3:8,4:12,6:8}, Sylow counts n_2 = 3, n_3 = 4 |
+| C4xA4 | nonabelian, classes 16, centre 4, derived 4, exponent 12, elements by order {1:1,2:7,3:8,4:8,6:8,12:16}, Sylow counts n_2 = 1, n_3 = 4 |
+| GL(2,3) | nonabelian, classes 8, centre 2, derived 24, exponent 24, elements by order {1:1,2:13,3:8,4:6,6:8,8:12}, Sylow counts n_2 = 3, n_3 = 4 |
+| C2xSL(2,3) | nonabelian, classes 14, centre 4, derived 8, exponent 12, elements by order {1:1,2:3,3:8,4:12,6:24}, Sylow counts n_2 = 1, n_3 = 4 |
+| **Order 50** | |
+| D25 | nonabelian, classes 14, centre 1, derived 25, exponent 50, elements by order {1:1,2:25,5:4,25:20}, Sylow counts n_2 = 25, n_5 = 1, abs(Aut) 500 |
+| C5xD5 | nonabelian, classes 20, centre 5, derived 5, exponent 10, elements by order {1:1,2:5,5:24,10:20}, Sylow counts n_2 = 5, n_5 = 1, abs(Aut) 80 |
+| **Order 52** | |
+| F52 = C13:C4 | nonabelian, classes 7, centre 1, derived 13, exponent 52, elements by order {1:1,2:13,4:26,13:12}, Sylow counts n_2 = 13, n_13 = 1, abs(Aut) 156 |
+| D26 | nonabelian, classes 16, centre 2, derived 13, exponent 26, elements by order {1:1,2:27,13:12,26:12}, Sylow counts n_2 = 13, n_13 = 1, abs(Aut) 312 |
+| Dic13 | nonabelian, classes 16, centre 2, derived 13, exponent 52, elements by order {1:1,2:1,4:26,13:12,26:12}, Sylow counts n_2 = 13, n_13 = 1, abs(Aut) 312 |
+| **Order 54** | |
+| D27 | nonabelian, classes 15, centre 1, derived 27, exponent 54, elements by order {1:1,2:27,3:2,9:6,27:18}, Sylow counts n_2 = 27, n_3 = 1, abs(Aut) 486 |
+| C3xD9 | nonabelian, classes 18, centre 3, derived 9, exponent 18, elements by order {1:1,2:9,3:8,6:18,9:18}, Sylow counts n_2 = 9, n_3 = 1, abs(Aut) 108 |
+| **Order 55** | |
+| C11:C5 | nonabelian, classes 7, centre 1, derived 11, exponent 55, elements by order {1:1,5:44,11:10}, Sylow counts n_5 = 11, n_11 = 1, abs(Aut) 110 |
+| **Order 56** | |
+| D28 | nonabelian, classes 17, centre 2, derived 14, exponent 28, elements by order {1:1,2:29,4:2,7:6,14:6,28:12}, Sylow counts n_2 = 7, n_7 = 1, abs(Aut) 336 |
+| Dic14 | nonabelian, classes 17, centre 2, derived 14, exponent 28, elements by order {1:1,2:1,4:30,7:6,14:6,28:12}, Sylow counts n_2 = 7, n_7 = 1, abs(Aut) 336 |
+| AGL(1,8) = C2^3:C7 | nonabelian, classes 8, centre 1, derived 8, exponent 14, elements by order {1:1,2:7,7:48}, Sylow counts n_2 = 1, n_7 = 8 |
+| **Order 57** | |
+| C19:C3 | nonabelian, classes 9, centre 1, derived 19, exponent 57, elements by order {1:1,3:38,19:18}, Sylow counts n_3 = 19, n_19 = 1, abs(Aut) 342 |
+| **Order 60** | |
+| A5 | nonabelian, classes 5, centre 1, derived 60, exponent 30, elements by order {1:1,2:15,3:20,5:24}, Sylow counts n_2 = 5, n_3 = 10, n_5 = 6 |
+| D30 | nonabelian, classes 18, centre 2, derived 15, exponent 30, elements by order {1:1,2:31,3:2,5:4,6:2,10:4,15:8,30:8}, Sylow counts n_2 = 15, n_3 = 1, n_5 = 1, abs(Aut) 240 |
+| Dic15 | nonabelian, classes 18, centre 2, derived 15, exponent 60, elements by order {1:1,2:1,3:2,4:30,5:4,6:2,10:4,15:8,30:8}, Sylow counts n_2 = 15, n_3 = 1, n_5 = 1, abs(Aut) 240 |
+| C5xA4 | nonabelian, classes 20, centre 5, derived 4, exponent 30, elements by order {1:1,2:3,3:8,5:4,10:12,15:32}, Sylow counts n_2 = 1, n_3 = 4, n_5 = 1 |
+| S3xD5 | nonabelian, classes 12, centre 1, derived 15, exponent 30, elements by order {1:1,2:23,3:2,5:4,6:10,10:12,15:8}, Sylow counts n_2 = 15, n_3 = 1, n_5 = 1, abs(Aut) 120 |
+| C5xDic3 | nonabelian, classes 30, centre 10, derived 3, exponent 60, elements by order {1:1,2:1,3:2,4:6,5:4,6:2,10:4,15:8,20:24,30:8}, Sylow counts n_2 = 3, n_3 = 1, n_5 = 1, abs(Aut) 48 |
+| **Order 64** | |
+| D32 | nonabelian, classes 19, centre 2, derived 16, exponent 32, elements by order {1:1,2:33,4:2,8:4,16:8,32:16}, Sylow counts n_2 = 1 |
+| Q64 | nonabelian, classes 19, centre 2, derived 16, exponent 32, elements by order {1:1,2:1,4:34,8:4,16:8,32:16}, Sylow counts n_2 = 1 |
+| SD64 | nonabelian, classes 19, centre 2, derived 16, exponent 32, elements by order {1:1,2:17,4:18,8:4,16:8,32:16}, Sylow counts n_2 = 1 |
+| M64 | nonabelian, classes 40, centre 16, derived 2, exponent 32, elements by order {1:1,2:3,4:4,8:8,16:16,32:32}, Sylow counts n_2 = 1 |
+| D4xD4 | nonabelian, classes 25, centre 4, derived 4, exponent 4, elements by order {1:1,2:35,4:28}, Sylow counts n_2 = 1 |
+| Q8xQ8 | nonabelian, classes 25, centre 4, derived 4, exponent 4, elements by order {1:1,2:3,4:60}, Sylow counts n_2 = 1 |
+| D4xQ8 | nonabelian, classes 25, centre 4, derived 4, exponent 4, elements by order {1:1,2:11,4:52}, Sylow counts n_2 = 1 |
+| **Order 72** | |
+| AGL(1,9) = C3^2:C8 | nonabelian, classes 9, centre 1, derived 9, exponent 24, elements by order {1:1,2:9,3:8,4:18,8:36}, Sylow counts n_2 = 9, n_3 = 1 |
+| A4xS3 | nonabelian, classes 12, centre 1, derived 12, exponent 6, elements by order {1:1,2:15,3:26,6:30}, Sylow counts n_2 = 3, n_3 = 4 |
+| S3 wr C2 = (S3xS3):C2 | nonabelian, classes 9, centre 1, derived 18, exponent 12, elements by order {1:1,2:21,3:8,4:18,6:24}, Sylow counts n_2 = 9, n_3 = 1 |
+| **Order 120** | |
+| S5 | nonabelian, classes 7, centre 1, derived 60, exponent 60, elements by order {1:1,2:25,3:20,4:30,5:24,6:20}, Sylow counts n_2 = 15, n_3 = 10, n_5 = 6 |
+| SL(2,5) | nonabelian, classes 9, centre 2, derived 120, exponent 60, elements by order {1:1,2:1,3:20,4:30,5:24,6:20,10:24}, Sylow counts n_2 = 5, n_3 = 10, n_5 = 6 |
+| **Order 125** | |
+| Heisenberg group mod 5 = 5^(1+2)_+ | nonabelian, classes 29, centre 5, derived 5, exponent 5, elements by order {1:1,5:124}, Sylow counts n_5 = 1 |
+| **Order 168** | |
+| PSL(2,7) = GL(3,2) | nonabelian, classes 6, centre 1, derived 168, exponent 84, elements by order {1:1,2:21,3:56,4:42,7:48}, Sylow counts n_2 = 21, n_3 = 28, n_7 = 8 |
+| **Order 240** | |
+| AGL(1,16) = C2^4:C15 | nonabelian, classes 16, centre 1, derived 16, exponent 30, elements by order {1:1,2:15,3:32,5:64,15:128}, Sylow counts n_2 = 1, n_3 = 16, n_5 = 16 |
+| **Order 343** | |
+| Heisenberg group mod 7 = 7^(1+2)_+ | nonabelian, classes 55, centre 7, derived 7, exponent 7, elements by order {1:1,7:342}, Sylow counts n_7 = 1 |
+| **Order 360** | |
+| A6 | nonabelian, classes 7, centre 1, derived 360, exponent 60, elements by order {1:1,2:45,3:80,4:90,5:144}, Sylow counts n_2 = 45, n_3 = 10, n_5 = 36 |
+| **Order 600** | |
+| AGL(1,25) = C5^2:C24 | nonabelian, classes 25, centre 1, derived 25, exponent 120, elements by order {1:1,2:25,3:50,4:50,5:24,6:50,8:100,12:100,24:200}, Sylow counts n_2 = 25, n_3 = 25, n_5 = 1 |
+| **Order 720** | |
+| S6 | nonabelian, classes 11, centre 1, derived 360, exponent 60, elements by order {1:1,2:75,3:80,4:180,5:144,6:240}, Sylow counts n_2 = 45, n_3 = 10, n_5 = 36 |
+
+Class Equations of Selected Groups:
+Class Equation of S4: abs(G) = 24 = 1 + 3 + 2*6 + 8 (5 classes, machine-checked by enumeration)
+Class Equation of S5: abs(G) = 120 = 1 + 10 + 15 + 2*20 + 24 + 30 (7 classes, machine-checked by enumeration)
+Class Equation of A5: abs(G) = 60 = 1 + 2*12 + 15 + 20 (5 classes, machine-checked by enumeration)
+Class Equation of A6: abs(G) = 360 = 1 + 2*40 + 45 + 2*72 + 90 (7 classes, machine-checked by enumeration)
+Class Equation of S6: abs(G) = 720 = 1 + 2*15 + 2*40 + 45 + 2*90 + 2*120 + 144 (11 classes, machine-checked by enumeration)
+Class Equation of SL(2,3): abs(G) = 24 = 2*1 + 4*4 + 6 (7 classes, machine-checked by enumeration)
+Class Equation of GL(2,3): abs(G) = 48 = 2*1 + 3*6 + 2*8 + 12 (8 classes, machine-checked by enumeration)
+Class Equation of PSL(2,7): abs(G) = 168 = 1 + 21 + 2*24 + 42 + 56 (6 classes, machine-checked by enumeration)
+Class Equation of SL(2,5): abs(G) = 120 = 2*1 + 4*12 + 2*20 + 30 (9 classes, machine-checked by enumeration)
+Class Equation of Heisenberg group mod 3: abs(G) = 27 = 3*1 + 8*3 (11 classes, machine-checked by enumeration)
+Class Equation of Heisenberg group mod 5: abs(G) = 125 = 5*1 + 24*5 (29 classes, machine-checked by enumeration)
+Class Equation of Dic5: abs(G) = 20 = 2*1 + 4*2 + 2*5 (8 classes, machine-checked by enumeration)
+Class Equation of D8: abs(G) = 16 = 2*1 + 3*2 + 2*4 (7 classes, machine-checked by enumeration)
+Class Equation of SD16: abs(G) = 16 = 2*1 + 3*2 + 2*4 (7 classes, machine-checked by enumeration)
+Class Equation of Q16: abs(G) = 16 = 2*1 + 3*2 + 2*4 (7 classes, machine-checked by enumeration)
+
+Presentations of Standard Group Families:
+Dihedral Presentation: D_n of order 2n is <r, s | r**n = s**2 = (s*r)**2 = 1>, the symmetry group of the regular n-gon; it is the Coxeter group I_2(n) and has centre of order 2 for even n >= 4 and trivial centre for odd n
+Dicyclic Presentation: Dic_n of order 4n is <a, x | a**(2*n) = 1, x**2 = a**n, x**-1*a*x = a**-1>; Dic_1 = C4, Dic_2 = Q8 and Dic_(2**k) is the generalised quaternion group Q_(2**(k+2)); Dic_n has a unique involution a**n and is the binary dihedral group
+Semidihedral and Modular Presentations: for k >= 4, SD_(2**k) = <r, s | r**(2**(k-1)) = s**2 = 1, s*r*s = r**(2**(k-2)-1)> and M_(2**k) = <r, s | r**(2**(k-1)) = s**2 = 1, s*r*s = r**(2**(k-2)+1)>; machine-checked to have abs(Aut) 64 for SD32 and 32 for M32 together with 20 classes for M32 and 11 for SD32
+Metacyclic Presentation: <a, b | a**m = 1, b**k = a**s, b*a*b**-1 = a**r> has order m*k iff r**k = 1 mod m and (r-1)*s = 0 mod m; it covers cyclic, dihedral, dicyclic, semidihedral, modular and Frobenius groups C_p:C_q
+Groups of Order pq Nonabelian Existence: for primes p > q there is exactly one group (cyclic) if q does not divide p-1 and exactly two (cyclic and C_p:C_q with b*a*b**-1 = a**r, r of multiplicative order q mod p) if q divides p-1; examples 6, 10, 14, 21, 22, 26, 39, 55, 57 have two groups
+Frobenius Groups F(p,q): C_p:C_q for q dividing p-1 acts with trivial point stabilisers on C_p minus the identity; F20 = C5:C4 = AGL(1,5), F21 = C7:C3, F42 = C7:C6 = AGL(1,7), F52 = C13:C4, F55 = C11:C5, F57 = C19:C3; F(p,q) has q + (p-1)/q conjugacy classes, giving 5, 5, 7, 7, 7, 7, 9 for F20, F21, F39, F42, F52, F55, F57 (machine-checked for F39, F42, F52, F55)
+Holomorph of a Cyclic Group: Hol(C_n) = C_n:Aut(C_n) = AGL(1,Z/n) has order n*phi(n); Hol(C_5) = F20, Hol(C_7) = F42, Hol(C_8) of order 32 and Hol(C_9) of order 54
+Affine Group AGL(1,q): GF(q):GF(q)* of order q*(q-1) acting sharply 2-transitively on GF(q), with exactly q conjugacy classes (the identity, one class of nontrivial translations and q-2 classes of dilations; machine-checked for q = 7, 8, 9, 16, 25)
+Heisenberg Group Mod p: H(p) of 3x3 unitriangular matrices over GF(p) has order p**3, centre of order p, derived subgroup equal to the centre, exponent p for odd p and p**2 + p - 1 classes (machine-checked for p = 3, 5, 7: 11, 29, 55 classes); presentation <x, y, z | x**p = y**p = z**p = 1, [x,y] = z, z central>
+Binary Polyhedral Presentations: <l,m,n> = <r, s, t | r**l = s**m = t**n = r*s*t> is finite iff 1/l+1/m+1/n > 1; <2,2,n> = Dic_n of order 4n, <2,3,3> = binary tetrahedral 2T = SL(2,3) of order 24, <2,3,4> = binary octahedral 2O of order 48, <2,3,5> = binary icosahedral 2I = SL(2,5) of order 120
+Binary Octahedral Versus GL(2,3): the binary octahedral group 2O and GL(2,3) are non-isomorphic groups of order 48 with the same centre order 2 and quotient S4 by the centre; GL(2,3) has 8 classes and 13 involutions (machine-checked) while 2O has a unique involution
+Modular Group Presentations: PSL(2,Z) = C2 * C3 = <a, b | a**2 = b**3 = 1> and SL(2,Z) = C4 *_(C2) C6 = <a, b | a**4 = 1, a**2 = b**3>; the braid group B3 is the central extension <a, b | a*b*a = b*a*b>
+Coxeter Presentation of Symmetric Groups: S_n = <s_1, ..., s_(n-1) | s_i**2 = (s_i*s_(i+1))**3 = (s_i*s_j)**2 = 1 for abs(i-j) >= 2>; replacing the quadratic relations by the braid relations gives the braid group B_n, an infinite group mapping onto S_n
+
+Additional Character Tables of Small Groups:
+Character Table of S5: classes 1, (12), (12)(34), (123), (123)(45), (1234), (12345) of sizes 1, 10, 15, 20, 20, 30, 24; trivial = 1, 1, 1, 1, 1, 1, 1; sign = 1, -1, 1, 1, -1, -1, 1; standard (4) = 4, 2, 0, 1, -1, 0, -1; standard x sign (4) = 4, -2, 0, 1, 1, 0, -1; chi5 = 5, 1, 1, -1, 1, -1, 0; chi5 x sign = 5, -1, 1, -1, -1, 1, 0; chi6 = wedge**2 of standard = 6, 0, -2, 0, 0, 0, 1; row and column orthogonality machine-checked numerically
+Character Table of PSL(2,7): classes 1A, 2A, 3A, 4A, 7A, 7B of sizes 1, 21, 56, 42, 24, 24; trivial = 1, 1, 1, 1, 1, 1; chi3 = 3, -1, 0, 1, (-0.5+1.322876i), (-0.5-1.322876i); chi3 bar = 3, -1, 0, 1, (-0.5-1.322876i), (-0.5+1.322876i); chi6 = 6, 2, 0, 0, -1, -1; chi7 = 7, -1, 1, -1, 0, 0; chi8 = 8, 0, -1, 0, 1, 1; row and column orthogonality machine-checked numerically; the printed complex entry -0.5+1.3229i is (-1+i*sqrt(7))/2
+Character Table of SL(2,3) = binary tetrahedral group 2T: classes 1, -1, order 4 (6 elements), order 6 class a (4), order 6 class b (4), order 3 class a (4), order 3 class b (4) of sizes 1, 1, 6, 4, 4, 4, 4; trivial = 1, 1, 1, 1, 1, 1, 1; omega = 1, 1, 1, (-0.5+0.866025i), (-0.5-0.866025i), (-0.5+0.866025i), (-0.5-0.866025i); omega bar = 1, 1, 1, (-0.5-0.866025i), (-0.5+0.866025i), (-0.5-0.866025i), (-0.5+0.866025i); 3-dim (A4 standard) = 3, 3, -1, 0, 0, 0, 0; 2-dim quaternionic = 2, -2, 0, 1, 1, -1, -1; 2-dim twisted by omega = 2, -2, 0, (-0.5+0.866025i), (-0.5-0.866025i), (0.5-0.866025i), (0.5+0.866025i); 2-dim twisted by omega bar = 2, -2, 0, (-0.5-0.866025i), (-0.5+0.866025i), (0.5+0.866025i), (0.5-0.866025i); row and column orthogonality machine-checked numerically
+Character Table of F20 = C5:C4 = AGL(1,5): classes 1, order 5 (4), order 4 a (5), order 2 (5), order 4 b (5) of sizes 1, 4, 5, 5, 5; trivial = 1, 1, 1, 1, 1; sign (order 2) = 1, 1, -1, 1, -1; linear i = 1, 1, (0+1i), -1, (0-1i); linear -i = 1, 1, (0-1i), -1, (0+1i); 4-dim = 4, -1, 0, 0, 0; row and column orthogonality machine-checked numerically
+Character Table of D5 (order 10): classes 1, r**1 (and inverse), r**2 (and inverse), reflections of sizes 1, 2, 2, 5; trivial = 1, 1, 1, 1; sign = 1, 1, 1, -1; rho_1 = 2, 0.618034, -1.618034, 0; rho_2 = 2, -1.618034, 0.618034, 0; row and column orthogonality machine-checked numerically; rho_j(r**k) = 2*cos(2*pi*j*k/5)
+Character Table of D6 (order 12): classes 1, r**1 (and inverse), r**2 (and inverse), r**3, reflections s r**even, reflections s r**odd of sizes 1, 2, 2, 1, 3, 3; trivial = 1, 1, 1, 1, 1, 1; sign (reflections -1) = 1, 1, 1, 1, -1, -1; chi_a = 1, -1, 1, -1, 1, -1; chi_b = 1, -1, 1, -1, -1, 1; rho_1 = 2, 1, -1, -2, 0, 0; rho_2 = 2, -1, -1, 2, 0, 0; row and column orthogonality machine-checked numerically; rho_j(r**k) = 2*cos(2*pi*j*k/6)
+Character Table of D7 (order 14): classes 1, r**1 (and inverse), r**2 (and inverse), r**3 (and inverse), reflections of sizes 1, 2, 2, 2, 7; trivial = 1, 1, 1, 1, 1; sign = 1, 1, 1, 1, -1; rho_1 = 2, 1.24698, -0.445042, -1.801938, 0; rho_2 = 2, -0.445042, -1.801938, 1.24698, 0; rho_3 = 2, -1.801938, 1.24698, -0.445042, 0; row and column orthogonality machine-checked numerically; rho_j(r**k) = 2*cos(2*pi*j*k/7)
+Character Table of Dic3 = C3:C4 (order 12): classes 1, z = y**2, x (and x**2), x*z (and x**2*z), y (3 elements, with y*x**k), y**-1 class of sizes 1, 1, 2, 2, 3, 3; trivial = 1, 1, 1, 1, 1, 1; chi_a = 1, 1, 1, 1, -1, -1; chi_i = 1, -1, 1, -1, (0+1i), (0-1i); chi_-i = 1, -1, 1, -1, (0-1i), (0+1i); 2-dim from S3 (z = 1) = 2, 2, -1, -1, 0, 0; 2-dim faithful (z = -2 scalar) = 2, -2, -1, 1, 0, 0; row and column orthogonality machine-checked numerically
+
+Character Table Derived Data:
+Frobenius-Schur Indicators of Tabulated Groups: all irreducible characters of S5, A5, F20, D5, D7 and S4 are real with indicator +1; Q8 and the quaternionic 2-dimensional character of SL(2,3) have indicator -1; the complex pairs (3, 3 bar of PSL(2,7), the two twisted 2-dimensional characters of SL(2,3), chi_i of Dic3) have indicator 0 (standard, indicators not recomputed)
+Degree Sum and Involution Count: when every indicator is +1 the sum of the character degrees equals 1 + the number of involutions; checked for S4 (10 = 1 + 9), D5 (6 = 1 + 5), A5 (16 = 1 + 15) and S5 (26 = 1 + 25), while PSL(2,7) has degree sum 28 > 22 = 1 + 21 because of its complex pair
+Linear Characters From the Table: the number of degree-1 characters equals abs(G/G'), giving 2 for S5, 3 for SL(2,3), 4 for F20 and for Dic3 and 1 for PSL(2,7) and A5; the derived subgroup is the intersection of their kernels
+Centre From the Character Table: Z(G) = the set of g with abs(chi(g)) = chi(1) for every irreducible chi; in SL(2,3) the faithful 2-dimensional characters take value -2 on the central involution, so Z has order 2 (machine-checked orthogonality of the table)
+Restriction S5 to A5: chi4 and chi4' restrict to the 4-dimensional character of A5, chi5 and chi5' to the 5-dimensional one, and chi6 splits as 3 + 3' (the two Galois-conjugate 3-dimensional characters), so the 7 characters of S5 restrict onto the 5 characters of A5, with the sign restricting to the trivial character
+Characters of Dihedral Groups Summary: D_n of order 2n has 4 linear and (n-2)/2 two-dimensional characters for n even, 2 linear and (n-1)/2 two-dimensional for n odd, each two-dimensional rho_j with rho_j(r**k) = 2*cos(2*pi*j*k/n) and zero on reflections (machine-checked orthogonality for n = 5, 6, 7)
+Characters of Frobenius Groups: C_p:C_q (q divides p-1) has q linear characters inflated from C_q and (p-1)/q characters of degree q induced from nontrivial characters of C_p; sum of squares q + q**2*(p-1)/q = p*q; F20 has 4 linear and one 4-dimensional character
+Characters of Extraspecial Group p**(1+2): the Heisenberg group mod p has p**2 linear characters and p-1 characters of degree p, the latter determined by the central character, so p**2 + p - 1 characters and p**2*1 + (p-1)*p**2 = p**3 total square degree
+
+
+==================== BURNSIDE AND POLYA ENUMERATION TABLES ====================
+
+Cycle Indices of Permutation Groups With Verified Orbit Counts:
+Cycle Index of Symmetric Group S2: Z(S2) = (p1**2 + p2)/2 over the 2 permutation cycle types (machine-checked by enumeration); it counts multisets of size 2: orbits on colourings of 2 points with k colours = binomial(k+1,2)
+Cycle Index of Symmetric Group S3: Z(S3) = (p1**3 + 3*p1*p2 + 2*p3)/6 over the 3 permutation cycle types (machine-checked by enumeration); it counts multisets of size 3: orbits on colourings of 3 points with k colours = binomial(k+2,3)
+Cycle Index of Symmetric Group S4: Z(S4) = (p1**4 + 6*p1**2*p2 + 8*p1*p3 + 3*p2**2 + 6*p4)/24 over the 5 permutation cycle types (machine-checked by enumeration); it counts multisets of size 4: orbits on colourings of 4 points with k colours = binomial(k+3,4)
+Cycle Index of Symmetric Group S5: Z(S5) = (p1**5 + 10*p1**3*p2 + 20*p1**2*p3 + 15*p1*p2**2 + 30*p1*p4 + 20*p2*p3 + 24*p5)/120 over the 7 permutation cycle types (machine-checked by enumeration); it counts multisets of size 5: orbits on colourings of 5 points with k colours = binomial(k+4,5)
+Cycle Index of Symmetric Group S6: Z(S6) = (p1**6 + 15*p1**4*p2 + 40*p1**3*p3 + 45*p1**2*p2**2 + 90*p1**2*p4 + 120*p1*p2*p3 + 144*p1*p5 + 15*p2**3 + 90*p2*p4 + 40*p3**2 + 120*p6)/720 over the 11 permutation cycle types (machine-checked by enumeration); it counts multisets of size 6: orbits on colourings of 6 points with k colours = binomial(k+5,6)
+Cycle Index of Alternating Group A3: Z(A3) = (p1**3 + 2*p3)/3 (machine-checked by enumeration of even permutations)
+Cycle Index of Alternating Group A4: Z(A4) = (p1**4 + 8*p1*p3 + 3*p2**2)/12 (machine-checked by enumeration of even permutations)
+Cycle Index of Alternating Group A5: Z(A5) = (p1**5 + 20*p1**2*p3 + 15*p1*p2**2 + 24*p5)/60 (machine-checked by enumeration of even permutations)
+Cycle Index of Alternating Group A6: Z(A6) = (p1**6 + 40*p1**3*p3 + 45*p1**2*p2**2 + 144*p1*p5 + 90*p2*p4 + 40*p3**2)/360 (machine-checked by enumeration of even permutations)
+Cycle Index of Dihedral Group D3 on the 3-gon Vertices: Z = (p1**3 + 3*p1*p2 + 2*p3)/6; orbits with k colours are the bracelets, e.g. k = 2 gives 4
+Cycle Index of Dihedral Group D4 on the 4-gon Vertices: Z = (p1**4 + 2*p1**2*p2 + 3*p2**2 + 2*p4)/8; orbits with k colours are the bracelets, e.g. k = 2 gives 6
+Cycle Index of Dihedral Group D5 on the 5-gon Vertices: Z = (p1**5 + 5*p1*p2**2 + 4*p5)/10; orbits with k colours are the bracelets, e.g. k = 2 gives 8
+Cycle Index of Dihedral Group D6 on the 6-gon Vertices: Z = (p1**6 + 3*p1**2*p2**2 + 4*p2**3 + 2*p3**2 + 2*p6)/12; orbits with k colours are the bracelets, e.g. k = 2 gives 13
+Cycle Index of Dihedral Group D7 on the 7-gon Vertices: Z = (p1**7 + 7*p1*p2**3 + 6*p7)/14; orbits with k colours are the bracelets, e.g. k = 2 gives 18
+Cycle Index of Dihedral Group D8 on the 8-gon Vertices: Z = (p1**8 + 4*p1**2*p2**3 + 5*p2**4 + 2*p4**2 + 4*p8)/16; orbits with k colours are the bracelets, e.g. k = 2 gives 30
+Cycle Index of Cube Rotation Group on vertices: Z = (p1**8 + 8*p1**2*p3**2 + 9*p2**4 + 6*p4**2)/24 (the 24 rotations acting on the 8 vertices; machine-checked); number of orbits of k-colourings for k = 2, 3, 4 is 23, 333, 2916
+Cycle Index of Cube Rotation Group on edges: Z = (p1**12 + 6*p1**2*p2**5 + 3*p2**6 + 8*p3**4 + 6*p4**3)/24 (the 24 rotations acting on the 12 edges; machine-checked); number of orbits of k-colourings for k = 2, 3, 4 is 218, 22815, 703760
+Cycle Index of Cube Rotation Group on faces: Z = (p1**6 + 3*p1**2*p2**2 + 6*p1**2*p4 + 6*p2**3 + 8*p3**2)/24 (the 24 rotations acting on the 6 faces; machine-checked); number of orbits of k-colourings for k = 2, 3, 4 is 10, 57, 240
+Cycle Index of Cube Rotation Group on body diagonals: Z = (p1**4 + 6*p1**2*p2 + 8*p1*p3 + 3*p2**2 + 6*p4)/24 (the 24 rotations acting on the 4 body diagonals; machine-checked); number of orbits of k-colourings for k = 2, 3, 4 is 5, 15, 35
+Cycle Index of Full Octahedral Group on Cube Vertices: Z = (p1**8 + 6*p1**4*p2**2 + 8*p1**2*p3**2 + 13*p2**4 + 8*p2*p6 + 12*p4**2)/48 (all 48 symmetries including reflections, machine-checked); orbits of 2-colourings of the cube vertices 22
+Cycle Index of Full Octahedral Group on Cube Faces: Z = (p1**6 + 3*p1**4*p2 + 9*p1**2*p2**2 + 6*p1**2*p4 + 7*p2**3 + 6*p2*p4 + 8*p3**2 + 8*p6)/48 (48 symmetries, machine-checked); orbits of 2-colourings 10, 3-colourings 56
+Cycle Index of Icosahedral Rotation Group A5 on vertices: Z = (p1**12 + 24*p1**2*p5**2 + 15*p2**6 + 20*p3**4)/60 (60 rotations on the 12 vertices of the icosahedron, built from rotation matrices and machine-checked); orbits of k-colourings for k = 2, 3 are 96, 9099
+Cycle Index of Icosahedral Rotation Group A5 on edges: Z = (p1**30 + 15*p1**2*p2**14 + 20*p3**10 + 24*p5**6)/60 (60 rotations on the 30 edges of the icosahedron, built from rotation matrices and machine-checked); orbits of k-colourings for k = 2, 3 are 17912448, 3431529649899
+Cycle Index of Icosahedral Rotation Group A5 on faces: Z = (p1**20 + 20*p1**2*p3**6 + 15*p2**10 + 24*p5**4)/60 (60 rotations on the 20 faces of the icosahedron, built from rotation matrices and machine-checked); orbits of k-colourings for k = 2, 3 are 17824, 58130055
+
+Necklace and Bracelet Count Tables:
+| name | data |
+|---|---|
+| Necklaces With 2 Colours | n = 1..12: 2, 3, 4, 6, 8, 14, 20, 36, 60, 108, 188, 352 |
+| Necklaces With 3 Colours | n = 1..12: 3, 6, 11, 24, 51, 130, 315, 834, 2195, 5934, 16107, 44368 |
+| Necklaces With 4 Colours | n = 1..12: 4, 10, 24, 70, 208, 700, 2344, 8230, 29144, 104968, 381304, 1398500 |
+| Necklaces With 5 Colours | n = 1..12: 5, 15, 45, 165, 629, 2635, 11165, 48915, 217045, 976887, 4438925, 20346485 |
+| **Bracelets** | |
+| Bracelets With 2 Colours | n = 1..12: 2, 3, 4, 6, 8, 13, 18, 30, 46, 78, 126, 224 |
+| Bracelets With 3 Colours | n = 1..12: 3, 6, 10, 21, 39, 92, 198, 498, 1219, 3210, 8418, 22913 |
+| Bracelets With 4 Colours | n = 1..12: 4, 10, 20, 55, 136, 430, 1300, 4435, 15084, 53764, 192700, 704370 |
+
+Orbit Counts of Grids and Boolean Functions:
+Binary Grid Colourings Up To Rotation and Reflection: the n x n black-white grids up to rotation (group C4) number 6, 140, 16456 and up to rotation and reflection (group D4) number 6, 102, 8548 for n = 2, 3, 4 (machine-checked by Burnside enumeration)
+Rotation Orbit Formula for Square Grids: the number of 2-colourings of an n x n grid up to rotation is (2**(n**2) + 2**(ceil(n**2/2)) + 2*2**(ceil(n**2/4)))/4 by Burnside over C4 (the half-turn has ceil(n**2/2) cycles and a quarter turn ceil(n**2/4) cycles); it gives 6, 140, 16456 for n = 2, 3, 4
+Boolean Functions Up To Input Permutation: the number of orbits of the 2**(2**n) functions of n variables under S_n for n = 1..4 is 4, 12, 80, 3984 (machine-checked by union-find)
+Boolean Functions Up To Input Permutation and Negation (NP Classes): the orbits under S_n x Z2**n for n = 1..4 number 3, 6, 22, 402 (machine-checked)
+Boolean Functions NPN Classes: the orbits under S_n x Z2**n x Z2 (output negation) for n = 1..4 number 2, 4, 14, 222 (machine-checked); the group has order 2**(n+1)*n!
+
+Polya Enumeration Identities and Counting Facts:
+Necklace Lyndon Word Relation: N(n,k) = sum over d dividing n of L(d,k) with L(d,k) = (1/d)*sum over e dividing d of mu(d/e)*k**e the number of aperiodic necklaces (Lyndon words), so N(4,2) = 6 = L(1)+L(2)+L(4) = 2+1+3
+Bracelet Formula: B(n,k) = (N(n,k) + R)/2 with R = k**((n+1)/2) for odd n and R = (k+1)*k**(n/2)/2 for even n (reflections fixing 0 or 2 beads), machine-checked against brute-force orbit counts for n <= 8 and k = 2, 3
+De Bruijn Sequence Count: the number of cyclic binary De Bruijn sequences of order n is 2**(2**(n-1) - n), equal to 1, 1, 2, 16, 2048, 67108864 for n = 1..6; for alphabet size k the count is (k!)**(k**(n-1)) / k**n (BEST theorem on the De Bruijn graph)
+Cube Face Colourings: the number of colourings of the 6 cube faces with k colours up to rotation is (k**6 + 3*k**4 + 12*k**3 + 8*k**2)/24, giving 10, 57, 240 for k = 2, 3, 4 (machine-checked through the cycle-index entry)
+Cube Vertex Colourings: the number of colourings of the 8 vertices up to the 24 rotations is (k**8 + 17*k**4 + 6*k**2)/24, giving 23, 333, 2916 for k = 2, 3, 4 (k = 2 machine-checked by brute-force orbit count)
+Cube Edge Colourings: the number of colourings of the 12 edges up to rotation is (k**12 + 6*k**7 + 3*k**6 + 8*k**4 + 6*k**3)/24 (from the cycle index p1**12 + 6*p1**2*p2**5 + 3*p2**6 + 8*p3**4 + 6*p4**3 over 24), giving 218, 22815 for k = 2, 3
+Burnside Counting With Weights: the pattern inventory sum_orbits w(orbit) = Z(G; p_i -> x_1**i + ... + x_k**i) (Polya), so the coefficient of x_1**a_1 ... x_k**a_k counts orbits of colourings using colour j exactly a_j times
+Counting Orbits of a Group Acting on Itself: the number of orbits of G acting on G by conjugation is the number of conjugacy classes k(G) = (1/abs(G))*sum_g abs(C_G(g)), and by left translation is 1
+Orbits of Pairs and Commuting Probability: the number of commuting pairs (x,y) in G equals abs(G)*k(G); for S3 it is 18, A4 it is 48, A5 it is 300, S4 it is 120 (from the class numbers 3, 4, 5, 5 as abs(G)*k(G))
+Orbit-Stabiliser Counting for Classes: the class of g has abs(G)/abs(C_G(g)) elements; the class sizes of S5 are 1, 10, 15, 20, 20, 30, 24 with centralisers 120, 12, 8, 6, 6, 4, 5
+
+
+==================== FINITE RINGS, IDEALS AND QUOTIENT RING TABLES ====================
+
+Rings Z/nZ With Unit Group Structure and Ideal Counts:
+Ring Z/18Z Invariants: 18 elements, 6 units forming Z6, 11 nonzero zero divisors, 3 nilpotent elements (radical 6Z/18Z), 4 idempotents, 6 ideals, product of 2 local rings by CRT
+Ring Z/28Z Invariants: 28 elements, 12 units forming Z2 x Z6, 15 nonzero zero divisors, 2 nilpotent elements (radical 14Z/28Z), 4 idempotents, 6 ideals, product of 2 local rings by CRT
+Ring Z/30Z Invariants: 30 elements, 8 units forming Z2 x Z4, 21 nonzero zero divisors, 1 nilpotent elements (radical 30Z/30Z), 8 idempotents, 8 ideals, product of 3 local rings by CRT
+Ring Z/32Z Invariants: 32 elements, 16 units forming Z2 x Z8, 15 nonzero zero divisors, 16 nilpotent elements (radical 2Z/32Z), 2 idempotents, 6 ideals, local
+Ring Z/36Z Invariants: 36 elements, 12 units forming Z2 x Z6, 23 nonzero zero divisors, 6 nilpotent elements (radical 6Z/36Z), 4 idempotents, 9 ideals, product of 2 local rings by CRT
+Ring Z/40Z Invariants: 40 elements, 16 units forming Z2 x Z2 x Z4, 23 nonzero zero divisors, 4 nilpotent elements (radical 10Z/40Z), 4 idempotents, 8 ideals, product of 2 local rings by CRT
+Ring Z/42Z Invariants: 42 elements, 12 units forming Z2 x Z6, 29 nonzero zero divisors, 1 nilpotent elements (radical 42Z/42Z), 8 idempotents, 8 ideals, product of 3 local rings by CRT
+Ring Z/45Z Invariants: 45 elements, 24 units forming Z2 x Z12, 20 nonzero zero divisors, 3 nilpotent elements (radical 15Z/45Z), 4 idempotents, 6 ideals, product of 2 local rings by CRT
+Ring Z/48Z Invariants: 48 elements, 16 units forming Z2 x Z2 x Z4, 31 nonzero zero divisors, 8 nilpotent elements (radical 6Z/48Z), 4 idempotents, 10 ideals, product of 2 local rings by CRT
+Ring Z/50Z Invariants: 50 elements, 20 units forming Z20, 29 nonzero zero divisors, 5 nilpotent elements (radical 10Z/50Z), 4 idempotents, 6 ideals, product of 2 local rings by CRT
+Ring Z/54Z Invariants: 54 elements, 18 units forming Z18, 35 nonzero zero divisors, 9 nilpotent elements (radical 6Z/54Z), 4 idempotents, 8 ideals, product of 2 local rings by CRT
+Ring Z/56Z Invariants: 56 elements, 24 units forming Z2 x Z2 x Z6, 31 nonzero zero divisors, 4 nilpotent elements (radical 14Z/56Z), 4 idempotents, 8 ideals, product of 2 local rings by CRT
+Ring Z/63Z Invariants: 63 elements, 36 units forming Z6 x Z6, 26 nonzero zero divisors, 3 nilpotent elements (radical 21Z/63Z), 4 idempotents, 6 ideals, product of 2 local rings by CRT
+Ring Z/64Z Invariants: 64 elements, 32 units forming Z2 x Z16, 31 nonzero zero divisors, 32 nilpotent elements (radical 2Z/64Z), 2 idempotents, 7 ideals, local
+Ring Z/72Z Invariants: 72 elements, 24 units forming Z2 x Z2 x Z6, 47 nonzero zero divisors, 12 nilpotent elements (radical 6Z/72Z), 4 idempotents, 12 ideals, product of 2 local rings by CRT
+Ring Z/80Z Invariants: 80 elements, 32 units forming Z2 x Z4 x Z4, 47 nonzero zero divisors, 8 nilpotent elements (radical 10Z/80Z), 4 idempotents, 10 ideals, product of 2 local rings by CRT
+Ring Z/81Z Invariants: 81 elements, 54 units forming Z54, 26 nonzero zero divisors, 27 nilpotent elements (radical 3Z/81Z), 2 idempotents, 5 ideals, local
+Ring Z/84Z Invariants: 84 elements, 24 units forming Z2 x Z2 x Z6, 59 nonzero zero divisors, 2 nilpotent elements (radical 42Z/84Z), 8 idempotents, 12 ideals, product of 3 local rings by CRT
+Ring Z/90Z Invariants: 90 elements, 24 units forming Z2 x Z12, 65 nonzero zero divisors, 3 nilpotent elements (radical 30Z/90Z), 8 idempotents, 12 ideals, product of 3 local rings by CRT
+Ring Z/96Z Invariants: 96 elements, 32 units forming Z2 x Z2 x Z8, 63 nonzero zero divisors, 16 nilpotent elements (radical 6Z/96Z), 4 idempotents, 12 ideals, product of 2 local rings by CRT
+Ring Z/100Z Invariants: 100 elements, 40 units forming Z2 x Z20, 59 nonzero zero divisors, 10 nilpotent elements (radical 10Z/100Z), 4 idempotents, 9 ideals, product of 2 local rings by CRT
+Ring Z/120Z Invariants: 120 elements, 32 units forming Z2 x Z2 x Z2 x Z4, 87 nonzero zero divisors, 4 nilpotent elements (radical 30Z/120Z), 8 idempotents, 16 ideals, product of 3 local rings by CRT
+
+Polynomial Quotient Rings and Matrix Rings Over Small Fields:
+Quotient Ring GF(2)[x]/(x**2): 4 elements, 2 units, 2 idempotents, 2 nilpotents, 3 ideals (monic divisors), chain ring, local with residue field GF(2)
+Quotient Ring GF(2)[x]/(x**2 + 1): 4 elements, 2 units, 2 idempotents, 2 nilpotents, 3 ideals (monic divisors), same ring as GF(2)[x]/(x**2) after x -> x+1
+Quotient Ring GF(2)[x]/(x**2 + x): 4 elements, 1 units, 4 idempotents, 1 nilpotents, 4 ideals (monic divisors), GF(2) x GF(2) by CRT
+Quotient Ring GF(2)[x]/(x**3): 8 elements, 4 units, 2 idempotents, 4 nilpotents, 4 ideals (monic divisors), chain ring of length 3
+Quotient Ring GF(2)[x]/(x**3 + 1): 8 elements, 3 units, 4 idempotents, 1 nilpotents, 4 ideals (monic divisors), GF(2) x GF(4) by CRT with x**2+x+1
+Quotient Ring GF(2)[x]/(x**3 + x): 8 elements, 2 units, 4 idempotents, 2 nilpotents, 6 ideals (monic divisors), x*(x+1)**2: GF(2) x GF(2)[y]/(y**2)
+Quotient Ring GF(2)[x]/(x**3 + x + 1): 8 elements, 7 units, 2 idempotents, 1 nilpotents, 2 ideals (monic divisors), field GF(8)
+Quotient Ring GF(2)[x]/(x**4): 16 elements, 8 units, 2 idempotents, 8 nilpotents, 5 ideals (monic divisors), chain ring of length 4
+Quotient Ring GF(2)[x]/(x**4 + 1): 16 elements, 8 units, 2 idempotents, 8 nilpotents, 5 ideals (monic divisors), (x+1)**4: chain ring of length 4
+Quotient Ring GF(2)[x]/(x**4 + x + 1): 16 elements, 15 units, 2 idempotents, 1 nilpotents, 2 ideals (monic divisors), field GF(16)
+Quotient Ring GF(2)[x]/(x**4 + x**2 + 1): 16 elements, 12 units, 2 idempotents, 4 nilpotents, 3 ideals (monic divisors), (x**2+x+1)**2: chain ring of length 2 with residue field GF(4)
+Quotient Ring GF(2)[x]/(x**4 + x**3 + x**2 + x + 1): 16 elements, 15 units, 2 idempotents, 1 nilpotents, 2 ideals (monic divisors), field GF(16), irreducible but not primitive (x has order 5)
+Quotient Ring GF(3)[x]/(x**2): 9 elements, 6 units, 2 idempotents, 3 nilpotents, 3 ideals (monic divisors), chain ring over GF(3)
+Quotient Ring GF(3)[x]/(x**2 + 2): 9 elements, 4 units, 4 idempotents, 1 nilpotents, 4 ideals (monic divisors), GF(3) x GF(3) by CRT
+Quotient Ring GF(3)[x]/(x**2 + 1): 9 elements, 8 units, 2 idempotents, 1 nilpotents, 2 ideals (monic divisors), field GF(9)
+Quotient Ring GF(3)[x]/(x**3): 27 elements, 18 units, 2 idempotents, 9 nilpotents, 4 ideals (monic divisors), chain ring of length 3 over GF(3)
+Quotient Ring GF(3)[x]/(x**3 + 2): 27 elements, 18 units, 2 idempotents, 9 nilpotents, 4 ideals (monic divisors), x**3 - 1 = (x-1)**3 over GF(3): chain ring of length 3
+Matrix Ring M_2(GF(2)): 16 elements, 6 units (GL(2,2)), 8 idempotents, 4 nilpotent matrices (q**(n**2-n) by Fine-Herstein), 10 zero divisors counting zero; simple with 3 minimal left ideals (machine-checked counts by enumeration, minimal left ideal count by the formula)
+Matrix Ring M_2(GF(3)): 81 elements, 48 units (GL(2,3)), 14 idempotents, 9 nilpotent matrices (q**(n**2-n) by Fine-Herstein), 33 zero divisors counting zero; simple with 4 minimal left ideals (machine-checked counts by enumeration, minimal left ideal count by the formula)
+
+
+==================== LATTICE, BOOLEAN ALGEBRA AND UNIVERSAL ALGEBRA COUNTS ====================
+
+Counts of Lattices, Posets, Boolean Functions and Topologies:
+Dedekind Numbers: the number of monotone Boolean functions of n variables, equivalently antichains of subsets of an n-set, is 2, 3, 6, 20, 168, 7581, 7828354, 2414682040998, 56130437228687557907788 for n = 0..8 (n <= 4 machine-checked by enumeration; larger values standard, Wiedemann 1991 for n = 8)
+Free Distributive Lattice: FD(n) on n generators without bounds has M(n) - 2 elements with M the Dedekind number: 1, 4, 18, 166, 7579 for n = 1..5; with both bounds adjoined it has M(n) elements
+Topologies on n Points: the number of labelled topologies is 1, 4, 29, 355 for n = 1..4 and 6942, 209527, 9535241 for n = 5..7; unlabelled (homeomorphism classes, equal to the number of finite preorders) 1, 3, 9, 33 for n = 1..4 and 139, 718, 4535 for n = 5..7 (n <= 4 machine-checked by enumeration)
+Labelled and Unlabelled Posets as T0 Topologies: finite T0 topologies correspond to partial orders, giving 1, 3, 19, 219 labelled and 1, 2, 5, 16 unlabelled posets for n = 1..4 (machine-checked); continuing 4231, 130023, 6129859 labelled (n = 5..7) and 63, 318, 2045, 16999, 183231 unlabelled (n = 5..9, OEIS A001035 and A000112, not recomputed)
+Number of Lattices on n Elements: 1, 1, 1, 2, 5, 15, 53, 222, 1078, 5994, 37622, 262776 for n = 1..12 (OEIS A006966, Heitzig-Reinhold and Jipsen-Lawless enumerations; recalled, not recomputed)
+Number of Posets on n Elements: 1, 2, 5, 16, 63, 318, 2045, 16999, 183231, 2567284 for n = 1..10 (OEIS A000112; n <= 4 machine-checked through T0 topologies)
+Number of Modular and Distributive Lattices: distributive lattices on n elements number 1, 1, 1, 2, 3, 5, 8, 15, 26, 47, 82, 151, 269 for n = 1..13 (OEIS A006982) and each is J(P) for a unique finite poset P; modular lattices number 1, 1, 1, 2, 4, 8, 16, 34, 72, 157 for n = 1..10 (recalled, not recomputed)
+Boolean Algebras as Counted Structures: every finite Boolean algebra has 2**n elements and is isomorphic to the power set of its n atoms, so there is exactly one Boolean algebra of each order 2**n and none of other orders; the automorphism group is S_n
+Free Boolean Algebra: the free Boolean algebra on n generators has 2**(2**n) elements (the Boolean functions of n variables) and 2**n atoms (the minterms); for n = 0, 1, 2, 3, 4 the orders are 2, 4, 16, 256, 65536
+Free Lattices and Free Semilattices: the free lattice on 1 generator is trivial, on 2 generators has 4 elements, on 3 generators is infinite (Whitman); the free semilattice on n generators has 2**n - 1 elements; the free modular lattice FM(3) has 28 elements and FM(n) is infinite for n >= 4 (Dedekind, Birkhoff)
+Free Bands: the free band on n generators is finite with 1, 6, 159, 332380, 2751884514765 elements for n = 1..5 (Green-Rees and Gerhard-Petrich counts; recalled, not recomputed)
+Free Abelian Group of Exponent m: Z_m**n of order m**n on n generators; the free abelian group of rank n is Z**n and the free commutative monoid on n generators is N**n
+Dedekind Number Growth: M(n) is about 2**C(n, floor(n/2)) up to a factor exp(O(log n * C(n, floor(n/2)))) (Kleitman), and the number of antichains in the Boolean lattice B_n equals the number of elements of the free distributive lattice with 0 and 1 on n generators
+Birkhoff Representation Counts: finite distributive lattices correspond to finite posets via L = J(P) with abs(L) = number of down-sets of P; an n-element antichain gives the Boolean lattice 2**n, an n-element chain gives the chain with n+1 elements
+Pentagon and Diamond: a lattice is modular iff it has no sublattice isomorphic to N5, and distributive iff it has neither N5 nor M3 as a sublattice (Dedekind and Birkhoff); N5 and M3 are the two 5-element non-distributive lattices
+
+Universal Algebra Varieties, Terms and Clones:
+Tarski HSP Operators: HSP(K) is the variety generated by a class K, with H homomorphic images, S subalgebras and P products and the order H S P being sufficient (Tarski); the quasivariety generated by K is S P P_u(K) (Malcev), P_u the ultraproduct operator
+Jonsson Lemma: if the variety generated by K is congruence distributive, every subdirectly irreducible algebra in it lies in H S P_u(K); for a finite set K of finite algebras the subdirectly irreducibles are in H S(K)
+Congruence Distributivity by Jonsson Terms: a variety is congruence distributive iff for some n it has terms d_0, ..., d_n with d_0(x,y,z) = x, d_n(x,y,z) = z, d_i(x,y,x) = x, and the alternating equations d_i(x,x,z) = d_(i+1)(x,x,z) for i even and d_i(x,z,z) = d_(i+1)(x,z,z) for i odd
+Pixley Term and Arithmetical Varieties: a variety is arithmetical (congruence permutable and congruence distributive) iff it has a ternary term p with p(x,y,y) = x, p(x,y,x) = x and p(x,x,y) = y (Pixley); Boolean algebras, Heyting algebras and rings with x**n = x are arithmetical
+Day Terms: a variety is congruence modular iff there are 4-ary terms m_0, ..., m_n with m_0(x,y,z,u) = x, m_n(x,y,z,u) = u, m_i(x,y,y,x) = x, m_i(x,x,u,u) = m_(i+1)(x,x,u,u) for i even and m_i(x,y,y,u) = m_(i+1)(x,y,y,u) for i odd; Gumm terms give an equivalent ternary-chain form
+Hagemann-Mitschke Terms: a variety is n-permutable (alpha o beta o ... n times equals beta o alpha o ... ) iff it has terms p_1, ..., p_(n-1) with x = p_1(x,y,y), p_i(x,x,y) = p_(i+1)(x,y,y) and p_(n-1)(x,x,y) = y; n = 2 is the Malcev term, and groups, rings, quasigroups and loops are 2-permutable
+Taylor Terms and Idempotent Malcev Conditions: an idempotent variety omits the unary type 1 iff it has a Taylor term, equivalently a 4-ary Siggers term s with s(a,r,e,a) = s(r,a,r,e) (Siggers 2010) and a weak near-unanimity term (Maroti-McKenzie); by the Bulatov-Zhuk theorem (2017) CSP(A) is in P if A has a Taylor polymorphism and NP-complete otherwise
+Tame Congruence Theory Types: Hobby-McKenzie classify prime quotients of finite algebras into five types: 1 unary (affine-free, sets), 2 affine (vector space), 3 Boolean, 4 lattice, 5 semilattice; types and omitting-type conditions encode all Malcev-type conditions for locally finite varieties
+Commutator in Modular Varieties: in a congruence modular variety [alpha, beta] is the least congruence delta such that alpha centralises beta modulo delta; abelian algebras are affine modules over a ring and solvable and nilpotent algebras are defined by iterating the commutator
+Quasivarieties and Free Algebras: a class closed under S, P, P_u (equivalently defined by quasi-identities x_1 = y_1 and ... and x_n = y_n implies x = y) is a quasivariety; it has free algebras and the lattice of quasivarieties of a finite type is algebraic; torsion-free abelian groups form a quasivariety that is not a variety
+Equational Logic Completeness: an equation holds in a variety V iff it is derivable from the defining identities by reflexivity, symmetry, transitivity, replacement and substitution (Birkhoff 1935); the set of consequences of a finite equational theory is recursively enumerable but in general not decidable
+Word Problem for Finitely Presented Algebras: the word problem is undecidable for finitely presented groups (Novikov-Boone), finitely presented semigroups (Markov-Post) and solvable for finitely presented abelian groups, finitely presented commutative semigroups (Malcev) and finitely presented residually finite groups (McKinsey-Mal'cev)
+Post's Lattice on {0,1}: the clones of Boolean functions form a countably infinite lattice (Post 1941) with exactly 5 maximal clones (T_0, T_1, monotone M, self-dual D, affine L) and every clone has a finite basis
+Rosenberg Classification of Maximal Clones: every maximal clone on a finite set of size k >= 2 is the polymorphism clone of a relation of one of 6 types (bounded partial orders, prime-permutations, affine relations, central relations, h-regular relations, and the non-trivial equivalence relations), and there are 5 maximal clones for k = 2 and 18 for k = 3
+Continuum of Clones: for every k >= 3 the clone lattice on a k-element set has cardinality continuum (Janov-Mucnik 1959), while for k = 2 it is countable, so no finite classification like Post exists for k >= 3
+Number of Binary Operations: a set of n elements has n**(n**2) binary operations, of which commutative ones number n**(n*(n+1)/2) and idempotent ones n**(n*(n-1)); n = 2 gives 16, 8 and 4
+Congruence Lattice of Z/nZ: as a ring or additive group Con(Z/nZ) is isomorphic to the divisor lattice of n, so it is Boolean exactly when n is squarefree and a chain exactly when n is a prime power
+Finite Lattice Representation Problem: whether every finite lattice is the congruence lattice of a finite algebra is open; Palfy and Pudlak showed it is equivalent to every finite lattice being an interval in the subgroup lattice of a finite group, and Gratzer-Schmidt proved every algebraic lattice is Con(A) for some (infinite) algebra
+Simple and Subdirectly Irreducible Algebras: the subdirectly irreducible Boolean algebra is the 2-element algebra, the only subdirectly irreducible distributive lattice is the 2-element chain, the subdirectly irreducible groups are those with a unique minimal normal subgroup, and an abelian group is subdirectly irreducible iff it is cyclic of prime-power order or a Prufer group
+Subvarieties of Abelian Groups: the proper subvarieties of the variety of abelian groups are the varieties A_n of abelian groups of exponent dividing n, n >= 1, and they form a lattice isomorphic to the divisor lattice of the positive integers
+Burnside Groups: the free Burnside group B(m,n) of rank m and exponent n is finite for n = 2 (order 2**m), n = 3 (order 3**(m + C(m,2) + C(m,3))), n = 4 and n = 6, infinite for m >= 2 and n odd and large (Novikov-Adian for n >= 665); B(2,3) has order 27, B(2,4) order 4096 and B(2,5) is open
+
+
+==================== COXETER AND WEYL GROUP DATA TABLES ====================
+
+Root System and Weyl Group Data by Type:
+Root Counts of Irreducible Root Systems: A_n has n*(n+1) roots, B_n and C_n have 2*n**2, D_n has 2*n*(n-1), E6 72, E7 126, E8 240, F4 48, G2 12; the number of positive roots is half, equal to the number of reflections of the Weyl group
+Exponents of Weyl and Coxeter Groups: A_n 1, 2, ..., n; B_n and C_n 1, 3, ..., 2n-1; D_n 1, 3, ..., 2n-3 and n-1; E6 1, 4, 5, 7, 8, 11; E7 1, 5, 7, 9, 11, 13, 17; E8 1, 7, 11, 13, 17, 19, 23, 29; F4 1, 5, 7, 11; G2 1, 5; H3 1, 5, 9; H4 1, 11, 19, 29; I_2(m) 1 and m-1; exponents equal degrees minus 1 (machine-checked: product of degrees = order and sum of exponents = reflection count for E6, E7, E8, F4, H3, H4, G2)
+Coxeter Element Eigenvalues: a Coxeter element has order h and eigenvalues exp(2*pi*i*m_j/h) over the exponents m_j (Steinberg, Kostant), so its characteristic polynomial is prod (x - exp(2*pi*i*m_j/h)); for A_n it is an (n+1)-cycle with eigenvalues the nontrivial (n+1)-th roots of unity
+Cartan Matrix Determinants: det A_n = n+1, B_n = C_n = 2, D_n = 4, E6 = 3, E7 = 2, E8 = F4 = G2 = 1; this is the order of the fundamental group of the root lattice quotient (centre of the simply connected group)
+Dual Coxeter Numbers: A_n n+1, B_n 2n-1, C_n n+1, D_n 2n-2, E6 12, E7 18, E8 30, F4 9, G2 4; the Coxeter number equals the dual Coxeter number exactly in the simply laced types
+Dimensions of Simple Lie Algebras: dim = rank + number of roots: A_n n*(n+2), B_n and C_n n*(2n+1), D_n n*(2n-1), E6 78, E7 133, E8 248, F4 52, G2 14
+Weyl Group Isomorphisms: W(A_n) = S_(n+1), W(B_n) = W(C_n) = C2 wr S_n of order 2**n*n!, W(D_n) = C2**(n-1):S_n of order 2**(n-1)*n!, W(B2) = D4, W(G2) = D6 of order 12, W(D3) = W(A3) = S4, W(H3) = A5 x C2, W(F4) of order 1152, W(E6) of order 51840 = SO5(3) = PSp4(3):2, W(E7) = C2 x Sp6(2) of order 2903040, W(E8) = 2.O8+(2).2 of order 696729600
+Conjugacy Classes of Coxeter Groups: W(A_n) has p(n+1) classes, W(B_n) has as many classes as bipartitions of n (5, 10, 20 for n = 2, 3, 4, machine-checked), W(D4) 13 and W(D5) 18 (machine-checked), and W(E6) 25, W(E7) 60, W(E8) 112, W(F4) 25, W(H3) 10, W(H4) 34, W(G2) 6 (standard values, not recomputed)
+Centre of Finite Coxeter Groups: the centre is {1, w_0} of order 2 when w_0 = -1 (B_n, D_n for n even, E7, E8, F4, G2, H3, H4, I_2(m) for m even), and is trivial otherwise (A_n for n >= 2, D_n for n odd, E6, I_2(m) for m odd); for A_1 the centre is C2
+Longest Element: w_0 has length equal to the number of reflections N, w_0**2 = 1, and w_0 = -1 iff -1 is in W; otherwise w_0 acts as minus a nontrivial diagram automorphism (A_n for n >= 2, D_n for n odd, E6, I_2(m) for m odd)
+Palindromic Poincare Polynomial: W(t) = prod over degrees d_i of (t**d_i - 1)/(t - 1) has degree N and is palindromic, with W(1) = abs(W); for A_2 it is 1 + 2t + 2t**2 + t**3 and for B_2 it is (1+t)*(1+t+t**2+t**3)
+Compact Hyperbolic Coxeter Simplex Groups: there are no compact hyperbolic Coxeter simplex groups in rank >= 6; Lanner's diagrams give 9 in rank 4 and 5 in rank 5, and infinitely many in rank 3 (all triangle groups (p,q,r) with 1/p+1/q+1/r < 1)
+Simply Laced Types: the Coxeter diagrams with all labels 3 and a finite group are A_n, D_n, E6, E7, E8 (ADE); the extended (affine) diagrams are A_n tilde, D_n tilde, E6 tilde, E7 tilde, E8 tilde with 1 + rank nodes, and their finite subgroup counterparts are the McKay quivers of the binary polyhedral groups
+Borel-de Siebenthal Reflection Subgroups: the maximal-rank closed reflection subsystems arise from subdiagrams of the extended Dynkin diagram; examples are D_k x D_(n-k) in D_n, D_n in B_n, and A_8, D_8, A_1 x E7, A_2 x E6 in E8
 
 ==================== FALLBACK AND APPROXIMATION METHODS: DISCRETE ALGEBRAIC STRUCTURES ====================
 
