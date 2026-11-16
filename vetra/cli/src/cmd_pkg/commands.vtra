@@ -1,0 +1,154 @@
+$lang: 3;
+# commands.vtra : `vetra new`, `vetra init` and `vetra pkg {add,remove,update,sync,tree,audit,publish,search,info,why,outdated,verify,vendor,fetch,yank,owner,login,logout,cache,facades}`
+# (docs/cli architecture sections 3.1 and 3.2). The package manager library is not built: the handler enforces the documented rules and answers ERR_CLI_NOT_IMPLEMENTED.
+# Rules: package name [a-z][a-z0-9_-]{0,63}; add: one of --git, --path, --registry source and one of --branch, --tag, --rev only with --git; --dev and --build exclude each other.
+#   cmd_pkg_name_ok(str n) -> bool    cmd_pkg_register()
+$import: ../arg_parser;
+
+$fn:"cmd_pkg_name_ok"(str n) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 ch <- 0;
+    $if (n.len == 0 || n.len > 64) { $ret false; }
+    $while (i < n.len) {
+        ch <- n[i] as uint64;
+        $if (i == 0 && !(ch >= 'a' as uint64 && ch <= 'z' as uint64)) { $ret false; }
+        $if (!((ch >= 'a' as uint64 && ch <= 'z' as uint64) || (ch >= '0' as uint64 && ch <= '9' as uint64) || ch == '_' as uint64 || ch == '-' as uint64)) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+$fn:"cmd_pkg_rules"(&CliCtx c) -> int64 {
+    $var: str name <- cli_cmds[c.cmd].name;
+    $var: uint64 refs <- 0;
+    $if (name == "new") {
+        $if (!cmd_pkg_name_ok(cli_pos_at(0))) { $ret cli_fail(CLI_ERR_BAD_FLAG, "ERR_CLI_PACKAGE_NAME_INVALID: a package name is [a-z][a-z0-9_-]{0,63}"); }
+        $if (cli_seen("lib") && cli_seen("bin")) { $ret cli_fail(CLI_ERR_BAD_FLAG, "--lib and --bin exclude each other"); }
+    }
+    $if (name == "pkg add") {
+        $if (cli_seen("dev") && cli_seen("build")) { $ret cli_fail(CLI_ERR_BAD_FLAG, "--dev and --build exclude each other"); }
+        $if (cli_seen("branch")) { refs += 1; }
+        $if (cli_seen("tag")) { refs += 1; }
+        $if (cli_seen("rev")) { refs += 1; }
+        $if (refs > 1) { $ret cli_fail(CLI_ERR_BAD_FLAG, "give one of --branch, --tag, --rev"); }
+        $if (refs == 1 && !cli_seen("git")) { $ret cli_fail(CLI_ERR_BAD_FLAG, "--branch, --tag and --rev need --git"); }
+        $if (cli_seen("git") && cli_seen("path")) { $ret cli_fail(CLI_ERR_BAD_FLAG, "--git and --path exclude each other"); }
+    }
+    $if (name == "pkg remove" && cli_seen("dev") && cli_seen("build")) { $ret cli_fail(CLI_ERR_BAD_FLAG, "--dev and --build exclude each other"); }
+    $if (name == "pkg owner") {
+        refs <- 0;
+        $if (cli_seen("add")) { refs += 1; }
+        $if (cli_seen("remove")) { refs += 1; }
+        $if (cli_seen("list")) { refs += 1; }
+        $if (refs > 1) { $ret cli_fail(CLI_ERR_BAD_FLAG, "pkg owner takes one of --add, --remove, --list"); }
+    }
+    $ret 0;
+}
+$fn:"cmd_pkg_run"(&CliCtx c) -> int64 {
+    $var: int64 rc <- cmd_pkg_rules(c);
+    $if (rc != 0) { $ret rc; }
+    $ret cli_not_implemented(cli_cmds[c.cmd].name, "the package manager is not built");
+}
+$fn:"cmd_pkg_sub"(str name, str summary, str tail, uint64 pmin, uint64 pmax, uint64 group) -> uint64 {
+    $var: uint64 id <- cli_cmd_add(name, summary, &cmd_pkg_run, "0,1,2,3,8,130", group, pmin, pmax);
+    cli_cmd_tail(id, tail);
+    $ret id;
+}
+$fn:"cmd_pkg_register"() {
+    $var: uint64 id <- cmd_pkg_sub("new", "create a package in a new directory", "<project_name>", 1, 1, GRP_LEAF);
+    cli_opt_add(id, "template", 0, OPT_ENUM, 0, "app|lib|baremetal|ml_dl|server|workspace|plugin|image", "scaffold (default app)");
+    cli_opt_add(id, "lib", 0, OPT_FLAG, 0, "", "shorthand of --template=lib");
+    cli_opt_add(id, "bin", 0, OPT_FLAG, 0, "", "shorthand of --template=app");
+    cli_opt_add(id, "vcs", 0, OPT_ENUM, 0, "git|none", "version control files");
+    cli_opt_add(id, "edition", 0, OPT_STR, 0, "<year>", "edition (newest)");
+    cli_opt_add(id, "license", 0, OPT_STR, 0, "<spdx>", "license identifier");
+    cli_opt_add(id, "name", 0, OPT_STR, 0, "<pkg_name>", "package name when it differs from the directory");
+    cli_opt_add(id, "path", 0, OPT_STR, 0, "<dir>", "parent directory");
+    id <- cmd_pkg_sub("init", "initialise a package in the current directory", "", 0, 0, GRP_LEAF);
+    cli_opt_add(id, "workspace", 0, OPT_FLAG, 0, "", "create a workspace manifest");
+    cli_opt_add(id, "template", 0, OPT_ENUM, 0, "app|lib|baremetal|ml_dl|server|workspace|plugin|image", "scaffold (default app)");
+    cli_opt_add(id, "edition", 0, OPT_STR, 0, "<year>", "edition (newest)");
+    cli_opt_add(id, "force", 0, OPT_FLAG, 0, "", "allow a non-empty directory");
+    id <- cmd_pkg_sub("pkg", "dependencies and packages", "", 0, 0, GRP_PURE);
+    id <- cmd_pkg_sub("pkg add", "add a dependency", "<pkg_name>[@<req>]", 1, 1, GRP_LEAF);
+    cli_opt_add(id, "version", 0, OPT_STR, 0, "<req>", "version requirement");
+    cli_opt_add(id, "git", 0, OPT_STR, 0, "<url>", "git source");
+    cli_opt_add(id, "branch", 0, OPT_STR, 0, "<b>", "git branch");
+    cli_opt_add(id, "tag", 0, OPT_STR, 0, "<t>", "git tag");
+    cli_opt_add(id, "rev", 0, OPT_STR, 0, "<sha>", "git revision");
+    cli_opt_add(id, "path", 0, OPT_STR, 0, "<dir>", "path source");
+    cli_opt_add(id, "registry", 0, OPT_STR, 0, "<url|name>", "registry");
+    cli_opt_add(id, "dev", 0, OPT_FLAG, 0, "", "development dependency");
+    cli_opt_add(id, "build", 0, OPT_FLAG, 0, "", "build dependency");
+    cli_opt_add(id, "optional", 0, OPT_FLAG, 0, "", "optional dependency");
+    cli_opt_add(id, "features", 0, OPT_STR, 0, "<a,b>", "features");
+    cli_opt_add(id, "no-default-features", 0, OPT_FLAG, 0, "", "no default features");
+    cli_opt_add(id, "rename", 0, OPT_STR, 0, "<alias>", "alias");
+    cli_opt_add(id, "dry-run", 0, OPT_FLAG, 0, "", "report only");
+    id <- cmd_pkg_sub("pkg remove", "remove dependencies", "<pkg_name>...", 1, CLI_UNBOUNDED, GRP_LEAF);
+    cli_opt_add(id, "dev", 0, OPT_FLAG, 0, "", "development dependency");
+    cli_opt_add(id, "build", 0, OPT_FLAG, 0, "", "build dependency");
+    cli_opt_add(id, "dry-run", 0, OPT_FLAG, 0, "", "report only");
+    id <- cmd_pkg_sub("pkg update", "raise locked versions", "[pkg_name...]", 0, CLI_UNBOUNDED, GRP_LEAF);
+    cli_opt_add(id, "precise", 0, OPT_STR, 0, "<ver>", "pin one package");
+    cli_opt_add(id, "aggressive", 0, OPT_FLAG, 0, "", "update transitive packages too");
+    cli_opt_add(id, "dry-run", 0, OPT_FLAG, 0, "", "report only");
+    cli_opt_add(id, "breaking", 0, OPT_FLAG, 0, "", "allow breaking updates");
+    id <- cmd_pkg_sub("pkg sync", "populate the cache from the lock", "", 0, 0, GRP_LEAF);
+    cli_opt_add(id, "frozen-lockfile", 0, OPT_FLAG, 0, "", "fail if the lock is stale");
+    cli_opt_add(id, "no-dev", 0, OPT_FLAG, 0, "", "skip development dependencies");
+    cli_opt_add(id, "only", 0, OPT_STR, 0, "<member>", "one workspace member");
+    cli_opt_add(id, "vendor-dir", 0, OPT_STR, 0, "<dir>", "vendor directory");
+    id <- cmd_pkg_sub("pkg tree", "print the dependency tree", "", 0, 0, GRP_LEAF);
+    cli_opt_add(id, "duplicates", 0, OPT_FLAG, 0, "", "only duplicated packages");
+    cli_opt_add(id, "invert", 0, OPT_STR, 0, "<pkg>", "reverse tree of a package");
+    cli_opt_add(id, "depth", 0, OPT_U64, 0, "<n>", "depth limit");
+    cli_opt_add(id, "prune", 0, OPT_STR, 0, "<pkg>", "prune a package");
+    cli_opt_add(id, "format", 0, OPT_ENUM, 0, "text|json|dot|spdx|cyclonedx", "output form");
+    cli_opt_add(id, "edges", 0, OPT_STR, 0, "<normal,dev,build,features>", "edge kinds");
+    id <- cmd_pkg_sub("pkg audit", "check the lock against an advisory database", "", 0, 0, GRP_LEAF);
+    cli_opt_add(id, "strict-hashes", 0, OPT_FLAG, 0, "", "fail on a missing or downgraded hash");
+    cli_opt_add(id, "deny", 0, OPT_STR, 0, "<severity>", "failing severity");
+    cli_opt_add(id, "ignore", 0, OPT_STR, OPTF_REPEAT, "<advisory_id>", "ignored advisory");
+    cli_opt_add(id, "db", 0, OPT_STR, 0, "<path|url>", "advisory database");
+    id <- cmd_pkg_sub("pkg publish", "publish a package", "", 0, 0, GRP_LEAF);
+    cli_opt_add(id, "dry-run", 0, OPT_FLAG, 0, "", "check only");
+    cli_opt_add(id, "allow-dirty", 0, OPT_FLAG, 0, "", "publish a dirty tree");
+    cli_opt_add(id, "no-verify", 0, OPT_FLAG, 0, "", "skip the build check");
+    cli_opt_add(id, "registry", 0, OPT_STR, 0, "<name>", "registry");
+    cli_opt_add(id, "token-env", 0, OPT_STR, 0, "<VAR>", "token variable");
+    cli_opt_add(id, "package", 0, OPT_STR, 0, "<member>", "workspace member");
+    id <- cmd_pkg_sub("pkg search", "search a registry", "<query>", 1, 1, GRP_LEAF);
+    cli_opt_add(id, "limit", 0, OPT_U64, 0, "<n>", "result limit");
+    cli_opt_add(id, "registry", 0, OPT_STR, 0, "<name>", "registry");
+    id <- cmd_pkg_sub("pkg info", "show a package", "<pkg_name>[@<ver>]", 1, 1, GRP_LEAF);
+    id <- cmd_pkg_sub("pkg why", "shortest dependency paths from the root", "<pkg_name>", 1, 1, GRP_LEAF);
+    id <- cmd_pkg_sub("pkg outdated", "list packages with newer versions", "", 0, 0, GRP_LEAF);
+    cli_opt_add(id, "workspace", 0, OPT_FLAG, 0, "", "every member");
+    cli_opt_add(id, "aggressive", 0, OPT_FLAG, 0, "", "transitive packages too");
+    cli_opt_add(id, "exit-code", 0, OPT_FLAG, 0, "", "exit 1 when updates exist");
+    id <- cmd_pkg_sub("pkg verify", "re-hash sources against the lock", "", 0, 0, GRP_LEAF);
+    cli_opt_add(id, "strict-hashes", 0, OPT_FLAG, 0, "", "fail on a missing or downgraded hash");
+    id <- cmd_pkg_sub("pkg vendor", "copy all sources into a directory", "<dir>", 1, 1, GRP_LEAF);
+    cli_opt_add(id, "versioned-dirs", 0, OPT_FLAG, 0, "", "one directory per version");
+    id <- cmd_pkg_sub("pkg fetch", "fill the cache without building", "", 0, 0, GRP_LEAF);
+    id <- cmd_pkg_sub("pkg yank", "yank or restore a published version", "<pkg_name>@<ver>", 1, 1, GRP_LEAF);
+    cli_opt_add(id, "undo", 0, OPT_FLAG, 0, "", "restore the version");
+    cli_opt_add(id, "registry", 0, OPT_STR, 0, "<name>", "registry");
+    id <- cmd_pkg_sub("pkg owner", "manage package owners", "<pkg_name>", 1, 1, GRP_LEAF);
+    cli_opt_add(id, "add", 0, OPT_STR, 0, "<id>", "add an owner");
+    cli_opt_add(id, "remove", 0, OPT_STR, 0, "<id>", "remove an owner");
+    cli_opt_add(id, "list", 0, OPT_FLAG, 0, "", "list owners");
+    id <- cmd_pkg_sub("pkg login", "store a registry token", "", 0, 0, GRP_LEAF);
+    cli_opt_add(id, "registry", 0, OPT_STR, 0, "<name>", "registry");
+    cli_opt_add(id, "token-stdin", 0, OPT_FLAG, 0, "", "read the token from standard input");
+    id <- cmd_pkg_sub("pkg logout", "forget a registry token", "", 0, 0, GRP_LEAF);
+    cli_opt_add(id, "registry", 0, OPT_STR, 0, "<name>", "registry");
+    id <- cmd_pkg_sub("pkg cache", "inspect and clean the package cache", "<info|clean|gc>", 1, 1, GRP_LEAF);
+    cli_opt_add(id, "max-age", 0, OPT_STR, 0, "<dur>", "age bound of gc");
+    cli_opt_add(id, "max-size", 0, OPT_STR, 0, "<size>", "size bound of gc");
+    id <- cmd_pkg_sub("pkg facades", "list directory packages (pk.vtra); rewrite facades", "", 0, 0, GRP_LEAF);
+    cli_opt_add(id, "to-pk", 0, OPT_FLAG, 0, "", "rewrite mod.vtra and <m>.vtra facades to <m>/pk.vtra");
+    cli_opt_add(id, "check", 0, OPT_FLAG, 0, "", "report only; exit 1 when a rewrite is needed");
+    cli_opt_add(id, "path", 0, OPT_STR, 0, "<dir>", "source tree");
+    $ret;
+}

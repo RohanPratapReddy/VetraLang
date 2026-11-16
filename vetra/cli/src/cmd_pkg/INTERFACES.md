@@ -1,0 +1,3 @@
+# cmd_pkg: interfaces and conventions
+
+Facade `../cmd_pkg.vtra`, part `commands.vtra`. Level `$lang: 3;`. Export: the register function(s) named in the part header, called by `command_registry/dispatch`. Rows: new, init, pkg {add,remove,update,sync,tree,audit,publish,search,info,why,outdated,verify,vendor,fetch,yank,owner,login,logout,cache,facades}. Argument tables follow docs/cli/vetra-cli-architecture-and-commands.md sections 3.1 and 3.2 (`pkg facades` is a PENDING proposal of the document). Handlers have the type `$fn(&CliCtx) -> int64`; documented flag rules answer exit 2 (`CLI_ERR_BAD_FLAG`); everything else answers `ERR_CLI_NOT_IMPLEMENTED` (exit 1).

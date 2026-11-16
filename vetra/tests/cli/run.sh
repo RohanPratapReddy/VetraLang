@@ -1,5 +1,6 @@
 #!/bin/sh
 # run.sh : small checks of the `vetra` executable (cli/src): version, help, vbf verify and inspect, usage errors (exit 2), JSON shape, make subset.
+# Added: bindings of build, run, test, pkg (incl. facades), debug, checkpoint and vvm (usage rules, stubs).
 # Environment: BOOT_COMPILER (a ready compiler, skips the build), ARENA_MB. Exit 0 when every case passes.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../.." && pwd)
@@ -46,9 +47,21 @@ t short_bundle 0 '^vetra ' -vvq version
 t double_dash 0 '^vetra ' version -- --not-a-flag x
 t keys_rule 2 'needs --fingerprint' keys trust k --purpose seal-sign --yes
 t seal_unreadable 66 'ERR_CLI_CONTAINER_UNREADABLE' seal verify "$FX/missing.vseal"
-t planned 1 'ERR_CLI_NOT_IMPLEMENTED' pkg
 t make_order 0 'step: build/a' make -f "$FX/sample.vtramk" -n
 t make_json 0 '"depends":\["build/a","build/b"\]' make -f "$FX/sample.vtramk" --dump-dag=json
 t make_cycle 1 'E9235 ERR_CLI_DEPENDS_CYCLE' make -f "$FX/cycle.vtramk"
 t make_ext 3 'ERR_CLI_BUILD_FILE_MISSING' make -f "$FX/sample.vbf"
+t pkg_not_built 1 "ERR_CLI_NOT_IMPLEMENTED" pkg tree
+t pkg_facades_flags 1 "pkg facades: not implemented" pkg facades --check --path src
+t new_bad_name 2 "ERR_CLI_PACKAGE_NAME_INVALID" new Bad_Name
+t pkg_add_rev_needs_git 2 "need --git" pkg add x --rev abc
+t run_qos_sum 2 "ERR_CLI_TC_QOS_INVALID" run --tc-qos 50:25:15 x
+t run_clones_range 2 "out of range 1..1024" run --clones 2000 x
+t vvm_sha256_stub 1 "ERR_CLI_NOT_IMPLEMENTED" vvm sha256 x
+t test_seed_rule 2 "--seed needs --shuffle" test --seed 3
+t debug_modes 2 "debug takes one of" debug --replay a --core b
+t prune_rule 2 "exactly one of --expired-only and --id" checkpoint prune
+t load_from_stub 1 "ERR_CLI_NOT_IMPLEMENTED" load_from checkpoint c1
+t fmt_rule 2 "exclude each other" fmt --check --write
+t help_pkg_facades 0 "to-pk" help pkg facades
 exit $FAIL

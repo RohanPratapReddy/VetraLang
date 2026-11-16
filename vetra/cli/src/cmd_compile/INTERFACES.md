@@ -1,0 +1,3 @@
+# cmd_compile: interfaces and conventions
+
+Facade `../cmd_compile.vtra`, part `commands.vtra`. Level `$lang: 3;`. Export: the register function(s) named in the part header, called by `command_registry/dispatch`. Rows: build, check, fmt, lint, doc, bootstrap. Argument tables follow docs/cli/vetra-cli-architecture-and-commands.md section 3.3 and docs/cli/vetra-makefile-and-build-system.md section 3.2 (core flags only; the extended flags of 3.3 are not tabled). Handlers have the type `$fn(&CliCtx) -> int64`; documented flag rules answer exit 2 (`CLI_ERR_BAD_FLAG`); everything else answers `ERR_CLI_NOT_IMPLEMENTED` (exit 1).
