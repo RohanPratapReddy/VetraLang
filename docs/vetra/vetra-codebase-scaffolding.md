@@ -452,6 +452,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | :--- | :--- |
 | [`compilation-engine.md`](../engines/compilation-engine.md) | `compiler/{diagnostics,lexer,ast,parser,sema,vir,backends,obj,driver}/src/*.vtra`, `engines/compilation/src/compilation.vtra` (the engine facade built beside `compiler/`), `compiler/vir/src/async_lowering.vtra` (asynchronous compilation passes, non-blocking pipeline lowering & deterministic codegen) |
 | [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | `engines/advmath/{common,calculus,series_algebra,transforms,discrete}/src/*.vtra` (advanced math engine modules built from the catalogs; an engine folder per family) |
+| [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | `engines/advmath/float_methods/` (float method helper package of the advmath engine) |
 | [`database-engine.md`](../engines/database-engine.md) | `engines/database/src/*.vtra` (non-blocking async I/O, zero-wait B+Tree/LSM writes over free `$vmem`, async MVCC transaction commit) |
 | [`debug-engine.md`](../engines/debug-engine.md) | `engines/debug/src/*.vtra` (asynchronous TTD tracing, Ring-0 `__pipeline__` state inspector, hardware watchpoint non-blocking monitors) |
 | [`execution-engine.md`](../engines/execution-engine.md) | `engines/execution/src/*.vtra` (host singleton `$vmem`, Ring-0 `__pipeline__` PB-FCFE waitlist, self-sustaining kernel rate limiter, elastic worker pools, OS giveaway, catastrophic synchronous fallback) |
@@ -474,6 +475,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | Specification | Target `.vtra` module |
 | :--- | :--- |
 | [`std-algo-library.md`](../std/core/std-algo-library.md) | `algo.vtra` |
+| [`std-algo-library.md`](../std/core/std-algo-library.md) | `std/core/src/sync_lazy/` (lazy initialisation helper package of the sync module) |
 | [`std-clib-library.md`](../std/core/std-clib-library.md) | `clib.vtra` |
 | [`std-collections-abc-library.md`](../std/core/std-collections-abc-library.md) | `collections_abc.vtra` |
 | [`std-collections-library.md`](../std/core/std-collections-library.md) | `collections.vtra` |
@@ -610,6 +612,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-advmath-discrete-transforms-library.md`](../std/math/std-advmath-discrete-transforms-library.md) | `advmath_discrete_transforms.vtra` |
 | [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | index only, no module |
 | [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | `std/math/src/advmath_catalog.vtra` (data module holding the index rows and method names), `std/math/src/advmath_common/*.vtra` (shared scalar slot parts: fixed point, rational, gate) |
+| [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | `std/math/src/advmath_float/`, `std/math/src/advmath_symbolic/`, `std/math/src/numerics_float/` (float and symbolic helper packages of the math modules; each a directory package) |
 
 ### `std/ml-dl/` (15 Specs -> `vetra/std/ml_dl/src/`)
 | Specification | Target `.vtra` module |
@@ -636,6 +639,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-science-electrical-powersystems-library.md`](../std/science/std-science-electrical-powersystems-library.md) | `electrical_powersystems.vtra` |
 | [`std-science-electrodynamics-library.md`](../std/science/std-science-electrodynamics-library.md) | `electrodynamics.vtra` |
 | [`std-science-library.md`](../std/science/std-science-library.md) | `science.vtra` |
+| [`std-science-library.md`](../std/science/std-science-library.md) | `std/science/src/science_float/` (float helper package of the science module) |
 | [`std-science-mechanics-kinematics-library.md`](../std/science/std-science-mechanics-kinematics-library.md) | `mechanics.vtra` |
 | [`std-science-optics-library.md`](../std/science/std-science-optics-library.md) | `optics.vtra` |
 | [`std-science-quantum-library.md`](../std/science/std-science-quantum-library.md) | `quantum.vtra` |
@@ -724,6 +728,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | :--- | :--- |
 | [`vetra-seal-keys-and-vbf-cli.md`](../cli/vetra-seal-keys-and-vbf-cli.md) | `cli/src/cmd_seal.vtra`, `cli/src/cmd_keys.vtra`, `cli/src/cmd_vbf.vtra`, `cli/src/cmd_vc.vtra`, `cli/src/cmd_dcvbf.vtra`, `cli/src/cmd_vre.vtra`, `platform/vvm/src/vvm_launcher.vtra` (the `vvm` front door) |
 | [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) | `cli/src/cli_main.vtra`, `cli/src/arg_parser.vtra`, `cli/src/command_registry.vtra`, `cli/src/cmd_compile.vtra`, `cli/src/cmd_pkg.vtra`, `cli/src/cmd_test_bench.vtra`, `cli/src/cmd_translate.vtra`, `cli/src/completions.vtra`, `cli/src/cmd_vvm.vtra` |
+| [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) | `cli/src/cli_handlers/` (command handler helper package) |
 | [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) | `cli/src/cmd_makefile.vtra` (`.vtramk` SHA-256 DAG, `$BuildGraphFSM`), `build.vtramk` (PLANNED, root file) |
 | [`vetra-debug-execute-and-checkpoint-cli.md`](../cli/vetra-debug-execute-and-checkpoint-cli.md) | `cli/src/cmd_execute.vtra`, `cli/src/cmd_debug.vtra`, `cli/src/cmd_checkpoint_load.vtra` |
 

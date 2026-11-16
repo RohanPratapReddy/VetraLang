@@ -86,8 +86,8 @@ build; touch "$V/stray.txt"; want stray_file_at_root STRAYROOT
 build; echo x > "$V/README.md"; chk; t_assert_rc root_readme_ok 0
 build; : > "$V/std/core/src/mem/empty.txt"; want empty_file_outside_tests EMPTYFILE
 build; : > "$V/tests/stdlib/mem/empty_case.expect"; chk; t_assert_rc empty_file_in_tests_ok 0
-build; mkdir -p "$V/tests/primitive"; touch "$V/tests/primitive/ok-name.vtra"; chk; t_assert_rc allowed_debt_not_reported 0
-build; mkdir -p "$V/tests/primitive"; touch "$V/tests/primitive/case_7.vtra"; chk; t_assert_rc allowed_digit_debt_not_reported 0
+build; mkdir -p "$V/tests/primitive"; touch "$V/tests/primitive/ok-name.vtra"; want hyphen_name_in_tests_primitive KEBAB
+build; mkdir -p "$V/tests/primitive"; touch "$V/tests/primitive/case_7.vtra"; want digit_name_in_tests_primitive DIGITS
 build; mkdir -p "$V/tests/other"; touch "$V/tests/other/case_7.vtra"; want digits_in_any_tests_folder DIGITS
 # the real tree: the rules that have no legitimate exception today
 t_exec sh "$TOOLS/check_layout.sh" -r "$VETRA"
