@@ -1,0 +1,117 @@
+# advmath_diffeq/rk.vtra : explicit Runge-Kutta methods with exact rational Butcher tableaus, applied to linear systems y' = A y + f (Q32.32), and exact difference-equation helpers.
+#   Tableau ids: 0 euler, 1 midpoint, 2 heun, 3 classical rk4, 4 three eighths rule   deq_tab_stages(id) deq_tab_order(id) deq_tab_a(id, i, j, &Rat) deq_tab_b(id, i, &Rat) deq_tab_c(id, i, &Rat)
+#   deq_tab_check(id) -> true when sum b = 1 and c_i = sum_j a_ij
+#   deq_step_linear_fx(id, a, f, n, y, h, &out, &w)   one step; w holds (stages + 1) * n entries   deq_solve_linear_fx(id, a, f, n, y0, h, steps, &y, &w)  y holds n entries, advanced in place
+#   deq_recurrence_next(coeff, state, n, &out) linear recurrence x[k] = sum c[i] x[k-1-i] in exact integers   deq_char_poly_roots_hint(...) is gated
+$import: ../advmath_common/gate;
+$import: ../advmath_common/fixed;
+$import: ../advmath_common/rational;
+$import: ../math/int_wide;
+
+$fn:"deq_tab_stages"(int64 id) -> int64 {
+    $switch (id) { $case 0: { $ret 1; } $case 1: { $ret 2; } $case 2: { $ret 2; } $case 3: { $ret 4; } $case 4: { $ret 4; } else: { $ret 0; } }
+    $ret 0;
+}
+$fn:"deq_tab_order"(int64 id) -> int64 {
+    $switch (id) { $case 0: { $ret 1; } $case 1: { $ret 2; } $case 2: { $ret 2; } $case 3: { $ret 4; } $case 4: { $ret 4; } else: { $ret 0; } }
+    $ret 0;
+}
+
+$fn:"deq_tab_a"(int64 id, int64 i, int64 j, &Rat out) -> int64 {
+    $var: int64 num <- 0; $var: int64 den <- 1;
+    $if (id == 1 && i == 1 && j == 0) { num <- 1; den <- 2; }
+    $if (id == 2 && i == 1 && j == 0) { num <- 1; den <- 1; }
+    $if (id == 3 && j == i - 1 && i >= 1) { num <- 1; den <- 2; $if (i == 3) { num <- 1; den <- 1; } }
+    $if (id == 4) {
+        $if (i == 1 && j == 0) { num <- 1; den <- 3; }
+        $if (i == 2 && j == 0) { num <- -1; den <- 3; }
+        $if (i == 2 && j == 1) { num <- 1; den <- 1; }
+        $if (i == 3 && j == 0) { num <- 1; den <- 1; }
+        $if (i == 3 && j == 1) { num <- -1; den <- 1; }
+        $if (i == 3 && j == 2) { num <- 1; den <- 1; }
+    }
+    $if (deq_tab_stages(id) == 0) { $ret ADV_E_ARGUMENT; }
+    $ret rat_make(num, den, out);
+}
+
+$fn:"deq_tab_b"(int64 id, int64 i, &Rat out) -> int64 {
+    $var: int64 num <- 0; $var: int64 den <- 1;
+    $if (id == 0 && i == 0) { num <- 1; }
+    $if (id == 1 && i == 1) { num <- 1; }
+    $if (id == 2) { num <- 1; den <- 2; }
+    $if (id == 3) { $if (i == 0 || i == 3) { num <- 1; den <- 6; } $else { num <- 1; den <- 3; } }
+    $if (id == 4) { $if (i == 0 || i == 3) { num <- 1; den <- 8; } $else { num <- 3; den <- 8; } }
+    $if (deq_tab_stages(id) == 0 || i < 0 || i >= deq_tab_stages(id)) { $ret ADV_E_ARGUMENT; }
+    $ret rat_make(num, den, out);
+}
+
+$fn:"deq_tab_c"(int64 id, int64 i, &Rat out) -> int64 {
+    $var: Rat s <- rat_from_int(0); $var: Rat a; $var: int64 j <- 0;
+    $if (deq_tab_stages(id) == 0 || i < 0 || i >= deq_tab_stages(id)) { $ret ADV_E_ARGUMENT; }
+    $while (j < i) { deq_tab_a(id, i, j, &a); rat_add(s, a, &s); j <- j + 1; }
+    *out <- s;
+    $ret ADV_OK;
+}
+
+$fn:"deq_tab_check"(int64 id) -> bool {
+    $var: Rat s <- rat_from_int(0); $var: Rat b; $var: int64 i <- 0; $var: Rat one <- rat_from_int(1);
+    $while (i < deq_tab_stages(id)) { deq_tab_b(id, i, &b); rat_add(s, b, &s); i <- i + 1; }
+    $ret deq_tab_stages(id) > 0 && rat_cmp(s, one) == 0;
+}
+
+$fn:"deq_step_linear_fx"(int64 id, &[int64] a, &[int64] f, int64 n, &[int64] y, int64 h, &[int64] out, &[int64] w) -> int64 {
+    $var: int64 s <- deq_tab_stages(id); $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 r <- 0; $var: int64 c <- 0; $var: int64 acc <- 0; $var: int64 arg <- 0; $var: Rat q;
+    $if (s == 0 || n <= 0 || a.len < n * n || f.len < n || y.len < n || out.len < n || w.len < (s + 1) * n) { $ret ADV_E_LENGTH; }
+    # w[i * n ..] holds the stage slope k_i; w[s * n ..] the stage argument
+    i <- 0;
+    $while (i < s) {
+        r <- 0;
+        $while (r < n) {
+            arg <- y[r]; j <- 0;
+            $while (j < i) {
+                deq_tab_a(id, i, j, &q);
+                arg <- arg + fx_mul(fx_mul(h, (q.num * 4294967296) // q.den), w[j * n + r]);
+                j <- j + 1;
+            }
+            w[s * n + r] <- arg;
+            r <- r + 1;
+        }
+        r <- 0;
+        $while (r < n) {
+            acc <- f[r]; c <- 0;
+            $while (c < n) { acc <- acc + fx_mul(a[r * n + c], w[s * n + c]); c <- c + 1; }
+            w[i * n + r] <- acc;
+            r <- r + 1;
+        }
+        i <- i + 1;
+    }
+    r <- 0;
+    $while (r < n) {
+        acc <- y[r]; i <- 0;
+        $while (i < s) { deq_tab_b(id, i, &q); acc <- acc + fx_mul(fx_mul(h, (q.num * 4294967296) // q.den), w[i * n + r]); i <- i + 1; }
+        out[r] <- acc; r <- r + 1;
+    }
+    $ret ADV_OK;
+}
+
+$fn:"deq_solve_linear_fx"(int64 id, &[int64] a, &[int64] f, int64 n, &[int64] y, int64 h, int64 steps, &[int64] tmp, &[int64] w) -> int64 {
+    $var: int64 k <- 0; $var: int64 i <- 0; $var: int64 st <- 0;
+    $if (tmp.len < n) { $ret ADV_E_LENGTH; }
+    $while (k < steps) {
+        st <- deq_step_linear_fx(id, a, f, n, y, h, tmp, w); $if (st != 0) { $ret st; }
+        i <- 0; $while (i < n) { y[i] <- tmp[i]; i <- i + 1; }
+        k <- k + 1;
+    }
+    $ret ADV_OK;
+}
+
+$fn:"deq_recurrence_next"(&[int64] coeff, &[int64] state, int64 n, &int64 out) -> int64 {
+    $var: int64 i <- 0; $var: int64 s <- 0; $var: int64 p <- 0;
+    $if (n <= 0 || coeff.len < n || state.len < n) { $ret ADV_E_LENGTH; }
+    $while (i < n) {
+        $if (math_checked_mul_i64(coeff[i], state[n - 1 - i], &p) != 0 || math_checked_add_i64(s, p, &s) != 0) { $ret ADV_E_OVERFLOW; }
+        i <- i + 1;
+    }
+    *out <- s;
+    $ret ADV_OK;
+}
