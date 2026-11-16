@@ -1,0 +1,156 @@
+$lang: 1;
+# config.vtra : the sysconfig and site mappings (doc sections 5 to 7), pure tables and text logic.
+#   sysrt_scheme_names() / sysrt_path_names() -> &[uint8]      newline separated lists; sysrt_default_scheme(); sysrt_short_version(out); sysrt_platform_tag(); sysrt_is_source_build()
+#   sysrt_preferred_scheme(&[uint8] key, &[uint8] out) -> int64    key prefix, home or user; ERR_SYSRT_SCHEME_UNKNOWN as a negative status
+#   sysrt_path_template(&[uint8] scheme, &[uint8] name, &[uint8] out) -> int64   unexpanded template text; negative ERR_SYSRT_SCHEME_UNKNOWN / ERR_SYSRT_PATH_NAME_UNKNOWN
+#   sysrt_expand(&[uint8] tmpl, &[uint8] vars, &[uint8] out) -> int64   replaces {name} from a block of "name=value" lines; unknown names stay as written
+#   sysrt_config_var_int(&[uint8] name, &int64 out) -> bool            small fixed table (word size, pointer size, byte order flags)
+#   sysrt_pth_line_kind(&[uint8] line) -> int64     0 skip (blank or comment), 1 path, 2 import line, negative ERR_SYSRT_PTH_LINE_INVALID for a NUL byte
+#   sysrt_check_user_site(uid, euid, gid, egid) -> bool      false when the ids differ (user site disabled)
+#   sysrt_user_site(&[uint8] home, &[uint8] out) -> int64    "<home>/.local/lib/vetra/site-packages"; sysrt_site_main_stub() -> int64 (loads nothing)
+#   sysrt_dedupe_lines(&[uint8] text, &[uint8] out) -> int64    keeps the first of equal lines (removeduppaths); sysrt_is_entry_module(&[uint8] name) -> bool (name is "$main")
+$import: ./errors;
+
+$fn:"sysrt_scheme_names"() -> &[uint8] { $ret "posix_prefix\nposix_home\nposix_user\nnt\nnt_user\nvetra_venv\n"; }
+$fn:"sysrt_path_names"() -> &[uint8] { $ret "stdlib\nplatstdlib\npurelib\nplatlib\ninclude\nplatinclude\nscripts\ndata\n"; }
+$fn:"sysrt_default_scheme"() -> &[uint8] { $ret "posix_prefix"; }
+$fn:"sysrt_platform_tag"() -> &[uint8] { $ret "linux-x86_64"; }
+$fn:"sysrt_is_source_build"() -> bool { $ret false; }
+$fn:"sysrt_short_version"(&[uint8] out) -> int64 { $ret sysrt_put_text("0.1", out); }
+$fn:"sysrt_is_entry_module"(&[uint8] name) -> bool { $ret sysrt_same(name, "$main"); }
+
+$fn:"sysrt_has_line"(&[uint8] t, &[uint8] name) -> bool {
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $while (ls < t.len) {
+        le <- ls;
+        $while (le < t.len && t[le] != 10) { le += 1; }
+        $if (sysrt_same(t[ls:le], name)) { $ret true; }
+        ls <- le + 1;
+    }
+    $ret false;
+}
+
+$fn:"sysrt_preferred_scheme"(&[uint8] key, &[uint8] out) -> int64 {
+    $if (sysrt_same(key, "prefix")) { $ret sysrt_put_text("posix_prefix", out); }
+    $if (sysrt_same(key, "home")) { $ret sysrt_put_text("posix_home", out); }
+    $if (sysrt_same(key, "user")) { $ret sysrt_put_text("posix_user", out); }
+    $ret 0 - ERR_SYSRT_SCHEME_UNKNOWN;
+}
+
+$fn:"sysrt_path_template"(&[uint8] scheme, &[uint8] name, &[uint8] out) -> int64 {
+    $var: bool user <- sysrt_same(scheme, "posix_user");
+    $var: bool home <- sysrt_same(scheme, "posix_home");
+    $if (!sysrt_has_line(sysrt_scheme_names(), scheme)) { $ret 0 - ERR_SYSRT_SCHEME_UNKNOWN; }
+    $if (!sysrt_has_line(sysrt_path_names(), name)) { $ret 0 - ERR_SYSRT_PATH_NAME_UNKNOWN; }
+    $if (user) {
+        $if (sysrt_same(name, "stdlib") || sysrt_same(name, "platstdlib")) { $ret sysrt_put_text("{userbase}/lib/vetra", out); }
+        $if (sysrt_same(name, "purelib") || sysrt_same(name, "platlib")) { $ret sysrt_put_text("{userbase}/lib/vetra/site-packages", out); }
+        $if (sysrt_same(name, "include") || sysrt_same(name, "platinclude")) { $ret sysrt_put_text("{userbase}/include/vetra", out); }
+        $if (sysrt_same(name, "scripts")) { $ret sysrt_put_text("{userbase}/bin", out); }
+        $ret sysrt_put_text("{userbase}", out);
+    }
+    $if (home) {
+        $if (sysrt_same(name, "scripts")) { $ret sysrt_put_text("{base}/bin", out); }
+        $if (sysrt_same(name, "data")) { $ret sysrt_put_text("{base}", out); }
+        $if (sysrt_same(name, "include") || sysrt_same(name, "platinclude")) { $ret sysrt_put_text("{base}/include/vetra", out); }
+        $ret sysrt_put_text("{base}/lib/vetra", out);
+    }
+    $if (sysrt_same(name, "stdlib") || sysrt_same(name, "platstdlib")) { $ret sysrt_put_text("{installed_base}/lib/vetra", out); }
+    $if (sysrt_same(name, "purelib") || sysrt_same(name, "platlib")) { $ret sysrt_put_text("{base}/lib/vetra/site-packages", out); }
+    $if (sysrt_same(name, "include") || sysrt_same(name, "platinclude")) { $ret sysrt_put_text("{installed_base}/include/vetra", out); }
+    $if (sysrt_same(name, "scripts")) { $ret sysrt_put_text("{base}/bin", out); }
+    $ret sysrt_put_text("{base}", out);
+}
+
+$fn:"sysrt_expand"(&[uint8] tmpl, &[uint8] vars, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 eq <- 0;
+    $var: uint64 k <- 0;
+    $var: bool found <- false;
+    $while (i < tmpl.len) {
+        found <- false;
+        $if (tmpl[i] == '{') {
+            e <- i + 1;
+            $while (e < tmpl.len && tmpl[e] != '}') { e += 1; }
+            $if (e < tmpl.len) {
+                ls <- 0;
+                $while (ls < vars.len && !found) {
+                    le <- ls;
+                    $while (le < vars.len && vars[le] != 10) { le += 1; }
+                    eq <- ls;
+                    $while (eq < le && vars[eq] != '=') { eq += 1; }
+                    $if (eq < le && sysrt_same(vars[ls:eq], tmpl[i + 1:e])) {
+                        $if (w + (le - eq - 1) > out.len) { $ret -1; }
+                        k <- eq + 1;
+                        $while (k < le) { out[w] <- vars[k]; w += 1; k += 1; }
+                        found <- true;
+                    }
+                    ls <- le + 1;
+                }
+                $if (found) { i <- e + 1; $continue; }
+            }
+        }
+        $if (w + 1 > out.len) { $ret -1; }
+        out[w] <- tmpl[i]; w += 1; i += 1;
+    }
+    $ret w as int64;
+}
+
+$fn:"sysrt_config_var_int"(&[uint8] name, &int64 out) -> bool {
+    $if (sysrt_same(name, "SIZEOF_VOID_P")) { *out <- 8; $ret true; }
+    $if (sysrt_same(name, "SIZEOF_LONG")) { *out <- 8; $ret true; }
+    $if (sysrt_same(name, "SIZEOF_INT")) { *out <- 4; $ret true; }
+    $if (sysrt_same(name, "WORDS_BIGENDIAN")) { *out <- 0; $ret true; }
+    $if (sysrt_same(name, "Py_GIL_DISABLED")) { *out <- 1; $ret true; }
+    $ret false;
+}
+
+$fn:"sysrt_pth_line_kind"(&[uint8] line) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 f <- 0;
+    $while (i < line.len) { $if (line[i] == 0) { $ret 0 - ERR_SYSRT_PTH_LINE_INVALID; } i += 1; }
+    $while (f < line.len && (line[f] == ' ' || line[f] == 9)) { f += 1; }
+    $if (f >= line.len || line[f] == '#') { $ret 0; }
+    $if (line.len - f >= 7 && sysrt_same(line[f:f + 7], "import ")) { $ret 2; }
+    $if (line.len - f >= 7 && sysrt_same(line[f:f + 7], "import\t")) { $ret 2; }
+    $ret 1;
+}
+
+$fn:"sysrt_check_user_site"(uint64 uid, uint64 euid, uint64 gid, uint64 egid) -> bool { $ret uid == euid && gid == egid; }
+
+$fn:"sysrt_user_site"(&[uint8] home, &[uint8] out) -> int64 {
+    $var: &[uint8] tail <- "/.local/lib/vetra/site-packages";
+    $var: uint64 n <- home.len;
+    $var: uint64 i <- 0;
+    $if (n + tail.len > out.len) { $ret -1; }
+    $while (i < n) { out[i] <- home[i]; i += 1; }
+    i <- 0;
+    $while (i < tail.len) { out[n + i] <- tail[i]; i += 1; }
+    $ret (n + tail.len) as int64;
+}
+
+$fn:"sysrt_site_main_stub"() -> int64 { $ret ERR_SYSRT_NOT_IMPLEMENTED; }
+
+$fn:"sysrt_dedupe_lines"(&[uint8] text, &[uint8] out) -> int64 {
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 k <- 0;
+    $while (ls < text.len) {
+        le <- ls;
+        $while (le < text.len && text[le] != 10) { le += 1; }
+        $if (!sysrt_has_line(out[0:w], text[ls:le])) {
+            $if (w + (le - ls) + 1 > out.len) { $ret -1; }
+            k <- ls;
+            $while (k < le) { out[w] <- text[k]; w += 1; k += 1; }
+            out[w] <- 10; w += 1;
+        }
+        ls <- le + 1;
+    }
+    $ret w as int64;
+}

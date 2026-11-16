@@ -1,0 +1,29 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sc::builtins_ref;
+$buf[uint8:64] ob;
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0; $var: int64 a <- 0; $var: int64 b <- 0; $var: uint64 cp <- 0;
+    $var: Arr[int64:5] v;
+    tk_init();
+    n <- builtins_hex(255, ob[0:64]); tk_bytes(ob[0:n as uint64]); tk_nl();
+    n <- builtins_bin(-5, ob[0:64]); tk_bytes(ob[0:n as uint64]); tk_nl();
+    n <- builtins_oct(8, ob[0:64]); tk_bytes(ob[0:n as uint64]); tk_nl();
+    n <- builtins_chr(0x20AC, ob[0:64]); tk_i64(n); tk_nl(); tk_i64(builtins_ord(ob[0:n as uint64], &cp)); tk_hex(cp, 4); tk_nl();
+    tk_i64(builtins_chr(0x110000, ob[0:64])); tk_nl();
+    tk_i64(builtins_divmod(-7, 2, &a, &b)); tk_i64(a); tk_i64(b); tk_nl();
+    tk_i64(builtins_pow(3, 13, 1000, &a)); tk_i64(a); tk_nl();
+    tk_i64(builtins_pow(2, 62, 0, &a)); tk_i64(a); tk_nl();
+    tk_i64(builtins_pow(2, 64, 0, &a)); tk_nl();
+    v[0] <- 5; v[1] <- 2; v[2] <- 9; v[3] <- 1; v[4] <- 2;
+    builtins_sorted(v[0:5]); tk_i64(v[0]); tk_i64(v[1]); tk_i64(v[4]); tk_nl();
+    builtins_reversed(v[0:5]); tk_i64(v[0]); tk_nl();
+    tk_i64(builtins_round_even(25, 10)); tk_i64(builtins_round_even(35, 10)); tk_nl();
+    tk_check("sub1", builtins_is_subclass("OutOfRange", "LookupError"));
+    tk_check("sub2", builtins_is_subclass("BrokenPipeError", "SystemError"));
+    tk_check("sub3", !builtins_is_subclass("OverflowError", "LookupError"));
+    tk_check("sub4", builtins_is_subclass("IOError", "RuntimeError"));
+    tk_u64(builtins_exc_count()); tk_nl();
+    tk_i64(builtins_dynamic_code()); tk_nl();
+    $ret tk_finish();
+}

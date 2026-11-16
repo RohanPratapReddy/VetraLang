@@ -1,0 +1,74 @@
+$lang: 1;
+# gc.vtra : the gc mapping (doc section 8) as a state record; collection itself belongs to the memory resources module (stub status).
+#   GcState { enabled debug thresholds[3] counts[3] frozen collections[3] collected[3] }; gc_state_init(&GcState)
+#   gc_enable / gc_disable / gc_is_enabled, gc_set_debug / gc_get_debug, gc_set_threshold(&GcState, t0, has1, t1, has2, t2), gc_threshold(&GcState, uint64 gen) -> uint64, gc_count(&GcState, gen)
+#   gc_collect(&GcState, uint64 generation, &uint64 freed) -> int64      ERR_SYSRT_GC_GENERATION_INVALID above 2; resets the counts of generations up to it, freed is 0 (no collector yet)
+#   gc_freeze(&GcState, uint64 live) / gc_unfreeze / gc_freeze_count; gc_note_allocation(&GcState) raises generation 0 and promotes at the threshold
+#   gc_referrers / gc_referents / gc_objects: ERR_SYSRT_NOT_IMPLEMENTED (gc_stub)
+$import: ./errors;
+
+$const: uint64 DEBUG_STATS <- 1;
+$const: uint64 DEBUG_COLLECTABLE <- 2;
+$const: uint64 DEBUG_UNCOLLECTABLE <- 4;
+$const: uint64 DEBUG_SAVEALL <- 32;
+$const: uint64 DEBUG_LEAK <- 38;
+
+$struct:GcState {
+    bool enabled; uint64 debug; uint64 frozen;
+    uint64 t0; uint64 t1; uint64 t2; uint64 c0; uint64 c1; uint64 c2; uint64 collections; 
+}
+
+$fn:"gc_state_init"(&GcState g) {
+    g.enabled <- true; g.debug <- 0; g.frozen <- 0; g.t0 <- 2000; g.t1 <- 10; g.t2 <- 10; g.c0 <- 0; g.c1 <- 0; g.c2 <- 0; g.collections <- 0;
+    $ret;
+}
+
+$fn:"gc_enable"(&GcState g) { g.enabled <- true; $ret; }
+$fn:"gc_disable"(&GcState g) { g.enabled <- false; $ret; }
+$fn:"gc_is_enabled"(&GcState g) -> bool { $ret g.enabled; }
+$fn:"gc_set_debug"(&GcState g, uint64 flags) { g.debug <- flags; $ret; }
+$fn:"gc_get_debug"(&GcState g) -> uint64 { $ret g.debug; }
+
+$fn:"gc_set_threshold"(&GcState g, uint64 a, bool has1, uint64 b, bool has2, uint64 c) {
+    g.t0 <- a;
+    $if (has1) { g.t1 <- b; }
+    $if (has2) { g.t2 <- c; }
+    $ret;
+}
+
+$fn:"gc_threshold"(&GcState g, uint64 gen) -> uint64 {
+    $if (gen == 0) { $ret g.t0; }
+    $if (gen == 1) { $ret g.t1; }
+    $ret g.t2;
+}
+
+$fn:"gc_count"(&GcState g, uint64 gen) -> uint64 {
+    $if (gen == 0) { $ret g.c0; }
+    $if (gen == 1) { $ret g.c1; }
+    $ret g.c2;
+}
+
+$fn:"gc_collect"(&GcState g, uint64 generation, &uint64 freed) -> int64 {
+    $if (generation > 2) { $ret ERR_SYSRT_GC_GENERATION_INVALID; }
+    g.c0 <- 0;
+    $if (generation >= 1) { g.c1 <- 0; }
+    $if (generation >= 2) { g.c2 <- 0; }
+    g.collections += 1;
+    *freed <- 0;
+    $ret ERR_SYSRT_OK;
+}
+
+$fn:"gc_note_allocation"(&GcState g) {
+    $if (!g.enabled) { $ret; }
+    g.c0 += 1;
+    $if (g.t0 > 0 && g.c0 > g.t0) {
+        g.c0 <- 0; g.c1 += 1;
+        $if (g.c1 > g.t1) { g.c1 <- 0; g.c2 += 1; }
+    }
+    $ret;
+}
+
+$fn:"gc_freeze"(&GcState g, uint64 live) { g.frozen <- live; $ret; }
+$fn:"gc_unfreeze"(&GcState g) { g.frozen <- 0; $ret; }
+$fn:"gc_freeze_count"(&GcState g) -> uint64 { $ret g.frozen; }
+$fn:"gc_stub"() -> int64 { $ret ERR_SYSRT_NOT_IMPLEMENTED; }

@@ -1,0 +1,77 @@
+$lang: 1;
+# hierarchy.vtra : the exception hierarchy checklist of builtins_ref (doc section 5.1) as one table of "Child>Parent" lines.
+#   builtins_exc_table() -> &[uint8]                        the table, one line per class, root line "Exception>"
+#   builtins_exc_count() -> uint64                          number of lines
+#   builtins_exc_parent(&[uint8] name, &[uint8] out) -> int64   length of the parent name, 0 for the root, -1 when the class is unknown or out is too small
+#   builtins_is_subclass(&[uint8] child, &[uint8] ancestor) -> bool   true when child equals ancestor or reaches it by parents
+# The table is generated from the checklist rows of the document; the three domain parents of the rows (LogicError, RuntimeError, IoFailure) are added.
+
+$fn:"builtins_exc_table"() -> &[uint8] {
+    $ret "Exception>\nLogicError>Exception\nRuntimeError>Exception\nIoFailure>Exception\nArithmeticError>RuntimeError\nAssertionError>LogicError\nBadAlloc>RuntimeError\nBrokenPipeError>ConnectionError\nBufferError>RuntimeError\nChildProcessError>SystemError\nConnectionAbortedError>ConnectionError\nConnectionError>SystemError\nConnectionRefusedError>ConnectionError\nConnectionResetError>ConnectionError\nDanglingRefError>RuntimeError\nEofError>IoFailure\nExceptionGroup>Exception\nFileExistsError>SystemError\nFileNotFoundError>SystemError\nFloatingPointError>ArithmeticError\nImportError>RuntimeError\nIndentationError>SyntaxError\nInternalError>Exception\nInterruptedError>SystemError\nInterruptSignal>Exception\nIsADirectoryError>SystemError\nKeyNotFound>LookupError\nLookupError>LogicError\nMemberError>LogicError\nModuleNotFoundError>ImportError\nNameError>LogicError\nNotADirectoryError>SystemError\nNotImplementedError>RuntimeError\nOutOfRange>LookupError\nOverflowError>ArithmeticError\nPermissionError>SystemError\nProcessExit>Exception\nProcessLookupError>SystemError\nRoutineExit>Exception\nRuntimeError>Exception\nRuntimeFinalizationError>RuntimeError\nStackDepthError>RuntimeError\nStopAsyncIteration>Exception\nStopIteration>Exception\nSyntaxError>Exception\nSystemError>RuntimeError\nTabError>IndentationError\nTimeoutError>SystemError\nUnboundLocalError>NameError\nWouldBlock>SystemError\nZeroDivisionError>ArithmeticError\nBytesWarning>Warning\nDeprecationWarning>Warning\nEncodingWarning>Warning\nFutureWarning>Warning\nImportWarning>Warning\nPendingDeprecationWarning>Warning\nResourceWarning>Warning\nRuntimeWarning>Warning\nSyntaxWarning>Warning\nUnicodeWarning>Warning\nUserWarning>Warning\nIOError>SystemError\nEnvironmentError>SystemError\n";
+}
+
+$fn:"builtins_exc_count"() -> uint64 {
+    $var: &[uint8] t <- builtins_exc_table();
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < t.len) { $if (t[i] == 10) { n += 1; } i += 1; }
+    $ret n;
+}
+
+$fn:"builtins_exc_same"(&[uint8] t, uint64 at, uint64 len, &[uint8] name) -> bool {
+    $var: uint64 i <- 0;
+    $if (len != name.len) { $ret false; }
+    $while (i < len) { $if (t[at + i] != name[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"builtins_exc_parent"(&[uint8] name, &[uint8] out) -> int64 {
+    $var: &[uint8] t <- builtins_exc_table();
+    $var: uint64 ls <- 0;
+    $var: uint64 gt <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 i <- 0;
+    $while (ls < t.len) {
+        le <- ls;
+        $while (t[le] != 10) { le += 1; }
+        gt <- ls;
+        $while (t[gt] != '>') { gt += 1; }
+        $if (builtins_exc_same(t, ls, gt - ls, name)) {
+            $if (le - gt - 1 > out.len) { $ret -1; }
+            i <- 0;
+            $while (gt + 1 + i < le) { out[i] <- t[gt + 1 + i]; i += 1; }
+            $ret i as int64;
+        }
+        ls <- le + 1;
+    }
+    $ret -1;
+}
+
+$fn:"builtins_is_subclass"(&[uint8] child, &[uint8] ancestor) -> bool {
+    $var: Arr[uint8:64] cur;
+    $var: Arr[uint8:64] nxt;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 hops <- 0;
+    $var: int64 m <- 0;
+    $if (child.len > 64) { $ret false; }
+    $while (i < child.len) { cur[i] <- child[i]; i += 1; }
+    n <- child.len;
+    $while (hops < 16) {
+        $if (builtins_exc_equal(cur[0:n], ancestor)) { $ret true; }
+        m <- builtins_exc_parent(cur[0:n], nxt[0:64]);
+        $if (m <= 0) { $ret false; }
+        i <- 0;
+        $while (i < m as uint64) { cur[i] <- nxt[i]; i += 1; }
+        n <- m as uint64;
+        hops += 1;
+    }
+    $ret false;
+}
+
+$fn:"builtins_exc_equal"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
