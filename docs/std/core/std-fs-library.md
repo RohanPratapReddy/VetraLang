@@ -1025,3 +1025,21 @@ $bench: "read_at_4k_random"(iterations: 100, warmup: 10) {
     for (i in 0..10000) { black_box(f.read_at((i * 7919u64 % 65536u64) * 4096u64, &mut b).await_blocking_in_test()); }
 }
 ```
+
+---
+
+## 12.7 Additional Python-parity names (add-only: `pathlib`, `shutil`, `tempfile`, `glob`)
+
+| Python | Vetra | Signature | X | Notes |
+| :--- | :--- | :--- | :-: | :--- |
+| `pathlib.Path.iterdir` | `PathBuf::iterdir` | `() -> $handle[Result[$iter[PathBuf], FsError]]` | A | child paths (not `DirEntry`); order unspecified; alias of `read_dir` mapped to paths |
+| `shutil.copymode` | `copymode` | `(str src, str dst, bool follow_symlinks <- true) -> $handle[Result[$void, FsError]]` | A | permission bits only |
+| `shutil.copystat` | `copystat` | `(str src, str dst, bool follow_symlinks <- true) -> $handle[Result[$void, FsError]]` | A | mode, atime/mtime (ns), flags, xattrs where available |
+| `shutil.get_terminal_size` | `get_terminal_size` | `(TerminalSize fallback <- TerminalSize { columns: 80u, lines: 24u }) -> TerminalSize` | C | honours `COLUMNS`/`LINES`, then tty query, then fallback |
+| `shutil.ignore_patterns` | `ignore_patterns` | `(&$list[str] patterns) -> IgnoreFn` | C | `$typedef: IgnoreFn <- Fn[(str dir, &$list[str] names) -> $set[str]]`; matches with `fnmatch`; used by `copytree_with` via `CopyOptions.ignore` |
+| `tempfile.gettempprefix` | `gettempprefix` | `() -> str` | C | `"tmp"`; `gettempprefixb() -> $buf[u8]` |
+| `glob.iglob` | `iglob` | `(str pattern, Option[str] root_dir <- $none, bool recursive <- false, bool include_hidden <- false) -> $iter[Result[str, FsError]]` | A | lazy form of `GlobMatcher::expand`; same grammar and case rule |
+| `glob.has_magic` | `has_magic` | `(str s) -> bool` | C | true if `*`, `?`, `[` present |
+| `glob.translate` | `glob_translate` | `(str pat, bool recursive <- false, bool include_hidden <- false, Option[&$list[str]] seps <- $none) -> string` | C | path-aware translation to regex source (unlike `GlobMatcher::translate`, which is the `fnmatch.translate` form); `**` spans separators only when `recursive` |
+
+Error mapping: all return `FsError`; no new codes. Tests: `iterdir` vs `read_dir` set equality; `copymode/copystat` round trip on a temp file (mode, mtime_ns equal); `ignore_patterns` filter on `copytree_with`; `iglob` laziness (first result before the walk ends); `has_magic` truth table; `glob_translate` golden strings for `*.txt`, `**/a?`, hidden rules; `get_terminal_size` fallback when no tty.

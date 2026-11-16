@@ -1009,3 +1009,42 @@ $bench: "shm_try_send_try_recv_64b"(iterations: 100, warmup: 10) {
     ch.unlink().unwrap();
 }
 ```
+
+---
+
+# 16. ADDITIONAL PYTHON-PARITY NAMES (add-only: `subprocess`, `signal`, `multiprocessing`)
+
+```vetra
+# subprocess: classes (data + methods)
+$struct: CompletedProcess {                       # subprocess.CompletedProcess
+    $field: $list[str] args; $field: i32 returncode; $field: Option[$buf[u8]] stdout; $field: Option[$buf[u8]] stderr;
+    $fn:"check_returncode"() -> Result[$void, CalledProcessError];                    # COMPUTE
+}
+$struct: CalledProcessError {                     # subprocess.CalledProcessError; implements Error; carries ProcessError::NonZeroExit
+    $field: i32 returncode; $field: $list[str] cmd; $field: Option[$buf[u8]] output; $field: Option[$buf[u8]] stderr;
+    $fn:"stdout"() -> Option[$buf[u8]];           # alias of `output`
+}
+$struct: TimeoutExpired {                         # subprocess.TimeoutExpired; carries ProcessError::TimedOut
+    $field: $list[str] cmd; $field: u64 timeout_ns; $field: Option[$buf[u8]] output; $field: Option[$buf[u8]] stderr;
+}
+# subprocess: functions
+$fn:"check_call"(&$list[str] argv, Option[u64] timeout_ns <- $none) -> $handle[Result[i32, CalledProcessError]];     # ASYNC: runs, inherits stdio, Err on non-zero
+$fn:"getoutput"(str cmd) -> $handle[Result[str, ProcessError]];                  # ASYNC: shell string, stdout+stderr, trailing newline stripped (CLI edge only, like run)
+$fn:"getstatusoutput"(str cmd) -> $handle[Result[(i32, str), ProcessError]];     # ASYNC: (status, output)
+# ChildProcess method (add)
+#   $fn:"communicate"(Option[&$buf[u8]] input <- $none, Option[u64] timeout_ns <- $none) -> $handle[Result[(Option[$buf[u8]], Option[$buf[u8]]), ProcessError]];
+#       writes `input` to stdin, reads stdout/stderr to EOF concurrently (no pipe deadlock), waits; on timeout Err(TimeoutExpired) and the child is NOT killed (caller decides)
+# signal
+$fn:"getsignal"(i32 sig) -> Result[SignalDisposition, ProcessError];             # COMPUTE: Default | Ignore | Handler (SIG_DFL / SIG_IGN / installed)
+$enum: SignalDisposition : u8 { Default = 0, Ignore = 1, Handler = 2 }
+$fn:"set_wakeup_fd"(i32 fd, bool warn_on_full_buffer <- true) -> Result[i32, ProcessError];   # COMPUTE: signal number byte is written to fd by the top-half; returns previous fd (-1 none); fd must be non-blocking
+# multiprocessing
+$fn:"cpu_count"() -> Option[u32];                                                # COMPUTE: logical CPUs (same value as os::cpu_count)
+$fn:"set_start_method"(StartMethod m, bool force <- false) -> Result[$void, ProcessError];   # ERR_PROC_ALREADY_SET unless force
+$enum: StartMethod : u8 { Spawn = 0, Fork = 1, Forkserver = 2 }                  # Vetra default Spawn; Fork gated by the fork-safety rule
+$fn:"freeze_support"() -> void;                                                  # COMPUTE: no-op on all targets except frozen Windows executables (child re-entry check)
+```
+
+Mapping: `subprocess.CompletedProcess` is the return of the existing `run` family (`Command::run_completed`); `check_output` = `Command::output` + `check_returncode`. The error variants reuse `ProcessError` (`NonZeroExit`, `TimedOut`); the structs above are the payload views. `ERR_PROC_ALREADY_SET` is PENDING in the `ProcessError` band (`E10101..E10130`; number to be assigned within the band).
+
+Tests: `check_call` Err carries return code; `getoutput`/`getstatusoutput` strip rules and combined stderr; `communicate` with large stdin and large stdout (no deadlock) and timeout not killing the child; `getsignal` after `signal_stream` install vs default; `set_wakeup_fd` receives the byte on `SIGUSR1` (non-blocking fd required, blocking fd rejected); `cpu_count` equals `os::cpu_count`; `set_start_method` twice errors unless forced.

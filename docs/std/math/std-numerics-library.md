@@ -1300,3 +1300,18 @@ The x86-64 fences of snippet 14 (`vetra_fma_f64`, `vetra_frexp_f64`, `vetra_ldex
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `quadrature_rule` (nodes, weights) | family, n | rule | `BadOrder` | adaptive | [integral P07.C14](../../adv-math-calc/calculus/integral/integrals.md) |
 | `sum_numeric`, `extrapolate_limit` | term | value + error | `NoConvergence` | Richardson | [discrete-sums](../../adv-math-calc/discrete/calculus/discrete-sums/discrete-summation.md) |
+
+# ADDENDUM (add-only): PYTHON `random` DISTRIBUTION HELPERS
+
+Missing Python `random` functions, mapped onto the engines and distribution classes above. All sample through `&mut Gen`; float results require the float gate. Error type `NumericsError`; new names PENDING numbers.
+
+| Python | Vetra signature | Notes |
+| :--- | :--- | :--- |
+| `expovariate(lambd)` | `expo_variate[Gen](f64 lambd, &mut Gen g) -> Result[f64, NumericsError]` | `lambd == 0`: `ERR_NUMERICS_BAD_PARAM` (PENDING number); negative lambda gives negative values as Python |
+| `gammavariate(alpha, beta)` | `gamma_variate[Gen](f64 alpha, f64 beta, &mut Gen g) -> Result[f64, NumericsError]` | `alpha <= 0` or `beta <= 0`: `ERR_NUMERICS_BAD_PARAM`; Marsaglia-Tsang for `alpha >= 1`, Ahrens-Dieter below |
+| `lognormvariate(mu, sigma)` | `lognorm_variate[Gen](f64 mu, f64 sigma, &mut Gen g) -> f64` | `exp(normal_variate)` |
+| `normalvariate(mu, sigma)` | `normal_variate[Gen](f64 mu, f64 sigma, &mut Gen g) -> f64` | Kinderman-Monahan ratio method (distinct from `gauss`, which caches the second value) |
+| `weibullvariate(alpha, beta)` | `weibull_variate[Gen](f64 alpha, f64 beta, &mut Gen g) -> Result[f64, NumericsError]` | scale `alpha`, shape `beta` (reverse of C++ `WeibullDist`), inversion method |
+| `binomialvariate(n, p)` | `binomial_variate[Gen](uint64 n, f64 p, &mut Gen g) -> Result[uint64, NumericsError]` | `p` outside [0,1]: `ERR_NUMERICS_BAD_PARAM`; BTRS for `n*p >= 10`, inversion below |
+
+Tests: fixed-seed known first values per engine; sample mean/variance within 4 sigma over 100000 draws; parameter errors.

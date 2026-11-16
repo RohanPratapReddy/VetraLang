@@ -565,3 +565,92 @@ $bench: "itertools_product_3x1000"(iterations: 20, warmup: 2) {
     black_box(n);
 }
 ```
+
+---
+
+# ADDENDUM: `enum`, `contextlib`, `abc` PUBLIC-NAME CHECKLIST (add-only)
+
+Named gaps: `global_enum`, `ContextDecorator`, `abstractproperty`. The rest are listed so the checklist is complete; names already documented above need no change.
+
+## C.1 enum
+
+| Python | Vetra | St | Notes |
+| :--- | :--- | :-: | :--- |
+| `Enum IntEnum StrEnum Flag IntFlag ReprEnum` | `$enum`, `IntEnum`, `StrEnum`, `Flag`, `IntFlag`, `ReprEnum` | B | section 3 |
+| `EnumType`, `EnumMeta` | `$typeid` of an enum | S | members iterate at compile time |
+| `EnumDict` | `EnumBuilder` | S | compile-time member table used by `$@derive` helpers |
+| `auto` | `auto_value` | B | |
+| `unique` | `$@unique` | B | duplicate values: `ERR_FUNC_ENUM_DUPLICATE` |
+| `member`, `nonmember` | `$attr member`, `$attr nonmember` | B | |
+| `property` (enum) | `$attr enum_property` | B | |
+| `verify`, `EnumCheck` (`CONTINUOUS NAMED_FLAGS UNIQUE`) | `$@verify(check)`, `EnumCheck` enum | B | |
+| `FlagBoundary` (`STRICT CONFORM EJECT KEEP`) | `FlagBoundary` enum | B | |
+| `global_enum` | `$@global_enum` | missing | exports members into the enclosing namespace; name clash is `ERR_FUNC_GLOBAL_ENUM_CLASH` |
+| `global_enum_repr`, `global_flag_repr`, `global_str` | `global_enum_repr global_flag_repr global_str` | missing | repr/str helpers used with `global_enum` |
+| `show_flag_values` | `show_flag_values(Flag f) -> $list[uint64]` | missing | single-bit values of a flag value |
+| `pickle_by_global_name`, `pickle_by_enum_name` | `serialize_by_global_name`, `serialize_by_member_name` | S | std-serialization hooks |
+
+## C.2 contextlib
+
+| Python | Vetra | St | Notes |
+| :--- | :--- | :-: | :--- |
+| `AbstractContextManager`, `AbstractAsyncContextManager` | traits `ContextManager`, `AsyncContextManager` | B | |
+| `ContextDecorator` | `$attr context_decorator` / `ContextDecorator` trait | missing | a context manager usable as a function wrapper: each call runs inside `enter`/`exit`; method `recreate() -> Self` |
+| `AsyncContextDecorator` | `AsyncContextDecorator` | missing | async form |
+| `contextmanager`, `asynccontextmanager` | `$@context_manager`, `$@async_context_manager` | B | |
+| `closing`, `aclosing` | `closing`, `aclosing` | B | |
+| `nullcontext` | `null_context` | B | |
+| `suppress` | `suppress` | B | |
+| `redirect_stdout`, `redirect_stderr` | `redirect_stdout`, `redirect_stderr` | B | |
+| `chdir` | `change_dir` | B | |
+| `ExitStack`, `AsyncExitStack` | `ExitStack`, `AsyncExitStack` | B | `enter_context push callback pop_all close` (+ async forms) |
+
+## C.3 abc
+
+| Python | Vetra | St | Notes |
+| :--- | :--- | :-: | :--- |
+| `ABC`, `ABCMeta` | `$trait` with required methods | S | abstractness is a compile-time check |
+| `abstractmethod` | required `$method` (no body) | B | |
+| `abstractclassmethod`, `abstractstaticmethod` | required associated function | B | deprecated forms; same |
+| `abstractproperty` | required `$property` | missing | deprecated in Python; maps to a trait getter |
+| `get_cache_token` | `abstract_cache_token() -> uint64` | S | constant: no runtime registration |
+| `update_abstractmethods` | none | O | classes are closed at compile time |
+| `register` | `$impl Trait for Type` | B | virtual subclass = explicit impl |
+
+New error names (PENDING numbers in `FunctoolsError`): `ERR_FUNC_GLOBAL_ENUM_CLASH`, `ERR_FUNC_DECORATOR_NOT_REENTRANT`.
+
+Tests: `global_enum` export visible, clash fails, `show_flag_values` for combined flags, `ContextDecorator` wraps ten calls with ten enter/exit pairs, trait with unimplemented required method fails to compile.
+
+---
+
+# ADDENDUM: `inspect` PUBLIC-NAME CHECKLIST (add-only)
+
+Named gaps: `getdoc`, `getmodule`, `getmro`, `cleandoc`, `getsourcelines`, `getcallargs`, `getclosurevars`. Signatures:
+
+| Python | Vetra | St | Notes |
+| :--- | :--- | :-: | :--- |
+| `getdoc(object)` | `getdoc[T](&T item) -> Option[str]` | missing | doc comment of the item, cleaned; inherits from the trait or base when absent |
+| `getcomments(object)` | `getcomments[T](&T item) -> Option[str]` | missing | leading `#` comment block |
+| `cleandoc(doc)` | `cleandoc(str doc) -> str` | missing | strips common indentation and blank edges, `COMPUTE` |
+| `getmodule(object)` | `getmodule[T](&T item) -> Option[ModuleRef]` | missing | defining module via `$typeid` |
+| `getmro(cls)` | `getmro[T]() -> slice[$typeid]` | missing | `$comptime`: linearized base list, self first |
+| `getsourcelines(object)` | `getsourcelines[T](&T item) -> Result[(slice[str], uint64), FunctoolsError]` | missing | lines and start line; needs source retention, else `ERR_FUNC_NO_SOURCE` |
+| `getsource`, `getsourcefile`, `findsource` | `getsource`, `getsourcefile`, `findsource` | missing | `findsource` returns `(slice[str], uint64)` |
+| `getcallargs(func, *args, **kwds)` | `getcallargs[F](args: ...Value, kwargs: map[str, Value]) -> Result[map[str, Value], FunctoolsError]` | missing | binds like a call, defaults applied; `ERR_FUNC_BIND_FAILED` |
+| `getclosurevars(func)` | `getclosurevars[F]() -> ClosureVars` | missing | `$struct ClosureVars { map[str, Value] nonlocals; map[str, Value] globals; map[str, Value] builtins; slice[str] unbound }` |
+| `getfullargspec`, `getargs`, `formatargvalues` | `getfullargspec[F]() -> FullArgSpec`, `getargs`, `formatargvalues` | missing | `FullArgSpec { args varargs varkw defaults kwonlyargs kwonlydefaults annotations }` |
+| `getattr_static`, `getmembers_static` | `getattr_static`, `getmembers_static` | missing | no descriptor/dunder invocation |
+| `getmembers(object, predicate)` | `getmembers` | B | see section 6.2 |
+| `getgeneratorstate`, `getcoroutinestate`, `getasyncgenstate` | same snake names; `GeneratorState`: `CREATED RUNNING SUSPENDED CLOSED` | missing | |
+| `getgeneratorlocals`, `getcoroutinelocals` | same | missing | snapshot map |
+| `getframeinfo`, `getouterframes`, `getinnerframes`, `trace`, `getlineno` | same names; `Traceback`/`FrameInfo` structs | missing | `FrameInfo { frame filename lineno function code_context index positions }` |
+| `unwrap(func, stop)` | `unwrap[F](Option[Fn] stop) -> F` | missing | follows `wrapped` links |
+| `get_annotations`, `formatannotation`, `formatannotationrelativeto` | same | missing | |
+| `signature`, `Signature`, `Parameter`, `BoundArguments`, `Signature.replace/bind/bind_partial/from_callable` | `Signature::replace`, `bind`, `bind_partial`, `from_callable` | missing | `Parameter::replace`; `Parameter.empty`, `Signature.empty` |
+| predicates `isabstract isasyncgen isasyncgenfunction isawaitable isbuiltin iscode iscoroutine isdatadescriptor isframe isgenerator isgeneratorfunction isgetsetdescriptor ismemberdescriptor ismethoddescriptor ismethodwrapper isroutine istraceback markcoroutinefunction` | same snake names (`is_abstract`, `is_async_gen`, ...) returning `bool` | missing | `is_*` forms; Python-spelled aliases kept |
+| `CO_*` flags, `TPFLAGS_IS_ABSTRACT`, `BufferFlags` | `CodeFlags` enum, `ABSTRACT_FLAG`, `BufferFlags` | missing | consts |
+| `ClosureVars`, `Arguments`, `Attribute`, `ArgInfo`, `FrameInfo`, `Traceback`, `ClassFoundException`, `EndOfBlock`, `BlockFinder` | `ClosureVars Arguments Attribute ArgInfo FrameInfo Traceback` structs; others O | missing | `Attribute { name kind defining_class object }` |
+
+New error names (PENDING numbers in `FunctoolsError`): `ERR_FUNC_NO_SOURCE`, `ERR_FUNC_BIND_FAILED`.
+
+Tests: `cleandoc` on indented doc, `getmro` order, `getcallargs` defaults and a bad call, `getclosurevars` split, `getsourcelines` start line, `unwrap` chain, generator state transitions.

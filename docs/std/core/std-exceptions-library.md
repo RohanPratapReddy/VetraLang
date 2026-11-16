@@ -482,3 +482,24 @@ $bench: "throw_catch_depth_10"(iterations: 1000, warmup: 100) {
     $try { thrower_at_depth(10); } $catch (LogicError e) { black_box(e.what()); }
 }
 ```
+
+---
+
+# ADDENDUM: PYTHON EXCEPTION HIERARCHY PARITY (add-only)
+
+The full per-class checklist (every Python builtin exception and warning, aliases, Vetra name and parent) lives in [`std-builtins-ref-library.md`](std-builtins-ref-library.md) section 5. This addendum records what this library adds.
+
+New classes (add-only; parents as in the checklist):
+
+| Class | Parent | Notes |
+| :--- | :--- | :--- |
+| `RoutineExit`, `InterruptSignal`, `ProcessExit { int32 code }` | `Exception` | the three non-error `BaseException` direct children; `$catch (Exception)` still catches them unless the handler is `$catch_error` (error-only) |
+| `KeyNotFound { key }`, `MemberError { name }`, `DanglingRefError`, `InternalError`, `StackDepthError { limit }`, `RuntimeFinalizationError`, `BufferError`, `EofError`, `NotImplementedError`, `StopIteration { value }`, `StopAsyncIteration` | per checklist | |
+| `OSError` family: `WouldBlock { characters_written }`, `ChildProcessError`, `ConnectionError`, `BrokenPipeError`, `ConnectionAbortedError`, `ConnectionRefusedError`, `ConnectionResetError`, `FileExistsError`, `FileNotFoundError`, `InterruptedError`, `IsADirectoryError`, `NotADirectoryError`, `PermissionError`, `ProcessLookupError`, `TimeoutError` | `SystemError` (alias of Python `OSError`) | each selected by `Errc` through `from_errno(int32 e) -> Exception` |
+| `UnicodeError`, `UnicodeDecodeError`, `UnicodeEncodeError`, `UnicodeTranslateError` | `ValueError` | attributes `encoding object start end reason` |
+| `SyntaxError`, `IndentationError`, `TabError` | `Exception` | attributes `msg filename lineno offset text end_lineno end_offset` |
+| `Warning` and eleven subclasses | `Exception` | `BytesWarning DeprecationWarning EncodingWarning FutureWarning ImportWarning PendingDeprecationWarning ResourceWarning RuntimeWarning SyntaxWarning UnicodeWarning UserWarning` |
+
+`Exception` Python parity attributes: `args -> arguments() -> slice[str]`, `add_note(str) -> void`, `notes() -> slice[str]`, `with_traceback(Backtrace) -> &Exception`, `cause()`, `context()`, `suppress_context() -> bool` (chain accessors over the nested-exception model). `ExceptionGroup` parity: `derive(slice[ExceptionPtr] members) -> ExceptionGroup`, `message() -> str`, `exceptions() -> slice[ExceptionPtr]`; `BaseExceptionGroup` is the same class (decision: one group class, since `Exception` is the root). Aliases: `IOError`, `EnvironmentError`, `WindowsError` = `SystemError`.
+
+Tests: hierarchy walk over the checklist, `from_errno` for each OS subclass, `add_note`/`notes` order, `ExceptionGroup::split` with nested groups, alias identity.

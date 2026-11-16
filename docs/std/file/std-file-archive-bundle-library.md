@@ -668,3 +668,18 @@ $export: {
     $stmac:  { archive_zipslip_guarded_extract_fsm }
 }
 ```
+
+---
+
+# ADDENDUM: `zipapp` (add-only)
+
+Python `zipapp` builds an executable archive. Vetra form: a runnable bundle with an entry unit, loaded by `BundleImporter` (see `std-import-system-library.md`). Variables: none public (`ZipAppError` is the only class).
+
+| Python | Vetra signature | Notes |
+| :--- | :--- | :--- |
+| `create_archive(source, target, interpreter, main, filter, compressed)` | `create_archive(str source, Option[str] target, Option[str] interpreter, Option[str] main, Option[Fn[(str) -> bool]] filter, bool compressed) -> $handle[Result[str, ArchiveError]]` | source is a directory or bundle; `main` is `pkg.mod:fn`, generates the entry unit; returns target path; `ERR_ARCHIVE_ZIPAPP_NO_MAIN` if no entry unit; shebang from `interpreter` written as header line |
+| `get_interpreter(archive)` | `get_interpreter(str archive) -> $handle[Result[Option[str], ArchiveError]]` | reads shebang header |
+| `ZipAppError` | `ArchiveError::ERR_ARCHIVE_ZIPAPP_NO_MAIN` | new name, number PENDING |
+| `main(args)`, `MAIN_TEMPLATE`, `shebang_encoding` | none | CLI/internal; out of scope |
+
+Tests: create from a fixture directory with `main`, run through `run_path`, shebang round trip with `get_interpreter`, missing entry fails, `filter` excludes a file, `compressed` smaller than stored.

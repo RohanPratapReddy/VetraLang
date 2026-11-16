@@ -980,3 +980,53 @@ A program that links the C runtime can reach a real `printf`; the freestanding s
 | callee spill | prologue stores `rdi`-`r9` and (when `al != 0`) `xmm0`-`xmm7` into the 176-byte register save area | stores `rcx rdx r8 r9` into the home space, which makes arguments contiguous with the stack | stores `x0`-`x7` and `q0`-`q7` | none (already on the stack) | stores `a0`-`a7` below the stack arguments, contiguous |
 
 Consequence for the freestanding engine: on Win64, Apple arm64 and RISC-V the fixed-index walk is one contiguous array; on System V and AAPCS64 it is a register save area followed by an overflow area, so the tested x86-64 engine switches from the spill slot to `[rbp + 16]` at the fifth variadic value. A thunk that calls a foreign variadic function sets `al` (System V) or mirrors the double (Win64) itself; Vetra code never writes these registers. `Errc` mapping of a foreign `errno` follows clib section 9; no code is added here.
+
+---
+
+## 8.6 Additional Python-parity names (add-only: `errno`, `selectors`, `select`)
+
+### 8.6.1 `errno`
+
+```vetra
+$var:   $map[i32, str] errorcode;                       # errno.errorcode: errno number -> symbolic name ("ENOENT"); built from the `Errc` table, platform numbering
+$fn:"errno_name"(i32 code) -> Option[str];              # COMPUTE: lookup in errorcode
+$fn:"errno_code"(str name) -> Option[i32];              # COMPUTE: inverse ("EAGAIN" -> 11 on Linux)
+```
+Every `errno.E<NAME>` constant maps to the same-named `Errc` member (`ENOENT` -> `Errc::NoSuchFileOrDirectory`, registry code `E13000 + errno`, see [`std-exceptions-library.md`](std-exceptions-library.md) Section 4.1); constants the target lacks are absent from `errorcode`. Aliases with equal numbers (`EAGAIN`/`EWOULDBLOCK`, `EDEADLK`/`EDEADLOCK`, `ENOTSUP`/`EOPNOTSUPP` on Linux) resolve in `errorcode` to the canonical first name. `errno.errorcode` is read-only. Windows adds the `WSA*` aliases through the same table.
+
+### 8.6.2 `selectors`
+
+```vetra
+$class: "BaseSelector" {                                # abstract; trait `Selector`
+    $fn:"register"(i32 fd, u32 events, u64 data <- 0u) -> Result[SelectorKey, IoError];
+    $fn:"unregister"(i32 fd) -> Result[SelectorKey, IoError];
+    $fn:"modify"(i32 fd, u32 events, u64 data <- 0u) -> Result[SelectorKey, IoError];
+    $fn:"select"(Option[u64] timeout_ns <- $none) -> $handle[Result[$list[(SelectorKey, u32)], IoError]];     # ASYNC; ns primary; `select(Option[f64] timeout_sec)` stays behind the float gate
+    $fn:"close"() -> void;
+    $fn:"get_key"(i32 fd) -> Result[SelectorKey, IoError];
+    $fn:"get_map"() -> $map[i32, SelectorKey];
+}
+$class: "SelectSelector"  impl BaseSelector;            # select(2) / Winsock select; fd limit FD_SETSIZE
+$class: "PollSelector"    impl BaseSelector;            # poll(2); absent on Windows
+$class: "EpollSelector"   impl BaseSelector { $fn:"fileno"() -> i32; }          # Linux epoll
+$class: "DevpollSelector" impl BaseSelector { $fn:"fileno"() -> i32; }          # Solaris /dev/poll
+$class: "KqueueSelector"  impl BaseSelector { $fn:"fileno"() -> i32; }          # BSD / macOS kqueue
+# DefaultSelector (section 6.3) = the most efficient present: Epoll > Kqueue > Devpoll > Poll > Select
+$const: u32 EVENT_READ <- 1;  $const: u32 EVENT_WRITE <- 2;                     # already declared in Section 6.3
+```
+`SelectorKey` (existing) gains the attributes `fileobj` (the registered handle) and `data` as `user_data`; `events` is the registered mask.
+
+### 8.6.3 `select`
+
+```vetra
+$fn:"select"(&$list[i32] rlist, &$list[i32] wlist, &$list[i32] xlist, Option[u64] timeout_ns <- $none) -> $handle[Result[($list[i32], $list[i32], $list[i32]), IoError]];
+$class: "Poll" { $fn:"register"(i32 fd, u16 eventmask <- POLLIN | POLLPRI | POLLOUT) -> Result[$void, IoError]; $fn:"modify"(i32 fd, u16 eventmask) -> Result[$void, IoError]; $fn:"unregister"(i32 fd) -> Result[$void, IoError]; $fn:"poll"(Option[i64] timeout_ms <- $none) -> $handle[Result[$list[(i32, u16)], IoError]]; }     # select.poll()
+$class: "Epoll" { $fn:"new"(i32 sizehint <- -1, i32 flags <- 0) -> Result[Epoll, IoError]; $fn:"close"() -> void; $fn:"closed"() -> bool; $fn:"fileno"() -> i32; $fn:"fromfd"(i32 fd) -> Epoll; $fn:"register"(i32 fd, u32 eventmask <- EPOLLIN | EPOLLPRI | EPOLLOUT) -> Result[$void, IoError]; $fn:"modify"(i32 fd, u32 eventmask) -> Result[$void, IoError]; $fn:"unregister"(i32 fd) -> Result[$void, IoError]; $fn:"poll"(Option[u64] timeout_ns <- $none, i32 maxevents <- -1) -> $handle[Result[$list[(i32, u32)], IoError]]; }
+$class: "Devpoll" { same surface as Poll plus close/closed/fileno }                # Solaris only
+$class: "Kqueue" { $fn:"new"() -> Result[Kqueue, IoError]; $fn:"close"() -> void; $fn:"closed"() -> bool; $fn:"fileno"() -> i32; $fn:"fromfd"(i32 fd) -> Kqueue; $fn:"control"(&$list[Kevent] changelist, i32 max_events, Option[u64] timeout_ns <- $none) -> $handle[Result[$list[Kevent], IoError]]; }
+$struct: Kevent { u64 ident; i16 filter; u16 flags; u32 fflags; i64 data; u64 udata; }
+$alias: error <- IoError;                                # select.error
+```
+Constants (`u32`/`i16`, absent = `0`): `POLLIN POLLPRI POLLOUT POLLERR POLLHUP POLLNVAL POLLRDNORM POLLRDBAND POLLWRNORM POLLWRBAND POLLMSG POLLRDHUP`; `EPOLLIN EPOLLOUT EPOLLPRI EPOLLERR EPOLLHUP EPOLLET EPOLLONESHOT EPOLLEXCLUSIVE EPOLLRDHUP EPOLLRDNORM EPOLLRDBAND EPOLLWRNORM EPOLLWRBAND EPOLLMSG EPOLL_CLOEXEC`; `KQ_FILTER_READ KQ_FILTER_WRITE KQ_FILTER_AIO KQ_FILTER_VNODE KQ_FILTER_PROC KQ_FILTER_SIGNAL KQ_FILTER_TIMER`; `KQ_EV_ADD KQ_EV_DELETE KQ_EV_ENABLE KQ_EV_DISABLE KQ_EV_ONESHOT KQ_EV_CLEAR KQ_EV_SYSFLAGS KQ_EV_FLAG1 KQ_EV_EOF KQ_EV_ERROR`; `KQ_NOTE_DELETE KQ_NOTE_WRITE KQ_NOTE_EXTEND KQ_NOTE_ATTRIB KQ_NOTE_LINK KQ_NOTE_RENAME KQ_NOTE_REVOKE KQ_NOTE_EXIT KQ_NOTE_FORK KQ_NOTE_EXEC KQ_NOTE_PCTRLMASK KQ_NOTE_PDATAMASK KQ_NOTE_TRACK KQ_NOTE_CHILD KQ_NOTE_TRACKERR KQ_NOTE_LOWAT`; `PIPE_BUF`. Platform decision: `Epoll` Linux, `Kqueue`/`Kevent` BSD and macOS, `Devpoll` Solaris/illumos, `Poll` POSIX, `select` everywhere; an absent class is a registered not-implemented error `ERR_IO_UNSUPPORTED_PLATFORM` (PENDING number; carried as `IoCause::Unsupported`, `Errc::OperationNotSupported`). On the Vetra runtime these classes are thin wrappers; the async ring (`AsyncIoRing`) remains the preferred readiness path.
+
+Tests: `errorcode` round trip on every `Errc`; alias canonicalisation; selector register/modify/unregister/select on a pipe pair with each available implementation; `DefaultSelector` choice matches the priority list; `Poll` and `Epoll` `POLLIN` readiness and `EPOLLET` edge behaviour; `select` timeout expiry with empty lists; `Kqueue::control` add/delete on BSD/macOS (SKIP elsewhere).

@@ -1675,3 +1675,95 @@ $export: {
     TestingLibError
 }
 ```
+
+---
+
+# 28. PYTHON STANDARD LIBRARY PARITY ADDITIONS (`unittest`, `unittest.mock`, `doctest`) (add-only)
+
+Names not already mapped in Section 23.2 and Section 9.4. They live in the compatibility namespace `$std::testing::compat` (`TestCase` style API kept for source migration; native tests use sections 3 to 9). New failures use `TestingLibError` additions named below (numbers PENDING, request `R13-TEST-compat`).
+
+## 28.1 `unittest` classes
+
+| Python | Vetra | Signature or members |
+| :--- | :--- | :--- |
+| `TestSuite(tests=())`, `BaseTestSuite` | `TestSuite` `$cls` | `addTest` -> `add_test(Test t)`, `addTests` -> `add_tests(Test[] ts)`, `run(TestResult r, bool debug) -> TestResult`, `debug() -> $void`, `countTestCases() -> uint32` -> `count_test_cases`, `$iter`, `$call`, `_removeTestAtIndex` internal; class attribute `class_set_up_failed` internal |
+| `TestLoader` | `TestLoader` `$cls` | attrs `test_method_prefix` (`"test"`), `sort_test_methods_using` (`$fn(str, str) -> int32`), `suite_class`, `errors`; `loadTestsFromTestCase` -> `load_tests_from_test_case($type_id) -> TestSuite`, `loadTestsFromModule` -> `load_tests_from_module(ModuleRef, bool pattern_unused) -> TestSuite`, `loadTestsFromName` -> `load_tests_from_name(str name, Option[ModuleRef] m) -> Result[TestSuite, TestingLibError]`, `loadTestsFromNames` -> `load_tests_from_names(str[] names, Option[ModuleRef] m)`, `getTestCaseNames` -> `get_test_case_names($type_id) -> str[]`, `discover(start_dir, pattern="test*.py", top_level_dir=None) -> Result[TestSuite, TestingLibError]` (pattern default `"test*.vtra"`) |
+| `defaultTestLoader` | `default_test_loader` | `TestLoader` singleton |
+| `findTestCases`, `makeSuite`, `getTestCaseNames` | `find_test_cases`, `make_suite`, `get_test_case_names` | module functions (deprecated kept) |
+| `TestResult(stream=None, descriptions=None, verbosity=None)` | `TestResult` `$cls` | attrs `failfast`, `failures`, `errors`, `testsRun` -> `tests_run`, `skipped`, `expectedFailures` -> `expected_failures`, `unexpectedSuccesses` -> `unexpected_successes`, `shouldStop` -> `should_stop`, `buffer`, `tb_locals`, `collectedDurations` -> `collected_durations`; methods `printErrors`, `startTest`, `stopTest`, `startTestRun`, `stopTestRun`, `addError`, `addFailure`, `addSubTest`, `addSuccess`, `addSkip`, `addExpectedFailure`, `addUnexpectedSuccess`, `addDuration`, `wasSuccessful`, `stop` (snake_case: `print_errors`, `start_test`, ... `was_successful`) |
+| `TextTestResult` | `TextTestResult` `$cls` | `separator1` (`"=" * 70`), `separator2` (`"-" * 70`), `getDescription` -> `get_description(Test t)`, `printErrorList` -> `print_error_list(str flavour, (Test, str)[] errors)` |
+| `TextTestRunner(stream=None, descriptions=True, verbosity=1, failfast=False, buffer=False, resultclass=None, warnings=None, *, tb_locals=False, durations=None)` | `TextTestRunner` `$cls` | attrs `resultclass`, `stream`, `descriptions`, `verbosity`, `failfast`, `buffer`, `tb_locals`, `warnings`, `durations`; `_makeResult` -> `make_result()`, `run(Test t) -> TestResult`, `printDurations` -> `print_durations(TestResult r)`; `_WritelnDecorator` internal |
+| `TestProgram` / `main` | `TestProgram` `$cls`, `main` | `main` is alias of `TestProgram`; attrs `module`, `argv`, `defaultTest`, `testRunner`, `testLoader`, `exit`, `verbosity`, `failfast`, `catchbreak`, `buffer`, `progName`, `warnings`, `testNamePatterns`, `tb_locals`, `durations`, `result`; methods `usageExit`, `parseArgs`, `createTests`, `runTests` (snake_case); options `-v -q --locals -f -c -b -k --durations`, `-s -p -t` discovery |
+| `TestCase(methodName='runTest')` | `TestCase` `$cls` | attrs `failureException` -> `failure_exception`, `longMessage` -> `long_message` (default true), `maxDiff` -> `max_diff` (default 640), `_testMethodName`, `_testMethodDoc`; methods `setUp`, `tearDown`, `setUpClass`, `tearDownClass`, `run(Option[TestResult] r)`, `__call__` -> `$call`, `skipTest(reason)`, `debug()`, `subTest(msg, **params)` (scoped guard), `id()`, `shortDescription()`, `countTestCases()`, `defaultTestResult()`, `addCleanup(fn, *args, **kw)`, `enterContext(cm)`, `doCleanups()`, `addClassCleanup`, `enterClassContext`, `doClassCleanups`, `addTypeEqualityFunc(type, fn)`, `fail(msg)`, `assertEqual`, `assertNotEqual`, `assertTrue`, `assertFalse`, `assertIs`, `assertIsNot`, `assertIsNone`, `assertIsNotNone`, `assertIn`, `assertNotIn`, `assertIsInstance`, `assertNotIsInstance`, `assertAlmostEqual`, `assertNotAlmostEqual`, `assertGreater`, `assertGreaterEqual`, `assertLess`, `assertLessEqual`, `assertRegex`, `assertNotRegex`, `assertCountEqual`, `assertSequenceEqual`, `assertListEqual`, `assertTupleEqual`, `assertSetEqual`, `assertDictEqual`, `assertMultiLineEqual`, `assertRaises`, `assertRaisesRegex`, `assertWarns`, `assertWarnsRegex`, `assertLogs`, `assertNoLogs`, `assertDictContainsSubset` (removed, not provided), deprecated aliases `assertEquals` etc. (not provided; `ERR_TESTING_COMPAT_REMOVED_ALIAS`); all in snake_case (`assert_equal`, `assert_raises_regex`, ...) |
+| `FunctionTestCase(testFunc, setUp=None, tearDown=None, description=None)` | `FunctionTestCase` `$cls` | `run_test`, `id`, `short_description` |
+| `IsolatedAsyncioTestCase` | `AsyncTestCase` `$cls` | `asyncSetUp`, `asyncTearDown`, `addAsyncCleanup`, `enterAsyncContext`, `loop_factory` -> async variants run on one `$routine` scope |
+| `_Outcome`, `_ShouldStop`, `_UnexpectedSuccess`, `_SubTest`, `_AssertRaisesContext`, `_AssertWarnsContext`, `_AssertLogsContext`, `_CapturingHandler`, `_BaseTestCaseContext`, `_AssertRaisesBaseContext`, `_ModuleCleanup`... | internal, except context objects `RaisesContext` (`exception`, `$enter`, `$exit`), `WarnsContext` (`warning`, `warnings`, `filename`, `lineno`), `LogsContext` (`records`, `output`) |
+
+## 28.2 `unittest` functions, decorators, constants, exceptions
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `skip(reason)`, `skipIf(cond, reason)`, `skipUnless(cond, reason)`, `expectedFailure` | `skip`, `skip_if`, `skip_unless`, `expected_failure` | `$dec` forms; map to `@ignore`, `@skip_if`, `@xfail` |
+| `SkipTest` | `SkipTest` `$struct { str reason }` | raised by `skip_test`; also `_ShouldStop` internal |
+| `addModuleCleanup`, `doModuleCleanups`, `enterModuleContext` | `add_module_cleanup`, `do_module_cleanups`, `enter_module_context` | |
+| `setUpModule`, `tearDownModule` | `set_up_module`, `tear_down_module` | module hooks |
+| `load_tests(loader, tests, pattern)` | `load_tests` | protocol hook |
+| `registerResult(result)`, `removeResult(result)`, `removeHandler(method=None)`, `installHandler()` | `register_result`, `remove_result`, `remove_handler`, `install_handler` | SIGINT: first interrupt stops the run after the current test, second raises `ERR_TESTING_INTERRUPTED` |
+| `unittest.util`: `safe_repr`, `strclass`, `sorted_list_difference`, `unorderable_list_difference`, `three_way_cmp`, `_common_shorten_repr`, `_count_diff_all_purpose`, `_count_diff_hashable`, `_Mismatch`, `_MAX_LENGTH`, `_PLACEHOLDER_LEN`, `_MIN_BEGIN_LEN`, `_MIN_END_LEN`, `_MIN_COMMON_LEN`, `_MIN_DIFF_LEN` | `safe_repr`, `strclass`, `sorted_list_difference`, `unorderable_list_difference`, `three_way_cmp`, `common_shorten_repr`, `Mismatch`, and the five numeric constants as `MAX_LENGTH` etc. | |
+| `__unittest` frame marker | `$test_internal` attribute hides frames from failure traces | |
+| `IsolatedAsyncioTestCase` | above | |
+| `unittest.case.DIFF_OMITTED`, `unittest.util.*` | `DIFF_OMITTED` | `str` constant |
+
+## 28.3 `unittest.mock` additions
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `PropertyMock(*args, **kwargs)` | `PropertyMock` `$cls` | `$call(Option[Any] value) -> Any` (set when value given, get otherwise); installed on the type, `$get`/`$set` forwarders (`_get_child_mock`, `__get__`, `__set__`) |
+| `Mock`, `NonCallableMock`, `MagicMock`, `NonCallableMagicMock`, `AsyncMock`, `ThreadingMock` | `Mock`, `NonCallableMock`, `MagicMock`, `NonCallableMagicMock`, `AsyncMock`, `ThreadingMock` | attrs `return_value`, `side_effect`, `called`, `call_count`, `call_args`, `call_args_list`, `mock_calls`, `method_calls`, `await_count`, `await_args`, `await_args_list`, `await_count`; methods `assert_called`, `assert_not_called`, `assert_called_once`, `assert_called_with`, `assert_called_once_with`, `assert_any_call`, `assert_has_calls`, `assert_awaited`, `assert_awaited_once`, `assert_awaited_with`, `assert_awaited_once_with`, `assert_any_await`, `assert_has_awaits`, `assert_not_awaited`, `reset_mock(visited=None, *, return_value=False, side_effect=False)`, `mock_add_spec(spec, spec_set=False)`, `attach_mock(mock, attribute)`, `configure_mock(**kw)`, `_mock_add_spec`, `_get_child_mock`; constructor args `spec, side_effect, return_value, wraps, name, spec_set, unsafe, **kwargs`; `ThreadingMock`: `wait_until_called(timeout)`, `wait_until_any_call_with(*args, **kw)`, `DEFAULT_TIMEOUT`; unsafe attributes `assert*`, `assret*` guard `ERR_TESTING_MOCK_UNSAFE_ATTR` |
+| `patch(target, new=DEFAULT, spec=None, create=False, spec_set=None, autospec=None, new_callable=None, **kwargs)` | `patch` | scoped guard or `$dec`; patching is by explicit seam handle (Section 9.4), string targets resolved through the module table; `patch.object`, `patch.dict(in_dict, values=(), clear=False, **kwargs)`, `patch.multiple(target, spec=None, create=False, spec_set=None, autospec=None, new_callable=None, **kwargs)`, `patch.stopall()`, `patch.TEST_PREFIX` (`"test"`); class `_patch` -> `Patcher` with `start()`, `stop()`, `$enter`, `$exit`, `copy()`, `decorate_callable`, `decorate_class`, `decorate_async_callable`, `attribute_name`, `additional_patchers`; `_patch_dict` -> `DictPatcher` with `start`, `stop`, `$enter`, `$exit` |
+| `call`, `_Call` | `call`, `Call` `$cls` | `Call(value=(), name='', parent=None, two=False, from_kall=True)`; `call_list()`, `$call` chaining, `$eq`, attrs `args`, `kwargs` (`Call.args`, `Call.kwargs`), `$index` tuple compat |
+| `ANY` | `ANY` | equals everything |
+| `DEFAULT` | `DEFAULT` | sentinel |
+| `sentinel` | `sentinel` | `_SentinelObject(name)`, `_Sentinel` -> `SentinelObject`, `Sentinel` with `$get_member` creating unique named objects |
+| `create_autospec(spec, spec_set=False, instance=False, _parent=None, _name=None, *, unsafe=False, **kwargs)` | `create_autospec` | `(Any spec, bool spec_set, bool instance, bool unsafe, ...) -> Mock` signature checked against the type table |
+| `mock_open(mock=None, read_data='')` | `mock_open` | `(Option[Mock] mock, str|bytes read_data) -> MagicMock` supports `read`, `readline`, `readlines`, `write`, iteration, context manager |
+| `seal(mock)` | `seal` | `(Mock m) -> $void`; further attribute creation `ERR_TESTING_MOCK_SEALED` |
+| `FILTER_DIR` | `FILTER_DIR` | `bool` |
+| `_ANY`, `_CallList`, `_MockIter`, `_AsyncIterator`, `_AwaitEvent`, `_ANY` | `AnyMatcher`, `CallList` (`$contains` subsequence test, `$repr`), others internal |
+| magic methods table `_magics`, `_non_defaults`, `_calculate_return_value`, `_side_effect_methods`, `MagicProxy`, `MagicMixin`, `_all_magics`, `_all_sync_magics`, `_async_method_magics`, `_async_magics`, `_non_defaults`, `_unsupported_magics` | `MAGIC_METHODS` (`str[]`), `NON_DEFAULT_MAGICS`, `MagicProxy` | operator hooks `$add`, `$eq`, `$iter`, `$contains`, `$len`, `$hash`, `$repr`, `$str`, `$bool`, `$enter`, `$exit` etc. with sensible defaults; unsupported `$new`, `$init`, `$get_member` |
+| `mock.call_args.args` etc. | `call_args.args`, `.kwargs` | |
+| `iscoroutinefunction`, `_is_async_func` | `is_routine_function` | |
+| `_must_skip`, `_check_sig`, `_set_signature`, `_copy_func_details`, `_setup_func`, `_setup_async_mock`, `_callable`, `_is_list`, `_instance_callable`, `_get_signature_object` | internal | |
+| `mock.__version__`, `__all__` | `LIBRARY_VERSION`, export list | |
+
+## 28.4 `doctest`
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| flags: `OPTIONFLAGS_BY_NAME`, `DONT_ACCEPT_TRUE_FOR_1`, `DONT_ACCEPT_BLANKLINE`, `NORMALIZE_WHITESPACE`, `ELLIPSIS`, `SKIP`, `IGNORE_EXCEPTION_DETAIL`, `COMPARISON_FLAGS`, `REPORT_UDIFF`, `REPORT_CDIFF`, `REPORT_NDIFF`, `REPORT_ONLY_FIRST_FAILURE`, `FAIL_FAST`, `REPORTING_FLAGS`, `register_optionflag(name) -> uint32` | same names, `uint32` bit constants (`DOC_` prefix not needed); `OPTIONFLAGS_BY_NAME: Map[str, uint32]`; directive text `# doctest: +ELLIPSIS` kept as in 18.3 |
+| `BLANKLINE_MARKER` (`"<BLANKLINE>"`), `ELLIPSIS_MARKER` (`"..."`) | `BLANKLINE_MARKER`, `ELLIPSIS_MARKER` | |
+| `Example(source, want, exc_msg=None, lineno=0, indent=0, options=None)` | `Example` `$struct` | fields `source`, `want`, `exc_msg`, `lineno`, `indent`, `options (Map[uint32, bool])`; `$eq`, `$hash` |
+| `DocTest(examples, globs, name, filename, lineno, docstring)` | `DocTest` `$struct` | fields `examples`, `globs`, `name`, `filename`, `lineno`, `docstring`; `$repr`, `$eq`, `$hash`, `$lt` (ordering by name, filename, lineno, id) |
+| `DocTestParser` | `DocTestParser` `$cls` | `get_doctest(string, globs, name, filename, lineno) -> DocTest`, `get_examples(string, name='<string>') -> Example[]`, `parse(string, name='<string>') -> (str|Example)[]`; internal `_parse_example`, `_parse_options`, `_min_indent`, `_check_prompt_blank`, `_check_prefix` and regexes `_EXAMPLE_RE`, `_OPTION_DIRECTIVE_RE`, `_IS_BLANK_OR_COMMENT` |
+| `DocTestFinder(verbose=False, parser=DocTestParser(), recurse=True, exclude_empty=True)` | `DocTestFinder` `$cls` | `find(obj, name=None, module=None, globs=None, extraglobs=None) -> DocTest[]`; internal `_from_module`, `_find`, `_get_test`, `_find_lineno`, `_is_routine`; module `$doc` tables supply docstrings |
+| `DocTestRunner(checker=None, verbose=None, optionflags=0)` | `DocTestRunner` `$cls` | attrs `DIVIDER`, `optionflags`, `original_optionflags`, `checker`, `tries`, `failures`, `skips`, `test`, `debugger`, `save_linecache_getlines`, `_name2ft`, `_fakeout`; methods `report_start`, `report_success`, `report_failure`, `report_unexpected_exception`, `run(test, compileflags=None, out=None, clear_globs=True) -> TestResults`, `summarize(verbose=None) -> TestResults`, `merge(other)`, `_run`, `_failure_header`, `_patched_linecache_getlines`, `__run` -> `run_examples` |
+| `DebugRunner` | `DebugRunner` `$cls` | `run` raises `DocTestFailure` or `UnexpectedException` |
+| `DocTestFailure(test, example, got)`, `UnexpectedException(test, example, exc_info)` | `$struct`s | |
+| `OutputChecker` | `OutputChecker` `$cls` | `check_output(want, got, optionflags) -> bool`, `output_difference(example, got, optionflags) -> str`, `_do_a_fancy_diff` -> `do_fancy_diff` |
+| `TestResults(failed, attempted, skipped=0)` | `TestResults` `$struct` | named tuple |
+| `testmod(m=None, name=None, globs=None, verbose=None, report=True, optionflags=0, extraglobs=None, raise_on_error=False, exclude_empty=False)` | `testmod` | returns `TestResults` |
+| `testfile(filename, module_relative=True, name=None, package=None, globs=None, verbose=None, report=True, optionflags=0, extraglobs=None, raise_on_error=False, parser=DocTestParser(), encoding=None)` | `testfile` | |
+| `run_docstring_examples(f, globs, verbose=False, name="NoName", compileflags=None, optionflags=0)` | `run_docstring_examples` | |
+| `DocTestSuite(module=None, globs=None, extraglobs=None, test_finder=None, **options)`, `DocFileSuite(*paths, **kw)` | `doc_test_suite`, `doc_file_suite` | return `TestSuite` (28.1); `DocTestCase`, `SkipDocTestCase`, `DocFileCase` as `TestCase` subclasses with `setUp`, `tearDown`, `runTest`, `format_failure`, `debug`, `id`, `shortDescription` |
+| `set_unittest_reportflags(flags)` | `set_unittest_reportflags` | returns old flags |
+| `script_from_examples(s)`, `testsource(module, name)`, `debug_src(src, pm=False, globs=None)`, `debug_script(src, pm=False, globs=None)`, `debug(module, name, pm=False)` | same snake_case | `debug*` launch `std-debug-library.md` REPL |
+| `_SpoofOut`, `_OutputRedirectingPdb`, `_extract_future_flags`, `_normalize_module`, `_load_testfile`, `_indent`, `_exception_traceback`, `_module_relative_path`, `_comment_line`, `_ellipsis_match`, `_strip_exception_details` | internal; `_ellipsis_match` behaviour documented in `OutputChecker` |
+| `TestResults`, `__test__` dict | `$doc_tests` module table | extra named docs for finder |
+
+## 28.5 New names (PENDING numbers)
+
+`ERR_TESTING_COMPAT_REMOVED_ALIAS`, `ERR_TESTING_INTERRUPTED`, `ERR_TESTING_MOCK_UNSAFE_ATTR`, `ERR_TESTING_MOCK_SEALED`, `ERR_TESTING_LOAD_FAILED`, `ERR_TESTING_DOCTEST_FAILURE`, `ERR_TESTING_DOCTEST_UNEXPECTED_EXCEPTION`, `ERR_TESTING_BAD_OPTIONFLAG`; all additions to `TestingLibError` (band `E14550..E14569` has 2 free slots, the remaining names take the next free overflow range, request `R13-TEST-compat`).
+
+## 28.6 Tests for 28
+
+Loader discover and name resolution, suite iteration and counting, result counters for every outcome, text runner output shape and durations, `TestProgram` options, cleanup order (instance, class, module), `subTest`, each mock assertion and `reset_mock` options, `patch` forms and `stopall`, `PropertyMock` get/set, `seal`, `mock_open` reads, `ThreadingMock` waits, doctest parser edge cases (blank-line marker, ellipsis, directives, exception messages), runner counters and `FAIL_FAST`, `DebugRunner` exceptions, `DocTestSuite` integration.

@@ -1076,3 +1076,45 @@ $bench: "mongo_insert_many_ordered_vs_unordered"(iterations: 50, warmup: 5) {
 | Neo4j integer `id()`, `Neo4jNode.id`, `Neo4jRelationship.id` | deprecated; `element_id` only |
 | Neo4j embedded/Java-only APIs (`GraphDatabaseService`, procedures) | server-side plugin APIs, not driver surface |
 | Python `asyncio` event-loop objects, `uvloop` | runtime is Vetra's scheduler; no loop parameter anywhere |
+
+---
+
+# 7. ADDENDUM: Python `dbm` PUBLIC NAMES (add-only)
+
+`dbm_open` and `dbm_whichdb` already exist (see the export list); this addendum records the remaining public surface of `dbm`, `dbm.dumb`, `dbm.gnu`, `dbm.ndbm`, `dbm.sqlite3` and `shelve`. Error type: `NoSqlErrorKind` (band of section 6.1); numbers unchanged.
+
+| Python | Vetra signature | Notes |
+| :--- | :--- | :--- |
+| `dbm.open(file, flag, mode)` | `dbm_open(str path, DbmFlag flag, uint32 mode) -> Result[DbmHandle, NoSqlError]` | `flag` enum: `Read` (r), `ReadWrite` (w), `Create` (c), `New` (n); append `Unsafe` (u) and `NoSync` (s) modifiers as a bit set |
+| `dbm.whichdb(filename)` | `dbm_whichdb(str path) -> Option[DbmKind]` | `DbmKind { Dumb, Gnu, Ndbm, Sqlite, Unknown }`; `Unknown` is Python's empty string, `None` is a missing file |
+| `dbm.error` | `NoSqlErrorKind::DbmError`; each submodule's `error` maps to the same kind | |
+| `dbm._names` | not exposed | |
+
+```vetra
+$cls: ($name <- "DbmHandle") {          # mapping interface of every dbm backend
+    $method: "get"(&[uint8] key) -> Option[Vec[uint8]];      $method: "get_or"(&[uint8] key, &[uint8] default) -> Vec[uint8];
+    $method: "set"(&[uint8] key, &[uint8] value) -> Result[void, NoSqlError];
+    $method: "delete"(&[uint8] key) -> Result[void, NoSqlError];
+    $method: "contains"(&[uint8] key) -> bool;   $method: "len"() -> uint64;   $method: "keys"() -> Vec[Vec[uint8]];
+    $method: "setdefault"(&[uint8] key, &[uint8] default) -> Result[Vec[uint8], NoSqlError];
+    $method: "clear"() -> Result[void, NoSqlError];
+    $method: "sync"() -> Result[void, NoSqlError];   $method: "reorganize"() -> Result[void, NoSqlError];   $method: "close"() -> Result[void, NoSqlError];
+    # backend specific
+    $method: "firstkey"() -> Option[Vec[uint8]];   $method: "nextkey"(&[uint8] key) -> Option[Vec[uint8]];     # dbm.gnu
+}
+$fn: "dbm_dumb_open"(str path, DbmFlag flag, uint32 mode) -> Result[DbmHandle, NoSqlError];       # dbm.dumb.open; .dat/.dir/.bak triple
+$fn: "dbm_gnu_open"(str path, DbmFlag flag, uint32 mode) -> Result[DbmHandle, NoSqlError];         # dbm.gnu.open; flag modifiers f (fast), s (sync), u (unlocked)
+$fn: "dbm_ndbm_open"(str path, DbmFlag flag, uint32 mode) -> Result[DbmHandle, NoSqlError];        # dbm.ndbm.open; library: str constant
+$fn: "dbm_sqlite_open"(str path, DbmFlag flag, uint32 mode) -> Result[DbmHandle, NoSqlError];      # dbm.sqlite3.open
+$const: "DBM_NDBM_LIBRARY": str;  # dbm.ndbm.library
+$const: "DBM_DUMB_DEFAULT_MODE": uint32 = 0o666;    # dbm.dumb._DEFAULT_MODE
+```
+
+| Item | Decision |
+| :--- | :--- |
+| `dbm.gnu`, `dbm.ndbm` | provided on Unix hosts that link the library; on others `dbm_gnu_open` returns `ERR_NOSQL_UNSUPPORTED` and `dbm_open` falls through the order `Gnu, Ndbm, Sqlite, Dumb` |
+| `dbm.dumb` index file | text index with `(offset, size)` pairs per key; rewritten on `sync` |
+| `shelve` | `shelve_open` exists; add `Shelf` methods list (`get`, `set`, `delete`, `contains`, `len`, `keys`, `values`, `items`, `sync`, `close`, `writeback` flag) plus `shelve_bsddb_like_open` is NOT provided (bsddb removed) |
+| values in `DbmHandle` | bytes only; text keys encoded as UTF-8 by the caller |
+
+Tests added: backend detection by `dbm_whichdb` for each backend file shape; flag semantics (`Read` on missing file, `New` truncation, `Create`); `reorganize` shrinks the dumb data file; iteration while mutating returns an error rather than skipping.

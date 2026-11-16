@@ -1093,3 +1093,36 @@ The kernels of this section are the building blocks of the special-function kern
 | method | inputs | outputs | errors | fallback | catalog |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | pointers only | - | - | - | - | see [catalog index](std-advmath-catalog-index.md) |
+
+# ADDENDUM (add-only): PYTHON `decimal` CONTEXT SURFACE
+
+Decimal arithmetic context, rounding constants and signals not yet listed. Error type `MathError`; names below are added to the band at PENDING numbers.
+
+## A.1 Rounding constants (variables)
+
+`$enum: DecimalRounding { RoundCeiling, RoundDown, RoundFloor, RoundHalfDown, RoundHalfEven, RoundHalfUp, RoundUp, RoundZeroFiveUp }` (Python `ROUND_CEILING ROUND_DOWN ROUND_FLOOR ROUND_HALF_DOWN ROUND_HALF_EVEN ROUND_HALF_UP ROUND_UP ROUND_05UP`; the last is spelled `RoundZeroFiveUp` to avoid digits). Exported constants carry the Python names in upper snake form (`ROUND_HALF_EVEN`, ..., `ROUND_ZERO_FIVE_UP`).
+
+Other variables: `MAX_PREC`, `MAX_EMAX`, `MIN_EMIN`, `MIN_ETINY` (`int64` limits), `HAVE_THREADS`, `HAVE_CONTEXTVAR` (`bool`, both true), and the preset contexts `DEFAULT_CONTEXT`, `BASIC_CONTEXT`, `EXTENDED_CONTEXT`.
+
+## A.2 Signals (Python exception classes become flag/trap members)
+
+`$enum: DecimalSignal { Clamped, InvalidOperation, DivisionByZero, Inexact, Rounded, Subnormal, Overflow, Underflow, FloatOperation }`; `DecimalException` is the common error supertype; `ERR_MATH_DEC_INVALID_OPERATION` (Python `InvalidOperation`, with condition subtypes `ConversionSyntax`, `DivisionImpossible`, `DivisionUndefined`, `InvalidContext`) is returned when the `InvalidOperation` trap is enabled, otherwise the result is NaN and the flag is set. Same rule for each signal: trap set gives `Err`, trap clear gives the IEEE special value plus a flag.
+
+## A.3 Context functions and class
+
+| Python | Vetra signature | Notes |
+| :--- | :--- | :--- |
+| `getcontext()` | `get_decimal_context() -> &DecimalContext` | per-task context (no thread-local global) |
+| `setcontext(ctx)` | `set_decimal_context(DecimalContext ctx) -> void` | copies |
+| `localcontext(ctx, **kw)` | `local_decimal_context(Option[&DecimalContext] ctx, DecimalContextOverrides kw) -> DecimalScope` | `$defer`-style scope guard restores the previous context on drop |
+| `Context(prec, rounding, Emin, Emax, capitals, clamp, flags, traps)` | `$class: "DecimalContext" { $field: uint32 prec; $field: DecimalRounding rounding; $field: int64 emin; $field: int64 emax; $field: bool capitals; $field: bool clamp; $field: $set[DecimalSignal] flags; $field: $set[DecimalSignal] traps; }` | |
+| `Context.copy()` `.clear_flags()` `.clear_traps()` `.create_decimal(num)` `.create_decimal_from_float(f)` `.Etiny()` `.Etop()` | `copy clear_flags clear_traps create_decimal create_decimal_from_float etiny etop` | |
+| `Context.abs add compare compare_signal compare_total compare_total_mag copy_abs copy_decimal copy_negate copy_sign divide divide_int divmod exp fma is_canonical is_finite is_infinite is_nan is_normal is_qnan is_signed is_snan is_subnormal is_zero ln log10 logb logical_and logical_invert logical_or logical_xor max max_mag min min_mag minus multiply next_minus next_plus next_toward normalize number_class plus power quantize radix remainder remainder_near rotate same_quantum scaleb shift sqrt subtract to_eng_string to_integral to_integral_exact to_integral_value to_sci_string` | `$method` of the same snake name on `DecimalContext` (arguments converted through `create_decimal`); `log10` spelled `log_ten`, `logical_*` unchanged | one-to-one with the `Decimal` methods |
+
+## A.4 `Decimal` class methods (for parity checking)
+
+`Decimal(value, context)`: `adjusted as_integer_ratio as_tuple canonical compare compare_signal compare_total compare_total_mag conjugate copy_abs copy_negate copy_sign exp fma from_float from_number is_canonical is_finite is_infinite is_nan is_normal is_qnan is_signed is_snan is_subnormal is_zero ln log10 logb logical_and logical_invert logical_or logical_xor max max_mag min min_mag next_minus next_plus next_toward normalize number_class quantize radix real imag remainder_near rotate same_quantum scaleb shift sqrt to_eng_string to_integral to_integral_exact to_integral_value`, plus operators and `__format__`. Vetra spelling is the snake name (`log10` is `log_ten`; `real`/`imag` return `Decimal`). Decimal storage is a `uint128` coefficient or `$big` plus sign/exponent per the numerics `Rational` conventions; no floats required except `from_float`/`as_float` (float gate).
+
+## A.5 Tests
+
+Rounding table for each mode on `1.5, 2.5, -1.5, 2.51`; trap versus flag behavior for each signal; `local_decimal_context` restores previous precision after scope; `quantize`, `divmod`, `sqrt`, `ln`, `exp` known answers at precision 28; limits constants.

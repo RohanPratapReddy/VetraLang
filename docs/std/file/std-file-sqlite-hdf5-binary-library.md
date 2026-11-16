@@ -816,3 +816,32 @@ $export: {
     $stmac:  { safetensors_vram_mmap_fsm }
 }
 ```
+
+---
+
+# 13. ADDENDUM: Python `sqlite3` PUBLIC NAMES NOT YET LISTED (add-only)
+
+Section 3 already lists `connect`, `Connection`, `Cursor`, `SqliteRow`, `SqliteBlob`, `sqlite_complete_statement`, `sqlite_register_adapter`, `sqlite_register_converter`, `sqlite_version`, `PARSE_DECLTYPES` and the `SQLITE_*` result codes. Errors map to `BinaryStoreError` (section 9).
+
+| Python | Vetra signature | Notes |
+| :--- | :--- | :--- |
+| `adapt(obj, protocol)` | `sqlite_adapt(&Any obj) -> Result[SqliteValue, BinaryStoreError]` | looks up the registered adapter by type name |
+| `PrepareProtocol` | `$struct SqlitePrepareProtocol {}` | marker for adapter protocol |
+| `adapters`, `converters` | `sqlite_adapters() -> &[(str, AdapterFn)]`, `sqlite_converters() -> &[(str, ConverterFn)]` | read-only views of registrations |
+| `enable_callback_tracebacks(flag)` | `sqlite_set_callback_diagnostics(bool on)` | callbacks report errors through `std-diagnostics` |
+| `paramstyle`, `apilevel`, `threadsafety` | `$const SQLITE_PARAMSTYLE: str = "qmark"`, `SQLITE_APILEVEL: str = "2.0"`, `SQLITE_THREADSAFETY: uint8 = 3` | serialized build |
+| `sqlite_version_info`, `version_info`, `version` | `sqlite_version() -> (int32, int32, int32)` (exists), `$const SQLITE_BINDING_VERSION: str` | |
+| `PARSE_COLNAMES` | `$const SQLITE_PARSE_COLNAMES: uint32` | companion of `PARSE_DECLTYPES` |
+| `LEGACY_TRANSACTION_CONTROL` | `$const SQLITE_LEGACY_TRANSACTION_CONTROL: int32 = -1` | `autocommit` attribute values: `true`, `false`, legacy |
+| `SQLITE_DBCONFIG_*` constants | `$const SQLITE_DBCONFIG_*: int32` | `Connection.setconfig`/`getconfig` become `set_config(int32 op, bool on)`/`get_config(int32 op) -> bool` |
+| `SQLITE_LIMIT_*` constants | `$const SQLITE_LIMIT_*: int32` | `Connection.setlimit`/`getlimit` become `set_limit(int32 cat, int64 v) -> int64`/`get_limit(int32 cat) -> int64` |
+| `SQLITE_DENY`, `SQLITE_IGNORE`, authorizer action codes (`SQLITE_CREATE_INDEX` ... `SQLITE_RECURSIVE`) | `$const SQLITE_AUTH_*: int32` | used by `set_authorizer` |
+| exception classes `Warning`, `Error`, `InterfaceError`, `DatabaseError`, `DataError`, `OperationalError`, `IntegrityError`, `InternalError`, `ProgrammingError`, `NotSupportedError` | `BinaryStoreErrorKind` values `SqliteWarning`, `SqliteError`, `SqliteInterface`, `SqliteDatabase`, `SqliteData`, `SqliteOperational`, `SqliteIntegrity`, `SqliteInternal`, `SqliteProgramming`, `SqliteNotSupported`; `sqlite_errorcode` and `sqlite_errorname` carried in the detail | |
+| `Connection` methods possibly absent from section 3 | verify and add: `blobopen`, `create_window_function`, `create_aggregate`, `create_collation`, `set_progress_handler`, `set_trace_callback`, `interrupt`, `serialize`, `deserialize`, `load_extension` (gated by `enable_load_extension`), `executescript`, `executemany`, `in_transaction`, `isolation_level`, `total_changes`, `row_factory`, `text_factory` | signatures follow the existing `Connection` style |
+| `Cursor` attributes | verify and add: `description`, `lastrowid`, `rowcount`, `arraysize`, `fetchone`, `fetchmany`, `fetchall`, `setinputsizes`, `setoutputsize` (no-ops) | |
+| `Row` | `SqliteRow` methods `keys`, `get_by_name`, `get_by_index`, `len`, equality and hash by columns | |
+| `Blob` | `SqliteBlob` methods `read`, `write`, `seek`, `tell`, `close`, `len`; slice get/set | |
+| `Connection.iterdump`, `backup` | existing | |
+
+Decisions: `sqlite3.dump`/`sqlite3.dbapi2` module aliases not exposed; `sqlite3.main` shell out of scope (see `interactive_shell`); deprecated default adapters (date, datetime) are not registered by default (3.12 behaviour), registered via explicit `sqlite_register_adapter`.
+Tests added: adapter/converter lookup with `PARSE_DECLTYPES` and `PARSE_COLNAMES`; authorizer deny paths; limit get/set; `serialize`/`deserialize` round trip; each exception kind raised by a crafted statement.

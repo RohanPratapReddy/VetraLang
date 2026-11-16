@@ -1042,3 +1042,62 @@ $bench: "span_begin_end_pair"(iterations: 20, warmup: 3) {
     for (i in 0..1_000_000u64) { span_end(span_begin("hot", "bench")); }
 }
 ```
+
+---
+
+# 16. PYTHON STANDARD LIBRARY PARITY ADDITIONS (`cProfile`, `profile`, `pstats`, `trace`) (add-only)
+
+Namespace `$std::profiler::compat`. New errors extend `ProfilerError` (numbers PENDING, request `R13-PROF-compat`): `ERR_PROF_COMPAT_BAD_SORT_KEY`, `ERR_PROF_COMPAT_BAD_STATS_FILE`, `ERR_PROF_COMPAT_BAD_RESTRICTION`, `ERR_PROF_COMPAT_ALREADY_ENABLED`, `ERR_PROF_COMPAT_TRACE_CONFLICT`, `ERR_PROF_COMPAT_COUNTS_FILE`.
+
+## 16.1 `cProfile`
+
+| Python | Vetra | Signature or notes |
+| :--- | :--- | :--- |
+| `run(statement, filename=None, sort=-1)` | `run` | `(str statement, Option[str] filename, SortKey|int32 sort) -> Result[$void, ProfilerError]` |
+| `runctx(statement, globals, locals, filename=None, sort=-1)` | `runctx` | `(str statement, Map globals, Map locals, Option[str] filename, SortKey|int32 sort) -> Result[$void, ProfilerError]` |
+| `label(code)` | `label` | `(CodeRef code) -> (str file, uint32 line, str name)` |
+| `Profile(timer=None, timeunit=0.0, subcalls=True, builtins=True)` | `Profile` `$cls` | `timer`, `timeunit` (`Duration`, float form behind float gate), `subcalls`, `builtins`; `enable(subcalls=True, builtins=True)`, `disable()`, `clear()`, `getstats() -> ProfilerEntry[]` -> `get_stats`, `create_stats()`, `snapshot_stats()`, `print_stats(sort=-1)`, `dump_stats(file)`, `run(cmd)`, `runctx(cmd, globals, locals)`, `runcall(func, *args, **kw)`, `$enter`/`$exit` (scoped), `_lsprof` internals not exposed |
+| `profiler_entry` (`_lsprof.profiler_entry`) | `ProfilerEntry` `$struct` | `code`, `callcount`, `reccallcount`, `totaltime`, `inlinetime`, `calls: ProfilerSubentry[]` (snake_case `rec_call_count`, `total_time`, `inline_time`) |
+| `profiler_subentry` | `ProfilerSubentry` `$struct` | `code`, `callcount`, `reccallcount`, `totaltime`, `inlinetime` |
+| `main()` CLI `-o -s -m` | `vetra profile` options `--out`, `--sort`, `--module` | |
+
+## 16.2 `profile` (pure implementation; same public names)
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `run`, `runctx`, `help()` | `run`, `runctx`, `help_text` | |
+| `Profile(timer=None, bias=None)` | `PureProfile` `$cls` (alias `Profile` inside `profile` namespace) | attrs `bias`, `timings`, `cur`, `cmd`, `c_func_name`, `dispatch`, `timer`, `dispatcher`, `t`, `simulate_call`/`simulate_cmd_complete`; methods `calibrate(m, verbose=0) -> Duration`, `trace_dispatch`, `dispatch_event`, `trace_dispatch_i`, `trace_dispatch_mac`, `trace_dispatch_l`, `trace_dispatch_exception`, `trace_dispatch_call`, `trace_dispatch_c_call`, `trace_dispatch_return`, `set_cmd`, `simulate_call`, `simulate_cmd_complete`, `print_stats(sort=-1)`, `dump_stats(file)`, `create_stats`, `snapshot_stats`, `run`, `runctx`, `runcall`, `calibrate`; class attribute `bias` default `0` |
+| `Profile.fake_code`, `Profile.fake_frame` | `FakeCode`, `FakeFrame` `$struct`s | |
+| `Profile._get_time_*` | internal | |
+
+`profile` and `cProfile` share the data format of `Stats` (16.3); `PureProfile` documents the deterministic fallback when hooks are unavailable.
+
+## 16.3 `pstats`
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `SortKey` (`StrEnum`) | `SortKey` `$enum` | `CALLS`, `CUMULATIVE`, `FILENAME`, `LINE`, `NAME`, `NFL`, `PCALLS`, `STDNAME`, `TIME`; values `calls cumulative filename line name nfl pcalls stdname time`; method `$str` |
+| `FunctionProfile` | `FunctionProfile` `$struct` | `ncalls`, `tottime`, `percall_tottime`, `cumtime`, `percall_cumtime`, `file_name`, `line_number` |
+| `StatsProfile` | `StatsProfile` `$struct` | `total_tt`, `func_profiles: Map[str, FunctionProfile]` |
+| `Stats(*filenames, stream=None)` | `Stats` `$cls` | attrs `all_callees`, `files`, `fcn_list`, `total_tt`, `total_calls`, `prim_calls`, `max_name_len`, `top_level`, `stats`, `stream`, `sort_arg_dict`; methods `init`, `load_stats(arg)`, `get_top_level_stats()`, `add(*arg_list)`, `dump_stats(filename)`, `get_sort_arg_defs()`, `sort_stats(*field)`, `reverse_order()`, `strip_dirs()`, `calc_callees()`, `eval_print_amount(sel, list, msg)`, `get_stats_profile()`, `get_print_list(sel_list)`, `print_stats(*amount)`, `print_callees(*amount)`, `print_callers(*amount)`, `print_call_heading(name_size, column_title)`, `print_call_line(name_size, source, call_dict, arrow)`, `print_title()`, `print_line(func)`, `func_std_string(func_name)`; sort_stats accepts `SortKey` or legacy string with abbreviation rules (ambiguity `ERR_PROF_COMPAT_BAD_SORT_KEY`); restrictions in `print_*` are int count, float fraction (float gate) or regex string |
+| `func_strip_path`, `func_get_function_name`, `func_std_string`, `add_func_stats`, `add_callers`, `count_calls` | same names, snake_case | `(FuncKey key) -> FuncKey` etc. |
+| `f8(x)` | `f8` | `(float x) -> str` (float gate) |
+| `TupleComp` | `TupleComp` `$cls` | `comparator_list`; `compare(left, right) -> int32`; internal helper for multi-key sort |
+| `ProfileBrowser`/`cmd` shell (`python -m pstats`) | `StatsBrowser` `$cls` over `Cmd` of `std-interactive-shell-library.md` | commands `add`, `callees`, `callers`, `help`, `quit`, `read`, `reverse`, `sort`, `stats`, `strip`; `do_*` names as in `Cmd` |
+| stats file format | marshal of the legacy dict in Python; Vetra writes the `$serialize` form (`ProfileStatsFile` record) and reads Vetra files only; Python pickled stats files not read (`ERR_PROF_COMPAT_BAD_STATS_FILE`) | |
+
+## 16.4 `trace`
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `PRAGMA_NOCOVER` | `PRAGMA_NOCOVER` | `str` = `"#pragma NO COVER"` |
+| `_usage`, `main` | `vetra trace` options `--count --trace --listfuncs --trackcalls --report --missing --summary --ignore-module --ignore-dir --coverdir --file --timing` | |
+| `_Ignore(modules=None, dirs=None)` | `Ignore` `$cls` | `names(filename, modulename) -> bool` |
+| `_modname`, `_fullmodname`, `_find_executable_linenos`, `_find_lines`, `_find_strings`, `_find_lines_from_code`, `_unsettrace` | `module_name`, `full_module_name`, `find_executable_linenos`, `find_lines`, `find_strings`, `find_lines_from_code` | public helpers |
+| `CoverageResults(counts=None, calledfuncs=None, infile=None, callers=None, outfile=None)` | `CoverageResults` `$cls` | attrs `counts` (`Map[(str, uint32), uint32]`), `counter`, `calledfuncs` (`Map[(str, str, str), bool]`), `callers` (`Map[((str,str,str),(str,str,str)), bool]`), `infile`, `outfile`, `module`, `pathtobasename`; methods `is_ignored_filename(filename)`, `update(other)`, `write_results(show_missing=True, summary=False, coverdir=None, *, ignore_missing_files=False)`, `write_results_file(path, lines, lnotab, lines_hit, encoding=None) -> (uint32 hit, uint32 total)`; counts file I/O with `ERR_PROF_COMPAT_COUNTS_FILE` |
+| `Trace(count=1, trace=1, countfuncs=0, countcallers=0, ignoremods=(), ignoredirs=(), infile=None, outfile=None, timing=False)` | `Trace` `$cls` | attrs `inifile`, `outfile`, `ignore`, `counts`, `pathtobasename`, `donothing`, `trace`, `start_time`, `globaltrace`, `localtrace`, `globaltrace_trackcallers`, `globaltrace_countfuncs`, `globaltrace_lt`, `localtrace_trace_and_count`, `localtrace_trace`, `localtrace_count`; methods `run(cmd)`, `runctx(cmd, globals=None, locals=None)`, `runfunc(func, *args, **kw)`, `file_module_function_of(frame) -> (str, str, str)`, `globaltrace_trackcallers(frame, why, arg)`, `globaltrace_countfuncs`, `globaltrace_lt`, `localtrace_*`, `results() -> CoverageResults`; coverage hooks from `std-hooks-library.md`; conflicting `count`/`trace` combos with `listfuncs` `ERR_PROF_COMPAT_TRACE_CONFLICT` |
+| coverage file output | `.cover` text files named by module (annotated lines prefixed by count or `>>>>>>`); `--missing` lines marked `>>>>>>` | same layout |
+
+## 16.5 Tests
+
+`Profile` enable/disable/clear/get_stats with nested and recursive calls (counts and `reccallcount`), `run`/`runctx` with and without filename, `PureProfile` determinism and `calibrate` using a fake clock, every `SortKey` and legacy string sort with abbreviations, `Stats` add/strip/reverse/print_callers/callees/restrictions (count, fraction under float gate, regex), `get_stats_profile`, stats dump and load round trip, `StatsBrowser` commands, `Trace` count/trace/listfuncs/trackcallers modes, `CoverageResults` update and `write_results` with missing lines and `PRAGMA_NOCOVER`, `Ignore` rules.

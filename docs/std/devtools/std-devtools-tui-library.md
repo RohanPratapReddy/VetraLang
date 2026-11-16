@@ -978,3 +978,96 @@ $export: {
 > **PENDING CONVENTION (R2-G1-04)**: bitflag combination of enum members with `|` (used by `Borders`, `KeyModifier` masks and `Block::borders(u8 mask)`); Rust `bitflags!`, C `enum` + `|`, C++ `std::bitset`/scoped-enum operators, Java `EnumSet`, Python `enum.Flag`. Proposed: an `$enum` with `@bitflags` attribute generating `|`, `&`, `contains`; until defined, masks are plain `u8`/`u16` integers as in `Style.modifier_bits`.
 >
 > **PENDING CONVENTION (R2-G1-05)**: generic traits with type parameters (`TuiModel[Msg]`, `StatefulWidget[S]`) and `$impl: Trait for Type` blocks use the `[T]` generics notation of the conventions; `Effect[Msg]` enum generics follow the same notation (struct-and-classes doc Section on `$impl`).
+
+---
+
+# 19. ADDENDUM: Python `curses` PUBLIC NAMES AND COMPATIBILITY LAYER (add-only)
+
+`$std::devtools::tui::curses` is a thin compatibility facade over the existing `TerminalSession`, `CellBuffer` and widgets; every function is `COMPUTE` on the cell buffer except those that read input or flush (`ASYNC`, through the backend of section 1). Errors map to `TuiError` (section 12) kind `Curses`. Restrictions: functions that need a real terminal return `ERR_TUI_NO_TERMINAL` on the headless backend.
+
+## 19.1 Functions
+
+| Python | Vetra signature | Notes |
+| :--- | :--- | :--- |
+| `initscr()` | `curses_initscr() -> Result[CursesWindow, TuiError]` | enters raw alternate screen; returns the root window |
+| `endwin()`, `isendwin()` | `curses_endwin() -> Result[void, TuiError]`, `curses_isendwin() -> bool` | |
+| `wrapper(func)` | `curses_wrapper[T](Fn(&mut CursesWindow) -> T func) -> Result[T, TuiError]` | guarantees restore even on error |
+| `newwin(nlines, ncols, begin_y, begin_x)` | `curses_newwin(uint32 nlines, uint32 ncols, uint32 begin_y, uint32 begin_x) -> Result[CursesWindow, TuiError]` | |
+| `newpad(nlines, ncols)` | `curses_newpad(uint32 nlines, uint32 ncols) -> CursesPad` | |
+| `curs_set(visibility)` | `curses_curs_set(CursorVisibility v) -> Result[CursorVisibility, TuiError]` | `Invisible`, `Normal`, `VeryVisible` |
+| `cbreak`, `nocbreak`, `raw`, `noraw`, `echo`, `noecho`, `nl`, `nonl` | `curses_cbreak(bool on)` and the same pattern for `raw`, `echo`, `nl` | one boolean function per pair |
+| `halfdelay(tenths)` | `curses_halfdelay(uint8 tenths)` | |
+| `start_color`, `has_colors`, `can_change_color`, `use_default_colors`, `COLORS`, `COLOR_PAIRS` | `curses_start_color()`, `curses_has_colors() -> bool`, `curses_can_change_color() -> bool`, `curses_use_default_colors()`, `curses_colors() -> uint32`, `curses_color_pairs() -> uint32` | |
+| `init_color`, `color_content`, `init_pair`, `pair_content`, `color_pair`, `pair_number` | `curses_init_color(uint16 n, uint16 r, uint16 g, uint16 b)`, `curses_color_content(uint16 n) -> (uint16, uint16, uint16)`, `curses_init_pair(uint16 n, int16 fg, int16 bg)`, `curses_pair_content(uint16 n) -> (int16, int16)`, `curses_color_pair(uint16 n) -> uint32`, `curses_pair_number(uint32 attr) -> uint16` | components 0..1000 integers |
+| `beep`, `flash` | `curses_beep()`, `curses_flash()` | |
+| `napms(ms)`, `delay_output(ms)` | `curses_napms(uint32 ms)` | ASYNC sleep |
+| `doupdate`, `flushinp`, `typeahead`, `ungetch`, `unget_wch`, `ungetmouse`, `getmouse`, `mousemask`, `mouseinterval`, `has_key`, `keyname`, `unctrl`, `killchar`, `erasechar`, `get_escdelay`, `set_escdelay`, `get_tabsize`, `set_tabsize`, `getsyx`, `setsyx`, `getwin`, `putp`, `resizeterm`, `resize_term`, `is_term_resized`, `update_lines_cols`, `use_env`, `termname`, `termattrs`, `longname`, `baudrate`, `has_ic`, `has_il`, `intrflush`, `meta`, `noqiflush`, `qiflush`, `reset_prog_mode`, `reset_shell_mode`, `def_prog_mode`, `def_shell_mode`, `setupterm`, `tigetflag`, `tigetnum`, `tigetstr`, `tparm`, `filter`, `ncurses_version`, `version`, `LINES`, `COLS` | prefix `curses_` with the same word and Vetra types (`curses_getmouse() -> Result[MouseEvent, TuiError]`, `curses_keyname(uint32 k) -> str`, `curses_unctrl(uint32 ch) -> str`, `curses_termname() -> str`, `curses_tigetstr(str cap) -> Option[str]`, `curses_tparm(&[uint8] fmt, &[int64] args) -> Vec[uint8]`, `curses_lines() -> uint32`, `curses_cols() -> uint32`) | terminfo capabilities come from the backend capability table (section 1) |
+| `error` | `TuiErrorKind::Curses` | |
+
+## 19.2 Constants
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `COLOR_BLACK`, `COLOR_RED`, `COLOR_GREEN`, `COLOR_YELLOW`, `COLOR_BLUE`, `COLOR_MAGENTA`, `COLOR_CYAN`, `COLOR_WHITE` | `$const CURSES_COLOR_BLACK ... CURSES_COLOR_WHITE: int16` | 0 to 7 |
+| `A_NORMAL`, `A_STANDOUT`, `A_UNDERLINE`, `A_REVERSE`, `A_BLINK`, `A_DIM`, `A_BOLD`, `A_ALTCHARSET`, `A_INVIS`, `A_PROTECT`, `A_ITALIC`, `A_CHARTEXT`, `A_COLOR`, `A_HORIZONTAL`, `A_LEFT`, `A_LOW`, `A_RIGHT`, `A_TOP`, `A_VERTICAL` | `$const CURSES_A_*: uint32` | mapped onto `CellAttrs` bits |
+| `KEY_*` (`KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_HOME`, `KEY_END`, `KEY_NPAGE`, `KEY_PPAGE`, `KEY_BACKSPACE`, `KEY_DC`, `KEY_IC`, `KEY_ENTER`, `KEY_RESIZE`, `KEY_MOUSE`, `KEY_F0`..., `KEY_BTAB`, `KEY_MIN`, `KEY_MAX` and the rest of the ncurses set) | `$const CURSES_KEY_*: uint32` and `curses_key_f(uint8 n) -> uint32` for function keys | translated from `Key` events of section 2 |
+| `BUTTON1_PRESSED`, `BUTTON1_RELEASED`, `BUTTON1_CLICKED`, `BUTTON1_DOUBLE_CLICKED`, `BUTTON1_TRIPLE_CLICKED` (buttons 1 to 5), `BUTTON_SHIFT`, `BUTTON_CTRL`, `BUTTON_ALT`, `ALL_MOUSE_EVENTS`, `REPORT_MOUSE_POSITION` | `$const CURSES_BUTTON_*: uint64` | |
+| `ACS_*` line-drawing (`ACS_ULCORNER`, `ACS_LLCORNER`, `ACS_URCORNER`, `ACS_LRCORNER`, `ACS_LTEE`, `ACS_RTEE`, `ACS_BTEE`, `ACS_TTEE`, `ACS_HLINE`, `ACS_VLINE`, `ACS_PLUS`, `ACS_S1`, `ACS_S3`, `ACS_S7`, `ACS_S9`, `ACS_DIAMOND`, `ACS_CKBOARD`, `ACS_DEGREE`, `ACS_PLMINUS`, `ACS_BULLET`, `ACS_LARROW`, `ACS_RARROW`, `ACS_DARROW`, `ACS_UARROW`, `ACS_BOARD`, `ACS_LANTERN`, `ACS_BLOCK`, `ACS_LEQUAL`, `ACS_GEQUAL`, `ACS_PI`, `ACS_NEQUAL`, `ACS_STERLING`, `ACS_BSSB`, `ACS_SSBB`, `ACS_BBSS`, `ACS_SBBS`, `ACS_SBSS`, `ACS_SSSB`, `ACS_SSBS`, `ACS_BSSS`, `ACS_BSBS`, `ACS_SBSB`, `ACS_SSSS`) | `$const CURSES_ACS_*: uint32` (Unicode box glyph code points; ASCII fallback when the backend lacks them) | |
+| `OK`, `ERR` | `Result` Ok/Err | not exposed as integers |
+| `__version__`, `ncurses_version` | `$const CURSES_VERSION: str` | |
+
+## 19.3 Class `CursesWindow`
+
+```vetra
+$cls: ($name <- "CursesWindow") {           # window object of newwin / subwin / derwin / initscr
+    $method: "addch"(uint32 ch, uint32 attr);   $method: "addch_at"(uint32 y, uint32 x, uint32 ch, uint32 attr);
+    $method: "addstr"(str s, uint32 attr);      $method: "addstr_at"(uint32 y, uint32 x, str s, uint32 attr);   $method: "addnstr"(str s, uint64 n, uint32 attr);
+    $method: "insch"(uint32 ch, uint32 attr);   $method: "insstr"(str s, uint32 attr);   $method: "insnstr"(str s, uint64 n, uint32 attr);   $method: "insdelln"(int32 nlines);   $method: "insertln"();   $method: "deleteln"();   $method: "delch"();
+    $method: "attron"(uint32 a);  $method: "attroff"(uint32 a);  $method: "attrset"(uint32 a);  $method: "attr_get"() -> (uint32, uint16);  $method: "color_set"(uint16 pair);  $method: "chgat"(int32 n, uint32 attr);
+    $method: "bkgd"(uint32 ch, uint32 attr);  $method: "bkgdset"(uint32 ch, uint32 attr);  $method: "getbkgd"() -> uint32;
+    $method: "border"(&[uint32; 8] chars);   $method: "box"(uint32 vertch, uint32 horch);   $method: "hline"(uint32 ch, uint32 n);   $method: "vline"(uint32 ch, uint32 n);
+    $method: "clear"();  $method: "erase"();  $method: "clrtobot"();  $method: "clrtoeol"();  $method: "clearok"(bool on);
+    $method: "refresh"() -> Result[void, TuiError];  $method: "noutrefresh"();  $method: "redrawwin"();  $method: "redrawln"(uint32 beg, uint32 n);
+    $method: "touchwin"();  $method: "untouchwin"();  $method: "touchline"(uint32 start, uint32 count, bool changed);  $method: "is_linetouched"(uint32 line) -> bool;  $method: "is_wintouched"() -> bool;
+    $method: "getch"() -> Result[int64, TuiError];  $method: "get_wch"() -> Result[CursesKey, TuiError];  $method: "getkey"() -> Result[str, TuiError];   # ASYNC unless nodelay
+    $method: "getstr"(uint64 n) -> Result[Vec[uint8], TuiError];   $method: "inch"() -> uint32;   $method: "instr"(uint64 n) -> Vec[uint8];   $method: "in_wch"() -> CursesCell;
+    $method: "getyx"() -> (uint32, uint32);  $method: "getbegyx"() -> (uint32, uint32);  $method: "getmaxyx"() -> (uint32, uint32);  $method: "getparyx"() -> (int32, int32);
+    $method: "move"(uint32 y, uint32 x) -> Result[void, TuiError];  $method: "mvwin"(uint32 y, uint32 x) -> Result[void, TuiError];  $method: "mvderwin"(uint32 y, uint32 x);  $method: "resize"(uint32 nlines, uint32 ncols);
+    $method: "subwin"(uint32 nlines, uint32 ncols, uint32 y, uint32 x) -> CursesWindow;   $method: "derwin"(uint32 nlines, uint32 ncols, uint32 y, uint32 x) -> CursesWindow;
+    $method: "keypad"(bool on);  $method: "nodelay"(bool on);  $method: "notimeout"(bool on);  $method: "timeout"(int32 ms);  $method: "idlok"(bool on);  $method: "idcok"(bool on);  $method: "immedok"(bool on);  $method: "leaveok"(bool on);  $method: "scrollok"(bool on);  $method: "setscrreg"(uint32 top, uint32 bottom);  $method: "syncok"(bool on);  $method: "scroll"(int32 lines);
+    $method: "overlay"(&CursesWindow dst, Option[CopyRegion] r);  $method: "overwrite"(&CursesWindow dst, Option[CopyRegion] r);  $method: "copywin"(&CursesWindow dst, CopyRegion r, bool overlay);
+    $method: "putwin"[W: Writer](W out) -> Result[void, TuiError];  $method: "enclose"(uint32 y, uint32 x) -> bool;  $method: "encoding"() -> str;  $method: "cursyncup"();  $method: "syncup"();  $method: "syncdown"();  $method: "is_pad"() -> bool;
+    $method: "delwin"();
+}
+$cls: ($name <- "CursesPad") {              # pad: window plus refresh with source rectangle
+    $method: "refresh_pad"(uint32 pminrow, uint32 pmincol, uint32 sminrow, uint32 smincol, uint32 smaxrow, uint32 smaxcol) -> Result[void, TuiError];
+    $method: "noutrefresh_pad"(uint32 pminrow, uint32 pmincol, uint32 sminrow, uint32 smincol, uint32 smaxrow, uint32 smaxcol);
+    # all CursesWindow methods
+}
+```
+
+## 19.4 `curses.panel`, `curses.textpad`, `curses.ascii`, `curses.has_key`
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `panel.new_panel(win)` | `curses_new_panel(&CursesWindow w) -> CursesPanel` | |
+| `panel.bottom_panel`, `top_panel`, `update_panels`, `error` | `curses_bottom_panel() -> Option[CursesPanel]`, `curses_top_panel() -> Option[CursesPanel]`, `curses_update_panels()` | |
+| `Panel` methods | `CursesPanel { above(), below(), bottom(), top(), hidden() -> bool, hide(), show(), move(y, x), replace(&CursesWindow), set_userptr(Any), userptr(), window() -> &CursesWindow }` | z-order stack over the cell buffer |
+| `textpad.Textbox(win, insert_mode)` | `CursesTextbox { new(&mut CursesWindow w, bool insert_mode), edit(Option[Fn(uint32) -> uint32] validate) -> Result[str, TuiError], do_command(uint32 ch) -> bool, gather() -> str, stripspaces: bool }` | Emacs-like keys |
+| `textpad.rectangle(win, uly, ulx, lry, lrx)` | `curses_rectangle(&mut CursesWindow w, uint32 uly, uint32 ulx, uint32 lry, uint32 lrx)` | |
+| `ascii.NUL`, `SOH` ... `US`, `SP`, `DEL`, `ESC` and controlnames | `$const ASCII_NUL ... ASCII_DEL: uint8`; `$const ASCII_CONTROL_NAMES: &[str; 33]` | |
+| `ascii.isalnum`, `isalpha`, `isascii`, `isblank`, `iscntrl`, `isdigit`, `isgraph`, `islower`, `isprint`, `ispunct`, `isspace`, `isupper`, `isxdigit`, `isctrl`, `ismeta` | `ascii_is_alnum(uint32 c) -> bool` and the same word set | |
+| `ascii.ascii`, `ctrl`, `alt`, `unctrl` | `ascii_to_ascii(uint32 c) -> uint32`, `ascii_ctrl(uint32 c) -> uint32`, `ascii_alt(uint32 c) -> uint32`, `ascii_unctrl(uint32 c) -> str` | |
+| `has_key.has_key(ch)` | `curses_has_key(uint32 ch) -> bool` | backend capability table |
+
+## 19.5 Decisions and tests
+
+| Item | Decision |
+| :--- | :--- |
+| Wide-character functions (`get_wch`, `unget_wch`, `in_wch`, `add_wch`) | provided; `CursesCell` carries a grapheme cluster, width from `text_i18n` |
+| Missing terminal | `curses_initscr` fails with `ERR_TUI_NO_TERMINAL`; tests use the headless mock backend |
+| Windows | `PDCurses`-like behaviour through the console backend; `curses_setupterm`/`tigetstr` return `None` |
+| Unicode `ACS_*` fallback | ASCII when the backend capability table lacks line drawing |
+| `curses.window` as a type name | `CursesWindow`; no `window` alias |
+
+Tests added (headless backend snapshots): window create/move/resize/overlay; `addstr` clipping and attributes; `box`/`border`/`hline`; color pair init and `color_pair`; pad refresh rectangle; panel z-order with `update_panels`; `Textbox.edit` key sequences; `ascii` predicates for all 128 values; `curses_wrapper` restore on error.

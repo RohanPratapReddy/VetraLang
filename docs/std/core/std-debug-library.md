@@ -1036,3 +1036,66 @@ $export: {
     DebugLibError
 }
 ```
+
+---
+
+# 21. PYTHON STANDARD LIBRARY PARITY ADDITIONS (`bdb`) (add-only)
+
+Namespace `$std::debug::bdb` (the base-class debugger framework beneath the REPL of Section 3). New names are errors of `DebugLibError` (numbers PENDING, request `R13-DBG-bdb`).
+
+## 21.1 Variables, functions
+
+| Python | Vetra | Signature or value |
+| :--- | :--- | :--- |
+| `__all__ = ["BdbQuit", "Bdb", "Breakpoint"]` | export list | |
+| `GENERATOR_AND_COROUTINE_FLAGS` | `ROUTINE_FRAME_FLAGS` | `uint32`, frame flags of generator and routine frames |
+| `CO_ASYNC_GENERATOR` etc. | `FRAME_ROUTINE`, `FRAME_STREAM`, `FRAME_ASYNC_STREAM` | `uint32` |
+| `_MonitoringTracer`, `_monitoring` | internal | |
+| `checkfuncname(b, frame)` | `check_func_name` | `(Breakpoint b, Frame frame) -> bool` |
+| `effective(file, line, frame)` | `effective` | `(str file, uint32 line, Frame frame) -> (Option[Breakpoint], bool delete_temp)` |
+| `set_trace()` | `set_trace` | `() -> $void`, `Bdb().set_trace()` |
+| `test()` | not exposed | demo |
+
+## 21.2 `BdbQuit`
+
+`BdbQuit` `$struct` (error value `ERR_DEBUGLIB_BDB_QUIT`), raised by `set_quit` to leave the debugged run.
+
+## 21.3 `Bdb` (`$cls`)
+
+`Bdb(skip=None, backend='settrace')`; `skip` is a set of glob patterns of module names; `backend` is `trace` or `monitor` (Vetra: `hook` or `snapshot`). Attributes: `skip`, `breaks` (`Map[str, uint32[]]`), `fncache` (`Map[str, str]`), `frame_trace_lines` -> `frame_trace_lines`, `frame_returning`, `botframe`, `stopframe`, `returnframe`, `stoplineno`, `quitting`, `stop_here_...` state, `trace_dispatch` backend dispatch, `backend`.
+
+| Method | Signature | Notes |
+| :--- | :--- | :--- |
+| `canonic` | `(str filename) -> str` | cache of canonical paths |
+| `reset` | `() -> $void` | |
+| `trace_dispatch` | `(Frame frame, str event, Any arg) -> Option[TraceFn]` | events `line call return exception c_call c_return c_exception opcode` (Vetra: `line call return error native_call native_return native_error`) |
+| `dispatch_line`, `dispatch_call`, `dispatch_return`, `dispatch_exception` | `(Frame frame) -> Option[TraceFn]` | |
+| `is_skipped_module` | `(str module_name) -> bool` | |
+| `stop_here` | `(Frame frame) -> bool` | |
+| `break_here` | `(Frame frame) -> bool` | |
+| `do_clear` | `(Any arg) -> $void` | abstract |
+| `break_anywhere` | `(Frame frame) -> bool` | |
+| `user_call`, `user_line`, `user_return`, `user_exception` | hooks | `(Frame frame, ...) -> $void`; defaults no-op |
+| `_set_trace_opcodes`/`set_trace_opcodes` | `set_trace_instructions` | `(bool enable) -> $void` |
+| `set_until` | `(Frame frame, Option[uint32] lineno) -> $void` | |
+| `set_step`, `set_next`, `set_return`, `set_continue`, `set_quit` | `(Frame frame) -> $void` or `() -> $void` | |
+| `set_trace` | `(Option[Frame] frame) -> $void` | |
+| `set_break` | `(str filename, uint32 lineno, bool temporary, Option[str] cond, Option[str] funcname) -> Result[Option[str], DebugLibError]` | returns error text on bad file or line (`ERR_DEBUGLIB_BDB_BAD_LINE`) |
+| `clear_break`, `clear_bpbynumber`, `clear_all_file_breaks`, `clear_all_breaks` | `(...) -> Result[Option[str], DebugLibError]` | |
+| `get_bpbynumber` | `(str|uint32 arg) -> Result[Breakpoint, DebugLibError]` | `ERR_DEBUGLIB_BDB_BAD_BPNUM` |
+| `get_break`, `get_breaks`, `get_file_breaks`, `get_all_breaks` | `(...) -> bool / Breakpoint[] / uint32[] / Map` | |
+| `get_stack` | `(Option[Frame] f, Option[Traceback] t) -> ((Frame, uint32)[] stack, uint32 index)` | |
+| `format_stack_entry` | `(Frame frame_lineno, str lprefix) -> str` | `lprefix` default `": "` |
+| `run` | `(str|CodeObject cmd, Option[Map] globals, Option[Map] locals) -> Result[$void, DebugLibError]` | |
+| `runeval` | `(str expr, Option[Map] globals, Option[Map] locals) -> Result[Any, DebugLibError]` | |
+| `runctx` | `(str cmd, Map globals, Map locals) -> Result[$void, DebugLibError]` | deprecated alias |
+| `runcall` | `(Fn func, Args args) -> Result[Option[Any], DebugLibError]` | |
+| `_prune_traceback`, `_get_traceback`, `_is_stop_here`, `_run_stop_trace` | internal | |
+
+## 21.4 `Breakpoint` (`$cls`)
+
+Class attributes `next` (`uint32`, number counter), `bplist` (`Map[(str, uint32), Breakpoint[]]`), `bpbynumber` (`Option[Breakpoint][]`). Constructor `Breakpoint(file, line, temporary=False, cond=None, funcname=None)`: attributes `funcname`, `func_first_executable_line`, `file`, `line`, `temporary`, `cond`, `enabled` (true), `ignore` (0), `hits` (0), `number`. Methods `deleteMe` -> `delete_me`, `enable`, `disable`, `bpprint(out=None)` -> `bp_print`, `bpformat` -> `bp_format() -> str`, `$str`; static `clearBreakpoints` -> `clear_breakpoints`.
+
+## 21.5 Errors, tests
+
+`ERR_DEBUGLIB_BDB_QUIT`, `ERR_DEBUGLIB_BDB_BAD_LINE`, `ERR_DEBUGLIB_BDB_BAD_BPNUM`, `ERR_DEBUGLIB_BDB_NO_SUCH_FILE`, `ERR_DEBUGLIB_BDB_BACKEND_UNSUPPORTED` (all PENDING). Tests: stepping (`set_step/next/return/until/continue`) on a scripted routine, breakpoint set/clear/enable/ignore/temporary/condition, `effective` precedence, `skip` globs, stack walk, `run*` forms, `format_stack_entry`, quit propagation.

@@ -985,3 +985,28 @@ $bench: "mpmc_ring_8p8c_throughput"(iterations: 20, warmup: 2) {
 
 Additional guidance: run concurrency stress under `vetra test --sanitize=thread`; verify EBR safety with `--sanitize=address` (freed node must not be touched after the epoch advances); the HashDoS test feeds colliding keys for `FoldHasher` and asserts `DefaultHasher` keeps `get` at `<= 3x` the random-key probe count.
 
+
+---
+
+# ADDENDUM: `array` MODULE PARITY (add-only)
+
+Python `array` public names: variables `typecodes`, `ArrayType`; class `array`. Vetra: `TypedArray[T]` over a typecode enum, contiguous, `T` a fixed-width primitive. Errors use `StdCollectionError` names with PENDING numbers (`ERR_ARRAY_BAD_TYPECODE`, `ERR_ARRAY_BAD_LENGTH`, `ERR_ARRAY_FROM_LIST_TYPE`, `ERR_ARRAY_EMPTY_POP`, `ERR_ARRAY_VALUE_NOT_FOUND`, `ERR_ARRAY_UNICODE_UNSUPPORTED_TYPECODE`); the three typecode-dependent names below are the ones missing before this addendum.
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `typecodes` | `$const ARRAY_TYPECODES: str` | `"bBuwhHiIlLqQfd"`; float codes `f d` need the float gate |
+| `ArrayType` | alias of `TypedArray` | |
+| `array(typecode, initializer)` | `TypedArray[T]::new(ArrayTypecode tc) -> Result[TypedArray[T], StdCollectionError]` | `tc` enum: `SignedChar UnsignedChar WideChar Short UnsignedShort Int UnsignedInt Long UnsignedLong LongLong UnsignedLongLong Float Double` (`b B u h H i I l L q Q f d`, `w` = `Utf32Char`) |
+| `.typecode` | `$method: "typecode"() -> ArrayTypecode` | missing before |
+| `.itemsize` | `$method: "itemsize"() -> uint32` | |
+| `.fromlist(list)` | `$method: "from_list"(&[T] items) -> Result[void, StdCollectionError]` | all-or-nothing: no partial append on type error; missing before |
+| `.buffer_info()` | `$method: "buffer_info"() -> (uint64, uint64)` | (address, length in items); missing before |
+| `.append .extend .insert .pop .remove .reverse .count .index` | `append extend insert pop remove reverse count index` | `pop` returns `Result` |
+| `.byteswap` | `byteswap() -> void` | item sizes 1,2,4,8 |
+| `.frombytes .tobytes` | `from_bytes(&[uint8]) -> Result[void, ...]`, `to_bytes() -> $list[uint8]` | length must be a multiple of `itemsize` |
+| `.fromfile .tofile` | `from_file(&Read f, uint64 n)`, `to_file(&Write f)` | std-io |
+| `.fromunicode .tounicode` | `from_str(str s)`, `to_str() -> str` | only `WideChar`/`Utf32Char` arrays |
+| `.tolist` | `to_list() -> $list[T]` | |
+| slicing, `+`, `*`, `==`, ordering | operators via traits | |
+
+Tests: typecode table round trip, `from_list` atomicity on a bad item, `buffer_info` length, `byteswap` twice is identity, `from_bytes` length guard.

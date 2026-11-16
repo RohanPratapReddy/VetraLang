@@ -1517,3 +1517,61 @@ $export: {
 - [`std-ssl-tls-library.md`](../crypto/std-ssl-tls-library.md) - TLS contexts and verification; [`std-crypto-x509-pki-library.md`](../crypto/std-crypto-x509-pki-library.md) - chain validation, OCSP; [`std-crypto-pq-protocols-library.md`](../crypto/std-crypto-pq-protocols-library.md) - hybrid key exchange and the TLS 1.3 FSM.
 - [`std-compress-library.md`](../core/std-compress-library.md) - gzip/deflate/brotli/zstd; [`std-file-json-jsonl-library.md`](../file/std-file-json-jsonl-library.md) - JSON bodies; [`std-file-text-markdown-library.md`](../file/std-file-text-markdown-library.md) - charset handling.
 - [`network-engine.md`](../../engines/network-engine.md) - `$netpoller`, io_uring/IOCP/kqueue back-ends, SSRF screening; [`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md) - legacy `E7201`-`E7204` structs and retry/circuit-breaker primitives; [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) section 8.
+
+---
+
+# 18. PYTHON `http.client` AND `http.cookiejar` GAPS (ADD-ONLY EXTENSION)
+
+Names missing from the sections above. Status/method enums are defined in [`std-http-servers-library.md`](../core/std-http-servers-library.md) section 2. Timeouts are `Duration`.
+
+## 18.1 `http.client`
+
+| Python | Vetra | Signature | Notes |
+| :--- | :--- | :--- | :--- |
+| `HTTPConnection(host, port=None, timeout, source_address=None, blocksize=8192)` | `HttpConnection` (`$cls`) | `new(&str host, Option[uint16] port, Option[Duration] timeout, Option[SocketAddr] source, uint32 blocksize) -> Result[HttpConnection, HttpClientError]` | single-connection API under the pool |
+| `HTTPSConnection(..., context, check_hostname)` | `HttpsConnection` | adds `Option[TlsContext] context` | |
+| `connect()`, `close()` | `connect`, `close` | `() -> $handle[Result[$void, HttpClientError]]` / `() -> $void` | |
+| `request(method, url, body=None, headers={}, *, encode_chunked=False)` | `request` | `(&str method, &str url, Option[HttpBody] body, HeaderMap headers, bool encode_chunked) -> $handle[Result[$void, HttpClientError]]` | `HttpBody = uint8[] \| Reader \| str` |
+| `getresponse()` | `getresponse` | `() -> $handle[Result[HttpResponseHandle, HttpClientError]]` | `ERR_HTTP_RESPONSE_NOT_READY` order errors |
+| `set_tunnel(host, port=None, headers=None)` | `set_tunnel` | `(&str host, Option[uint16] port, Option[HeaderMap] headers) -> Result[$void, HttpClientError]` | |
+| `set_debuglevel(level)` | `set_debuglevel` | `(uint8 level) -> $void` | |
+| `putrequest(method, url, skip_host=False, skip_accept_encoding=False)`, `putheader`, `endheaders(message_body=None, *, encode_chunked=False)`, `send(data)` | `putrequest`, `putheader`, `endheaders`, `send` | stepwise request API; `ERR_HTTP_CANNOT_SEND`, `ERR_HTTP_REQUEST_STATE` | |
+| `auto_open`, `debuglevel`, `default_port`, `response_class`, `timeout`, `host`, `port`, `sock` | same fields | | |
+| `HTTPResponse` | `HttpResponseHandle` | `read(Option[uint64] n)`, `read1`, `readinto`, `readinto1`, `readline`, `peek`, `fileno`, `getheader(name, default)`, `getheaders`, `get_url`, `geturl`, `getcode`, `info`, `isclosed` as `is_closed`, `status`, `reason`, `version`, `msg`, `headers`, `closed`, `chunked`, `length`, `will_close`, iteration, `__enter__/__exit__` | |
+| `HTTPMessage` | `HttpMessage` | `get_all(name, failobj)`, `getallmatchingheaders`, and `HeaderMap` methods | |
+| `parse_headers(fp, _class)` | `parse_headers` | `(&mut Reader fp) -> Result[HttpMessage, HttpClientError]` | caps `_MAXLINE` 65536, `_MAXHEADERS` 100 |
+| `responses` | `RESPONSES` | `$map[uint16, str]` | |
+| `HTTP_PORT`, `HTTPS_PORT` | `HTTP_PORT`, `HTTPS_PORT` | `uint16` 80, 443 | |
+| status constants (`OK`, `NOT_FOUND`, ...; 3.5 and earlier export names) | `HTTP_STATUS_*` aliases of `HttpStatus` | | |
+| `HTTPException`, `NotConnected`, `InvalidURL`, `UnknownProtocol`, `UnknownTransferEncoding`, `UnimplementedFileMode`, `IncompleteRead`, `ImproperConnectionState`, `CannotSendRequest`, `CannotSendHeader`, `ResponseNotReady`, `BadStatusLine`, `LineTooLong`, `RemoteDisconnected` | `ERR_HTTP_NOT_CONNECTED`, `ERR_HTTP_INVALID_URL`, `ERR_HTTP_UNKNOWN_PROTOCOL`, `ERR_HTTP_UNKNOWN_TRANSFER_ENCODING`, `ERR_HTTP_INCOMPLETE_READ` (carries `partial`, `expected`), `ERR_HTTP_IMPROPER_STATE`, `ERR_HTTP_CANNOT_SEND`, `ERR_HTTP_CANNOT_SEND_HEADER`, `ERR_HTTP_RESPONSE_NOT_READY`, `ERR_HTTP_BAD_STATUS_LINE`, `ERR_HTTP_LINE_TOO_LONG`, `ERR_HTTP_REMOTE_DISCONNECTED` | numbers PENDING; any already defined in section 10 are reused |
+
+## 18.2 `http.cookiejar`
+
+Existing `CookieStore`/`CookiePolicy` map onto the Python names; the Python-named surface is added as a facade.
+
+| Python | Vetra | Signature | Notes |
+| :--- | :--- | :--- | :--- |
+| `CookieJar(policy=None)` | `CookieJar` | `new(Option[CookiePolicyDyn] policy)` | wraps `CookieStore` |
+| `CookieJar.add_cookie_header(request)` | `add_cookie_header` | `(&mut HttpRequest r) -> $void` | |
+| `extract_cookies(response, request)` | `extract_cookies` | `(&HttpResponse r, &HttpRequest q) -> $void` | |
+| `set_policy(policy)`, `make_cookies(response, request)`, `set_cookie_if_ok(cookie, request)`, `set_cookie(cookie)`, `clear(domain, path, name)`, `clear_session_cookies()`, `clear_expired_cookies()`, `__iter__`, `__len__` | `set_policy`, `make_cookies`, `set_cookie_if_ok`, `set_cookie`, `clear`, `clear_session_cookies`, `clear_expired_cookies`, `iter`, `len` | `clear` errors `ERR_HTTP_COOKIE_NOT_FOUND` | |
+| `FileCookieJar(filename=None, delayload=False, policy=None)` | `FileCookieJar` (`$trait`) | `filename`, `delayload`, `save(Option[&str] f, bool ignore_discard, bool ignore_expires)`, `load(...)`, `revert(...)` | `ERR_HTTP_COOKIE_FILE` |
+| `MozillaCookieJar` | `MozillaCookieJar` | Netscape format (`from_netscape_file` exists); `header`, `magic_re` | |
+| `LWPCookieJar` | `LwpCookieJar` | `Set-Cookie3` format; `as_lwp_str(ignore_discard, ignore_expires)` | |
+| `LoadError` | `ERR_HTTP_COOKIE_LOAD` | | |
+| `CookiePolicy` (base) | `CookiePolicyDyn` (`$trait`) | `set_ok(cookie, request)`, `return_ok(cookie, request)`, `domain_return_ok(domain, request)`, `path_return_ok(path, request)`, attributes `netscape`, `rfc2965`, `hide_cookie2` | existing struct `CookiePolicy` is the default policy data |
+| `DefaultCookiePolicy(blocked_domains, allowed_domains, netscape, rfc2965, rfc2109_as_netscape, hide_cookie2, strict_domain, strict_rfc2965_unverifiable, strict_ns_unverifiable, strict_ns_domain, strict_ns_set_initial_dollar, strict_ns_set_path, secure_protocols, ...)` | `DefaultCookiePolicy` | `blocked_domains() -> str[]`, `set_blocked_domains`, `is_blocked(domain)`, `allowed_domains()`, `set_allowed_domains`, `is_not_allowed(domain)`, `DomainStrictNoDots`, `DomainStrictNonDomain`, `DomainRFC2965Match`, `DomainLiberal`, `DomainStrict` as `DOMAIN_STRICT_NO_DOTS`, `DOMAIN_STRICT_NON_DOMAIN`, `DOMAIN_RFC_MATCH`, `DOMAIN_LIBERAL`, `DOMAIN_STRICT` flag constants (`uint8`) | `rfc2965` default false |
+| `Cookie(version, name, value, port, port_specified, domain, domain_specified, domain_initial_dot, path, path_specified, secure, expires, discard, comment, comment_url, rest, rfc2109=False)` | `Cookie` (`$struct`) | all fields; `has_nonstandard_attr`, `get_nonstandard_attr`, `set_nonstandard_attr`, `is_expired(Option[int64] now)` | |
+| `time2isoz(t)`, `time2netscape(t)` | `time_to_isoz`, `time_to_netscape` | `(Option[int64] unix_secs) -> str` | |
+
+## 18.3 New error names (add-only, numbers PENDING)
+
+`ERR_HTTP_COOKIE_NOT_FOUND`, `ERR_HTTP_COOKIE_FILE`, `ERR_HTTP_COOKIE_LOAD`, plus the `ERR_HTTP_*` connection-state names in 18.1.
+
+## 18.4 Test list
+
+1. `HttpConnection` stepwise API order errors; `getresponse` before `request`; pipelined misuse.
+2. Chunked request body with `encode_chunked`; `IncompleteRead` carries partial data.
+3. `parse_headers` caps, folded headers.
+4. `CookieJar` add/extract with `DefaultCookiePolicy` flags; each `DOMAIN_*` mode.
+5. Mozilla and LWP save/load round trip, `ignore_discard`, `ignore_expires`, bad file.

@@ -646,3 +646,24 @@ $bench: "vzbuf_open_validate_100mb"(iterations: 10, warmup: 1) {
 > **PENDING CONVENTION (R2-C3-02)**: `await_blocking_in_test()` (test-only blocking wait on a `$handle`) is the same proposal as in [`std-iterators-and-algorithms-library.md`](std-iterators-and-algorithms-library.md) Section 8.5.
 
 Fuzzing: `load_vobj`, `from_bytes`, `unmarshal_fn`, `verify_vmar_bytecode`, `validate_arena`, the CBOR/MsgPack/BSON/Protobuf/FlatBuffers decoders and the sandboxed pickle reader are fuzz targets with the corpus seeded from valid artifacts plus structure-aware mutations (flip one header field, extend a length prefix, rewrite one `RelPtr`); invariants: no panic, no out-of-bounds read, no allocation above the configured limits, `Err` kind in the documented set. Property tests: `from_bytes(to_bytes(x)) == x` for all derive-able test types including generics, nested `Option`, enums with every variant shape, and cyclic graphs under `PreserveRef`.
+
+# ADDENDUM (add-only): PYTHON `pickle` MISSING NAMES
+
+Vetra never executes code on load; these names map to the closed-registry model above. New names PENDING numbers in the `SerializeError` band.
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `HIGHEST_PROTOCOL` `DEFAULT_PROTOCOL` | `$const OBJECT_FORMAT_HIGHEST: uint16`, `OBJECT_FORMAT_DEFAULT: uint16` | versions of `.vobj`; the legacy pickle protocols 0 to 5 are read only (`from_pickle_sandboxed`) |
+| `PickleError` `PicklingError` `UnpicklingError` | `ERR_SER_PICKLE_ERROR`, `ERR_SER_PICKLING` (object cannot be encoded), `ERR_SER_UNPICKLING` (corrupt or disallowed stream) | `ERR_SER_030` stays for gadget opcodes |
+| `dump(obj, file, protocol)` `dumps` `load(file)` `loads` | `dump_vobj`, `to_bytes`, `load_vobj`, `from_bytes` | existing |
+| `Pickler(file, protocol)` | `$class: "ObjectWriter" { $method:"dump"[T](&T v) -> Result[void, SerializeError]; $method:"clear_memo"() -> void; $field: Option[Fn] persistent_id; $field: Option[Fn] reducer_override; }` | `persistent_id` returns an external reference token; `reducer_override` replaces the per-type encode hook for one writer (the typed `dispatch_table` of Python) |
+| `Pickler.dispatch_table` | `ObjectWriter.type_encoders: $map[TypeId, EncodeFn]` | registered per type from the `TypeRegistry` |
+| `Pickler.fast` | none | memo always on |
+| `Pickler.persistent_id(obj)` | field above | |
+| `Unpickler(file, fix_imports, encoding, errors, buffers)` | `$class: "ObjectReader" { $method:"load"[T]() -> Result[T, SerializeError]; $field: Option[Fn] persistent_load; $field: &TypeRegistry allowlist; }` | `find_class` is replaced by the allowlist: type outside it gives `ERR_SER_UNPICKLING` |
+| `Unpickler.find_class` | `allowlist.resolve(str module, str name) -> Result[TypeId, SerializeError]` | |
+| `PickleBuffer` | `$cls: "ObjectBuffer" { $method:"raw"() -> &$buf[u8]; $method:"release"() -> void; }` | out-of-band buffers (protocol 5 parity) |
+| `reducer_override(obj)` | `ObjectWriter.reducer_override` | returns `Option[Reduction]`; `Reduction { TypeId t; $list[Value] args; }` rebuilt only through registered constructors |
+| `copyreg` registry | existing | |
+
+Tests: round trip with `reducer_override` for a custom type; `persistent_id`/`persistent_load` pair; allowlist rejection raises `ERR_SER_UNPICKLING`; `ObjectBuffer` zero-copy; format version constants.

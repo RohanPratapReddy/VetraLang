@@ -525,3 +525,38 @@ $bench: "simple_namespace_set_get"(iterations: 100, warmup: 10) {
     for (i in 0..10000u32) { ns.set("k", i); black_box(ns.get("k")); }
 }
 ```
+
+---
+
+# ADDENDUM: `types` AND `__future__` PARITY (add-only)
+
+## B.1 `types` (missing names plus the full checklist)
+
+| Python | Vetra | St | Notes |
+| :--- | :--- | :-: | :--- |
+| `GeneratorType` | `GeneratorHandle[Y, S, R]` | B | suspended routine producing `Y`; methods `send throw close` map to `resume(S) -> Option[Y]`, `throw_into(Exception)`, `close()` |
+| `CoroutineType` | `$future[T]` / `$handle[T]` | B | awaitable; `send throw close` as above |
+| `AsyncGeneratorType` | `AsyncGeneratorHandle[Y, S]` | B | `asend athrow aclose` -> `resume_async throw_into_async close_async` |
+| `DynamicClassAttribute` | `$attr dynamic_member` | S | member visible on instances only, not on the type; compile-time marker |
+| `FunctionType`, `LambdaType`, `MethodType`, `BuiltinFunctionType`, `BuiltinMethodType` | `FnRef`, `BoundMethod`, `NativeFn` | B | |
+| `CodeType`, `FrameType`, `TracebackType`, `CellType` | inspection types of std-profiling-and-inspection | S | read-only views |
+| `MappingProxyType` | `ReadOnlyMap[K, V]` | B | |
+| `SimpleNamespace` | `SimpleNamespace` | B | existing |
+| `ModuleType` | `ModuleRef` | S | import system |
+| `GenericAlias`, `UnionType` | generic instantiation / `Union[...]` types | B | compile-time |
+| `NoneType`, `EllipsisType`, `NotImplementedType` | `NoneType`, `EllipsisType`, `NotImplementedOpType` | B | |
+| descriptor types (`WrapperDescriptorType MethodWrapperType MethodDescriptorType ClassMethodDescriptorType GetSetDescriptorType MemberDescriptorType`), `CapsuleType` | none | O | CPython object model internals |
+| `new_class`, `resolve_bases`, `prepare_class`, `get_original_bases`, `coroutine` | `new_type` S (compile-time macro only), others O | S/O | no runtime class creation; `coroutine` decorator is `$async` |
+
+## B.2 `__future__`
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `all_feature_names` | `$const ALL_FEATURE_NAMES: slice[str]` | `nested_scopes generators division absolute_import with_statement print_function unicode_literals barry_as_FLUFL generator_stop annotations`; in Vetra every one is already the default and reports `mandatory` |
+| `barry_as_FLUFL` | `$const FEATURE_BARRY_AS_FLUFL: Feature` | decision: recognized for porting; `!=` stays the only inequality operator, `<>` is rejected with `ERR_FUTURE_UNKNOWN_FEATURE` |
+| `_Feature` class | `Feature` | `optional_release() -> (uint32, uint32, uint32, str, uint32)`, `mandatory_release() -> Option[(...)]`, `compiler_flag() -> uint32` |
+| each feature constant (`nested_scopes` ... `annotations`) | `FEATURE_*` constants of type `Feature` | names snake_case upper |
+
+Error: `ERR_FUTURE_UNKNOWN_FEATURE` (number PENDING, in the existing annotations error enum).
+
+Tests: `ALL_FEATURE_NAMES` length is ten, every `Feature` reports a mandatory release, unknown feature name fails, generator resume/throw/close sequence, `ReadOnlyMap` mutation is a compile error.

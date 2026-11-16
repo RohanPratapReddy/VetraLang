@@ -1035,3 +1035,28 @@ $bench: "bfs_direction_optimizing_rmat26"(iterations: 5, warmup: 1) { black_box(
 | method | inputs | outputs | errors | fallback | catalog |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `matroid_greedy`, `flow_min_cost`, `graph_spectrum` | graph | result | `Infeasible` | heuristic | [graph-theory](../../adv-math-calc/discrete/math/graph-theory/), [discrete-optimization](../../adv-math-calc/discrete/math/discrete-optimization/) |
+
+---
+
+# ADDENDUM: `graphlib` PARITY (add-only)
+
+Python `graphlib` public names: class `TopologicalSorter`, exception `CycleError`. No public variables or functions.
+
+```vetra
+$class: "TopologicalSorter"[N: Hash + Eq] {
+    $fn:"new"() -> TopologicalSorter[N];
+    $fn:"from_graph"(&map[N, slice[N]] graph) -> TopologicalSorter[N];        # node -> predecessors
+    $method: "add"(N node, slice[N] predecessors) -> Result[void, GraphError];   # ERR_GRAPH_ADD_AFTER_PREPARE after prepare
+    $method: "prepare"() -> Result[void, GraphError];                          # ERR_GRAPH_CYCLE with the cycle path; ERR_GRAPH_ALREADY_PREPARED on second call
+    $method: "is_active"() -> Result[bool, GraphError];                        # ERR_GRAPH_NOT_PREPARED before prepare
+    $method: "get_ready"() -> Result[$list[N], GraphError];                    # nodes whose predecessors are all done
+    $method: "done"(slice[N] nodes) -> Result[void, GraphError];               # ERR_GRAPH_NODE_NOT_READY / ERR_GRAPH_NODE_ALREADY_DONE
+    $method: "static_order"() -> Result[$list[N], GraphError];                 # prepare + drain; deterministic by insertion order
+    $method: "is_nonempty"() -> bool;                                          # Python truthiness (__bool__)
+}
+$struct: "CycleError" { $list[N] cycle; }     # payload of ERR_GRAPH_CYCLE; subclass of ValueError in the exception tree
+```
+
+Names ERR_GRAPH_* are added to the existing graph error enum; numbers PENDING. Decisions: the sorter is single-owner; for parallel use wrap in `Mutex` (std-sync); `get_ready`/`done` model a worker loop. The existing Kahn-style functions of this library are the algorithmic core.
+
+Tests: diamond graph order, cycle reports a closed path, `done` before `get_ready` fails, adding after `prepare` fails, parallel-worker simulation completes all nodes once.

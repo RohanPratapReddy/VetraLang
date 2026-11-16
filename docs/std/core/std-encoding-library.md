@@ -722,3 +722,63 @@ $bench: "base64_encode_1MiB"(iterations: 100, warmup: 10) {
     black_box(Base64Codec.encode(&MEGABYTE_BUF, false));
 }
 ```
+
+# ADDENDUM (add-only): PYTHON `base64`, `binascii`, `codecs` MISSING NAMES
+
+Error type `EncodingError` (`ERR_ENC_*`); new names PENDING numbers.
+
+## A.1 base64
+
+| Python | Vetra signature | Notes |
+| :--- | :--- | :--- |
+| `b64encode(s, altchars)` / `b64decode(s, altchars, validate)` | `b64_encode(&$buf[u8] s, Option[(u8, u8)] altchars) -> $buf[u8]` / `b64_decode(&$buf[u8] s, Option[(u8, u8)] altchars, bool validate <- false) -> Result[$buf[u8], EncodingError]` | bytes in, bytes out |
+| `standard_b64encode` `standard_b64decode` | `b64_encode_standard`, `b64_decode_standard` | |
+| `urlsafe_b64encode` `urlsafe_b64decode` | `b64_encode_urlsafe`, `b64_decode_urlsafe` | `-_` alphabet |
+| `b32encode` `b32decode(s, casefold, map01)` | `b32_encode`, `b32_decode(..., bool casefold, Option[u8] map_zero_one)` | |
+| `b32hexencode` `b32hexdecode(s, casefold)` | `b32_hex_encode`, `b32_hex_decode` | extended hex alphabet |
+| `b16encode` `b16decode(s, casefold)` | `b16_encode`, `b16_decode` | |
+| `a85encode(b, foldspaces, wrapcol, pad, adobe)` `a85decode(b, foldspaces, adobe, ignorechars)` | `a85_encode(&$buf[u8] b, A85Options o) -> $buf[u8]`, `a85_decode(&$buf[u8] b, A85Options o) -> Result[$buf[u8], EncodingError]` | `A85Options { bool fold_spaces; uint32 wrap_col; bool pad; bool adobe; }` |
+| `b85encode(b, pad)` `b85decode(b)` | `b85_encode(&$buf[u8] b, bool pad <- false)`, `b85_decode` | RFC 1924 alphabet |
+| `z85encode` `z85decode` | already present | |
+| `encodebytes(s)` `decodebytes(s)` | `b64_encode_lines(&$buf[u8] s) -> $buf[u8]` (76-column lines, `\n`), `b64_decode_lines` | MIME form |
+| `encode(input, output)` `decode(input, output)` | `b64_encode_stream(&mut Reader in, &mut Writer out) -> Result[u64, EncodingError]`, `b64_decode_stream` | streaming file form |
+
+## A.2 binascii
+
+| Python | Vetra signature | Notes |
+| :--- | :--- | :--- |
+| `a2b_uu` `b2a_uu(data, backtick)` | present; add `backtick` parameter | |
+| `a2b_base64(data, strict_mode)` `b2a_base64(data, newline)` | `a2b_base64(&$buf[u8] d, bool strict <- false) -> Result[$buf[u8], EncodingError]`, `b2a_base64(&$buf[u8] d, bool newline <- true) -> $buf[u8]` | |
+| `a2b_qp(data, header)` `b2a_qp(data, quotetabs, istext, header)` | `a2b_qp(&$buf[u8] d, bool header <- false)`, `b2a_qp(&$buf[u8] d, QpOptions o) -> $buf[u8]` | `QpOptions { bool quote_tabs; bool is_text; bool header; }` |
+| `a2b_hex(hexstr)` `b2a_hex(data, sep, bytes_per_sep)` | `a2b_hex(&$buf[u8] h) -> Result[$buf[u8], EncodingError]`, `b2a_hex(&$buf[u8] d, Option[u8] sep, int32 bytes_per_sep) -> $buf[u8]` | `unhexlify`/`hexlify` aliases already present |
+| `crc32` `crc_hqx` | present | |
+| `Error` `Incomplete` | `ERR_ENC_BINASCII_ERROR`, `ERR_ENC_INCOMPLETE` | |
+
+## A.3 codecs
+
+| Python | Vetra signature | Notes |
+| :--- | :--- | :--- |
+| `lookup(encoding)` | present (`UnicodeTranscoder::lookup`) | returns `CodecInfo { name, encode, decode, incremental_encoder, incremental_decoder, stream_reader, stream_writer }` |
+| `getencoder(e)` `getdecoder(e)` | `get_encoder(str e) -> Result[Fn[(str, CodecErrorPolicy) -> Result[$buf[u8], EncodingError]], EncodingError]`, `get_decoder` | |
+| `getincrementalencoder(e)` `getincrementaldecoder(e)` | `get_incremental_encoder(str e) -> Result[IncrementalEncoder, EncodingError]`, `get_incremental_decoder` | classes `IncrementalEncoder { $method:"encode"(str s, bool final) -> $buf[u8]; reset; getstate; setstate }`, `IncrementalDecoder { decode(&$buf[u8], bool final) -> Result[str, EncodingError]; reset; getstate; setstate }` |
+| `getreader(e)` `getwriter(e)` | `get_reader(str e, $handle[Reader] src) -> Result[StreamReader, EncodingError]`, `get_writer` | |
+| `StreamReader` | `$class: "StreamReader" { $method:"read"(Option[uint64] size) -> Result[str, EncodingError]; read_line; read_lines; reset; seek; }` | |
+| `StreamWriter` | `$class: "StreamWriter" { $method:"write"(str s) -> Result[void, EncodingError]; write_lines; reset; }` | |
+| `StreamReaderWriter` `StreamRecoder` | `StreamReaderWriter`, `StreamRecoder` (re-encoding wrapper) | |
+| `Codec` `IncrementalEncoder` `IncrementalDecoder` `BufferedIncrementalEncoder` `BufferedIncrementalDecoder` | trait `Codec`, classes above, buffered variants as `$cls` | |
+| `register(search_function)` `unregister` | `register_codec(Fn[(str) -> Option[CodecInfo]] f) -> void`, `unregister_codec` | |
+| `register_error(name, handler)` `lookup_error(name)` | `register_error_handler(str name, Fn[(&CodecErrorContext) -> Result[(str, uint64), EncodingError]] h) -> void`, `lookup_error_handler(str name) -> Result[Fn, EncodingError]` | built-ins: `strict ignore replace backslashreplace xmlcharrefreplace namereplace surrogateescape surrogatepass` (maps to `CodecErrorPolicy` plus `XmlCharRefReplace`, `NameReplace`, `SurrogatePass`) |
+| `strict_errors ignore_errors replace_errors backslashreplace_errors xmlcharrefreplace_errors namereplace_errors` | same snake names, handler functions | |
+| `encode(obj, encoding, errors)` `decode(obj, encoding, errors)` | `codec_encode`, `codec_decode` | |
+| `open(filename, mode, encoding, errors, buffering)` | `open_encoded(&Path p, OpenMode m, str encoding, CodecErrorPolicy e) -> Result[StreamReaderWriter, EncodingError]` | |
+| `iterencode` `iterdecode` | `iter_encode`, `iter_decode` | lazy iterator adapters |
+| `BOM BOM_BE BOM_LE BOM_UTF8 BOM_UTF16 BOM_UTF16_BE BOM_UTF16_LE BOM_UTF32 BOM_UTF32_BE BOM_UTF32_LE` | present in 11.1 (`BOM_*` constants) | verify full list |
+| `charmap_build` `charmap_encode` `charmap_decode` `utf_8_encode` `utf_8_decode` `latin_1_*` `ascii_*` `escape_encode/decode` `unicode_escape_*` `raw_unicode_escape_*` `utf_16_*` `utf_32_*` `utf_7_*` `readbuffer_encode` | `charmap_build`, `charmap_encode`, `charmap_decode`, `utf_eight_encode`/`utf_eight_decode` shown as `utf8_encode`/`utf8_decode` (exemption token), `latin_one_*` as `latin1_*`, `ascii_encode/decode`, `escape_encode/decode`, `unicode_escape_*`, `raw_unicode_escape_*`, `utf16_*`, `utf32_*`, `utf7_*`, `readbuffer_encode` | low-level `(bytes, consumed)` pairs: `-> Result[($buf[u8], uint64), EncodingError]` |
+
+## A.4 encodings package
+
+Public: `search_function`, `normalize_encoding`, `aliases` table, `CodecRegistryError`; Vetra: `normalize_encoding_name(str) -> str`, `ENCODING_ALIASES: $map[str, str]`, `ERR_ENC_UNKNOWN_CHARSET`. Per-codec module names (`utf_8`, `cp1252`, `idna`, `punycode`, `rot_13`, `hex_codec`, `base64_codec`, `zlib_codec`, `bz2_codec`, `quopri_codec`, `uu_codec`, `mbcs`, `oem`) are labels resolved by `lookup`; bytes-to-bytes labels (`hex`, `base64`, `zlib`, `bz2`, `quopri`, `uu`) are served by the matching module through `codec_encode`/`codec_decode` on `$buf[u8]`.
+
+## A.5 Tests
+
+Known answers per RFC 4648 for each base64 family function; `a85`/`b85` vectors; `b2a_qp` line folding; `b2a_hex` separators; incremental decoder split across multi-byte boundaries; `register_error_handler` custom handler replaces a bad byte; `StreamReader` read-line over split input.

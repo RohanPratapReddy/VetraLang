@@ -1011,3 +1011,165 @@ $bench: "mutex_uncontended_lock_unlock"(iterations: 2_000_000, warmup: 100_000) 
     m.unlock();
 }
 ```
+
+---
+
+# 13. PYTHON `_thread` LOW-LEVEL API (ADD-ONLY EXTENSION)
+
+Python `_thread` is the primitive layer under `threading`. Names are mapped onto the types above; the module surface is exposed as `$std::concurrency::lowthread` for source compatibility. Python `threading` names are tracked in the gap analysis separately and are not repeated here.
+
+## 13.1 Functions
+
+| Python | Vetra signature | Class | Notes |
+| :--- | :--- | :--- | :--- |
+| `start_new_thread(function, args, kwargs)` | `start_new_thread[Fn](Fn entry, *args) -> Result[u64, ConcError]` | `COMPUTE` | detached `Thread::spawn`; returns the thread ident; `ERR_CONC_THREAD_SPAWN_FAILED` |
+| `start_joinable_thread(function, handle, daemon)` | `start_joinable_thread[Fn](Fn entry, bool daemon <- true) -> Result[ThreadHandle, ConcError]` | `COMPUTE` | `daemon` threads are detached from process-exit waiting (`ThreadBuilder.detached`) |
+| `interrupt_main(signum <- SIGINT)` | `interrupt_main(i32 signum <- 2) -> Result[$void, ConcError]` | `COMPUTE` | simulates the signal in the entry thread; `ERR_CONC_SIGNAL_INVALID` for out-of-range |
+| `exit()` / `exit_thread()` | `exit_thread() -> !` | `COMPUTE` | unwinds the calling thread through `$thread_exit` (drops run); in the entry thread it is an ordinary `exit(0)` request |
+| `allocate_lock()` / `allocate()` | `allocate_lock() -> LowLock` | `COMPUTE` | creates a non-recursive lock (see 13.2) |
+| `get_ident()` | `get_ident() -> u64` | `COMPUTE` | `this_thread_get_id().raw_id` |
+| `get_native_id()` | `get_native_id() -> u64` | `COMPUTE` | OS tid (`gettid`, `GetCurrentThreadId`) |
+| `_count()` | `thread_count() -> u64` | `COMPUTE` | number of live non-main threads started through this layer or `Thread` |
+| `stack_size([size])` | `stack_size(Option[u64] size <- None) -> Result[u64, ConcError]` | `SYNC-GATE` | returns previous default (0 = platform default); `Some(n)` sets default for later threads; `ERR_CONC_STACK_SIZE_INVALID` if `0 < n < 32768` |
+| `daemon_threads_allowed()` | `daemon_threads_allowed() -> bool` | `COMPUTE` | `true` on this runtime |
+| `_set_sentinel()` / `_make_thread_handle(ident)` / `_get_main_thread_ident()` / `_is_main_interpreter()` / `_shutdown()` | `main_thread_ident() -> u64`, `is_main_thread() -> bool` | `COMPUTE` | `_set_sentinel`, `_shutdown` are internal join-at-exit machinery owned by the runtime shutdown sequence; decision: out of scope |
+| `_excepthook(args)` / `_ExceptHookArgs` | `thread_except_hook(ThreadExceptArgs a) -> void` ; `$struct: ThreadExceptArgs { exc_type, exc_value, exc_traceback, thread: Option[ThreadId] }` | `COMPUTE` | default prints to `stderr`; replaceable with `set_thread_except_hook(Option[$fn(ThreadExceptArgs) -> void])` (`SYNC-GATE`); `threading.excepthook` is the same hook |
+| `_local` | `ThreadLocal[T]` (`$std::sync::local`) | | alias class `LowLocal` kept; attributes are keys in a `$map[str, Value]` per thread |
+
+## 13.2 Constants and classes
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `TIMEOUT_MAX` | `TIMEOUT_MAX: Duration` | largest accepted timeout: `Duration::from_secs(9223372036)` (`i64` ns bound) |
+| `error` | `ConcError` | `_thread.error` is `RuntimeError`; maps to the `ConcError` family |
+| `LockType` / `lock` | `LowLock` | non-recursive lock usable from any thread (no owner check on release) |
+| `RLock` | `LowRLock` | re-entrant lock; alias over `RecursiveMutex` |
+| `_ThreadHandle` | `ThreadHandle` | returned by `start_joinable_thread` |
+| `_local` | `LowLocal` | see above |
+
+```vetra
+$class: "LowLock" {                                                                          # _thread.lock
+    $fn:"acquire"(bool blocking <- true, Option[Duration] timeout <- Option::None) -> $handle[Result[bool, ConcError]];   # acquire_lock alias; ASYNC; true = acquired; blocking=false -> immediate; timeout>TIMEOUT_MAX -> ERR_CONC_TIMEOUT_TOO_LARGE; blocking=false with a timeout -> ERR_CONC_ARGUMENT_CONFLICT
+    $fn:"release"() -> Result[$void, ConcError];                                            # release_lock alias; ERR_CONC_NOT_LOCKED when not held
+    $fn:"locked"() -> bool;                                                                  # locked_lock alias; racy diagnostic
+    $fn:"enter"() -> $handle[Result[bool, ConcError]];   $fn:"exit"() -> Result[$void, ConcError];   # __enter__/__exit__; `$with` form
+    $fn:"at_fork_reinit"() -> void;                                                          # _at_fork_reinit: reset to unlocked in a forked child
+}
+$class: "LowRLock" {
+    $fn:"acquire"(bool blocking <- true, Option[Duration] timeout <- Option::None) -> $handle[Result[bool, ConcError]];
+    $fn:"release"() -> Result[$void, ConcError];                                            # ERR_CONC_NOT_OWNER when the caller does not own it
+    $fn:"is_owned"() -> bool;                                                                # _is_owned
+    $fn:"release_save"() -> Result[(u32, u64), ConcError];                                   # _release_save: (count, owner) -- used by condition waits
+    $fn:"acquire_restore"((u32, u64) state) -> $handle[Result[$void, ConcError]];            # _acquire_restore
+    $fn:"enter"() -> $handle[Result[bool, ConcError]];   $fn:"exit"() -> Result[$void, ConcError];
+    $fn:"at_fork_reinit"() -> void;
+}
+$class: "ThreadHandle" {
+    $field: u64 ident;
+    $fn:"join"(Option[Duration] timeout <- Option::None) -> $handle[Result[bool, ConcError]];   # true when finished; false on timeout
+    $fn:"is_done"() -> bool;
+    $fn:"set_done"() -> void;                                                                # _set_done: internal, used by runtime shutdown
+}
+```
+
+## 13.3 New error names (add-only, numbers PENDING)
+
+`ERR_CONC_SIGNAL_INVALID`, `ERR_CONC_STACK_SIZE_INVALID`, `ERR_CONC_TIMEOUT_TOO_LARGE`, `ERR_CONC_ARGUMENT_CONFLICT`, `ERR_CONC_NOT_LOCKED`. Already defined and reused: `ERR_CONC_THREAD_SPAWN_FAILED`, `ERR_CONC_NOT_OWNER`, `ERR_CONC_OPERATION_TIMED_OUT`. Registry request: extend `ConcError` or open a follow-on band (number PENDING).
+
+## 13.4 Test list
+
+1. `start_new_thread` runs the entry once, returns an ident equal to the thread's own `get_ident`.
+2. `start_joinable_thread` + `ThreadHandle.join` true/false by timeout; `is_done` after completion.
+3. `LowLock`: acquire/release cycle, non-blocking acquire when held, timeout expiry, release of an unlocked lock errors, cross-thread release allowed.
+4. `LowRLock`: re-entrant depth, release by non-owner error, `release_save`/`acquire_restore` round trip.
+5. `stack_size` get/set/reject below minimum; new thread honors it.
+6. `interrupt_main` delivers the interrupt to the entry thread; invalid signal rejected.
+7. `exit_thread` drops locals and ends only the calling thread.
+8. `thread_except_hook` called for an uncaught error in a spawned thread; default prints to `stderr`.
+9. `TIMEOUT_MAX` bound: `acquire(timeout <- TIMEOUT_MAX + 1)` errors.
+
+---
+
+# 14. PYTHON `queue`, `asyncio`, `threading`, `concurrent.futures`, `contextvars` GAPS (ADD-ONLY EXTENSION)
+
+Names missing from the sections above. Timeouts are `Duration`; errors are `ConcError` with new names in 14.6.
+
+## 14.1 `queue`
+
+| Python | Vetra | Signature | Notes |
+| :--- | :--- | :--- | :--- |
+| `Queue(maxsize=0)`, `LifoQueue`, `PriorityQueue`, `SimpleQueue` | `Queue[T]`, `LifoQueue[T]`, `PriorityQueue[T]`, `SimpleQueue[T]` | `new(usize maxsize)` | `maxsize 0` is unbounded |
+| `put(item, block, timeout)`, `get(block, timeout)` | `put`, `get` | `-> $handle[Result[$void/T, ConcError]]` | |
+| `put_nowait(item)` | `put_nowait` | `(T item) -> Result[$void, ConcError]` | `ERR_CONC_QUEUE_FULL` |
+| `get_nowait()` | `get_nowait` | `() -> Result[T, ConcError]` | `ERR_CONC_QUEUE_EMPTY` |
+| `task_done()` | `task_done` | `() -> Result[$void, ConcError]` | `ERR_CONC_TASK_DONE_EXCESS` when called more than items put |
+| `join()` | `join` | `() -> $handle[Result[$void, ConcError]]` | waits until all items processed |
+| `qsize()`, `empty()`, `full()` | `qsize`, `is_empty`, `is_full` | racy diagnostics | |
+| `shutdown(immediate=False)` | `shutdown` | `(bool immediate) -> $void` | after shutdown `put` fails `ERR_CONC_QUEUE_SHUTDOWN`; `get` drains then fails; `immediate` drops items and settles `join` |
+| `Empty`, `Full`, `ShutDown` | `ERR_CONC_QUEUE_EMPTY`, `ERR_CONC_QUEUE_FULL`, `ERR_CONC_QUEUE_SHUTDOWN` | | |
+| `SimpleQueue.put`, `get`, `put_nowait`, `get_nowait`, `empty`, `qsize` | same | | reentrant-safe; no `task_done`/`join` |
+| Queue attributes `mutex`, `not_empty`, `not_full`, `all_tasks_done`, `unfinished_tasks`, `queue`, `_init`, `_qsize`, `_put`, `_get` | `unfinished_tasks() -> usize`; others internal | | subclass hooks `init_storage`, `put_item`, `get_item` via `$trait QueueStorage` |
+
+## 14.2 `asyncio` (names added)
+
+| Python | Vetra | Signature | Notes |
+| :--- | :--- | :--- | :--- |
+| `open_connection(host, port, *, limit, ssl, ...)` | `open_connection` | `(&str host, uint16 port, ConnOpts o) -> $handle[Result[(StreamReader, StreamWriter), ConcError]]` | |
+| `start_server(client_connected_cb, host, port, ...)` | `start_server` | `(ClientCb cb, &str host, uint16 port, ServerOpts o) -> $handle[Result[AsyncServer, ConcError]]` | |
+| `open_unix_connection`, `start_unix_server` | same | | Unix only |
+| `StreamReader` | `StreamReader` | `read(int64 n)`, `readline`, `readexactly(uint64 n)`, `readuntil(&uint8[] sep)`, `at_eof`, `feed_data`, `feed_eof`, `set_exception`, `exception`, `limit`; iteration by line | `ERR_CONC_INCOMPLETE_READ`, `ERR_CONC_LIMIT_OVERRUN` |
+| `StreamWriter` | `StreamWriter` | `write`, `writelines`, `write_eof`, `can_write_eof`, `close`, `is_closing`, `wait_closed`, `drain`, `get_extra_info`, `transport`, `start_tls` | |
+| `run_in_executor(executor, func, *args)` | `run_in_executor` | `[F, R](Option[Executor] ex, F f) -> $handle[Result[R, ConcError]]` | `None` uses the default pool |
+| `to_thread(func, *args, **kwargs)` | `to_thread` | `[F, R](F f) -> $handle[Result[R, ConcError]]` | copies the `Context` (14.5) |
+| `as_completed(aws, *, timeout)` | `as_completed` | `[T](&$handle[T][] hs, Option[Duration] t) -> $iter[$handle[Result[T, ConcError]]]` | yields in completion order; 3.13 async-iterator form also |
+| `create_subprocess_exec(program, *args, stdin, stdout, stderr)` | `create_subprocess_exec` | `(&str prog, str[] args, StdioOpts o) -> $handle[Result[AsyncProcess, ConcError]]` | |
+| `create_subprocess_shell(cmd, ...)` | `create_subprocess_shell` | `(&str cmd, StdioOpts o) -> $handle[Result[AsyncProcess, ConcError]]` | `Process`: `pid`, `returncode`, `wait`, `communicate(Option[uint8[]] input)`, `send_signal`, `terminate`, `kill`, `stdin`, `stdout`, `stderr` |
+| `gather`, `wait`, `wait_for`, `shield`, `timeout`, `timeout_at`, `sleep`, `TaskGroup`, `Runner`, `run`, `Lock`, `Event`, `Condition`, `Semaphore`, `BoundedSemaphore`, `Barrier`, `Queue`, `LifoQueue`, `PriorityQueue`, `QueueShutDown` | verify each is mapped in sections 1 to 12; any missing is added with the same name and Python semantics | | |
+| `get_running_loop`, `get_event_loop`, `new_event_loop`, `set_event_loop`, `current_task`, `all_tasks`, `create_task`, `ensure_future`, `iscoroutine`, `iscoroutinefunction`, `isfuture`, `run_coroutine_threadsafe`, `wrap_future`, `Future`, `Task`, `Handle`, `TimerHandle`, `AbstractEventLoop`, `Protocol`, `Transport` families | verify; `run_coroutine_threadsafe(h, loop) -> ConcFuture[T]`, `wrap_future` converts a `concurrent.futures.Future` | | event-loop objects map onto the routine scheduler; `loop.call_soon`, `call_later`, `call_at`, `call_soon_threadsafe`, `time`, `run_until_complete`, `run_forever`, `stop`, `close`, `is_running`, `is_closed`, `create_server`, `create_connection`, `add_reader`, `add_writer`, `remove_reader`, `remove_writer`, `sock_*`, `getaddrinfo`, `getnameinfo`, `add_signal_handler`, `remove_signal_handler`, `set_debug`, `get_debug`, `set_exception_handler`, `call_exception_handler`, `set_task_factory`, `shutdown_asyncgens`, `shutdown_default_executor` are listed as methods of `EventLoop` |
+
+## 14.3 `threading`
+
+| Python | Vetra | Signature | Notes |
+| :--- | :--- | :--- | :--- |
+| `BoundedSemaphore(value=1)` | `BoundedSemaphore` | `new(uint32 value) -> Result[BoundedSemaphore, ConcError]` | `release` beyond initial value: `ERR_CONC_SEMAPHORE_OVER_RELEASE` |
+| `current_thread()` | `current_thread` | `() -> ThreadRef` | |
+| `get_ident()` | `get_ident` | `() -> uint64` | same as `_thread` |
+| `main_thread()` | `main_thread` | `() -> ThreadRef` | |
+| `active_count()`, `enumerate()` | `active_count`, `enumerate_threads` | `() -> usize` / `() -> ThreadRef[]` | |
+| `get_native_id()`, `stack_size`, `settrace`, `setprofile`, `gettrace`, `getprofile`, `settrace_all_threads`, `setprofile_all_threads`, `excepthook`, `ExceptHookArgs`, `__excepthook__`, `TIMEOUT_MAX`, `local`, `Timer`, `Barrier`, `BrokenBarrierError`, `Event`, `Condition`, `Lock`, `RLock`, `Semaphore`, `Thread` | verify each; trace and profile hooks route to `std-profiler-library.md` | | |
+| `Thread` members | `name`, `ident`, `native_id`, `daemon`, `start`, `run`, `join(Option[Duration])`, `is_alive`, `getName`/`setName` as `name`/`set_name` | | |
+
+## 14.4 `concurrent.futures`
+
+| Python | Vetra | Signature | Notes |
+| :--- | :--- | :--- | :--- |
+| `as_completed(fs, timeout=None)` | `as_completed_futures` | `[T](&ConcFuture[T][] fs, Option[Duration] t) -> $iter[ConcFuture[T]]` | `ERR_CONC_TIMEOUT` on expiry; duplicates yielded once |
+| `wait(fs, timeout, return_when)` | `wait_futures` | `(&ConcFuture[] fs, Option[Duration] t, WaitMode m) -> (ConcFuture[], ConcFuture[])` | `WaitMode { FirstCompleted, FirstException, AllCompleted }` |
+| `InterpreterPoolExecutor(max_workers, thread_name_prefix, initializer, initargs)` | `IsolatePoolExecutor` | `new(usize max_workers, ...)` | workers are isolated runtimes with no shared memory; arguments and results cross by copy (`$sendable` check, `ERR_CONC_NOT_SENDABLE`) |
+| `Executor.submit`, `map(fn, *iterables, timeout, chunksize)`, `shutdown(wait, cancel_futures)` | verify; `map` returns `$iter[R]`; `shutdown(bool wait, bool cancel_futures)` | | |
+| `ThreadPoolExecutor`, `ProcessPoolExecutor`, `Future`, `CancelledError`, `TimeoutError`, `InvalidStateError`, `BrokenExecutor`, `BrokenThreadPool`, `BrokenProcessPool` | verify; error values `ERR_CONC_CANCELLED`, `ERR_CONC_TIMEOUT`, `ERR_CONC_INVALID_STATE`, `ERR_CONC_BROKEN_EXECUTOR` | | |
+| `Future` methods | `cancel`, `cancelled`, `running`, `done`, `result(Option[Duration])`, `exception(Option[Duration])`, `add_done_callback`, `set_running_or_notify_cancel`, `set_result`, `set_exception` | | |
+
+## 14.5 `contextvars`
+
+| Python | Vetra | Signature | Notes |
+| :--- | :--- | :--- | :--- |
+| `copy_context()` | `copy_context` | `() -> Context` | snapshot of all `ContextVar` values; O(1) persistent map |
+| `Context.run(callable, *args, **kwargs)` | `run` | `[F, R](&Context ctx, F f) -> Result[R, ConcError]` | `ERR_CONC_CONTEXT_ENTERED` when already entered |
+| `Context.copy()`, `get(var, default)`, `__getitem__`, `__contains__`, `__len__`, `__iter__`, `keys`, `values`, `items` | `copy`, `get`, `index`, `contains`, `len`, `iter`, `keys`, `values`, `items` | | |
+| `ContextVar(name, *, default)` | `ContextVar[T]` | `new(&str name, Option[T] default)`; `name`, `get(Option[T] default) -> Result[T, ConcError]` (`ERR_CONC_CONTEXT_LOOKUP`), `set(T) -> Token[T]`, `reset(Token[T]) -> Result[$void, ConcError]` | |
+| `Token` | `Token[T]` | `var`, `old_value: Option[T]`, `MISSING` constant `TOKEN_MISSING` | `ERR_CONC_TOKEN_USED`, `ERR_CONC_TOKEN_WRONG_CONTEXT` |
+
+## 14.6 New error names (add-only, numbers PENDING)
+
+`ERR_CONC_QUEUE_EMPTY`, `ERR_CONC_QUEUE_FULL`, `ERR_CONC_QUEUE_SHUTDOWN`, `ERR_CONC_TASK_DONE_EXCESS`, `ERR_CONC_SEMAPHORE_OVER_RELEASE`, `ERR_CONC_INCOMPLETE_READ`, `ERR_CONC_LIMIT_OVERRUN`, `ERR_CONC_INVALID_STATE`, `ERR_CONC_BROKEN_EXECUTOR`, `ERR_CONC_NOT_SENDABLE`, `ERR_CONC_CONTEXT_ENTERED`, `ERR_CONC_CONTEXT_LOOKUP`, `ERR_CONC_TOKEN_USED`, `ERR_CONC_TOKEN_WRONG_CONTEXT`. Names already defined earlier (`ERR_CONC_TIMEOUT`, `ERR_CONC_CANCELLED`) are reused.
+
+## 14.7 Test list
+
+1. `Queue`: bounded put/get timeouts, `put_nowait`/`get_nowait` errors, `task_done` and `join`, over-`task_done`, `shutdown` normal and immediate, `LifoQueue` and `PriorityQueue` ordering, `SimpleQueue` reentrancy.
+2. `StreamReader`/`StreamWriter` over loopback: `readuntil`, `readexactly` incomplete, limit overrun, `drain` backpressure, `start_tls`.
+3. `to_thread` and `run_in_executor` propagate `Context`; `as_completed` order and timeout.
+4. `create_subprocess_exec`: `communicate`, `terminate`, `returncode`.
+5. `BoundedSemaphore` over-release; `current_thread`, `main_thread`, `enumerate_threads` counts.
+6. `as_completed_futures`, `wait_futures` modes, `IsolatePoolExecutor` copy semantics and non-sendable rejection.
+7. `copy_context` isolation, `Context.run` reentry error, `ContextVar` token reset rules.

@@ -1202,3 +1202,24 @@ Fragments are shaded in `2 x 2` quads so that a derivative is a difference insid
 | Glyph shaping and rasterisation, atlas | [`std-disp-library.md`](std-disp-library.md) Section 14 | text pipeline |
 
 Test obligations (for `$test` blocks): the quad watertight test of 17.1 (two triangles, no double draw, outline equality) at `0`, `1/2` and `1/256` pixel vertex offsets; the numbers of 17.2 (`127`/`187`/`188`); `(200, 100) -> 78 -> 199`; the `smoothstep` vector of 17.4; `lambda = 2` for `4` texels per pixel.
+
+---
+
+# 18. ADDENDUM: Python `colorsys` PUBLIC NAMES (add-only)
+
+Integer-only conversions are provided as the primary API (fixed-point channels in `0..=65535`, `uint16`); the floating-point forms are available behind the float gate (`$feature float`, same gate as `HsvColor`). All functions are `COMPUTE`, pure, wait-free, and live in `$std::graphics::color`. Python's `colorsys` operates on `0.0..=1.0` floats; the float forms below match its results within 1 ulp-class tolerance.
+
+| Python | Vetra integer form | Vetra float form (float gate) | Notes |
+| :--- | :--- | :--- | :--- |
+| `rgb_to_yiq(r, g, b)` | `color_rgb_to_yiq(uint16 r, uint16 g, uint16 b) -> (uint16, int32, int32)` | `color_rgb_to_yiq_f(float64 r, float64 g, float64 b) -> (float64, float64, float64)` | `i`, `q` are signed (fixed-point, 16 fractional bits) |
+| `yiq_to_rgb(y, i, q)` | `color_yiq_to_rgb(uint16 y, int32 i, int32 q) -> (uint16, uint16, uint16)` | `color_yiq_to_rgb_f(...)` | clamped to `0..=1` as Python does |
+| `rgb_to_hls(r, g, b)` | `color_rgb_to_hls(uint16 r, uint16 g, uint16 b) -> (uint16, uint16, uint16)` | `color_rgb_to_hls_f(...)` | tuple order is `(h, l, s)` |
+| `hls_to_rgb(h, l, s)` | `color_hls_to_rgb(uint16 h, uint16 l, uint16 s) -> (uint16, uint16, uint16)` | `color_hls_to_rgb_f(...)` | hue wraps modulo one turn |
+| `rgb_to_hsv(r, g, b)` | `color_rgb_to_hsv(uint16 r, uint16 g, uint16 b) -> (uint16, uint16, uint16)` | `color_rgb_to_hsv_f(...)` | tuple order `(h, s, v)`; relates to existing `HsvColor` via `HsvColor::from_rgb16` |
+| `hsv_to_rgb(h, s, v)` | `color_hsv_to_rgb(uint16 h, uint16 s, uint16 v) -> (uint16, uint16, uint16)` | `color_hsv_to_rgb_f(...)` | |
+| `ONE_THIRD`, `ONE_SIXTH`, `TWO_THIRD` | `$const COLOR_ONE_THIRD: uint16 = 21845`, `COLOR_ONE_SIXTH: uint16 = 10923`, `COLOR_TWO_THIRD: uint16 = 43691` | `_f` forms: `float64` constants | |
+| `_v(m1, m2, hue)` | not exposed | internal | |
+| `__all__` | the six functions above | | |
+
+Decisions: the integer form rounds to nearest, ties away from zero; known-answer tests tolerate one unit; no `colorsys`-specific struct is added (tuples map to existing `LinearRgb`/`SrgbColor8` via explicit conversion helpers `color_from_srgb8`, `color_to_srgb8`).
+Tests added: Python reference vectors for the six pairs on the eight corner colors and grays; round trip within one unit over a stride sweep of the 16-bit cube; hue wrap and clamp behaviour; float gate compile-out check.

@@ -511,6 +511,31 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-utilities-library.md`](../std/core/std-utilities-library.md) | `utilities.vtra` |
 | [`std-flowchart-library.md`](../std/core/std-flowchart-library.md) | `flowchart.vtra` |
 | [`std-string-methods-library.md`](../std/core/std-string-methods-library.md) | `string_methods.vtra` |
+| [`std-sys-runtime-library.md`](../std/core/std-sys-runtime-library.md) | `sys_runtime.vtra` |
+| [`std-platform-info-library.md`](../std/core/std-platform-info-library.md) | `platform_info.vtra` |
+| [`std-native-ffi-library.md`](../std/core/std-native-ffi-library.md) | `native_ffi.vtra` |
+| [`std-windows-services-library.md`](../std/core/std-windows-services-library.md) | `windows_services.vtra` |
+| [`std-builtins-ref-library.md`](../std/core/std-builtins-ref-library.md) | `builtins_ref.vtra` |
+| [`std-heap-bisect-library.md`](../std/core/std-heap-bisect-library.md) | `heap_bisect.vtra` |
+| [`std-pretty-print-library.md`](../std/core/std-pretty-print-library.md) | `pretty_print.vtra` |
+| [`std-uuid-ids-library.md`](../std/core/std-uuid-ids-library.md) | `uuid_ids.vtra` |
+| [`std-operator-funcs-library.md`](../std/core/std-operator-funcs-library.md) | `operator_funcs.vtra` |
+| [`std-text-i18n-library.md`](../std/core/std-text-i18n-library.md) | `text_i18n.vtra` |
+| [`std-stats-basic-library.md`](../std/core/std-stats-basic-library.md) | `stats_basic.vtra` |
+| [`std-user-credentials-library.md`](../std/core/std-user-credentials-library.md) | `user_credentials.vtra` |
+| [`std-os-services-library.md`](../std/core/std-os-services-library.md) | `os_services.vtra` |
+| [`std-fs-utils-library.md`](../std/core/std-fs-utils-library.md) | `fs_utils.vtra` |
+| [`std-unix-services-library.md`](../std/core/std-unix-services-library.md) | `unix_services.vtra` |
+| [`std-logging-lib-library.md`](../std/core/std-logging-lib-library.md) | `logging_lib.vtra` |
+| [`std-diagnostics-library.md`](../std/core/std-diagnostics-library.md) | `diagnostics.vtra` |
+| [`std-cli-args-library.md`](../std/core/std-cli-args-library.md) | `cli_args.vtra` |
+| [`std-interactive-shell-library.md`](../std/core/std-interactive-shell-library.md) | `interactive_shell.vtra` |
+| [`std-lang-services-library.md`](../std/core/std-lang-services-library.md) | `lang_services.vtra` |
+| [`std-import-system-library.md`](../std/core/std-import-system-library.md) | `import_system.vtra` |
+| [`std-url-tools-library.md`](../std/core/std-url-tools-library.md) | `url_tools.vtra` |
+| [`std-http-servers-library.md`](../std/core/std-http-servers-library.md) | `http_servers.vtra` |
+| [`std-mail-protocols-library.md`](../std/core/std-mail-protocols-library.md) | `mail_protocols.vtra` |
+| [`std-legacy-net-clients-library.md`](../std/core/std-legacy-net-clients-library.md) | `legacy_net_clients.vtra` |
 
 ### `std/file/` (12 Specs -> `vetra/std/file/src/`)
 | Specification | Target `.vtra` module |

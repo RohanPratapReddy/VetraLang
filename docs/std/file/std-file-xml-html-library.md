@@ -738,3 +738,84 @@ Conformance gates: W3C XML Conformance Test Suite (valid/invalid/not-wf/error cl
 ## 6.8 Cross-links
 
 [`std-http-client-library.md`](../net/std-http-client-library.md) (fetch policy), [`std-browser-scraping-library.md`](../net/std-browser-scraping-library.md) (crawling on top of this parser), [`std-encoding-library.md`](../core/std-encoding-library.md) (charset codecs), [`regex-parser-engine.md`](../../engines/regex-parser-engine.md), [`network-engine.md`](../../engines/network-engine.md) (arena DOM), [`std-file-json-jsonl-library.md`](std-file-json-jsonl-library.md).
+
+---
+
+# 7. ADDENDUM: Python `xml.sax`, `xml.parsers.expat`, `xml.dom.pulldom` PUBLIC NAMES (add-only)
+
+All APIs follow the security policy and error band of section 6.2 (`XmlHtmlError`); the entity and DTD lockouts of section 6.4 apply to every parser below. File-backed forms are `ASYNC` per section 6.1.
+
+## 7.1 `xml.sax` and `xml.sax.handler`, `saxutils`, `xmlreader`, `expatreader`
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `make_parser(parser_list)` | `sax_make_parser() -> XmlSaxReader` | single built-in parser; list ignored |
+| `parse(source, handler, errorHandler)` | `sax_parse[H: XmlSaxHandler](InputSource src, &mut H h, Option[&mut dyn SaxErrorHandler] eh) -> Result[void, XmlParseError]` | |
+| `parseString(string, handler, errorHandler)` | `sax_parse_str[H: XmlSaxHandler](str s, &mut H h, ...) -> Result[void, XmlParseError]` | also bytes overload |
+| `default_parser_list` | `$const SAX_PARSER_LIST: &[str]` | |
+| `SAXException`, `SAXParseException`, `SAXNotRecognizedException`, `SAXNotSupportedException`, `SAXReaderNotAvailable` | `XmlParseError` kinds: `Sax`, `SaxParse`, `SaxNotRecognized`, `SaxNotSupported`, `SaxReaderUnavailable` | with `line`, `column`, `public_id`, `system_id`, `message` |
+| `handler.ContentHandler` | existing `XmlSaxHandler` trait (section 5B.2); defaults provided by `XmlSaxHandlerBase` struct with no-op methods | adds `set_document_locator(&Locator)` |
+| `handler.ErrorHandler` | `$trait SaxErrorHandler { error(XmlParseError), fatal_error(XmlParseError), warning(XmlParseError) }` | |
+| `handler.DTDHandler` | `$trait SaxDtdHandler { notation_decl(str name, Option[str] public_id, Option[str] system_id), unparsed_entity_decl(str name, Option[str] public_id, Option[str] system_id, str ndata) }` | |
+| `handler.EntityResolver` | `$trait SaxEntityResolver { resolve_entity(Option[str] public_id, str system_id) -> str }` | resolver result still passes the lockout policy |
+| `handler.LexicalHandler` | `$trait SaxLexicalHandler { comment(str), start_cdata(), end_cdata(), start_dtd(str, Option[str], Option[str]), end_dtd(), start_entity(str), end_entity(str) }` | |
+| feature constants `feature_namespaces`, `feature_namespace_prefixes`, `feature_string_interning`, `feature_validation`, `feature_external_ges`, `feature_external_pes` | `$const SAX_FEATURE_*: str` | `external_ges`/`external_pes` fixed false |
+| property constants `property_lexical_handler`, `property_declaration_handler`, `property_dom_node`, `property_xml_string`, `property_encoding`, `property_interning_dict` | `$const SAX_PROPERTY_*: str` | |
+| `all_features`, `all_properties`, `version` | `$const SAX_ALL_FEATURES`, `SAX_ALL_PROPERTIES`, `SAX_VERSION: str` | |
+| `saxutils.escape`, `unescape`, `quoteattr` | `sax_escape(str s, &[(str, str)] entities) -> str`, `sax_unescape(...)`, `sax_quote_attr(str s, &[(str, str)] entities) -> str` | |
+| `saxutils.prepare_input_source(source, base)` | `sax_prepare_input_source(InputSource src, Option[str] base) -> Result[InputSource, XmlParseError]` | network URLs refused by policy |
+| `saxutils.XMLGenerator` | `$cls XmlSaxWriter` implementing `XmlSaxHandler` onto `XmlStreamWriter`: `new[W: Writer](W out, Option[str] encoding, bool short_empty_elements)` | |
+| `saxutils.XMLFilterBase` | `$cls XmlSaxFilter` forwarding all handler and reader methods to a parent: `new(XmlSaxReader parent)`, `get_parent()`, `set_parent(XmlSaxReader)` | |
+| `xmlreader.XMLReader` | `$trait XmlSaxReaderApi { parse(InputSource), set_content_handler, get_content_handler, set_dtd_handler, get_dtd_handler, set_entity_resolver, get_entity_resolver, set_error_handler, get_error_handler, set_locale(str), get_feature(str), set_feature(str, bool), get_property(str), set_property(str, PropertyValue) }` | `XmlSaxParser` (existing) is the implementation |
+| `xmlreader.IncrementalParser` | `$cls XmlSaxIncremental`: `feed(&[uint8])`, `close()`, `reset()`, `prepareParser` mapped to `prepare_parser(InputSource)` | |
+| `xmlreader.Locator` | `$trait Locator { column_number() -> int64, line_number() -> int64, public_id() -> Option[str], system_id() -> Option[str] }` | |
+| `xmlreader.InputSource` | `$cls InputSource { new(Option[str] system_id), set_public_id, get_public_id, set_system_id, get_system_id, set_encoding, get_encoding, set_byte_stream, get_byte_stream, set_character_stream, get_character_stream }` | |
+| `xmlreader.AttributesImpl`, `AttributesNSImpl` | `$cls SaxAttributes { get_length, get_names, get_type(name), get_value(name), get_value_by_qname(name), get_name_by_qname(name), get_qnames, contains(name), get(name, default), copy, items, keys, values }`, `SaxAttributesNs` adds `(uri, local)` names | |
+| `expatreader.create_parser` | `sax_make_parser()` | |
+
+## 7.2 `xml.parsers.expat` (low-level callback parser)
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `ParserCreate(encoding, namespace_separator, intern)` | `expat_parser_create(Option[str] encoding, Option[str] namespace_separator) -> ExpatParser` | `intern` dict not exposed |
+| `ErrorString(code)` | `expat_error_string(uint32 code) -> str` | |
+| `error`, `ExpatError`, `errors`, `model` | `XmlParseError` (carries `code`, `lineno`, `offset`); `ExpatErrorCode` enum for the `errors.XML_ERROR_*` names; `ExpatContentModel` enum and `ExpatContentType` for `model.XML_CTYPE_*`, `XML_CQUANT_*` | |
+| `errors.codes`, `errors.messages` | `expat_error_codes() -> &[(str, uint32)]`, `expat_error_messages() -> &[(uint32, str)]` | |
+| `XMLParserType`, `version_info`, `native_encoding`, `features`, `EXPAT_VERSION` | `$const EXPAT_VERSION_INFO: (uint32, uint32, uint32)`, `EXPAT_NATIVE_ENCODING: str`, `expat_features() -> &[(str, int64)]`, `$const EXPAT_VERSION: str` | |
+| `XML_PARAM_ENTITY_PARSING_NEVER`, `_UNLESS_STANDALONE`, `_ALWAYS` | `$enum ExpatParamEntityParsing { Never, UnlessStandalone, Always }` | `Always` rejected by policy |
+
+```vetra
+$cls: ($name <- "ExpatParser") {
+    $method: "parse"(&[uint8] data, bool is_final) -> Result[void, XmlParseError];
+    $method: "parse_file"[R: Reader](R r) -> Result[void, XmlParseError];                       # ASYNC
+    $method: "set_base"(str base);  $method: "get_base"() -> Option[str];
+    $method: "get_input_context"() -> Option[&[uint8]];
+    $method: "external_entity_parser_create"(Option[str] context, Option[str] encoding) -> Result[ExpatParser, XmlHtmlError];   # lockout: always Err unless policy allows
+    $method: "set_param_entity_parsing"(ExpatParamEntityParsing flag) -> Result[void, XmlHtmlError];
+    $method: "use_foreign_dtd"(bool flag);
+    $method: "get_reparse_deferral_enabled"() -> bool;  $method: "set_reparse_deferral"(bool enabled);
+    $method: "set_hash_salt"(uint64 salt);                                                       # hash flooding guard
+    $method: "set_billion_laughs_protection"(uint64 max_amplification, uint64 activation_threshold);
+    $field: "buffer_size"() -> uint64;  $field: "buffer_text"() -> bool;  $field: "buffer_used"() -> uint64;
+    $field: "namespace_prefixes"() -> bool;  $field: "ordered_attributes"() -> bool;  $field: "specified_attributes"() -> bool;
+    $field: "ErrorCode"() -> uint32;  $field: "ErrorLineNumber"() -> uint64;  $field: "ErrorColumnNumber"() -> uint64;  $field: "ErrorByteIndex"() -> uint64;
+    $field: "CurrentLineNumber"() -> uint64;  $field: "CurrentColumnNumber"() -> uint64;  $field: "CurrentByteIndex"() -> uint64;
+    $method: "set_handler"(ExpatHandlerKind kind, Option[Fn handler]);                           # one slot per kind below
+}
+$enum: "ExpatHandlerKind" { XmlDecl, StartElement, EndElement, ProcessingInstruction, CharacterData, UnparsedEntityDecl, NotationDecl, StartNamespaceDecl, EndNamespaceDecl, Comment, StartCdataSection, EndCdataSection, Default, DefaultExpand, NotStandalone, ExternalEntityRef, StartDoctypeDecl, EndDoctypeDecl, ElementDecl, AttlistDecl, SkippedEntity, EntityDecl }
+```
+
+## 7.3 `xml.dom.pulldom`
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `START_ELEMENT`, `END_ELEMENT`, `COMMENT`, `START_DOCUMENT`, `END_DOCUMENT`, `PROCESSING_INSTRUCTION`, `IGNORABLE_WHITESPACE`, `CHARACTERS` | `$enum PullEvent { StartElement, EndElement, Comment, StartDocument, EndDocument, ProcessingInstruction, IgnorableWhitespace, Characters }` | event names are the Python strings via `to_str()` |
+| `parse(stream_or_string, parser, bufsize)` | `pulldom_parse(InputSource src) -> Result[DomEventStream, XmlHtmlError]` | |
+| `parseString(string, parser)` | `pulldom_parse_str(str s) -> Result[DomEventStream, XmlHtmlError]` | |
+| `PullDOM` | `$cls PullDomBuilder` implementing `XmlSaxHandler` (`get_events()`, `clear()`, `set_document_locator`) | |
+| `DOMEventStream` | `$cls DomEventStream { next() -> Option[(PullEvent, XmlNodeRef)], expand_node(&XmlNodeRef) -> Result[void, XmlHtmlError], reset(), clear() }` | `expand_node` builds the subtree under the same policy; iterable |
+| `SAX2DOM` | `$cls Sax2Dom` implementing `XmlSaxHandler` that builds `XmlDomDocument` | |
+| `ErrorHandler` | `$cls PullErrorHandler { warning, error, fatal_error }` raising `XmlParseError` | |
+| `default_bufsize` | `$const PULLDOM_DEFAULT_BUFSIZE: uint64 = 16384` | |
+
+Tests added: SAX handler order and namespace events; `XmlSaxWriter` round trip; `XmlSaxFilter` forwarding; expat error codes and positions; external-entity refusal under every `ExpatParamEntityParsing`; billion-laughs refusal; pulldom `expand_node` on a nested subtree.

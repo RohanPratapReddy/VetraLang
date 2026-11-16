@@ -1050,3 +1050,86 @@ $async $fn:"fetch_with_budget"($handle[Bytes] pending) -> Result[Bytes, TimeErro
     $ret await timeout_handle(pending, Duration::from_millis(250u), Option::None);
 }
 ```
+
+---
+
+# ADDENDUM: PYTHON `datetime`, `zoneinfo`, `calendar`, `time`, `sched` PARITY (add-only)
+
+Only names missing from the sections above are listed. Error names below are PENDING numbers in the existing `TimeError` family (registry owner assigns).
+
+## A.1 datetime: `tzinfo`
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `tzinfo` | `$trait TzInfo` | abstract base; `$std::time::tz::TimeZone` implements it |
+| `tzinfo.utcoffset(dt)` | `utc_offset(&CivilDateTime dt) -> Option[SignedDuration]` | `None` = naive |
+| `tzinfo.dst(dt)` | `dst_offset(&CivilDateTime dt) -> Option[SignedDuration]` | |
+| `tzinfo.tzname(dt)` | `tz_name(&CivilDateTime dt) -> Option[str]` | |
+| `tzinfo.fromutc(dt)` | `from_utc(&CivilDateTime dt) -> Result[CivilDateTime, TimeError]` | default algorithm from offset+dst |
+
+## A.2 zoneinfo
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `ZoneInfo(key)` | `ZoneInfo::new(str key) -> Result[ZoneInfo, TimeError]` | cached by key; `ERR_TIME_ZONE_NOT_FOUND` |
+| `ZoneInfo.no_cache(key)` | `ZoneInfo::no_cache(str key)` | fresh instance |
+| `ZoneInfo.from_file(fobj, key)` | `ZoneInfo::from_file(&Read f, Option[str] key)` | TZif |
+| `ZoneInfo.clear_cache(only_keys)` | `ZoneInfo::clear_cache(Option[slice[str]] only_keys)` | |
+| `ZoneInfo.key` | `$method: "key"() -> Option[str]` | |
+| `utcoffset dst tzname fromutc` | via `TzInfo` | |
+| `available_timezones()` | `available_timezones() -> $set[str]` | scans `TZPATH` plus bundled data |
+| `TZPATH` | `$const TZPATH: slice[str]` | |
+| `reset_tzpath(to)` | `reset_tzpath(Option[slice[str]] to) -> Result[void, TimeError]` | `ERR_TIME_BAD_TZPATH` for relative entries |
+| `ZoneInfoNotFoundError` | `ERR_TIME_ZONE_NOT_FOUND` | a `LookupError` subclass in the exception tree |
+| `InvalidTZPathWarning` | `Warning` subclass `InvalidTzPathWarning` | |
+
+## A.3 calendar
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `MONDAY`..`SUNDAY`, `Day` | `Weekday` enum values | already section 5.1; `Day` is its alias |
+| `JANUARY`..`DECEMBER`, `Month` | `Month` enum | alias |
+| `mdays`, `day_name`, `day_abbr`, `month_name`, `month_abbr` | `$const` tables | locale override via `LocaleTextCalendar` |
+| `isleap(year)` | `is_leap(int32 year) -> bool` | |
+| `leapdays(y1, y2)` | `leap_days(int32 y1, int32 y2) -> int32` | |
+| `weekday(y, m, d)` | `weekday_of(int32 y, uint8 m, uint8 d) -> Result[Weekday, TimeError]` | `ERR_TIME_BAD_MONTH` / `ERR_TIME_BAD_WEEKDAY` |
+| `monthrange(y, m)` | `month_range(int32 y, uint8 m) -> Result[(Weekday, uint8), TimeError]` | first weekday, day count |
+| `monthcalendar(y, m)` | `month_calendar(int32 y, uint8 m) -> Result[$list[[uint8; 7]], TimeError]` | zero for out-of-month |
+| `setfirstweekday`, `firstweekday` | `set_first_weekday(Weekday)`, `first_weekday() -> Weekday` | process-wide default |
+| `weekheader`, `format`, `formatstring`, `calendar`, `c`, `month`, `week`, `prcal`, `prmonth`, `prweek` | `week_header month_text year_text month_text_print ...` | text renderers over `TextCalendar` |
+| `timegm(tuple)` | `time_gm(&CivilDateTime dt) -> int64` | |
+| `Calendar(firstweekday)` | `Calendar` class | `iter_weekdays iter_month_dates iter_month_days iter_month_days_with_weekday iter_month_dates_full month_dates_calendar month_days_calendar month_days_with_weekday_calendar year_dates_calendar year_days_calendar year_days_with_weekday_calendar` (Python `iterweekdays itermonthdates itermonthdays itermonthdays2 itermonthdays3 itermonthdays4 monthdatescalendar monthdayscalendar monthdays2calendar yeardatescalendar yeardayscalendar yeardays2calendar`), property `first_weekday` |
+| `TextCalendar` | class | `format_day format_weekday format_week_header format_month_name format_week format_month format_year print_week print_month print_year` |
+| `HTMLCalendar` | class | same plus `format_year_page`, `css_classes`, `css_class_month_head`, `css_class_month`, `css_class_year`, `css_class_year_head`, `css_noday` |
+| `LocaleTextCalendar`, `LocaleHTMLCalendar` | classes taking a locale name | std locale library |
+| `IllegalMonthError`, `IllegalWeekdayError` | `ERR_TIME_BAD_MONTH`, `ERR_TIME_BAD_WEEKDAY` | |
+| `main` CLI | out of scope | |
+
+## A.4 time (module-level functions and constants)
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `process_time()`, `process_time_ns()` | `process_cpu_time() -> Duration`, `process_cpu_time_ns() -> uint64` | user+system CPU of the process |
+| `thread_time()`, `thread_time_ns()` | `thread_cpu_time() -> Duration`, `thread_cpu_time_ns() -> uint64` | |
+| `mktime(struct_time)` | `make_time(&CivilDateTime local) -> Result[int64, TimeError]` | local to epoch seconds; ambiguous/gap per fold rule |
+| `get_clock_info(name)` | `get_clock_info(ClockName name) -> Result[ClockInfo, TimeError]` | `ClockName`: `Monotonic PerfCounter ProcessTime ThreadTime Time` |
+| `struct_time` | `CivilDateTime` plus `gmt_offset`, `zone_name` accessors | |
+| `altzone daylight timezone tzname` | `tz_alt_offset() tz_has_dst() tz_offset() tz_names()` | read local zone |
+| `tzset()` | `tz_reload() -> void` | |
+| `asctime ctime gmtime localtime strftime strptime sleep time time_ns monotonic monotonic_ns perf_counter perf_counter_ns` | existing clocks/format APIs | verified present |
+| `clock_gettime clock_gettime_ns clock_settime clock_settime_ns clock_getres pthread_getcpuclockid` | `clock_get clock_get_ns clock_set clock_set_ns clock_resolution thread_cpu_clock_id` | `CLOCK_*` constants become `ClockId` enum; settime needs privilege (`ERR_TIME_PERMISSION`) |
+
+`ClockInfo`: `$struct { str implementation; bool monotonic; bool adjustable; Option[float64] resolution; uint64 resolution_ns; }` (float field float gate; `resolution_ns` always set).
+
+## A.5 sched
+
+| Python | Vetra | Notes |
+| :--- | :--- | :--- |
+| `scheduler(timefunc, delayfunc)` | `Scheduler::new(Fn clock, Fn delay)` | defaults to monotonic clock and sleep |
+| `.enter(delay, priority, action, argument)` | `enter(Duration delay, int32 priority, Fn action) -> EventHandle` | |
+| `.enterabs(time, priority, action, argument)` | `enter_abs(Instant at, int32 priority, Fn action) -> EventHandle` | missing before |
+| `.cancel(event)` | `cancel(EventHandle) -> Result[void, TimeError]` | `ERR_TIME_EVENT_NOT_FOUND` |
+| `.empty() .run(blocking) .queue` | `is_empty() run(bool blocking) -> Option[Duration] queue() -> $list[SchedEvent]` | |
+| `Event` | `SchedEvent { Instant time; int32 priority; uint64 sequence; Fn action }` | ordered by time, priority, sequence |
+
+Tests: `month_range` known answers (including leap February), `is_leap` century rules, `month_calendar` shape, `available_timezones` includes `UTC`, `ZoneInfo` cache identity vs `no_cache`, `get_clock_info` fields, `enter_abs` ordering with priorities, `cancel` of a missing event.

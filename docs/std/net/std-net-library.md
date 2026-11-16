@@ -1121,3 +1121,77 @@ $bench: "tcp_loopback_1mib_stream"(iterations: 200, warmup: 10) {
 | Rust `quinn::Endpoint::client` | `QuicEndpoint::client` |
 | Java `AsynchronousServerSocketChannel.accept` | `TcpListener::accept` |
 | Go `net.Dial("tcp", addr)` | `TcpStream::connect_host(...)` |
+
+---
+
+# 9. PYTHON `socket` AND `ipaddress` GAPS (ADD-ONLY EXTENSION)
+
+Names missing from the sections above; module surface also reachable as `$std::net::socket` and `$std::net::ip`. Timeouts are `Duration` (no float API). Error type `NetError`; new names in 9.4.
+
+## 9.1 `socket`: module functions and constants
+
+| Python | Vetra | Signature | Notes |
+| :--- | :--- | :--- | :--- |
+| `inet_aton(s)` | `inet_aton` | `(&str s) -> Result[uint8[4], NetError]` | legacy forms (`1.2`, hex, octal) accepted here only |
+| `inet_ntoa(packed)` | `inet_ntoa` | `(&uint8[4] packed) -> str` | |
+| `inet_pton(family, s)` | `inet_pton` | `(AddressFamily f, &str s) -> Result[uint8[], NetError]` | strict |
+| `inet_ntop(family, packed)` | `inet_ntop` | `(AddressFamily f, &uint8[] packed) -> Result[str, NetError]` | |
+| `fromfd(fd, family, type, proto=0)` | `socket_fromfd` | `(int32 fd, AddressFamily f, SocketKind k, int32 proto) -> Result[Socket, NetError]` | dups the descriptor |
+| `fromshare(data)` | `socket_fromshare` | `(&uint8[] data) -> Result[Socket, NetError]` | Windows only; `ERR_NET_PLATFORM_UNSUPPORTED` elsewhere |
+| `setdefaulttimeout(t)` / `getdefaulttimeout()` | `set_default_timeout` / `get_default_timeout` | `(Option[Duration]) -> $void` / `() -> Option[Duration]` | process-wide default for new sockets |
+| `if_nameindex()` | `if_nameindex` | `() -> Result[(uint32, str)[], NetError]` | |
+| `if_nametoindex(name)` | `if_nametoindex` | `(&str name) -> Result[uint32, NetError]` | |
+| `if_indextoname(index)` | `if_indextoname` | `(uint32 index) -> Result[str, NetError]` | |
+| `gethostbyname`, `gethostbyname_ex`, `gethostbyaddr` | `gethostbyname`, `gethostbyname_ex`, `gethostbyaddr` | `-> $handle[Result[...]]` | `_ex` returns `(str name, str[] aliases, str[] addrs)` |
+| `getnameinfo(sockaddr, flags)` | `getnameinfo` | `(SocketAddr a, uint32 flags) -> $handle[Result[(str, str), NetError]]` | |
+| `getfqdn(name="")` | `getfqdn` | `(&str name) -> $handle[str]` | |
+| `getprotobyname`, `getservbyname`, `getservbyport` | same snake names | `(&str) -> Result[int32, NetError]` etc. | |
+| `sethostname(name)` | `sethostname` | `(&str name) -> Result[$void, NetError]` | privileged |
+| `has_ipv6`, `has_dualstack_ipv6()` | `HAS_IPV6`, `has_dualstack_ipv6` | `bool`, `() -> bool` | |
+| `ntohs`, `ntohl`, `htons`, `htonl` | same | `(uint16/uint32) -> uint16/uint32` | |
+| `CMSG_LEN(n)`, `CMSG_SPACE(n)` | `cmsg_len`, `cmsg_space` | `(uint32 n) -> uint32` | |
+| `send_fds(sock, buffers, fds)`, `recv_fds(sock, bufsize, maxfds)` | `send_fds`, `recv_fds` | `-> $handle[Result[...]]` | `SCM_RIGHTS`; Unix only |
+| `close(fd)`, `dup(fd)` | `socket_close`, `socket_dup` | `(int32) -> Result[...]` | |
+| `create_server(address, *, family, backlog, reuse_port, dualstack_ipv6)` | `create_server` | `(SocketAddr a, ServerOpts o) -> Result[Socket, NetError]` | |
+| `SocketType`, `error`, `herror`, `gaierror`, `timeout` | `Socket`, `NetError`, `ERR_NET_HOST_NOT_FOUND`, `ERR_NET_GAI_FAILED`, `ERR_NET_TIMEOUT` | | names carried as `NetError` variants |
+| `Socket` methods to verify | `accept`, `bind`, `close`, `connect`, `connect_ex`, `detach`, `dup`, `fileno`, `get_inheritable`, `set_inheritable`, `getpeername`, `getsockname`, `getsockopt`, `setsockopt`, `getblocking`, `setblocking`, `gettimeout`, `settimeout`, `listen`, `makefile`, `recv`, `recv_into`, `recvfrom`, `recvfrom_into`, `recvmsg`, `recvmsg_into`, `send`, `sendall`, `sendto`, `sendmsg`, `sendfile`, `shutdown`, `family`, `type`, `proto`, `ioctl` | each present with Python semantics or added as `ASYNC` method returning `$handle[Result[...]]` | `makefile` returns `BufReader`/`BufWriter` pair |
+| `AddressFamily`, `SocketKind`, `MsgFlag`, `AddressInfo` enums | complete IntEnum/IntFlag member lists | `AF_*`, `SOCK_*`, `MSG_*`, `AI_*`, `SO_*`, `IPPROTO_*`, `TCP_*`, `SOL_*`, `SHUT_*`, `NI_*`, `INADDR_*` as `$const` families | platform-only members behind `$cfg` |
+
+## 9.2 `ipaddress`: functions, constants, classes
+
+| Python | Vetra | Signature | Notes |
+| :--- | :--- | :--- | :--- |
+| `IPV4LENGTH`, `IPV6LENGTH` | `IPV4_LENGTH`, `IPV6_LENGTH` | `uint8` (32, 128) | |
+| `ip_address(addr)` | `ip_address` | `(&str s) -> Result[IpAddr, NetError]` | |
+| `ip_network(addr, strict=True)` | `ip_network` | `(&str s, bool strict) -> Result[IpNet, NetError]` | `ERR_NET_HOST_BITS_SET` when strict |
+| `ip_interface(addr)` | `ip_interface` | `(&str s) -> Result[IpInterface, NetError]` | |
+| `v4_int_to_packed`, `v6_int_to_packed` | same | `(uint32/uint128) -> Result[uint8[], NetError]` | |
+| `summarize_address_range(first, last)` | `summarize_address_range` | `(IpAddr a, IpAddr b) -> Result[IpNet[], NetError]` | `ERR_NET_ADDR_MIXED_VERSION` |
+| `collapse_addresses(addresses)` | `collapse_addresses` | `(&IpNet[] nets) -> IpNet[]` | alias of `aggregate_cidrs` |
+| `get_mixed_type_key(obj)` | `get_mixed_type_key` | `(&IpAny o) -> (uint8, uint128, uint8)` | sort key |
+| `AddressValueError`, `NetmaskValueError` | `ERR_NET_ADDR_PARSE`, `ERR_NET_NETMASK_INVALID` | | |
+| `IPv4Address`, `IPv6Address` | `Ipv4Addr`, `Ipv6Addr` | add: `new_from_int(uint32)`, `new_from_packed`, `packed`, `max_prefixlen`, `version`, `exploded`, `compressed`, `reverse_pointer`, `is_multicast`, `is_private`, `is_global`, `is_unspecified`, `is_reserved`, `is_loopback`, `is_link_local`, `ipv4_mapped`, `sixtofour`, `teredo`, `scope_id`, `is_site_local`, `to_int`, ordering and hash | `ipv6 str(%scope)` accepted |
+| `IPv4Network`, `IPv6Network` | `Ipv4Net`, `Ipv6Net` | `network_address`, `broadcast_address`, `netmask`, `hostmask`, `with_prefixlen`, `with_netmask`, `with_hostmask`, `num_addresses`, `prefixlen`, `is_*` predicates, `overlaps`, `address_exclude(&IpNet) -> Result[$iter[IpNet], NetError]`, `subnet_of`, `supernet_of`, `compare_networks`, `subnets(prefixlen_diff, new_prefix)`, `supernet(prefixlen_diff, new_prefix)`, `hosts`, indexing and `contains` | |
+| `IPv4Interface`, `IPv6Interface` | `Ipv4Interface`, `Ipv6Interface` (`IpInterface`) | `ip`, `network`, `netmask`, `hostmask`, `with_prefixlen`, `with_netmask`, `with_hostmask`, `is_*` | |
+
+## 9.3 Decisions
+
+| Item | Decision |
+| :--- | :--- |
+| `settimeout(float)` | Vetra takes `Option[Duration]`; Python float literals map at the source conversion tool |
+| `socketserver`, `http.server` | live in `std-http-servers-library.md`; this doc owns only the socket layer |
+| `fromshare`, `ioctl(SIO_*)` | Windows only |
+| Legacy `inet_aton` forms | accepted only by `inet_aton`; all other parsers stay strict |
+
+## 9.4 New error names (add-only, numbers PENDING)
+
+`ERR_NET_HOST_BITS_SET`, `ERR_NET_ADDR_MIXED_VERSION`, `ERR_NET_NETMASK_INVALID`, `ERR_NET_HOST_NOT_FOUND`, `ERR_NET_GAI_FAILED`, `ERR_NET_PLATFORM_UNSUPPORTED`; the others named above already exist.
+
+## 9.5 Test list
+
+1. `inet_aton` legacy forms and failures; `inet_pton`/`inet_ntop` round trips both families.
+2. `set_default_timeout` affects new sockets only; override per socket.
+3. `if_nameindex` consistent with `if_nametoindex`/`if_indextoname`.
+4. `ip_network` strict and non-strict, `address_exclude`, `subnet_of`, `summarize_address_range`, mixed version errors.
+5. `IpInterface` properties and ordering; `get_mixed_type_key` sort of mixed lists.
+6. `send_fds`/`recv_fds` round trip over a Unix socket pair (Unix only).
