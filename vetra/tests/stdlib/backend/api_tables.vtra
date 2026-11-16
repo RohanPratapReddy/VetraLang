@@ -1,0 +1,38 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::backend_api;
+$fn:"main"() -> int64 {
+    $var: uint64 c <- 0; $var: uint64 want <- 0; $var: uint64 bad <- 0;
+    tk_init();
+    # every code of the API band 10410 .. 10429 and the codes around it: status of the documented mapping, 500 for the rest
+    c <- 10400;
+    $while (c <= 10440) {
+        want <- 500;
+        $if (c == 10410) { want <- 422; } $if (c == 10411) { want <- 415; } $if (c == 10412) { want <- 413; } $if (c == 10413 || c == 10414 || c == 10428) { want <- 400; }
+        $if (c == 10416 || c == 10417) { want <- 401; } $if (c == 10418) { want <- 404; } $if (c == 10419 || c == 10429) { want <- 400; } $if (c == 10420) { want <- 406; }
+        $if (c == 10421) { want <- 405; } $if (c == 10422) { want <- 412; } $if (c == 10423) { want <- 409; }
+        $if (bapi_error_http_status(c as int64) != want) { tk_u64(c); tk_str(" "); tk_u64(bapi_error_http_status(c as int64)); tk_nl(); bad += 1; }
+        c += 1;
+    }
+    tk_check("error_table", bad == 0);
+    tk_check("error_other", bapi_error_http_status(0) == 500 && bapi_error_http_status(0 - 1) == 500);
+    # the gRPC to HTTP mapping of google.rpc.Code, every code 0 .. 40
+    c <- 0;
+    $while (c <= 40) {
+        want <- 500;
+        $if (c == 0) { want <- 200; } $if (c == 1) { want <- 499; } $if (c == 3 || c == 9 || c == 11) { want <- 400; } $if (c == 4) { want <- 504; } $if (c == 5) { want <- 404; }
+        $if (c == 6 || c == 10) { want <- 409; } $if (c == 7) { want <- 403; } $if (c == 8) { want <- 429; } $if (c == 12) { want <- 501; } $if (c == 14) { want <- 503; } $if (c == 16) { want <- 401; }
+        $if (bapi_grpc_to_http(c) != want) { tk_u64(c); tk_str(" "); tk_u64(bapi_grpc_to_http(c)); tk_nl(); bad += 1; }
+        c += 1;
+    }
+    tk_check("grpc_table", bad == 0);
+    # segment kinds
+    tk_check("seg", bapi_segment_kind("users") == 0 && bapi_segment_kind("{id}") == 1 && bapi_segment_kind("{*rest}") == 2 && bapi_segment_kind("") == 0 && bapi_segment_kind("{") == 0 && bapi_segment_kind("{x") == 1 && bapi_segment_kind("{*") == 1 && bapi_segment_kind("{*r") == 2 && bapi_segment_kind("a{b}") == 0);
+    # route matching table
+    tk_check("rm_static", bapi_route_match("/a/b", "/a/b") && !bapi_route_match("/a/b", "/a/c") && !bapi_route_match("/a/b", "/a") && !bapi_route_match("/a", "/a/b") && bapi_route_match("/", "/"));
+    tk_check("rm_param", bapi_route_match("/u/{id}", "/u/7") && !bapi_route_match("/u/{id}", "/u/") && !bapi_route_match("/u/{id}", "/u") && !bapi_route_match("/u/{id}", "/u/7/x") && bapi_route_match("/u/{id}/p", "/u/7/p"));
+    tk_check("rm_rest", bapi_route_match("/f/{*rest}", "/f/a/b/c") && bapi_route_match("/f/{*rest}", "/f/a") && bapi_route_match("/f/{*rest}", "/f/") && !bapi_route_match("/f/{*rest}", "/f") && !bapi_route_match("/f/{*rest}", "/g/a"));
+    # webhook skew at the exact edge, both directions, and no wraparound near zero and the top
+    tk_check("skew", bapi_webhook_skew_ok(1000, 700, 300) && !bapi_webhook_skew_ok(1000, 699, 300) && bapi_webhook_skew_ok(1000, 1300, 300) && !bapi_webhook_skew_ok(1000, 1301, 300) && bapi_webhook_skew_ok(5, 0, 5) && !bapi_webhook_skew_ok(5, 0, 4) && bapi_webhook_skew_ok(0, 0, 0) && bapi_webhook_skew_ok(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0) && !bapi_webhook_skew_ok(0xFFFFFFFFFFFFFFFF, 0, 1000));
+    $ret tk_finish();
+}

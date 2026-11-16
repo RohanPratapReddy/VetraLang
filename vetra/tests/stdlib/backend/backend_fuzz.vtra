@@ -1,0 +1,116 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::backend_workers;
+$import: $sb::backend_api;
+$import: $sb::backend_desktop;
+$buf[uint8:32] tb;
+$buf[uint8:24] pb;
+$buf[uint8:24] sb;
+$static: uint64 rng <- 31415;
+$fn:"next"() -> uint64 { rng <- tk_lcg(rng); $ret rng >&s 33; }
+$fn:"cron_char"() -> uint8 {
+    $var: uint64 k <- next() % 14;
+    $if (k < 10) { $ret ('0' + k) as uint8; }
+    $if (k == 10) { $ret '*' as uint8; }
+    $if (k == 11) { $ret '-' as uint8; }
+    $if (k == 12) { $ret '/' as uint8; }
+    $ret ',' as uint8;
+}
+$fn:"glob_char"(uint64 mode) -> uint8 {
+    $var: uint64 k <- next() % 6;
+    $if (k == 0) { $ret 'a' as uint8; } $if (k == 1) { $ret 'b' as uint8; } $if (k == 2) { $ret '/' as uint8; }
+    $if (mode == 0 && k == 3) { $ret '*' as uint8; } $if (mode == 0 && k == 4) { $ret '*' as uint8; }
+    $if (k == 5) { $ret 'a' as uint8; }
+    $ret 'b' as uint8;
+}
+$fn:"putnum"(&[uint8] b, uint64 at, uint64 v) -> uint64 {
+    $if (v >= 10) { b[at] <- ('0' + v // 10) as uint8; b[at + 1] <- ('0' + v % 10) as uint8; $ret at + 2; }
+    b[at] <- ('0' + v) as uint8;
+    $ret at + 1;
+}
+$fn:"seg"(&[uint8] buf, uint64 at, uint64 pat) -> uint64 {
+    $var: uint64 k <- next() % 7; $var: str t <- "a";
+    $if (pat == 1) {
+        $if (k == 0) { t <- "a"; } $else $if (k == 1) { t <- "b"; } $else $if (k == 2) { t <- "{x}"; } $else $if (k == 3) { t <- "{*r}"; } $else $if (k == 4) { t <- ""; } $else $if (k == 5) { t <- "ab"; } $else { t <- "{y}"; }
+    } $else {
+        $if (k == 0) { t <- "a"; } $else $if (k == 1) { t <- "b"; } $else $if (k == 2) { t <- "c"; } $else $if (k == 3) { t <- ""; } $else $if (k == 4) { t <- "ab"; } $else $if (k == 5) { t <- "a"; } $else { t <- "{x}"; }
+    }
+    buf[at] <- '/' as uint8;
+    $var: uint64 i <- 0;
+    $while (i < t.len) { buf[at + 1 + i] <- t[i]; i += 1; }
+    $ret at + 1 + t.len;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 it <- 0; $var: uint64 n <- 0; $var: uint64 m <- 0; $var: uint64 k <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 v <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 c <- 0; $var: uint64 d <- 0; $var: uint64 ok <- 0; $var: uint64 pn <- 0; $var: uint64 sn <- 0;
+    tk_init();
+    tk_str("cron"); tk_nl();
+    it <- 0;
+    $while (it < 400) {
+        $if (next() % 2 == 0) { lo <- 0; hi <- 59; } $else { lo <- 1; hi <- 12; }
+        n <- 0; k <- 0;
+        $if (next() % 10 < 3) {
+            n <- 1 + next() % 8;
+            $while (k < n) { tb[k] <- cron_char(); k += 1; }
+        } $else {
+            m <- 1 + next() % 3;
+            $while (k < m) {
+                $if (k > 0) { tb[n] <- ',' as uint8; n += 1; }
+                c <- next() % 3;
+                $if (c == 0) { tb[n] <- '*' as uint8; n += 1; }
+                $else {
+                    n <- putnum(tb[0:32], n, lo + next() % (hi - lo + 3));
+                    $if (c == 2) { tb[n] <- '-' as uint8; n += 1; n <- putnum(tb[0:32], n, lo + next() % (hi - lo + 3)); }
+                }
+                $if (next() % 2 == 0) { tb[n] <- '/' as uint8; n += 1; n <- putnum(tb[0:32], n, next() % 7); }
+                k += 1;
+            }
+        }
+        v <- lo + next() % (hi - lo + 1);
+        tk_u64(bwk_cron_field(tb[0:n], v, lo, hi));
+        $if (it % 80 == 79) { tk_nl(); }
+        it += 1;
+    }
+    tk_str("backoff"); tk_nl();
+    it <- 0;
+    $while (it < 200) {
+        a <- next() % 9; b <- 1 + (next() % 1099511627776) * (next() % 2); c <- next() % 1048576; d <- 1 + next() % 4611686018427387904;
+        $if (next() % 4 == 0) { c <- 2 + next() % 3; d <- 1 + next() % 100000; b <- 1 + next() % 100; }
+        tk_u64(bwk_backoff_ms(a, b, c, d)); tk_str(" ");
+        $if (it % 8 == 7) { tk_nl(); }
+        it += 1;
+    }
+    tk_str("bucket"); tk_nl();
+    it <- 0;
+    $while (it < 200) {
+        a <- next() % 200000; b <- next() % 1099511627776; c <- next() % 1073741824; d <- 1 + next() % 100;
+        $if (next() % 3 != 0) { b <- next() % 100000; c <- next() % 1000; }
+        v <- bwk_bucket_take(a, b, c, d, &ok); tk_u64(v); tk_str(" "); tk_u64(ok); tk_str(" ");
+        $if (it % 5 == 4) { tk_nl(); }
+        it += 1;
+    }
+    tk_str("retry"); tk_nl();
+    it <- 0; $while (it < 12) { tk_u64(bwk_retry_decision(it, 5)); it += 1; } tk_nl();
+    tk_str("route"); tk_nl();
+    it <- 0;
+    $while (it < 400) {
+        pn <- 0; sn <- 0; m <- 1 + next() % 4; k <- 0;
+        $while (k < m) { pn <- seg(pb[0:24], pn, 1); k += 1; }
+        m <- 1 + next() % 4; k <- 0;
+        $while (k < m) { sn <- seg(sb[0:24], sn, 0); k += 1; }
+        tk_u64(bapi_route_match(pb[0:pn], sb[0:sn]) as uint64);
+        $if (it % 80 == 79) { tk_nl(); }
+        it += 1;
+    }
+    tk_str("glob"); tk_nl();
+    it <- 0;
+    $while (it < 500) {
+        n <- next() % 7; k <- 0;
+        $while (k < n) { pb[k] <- glob_char(0); k += 1; }
+        m <- next() % 8; k <- 0;
+        $while (k < m) { sb[k] <- glob_char(1); k += 1; }
+        tk_u64(bdsk_glob(pb[0:n], sb[0:m]) as uint64);
+        $if (it % 100 == 99) { tk_nl(); }
+        it += 1;
+    }
+    $ret tk_finish();
+}

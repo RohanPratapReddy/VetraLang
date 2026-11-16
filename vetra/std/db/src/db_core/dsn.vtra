@@ -95,7 +95,7 @@ $fn:"db_dsn_parse"(&[uint8] url, &DbDsn d) -> int64 {
         colon <- dbs_find(hostport, ':');
         $if (colon >= 0) { d.host <- hostport[0:colon as uint64]; port_at <- colon; } $else { d.host <- hostport; }
     }
-    $if (port_at >= 0) {
+    $if (port_at >= 0 && port_at as uint64 + 1 < hostport.len) {
         $if (dbs_parse_u64(hostport[port_at as uint64 + 1:hostport.len], &d.port) != 0) { $ret ERR_DB_PROGRAMMING; }
         $if (d.port == 0 || d.port > 65535) { $ret ERR_DB_PROGRAMMING; }
     }

@@ -6,7 +6,12 @@ $import: ./errors;
 # Exponential: d(n) = min(max_delay, initial * multiplier^(n-1)), integer multiplier, n starting at 1.
 $fn:"bwk_backoff_ms"(uint64 attempt, uint64 initial_ms, uint64 multiplier, uint64 max_ms) -> uint64 {
     $var: uint64 d <- initial_ms; $var: uint64 i <- 1;
-    $while (i < attempt) { $if (d >= max_ms) { $ret max_ms; } d *= multiplier; i += 1; }
+    $while (i < attempt) {
+        $if (d >= max_ms) { $ret max_ms; }
+        # saturate instead of wrapping: d * multiplier above max_ms is the cap
+        $if (multiplier != 0 && d > max_ms // multiplier) { $ret max_ms; }
+        d *= multiplier; i += 1;
+    }
     $if (d > max_ms) { $ret max_ms; }
     $ret d;
 }
@@ -56,8 +61,17 @@ $fn:"bwk_cron_field"(&[uint8] f, uint64 v, uint64 lo, uint64 hi) -> uint64 {
 }
 # token bucket in milli tokens: refill rate per second over elapsed ms, capped at capacity; returns the new level, or sets *ok 0 when fewer than one token (1000)
 $fn:"bwk_bucket_take"(uint64 level_milli, uint64 elapsed_ms, uint64 rate_per_sec, uint64 cap, &uint64 ok) -> uint64 {
-    $var: uint64 lv <- level_milli + elapsed_ms * rate_per_sec;
-    $if (lv > cap * 1000) { lv <- cap * 1000; }
+    $var: uint64 capm <- 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 lv <- 0;
+    $var: uint64 room <- 0;
+    $if (cap <= 0xFFFFFFFFFFFFFFFF // 1000) { capm <- cap * 1000; }
+    # no wraparound: the refill that does not fit in the room below the capacity fills the bucket
+    $if (level_milli >= capm) { lv <- capm; }
+    $else {
+        room <- capm - level_milli;
+        $if (rate_per_sec != 0 && elapsed_ms > room // rate_per_sec) { lv <- capm; }
+        $else { lv <- level_milli + elapsed_ms * rate_per_sec; $if (lv > capm) { lv <- capm; } }
+    }
     $if (lv >= 1000) { *ok <- 1; $ret lv - 1000; }
     *ok <- 0;
     $ret lv;

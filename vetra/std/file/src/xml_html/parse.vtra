@@ -343,6 +343,34 @@ $fn:"x_start_tag"(&XP p, &uint64 selfclose) -> uint64 {
     $ret 0;
 }
 
+# the offset of the first byte of s that is not part of well formed UTF-8, or s.len
+$fn:"x_utf8_bad"(&[uint8] s) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 b1 <- 0;
+    $while (i < s.len) {
+        b <- s[i] as uint64;
+        $if (b < 0x80) { i += 1; $continue; }
+        $if (b >= 0xC2 && b <= 0xDF) { n <- 1; } $else $if (b >= 0xE0 && b <= 0xEF) { n <- 2; } $else $if (b >= 0xF0 && b <= 0xF4) { n <- 3; }
+        $else { $ret i; }
+        $if (i + n >= s.len) { $ret i; }
+        b1 <- s[i + 1] as uint64;
+        $if (b == 0xE0 && b1 < 0xA0) { $ret i; }
+        $if (b == 0xED && b1 > 0x9F) { $ret i; }
+        $if (b == 0xF0 && b1 < 0x90) { $ret i; }
+        $if (b == 0xF4 && b1 > 0x8F) { $ret i; }
+        k <- 1;
+        $while (k <= n) {
+            $if ((s[i + k] as uint64 & 0xC0) != 0x80) { $ret i; }
+            k += 1;
+        }
+        i += n + 1;
+    }
+    $ret s.len;
+}
+
 $fn:"xml_parse"(&XDoc d, &[uint8] src, &XError e) -> int64 {
     $var: XP p;
     $var: uint64 strict <- (d.mode == XML_STRICT) as uint64;
@@ -368,6 +396,10 @@ $fn:"xml_parse"(&XDoc d, &[uint8] src, &XError e) -> int64 {
     e.kind <- 0; e.offset <- 0;
     $if (d.root == 0) { $ret x_fail(&p, ERR_XML_HTML_SIZE_LIMIT, 0); }
     $if (src.len >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF) { p.pos <- 3; }
+    $if (strict == 1) {
+        j <- x_utf8_bad(src[p.pos:src.len]);
+        $if (p.pos + j < src.len) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos + j); }
+    }
     $while (p.pos < src.len && p.st == 0) {
         c <- src[p.pos] as uint64;
         # a text run (also a lone '<' in HTML)
@@ -380,6 +412,13 @@ $fn:"xml_parse"(&XDoc d, &[uint8] src, &XError e) -> int64 {
                 j <- s;
                 $while (j < t) { $if (!x_is_ws(src[j] as uint64)) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, j); } j += 1; }
             } $else {
+                $if (strict == 1) {
+                    j <- s;
+                    $while (j + 2 < t) {
+                        $if (src[j] == ']' && src[j + 1] == ']' && src[j + 2] == '>') { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, j); }
+                        j += 1;
+                    }
+                }
                 x_decode(&p, s, t, 0);
                 x_commit(&p, &off, &len);
                 $if (len > 0 && p.st == 0) { x_add_text(&p, cur, XML_TEXT, off, len); }
@@ -393,6 +432,13 @@ $fn:"xml_parse"(&XDoc d, &[uint8] src, &XError e) -> int64 {
                 t <- x_find(&p, p.pos + 4, "-->");
                 $if (t >= src.len) { $if (strict == 1) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); } t <- src.len; }
                 s <- p.pos + 4; $if (s > t) { s <- t; }
+                $if (strict == 1) {
+                    j <- s;
+                    $while (j < t) {
+                        $if (src[j] == '-' && (j + 1 == t || src[j + 1] == '-')) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, j); }
+                        j += 1;
+                    }
+                }
                 x_decode_raw(&p, s, t);
                 x_commit(&p, &off, &len);
                 x_add_text(&p, cur, XML_COMMENT, off, len);

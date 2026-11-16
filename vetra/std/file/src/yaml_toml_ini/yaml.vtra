@@ -236,6 +236,7 @@ $fn:"y_flow"(&YamlP p, &uint64 at, uint64 e, uint64 depth) -> uint64 {
             $while (*at < e && (s[*at] == ' ' || s[*at] == 9)) { *at += 1; }
             $if (*at >= e) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, *at); }
             $if (s[*at] == closer) { *at += 1; $break; }
+            $if (s[*at] == ',') { $ret y_err(p, ERR_CFG_YAML_SYNTAX, *at); }
             v <- y_flow_item(p, at, e, depth + 1, c == '{');
             $if (v == 0) { $ret 0; }
             $if (c == '{') {
@@ -310,6 +311,12 @@ $fn:"y_inline"(&YamlP p, uint64 s, uint64 e) -> uint64 {
     $if (c == '&' || c == '*') { $ret y_err(p, ERR_CFG_UNSUPPORTED_FEATURE, s); }
     $if (c == '!') { $ret y_err(p, ERR_CFG_YAML_UNSAFE_TAG, s); }
     $if (c == '%' || c == '@' || c == '`') { $ret y_err(p, ERR_CFG_YAML_SYNTAX, s); }
+    $if (c == '-' && (e == s + 1 || p.src[s + 1] == ' ')) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, s); }
+    at <- s;
+    $while (at < e) {
+        $if (p.src[at] == ':' && (at + 1 == e || p.src[at + 1] == ' ')) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, at); }
+        at += 1;
+    }
     $ret y_resolve(p, p.src[s:e]);
 }
 
@@ -384,7 +391,7 @@ $fn:"y_block_scalar"(&YamlP p, uint64 parent, uint64 hs, uint64 he) -> uint64 {
         last_text <- li;
         li += 1;
     }
-    $if (any == 1 && chomp != 1) { y_put(p, 10); }
+    $if (any == 1 && chomp != 1 && y_end(p, last_text) < p.src.len) { y_put(p, 10); }
     $if (any == 1 && chomp == 2) { k <- 0; $while (k < pend) { y_put(p, 10); k += 1; } }
     $if (any == 0 && chomp == 2) { k <- 0; $while (k < pend) { y_put(p, 10); k += 1; } }
     p.li <- li;

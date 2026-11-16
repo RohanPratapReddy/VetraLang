@@ -38,6 +38,19 @@ $fn:"mw_esc"(&MdW w, &[uint8] s) {
     $ret;
 }
 
+# a link title: backslash escapes of ASCII punctuation are removed, the rest is escaped as text
+$fn:"mw_title"(&MdW w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c == '\\' && i + 1 < s.len && mw_punct(s[i + 1] as uint64)) { i += 1; c <- s[i] as uint64; }
+        mw_esc1(w, c);
+        i += 1;
+    }
+    $ret;
+}
+
 $fn:"mw_punct"(uint64 c) -> bool {
     $ret (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
 }
@@ -307,13 +320,13 @@ $fn:"mw_inline"(&MdDoc d, uint64 s, uint64 e, &MdW w, uint64 plain, uint64 depth
                         mw_raw(w, "<img src=\""); mw_href(w, d.arena[ds:de]); mw_raw(w, "\" alt=\"");
                         mw_inline(d, lc + 1, j, w, 1, depth + 1);
                         mw_put(w, '"');
-                        $if (te > ts) { mw_raw(w, " title=\""); mw_esc(w, d.arena[ts:te]); mw_put(w, '"'); }
+                        $if (te > ts) { mw_raw(w, " title=\""); mw_title(w, d.arena[ts:te]); mw_put(w, '"'); }
                         mw_raw(w, " />");
                     } $else { mw_inline(d, lc + 1, j, w, 1, depth + 1); }
                 } $else {
                     $if (plain == 0) {
                         mw_raw(w, "<a href=\""); mw_href(w, d.arena[ds:de]); mw_put(w, '"');
-                        $if (te > ts) { mw_raw(w, " title=\""); mw_esc(w, d.arena[ts:te]); mw_put(w, '"'); }
+                        $if (te > ts) { mw_raw(w, " title=\""); mw_title(w, d.arena[ts:te]); mw_put(w, '"'); }
                         mw_put(w, '>');
                     }
                     mw_inline(d, lc + 1, j, w, plain, depth + 1);

@@ -1,0 +1,64 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sd::db_core;
+$fn:"scan"(uint64 style, &[uint8] sql) {
+    $var: DbPh ph; $var: uint64 cur <- 0; $var: int64 st <- 0; $var: uint64 n <- 0;
+    tk_str(sql); tk_str(" => ");
+    $while (true) {
+        st <- db_ph_next(sql, style, &cur, &ph);
+        $if (st != 0) { tk_i64(st); $break; }
+        tk_str("["); tk_u64(ph.start); tk_str(","); tk_u64(ph.end); tk_str(","); tk_u64(ph.pos); tk_str(","); tk_bytes(ph.name); tk_str("]");
+        n += 1;
+        $if (n > 20) { $break; }
+    }
+    tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    scan(DB_STYLE_QMARK, "select ?");
+    scan(DB_STYLE_QMARK, "select '?'");
+    scan(DB_STYLE_QMARK, "select \"?\"");
+    scan(DB_STYLE_QMARK, "select `?`");
+    scan(DB_STYLE_QMARK, "select 'it''s ?'");
+    scan(DB_STYLE_QMARK, "select 'a\\' ?");
+    scan(DB_STYLE_QMARK, "select -- ?\n ?");
+    scan(DB_STYLE_QMARK, "select /* ? */ ?");
+    scan(DB_STYLE_QMARK, "select /* ? ");
+    scan(DB_STYLE_QMARK, "select 'abc");
+    scan(DB_STYLE_QMARK, "select ?, ?, ?");
+    scan(DB_STYLE_QMARK, "select a-?");
+    scan(DB_STYLE_QMARK, "select a - - ?");
+    scan(DB_STYLE_QMARK, "--?");
+    scan(DB_STYLE_QMARK, "-- ?\n?");
+    scan(DB_STYLE_QMARK, "");
+    scan(DB_STYLE_QMARK, "?");
+    scan(DB_STYLE_QMARK, "??");
+    scan(DB_STYLE_NAMED, "select :a, :b_1, :A");
+    scan(DB_STYLE_NAMED, "select a::int, :b");
+    scan(DB_STYLE_NAMED, "select ':a', \":a\", :a");
+    scan(DB_STYLE_NAMED, "select :");
+    scan(DB_STYLE_NAMED, "select : a");
+    scan(DB_STYLE_NAMED, "select :1");
+    scan(DB_STYLE_NAMED, "select x:=:y");
+    scan(DB_STYLE_NAMED, "select time '12:30:00', :t");
+    scan(DB_STYLE_NUMERIC, "select :1, :2, :1");
+    scan(DB_STYLE_NUMERIC, "select :a");
+    scan(DB_STYLE_DOLLAR, "select $1, $2, $10, $1");
+    scan(DB_STYLE_DOLLAR, "select $");
+    scan(DB_STYLE_DOLLAR, "select $a");
+    scan(DB_STYLE_DOLLAR, "select '$1', $2");
+    scan(DB_STYLE_FORMAT, "select %s, %s");
+    scan(DB_STYLE_FORMAT, "select %%s, %s");
+    scan(DB_STYLE_FORMAT, "select %d");
+    scan(DB_STYLE_FORMAT, "select %");
+    scan(DB_STYLE_FORMAT, "select 'a%s', %s");
+    scan(DB_STYLE_FORMAT, "select a like '%x%', %s");
+    scan(DB_STYLE_PYFORMAT, "select %(a)s, %(b)s, %(a)s");
+    scan(DB_STYLE_PYFORMAT, "select %(a)d");
+    scan(DB_STYLE_PYFORMAT, "select %(a");
+    scan(DB_STYLE_PYFORMAT, "select %()s");
+    scan(DB_STYLE_PYFORMAT, "select %%(a)s");
+    scan(DB_STYLE_PYFORMAT, "select %s");
+    $ret tk_finish();
+}

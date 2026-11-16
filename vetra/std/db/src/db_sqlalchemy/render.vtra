@@ -206,7 +206,8 @@ $fn:"sa_binary"(&SaCtx c, uint64 n) {
         $if (c.dialect == DB_MSSQL || c.dialect == DB_ORACLE) { sa_fail(c, ERR_SQL_ALCHEMY_COMPILE); $ret; }
         $if (c.dialect == DB_MYSQL) { sa_s(c, "NOT ("); sa_expr(c, l); sa_s(c, " <=> "); sa_expr(c, r); sa_b(c, ')'); $ret; }
     }
-    sa_expr_p(c, l, p);
+    # comparisons do not chain: SQLite binds < above =, so an operand that is itself a comparison is always parenthesized
+    $if (p == 4) { sa_expr_p(c, l, 5); } $else { sa_expr_p(c, l, p); }
     $switch (op) {
         $case 1: { sa_s(c, " = "); }
         $case 2: { sa_s(c, " != "); }
@@ -278,7 +279,14 @@ $fn:"sa_expr"(&SaCtx c, uint64 n) {
     $else $if (k == SA_BIN) { sa_binary(c, n); }
     $else $if (k == SA_UN) {
         $if (op == SA_NOT) { sa_s(c, "NOT "); sa_expr_p(c, c.ast.nodes[n].a, 3); }
-        $else $if (op == SA_NEG) { sa_b(c, '-'); sa_expr_p(c, c.ast.nodes[n].a, 8); }
+        $else $if (op == SA_NEG) {
+            sa_b(c, '-');
+            # "--" would start a comment: a negated negative is parenthesized
+            i <- c.ast.nodes[n].a;
+            $if ((c.ast.nodes[i].kind == SA_UN && c.ast.nodes[i].op == SA_NEG) || (c.ast.nodes[i].kind == SA_INT && c.bind_literals == 0 && (c.ast.nodes[i].n as int64) < 0)) {
+                sa_b(c, '('); sa_expr(c, i); sa_b(c, ')');
+            } $else { sa_expr_p(c, i, 8); }
+        }
         $else $if (op == SA_ISNULL) { sa_expr_p(c, c.ast.nodes[n].a, 5); sa_s(c, " IS NULL"); }
         $else $if (op == SA_NOTNULL) { sa_expr_p(c, c.ast.nodes[n].a, 5); sa_s(c, " IS NOT NULL"); }
         $else $if (op == SA_EXISTS) {

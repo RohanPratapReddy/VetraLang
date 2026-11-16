@@ -43,7 +43,9 @@ $fn:"mf_dimensions"(&[uint8] b, &uint64 w, &uint64 h) -> int64 {
 $fn:"mf_bomb_check"(uint64 w, uint64 h, uint64 bpp, uint64 frames, uint64 max_bytes) -> int64 {
     $if (w == 0 || h == 0) { $ret ERR_MEDIA_INVALID_PARAMETER; }
     $if (w > 4294967295 || h > 4294967295) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
-    $if (h > max_bytes // w || w * h > max_bytes // (bpp * frames + 1)) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    $var: uint64 bf <- bpp * frames;
+    $if (bf == 0) { bf <- 1; }
+    $if (h > max_bytes // w || w * h > max_bytes // bf) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
     $ret 0;
 }
 # PCM byte rate and frame size

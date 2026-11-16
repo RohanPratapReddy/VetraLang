@@ -51,6 +51,7 @@ $fn:"hc_http_date_parse"(&[uint8] s, &int64 unix) -> bool {
     $var: int64 ss <- 0;
     $var: int64 yh <- 0;
     $var: int64 yl <- 0;
+    $var: int64 yy <- 0;
     $var: uint64 mon <- 0;
     $if (s.len != 29) { $ret false; }
     $if (s[3] != ',' || s[4] != ' ' || s[7] != ' ' || s[11] != ' ' || s[16] != ' ' || s[19] != ':' || s[22] != ':' || s[25] != ' ') { $ret false; }
@@ -60,6 +61,11 @@ $fn:"hc_http_date_parse"(&[uint8] s, &int64 unix) -> bool {
     yh <- hc_two_digits(s, 12); yl <- hc_two_digits(s, 14);
     hh <- hc_two_digits(s, 17); mi <- hc_two_digits(s, 20); ss <- hc_two_digits(s, 23);
     $if (day < 1 || day > 31 || mon == 0 || yh < 0 || yl < 0 || hh < 0 || hh > 23 || mi < 0 || mi > 59 || ss < 0 || ss > 60) { $ret false; }
+    $if (mon == 4 || mon == 6 || mon == 9 || mon == 11) { $if (day > 30) { $ret false; } }
+    $if (mon == 2) {
+        yy <- yh * 100 + yl;
+        $if ((yy % 4 == 0 && yy % 100 != 0) || yy % 400 == 0) { $if (day > 29) { $ret false; } } $else { $if (day > 28) { $ret false; } }
+    }
     *unix <- hc_days_from_civil(yh * 100 + yl, mon, day as uint64) * 86400 + hh * 3600 + mi * 60 + ss;
     $ret true;
 }

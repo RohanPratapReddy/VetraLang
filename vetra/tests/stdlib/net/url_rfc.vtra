@@ -1,0 +1,62 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sn::http_client;
+$buf[uint8:512] outb;
+$fn:"same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"v"(&[uint8] ref, &[uint8] want) {
+    $var: uint64 n <- 0; $var: int64 st <- hc_url_resolve("http://a/b/c/d;p?q", ref, outb[0:512], &n);
+    tk_check(ref, st == 0 && same(outb[0:n], want));
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 nn <- 0;
+    tk_init();
+    v("g:h", "g:h");
+    v("g", "http://a/b/c/g");
+    v("./g", "http://a/b/c/g");
+    v("g/", "http://a/b/c/g/");
+    v("/g", "http://a/g");
+    v("//g", "http://g");
+    v("?y", "http://a/b/c/d;p?y");
+    v("g?y", "http://a/b/c/g?y");
+    v("#s", "http://a/b/c/d;p?q#s");
+    v("g#s", "http://a/b/c/g#s");
+    v("g?y#s", "http://a/b/c/g?y#s");
+    v(";x", "http://a/b/c/;x");
+    v("g;x", "http://a/b/c/g;x");
+    v("g;x?y#s", "http://a/b/c/g;x?y#s");
+    v("", "http://a/b/c/d;p?q");
+    v(".", "http://a/b/c/");
+    v("./", "http://a/b/c/");
+    v("..", "http://a/b/");
+    v("../", "http://a/b/");
+    v("../g", "http://a/b/g");
+    v("../..", "http://a/");
+    v("../../", "http://a/");
+    v("../../g", "http://a/g");
+    v("../../../g", "http://a/g");
+    v("../../../../g", "http://a/g");
+    v("/./g", "http://a/g");
+    v("/../g", "http://a/g");
+    v("g.", "http://a/b/c/g.");
+    v(".g", "http://a/b/c/.g");
+    v("g..", "http://a/b/c/g..");
+    v("..g", "http://a/b/c/..g");
+    v("./../g", "http://a/b/g");
+    v("./g/.", "http://a/b/c/g/");
+    v("g/./h", "http://a/b/c/g/h");
+    v("g/../h", "http://a/b/c/h");
+    v("g;x=1/./y", "http://a/b/c/g;x=1/y");
+    v("g;x=1/../y", "http://a/b/c/y");
+    v("g?y/./x", "http://a/b/c/g?y/./x");
+    v("g?y/../x", "http://a/b/c/g?y/../x");
+    v("g#s/./x", "http://a/b/c/g#s/./x");
+    v("g#s/../x", "http://a/b/c/g#s/../x");
+    tk_i64(hc_url_resolve("http://a/b/c/d;p?q", "http:g", outb[0:512], &nn)); tk_nl();
+    $ret tk_finish();
+}

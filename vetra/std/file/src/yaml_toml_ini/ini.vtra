@@ -34,6 +34,7 @@ $fn:"cfg_ini_parse"(&SerDoc d, &[uint8] src, uint64 strict, &SerError e) -> int6
     $var: uint64 lastval <- 0;
     $var: uint64 found <- 0;
     $var: uint64 off <- 0;
+    $var: uint64 blanks <- 0;
     $if (root == 0) { $ret cfg_fail(e, ERR_CFG_LIMIT_EXCEEDED, 0); }
     d.root <- root;
     $while (pos < src.len) {
@@ -44,19 +45,22 @@ $fn:"cfg_ini_parse"(&SerDoc d, &[uint8] src, uint64 strict, &SerError e) -> int6
         i <- s;
         $while (i < ce && (src[i] == ' ' || src[i] == 9)) { i += 1; }
         ind <- i - s;
-        $if (i >= ce) { lastval <- 0; $continue; }
+        $if (i >= ce) { blanks += 1; $continue; }
         $if (src[i] == '#' || src[i] == ';') { $continue; }
         $if (ind > 0 && lastval != 0) {
-            # continuation of the last value: it is the last thing in the arena
-            $if (d.apos + 1 + (ce - i) > d.arena.len) { $ret cfg_fail(e, ERR_CFG_LIMIT_EXCEEDED, i); }
-            d.arena[d.apos] <- 10; d.apos += 1;
+            # continuation of the last value (blank lines in between are kept): it is the last thing in the arena
+            $if (d.apos + 1 + blanks + (ce - i) > d.arena.len) { $ret cfg_fail(e, ERR_CFG_LIMIT_EXCEEDED, i); }
+            k <- 0;
+            $while (k <= blanks) { d.arena[d.apos + k] <- 10; k += 1; }
+            d.apos += 1 + blanks;
             k <- 0;
             $while (k < ce - i) { d.arena[d.apos + k] <- src[i + k]; k += 1; }
             d.apos += ce - i;
-            d.nodes[lastval].b += 1 + (ce - i);
+            d.nodes[lastval].b += 1 + blanks + (ce - i);
+            blanks <- 0;
             $continue;
         }
-        lastval <- 0;
+        lastval <- 0; blanks <- 0;
         $if (src[i] == '[') {
             ks <- i + 1; ke <- ks;
             $while (ke < ce && src[ke] != ']') { ke += 1; }

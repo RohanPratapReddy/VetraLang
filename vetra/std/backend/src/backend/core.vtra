@@ -53,11 +53,11 @@ $fn:"bke_fsm_next"(uint64 st, uint64 ev) -> uint64 {
     $if (st == 3 && ev == 7) { $ret 4; }
     $ret 99;
 }
-# adaptive limiter: Little's law limit = rate * latency (rate per second, latency ms); shedding flips on above slo and off below 80 percent of slo.
+# adaptive limiter: Little's law limit = rate * latency (rate per second, latency ms); shedding flips on above slo and off at or below 80 percent of slo.
 $fn:"bke_littles_limit"(uint64 rate_per_sec, uint64 latency_ms) -> uint64 { $ret (rate_per_sec * latency_ms + 999) // 1000; }
 $fn:"bke_shedding_next"(uint64 shedding, uint64 latency_ms, uint64 slo_ms) -> uint64 {
     $if (shedding == 0 && latency_ms > slo_ms) { $ret 1; }
-    $if (shedding == 1 && latency_ms * 10 < slo_ms * 8) { $ret 0; }
+    $if (shedding == 1 && latency_ms * 10 <= slo_ms * 8) { $ret 0; }
     $ret shedding;
 }
 # ACME bounded polling: 1 s doubling to 30 s

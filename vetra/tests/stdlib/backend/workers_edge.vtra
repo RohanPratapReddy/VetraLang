@@ -1,0 +1,34 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::backend_workers;
+$fn:"main"() -> int64 {
+    $var: uint64 ok <- 0; $var: uint64 lv <- 0;
+    tk_init();
+    # backoff: attempt 0 and 1 give the initial delay (capped); doubling is capped exactly
+    tk_check("bo_basic", bwk_backoff_ms(0, 100, 2, 1000) == 100 && bwk_backoff_ms(1, 100, 2, 1000) == 100 && bwk_backoff_ms(2, 100, 2, 1000) == 200 && bwk_backoff_ms(4, 100, 2, 1000) == 800 && bwk_backoff_ms(5, 100, 2, 1000) == 1000 && bwk_backoff_ms(50, 100, 2, 1000) == 1000);
+    tk_check("bo_initial_over_max", bwk_backoff_ms(1, 5000, 2, 1000) == 1000 && bwk_backoff_ms(9, 5000, 2, 1000) == 1000 && bwk_backoff_ms(0, 5000, 2, 1000) == 1000);
+    tk_check("bo_mult_one", bwk_backoff_ms(10, 7, 1, 1000) == 7 && bwk_backoff_ms(10, 7, 0, 1000) == 0 && bwk_backoff_ms(1, 7, 0, 1000) == 7);
+    # no wraparound: the product 2^40 * 2^20 * 2^20 does not fit in 64 bits and must saturate at the cap
+    tk_check("bo_overflow", bwk_backoff_ms(3, 1099511627776, 1048576, 4611686018427387904) == 4611686018427387904);
+    tk_check("bo_overflow_max", bwk_backoff_ms(40, 3, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF) == 0xFFFFFFFFFFFFFFFF);
+    tk_check("bo_big_mult", bwk_backoff_ms(2, 4611686018427387904, 4, 0xFFFFFFFFFFFFFFFF) == 0xFFFFFFFFFFFFFFFF);
+    # retry decision at the edge
+    tk_check("retry", bwk_retry_decision(0, 0) == 0 && bwk_retry_decision(1, 0) == 1 && bwk_retry_decision(5, 5) == 0 && bwk_retry_decision(6, 5) == 1);
+    # token bucket: refill is capped at capacity, a take needs a whole token, no wraparound on huge elapsed times
+    lv <- bwk_bucket_take(0, 0, 1, 5, &ok); tk_check("tb_empty", lv == 0 && ok == 0);
+    lv <- bwk_bucket_take(999, 0, 1, 5, &ok); tk_check("tb_just_below", lv == 999 && ok == 0);
+    lv <- bwk_bucket_take(1000, 0, 1, 5, &ok); tk_check("tb_exact", lv == 0 && ok == 1);
+    lv <- bwk_bucket_take(0, 1000, 1, 5, &ok); tk_check("tb_refill", lv == 0 && ok == 1);
+    lv <- bwk_bucket_take(4500, 10000, 3, 5, &ok); tk_check("tb_cap", lv == 4000 && ok == 1);
+    lv <- bwk_bucket_take(0, 1099511627776, 1073741824, 10, &ok); tk_check("tb_overflow", lv == 9000 && ok == 1);
+    lv <- bwk_bucket_take(0xFFFFFFFFFFFFFFFF, 1, 1, 10, &ok); tk_check("tb_level_overflow", lv == 9000 && ok == 1);
+    lv <- bwk_bucket_take(0, 5, 0, 10, &ok); tk_check("tb_zero_rate", lv == 0 && ok == 0);
+    # cron terms and fields at the bounds
+    tk_check("cron_star", bwk_cron_field("*", 0, 0, 59) == 1 && bwk_cron_field("*", 59, 0, 59) == 1);
+    tk_check("cron_step", bwk_cron_field("*/15", 45, 0, 59) == 1 && bwk_cron_field("*/15", 44, 0, 59) == 0 && bwk_cron_field("5/20", 25, 0, 59) == 1 && bwk_cron_field("5/20", 5, 0, 59) == 1 && bwk_cron_field("5/20", 4, 0, 59) == 0);
+    tk_check("cron_range", bwk_cron_field("10-20", 10, 0, 59) == 1 && bwk_cron_field("10-20", 20, 0, 59) == 1 && bwk_cron_field("10-20", 21, 0, 59) == 0 && bwk_cron_field("10-20/5", 15, 0, 59) == 1 && bwk_cron_field("10-20/5", 16, 0, 59) == 0);
+    tk_check("cron_list", bwk_cron_field("1,5,9", 5, 0, 59) == 1 && bwk_cron_field("1,5,9", 6, 0, 59) == 0 && bwk_cron_field("1-3,10", 10, 0, 59) == 1);
+    tk_check("cron_bad", bwk_cron_field("", 0, 0, 59) == 2 && bwk_cron_field(",", 0, 0, 59) == 2 && bwk_cron_field("1,", 1, 0, 59) == 2 && bwk_cron_field("60", 0, 0, 59) == 2 && bwk_cron_field("0", 0, 1, 12) == 2 && bwk_cron_field("13", 0, 1, 12) == 2 && bwk_cron_field("5-3", 0, 0, 59) == 2 && bwk_cron_field("*/0", 0, 0, 59) == 2 && bwk_cron_field("a", 0, 0, 59) == 2 && bwk_cron_field("1-", 0, 0, 59) == 2 && bwk_cron_field("-1", 0, 0, 59) == 2 && bwk_cron_field("*/", 0, 0, 59) == 2 && bwk_cron_field("1/2/3", 0, 0, 59) == 2);
+    tk_check("cron_bounds", bwk_cron_field("0", 0, 0, 59) == 1 && bwk_cron_field("59", 59, 0, 59) == 1 && bwk_cron_field("1", 1, 1, 12) == 1 && bwk_cron_field("12", 12, 1, 12) == 1);
+    $ret tk_finish();
+}

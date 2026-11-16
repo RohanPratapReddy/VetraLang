@@ -8,7 +8,7 @@ $lang: 1;
 #       _LIMIT_EXCEEDED (tables full, nesting over 64). e.offset is the byte offset.
 #   cfg_toml_write(&SerDoc d, &[uint8] out, &uint64 len) -> int64     root map: scalars and arrays first, then [tables] and [[arrays of tables]] in order;
 #       null is ERR_CFG_TYPE_MISMATCH; SER_NUMTEXT is written verbatim; too small out or a path over 1000 bytes: ERR_CFG_LIMIT_EXCEEDED. Not reentrant (a static path buffer).
-# Node flags kept in SerNode.b of a map: 1 table defined by a header, 2 inline table (closed); of an array: 1 array of tables.
+# Node flags kept in SerNode.b of a map: 1 table defined by a header, 2 inline table (closed), 4 created by a dotted key; of an array: 1 array of tables.
 
 $import: ./tree;
 
@@ -194,6 +194,8 @@ $fn:"toml_int"(&TomlP p) -> uint64 {
         c <- s[p.pos] as uint64;
         $if (c == '_') {
             $if (dg == 0 || p.pos + 1 >= s.len) { $ret toml_err(p, ERR_CFG_TOML_PARSE); }
+            t <- s[p.pos + 1] as uint64;
+            $if (!((t >= '0' && t <= '9') || (base == 16 && ((t >= 'a' && t <= 'f') || (t >= 'A' && t <= 'F'))))) { $ret toml_err(p, ERR_CFG_TOML_PARSE); }
             p.pos += 1; $continue;
         }
         $if (c >= '0' && c <= '9') { t <- c - '0'; }
@@ -291,6 +293,7 @@ $fn:"toml_descend"(&TomlP p, uint64 tbl, uint64 key, uint64 save, uint64 header)
         $ret v;
     }
     v <- ser_new(d, SER_MAP, 0, 0);
+    $if (header == 0) { d.nodes[v].b <- 4; }
     $if (cfg_map_add(d, tbl, key, v) == 0) { $ret toml_err(p, ERR_CFG_LIMIT_EXCEEDED); }
     $ret v;
 }
