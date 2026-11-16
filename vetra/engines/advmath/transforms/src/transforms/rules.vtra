@@ -21,11 +21,12 @@ $fn:"trn_laplace"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
 }
 
 $fn:"trn_inv_laplace"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: int64 fd <- 0;
     $var: Rat r; $var: int64 f <- 0;
     $if (na < 4 || ae_need(a.len, 4, out.len, 4) != 0) { $ret ADV_E_LENGTH; }
     $if (a[3] < 1 || a[3] > 21 || a[1] == 0) { $ret ae_code(16071, 4); }
     f <- trn_fact(a[3] - 1);
-    $if (rat_make(a[0], a[1] * f, &r) != 0) { $ret ADV_E_OVERFLOW; }
+    $if (math_checked_mul_i64(a[1], f, &fd) != 0 || rat_make(a[0], fd, &r) != 0) { $ret ADV_E_OVERFLOW; }
     out[0] <- r.num; out[1] <- r.den; out[2] <- a[3] - 1; out[3] <- a[2]; *nout <- 4; $ret ADV_OK;
 }
 
@@ -42,11 +43,12 @@ $fn:"trn_inv_fourier"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 
     $ret trn_inv_laplace_core(a, out, nout, 0 - a[2]);
 }
 $fn:"trn_inv_laplace_core"(&[int64] a, &[int64] out, &int64 nout, int64 pole) -> int64 {
+    $var: int64 fd <- 0;
     $var: Rat r; $var: int64 f <- 0;
     $if (out.len < 4) { $ret ADV_E_LENGTH; }
     $if (a[3] < 1 || a[3] > 21 || a[1] == 0) { $ret ae_code(16061, 4); }
     f <- trn_fact(a[3] - 1);
-    $if (rat_make(a[0], a[1] * f, &r) != 0) { $ret ADV_E_OVERFLOW; }
+    $if (math_checked_mul_i64(a[1], f, &fd) != 0 || rat_make(a[0], fd, &r) != 0) { $ret ADV_E_OVERFLOW; }
     out[0] <- r.num; out[1] <- r.den; out[2] <- a[3] - 1; out[3] <- pole; *nout <- 4; $ret ADV_OK;
 }
 

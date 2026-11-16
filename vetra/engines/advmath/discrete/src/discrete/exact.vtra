@@ -37,7 +37,7 @@ $fn:"dis_sum_powers"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
         $case 0: { s <- n; }
         $case 1: { s <- n * (n + 1) // 2; }
         $case 2: { s <- n * (n + 1) * (2 * n + 1) // 6; }
-        else: { t <- n * (n + 1) // 2; s <- t * t; }
+        else: { t <- n * (n + 1) // 2; $if (math_checked_mul_i64(t, t, &s) != 0) { $ret ADV_E_OVERFLOW; } }
     }
     out[0] <- s; *nout <- 1; $ret ADV_OK;
 }
@@ -75,10 +75,12 @@ $fn:"dis_ntt_core"(&[int64] a, int64 n, &[int64] out, bool inv) -> int64 {
 }
 $fn:"dis_ntt"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
     $if (na < 1) { $ret ADV_E_LENGTH; }
+    $if (na < 1 + a[0]) { $ret ADV_E_ARGUMENT; }
     *nout <- a[0]; $ret dis_ntt_core(a, a[0], out, false);
 }
 $fn:"dis_intt"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
     $if (na < 1) { $ret ADV_E_LENGTH; }
+    $if (na < 1 + a[0]) { $ret ADV_E_ARGUMENT; }
     *nout <- a[0]; $ret dis_ntt_core(a, a[0], out, true);
 }
 
@@ -160,14 +162,16 @@ $fn:"dis_is_prime"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
 }
 
 $fn:"dis_binomial"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
-    $var: int64 n <- 0; $var: int64 k <- 0; $var: int64 i <- 1; $var: int64 r <- 1;
+    $var: int64 ga <- 0; $var: int64 gb <- 0; $var: int64 gt <- 0; $var: int64 n <- 0; $var: int64 k <- 0; $var: int64 i <- 1; $var: int64 r <- 1;
     $if (na < 2 || ae_need(a.len, 2, out.len, 1) != 0) { $ret ADV_E_LENGTH; }
     n <- a[0]; k <- a[1];
     $if (n < 0 || k < 0 || k > n) { $ret ADV_E_ARGUMENT; }
     $if (k > n - k) { k <- n - k; }
     $while (i <= k) {
-        $if (math_checked_mul_i64(r, n - k + i, &r) != 0) { $ret ADV_E_OVERFLOW; }
-        r <- r // i; i <- i + 1;
+        ga <- r; gb <- i;
+        $while (gb != 0) { gt <- ga % gb; ga <- gb; gb <- gt; }
+        $if (math_checked_mul_i64(r // ga, (n - k + i) // (i // ga), &r) != 0) { $ret ADV_E_OVERFLOW; }
+        i <- i + 1;
     }
     out[0] <- r; *nout <- 1; $ret ADV_OK;
 }

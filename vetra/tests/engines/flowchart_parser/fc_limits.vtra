@@ -1,0 +1,53 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $ef::flowchart_parser;
+$buf[uint8:70000] big; $buf[uint64:20000] g; $buf[uint64:4] ctr;
+$fn:"fill"(uint64 at, str s) -> uint64 { $var: uint64 i <- 0; $while (i < s.len) { big[at + i] <- s[i]; i += 1; } $ret at + s.len; }
+$fn:"rep"(uint64 at, uint8 c, uint64 n) -> uint64 { $var: uint64 i <- 0; $while (i < n) { big[at + i] <- c; i += 1; } $ret at + n; }
+$fn:"main"() -> int64 {
+    $var: FpeLimits l; $var: FpeLimits m; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 p <- 0;
+    tk_init();
+    fpe_limits_default(&l); fpe_limits_mermaid(&m);
+    tk_check("default_limits", l.max_text_bytes == 16777216 && l.max_nodes == 1000000 && l.max_edges == 4000000 && l.max_island_depth == 32 && l.max_subgraph_depth == 64 && l.max_label_bytes == 65536 && l.max_group_expansion == 4096 && l.recovery_budget == 1000);
+    tk_check("mermaid_profile", m.max_text_bytes == 50000 && m.max_nodes == l.max_nodes && m.max_edges == l.max_edges && m.max_island_depth == 32 && m.max_subgraph_depth == 64 && m.max_label_bytes == 65536);
+    tk_check("check_size_boundaries", fpe_check_size(&l, 16777216, 1000000, 4000000) == 0 && fpe_check_size(&l, 16777217, 0, 0) == 9281 && fpe_check_size(&l, 0, 1000001, 0) == 9281 && fpe_check_size(&l, 0, 0, 4000001) == 9281 && fpe_check_size(&m, 50000, 0, 0) == 0 && fpe_check_size(&m, 50001, 0, 0) == 9281 && fpe_check_size(&l, 0, 0, 0) == 0);
+    tk_check("depth_boundaries", fpe_depth_check(&l, 32, 64) == 0 && fpe_depth_check(&l, 33, 0) == 9282 && fpe_depth_check(&l, 0, 65) == 9282 && fpe_depth_check(&l, 0, 0) == 0);
+    p <- fill(0, "graph LR\n"); p <- fill(p, "A --> B\n"); i <- p;
+    p <- rep(p, 120, 50000 - i);
+    tk_check("mermaid_text_at_limit", p == 50000 && fpe_parse_graph(big[0:50000], &m, g[0:20000], 100, 100) != 9281);
+    big[50000] <- 120;
+    tk_check("mermaid_text_over_limit", fpe_parse_graph(big[0:50001], &m, g[0:20000], 100, 100) == 9281 && fpe_parse_graph(big[0:50001], &l, g[0:20000], 100, 100) != 9281);
+    l.max_nodes <- 3; l.max_edges <- 2;
+    n <- fill(0, "graph LR\nA-->B-->C\n");
+    tk_check("limit_nodes_edges_ok", fpe_parse_graph(big[0:n], &l, g[0:20000], 100, 100) == 0 && g[0] == 3 && g[1] == 2);
+    n <- fill(0, "graph LR\nA-->B-->C-->D\n");
+    tk_check("limit_nodes_exceeded", fpe_parse_graph(big[0:n], &l, g[0:20000], 100, 100) == 9281);
+    l.max_nodes <- 100;
+    n <- fill(0, "graph LR\nA-->B\nB-->C\nC-->D\n");
+    tk_check("limit_edges_exceeded", fpe_parse_graph(big[0:n], &l, g[0:20000], 100, 100) == 9281);
+    fpe_limits_default(&l); l.max_label_bytes <- 5;
+    n <- fill(0, "graph LR\nA[12345]-->B\n");
+    tk_check("label_at_limit", fpe_parse_graph(big[0:n], &l, g[0:20000], 100, 100) == 0);
+    n <- fill(0, "graph LR\nA[123456]-->B\n");
+    tk_check("label_over_limit", fpe_parse_graph(big[0:n], &l, g[0:20000], 100, 100) == 9281);
+    fpe_limits_default(&l);
+    n <- fill(0, "graph LR\nA & B & C & D & E & F & G & H & I & J & K & L & M & N & O & P --> Z\n");
+    tk_check("group_of_sixteen_ok", fpe_parse_graph(big[0:n], &l, g[0:20000], 100, 100) == 0 && g[1] == 16);
+    n <- fill(0, "graph LR\nA & B & C & D & E & F & G & H & I & J & K & L & M & N & O & P & Q --> Z\n");
+    tk_check("group_of_seventeen_rejected", fpe_parse_graph(big[0:n], &l, g[0:20000], 100, 100) == 9281);
+    l.max_group_expansion <- 2;
+    n <- fill(0, "graph LR\nA & B --> C\n");
+    tk_check("group_expansion_cap", fpe_parse_graph(big[0:n], &l, g[0:20000], 100, 100) == 0);
+    n <- fill(0, "graph LR\nA & B & C --> D\n");
+    tk_check("group_expansion_cap_over", fpe_parse_graph(big[0:n], &l, g[0:20000], 100, 100) == 9281);
+    fpe_limits_default(&l);
+    p <- fill(0, "graph LR\n"); i <- 0; $while (i < 64) { p <- fill(p, "subgraph s\n"); i += 1; } p <- fill(p, "A\n"); i <- 0; $while (i < 64) { p <- fill(p, "end\n"); i += 1; }
+    tk_check("subgraph_depth_sixty_four_ok", fpe_parse_graph(big[0:p], &l, g[0:20000], 100, 100) == 0 && g[6] == 64);
+    p <- fill(0, "graph LR\n"); i <- 0; $while (i < 65) { p <- fill(p, "subgraph s\n"); i += 1; } p <- fill(p, "A\n"); i <- 0; $while (i < 65) { p <- fill(p, "end\n"); i += 1; }
+    tk_check("subgraph_depth_sixty_five_rejected", fpe_parse_graph(big[0:p], &l, g[0:20000], 100, 100) == 9282);
+    n <- fill(0, "graph LR\nA-->B\nB-->C\n");
+    tk_check("capacity_nodes", fpe_parse_graph(big[0:n], &l, g[0:20000], 2, 100) == 9281 && fpe_parse_graph(big[0:n], &l, g[0:20000], 3, 100) == 0);
+    tk_check("capacity_edges", fpe_parse_graph(big[0:n], &l, g[0:20000], 100, 1) == 9281 && fpe_parse_graph(big[0:n], &l, g[0:20000], 100, 2) == 0);
+    tk_check("slab_too_small", fpe_graph_init(g[0:13], 1, 1) == 9281 && fpe_graph_init(g[0:20], 1, 1) == 0 && fpe_graph_init(g[0:19], 1, 1) == 9281);
+    $ret tk_finish();
+}

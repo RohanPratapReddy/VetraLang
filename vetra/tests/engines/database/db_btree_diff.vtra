@@ -1,0 +1,36 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $ed::database;
+$buf[uint64:12000] bt;
+$fn:"rnd"(&uint64 x) -> uint64 { *x <- (*x * 48271) % 2147483647; $ret *x; }
+$fn:"run"(uint64 seed, uint64 nops, uint64 kk, uint64 mult) {
+    $var: uint64 x <- seed; $var: uint64 i <- 0; $var: uint64 op <- 0; $var: uint64 k <- 0; $var: uint64 v <- 0; $var: uint64 cs <- 0; $var: uint64 hi <- 0; $var: uint64 cnt <- 0; $var: uint64 sum <- 0; $var: uint64 out <- 0; $var: int64 st <- 0; $var: uint64 fail <- 0; $var: uint64 s2 <- 0;
+    dbe_btree_init(bt[0:12000]);
+    $while (i < nops) {
+        op <- rnd(&x) % 10; k <- (rnd(&x) % kk) * mult; v <- rnd(&x) % 100000;
+        $if (op <= 5) { st <- dbe_btree_put(bt[0:12000], k, v); $if (st != 0) { fail += 1; } }
+        $else { $if (op <= 7) {
+            st <- dbe_btree_delete(bt[0:12000], k);
+            $if (st == 0) { cs <- (cs * 31 + 1) % 1000003; } $else { cs <- (cs * 31 + 2) % 1000003; }
+        } $else { $if (op == 8) {
+            st <- dbe_btree_get(bt[0:12000], k, &out);
+            $if (st == 0) { cs <- (cs * 31 + out + 1) % 1000003; } $else { cs <- (cs * 31) % 1000003; }
+        } $else {
+            hi <- k + (rnd(&x) % (40 * mult));
+            cnt <- dbe_btree_range(bt[0:12000], k, hi, &sum);
+            cs <- (cs * 31 + cnt * 7 + sum) % 1000003;
+        } } }
+        i += 1;
+    }
+    tk_u64(cs); tk_str(" "); tk_u64(dbe_btree_count(bt[0:12000])); tk_str(" "); tk_u64(fail);
+    tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    run(11, 3000, 300, 1);
+    run(22, 3000, 50, 1);
+    run(33, 2500, 1000, 7);
+    run(44, 4000, 64, 1);
+    $ret tk_finish();
+}

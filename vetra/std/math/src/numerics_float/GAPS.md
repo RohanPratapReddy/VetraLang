@@ -10,3 +10,5 @@
 | bit level, complex (pairs), special (zeta, expint, bessel j i k y, spherical), orthogonal polynomials, random helpers, narrow ops, fma (error free), fromfp | done | fscalar_more; fma is exact except rare double rounding; narrow ops round twice |
 | real, short time, n dimensional, lapped, wavelet, chirp, projection transforms; idst; exact ntt convolution; fourier series; residue_s | done | ftransform_more, ftransform |
 | fht, ifht, fhtoffset (FFTLog, complex gamma), residuez, prng entropy seeding fsm, pipelines | blocked | complex gamma and unit delay forms not built; fsm needs the machine directive |
+
+Rigorous tests (tests/stdlib/math: fscalar_rigorous, fscalar_more_rigorous, ftransform_rigorous): scalar functions agree with the host libm to 1e-12 relative (erfc, lgamma, tgamma 1e-11), remainder and fmod are exact, nextafter treats both zeros as one. Known accuracy limit: num_cyl_bessel_j and num_cyl_bessel_i lose digits between x = 8 and the asymptotic switch (absolute error up to about 2e-9 at x = 20) because of power series cancellation; tests use 1e-8 there.

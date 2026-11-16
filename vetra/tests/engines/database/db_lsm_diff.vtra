@@ -1,0 +1,36 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $ed::database;
+$buf[uint64:600] ls;
+$fn:"rnd"(&uint64 x) -> uint64 { *x <- (*x * 48271) % 2147483647; $ret *x; }
+$fn:"run"(uint64 seed, uint64 nops, uint64 kk, uint64 mc, uint64 rc) {
+    $var: uint64 x <- seed; $var: uint64 i <- 0; $var: uint64 op <- 0; $var: uint64 k <- 0; $var: uint64 v <- 0; $var: uint64 cs <- 0; $var: uint64 out <- 0; $var: int64 st <- 0; $var: uint64 r <- 0;
+    dbe_lsm_init(ls[0:600], mc, rc);
+    $while (i < nops) {
+        op <- rnd(&x) % 12; k <- rnd(&x) % kk; v <- rnd(&x) % 100000;
+        $if (op <= 5) { st <- dbe_lsm_put(ls[0:600], k, v); cs <- (cs * 31 + (st as uint64)) % 1000003; }
+        $else { $if (op <= 7) { st <- dbe_lsm_delete(ls[0:600], k); cs <- (cs * 31 + (st as uint64) + 3) % 1000003; }
+        $else { $if (op <= 10) {
+            st <- dbe_lsm_get(ls[0:600], k, &out); r <- 0; $if (st == 0) { r <- out + 1; }
+            cs <- (cs * 31 + r) % 1000003;
+        } $else {
+            $if (i % 2 == 0) {
+                st <- dbe_lsm_flush(ls[0:600]);
+                r <- dbe_lsm_compact(ls[0:600]);
+                cs <- (cs * 31 + r + (st as uint64)) % 1000003;
+            } $else { cs <- (cs * 31 + dbe_lsm_run_count(ls[0:600])) % 1000003; }
+        } } }
+        i += 1;
+    }
+    tk_u64(cs); tk_str(" "); tk_u64(ls[1]); tk_str(" "); tk_u64(dbe_lsm_run_count(ls[0:600]));
+    tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    run(5, 4000, 40, 8, 64);
+    run(6, 4000, 200, 16, 64);
+    run(7, 3000, 30, 4, 40);
+    run(8, 3000, 100, 5, 30);
+    $ret tk_finish();
+}

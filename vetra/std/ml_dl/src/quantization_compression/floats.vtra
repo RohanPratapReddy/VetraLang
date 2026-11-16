@@ -20,8 +20,11 @@ $struct:QntObserver {
 }
 
 $fn:"qnt_round"(float64 x) -> int64 {
-    $if (x < 0.0) { $ret 0 - ((0.5 - x) as int64); }
-    $ret (x + 0.5) as int64;
+    $var: int64 t <- x as int64;
+    $var: float64 f <- x - (t as float64);
+    $if (f >= 0.5) { $ret t + 1; }
+    $if (f <= -0.5) { $ret t - 1; }
+    $ret t;
 }
 
 $fn:"qnt_asym_params"(&[float64] x, int64 qmin, int64 qmax, &float64 scale, &int64 zp) -> int64 {

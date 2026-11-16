@@ -1,0 +1,24 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $en::hw_control;
+$fn:"tb"(bool b) { $if (b) { tk_str("T"); } $else { tk_str("F"); } $ret; }
+$fn:"main"() -> int64 {
+    $var: Watchdog w;
+    tk_init();
+    w.armed <- 0; w.timeout_ms <- 0; w.last_feed_ms <- 0;
+    tk_i64(wd_check(&w, 1000000)); tk_str(" ");
+    tk_i64(wd_arm(&w, 0, 5)); tk_str(" ");
+    tk_i64(wd_check(&w, 1000000)); tk_str(" ");
+    tk_i64(wd_arm(&w, 100, 50)); tk_str(" ");
+    tk_i64(wd_check(&w, 50)); tk_str(" ");
+    tk_i64(wd_check(&w, 149)); tk_str(" ");
+    tk_i64(wd_check(&w, 150)); tk_str(" ");
+    tk_i64(wd_check(&w, 151)); tk_str(" ");
+    tk_i64(wd_check(&w, 1000)); tk_str(" ");
+    tk_i64(wd_check(&w, 10)); tk_str(" ");
+    wd_feed(&w, 140);
+    tk_i64(wd_check(&w, 240)); tk_str(" ");
+    tk_i64(wd_check(&w, 241)); tk_str(" ");
+    tk_nl();
+    $ret tk_finish();
+}

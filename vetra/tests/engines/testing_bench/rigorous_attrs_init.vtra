@@ -1,0 +1,13 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $en::testing_bench;
+$fn:"tb"(bool b) { $if (b) { tk_str("T"); } $else { tk_str("F"); } $ret; }
+$fn:"main"() -> int64 {
+    $var: TbAttrs a;
+    tb_attrs_init(&a);
+    tk_init();
+    tb_attr_apply("@ignore", &a); tb_attr_apply("@timeout(2m)", &a); tb_attrs_init(&a);
+    tk_u64(a.ignored); tk_u64(a.timeout_ms); tk_u64(a.flaky); tk_str(" ");
+    tk_nl();
+    $ret tk_finish();
+}

@@ -1,0 +1,45 @@
+$lang: 7;
+$import: $tk::testkit;
+$import: $er::regex_parser;
+$buf[uint64:12000] pg; $buf[uint8:1200] pat; $buf[uint8:300] txt; $buf[uint64:16] caps; $buf[uint64:2000] wk; $buf[uint64:4096] tr; $buf[uint8:16] acc; $buf[uint64:2000] sets;
+$fn:"pp"(str s) -> uint64 { $var: uint64 i <- 0; $while (i < s.len) { pat[i] <- s[i]; i += 1; } $ret s.len; }
+$fn:"comp"(str s) -> int64 { $var: uint64 n <- pp(s); $ret rgx_compile_pattern(pg[0:12000], pat[0:n], 2000, 8); }
+$fn:"fill"(uint64 n, uint64 ch) { $var: uint64 i <- 0; $while (i < n) { pat[i] <- ch as uint8; i += 1; } $ret; }
+$fn:"nest"(uint64 d) -> int64 { $var: uint64 i <- 0; $while (i < d) { pat[i] <- 40; i += 1; } pat[d] <- 97; i <- 0; $while (i < d) { pat[d + 1 + i] <- 41; i += 1; } $ret rgx_compile_pattern(pg[0:12000], pat[0:(2 * d + 1)], 2000, 8); }
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 ns <- 0; $var: uint64 e <- 0;
+    tk_init();
+    tk_check("unsupported", comp("\\1") == 9290 && comp("(a)\\2") == 9290 && comp("(?=a)") == 9290 && comp("(?!a)") == 9290 && comp("(?<=a)") == 9290 && comp("(?<n>a)") == 9290 && comp("\\ba") == 9290 && comp("a\\B") == 9290 && comp("\\pL") == 9290 && comp("\\PL") == 9290 && comp("\\Aa") == 9290 && comp("a\\z") == 9290 && comp("a\\Z") == 9290 && comp("\\k") == 9290);
+    tk_check("possessive_and_stacked", comp("a*+") == 9290 && comp("a++") == 9290 && comp("a?+") == 9290 && comp("a{2}+") == 9290 && comp("a**") == 9290 && comp("a+*") == 9290 && comp("a*??") == 9290 && comp("a*?") == 0 && comp("a{2}?") == 0);
+    tk_check("syntax", comp("(") == 9299 && comp("(a") == 9299 && comp("a)") == 9299 && comp(")") == 9299 && comp("[") == 9299 && comp("[a") == 9299 && comp("[]") == 9299 && comp("[z-a]") == 9299 && comp("*") == 9299 && comp("+a") == 9299 && comp("?") == 9299 && comp("a|*") == 9299 && comp("\\") == 9299 && comp("a{3,2}") == 9299 && comp("[\\") == 9299 && comp("(?:a") == 9299);
+    tk_check("literal_brace", comp("a{") == 0 && comp("a{x}") == 0 && comp("a{1") == 0 && comp("a{,3}") == 0 && comp("a{1,x}") == 0 && comp("{") == 0 && comp("}") == 0);
+    tk_check("empty_forms", comp("") == 0 && comp("|") == 0 && comp("a|") == 0 && comp("|a") == 0 && comp("()") == 0 && comp("(|)") == 0 && comp("(?:)") == 0 && comp("[^]") == 9299);
+    tk_check("nest_limit", nest(100) == 0 && nest(101) == 9292 && nest(1) == 0 && nest(150) == 9292);
+    tk_check("size_limit_counts", comp("a{1000}") == 0 && comp("a{1001}") == 9293 && comp("a{0,1001}") == 9293 && comp("a{1001,}") == 9293 && comp("a{1,500}") == 0 && comp("(a{1000}){1000}") == 9293);
+    n <- pp("a{500}");
+    tk_check("size_limit_program", rgx_compile_pattern(pg[0:12000], pat[0:n], 300, 8) == 9293 && rgx_compile_pattern(pg[0:12000], pat[0:n], 503, 8) == 0 && rgx_compile_pattern(pg[0:12000], pat[0:n], 502, 8) == 9293 && rgx_compile_pattern(pg[0:12000], pat[0:n], 1, 8) == 9293 && rgx_compile_pattern(pg[0:100], pat[0:n], 300, 8) == 9293);
+    n <- pp("[ab][cd][ef]");
+    tk_check("size_limit_classes", rgx_compile_pattern(pg[0:12000], pat[0:n], 100, 3) == 0 && rgx_compile_pattern(pg[0:12000], pat[0:n], 100, 2) == 9293 && rgx_compile_pattern(pg[0:12000], pat[0:n], 100, 0) == 9293);
+    n <- pp("(a)(b)(c)"); rgx_compile_pattern(pg[0:12000], pat[0:n], 100, 3);
+    tk_check("caps_too_small", rgx_bt_match_at(pg[0:12000], txt[0:0], 0, caps[0:7], 1000) == 9293 && rgx_bt_match_at(pg[0:12000], txt[0:0], 0, caps[0:8], 1000) == 1 && rgx_prog_groups(pg[0:12000]) == 3);
+    n <- pp("(x+x+)+y"); rgx_compile_pattern(pg[0:12000], pat[0:n], 100, 3);
+    txt[0] <- 120; txt[1] <- 120; txt[2] <- 120; txt[3] <- 120; txt[4] <- 120; txt[5] <- 120; txt[6] <- 120; txt[7] <- 120; txt[8] <- 120; txt[9] <- 120; txt[10] <- 120; txt[11] <- 120; txt[12] <- 120; txt[13] <- 120; txt[14] <- 120; txt[15] <- 120; txt[16] <- 120; txt[17] <- 120; txt[18] <- 120; txt[19] <- 120; txt[20] <- 120; txt[21] <- 120; txt[22] <- 120; txt[23] <- 120;
+    tk_check("budget_pathological", rgx_bt_find(pg[0:12000], txt[0:24], 0, caps[0:16], 20000) == 9291 && rgx_bt_match_at(pg[0:12000], txt[0:24], 0, caps[0:16], 20000) == 9291);
+    txt[24] <- 121;
+    tk_check("budget_enough", rgx_bt_match_at(pg[0:12000], txt[0:25], 0, caps[0:16], 5000000) == 0 && caps[1] == 25);
+    n <- pp("a"); rgx_compile_pattern(pg[0:12000], pat[0:n], 100, 3); txt[0] <- 98; txt[1] <- 97;
+    tk_check("budget_tiny", rgx_bt_match_at(pg[0:12000], txt[0:2], 1, caps[0:16], 4) == 0 && rgx_bt_match_at(pg[0:12000], txt[0:2], 1, caps[0:16], 3) == 9291 && rgx_bt_match_at(pg[0:12000], txt[0:2], 0, caps[0:16], 100) == 1);
+    n <- pp("a*"); rgx_compile_pattern(pg[0:12000], pat[0:n], 100, 3);
+    tk_check("find_from_and_end", rgx_bt_find(pg[0:12000], txt[0:2], 2, caps[0:16], 100) == 0 && caps[0] == 2 && caps[1] == 2 && rgx_bt_find(pg[0:12000], txt[0:2], 3, caps[0:16], 100) == 1);
+    n <- pp("a"); rgx_compile_pattern(pg[0:12000], pat[0:n], 100, 3);
+    tk_check("nfa_work_too_small", rgx_nfa_match_at(pg[0:12000], txt[0:2], 1, wk[0:8], &e) == 9293 && rgx_nfa_match_at(pg[0:12000], txt[0:2], 1, wk[0:30], &e) == 0 && e == 2);
+    n <- pp("ab|cd"); rgx_compile_pattern(pg[0:12000], pat[0:n], 100, 3);
+    tk_check("dfa_buffers", rgx_dfa_build(pg[0:12000], tr[0:1000], acc[0:16], sets[0:400], wk[0:300], &ns) == 9293 && rgx_dfa_build(pg[0:12000], tr[0:4096], acc[0:16], sets[0:10], wk[0:300], &ns) == 9293 && rgx_dfa_build(pg[0:12000], tr[0:4096], acc[0:16], sets[0:400], wk[0:3], &ns) == 9293 && rgx_dfa_build(pg[0:12000], tr[0:4096], acc[0:0], sets[0:400], wk[0:300], &ns) == 9293 && rgx_dfa_build(pg[0:12000], tr[0:4096], acc[0:16], sets[0:400], wk[0:300], &ns) == 0);
+    n <- pp("(a|b)*c(a|b)*d(a|b)*e"); rgx_compile_pattern(pg[0:12000], pat[0:n], 100, 3);
+    tk_check("dfa_state_cap", rgx_dfa_build(pg[0:12000], tr[0:768], acc[0:3], sets[0:2000], wk[0:300], &ns) == 9293 && rgx_dfa_build(pg[0:12000], tr[0:4096], acc[0:16], sets[0:2000], wk[0:300], &ns) == 0 && ns >= 4 && ns <= 16);
+    n <- pp("a$"); rgx_compile_pattern(pg[0:12000], pat[0:n], 100, 3);
+    tk_check("dfa_anchor_unsupported", rgx_dfa_build(pg[0:12000], tr[0:4096], acc[0:16], sets[0:400], wk[0:300], &ns) == 9290);
+    tk_check("stubs", rgx_compile() == 9309 && rgx_compile_set() == 9309 && rgx_build_dfsa() == 9309 && rgx_scan_sime() == 9309 && rgx_scan_mime() == 9309 && rgx_scan_gpu() == 9309 && rgx_stream_close() == 9309 && rgx_arbitrate() == 9309 && rgx_recmem_lookup() == 9309 && rgx_tail_fallback_run() == 9309 && rgx_pipeline_run() == 9309 && rgx_worker_pool_scan() == 9309);
+    tk_check("band_values", ERR_RGX_UNSUPPORTED_FEATURE == 9290 && ERR_RGX_COST_BUDGET_EXCEEDED == 9291 && ERR_RGX_NEST_LIMIT == 9292 && ERR_RGX_SIZE_LIMIT == 9293 && ERR_RGX_PREFILTER_BUILD == 9294 && ERR_RGX_STREAM_WINDOW_OVERFLOW == 9295 && ERR_RGX_SET_TOO_LARGE == 9296 && ERR_RGX_LOOKBEHIND_UNBOUNDED == 9297 && ERR_RGX_CANCELLED == 9298 && ERR_RGX_PATTERN_SYNTAX == 9299);
+    $ret tk_finish();
+}

@@ -37,7 +37,7 @@ $fn:"wube_clip_value"(&[int64] g, int64 c) { $var: uint64 i <- 0; $while (i < g.
 $fn:"wube_clip_norm"(&[int64] g, int64 max_norm, &int64 norm) -> int64 {
     $var: uint64 i <- 0; $var: uint64 s <- 0; $var: int64 n <- 0; $var: int64 x <- 0;
     $if (wube_grad_check(g) != WUBE_OK) { $ret ERR_GRADIENT_OVERFLOW_NAN; }
-    $while (i < g.len) { x <- g[i]; $if (x < 0) { x <- 0 - x; } $if ((x as uint64) > 2147483647) { $ret ERR_GRADIENT_OVERFLOW_NAN; } s <- s + (x as uint64) * (x as uint64); i += 1; }
+    $while (i < g.len) { x <- g[i]; $if (x < 0) { x <- 0 - x; } $if ((x as uint64) > 2147483647) { $ret ERR_GRADIENT_OVERFLOW_NAN; } $var: uint64 sq <- (x as uint64) * (x as uint64); $if (s + sq < s) { $ret ERR_GRADIENT_OVERFLOW_NAN; } s <- s + sq; i += 1; }
     n <- wube_isqrt(s) as int64;
     *norm <- n;
     $if (n > max_norm && n > 0) { i <- 0; $while (i < g.len) { g[i] <- (g[i] * max_norm) // n; i += 1; } }

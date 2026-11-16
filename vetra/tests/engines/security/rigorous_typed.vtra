@@ -1,0 +1,91 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $en::security;
+$struct: Es { int64 rc; uint8 fill; uint64 calls; }
+$impl: EntropySource for Es {
+    $fn:"es_fill"(&Self self, &[uint8] out) -> int64 { $var: uint64 i <- 0; self.calls += 1; $while (i < out.len) { out[i] <- self.fill; i += 1; } $ret self.rc; }
+}
+$struct: Cb { uint64 mode; }
+$impl: CryptoBackend for Cb {
+    $fn:"cr_hash"(&Self self, &[uint8] data, &[uint8] out) -> Result[uint64, int64] { $if (self.mode == 1) { $ret Result[uint64, int64]::Err(ERR_SECENG_TAMPER); } out[0] <- 7; $ret Result[uint64, int64]::Ok(data.len); }
+    $fn:"cr_seal"(&Self self, &[uint8] data, &[uint8] out) -> Result[uint64, int64] { $ret Result[uint64, int64]::Ok(0); }
+}
+$buf[uint8:16] ob;
+$buf[uint64:8] us;
+$fn:"show"(Result[uint64, int64] r) -> int64 {
+    $match: r { Result[uint64, int64]::Ok(v) => { $ret v as int64; }, Result[uint64, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+$fn:"osome"(Option[uint64] o) -> int64 {
+    $match: o { Option[uint64]::Some(v) => { $ret v as int64; }, Option[uint64]::None => { $ret -1; } }
+    $ret -2;
+}
+$fn:"ct_odd"(uint64 i) -> uint64 { $ret i % 2; }
+$fn:"ct_none"(uint64 i) -> uint64 { $ret 0; }
+$fn:"tb"(bool b) { $if (b) { tk_str("T"); } $else { tk_str("F"); } $ret; }
+$fn:"main"() -> int64 {
+    $var: Es e; $var: NoEntropy ne; $var: NoCrypto nc; $var: Cb cb; $var: RateBucket b;
+    e.rc <- 0; e.fill <- 171; e.calls <- 0; cb.mode <- 0;
+    tk_init();
+    tk_i64(show(sec_random_fill[Es](&e, ob[0:8], 1, 0, 0, 1))); tk_str(" ");
+    tk_u64(e.calls); tk_str(" ");
+    tk_u64(ob[7]); tk_str(" ");
+    tk_u64(ob[8]); tk_str(" ");
+    tk_i64(show(sec_random_fill[Es](&e, ob[0:8], 0, 0, 0, 1))); tk_str(" ");
+    tk_i64(show(sec_random_fill[Es](&e, ob[0:8], 1, 1, 1, 1))); tk_str(" ");
+    tk_u64(e.calls); tk_str(" ");
+    tk_i64(show(sec_random_fill[Es](&e, ob[0:0], 0, 1, 0, 0))); tk_str(" ");
+    e.rc <- 9869;
+    tk_i64(show(sec_random_fill[Es](&e, ob[0:4], 1, 1, 0, 0))); tk_str(" ");
+    tk_i64(show(sec_random_fill[NoEntropy](&ne, ob[0:4], 1, 1, 0, 0))); tk_str(" ");
+    tk_i64(show(sec_random_fill[NoEntropy](&ne, ob[0:4], 0, 0, 0, 0))); tk_str(" ");
+    tk_nl();
+    tk_i64(show(sec_digest[Cb](&cb, ob[0:5], ob[8:16]))); tk_str(" ");
+    tk_u64(ob[8]); tk_str(" ");
+    cb.mode <- 1;
+    tk_i64(show(sec_digest[Cb](&cb, ob[0:5], ob[8:16]))); tk_str(" ");
+    tk_i64(show(sec_digest[NoCrypto](&nc, ob[0:5], ob[8:16]))); tk_str(" ");
+    tk_nl();
+    tk_i64(show(sec_attest_result(1,1,1,5,10))); tk_str(" ");
+    tk_i64(show(sec_attest_result(1,1,1,10,10))); tk_str(" ");
+    tk_i64(show(sec_attest_result(1,1,1,11,10))); tk_str(" ");
+    tk_i64(show(sec_attest_result(0,1,1,0,10))); tk_str(" ");
+    tk_i64(show(sec_attest_result(1,0,1,0,10))); tk_str(" ");
+    tk_i64(show(sec_attest_result(1,1,0,99,10))); tk_str(" ");
+    tk_nl();
+    ob[0] <- 9; ob[1] <- 9;
+    tk_i64(show(sec_zero_result(ob[0:2]))); tk_str(" ");
+    tk_u64(ob[0]); tk_str(" ");
+    tk_i64(show(sec_zero_result(ob[0:0]))); tk_str(" ");
+    tk_nl();
+    us[0] <- 6; us[1] <- 6; us[2] <- 6; 
+    tk_i64(osome(sec_first_secret_error(us[0:3], 1, |uint64 i| -> uint64 ct_odd(i)))); tk_str(" ");
+    us[0] <- 6; us[1] <- 0; us[2] <- 6; 
+    tk_i64(osome(sec_first_secret_error(us[0:3], 1, |uint64 i| -> uint64 ct_odd(i)))); tk_str(" ");
+    us[0] <- 6; us[1] <- 6; us[2] <- 1; 
+    tk_i64(osome(sec_first_secret_error(us[0:3], 1, |uint64 i| -> uint64 ct_odd(i)))); tk_str(" ");
+    us[0] <- 0; us[1] <- 1; us[2] <- 2; 
+    tk_i64(osome(sec_first_secret_error(us[0:3], 0, |uint64 i| -> uint64 ct_odd(i)))); tk_str(" ");
+    us[0] <- 4; us[1] <- 4; 
+    tk_i64(osome(sec_first_secret_error(us[0:2], 1, |uint64 i| -> uint64 ct_odd(i)))); tk_str(" ");
+    us[0] <- 6; us[1] <- 4; us[2] <- 4; 
+    tk_i64(osome(sec_first_secret_error(us[0:3], 1, |uint64 i| -> uint64 ct_odd(i)))); tk_str(" ");
+    us[0] <- 7; 
+    tk_i64(osome(sec_first_secret_error(us[0:1], 1, |uint64 i| -> uint64 ct_odd(i)))); tk_str(" ");
+    
+    tk_i64(osome(sec_first_secret_error(us[0:0], 1, |uint64 i| -> uint64 ct_odd(i)))); tk_str(" ");
+    us[0] <- 6; us[1] <- 6; 
+    tk_i64(osome(sec_first_secret_error(us[0:2], 1, |uint64 i| -> uint64 ct_odd(i)))); tk_str(" ");
+    
+    tk_nl();
+    rb_init(&b, 0, 1, 0); b.tokens <- 0;
+    tb(rb_level(&b) == 0.0); tk_str(" ");
+    rb_init(&b, 10, 1, 0); b.tokens <- 10;
+    tb(rb_level(&b) == 1.0); tk_str(" ");
+    rb_init(&b, 10, 1, 0); b.tokens <- 4;
+    tb(rb_level(&b) == 0.4); tk_str(" ");
+    rb_init(&b, 8, 1, 0); b.tokens <- 1;
+    tb(rb_level(&b) == 0.125); tk_str(" ");
+    tk_nl();
+    $ret tk_finish();
+}

@@ -38,8 +38,8 @@ $fn:"om_insert"(&[int64] keys, &[int64] vals, &int64 n, int64 k, int64 v) -> int
 }
 
 $fn:"om_erase"(&[int64] keys, &[int64] vals, &int64 n, int64 k) -> int64 {
-    $var: int64 i <- om_find(keys, *n, k);
-    $if (i < 0) { $ret i; }
+    $var: int64 i <- om_lower_bound(keys, *n, k);
+    $if (i >= *n || keys[i as uint64] != k) { $ret ERR_TREE_KEY_NOT_FOUND; }
     $while (i + 1 < *n) { keys[i as uint64] <- keys[(i + 1) as uint64]; vals[i as uint64] <- vals[(i + 1) as uint64]; i += 1; }
     *n <- *n - 1;
     $ret TREE_OK;

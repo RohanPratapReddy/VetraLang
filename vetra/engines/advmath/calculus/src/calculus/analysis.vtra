@@ -80,7 +80,7 @@ $fn:"cal_ode_classify"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64
     $if (na < 3 || ae_need(a.len, 3, out.len, 1) != 0) { $ret ADV_E_LENGTH; }
     $if (a[0] == 0) { $ret ae_code(16001, 1); }
     $if (math_checked_mul_i64(a[1], a[1], &t1) != 0 || math_checked_mul_i64(a[0], a[2], &t2) != 0) { $ret ADV_E_OVERFLOW; }
-    d <- t1 - 4 * t2;
+    $if (math_checked_mul_i64(t2, 4, &t2) != 0 || math_checked_sub_i64(t1, t2, &d) != 0) { $ret ADV_E_OVERFLOW; }
     $if (d > 0) { out[0] <- 0; } $else { $if (d == 0) { out[0] <- 1; } $else { out[0] <- 2; } }
     *nout <- 1; $ret ADV_OK;
 }
@@ -91,7 +91,7 @@ $fn:"cal_pde_classify"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64
     $if (na < 3 || ae_need(a.len, 3, out.len, 1) != 0) { $ret ADV_E_LENGTH; }
     $if (a[0] == 0 && a[1] == 0 && a[2] == 0) { $ret ae_code(16001, 1); }
     $if (math_checked_mul_i64(a[1], a[1], &t1) != 0 || math_checked_mul_i64(a[0], a[2], &t2) != 0) { $ret ADV_E_OVERFLOW; }
-    d <- t1 - 4 * t2;
+    $if (math_checked_mul_i64(t2, 4, &t2) != 0 || math_checked_sub_i64(t1, t2, &d) != 0) { $ret ADV_E_OVERFLOW; }
     $if (d > 0) { out[0] <- 0; } $else { $if (d == 0) { out[0] <- 1; } $else { out[0] <- 2; } }
     *nout <- 1; $ret ADV_OK;
 }

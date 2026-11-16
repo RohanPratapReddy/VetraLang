@@ -39,7 +39,7 @@ $fn:"sal_quad"(int64 qa, int64 qb, int64 qc, &[int64] out) -> int64 {
         out[0] <- 2; out[1] <- x1.num; out[2] <- x1.den; out[3] <- 0; out[4] <- 1; $ret ADV_OK;
     }
     $if (math_checked_mul_i64(qb, qb, &b2) != 0 || math_checked_mul_i64(qa, qc, &ac) != 0 || math_checked_mul_i64(4, ac, &ac) != 0) { $ret ADV_E_OVERFLOW; }
-    d <- b2 - ac;
+    $if (math_checked_sub_i64(b2, ac, &d) != 0) { $ret ADV_E_OVERFLOW; }
     out[0] <- 1; out[1] <- 0; out[2] <- 1; out[3] <- 0; out[4] <- 1;
     $if (d < 0) { $ret ADV_OK; }
     $if (math_isqrt_exact_u64(d as uint64, &r) != 0) { $ret ADV_OK; }
@@ -78,14 +78,16 @@ $fn:"sal_expand"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
 }
 
 $fn:"sal_eigen"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: int64 p1 <- 0; $var: int64 p2 <- 0; $var: int64 dt <- 0; $var: int64 tr <- 0;
     $if (na < 4 || ae_need(a.len, 4, out.len, 5) != 0) { $ret ADV_E_LENGTH; }
-    *nout <- 5; $ret sal_quad(1, 0 - (a[0] + a[3]), a[0] * a[3] - a[1] * a[2], out);
+    $if (math_checked_mul_i64(a[0], a[3], &p1) != 0 || math_checked_mul_i64(a[1], a[2], &p2) != 0 || math_checked_sub_i64(p1, p2, &dt) != 0 || math_checked_add_i64(a[0], a[3], &tr) != 0) { $ret ADV_E_OVERFLOW; }
+    *nout <- 5; $ret sal_quad(1, 0 - tr, dt, out);
 }
 
 $fn:"sal_matrix_identity"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
     $var: int64 det <- 0; $var: int64 tr <- 0; $var: int64 m00 <- 0; $var: int64 m01 <- 0; $var: int64 m10 <- 0; $var: int64 m11 <- 0;
     $if (na < 4 || ae_need(a.len, 4, out.len, 3) != 0) { $ret ADV_E_LENGTH; }
-    det <- a[0] * a[3] - a[1] * a[2]; tr <- a[0] + a[3];
+    $if (math_checked_mul_i64(a[0], a[3], &m00) != 0 || math_checked_mul_i64(a[1], a[2], &m01) != 0 || math_checked_sub_i64(m00, m01, &det) != 0 || math_checked_add_i64(a[0], a[3], &tr) != 0) { $ret ADV_E_OVERFLOW; }
     m00 <- a[0] * a[0] + a[1] * a[2] - tr * a[0] + det;
     m01 <- a[0] * a[1] + a[1] * a[3] - tr * a[1];
     m10 <- a[2] * a[0] + a[3] * a[2] - tr * a[2];

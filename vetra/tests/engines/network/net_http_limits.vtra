@@ -1,0 +1,41 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $en::network;
+$buf[uint8:140000] big;
+$fn:"fill"(uint64 at, str s) -> uint64 { $var: uint64 i <- 0; $while (i < s.len) { big[at + i] <- s[i]; i += 1; } $ret at + s.len; }
+$fn:"rep"(uint64 at, uint8 c, uint64 n) -> uint64 { $var: uint64 i <- 0; $while (i < n) { big[at + i] <- c; i += 1; } $ret at + n; }
+$fn:"reqline"(uint64 tlen) -> uint64 { $var: uint64 p <- 0; p <- fill(p, "GET /"); p <- rep(p, 97, tlen); p <- fill(p, " HTTP/1.1\r\n"); $ret p; }
+$fn:"hdrs"(uint64 count, uint64 vlen) -> uint64 {
+    $var: uint64 p <- 0; $var: uint64 i <- 0;
+    $while (i < count) { p <- fill(p, "H: "); p <- rep(p, 120, vlen); p <- fill(p, "\r\n"); i += 1; }
+    p <- fill(p, "\r\n"); $ret p;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 m <- 0; $var: uint64 to <- 0; $var: uint64 tl <- 0; $var: uint64 mi <- 0; $var: uint64 nx <- 0; $var: uint64 kd <- 0; $var: uint64 cl <- 0; $var: uint64 cn <- 0; $var: uint64 en <- 0;
+    tk_init();
+    n <- reqline(8176);
+    tk_check("request_line_at_limit", n == 8192 && net_http1_request_line(big[0:n], &m, &to, &tl, &mi, &nx) == 0 && nx == n && tl == 8177);
+    n <- reqline(8177);
+    tk_check("request_line_above_limit", net_http1_request_line(big[0:n], &m, &to, &tl, &mi, &nx) == 9809);
+    n <- reqline(8175);
+    tk_check("request_line_below_limit", net_http1_request_line(big[0:n], &m, &to, &tl, &mi, &nx) == 0);
+    n <- hdrs(128, 5);
+    tk_check("headers_at_count_limit", net_http1_headers(big[0:n], 0, &kd, &cl, &cn, &en) == 0 && cn == 128 && en == n);
+    n <- hdrs(129, 5);
+    tk_check("headers_over_count_rejected", net_http1_headers(big[0:n], 0, &kd, &cl, &cn, &en) == 9809);
+    n <- hdrs(2, 60000);
+    tk_check("header_bytes_over_limit", net_http1_headers(big[0:n], 0, &kd, &cl, &cn, &en) == 9809);
+    n <- hdrs(1, 130000);
+    tk_check("single_header_over_limit", net_http1_headers(big[0:n], 0, &kd, &cl, &cn, &en) == 9809);
+    n <- hdrs(1, 60000);
+    tk_check("header_bytes_under_limit", net_http1_headers(big[0:n], 0, &kd, &cl, &cn, &en) == 0 && cn == 1);
+    n <- fill(0, "5;"); n <- rep(n, 120, 1100); n <- fill(n, "\r\n");
+    tk_check("chunk_extension_too_long", net_chunk_size(big[0:n], 0, &cl, &nx) == 9809);
+    n <- fill(0, "5;"); n <- rep(n, 120, 1000); n <- fill(n, "\r\n");
+    tk_check("chunk_extension_within_cap", net_chunk_size(big[0:n], 0, &cl, &nx) == 0 && cl == 5 && nx == n);
+    n <- fill(0, "1fffffffffffffff\r\n");
+    tk_check("chunk_size_max_accepted", net_chunk_size(big[0:n], 0, &cl, &nx) == 0 && cl == 2305843009213693951);
+    n <- fill(0, "fffffffffffffffff\r\n");
+    tk_check("chunk_size_overflow_rejected", net_chunk_size(big[0:n], 0, &cl, &nx) == 9809);
+    $ret tk_finish();
+}

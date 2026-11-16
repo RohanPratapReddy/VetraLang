@@ -1,0 +1,31 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $ex::distributed;
+$buf[uint64:90] acc; $buf[uint64:3] one;
+$fn:"rnd"(&uint64 x) -> uint64 { *x <- (*x * 48271) % 2147483647; $ret *x; }
+$fn:"run"(uint64 seed, uint64 nrounds, uint64 n) {
+    $var: uint64 x <- seed; $var: uint64 r <- 0; $var: uint64 mask <- 0; $var: uint64 rd <- 0; $var: uint64 node <- 0; $var: uint64 val <- 0; $var: int64 st <- 0; $var: uint64 ch <- 0; $var: uint64 cs <- 0; $var: uint64 first <- 0; $var: uint64 nch <- 0; $var: uint64 bad <- 0; $var: uint64 i <- 0; $var: uint64 sum <- 0; $var: uint64 pw <- 1;
+    $while (i < 3 * n) { acc[i] <- 0; i += 1; }
+    i <- 0; $while (i < n) { pw <- pw * 2; i += 1; }
+    $while (r < nrounds) {
+        mask <- rnd(&x) % pw; rd <- 1 + rnd(&x) % 12; node <- rnd(&x) % n; val <- 1 + rnd(&x) % 50;
+        ch <- 0; st <- dist_paxos_run(acc[0:(3 * n)], n, mask, dist_ballot(rd, node), val, &ch);
+        $if (st != 0) { ch <- 0; }
+        $else { $if (first == 0) { first <- ch; } $if (ch != first) { bad += 1; } }
+        cs <- (cs * 31 + (st as uint64) + ch * 7) % 1000003;
+        r += 1;
+    }
+    i <- 0; $while (i < n) { sum += acc[i * 3]; i += 1; }
+    tk_u64(cs); tk_str(" "); tk_u64(bad); tk_str(" "); tk_u64(sum % 1000003); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 v <- 0;
+    tk_init();
+    run(1, 200, 3); run(2, 200, 4); run(3, 300, 5); run(4, 200, 2); run(5, 200, 1);
+    tk_check("invalid_state", dist_paxos_run(acc[0:3], 0, 1, 1, 1, &v) == ERR_DIST_INVALID_STATE && dist_paxos_run(acc[0:3], 2, 1, 1, 1, &v) == ERR_DIST_INVALID_STATE && dist_paxos_run(acc[0:90], 61, 1, 1, 1, &v) == ERR_DIST_INVALID_STATE);
+    one[0] <- 0; one[1] <- 0; one[2] <- 0;
+    tk_check("single_acceptor", dist_paxos_run(one[0:3], 1, 0, 5, 9, &v) == ERR_DIST_ABORTED && dist_paxos_run(one[0:3], 1, 1, 5, 9, &v) == 0 && v == 9 && dist_paxos_run(one[0:3], 1, 1, 5, 4, &v) == ERR_DIST_ABORTED && dist_paxos_run(one[0:3], 1, 1, 6, 4, &v) == 0 && v == 9);
+    tk_check("prepare_accept_rules", dist_paxos_prepare(one[0:3], 7, &v, &v) && !dist_paxos_prepare(one[0:3], 7, &v, &v) && !dist_paxos_prepare(one[0:3], 3, &v, &v) && dist_paxos_accept(one[0:3], 7, 11) && !dist_paxos_accept(one[0:3], 6, 12) && one[1] == 7 && one[2] == 11);
+    $ret tk_finish();
+}

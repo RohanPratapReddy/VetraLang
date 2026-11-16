@@ -1,0 +1,23 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $en::security;
+$fn:"tb"(bool b) { $if (b) { tk_str("T"); } $else { tk_str("F"); } $ret; }
+$fn:"main"() -> int64 {
+    $var: RateBucket b;
+    tk_init();
+    rb_init(&b, 100, 1099511627776, 0);
+    tk_i64(rb_take(&b, 1073741824, 100)); tk_str(" ");
+    tk_u64(b.tokens); tk_str(" ");
+    tk_i64(rb_take(&b, 1073741825, 100)); tk_str(" ");
+    rb_init(&b, 18446744073709551615, 18446744073709551615, 0);
+    tk_i64(rb_take(&b, 5, 18446744073709551615)); tk_str(" ");
+    tk_i64(rb_take(&b, 5, 1)); tk_str(" ");
+    tk_i64(rb_take(&b, 6, 18446744073709551615)); tk_str(" ");
+    rb_init(&b, 18446744073709551615, 1, 0);
+    tk_i64(rb_take(&b, 0, 18446744073709551615)); tk_str(" ");
+    tk_i64(rb_take(&b, 3, 5)); tk_str(" ");
+    tk_u64(b.tokens); tk_str(" ");
+    tk_u64(b.last_s); tk_str(" ");
+    tk_nl();
+    $ret tk_finish();
+}

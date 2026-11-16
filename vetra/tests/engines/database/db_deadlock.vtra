@@ -1,0 +1,35 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $ed::database;
+$buf[uint8:256] w; $buf[uint64:80] fr; $buf[uint64:80] to;
+$fn:"rnd"(&uint64 x) -> uint64 { *x <- (*x * 48271) % 2147483647; $ret *x; }
+$fn:"main"() -> int64 {
+    $var: uint64 x <- 4242; $var: uint64 g <- 0; $var: uint64 n <- 0; $var: uint64 ne <- 0; $var: uint64 e <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 cnt <- 0; $var: uint64 cs <- 0; $var: uint64 vs <- 0; $var: uint64 v <- 0; $var: uint64 i <- 0; $var: uint64 cs2 <- 0; $var: uint64 mism <- 0; $var: uint64 c2 <- 0;
+    tk_init();
+    $while (g < 300) {
+        n <- 2 + rnd(&x) % 15; ne <- rnd(&x) % (n + 4);
+        i <- 0; $while (i < 256) { w[i] <- 0; i += 1; }
+        e <- 0;
+        $while (e < ne) { a <- rnd(&x) % n; b <- rnd(&x) % n; w[a * n + b] <- 1; fr[e] <- a; to[e] <- b; e += 1; }
+        cnt <- dbe_deadlock_members(w[0:256], n);
+        c2 <- dbe_wfg_victim(fr[0:ne], to[0:ne], n, &v);
+        $if (c2 != cnt) { mism += 1; }
+        cs <- (cs * 31 + cnt) % 1000003;
+        $if (cnt == 0) { vs <- (vs * 31 + 99) % 1000003; } $else { vs <- (vs * 31 + v) % 1000003; }
+        g += 1;
+    }
+    tk_u64(cs); tk_nl(); tk_u64(vs); tk_nl();
+    tk_check("two_detectors_agree", mism == 0);
+    x <- 777; g <- 0;
+    $while (g < 150) {
+        n <- 2 + rnd(&x) % 63; ne <- rnd(&x) % (n + 3);
+        e <- 0;
+        $while (e < ne) { a <- rnd(&x) % n; b <- rnd(&x) % n; fr[e] <- a; to[e] <- b; e += 1; }
+        cnt <- dbe_wfg_victim(fr[0:ne], to[0:ne], n, &v);
+        $if (cnt == 0) { v <- 99; }
+        cs2 <- (cs2 * 31 + cnt * 100 + v) % 1000003;
+        g += 1;
+    }
+    tk_u64(cs2); tk_nl();
+    $ret tk_finish();
+}

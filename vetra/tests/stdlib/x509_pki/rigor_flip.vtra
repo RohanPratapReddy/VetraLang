@@ -1,0 +1,59 @@
+$lang: 4;
+# rigor_flip : exhaustive single byte corruption of a generated three certificate path (root, intermediate with pathLenConstraint 0, leaf; Ed25519, made
+# with the host openssl, validity 2024 to 2044 for the root and from the generation date for the others; openssl verify accepts the path at the test
+# time). Every byte of the leaf and the intermediate is changed with three masks; chain verification must then fail, whatever the byte is (a change
+# the parser or the signature check does not notice would leave the chain valid and is counted as a survivor). The untouched path must verify, with
+# depth 2; a missing intermediate, an empty anchor set and times outside the validity must fail (7403, 7403, 7404); the swapped order validates the
+# intermediate alone against the root (trailing certificates of the chain are not used), so it answers 0.
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::x509_pki;
+$buf[uint8:1024] ch;
+$buf[uint8:512] an;
+$buf[uint8:1024] sv;
+$buf[uint64:8] cnt;
+$fn:"main"() -> int64 {
+    $var: uint64 ll <- 0;
+    $var: uint64 il <- 0;
+    $var: uint64 rl <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint64 mask <- 0;
+    $var: int64 st <- 0;
+    tk_init();
+    ll <- ck_unhex("3082015230820104a003020102020103300506032b657030163114301206035504030c0b5269676f7220496e7465723020170d3236313131363135333735305a180f32313236313032333135333735305a30153113301106035504030c0a5269676f72204c656166302a300506032b6570032100faa4c163217f501dfe38584b8e01bbeb1df4b2e15760b26dbbffc19978995939a3763074300c0603551d130101ff04023000300e0603551d0f0101ff04040302078030140603551d11040d300b82096c6561662e74657374301d0603551d0e04160414027decd1cc78aed26b67141fdea5ebff3e786423301f0603551d23041830168014887ef04d87a68a221f30c87ab3ff85b89d9f92f0300506032b657003410086b16d35854025cfcf02b11a053622a217b84b3bd74043793f85c4e33c651ea93f03a42e8034509426479ebbccdb15c5e5baa97dbc638e35621ddbfdf4099404", ch[0:1024]);
+    il <- ck_unhex("308201413081f4a003020102020102300506032b657030153113301106035504030c0a5269676f7220526f6f743020170d3236313131363135333735305a180f32313236313032333135333735305a30163114301206035504030c0b5269676f7220496e746572302a300506032b657003210060ecdabc9afaf4943f2285aa82df7a1478816280aea9954097f5530cc7c982cba366306430120603551d130101ff040830060101ff020100300e0603551d0f0101ff040403020204301d0603551d0e04160414887ef04d87a68a221f30c87ab3ff85b89d9f92f0301f0603551d23041830168014391865cea63f98c12ab1f17f172b3eca6c952ad5300506032b657003410026176af90136bf278e7481f44d393aa6c999ddb151aaee2f7cab78ecec6bdec807d91433ce3847c86cc17f203ba1287ee3f0bbd9a94872fe1cd7a6f365b1ab03", ch[ll:1024]);
+    rl <- ck_unhex("3082011a3081cda003020102020101300506032b657030153113301106035504030c0a5269676f7220526f6f74301e170d3234303130313030303030305a170d3434303130313030303030305a30153113301106035504030c0a5269676f7220526f6f74302a300506032b6570032100272528d4527da03b0569550adc6630d5366d55b26876c67b8efb4ef713bb33eca3423040300f0603551d130101ff040530030101ff300e0603551d0f0101ff040403020106301d0603551d0e04160414391865cea63f98c12ab1f17f172b3eca6c952ad5300506032b6570034100d78d76954dd8c4b810b8483b80c5330ea464d3c9ee3a831b6e49a02a81ba9ba2a410c056d9f967386d97253a0615cad2cf38700c4a97c305ca84e89aa17c4100", an[0:512]);
+    n <- ll + il;
+    st <- x509_chain_verify(ch[0:n], an[0:rl], 2000000000, &depth);
+    tk_str("clean "); tk_i64(st); tk_str(" depth "); tk_u64(depth); tk_nl();
+    tk_str("leaf_only_missing_intermediate "); st <- x509_chain_verify(ch[0:ll], an[0:rl], 2000000000, &depth); tk_i64(st); tk_nl();
+    tk_str("expired "); st <- x509_chain_verify(ch[0:n], an[0:rl], 4000000000, &depth); tk_i64(st); tk_nl();
+    tk_str("not_yet "); st <- x509_chain_verify(ch[0:n], an[0:rl], 1000000000, &depth); tk_i64(st); tk_nl();
+    i <- 0; $while (i < n) { sv[i] <- ch[i]; i += 1; }
+    i <- 0; $while (i < il) { ch[i] <- sv[ll + i]; i += 1; }
+    i <- 0; $while (i < ll) { ch[il + i] <- sv[i]; i += 1; }
+    tk_str("swapped "); st <- x509_chain_verify(ch[0:n], an[0:rl], 2000000000, &depth); tk_i64(st); tk_nl();
+    i <- 0; $while (i < n) { ch[i] <- sv[i]; i += 1; }
+    tk_str("no_anchor "); st <- x509_chain_verify(ch[0:n], an[0:0], 2000000000, &depth); tk_i64(st); tk_nl();
+    mask <- 0;
+    $while (mask < 3) {
+        m <- 1;
+        $if (mask == 1) { m <- 128; }
+        $if (mask == 2) { m <- 90; }
+        i <- 0;
+        cnt[0] <- 0; cnt[1] <- 0;
+        $while (i < n) {
+            ch[i] <- ch[i] ^ m as uint8;
+            st <- x509_chain_verify(ch[0:n], an[0:rl], 2000000000, &depth);
+            $if (st == 0) { cnt[0] += 1; tk_str("survivor mask "); tk_u64(m); tk_str(" byte "); tk_u64(i); tk_nl(); } $else { cnt[1] += 1; }
+            ch[i] <- sv[i];
+            i += 1;
+        }
+        tk_str("mask "); tk_u64(m); tk_str(" bytes "); tk_u64(n); tk_str(" survivors "); tk_u64(cnt[0]); tk_str(" refused "); tk_u64(cnt[1]); tk_nl();
+        mask += 1;
+    }
+    $ret tk_finish();
+}

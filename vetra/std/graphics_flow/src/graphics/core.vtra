@@ -57,6 +57,6 @@ $fn:"gfx_luma_u8"(uint64 r, uint64 g, uint64 b) -> uint64 { $ret (54 * r + 183 *
 # render target size check: width * height * bytes must fit the limit (ERR_GFX_LIMIT_EXCEEDED otherwise)
 $fn:"gfx_target_check"(uint64 w, uint64 h, uint64 bpp, uint64 limit) -> int64 {
     $if (w == 0 || h == 0) { $ret ERR_GFX_INVALID_PARAMETER; }
-    $if (w * h * bpp > limit) { $ret ERR_GFX_LIMIT_EXCEEDED; }
+    $if (bpp != 0 && (w > limit // bpp || h > (limit // bpp) // w)) { $ret ERR_GFX_LIMIT_EXCEEDED; }
     $ret 0;
 }

@@ -32,8 +32,9 @@ $fn:"num_ceil"(float64 x) -> float64 {
 }
 $fn:"num_round"(float64 x) -> float64 {
     $var: float64 a <- fabs(x);
-    $var: float64 r <- num_floor(a + 0.5);
     $if (a >= 4503599627370496.0) { $ret x; }
+    $var: float64 r <- num_floor(a);
+    $if (a - r >= 0.5) { r <- r + 1.0; }
     $ret num_copysign(r, x);
 }
 $fn:"num_roundeven"(float64 x) -> float64 {
@@ -46,10 +47,36 @@ $fn:"num_roundeven"(float64 x) -> float64 {
     $if (num_floor(h) == h) { $ret f; }
     $ret f + 1.0;
 }
+# exact binary long division: ax >= 0, ay > 0 finite. Returns ax mod ay exactly and the low bits of the integer quotient in *qbits.
+$fn:"num_exp_of"(float64 x) -> int64 {
+    $var: float64 v <- x; $var: int64 adj <- 0; $var: &uint64 p <- (&v) as &uint64; $var: uint64 b <- *p;
+    $if (b < 4503599627370496) { v <- v * 4294967296.0 * 4194304.0; adj <- 54; b <- *p; }
+    $ret ((b >&s 52) as int64) - 1023 - adj;
+}
+$fn:"num_fmod_core"(float64 ax, float64 ay, &uint64 qbits) -> float64 {
+    $var: float64 r <- ax; $var: uint64 q <- 0; $var: int64 d <- 0; $var: float64 t <- ay; $var: uint64 bit <- 0; $var: int64 k <- 0;
+    *qbits <- 0;
+    $if (r < ay) { $ret r; }
+    d <- num_exp_of(ax) - num_exp_of(ay);
+    k <- d;
+    $while (k > 0) { t <- t * 2.0; k <- k - 1; }
+    $if (t > r) { $if (d > 0) { t <- t * 0.5; d <- d - 1; } }
+    k <- d;
+    $while (k >= 0) {
+        bit <- 0;
+        $if (r >= t) { r <- r - t; bit <- 1; }
+        q <- ((q <&s 1) | bit) & 15;
+        $if (k > 0) { t <- t * 0.5; }
+        k <- k - 1;
+    }
+    *qbits <- q;
+    $ret r;
+}
 $fn:"num_fmod"(float64 x, float64 y) -> float64 {
-    $if (y == 0.0 || !num_isfinite(x)) { $ret num_f_nan(); }
+    $if (y == 0.0 || !num_isfinite(x) || y != y) { $ret num_f_nan(); }
     $if (num_isinf(y)) { $ret x; }
-    $var: float64 r <- x - num_trunc(x / y) * y;
+    $var: uint64 q <- 0; $var: float64 r <- num_fmod_core(fabs(x), fabs(y), &q);
+    $if (num_signbit(x)) { $ret -r; }
     $ret r;
 }
 $fn:"num_fmax"(float64 a, float64 b) -> float64 { $if (a != a) { $ret b; } $if (b != b) { $ret a; } $if (a > b) { $ret a; } $ret b; }

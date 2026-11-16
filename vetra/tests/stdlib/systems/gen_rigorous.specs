@@ -1,0 +1,139 @@
+# gen_rigorous.specs : the cases of gen_rigorous.sh (sourced). emit CASE MODULE SEED then spec lines; errcase MODULE FIRST LAST.
+errcase bus 10280 10313
+errcase daemon 10330 10359
+errcase driver 10230 10259
+errcase engine 10360 10379
+errcase firmware 10260 10279
+errcase interrupts 8240 8259
+errcase kernel 10200 10229
+errcase process 10101 10130
+errcase simd 10980 10995
+
+emit rigorous_bus_logic bus 11 <<'S'
+i2c_address_valid b 40 s:140
+i2c_address_check i 20 s:140
+i2c_wire_byte u 40 s:255 c:true,false
+spi_mode_cpol u 8 s:7
+spi_mode_cpha u 8 s:7
+spi_mode_make u 20 u8 u8
+can_dlc_to_len u 40 s:20
+can_id_check i 40 c:0,1,2047,2048,536870911,536870912,4294967295 c:true,false
+can_sample_permille u 30 s:30 s:30
+@raw $fn:"w_spi_div"(uint64 c, uint64 t) -> uint64 { $var: uint64 d <- 0; $var: int64 r <- spi_divisor_for(c, t, &d); $if (r != 0) { $ret r as uint64; } $ret d; }
+@raw $fn:"w_baud"(uint64 c, uint64 b, uint64 o) -> uint64 { $var: uint64 d <- 0; $var: int64 r <- uart_baud_divisor(c, b, o, &d); $if (r != 0) { $ret r as uint64; } $ret d; }
+@raw $fn:"w_dlc"(uint64 l) -> uint64 { $var: uint64 d <- 0; $var: int64 r <- can_len_to_dlc(l, &d); $if (r != 0) { $ret r as uint64; } $ret d; }
+@raw $fn:"w_bt"(uint64 c, uint64 b, uint64 sp) -> uint64 { $var: uint64 p <- 0; $var: uint64 s1 <- 0; $var: uint64 s2 <- 0; $var: int64 r <- can_bit_timing(c, b, sp, &p, &s1, &s2); $if (r != 0) { $ret r as uint64; } $ret p * 1000000 + s1 * 1000 + s2; }
+w_spi_div u 30 c:0,1,48000000,100000000,168000000 c:0,1,1000,400000,1000000,24000000,48000000,100000000
+w_baud u 40 c:0,1,8000000,16000000,48000000,84000000,100000000 c:0,1,9600,115200,921600,4000000 c:0,1,8,16
+w_dlc u 30 s:70
+w_bt u 30 c:0,8000000,16000000,40000000,80000000 c:0,125000,250000,500000,1000000 c:0,1,500,750,800,875,999,1000
+uart_frame_bits u 20 s:9 s:2 s:3
+S
+
+emit rigorous_driver_logic driver 12 <<'S'
+driver_field_mask u 16 s:31 s:32
+driver_field_mask u 4 c:0 c:64
+driver_field_get u 24 u64 s:31 s:32
+driver_field_set u 24 u64 s:31 s:32 u64
+driver_reg_apply_write u 36 s:7 u64 u64
+driver_reg_read_clears b 8 s:7
+driver_reg_writable b 8 s:7
+driver_mmio_check i 40 u64 c:0,1,2,4,8,3 u64
+driver_mmio_check i 20 s:4096 c:1,2,4,8 c:4096,65536
+pci_bdf_encode u 20 u16 u16 u16
+pci_bdf_bus u 10 u16
+pci_bdf_dev u 10 u16
+pci_bdf_func u 10 u16
+pci_config_address u 16 u16 u16
+pci_ecam_offset u 16 u16 u16
+pci_bar_is_io b 10 u32
+pci_bar_is_mem64 b 10 u32
+pci_bar_prefetchable b 10 u32
+pci_bar_base u 10 u32
+pci_bar_size_from_probe u 20 u32
+driver_class_code_base u 6 u32
+driver_class_code_sub u 6 u32
+driver_class_code_prog_if u 6 u32
+driver_match_id b 20 c:0,1,4660,65535 c:0,1,4660,65535 c:0,4660,65535 c:0,1,65535
+driver_dma_mask_ok b 24 c:0,1,24,31,32,39,47,48,63,64,65 u64 u64
+driver_ring_used u 10 u64 u64
+driver_ring_full b 12 u64 u64 c:1,2,4,256
+driver_ring_empty b 8 c:0,5,255 c:0,5,255
+driver_ring_slot u 10 u64 c:1,2,8,256,4096
+driver_align_up u 20 u64 c:1,2,8,16,4096,65536
+driver_align_down u 20 u64 c:1,2,8,16,4096,65536
+driver_isr_vector u 10 s:31 u32
+S
+
+emit rigorous_kernel_logic kernel 13 <<'S'
+@raw $fn:"w_mint"(uint64 pr, uint64 rq, uint64 pd) -> uint64 { $var: uint64 cr <- 0; $var: uint64 cd <- 0; $var: int64 r <- kernel_cap_mint_rights(pr, rq, pd, &cr, &cd); $if (r != 0) { $ret r as uint64; } $ret cr * 1000 + cd; }
+w_mint u 40 s:15 s:15 c:0,1,62,63,64,65,200
+kernel_cap_verify b 20 s:15 s:15
+kernel_cap_fresh b 10 s:3 s:3
+kernel_cap_is_subset b 30 s:15 s:15
+kernel_page_size_bytes u 6 s:4
+kernel_page_align_down u 12 u64
+kernel_page_align_up u 12 u64
+kernel_pages_for u 16 u64
+kernel_pages_for u 10 c:0,1,4095,4096,4097,8192,1073741824
+kernel_pte_encode u 24 u64 c:true,false c:true,false c:true,false c:true,false c:true,false c:true,false
+kernel_pte_frame u 10 u64
+kernel_pte_present b 10 u64
+kernel_pte_writable b 10 u64
+kernel_pte_executable b 10 u64
+kernel_map_check i 4 c:true,false c:true,false
+kernel_vm_index u 20 u64 s:3
+kernel_vaddr_canonical b 20 u64
+kernel_vaddr_canonical b 6 c:0x00007FFFFFFFFFFF,0x0000800000000000,0xFFFF800000000000,0xFFFF7FFFFFFFFFFF
+kernel_edf_util_permille u 20 s:1000 s:1000
+kernel_edf_util_permille u 6 c:0,1,3,7 c:0,1,3,7
+kernel_edf_admit b 20 s:1000 s:100 s:100 c:690,693,1000
+kernel_prio_check b 8 c:0,255,256,257,65535
+kernel_queue_full b 10 s:20 s:20
+S
+
+emit rigorous_interrupts_logic interrupts 14 <<'S'
+encode_isr_vector u 16 s:31 u32
+decode_isr_class u 12 u64
+decode_isr_id u 12 u64
+riscv_cause_is_interrupt b 10 u64
+riscv_cause_code u 10 u64
+intr_priority_check i 10 s:20
+intr_can_preempt b 12 s:16 s:16
+intr_x86_priority_class u 10 s:300
+intr_coalesce_fire b 30 s:6 s:5 c:0,100,1000 c:0,500,1000,2000 s:1000
+intr_storm b 10 s:20 s:20
+intr_lost_suspected b 10 s:20 s:20
+intr_ring_lost u 24 u32 u32 c:1,8,256
+intr_msi_address u 12 s:300
+@raw $fn:"w_aff"(uint64 m) -> uint64 { $var: uint64 c <- 0; $var: int64 r <- intr_affinity_first(m, &c); $if (r != 0) { $ret r as uint64; } $ret c; }
+w_aff u 20 u64
+w_aff u 4 c:0,1,0x8000000000000000,0x100
+@raw $fn:"w_nvic"(uint64 e) -> uint64 { $var: uint64 c <- 0; $var: int64 r <- nvic_irq_of(e, &c); $if (r != 0) { $ret r as uint64; } $ret c; }
+w_nvic u 20 s:40
+S
+
+emit rigorous_simd_logic simd 15 <<'S'
+simd_lanes u 20 c:0,64,128,256,512,2048 c:0,8,16,32,64
+simd_is_power_of_two b 20 u64
+simd_is_power_of_two b 14 c:0,1,2,3,4,6,8,1024,0x8000000000000000
+simd_lane_check i 20 s:20 s:20
+simd_align_check i 24 u64 c:0,1,2,3,4,16,32,64,100
+simd_length_check i 10 s:5 s:5
+simd_preferred_width u 20 s:63
+simd_feature_supported i 24 s:63 s:63
+simd_full_chunks u 16 u64 c:0,1,4,8,16,64
+simd_tail_len u 16 u64 c:0,1,4,8,16,64
+simd_tail_mask u 20 s:70
+simd_peel_count u 20 u64 c:16,32,64 c:0,1,2,4,8
+simd_mask_popcount u 20 u64
+simd_mask_first i 20 u64
+simd_mask_first i 6 c:0,1,2,0x8000000000000000,0xFFFFFFFFFFFFFFFF,0x100
+simd_sat_add_u8 u 20 u16 u16
+simd_sat_sub_u8 u 20 u16 u16
+simd_wrap_add u 24 u64 u64 c:0,1,8,16,32,63,64,65
+simd_abs_diff u 16 u64 u64
+vector_blend u 12 u64 u64 u64
+simd_vl_check i 24 c:0,64,127,128,129,256,384,2048,2176,4096
+simd_vl_lanes_for u 16 s:40 s:16
+S

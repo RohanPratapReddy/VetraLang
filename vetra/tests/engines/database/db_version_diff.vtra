@@ -1,0 +1,30 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $ed::database;
+$buf[uint64:1000] vs;
+$fn:"rnd"(&uint64 x) -> uint64 { *x <- (*x * 48271) % 2147483647; $ret *x; }
+$fn:"run"(uint64 seed, uint64 nops, uint64 kk, uint64 cap) {
+    $var: uint64 x <- seed; $var: uint64 i <- 0; $var: uint64 op <- 0; $var: uint64 k <- 0; $var: uint64 v <- 0; $var: uint64 cs <- 0; $var: uint64 out <- 0; $var: int64 st <- 0; $var: uint64 r <- 0; $var: uint64 ts <- 0; $var: uint64 snap <- 0;
+    dbe_vs_init(vs[0:(2 + 4 * cap)]);
+    $while (i < nops) {
+        op <- rnd(&x) % 10; k <- rnd(&x) % kk; snap <- rnd(&x) % (ts + 1); v <- rnd(&x) % 100000;
+        $if (op <= 3) { ts += 1; st <- dbe_vs_put(vs[0:(2 + 4 * cap)], k, snap, ts, v); cs <- (cs * 31 + (st as uint64)) % 1000003; }
+        $else { $if (op <= 5) { ts += 1; st <- dbe_vs_delete(vs[0:(2 + 4 * cap)], k, snap, ts); cs <- (cs * 31 + (st as uint64) + 5) % 1000003; }
+        $else { $if (op <= 8) {
+            st <- dbe_vs_get(vs[0:(2 + 4 * cap)], k, snap, &out); r <- 0; $if (st == 0) { r <- out + 1; }
+            cs <- (cs * 31 + r) % 1000003;
+        } $else { r <- dbe_vs_vacuum(vs[0:(2 + 4 * cap)], snap); cs <- (cs * 31 + r) % 1000003; } } }
+        i += 1;
+    }
+    tk_u64(cs); tk_str(" "); tk_u64(vs[0]); tk_str(" "); tk_u64(ts);
+    tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    run(1, 3000, 20, 60);
+    run(2, 3000, 100, 200);
+    run(3, 2000, 5, 30);
+    run(4, 3000, 50, 40);
+    $ret tk_finish();
+}

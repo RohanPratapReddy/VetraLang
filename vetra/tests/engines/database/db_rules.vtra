@@ -1,0 +1,49 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $ed::database;
+$buf[uint8:256] w; $buf[uint64:8] fr; $buf[uint64:8] to;
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 bad <- 0; $var: uint64 v <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 ts <- 0;
+    $var: uint64 s0 <- 0; $var: uint64 s1 <- 0;
+    tk_init();
+    tk_check("error_codes", DBE_OK == 0 && ERR_DBE_SERIALIZATION_FAILURE == 8560 && ERR_DBE_DEADLOCK_DETECTED == 8561 && ERR_DBE_SERIALIZATION_RETRY_EXHAUSTED == 8562 && ERR_DBE_SNAPSHOT_TOO_OLD == 8563 && ERR_DBE_PAGE_CORRUPT == 8564 && ERR_DBE_WAL_CORRUPT == 8565 && ERR_DBE_DISK_FULL == 8566 && ERR_DBE_NON_CONST_SQL == 8567 && ERR_DBE_ENCODING_INVALID == 8568 && ERR_DBE_CONSTRAINT_VIOLATION == 8569 && ERR_DBE_STATEMENT_TIMEOUT == 8570 && ERR_DBE_CANCELLED == 8571 && ERR_DBE_TABLE_QUARANTINED == 8572 && ERR_DBE_LOCK_NOT_AVAILABLE == 8573 && ERR_DBE_BUFFER_POOL_EXHAUSTED == 8574 && ERR_DBE_RECOVERY_REQUIRED == 8575 && ERR_DBE_NOT_IMPLEMENTED == 8576);
+    bad <- 0; a <- 8559;
+    $while (a <= 8577) { $if (dbe_error_retryable(a as int64) != (a == 8560 || a == 8561)) { bad += 1; } a += 1; }
+    tk_check("retryable_only_two", bad == 0 && !dbe_error_retryable(0) && !dbe_error_retryable(1));
+    tk_check("hlc", dbe_hlc(0, 0) == 0 && dbe_hlc(1, 0) == 4294967296 && dbe_hlc(1, 5) == 4294967301 && dbe_hlc(3, 4294967295) == 4 * 4294967296 - 1 && DBE_TS_LIVE == 18446744073709551615);
+    tk_check("isolation_norm", dbe_isolation_norm(0) == 0 && dbe_isolation_norm(1) == 1 && dbe_isolation_norm(2) == 2 && dbe_isolation_norm(3) == 0 && dbe_isolation_norm(100) == 0);
+    bad <- 0; b <- 0;
+    $while (b < 6) { a <- 0; $while (a < 6) { ts <- 0; $while (ts < 6) { $if (dbe_visible(a, b, ts) != (a <= ts && b > ts)) { bad += 1; } ts += 1; } a += 1; } b += 1; }
+    tk_check("visible_exhaustive", bad == 0 && dbe_visible(5, DBE_TS_LIVE, 5) && !dbe_visible(6, DBE_TS_LIVE, 5) && !dbe_visible(1, 5, 5) && dbe_visible(1, 6, 5) && dbe_visible(0, DBE_TS_LIVE, 0) && dbe_visible(1, DBE_TS_LIVE, 18446744073709551614));
+    tk_check("write_check", dbe_write_check(10, 5, 0) == 0 && dbe_write_check(10, 5, 1) == 8560 && dbe_write_check(10, 5, 2) == 8560 && dbe_write_check(5, 5, 1) == 0 && dbe_write_check(4, 5, 2) == 0 && dbe_write_check(0, 0, 1) == 0 && dbe_write_check(1, 0, 2) == 8560 && dbe_write_check(10, 5, 7) == 8560);
+    bad <- 0; a <- 0;
+    $while (a < 8) { s0 <- a % 2; s1 <- (a // 2) % 2; i <- (a // 4) % 2; $if (dbe_ssi_dangerous(s0, s1, i) != (8560 * s0 * s1 * i) as int64) { bad += 1; } a += 1; }
+    tk_check("ssi_truth_table", bad == 0 && dbe_ssi_dangerous(1, 1, 1) == 8560 && dbe_ssi_dangerous(1, 1, 0) == 0 && dbe_ssi_dangerous(0, 1, 1) == 0 && dbe_ssi_dangerous(1, 0, 1) == 0 && dbe_ssi_dangerous(5, 7, 9) == 8560);
+    tk_check("siread", dbe_siread_level(0, 0) == 0 && dbe_siread_level(63, 15) == 0 && dbe_siread_level(64, 0) == 1 && dbe_siread_level(64, 15) == 1 && dbe_siread_level(0, 16) == 2 && dbe_siread_level(100, 16) == 2 && dbe_siread_level(63, 16) == 2 && dbe_siread_level(1000, 15) == 1);
+    tk_check("backoff", dbe_backoff_ms(0) == 10 && dbe_backoff_ms(1) == 20 && dbe_backoff_ms(2) == 40 && dbe_backoff_ms(3) == 80 && dbe_backoff_ms(4) == 160 && dbe_backoff_ms(5) == 320 && dbe_backoff_ms(6) == 640 && dbe_backoff_ms(7) == 1000 && dbe_backoff_ms(8) == 1000 && dbe_backoff_ms(1000) == 1000);
+    bad <- 0; a <- 0; v <- 0;
+    $while (a < 200) { $if (dbe_backoff_ms(a) < v || dbe_backoff_ms(a) > 1000) { bad += 1; } v <- dbe_backoff_ms(a); a += 1; }
+    tk_check("backoff_monotone_capped", bad == 0);
+    tk_check("retry_status", dbe_retry_status(0, 3) == 0 && dbe_retry_status(1, 3) == 0 && dbe_retry_status(2, 3) == 8562 && dbe_retry_status(3, 3) == 8562 && dbe_retry_status(0, 1) == 8562 && dbe_retry_status(0, 0) == 8562 && dbe_retry_status(0, 2) == 0);
+    a <- 0; bad <- 0;
+    $while (a < 8) { b <- 0; $while (b < 8) { $if (dbe_lock_conflict(a, b) != ((a == 0 && (b == 7)) || (a == 1 && (b == 6 || b == 7)) || (a == 2 && (b == 4 || b == 5 || b == 6 || b == 7)) || (a == 3 && (b == 3 || b == 4 || b == 5 || b == 6 || b == 7)) || (a == 4 && (b == 2 || b == 3 || b == 5 || b == 6 || b == 7)) || (a == 5 && (b == 2 || b == 3 || b == 4 || b == 5 || b == 6 || b == 7)) || (a == 6 && (b == 1 || b == 2 || b == 3 || b == 4 || b == 5 || b == 6 || b == 7)) || (a == 7 && (b == 0 || b == 1 || b == 2 || b == 3 || b == 4 || b == 5 || b == 6 || b == 7)))) { bad += 1; } b += 1; } a += 1; }
+    tk_check("lock_matrix_pg", bad == 0);
+    bad <- 0; a <- 0;
+    $while (a < 8) { b <- 0; $while (b < 8) { $if (dbe_lock_conflict(a, b) != dbe_lock_conflict(b, a)) { bad += 1; } b += 1; } a += 1; }
+    tk_check("lock_matrix_symmetric", bad == 0 && dbe_lock_conflict(8, 0) && dbe_lock_conflict(0, 8) && dbe_lock_conflict(9, 9) && !dbe_lock_conflict(0, 0) && dbe_lock_conflict(7, 7) && !dbe_lock_conflict(2, 2) && dbe_lock_conflict(3, 3));
+    i <- 0; $while (i < 256) { w[i] <- 0; i += 1; }
+    tk_check("deadlock_bounds", dbe_deadlock_members(w[0:256], 0) == 0 && dbe_deadlock_members(w[0:256], 16) == 0 && dbe_deadlock_members(w[0:256], 17) == 0 && dbe_deadlock_members(w[0:10], 4) == 0 && dbe_deadlock_members(w[0:16], 4) == 0);
+    w[0] <- 1; tk_check("deadlock_self_loop", dbe_deadlock_members(w[0:256], 4) == 1);
+    w[0] <- 0; w[1] <- 1; w[4] <- 1; w[10] <- 1; w[14] <- 1;
+    tk_check("deadlock_two_cycles", dbe_deadlock_members(w[0:256], 4) == 3);
+    i <- 0; $while (i < 16) { w[i] <- 0; i += 1; } w[1] <- 1; w[6] <- 1; w[11] <- 1;
+    tk_check("deadlock_chain_acyclic", dbe_deadlock_members(w[0:256], 4) == 0); w[12] <- 1; tk_check("deadlock_ring_closed", dbe_deadlock_members(w[0:256], 4) == 4);
+    fr[0] <- 0; to[0] <- 1; fr[1] <- 1; to[1] <- 0;
+    tk_check("wfg_bounds", dbe_wfg_victim(fr[0:2], to[0:2], 65, &v) == 0 && dbe_wfg_victim(fr[0:2], to[0:3], 4, &v) == 0 && dbe_wfg_victim(fr[0:2], to[0:2], 2, &v) == 2 && v == 1 && dbe_wfg_victim(fr[0:2], to[0:2], 1, &v) == 0 && dbe_wfg_victim(fr[0:0], to[0:0], 5, &v) == 0);
+    fr[0] <- 9; to[0] <- 0; fr[1] <- 0; to[1] <- 9;
+    tk_check("wfg_out_of_range_ignored", dbe_wfg_victim(fr[0:2], to[0:2], 4, &v) == 0 && dbe_wfg_status(fr[0:2], to[0:2], 4) == 0);
+    fr[0] <- 63; to[0] <- 62; fr[1] <- 62; to[1] <- 63;
+    tk_check("wfg_max_txns", dbe_wfg_victim(fr[0:2], to[0:2], 64, &v) == 2 && v == 63 && DBE_WFG_MAX == 64 && dbe_wfg_status(fr[0:2], to[0:2], 64) == 8561);
+    tk_check("stubs_not_implemented", ERR_DBE_NOT_IMPLEMENTED == 8576);
+    $ret tk_finish();
+}

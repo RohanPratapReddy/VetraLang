@@ -17,6 +17,7 @@ $fn:"num_iseqsig"(float64 a, float64 b) -> bool { $ret a == b; }
 $fn:"num_nextafter"(float64 x, float64 toward) -> float64 {
     $if (x != x || toward != toward) { $ret x + toward; }
     $if (x == toward) { $ret toward; }
+    $if (x == 0.0) { $if (toward > 0.0) { $ret num_from_bits(1); } $ret num_from_bits(9223372036854775809); }
     $ret num_from_bits(num_nextafter_bits(num_bits_of(x), toward > x));
 }
 $fn:"num_nexttoward"(float64 x, float64 toward) -> float64 { $ret num_nextafter(x, toward); }
@@ -39,13 +40,19 @@ $fn:"num_logb"(float64 x) -> float64 {
     $ret num_ilogb(x) as float64;
 }
 $fn:"num_remainder"(float64 x, float64 y) -> float64 {
-    $if (y == 0.0 || !num_isfinite(x) || y != y) { $ret num_f_nan(); }
-    $if (num_isinf(y)) { $ret x; }
-    $ret x - num_roundeven(x / y) * y;
+    $var: int64 qq <- 0;
+    $ret num_remquo(x, y, &qq);
 }
 $fn:"num_remquo"(float64 x, float64 y, &int64 quo) -> float64 {
-    $var: float64 n <- num_roundeven(x / y); $var: int64 q <- n as int64; $var: int64 m <- q % 8; $if (m < 0) { m <- 0 - ((0 - q) % 8); }
-    *quo <- m; $ret x - n * y;
+    $if (y == 0.0 || !num_isfinite(x) || y != y) { *quo <- 0; $ret num_f_nan(); }
+    $if (num_isinf(y)) { *quo <- 0; $ret x; }
+    $var: float64 ay <- fabs(y); $var: uint64 q <- 0; $var: float64 r <- num_fmod_core(fabs(x), ay, &q); $var: float64 r2 <- r * 2.0; $var: int64 m <- 0;
+    $if (r2 > ay || (r2 == ay && (q & 1) == 1)) { r <- r - ay; q <- q + 1; }
+    m <- (q & 7) as int64;
+    $if (num_signbit(x) != num_signbit(y)) { m <- 0 - m; }
+    *quo <- m;
+    $if (num_signbit(x)) { r <- -r; }
+    $ret r;
 }
 # fused multiply add by an error free product (Dekker split) and two sum; exact except for rare double rounding
 $fn:"num_fma"(float64 a, float64 b, float64 c) -> float64 {
@@ -153,7 +160,7 @@ $fn:"num_cacosh"(float64 a, float64 b, &float64 re, &float64 im) -> int64 {
 }
 $fn:"num_catanh"(float64 a, float64 b, &float64 re, &float64 im) -> int64 {
     $var: float64 pr <- 0.0; $var: float64 pi <- 0.0; $var: float64 mr <- 0.0; $var: float64 mi <- 0.0;
-    num_clog(1.0 + a, b, &pr, &pi); num_clog(1.0 - a, 0.0 - b, &mr, &mi); *re <- 0.5 * (pr - mr); *im <- 0.5 * (pi - mi); $ret ADV_OK;
+    num_clog(1.0 + a, b, &pr, &pi); num_clog(1.0 - a, num_negz(b), &mr, &mi); *re <- 0.5 * (pr - mr); *im <- 0.5 * (pi - mi); $ret ADV_OK;
 }
 $fn:"num_casin"(float64 a, float64 b, &float64 re, &float64 im) -> int64 {
     $var: float64 xr <- 0.0; $var: float64 xi <- 0.0; num_casinh(num_negz(b), a, &xr, &xi); *re <- xi; *im <- 0.0 - xr; $ret ADV_OK;
@@ -176,7 +183,7 @@ $fn:"num_riemann_zeta"(float64 s) -> float64 {
     $var: float64 n <- 20.0; $var: float64 sum <- 0.0; $var: int64 k <- 1;
     $while (k < 20) { sum <- sum + num_pow(k as float64, 0.0 - s); k <- k + 1; }
     sum <- sum + num_pow(n, 1.0 - s) / (s - 1.0) + 0.5 * num_pow(n, 0.0 - s);
-    $var: float64 t <- s * num_pow(n, 0.0 - s - 1.0); $var: float64 b2 <- 0.08333333333333333; $var: float64 b4 <- 0.0 - 0.008333333333333333; $var: float64 b6 <- 0.001984126984126984; $var: float64 b8 <- 0.0 - 0.001984126984126984;
+    $var: float64 t <- s * num_pow(n, 0.0 - s - 1.0); $var: float64 b2 <- 0.08333333333333333; $var: float64 b4 <- 0.0 - 1.0 / 720.0; $var: float64 b6 <- 1.0 / 30240.0; $var: float64 b8 <- 0.0 - 1.0 / 1209600.0;
     sum <- sum + b2 * t; t <- t * (s + 1.0) * (s + 2.0) / (n * n); sum <- sum + b4 * t; t <- t * (s + 3.0) * (s + 4.0) / (n * n); sum <- sum + b6 * t; t <- t * (s + 5.0) * (s + 6.0) / (n * n); sum <- sum + b8 * t;
     $ret sum;
 }

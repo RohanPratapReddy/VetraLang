@@ -1,0 +1,97 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $en::memory_safety;
+$struct: Fh { uint64 allocs; uint64 epoch; }
+$impl: VmemHost for Fh {
+    $fn:"vh_alloc"(&Self self, uint64 bytes, uint64 align) -> Result[uint64, int64] { self.allocs += 1; $ret Result[uint64, int64]::Ok(bytes * 3); }
+    $fn:"vh_free"(&Self self, uint64 index) -> int64 { $ret 0; }
+    $fn:"vh_pin"(&Self self, uint64 index) -> int64 { $ret 0; }
+    $fn:"vh_epoch"(&Self self) -> uint64 { $ret self.epoch; }
+}
+$fn:"show"(Result[uint64, int64] r) -> int64 {
+    $match: r { Result[uint64, int64]::Ok(v) => { $ret v as int64; }, Result[uint64, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+$fn:"body_ok"() -> int64 { $ret 0; }
+$fn:"body_bad"() -> int64 { $ret 77; }
+$static: BcPlace sp;
+$fn:"body_nested"() -> int64 { $ret bc_borrow(&sp, 1); }
+$fn:"tb"(bool b) { $if (b) { tk_str("T"); } $else { tk_str("F"); } $ret; }
+$fn:"main"() -> int64 {
+    $var: BumpArena a; $var: NoVmemHost nh; $var: Fh f; $var: BcPlace q;
+    bump_init(&a, 1000, 2);
+    f.epoch <- 3;
+    tk_init();
+    tk_i64(show(vmem_alloc_checked[BumpArena](&a, 100, 16))); tk_str(" ");
+    tk_i64(show(vmem_alloc_checked[BumpArena](&a, 100, 16))); tk_str(" ");
+    tk_u64(a.next); tk_str(" ");
+    tk_u64(a.live); tk_str(" ");
+    tk_i64(show(vmem_alloc_checked[BumpArena](&a, 100, 3))); tk_str(" ");
+    tk_i64(show(vmem_alloc_checked[BumpArena](&a, 900, 1))); tk_str(" ");
+    tk_i64(show(vmem_alloc_checked[BumpArena](&a, 788, 1))); tk_str(" ");
+    tk_u64(a.next); tk_str(" ");
+    tk_i64(show(vmem_alloc_checked[BumpArena](&a, 1, 1))); tk_str(" ");
+    tk_i64(show(vmem_alloc_checked[NoVmemHost](&nh, 1, 1))); tk_str(" ");
+    tk_i64(show(vmem_alloc_checked[NoVmemHost](&nh, 1, 0))); tk_str(" ");
+    tk_nl();
+    tk_i64(show(vmem_alloc_checked[Fh](&f, 5, 1))); tk_str(" ");
+    tk_i64(show(vmem_alloc_checked[Fh](&f, 1000000000, 1))); tk_str(" ");
+    tk_i64(show(vmem_alloc_checked[Fh](&f, 1073741825, 1))); tk_str(" ");
+    tk_u64(f.allocs); tk_str(" ");
+    tk_nl();
+    bump_init(&a, 1000, 2);
+    tk_i64(show(vmem_free_checked[BumpArena](&a, 0, 0))); tk_str(" ");
+    bump_init(&a, 1000, 2); $var: uint64 pa <- 0; $var: uint64 pb <- 0; $match: vmem_alloc_checked[BumpArena](&a, 50, 1) { Result[uint64, int64]::Ok(v) => { pa <- v; }, Result[uint64, int64]::Err(e) => { pa <- 0; } } $match: vmem_alloc_checked[BumpArena](&a, 60, 1) { Result[uint64, int64]::Ok(v) => { pb <- v; }, Result[uint64, int64]::Err(e) => { pb <- 0; } }
+    tk_u64(a.next); tk_str(" ");
+    tk_i64(show(vmem_free_checked[BumpArena](&a, pb, 1))); tk_str(" ");
+    tk_i64(show(vmem_free_checked[BumpArena](&a, pb + 576460752303423488, 0))); tk_str(" ");
+    tk_i64(show(vmem_free_checked[BumpArena](&a, pb, 0))); tk_str(" ");
+    tk_u64(a.next); tk_str(" ");
+    tk_u64(a.live); tk_str(" ");
+    tk_u64(a.epoch); tk_str(" ");
+    tk_i64(show(vmem_free_checked[BumpArena](&a, pa, 0))); tk_str(" ");
+    tk_u64(a.next); tk_str(" ");
+    tk_u64(a.live); tk_str(" ");
+    tk_u64(a.epoch); tk_str(" ");
+    tk_i64(show(vmem_free_checked[BumpArena](&a, pa, 0))); tk_str(" ");
+    tk_i64(show(vmem_free_checked[BumpArena](&a, pa, 1))); tk_str(" ");
+    tk_nl();
+    tk_i64(show(vmem_free_checked[NoVmemHost](&nh, 0, 0))); tk_str(" ");
+    tk_i64(show(vmem_free_checked[Fh](&f, 777, 0))); tk_str(" ");
+    tk_i64(show(vmem_free_checked[Fh](&f, 777, 3))); tk_str(" ");
+    bump_init(&a, 10, 2);
+    tk_i64(a.vh_pin(1)); tk_str(" ");
+    tk_i64(a.vh_pin(1)); tk_str(" ");
+    tk_i64(a.vh_pin(1)); tk_str(" ");
+    tk_u64(a.pinned); tk_str(" ");
+    bump_init(&a, 10, 0);
+    tk_i64(a.vh_pin(1)); tk_str(" ");
+    tk_nl();
+    bump_init(&a, 0, 0); a.next <- 0;
+    tb(vmem_utilization(&a) == 0.0); tk_str(" ");
+    bump_init(&a, 100, 0); a.next <- 0;
+    tb(vmem_utilization(&a) == 0.0); tk_str(" ");
+    bump_init(&a, 100, 0); a.next <- 25;
+    tb(vmem_utilization(&a) == 0.25); tk_str(" ");
+    bump_init(&a, 100, 0); a.next <- 100;
+    tb(vmem_utilization(&a) == 1.0); tk_str(" ");
+    tk_nl();
+    bc_new(&q);
+    tk_i64(bc_scoped(&q, 0, || -> int64 body_ok())); tk_str(" ");
+    tk_u64(q.shared); tk_str(" ");
+    tk_i64(bc_scoped(&q, 1, || -> int64 body_bad())); tk_str(" ");
+    tk_u64(q.mutable); tk_str(" ");
+    bc_borrow(&q, 1);
+    tk_i64(bc_scoped(&q, 0, || -> int64 body_ok())); tk_str(" ");
+    tk_i64(bc_scoped(&q, 1, || -> int64 body_ok())); tk_str(" ");
+    tk_u64(q.mutable); tk_str(" ");
+    bc_end_borrow(&q, 1);
+    bc_new(&sp);
+    tk_i64(bc_scoped(&sp, 0, || -> int64 body_nested())); tk_str(" ");
+    tk_u64(sp.shared); tk_str(" ");
+    bc_move(&q);
+    tk_i64(bc_scoped(&q, 0, || -> int64 body_ok())); tk_str(" ");
+    tk_nl();
+    tk_nl();
+    $ret tk_finish();
+}
