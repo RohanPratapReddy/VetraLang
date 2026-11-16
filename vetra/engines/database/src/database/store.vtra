@@ -246,8 +246,9 @@ $fn:"dbe_vs_vacuum"(&[uint64] v, uint64 horizon) -> uint64 {
 
 # Clock buffer pool slab: [frames, hand] then frames of 3 words: page, pin count, reference bit; an empty frame holds page DBE_TOMBSTONE.
 $fn:"dbe_buffer_pool_init"(&[uint64] p) -> int64 {
-    $var: uint64 n <- (p.len - 2) // 3; $var: uint64 i <- 0;
-    $if (n == 0) { $ret ERR_DBE_BUFFER_POOL_EXHAUSTED; }
+    $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $if (p.len < 5) { $ret ERR_DBE_BUFFER_POOL_EXHAUSTED; }
+    n <- (p.len - 2) // 3;
     p[0] <- n; p[1] <- 0;
     $while (i < n) { p[2 + i * 3] <- DBE_TOMBSTONE; p[3 + i * 3] <- 0; p[4 + i * 3] <- 0; i += 1; }
     $ret DBE_OK;

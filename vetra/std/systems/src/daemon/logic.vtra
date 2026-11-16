@@ -59,7 +59,7 @@ $fn:"daemon_backoff_ms"(uint64 base_ms, uint64 cap_ms, uint64 attempt) -> uint64
 }
 # restart budget: at most max_restarts inside window_ms; history is the caller's count since window_start
 $fn:"daemon_restart_allowed"(uint64 restarts_in_window, uint64 max_restarts) -> bool { $ret restarts_in_window < max_restarts; }
-$fn:"daemon_window_expired"(uint64 window_start_ms, uint64 now_ms, uint64 window_ms) -> bool { $ret now_ms >= window_start_ms + window_ms; }
+$fn:"daemon_window_expired"(uint64 window_start_ms, uint64 now_ms, uint64 window_ms) -> bool { $ret now_ms >= window_start_ms && now_ms - window_start_ms >= window_ms; }
 # PID lock file content: decimal pid and a line feed; returns the byte count or 0 when the buffer is too small
 $fn:"daemon_pid_text"(uint64 pid, &[uint8] out) -> uint64 {
     $var: uint64 digits <- 1;

@@ -38,14 +38,14 @@ $fn:"mq_civil"(uint64 t, &[uint64] out) {
 $buf[uint64:7] mq_civil_scratch;
 
 $fn:"mq_cron_next"(&MqCron c, uint64 after) -> MqOption[uint64] {
-    $var: uint64 t <- (after // 60 + 1) * 60;
-    $var: uint64 end <- t + 366 * 86400;
+    $var: uint64 t <- after // 60 * 60;
+    $var: uint64 end <- (after // 60 + 1) * 60 + 366 * 86400;
     $var: uint64 s <- 0;
     $while (t < end) {
         mq_civil(t, mq_civil_scratch[0:7]);
         s <- 0;
         $while (s < 60) {
-            $if (((c.sec >&s s) & 1) == 1 && mq_cron_match(c, s, mq_civil_scratch[1], mq_civil_scratch[2], mq_civil_scratch[3], mq_civil_scratch[4], mq_civil_scratch[5]) == 1) { $ret MqOption[uint64]::Some(t + s); }
+            $if (t + s > after && ((c.sec >&s s) & 1) == 1 && mq_cron_match(c, s, mq_civil_scratch[1], mq_civil_scratch[2], mq_civil_scratch[3], mq_civil_scratch[4], mq_civil_scratch[5]) == 1) { $ret MqOption[uint64]::Some(t + s); }
             s += 1;
         }
         t += 60;

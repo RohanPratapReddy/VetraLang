@@ -45,11 +45,12 @@ $fn:"vwasm_header_check"(&[uint8] b) -> int64 {
 
 # rank of a section id in the fixed order: type 1, import 2, function 3, table 4, memory 5, tag 13 (after memory), global 6, export 7, start 8, element 9, data count 12, code 10, data 11
 $fn:"vwasm_rank"(uint64 id) -> uint64 {
+    $if (id <= 5) { $ret id; }
     $if (id == 13) { $ret 6; }
-    $if (id <= 9) { $ret id; }
-    $if (id == 12) { $ret 10; }
-    $if (id == 10) { $ret 11; }
-    $ret 12;
+    $if (id <= 9) { $ret id + 1; }
+    $if (id == 12) { $ret 11; }
+    $if (id == 10) { $ret 12; }
+    $ret 13;
 }
 
 $fn:"vwasm_sections"(&[uint8] b, &uint64 count) -> int64 {
@@ -65,7 +66,7 @@ $fn:"vwasm_sections"(&[uint8] b, &uint64 count) -> int64 {
         id <- b[at] as uint64;
         $if (id > 13) { $ret ERR_VIRT_WASM_MALFORMED_MODULE; }
         n <- vwasm_leb_u32(b, at + 1, &size);
-        $if (n < 0) { $ret n; }
+        $if (n > 5) { $ret n; }
         at <- at + 1 + (n as uint64);
         $if (size > b.len - at) { $ret ERR_VIRT_WASM_MALFORMED_MODULE; }
         $if (id != 0) {

@@ -40,6 +40,7 @@ $fn:"dbe_page_crc"(&[uint8] pg) -> uint64 {
 $fn:"dbe_page_seal"(&[uint8] pg) { dbe_put(pg, 24, 0, 4); dbe_put(pg, 24, hash_crc_crc32c(pg), 4); $ret; }
 # read verification: magic, page id (misdirected write) and checksum
 $fn:"dbe_page_verify"(&[uint8] pg, uint64 want_id) -> int64 {
+    $if (pg.len < DBE_PAGE_HEADER) { $ret ERR_DBE_PAGE_CORRUPT; }
     $if (dbe_get(pg, 0, 4) != DBE_PAGE_MAGIC) { $ret ERR_DBE_PAGE_CORRUPT; }
     $if (dbe_get(pg, 8, 8) != want_id) { $ret ERR_DBE_PAGE_CORRUPT; }
     $if (dbe_page_crc(pg) != dbe_get(pg, 24, 4)) { $ret ERR_DBE_PAGE_CORRUPT; }
@@ -80,8 +81,10 @@ $fn:"dbe_wal_put"(&[uint8] b, uint64 total, uint64 rtype, uint64 flags, uint64 t
 }
 # frame check of one record: length covers header + trailing crc, type known, CRC32C trailer over everything before it
 $fn:"dbe_wal_check"(&[uint8] rec) -> int64 {
-    $var: uint64 total <- dbe_get(rec, 0, 4);
-    $if (rec.len < DBE_WAL_HEADER + 4 || total != rec.len || dbe_get(rec, 4, 1) > 10) { $ret ERR_DBE_WAL_CORRUPT; }
+    $var: uint64 total <- 0;
+    $if (rec.len < DBE_WAL_HEADER + 4) { $ret ERR_DBE_WAL_CORRUPT; }
+    total <- dbe_get(rec, 0, 4);
+    $if (total != rec.len || dbe_get(rec, 4, 1) > 10) { $ret ERR_DBE_WAL_CORRUPT; }
     $if (hash_crc_crc32c(rec[0:total - 4]) != dbe_get(rec, total - 4, 4)) { $ret ERR_DBE_WAL_CORRUPT; }
     $ret DBE_OK;
 }

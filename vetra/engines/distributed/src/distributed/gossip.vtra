@@ -3,8 +3,11 @@ $lang: 9;
 $import: ./errors;
 # round r: node i pulls the state of the peer (i + 1 + r mod (n - 1)) mod n (never itself) and merges it into its own; returns how many nodes changed (differs predicate)
 $fn:"dist_gossip_round"[T](&[T] st, uint64 round, fn(T, T) -> T merge, fn(T, T) -> bool differs) -> uint64 {
+    $if (st.len < 2) { $ret 0; }
+    $ret dist_gossip_round_run[T](st, round, merge, differs);
+}
+$fn:"dist_gossip_round_run"[T](&[T] st, uint64 round, fn(T, T) -> T merge, fn(T, T) -> bool differs) -> uint64 {
     $var: uint64 n <- st.len; $var: uint64 i <- 0; $var: uint64 peer <- 0; $var: uint64 changed <- 0; $var: T old <- st[0]; $var: T nw <- st[0];
-    $if (n < 2) { $ret 0; }
     $while (i < n) {
         peer <- (i + 1 + round % (n - 1)) % n;
         old <- st[i]; nw <- merge(old, st[peer]);

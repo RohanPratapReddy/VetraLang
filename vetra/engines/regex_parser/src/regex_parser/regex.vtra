@@ -3,7 +3,7 @@ $lang: 7;
 # Syntax: literals, `.`, classes `[a-z^]` with ranges and \d \w \s, escapes, `^` `$`, groups `(...)` and `(?:...)`, alternation, `* + ? {m} {m,} {m,n}` each with a lazy `?` form.
 #   Not supported (answer ERR_RGX_UNSUPPORTED_FEATURE): backreferences, lookaround, word boundaries, possessive quantifiers.
 # Program slab (uint64): [instruction count, instruction capacity, class count, class capacity, group count, error offset, 0, 0], instructions of three words (op, a, b) from word 8, then classes of 256 words.
-#   ops: 1 char(a) 2 any 3 class(a) 4 split(a preferred, b) 5 jmp(a) 6 match 7 bol 8 eol 9 save(a)
+#   ops: 1 char(a) 2 any 3 class(a) 4 split(a preferred, b) 5 jmp(a) 6 match 7 bol 8 eol 9 save(a) 10 mark(cell b: input offset at the loop iteration start) 11 check(a exit, b mark: an iteration that consumed nothing leaves the loop)
 $import: ./errors;
 $enum: RgxOpt[T] { None, Some(T) }
 $enum: RgxRes[T, E] { Ok(T), Err(E) }
@@ -34,7 +34,7 @@ $fn:"rgx_insert"(&[uint64] p, uint64 pos, uint64 op, uint64 a, uint64 b) -> int6
         o <- p[8 + i * 3];
         lim <- 0; $if (i < pos) { lim <- 1; }
         $if (i != pos) {
-            $if (o == 4) { $if (p[9 + i * 3] >= pos + lim) { p[9 + i * 3] <- p[9 + i * 3] + 1; } $if (p[10 + i * 3] >= pos + lim) { p[10 + i * 3] <- p[10 + i * 3] + 1; } }
+            $if (o == 4 || o == 11) { $if (p[9 + i * 3] >= pos + lim) { p[9 + i * 3] <- p[9 + i * 3] + 1; } $if (p[10 + i * 3] >= pos + lim) { p[10 + i * 3] <- p[10 + i * 3] + 1; } }
             $if (o == 5) { $if (p[9 + i * 3] >= pos + lim) { p[9 + i * 3] <- p[9 + i * 3] + 1; } }
         }
         i += 1;
@@ -47,7 +47,7 @@ $fn:"rgx_copy"(&[uint64] p, uint64 start, uint64 end) -> int64 {
     $var: uint64 i <- start; $var: uint64 d <- p[0] - start; $var: uint64 o <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: int64 st <- 0;
     $while (i < end) {
         o <- p[8 + i * 3]; a <- p[9 + i * 3]; b <- p[10 + i * 3];
-        $if (o == 4) { a <- a + d; b <- b + d; } $if (o == 5) { a <- a + d; }
+        $if (o == 4 || o == 11) { a <- a + d; b <- b + d; } $if (o == 5) { a <- a + d; }
         st <- rgx_emit(p, o, a, b);
         $if (st != RGX_OK) { $ret st; }
         i += 1;
@@ -113,10 +113,24 @@ $fn:"rgx_parse_class"(&[uint64] p, &[uint8] pat, &uint64 pos) -> int64 {
 $fn:"rgx_repeat"(&[uint64] p, uint64 start, uint64 mn, uint64 mx, uint64 inf, uint64 lazy) -> int64 {
     $var: uint64 n <- p[0]; $var: uint64 len <- p[0] - start; $var: uint64 src <- start; $var: uint64 k <- 0; $var: uint64 cs <- 0; $var: uint64 ls <- 0; $var: int64 st <- 0; $var: uint64 fin <- 0;
     $if (mn == 0 && inf == 0 && mx == 0) { p[0] <- start; $ret RGX_OK; }
-    $if (inf == 1 && mn == 0) {
+    $if (inf == 1 && mn == 0 && len == 1 && p[8 + start * 3] <= 3) {
         $if (lazy == 0) { st <- rgx_insert(p, start, 4, start + 1, n + 2); } $else { st <- rgx_insert(p, start, 4, n + 2, start + 1); }
         $if (st != RGX_OK) { $ret st; }
         $ret rgx_emit(p, 5, start, 0);
+    }
+    $if (inf == 1 && mn == 0) {
+        st <- rgx_insert(p, start, 4, 0, 0);
+        $if (st != RGX_OK) { $ret st; }
+        st <- rgx_insert(p, start + 1, 10, 0, 0);
+        $if (st != RGX_OK) { $ret st; }
+        st <- rgx_emit(p, 11, 0, start + 1);
+        $if (st != RGX_OK) { $ret st; }
+        st <- rgx_emit(p, 5, start, 0);
+        $if (st != RGX_OK) { $ret st; }
+        fin <- p[0];
+        p[9 + (fin - 2) * 3] <- fin;
+        $if (lazy == 0) { p[9 + start * 3] <- start + 1; p[10 + start * 3] <- fin; } $else { p[9 + start * 3] <- fin; p[10 + start * 3] <- start + 1; }
+        $ret RGX_OK;
     }
     $if (mn == 0) {
         $if (lazy == 0) { st <- rgx_insert(p, start, 4, start + 1, n + 1); } $else { st <- rgx_insert(p, start, 4, n + 1, start + 1); }
@@ -127,7 +141,17 @@ $fn:"rgx_repeat"(&[uint64] p, uint64 start, uint64 mn, uint64 mx, uint64 inf, ui
         $while (k > 0) { st <- rgx_copy(p, src, src + len); $if (st != RGX_OK) { $ret st; } k -= 1; }
     }
     $if (inf == 1) {
-        ls <- start + (mn - 1) * len; fin <- p[0] + 1;
+        ls <- start + (mn - 1) * len;
+        $if (len == 1 && p[8 + start * 3] <= 3) {
+            fin <- p[0] + 1;
+            $if (lazy == 0) { $ret rgx_emit(p, 4, ls, fin); }
+            $ret rgx_emit(p, 4, fin, ls);
+        }
+        st <- rgx_insert(p, ls, 10, 0, 0);
+        $if (st != RGX_OK) { $ret st; }
+        fin <- p[0] + 2;
+        st <- rgx_emit(p, 11, fin, ls);
+        $if (st != RGX_OK) { $ret st; }
         $if (lazy == 0) { $ret rgx_emit(p, 4, ls, fin); }
         $ret rgx_emit(p, 4, fin, ls);
     }
@@ -286,6 +310,14 @@ $fn:"rgx_bt"(&[uint64] p, &[uint8] inp, uint64 pc0, uint64 sp0, &[uint64] caps, 
             $if (r != -1) { $ret r; }
             pc <- p[b + 2];
         }
+        $else { $if (op == 11) { $if (sp == p[10 + p[b + 2] * 3]) { pc <- p[b + 1]; } $else { pc += 1; } }
+        $else { $if (op == 10) {
+            $if (depth >= 4000) { $ret -2; }
+            old <- p[b + 2]; p[b + 2] <- sp;
+            r <- rgx_bt(p, inp, pc + 1, sp, caps, budget, depth + 1);
+            $if (r == -1) { p[b + 2] <- old; }
+            $ret r;
+        }
         $else { $if (op == 7) { $if (sp == 0) { pc += 1; } $else { $ret -1; } }
         $else { $if (op == 8) { $if (sp == inp.len) { pc += 1; } $else { $ret -1; } }
         $else {
@@ -294,7 +326,7 @@ $fn:"rgx_bt"(&[uint64] p, &[uint8] inp, uint64 pc0, uint64 sp0, &[uint64] caps, 
             r <- rgx_bt(p, inp, pc + 1, sp, caps, budget, depth + 1);
             $if (r == -1) { caps[p[b + 1]] <- old; }
             $ret r;
-        } } } } } } }
+        } } } } } } } } }
     }
     $ret -1;
 }
@@ -343,7 +375,7 @@ $fn:"rgx_closure"(&[uint64] p, &[uint64] set, &[uint64] stack, uint64 pc, bool b
             $if (set[b] == 0) { set[b] <- 1; stack[sp] <- b; sp += 1; }
             $if (set[a] == 0) { set[a] <- 1; stack[sp] <- a; sp += 1; }
         }
-        $if (op == 9 || (op == 7 && bol) || (op == 8 && eol)) { $if (set[x + 1] == 0) { set[x + 1] <- 1; stack[sp] <- x + 1; sp += 1; } }
+        $if (op == 9 || op == 10 || op == 11 || (op == 7 && bol) || (op == 8 && eol)) { $if (set[x + 1] == 0) { set[x + 1] <- 1; stack[sp] <- x + 1; sp += 1; } }
     }
     $ret;
 }

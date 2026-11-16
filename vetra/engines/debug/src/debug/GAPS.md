@@ -1,6 +1,6 @@
 # debug engine: status
 
-Rigorous tests still to write: hit rule matrix (thread, ignore, condition, temporary), hardware slot exhaustion and fallback, stepping event traces per mode, ring wrap and cursor edges, command admission table.
+Rigorous tests: written (tests/engines/debug/rigorous_*: known answers, tables, seeded differential runs, mutation.sh); remaining gaps are the blocked rows below.
 
 | Section | Status | Notes |
 | :-- | :-- | :-- |

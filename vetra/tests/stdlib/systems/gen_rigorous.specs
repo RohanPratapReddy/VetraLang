@@ -38,7 +38,7 @@ driver_field_set u 24 u64 s:31 s:32 u64
 driver_reg_apply_write u 36 s:7 u64 u64
 driver_reg_read_clears b 8 s:7
 driver_reg_writable b 8 s:7
-driver_mmio_check i 40 u64 c:0,1,2,4,8,3 u64
+driver_mmio_check i 40 c:0,4,0xFFFFFFFFFFFFFFFC,0xFFFFFFFFFFFFFFFF c:0,1,2,4,8,3,0xFFFFFFFFFFFFFFFF c:0,16,0x1000,0xFFFFFFFFFFFFFFFF
 driver_mmio_check i 20 s:4096 c:1,2,4,8 c:4096,65536
 pci_bdf_encode u 20 u16 u16 u16
 pci_bdf_bus u 10 u16
@@ -55,7 +55,8 @@ driver_class_code_base u 6 u32
 driver_class_code_sub u 6 u32
 driver_class_code_prog_if u 6 u32
 driver_match_id b 20 c:0,1,4660,65535 c:0,1,4660,65535 c:0,4660,65535 c:0,1,65535
-driver_dma_mask_ok b 24 c:0,1,24,31,32,39,47,48,63,64,65 u64 u64
+driver_dma_mask_ok b 24 c:0,1,24,31,32,39,47,48,63,64,65 u32 u32
+driver_dma_mask_ok b 24 c:32,48,63,64 c:0,0xFFFFFFFF,0xFFFFFFFFFFFFFFFF,0x7FFFFFFFFFFFFFFF,0x8000000000000000 c:0,1,0xFFFFFFFF,0xFFFFFFFFFFFFFFFF,0x8000000000000000
 driver_ring_used u 10 u64 u64
 driver_ring_full b 12 u64 u64 c:1,2,4,256
 driver_ring_empty b 8 c:0,5,255 c:0,5,255
@@ -75,7 +76,7 @@ kernel_page_size_bytes u 6 s:4
 kernel_page_align_down u 12 u64
 kernel_page_align_up u 12 u64
 kernel_pages_for u 16 u64
-kernel_pages_for u 10 c:0,1,4095,4096,4097,8192,1073741824
+kernel_pages_for u 10 c:0,1,4095,4096,4097,8192,1073741824,0xFFFFFFFFFFFFFFFF,0xFFFFFFFFFFFFF001
 kernel_pte_encode u 24 u64 c:true,false c:true,false c:true,false c:true,false c:true,false c:true,false
 kernel_pte_frame u 10 u64
 kernel_pte_present b 10 u64
@@ -136,4 +137,79 @@ simd_abs_diff u 16 u64 u64
 vector_blend u 12 u64 u64 u64
 simd_vl_check i 24 c:0,64,127,128,129,256,384,2048,2176,4096
 simd_vl_lanes_for u 16 s:40 s:16
+S
+
+emit rigorous_process_logic process 16 <<'S'
+proc_status_exited b 30 u16
+proc_status_code u 30 u16
+proc_status_signal u 30 u16
+proc_status_core_dumped b 30 u16
+proc_status_stopped b 20 u16
+proc_status_success b 20 u16
+proc_shell_code u 30 u16
+proc_status_exited b 4 c:0,127,128,32512
+proc_status_stopped b 4 c:127,639,255,0
+proc_signal_valid b 12 c:0,1,9,19,64,65,100
+proc_signal_catchable b 12 c:0,1,9,15,19,20,64,65
+proc_sigset_add u 20 u64 r:1:64
+proc_sigset_has b 20 u64 r:1:64
+proc_rlimit_check i 16 c:0,5,10,0xFFFFFFFFFFFFFFFF c:0,5,10,0xFFFFFFFFFFFFFFFF
+proc_rlimit_may_raise b 16 c:0,5,10 c:0,5,10 c:true,false
+proc_nice_offset u 30 c:-30,-21,-20,-19,-1,0,1,18,19,20,21,100
+proc_smt_sibling u 20 s:63 c:0,1,2,4,8 c:0,1,2,3
+S
+
+emit rigorous_engine_logic engine 17 <<'S'
+engine_reg_check i 12 c:0,1,31,32,33,255,4294967296
+engine_ring_of u 12 u64
+engine_flags_with_ring u 20 u64 s:7
+engine_nz_flags u 16 u64
+engine_nz_flags u 4 c:0,1,0x8000000000000000,0xFFFFFFFFFFFFFFFF
+@raw $fn:"w_add"(uint64 a, uint64 b) -> uint64 { $var: uint64 o <- 0; $var: uint64 f <- engine_alu_add(a, b, &o); tk_u64(o); tk_str(" "); $ret f; }
+@raw $fn:"w_sub"(uint64 a, uint64 b) -> uint64 { $var: uint64 o <- 0; $var: uint64 f <- engine_alu_sub(a, b, &o); tk_u64(o); tk_str(" "); $ret f; }
+@raw $fn:"w_cyc"(uint64 u, uint64 c, uint64 b) -> int64 { $var: uint64 o <- 0; $var: int64 r <- engine_cycle_charge(u, c, b, &o); tk_u64(o); tk_str(" "); $ret r; }
+engine_div_check i 6 c:0,1,2
+engine_push_check i 12 s:5 c:0,1,4,5,64
+engine_pop_check i 6 s:3
+engine_mem_check i 40 c:0,1,0xFFFFFFFFFFFFFFFF,0xFFFFFFFFFFFFFFFE,0xFFFFFFFFFFFFFFF8,0x8000000000000000 c:0,1,2,4,8 c:0,1,0x1000,0xFFFFFFFFFFFFFFFF c:true,false
+engine_mem_check i 30 s:100 c:0,1,2,4,8 c:64,100 c:true,false
+engine_wx_check i 8 s:7
+engine_priv_check i 12 s:3 s:3
+engine_tier_for u 20 s:100 c:10,50 c:100,200
+engine_ic_state u 16 s:12 c:1,4,8
+engine_deopt_storm b 10 s:10 s:10
+S
+
+emit rigorous_daemon_logic daemon 18 <<'S'
+listen_fds u 16 c:0,1,42,4660 c:0,1,42,4660 s:10
+listen_fd_at i 16 s:8 s:8
+daemon_watchdog_interval_us u 12 u64
+daemon_signal_action u 24 s:20
+daemon_backoff_ms u 30 c:0,1,100,250,1000 c:0,100,1000,60000,0xFFFFFFFFFFFFFFFF s:70
+daemon_restart_allowed b 12 s:6 s:6
+daemon_window_expired b 30 u32 u32 u32
+daemon_window_expired b 30 c:0,5,0xFFFFFFFFFFFFFFFF,0xFFFFFFFFFFFFFFF0 c:0,5,10,0xFFFFFFFFFFFFFFFF c:0,5,0x10,0xFFFFFFFFFFFFFFFF
+daemon_window_expired b 30 s:1000 s:3000 s:2000
+daemon_drain_expired b 30 s:1000 s:3000 s:2000
+S
+
+emit rigorous_firmware_logic firmware 19 <<'S'
+firmware_fourcc u 12 u8 u8 u8 u8
+firmware_xsdt_entries u 20 c:0,35,36,37,43,44,45,100 
+firmware_xsdt_entries u 6 u64
+firmware_region_end u 6 u32 u32
+firmware_region_overlaps b 40 u32 u32 u32 u32
+firmware_region_overlaps b 40 c:0,0x1000,0xFFFFFFFFFFFFF000,0xFFFFFFFFFFFFFFFF c:0,1,0x1000,0xFFF c:0,0x1000,0xFFFFFFFFFFFFF000,0xFFFFFFFFFFFFFFFF c:0,1,0x1000,0xFFF
+firmware_region_overlaps b 40 s:100 s:50 s:100 s:50
+firmware_region_adjacent_same b 30 s:20 s:20 s:3 s:40 s:3
+firmware_usable_pages u 30 s:20000 s:20000 s:5 c:4096
+firmware_sleep_valid b 12 s:8
+firmware_pm1_control u 12 s:15
+firmware_sleep_allowed b 16 s:7 s:7
+firmware_wdt_kick_ms u 10 u64
+firmware_wdt_expired b 20 s:1000 s:3000 s:2000
+firmware_freq_clamp u 20 s:100 s:50 s:100
+firmware_policy_check i 10 s:20 s:20
+firmware_pcr_check b 10 c:0,1,23,24,25,255
+firmware_digest_len u 16 s:14
 S

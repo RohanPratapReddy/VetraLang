@@ -12,3 +12,5 @@
 | 5.3 borrow check, 5.4 ports, 5.5 and 5.6 passes, 5.7 code nodes | blocked | stubs |
 | 3.1 SIMD prescan, 4 EBNF parser and recovery, 6 lowering, 7 and 7A state machines, 8.1 incremental reparse | blocked | stubs answer ERR_FPE_NOT_IMPLEMENTED (local 9299) |
 | rules tables (docs/others/flowchart-rules.md) | blocked | not transcribed; rules/ folder not created |
+
+Rigorous tests (tests/engines/flowchart_parser): Mermaid text generated from a model and parsed back (nodes, labels, shapes, links, groups, comments, CRLF), lexer tables, closure SCC and dominator forms against Python reachability, Tarjan and dominator tree on random graphs, layout invariants and DAG layer counts against longest path, exact DOT and SVG text, output truncation, limits, mutation_check.sh. Known limit: for the horizontal directions (LR, RL) the layer gap is fixed at fifty units, so wide labels of adjacent layers can overlap in the rendered boxes.

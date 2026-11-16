@@ -11,3 +11,5 @@
 | 11 flat DFA | subset | subset construction (rgx_dfa_build, no anchors) feeding the existing table scanner; streaming feed over the table; literal prefix prefilter |
 | 7 recurrent memory, 9 arbitration, 10 state machine, 14 streaming windows, SIMD, GPU, worker pools, D-FSA build, regex sets | blocked | stubs rgx_compile (legacy placeholder kept for the smoke) ... rgx_worker_pool_scan answer ERR_RGX_NOT_IMPLEMENTED |
 | rules tables (docs/others/regex-rules.md) | blocked | not transcribed; rules/ folder not created |
+
+Rigorous tests (tests/engines/regex_parser): differential against Python `re` over fixed-seed random patterns (leftmost match and group one captures), against exact leftmost-longest for the NFA and the flat DFA, empty-iteration loops, every error code and limit, integer rules, mutation_check.sh. Known limits: a pattern that needs more than the program capacity answers ERR_RGX_SIZE_LIMIT; nested depth above one hundred groups answers ERR_RGX_NEST_LIMIT (alternation chains count as depth too).

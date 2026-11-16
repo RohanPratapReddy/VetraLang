@@ -1,0 +1,94 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $ns::virt_memory;
+$buf[uint8:256] bb;
+$buf[uint8:256] ob;
+$buf[uint64:24] mp;
+$fn:"ld"(&[uint8] b, str hex) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < hex.len) { b[i] <- ((tk_hexval(hex[i * 2] as uint64) <&s 4) | tk_hexval(hex[i * 2 + 1] as uint64)) as uint8; i += 1; }
+    $ret hex.len // 2;
+}
+$buf[uint8:64] bm;
+$struct: MockIommu { uint64 fail; uint64 last; }
+$impl: IommuHost for MockIommu {
+    $fn:"iommu_map"(&Self self, uint64 hva, uint64 len) -> int64 { $if (self.fail == 1) { $ret ERR_VIRT_MEMORY_DMA_MAPPING_CONFLICT; } self.last <- hva + len; $ret 0; }
+    $fn:"iommu_unmap"(&Self self, uint64 hva) -> int64 { $ret 0; }
+}
+$fn:"showi"(Result[int64, int64] r) -> int64 {
+    $match: r { Result[int64, int64]::Ok(v) => { $ret v; }, Result[int64, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+$fn:"showu"(Result[uint64, int64] r) -> int64 {
+    $match: r { Result[uint64, int64]::Ok(v) => { $ret v as int64; }, Result[uint64, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+
+$fn:"main"() -> int64 {
+    $var: MemSlots ms; $var: uint64 x <- 0; $var: uint64 hv <- 0; $var: uint64 k <- 0; $var: MockIommu mi;
+    tk_init();
+    vmem_slots_init(&ms);
+    tk_i64(vmem_slot_add(&ms, 0, 100, 268451840)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    tk_i64(vmem_slot_add(&ms, 16384, 0, 268455936)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    tk_i64(vmem_slot_add(&ms, 24581, 12288, 268455936)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    tk_i64(vmem_slot_add(&ms, 77824, 16384, 268439552)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    tk_i64(vmem_slot_add(&ms, 57349, 16384, 268464128)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    tk_i64(vmem_slot_add(&ms, 49152, 4096, 268447744)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    tk_i64(vmem_slot_add(&ms, 106496, 12288, 268472320)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    tk_i64(vmem_slot_add(&ms, 131072, 16384, 268468224)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    tk_i64(vmem_slot_add(&ms, 155648, 4096, 268472320)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    tk_i64(vmem_slot_add(&ms, 77824, 0, 268439552)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    tk_i64(vmem_slot_add(&ms, 12288, 4096, 268443648)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    tk_i64(vmem_slot_add(&ms, 77824, 100, 268451840)); tk_str(" "); tk_u64(ms.count); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 126990, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 126990))); $match: vmem_slot_find(&ms, 126990) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 126990, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 4096, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 4096))); $match: vmem_slot_find(&ms, 4096) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 4096, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 0, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 0))); $match: vmem_slot_find(&ms, 0) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 0, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 65536, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 65536))); $match: vmem_slot_find(&ms, 65536) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 65536, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 36871, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 36871))); $match: vmem_slot_find(&ms, 36871) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 36871, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 0, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 0))); $match: vmem_slot_find(&ms, 0) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 0, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 4103, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 4103))); $match: vmem_slot_find(&ms, 4103) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 4103, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 94208, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 94208))); $match: vmem_slot_find(&ms, 94208) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 94208, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 69632, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 69632))); $match: vmem_slot_find(&ms, 69632) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 69632, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 20487, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 20487))); $match: vmem_slot_find(&ms, 20487) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 20487, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 20487, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 20487))); $match: vmem_slot_find(&ms, 20487) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 20487, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 69639, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 69639))); $match: vmem_slot_find(&ms, 69639) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 69639, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 102400, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 102400))); $match: vmem_slot_find(&ms, 102400) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 102400, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 28672, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 28672))); $match: vmem_slot_find(&ms, 28672) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 28672, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 122887, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 122887))); $match: vmem_slot_find(&ms, 122887) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 122887, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 57351, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 57351))); $match: vmem_slot_find(&ms, 57351) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 57351, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 155648, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 155648))); $match: vmem_slot_find(&ms, 155648) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 155648, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 122880, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 122880))); $match: vmem_slot_find(&ms, 122880) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 122880, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 61447, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 61447))); $match: vmem_slot_find(&ms, 61447) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 61447, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 155648, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 155648))); $match: vmem_slot_find(&ms, 155648) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 155648, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 36878, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 36878))); $match: vmem_slot_find(&ms, 36878) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 36878, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 57351, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 57351))); $match: vmem_slot_find(&ms, 57351) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 57351, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 122880, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 122880))); $match: vmem_slot_find(&ms, 122880) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 122880, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 32782, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 32782))); $match: vmem_slot_find(&ms, 32782) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 1; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 32782, 100))); tk_nl();
+    hv <- 77; tk_i64(vmem_slot_translate(&ms, 90119, &hv)); tk_str(" "); tk_u64(hv); tk_str(" "); tk_i64(showu(vmem_translate(&ms, 90119))); $match: vmem_slot_find(&ms, 90119) { Option[uint64]::Some(v) => { tk_str(" some "); tk_u64(v); }, Option[uint64]::None => { tk_str(" none"); } } tk_nl();
+    mi.fail <- 0; tk_i64(showu(vmem_dma_map[MockIommu](&mi, &ms, 90119, 100))); tk_nl();
+    $ret tk_finish();
+}

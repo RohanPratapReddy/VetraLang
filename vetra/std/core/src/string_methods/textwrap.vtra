@@ -169,12 +169,14 @@ $fn:"sm_wrap"(str text, uint64 width, str initial_indent, str subsequent_indent,
             chunk <- text[pos:e];
             $if (sm_scalars(chunk) > avail) {
                 $if (avail < 1) { space_left <- 1; } $else { space_left <- avail - cur_len; }
-                $if (break_long_words) {
+                $if (sm_is_ws_byte(chunk[0] as uint64)) {
+                    # an over long run of white space is never written (drop_whitespace)
+                    $if (break_long_words) { pos += sm_after_scalars(chunk, space_left); } $else $if (!any) { pos <- e; }
+                } $else $if (break_long_words) {
                     cut <- sm_after_scalars(chunk, space_left);
                     $if (!sm_put(out, &w, chunk[0:cut])) { $ret 0 - (STR_ERR_002 as int64); }
                     pos += cut;
-                    any <- true;
-                    last_ws <- false;
+                    $if (cut > 0) { any <- true; last_ws <- false; }
                     cur_len += space_left;
                 } $else $if (!any) {
                     $if (!sm_put(out, &w, chunk)) { $ret 0 - (STR_ERR_002 as int64); }
@@ -185,7 +187,7 @@ $fn:"sm_wrap"(str text, uint64 width, str initial_indent, str subsequent_indent,
             }
         }
         $if (any && last_ws) { w <- last_ws_at; any <- w > line_start; }
-        $if (!any) { w <- line_begin; $break; }
+        $if (!any) { w <- line_begin; $continue; }
         lines += 1;
         first_line <- false;
     }

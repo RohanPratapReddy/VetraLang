@@ -10,7 +10,7 @@ $import: $cr::symmetric;
 $buf[uint8:5300] tp;
 $buf[uint8:5300] tc;
 $buf[uint8:5300] td;
-$buf[uint8:64] tk2;
+$buf[uint8:64] tkey;
 $buf[uint8:64] tn;
 $buf[uint8:400] ta;
 $buf[uint8:16] tt;
@@ -27,87 +27,87 @@ $fn:"zero"(&[uint8] b) -> bool {
     $ret acc == 0;
 }
 $fn:"row"(uint64 kind, uint64 id, uint64 kl, uint64 nl, uint64 al, uint64 n) {
-    $var: int64 s0 <- 0;
-    $var: int64 s1 <- 0;
+    $var: int64 sealst <- 0;
+    $var: int64 openst <- 0;
     $var: uint64 tl <- 16;
     $var: uint64 pn <- 0;
     $var: uint64 ok <- 1;
     $var: uint64 half <- 0;
-    ck_fill(tk2[0:kl], id);
+    ck_fill(tkey[0:kl], id);
     $if (nl > 0) { ck_fill(tn[0:nl], id + 1); }
     ck_fill(ta[0:al], id + 2);
     ck_fill(tp[0:n], id + 3);
     tk_u64(kind); tk_str(" "); tk_u64(id); tk_str(" "); tk_u64(kl); tk_str(" "); tk_u64(nl); tk_str(" "); tk_u64(al); tk_str(" "); tk_u64(n);
     $if (kind == 0) {
-        s0 <- aes_gcm_seal(tk2[0:kl], tn[0:nl], ta[0:al], tp[0:n], tc[0:n], tt[0:16]);
-        s1 <- aes_gcm_open(tk2[0:kl], tn[0:nl], ta[0:al], tc[0:n], tt[0:16], td[0:n]);
+        sealst <- aes_gcm_seal(tkey[0:kl], tn[0:nl], ta[0:al], tp[0:n], tc[0:n], tt[0:16]);
+        openst <- aes_gcm_open(tkey[0:kl], tn[0:nl], ta[0:al], tc[0:n], tt[0:16], td[0:n]);
     }
     $if (kind == 1) {
-        s0 <- chacha_poly_seal(tk2[0:32], tn[0:12], ta[0:al], tp[0:n], tc[0:n], tt[0:16]);
-        s1 <- chacha_poly_open(tk2[0:32], tn[0:12], ta[0:al], tc[0:n], tt[0:16], td[0:n]);
+        sealst <- chacha_poly_seal(tkey[0:32], tn[0:12], ta[0:al], tp[0:n], tc[0:n], tt[0:16]);
+        openst <- chacha_poly_open(tkey[0:32], tn[0:12], ta[0:al], tc[0:n], tt[0:16], td[0:n]);
     }
     $if (kind == 2) {
         tl <- 4;
         $if (id % 4 == 1) { tl <- 8; }
         $if (id % 4 == 2) { tl <- 16; }
         $if (id % 4 == 3) { tl <- 12; }
-        s0 <- aes_ccm_seal(tk2[0:kl], tn[0:nl], ta[0:al], tp[0:n], tc[0:n], tt[0:tl]);
-        s1 <- aes_ccm_open(tk2[0:kl], tn[0:nl], ta[0:al], tc[0:n], tt[0:tl], td[0:n]);
+        sealst <- aes_ccm_seal(tkey[0:kl], tn[0:nl], ta[0:al], tp[0:n], tc[0:n], tt[0:tl]);
+        openst <- aes_ccm_open(tkey[0:kl], tn[0:nl], ta[0:al], tc[0:n], tt[0:tl], td[0:n]);
     }
     $if (kind == 3) {
         $var: uint64 cnt <- 0;
-        $var: uint64 a1l <- 0;
-        $if (al > 0) { cnt <- 1; a1l <- al // 2 + 1; }
+        $var: uint64 afirst <- 0;
+        $if (al > 0) { cnt <- 1; afirst <- al // 2 + 1; }
         $if (al == 33) { cnt <- 2; }
-        $var: uint64 b2 <- 0;
-        $if (al == 33) { b2 <- 10; }
-        s0 <- aes_siv_seal(tk2[0:kl], cnt, ta[0:a1l], ta[b2:al], tp[0:n], td[0:n + 16]);
+        $var: uint64 bsecond <- 0;
+        $if (al == 33) { bsecond <- 10; }
+        sealst <- aes_siv_seal(tkey[0:kl], cnt, ta[0:afirst], ta[bsecond:al], tp[0:n], td[0:n + 16]);
         $var: uint64 i <- 0;
         $while (i < 16) { tt[i] <- td[i]; i += 1; }
         $while (i < n + 16) { tc[i - 16] <- td[i]; i += 1; }
-        s1 <- aes_siv_open(tk2[0:kl], cnt, ta[0:a1l], ta[b2:al], td[0:n + 16], tp[0:n]);
+        openst <- aes_siv_open(tkey[0:kl], cnt, ta[0:afirst], ta[bsecond:al], td[0:n + 16], tp[0:n]);
         $if (n > 0) { ck_fill(tp[0:n], id + 3); }
-        $if (s1 != 0) { ok <- 0; }
-        tk_str(" "); tk_i64(s0); tk_str(" "); dhex(tc[0:n]); tk_str(" "); tk_hexbytes(tt[0:16]);
-        tk_str(" "); tk_i64(s1); tk_nl();
+        $if (openst != 0) { ok <- 0; }
+        tk_str(" "); tk_i64(sealst); tk_str(" "); dhex(tc[0:n]); tk_str(" "); tk_hexbytes(tt[0:16]);
+        tk_str(" "); tk_i64(openst); tk_nl();
         $ret;
     }
     $if (kind == 4) {
-        s0 <- aes_ctr_xor(tk2[0:kl], tn[0:16], tp[0:n], tc[0:n]);
-        s1 <- aes_ctr_xor(tk2[0:kl], tn[0:16], tc[0:n], td[0:n]);
-        tk_str(" "); tk_i64(s0); tk_str(" "); dhex(tc[0:n]); tk_str(" -");
-        tk_str(" "); tk_i64(s1 + (bytes_eq(td[0:n], tp[0:n]) as uint64 - 1) * 1000); tk_nl();
+        sealst <- aes_ctr_xor(tkey[0:kl], tn[0:16], tp[0:n], tc[0:n]);
+        openst <- aes_ctr_xor(tkey[0:kl], tn[0:16], tc[0:n], td[0:n]);
+        tk_str(" "); tk_i64(sealst); tk_str(" "); dhex(tc[0:n]); tk_str(" -");
+        tk_str(" "); tk_i64(openst + (bytes_eq(td[0:n], tp[0:n]) as uint64 - 1) * 1000); tk_nl();
         $ret;
     }
     $if (kind == 5) {
         $var: uint64 pl <- 0;
         pn <- (n // 16 + 1) * 16;
-        s0 <- aes_cbc_encrypt_pkcs7(tk2[0:kl], tn[0:16], tp[0:n], tc[0:pn]);
-        s1 <- aes_cbc_decrypt_pkcs7(tk2[0:kl], tn[0:16], tc[0:pn], td[0:pn], &pl);
-        tk_str(" "); tk_i64(s0); tk_str(" "); dhex(tc[0:pn]); tk_str(" -");
-        tk_str(" "); tk_i64(s1 + (pl != n) as uint64 * 1000); tk_nl();
+        sealst <- aes_cbc_encrypt_pkcs7(tkey[0:kl], tn[0:16], tp[0:n], tc[0:pn]);
+        openst <- aes_cbc_decrypt_pkcs7(tkey[0:kl], tn[0:16], tc[0:pn], td[0:pn], &pl);
+        tk_str(" "); tk_i64(sealst); tk_str(" "); dhex(tc[0:pn]); tk_str(" -");
+        tk_str(" "); tk_i64(openst + (pl != n) as uint64 * 1000); tk_nl();
         $ret;
     }
     $if (kind == 6) {
-        s0 <- aes_xts_encrypt(tk2[0:kl], tn[0:16], tp[0:n], tc[0:n]);
-        s1 <- aes_xts_decrypt(tk2[0:kl], tn[0:16], tc[0:n], td[0:n]);
-        tk_str(" "); tk_i64(s0); tk_str(" "); dhex(tc[0:n]); tk_str(" -");
-        tk_str(" "); tk_i64(s1 + (bytes_eq(td[0:n], tp[0:n]) as uint64 - 1) * 1000); tk_nl();
+        sealst <- aes_xts_encrypt(tkey[0:kl], tn[0:16], tp[0:n], tc[0:n]);
+        openst <- aes_xts_decrypt(tkey[0:kl], tn[0:16], tc[0:n], td[0:n]);
+        tk_str(" "); tk_i64(sealst); tk_str(" "); dhex(tc[0:n]); tk_str(" -");
+        tk_str(" "); tk_i64(openst + (bytes_eq(td[0:n], tp[0:n]) as uint64 - 1) * 1000); tk_nl();
         $ret;
     }
-    tk_str(" "); tk_i64(s0); tk_str(" "); dhex(tc[0:n]); tk_str(" "); tk_hexbytes(tt[0:tl]);
-    tk_str(" "); tk_i64(s1); tk_nl();
+    tk_str(" "); tk_i64(sealst); tk_str(" "); dhex(tc[0:n]); tk_str(" "); tk_hexbytes(tt[0:tl]);
+    tk_str(" "); tk_i64(openst); tk_nl();
     $ret;
 }
 $fn:"sealk"(uint64 kind, uint64 kl, uint64 nl, uint64 tl, uint64 al, uint64 n) -> int64 {
-    $if (kind == 0) { $ret aes_gcm_seal(tk2[0:kl], tn[0:nl], ta[0:al], tp[0:n], tc[0:n], tt[0:tl]); }
-    $if (kind == 1) { $ret chacha_poly_seal(tk2[0:32], tn[0:12], ta[0:al], tp[0:n], tc[0:n], tt[0:16]); }
-    $ret aes_ccm_seal(tk2[0:kl], tn[0:nl], ta[0:al], tp[0:n], tc[0:n], tt[0:tl]);
+    $if (kind == 0) { $ret aes_gcm_seal(tkey[0:kl], tn[0:nl], ta[0:al], tp[0:n], tc[0:n], tt[0:tl]); }
+    $if (kind == 1) { $ret chacha_poly_seal(tkey[0:32], tn[0:12], ta[0:al], tp[0:n], tc[0:n], tt[0:16]); }
+    $ret aes_ccm_seal(tkey[0:kl], tn[0:nl], ta[0:al], tp[0:n], tc[0:n], tt[0:tl]);
 }
 $fn:"openk"(uint64 kind, uint64 kl, uint64 nl, uint64 tl, uint64 al, uint64 n) -> int64 {
-    $if (kind == 0) { $ret aes_gcm_open(tk2[0:kl], tn[0:nl], ta[0:al], tc[0:n], tt[0:tl], td[0:n]); }
-    $if (kind == 1) { $ret chacha_poly_open(tk2[0:32], tn[0:12], ta[0:al], tc[0:n], tt[0:16], td[0:n]); }
-    $ret aes_ccm_open(tk2[0:kl], tn[0:nl], ta[0:al], tc[0:n], tt[0:tl], td[0:n]);
+    $if (kind == 0) { $ret aes_gcm_open(tkey[0:kl], tn[0:nl], ta[0:al], tc[0:n], tt[0:tl], td[0:n]); }
+    $if (kind == 1) { $ret chacha_poly_open(tkey[0:32], tn[0:12], ta[0:al], tc[0:n], tt[0:16], td[0:n]); }
+    $ret aes_ccm_open(tkey[0:kl], tn[0:nl], ta[0:al], tc[0:n], tt[0:tl], td[0:n]);
 }
 # tamper : for each AEAD, flip one bit of every byte of nonce, aad, ciphertext and tag in turn; every open must be refused with 7021 and wipe the output.
 $fn:"tamper"() {
@@ -125,7 +125,7 @@ $fn:"tamper"() {
         kl <- 16; nl <- 12; tl <- 16;
         $if (kind == 1) { kl <- 32; }
         $if (kind == 2) { kl <- 32; nl <- 13; tl <- 8; }
-        ck_fill(tk2[0:kl], 77 + kind); ck_fill(tn[0:nl], 78 + kind); ck_fill(ta[0:20], 79 + kind); ck_fill(tp[0:40], 80 + kind);
+        ck_fill(tkey[0:kl], 77 + kind); ck_fill(tn[0:nl], 78 + kind); ck_fill(ta[0:20], 79 + kind); ck_fill(tp[0:40], 80 + kind);
         s <- sealk(kind, kl, nl, tl, 20, 40);
         s <- openk(kind, kl, nl, tl, 20, 40);
         clean <- (s == 0 && bytes_eq(td[0:40], tp[0:40])) as uint64;
@@ -170,7 +170,7 @@ $fn:"fuzz"() {
         $if (kind == 1) { kl <- 32; }
         $if (kind == 2) { kl <- 16 + 16 * ((st >&s 33) % 2); nl <- 7 + (st >&s 40) % 7; tl <- 4 + 2 * ((st >&s 47) % 7); }
         j <- 0;
-        $while (j < kl) { st <- tk_lcg(st); tk2[j] <- (st >&s 40) as uint8; j += 1; }
+        $while (j < kl) { st <- tk_lcg(st); tkey[j] <- (st >&s 40) as uint8; j += 1; }
         j <- 0;
         $while (j < nl) { st <- tk_lcg(st); tn[j] <- (st >&s 40) as uint8; j += 1; }
         j <- 0;
@@ -192,18 +192,18 @@ $fn:"fuzz"() {
 $fn:"wrapc"(uint64 i, str ivh, uint64 n) {
     $var: Arr[uint8:16] iv;
     ck_unhex(ivh, iv[0:16]);
-    ck_fill(tk2[0:16], 200 + i);
+    ck_fill(tkey[0:16], 200 + i);
     ck_fill(tp[0:n], 300 + i);
-    aes_ctr_xor(tk2[0:16], iv[0:16], tp[0:n], tc[0:n]);
+    aes_ctr_xor(tkey[0:16], iv[0:16], tp[0:n], tc[0:n]);
     tk_str("ctrwrap "); tk_u64(i); tk_str(" "); tk_str(ivh); tk_str(" "); tk_u64(n); tk_str(" "); tk_hexbytes(tc[0:n]); tk_nl();
     $ret;
 }
 $fn:"wrapx"(uint64 i, uint64 cnt, uint64 n) {
     $var: int64 s <- 0;
-    ck_fill(tk2[0:32], 400 + i);
+    ck_fill(tkey[0:32], 400 + i);
     ck_fill(tn[0:12], 500 + i);
     ck_fill(tp[0:n], 600 + i);
-    s <- chacha20_xor(tk2[0:32], cnt, tn[0:12], tp[0:n], tc[0:n]);
+    s <- chacha20_xor(tkey[0:32], cnt, tn[0:12], tp[0:n], tc[0:n]);
     tk_str("chawrap "); tk_u64(i); tk_str(" "); tk_u64(cnt); tk_str(" "); tk_u64(n); tk_str(" ");
     $if (s != 0) { tk_str("e"); tk_i64(s); } $else { tk_hexbytes(tc[0:n]); }
     tk_nl();

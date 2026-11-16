@@ -1,0 +1,48 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sd::devtools;
+$import: $sd::devtools_sysdev;
+$buf[uint64:40] ef;
+$buf[uint64:40] et;
+$buf[uint64:40] ord;
+$buf[uint8:64] data;
+$static: uint64 rs <- 17;
+$fn:"rnd"() -> uint64 { rs <- (rs * 48271) % 2147483647; $ret rs; }
+$fn:"main"() -> int64 {
+    $var: uint64 it <- 0; $var: uint64 n <- 0; $var: uint64 e <- 0; $var: uint64 i <- 0; $var: int64 r <- 0; $var: uint64 mode <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 t <- 0;
+    tk_init();
+    # build order and lock order check over random graphs: acyclic (edges go from a lower to a higher node of a hidden permutation) or free (may have cycles)
+    $while (it < 60) {
+        n <- 1 + rnd() % 12; e <- rnd() % 16; mode <- rnd() % 3; i <- 0;
+        $while (i < e) {
+            a <- rnd() % n; b <- rnd() % n;
+            $if ((mode == 0 && a > b) || (mode == 1 && a < b)) { t <- a; a <- b; b <- t; }
+            ef[i] <- a; et[i] <- b;
+            i += 1;
+        }
+        r <- devtools_build_order(ef[0:e], et[0:e], n, ord[0:n]);
+        tk_i64(r); tk_str(" ");
+        $if (r == 0) { i <- 0; $while (i < n) { tk_u64(ord[i]); tk_str(","); i += 1; } }
+        tk_str(" "); tk_i64(sysdev_lockdep_check(ef[0:e], et[0:e], n));
+        tk_nl();
+        it += 1;
+    }
+    # argument errors
+    tk_i64(devtools_build_order(ef[0:2], et[0:3], 4, ord[0:4])); tk_str(" ");
+    tk_i64(devtools_build_order(ef[0:0], et[0:0], 33, ord[0:40])); tk_str(" ");
+    tk_i64(devtools_build_order(ef[0:0], et[0:0], 5, ord[0:4])); tk_str(" ");
+    ef[0] <- 7; et[0] <- 0;
+    tk_i64(devtools_build_order(ef[0:1], et[0:1], 5, ord[0:5])); tk_str(" ");
+    tk_i64(sysdev_lockdep_check(ef[0:1], et[0:1], 5)); tk_str(" ");
+    tk_i64(sysdev_lockdep_check(ef[0:0], et[0:0], 33)); tk_nl();
+    # content key (FNV-1a 64) over random bytes
+    it <- 0;
+    $while (it < 50) {
+        n <- rnd() % 40; i <- 0;
+        $while (i < n) { data[i] <- (rnd() % 256) as uint8; i += 1; }
+        tk_u64(devtools_content_key(data[0:n])); tk_nl();
+        it += 1;
+    }
+    tk_u64(devtools_content_key(data[0:0])); tk_nl();
+    $ret tk_finish();
+}

@@ -39,7 +39,7 @@ $fn:"driver_reg_apply_write"(uint64 access, uint64 old, uint64 written) -> uint6
 $fn:"driver_reg_read_clears"(uint64 access) -> bool { $ret access == DRIVER_ACC_RC; }
 $fn:"driver_reg_writable"(uint64 access) -> bool { $ret access != DRIVER_ACC_RO && access != DRIVER_ACC_RC; }
 $fn:"driver_mmio_check"(uint64 offset, uint64 width_bytes, uint64 size_bytes) -> int64 {
-    $if (width_bytes == 0 || offset + width_bytes > size_bytes || offset % width_bytes != 0) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $if (width_bytes == 0 || offset > size_bytes || width_bytes > size_bytes - offset || offset % width_bytes != 0) { $ret ERR_DRIVER_INVALID_OFFSET; }
     $ret 0;
 }
 # PCI address: bus 8 bits, device 5 bits, function 3 bits
@@ -74,7 +74,7 @@ $fn:"driver_match_id"(uint64 vendor, uint64 device, uint64 want_vendor, uint64 w
 # DMA mask: the address range of a mask of `bits` bits must cover the buffer end
 $fn:"driver_dma_mask_ok"(uint64 bits, uint64 phys_addr, uint64 len) -> bool {
     $if (bits >= 64) { $ret true; }
-    $ret phys_addr + len <= (1 <&s bits);
+    $ret len <= (1 <&s bits) && phys_addr <= (1 <&s bits) - len;
 }
 # descriptor ring with head (producer) and tail (consumer) counters, size a power of two
 $fn:"driver_ring_used"(uint64 head, uint64 tail) -> uint64 { $ret head - tail; }

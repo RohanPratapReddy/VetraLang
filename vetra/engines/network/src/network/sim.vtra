@@ -51,7 +51,8 @@ $fn:"net_sim_accept"(&[uint64] s, uint64 lst, &uint64 sock) -> int64 {
 # send into the peer's ring; returns the bytes taken (partial when the ring is nearly full), or a status below zero
 $fn:"net_socket_send"(&[uint64] s, uint64 sock, &[uint8] data) -> int64 {
     $var: uint64 peer <- s[6 + sock * 8]; $var: uint64 p <- 0; $var: uint64 rb <- 0; $var: uint64 n <- 0; $var: uint64 room <- 0;
-    $if ((s[4 + sock * 8] != 2 && s[4 + sock * 8] != 3) || peer == 0) { $ret ERR_NETE_BACKEND_UNSUPPORTED; }
+    $if (s[4 + sock * 8] != 2 && s[4 + sock * 8] != 3) { $ret ERR_NETE_BACKEND_UNSUPPORTED; }
+    $if (peer == 0) { $ret ERR_NETE_NIC_LINK_DOWN; }
     p <- peer - 1;
     $if (s[4 + p * 8] != 2 && s[4 + p * 8] != 3) { $ret ERR_NETE_NIC_LINK_DOWN; }
     room <- s[1] - s[8 + p * 8]; rb <- net_sim_ring(s, p);
@@ -65,7 +66,11 @@ $fn:"net_socket_recv"(&[uint64] s, uint64 sock, &[uint8] out) -> int64 {
 }
 $fn:"net_sim_close"(&[uint64] s, uint64 sock) {
     $var: uint64 peer <- s[6 + sock * 8];
-    $if (peer != 0 && s[4 + (peer - 1) * 8] == 2) { s[4 + (peer - 1) * 8] <- 3; }
+    $if (peer != 0) {
+        $if (s[4 + (peer - 1) * 8] == 2) { s[4 + (peer - 1) * 8] <- 3; }
+        s[6 + (peer - 1) * 8] <- 0;
+    }
+    s[6 + sock * 8] <- 0;
     s[4 + sock * 8] <- 4;
     $ret;
 }

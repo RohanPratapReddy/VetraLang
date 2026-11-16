@@ -6,7 +6,7 @@ $lang: 1;
 #   vmem_index(uint64 gpa, uint64 level) -> uint64     level 4 .. 1, nine bits each from bit 39 down to bit 12
 #   vmem_aligned(uint64 addr, uint64 page) -> int64    page 4096, 2 MiB, 1 GiB; ERR_VIRT_MEMORY_UNALIGNED_ADDRESS
 #   $struct:MemSlots { count gpa[8] size[8] hva[8] }
-#   vmem_slots_init, vmem_slot_add(&MemSlots s, gpa, size, hva) -> int64 (_UNALIGNED_ADDRESS, _MEMSLOT_OVERLAP, _INVALID_CONFIG when full or empty)
+#   vmem_slots_init, vmem_slot_add(&MemSlots s, gpa, size, hva) -> int64 (_UNALIGNED_ADDRESS, _MEMSLOT_OVERLAP, _INVALID_CONFIG when full, empty or wrapping past 2^64)
 #   vmem_slot_translate(&MemSlots s, uint64 gpa, &uint64 hva) -> int64    _GUEST_PHYSICAL_OUT_OF_RANGE outside every slot
 #   vmem_balloon_check(uint64 target, uint64 min, uint64 max) -> int64    _BALLOON_TARGET_INVALID outside [min, max]
 #   vmem_dirty_set(&[uint8] bm, uint64 pfn) -> int64, vmem_dirty_count(&[uint8] bm) -> uint64   one bit per page; set beyond the bitmap: _INVALID_DIRTY_BITMAP_RANGE
@@ -85,6 +85,7 @@ $fn:"vmem_slot_add"(&MemSlots s, uint64 gpa, uint64 size, uint64 hva) -> int64 {
     $var: uint64 z <- 0;
     $if (size == 0 || s.count >= VMEM_SLOTS_MAX) { $ret ERR_VIRT_MEMORY_INVALID_CONFIG; }
     $if (gpa % VMEM_PAGE != 0 || size % VMEM_PAGE != 0 || hva % VMEM_PAGE != 0) { $ret ERR_VIRT_MEMORY_UNALIGNED_ADDRESS; }
+    $if (gpa + size < gpa) { $ret ERR_VIRT_MEMORY_INVALID_CONFIG; }
     $while (i < s.count) {
         g <- vmem_slot_get(s, i, 0);
         z <- vmem_slot_get(s, i, 1);

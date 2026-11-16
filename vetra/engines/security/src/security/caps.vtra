@@ -67,9 +67,11 @@ $fn:"rb_init"(&RateBucket b, uint64 capacity, uint64 refill_per_s, uint64 now_s)
 $fn:"rb_take"(&RateBucket b, uint64 now_s, uint64 cost) -> int64 {
     $var: uint64 add <- 0;
     $if (now_s > b.last_s) {
-        add <- (now_s - b.last_s) * b.refill_per_s;
-        b.tokens <- b.tokens + add;
-        $if (b.tokens > b.capacity) { b.tokens <- b.capacity; }
+        $var: uint64 room <- 0;
+        $if (b.tokens < b.capacity) { room <- b.capacity - b.tokens; }
+        $if (b.refill_per_s != 0 && (now_s - b.last_s) > room // b.refill_per_s) { add <- room; }
+        $else { add <- (now_s - b.last_s) * b.refill_per_s; }
+        $if (add >= room) { b.tokens <- b.capacity; } $else { b.tokens <- b.tokens + add; }
         b.last_s <- now_s;
     }
     $if (b.tokens < cost) { $ret ERR_SECENG_RATE_LIMITED; }

@@ -6,7 +6,7 @@ $lang: 1;
 #   proc_quota_reserve(&Quota q, uint64 amount) -> int64     0 and used += amount, else ERR_SYS_PROC_QUOTA_EXCEEDED (nothing changes)
 #   proc_quota_release(&Quota q, uint64 amount)              saturating
 #   proc_signal_step(uint64 elapsed_ms, uint64 grace_ms, uint64 kill_ms) -> uint64   drain ladder: 0 nothing, 15 (TERM) after grace_ms, 9 (KILL) after grace_ms + kill_ms
-#   proc_mount_check(&[uint8] base, &[uint8] target) -> int64   0 when target is base or lies under base/ with no `..` component, else ERR_SYS_PROC_MOUNT_DENIED
+#   proc_mount_check(&[uint8] base, &[uint8] target) -> int64   0 when target is base or lies under base/ (a base ending in a slash needs no extra one) with no `..` component, else ERR_SYS_PROC_MOUNT_DENIED
 #   proc_stub_unsupported() -> int64                   ERR_SYS_PROC_UNSUPPORTED, answered by sandbox provisioning, cgroup setup and signal delivery
 
 $import: ./errors;
@@ -62,12 +62,13 @@ $fn:"proc_mount_check"(&[uint8] base, &[uint8] target) -> int64 {
         $if (base[i] != target[i]) { $ret ERR_SYS_PROC_MOUNT_DENIED; }
         i += 1;
     }
-    $if (target.len > base.len && target[base.len] != '/') { $ret ERR_SYS_PROC_MOUNT_DENIED; }
     i <- base.len;
-    $while (i + 1 < target.len) {
-        $if (target[i] == '/' && target[i + 1] == '.' && (i + 2 == target.len || target[i + 2] == '/' || (target[i + 2] == '.' && (i + 3 == target.len || target[i + 3] == '/')))) {
-            $if (target[i + 2] == '.' ) { $ret ERR_SYS_PROC_MOUNT_DENIED; }
-        }
+    $if (target.len > base.len) {
+        $if (base.len > 0 && base[base.len - 1] == '/') { i <- base.len - 1; }
+        $else { $if (target[base.len] != '/') { $ret ERR_SYS_PROC_MOUNT_DENIED; } }
+    }
+    $while (i < target.len) {
+        $if (target[i] == '/' && i + 2 < target.len && target[i + 1] == '.' && target[i + 2] == '.' && (i + 3 == target.len || target[i + 3] == '/')) { $ret ERR_SYS_PROC_MOUNT_DENIED; }
         i += 1;
     }
     $ret 0;

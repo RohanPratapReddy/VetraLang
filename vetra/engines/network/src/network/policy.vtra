@@ -39,7 +39,7 @@ $fn:"net_wheel_place"(uint64 now, uint64 delay, uint64 bits, uint64 levels, &uin
     }
     $ret ERR_NETE_TIMER_OVERFLOW;
 }
-# SSRF destination policy on an IPv4 address (a<<24 | b<<16 | c<<8 | d): loopback, private, link local, carrier grade NAT, this-network, multicast and reserved ranges are blocked
+# SSRF destination policy on an IPv4 address (a<<24 | b<<16 | c<<8 | d): loopback, private, link local, carrier grade NAT, this-network, multicast, reserved, documentation (192.0.2/24, 198.51.100/24, 203.0.113/24) and benchmark (198.18/15) ranges are blocked
 $fn:"net_ssrf_check"(uint64 ip) -> int64 {
     $var: uint64 a <- ip // 16777216; $var: uint64 b <- (ip // 65536) & 255;
     $if (a == 0 || a == 10 || a == 127 || a >= 224) { $ret ERR_NETE_SSRF_BLOCKED; }
@@ -47,6 +47,10 @@ $fn:"net_ssrf_check"(uint64 ip) -> int64 {
     $if (a == 172 && b >= 16 && b <= 31) { $ret ERR_NETE_SSRF_BLOCKED; }
     $if (a == 192 && b == 168) { $ret ERR_NETE_SSRF_BLOCKED; }
     $if (a == 100 && b >= 64 && b <= 127) { $ret ERR_NETE_SSRF_BLOCKED; }
+    $if (a == 198 && (b == 18 || b == 19)) { $ret ERR_NETE_SSRF_BLOCKED; }
+    $if (a == 192 && b == 0 && ((ip // 256) & 255) == 2) { $ret ERR_NETE_SSRF_BLOCKED; }
+    $if (a == 198 && b == 51 && ((ip // 256) & 255) == 100) { $ret ERR_NETE_SSRF_BLOCKED; }
+    $if (a == 203 && b == 0 && ((ip // 256) & 255) == 113) { $ret ERR_NETE_SSRF_BLOCKED; }
     $ret NETE_OK;
 }
 # decompression bomb guard: output cap and ratio cap (ratio 0 disables)

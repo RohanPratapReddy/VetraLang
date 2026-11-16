@@ -2,7 +2,7 @@ $lang: 1;
 # vir.vtra : VIR instruction catalog (doc section 3.4) and file kinds (section 3.7).
 #   vir_group_count() -> uint64                  11 instruction groups
 #   vir_group_name(uint64 g) -> str
-#   vir_op_group(str op) -> int64                group of a mnemonic family root ("add", "load", "br", ...), -1 when unknown
+#   vir_op_group(str op) -> int64                group of a mnemonic: family root ("add", "load", "br", ...), root with dotted suffixes ("add.nsw", "fcmp.oeq"), or domain family ("buf.alloc"); -1 when unknown
 #   vir_file_kind(str ext) -> int64              0 .vir text, 1 .virb binary, 2 .vobj object, 3 .vlib library, 4 .vdep closure, 5 .vprof profile, -1 other
 $import: $bt::str;
 
@@ -26,13 +26,15 @@ $fn:"vir_group_name"(uint64 g) -> str {
     $ret "";
 }
 
-$fn:"vir_op_group"(str op) -> int64 {
+# group of an exact mnemonic family root (see vir_op_group for flag and predicate suffixes)
+$fn:"vir_op_root_group"(str op) -> int64 {
     $if (str_eq(op, "add") || str_eq(op, "sub") || str_eq(op, "mul") || str_eq(op, "udiv") || str_eq(op, "sdiv") || str_eq(op, "urem") || str_eq(op, "srem")) { $ret 0; }
     $if (str_eq(op, "mulhi") || str_eq(op, "add.carry") || str_eq(op, "sub.borrow") || str_eq(op, "mul.wide")) { $ret 1; }
     $if (str_eq(op, "and") || str_eq(op, "or") || str_eq(op, "xor") || str_eq(op, "not") || str_eq(op, "shl") || str_eq(op, "lshr") || str_eq(op, "ashr")
-        || str_eq(op, "rotl") || str_eq(op, "rotr") || str_eq(op, "popcnt") || str_eq(op, "clz") || str_eq(op, "ctz") || str_eq(op, "bswap") || str_eq(op, "bitrev")) { $ret 2; }
+        || str_eq(op, "rotl") || str_eq(op, "rotr") || str_eq(op, "popcnt") || str_eq(op, "clz") || str_eq(op, "ctz") || str_eq(op, "bswap") || str_eq(op, "bitrev")
+        || str_eq(op, "bext") || str_eq(op, "bdep")) { $ret 2; }
     $if (str_eq(op, "fadd") || str_eq(op, "fsub") || str_eq(op, "fmul") || str_eq(op, "fdiv") || str_eq(op, "frem") || str_eq(op, "fma") || str_eq(op, "fneg")
-        || str_eq(op, "fabs") || str_eq(op, "fsqrt") || str_eq(op, "fcvt")) { $ret 3; }
+        || str_eq(op, "fabs") || str_eq(op, "fsqrt") || str_eq(op, "fcvt") || str_eq(op, "fcmp")) { $ret 3; }
     $if (str_eq(op, "trunc") || str_eq(op, "zext") || str_eq(op, "sext") || str_eq(op, "fptoui") || str_eq(op, "fptosi") || str_eq(op, "uitofp") || str_eq(op, "sitofp")
         || str_eq(op, "bitcast") || str_eq(op, "ptrtoint") || str_eq(op, "inttoptr")) { $ret 4; }
     $if (str_eq(op, "load") || str_eq(op, "store") || str_eq(op, "gep") || str_eq(op, "memcpy") || str_eq(op, "memmove") || str_eq(op, "memset") || str_eq(op, "alloca")
@@ -41,13 +43,38 @@ $fn:"vir_op_group"(str op) -> int64 {
     $if (str_eq(op, "br") || str_eq(op, "switch") || str_eq(op, "term.ret") || str_eq(op, "term.unreachable") || str_eq(op, "call") || str_eq(op, "invoke")
         || str_eq(op, "tailcall") || str_eq(op, "resume")) { $ret 7; }
     $if (str_eq(op, "vec.splat") || str_eq(op, "vec.extract") || str_eq(op, "vec.insert") || str_eq(op, "vec.shuffle") || str_eq(op, "vec.reduce") || str_eq(op, "vec.gather")
-        || str_eq(op, "vec.scatter") || str_eq(op, "vec.select")) { $ret 8; }
+        || str_eq(op, "vec.scatter") || str_eq(op, "vec.select") || str_eq(op, "vec.maskedload") || str_eq(op, "vec.maskedstore")) { $ret 8; }
     $if (str_eq(op, "ct.select") || str_eq(op, "mem.wipe") || str_eq(op, "stmac.step") || str_eq(op, "chan.send") || str_eq(op, "chan.recv") || str_eq(op, "routine.spawn")
         || str_eq(op, "routine.yield")) { $ret 9; }
     $if (str_eq(op, "dbg.value") || str_eq(op, "dbg.declare")) { $ret 10; }
     $ret -1;
 }
 
+# domain families (doc 3.4 Domain row): buf.*, tc.*, cache.*, async.*, intr.*, vmem.* (vmem.alloc itself is a memory root)
+$fn:"vir_domain_prefix"(str op) -> int64 {
+    $if (op.len > 4 && str_starts_with(op, "buf.")) { $ret 9; }
+    $if (op.len > 3 && str_starts_with(op, "tc.")) { $ret 9; }
+    $if (op.len > 6 && str_starts_with(op, "cache.")) { $ret 9; }
+    $if (op.len > 6 && str_starts_with(op, "async.")) { $ret 9; }
+    $if (op.len > 5 && str_starts_with(op, "intr.")) { $ret 9; }
+    $if (op.len > 5 && str_starts_with(op, "vmem.")) { $ret 9; }
+    $ret -1;
+}
+# group of a mnemonic: an exact root, a root with dotted flag or predicate suffixes (add.nsw, fcmp.oeq, vec.reduce.add, atomic.rmw.add, fence.seqcst), or a domain family; -1 when unknown
+$fn:"vir_op_group"(str op) -> int64 {
+    $var: str s <- op;
+    $var: int64 g <- vir_op_root_group(s);
+    $var: uint64 k <- 0;
+    $while (g < 0) {
+        k <- s.len;
+        $while (k > 0 && s[k - 1] != 46) { k -= 1; }
+        $if (k <= 1 || k == s.len) { $break; }
+        s <- s[0:k - 1];
+        g <- vir_op_root_group(s);
+    }
+    $if (g < 0) { g <- vir_domain_prefix(op); }
+    $ret g;
+}
 $fn:"vir_file_kind"(str ext) -> int64 {
     $if (str_eq(ext, "vir")) { $ret 0; }
     $if (str_eq(ext, "virb")) { $ret 1; }

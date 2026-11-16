@@ -1,6 +1,6 @@
 # execution engine: status
 
-Rigorous tests still to write: vote tables over all patterns, watermark hysteresis sequences, migrate cost table against the doc design points, ladder events, control registry sweep.
+Rigorous tests: written (tests/engines/execution/rigorous_*: known answers, tables, seeded differential runs, mutation.sh); remaining gaps are the blocked rows below.
 
 | Section | Status | Notes |
 | :-- | :-- | :-- |

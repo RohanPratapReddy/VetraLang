@@ -1,6 +1,6 @@
 # hw_control engine: status
 
-Rigorous tests still to write: every table against its document section, every state machine transition pair, boundary values of each check, hostile inputs.
+Rigorous tests: written (tests/engines/hw_control/rigorous_*: known answers, tables, seeded differential runs, mutation.sh); remaining gaps are the blocked rows below.
 
 | Section | Status | Notes |
 | :-- | :-- | :-- |

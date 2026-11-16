@@ -13,3 +13,5 @@
 | 7.4 CRDTs | subset | G counter, PN counter, LWW register, OR-set, SWIM member merge (crdt.vtra); no delta CRDTs, no sequence types |
 | gossip | subset | generic push-pull rounds with merge closures and anti-entropy convergence loop (level nine); no SWIM probe loop (dist_gossip_swim_run stub), no transport |
 | 1-3 sockets, streams, DPDK, XDP, RDMA verbs, QUIC, 4 traffic controller, 6 netpoller | blocked | stubs answer ERR_DIST_NOT_IMPLEMENTED (dist_raft_node_run needs timers and RPC) |
+
+Rigorous tests (tests/engines/distributed): Raft log, vote, commit, apply and snapshot against a Python model over operation streams, consensus rules, Paxos safety over random reachability masks, HLC and vector clocks, jump hash against the published float formula, rendezvous and ring placement, CRDT semilattice laws (exhaustive for SWIM), OR-set convergence, gossip, phi accrual against Python math, mutation_check.sh.

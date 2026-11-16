@@ -1,0 +1,46 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sd::devtools_firmware;
+$import: $sd::devtools;
+$buf[uint8:80] data;
+$static: uint64 rs <- 41;
+$fn:"rnd"() -> uint64 { rs <- (rs * 48271) % 2147483647; $ret rs; }
+$fn:"b2u"(bool b) -> uint64 { $if (b) { $ret 1; } $ret 0; }
+$fn:"pll"(uint64 in_hz, uint64 target) -> int64 {
+    $var: uint64 m <- 0; $var: uint64 n <- 0; $var: uint64 p <- 0; $var: uint64 o <- 0; $var: int64 r <- 0;
+    r <- fw_pll_solve(in_hz, target, &m, &n, &p);
+    $if (r != 0) { $ret r; }
+    o <- (in_hz // m * n) // p;
+    $if (o > target) { $ret (o - target) as int64; }
+    $ret (target - o) as int64;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 it <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0;
+    tk_init();
+    # Intel HEX record checksum and CRC-32 (IEEE) over random bytes
+    $while (it < 60) {
+        n <- rnd() % 70; i <- 0;
+        $while (i < n) { data[i] <- (rnd() % 256) as uint8; i += 1; }
+        tk_u64(fw_ihex_checksum(data[0:n])); tk_str(" "); tk_hex(fw_crc_thirty_two(data[0:n]), 8); tk_nl();
+        it += 1;
+    }
+    tk_hex(fw_crc_thirty_two("123456789"), 8); tk_str(" "); tk_hex(fw_crc_thirty_two(data[0:0]), 8); tk_nl();
+    # budget and region overlap, small values and the top of the address space
+    it <- 0;
+    $while (it < 40) {
+        a <- rnd() % 100; b <- rnd() % 100;
+        tk_i64(fw_budget_check(a, b)); tk_str(" ");
+        tk_u64(b2u(fw_regions_overlap(a, rnd() % 30, b, rnd() % 30))); tk_nl();
+        it += 1;
+    }
+    tk_u64(b2u(fw_regions_overlap(0xFFFFFFFFFFFFF000, 0x1000, 0xFFFFFFFFFFFFF800, 0x100))); tk_str(" ");
+    tk_u64(b2u(fw_regions_overlap(0xFFFFFFFFFFFFF800, 0x100, 0xFFFFFFFFFFFFF000, 0x1000))); tk_str(" ");
+    tk_u64(b2u(fw_regions_overlap(0x1000, 0xFFFFFFFFFFFFF000, 0x2000, 0x10))); tk_str(" ");
+    tk_u64(b2u(fw_regions_overlap(0x10, 0x10, 0x20, 0xFFFFFFFFFFFFFFFF))); tk_str(" ");
+    tk_u64(b2u(fw_regions_overlap(0x10, 0x10, 0x20, 0x10))); tk_nl();
+    # PLL: the achieved frequency error of the best (m, n, p); no solution when the input is too slow
+    tk_i64(pll(8000000, 168000000)); tk_str(" "); tk_i64(pll(12000000, 48000000)); tk_str(" "); tk_i64(pll(25000000, 100000000)); tk_str(" ");
+    tk_i64(pll(16000000, 216000000)); tk_str(" "); tk_i64(pll(8000000, 123456789)); tk_str(" "); tk_i64(pll(1000, 48000000)); tk_str(" "); tk_i64(pll(8000000, 1000000000)); tk_str(" ");
+    tk_i64(pll(8000000, 0)); tk_nl();
+    $ret tk_finish();
+}

@@ -62,7 +62,7 @@ $fn:"net_wheel_cancel"(&[uint64] w, uint64 t) -> int64 {
     w[tb + 3] <- 18446744073709551615; w[tb + 1] <- w[4]; w[4] <- t + 1; w[5] <- w[5] - 1;
     $ret NETE_OK;
 }
-# advance to new_now one tick at a time: cascade the higher levels whose slot boundary is crossed, fire level zero; ids of expired timers go to out (at most out.len); returns the count fired
+# advance to new_now one tick at a time: cascade the higher levels whose slot boundary is crossed, fire level zero; ids of expired timers go to out; returns the count fired. When out fills up the remaining expired timers stay scheduled and the clock stops one tick short: call again with the same new_now
 $fn:"net_wheel_advance"(&[uint64] w, uint64 new_now, &[uint64] out) -> uint64 {
     $var: uint64 size <- net_wheel_slots(w[2]); $var: uint64 fired <- 0; $var: uint64 l <- 0; $var: uint64 unit <- 1; $var: uint64 hp <- 0; $var: uint64 head <- 0; $var: uint64 nx <- 0; $var: uint64 tb <- 0; $var: uint64 tk <- 0;
     $while (w[0] < new_now) {
@@ -76,7 +76,12 @@ $fn:"net_wheel_advance"(&[uint64] w, uint64 new_now, &[uint64] out) -> uint64 {
         hp <- NET_WHEEL_HEADER + tk % size; head <- w[hp]; w[hp] <- 0;
         $while (head != 0) {
             tb <- net_wheel_tbase(w, head - 1); nx <- w[tb + 1];
-            $if (fired < out.len) { out[fired] <- w[tb + 3]; fired += 1; }
+            $if (fired >= out.len) {
+                # out is full: leave the rest of the slot linked and repeat this tick on the next call
+                w[tb + 2] <- 0; w[hp] <- head; w[0] <- tk - 1;
+                $ret fired;
+            }
+            out[fired] <- w[tb + 3]; fired += 1;
             w[tb + 3] <- 18446744073709551615; w[tb + 1] <- w[4]; w[4] <- head; w[5] <- w[5] - 1;
             head <- nx;
         }

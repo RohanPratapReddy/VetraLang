@@ -3,9 +3,10 @@ $lang: 6;
 $import: ./errors;
 $import: ./parse;
 $import: ./layout;
+# a failed write leaves *n past the buffer end so every later write fails too and the final status reports the overflow
 $fn:"fpe_out_str"(&[uint8] o, &uint64 n, str t) -> int64 {
     $var: uint64 i <- 0;
-    $if (*n + t.len > o.len) { $ret ERR_FPE_INPUT_TOO_LARGE; }
+    $if (*n + t.len > o.len) { *n <- o.len + 1; $ret ERR_FPE_INPUT_TOO_LARGE; }
     $while (i < t.len) { o[*n + i] <- t[i]; i += 1; }
     *n <- *n + t.len;
     $ret FPE_OK;
@@ -14,7 +15,7 @@ $fn:"fpe_out_num"(&[uint8] o, &uint64 n, uint64 v) -> int64 {
     $var: uint64 d <- 1; $var: uint64 t <- v;
     $while (t >= 10) { d <- d * 10; t <- t // 10; }
     $while (d > 0) {
-        $if (*n >= o.len) { $ret ERR_FPE_INPUT_TOO_LARGE; }
+        $if (*n >= o.len) { *n <- o.len + 1; $ret ERR_FPE_INPUT_TOO_LARGE; }
         o[*n] <- ('0' + (v // d) % 10) as uint8; *n <- *n + 1; d <- d // 10;
     }
     $ret FPE_OK;
@@ -28,7 +29,7 @@ $fn:"fpe_out_text"(&[uint8] o, &uint64 n, &[uint8] s, uint64 off, uint64 len, ui
         $else { $if (svg == 1 && c == '>') { st <- fpe_out_str(o, n, "&gt;"); }
         $else { $if (svg == 1 && c == '&') { st <- fpe_out_str(o, n, "&amp;"); }
         $else { $if (svg == 0 && c == '"') { st <- fpe_out_str(o, n, "\\\""); }
-        $else { $if (*n >= o.len) { $ret ERR_FPE_INPUT_TOO_LARGE; } o[*n] <- c as uint8; *n <- *n + 1; } } } }
+        $else { $if (*n >= o.len) { *n <- o.len + 1; $ret ERR_FPE_INPUT_TOO_LARGE; } o[*n] <- c as uint8; *n <- *n + 1; } } } }
         $if (st != FPE_OK) { $ret st; }
         i += 1;
     }

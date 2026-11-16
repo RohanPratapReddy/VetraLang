@@ -18,12 +18,19 @@ $fn:"net_ieq"(&[uint8] s, uint64 at, uint64 n, str w) -> bool {
     $while (i < n) { $if (net_lower(s[at + i] as uint64) != (w[i] as uint64)) { $ret false; } i += 1; }
     $ret true;
 }
+# methods are case sensitive (RFC 9110 9.1)
+$fn:"net_exact"(&[uint8] s, uint64 at, uint64 n, str w) -> bool {
+    $var: uint64 i <- 0;
+    $if (n != w.len) { $ret false; }
+    $while (i < n) { $if ((s[at + i] as uint64) != (w[i] as uint64)) { $ret false; } i += 1; }
+    $ret true;
+}
 $fn:"net_method_id"(&[uint8] s, uint64 at, uint64 n) -> uint64 {
-    $if (net_ieq(s, at, n, "get") && s[at] == 'G') { $ret 1; } $if (n == 4 && s[at] == 'H' && net_ieq(s, at, n, "head")) { $ret 2; }
-    $if (n == 4 && s[at] == 'P' && net_ieq(s, at, n, "post")) { $ret 3; } $if (n == 3 && s[at] == 'P' && net_ieq(s, at, n, "put")) { $ret 4; }
-    $if (n == 6 && s[at] == 'D' && net_ieq(s, at, n, "delete")) { $ret 5; } $if (n == 7 && s[at] == 'C' && net_ieq(s, at, n, "connect")) { $ret 6; }
-    $if (n == 7 && s[at] == 'O' && net_ieq(s, at, n, "options")) { $ret 7; } $if (n == 5 && s[at] == 'T' && net_ieq(s, at, n, "trace")) { $ret 8; }
-    $if (n == 5 && s[at] == 'P' && net_ieq(s, at, n, "patch")) { $ret 9; }
+    $if (net_exact(s, at, n, "GET")) { $ret 1; } $if (net_exact(s, at, n, "HEAD")) { $ret 2; }
+    $if (net_exact(s, at, n, "POST")) { $ret 3; } $if (net_exact(s, at, n, "PUT")) { $ret 4; }
+    $if (net_exact(s, at, n, "DELETE")) { $ret 5; } $if (net_exact(s, at, n, "CONNECT")) { $ret 6; }
+    $if (net_exact(s, at, n, "OPTIONS")) { $ret 7; } $if (net_exact(s, at, n, "TRACE")) { $ret 8; }
+    $if (net_exact(s, at, n, "PATCH")) { $ret 9; }
     $ret 0;
 }
 # request line "METHOD SP target SP HTTP/1.x CRLF": method id, target span, minor version; strict CRLF, single spaces, limits
@@ -54,6 +61,7 @@ $fn:"net_http1_headers"(&[uint8] s, uint64 at, &uint64 kind, &uint64 clen, &uint
         $if (s[p] == ' ' || s[p] == 9 || s[p] == 10) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
         ls <- p; colon <- 0;
         $while (p < s.len && s[p] != 13 && s[p] != 10) { $if (s[p] == ':' && colon == 0) { colon <- p; } p += 1; }
+        $if (p - at > NET_MAX_HEADER_BYTES) { $ret ERR_NETE_HEADER_LIMIT_EXCEEDED; }
         $if (p + 1 >= s.len || s[p] != 13 || s[p + 1] != 10) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
         $if (colon == 0 || colon == ls) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
         j <- ls; $while (j < colon) { $if (!net_is_tchar(s[j] as uint64)) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; } j += 1; }
@@ -64,7 +72,11 @@ $fn:"net_http1_headers"(&[uint8] s, uint64 at, &uint64 kind, &uint64 clen, &uint
         $if (net_ieq(s, ls, colon - ls, "content-length")) {
             $if (ve == vs) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
             v <- 0; j <- vs;
-            $while (j < ve) { c <- s[j] as uint64; $if (c < '0' || c > '9') { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; } v <- v * 10 + (c - '0'); j += 1; }
+            $while (j < ve) {
+                c <- s[j] as uint64; $if (c < '0' || c > '9') { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+                $if (v > 1844674407370955161 || (v == 1844674407370955161 && c - '0' > 5)) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+                v <- v * 10 + (c - '0'); j += 1;
+            }
             $if (have_cl != 0 && v != *clen) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
             have_cl <- 1; *clen <- v;
         }

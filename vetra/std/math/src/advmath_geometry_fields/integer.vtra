@@ -60,7 +60,11 @@ $fn:"geo_convex_hull"(&[int64] xs, &[int64] ys, int64 n, &[int64] hull, &[int64]
         $while (j >= 0 && geo_less(xs, ys, t, order[j])) { order[j + 1] <- order[j]; j <- j - 1; }
         order[j + 1] <- t; i <- i + 1;
     }
-    $if (n < 3) { i <- 0; $while (i < n) { hull[i] <- order[i]; i <- i + 1; } $ret n; }
+    $if (n < 3) {
+        i <- 0; $while (i < n) { hull[i] <- order[i]; i <- i + 1; }
+        $if (n == 2 && xs[order[0]] == xs[order[1]] && ys[order[0]] == ys[order[1]]) { $ret 1; }
+        $ret n;
+    }
     i <- 0;
     $while (i < n) {
         $while (k >= 2 && geo_orient2d(xs[hull[k - 2]], ys[hull[k - 2]], xs[hull[k - 1]], ys[hull[k - 1]], xs[order[i]], ys[order[i]]) <= 0) { k <- k - 1; }
@@ -72,6 +76,7 @@ $fn:"geo_convex_hull"(&[int64] xs, &[int64] ys, int64 n, &[int64] hull, &[int64]
         $while (k >= lower && geo_orient2d(xs[hull[k - 2]], ys[hull[k - 2]], xs[hull[k - 1]], ys[hull[k - 1]], xs[order[i]], ys[order[i]]) <= 0) { k <- k - 1; }
         hull[k] <- order[i]; k <- k + 1; i <- i - 1;
     }
+    $if (k == 3 && xs[hull[0]] == xs[hull[1]] && ys[hull[0]] == ys[hull[1]]) { $ret 1; }
     $ret k - 1;
 }
 

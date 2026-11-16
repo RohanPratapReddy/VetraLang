@@ -4,16 +4,15 @@ $import: ./errors;
 
 # area of the intersection of two rects (x y w h)
 $fn:"gui_rect_overlap"(uint64 ax, uint64 ay, uint64 aw, uint64 ah, uint64 bx, uint64 by, uint64 bw, uint64 bh) -> uint64 {
-    $var: uint64 x0 <- ax; $var: uint64 y0 <- ay; $var: uint64 x1 <- ax + aw; $var: uint64 y1 <- ay + ah;
+    $var: uint64 x0 <- ax; $var: uint64 y0 <- ay; $var: uint64 w <- 0; $var: uint64 h <- 0; $var: uint64 w2 <- 0; $var: uint64 h2 <- 0;
     $if (bx > x0) { x0 <- bx; }
     $if (by > y0) { y0 <- by; }
-    $if (bx + bw < x1) { x1 <- bx + bw; }
-    $if (by + bh < y1) { y1 <- by + bh; }
-    $if (x1 <= x0 || y1 <= y0) { $ret 0; }
-    $ret (x1 - x0) * (y1 - y0);
+    $if (x0 - ax >= aw || x0 - bx >= bw || y0 - ay >= ah || y0 - by >= bh) { $ret 0; }
+    w <- aw - (x0 - ax); w2 <- bw - (x0 - bx); $if (w2 < w) { w <- w2; }
+    h <- ah - (y0 - ay); h2 <- bh - (y0 - by); $if (h2 < h) { h <- h2; }
+    $ret w * h;
 }
 
-# overdraw factor in hundredths: sum of rect areas * 100 // screen area (rects as x y w h quadruples)
 $fn:"gui_overdraw_percent"(&[uint64] rects, uint64 screen_w, uint64 screen_h) -> uint64 {
     $var: uint64 i <- 0; $var: uint64 sum <- 0;
     $if (screen_w == 0 || screen_h == 0) { $ret 0; }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # gen_rigorous.sh [--check] : writes the rigorous_*.vtra units of this suite (fixed seeds, deterministic); with --check compares them with the files on disk.
 # Every call line has the shape  tk_u64(f(args)); tk_nl();  (a bool result is wrapped in b2u). The expectations are written by an independent oracle, not by this script.
-# Spec line: NAME RESULT(u|i|b) COUNT ARGKIND...   ARGKIND: u8 u16 u32 u64 s:MAX c:v1,v2,...   (edge values are mixed into the random ones)
+# Spec line: NAME RESULT(u|i|b) COUNT ARGKIND...   ARGKIND: u8 u16 u32 u64 s:MAX r:LO:HI c:v1,v2,...   (edge values are mixed into the random ones)
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=$HERE
 [ "$1" = "--check" ] && { OUT=$(mktemp -d "${TMPDIR:-/tmp}/genrig.XXXXXX") || exit 99; trap 'rm -rf "$OUT"' EXIT; CHECK=1; }
@@ -17,6 +17,7 @@ function pick(k,   e, n, a, c, v) {
     if (k == "u32") { if (c == 0) { split("0x0 0x1 0xFFFF 0x10000 0x7FFFFFFF 0x80000000 0xFFFFFFFF", a, " "); return a[1 + nxt() % 7] } return hexn(2) }
     if (k == "u64") { if (c == 0) { split("0x0 0x1 0xFFF 0x1000 0x7FFFFFFFFFFFFFFF 0x8000000000000000 0xFFFFFFFFFFFFFFFF 0xFFFFFFFFFFFFFFFE 0xFFFFFFFFFFFFF000", a, " "); return a[1 + nxt() % 9] } return hexn(4) }
     if (substr(k, 1, 2) == "s:") { return nxt() % (substr(k, 3) + 1) }
+    if (substr(k, 1, 2) == "r:") { split(substr(k, 3), a, ":"); return a[1] + nxt() % (a[2] - a[1] + 1) }
     if (substr(k, 1, 2) == "c:") { n = split(substr(k, 3), a, ","); return a[1 + nxt() % n] }
 }
 BEGIN { x = seed; print "$lang: 9;"; print "$import: $tk::testkit;"; print "$import: $stdlib::" mod ";"

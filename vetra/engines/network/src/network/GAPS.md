@@ -13,3 +13,5 @@
 | 3 reactor, sockets | subset | sim.vtra simulated loopback stream sockets and readiness poll over a slab (net_socket_*, net_reactor_poll); net_reactor_open stays a stub because it would open a real descriptor |
 | SSRF policy, decompression bomb and flood budgets | subset | IPv4 only |
 | SwissTable pool, DOM arena, cuckoo filter, 9 socket options, 10 TLS, 11.3 H3, 12 QUIC, 13 DNS, proxies, WebSocket, DMA, bpf | blocked | stubs answer ERR_NETE_NOT_IMPLEMENTED (real sockets, rings, crypto) |
+
+Rigorous tests (tests/engines/network): HTTP/1.1 request line, headers, chunk size, chunked decode (every prefix of a valid body is partial) and response line against a Python reference with mutated inputs, HTTP/2 frame header and HPACK integers with independent encoders, SSRF policy against Python ipaddress, backend chain, timing wheel against a Python model (exact fire tick, deferral when the output array is small), simulated sockets against a Python model, congestion and token bucket models, mutation_check.sh. Known limit: a wheel advance with a zero length output array makes no progress.

@@ -42,7 +42,11 @@ $fn:"kernel_page_size_bytes"(uint64 kind) -> uint64 {
 }
 $fn:"kernel_page_align_down"(uint64 a) -> uint64 { $ret a & 0xFFFFFFFFFFFFF000; }
 $fn:"kernel_page_align_up"(uint64 a) -> uint64 { $ret (a + 4095) & 0xFFFFFFFFFFFFF000; }
-$fn:"kernel_pages_for"(uint64 bytes) -> uint64 { $ret (bytes + 4095) // 4096; }
+$fn:"kernel_pages_for"(uint64 bytes) -> uint64 {
+    $var: uint64 n <- bytes // 4096;
+    $if (bytes % 4096 != 0) { n += 1; }
+    $ret n;
+}
 # x86-64 page table entry from fields
 $fn:"kernel_pte_encode"(uint64 frame, bool present, bool writable, bool user, bool write_through, bool cache_disabled, bool execute_disable) -> uint64 {
     $var: uint64 e <- frame & KERNEL_PTE_ADDR_MASK;

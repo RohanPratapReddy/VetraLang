@@ -15,3 +15,5 @@
 | 10 optimizer cost | subset | float64 unit costs, scan and join choice, histogram range selectivity; no join ordering search, no statistics collection |
 | 11.2 SQL type sizes | subset | fixed-size types only |
 | 10 SQL parser, executor, 11 wire protocols, 7 async I/O, group commit, WAL flush, recovery, checkpoint, 2PC, graph traversal | blocked | stubs dbe_open ... dbe_prepare_transaction answer ERR_DBE_NOT_IMPLEMENTED |
+
+Rigorous tests (tests/engines/database): page and WAL layout with independent CRC32C vectors and bit flip fuzz, B+tree, LSM, version store and buffer pool against Python models over fixed-seed operation streams, wait-for graph closure, lock matrix against the PostgreSQL table, float cost model against Python math (the ln and log2 series are accurate to about 2e-7), mutation_check.sh.

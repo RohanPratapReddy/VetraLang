@@ -20,9 +20,9 @@ $fn:"zk_bits_check"(uint64 n) -> int64 {
 }
 # range proof statement: value must fit in n bits
 $fn:"zk_range_fits"(uint64 v, uint64 n) -> bool { $if (n >= 64) { $ret true; } $var: uint64 lim <- 1; $var: uint64 i <- 0; $while (i < n) { lim *= 2; i += 1; } $ret v < lim; }
-# threshold t of n parties: 2 <= n, 1 <= t <= n
+# threshold t of n parties: 2 <= n <= 65535, 1 <= t <= n
 $fn:"zk_threshold_check"(uint64 t, uint64 n) -> int64 {
-    $if (n < 2) { $ret ERR_MPC_PARTY_COUNT_INVALID; }
+    $if (n < 2 || n > 65535) { $ret ERR_MPC_PARTY_COUNT_INVALID; }
     $if (t < 1 || t > n) { $ret ERR_MPC_THRESHOLD_INVALID; }
     $ret 0;
 }

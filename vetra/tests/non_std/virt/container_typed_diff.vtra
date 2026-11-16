@@ -1,0 +1,69 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $ns::virt_container;
+$buf[uint8:256] bb;
+$buf[uint8:256] ob;
+$buf[uint64:24] mp;
+$fn:"ld"(&[uint8] b, str hex) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < hex.len) { b[i] <- ((tk_hexval(hex[i * 2] as uint64) <&s 4) | tk_hexval(hex[i * 2 + 1] as uint64)) as uint8; i += 1; }
+    $ret hex.len // 2;
+}
+$struct: MockRt { int64 id; uint64 fail; }
+$impl: CtRuntime for MockRt {
+    $fn:"ctr_create"(&Self self, uint64 mask) -> Result[int64, int64] { $if (self.fail == 1) { $ret Result[int64, int64]::Err(ERR_CONTAINER_UNSHARE_FAILED); } self.id <- self.id + 1; $ret Result[int64, int64]::Ok(self.id); }
+    $fn:"ctr_start"(&Self self, int64 id) -> int64 { $if (self.fail == 2) { $ret ERR_CONTAINER_EXEC_FAILED; } $ret 0; }
+    $fn:"ctr_stop"(&Self self, int64 id) -> int64 { $ret 0; }
+}
+$fn:"show"(Result[int64, int64] r) -> int64 {
+    $match: r { Result[int64, int64]::Ok(v) => { $ret v; }, Result[int64, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+
+$fn:"main"() -> int64 {
+    $var: MockRt m; $var: HostRuntime hr;
+    tk_init();
+    m.id <- 0;
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 0; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 1; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 20; mp[4] <- 1000; mp[5] <- 10; m.fail <- 1; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 20; mp[4] <- 1000; mp[5] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 0; m.fail <- 1; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 5; mp[4] <- 2000; mp[5] <- 10; m.fail <- 2; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 20; mp[4] <- 1000; mp[5] <- 10; m.fail <- 1; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 0; m.fail <- 1; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 2; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/r"))); tk_nl();
+    m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 0, "r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 2; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/"))); tk_nl();
+    m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 0, "/r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 2; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/a/../b"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/a/../b"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 2; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/a/../b"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 1; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 5; mp[4] <- 2000; mp[5] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 20; mp[4] <- 1000; mp[5] <- 10; m.fail <- 1; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 20; mp[4] <- 1000; mp[5] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 2; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/a/../b"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 0; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/a/../b"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 0; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 5; mp[4] <- 2000; mp[5] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 5; mp[4] <- 2000; mp[5] <- 10; m.fail <- 2; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/a/../b"))); tk_nl();
+    m.fail <- 1; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 0, "/a/../b"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; m.fail <- 2; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 20; mp[4] <- 1000; mp[5] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 5; mp[4] <- 2000; mp[5] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/r"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 20; mp[4] <- 1000; mp[5] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/a/../b"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 20; mp[4] <- 1000; mp[5] <- 10; m.fail <- 2; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/a/../b"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 5; mp[4] <- 2000; mp[5] <- 10; m.fail <- 1; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/"))); tk_nl();
+    m.fail <- 1; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 0, "/"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 20; mp[4] <- 1000; mp[5] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/a/../b"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 0; m.fail <- 2; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 1, "/"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 20; mp[4] <- 1000; mp[5] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/a/../b"))); tk_nl();
+    mp[0] <- 0; mp[1] <- 1000; mp[2] <- 10; mp[3] <- 5; mp[4] <- 2000; mp[5] <- 10; m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 2, "/"))); tk_nl();
+    m.fail <- 0; tk_i64(show(ct_launch[MockRt](&m, 1, mp[0:24], 0, "/"))); tk_nl();
+    tk_i64(show(ct_launch[HostRuntime](&hr, 1, mp[0:24], 0, "/r"))); tk_nl();
+    $ret tk_finish();
+}

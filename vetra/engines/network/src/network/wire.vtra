@@ -8,11 +8,24 @@ $fn:"net_http1_response_line"(&[uint8] s, &uint64 minor, &uint64 status, &uint64
     $if (s.len < 14 || !net_ieq(s, 0, 7, "http/1.") || s[8] != ' ') { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
     $if (s[7] != '0' && s[7] != '1') { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
     $while (i < 12) { c <- s[i] as uint64; $if (c < '0' || c > '9') { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; } code <- code * 10 + c - '0'; i += 1; }
+    $if (s[12] != ' ' && s[12] != 13) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
     $if (code < 100 || code > 599) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
     $while (i < s.len && s[i] != 13) { $if (s[i] == 10) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; } i += 1; }
     $if (i + 1 >= s.len || s[i + 1] != 10) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
     *minor <- (s[7] as uint64) - '0'; *status <- code; *next <- i + 2;
     $ret NETE_OK;
+}
+# true when src[p..] could still grow into a valid chunk size line: hex digits, an optional extension, an optional final CR
+$fn:"net_chunk_line_prefix"(&[uint8] src, uint64 p) -> bool {
+    $var: uint64 i <- p; $var: uint64 c <- 0;
+    $while (i < src.len) {
+        c <- src[i] as uint64;
+        $if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { i += 1; $continue; }
+        $break;
+    }
+    $if (i < src.len && src[i] == ';') { $while (i < src.len && src[i] != 13) { i += 1; } }
+    $if (i < src.len && src[i] == 13) { i += 1; }
+    $ret i == src.len;
 }
 # decode a chunked body starting at at into dst; trailer lines (token ":" value) are validated and skipped. out_len is the body length, end the offset after the final CRLF.
 # ERR_NETE_PARTIAL_WRITE when the input ends early, ERR_NETE_HEADER_LIMIT_EXCEEDED when dst is too small
@@ -21,7 +34,7 @@ $fn:"net_chunk_decode"(&[uint8] src, uint64 at, &[uint8] dst, &uint64 out_len, &
     $while (true) {
         $if (p >= src.len) { $ret ERR_NETE_PARTIAL_WRITE; }
         st <- net_chunk_size(src, p, &size, &nx);
-        $if (st != NETE_OK) { $if (st == ERR_NETE_HTTP_SMUGGLING_REJECTED && src.len - p < 8 && nx == 0) { $ret ERR_NETE_PARTIAL_WRITE; } $ret st; }
+        $if (st != NETE_OK) { $if (st == ERR_NETE_HTTP_SMUGGLING_REJECTED && net_chunk_line_prefix(src, p)) { $ret ERR_NETE_PARTIAL_WRITE; } $ret st; }
         p <- nx;
         $if (size == 0) { $break; }
         $if (p + size + 2 > src.len) { $ret ERR_NETE_PARTIAL_WRITE; }
@@ -36,7 +49,8 @@ $fn:"net_chunk_decode"(&[uint8] src, uint64 at, &[uint8] dst, &uint64 out_len, &
         $if (src[p] == 13 && src[p + 1] == 10) { p += 2; $break; }
         ls <- p; colon <- 0;
         $while (p < src.len && src[p] != 13) { $if (src[p] == ':' && colon == 0) { colon <- p; } $if (colon == 0 && !net_is_tchar(src[p] as uint64)) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; } p += 1; }
-        $if (colon == ls || colon == 0 || p + 1 >= src.len || src[p + 1] != 10) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+        $if (p + 1 >= src.len) { $ret ERR_NETE_PARTIAL_WRITE; }
+        $if (colon == ls || colon == 0 || src[p + 1] != 10) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
         p += 2;
     }
     *out_len <- o; *end <- p;

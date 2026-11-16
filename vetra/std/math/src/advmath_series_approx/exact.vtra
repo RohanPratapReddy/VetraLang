@@ -31,6 +31,7 @@ $fn:"ser_bernoulli"(int64 n, &Rat out) -> int64 {
         m <- m + 1;
     }
     out.num <- ser_bn_num[0]; out.den <- ser_bn_den[0];
+    $if (n == 1) { out.num <- -1; out.den <- 2; }
     $ret ADV_OK;
 }
 
@@ -186,8 +187,9 @@ $fn:"ser_cf_expand"(Rat r, &[int64] terms, &int64 n) -> int64 {
 }
 
 $fn:"ser_cf_eval"(&[int64] terms, int64 n, &Rat out) -> int64 {
-    $var: Rat r <- rat_from_int(terms[n - 1]); $var: int64 i <- n - 2; $var: Rat inv; $var: Rat t;
-    $if (n <= 0) { $ret ADV_E_ARGUMENT; }
+    $var: Rat r; $var: int64 i <- n - 2; $var: Rat inv; $var: Rat t;
+    $if (n <= 0 || terms.len < n) { $ret ADV_E_ARGUMENT; }
+    r <- rat_from_int(terms[n - 1]);
     $while (i >= 0) {
         $if (rat_div(rat_from_int(1), r, &inv) != 0) { $ret ADV_E_DOMAIN; }
         $if (rat_add(rat_from_int(terms[i]), inv, &t) != 0) { $ret ADV_E_OVERFLOW; }

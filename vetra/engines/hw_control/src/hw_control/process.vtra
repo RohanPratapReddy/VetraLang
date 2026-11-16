@@ -56,7 +56,7 @@ $fn:"proc_decl_check"(&ProcDecl d) -> int64 {
 $fn:"proc_control"(uint64 state, uint64 control, uint64 ckpt_enable, &uint64 next) -> int64 {
     $if (control == PC_START && (state == PS_CREATED || state == PS_PAUSED)) { *next <- PS_RUNNING; $ret 0; }
     $if (control == PC_PAUSE && state == PS_RUNNING) { *next <- PS_PAUSED; $ret 0; }
-    $if (control == PC_RESTART && state != PS_CREATED && state != PS_CHECKPOINTED) { *next <- PS_RUNNING; $ret 0; }
+    $if (control == PC_RESTART && (state == PS_RUNNING || state == PS_PAUSED || state == PS_EXITED || state == PS_FAILED)) { *next <- PS_RUNNING; $ret 0; }
     $if (control == PC_CHECKPOINT && (state == PS_RUNNING || state == PS_PAUSED)) {
         $if (ckpt_enable == 0) { $ret ERR_PROC_CHECKPOINT_UNSUPPORTED; }
         *next <- PS_CHECKPOINTED; $ret 0;

@@ -1,0 +1,44 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $ns::sys_cluster;
+$buf[uint8:64] bb;
+$buf[uint8:64] ob;
+$buf[uint64:4096] pts;
+$buf[uint64:4096] own;
+$buf[uint64:16] outn;
+$buf[uint64:16] nodes;
+$fn:"ld"(&[uint8] b, str hex) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < hex.len) { b[i] <- ((tk_hexval(hex[i * 2] as uint64) <&s 4) | tk_hexval(hex[i * 2 + 1] as uint64)) as uint8; i += 1; }
+    $ret hex.len // 2;
+}
+
+$fn:"main"() -> int64 {
+    $var: ClRing rg; $var: uint64 n <- 0; $var: uint64 x <- 0; $var: uint64 got <- 0; $var: uint64 k <- 0;
+    tk_init();
+    cl_ring_init(&rg, pts[0:1500], own[0:1500], 64, 12345);
+    tk_i64(cl_ring_add(&rg, 1, 100)); tk_str(" "); tk_u64(rg.count); tk_nl();
+    tk_i64(cl_ring_add(&rg, 2, 100)); tk_str(" "); tk_u64(rg.count); tk_nl();
+    tk_i64(cl_ring_add(&rg, 3, 100)); tk_str(" "); tk_u64(rg.count); tk_nl();
+    tk_i64(cl_ring_add(&rg, 4, 100)); tk_str(" "); tk_u64(rg.count); tk_nl();
+    k <- 0; $while (k < 16) { outn[k] <- 0; k += 1; } k <- 0; $while (k < 3000) { $var: uint64 j <- 0; $while (j < 8) { bb[j] <- ((k >&s (8 * j)) & 255) as uint8; j += 1; } cl_ring_lookup(&rg, bb[0:8], &x); outn[x] += 1; k += 1; } k <- 0; $while (k < 16) { $if (outn[k] != 0) { tk_u64(k); tk_str(":"); tk_u64(outn[k]); tk_str(" "); } k += 1; } tk_nl();
+    n <- ld(bb[0:64], "5710416a13d24ba70c11"); x <- 5; tk_i64(cl_ring_lookup(&rg, bb[0:n], &x)); tk_str(" "); tk_u64(x); tk_nl();
+    n <- ld(bb[0:64], "694f5d22b1079b"); x <- 5; tk_i64(cl_ring_lookup(&rg, bb[0:n], &x)); tk_str(" "); tk_u64(x); tk_nl();
+    n <- ld(bb[0:64], "a2"); x <- 5; tk_i64(cl_ring_lookup(&rg, bb[0:n], &x)); tk_str(" "); tk_u64(x); tk_nl();
+    n <- ld(bb[0:64], "ba269bf8de51"); x <- 5; tk_i64(cl_ring_lookup(&rg, bb[0:n], &x)); tk_str(" "); tk_u64(x); tk_nl();
+    n <- ld(bb[0:64], "373dcdb504fbc6e9e57fbf55"); x <- 5; tk_i64(cl_ring_lookup(&rg, bb[0:n], &x)); tk_str(" "); tk_u64(x); tk_nl();
+    n <- ld(bb[0:64], "447a724cfade10b9c7"); x <- 5; tk_i64(cl_ring_lookup(&rg, bb[0:n], &x)); tk_str(" "); tk_u64(x); tk_nl();
+    n <- ld(bb[0:64], "36714c5f"); got <- 9; tk_i64(cl_ring_replicas(&rg, bb[0:n], 5, outn[0:2], &got)); tk_str(" "); tk_u64(got); $for (z in outn[0:got]) { tk_str(" "); tk_u64(z); } tk_nl();
+    n <- ld(bb[0:64], "30f14dbb00824c"); got <- 9; tk_i64(cl_ring_replicas(&rg, bb[0:n], 2, outn[0:1], &got)); tk_str(" "); tk_u64(got); $for (z in outn[0:got]) { tk_str(" "); tk_u64(z); } tk_nl();
+    n <- ld(bb[0:64], "621da5983d2062"); got <- 9; tk_i64(cl_ring_replicas(&rg, bb[0:n], 3, outn[0:4], &got)); tk_str(" "); tk_u64(got); $for (z in outn[0:got]) { tk_str(" "); tk_u64(z); } tk_nl();
+    n <- ld(bb[0:64], "bf52ae13"); got <- 9; tk_i64(cl_ring_replicas(&rg, bb[0:n], 1, outn[0:6], &got)); tk_str(" "); tk_u64(got); $for (z in outn[0:got]) { tk_str(" "); tk_u64(z); } tk_nl();
+    n <- ld(bb[0:64], "54"); got <- 9; tk_i64(cl_ring_replicas(&rg, bb[0:n], 4, outn[0:2], &got)); tk_str(" "); tk_u64(got); $for (z in outn[0:got]) { tk_str(" "); tk_u64(z); } tk_nl();
+    n <- ld(bb[0:64], "5d25"); got <- 9; tk_i64(cl_ring_replicas(&rg, bb[0:n], 4, outn[0:5], &got)); tk_str(" "); tk_u64(got); $for (z in outn[0:got]) { tk_str(" "); tk_u64(z); } tk_nl();
+    cl_ring_remove(&rg, 3); tk_u64(rg.count); tk_nl();
+    k <- 0; $while (k < 16) { outn[k] <- 0; k += 1; } k <- 0; $while (k < 3000) { $var: uint64 j <- 0; $while (j < 8) { bb[j] <- ((k >&s (8 * j)) & 255) as uint8; j += 1; } cl_ring_lookup(&rg, bb[0:8], &x); outn[x] += 1; k += 1; } k <- 0; $while (k < 16) { $if (outn[k] != 0) { tk_u64(k); tk_str(":"); tk_u64(outn[k]); tk_str(" "); } k += 1; } tk_nl();
+    tk_i64(cl_ring_add(&rg, 5, 100)); tk_str(" "); tk_u64(rg.count); tk_nl();
+    k <- 0; $while (k < 16) { outn[k] <- 0; k += 1; } k <- 0; $while (k < 3000) { $var: uint64 j <- 0; $while (j < 8) { bb[j] <- ((k >&s (8 * j)) & 255) as uint8; j += 1; } cl_ring_lookup(&rg, bb[0:8], &x); outn[x] += 1; k += 1; } k <- 0; $while (k < 16) { $if (outn[k] != 0) { tk_u64(k); tk_str(":"); tk_u64(outn[k]); tk_str(" "); } k += 1; } tk_nl();
+    tk_i64(cl_ring_add(&rg, 9, 300)); tk_str(" "); tk_u64(rg.count); tk_nl();
+    k <- 0; $while (k < 16) { outn[k] <- 0; k += 1; } k <- 0; $while (k < 3000) { $var: uint64 j <- 0; $while (j < 8) { bb[j] <- ((k >&s (8 * j)) & 255) as uint8; j += 1; } cl_ring_lookup(&rg, bb[0:8], &x); outn[x] += 1; k += 1; } k <- 0; $while (k < 16) { $if (outn[k] != 0) { tk_u64(k); tk_str(":"); tk_u64(outn[k]); tk_str(" "); } k += 1; } tk_nl();
+    $ret tk_finish();
+}

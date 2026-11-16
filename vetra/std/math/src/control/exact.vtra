@@ -54,13 +54,13 @@ $fn:"ctl_routh_stable"(&[int64] p, int64 np, &[int64] w, &[int64] w2) -> int64 {
     $var: int64 deg <- np - 1; $var: int64 cols <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 st <- 0;
     $var: Rat a; $var: Rat b; $var: Rat c; $var: Rat d; $var: Rat t1; $var: Rat t2; $var: Rat r;
     $var: int64 sgn <- 0;
-    $if (np < 2 || p[np - 1] == 0) { $ret ADV_E_ARGUMENT; }
+    $if (np < 2 || p[0] == 0) { $ret ADV_E_ARGUMENT; }
     cols <- (np + 1) // 2 + 1;
     $if (w.len < np * np || w2.len < np * np) { $ret ADV_E_LENGTH; }
     # rows hold numerators in w and denominators in w2, row r in [r * cols, (r + 1) * cols)
     $if (np * cols > w.len) { $ret ADV_E_LENGTH; }
     i <- 0; $while (i < np * cols) { w[i] <- 0; w2[i] <- 1; i <- i + 1; }
-    i <- 0; $while (i < np) { w[(i % 2) * cols + i // 2] <- p[deg - i]; i <- i + 1; }
+    i <- 0; $while (i < np) { w[(i % 2) * cols + i // 2] <- p[i]; i <- i + 1; }
     i <- 2;
     $while (i < np) {
         a.num <- w[(i - 2) * cols]; a.den <- w2[(i - 2) * cols];
@@ -89,22 +89,27 @@ $fn:"ctl_routh_stable"(&[int64] p, int64 np, &[int64] w, &[int64] w2) -> int64 {
     $ret ADV_OK;
 }
 
-# Schur-Cohn reduction of the Jury test: p low to high; stable iff |a0| < |an| at every reduction step
+# Schur-Cohn reduction of the Jury test: p low to high; stable iff |a0| < |an| at every reduction step, the reduced polynomial being
+# (an P(z) - a0 P*(z)) / z with P*(z) = z^n P(1/z): new[j] = an a[j+1] - a0 a[n-1-j]. Done in place on the pairs (j, n-1-j); tr keeps the old a[n-j].
 $fn:"ctl_jury_stable"(&[int64] p, int64 np, &[int64] w) -> int64 {
-    $var: int64 n <- np - 1; $var: int64 i <- 0; $var: int64 an <- 0; $var: int64 a0 <- 0; $var: int64 x <- 0; $var: int64 y <- 0;
+    $var: int64 n <- np - 1; $var: int64 i <- 0; $var: int64 an <- 0; $var: int64 a0 <- 0; $var: int64 j <- 0; $var: int64 k <- 0;
+    $var: int64 uj <- 0; $var: int64 uk <- 0; $var: int64 uj1 <- 0; $var: int64 tr <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 nj <- 0; $var: int64 nk <- 0;
     $if (np < 2 || w.len < np || p[np - 1] == 0) { $ret ADV_E_ARGUMENT; }
     $while (i < np) { w[i] <- p[i]; i <- i + 1; }
     $while (n > 0) {
         an <- w[n]; a0 <- w[0];
         $if (an < 0) { an <- 0 - an; } $if (a0 < 0) { a0 <- 0 - a0; }
         $if (a0 >= an) { $ret ADV_E_DOMAIN; }
-        i <- 0;
-        $while (i < n) {
-            $if (math_checked_mul_i64(w[n], w[i], &x) != 0 || math_checked_mul_i64(w[0], w[n - i], &y) != 0 || math_checked_sub_i64(x, y, &x) != 0) { $ret ADV_E_OVERFLOW; }
-            w[i] <- x; i <- i + 1;
+        an <- w[n]; a0 <- w[0]; tr <- w[n]; j <- 0;
+        $while (j <= n - 1 - j) {
+            k <- n - 1 - j; uj <- w[j]; uk <- w[k]; uj1 <- tr;
+            $if (j != k) { uj1 <- w[j + 1]; }
+            $if (math_checked_mul_i64(an, uj1, &x) != 0 || math_checked_mul_i64(a0, uk, &y) != 0 || math_checked_sub_i64(x, y, &nj) != 0) { $ret ADV_E_OVERFLOW; }
+            $if (math_checked_mul_i64(an, tr, &x) != 0 || math_checked_mul_i64(a0, uj, &y) != 0 || math_checked_sub_i64(x, y, &nk) != 0) { $ret ADV_E_OVERFLOW; }
+            tr <- uk; w[j] <- nj; w[k] <- nk;
+            j <- j + 1;
         }
         n <- n - 1;
-        $if (w[n] == 0 && n > 0) { $ret ADV_E_DOMAIN; }
     }
     $ret ADV_OK;
 }
@@ -179,8 +184,8 @@ $fn:"ctl_discretize_euler_fx"(&[int64] a, int64 n, int64 dt, &[int64] out) -> in
 $fn:"ctl_pid_step_fx"(&[int64] state, int64 kp, int64 ki, int64 kd, int64 dt, int64 err, &int64 out) -> int64 {
     $var: int64 deriv <- 0;
     $if (state.len < 2 || dt <= 0) { $ret ADV_E_ARGUMENT; }
+    $if (fx_div(err - state[1], dt, &deriv) != 0) { $ret ADV_E_OVERFLOW; }
     state[0] <- state[0] + fx_mul(err, dt);
-    fx_div(err - state[1], dt, &deriv);
     state[1] <- err;
     *out <- fx_mul(kp, err) + fx_mul(ki, state[0]) + fx_mul(kd, deriv);
     $ret ADV_OK;

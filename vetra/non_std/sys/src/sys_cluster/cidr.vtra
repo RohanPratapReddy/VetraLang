@@ -74,7 +74,7 @@ $fn:"cl_cidr_contains"(&ClCidr c, uint64 ip) -> uint64 {
 $fn:"cl_overlay_addr"(&ClCidr block, uint64 band_log2, uint64 band, uint64 n, &uint64 out) -> int64 {
     $var: uint64 span <- 1 <&s (32 - block.prefix_len);
     $var: uint64 size <- 1 <&s band_log2;
-    $if (band_log2 > 32 || n >= size || (band + 1) * size > span) { $ret ERR_CLUSTER_ADDRESS_BAND_EXHAUSTED; }
+    $if (band_log2 > 32 || n >= size || band >= span // size) { $ret ERR_CLUSTER_ADDRESS_BAND_EXHAUSTED; }
     *out <- block.network + band * size + n;
     $ret CLUSTER_OK;
 }

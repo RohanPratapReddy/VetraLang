@@ -3,7 +3,7 @@ $lang: 1;
 #   vsb_insn_put(&[uint8] out, uint64 at, uint64 code, uint64 jt, uint64 jf, uint64 k)   eight bytes: code u16, jt, jf, k u32, little endian
 #   vsb_compile_allow(&[uint8] out, uint64 arch, &[uint64] nrs ... ) is not available (no uint64 arrays): vsb_compile_begin / vsb_compile_nr / vsb_compile_end
 #   $struct:VsbProg { out n count }   n instructions written, count of allowed numbers expected
-#   vsb_compile_begin(&VsbProg p, &[uint8] out, uint64 arch, uint64 count) -> int64     arch check and number load (four instructions); _FILTER_TOO_LARGE over 4096 instructions
+#   vsb_compile_begin(&VsbProg p, &[uint8] out, uint64 arch, uint64 count) -> int64     arch check and number load (four instructions); _FILTER_TOO_LARGE over 4096 instructions or over 255 numbers (the jump to allow is an eight bit offset)
 #   vsb_compile_nr(&VsbProg p, uint64 nr) -> int64      jump to allow on a match; _INVALID_SYSCALL_NUMBER for the x32 bit 0x40000000 or a number over 0x7FFFFFFF
 #   vsb_compile_end(&VsbProg p) -> int64                default kill, then allow; returns the instruction count (the program is eight bytes each)
 #   vsb_cap_set / vsb_cap_clear / vsb_cap_has(uint64 mask, uint64 cap) -> uint64 or bool as 0 and 1; capabilities 0 .. 40
@@ -46,7 +46,7 @@ $fn:"vsb_insn_put"(&[uint8] out, uint64 at, uint64 code, uint64 jt, uint64 jf, u
 
 $fn:"vsb_compile_begin"(&VsbProg p, &[uint8] out, uint64 arch, uint64 count) -> int64 {
     $if (arch != VSB_ARCH_X86_64 && arch != VSB_ARCH_AARCH64) { $ret ERR_VIRT_SANDBOX_UNSUPPORTED_ARCH; }
-    $if (count + 6 > VSB_MAX_INSNS || out.len < (count + 6) * 8) { $ret ERR_VIRT_SANDBOX_FILTER_TOO_LARGE; }
+    $if (count > 255 || count + 6 > VSB_MAX_INSNS || out.len < (count + 6) * 8) { $ret ERR_VIRT_SANDBOX_FILTER_TOO_LARGE; }
     p.out <- out; p.n <- 0; p.count <- count; p.seen <- 0;
     vsb_insn_put(out, 0, VSB_LD_ABS, 0, 0, VSB_OFF_ARCH);
     vsb_insn_put(out, 1, VSB_JEQ_K, 1, 0, arch);
