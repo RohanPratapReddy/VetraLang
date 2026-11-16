@@ -1,0 +1,178 @@
+# single_thread.vtra : simulation style step tests on one thread: statuses, error enum, rings, mailbox, inbox, tagged stack, epoch protocol,
+# ipi ticket model and the three state machines. The exit status is the number of the first failing check (0 when all pass).
+$lang: 3;
+$import: $ts::thread_support;
+$import: $stdlib::supervisor_sync;
+
+$fn:"run_cb"(uint64 id, uint64 obj) -> int64 {
+    atomic_fetch_add_u64(thread_arena() + 60000, 1);
+    atomic_fetch_add_u64(thread_arena() + 60008, obj);
+    $ret 0;
+}
+$fn:"errors_checks"() -> int64 {
+    $if (supervisor_sync_error::ERR_SSYNC_BOUND_EXCEEDED as int64 != 11060) { $ret 1; }
+    $if (supervisor_sync_error::ERR_SSYNC_NOT_SYNC_GATE_CLASS as int64 != 11075) { $ret 2; }
+    $if (!supervisor_sync_error_is_retryable(11062) || supervisor_sync_error_is_retryable(11065)) { $ret 3; }
+    $if (!supervisor_sync_error_is_status(11063) || supervisor_sync_error_is_status(11060)) { $ret 4; }
+    $if (supervisor_sync_error_message(11066) != "ERR_SSYNC_SEQ_WRITER_ACTIVE") { $ret 5; }
+    $ret 0;
+}
+$fn:"gate_checks"() -> int64 {
+    $var: &uint8 a <- thread_arena();
+    $var: uint64 seen <- 0;
+    $var: uint64 res <- 0;
+    atomic_store_u64(a, 5);
+    $if (gate_cas_once_word(a, 5, 6, &seen) != 0 || seen != 5) { $ret 10; }
+    $if (gate_cas_once_word(a, 5, 7, &seen) != 1 || seen != 6) { $ret 11; }
+    $if (atomic_load_u64(a) != 6) { $ret 12; }
+    $if (gate_cas_once_word(a + 1, 0, 1, &seen) != SSYNC_E_UNALIGNED) { $ret 13; }
+    $if (gate_update_bounded_word(a, 4, GATE_UPD_MAX, 100, &res) != 0 || res != 100) { $ret 14; }
+    $if (gate_update_bounded_word(a, 0, GATE_UPD_ADD, 1, &res) != SSYNC_E_BOUND) { $ret 15; }
+    $if (atomic_load_u64(a) != 100) { $ret 16; }
+    atomic_store_u64(a, tagged_pack(7, 3));
+    $if (tagged_index_cas_once(a, tagged_pack(7, 2), 8, &seen) != gate_outcome::stale_tag as int64) { $ret 17; }
+    $if (tagged_index_cas_once(a, tagged_pack(9, 3), 8, &seen) != gate_outcome::lost_race as int64) { $ret 18; }
+    $if (tagged_index_cas_once(a, tagged_pack(7, 3), 8, &seen) != 0) { $ret 19; }
+    $if (atomic_load_u64(a) != tagged_pack(8, 4)) { $ret 20; }
+    $if (gate_has_double_word() || gate_cas_once_wide(a, a, a, a) != SSYNC_E_NOT_SUPPORTED) { $ret 21; }
+    $ret 0;
+}
+$fn:"count_checks"() -> int64 {
+    $var: &uint8 a <- thread_arena();
+    $var: uint64 last <- 9;
+    counter_new(a, 41);
+    $if (counter_add(a, 1) != 41 || counter_load(a) != 42) { $ret 30; }
+    dep_new(a + 64, 3);
+    $if (dep_arrive(a + 64, &last) != 0 || last != 0) { $ret 31; }
+    $if (dep_add_pending(a + 64, 1) != 0 || dep_pending(a + 64) != 3) { $ret 32; }
+    dep_arrive(a + 64, &last);
+    dep_arrive(a + 64, &last);
+    $if (last != 0) { $ret 33; }
+    dep_arrive(a + 64, &last);
+    $if (last != 1) { $ret 34; }
+    $if (dep_add_pending(a + 64, 1) != SSYNC_E_OVER_ARRIVAL) { $ret 35; }
+    $if (generation_bump(a + 128) != 1 || generation_bump(a + 128) != 2 || generation_current(a + 128) != 2) { $ret 36; }
+    striped_add(a + 192, 4, 1, 5);
+    striped_add(a + 192, 4, 5, 6);
+    $if (striped_sum(a + 192, 4) != 11 || percpu_stride(65) != 128 || percpu_slot(a, 2, 64) != a + 128) { $ret 37; }
+    $ret 0;
+}
+$fn:"ring_checks"() -> int64 {
+    $var: &uint8 a <- thread_arena();
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $if (bounded_ring_new(a, 6) != SSYNC_E_UNALIGNED || bounded_ring_new(a + 8, 4) != SSYNC_E_UNALIGNED) { $ret 40; }
+    $if (bounded_ring_new(a, 4) != 0) { $ret 41; }
+    $if (bounded_ring_try_pop(a, &v) != ring_status::ring_empty as int64) { $ret 42; }
+    $while (i < 4) {
+        $if (bounded_ring_try_push(a, 100 + i) != 0) { $ret 43; }
+        i <- i + 1;
+    }
+    $if (bounded_ring_try_push(a, 1) != ring_status::ring_full as int64 || bounded_ring_depth_hint(a) != 4) { $ret 44; }
+    i <- 0;
+    $while (i < 4) {
+        $if (bounded_ring_try_pop(a, &v) != 0 || v != 100 + i) { $ret 45; }
+        i <- i + 1;
+    }
+    $if (bounded_ring_try_push(a, 7) != 0 || bounded_ring_try_pop(a, &v) != 0 || v != 7) { $ret 46; }
+    atomic_store_u64(a, atomic_load_u64(a) + 1);
+    $if (bounded_ring_try_pop(a, &v) != ring_status::slot_not_ready as int64) { $ret 47; }
+    atomic_store_u64(a, atomic_load_u64(a) - 1);
+    $if (spsc_ring_new(a + 4096, 2) != 0 || spsc_ring_push(a + 4096, 1) != 0 || spsc_ring_push(a + 4096, 2) != 0) { $ret 48; }
+    $if (spsc_ring_push(a + 4096, 3) != ring_status::ring_full as int64) { $ret 49; }
+    $if (spsc_ring_pop(a + 4096, &v) != 0 || v != 1 || spsc_ring_pop(a + 4096, &v) != 0 || v != 2) { $ret 50; }
+    $if (spsc_ring_pop(a + 4096, &v) != ring_status::ring_empty as int64) { $ret 51; }
+    $ret 0;
+}
+$fn:"handoff_checks"() -> int64 {
+    $var: &uint8 a <- thread_arena() + 16384;
+    $var: uint64 idx <- 0;
+    $var: uint64 list <- 0;
+    $var: uint64 i <- 0;
+    $if (mailbox_take(a) != 0 || mailbox_post(a, 0) != SSYNC_E_RING_FULL) { $ret 60; }
+    $if (mailbox_post(a, 77) != 0 || mailbox_post(a, 78) != SSYNC_E_RING_FULL || mailbox_take(a) != 77 || mailbox_take(a) != 0) { $ret 61; }
+    inbox_push(a + 64, a + 256);
+    inbox_push(a + 64, a + 320);
+    inbox_push(a + 64, a + 384);
+    list <- inbox_reverse(inbox_take_all(a + 64));
+    $if (list != (a + 256) as uint64) { $ret 62; }
+    $if (inbox_take_all(a + 64) != 0) { $ret 63; }
+    tagged_stack_new(a + 128);
+    $if (tagged_stack_pop(a + 128, a + 512, 16, &idx) != SSYNC_E_RING_EMPTY) { $ret 64; }
+    tagged_stack_push(a + 128, a + 512, 16, 1);
+    tagged_stack_push(a + 128, a + 512, 16, 2);
+    $if (tagged_stack_pop(a + 128, a + 512, 16, &idx) != 0 || idx != 2) { $ret 65; }
+    $if (tagged_stack_pop(a + 128, a + 512, 16, &idx) != 0 || idx != 1) { $ret 66; }
+    $if (tagged_stack_pop(a + 128, a + 512, 16, &idx) != SSYNC_E_RING_EMPTY || tagged_generation(atomic_load_u64(a + 128)) != 4) { $ret 67; }
+    $ret 0;
+}
+$fn:"epoch_checks"() -> int64 {
+    $var: &uint8 d <- thread_arena() + 8192;
+    $var: uint64 e <- 0;
+    $var: uint64 n <- 0;
+    $if (epoch_domain_new(d, 2) != 0) { $ret 70; }
+    $if (epoch_retire(d, 2, 0, 1000, 1) != 0) { $ret 71; }
+    $if (epoch_poll_reclaim(d, 2, 8, &run_cb) != 0) { $ret 72; }
+    epoch_pin(d, 1);
+    $if (epoch_advance(d, 2, &e) != 0 || e != 1) { $ret 73; }
+    $if (epoch_advance(d, 2, &e) != SSYNC_E_EPOCH_BEHIND) { $ret 74; }
+    epoch_unpin(d, 1);
+    $if (epoch_poll_reclaim(d, 2, 8, &run_cb) != 0) { $ret 75; }
+    $if (epoch_advance(d, 2, &e) != 0 || e != 2) { $ret 76; }
+    n <- epoch_poll_reclaim(d, 2, 8, &run_cb);
+    $if (n != 1 || atomic_load_u64(thread_arena() + 60008) != 1000) { $ret 79; }
+    $if (epoch_poll_reclaim(d, 2, 8, &run_cb) != 0) { $ret 80; }
+    n <- 0;
+    $while (n < 64) {
+        $if (epoch_retire(d, 2, 1, 5, 1) != 0) { $ret 81; }
+        n <- n + 1;
+    }
+    $if (epoch_retire(d, 2, 1, 5, 1) != SSYNC_E_RETIRE_FULL) { $ret 82; }
+    $ret 0;
+}
+$fn:"ipi_checks"() -> int64 {
+    $var: &uint8 t <- thread_arena() + 32768;
+    $var: &uint8 bells <- thread_arena() + 33024;
+    $if (ipi_call_async(t, bells, 3, 4, 0, 5) != SSYNC_E_TARGET_OFFLINE) { $ret 90; }
+    $if (ipi_call_async(t, bells, 3, 3, 0, 5) != 0 || ipi_popcount(3) != 2 || dep_pending(t + 8) != 3) { $ret 91; }
+    $if (ipi_target_handle(bells, 0, &run_cb) != 0 || ipi_target_handle(bells, 0, &run_cb) != SSYNC_E_RING_EMPTY) { $ret 92; }
+    $if (ipi_target_handle(bells, 1, &run_cb) != 0 || ipi_poll(t) != SSYNC_E_ACK_PENDING) { $ret 93; }
+    ipi_mark_overdue(t);
+    $if (ipi_initiator_done(t, &run_cb) != 0 || ipi_poll(t) != 0 || !ipi_completed(t)) { $ret 94; }
+    $if (ipi_ack(t, &run_cb) != SSYNC_E_OVER_ARRIVAL) { $ret 95; }
+    $ret 0;
+}
+$fn:"fsm_checks"() -> int64 {
+    $var: &uint8 m <- thread_arena() + 40000;
+    $var: uint64 saved <- 0;
+    $if (commit_gate_fsm_next(GATE_STAGED, GATE_EV_ENTERED) != GATE_ATTEMPTING) { $ret 100; }
+    $if (commit_gate_fsm_next(GATE_ATTEMPTING, GATE_EV_CAS_LOST_RETRY) != GATE_ATTEMPTING) { $ret 101; }
+    $if (commit_gate_fsm_next(GATE_ATTEMPTING, GATE_EV_BUDGET_EXCEEDED) != GATE_DEFERRED) { $ret 102; }
+    $if (commit_gate_fsm_next(GATE_DEFERRED, GATE_EV_RESTAGED) != GATE_STAGED) { $ret 103; }
+    $if (commit_gate_fsm_next(GATE_COMMITTED, GATE_EV_ENTERED) != FSM_NONE) { $ret 104; }
+    $if (shootdown_fsm_next(SD_STAGED, SD_EV_ENTRY_COMMITTED) != SD_PUBLISHED) { $ret 105; }
+    $if (shootdown_fsm_next(SD_ACKS_PENDING, SD_EV_WATCHDOG_TIMEOUT) != SD_OVERDUE) { $ret 106; }
+    $if (shootdown_fsm_next(SD_OVERDUE, SD_EV_LAST_ACK) != SD_COMPLETE) { $ret 107; }
+    $if (shootdown_fsm_next(SD_COMPLETE, SD_EV_REMOTE_ACK) != FSM_NONE) { $ret 108; }
+    $if (epoch_reclaim_fsm_next(ER_GRACE, ER_EV_CALLBACK_RAN) != ER_FREED) { $ret 109; }
+    $if (epoch_reclaim_fsm_next(ER_LINKED, ER_EV_ADVANCED) != FSM_NONE) { $ret 110; }
+    atomic_store_u64(m, GATE_STAGED);
+    $if (fsm_commit_step(m, GATE_STAGED, commit_gate_fsm_next(GATE_STAGED, GATE_EV_ENTERED)) != 0) { $ret 111; }
+    $if (fsm_commit_step(m, GATE_STAGED, GATE_ATTEMPTING) != 1 || atomic_load_u64(m) != GATE_ATTEMPTING) { $ret 112; }
+    $if (fsm_commit_step(m, GATE_COMMITTED, FSM_NONE) != SSYNC_E_NOT_GATE_CLASS) { $ret 113; }
+    $if (critical_enter(&saved) != SSYNC_E_NOT_SUPPORTED) { $ret 114; }
+    $ret 0;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 r <- 0;
+    r <- errors_checks(); $if (r != 0) { $ret r; }
+    r <- gate_checks(); $if (r != 0) { $ret r; }
+    r <- count_checks(); $if (r != 0) { $ret r; }
+    r <- ring_checks(); $if (r != 0) { $ret r; }
+    r <- handoff_checks(); $if (r != 0) { $ret r; }
+    r <- epoch_checks(); $if (r != 0) { $ret r; }
+    r <- ipi_checks(); $if (r != 0) { $ret r; }
+    r <- fsm_checks(); $if (r != 0) { $ret r; }
+    $ret 0;
+}

@@ -1,0 +1,96 @@
+# supervisor_sync/gate.vtra : commit gates (std-ring0-synchronizers-library section 3). A word is the address of 8 naturally aligned bytes.
+# gate_cas_once_word never loops (wait-free, one attempt); gate_update_bounded_word retries at most min(budget, SSYNC_GATE_OPS_MAX) times and then
+# returns ERR_SSYNC_BOUND_EXCEEDED so the caller falls back to the asynchronous path. The update is data (kind, operand), pure by construction.
+# The double-word forms are stubs (no 128 bit CAS at this rung); the packed form (32 bit index, 32 bit generation) is provided.
+$import: $stdlib::supervisor_sync::errors;
+
+$const: int64 GATE_UPD_SET <- 0;
+$const: int64 GATE_UPD_ADD <- 1;
+$const: int64 GATE_UPD_OR <- 2;
+$const: int64 GATE_UPD_AND <- 3;
+$const: int64 GATE_UPD_XOR <- 4;
+$const: int64 GATE_UPD_MAX <- 5;
+$const: int64 GATE_UPD_MIN <- 6;
+
+# gate_cas_once_word(word, expected, desired, &observed) -> gate_outcome code (0 committed, 1 lost_race); -SSYNC_E_UNALIGNED as the status code when misaligned
+$fn:"gate_cas_once_word"(&uint8 word, uint64 expected, uint64 desired, &uint64 observed) -> int64 {
+    $if (((word as uint64) & 7) != 0) {
+        *observed <- 0;
+        $ret SSYNC_E_UNALIGNED;
+    }
+    $var: uint64 old <- atomic_compare_exchange_u64(word, expected, desired);
+    *observed <- old;
+    $if (old == expected) {
+        $ret gate_outcome::committed as int64;
+    }
+    $ret gate_outcome::lost_race as int64;
+}
+
+$fn:"gate_apply"(int64 kind, uint64 value, uint64 operand) -> uint64 {
+    $switch (kind) {
+        $case 1: { $ret value + operand; }
+        $case 2: { $ret value | operand; }
+        $case 3: { $ret value & operand; }
+        $case 4: { $ret value ^ operand; }
+        $case 5: { $if (operand > value) { $ret operand; } $ret value; }
+        $case 6: { $if (operand < value) { $ret operand; } $ret value; }
+        else: { $ret operand; }
+    }
+    $ret operand;
+}
+
+# gate_update_bounded_word(word, budget, kind, operand, &result) -> status; *result is the value that was published
+$fn:"gate_update_bounded_word"(&uint8 word, uint64 budget, int64 kind, uint64 operand, &uint64 result) -> int64 {
+    $var: uint64 tries <- 0;
+    $var: uint64 cur <- atomic_load_acquire_u64(word);
+    $var: uint64 want <- 0;
+    $var: uint64 old <- 0;
+    $if (((word as uint64) & 7) != 0) {
+        $ret SSYNC_E_UNALIGNED;
+    }
+    $if (budget > SSYNC_GATE_OPS_MAX) {
+        budget <- SSYNC_GATE_OPS_MAX;
+    }
+    $while (tries < budget) {
+        want <- gate_apply(kind, cur, operand);
+        old <- atomic_compare_exchange_u64(word, cur, want);
+        $if (old == cur) {
+            *result <- want;
+            $ret SSYNC_OK;
+        }
+        cur <- old;
+        tries <- tries + 1;
+    }
+    $ret SSYNC_E_BOUND;
+}
+
+# packed tagged index: the index in the low half, the generation in the high half
+$fn:"tagged_pack"(uint64 index, uint64 generation) -> uint64 {
+    $ret ((generation & 0xFFFFFFFF) <&s 32) | (index & 0xFFFFFFFF);
+}
+$fn:"tagged_index"(uint64 packed) -> uint64 { $ret packed & 0xFFFFFFFF; }
+$fn:"tagged_generation"(uint64 packed) -> uint64 { $ret packed >&s 32; }
+
+# tagged_index_cas_once(word, expected_packed, desired_index, &observed) -> gate_outcome code: committed (generation + 1 published),
+# stale_tag (index matched, generation did not) or lost_race
+$fn:"tagged_index_cas_once"(&uint8 word, uint64 expected, uint64 desired_index, &uint64 observed) -> int64 {
+    $var: uint64 want <- tagged_pack(desired_index, tagged_generation(expected) + 1);
+    $var: uint64 old <- atomic_compare_exchange_u64(word, expected, want);
+    *observed <- old;
+    $if (old == expected) {
+        $ret gate_outcome::committed as int64;
+    }
+    $if (tagged_index(old) == tagged_index(expected)) {
+        $ret gate_outcome::stale_tag as int64;
+    }
+    $ret gate_outcome::lost_race as int64;
+}
+
+# stubs: no 128 bit compare and swap at this rung (compiler_requests.table); callers use the packed form
+$fn:"gate_has_double_word"() -> bool { $ret false; }
+$fn:"gate_cas_once_wide"(&uint8 word, &uint8 expected, &uint8 desired, &uint8 observed) -> int64 {
+    $ret SSYNC_E_NOT_SUPPORTED;
+}
+$fn:"tagged_cas_once"(&uint8 word, &uint8 expected, uint64 desired_pointer, &uint8 observed) -> int64 {
+    $ret SSYNC_E_NOT_SUPPORTED;
+}

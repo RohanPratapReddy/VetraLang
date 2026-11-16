@@ -1,0 +1,17 @@
+# supervisor_sync/arch.vtra : the architecture and ring 0 facilities that cannot be built here (std-ring0-synchronizers-library sections 8, 9 and 10).
+# Each is a documented stub that answers ERR_SSYNC_NOT_SUPPORTED_ON_TARGET; no assembly text table is defined by the document for them. See GAPS.md.
+$import: $stdlib::supervisor_sync::errors;
+
+$fn:"arch_has_double_word_cas"() -> bool { $ret false; }
+$fn:"arch_has_lse"() -> bool { $ret false; }
+$fn:"arch_has_invlpgb"() -> bool { $ret false; }
+# critical_enter / critical_exit: masking of local interrupts is a ring 0 instruction (cli, msr daifset, csrrci); blocked
+$fn:"critical_enter"(&uint64 saved) -> int64 {
+    *saved <- 0;
+    $ret SSYNC_E_NOT_SUPPORTED;
+}
+$fn:"critical_exit"(uint64 saved) -> int64 { $ret SSYNC_E_NOT_SUPPORTED; }
+# idle wait instructions (hlt, wfi, wfe, mwait) are never part of a synchronizer: no stub exists by design (RS-01)
+# tlb_invalidate_local (invlpg, tlbi, sfence.vma) and ipi_doorbell_write (ICR, ICC_SGI1R_EL1, SBI) are the hardware side of ipi.vtra; blocked
+$fn:"tlb_invalidate_local"(uint64 address) -> int64 { $ret SSYNC_E_NOT_SUPPORTED; }
+$fn:"ipi_doorbell_write"(uint64 cpu) -> int64 { $ret SSYNC_E_NOT_SUPPORTED; }

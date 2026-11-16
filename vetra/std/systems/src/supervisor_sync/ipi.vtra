@@ -1,0 +1,78 @@
+# supervisor_sync/ipi.vtra : acknowledged IPI and TLB shootdown PROTOCOL as a counter and callback model (std-ring0-synchronizers-library section 8).
+# No instruction is issued: a doorbell is one word per target CPU, a target acknowledges by decrementing the ticket's dependency counter, and the
+# last acknowledger runs the completion callback. The initiator posts and returns; it spins on nothing (RS-08). Ring 0 instructions (ICR write,
+# invlpg, tlbi) are blocked, see GAPS.md.
+# ticket layout (one cache line): id at 0, pending acks (4 bytes) at 8, target count at 16, completed flag at 24, callback id at 32, callback argument at 40,
+# overdue flag at 48. pending starts at targets + 1: the extra arrival belongs to the initiator.
+$import: $stdlib::supervisor_sync::errors;
+$import: $stdlib::supervisor_sync::count;
+
+$const: uint64 TICKET_BYTES <- 64;
+
+$fn:"ipi_popcount"(uint64 mask) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 64) {
+        n <- n + ((mask >&s i) & 1);
+        i <- i + 1;
+    }
+    $ret n;
+}
+
+# ipi_call_async(ticket, doorbells, online, targets, id, callback, argument) -> status: ERR_SSYNC_IPI_TARGET_OFFLINE when a target is not online
+# (nothing was posted); otherwise the ticket is armed, one doorbell word (stride 64) per target receives the ticket address, and the call returns.
+$fn:"ipi_call_async"(&uint8 ticket, &uint8 doorbells, uint64 online, uint64 targets, uint64 callback, uint64 argument) -> int64 {
+    $var: uint64 cpu <- 0;
+    $if ((targets & ~online) != 0) {
+        $ret SSYNC_E_TARGET_OFFLINE;
+    }
+    atomic_store_u64(ticket + 16, ipi_popcount(targets));
+    atomic_store_u64(ticket + 24, 0);
+    atomic_store_u64(ticket + 32, callback);
+    atomic_store_u64(ticket + 40, argument);
+    atomic_store_u64(ticket + 48, 0);
+    dep_new(ticket + 8, ipi_popcount(targets) + 1);
+    $while (cpu < 64) {
+        $if (((targets >&s cpu) & 1) != 0) {
+            atomic_store_u64(doorbells + cpu * 64, ticket as uint64);
+        }
+        cpu <- cpu + 1;
+    }
+    $ret SSYNC_OK;
+}
+
+# ipi_ack(ticket, run) -> status: one arrival; the caller whose arrival is the last runs run(callback id, argument) (in the model the enqueue of the continuation)
+$fn:"ipi_ack"(&uint8 ticket, $fn(uint64, uint64) -> int64 run) -> int64 {
+    $var: uint64 last <- 0;
+    $var: int64 st <- dep_arrive(ticket + 8, &last);
+    $if (st != SSYNC_OK) {
+        $ret st;
+    }
+    $if (last == 1) {
+        atomic_store_u64(ticket + 24, 1);
+        run(atomic_load_u64(ticket + 32), atomic_load_u64(ticket + 40));
+    }
+    $ret SSYNC_OK;
+}
+# the initiator's own arrival, done after posting
+$fn:"ipi_initiator_done"(&uint8 ticket, $fn(uint64, uint64) -> int64 run) -> int64 { $ret ipi_ack(ticket, run); }
+
+# ipi_target_handle(doorbells, cpu, run) -> status: the target's top half; takes its doorbell (exchange to 0), acknowledges the ticket it names.
+# ERR_SSYNC_RING_EMPTY when no doorbell is posted.
+$fn:"ipi_target_handle"(&uint8 doorbells, uint64 cpu, $fn(uint64, uint64) -> int64 run) -> int64 {
+    $var: uint64 t <- atomic_exchange_u64(doorbells + cpu * 64, 0);
+    $if (t == 0) {
+        $ret SSYNC_E_RING_EMPTY;
+    }
+    $ret ipi_ack(t as &uint8, run);
+}
+
+# ipi_poll: ok when the counter is 0, ERR_SSYNC_ACK_PENDING otherwise (never waits); the watchdog marks a ticket overdue with ipi_mark_overdue
+$fn:"ipi_poll"(&uint8 ticket) -> int64 {
+    $if (dep_pending(ticket + 8) == 0) {
+        $ret SSYNC_OK;
+    }
+    $ret SSYNC_E_ACK_PENDING;
+}
+$fn:"ipi_mark_overdue"(&uint8 ticket) { atomic_store_u64(ticket + 48, 1); $ret; }
+$fn:"ipi_completed"(&uint8 ticket) -> bool { $ret atomic_load_u64(ticket + 24) == 1; }

@@ -1,0 +1,97 @@
+# supervisor_sync/errors.vtra : the error band, the outcome and status enums and the budgets of $std::systems::supervisor_sync
+# (std-ring0-synchronizers-library sections 2, 3, 5 and 16). Status convention of the concrete rung: a function that can fail returns
+# int64, 0 on success and the registered code on failure; values travel through out parameters.
+
+# registry band E11060..E11079 (the attribute spelling needs the attribute rung; see GAPS.md)
+$enum: supervisor_sync_error : uint16 {
+    ERR_SSYNC_BOUND_EXCEEDED = 11060,
+    ERR_SSYNC_STALE_TAG = 11061,
+    ERR_SSYNC_RING_FULL = 11062,
+    ERR_SSYNC_RING_EMPTY = 11063,
+    ERR_SSYNC_SLOT_NOT_READY = 11064,
+    ERR_SSYNC_OVER_ARRIVAL = 11065,
+    ERR_SSYNC_SEQ_WRITER_ACTIVE = 11066,
+    ERR_SSYNC_EPOCH_BEHIND = 11067,
+    ERR_SSYNC_RETIRE_QUEUE_FULL = 11068,
+    ERR_SSYNC_ACK_PENDING = 11069,
+    ERR_SSYNC_IPI_TARGET_OFFLINE = 11070,
+    ERR_SSYNC_CONTEXT_FORBIDDEN = 11071,
+    ERR_SSYNC_CRITICAL_TOO_LONG = 11072,
+    ERR_SSYNC_UNALIGNED = 11073,
+    ERR_SSYNC_NOT_SUPPORTED_ON_TARGET = 11074,
+    ERR_SSYNC_NOT_SYNC_GATE_CLASS = 11075
+}
+
+$enum: gate_outcome : uint8 { committed = 0, lost_race = 1, bound_exceeded = 2, stale_tag = 3 }
+$enum: ring_status : uint8 { ok = 0, ring_full = 1, ring_empty = 2, slot_not_ready = 3, bound_exceeded = 4 }
+$enum: arrival : uint8 { more_outstanding = 0, last_arriver = 1 }
+
+$const: int64 SSYNC_OK <- 0;
+$const: int64 SSYNC_E_BOUND <- supervisor_sync_error::ERR_SSYNC_BOUND_EXCEEDED as int64;
+$const: int64 SSYNC_E_STALE_TAG <- supervisor_sync_error::ERR_SSYNC_STALE_TAG as int64;
+$const: int64 SSYNC_E_RING_FULL <- supervisor_sync_error::ERR_SSYNC_RING_FULL as int64;
+$const: int64 SSYNC_E_RING_EMPTY <- supervisor_sync_error::ERR_SSYNC_RING_EMPTY as int64;
+$const: int64 SSYNC_E_NOT_READY <- supervisor_sync_error::ERR_SSYNC_SLOT_NOT_READY as int64;
+$const: int64 SSYNC_E_OVER_ARRIVAL <- supervisor_sync_error::ERR_SSYNC_OVER_ARRIVAL as int64;
+$const: int64 SSYNC_E_WRITER_ACTIVE <- supervisor_sync_error::ERR_SSYNC_SEQ_WRITER_ACTIVE as int64;
+$const: int64 SSYNC_E_EPOCH_BEHIND <- supervisor_sync_error::ERR_SSYNC_EPOCH_BEHIND as int64;
+$const: int64 SSYNC_E_RETIRE_FULL <- supervisor_sync_error::ERR_SSYNC_RETIRE_QUEUE_FULL as int64;
+$const: int64 SSYNC_E_ACK_PENDING <- supervisor_sync_error::ERR_SSYNC_ACK_PENDING as int64;
+$const: int64 SSYNC_E_TARGET_OFFLINE <- supervisor_sync_error::ERR_SSYNC_IPI_TARGET_OFFLINE as int64;
+$const: int64 SSYNC_E_CONTEXT <- supervisor_sync_error::ERR_SSYNC_CONTEXT_FORBIDDEN as int64;
+$const: int64 SSYNC_E_CRITICAL_LONG <- supervisor_sync_error::ERR_SSYNC_CRITICAL_TOO_LONG as int64;
+$const: int64 SSYNC_E_UNALIGNED <- supervisor_sync_error::ERR_SSYNC_UNALIGNED as int64;
+$const: int64 SSYNC_E_NOT_SUPPORTED <- supervisor_sync_error::ERR_SSYNC_NOT_SUPPORTED_ON_TARGET as int64;
+$const: int64 SSYNC_E_NOT_GATE_CLASS <- supervisor_sync_error::ERR_SSYNC_NOT_SYNC_GATE_CLASS as int64;
+
+# budgets (defaults of section 2); a budget times the memory operations of one attempt stays below SSYNC_GATE_OPS_MAX
+$const: uint64 GATE_RETRY_MAX <- 8;
+$const: uint64 RING_RETRY_MAX <- 16;
+$const: uint64 SEQ_RETRY_MAX <- 32;
+$const: uint64 EPOCH_CPU_MAX <- 1024;
+$const: uint64 CRITICAL_INSN_MAX <- 64;
+$const: uint64 SSYNC_GATE_OPS_MAX <- 256;
+$const: uint64 CACHE_LINE_PAD <- 64;
+
+$fn:"supervisor_sync_error_message"(int64 code) -> str {
+    $switch (code) {
+        $case 11060: { $ret "ERR_SSYNC_BOUND_EXCEEDED"; }
+        $case 11061: { $ret "ERR_SSYNC_STALE_TAG"; }
+        $case 11062: { $ret "ERR_SSYNC_RING_FULL"; }
+        $case 11063: { $ret "ERR_SSYNC_RING_EMPTY"; }
+        $case 11064: { $ret "ERR_SSYNC_SLOT_NOT_READY"; }
+        $case 11065: { $ret "ERR_SSYNC_OVER_ARRIVAL"; }
+        $case 11066: { $ret "ERR_SSYNC_SEQ_WRITER_ACTIVE"; }
+        $case 11067: { $ret "ERR_SSYNC_EPOCH_BEHIND"; }
+        $case 11068: { $ret "ERR_SSYNC_RETIRE_QUEUE_FULL"; }
+        $case 11069: { $ret "ERR_SSYNC_ACK_PENDING"; }
+        $case 11070: { $ret "ERR_SSYNC_IPI_TARGET_OFFLINE"; }
+        $case 11071: { $ret "ERR_SSYNC_CONTEXT_FORBIDDEN"; }
+        $case 11072: { $ret "ERR_SSYNC_CRITICAL_TOO_LONG"; }
+        $case 11073: { $ret "ERR_SSYNC_UNALIGNED"; }
+        $case 11074: { $ret "ERR_SSYNC_NOT_SUPPORTED_ON_TARGET"; }
+        $case 11075: { $ret "ERR_SSYNC_NOT_SYNC_GATE_CLASS"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+# retryable: BOUND_EXCEEDED, RING_FULL, SLOT_NOT_READY, SEQ_WRITER_ACTIVE, EPOCH_BEHIND, RETIRE_QUEUE_FULL, ACK_PENDING
+$fn:"supervisor_sync_error_is_retryable"(int64 code) -> bool {
+    $switch (code) {
+        $case 11060: { $ret true; }
+        $case 11062: { $ret true; }
+        $case 11064: { $ret true; }
+        $case 11066: { $ret true; }
+        $case 11067: { $ret true; }
+        $case 11068: { $ret true; }
+        $case 11069: { $ret true; }
+        else: { $ret false; }
+    }
+    $ret false;
+}
+
+# statuses that are not faults: RING_EMPTY and ACK_PENDING never reach a diagnostic sink
+$fn:"supervisor_sync_error_is_status"(int64 code) -> bool {
+    $ret code == SSYNC_E_RING_EMPTY || code == SSYNC_E_ACK_PENDING;
+}

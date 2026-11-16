@@ -1,0 +1,89 @@
+# supervisor_sync/machines.vtra : the three state machines of std-ring0-synchronizers-library section 15 as data driven models: a transition is a
+# row (from, event, to) of a table function; step returns the next state or FSM_NONE when no transition exists. Every state keeps its own id (the
+# one struct per state rule maps to one id per state here, the $stmac declaration form is blocked, see GAPS.md). A machine value is one 8 byte
+# word holding the active state, advanced with one CAS (stmac.step lowers to gate_cas_once_word).
+$import: $stdlib::supervisor_sync::errors;
+$import: $stdlib::supervisor_sync::gate;
+
+$const: uint64 FSM_NONE <- 255;
+
+# commit_gate_fsm
+$const: uint64 GATE_STAGED <- 0;
+$const: uint64 GATE_ATTEMPTING <- 1;
+$const: uint64 GATE_COMMITTED <- 2;
+$const: uint64 GATE_DEFERRED <- 3;
+$const: uint64 GATE_EV_ENTERED <- 0;
+$const: uint64 GATE_EV_CAS_SUCCEEDED <- 1;
+$const: uint64 GATE_EV_CAS_LOST_RETRY <- 2;
+$const: uint64 GATE_EV_BUDGET_EXCEEDED <- 3;
+$const: uint64 GATE_EV_RESTAGED <- 4;
+
+$fn:"commit_gate_fsm_next"(uint64 from, uint64 event) -> uint64 {
+    $switch (from * 16 + event) {
+        $case 0: { $ret GATE_ATTEMPTING; }
+        $case 17: { $ret GATE_COMMITTED; }
+        $case 18: { $ret GATE_ATTEMPTING; }
+        $case 19: { $ret GATE_DEFERRED; }
+        $case 52: { $ret GATE_STAGED; }
+        else: { $ret FSM_NONE; }
+    }
+    $ret FSM_NONE;
+}
+
+# shootdown_fsm
+$const: uint64 SD_STAGED <- 0;
+$const: uint64 SD_PUBLISHED <- 1;
+$const: uint64 SD_POSTED <- 2;
+$const: uint64 SD_ACKS_PENDING <- 3;
+$const: uint64 SD_COMPLETE <- 4;
+$const: uint64 SD_OVERDUE <- 5;
+$const: uint64 SD_EV_ENTRY_COMMITTED <- 0;
+$const: uint64 SD_EV_DOORBELLS_WRITTEN <- 1;
+$const: uint64 SD_EV_INITIATOR_RETURNED <- 2;
+$const: uint64 SD_EV_REMOTE_ACK <- 3;
+$const: uint64 SD_EV_LAST_ACK <- 4;
+$const: uint64 SD_EV_WATCHDOG_TIMEOUT <- 5;
+
+$fn:"shootdown_fsm_next"(uint64 from, uint64 event) -> uint64 {
+    $switch (from * 16 + event) {
+        $case 0: { $ret SD_PUBLISHED; }
+        $case 17: { $ret SD_POSTED; }
+        $case 34: { $ret SD_ACKS_PENDING; }
+        $case 51: { $ret SD_ACKS_PENDING; }
+        $case 52: { $ret SD_COMPLETE; }
+        $case 53: { $ret SD_OVERDUE; }
+        $case 84: { $ret SD_COMPLETE; }
+        else: { $ret FSM_NONE; }
+    }
+    $ret FSM_NONE;
+}
+
+# epoch_reclaim_fsm (per retired object)
+$const: uint64 ER_LINKED <- 0;
+$const: uint64 ER_RETIRED <- 1;
+$const: uint64 ER_GRACE <- 2;
+$const: uint64 ER_FREED <- 3;
+$const: uint64 ER_EV_RETIRED <- 0;
+$const: uint64 ER_EV_ADVANCED <- 1;
+$const: uint64 ER_EV_ADVANCED_AGAIN <- 2;
+$const: uint64 ER_EV_CALLBACK_RAN <- 3;
+
+$fn:"epoch_reclaim_fsm_next"(uint64 from, uint64 event) -> uint64 {
+    $switch (from * 16 + event) {
+        $case 0: { $ret ER_RETIRED; }
+        $case 17: { $ret ER_GRACE; }
+        $case 34: { $ret ER_GRACE; }
+        $case 35: { $ret ER_FREED; }
+        else: { $ret FSM_NONE; }
+    }
+    $ret FSM_NONE;
+}
+
+# fsm_commit_step(machine word, from, to) -> gate_outcome code: the single CAS of the active state (the stmac.step lowering); the caller computed `to` with a *_next function
+$fn:"fsm_commit_step"(&uint8 machine, uint64 from, uint64 to) -> int64 {
+    $var: uint64 seen <- 0;
+    $if (to == FSM_NONE) {
+        $ret SSYNC_E_NOT_GATE_CLASS;
+    }
+    $ret gate_cas_once_word(machine, from, to, &seen);
+}

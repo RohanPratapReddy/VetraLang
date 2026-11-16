@@ -1,0 +1,55 @@
+# threads_seq.vtra : seqlock with two competing writers and a latch with one writer against two bounded readers: no torn read is accepted.
+$lang: 3;
+$import: $ts::thread_support;
+$import: $stdlib::supervisor_sync;
+
+# arena: seq cell (4 words) at 0, latch cell (4 words, 72 bytes) at 128, writers done at 512, torn at 576, good reads at 640, writes at 704
+$fn:"torn"(&uint8 p) -> bool {
+    $var: uint64 w <- load_i64(p) as uint64;
+    $ret load_i64(p + 8) as uint64 != w || load_i64(p + 16) as uint64 != w || load_i64(p + 24) as uint64 != w;
+}
+$fn:"worker"(uint64 id) -> int64 {
+    $var: &uint8 a <- thread_arena();
+    $var: uint64 i <- 0;
+    $var: uint64 tok <- 0;
+    $var: &uint8 qp <- a + 1024 + id * 64;
+    $if (id < 3) {
+        $while (i < 60000) {
+            store_i64(qp, ((id + 1) * 1000000 + i) as int64);
+            store_i64(qp + 8, ((id + 1) * 1000000 + i) as int64);
+            store_i64(qp + 16, ((id + 1) * 1000000 + i) as int64);
+            store_i64(qp + 24, ((id + 1) * 1000000 + i) as int64);
+            $if (id < 2) {
+                $if (seq_write_begin_once(a, &tok) == 0) {
+                    seq_write_end(a, tok, qp, 4);
+                    atomic_fetch_add_u64(a + 704, 1);
+                }
+            } $else {
+                latch_write(a + 128, qp, 4);
+            }
+            i <- i + 1;
+        }
+        atomic_fetch_add_u64(a + 512, 1);
+    } $else {
+        $while (atomic_load_u64(a + 512) < 3) {
+            $if (seq_read_bounded(a, SEQ_RETRY_MAX, qp, 4) == 0) {
+                $if (torn(qp)) { atomic_fetch_add_u64(a + 576, 1); }
+                atomic_fetch_add_u64(a + 640, 1);
+            }
+            $if (latch_read_bounded(a + 128, SEQ_RETRY_MAX, qp, 4) == 0) {
+                $if (torn(qp)) { atomic_fetch_add_u64(a + 576, 1); }
+                atomic_fetch_add_u64(a + 640, 1);
+            }
+        }
+    }
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    $var: &uint8 a <- thread_arena();
+    seq_cell_new(a);
+    thread_run(5, &worker);
+    $if (atomic_load_u64(a + 576) != 0) { $ret 1; }
+    $if (atomic_load_u64(a + 704) == 0) { $ret 2; }
+    $if (atomic_load_u64(a) != atomic_load_u64(a + 704) * 2) { $ret 3; }
+    $ret 0;
+}

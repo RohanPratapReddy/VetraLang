@@ -1,0 +1,108 @@
+# supervisor_sync/reclaim.vtra : epoch based reclamation with asynchronous grace period bookkeeping (std-ring0-synchronizers-library section 7).
+# Nothing waits: retire queues a record, advance is one bounded scan plus one CAS, poll_reclaim runs the callbacks that became due.
+# Domain layout: global epoch at 0; CPU slot i at 64 + i * 64 (0 quiescent, (epoch <&s 1) | 1 pinned); retire ring i from 64 + ncpu * 64 + i * RETIRE_RING_BYTES:
+# head at 0, tail at 64, records from 128 ({object, callback id, epoch, spare}, 32 bytes, RETIRE_CAP records). One thread per CPU retires into its own ring
+# (single producer); polling is done by one poller at a time (single consumer). A callback is data: its id and the object go to the dispatcher given to poll.
+$import: $stdlib::supervisor_sync::errors;
+
+$const: uint64 RETIRE_CAP <- 64;
+$const: uint64 RETIRE_RING_BYTES <- 128 + 64 * 32;
+
+$fn:"epoch_domain_bytes"(uint64 ncpu) -> uint64 { $ret 64 + ncpu * 64 + ncpu * RETIRE_RING_BYTES; }
+$fn:"epoch_slot"(&uint8 dom, uint64 cpu) -> &uint8 { $ret dom + 64 + cpu * 64; }
+$fn:"epoch_ring"(&uint8 dom, uint64 ncpu, uint64 cpu) -> &uint8 { $ret dom + 64 + ncpu * 64 + cpu * RETIRE_RING_BYTES; }
+
+# epoch_domain_new(storage, ncpu) -> status; the storage is zeroed by the caller (fresh mapping) and must be 64 aligned
+$fn:"epoch_domain_new"(&uint8 dom, uint64 ncpu) -> int64 {
+    $var: uint64 i <- 0;
+    $if (((dom as uint64) & 63) != 0 || ncpu == 0 || ncpu > EPOCH_CPU_MAX) {
+        $ret SSYNC_E_UNALIGNED;
+    }
+    atomic_store_u64(dom, 0);
+    $while (i < ncpu) {
+        atomic_store_u64(epoch_slot(dom, i), 0);
+        atomic_store_u64(epoch_ring(dom, ncpu, i), 0);
+        atomic_store_u64(epoch_ring(dom, ncpu, i) + 64, 0);
+        i <- i + 1;
+    }
+    $ret SSYNC_OK;
+}
+
+# epoch_pin: slot <- (global <&s 1) | 1 with a full barrier; returns the epoch pinned at
+$fn:"epoch_pin"(&uint8 dom, uint64 cpu) -> uint64 {
+    $var: uint64 e <- atomic_load_acquire_u64(dom);
+    atomic_store_u64(epoch_slot(dom, cpu), (e <&s 1) | 1);
+    $ret e;
+}
+$fn:"epoch_unpin"(&uint8 dom, uint64 cpu) {
+    atomic_store_release_u64(epoch_slot(dom, cpu), 0);
+    $ret;
+}
+
+# epoch_retire(dom, ncpu, cpu, object, callback id) -> status: wait-free push on the per-CPU ring tagged with the current epoch
+$fn:"epoch_retire"(&uint8 dom, uint64 ncpu, uint64 cpu, uint64 object, uint64 callback) -> int64 {
+    $var: &uint8 ring <- epoch_ring(dom, ncpu, cpu);
+    $var: uint64 tail <- atomic_load_relaxed_u64(ring + 64);
+    $var: uint64 head <- atomic_load_acquire_u64(ring);
+    $var: &uint8 rec <- ring;
+    $if (tail - head >= RETIRE_CAP) {
+        $ret SSYNC_E_RETIRE_FULL;
+    }
+    rec <- ring + 128 + (tail % RETIRE_CAP) * 32;
+    atomic_store_relaxed_u64(rec, object);
+    atomic_store_relaxed_u64(rec + 8, callback);
+    atomic_store_relaxed_u64(rec + 16, atomic_load_acquire_u64(dom));
+    atomic_store_release_u64(ring + 64, tail + 1);
+    $ret SSYNC_OK;
+}
+
+# epoch_advance(dom, ncpu, &new_epoch) -> status: every PINNED slot must already run in the current epoch, then one CAS global + 1;
+# ERR_SSYNC_EPOCH_BEHIND otherwise (nothing is written, the caller retries later)
+$fn:"epoch_advance"(&uint8 dom, uint64 ncpu, &uint64 fresh) -> int64 {
+    $var: uint64 g <- atomic_load_acquire_u64(dom);
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $while (i < ncpu) {
+        s <- atomic_load_acquire_u64(epoch_slot(dom, i));
+        $if ((s & 1) != 0 && (s >&s 1) != g) {
+            $ret SSYNC_E_EPOCH_BEHIND;
+        }
+        i <- i + 1;
+    }
+    $if (atomic_compare_exchange_u64(dom, g, g + 1) != g) {
+        $ret SSYNC_E_EPOCH_BEHIND;
+    }
+    *fresh <- g + 1;
+    $ret SSYNC_OK;
+}
+
+# epoch_poll_reclaim(dom, ncpu, batch_max, run) -> count of callbacks run; run(callback id, object) is the dispatcher; records are due at epoch + 2 <= global
+$fn:"epoch_poll_reclaim"(&uint8 dom, uint64 ncpu, uint64 batch_max, $fn(uint64, uint64) -> int64 run) -> uint64 {
+    $var: uint64 g <- atomic_load_acquire_u64(dom);
+    $var: uint64 cpu <- 0;
+    $var: uint64 done <- 0;
+    $var: &uint8 ring <- dom;
+    $var: &uint8 rec <- dom;
+    $var: uint64 head <- 0;
+    $var: uint64 tail <- 0;
+    $var: bool more <- true;
+    $while (cpu < ncpu && done < batch_max) {
+        ring <- epoch_ring(dom, ncpu, cpu);
+        head <- atomic_load_relaxed_u64(ring);
+        tail <- atomic_load_acquire_u64(ring + 64);
+        more <- true;
+        $while (more && head != tail && done < batch_max) {
+            rec <- ring + 128 + (head % RETIRE_CAP) * 32;
+            $if (atomic_load_relaxed_u64(rec + 16) + 2 <= g) {
+                run(atomic_load_relaxed_u64(rec + 8), atomic_load_relaxed_u64(rec));
+                head <- head + 1;
+                atomic_store_release_u64(ring, head);
+                done <- done + 1;
+            } $else {
+                more <- false;
+            }
+        }
+        cpu <- cpu + 1;
+    }
+    $ret done;
+}
