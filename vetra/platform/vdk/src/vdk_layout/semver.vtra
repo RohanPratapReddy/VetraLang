@@ -1,0 +1,168 @@
+$lang: 1;
+# semver.vtra : SemVer 2.0.0 `MAJOR.MINOR.PATCH[-pre][+build]` of VDK_VERSION (docs/platform/vdk/15 section 2.1) and the bump rules of section 2.2.
+#   $struct:VdkSemver { major minor patch pre_off pre_len bld_off bld_len }   offsets are into the parsed text
+#   vdk_semver_parse(str s, &VdkSemver v) -> bool       strict: numeric parts without leading zeros, identifiers of [0-9A-Za-z-], no empty identifier
+#   vdk_semver_compare(str a, &VdkSemver x, str b, &VdkSemver y) -> int64    -1, 0, 1 by precedence (build metadata ignored; a release is above its pre-releases)
+#   vdk_bump_kind(str change) -> uint64      change classes of section 2.2: "remove_command" and the other breaking ones give VDK_BUMP_MAJOR, additions minor, fixes patch, else VDK_BUMP_NONE
+#   vdk_semver_bump(&VdkSemver v, uint64 kind)   raise the number and clear the lower ones (pre-release and build are dropped by the caller)
+$import: ./text;
+
+$const: uint64 VDK_BUMP_NONE <- 0;
+$const: uint64 VDK_BUMP_PATCH <- 1;
+$const: uint64 VDK_BUMP_MINOR <- 2;
+$const: uint64 VDK_BUMP_MAJOR <- 3;
+
+$struct: VdkSemver {
+    uint64 major;
+    uint64 minor;
+    uint64 patch;
+    uint64 pre_off;
+    uint64 pre_len;
+    uint64 bld_off;
+    uint64 bld_len;
+}
+
+# reads digits at *pos into *v (no leading zero unless the number is "0"); false when there is no digit
+$fn:"vdk_sv_number"(str s, &uint64 pos, &uint64 v) -> bool {
+    $var: uint64 p <- *pos;
+    $var: uint64 start <- *pos;
+    $var: uint64 acc <- 0;
+    $while (p < s.len && s[p] >= 48 && s[p] <= 57) {
+        $if (p - start >= 18) { $ret false; }
+        acc <- acc * 10 + ((s[p] as uint64) - 48);
+        p += 1;
+    }
+    $if (p == start) { $ret false; }
+    $if (s[start] == 48 && p - start > 1) { $ret false; }
+    *pos <- p;
+    *v <- acc;
+    $ret true;
+}
+
+$fn:"vdk_sv_ident_char"(uint8 c) -> bool {
+    $ret (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45;
+}
+
+# a dot separated list of identifiers starting at *pos and ending before a plus (when stopplus) or at the end; fills off and len
+$fn:"vdk_sv_ids"(str s, &uint64 pos, &uint64 off, &uint64 len, bool stopplus) -> bool {
+    $var: uint64 p <- *pos;
+    $var: uint64 start <- *pos;
+    $var: uint64 idstart <- *pos;
+    $while (p < s.len && (stopplus == false || s[p] != 43)) {
+        $if (s[p] == 46) {
+            $if (p == idstart) { $ret false; }
+            idstart <- p + 1;
+        } $else {
+            $if (vdk_sv_ident_char(s[p]) == false) { $ret false; }
+        }
+        p += 1;
+    }
+    $if (p == start || p == idstart) { $ret false; }
+    *off <- start;
+    *len <- p - start;
+    *pos <- p;
+    $ret true;
+}
+
+$fn:"vdk_semver_parse"(str s, &VdkSemver v) -> bool {
+    $var: uint64 p <- 0;
+    v.major <- 0;
+    v.minor <- 0;
+    v.patch <- 0;
+    v.pre_off <- 0;
+    v.pre_len <- 0;
+    v.bld_off <- 0;
+    v.bld_len <- 0;
+    $if (vdk_sv_number(s, &p, &v.major) == false) { $ret false; }
+    $if (p >= s.len || s[p] != 46) { $ret false; }
+    p += 1;
+    $if (vdk_sv_number(s, &p, &v.minor) == false) { $ret false; }
+    $if (p >= s.len || s[p] != 46) { $ret false; }
+    p += 1;
+    $if (vdk_sv_number(s, &p, &v.patch) == false) { $ret false; }
+    $if (p < s.len && s[p] == 45) {
+        p += 1;
+        $if (vdk_sv_ids(s, &p, &v.pre_off, &v.pre_len, true) == false) { $ret false; }
+    }
+    $if (p < s.len && s[p] == 43) {
+        p += 1;
+        $if (vdk_sv_ids(s, &p, &v.bld_off, &v.bld_len, false) == false) { $ret false; }
+    }
+    $ret p == s.len;
+}
+
+$fn:"vdk_sv_all_digits"(str t) -> bool {
+    $var: uint64 i <- 0;
+    $if (t.len == 0) { $ret false; }
+    $while (i < t.len) {
+        $if (t[i] < 48 || t[i] > 57) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# one identifier against another: numeric below alphanumeric, numerics by value, text by bytes, shorter prefix below
+$fn:"vdk_sv_ident_cmp"(str a, str b) -> int64 {
+    $var: bool na <- vdk_sv_all_digits(a);
+    $var: bool nb <- vdk_sv_all_digits(b);
+    $var: uint64 i <- 0;
+    $if (na && nb) {
+        $if (a.len != b.len) { $if (a.len < b.len) { $ret -1; } $ret 1; }
+    } $else {
+        $if (na) { $ret -1; }
+        $if (nb) { $ret 1; }
+    }
+    $while (i < a.len && i < b.len) {
+        $if (a[i] != b[i]) { $if (a[i] < b[i]) { $ret -1; } $ret 1; }
+        i += 1;
+    }
+    $if (a.len == b.len) { $ret 0; }
+    $if (a.len < b.len) { $ret -1; }
+    $ret 1;
+}
+
+$fn:"vdk_sv_pre_cmp"(str a, str b) -> int64 {
+    $var: uint64 ia <- 0;
+    $var: uint64 ib <- 0;
+    $var: uint64 sa <- 0;
+    $var: uint64 sb <- 0;
+    $var: int64 c <- 0;
+    $if (a.len == 0 && b.len == 0) { $ret 0; }
+    $if (a.len == 0) { $ret 1; }
+    $if (b.len == 0) { $ret -1; }
+    $loop {
+        ia <- sa;
+        $while (ia < a.len && a[ia] != 46) { ia += 1; }
+        ib <- sb;
+        $while (ib < b.len && b[ib] != 46) { ib += 1; }
+        c <- vdk_sv_ident_cmp(a[sa:ia], b[sb:ib]);
+        $if (c != 0) { $ret c; }
+        $if (ia >= a.len && ib >= b.len) { $ret 0; }
+        $if (ia >= a.len) { $ret -1; }
+        $if (ib >= b.len) { $ret 1; }
+        sa <- ia + 1;
+        sb <- ib + 1;
+    }
+    $ret 0;
+}
+
+$fn:"vdk_semver_compare"(str a, &VdkSemver x, str b, &VdkSemver y) -> int64 {
+    $if (x.major != y.major) { $if (x.major < y.major) { $ret -1; } $ret 1; }
+    $if (x.minor != y.minor) { $if (x.minor < y.minor) { $ret -1; } $ret 1; }
+    $if (x.patch != y.patch) { $if (x.patch < y.patch) { $ret -1; } $ret 1; }
+    $ret vdk_sv_pre_cmp(a[x.pre_off:x.pre_off + x.pre_len], b[y.pre_off:y.pre_off + y.pre_len]);
+}
+
+$fn:"vdk_bump_kind"(str change) -> uint64 {
+    $if (vdk_item_in("remove_edition,remove_command,remove_flag,change_flag_meaning,change_output_format,lock_major_format,change_exit_status", change)) { $ret 3; }
+    $if (vdk_item_in("add_command,add_flag,add_target,add_emit_kind,add_container,add_edition,add_diagnostic,add_rule,add_isa_revision,add_profile", change)) { $ret 2; }
+    $if (vdk_item_in("bug_fix,optimizer_same_semantics,performance,documentation", change)) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"vdk_semver_bump"(&VdkSemver v, uint64 kind) {
+    $if (kind == 3) { v.major += 1; v.minor <- 0; v.patch <- 0; }
+    $if (kind == 2) { v.minor += 1; v.patch <- 0; }
+    $if (kind == 1) { v.patch += 1; }
+    $ret;
+}

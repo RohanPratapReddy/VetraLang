@@ -1,0 +1,21 @@
+$lang: 1;
+# workflow_vectors : workflow steps, project templates and names, color resolution, editor facilities (docs/platform/vdk/11, 9 section 13).
+$import: $tk::testkit;
+$import: $vdk::vdk_layout;
+$import: $vdk::vdk_workflow;
+
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_check("flow_steps", vdk_flow_count() == 10 && vdk_flow_row(9).len > 0 && vdk_flow_row(10).len == 0 && vdk_flow_find("test") == 5 && vdk_str_eq(vdk_flow_next("create"), "edit") && vdk_str_eq(vdk_flow_next("package"), "release") && vdk_flow_next("release").len == 0 && vdk_flow_next("nope").len == 0);
+    tk_check("flow_vm_and_boot", vdk_vmpath_count() == 6 && vdk_vmpath_row(6).len == 0 && vdk_boot_count() == 12 && vdk_boot_row(11).len > 0 && vdk_boot_row(12).len == 0 && vdk_boot_find("build_chain") == 3 && vdk_boot_find("nope") == -1);
+    tk_check("templates", vdk_template_count() == 7 && vdk_template_row(6).len > 0 && vdk_template_row(7).len == 0 && vdk_template_find("app") == 0 && vdk_template_find("plugin") == 6 && vdk_template_find("cli") == -1 && vdk_str_eq(vdk_template_files("workspace"), "registrar.pkg.yml") && vdk_template_runnable("app") && vdk_template_runnable("baremetal") == false && vdk_template_runnable("nope") == false);
+    tk_check("package_names", vdk_name_check("hello") == 0 && vdk_name_check("my-lib_2") == 0 && vdk_name_check("Hello") == ERR_CLI_PACKAGE_NAME_INVALID && vdk_name_check("2fast") == ERR_CLI_PACKAGE_NAME_INVALID && vdk_name_check("$std") == ERR_CLI_PACKAGE_NAME_INVALID && vdk_name_check("__x__") == ERR_CLI_PACKAGE_NAME_INVALID && vdk_name_check("") == ERR_CLI_PACKAGE_NAME_INVALID && vdk_name_check("a b") == ERR_CLI_PACKAGE_NAME_INVALID);
+    tk_check("package_name_length", vdk_name_check("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl") == 0 && vdk_name_check("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklm") == ERR_CLI_PACKAGE_NAME_INVALID);
+    tk_check("new_options", vdk_new_options_check("lib", "git", "2026") == 0 && vdk_new_options_check("lib", "hg", "2026") == ERR_CLI_BAD_FLAG && vdk_new_options_check("x", "git", "2026") == ERR_CLI_BAD_FLAG && vdk_new_options_check("lib", "none", "26") == ERR_CLI_BAD_FLAG);
+    tk_check("color_order", vdk_color_resolve("always", "1", "", "never", false) == VDK_COLOR_ALWAYS && vdk_color_resolve("never", "", "1", "always", true) == VDK_COLOR_NEVER && vdk_color_resolve("auto", "1", "1", "always", true) == VDK_COLOR_NEVER && vdk_color_resolve("", "", "1", "never", false) == VDK_COLOR_ALWAYS && vdk_color_resolve("", "", "0", "never", true) == VDK_COLOR_NEVER);
+    tk_check("color_auto", vdk_color_resolve("auto", "", "", "", true) == VDK_COLOR_ALWAYS && vdk_color_resolve("auto", "", "", "", false) == VDK_COLOR_NEVER && vdk_color_resolve("", "", "", "always", false) == VDK_COLOR_ALWAYS);
+    tk_check("terminal_rules", vdk_watch_debounce_ms("run") == 250 && vdk_watch_debounce_ms("make") == 150 && vdk_watch_debounce_ms("test") == 0 && vdk_interrupt_exit(1, 0) == 0 && vdk_interrupt_exit(2, 1999) == 130 && vdk_interrupt_exit(2, 2001) == 0 && vdk_progress_enabled(false, true) && vdk_progress_enabled(true, true) == false && vdk_progress_enabled(false, false) == false);
+    tk_check("editor_facilities", vdk_editor_count() == 13 && vdk_editor_row(12).len > 0 && vdk_editor_row(13).len == 0 && vdk_editor_defined("diagnostics") && vdk_editor_defined("symbol_navigation") == false && vdk_editor_defined("nope") == false && vdk_lsp_command() == VDK_ERR_NOT_IMPLEMENTED && vdk_lsp_tag("Unnecessary") == 1 && vdk_lsp_tag("Deprecated") == 2 && vdk_lsp_tag("x") == 0);
+    tk_check("workflow_gaps", vdk_gap_count() == 6 && vdk_gap_row(5).len > 0 && vdk_gap_row(6).len == 0);
+    $ret tk_finish();
+}

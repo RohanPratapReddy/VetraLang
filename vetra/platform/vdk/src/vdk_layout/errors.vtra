@@ -1,0 +1,84 @@
+$lang: 1;
+# errors.vtra : the registered diagnostics the VDK modules report (docs/platform/vdk/2 section 14, 3 section 11.1), as int64 statuses.
+# Zero is success; a registered code is its registry number (CliToolError E9230 band, CompileError E9220 band). VDK_ERR_NOT_IMPLEMENTED is the
+# registry-less ERR_CLI_NOT_IMPLEMENTED of the command line module (registry number zero, an allocation is requested in GAPS.md): every stub of the
+# six modules returns it, with a negative value so that it never collides with a registry number.
+#   vdk_error_name(int64 code) -> str        constant name, empty for an unknown status
+#   vdk_error_number(int64 code) -> uint64   registry number (zero when none)
+#   vdk_error_exit(int64 code) -> uint64     exit status of the command line document (CliToolError rows; compile errors exit one)
+
+$const: int64 VDK_OK <- 0;
+$const: int64 VDK_ERR_NOT_IMPLEMENTED <- -1;
+$const: int64 ERR_COMP_DAG_CYCLE <- 9220;
+$const: int64 ERR_COMP_IR_VERIFY_FAILED <- 9221;
+$const: int64 ERR_COMP_ICE <- 9222;
+$const: int64 ERR_COMP_UNSUPPORTED_TARGET <- 9223;
+$const: int64 ERR_COMP_LINK_UNDEFINED_SYMBOL <- 9224;
+$const: int64 ERR_COMP_LINK_DUPLICATE_SYMBOL <- 9225;
+$const: int64 ERR_COMP_RELOC_OVERFLOW <- 9226;
+$const: int64 ERR_COMP_CACHE_CORRUPT <- 9227;
+$const: int64 ERR_COMP_ENTRY_MISSING <- 9228;
+$const: int64 ERR_COMP_CT_VIOLATION <- 9229;
+$const: int64 ERR_CLI_BAD_FLAG <- 9230;
+$const: int64 ERR_CLI_UNKNOWN_COMMAND <- 9231;
+$const: int64 ERR_CLI_MANIFEST_INVALID <- 9232;
+$const: int64 ERR_CLI_BUILD_FILE_MISSING <- 9233;
+$const: int64 ERR_CLI_BAD_CODEGEN_OPTION <- 9234;
+$const: int64 ERR_CLI_BAD_TARGET_TRIPLE <- 9239;
+$const: int64 ERR_CLI_BAD_EMIT_KIND <- 9240;
+$const: int64 ERR_CLI_OUTPUT_PATH_INVALID <- 9241;
+$const: int64 ERR_CLI_UNKNOWN_PRINT_KEY <- 9245;
+$const: int64 ERR_CLI_BAD_MESSAGE_FORMAT <- 9246;
+$const: int64 ERR_CLI_SYSROOT_INVALID <- 9247;
+$const: int64 ERR_CLI_PACKAGE_NAME_INVALID <- 9300;
+
+$fn:"vdk_error_name"(int64 code) -> str {
+    $switch (code) {
+        $case 0: { $ret "VDK_OK"; }
+        $case -1: { $ret "ERR_CLI_NOT_IMPLEMENTED"; }
+        $case 9220: { $ret "ERR_COMP_DAG_CYCLE"; }
+        $case 9221: { $ret "ERR_COMP_IR_VERIFY_FAILED"; }
+        $case 9222: { $ret "ERR_COMP_ICE"; }
+        $case 9223: { $ret "ERR_COMP_UNSUPPORTED_TARGET"; }
+        $case 9224: { $ret "ERR_COMP_LINK_UNDEFINED_SYMBOL"; }
+        $case 9225: { $ret "ERR_COMP_LINK_DUPLICATE_SYMBOL"; }
+        $case 9226: { $ret "ERR_COMP_RELOC_OVERFLOW"; }
+        $case 9227: { $ret "ERR_COMP_CACHE_CORRUPT"; }
+        $case 9228: { $ret "ERR_COMP_ENTRY_MISSING"; }
+        $case 9229: { $ret "ERR_COMP_CT_VIOLATION"; }
+        $case 9230: { $ret "ERR_CLI_BAD_FLAG"; }
+        $case 9231: { $ret "ERR_CLI_UNKNOWN_COMMAND"; }
+        $case 9232: { $ret "ERR_CLI_MANIFEST_INVALID"; }
+        $case 9233: { $ret "ERR_CLI_BUILD_FILE_MISSING"; }
+        $case 9234: { $ret "ERR_CLI_BAD_CODEGEN_OPTION"; }
+        $case 9239: { $ret "ERR_CLI_BAD_TARGET_TRIPLE"; }
+        $case 9240: { $ret "ERR_CLI_BAD_EMIT_KIND"; }
+        $case 9241: { $ret "ERR_CLI_OUTPUT_PATH_INVALID"; }
+        $case 9245: { $ret "ERR_CLI_UNKNOWN_PRINT_KEY"; }
+        $case 9246: { $ret "ERR_CLI_BAD_MESSAGE_FORMAT"; }
+        $case 9247: { $ret "ERR_CLI_SYSROOT_INVALID"; }
+        $case 9300: { $ret "ERR_CLI_PACKAGE_NAME_INVALID"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+# ERR_CLI_PACKAGE_NAME_INVALID lives in the overflow band E1-923000008, which has no plain number: ERR_CLI_PACKAGE_NAME_INVALID is the local value
+# 9300 and its registry number reads as zero.
+$fn:"vdk_error_number"(int64 code) -> uint64 {
+    $if (code >= 9220 && code <= 9247) { $ret code as uint64; }
+    $ret 0;
+}
+
+$fn:"vdk_error_exit"(int64 code) -> uint64 {
+    $if (code == 0) { $ret 0; }
+    $if (code >= 9220 && code <= 9229) { $ret 1; }
+    $switch (code) {
+        $case 9232: { $ret 3; }
+        $case 9233: { $ret 3; }
+        $case 9247: { $ret 3; }
+        $case -1: { $ret 1; }
+        else: { $ret 2; }
+    }
+    $ret 2;
+}

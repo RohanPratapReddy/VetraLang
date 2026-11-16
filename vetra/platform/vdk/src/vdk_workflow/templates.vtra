@@ -1,0 +1,68 @@
+$lang: 1;
+# templates.vtra : project templates and the project name rule of the new command (docs/platform/vdk/1 section 6.1, 9 section 13, 11 section 2).
+#   vdk_template_count() -> uint64, vdk_template_row(uint64 i) -> str    rows `name|files|note`; the first row, app, is the default
+#   vdk_template_find(str name) -> int64
+#   vdk_template_files(str name) -> str                                   comma list of the files a skeleton writes
+#   vdk_template_runnable(str name) -> bool                               false for baremetal (it cannot run on a hosted OS)
+#   vdk_name_check(str name) -> int64                                     0, or ERR_CLI_PACKAGE_NAME_INVALID for a name outside [a-z][a-z0-9_-]{0,63} (dollar keywords and double underscore names fail the first character rule)
+#   vdk_new_options_check(str template, str vcs, str edition) -> int64    0, or ERR_CLI_BAD_FLAG for an unknown template, a vcs other than git or none, an edition that is not four digits
+$import: $vdk::vdk_layout::text;
+$import: $vdk::vdk_layout::errors;
+
+$fn:"vdk_template_count"() -> uint64 {
+    $ret 7;
+}
+
+$fn:"vdk_template_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "app|registrar.pkg.yml,src/main.vtra,.gitignore|entry point and a bin target"; }
+        $case 1: { $ret "lib|registrar.pkg.yml,src/lib.vtra,.gitignore|one export block; lock file ignored for libraries"; }
+        $case 2: { $ret "baremetal|registrar.pkg.yml,src/main.vtra,link.ld,.gitignore|baremetal profile, linker script stub, no io dependency"; }
+        $case 3: { $ret "ml_dl|registrar.pkg.yml,src/main.vtra,.gitignore|deep learning library and a tensor skeleton"; }
+        $case 4: { $ret "server|registrar.pkg.yml,src/main.vtra,.gitignore|backend library skeleton"; }
+        $case 5: { $ret "workspace|registrar.pkg.yml|root manifest with an empty member list"; }
+        $case 6: { $ret "plugin|registrar.pkg.yml,src/lib.vtra,.gitignore|dynamic library exporting a foreign function surface; host triple"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_template_find"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 7) {
+        $if (vdk_field_is(vdk_template_row(i), 0, name)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_template_files"(str name) -> str {
+    $var: int64 i <- vdk_template_find(name);
+    $if (i < 0) { $ret name[0:0]; }
+    $ret vdk_field(vdk_template_row(i as uint64), 1);
+}
+
+$fn:"vdk_template_runnable"(str name) -> bool {
+    $ret vdk_str_eq(name, "baremetal") == false && vdk_template_find(name) >= 0;
+}
+
+$fn:"vdk_name_check"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    $if (name.len == 0 || name.len > 64) { $ret ERR_CLI_PACKAGE_NAME_INVALID; }
+    $if (name[0] < 97 || name[0] > 122) { $ret ERR_CLI_PACKAGE_NAME_INVALID; }
+    $while (i < name.len) {
+        c <- name[i];
+        $if ((c >= 97 && c <= 122) == false && (c >= 48 && c <= 57) == false && c != 95 && c != 45) { $ret ERR_CLI_PACKAGE_NAME_INVALID; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vdk_new_options_check"(str template, str vcs, str edition) -> int64 {
+    $var: uint64 y <- 0;
+    $if (vdk_template_find(template) < 0) { $ret ERR_CLI_BAD_FLAG; }
+    $if (vdk_str_eq(vcs, "git") == false && vdk_str_eq(vcs, "none") == false) { $ret ERR_CLI_BAD_FLAG; }
+    $if (edition.len != 4 || vdk_parse_dec(edition, &y) == false) { $ret ERR_CLI_BAD_FLAG; }
+    $ret 0;
+}

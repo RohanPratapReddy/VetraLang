@@ -1,0 +1,19 @@
+$lang: 1;
+# status_vectors : component status, gates and waves, conformance levels, release checks, pending conventions (docs/platform/vdk/13, 15).
+$import: $tk::testkit;
+$import: $vdk::vdk_layout;
+$import: $vdk::vdk_status;
+
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_check("component_rows", vdk_comp_count() == 19 && vdk_comp_row(18).len > 0 && vdk_comp_row(19).len == 0 && vdk_str_eq(vdk_comp_status("build system"), "UNBUILT") && vdk_str_eq(vdk_comp_status("bytecode generator"), "IMPLEMENTED") && vdk_comp_status("nope").len == 0);
+    tk_check("component_counts", vdk_comp_count_status("IMPLEMENTED") == 6 && vdk_comp_count_status("UNBUILT") == 11 && vdk_comp_count_status("DESIGN") == 1 && vdk_comp_count_status("PLATFORM") == 1 && vdk_comp_implemented("bootstrap chain") && vdk_comp_implemented("build system") == false);
+    tk_check("gate_rows", vdk_gate_count() == 16 && vdk_gate_row(15).len > 0 && vdk_gate_row(16).len == 0 && vdk_gate_find("G3a") == 4 && vdk_gate_find("1c") == 0 && vdk_gate_available("1c") && vdk_gate_available("G2a") == false);
+    tk_check("gate_cumulative", vdk_gate_cumulative(1) == 4 && vdk_gate_cumulative(3) == 8 && vdk_gate_cumulative(4) == 37 && vdk_gate_cumulative(5) == 58 && vdk_gate_cumulative(7) == 62 && vdk_gate_cumulative(9) == 75 && vdk_gate_cumulative(10) == 86 && vdk_gate_cumulative(11) == 88 && vdk_gate_cumulative(12) == 119 && vdk_gate_cumulative(13) == 136 && vdk_gate_cumulative(14) == 157 && vdk_gate_cumulative(15) == 167);
+    tk_check("waves", vdk_wave_count() == 9 && vdk_wave_row(8).len > 0 && vdk_wave_row(9).len == 0 && vdk_wave_find("W5") == 5 && vdk_wave_find("W9") == -1 && vdk_wave_docs_total() == 167);
+    tk_check("levels", vdk_level_count() == 8 && vdk_level_row(7).len > 0 && vdk_level_row(8).len == 0 && vdk_level_met() == 2 && vdk_level_claim_ok(0) && vdk_level_claim_ok(2) && vdk_level_claim_ok(3) == false && vdk_level_claim_ok(8) == false && vdk_level_find("D5") == 5);
+    tk_check("release_checks", vdk_relcheck_count() == 10 && vdk_relcheck_row(9).len > 0 && vdk_relcheck_row(10).len == 0 && vdk_relcheck_pending_count() == 5 && vdk_field_is(vdk_relcheck_row(8), 0, "signing"));
+    tk_check("pending_conventions", vdk_pending_count() == 21 && vdk_pending_row(20).len > 0 && vdk_pending_row(21).len == 0 && vdk_pending_find("R6-VDK-01") == 0 && vdk_pending_find("R6-VDK-21") == 20 && vdk_pending_find("R6-VDK-22") == -1 && vdk_pending_open("R6-VDK-06") && vdk_pending_open("R6-VDK-00") == false);
+    tk_check("pending_subjects", vdk_pending_subject("R6-VDK-06").len > 0 && vdk_pending_subject("nope").len == 0 && vdk_field_is(vdk_pending_row(13), 0, "R6-VDK-14"));
+    $ret tk_finish();
+}

@@ -1,0 +1,96 @@
+$lang: 1;
+# directories.vtra : the reference layout of an installed VDK (docs/platform/vdk/1 section 3) and its writable state (section 10).
+#   vdk_layout_count() -> uint64, vdk_layout_row(uint64 i) -> str     rows `path|kind|mutability|role`; kind is dir or file; mutability is immutable or writable
+#   vdk_layout_find(str path) -> int64                                 row index of a path (without a trailing slash), -1 when absent
+#   vdk_layout_immutable(str path) -> bool                             true for a path in or below an immutable row (rule one: everything outside cache, registry, config.yml and the install record)
+#   vdk_state_count() -> uint64, vdk_state_row(uint64 i) -> str        rows `state|default location|override|content` of section 10
+#   vdk_layout_required(uint64 i) -> bool                              the entries a minimal tree must hold (bin, lib, share, release, release descriptor files)
+$import: ./text;
+
+$fn:"vdk_layout_count"() -> uint64 {
+    $ret 27;
+}
+
+$fn:"vdk_layout_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "bin|dir|immutable|unified driver, compiler driver, linker driver, image tools, installed binaries"; }
+        $case 1: { $ret "bin/vetra|file|immutable|the umbrella driver"; }
+        $case 2: { $ret "bin/vetrac|file|immutable|the compiler subset driver"; }
+        $case 3: { $ret "bin/vlink|file|immutable|the built-in linker driver"; }
+        $case 4: { $ret "bin/vmtool|file|immutable|the implemented image tool and machine front end"; }
+        $case 5: { $ret "config.yml|file|writable|user configuration layer"; }
+        $case 6: { $ret "runtimes|dir|immutable|one complete runtime tree per version"; }
+        $case 7: { $ret "lib|dir|immutable|standard library, targets, devices, plug-ins"; }
+        $case 8: { $ret "lib/std|dir|immutable|standard library in compile-time form"; }
+        $case 9: { $ret "lib/targets|dir|immutable|per-target sysroot stubs and runtime objects"; }
+        $case 10: { $ret "lib/devices|dir|immutable|device back-end data"; }
+        $case 11: { $ret "lib/plugins|dir|immutable|host plug-ins for build dependencies"; }
+        $case 12: { $ret "include|dir|immutable|foreign-binding interface descriptions"; }
+        $case 13: { $ret "share|dir|immutable|templates, samples, docs, schemas, completions, catalog, rules"; }
+        $case 14: { $ret "share/templates|dir|immutable|project templates of the new command"; }
+        $case 15: { $ret "share/schemas|dir|immutable|schemas of manifests, configuration and diagnostics"; }
+        $case 16: { $ret "share/completions|dir|immutable|shell completion output"; }
+        $case 17: { $ret "share/catalog|dir|immutable|diagnostic catalogue read by the explain command"; }
+        $case 18: { $ret "src|dir|immutable|optional source archive of the toolchain"; }
+        $case 19: { $ret "cache|dir|writable|package, IR and translation caches"; }
+        $case 20: { $ret "registry|dir|writable|index mirror, package archives, credential metadata"; }
+        $case 21: { $ret "legal|dir|immutable|licence, notice, third party"; }
+        $case 22: { $ret "release|file|immutable|key=value release descriptor"; }
+        $case 23: { $ret "vdk.yml|file|immutable|component manifest"; }
+        $case 24: { $ret "release.sums|file|immutable|SHA-256 of every immutable file"; }
+        $case 25: { $ret ".install.yml|file|writable|install record of binaries placed by the install command"; }
+        $case 26: { $ret "share/docs|dir|immutable|platform and language documentation"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_layout_find"(str path) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 27) {
+        $if (vdk_field_is(vdk_layout_row(i), 0, path)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+# the longest row that is the path or a parent of it decides
+$fn:"vdk_layout_immutable"(str path) -> bool {
+    $var: uint64 i <- 0;
+    $var: int64 best <- -1;
+    $var: uint64 bestlen <- 0;
+    $var: str name <- path;
+    $while (i < 27) {
+        name <- vdk_field(vdk_layout_row(i), 0);
+        $if (vdk_str_eq(name, path) || (vdk_starts_with(path, name) && path.len > name.len && path[name.len] == 47)) {
+            $if (best < 0 || name.len > bestlen) { best <- i as int64; bestlen <- name.len; }
+        }
+        i += 1;
+    }
+    $if (best < 0) { $ret false; }
+    $ret vdk_field_is(vdk_layout_row(best as uint64), 2, "immutable");
+}
+
+$fn:"vdk_layout_required"(uint64 i) -> bool {
+    $ret i == 0 || i == 1 || i == 2 || i == 7 || i == 8 || i == 13 || i == 22 || i == 23 || i == 24;
+}
+
+$fn:"vdk_state_count"() -> uint64 {
+    $ret 9;
+}
+
+$fn:"vdk_state_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "package and IR cache|$VETRA_HOME/cache|VETRA_CACHE_DIR|downloaded sources, binary IR cache, foreign-code entries"; }
+        $case 1: { $ret "registry mirror|$VETRA_HOME/registry/|none|sparse index mirror, package archives, never credentials in clear"; }
+        $case 2: { $ret "build outputs|./target|VETRA_TARGET_DIR|per-profile outputs, doc, bench baselines"; }
+        $case 3: { $ret "build database|<artifact_dir>/.vtramk/|artifact dir control|DAG snapshot, journal, content store"; }
+        $case 4: { $ret "user configuration|$VETRA_HOME/config.yml|none|lowest-but-one configuration layer"; }
+        $case 5: { $ret "project configuration|<workspace>/.vetra/config.yml|none|committed per project"; }
+        $case 6: { $ret "install record|<root>/.install.yml|none|binaries placed by the install command"; }
+        $case 7: { $ret "checkpoint zone|host provisioned|--ckpt-quota|encrypted checkpoint slots, not under the toolchain home"; }
+        $case 8: { $ret "lock file for concurrent commands|target/.vetra-lock|none|advisory lock"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}

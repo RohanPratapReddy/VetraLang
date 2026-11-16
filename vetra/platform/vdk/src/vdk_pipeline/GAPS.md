@@ -1,0 +1,17 @@
+# vdk_pipeline: status against docs/platform/vdk/3 and 10
+
+| Part of the documents | Status |
+| :--- | :--- |
+| 3 section 2 step map | done as a table (steps 0 to 12 with the portable write step); no step is executed here |
+| 3 sections 3 to 6 front end, IR, optimizer, back ends | blocked: the products do not exist; `vdk_front_end_run` and `vdk_back_end_run` validate the job and answer `VDK_ERR_NOT_IMPLEMENTED` |
+| 3 section 7 bytecode generator | blocked: the implemented generator is the interpreter unit tool (`vmtool compile`); `vdk_bytecode_generate` answers `VDK_ERR_NOT_IMPLEMENTED`; the image emit kind is the pending convention R6-VDK-06 and is rejected as a bad emit kind |
+| 3 section 8 modes | done as a table |
+| 3 section 9 incremental compilation, caches | open: no query graph or cache |
+| 3 section 11 compile errors | done: E9220 to E9229 names and the exit mapping (in `vdk_layout`) |
+| 3 section 12 language levels | done as a table; selectable levels zero to two (`vdk_lang_select`) |
+| 10 sections 2 and 3 targets, triples | done: ten targets, aliases, page sizes, gate budgets, triple grammar |
+| 10 sections 5 to 9 CPU baselines, sysroots, split compilation | open: no CPU feature tables, no sysroot probing |
+| the bootstrap target errors E9301 and E9302 | open: names are not in the registry text read here, so the offload seed check answers `ERR_COMP_UNSUPPORTED_TARGET` |
+| compile job parser | subset: `-O`, `--lto`, `--emit` (repeatable up to four), `-o`, `--target`, `--lang`, `--deterministic`, `--`; `-C key=value`, sanitizer, `--remap-path-prefix`, `--timings` options are open |
+
+Rigorous tests needed later: option matrix of the compile command, target alias table against `targets.md`, triple grammar fuzz, a step map consistency check against the compilation engine document.

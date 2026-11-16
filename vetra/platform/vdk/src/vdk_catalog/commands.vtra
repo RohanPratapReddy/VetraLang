@@ -1,0 +1,99 @@
+$lang: 1;
+# commands.vtra : the master command matrix of docs/platform/vdk/2 section 2: one row per command with its binary, group, execution mode and status.
+#   vdk_cmd_count() -> uint64, vdk_cmd_row(uint64 i) -> str     rows `name|binary|group|exec|status`
+#       binary is vetra, vetrac or vre; exec is ASYNC, SYNC or MIXED (a family whose subcommands differ); status is IMPLEMENTED, PARTIAL, DOCUMENTED or DESIGN
+#   vdk_cmd_find(str name) -> int64                              row index, -1 for an unknown name (ERR_CLI_UNKNOWN_COMMAND at the caller)
+#   vdk_cmd_group(str name) -> str, vdk_cmd_status(str name) -> str, vdk_cmd_in_binary(str name, str binary) -> bool   (vetrac holds the compiler subset and link print explain)
+#   vdk_cmd_ready(str name) -> bool                              true when some library of the tree serves the command today (see GAPS.md of the module)
+$import: $vdk::vdk_layout::text;
+
+$fn:"vdk_cmd_count"() -> uint64 {
+    $ret 45;
+}
+
+$fn:"vdk_cmd_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "make|vetra|build|ASYNC|DOCUMENTED"; }
+        $case 1: { $ret "build|vetra|build|ASYNC|DOCUMENTED"; }
+        $case 2: { $ret "compile|vetrac|build|ASYNC|DOCUMENTED"; }
+        $case 3: { $ret "link|vetrac|build|ASYNC|DOCUMENTED"; }
+        $case 4: { $ret "emit-ir|vetrac|build|ASYNC|DOCUMENTED"; }
+        $case 5: { $ret "emit-asm|vetrac|build|ASYNC|DOCUMENTED"; }
+        $case 6: { $ret "print|vetrac|build|ASYNC|DOCUMENTED"; }
+        $case 7: { $ret "explain|vetrac|utility|ASYNC|DOCUMENTED"; }
+        $case 8: { $ret "check|vetra|audit|ASYNC|DOCUMENTED"; }
+        $case 9: { $ret "fmt|vetra|audit|ASYNC|DOCUMENTED"; }
+        $case 10: { $ret "lint|vetra|audit|ASYNC|DOCUMENTED"; }
+        $case 11: { $ret "doc|vetra|docs|ASYNC|DOCUMENTED"; }
+        $case 12: { $ret "run|vetra|execute|ASYNC|DOCUMENTED"; }
+        $case 13: { $ret "exec|vetra|execute|ASYNC|DOCUMENTED"; }
+        $case 14: { $ret "debug|vetra|debug|ASYNC|PARTIAL"; }
+        $case 15: { $ret "profile|vetra|profile|ASYNC|DOCUMENTED"; }
+        $case 16: { $ret "load_from|vetra|checkpoint|ASYNC|DOCUMENTED"; }
+        $case 17: { $ret "checkpoint|vetra|checkpoint|ASYNC|DOCUMENTED"; }
+        $case 18: { $ret "new|vetra|project|ASYNC|DOCUMENTED"; }
+        $case 19: { $ret "init|vetra|project|ASYNC|DOCUMENTED"; }
+        $case 20: { $ret "pkg|vetra|package|ASYNC|DOCUMENTED"; }
+        $case 21: { $ret "test|vetra|test|ASYNC|DOCUMENTED"; }
+        $case 22: { $ret "bench|vetra|test|ASYNC|DOCUMENTED"; }
+        $case 23: { $ret "fuzz|vetra|test|ASYNC|DOCUMENTED"; }
+        $case 24: { $ret "translate|vetra|bridge|ASYNC|DOCUMENTED"; }
+        $case 25: { $ret "cache|vetra|bridge|ASYNC|DOCUMENTED"; }
+        $case 26: { $ret "bootstrap|vetra|bootstrap|ASYNC|PARTIAL"; }
+        $case 27: { $ret "completions|vetra|shell|ASYNC|DOCUMENTED"; }
+        $case 28: { $ret "clean|vetra|utility|ASYNC|DOCUMENTED"; }
+        $case 29: { $ret "env|vetra|utility|ASYNC|DOCUMENTED"; }
+        $case 30: { $ret "version|vetra|utility|ASYNC|DOCUMENTED"; }
+        $case 31: { $ret "metadata|vetra|utility|ASYNC|DOCUMENTED"; }
+        $case 32: { $ret "repl|vetra|utility|ASYNC|DOCUMENTED"; }
+        $case 33: { $ret "install|vetra|utility|ASYNC|DOCUMENTED"; }
+        $case 34: { $ret "uninstall|vetra|utility|ASYNC|DOCUMENTED"; }
+        $case 35: { $ret "emit-vbf|vetrac|portable|ASYNC|DESIGN"; }
+        $case 36: { $ret "vbf|vetra|portable|MIXED|DESIGN"; }
+        $case 37: { $ret "seal|vetra|protect|MIXED|DESIGN"; }
+        $case 38: { $ret "keys|vetra|protect|ASYNC|DESIGN"; }
+        $case 39: { $ret "vc|vetra|protect|MIXED|DESIGN"; }
+        $case 40: { $ret "emit-dcvbf|vetrac|recover|ASYNC|DESIGN"; }
+        $case 41: { $ret "dcvbf|vetra|recover|MIXED|DESIGN"; }
+        $case 42: { $ret "rematerialize|vre|protect|ASYNC|DESIGN"; }
+        $case 43: { $ret "vvm|vetra|execute|ASYNC|IMPLEMENTED"; }
+        $case 44: { $ret "vmtool|vetra|image|SYNC|IMPLEMENTED"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_cmd_find"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 45) {
+        $if (vdk_field_is(vdk_cmd_row(i), 0, name)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_cmd_group"(str name) -> str {
+    $var: int64 i <- vdk_cmd_find(name);
+    $if (i < 0) { $ret ""; }
+    $ret vdk_field(vdk_cmd_row(i as uint64), 2);
+}
+
+$fn:"vdk_cmd_status"(str name) -> str {
+    $var: int64 i <- vdk_cmd_find(name);
+    $if (i < 0) { $ret ""; }
+    $ret vdk_field(vdk_cmd_row(i as uint64), 4);
+}
+
+$fn:"vdk_cmd_in_binary"(str name, str binary) -> bool {
+    $var: int64 i <- vdk_cmd_find(name);
+    $var: str b <- name;
+    $if (i < 0) { $ret false; }
+    b <- vdk_field(vdk_cmd_row(i as uint64), 1);
+    $if (vdk_str_eq(binary, "vetra")) { $ret vdk_str_eq(b, "vetra") || vdk_str_eq(b, "vetrac"); }
+    $ret vdk_str_eq(b, binary);
+}
+
+# served today by a library of this tree: the VVM launcher, the bootstrap chain, the image tool
+$fn:"vdk_cmd_ready"(str name) -> bool {
+    $ret vdk_str_eq(name, "vvm") || vdk_str_eq(name, "vmtool") || vdk_str_eq(name, "bootstrap");
+}

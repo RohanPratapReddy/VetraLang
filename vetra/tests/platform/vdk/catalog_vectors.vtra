@@ -1,0 +1,43 @@
+$lang: 1;
+# catalog_vectors : command matrix, subcommands, flags, the argument line parser, exit statuses, registry families, tools (docs/platform/vdk/2).
+$import: $tk::testkit;
+$import: $vdk::vdk_layout;
+$import: $vdk::vdk_catalog;
+
+$static: VdkArgs ga;
+
+$fn:"pa"(str line) -> int64 {
+    $ret vdk_args_parse(line, &ga);
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    tk_init();
+    tk_check("matrix_rows", vdk_cmd_count() == 45 && vdk_cmd_row(44).len > 0 && vdk_cmd_row(45).len == 0 && vdk_cmd_find("make") == 0 && vdk_cmd_find("nope") == -1);
+    tk_check("matrix_fields", vdk_str_eq(vdk_cmd_group("check"), "audit") && vdk_str_eq(vdk_cmd_status("seal"), "DESIGN") && vdk_str_eq(vdk_cmd_status("vmtool"), "IMPLEMENTED") && vdk_cmd_group("nope").len == 0);
+    tk_check("matrix_binaries", vdk_cmd_in_binary("compile", "vetrac") && vdk_cmd_in_binary("compile", "vetra") && vdk_cmd_in_binary("pkg", "vetrac") == false && vdk_cmd_in_binary("rematerialize", "vre") && vdk_cmd_in_binary("rematerialize", "vetra") == false);
+    tk_check("matrix_ready", vdk_cmd_ready("vvm") && vdk_cmd_ready("bootstrap") && vdk_cmd_ready("pkg") == false);
+    tk_check("sub_lists", vdk_sub_valid("pkg", "outdated") && vdk_sub_valid("pkg", "nope") == false && vdk_sub_valid("vbf", "lower") && vdk_sub_valid("keys", "sync-revocations") && vdk_sub_valid("zzz", "a") == false && vdk_sub_valid("pkg", "") == false);
+    tk_check("sub_sync", vdk_sub_sync("vbf", "inspect") && vdk_sub_sync("vbf", "link") == false && vdk_sub_sync("seal", "verify") && vdk_sub_sync("dcvbf", "strip-recovery") && vdk_sub_sync("keys", "init") == false);
+    tk_check("flag_table", vdk_flag_count() == 22 && vdk_flag_find("-j") == 5 && vdk_flag_find("--threads") == 5 && vdk_flag_find("--thr") == -1 && vdk_flag_find("--config") == 16 && vdk_flag_find("") == -1);
+    tk_check("flag_values", vdk_profile_known("$dev") && vdk_profile_known("size_opt") && vdk_profile_known("$fast") == false && vdk_color_mode_known("never") && vdk_message_format_known("sarif") && vdk_message_format_known("xml") == false);
+    tk_check("tier_threads", vdk_vmem_tier_parse("5", &n) && n == 5 && vdk_vmem_tier_parse("6", &n) == false && vdk_vmem_tier_parse("auto", &n) && n == 255 && vdk_threads_parse("auto", &n) && n == 0 && vdk_threads_parse("8", &n) && n == 8 && vdk_threads_parse("4294967296", &n) == false);
+    tk_check("args_plain", pa("build") == 0 && vdk_str_eq(vdk_args_command("build", &ga), "build") && ga.sub_len == 0);
+    tk_check("args_flags", pa("-j 4 --profile=$release --target aarch64 -vv check src") == 0 && ga.threads == 4 && vdk_str_eq(vdk_args_value("-j 4 --profile=$release --target aarch64 -vv check src", &ga, "--profile"), "$release") && vdk_str_eq(vdk_args_value("-j 4 --profile=$release --target aarch64 -vv check src", &ga, "--target"), "aarch64") && ga.verbosity == 2 && vdk_args_has(&ga, "--profile") && vdk_args_has(&ga, "--json") == false);
+    tk_check("args_family", pa("pkg add foo") == 0 && vdk_str_eq(vdk_args_sub("pkg add foo", &ga), "add") && ga.rest_off == 7);
+    tk_check("args_sub_flag_not_sub", pa("vbf --json") == 0 && ga.sub_len == 0);
+    tk_check("args_unknown_flag", pa("--bogus build") == ERR_CLI_BAD_FLAG && pa("--threads=x build") == ERR_CLI_BAD_FLAG);
+    tk_check("args_duplicate", pa("--json --json build") == ERR_CLI_BAD_FLAG && pa("-v -v build") == 0 && ga.verbosity == 2 && pa("--config a=1 --config b=2 build") == 0 && ga.config_count == 2);
+    tk_check("args_missing_value", pa("--profile") == ERR_CLI_BAD_FLAG && pa("--config novalue build") == ERR_CLI_BAD_FLAG && pa("--json=1 build") == ERR_CLI_BAD_FLAG);
+    tk_check("args_bad_values", pa("--target mars build") == ERR_CLI_BAD_TARGET_TRIPLE && pa("--message-format=xml build") == ERR_CLI_BAD_MESSAGE_FORMAT && pa("--vmem-tier 9 build") == ERR_CLI_BAD_FLAG && pa("--color purple build") == ERR_CLI_BAD_FLAG);
+    tk_check("args_unknown_command", pa("frobnicate") == ERR_CLI_UNKNOWN_COMMAND && pa("pkg frobnicate") == ERR_CLI_UNKNOWN_COMMAND && pa("") == ERR_CLI_UNKNOWN_COMMAND && pa("--json") == ERR_CLI_UNKNOWN_COMMAND);
+    tk_check("args_help_version", pa("--help") == 0 && vdk_args_has(&ga, "--help") && pa("-V") == 0 && vdk_args_has(&ga, "--version"));
+    tk_check("args_rest", pa("--json -- program args") == 0 && ga.rest_off == 9 && ga.cmd_len == 0);
+    tk_check("exit_rows", vdk_exit_count() == 16 && vdk_str_eq(vdk_exit_meaning(7), "bootstrap generation mismatch") && vdk_exit_meaning(70).len > 0 && vdk_exit_meaning(134).len > 0 && vdk_exit_meaning(65).len > 0 && vdk_exit_meaning(12).len == 0);
+    tk_check("exit_groups", vdk_exit_allowed("build", 7) && vdk_exit_allowed("build", 4) == false && vdk_exit_allowed("audit", 9) && vdk_exit_allowed("test", 10) && vdk_exit_allowed("pkg", 8) && vdk_exit_allowed("pkg", 1) == false && vdk_exit_allowed("run", 3) && vdk_exit_allowed("run", 137) && vdk_exit_allowed("portable", 65) && vdk_exit_allowed("portable", 130) && vdk_exit_allowed("nope", 0) == false && vdk_exit_allowed("doc_test", 11));
+    tk_check("exit_combine", vdk_exit_combine(1, 4) == 1 && vdk_exit_combine(4, 9) == 4 && vdk_exit_combine(1, 5) == 5 && vdk_exit_combine(6, 1) == 6 && vdk_exit_combine(5, 6) == 5 && vdk_exit_combine(134, 5) == 134 && vdk_exit_combine(0, 9) == 9 && vdk_exit_combine(2, 0) == 2);
+    tk_check("registry_families", vdk_str_eq(vdk_registry_family(9231), "CliToolError") && vdk_str_eq(vdk_registry_family(9225), "CompileError") && vdk_str_eq(vdk_registry_family(9210), "TestError") && vdk_str_eq(vdk_registry_family(11003), "ProfilerError") && vdk_str_eq(vdk_registry_family(7650), "SealError") && vdk_str_eq(vdk_registry_family(7665), "VcError") && vdk_str_eq(vdk_registry_family(7699), "DcvbfError") && vdk_str_eq(vdk_registry_family(9302), "bootstrap targets") && vdk_registry_family(8000).len == 0 && vdk_registry_family(9270).len == 0);
+    tk_check("tools", vdk_tool_count() == 11 && vdk_tool_row(10).len > 0 && vdk_tool_row(11).len == 0 && vdk_tool_find("vmtool") == 5 && vdk_tool_exit_ok("build_chain.sh", 7) && vdk_tool_exit_ok("build_chain.sh", 3) == false && vdk_tool_exit_ok("vmtool", 200) && vdk_tool_exit_ok("nope", 0) == false);
+    tk_check("jdk_rows", vdk_jdk_count() == 8 && vdk_field_is(vdk_jdk_row(4), 1, "javap") && vdk_jdk_row(8).len == 0);
+    $ret tk_finish();
+}

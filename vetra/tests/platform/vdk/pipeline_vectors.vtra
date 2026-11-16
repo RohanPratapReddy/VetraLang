@@ -1,0 +1,39 @@
+$lang: 1;
+# pipeline_vectors : step map, targets, emit kinds, codegen options, language levels, compile job parsing and the not-implemented entry points (docs/platform/vdk/3, 10).
+$import: $tk::testkit;
+$import: $vdk::vdk_layout;
+$import: $vdk::vdk_pipeline;
+
+$static: VdkJob jb;
+$static: VdkTriple tr;
+
+$fn:"pj"(str line) -> int64 {
+    $ret vdk_job_parse(line, &jb);
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    tk_init();
+    tk_check("step_map", vdk_step_count() == 14 && vdk_step_row(13).len > 0 && vdk_step_row(14).len == 0 && vdk_step_find("8b") == 9 && vdk_step_find("12") == 13 && vdk_step_find("13") == -1);
+    tk_check("steps_for", vdk_steps_for("check") == 6 && vdk_steps_for("emit-ir") == 9 && vdk_steps_for("emit-asm") == 11 && vdk_steps_for("build") == 14 && vdk_steps_for("fmt") == 0);
+    tk_check("modes", vdk_mode_count() == 4 && vdk_field_is(vdk_mode_row(3), 0, "REPL") && vdk_mode_row(4).len == 0);
+    tk_check("target_rows", vdk_target_count() == 10 && vdk_target_row(9).len > 0 && vdk_target_row(10).len == 0 && vdk_target_find("APPLE_SILICON") == 9 && vdk_target_find("aarch64-apple-darwin") == 9 && vdk_target_find("x86_64-pc-windows-msvc") == 0);
+    tk_check("target_aliases", vdk_target_find("aarch64") == 1 && vdk_target_find("nvptx64") == 2 && vdk_target_find("spirv64") == 4 && vdk_target_known("riscv64") && vdk_target_known("vetra-mpu-v1") && vdk_target_known("sparc") == false && vdk_target_find("") == -1);
+    tk_check("target_data", vdk_target_page_bytes(9) == 16384 && vdk_target_page_bytes(0) == 4096 && vdk_target_gate_ns(0) == 50 && vdk_target_gate_ns(2) == 150 && vdk_target_gate_ns(5) == 200 && vdk_target_gate_ns(7) == 80 && vdk_target_gate_ns(9) == 60 && vdk_target_seed(0) && vdk_target_seed(2) == false && vdk_target_seed(9));
+    tk_check("target_checks", vdk_target_check("x86_64") == 0 && vdk_target_check("mars") == ERR_CLI_BAD_TARGET_TRIPLE && vdk_target_seed_check("AMD_GPU") == ERR_COMP_UNSUPPORTED_TARGET && vdk_target_seed_check("ARM_64") == 0 && vdk_target_seed_check("mars") == ERR_CLI_BAD_TARGET_TRIPLE);
+    tk_check("triple_parse", vdk_triple_parse("x86_64-unknown-linux-gnu", &tr) && tr.parts == 4 && tr.arch_len == 6 && tr.env_len == 3 && vdk_triple_parse("spirv64-vulkan", &tr) && tr.parts == 2 && vdk_triple_parse("a--b", &tr) == false && vdk_triple_parse("a-b-c-d-e", &tr) == false && vdk_triple_parse("solo", &tr) == false && vdk_triple_parse("a-", &tr) == false);
+    tk_check("emit_kinds", vdk_emit_kind_count() == 17 && vdk_emit_kind_row(16).len > 0 && vdk_emit_kind_row(17).len == 0 && vdk_emit_check("elf64") == 0 && vdk_emit_check("pe32+") == 0 && vdk_emit_check("vbf") == 0 && vdk_emit_check("vmar") == ERR_CLI_BAD_EMIT_KIND && vdk_emit_check("") == ERR_CLI_BAD_EMIT_KIND);
+    tk_check("codegen_options", vdk_codegen_check("-O3") == 0 && vdk_codegen_check("-O4") == ERR_CLI_BAD_CODEGEN_OPTION && vdk_codegen_check("--lto=thin") == 0 && vdk_codegen_check("--lto=max") == ERR_CLI_BAD_CODEGEN_OPTION && vdk_print_key_known("target-cpus") && vdk_print_key_known("cpus") == false);
+    tk_check("language_levels", vdk_lang_row_count() == 6 && vdk_lang_row(5).len > 0 && vdk_lang_row(6).len == 0 && vdk_lang_select("0", &n) == 0 && n == 0 && vdk_lang_select("1c", &n) == 0 && n == 1 && vdk_lang_select("2", &n) == 0 && n == 2 && vdk_lang_select("3", &n) == ERR_CLI_BAD_CODEGEN_OPTION && vdk_lang_select("4", &n) == ERR_CLI_BAD_CODEGEN_OPTION);
+    tk_check("job_plain", pj("main.vtra -O2 --lto=thin --emit=obj -o main.vobj --target=aarch64 --lang 2 --deterministic") == 0 && jb.input_len == 9 && jb.opt == 2 && jb.lto == 1 && jb.emit_count == 1 && jb.output_len == 9 && jb.target_index == 1 && jb.lang == 2 && jb.deterministic == 1);
+    tk_check("job_emit_value_forms", pj("a.vtra --emit obj --emit=asm") == 0 && jb.emit_count == 2 && jb.emit_kind[0] == 4 && jb.emit_kind[1] == 13);
+    tk_check("job_portable_emit", pj("a.vtra --emit=vbf") == 0 && jb.emit_vbf == 1 && jb.emit_count == 0);
+    tk_check("job_errors", pj("a.vtra --emit=vmar") == ERR_CLI_BAD_EMIT_KIND && pj("a.vtra -O9") == ERR_CLI_BAD_FLAG && pj("a.vtra --lto=max") == ERR_CLI_BAD_CODEGEN_OPTION && pj("a.vtra --target=mars") == ERR_CLI_BAD_TARGET_TRIPLE && pj("a.vtra --lang 3") == ERR_CLI_BAD_CODEGEN_OPTION && pj("a.vtra b.vtra") == ERR_CLI_BAD_FLAG && pj("a.vtra -o") == ERR_CLI_BAD_FLAG);
+    tk_check("job_output_conflict", pj("a.vtra --emit=obj --emit=asm -o out") == ERR_CLI_OUTPUT_PATH_INVALID && pj("a.vtra --emit=obj -o out") == 0);
+    tk_check("job_rest", pj("a.vtra -- x y") == 0 && jb.rest_off == 9);
+    pj("");
+    tk_check("entry_points_need_input", vdk_front_end_run(&jb) == ERR_CLI_BAD_FLAG && vdk_back_end_run(&jb) == ERR_CLI_BAD_FLAG && vdk_bytecode_generate(&jb) == ERR_CLI_BAD_FLAG);
+    pj("main.vtra");
+    tk_check("entry_points_not_built", vdk_front_end_run(&jb) == VDK_ERR_NOT_IMPLEMENTED && vdk_back_end_run(&jb) == VDK_ERR_NOT_IMPLEMENTED && vdk_bytecode_generate(&jb) == VDK_ERR_NOT_IMPLEMENTED);
+    $ret tk_finish();
+}

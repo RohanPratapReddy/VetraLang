@@ -1,0 +1,127 @@
+$lang: 1;
+# exits.vtra : the exit statuses of the command line (docs/platform/vdk/2 section 11) and the error registry families the tools use (section 14).
+#   vdk_exit_count() -> uint64, vdk_exit_row(uint64 i) -> str     rows `code|meaning` (a range such as 64..78 is one row with the lower code)
+#   vdk_exit_meaning(uint64 code) -> str                           the meaning of a code, including the reserved range 64 to 78 and the signal range from 128; empty when unassigned
+#   vdk_exit_group_count() -> uint64, vdk_exit_group_row(uint64 i) -> str    rows `group|commands|allowed codes (comma list)`
+#   vdk_exit_allowed(str group, uint64 code) -> bool               code is one the group may report (application status, 124 and signals for the run group are accepted)
+#   vdk_exit_combine(uint64 a, uint64 b) -> uint64                 when several fail: signal exits and the trap statuses 5 and 6 win, otherwise the numerically smallest class that applies
+#   vdk_registry_family(int64 number) -> str                       the error family of a registry number (CliToolError, CompileError, TestError, ProfilerError, SealError, VcError, DcvbfError, bootstrap targets), empty otherwise
+$import: $vdk::vdk_layout::text;
+
+$fn:"vdk_exit_count"() -> uint64 {
+    $ret 16;
+}
+
+$fn:"vdk_exit_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "0|success"; }
+        $case 1: { $ret "1|compilation, semantic, build-control or anti-dunder error"; }
+        $case 2: { $ret "2|argument or flag parse error"; }
+        $case 3: { $ret "3|missing workspace manifest or build file"; }
+        $case 4: { $ret "4|test, assertion or benchmark regression failure"; }
+        $case 5: { $ret "5|memory tier, ECC or power-fail runtime trap"; }
+        $case 6: { $ret "6|checkpoint decrypt, expiry or integrity failure"; }
+        $case 7: { $ret "7|bootstrap generation mismatch"; }
+        $case 8: { $ret "8|registry, network or signature failure during package commands"; }
+        $case 9: { $ret "9|lint or format policy violation with no compile error"; }
+        $case 10: { $ret "10|fuzz crash artifact written"; }
+        $case 11: { $ret "11|documentation test failure"; }
+        $case 12: { $ret "64|reserved (sysexits parity for embedders, never emitted)"; }
+        $case 13: { $ret "124|run timeout expiry"; }
+        $case 14: { $ret "128|process terminated by a signal, 128 plus the signal number"; }
+        $case 15: { $ret "65|negative verification result of the portable and sealing tools"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_exit_meaning"(uint64 code) -> str {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $if (code >= 64 && code <= 78 && code != 65) { $ret vdk_field(vdk_exit_row(12), 1); }
+    $if (code >= 128 && code <= 255) { $ret vdk_field(vdk_exit_row(14), 1); }
+    $while (i < 16) {
+        $if (vdk_parse_dec(vdk_field(vdk_exit_row(i), 0), &v) && v == code) { $ret vdk_field(vdk_exit_row(i), 1); }
+        i += 1;
+    }
+    $ret "";
+}
+
+$fn:"vdk_exit_group_count"() -> uint64 {
+    $ret 10;
+}
+
+$fn:"vdk_exit_group_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "build|make,build,compile|0,1,2,3,7"; }
+        $case 1: { $ret "audit|check,lint,fmt --check|0,1,2,9"; }
+        $case 2: { $ret "test|test,bench,fuzz|0,1,2,4,5,10"; }
+        $case 3: { $ret "run|run,exec|0,5,6,124"; }
+        $case 4: { $ret "checkpoint|load_from,checkpoint|0,2,6"; }
+        $case 5: { $ret "bootstrap|bootstrap|0,1,7"; }
+        $case 6: { $ret "pkg|pkg|0,2,3,8"; }
+        $case 7: { $ret "doc_test|doc --test|0,1,11"; }
+        $case 8: { $ret "portable|vbf,dcvbf,vc,seal,keys|0,1,2,4,65,130"; }
+        $case 9: { $ret "image|vmtool,vvm|0,1,65,66,67"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+# the numeric items of a comma list against code
+$fn:"vdk_list_has_num"(str list, uint64 code) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 v <- 0;
+    $while (i <= list.len) {
+        $if (i == list.len || list[i] == 44) {
+            $if (vdk_parse_dec(list[start:i], &v) && v == code) { $ret true; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"vdk_exit_allowed"(str group, uint64 code) -> bool {
+    $var: uint64 i <- 0;
+    $var: str row <- group;
+    $while (i < 10) {
+        row <- vdk_exit_group_row(i);
+        $if (vdk_field_is(row, 0, group)) {
+            $if (vdk_str_eq(group, "run") && code <= 255) { $ret true; }
+            $ret vdk_list_has_num(vdk_field(row, 2), code);
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"vdk_exit_combine"(uint64 a, uint64 b) -> uint64 {
+    $if (a >= 128 && b >= 128) { $if (a < b) { $ret a; } $ret b; }
+    $if (a >= 128) { $ret a; }
+    $if (b >= 128) { $ret b; }
+    $if (a == 5 || a == 6 || b == 5 || b == 6) {
+        $if (a == 5 || a == 6) {
+            $if (b == 5 || b == 6) { $if (a < b) { $ret a; } $ret b; }
+            $ret a;
+        }
+        $ret b;
+    }
+    $if (a == 0) { $ret b; }
+    $if (b == 0) { $ret a; }
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+
+$fn:"vdk_registry_family"(int64 number) -> str {
+    $if (number >= 9230 && number <= 9269) { $ret "CliToolError"; }
+    $if (number >= 9220 && number <= 9229) { $ret "CompileError"; }
+    $if (number >= 9202 && number <= 9219) { $ret "TestError"; }
+    $if (number >= 11000 && number <= 11005) { $ret "ProfilerError"; }
+    $if (number == 9301 || number == 9302) { $ret "bootstrap targets"; }
+    $if (number >= 7640 && number <= 7659) { $ret "SealError"; }
+    $if (number >= 7660 && number <= 7679) { $ret "VcError"; }
+    $if (number >= 7680 && number <= 7699) { $ret "DcvbfError"; }
+    $ret "";
+}

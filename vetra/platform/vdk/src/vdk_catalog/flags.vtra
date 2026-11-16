@@ -1,0 +1,90 @@
+$lang: 1;
+# flags.vtra : the global flags of docs/platform/vdk/2 section 1.1 and the resolution order of section 1.2.
+#   vdk_flag_count() -> uint64, vdk_flag_row(uint64 i) -> str    rows `long|short|value kind|default|repeatable`; kind is none, text, number, profile, color, format, tier, threads, keyval
+#   vdk_flag_find(str token) -> int64                              by long or short spelling, -1 when unknown (long option abbreviation is rejected)
+#   vdk_profile_known(str name) -> bool                            the union of section 12 conflict C-3: dev, release, bootstrap, baremetal, realtime, size_opt, each with an optional dollar sign
+#   vdk_color_mode_known(str) -> bool, vdk_message_format_known(str) -> bool
+#   vdk_vmem_tier_parse(str value, &uint64 tier) -> bool           zero to five, or auto (tier 255)
+#   vdk_threads_parse(str value, &uint64 n) -> bool                 an unsigned 32 bit number, or auto (zero)
+$import: $vdk::vdk_layout::text;
+
+$const: uint64 VDK_SRC_FLAG <- 1;
+$const: uint64 VDK_SRC_BUILD_CONTROL <- 2;
+$const: uint64 VDK_SRC_ENV <- 3;
+$const: uint64 VDK_SRC_PROFILES <- 4;
+$const: uint64 VDK_SRC_DEFAULT <- 5;
+
+$fn:"vdk_flag_count"() -> uint64 {
+    $ret 22;
+}
+
+$fn:"vdk_flag_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "--workspace||text|./registrar.pkg.yml|no"; }
+        $case 1: { $ret "--profile||profile|$dev|no"; }
+        $case 2: { $ret "--target||text||no"; }
+        $case 3: { $ret "--mcpu||text|native|no"; }
+        $case 4: { $ret "--vmem-tier||tier|auto|no"; }
+        $case 5: { $ret "--threads|-j|threads|auto|no"; }
+        $case 6: { $ret "--json||none||no"; }
+        $case 7: { $ret "--sarif||none||no"; }
+        $case 8: { $ret "--color||color|auto|no"; }
+        $case 9: { $ret "--quiet|-q|none||no"; }
+        $case 10: { $ret "--verbose|-v|none||yes"; }
+        $case 11: { $ret "--very-verbose|-vv|none||no"; }
+        $case 12: { $ret "--cwd|-C|text||no"; }
+        $case 13: { $ret "--offline||none||no"; }
+        $case 14: { $ret "--locked||none||no"; }
+        $case 15: { $ret "--frozen||none||no"; }
+        $case 16: { $ret "--config||keyval||yes"; }
+        $case 17: { $ret "--message-format||format|human|no"; }
+        $case 18: { $ret "--manifest-path||text||no"; }
+        $case 19: { $ret "--help|-h|none||no"; }
+        $case 20: { $ret "--version|-V|none||no"; }
+        $case 21: { $ret "--||none||no"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_flag_find"(str token) -> int64 {
+    $var: uint64 i <- 0;
+    $var: str row <- token;
+    $if (token.len == 0) { $ret -1; }
+    $while (i < 22) {
+        row <- vdk_flag_row(i);
+        $if (vdk_field_is(row, 0, token) || (vdk_field(row, 1).len > 0 && vdk_field_is(row, 1, token))) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_profile_known"(str name) -> bool {
+    $var: str n <- name;
+    $if (name.len > 0 && name[0] == 36) { n <- name[1:name.len]; }
+    $ret vdk_item_in("dev,release,bootstrap,baremetal,realtime,size_opt", n);
+}
+
+$fn:"vdk_color_mode_known"(str mode) -> bool {
+    $ret vdk_item_in("auto,always,never", mode);
+}
+
+$fn:"vdk_message_format_known"(str fmt) -> bool {
+    $ret vdk_item_in("human,short,json,sarif", fmt);
+}
+
+$fn:"vdk_vmem_tier_parse"(str value, &uint64 tier) -> bool {
+    $var: uint64 v <- 0;
+    $if (vdk_str_eq(value, "auto")) { *tier <- 255; $ret true; }
+    $if (vdk_parse_dec(value, &v) == false || v > 5) { $ret false; }
+    *tier <- v;
+    $ret true;
+}
+
+$fn:"vdk_threads_parse"(str value, &uint64 n) -> bool {
+    $var: uint64 v <- 0;
+    $if (vdk_str_eq(value, "auto")) { *n <- 0; $ret true; }
+    $if (vdk_parse_dec(value, &v) == false || v > 4294967295) { $ret false; }
+    *n <- v;
+    $ret true;
+}

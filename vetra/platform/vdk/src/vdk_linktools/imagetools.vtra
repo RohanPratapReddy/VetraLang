@@ -1,0 +1,89 @@
+$lang: 1;
+# imagetools.vtra : the image tools (docs/platform/vdk/4 sections 1 to 4, 2 section 10.1): vmtool subcommands, their platform names, arguments and exit statuses.
+#   vdk_imgtool_count() -> uint64, vdk_imgtool_row(uint64 i) -> str    rows `vmtool name|platform name|vetra equivalent|min args|max args|status`
+#       min and max count the file and value arguments after the subcommand (options excluded); an unbounded maximum is written 99
+#   vdk_imgtool_find(str name) -> int64
+#   vdk_imgtool_platform(str name) -> str                               the platform (vvm) name, empty when the tool has none
+#   vdk_imgtool_arity_ok(str name, uint64 args) -> bool
+#   vdk_imgtool_exit_meaning(uint64 code) -> str                        0 ok, 1 trap, 65 verifier rejection, 66 unreadable, 67 cannot load; the guest status of run and exec is any 0 to 255
+#   vdk_caps_list_ok(str list) -> bool                                  the verify option list: a comma list of none all fs mem exit
+#   vdk_image_run(str name) -> int64                                    the engine is the interpreter unit run as a program; the library entry answers VDK_ERR_NOT_IMPLEMENTED
+$import: $vdk::vdk_layout::text;
+$import: $vdk::vdk_layout::errors;
+
+$fn:"vdk_imgtool_count"() -> uint64 {
+    $ret 11;
+}
+
+$fn:"vdk_imgtool_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "compile||none|1|1|IMPLEMENTED"; }
+        $case 1: { $ret "exec||none|1|99|IMPLEMENTED"; }
+        $case 2: { $ret "run|vvm run|none|1|99|IMPLEMENTED"; }
+        $case 3: { $ret "verify|vvm verify|none|1|1|IMPLEMENTED"; }
+        $case 4: { $ret "dis|vvm dis|none|1|1|IMPLEMENTED"; }
+        $case 5: { $ret "debug|vvm debug|none|1|99|IMPLEMENTED"; }
+        $case 6: { $ret "canon|vvm canon|none|2|2|IMPLEMENTED"; }
+        $case 7: { $ret "rehash|vvm rehash|none|2|2|IMPLEMENTED"; }
+        $case 8: { $ret "sha256|vvm sha256|none|1|1|IMPLEMENTED"; }
+        $case 9: { $ret "crc32c|vvm crc32c|none|1|1|IMPLEMENTED"; }
+        $case 10: { $ret "fuzz|vvm fuzz|none|3|4|IMPLEMENTED"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_imgtool_find"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 11) {
+        $if (vdk_field_is(vdk_imgtool_row(i), 0, name)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_imgtool_platform"(str name) -> str {
+    $var: int64 i <- vdk_imgtool_find(name);
+    $if (i < 0) { $ret name[0:0]; }
+    $ret vdk_field(vdk_imgtool_row(i as uint64), 1);
+}
+
+$fn:"vdk_imgtool_arity_ok"(str name, uint64 args) -> bool {
+    $var: int64 i <- vdk_imgtool_find(name);
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $if (i < 0) { $ret false; }
+    vdk_parse_dec(vdk_field(vdk_imgtool_row(i as uint64), 3), &lo);
+    vdk_parse_dec(vdk_field(vdk_imgtool_row(i as uint64), 4), &hi);
+    $ret args >= lo && args <= hi;
+}
+
+$fn:"vdk_imgtool_exit_meaning"(uint64 code) -> str {
+    $switch (code) {
+        $case 0: { $ret "success"; }
+        $case 1: { $ret "trap in the guest program"; }
+        $case 65: { $ret "verifier rejection"; }
+        $case 66: { $ret "unreadable file"; }
+        $case 67: { $ret "cannot load"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_caps_list_ok"(str list) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $if (list.len == 0) { $ret false; }
+    $while (i <= list.len) {
+        $if (i == list.len || list[i] == 44) {
+            $if (vdk_item_in("none,all,fs,mem,exit", list[start:i]) == false) { $ret false; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"vdk_image_run"(str name) -> int64 {
+    $ret VDK_ERR_NOT_IMPLEMENTED;
+}

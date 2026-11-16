@@ -1,0 +1,82 @@
+$lang: 1;
+# conformance.vtra : toolchain conformance levels D0 to D7, the release checks and the state of the tree (docs/platform/vdk/15 sections 6 and 7).
+#   vdk_level_count() -> uint64, vdk_level_row(uint64 i) -> str          rows `level|name|requirement|state`; state is MET or OPEN
+#   vdk_level_met() -> uint64                                              the highest level met on this host: two (D0, D1, D2 on x86-64 Linux)
+#   vdk_level_claim_ok(uint64 level) -> bool                               a toolchain claims a level only with the evidence of all lower ones: true when level <= vdk_level_met()
+#   vdk_level_find(str name) -> int64
+#   vdk_relcheck_count() -> uint64, vdk_relcheck_row(uint64 i) -> str     the ten release checks `name|detail|state`; state is READY, PARTIAL or PENDING
+#   vdk_relcheck_pending_count() -> uint64                                 checks still PENDING
+$import: $vdk::vdk_layout::text;
+
+$fn:"vdk_level_count"() -> uint64 {
+    $ret 8;
+}
+
+$fn:"vdk_level_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "D0|seed toolchain|seed compiler byte-compatible with the primitive compiler, gate programs, verified chain|MET"; }
+        $case 1: { $ret "D1|levelled compiler|D0 plus selectable language levels with the corpus of each level|MET"; }
+        $case 2: { $ret "D2|image toolset|assembler, disassembler, canon, rehash, verify, bytecode generator, deterministic images|MET"; }
+        $case 3: { $ret "D3|full-language native compiler|full front end, IR, optimizer, one native back end, reproducible|OPEN"; }
+        $case 4: { $ret "D4|package and build tools|build, make, pkg with lock, cache, hermetic mode|OPEN"; }
+        $case 5: { $ret "D5|observation tools|debugger, profiler, checkpoint tools|OPEN"; }
+        $case 6: { $ret "D6|test and doc tools|test, bench, fuzz, doc, fmt, lint, check|OPEN"; }
+        $case 7: { $ret "D7|self-hosting|second and third generation digests equal on two architectures plus a diverse double compile|OPEN"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_level_find"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        $if (vdk_field_is(vdk_level_row(i), 0, name)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_level_met"() -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 top <- 0;
+    $while (i < 8) {
+        $if (vdk_field_is(vdk_level_row(i), 3, "MET")) { top <- i; }
+        i += 1;
+    }
+    $ret top;
+}
+
+$fn:"vdk_level_claim_ok"(uint64 level) -> bool {
+    $ret level < 8 && level <= vdk_level_met();
+}
+
+$fn:"vdk_relcheck_count"() -> uint64 {
+    $ret 10;
+}
+
+$fn:"vdk_relcheck_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "conformance|evidence of the claimed level|PARTIAL"; }
+        $case 1: { $ret "reproducibility|chain generations byte identical|READY"; }
+        $case 2: { $ret "diverse double compile|shipped compiler equals the second diverse build, seal covers all inputs|PENDING"; }
+        $case 3: { $ret "determinism|two clean builds, cold and warm cache, one and many jobs, remapped paths identical|PARTIAL"; }
+        $case 4: { $ret "interfaces versus runtime|per-module hashes of interfaces equal those of the bundled runtime|PENDING"; }
+        $case 5: { $ret "documentation|catalog equals registry, flag tables tested, example census green|PARTIAL"; }
+        $case 6: { $ret "naming and layout|name lint and layout check clean|READY"; }
+        $case 7: { $ret "licence and SBOM|legal files complete, SBOM generated|PENDING"; }
+        $case 8: { $ret "signing|toolchain release signing|PENDING"; }
+        $case 9: { $ret "attestation|build provenance accompanies the artifacts|PENDING"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_relcheck_pending_count"() -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < 10) {
+        $if (vdk_field_is(vdk_relcheck_row(i), 2, "PENDING")) { n += 1; }
+        i += 1;
+    }
+    $ret n;
+}
