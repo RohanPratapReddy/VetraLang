@@ -1,0 +1,10 @@
+$struct: Pt { int64 x; }
+$trait: Get { $fn:"get"(&Self self) -> int64; }
+$impl: Get for Pt { $fn:"get"(&Self self) -> int64 { $ret self.x; } }
+$fn:"through"[T: Get](&T v, fn(int64) -> int64 f) -> int64 { $ret f(v.get()); }
+$fn:"main"() -> int64 {
+    $var: Pt p;
+    $var: int64 k <- 3;
+    p.x <- 10;
+    $ret through(&p, |int64 x| -> int64 x * k + 3);
+}

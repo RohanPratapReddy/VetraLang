@@ -1,0 +1,770 @@
+# PART closure_expander
+# LEVEL L0
+# OWNER bootstrap-traits
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,generic_table,generic_expander
+# PROVIDES cx_*
+# closure_expander.vtra : the lowering of closures of language level 8 (spec/level_eight_traits.md). One pass over the token region after the generic
+# expander (so every instance is an ordinary declaration): a closure type `fn(A, B) -> R` becomes the name of a generated struct `{ $fn(ptr, A, B) -> R
+# code; ptr env; }`; a closure `|A a, B b| -> R body` captures the locals that its body names by reference: before the statement that contains it
+# the pass declares an environment struct value holding their addresses and a closure value, and appends a generated function that takes the
+# environment as a hidden first argument; a call `f(args)` of a local or parameter of a closure type becomes `f.code(f.env, args)`. Closures do not
+# escape (the environment lives in the frame of the function that built it). A stream without closure syntax is left unchanged.
+
+$buf[uint8:CX_STATE_BYTES] cx_state;
+$buf[uint8:64] cx_rec;
+$buf[uint8:128] cx_text;
+$buf[uint8:768] cx_captab;
+$buf[uint8:256] cx_paramtab;
+
+$fn:"cx_get"(int64 slot) -> int64 {
+    $ret load_i64(cx_state + slot * 8);
+}
+
+$fn:"cx_put"(int64 slot, int64 val) -> int64 {
+    store_i64(cx_state + slot * 8, val);
+    $ret val;
+}
+
+# cx_emit(rec) -> the address of the copy of the token record appended to the destination region.
+$fn:"cx_emit"(int64 rec) -> int64 {
+    $var: int64 dst <- ar_alloc(cx_get(CXS_DEST), TOK_BYTES);
+    sr_copy(dst, rec, TOK_BYTES);
+    $ret dst;
+}
+
+# cx_tok(kind, ref) -> emits a keyword or punctuation record with the line and unit of the record ref.
+$fn:"cx_tok"(int64 kind, int64 ref) -> int64 {
+    sr_copy(cx_rec, ref, TOK_BYTES);
+    store_i64(cx_rec, kind);
+    store_i64(cx_rec + TOK_W2, 0);
+    store_i64(cx_rec + TOK_W3, 0);
+    $ret cx_emit(cx_rec);
+}
+
+# cx_name(which, ref) -> emits the canned identifier with the line of ref.
+$fn:"cx_name"(int64 which, int64 ref) -> int64 {
+    sr_copy(cx_rec, cx_get(CXS_NAMES) + which * TOK_BYTES, TOK_BYTES);
+    store_i64(cx_rec + TOK_W1, load_i64(ref + TOK_W1));
+    $ret cx_emit(cx_rec);
+}
+
+# cx_text_n(prefix, plen, n) -> the length of the text prefix followed by the decimal n, in cx_text.
+$fn:"cx_text_n"(ptr prefix, int64 plen, int64 n) -> int64 {
+    sr_copy(cx_text, prefix, plen);
+    $ret plen + sr_fmt_u64(n, cx_text + plen);
+}
+
+# cx_numbered(prefix, plen, n, ref) -> emits the identifier prefix + n.
+$fn:"cx_numbered"(ptr prefix, int64 plen, int64 n, int64 ref) -> int64 {
+    $var: int64 len <- cx_text_n(prefix, plen, n);
+    gt_ident(cx_rec, ref, gt_dup(cx_text, len), len);
+    $ret cx_emit(cx_rec);
+}
+
+# cx_str_numbered(prefix, plen, n, ref) -> emits the string token prefix + n.
+$fn:"cx_str_numbered"(ptr prefix, int64 plen, int64 n, int64 ref) -> int64 {
+    $var: int64 len <- cx_text_n(prefix, plen, n);
+    $var: int64 entry <- ar_alloc(RG_STR, STR_HEAD + len + 1);
+    store_i64(entry, len);
+    sr_copy(entry + STR_HEAD, cx_text, len);
+    store_u8(entry + STR_HEAD + len, 0);
+    sr_copy(cx_rec, ref, TOK_BYTES);
+    store_i64(cx_rec, TK_STR);
+    store_i64(cx_rec + TOK_W2, entry - ar_base(RG_STR));
+    store_i64(cx_rec + TOK_W3, 0);
+    $ret cx_emit(cx_rec);
+}
+
+# cx_copy(from, to) -> 0; emits the records from .. to unchanged.
+$fn:"cx_copy"(int64 from, int64 to) -> int64 {
+    $while (from < to) {
+        cx_emit(from);
+        from <- from + TOK_BYTES;
+    }
+    $ret 0;
+}
+
+# cx_env_add(hash, first, last) -> 0; a local name with the type written in the records first .. last (first 0: the type is not known).
+$fn:"cx_env_add"(int64 hash, int64 first, int64 last) -> int64 {
+    $var: int64 n <- cx_get(CXS_ENVN);
+    $var: int64 at <- 0;
+    $if (n >= CX_ENV_MAX) {
+        $ret 0;
+    }
+    at <- cx_get(CXS_ENVTAB) + n * 24;
+    store_i64(at, hash);
+    store_i64(at + 8, first);
+    store_i64(at + 16, last);
+    cx_put(CXS_ENVN, n + 1);
+    $ret 0;
+}
+
+# cx_env_find(hash) -> the index of the newest environment entry with the name hash, or -1.
+$fn:"cx_env_find"(int64 hash) -> int64 {
+    $var: int64 n <- cx_get(CXS_ENVN);
+    $while (n > 0) {
+        n <- n - 1;
+        $if (load_i64(cx_get(CXS_ENVTAB) + n * 24) == hash) {
+            $ret n;
+        }
+    }
+    $ret -1;
+}
+
+# cx_env_get(i, w) -> word w of environment entry i.
+$fn:"cx_env_get"(int64 i, int64 w) -> int64 {
+    $ret load_i64(cx_get(CXS_ENVTAB) + i * 24 + w * 8);
+}
+
+# cx_is_fn_type(first) -> 1 when the type that starts at record first is a closure type.
+$fn:"cx_is_fn_type"(int64 first) -> int64 {
+    $if (first == 0) {
+        $ret 0;
+    }
+    $ret gt_kind(first) == TK_IDENT && gt_val(first) == cx_get(CXS_FNHASH) && gt_kind(first + TOK_BYTES) == TK_OP_LPAREN;
+}
+
+# cx_fn_end(p, to) -> the address after the closure type `fn(...) -> R` that starts at record p, or 0 when it is not one.
+$fn:"cx_fn_end"(int64 p, int64 to) -> int64 {
+    $var: int64 q <- gt_balanced(p + TOK_BYTES);
+    $var: int64 r <- 0;
+    $if (q < to && gt_kind(q) == TK_OP_ARROW) {
+        r <- gx_extent(q + TOK_BYTES, to);
+        $if (r != q + TOK_BYTES) {
+            $ret r;
+        }
+    }
+    $ret 0;
+}
+
+# cx_prefix(prev) -> 1 when a `|` after a token of kind prev starts an expression (a closure) and does not continue one.
+$fn:"cx_prefix"(int64 prev) -> int64 {
+    $ret prev == 0 || prev == TK_OP_LPAREN || prev == TK_OP_COMMA || prev == TK_OP_ASSIGN || prev == TK_KW_RET || prev == TK_OP_LBRACK;
+}
+
+# cx_word(rec) -> 0; appends the word of one token of a closure type to the mangled name.
+$fn:"cx_word"(int64 rec) -> int64 {
+    $var: int64 kind <- gt_kind(rec);
+    $if (kind == TK_OP_LPAREN) { $ret gt_put_text("o", 1); }
+    $if (kind == TK_OP_RPAREN) { $ret gt_put_text("c", 1); }
+    $if (kind == TK_OP_ARROW) { $ret gt_put_text("to", 2); }
+    $ret gt_mangle_token(rec);
+}
+
+# cx_type_index(first, cnt, ref) -> the index of the closure type written in the cnt records at first (registered when new; the records are
+# copied to the permanent region). The struct of the type is generated at the end.
+$fn:"cx_type_index"(int64 first, int64 cnt, int64 ref) -> int64 {
+    $var: int64 key <- 0xCBF29CE484222325;
+    $var: int64 k <- 0;
+    $var: int64 n <- cx_get(CXS_TYPES);
+    $var: int64 at <- 0;
+    $var: int64 copy <- 0;
+    $var: int64 len <- 0;
+    $while (k < cnt) {
+        key <- (key ^ gt_kind(first + k * TOK_BYTES)) * GX_PRIME;
+        key <- (key ^ gt_val(first + k * TOK_BYTES)) * GX_PRIME;
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < n) {
+        at <- cx_get(CXS_TYPETAB) + k * 40;
+        $if (load_i64(at) == key && load_i64(at + 32) == cnt && gx_same(load_i64(at + 24), first, cnt) != 0) {
+            $ret k;
+        }
+        k <- k + 1;
+    }
+    $if (n >= CX_TYPE_MAX) {
+        gt_fail(MSG_CLOSURE_LIMIT, ref);
+    }
+    copy <- ar_alloc(RG_PERM, cnt * TOK_BYTES + 8);
+    sr_copy(copy, first, cnt * TOK_BYTES);
+    gt_put(GXS_NAMELEN, 0);
+    gt_put_text("fn__", 4);
+    k <- 1;
+    $while (k < cnt) {
+        $if (k > 1) {
+            gt_put_text("_", 1);
+        }
+        cx_word(copy + k * TOK_BYTES);
+        k <- k + 1;
+    }
+    $if (gt_get(GXS_NAMELEN) > GX_NAME_KEEP) {
+        gt_put(GXS_NAMELEN, GX_NAME_KEEP);
+        gt_put_text("_", 1);
+        len <- gt_get(GXS_NAMELEN);
+        sr_fmt_hex(key & 0xFFFFFFFF, gt_name + len, 8);
+        gt_put(GXS_NAMELEN, len + 8);
+    }
+    len <- gt_get(GXS_NAMELEN);
+    at <- cx_get(CXS_TYPETAB) + n * 40;
+    store_i64(at, key);
+    store_i64(at + 8, gt_dup(gt_name, len));
+    store_i64(at + 16, len);
+    store_i64(at + 24, copy);
+    store_i64(at + 32, cnt);
+    cx_put(CXS_TYPES, n + 1);
+    $ret n;
+}
+
+# cx_type_name(idx, ref) -> emits the identifier that names the struct of closure type idx.
+$fn:"cx_type_name"(int64 idx, int64 ref) -> int64 {
+    $var: int64 at <- cx_get(CXS_TYPETAB) + idx * 40;
+    gt_ident(cx_rec, ref, load_i64(at + 8), load_i64(at + 16));
+    $ret cx_emit(cx_rec);
+}
+
+# cx_value(p, cap) -> emits the value of the name at record p: the name, or the captured variable reached through the environment.
+$fn:"cx_value"(int64 p, int64 cap) -> int64 {
+    $if (cap == 0) {
+        $ret cx_emit(p);
+    }
+    cx_tok(TK_OP_LPAREN, p);
+    cx_tok(TK_OP_STAR, p);
+    cx_name(CN_SELF, p);
+    cx_tok(TK_OP_DOT, p);
+    cx_emit(p);
+    cx_tok(TK_OP_RPAREN, p);
+    $ret 0;
+}
+
+# cx_ident(p, to) -> the address after the tokens handled for the identifier at p: a closure type, a call of a closure variable, a captured
+# variable inside a closure body, or any other identifier copied.
+$fn:"cx_ident"(int64 p, int64 to) -> int64 {
+    $var: int64 hash <- gt_val(p);
+    $var: int64 prev <- cx_get(CXS_PREV);
+    $var: int64 end <- 0;
+    $var: int64 ei <- 0;
+    $var: int64 iscap <- 0;
+    $if (prev == TK_OP_DOT) {
+        cx_emit(p);
+        $ret p + TOK_BYTES;
+    }
+    $if (hash == cx_get(CXS_FNHASH) && p + TOK_BYTES < to && gt_kind(p + TOK_BYTES) == TK_OP_LPAREN) {
+        end <- cx_fn_end(p, to);
+        $if (end != 0) {
+            cx_type_name(cx_type_index(p, (end - p) // TOK_BYTES, p), p);
+            $ret end;
+        }
+    }
+    ei <- cx_env_find(hash);
+    $if (ei >= 0) {
+        iscap <- cx_get(CXS_MODE) == 2 && ei < cx_get(CXS_BASE);
+        $if (p + TOK_BYTES < to && gt_kind(p + TOK_BYTES) == TK_OP_LPAREN && cx_is_fn_type(cx_env_get(ei, 1)) != 0) {
+            cx_value(p, iscap);
+            cx_tok(TK_OP_DOT, p);
+            cx_name(CN_CODE, p);
+            cx_tok(TK_OP_LPAREN, p);
+            cx_value(p, iscap);
+            cx_tok(TK_OP_DOT, p);
+            cx_name(CN_ENV, p);
+            $if (gt_kind(p + 2 * TOK_BYTES) != TK_OP_RPAREN) {
+                cx_tok(TK_OP_COMMA, p);
+            }
+            cx_put(CXS_PAREN, cx_get(CXS_PAREN) + 1);
+            $ret p + 2 * TOK_BYTES;
+        }
+        $if (iscap != 0) {
+            cx_value(p, 1);
+            $ret p + TOK_BYTES;
+        }
+    }
+    cx_emit(p);
+    $ret p + TOK_BYTES;
+}
+
+# cx_decl(q, to) -> 0; a declaration `Type name` (a parameter or `$var:`) may start at record q: remember the type of the name.
+$fn:"cx_decl"(int64 q, int64 to) -> int64 {
+    $var: int64 te <- gx_extent(q, to);
+    $if (te != q && te < to && gt_kind(te) == TK_IDENT) {
+        cx_env_add(gt_val(te), q, te);
+    } $else $if (te == q + TOK_BYTES && gt_kind(q) == TK_IDENT && te < to && gt_kind(te) == TK_OP_ASSIGN) {
+        cx_env_add(gt_val(q), 0, 0);
+    }
+    $ret 0;
+}
+
+# cx_punct(p, to, kind) -> the address after the token at p (copied to the output) with the bookkeeping of function headers, declarations of
+# locals and the start of the current statement (the place where the declarations of a closure are inserted).
+$fn:"cx_punct"(int64 p, int64 to, int64 kind) -> int64 {
+    $var: int64 next <- p + TOK_BYTES;
+    $var: int64 paren <- cx_get(CXS_PAREN);
+    $var: int64 brace <- cx_get(CXS_BRACE);
+    $if (cx_get(CXS_MODE) != 0) {
+        cx_emit(p);
+        $ret next;
+    }
+    $if (kind == TK_OP_RPAREN) {
+        cx_put(CXS_PAREN, paren - 1);
+    }
+    cx_emit(p);
+    $if (kind == TK_OP_LPAREN) {
+        cx_put(CXS_PAREN, paren + 1);
+        $if (cx_get(CXS_HDR) != 0 && paren == 0) {
+            cx_decl(next, to);
+        }
+    }
+    $if (kind == TK_OP_COMMA && cx_get(CXS_HDR) != 0 && paren == 1 && cx_get(CXS_BRK) == 0) {
+        cx_decl(next, to);
+    }
+    $if (kind == TK_OP_LBRACK) {
+        cx_put(CXS_BRK, cx_get(CXS_BRK) + 1);
+    }
+    $if (kind == TK_OP_RBRACK) {
+        cx_put(CXS_BRK, cx_get(CXS_BRK) - 1);
+    }
+    $if (kind == TK_KW_FN && brace == 0 && next < to && gt_kind(next) == TK_OP_COLON) {
+        cx_put(CXS_HDR, 1);
+        cx_put(CXS_ENVN, 0);
+        cx_put(CXS_STMT, -1);
+    }
+    $if (kind == TK_KW_VAR && next < to && gt_kind(next) == TK_OP_COLON) {
+        cx_decl(next + TOK_BYTES, to);
+    }
+    $if (kind == TK_KW_FOR && next + TOK_BYTES < to && gt_kind(next) == TK_OP_LPAREN && gt_kind(next + TOK_BYTES) == TK_IDENT) {
+        cx_env_add(gt_val(next + TOK_BYTES), 0, 0);
+    }
+    $if (kind == TK_OP_LBRACE) {
+        $if (brace == 0) {
+            cx_put(CXS_HDR, 0);
+        }
+        cx_put(CXS_BRACE, brace + 1);
+        $if (brace == 0 || cx_get(CXS_PREV) != TK_IDENT) {
+            cx_put(CXS_STMT, ar_used(RG_TOK));
+        }
+    }
+    $if (kind == TK_OP_RBRACE) {
+        cx_put(CXS_BRACE, brace - 1);
+        $if (brace == 1) {
+            cx_put(CXS_STMT, -1);
+        } $else $if (next >= to || gt_kind(next) != TK_KW_ELSE) {
+            cx_put(CXS_STMT, ar_used(RG_TOK));
+        }
+    }
+    $if (kind == TK_OP_SEMI && brace > 0) {
+        cx_put(CXS_STMT, ar_used(RG_TOK));
+    }
+    $ret next;
+}
+
+# cx_body_end(p, to) -> the address of the token that ends the expression that starts at record p: a comma, closing bracket or semicolon at depth 0.
+$fn:"cx_body_end"(int64 p, int64 to) -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 kind <- 0;
+    $while (p < to) {
+        kind <- gt_kind(p);
+        $if (depth == 0 && (kind == TK_OP_COMMA || kind == TK_OP_RPAREN || kind == TK_OP_RBRACK || kind == TK_OP_RBRACE || kind == TK_OP_SEMI)) {
+            $ret p;
+        }
+        $if (kind == TK_OP_LPAREN || kind == TK_OP_LBRACK || kind == TK_OP_LBRACE) {
+            depth <- depth + 1;
+        }
+        $if (kind == TK_OP_RPAREN || kind == TK_OP_RBRACK || kind == TK_OP_RBRACE) {
+            depth <- depth - 1;
+        }
+        p <- p + TOK_BYTES;
+    }
+    $ret p;
+}
+
+# cx_captures(bs, be, pn) -> the number of captured variables of the body bs .. be (stored in cx_captab: name hash, first record using it, entry index);
+# a name is captured when it is not a parameter of the closure (pn parameters in cx_paramtab) and names a local of the enclosing function.
+$fn:"cx_captures"(int64 bs, int64 be, int64 pn) -> int64 {
+    $var: int64 p <- bs;
+    $var: int64 n <- 0;
+    $var: int64 k <- 0;
+    $var: int64 hash <- 0;
+    $var: int64 ei <- 0;
+    $var: int64 skip <- 0;
+    $while (p < be) {
+        $if (gt_kind(p) == TK_IDENT && (p == bs || gt_kind(p - TOK_BYTES) != TK_OP_DOT)) {
+            hash <- gt_val(p);
+            skip <- 0;
+            k <- 0;
+            $while (k < pn) {
+                $if (gt_val(load_i64(cx_paramtab + k * 16 + 8)) == hash) {
+                    skip <- 1;
+                }
+                k <- k + 1;
+            }
+            ei <- cx_env_find(hash);
+            $if (skip == 0 && ei >= 0) {
+                k <- 0;
+                $while (k < n) {
+                    $if (load_i64(cx_captab + k * 24) == hash) {
+                        skip <- 1;
+                    }
+                    k <- k + 1;
+                }
+                $if (skip == 0) {
+                    $if (cx_env_get(ei, 1) == 0) {
+                        gt_fail(MSG_CLOSURE_CAPTURE, p);
+                    }
+                    $if (n >= CX_CAP_MAX) {
+                        gt_fail(MSG_CLOSURE_LIMIT, p);
+                    }
+                    store_i64(cx_captab + n * 24, hash);
+                    store_i64(cx_captab + n * 24 + 8, p);
+                    store_i64(cx_captab + n * 24 + 16, ei);
+                    n <- n + 1;
+                }
+            }
+        }
+        p <- p + TOK_BYTES;
+    }
+    $ret n;
+}
+
+# cx_hoist(n, ti, capn, ref) -> 0; the declarations that build closure n of type ti with capn captured variables, emitted at the destination.
+$fn:"cx_hoist"(int64 n, int64 ti, int64 capn, int64 ref) -> int64 {
+    $var: int64 k <- 0;
+    $if (capn > 0) {
+        cx_tok(TK_KW_VAR, ref);
+        cx_tok(TK_OP_COLON, ref);
+        cx_numbered("closure_env__", 13, n, ref);
+        cx_numbered("closure_var__", 13, n, ref);
+        cx_tok(TK_OP_SEMI, ref);
+        $while (k < capn) {
+            cx_numbered("closure_var__", 13, n, ref);
+            cx_tok(TK_OP_DOT, ref);
+            cx_emit(load_i64(cx_captab + k * 24 + 8));
+            cx_tok(TK_OP_ASSIGN, ref);
+            cx_tok(TK_OP_AMP, ref);
+            cx_emit(load_i64(cx_captab + k * 24 + 8));
+            cx_tok(TK_OP_SEMI, ref);
+            k <- k + 1;
+        }
+    }
+    cx_tok(TK_KW_VAR, ref);
+    cx_tok(TK_OP_COLON, ref);
+    cx_type_name(ti, ref);
+    cx_numbered("closure_val__", 13, n, ref);
+    cx_tok(TK_OP_SEMI, ref);
+    cx_numbered("closure_val__", 13, n, ref);
+    cx_tok(TK_OP_DOT, ref);
+    cx_name(CN_CODE, ref);
+    cx_tok(TK_OP_ASSIGN, ref);
+    cx_tok(TK_OP_AMP, ref);
+    cx_numbered("closure_body__", 14, n, ref);
+    cx_tok(TK_OP_SEMI, ref);
+    $if (capn > 0) {
+        cx_numbered("closure_val__", 13, n, ref);
+        cx_tok(TK_OP_DOT, ref);
+        cx_name(CN_ENV, ref);
+        cx_tok(TK_OP_ASSIGN, ref);
+        cx_tok(TK_OP_AMP, ref);
+        cx_numbered("closure_var__", 13, n, ref);
+        cx_tok(TK_KW_AS, ref);
+        cx_name(CN_PTR, ref);
+        cx_tok(TK_OP_SEMI, ref);
+    }
+    $ret 0;
+}
+
+# cx_generate(n, capn, pn, ref) -> 0; the environment struct and the function of closure n, emitted at the destination: the result type is the
+# records CXS_RS .. CXS_RE, the body CXS_BS .. CXS_BE.
+$fn:"cx_generate"(int64 n, int64 capn, int64 pn, int64 ref) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 rs <- cx_get(CXS_RS);
+    $var: int64 re <- cx_get(CXS_RE);
+    $var: int64 base <- cx_get(CXS_ENVN);
+    $var: int64 isvoid <- re - rs == TOK_BYTES && gt_kind(rs) == TK_IDENT && gt_val(rs) == gt_val(cx_get(CXS_NAMES) + CN_VOID * TOK_BYTES);
+    cx_put(CXS_MODE, 1);
+    $if (capn > 0) {
+        cx_tok(TK_KW_STRUCT, ref);
+        cx_tok(TK_OP_COLON, ref);
+        cx_numbered("closure_env__", 13, n, ref);
+        cx_tok(TK_OP_LBRACE, ref);
+        $while (k < capn) {
+            cx_tok(TK_OP_AMP, ref);
+            cx_range(cx_env_get(load_i64(cx_captab + k * 24 + 16), 1), cx_env_get(load_i64(cx_captab + k * 24 + 16), 2));
+            cx_emit(load_i64(cx_captab + k * 24 + 8));
+            cx_tok(TK_OP_SEMI, ref);
+            k <- k + 1;
+        }
+        cx_tok(TK_OP_RBRACE, ref);
+    }
+    cx_tok(TK_KW_FN, ref);
+    cx_tok(TK_OP_COLON, ref);
+    cx_str_numbered("closure_body__", 14, n, ref);
+    cx_tok(TK_OP_LPAREN, ref);
+    cx_name(CN_PTR, ref);
+    cx_name(CN_RAW, ref);
+    k <- 0;
+    $while (k < pn) {
+        cx_tok(TK_OP_COMMA, ref);
+        cx_range(load_i64(cx_paramtab + k * 16), load_i64(cx_paramtab + k * 16 + 8));
+        cx_emit(load_i64(cx_paramtab + k * 16 + 8));
+        k <- k + 1;
+    }
+    cx_tok(TK_OP_RPAREN, ref);
+    cx_tok(TK_OP_ARROW, ref);
+    cx_range(rs, re);
+    cx_tok(TK_OP_LBRACE, ref);
+    $if (capn > 0) {
+        cx_tok(TK_KW_VAR, ref);
+        cx_tok(TK_OP_COLON, ref);
+        cx_tok(TK_OP_AMP, ref);
+        cx_numbered("closure_env__", 13, n, ref);
+        cx_name(CN_SELF, ref);
+        cx_tok(TK_OP_ASSIGN, ref);
+        cx_name(CN_RAW, ref);
+        cx_tok(TK_KW_AS, ref);
+        cx_tok(TK_OP_AMP, ref);
+        cx_numbered("closure_env__", 13, n, ref);
+        cx_tok(TK_OP_SEMI, ref);
+    }
+    k <- 0;
+    $while (k < pn) {
+        cx_env_add(gt_val(load_i64(cx_paramtab + k * 16 + 8)), load_i64(cx_paramtab + k * 16), load_i64(cx_paramtab + k * 16 + 8));
+        k <- k + 1;
+    }
+    $if (isvoid == 0) {
+        cx_tok(TK_KW_RET, ref);
+    }
+    cx_put(CXS_BASE, base);
+    cx_put(CXS_MODE, 2);
+    cx_put(CXS_PREV, TK_OP_LPAREN);
+    cx_range(cx_get(CXS_BS), cx_get(CXS_BE));
+    cx_put(CXS_MODE, 1);
+    cx_tok(TK_OP_SEMI, ref);
+    cx_tok(TK_OP_RBRACE, ref);
+    cx_put(CXS_ENVN, base);
+    $ret 0;
+}
+
+# cx_insert(hs, hbytes) -> 0; inserts the hbytes bytes at hs in region RG_TMP before the current statement of the output (the records from the start
+# of the statement move up).
+$fn:"cx_insert"(int64 hs, int64 hbytes) -> int64 {
+    $var: int64 s <- cx_get(CXS_STMT);
+    $var: int64 tail <- ar_used(RG_TOK) - s;
+    $var: int64 mv <- 0;
+    $var: int64 dst <- 0;
+    $if (tail > 0) {
+        mv <- ar_alloc(RG_SPARE_C, tail);
+        sr_copy(mv, ar_at(RG_TOK, s), tail);
+    }
+    ar_rewind(RG_TOK, s);
+    dst <- ar_alloc(RG_TOK, hbytes);
+    sr_copy(dst, ar_at(RG_TMP, hs), hbytes);
+    $if (tail > 0) {
+        dst <- ar_alloc(RG_TOK, tail);
+        sr_copy(dst, mv, tail);
+        ar_rewind(RG_SPARE_C, 0);
+    }
+    $ret 0;
+}
+
+# cx_lambda(p, to) -> the address after the closure `|A a, B b| -> R body` that starts at record p; the closure is built before the current statement
+# and the identifier of its value is emitted in its place.
+$fn:"cx_lambda"(int64 p, int64 to) -> int64 {
+    $var: int64 n <- cx_get(CXS_LAMBDAS);
+    $var: int64 q <- p + TOK_BYTES;
+    $var: int64 te <- 0;
+    $var: int64 pn <- 0;
+    $var: int64 rs <- 0;
+    $var: int64 re <- 0;
+    $var: int64 bs <- 0;
+    $var: int64 be <- 0;
+    $var: int64 capn <- 0;
+    $var: int64 k <- 0;
+    $var: int64 ti <- 0;
+    $var: int64 mark <- 0;
+    $var: int64 hs <- 0;
+    $if (cx_get(CXS_MODE) != 0) {
+        gt_fail(MSG_CLOSURE_NESTED, p);
+    }
+    $if (cx_get(CXS_STMT) < 0) {
+        gt_fail(MSG_CLOSURE_PLACE, p);
+    }
+    $if (n >= CX_LAMBDA_MAX) {
+        gt_fail(MSG_CLOSURE_LIMIT, p);
+    }
+    cx_put(CXS_LAMBDAS, n + 1);
+    $if (gt_kind(p) == TK_OP_PIPE) {
+        $while (q < to && gt_kind(q) != TK_OP_PIPE) {
+            te <- gx_extent(q, to);
+            $if (te == q || te >= to || gt_kind(te) != TK_IDENT || pn >= CX_PARAM_MAX) {
+                gt_fail(MSG_CLOSURE_SYNTAX, p);
+            }
+            store_i64(cx_paramtab + pn * 16, q);
+            store_i64(cx_paramtab + pn * 16 + 8, te);
+            pn <- pn + 1;
+            q <- te + TOK_BYTES;
+            $if (gt_kind(q) == TK_OP_COMMA) {
+                q <- q + TOK_BYTES;
+            } $else $if (gt_kind(q) != TK_OP_PIPE) {
+                gt_fail(MSG_CLOSURE_SYNTAX, p);
+            }
+        }
+        $if (q >= to) {
+            gt_fail(MSG_CLOSURE_SYNTAX, p);
+        }
+        q <- q + TOK_BYTES;
+    }
+    $if (q >= to || gt_kind(q) != TK_OP_ARROW) {
+        gt_fail(MSG_CLOSURE_RESULT, p);
+    }
+    rs <- q + TOK_BYTES;
+    re <- gx_extent(rs, to);
+    bs <- re;
+    be <- cx_body_end(bs, to);
+    $if (re == rs || be == bs) {
+        gt_fail(MSG_CLOSURE_SYNTAX, p);
+    }
+    capn <- cx_captures(bs, be, pn);
+    cx_put(CXS_CAPN, capn);
+    mark <- ar_used(RG_TMP);
+    cx_put(CXS_DEST, RG_TMP);
+    cx_name(CN_FN, p);
+    cx_tok(TK_OP_LPAREN, p);
+    k <- 0;
+    $while (k < pn) {
+        $if (k > 0) {
+            cx_tok(TK_OP_COMMA, p);
+        }
+        cx_copy(load_i64(cx_paramtab + k * 16), load_i64(cx_paramtab + k * 16 + 8));
+        k <- k + 1;
+    }
+    cx_tok(TK_OP_RPAREN, p);
+    cx_tok(TK_OP_ARROW, p);
+    cx_copy(rs, re);
+    ti <- cx_type_index(ar_at(RG_TMP, mark), (ar_used(RG_TMP) - mark) // TOK_BYTES, p);
+    ar_rewind(RG_TMP, mark);
+    cx_hoist(n, ti, capn, p);
+    cx_put(CXS_DEST, RG_SPARE_D);
+    cx_put(CXS_RS, rs);
+    cx_put(CXS_RE, re);
+    cx_put(CXS_BS, bs);
+    cx_put(CXS_BE, be);
+    cx_generate(n, capn, pn, p);
+    cx_put(CXS_MODE, 0);
+    cx_put(CXS_DEST, RG_TOK);
+    cx_insert(mark, ar_used(RG_TMP) - mark);
+    ar_rewind(RG_TMP, mark);
+    cx_numbered("closure_val__", 13, n, p);
+    $ret be;
+}
+
+# cx_range(from, to) -> 0; copies the records from .. to to the destination with every closure type, closure and closure call lowered.
+$fn:"cx_range"(int64 from, int64 to) -> int64 {
+    $var: int64 p <- from;
+    $var: int64 kind <- 0;
+    $var: int64 next <- 0;
+    $while (p < to) {
+        kind <- gt_kind(p);
+        $if (kind == TK_IDENT) {
+            next <- cx_ident(p, to);
+        } $else $if ((kind == TK_OP_PIPE || kind == TK_OP_OROR) && cx_prefix(cx_get(CXS_PREV)) != 0) {
+            next <- cx_lambda(p, to);
+            kind <- TK_IDENT;
+        } $else {
+            next <- cx_punct(p, to, kind);
+        }
+        cx_put(CXS_PREV, kind);
+        p <- next;
+    }
+    $ret 0;
+}
+
+# cx_gen_type(i) -> 0; the struct of closure type i, emitted at the tail.
+$fn:"cx_gen_type"(int64 i) -> int64 {
+    $var: int64 at <- cx_get(CXS_TYPETAB) + i * 40;
+    $var: int64 toks <- load_i64(at + 24);
+    $var: int64 cnt <- load_i64(at + 32);
+    $var: int64 close <- gt_balanced(toks + TOK_BYTES) - TOK_BYTES;
+    cx_put(CXS_DEST, RG_SPARE_D);
+    cx_put(CXS_MODE, 1);
+    cx_tok(TK_KW_STRUCT, toks);
+    cx_tok(TK_OP_COLON, toks);
+    cx_type_name(i, toks);
+    cx_tok(TK_OP_LBRACE, toks);
+    cx_tok(TK_KW_FN, toks);
+    cx_tok(TK_OP_LPAREN, toks);
+    cx_name(CN_PTR, toks);
+    $if (close > toks + 2 * TOK_BYTES) {
+        cx_tok(TK_OP_COMMA, toks);
+        cx_put(CXS_PREV, TK_OP_LPAREN);
+        cx_range(toks + 2 * TOK_BYTES, close);
+    }
+    cx_tok(TK_OP_RPAREN, toks);
+    cx_tok(TK_OP_ARROW, toks);
+    cx_put(CXS_PREV, TK_OP_ARROW);
+    cx_range(close + 2 * TOK_BYTES, toks + cnt * TOK_BYTES);
+    cx_name(CN_CODE, toks);
+    cx_tok(TK_OP_SEMI, toks);
+    cx_name(CN_PTR, toks);
+    cx_name(CN_ENV, toks);
+    cx_tok(TK_OP_SEMI, toks);
+    cx_tok(TK_OP_RBRACE, toks);
+    cx_put(CXS_MODE, 0);
+    cx_put(CXS_DEST, RG_TOK);
+    $ret 0;
+}
+
+# cx_init() -> 0; the tables of one run.
+$fn:"cx_init"() -> int64 {
+    $var: int64 names <- 0;
+    sr_set(cx_state, 0, CX_STATE_BYTES);
+    cx_put(CXS_TYPETAB, ar_alloc(RG_PERM, CX_TYPE_MAX * 40));
+    cx_put(CXS_ENVTAB, ar_alloc(RG_PERM, CX_ENV_MAX * 24));
+    cx_put(CXS_STMT, -1);
+    cx_put(CXS_DEST, RG_TOK);
+    names <- cx_put(CXS_NAMES, ar_alloc(RG_PERM, CX_NAMES * TOK_BYTES));
+    gt_ident(names, 0, gt_dup("closure_self", 12), 12);
+    gt_ident(names + TOK_BYTES, 0, gt_dup("closure_raw", 11), 11);
+    gt_ident(names + 2 * TOK_BYTES, 0, gt_dup("code", 4), 4);
+    gt_ident(names + 3 * TOK_BYTES, 0, gt_dup("env", 3), 3);
+    gt_ident(names + 4 * TOK_BYTES, 0, gt_dup("ptr", 3), 3);
+    gt_ident(names + 5 * TOK_BYTES, 0, gt_dup("void", 4), 4);
+    gt_ident(names + 6 * TOK_BYTES, 0, gt_dup("fn", 2), 2);
+    cx_put(CXS_FNHASH, hs_fnv("fn", 2));
+    $ret 0;
+}
+
+# cx_run() -> 0; the pass over the token region of the unit: with closure syntax in it a new token run (the stream with the closures lowered, the
+# generated declarations, the end-of-file record) is appended and becomes the unit.
+$fn:"cx_run"() -> int64 {
+    $var: int64 first <- ar_at(RG_TOK, st_get(SL_LX_UFIRST) * TOK_BYTES);
+    $var: int64 last <- first + (st_get(SL_LX_UCOUNT) - 1) * TOK_BYTES;
+    $var: int64 p <- first;
+    $var: int64 kind <- 0;
+    $var: int64 prev <- 0;
+    $var: int64 need <- 0;
+    $var: int64 start <- 0;
+    $var: int64 tl <- 0;
+    $var: int64 dst <- 0;
+    gt_init();
+    $while (p < last) {
+        kind <- gt_kind(p);
+        $if (kind == TK_IDENT && gt_val(p) == hs_fnv("fn", 2) && gt_kind(p + TOK_BYTES) == TK_OP_LPAREN && prev != TK_OP_DOT && p + TOK_BYTES < last) {
+            $if (cx_fn_end(p, last) != 0) {
+                need <- 1;
+            }
+        }
+        $if ((kind == TK_OP_PIPE || kind == TK_OP_OROR) && cx_prefix(prev) != 0) {
+            need <- 1;
+        }
+        prev <- kind;
+        p <- p + TOK_BYTES;
+    }
+    $if (need == 0) {
+        $ret 0;
+    }
+    cx_init();
+    start <- ar_used(RG_TOK) // TOK_BYTES;
+    cx_range(first, last);
+    $while (cx_get(CXS_GEN) < cx_get(CXS_TYPES)) {
+        cx_gen_type(cx_get(CXS_GEN));
+        cx_put(CXS_GEN, cx_get(CXS_GEN) + 1);
+    }
+    tl <- ar_used(RG_SPARE_D);
+    $if (tl > 0) {
+        dst <- ar_alloc(RG_TOK, tl);
+        sr_copy(dst, ar_at(RG_SPARE_D, 0), tl);
+        ar_rewind(RG_SPARE_D, 0);
+    }
+    cx_emit(last);
+    st_set(SL_LX_UFIRST, start);
+    st_set(SL_LX_UCOUNT, ar_used(RG_TOK) // TOK_BYTES - start);
+    $ret 0;
+}

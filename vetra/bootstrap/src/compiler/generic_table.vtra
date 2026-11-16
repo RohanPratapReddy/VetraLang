@@ -1,7 +1,7 @@
 # PART generic_table
 # LEVEL L0
 # OWNER bootstrap-generics
-# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,trait_table
 # PROVIDES gt_*
 # generic_table.vtra : the tables of language level 7 (generics, spec/level_seven_generics.md): the templates found in the token stream (a generic
 # `$fn`, `$struct` or `$enum` whose name is followed by a bracketed parameter list), the instances (one per template and distinct argument token
@@ -168,6 +168,28 @@ $fn:"gt_balanced"(int64 q) -> int64 {
     $ret q;
 }
 
+# gt_bounds(t, n, p) -> the address after the bound list `Trait + Trait` of parameter n of template t that starts at record p (language level 8).
+$fn:"gt_bounds"(int64 t, int64 n, int64 p) -> int64 {
+    $var: int64 cnt <- 0;
+    $while (1) {
+        $if (gt_kind(p) != TK_IDENT || cnt >= 3) {
+            gt_fail(MSG_GENERIC_PARAMETERS, p);
+        }
+        $if (tt_trait_find(gt_val(p)) < 0) {
+            gt_fail(MSG_TRAIT_UNKNOWN, p);
+        }
+        gt_tset(t, 33 + n * 4 + cnt, gt_val(p));
+        cnt <- cnt + 1;
+        gt_tset(t, 32 + n * 4, cnt);
+        p <- p + TOK_BYTES;
+        $if (gt_kind(p) != TK_OP_PLUS) {
+            $ret p;
+        }
+        p <- p + TOK_BYTES;
+    }
+    $ret p;
+}
+
 # gt_params(t, open) -> the address after the closing bracket of the parameter list of template t that opens at open: `[T, N: usize]`.
 $fn:"gt_params"(int64 t, int64 open) -> int64 {
     $var: int64 p <- open + TOK_BYTES;
@@ -179,6 +201,7 @@ $fn:"gt_params"(int64 t, int64 open) -> int64 {
         }
         isconst <- 0;
         gt_tset(t, 16 + n * 2, gt_val(p));
+        gt_tset(t, 32 + n * 4, 0);
         p <- p + TOK_BYTES;
         $if (gt_kind(p) == TK_OP_COLON) {
             p <- p + TOK_BYTES;
@@ -186,13 +209,17 @@ $fn:"gt_params"(int64 t, int64 open) -> int64 {
                 gt_fail(MSG_GENERIC_PARAMETERS, p);
             }
             $if (gt_int_name(p) == 0) {
-                gt_fail(MSG_GENERIC_CONSTRAINT, p);
+                $if (lv_on_eight(FT_TRAITBOUNDS) == 0) {
+                    gt_fail(MSG_GENERIC_CONSTRAINT, p);
+                }
+                p <- gt_bounds(t, n, p);
+            } $else {
+                $if (lv_on_seven(FT_CONSTGENERICS) == 0) {
+                    gt_fail(MSG_GENERIC_CONST_OFF, p);
+                }
+                isconst <- 1;
+                p <- p + TOK_BYTES;
             }
-            $if (lv_on_seven(FT_CONSTGENERICS) == 0) {
-                gt_fail(MSG_GENERIC_CONST_OFF, p);
-            }
-            isconst <- 1;
-            p <- p + TOK_BYTES;
         } $else $if (gt_kind(p) == TK_OP_ASSIGN) {
             gt_fail(MSG_GENERIC_DEFAULT, p);
         }
@@ -445,6 +472,25 @@ $fn:"gt_mangle"(int64 t, int64 nargs, int64 key) -> int64 {
     $ret gt_get(GXS_NAMELEN);
 }
 
+# gt_check_bounds(t, nargs, rec) -> 0; every argument of an instance of template t must implement the traits that bound its parameter.
+$fn:"gt_check_bounds"(int64 t, int64 nargs, int64 rec) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 b <- 0;
+    $var: int64 cnt <- 0;
+    $while (idx < nargs) {
+        cnt <- gt_tget(t, 32 + idx * 4);
+        b <- 0;
+        $while (b < cnt) {
+            $if (tt_has_impl(gt_tget(t, 33 + idx * 4 + b), gt_bget(idx * 2), gt_bget(idx * 2 + 1)) == 0) {
+                gt_fail(MSG_TRAIT_BOUND, rec);
+            }
+            b <- b + 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
 # gt_request(t, nargs, rec) -> the instance of template t for the arguments bound in gt_bind, made when it does not exist (the arguments are
 # copied to the permanent region). rec is the token that asks, for the diagnostic of the limits.
 $fn:"gt_request"(int64 t, int64 nargs, int64 rec) -> int64 {
@@ -457,6 +503,7 @@ $fn:"gt_request"(int64 t, int64 nargs, int64 rec) -> int64 {
     $if (nargs != gt_tget(t, 4)) {
         gt_fail(MSG_GENERIC_ARITY, rec);
     }
+    gt_check_bounds(t, nargs, rec);
     $while (idx < count) {
         $if (gt_iget(idx, 1) == key && gt_same(idx, t, nargs) != 0) {
             $ret idx;

@@ -68,6 +68,7 @@ $fn:"gx_env_find"(int64 hash) -> int64 {
 # bracket group), or p when no type starts there.
 $fn:"gx_extent"(int64 p, int64 to) -> int64 {
     $var: int64 q <- p;
+    $var: int64 ext <- 0;
     $while (q < to && gt_kind(q) == TK_OP_AMP) {
         q <- q + TOK_BYTES;
     }
@@ -83,6 +84,15 @@ $fn:"gx_extent"(int64 p, int64 to) -> int64 {
     q <- q + TOK_BYTES;
     $if (q < to && gt_kind(q) == TK_OP_LBRACK) {
         q <- gt_balanced(q);
+    } $else $if (q < to && gt_kind(q) == TK_OP_LPAREN && lv_on_eight(FT_CLOSURES) != 0
+        && sr_eq_slice(gt_text(q - TOK_BYTES), gt_tlen(q - TOK_BYTES), "fn", 2) != 0) {
+        q <- gt_balanced(q);
+        $if (q < to && gt_kind(q) == TK_OP_ARROW) {
+            ext <- gx_extent(q + TOK_BYTES, to);
+            $if (ext != q + TOK_BYTES) {
+                q <- ext;
+            }
+        }
     }
     $ret q;
 }
@@ -91,9 +101,17 @@ $fn:"gx_extent"(int64 p, int64 to) -> int64 {
 $fn:"gx_next_arg"(int64 p, int64 end) -> int64 {
     $var: int64 depth <- 0;
     $var: int64 kind <- 0;
+    $var: int64 pipe <- 0;
+    $if (p < end && gt_kind(p) == TK_OP_PIPE && lv_on_eight(FT_CLOSURES) != 0) {
+        pipe <- 1;
+        p <- p + TOK_BYTES;
+    }
     $while (p < end) {
         kind <- gt_kind(p);
-        $if (kind == TK_OP_COMMA && depth == 0) {
+        $if (kind == TK_OP_PIPE && pipe != 0) {
+            pipe <- 0;
+        }
+        $if (kind == TK_OP_COMMA && depth == 0 && pipe == 0) {
             $ret p;
         }
         $if (kind == TK_OP_LPAREN || kind == TK_OP_LBRACK || kind == TK_OP_LBRACE) {

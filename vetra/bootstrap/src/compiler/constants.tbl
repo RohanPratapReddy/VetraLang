@@ -390,8 +390,24 @@ MSG_GENERIC_ARITY 254
 MSG_GENERIC_INFER 255
 MSG_GENERIC_CONFLICT 256
 MSG_GENERIC_RECURSION 257
+MSG_TRAIT_SYNTAX 258
+MSG_TRAIT_DUPLICATE 259
+MSG_TRAIT_UNKNOWN 260
+MSG_TRAIT_TARGET 261
+MSG_TRAIT_MISSING 262
+MSG_TRAIT_EXTRA 263
+MSG_TRAIT_SIGNATURE 264
+MSG_TRAIT_DUPLICATE_IMPL 265
+MSG_TRAIT_BOUND 266
+MSG_TRAIT_LIMIT 267
+MSG_CLOSURE_SYNTAX 268
+MSG_CLOSURE_RESULT 269
+MSG_CLOSURE_CAPTURE 270
+MSG_CLOSURE_NESTED 271
+MSG_CLOSURE_PLACE 272
+MSG_CLOSURE_LIMIT 273
 @end
-MSG_COUNT 257
+MSG_COUNT 273
 # ==== section messages end
 
 # ==== section lexer begin
@@ -874,7 +890,7 @@ FT_MANYPARAMS 11
 FT_TRAPS 12
 @end
 # ---- limits
-LV_MAX 7                       # highest language level this compiler implements
+LV_MAX 8                       # highest language level this compiler implements
 MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
 MAX_IMPORT_DEPTH 64
 MAX_UNITS 4096
@@ -888,7 +904,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 1125899906842622    # feature bits 1 .. 49
+LV_ALL_FEATURES 9007199254740990    # feature bits 1 .. 52
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -902,9 +918,9 @@ SL_LV_PLINE SL_LV_FIRST + 5    # line of the keyword of the pragma found last
 SL_LV_PEND SL_LV_FIRST + 6     # line the lexer continues on after the pragma found last
 @end
 # ---- token extensions (token_extensions.vtra)
-XK_COUNT 28                    # entries of the extended keyword table
+XK_COUNT 30                    # entries of the extended keyword table
 XK_REC 32                      # bytes of one entry: hash, kind, length, text address
-XK_TABLE_BYTES 896             # XK_COUNT * XK_REC
+XK_TABLE_BYTES 960             # XK_COUNT * XK_REC
 # ---- lexer extensions (lexer_extensions.vtra)
 @group lexer_ext_slots
 SL_XL_PATHMODE SL_XL_FIRST + 0 # 1 while the next token is an import path
@@ -1687,7 +1703,7 @@ GK_STRUCT 2
 GK_ENUM 3
 @end
 GX_TEMPLATE_MAX 256            # templates of one program
-GX_TEMPLATE_WORDS 32           # words of one template record
+GX_TEMPLATE_WORDS 64           # words of one template record
 GX_INSTANCE_MAX 2048           # instances of one program (the limit of the total)
 GX_INSTANCE_WORDS 24           # words of one instance record
 GX_DEPTH_MAX 64                # instance depth: an instance requested while expanding an instance of depth n has depth n + 1
@@ -1744,3 +1760,71 @@ GC_BOOL 2
 GC_FLOAT 3
 @end
 # ==== section generics end
+# ==== section traits begin
+# (owner: traits author; LADDER_INTERFACES_J.md section 2)
+@group trait_features
+FT_TRAITS 50
+FT_TRAITBOUNDS 51
+FT_CLOSURES 52
+@end
+@group trait_token_kinds
+TK_KW_TRAIT 156
+TK_KW_IMPL 157
+@end
+TT_TRAIT_MAX 64                # traits of one program
+TT_METHOD_MAX 16               # methods of one trait or one impl
+TT_TRAIT_WORDS 84              # words of one trait record: 4 header words, then five words per method
+TT_IMPL_MAX 512                # impls of a trait for a type
+TT_STATE_BYTES 64
+TT_MEMBER_BYTES 640            # TT_METHOD_MAX * 5 * 8: the members of the impl being lowered
+@group trait_state_slots
+TTS_TCOUNT 0
+TTS_ICOUNT 1
+TTS_TRAITS 2
+TTS_IMPLS 3
+@end
+CX_ENV_MAX 512                 # local names with a known type in one function
+CX_TYPE_MAX 256                # distinct closure types
+CX_LAMBDA_MAX 1024             # closures of one program
+CX_CAP_MAX 32                  # captured variables of one closure
+CX_PARAM_MAX 16                # parameters of one closure
+CX_STATE_BYTES 256
+CX_NAMES 8                     # canned name tokens
+@group closure_state_slots
+CXS_DEST 0                     # region that receives emitted tokens
+CXS_MODE 1                     # 0 main stream, 1 a closure body or a type
+CXS_LAMBDAS 2                  # closures made so far
+CXS_TYPES 3                    # closure types registered
+CXS_TYPETAB 4
+CXS_ENVTAB 5
+CXS_ENVN 6
+CXS_STMT 7                     # offset in RG_TOK of the first record of the current statement, -1 when none
+CXS_BRACE 8
+CXS_PAREN 9
+CXS_HDR 10
+CXS_BRK 11
+CXS_PREV 12                    # kind of the previous input token
+CXS_CAPTAB 13
+CXS_CAPN 14
+CXS_PARAMTAB 15
+CXS_PARAMN 16
+CXS_GEN 17                     # closure types whose struct was generated
+CXS_NAMES 18                   # address of the canned name tokens
+CXS_FNHASH 19
+CXS_CURLAMBDA 20
+CXS_BASE 21                    # environment entries below this index belong to the enclosing function
+CXS_RS 22                      # the closure being generated: result type, body
+CXS_RE 23
+CXS_BS 24
+CXS_BE 25
+@end
+@group closure_names
+CN_SELF 0
+CN_RAW 1
+CN_CODE 2
+CN_ENV 3
+CN_PTR 4
+CN_VOID 5
+CN_FN 6
+@end
+# ==== section traits end

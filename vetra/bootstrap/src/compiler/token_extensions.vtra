@@ -50,11 +50,16 @@ $fn:"xk_init"() -> int64 {
     xk_add(25, TK_KW_PUB, "$pub");
     xk_add(26, TK_KW_REEXPORT, "$reexport");
     xk_add(27, TK_KW_PKG, "$pkg");
+    xk_add(28, TK_KW_TRAIT, "$trait");
+    xk_add(29, TK_KW_IMPL, "$impl");
     $ret 0;
 }
 
 # xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match, 3 for $sys_call.
 $fn:"xk_minlevel"(int64 kind) -> int64 {
+    $if (kind == TK_KW_TRAIT || kind == TK_KW_IMPL) {
+        $ret 8;
+    }
     $if (kind == TK_KW_MODULE || kind == TK_KW_PUB || kind == TK_KW_REEXPORT || kind == TK_KW_PKG) {
         $ret 5;
     }
@@ -72,6 +77,9 @@ $fn:"xk_minlevel"(int64 kind) -> int64 {
 
 # xk_feature(kind) -> the feature id (FT_*) that governs a keyword kind of the language levels.
 $fn:"xk_feature"(int64 kind) -> int64 {
+    $if (kind == TK_KW_TRAIT || kind == TK_KW_IMPL) {
+        $ret FT_TRAITS;
+    }
     $if (kind == TK_KW_LANG) {
         $ret FT_LEVEL;
     }
@@ -131,6 +139,12 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
             $if (st_get(SL_LANG) < xk_minlevel(kind)) {
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 8) {
+                $if (lv_on_eight(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
                 $ret 0;
             }
             $if (xk_minlevel(kind) >= 5) {
@@ -198,6 +212,8 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == TK_KW_PUB) { $ret "KW_PUB"; }
     $if (kind == TK_KW_REEXPORT) { $ret "KW_REEXPORT"; }
     $if (kind == TK_KW_PKG) { $ret "KW_PKG"; }
+    $if (kind == TK_KW_TRAIT) { $ret "KW_TRAIT"; }
+    $if (kind == TK_KW_IMPL) { $ret "KW_IMPL"; }
     $if (kind == TK_OP_FATARROW) { $ret "OP_FATARROW"; }
     $if (kind == TK_OP_AT) { $ret "OP_AT"; }
     $if (kind == TK_OP_SCOPE) { $ret "OP_SCOPE"; }
@@ -253,6 +269,8 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == TK_KW_PUB) { $ret "'$pub'"; }
     $if (kind == TK_KW_REEXPORT) { $ret "'$reexport'"; }
     $if (kind == TK_KW_PKG) { $ret "'$pkg'"; }
+    $if (kind == TK_KW_TRAIT) { $ret "'$trait'"; }
+    $if (kind == TK_KW_IMPL) { $ret "'$impl'"; }
     $if (kind == TK_OP_FATARROW) { $ret "'=>'"; }
     $if (kind == TK_OP_AT) { $ret "'@'"; }
     $if (kind == TK_OP_SCOPE) { $ret "'::'"; }

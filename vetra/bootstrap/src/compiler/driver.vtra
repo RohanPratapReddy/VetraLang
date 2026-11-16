@@ -1,7 +1,7 @@
 # PART driver
 # LEVEL L0
 # OWNER bootstrap-integration
-# REQUIRES state,strings,syscalls,hashing,messages,diagnostics,regions,tokens,lexer,token_dump,token_cursor,nodes,symbols,types,attribution,intrinsics,prescan,expression_parser,statement_parser,declaration_parser,emitter,templates,image,codegen,tree_emitter,generic_expander
+# REQUIRES state,strings,syscalls,hashing,messages,diagnostics,regions,tokens,lexer,token_dump,token_cursor,nodes,symbols,types,attribution,intrinsics,prescan,expression_parser,statement_parser,declaration_parser,emitter,templates,image,codegen,tree_emitter,generic_expander,trait_expander,closure_expander
 # PROVIDES dr_*
 # driver.vtra : the command line and the pipeline of the bootstrap compiler, the same command line as the primitive compiler:
 #   bootstrap_compiler <source> -o <output> [--arena-mb N] [--eol-semicolons] [--dump-tokens] [--dump-code] [--no-emit]
@@ -178,8 +178,14 @@ $fn:"dr_ladder_lex"(int64 len) -> int64 {
     }
     tk_kw_init();
     un_load_all(src, len);
+    $if (lv_on_eight(FT_TRAITS) != 0) {
+        tx_run();
+    }
     $if (lv_on_seven(FT_GENERICS) != 0) {
         gx_run();
+    }
+    $if (lv_on_eight(FT_CLOSURES) != 0) {
+        cx_run();
     }
     $ret 0;
 }

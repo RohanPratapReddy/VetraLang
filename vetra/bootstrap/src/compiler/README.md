@@ -103,11 +103,16 @@ All parts listed in `order.txt` exist, are tested and are joined into the commit
 | `float_templates` | `fe_` | 6 | the byte rows of level 6 (SSE2 scalar sequences), generated from `spec/ladder_templates_h.table` |
 | `float_walker` | `fw_` | 6 | the code of the float nodes: literals, operators, comparisons, conversions, intrinsics; a float is a bit pattern in rax |
 | `generic_table` | `gt_` | 7 | the tables of language level 7: templates, instances with deterministic mangled names, token helpers (contract `LADDER_INTERFACES_I.md`) |
+| `trait_table` | `tt_` | 8 | the tables of language level 8: traits (methods, default bodies) and impls (contract `LADDER_INTERFACES_J.md`) |
 | `generic_expander` | `gx_` | 7 | the monomorphizer: one pass over the token region that cuts out the templates, names the instances of every use, infers simple calls and appends the instances |
+| `trait_expander` | `tx_` | 8 | traits and impls: cuts out the `$trait` declarations, lowers every `$impl` to ordinary functions (`Self` replaced, default methods added) and enters the impl in the table |
+| `closure_expander` | `cx_` | 8 | closures: closure types to structs, closures to generated functions plus environment structs built before the statement, closure calls to `f.code(f.env, ...)` |
 
 The unit main is appended by `../../tools/amalgam.sh` (`$fn:"main"(...) { $ret dr_run(argc, argv); }`, option `--entry`): a part cannot provide `main` because the part header grammar needs a prefix. The symbol budget printed by `amalgam.sh` (ceiling 16,384 live symbols at the default arena, 32,768 from `--arena-mb 34`) is 3,110 of 32,768 for the whole compiler with both rungs; the tests build it with `--arena-mb 24` and the chain primitive compiler, first, second and third generation is `../../build_chain.sh`. Features of later language levels land in new part files named for the feature, with a one-line hook in the base part.
 
 ## Language levels at the command line
+
+`--lang 8` and `$lang: 8;` select level 8, traits, methods and closures (`LADDER_INTERFACES_J.md`; the three features `F8.01` .. `F8.03` `traits traitbounds closures` take the feature bits 50 to 52; the parts `trait_table`, `trait_expander` and `closure_expander`, called by the driver around `gx_run`).
 
 `--lang 7` and `$lang: 7;` select level 7, generics (`LADDER_INTERFACES_I.md`; the three features `F7.01` .. `F7.03` `generics genericinfer constgenerics` take the feature bits 47 to 49; the parts `generic_table` and `generic_expander`, called by the driver).
 

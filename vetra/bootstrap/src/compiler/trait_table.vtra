@@ -1,0 +1,88 @@
+# PART trait_table
+# LEVEL L0
+# OWNER bootstrap-traits
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens
+# PROVIDES tt_*
+# trait_table.vtra : the tables of language level 8 (traits, spec/level_eight_traits.md): the traits found in the token stream (name, methods with the
+# records of their signature and default body) and the impls of a trait for a type (trait name hash, type name hash). The generic parameter bounds
+# (generic_table) read them; trait_expander fills them. Records point into the token run that was scanned, which is never rewound.
+
+$buf[uint8:TT_STATE_BYTES] tt_state;
+
+# tt_get(slot) -> the state word; tt_put(slot, val) -> val after storing it.
+$fn:"tt_get"(int64 slot) -> int64 {
+    $ret load_i64(tt_state + slot * 8);
+}
+
+$fn:"tt_put"(int64 slot, int64 val) -> int64 {
+    store_i64(tt_state + slot * 8, val);
+    $ret val;
+}
+
+# tt_init() -> 0; the tables of one run, in the permanent region.
+$fn:"tt_init"() -> int64 {
+    sr_set(tt_state, 0, TT_STATE_BYTES);
+    tt_put(TTS_TRAITS, ar_alloc(RG_PERM, TT_TRAIT_MAX * TT_TRAIT_WORDS * 8));
+    tt_put(TTS_IMPLS, ar_alloc(RG_PERM, TT_IMPL_MAX * 16));
+    $ret 0;
+}
+
+# tt_tget(t, i) -> word i of trait t; tt_tset(t, i, val) stores it.
+$fn:"tt_tget"(int64 t, int64 i) -> int64 {
+    $ret load_i64(tt_get(TTS_TRAITS) + (t * TT_TRAIT_WORDS + i) * 8);
+}
+
+$fn:"tt_tset"(int64 t, int64 i, int64 val) -> int64 {
+    store_i64(tt_get(TTS_TRAITS) + (t * TT_TRAIT_WORDS + i) * 8, val);
+    $ret val;
+}
+
+# tt_trait_find(hash) -> the trait with the name hash, or -1.
+$fn:"tt_trait_find"(int64 hash) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 count <- tt_get(TTS_TCOUNT);
+    $while (idx < count) {
+        $if (tt_tget(idx, 0) == hash) {
+            $ret idx;
+        }
+        idx <- idx + 1;
+    }
+    $ret -1;
+}
+
+# tt_impl_find(thash, uhash) -> 1 when the trait is implemented for the type name.
+$fn:"tt_impl_find"(int64 thash, int64 uhash) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 count <- tt_get(TTS_ICOUNT);
+    $var: int64 at <- 0;
+    $while (idx < count) {
+        at <- tt_get(TTS_IMPLS) + idx * 16;
+        $if (load_i64(at) == thash && load_i64(at + 8) == uhash) {
+            $ret 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# tt_impl_add(thash, uhash) -> 1 when the impl was added, 0 when the table is full.
+$fn:"tt_impl_add"(int64 thash, int64 uhash) -> int64 {
+    $var: int64 n <- tt_get(TTS_ICOUNT);
+    $var: int64 at <- 0;
+    $if (n >= TT_IMPL_MAX) {
+        $ret 0;
+    }
+    at <- tt_get(TTS_IMPLS) + n * 16;
+    store_i64(at, thash);
+    store_i64(at + 8, uhash);
+    tt_put(TTS_ICOUNT, n + 1);
+    $ret 1;
+}
+
+# tt_has_impl(thash, tok, cnt) -> 1 when the argument of cnt token records at tok is one type name that implements the trait.
+$fn:"tt_has_impl"(int64 thash, int64 tok, int64 cnt) -> int64 {
+    $if (cnt != 1 || (load_i64(tok) & KIND_MASK) != TK_IDENT) {
+        $ret 0;
+    }
+    $ret tt_impl_find(thash, load_i64(tok + TOK_W2));
+}

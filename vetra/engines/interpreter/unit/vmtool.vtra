@@ -1001,6 +1001,27 @@ $fn:"mg_text_i"(int64 id) -> ptr {
     $if (id == 255) { $ret "cannot infer the generic arguments of this call"; }
     $if (id == 256) { $ret "the arguments bind a generic parameter to two different types"; }
     $if (id == 257) { $ret "generic instantiation limit exceeded (depth 64 or 2048 instances)"; }
+    $if (id == 258) { $ret "malformed trait or impl declaration"; }
+    $if (id == 259) { $ret "a trait with this name already exists"; }
+    $if (id == 260) { $ret "unknown trait"; }
+    $if (id == 261) { $ret "the type of an impl for a trait must be a single type name"; }
+    $if (id == 262) { $ret "the impl does not define a method of the trait that has no default body"; }
+    $if (id == 263) { $ret "the impl defines a method that the trait does not declare"; }
+    $if (id == 264) { $ret "the signature of the method differs from the declaration in the trait"; }
+    $if (id == 265) { $ret "this trait is already implemented for the type"; }
+    $if (id == 266) { $ret "the type does not implement the trait that bounds the generic parameter"; }
+    $if (id == 267) { $ret "too many traits, methods or impls"; }
+    $if (id == 268) { $ret "malformed closure"; }
+    $if (id == 269) { $ret "a closure needs its result type: |T x| -> R body"; }
+    $if (id == 270) { $ret "cannot determine the type of a captured variable: declare it with a type"; }
+    $ret "unknown message";
+}
+
+# mg_text_j(id) -> address of the text of ids 271..300, or the unknown-message text.
+$fn:"mg_text_j"(int64 id) -> ptr {
+    $if (id == 271) { $ret "a closure inside the body of a closure is not supported"; }
+    $if (id == 272) { $ret "a closure must be built inside a function body"; }
+    $if (id == 273) { $ret "too many closures, closure types or captured variables"; }
     $ret "unknown message";
 }
 
@@ -1014,19 +1035,20 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 151 && id <= 180) { $ret mg_text_f(id); }
     $if (id >= 181 && id <= 210) { $ret mg_text_g(id); }
     $if (id >= 211 && id <= 240) { $ret mg_text_h(id); }
-    $if (id >= 241 && id <= 257) { $ret mg_text_i(id); }
+    $if (id >= 241 && id <= 270) { $ret mg_text_i(id); }
+    $if (id >= 271 && id <= 273) { $ret mg_text_j(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 257) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 273) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 257;
+    $ret 273;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -2929,6 +2951,14 @@ $fn:"lv_on_seven"(int64 id) -> int64 {
     $ret (st_get(320) >&s id) & 1;
 }
 
+# lv_on_eight(id) -> 1 when the effective level is at least 8 and the feature id is on; the guard of every hook of language level 8.
+$fn:"lv_on_eight"(int64 id) -> int64 {
+    $if (st_get(7) < 8) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
 # lv_idc(c) -> 1 for a byte of an identifier.
 $fn:"lv_idc"(int64 c) -> int64 {
     $var: int64 low <- c | 32;
@@ -2956,10 +2986,10 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 49) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49)
+# lv_feature_id(text, len) -> the feature id (1 .. 52) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52)
 # or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -3019,7 +3049,14 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         }
         $ret 0;
     }
-    $while (id <= 49) {
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 8 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 3) {
+            $ret num + 49;
+        }
+        $ret 0;
+    }
+    $while (id <= 52) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -3126,7 +3163,7 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     val <- load_i64(argv + (idx + 1) * 8);
     $if (isl != 0) {
         num <- lv_number(val, sr_len(val));
-        $if (num < 0 || num > 7) {
+        $if (num < 0 || num > 8) {
             dg_usage();
         }
         st_set(1553, num + 1);
@@ -3151,7 +3188,7 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(7, opt - 1);
     }
-    st_set(320, 1125899906842622);
+    st_set(320, 9007199254740990);
     $if (fopt != 0) {
         st_set(320, fopt & ~1);
     }
@@ -3312,7 +3349,7 @@ $fn:"lv_probe"(ptr src, int64 len) -> int64 {
         $ret 0;
     }
     val <- st_get(324);
-    $if (val > 7) {
+    $if (val > 8) {
         dg_fail_id(97, st_get(325));
     }
     $if (opt > 0 && val > opt - 1) {
@@ -6022,7 +6059,7 @@ $fn:"dc_run"(int64 argc, ptr argv) -> int64 {
 # TK_LADDER_END, contract: LADDER_INTERFACES.md section 6.1): the extended keyword table, the integer suffix table and the name and
 # spelling of every new kind. Every lookup answers "not mine" at level 0.
 
-$buf[uint8:896] xk_kwtab;
+$buf[uint8:960] xk_kwtab;
 
 # xk_add(slot, kind, text) -> 0; fills entry slot of the extended keyword table: hash, kind, length, text address.
 $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
@@ -6065,11 +6102,16 @@ $fn:"xk_init"() -> int64 {
     xk_add(25, 153, "$pub");
     xk_add(26, 154, "$reexport");
     xk_add(27, 155, "$pkg");
+    xk_add(28, 156, "$trait");
+    xk_add(29, 157, "$impl");
     $ret 0;
 }
 
 # xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match, 3 for $sys_call.
 $fn:"xk_minlevel"(int64 kind) -> int64 {
+    $if (kind == 156 || kind == 157) {
+        $ret 8;
+    }
     $if (kind == 152 || kind == 153 || kind == 154 || kind == 155) {
         $ret 5;
     }
@@ -6087,6 +6129,9 @@ $fn:"xk_minlevel"(int64 kind) -> int64 {
 
 # xk_feature(kind) -> the feature id (FT_*) that governs a keyword kind of the language levels.
 $fn:"xk_feature"(int64 kind) -> int64 {
+    $if (kind == 156 || kind == 157) {
+        $ret 50;
+    }
     $if (kind == 128) {
         $ret 1;
     }
@@ -6141,11 +6186,17 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
     $if (st_get(7) < 1) {
         $ret 0;
     }
-    $while (idx < 28) {
+    $while (idx < 30) {
         rec <- xk_kwtab + idx * 32;
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
             $if (st_get(7) < xk_minlevel(kind)) {
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 8) {
+                $if (lv_on_eight(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
                 $ret 0;
             }
             $if (xk_minlevel(kind) >= 5) {
@@ -6213,6 +6264,8 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 153) { $ret "KW_PUB"; }
     $if (kind == 154) { $ret "KW_REEXPORT"; }
     $if (kind == 155) { $ret "KW_PKG"; }
+    $if (kind == 156) { $ret "KW_TRAIT"; }
+    $if (kind == 157) { $ret "KW_IMPL"; }
     $if (kind == 163) { $ret "OP_FATARROW"; }
     $if (kind == 164) { $ret "OP_AT"; }
     $if (kind == 162) { $ret "OP_SCOPE"; }
@@ -6268,6 +6321,8 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 153) { $ret "'$pub'"; }
     $if (kind == 154) { $ret "'$reexport'"; }
     $if (kind == 155) { $ret "'$pkg'"; }
+    $if (kind == 156) { $ret "'$trait'"; }
+    $if (kind == 157) { $ret "'$impl'"; }
     $if (kind == 163) { $ret "'=>'"; }
     $if (kind == 164) { $ret "'@'"; }
     $if (kind == 162) { $ret "'::'"; }

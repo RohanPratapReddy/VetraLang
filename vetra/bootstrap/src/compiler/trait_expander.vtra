@@ -1,0 +1,298 @@
+# PART trait_expander
+# LEVEL L0
+# OWNER bootstrap-traits
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,trait_table,generic_table,generic_expander
+# PROVIDES tx_*
+# trait_expander.vtra : the lowering of language level 8 (traits and methods, spec/level_eight_traits.md). One pass over the token region after the
+# units are merged and before the generic expander: the `$trait` declarations are recorded and cut out, every `$impl` block becomes ordinary top
+# level functions (the methods of the block with `Self` replaced by the type, then the default methods of the trait that the block does not define),
+# and the impl is entered in the table that the bounds `[T: Trait]` of generic parameters are checked against. A method call `x.m(args)` is the
+# overloaded function call of level 2 (the first parameter `Self self` or `&Self self`), so dispatch is static. A stream without `$trait` and
+# `$impl` is left unchanged.
+
+$buf[uint8:TT_MEMBER_BYTES] tx_mem;
+
+# tx_word(rec, text, len) -> 1 when the record is an identifier spelled text.
+$fn:"tx_word"(int64 rec, ptr text, int64 len) -> int64 {
+    $if (gt_kind(rec) != TK_IDENT) {
+        $ret 0;
+    }
+    $ret sr_eq_slice(gt_text(rec), gt_tlen(rec), text, len) != 0;
+}
+
+# tx_sub(from, to, ts, te) -> 0; emits the records from .. to with every `Self` replaced by the type records ts .. te.
+$fn:"tx_sub"(int64 from, int64 to, int64 ts, int64 te) -> int64 {
+    $var: int64 p <- from;
+    $var: int64 q <- 0;
+    $while (p < to) {
+        $if (tx_word(p, "Self", 4) != 0) {
+            q <- ts;
+            $while (q < te) {
+                gx_emit(q);
+                q <- q + TOK_BYTES;
+            }
+        } $else {
+            gx_emit(p);
+        }
+        p <- p + TOK_BYTES;
+    }
+    $ret 0;
+}
+
+# tx_member(p, to, out) -> the address after the method declaration that starts at the `$fn` record p; stores five words at out: name hash, p, the
+# opening parenthesis, the record that ends the signature (`;` or `{`), the end.
+$fn:"tx_member"(int64 p, int64 to, int64 out) -> int64 {
+    $var: int64 q <- 0;
+    $if (gt_kind(p) != TK_KW_FN || gt_kind(p + TOK_BYTES) != TK_OP_COLON || gt_kind(p + 2 * TOK_BYTES) != TK_STR
+        || gt_kind(p + 3 * TOK_BYTES) != TK_OP_LPAREN) {
+        gt_fail(MSG_TRAIT_SYNTAX, p);
+    }
+    q <- gt_balanced(p + 3 * TOK_BYTES);
+    $while (q < to && gt_kind(q) != TK_OP_SEMI && gt_kind(q) != TK_OP_LBRACE) {
+        q <- q + TOK_BYTES;
+    }
+    $if (q >= to) {
+        gt_fail(MSG_TRAIT_SYNTAX, p);
+    }
+    store_i64(out, hs_fnv(gt_text(p + 2 * TOK_BYTES), gt_tlen(p + 2 * TOK_BYTES)));
+    store_i64(out + 8, p);
+    store_i64(out + 16, p + 3 * TOK_BYTES);
+    store_i64(out + 24, q);
+    $if (gt_kind(q) == TK_OP_LBRACE) {
+        q <- gt_balanced(q);
+    } $else {
+        q <- q + TOK_BYTES;
+    }
+    store_i64(out + 32, q);
+    $ret q;
+}
+
+# tx_members(open, close, out) -> the number of methods in the braces that open at record open and close at record close, stored at out.
+$fn:"tx_members"(int64 open, int64 close, int64 out) -> int64 {
+    $var: int64 p <- open + TOK_BYTES;
+    $var: int64 n <- 0;
+    $while (p < close) {
+        $if (n >= TT_METHOD_MAX) {
+            gt_fail(MSG_TRAIT_LIMIT, p);
+        }
+        p <- tx_member(p, close, out + n * 40);
+        n <- n + 1;
+    }
+    $ret n;
+}
+
+# tx_collect_trait(p) -> the address after the declaration `$trait: Name { methods }` that starts at record p; the trait is entered in the table.
+$fn:"tx_collect_trait"(int64 p) -> int64 {
+    $var: int64 name <- p + 2 * TOK_BYTES;
+    $var: int64 close <- 0;
+    $var: int64 n <- 0;
+    $var: int64 t <- tt_get(TTS_TCOUNT);
+    $var: int64 k <- 0;
+    $if (gt_kind(p + TOK_BYTES) != TK_OP_COLON || gt_kind(name) != TK_IDENT || gt_kind(p + 3 * TOK_BYTES) != TK_OP_LBRACE) {
+        gt_fail(MSG_TRAIT_SYNTAX, p);
+    }
+    $if (t >= TT_TRAIT_MAX) {
+        gt_fail(MSG_TRAIT_LIMIT, p);
+    }
+    $if (tt_trait_find(gt_val(name)) >= 0) {
+        gt_fail(MSG_TRAIT_DUPLICATE, name);
+    }
+    close <- gt_balanced(p + 3 * TOK_BYTES);
+    n <- tx_members(p + 3 * TOK_BYTES, close - TOK_BYTES, tx_mem);
+    tt_tset(t, 0, gt_val(name));
+    tt_tset(t, 1, name);
+    tt_tset(t, 2, n);
+    $while (k < n * 5) {
+        tt_tset(t, 4 + k, load_i64(tx_mem + k * 8));
+        k <- k + 1;
+    }
+    tt_put(TTS_TCOUNT, t + 1);
+    $ret close;
+}
+
+# tx_same_sig(a, b, ts, te) -> 1 when the signature of the trait method in the member words a and of the impl method in the words b are equal
+# once `Self` is the type ts .. te (parameter names included).
+$fn:"tx_same_sig"(int64 a, int64 b, int64 ts, int64 te) -> int64 {
+    $var: int64 mark <- ar_used(RG_TMP);
+    $var: int64 dest <- gt_get(GXS_DEST);
+    $var: int64 mid <- 0;
+    $var: int64 cnt1 <- 0;
+    $var: int64 cnt2 <- 0;
+    $var: int64 same <- 0;
+    gt_put(GXS_DEST, RG_TMP);
+    tx_sub(load_i64(a + 16), load_i64(a + 24), ts, te);
+    mid <- ar_used(RG_TMP);
+    tx_sub(load_i64(b + 16), load_i64(b + 24), ts, te);
+    cnt1 <- (mid - mark) // TOK_BYTES;
+    cnt2 <- (ar_used(RG_TMP) - mid) // TOK_BYTES;
+    $if (cnt1 == cnt2) {
+        same <- gx_same(ar_at(RG_TMP, mark), ar_at(RG_TMP, mid), cnt1);
+    }
+    gt_put(GXS_DEST, dest);
+    ar_rewind(RG_TMP, mark);
+    $ret same;
+}
+
+# tx_impl(p, to) -> the address after the block `$impl: [Trait for] Type { methods }` that starts at record p; the lowered functions are emitted.
+$fn:"tx_impl"(int64 p, int64 to) -> int64 {
+    $var: int64 q <- p + 2 * TOK_BYTES;
+    $var: int64 tr <- -1;
+    $var: int64 trname <- 0;
+    $var: int64 ts <- 0;
+    $var: int64 te <- 0;
+    $var: int64 close <- 0;
+    $var: int64 n <- 0;
+    $var: int64 m <- 0;
+    $var: int64 j <- 0;
+    $var: int64 k <- 0;
+    $var: int64 tn <- 0;
+    $var: int64 hit <- 0;
+    $var: int64 prov <- 0;
+    $if (gt_kind(p + TOK_BYTES) != TK_OP_COLON || gt_kind(q) != TK_IDENT) {
+        gt_fail(MSG_TRAIT_SYNTAX, p);
+    }
+    $if (tx_word(q + TOK_BYTES, "for", 3) != 0) {
+        trname <- q;
+        tr <- tt_trait_find(gt_val(q));
+        $if (tr < 0) {
+            gt_fail(MSG_TRAIT_UNKNOWN, q);
+        }
+        ts <- q + 2 * TOK_BYTES;
+    } $else {
+        ts <- q;
+    }
+    te <- gx_extent(ts, to);
+    $if (te == ts || gt_kind(te) != TK_OP_LBRACE) {
+        gt_fail(MSG_TRAIT_SYNTAX, p);
+    }
+    close <- gt_balanced(te);
+    n <- tx_members(te, close - TOK_BYTES, tx_mem);
+    $if (tr >= 0) {
+        $if (te - ts != TOK_BYTES || gt_kind(ts) != TK_IDENT) {
+            gt_fail(MSG_TRAIT_TARGET, ts);
+        }
+        $if (tt_impl_find(gt_val(trname), gt_val(ts)) != 0) {
+            gt_fail(MSG_TRAIT_DUPLICATE_IMPL, p);
+        }
+        $if (tt_impl_add(gt_val(trname), gt_val(ts)) == 0) {
+            gt_fail(MSG_TRAIT_LIMIT, p);
+        }
+        tn <- tt_tget(tr, 2);
+        m <- 0;
+        $while (m < n) {
+            $if (gt_kind(load_i64(tx_mem + m * 40 + 24)) != TK_OP_LBRACE) {
+                gt_fail(MSG_TRAIT_SYNTAX, load_i64(tx_mem + m * 40 + 8));
+            }
+            hit <- -1;
+            j <- 0;
+            $while (j < tn) {
+                $if (tt_tget(tr, 4 + j * 5) == load_i64(tx_mem + m * 40)) {
+                    hit <- j;
+                }
+                j <- j + 1;
+            }
+            $if (hit < 0) {
+                gt_fail(MSG_TRAIT_EXTRA, load_i64(tx_mem + m * 40 + 8));
+            }
+            k <- tt_get(TTS_TRAITS) + (tr * TT_TRAIT_WORDS + 4 + hit * 5) * 8;
+            $if (tx_same_sig(k, tx_mem + m * 40, ts, te) == 0) {
+                gt_fail(MSG_TRAIT_SIGNATURE, load_i64(tx_mem + m * 40 + 8));
+            }
+            prov <- prov | (1 <&s hit);
+            m <- m + 1;
+        }
+        j <- 0;
+        $while (j < tn) {
+            $if (((prov >&s j) & 1) == 0 && gt_kind(tt_tget(tr, 7 + j * 5)) != TK_OP_LBRACE) {
+                gt_fail(MSG_TRAIT_MISSING, p);
+            }
+            j <- j + 1;
+        }
+    } $else {
+        m <- 0;
+        $while (m < n) {
+            $if (gt_kind(load_i64(tx_mem + m * 40 + 24)) != TK_OP_LBRACE) {
+                gt_fail(MSG_TRAIT_SYNTAX, load_i64(tx_mem + m * 40 + 8));
+            }
+            m <- m + 1;
+        }
+    }
+    m <- 0;
+    $while (m < n) {
+        tx_sub(load_i64(tx_mem + m * 40 + 8), load_i64(tx_mem + m * 40 + 32), ts, te);
+        m <- m + 1;
+    }
+    $if (tr >= 0) {
+        j <- 0;
+        $while (j < tn) {
+            $if (((prov >&s j) & 1) == 0) {
+                tx_sub(tt_tget(tr, 5 + j * 5), tt_tget(tr, 8 + j * 5), ts, te);
+            }
+            j <- j + 1;
+        }
+    }
+    $ret close;
+}
+
+# tx_run() -> 0; the pass over the token region of the unit: with a `$trait` or `$impl` at the top level a new token run (the stream with the
+# traits cut out and the impls lowered, the end-of-file record) is appended and becomes the unit.
+$fn:"tx_run"() -> int64 {
+    $var: int64 first <- ar_at(RG_TOK, st_get(SL_LX_UFIRST) * TOK_BYTES);
+    $var: int64 last <- first + (st_get(SL_LX_UCOUNT) - 1) * TOK_BYTES;
+    $var: int64 p <- first;
+    $var: int64 depth <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 any <- 0;
+    $var: int64 start <- 0;
+    $while (p < last) {
+        kind <- gt_kind(p);
+        $if (kind == TK_OP_LBRACE) { depth <- depth + 1; }
+        $if (kind == TK_OP_RBRACE) { depth <- depth - 1; }
+        $if (depth == 0 && (kind == TK_KW_TRAIT || kind == TK_KW_IMPL)) {
+            any <- 1;
+        }
+        p <- p + TOK_BYTES;
+    }
+    $if (any == 0) {
+        $ret 0;
+    }
+    gt_init();
+    tt_init();
+    p <- first;
+    depth <- 0;
+    $while (p < last) {
+        kind <- gt_kind(p);
+        $if (kind == TK_OP_LBRACE) { depth <- depth + 1; }
+        $if (kind == TK_OP_RBRACE) { depth <- depth - 1; }
+        $if (depth == 0 && kind == TK_KW_TRAIT) {
+            p <- tx_collect_trait(p);
+        } $else {
+            p <- p + TOK_BYTES;
+        }
+    }
+    start <- ar_used(RG_TOK) // TOK_BYTES;
+    p <- first;
+    depth <- 0;
+    $while (p < last) {
+        kind <- gt_kind(p);
+        $if (depth == 0 && kind == TK_KW_TRAIT) {
+            p <- tx_skip_trait(p);
+        } $else $if (depth == 0 && kind == TK_KW_IMPL) {
+            p <- tx_impl(p, last);
+        } $else {
+            $if (kind == TK_OP_LBRACE) { depth <- depth + 1; }
+            $if (kind == TK_OP_RBRACE) { depth <- depth - 1; }
+            gx_emit(p);
+            p <- p + TOK_BYTES;
+        }
+    }
+    gx_emit(last);
+    st_set(SL_LX_UFIRST, start);
+    st_set(SL_LX_UCOUNT, ar_used(RG_TOK) // TOK_BYTES - start);
+    $ret 0;
+}
+
+# tx_skip_trait(p) -> the address after the declaration of a trait that starts at record p.
+$fn:"tx_skip_trait"(int64 p) -> int64 {
+    $ret gt_balanced(p + 3 * TOK_BYTES);
+}

@@ -1,6 +1,6 @@
 # generated, do not edit: produced by tools/amalgam.sh from the part files under src/compiler;
 # change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
-# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types generic_table generic_expander secret_check emitter templates template_extensions memory_templates aggregate_templates intrinsic_templates secret_templates float_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data sum_codegen intrinsic_codegen tree_emitter tree_extensions memory_walker aggregate_walker sum_walker intrinsic_walker secret_walker float_walker driver
+# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types trait_table generic_table generic_expander trait_expander closure_expander secret_check emitter templates template_extensions memory_templates aggregate_templates intrinsic_templates secret_templates float_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data sum_codegen intrinsic_codegen tree_emitter tree_extensions memory_walker aggregate_walker sum_walker intrinsic_walker secret_walker float_walker driver
 # ---- part: state ----
 # PART state
 # LEVEL L0
@@ -1001,6 +1001,27 @@ $fn:"mg_text_i"(int64 id) -> ptr {
     $if (id == 255) { $ret "cannot infer the generic arguments of this call"; }
     $if (id == 256) { $ret "the arguments bind a generic parameter to two different types"; }
     $if (id == 257) { $ret "generic instantiation limit exceeded (depth 64 or 2048 instances)"; }
+    $if (id == 258) { $ret "malformed trait or impl declaration"; }
+    $if (id == 259) { $ret "a trait with this name already exists"; }
+    $if (id == 260) { $ret "unknown trait"; }
+    $if (id == 261) { $ret "the type of an impl for a trait must be a single type name"; }
+    $if (id == 262) { $ret "the impl does not define a method of the trait that has no default body"; }
+    $if (id == 263) { $ret "the impl defines a method that the trait does not declare"; }
+    $if (id == 264) { $ret "the signature of the method differs from the declaration in the trait"; }
+    $if (id == 265) { $ret "this trait is already implemented for the type"; }
+    $if (id == 266) { $ret "the type does not implement the trait that bounds the generic parameter"; }
+    $if (id == 267) { $ret "too many traits, methods or impls"; }
+    $if (id == 268) { $ret "malformed closure"; }
+    $if (id == 269) { $ret "a closure needs its result type: |T x| -> R body"; }
+    $if (id == 270) { $ret "cannot determine the type of a captured variable: declare it with a type"; }
+    $ret "unknown message";
+}
+
+# mg_text_j(id) -> address of the text of ids 271..300, or the unknown-message text.
+$fn:"mg_text_j"(int64 id) -> ptr {
+    $if (id == 271) { $ret "a closure inside the body of a closure is not supported"; }
+    $if (id == 272) { $ret "a closure must be built inside a function body"; }
+    $if (id == 273) { $ret "too many closures, closure types or captured variables"; }
     $ret "unknown message";
 }
 
@@ -1014,19 +1035,20 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 151 && id <= 180) { $ret mg_text_f(id); }
     $if (id >= 181 && id <= 210) { $ret mg_text_g(id); }
     $if (id >= 211 && id <= 240) { $ret mg_text_h(id); }
-    $if (id >= 241 && id <= 257) { $ret mg_text_i(id); }
+    $if (id >= 241 && id <= 270) { $ret mg_text_i(id); }
+    $if (id >= 271 && id <= 273) { $ret mg_text_j(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 257) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 273) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 257;
+    $ret 273;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -1491,6 +1513,14 @@ $fn:"lv_on_seven"(int64 id) -> int64 {
     $ret (st_get(320) >&s id) & 1;
 }
 
+# lv_on_eight(id) -> 1 when the effective level is at least 8 and the feature id is on; the guard of every hook of language level 8.
+$fn:"lv_on_eight"(int64 id) -> int64 {
+    $if (st_get(7) < 8) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
 # lv_idc(c) -> 1 for a byte of an identifier.
 $fn:"lv_idc"(int64 c) -> int64 {
     $var: int64 low <- c | 32;
@@ -1518,10 +1548,10 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 49) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49)
+# lv_feature_id(text, len) -> the feature id (1 .. 52) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52)
 # or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -1581,7 +1611,14 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         }
         $ret 0;
     }
-    $while (id <= 49) {
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 8 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 3) {
+            $ret num + 49;
+        }
+        $ret 0;
+    }
+    $while (id <= 52) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -1688,7 +1725,7 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     val <- load_i64(argv + (idx + 1) * 8);
     $if (isl != 0) {
         num <- lv_number(val, sr_len(val));
-        $if (num < 0 || num > 7) {
+        $if (num < 0 || num > 8) {
             dg_usage();
         }
         st_set(1553, num + 1);
@@ -1713,7 +1750,7 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(7, opt - 1);
     }
-    st_set(320, 1125899906842622);
+    st_set(320, 9007199254740990);
     $if (fopt != 0) {
         st_set(320, fopt & ~1);
     }
@@ -1874,7 +1911,7 @@ $fn:"lv_probe"(ptr src, int64 len) -> int64 {
         $ret 0;
     }
     val <- st_get(324);
-    $if (val > 7) {
+    $if (val > 8) {
         dg_fail_id(97, st_get(325));
     }
     $if (opt > 0 && val > opt - 1) {
@@ -2020,7 +2057,7 @@ $fn:"tk_continues"(int64 kind) -> int64 {
 # TK_LADDER_END, contract: LADDER_INTERFACES.md section 6.1): the extended keyword table, the integer suffix table and the name and
 # spelling of every new kind. Every lookup answers "not mine" at level 0.
 
-$buf[uint8:896] xk_kwtab;
+$buf[uint8:960] xk_kwtab;
 
 # xk_add(slot, kind, text) -> 0; fills entry slot of the extended keyword table: hash, kind, length, text address.
 $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
@@ -2063,11 +2100,16 @@ $fn:"xk_init"() -> int64 {
     xk_add(25, 153, "$pub");
     xk_add(26, 154, "$reexport");
     xk_add(27, 155, "$pkg");
+    xk_add(28, 156, "$trait");
+    xk_add(29, 157, "$impl");
     $ret 0;
 }
 
 # xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match, 3 for $sys_call.
 $fn:"xk_minlevel"(int64 kind) -> int64 {
+    $if (kind == 156 || kind == 157) {
+        $ret 8;
+    }
     $if (kind == 152 || kind == 153 || kind == 154 || kind == 155) {
         $ret 5;
     }
@@ -2085,6 +2127,9 @@ $fn:"xk_minlevel"(int64 kind) -> int64 {
 
 # xk_feature(kind) -> the feature id (FT_*) that governs a keyword kind of the language levels.
 $fn:"xk_feature"(int64 kind) -> int64 {
+    $if (kind == 156 || kind == 157) {
+        $ret 50;
+    }
     $if (kind == 128) {
         $ret 1;
     }
@@ -2139,11 +2184,17 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
     $if (st_get(7) < 1) {
         $ret 0;
     }
-    $while (idx < 28) {
+    $while (idx < 30) {
         rec <- xk_kwtab + idx * 32;
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
             $if (st_get(7) < xk_minlevel(kind)) {
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 8) {
+                $if (lv_on_eight(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
                 $ret 0;
             }
             $if (xk_minlevel(kind) >= 5) {
@@ -2211,6 +2262,8 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 153) { $ret "KW_PUB"; }
     $if (kind == 154) { $ret "KW_REEXPORT"; }
     $if (kind == 155) { $ret "KW_PKG"; }
+    $if (kind == 156) { $ret "KW_TRAIT"; }
+    $if (kind == 157) { $ret "KW_IMPL"; }
     $if (kind == 163) { $ret "OP_FATARROW"; }
     $if (kind == 164) { $ret "OP_AT"; }
     $if (kind == 162) { $ret "OP_SCOPE"; }
@@ -2266,6 +2319,8 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 153) { $ret "'$pub'"; }
     $if (kind == 154) { $ret "'$reexport'"; }
     $if (kind == 155) { $ret "'$pkg'"; }
+    $if (kind == 156) { $ret "'$trait'"; }
+    $if (kind == 157) { $ret "'$impl'"; }
     $if (kind == 163) { $ret "'=>'"; }
     $if (kind == 164) { $ret "'@'"; }
     $if (kind == 162) { $ret "'::'"; }
@@ -17015,11 +17070,100 @@ $fn:"fl_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     }
     $ret nd_new_full(129, line, kind, args, op, 0);
 }
+# ---- part: trait_table ----
+# PART trait_table
+# LEVEL L0
+# OWNER bootstrap-traits
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens
+# PROVIDES tt_*
+# trait_table.vtra : the tables of language level 8 (traits, spec/level_eight_traits.md): the traits found in the token stream (name, methods with the
+# records of their signature and default body) and the impls of a trait for a type (trait name hash, type name hash). The generic parameter bounds
+# (generic_table) read them; trait_expander fills them. Records point into the token run that was scanned, which is never rewound.
+
+$buf[uint8:64] tt_state;
+
+# tt_get(slot) -> the state word; tt_put(slot, val) -> val after storing it.
+$fn:"tt_get"(int64 slot) -> int64 {
+    $ret load_i64(tt_state + slot * 8);
+}
+
+$fn:"tt_put"(int64 slot, int64 val) -> int64 {
+    store_i64(tt_state + slot * 8, val);
+    $ret val;
+}
+
+# tt_init() -> 0; the tables of one run, in the permanent region.
+$fn:"tt_init"() -> int64 {
+    sr_set(tt_state, 0, 64);
+    tt_put(2, ar_alloc(2, 64 * 84 * 8));
+    tt_put(3, ar_alloc(2, 512 * 16));
+    $ret 0;
+}
+
+# tt_tget(t, i) -> word i of trait t; tt_tset(t, i, val) stores it.
+$fn:"tt_tget"(int64 t, int64 i) -> int64 {
+    $ret load_i64(tt_get(2) + (t * 84 + i) * 8);
+}
+
+$fn:"tt_tset"(int64 t, int64 i, int64 val) -> int64 {
+    store_i64(tt_get(2) + (t * 84 + i) * 8, val);
+    $ret val;
+}
+
+# tt_trait_find(hash) -> the trait with the name hash, or -1.
+$fn:"tt_trait_find"(int64 hash) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 count <- tt_get(0);
+    $while (idx < count) {
+        $if (tt_tget(idx, 0) == hash) {
+            $ret idx;
+        }
+        idx <- idx + 1;
+    }
+    $ret -1;
+}
+
+# tt_impl_find(thash, uhash) -> 1 when the trait is implemented for the type name.
+$fn:"tt_impl_find"(int64 thash, int64 uhash) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 count <- tt_get(1);
+    $var: int64 at <- 0;
+    $while (idx < count) {
+        at <- tt_get(3) + idx * 16;
+        $if (load_i64(at) == thash && load_i64(at + 8) == uhash) {
+            $ret 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# tt_impl_add(thash, uhash) -> 1 when the impl was added, 0 when the table is full.
+$fn:"tt_impl_add"(int64 thash, int64 uhash) -> int64 {
+    $var: int64 n <- tt_get(1);
+    $var: int64 at <- 0;
+    $if (n >= 512) {
+        $ret 0;
+    }
+    at <- tt_get(3) + n * 16;
+    store_i64(at, thash);
+    store_i64(at + 8, uhash);
+    tt_put(1, n + 1);
+    $ret 1;
+}
+
+# tt_has_impl(thash, tok, cnt) -> 1 when the argument of cnt token records at tok is one type name that implements the trait.
+$fn:"tt_has_impl"(int64 thash, int64 tok, int64 cnt) -> int64 {
+    $if (cnt != 1 || (load_i64(tok) & 0xFFFF) != 1) {
+        $ret 0;
+    }
+    $ret tt_impl_find(thash, load_i64(tok + 16));
+}
 # ---- part: generic_table ----
 # PART generic_table
 # LEVEL L0
 # OWNER bootstrap-generics
-# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,trait_table
 # PROVIDES gt_*
 # generic_table.vtra : the tables of language level 7 (generics, spec/level_seven_generics.md): the templates found in the token stream (a generic
 # `$fn`, `$struct` or `$enum` whose name is followed by a bracketed parameter list), the instances (one per template and distinct argument token
@@ -17106,7 +17250,7 @@ $fn:"gt_init"() -> int64 {
     $var: int64 can <- 0;
     sr_set(gt_state, 0, 512);
     gt_put(16, st_get(356));
-    gt_put(5, ar_alloc(2, 256 * 32 * 8));
+    gt_put(5, ar_alloc(2, 256 * 64 * 8));
     gt_put(6, ar_alloc(2, 2048 * 24 * 8));
     gt_put(8, ar_alloc(2, 512 * 24));
     gt_put(9, ar_alloc(2, 64 * 32));
@@ -17121,11 +17265,11 @@ $fn:"gt_init"() -> int64 {
 
 # gt_tget(t, i) -> word i of template t; gt_tset(t, i, val) stores it.
 $fn:"gt_tget"(int64 t, int64 i) -> int64 {
-    $ret load_i64(gt_get(5) + (t * 32 + i) * 8);
+    $ret load_i64(gt_get(5) + (t * 64 + i) * 8);
 }
 
 $fn:"gt_tset"(int64 t, int64 i, int64 val) -> int64 {
-    store_i64(gt_get(5) + (t * 32 + i) * 8, val);
+    store_i64(gt_get(5) + (t * 64 + i) * 8, val);
     $ret val;
 }
 
@@ -17186,6 +17330,28 @@ $fn:"gt_balanced"(int64 q) -> int64 {
     $ret q;
 }
 
+# gt_bounds(t, n, p) -> the address after the bound list `Trait + Trait` of parameter n of template t that starts at record p (language level 8).
+$fn:"gt_bounds"(int64 t, int64 n, int64 p) -> int64 {
+    $var: int64 cnt <- 0;
+    $while (1) {
+        $if (gt_kind(p) != 1 || cnt >= 3) {
+            gt_fail(249, p);
+        }
+        $if (tt_trait_find(gt_val(p)) < 0) {
+            gt_fail(260, p);
+        }
+        gt_tset(t, 33 + n * 4 + cnt, gt_val(p));
+        cnt <- cnt + 1;
+        gt_tset(t, 32 + n * 4, cnt);
+        p <- p + 32;
+        $if (gt_kind(p) != 64) {
+            $ret p;
+        }
+        p <- p + 32;
+    }
+    $ret p;
+}
+
 # gt_params(t, open) -> the address after the closing bracket of the parameter list of template t that opens at open: `[T, N: usize]`.
 $fn:"gt_params"(int64 t, int64 open) -> int64 {
     $var: int64 p <- open + 32;
@@ -17197,6 +17363,7 @@ $fn:"gt_params"(int64 t, int64 open) -> int64 {
         }
         isconst <- 0;
         gt_tset(t, 16 + n * 2, gt_val(p));
+        gt_tset(t, 32 + n * 4, 0);
         p <- p + 32;
         $if (gt_kind(p) == 94) {
             p <- p + 32;
@@ -17204,13 +17371,17 @@ $fn:"gt_params"(int64 t, int64 open) -> int64 {
                 gt_fail(249, p);
             }
             $if (gt_int_name(p) == 0) {
-                gt_fail(250, p);
+                $if (lv_on_eight(51) == 0) {
+                    gt_fail(250, p);
+                }
+                p <- gt_bounds(t, n, p);
+            } $else {
+                $if (lv_on_seven(49) == 0) {
+                    gt_fail(252, p);
+                }
+                isconst <- 1;
+                p <- p + 32;
             }
-            $if (lv_on_seven(49) == 0) {
-                gt_fail(252, p);
-            }
-            isconst <- 1;
-            p <- p + 32;
         } $else $if (gt_kind(p) == 84) {
             gt_fail(251, p);
         }
@@ -17463,6 +17634,25 @@ $fn:"gt_mangle"(int64 t, int64 nargs, int64 key) -> int64 {
     $ret gt_get(12);
 }
 
+# gt_check_bounds(t, nargs, rec) -> 0; every argument of an instance of template t must implement the traits that bound its parameter.
+$fn:"gt_check_bounds"(int64 t, int64 nargs, int64 rec) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 b <- 0;
+    $var: int64 cnt <- 0;
+    $while (idx < nargs) {
+        cnt <- gt_tget(t, 32 + idx * 4);
+        b <- 0;
+        $while (b < cnt) {
+            $if (tt_has_impl(gt_tget(t, 33 + idx * 4 + b), gt_bget(idx * 2), gt_bget(idx * 2 + 1)) == 0) {
+                gt_fail(266, rec);
+            }
+            b <- b + 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
 # gt_request(t, nargs, rec) -> the instance of template t for the arguments bound in gt_bind, made when it does not exist (the arguments are
 # copied to the permanent region). rec is the token that asks, for the diagnostic of the limits.
 $fn:"gt_request"(int64 t, int64 nargs, int64 rec) -> int64 {
@@ -17475,6 +17665,7 @@ $fn:"gt_request"(int64 t, int64 nargs, int64 rec) -> int64 {
     $if (nargs != gt_tget(t, 4)) {
         gt_fail(254, rec);
     }
+    gt_check_bounds(t, nargs, rec);
     $while (idx < count) {
         $if (gt_iget(idx, 1) == key && gt_same(idx, t, nargs) != 0) {
             $ret idx;
@@ -17606,6 +17797,7 @@ $fn:"gx_env_find"(int64 hash) -> int64 {
 # bracket group), or p when no type starts there.
 $fn:"gx_extent"(int64 p, int64 to) -> int64 {
     $var: int64 q <- p;
+    $var: int64 ext <- 0;
     $while (q < to && gt_kind(q) == 69) {
         q <- q + 32;
     }
@@ -17621,6 +17813,15 @@ $fn:"gx_extent"(int64 p, int64 to) -> int64 {
     q <- q + 32;
     $if (q < to && gt_kind(q) == 90) {
         q <- gt_balanced(q);
+    } $else $if (q < to && gt_kind(q) == 86 && lv_on_eight(52) != 0
+        && sr_eq_slice(gt_text(q - 32), gt_tlen(q - 32), "fn", 2) != 0) {
+        q <- gt_balanced(q);
+        $if (q < to && gt_kind(q) == 85) {
+            ext <- gx_extent(q + 32, to);
+            $if (ext != q + 32) {
+                q <- ext;
+            }
+        }
     }
     $ret q;
 }
@@ -17629,9 +17830,17 @@ $fn:"gx_extent"(int64 p, int64 to) -> int64 {
 $fn:"gx_next_arg"(int64 p, int64 end) -> int64 {
     $var: int64 depth <- 0;
     $var: int64 kind <- 0;
+    $var: int64 pipe <- 0;
+    $if (p < end && gt_kind(p) == 70 && lv_on_eight(52) != 0) {
+        pipe <- 1;
+        p <- p + 32;
+    }
     $while (p < end) {
         kind <- gt_kind(p);
-        $if (kind == 92 && depth == 0) {
+        $if (kind == 70 && pipe != 0) {
+            pipe <- 0;
+        }
+        $if (kind == 92 && depth == 0 && pipe == 0) {
             $ret p;
         }
         $if (kind == 86 || kind == 90 || kind == 88) {
@@ -18148,6 +18357,1076 @@ $fn:"gx_run"() -> int64 {
         gt_put(2, gt_get(2) + 1);
     }
     gx_emit(last);
+    st_set(272, start);
+    st_set(273, ar_used(1) // 32 - start);
+    $ret 0;
+}
+# ---- part: trait_expander ----
+# PART trait_expander
+# LEVEL L0
+# OWNER bootstrap-traits
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,trait_table,generic_table,generic_expander
+# PROVIDES tx_*
+# trait_expander.vtra : the lowering of language level 8 (traits and methods, spec/level_eight_traits.md). One pass over the token region after the
+# units are merged and before the generic expander: the `$trait` declarations are recorded and cut out, every `$impl` block becomes ordinary top
+# level functions (the methods of the block with `Self` replaced by the type, then the default methods of the trait that the block does not define),
+# and the impl is entered in the table that the bounds `[T: Trait]` of generic parameters are checked against. A method call `x.m(args)` is the
+# overloaded function call of level 2 (the first parameter `Self self` or `&Self self`), so dispatch is static. A stream without `$trait` and
+# `$impl` is left unchanged.
+
+$buf[uint8:640] tx_mem;
+
+# tx_word(rec, text, len) -> 1 when the record is an identifier spelled text.
+$fn:"tx_word"(int64 rec, ptr text, int64 len) -> int64 {
+    $if (gt_kind(rec) != 1) {
+        $ret 0;
+    }
+    $ret sr_eq_slice(gt_text(rec), gt_tlen(rec), text, len) != 0;
+}
+
+# tx_sub(from, to, ts, te) -> 0; emits the records from .. to with every `Self` replaced by the type records ts .. te.
+$fn:"tx_sub"(int64 from, int64 to, int64 ts, int64 te) -> int64 {
+    $var: int64 p <- from;
+    $var: int64 q <- 0;
+    $while (p < to) {
+        $if (tx_word(p, "Self", 4) != 0) {
+            q <- ts;
+            $while (q < te) {
+                gx_emit(q);
+                q <- q + 32;
+            }
+        } $else {
+            gx_emit(p);
+        }
+        p <- p + 32;
+    }
+    $ret 0;
+}
+
+# tx_member(p, to, out) -> the address after the method declaration that starts at the `$fn` record p; stores five words at out: name hash, p, the
+# opening parenthesis, the record that ends the signature (`;` or `{`), the end.
+$fn:"tx_member"(int64 p, int64 to, int64 out) -> int64 {
+    $var: int64 q <- 0;
+    $if (gt_kind(p) != 17 || gt_kind(p + 32) != 94 || gt_kind(p + 2 * 32) != 3
+        || gt_kind(p + 3 * 32) != 86) {
+        gt_fail(258, p);
+    }
+    q <- gt_balanced(p + 3 * 32);
+    $while (q < to && gt_kind(q) != 93 && gt_kind(q) != 88) {
+        q <- q + 32;
+    }
+    $if (q >= to) {
+        gt_fail(258, p);
+    }
+    store_i64(out, hs_fnv(gt_text(p + 2 * 32), gt_tlen(p + 2 * 32)));
+    store_i64(out + 8, p);
+    store_i64(out + 16, p + 3 * 32);
+    store_i64(out + 24, q);
+    $if (gt_kind(q) == 88) {
+        q <- gt_balanced(q);
+    } $else {
+        q <- q + 32;
+    }
+    store_i64(out + 32, q);
+    $ret q;
+}
+
+# tx_members(open, close, out) -> the number of methods in the braces that open at record open and close at record close, stored at out.
+$fn:"tx_members"(int64 open, int64 close, int64 out) -> int64 {
+    $var: int64 p <- open + 32;
+    $var: int64 n <- 0;
+    $while (p < close) {
+        $if (n >= 16) {
+            gt_fail(267, p);
+        }
+        p <- tx_member(p, close, out + n * 40);
+        n <- n + 1;
+    }
+    $ret n;
+}
+
+# tx_collect_trait(p) -> the address after the declaration `$trait: Name { methods }` that starts at record p; the trait is entered in the table.
+$fn:"tx_collect_trait"(int64 p) -> int64 {
+    $var: int64 name <- p + 2 * 32;
+    $var: int64 close <- 0;
+    $var: int64 n <- 0;
+    $var: int64 t <- tt_get(0);
+    $var: int64 k <- 0;
+    $if (gt_kind(p + 32) != 94 || gt_kind(name) != 1 || gt_kind(p + 3 * 32) != 88) {
+        gt_fail(258, p);
+    }
+    $if (t >= 64) {
+        gt_fail(267, p);
+    }
+    $if (tt_trait_find(gt_val(name)) >= 0) {
+        gt_fail(259, name);
+    }
+    close <- gt_balanced(p + 3 * 32);
+    n <- tx_members(p + 3 * 32, close - 32, tx_mem);
+    tt_tset(t, 0, gt_val(name));
+    tt_tset(t, 1, name);
+    tt_tset(t, 2, n);
+    $while (k < n * 5) {
+        tt_tset(t, 4 + k, load_i64(tx_mem + k * 8));
+        k <- k + 1;
+    }
+    tt_put(0, t + 1);
+    $ret close;
+}
+
+# tx_same_sig(a, b, ts, te) -> 1 when the signature of the trait method in the member words a and of the impl method in the words b are equal
+# once `Self` is the type ts .. te (parameter names included).
+$fn:"tx_same_sig"(int64 a, int64 b, int64 ts, int64 te) -> int64 {
+    $var: int64 mark <- ar_used(11);
+    $var: int64 dest <- gt_get(4);
+    $var: int64 mid <- 0;
+    $var: int64 cnt1 <- 0;
+    $var: int64 cnt2 <- 0;
+    $var: int64 same <- 0;
+    gt_put(4, 11);
+    tx_sub(load_i64(a + 16), load_i64(a + 24), ts, te);
+    mid <- ar_used(11);
+    tx_sub(load_i64(b + 16), load_i64(b + 24), ts, te);
+    cnt1 <- (mid - mark) // 32;
+    cnt2 <- (ar_used(11) - mid) // 32;
+    $if (cnt1 == cnt2) {
+        same <- gx_same(ar_at(11, mark), ar_at(11, mid), cnt1);
+    }
+    gt_put(4, dest);
+    ar_rewind(11, mark);
+    $ret same;
+}
+
+# tx_impl(p, to) -> the address after the block `$impl: [Trait for] Type { methods }` that starts at record p; the lowered functions are emitted.
+$fn:"tx_impl"(int64 p, int64 to) -> int64 {
+    $var: int64 q <- p + 2 * 32;
+    $var: int64 tr <- -1;
+    $var: int64 trname <- 0;
+    $var: int64 ts <- 0;
+    $var: int64 te <- 0;
+    $var: int64 close <- 0;
+    $var: int64 n <- 0;
+    $var: int64 m <- 0;
+    $var: int64 j <- 0;
+    $var: int64 k <- 0;
+    $var: int64 tn <- 0;
+    $var: int64 hit <- 0;
+    $var: int64 prov <- 0;
+    $if (gt_kind(p + 32) != 94 || gt_kind(q) != 1) {
+        gt_fail(258, p);
+    }
+    $if (tx_word(q + 32, "for", 3) != 0) {
+        trname <- q;
+        tr <- tt_trait_find(gt_val(q));
+        $if (tr < 0) {
+            gt_fail(260, q);
+        }
+        ts <- q + 2 * 32;
+    } $else {
+        ts <- q;
+    }
+    te <- gx_extent(ts, to);
+    $if (te == ts || gt_kind(te) != 88) {
+        gt_fail(258, p);
+    }
+    close <- gt_balanced(te);
+    n <- tx_members(te, close - 32, tx_mem);
+    $if (tr >= 0) {
+        $if (te - ts != 32 || gt_kind(ts) != 1) {
+            gt_fail(261, ts);
+        }
+        $if (tt_impl_find(gt_val(trname), gt_val(ts)) != 0) {
+            gt_fail(265, p);
+        }
+        $if (tt_impl_add(gt_val(trname), gt_val(ts)) == 0) {
+            gt_fail(267, p);
+        }
+        tn <- tt_tget(tr, 2);
+        m <- 0;
+        $while (m < n) {
+            $if (gt_kind(load_i64(tx_mem + m * 40 + 24)) != 88) {
+                gt_fail(258, load_i64(tx_mem + m * 40 + 8));
+            }
+            hit <- -1;
+            j <- 0;
+            $while (j < tn) {
+                $if (tt_tget(tr, 4 + j * 5) == load_i64(tx_mem + m * 40)) {
+                    hit <- j;
+                }
+                j <- j + 1;
+            }
+            $if (hit < 0) {
+                gt_fail(263, load_i64(tx_mem + m * 40 + 8));
+            }
+            k <- tt_get(2) + (tr * 84 + 4 + hit * 5) * 8;
+            $if (tx_same_sig(k, tx_mem + m * 40, ts, te) == 0) {
+                gt_fail(264, load_i64(tx_mem + m * 40 + 8));
+            }
+            prov <- prov | (1 <&s hit);
+            m <- m + 1;
+        }
+        j <- 0;
+        $while (j < tn) {
+            $if (((prov >&s j) & 1) == 0 && gt_kind(tt_tget(tr, 7 + j * 5)) != 88) {
+                gt_fail(262, p);
+            }
+            j <- j + 1;
+        }
+    } $else {
+        m <- 0;
+        $while (m < n) {
+            $if (gt_kind(load_i64(tx_mem + m * 40 + 24)) != 88) {
+                gt_fail(258, load_i64(tx_mem + m * 40 + 8));
+            }
+            m <- m + 1;
+        }
+    }
+    m <- 0;
+    $while (m < n) {
+        tx_sub(load_i64(tx_mem + m * 40 + 8), load_i64(tx_mem + m * 40 + 32), ts, te);
+        m <- m + 1;
+    }
+    $if (tr >= 0) {
+        j <- 0;
+        $while (j < tn) {
+            $if (((prov >&s j) & 1) == 0) {
+                tx_sub(tt_tget(tr, 5 + j * 5), tt_tget(tr, 8 + j * 5), ts, te);
+            }
+            j <- j + 1;
+        }
+    }
+    $ret close;
+}
+
+# tx_run() -> 0; the pass over the token region of the unit: with a `$trait` or `$impl` at the top level a new token run (the stream with the
+# traits cut out and the impls lowered, the end-of-file record) is appended and becomes the unit.
+$fn:"tx_run"() -> int64 {
+    $var: int64 first <- ar_at(1, st_get(272) * 32);
+    $var: int64 last <- first + (st_get(273) - 1) * 32;
+    $var: int64 p <- first;
+    $var: int64 depth <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 any <- 0;
+    $var: int64 start <- 0;
+    $while (p < last) {
+        kind <- gt_kind(p);
+        $if (kind == 88) { depth <- depth + 1; }
+        $if (kind == 89) { depth <- depth - 1; }
+        $if (depth == 0 && (kind == 156 || kind == 157)) {
+            any <- 1;
+        }
+        p <- p + 32;
+    }
+    $if (any == 0) {
+        $ret 0;
+    }
+    gt_init();
+    tt_init();
+    p <- first;
+    depth <- 0;
+    $while (p < last) {
+        kind <- gt_kind(p);
+        $if (kind == 88) { depth <- depth + 1; }
+        $if (kind == 89) { depth <- depth - 1; }
+        $if (depth == 0 && kind == 156) {
+            p <- tx_collect_trait(p);
+        } $else {
+            p <- p + 32;
+        }
+    }
+    start <- ar_used(1) // 32;
+    p <- first;
+    depth <- 0;
+    $while (p < last) {
+        kind <- gt_kind(p);
+        $if (depth == 0 && kind == 156) {
+            p <- tx_skip_trait(p);
+        } $else $if (depth == 0 && kind == 157) {
+            p <- tx_impl(p, last);
+        } $else {
+            $if (kind == 88) { depth <- depth + 1; }
+            $if (kind == 89) { depth <- depth - 1; }
+            gx_emit(p);
+            p <- p + 32;
+        }
+    }
+    gx_emit(last);
+    st_set(272, start);
+    st_set(273, ar_used(1) // 32 - start);
+    $ret 0;
+}
+
+# tx_skip_trait(p) -> the address after the declaration of a trait that starts at record p.
+$fn:"tx_skip_trait"(int64 p) -> int64 {
+    $ret gt_balanced(p + 3 * 32);
+}
+# ---- part: closure_expander ----
+# PART closure_expander
+# LEVEL L0
+# OWNER bootstrap-traits
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,generic_table,generic_expander
+# PROVIDES cx_*
+# closure_expander.vtra : the lowering of closures of language level 8 (spec/level_eight_traits.md). One pass over the token region after the generic
+# expander (so every instance is an ordinary declaration): a closure type `fn(A, B) -> R` becomes the name of a generated struct `{ $fn(ptr, A, B) -> R
+# code; ptr env; }`; a closure `|A a, B b| -> R body` captures the locals that its body names by reference: before the statement that contains it
+# the pass declares an environment struct value holding their addresses and a closure value, and appends a generated function that takes the
+# environment as a hidden first argument; a call `f(args)` of a local or parameter of a closure type becomes `f.code(f.env, args)`. Closures do not
+# escape (the environment lives in the frame of the function that built it). A stream without closure syntax is left unchanged.
+
+$buf[uint8:256] cx_state;
+$buf[uint8:64] cx_rec;
+$buf[uint8:128] cx_text;
+$buf[uint8:768] cx_captab;
+$buf[uint8:256] cx_paramtab;
+
+$fn:"cx_get"(int64 slot) -> int64 {
+    $ret load_i64(cx_state + slot * 8);
+}
+
+$fn:"cx_put"(int64 slot, int64 val) -> int64 {
+    store_i64(cx_state + slot * 8, val);
+    $ret val;
+}
+
+# cx_emit(rec) -> the address of the copy of the token record appended to the destination region.
+$fn:"cx_emit"(int64 rec) -> int64 {
+    $var: int64 dst <- ar_alloc(cx_get(0), 32);
+    sr_copy(dst, rec, 32);
+    $ret dst;
+}
+
+# cx_tok(kind, ref) -> emits a keyword or punctuation record with the line and unit of the record ref.
+$fn:"cx_tok"(int64 kind, int64 ref) -> int64 {
+    sr_copy(cx_rec, ref, 32);
+    store_i64(cx_rec, kind);
+    store_i64(cx_rec + 16, 0);
+    store_i64(cx_rec + 24, 0);
+    $ret cx_emit(cx_rec);
+}
+
+# cx_name(which, ref) -> emits the canned identifier with the line of ref.
+$fn:"cx_name"(int64 which, int64 ref) -> int64 {
+    sr_copy(cx_rec, cx_get(18) + which * 32, 32);
+    store_i64(cx_rec + 8, load_i64(ref + 8));
+    $ret cx_emit(cx_rec);
+}
+
+# cx_text_n(prefix, plen, n) -> the length of the text prefix followed by the decimal n, in cx_text.
+$fn:"cx_text_n"(ptr prefix, int64 plen, int64 n) -> int64 {
+    sr_copy(cx_text, prefix, plen);
+    $ret plen + sr_fmt_u64(n, cx_text + plen);
+}
+
+# cx_numbered(prefix, plen, n, ref) -> emits the identifier prefix + n.
+$fn:"cx_numbered"(ptr prefix, int64 plen, int64 n, int64 ref) -> int64 {
+    $var: int64 len <- cx_text_n(prefix, plen, n);
+    gt_ident(cx_rec, ref, gt_dup(cx_text, len), len);
+    $ret cx_emit(cx_rec);
+}
+
+# cx_str_numbered(prefix, plen, n, ref) -> emits the string token prefix + n.
+$fn:"cx_str_numbered"(ptr prefix, int64 plen, int64 n, int64 ref) -> int64 {
+    $var: int64 len <- cx_text_n(prefix, plen, n);
+    $var: int64 entry <- ar_alloc(6, 8 + len + 1);
+    store_i64(entry, len);
+    sr_copy(entry + 8, cx_text, len);
+    store_u8(entry + 8 + len, 0);
+    sr_copy(cx_rec, ref, 32);
+    store_i64(cx_rec, 3);
+    store_i64(cx_rec + 16, entry - ar_base(6));
+    store_i64(cx_rec + 24, 0);
+    $ret cx_emit(cx_rec);
+}
+
+# cx_copy(from, to) -> 0; emits the records from .. to unchanged.
+$fn:"cx_copy"(int64 from, int64 to) -> int64 {
+    $while (from < to) {
+        cx_emit(from);
+        from <- from + 32;
+    }
+    $ret 0;
+}
+
+# cx_env_add(hash, first, last) -> 0; a local name with the type written in the records first .. last (first 0: the type is not known).
+$fn:"cx_env_add"(int64 hash, int64 first, int64 last) -> int64 {
+    $var: int64 n <- cx_get(6);
+    $var: int64 at <- 0;
+    $if (n >= 512) {
+        $ret 0;
+    }
+    at <- cx_get(5) + n * 24;
+    store_i64(at, hash);
+    store_i64(at + 8, first);
+    store_i64(at + 16, last);
+    cx_put(6, n + 1);
+    $ret 0;
+}
+
+# cx_env_find(hash) -> the index of the newest environment entry with the name hash, or -1.
+$fn:"cx_env_find"(int64 hash) -> int64 {
+    $var: int64 n <- cx_get(6);
+    $while (n > 0) {
+        n <- n - 1;
+        $if (load_i64(cx_get(5) + n * 24) == hash) {
+            $ret n;
+        }
+    }
+    $ret -1;
+}
+
+# cx_env_get(i, w) -> word w of environment entry i.
+$fn:"cx_env_get"(int64 i, int64 w) -> int64 {
+    $ret load_i64(cx_get(5) + i * 24 + w * 8);
+}
+
+# cx_is_fn_type(first) -> 1 when the type that starts at record first is a closure type.
+$fn:"cx_is_fn_type"(int64 first) -> int64 {
+    $if (first == 0) {
+        $ret 0;
+    }
+    $ret gt_kind(first) == 1 && gt_val(first) == cx_get(19) && gt_kind(first + 32) == 86;
+}
+
+# cx_fn_end(p, to) -> the address after the closure type `fn(...) -> R` that starts at record p, or 0 when it is not one.
+$fn:"cx_fn_end"(int64 p, int64 to) -> int64 {
+    $var: int64 q <- gt_balanced(p + 32);
+    $var: int64 r <- 0;
+    $if (q < to && gt_kind(q) == 85) {
+        r <- gx_extent(q + 32, to);
+        $if (r != q + 32) {
+            $ret r;
+        }
+    }
+    $ret 0;
+}
+
+# cx_prefix(prev) -> 1 when a `|` after a token of kind prev starts an expression (a closure) and does not continue one.
+$fn:"cx_prefix"(int64 prev) -> int64 {
+    $ret prev == 0 || prev == 86 || prev == 92 || prev == 84 || prev == 25 || prev == 90;
+}
+
+# cx_word(rec) -> 0; appends the word of one token of a closure type to the mangled name.
+$fn:"cx_word"(int64 rec) -> int64 {
+    $var: int64 kind <- gt_kind(rec);
+    $if (kind == 86) { $ret gt_put_text("o", 1); }
+    $if (kind == 87) { $ret gt_put_text("c", 1); }
+    $if (kind == 85) { $ret gt_put_text("to", 2); }
+    $ret gt_mangle_token(rec);
+}
+
+# cx_type_index(first, cnt, ref) -> the index of the closure type written in the cnt records at first (registered when new; the records are
+# copied to the permanent region). The struct of the type is generated at the end.
+$fn:"cx_type_index"(int64 first, int64 cnt, int64 ref) -> int64 {
+    $var: int64 key <- 0xCBF29CE484222325;
+    $var: int64 k <- 0;
+    $var: int64 n <- cx_get(3);
+    $var: int64 at <- 0;
+    $var: int64 copy <- 0;
+    $var: int64 len <- 0;
+    $while (k < cnt) {
+        key <- (key ^ gt_kind(first + k * 32)) * 1099511628211;
+        key <- (key ^ gt_val(first + k * 32)) * 1099511628211;
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < n) {
+        at <- cx_get(4) + k * 40;
+        $if (load_i64(at) == key && load_i64(at + 32) == cnt && gx_same(load_i64(at + 24), first, cnt) != 0) {
+            $ret k;
+        }
+        k <- k + 1;
+    }
+    $if (n >= 256) {
+        gt_fail(273, ref);
+    }
+    copy <- ar_alloc(2, cnt * 32 + 8);
+    sr_copy(copy, first, cnt * 32);
+    gt_put(12, 0);
+    gt_put_text("fn__", 4);
+    k <- 1;
+    $while (k < cnt) {
+        $if (k > 1) {
+            gt_put_text("_", 1);
+        }
+        cx_word(copy + k * 32);
+        k <- k + 1;
+    }
+    $if (gt_get(12) > 44) {
+        gt_put(12, 44);
+        gt_put_text("_", 1);
+        len <- gt_get(12);
+        sr_fmt_hex(key & 0xFFFFFFFF, gt_name + len, 8);
+        gt_put(12, len + 8);
+    }
+    len <- gt_get(12);
+    at <- cx_get(4) + n * 40;
+    store_i64(at, key);
+    store_i64(at + 8, gt_dup(gt_name, len));
+    store_i64(at + 16, len);
+    store_i64(at + 24, copy);
+    store_i64(at + 32, cnt);
+    cx_put(3, n + 1);
+    $ret n;
+}
+
+# cx_type_name(idx, ref) -> emits the identifier that names the struct of closure type idx.
+$fn:"cx_type_name"(int64 idx, int64 ref) -> int64 {
+    $var: int64 at <- cx_get(4) + idx * 40;
+    gt_ident(cx_rec, ref, load_i64(at + 8), load_i64(at + 16));
+    $ret cx_emit(cx_rec);
+}
+
+# cx_value(p, cap) -> emits the value of the name at record p: the name, or the captured variable reached through the environment.
+$fn:"cx_value"(int64 p, int64 cap) -> int64 {
+    $if (cap == 0) {
+        $ret cx_emit(p);
+    }
+    cx_tok(86, p);
+    cx_tok(66, p);
+    cx_name(0, p);
+    cx_tok(95, p);
+    cx_emit(p);
+    cx_tok(87, p);
+    $ret 0;
+}
+
+# cx_ident(p, to) -> the address after the tokens handled for the identifier at p: a closure type, a call of a closure variable, a captured
+# variable inside a closure body, or any other identifier copied.
+$fn:"cx_ident"(int64 p, int64 to) -> int64 {
+    $var: int64 hash <- gt_val(p);
+    $var: int64 prev <- cx_get(12);
+    $var: int64 end <- 0;
+    $var: int64 ei <- 0;
+    $var: int64 iscap <- 0;
+    $if (prev == 95) {
+        cx_emit(p);
+        $ret p + 32;
+    }
+    $if (hash == cx_get(19) && p + 32 < to && gt_kind(p + 32) == 86) {
+        end <- cx_fn_end(p, to);
+        $if (end != 0) {
+            cx_type_name(cx_type_index(p, (end - p) // 32, p), p);
+            $ret end;
+        }
+    }
+    ei <- cx_env_find(hash);
+    $if (ei >= 0) {
+        iscap <- cx_get(1) == 2 && ei < cx_get(21);
+        $if (p + 32 < to && gt_kind(p + 32) == 86 && cx_is_fn_type(cx_env_get(ei, 1)) != 0) {
+            cx_value(p, iscap);
+            cx_tok(95, p);
+            cx_name(2, p);
+            cx_tok(86, p);
+            cx_value(p, iscap);
+            cx_tok(95, p);
+            cx_name(3, p);
+            $if (gt_kind(p + 2 * 32) != 87) {
+                cx_tok(92, p);
+            }
+            cx_put(9, cx_get(9) + 1);
+            $ret p + 2 * 32;
+        }
+        $if (iscap != 0) {
+            cx_value(p, 1);
+            $ret p + 32;
+        }
+    }
+    cx_emit(p);
+    $ret p + 32;
+}
+
+# cx_decl(q, to) -> 0; a declaration `Type name` (a parameter or `$var:`) may start at record q: remember the type of the name.
+$fn:"cx_decl"(int64 q, int64 to) -> int64 {
+    $var: int64 te <- gx_extent(q, to);
+    $if (te != q && te < to && gt_kind(te) == 1) {
+        cx_env_add(gt_val(te), q, te);
+    } $else $if (te == q + 32 && gt_kind(q) == 1 && te < to && gt_kind(te) == 84) {
+        cx_env_add(gt_val(q), 0, 0);
+    }
+    $ret 0;
+}
+
+# cx_punct(p, to, kind) -> the address after the token at p (copied to the output) with the bookkeeping of function headers, declarations of
+# locals and the start of the current statement (the place where the declarations of a closure are inserted).
+$fn:"cx_punct"(int64 p, int64 to, int64 kind) -> int64 {
+    $var: int64 next <- p + 32;
+    $var: int64 paren <- cx_get(9);
+    $var: int64 brace <- cx_get(8);
+    $if (cx_get(1) != 0) {
+        cx_emit(p);
+        $ret next;
+    }
+    $if (kind == 87) {
+        cx_put(9, paren - 1);
+    }
+    cx_emit(p);
+    $if (kind == 86) {
+        cx_put(9, paren + 1);
+        $if (cx_get(10) != 0 && paren == 0) {
+            cx_decl(next, to);
+        }
+    }
+    $if (kind == 92 && cx_get(10) != 0 && paren == 1 && cx_get(11) == 0) {
+        cx_decl(next, to);
+    }
+    $if (kind == 90) {
+        cx_put(11, cx_get(11) + 1);
+    }
+    $if (kind == 91) {
+        cx_put(11, cx_get(11) - 1);
+    }
+    $if (kind == 17 && brace == 0 && next < to && gt_kind(next) == 94) {
+        cx_put(10, 1);
+        cx_put(6, 0);
+        cx_put(7, -1);
+    }
+    $if (kind == 18 && next < to && gt_kind(next) == 94) {
+        cx_decl(next + 32, to);
+    }
+    $if (kind == 135 && next + 32 < to && gt_kind(next) == 86 && gt_kind(next + 32) == 1) {
+        cx_env_add(gt_val(next + 32), 0, 0);
+    }
+    $if (kind == 88) {
+        $if (brace == 0) {
+            cx_put(10, 0);
+        }
+        cx_put(8, brace + 1);
+        $if (brace == 0 || cx_get(12) != 1) {
+            cx_put(7, ar_used(1));
+        }
+    }
+    $if (kind == 89) {
+        cx_put(8, brace - 1);
+        $if (brace == 1) {
+            cx_put(7, -1);
+        } $else $if (next >= to || gt_kind(next) != 21) {
+            cx_put(7, ar_used(1));
+        }
+    }
+    $if (kind == 93 && brace > 0) {
+        cx_put(7, ar_used(1));
+    }
+    $ret next;
+}
+
+# cx_body_end(p, to) -> the address of the token that ends the expression that starts at record p: a comma, closing bracket or semicolon at depth 0.
+$fn:"cx_body_end"(int64 p, int64 to) -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 kind <- 0;
+    $while (p < to) {
+        kind <- gt_kind(p);
+        $if (depth == 0 && (kind == 92 || kind == 87 || kind == 91 || kind == 89 || kind == 93)) {
+            $ret p;
+        }
+        $if (kind == 86 || kind == 90 || kind == 88) {
+            depth <- depth + 1;
+        }
+        $if (kind == 87 || kind == 91 || kind == 89) {
+            depth <- depth - 1;
+        }
+        p <- p + 32;
+    }
+    $ret p;
+}
+
+# cx_captures(bs, be, pn) -> the number of captured variables of the body bs .. be (stored in cx_captab: name hash, first record using it, entry index);
+# a name is captured when it is not a parameter of the closure (pn parameters in cx_paramtab) and names a local of the enclosing function.
+$fn:"cx_captures"(int64 bs, int64 be, int64 pn) -> int64 {
+    $var: int64 p <- bs;
+    $var: int64 n <- 0;
+    $var: int64 k <- 0;
+    $var: int64 hash <- 0;
+    $var: int64 ei <- 0;
+    $var: int64 skip <- 0;
+    $while (p < be) {
+        $if (gt_kind(p) == 1 && (p == bs || gt_kind(p - 32) != 95)) {
+            hash <- gt_val(p);
+            skip <- 0;
+            k <- 0;
+            $while (k < pn) {
+                $if (gt_val(load_i64(cx_paramtab + k * 16 + 8)) == hash) {
+                    skip <- 1;
+                }
+                k <- k + 1;
+            }
+            ei <- cx_env_find(hash);
+            $if (skip == 0 && ei >= 0) {
+                k <- 0;
+                $while (k < n) {
+                    $if (load_i64(cx_captab + k * 24) == hash) {
+                        skip <- 1;
+                    }
+                    k <- k + 1;
+                }
+                $if (skip == 0) {
+                    $if (cx_env_get(ei, 1) == 0) {
+                        gt_fail(270, p);
+                    }
+                    $if (n >= 32) {
+                        gt_fail(273, p);
+                    }
+                    store_i64(cx_captab + n * 24, hash);
+                    store_i64(cx_captab + n * 24 + 8, p);
+                    store_i64(cx_captab + n * 24 + 16, ei);
+                    n <- n + 1;
+                }
+            }
+        }
+        p <- p + 32;
+    }
+    $ret n;
+}
+
+# cx_hoist(n, ti, capn, ref) -> 0; the declarations that build closure n of type ti with capn captured variables, emitted at the destination.
+$fn:"cx_hoist"(int64 n, int64 ti, int64 capn, int64 ref) -> int64 {
+    $var: int64 k <- 0;
+    $if (capn > 0) {
+        cx_tok(18, ref);
+        cx_tok(94, ref);
+        cx_numbered("closure_env__", 13, n, ref);
+        cx_numbered("closure_var__", 13, n, ref);
+        cx_tok(93, ref);
+        $while (k < capn) {
+            cx_numbered("closure_var__", 13, n, ref);
+            cx_tok(95, ref);
+            cx_emit(load_i64(cx_captab + k * 24 + 8));
+            cx_tok(84, ref);
+            cx_tok(69, ref);
+            cx_emit(load_i64(cx_captab + k * 24 + 8));
+            cx_tok(93, ref);
+            k <- k + 1;
+        }
+    }
+    cx_tok(18, ref);
+    cx_tok(94, ref);
+    cx_type_name(ti, ref);
+    cx_numbered("closure_val__", 13, n, ref);
+    cx_tok(93, ref);
+    cx_numbered("closure_val__", 13, n, ref);
+    cx_tok(95, ref);
+    cx_name(2, ref);
+    cx_tok(84, ref);
+    cx_tok(69, ref);
+    cx_numbered("closure_body__", 14, n, ref);
+    cx_tok(93, ref);
+    $if (capn > 0) {
+        cx_numbered("closure_val__", 13, n, ref);
+        cx_tok(95, ref);
+        cx_name(3, ref);
+        cx_tok(84, ref);
+        cx_tok(69, ref);
+        cx_numbered("closure_var__", 13, n, ref);
+        cx_tok(149, ref);
+        cx_name(4, ref);
+        cx_tok(93, ref);
+    }
+    $ret 0;
+}
+
+# cx_generate(n, capn, pn, ref) -> 0; the environment struct and the function of closure n, emitted at the destination: the result type is the
+# records CXS_RS .. CXS_RE, the body CXS_BS .. CXS_BE.
+$fn:"cx_generate"(int64 n, int64 capn, int64 pn, int64 ref) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 rs <- cx_get(22);
+    $var: int64 re <- cx_get(23);
+    $var: int64 base <- cx_get(6);
+    $var: int64 isvoid <- re - rs == 32 && gt_kind(rs) == 1 && gt_val(rs) == gt_val(cx_get(18) + 5 * 32);
+    cx_put(1, 1);
+    $if (capn > 0) {
+        cx_tok(16, ref);
+        cx_tok(94, ref);
+        cx_numbered("closure_env__", 13, n, ref);
+        cx_tok(88, ref);
+        $while (k < capn) {
+            cx_tok(69, ref);
+            cx_range(cx_env_get(load_i64(cx_captab + k * 24 + 16), 1), cx_env_get(load_i64(cx_captab + k * 24 + 16), 2));
+            cx_emit(load_i64(cx_captab + k * 24 + 8));
+            cx_tok(93, ref);
+            k <- k + 1;
+        }
+        cx_tok(89, ref);
+    }
+    cx_tok(17, ref);
+    cx_tok(94, ref);
+    cx_str_numbered("closure_body__", 14, n, ref);
+    cx_tok(86, ref);
+    cx_name(4, ref);
+    cx_name(1, ref);
+    k <- 0;
+    $while (k < pn) {
+        cx_tok(92, ref);
+        cx_range(load_i64(cx_paramtab + k * 16), load_i64(cx_paramtab + k * 16 + 8));
+        cx_emit(load_i64(cx_paramtab + k * 16 + 8));
+        k <- k + 1;
+    }
+    cx_tok(87, ref);
+    cx_tok(85, ref);
+    cx_range(rs, re);
+    cx_tok(88, ref);
+    $if (capn > 0) {
+        cx_tok(18, ref);
+        cx_tok(94, ref);
+        cx_tok(69, ref);
+        cx_numbered("closure_env__", 13, n, ref);
+        cx_name(0, ref);
+        cx_tok(84, ref);
+        cx_name(1, ref);
+        cx_tok(149, ref);
+        cx_tok(69, ref);
+        cx_numbered("closure_env__", 13, n, ref);
+        cx_tok(93, ref);
+    }
+    k <- 0;
+    $while (k < pn) {
+        cx_env_add(gt_val(load_i64(cx_paramtab + k * 16 + 8)), load_i64(cx_paramtab + k * 16), load_i64(cx_paramtab + k * 16 + 8));
+        k <- k + 1;
+    }
+    $if (isvoid == 0) {
+        cx_tok(25, ref);
+    }
+    cx_put(21, base);
+    cx_put(1, 2);
+    cx_put(12, 86);
+    cx_range(cx_get(24), cx_get(25));
+    cx_put(1, 1);
+    cx_tok(93, ref);
+    cx_tok(89, ref);
+    cx_put(6, base);
+    $ret 0;
+}
+
+# cx_insert(hs, hbytes) -> 0; inserts the hbytes bytes at hs in region RG_TMP before the current statement of the output (the records from the start
+# of the statement move up).
+$fn:"cx_insert"(int64 hs, int64 hbytes) -> int64 {
+    $var: int64 s <- cx_get(7);
+    $var: int64 tail <- ar_used(1) - s;
+    $var: int64 mv <- 0;
+    $var: int64 dst <- 0;
+    $if (tail > 0) {
+        mv <- ar_alloc(14, tail);
+        sr_copy(mv, ar_at(1, s), tail);
+    }
+    ar_rewind(1, s);
+    dst <- ar_alloc(1, hbytes);
+    sr_copy(dst, ar_at(11, hs), hbytes);
+    $if (tail > 0) {
+        dst <- ar_alloc(1, tail);
+        sr_copy(dst, mv, tail);
+        ar_rewind(14, 0);
+    }
+    $ret 0;
+}
+
+# cx_lambda(p, to) -> the address after the closure `|A a, B b| -> R body` that starts at record p; the closure is built before the current statement
+# and the identifier of its value is emitted in its place.
+$fn:"cx_lambda"(int64 p, int64 to) -> int64 {
+    $var: int64 n <- cx_get(2);
+    $var: int64 q <- p + 32;
+    $var: int64 te <- 0;
+    $var: int64 pn <- 0;
+    $var: int64 rs <- 0;
+    $var: int64 re <- 0;
+    $var: int64 bs <- 0;
+    $var: int64 be <- 0;
+    $var: int64 capn <- 0;
+    $var: int64 k <- 0;
+    $var: int64 ti <- 0;
+    $var: int64 mark <- 0;
+    $var: int64 hs <- 0;
+    $if (cx_get(1) != 0) {
+        gt_fail(271, p);
+    }
+    $if (cx_get(7) < 0) {
+        gt_fail(272, p);
+    }
+    $if (n >= 1024) {
+        gt_fail(273, p);
+    }
+    cx_put(2, n + 1);
+    $if (gt_kind(p) == 70) {
+        $while (q < to && gt_kind(q) != 70) {
+            te <- gx_extent(q, to);
+            $if (te == q || te >= to || gt_kind(te) != 1 || pn >= 16) {
+                gt_fail(268, p);
+            }
+            store_i64(cx_paramtab + pn * 16, q);
+            store_i64(cx_paramtab + pn * 16 + 8, te);
+            pn <- pn + 1;
+            q <- te + 32;
+            $if (gt_kind(q) == 92) {
+                q <- q + 32;
+            } $else $if (gt_kind(q) != 70) {
+                gt_fail(268, p);
+            }
+        }
+        $if (q >= to) {
+            gt_fail(268, p);
+        }
+        q <- q + 32;
+    }
+    $if (q >= to || gt_kind(q) != 85) {
+        gt_fail(269, p);
+    }
+    rs <- q + 32;
+    re <- gx_extent(rs, to);
+    bs <- re;
+    be <- cx_body_end(bs, to);
+    $if (re == rs || be == bs) {
+        gt_fail(268, p);
+    }
+    capn <- cx_captures(bs, be, pn);
+    cx_put(14, capn);
+    mark <- ar_used(11);
+    cx_put(0, 11);
+    cx_name(6, p);
+    cx_tok(86, p);
+    k <- 0;
+    $while (k < pn) {
+        $if (k > 0) {
+            cx_tok(92, p);
+        }
+        cx_copy(load_i64(cx_paramtab + k * 16), load_i64(cx_paramtab + k * 16 + 8));
+        k <- k + 1;
+    }
+    cx_tok(87, p);
+    cx_tok(85, p);
+    cx_copy(rs, re);
+    ti <- cx_type_index(ar_at(11, mark), (ar_used(11) - mark) // 32, p);
+    ar_rewind(11, mark);
+    cx_hoist(n, ti, capn, p);
+    cx_put(0, 15);
+    cx_put(22, rs);
+    cx_put(23, re);
+    cx_put(24, bs);
+    cx_put(25, be);
+    cx_generate(n, capn, pn, p);
+    cx_put(1, 0);
+    cx_put(0, 1);
+    cx_insert(mark, ar_used(11) - mark);
+    ar_rewind(11, mark);
+    cx_numbered("closure_val__", 13, n, p);
+    $ret be;
+}
+
+# cx_range(from, to) -> 0; copies the records from .. to to the destination with every closure type, closure and closure call lowered.
+$fn:"cx_range"(int64 from, int64 to) -> int64 {
+    $var: int64 p <- from;
+    $var: int64 kind <- 0;
+    $var: int64 next <- 0;
+    $while (p < to) {
+        kind <- gt_kind(p);
+        $if (kind == 1) {
+            next <- cx_ident(p, to);
+        } $else $if ((kind == 70 || kind == 82) && cx_prefix(cx_get(12)) != 0) {
+            next <- cx_lambda(p, to);
+            kind <- 1;
+        } $else {
+            next <- cx_punct(p, to, kind);
+        }
+        cx_put(12, kind);
+        p <- next;
+    }
+    $ret 0;
+}
+
+# cx_gen_type(i) -> 0; the struct of closure type i, emitted at the tail.
+$fn:"cx_gen_type"(int64 i) -> int64 {
+    $var: int64 at <- cx_get(4) + i * 40;
+    $var: int64 toks <- load_i64(at + 24);
+    $var: int64 cnt <- load_i64(at + 32);
+    $var: int64 close <- gt_balanced(toks + 32) - 32;
+    cx_put(0, 15);
+    cx_put(1, 1);
+    cx_tok(16, toks);
+    cx_tok(94, toks);
+    cx_type_name(i, toks);
+    cx_tok(88, toks);
+    cx_tok(17, toks);
+    cx_tok(86, toks);
+    cx_name(4, toks);
+    $if (close > toks + 2 * 32) {
+        cx_tok(92, toks);
+        cx_put(12, 86);
+        cx_range(toks + 2 * 32, close);
+    }
+    cx_tok(87, toks);
+    cx_tok(85, toks);
+    cx_put(12, 85);
+    cx_range(close + 2 * 32, toks + cnt * 32);
+    cx_name(2, toks);
+    cx_tok(93, toks);
+    cx_name(4, toks);
+    cx_name(3, toks);
+    cx_tok(93, toks);
+    cx_tok(89, toks);
+    cx_put(1, 0);
+    cx_put(0, 1);
+    $ret 0;
+}
+
+# cx_init() -> 0; the tables of one run.
+$fn:"cx_init"() -> int64 {
+    $var: int64 names <- 0;
+    sr_set(cx_state, 0, 256);
+    cx_put(4, ar_alloc(2, 256 * 40));
+    cx_put(5, ar_alloc(2, 512 * 24));
+    cx_put(7, -1);
+    cx_put(0, 1);
+    names <- cx_put(18, ar_alloc(2, 8 * 32));
+    gt_ident(names, 0, gt_dup("closure_self", 12), 12);
+    gt_ident(names + 32, 0, gt_dup("closure_raw", 11), 11);
+    gt_ident(names + 2 * 32, 0, gt_dup("code", 4), 4);
+    gt_ident(names + 3 * 32, 0, gt_dup("env", 3), 3);
+    gt_ident(names + 4 * 32, 0, gt_dup("ptr", 3), 3);
+    gt_ident(names + 5 * 32, 0, gt_dup("void", 4), 4);
+    gt_ident(names + 6 * 32, 0, gt_dup("fn", 2), 2);
+    cx_put(19, hs_fnv("fn", 2));
+    $ret 0;
+}
+
+# cx_run() -> 0; the pass over the token region of the unit: with closure syntax in it a new token run (the stream with the closures lowered, the
+# generated declarations, the end-of-file record) is appended and becomes the unit.
+$fn:"cx_run"() -> int64 {
+    $var: int64 first <- ar_at(1, st_get(272) * 32);
+    $var: int64 last <- first + (st_get(273) - 1) * 32;
+    $var: int64 p <- first;
+    $var: int64 kind <- 0;
+    $var: int64 prev <- 0;
+    $var: int64 need <- 0;
+    $var: int64 start <- 0;
+    $var: int64 tl <- 0;
+    $var: int64 dst <- 0;
+    gt_init();
+    $while (p < last) {
+        kind <- gt_kind(p);
+        $if (kind == 1 && gt_val(p) == hs_fnv("fn", 2) && gt_kind(p + 32) == 86 && prev != 95 && p + 32 < last) {
+            $if (cx_fn_end(p, last) != 0) {
+                need <- 1;
+            }
+        }
+        $if ((kind == 70 || kind == 82) && cx_prefix(prev) != 0) {
+            need <- 1;
+        }
+        prev <- kind;
+        p <- p + 32;
+    }
+    $if (need == 0) {
+        $ret 0;
+    }
+    cx_init();
+    start <- ar_used(1) // 32;
+    cx_range(first, last);
+    $while (cx_get(17) < cx_get(3)) {
+        cx_gen_type(cx_get(17));
+        cx_put(17, cx_get(17) + 1);
+    }
+    tl <- ar_used(15);
+    $if (tl > 0) {
+        dst <- ar_alloc(1, tl);
+        sr_copy(dst, ar_at(15, 0), tl);
+        ar_rewind(15, 0);
+    }
+    cx_emit(last);
     st_set(272, start);
     st_set(273, ar_used(1) // 32 - start);
     $ret 0;
@@ -24416,7 +25695,7 @@ $fn:"fw_expr"(int64 node) -> int64 {
 # PART driver
 # LEVEL L0
 # OWNER bootstrap-integration
-# REQUIRES state,strings,syscalls,hashing,messages,diagnostics,regions,tokens,lexer,token_dump,token_cursor,nodes,symbols,types,attribution,intrinsics,prescan,expression_parser,statement_parser,declaration_parser,emitter,templates,image,codegen,tree_emitter,generic_expander
+# REQUIRES state,strings,syscalls,hashing,messages,diagnostics,regions,tokens,lexer,token_dump,token_cursor,nodes,symbols,types,attribution,intrinsics,prescan,expression_parser,statement_parser,declaration_parser,emitter,templates,image,codegen,tree_emitter,generic_expander,trait_expander,closure_expander
 # PROVIDES dr_*
 # driver.vtra : the command line and the pipeline of the bootstrap compiler, the same command line as the primitive compiler:
 #   bootstrap_compiler <source> -o <output> [--arena-mb N] [--eol-semicolons] [--dump-tokens] [--dump-code] [--no-emit]
@@ -24593,8 +25872,14 @@ $fn:"dr_ladder_lex"(int64 len) -> int64 {
     }
     tk_kw_init();
     un_load_all(src, len);
+    $if (lv_on_eight(50) != 0) {
+        tx_run();
+    }
     $if (lv_on_seven(47) != 0) {
         gx_run();
+    }
+    $if (lv_on_eight(52) != 0) {
+        cx_run();
     }
     $ret 0;
 }

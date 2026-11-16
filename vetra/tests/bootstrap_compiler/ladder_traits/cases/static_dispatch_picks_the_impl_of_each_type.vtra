@@ -1,0 +1,25 @@
+$struct: Pt { int64 x; int64 y; }
+$struct: Box { int64 w; }
+$trait: Area {
+    $fn:"area"(&Self self) -> int64;
+    $fn:"twice"(&Self self) -> int64 { $ret self.area() * 2; }
+}
+$impl: Area for Pt {
+    $fn:"area"(&Self self) -> int64 { $ret self.x * self.y; }
+}
+$impl: Area for Box {
+    $fn:"area"(&Self self) -> int64 { $ret self.w; }
+    $fn:"twice"(&Self self) -> int64 { $ret 100; }
+}
+$impl: Pt {
+    $fn:"sum"(&Self self) -> int64 { $ret self.x + self.y; }
+}
+$fn:"total"[T: Area](&T v) -> int64 { $ret v.twice() + v.area(); }
+$fn:"main"() -> int64 {
+    $var: Pt p;
+    p.x <- 3;
+    p.y <- 4;
+    $var: Box b;
+    b.w <- 5;
+    $ret total(&p) + total(&b) + p.sum();
+}
