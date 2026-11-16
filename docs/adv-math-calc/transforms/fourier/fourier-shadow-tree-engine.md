@@ -7,6 +7,7 @@
 - **NOTE**: Items marked **PENDING CONVENTION** use spellings the repository conventions do not list yet (the host engine documents use the same marker). Numbers marked *computed* were produced by parsing the two catalogs with the helper parser used for the sibling engines (section 19); *target* numbers are design budgets to be asserted by the benchmark plan (section 18.4), **not measurements**. Numeric values in the worked examples (section 17) were checked in pure Python (Simpson quadrature, direct DFT, exact Gaussian-integer arithmetic, test-function pairing); **nothing in this specification was compiled or run** beyond those checks.
 - **NOTE**: The route columns of section 5.4 (`TBL`, `DST`, `NAM`, ...) are a **chapter-level classification** of catalog entries (with *computed* marker counts), not a semantic proof (same status as the `class` column of the GST and IST). Soundness never rests on them: every closed form is stamped (section 8.4).
 
+- **NOTE**: The catalog gained the part FALLBACK AND APPROXIMATION METHODS after the computed counts and the catalog SHA of the first version of this specification were produced; the catalog now has 1693 leaves, and the counts in this specification refer to the catalog before that part (refreshed SHA-256 `a233d5867e2c...`).
 ---
 
 # 1. PURPOSE, GOALS & POSITION IN THE PIPELINE
@@ -443,7 +444,7 @@ All members of the statement classification of the GST (`VarDecl`, the six assig
 
 ## 5.4 Catalog binding: every chapter of both catalogs and both containers
 
-*Computed* from [`fourier-transforms.md`](./fourier-transforms.md) (SHA-256 `39669e46...`, 1513 leaves = 1350 rows + 163 rules, 53 chapters, 6 parts) and [`inv-fourier-transforms.md`](../inv-fourier/inv-fourier-transforms.md) (SHA-256 `6acc0537...`, 1109 leaves = 995 rows + 114 rules, 23 chapters, 6 parts): **2622 leaves, 76 chapters**. Column `dist` counts leaves whose text carries a distribution marker (`delta(`, `delta'`, `delta^`, `III_`, `Dirac comb`, `P.V.`, `PV `, `tempered`, `distribution`), a **heuristic text count**; `route` is the chapter-level route legend below.
+*Computed* from [`fourier-transforms.md`](./fourier-transforms.md) (SHA-256 `a233d586...`, 1513 leaves = 1350 rows + 163 rules, 53 chapters, 6 parts) and [`inv-fourier-transforms.md`](../inv-fourier/inv-fourier-transforms.md) (SHA-256 `ffa46861...`, 1109 leaves = 995 rows + 114 rules, 23 chapters, 6 parts): **2622 leaves, 76 chapters**. Column `dist` counts leaves whose text carries a distribution marker (`delta(`, `delta'`, `delta^`, `III_`, `Dirac comb`, `P.V.`, `PV `, `tempered`, `distribution`), a **heuristic text count**; `route` is the chapter-level route legend below.
 
 **Route legend** (how the FST reaches the leaves of a chapter):
 
@@ -1848,8 +1849,8 @@ This table characterises typical documented behaviour of other systems for orien
 
 | Item | Value |
 | :--- | :--- |
-| Forward catalog source | `fourier-transforms.md`, 1871 lines, SHA-256 `39669e460b7c0f748ea7c21b0c613f64d5a0d4585a555baf139506667d5bc45d` (identical to the container's coverage proof) |
-| Inverse catalog source | `inv-fourier-transforms.md`, 1246 lines, SHA-256 `6acc053718414278f0646fd75cc7cb7a349d1372f6215ff4dff7086fbd519aac` (identical to the container's coverage proof) |
+| Forward catalog source | `fourier-transforms.md`, 1871 lines, SHA-256 `a233d5867e2cb6d384255b4c168c51e1f54c0fd4285ba1f5f526d4bdf73432d0` (identical to the container's coverage proof) |
+| Inverse catalog source | `inv-fourier-transforms.md`, 1246 lines, SHA-256 `ffa46861b30483ddacdcee722929c47d0dd655ebf843a08cb7eec741e4613765` (identical to the container's coverage proof) |
 | Container files (for the automaton key) | `fourier-tree-container.md` SHA-256 `3074a2bfeb9fc7b3b646648527f588f046d81cde8f0733fe25390057e49ea01f`; `inv-fourier-tree-container.md` SHA-256 `c54542c80e766316566c374edba385830a7d4dd34cfcd7a351b1ade78d921b4d` |
 | Catalog leaves | forward 1513 (1350 rows + 163 rules), 53 chapters, 6 parts; inverse 1109 (995 rows + 114 rules), 23 chapters, 6 parts; **2622 leaves, 76 chapters** |
 | Route totals (section 5.4) | forward `TBL` 436, `NAM` 318, `DSC` 216, `PRP` 163, `APP` 106, `DST` 67, `PDE` 52, `WIN` 38, `TFA` 37, `SMP` 31, `GRP` 28, `SPD` 21; inverse `MIR` 507, `TBL` 250, `ILL` 113, `PRP` 92, `DST` 34, `DSC` 31, `TFA` 29, `NUM` 27, `CTR` 22, `NAM` 4 |
