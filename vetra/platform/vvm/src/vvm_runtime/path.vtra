@@ -1,0 +1,61 @@
+$lang: 7;
+# path.vtra : path canonicalisation and anchored glob match for `fs` scopes (docs/platform/vvm/10 section 5.4); pure byte logic.
+#   vvm_path_canon(&[uint8] p, &[uint8] out) -> Result[uint64, int64]   absolute path only; collapses `//` and `.`, resolves `..` (never above the root); Ok(length) or Err(VVM_E_BAD_FLAG) / Err(VVM_E_MEMORY_LIMIT) when out is too small
+#   vvm_glob_match(&[uint8] pat, &[uint8] s) -> bool   anchored; `*` matches any bytes except `/`, `?` one byte except `/`
+$import: $vvm::vvm_traps::codes;
+$import: $vvm::vvm_runtime::result;
+
+$fn:"vvm_path_canon"(&[uint8] p, &[uint8] out) -> Result[uint64, int64] {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 len <- 0;
+    $if (p.len == 0 || p[0] != 47) { $ret Result[uint64, int64]::Err(VVM_E_BAD_FLAG); }
+    $while (i < p.len) {
+        $while (i < p.len && p[i] == 47) { i += 1; }
+        st <- i;
+        $while (i < p.len && p[i] != 47) { i += 1; }
+        len <- i - st;
+        $if (len == 0) { $continue; }
+        $if (len == 1 && p[st] == 46) { $continue; }
+        $if (len == 2 && p[st] == 46 && p[st + 1] == 46) {
+            $while (n > 0 && out[n - 1] != 47) { n -= 1; }
+            $if (n > 0) { n -= 1; }
+            $continue;
+        }
+        $if (n + len + 1 > out.len) { $ret Result[uint64, int64]::Err(VVM_E_MEMORY_LIMIT); }
+        out[n] <- 47;
+        n += 1;
+        $var: uint64 k <- 0;
+        $while (k < len) { out[n] <- p[st + k]; n += 1; k += 1; }
+    }
+    $if (n == 0) {
+        $if (out.len < 1) { $ret Result[uint64, int64]::Err(VVM_E_MEMORY_LIMIT); }
+        out[0] <- 47;
+        n <- 1;
+    }
+    $ret Result[uint64, int64]::Ok(n);
+}
+
+$fn:"vvm_glob_at"(&[uint8] pat, uint64 pi, &[uint8] s, uint64 si) -> bool {
+    $while (pi < pat.len) {
+        $if (pat[pi] == 42) {
+            $var: uint64 k <- si;
+            $loop {
+                $if (vvm_glob_at(pat, pi + 1, s, k)) { $ret true; }
+                $if (k >= s.len || s[k] == 47) { $ret false; }
+                k += 1;
+            }
+        }
+        $if (si >= s.len) { $ret false; }
+        $if (pat[pi] == 63) { $if (s[si] == 47) { $ret false; } }
+        $else { $if (pat[pi] != s[si]) { $ret false; } }
+        pi += 1;
+        si += 1;
+    }
+    $ret si == s.len;
+}
+
+$fn:"vvm_glob_match"(&[uint8] pat, &[uint8] s) -> bool {
+    $ret vvm_glob_at(pat, 0, s, 0);
+}

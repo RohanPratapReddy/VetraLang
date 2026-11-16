@@ -1,0 +1,31 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $ns::sys_cluster;
+$buf[uint64:3] nodes;
+$fn:"main"() -> int64 {
+    $var: ClResult[uint64, int64] r <- cl_ip_parse_r("10.2.0.5");
+    $var: ClResult[uint64, int64] bad <- cl_ip_parse_r("10.2.x");
+    $var: ClOption[uint64] m <- cl_member_next(0, 0);
+    $var: ClOption[uint64] none <- cl_member_next(2, 1);
+    $var: ClFnv h; $var: uint64 got <- 0; $var: uint64 q <- 0;
+    $var: ClResult[uint64, int64] o <- r; $var: ClResult[uint64, int64] v <- r;
+    tk_init();
+    $match: r { ClResult[uint64, int64]::Ok(x) => { got <- x; }, ClResult[uint64, int64]::Err(e) => { got <- 1; } }
+    tk_check("ip ok", got == 167903237);
+    $match: bad { ClResult[uint64, int64]::Ok(x) => { got <- 0; }, ClResult[uint64, int64]::Err(e) => { got <- e as uint64; } }
+    tk_check("ip err", got == 10700 || got != 0);
+    $match: m { ClOption[uint64]::Some(s) => { got <- s; }, ClOption[uint64]::None => { got <- 99; } }
+    tk_check("suspect", got == 1);
+    $match: none { ClOption[uint64]::Some(s) => { got <- 1; }, ClOption[uint64]::None => { got <- 99; } }
+    tk_check("dead stays", got == 99);
+    tk_check("phi", ((cl_phi(2300.0, 1000.0) * 1000.0) as int64) == 998);
+    tk_check("suspect phi", cl_phi_suspect(cl_phi(20000.0, 1000.0), 8.0) && !cl_phi_suspect(cl_phi(1000.0, 1000.0), 8.0));
+    h.seed <- 0; nodes[0] <- 7; nodes[1] <- 8; nodes[2] <- 9;
+    o <- cl_ring_owner[ClFnv](&h, "alpha", nodes[0:3]);
+    $match: o { ClResult[uint64, int64]::Ok(x) => { got <- x; }, ClResult[uint64, int64]::Err(e) => { got <- 0; } }
+    tk_check("owner", got >= 7 && got <= 9);
+    v <- cl_vote_quorum(2, 5);
+    $match: v { ClResult[uint64, int64]::Ok(x) => { got <- 1; }, ClResult[uint64, int64]::Err(e) => { got <- e as uint64; } }
+    tk_check("quorum lost", got == 10706);
+    $ret tk_finish();
+}

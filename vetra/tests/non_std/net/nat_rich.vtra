@@ -1,0 +1,40 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $ns::net_nat;
+$buf[uint64:32] ents;
+$buf[uint8:20] hdr;
+$fn:"main"() -> int64 {
+    $var: NatTable t; $var: uint64 got <- 0; $var: uint64 id <- 0; $var: NatEim e; $var: NatAdf a; $var: NatApdf p;
+    $var: uint64 i <- 0;
+    tk_init();
+    nat_table_init(&t, ents[0:32], 3405691582, 1000, 1010);
+    $var: NatResult[uint64, int64] r <- nat_translate_fwd_r(&t, 10, 5000, 6, 1);
+    $match: r { NatResult[uint64, int64]::Ok(x) => { got <- x; }, NatResult[uint64, int64]::Err(er) => { got <- 0; } }
+    tk_check("translate", got == 1000);
+    r <- nat_elevate_mask(NAT_PERM_CREATE | NAT_PERM_LOOKUP, NAT_PERM_CREATE, NAT_PERM_LOOKUP);
+    $match: r { NatResult[uint64, int64]::Ok(x) => { got <- x; }, NatResult[uint64, int64]::Err(er) => { got <- 0; } }
+    tk_check("elevate", got == 5);
+    r <- nat_elevate_mask(NAT_PERM_CREATE, NAT_PERM_CREATE, NAT_PERM_ELEVATE);
+    $match: r { NatResult[uint64, int64]::Ok(x) => { got <- 0; }, NatResult[uint64, int64]::Err(er) => { got <- er as uint64; } }
+    tk_check("elevate denied", got == 10685);
+    tk_check("permitted", nat_verb_permitted(NAT_PERM_REVOKE, NAT_OP_REVOKE) && !nat_verb_permitted(NAT_PERM_REVOKE, NAT_OP_CREATE));
+    $var: NatOption[uint64] s <- nat_tcp_next(0, 0);
+    $match: s { NatOption[uint64]::Some(x) => { got <- x; }, NatOption[uint64]::None => { got <- 9; } }
+    s <- nat_tcp_next(got, 1);
+    $match: s { NatOption[uint64]::Some(x) => { got <- x; }, NatOption[uint64]::None => { got <- 9; } }
+    tk_check("handshake", got == 2 && nat_tcp_timeout_s(got) == 7440);
+    s <- nat_tcp_next(0, 3);
+    $match: s { NatOption[uint64]::Some(x) => { got <- 0; }, NatOption[uint64]::None => { got <- 9; } }
+    tk_check("illegal fin", got == 9);
+    tk_check("filters", nat_inbound_ok[NatEim](&e, &t, 0, 5, 5) && nat_inbound_ok[NatAdf](&a, &t, 0, 0, 5) && !nat_inbound_ok[NatAdf](&a, &t, 0, 5, 5) && !nat_inbound_ok[NatApdf](&p, &t, 0, 0, 5));
+    hdr[0] <- 0x45; hdr[1] <- 0; hdr[2] <- 0; hdr[3] <- 0x73; hdr[4] <- 0; hdr[5] <- 0; hdr[6] <- 0x40; hdr[7] <- 0;
+    hdr[8] <- 0x40; hdr[9] <- 0x11; hdr[10] <- 0xb8; hdr[11] <- 0x61; hdr[12] <- 0xc0; hdr[13] <- 0xa8; hdr[14] <- 0; hdr[15] <- 1;
+    hdr[16] <- 0xc0; hdr[17] <- 0xa8; hdr[18] <- 0; hdr[19] <- 0xc7;
+    tk_check("csum start", nat_csum_buf(hdr[0:20]) == 0);
+    r <- nat_rewrite_ipv4(hdr[0:20], 12, 0x0A000009);
+    tk_check("rewrite", hdr[12] == 10 && hdr[15] == 9 && nat_csum_buf(hdr[0:20]) == 0);
+    r <- nat_rewrite_ipv4(hdr[0:20], 14, 1);
+    $match: r { NatResult[uint64, int64]::Ok(x) => { got <- 0; }, NatResult[uint64, int64]::Err(er) => { got <- er as uint64; } }
+    tk_check("rewrite bad", got == 10683);
+    $ret tk_finish();
+}

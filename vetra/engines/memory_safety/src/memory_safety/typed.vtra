@@ -1,0 +1,91 @@
+$lang: 8;
+# typed.vtra : Result forms, allocator host trait, a bump arena and scoped borrows of the memory safety engine (doc sections 2.5, 3, 4).
+#   Option[T], Result[T, E]                      payload enums (E is a VmemEngineError code or a BC_* diagnostic)
+#   $trait VmemHost { vh_alloc, vh_free, vh_pin }     NoVmemHost answers ERR_VMEM_NOT_IMPLEMENTED
+#   $struct BumpArena { limit next epoch live pinned pin_quota }   BumpArena implements VmemHost: bump allocation, a free of the last block rolls back, pins count against pin_quota (ERR_VMEM_PIN_QUOTA_EXCEEDED)
+#   bump_init(&BumpArena a, uint64 limit, uint64 pin_quota)
+#   vmem_alloc_checked[H: VmemHost](&H h, uint64 bytes, uint64 align) -> Result[uint64, int64]     mem_check_alloc, then the host; Ok(encoded pointer: index, epoch, tier 0, tag 0)
+#   vmem_free_checked[H: VmemHost](&H h, uint64 ptr, uint64 live_epoch) -> Result[uint64, int64]   ptr_check (epoch, tag 0), then the host; Ok(index)
+#   bc_scoped(&BcPlace p, uint64 mutable, fn() -> int64 body) -> int64     borrow, run body, end the borrow; the first non zero status wins
+#   vmem_utilization(&BumpArena a) -> float64                              next / limit
+$import: ./errors;
+$import: ./pointers;
+$import: ./borrow;
+
+$enum: Option[T] { None, Some(T) }
+$enum: Result[T, E] { Ok(T), Err(E) }
+
+$trait: VmemHost {
+    $fn:"vh_alloc"(&Self self, uint64 bytes, uint64 align) -> Result[uint64, int64];
+    $fn:"vh_free"(&Self self, uint64 index) -> int64;
+    $fn:"vh_pin"(&Self self, uint64 index) -> int64;
+    $fn:"vh_epoch"(&Self self) -> uint64;
+}
+
+$struct: NoVmemHost { int64 unused; }
+
+$impl: VmemHost for NoVmemHost {
+    $fn:"vh_alloc"(&Self self, uint64 bytes, uint64 align) -> Result[uint64, int64] { $ret Result[uint64, int64]::Err(ERR_VMEM_NOT_IMPLEMENTED); }
+    $fn:"vh_free"(&Self self, uint64 index) -> int64 { $ret ERR_VMEM_NOT_IMPLEMENTED; }
+    $fn:"vh_pin"(&Self self, uint64 index) -> int64 { $ret ERR_VMEM_NOT_IMPLEMENTED; }
+    $fn:"vh_epoch"(&Self self) -> uint64 { $ret 0; }
+}
+
+$struct: BumpArena { uint64 limit; uint64 next; uint64 epoch; uint64 live; uint64 pinned; uint64 pin_quota; uint64 last; uint64 last_size; }
+
+$fn:"bump_init"(&BumpArena a, uint64 limit, uint64 pin_quota) {
+    a.limit <- limit; a.next <- 0; a.epoch <- 0; a.live <- 0; a.pinned <- 0; a.pin_quota <- pin_quota; a.last <- 0; a.last_size <- 0;
+    $ret;
+}
+
+$impl: VmemHost for BumpArena {
+    $fn:"vh_alloc"(&Self self, uint64 bytes, uint64 align) -> Result[uint64, int64] {
+        $var: uint64 at <- (self.next + align - 1) // align * align;
+        $if (at + bytes > self.limit) { $ret Result[uint64, int64]::Err(ERR_VMEM_FALLBACK_CHAIN_EXHAUSTED); }
+        self.last <- at; self.last_size <- bytes; self.next <- at + bytes; self.live += 1;
+        $ret Result[uint64, int64]::Ok(at);
+    }
+    $fn:"vh_free"(&Self self, uint64 index) -> int64 {
+        $if (self.live == 0) { $ret ERR_VMEM_NOT_OWNER; }
+        self.live -= 1;
+        $if (index == self.last && self.last_size != 0) { self.next <- self.last; self.last_size <- 0; }
+        $if (self.live == 0) { self.next <- 0; self.epoch += 1; }
+        $ret 0;
+    }
+    $fn:"vh_pin"(&Self self, uint64 index) -> int64 {
+        $if (self.pinned >= self.pin_quota) { $ret ERR_VMEM_PIN_QUOTA_EXCEEDED; }
+        self.pinned += 1;
+        $ret 0;
+    }
+    $fn:"vh_epoch"(&Self self) -> uint64 { $ret self.epoch; }
+}
+
+$fn:"vmem_alloc_checked"[H: VmemHost](&H h, uint64 bytes, uint64 align) -> Result[uint64, int64] {
+    $var: int64 rc <- mem_check_alloc(align, 1, bytes, 1, 1073741824);
+    $if (rc != 0) { $ret Result[uint64, int64]::Err(rc); }
+    $var: Result[uint64, int64] r <- h.vh_alloc(bytes, align);
+    $match: r { Result[uint64, int64]::Ok(v) => { $ret Result[uint64, int64]::Ok(ptr_encode(v, h.vh_epoch(), 0, 0)); }, Result[uint64, int64]::Err(e) => { $ret r; } }
+    $ret r;
+}
+
+$fn:"vmem_free_checked"[H: VmemHost](&H h, uint64 ptr, uint64 live_epoch) -> Result[uint64, int64] {
+    $var: int64 rc <- ptr_check(ptr, live_epoch, 0);
+    $if (rc != 0) { $ret Result[uint64, int64]::Err(rc); }
+    rc <- h.vh_free(ptr_index(ptr));
+    $if (rc != 0) { $ret Result[uint64, int64]::Err(rc); }
+    $ret Result[uint64, int64]::Ok(ptr_index(ptr));
+}
+
+$fn:"bc_scoped"(&BcPlace p, uint64 mutable, fn() -> int64 body) -> int64 {
+    $var: int64 rc <- bc_borrow(p, mutable);
+    $if (rc != 0) { $ret rc; }
+    $var: int64 br <- body();
+    $var: int64 er <- bc_end_borrow(p, mutable);
+    $if (br != 0) { $ret br; }
+    $ret er;
+}
+
+$fn:"vmem_utilization"(&BumpArena a) -> float64 {
+    $if (a.limit == 0) { $ret 0.0; }
+    $ret (a.next as float64) / (a.limit as float64);
+}

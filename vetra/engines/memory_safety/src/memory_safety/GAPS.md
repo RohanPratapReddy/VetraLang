@@ -9,3 +9,4 @@ Rigorous tests still to write: every table against its document section, every s
 | 1.3.1 placement | done | matrix and fallback chain |
 | 4 to 10 allocator, ECC, checkpoint, pinning, controller singleton | blocked | stubs answer ERR_VMEM_NOT_IMPLEMENTED |
 | 18 VmemEngineError | done | 8340..8355; 8379 used for not implemented (request a registry name); `VmemFaultCode` E8301..E8317 not defined here |
+| typed part (level 8) | done | `VmemHost` trait with `NoVmemHost` and a working `BumpArena` (alloc, free with epoch bump, pin quota), `vmem_alloc_checked`, `vmem_free_checked` (encoded pointers), scoped borrows `bc_scoped` (closure), float64 `vmem_utilization`; tiers, ECC, checkpoint, real allocator blocked |

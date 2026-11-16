@@ -5,4 +5,5 @@ Status words: done, subset (works for the stated subset), open (not built, rigor
 | Document section | Status |
 | :--- | :--- |
 | 6 arena, stack limits | subset: validation of arena, stack and frame limits |
-| 6 `$vmem` tiers, heap, safety model | blocked: needs the vmem engine; rigorous test: tier budgets and guard behaviour |
+| 6 `$vmem` tiers, heap, safety model | subset (budget counters done): blocked: needs the vmem engine; rigorous test: tier budgets and guard behaviour |
+| runtime parts in `vvm_runtime` (tier budgets) | done: Result based pure logic |

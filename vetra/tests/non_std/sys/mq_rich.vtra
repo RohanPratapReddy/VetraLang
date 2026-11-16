@@ -1,0 +1,35 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $ns::sys_mq_streaming;
+$struct:MqEcho { int64 verdict; uint64 seen; }
+$impl: MqHandler for MqEcho {
+    $fn:"handle"(&MqEcho self, &[uint8] payload) -> int64 { self.seen += payload.len; $ret self.verdict; }
+}
+$buf[uint64:7] civ;
+$fn:"main"() -> int64 {
+    $var: MqCron c; $var: MqEcho h; $var: uint64 got <- 0; $var: uint64 cap <- 3;
+    tk_init();
+    mq_civil(1700000000, civ[0:7]);
+    tk_check("civil", civ[6] == 2023 && civ[4] == 11 && civ[3] == 14 && civ[2] == 22 && civ[1] == 13 && civ[0] == 20 && civ[5] == 2);
+    mq_cron_parse("30 6 * * *", &c);
+    $var: MqOption[uint64] nx <- mq_cron_next(&c, 1700000000);
+    $match: nx { MqOption[uint64]::Some(t) => { got <- t; }, MqOption[uint64]::None => { got <- 0; } }
+    tk_check("next", got == 1700029800);
+    mq_cron_parse("0 0 30 2 *", &c);
+    nx <- mq_cron_next(&c, 1700000000);
+    $match: nx { MqOption[uint64]::Some(t) => { got <- 1; }, MqOption[uint64]::None => { got <- 0; } }
+    tk_check("never", got == 0);
+    h.verdict <- 0; h.seen <- 0;
+    $var: MqResult[uint64, int64] r <- mq_deliver[MqEcho](&h, "abc", 0, 2);
+    $match: r { MqResult[uint64, int64]::Ok(a) => { got <- a; }, MqResult[uint64, int64]::Err(e) => { got <- 9; } }
+    tk_check("ack", got == 0 && h.seen == 3);
+    h.verdict <- 5;
+    r <- mq_deliver[MqEcho](&h, "abc", 1, 2);
+    $match: r { MqResult[uint64, int64]::Ok(a) => { got <- a; }, MqResult[uint64, int64]::Err(e) => { got <- 9; } }
+    tk_check("requeue", got == 1);
+    r <- mq_deliver[MqEcho](&h, "abc", 3, 2);
+    $match: r { MqResult[uint64, int64]::Ok(a) => { got <- a; }, MqResult[uint64, int64]::Err(e) => { got <- 9; } }
+    tk_check("dead letter", got == 2);
+    tk_check("scale closure", mq_scale_with(100, 10, 1, 1, 50, |uint64 n| -> uint64 n + cap) == 13);
+    $ret tk_finish();
+}

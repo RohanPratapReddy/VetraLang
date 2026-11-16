@@ -11,3 +11,5 @@ Import `$import: $en::memory_safety;` with roots `en` (`engines/memory_safety/sr
 | stubs | `vmem_alloc` (checked, then stub), `vmem_free/compact/ecc_scrub/pin/checkpoint/restore` |
 
 Enums are `$const` values with a name function; `Result[T, E]` is an `int64` status with out parameters (no payload enums at this language level).
+
+`typed` (level 8): `Option`, `Result`, `VmemHost`, `NoVmemHost`, `BumpArena`, `bump_init`, `vmem_alloc_checked`, `vmem_free_checked`, `bc_scoped`, `vmem_utilization`.

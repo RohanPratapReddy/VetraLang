@@ -10,3 +10,4 @@ Rigorous tests still to write: every table against its document section, every s
 | 5 entropy | subset | policy checks only; no CSPRNG |
 | 6 hardening, 7 enclaves | subset | TEE kind check and attestation freshness; no quote parsing or sealing |
 | 12 SecurityEngineError | done | 9860..9875; 9879 used for not implemented (request a registry name) |
+| typed part (level 8) | done | `EntropySource` and `CryptoBackend` traits (`NoEntropy`, `NoCrypto`), `sec_random_fill`, `sec_digest`, `sec_attest_result`, `sec_zero_result`, closure scan `sec_first_secret_error`, float64 `rb_level`; AES, SHA, mlock, TEE calls blocked. The test build turns off feature set four (its intrinsic names collide with `ct.vtra`) |

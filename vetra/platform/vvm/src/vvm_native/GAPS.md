@@ -6,3 +6,4 @@ Status words: done, subset (works for the stated subset), open (not built, rigor
 | :--- | :--- |
 | 8 native descriptors, class to capability | subset |
 | 8 system call bridge, host table, `CALL_NATIVE` argument checks | blocked: engine machine and host services; rigorous test: per-native argument validation |
+| runtime parts in `vvm_runtime` (argument checks) | done: Result based pure logic |

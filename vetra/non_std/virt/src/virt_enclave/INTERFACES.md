@@ -7,3 +7,5 @@ Facade `../virt_enclave.vtra`, parts `errors`, `fsm`, `logic`. Import `$import: 
 | `Result[T, Error]` | status `int64` | payload enums and generics |
 | `$stmac` and per state structs | state and event constants, `en_next` | state machine support in the compiler |
 | `Option[T]` fields | value 0 means not set | generics |
+
+`typed` (level 8): `Option`, `Result`, `TeeDriver`, `NoTee`, `en_attest`, `en_build`, `en_measure_chunks`, `en_tcb_margin`.

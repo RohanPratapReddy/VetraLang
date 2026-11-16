@@ -7,3 +7,5 @@ Facade `../virt_hypervisor.vtra`, parts `errors`, `fsm`, `logic`. Import `$impor
 | `Result[T, Error]` | status `int64` | payload enums and generics |
 | `$stmac` and per state structs | state and event constants, `hv_next` | state machine support in the compiler |
 | `Option[T]` fields | value 0 means not set | generics |
+
+`typed` (level 8): `Option`, `Result`, `HvBackend`, `NoBackend`, `hv_boot`, `hv_run_loop`, `hv_map_slot`.

@@ -7,3 +7,5 @@ Facade `../virt_cgroup.vtra`, parts `errors`, `fsm`, `logic`. Import `$import: $
 | `Result[T, Error]` | status `int64` | payload enums and generics |
 | `$stmac` and per state structs | state and event constants, `cg_next` | state machine support in the compiler |
 | `Option[T]` fields | value 0 means not set | generics |
+
+`typed` (compile level 8): `Option`, `Result`, `CgDriver`, `HostCgroup`, `cg_setup`, `cg_parse_decimal`, `cg_psi_avg10`, `cg_cpu_fraction`, `cg_limits_each`. Facade and its users compile at level 8.

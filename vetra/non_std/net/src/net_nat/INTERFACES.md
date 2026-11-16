@@ -7,3 +7,5 @@ Facade `../net_nat.vtra`, parts `errors`, `checksum`, `table`, `verbs`. Import `
 | `Result[T, NatError]` | status `int64` | payload enums and generics |
 | `StatefulNatEngine` class | `NatTable` plus `nat_*` functions | classes |
 | 5-tuple keys | internal ip, port, protocol (remote pair words reserved) | hash index and wider keys |
+
+Part `rich` (language level 9): generic Option and Result enums, traits, floats and closures; importers compile at `--lang 9`.

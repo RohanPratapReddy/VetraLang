@@ -9,3 +9,5 @@ Facade `../sys_mq_streaming.vtra`, parts `errors`, `topic`, `cron`. Import `$imp
 | `CronSchedule` | `MqCron` bit masks | records with lists |
 
 Functions: `mq_topic_match`, `mq_redelivery_action`, `mq_cron_parse`, `mq_cron_match`, `mq_autoscale`.
+
+Part `rich`/`swim` (language level 9): generic Option and Result enums, traits and closures; importers compile at `--lang 9` (`$lang: 9;` in the unit).

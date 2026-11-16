@@ -9,3 +9,4 @@ Status words: done, subset (works for the stated subset), open (not built, rigor
 | 4 section 7 linking, host table agreement | blocked: single-module integer profile; module path (R6-VVM-04) undefined |
 | 4 section 8 initialization | blocked: globals are initialised by the engine at load; no separate hook |
 | signature verification (`--require-signed`) | blocked: R6-VVM-06 signature convention and seal library |
+| runtime parts in `vvm_runtime` (init hook) | done: Result based pure logic |

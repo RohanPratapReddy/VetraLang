@@ -1,3 +1,3 @@
-# vbf_link: interfaces and conventions
+# vbf_link: interfaces
 
-Facade `../vbf_link.vtra` (stub, no parts yet). Planned surface: library and module linking, import closure. Conventions follow the built modules: status `int64` plus the `VbfDiag` record, fixed capacity records, caller supplied buffers.
+Facade `../vbf_link.vtra`, level 8 part `resolve`: `VbfLinkSet` (16 modules, 8 imports), `vbf_link_add`, `vbf_link_resolve -> Result[uint64, int64]` (Err 1601 cycle, 1602 capacity), `vbf_link_closed`, `vbf_link_each_unresolved(s, p, fn(uint64, uint64) -> void)`.

@@ -12,3 +12,5 @@ Rigorous tests still to write: CRC16 and slot corpus against Redis, snowflake la
 | 4B replicated log | subset | quorum arithmetic; log, WAL, snapshots blocked |
 | 5 state machine | blocked | not built |
 | 8 error model | done | codes as status constants |
+
+Added in `rich.vtra` (`$lang: 9`): flat vector index with euclidean distance (floats), `StoreBackend` trait with a direct mapped cache tier, `store_commit_index`, `store_ewma`, typed results. Still blocked: threaded two tier cache, blob transport, WAL and snapshots, range sharding. Stubs removed: 3 (vector index, cache interface, commit index).

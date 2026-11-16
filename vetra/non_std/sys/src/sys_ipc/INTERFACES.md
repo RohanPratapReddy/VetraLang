@@ -9,3 +9,5 @@ Facade `../sys_ipc.vtra`, parts `errors`, `wire`. Import `$import: $ns::sys_ipc;
 | `FrameType` enum | `IPC_REQUEST` .. `IPC_GOAWAY` constants | enums |
 
 Functions: `ipc_frame_encode/peek/decode`, `ipc_window_grant/take`, `ipc_deadline_check`.
+
+Part `rich`/`swim` (language level 9): generic Option and Result enums, traits and closures; importers compile at `--lang 9` (`$lang: 9;` in the unit).

@@ -11,3 +11,5 @@ Import `$import: $en::translational;` with roots `en` (`engines/translational/sr
 | stubs | `trn_translate`, `trn_discover_toolchain`, `trn_introspect`, `trn_generate`, `trn_bind` |
 
 Enums are `$const` values with a name function; `Result[T, E]` is an `int64` status with out parameters (no payload enums at this language level).
+
+`typed` (level 8): `Option`, `Result`, `Toolchain`, `NoToolchain`, `trn_desc_result`, `trn_run`, `trn_key_hex_sum`, `trn_async_share`.

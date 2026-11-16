@@ -12,3 +12,5 @@ Import `$import: $en::debug;` with roots `en` and `bt`. Status values `int64`: 0
 | stubs | `dbg_launch/attach/open_core/unwind/read_registers/read_target_memory/protocol_frame` |
 
 Conditions are evaluated by the caller and passed as `cond` (no expression compiler here).
+
+`typed` (level 8): `Option`, `Result`, `DebugTarget`, `NoTarget`, `dbg_open`, `dbg_read_checked`, `dbg_bp_each`, `dbg_bp_count`, `dbg_bp_first_match`, `dbg_ttd_fill`, `StopWait`.

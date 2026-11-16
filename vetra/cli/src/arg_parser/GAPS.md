@@ -15,3 +15,5 @@
 | SIGINT (130) | not built |
 
 Rigorous tests still to write: every option kind with boundary values, bundled short flags with values, `--config` layering against files, environment precedence cases, JSON escaping of control bytes and quotes, a help snapshot per command, the 255-argument limit.
+
+Result[T, E], generics, traits and closures are not used here: the CLI root `cli_main` stays at `$lang: 3` (outside this pass), so the whole executable compiles below level 7.

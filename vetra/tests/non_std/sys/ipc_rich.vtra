@@ -1,0 +1,35 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $ns::sys_ipc;
+$buf[uint8:128] wire;
+$buf[uint8:8] pay;
+$fn:"main"() -> int64 {
+    $var: IpcCountLane lane; $var: IpcWindow w; $var: IpcOrder o; $var: uint64 got <- 0; $var: uint64 cap <- 0;
+
+    tk_init();
+    lane.sent <- 0; lane.bytes <- 0; lane.limit <- 100; pay[0] <- 65; pay[1] <- 66;
+    $var: IpcResult[uint64, int64] s <- ipc_send_frame[IpcCountLane](&lane, wire[0:128], 0x0100, 1, IPC_REQUEST, pay[0:2]);
+    $match: s { IpcResult[uint64, int64]::Ok(n) => { got <- n; }, IpcResult[uint64, int64]::Err(e) => { got <- 0; } }
+    tk_check("send", got == 18 && lane.sent == 1 && lane.bytes == 18);
+    $var: IpcResult[IpcFrame, int64] d <- ipc_decode_r(wire[0:got], 64);
+    $match: d { IpcResult[IpcFrame, int64]::Ok(f) => { got <- f.seq; }, IpcResult[IpcFrame, int64]::Err(e) => { got <- 0; } }
+    tk_check("decode", got == 1);
+    wire[2] <- 0xFF; wire[3] <- 0xFF;
+    d <- ipc_decode_r(wire[0:18], 64);
+    $match: d { IpcResult[IpcFrame, int64]::Ok(f) => { got <- 0; }, IpcResult[IpcFrame, int64]::Err(e) => { got <- 1; } }
+    tk_check("decode bad", got == 1);
+    lane.limit <- 20;
+    s <- ipc_send_frame[IpcCountLane](&lane, wire[0:128], 0x0100, 2, IPC_REQUEST, pay[0:2]);
+    $match: s { IpcResult[uint64, int64]::Ok(n) => { got <- 0; }, IpcResult[uint64, int64]::Err(e) => { got <- e as uint64; } }
+    tk_check("lane full", got == 10727);
+    w.bytes <- 10; w.frames <- 1;
+    got <- 0;
+    tk_check("window closure", ipc_window_take_with(&w, 30, |uint64 miss| -> int64 miss + cap) == 20);
+    tk_check("window ok", ipc_window_take_with(&w, 5, |uint64 miss| -> int64 miss) == 0);
+    o.next <- 1;
+    $var: IpcResult[uint64, int64] a <- ipc_order_accept(&o, 1);
+    a <- ipc_order_accept(&o, 1);
+    $match: a { IpcResult[uint64, int64]::Ok(n) => { got <- 0; }, IpcResult[uint64, int64]::Err(e) => { got <- e as uint64; } }
+    tk_check("order gap", got == 10734 && o.next == 2);
+    $ret tk_finish();
+}

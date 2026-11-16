@@ -1,0 +1,74 @@
+$lang: 9;
+# rich.vtra : process table over caller buffers, signal driver trait, typed results (doc sections 2, 3, 5, 6).
+#   ProcOption[T], ProcResult[T, E]
+#   proc_next_o(uint64 state, uint64 event) -> ProcOption[uint64]
+#   proc_table_spawn(&[uint64] pids, &[uint64] states, &uint64 count, uint64 pid) -> ProcResult[uint64, int64]   state NEW; ERR_SYS_PROC_PIDS_LIMIT when full, ERR_SYS_PROC_INVALID_STATE for a used pid; Ok(slot)
+#   proc_table_find(&[uint64] pids, uint64 count, uint64 pid) -> ProcOption[uint64]
+#   proc_table_event(&[uint64] pids, &[uint64] states, uint64 count, uint64 pid, uint64 event) -> ProcResult[uint64, int64]   Ok(new state); ERR_SYS_PROC_NOT_FOUND, ERR_SYS_PROC_INVALID_STATE
+#   $trait:ProcDriver { deliver(&Self self, uint64 pid, uint64 signal) -> int64 }   the OS side (pidfd) implements it; $struct:ProcRecordDriver { last_pid last_signal calls } records calls
+#   proc_drain_step[D: ProcDriver](&D d, uint64 pid, uint64 elapsed, uint64 grace, uint64 kill) -> ProcResult[uint64, int64]   signal ladder step, delivers through the driver, Ok(signal or 0)
+#   proc_quota_with(&Quota q, uint64 amount, fn(uint64) -> int64 on_denied) -> int64   closure runs when the reservation is refused
+
+$enum: ProcOption[T] { None, Some(T) }
+$enum: ProcResult[T, E] { Ok(T), Err(E) }
+
+$fn:"proc_next_o"(uint64 state, uint64 event) -> ProcOption[uint64] {
+    $var: int64 n <- proc_next(state, event);
+    $if (n < 0) { $ret ProcOption[uint64]::None; }
+    $ret ProcOption[uint64]::Some(n as uint64);
+}
+
+$fn:"proc_table_find"(&[uint64] pids, uint64 count, uint64 pid) -> ProcOption[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (pids[i] == pid) { $ret ProcOption[uint64]::Some(i); }
+        i += 1;
+    }
+    $ret ProcOption[uint64]::None;
+}
+
+$fn:"proc_table_spawn"(&[uint64] pids, &[uint64] states, &uint64 count, uint64 pid) -> ProcResult[uint64, int64] {
+    $var: ProcOption[uint64] f <- proc_table_find(pids, *count, pid);
+    $match: f { ProcOption[uint64]::Some(i) => { $ret ProcResult[uint64, int64]::Err(ERR_SYS_PROC_INVALID_STATE); }, ProcOption[uint64]::None => { } }
+    $if (*count >= pids.len) { $ret ProcResult[uint64, int64]::Err(ERR_SYS_PROC_PIDS_LIMIT); }
+    pids[*count] <- pid;
+    states[*count] <- 0;
+    *count += 1;
+    $ret ProcResult[uint64, int64]::Ok(*count - 1);
+}
+
+$fn:"proc_table_event"(&[uint64] pids, &[uint64] states, uint64 count, uint64 pid, uint64 event) -> ProcResult[uint64, int64] {
+    $var: ProcOption[uint64] f <- proc_table_find(pids, count, pid);
+    $var: uint64 slot <- 0;
+    $match: f { ProcOption[uint64]::Some(i) => { slot <- i; }, ProcOption[uint64]::None => { $ret ProcResult[uint64, int64]::Err(ERR_SYS_PROC_NOT_FOUND); } }
+    $var: ProcOption[uint64] n <- proc_next_o(states[slot], event);
+    $match: n { ProcOption[uint64]::Some(s) => { states[slot] <- s; $ret ProcResult[uint64, int64]::Ok(s); }, ProcOption[uint64]::None => { $ret ProcResult[uint64, int64]::Err(ERR_SYS_PROC_INVALID_STATE); } }
+    $ret ProcResult[uint64, int64]::Err(ERR_SYS_PROC_INTERNAL);
+}
+
+$trait: ProcDriver {
+    $fn:"deliver"(&Self self, uint64 pid, uint64 signal) -> int64;
+}
+
+$struct:ProcRecordDriver { uint64 last_pid; uint64 last_signal; uint64 calls; }
+
+$impl: ProcDriver for ProcRecordDriver {
+    $fn:"deliver"(&ProcRecordDriver self, uint64 pid, uint64 signal) -> int64 {
+        self.last_pid <- pid; self.last_signal <- signal; self.calls += 1;
+        $ret 0;
+    }
+}
+
+$fn:"proc_drain_step"[D: ProcDriver](&D d, uint64 pid, uint64 elapsed, uint64 grace, uint64 kill) -> ProcResult[uint64, int64] {
+    $var: uint64 sig <- proc_signal_step(elapsed, grace, kill);
+    $if (sig == 0) { $ret ProcResult[uint64, int64]::Ok(0); }
+    $var: int64 st <- d.deliver(pid, sig);
+    $if (st != 0) { $ret ProcResult[uint64, int64]::Err(ERR_SYS_PROC_SIGNAL_FAILED); }
+    $ret ProcResult[uint64, int64]::Ok(sig);
+}
+
+$fn:"proc_quota_with"(&Quota q, uint64 amount, fn(uint64) -> int64 on_denied) -> int64 {
+    $var: int64 st <- proc_quota_reserve(q, amount);
+    $if (st == 0) { $ret 0; }
+    $ret on_denied(amount);
+}

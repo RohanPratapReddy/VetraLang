@@ -9,3 +9,5 @@ Rigorous tests still to write: W3C traceparent corpus, tracestate and baggage, c
 | 4 triage and gates | subset | state table; quarantine actions blocked |
 | 5A telemetry and audit sealing | subset | hash link is FNV-1a, not the sealed digest; ring buffers, pipelines blocked |
 | 8 error model | done | codes as status constants; messages blocked (strings) |
+
+Added in `rich.vtra` (`$lang: 9`): typed results, histogram observe and quantile (floats), `SecExporter` trait with `SecMemExporter` and `sec_export_checked`, `sec_triage_next_o`. Still blocked: sockets for OTLP, PKI chain and signatures, quarantine actions, sealed digest. Stubs removed: 3 (floats metrics, exporter interface, typed results).

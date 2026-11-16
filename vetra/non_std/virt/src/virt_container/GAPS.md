@@ -9,3 +9,4 @@ Rigorous tests still to write: clone flag table, uid map corpus (overlap, overfl
 | 4 classes | blocked | stubs answering 10858 (unshare, setns, overlay, pivot, create, start, stop) |
 | 6 provisioning pipeline | blocked | needs OS |
 | 7 errors | done | band constants, retryable predicate |
+| typed part (level 8) | done | `CtRuntime` trait with `HostRuntime`, `ct_launch` (uid map and rootfs checks, create, start), closure walks `ct_uidmap_each`, `ct_uidmap_total`; real unshare, setns, pivot, overlay need the OS |

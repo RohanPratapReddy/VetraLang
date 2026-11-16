@@ -1,0 +1,40 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $en::security;
+$struct: CountRng { uint64 x; }
+$impl: EntropySource for CountRng {
+    $fn:"es_fill"(&Self self, &[uint8] out) -> int64 { $var: uint64 i <- 0; $while (i < out.len) { self.x += 1; out[i] <- self.x as uint8; i += 1; } $ret 0; }
+}
+$struct: SumCrypto { int64 unused; }
+$impl: CryptoBackend for SumCrypto {
+    $fn:"cr_hash"(&Self self, &[uint8] data, &[uint8] out) -> Result[uint64, int64] { $var: uint64 s <- 0; $var: uint64 i <- 0; $while (i < data.len) { s += data[i] as uint64; i += 1; } out[0] <- s as uint8; $ret Result[uint64, int64]::Ok(1); }
+    $fn:"cr_seal"(&Self self, &[uint8] data, &[uint8] out) -> Result[uint64, int64] { $ret Result[uint64, int64]::Err(ERR_SECENG_NOT_IMPLEMENTED); }
+}
+$fn:"show"(Result[uint64, int64] r) -> int64 {
+    $match: r { Result[uint64, int64]::Ok(v) => { $ret v as int64; }, Result[uint64, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+$buf[uint8:8] b;
+$buf[uint64:4] uses;
+$fn:"main"() -> int64 {
+    $var: CountRng r;
+    $var: NoEntropy ne;
+    $var: SumCrypto sc;
+    $var: NoCrypto nc;
+    $var: RateBucket rb;
+    $var: Option[uint64] o <- Option[uint64]::None;
+    tk_init();
+    r.x <- 0;
+    tk_i64(show(sec_random_fill[CountRng](&r, b[0:4], 1, 0, 0, 1))); tk_u64(b[3] as uint64);
+    tk_i64(show(sec_random_fill[CountRng](&r, b[0:4], 0, 0, 0, 1))); tk_i64(show(sec_random_fill[NoEntropy](&ne, b[0:4], 1, 0, 0, 1))); tk_nl();
+    b[0] <- 1; b[1] <- 2; b[2] <- 3;
+    tk_i64(show(sec_digest[SumCrypto](&sc, b[0:3], b[4:8]))); tk_u64(b[4] as uint64); tk_i64(show(sec_digest[NoCrypto](&nc, b[0:3], b[4:8]))); tk_nl();
+    tk_i64(show(sec_attest_result(1, 1, 1, 10, 60))); tk_i64(show(sec_attest_result(1, 1, 1, 100, 60))); tk_i64(show(sec_zero_result(b[0:4]))); tk_nl();
+    rb_init(&rb, 10, 1, 0); rb_take(&rb, 0, 5);
+    tk_check("level", rb_level(&rb) == 0.5);
+    uses[0] <- 0; uses[1] <- 1; uses[2] <- 2;
+    o <- sec_first_secret_error(uses[0:3], 1, |uint64 i| -> uint64 0);
+    $match: o { Option[uint64]::Some(i) => { tk_u64(i); }, Option[uint64]::None => { tk_str("none"); } }
+    tk_nl();
+    $ret tk_finish();
+}

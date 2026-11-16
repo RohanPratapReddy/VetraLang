@@ -132,6 +132,12 @@ $fn:"cli_apply"(uint64 oi, str val, uint64 has) -> int64 {
         }
         num <- idx as uint64;
     }
+    $if (kind == OPT_STR && (cli_opts[oi].meta == "<dur>" || cli_opts[oi].meta == "<30m..7d>")) {
+        $if (!cli_parse_duration(val, &num)) { $ret cli_opt_fail(oi, "expects a duration (250ms, 30s, 5m, 2h, 7d)", ""); }
+    }
+    $if (kind == OPT_STR && cli_opts[oi].meta == "<size>") {
+        $if (!cli_parse_size(val, &num)) { $ret cli_opt_fail(oi, "expects a size (512, 64K, 4M, 4G, 1T)", ""); }
+    }
     cli_vals[oi].seen <- 1;
     cli_vals[oi].count += 1;
     cli_vals[oi].num <- num;

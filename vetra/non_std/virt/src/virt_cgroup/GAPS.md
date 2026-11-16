@@ -11,3 +11,4 @@ Rigorous tests still to write: cgroupfs file corpus (cpu.stat, memory.stat, memo
 | 6 delegation, systemd, Kubernetes | blocked | needs OS and D-Bus |
 | 7 PSI, events, OOM | subset | flat keyed file reader only |
 | 10 errors | done | band constants, retryable predicate; message strings blocked (no string return) |
+| typed part (level 8) | done | `Result`/`Option`, `CgDriver` trait with `HostCgroup`, `cg_setup`, float64 PSI reader (`cg_parse_decimal`, `cg_psi_avg10`, `cg_cpu_fraction`), closure walk `cg_limits_each`; the class bodies (cgroupfs writes) still need the OS |

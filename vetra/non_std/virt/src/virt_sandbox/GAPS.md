@@ -13,3 +13,4 @@ Rigorous tests still to write: program shape against libseccomp output, jump off
 | 8 mount jails | blocked | needs mount and pivot_root |
 | 9 other operating systems | blocked | not built |
 | 12 errors | done | constants 10920 .. 10939 |
+| typed part (level 8) | done | allow list compile over a number slice (`vsb_compile_list`, removes the no-arrays gap), `SandboxHost` trait with `NoSandboxHost`, `vsb_jail`, closure `vsb_caps_each`; prctl, seccomp load, Landlock still need the kernel |

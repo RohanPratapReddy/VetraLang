@@ -1,0 +1,30 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $ns::virt_sandbox;
+$struct: MockSbx { uint64 loaded_len; }
+$impl: SandboxHost for MockSbx {
+    $fn:"sbx_no_new_privs"(&Self self) -> int64 { $ret 0; }
+    $fn:"sbx_drop_caps"(&Self self, uint64 keep_mask) -> int64 { $ret 0; }
+    $fn:"sbx_load_filter"(&Self self, &[uint8] prog) -> int64 { self.loaded_len <- prog.len; $ret 0; }
+}
+$fn:"show"(Result[int64, int64] r) -> int64 {
+    $match: r { Result[int64, int64]::Ok(v) => { $ret v; }, Result[int64, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+$buf[uint8:256] out;
+$buf[uint64:4] nrs;
+$fn:"main"() -> int64 {
+    $var: MockSbx m;
+    $var: NoSandboxHost n;
+    $var: uint64 caps <- 0;
+    tk_init();
+    m.loaded_len <- 0;
+    nrs[0] <- 0; nrs[1] <- 1; nrs[2] <- 60;
+    tk_i64(show(vsb_compile_list(out[0:256], 0xC000003E, nrs[0:3])));
+    tk_i64(show(vsb_jail[MockSbx](&m, out[0:256], 0xC000003E, nrs[0:3], 0))); tk_u64(m.loaded_len);
+    tk_i64(show(vsb_jail[NoSandboxHost](&n, out[0:256], 0xC000003E, nrs[0:3], 0)));
+    nrs[1] <- 0x40000001; tk_i64(show(vsb_compile_list(out[0:256], 0xC000003E, nrs[0:3]))); tk_nl();
+    vsb_caps_each(vsb_cap_set(vsb_cap_set(0, 2), 21), |uint64 c| -> void caps <- caps + c);
+    tk_u64(caps); tk_nl();
+    $ret tk_finish();
+}

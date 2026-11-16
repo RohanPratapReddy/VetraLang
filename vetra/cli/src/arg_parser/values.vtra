@@ -4,6 +4,8 @@ $lang: 3;
 #   cli_parse_bool(str s, &uint64 out) -> bool           true false 1 0 on off yes no
 #   cli_enum_index(str choices, str v) -> int64          position of v in the `|` separated list, -1 when absent
 #   cli_edit_distance(str a, str b) -> uint64            optimal string alignment (insert, delete, substitute, swap of neighbours); longer than 64 bytes is cut
+#   cli_parse_duration(str s, &uint64 ms) -> bool       250ms 30s 5m 2h 7d (bare digits: seconds)
+#   cli_parse_size(str s, &uint64 bytes) -> bool        512 64K 4M 4G 1T (also KiB, KB, B)
 $import: $bt::str;
 
 $buf[uint64:4225] cli_dm;
@@ -83,4 +85,52 @@ $fn:"cli_enum_text"(str choices, uint64 idx) -> str {
         i += 1;
     }
     $ret "";
+}
+# cli_split_unit(s, &n, &unit): digits then a unit suffix (empty allowed); false when no digit, overflow or a non ASCII letter suffix
+$fn:"cli_split_unit"(str s, &uint64 n, &str unit) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $while (i < s.len && s[i] >= '0' && s[i] <= '9') {
+        $if (v > 1844674407370955160) { $ret false; }
+        v <- v * 10 + (s[i] - '0') as uint64;
+        i += 1;
+    }
+    $if (i == 0) { $ret false; }
+    *n <- v;
+    *unit <- s[i:s.len];
+    $ret true;
+}
+# cli_parse_duration(s, &ms): `250ms`, `30s`, `5m`, `2h`, `7d`; bare digits are seconds; false on a bad unit or overflow
+$fn:"cli_parse_duration"(str s, &uint64 ms) -> bool {
+    $var: uint64 n <- 0;
+    $var: str u <- "";
+    $var: uint64 mul <- 1000;
+    $if (!cli_split_unit(s, &n, &u)) { $ret false; }
+    $if (u == "ms") { mul <- 1; }
+    $else $if (u == "s" || u == "") { mul <- 1000; }
+    $else $if (u == "m") { mul <- 60000; }
+    $else $if (u == "h") { mul <- 3600000; }
+    $else $if (u == "d") { mul <- 86400000; }
+    $else { $ret false; }
+    $if (n > 18446744073709551615 // mul) { $ret false; }
+    *ms <- n * mul;
+    $ret true;
+}
+# cli_parse_size(s, &bytes): `512`, `64K`, `4M`, `4G`, `1T` (also KiB style and a trailing B); powers of 1024; false on a bad unit or overflow
+$fn:"cli_parse_size"(str s, &uint64 bytes) -> bool {
+    $var: uint64 n <- 0;
+    $var: str u <- "";
+    $var: uint64 mul <- 1;
+    $if (!cli_split_unit(s, &n, &u)) { $ret false; }
+    $if (u == "" || u == "B") { mul <- 1; }
+    $else $if (u == "K" || u == "KB" || u == "KiB") { mul <- 1024; }
+    $else $if (u == "M" || u == "MB" || u == "MiB") { mul <- 1048576; }
+    $else $if (u == "G" || u == "GB" || u == "GiB") { mul <- 1073741824; }
+    $else $if (u == "T" || u == "TB" || u == "TiB") { mul <- 1099511627776; }
+    $else { $ret false; }
+    $var: uint64 cap <- 18446744073709551615;
+    cap <- cap // mul;
+    $if (n > cap) { $ret false; }
+    *bytes <- n * mul;
+    $ret true;
 }

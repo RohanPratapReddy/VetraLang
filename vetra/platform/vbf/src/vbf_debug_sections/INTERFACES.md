@@ -1,3 +1,3 @@
-# vbf_debug_sections: interfaces and conventions
+# vbf_debug_sections: interfaces
 
-Facade `../vbf_debug_sections.vtra` (stub, no parts yet). Planned surface: debug line, symbol and source sections, their canonical form. Conventions follow the built modules: status `int64` plus the `VbfDiag` record, fixed capacity records, caller supplied buffers.
+Facade `../vbf_debug_sections.vtra`, level 7 parts. `lines`: `VbfSrch`, `vbf_srch_add/encode/decode`, `VbfDbgl`, `vbf_dbgl_function/row/encode/decode/check_files`; all return `Result[uint64, int64]` (Err 17 and a `VbfDiag` reason). Capacity: 16 files, 8 functions, 64 rows.

@@ -11,3 +11,5 @@ Import `$import: $en::security;` with roots `en` (`engines/security/src`), `bt` 
 | stubs | `sec_aes_encrypt`, `sec_sha_hash`, `sec_mlock`, `sec_enclave_enter`, `sec_quote_verify`, `sec_seal`, `sec_csprng_fill` |
 
 Enums are `$const` values with a name function; `Result[T, E]` is an `int64` status with out parameters (no payload enums at this language level).
+
+`typed` (level 8): `Option`, `Result`, `EntropySource`, `CryptoBackend`, `NoEntropy`, `NoCrypto`, `sec_random_fill`, `sec_digest`, `sec_attest_result`, `sec_zero_result`, `sec_first_secret_error`, `rb_level`.

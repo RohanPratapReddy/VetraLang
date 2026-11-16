@@ -1,0 +1,98 @@
+$lang: 8;
+# check_version.vtra : small checks of the Result based modules of the VBF library (version rules). Run by run.sh.
+$import: $tk::testkit;
+$import: $vbf::vbf_version;
+$import: $vbf::vbf_debug_sections;
+$import: $vbf::vbf_container;
+$import: $vbf::vbf_link;
+
+$fn:"cv_code"(Result[uint64, int64] r) -> int64 {
+    $match: r { Result[uint64, int64]::Ok(v) => { $ret 0; }, Result[uint64, int64]::Err(e) => { $ret e; } }
+    $ret -1;
+}
+
+$static: VbfSrch cv_s;
+$static: VbfSrch cv_s2;
+$static: VbfDbgl cv_l;
+$static: VbfDbgl cv_l2;
+$static: VbfDiag cv_d;
+$buf[uint8:1024] cv_buf;
+$buf[uint8:32] cv_h;
+$static: VbfLinkSet cv_ls;
+$static: VbfLinkOrder cv_lo;
+$buf[uint8:32] cv_ha;
+$buf[uint8:32] cv_hb;
+$buf[uint8:64] cv_hab;
+$buf[uint8:32] cv_hx;
+
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_check("v.two zero accepted", cv_code(vbf_version_accept(2, 0, 16384, 0)) == 0);
+    tk_check("v.major one refused", cv_code(vbf_version_accept(1, 0, 0, 0)) == 103);
+    tk_check("v.major zero refused", cv_code(vbf_version_accept(0, 0, 0, 0)) == 103);
+    tk_check("v.major three refused", cv_code(vbf_version_accept(3, 0, 0, 0)) == 103);
+    tk_check("v.newer minor unknown bit refused", cv_code(vbf_version_accept(2, 5, 131072, 0)) == 105);
+    tk_check("v.newer minor known accepted", cv_code(vbf_version_accept(2, 5, 7, 0)) == 0);
+    tk_check("v.vendor section skipped", vbf_res_unwrap_or[bool, int64](vbf_version_section(40000, true), true) == false);
+    tk_check("v.retired kind refused", cv_code2(vbf_version_section(33, true)) == 108);
+    tk_check("v.unknown required refused", cv_code2(vbf_version_section(20, false)) == 108);
+    tk_check("v.reserved opcode", !vbf_version_opcode_ok(14) && !vbf_version_opcode_ok(255) && vbf_version_opcode_ok(16));
+    tk_check("s.add order", cv_code(vbf_srch_add(&cv_s, "src/b.vtra", cv_h[0:32])) == 0 && cv_code(vbf_srch_add(&cv_s, "src/a.vtra", cv_h[0:32])) == 0);
+    tk_check("s.duplicate refused", cv_code(vbf_srch_add(&cv_s, "src/a.vtra", cv_h[0:32])) == 17);
+    tk_check("s.round trip", cv_code(vbf_srch_encode(&cv_s, cv_buf[0:1024], &cv_d)) == 0 && cv_s.n == 2);
+    tk_check("l.order", link_t() == 1);
+    tk_check("s.decode", sdec() == 1);
+    tk_check("d.rows", cv_code(vbf_dbgl_function(&cv_l, 5)) == 0 && cv_code(vbf_dbgl_row(&cv_l, 0, 0, 0, 10, 1)) == 0 && cv_code(vbf_dbgl_row(&cv_l, 1, 2, 1, 7, 3)) == 0 && cv_code(vbf_dbgl_function(&cv_l, 9)) == 0 && cv_code(vbf_dbgl_row(&cv_l, 0, 0, 0, 20, 0)) == 0);
+    tk_check("d.order refused", cv_code(vbf_dbgl_row(&cv_l, 0, 0, 0, 21, 0)) == 17 && cv_code(vbf_dbgl_function(&cv_l, 9)) == 17);
+    tk_check("d.round trip", dbg_rt() == 1);
+    tk_check("d.file index check", cv_code(vbf_dbgl_check_files(&cv_l, 2)) == 0 && cv_code(vbf_dbgl_check_files(&cv_l, 1)) == 17);
+    $ret tk_finish();
+}
+
+$fn:"cv_code2"(Result[bool, int64] r) -> int64 {
+    $match: r { Result[bool, int64]::Ok(v) => { $ret 0; }, Result[bool, int64]::Err(e) => { $ret e; } }
+    $ret -1;
+}
+
+$fn:"dbg_rt"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 j <- 0;
+    $var: Result[uint64, int64] r <- vbf_dbgl_encode(&cv_l, cv_buf[0:1024], &cv_d);
+    $match: r { Result[uint64, int64]::Ok(v) => { n <- v; }, Result[uint64, int64]::Err(e) => { $ret 0; } }
+    $match: vbf_dbgl_decode(cv_buf[0:n], &cv_l2, &cv_d) { Result[uint64, int64]::Ok(v) => { m <- v; }, Result[uint64, int64]::Err(e) => { $ret 0; } }
+    $if (m != 2 || cv_l2.nrow != cv_l.nrow || cv_l2.uid[1] != 9) { $ret 0; }
+    $while (j < cv_l.nrow) {
+        $if (cv_l2.line[j] != cv_l.line[j] || cv_l2.col[j] != cv_l.col[j] || cv_l2.file[j] != cv_l.file[j]) { $ret 0; }
+        j += 1;
+    }
+    $ret 1;
+}
+
+$fn:"sdec"() -> int64 {
+    $var: uint64 n <- 0;
+    $match: vbf_srch_encode(&cv_s, cv_buf[0:1024], &cv_d) { Result[uint64, int64]::Ok(v) => { n <- v; }, Result[uint64, int64]::Err(e) => { $ret 0; } }
+    $match: vbf_srch_decode(cv_buf[0:n], &cv_s2, &cv_d) { Result[uint64, int64]::Ok(v) => { $if (v != 2) { $ret 0; } }, Result[uint64, int64]::Err(e) => { $ret 0; } }
+    $if (cv_s2.used != cv_s.used || cv_s2.text[0] != cv_s.text[cv_s.noff[0]] ) { $ret 0; }
+    $ret 1;
+}
+
+# modules a (no imports), b (imports a and an outside module x), c (imports b); dedup of b; then a cycle a -> c
+$fn:"link_t"() -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 ia <- 0;
+    $var: uint64 ib <- 0;
+    $var: uint64 ic <- 0;
+    $var: Result[uint64, int64] r <- Result[uint64, int64]::Ok(0);
+    $while (k < 32) { cv_ha[k] <- 1; cv_hb[k] <- 2; cv_hx[k] <- 9; cv_hab[k] <- 1; cv_hab[32 + k] <- 9; k += 1; }
+    $match: vbf_link_add(&cv_ls, cv_ha[0:32], cv_ha[0:0]) { Result[uint64, int64]::Ok(v) => { ia <- v; }, Result[uint64, int64]::Err(e) => { $ret 0; } }
+    $match: vbf_link_add(&cv_ls, cv_hb[0:32], cv_hab[0:64]) { Result[uint64, int64]::Ok(v) => { ib <- v; }, Result[uint64, int64]::Err(e) => { $ret 0; } }
+    $match: vbf_link_add(&cv_ls, cv_hb[0:32], cv_hab[0:64]) { Result[uint64, int64]::Ok(v) => { $if (v != ib) { $ret 0; } }, Result[uint64, int64]::Err(e) => { $ret 0; } }
+    $if (cv_ls.n != 2) { $ret 0; }
+    $match: vbf_link_resolve(&cv_ls, &cv_lo) { Result[uint64, int64]::Ok(v) => { $if (v != 1) { $ret 0; } }, Result[uint64, int64]::Err(e) => { $ret 0; } }
+    $if (cv_lo.order[0] != ia || cv_lo.order[1] != ib || vbf_link_closed(&cv_lo)) { $ret 0; }
+    vbf_link_each_unresolved(&cv_ls, &cv_lo, |uint64 m, uint64 j| -> void cnt <- cnt + m * 10 + j + 1);
+    $if (cnt != 12) { $ret 0; }
+    $ret 1;
+}

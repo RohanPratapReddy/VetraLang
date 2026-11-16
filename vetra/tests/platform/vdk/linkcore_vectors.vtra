@@ -1,0 +1,49 @@
+$lang: 8;
+# linkcore_vectors : Result based linker core (symbol resolution, layout, relocation rule trait, closure map).
+$import: $tk::testkit;
+$import: $vdk::vdk_linkcore;
+
+$fn:"unwrap_or"(Result[uint64, int64] r, int64 d) -> int64 {
+    $match: r {
+        Result[uint64, int64]::Ok(v) => { $ret v as int64; },
+        Result[uint64, int64]::Err(e) => { $ret e; }
+    }
+    $ret d;
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: LinkObj a;
+    $var: LinkObj b;
+    $var: LinkSet s;
+    $var: LinkLayout lay;
+    $var: Rel32 r32;
+    $var: Rel64 r64;
+    $var: Result[int64, int64] rr <- Result[int64, int64]::Ok(0);
+    $var: Result[uint64, int64] w <- Result[uint64, int64]::Ok(0);
+    lc_obj_init(&a); lc_obj_init(&b); lc_set_init(&s);
+    lc_obj_define(&a, 1); lc_obj_define(&a, 2); lc_obj_ref(&a, 10);
+    lc_obj_define(&b, 10); lc_obj_ref(&b, 1);
+    lc_obj_section(&a, 0, 100); lc_obj_section(&b, 0, 20); lc_obj_section(&b, 4, 8);
+    tk_check("dup_in_object", unwrap_or(lc_obj_define(&a, 2), 0) == 9225);
+    lc_set_add(&s, &a); lc_set_add(&s, &b);
+    tk_check("resolve_ok", unwrap_or(lc_resolve(&s), 0) == 3);
+    tk_check("run_layout", unwrap_or(lc_run(&s, 1, 4096, &lay), 0) == 8192 && lay.base[0] == 0 && lay.base[1] == 4096 && lay.base[4] == 4096 && lay.base[5] == 8192);
+    tk_check("entry_missing", unwrap_or(lc_run(&s, 99, 4096, &lay), 0) == 9228);
+    tk_check("bad_page", unwrap_or(lc_layout(&s, 0, &lay), 0) == 9223);
+    lc_obj_ref(&b, 77); lc_set_init(&s); lc_set_add(&s, &a); lc_set_add(&s, &b);
+    tk_check("undefined", unwrap_or(lc_resolve(&s), 0) == 9224);
+    lc_obj_init(&b); lc_obj_define(&b, 1); lc_set_init(&s); lc_set_add(&s, &a); lc_set_add(&s, &b);
+    tk_check("duplicate", unwrap_or(lc_resolve(&s), 0) == 9225);
+    rr <- lc_reloc[Rel32](&r32, 2147483648);
+    $match: rr { Result[int64, int64]::Ok(v) => { tk_check("r32_big", false); }, Result[int64, int64]::Err(e) => { tk_check("r32_big", e == 9226); } }
+    rr <- lc_reloc[Rel32](&r32, -5);
+    $match: rr { Result[int64, int64]::Ok(v) => { tk_check("r32_small", v == -5); }, Result[int64, int64]::Err(e) => { tk_check("r32_small", false); } }
+    rr <- lc_reloc[Rel64](&r64, 2147483648);
+    $match: rr { Result[int64, int64]::Ok(v) => { tk_check("r64_any", v == 2147483648); }, Result[int64, int64]::Err(e) => { tk_check("r64_any", false); } }
+    w <- lc_map[uint64, uint64](Result[uint64, int64]::Ok(5), |uint64 x| -> uint64 x * 3);
+    tk_check("map_ok", unwrap_or(w, 0) == 15);
+    w <- lc_map[uint64, uint64](Result[uint64, int64]::Err(9226), |uint64 x| -> uint64 x * 3);
+    tk_check("map_err", unwrap_or(w, 0) == 9226);
+    $ret tk_finish();
+}

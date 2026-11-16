@@ -7,3 +7,5 @@ Facade `../net_edge.vtra`, parts `errors`, `ratelimit`, `lb`, `dns`. Import `$im
 | `Result[T, EdgeError]` | status `int64` | payload enums and generics |
 | `RateLimiter` class with keyed shards | `RateState` words per key owned by the caller | classes, dictionaries, atomics |
 | `LoadBalancer` targets | health bit mask and counter slices | classes |
+
+Part `rich` (language level 9): generic Option and Result enums, traits, floats and closures; importers compile at `--lang 9`.

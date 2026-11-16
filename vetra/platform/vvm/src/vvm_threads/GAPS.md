@@ -5,3 +5,4 @@ Status words: done, subset (works for the stated subset), open (not built, rigor
 | Document section | Status |
 | :--- | :--- |
 | 7 threads, async, pipelines, scheduling | blocked: no fibers in the integer machine; stub only; rigorous test: scheduler fairness and trap isolation per fiber |
+| runtime parts in `vvm_runtime` (fiber trait and poll loops; real fibers blocked) | done: Result based pure logic |

@@ -9,3 +9,4 @@ Rigorous tests still to write: every table against its document section, every s
 | 1.4 pipeline | subset | row table and the cache hit jump; rows do not run |
 | 3 modes, 4 type mapping, 6 GIL, 7 errors, 15 VIR lowering | blocked | stubs answer ERR_TRN_NOT_IMPLEMENTED; needs foreign toolchains |
 | 16 TranslateError | done | 9880..9897; 9899 used for not implemented (request a registry name) |
+| typed part (level 8) | done | `Toolchain` trait with `NoToolchain`, `trn_desc_result`, `trn_run` (descriptor check, row walk with cache hit skip, closure observer), float64 `trn_async_share`; real toolchains, introspection, code generation blocked |

@@ -7,3 +7,5 @@ Facade `../virt_container.vtra`, parts `errors`, `fsm`, `logic`. Import `$import
 | `Result[T, Error]` | status `int64` | payload enums and generics |
 | `$stmac` and per state structs | state and event constants, `ct_next` | state machine support in the compiler |
 | `Option[T]` fields | value 0 means not set | generics |
+
+`typed` (level 8): `Option`, `Result`, `CtRuntime`, `HostRuntime`, `ct_launch`, `ct_uidmap_each`, `ct_uidmap_total`.

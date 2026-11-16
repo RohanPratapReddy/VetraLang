@@ -1,0 +1,37 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $ns::virt_enclave;
+$struct: MockTee { uint64 loaded; uint64 fail_page; }
+$impl: TeeDriver for MockTee {
+    $fn:"tee_create"(&Self self, uint64 platform) -> int64 { $ret 0; }
+    $fn:"tee_load_page"(&Self self, uint64 addr, &[uint8] data) -> int64 { $if (addr == self.fail_page) { $ret ERR_ENCLAVE_EPC_OUT_OF_MEMORY; } self.loaded <- self.loaded + 1; $ret 0; }
+    $fn:"tee_finalize"(&Self self) -> int64 { $ret 0; }
+    $fn:"tee_quote"(&Self self, &[uint8] report_data) -> Result[uint64, int64] { $ret Result[uint64, int64]::Ok(7); }
+}
+$fn:"show"(Result[int64, int64] r) -> int64 {
+    $match: r { Result[int64, int64]::Ok(v) => { $ret v; }, Result[int64, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+$buf[uint8:12288] pages;
+$fn:"main"() -> int64 {
+    $var: MockTee m;
+    $var: NoTee nt;
+    $var: EnPolicy p;
+    $var: EnEvidence e;
+    $var: Result[uint64, int64] a <- Result[uint64, int64]::Err(0);
+    $var: uint64 acc <- 0;
+    tk_init();
+    m.loaded <- 0; m.fail_page <- 99999;
+    tk_i64(show(en_build[MockTee](&m, 1, pages[0:8192]))); tk_u64(m.loaded);
+    m.fail_page <- 4096; tk_i64(show(en_build[MockTee](&m, 1, pages[0:12288])));
+    tk_i64(show(en_build[MockTee](&m, 1, pages[0:100]))); tk_i64(show(en_build[NoTee](&nt, 1, pages[0:4096]))); tk_nl();
+    p.allow_debug <- 0; p.min_tcb <- 4; e.signature_ok <- 1; e.digest_match <- 1; e.report_data_ok <- 1; e.debug <- 0; e.tcb <- 6; e.revoked <- 0;
+    a <- en_attest(&p, &e);
+    $match: a { Result[uint64, int64]::Ok(v) => { tk_u64(v); }, Result[uint64, int64]::Err(x) => { tk_i64(x); } }
+    e.debug <- 1; a <- en_attest(&p, &e);
+    $match: a { Result[uint64, int64]::Ok(v) => { tk_u64(v); }, Result[uint64, int64]::Err(x) => { tk_i64(x); } }
+    tk_nl();
+    en_measure_chunks(1024, |uint64 off| -> void acc <- acc + off); tk_u64(acc);
+    tk_check("margin", en_tcb_margin(6, 4) == 0.5 && en_tcb_margin(2, 4) == 0.0); tk_nl();
+    $ret tk_finish();
+}

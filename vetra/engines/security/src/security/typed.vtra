@@ -1,0 +1,74 @@
+$lang: 8;
+# typed.vtra : Result forms, crypto and entropy traits, attestation and float64 rate view of the security engine (doc sections 2 to 6).
+#   Option[T], Result[T, E]                      payload enums (E is a SecEngineError code)
+#   $trait EntropySource { es_fill }              es_fill(&[uint8] out) -> int64; NoEntropy answers ERR_SECENG_ENTROPY_UNAVAILABLE
+#   $trait CryptoBackend { cr_hash, cr_seal }     NoCrypto answers ERR_SECENG_NOT_IMPLEMENTED
+#   sec_random_fill[E: EntropySource](&E e, &[uint8] out, uint64 os_ok, uint64 hw_ok, uint64 test_rng, uint64 release) -> Result[uint64, int64]   sec_entropy_check, then es_fill; Ok(bytes)
+#   sec_digest[C: CryptoBackend](&C c, &[uint8] data, &[uint8] out) -> Result[uint64, int64]     Ok(digest length)
+#   sec_verify[...]: sec_attest_result(uint64 measurement_ok, uint64 tcb_ok, uint64 signature_ok, uint64 age_s, uint64 max_age_s) -> Result[uint64, int64]   Ok(age) or the check code
+#   sec_zero_result(&[uint8] buf) -> Result[uint64, int64]
+#   sec_first_secret_error(&[uint64] uses, uint64 secret, fn(uint64) -> uint64 callee_const_time) -> Option[uint64]    first use position that sec_check_use rejects
+#   rb_level(&RateBucket b) -> float64                tokens / capacity
+$import: ./errors;
+$import: ./ct;
+$import: ./caps;
+$import: ./taint;
+
+$enum: Option[T] { None, Some(T) }
+$enum: Result[T, E] { Ok(T), Err(E) }
+
+$trait: EntropySource {
+    $fn:"es_fill"(&Self self, &[uint8] out) -> int64;
+}
+
+$trait: CryptoBackend {
+    $fn:"cr_hash"(&Self self, &[uint8] data, &[uint8] out) -> Result[uint64, int64];
+    $fn:"cr_seal"(&Self self, &[uint8] data, &[uint8] out) -> Result[uint64, int64];
+}
+
+$struct: NoEntropy { int64 unused; }
+$struct: NoCrypto { int64 unused; }
+
+$impl: EntropySource for NoEntropy {
+    $fn:"es_fill"(&Self self, &[uint8] out) -> int64 { $ret ERR_SECENG_ENTROPY_UNAVAILABLE; }
+}
+
+$impl: CryptoBackend for NoCrypto {
+    $fn:"cr_hash"(&Self self, &[uint8] data, &[uint8] out) -> Result[uint64, int64] { $ret Result[uint64, int64]::Err(ERR_SECENG_NOT_IMPLEMENTED); }
+    $fn:"cr_seal"(&Self self, &[uint8] data, &[uint8] out) -> Result[uint64, int64] { $ret Result[uint64, int64]::Err(ERR_SECENG_NOT_IMPLEMENTED); }
+}
+
+$fn:"sec_random_fill"[E: EntropySource](&E e, &[uint8] out, uint64 os_ok, uint64 hw_ok, uint64 test_rng, uint64 release) -> Result[uint64, int64] {
+    $var: int64 rc <- sec_entropy_check(os_ok, hw_ok, test_rng, release);
+    $if (rc != 0) { $ret Result[uint64, int64]::Err(rc); }
+    rc <- e.es_fill(out);
+    $if (rc != 0) { $ret Result[uint64, int64]::Err(rc); }
+    $ret Result[uint64, int64]::Ok(out.len);
+}
+
+$fn:"sec_digest"[C: CryptoBackend](&C c, &[uint8] data, &[uint8] out) -> Result[uint64, int64] { $ret c.cr_hash(data, out); }
+
+$fn:"sec_attest_result"(uint64 measurement_ok, uint64 tcb_ok, uint64 signature_ok, uint64 age_s, uint64 max_age_s) -> Result[uint64, int64] {
+    $var: int64 rc <- sec_attest_check(measurement_ok, tcb_ok, signature_ok, age_s, max_age_s);
+    $if (rc != 0) { $ret Result[uint64, int64]::Err(rc); }
+    $ret Result[uint64, int64]::Ok(age_s);
+}
+
+$fn:"sec_zero_result"(&[uint8] buf) -> Result[uint64, int64] {
+    $var: uint64 n <- sec_zero(buf);
+    $ret Result[uint64, int64]::Ok(n);
+}
+
+$fn:"sec_first_secret_error"(&[uint64] uses, uint64 secret, fn(uint64) -> uint64 callee_const_time) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < uses.len) {
+        $if (sec_check_use(secret, uses[i], callee_const_time(i)) != 0) { $ret Option[uint64]::Some(i); }
+        i += 1;
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn:"rb_level"(&RateBucket b) -> float64 {
+    $if (b.capacity == 0) { $ret 0.0; }
+    $ret (b.tokens as float64) / (b.capacity as float64);
+}

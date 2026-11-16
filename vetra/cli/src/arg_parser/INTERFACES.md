@@ -9,7 +9,7 @@ Facade `../arg_parser.vtra`, parts in this folder. Level `$lang: 3;`. Compile wi
 | `writer` | `Wr` byte writers over fixed buffers; standard output and error writers; JSON string writer; result record API (`cli_res_begin`, `cli_res_str`, `cli_res_u64`, `cli_res_bool`, `cli_res_end`); message and hint builders | `wr_`, `cli_res_`, `cli_msg_` |
 | `errors` | ids `CLI_ERR_*`, `cli_err_name/number/exit`, `cli_fail`, `cli_fail_help`, `cli_warn`, `cli_not_implemented` | `cli_err_`, `cli_fail` |
 | `model` | `CliCmd`, `CliOpt`, `CliCtx` records, the tables, `cli_cmd_add`, `cli_cmd_tail`, `cli_opt_add`, `cli_opt_range`, handler access (`cli_flag`, `cli_seen`, `cli_count`, `cli_text`, `cli_num`, `cli_rep_count`, `cli_rep_text`, `cli_pos_count`, `cli_pos_at`, `cli_app_count`, `cli_app_at`) | `cli_` |
-| `values` | `cli_parse_u64`, `cli_parse_bool`, `cli_enum_index`, `cli_enum_text`, `cli_edit_distance` | `cli_` |
+| `values` | `cli_parse_u64`, `cli_parse_bool`, `cli_enum_index`, `cli_enum_text`, `cli_edit_distance`, `cli_parse_duration`, `cli_parse_size` | `cli_` |
 | `parse` | `cli_args_set`, `cli_prescan`, `cli_parse`, suggestions | `cli_` |
 | `usage` | `cli_help(cmd)` | `cli_help` |
 | `config` | `cli_globals_register`, `cfg_*` layers, `cli_resolve` | `cfg_`, `cli_` |

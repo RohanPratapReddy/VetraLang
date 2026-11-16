@@ -1,0 +1,69 @@
+$lang: 8;
+# typed.vtra : Result forms, toolchain trait and pipeline runner of the translational engine (doc section 1.4).
+#   Option[T], Result[T, E]                      payload enums (E is a TranslateError code)
+#   $trait Toolchain { tc_discover, tc_introspect, tc_generate, tc_bind }     NoToolchain answers ERR_TRN_NOT_IMPLEMENTED
+#   trn_desc_result(str lang) -> Result[TrnDesc, int64]       default descriptor for a language name
+#   trn_run[T: Toolchain](&T t, &TrnDesc d, str source, uint64 cache_hit, fn(uint64) -> void observe) -> Result[uint64, int64]
+#       validates the descriptor, then walks the rows with trn_next_row (a hit skips to the bind row); each row calls the toolchain where it has a counterpart; observe(row) per row; Ok(rows run)
+#   trn_key_hex_sum(&TrnDesc d, str source) -> uint64          cache key reduced to its low 32 bits (display value)
+#   trn_async_share() -> float64                               share of async rows in the pipeline
+$import: ./errors;
+$import: ./descriptor;
+$import: ./cache;
+$import: ./pipeline;
+
+$enum: Option[T] { None, Some(T) }
+$enum: Result[T, E] { Ok(T), Err(E) }
+
+$trait: Toolchain {
+    $fn:"tc_discover"(&Self self, &TrnDesc d) -> int64;
+    $fn:"tc_introspect"(&Self self, &TrnDesc d, str source) -> int64;
+    $fn:"tc_generate"(&Self self, &TrnDesc d) -> int64;
+    $fn:"tc_bind"(&Self self, &TrnDesc d) -> int64;
+}
+
+$struct: NoToolchain { int64 unused; }
+
+$impl: Toolchain for NoToolchain {
+    $fn:"tc_discover"(&Self self, &TrnDesc d) -> int64 { $ret ERR_TRN_NOT_IMPLEMENTED; }
+    $fn:"tc_introspect"(&Self self, &TrnDesc d, str source) -> int64 { $ret ERR_TRN_NOT_IMPLEMENTED; }
+    $fn:"tc_generate"(&Self self, &TrnDesc d) -> int64 { $ret ERR_TRN_NOT_IMPLEMENTED; }
+    $fn:"tc_bind"(&Self self, &TrnDesc d) -> int64 { $ret ERR_TRN_NOT_IMPLEMENTED; }
+}
+
+$fn:"trn_desc_result"(str lang) -> Result[TrnDesc, int64] {
+    $var: TrnDesc d;
+    trn_desc_init(&d);
+    $var: int64 rc <- trn_desc_lang(&d, lang);
+    $if (rc != 0) { $ret Result[TrnDesc, int64]::Err(rc); }
+    $ret Result[TrnDesc, int64]::Ok(d);
+}
+
+$fn:"trn_run"[T: Toolchain](&T t, &TrnDesc d, str source, uint64 cache_hit, fn(uint64) -> void observe) -> Result[uint64, int64] {
+    $var: int64 rc <- trn_desc_check(d);
+    $if (rc != 0) { $ret Result[uint64, int64]::Err(rc); }
+    $var: int64 row <- 1;
+    $var: uint64 n <- 1;
+    observe(0);
+    $while (row >= 0) {
+        rc <- 0;
+        $if (row == 2) { rc <- t.tc_discover(d); }
+        $if (row == 3) { rc <- t.tc_introspect(d, source); }
+        $if (row == 5) { rc <- t.tc_generate(d); }
+        $if (row == 8) { rc <- t.tc_bind(d); }
+        $if (rc != 0) { $ret Result[uint64, int64]::Err(rc); }
+        observe(row as uint64);
+        n += 1;
+        row <- trn_next_row(row as uint64, cache_hit);
+    }
+    $ret Result[uint64, int64]::Ok(n);
+}
+
+$fn:"trn_key_hex_sum"(&TrnDesc d, str source) -> uint64 { $ret trn_key_desc(d, source) & 0xFFFFFFFF; }
+
+$fn:"trn_async_share"() -> float64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < trn_row_count()) { $if (trn_row_async(i)) { n += 1; } i += 1; }
+    $ret (n as float64) / (trn_row_count() as float64);
+}

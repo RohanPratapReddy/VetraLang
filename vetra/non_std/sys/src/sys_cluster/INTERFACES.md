@@ -10,3 +10,5 @@ Facade `../sys_cluster.vtra`, parts `errors`, `cidr`, `ring`. Import `$import: $
 | IPv4 text addresses | host order `uint64` plus `cl_ip_parse`, `cl_ip_format` | strings in structs |
 
 Functions: `cl_ip_parse`, `cl_cidr_parse`, `cl_cidr_contains`, `cl_overlay_addr`, `cl_ip_format`, `cl_fnv`, `cl_ring_init/add/remove/lookup/replicas`.
+
+Part `rich`/`swim` (language level 9): generic Option and Result enums, traits and closures; importers compile at `--lang 9` (`$lang: 9;` in the unit).

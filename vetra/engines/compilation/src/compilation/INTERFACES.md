@@ -14,3 +14,5 @@ Import `$import: $en::compilation;` with `--root en=<vetra>/engines/compilation/
 | :-- | :-- | :-- |
 | `$enum CompileError` | `$const` per code, name by `$switch` | enums in this level |
 | `Result[T, CompileError]` | `int64` status | payload enums |
+
+`typed` (level 8): `Option`, `Result`, `CompBackend`, `NoBackend`, `comp_parse_result`, `comp_run_pipeline`, `comp_mode_step_count`, `comp_opt_ratio`. Facade and users compile at level 8.

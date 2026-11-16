@@ -10,3 +10,5 @@ The document was consulted through the prototype oracle and the format contract 
 | downgrade resistance (section 4: seal binding of tag 0017, refusing a stripped module under a policy) | blocked: needs seal |
 | operations that are not strips (section 5), interaction with sealing (section 6) | blocked |
 | rigorous tests (stripped module with debug sections kept, hash of every projection, repeated strip) | open |
+
+Update: `dcv_strip_result` (part `strip_result`) is the `Result[uint64, int64]` form of `dcv_strip`.

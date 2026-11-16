@@ -11,3 +11,5 @@ Rigorous tests still to write: CRC-32C vectors, header corruption table per vali
 | 6 flow control | subset | credit window and deadline check; cancellation, ordering blocked |
 | 7 descriptor passing | blocked | OS features |
 | 8 state machine | blocked | not built |
+
+Added in `rich.vtra` (`$lang: 9`): `IpcResult`/`IpcOption`, `ipc_decode_r`, `IpcLane` trait with `IpcCountLane` and `ipc_send_frame`, closure hook `ipc_window_take_with`, in order delivery `IpcOrder`, cancel mapping. Still blocked: auth tickets, real transports and shared memory, descriptor passing, header map bodies, LZ4. Stubs removed: 4.

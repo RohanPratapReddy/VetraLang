@@ -9,3 +9,4 @@ Status words: done, subset (works for the stated subset), open (not built, rigor
 | 10 sections 6, 7 session limits, reduced trust | open: limits live in vvm_memory, no trust profile record |
 | 10 section 9 image signatures | blocked: seal library, R6-VVM-06 |
 | 10 sections 8, 10 threat model, side channels, isolation hardware | blocked (design text; OS facilities) |
+| runtime parts in `vvm_runtime` (path canon and glob) | done: Result based pure logic |

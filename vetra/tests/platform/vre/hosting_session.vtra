@@ -1,0 +1,45 @@
+$lang: 8;
+# hosting_session : session state machine with a host callback trait.
+$import: $tk::testkit;
+$import: $vr::vre_hosting::session;
+
+$struct: Host { int64 refuse; int64 last; int64 calls; }
+
+$impl: HostCallbacks for Host {
+    $fn:"on_output"(&Host self, int64 n) -> int64 { $ret self.refuse; }
+    $fn:"on_state"(&Host self, int64 st) -> void { self.last <- st; self.calls <- self.calls + 1; }
+}
+
+$fn:"ecode"(HsResult[int64, int64] r) -> int64 {
+    $match: r {
+        HsResult[int64, int64]::Ok(v) => { $ret v; },
+        HsResult[int64, int64]::Err(e) => { $ret 0 - e; }
+    }
+    $ret 0;
+}
+
+$fn:"ocode"(HsResult[uint64, int64] r) -> int64 {
+    $match: r {
+        HsResult[uint64, int64]::Ok(v) => { $ret v as int64; },
+        HsResult[uint64, int64]::Err(e) => { $ret 0 - e; }
+    }
+    $ret 0;
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: HostSession s;
+    $var: Host h;
+    h.refuse <- 0; h.last <- 0; h.calls <- 0;
+    hs_init(&s, 100);
+    tk_check("output_before_start", ocode(hs_account[Host](&s, &h, 5)) == -1);
+    tk_check("start", ecode(hs_move[Host](&s, &h, 0, 1)) == 1 && h.last == 1);
+    tk_check("start_twice", ecode(hs_move[Host](&s, &h, 0, 1)) == -1);
+    tk_check("account", ocode(hs_account[Host](&s, &h, 60)) == 60 && ocode(hs_account[Host](&s, &h, 30)) == 90);
+    h.refuse <- 7;
+    tk_check("host_refuses", ocode(hs_account[Host](&s, &h, 1)) == -7 && s.output == 90);
+    h.refuse <- 0;
+    tk_check("limit", ocode(hs_account[Host](&s, &h, 11)) == -2 && s.state == 4 && h.last == 4);
+    tk_check("fail_dead", ecode(hs_fail[Host](&s, &h)) == -1);
+    $ret tk_finish();
+}

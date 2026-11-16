@@ -1,0 +1,62 @@
+$lang: 8;
+# typed.vtra : device trait, Result forms and the available ring service loop of the virtio library.
+#   Option[T], Result[T, E]                  payload enums (E is a virtio error code)
+#   $trait VirtioDevice { vdv_features, vdv_handle }     vdv_handle(head, total bytes in the chain) -> Result[int64, int64]
+#   $struct VioBlk { capacity }  impl VirtioDevice: a chain of whole 512 byte sectors inside the capacity is accepted (Ok(sector count))
+#   vio_chain_total(&[uint8] t, uint64 qsize, uint64 head) -> Result[uint64, int64]     total byte length of a descriptor chain
+#   vio_serve[D: VirtioDevice](&D d, &[uint8] table, uint64 qsize, &[uint8] avail_ring, uint64 avail_idx, uint64 last_seen) -> Result[uint64, int64]
+#       handles every head published since last_seen (ring entries are little endian u16 at (index mod qsize) * 2); Ok(processed count)
+#   vio_each_pending(uint64 avail_idx, uint64 last_seen, fn(uint64) -> void f)           f(ring position) per pending entry
+$import: ./errors;
+$import: ./queue;
+
+$enum: Option[T] { None, Some(T) }
+$enum: Result[T, E] { Ok(T), Err(E) }
+
+$trait: VirtioDevice {
+    $fn:"vdv_features"(&Self self) -> uint64;
+    $fn:"vdv_handle"(&Self self, uint64 head, uint64 total) -> Result[int64, int64];
+}
+
+$struct: VioBlk { uint64 capacity; }
+
+$impl: VirtioDevice for VioBlk {
+    $fn:"vdv_features"(&Self self) -> uint64 { $ret 1 <&s 32; }
+    $fn:"vdv_handle"(&Self self, uint64 head, uint64 total) -> Result[int64, int64] {
+        $if (total == 0 || total % 512 != 0) { $ret Result[int64, int64]::Err(ERR_VIRTIO_UNALIGNED_BLOCK_BUFFER); }
+        $var: int64 rc <- vio_blk_check(head, total // 512, self.capacity);
+        $if (rc != 0) { $ret Result[int64, int64]::Err(rc); }
+        $ret Result[int64, int64]::Ok((total // 512) as int64);
+    }
+}
+
+$fn:"vio_chain_total"(&[uint8] t, uint64 qsize, uint64 head) -> Result[uint64, int64] {
+    $var: uint64 total <- 0;
+    $var: int64 rc <- vio_chain_walk(t, qsize, head, &total);
+    $if (rc >= 10940) { $ret Result[uint64, int64]::Err(rc); }
+    $ret Result[uint64, int64]::Ok(total);
+}
+
+$fn:"vio_serve"[D: VirtioDevice](&D d, &[uint8] table, uint64 qsize, &[uint8] avail_ring, uint64 avail_idx, uint64 last_seen) -> Result[uint64, int64] {
+    $var: uint64 pending <- vio_ring_pending(avail_idx, last_seen);
+    $if (pending > qsize) { $ret Result[uint64, int64]::Err(ERR_VIRTIO_QUEUE_FULL); }
+    $var: uint64 k <- 0;
+    $var: uint64 head <- 0;
+    $var: uint64 total <- 0;
+    $while (k < pending) {
+        head <- vio_le(avail_ring, ((last_seen + k) % qsize) * 2, 2);
+        $var: Result[uint64, int64] t <- vio_chain_total(table, qsize, head);
+        $match: t { Result[uint64, int64]::Ok(v) => { total <- v; }, Result[uint64, int64]::Err(e) => { $ret t; } }
+        $var: Result[int64, int64] h <- d.vdv_handle(head, total);
+        $match: h { Result[int64, int64]::Ok(v) => { total <- total; }, Result[int64, int64]::Err(e) => { $ret Result[uint64, int64]::Err(e); } }
+        k += 1;
+    }
+    $ret Result[uint64, int64]::Ok(pending);
+}
+
+$fn:"vio_each_pending"(uint64 avail_idx, uint64 last_seen, fn(uint64) -> void f) {
+    $var: uint64 k <- 0;
+    $var: uint64 n <- vio_ring_pending(avail_idx, last_seen);
+    $while (k < n) { f(last_seen + k); k += 1; }
+    $ret;
+}

@@ -6,8 +6,9 @@ Facade `../dcvbf_errors.vtra`, parts in this folder. Import: `$import: $dcv::dcv
 
 | Final spelling | Spelling here | Removal condition |
 | :--- | :--- | :--- |
-| `Result[T, DcvError]` | `int64` status, 0 success, else the band number 7680 to 7699, with out parameters | payload enums and generics (compiler request in `tests/tools/compiler_requests.table`) |
+| `Result[T, DcvError]` | `Result[T, int64]` (generics level) in `dcv_from_status`, authorize and strip results; the older functions keep the int64 status with out parameters | none: both forms are kept |
 
 ## Exports
 
 `codes`: `ERR_DCV_*` (the twenty codes of doc 12), `dcv_error_name`.
+`result` (level 8 part): `dcv_in_band`, `dcv_from_status`, `dcv_exit_code`. Roots that import dcvbf modules compile at `$lang: 8;`.

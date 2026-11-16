@@ -1,0 +1,186 @@
+$lang: 8;
+# link.vtra : Result based linker core. Statuses are the registry numbers of vdk_layout/errors (9224 undefined, 9225 duplicate, 9226 reloc overflow, 9228 entry, 9223 target).
+#   $enum: Result[T, E] { Ok(T), Err(E) }
+#   LinkObj (up to 16 defined and 16 referenced symbol ids, six section sizes), LinkSet (up to eight objects), LinkLayout (base per section rank, total)
+#   $trait: RelocRule { fits(&Self, int64) -> bool }; impls Rel32 (signed 32 bit) and Rel64 (always)
+#   lc_obj_init lc_obj_define lc_obj_ref lc_obj_section lc_set_init lc_set_add lc_resolve lc_layout lc_run lc_reloc[T: RelocRule] lc_map[T, U]
+$import: $vdk::vdk_layout::errors;
+
+$enum: Result[T, E] { Ok(T), Err(E) }
+
+$struct: LinkObj {
+    uint64 def_count;
+    uint64 ref_count;
+    Arr[int64:16] defs;
+    Arr[int64:16] refs;
+    Arr[uint64:6] sec_size;
+}
+
+$struct: LinkSet {
+    uint64 count;
+    Arr[LinkObj:8] objs;
+}
+
+$struct: LinkLayout {
+    Arr[uint64:6] base;
+    uint64 total;
+}
+
+$fn:"lc_obj_init"(&LinkObj o) {
+    $var: uint64 k <- 0;
+    o.def_count <- 0;
+    o.ref_count <- 0;
+    $while (k < 6) { o.sec_size[k] <- 0; k += 1; }
+    $ret;
+}
+
+$fn:"lc_obj_define"(&LinkObj o, int64 id) -> Result[uint64, int64] {
+    $var: uint64 k <- 0;
+    $if (o.def_count >= 16) { $ret Result[uint64, int64]::Err(ERR_COMP_ICE); }
+    $while (k < o.def_count) {
+        $if (o.defs[k] == id) { $ret Result[uint64, int64]::Err(ERR_COMP_LINK_DUPLICATE_SYMBOL); }
+        k += 1;
+    }
+    o.defs[o.def_count] <- id;
+    o.def_count += 1;
+    $ret Result[uint64, int64]::Ok(o.def_count);
+}
+
+$fn:"lc_obj_ref"(&LinkObj o, int64 id) -> Result[uint64, int64] {
+    $if (o.ref_count >= 16) { $ret Result[uint64, int64]::Err(ERR_COMP_ICE); }
+    o.refs[o.ref_count] <- id;
+    o.ref_count += 1;
+    $ret Result[uint64, int64]::Ok(o.ref_count);
+}
+
+$fn:"lc_obj_section"(&LinkObj o, uint64 rank, uint64 size) -> Result[uint64, int64] {
+    $if (rank >= 6) { $ret Result[uint64, int64]::Err(ERR_COMP_ICE); }
+    o.sec_size[rank] <- size;
+    $ret Result[uint64, int64]::Ok(size);
+}
+
+$fn:"lc_set_init"(&LinkSet s) {
+    s.count <- 0;
+    $ret;
+}
+
+$fn:"lc_set_add"(&LinkSet s, &LinkObj o) -> Result[uint64, int64] {
+    $if (s.count >= 8) { $ret Result[uint64, int64]::Err(ERR_COMP_ICE); }
+    s.objs[s.count] <- *o;
+    s.count += 1;
+    $ret Result[uint64, int64]::Ok(s.count);
+}
+
+$fn:"lc_defined"(&LinkSet s, int64 id) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < s.count) {
+        k <- 0;
+        $while (k < s.objs[i].def_count) {
+            $if (s.objs[i].defs[k] == id) { $ret true; }
+            k += 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+# Ok(number of defined symbols); Err(duplicate) across objects before Err(undefined)
+$fn:"lc_resolve"(&LinkSet s) -> Result[uint64, int64] {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 total <- 0;
+    $while (i < s.count) {
+        k <- 0;
+        $while (k < s.objs[i].def_count) {
+            j <- i + 1;
+            $while (j < s.count) {
+                m <- 0;
+                $while (m < s.objs[j].def_count) {
+                    $if (s.objs[j].defs[m] == s.objs[i].defs[k]) { $ret Result[uint64, int64]::Err(ERR_COMP_LINK_DUPLICATE_SYMBOL); }
+                    m += 1;
+                }
+                j += 1;
+            }
+            total += 1;
+            k += 1;
+        }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < s.count) {
+        k <- 0;
+        $while (k < s.objs[i].ref_count) {
+            $if (lc_defined(s, s.objs[i].refs[k]) == false) { $ret Result[uint64, int64]::Err(ERR_COMP_LINK_UNDEFINED_SYMBOL); }
+            k += 1;
+        }
+        i += 1;
+    }
+    $ret Result[uint64, int64]::Ok(total);
+}
+
+# sections in output order, each rank starts on a page boundary; Ok(total size)
+$fn:"lc_layout"(&LinkSet s, uint64 page, &LinkLayout out) -> Result[uint64, int64] {
+    $var: uint64 r <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 cur <- 0;
+    $var: uint64 sz <- 0;
+    $if (page == 0) { $ret Result[uint64, int64]::Err(ERR_COMP_UNSUPPORTED_TARGET); }
+    $while (r < 6) {
+        cur <- ((cur + page - 1) // page) * page;
+        out.base[r] <- cur;
+        i <- 0;
+        $while (i < s.count) {
+            sz <- s.objs[i].sec_size[r];
+            cur <- cur + ((sz + 15) // 16) * 16;
+            i += 1;
+        }
+        r += 1;
+    }
+    out.total <- cur;
+    $ret Result[uint64, int64]::Ok(cur);
+}
+
+$fn:"lc_run"(&LinkSet s, int64 entry, uint64 page, &LinkLayout out) -> Result[uint64, int64] {
+    $var: Result[uint64, int64] r <- lc_resolve(s);
+    $match: r {
+        Result[uint64, int64]::Err(e) => { $ret Result[uint64, int64]::Err(e); },
+        Result[uint64, int64]::Ok(n) => { }
+    }
+    $if (lc_defined(s, entry) == false) { $ret Result[uint64, int64]::Err(ERR_COMP_ENTRY_MISSING); }
+    $ret lc_layout(s, page, out);
+}
+
+$trait: RelocRule {
+    $fn:"fits"(&Self self, int64 v) -> bool;
+}
+
+$struct: Rel32 { int64 unused; }
+$struct: Rel64 { int64 unused; }
+
+$impl: RelocRule for Rel32 {
+    $fn:"fits"(&Rel32 self, int64 v) -> bool {
+        $ret v >= -2147483648 && v <= 2147483647;
+    }
+}
+
+$impl: RelocRule for Rel64 {
+    $fn:"fits"(&Rel64 self, int64 v) -> bool {
+        $ret true;
+    }
+}
+
+$fn:"lc_reloc"[T: RelocRule](&T rule, int64 v) -> Result[int64, int64] {
+    $if (rule.fits(v)) { $ret Result[int64, int64]::Ok(v); }
+    $ret Result[int64, int64]::Err(ERR_COMP_RELOC_OVERFLOW);
+}
+
+$fn:"lc_map"[T, U](Result[T, int64] r, fn(T) -> U f) -> Result[U, int64] {
+    $match: r {
+        Result[T, int64]::Ok(v) => { $ret Result[U, int64]::Ok(f(v)); },
+        Result[T, int64]::Err(e) => { $ret Result[U, int64]::Err(e); }
+    }
+    $ret Result[U, int64]::Err(ERR_COMP_ICE);
+}

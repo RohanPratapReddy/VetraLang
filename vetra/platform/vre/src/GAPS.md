@@ -11,7 +11,7 @@ Per module files: `<module>/INTERFACES.md` and `<module>/GAPS.md`. Summary again
 | 5 | vre_config | subset: 76 keys, seven layers, ceiling, appends, validation; no YAML reader |
 | 6 | vre_policy | subset: limits, capability evaluation, trust v2 flat; crash and diagnostics stubs |
 | 7 | vre_install | subset: side by side step list, rollback, removal, config and state rules |
-| 8 | vre_profiles | done for membership, closure, counts and matrix equality; hosting API stub |
+| 8 | vre_profiles, vre_hosting | done for membership, closure, counts and matrix equality; hosting session model done (level 8), C ABI blocked |
 | 9 | tests/platform/vre | small samples: profile closure counts, config precedence, resolution order, launcher parse, rematerialization hook |
 | seal 7, 8 | vre_rematerialize | state machine model over seal; OS parts blocked |
 

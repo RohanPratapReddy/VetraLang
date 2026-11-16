@@ -1,0 +1,89 @@
+$lang: 9;
+# rich.vtra : leaky bucket and sliding window with floats, weighted selection, circuit breaker, resolver trait (doc sections 2, 3, 5).
+#   EdgeOption[T], EdgeResult[T, E]
+#   $struct:EdgeLeaky { float64 level; uint64 last_ms }; edge_leaky(&EdgeLeaky s, float64 cap, float64 leak_per_s, float64 cost, uint64 now) -> bool   level drains at leak_per_s; admit when level + cost <= cap
+#   edge_sliding(uint64 prev_count, uint64 cur_count, uint64 window_ms, uint64 into_ms, uint64 max) -> bool   estimate = prev * (1 - into / window) + cur; admit when estimate + 1 <= max
+#   edge_wrr(&[int64] current, &[uint64] weights, uint64 mask) -> EdgeResult[uint64, int64]   smooth weighted round robin over the healthy targets; ERR_EDGE_NO_HEALTHY_UPSTREAMS
+#   $struct:EdgeBreaker { state failures opened_ms }   state 0 closed, 1 open, 2 half open
+#   edge_breaker_allow(&EdgeBreaker b, uint64 now, uint64 cooldown_ms) -> EdgeResult[uint64, int64]   Ok(state) or ERR_EDGE_CIRCUIT_OPEN; an open breaker turns half open after the cooldown
+#   edge_breaker_record(&EdgeBreaker b, bool ok, uint64 now, uint64 threshold)
+#   $trait:EdgeResolver { resolve(&Self self, &[uint8] name) -> EdgeOption[uint64] }   the transport side (DoH, UDP) implements it
+#   edge_resolve_cached[R: EdgeResolver](&R r, &[uint64] cache, &[uint8] name, uint64 now, uint64 ttl_ms) -> EdgeResult[uint64, int64]
+#         cache is one entry of three words (name hash, address, expiry ms); ERR_EDGE_DNS_NXDOMAIN when the resolver has no answer
+#   edge_retry_with(uint64 budget, fn(uint64) -> int64 attempt) -> EdgeResult[uint64, int64]   calls attempt(n) until it returns 0; ERR_EDGE_RETRY_BUDGET_EXHAUSTED
+
+$enum: EdgeOption[T] { None, Some(T) }
+$enum: EdgeResult[T, E] { Ok(T), Err(E) }
+
+$struct:EdgeLeaky { float64 level; uint64 last_ms; }
+
+$fn:"edge_leaky"(&EdgeLeaky s, float64 cap, float64 leak_per_s, float64 cost, uint64 now) -> bool {
+    $var: float64 drained <- ((now - s.last_ms) as float64) * leak_per_s / 1000.0;
+    $var: float64 lvl <- s.level - drained;
+    $if (lvl < 0.0) { lvl <- 0.0; }
+    s.last_ms <- now;
+    $if (lvl + cost <= cap) { s.level <- lvl + cost; $ret true; }
+    s.level <- lvl;
+    $ret false;
+}
+
+$fn:"edge_sliding"(uint64 prev_count, uint64 cur_count, uint64 window_ms, uint64 into_ms, uint64 max) -> bool {
+    $var: float64 w <- 1.0 - (into_ms as float64) / (window_ms as float64);
+    $var: float64 est <- (prev_count as float64) * w + (cur_count as float64);
+    $ret est + 1.0 <= (max as float64);
+}
+
+$fn:"edge_wrr"(&[int64] current, &[uint64] weights, uint64 mask) -> EdgeResult[uint64, int64] {
+    $var: uint64 i <- 0;
+    $var: int64 total <- 0;
+    $var: int64 best <- -1;
+    $while (i < weights.len) {
+        $if (((mask >&s i) & 1) == 1) {
+            current[i] += weights[i] as int64;
+            total += weights[i] as int64;
+            $if (best < 0 || current[i] > current[best as uint64]) { best <- i as int64; }
+        }
+        i += 1;
+    }
+    $if (best < 0) { $ret EdgeResult[uint64, int64]::Err(ERR_EDGE_NO_HEALTHY_UPSTREAMS); }
+    current[best as uint64] -= total;
+    $ret EdgeResult[uint64, int64]::Ok(best as uint64);
+}
+
+$struct:EdgeBreaker { uint64 state; uint64 failures; uint64 opened_ms; }
+
+$fn:"edge_breaker_allow"(&EdgeBreaker b, uint64 now, uint64 cooldown_ms) -> EdgeResult[uint64, int64] {
+    $if (b.state == 1) {
+        $if (now - b.opened_ms >= cooldown_ms) { b.state <- 2; $ret EdgeResult[uint64, int64]::Ok(2); }
+        $ret EdgeResult[uint64, int64]::Err(ERR_EDGE_CIRCUIT_OPEN);
+    }
+    $ret EdgeResult[uint64, int64]::Ok(b.state);
+}
+
+$fn:"edge_breaker_record"(&EdgeBreaker b, bool ok, uint64 now, uint64 threshold) {
+    $if (ok) { b.state <- 0; b.failures <- 0; $ret; }
+    b.failures += 1;
+    $if (b.state == 2 || b.failures >= threshold) { b.state <- 1; b.opened_ms <- now; }
+    $ret;
+}
+
+$trait: EdgeResolver {
+    $fn:"resolve"(&Self self, &[uint8] name) -> EdgeOption[uint64];
+}
+
+$fn:"edge_resolve_cached"[R: EdgeResolver](&R r, &[uint64] cache, &[uint8] name, uint64 now, uint64 ttl_ms) -> EdgeResult[uint64, int64] {
+    $var: uint64 h <- lb_fnv(name);
+    $if (cache[2] > now && cache[0] == h) { $ret EdgeResult[uint64, int64]::Ok(cache[1]); }
+    $var: EdgeOption[uint64] a <- r.resolve(name);
+    $match: a { EdgeOption[uint64]::Some(v) => { cache[0] <- h; cache[1] <- v; cache[2] <- now + ttl_ms; $ret EdgeResult[uint64, int64]::Ok(v); }, EdgeOption[uint64]::None => { } }
+    $ret EdgeResult[uint64, int64]::Err(ERR_EDGE_DNS_NXDOMAIN);
+}
+
+$fn:"edge_retry_with"(uint64 budget, fn(uint64) -> int64 attempt) -> EdgeResult[uint64, int64] {
+    $var: uint64 n <- 0;
+    $while (n < budget) {
+        $if (attempt(n) == 0) { $ret EdgeResult[uint64, int64]::Ok(n); }
+        n += 1;
+    }
+    $ret EdgeResult[uint64, int64]::Err(ERR_EDGE_RETRY_BUDGET_EXHAUSTED);
+}

@@ -11,3 +11,5 @@ Rigorous tests still to write: wildcard tables per dialect (mqtt `$` rules, nats
 | 4.2 autoscale | done | integer formula |
 | 4 timing wheel, scheduler leases | blocked | not built |
 | 5 state machine, 6 pipelines | blocked | not built |
+
+Added in `rich.vtra` (`$lang: 9`): next fire time `mq_cron_next` with a civil calendar, `MqHandler` trait and `mq_deliver`, closure autoscale hook `mq_scale_with`, typed results. Still blocked: brokers, streaming, timing wheel, cron names and time zones. Stubs removed: 3.

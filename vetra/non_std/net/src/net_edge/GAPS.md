@@ -12,3 +12,5 @@ Rigorous tests still to write: decisions against reference limiters over generat
 | 7 firewall and VPN controller | blocked | netlink, WireGuard (host features) |
 | 8 state machine, 9 pipelines | blocked | no `$stmac`, `$pl` |
 | 12 errors | done | band constants and http status table |
+
+Added in `rich.vtra` (`$lang: 9`): leaky bucket and sliding window counter (floats), smooth weighted round robin, circuit breaker, `EdgeResolver` trait with `edge_resolve_cached`, closure retry `edge_retry_with`, typed results. Still blocked: DNS and DoH transport, DNSSEC, gateway, JWT, CDN, firewall and VPN. Stubs removed: 5.

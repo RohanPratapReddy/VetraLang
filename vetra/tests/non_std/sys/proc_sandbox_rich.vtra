@@ -1,0 +1,32 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $ns::sys_proc_sandbox;
+$buf[uint64:2] pids;
+$buf[uint64:2] sts;
+$fn:"main"() -> int64 {
+    $var: uint64 count <- 0; $var: uint64 got <- 0; $var: ProcRecordDriver d; $var: Quota q;
+    tk_init();
+    $var: ProcResult[uint64, int64] r <- proc_table_spawn(pids[0:2], sts[0:2], &count, 100);
+    r <- proc_table_spawn(pids[0:2], sts[0:2], &count, 101);
+    r <- proc_table_spawn(pids[0:2], sts[0:2], &count, 102);
+    $match: r { ProcResult[uint64, int64]::Ok(s) => { got <- 0; }, ProcResult[uint64, int64]::Err(e) => { got <- e as uint64; } }
+    tk_check("pids limit", got == 10792 && count == 2);
+    r <- proc_table_event(pids[0:2], sts[0:2], count, 101, 0);
+    $match: r { ProcResult[uint64, int64]::Ok(s) => { got <- s; }, ProcResult[uint64, int64]::Err(e) => { got <- 99; } }
+    tk_check("admit", got == 1 && sts[1] == 1);
+    r <- proc_table_event(pids[0:2], sts[0:2], count, 101, 0);
+    $match: r { ProcResult[uint64, int64]::Ok(s) => { got <- 0; }, ProcResult[uint64, int64]::Err(e) => { got <- e as uint64; } }
+    tk_check("bad event", got == 10786);
+    r <- proc_table_event(pids[0:2], sts[0:2], count, 7, 0);
+    $match: r { ProcResult[uint64, int64]::Ok(s) => { got <- 0; }, ProcResult[uint64, int64]::Err(e) => { got <- e as uint64; } }
+    tk_check("not found", got == 10780);
+    r <- proc_drain_step[ProcRecordDriver](&d, 101, 6000, 5000, 3000);
+    $match: r { ProcResult[uint64, int64]::Ok(s) => { got <- s; }, ProcResult[uint64, int64]::Err(e) => { got <- 99; } }
+    tk_check("term", got == 15 && d.calls == 1 && d.last_pid == 101);
+    r <- proc_drain_step[ProcRecordDriver](&d, 101, 10, 5000, 3000);
+    $match: r { ProcResult[uint64, int64]::Ok(s) => { got <- s; }, ProcResult[uint64, int64]::Err(e) => { got <- 99; } }
+    tk_check("quiet", got == 0 && d.calls == 1);
+    q.limit <- 10; q.used <- 8;
+    tk_check("quota closure", proc_quota_with(&q, 5, |uint64 a| -> int64 a as int64 + 100) == 105 && proc_quota_with(&q, 2, |uint64 a| -> int64 7) == 0);
+    $ret tk_finish();
+}

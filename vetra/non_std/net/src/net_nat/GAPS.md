@@ -13,3 +13,5 @@ Rigorous tests still to write: checksum against packet corpora, port allocation 
 | 8 NAT64, NPTv6, hairpin, PCP portmap | blocked | not built |
 | 9 permission masks, 10 state machine, 11 pipelines | blocked | no `$stmac`, `$pl` |
 | 14 errors | done | band constants and retryable table |
+
+Added in `rich.vtra` (`$lang: 9`): permission masks and `nat_elevate_mask`, TCP state machine and timeouts, `NatFilter` trait (EIM, ADF, APDF), IPv4 header rewrite with incremental checksum, typed results. Still blocked: hash indexed table, NAT64, NPTv6, PCP, fragments, ICMP. Stubs removed: 4.

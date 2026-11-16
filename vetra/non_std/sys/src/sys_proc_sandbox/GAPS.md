@@ -10,3 +10,5 @@ Rigorous tests still to write: full lifecycle transition matrix, quota overflow 
 | 5 signals and drain | subset | escalation ladder; delivery (pidfd) blocked |
 | 6 state machine | subset | `proc_next`; guards and actions not built |
 | 9 error model | done | codes as status constants |
+
+Added in `rich.vtra` (`$lang: 9`): process table over caller buffers (`proc_table_*`), `ProcDriver` trait with `ProcRecordDriver`, `proc_drain_step`, closure `proc_quota_with`, typed results. Still blocked: namespaces, seccomp, cgroups, pidfd delivery (a driver implements the trait). Stubs removed: 3.

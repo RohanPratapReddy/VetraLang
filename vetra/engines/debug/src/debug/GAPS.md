@@ -11,3 +11,4 @@ Rigorous tests still to write: hit rule matrix (thread, ignore, condition, tempo
 | 4 unwinding, registers, GPU state | blocked | stubs answer ERR_DEBUG_NOT_IMPLEMENTED |
 | 5 memory inspection, sanitizers | blocked | stub |
 | 24.1 DebugError | done | 9400..9418; 9439 used for not implemented (request a registry name) |
+| typed part (level 8) | done | `DebugTarget` trait with `NoTarget`, `dbg_open`, `dbg_read_checked`, closure walks over breakpoints (`dbg_bp_each`, `dbg_bp_count`, `dbg_bp_first_match`), float64 `dbg_ttd_fill`, `StopWait` poll future; ptrace, wire protocols, unwinding, registers need the OS |

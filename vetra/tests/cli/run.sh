@@ -58,6 +58,10 @@ t pkg_add_rev_needs_git 2 "need --git" pkg add x --rev abc
 t run_qos_sum 2 "ERR_CLI_TC_QOS_INVALID" run --tc-qos 50:25:15 x
 t run_clones_range 2 "out of range 1..1024" run --clones 2000 x
 t vvm_sha256_stub 1 "ERR_CLI_NOT_IMPLEMENTED" vvm sha256 x
+t dur_ok 1 'ERR_CLI_NOT_IMPLEMENTED' run --timeout 5m x
+t dur_bad_unit 2 'expects a duration' run --timeout 5x x
+t size_ok 1 'ERR_CLI_NOT_IMPLEMENTED' run --vmem-limit 4G x
+t size_bad 2 'expects a size' run --vmem-limit G4 x
 t test_seed_rule 2 "--seed needs --shuffle" test --seed 3
 t debug_modes 2 "debug takes one of" debug --replay a --core b
 t prune_rule 2 "exactly one of --expired-only and --id" checkpoint prune

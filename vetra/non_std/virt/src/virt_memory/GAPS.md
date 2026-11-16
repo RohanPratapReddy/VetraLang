@@ -13,3 +13,4 @@ Rigorous tests still to write: EPT entry corpus against SDM, four level walk wit
 | 7 dirty tracking | subset | bitmap set and count; migration and userfaultfd blocked |
 | 8 IOMMU, SR-IOV | blocked | needs PCIe and host IOMMU |
 | 11 errors | done | constants 10900 .. 10919 |
+| typed part (level 8) | done | `IommuHost` trait with `NoIommu`, `vmem_translate`, `vmem_dma_map`, float64 `vmem_balloon_ratio`, `vmem_dirty_fraction`, `vmem_slot_find`; page tables, host pool, IOMMU still need the host |

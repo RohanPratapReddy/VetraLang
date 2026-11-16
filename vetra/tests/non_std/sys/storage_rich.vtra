@@ -1,0 +1,39 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $ns::sys_storage_distrib;
+$buf[float64:6] data;
+$buf[float64:2] qv;
+$buf[uint64:6] lines;
+$buf[uint64:3] mi;
+$struct:StoreMap { uint64 hits; }
+$impl: StoreBackend for StoreMap {
+    $fn:"fetch"(&StoreMap self, uint64 key) -> StoreOption[uint64] {
+        self.hits += 1;
+        $if (key < 100) { $ret StoreOption[uint64]::Some(key * 2); }
+        $ret StoreOption[uint64]::None;
+    }
+}
+$fn:"main"() -> int64 {
+    $var: StoreMap b; $var: uint64 got <- 0;
+    tk_init();
+    data[0] <- 0.0; data[1] <- 0.0; data[2] <- 3.0; data[3] <- 4.0; data[4] <- 1.0; data[5] <- 1.0;
+    qv[0] <- 0.9; qv[1] <- 1.2;
+    tk_check("dist", ((store_vec_dist(data[0:2], data[2:4]) * 10.0) as int64) == 50);
+    $var: StoreResult[uint64, int64] r <- store_vec_nearest(data[0:6], 2, qv[0:2]);
+    $match: r { StoreResult[uint64, int64]::Ok(i) => { got <- i; }, StoreResult[uint64, int64]::Err(e) => { got <- 99; } }
+    tk_check("nearest", got == 2);
+    r <- store_vec_nearest(data[0:6], 3, qv[0:2]);
+    $match: r { StoreResult[uint64, int64]::Ok(i) => { got <- 0; }, StoreResult[uint64, int64]::Err(e) => { got <- e as uint64; } }
+    tk_check("dim", got == 10805);
+    r <- store_cache_get[StoreMap](&b, lines[0:6], 5);
+    r <- store_cache_get[StoreMap](&b, lines[0:6], 5);
+    $match: r { StoreResult[uint64, int64]::Ok(i) => { got <- i; }, StoreResult[uint64, int64]::Err(e) => { got <- 99; } }
+    tk_check("cache hit", got == 10 && b.hits == 1);
+    r <- store_cache_get[StoreMap](&b, lines[0:6], 500);
+    $match: r { StoreResult[uint64, int64]::Ok(i) => { got <- 0; }, StoreResult[uint64, int64]::Err(e) => { got <- e as uint64; } }
+    tk_check("miss", got == 10803);
+    mi[0] <- 9; mi[1] <- 5; mi[2] <- 7;
+    tk_check("commit", store_commit_index(mi[0:3], 2) == 7 && store_commit_index(mi[0:3], 3) == 5);
+    tk_check("ewma", ((store_ewma(10.0, 20.0, 0.5) * 10.0) as int64) == 150);
+    $ret tk_finish();
+}

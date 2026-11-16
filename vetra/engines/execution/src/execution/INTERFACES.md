@@ -11,3 +11,5 @@ Import `$import: $en::execution;` with roots `en`, `bt` (`bootstrap/lib`), `ec` 
 | stubs | `exec_boot`, `exec_pool_start`, `exec_dispatch`, `exec_checkpoint`, `exec_page_migrate` (checked, then stub), `exec_control_check` |
 
 Percentages and milliseconds are integers; the document's `0.85` style watermarks are passed as `85`. Floating tolerance voting is not offered (no floats).
+
+`typed` (level 8): `Option`, `Result`, `ExecHost`, `NoHost`, `exec_bring_up`, `exec_migrate`, `exec_vote_float`, `exec_fill_ratio`, `ExecJob` (`poll`, `take`).
