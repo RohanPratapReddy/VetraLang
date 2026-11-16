@@ -1,0 +1,53 @@
+$lang: 1;
+# emit_tool : reads one command line "<codec> <param> <kind> <n>" from standard input, generates the input bytes (ckit) and writes the compressed bytes of the library
+# encoder to standard output, so that crosscheck.sh can feed them to the host decoders. codec: gz zlib xz lzma bz2 lz4f zstd vlz (param = dictionary id * 10 + lc); param: level or preset (lz4f: block id * 16 + flags).
+$import: $ck::ckit;
+$import: $sc::compress;
+$buf[uint8:4096] ein;
+$buf[uint8:262144] edata;
+$buf[uint8:600000] eout;
+$static: CompDeflate edw;
+$static: CompLz4 elw;
+$static: CompLzma elm;
+$static: CompLzmaEnc ele;
+$static: CompBzEnc ebe;
+$static: CompLzma evm;
+$static: CompVlzEnc evw;
+$buf[uint8:16384] edict;
+$buf[uint8:300000] ework;
+$fn:"main"() -> int64 {
+    $var: int64 got <- $sys_read(0, ein, 4096);
+    $var: uint64 p <- 0;
+    $var: uint64 codec <- 0;
+    $var: uint64 param <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 ol <- 0;
+    $var: int64 st <- 0;
+    $if (got <= 0) { $ret 2; }
+    $while (ein[p] >= 'a' && ein[p] <= 'z' || ein[p] >= '0' && ein[p] <= '9') {
+        $if (ein[p] >= '0' && ein[p] <= '9') { codec <- codec * 256 + 0x30 + (ein[p] as uint64 - 0x30); } $else { codec <- codec * 256 + ein[p] as uint64; }
+        p += 1;
+    }
+    p += 1;
+    $while (ein[p] >= '0' && ein[p] <= '9') { param <- param * 10 + (ein[p] as uint64 - 0x30); p += 1; }
+    p += 1;
+    kind <- ein[p] as uint64;
+    p += 2;
+    $while (ein[p] >= '0' && ein[p] <= '9') { n <- n * 10 + (ein[p] as uint64 - 0x30); p += 1; }
+    $if (n > 262144) { $ret 2; }
+    ck_gen(kind, n, edata[0:n]);
+    # codec ids: "gz" "zlib" ... are packed as base 256 numbers of their characters
+    $if (codec == 0x677A) { st <- compress_gzip_compress(&edw, edata[0:n], eout[0:600000], param as int64, 1234567890, &ol); }
+    $else $if (codec == 0x7A6C6962) { st <- compress_zlib_compress(&edw, edata[0:n], eout[0:600000], param as int64, &ol); }
+    $else $if (codec == 0x787A) { st <- compress_xz_compress(&elm, &ele, edata[0:n], eout[0:600000], (param % 10) as int64, 4, &ol); }
+    $else $if (codec == 0x6C7A6D61) { st <- compress_lzma_alone_compress(&elm, &ele, edata[0:n], eout[0:600000], param as int64, &ol); }
+    $else $if (codec == 0x627A32) { st <- compress_bzip_two_compress(&ebe, edata[0:n], eout[0:600000], param as int64, &ol); }
+    $else $if (codec == 0x6C7A3466) { st <- compress_lz4_frame_compress(&elw, edata[0:n], eout[0:600000], 4 + (param >&s 4), (param & 1) != 0, (param & 2) != 0, (param & 4) != 0, (param & 8) != 0, 0, &ol); }
+    $else $if (codec == 0x766C7A) { compress_vlz_dict_one(edict[0:16384]); st <- compress_vlz_encode(&evm, &evw, edata[0:n], edict[0:8780], param // 10, param % 10, 0, 0, ework[0:300000], eout[0:600000], &ol); }
+    $else $if (codec == 0x7A737464) { st <- compress_zstd_compress(edata[0:n], eout[0:600000], 3, param != 0, &ol); }
+    $else { $ret 2; }
+    $if (st != 0) { $ret 1; }
+    $sys_write(1, eout, ol);
+    $ret 0;
+}

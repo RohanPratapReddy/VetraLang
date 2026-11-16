@@ -1,0 +1,88 @@
+$lang: 1;
+# zstd_encoder.vtra : Zstandard frame writer (RFC 8878) with raw and RLE blocks and the xxHash64 content checksum. The frames are valid for every decoder; there is no
+# entropy coding or match search in this part (see GAPS.md: the compressing block encoder is not built).
+#
+#   compress_zstd_bound(uint64 n) -> uint64         n + n / 128 + 32
+#   compress_zstd_compress(&[uint8] src, &[uint8] dst, int64 level, bool checksum, &uint64 out_len) -> int64
+#         level -131072 .. 22 is accepted (validated, not used), anything else ERR_COMP_INVALID_LEVEL_OR_WBITS; frame header with the content size,
+#         blocks of at most 131072 bytes (RLE when a block is one repeated byte), optional checksum; ERR_COMP_DST_BUFFER_TOO_SMALL when dst is too small
+#   compress_zstd_skippable(uint64 nibble, &[uint8] data, &[uint8] dst, &uint64 out_len) -> int64      a skippable frame 184D2A5n
+$import: ./errors;
+$import: ./checksum;
+
+$fn:"compress_zstd_bound"(uint64 n) -> uint64 {
+    $ret n + n // 128 + 32;
+}
+
+$fn:"compress_zstd_put"(&[uint8] d, uint64 at, uint64 v, uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < n) { d[at + i] <- ((v >&s (8 * i)) & 255) as uint8; i += 1; }
+    $ret;
+}
+
+$fn:"compress_zstd_compress"(&[uint8] src, &[uint8] dst, int64 level, bool checksum, &uint64 out_len) -> int64 {
+    $var: uint64 n <- src.len;
+    $var: uint64 op <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 bs <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 fl <- 0;
+    $var: uint64 same <- 0;
+    $var: uint64 hdr <- 0;
+    *out_len <- 0;
+    $if (level < -131072 || level > 22) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
+    $if (dst.len < 18) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    compress_zstd_put(dst, 0, 0xFD2FB528, 4);
+    # single segment, content size field of 8 bytes
+    fl <- 0xE0;
+    $if (checksum) { fl <- fl | 4; }
+    dst[4] <- fl as uint8;
+    compress_zstd_put(dst, 5, n, 8);
+    op <- 13;
+    $if (n == 0) {
+        $if (op + 3 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+        compress_zstd_put(dst, op, 1, 3);
+        op += 3;
+    }
+    $while (pos < n) {
+        bs <- n - pos;
+        $if (bs > 131072) { bs <- 131072; }
+        same <- 1;
+        k <- 1;
+        $while (k < bs && same != 0) { $if (src[pos + k] != src[pos]) { same <- 0; } k += 1; }
+        hdr <- (bs <&s 3);
+        $if (pos + bs == n) { hdr <- hdr | 1; }
+        $if (same != 0 && bs > 1) {
+            $if (op + 4 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+            compress_zstd_put(dst, op, hdr | 2, 3);
+            dst[op + 3] <- src[pos];
+            op += 4;
+        } $else {
+            $if (op + 3 + bs > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+            compress_zstd_put(dst, op, hdr, 3);
+            k <- 0;
+            $while (k < bs) { dst[op + 3 + k] <- src[pos + k]; k += 1; }
+            op += 3 + bs;
+        }
+        pos += bs;
+    }
+    $if (checksum) {
+        $if (op + 4 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+        compress_zstd_put(dst, op, compress_xxh64(0, src) & 0xFFFFFFFF, 4);
+        op += 4;
+    }
+    *out_len <- op;
+    $ret 0;
+}
+
+$fn:"compress_zstd_skippable"(uint64 nibble, &[uint8] data, &[uint8] dst, &uint64 out_len) -> int64 {
+    $var: uint64 k <- 0;
+    *out_len <- 0;
+    $if (nibble > 15) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
+    $if (8 + data.len > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    compress_zstd_put(dst, 0, 0x184D2A50 + nibble, 4);
+    compress_zstd_put(dst, 4, data.len, 4);
+    $while (k < data.len) { dst[8 + k] <- data[k]; k += 1; }
+    *out_len <- 8 + data.len;
+    $ret 0;
+}

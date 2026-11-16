@@ -1,0 +1,63 @@
+$lang: 1;
+# roundtrip_deflate : our DEFLATE encoder (levels, strategies), zlib and gzip writers against our decoders over generated inputs; the output carries the CRC-32 of the
+# decoded bytes, which gen.sh computes from the generator bytes with gzip. Also checks the bound, determinism and that the output stays inside the destination.
+$import: $ck::ckit;
+$import: $sc::compress::zlib_gzip;
+$static: CompDeflate ws;
+$buf[uint8:131072] rd;
+$buf[uint8:262144] rc1;
+$buf[uint8:262144] rc2;
+$buf[uint8:131072] ro;
+$fn:"one"(str tag, uint64 kind, uint64 n, uint64 mode, int64 level, uint64 strat, uint64 variant) {
+    $var: uint64 cl <- 0;
+    $var: uint64 c2 <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 e <- 0;
+    $var: int64 st <- 0;
+    $var: bool ok <- true;
+    ck_gen(kind, n, rd[0:n]);
+    $if (mode == 0) { st <- compress_deflate_raw(&ws, rd[0:n], rc1[0:262144], level, strat, &cl); }
+    $if (mode == 1) { st <- compress_zlib_compress(&ws, rd[0:n], rc1[0:262144], level, &cl); }
+    $if (mode == 2) { st <- compress_gzip_compress(&ws, rd[0:n], rc1[0:262144], level, 0, &cl); }
+    $if (st != 0) { ok <- false; }
+    $if (mode == 0) { st <- compress_deflate_raw(&ws, rd[0:n], rc2[0:262144], level, strat, &c2); }
+    $if (mode == 1) { st <- compress_zlib_compress(&ws, rd[0:n], rc2[0:262144], level, &c2); }
+    $if (mode == 2) { st <- compress_gzip_compress(&ws, rd[0:n], rc2[0:262144], level, 0, &c2); }
+    $if (cl != c2 || !ck_same(rc1[0:cl], rc2[0:c2])) { ok <- false; }
+    $if (strat != 4 && cl > compress_deflate_bound(n) + 18 + 6) { ok <- false; }
+    $if (mode == 0) { st <- compress_inflate(rc1[0:cl], ro[0:131072], 0, &ol); }
+    $if (mode == 1) { st <- compress_zlib_decompress(rc1[0:cl], ro[0:131072], "", 0, &e, &ol); }
+    $if (mode == 2) { st <- compress_gzip_decompress(rc1[0:cl], ro[0:131072], 0, &ol); }
+    $if (st != 0 || !ck_same(ro[0:ol], rd[0:n])) { ok <- false; }
+    ck_rt(ck_name(tag, kind, n, variant), ok, ro[0:ol]);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:7] kinds <- ['z', 'a', 's', 'r', 't', 'm', 'w'];
+    $var: Arr[uint32:8] lens <- [0, 1, 2, 3, 258, 4097, 33000, 70000];
+    $var: Arr[int64:7] lv <- [0, 1, 3, 4, 6, 9, -1];
+    $var: uint64 ki <- 0;
+    $var: uint64 li <- 0;
+    $var: uint64 vi <- 0;
+    $var: uint64 n <- 0;
+    tk_init();
+    $while (ki < 7) {
+        li <- 0;
+        $while (li < 8) {
+            n <- lens[li] as uint64;
+            vi <- 0;
+            $while (vi < 7) {
+                one("raw_l", kinds[ki] as uint64, n, 0, lv[vi], 0, vi);
+                vi += 1;
+            }
+            vi <- 1;
+            $while (vi < 5) { one("raw_s", kinds[ki] as uint64, n, 0, 6, vi, vi); vi += 1; }
+            one("zlib", kinds[ki] as uint64, n, 1, 6, 0, 6);
+            one("zlib", kinds[ki] as uint64, n, 1, 1, 0, 1);
+            one("gzip", kinds[ki] as uint64, n, 2, 9, 0, 9);
+            li += 1;
+        }
+        ki += 1;
+    }
+    $ret tk_finish();
+}

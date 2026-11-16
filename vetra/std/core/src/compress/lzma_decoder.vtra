@@ -1,0 +1,348 @@
+$lang: 1;
+# lzma_decoder.vtra : LZMA1 and LZMA2 decoders over caller buffers (the destination buffer is the dictionary).
+#
+#   $struct:CompLzma   the model state: probabilities for lc + lp <= 8 (about 400 KiB), state, the four rep distances, lc lp pb; declare it `$static:`
+#   compress_lzma_props(&CompLzma m, uint64 props_byte) -> int64        props byte = (pb * 5 + lp) * 9 + lc; ERR_COMP_CORRUPT_HEADER_OR_MAGIC above 224,
+#                                                                       ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD when lc + lp > 8
+#   compress_lzma_reset(&CompLzma m)                                    probabilities to one half, state and reps to zero
+#   compress_lzma_run(&CompLzma m, &CompRc rc, &[uint8] dst, uint64 op, uint64 limit, uint64 dict_lo, uint64 dict_size, bool allow_marker, &uint64 op_end) -> int64
+#         decodes symbols into dst[op .. limit]; returns 0 when limit was reached, 1 when the end marker was decoded, otherwise an error status
+#   compress_lzma_alone_decode(&CompLzma m, &[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64
+#         the .lzma container: props byte, dictionary size, 64 bit size (all ones: unknown, end marker required)
+#   compress_lzma_raw_decode(&CompLzma m, &[uint8] src, &[uint8] dst, uint64 props, uint64 dict_size, uint64 size, bool marker, uint64 max_out, &uint64 out_len) -> int64
+#   compress_lzma2_decode(&CompLzma m, &[uint8] src, uint64 start, &[uint8] dst, uint64 dst_at, uint64 dict_size, uint64 max_out, &uint64 in_end, &uint64 out_end) -> int64
+#         LZMA2 chunks until the end byte; every chunk size is validated and the range coder must end exactly at the chunk end
+$import: ./errors;
+$import: ./range_coder;
+
+$const: uint64 COMP_LZMA_LIT <- 1846;
+$const: uint64 COMP_LZMA_LITMAX <- 196608;
+
+$struct:CompLzma {
+    Arr[uint16:192] is_match;
+    Arr[uint16:16] is_rep;
+    Arr[uint16:16] is_rep_g0;
+    Arr[uint16:16] is_rep_g1;
+    Arr[uint16:16] is_rep_g2;
+    Arr[uint16:192] is_rep0_long;
+    Arr[uint16:256] pos_slot;
+    Arr[uint16:128] spec_pos;
+    Arr[uint16:16] align;
+    Arr[uint16:1028] lenp;
+    Arr[uint16:196608] lit;
+    uint64 lc;
+    uint64 lp;
+    uint64 pb;
+    uint64 state;
+    uint64 rep0;
+    uint64 rep1;
+    uint64 rep2;
+    uint64 rep3;
+}
+
+$fn:"compress_lzma_props"(&CompLzma m, uint64 pbyte) -> int64 {
+    $var: uint64 d <- pbyte;
+    $if (pbyte >= 225) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    m.lc <- d % 9;
+    d <- d // 9;
+    m.lp <- d % 5;
+    m.pb <- d // 5;
+    $if (m.lc + m.lp > 8) { $ret ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD; }
+    $ret 0;
+}
+
+$fn:"compress_lzma_fill"(&[uint16] a, uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < n) { a[i] <- 1024; i += 1; }
+    $ret;
+}
+
+$fn:"compress_lzma_reset"(&CompLzma m) {
+    compress_lzma_fill(m.is_match[0:192], 192);
+    compress_lzma_fill(m.is_rep[0:16], 16);
+    compress_lzma_fill(m.is_rep_g0[0:16], 16);
+    compress_lzma_fill(m.is_rep_g1[0:16], 16);
+    compress_lzma_fill(m.is_rep_g2[0:16], 16);
+    compress_lzma_fill(m.is_rep0_long[0:192], 192);
+    compress_lzma_fill(m.pos_slot[0:256], 256);
+    compress_lzma_fill(m.spec_pos[0:128], 128);
+    compress_lzma_fill(m.align[0:16], 16);
+    compress_lzma_fill(m.lenp[0:1028], 1028);
+    compress_lzma_fill(m.lit[0:196608], 0x300 <&s (m.lc + m.lp));
+    m.state <- 0;
+    m.rep0 <- 0;
+    m.rep1 <- 0;
+    m.rep2 <- 0;
+    m.rep3 <- 0;
+    $ret;
+}
+
+# length decode: base is 0 for the match coder and 514 for the rep coder; returns the length minus two
+$fn:"compress_lzma_len"(&CompLzma m, &CompRc rc, uint64 base, uint64 ps) -> uint64 {
+    $if (compress_rc_bit(rc, m.lenp[0:1028], base) == 0) {
+        $ret compress_rc_tree(rc, m.lenp[0:1028], base + 2 + ps * 8, 3);
+    }
+    $if (compress_rc_bit(rc, m.lenp[0:1028], base + 1) == 0) {
+        $ret 8 + compress_rc_tree(rc, m.lenp[0:1028], base + 130 + ps * 8, 3);
+    }
+    $ret 16 + compress_rc_tree(rc, m.lenp[0:1028], base + 258, 8);
+}
+
+$fn:"compress_lzma_run"(&CompLzma m, &CompRc rc, &[uint8] dst, uint64 op0, uint64 limit, uint64 dict_lo, uint64 dict_size, bool allow_marker, &uint64 op_end) -> int64 {
+    $var: uint64 op <- op0;
+    $var: uint64 ps <- 0;
+    $var: uint64 pmask <- (1 <&s m.pb) - 1;
+    $var: uint64 lpmask <- (1 <&s m.lp) - 1;
+    $var: uint64 st <- m.state;
+    $var: uint64 prev <- 0;
+    $var: uint64 lstate <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 sym <- 0;
+    $var: uint64 mb <- 0;
+    $var: uint64 bit <- 0;
+    $var: uint64 mbit <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 slot <- 0;
+    $var: uint64 dist <- 0;
+    $var: uint64 nd <- 0;
+    $var: uint64 ls <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 pos <- 0;
+    $if (limit > dst.len) { *op_end <- op; $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    $while (op < limit) {
+        pos <- op - dict_lo;
+        ps <- pos & pmask;
+        $if (compress_rc_bit(rc, m.is_match[0:192], (st <&s 4) + ps) == 0) {
+            prev <- 0;
+            $if (pos > 0) { prev <- dst[op - 1] as uint64; }
+            lstate <- ((pos & lpmask) <&s m.lc) + (prev >&s (8 - m.lc));
+            base <- 0x300 * lstate;
+            sym <- 1;
+            $if (st >= 7) {
+                mb <- dst[op - m.rep0 - 1] as uint64;
+                $while (sym < 0x100) {
+                    mbit <- (mb >&s 7) & 1;
+                    mb <- (mb <&s 1) & 255;
+                    bit <- compress_rc_bit(rc, m.lit[0:196608], base + ((1 + mbit) <&s 8) + sym);
+                    sym <- (sym <&s 1) | bit;
+                    $if (mbit != bit) { $break; }
+                }
+            }
+            $while (sym < 0x100) {
+                sym <- (sym <&s 1) | compress_rc_bit(rc, m.lit[0:196608], base + sym);
+            }
+            dst[op] <- (sym & 255) as uint8;
+            op += 1;
+            $if (st < 4) { st <- 0; } $else $if (st < 10) { st <- st - 3; } $else { st <- st - 6; }
+        } $else {
+            $if (compress_rc_bit(rc, m.is_rep[0:16], st) == 0) {
+                m.rep3 <- m.rep2;
+                m.rep2 <- m.rep1;
+                m.rep1 <- m.rep0;
+                len <- compress_lzma_len(m, rc, 0, ps);
+                $if (st < 7) { st <- 7; } $else { st <- 10; }
+                ls <- len;
+                $if (ls > 3) { ls <- 3; }
+                slot <- compress_rc_tree(rc, m.pos_slot[0:256], ls * 64, 6);
+                $if (slot < 4) {
+                    dist <- slot;
+                } $else {
+                    nd <- (slot >&s 1) - 1;
+                    dist <- (2 | (slot & 1)) <&s nd;
+                    $if (slot < 14) {
+                        dist <- dist + compress_rc_tree_rev(rc, m.spec_pos[0:128], dist - slot, nd);
+                    } $else {
+                        dist <- dist + (compress_rc_direct(rc, nd - 4) <&s 4);
+                        dist <- dist + compress_rc_tree_rev(rc, m.align[0:16], 0, 4);
+                    }
+                }
+                m.rep0 <- dist & 0xFFFFFFFF;
+                $if (dist == 0xFFFFFFFF) {
+                    $if (!allow_marker) { *op_end <- op; $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+                    m.state <- st;
+                    *op_end <- op;
+                    $if (rc.trunc != 0) { $ret ERR_COMP_TRUNCATED_STREAM; }
+                    $if (!compress_rc_finished(rc)) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+                    $ret 1;
+                }
+                $if (m.rep0 >= pos || m.rep0 >= dict_size) { *op_end <- op; $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            } $else {
+                $if (pos == 0) { *op_end <- op; $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+                $if (compress_rc_bit(rc, m.is_rep_g0[0:16], st) == 0) {
+                    $if (compress_rc_bit(rc, m.is_rep0_long[0:192], (st <&s 4) + ps) == 0) {
+                        $if (st < 7) { st <- 9; } $else { st <- 11; }
+                        dst[op] <- dst[op - m.rep0 - 1];
+                        op += 1;
+                        $if (rc.trunc > rc.allow) { *op_end <- op; $ret ERR_COMP_TRUNCATED_STREAM; }
+                        $continue;
+                    }
+                } $else {
+                    $if (compress_rc_bit(rc, m.is_rep_g1[0:16], st) == 0) {
+                        dist <- m.rep1;
+                    } $else {
+                        $if (compress_rc_bit(rc, m.is_rep_g2[0:16], st) == 0) {
+                            dist <- m.rep2;
+                        } $else {
+                            dist <- m.rep3;
+                            m.rep3 <- m.rep2;
+                        }
+                        m.rep2 <- m.rep1;
+                    }
+                    m.rep1 <- m.rep0;
+                    m.rep0 <- dist;
+                }
+                len <- compress_lzma_len(m, rc, 514, ps);
+                $if (st < 7) { st <- 8; } $else { st <- 11; }
+            }
+            len += 2;
+            $if (m.rep0 >= pos) { *op_end <- op; $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            $if (len > limit - op) { *op_end <- op; $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            k <- 0;
+            $while (k < len) {
+                dst[op + k] <- dst[op + k - m.rep0 - 1];
+                k += 1;
+            }
+            op += len;
+        }
+        $if (rc.trunc > rc.allow) { *op_end <- op; $ret ERR_COMP_TRUNCATED_STREAM; }
+    }
+    m.state <- st;
+    *op_end <- op;
+    $ret 0;
+}
+
+# finishes an LZMA1 stream after the output limit was reached: the range coder must be at its end, or an end marker must follow
+$fn:"compress_lzma_tail"(&CompLzma m, &CompRc rc, &[uint8] dst, uint64 op, uint64 dict_lo, uint64 dict_size, bool marker) -> int64 {
+    $var: uint64 e <- 0;
+    $var: int64 st <- 0;
+    $if (rc.trunc > rc.allow) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    $if (compress_rc_finished(rc)) { $ret 0; }
+    $if (!marker || op >= dst.len) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    st <- compress_lzma_run(m, rc, dst, op, op + 1, dict_lo, dict_size, true, &e);
+    $if (st == 1) { $ret 0; }
+    $if (st == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    $ret st;
+}
+
+$fn:"compress_lzma_raw_decode"(&CompLzma m, &[uint8] src, &[uint8] dst, uint64 props, uint64 dict_size, uint64 size, bool marker, uint64 max_out, &uint64 out_len) -> int64 {
+    $var: CompRc rc;
+    $var: uint64 e <- 0;
+    $var: uint64 limit <- size;
+    $var: int64 st <- 0;
+    *out_len <- 0;
+    st <- compress_lzma_props(m, props);
+    $if (st != 0) { $ret st; }
+    $if (max_out != 0 && size != 0xFFFFFFFFFFFFFFFF && size > max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
+    compress_lzma_reset(m);
+    st <- compress_rc_init(&rc, src, 0);
+    $if (st != 0) { $ret st; }
+    $if (size == 0xFFFFFFFFFFFFFFFF) {
+        limit <- dst.len;
+        $if (max_out != 0 && max_out < limit) { limit <- max_out; }
+    } $else $if (size > dst.len) {
+        $ret ERR_COMP_DST_BUFFER_TOO_SMALL;
+    }
+    st <- compress_lzma_run(m, &rc, dst, 0, limit, 0, dict_size, marker, &e);
+    $if (st < 0 || st > 1) { $ret st; }
+    $if (size == 0xFFFFFFFFFFFFFFFF) {
+        $if (st == 0) {
+            $if (max_out != 0 && limit == max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
+            $ret ERR_COMP_DST_BUFFER_TOO_SMALL;
+        }
+        *out_len <- e;
+        $ret 0;
+    }
+    $if (st == 1) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    st <- compress_lzma_tail(m, &rc, dst, e, 0, dict_size, marker);
+    $if (st != 0) { $ret st; }
+    *out_len <- e;
+    $ret 0;
+}
+
+$fn:"compress_lzma_alone_decode"(&CompLzma m, &[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64 {
+    $var: uint64 dsz <- 0;
+    $var: uint64 size <- 0;
+    *out_len <- 0;
+    $if (src.len < 13) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    dsz <- (src[1] as uint64) | ((src[2] as uint64) <&s 8) | ((src[3] as uint64) <&s 16) | ((src[4] as uint64) <&s 24);
+    size <- (src[5] as uint64) | ((src[6] as uint64) <&s 8) | ((src[7] as uint64) <&s 16) | ((src[8] as uint64) <&s 24)
+        | ((src[9] as uint64) <&s 32) | ((src[10] as uint64) <&s 40) | ((src[11] as uint64) <&s 48) | ((src[12] as uint64) <&s 56);
+    $if (dsz < 4096) { dsz <- 4096; }
+    $ret compress_lzma_raw_decode(m, src[13:src.len], dst, src[0] as uint64, dsz, size, true, max_out, out_len);
+}
+
+$fn:"compress_lzma2_decode"(&CompLzma m, &[uint8] src, uint64 start, &[uint8] dst, uint64 dst_at, uint64 dict_size, uint64 max_out, &uint64 in_end, &uint64 out_end) -> int64 {
+    $var: CompRc rc;
+    $var: uint64 at <- start;
+    $var: uint64 op <- dst_at;
+    $var: uint64 dict_lo <- dst_at;
+    $var: uint64 ctl <- 0;
+    $var: uint64 usz <- 0;
+    $var: uint64 csz <- 0;
+    $var: bool need_dict <- true;
+    $var: bool need_props <- true;
+    $var: uint64 k <- 0;
+    $var: uint64 e <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 chunk_at <- 0;
+    $if (dst_at > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    $while (true) {
+        $if (at >= src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+        ctl <- src[at] as uint64;
+        at += 1;
+        $if (ctl == 0) { $break; }
+        $if (ctl >= 0xE0 || ctl == 1) {
+            need_props <- true;
+            need_dict <- true;
+        } $else $if (need_dict) {
+            $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC;
+        }
+        $if (ctl >= 0x80) {
+            $if (at + 4 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            usz <- (((ctl & 0x1F) <&s 16) | ((src[at] as uint64) <&s 8) | (src[at + 1] as uint64)) + 1;
+            csz <- (((src[at + 2] as uint64) <&s 8) | (src[at + 3] as uint64)) + 1;
+            at += 4;
+            $if (ctl >= 0xC0) {
+                $if (at >= src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+                st <- compress_lzma_props(m, src[at] as uint64);
+                $if (st != 0) { $ret st; }
+                $if (m.lc + m.lp > 4) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+                at += 1;
+                need_props <- false;
+            } $else $if (need_props) {
+                $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC;
+            }
+            $if (need_dict) { dict_lo <- op; need_dict <- false; }
+            $if (ctl >= 0xA0) { compress_lzma_reset(m); }
+            $if (csz < 5) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            $if (at + csz > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (max_out != 0 && op - dst_at + usz > max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
+            $if (op + usz > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+            chunk_at <- at;
+            st <- compress_rc_init(&rc, src[chunk_at:chunk_at + csz], 0);
+            $if (st != 0) { $ret st; }
+            st <- compress_lzma_run(m, &rc, dst, op, op + usz, dict_lo, dict_size, false, &e);
+            $if (st != 0) { $ret st; }
+            $if (rc.trunc != 0) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (rc.pos != csz || !compress_rc_finished(&rc)) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            op <- e;
+            at += csz;
+        } $else {
+            $if (ctl > 2) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            $if (at + 2 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            usz <- (((src[at] as uint64) <&s 8) | (src[at + 1] as uint64)) + 1;
+            at += 2;
+            $if (need_dict) { dict_lo <- op; need_dict <- false; }
+            $if (at + usz > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (max_out != 0 && op - dst_at + usz > max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
+            $if (op + usz > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+            k <- 0;
+            $while (k < usz) { dst[op + k] <- src[at + k]; k += 1; }
+            op += usz;
+            at += usz;
+        }
+    }
+    *in_end <- at;
+    *out_end <- op;
+    $ret 0;
+}
