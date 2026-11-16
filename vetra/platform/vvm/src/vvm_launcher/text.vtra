@@ -1,0 +1,38 @@
+$lang: 1;
+# text.vtra : token and number helpers of the launcher.
+#   vvm_next_token(&[uint8] s, &uint64 pos, &uint64 off, &uint64 len) -> bool    space-separated tokens
+#   vvm_parse_dec(&[uint8] s, uint64 off, uint64 len, &uint64 v) -> bool         plain decimal, at most 18 digits, no sign
+#   vvm_slice_is(&[uint8] s, off, len, str w) -> bool
+$fn:"vvm_next_token"(&[uint8] s, &uint64 pos, &uint64 off, &uint64 len) -> bool {
+    $var: uint64 p <- *pos;
+    $while (p < s.len && (s[p] == 32 || s[p] == 10)) { p += 1; }
+    $if (p >= s.len) { *pos <- p; $ret false; }
+    *off <- p;
+    $while (p < s.len && s[p] != 32 && s[p] != 10) { p += 1; }
+    *len <- p - *off;
+    *pos <- p;
+    $ret true;
+}
+
+$fn:"vvm_parse_dec"(&[uint8] s, uint64 off, uint64 len, &uint64 v) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- 0;
+    $if (len == 0 || len > 18) { $ret false; }
+    $while (i < len) {
+        $if (s[off + i] < 48 || s[off + i] > 57) { $ret false; }
+        acc <- acc * 10 + ((s[off + i] as uint64) - 48);
+        i += 1;
+    }
+    *v <- acc;
+    $ret true;
+}
+
+$fn:"vvm_slice_is"(&[uint8] s, uint64 off, uint64 len, str w) -> bool {
+    $var: uint64 i <- 0;
+    $if (len != w.len) { $ret false; }
+    $while (i < len) {
+        $if (s[off + i] != w[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}

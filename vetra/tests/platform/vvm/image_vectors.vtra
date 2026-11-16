@@ -1,0 +1,73 @@
+$lang: 1;
+# image_vectors : header and version rules (docs/platform/vvm/14) on a real header (the first 128 bytes of an assembled interpreter test program, the file size field set to 128 for this header-only fixture),
+# the loading steps (doc 4) with the signed-image policy, and the verifier payload helpers.
+$import: $tk::testkit;
+$import: $vvm::vvm_traps;
+$import: $vvm::vvm_image;
+$import: $vvm::vvm_loader;
+$import: $vvm::vvm_verifier;
+$buf[uint8:128] hdr;
+$buf[uint8:32] pn;
+
+$fn:"hexv"(uint8 c) -> uint64 {
+    $if (c >= 97) { $ret (c as uint64) - 87; }
+    $ret (c as uint64) - 48;
+}
+
+$fn:"load_fixture"() {
+    $var: str hx <- "564d41520d0a1a000100010000000000800000000800000000040000000000007db7049fe9c781a3de93da8a6468413733c164cc57184fc46c566d90a3b85756b5bf320b1111d572af2d4a0b817e6d5b74b9d550f77ac41a277ff8950ca5b7b80000000000000000000000000000000000000000000000000000000000000000";
+    $var: uint64 i <- 0;
+    $while (i < 128) {
+        hdr[i] <- ((hexv(hx[2 * i]) * 16) + hexv(hx[2 * i + 1])) as uint8;
+        i += 1;
+    }
+    hdr[24] <- 128;
+    hdr[25] <- 0;
+    hdr[26] <- 0;
+    hdr[27] <- 0;
+    $ret;
+}
+
+$fn:"reason_of"() -> uint64 {
+    $var: VvmHeader h;
+    vvm_image_header(hdr[0:128], &h);
+    $ret h.reason;
+}
+
+$fn:"main"() -> int64 {
+    $var: VvmHeader h;
+    $var: VvmLoadPolicy p;
+    $var: VvmLoadResult r;
+    $var: uint64 k <- 0;
+    tk_init();
+    load_fixture();
+    tk_check("fixture_accepted", vvm_image_header(hdr[0:128], &h) == VVM_OK && h.isa_rev == 1 && h.profile_mask == 1 && h.header_size == 128 && h.section_count == 8 && h.entry_fn_id == 0);
+    k <- vvm_profile_names(h.profile_mask, pn[0:32]);
+    tk_check("profile_names", k == 7 && pn[0] == 105 && pn[6] == 114);
+    tk_check("file_size_mismatch", vvm_image_header(hdr[0:127], &h) == VVM_E_BYTECODE_VERIFY && h.reason == 2);
+    hdr[8] <- 2;
+    tk_check("isa_newer_refused", reason_of() == 3);
+    hdr[8] <- 1;
+    hdr[12] <- 32;
+    tk_check("undefined_flag_refused", reason_of() == 7);
+    hdr[12] <- 0;
+    hdr[10] <- 3;
+    tk_check("unbuilt_profile_refused", reason_of() == 6);
+    hdr[10] <- 1;
+    hdr[0] <- 0;
+    tk_check("bad_magic_refused", reason_of() == 1);
+    hdr[0] <- 86;
+    hdr[24] <- 99;
+    tk_check("file_size_field_refused", reason_of() == 10);
+    hdr[24] <- 128;
+    p.require_signed <- 0;
+    p.caps <- 7;
+    tk_check("prepare_ok_goes_to_verify", vvm_load_prepare(hdr[0:128], &p, &r) == VVM_OK && r.step == 4);
+    p.require_signed <- 1;
+    tk_check("unsigned_refused_by_policy", vvm_load_prepare(hdr[0:128], &p, &r) == VVM_E_SANDBOX_VIOLATION && r.step == 3 && r.outcome == VVM_OUT_VERIFY_REJECT);
+    hdr[8] <- 2;
+    tk_check("header_failure_decides_at_step_two", vvm_load_prepare(hdr[0:128], &p, &r) == VVM_E_BYTECODE_VERIFY && r.step == 2 && r.reason == 3);
+    tk_check("verifier_reject_mapped", vvm_load_finish(65, &r) == VVM_E_BYTECODE_VERIFY && r.outcome == VVM_OUT_VERIFY_REJECT && vvm_load_finish(0, &r) == VVM_OK && r.step == 5);
+    tk_check("payload_check_index", vvm_check_index("header: fn=- pc=0 bad magic") == 1 && vvm_check_index("osr: fn=main pc=3 x") == 13 && vvm_check_index("native: fn=a pc=0 y") == 12 && vvm_check_index("hello") == 0);
+    $ret tk_finish();
+}

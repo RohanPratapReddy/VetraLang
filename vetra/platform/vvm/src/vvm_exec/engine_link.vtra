@@ -1,0 +1,86 @@
+$lang: 1;
+# engine_link.vtra : the link from the VVM to the interpreter engine (docs/platform/vvm/5): tier selection and the argument line for `vmtool`.
+# The machine is engines/interpreter (machine_run and friends); it is not copied. The boundary is the command line of `vmtool` (file formats and exit statuses), see INTERFACES.md.
+#   vvm_exec_tier(mode, jit) -> uint64            effective maximum tier: only tier one exists, so the result is one for every mode (mode ast would be tier zero but is not built: also one)
+#   vvm_exec_degraded(mode, jit) -> bool          true when the requested mode or jit setting asks for more than tier one
+#   vvm_exec_vmtool_line(&VvmOpts o, &[uint8] args, &[uint8] out) -> uint64   writes `run [--max-steps N] --arena-mb N --stack-mb N --max-frames N --caps LIST [--diag] [--counters] [--trace] [--argv0 NAME] <image> [-- args]`
+#       into out and returns its length; the image and argument text are copied from args
+$import: $vvm::vvm_launcher::options;
+
+$fn:"vvm_exec_tier"(uint64 mode, uint64 jit) -> uint64 {
+    $ret 1;
+}
+
+$fn:"vvm_exec_degraded"(uint64 mode, uint64 jit) -> bool {
+    $if (mode == 1 || mode == 0) { $ret false; }
+    $ret jit != 0 || mode == 2;
+}
+
+$fn:"vvm_put_str"(&[uint8] out, uint64 n, str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out[n + i] <- s[i]; i += 1; }
+    $ret n + s.len;
+}
+
+$fn:"vvm_put_dec"(&[uint8] out, uint64 n, uint64 v) -> uint64 {
+    $var: uint64 digits <- 1;
+    $var: uint64 t <- v;
+    $var: uint64 i <- 0;
+    $while (t >= 10) { t <- t // 10; digits += 1; }
+    t <- v;
+    $while (i < digits) {
+        out[n + digits - 1 - i] <- (48 + t % 10) as uint8;
+        t <- t // 10;
+        i += 1;
+    }
+    $ret n + digits;
+}
+
+$fn:"vvm_put_caps"(&[uint8] out, uint64 n, uint64 caps) -> uint64 {
+    $var: uint64 m <- n;
+    $if (caps == 0) { $ret vvm_put_str(out, m, "none"); }
+    $if (caps == 7) { $ret vvm_put_str(out, m, "all"); }
+    $if ((caps & 1) != 0) { m <- vvm_put_str(out, m, "fs"); }
+    $if ((caps & 2) != 0) {
+        $if (m > n) { out[m] <- 44; m += 1; }
+        m <- vvm_put_str(out, m, "mem");
+    }
+    $if ((caps & 4) != 0) {
+        $if (m > n) { out[m] <- 44; m += 1; }
+        m <- vvm_put_str(out, m, "exit");
+    }
+    $ret m;
+}
+
+$fn:"vvm_exec_vmtool_line"(&VvmOpts o, &[uint8] args, &[uint8] out) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    n <- vvm_put_str(out, n, "run");
+    $if (o.max_steps != 0) { n <- vvm_put_str(out, n, " --max-steps "); n <- vvm_put_dec(out, n, o.max_steps); }
+    n <- vvm_put_str(out, n, " --arena-mb ");
+    n <- vvm_put_dec(out, n, o.arena_mb);
+    n <- vvm_put_str(out, n, " --stack-mb ");
+    n <- vvm_put_dec(out, n, o.stack_mb);
+    n <- vvm_put_str(out, n, " --max-frames ");
+    n <- vvm_put_dec(out, n, o.max_frames);
+    n <- vvm_put_str(out, n, " --caps ");
+    n <- vvm_put_caps(out, n, o.caps);
+    $if (o.diag != 0) { n <- vvm_put_str(out, n, " --diag"); }
+    $if (o.counters != 0) { n <- vvm_put_str(out, n, " --counters"); }
+    $if (o.trace != 0) { n <- vvm_put_str(out, n, " --trace"); }
+    $if (o.argv0_len != 0) {
+        n <- vvm_put_str(out, n, " --argv0 ");
+        i <- 0;
+        $while (i < o.argv0_len) { out[n] <- args[o.argv0_off + i]; n += 1; i += 1; }
+    }
+    out[n] <- 32;
+    n += 1;
+    i <- 0;
+    $while (i < o.image_len) { out[n] <- args[o.image_off + i]; n += 1; i += 1; }
+    $if (o.rest_off < args.len) {
+        n <- vvm_put_str(out, n, " -- ");
+        i <- o.rest_off;
+        $while (i < args.len) { out[n] <- args[i]; n += 1; i += 1; }
+    }
+    $ret n;
+}

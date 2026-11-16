@@ -1,0 +1,52 @@
+$lang: 1;
+# checks.vtra : the 13 verifier checks in their fixed order and the mapping of the interpreter verifier's answer (docs/platform/vvm/4 sections 3 and 6).
+# The checks themselves run in engines/interpreter (verify_driver); this part names them, reads the check of a payload line and maps the answer to a status.
+#   vvm_check_name(i) -> str (i one to thirteen)    vvm_check_index(&[uint8] line) -> int64: the check a payload line `<check>: fn=...` starts with, zero when none
+#   vvm_verify_status(int64 tool_exit) -> status    0 -> VVM_OK, every other answer (65) -> VVM_E_BYTECODE_VERIFY
+#   vvm_check_depends_on_caps(i) -> bool            only `native` depends on the capability set of the session
+$import: $vvm::vvm_traps::codes;
+
+$fn:"vvm_check_name"(int64 i) -> str {
+    $if (i == 1) { $ret "header"; }
+    $if (i == 2) { $ret "profile"; }
+    $if (i == 3) { $ret "opcode"; }
+    $if (i == 4) { $ret "regbounds"; }
+    $if (i == 5) { $ret "branch"; }
+    $if (i == 6) { $ret "consts"; }
+    $if (i == 7) { $ret "typestate"; }
+    $if (i == 8) { $ret "refmap"; }
+    $if (i == 9) { $ret "ownmove"; }
+    $if (i == 10) { $ret "stack"; }
+    $if (i == 11) { $ret "exc"; }
+    $if (i == 12) { $ret "native"; }
+    $if (i == 13) { $ret "osr"; }
+    $ret "";
+}
+
+$fn:"vvm_check_index"(&[uint8] line) -> int64 {
+    $var: int64 i <- 1;
+    $var: uint64 k <- 0;
+    $var: str nm <- "";
+    $var: bool same <- true;
+    $while (i <= 13) {
+        nm <- vvm_check_name(i);
+        same <- line.len > nm.len && line[nm.len] == 58;
+        k <- 0;
+        $while (same && k < nm.len) {
+            $if (line[k] != nm[k]) { same <- false; }
+            k += 1;
+        }
+        $if (same) { $ret i; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vvm_verify_status"(int64 tool_exit) -> int64 {
+    $if (tool_exit == 0) { $ret VVM_OK; }
+    $ret VVM_E_BYTECODE_VERIFY;
+}
+
+$fn:"vvm_check_depends_on_caps"(int64 i) -> bool {
+    $ret i == 12;
+}
