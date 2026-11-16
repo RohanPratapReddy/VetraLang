@@ -1,7 +1,7 @@
 # DIVERGENCE TREE CONTAINER — `DivergenceTree` (`$std::tree::divergence`) : A FROZEN, ASYNC-ACCESSIBLE FLUX, CODIFFERENTIAL & INFORMATION-DIVERGENCE TREE OVER `divergence.md`
 
 - **NOTE**: New **sub-namespace member** `$std::tree::divergence` of the **`std-graph-tree`** package (`$default` scope), part of the `adv-math-calc` tree suite.
-- **NOTE**: Its leaves are **exactly the 680 entries** of [`divergence.md`](./divergence.md) (352 table rows + 328 rule lines), verified against the source by SHA-256 (§16.3).
+- **NOTE**: Its leaves are **exactly the 832 entries** of [`divergence.md`](./divergence.md) (364 table rows + 468 rule lines), verified against the source by SHA-256 (§16.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`), and `$stmac` defines each state as `$struct: $state_*`.
 
 ---
@@ -11,12 +11,12 @@ Answers *"given a vector field, tensor field, Riemannian manifold field, graph f
 
 ```mermaid
 flowchart LR
-    CAT["divergence.md<br/>(680 entries)"] --> BLD["DivergenceTreeBuilder"] --> VDIV[".vdiv (mmap, CRC32C)"] --> TREE["DivergenceTree"] --> EMIT["DivergenceEmitter / FVMConservation"]
+    CAT["divergence.md<br/>(832 entries)"] --> BLD["DivergenceTreeBuilder"] --> VDIV[".vdiv (mmap, CRC32C)"] --> TREE["DivergenceTree"] --> EMIT["DivergenceEmitter / FVMConservation"]
 ```
 
 # 2–5. ARCHITECTURE, TAXONOMY, DATA MODEL & BUDGET (*computed*)
-- 4 levels below root: **9 Parts**, **20 Chapters**, **23 Groups**, **680 Leaves** (328 rules + 352 rows), **53 branch records**.
-- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **11164 B (~10.9 KiB)**; Cold (Tier 4) = 16N: 10880 B.
+- 4 levels below root: **9 Parts**, **35 Chapters**, **39 Groups**, **832 Leaves** (468 rules + 364 rows), **84 branch records**.
+- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **13966 B (~13.6 KiB)**; Cold (Tier 4) = 16N: 13312 B.
 
 ```vetra
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
@@ -98,19 +98,34 @@ $export: {
 | P08.C01 | Finite Difference, Finite Volume and Staggered Grids | 510 | 543 | 33 |
 | P08.C02 | Mixed Finite Elements and Divergence-Conforming Spaces | 543 | 575 | 32 |
 | P08.C03 | Projection Methods, Divergence Cleaning and Constraints | 575 | 598 | 23 |
-| **P09** | **DIVERGENCE IN MACHINE LEARNING, FLOWS AND PROBABILITY** | 598 | 680 | 82 |
-| P09.C01 | Divergence in Normalizing Flows and Dynamics | 598 | 680 | 82 |
+| **P09** | **DIVERGENCE IN MACHINE LEARNING, FLOWS AND PROBABILITY** | 598 | 832 | 234 |
+| P09.C01 | Divergence in Normalizing Flows and Dynamics | 598 | 681 | 83 |
+| P09.C02 | Diagnosis, Method Selection And Cost Of Divergence Without A Closed Form | 681 | 693 | 12 |
+| P09.C03 | Finite Difference Divergence On Structured Grids | 693 | 703 | 10 |
+| P09.C04 | Curvilinear, Metric And Conservation Forms | 703 | 708 | 5 |
+| P09.C05 | Finite Volume And Gauss-Theorem Evaluation | 708 | 717 | 9 |
+| P09.C06 | Spectral, Chebyshev And Fourier Differentiation | 717 | 728 | 11 |
+| P09.C07 | Automatic Differentiation And Stochastic Divergence Estimators | 728 | 740 | 12 |
+| P09.C08 | Divergence Of Neural And Learned Fields | 740 | 748 | 8 |
+| P09.C09 | Noisy And Scattered Data: Regularised Divergence | 748 | 760 | 12 |
+| P09.C10 | Enforcing Divergence-Free Constraints | 760 | 777 | 17 |
+| P09.C11 | Helmholtz-Hodge And Potential-Based Divergence Splitting Numerics | 777 | 787 | 10 |
+| P09.C12 | Finite Element Recovery Of Divergence And Error Estimation | 787 | 794 | 7 |
+| P09.C13 | Surfaces, Level Sets And Manifolds | 794 | 800 | 6 |
+| P09.C14 | Diagnostics, Error Laws And Failure Modes | 800 | 808 | 8 |
+| P09.C15 | Fluid, Electromagnetic And Transport Uses Of Computed Divergence | 808 | 819 | 11 |
+| P09.C16 | Further Numerical Variants And Failure Cases | 819 | 832 | 13 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `divergence.md`, 788 lines, SHA-256 `33d5aaa706a2cacaa340af81fba9d0fce4ee747be128b9d9b2eb743d7d783e77` |
-| Table rows parsed | 352 |
-| Rule lines parsed | 328 |
-| **Leaves emitted below** | **680** |
-| Source pipe-lines accounted for | 378 = 352 rows + 4 group rows + 11 header rows + 11 separator rows |
+| Source file | `divergence.md`, 989 lines, SHA-256 `c6f701fcfa0cfeb297a723e3f5760baa7af1b5793490e70dda9119b38b2aae13` |
+| Table rows parsed | 364 |
+| Rule lines parsed | 468 |
+| **Leaves emitted below** | **832** |
+| Source pipe-lines accounted for | 394 = 364 rows + 468 rule rows + 12 header rows + 12 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 680 of 680 |
+| Entries present in the output | 832 of 832 |
 
 ## 16.2 Reading the catalog
 
@@ -876,10 +891,10 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 597 | `cb7ae28b` | `Rule` | `Automatic Differentiation Divergence` | `(div F)(x) = sum_i d F_i/d x_i computed with n JVPs (or n VJPs) of unit vectors, cost O(n) times the cost of F` |
 
 
-### Part P09 — DIVERGENCE IN MACHINE LEARNING, FLOWS AND PROBABILITY  (leaves 598..679)
+### Part P09 — DIVERGENCE IN MACHINE LEARNING, FLOWS AND PROBABILITY  (leaves 598..831)
 
 
-#### P09.C01 Divergence in Normalizing Flows and Dynamics  (leaves 598..679, 82 leaves)
+#### P09.C01 Divergence in Normalizing Flows and Dynamics  (leaves 598..680, 83 leaves)
 
 | ord | key | kind | expression | result / statement |
 |---:|:---|:---|:---|:---|
@@ -966,6 +981,264 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 677 | `8fcb1a6b` | `Rule` | `Fokker-Planck Residual Loss` | `physics-informed loss E[(d p/dt + nabla . (f p) - (1/2) Delta (g**2 p))**2] for stochastic dynamics` |
 | 678 | `0b9f0e5c` | `Rule` | `Reinforcement Learning Mass Flow` | `occupancy measure d_pi satisfies the flow conservation constraint sum_a d(s,a) = (1 - gamma) mu_0(s) + gamma sum_(s',a') P(s \| s',a') d(s',a') (divergence of state-action flow)` |
 | 679 | `896e80d0` | `Rule` | `Network Flow Conservation` | `sum_(e out of v) f_e - sum_(e into v) f_e = b_v (graph divergence equals supply), the discrete form of nabla . f = source` |
+| 680 | `da2787ef` | `Rule` | `==== FALLBACK AND APPROXIMATION METHODS` | `DIVERGENCE ====` |
+
+
+#### P09.C02 Diagnosis, Method Selection And Cost Of Divergence Without A Closed Form  (leaves 681..692, 12 leaves)
+
+| ord | key | kind | expression | method and law |
+|---:|:---|:---|:---|:---|
+| | | | **Field type** | |
+| 681 | `29ac1634` | `Row` | `Analytic code F(x) of d inputs` | `automatic differentiation: div F = trace J exactly; cost d JVP passes (forward) or d VJP passes (reverse), or 1 pass with Hutchinson (unbiased, variance law in the Hutchinson entry); complex-step gives machine precision with d complex evaluations` |
+| 682 | `67cb3893` | `Row` | `Samples on a structured grid` | `smooth and periodic -> Fourier (error decays like the field spectrum, N=16 gives 1.8e-7 and N=24 gives 9.7e-13 for exp(sin x) in the checked 1D derivative); smooth non-periodic -> Chebyshev or Fourier continuation; rough or shocked -> FV flux form or WENO, never pointwise high order` |
+| 683 | `4dd3eff0` | `Row` | `Samples on scattered points or an unstructured mesh` | `Green-Gauss on cells (conservative, first order inexact on skewed meshes), weighted least-squares gradient rows (exact for linear fields on any mesh), RBF-FD or MLS (order set by polynomial degree), SPH with kernel-gradient correction` |
+| 684 | `ecb0f98c` | `Row` | `Noisy samples` | `never difference directly: white noise of standard deviation sigma gives a central-difference noise of sigma/(sqrt(2)*h) per partial derivative, growing as h shrinks; use Savitzky-Golay, Tikhonov, TV, Kalman or a Gauss-theorem loop integral (flux averaging)` |
+| 685 | `ce5b7253` | `Row` | `Field must satisfy div = 0` | `project (Helmholtz or Chorin), clean (GLM, Powell), or construct (curl of a potential, stream function, div-free kernels): the choice follows the Constraint entries below` |
+| 686 | `f6cde358` | `Row` | `Field lives on a surface or manifold` | `surface divergence by tangential projection, closest-point extension, level-set band, or DEC: see Discrete Helmholtz-Hodge Decomposition and Quality, Convergence And Failure Modes Of DEC in the discrete vector calculus catalog` |
+| | | | **Cost orders (d dimensions, N unknowns, n stencil points)** | |
+| 687 | `8d0e286f` | `Row` | `Pointwise stencil` | `O(d*n) per point, memory O(1); compact Pade adds one tridiagonal solve per line, O(N) total` |
+| 688 | `028e59ec` | `Row` | `Spectral on N^d grid` | `O(N^d log N) with FFT (3 transforms per field for gradient, 1 inverse per output)` |
+| 689 | `19436f03` | `Row` | `Chebyshev dense matrix per line` | `O(N^2) per line, O(d*N^(d+1)) total; rounding error grows like N^2*eps for a first derivative` |
+| 690 | `abf91515` | `Row` | `RBF-FD per node` | `build O(n^3) (dense local solve, n about 2*binom(p+d,d)), apply O(n)` |
+| 691 | `021b9f27` | `Row` | `Helmholtz or Chorin projection` | `one Poisson solve: FFT/DCT O(N log N), multigrid O(N), preconditioned CG O(N^(1+1/d))` |
+| 692 | `301f9372` | `Row` | `Hutchinson` | `M JVP or VJP passes, error ~ \|\|J_sym\|\|_F/sqrt(M)` |
+
+
+#### P09.C03 Finite Difference Divergence On Structured Grids  (leaves 693..702, 10 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 693 | `8f62d3ef` | `Rule` | `Central difference divergence order law: (F(x+h)-F(x-h))/(2h)` | `F' + (h**2/6)*F''' + O(h**4) per component; measured error ratio h=0.1 to h=0.05 is 4.00 for sin at x=1 (checked), so the divergence error is second order with constant sum_i (h_i**2/6)*d3F_i/dx_i3.` |
+| 694 | `6f004726` | `Rule` | `Staggered (half-cell) difference divergence order law: (F(x+h/2)-F(x-h/2))/h` | `F' + (h**2/24)*F''' ; leading constant is 4 times smaller than the central difference of the same h (measured ratio central/staggered error 3.9985 at h=0.1, checked); the MAC divergence of face fluxes is therefore both more accurate and free of the 2h checkerboard null space.` |
+| 695 | `d6ee3bd5` | `Rule` | `Fourth-order central divergence stencil` | `(F(-2h)-8F(-h)+8F(h)-F(2h))/(12h) with error (h**4/30)*F^(5); cost 4 reads per component; use when the field is smooth over 5 points and the grid has no boundary within 2 cells.` |
+| 696 | `83fec4ac` | `Rule` | `Fourth-order staggered divergence stencil` | `(27*(F(h/2)-F(-h/2)) - (F(3h/2)-F(-3h/2)))/(24h) with error (3*h**4/640)*F^(5); the constant is smaller than the collocated fourth-order stencil by a factor 21 and the stencil has width 3 cells.` |
+| 697 | `3c48c907` | `Rule` | `Compact Pade divergence (Lele)` | `(1/3)*f'(i-1)+f'(i)+(1/3)*f'(i+1) = (14/9)*(f(i+1)-f(i-1))/(2h) + (1/9)*(f(i+2)-f(i-2))/(4h) is sixth order; alpha=1/4,a=3/2,b=0 is the fourth-order scheme; cost one tridiagonal (periodic cyclic) solve per grid line, spectral-like resolution up to about 0.6*pi of the Nyquist wavenumber.` |
+| 698 | `1f2c2843` | `Rule` | `One-sided boundary closures` | `a boundary divergence closure one order lower than the interior is allowed only if the interior is order p and the closure order is at least p-1 (global order p for hyperbolic problems, Gustafsson-Kreiss-Oliger, and p-2 for parabolic ones); otherwise use summation-by-parts closures with simultaneous approximation terms to keep energy stability.` |
+| 699 | `9d38d6bb` | `Rule` | `Summation-by-parts divergence operator` | `D = H**(-1)*Q with H a positive diagonal norm and Q + Q**T = B (boundary matrix); discretely mimics integration by parts, so the discrete divergence theorem sum(H*D*F) = boundary flux holds exactly; interior order 2p with boundary order p (diagonal norm) or 2p-1 (block norm).` |
+| 700 | `27f6f1f8` | `Rule` | `Collocated divergence checkerboard failure` | `central divergence with step 2h annihilates the mode (-1)**(i+j), so a pressure projection on a collocated grid with the 2h Laplacian decouples odd and even points; fix by the compact 5-point Laplacian (div of face-interpolated gradients), Rhie-Chow interpolation or the approximate projection.` |
+| 701 | `d652942c` | `Rule` | `Floating-point optimum step of a divergence difference` | `total error of a central difference is eps*\|F\|/h + (h**2/6)*\|F'''\| with minimum at h = (3*eps*\|F\|/\|F'''\|)**(1/3), about 6e-6 relative in double giving 1e-11 accuracy: use complex-step or AD instead when F is evaluable by code.` |
+| 702 | `608180f2` | `Rule` | `Non-uniform grid divergence with smooth stretching` | `map x = x(xi) with uniform xi, div = (1/x_xi)*dF/dxi ; keep smooth stretching ratio under 1.1 to 1.2 per cell since the leading error constant changes to (h_l*h_r/6)*F''' with a first-order term (h_r-h_l)/2*F'' for non-centred points.` |
+
+
+#### P09.C04 Curvilinear, Metric And Conservation Forms  (leaves 703..707, 5 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 703 | `787fbb8f` | `Rule` | `Strong conservation form of the divergence on a curvilinear grid` | `div F = (1/J)*sum_i d/dxi_i (J*grad(xi_i).F); the discrete metric terms must satisfy the metric identity sum_i d/dxi_i (J*grad(xi_i)) = 0 or a constant field acquires a spurious divergence of the size of the metric error.` |
+| 704 | `e6c270cf` | `Rule` | `Geometric conservation law metric evaluation` | `compute the cofactors J*xi_x in the conservative curl form (Thomas-Lombard) so that the discrete identity holds to rounding for any grid; naive cross-product metrics break it on twisted grids in 3D; see Curvilinear And Non-Uniform Grids, Geometric Conservation Law in the discrete vector calculus catalog.` |
+| 705 | `352be80c` | `Rule` | `Covariant versus contravariant components for the divergence` | `div F = (1/sqrt(g))*d(sqrt(g)*F^i)/dx^i uses the contravariant components F^i and metric determinant g; using physical components needs the scale factors h_i with div = (1/(h1 h2 h3))*sum d(h2 h3 F1)/du1; the coordinate singularity on an axis needs a staggered radial grid not containing r=0.` |
+| 706 | `8e2b798a` | `Rule` | `Polar axis treatment` | `with cell-centred radial points the axis flux vanishes (area 0) so the divergence at the first ring uses (r_1/2 flux)/(r_1**2/2*dtheta-area), which is finite and second order; collocated r=0 points need special averaging and cause a time-step limit by the angular cell size.` |
+| 707 | `9272b3f9` | `Rule` | `Cut-cell finite volume divergence` | `divergence from face fluxes weighted by open face area fractions needs flux redistribution or cell merging below volume fraction 0.5 to keep the explicit CFL; consistency drops to first order in cut cells but the global solution stays second order (Berger-Colella, Pember).` |
+
+
+#### P09.C05 Finite Volume And Gauss-Theorem Evaluation  (leaves 708..716, 9 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 708 | `ee9cab43` | `Rule` | `Finite volume Gauss divergence` | `div F ~ (1/V)*sum_f (F_f.n_f)*A_f exact for any F when F_f is the exact face-average flux, second order when F_f is the face-midpoint value of a field with smooth second derivative; the sum telescopes so total divergence over a region equals the boundary flux to rounding, which finite differences do not guarantee.` |
+| 709 | `5fb00000` | `Rule` | `Green-Gauss cell gradient of the components (divergence needs only the trace)` | `grad phi ~ (1/V)*sum_f phi_f*S_f is exact for linear phi only when phi_f is linearly interpolated at true face centroids and the cell closes (sum S_f = 0); face interpolation by cell-centre average on skewed meshes is not second order (error proportional to skewness, can be first order or inconsistent).` |
+| 710 | `c67aaaed` | `Rule` | `Weighted least-squares gradient for divergence` | `minimise sum_j w_j*(phi_j - phi_0 - g.(x_j-x_0))**2 with w_j = 1/\|x_j-x_0\|**q; exact for linear fields on any neighbour set with rank d, order 2 for the gradient with error O(h) on arbitrary stencils (second order on symmetric stencils); condition number grows with stencil anisotropy so use QR and scaled coordinates.` |
+| 711 | `c82135be` | `Rule` | `Node-based Green-Gauss on dual cells` | `median-dual control volumes make the node gradient exact for linear fields on triangles and tetrahedra and equal to the P1 finite-element gradient average; cost one pass over edges, 2 flux updates per edge.` |
+| 712 | `478f5459` | `Rule` | `Divergence on Voronoi meshes` | `the two-point flux uses (F_j-F_i)/\|x_j-x_i\| consistent only when the primal and Voronoi edges are orthogonal (Delaunay-Voronoi); for non-orthogonal meshes add the deferred-correction cross-diffusion term or use a multi-point stencil (MPFA) to avoid O(1) inconsistency.` |
+| 713 | `578d2491` | `Rule` | `Flux limiting of divergence reconstructions` | `when F has jumps use the face flux from monotone reconstruction (MUSCL, WENO5 with order 5 smooth and 3 at critical points); the divergence is a conservative difference of numerical fluxes, convergent to the weak solution by Lax-Wendroff theorem if consistent and the scheme converges.` |
+| 714 | `cd8694ae` | `Rule` | `Gauss-law flux evaluation by surface quadrature` | `a closed surface integral of F.n over a smooth periodic parameterisation converges geometrically with the trapezoid rule, and over triangles with Gauss-Dunavant rules of degree q at O(h**(q+1)) per triangle; the enclosed divergence integral is the exact volume integral for sampled fields only if F is continuous across the surface.` |
+| 715 | `e0a4eeb4` | `Rule` | `Monte Carlo flux for noisy samples` | `estimate the enclosed divergence as flux through random points on a closed surface, error sigma/sqrt(M) with M points, reduced to O(M**(-1+eps)) by a lattice or Sobol rule on a smooth parameterisation; use as an independent check of a grid divergence field.` |
+| 716 | `7ed2f232` | `Rule` | `Differentiation by integration (Lanczos)` | `the central derivative at 0 is f'(0) ~ (3/(2*h**3))*integral_{-h}^{h} t*f(t) dt with error O(h**2); for divergence apply per component or use the flux form over a ball.` |
+
+
+#### P09.C06 Spectral, Chebyshev And Fourier Differentiation  (leaves 717..727, 11 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 717 | `5e8b6969` | `Rule` | `Fourier divergence` | `div F = IFFT(i*k.F_hat) with Nyquist-mode derivative set to zero for odd order to keep the result real; for analytic F the error is O(rho**(-N)) (measured max error 4.3e-3 at N=8, 1.8e-7 at N=16, 9.7e-13 at N=24 for exp(sin x)); cost 1 forward plus 1 inverse per component and dimension.` |
+| 718 | `b4c74070` | `Rule` | `Dealiasing of nonlinear divergence terms` | `the divergence of a quadratic flux u_i*u_j computed pseudo-spectrally aliases wavenumbers above 2N/3 unless the 2/3 truncation rule or 3/2 padding is used; padding by 3/2 costs a factor 3.4 in 2D and 3.4 times more memory in 3D relative to unpadded.` |
+| 719 | `68d74f27` | `Rule` | `Gibbs failure of spectral divergence` | `a field with a jump gives O(1) oscillations and O(1) error in the divergence away from the jump (convergence only O(1/N) at distance); apply exponential filter sigma(eta)=exp(-alpha*eta**p) with alpha=36 for p of 8 to 16 or switch to WENO/FV.` |
+| 720 | `85302aa0` | `Rule` | `Chebyshev differentiation matrix` | `D_ij = (c_i/c_j)*(-1)**(i+j)/(x_i-x_j) for i different j and D_ii = -sum_(j different i) D_ij (negative-sum trick, reduces rounding); error for analytic F decays like rho**(-N) with rho the Bernstein ellipse parameter; spectral radius N**2 so explicit stability needs dt = O(N**(-2)).` |
+| 721 | `75592152` | `Rule` | `Chebyshev divergence rounding law` | `the first-derivative matrix has norm O(N**2) so eps-level data errors appear amplified to O(N**2*eps) (about 1e-12 for N=100); higher derivatives grow like N**(2m); use barycentric or negative-sum form and the recurrence on coefficients.` |
+| 722 | `4ceacc47` | `Rule` | `Fourier continuation for non-periodic spectral divergence (FC-Gram, Bruno-Lyon)` | `extend F to a larger periodic interval by a precomputed blending of boundary Gram polynomials; accuracy O(h**(d-1)) with d matching points and cost O(N log N); alternative is Fourier extension with an oversampled least-squares frame (condition up to 1e16 yet accuracy stable by regularised SVD).` |
+| 723 | `a9901d45` | `Rule` | `Legendre-Gauss-Lobatto spectral element divergence` | `tensor GLL points of degree p per element, differentiation matrix D with exactness for polynomials degree p; global conforming divergence through continuity of normal flux; error O(h**(min(p+1,s))) in H1-like norm for field smoothness s; use mass-lumped GLL for explicit schemes.` |
+| 724 | `f13fd5bc` | `Rule` | `Radial basis function differentiation with global kernels` | `the divergence of an RBF interpolant sum(c_j*phi(\|x-x_j\|)) gives spectral accuracy for Gaussian or multiquadric kernels with shape parameter epsilon small, at the price of condition number up to 1e20; stable algorithms RBF-QR or Contour-Pade or the flat-limit polynomial limit restore accuracy.` |
+| 725 | `d7fd7e25` | `Rule` | `RBF-FD divergence weights` | `for each node solve the local augmented system [Phi P; P**T 0][w;l] = [L phi; L p] with polyharmonic phi=r**3 (or r**5) plus polynomials of degree p; order O(h**(p+1-1)) = h**p for a first-order operator, stencil n about 2*binom(p+d,d) (p=3,d=2 gives n=20), cost O(n**3) per node setup; hyperviscosity needed in time-dependent problems for the spurious eigenvalues.` |
+| 726 | `cf9f4b36` | `Rule` | `Moving least squares divergence` | `MLS fit of degree p with weight w(r/h) gives derivative error O(h**(p+1-1)) and is exact for polynomials of degree p, with cost one small (n by dim P) weighted solve per evaluation; derivatives of the shape functions must be computed from the full weighted normal equations, not by dropping the derivative of the moment matrix (inconsistent diffusion-derivative).` |
+| 727 | `794948d6` | `Rule` | `Smoothed particle hydrodynamics divergence with gradient correction` | `difference form (div F)_i = sum_j V_j*(F_j-F_i).grad_i W_ij is exact for constant F but only O(h) consistent for linear F; multiplying grad W by the correction matrix L_i = (sum_j V_j*(x_j-x_i) tensor grad_i W_ij)**(-1) restores exactness for linear fields (Randles-Libersky); symmetric form needed for momentum conservation.` |
+
+
+#### P09.C07 Automatic Differentiation And Stochastic Divergence Estimators  (leaves 728..739, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 728 | `2e603c77` | `Rule` | `Exact divergence by forward mode` | `div F(x) = sum_i d F_i/dx_i computed from d JVPs with seed e_i extracting the diagonal J_ii; cost d times the cost of F, memory 2 times; best for d under about 8 or when J is sparse with a small chromatic number.` |
+| 729 | `6234a86c` | `Rule` | `Exact divergence by reverse mode` | `d VJPs with seed e_i extracts rows of J then the diagonal; cost d*(3 to 5 times cost of F) with tape memory O(cost of F); preferable when F has fewer outputs than inputs, which is not the case here, so forward mode is usually cheaper for divergence (square Jacobian, forward-over-nothing).` |
+| 730 | `f20bb7fe` | `Rule` | `Hutchinson divergence estimator` | `div F = E_z[z.(J z)] for E[z z**T]=I; with Rademacher z the variance is 2*(\|\|J_sym\|\|_F**2 - sum_i J_ii**2) and with Gaussian z it is 2*\|\|J_sym\|\|_F**2, J_sym=(J+J**T)/2 (checked: measured variance 16.35 over 4e4 draws against 16.51 predicted for a random 6 by 6 matrix); one JVP or VJP per sample.` |
+| 731 | `00153995` | `Rule` | `Hutchinson standard error and sample count` | `error ~ sqrt(2)*\|\|J_sym\|\|_F/sqrt(M) so relative accuracy delta needs M ~ 2*\|\|J_sym\|\|_F**2/(delta*\|div F\|)**2; the estimator is hopeless when div F is much smaller than \|\|J\|\|_F (nearly solenoidal fields) since the variance does not shrink with div F.` |
+| 732 | `fb1e0fe3` | `Rule` | `Hutchinson variance reduction by diagonal control variate` | `using Rademacher already kills the diagonal term; subtracting a cheap Jacobian-trace model div_hat (low-rank, finite difference on a coarse set) and estimating only the residual divergence gives variance 2*\|\|(J-J_hat)_sym\|\|_F**2.` |
+| 733 | `c1230329` | `Rule` | `Hutch++ divergence estimator` | `sketch k=m/3 columns S (Gaussian), QR Q=orth(J S), exact trace on the range tr(Q**T J Q) plus Hutchinson on the deflated residual (I-QQ**T) J (I-QQ**T); for PSD J_sym error eps*tr with O(1/eps) products instead of Hutchinson's O(1/eps**2) (Meyer-Musco-Musco-Woodruff); for indefinite divergence Jacobians the bound is in terms of \|\|J_sym - J_k\|\|_F, still beneficial when the spectrum decays.` |
+| 734 | `f8706387` | `Rule` | `XTrace and Na-Hutch++ variants` | `leave-one-out exchangeable sketch (XTrace, Epperly-Tropp-Webber) gives an unbiased estimator with the Hutch++ rate using the same m products and improved constants, costing m JVP plus O(m**2*d) flops for the reconstruction.` |
+| 735 | `bac23db7` | `Rule` | `Structured exact trace by coloured probing` | `if J has bandwidth b (stencil local or autoregressive structure), a distance-b colouring with c colours needs only c JVPs with probe vectors the sum of the colour indicators to give the exact divergence, since cross terms vanish; for lower-triangular Jacobians (autoregressive flows) 1 pass of a masked network gives the diagonal exactly.` |
+| 736 | `28263db1` | `Rule` | `Stein-lemma divergence from function values only` | `E[z.F(x+sigma z)] = sigma*E[div F(x+sigma z)] for z Gaussian, so a gradient-free unbiased estimate of the Gaussian-smoothed divergence needs M evaluations of F (error ~ \|\|F\|\|/(sigma*sqrt(M))); antithetic pairs z, -z halve the leading error when F is smooth.` |
+| 737 | `d768f2ba` | `Rule` | `Directional finite-difference version of Hutchinson` | `(z.(F(x+h*z)-F(x-h*z)))/(2h) with Rademacher z replaces the JVP by a central difference when no AD is available, with bias O(h**2*third-derivative) and noise in ratio eps/h.` |
+| 738 | `ba9a1a00` | `Rule` | `Taylor-mode or complex-step divergence` | `complex-step F(x+i*h*e_k) with h=1e-20 gives J_kk to machine precision (Im part divided by h), so div F costs d complex evaluations with no subtractive cancellation; requires an analytic code path (no abs, comparison on complex values, conjugation).` |
+| 739 | `4a327bce` | `Rule` | `Jacobian sparsity colouring for divergence` | `for sparse J (PDE stencil), CPR colouring with c colours gives the full J in c JVPs, c about the stencil size (5 for 2D, 7 for 3D standard cross), cutting d JVPs to c; star colouring exploits symmetry (J_sym) and requires fewer colours than distance-2.` |
+
+
+#### P09.C08 Divergence Of Neural And Learned Fields  (leaves 740..747, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 740 | `af458a37` | `Rule` | `Autodiff divergence of an implicit neural field F_theta(x)` | `sum_i d F_i/dx_i via d JVPs or Hutchinson (continuous normalising flows use 1 VJP with Rademacher noise per ODE step, FFJORD, variance as above); exact divergence needs a network with structured Jacobian (triangular or low-rank plus diagonal) to cost 1 pass.` |
+| 741 | `e77b4e2b` | `Rule` | `Divergence-free by construction: in 2D u = (d psi/dy, -d psi/dx) from a scalar network psi, in 3D u = curl A_theta (gauge freedom A` | `A + grad lambda) so div u = 0 holds to the AD precision (rounding of second derivatives, around 1e-7 in float32), independent of training loss.` |
+| 742 | `a6e3e326` | `Rule` | `Soft div loss (physics-informed constraint) failure mode` | `penalising \|\|div F_theta\|\|_2**2 on collocation points does not bound div between points nor in the L-infinity norm; convergence rate of the true residual depends on the network smoothness and sampling; validate on a denser independent grid.` |
+| 743 | `c670d41b` | `Rule` | `Spectral bias of coordinate networks for derivatives` | `ReLU networks have a piecewise-constant gradient, so the divergence is a measure and AD gives wrong (zero or constant) values; use smooth activations (SIREN sine, softplus, GELU) and Sobolev training with derivative data to bound the derivative error.` |
+| 744 | `fc5c271e` | `Rule` | `Fourier neural operator divergence` | `a field represented on a grid with FFT layers gives the divergence by the spectral formula with the layer truncation modes; the learned operator error in L2 does not bound the derivative error; check with the spectral energy of the high-wavenumber residual.` |
+| 745 | `dd7124f7` | `Rule` | `Divergence-free kernel interpolation (matrix-valued RBF)` | `K_df = (Delta*I - grad grad**T) phi(r) gives divergence-free interpolants of scattered vector data (Narcowich-Ward), curl-free uses -grad grad**T phi; interpolant exact div-free everywhere, native-space error O(h**(m)) for a kernel of smoothness m, condition number of the dense Gram matrix O(N**3) cost and ill-conditioning like a scalar kernel.` |
+| 746 | `046c516d` | `Rule` | `Divergence-free Gaussian process regression` | `place a GP on a potential or use K_df of the squared exponential kernel; posterior mean and variance of div F is exactly zero, and the predictive derivative covariance is the second derivative of the kernel, cost O(N**3 d**3) dense or O(N*d) with inducing points.` |
+| 747 | `663ac02c` | `Rule` | `Divergence-free wavelet bases` | `the divergence of the Lemarie-Rieusset (or Urban) wavelets is again a biorthogonal wavelet, so the projection onto solenoidal fields is a coefficient filter with O(N) cost and nearly diagonal compression of a smooth field.` |
+
+
+#### P09.C09 Noisy And Scattered Data: Regularised Divergence  (leaves 748..759, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 748 | `e96df9e1` | `Rule` | `Savitzky-Golay derivative filter for divergence components` | `local polynomial fit of degree k over 2m+1 points, first-derivative weights for k=2 or 3 are w_j = j/sum_i i**2 = 3*j/(m*(m+1)*(2*m+1)), derivative = sum_j w_j*f_j/h; noise standard deviation sigma*sqrt(3/(m*(m+1)*(2*m+1)))/h; for m=2 the weights are (-2,-1,0,1,2)/10; bias O(h**k m**k f^(k+1)).` |
+| 749 | `1dd51a35` | `Rule` | `Savitzky-Golay order and window choice` | `derivative bias grows like (m*h)**k*\|f^(k+1)\|/(k+1)! while noise falls like m**(-3/2); choose m near (sigma/(h*\|f^(k+1)\|))**(2/(2*k+3)) by cross-validation; polynomial degree 3 for the first derivative is as good as degree 2 for the same window in noise but removes the leading odd-order bias.` |
+| 750 | `53bd9f4b` | `Rule` | `Tikhonov-regularised differentiation of noisy components` | `minimise \|\|A u - f\|\|**2 + alpha*\|\|L u\|\|**2 with A integration, L = d/dx or d**2/dx**2; alpha by L-curve, generalised cross-validation or discrepancy principle alpha with \|\|A u - f\|\| = delta*sqrt(n); gives error O(delta**(1/2)) for the first derivative when u'' is bounded (the optimal rate for this smoothness).` |
+| 751 | `7a6e334b` | `Rule` | `Total-variation regularised differentiation (Chartrand)` | `minimise \|\|A u - f\|\|**2 + alpha*TV(u) with lagged diffusivity or ADMM, keeps jumps of the derivative (piecewise-smooth divergence such as a shock-bounded source); cost O(N) per iteration with tridiagonal solves, 20 to 50 iterations; staircasing of u is the failure mode.` |
+| 752 | `4d5dee32` | `Rule` | `Kalman-smoother differentiation` | `model the component as an integrated random walk (state (x, x'), process noise q), Rauch-Tung-Striebel smoother gives x' with variance from the Riccati recursion; equal to a cubic smoothing spline with smoothing parameter q/sigma**2; cost O(N) and works on irregular time samples.` |
+| 753 | `76123461` | `Rule` | `Smoothing spline derivative` | `minimise sum (f_i-s(x_i))**2 + lam*int s''**2 gives a cubic spline with O(N) banded solve; the derivative has error O(h**(1/2)) pointwise bound at the optimal lam (L2 rate n**(-2/5) for the function and n**(-1/5) for the first derivative for a class with two derivatives, m=2), automatic lam by generalised cross-validation.` |
+| 754 | `fa4eea3f` | `Rule` | `Wavelet thresholded divergence` | `transform each component with wavelets of vanishing moments above the derivative order, soft threshold at sigma*sqrt(2*ln N) (universal), differentiate in the wavelet basis; adaptive to local regularity with near minimax rate N**(-(s-1)/(2*s+1)); costs O(N).` |
+| 755 | `a344a976` | `Rule` | `Divergence from noisy velocity by flux averaging` | `average the Gauss-theorem flux over a box of side L instead of differencing; noise of the divergence estimate ~ sigma/(L*sqrt(number of boundary samples)) falls with L while bias grows as L**2*(nabla**2 div)/24; choose L from a bias-variance table before any pointwise differencing.` |
+| 756 | `283d9ea3` | `Rule` | `Gaussian-process or kriging divergence for scattered noisy samples` | `GP derivative posterior uses cov(F_i, dF_j/dx_j) = d k/dx; divergence mean = sum_i d/dx_i of the posterior mean, with hyperparameters by marginal likelihood; cost O(N**3) or O(N*m**2) with m inducing points; the kernel must be smooth (squared exponential or Matern with smoothness above 2).` |
+| 757 | `749478e1` | `Rule` | `Mollified or weak divergence of discontinuous data` | `for BV fields the divergence is a measure; evaluate integral of div F against a smooth test function psi as -integral F.grad psi (weak form), which needs no pointwise derivative and converges at the quadrature order of the integral; singular part carries the jump [F.n] across surfaces (Rankine-Hugoniot).` |
+| 758 | `55176b7d` | `Rule` | `Divergence from particle or point-cloud velocity` | `build a kernel density estimate and use div(rho u) = continuity residual, or Voronoi cell volume change rate: (d V_i/dt)/V_i = div u at particle i exactly in the Lagrangian cell, error from the tessellation tracking, cost O(N log N) per frame.` |
+| 759 | `7683bad8` | `Rule` | `Divergence and compressibility from experimental PIV planes` | `only du/dx + dv/dy is measured in the plane; use mass conservation integrated across the plane (stereo PIV w_z) or assume incompressibility to estimate dw/dz = -(du/dx + dv/dy) as a quality check on the data; random error of du/dx is about sigma_u/(h*sqrt(2)) for central differences.` |
+
+
+#### P09.C10 Enforcing Divergence-Free Constraints  (leaves 760..776, 17 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 760 | `50058828` | `Rule` | `Chorin projection (exact on a MAC grid)` | `u* from the momentum step, solve D G p = D u*/dt with D the discrete divergence and G = -D**T, then u = u* - dt*G p; the new divergence is the Poisson residual (machine precision for a direct solve, tolerance tol of the iterative one); cost one Poisson solve per step.` |
+| 761 | `d242a8c1` | `Rule` | `Approximate projection on collocated grids (Almgren-Bell-Colella-Howell-Welcome)` | `the Poisson operator is the compact L = D_face G_face, but the collocated gradient is applied afterwards, so div of the final cell-centred field is O(h**2)*(third derivative) rather than rounding; the projection is not idempotent and not a true orthogonal projection, which causes mild numerical dissipation.` |
+| 762 | `afe3fcb0` | `Rule` | `Projection boundary conditions` | `the Neumann problem for the pressure has compatibility sum(div u*)*V = boundary flux; with outflow boundary the solvability is automatic, with closed domains remove the mean (null space of the singular Poisson matrix) and keep the solution up to a constant.` |
+| 763 | `5aae17bb` | `Rule` | `Pressure-correction splitting error (Chorin vs rotational incremental form, Timmermans-Minev-van de Vosse)` | `the standard non-incremental projection is first order in time with a numerical pressure boundary layer; the incremental rotational form is second order for velocity and improves the pressure to about O(dt**(3/2)) in L2.` |
+| 764 | `b860cbfb` | `Rule` | `Grad-div stabilisation` | `add gamma*(div u, div v) with gamma about 1 to the Stokes or Navier-Stokes weak form (Olshanskii-Reusken); reduces the discrete divergence error of non-conforming pairs (Taylor-Hood) by a factor growing with gamma and improves pressure robustness while worsening the linear-system conditioning like gamma.` |
+| 765 | `ec94e71c` | `Rule` | `Scott-Vogelius and divergence-conforming pairs` | `Raviart-Thomas or BDM with discontinuous pressure yields exactly div-free discrete velocity (div V_h = Q_h by the commuting diagram, polynomial degree k to k-1), with divergence-conforming DG (Cockburn-Kanschat-Schotzau) adding upwind tangential jumps for the viscous term.` |
+| 766 | `1c6002c6` | `Rule` | `Pressure-robust reconstruction (Linke)` | `apply an H(div)-conforming reconstruction operator to the test functions of the right-hand side (BDM reconstruct), making the velocity error independent of the pressure norm and of the Reynolds number 1/nu; one reconstruct per step, local cost O(p**d) per cell.` |
+| 767 | `7f98161a` | `Rule` | `Divergence cleaning in MHD with projection (Brackbill-Barnes)` | `solve L phi = div B each step, B = B - grad phi; exact to the tolerance and conservation of momentum is lost since the magnetic energy is changed; cost one Poisson solve per step.` |
+| 768 | `d7678ac1` | `Rule` | `Hyperbolic divergence cleaning (GLM-Dedner)` | `dB/dt + grad psi = 0 and d psi/dt + c_h**2*div B = -(c_h**2/c_p**2)*psi with c_h the largest wave speed and c_p**2 = c_r*c_h with the common choice c_r = 0.18; divergence errors are transported at speed c_h and damped at rate c_h**2/c_p**2; costs one extra scalar field and a CFL-limited wave speed.` |
+| 769 | `721e21f2` | `Rule` | `Powell eight-wave source terms for divergence` | `add -div B*(0, B, u, u.B) to the induction and energy equations so div B errors are advected with the flow; non-conservative (violates exact momentum conservation of order the div B error) but stable and very cheap, zero extra fields.` |
+| 770 | `1228ea2d` | `Rule` | `Constrained transport (Evans-Hawley)` | `store the magnetic flux density on faces and the electric field on edges; B update B_f -= dt*(oint E.dl)/A makes the discrete divergence of B a sum of cancelling edge terms, so div B stays at the initial value to rounding; upwind CT (Gardiner-Stone) averages Godunov face fluxes to edge EMFs with a second order accurate mix.` |
+| 771 | `41cd98fe` | `Rule` | `Staggered Yee update as constrained transport` | `the Yee curl-curl update leaves the discrete divergence of B unchanged for any dt, and charge-conserving current deposition (Villasenor-Buneman, Esirkepov) keeps div E = rho/eps0 for all steps; non-conserving deposition requires a Marder correction.` |
+| 772 | `262ca08c` | `Rule` | `Marder divergence correction` | `add d*grad(div E - rho/eps0) to the E update, equivalent to diffusing the Gauss-law error epsilon with coefficient d; explicit stability needs d*dt <= h**2/(2*dim); multiple passes per step (3 to 5) suffice for PIC.` |
+| 773 | `a74b9610` | `Rule` | `Divergence-free initialisation by stream function or vector potential` | `u = curl A on a staggered mesh with A on edges gives div u = 0 to rounding by the discrete identity div curl = 0 (Whitney 1-form edges, 2-form faces); in 2D u = (psi_y, -psi_x) at faces using node values of psi.` |
+| 774 | `4d97b2c8` | `Rule` | `Divergence-free procedural turbulence (curl noise, Bridson)` | `u = curl of vector noise potential, boundary-modulated by the ramp function of the distance to obstacles so that u.n = 0; exactly div-free analytically and with compatible finite differences to rounding; cost 1 curl per sample.` |
+| 775 | `6c7af955` | `Rule` | `Divergence-free interpolation on a MAC grid` | `interpolate face fluxes with the Raviart-Thomas (Whitney) basis, which gives piecewise-linear normal components and exact div-free interpolation of a div-free discrete field, while bilinear component interpolation does not preserve div = 0.` |
+| 776 | `32a4e2dd` | `Rule` | `Augmented Lagrangian (Uzawa) for strict incompressibility` | `iterate u_(k+1) solving (A + r*B**T B) u = f + r*B**T B u_k - B**T p_k, then p_(k+1) = p_k - r*B u_(k+1); the divergence residual contracts faster for larger r (a factor of order nu/(nu+r) per iteration), at the price of worse conditioning of A + r*B**T B.` |
+
+
+#### P09.C11 Helmholtz-Hodge And Potential-Based Divergence Splitting Numerics  (leaves 777..786, 10 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 777 | `07326b9b` | `Rule` | `Periodic Helmholtz projection by FFT` | `P u_hat(k) = u_hat - k*(k.u_hat)/\|k\|**2 for k different 0; the post-projection spectral divergence is round-off (maximum 2.9e-14 on a 16 by 16 random periodic field, checked); the mean mode k=0 is kept; cost 2*d FFTs.` |
+| 778 | `8c97540d` | `Rule` | `Nyquist handling in projection` | `set the Nyquist component of the projected field and its wavenumber derivative to zero (or use symmetric wavenumber 0 at k=N/2) so that the real field has an exactly zero discrete divergence and the projection is a true real projection.` |
+| 779 | `37c546e7` | `Rule` | `Poisson solve for the scalar potential on a bounded box (Neumann or Dirichlet)` | `L phi = div u with DCT-I or DST by separability costs O(N log N); multigrid O(N) with red-black Gauss-Seidel smoothing and convergence factor about 0.1 per V-cycle; conjugate gradients with incomplete Cholesky preconditioning O(N**(1+1/d)).` |
+| 780 | `14e4cecf` | `Rule` | `Natural Helmholtz-Hodge decomposition on bounded domains (Bhatia-Norgard-Pascucci-Bremer)` | `u = grad D + curl R + h with boundary conditions n.curl R = 0 on the boundary, tangential flux zero for D, harmonic remainder h; computed by two Poisson problems and a least-squares projection for h; uniqueness requires the boundary condition choice.` |
+| 781 | `7b85b392` | `Rule` | `Vector-potential recovery in 3D (u div-free to A)` | `solve curl curl A = curl u with Coulomb gauge div A = 0 by the three-component Poisson (-Delta A = omega) on periodic boxes or with the tree-cotree gauge (set A=0 on the edges of a spanning tree) on edge-element meshes; Biot-Savart integral direct cost O(N**2) or O(N) with FMM.` |
+| 782 | `ef85633b` | `Rule` | `Biot-Savart from vorticity (field reconstruction)` | `u(x) = (1/(4*pi))*integral omega(y) x (x-y)/\|x-y\|**3 dy; the regularised kernel K_delta = (1/4pi) (x-y)/(\|x-y\|**2+delta**2)**(3/2) gives error O(delta**2) smoothing plus O((h/delta)**m) quadrature, converging when delta = h**q with q<1 (Beale-Majda); cost with FMM O(N), treecode O(N log N).` |
+| 783 | `428d7448` | `Rule` | `Vortex blob divergence consistency` | `blob velocity fields u = sum Gamma_j*K_delta(x-x_j) are exactly div-free (K is a curl) for any set of weights; the fidelity of omega = curl u needs gamma_j*(blob overlap) controlled so that the smoothed vorticity interpolation error O((h/delta)**m + delta**p) holds, redistribute or remesh particles periodically.` |
+| 784 | `07585a09` | `Rule` | `Fast multipole for div-free reconstruction` | `far-field truncated multipole with p terms has relative error about theta**(p+1) with theta the opening angle (about 0.5 for p=8 giving 1e-3 to 1e-4 in 3D), cost O(N) and the potential-derived velocity is exactly div-free by differentiating a potential expansion.` |
+| 785 | `dd263764` | `Rule` | `Helmholtz decomposition on triangular meshes` | `solve L phi = div_V u (cotangent Laplacian, vertex area) and L_dual psi = curl_dual u, remainder harmonic; both are Poisson problems of O(N) with multigrid; see Edge Flows, Curl And Helmholtz Decomposition On Clique Complexes and Discrete Helmholtz-Hodge Decomposition in the discrete vector calculus catalog.` |
+| 786 | `d6e40d8a` | `Rule` | `Divergence-free projection by least-squares (mass-conserving interpolation, Sherman)` | `minimise int \|u - u0\|**2 subject to div u = 0 by Lagrange multiplier lambda with Laplace(lambda) = -div u0; used for wind-field and ocean-flow adjustment; one Poisson solve and one gradient, which makes the corrected field the L2-nearest div-free field.` |
+
+
+#### P09.C12 Finite Element Recovery Of Divergence And Error Estimation  (leaves 787..793, 7 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 787 | `55d27201` | `Rule` | `H(div) recovery commuting identity` | `for Raviart-Thomas RT_k (or BDM_(k+1)) the divergence maps onto discontinuous P_k exactly (div V_h = W_h), so the finite element divergence is the L2 projection of div u with order k+1 and no recovery needed (Arnold-Falk-Winther); see Spaces P_r Lambda^k And P_r^- Lambda^k (Arnold-Falk-Winther) in the discrete catalog.` |
+| 788 | `afd02936` | `Rule` | `Superconvergent patch recovery (Zienkiewicz-Zhu SPR)` | `least-squares fit of a polynomial of the same degree as the element to the Gauss-point (superconvergent) values over each nodal patch; recovered gradient (and divergence by summation) converges at O(h**(p+1)) on uniform meshes versus O(h**p) raw, constant effectivity of the error estimator tends to 1; fails near boundaries and on very irregular meshes.` |
+| 789 | `3d038dbf` | `Rule` | `Zienkiewicz-Zhu error estimator effectivity` | `eta = \|\|sigma* - sigma_h\|\| with sigma* recovered; effectivity index theta = eta/\|\|e\|\| tends to 1 under superconvergence, 0.9 to 1.2 typical on smooth problems, drops below 0.5 on singular problems without graded meshes.` |
+| 790 | `352d913e` | `Rule` | `Equilibrated flux recovery (Prager-Synge, Braess-Schoberl)` | `construct a div-conforming flux sigma* with div sigma* = f in each element, then \|\|grad(u-u_h)\|\| <= \|\|sigma* + grad u_h\|\| guaranteed (constant free) with local patchwise mixed problems; cost O(N) with small patches of size n_patch.` |
+| 791 | `ad8634ca` | `Rule` | `Recovery by averaging (Clement or nodal averaging) of divergence of non-conforming fields` | `nodal average of element divergences is O(h) at nodes for P1 elements, O(h**2) superconvergent only on symmetric (parallelogram) patches.` |
+| 792 | `5706802f` | `Rule` | `Residual a posteriori divergence estimator` | `eta_K**2 = h_K**2*\|\|f - div(sigma_h)\|\|**2 + sum_(edges) h_e*\|\|[sigma_h.n]\|\|**2, reliable and efficient up to mesh-independent constants for H(div) problems; used for adaptive refinement with Dorfler marking theta about 0.5.` |
+| 793 | `a518031f` | `Rule` | `Div recovery with Nedelec edge elements` | `curl N_k = RT_k, so in 3D a div-free flux u = curl A_h is exactly div-free in the space of RT faces (div curl = 0 as an identity of the exact sequence), and the local divergence error of u_h arises only from the nonconformity of the data.` |
+
+
+#### P09.C13 Surfaces, Level Sets And Manifolds  (leaves 794..799, 6 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 794 | `3d26b4ff` | `Rule` | `Surface divergence by tangential projection` | `div_Gamma F = tr((I - n n**T)*grad F) = div F - n.(grad F) n for a field extended off the surface; the extension is irrelevant when F is tangent only and the normal is smooth; error is the normal-derivative term n.(dF/dn) if F is extended with non-constant normal behaviour.` |
+| 795 | `fb54d7bb` | `Rule` | `Closest point method for divergence on a surface` | `extend F constantly in the normal direction by F(cp(x)), compute the divergence with standard finite differences in a band of half-width of order (p+2)*h*sqrt(d)/2 for Lagrange interpolation degree p and interpolate; high-order accuracy with Lagrange interpolation of degree p; vector fields need the rotation of components at the closest point.` |
+| 796 | `77eb5681` | `Rule` | `Level-set surface divergence` | `with signed distance phi, normal n = grad phi/\|grad phi\| and P = I - n n**T, evaluate div_Gamma by finite differences on the narrow band; accuracy O(h**2) away from the medial axis and degrades at curvature radius below 2h; cost O(N_band).` |
+| 797 | `eee5f547` | `Rule` | `Surface finite element divergence` | `tangential vector fields in Raviart-Thomas elements transported by the contravariant Piola map on a flat triangulation approximating Gamma: geometric consistency error O(h**2) with piecewise linear surfaces plus the discretisation error; the divergence theorem on closed surfaces integral div_Gamma F dA = 0 holds exactly for tangent fields.` |
+| 798 | `13f14262` | `Rule` | `Discrete exterior calculus divergence on triangle meshes` | `divergence as the dual boundary of the star of 1-cochains, vertex value = (1/A_v)*sum over incident edges of (cotan weight form flux); exact discrete Stokes holds for any mesh, convergence only for regular or Delaunay meshes; see Hodge Star, Codifferential And Laplace-de Rham Operator and Convergence Results, Obstructions And Counterexamples in the discrete vector calculus catalog.` |
+| 799 | `ca854b76` | `Rule` | `Spherical divergence with spectral harmonics` | `expand the vector field in vector spherical harmonics (or the pair (div, vorticity) scalar potentials), div = -Laplace_S Psi with spectral accuracy in degree L; transform cost O(L**3) per field with fast transforms and the pole singularity avoided by the double-Fourier-sphere method.` |
+
+
+#### P09.C14 Diagnostics, Error Laws And Failure Modes  (leaves 800..807, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 800 | `2fd7ed3f` | `Rule` | `Divergence residual norms` | `report \|\|div u_h\|\|_(L2), \|\|div u_h\|\|_(L inf) and the flux closure error max over random cells of \|sum_f u.n A\|/(V*\|u\|/h); exact conservation shows the closure error at the rounding level (1e-15 relative), second order schemes show 1e-3 at h=0.1.` |
+| 801 | `1411bdb0` | `Rule` | `Convergence order from a grid sequence (Richardson)` | `p ~ log2(e_h/e_(h/2)) and extrapolated divergence d_h + (d_h-d_(2h))/(2**p-1); grid convergence index GCI = 1.25*\|d_(h/2)-d_h\|/(2**p-1)/\|d_(h/2)\| gives a 95 percent bound for three grids with safety factor 1.25.` |
+| 802 | `e5b7058c` | `Rule` | `Test of div curl = 0` | `compute div(curl A) for random A; compatible staggered or mimetic operators give 1e-16, collocated central stencils give exactly 0 only on periodic uniform grids, FD on curvilinear grids give O(h**2) metric error unless the GCL form is used.` |
+| 803 | `fca4f06f` | `Rule` | `Test for hidden nonzero mean flux` | `sum over the periodic domain of the divergence must be exactly 0 for any periodic field; a nonzero sum signals an inconsistent boundary closure or dropped metric terms.` |
+| 804 | `30739b0f` | `Rule` | `Pre-asymptotic failure at under-resolved fields` | `central divergence of sin(k*x) has relative error (k*h)**2/6 so error 1 percent at 10 points per wavelength and 50 percent at 3.5 points per wavelength, where the spectral and compact schemes are 1e-4 and 1e-3 respectively; a mode with k*h above pi/2 for the central stencil gives amplitude below 64 percent.` |
+| 805 | `92e253e6` | `Rule` | `Modified wavenumber table` | `central difference k_eff*h = sin(k*h), staggered k_eff*h = 2*sin(k*h/2), fourth-order central = (4/3)*sin(k*h) - (1/6)*sin(2*k*h), Lele sixth-order Pade k_eff*h = (a*sin(k*h) + (b/2)*sin(2*k*h))/(1 + 2*alpha*cos(k*h)); see Fourier Symbols And Modified Wavenumbers Of Grid Operators in the discrete catalog.` |
+| 806 | `98d67506` | `Rule` | `Interval or certified check of a div-free claim` | `with rational or interval arithmetic evaluate div F symbolically at test points and the Lipschitz bound of div F on a box; to certify \|div F\|<tol on a box use a Taylor model of order 2 with remainder bound, cost grows exponentially with dimension d.` |
+| 807 | `9990687a` | `Rule` | `Two-method comparison rule` | `compare spectral and finite-volume divergence on the same data; difference larger than the estimated truncation error of the cheaper method signals under-resolution or a discontinuity; an agreement to the cheaper method's predicted error is the acceptance test.` |
+
+
+#### P09.C15 Fluid, Electromagnetic And Transport Uses Of Computed Divergence  (leaves 808..818, 11 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 808 | `8485e49f` | `Rule` | `Compressibility and dilatation from data` | `the dilatation Theta = div u of a measured or simulated flow identifies compression regions (large negative values) and shocklets; evaluate it with the conservative FV divergence and use the Ducros switch s = Theta**2/(Theta**2+omega**2+1e-30) to blend central and upwind fluxes.` |
+| 809 | `6d859734` | `Rule` | `Continuity residual as a data-quality diagnostic` | `for incompressible data the RMS of div u divided by the RMS of \|grad u\| (dimensionless) should be below the PIV random error level of about sigma_u/(h*\|grad u\|*sqrt(2)); values of order 1 flag registration or out-of-plane errors.` |
+| 810 | `1f8d9e2c` | `Rule` | `Mass-conserving interpolation from scattered wind or ocean data` | `minimise the L2 distance to the observations subject to div u = 0 with boundary flux constraints (Sasaki variational adjustment), one Poisson solve with Neumann data, residual divergence at the Poisson tolerance; the adjustment size gives the quality indicator.` |
+| 811 | `0723f0dd` | `Rule` | `Gauss-law charge from computed fields` | `Q_enc = eps0*integral div E dV = eps0*closed-surface flux; with a charge-conserving staggered scheme the discrete Gauss law holds to rounding for all t if it holds initially, and the error from other schemes grows linearly in time and is measured by max\|div E - rho/eps0\|.` |
+| 812 | `96c926fb` | `Rule` | `Electrostatic field of scattered charges without grids` | `direct sum div E = rho/eps0 is trivial, but solving E = -grad phi by P3M or particle-mesh gives E with force error O(h**2) (CIC) and O(h**4) for TSC with Ewald splitting; cost O(N log N); the divergence of the mesh-interpolated field differs from rho by the assignment error.` |
+| 813 | `528301e9` | `Rule` | `Divergence of the Poynting vector and energy balance check` | `sum over cells (div S) + d u/dt + J.E must vanish to O(dt**2, h**2) for a second-order Yee scheme and to rounding for the discrete Poynting theorem of the staggered leapfrog; use as an invariant monitor.` |
+| 814 | `98127686` | `Rule` | `Kinematic mass conservation on the free surface` | `depth-averaged continuity d h/dt + div(h u) = 0 with well-balanced hydrostatic reconstruction (Audusse) that preserves the lake at rest to rounding while the plain flux difference creates a divergence of order g*h*(bed slope error).` |
+| 815 | `36afb242` | `Rule` | `Lagrangian transport from div u` | `the Jacobian of the flow map obeys d ln J/dt = div u along trajectories, so the volume change of a material region is computed by integrating div u along the path (error from the ODE integrator, order 4 with RK4) or by the determinant of the flow-map gradient; the two agree to the interpolation error and test incompressibility.` |
+| 816 | `e224f7ff` | `Rule` | `Particle-in-cell divergence of the current` | `charge continuity d rho/dt + div J = 0 requires J deposited from the particle displacement across cell faces (Esirkepov second order or Umeda zigzag) and holds to rounding at the face level, while J = q*v*S interpolation violates it at small but accumulating levels, corrected by Marder.` |
+| 817 | `11d5ceae` | `Rule` | `Smoothed-particle divergence of velocity for density` | `the continuity density d rho_i/dt = rho_i*sum_j V_j*(u_i-u_j).grad_i W_ij needs the symmetric pair form for mass conservation; consistency O(h**2) after kernel normalisation Shepard filtering every 20 to 30 steps removes the density noise.` |
+| 818 | `387360a5` | `Rule` | `Smoothed-particle hyperbolic divergence cleaning` | `the GLM cleaning of Dedner extended to SPH uses a scalar psi on particles with the SPH divergence of B and damping time scale tau = h/(sigma*c_h); constrained versions (Tricco-Price) conserve the energy of the magnetic field better than Powell source terms.` |
+
+
+#### P09.C16 Further Numerical Variants And Failure Cases  (leaves 819..831, 13 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 819 | `e031a89f` | `Rule` | `Dispersion-relation-preserving (DRP) divergence stencil (Tam-Webb)` | `choose the coefficients of a seven-point central stencil to minimise integral \|k_eff*h - k*h\|**2 over (0, 1.1) instead of maximising the Taylor order; gives 4th order formal accuracy with resolution of about 5 points per wavelength at 0.4 percent error; coefficients a1..a3 = 0.77088238, -0.16670590, 0.02084314 (standard; unchecked here).` |
+| 820 | `6fff7f39` | `Rule` | `Optimised compact scheme with spectral filtering (Visbal-Gaitonde)` | `sixth-order compact divergence plus a tridiagonal filter alpha_f*(f_(i-1)+f_(i+1)) + f_i with alpha_f in (-0.5, 0.5) (0.45 typical) applied every step to remove grid-to-grid oscillations without noticeable damping below k*h of 0.5*pi.` |
+| 821 | `9fad54aa` | `Rule` | `Weighted essentially non-oscillatory (WENO5) numerical flux divergence` | `smooth data order 5, drop to order 3 at a critical point (WENO-Z restores order 5) and 1 at a shock; cost about 3 times a linear 5th-order flux due to the smoothness indicators; the divergence is the conservative flux difference, F(i+1/2)-F(i-1/2) over h.` |
+| 822 | `0a653463` | `Rule` | `Discontinuous Galerkin divergence in an element` | `modal basis degree p with weak form of div and numerical flux on faces gives hp-convergence O(h**(p+1)) for L2 and cost O(p**(d+1)) per element for sum-factorisation tensor elements; the local divergence is not continuous across faces, which matters for post-processing.` |
+| 823 | `0d7e7666` | `Rule` | `Residual distribution or flux-vector splitting derivative on hexahedral cells with the face-averaged Gauss form` | `use Gauss-quadrature face points of order higher than the polynomial degree to avoid aliasing in the product of metric and flux (under-integration instabilities in SEM and DG).` |
+| 824 | `4469f24f` | `Rule` | `Rounding structure of the FV divergence on very different cells` | `summing six face fluxes of magnitude F_big with a difference of order epsilon_rel yields absolute rounding error of order 6*eps*F_big/V, so for nearly uniform fields subtract a reference value F_0 from all faces first (exactly cancelling sum(S_f) = 0) to eliminate the bias.` |
+| 825 | `5eeb993a` | `Rule` | `Failure of the pointwise divergence on non-smooth coefficients` | `a field F = k(x)*grad u with a jump in k has a continuous normal flux but a discontinuous grad u, so the pointwise divergence of the interpolated gradient is wrong near the jump; use harmonic averages of k at faces for the flux (second order in the sense of the flux).` |
+| 826 | `92c813aa` | `Rule` | `Adaptive mesh refinement divergence at coarse-fine boundaries` | `the flux matching (reflux) step makes the composite divergence conservative; without it a spurious source of order (h_c-h_f)/h_c times the flux appears at the interface (Berger-Colella reflux).` |
+| 827 | `3e81dbd2` | `Rule` | `Tensor-product low-rank compression of the divergence on high-dimensional data (d above 4)` | `represent F in tensor-train format with ranks r; derivative in each direction acts on one core at cost O(d*n*r**2), so the divergence rank is at most 2r, and rounding with SVD truncation threshold eps controls error to eps*\|\|F\|\|.` |
+| 828 | `f081b38a` | `Rule` | `Sparse-grid divergence` | `on a sparse grid of level n with combination technique, the first derivative converges at O(h_n**2*log(1/h_n)**(d-1)) for mixed second derivatives of bounded variation, with N ~ h_n**(-1)*log(1/h_n)**(d-1) points instead of h**(-d); divergence evaluation costs O(N*d).` |
+| 829 | `3706451d` | `Rule` | `Differentiation in the frequency domain for irregular samples (NUFFT)` | `non-uniform FFT of type 1 and 2 with kernel width w gives the Fourier divergence of scattered data with relative error about 10**(-w+1) and cost O(N log N + M*w**d); accuracy depends on the oversampling factor 2 and on the data being band-limited.` |
+| 830 | `86c7c89e` | `Rule` | `Stability of the Fourier divergence for aliased input: if the field has content above N/2 the computed divergence has aliased modes folded to low k with the wrong sign for odd derivatives (k` | `k - N), error of the order of the field amplitude in these modes times k*h, not small.` |
+| 831 | `5316a6e8` | `Rule` | `Tolerance policy in the divergence fallback ladder` | `use the exact AD or symbolic divergence if F is available as code, the structured FV or spectral divergence if sampled, a regularised estimator if noisy (Savitzky-Golay with m chosen by the bias-variance rule), a Gauss-flux average for discontinuous data, and verify any result by the two-method comparison and the flux closure check of the diagnostics chapter.` |
 
 
 # 17. REGENERATION

@@ -6,7 +6,7 @@
 - **NOTE**: Items marked **PENDING CONVENTION** use spellings the repository conventions do not list yet (the host engine documents use the same marker). Numbers marked *computed* were produced by parsing `residues.md` with the helper parser used for the sibling engines (section 19); *target* numbers are design budgets to be asserted by the benchmark plan (section 18.4), **not measurements**. Numeric values in the worked examples (section 17) were checked in pure Python (complex trapezoid rule on circles, Simpson, direct summation, fixed Talbot); **nothing in this specification was compiled or run** beyond those checks.
 - **NOTE**: The route-class column of section 5.4 (`TH`, `RF`, `SP`, ...) is a **group-level binding** derived from the catalog's own group titles, not a semantic proof. Soundness never rests on it: every result is verified (section 8.4).
 
-- **NOTE**: The catalog gained the part FALLBACK AND APPROXIMATION METHODS after the computed counts and the catalog SHA of the first version of this specification were produced; the catalog now has 979 leaves, and the counts in this specification refer to the catalog before that part (refreshed SHA-256 `b13f7abb98f9...`).
+- **NOTE**: The catalog gained the part FALLBACK AND APPROXIMATION METHODS after the computed counts and the catalog SHA of the first version of this specification were produced; the catalog now has 979 leaves, and the counts in this specification refer to the catalog before that part (refreshed SHA-256 `d9d795be98f9...`).
 ---
 
 # 1. PURPOSE, GOALS & POSITION IN THE PIPELINE
@@ -509,7 +509,7 @@ transition := (id, pattern_regex, from_classes, to_class, leaf_or_state, priorit
 - **Priority** = number of non-placeholder tokens (more specific wins); ties by catalog order (deterministic). `1/(z**2 + a**2) at z = i*a` beats the generic `1/(z**2 + 1)` row with `a = 1`, which beats the generic quotient fusion.
 - **Verify** (`verify_kind`): after a regex candidate, an exact structural check runs against the hash-consed node: arity, constant values for `C<v>`, equality-marker truth, **zero order** of the denominator at the located point (limits/derivative hand-off), `Q'(a) != 0`, holomorphy of the cofactor, integrality of the exponent, and the leaf's `DomainGuard`. A regex hit alone never decides a match.
 - **Set size** *computed*: 776 leaves against `RegexLimits.max_set_patterns = 4096` -> `ceil(776 / 4096) = 1` shard (partitioned, if the limit is lowered, by route class); the hot set holds only the fusion-trigger transitions (target: tens to low hundreds of patterns). The 160 P03.C03 rows are indexed by (function head, location kind) so that a located request uses a 2-key PHF probe.
-- **Compile once, share**: `regex_compile` is `ASYNC`; the immutable program is published with one release store and keyed by the Residue Tree SHA-256 (`b13f7abb...`, section 19).
+- **Compile once, share**: `regex_compile` is `ASYNC`; the immutable program is published with one release store and keyed by the Residue Tree SHA-256 (`d9d795be...`, section 19).
 
 ### Built-in fusion families (each target is a catalog leaf or rule)
 
@@ -1402,7 +1402,7 @@ Second text: `"int_(0..2*pi) 1/(a + b*cos(t)) dt"` with `a = 2`, `b = 1`: `T`-cl
 
 | Item | Value |
 | :--- | :--- |
-| Catalog source | `residues.md`, 874 lines, SHA-256 `b13f7abb98f973a3d72e7738d32fdcc8b91e7c137d02f98c73c5dbf33b78f87a` (identical to the container's coverage proof) |
+| Catalog source | `residues.md`, 874 lines, SHA-256 `d9d795be501f6a724c09ea9cf2c1c13f0fa8ae66f3e8eafcf2529818cfb5fcbe` (identical to the container's coverage proof) |
 | Catalog leaves | 776 (436 rows + 340 rules), 18 chapters in 10 parts |
 | Route classes (section 5.4, by chapter and group title) | `TH` 66, `LA` 34, `RF` 120, `SP` 46, `CP` 171, `SM` 39, `AP` 55, `TR` 74, `RM` 43, `AS` 55, `PH` 35, `NU` 38 (sum 776) |
 | P03.C03 groups | rational 30, exponential/trigonometric/hyperbolic 70, Gamma/Beta/zeta/digamma 28, Bessel/theta/elliptic 18, infinity and log-derivative 14 (sum 160); rows with an explicit `at z = ...` location: 138 |

@@ -116,7 +116,7 @@ $export: {
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `residues.md`, 1104 lines, SHA-256 `b13f7abb98f973a3d72e7738d32fdcc8b91e7c137d02f98c73c5dbf33b78f87a` |
+| Source file | `residues.md`, 1104 lines, SHA-256 `d9d795be501f6a724c09ea9cf2c1c13f0fa8ae66f3e8eafcf2529818cfb5fcbe` |
 | Table rows parsed | 436 |
 | Rule lines parsed | 543 |
 | **Leaves emitted below** | **979** |
@@ -1293,7 +1293,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 925 | `f0edaad2` | `Rule` | `Zeta-regularised and Ramanujan sums of residue series` | `for divergent sums of residues that arise as formal expansions (Casimir energies) sum a_n n**(-s) analytically continued; used with caution and checked by the Abel-Plana subtraction.` |
 | 926 | `75faa511` | `Rule` | `Kramers-Kronig numerics` | `for causal response chi(omega) analytic in the upper half plane, Re chi(omega) = (1/pi) PV integral Im chi(omega')/(omega' - omega) d omega'; evaluated by subtraction of the singularity or Hilbert transform via FFT with O(N log N) cost; endpoint truncation tail needs extrapolation, error O(1/omega_max) unless the tail is modelled (sum rule).` |
 | 927 | `516fc420` | `Rule` | `Principal value quadrature by singularity subtraction` | `PV integral from a to b of f(x)/(x-c) = integral (f(x)-f(c))/(x-c) dx + f(c) ln((b-c)/(c-a)) with the first integral smooth, exact quadrature rules (Gauss-Legendre) converge geometrically for analytic f.` |
-| 928 | `64e5640a` | `Rule` | `Hunter-Okecha PV quadrature (Gauss-Legendre with Legendre function of the second kind)` | `PV integral f(x)/(x-c) ~ sum w_j f(x_j)/(x_j-c) + correction w_0(c) f(c) where w_0 = (2 n+... ) Q_n(c)/P_n'(c) ... (exact for polynomial f of degree 2n); correct where c is not a node, error geometric for analytic f; avoid c near a node (amplified by 1/(x_j - c)).` |
+| 928 | `a46043ac` | `Rule` | `Hunter-Okecha PV quadrature (subtraction form with Gauss-Legendre)` | `PV integral over [-1,1] of f(x)/(x-c) dx = integral of (f(x)-f(c))/(x-c) dx + f(c) ln((1-c)/(1+c)) for -1<c<1; apply the n-point Gauss-Legendre rule to the smooth first term, which is exact when f is a polynomial of degree at most 2n; error geometric in n for analytic f; the difference quotient is evaluated stably as a divided difference when x_j is within about 1e-8 of c, since the cancellation loses digits like eps/\|x_j-c\|.` |
 | 929 | `8424fbcc` | `Rule` | `Hadamard finite-part and higher order poles on the path` | `finite-part integral of f/(x-c)**2 is defined by integration by parts or the Hadamard limit; numerical evaluation by Kolm-Rokhlin or Gauss with analytic subtraction; no principal value exists.` |
 
 
@@ -1313,7 +1313,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 938 | `5e5c69dc` | `Rule` | `Continuous logarithm tracking` | `compute log f along the contour by accumulating Im log(f_(j+1)/f_j) so that the branch is continuous; the step must keep each increment below pi (adaptive), identical to the argument-principle step control.` |
 | 939 | `199ce3ba` | `Rule` | `Residue at a branch point and generalized residue` | `for f = g(z)(z-a)**beta with non-integer beta the contour integral around a is zero (small circle) if Re beta > -1; no residue exists; Puiseux series in (z-a)**(1/q) have coefficient of (z-a)**(-1) as a formal residue only for integer q cases; check by circle integral that is branch-dependent.` |
 | 940 | `cacaf795` | `Rule` | `Contour deformation around cuts` | `when the integrand has cuts along the real axis the contour is pushed to the line with Im z = h and the integral evaluated by trapezoid for strip analytic f with error exp(-2 pi d/h') (Sinc quadrature with step h and strip half-width d gives exp(-2 pi d/h)).` |
-| 941 | `f91bde72` | `Rule` | `Sinc quadrature for line integrals over analytic strips` | `step h with strip half-width d, error O(exp(-2 pi d/h)) plus truncation exp(-alpha N h), nodes N about 2 d... The method is the real-line analogue of the circle trapezoid (see Trapezoid rule in the strip form above).` |
+| 941 | `f91bde72` | `Rule` | `Sinc quadrature for line integrals over analytic strips` | `trapezoid rule h sum_{k=-N..N} f(k h) with strip half-width d and decay \|f(x)\| <= exp(-alpha \|x\|); discretisation error O(exp(-2 pi d/h)) and truncation error O(exp(-alpha N h)); balancing them at h = sqrt(2 pi d/(alpha N)) gives error O(exp(-sqrt(2 pi d alpha N))); this is the real-line analogue of the circle trapezoid rule for periodic integrands; failure mode: a singularity inside the strip fixes d and caps the rate.` |
 
 
 #### P10.C12 Validated Enclosures and Rigorous Residues  (leaves 942..955, 14 leaves)
@@ -1322,7 +1322,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 |---:|:---|:---|:---|:---|
 | | | | **Rules** | |
 | 942 | `ed805828` | `Rule` | `Interval Cauchy residue` | `a_(-1) = (1/(2 pi i)) closed f dz bounded by the trapezoid sum with quadrature error bound plus truncated Laurent coefficient bounds: abs(error) <= 2 M(r) (r/R)**N/(1-(r/R)**N) where M(r) is an interval-arithmetic bound of abs f on the circle.` |
-| 943 | `d9bcf78f` | `Rule` | `Rigorous trapezoid error bound (Petras / Johansson)` | `for f analytic with abs f <= M on an ellipse or strip the error of the N-point rule is at most 2 M (b)/(b**N - 1)... enclosure with ball arithmetic (Arb) integrates f on a path by adaptive Gauss-Legendre with an analytic error bound and returns a ball containing the true integral with certified radius.` |
+| 943 | `d9bcf78f` | `Rule` | `Rigorous trapezoid error bound (Petras / Johansson)` | `for f analytic on the annulus 1/rho < \|z\| < rho with \|f\| <= M, the N-point trapezoid rule on the unit circle approximates the mean of f with error at most 2 M rho**(-N)/(1 - rho**(-N)); ball arithmetic (Arb) integrates f along a path by adaptive Gauss-Legendre with an analytic error bound and returns a ball containing the true integral with certified radius.` |
 | 944 | `6d014972` | `Rule` | `Arb rigorous integration of holomorphic functions (Johansson 2017)` | `adaptive Gauss-Legendre with bisection and an a priori bound using the maximum on an ellipse around each interval; certified 100-digit contour integrals in seconds for functions with hundred-digit accuracy requirement; used to compute residues certified.` |
 | 945 | `d30adcdc` | `Rule` | `Taylor models for the integrand bound` | `M(r) bound by Taylor models of f over a disc panel of the circle, with remainder interval, much tighter (order K**-1) than naive interval evaluation which has overestimation O(width); needed when f is large near cancellation.` |
 | 946 | `daa0bed0` | `Rule` | `Rigorous pole location by interval Newton and Krawczyk` | `for f analytic in a box the Krawczyk operator K(X) = c - Y f(c) + (I - Y f'(X))(X - c) verifies existence and uniqueness of a zero if K(X) is in interior of X; works on complex plane as a 2D real system with complexified interval arithmetic.` |
