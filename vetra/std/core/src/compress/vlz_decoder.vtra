@@ -73,8 +73,10 @@ $fn:"compress_vlz_decode"(&CompLzma m, &[uint8] src, &[uint8] work, &[uint8] dic
     $if (raw > 2147483647) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
     $if (expect_len != 0 && raw != expect_len) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
     $if (raw != 0 && raw // src.len > 1024) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
-    $if (src.len > 3 && src[src.len - 1] == 0 && p < src.len) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-    $if (raw == 0) { $ret 0; }
+    $if (raw == 0) {
+        $if (src.len > 3 && src[src.len - 1] == 0 && p < src.len) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+        $ret 0;
+    }
     dl <- 0;
     $if (did != 0) { dl <- dict.len; }
     $if (dl + raw > work.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
@@ -87,6 +89,8 @@ $fn:"compress_vlz_decode"(&CompLzma m, &[uint8] src, &[uint8] work, &[uint8] dic
     $if (st != 0) { $ret st; }
     st <- compress_lzma_run(m, &rc, work, dl, dl + raw, 0, 0xFFFFFFFF, false, &e);
     $if (st != 0) { $ret st; }
+    # canonical end: a stream ending in a zero byte is valid only when exactly five virtual bytes were read (the encoder strips at most five)
+    $if (src.len > 3 && src[src.len - 1] == 0 && p < src.len && rc.trunc != 5) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
     *out_at <- dl;
     *out_len <- raw;
     $ret 0;

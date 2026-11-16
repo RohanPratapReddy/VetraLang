@@ -196,7 +196,7 @@ VLZ is LZMA proper: **LZ77 matching with an adaptive binary range coder**, with 
 | 0 | 1 | `props` | `u8` | `(pb * 5 + lp) * 9 + lc`; the decoder accepts `lc <= 4`, `lp <= 4`, `lc + lp <= 4`, `pb <= 4`; the reference encoder writes `0x03` (`lc 3, lp 0, pb 0`) for text and `0x00` (`lc 0, lp 0, pb 0`) for binary sections |
 | 1 | `n` | `dict_id` | `ULEB` | `0` none; `1` dictionary 1; `2` dictionary 1 followed by the tier 1 plaintext (Section 9.5) |
 | next | `m` | `raw_len` | `ULEB` | number of output bytes; must equal the section `raw_size` (plain VBF) or `raw_len` of the `DCVM` entry (DCVBF) |
-| next | to the end | `rc` | bytes | range coder bytes, Section 9.3; **the leading zero byte of LZMA is omitted** and **trailing zero bytes are stripped** (the decoder reads `0x00` beyond the end) |
+| next | to the end | `rc` | bytes | range coder bytes, Section 9.3; **the leading zero byte of LZMA is omitted** and **at most 5 trailing zero bytes are stripped** (the decoder reads `0x00` beyond the end) |
 
 A stream of an empty input is the three bytes `props 00 00` and no `rc` bytes (COMPUTED: `03 00 00`).
 
@@ -212,7 +212,7 @@ A stream of an empty input is the three bytes `props 00 00` and no `rc` bytes (C
 
 Decode one bit with probability `p`: `bound = (range >> 11) * p`; if `code < bound` then `range = bound; p += (2048 - p) >> 5; bit = 0` else `code -= bound; range -= bound; p -= p >> 5; bit = 1`; then while `range < 2^24`: `range <<= 8; code = (code << 8) | next_byte` (32-bit). `next_byte` returns the next stored byte, or `0x00` after the end; the decoder fails with `V1.13` if it reads more than **5** such virtual bytes (MEASURED maximum over 3000 random streams: 5). Direct bits (distances): `range >>= 1; if code >= range then code -= range, bit 1 else bit 0`, then normalise.
 
-Encoder: standard carry-propagating `low` (33-bit), `cache`, `cache_size`, `shift_low`; after the last symbol the encoder picks the value `V` in `[low, low + range - 1]` with the **most trailing zero bits**, sets `low = V`, flushes 5 bytes, drops the first output byte (always `0x00`) and strips all trailing `0x00` bytes. The result is canonical: a stored stream whose last byte is `0x00` (and is not empty) is rejected by the canonical check.
+Encoder: standard carry-propagating `low` (33-bit), `cache`, `cache_size`, `shift_low`; after the last symbol the encoder picks the value `V` in `[low, low + range - 1]` with the **most trailing zero bits**, sets `low = V`, flushes 5 bytes, drops the first output byte (always `0x00`) and strips trailing `0x00` bytes, **at most 5** of them (the decoder's virtual-byte allowance; stripping all of them makes the decoder reject the encoder's own output for some inputs, for example the input `31 00 20 00` with `lc 2, lp 2, pb 2`). The result is canonical: a stored stream that is not empty and whose last byte is `0x00` is rejected by the canonical check unless the decoder reads exactly 5 virtual bytes on it (such a stream had more than 5 trailing zero bytes; with fewer virtual bytes one more zero byte could have been stripped). A conforming encoder **verifies its output by decoding it** (round-trip check) before emitting it.
 
 ## 9.4 Model
 
@@ -324,6 +324,7 @@ All with `props 0x03` unless stated; `dict_id 0` unless stated.
 | `abcabcabc` | 9 | `03 00 09 30 99 4d da 66` | 8 |
 | `sum_to NUL n NUL acc NUL i NUL demo_sum.vtra NUL` | 29 | `03 00 1d 39 9e 35 2e 19 09 40 16 a7 f3 d0 df cf a3 07 f9 e7 7b f4 67 ae 96 41 71 94 d2 a6 df a0` | 32 |
 | the same with `dict_id 1` (dictionary 1, 8780 bytes) | 29 | `03 01 1d 89 9b db 0b 64 60 64 f2 b4 5e ac 9b c4 4f a7 62 30 c5 c7 e9 77 28 58 5d f0` | 28 |
+| `31 00 20 00` with `props 0x6e` (`lc 2, lp 2, pb 2`) | 4 | `6e 00 04 18 80 00` (the last byte is kept: 6 trailing zero bytes of the coder output, 5 stripped) | 6 |
 | `FLOW` of `demo_sum` (25 bytes, `props 0x00`) | 25 | `00 00 19 0c 07 44 23 fd b1 d5 7a 58 6a b6 59 06 9d ff fa c9 96 0f 38 27 a6 20` | 26 (larger than raw, so the section stays uncompressed) |
 
 Hand check of the first symbol of the stream for `a`: state 0, `pos 0`, `posState 0`: `isMatch[0]` has probability 1024, `bound = (0xFFFFFFFF >> 11) * 1024 = 0x7FFFFC00`; the bit is 0 (literal), so `range = 0x7FFFFC00` and the probability becomes `1024 + (2048 - 1024 >> 5) = 1056`; the literal context is `prev >> 5 = 0`, probabilities at offset 0 of the literal array, eight bits of `0x61` are coded most significant first with the bit-tree index `m`. A decoder test must reproduce the table above.

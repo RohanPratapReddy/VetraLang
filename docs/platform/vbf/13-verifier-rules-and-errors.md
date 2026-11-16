@@ -81,7 +81,7 @@ The `canonical` rows are enforced in the same checks when the level is canonical
 | V1.10 | compression bits reserved (3 to 7) or without the matching feature (`ZSTD` for 1, `VLZ` for 2); `raw_size` inconsistent; ratio above 1024; decompression exceeded `raw_size` or ended short | changed |
 | V1.11 | `core_hash` mismatch | |
 | V1.12 | `full_hash` mismatch | |
-| V1.13 | **VLZ stream malformed**: `props` outside the accepted set, unknown `dict_id` (any `dict_id` other than 0 in a plain VBF section), `raw_len` differing from the section `raw_size`, more than 5 virtual bytes read past the end, a distance beyond the history, a match beyond `raw_len`, ratio above 1024, a stored stream whose last byte is `0x00` | new |
+| V1.13 | **VLZ stream malformed**: `props` outside the accepted set, unknown `dict_id` (any `dict_id` other than 0 in a plain VBF section), `raw_len` differing from the section `raw_size`, more than 5 virtual bytes read past the end, a distance beyond the history, a match beyond `raw_len`, ratio above 1024, a stored stream whose last byte is `0x00` unless the decoder reads exactly 5 virtual bytes on it | new |
 | V1.14 | **table arithmetic**: `96 + table_length + sum(stored_size)` differs from `file_size` | new |
 
 ## 4.2 `ident`, `types`, `consts`, `decl`, `target`

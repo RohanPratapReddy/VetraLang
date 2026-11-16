@@ -42,7 +42,7 @@
 | E9 | no duplicate entries in any pool or table (types are structurally unique except `NOMINAL` structs; constants and blobs distinct) |
 | E10 | memory order `consume` is written as `acquire` |
 | E11 | float constants and NaN payloads are written bit for bit as given; no NaN is replaced by a canonical NaN |
-| E12 | a compressed section's stored bytes are not part of identity (leaf hashes use the raw payload); the stored bytes are **reproducible** because the VLZ reference encoder fixes them byte for byte (Section 8); a section is stored compressed only when that is smaller than raw, and a stored VLZ stream never ends in a `0x00` byte (check `V2-07`) |
+| E12 | a compressed section's stored bytes are not part of identity (leaf hashes use the raw payload); the stored bytes are **reproducible** because the VLZ reference encoder fixes them byte for byte (Section 8); a section is stored compressed only when that is smaller than raw, and a stored VLZ stream ends in a `0x00` byte only when the decoder reads exactly 5 virtual bytes on it (check `V1.13`) |
 | E13 | block order is the canonical reverse postorder of [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) Section 7; value numbers follow layout order |
 | E14 | an unreachable block, an unreferenced entity, type, constant or data blob, and a **dead pure instruction** (one whose result is unused; division, `load`, `bounds`, `trap.if` and calls are not pure) are not present |
 | E15 | retired: the first-draft block flag bits (`COLD`, `LOOP_HEAD`) do not exist; `PAD` is derived from `invoke`, `COLD` is a hint in `PROF`, `LOOP_HEAD` is dropped |
