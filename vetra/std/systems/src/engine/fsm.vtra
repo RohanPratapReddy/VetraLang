@@ -1,0 +1,36 @@
+$lang: 1;
+# fsm.vtra : lifecycle model of $std::engine as data: state ids, event ids, transition function (guards are the caller's).
+# engine_fsm_next(state, event) -> next state id, or FSM_NONE (255) when the pair has no transition.
+
+$const: uint64 ENGINE_ST_VPU_RESET <- 0;
+$const: uint64 ENGINE_ST_VPU_FETCHING <- 1;
+$const: uint64 ENGINE_ST_VPU_DECODING <- 2;
+$const: uint64 ENGINE_ST_VPU_EXECUTING <- 3;
+$const: uint64 ENGINE_ST_VPU_JIT_COMPILING <- 4;
+$const: uint64 ENGINE_ST_VPU_TRAP_HALT <- 5;
+$const: uint64 ENGINE_EV_START_EXECUTION <- 0;
+$const: uint64 ENGINE_EV_INSTRUCTION_AVAILABLE <- 1;
+$const: uint64 ENGINE_EV_OPCODE_VALID <- 2;
+$const: uint64 ENGINE_EV_OPCODE_INVALID <- 3;
+$const: uint64 ENGINE_EV_MORE_INSTRUCTIONS <- 4;
+$const: uint64 ENGINE_EV_HOT_LOOP_DETECTED <- 5;
+$const: uint64 ENGINE_EV_JIT_INSTALLED <- 6;
+$const: uint64 ENGINE_EV_TRAP_OR_HALT <- 7;
+$const: uint64 ENGINE_EV_RESET <- 8;
+$const: uint64 ENGINE_FSM_NONE <- 255;
+$const: uint64 ENGINE_FSM_STATES <- 6;
+$const: uint64 ENGINE_FSM_EVENTS <- 9;
+
+$fn:"engine_fsm_next"(uint64 state, uint64 event) -> uint64 {
+    $if (state == ENGINE_ST_VPU_RESET && event == ENGINE_EV_START_EXECUTION) { $ret ENGINE_ST_VPU_FETCHING; }
+    $if (state == ENGINE_ST_VPU_FETCHING && event == ENGINE_EV_INSTRUCTION_AVAILABLE) { $ret ENGINE_ST_VPU_DECODING; }
+    $if (state == ENGINE_ST_VPU_DECODING && event == ENGINE_EV_OPCODE_VALID) { $ret ENGINE_ST_VPU_EXECUTING; }
+    $if (state == ENGINE_ST_VPU_DECODING && event == ENGINE_EV_OPCODE_INVALID) { $ret ENGINE_ST_VPU_TRAP_HALT; }
+    $if (state == ENGINE_ST_VPU_EXECUTING && event == ENGINE_EV_MORE_INSTRUCTIONS) { $ret ENGINE_ST_VPU_FETCHING; }
+    $if (state == ENGINE_ST_VPU_EXECUTING && event == ENGINE_EV_HOT_LOOP_DETECTED) { $ret ENGINE_ST_VPU_JIT_COMPILING; }
+    $if (state == ENGINE_ST_VPU_JIT_COMPILING && event == ENGINE_EV_JIT_INSTALLED) { $ret ENGINE_ST_VPU_EXECUTING; }
+    $if (state == ENGINE_ST_VPU_EXECUTING && event == ENGINE_EV_TRAP_OR_HALT) { $ret ENGINE_ST_VPU_TRAP_HALT; }
+    $if (state == ENGINE_ST_VPU_TRAP_HALT && event == ENGINE_EV_RESET) { $ret ENGINE_ST_VPU_RESET; }
+    $ret ENGINE_FSM_NONE;
+}
+$fn:"engine_fsm_edges"() -> uint64 { $ret 9; }

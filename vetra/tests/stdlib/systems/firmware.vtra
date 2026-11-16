@@ -1,0 +1,27 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $stdlib::firmware;
+$buf[uint8:64] tab;
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: uint64 s <- 0;
+    tk_init();
+    $while (i < 64) { tab[i] <- 0; i += 1; }
+    tab[0] <- 'F'; tab[1] <- 'A'; tab[2] <- 'C'; tab[3] <- 'P'; tab[4] <- 40; tab[10] <- 7;
+    i <- 0; s <- 0;
+    $while (i < 40) { s <- s + (tab[i] as uint64); i += 1; }
+    tab[9] <- ((256 - (s & 0xFF)) & 0xFF) as uint8;
+    tk_i64(firmware_acpi_header_check(tab[0:64])); tk_str(" "); tk_u64(firmware_acpi_payload_len(tab[0:64])); tk_nl();
+    tab[20] <- 1;
+    tk_i64(firmware_acpi_header_check(tab[0:64])); tk_nl();
+    tk_hex(firmware_fourcc('F', 'A', 'C', 'P'), 8); tk_nl();
+    tk_check("overlap", firmware_region_overlaps(0x1000, 0x1000, 0x1800, 0x100) && !firmware_region_overlaps(0x1000, 0x1000, 0x2000, 0x100));
+    tk_u64(firmware_usable_pages(0x1100, 0x3000, FW_MEM_USABLE, 0x1000)); tk_nl();
+    tk_hex(firmware_pm1_control(5), 4); tk_nl();
+    tk_check("sleep", firmware_sleep_allowed(0, 3) && !firmware_sleep_allowed(3, 4));
+    tk_u64(firmware_digest_len(11)); tk_nl();
+    tk_str(firmware_error_message(10260)); tk_nl();
+    tk_check("fatal", firmware_error_is_fatal(10271) && !firmware_error_is_fatal(10262));
+    tk_u64(firmware_fsm_edges()); tk_nl();
+    tk_i64(secure_boot_state(0, 0)); tk_nl();
+    $ret tk_finish();
+}

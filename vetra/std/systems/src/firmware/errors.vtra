@@ -1,0 +1,55 @@
+$lang: 1;
+# errors.vtra : typed error codes of $std::firmware (band E10260..E10279), messages and classification.
+
+$const: int64 ERR_FW_INVALID_BOOT_MAGIC <- 10260;
+$const: int64 ERR_FW_RSDP_NOT_FOUND <- 10261;
+$const: int64 ERR_FW_ACPI_CHECKSUM_INVALID <- 10262;
+$const: int64 ERR_FW_ACPI_TABLE_MISSING <- 10263;
+$const: int64 ERR_FW_SLEEP_STATE_UNSUPPORTED <- 10264;
+$const: int64 ERR_FW_WATCHDOG_INIT_FAILED <- 10265;
+$const: int64 ERR_FW_TPM_LOCALITY_BUSY <- 10266;
+$const: int64 ERR_FW_TPM_PCR_EXTEND_FAILED <- 10267;
+$const: int64 ERR_FW_UEFI_VAR_NOT_FOUND <- 10268;
+$const: int64 ERR_FW_UEFI_VAR_AUTH_FAILED <- 10269;
+$const: int64 ERR_FW_SMBIOS_INVALID <- 10270;
+$const: int64 ERR_FW_MEMORY_MAP_INVALID <- 10271;
+$const: int64 ERR_FW_WATCHDOG_LOCKED <- 10272;
+$const: int64 ERR_FW_TPM_NOT_PRESENT <- 10273;
+$const: int64 ERR_FW_TPM_EVENT_LOG_CORRUPT <- 10274;
+$const: int64 ERR_FW_CPPC_UNSUPPORTED <- 10275;
+$const: int64 ERR_FW_THERMAL_ZONE_MISSING <- 10276;
+$const: int64 ERR_FW_NOT_SUPPORTED <- 10277;
+$const: int64 ERR_FW_UEFI_STATUS <- 10278;
+$const: int64 ERR_FW_INVALID_ARGUMENT <- 10279;
+
+$fn:"firmware_error_message"(int64 code) -> str {
+    $switch (code) {
+        $case 10260: { $ret "ERR_FW_INVALID_BOOT_MAGIC"; }
+        $case 10261: { $ret "ERR_FW_RSDP_NOT_FOUND"; }
+        $case 10262: { $ret "ERR_FW_ACPI_CHECKSUM_INVALID"; }
+        $case 10263: { $ret "ERR_FW_ACPI_TABLE_MISSING"; }
+        $case 10264: { $ret "ERR_FW_SLEEP_STATE_UNSUPPORTED"; }
+        $case 10265: { $ret "ERR_FW_WATCHDOG_INIT_FAILED"; }
+        $case 10266: { $ret "ERR_FW_TPM_LOCALITY_BUSY"; }
+        $case 10267: { $ret "ERR_FW_TPM_PCR_EXTEND_FAILED"; }
+        $case 10268: { $ret "ERR_FW_UEFI_VAR_NOT_FOUND"; }
+        $case 10269: { $ret "ERR_FW_UEFI_VAR_AUTH_FAILED"; }
+        $case 10270: { $ret "ERR_FW_SMBIOS_INVALID"; }
+        $case 10271: { $ret "ERR_FW_MEMORY_MAP_INVALID"; }
+        $case 10272: { $ret "ERR_FW_WATCHDOG_LOCKED"; }
+        $case 10273: { $ret "ERR_FW_TPM_NOT_PRESENT"; }
+        $case 10274: { $ret "ERR_FW_TPM_EVENT_LOG_CORRUPT"; }
+        $case 10275: { $ret "ERR_FW_CPPC_UNSUPPORTED"; }
+        $case 10276: { $ret "ERR_FW_THERMAL_ZONE_MISSING"; }
+        $case 10277: { $ret "ERR_FW_NOT_SUPPORTED"; }
+        $case 10278: { $ret "ERR_FW_UEFI_STATUS"; }
+        $case 10279: { $ret "ERR_FW_INVALID_ARGUMENT"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+$fn:"firmware_error_known"(int64 code) -> bool { $ret firmware_error_message(code) != ""; }
+
+$fn:"firmware_error_is_fatal"(int64 code) -> bool {
+    $ret code == ERR_FW_INVALID_BOOT_MAGIC || code == ERR_FW_MEMORY_MAP_INVALID || code == ERR_FW_WATCHDOG_INIT_FAILED;
+}

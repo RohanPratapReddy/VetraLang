@@ -1,0 +1,17 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::devtools;
+$buf[uint64:4] ef; $buf[uint64:4] et; $buf[uint64:4] ord;
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: uint64 i <- 0;
+    tk_init();
+    tk_hex(devtools_content_key("a"), 16); tk_nl();
+    tk_i64(devtools_debounce_due(100, 150, 50) as int64); tk_i64(devtools_debounce_due(100, 149, 50) as int64); tk_nl();
+    ef[0] <- 2; et[0] <- 0; ef[1] <- 0; et[1] <- 1; ef[2] <- 1; et[2] <- 3;
+    st <- devtools_build_order(ef[0:3], et[0:3], 4, ord[0:4]); tk_i64(st);
+    $while (i < 4) { tk_str(" "); tk_u64(ord[i]); i += 1; }
+    tk_nl();
+    ef[3] <- 3; et[3] <- 2;
+    st <- devtools_build_order(ef[0:4], et[0:4], 4, ord[0:4]); tk_i64(st); tk_str(" "); tk_i64(devtools_watch_start("/")); tk_nl();
+    $ret tk_finish();
+}

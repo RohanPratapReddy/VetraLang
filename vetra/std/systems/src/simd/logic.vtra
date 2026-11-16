@@ -1,0 +1,140 @@
+$lang: 1;
+# logic.vtra : pure logic of $std::simd: lane geometry, tails and chunking, masks, scalar lane ops, ISA width table (doc sections 2 to 11).
+$import: ./errors;
+
+$const: uint64 SIMD_ISA_SSE_TWO <- 1;
+$const: uint64 SIMD_ISA_AVX_TWO <- 2;
+$const: uint64 SIMD_ISA_AVX_FIVE_TWELVE <- 4;
+$const: uint64 SIMD_ISA_NEON <- 8;
+$const: uint64 SIMD_ISA_SVE <- 16;
+$const: uint64 SIMD_ISA_RVV <- 32;
+$const: uint64 SIMD_ELEM_I8 <- 8;
+$const: uint64 SIMD_ELEM_I16 <- 16;
+$const: uint64 SIMD_ELEM_I32 <- 32;
+$const: uint64 SIMD_ELEM_I64 <- 64;
+
+$fn:"simd_lanes"(uint64 vector_bits, uint64 elem_bits) -> uint64 {
+    $if (elem_bits == 0) { $ret 0; }
+    $ret vector_bits // elem_bits;
+}
+$fn:"simd_is_power_of_two"(uint64 n) -> bool { $ret n != 0 && (n & (n - 1)) == 0; }
+$fn:"simd_lane_check"(uint64 lane, uint64 lanes) -> int64 {
+    $if (lane >= lanes) { $ret ERR_SIMD_LANE_INDEX_OUT_OF_RANGE; }
+    $ret 0;
+}
+$fn:"simd_align_check"(uint64 addr, uint64 align) -> int64 {
+    $if (!simd_is_power_of_two(align)) { $ret ERR_SIMD_NOT_POWER_OF_TWO; }
+    $if ((addr & (align - 1)) != 0) { $ret ERR_SIMD_MISALIGNED; }
+    $ret 0;
+}
+$fn:"simd_length_check"(uint64 src_len, uint64 dst_len) -> int64 {
+    $if (src_len != dst_len) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $ret 0;
+}
+# the widest vector of an ISA feature mask in bits (scalable ISAs report their minimum)
+$fn:"simd_preferred_width"(uint64 features) -> uint64 {
+    $if ((features & SIMD_ISA_AVX_FIVE_TWELVE) != 0) { $ret 512; }
+    $if ((features & SIMD_ISA_AVX_TWO) != 0) { $ret 256; }
+    $if ((features & (SIMD_ISA_SSE_TWO | SIMD_ISA_NEON | SIMD_ISA_SVE | SIMD_ISA_RVV)) != 0) { $ret 128; }
+    $ret 0;
+}
+$fn:"simd_feature_supported"(uint64 features, uint64 wanted) -> int64 {
+    $if ((features & wanted) != wanted) { $ret ERR_SIMD_FEATURE_UNSUPPORTED; }
+    $ret 0;
+}
+# tails: n elements in vectors of `lanes`
+$fn:"simd_full_chunks"(uint64 n, uint64 lanes) -> uint64 {
+    $if (lanes == 0) { $ret 0; }
+    $ret n // lanes;
+}
+$fn:"simd_tail_len"(uint64 n, uint64 lanes) -> uint64 {
+    $if (lanes == 0) { $ret n; }
+    $ret n % lanes;
+}
+# mask with the low `count` lane bits set (lanes up to 64)
+$fn:"simd_tail_mask"(uint64 count) -> uint64 {
+    $if (count >= 64) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret (1 <&s count) - 1;
+}
+# peeling: elements to process scalar before the address reaches vector alignment
+$fn:"simd_peel_count"(uint64 addr, uint64 align_bytes, uint64 elem_bytes) -> uint64 {
+    $var: uint64 mis <- addr & (align_bytes - 1);
+    $if (mis == 0 || elem_bytes == 0) { $ret 0; }
+    $ret (align_bytes - mis) // elem_bytes;
+}
+$fn:"simd_mask_popcount"(uint64 m) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 w <- m;
+    $while (w != 0) { w <- w & (w - 1); n += 1; }
+    $ret n;
+}
+$fn:"simd_mask_first"(uint64 m) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 64) {
+        $if (((m >&s i) & 1) == 1) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+# lane arithmetic on bytes and words (scalar reference of the vector ops)
+$fn:"simd_sat_add_u8"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 s <- (a & 0xFF) + (b & 0xFF);
+    $if (s > 255) { $ret 255; }
+    $ret s;
+}
+$fn:"simd_sat_sub_u8"(uint64 a, uint64 b) -> uint64 {
+    $if ((a & 0xFF) < (b & 0xFF)) { $ret 0; }
+    $ret (a & 0xFF) - (b & 0xFF);
+}
+$fn:"simd_wrap_add"(uint64 a, uint64 b, uint64 elem_bits) -> uint64 {
+    $if (elem_bits >= 64) { $ret a + b; }
+    $ret (a + b) & ((1 <&s elem_bits) - 1);
+}
+$fn:"simd_abs_diff"(uint64 a, uint64 b) -> uint64 {
+    $if (a >= b) { $ret a - b; }
+    $ret b - a;
+}
+# bitwise blend: bits of the mask choose a, others b
+$fn:"vector_blend"(uint64 mask, uint64 a, uint64 b) -> uint64 { $ret (a & mask) | (b & (mask ^ 0xFFFFFFFFFFFFFFFF)); }
+# permute: lane i of the result is lane idx[i] of src (byte table), an index past the table gives 0
+$fn:"vector_permute"(&[uint8] src, &[uint8] idx, &[uint8] dst) -> int64 {
+    $var: uint64 i <- 0;
+    $if (dst.len != idx.len) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < idx.len) {
+        $if ((idx[i] as uint64) >= src.len) { dst[i] <- 0; } $else { dst[i] <- src[idx[i] as uint64]; }
+        i += 1;
+    }
+    $ret 0;
+}
+# byte search (the scalar form of memchr_u8x32): index of the first match or -1
+$fn:"memchr_u8x32"(&[uint8] s, uint64 byte) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        $if ((s[i] as uint64) == byte) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+$fn:"simd_reduce_sum_u8"(&[uint8] s) -> uint64 {
+    $var: uint64 t <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.len) { t <- t + (s[i] as uint64); i += 1; }
+    $ret t;
+}
+$fn:"simd_dot_u8"(&[uint8] a, &[uint8] b, &uint64 out) -> int64 {
+    $var: uint64 t <- 0;
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < a.len) { t <- t + (a[i] as uint64) * (b[i] as uint64); i += 1; }
+    *out <- t;
+    $ret 0;
+}
+# scalable vectors: vector length in bits must be a multiple of 128 and a power of two times 128
+$fn:"simd_vl_check"(uint64 bits) -> int64 {
+    $if (bits < 128 || bits % 128 != 0 || bits > 2048) { $ret ERR_SIMD_SCALABLE_VL_UNSUPPORTED; }
+    $ret 0;
+}
+$fn:"simd_vl_lanes_for"(uint64 remaining, uint64 vl_lanes) -> uint64 {
+    $if (remaining < vl_lanes) { $ret remaining; }
+    $ret vl_lanes;
+}

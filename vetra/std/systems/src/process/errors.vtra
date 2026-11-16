@@ -1,0 +1,75 @@
+$lang: 1;
+# errors.vtra : typed error codes of $std::process (band E10101..E10130), messages and classification.
+
+$const: int64 ERR_PROC_BINARY_NOT_FOUND <- 10101;
+$const: int64 ERR_PROC_PERMISSION_DENIED <- 10102;
+$const: int64 ERR_PROC_SPAWN_FAILED <- 10103;
+$const: int64 ERR_PROC_WAIT_TIMEOUT <- 10104;
+$const: int64 ERR_PROC_PIPE_BROKEN <- 10105;
+$const: int64 ERR_PROC_SHM_EXISTS <- 10106;
+$const: int64 ERR_PROC_SHM_NOT_FOUND <- 10107;
+$const: int64 ERR_PROC_SHM_FULL <- 10108;
+$const: int64 ERR_PROC_SOCKET_BIND_FAILED <- 10109;
+$const: int64 ERR_PROC_INVALID_AFFINITY_MASK <- 10110;
+$const: int64 ERR_PROC_RESOURCE_LIMIT_DENIED <- 10111;
+$const: int64 ERR_PROC_NOT_SUPPORTED <- 10112;
+$const: int64 ERR_PROC_INVALID_ARGUMENT <- 10113;
+$const: int64 ERR_PROC_ALREADY_WAITED <- 10114;
+$const: int64 ERR_PROC_NO_SUCH_PROCESS <- 10115;
+$const: int64 ERR_PROC_SIGNAL_INVALID <- 10116;
+$const: int64 ERR_PROC_SHM_SIZE_MISMATCH <- 10117;
+$const: int64 ERR_PROC_SHM_CLOSED <- 10118;
+$const: int64 ERR_PROC_SOCKET_CONNECT_REFUSED <- 10119;
+$const: int64 ERR_PROC_SOCKET_PEER_CLOSED <- 10120;
+$const: int64 ERR_PROC_FD_PASS_FAILED <- 10121;
+$const: int64 ERR_PROC_SANDBOX_DENIED <- 10122;
+$const: int64 ERR_PROC_NUMA_UNAVAILABLE <- 10123;
+$const: int64 ERR_PROC_CANCELLED <- 10124;
+$const: int64 ERR_PROC_EXEC_FORMAT <- 10125;
+$const: int64 ERR_PROC_LIMIT_EXCEEDED <- 10126;
+$const: int64 ERR_PROC_ENV_INVALID <- 10127;
+$const: int64 ERR_PROC_INTERRUPTED <- 10128;
+$const: int64 ERR_PROC_NO_SUCH_THREAD <- 10129;
+$const: int64 ERR_PROC_IO_ERRNO <- 10130;
+
+$fn:"process_error_message"(int64 code) -> str {
+    $switch (code) {
+        $case 10101: { $ret "ERR_PROC_BINARY_NOT_FOUND"; }
+        $case 10102: { $ret "ERR_PROC_PERMISSION_DENIED"; }
+        $case 10103: { $ret "ERR_PROC_SPAWN_FAILED"; }
+        $case 10104: { $ret "ERR_PROC_WAIT_TIMEOUT"; }
+        $case 10105: { $ret "ERR_PROC_PIPE_BROKEN"; }
+        $case 10106: { $ret "ERR_PROC_SHM_EXISTS"; }
+        $case 10107: { $ret "ERR_PROC_SHM_NOT_FOUND"; }
+        $case 10108: { $ret "ERR_PROC_SHM_FULL"; }
+        $case 10109: { $ret "ERR_PROC_SOCKET_BIND_FAILED"; }
+        $case 10110: { $ret "ERR_PROC_INVALID_AFFINITY_MASK"; }
+        $case 10111: { $ret "ERR_PROC_RESOURCE_LIMIT_DENIED"; }
+        $case 10112: { $ret "ERR_PROC_NOT_SUPPORTED"; }
+        $case 10113: { $ret "ERR_PROC_INVALID_ARGUMENT"; }
+        $case 10114: { $ret "ERR_PROC_ALREADY_WAITED"; }
+        $case 10115: { $ret "ERR_PROC_NO_SUCH_PROCESS"; }
+        $case 10116: { $ret "ERR_PROC_SIGNAL_INVALID"; }
+        $case 10117: { $ret "ERR_PROC_SHM_SIZE_MISMATCH"; }
+        $case 10118: { $ret "ERR_PROC_SHM_CLOSED"; }
+        $case 10119: { $ret "ERR_PROC_SOCKET_CONNECT_REFUSED"; }
+        $case 10120: { $ret "ERR_PROC_SOCKET_PEER_CLOSED"; }
+        $case 10121: { $ret "ERR_PROC_FD_PASS_FAILED"; }
+        $case 10122: { $ret "ERR_PROC_SANDBOX_DENIED"; }
+        $case 10123: { $ret "ERR_PROC_NUMA_UNAVAILABLE"; }
+        $case 10124: { $ret "ERR_PROC_CANCELLED"; }
+        $case 10125: { $ret "ERR_PROC_EXEC_FORMAT"; }
+        $case 10126: { $ret "ERR_PROC_LIMIT_EXCEEDED"; }
+        $case 10127: { $ret "ERR_PROC_ENV_INVALID"; }
+        $case 10128: { $ret "ERR_PROC_INTERRUPTED"; }
+        $case 10129: { $ret "ERR_PROC_NO_SUCH_THREAD"; }
+        $case 10130: { $ret "ERR_PROC_IO_ERRNO"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+$fn:"process_error_known"(int64 code) -> bool { $ret process_error_message(code) != ""; }
+
+$fn:"process_error_is_retryable"(int64 code) -> bool {
+    $ret code == ERR_PROC_LIMIT_EXCEEDED || code == ERR_PROC_INTERRUPTED || code == ERR_PROC_SHM_FULL || code == ERR_PROC_SOCKET_CONNECT_REFUSED;
+}

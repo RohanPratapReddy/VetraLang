@@ -1,0 +1,13 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::devtools_sysdev;
+$buf[uint64:4] f; $buf[uint64:4] t;
+$fn:"main"() -> int64 {
+    tk_init();
+    f[0] <- 0; t[0] <- 1; f[1] <- 1; t[1] <- 2;
+    tk_i64(sysdev_lockdep_check(f[0:2], t[0:2], 3)); tk_str(" ");
+    f[2] <- 2; t[2] <- 0; tk_i64(sysdev_lockdep_check(f[0:3], t[0:3], 3)); tk_nl();
+    tk_u64(sysdev_pt_index(2097152 + 4096 * 3, 1)); tk_str(" "); tk_u64(sysdev_pt_index(2097152 + 4096 * 3, 2)); tk_nl();
+    tk_i64(sysdev_pte_audit(3)); tk_str(" "); tk_i64(sysdev_pte_audit(9223372036854775811)); tk_str(" "); tk_i64(sysdev_pte_audit(1)); tk_str(" "); tk_i64(sysdev_qemu_run("k", "m")); tk_nl();
+    $ret tk_finish();
+}

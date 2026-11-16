@@ -1,0 +1,22 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $stdlib::interrupts;
+$fn:"main"() -> int64 {
+    $var: uint64 c <- 0; $var: uint64 id <- 0; $var: uint64 cpu <- 0;
+    tk_init();
+    decode_isr_vector(encode_isr_vector(5, 0x1234), &c, &id);
+    tk_u64(c); tk_str(" "); tk_hex(id, 5); tk_nl();
+    tk_check("errcode", vector_has_cpu_error_code(INTR_ARCH_X86, 14) && !vector_has_cpu_error_code(INTR_ARCH_X86, 3) && !vector_has_cpu_error_code(INTR_ARCH_RISCV, 14));
+    tk_str(vector_name(INTR_ARCH_X86, 14)); tk_str(" "); tk_str(vector_name(INTR_ARCH_X86, 2)); tk_nl();
+    tk_check("riscv", riscv_cause_is_interrupt(0x8000000000000005) && riscv_cause_code(0x8000000000000005) == 5);
+    tk_i64(nvic_irq_of(20, &c)); tk_str(" "); tk_u64(c); tk_str(" "); tk_i64(nvic_irq_of(3, &c)); tk_nl();
+    tk_check("preempt", intr_can_preempt(3, 4) && !intr_can_preempt(4, 4));
+    tk_check("coalesce", intr_coalesce_fire(8, 8, 0, 1, 100) && intr_coalesce_fire(1, 8, 0, 100, 100) && !intr_coalesce_fire(1, 8, 0, 10, 100));
+    tk_u64(intr_ring_lost(110, 0, 100)); tk_nl();
+    tk_i64(intr_affinity_first(0x28, &cpu)); tk_str(" "); tk_u64(cpu); tk_nl();
+    tk_hex(intr_msi_address(3), 8); tk_nl();
+    tk_str(interrupts_error_message(8243)); tk_nl();
+    tk_u64(interrupts_fsm_edges()); tk_nl();
+    tk_i64(irq_wait(0, 0)); tk_nl();
+    $ret tk_finish();
+}

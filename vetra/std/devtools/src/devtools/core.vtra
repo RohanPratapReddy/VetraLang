@@ -1,0 +1,39 @@
+$lang: 1;
+# core.vtra : pure logic of the shared core (doc sections 2.1, 5).
+$import: ./errors;
+
+# FNV-1a over bytes: the content key of the build graph in this subset (the document names a cryptographic digest; see GAPS.md)
+$fn:"devtools_content_key"(&[uint8] data) -> uint64 {
+    $var: uint64 h <- 14695981039346656037; $var: uint64 i <- 0;
+    $while (i < data.len) { h <- (h ^ (data[i] as uint64)) * 1099511628211; i += 1; }
+    $ret h;
+}
+
+# true when the quiet period has elapsed since the last event (times in the same unit)
+$fn:"devtools_debounce_due"(uint64 last_event, uint64 now, uint64 quiet) -> bool { $ret now >= last_event + quiet; }
+
+# Topological order of a build graph with up to 32 nodes. Edge k means node from[k] must run before node to[k].
+# Writes the order into out (length >= nodes) and returns 0, or ERR_DEVTOOLS_BUILD_GRAPH_CYCLE; ERR_DEVTOOLS_SPAN_INVALID when nodes > 32 or an id is out of range.
+$fn:"devtools_build_order"(&[uint64] from, &[uint64] to, uint64 nodes, &[uint64] out) -> int64 {
+    $var: Arr[uint64:32] indeg; $var: Arr[uint64:32] done;
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 n <- 0;
+    $if (nodes > 32 || out.len < nodes || from.len != to.len) { $ret ERR_DEVTOOLS_SPAN_INVALID; }
+    $while (i < 32) { indeg[i] <- 0; done[i] <- 0; i += 1; }
+    $while (k < from.len) {
+        $if (from[k] >= nodes || to[k] >= nodes) { $ret ERR_DEVTOOLS_SPAN_INVALID; }
+        indeg[to[k]] += 1; k += 1;
+    }
+    $while (n < nodes) {
+        $var: uint64 pick <- 99;
+        i <- 0;
+        $while (i < nodes) {
+            $if (done[i] == 0 && indeg[i] == 0) { pick <- i; $break; }
+            i += 1;
+        }
+        $if (pick == 99) { $ret ERR_DEVTOOLS_BUILD_GRAPH_CYCLE; }
+        done[pick] <- 1; out[n] <- pick; n += 1;
+        k <- 0;
+        $while (k < from.len) { $if (from[k] == pick) { indeg[to[k]] -= 1; } k += 1; }
+    }
+    $ret 0;
+}

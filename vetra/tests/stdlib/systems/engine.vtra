@@ -1,0 +1,19 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $stdlib::engine;
+$fn:"main"() -> int64 {
+    $var: uint64 r <- 0; $var: uint64 f <- 0;
+    tk_init();
+    f <- engine_alu_add(0xFFFFFFFFFFFFFFFF, 1, &r); tk_u64(r); tk_str(" "); tk_u64(f); tk_nl();
+    f <- engine_alu_add(0x7FFFFFFFFFFFFFFF, 1, &r); tk_hex(r, 16); tk_str(" "); tk_u64(f); tk_nl();
+    f <- engine_alu_sub(3, 5, &r); tk_hex(r, 16); tk_str(" "); tk_u64(f); tk_nl();
+    tk_i64(engine_reg_check(31)); tk_str(" "); tk_i64(engine_reg_check(32)); tk_nl();
+    tk_i64(engine_div_check(0)); tk_str(" "); tk_i64(engine_wx_check(6)); tk_str(" "); tk_i64(engine_wx_check(5)); tk_nl();
+    tk_i64(engine_cycle_charge(90, 20, 100, &r)); tk_str(" "); tk_u64(r); tk_nl();
+    tk_u64(engine_tier_for(5, 10, 100)); tk_u64(engine_tier_for(10, 10, 100)); tk_u64(engine_tier_for(500, 10, 100)); tk_nl();
+    tk_str(engine_error_message(10372)); tk_nl();
+    tk_check("recoverable", engine_error_is_recoverable(10372) && !engine_error_is_recoverable(10364));
+    tk_u64(engine_fsm_edges()); tk_nl();
+    tk_i64(virtual_processor_reset(0, 0)); tk_nl();
+    $ret tk_finish();
+}

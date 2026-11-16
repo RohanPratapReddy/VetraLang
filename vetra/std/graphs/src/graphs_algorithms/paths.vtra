@@ -1,0 +1,163 @@
+$lang: 1;
+# paths.vtra : shortest paths with int64 weights; w is parallel to cols. dist uses GALGO_INF for unreachable, parent -1 for none.
+#   dijkstra_sssp(n, off, cols, w, s, dist, parent, done) -> int64     0, ERR_GALGO_NEGATIVE_WEIGHT_EDGE or E_GRAPH_NODE_NOT_FOUND (O(V^2))
+#   bellman_ford(n, off, cols, w, s, dist, parent) -> int64            0 or E_GRAPH_NEGATIVE_CYCLE (also spfa_shortest_paths)
+#   negative_edge_cycle(n, off, cols, w, dist) -> bool                 whole graph check (all distances start at 0)
+#   floyd_warshall(n, d) -> int64                                      d is an n*n matrix (GALGO_INF for no arc, 0 diagonal); 0 or E_GRAPH_NEGATIVE_CYCLE
+#   path_extract(parent, s, t, out) -> int64                           vertices s .. t in order, or E_GRAPH_NO_PATH
+#   dag_longest_path(n, off, cols, w, order, dist, indeg) -> int64     longest path weight over a DAG (or ERR_GALGO_NOT_DAG as negative via status in out count)
+#   zero_one_bfs(n, off, cols, w, s, dist, parent, done) -> int64      weights in {0,1}: dijkstra result
+$import: $sg::graph_tree;
+$import: ./errors;
+
+$fn:"dijkstra_sssp"(int64 n, &[int64] off, &[int64] cols, &[int64] w, int64 s, &[int64] dist, &[int64] parent, &[int64] done) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 round <- 0;
+    $var: int64 u <- 0;
+    $var: int64 best <- 0;
+    $if (s < 0 || s >= n) { $ret E_GRAPH_NODE_NOT_FOUND; }
+    $while (i < off[n as uint64]) { $if (w[i as uint64] < 0) { $ret ERR_GALGO_NEGATIVE_WEIGHT_EDGE; } i += 1; }
+    i <- 0;
+    $while (i < n) { dist[i as uint64] <- GALGO_INF; parent[i as uint64] <- 0 - 1; done[i as uint64] <- 0; i += 1; }
+    dist[s as uint64] <- 0;
+    $while (round < n) {
+        u <- 0 - 1; best <- GALGO_INF; i <- 0;
+        $while (i < n) { $if (done[i as uint64] == 0 && dist[i as uint64] < best) { best <- dist[i as uint64]; u <- i; } i += 1; }
+        $if (u < 0) { $ret GRAPH_OK; }
+        done[u as uint64] <- 1;
+        i <- off[u as uint64];
+        $while (i < off[(u + 1) as uint64]) {
+            $var: int64 v <- cols[i as uint64];
+            $if (dist[u as uint64] + w[i as uint64] < dist[v as uint64]) { dist[v as uint64] <- dist[u as uint64] + w[i as uint64]; parent[v as uint64] <- u; }
+            i += 1;
+        }
+        round += 1;
+    }
+    $ret GRAPH_OK;
+}
+
+$fn:"zero_one_bfs"(int64 n, &[int64] off, &[int64] cols, &[int64] w, int64 s, &[int64] dist, &[int64] parent, &[int64] done) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < off[n as uint64]) { $if (w[i as uint64] != 0 && w[i as uint64] != 1) { $ret ERR_GALGO_INVALID_ARGUMENT; } i += 1; }
+    $ret dijkstra_sssp(n, off, cols, w, s, dist, parent, done);
+}
+
+$fn:"bellman_ford"(int64 n, &[int64] off, &[int64] cols, &[int64] w, int64 s, &[int64] dist, &[int64] parent) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 pass <- 0;
+    $var: int64 u <- 0;
+    $var: bool changed <- true;
+    $if (s < 0 || s >= n) { $ret E_GRAPH_NODE_NOT_FOUND; }
+    $while (i < n) { dist[i as uint64] <- GALGO_INF; parent[i as uint64] <- 0 - 1; i += 1; }
+    dist[s as uint64] <- 0;
+    $while (pass < n && changed) {
+        changed <- false; u <- 0;
+        $while (u < n) {
+            $if (dist[u as uint64] < GALGO_INF) {
+                i <- off[u as uint64];
+                $while (i < off[(u + 1) as uint64]) {
+                    $var: int64 v <- cols[i as uint64];
+                    $if (dist[u as uint64] + w[i as uint64] < dist[v as uint64]) { dist[v as uint64] <- dist[u as uint64] + w[i as uint64]; parent[v as uint64] <- u; changed <- true; }
+                    i += 1;
+                }
+            }
+            u += 1;
+        }
+        pass += 1;
+    }
+    $if (changed) { $ret E_GRAPH_NEGATIVE_CYCLE; }
+    $ret GRAPH_OK;
+}
+
+$fn:"spfa_shortest_paths"(int64 n, &[int64] off, &[int64] cols, &[int64] w, int64 s, &[int64] dist, &[int64] parent) -> int64 {
+    $ret bellman_ford(n, off, cols, w, s, dist, parent);
+}
+
+$fn:"negative_edge_cycle"(int64 n, &[int64] off, &[int64] cols, &[int64] w, &[int64] dist) -> bool {
+    $var: int64 i <- 0;
+    $var: int64 pass <- 0;
+    $var: int64 u <- 0;
+    $var: bool changed <- true;
+    $while (i < n) { dist[i as uint64] <- 0; i += 1; }
+    $while (pass <= n && changed) {
+        changed <- false; u <- 0;
+        $while (u < n) {
+            i <- off[u as uint64];
+            $while (i < off[(u + 1) as uint64]) {
+                $var: int64 v <- cols[i as uint64];
+                $if (dist[u as uint64] + w[i as uint64] < dist[v as uint64]) { dist[v as uint64] <- dist[u as uint64] + w[i as uint64]; changed <- true; }
+                i += 1;
+            }
+            u += 1;
+        }
+        pass += 1;
+    }
+    $ret changed;
+}
+
+$fn:"floyd_warshall"(int64 n, &[int64] d) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $if ((d.len as int64) < n * n) { $ret ERR_GALGO_CAPACITY; }
+    $while (k < n) {
+        i <- 0;
+        $while (i < n) {
+            $if (d[(i * n + k) as uint64] < GALGO_INF) {
+                j <- 0;
+                $while (j < n) {
+                    $if (d[(k * n + j) as uint64] < GALGO_INF && d[(i * n + k) as uint64] + d[(k * n + j) as uint64] < d[(i * n + j) as uint64]) {
+                        d[(i * n + j) as uint64] <- d[(i * n + k) as uint64] + d[(k * n + j) as uint64];
+                    }
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+        k += 1;
+    }
+    i <- 0;
+    $while (i < n) { $if (d[(i * n + i) as uint64] < 0) { $ret E_GRAPH_NEGATIVE_CYCLE; } i += 1; }
+    $ret GRAPH_OK;
+}
+
+$fn:"path_extract"(&[int64] parent, int64 s, int64 t, &[int64] out) -> int64 {
+    $var: int64 len <- 0;
+    $var: int64 x <- t;
+    $var: int64 i <- 0;
+    $var: int64 tmp <- 0;
+    $while (x >= 0) {
+        $if ((len as uint64) >= out.len) { $ret ERR_GALGO_CAPACITY; }
+        out[len as uint64] <- x; len += 1;
+        $if (x == s) { $break; }
+        x <- parent[x as uint64];
+    }
+    $if (len == 0 || out[(len - 1) as uint64] != s) { $ret E_GRAPH_NO_PATH; }
+    $while (i < len - 1 - i) {
+        tmp <- out[i as uint64]; out[i as uint64] <- out[(len - 1 - i) as uint64]; out[(len - 1 - i) as uint64] <- tmp;
+        i += 1;
+    }
+    $ret len;
+}
+
+# longest path weight from any source; order and indeg are n entry scratch slices; -1 and nothing else when cyclic
+$fn:"dag_longest_path"(int64 n, &[int64] off, &[int64] cols, &[int64] w, &[int64] order, &[int64] dist, &[int64] indeg) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 best <- 0;
+    $var: int64 u <- 0;
+    $if (dag_topo(n, off, cols, order, indeg) != GRAPH_OK) { $ret 0 - 1; }
+    $while (i < n) { dist[i as uint64] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        u <- order[i as uint64];
+        $var: int64 k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            $var: int64 v <- cols[k as uint64];
+            $if (dist[u as uint64] + w[k as uint64] > dist[v as uint64]) { dist[v as uint64] <- dist[u as uint64] + w[k as uint64]; }
+            k += 1;
+        }
+        $if (dist[u as uint64] > best) { best <- dist[u as uint64]; }
+        i += 1;
+    }
+    $ret best;
+}

@@ -1,0 +1,130 @@
+$lang: 1;
+# logic.vtra : pure arithmetic of $std::bus (doc sections 2 to 6): address rules, SMBus PEC, UART divisors, CAN framing and bit timing.
+# Fractions are integers: error in hundredths of a percent, sample point in permille.
+$import: ./errors;
+
+$const: uint64 SPI_MODE_ZERO <- 0;
+$const: uint64 SPI_MODE_THREE <- 3;
+$const: uint64 I2C_ADDR_MIN <- 8;
+$const: uint64 I2C_ADDR_MAX <- 119;
+$const: uint64 CAN_STD_ID_MAX <- 0x7FF;
+$const: uint64 CAN_EXT_ID_MAX <- 0x1FFFFFFF;
+
+# 7 bit address 0x00..0x07 and 0x78..0x7F are reserved
+$fn:"i2c_address_valid"(uint64 addr) -> bool { $ret addr >= I2C_ADDR_MIN && addr <= I2C_ADDR_MAX; }
+$fn:"i2c_address_check"(uint64 addr) -> int64 {
+    $if (i2c_address_valid(addr)) { $ret 0; }
+    $ret ERR_BUS_INVALID_ADDRESS;
+}
+# I2C wire byte: address in the high 7 bits, R/W in bit 0
+$fn:"i2c_wire_byte"(uint64 addr, bool read) -> uint64 {
+    $var: uint64 b <- (addr & 0x7F) <&s 1;
+    $if (read) { b <- b | 1; }
+    $ret b;
+}
+# SPI mode 0..3: CPOL is bit 1, CPHA is bit 0
+$fn:"spi_mode_cpol"(uint64 mode) -> uint64 { $ret (mode >&s 1) & 1; }
+$fn:"spi_mode_cpha"(uint64 mode) -> uint64 { $ret mode & 1; }
+$fn:"spi_mode_make"(uint64 cpol, uint64 cpha) -> uint64 { $ret ((cpol & 1) <&s 1) | (cpha & 1); }
+# SPI divisor: smallest even divisor so that bus clock <= requested
+$fn:"spi_divisor_for"(uint64 clock_hz, uint64 target_hz, &uint64 out) -> int64 {
+    $if (target_hz == 0 || clock_hz == 0) { $ret ERR_BUS_INVALID_CONFIG; }
+    $var: uint64 d <- (clock_hz + target_hz - 1) // target_hz;
+    $if (d < 2) { d <- 2; }
+    $if (d % 2 == 1) { d += 1; }
+    *out <- d;
+    $ret 0;
+}
+
+# CRC-8 poly 0x07 init 0x00 over the bytes (check("123456789") = 0xF4)
+$fn:"smbus_pec"(&[uint8] bytes) -> uint64 {
+    $var: uint64 crc <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < bytes.len) {
+        crc <- crc ^ (bytes[i] as uint64);
+        k <- 0;
+        $while (k < 8) {
+            $if ((crc & 0x80) != 0) { crc <- ((crc <&s 1) ^ 0x07) & 0xFF; } $else { crc <- (crc <&s 1) & 0xFF; }
+            k += 1;
+        }
+        i += 1;
+    }
+    $ret crc;
+}
+
+# divisor = round(clock / (baud * oversampling))
+$fn:"uart_baud_divisor"(uint64 clock_hz, uint64 baud, uint64 over, &uint64 out) -> int64 {
+    $if (baud == 0 || over == 0) { $ret ERR_BUS_INVALID_CONFIG; }
+    $var: uint64 den <- baud * over;
+    $var: uint64 d <- (clock_hz + den // 2) // den;
+    $if (d == 0) { $ret ERR_BUS_INVALID_CONFIG; }
+    *out <- d;
+    $ret 0;
+}
+# error of the achieved rate in hundredths of a percent (signed), 0 when the divisor does not exist
+$fn:"uart_baud_error_percent"(uint64 clock_hz, uint64 baud, uint64 over) -> int64 {
+    $var: uint64 d <- 0;
+    $if (uart_baud_divisor(clock_hz, baud, over, &d) != 0) { $ret 0; }
+    $var: int64 actual <- (clock_hz // (d * over)) as int64;
+    $ret ((actual - (baud as int64)) * 10000) // (baud as int64);
+}
+$fn:"uart_frame_bits"(uint64 data_bits, uint64 parity, uint64 stop_bits) -> uint64 {
+    $var: uint64 n <- 1 + data_bits + stop_bits;
+    $if (parity != 0) { n += 1; }
+    $ret n;
+}
+
+# classic and FD data length code
+$fn:"can_dlc_to_len"(uint64 dlc) -> uint64 {
+    $if (dlc <= 8) { $ret dlc; }
+    $switch (dlc) {
+        $case 9: { $ret 12; }
+        $case 10: { $ret 16; }
+        $case 11: { $ret 20; }
+        $case 12: { $ret 24; }
+        $case 13: { $ret 32; }
+        $case 14: { $ret 48; }
+        else: { $ret 64; }
+    }
+    $ret 64;
+}
+$fn:"can_len_to_dlc"(uint64 len, &uint64 dlc) -> int64 {
+    $if (len <= 8) { *dlc <- len; $ret 0; }
+    $if (len <= 12) { *dlc <- 9; $ret 0; }
+    $if (len <= 16) { *dlc <- 10; $ret 0; }
+    $if (len <= 20) { *dlc <- 11; $ret 0; }
+    $if (len <= 24) { *dlc <- 12; $ret 0; }
+    $if (len <= 32) { *dlc <- 13; $ret 0; }
+    $if (len <= 48) { *dlc <- 14; $ret 0; }
+    $if (len <= 64) { *dlc <- 15; $ret 0; }
+    $ret ERR_BUS_BUFFER_TOO_LARGE;
+}
+$fn:"can_id_check"(uint64 id, bool extended) -> int64 {
+    $if (!extended && id > CAN_STD_ID_MAX) { $ret ERR_BUS_INVALID_CONFIG; }
+    $if (id > CAN_EXT_ID_MAX) { $ret ERR_BUS_INVALID_CONFIG; }
+    $ret 0;
+}
+# bit timing: first prescaler giving an exact integer time quanta count in 8..25 with the sample point nearest the target (permille);
+# seg1 includes propagation; total = 1 + seg1 + seg2
+$fn:"can_bit_timing"(uint64 clock_hz, uint64 bitrate, uint64 sample_permille, &uint64 brp, &uint64 seg1, &uint64 seg2) -> int64 {
+    $if (clock_hz == 0 || bitrate == 0 || sample_permille == 0 || sample_permille >= 1000) { $ret ERR_BUS_INVALID_CONFIG; }
+    $var: uint64 p <- 1;
+    $var: uint64 total <- 0;
+    $var: uint64 s1 <- 0;
+    $while (p <= 1024) {
+        $if (clock_hz % (p * bitrate) == 0) {
+            total <- clock_hz // (p * bitrate);
+            $if (total >= 8 && total <= 25) {
+                s1 <- (total * sample_permille + 500) // 1000;
+                $if (s1 < 2) { s1 <- 2; }
+                $if (s1 > total - 1) { s1 <- total - 1; }
+                *brp <- p; *seg1 <- s1 - 1; *seg2 <- total - s1;
+                $ret 0;
+            }
+        }
+        p += 1;
+    }
+    $ret ERR_BUS_INVALID_CONFIG;
+}
+$fn:"can_sample_permille"(uint64 seg1, uint64 seg2) -> uint64 { $ret ((1 + seg1) * 1000) // (1 + seg1 + seg2); }

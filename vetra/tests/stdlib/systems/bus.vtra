@@ -1,0 +1,19 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $stdlib::bus;
+$fn:"main"() -> int64 {
+    $var: uint64 d <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 c <- 0;
+    tk_init();
+    tk_hex(smbus_pec("123456789"), 2); tk_nl();
+    tk_check("i2c", i2c_address_valid(0x50) && !i2c_address_valid(0x78) && !i2c_address_valid(3));
+    uart_baud_divisor(84000000, 115200, 16, &d); tk_u64(d); tk_nl();
+    tk_i64(uart_baud_error_percent(84000000, 115200, 16)); tk_nl();
+    can_bit_timing(80000000, 500000, 800, &a, &b, &c); tk_u64(a); tk_str(" "); tk_u64(b); tk_str(" "); tk_u64(c); tk_nl();
+    tk_check("dlc", can_dlc_to_len(13) == 32);
+    tk_str(bus_error_message(10293)); tk_nl();
+    tk_check("retry", bus_error_is_retryable(10285) && !bus_error_is_retryable(10281));
+    tk_u64(bus_fsm_next(BUS_ST_BUS_IDLE, BUS_EV_START_CONDITION)); tk_nl();
+    tk_i64(i2c_controller_open(0, 0)); tk_nl();
+    tk_u64(BUS_SYMBOL_COUNT); tk_nl();
+    $ret tk_finish();
+}

@@ -1,0 +1,57 @@
+$lang: 1;
+# algebra.vtra : operators on csr stores (doc section 7), structure level only.
+#   relabel_check(n, map, seen) -> int64          0 or ERR_GRAPH_STORE_RELABEL_COLLISION when map is not injective on 0 .. n-1
+#   relabel_edges(m, src, dst, map)               rewrite edge endpoint arrays through map
+#   sets_disjoint(n1, n2, ids1, ids2) -> int64    0 or ERR_GRAPH_STORE_NODE_SETS_NOT_DISJOINT (id lists, quadratic)
+#   line_graph_arcs(n, off) -> int64              number of arcs of the line graph of an undirected csr store: sum of d(d-1)
+#   complement_arcs(n, off) -> int64              arcs of the complement: n(n-1) minus arcs
+$import: ./errors;
+
+$fn:"relabel_check"(int64 n, &[int64] map, &[int64] seen) -> int64 {
+    $var: int64 i <- 0;
+    $if (seen.len < map.len) { $ret ERR_GRAPH_STORE_CAPACITY; }
+    $while (i < n) { seen[i as uint64] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        $var: int64 t <- map[i as uint64];
+        $if (t < 0 || t >= n) { $ret ERR_GRAPH_STORE_VERTEX_ABSENT; }
+        $if (seen[t as uint64] != 0) { $ret ERR_GRAPH_STORE_RELABEL_COLLISION; }
+        seen[t as uint64] <- 1;
+        i += 1;
+    }
+    $ret GRAPH_OK;
+}
+
+$fn:"relabel_edges"(int64 m, &[int64] src, &[int64] dst, &[int64] map) {
+    $var: int64 i <- 0;
+    $while (i < m) {
+        src[i as uint64] <- map[src[i as uint64] as uint64];
+        dst[i as uint64] <- map[dst[i as uint64] as uint64];
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"sets_disjoint"(int64 n1, int64 n2, &[int64] ids1, &[int64] ids2) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $while (i < n1) {
+        j <- 0;
+        $while (j < n2) { $if (ids1[i as uint64] == ids2[j as uint64]) { $ret ERR_GRAPH_STORE_NODE_SETS_NOT_DISJOINT; } j += 1; }
+        i += 1;
+    }
+    $ret GRAPH_OK;
+}
+
+$fn:"line_graph_arcs"(int64 n, &[int64] off) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 s <- 0;
+    $while (v < n) {
+        $var: int64 d <- off[(v + 1) as uint64] - off[v as uint64];
+        s += d * (d - 1);
+        v += 1;
+    }
+    $ret s;
+}
+
+$fn:"complement_arcs"(int64 n, &[int64] off) -> int64 { $ret n * (n - 1) - off[n as uint64]; }

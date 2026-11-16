@@ -1,0 +1,25 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $stdlib::simd;
+$buf[uint8:16] src;
+$buf[uint8:16] idx;
+$buf[uint8:16] dst;
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: uint64 o <- 0;
+    tk_init();
+    tk_u64(simd_lanes(512, 32)); tk_str(" "); tk_u64(simd_full_chunks(37, 8)); tk_str(" "); tk_u64(simd_tail_len(37, 8)); tk_str(" "); tk_hex(simd_tail_mask(5), 2); tk_nl();
+    tk_u64(simd_peel_count(0x1004, 64, 4)); tk_str(" "); tk_i64(simd_align_check(0x1004, 64)); tk_str(" "); tk_i64(simd_align_check(0x1040, 64)); tk_str(" "); tk_i64(simd_align_check(0x40, 48)); tk_nl();
+    tk_u64(simd_preferred_width(SIMD_ISA_SSE_TWO | SIMD_ISA_AVX_TWO)); tk_str(" "); tk_i64(simd_feature_supported(SIMD_ISA_SSE_TWO, SIMD_ISA_AVX_TWO)); tk_nl();
+    tk_u64(simd_sat_add_u8(200, 100)); tk_str(" "); tk_u64(simd_sat_sub_u8(5, 9)); tk_str(" "); tk_u64(simd_wrap_add(250, 10, 8)); tk_nl();
+    tk_hex(vector_blend(0xF0F0, 0xAAAA, 0x5555), 4); tk_nl();
+    $while (i < 16) { src[i] <- (i * 3) as uint8; idx[i] <- (15 - i) as uint8; i += 1; }
+    idx[0] <- 99;
+    tk_i64(vector_permute(src[0:16], idx[0:16], dst[0:16])); tk_str(" "); tk_hexbytes(dst[0:4]); tk_nl();
+    tk_i64(memchr_u8x32(src[0:16], 21)); tk_str(" "); tk_i64(memchr_u8x32(src[0:16], 22)); tk_nl();
+    tk_i64(simd_dot_u8(src[0:16], src[0:16], &o)); tk_str(" "); tk_u64(o); tk_nl();
+    tk_check("mask", simd_mask_popcount(0xF0F0) == 8 && simd_mask_first(0x80) == 7 && simd_mask_first(0) == 0 - 1);
+    tk_str(simd_error_message(10985)); tk_nl();
+    tk_u64(simd_fsm_edges()); tk_nl();
+    tk_i64(cpu_has_simd_feature(0, 0)); tk_nl();
+    $ret tk_finish();
+}

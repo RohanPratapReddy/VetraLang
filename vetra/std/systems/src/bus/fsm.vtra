@@ -1,0 +1,40 @@
+$lang: 1;
+# fsm.vtra : lifecycle model of $std::bus as data: state ids, event ids, transition function (guards are the caller's).
+# bus_fsm_next(state, event) -> next state id, or FSM_NONE (255) when the pair has no transition.
+
+$const: uint64 BUS_ST_BUS_IDLE <- 0;
+$const: uint64 BUS_ST_BUS_ARBITRATION <- 1;
+$const: uint64 BUS_ST_BUS_TRANSMITTING <- 2;
+$const: uint64 BUS_ST_BUS_RECEIVING <- 3;
+$const: uint64 BUS_ST_BUS_ACKNOWLEDGED <- 4;
+$const: uint64 BUS_ST_BUS_COLLISION_ERROR <- 5;
+$const: uint64 BUS_ST_BUS_RECOVERING <- 6;
+$const: uint64 BUS_EV_START_CONDITION <- 0;
+$const: uint64 BUS_EV_ARBITRATION_WON_WRITE <- 1;
+$const: uint64 BUS_EV_ARBITRATION_WON_READ <- 2;
+$const: uint64 BUS_EV_ACK_RECEIVED <- 3;
+$const: uint64 BUS_EV_READ_COMPLETE <- 4;
+$const: uint64 BUS_EV_STOP_CONDITION <- 5;
+$const: uint64 BUS_EV_BUS_CONFLICT <- 6;
+$const: uint64 BUS_EV_NACK_ON_DATA <- 7;
+$const: uint64 BUS_EV_BEGIN_RECOVERY <- 8;
+$const: uint64 BUS_EV_BUS_RESET <- 9;
+$const: uint64 BUS_FSM_NONE <- 255;
+$const: uint64 BUS_FSM_STATES <- 7;
+$const: uint64 BUS_FSM_EVENTS <- 10;
+
+$fn:"bus_fsm_next"(uint64 state, uint64 event) -> uint64 {
+    $if (state == BUS_ST_BUS_IDLE && event == BUS_EV_START_CONDITION) { $ret BUS_ST_BUS_ARBITRATION; }
+    $if (state == BUS_ST_BUS_ARBITRATION && event == BUS_EV_ARBITRATION_WON_WRITE) { $ret BUS_ST_BUS_TRANSMITTING; }
+    $if (state == BUS_ST_BUS_ARBITRATION && event == BUS_EV_ARBITRATION_WON_READ) { $ret BUS_ST_BUS_RECEIVING; }
+    $if (state == BUS_ST_BUS_TRANSMITTING && event == BUS_EV_ACK_RECEIVED) { $ret BUS_ST_BUS_ACKNOWLEDGED; }
+    $if (state == BUS_ST_BUS_RECEIVING && event == BUS_EV_READ_COMPLETE) { $ret BUS_ST_BUS_ACKNOWLEDGED; }
+    $if (state == BUS_ST_BUS_ACKNOWLEDGED && event == BUS_EV_STOP_CONDITION) { $ret BUS_ST_BUS_IDLE; }
+    $if (state == BUS_ST_BUS_ARBITRATION && event == BUS_EV_BUS_CONFLICT) { $ret BUS_ST_BUS_COLLISION_ERROR; }
+    $if (state == BUS_ST_BUS_TRANSMITTING && event == BUS_EV_NACK_ON_DATA) { $ret BUS_ST_BUS_COLLISION_ERROR; }
+    $if (state == BUS_ST_BUS_COLLISION_ERROR && event == BUS_EV_BEGIN_RECOVERY) { $ret BUS_ST_BUS_RECOVERING; }
+    $if (state == BUS_ST_BUS_RECOVERING && event == BUS_EV_BUS_RESET) { $ret BUS_ST_BUS_IDLE; }
+    $if (state == BUS_ST_BUS_COLLISION_ERROR && event == BUS_EV_BUS_RESET) { $ret BUS_ST_BUS_IDLE; }
+    $ret BUS_FSM_NONE;
+}
+$fn:"bus_fsm_edges"() -> uint64 { $ret 11; }

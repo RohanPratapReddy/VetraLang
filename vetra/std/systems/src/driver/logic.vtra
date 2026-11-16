@@ -1,0 +1,87 @@
+$lang: 1;
+# logic.vtra : pure logic of $std::driver: bit fields and register access rules, PCI addressing, MMIO bounds, DMA ring arithmetic (doc sections 2 to 8).
+$import: ./errors;
+
+$const: uint64 DRIVER_ACC_RO <- 0;
+$const: uint64 DRIVER_ACC_WO <- 1;
+$const: uint64 DRIVER_ACC_RW <- 2;
+$const: uint64 DRIVER_ACC_W1C <- 3;
+$const: uint64 DRIVER_ACC_W1S <- 4;
+$const: uint64 DRIVER_ACC_RC <- 5;
+$const: uint64 DRIVER_ACC_RW1C <- 6;
+$const: uint64 DRIVER_IRQ_NONE <- 0;
+$const: uint64 DRIVER_IRQ_HANDLED <- 1;
+$const: uint64 DRIVER_IRQ_WAKE_BOTTOM_HALF <- 2;
+
+$fn:"driver_field_mask"(uint64 lsb, uint64 width) -> uint64 {
+    $if (width >= 64) { $ret 0 - 1; }
+    $ret ((1 <&s width) - 1) <&s lsb;
+}
+$fn:"driver_field_get"(uint64 reg, uint64 lsb, uint64 width) -> uint64 { $ret (reg & driver_field_mask(lsb, width)) >&s lsb; }
+$fn:"driver_field_set"(uint64 reg, uint64 lsb, uint64 width, uint64 value) -> uint64 {
+    $var: uint64 m <- driver_field_mask(lsb, width);
+    $ret (reg & (m ^ (0 - 1))) | ((value <&s lsb) & m);
+}
+# effect of a CPU write on a register of the given access type: the new register value (old value is the hardware state)
+$fn:"driver_reg_apply_write"(uint64 access, uint64 old, uint64 written) -> uint64 {
+    $switch (access) {
+        $case 0: { $ret old; }
+        $case 1: { $ret written; }
+        $case 2: { $ret written; }
+        $case 3: { $ret old & (written ^ (0 - 1)); }
+        $case 6: { $ret old & (written ^ (0 - 1)); }
+        $case 4: { $ret old | written; }
+        else: { $ret old; }
+    }
+    $ret old;
+}
+# a read of an RC register clears it: value returned, then hardware value becomes 0
+$fn:"driver_reg_read_clears"(uint64 access) -> bool { $ret access == DRIVER_ACC_RC; }
+$fn:"driver_reg_writable"(uint64 access) -> bool { $ret access != DRIVER_ACC_RO && access != DRIVER_ACC_RC; }
+$fn:"driver_mmio_check"(uint64 offset, uint64 width_bytes, uint64 size_bytes) -> int64 {
+    $if (width_bytes == 0 || offset + width_bytes > size_bytes || offset % width_bytes != 0) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $ret 0;
+}
+# PCI address: bus 8 bits, device 5 bits, function 3 bits
+$fn:"pci_bdf_encode"(uint64 bus, uint64 dev, uint64 func) -> uint64 { $ret ((bus & 0xFF) <&s 8) | ((dev & 0x1F) <&s 3) | (func & 7); }
+$fn:"pci_bdf_bus"(uint64 bdf) -> uint64 { $ret (bdf >&s 8) & 0xFF; }
+$fn:"pci_bdf_dev"(uint64 bdf) -> uint64 { $ret (bdf >&s 3) & 0x1F; }
+$fn:"pci_bdf_func"(uint64 bdf) -> uint64 { $ret bdf & 7; }
+# configuration space address of the legacy mechanism one (0xCF8 register value)
+$fn:"pci_config_address"(uint64 bdf, uint64 reg) -> uint64 { $ret 0x80000000 | (bdf <&s 8) | (reg & 0xFC); }
+# ECAM offset of the function: bus << 20 | dev << 15 | func << 12 | reg
+$fn:"pci_ecam_offset"(uint64 bdf, uint64 reg) -> uint64 { $ret (bdf <&s 12) | (reg & 0xFFF); }
+# BAR decoding: bit 0 set means I/O space, otherwise memory with type bits 2:1 (2 = 64 bit) and prefetch bit 3
+$fn:"pci_bar_is_io"(uint64 raw) -> bool { $ret (raw & 1) == 1; }
+$fn:"pci_bar_is_mem64"(uint64 raw) -> bool { $ret (raw & 1) == 0 && ((raw >&s 1) & 3) == 2; }
+$fn:"pci_bar_prefetchable"(uint64 raw) -> bool { $ret (raw & 1) == 0 && (raw & 8) != 0; }
+$fn:"pci_bar_base"(uint64 raw) -> uint64 {
+    $if ((raw & 1) == 1) { $ret raw & 0xFFFFFFFC; }
+    $ret raw & 0xFFFFFFF0;
+}
+# BAR size from the value read back after writing all ones (memory BAR, low 32 bits)
+$fn:"pci_bar_size_from_probe"(uint64 probe) -> uint64 {
+    $var: uint64 m <- probe & 0xFFFFFFF0;
+    $if (m == 0) { $ret 0; }
+    $ret ((m ^ 0xFFFFFFFF) + 1) & 0xFFFFFFFF;
+}
+$fn:"driver_class_code_base"(uint64 class_code) -> uint64 { $ret (class_code >&s 16) & 0xFF; }
+$fn:"driver_class_code_sub"(uint64 class_code) -> uint64 { $ret (class_code >&s 8) & 0xFF; }
+$fn:"driver_class_code_prog_if"(uint64 class_code) -> uint64 { $ret class_code & 0xFF; }
+$fn:"driver_match_id"(uint64 vendor, uint64 device, uint64 want_vendor, uint64 want_device) -> bool {
+    $ret (want_vendor == 0xFFFF || vendor == want_vendor) && (want_device == 0xFFFF || device == want_device);
+}
+# DMA mask: the address range of a mask of `bits` bits must cover the buffer end
+$fn:"driver_dma_mask_ok"(uint64 bits, uint64 phys_addr, uint64 len) -> bool {
+    $if (bits >= 64) { $ret true; }
+    $ret phys_addr + len <= (1 <&s bits);
+}
+# descriptor ring with head (producer) and tail (consumer) counters, size a power of two
+$fn:"driver_ring_used"(uint64 head, uint64 tail) -> uint64 { $ret head - tail; }
+$fn:"driver_ring_full"(uint64 head, uint64 tail, uint64 size) -> bool { $ret head - tail >= size; }
+$fn:"driver_ring_empty"(uint64 head, uint64 tail) -> bool { $ret head == tail; }
+$fn:"driver_ring_slot"(uint64 counter, uint64 size) -> uint64 { $ret counter & (size - 1); }
+$fn:"driver_align_up"(uint64 v, uint64 align) -> uint64 { $ret (v + align - 1) & ((align - 1) ^ (0 - 1)); }
+$fn:"driver_align_down"(uint64 v, uint64 align) -> uint64 { $ret v & ((align - 1) ^ (0 - 1)); }
+# compact ISR vector: class mask in the high 4 bits of the 24 bit value, id in the low 20
+$fn:"driver_isr_vector"(uint64 class_mask, uint64 id) -> uint64 { $ret ((class_mask & 0xF) <&s 20) | (id & 0xFFFFF); }

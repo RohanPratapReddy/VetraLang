@@ -1,0 +1,24 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $stdlib::driver;
+$fn:"main"() -> int64 {
+    $var: uint64 r <- 0;
+    tk_init();
+    r <- driver_field_set(0xFFFF0000, 4, 8, 0xAB);
+    tk_hex(r, 8); tk_str(" "); tk_hex(driver_field_get(r, 4, 8), 2); tk_nl();
+    tk_hex(driver_reg_apply_write(DRIVER_ACC_W1C, 0xF0, 0x30), 2); tk_str(" ");
+    tk_hex(driver_reg_apply_write(DRIVER_ACC_W1S, 0x01, 0x30), 2); tk_str(" ");
+    tk_hex(driver_reg_apply_write(DRIVER_ACC_RO, 0x01, 0x30), 2); tk_nl();
+    tk_i64(driver_mmio_check(8, 4, 16)); tk_str(" "); tk_i64(driver_mmio_check(14, 4, 16)); tk_str(" "); tk_i64(driver_mmio_check(6, 4, 16)); tk_nl();
+    r <- pci_bdf_encode(0x12, 3, 5);
+    tk_hex(r, 4); tk_str(" "); tk_u64(pci_bdf_bus(r)); tk_str(" "); tk_u64(pci_bdf_dev(r)); tk_str(" "); tk_u64(pci_bdf_func(r)); tk_nl();
+    tk_hex(pci_config_address(r, 0x10), 8); tk_nl();
+    tk_hex(pci_bar_size_from_probe(0xFFFFF000), 8); tk_str(" "); tk_check("bar64", pci_bar_is_mem64(0xFEB00004));
+    tk_check("ring", driver_ring_full(10, 6, 4) && !driver_ring_full(9, 6, 4) && driver_ring_slot(10, 4) == 2);
+    tk_hex(driver_isr_vector(5, 0x123), 6); tk_nl();
+    tk_str(driver_error_message(10239)); tk_nl();
+    tk_check("fatal", driver_error_is_fatal(10239) && !driver_error_is_fatal(10230));
+    tk_u64(driver_fsm_next(DRIVER_ST_DEVICE_UNBOUND, DRIVER_EV_DEVICE_PROBED)); tk_nl();
+    tk_i64(device_resource_mem(0, 0)); tk_nl();
+    $ret tk_finish();
+}

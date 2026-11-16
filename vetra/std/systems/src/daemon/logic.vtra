@@ -1,0 +1,77 @@
+$lang: 1;
+# logic.vtra : pure logic of $std::daemon: socket activation arithmetic, watchdog and restart budgets, signal mapping, PID text (doc sections 2 to 7).
+$import: ./errors;
+
+$const: uint64 DAEMON_LISTEN_FDS_START <- 3;
+$const: uint64 DAEMON_SIGHUP <- 1;
+$const: uint64 DAEMON_SIGINT <- 2;
+$const: uint64 DAEMON_SIGTERM <- 15;
+$const: uint64 DAEMON_SIGUSR1 <- 10;
+$const: uint64 DAEMON_SIGUSR2 <- 12;
+$const: uint64 DAEMON_ACT_NONE <- 0;
+$const: uint64 DAEMON_ACT_RELOAD <- 1;
+$const: uint64 DAEMON_ACT_SHUTDOWN <- 2;
+$const: uint64 DAEMON_ACT_REOPEN_LOGS <- 3;
+$const: uint64 DAEMON_ACT_STATUS <- 4;
+
+# decimal text to number; 0 on success, ERR_DAEMON_INVALID_CONFIG style failure is reported as 1 (no digits or a stray byte)
+$fn:"daemon_parse_uint"(&[uint8] s, &uint64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $if (s.len == 0) { $ret 1; }
+    $while (i < s.len) {
+        $if (s[i] < 48 || s[i] > 57) { $ret 1; }
+        v <- v * 10 + ((s[i] as uint64) - 48);
+        i += 1;
+    }
+    *out <- v;
+    $ret 0;
+}
+# sd_listen_fds: the environment applies only when LISTEN_PID is the calling pid; returns the passed descriptor count (first is 3)
+$fn:"listen_fds"(uint64 listen_pid, uint64 my_pid, uint64 listen_fds_env) -> uint64 {
+    $if (listen_pid != my_pid) { $ret 0; }
+    $ret listen_fds_env;
+}
+$fn:"listen_fd_at"(uint64 index, uint64 count) -> int64 {
+    $if (index >= count) { $ret 0 - 1; }
+    $ret (DAEMON_LISTEN_FDS_START + index) as int64;
+}
+# systemd sends WATCHDOG_USEC; the service pings at half the interval
+$fn:"daemon_watchdog_interval_us"(uint64 watchdog_usec) -> uint64 { $ret watchdog_usec // 2; }
+$fn:"daemon_signal_action"(uint64 sig) -> uint64 {
+    $switch (sig) {
+        $case 1: { $ret DAEMON_ACT_RELOAD; }
+        $case 2: { $ret DAEMON_ACT_SHUTDOWN; }
+        $case 15: { $ret DAEMON_ACT_SHUTDOWN; }
+        $case 10: { $ret DAEMON_ACT_REOPEN_LOGS; }
+        $case 12: { $ret DAEMON_ACT_STATUS; }
+        else: { $ret DAEMON_ACT_NONE; }
+    }
+    $ret DAEMON_ACT_NONE;
+}
+# restart backoff: min(cap, base * 2^attempt) in milliseconds
+$fn:"daemon_backoff_ms"(uint64 base_ms, uint64 cap_ms, uint64 attempt) -> uint64 {
+    $var: uint64 d <- base_ms;
+    $var: uint64 i <- 0;
+    $while (i < attempt && d < cap_ms) { d <- d * 2; i += 1; }
+    $if (d > cap_ms) { d <- cap_ms; }
+    $ret d;
+}
+# restart budget: at most max_restarts inside window_ms; history is the caller's count since window_start
+$fn:"daemon_restart_allowed"(uint64 restarts_in_window, uint64 max_restarts) -> bool { $ret restarts_in_window < max_restarts; }
+$fn:"daemon_window_expired"(uint64 window_start_ms, uint64 now_ms, uint64 window_ms) -> bool { $ret now_ms >= window_start_ms + window_ms; }
+# PID lock file content: decimal pid and a line feed; returns the byte count or 0 when the buffer is too small
+$fn:"daemon_pid_text"(uint64 pid, &[uint8] out) -> uint64 {
+    $var: uint64 digits <- 1;
+    $var: uint64 t <- pid;
+    $var: uint64 i <- 0;
+    $while (t >= 10) { t <- t // 10; digits += 1; }
+    $if (out.len < digits + 1) { $ret 0; }
+    t <- pid;
+    i <- digits;
+    $while (i > 0) { i -= 1; out[i] <- (48 + t % 10) as uint8; t <- t // 10; }
+    out[digits] <- 10;
+    $ret digits + 1;
+}
+# drain deadline check of the graceful stop
+$fn:"daemon_drain_expired"(uint64 started_ms, uint64 now_ms, uint64 timeout_ms) -> bool { $ret now_ms - started_ms >= timeout_ms; }
