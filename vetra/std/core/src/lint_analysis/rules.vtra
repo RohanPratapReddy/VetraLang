@@ -1,0 +1,281 @@
+$lang: 1;
+# rules.vtra : the rule engine over tokens and the `naming` group (doc sections 3.1, 3.3, 4.1, 12; naming document section 10). Rules have a numeric index, a rule
+# id, a lint name, a group and a default level; the configuration holds one level per rule. A run walks the significant tokens once and reports declared names.
+#   rules   LINT_RULE_NON_SNAKE_CASE 0 (NAME-L01), LINT_RULE_NON_UPPER_CASE_GLOBALS 1 (NAME-L02), LINT_RULE_NON_SNAKE_CASE_TYPES 2 (NAME-L03, allow by default: the
+#           type casing is pending), LINT_RULE_ACRONYM_RUN 3 (NAME-L06), LINT_RULE_TRAILING_UNDERSCORE 4 (NAME-L07), LINT_RULE_IDENTIFIER_LENGTH 5 (NAME-L08, allow,
+#           over 63), LINT_RULE_IDENT_NON_ASCII 6 (E0816), LINT_RULE_IDENT_TOO_LONG 7 (E0817, over 255), LINT_RULE_IDENT_RESERVED_FORM 8 (E0818); the last three are fatal
+#   levels  LINT_ALLOW 0, LINT_WARN 1, LINT_DENY 2, LINT_FORBID 3
+#   lint_rule_id(uint64 r) -> str, lint_rule_name(uint64 r) -> str, lint_rule_group(uint64 r) -> str, lint_level_name(uint64 l) -> str
+#   lint_rule_find(&[uint8] text) -> uint64   by rule id or lint name; LINT_RULE_COUNT when unknown
+#   $struct:LintConfig { levels strict }      lint_config_init(&LintConfig c), lint_config_set(&LintConfig c, uint64 rule, uint64 level), lint_config_strict(&LintConfig c)
+#                                             (strict naming raises NAME-L01 to NAME-L07 to deny)
+#   $struct:LintDiag { rule level start len line col }     start, len: the byte span of the name; line and col 1 based
+#   lint_run_naming(&[uint8] src, &[LintToken] toks, uint64 ntok, &LintConfig c, &[LintDiag] out, &uint64 count) -> int64    0, or 1 when out is full
+# Declared names found on tokens: function names (the string after `$fn:`), parameters, `$var` and `$buf` names, struct fields (`$struct` bodies), `$const` names,
+# `$struct` and `$enum` names (type rule).
+
+$import: ./lexer;
+$import: ./names;
+
+$const: uint64 LINT_RULE_NON_SNAKE_CASE <- 0;
+$const: uint64 LINT_RULE_NON_UPPER_CASE_GLOBALS <- 1;
+$const: uint64 LINT_RULE_NON_SNAKE_CASE_TYPES <- 2;
+$const: uint64 LINT_RULE_ACRONYM_RUN <- 3;
+$const: uint64 LINT_RULE_TRAILING_UNDERSCORE <- 4;
+$const: uint64 LINT_RULE_IDENTIFIER_LENGTH <- 5;
+$const: uint64 LINT_RULE_IDENT_NON_ASCII <- 6;
+$const: uint64 LINT_RULE_IDENT_TOO_LONG <- 7;
+$const: uint64 LINT_RULE_IDENT_RESERVED_FORM <- 8;
+$const: uint64 LINT_RULE_COUNT <- 9;
+$const: uint64 LINT_ALLOW <- 0;
+$const: uint64 LINT_WARN <- 1;
+$const: uint64 LINT_DENY <- 2;
+$const: uint64 LINT_FORBID <- 3;
+
+$struct:LintConfig {
+    Arr[uint64:16] levels;
+    uint64 strict;
+}
+
+$struct:LintDiag {
+    uint64 rule;
+    uint64 level;
+    uint64 start;
+    uint64 len;
+    uint64 line;
+    uint64 col;
+}
+
+$fn:"lint_rule_id"(uint64 r) -> str {
+    $switch (r) {
+        $case 0: { $ret "NAME-L01"; }
+        $case 1: { $ret "NAME-L02"; }
+        $case 2: { $ret "NAME-L03"; }
+        $case 3: { $ret "NAME-L06"; }
+        $case 4: { $ret "NAME-L07"; }
+        $case 5: { $ret "NAME-L08"; }
+        $case 6: { $ret "E0816"; }
+        $case 7: { $ret "E0817"; }
+        $case 8: { $ret "E0818"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"lint_rule_name"(uint64 r) -> str {
+    $switch (r) {
+        $case 0: { $ret "non_snake_case"; }
+        $case 1: { $ret "non_upper_case_globals"; }
+        $case 2: { $ret "non_snake_case_types"; }
+        $case 3: { $ret "acronym_run"; }
+        $case 4: { $ret "trailing_underscore_misuse"; }
+        $case 5: { $ret "identifier_length"; }
+        $case 6: { $ret "ident_non_ascii"; }
+        $case 7: { $ret "ident_too_long"; }
+        $case 8: { $ret "ident_reserved_form"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"lint_rule_group"(uint64 r) -> str {
+    $if (r == 5) { $ret "pedantic"; }
+    $if (r >= 6) { $ret "lexical"; }
+    $ret "naming";
+}
+
+$fn:"lint_level_name"(uint64 l) -> str {
+    $switch (l) {
+        $case 0: { $ret "allow"; }
+        $case 1: { $ret "warning"; }
+        $case 2: { $ret "error"; }
+        $case 3: { $ret "forbid"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"lint_rule_find"(&[uint8] text) -> uint64 {
+    $var: uint64 r <- 0;
+    $while (r < LINT_RULE_COUNT) {
+        $if (lint_text_is(text, lint_rule_id(r)) || lint_text_is(text, lint_rule_name(r))) { $ret r; }
+        r += 1;
+    }
+    $ret LINT_RULE_COUNT;
+}
+
+$fn:"lint_config_init"(&LintConfig c) {
+    $var: uint64 r <- 0;
+    $while (r < 16) { c.levels[r] <- LINT_WARN; r += 1; }
+    c.levels[LINT_RULE_NON_SNAKE_CASE_TYPES] <- LINT_ALLOW;
+    c.levels[LINT_RULE_IDENTIFIER_LENGTH] <- LINT_ALLOW;
+    c.levels[LINT_RULE_IDENT_NON_ASCII] <- LINT_FORBID;
+    c.levels[LINT_RULE_IDENT_TOO_LONG] <- LINT_FORBID;
+    c.levels[LINT_RULE_IDENT_RESERVED_FORM] <- LINT_FORBID;
+    c.strict <- 0;
+    $ret;
+}
+
+$fn:"lint_config_set"(&LintConfig c, uint64 rule, uint64 level) {
+    $if (rule >= LINT_RULE_COUNT || level > LINT_FORBID) { $ret; }
+    $if (rule >= LINT_RULE_IDENT_NON_ASCII) { $ret; }
+    c.levels[rule] <- level;
+    $ret;
+}
+
+$fn:"lint_config_strict"(&LintConfig c) {
+    c.strict <- 1;
+    c.levels[LINT_RULE_NON_SNAKE_CASE] <- LINT_DENY;
+    c.levels[LINT_RULE_NON_UPPER_CASE_GLOBALS] <- LINT_DENY;
+    c.levels[LINT_RULE_ACRONYM_RUN] <- LINT_DENY;
+    c.levels[LINT_RULE_TRAILING_UNDERSCORE] <- LINT_DENY;
+    $ret;
+}
+
+$fn:"lint_report"(&[uint8] src, &LintConfig c, uint64 rule, uint64 start, uint64 len, &[LintDiag] out, &uint64 count) -> int64 {
+    $var: uint64 n <- *count;
+    $var: uint64 lv <- c.levels[rule];
+    $if (lv == LINT_ALLOW) { $ret 0; }
+    $if (n >= out.len) { $ret 1; }
+    out[n].rule <- rule;
+    out[n].level <- lv;
+    out[n].start <- start;
+    out[n].len <- len;
+    lint_line_col(src, start, &out[n].line, &out[n].col);
+    *count <- n + 1;
+    $ret 0;
+}
+
+# the checks of one declared name: kind 0 a value name (L01), 1 a constant (L02), 2 a type (L03)
+$fn:"lint_check_name"(&[uint8] src, &LintConfig c, uint64 kind, uint64 start, uint64 len, &[LintDiag] out, &uint64 count) -> int64 {
+    $var: &[uint8] n <- src[start:start + len];
+    $var: int64 full <- 0;
+    $if (len == 1 && n[0] == '_') { $ret 0; }
+    $if (!lint_name_is_ascii(n)) { $ret lint_report(src, c, LINT_RULE_IDENT_NON_ASCII, start, len, out, count); }
+    $if (len > 255) { $ret lint_report(src, c, LINT_RULE_IDENT_TOO_LONG, start, len, out, count); }
+    $if (lint_reserved_form(n)) { $ret lint_report(src, c, LINT_RULE_IDENT_RESERVED_FORM, start, len, out, count); }
+    $if (len > 63) { full <- full + lint_report(src, c, LINT_RULE_IDENTIFIER_LENGTH, start, len, out, count); }
+    $if (lint_trailing_misuse(n)) { full <- full + lint_report(src, c, LINT_RULE_TRAILING_UNDERSCORE, start, len, out, count); }
+    $if (kind == 1) {
+        $if (!lint_is_screaming(n)) { full <- full + lint_report(src, c, LINT_RULE_NON_UPPER_CASE_GLOBALS, start, len, out, count); }
+    } $else {
+        $if (!lint_is_snake(n)) {
+            $if (kind == 0) { full <- full + lint_report(src, c, LINT_RULE_NON_SNAKE_CASE, start, len, out, count); }
+            $else { full <- full + lint_report(src, c, LINT_RULE_NON_SNAKE_CASE_TYPES, start, len, out, count); }
+            $if (lint_has_acronym_run(n)) { full <- full + lint_report(src, c, LINT_RULE_ACRONYM_RUN, start, len, out, count); }
+        }
+    }
+    $ret full;
+}
+
+# index of the next significant token at or after i (trivia skipped), ntok when none
+$fn:"lint_sig"(&[LintToken] t, uint64 ntok, uint64 i) -> uint64 {
+    $var: uint64 j <- i;
+    $while (j < ntok && lint_is_trivia(t[j].kind)) { j += 1; }
+    $ret j;
+}
+
+$fn:"lint_is_op"(&[LintToken] t, uint64 ntok, uint64 i, uint64 id) -> bool {
+    $ret i < ntok && t[i].kind == LTK_OPERATOR && t[i].aux == id;
+}
+
+# last identifier of a declaration starting at i, up to a semicolon or an assignment at bracket depth zero (also stops at `,` or a closing bracket when
+# stop_comma is set); *at is the index of the stopping token; returns the token index of the identifier or ntok
+$fn:"lint_last_ident"(&[LintToken] t, uint64 ntok, uint64 i, bool stop_comma, &uint64 at) -> uint64 {
+    $var: uint64 j <- i;
+    $var: uint64 depth <- 0;
+    $var: uint64 found <- ntok;
+    $var: uint64 id <- 0;
+    $while (j < ntok) {
+        $if (t[j].kind == LTK_OPERATOR) {
+            id <- t[j].aux;
+            $if (id == LTN_OP_LPAREN || id == LTN_OP_LBRACK || id == LTN_OP_LBRACE) { depth += 1; }
+            $else $if (id == LTN_OP_RPAREN || id == LTN_OP_RBRACK || id == LTN_OP_RBRACE) {
+                $if (depth == 0) { $break; }
+                depth -= 1;
+            }
+            $else $if (depth == 0 && (id == LTN_OP_SEMI || id == LTN_OP_ASSIGN)) { $break; }
+            $else $if (depth == 0 && stop_comma && id == LTN_OP_COMMA) { $break; }
+        } $else $if (t[j].kind == LTK_IDENT && depth == 0) { found <- j; }
+        j += 1;
+    }
+    *at <- j;
+    $ret found;
+}
+
+$fn:"lint_run_naming"(&[uint8] src, &[LintToken] t, uint64 ntok, &LintConfig c, &[LintDiag] out, &uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 id <- 0;
+    $var: uint64 depth <- 0;
+    $var: int64 full <- 0;
+    *count <- 0;
+    $while (i < ntok) {
+        i <- lint_sig(t, ntok, i);
+        $if (i >= ntok) { $break; }
+        id <- t[i].aux;
+        $if (t[i].kind == LTK_IDENT && t[i].len > 255) { full <- full + lint_report(src, c, LINT_RULE_IDENT_TOO_LONG, t[i].start, t[i].len, out, count); }
+        $if (t[i].kind == LTK_KEYWORD && (id == LTN_KW_VAR || id == LTN_KW_BUF || id == LTN_KW_CONST)) {
+            j <- lint_sig(t, ntok, i + 1);
+            $if (id == LTN_KW_BUF && lint_is_op(t, ntok, j, LTN_OP_LBRACK)) {
+                $while (j < ntok && !lint_is_op(t, ntok, j, LTN_OP_RBRACK)) { j += 1; }
+                j += 1;
+            } $else $if (lint_is_op(t, ntok, j, LTN_OP_COLON)) { j += 1; }
+            k <- lint_last_ident(t, ntok, j, false, &at);
+            $if (k < ntok) {
+                $if (id == LTN_KW_CONST) { full <- full + lint_check_name(src, c, 1, t[k].start, t[k].len, out, count); }
+                $else { full <- full + lint_check_name(src, c, 0, t[k].start, t[k].len, out, count); }
+            }
+            i <- at;
+        } $else $if (t[i].kind == LTK_KEYWORD && id == LTN_KW_FN) {
+            j <- lint_sig(t, ntok, i + 1);
+            $if (lint_is_op(t, ntok, j, LTN_OP_COLON)) {
+                j <- lint_sig(t, ntok, j + 1);
+                $if (j < ntok && t[j].kind == LTK_STRING && t[j].len > 2) {
+                    full <- full + lint_check_name(src, c, 0, t[j].start + 1, t[j].len - 2, out, count);
+                    j <- lint_sig(t, ntok, j + 1);
+                    $if (lint_is_op(t, ntok, j, LTN_OP_LPAREN)) {
+                        j += 1;
+                        $while (j < ntok && !lint_is_op(t, ntok, j, LTN_OP_RPAREN)) {
+                            k <- lint_last_ident(t, ntok, j, true, &at);
+                            $if (k < ntok) { full <- full + lint_check_name(src, c, 0, t[k].start, t[k].len, out, count); }
+                            j <- at;
+                            $if (lint_is_op(t, ntok, j, LTN_OP_COMMA)) { j += 1; }
+                            $else { $break; }
+                        }
+                        i <- j;
+                    }
+                }
+            }
+            i += 1;
+        } $else $if (t[i].kind == LTK_KEYWORD && (id == LTN_KW_STRUCT || id == LTN_KW_ENUM)) {
+            j <- lint_sig(t, ntok, i + 1);
+            $if (lint_is_op(t, ntok, j, LTN_OP_COLON)) {
+                j <- lint_sig(t, ntok, j + 1);
+                $if (j < ntok && t[j].kind == LTK_IDENT) { full <- full + lint_check_name(src, c, 2, t[j].start, t[j].len, out, count); }
+            }
+            $while (j < ntok && !lint_is_op(t, ntok, j, LTN_OP_LBRACE) && !lint_is_op(t, ntok, j, LTN_OP_SEMI)) { j += 1; }
+            $if (id == LTN_KW_ENUM) {
+                depth <- 0;
+                $while (j < ntok) {
+                    $if (lint_is_op(t, ntok, j, LTN_OP_LBRACE)) { depth += 1; }
+                    $if (lint_is_op(t, ntok, j, LTN_OP_RBRACE)) { depth -= 1; $if (depth == 0) { $break; } }
+                    j += 1;
+                }
+                i <- j + 1;
+            } $else $if (lint_is_op(t, ntok, j, LTN_OP_LBRACE)) {
+                j += 1;
+                $while (j < ntok && !lint_is_op(t, ntok, j, LTN_OP_RBRACE)) {
+                    k <- lint_last_ident(t, ntok, j, false, &at);
+                    $if (k < ntok) { full <- full + lint_check_name(src, c, 0, t[k].start, t[k].len, out, count); }
+                    j <- at + 1;
+                }
+                i <- j + 1;
+            } $else { i <- j + 1; }
+        } $else { i += 1; }
+    }
+    $if (full != 0) { $ret 1; }
+    $ret 0;
+}

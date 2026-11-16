@@ -1,0 +1,158 @@
+$lang: 1;
+# report.vtra : text and JSON output of diagnostics (doc section 12); pure functions of the diagnostic list, independent of the terminal.
+#   lint_format_short(&[uint8] path, &[uint8] src, &[LintDiag] d, uint64 n, &[uint8] out) -> int64
+#         one line per diagnostic: `path:line:col: level: [rule_id] message`; the length written, -1 when out is too small
+#   lint_format_json(&[uint8] path, &[uint8] src, &[LintDiag] d, uint64 n, &[uint8] out) -> int64
+#         JSON Lines in a stable key order: rule_id, lint_name, group, level, message, primary_span {file, start, end, line, col}
+#   lint_count_at_least(&[LintDiag] d, uint64 n, uint64 level) -> uint64      how many diagnostics have at least that level (the exit status rule: deny and above fail)
+#   lint_message(&[uint8] src, &LintDiag d, &[uint8] out) -> uint64            the message text written to out, its length (0 when out is too small)
+
+$import: ../encoding/failures;
+$import: ../encoding/json;
+$import: ./lexer;
+$import: ./rules;
+
+$struct:LintOut {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+}
+
+$fn:"lint_out_put"(&LintOut w, uint64 b) {
+    $if (w.pos < w.out.len) { w.out[w.pos] <- b as uint8; w.pos += 1; } $else { w.failed <- 1; }
+    $ret;
+}
+
+$fn:"lint_out_raw"(&LintOut w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { lint_out_put(w, s[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"lint_out_dec"(&LintOut w, uint64 v) {
+    $var: Arr[uint8:24] t;
+    $var: uint64 n <- 0;
+    $var: uint64 u <- v;
+    $if (u == 0) { lint_out_put(w, '0'); $ret; }
+    $while (u > 0) { t[n] <- ('0' + u % 10) as uint8; u <- u // 10; n += 1; }
+    $while (n > 0) { n -= 1; lint_out_put(w, t[n] as uint64); }
+    $ret;
+}
+
+$fn:"lint_out_json_text"(&LintOut w, &[uint8] s) {
+    $var: EncError x;
+    $var: int64 len <- 0;
+    lint_out_put(w, '"');
+    len <- enc_json_escape(s, false, w.out[w.pos:w.out.len], &x);
+    $if (len < 0) { w.failed <- 1; $ret; }
+    w.pos <- w.pos + len as uint64;
+    lint_out_put(w, '"');
+    $ret;
+}
+
+$fn:"lint_msg_put"(&LintOut w, str head, &[uint8] name, str tail) {
+    lint_out_put(w, '`');
+    lint_out_raw(w, name);
+    lint_out_put(w, '`');
+    lint_out_raw(w, tail);
+    $ret;
+}
+
+$fn:"lint_msg"(&LintOut w, &[uint8] src, &LintDiag d) {
+    $var: &[uint8] name <- src[d.start:d.start + d.len];
+    $switch (d.rule) {
+        $case 0: { lint_msg_put(w, "", name, " is not snake_case"); }
+        $case 1: { lint_msg_put(w, "", name, " is not SCREAMING_SNAKE_CASE"); }
+        $case 2: { lint_msg_put(w, "", name, " is a type name that is not snake_case"); }
+        $case 3: { lint_msg_put(w, "", name, " has consecutive capitals; write an acronym as an ordinary word"); }
+        $case 4: { lint_msg_put(w, "", name, " has both a leading and a trailing underscore"); }
+        $case 5: { lint_msg_put(w, "", name, " is longer than 63 symbols"); }
+        $case 6: { lint_out_raw(w, "a non-ASCII character is adjacent to or inside an identifier"); }
+        $case 7: { lint_msg_put(w, "", name, " is longer than 255 symbols"); }
+        $case 8: { lint_msg_put(w, "", name, " is a reserved identifier form"); }
+        else: { }
+    }
+    $ret;
+}
+
+$fn:"lint_message"(&[uint8] src, &LintDiag d, &[uint8] out) -> uint64 {
+    $var: LintOut w;
+    w.out <- out;
+    w.pos <- 0;
+    w.failed <- 0;
+    lint_msg(&w, src, d);
+    $if (w.failed != 0) { $ret 0; }
+    $ret w.pos;
+}
+
+$fn:"lint_count_at_least"(&[LintDiag] d, uint64 n, uint64 level) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < n) { $if (d[i].level >= level) { k += 1; } i += 1; }
+    $ret k;
+}
+
+$fn:"lint_format_short"(&[uint8] path, &[uint8] src, &[LintDiag] d, uint64 n, &[uint8] out) -> int64 {
+    $var: LintOut w;
+    $var: uint64 i <- 0;
+    w.out <- out;
+    w.pos <- 0;
+    w.failed <- 0;
+    $while (i < n) {
+        lint_out_raw(&w, path);
+        lint_out_put(&w, ':');
+        lint_out_dec(&w, d[i].line);
+        lint_out_put(&w, ':');
+        lint_out_dec(&w, d[i].col);
+        lint_out_raw(&w, ": ");
+        lint_out_raw(&w, lint_level_name(d[i].level));
+        lint_out_raw(&w, ": [");
+        lint_out_raw(&w, lint_rule_id(d[i].rule));
+        lint_out_raw(&w, "] ");
+        lint_msg(&w, src, &d[i]);
+        lint_out_put(&w, 10);
+        i += 1;
+    }
+    $if (w.failed != 0) { $ret -1; }
+    $ret w.pos as int64;
+}
+
+$fn:"lint_format_json"(&[uint8] path, &[uint8] src, &[LintDiag] d, uint64 n, &[uint8] out) -> int64 {
+    $var: LintOut w;
+    $var: LintOut m;
+    $var: Arr[uint8:512] msg;
+    $var: uint64 i <- 0;
+    w.out <- out;
+    w.pos <- 0;
+    w.failed <- 0;
+    $while (i < n) {
+        m.out <- msg[0:512];
+        m.pos <- 0;
+        m.failed <- 0;
+        lint_msg(&m, src, &d[i]);
+        lint_out_raw(&w, "{\"rule_id\":\"");
+        lint_out_raw(&w, lint_rule_id(d[i].rule));
+        lint_out_raw(&w, "\",\"lint_name\":\"");
+        lint_out_raw(&w, lint_rule_name(d[i].rule));
+        lint_out_raw(&w, "\",\"group\":\"");
+        lint_out_raw(&w, lint_rule_group(d[i].rule));
+        lint_out_raw(&w, "\",\"level\":\"");
+        lint_out_raw(&w, lint_level_name(d[i].level));
+        lint_out_raw(&w, "\",\"message\":");
+        lint_out_json_text(&w, msg[0:m.pos]);
+        lint_out_raw(&w, ",\"primary_span\":{\"file\":");
+        lint_out_json_text(&w, path);
+        lint_out_raw(&w, ",\"start\":");
+        lint_out_dec(&w, d[i].start);
+        lint_out_raw(&w, ",\"end\":");
+        lint_out_dec(&w, d[i].start + d[i].len);
+        lint_out_raw(&w, ",\"line\":");
+        lint_out_dec(&w, d[i].line);
+        lint_out_raw(&w, ",\"col\":");
+        lint_out_dec(&w, d[i].col);
+        lint_out_raw(&w, "}}\n");
+        i += 1;
+    }
+    $if (w.failed != 0) { $ret -1; }
+    $ret w.pos as int64;
+}

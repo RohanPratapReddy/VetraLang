@@ -1,0 +1,265 @@
+$lang: 1;
+# render.vtra : colour policy, depth detection, the ANSI renderers (16, 256 and true colour), the HTML renderer and the theme style sheet (doc sections 8, 9).
+#   $struct:HlEnv { flag vetra_color no_color force_color clicolor_zero term_dumb is_tty }   the inputs of the policy, already read by the caller:
+#         flag 0 auto, 1 always, 2 never; vetra_color 0 unset, 1 off, 2 on; no_color 1 when NO_COLOR is non-empty; force_color 1 when FORCE_COLOR or CLICOLOR_FORCE
+#         is non-empty and not 0; clicolor_zero 1 when CLICOLOR is 0; term_dumb 1 when TERM is dumb; is_tty 1 for a terminal
+#   hl_color_enabled(&HlEnv e) -> bool        the decision order of 8.1, first match wins
+#   hl_detect_depth(&[uint8] colorterm, &[uint8] term) -> uint64      HL_DEPTH_MONO 0, HL_DEPTH_ANSI_SIXTEEN 1, HL_DEPTH_ANSI_PALETTE 2, HL_DEPTH_TRUECOLOR 3
+#   hl_nearest_palette(uint64 rgb) -> uint64      palette index 16..255 (cube and greys) by the redmean distance in integers
+#   hl_render_ansi(&[uint8] src, &[HlSpan] spans, uint64 n, &HlTheme t, uint64 depth, &[uint8] out) -> int64
+#         the length written, -1 when out is too small; depth 0 copies the text without escapes; every styled line ends with ESC [ 0 m and the next line starts its
+#         own style; at 16 colours a hand tuned class map is used (hl_class_ansi_sixteen), never nearest colour
+#   hl_render_html(&[uint8] src, &[HlSpan] spans, uint64 n, &[uint8] out) -> int64     <pre class="vetra-hl"><code> with <span class="hl-<class>">, text escaped
+#   hl_theme_css(&HlTheme t, &[uint8] out) -> int64                                  one rule per class and the pre background
+# Not built: terminal capability probing, hyperlinks, the pager, SVG and LaTeX renderers.
+
+$import: ./classes;
+$import: ./theme;
+
+$const: uint64 HL_DEPTH_MONO <- 0;
+$const: uint64 HL_DEPTH_ANSI_SIXTEEN <- 1;
+$const: uint64 HL_DEPTH_ANSI_PALETTE <- 2;
+$const: uint64 HL_DEPTH_TRUECOLOR <- 3;
+
+$struct:HlEnv {
+    uint64 flag;
+    uint64 vetra_color;
+    uint64 no_color;
+    uint64 force_color;
+    uint64 clicolor_zero;
+    uint64 term_dumb;
+    uint64 is_tty;
+}
+
+$struct:HlOut {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+}
+
+$fn:"hl_put"(&HlOut w, uint64 b) {
+    $if (w.pos < w.out.len) { w.out[w.pos] <- b as uint8; w.pos += 1; } $else { w.failed <- 1; }
+    $ret;
+}
+
+$fn:"hl_raw"(&HlOut w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { hl_put(w, s[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"hl_dec"(&HlOut w, uint64 v) {
+    $var: Arr[uint8:24] t;
+    $var: uint64 n <- 0;
+    $var: uint64 u <- v;
+    $if (u == 0) { hl_put(w, '0'); $ret; }
+    $while (u > 0) { t[n] <- ('0' + u % 10) as uint8; u <- u // 10; n += 1; }
+    $while (n > 0) { n -= 1; hl_put(w, t[n] as uint64); }
+    $ret;
+}
+
+$fn:"hl_hex_rgb"(&HlOut w, uint64 rgb) {
+    $var: uint64 i <- 0;
+    $var: uint64 d <- 0;
+    $while (i < 6) {
+        d <- (rgb >&s (4 * (5 - i))) & 15;
+        $if (d < 10) { hl_put(w, '0' + d); } $else { hl_put(w, 'a' + d - 10); }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"hl_color_enabled"(&HlEnv e) -> bool {
+    $if (e.flag == 1) { $ret true; }
+    $if (e.flag == 2) { $ret false; }
+    $if (e.vetra_color == 1) { $ret false; }
+    $if (e.vetra_color == 2) { $ret true; }
+    $if (e.no_color != 0) { $ret false; }
+    $if (e.force_color != 0) { $ret true; }
+    $if (e.clicolor_zero != 0) { $ret false; }
+    $if (e.term_dumb != 0) { $ret false; }
+    $ret e.is_tty != 0;
+}
+
+$fn:"hl_prefix_is"(&[uint8] s, str p) -> bool {
+    $var: uint64 i <- 0;
+    $if (s.len < p.len) { $ret false; }
+    $while (i < p.len) {
+        $if (s[i] != p[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"hl_detect_depth"(&[uint8] colorterm, &[uint8] term) -> uint64 {
+    $var: str suffix <- "256color";
+    $if (hl_prefix_is(colorterm, "truecolor") && colorterm.len == 9) { $ret HL_DEPTH_TRUECOLOR; }
+    $if (hl_prefix_is(colorterm, "24bit") && colorterm.len == 5) { $ret HL_DEPTH_TRUECOLOR; }
+    $if (term.len >= 8 && hl_prefix_is(term[term.len - 8:term.len], suffix)) { $ret HL_DEPTH_ANSI_PALETTE; }
+    $if (term.len == 0 || (term.len == 4 && hl_prefix_is(term, "dumb"))) { $ret HL_DEPTH_MONO; }
+    $ret HL_DEPTH_ANSI_SIXTEEN;
+}
+
+$fn:"hl_nearest_palette"(uint64 rgb) -> uint64 {
+    $var: uint64 r <- (rgb >&s 16) & 255;
+    $var: uint64 g <- (rgb >&s 8) & 255;
+    $var: uint64 b <- rgb & 255;
+    $var: uint64 best <- 16;
+    $var: uint64 bestd <- 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 i <- 16;
+    $var: uint64 cr <- 0;
+    $var: uint64 cg <- 0;
+    $var: uint64 cb <- 0;
+    $var: uint64 dr <- 0;
+    $var: uint64 dg <- 0;
+    $var: uint64 db <- 0;
+    $var: uint64 rbar <- 0;
+    $var: uint64 d <- 0;
+    $while (i < 256) {
+        $if (i >= 232) { cr <- 8 + 10 * (i - 232); cg <- cr; cb <- cr; }
+        $else {
+            cr <- (i - 16) // 36; cg <- ((i - 16) // 6) % 6; cb <- (i - 16) % 6;
+            $if (cr > 0) { cr <- 55 + 40 * cr; }
+            $if (cg > 0) { cg <- 55 + 40 * cg; }
+            $if (cb > 0) { cb <- 55 + 40 * cb; }
+        }
+        $if (r > cr) { dr <- r - cr; } $else { dr <- cr - r; }
+        $if (g > cg) { dg <- g - cg; } $else { dg <- cg - g; }
+        $if (b > cb) { db <- b - cb; } $else { db <- cb - b; }
+        rbar <- (r + cr) // 2;
+        d <- (512 + rbar) * dr * dr + 1024 * dg * dg + (767 - rbar) * db * db;
+        $if (d < bestd) { bestd <- d; best <- i; }
+        i += 1;
+    }
+    $ret best;
+}
+
+# foreground codes of the 16 colour map (30..37 normal, 90..97 bright)
+$fn:"hl_class_ansi_sixteen"(uint64 c) -> uint64 {
+    $switch (c) {
+        $case 1: { $ret 35; }
+        $case 2: { $ret 95; }
+        $case 3: { $ret 91; }
+        $case 4: { $ret 96; }
+        $case 5: { $ret 93; }
+        $case 6: { $ret 36; }
+        $case 7: { $ret 94; }
+        $case 8: { $ret 33; }
+        $case 9: { $ret 92; }
+        $case 10: { $ret 93; }
+        $case 11: { $ret 33; }
+        $case 12: { $ret 32; }
+        $case 13: { $ret 96; }
+        $case 14: { $ret 90; }
+        $case 15: { $ret 90; }
+        $case 16: { $ret 36; }
+        $case 17: { $ret 37; }
+        $case 18: { $ret 95; }
+        $case 19: { $ret 93; }
+        $case 20: { $ret 96; }
+        $case 21: { $ret 91; }
+        else: { }
+    }
+    $ret 39;
+}
+
+$fn:"hl_sgr"(&HlOut w, &HlTheme t, uint64 class, uint64 depth) {
+    $var: uint64 rgb <- t.fg[class];
+    hl_put(w, 27); hl_put(w, '[');
+    $if (((t.italic >&s class) & 1) == 1) { hl_raw(w, "3;"); }
+    $if (((t.underline >&s class) & 1) == 1) { hl_raw(w, "4;"); }
+    $if (class == HL_COMMENT && depth == HL_DEPTH_ANSI_SIXTEEN) { hl_raw(w, "2;"); }
+    $if (depth == HL_DEPTH_TRUECOLOR) {
+        hl_raw(w, "38;2;"); hl_dec(w, (rgb >&s 16) & 255); hl_put(w, ';'); hl_dec(w, (rgb >&s 8) & 255); hl_put(w, ';'); hl_dec(w, rgb & 255);
+    } $else $if (depth == HL_DEPTH_ANSI_PALETTE) {
+        hl_raw(w, "38;5;"); hl_dec(w, hl_nearest_palette(rgb));
+    } $else { hl_dec(w, hl_class_ansi_sixteen(class)); }
+    hl_put(w, 'm');
+    $ret;
+}
+
+$fn:"hl_reset"(&HlOut w) {
+    hl_put(w, 27); hl_raw(w, "[0m");
+    $ret;
+}
+
+$fn:"hl_render_ansi"(&[uint8] src, &[HlSpan] spans, uint64 n, &HlTheme t, uint64 depth, &[uint8] out) -> int64 {
+    $var: HlOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 from <- 0;
+    $var: uint64 stop <- 0;
+    w.out <- out;
+    w.pos <- 0;
+    w.failed <- 0;
+    $while (i < n) {
+        j <- spans[i].start;
+        stop <- j + spans[i].len;
+        $while (j < stop) {
+            from <- j;
+            $while (j < stop && src[j] != 10) { j += 1; }
+            $if (j > from) {
+                $if (depth != HL_DEPTH_MONO) { hl_sgr(&w, t, spans[i].class, depth); }
+                hl_raw(&w, src[from:j]);
+                $if (depth != HL_DEPTH_MONO) { hl_reset(&w); }
+            }
+            $if (j < stop) { hl_put(&w, 10); j += 1; }
+        }
+        i += 1;
+    }
+    $if (w.failed != 0) { $ret -1; }
+    $ret w.pos as int64;
+}
+
+$fn:"hl_html_text"(&HlOut w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c == '&') { hl_raw(w, "&amp;"); }
+        $else $if (c == '<') { hl_raw(w, "&lt;"); }
+        $else $if (c == '>') { hl_raw(w, "&gt;"); }
+        $else $if (c == '"') { hl_raw(w, "&quot;"); }
+        $else { hl_put(w, c); }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"hl_render_html"(&[uint8] src, &[HlSpan] spans, uint64 n, &[uint8] out) -> int64 {
+    $var: HlOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 cl <- 0;
+    w.out <- out;
+    w.pos <- 0;
+    w.failed <- 0;
+    hl_raw(&w, "<pre class=\"vetra-hl\"><code>");
+    $while (i < n) {
+        cl <- spans[i].class;
+        $if (cl != HL_PLAIN) { hl_raw(&w, "<span class=\"hl-"); hl_raw(&w, hl_class_name(cl)); hl_raw(&w, "\">"); }
+        hl_html_text(&w, src[spans[i].start:spans[i].start + spans[i].len]);
+        $if (cl != HL_PLAIN) { hl_raw(&w, "</span>"); }
+        i += 1;
+    }
+    hl_raw(&w, "</code></pre>");
+    $if (w.failed != 0) { $ret -1; }
+    $ret w.pos as int64;
+}
+
+$fn:"hl_theme_css"(&HlTheme t, &[uint8] out) -> int64 {
+    $var: HlOut w;
+    $var: uint64 c <- 0;
+    w.out <- out;
+    w.pos <- 0;
+    w.failed <- 0;
+    hl_raw(&w, "pre.vetra-hl{background:#"); hl_hex_rgb(&w, t.bg); hl_raw(&w, ";color:#"); hl_hex_rgb(&w, t.fg[HL_PLAIN]); hl_raw(&w, "}\n");
+    $while (c < HL_CLASS_COUNT) {
+        hl_raw(&w, ".hl-"); hl_raw(&w, hl_class_name(c)); hl_raw(&w, "{color:#"); hl_hex_rgb(&w, t.fg[c]);
+        $if (((t.italic >&s c) & 1) == 1) { hl_raw(&w, ";font-style:italic"); }
+        $if (((t.underline >&s c) & 1) == 1) { hl_raw(&w, ";text-decoration:underline"); }
+        hl_raw(&w, "}\n");
+        c += 1;
+    }
+    $if (w.failed != 0) { $ret -1; }
+    $ret w.pos as int64;
+}

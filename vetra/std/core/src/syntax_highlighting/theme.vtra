@@ -1,0 +1,154 @@
+$lang: 1;
+# theme.vtra : colours, the three built-in themes and WCAG contrast in integer arithmetic (doc sections 2.3, 12). Floating point does not exist at this level, so the
+# sRGB linearisation x^2.4 is computed in fixed point (scale 65536): x^2.4 = x^2 * x^0.4 and x^0.4 is the fifth root of x^2, found by binary search with exact
+# 128 bit comparison. Contrast values are hundredths (21.00 is 2100); the error of a ratio is below one part in a thousand.
+#   colours are packed 0xRRGGBB in a uint64
+#   HL_THEME_DARK 0, HL_THEME_LIGHT 1, HL_THEME_CONTRAST 2
+#   $struct:HlTheme { fg bg line_bg selection_bg italic underline }    fg: 22 colours by class; italic and underline: bit masks over the classes
+#   hl_theme_builtin(&HlTheme t, uint64 id) -> bool, hl_theme_name(uint64 id) -> str
+#   hl_srgb_linear(uint64 c) -> uint64          a channel 0..255 to linear light, scale 65536
+#   hl_luminance(uint64 rgb) -> uint64          relative luminance, scale 65536
+#   hl_contrast_hundredths(uint64 a, uint64 b) -> uint64      symmetric, at least 100
+#   hl_meets(uint64 fg, uint64 bg, uint64 threshold_hundredths) -> bool
+#   hl_theme_min_contrast(&HlTheme t) -> uint64         minimum over all 22 classes and the three backgrounds, hundredths
+#   hl_theme_complete(&HlTheme t) -> bool               every class has a colour (not zero black unless the theme is a black on white one)
+
+$import: ../hash/bytes;
+$import: ./classes;
+
+$const: uint64 HL_THEME_DARK <- 0;
+$const: uint64 HL_THEME_LIGHT <- 1;
+$const: uint64 HL_THEME_CONTRAST <- 2;
+
+$struct:HlTheme {
+    Arr[uint64:24] fg;
+    uint64 bg;
+    uint64 line_bg;
+    uint64 selection_bg;
+    uint64 italic;
+    uint64 underline;
+}
+
+$fn:"hl_theme_name"(uint64 id) -> str {
+    $if (id == 0) { $ret "vetra_dark"; }
+    $if (id == 1) { $ret "vetra_light"; }
+    $if (id == 2) { $ret "vetra_contrast"; }
+    $ret "";
+}
+
+# the colour of a class in a theme (doc table 12.2)
+$fn:"hl_theme_color"(uint64 id, uint64 class) -> uint64 {
+    $switch (class) {
+        $case 0: { $if (id == 0) { $ret 0xd7dae0; } $if (id == 1) { $ret 0x24262c; } $ret 0xffffff; }
+        $case 1: { $if (id == 0) { $ret 0xc792ea; } $if (id == 1) { $ret 0x7b3fb5; } $ret 0xd9a7ff; }
+        $case 2: { $if (id == 0) { $ret 0xff7b9c; } $if (id == 1) { $ret 0xb3174b; } $ret 0xff9bb3; }
+        $case 3: { $if (id == 0) { $ret 0xffa657; } $if (id == 1) { $ret 0xa14a00; } $ret 0xffb866; }
+        $case 4: { $if (id == 0) { $ret 0x7ee0c3; } $if (id == 1) { $ret 0x00695c; } $ret 0x7fffd4; }
+        $case 5: { $if (id == 0) { $ret 0xe3b341; } $if (id == 1) { $ret 0x8a5a00; } $ret 0xffe066; }
+        $case 6: { $if (id == 0) { $ret 0x5cc8ff; } $if (id == 1) { $ret 0x005f99; } $ret 0x7fd8ff; }
+        $case 7: { $if (id == 0) { $ret 0x82aaff; } $if (id == 1) { $ret 0x1c4fb0; } $ret 0xa8c4ff; }
+        $case 8: { $if (id == 0) { $ret 0xf2b8a2; } $if (id == 1) { $ret 0x9a3d1f; } $ret 0xffc4ad; }
+        $case 9: { $if (id == 0) { $ret 0xb4d6a4; } $if (id == 1) { $ret 0x2f6b1a; } $ret 0xc8f0b0; }
+        $case 10: { $if (id == 0) { $ret 0xf0c674; } $if (id == 1) { $ret 0x7a5200; } $ret 0xffe08a; }
+        $case 11: { $if (id == 0) { $ret 0xf78c6c; } $if (id == 1) { $ret 0xb53a00; } $ret 0xffab91; }
+        $case 12: { $if (id == 0) { $ret 0x9ccc65; } $if (id == 1) { $ret 0x2d6a00; } $ret 0xb6f08a; }
+        $case 13: { $if (id == 0) { $ret 0x7fdbca; } $if (id == 1) { $ret 0x00695f; } $ret 0x8ff5e5; }
+        $case 14: { $if (id == 0) { $ret 0x959db2; } $if (id == 1) { $ret 0x5e6676; } $ret 0xc4c9d6; }
+        $case 15: { $if (id == 0) { $ret 0x9aa3b8; } $if (id == 1) { $ret 0x4f5869; } $ret 0xd0d4de; }
+        $case 16: { $if (id == 0) { $ret 0x89ddff; } $if (id == 1) { $ret 0x006a8e; } $ret 0xa0e8ff; }
+        $case 17: { $if (id == 0) { $ret 0xaab0c0; } $if (id == 1) { $ret 0x4a505c; } $ret 0xe0e3ea; }
+        $case 18: { $if (id == 0) { $ret 0xff9ac1; } $if (id == 1) { $ret 0xb0125f; } $ret 0xffb0d0; }
+        $case 19: { $if (id == 0) { $ret 0xffd37a; } $if (id == 1) { $ret 0x80580a; } $ret 0xffe49a; }
+        $case 20: { $if (id == 0) { $ret 0x6be0e0; } $if (id == 1) { $ret 0x006d6d; } $ret 0x8ff0f0; }
+        $case 21: { $if (id == 0) { $ret 0xff6b6b; } $if (id == 1) { $ret 0xc4001a; } $ret 0xff8080; }
+        else: { }
+    }
+    $ret 0;
+}
+
+$fn:"hl_theme_builtin"(&HlTheme t, uint64 id) -> bool {
+    $var: uint64 c <- 0;
+    $if (id > 2) { $ret false; }
+    $while (c < HL_CLASS_COUNT) { t.fg[c] <- hl_theme_color(id, c); c += 1; }
+    $if (id == 0) { t.bg <- 0x1e1f26; t.line_bg <- 0x2a2c36; t.selection_bg <- 0x2b2f42; }
+    $if (id == 1) { t.bg <- 0xfafafa; t.line_bg <- 0xeceef3; t.selection_bg <- 0xe1e7f7; }
+    $if (id == 2) { t.bg <- 0x000000; t.line_bg <- 0x1a1a1a; t.selection_bg <- 0x0d1730; }
+    t.italic <- (1 <&s HL_COMMENT) | (1 <&s HL_DOC_COMMENT);
+    t.underline <- 1 <&s HL_INVALID;
+    $ret true;
+}
+
+# the fifth root of v scaled: r with (r/65536)^5 = vsq/65536^2 ... computed as the largest r in 0..65536 whose fifth power does not exceed vsq * 2^48
+$fn:"hl_fifth_root"(uint64 vsq) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 65536;
+    $var: uint64 mid <- 0;
+    $var: uint64 ysq <- 0;
+    $var: uint64 yfour <- 0;
+    $var: uint64 plo <- 0;
+    $var: uint64 phi <- 0;
+    $var: uint64 qlo <- 0;
+    $var: uint64 qhi <- 0;
+    qlo <- hash_mul128(vsq, 0x1000000000000, &qhi);
+    $while (lo < hi) {
+        mid <- (lo + hi + 1) // 2;
+        ysq <- mid * mid;
+        $if (mid == 65536) { phi <- 65536; plo <- 0; } $else {
+            yfour <- ysq * ysq;
+            plo <- hash_mul128(yfour, mid, &phi);
+        }
+        $if (phi < qhi || (phi == qhi && plo <= qlo)) { lo <- mid; } $else { hi <- mid - 1; }
+    }
+    $ret lo;
+}
+
+$fn:"hl_srgb_linear"(uint64 c) -> uint64 {
+    $var: uint64 x <- 0;
+    $var: uint64 xsq <- 0;
+    $if (c <= 10) { $ret c * 65536 * 10 // 32946; }
+    x <- ((c * 65536) // 255 + 3604) * 1000 // 1055;
+    xsq <- x * x;
+    $ret (xsq // 65536) * hl_fifth_root(xsq) // 65536;
+}
+
+$fn:"hl_luminance"(uint64 rgb) -> uint64 {
+    $ret (2126 * hl_srgb_linear((rgb >&s 16) & 255) + 7152 * hl_srgb_linear((rgb >&s 8) & 255) + 722 * hl_srgb_linear(rgb & 255)) // 10000;
+}
+
+$fn:"hl_contrast_hundredths"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 la <- hl_luminance(a);
+    $var: uint64 lb <- hl_luminance(b);
+    $var: uint64 hi <- la;
+    $var: uint64 lo <- lb;
+    $if (lb > la) { hi <- lb; lo <- la; }
+    $ret ((hi + 3277) * 200 // (lo + 3277) + 1) // 2;
+}
+
+$fn:"hl_meets"(uint64 fg, uint64 bg, uint64 threshold_hundredths) -> bool {
+    $ret hl_contrast_hundredths(fg, bg) >= threshold_hundredths;
+}
+
+$fn:"hl_theme_min_contrast"(&HlTheme t) -> uint64 {
+    $var: uint64 c <- 0;
+    $var: uint64 m <- 0xFFFFFFFF;
+    $var: uint64 r <- 0;
+    $while (c < HL_CLASS_COUNT) {
+        r <- hl_contrast_hundredths(t.fg[c], t.bg);
+        $if (r < m) { m <- r; }
+        r <- hl_contrast_hundredths(t.fg[c], t.line_bg);
+        $if (r < m) { m <- r; }
+        r <- hl_contrast_hundredths(t.fg[c], t.selection_bg);
+        $if (r < m) { m <- r; }
+        c += 1;
+    }
+    $ret m;
+}
+
+$fn:"hl_theme_complete"(&HlTheme t) -> bool {
+    $var: uint64 c <- 0;
+    $while (c < HL_CLASS_COUNT) {
+        $if (t.fg[c] == 0 && t.bg != 0xffffff) { $ret false; }
+        c += 1;
+    }
+    $ret true;
+}
