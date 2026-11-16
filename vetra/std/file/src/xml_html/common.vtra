@@ -1,0 +1,106 @@
+$lang: 1;
+# common.vtra : error constants, the tree tables and their builders.
+#   Status values: 0 success, else the band number ERR_XML_HTML_* (8640 .. 8659); XError { kind, offset } carries the detail
+#   $struct:XNode { kind name_off name_len text_off text_len first last next parent attrs alast nattr }
+#       kind: XML_DOCUMENT 0 (node 1), XML_ELEMENT 1, XML_TEXT 2, XML_COMMENT 3, XML_CDATA 4, XML_PI 5 (name: target, text: data), XML_DOCTYPE 6 (text: the declaration body)
+#       first, last, next, parent: tree links (0: none); attrs, alast: first and last attribute; names and texts are byte ranges of the arena (decoded)
+#   $struct:XAttr { name_off name_len val_off val_len next }
+#   $struct:XDoc { nodes count attrs acount arena apos max_depth max_attrs forbid_dtd mode root }
+#   xml_doc_init(&XDoc d, &[XNode] nodes, &[XAttr] attrs, &[uint8] arena, uint64 mode, uint64 max_depth)
+#       mode XML_STRICT 0 or XML_HTML 1; max_depth 0: 256; node 0 is nil, node 1 the document; d.forbid_dtd 1 rejects any DOCTYPE; d.max_attrs 0: 256 per tag
+#   xml_new(&XDoc d, uint64 kind) -> uint64 (0 when full), xml_append(&XDoc d, uint64 parent, uint64 child), xml_name(&XDoc d, uint64 n) -> &[uint8], xml_text_of(&XDoc d, uint64 n) -> &[uint8]
+
+$const: int64 XML_OK <- 0;
+$const: int64 ERR_XML_HTML_MALFORMED <- 8640;
+$const: int64 ERR_XML_HTML_XXE_BLOCKED <- 8641;
+$const: int64 ERR_XML_HTML_TREE_DEPTH_EXCEEDED <- 8643;
+$const: int64 ERR_XML_HTML_ATTRIBUTE_LIMIT <- 8650;
+$const: int64 ERR_XML_HTML_SIZE_LIMIT <- 8651;
+$const: int64 ERR_XML_HTML_DTD_FORBIDDEN <- 8652;
+$const: uint64 XML_STRICT <- 0;
+$const: uint64 XML_HTML <- 1;
+$const: uint64 XML_DOCUMENT <- 0;
+$const: uint64 XML_ELEMENT <- 1;
+$const: uint64 XML_TEXT <- 2;
+$const: uint64 XML_COMMENT <- 3;
+$const: uint64 XML_CDATA <- 4;
+$const: uint64 XML_PI <- 5;
+$const: uint64 XML_DOCTYPE <- 6;
+
+$struct:XError {
+    uint64 kind;
+    uint64 offset;
+}
+
+$struct:XNode {
+    uint64 kind;
+    uint64 name_off;
+    uint64 name_len;
+    uint64 text_off;
+    uint64 text_len;
+    uint64 first;
+    uint64 last;
+    uint64 next;
+    uint64 parent;
+    uint64 attrs;
+    uint64 alast;
+    uint64 nattr;
+}
+
+$struct:XAttr {
+    uint64 name_off;
+    uint64 name_len;
+    uint64 val_off;
+    uint64 val_len;
+    uint64 next;
+}
+
+$struct:XDoc {
+    &[XNode] nodes;
+    uint64 count;
+    &[XAttr] attrs;
+    uint64 acount;
+    &[uint8] arena;
+    uint64 apos;
+    uint64 max_depth;
+    uint64 max_attrs;
+    uint64 forbid_dtd;
+    uint64 mode;
+    uint64 root;
+}
+
+$fn:"xml_new"(&XDoc d, uint64 kind) -> uint64 {
+    $var: uint64 i <- d.count;
+    $if (i >= d.nodes.len) { $ret 0; }
+    d.nodes[i].kind <- kind;
+    d.nodes[i].name_off <- 0; d.nodes[i].name_len <- 0; d.nodes[i].text_off <- 0; d.nodes[i].text_len <- 0;
+    d.nodes[i].first <- 0; d.nodes[i].last <- 0; d.nodes[i].next <- 0; d.nodes[i].parent <- 0;
+    d.nodes[i].attrs <- 0; d.nodes[i].alast <- 0; d.nodes[i].nattr <- 0;
+    d.count <- i + 1;
+    $ret i;
+}
+
+$fn:"xml_doc_init"(&XDoc d, &[XNode] nodes, &[XAttr] attrs, &[uint8] arena, uint64 mode, uint64 max_depth) {
+    d.nodes <- nodes; d.count <- 1; d.attrs <- attrs; d.acount <- 1; d.arena <- arena; d.apos <- 0;
+    d.max_depth <- max_depth; d.max_attrs <- 0; d.forbid_dtd <- 0; d.mode <- mode;
+    $if (max_depth == 0) { d.max_depth <- 256; }
+    d.root <- xml_new(d, XML_DOCUMENT);
+    $ret;
+}
+
+$fn:"xml_append"(&XDoc d, uint64 parent, uint64 child) {
+    d.nodes[child].parent <- parent;
+    $if (d.nodes[parent].last == 0) { d.nodes[parent].first <- child; } $else { d.nodes[d.nodes[parent].last].next <- child; }
+    d.nodes[parent].last <- child;
+    $ret;
+}
+
+$fn:"xml_name"(&XDoc d, uint64 n) -> &[uint8] {
+    $ret d.arena[d.nodes[n].name_off:d.nodes[n].name_off + d.nodes[n].name_len];
+}
+
+$fn:"xml_text_of"(&XDoc d, uint64 n) -> &[uint8] {
+    $ret d.arena[d.nodes[n].text_off:d.nodes[n].text_off + d.nodes[n].text_len];
+}
+
+$const: int64 ERR_XML_HTML_PARSE_LIMIT <- 8656;

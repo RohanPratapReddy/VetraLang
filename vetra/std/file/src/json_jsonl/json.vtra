@@ -1,0 +1,196 @@
+$lang: 1;
+# json.vtra : JSON documents over the value tree of serialization_marshal (doc sections 2, 3, 5 and 8).
+#   Status values: 0 success, else the band number ERR_JSON_* (8600 .. 8619); the detail (offset) is in the SerError the caller passes.
+#   json_loads(&SerDoc d, &[uint8] src, uint64 max_bytes, &SerError e) -> int64     skips a UTF-8 byte order mark; max_bytes 0: unlimited; d.root is set
+#   json_check_duplicates(&SerDoc d, uint64 node) -> int64                           ERR_JSON_DUPLICATE_KEY when an object repeats a key, else 0
+#   json_dumps(&SerDoc d, &[uint8] out, uint64 indent, &uint64 len) -> int64         indent 0 compact, else pretty with that many spaces; ERR_JSON_ENCODE, ERR_JSON_SIZE_LIMIT
+#   json_pointer_get(&SerDoc d, uint64 node, &[uint8] ptr, &uint64 found) -> int64   RFC 6901; ERR_JSON_POINTER_NOT_FOUND
+
+$import: $sc::serialization_marshal;
+$import: $sc::encoding::json;
+
+$const: int64 JSON_OK <- 0;
+$const: int64 ERR_JSON_SYNTAX <- 8600;
+$const: int64 ERR_JSON_INVALID_UTF8 <- 8601;
+$const: int64 ERR_JSON_DEPTH_EXCEEDED <- 8602;
+$const: int64 ERR_JSON_DUPLICATE_KEY <- 8603;
+$const: int64 ERR_JSON_INVALID_NUMBER <- 8604;
+$const: int64 ERR_JSON_POINTER_NOT_FOUND <- 8605;
+$const: int64 ERR_JSON_SIZE_LIMIT <- 8608;
+$const: int64 ERR_JSON_TORN_LINE <- 8609;
+$const: int64 ERR_JSON_ENCODE <- 8614;
+
+$fn:"json_error_code"(&SerError e) -> int64 {
+    $if (e.kind == SER_ERR_DEPTH) { $ret ERR_JSON_DEPTH_EXCEEDED; }
+    $if (e.kind == SER_ERR_LIMIT) { $ret ERR_JSON_SIZE_LIMIT; }
+    $if (e.kind == SER_ERR_UNSUPPORTED) { $ret ERR_JSON_ENCODE; }
+    $ret ERR_JSON_SYNTAX;
+}
+
+$fn:"json_loads"(&SerDoc d, &[uint8] src, uint64 max_bytes, &SerError e) -> int64 {
+    $var: uint64 at <- 0;
+    $if (max_bytes != 0 && src.len > max_bytes) { ser_fail(e, SER_ERR_LIMIT, 0); $ret ERR_JSON_SIZE_LIMIT; }
+    $if (src.len >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF) { at <- 3; }
+    $if (ser_json_parse(d, src[at:src.len], e) != 0) { $ret json_error_code(e); }
+    $ret JSON_OK;
+}
+
+$fn:"json_keys_equal"(&SerDoc d, uint64 a, uint64 b) -> bool {
+    $var: &[uint8] x <- ser_text(d, a);
+    $var: &[uint8] y <- ser_text(d, b);
+    $var: uint64 i <- 0;
+    $if (x.len != y.len) { $ret false; }
+    $while (i < x.len) {
+        $if (x[i] != y[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"json_check_duplicates"(&SerDoc d, uint64 node) -> int64 {
+    $var: uint64 c <- d.nodes[node].first;
+    $var: uint64 k <- 0;
+    $var: uint64 idx <- 0;
+    $var: int64 st <- 0;
+    $if (d.nodes[node].kind != SER_MAP && d.nodes[node].kind != SER_ARRAY) { $ret JSON_OK; }
+    $while (c != 0) {
+        st <- json_check_duplicates(d, c);
+        $if (st != 0) { $ret st; }
+        $if (d.nodes[node].kind == SER_MAP && idx % 2 == 0) {
+            k <- d.nodes[node].first;
+            $while (k != c) {
+                $if (json_keys_equal(d, k, c)) { $ret ERR_JSON_DUPLICATE_KEY; }
+                k <- d.nodes[d.nodes[k].next].next;
+            }
+        }
+        idx += 1;
+        c <- d.nodes[c].next;
+    }
+    $ret JSON_OK;
+}
+
+$fn:"json_put_indent"(&SerOut w, uint64 indent, uint64 depth) {
+    $var: uint64 n <- indent * depth;
+    ser_out_put(w, 10);
+    $while (n > 0) { ser_out_put(w, ' '); n -= 1; }
+    $ret;
+}
+
+$fn:"json_put_pretty"(&SerDoc d, uint64 n, uint64 depth, uint64 indent, &SerOut w) {
+    $var: uint64 k <- d.nodes[n].kind;
+    $var: uint64 c <- 0;
+    $var: uint64 i <- 0;
+    $var: EncError x;
+    $var: int64 len <- 0;
+    $if (w.failed != 0) { $ret; }
+    $if (depth > d.maxdepth) { w.failed <- SER_ERR_DEPTH; $ret; }
+    $if (k == SER_NULL) { ser_out_raw(w, "null"); }
+    $else $if (k == SER_TRUE) { ser_out_raw(w, "true"); }
+    $else $if (k == SER_FALSE) { ser_out_raw(w, "false"); }
+    $else $if (k == SER_INT) { ser_out_dec(w, d.nodes[n].a, (d.nodes[n].a as int64) < 0); }
+    $else $if (k == SER_UINT) { ser_out_dec(w, d.nodes[n].a, false); }
+    $else $if (k == SER_NUMTEXT) { ser_out_raw(w, ser_text(d, n)); }
+    $else $if (k == SER_STR) {
+        ser_out_put(w, '"');
+        $if (w.failed == 0) {
+            len <- enc_json_escape(ser_text(d, n), false, w.out[w.pos:w.out.len], &x);
+            $if (len < 0) { w.failed <- SER_ERR_LIMIT; $ret; }
+            w.pos <- w.pos + len as uint64;
+        }
+        ser_out_put(w, '"');
+    }
+    $else $if (k == SER_ARRAY || k == SER_MAP) {
+        $if (k == SER_MAP) { ser_out_put(w, '{'); } $else { ser_out_put(w, '['); }
+        c <- d.nodes[n].first;
+        $while (c != 0 && w.failed == 0) {
+            $if (i > 0) {
+                $if (k == SER_MAP && i % 2 == 1) { ser_out_put(w, ':'); ser_out_put(w, ' '); } $else { ser_out_put(w, ','); }
+            }
+            $if (k == SER_ARRAY || i % 2 == 0) { json_put_indent(w, indent, depth); }
+            json_put_pretty(d, c, depth + 1, indent, w);
+            i += 1;
+            c <- d.nodes[c].next;
+        }
+        $if (i > 0) { json_put_indent(w, indent, depth - 1); }
+        $if (k == SER_MAP) { ser_out_put(w, '}'); } $else { ser_out_put(w, ']'); }
+    }
+    $else { w.failed <- SER_ERR_UNSUPPORTED; }
+    $ret;
+}
+
+$fn:"json_dumps"(&SerDoc d, &[uint8] out, uint64 indent, &uint64 len) -> int64 {
+    $var: SerOut w;
+    $var: SerError e;
+    $var: int64 n <- 0;
+    *len <- 0;
+    $if (indent == 0) {
+        n <- ser_json_write(d, out, &e);
+        $if (n < 0) { $ret json_error_code(&e); }
+        *len <- n as uint64;
+        $ret JSON_OK;
+    }
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    json_put_pretty(d, d.root, 1, indent, &w);
+    $if (w.failed != 0) {
+        $if (w.failed == SER_ERR_UNSUPPORTED) { $ret ERR_JSON_ENCODE; }
+        $ret ERR_JSON_SIZE_LIMIT;
+    }
+    *len <- w.pos;
+    $ret JSON_OK;
+}
+
+# one reference token of a pointer, unescaped (~1 is /, ~0 is ~), compared with a key or an array index
+$fn:"json_token_is"(&[uint8] ptr, uint64 from, uint64 to, &[uint8] key) -> bool {
+    $var: uint64 i <- from;
+    $var: uint64 j <- 0;
+    $var: uint64 c <- 0;
+    $while (i < to) {
+        c <- ptr[i] as uint64;
+        $if (c == '~' && i + 1 < to) {
+            $if (ptr[i + 1] == '1') { c <- '/'; } $else $if (ptr[i + 1] == '0') { c <- '~'; }
+            i += 1;
+        }
+        $if (j >= key.len || key[j] != c) { $ret false; }
+        j += 1; i += 1;
+    }
+    $ret j == key.len;
+}
+
+$fn:"json_pointer_get"(&SerDoc d, uint64 node, &[uint8] ptr, &uint64 found) -> int64 {
+    $var: uint64 cur <- node;
+    $var: uint64 p <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 want <- 0;
+    $var: uint64 ok <- 0;
+    $var: uint64 digits <- 0;
+    $if (ptr.len == 0) { *found <- node; $ret JSON_OK; }
+    $if (ptr[0] != '/') { $ret ERR_JSON_POINTER_NOT_FOUND; }
+    $while (p < ptr.len) {
+        q <- p + 1;
+        $while (q < ptr.len && ptr[q] != '/') { q += 1; }
+        $if (d.nodes[cur].kind == SER_MAP) {
+            c <- d.nodes[cur].first; ok <- 0;
+            $while (c != 0 && ok == 0) {
+                $if (json_token_is(ptr, p + 1, q, ser_text(d, c))) { ok <- 1; cur <- d.nodes[c].next; } $else { c <- d.nodes[d.nodes[c].next].next; }
+            }
+            $if (ok == 0) { $ret ERR_JSON_POINTER_NOT_FOUND; }
+        } $else $if (d.nodes[cur].kind == SER_ARRAY) {
+            want <- 0; digits <- 0; ok <- 1;
+            $var: uint64 t <- p + 1;
+            $while (t < q) {
+                $if (ptr[t] < '0' || ptr[t] > '9' || want > 100000000) { ok <- 0; $break; }
+                want <- want * 10 + (ptr[t] - '0') as uint64; digits += 1; t += 1;
+            }
+            $if (ok == 0 || digits == 0 || (digits > 1 && ptr[p + 1] == '0')) { $ret ERR_JSON_POINTER_NOT_FOUND; }
+            c <- d.nodes[cur].first; idx <- 0;
+            $while (c != 0 && idx < want) { c <- d.nodes[c].next; idx += 1; }
+            $if (c == 0) { $ret ERR_JSON_POINTER_NOT_FOUND; }
+            cur <- c;
+        } $else { $ret ERR_JSON_POINTER_NOT_FOUND; }
+        p <- q;
+    }
+    *found <- cur;
+    $ret JSON_OK;
+}

@@ -1,0 +1,27 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sf::json_jsonl;
+$buf[SerNode:64] nodes;
+$buf[uint8:1024] arena;
+$buf[uint8:512] outb;
+$fn:"main"() -> int64 {
+    $var: SerDoc d; $var: SerError e; $var: JsonlReader r; $var: uint64 n <- 0; $var: uint64 f <- 0; $var: uint64 pos <- 0; $var: int64 st <- 0;
+    tk_init();
+    ser_doc_init(&d, nodes[0:64], arena[0:1024], 0);
+    st <- json_loads(&d, "\xEF\xBB\xBF{\"a\":[1,{\"b/c\":true}],\"e\":{}}", 0, &e); tk_i64(st); tk_nl();
+    st <- json_dumps(&d, outb[0:512], 2, &n); tk_i64(st); tk_nl(); tk_bytes(outb[0:n]); tk_nl();
+    st <- json_pointer_get(&d, d.root, "/a/1/b~1c", &f); tk_i64(st); tk_u64(d.nodes[f].kind); tk_nl();
+    st <- json_pointer_get(&d, d.root, "/a/2", &f); tk_i64(st); tk_nl();
+    ser_doc_init(&d, nodes[0:64], arena[0:1024], 0);
+    json_loads(&d, "{\"k\":1,\"x\":2,\"k\":3}", 0, &e); tk_i64(json_check_duplicates(&d, d.root)); tk_nl();
+    st <- json_loads(&d, "[1,", 0, &e); tk_i64(st); tk_nl();
+    st <- json_loads(&d, "[1]", 2, &e); tk_i64(st); tk_nl();
+    jsonl_init(&r, "{\"a\":1}\r\n\n[2,3]\n{\"t\":");
+    $while (true) {
+        st <- jsonl_next(&r, &d, &e);
+        $if (st != 0) { tk_i64(st); tk_nl(); $break; }
+        st <- json_dumps(&d, outb[0:512], 0, &n); tk_u64(r.line); tk_str(" "); tk_bytes(outb[0:n]); tk_nl();
+    }
+    json_loads(&d, "[1,\"x\"]", 0, &e); pos <- 0; jsonl_write(&d, outb[0:512], &pos); tk_u64(pos); tk_nl();
+    $ret tk_finish();
+}

@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sf::text_markdown;
+$buf[MdNode:512] nodes;
+$buf[uint8:8192] arena;
+$buf[uint8:4096] outb;
+$fn:"run"(&[uint8] src) {
+    $var: MdDoc d; $var: uint64 n <- 0; $var: int64 st <- 0;
+    md_doc_init(&d, nodes[0:512], arena[0:8192]); d.allow_html <- 1;
+    st <- md_parse(&d, src);
+    $if (st != 0) { tk_str("err "); tk_i64(st); tk_nl(); $ret; }
+    st <- md_html(&d, outb[0:4096], &n);
+    tk_bytes(outb[0:n]); tk_str("--"); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    run("# Title #\n\nSome *emph* and **strong** and ***both***, `code`, a_b_c, [link](http://x.y/a b \"T\") ![im](p.png).\nsoft  \nhard\\\nbreak & <b> &amp;\n\nSetext\n===\n\n> quote\nlazy\n\n---\n\n    indented\n\n```rust x\nfn a() {}\n```\n");
+    run("- a\n- b\n  - c\n  - d\n\n3. one\n4. two\n\n- x\n\n- y\n\n1. p\n\n   q\n");
+    $ret tk_finish();
+}

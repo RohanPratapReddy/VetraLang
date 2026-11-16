@@ -1,0 +1,241 @@
+$lang: 1;
+# zip.vtra : zip reader and writer with stored and deflate entries (doc section 4). No zip64, no encryption, one disk.
+#   $struct:ZipReader { src cd_pos remaining count total max_total max_ratio }
+#   arc_zip_open(&ZipReader z, &[uint8] src, uint64 max_entries, uint64 max_total, uint64 max_ratio) -> int64     max_* 0: unlimited; max_ratio bounds size / csize per entry
+#         ERR_ARCHIVE_CORRUPT_HEADER (no end record, bad central directory), _UNSUPPORTED_FEATURE (zip64, several disks), _ENTRY_LIMIT_EXCEEDED
+#   arc_zip_next(&ZipReader z, &[uint8] namebuf, &ArcEntry e) -> int64
+#         0: the next entry of the central directory (checked against its local header); 1: none left; _ENCRYPTED_ENTRY, _UNSUPPORTED_CODEC (not 0 or 8),
+#         _HEADER_MISMATCH (local header missing or other name length), _TRUNCATED_ARCHIVE (data outside the file), _ZIP_SLIP_ATTEMPT, _NAME_ENCODING_INVALID,
+#         _ZIP_BOMB_EXCEEDED (size over max_total in sum or over max_ratio times csize)
+#   arc_zip_extract(&ZipReader z, &ArcEntry e, &[uint8] dst, &uint64 len) -> int64     the bytes of the entry into dst, verified against size and CRC-32;
+#         _ZIP_BOMB_EXCEEDED when dst is smaller than the size, _CRC_MISMATCH, _CORRUPT_HEADER for a damaged deflate stream
+#   $struct:ZipWriter { out pos count failed }
+#   arc_zip_writer(&ZipWriter w, &[uint8] out)
+#   arc_zip_add(&ZipWriter w, &CompDeflate ws, &[uint8] name, &[uint8] data, uint64 kind, int64 level) -> int64     level 0 stored, 1..9 deflate (kept only when smaller);
+#         directories (ARC_DIR) get a trailing slash and no data; unsafe names are refused; modification time is fixed at 1980-01-01 so output is deterministic
+#   arc_zip_finish(&ZipWriter w) -> int64      writes the central directory and the end record from the local headers; the archive length is w.pos
+
+$import: $sc::compress::deflate;
+$import: $sc::compress::inflate;
+$import: $sc::compress::checksum;
+$import: $sc::compress::errors;
+$import: ./common;
+
+$struct:ZipReader {
+    &[uint8] src;
+    uint64 cd_pos;
+    uint64 remaining;
+    uint64 count;
+    uint64 total;
+    uint64 max_total;
+    uint64 max_ratio;
+}
+
+$fn:"arc_zip_open"(&ZipReader z, &[uint8] src, uint64 max_entries, uint64 max_total, uint64 max_ratio) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 cdsize <- 0;
+    $var: uint64 cdoff <- 0;
+    z.src <- src; z.cd_pos <- 0; z.remaining <- 0; z.count <- 0; z.total <- 0; z.max_total <- max_total; z.max_ratio <- max_ratio;
+    $if (src.len < 22) { $ret ERR_ARCHIVE_CORRUPT_HEADER; }
+    p <- src.len - 22;
+    $if (src.len > 22 + 65535) { lo <- src.len - 22 - 65535; }
+    $while (found == 0) {
+        $if (arc_le32(src, p) == 0x06054B50) { found <- 1; $break; }
+        $if (p == lo) { $break; }
+        p -= 1;
+    }
+    $if (found == 0) { $ret ERR_ARCHIVE_CORRUPT_HEADER; }
+    n <- arc_le16(src, p + 10);
+    cdsize <- arc_le32(src, p + 12);
+    cdoff <- arc_le32(src, p + 16);
+    $if (arc_le16(src, p + 4) != 0 || arc_le16(src, p + 6) != 0 || arc_le16(src, p + 8) != n) { $ret ERR_ARCHIVE_UNSUPPORTED_FEATURE; }
+    $if (n == 0xFFFF || cdsize == 0xFFFFFFFF || cdoff == 0xFFFFFFFF) { $ret ERR_ARCHIVE_UNSUPPORTED_FEATURE; }
+    $if (max_entries != 0 && n > max_entries) { $ret ERR_ARCHIVE_ENTRY_LIMIT_EXCEEDED; }
+    $if (cdoff > p || cdsize > p - cdoff) { $ret ERR_ARCHIVE_CORRUPT_HEADER; }
+    z.cd_pos <- cdoff; z.remaining <- n;
+    $ret ARC_OK;
+}
+
+$fn:"arc_zip_next"(&ZipReader z, &[uint8] namebuf, &ArcEntry e) -> int64 {
+    $var: &[uint8] s <- z.src;
+    $var: uint64 c <- z.cd_pos;
+    $var: uint64 flags <- 0;
+    $var: uint64 method <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 xl <- 0;
+    $var: uint64 rawnl <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 usize <- 0;
+    $var: uint64 csize <- 0;
+    $var: uint64 loc <- 0;
+    $var: uint64 lnl <- 0;
+    $var: uint64 lxl <- 0;
+    $var: uint64 doff <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (z.remaining == 0) { $ret 1; }
+    $if (c + 46 > s.len || arc_le32(s, c) != 0x02014B50) { $ret ERR_ARCHIVE_CORRUPT_HEADER; }
+    flags <- arc_le16(s, c + 8);
+    method <- arc_le16(s, c + 10);
+    csize <- arc_le32(s, c + 20);
+    usize <- arc_le32(s, c + 24);
+    nl <- arc_le16(s, c + 28); xl <- arc_le16(s, c + 30); cl <- arc_le16(s, c + 32);
+    loc <- arc_le32(s, c + 42);
+    $if (c + 46 + nl + xl + cl > s.len) { $ret ERR_ARCHIVE_CORRUPT_HEADER; }
+    $if ((flags & 1) != 0) { $ret ERR_ARCHIVE_ENCRYPTED_ENTRY; }
+    $if (method != 0 && method != 8) { $ret ERR_ARCHIVE_UNSUPPORTED_CODEC; }
+    $if (csize == 0xFFFFFFFF || usize == 0xFFFFFFFF) { $ret ERR_ARCHIVE_UNSUPPORTED_FEATURE; }
+    rawnl <- nl;
+    $if (nl > namebuf.len) { $ret ERR_ARCHIVE_NAME_ENCODING_INVALID; }
+    i <- 0;
+    $while (i < nl) { namebuf[i] <- s[c + 46 + i]; i += 1; }
+    e.kind <- ARC_FILE;
+    $if (nl > 0 && namebuf[nl - 1] == '/') { e.kind <- ARC_DIR; nl -= 1; }
+    st <- arc_path_check(namebuf[0:nl]);
+    $if (st != 0) { $ret st; }
+    $if (loc + 30 > s.len || arc_le32(s, loc) != 0x04034B50) { $ret ERR_ARCHIVE_HEADER_MISMATCH; }
+    lnl <- arc_le16(s, loc + 26); lxl <- arc_le16(s, loc + 28);
+    $if (lnl != rawnl) { $ret ERR_ARCHIVE_HEADER_MISMATCH; }
+    doff <- loc + 30 + lnl + lxl;
+    $if (doff > s.len || csize > s.len - doff) { $ret ERR_ARCHIVE_TRUNCATED_ARCHIVE; }
+    $if (z.max_ratio != 0 && usize > csize * z.max_ratio + 64) { $ret ERR_ARCHIVE_ZIP_BOMB_EXCEEDED; }
+    $if (z.max_total != 0 && usize > z.max_total - z.total) { $ret ERR_ARCHIVE_ZIP_BOMB_EXCEEDED; }
+    e.size <- usize; e.csize <- csize; e.method <- method; e.crc <- arc_le32(s, c + 16);
+    e.mode <- (arc_le32(s, c + 38) >&s 16) & 65535;
+    e.mtime <- 0; e.data_off <- doff; e.name_len <- nl;
+    z.total += usize; z.count += 1; z.remaining -= 1;
+    z.cd_pos <- c + 46 + rawnl + xl + cl;
+    $ret ARC_OK;
+}
+
+$fn:"arc_zip_extract"(&ZipReader z, &ArcEntry e, &[uint8] dst, &uint64 len) -> int64 {
+    $var: &[uint8] data <- z.src[e.data_off:e.data_off + e.csize];
+    $var: uint64 in_end <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    *len <- 0;
+    $if (e.size > dst.len) { $ret ERR_ARCHIVE_ZIP_BOMB_EXCEEDED; }
+    $if (e.method == ARC_STORED) {
+        $if (e.csize != e.size) { $ret ERR_ARCHIVE_HEADER_MISMATCH; }
+        $while (i < e.size) { dst[i] <- data[i]; i += 1; }
+        n <- e.size;
+    } $else {
+        st <- compress_inflate_raw(data, 0, dst[0:e.size], data[0:0], e.size, &in_end, &n);
+        $if (st != 0) { $ret ERR_ARCHIVE_CORRUPT_HEADER; }
+        $if (n != e.size) { $ret ERR_ARCHIVE_HEADER_MISMATCH; }
+    }
+    $if (compress_crc32(0, dst[0:n]) != e.crc) { $ret ERR_ARCHIVE_CRC_MISMATCH; }
+    *len <- n;
+    $ret ARC_OK;
+}
+
+$struct:ZipWriter {
+    &[uint8] out;
+    uint64 pos;
+    uint64 count;
+    uint64 failed;
+}
+
+$fn:"arc_zip_writer"(&ZipWriter w, &[uint8] out) {
+    w.out <- out; w.pos <- 0; w.count <- 0; w.failed <- 0;
+    $ret;
+}
+
+$fn:"arc_zip_add"(&ZipWriter w, &CompDeflate ws, &[uint8] name, &[uint8] data, uint64 kind, int64 level) -> int64 {
+    $var: uint64 h <- w.pos;
+    $var: uint64 nlen <- name.len;
+    $var: uint64 dsz <- data.len;
+    $var: uint64 d0 <- 0;
+    $var: uint64 clen <- 0;
+    $var: uint64 method <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- arc_path_check(name);
+    $if (st != 0) { $ret st; }
+    $if (kind == ARC_DIR) { dsz <- 0; $if (name[nlen - 1] == '/') { nlen -= 1; } }
+    $if (nlen > 65535 || h + 30 + nlen + 1 > w.out.len) { $ret ERR_ARCHIVE_TRUNCATED_ARCHIVE; }
+    d0 <- h + 30 + nlen;
+    $if (kind == ARC_DIR) { d0 += 1; }
+    clen <- dsz;
+    $if (level > 0 && dsz > 0 && d0 <= w.out.len) {
+        st <- compress_deflate_raw(ws, data, w.out[d0:w.out.len], level, COMP_DEFLATE_DEFAULT, &clen);
+        $if (st == 0 && clen < dsz) { method <- 8; } $else { clen <- dsz; }
+    }
+    $if (method == 0) {
+        $if (d0 + dsz > w.out.len) { $ret ERR_ARCHIVE_TRUNCATED_ARCHIVE; }
+        i <- 0;
+        $while (i < dsz) { w.out[d0 + i] <- data[i]; i += 1; }
+    }
+    arc_put_le32(w.out, h, 0x04034B50);
+    arc_put_le16(w.out, h + 4, 20);
+    arc_put_le16(w.out, h + 6, 0x0800);
+    arc_put_le16(w.out, h + 8, method);
+    arc_put_le16(w.out, h + 10, 0);
+    arc_put_le16(w.out, h + 12, 0x0021);
+    arc_put_le32(w.out, h + 14, compress_crc32(0, data[0:dsz]));
+    arc_put_le32(w.out, h + 18, clen);
+    arc_put_le32(w.out, h + 22, dsz);
+    arc_put_le16(w.out, h + 26, d0 - h - 30);
+    arc_put_le16(w.out, h + 28, 0);
+    i <- 0;
+    $while (i < nlen) { w.out[h + 30 + i] <- name[i]; i += 1; }
+    $if (kind == ARC_DIR) { w.out[h + 30 + nlen] <- '/'; }
+    w.pos <- d0 + clen;
+    w.count += 1;
+    $ret ARC_OK;
+}
+
+$fn:"arc_zip_finish"(&ZipWriter w) -> int64 {
+    $var: uint64 cd <- w.pos;
+    $var: uint64 loc <- 0;
+    $var: uint64 c <- w.pos;
+    $var: uint64 n <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 cs <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 dir <- 0;
+    $var: &[uint8] o <- w.out;
+    $while (n < w.count) {
+        nl <- arc_le16(o, loc + 26);
+        cs <- arc_le32(o, loc + 18);
+        $if (c + 46 + nl > o.len) { $ret ERR_ARCHIVE_TRUNCATED_ARCHIVE; }
+        dir <- 0;
+        $if (o[loc + 30 + nl - 1] == '/') { dir <- 1; }
+        arc_put_le32(o, c, 0x02014B50);
+        arc_put_le16(o, c + 4, 0x031E);
+        arc_put_le16(o, c + 6, 20);
+        arc_put_le16(o, c + 8, 0x0800);
+        arc_put_le16(o, c + 10, arc_le16(o, loc + 8));
+        arc_put_le16(o, c + 12, 0);
+        arc_put_le16(o, c + 14, 0x0021);
+        arc_put_le32(o, c + 16, arc_le32(o, loc + 14));
+        arc_put_le32(o, c + 20, cs);
+        arc_put_le32(o, c + 24, arc_le32(o, loc + 22));
+        arc_put_le16(o, c + 28, nl);
+        arc_put_le16(o, c + 30, 0);
+        arc_put_le16(o, c + 32, 0);
+        arc_put_le16(o, c + 34, 0);
+        arc_put_le16(o, c + 36, 0);
+        $if (dir == 1) { arc_put_le32(o, c + 38, 0x41ED0010); } $else { arc_put_le32(o, c + 38, 0x81A40000); }
+        arc_put_le32(o, c + 42, loc);
+        i <- 0;
+        $while (i < nl) { o[c + 46 + i] <- o[loc + 30 + i]; i += 1; }
+        c += 46 + nl;
+        loc += 30 + nl + cs;
+        n += 1;
+    }
+    $if (c + 22 > o.len) { $ret ERR_ARCHIVE_TRUNCATED_ARCHIVE; }
+    arc_put_le32(o, c, 0x06054B50);
+    arc_put_le16(o, c + 4, 0);
+    arc_put_le16(o, c + 6, 0);
+    arc_put_le16(o, c + 8, w.count);
+    arc_put_le16(o, c + 10, w.count);
+    arc_put_le32(o, c + 12, c - cd);
+    arc_put_le32(o, c + 16, cd);
+    arc_put_le16(o, c + 20, 0);
+    w.pos <- c + 22;
+    $ret ARC_OK;
+}

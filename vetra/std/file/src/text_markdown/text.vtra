@@ -1,0 +1,67 @@
+$lang: 1;
+# text.vtra : text helpers (doc sections 2 and 4).
+#   txt_utf8_check(&[uint8] s) -> int64        -1 when valid UTF-8 (no surrogates, no overlong forms, at most U+10FFFF), else the offset of the first bad byte
+#   txt_next_line(&[uint8] s, &uint64 pos, &uint64 ls, &uint64 le) -> bool     the next line [ls, le) without its terminator (LF, CRLF or CR); false at the end
+#   txt_frontmatter(&[uint8] s, &uint64 body_at, &uint64 fm_start, &uint64 fm_end) -> int64
+#       0 and the range of the front matter between `---` (YAML) or `+++` (TOML) fences on the first line and the offset where the body starts;
+#       1 when the text has no front matter (body_at 0); ERR_TXT_FRONTMATTER_SYNTAX when the closing fence is missing
+
+$import: ./common;
+
+$fn:"txt_utf8_check"(&[uint8] s) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 cp <- 0;
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c < 0x80) { i += 1; $continue; }
+        $if (c >= 0xC2 && c <= 0xDF) { n <- 1; cp <- c & 0x1F; }
+        $else $if (c >= 0xE0 && c <= 0xEF) { n <- 2; cp <- c & 0x0F; }
+        $else $if (c >= 0xF0 && c <= 0xF4) { n <- 3; cp <- c & 0x07; }
+        $else { $ret i as int64; }
+        $if (i + n >= s.len) { $ret i as int64; }
+        k <- 1;
+        $while (k <= n) {
+            $if ((s[i + k] & 0xC0) != 0x80) { $ret i as int64; }
+            cp <- (cp <&s 6) | (s[i + k] & 0x3F) as uint64;
+            k += 1;
+        }
+        $if ((n == 2 && cp < 0x800) || (n == 3 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp <= 0xDFFF)) { $ret i as int64; }
+        i += n + 1;
+    }
+    $ret -1;
+}
+
+$fn:"txt_next_line"(&[uint8] s, &uint64 pos, &uint64 ls, &uint64 le) -> bool {
+    $var: uint64 i <- *pos;
+    $if (i >= s.len) { $ret false; }
+    *ls <- i;
+    $while (i < s.len && s[i] != 10 && s[i] != 13) { i += 1; }
+    *le <- i;
+    $if (i < s.len && s[i] == 13 && i + 1 < s.len && s[i + 1] == 10) { i += 1; }
+    $if (i < s.len) { i += 1; }
+    *pos <- i;
+    $ret true;
+}
+
+$fn:"txt_frontmatter"(&[uint8] s, &uint64 body_at, &uint64 fm_start, &uint64 fm_end) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 f <- 0;
+    *body_at <- 0;
+    $if (s.len < 4 || (s[0] != '-' && s[0] != '+') || s[1] != s[0] || s[2] != s[0]) { $ret 1; }
+    f <- s[0] as uint64;
+    txt_next_line(s, &pos, &ls, &le);
+    $if (le != 3) { $ret 1; }
+    *fm_start <- pos;
+    $while (txt_next_line(s, &pos, &ls, &le)) {
+        $if (le - ls == 3 && s[ls] == f && s[ls + 1] == f && s[ls + 2] == f) {
+            *fm_end <- ls; *body_at <- pos;
+            $ret 0;
+        }
+    }
+    $ret ERR_TXT_FRONTMATTER_SYNTAX;
+}

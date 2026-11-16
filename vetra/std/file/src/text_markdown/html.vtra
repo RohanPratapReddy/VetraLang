@@ -1,0 +1,438 @@
+$lang: 1;
+# html.vtra : inline parser and HTML writer (doc section 5).
+#   md_html(&MdDoc d, &[uint8] out, &uint64 len) -> int64      the document as HTML in the CommonMark layout (`<p>..</p>\n`, `<h1>`, `<pre><code class="language-x">`, `<blockquote>`,
+#       `<ul>`/`<ol start="n">` with tight lists unwrapped, `<hr />`); ERR_TXT_LIMIT_EXCEEDED when out is too small, ERR_TXT_NESTING_LIMIT past d.max_nesting
+#   Inline subset built: backslash escapes, code spans, emphasis and strong (`*` and `_` with the flanking rules; nested runs; leftover delimiters stay literal), inline links and
+#   images `[t](dest "title")` (destination in `<>` or with balanced parentheses; titles in quotes or parentheses), autolinks `<scheme:x>` and `<a@b>`, entities kept, hard line
+#   breaks (two spaces or backslash before the end of a line), raw inline HTML when d.allow_html is 1 (escaped otherwise). Link destinations are percent encoded and unsafe schemes
+#   (javascript:, vbscript:, data:) give an empty href. Not built: reference links, strikethrough, tables, footnotes, Unicode case folding of flanking classes (ASCII only).
+
+$import: ./common;
+
+$struct:MdW {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+}
+
+$fn:"mw_put"(&MdW w, uint64 c) {
+    $if (w.pos < w.out.len) { w.out[w.pos] <- c as uint8; w.pos += 1; } $else { w.failed <- ERR_TXT_LIMIT_EXCEEDED as uint64; }
+    $ret;
+}
+
+$fn:"mw_raw"(&MdW w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { mw_put(w, s[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"mw_esc1"(&MdW w, uint64 c) {
+    $if (c == '&') { mw_raw(w, "&amp;"); } $else $if (c == '<') { mw_raw(w, "&lt;"); } $else $if (c == '>') { mw_raw(w, "&gt;"); }
+    $else $if (c == '"') { mw_raw(w, "&quot;"); } $else { mw_put(w, c); }
+    $ret;
+}
+
+$fn:"mw_esc"(&MdW w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { mw_esc1(w, s[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"mw_punct"(uint64 c) -> bool {
+    $ret (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
+}
+
+$fn:"mw_ws"(uint64 c) -> bool {
+    $ret c == ' ' || c == 10 || c == 9;
+}
+
+# a percent encoded href: bytes outside the URL safe set become %XX, & is escaped for HTML
+$fn:"mw_href"(&MdW w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 h <- 0;
+    $if (mw_scheme_unsafe(s)) { $ret; }
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c == '\\' && i + 1 < s.len && mw_punct(s[i + 1] as uint64)) { i += 1; c <- s[i] as uint64; }
+        $if (c == '&') { mw_raw(w, "&amp;"); }
+        $else $if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' || c == '!' || c == '*'
+            || c == '\'' || c == '(' || c == ')' || c == ';' || c == '/' || c == '?' || c == ':' || c == '@' || c == '=' || c == '+' || c == '$' || c == ',' || c == '%' || c == '#') { mw_put(w, c); }
+        $else {
+            mw_put(w, '%');
+            h <- c >&s 4; $if (h < 10) { mw_put(w, '0' + h); } $else { mw_put(w, 'A' + h - 10); }
+            h <- c & 15; $if (h < 10) { mw_put(w, '0' + h); } $else { mw_put(w, 'A' + h - 10); }
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"mw_prefix_ci"(&[uint8] s, &[uint8] p) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $if (s.len < p.len) { $ret false; }
+    $while (i < p.len) {
+        c <- s[i] as uint64;
+        $if (c >= 'A' && c <= 'Z') { c <- c + 32; }
+        $if (c != p[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"mw_scheme_unsafe"(&[uint8] s) -> bool {
+    $ret mw_prefix_ci(s, "javascript:") || mw_prefix_ci(s, "vbscript:") || mw_prefix_ci(s, "data:");
+}
+
+# end of the code span that opens with a run of n backticks at i (the run already counted), or 0
+$fn:"mw_code_close"(&MdDoc d, uint64 from, uint64 e, uint64 n) -> uint64 {
+    $var: uint64 j <- from;
+    $var: uint64 r <- 0;
+    $while (j < e) {
+        $if (d.arena[j] == '`') {
+            r <- 0;
+            $while (j + r < e && d.arena[j + r] == '`') { r += 1; }
+            $if (r == n) { $ret j; }
+            j += r;
+        } $else { j += 1; }
+    }
+    $ret 0;
+}
+
+$fn:"mw_can_open"(&MdDoc d, uint64 s, uint64 e, uint64 rs, uint64 re) -> bool {
+    $var: uint64 b <- ' ';
+    $var: uint64 a <- ' ';
+    $var: uint64 c <- d.arena[rs] as uint64;
+    $var: bool left <- false;
+    $var: bool right <- false;
+    $if (rs > s) { b <- d.arena[rs - 1] as uint64; }
+    $if (re < e) { a <- d.arena[re] as uint64; }
+    left <- !mw_ws(a) && (!mw_punct(a) || mw_ws(b) || mw_punct(b));
+    right <- !mw_ws(b) && (!mw_punct(b) || mw_ws(a) || mw_punct(a));
+    $if (c == '*') { $ret left; }
+    $ret left && (!right || mw_punct(b));
+}
+
+$fn:"mw_can_close"(&MdDoc d, uint64 s, uint64 e, uint64 rs, uint64 re) -> bool {
+    $var: uint64 b <- ' ';
+    $var: uint64 a <- ' ';
+    $var: uint64 c <- d.arena[rs] as uint64;
+    $var: bool left <- false;
+    $var: bool right <- false;
+    $if (rs > s) { b <- d.arena[rs - 1] as uint64; }
+    $if (re < e) { a <- d.arena[re] as uint64; }
+    left <- !mw_ws(a) && (!mw_punct(a) || mw_ws(b) || mw_punct(b));
+    right <- !mw_ws(b) && (!mw_punct(b) || mw_ws(a) || mw_punct(a));
+    $if (c == '*') { $ret right; }
+    $ret right && (!left || mw_punct(a));
+}
+
+# the closer run of an emphasis opener: sets *cs and *ce, returns false when none
+$fn:"mw_find_closer"(&MdDoc d, uint64 s, uint64 e, uint64 from, uint64 c, &uint64 cs, &uint64 ce) -> bool {
+    $var: uint64 j <- from;
+    $var: uint64 r <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint64 k <- 0;
+    $var: bool co <- false;
+    $var: bool cl <- false;
+    $while (j < e) {
+        $if (d.arena[j] == '\\') { j += 2; $continue; }
+        $if (d.arena[j] == '`') {
+            r <- 0; $while (j + r < e && d.arena[j + r] == '`') { r += 1; }
+            k <- mw_code_close(d, j + r, e, r);
+            $if (k != 0) { j <- k + r; } $else { j += r; }
+            $continue;
+        }
+        $if (d.arena[j] == c) {
+            r <- 0; $while (j + r < e && d.arena[j + r] == c) { r += 1; }
+            co <- mw_can_open(d, s, e, j, j + r);
+            cl <- mw_can_close(d, s, e, j, j + r);
+            $if (cl && depth == 0) { *cs <- j; *ce <- j + r; $ret true; }
+            $if (cl && depth > 0) { depth -= 1; }
+            $else $if (co) { depth += 1; }
+            j += r;
+            $continue;
+        }
+        j += 1;
+    }
+    $ret false;
+}
+
+# the matching ] of the [ at i (skipping escapes and code spans), or 0
+$fn:"mw_bracket_close"(&MdDoc d, uint64 i, uint64 e) -> uint64 {
+    $var: uint64 j <- i + 1;
+    $var: uint64 depth <- 1;
+    $var: uint64 r <- 0;
+    $var: uint64 k <- 0;
+    $while (j < e) {
+        $if (d.arena[j] == '\\') { j += 2; $continue; }
+        $if (d.arena[j] == '`') {
+            r <- 0; $while (j + r < e && d.arena[j + r] == '`') { r += 1; }
+            k <- mw_code_close(d, j + r, e, r);
+            $if (k != 0) { j <- k + r; } $else { j += r; }
+            $continue;
+        }
+        $if (d.arena[j] == '[') { depth += 1; }
+        $else $if (d.arena[j] == ']') { depth -= 1; $if (depth == 0) { $ret j; } }
+        j += 1;
+    }
+    $ret 0;
+}
+
+# inline link tail at p (just after the ]): "(dest title)"; sets the destination, title ranges and *after; false when it does not parse
+$fn:"mw_link_tail"(&MdDoc d, uint64 p, uint64 e, &uint64 ds, &uint64 de, &uint64 ts, &uint64 te, &uint64 after) -> bool {
+    $var: uint64 j <- p + 1;
+    $var: uint64 depth <- 0;
+    $var: uint64 q <- 0;
+    $if (p >= e || d.arena[p] != '(') { $ret false; }
+    $while (j < e && mw_ws(d.arena[j] as uint64)) { j += 1; }
+    $if (j < e && d.arena[j] == '<') {
+        *ds <- j + 1; j += 1;
+        $while (j < e && d.arena[j] != '>') { $if (d.arena[j] == 10 || d.arena[j] == '<') { $ret false; } j += 1; }
+        $if (j >= e) { $ret false; }
+        *de <- j; j += 1;
+    } $else {
+        *ds <- j;
+        $while (j < e) {
+            $if (d.arena[j] == '\\') { j += 2; $continue; }
+            $if (d.arena[j] == '(') { depth += 1; }
+            $else $if (d.arena[j] == ')') { $if (depth == 0) { $break; } depth -= 1; }
+            $else $if (mw_ws(d.arena[j] as uint64)) { $break; }
+            j += 1;
+        }
+        $if (j > e) { j <- e; }
+        *de <- j;
+    }
+    *ts <- 0; *te <- 0;
+    $while (j < e && mw_ws(d.arena[j] as uint64)) { j += 1; }
+    $if (j < e && (d.arena[j] == '"' || d.arena[j] == '\'' || d.arena[j] == '(')) {
+        q <- d.arena[j] as uint64;
+        $if (q == '(') { q <- ')'; }
+        *ts <- j + 1; j += 1;
+        $while (j < e && d.arena[j] != q) { $if (d.arena[j] == '\\') { j += 1; } j += 1; }
+        $if (j >= e) { $ret false; }
+        *te <- j; j += 1;
+        $while (j < e && mw_ws(d.arena[j] as uint64)) { j += 1; }
+    }
+    $if (j >= e || d.arena[j] != ')') { $ret false; }
+    *after <- j + 1;
+    $ret true;
+}
+
+$fn:"mw_inline"(&MdDoc d, uint64 s, uint64 e, &MdW w, uint64 plain, uint64 depth) {
+    $var: uint64 i <- s;
+    $var: uint64 c <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 re <- 0;
+    $var: uint64 cs <- 0;
+    $var: uint64 ce <- 0;
+    $var: uint64 ds <- 0;
+    $var: uint64 de <- 0;
+    $var: uint64 ts <- 0;
+    $var: uint64 te <- 0;
+    $var: uint64 af <- 0;
+    $var: uint64 img <- 0;
+    $var: uint64 lc <- 0;
+    $var: uint64 mc <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 colon <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 ok <- 0;
+    $var: Arr[uint64:8] tags;
+    $if (depth > d.max_nesting + 8) { $ret; }
+    $while (i < e && w.failed == 0) {
+        c <- d.arena[i] as uint64;
+        $if (c == '\\' && i + 1 < e) {
+            $if (d.arena[i + 1] == 10) { $if (plain == 0) { mw_raw(w, "<br />"); } mw_put(w, 10); i += 2; }
+            $else $if (mw_punct(d.arena[i + 1] as uint64)) { mw_esc1(w, d.arena[i + 1] as uint64); i += 2; }
+            $else { mw_put(w, '\\'); i += 1; }
+        } $else $if (c == ' ') {
+            n <- 0; $while (i + n < e && d.arena[i + n] == ' ') { n += 1; }
+            $if (i + n >= e) { i <- e; }
+            $else $if (d.arena[i + n] == 10) {
+                $if (n >= 2 && plain == 0) { mw_raw(w, "<br />"); }
+                mw_put(w, 10); i += n + 1;
+            } $else { k <- 0; $while (k < n) { mw_put(w, ' '); k += 1; } i += n; }
+        } $else $if (c == '`') {
+            n <- 0; $while (i + n < e && d.arena[i + n] == '`') { n += 1; }
+            j <- mw_code_close(d, i + n, e, n);
+            $if (j == 0) { k <- 0; $while (k < n) { mw_put(w, '`'); k += 1; } i += n; }
+            $else {
+                ts <- i + n; te <- j;
+                ok <- 0; k <- ts; $while (k < te) { $if (d.arena[k] != ' ' && d.arena[k] != 10) { ok <- 1; } k += 1; }
+                $if (ok == 1 && te - ts >= 2 && (d.arena[ts] == ' ' || d.arena[ts] == 10) && (d.arena[te - 1] == ' ' || d.arena[te - 1] == 10)) { ts += 1; te -= 1; }
+                $if (plain == 0) { mw_raw(w, "<code>"); }
+                k <- ts;
+                $while (k < te) { $if (d.arena[k] == 10) { mw_put(w, ' '); } $else { mw_esc1(w, d.arena[k] as uint64); } k += 1; }
+                $if (plain == 0) { mw_raw(w, "</code>"); }
+                i <- j + n;
+            }
+        } $else $if (c == '&') {
+            j <- i + 1; ok <- 0;
+            $if (j < e && d.arena[j] == '#') { j += 1; }
+            k <- j;
+            $while (j < e && j < i + 34 && ((d.arena[j] >= '0' && d.arena[j] <= '9') || (d.arena[j] >= 'a' && d.arena[j] <= 'z') || (d.arena[j] >= 'A' && d.arena[j] <= 'Z'))) { j += 1; }
+            $if (j < e && d.arena[j] == ';' && j > k) { ok <- 1; }
+            $if (ok == 1) { $while (i <= j) { mw_put(w, d.arena[i] as uint64); i += 1; } } $else { mw_raw(w, "&amp;"); i += 1; }
+        } $else $if (c == '<') {
+            j <- i + 1; $while (j < e && d.arena[j] != '>' && d.arena[j] != '<' && d.arena[j] != ' ' && d.arena[j] != 10) { j += 1; }
+            colon <- 0; at <- 0; k <- i + 1;
+            $while (k < j) { $if (d.arena[k] == ':' && colon == 0) { colon <- k; } $if (d.arena[k] == '@') { at <- k; } k += 1; }
+            $if (j < e && d.arena[j] == '>' && colon > i + 2 && ((d.arena[i + 1] >= 'a' && d.arena[i + 1] <= 'z') || (d.arena[i + 1] >= 'A' && d.arena[i + 1] <= 'Z'))) {
+                $if (plain == 0) { mw_raw(w, "<a href=\""); mw_href(w, d.arena[i + 1:j]); mw_raw(w, "\">"); }
+                mw_esc(w, d.arena[i + 1:j]);
+                $if (plain == 0) { mw_raw(w, "</a>"); }
+                i <- j + 1;
+            } $else $if (j < e && d.arena[j] == '>' && at > i + 1 && colon == 0 && at + 1 < j) {
+                $if (plain == 0) { mw_raw(w, "<a href=\"mailto:"); mw_href(w, d.arena[i + 1:j]); mw_raw(w, "\">"); }
+                mw_esc(w, d.arena[i + 1:j]);
+                $if (plain == 0) { mw_raw(w, "</a>"); }
+                i <- j + 1;
+            } $else $if (d.allow_html == 1 && i + 1 < e && (d.arena[i + 1] == '/' || d.arena[i + 1] == '!' || (d.arena[i + 1] >= 'a' && d.arena[i + 1] <= 'z') || (d.arena[i + 1] >= 'A' && d.arena[i + 1] <= 'Z'))) {
+                j <- i + 1; $while (j < e && d.arena[j] != '>') { j += 1; }
+                $if (j < e) { $if (plain == 0) { $while (i <= j) { mw_put(w, d.arena[i] as uint64); i += 1; } } $else { i <- j + 1; } }
+                $else { mw_raw(w, "&lt;"); i += 1; }
+            } $else { mw_raw(w, "&lt;"); i += 1; }
+        } $else $if (c == '[' || (c == '!' && i + 1 < e && d.arena[i + 1] == '[')) {
+            img <- 0; lc <- i;
+            $if (c == '!') { img <- 1; lc <- i + 1; }
+            j <- mw_bracket_close(d, lc, e);
+            $if (j != 0 && mw_link_tail(d, j + 1, e, &ds, &de, &ts, &te, &af)) {
+                $if (img == 1) {
+                    $if (plain == 0) {
+                        mw_raw(w, "<img src=\""); mw_href(w, d.arena[ds:de]); mw_raw(w, "\" alt=\"");
+                        mw_inline(d, lc + 1, j, w, 1, depth + 1);
+                        mw_put(w, '"');
+                        $if (te > ts) { mw_raw(w, " title=\""); mw_esc(w, d.arena[ts:te]); mw_put(w, '"'); }
+                        mw_raw(w, " />");
+                    } $else { mw_inline(d, lc + 1, j, w, 1, depth + 1); }
+                } $else {
+                    $if (plain == 0) {
+                        mw_raw(w, "<a href=\""); mw_href(w, d.arena[ds:de]); mw_put(w, '"');
+                        $if (te > ts) { mw_raw(w, " title=\""); mw_esc(w, d.arena[ts:te]); mw_put(w, '"'); }
+                        mw_put(w, '>');
+                    }
+                    mw_inline(d, lc + 1, j, w, plain, depth + 1);
+                    $if (plain == 0) { mw_raw(w, "</a>"); }
+                }
+                i <- af;
+            } $else { mw_put(w, c); i += 1; }
+        } $else $if (c == '*' || c == '_') {
+            re <- i; $while (re < e && d.arena[re] == c) { re += 1; }
+            $if (mw_can_open(d, s, e, i, re) && mw_find_closer(d, s, e, re, c, &cs, &ce)) {
+                lc <- re - i; mc <- ce - cs; t <- 0;
+                $while (lc > 0 && mc > 0 && t < 8) {
+                    $if (lc >= 2 && mc >= 2) { tags[t] <- 2; lc -= 2; mc -= 2; } $else { tags[t] <- 1; lc -= 1; mc -= 1; }
+                    t += 1;
+                }
+                k <- 0; $while (k < lc) { mw_put(w, c); k += 1; }
+                $if (plain == 0) {
+                    k <- t;
+                    $while (k > 0) { k -= 1; $if (tags[k] == 2) { mw_raw(w, "<strong>"); } $else { mw_raw(w, "<em>"); } }
+                }
+                mw_inline(d, re, cs, w, plain, depth + 1);
+                $if (plain == 0) {
+                    k <- 0;
+                    $while (k < t) { $if (tags[k] == 2) { mw_raw(w, "</strong>"); } $else { mw_raw(w, "</em>"); } k += 1; }
+                }
+                k <- 0; $while (k < mc) { mw_put(w, c); k += 1; }
+                i <- ce;
+            } $else { $while (i < re) { mw_put(w, c); i += 1; } }
+        } $else { mw_esc1(w, c); i += 1; }
+    }
+    $ret;
+}
+
+$fn:"mw_block"(&MdDoc d, uint64 n, &MdW w, uint64 tight, uint64 depth) {
+    $var: uint64 k <- d.nodes[n].kind;
+    $var: uint64 c <- 0;
+    $var: uint64 it <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 lt <- 0;
+    $if (depth > d.max_nesting + 2) { w.failed <- ERR_TXT_NESTING_LIMIT as uint64; $ret; }
+    $if (k == MD_PARAGRAPH) {
+        $if (tight == 0) { mw_raw(w, "<p>"); }
+        mw_inline(d, d.nodes[n].toff, d.nodes[n].toff + d.nodes[n].tlen, w, 0, 0);
+        $if (tight == 0) { mw_raw(w, "</p>\n"); }
+    }
+    $else $if (k == MD_HEADING) {
+        mw_raw(w, "<h"); mw_put(w, '0' + d.nodes[n].a); mw_put(w, '>');
+        mw_inline(d, d.nodes[n].toff, d.nodes[n].toff + d.nodes[n].tlen, w, 0, 0);
+        mw_raw(w, "</h"); mw_put(w, '0' + d.nodes[n].a); mw_raw(w, ">\n");
+    }
+    $else $if (k == MD_RULE) { mw_raw(w, "<hr />\n"); }
+    $else $if (k == MD_CODE) {
+        mw_raw(w, "<pre><code");
+        $if (d.nodes[n].ilen > 0) {
+            j <- d.nodes[n].ioff;
+            $while (j < d.nodes[n].ioff + d.nodes[n].ilen && d.arena[j] != ' ') { j += 1; }
+            mw_raw(w, " class=\"language-"); mw_esc(w, d.arena[d.nodes[n].ioff:j]); mw_put(w, '"');
+        }
+        mw_put(w, '>');
+        mw_esc(w, d.arena[d.nodes[n].toff:d.nodes[n].toff + d.nodes[n].tlen]);
+        mw_raw(w, "</code></pre>\n");
+    }
+    $else $if (k == MD_HTML) {
+        $if (d.allow_html == 1) { mw_raw(w, d.arena[d.nodes[n].toff:d.nodes[n].toff + d.nodes[n].tlen]); mw_put(w, 10); }
+        $else { mw_raw(w, "<p>"); mw_esc(w, d.arena[d.nodes[n].toff:d.nodes[n].toff + d.nodes[n].tlen]); mw_raw(w, "</p>\n"); }
+    }
+    $else $if (k == MD_QUOTE) {
+        mw_raw(w, "<blockquote>\n");
+        c <- d.nodes[n].first;
+        $while (c != 0 && w.failed == 0) { mw_block(d, c, w, 0, depth + 1); c <- d.nodes[c].next; }
+        mw_raw(w, "</blockquote>\n");
+    }
+    $else $if (k == MD_LIST) {
+        lt <- d.nodes[n].b;
+        $if (d.nodes[n].a == 1) {
+            mw_raw(w, "<ol");
+            $if (d.nodes[n].start != 1) { mw_raw(w, " start=\""); mw_dec(w, d.nodes[n].start); mw_put(w, '"'); }
+            mw_raw(w, ">\n");
+        } $else { mw_raw(w, "<ul>\n"); }
+        it <- d.nodes[n].first;
+        $while (it != 0 && w.failed == 0) {
+            mw_raw(w, "<li>");
+            c <- d.nodes[it].first;
+            $if (c != 0 && !(lt == 1 && d.nodes[c].kind == MD_PARAGRAPH)) { mw_put(w, 10); }
+            $while (c != 0 && w.failed == 0) {
+                $if (lt == 1 && d.nodes[c].kind == MD_PARAGRAPH) {
+                    mw_block(d, c, w, 1, depth + 1);
+                    $if (d.nodes[c].next != 0) { mw_put(w, 10); }
+                } $else { mw_block(d, c, w, 0, depth + 1); }
+                c <- d.nodes[c].next;
+            }
+            mw_raw(w, "</li>\n");
+            it <- d.nodes[it].next;
+        }
+        $if (d.nodes[n].a == 1) { mw_raw(w, "</ol>\n"); } $else { mw_raw(w, "</ul>\n"); }
+    }
+    $else {
+        c <- d.nodes[n].first;
+        $while (c != 0 && w.failed == 0) { mw_block(d, c, w, 0, depth + 1); c <- d.nodes[c].next; }
+    }
+    $ret;
+}
+
+$fn:"mw_dec"(&MdW w, uint64 v) {
+    $var: Arr[uint8:24] t;
+    $var: uint64 n <- 0;
+    $var: uint64 u <- v;
+    $if (u == 0) { mw_put(w, '0'); $ret; }
+    $while (u > 0) { t[n] <- ('0' + u % 10) as uint8; u <- u // 10; n += 1; }
+    $while (n > 0) { n -= 1; mw_put(w, t[n] as uint64); }
+    $ret;
+}
+
+$fn:"md_html"(&MdDoc d, &[uint8] out, &uint64 len) -> int64 {
+    $var: MdW w;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    *len <- 0;
+    mw_block(d, d.root, &w, 0, 0);
+    $if (w.failed != 0) { $ret w.failed as int64; }
+    *len <- w.pos;
+    $ret MD_OK;
+}
