@@ -1,0 +1,111 @@
+$lang: 1;
+# vectors : known answers typed from the standards (FIPS 180-4, FIPS 202, SP 800-185, RFC 2202, 4231, 5869, 6070, 7914, 9106, 4226, 6238).
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::hash_kdf;
+$buf[uint32:4300000] wk;
+$buf[uint64:4096] wa;
+$buf[uint8:8200] big;
+$fn:"dg"(str label, HashAlg a, str m) {
+    $var: Arr[uint8:64] o;
+    hash_oneshot(a, m, o[0:64]);
+    tk_str(label); tk_str(" "); tk_hexbytes(o[0:hash_alg_digest_len(a)]); tk_nl();
+    $ret;
+}
+$fn:"hm"(str label, HashAlg a, &[uint8] k, str m) {
+    $var: Arr[uint8:64] o;
+    hmac(a, k, m, o[0:64]);
+    tk_str(label); tk_str(" "); tk_hexbytes(o[0:hash_alg_digest_len(a)]); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: Arr[uint8:128] k;
+    $var: Arr[uint8:128] s;
+    $var: Arr[uint8:128] n;
+    $var: Arr[uint8:128] o;
+    $var: Arr[uint8:64] p;
+    $var: uint64 kl <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 v <- 0;
+    $var: Keccak kk;
+    dg("sha1_abc", HashAlg::Sha1Legacy, "abc");
+    dg("sha1_448", HashAlg::Sha1Legacy, "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+    dg("sha224_abc", HashAlg::Sha224, "abc");
+    dg("sha224_448", HashAlg::Sha224, "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+    dg("sha256_empty", HashAlg::Sha256, "");
+    dg("sha256_abc", HashAlg::Sha256, "abc");
+    dg("sha256_448", HashAlg::Sha256, "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+    dg("sha384_abc", HashAlg::Sha384, "abc");
+    dg("sha512_abc", HashAlg::Sha512, "abc");
+    dg("sha512_896", HashAlg::Sha512, "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu");
+    dg("sha512_256_abc", HashAlg::Sha512_256, "abc");
+    dg("sha512_224_abc", HashAlg::Sha512_224, "abc");
+    dg("sha3_224_empty", HashAlg::Sha3_224, "");
+    dg("sha3_256_empty", HashAlg::Sha3_256, "");
+    dg("sha3_256_abc", HashAlg::Sha3_256, "abc");
+    dg("sha3_512_empty", HashAlg::Sha3_512, "");
+    dg("keccak256_empty", HashAlg::Keccak256, "");
+    dg("keccak256_abc", HashAlg::Keccak256, "abc");
+    dg("keccak256_fox", HashAlg::Keccak256, "The quick brown fox jumps over the lazy dog");
+    dg("blake2b_abc", HashAlg::Blake2b_512, "abc");
+    dg("blake2s_abc", HashAlg::Blake2s_256, "abc");
+    tk_str("blake3_status "); tk_i64(hash_oneshot(HashAlg::Blake3_256, "abc", o[0:64])); tk_nl();
+    shake128_digest("", o[0:16]); tk_str("shake128_empty "); tk_hexbytes(o[0:16]); tk_nl();
+    shake256_digest("", o[0:32]); tk_str("shake256_empty "); tk_hexbytes(o[0:32]); tk_nl();
+    # HMAC: RFC 4231 cases 1 and 2, RFC 2202 cases 1 and 2
+    kl <- ck_unhex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", k[0:128]);
+    hm("hmac_sha256_c1", HashAlg::Sha256, k[0:kl], "Hi There");
+    hm("hmac_sha512_c1", HashAlg::Sha512, k[0:kl], "Hi There");
+    hm("hmac_sha1_c1", HashAlg::Sha1Legacy, k[0:20], "Hi There");
+    hm("hmac_sha256_c2", HashAlg::Sha256, "Jefe", "what do ya want for nothing?");
+    hm("hmac_sha1_c2", HashAlg::Sha1Legacy, "Jefe", "what do ya want for nothing?");
+    # HKDF RFC 5869 A.1 (PRK and OKM) and A.3 (empty salt and info)
+    kl <- ck_unhex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", k[0:128]);
+    sl <- ck_unhex("000102030405060708090a0b0c", s[0:128]);
+    nl <- ck_unhex("f0f1f2f3f4f5f6f7f8f9", n[0:128]);
+    hkdf_extract(HashAlg::Sha256, s[0:sl], k[0:kl], o[0:64]); tk_str("hkdf_a1_prk "); tk_hexbytes(o[0:32]); tk_nl();
+    hkdf_derive(HashAlg::Sha256, s[0:sl], k[0:kl], n[0:nl], o[0:42]); tk_str("hkdf_a1_okm "); tk_hexbytes(o[0:42]); tk_nl();
+    kl <- ck_unhex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", k[0:128]);
+    hkdf_extract(HashAlg::Sha256, s[0:0], k[0:22], o[0:64]); tk_str("hkdf_a3_prk "); tk_hexbytes(o[0:32]); tk_nl();
+    hkdf_derive(HashAlg::Sha256, s[0:0], k[0:22], n[0:0], o[0:42]); tk_str("hkdf_a3_okm "); tk_hexbytes(o[0:42]); tk_nl();
+    tk_str("hkdf_zero_length "); tk_i64(hkdf_derive(HashAlg::Sha256, s[0:0], k[0:22], n[0:0], o[0:0])); tk_nl();
+    tk_str("hkdf_too_long "); tk_i64(hkdf_derive(HashAlg::Sha256, s[0:0], k[0:22], n[0:0], big[0:8161])); tk_nl();
+    # PBKDF2-HMAC-SHA1, RFC 6070
+    pbkdf2(HashAlg::Sha1Legacy, "password", "salt", 1, o[0:20]); tk_str("pbkdf2_1 "); tk_hexbytes(o[0:20]); tk_nl();
+    pbkdf2(HashAlg::Sha1Legacy, "password", "salt", 2, o[0:20]); tk_str("pbkdf2_2 "); tk_hexbytes(o[0:20]); tk_nl();
+    pbkdf2(HashAlg::Sha1Legacy, "password", "salt", 4096, o[0:20]); tk_str("pbkdf2_4096 "); tk_hexbytes(o[0:20]); tk_nl();
+    pbkdf2(HashAlg::Sha1Legacy, "passwordPASSWORDpassword", "saltSALTsaltSALTsaltSALTsaltSALTsalt", 4096, o[0:25]); tk_str("pbkdf2_long "); tk_hexbytes(o[0:25]); tk_nl();
+    # scrypt, RFC 7914 section 12 (the first three)
+    scrypt_derive("", "", 4, 1, 1, o[0:64], wk[0:scrypt_work_words(4, 1, 1)]); tk_str("scrypt_1 "); tk_hexbytes(o[0:64]); tk_nl();
+    scrypt_derive("password", "NaCl", 10, 8, 16, o[0:64], wk[0:scrypt_work_words(10, 8, 16)]); tk_str("scrypt_2 "); tk_hexbytes(o[0:64]); tk_nl();
+    scrypt_derive("pleaseletmein", "SodiumChloride", 14, 8, 1, o[0:64], wk[0:scrypt_work_words(14, 8, 1)]); tk_str("scrypt_3 "); tk_hexbytes(o[0:64]); tk_nl();
+    # Argon2, RFC 9106 section 5 (password 32 x 01, salt 16 x 02, secret 8 x 03, ad 12 x 04, t 3, m 32, p 4, tag 32)
+    ck_unhex("0101010101010101010101010101010101010101010101010101010101010101", p[0:64]);
+    ck_unhex("02020202020202020202020202020202", s[0:128]);
+    ck_unhex("0303030303030303", k[0:128]);
+    ck_unhex("040404040404040404040404", n[0:128]);
+    argon2_derive(Argon2Variant::Argon2d, p[0:32], s[0:16], k[0:8], n[0:12], 32, 3, 4, o[0:32], wa[0:4096]); tk_str("argon2d "); tk_hexbytes(o[0:32]); tk_nl();
+    argon2_derive(Argon2Variant::Argon2i, p[0:32], s[0:16], k[0:8], n[0:12], 32, 3, 4, o[0:32], wa[0:4096]); tk_str("argon2i "); tk_hexbytes(o[0:32]); tk_nl();
+    argon2_derive(Argon2Variant::Argon2id, p[0:32], s[0:16], k[0:8], n[0:12], 32, 3, 4, o[0:32], wa[0:4096]); tk_str("argon2id "); tk_hexbytes(o[0:32]); tk_nl();
+    # HOTP, RFC 4226 appendix D (key "12345678901234567890", 6 digits, counters 0..9)
+    v <- 0;
+    $while (v < 10) {
+        hotp_generate(HashAlg::Sha1Legacy, "12345678901234567890", v, 6, &kl);
+        tk_str("hotp "); tk_u64(v); tk_str(" "); tk_u64(kl); tk_nl();
+        v += 1;
+    }
+    # TOTP, RFC 6238 appendix B with SHA-1 (8 digits, step 30)
+    totp_generate(HashAlg::Sha1Legacy, "12345678901234567890", 59, 30, 8, &kl); tk_str("totp_59 "); tk_u64(kl); tk_nl();
+    totp_generate(HashAlg::Sha1Legacy, "12345678901234567890", 1111111109, 30, 8, &kl); tk_str("totp_1111111109 "); tk_u64(kl); tk_nl();
+    totp_generate(HashAlg::Sha1Legacy, "12345678901234567890", 1234567890, 30, 8, &kl); tk_str("totp_1234567890 "); tk_u64(kl); tk_nl();
+    totp_generate(HashAlg::Sha1Legacy, "12345678901234567890", 20000000000, 30, 8, &kl); tk_str("totp_20000000000 "); tk_u64(kl); tk_nl();
+    # cSHAKE128 sample 1 and KMAC128 samples 1 and 2 of NIST SP 800-185 (data 00 01 02 03, key 40 .. 5f)
+    ck_unhex("00010203", n[0:128]);
+    cshake_init(&kk, 128, "", "Email Signature"); keccak_absorb(&kk, n[0:4]); keccak_squeeze(&kk, o[0:32]); tk_str("cshake128_s1 "); tk_hexbytes(o[0:32]); tk_nl();
+    ck_unhex("404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f", k[0:128]);
+    kmac(128, k[0:32], n[0:4], "", o[0:32], 0); tk_str("kmac128_s1 "); tk_hexbytes(o[0:32]); tk_nl();
+    kmac(128, k[0:32], n[0:4], "My Tagged Application", o[0:32], 0); tk_str("kmac128_s2 "); tk_hexbytes(o[0:32]); tk_nl();
+    $ret tk_finish();
+}

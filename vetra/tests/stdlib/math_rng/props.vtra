@@ -1,0 +1,103 @@
+$lang: 1;
+# props : parameter statuses, scripted random sources (rejection sampling), generator determinism and the operating system source.
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::math_rng;
+$import: $cr::crypto_core::ct;
+# scripted source: state words [0] position, then the bytes to deliver, one per word starting at index 1
+$fn:"script_fill"(&uint64 st, &[uint8] out) -> int64 {
+    $var: &[uint64] w <- $slice(st, 40);
+    $var: uint64 i <- 0;
+    $while (i < out.len) {
+        out[i] <- w[1 + w[0]] as uint8;
+        w[0] <- w[0] + 1;
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: Arr[uint64:40] st;
+    $var: RandomSource rs;
+    $var: Arr[uint64:4] bound;
+    $var: Arr[uint64:4] r;
+    $var: Arr[uint64:4] q;
+    $var: Arr[uint8:40] big;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:64] a;
+    $var: Arr[uint8:64] b;
+    $var: Arr[uint8:32] os1;
+    $var: Arr[uint8:32] os2;
+    $var: ChaChaRng g1;
+    $var: ChaChaRng g2;
+    $var: RandomSource rc;
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 nz <- 0;
+    $var: bool same <- true;
+    rs.fill <- &script_fill;
+    rs.state <- &st[0];
+    $while (i < 40) { st[i] <- 0; i += 1; }
+    # rng_uniform_u64: bound 10, threshold (2^64 - 10) mod 10 = 6: the first draw (0) is rejected, the second (15) gives 5
+    st[9] <- 15;
+    tk_str("uniform_10 "); tk_i64(rng_uniform_u64(&rs, 10, &v)); tk_str(" "); tk_u64(v); tk_str(" "); tk_u64(st[0]); tk_nl();
+    tk_str("uniform_zero "); tk_i64(rng_uniform_u64(&rs, 0, &v)); tk_str(" "); tk_u64(v); tk_nl();
+    # rng_random_below: bound 1000 has 10 bits, 2 bytes, the top byte is masked with 3: ff ff -> 1023 (rejected), 01 00 -> 1
+    bn_zero(bound[0:4]); bound[0] <- 1000;
+    st[0] <- 0; i <- 1; $while (i < 40) { st[i] <- 0; i += 1; }
+    st[1] <- 255; st[2] <- 255; st[3] <- 1; st[4] <- 0;
+    tk_str("below_1000 "); tk_i64(rng_random_below(&rs, bound[0:4], r[0:4])); tk_str(" "); tk_u64(r[0]); tk_str(" "); tk_u64(st[0]); tk_nl();
+    # bound 1: one bit, one byte masked with 1: 3 -> 1 (rejected), 2 -> 0
+    bn_zero(bound[0:4]); bound[0] <- 1;
+    st[0] <- 0; st[1] <- 3; st[2] <- 2;
+    tk_str("below_1 "); tk_i64(rng_random_below(&rs, bound[0:4], r[0:4])); tk_str(" "); tk_u64(r[0]); tk_str(" "); tk_u64(st[0]); tk_nl();
+    bn_zero(bound[0:4]);
+    tk_str("below_zero "); tk_i64(rng_random_below(&rs, bound[0:4], r[0:4])); tk_nl();
+    # statuses of the big number functions
+    i <- 0; $while (i < 40) { big[i] <- 0; i += 1; }
+    big[0] <- 1;
+    tk_str("from_be_excess "); tk_i64(bn_from_be(bound[0:4], big[0:40])); tk_str(" ");
+    big[0] <- 0;
+    tk_i64(bn_from_be(bound[0:4], big[0:40])); tk_nl();
+    bn_zero(bound[0:4]); bn_set_u64(r[0:4], 5);
+    tk_str("div_zero "); tk_i64(bn_div_rem_vartime(q[0:4], r[0:4], r[0:4], bound[0:4])); tk_nl();
+    bn_set_u64(bound[0:4], 3); bn_set_u64(r[0:4], 17);
+    tk_str("div_17_3 "); tk_i64(bn_div_rem_vartime(q[0:4], bound[0:4], r[0:4], bound[0:4])); tk_str(" "); tk_u64(q[0]); tk_str(" "); tk_u64(bound[0]); tk_nl();
+    # the generator: deterministic for a fixed seed and stream, different for another stream or round count, wiped on request
+    ck_fill(seed[0:32], 4);
+    rng_chacha_seed(&g1, seed[0:32], 1, 20); rng_chacha_seed(&g2, seed[0:32], 1, 20);
+    rng_chacha_fill(&g1, a[0:64]); rng_chacha_fill(&g2, b[0:64]);
+    ck_ok("same_seed_same_stream", constant_time_compare(a[0:64], b[0:64]));
+    rng_chacha_seed(&g2, seed[0:32], 2, 20); rng_chacha_fill(&g2, b[0:64]);
+    ck_ok("other_stream_differs", !constant_time_compare(a[0:64], b[0:64]));
+    rng_chacha_seed(&g2, seed[0:32], 1, 8); rng_chacha_fill(&g2, b[0:64]);
+    ck_ok("other_rounds_differ", !constant_time_compare(a[0:64], b[0:64]));
+    rng_chacha_seed(&g1, seed[0:32], 1, 20); rng_source_chacha(&g1, &rc);
+    crypto_random_u64(&rc, &v);
+    rng_chacha_seed(&g2, seed[0:32], 1, 20); rng_chacha_fill(&g2, b[0:8]);
+    ck_ok("adapter_u64_is_le_of_fill", v == hash_load_le64_local(b[0:8]));
+    rng_chacha_wipe(&g1);
+    nz <- 0; i <- 0; $while (i < 32) { nz |= g1.key[i] as uint64; i += 1; }
+    ck_ok("wipe_clears_key", nz == 0);
+    # the operating system source: success, two draws differ, not all zero
+    tk_str("os_status "); tk_i64(rng_os_fill(os1[0:32])); tk_str(" "); tk_i64(rng_os_fill(os2[0:32])); tk_nl();
+    ck_ok("os_draws_differ", !constant_time_compare(os1[0:32], os2[0:32]));
+    nz <- 0; i <- 0; $while (i < 32) { nz |= os1[i] as uint64; i += 1; }
+    ck_ok("os_draw_not_zero", nz != 0);
+    rng_source_os(&rc); tk_str("os_adapter "); tk_i64(crypto_random_fill(&rc, os1[0:32])); tk_nl();
+    tk_str("codes "); tk_i64(MR_E_INVALID_LENGTH); tk_str(" "); tk_i64(MR_E_BOUND_ZERO); tk_str(" "); tk_i64(MR_E_DIVIDE_BY_ZERO); tk_str(" "); tk_i64(MR_E_ENTROPY_CREDIT_LOW); tk_nl();
+    # a full width 32 byte input uses every limb
+    i <- 0; $while (i < 32) { os1[i] <- 255; i += 1; }
+    tk_str("from_be_full "); tk_i64(bn_from_be(r[0:4], os1[0:32])); tk_str(" "); tk_u64(r[3]); tk_str(" "); tk_u64(r[0]); tk_nl();
+    # consumed output bytes are wiped from the generator buffer (forward secrecy of the key erasing design)
+    rng_chacha_seed(&g1, seed[0:32], 1, 20); rng_chacha_fill(&g1, a[0:5]);
+    nz <- 0; i <- 0; $while (i < 5) { nz |= g1.buf[i] as uint64; i += 1; }
+    ck_ok("consumed_bytes_wiped", nz == 0);
+    $ret tk_finish();
+}
+$fn:"hash_load_le64_local"(&[uint8] b) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 8;
+    $while (i > 0) { i -= 1; v <- (v <&s 8) | (b[i] as uint64); }
+    $ret v;
+}

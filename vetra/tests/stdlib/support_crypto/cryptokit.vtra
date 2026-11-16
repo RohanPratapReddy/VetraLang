@@ -1,0 +1,47 @@
+$lang: 1;
+# cryptokit.vtra : helpers shared by the test units of tests/stdlib/{crypto_core,hash_kdf,math_rng} (import root ck).
+#   ck_unhex(str hex, &[uint8] out) -> uint64     decode a hexadecimal literal of the unit, returns the byte count
+#   ck_fill(&[uint8] b, uint64 seed)              the deterministic test pattern b[i] = (i * (2 * seed + 7) + 3 * seed + 1) mod 256
+#   ck_line(str label, &[uint8] b)                "label hex" and a line feed
+#   ck_u64(str label, uint64 v)                   "label v" decimal and a line feed
+#   ck_ok(str label, bool good)                   tk_check wrapper
+$import: $tk::testkit;
+
+$fn:"ck_nibble"(uint8 c) -> uint64 {
+    $if (c >= 97) { $ret (c as uint64) - 87; }
+    $if (c >= 65) { $ret (c as uint64) - 55; }
+    $ret (c as uint64) - 48;
+}
+
+$fn:"ck_unhex"(str h, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i + 1 < h.len) {
+        out[i // 2] <- ((ck_nibble(h[i]) <&s 4) | ck_nibble(h[i + 1])) as uint8;
+        i += 2;
+    }
+    $ret h.len // 2;
+}
+
+$fn:"ck_fill"(&[uint8] b, uint64 seed) {
+    $var: uint64 i <- 0;
+    $while (i < b.len) {
+        b[i] <- ((i * (2 * seed + 7) + 3 * seed + 1) & 255) as uint8;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"ck_line"(str label, &[uint8] b) {
+    tk_str(label); tk_str(" "); tk_hexbytes(b); tk_nl();
+    $ret;
+}
+
+$fn:"ck_u64"(str label, uint64 v) {
+    tk_str(label); tk_str(" "); tk_u64(v); tk_nl();
+    $ret;
+}
+
+$fn:"ck_ok"(str label, bool good) {
+    tk_check(label, good);
+    $ret;
+}

@@ -1,0 +1,188 @@
+$lang: 1;
+# kdf.vtra : HKDF (RFC 5869), the TLS 1.3 labels (RFC 8446 section 7.1) and PBKDF2 (RFC 8018 section 5.2) over every HashAlg.
+#   hkdf_extract(HashAlg, &[uint8] salt, &[uint8] ikm, &[uint8] prk_out) -> status      prk_out receives digest_len bytes (empty salt: digest_len zero bytes)
+#   hkdf_expand(HashAlg, &[uint8] prk, &[uint8] info, &[uint8] okm_out) -> status       okm_out.len bytes; HK_E_OUTPUT_TOO_LONG above 255 * digest_len; length 0 is valid
+#   hkdf_derive(HashAlg, salt, ikm, info, okm_out) -> status
+#   hkdf_expand_label(HashAlg, &[uint8] secret, &[uint8] label, &[uint8] context, &[uint8] out) -> status    "tls13 " prefix, out.len <= 65535
+#   hkdf_derive_secret(HashAlg, secret, label, transcript_hash, out) -> status           out.len = digest_len
+#   pbkdf2(HashAlg, &[uint8] password, &[uint8] salt, uint64 iterations, &[uint8] out) -> status    iterations 0: HK_E_INVALID_PARAMS; no policy floor
+#   pbkdf2_policy_check(HashAlg, uint64 iterations) -> status    OWASP floors of doc 6.3 (SHA-256 600000, SHA-512 210000, SHA-1 1300000), HK_E_POLICY_VIOLATION below
+# Secrets (PRK, T blocks, derived keys) are wiped on every path; okm_out belongs to the caller.
+$import: $cr::hash_kdf::errors;
+$import: $cr::hash_kdf::alg;
+$import: $cr::hash_kdf::hmac;
+$import: $cr::crypto_core::secret;
+
+$fn:"hkdf_extract"(HashAlg a, &[uint8] salt, &[uint8] ikm, &[uint8] prk) -> int64 {
+    $var: Arr[uint8:64] zeros;
+    $var: uint64 dl <- hash_alg_digest_len(a);
+    $var: uint64 i <- 0;
+    $if (prk.len < dl) {
+        $ret HK_E_OUTPUT_TOO_SHORT;
+    }
+    $while (i < 64) {
+        zeros[i] <- 0;
+        i += 1;
+    }
+    $if (salt.len == 0) {
+        $ret hmac(a, zeros[0:dl], ikm, prk);
+    }
+    $ret hmac(a, salt, ikm, prk);
+}
+
+$fn:"hkdf_expand"(HashAlg a, &[uint8] prk, &[uint8] info, &[uint8] okm) -> int64 {
+    $var: Hmac base;
+    $var: Hmac h;
+    $var: Arr[uint8:64] t;
+    $var: Arr[uint8:1] ctr;
+    $var: uint64 dl <- hash_alg_digest_len(a);
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 pos <- 0;
+    $var: int64 st <- 0;
+    $if (okm.len > 255 * dl) {
+        $ret HK_E_OUTPUT_TOO_LONG;
+    }
+    $if (okm.len == 0) {
+        $ret HK_OK;
+    }
+    st <- hmac_init(&base, a, prk);
+    $if (st != 0) {
+        $ret st;
+    }
+    n <- (okm.len + dl - 1) // dl;
+    i <- 1;
+    $while (i <= n) {
+        h <- base;
+        $if (i > 1) {
+            hmac_update(&h, t[0:dl]);
+        }
+        hmac_update(&h, info);
+        ctr[0] <- i as uint8;
+        hmac_update(&h, ctr[0:1]);
+        hmac_final(&h, t[0:dl]);
+        j <- 0;
+        $while (j < dl && pos < okm.len) {
+            okm[pos] <- t[j];
+            pos += 1;
+            j += 1;
+        }
+        i += 1;
+    }
+    secure_zero_u8(t[0:64]);
+    $ret HK_OK;
+}
+
+$fn:"hkdf_derive"(HashAlg a, &[uint8] salt, &[uint8] ikm, &[uint8] info, &[uint8] okm) -> int64 {
+    $var: Arr[uint8:64] prk;
+    $var: int64 st <- hkdf_extract(a, salt, ikm, prk[0:64]);
+    $if (st != 0) {
+        $ret st;
+    }
+    st <- hkdf_expand(a, prk[0:hash_alg_digest_len(a)], info, okm);
+    secure_zero_u8(prk[0:64]);
+    $ret st;
+}
+
+$fn:"hkdf_expand_label"(HashAlg a, &[uint8] secret, &[uint8] label, &[uint8] context, &[uint8] out) -> int64 {
+    $var: Arr[uint8:520] info;
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $var: Arr[uint8:6] prefix <- ['t', 'l', 's', '1', '3', ' '];
+    $if (out.len > 65535 || label.len > 249 || context.len > 255) {
+        $ret HK_E_INVALID_PARAMS;
+    }
+    info[0] <- ((out.len >&s 8) & 255) as uint8;
+    info[1] <- (out.len & 255) as uint8;
+    info[2] <- (6 + label.len) as uint8;
+    p <- 3;
+    i <- 0;
+    $while (i < 6) { info[p] <- prefix[i]; p += 1; i += 1; }
+    i <- 0;
+    $while (i < label.len) { info[p] <- label[i]; p += 1; i += 1; }
+    info[p] <- context.len as uint8;
+    p += 1;
+    i <- 0;
+    $while (i < context.len) { info[p] <- context[i]; p += 1; i += 1; }
+    st <- hkdf_expand(a, secret, info[0:p], out);
+    $ret st;
+}
+
+$fn:"hkdf_derive_secret"(HashAlg a, &[uint8] secret, &[uint8] label, &[uint8] transcript_hash, &[uint8] out) -> int64 {
+    $if (out.len != hash_alg_digest_len(a)) {
+        $ret HK_E_INVALID_PARAMS;
+    }
+    $ret hkdf_expand_label(a, secret, label, transcript_hash, out);
+}
+
+$fn:"pbkdf2"(HashAlg a, &[uint8] password, &[uint8] salt, uint64 iterations, &[uint8] out) -> int64 {
+    $var: Hmac base;
+    $var: Hmac h;
+    $var: Arr[uint8:64] u;
+    $var: Arr[uint8:64] acc;
+    $var: Arr[uint8:4] blk;
+    $var: uint64 dl <- hash_alg_digest_len(a);
+    $var: uint64 blocks <- 0;
+    $var: uint64 b <- 1;
+    $var: uint64 it <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 pos <- 0;
+    $var: int64 st <- 0;
+    $if (iterations == 0) {
+        $ret HK_E_INVALID_PARAMS;
+    }
+    $if (out.len == 0) {
+        $ret HK_E_INVALID_PARAMS;
+    }
+    $if (out.len > 0xFFFFFFFF * dl) {
+        $ret HK_E_OUTPUT_TOO_LONG;
+    }
+    st <- hmac_init(&base, a, password);
+    $if (st != 0) {
+        $ret st;
+    }
+    blocks <- (out.len + dl - 1) // dl;
+    $while (b <= blocks) {
+        blk[0] <- ((b >&s 24) & 255) as uint8;
+        blk[1] <- ((b >&s 16) & 255) as uint8;
+        blk[2] <- ((b >&s 8) & 255) as uint8;
+        blk[3] <- (b & 255) as uint8;
+        h <- base;
+        hmac_update(&h, salt);
+        hmac_update(&h, blk[0:4]);
+        hmac_final(&h, u[0:dl]);
+        j <- 0;
+        $while (j < dl) { acc[j] <- u[j]; j += 1; }
+        it <- 1;
+        $while (it < iterations) {
+            h <- base;
+            hmac_update(&h, u[0:dl]);
+            hmac_final(&h, u[0:dl]);
+            j <- 0;
+            $while (j < dl) { acc[j] <- acc[j] ^ u[j]; j += 1; }
+            it += 1;
+        }
+        j <- 0;
+        $while (j < dl && pos < out.len) {
+            out[pos] <- acc[j];
+            pos += 1;
+            j += 1;
+        }
+        b += 1;
+    }
+    secure_zero_u8(u[0:64]);
+    secure_zero_u8(acc[0:64]);
+    $ret HK_OK;
+}
+
+$fn:"pbkdf2_policy_check"(HashAlg a, uint64 iterations) -> int64 {
+    $var: uint64 floor <- 600000;
+    $if (a == HashAlg::Sha1Legacy) { floor <- 1300000; }
+    $if (a == HashAlg::Sha512 || a == HashAlg::Sha384 || a == HashAlg::Sha512_256 || a == HashAlg::Sha512_224) { floor <- 210000; }
+    $if (iterations < floor) {
+        $ret HK_E_POLICY_VIOLATION;
+    }
+    $ret HK_OK;
+}

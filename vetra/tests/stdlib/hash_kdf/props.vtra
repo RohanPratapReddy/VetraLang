@@ -1,0 +1,175 @@
+$lang: 1;
+# props : properties with fixed seeds (streaming equals one shot, split independence, verify, wipe, parameter statuses).
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::hash_kdf;
+$import: $cr::crypto_core::ct;
+$buf[uint8:1200] msg;
+$buf[uint8:8200] big;
+$static: uint64 lcg_state <- 88172645463325252;
+$fn:"lcg"() -> uint64 {
+    lcg_state <- lcg_state * 6364136223846793005 + 1442695040888963407;
+    $ret lcg_state >&s 33;
+}
+$fn:"alg_of"(uint64 i) -> HashAlg {
+    $if (i == 0) { $ret HashAlg::Sha1Legacy; }
+    $if (i == 1) { $ret HashAlg::Sha224; }
+    $if (i == 2) { $ret HashAlg::Sha256; }
+    $if (i == 3) { $ret HashAlg::Sha384; }
+    $if (i == 4) { $ret HashAlg::Sha512; }
+    $if (i == 5) { $ret HashAlg::Sha512_256; }
+    $if (i == 6) { $ret HashAlg::Sha512_224; }
+    $if (i == 7) { $ret HashAlg::Sha3_224; }
+    $if (i == 8) { $ret HashAlg::Sha3_256; }
+    $if (i == 9) { $ret HashAlg::Sha3_384; }
+    $if (i == 10) { $ret HashAlg::Sha3_512; }
+    $if (i == 11) { $ret HashAlg::Keccak256; }
+    $if (i == 12) { $ret HashAlg::Blake2s_256; }
+    $ret HashAlg::Blake2b_512;
+}
+# streaming with random split points equals one shot, for every algorithm and 40 random lengths each
+$fn:"prop_streaming"() -> bool {
+    $var: uint64 ai <- 0;
+    $var: uint64 it <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 step <- 0;
+    $var: HashCtx c;
+    $var: Arr[uint8:64] a;
+    $var: Arr[uint8:64] b;
+    $var: HashAlg alg <- HashAlg::Sha256;
+    $var: bool good <- true;
+    $while (ai < 14) {
+        alg <- alg_of(ai);
+        it <- 0;
+        $while (it < 40) {
+            n <- lcg() % 700;
+            ck_fill(msg[0:n], it + ai);
+            hash_oneshot(alg, msg[0:n], a[0:64]);
+            hash_ctx_init(&c, alg);
+            at <- 0;
+            $while (at < n) {
+                step <- 1 + lcg() % 150;
+                $if (at + step > n) { step <- n - at; }
+                hash_ctx_update(&c, msg[at:at + step]);
+                at += step;
+            }
+            hash_ctx_final(&c, b[0:64]);
+            $if (!constant_time_compare(a[0:hash_alg_digest_len(alg)], b[0:hash_alg_digest_len(alg)])) { good <- false; }
+            it += 1;
+        }
+        ai += 1;
+    }
+    $ret good;
+}
+$fn:"prop_hmac_split"() -> bool {
+    $var: uint64 ai <- 0;
+    $var: uint64 it <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 kl <- 0;
+    $var: uint64 cut <- 0;
+    $var: Hmac h;
+    $var: Arr[uint8:64] a;
+    $var: Arr[uint8:64] b;
+    $var: Arr[uint8:300] key;
+    $var: HashAlg alg <- HashAlg::Sha256;
+    $var: bool good <- true;
+    $while (ai < 14) {
+        alg <- alg_of(ai);
+        it <- 0;
+        $while (it < 12) {
+            n <- lcg() % 400;
+            kl <- lcg() % 300;
+            ck_fill(msg[0:n], it); ck_fill(key[0:kl], it + 1);
+            hmac(alg, key[0:kl], msg[0:n], a[0:64]);
+            cut <- 0;
+            $if (n > 0) { cut <- lcg() % n; }
+            hmac_init(&h, alg, key[0:kl]);
+            hmac_update(&h, msg[0:cut]);
+            hmac_update(&h, msg[cut:n]);
+            hmac_final(&h, b[0:64]);
+            $if (!constant_time_compare(a[0:hash_alg_digest_len(alg)], b[0:hash_alg_digest_len(alg)])) { good <- false; }
+            $if (!hmac_verify_ct(alg, key[0:kl], msg[0:n], a[0:hash_alg_digest_len(alg)])) { good <- false; }
+            a[0] <- a[0] ^ 1;
+            $if (hmac_verify_ct(alg, key[0:kl], msg[0:n], a[0:hash_alg_digest_len(alg)])) { good <- false; }
+            it += 1;
+        }
+        ai += 1;
+    }
+    $ret good;
+}
+$fn:"prop_lengths"() -> bool {
+    $var: bool g <- true;
+    $if (hash_alg_digest_len(HashAlg::Sha1Legacy) != 20 || hash_alg_block_len(HashAlg::Sha1Legacy) != 64) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Sha224) != 28 || hash_alg_block_len(HashAlg::Sha224) != 64) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Sha256) != 32 || hash_alg_block_len(HashAlg::Sha256) != 64) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Sha384) != 48 || hash_alg_block_len(HashAlg::Sha384) != 128) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Sha512) != 64 || hash_alg_block_len(HashAlg::Sha512) != 128) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Sha512_256) != 32 || hash_alg_block_len(HashAlg::Sha512_256) != 128) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Sha512_224) != 28 || hash_alg_block_len(HashAlg::Sha512_224) != 128) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Sha3_224) != 28 || hash_alg_block_len(HashAlg::Sha3_224) != 144) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Sha3_256) != 32 || hash_alg_block_len(HashAlg::Sha3_256) != 136) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Sha3_384) != 48 || hash_alg_block_len(HashAlg::Sha3_384) != 104) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Sha3_512) != 64 || hash_alg_block_len(HashAlg::Sha3_512) != 72) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Keccak256) != 32 || hash_alg_block_len(HashAlg::Keccak256) != 136) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Blake2s_256) != 32 || hash_alg_block_len(HashAlg::Blake2s_256) != 64) { g <- false; }
+    $if (hash_alg_digest_len(HashAlg::Blake2b_512) != 64 || hash_alg_block_len(HashAlg::Blake2b_512) != 128) { g <- false; }
+    $ret g;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: HashCtx c;
+    $var: Arr[uint8:64] o;
+    $var: Arr[uint8:64] t;
+    $var: Keccak k1;
+    $var: Keccak k2;
+    $var: uint64 i <- 0;
+    $var: bool wiped <- true;
+    $var: uint64 v <- 0;
+    ck_ok("streaming_all_algorithms", prop_streaming());
+    ck_ok("hmac_split_and_verify", prop_hmac_split());
+    ck_ok("digest_and_block_lengths", prop_lengths());
+    ck_ok("legacy_flag", hash_alg_is_legacy(HashAlg::Sha1Legacy) && !hash_alg_is_legacy(HashAlg::Sha256));
+    ck_ok("supported_flag", hash_alg_supported(HashAlg::Sha256) && !hash_alg_supported(HashAlg::Blake3_256));
+    hash_ctx_init(&c, HashAlg::Sha256);
+    hash_ctx_update(&c, "wipe this message after use, please, it is a fairly long text");
+    hash_ctx_final(&c, o[0:64]);
+    i <- 0;
+    $while (i < 64) { $if (c.s256.buffer[i] != 0) { wiped <- false; } i += 1; }
+    ck_ok("sha256_buffer_wiped_after_final", wiped);
+    hash_ctx_init(&c, HashAlg::Sha3_256);
+    hash_ctx_update(&c, "sponge state");
+    hash_ctx_final(&c, o[0:64]);
+    wiped <- true;
+    i <- 0;
+    $while (i < 25) { $if (c.kk.st[i] != 0) { wiped <- false; } i += 1; }
+    ck_ok("sponge_state_wiped_after_final", wiped);
+    # cSHAKE with empty name and customization is SHAKE
+    cshake_init(&k1, 256, "", ""); keccak_absorb(&k1, "abc"); keccak_squeeze(&k1, o[0:32]);
+    shake256_digest("abc", t[0:32]);
+    ck_ok("cshake_empty_is_shake", constant_time_compare(o[0:32], t[0:32]));
+    # squeezing in pieces equals one squeeze across a rate boundary
+    shake_init(&k1, 128); keccak_absorb(&k1, "x"); keccak_squeeze(&k1, o[0:5]); keccak_squeeze(&k1, o[5:40]);
+    shake128_digest("x", t[0:40]);
+    ck_ok("squeeze_pieces", constant_time_compare(o[0:40], t[0:40]));
+    # statuses and names
+    tk_str("tag_too_short "); tk_i64(hmac(HashAlg::Sha256, "k", "m", o[0:31])); tk_nl();
+    tk_str("hmac_blake3 "); tk_i64(hmac(HashAlg::Blake3_256, "k", "m", o[0:64])); tk_nl();
+    tk_str("verify_short_tag "); tk_u64(hmac_verify_ct(HashAlg::Sha256, "k", "m", o[0:7]) as uint64); tk_nl();
+    tk_str("extract_short_out "); tk_i64(hkdf_extract(HashAlg::Sha256, "s", "i", o[0:31])); tk_nl();
+    tk_str("label_too_long "); tk_i64(hkdf_expand_label(HashAlg::Sha256, "secret", msg[0:250], "", o[0:16])); tk_nl();
+    tk_str("hkdf_boundary "); tk_i64(hkdf_expand(HashAlg::Sha256, "prk", "", big[0:8160])); tk_str(" "); tk_i64(hkdf_expand(HashAlg::Sha256, "prk", "", big[0:8161])); tk_nl();
+    tk_str("derive_secret_len "); tk_i64(hkdf_derive_secret(HashAlg::Sha256, "secret", "derived", "", o[0:16])); tk_nl();
+    tk_str("pbkdf2_zero_out "); tk_i64(pbkdf2(HashAlg::Sha256, "p", "s", 1, o[0:0])); tk_nl();
+    tk_str("policy_sha256 "); tk_i64(pbkdf2_policy_check(HashAlg::Sha256, 599999)); tk_str(" "); tk_i64(pbkdf2_policy_check(HashAlg::Sha256, 600000)); tk_nl();
+    tk_str("policy_sha512 "); tk_i64(pbkdf2_policy_check(HashAlg::Sha512, 209999)); tk_str(" "); tk_i64(pbkdf2_policy_check(HashAlg::Sha512, 210000)); tk_nl();
+    tk_str("policy_sha1 "); tk_i64(pbkdf2_policy_check(HashAlg::Sha1Legacy, 1299999)); tk_str(" "); tk_i64(pbkdf2_policy_check(HashAlg::Sha1Legacy, 1300000)); tk_nl();
+    tk_str("policy_argon2 "); tk_i64(argon2_policy_check(19455, 2, 1)); tk_str(" "); tk_i64(argon2_policy_check(19456, 1, 1)); tk_str(" "); tk_i64(argon2_policy_check(19456, 2, 1)); tk_nl();
+    tk_str("hotp_digits "); tk_i64(hotp_generate(HashAlg::Sha1Legacy, "k", 1, 0, &v)); tk_str(" "); tk_i64(hotp_generate(HashAlg::Sha1Legacy, "k", 1, 11, &v)); tk_nl();
+    tk_str("totp_step_zero "); tk_i64(totp_generate(HashAlg::Sha1Legacy, "k", 5, 0, 6, &v)); tk_nl();
+    tk_str("hotp_wrong "); tk_i64(hotp_verify(HashAlg::Sha1Legacy, "12345678901234567890", 0, 6, 755225)); tk_str(" "); tk_i64(hotp_verify(HashAlg::Sha1Legacy, "12345678901234567890", 0, 6, 755224)); tk_nl();
+    tk_str("totp_verify "); tk_i64(totp_verify(HashAlg::Sha1Legacy, "12345678901234567890", 59, 30, 8, 94287082)); tk_str(" "); tk_i64(totp_verify(HashAlg::Sha1Legacy, "12345678901234567890", 89, 30, 8, 94287082)); tk_nl();
+    tk_str("names "); tk_str(hk_error_name(7454)); tk_str(" "); tk_str(hk_error_name(7450)); tk_str(" "); tk_str(hk_error_name(0)); tk_str(" "); tk_str(hk_error_name(1)); tk_nl();
+    tk_str("codes "); tk_i64(HK_E_VERIFY_FAILED); tk_str(" "); tk_i64(HK_E_BAO_VERIFICATION_FAILED); tk_str(" "); tk_i64(HK_E_PASSWORD_TOO_LONG); tk_str(" "); tk_i64(HK_E_POLICY_VIOLATION); tk_nl();
+    $ret tk_finish();
+}

@@ -1,0 +1,103 @@
+$lang: 1;
+# sha_ext.vtra : the members of FIPS 180-4 that std/core/src/hash does not provide, on the same streaming records.
+#   sha224_init(&Sha256) sha224_finish(&Sha256, &[uint8] out28) sha224_digest(data, out28)           update: hash_sha256_update
+#   sha512t_init(&Sha512, uint64 t) sha512t_finish(&Sha512, &[uint8] out, uint64 t) sha512_256_digest sha512_224_digest   update: hash_sha512_update
+# SHA-512/t (t = 224, 256) derives its initial state as FIPS 180-4 section 5.3.6 prescribes: the SHA-512 state xor 0xa5a5a5a5a5a5a5a5,
+# then the first 64 bytes of the digest of the string "SHA-512/t" under that state; nothing is tabulated. SHA-256 and SHA-512 with their
+# initial states, update and finish are in std/core/src/hash (digest_sha256, digest_sha512) and are used unchanged.
+$import: $sc::hash::bytes;
+$import: $sc::hash::digest_sha256;
+$import: $sc::hash::digest_sha512;
+
+$fn:"sha224_init"(&Sha256 s) {
+    s.state[0] <- 0xc1059ed8;
+    s.state[1] <- 0x367cd507;
+    s.state[2] <- 0x3070dd17;
+    s.state[3] <- 0xf70e5939;
+    s.state[4] <- 0xffc00b31;
+    s.state[5] <- 0x68581511;
+    s.state[6] <- 0x64f98fa7;
+    s.state[7] <- 0xbefa4fa4;
+    s.buflen <- 0;
+    s.total <- 0;
+    $ret;
+}
+
+$fn:"sha224_finish"(&Sha256 s, &[uint8] out) {
+    $var: Arr[uint8:32] full;
+    $var: uint64 i <- 0;
+    hash_sha256_finish(s, full[0:32]);
+    $while (i < 28) {
+        out[i] <- full[i];
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"sha224_digest"(&[uint8] data, &[uint8] out) {
+    $var: Sha256 s;
+    sha224_init(&s);
+    hash_sha256_update(&s, data);
+    sha224_finish(&s, out);
+    $ret;
+}
+
+# sha512t_init(s, t) : t is 224 or 256 (anything else leaves the SHA-512 state)
+$fn:"sha512t_init"(&Sha512 s, uint64 t) {
+    $var: Sha512 g;
+    $var: Arr[uint8:64] d;
+    $var: Arr[uint8:11] name;
+    $var: uint64 i <- 0;
+    hash_sha512_init(s);
+    $if (t != 224 && t != 256) {
+        $ret;
+    }
+    hash_sha512_init(&g);
+    $while (i < 8) {
+        g.state[i] <- g.state[i] ^ 0xa5a5a5a5a5a5a5a5;
+        i += 1;
+    }
+    name[0] <- 'S'; name[1] <- 'H'; name[2] <- 'A'; name[3] <- '-'; name[4] <- '5'; name[5] <- '1'; name[6] <- '2'; name[7] <- '/';
+    name[8] <- '2';
+    $if (t == 224) {
+        name[9] <- '2'; name[10] <- '4';
+    } $else {
+        name[9] <- '5'; name[10] <- '6';
+    }
+    hash_sha512_update(&g, name[0:11]);
+    hash_sha512_finish(&g, d[0:64]);
+    i <- 0;
+    $while (i < 8) {
+        s.state[i] <- hash_load_be64(d[0:64], i * 8);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"sha512t_finish"(&Sha512 s, &[uint8] out, uint64 t) {
+    $var: Arr[uint8:64] full;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- t // 8;
+    hash_sha512_finish(s, full[0:64]);
+    $while (i < n) {
+        out[i] <- full[i];
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"sha512_256_digest"(&[uint8] data, &[uint8] out) {
+    $var: Sha512 s;
+    sha512t_init(&s, 256);
+    hash_sha512_update(&s, data);
+    sha512t_finish(&s, out, 256);
+    $ret;
+}
+
+$fn:"sha512_224_digest"(&[uint8] data, &[uint8] out) {
+    $var: Sha512 s;
+    sha512t_init(&s, 224);
+    hash_sha512_update(&s, data);
+    sha512t_finish(&s, out, 224);
+    $ret;
+}

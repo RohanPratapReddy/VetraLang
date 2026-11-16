@@ -1,0 +1,251 @@
+$lang: 1;
+# chacha_rng.vtra : the ChaCha20 core (RFC 8439), the key erasing generator ChaCha20Rng, the operating system source and the RandomSource adapters
+# (docs/std/crypto/std-crypto-math-rng-library.md 4.1, 4.2, 4.4).
+#   chacha_block(&[uint8] key32, uint64 counter, &[uint8] nonce12, &[uint8] out64, uint64 rounds)      RFC 8439 block (32 bit counter), rounds 8, 12 or 20
+#   chacha20_keystream(&[uint8] key32, uint64 counter, &[uint8] nonce12, &[uint8] out)                  any length, counter increments per block
+#   $struct:ChaChaRng { key stream buf pos refills rounds }
+#   rng_chacha_seed(&ChaChaRng, &[uint8] seed32, uint64 stream, uint64 rounds)    from_seed; rounds 20 for secrets (8 and 12: simulation grade, doc 4.4)
+#   rng_chacha_fill(&ChaChaRng, &[uint8] out)                                      deterministic for a fixed seed and stream; fast key erasure (Bernstein):
+#                                                                                  each refill takes block 0 of the djb layout, bytes 0..31 are the next key, 32..63 the output
+#   rng_chacha_wipe(&ChaChaRng)    rng_os_fill(&[uint8] out) -> status (MR_E_ENTROPY_UNAVAILABLE)
+#   rng_source_chacha(&ChaChaRng, &RandomSource out)    rng_source_os(&RandomSource out)      RandomSource adapters of crypto_core (failure: CRYPTO_E_ENTROPY_FAILURE)
+#   rng_uniform_u64(&RandomSource, uint64 bound, &uint64 out) -> status        unbiased: draws below the largest multiple of bound are kept (MR_E_BOUND_ZERO)
+#   rng_random_below(&RandomSource, &[uint64] bound, &[uint64] out) -> status  rejection sampling on the top bit mask (MR_E_BOUND_ZERO)
+# The operating system source reads /dev/urandom through $sys_open and $sys_read (the six intrinsic forms); getrandom(2) needs the raw system call
+# form (compiler request) and will replace it. Draws never return partial data: the buffer is zeroed on failure.
+$import: $sc::hash::bytes;
+$import: $cr::crypto_core::errors;
+$import: $cr::crypto_core::secret;
+$import: $cr::crypto_core::random;
+$import: $cr::math_rng::errors;
+$import: $cr::math_rng::bignum;
+
+$struct: ChaChaRng {
+    Arr[uint8:32] key;
+    uint64 stream;
+    Arr[uint8:32] buf;
+    uint64 pos;
+    uint64 refills;
+    uint64 rounds;
+}
+
+$fn:"chacha_qr"(&[uint32] x, uint64 a, uint64 b, uint64 c, uint64 d) {
+    $var: uint64 va <- x[a] as uint64;
+    $var: uint64 vb <- x[b] as uint64;
+    $var: uint64 vc <- x[c] as uint64;
+    $var: uint64 vd <- x[d] as uint64;
+    va <- (va + vb) & 0xFFFFFFFF; vd <- hash_rotl32(vd ^ va, 16);
+    vc <- (vc + vd) & 0xFFFFFFFF; vb <- hash_rotl32(vb ^ vc, 12);
+    va <- (va + vb) & 0xFFFFFFFF; vd <- hash_rotl32(vd ^ va, 8);
+    vc <- (vc + vd) & 0xFFFFFFFF; vb <- hash_rotl32(vb ^ vc, 7);
+    x[a] <- va as uint32; x[b] <- vb as uint32; x[c] <- vc as uint32; x[d] <- vd as uint32;
+    $ret;
+}
+
+# chacha_core(state16 words, out64, rounds) : the block function on a prepared state
+$fn:"chacha_core"(&[uint32] st, &[uint8] out, uint64 rounds) {
+    $var: Arr[uint32:16] x;
+    $var: uint64 i <- 0;
+    $while (i < 16) { x[i] <- st[i]; i += 1; }
+    i <- 0;
+    $while (i < rounds) {
+        chacha_qr(x[0:16], 0, 4, 8, 12);
+        chacha_qr(x[0:16], 1, 5, 9, 13);
+        chacha_qr(x[0:16], 2, 6, 10, 14);
+        chacha_qr(x[0:16], 3, 7, 11, 15);
+        chacha_qr(x[0:16], 0, 5, 10, 15);
+        chacha_qr(x[0:16], 1, 6, 11, 12);
+        chacha_qr(x[0:16], 2, 7, 8, 13);
+        chacha_qr(x[0:16], 3, 4, 9, 14);
+        i += 2;
+    }
+    i <- 0;
+    $while (i < 16) {
+        hash_store_le32(out, i * 4, ((x[i] as uint64) + (st[i] as uint64)) & 0xFFFFFFFF);
+        i += 1;
+    }
+    secure_zero_u32(x[0:16]);
+    $ret;
+}
+
+$fn:"chacha_setup"(&[uint32] st, &[uint8] key) {
+    $var: uint64 i <- 0;
+    st[0] <- 0x61707865; st[1] <- 0x3320646e; st[2] <- 0x79622d32; st[3] <- 0x6b206574;
+    $while (i < 8) {
+        st[4 + i] <- hash_load_le32(key, i * 4) as uint32;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"chacha_block"(&[uint8] key, uint64 counter, &[uint8] nonce, &[uint8] out, uint64 rounds) {
+    $var: Arr[uint32:16] st;
+    chacha_setup(st[0:16], key);
+    st[12] <- (counter & 0xFFFFFFFF) as uint32;
+    st[13] <- hash_load_le32(nonce, 0) as uint32;
+    st[14] <- hash_load_le32(nonce, 4) as uint32;
+    st[15] <- hash_load_le32(nonce, 8) as uint32;
+    chacha_core(st[0:16], out, rounds);
+    secure_zero_u32(st[0:16]);
+    $ret;
+}
+
+$fn:"chacha20_keystream"(&[uint8] key, uint64 counter, &[uint8] nonce, &[uint8] out) {
+    $var: Arr[uint8:64] blk;
+    $var: uint64 pos <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (pos < out.len) {
+        chacha_block(key, counter, nonce, blk[0:64], 20);
+        n <- out.len - pos;
+        $if (n > 64) { n <- 64; }
+        i <- 0;
+        $while (i < n) { out[pos + i] <- blk[i]; i += 1; }
+        pos += n;
+        counter += 1;
+    }
+    secure_zero_u8(blk[0:64]);
+    $ret;
+}
+
+$fn:"rng_chacha_seed"(&ChaChaRng r, &[uint8] seed, uint64 stream, uint64 rounds) {
+    $var: uint64 i <- 0;
+    $while (i < 32) { r.key[i] <- seed[i]; i += 1; }
+    r.stream <- stream;
+    r.pos <- 32;
+    r.refills <- 0;
+    r.rounds <- rounds;
+    secure_zero_u8(r.buf[0:32]);
+    $ret;
+}
+
+$fn:"rng_chacha_refill"(&ChaChaRng r) {
+    $var: Arr[uint32:16] st;
+    $var: Arr[uint8:64] blk;
+    $var: uint64 i <- 0;
+    chacha_setup(st[0:16], r.key[0:32]);
+    st[12] <- 0; st[13] <- 0;
+    st[14] <- (r.stream & 0xFFFFFFFF) as uint32;
+    st[15] <- (r.stream >&s 32) as uint32;
+    chacha_core(st[0:16], blk[0:64], r.rounds);
+    i <- 0;
+    $while (i < 32) { r.key[i] <- blk[i]; r.buf[i] <- blk[32 + i]; i += 1; }
+    r.pos <- 0;
+    r.refills += 1;
+    secure_zero_u32(st[0:16]);
+    secure_zero_u8(blk[0:64]);
+    $ret;
+}
+
+$fn:"rng_chacha_fill"(&ChaChaRng r, &[uint8] out) {
+    $var: uint64 i <- 0;
+    $while (i < out.len) {
+        $if (r.pos >= 32) { rng_chacha_refill(r); }
+        out[i] <- r.buf[r.pos];
+        r.buf[r.pos] <- 0;
+        r.pos += 1;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"rng_chacha_wipe"(&ChaChaRng r) {
+    secure_zero_u8(r.key[0:32]);
+    secure_zero_u8(r.buf[0:32]);
+    r.pos <- 32;
+    $ret;
+}
+
+$fn:"rng_os_fill"(&[uint8] out) -> int64 {
+    $var: Arr[uint8:16] path;
+    $var: int64 fd <- 0;
+    $var: int64 n <- 0;
+    $var: uint64 got <- 0;
+    path[0] <- '/'; path[1] <- 'd'; path[2] <- 'e'; path[3] <- 'v'; path[4] <- '/'; path[5] <- 'u'; path[6] <- 'r'; path[7] <- 'a';
+    path[8] <- 'n'; path[9] <- 'd'; path[10] <- 'o'; path[11] <- 'm'; path[12] <- 0;
+    fd <- $sys_open(path.ptr, 0x80000, 0);
+    $if (fd < 0) {
+        secure_zero_u8(out);
+        $ret MR_E_ENTROPY_UNAVAILABLE;
+    }
+    $while (got < out.len) {
+        n <- $sys_read(fd, out.ptr + got, out.len - got);
+        $if (n <= 0) {
+            $sys_close(fd);
+            secure_zero_u8(out);
+            $ret MR_E_ENTROPY_UNAVAILABLE;
+        }
+        got += n as uint64;
+    }
+    $sys_close(fd);
+    $ret MR_OK;
+}
+
+$fn:"rng_cb_chacha"(&uint64 st, &[uint8] out) -> int64 {
+    $var: &ChaChaRng r <- st as &ChaChaRng;
+    rng_chacha_fill(r, out);
+    $ret 0;
+}
+
+$fn:"rng_cb_os"(&uint64 st, &[uint8] out) -> int64 {
+    $if (rng_os_fill(out) != 0) {
+        $ret CRYPTO_E_ENTROPY_FAILURE;
+    }
+    $ret 0;
+}
+
+$fn:"rng_source_chacha"(&ChaChaRng r, &RandomSource out) {
+    out.fill <- &rng_cb_chacha;
+    out.state <- r as &uint64;
+    $ret;
+}
+
+$fn:"rng_source_os"(&RandomSource out) {
+    out.fill <- &rng_cb_os;
+    out.state <- 0 as &uint64;
+    $ret;
+}
+
+$fn:"rng_uniform_u64"(&RandomSource src, uint64 bound, &uint64 out) -> int64 {
+    $var: Arr[uint8:8] b;
+    $var: uint64 x <- 0;
+    $var: uint64 threshold <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    *out <- 0;
+    $if (bound == 0) { $ret MR_E_BOUND_ZERO; }
+    threshold <- (0 - bound) % bound;
+    $loop {
+        st <- crypto_random_fill(src, b[0:8]);
+        $if (st != 0) { $ret st; }
+        x <- hash_load_le64(b[0:8], 0);
+        $if (x >= threshold) {
+            *out <- x % bound;
+            $ret 0;
+        }
+    }
+    $ret 0;
+}
+
+$fn:"rng_random_below"(&RandomSource src, &[uint64] bound, &[uint64] out) -> int64 {
+    $var: Arr[uint8:128] b;
+    $var: uint64 bits <- bn_bits_vartime(bound);
+    $var: uint64 nbytes <- 0;
+    $var: uint64 top <- 0;
+    $var: int64 st <- 0;
+    bn_zero(out);
+    $if (bn_ct_is_zero(bound) == 1) { $ret MR_E_BOUND_ZERO; }
+    nbytes <- (bits + 7) // 8;
+    top <- bits % 8;
+    $loop {
+        st <- crypto_random_fill(src, b[0:nbytes]);
+        $if (st != 0) { $ret st; }
+        $if (top != 0) { b[nbytes - 1] <- b[nbytes - 1] & (((1 <&s top) - 1) as uint8); }
+        bn_from_le(out, b[0:nbytes]);
+        $if (bn_ct_lt(out, bound) == 1) {
+            secure_zero_u8(b[0:128]);
+            $ret 0;
+        }
+    }
+    $ret 0;
+}

@@ -1,0 +1,343 @@
+$lang: 1;
+# ct.vtra : constant-time primitives (docs/std/crypto/std-crypto-library.md section 2.3).
+#
+# Discipline of every function here: no branch and no memory index depends on a secret value; loops run over public lengths only; the
+# final conversion to a public flag (a bool, or a mask the caller declassifies) is the only place a secret-derived value is inspected.
+# A "choice" is a uint64 that is exactly 0 or 1; a "mask" is a uint64 that is exactly 0 or 0xFFFFFFFFFFFFFFFF. The language has no
+# constant-time marking and the bootstrap compiler emits plain mul/add/and code without secret-dependent jumps for these expressions
+# (see GAPS.md: the guarantee is by construction and by review, not by a compiler attribute).
+#
+#   mask and choice  ct_mask(choice) ct_choice_from_u8 ct_choice_not ct_choice_and ct_choice_or ct_choice_xor ct_declassify
+#   select           ct_select_u64 ct_select_u8 ct_select_i64
+#   predicates       ct_eq_u64 ct_ne_u64 ct_is_zero_u64 ct_lt_u64 ct_gt_u64 ct_le_u64 ct_ge_u64 ct_eq_u8 ct_eq_i32 ct_less_or_eq_i32
+#   bytes            constant_time_compare bytes_eq ct_is_zero ct_compare ct_conditional_copy ct_conditional_swap ct_xor_bytes
+#   counters         ct_increment_le ct_add_le ct_sub_le
+#   limbs            ct_cswap_u64 ct_cmove_u64 ct_select_limbs_u64 ct_table_select_u64
+
+# ct_mask(c) : 0 -> 0, 1 -> all ones (c is a choice).
+$fn:"ct_mask"(uint64 c) -> uint64 {
+    $ret 0 - (c & 1);
+}
+
+$fn:"ct_choice_from_u8"(uint64 b) -> uint64 {
+    $ret (((b & 255) | (0 - (b & 255))) >&s 63) & 1;
+}
+
+$fn:"ct_choice_not"(uint64 c) -> uint64 {
+    $ret (c & 1) ^ 1;
+}
+
+$fn:"ct_choice_and"(uint64 a, uint64 b) -> uint64 {
+    $ret a & b & 1;
+}
+
+$fn:"ct_choice_or"(uint64 a, uint64 b) -> uint64 {
+    $ret (a | b) & 1;
+}
+
+$fn:"ct_choice_xor"(uint64 a, uint64 b) -> uint64 {
+    $ret (a ^ b) & 1;
+}
+
+# ct_declassify(v) : the sanctioned point where a secret-derived value becomes public (after a verified tag or signature). Identity; it
+# marks the call site for review (grep) and is the single place a future taint checker accepts.
+$fn:"ct_declassify"(uint64 v) -> uint64 {
+    $ret v;
+}
+
+# ct_select_u64(mask, a, b) : a when mask is all ones, b when mask is 0.
+$fn:"ct_select_u64"(uint64 mask, uint64 a, uint64 b) -> uint64 {
+    $ret b ^ (mask & (a ^ b));
+}
+
+$fn:"ct_select_u8"(uint64 mask, uint64 a, uint64 b) -> uint64 {
+    $ret (b ^ (mask & (a ^ b))) & 255;
+}
+
+$fn:"ct_select_i64"(uint64 mask, int64 a, int64 b) -> int64 {
+    $ret (b as uint64 ^ (mask & ((a as uint64) ^ (b as uint64)))) as int64;
+}
+
+# ---- predicates on words: results are choices (0 or 1)
+
+$fn:"ct_is_zero_u64"(uint64 x) -> uint64 {
+    $ret (((x | (0 - x)) >&s 63) & 1) ^ 1;
+}
+
+$fn:"ct_eq_u64"(uint64 x, uint64 y) -> uint64 {
+    $ret ct_is_zero_u64(x ^ y);
+}
+
+$fn:"ct_ne_u64"(uint64 x, uint64 y) -> uint64 {
+    $ret ct_is_zero_u64(x ^ y) ^ 1;
+}
+
+# x < y (unsigned): the borrow of x - y.
+$fn:"ct_lt_u64"(uint64 x, uint64 y) -> uint64 {
+    $ret (((~x & y) | (~(x ^ y) & (x - y))) >&s 63) & 1;
+}
+
+$fn:"ct_gt_u64"(uint64 x, uint64 y) -> uint64 {
+    $ret ct_lt_u64(y, x);
+}
+
+$fn:"ct_le_u64"(uint64 x, uint64 y) -> uint64 {
+    $ret ct_lt_u64(y, x) ^ 1;
+}
+
+$fn:"ct_ge_u64"(uint64 x, uint64 y) -> uint64 {
+    $ret ct_lt_u64(x, y) ^ 1;
+}
+
+# ct_eq_u8 : 1 when the low bytes are equal (Go ConstantTimeByteEq)
+$fn:"ct_eq_u8"(uint64 x, uint64 y) -> uint64 {
+    $ret ct_is_zero_u64((x ^ y) & 255);
+}
+
+# ct_eq_i32 : 1 when the low 32 bits are equal (Go ConstantTimeEq)
+$fn:"ct_eq_i32"(int64 x, int64 y) -> uint64 {
+    $ret ct_is_zero_u64(((x as uint64) ^ (y as uint64)) & 0xFFFFFFFF);
+}
+
+# ct_less_or_eq_i32 : 1 when x <= y for the signed 32 bit values in the low halves (Go ConstantTimeLessOrEq). Both are biased by 2^31
+# so the unsigned comparison orders them as signed numbers.
+$fn:"ct_less_or_eq_i32"(int64 x, int64 y) -> uint64 {
+    $var: uint64 bx <- (((x as uint64) & 0xFFFFFFFF) ^ 0x80000000);
+    $var: uint64 by <- (((y as uint64) & 0xFFFFFFFF) ^ 0x80000000);
+    $ret ct_lt_u64(by, bx) ^ 1;
+}
+
+# ---- byte strings. Lengths are public metadata.
+
+# constant_time_compare(a, b) : false at once when the lengths differ (public), otherwise the OR of all byte differences decides.
+$fn:"constant_time_compare"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 acc <- 0;
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) {
+        $ret false;
+    }
+    $while (i < a.len) {
+        acc |= (a[i] ^ b[i]) as uint64;
+        i += 1;
+    }
+    $ret acc == 0;
+}
+
+$fn:"bytes_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $ret constant_time_compare(a, b);
+}
+
+# ct_is_zero(a) : sodium_is_zero
+$fn:"ct_is_zero"(&[uint8] a) -> bool {
+    $var: uint64 acc <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len) {
+        acc |= a[i] as uint64;
+        i += 1;
+    }
+    $ret acc == 0;
+}
+
+# ct_compare(a, b) -> -1, 0, 1 : numeric order of the little endian numbers (sodium_compare); equal lengths required, a length mismatch
+# returns 2 (public). The scan runs from the most significant byte down.
+$fn:"ct_compare"(&[uint8] a, &[uint8] b) -> int64 {
+    $var: uint64 gt <- 0;
+    $var: uint64 eq <- 1;
+    $var: uint64 i <- a.len;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $if (a.len != b.len) {
+        $ret 2;
+    }
+    $while (i > 0) {
+        i -= 1;
+        x <- a[i] as uint64;
+        y <- b[i] as uint64;
+        gt |= (((y - x) >&s 8) & 1) & eq;
+        eq &= (((x ^ y) - 1) >&s 8) & 1;
+    }
+    $ret (gt + gt + eq - 1) as int64;
+}
+
+# ct_conditional_copy(flag, dst, src) : dst <- src when flag is 1, unchanged when 0; the length is min(dst.len, src.len) (public).
+$fn:"ct_conditional_copy"(uint64 flag, &[uint8] dst, &[uint8] src) {
+    $var: uint64 m <- ct_mask(flag);
+    $var: uint64 n <- dst.len;
+    $var: uint64 i <- 0;
+    $if (src.len < n) {
+        n <- src.len;
+    }
+    $while (i < n) {
+        dst[i] <- ((dst[i] as uint64) ^ (m & ((dst[i] as uint64) ^ (src[i] as uint64)))) as uint8;
+        i += 1;
+    }
+    $ret;
+}
+
+# ct_conditional_swap(flag, a, b) : exchanges the contents when flag is 1; length min(a.len, b.len).
+$fn:"ct_conditional_swap"(uint64 flag, &[uint8] a, &[uint8] b) {
+    $var: uint64 m <- ct_mask(flag);
+    $var: uint64 n <- a.len;
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $if (b.len < n) {
+        n <- b.len;
+    }
+    $while (i < n) {
+        t <- m & ((a[i] ^ b[i]) as uint64);
+        a[i] <- ((a[i] as uint64) ^ t) as uint8;
+        b[i] <- ((b[i] as uint64) ^ t) as uint8;
+        i += 1;
+    }
+    $ret;
+}
+
+# ct_xor_bytes(dst, a, b) -> n : dst[i] = a[i] ^ b[i] for i < n = min of the three lengths; returns n (Go subtle.XORBytes).
+$fn:"ct_xor_bytes"(&[uint8] dst, &[uint8] a, &[uint8] b) -> uint64 {
+    $var: uint64 n <- a.len;
+    $var: uint64 i <- 0;
+    $if (b.len < n) {
+        n <- b.len;
+    }
+    $if (dst.len < n) {
+        n <- dst.len;
+    }
+    $while (i < n) {
+        dst[i] <- a[i] ^ b[i];
+        i += 1;
+    }
+    $ret n;
+}
+
+# ---- little endian counters (nonces). All wrap; the caller checks exhaustion (CRYPTO_E_NONCE_EXHAUSTED) itself.
+
+$fn:"ct_increment_le"(&[uint8] n) {
+    $var: uint64 carry <- 1;
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $while (i < n.len) {
+        t <- (n[i] as uint64) + carry;
+        n[i] <- (t & 255) as uint8;
+        carry <- t >&s 8;
+        i += 1;
+    }
+    $ret;
+}
+
+# ct_add_le(a, b) : a <- a + b over min(a.len, b.len) low bytes of b, carry propagated through all of a (wraps).
+$fn:"ct_add_le"(&[uint8] a, &[uint8] b) {
+    $var: uint64 carry <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 y <- 0;
+    $while (i < a.len) {
+        y <- 0;
+        $if (i < b.len) {
+            y <- b[i] as uint64;
+        }
+        t <- (a[i] as uint64) + y + carry;
+        a[i] <- (t & 255) as uint8;
+        carry <- t >&s 8;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"ct_sub_le"(&[uint8] a, &[uint8] b) {
+    $var: uint64 borrow <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 y <- 0;
+    $while (i < a.len) {
+        y <- 0;
+        $if (i < b.len) {
+            y <- b[i] as uint64;
+        }
+        t <- (a[i] as uint64) - y - borrow;
+        a[i] <- (t & 255) as uint8;
+        borrow <- (t >&s 8) & 1;
+        i += 1;
+    }
+    $ret;
+}
+
+# ---- 64 bit limb helpers for the big number and field code (math_rng, dh_ecc). Public lengths, secret flags.
+
+# ct_cswap_u64(flag, a, b) : exchanges two limb vectors when flag is 1; length min(a.len, b.len)
+$fn:"ct_cswap_u64"(uint64 flag, &[uint64] a, &[uint64] b) {
+    $var: uint64 m <- ct_mask(flag);
+    $var: uint64 n <- a.len;
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $if (b.len < n) {
+        n <- b.len;
+    }
+    $while (i < n) {
+        t <- m & (a[i] ^ b[i]);
+        a[i] <- a[i] ^ t;
+        b[i] <- b[i] ^ t;
+        i += 1;
+    }
+    $ret;
+}
+
+# ct_cmove_u64(flag, dst, src) : dst <- src when flag is 1
+$fn:"ct_cmove_u64"(uint64 flag, &[uint64] dst, &[uint64] src) {
+    $var: uint64 m <- ct_mask(flag);
+    $var: uint64 n <- dst.len;
+    $var: uint64 i <- 0;
+    $if (src.len < n) {
+        n <- src.len;
+    }
+    $while (i < n) {
+        dst[i] <- dst[i] ^ (m & (dst[i] ^ src[i]));
+        i += 1;
+    }
+    $ret;
+}
+
+# ct_select_limbs_u64(flag, out, a, b) : out <- a when flag is 1 else b (out may alias neither or either input)
+$fn:"ct_select_limbs_u64"(uint64 flag, &[uint64] out, &[uint64] a, &[uint64] b) {
+    $var: uint64 m <- ct_mask(flag);
+    $var: uint64 n <- out.len;
+    $var: uint64 i <- 0;
+    $if (a.len < n) {
+        n <- a.len;
+    }
+    $if (b.len < n) {
+        n <- b.len;
+    }
+    $while (i < n) {
+        out[i] <- b[i] ^ (m & (a[i] ^ b[i]));
+        i += 1;
+    }
+    $ret;
+}
+
+# ct_table_select_u64(table, width, index, out) : out[0..width] <- row `index` of the table (rows of `width` limbs). Every row is read and
+# masked, so no memory address depends on the secret index (table scan for windowed exponentiation and scalar multiplication). `index`
+# at or beyond the row count selects nothing and leaves zero in out.
+$fn:"ct_table_select_u64"(&[uint64] table, uint64 width, uint64 index, &[uint64] out) {
+    $var: uint64 rows <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 m <- 0;
+    $if (width > 0) {
+        rows <- table.len // width;
+    }
+    j <- 0;
+    $while (j < width && j < out.len) {
+        out[j] <- 0;
+        j += 1;
+    }
+    $while (r < rows) {
+        m <- ct_mask(ct_eq_u64(r, index));
+        j <- 0;
+        $while (j < width && j < out.len) {
+            out[j] <- out[j] | (m & table[r * width + j]);
+            j += 1;
+        }
+        r += 1;
+    }
+    $ret;
+}

@@ -1,31 +1,39 @@
 # compiler_requests.table : constructs a module needs that no rung offers. One line per request, no prose.
-# Format: <construct>|<doc section id>|<workaround>
-$import: $std::<module> root spelling (the name std is rejected by the import reader)|std-mem-library#9|modules import with the root name stdlib (--root stdlib=...)
-$sys_munmap(addr, len) system call form|std-mem-library#3.2|slabs and chunks are never returned to the kernel; shrink moves empty slabs to a reserve
-$sys_mprotect / mlock / getrlimit system call forms|std-mem-library#5|PageLockedBuffer_alloc reports ERR_MEM_DMA_PAGE_LOCK_FAILED; guard pages are canaries only
-atomic read-modify-write intrinsics (xadd, cmpxchg, xchg) and fence and pause intrinsics|std-sync-library#2.2|plain loads and stores, correct for one thread
-futex wait and wake and thread creation intrinsics|std-sync-library#6|non-blocking status forms only
-rt_sigaction and sigaltstack system call forms|std-errors-and-exceptions-library#7.2|signal rules and classification only
-a clock_gettime system call form|std-mem-library#7|age_ms of LeakRecord is 0; time is a parameter in the resilience types
+# Format: <construct>|<doc section id>|<workaround>[|resolved: <feature id>]   (a fourth field names the feature of the compiler ladder that provides it)
+$import: $std::<module> root spelling (the name std is rejected by the import reader)|std-mem-library#9|modules import with the root name stdlib (--root stdlib=...)|resolved: F3.06
+$sys_munmap(addr, len) system call form|std-mem-library#3.2|slabs and chunks are never returned to the kernel; shrink moves empty slabs to a reserve|resolved: F3.01
+$sys_mprotect / mlock / getrlimit system call forms|std-mem-library#5|PageLockedBuffer_alloc reports ERR_MEM_DMA_PAGE_LOCK_FAILED; guard pages are canaries only|resolved: F3.01
+atomic read-modify-write intrinsics (xadd, cmpxchg, xchg) and fence and pause intrinsics|std-sync-library#2.2|plain loads and stores, correct for one thread|resolved: F3.02, F3.03
+futex wait and wake and thread creation intrinsics|std-sync-library#6|non-blocking status forms only|resolved: F3.01 (futex and clone through $sys_call), F3.02
+rt_sigaction and sigaltstack system call forms|std-errors-and-exceptions-library#7.2|signal rules and classification only|resolved: F3.01 (the calls; a handler that returns needs a restorer stub, open)
+a clock_gettime system call form|std-mem-library#7|age_ms of LeakRecord is 0; time is a parameter in the resilience types|resolved: F3.01
 the identifier addr_of is a level 0 intrinsic name and cannot be defined|std-memory-ops-and-casting-library#2.1|addr_of is not provided
 casting an integer to an enum type|std-errors-and-exceptions-library#5.4|Enum_from_int helper functions with a switch
-address of a variable narrower than 64 bits|std-memory-ops-and-casting-library#2|out parameters of narrow types are 64 bit slots
+address of a variable narrower than 64 bits|std-memory-ops-and-casting-library#2|out parameters of narrow types are 64 bit slots|resolved: F3.05
 a type alias declaration so that u64 and usize spellings of the docs compile|std-mem-library#2|uint64 spellings
-address of a variable narrower than 64 bits (out parameters of int8..uint32)|std-math-library#8.2|out parameters of the checked operations are 64 bit slots (int64 or uint64)
+address of a variable narrower than 64 bits (out parameters of int8..uint32)|std-math-library#8.2|out parameters of the checked operations are 64 bit slots (int64 or uint64)|resolved: F3.05
 128 bit integer type and 64x64 to 128 multiply, 128 by 64 divide intrinsics|std-math-library#8.2|Math128 record, hash_mul128 and shift-subtract reduction
 generic functions over integer width and Result/tuple returns|std-math-library#8.2|stamped concrete instances with status plus out parameters
 generic $struct and $fn over element and key types (Vector[T], HashMap[K, V], BTreeMap[K, V])|std-collections-library#10.1|stamped concrete instances for uint64 int64 uint32 uint8 (collections/stamp.list)
-array literal as a call argument (slice parameter from a literal)|std-collections-library#9|static Arr declarations and slices of them
+array literal as a call argument (slice parameter from a literal)|std-collections-library#9|static Arr declarations and slices of them|resolved: F3.07
 Option and Result return types|std-collections-library#10.3|status int64 plus 64 bit out parameter, bool plus out parameter
 closures capturing state (retain, and_modify, with_cmp)|std-collections-library#3.1|function pointers over widened 64 bit values
-atomic read-modify-write intrinsics for the lock-free containers|std-collections-library#5.4|RingBuffer keeps the Vyukov layout with plain loads and stores
+atomic read-modify-write intrinsics for the lock-free containers|std-collections-library#5.4|RingBuffer keeps the Vyukov layout with plain loads and stores|resolved: F3.02
 sort and compare traits for keys (Comparable, Hashable)|std-collections-library#3.2|signedness flag and hasher function pointer per instance
 alias declarations ($type: int8_t <- int8 and the other C type names)|std-clib-library#2|the underlying type is used (size_t is uint64)
 slicing a raw pointer into a slice, and the pointer of a string literal (.ptr on a literal)|std-clib-library#3.3|byte loops over &uint8 pointers; a literal is copied into an array or bound to a str variable first
 a function pointer variable declared without an initializer|std-clib-library#3.2|the variable is initialised from a table element
 the third parameter of main as the environment pointer|std-clib-library#3.2|envp is computed as argv + argc + 1 pointers (c_env_init), or /proc/self/environ
-a nanosleep system call form|std-clib-library#3.4|c_nanosleep is not provided
-kill, tgkill and sigprocmask system call forms|std-clib-library#3.4|software signal table (c_signal, c_raise); c_abort ends the process with status 134
-lseek, unlink and rename system call forms|std-clib-library#3.1|fseek, remove and rename are owned by the io module
-an allocator with free over the six intrinsics (munmap)|std-clib-library#3.2|c_malloc, c_free and c_strdup are not provided
+a nanosleep system call form|std-clib-library#3.4|c_nanosleep is not provided|resolved: F3.01
+kill, tgkill and sigprocmask system call forms|std-clib-library#3.4|software signal table (c_signal, c_raise); c_abort ends the process with status 134|resolved: F3.01
+lseek, unlink and rename system call forms|std-clib-library#3.1|fseek, remove and rename are owned by the io module|resolved: F3.01
+an allocator with free over the six intrinsics (munmap)|std-clib-library#3.2|c_malloc, c_free and c_strdup are not provided|resolved: F3.01
 floating point types and constants|std-clib-library#2|FLT_* and DBL_* constants, c_strtod family and c_difftime are not provided (the integer forms exist)
+raw system call form with up to six arguments (getrandom, mlock, madvise, mprotect, munmap)|std-crypto-math-rng-library#4.2|rng_os_fill reads the random device through the open and read forms until getrandom(2) can be called; mlock and guard pages of crypto_core secure memory need the same form|resolved: F3.01
+a volatile store or compiler barrier form (secure zero that no optimiser may remove)|std-crypto-library#2.2|secure_zero_u8, secure_zero_u32, secure_zero_u64 are plain store loops kept only because the bootstrap compiler has no dead store elimination
+a destructor or drop hook for scoped values|std-crypto-library#2.2|Zeroizing and SecretBox wipe on drop in the document; the concrete modules wipe on every return path by hand
+a constant time function attribute and secret taint checking|std-crypto-library#2.3|[$const_time] and the lint $lint_secret_eq do not exist; constant time discipline is by construction and review (crypto_core GAPS.md)
+a conditional move guarantee (no branch generated for a masked select)|std-crypto-library#2.3|ct_select_* are written as mask arithmetic; a future branch generating optimiser must keep them straight line
+a CPU feature probe (cpuid, getauxval) and hardware crypto instruction intrinsics (aes, sha, rdseed, mulx, adx)|std-crypto-library#2.1|hardware capability probing and the RDSEED mixing of OsCsprng are not built
+an unsigned 64 by 64 to 128 bit multiply and add with carry intrinsic|std-crypto-math-rng-library#1.1|hash_mul128 splits into four 32 bit products; bn_mul_wide and fe25519_mul would be three to ten times faster with mul, adc and sbb
+generic structs and functions over a compile time limb count|std-crypto-math-rng-library#1.1|CtBigUint[LIMBS] is a limb slice here; widen, narrow and the ModCtx[LIMBS] class need generics
