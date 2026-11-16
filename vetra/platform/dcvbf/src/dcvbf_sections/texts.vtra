@@ -1,0 +1,139 @@
+$lang: 1;
+# texts.vtra : the two canonical text streams of DCVBF version two (contract sections 5.10 and 6.2): T1 = S1 names, S2 file names, S3 tool lines (section
+# RTX1, VLZ with dictionary one) and T2 = S4 literals, S5 comments, S6 layout inserts, S8 imports (section RTX2, VLZ with dictionary two = dictionary one
+# followed by the plaintext of T1). Strings are NUL terminated and none contains a NUL.
+#
+#   dcv_text_one(&DcvModel m, &[uint8] out) -> uint64       the plaintext of T1 (length), dcv_text_two likewise; DCV_NONE when out is too small
+#   dcv_vlz_pack(&[uint8] raw, uint64 did, &[uint8] t1, &[uint8] out, &uint64 n) -> int64
+#         the section payload: the VLZ stream of raw (lc 3, lp 0, pb 0, reference encoder) with dictionary identifier did (one or two; t1 is the plaintext of T1
+#         for did two); status 0 or an ERR_DCV_* code
+#   dcv_vlz_unpack(&[uint8] src, uint64 did, &[uint8] t1, &[uint8] out, &uint64 n) -> int64      the plaintext; a stream with another dict_id is
+#         ERR_DCV_UNSUPPORTED_FEATURE, a malformed stream ERR_DCV_SOURCE_INVALID, a ratio or size excess ERR_DCV_RESOURCE_LIMIT
+#   dcv_pool_append(&DcvModel m, &[uint8] text) -> uint64   copy raw text into the pool (no extra NUL), return its base offset (DCV_NONE when full)
+#   dcv_text_split(&[uint8] text, uint64 base, &[uint32] offs, uint64 cap) -> uint64      offsets of the strings of a NUL terminated text placed at base;
+#         DCV_NONE when the text does not end in a NUL or has more than cap strings
+
+$import: $sc::compress::errors;
+$import: $sc::compress::vlz_decoder;
+$import: $sc::compress::vlz_reference_encoder;
+$import: $sc::compress::vlz_dictionary;
+$import: ./model;
+
+$static: CompLzma dcv_lzma;
+$static: CompVlzEnc dcv_venc;
+$buf[uint8:49152] dcv_dict;
+$buf[uint8:65536] dcv_vwork;
+$buf[uint8:65536] dcv_vdst;
+
+$fn:"dcv_text_put"(&DcvModel m, uint64 off, &[uint8] out, uint64 at) -> uint64 {
+    $var: uint64 len <- dcv_pool_len(m, off);
+    $var: uint64 k <- 0;
+    $if (at + len + 1 > out.len) { $ret DCV_NONE; }
+    $while (k < len) { out[at + k] <- m.pool[off + k]; k += 1; }
+    out[at + len] <- 0;
+    $ret at + len + 1;
+}
+
+$fn:"dcv_text_one"(&DcvModel m, &[uint8] out) -> uint64 {
+    $var: uint64 p <- 0;
+    $var: uint64 k <- 0;
+    $while (k < m.nrows) { p <- dcv_text_put(m, m.rname[k], out, p); $if (p == DCV_NONE) { $ret DCV_NONE; } k += 1; }
+    p <- dcv_text_put(m, m.fname, out, p);
+    $if (p == DCV_NONE) { $ret DCV_NONE; }
+    $if (m.ffmt != DCV_NONE) { p <- dcv_text_put(m, m.ffmt, out, p); }
+    $ret p;
+}
+
+$fn:"dcv_text_two"(&DcvModel m, &[uint8] out) -> uint64 {
+    $var: uint64 p <- 0;
+    $var: uint64 k <- 0;
+    $while (k < m.nlits) { p <- dcv_text_put(m, m.lsp[k], out, p); $if (p == DCV_NONE) { $ret DCV_NONE; } k += 1; }
+    k <- 0;
+    $while (k < m.ntriv) {
+        $if (((m.tpk[k] >&s 3) & 7) != 3) { p <- dcv_text_put(m, m.tval[k], out, p); $if (p == DCV_NONE) { $ret DCV_NONE; } }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < m.nops) {
+        $if (m.opk[k] == 1) { p <- dcv_text_put(m, m.opsp[k], out, p); $if (p == DCV_NONE) { $ret DCV_NONE; } }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < m.nimps) { p <- dcv_text_put(m, m.isp[k], out, p); $if (p == DCV_NONE) { $ret DCV_NONE; } k += 1; }
+    $ret p;
+}
+
+$fn:"dcv_vlz_dict"(uint64 did, &[uint8] t1) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 dl <- compress_vlz_dict_one_length();
+    compress_vlz_dict_one(dcv_dict[0:49152]);
+    $if (did == 2) {
+        $if (dl + t1.len > 49152) { $ret DCV_NONE; }
+        $while (k < t1.len) { dcv_dict[dl + k] <- t1[k]; k += 1; }
+        dl += t1.len;
+    }
+    $ret dl;
+}
+
+$fn:"dcv_vlz_pack"(&[uint8] raw, uint64 did, &[uint8] t1, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 dl <- dcv_vlz_dict(did, t1);
+    $var: uint64 olen <- 0;
+    $var: uint64 k <- 0;
+    *n <- 0;
+    $if (dl == DCV_NONE || dl + raw.len > 65536) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (compress_vlz_encode(&dcv_lzma, &dcv_venc, raw, dcv_dict[0:dl], did, 3, 0, 0, dcv_vwork[0:dl + raw.len], dcv_vdst[0:65536], &olen) != 0) { $ret ERR_DCV_EMIT_FAILED; }
+    $if (olen > out.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (k < olen) { out[k] <- dcv_vdst[k]; k += 1; }
+    *n <- olen;
+    $ret 0;
+}
+
+$fn:"dcv_vlz_unpack"(&[uint8] src, uint64 did, &[uint8] t1, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 props <- 0;
+    $var: uint64 sid <- 0;
+    $var: uint64 raw <- 0;
+    $var: uint64 rc <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 dl <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $if (compress_vlz_header(src, &props, &sid, &raw, &rc) != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (sid != did) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+    $if (raw > out.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    dl <- dcv_vlz_dict(did, t1);
+    $if (dl == DCV_NONE || dl + raw > 65536) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    st <- compress_vlz_decode(&dcv_lzma, src, dcv_vwork[0:dl + raw], dcv_dict[0:dl], 0, &at, &len);
+    $if (st == ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (st != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $while (k < len) { out[k] <- dcv_vwork[at + k]; k += 1; }
+    *n <- len;
+    $ret 0;
+}
+
+$fn:"dcv_pool_append"(&DcvModel m, &[uint8] text) -> uint64 {
+    $var: uint64 at <- m.pooln;
+    $var: uint64 k <- 0;
+    $if (at + text.len > 65536) { $ret DCV_NONE; }
+    $while (k < text.len) { m.pool[at + k] <- text[k]; k += 1; }
+    m.pooln <- at + text.len;
+    $ret at;
+}
+
+$fn:"dcv_text_split"(&[uint8] text, uint64 base, &[uint32] offs, uint64 cap) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 n <- 0;
+    $while (k < text.len) {
+        $if (text[k] == 0) {
+            $if (n >= cap) { $ret DCV_NONE; }
+            offs[n] <- (base + start) as uint32;
+            n += 1;
+            start <- k + 1;
+        }
+        k += 1;
+    }
+    $if (start != text.len) { $ret DCV_NONE; }
+    $ret n;
+}

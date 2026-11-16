@@ -1,0 +1,326 @@
+$lang: 1;
+# decode.vtra : the decoders of the recovery sections into the model, with the structure checks of contract section 6.3 that need no core (checks 3, 4 and 6):
+# canonical LEB128, counts against the remaining bytes, child counts consumed exactly, unknown value types refused, string segments consuming the text
+# streams exactly. Every function returns 0 or an ERR_DCV_* code (ERR_DCV_SOURCE_INVALID for a malformed table, ERR_DCV_RESOURCE_LIMIT for a capacity,
+# ERR_DCV_UNSUPPORTED_FEATURE for a form outside this library: more than one file, imports with alias or selections, roles with a temporary origin).
+#
+#   dcv_dec_rnam, dcv_dec_rlit, dcv_dec_rimp, dcv_dec_rtrv, dcv_dec_rast, dcv_dec_rmap, dcv_dec_rsrc (&DcvModel m, &[uint8] payload) -> int64
+#   dcv_dec_texts(&DcvModel m, &[uint8] t1, &[uint8] t2) -> int64      place the two plaintexts in the pool, split them by the table counts and
+#         bind every row to its string (names, file, literals, comments, layout inserts, imports); must run after the seven table decoders
+#   dcv_name_ok(&[uint8] s) -> bool                                     [A-Za-z0-9_]+, not starting with a digit, at most 255 bytes
+
+$import: $vbf::vbf_container;
+$import: ./model;
+$import: ./texts;
+
+$buf[uint32:2048] dcv_off_one;
+$buf[uint32:4096] dcv_off_two;
+
+$fn:"dcv_name_ok"(&[uint8] s) -> bool {
+    $var: uint64 k <- 0;
+    $var: uint64 c <- 0;
+    $if (s.len == 0 || s.len > 255) { $ret false; }
+    $if (s[0] >= '0' && s[0] <= '9') { $ret false; }
+    $while (k < s.len) {
+        c <- s[k] as uint64;
+        $if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_')) { $ret false; }
+        k += 1;
+    }
+    $ret true;
+}
+
+$fn:"dcv_dec_rnam"(&DcvModel m, &[uint8] p) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 role <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    n <- vbf_rd_uleb(&r);
+    m.core <- vbf_rd_uleb(&r);
+    $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (n > 1024) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (n > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (k < n) {
+        v <- vbf_rd_uleb(&r);
+        $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (k == 0) { u <- v >&s 1; } $else { u <- u + 1 + (v >&s 1); }
+        role <- 255;
+        $if ((v & 1) != 0) {
+            role <- vbf_rd_u8(&r);
+            $if (r.err != 0 || role > 14 || role == 6) { $ret ERR_DCV_SOURCE_INVALID; }
+            $if (role == 6) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+        } $else {
+            $if (u >= m.core) { $ret ERR_DCV_SOURCE_INVALID; }
+        }
+        $if (u > 0xFFFFFFF0) { $ret ERR_DCV_SOURCE_INVALID; }
+        m.ruid[k] <- u as uint32; m.rrole[k] <- role as uint8;
+        k += 1;
+    }
+    m.nrows <- n;
+    $if (r.i != p.len) { $ret ERR_DCV_SOURCE_INVALID; }
+    $ret 0;
+}
+
+$fn:"dcv_dec_rlit"(&DcvModel m, &[uint8] p) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    n <- vbf_rd_uleb(&r);
+    $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (n > 512 || n > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (k < n) { m.lkind[k] <- vbf_rd_u8(&r) as uint8; k += 1; }
+    $if (r.err != 0 || r.i != p.len) { $ret ERR_DCV_SOURCE_INVALID; }
+    m.nlits <- n;
+    $ret 0;
+}
+
+$fn:"dcv_dec_rimp"(&DcvModel m, &[uint8] p) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 alias <- 0;
+    $var: uint64 sel <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    n <- vbf_rd_uleb(&r);
+    $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (n > 32 || n > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (k < n) {
+        m.iform[k] <- vbf_rd_u8(&r) as uint8;
+        alias <- vbf_rd_u8(&r);
+        sel <- vbf_rd_uleb(&r);
+        $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (alias != 0 || sel != 0) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+        k += 1;
+    }
+    $if (r.i != p.len) { $ret ERR_DCV_SOURCE_INVALID; }
+    m.nimps <- n;
+    $ret 0;
+}
+
+$fn:"dcv_dec_rtrv"(&DcvModel m, &[uint8] p) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 node <- 0;
+    $var: uint64 pk <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    n <- vbf_rd_uleb(&r);
+    $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (n > 512 || n > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (k < n) {
+        node <- node + vbf_rd_uleb(&r);
+        pk <- vbf_rd_u8(&r);
+        $if (r.err != 0 || (pk >&s 6) != 0 || (pk & 7) > 5 || ((pk >&s 3) & 7) > 5) { $ret ERR_DCV_SOURCE_INVALID; }
+        m.tnode[k] <- node as uint32; m.tpk[k] <- pk as uint8; m.tval[k] <- DCV_NONE as uint32;
+        $if (((pk >&s 3) & 7) == 3) { m.tval[k] <- vbf_rd_uleb(&r) as uint32; }
+        k += 1;
+    }
+    $if (r.err != 0 || r.i != p.len) { $ret ERR_DCV_SOURCE_INVALID; }
+    m.ntriv <- n;
+    $ret 0;
+}
+
+$fn:"dcv_dec_attr"(&DcvModel m, &VbfRd r, uint64 node) -> int64 {
+    $var: uint64 tag <- vbf_rd_u8(r);
+    $var: uint64 code <- tag;
+    $var: uint64 vt <- 0;
+    $var: uint64 v <- 0;
+    $if (tag == 255) { code <- vbf_rd_u8(r); code <- code | (vbf_rd_u8(r) <&s 8); }
+    vt <- vbf_rd_u8(r);
+    $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (vt == 0 || vt == 1 || vt == 2 || vt == 3 || vt == 4 || vt == 5 || vt == 6 || vt == 7) { v <- vbf_rd_uleb(r); }
+    $if (vt == 8) { v <- 1; }
+    $if (vt == 9) { v <- vbf_rd_u8(r); }
+    $if (vt == 10) { v <- vbf_rd_u8(r); v <- v | (vbf_rd_u8(r) <&s 8); }
+    $if (vt > 10) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (tag == 0 && vt == 10) { m.nop[node] <- v as uint32; }
+    $if (tag == 9 && vt == 9) { m.ntag[node] <- v as uint32; }
+    $if (tag == 14 && vt == 3) { m.nlit[node] <- v as uint32; }
+    $if (tag == 15 && vt == 2) { m.nuid[node] <- v as uint32; }
+    $if (tag == 255 && code == 0x8B10 && vt == 8) { m.ninl[node] <- 1; }
+    $if (tag == 255 && code == 0x8B11 && vt == 4) { m.nimp[node] <- v as uint32; }
+    $ret 0;
+}
+
+$fn:"dcv_dec_rast"(&DcvModel m, &[uint8] p) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 schema <- 0;
+    $var: uint64 files <- 0;
+    $var: uint64 root <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 na <- 0;
+    $var: uint64 kind <- 0;
+    $var: int64 st <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    schema <- vbf_rd_uleb(&r);
+    files <- vbf_rd_uleb(&r);
+    $if (r.err != 0 || (schema != 1 && schema != 0x7F)) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (files != 1) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+    root <- vbf_rd_uleb(&r);
+    n <- vbf_rd_uleb(&r);
+    $if (r.err != 0 || root != 0 || n == 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (n > 4096 || n > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (k < n) {
+        kind <- vbf_rd_u8(&r);
+        kind <- kind | (vbf_rd_u8(&r) <&s 8);
+        m.nkind[k] <- kind as uint32;
+        m.nch[k] <- vbf_rd_uleb(&r) as uint32;
+        na <- vbf_rd_uleb(&r);
+        $if (r.err != 0 || na > 16) { $ret ERR_DCV_SOURCE_INVALID; }
+        m.nop[k] <- DCV_NONE as uint32; m.ntag[k] <- DCV_NONE as uint32; m.nlit[k] <- DCV_NONE as uint32; m.nuid[k] <- DCV_NONE as uint32; m.nimp[k] <- DCV_NONE as uint32; m.ninl[k] <- 0;
+        j <- 0;
+        $while (j < na) {
+            st <- dcv_dec_attr(m, &r, k);
+            $if (st != 0) { $ret st; }
+            j += 1;
+        }
+        k += 1;
+    }
+    $if (r.err != 0 || r.i != p.len) { $ret ERR_DCV_SOURCE_INVALID; }
+    m.nnodes <- n;
+    k <- 0;
+    $while (k < n) { $if (m.nch[k] > n) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
+    $ret dcv_link_tree(m);
+}
+
+$fn:"dcv_dec_rmap"(&DcvModel m, &[uint8] p) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 nf <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 nr <- 0;
+    $var: uint64 total <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    nf <- vbf_rd_uleb(&r);
+    $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (nf > 64 || nf > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (f < nf) {
+        $if (f == 0) { u <- vbf_rd_uleb(&r); } $else { u <- u + 1 + vbf_rd_uleb(&r); }
+        nr <- vbf_rd_uleb(&r);
+        $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (total + nr > 1024 || nr > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+        m.mfuid[f] <- u as uint32; m.mfrow[f] <- total as uint32; m.mfn[f] <- nr as uint32;
+        j <- 0;
+        $while (j < nr) {
+            m.mrblk[total + j] <- vbf_rd_uleb(&r) as uint32;
+            m.mrins[total + j] <- vbf_rd_uleb(&r) as uint32;
+            m.mrfd[total + j] <- vbf_rd_sleb(&r);
+            m.mrsd[total + j] <- vbf_rd_sleb(&r);
+            m.mrlen[total + j] <- vbf_rd_uleb(&r) as uint32;
+            m.mrnode[total + j] <- vbf_rd_uleb(&r) as uint32;
+            $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+            j += 1;
+        }
+        total += nr;
+        f += 1;
+    }
+    m.nmf <- nf; m.nmr <- total;
+    nf <- vbf_rd_uleb(&r);
+    $if (r.err != 0 || nf > 64 || nf > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    f <- 0;
+    $while (f < nf) {
+        $if (f == 0) { u <- vbf_rd_uleb(&r); } $else { u <- u + 1 + vbf_rd_uleb(&r); }
+        m.meuid[f] <- u as uint32;
+        m.menode[f] <- vbf_rd_uleb(&r) as uint32;
+        $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+        f += 1;
+    }
+    m.nme <- nf;
+    $if (r.i != p.len) { $ret ERR_DCV_SOURCE_INVALID; }
+    $ret 0;
+}
+
+$fn:"dcv_dec_rsrc"(&DcvModel m, &[uint8] p) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 files <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 fmt <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    files <- vbf_rd_uleb(&r);
+    $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (files != 1) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+    m.fsize <- vbf_rd_uleb(&r);
+    at <- vbf_rd_raw(&r, 32);
+    $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    k <- 0;
+    $while (k < 32) { m.fsha[k] <- p[at + k]; k += 1; }
+    m.feol <- vbf_rd_u8(&r);
+    m.fflags <- vbf_rd_u8(&r);
+    at <- vbf_rd_raw(&r, 32);
+    $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    k <- 0;
+    $while (k < 32) { m.csha[k] <- p[at + k]; k += 1; }
+    fmt <- vbf_rd_uleb(&r);
+    n <- vbf_rd_uleb(&r);
+    $if (r.err != 0 || fmt > 1 || m.feol > 3 || (m.fflags & 0xFC) != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (n > 256 || n > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    m.ffmt <- DCV_NONE;
+    $if (fmt == 1) { m.ffmt <- 0; }
+    k <- 0;
+    $while (k < n) {
+        v <- vbf_rd_uleb(&r);
+        $if (r.err != 0 || (v & 3) == 3) { $ret ERR_DCV_SOURCE_INVALID; }
+        m.opk[k] <- (v & 3) as uint8; m.opn[k] <- (v >&s 2) as uint32; m.opsp[k] <- DCV_NONE as uint32;
+        k += 1;
+    }
+    m.nops <- n;
+    $if (r.i != p.len) { $ret ERR_DCV_SOURCE_INVALID; }
+    $ret 0;
+}
+
+$fn:"dcv_dec_texts"(&DcvModel m, &[uint8] t1, &[uint8] t2) -> int64 {
+    $var: uint64 b1 <- 0;
+    $var: uint64 b2 <- 0;
+    $var: uint64 n1 <- 0;
+    $var: uint64 n2 <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 want <- 0;
+    $var: uint64 ncom <- 0;
+    $var: uint64 nins <- 0;
+    $var: uint64 tool <- 0;
+    $if (m.ffmt != DCV_NONE) { tool <- 1; }
+    b1 <- dcv_pool_append(m, t1);
+    b2 <- dcv_pool_append(m, t2);
+    $if (b1 == DCV_NONE || b2 == DCV_NONE) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    n1 <- dcv_text_split(t1, b1, dcv_off_one[0:2048], 2048);
+    n2 <- dcv_text_split(t2, b2, dcv_off_two[0:4096], 4096);
+    $if (n1 == DCV_NONE || n2 == DCV_NONE) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (n1 != m.nrows + 1 + tool) { $ret ERR_DCV_SOURCE_INVALID; }
+    k <- 0;
+    $while (k < m.nrows) { m.rname[k] <- dcv_off_one[k]; k += 1; }
+    m.fname <- dcv_off_one[m.nrows];
+    $if (tool == 1) { m.ffmt <- dcv_off_one[m.nrows + 1]; }
+    k <- 0;
+    $while (k < m.ntriv) { $if (((m.tpk[k] >&s 3) & 7) != 3) { ncom += 1; } k += 1; }
+    k <- 0;
+    $while (k < m.nops) { $if (m.opk[k] == 1) { nins += 1; } k += 1; }
+    want <- m.nlits + ncom + nins + m.nimps;
+    $if (n2 != want) { $ret ERR_DCV_SOURCE_INVALID; }
+    at <- 0;
+    k <- 0;
+    $while (k < m.nlits) { m.lsp[k] <- dcv_off_two[at]; at += 1; k += 1; }
+    k <- 0;
+    $while (k < m.ntriv) {
+        $if (((m.tpk[k] >&s 3) & 7) != 3) { m.tval[k] <- dcv_off_two[at]; at += 1; }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < m.nops) {
+        $if (m.opk[k] == 1) { m.opsp[k] <- dcv_off_two[at]; at += 1; }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < m.nimps) { m.isp[k] <- dcv_off_two[at]; at += 1; k += 1; }
+    $ret 0;
+}
