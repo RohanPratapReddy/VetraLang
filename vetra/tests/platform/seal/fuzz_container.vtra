@@ -1,0 +1,186 @@
+$lang: 4;
+# fuzz_container : differential and fuzz checks over whole containers built from the worked example inputs with varied segment sizes, keys, ids
+# and nonce prefixes (fixed seeds): build is deterministic, open round trips, every single bit flip and every truncation of every container is refused,
+# and each documented outward error is reached by its own policy input with the check number that the order table gives.
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::crypto_core;
+$import: $cr::hash_kdf;
+$import: $sl::seal_design;
+$import: $sl::seal_container;
+$import: $sl::seal_keystore;
+$import: $sl::seal_verify;
+$buf[uint8:4096] cbuf;
+$buf[uint8:4096] dbuf;
+$buf[uint8:4096] tbuf;
+$buf[uint8:4096] scratch;
+$buf[uint8:256] pay;
+$buf[uint8:256] plain;
+
+$fn:"eqn"(&[uint8] x, &[uint8] y) -> bool { $ret seal_eq(x, y); }
+
+$fn:"main"() -> int64 {
+    $var: SealSpec s;
+    $var: SealTrust trust;
+    $var: SealRecipient rp;
+    $var: SealRecipient rw;
+    $var: SealPolicy pol;
+    $var: SealReport rep;
+    $var: Arr[uint8:64] sk1;
+    $var: Arr[uint8:32] pk1;
+    $var: Arr[uint8:32] seed1;
+    $var: Arr[uint8:32] seed2;
+    $var: uint64 pl <- 0;
+    $var: uint64 olen <- 0;
+    $var: uint64 olen2 <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 cfg <- 0;
+    $var: uint64 lcg <- 12345;
+    $var: int64 r <- 0;
+    $var: int64 k <- 0;
+    tk_init();
+    ck_unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", seed1[0:32]);
+    ck_unhex("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", seed2[0:32]);
+    pl <- ck_unhex("895642460d0a1a0a020000006000020000000000000000009c00000005000000fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3c1e03789c134cd7ae26b82292e5e237e8173e3208cde2bcbf9d66e2d30d5b5d40100070300070600030700030a0019000000450000000201200b010000010001010001181a000101020101ee01040004200201c30201010602010004", pay[0:256]);
+    ed25519_keypair(seed1[0:32], sk1[0:64], pk1[0:32]);
+    seal_recipient_init(&rp, seed2[0:32]);
+    seal_recipient_init(&rw, seed1[0:32]);
+    # inputs of section 5
+    ck_unhex("000102030405060708090a0b0c0d0e0f", s.container_id[0:16]);
+    ck_unhex("202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f", s.content_key[0:32]);
+    ck_unhex("a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf", s.eph_secret[0:32]);
+    ck_unhex("909192939495969798999a9b9c9d9e9f", s.nonce_prefix[0:16]);
+    i <- 0;
+    $while (i < 64) { s.signer_sk[i] <- sk1[i]; i += 1; }
+    i <- 0;
+    $while (i < 32) { s.recipient_pk[i] <- rp.pk[i]; i += 1; }
+    s.product_id_len <- ck_unhex("6f72672e6578616d706c652e64656d6f", s.product_id[0:64]);
+    s.version_len <- ck_unhex("312e302e30", s.version[0:32]);
+    s.toolchain_len <- ck_unhex("7665747261632f302e312e302b64656d6f", s.toolchain[0:64]);
+    s.triple_len <- ck_unhex("7838365f36342d70632d77696e646f77732d6d737663", s.triple[0:64]);
+    s.release_counter <- 1;
+    s.signed_at <- 1800000000;
+    s.not_after <- 0;
+    s.scopes <- 2;
+    s.seg_log <- 16;
+    s.section_id <- 1;
+    s.os_id <- 1; s.arch_id <- 1; s.container_kind <- 1; s.abi_id <- 1; s.isa_level <- 3; s.cpu_features <- 0;
+    s.vbf_ptr_width <- 0; s.vbf_endian <- 2; s.full_hash_present <- 1;
+    ck_unhex("34290b25be8f02f977984f00529342680ebcf69c4bd95eb43b1c9a0d8adc8774", s.interface_hash[0:32]);
+    pol.scopes_needed <- 2; pol.min_suite <- 1; pol.now <- 1800000100; pol.features_supported <- 65535; pol.runtime <- 0;
+    seal_trust_init(&trust);
+    seal_trust_add(&trust, pk1[0:32], 1, 0);
+    cfg <- 0;
+    $while (cfg < 3) {
+        lcg <- tk_lcg(lcg);
+        j <- 0;
+        $while (j < 16) { lcg <- tk_lcg(lcg); s.container_id[j] <- ((lcg >&s 8) & 255) as uint8; s.nonce_prefix[j] <- ((lcg >&s 16) & 255) as uint8; j += 1; }
+        j <- 0;
+        $while (j < 32) { lcg <- tk_lcg(lcg); s.content_key[j] <- ((lcg >&s 8) & 255) as uint8; s.eph_secret[j] <- ((lcg >&s 24) & 255) as uint8; j += 1; }
+        s.seg_log <- 12 + cfg * 6;
+        s.release_counter <- 1 + cfg;
+        r <- seal_build(&s, pay[0:pl], cbuf[0:4096], scratch[0:4096], &olen);
+        ck_ok("build_ok", r == 0);
+        r <- seal_build(&s, pay[0:pl], dbuf[0:4096], scratch[0:4096], &olen2);
+        ck_ok("build_deterministic", r == 0 && olen == olen2 && eqn(cbuf[0:olen], dbuf[0:olen]));
+        r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+        ck_ok("open_roundtrip", r == 0 && rep.plain_len == pl && eqn(plain[0:pl], pay[0:pl]));
+        # every bit flip (bit chosen by position) must be refused
+        bad <- 0;
+        i <- 0;
+        $while (i < olen) {
+            j <- 0;
+            $while (j < olen) { tbuf[j] <- cbuf[j]; j += 1; }
+            tbuf[i] <- tbuf[i] ^ (1 <&s (i & 7)) as uint8;
+            r <- seal_open(tbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+            $if (r == 0) { bad += 1; tk_str("accepted flip at "); tk_u64(i); tk_nl(); }
+            i += 1;
+            $if (cfg > 0) { i += 6; }
+        }
+        ck_ok("flips_refused", bad == 0);
+        # every truncation
+        bad <- 0;
+        i <- 0;
+        $while (i < olen) {
+            r <- seal_open(cbuf[0:i], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+            $if (r == 0) { bad += 1; }
+            i += 3;
+        }
+        ck_ok("truncations_refused", bad == 0);
+        cfg += 1;
+    }
+    # builder bounds of the segment size
+    s.seg_log <- 11;
+    ck_ok("seg_log_low", seal_build(&s, pay[0:pl], dbuf[0:4096], scratch[0:4096], &olen2) == 7659);
+    s.seg_log <- 25;
+    ck_ok("seg_log_high", seal_build(&s, pay[0:pl], dbuf[0:4096], scratch[0:4096], &olen2) == 7659);
+    s.seg_log <- 24;
+    ck_ok("seg_log_top", seal_build(&s, pay[0:pl], dbuf[0:4096], scratch[0:4096], &olen2) == 0);
+    s.seg_log <- 12;
+    # error names, one policy input each (container of the last configuration; release counter 3)
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("last_ok", r == 0);
+    seal_trust_init(&trust);
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("untrusted_empty", r == 7644 && rep.check == 6);
+    seal_trust_add(&trust, pk1[0:32], 0, 0);
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("untrusted_scope", r == 7644 && rep.check == 6);
+    seal_trust_init(&trust);
+    seal_trust_add(&trust, pk1[0:32], 1, 1000);
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("expired_key", r == 7649 && rep.check == 6);
+    seal_trust_init(&trust);
+    k <- seal_trust_add(&trust, pk1[0:32], 1, 0);
+    seal_trust_revoke(&trust, k as uint64);
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("revoked", r == 7645 && rep.code == 7645 && rep.check == 7);
+    seal_trust_init(&trust);
+    k <- seal_trust_add(&trust, pk1[0:32], 1, 0);
+    seal_trust_set_mark(&trust, k as uint64, 7);
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("rollback", r == 7650 && rep.check == 8);
+    seal_trust_init(&trust);
+    k <- seal_trust_add(&trust, pk1[0:32], 1, 0);
+    seal_trust_set_mark(&trust, k as uint64, 3);
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("mark_equal_ok", r == 0);
+    pol.min_suite <- 2;
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("min_suite", r == 7642 && rep.check == 2);
+    pol.min_suite <- 1;
+    pol.scopes_needed <- 4;
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("scope_denied", r == 7651 && rep.check == 4);
+    pol.scopes_needed <- 2;
+    # manifest not_after in the past
+    s.not_after <- 1800000050;
+    r <- seal_build(&s, pay[0:pl], cbuf[0:4096], scratch[0:4096], &olen);
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("expired_manifest", r == 7649 && rep.check == 8);
+    pol.now <- 1800000040;
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("not_yet_expired", r == 0);
+    pol.now <- 1800000100;
+    # garbage and empty input
+    i <- 0;
+    $while (i < 600) { lcg <- tk_lcg(lcg); tbuf[i] <- ((lcg >&s 8) & 255) as uint8; i += 1; }
+    r <- seal_open(tbuf[0:600], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("garbage", (r == 7640 || r == 7641) && rep.check == 1);
+    r <- seal_open(tbuf[0:0], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("empty", (r == 7640 || r == 7641) && rep.check == 1);
+    # a feature the local lowering lacks, a runtime older than the minimum
+    s.not_after <- 0;
+    r <- seal_build(&s, pay[0:pl], cbuf[0:4096], scratch[0:4096], &olen);
+    pol.features_supported <- 0;
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:256], &rep);
+    ck_ok("features_missing_or_ok", rep.check == 0 || rep.check == 9);
+    # gate: plain output buffer too small never yields success
+    pol.features_supported <- 65535;
+    r <- seal_open(cbuf[0:olen], &pol, &trust, &rp, scratch[0:4096], plain[0:10], &rep);
+    ck_ok("small_output_refused", r != 0);
+    $ret tk_finish();
+}

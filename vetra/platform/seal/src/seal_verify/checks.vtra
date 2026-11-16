@@ -20,8 +20,13 @@ $fn:"seal_man_u64"(&[uint8] c, &SealHeader h, &SealManifest m, uint64 tag) -> ui
 # V2: format major, suite id (at least min_suite) and, when the manifest scanned, the algorithm ids of suite 1 (01 01 02 01 01)
 $fn:"seal_v_two"(&[uint8] c, &SealHeader h, &SealManifest m, bool scanned, &SealPolicy pol) -> int64 {
     $var: uint64 a <- 0;
+    $var: uint64 w <- 0;
     $if (h.major != 1) { $ret ERR_SEAL_UNSUPPORTED_SUITE; }
     $if (h.suite != 1 || h.suite < pol.min_suite) { $ret ERR_SEAL_UNSUPPORTED_SUITE; }
+    $while (w < h.wrap_count) {
+        $if (c[h.wrap_off + w * 104 + 2] != 1) { $ret ERR_SEAL_UNSUPPORTED_SUITE; }
+        w += 1;
+    }
     $if (scanned && m.present[10] == 1 && m.len[10] == 5) {
         a <- 64 + m.off[10];
         $if (c[a] != 1 || c[a + 1] != 1 || c[a + 2] != 2 || c[a + 3] != 1 || c[a + 4] != 1) { $ret ERR_SEAL_UNSUPPORTED_SUITE; }
@@ -170,13 +175,17 @@ $fn:"seal_v_ten"(&[uint8] c, &SealHeader h, &SealManifest m) -> int64 {
     $var: uint64 i <- 0;
     $var: uint64 ta <- 0;
     $var: uint64 ea <- 0;
+    $var: uint64 endp <- 0;
     $while (i < h.section_count) {
         ta <- h.sect_off + i * 32;
         ea <- 64 + m.off[16] + 2 + i * 104;
         hash_oneshot(HashAlg::Sha256, c[seal_get64(c, ta + 8):seal_get64(c, ta + 8) + seal_get64(c, ta + 16)], d[0:32]);
         $if (seal_eq(d[0:32], c[ea + 56:ea + 88]) == false) { $ret ERR_SEAL_MANIFEST_MISMATCH; }
+        $if (seal_get64(c, ta + 8) + seal_get64(c, ta + 16) > endp) { endp <- seal_get64(c, ta + 8) + seal_get64(c, ta + 16); }
         i += 1;
     }
+    # zero padding between the last stored section and the trailer
+    $if (endp > c.len - 32 || seal_pad_zero(c, endp, c.len - 32) == false) { $ret ERR_SEAL_CONTAINER_INVALID; }
     $ret 0;
 }
 

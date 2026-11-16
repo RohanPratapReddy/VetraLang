@@ -1,0 +1,36 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sf::csv_tsv;
+$buf[uint8:8] small;
+$buf[uint8:256] scratch;
+$buf[uint64:16] ends;
+$buf[uint64:2] ends2;
+$fn:"first"(&[uint8] src, &CsvDialect d, &[uint8] sc, &[uint64] en) -> int64 {
+    $var: CsvReader r; $var: uint64 n <- 0; $var: int64 st <- 0;
+    st <- csv_reader_init(&r, src, d);
+    $if (st != 0) { $ret st; }
+    $ret csv_next(&r, sc, en, &n);
+}
+$fn:"main"() -> int64 {
+    $var: CsvDialect d; $var: CsvWriter w;
+    tk_init();
+    csv_dialect_csv(&d);
+    tk_i64(first("", &d, scratch[0:256], ends[0:16])); tk_nl();
+    tk_i64(first("\"abc", &d, scratch[0:256], ends[0:16])); tk_nl();
+    tk_i64(first("\"abc\"\"", &d, scratch[0:256], ends[0:16])); tk_nl();
+    tk_i64(first("abcdefghijk", &d, small[0:8], ends[0:16])); tk_nl();
+    tk_i64(first("a,b,c", &d, scratch[0:256], ends2[0:2])); tk_nl();
+    d.max_fields <- 2; tk_i64(first("a,b,c", &d, scratch[0:256], ends[0:16])); tk_i64(first("a,b", &d, scratch[0:256], ends[0:16])); tk_nl();
+    d.max_fields <- 0; d.max_field <- 3; tk_i64(first("abcd", &d, scratch[0:256], ends[0:16])); tk_i64(first("abc", &d, scratch[0:256], ends[0:16])); tk_nl();
+    d.max_field <- 0; d.expect_cols <- 3; tk_i64(first("a,b\n", &d, scratch[0:256], ends[0:16])); tk_i64(first("a,b,c\n", &d, scratch[0:256], ends[0:16])); tk_nl();
+    d.expect_cols <- 0; d.strict <- 1; tk_i64(first("a\"b", &d, scratch[0:256], ends[0:16])); tk_i64(first("\"a\"b", &d, scratch[0:256], ends[0:16])); tk_nl();
+    d.strict <- 0; d.escape <- 92; tk_i64(first("a\\", &d, scratch[0:256], ends[0:16])); tk_i64(first("\"a\\", &d, scratch[0:256], ends[0:16])); tk_nl();
+    d.escape <- 0; csv_dialect_tsv(&d); tk_i64(first("a\\q", &d, scratch[0:256], ends[0:16])); tk_nl();
+    csv_dialect_csv(&d); d.delimiter <- 10; tk_i64(csv_dialect_check(&d)); d.delimiter <- 13; tk_i64(csv_dialect_check(&d)); d.delimiter <- 0; tk_i64(csv_dialect_check(&d));
+    d.delimiter <- '"'; tk_i64(csv_dialect_check(&d)); d.delimiter <- ','; d.escape <- ','; tk_i64(csv_dialect_check(&d)); tk_nl();
+    csv_dialect_csv(&d); csv_writer_init(&w, small[0:8], &d);
+    csv_write_field(&w, "abcdefghijkl"); tk_i64(csv_writer_len(&w)); tk_nl();
+    csv_sniff("abc\ndef\n", &d); tk_i64(csv_sniff("abc\ndef\n", &d)); tk_i64(csv_sniff("a,b\nc\n", &d)); tk_i64(csv_sniff("a,b\nc,d,e\n", &d)); tk_i64(csv_sniff("", &d)); tk_nl();
+    tk_i64(csv_sniff("\"a,b\";x\n\"c,d\";y\n", &d)); tk_u64(d.delimiter); tk_nl();
+    $ret tk_finish();
+}

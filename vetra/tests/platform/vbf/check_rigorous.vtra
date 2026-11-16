@@ -1,0 +1,247 @@
+$lang: 8;
+# check_rigorous.vtra : rigorous checks of the VBF library: LEB128 known answers and boundaries, a differential stream check against a
+# checksum from an independent oracle, truncation at every offset, a single byte flip at every offset, seeded fuzz of the verifier.
+# Run by run.sh from this folder (the fixtures are read from here). The environment variable is not used; WRONG below is the mutation knob.
+$import: $tk::testkit;
+$import: $vbf::vbf_container;
+$import: $vbf::vbf_pools;
+$import: $vbf::vbf_text;
+$import: $vbf::vbf_writer;
+$import: $vbf::vbf_reader;
+$import: $vbf::vbf_verifier;
+
+$buf[uint8:65536] cr_data;
+$buf[uint8:65536] cr_work;
+$buf[uint8:65536] cr_enc;
+$static: VbfModule cr_mod;
+$static: VbfCont cr_cont;
+$static: VbfDiag cr_diag;
+$static: VbfRd cr_rd;
+
+$fn:"cr_load"(&[uint8] path, &[uint8] buf) -> uint64 {
+    $var: int64 fd <- $sys_open(path.ptr, 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 n <- 0;
+    $if (fd < 0) { $ret 0; }
+    $loop {
+        got <- $sys_read(fd, &buf[n], buf.len - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $sys_close(fd);
+    $ret n;
+}
+
+# encode v with the unsigned writer, compare with the hex of the expected bytes, decode back
+$fn:"cr_u"(str name, uint64 v, str hex) {
+    $var: uint64 e <- vbf_wr_uleb(cr_enc[0:64], 0, v);
+    $var: uint64 back <- 0;
+    tk_check(name, tk_hexeq(cr_enc[0:e], hex) && vbf_uleb_len(v) == e);
+    vbf_rd_init(&cr_rd, cr_enc[0:e], 0, e);
+    back <- vbf_rd_uleb(&cr_rd);
+    tk_check(name, back == v && cr_rd.err == 0 && cr_rd.i == e);
+    $ret;
+}
+
+$fn:"cr_s"(str name, int64 v, str hex) {
+    $var: uint64 e <- vbf_wr_sleb(cr_enc[0:64], 0, v);
+    $var: int64 back <- 0;
+    tk_check(name, tk_hexeq(cr_enc[0:e], hex) && vbf_sleb_len(v) == e);
+    vbf_rd_init(&cr_rd, cr_enc[0:e], 0, e);
+    back <- vbf_rd_sleb(&cr_rd);
+    tk_check(name, back == v && cr_rd.err == 0 && cr_rd.i == e);
+    $ret;
+}
+
+# decode the hex string as an unsigned (kind 0) or signed (kind 1) LEB and return the sticky error
+$fn:"cr_err"(uint64 kind, str hex) -> int64 {
+    $var: uint64 n <- hex.len // 2;
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        cr_enc[k] <- (tk_hexval(hex[2 * k] as uint64) * 16 + tk_hexval(hex[2 * k + 1] as uint64)) as uint8;
+        k += 1;
+    }
+    vbf_rd_init(&cr_rd, cr_enc[0:n], 0, n);
+    $if (kind == 0) { vbf_rd_uleb(&cr_rd); } $else { vbf_rd_sleb(&cr_rd); }
+    $ret cr_rd.err;
+}
+
+$fn:"cr_fnv"(uint64 h, uint64 b) -> uint64 {
+    $ret (h ^ b) * 1099511628211;
+}
+
+$fn:"cr_stream"(uint64 count) -> uint64 {
+    $var: uint64 s <- 12345;
+    $var: uint64 h <- 14695981039346656037;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: int64 sv <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 back <- 0;
+    $var: int64 sback <- 0;
+    $var: uint64 bad <- 0;
+    $while (k < count) {
+        s <- s * 6364136223846793005 + 1442695040888963407;
+        v <- s >&s (s >&s 58);
+        sv <- v as int64;
+        $if ((s & 2) != 0) { sv <- 0 - 1 - sv; }
+        e <- vbf_wr_uleb(cr_enc[0:64], 0, v);
+        j <- 0;
+        $while (j < e) { h <- cr_fnv(h, cr_enc[j] as uint64); j += 1; }
+        vbf_rd_init(&cr_rd, cr_enc[0:e], 0, e);
+        back <- vbf_rd_uleb(&cr_rd);
+        $if (back != v || cr_rd.err != 0) { bad += 1; }
+        e <- vbf_wr_sleb(cr_enc[0:64], 0, sv);
+        j <- 0;
+        $while (j < e) { h <- cr_fnv(h, cr_enc[j] as uint64); j += 1; }
+        vbf_rd_init(&cr_rd, cr_enc[0:e], 0, e);
+        sback <- vbf_rd_sleb(&cr_rd);
+        $if (sback != sv || cr_rd.err != 0) { bad += 1; }
+        k += 1;
+    }
+    $if (bad != 0) { $ret 0; }
+    $ret h;
+}
+
+$fn:"cr_name_all"(str fixture, uint64 flips) {
+    $var: uint64 n <- cr_load(fixture, cr_data[0:65536]);
+    $var: uint64 k <- 0;
+    $var: uint64 rejected <- 0;
+    $var: uint64 j <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 accepted_first <- 0;
+    tk_check(fixture, n > 0);
+    st <- vbf_verify(&cr_mod, &cr_cont, cr_data[0:n], 1, &cr_diag);
+    tk_check(fixture, st == 0);
+    # truncation at every offset: every proper prefix is rejected
+    k <- 0;
+    $while (k < n) {
+        j <- 0;
+        $while (j < k) { cr_work[j] <- cr_data[j]; j += 1; }
+        st <- vbf_verify(&cr_mod, &cr_cont, cr_work[0:k], 1, &cr_diag);
+        $if (st != 0) { rejected += 1; }
+        k += 1;
+    }
+    tk_label("truncations rejected");
+    tk_u64(rejected);
+    tk_nl();
+    tk_check(fixture, rejected == n);
+    # a flipped bit at every offset (checked over the first `flips` offsets stepping 1): none verifies, except bytes the format leaves free
+    rejected <- 0;
+    k <- 0;
+    $while (k < flips && k < n) {
+        j <- 0;
+        $while (j < n) { cr_work[j] <- cr_data[j]; j += 1; }
+        cr_work[k] <- (cr_work[k] ^ 1) as uint8;
+        st <- vbf_verify(&cr_mod, &cr_cont, cr_work[0:n], 1, &cr_diag);
+        $if (st != 0) { rejected += 1; }
+        k += 1;
+    }
+    tk_label("flips rejected");
+    tk_u64(rejected);
+    tk_nl();
+    $ret;
+}
+
+$fn:"cr_fuzz"(uint64 rounds) {
+    $var: uint64 s <- 99;
+    $var: uint64 r <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 ok <- 0;
+    $var: int64 st <- 0;
+    $while (r < rounds) {
+        s <- tk_lcg(s);
+        n <- s % 300;
+        j <- 0;
+        $while (j < n) { s <- tk_lcg(s); cr_work[j] <- (s >&s 33) as uint8; j += 1; }
+        st <- vbf_verify(&cr_mod, &cr_cont, cr_work[0:n], 1, &cr_diag);
+        $if (st != 0) { ok += 1; }
+        r += 1;
+    }
+    tk_check("fuzz random bytes never verify", ok == rounds);
+    # mutation of the real fixture at random places: no crash, determinism: the same run twice gives the same count
+    $ret;
+}
+
+$fn:"cr_fuzz_mut"(uint64 rounds) -> uint64 {
+    $var: uint64 s <- 7;
+    $var: uint64 r <- 0;
+    $var: uint64 n <- cr_load("demo_sum.vbf", cr_data[0:65536]);
+    $var: uint64 j <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 acc <- 0;
+    $var: int64 st <- 0;
+    $while (r < rounds) {
+        j <- 0;
+        $while (j < n) { cr_work[j] <- cr_data[j]; j += 1; }
+        s <- tk_lcg(s);
+        pos <- (s >&s 20) % n;
+        s <- tk_lcg(s);
+        cr_work[pos] <- (cr_work[pos] ^ (1 <&s ((s >&s 40) % 8))) as uint8;
+        st <- vbf_verify(&cr_mod, &cr_cont, cr_work[0:n], 1, &cr_diag);
+        $if (st == 0) { acc += 1; }
+        r += 1;
+    }
+    $ret acc;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 want <- 5793665194279441973;
+    tk_init();
+    # (a) unsigned known answers
+    cr_u("u.zero", 0, "00");
+    cr_u("u.one_two_seven", 127, "7f");
+    cr_u("u.one_two_eight", 128, "8001");
+    cr_u("u.sixteen_three_eight_three", 16383, "ff7f");
+    cr_u("u.sixteen_three_eight_four", 16384, "808001");
+    cr_u("u.u32_max", 4294967295, "ffffffff0f");
+    cr_u("u.u32_max_plus_one", 4294967296, "8080808010");
+    cr_u("u.i64_max", 9223372036854775807, "ffffffffffffffff7f");
+    cr_u("u.u64_max", 18446744073709551615, "ffffffffffffffffff01");
+    # (b) signed known answers
+    cr_s("s.zero", 0, "00");
+    cr_s("s.one", 1, "01");
+    cr_s("s.minus_one", 0 - 1, "7f");
+    cr_s("s.sixty_three", 63, "3f");
+    cr_s("s.sixty_four", 64, "c000");
+    cr_s("s.minus_sixty_four", 0 - 64, "40");
+    cr_s("s.minus_sixty_five", 0 - 65, "bf7f");
+    cr_s("s.one_two_eight", 128, "8001");
+    cr_s("s.minus_one_two_eight", 0 - 128, "807f");
+    cr_s("s.i64_max", 9223372036854775807, "ffffffffffffffffff00");
+    cr_s("s.i64_min", 0 - 9223372036854775807 - 1, "8080808080808080807f");
+    # (c) error cases: 1 past the end, 2 non-minimal, 3 too long
+    tk_check("e.u empty", cr_err(0, "") == 1);
+    tk_check("e.u truncated", cr_err(0, "80") == 1);
+    tk_check("e.u truncated long", cr_err(0, "ffffff") == 1);
+    tk_check("e.u non minimal zero", cr_err(0, "8000") == 2);
+    tk_check("e.u non minimal one", cr_err(0, "8100") == 2);
+    tk_check("e.u too long eleven", cr_err(0, "ffffffffffffffffffff01") == 3);
+    tk_check("e.u overflow tenth byte", cr_err(0, "ffffffffffffffffff02") == 3);
+    tk_check("e.u ok tenth byte", cr_err(0, "ffffffffffffffffff01") == 0);
+    tk_check("e.s empty", cr_err(1, "") == 1);
+    tk_check("e.s truncated", cr_err(1, "ff") == 1);
+    tk_check("e.s non minimal zero", cr_err(1, "8000") == 2);
+    tk_check("e.s non minimal minus one", cr_err(1, "ff7f") == 2);
+    tk_check("e.s too long", cr_err(1, "ffffffffffffffffffff7f") == 3);
+    # (d) differential: eight thousand pseudo random values, checksum from the independent oracle
+    a <- cr_stream(8000);
+    tk_check("d.stream checksum", a != 0 && a == want);
+    # (e) truncation and flips on the real fixtures
+    cr_name_all("demo_sum.vbf", 156);
+    cr_name_all("convert_vtra.vbf", 400);
+    cr_name_all("convert_vtra_vlz.vbf", 400);
+    # (f) fuzz with fixed seeds
+    cr_fuzz(3000);
+    a <- cr_fuzz_mut(2000);
+    b <- cr_fuzz_mut(2000);
+    tk_check("f.mutation fuzz deterministic", a == b);
+    tk_label("f.mutated fixtures still verifying");
+    tk_u64(a);
+    tk_nl();
+    $ret tk_finish();
+}

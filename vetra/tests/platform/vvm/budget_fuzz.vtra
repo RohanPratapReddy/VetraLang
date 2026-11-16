@@ -1,0 +1,48 @@
+$lang: 9;
+# budget_fuzz : budget counters at the u64 edges and over a fixed number of seeded reserve and release steps checked against a shadow counter; invariants used <= limit, free == limit - used, refused steps change nothing.
+$import: $tk::testkit;
+$import: $vvm::vvm_traps::codes;
+$import: $vvm::vvm_runtime::result;
+$import: $vvm::vvm_runtime::tiers;
+
+$fn:"res_u"(Result[uint64, int64] r) -> int64 {
+    $match: r { Result[uint64, int64]::Ok(v) => { $ret v; }, Result[uint64, int64]::Err(e) => { $ret 0 - e; } }
+    $ret 0;
+}
+
+$fn:"main"() -> int64 {
+    $var: VvmBudget b <- vvm_budget_new(1000);
+    $var: uint64 shadow <- 0;
+    $var: uint64 s <- 12345;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 viol <- 0;
+    $var: uint64 refused <- 0;
+    $var: int64 r <- 0;
+    $var: VvmBudget m <- vvm_budget_new(18446744073709551615);
+    $var: VvmBudget z <- vvm_budget_new(0);
+    tk_init();
+    $while (i < 5000) {
+        s <- tk_lcg(s);
+        n <- (s // 1048576) % 400;
+        $if ((s // 256) % 2 == 0) {
+            r <- res_u(vvm_budget_reserve(&b, n));
+            $if (n > 1000 - shadow) { $if (r != 0 - VVM_E_MEMORY_LIMIT) { viol += 1; } refused += 1; }
+            $else { shadow += n; $if (r != (shadow as int64)) { viol += 1; } }
+        }
+        $else {
+            r <- res_u(vvm_budget_release(&b, n));
+            $if (n > shadow) { $if (r != 0 - VVM_E_MEMORY_LIMIT) { viol += 1; } refused += 1; }
+            $else { shadow -= n; $if (r != (shadow as int64)) { viol += 1; } }
+        }
+        $if (b.used != shadow || b.used > b.limit || vvm_budget_free(&b) != 1000 - shadow) { viol += 1; }
+        i += 1;
+    }
+    tk_check("fuzz_invariants", viol == 0);
+    tk_check("fuzz_exercised_refusals", refused > 100 && refused < 4900);
+    tk_check("exact_fill", res_u(vvm_budget_reserve(&b, 1000 - b.used)) == 1000 && vvm_budget_free(&b) == 0 && res_u(vvm_budget_reserve(&b, 1)) == 0 - VVM_E_MEMORY_LIMIT && res_u(vvm_budget_reserve(&b, 0)) == 1000);
+    tk_check("release_all_then_one_more", res_u(vvm_budget_release(&b, 1000)) == 0 && res_u(vvm_budget_release(&b, 1)) == 0 - VVM_E_MEMORY_LIMIT && b.used == 0);
+    tk_check("zero_limit", res_u(vvm_budget_reserve(&z, 1)) == 0 - VVM_E_MEMORY_LIMIT && res_u(vvm_budget_reserve(&z, 0)) == 0);
+    tk_check("max_limit_no_wrap", vvm_budget_free(&m) == 18446744073709551615 && res_u(vvm_budget_reserve(&m, 4611686018427387904)) == 4611686018427387904 && vvm_budget_free(&m) == 13835058055282163711);
+    $ret tk_finish();
+}

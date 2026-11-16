@@ -68,4 +68,5 @@ t prune_rule 2 "exactly one of --expired-only and --id" checkpoint prune
 t load_from_stub 1 "ERR_CLI_NOT_IMPLEMENTED" load_from checkpoint c1
 t fmt_rule 2 "exclude each other" fmt --check --write
 t help_pkg_facades 0 "to-pk" help pkg facades
+sh "$HERE/rules.sh" "$RUN/vetra" || FAIL=1
 exit $FAIL

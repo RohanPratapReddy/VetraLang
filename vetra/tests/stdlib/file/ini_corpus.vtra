@@ -1,0 +1,52 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sf::yaml_toml_ini;
+$import: $sc::serialization_marshal;
+$buf[SerNode:512] nodes;
+$buf[uint8:8192] arena;
+$buf[uint8:4096] outb;
+$buf[uint64:512] lines;
+$fn:"one"(uint64 i, &[uint8] src) {
+    $var: SerDoc d; $var: SerError e; $var: SerError e2; $var: int64 n <- 0; $var: int64 st <- 0;
+    ser_doc_init(&d, nodes[0:512], arena[0:8192], 0);
+    st <- cfg_ini_parse(&d, src, 1, &e);
+    tk_u64(i); tk_str(" "); tk_i64(st);
+    $if (st == 0) { n <- ser_json_write(&d, outb[0:4096], &e2); tk_str(" "); $if (n < 0) { tk_str("jsonerr"); } $else { tk_bytes(outb[0:n as uint64]); } }
+    tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    one(1, "[a]\x0ak\x3dv");
+    one(2, "[a]\x0ak\x20\x3d\x20v");
+    one(3, "[a]\x0ak:\x20v");
+    one(4, "[a]\x0ak\x20:\x20v\x20w");
+    one(5, "[a]\x0ak\x3d1\x0aj\x3d2\x0a[b]\x0az\x3d3");
+    one(6, "[a]\x0ak\x3d1\x0a[b]\x0az\x3d3\x0a[a]\x0aj\x3d2");
+    one(7, "[a]\x0ak\x3d1\x0ak\x3d2");
+    one(8, "k\x3d1");
+    one(9, "\x3b\x20c\x0a[a]\x0ak\x3dv");
+    one(10, "\x23\x20c\x0a[a]\x0ak\x3dv");
+    one(11, "[a]\x0a\x3b\x20c\x0ak\x3dv\x0a\x23\x20d\x0aj\x3dw");
+    one(12, "[a]\x0ak\x3dv\x20\x3b\x20not\x20comment");
+    one(13, "[a]\x0ak\x3dv\x0a\x20\x20more");
+    one(14, "[a]\x0ak\x3dv\x0a\x20\x20more\x0a\x20\x20and\x20more");
+    one(15, "[a]\x0ak\x3d\x0a\x20\x20x");
+    one(16, "[a]\x0ak\x3dv\x0a\x0a\x20\x20after\x20blank");
+    one(17, "[a]\x0ak\x3d");
+    one(18, "[a");
+    one(19, "[\x20a\x20]\x0ak\x3dv");
+    one(20, "[a\x20b]\x0ak\x3dv");
+    one(21, "[a]\x0a\x0a\x0a[b]\x0a");
+    one(22, "[a]\x0d\x0ak\x3dv\x0d\x0a");
+    one(23, "[a]\x0ak\x3dv\x3dw");
+    one(24, "[a]\x0ak\x3dv:w");
+    one(25, "[a]\x0ak:v\x3dw");
+    one(26, "[a]\x0a\x20\x20k\x3dv");
+    one(27, "[a]\x0ak\x3d1\x0a[a]\x0ak\x3d2");
+    one(28, "[a]\x0ak\x20\x3d\x20\x22q\x22");
+    one(29, "[a]\x0ak\x20\x3d\x20\xc3\xa9");
+    one(30, "[a]\x0ak\x3da\x0a\x20b");
+    one(31, "[a]\x0ak\x3d\x25\x28x\x29s");
+    $ret tk_finish();
+}

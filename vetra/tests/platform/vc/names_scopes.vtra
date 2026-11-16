@@ -1,0 +1,58 @@
+$lang: 4;
+# names_scopes : every documented error name and band edge, the scope names and their reverse lookup (exact match only), and the subset relation over all 65536 pairs of scope words
+# (the count of related pairs is 3 to the power 8).
+$import: $tk::testkit;
+$import: $vc::vc_errors;
+$import: $vc::vc_scopes;
+
+$buf[uint8:64] nb;
+
+$fn:"look"(str t) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < t.len) { nb[i] <- t[i]; i += 1; }
+    $ret vc_scope_from_name(nb[0:t.len]);
+}
+
+$fn:"nm"(int64 s) {
+    tk_i64(s); tk_str(" "); tk_str(vc_error_name(s)); tk_nl();
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 s <- 7659;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 pairs <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 bit <- 1;
+    tk_init();
+    $while (s <= 7680) { nm(s); s += 1; }
+    nm(0 - 1);
+    nm(1);
+    $while (bit <= 128) {
+        tk_u64(bit); tk_str(" "); tk_str(vc_scope_name(bit)); tk_str(" "); tk_u64(look(vc_scope_name(bit))); tk_nl();
+        bit <- bit <&s 1;
+    }
+    tk_check("name_of_zero_unknown", vc_scope_name(0) == "unknown");
+    tk_check("name_of_two_bits_unknown", vc_scope_name(3) == "unknown");
+    tk_check("name_of_256_unknown", vc_scope_name(256) == "unknown");
+    tk_check("lookup_unknown_zero", look("unknown") == 0);
+    tk_check("lookup_prefix_zero", look("seal") == 0);
+    tk_check("lookup_longer_zero", look("seal-signs") == 0);
+    tk_check("lookup_case_zero", look("Seal-Sign") == 0);
+    tk_check("lookup_empty_zero", look("") == 0);
+    tk_check("defined_is_all_eight", VC_SCOPE_DEFINED == 255);
+    a <- 0;
+    $while (a < 256) {
+        b <- 0;
+        $while (b < 256) {
+            $if (vc_scope_subset(a, b)) { pairs += 1; }
+            $if (vc_scope_subset(a, b) != ((a | b) == b)) { bad += 1; }
+            b += 1;
+        }
+        a += 1;
+    }
+    tk_str("pairs "); tk_u64(pairs); tk_nl();
+    tk_check("subset_matches_or_identity", bad == 0);
+    $ret tk_finish();
+}

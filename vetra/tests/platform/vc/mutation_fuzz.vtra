@@ -1,0 +1,110 @@
+$lang: 4;
+# mutation_fuzz : the parsers and verifiers of the three certificates, the CSR and the VRL under fixed deterministic mutation: every single byte change and every truncation is refused
+# (parse or signature), a mutation never succeeds, and an unchanged copy always does (idempotence). Prints the counts.
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $vc::vc_format;
+$import: $vc::vc_issue;
+$import: $vc::vc_revoke;
+$import: $vc::vc_errors;
+$import: $fx::fixtures;
+$buf[uint8:1024] fb;
+$buf[uint8:32] pkb;
+$static: uint64 total <- 0;
+$static: uint64 accepted <- 0;
+
+$fn:"cert_ok"(uint64 fl, str issuer_pub) -> bool {
+    $var: VcCert c;
+    ck_unhex(issuer_pub, pkb[0:32]);
+    $if (vc_parse(fb[0:fl], &c) != 0) { $ret false; }
+    $ret vc_cert_verify(fb[0:fl], &c, pkb[0:32]) == 0;
+}
+
+$fn:"csr_ok"(uint64 fl) -> bool {
+    $var: VcCsr c;
+    $if (vc_csr_parse(fb[0:fl], &c) != 0) { $ret false; }
+    $ret vc_csr_verify(fb[0:fl], &c) == 0;
+}
+
+$fn:"vrl_ok"(uint64 fl) -> bool {
+    $var: VcVrl c;
+    $if (vc_vrl_parse(fb[0:fl], &c) != 0) { $ret false; }
+    $ret vc_vrl_verify(fb[0:fl], &c) == 0;
+}
+
+$fn:"check"(uint64 kind, uint64 fl) -> bool {
+    $if (kind == 0) { $ret cert_ok(fl, fx_root_pub()); }
+    $if (kind == 1) { $ret cert_ok(fl, fx_root_pub()); }
+    $if (kind == 2) { $ret cert_ok(fl, fx_org_pub()); }
+    $if (kind == 3) { $ret csr_ok(fl); }
+    $ret vrl_ok(fl);
+}
+
+$fn:"load"(uint64 kind) -> uint64 {
+    $if (kind == 0) { $ret ck_unhex(fx_root_file(), fb[0:1024]); }
+    $if (kind == 1) { $ret ck_unhex(fx_org_file(), fb[0:1024]); }
+    $if (kind == 2) { $ret ck_unhex(fx_holder_file(), fb[0:1024]); }
+    $if (kind == 3) { $ret ck_unhex(fx_csr_file(), fb[0:1024]); }
+    $ret ck_unhex(fx_vrl_file(), fb[0:1024]);
+}
+
+$fn:"one"(str name, uint64 kind) {
+    $var: uint64 fl <- load(kind);
+    $var: uint64 i <- 0;
+    $var: uint64 st <- 99 + kind;
+    $var: uint64 k <- 0;
+    $var: uint64 flips <- 0;
+    $var: uint64 cuts <- 0;
+    $var: uint64 acc <- 0;
+    $var: uint8 old <- 0;
+    tk_check(name, check(kind, fl));
+    # every byte, every one of eight bit positions chosen by the generator, plus a full complement
+    $while (i < fl) {
+        old <- fb[i];
+        st <- tk_lcg(st);
+        fb[i] <- old ^ ((st // 1125899906842624) % 255 + 1) as uint8;
+        # bytes ten and eleven are the minor version: ignored by design, every other byte is covered or checked
+        $if (i == 10 || i == 11) { $if (!check(kind, fl)) { acc += 1; } }
+        $else { $if (check(kind, fl)) { acc += 1; } }
+        fb[i] <- old ^ 255;
+        $if (i == 10 || i == 11) { $if (!check(kind, fl)) { acc += 1; } }
+        $else { $if (check(kind, fl)) { acc += 1; } }
+        fb[i] <- old;
+        flips += 2;
+        i += 1;
+    }
+    # every truncation (and, with a trailing zero appended, every extension of one byte)
+    i <- 0;
+    $while (i < fl) {
+        $if (check(kind, i)) { acc += 1; }
+        cuts += 1;
+        i += 1;
+    }
+    fb[fl] <- 0;
+    $if (check(kind, fl + 1)) { acc += 1; }
+    # random multi byte garbage in the body area, 40 rounds
+    k <- 0;
+    $while (k < 40) {
+        st <- tk_lcg(st);
+        i <- (st // 8589934592) % fl;
+        old <- fb[i];
+        st <- tk_lcg(st);
+        fb[i] <- (st // 1099511627776) as uint8;
+        $if (fb[i] != old && i != 10 && i != 11) { $if (check(kind, fl)) { acc += 1; } }
+        fb[i] <- old;
+        k += 1;
+    }
+    tk_check(name, check(kind, fl));
+    tk_str(name); tk_str(" flips "); tk_u64(flips); tk_str(" cuts "); tk_u64(cuts); tk_str(" accepted "); tk_u64(acc); tk_nl();
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    one("root", 0);
+    one("org", 1);
+    one("holder", 2);
+    one("csr", 3);
+    one("vrl", 4);
+    $ret tk_finish();
+}

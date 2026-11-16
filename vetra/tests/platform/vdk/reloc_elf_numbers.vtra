@@ -1,0 +1,21 @@
+$lang: 1;
+# reloc_elf_numbers : every relocation row against the published ELF psABI numbers (x86-64 and AArch64), and the row to lookup agreement.
+$import: $tk::testkit;
+$import: $vdk::vdk_layout;
+$import: $vdk::vdk_linktools;
+
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0;
+    $var: bool agree <- true;
+    tk_init();
+    tk_check("elf_x86_64", vdk_reloc_number("x86_64", "R_X86_64_64") == 1 && vdk_reloc_number("x86_64", "R_X86_64_PC32") == 2 && vdk_reloc_number("x86_64", "R_X86_64_PLT32") == 4 && vdk_reloc_number("x86_64", "R_X86_64_32S") == 11 && vdk_reloc_number("x86_64", "R_X86_64_TPOFF32") == 23 && vdk_reloc_number("x86_64", "R_X86_64_GOTPCRELX") == 41);
+    tk_check("elf_x86_64_plain_gotpcrel_absent", vdk_reloc_number("x86_64", "R_X86_64_GOTPCREL") == -1);
+    tk_check("elf_aarch64", vdk_reloc_number("aarch64", "R_AARCH64_ABS64") == 257 && vdk_reloc_number("aarch64", "R_AARCH64_ADR_PREL_PG_HI21") == 275 && vdk_reloc_number("aarch64", "R_AARCH64_ADD_ABS_LO12_NC") == 277 && vdk_reloc_number("aarch64", "R_AARCH64_CALL26") == 283 && vdk_reloc_number("aarch64", "R_AARCH64_LDST64_ABS_LO12_NC") == 286);
+    $while (i < vdk_reloc_count()) {
+        $if (vdk_field_is(vdk_reloc_row(i), 1, "") ) { agree = false; }
+        i = i + 1;
+    }
+    tk_check("rows_nonempty", agree && vdk_reloc_row(vdk_reloc_count()).len == 0);
+    tk_check("unknown_target_and_name", vdk_reloc_number("riscv64", "R_X86_64_64") == -1 && vdk_reloc_number("x86_64", "R_AARCH64_ABS64") == -1 && vdk_reloc_number("", "") == -1);
+    $ret tk_finish();
+}

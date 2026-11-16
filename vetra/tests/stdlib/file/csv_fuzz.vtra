@@ -1,0 +1,77 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sf::csv_tsv;
+$buf[uint8:256] scratch;
+$buf[uint64:16] ends;
+$buf[uint8:1024] outb;
+$buf[uint8:64] fld;
+$buf[uint8:8] cellb;
+$static: uint64 rng <- 12345;
+$fn:"next"() -> uint64 { rng <- tk_lcg(rng); $ret rng >&s 33; }
+$fn:"fnv"(&[uint8] b) -> uint64 {
+    $var: uint64 h <- 2166136261; $var: uint64 i <- 0;
+    $while (i < b.len) { h <- ((h ^ (b[i] as uint64)) * 16777619) & 0xFFFFFFFF; i += 1; }
+    $ret h;
+}
+$fn:"alpha"(uint64 k) -> uint8 {
+    $if (k == 0) { $ret 'a' as uint8; } $if (k == 1) { $ret 'b' as uint8; } $if (k == 2) { $ret ',' as uint8; }
+    $if (k == 3) { $ret '"' as uint8; } $if (k == 4) { $ret 10 as uint8; } $if (k == 5) { $ret 13 as uint8; }
+    $if (k == 6) { $ret ' ' as uint8; } $if (k == 7) { $ret 9 as uint8; } $if (k == 8) { $ret 92 as uint8; }
+    $ret 'x' as uint8;
+}
+$fn:"run"(uint64 mode, uint64 rows) {
+    $var: CsvDialect d; $var: CsvWriter w; $var: CsvReader r;
+    $var: Arr[uint8:512] orig; $var: Arr[uint64:8] oend;
+    $var: uint64 row <- 0; $var: uint64 nf <- 0; $var: uint64 f <- 0; $var: uint64 len <- 0; $var: uint64 k <- 0; $var: uint64 sp <- 0;
+    $var: uint64 n <- 0; $var: uint64 got <- 0; $var: int64 st <- 0; $var: uint64 bad <- 0; $var: uint64 p <- 0;
+    $var: uint64 mod <- 9;
+    csv_dialect_csv(&d);
+    $if (mode == 1) { d.terminator <- 1; }
+    $if (mode == 2) { d.quote_all <- 1; }
+    $if (mode == 3) { csv_dialect_tsv(&d); mod <- 9; }
+    $if (mode == 4) { d.delimiter <- ';'; }
+    $while (row < rows) {
+        nf <- 2 + next() % 5; sp <- 0; f <- 0;
+        csv_writer_init(&w, outb[0:1024], &d);
+        $while (f < nf) {
+            len <- next() % 7; k <- 0;
+            $while (k < len) {
+                orig[sp + k] <- alpha(next() % mod);
+                k += 1;
+            }
+            csv_write_field(&w, orig[sp:sp + len]);
+            sp += len; oend[f] <- sp; f += 1;
+        }
+        csv_write_end(&w);
+        n <- csv_writer_len(&w) as uint64;
+        tk_u64(row); tk_str(" "); tk_u64(n); tk_str(" "); tk_hex(fnv(outb[0:n]), 8); tk_nl();
+        csv_reader_init(&r, outb[0:n], &d);
+        st <- csv_next(&r, scratch[0:256], ends[0:16], &got);
+        $if (st != 0 || got != nf) { bad += 1; }
+        $else {
+            f <- 0; p <- 0;
+            $while (f < nf) {
+                $var: &[uint8] a <- csv_field(scratch[0:256], ends[0:16], f);
+                $var: uint64 s0 <- 0;
+                $if (f > 0) { s0 <- oend[f - 1]; }
+                $var: &[uint8] b <- orig[s0:oend[f]];
+                $if (a.len != b.len) { bad += 1; }
+                $else $if (fnv(a) != fnv(b)) { bad += 1; }
+                f += 1;
+            }
+        }
+        st <- csv_next(&r, scratch[0:256], ends[0:16], &got);
+        $if (st != 1) { bad += 1; }
+        row += 1;
+    }
+    tk_str("roundtrip bad="); tk_u64(bad); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    rng <- 12345; run(0, 40);
+    rng <- 777; run(1, 40);
+    rng <- 4242; run(2, 40);
+    rng <- 99; run(4, 40);
+    $ret tk_finish();
+}

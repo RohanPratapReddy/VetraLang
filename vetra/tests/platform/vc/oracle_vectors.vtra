@@ -1,0 +1,78 @@
+$lang: 4;
+# oracle_vectors : known answers from an independent oracle (python hashlib and the cryptography package): for fixed pseudo-random seeds and bodies the Ed25519 signature
+# over each of the five domain tags, the key id, the fingerprint and the certificate id; every signature verifies, every single bit change of body or signature is refused.
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::dh_ecc::edwards;
+$import: $vc::vc_format;
+$import: $vc::vc_errors;
+$buf[uint8:32] seed;
+$buf[uint8:64] sk;
+$buf[uint8:32] pk;
+$buf[uint8:64] sig;
+$buf[uint8:64] sig2;
+$buf[uint8:32] fp;
+$buf[uint8:64] fph;
+$buf[uint8:200] body;
+
+$fn:"main"() -> int64 {
+    $var: uint64 st <- 7;
+    $var: uint64 r <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 bl <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 n <- 0;
+    tk_init();
+    $while (r < 12) {
+        i <- 0;
+        $while (i < 32) { st <- tk_lcg(st); seed[i] <- (st // 8589934592) as uint8; i += 1; }
+        ed25519_keypair(seed[0:32], sk[0:64], pk[0:32]);
+        st <- tk_lcg(st);
+        bl <- (st // 1099511627776) % 150;
+        i <- 0;
+        $while (i < bl) { st <- tk_lcg(st); body[i] <- (st // 34359738368) as uint8; i += 1; }
+        tk_str("pk "); tk_hexbytes(pk[0:32]); tk_nl();
+        vc_fingerprint(pk[0:32], fp[0:32]);
+        tk_str("fp "); tk_hexbytes(fp[0:32]); tk_nl();
+        vc_key_id(pk[0:32], sig2[0:16]);
+        tk_str("kid "); tk_hexbytes(sig2[0:16]); tk_nl();
+        vc_fingerprint_hex(pk[0:32], fph[0:64]);
+        tk_str("fph "); tk_bytes(fph[0:64]); tk_nl();
+        vc_cert_id(body[0:bl], fp[0:32]);
+        tk_str("cid "); tk_hexbytes(fp[0:32]); tk_nl();
+        kind <- 0;
+        $while (kind < 5) {
+            tk_str("sig "); tk_u64(kind); tk_str(" "); tk_u64(bl); tk_str(" ");
+            vc_sign_body(kind, sk[0:64], body[0:bl], sig[0:64]);
+            tk_hexbytes(sig[0:64]); tk_nl();
+            $if (vc_verify_body(kind, pk[0:32], body[0:bl], sig[0:64]) != 0) { bad += 1; }
+            $if (vc_verify_body((kind + 1) % 5, pk[0:32], body[0:bl], sig[0:64]) != VC_E_SIGNATURE_INVALID) { bad += 1; }
+            j <- 0;
+            $while (j < 64) {
+                sig[j] <- sig[j] ^ (j % 255 + 1) as uint8;
+                $if (vc_verify_body(kind, pk[0:32], body[0:bl], sig[0:64]) != VC_E_SIGNATURE_INVALID) { bad += 1; }
+                sig[j] <- sig[j] ^ (j % 255 + 1) as uint8;
+                j += 4;
+            }
+            $if (bl > 0) {
+                body[bl - 1] <- body[bl - 1] ^ 1;
+                $if (vc_verify_body(kind, pk[0:32], body[0:bl], sig[0:64]) != VC_E_SIGNATURE_INVALID) { bad += 1; }
+                body[bl - 1] <- body[bl - 1] ^ 1;
+            }
+            kind += 1;
+        }
+        r += 1;
+    }
+    tk_check("every_verify_and_mutation_as_expected", bad == 0);
+    # limits: the body limit is VC_MSG_MAX minus the 40 byte reserve
+    $var: Arr[uint8:8200] big;
+    n <- 8152;
+    $var: int64 s1 <- vc_sign_body(0, sk[0:64], big[0:n], sig[0:64]);
+    $var: int64 s2 <- vc_sign_body(0, sk[0:64], big[0:n + 1], sig[0:64]);
+    tk_check("limit_body_at_max_signs", s1 == 0);
+    tk_check("limit_body_above_max_malformed", s2 == VC_E_MALFORMED);
+    tk_check("limit_verify_above_max_malformed", vc_verify_body(0, pk[0:32], big[0:n + 1], sig[0:64]) == VC_E_MALFORMED);
+    $ret tk_finish();
+}

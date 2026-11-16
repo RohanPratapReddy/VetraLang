@@ -1,0 +1,53 @@
+$lang: 2;
+# catalog_rows : every catalog row against its own type, defaults accepted, a type specific bad value refused with VRE_E_CONFIG_BAD_VALUE, ceiling column values, key uniqueness and index agreement.
+$import: $tk::testkit;
+$import: $vr::vre_layout;
+$import: $vr::vre_config;
+
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 n <- 0;
+    $var: str row <- "";
+    $var: str key <- "";
+    $var: str type <- "";
+    $var: str def <- "";
+    $var: str ceil <- "";
+    $var: int64 st <- 0;
+    $var: uint64 bad_def <- 0;
+    $var: uint64 bad_neg <- 0;
+    $var: uint64 bad_idx <- 0;
+    $var: uint64 bad_ceil <- 0;
+    $var: uint64 dups <- 0;
+    $var: uint64 typed <- 0;
+    tk_init();
+    $while (vre_cat_row(n).len > 0) { n += 1; }
+    $while (i < n) {
+        row <- vre_cat_row(i);
+        key <- vre_field(row, 0, 124);
+        type <- vre_field(row, 1, 124);
+        def <- vre_field(row, 2, 124);
+        ceil <- vre_field(row, 3, 124);
+        $if (vre_cat_index(key) != (i as int64)) { bad_idx += 1; }
+        $if (ceil != "-" && ceil != "hi" && ceil != "lo" && ceil != "en") { bad_ceil += 1; }
+        j <- i + 1;
+        $while (j < n) { $if (vre_field(vre_cat_row(j), 0, 124) == key) { dups += 1; } j += 1; }
+        $if (def != "-" && vre_cfg_check_value(key, def) != 0) { bad_def += 1; }
+        st <- -1;
+        $if (type == "bool") { st <- vre_cfg_check_value(key, "yes"); typed += 1; }
+        $if (type.len > 5 && type[0:5] == "enum:") { st <- vre_cfg_check_value(key, "bogus_value"); typed += 1; }
+        $if (type == "u32" || type == "u32auto") { st <- vre_cfg_check_value(key, "4294967296"); typed += 1; }
+        $if (type == "u64") { st <- vre_cfg_check_value(key, "12x"); typed += 1; }
+        $if (type == "size") { st <- vre_cfg_check_value(key, "G4"); typed += 1; }
+        $if (type == "dur") { st <- vre_cfg_check_value(key, "5x"); typed += 1; }
+        $if (st >= 0 && st == 0) { bad_neg += 1; }
+        i += 1;
+    }
+    tk_check("catalog_rows_count", n == 76);
+    tk_check("index_agrees", bad_idx == 0 && vre_cat_index("no.such.key") == -1);
+    tk_check("keys_unique", dups == 0);
+    tk_check("ceiling_column_values", bad_ceil == 0);
+    tk_check("defaults_valid", bad_def == 0);
+    tk_check("bad_values_refused", bad_neg == 0 && typed > 50);
+    $ret tk_finish();
+}
