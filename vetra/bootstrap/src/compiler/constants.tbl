@@ -406,8 +406,13 @@ MSG_CLOSURE_CAPTURE 270
 MSG_CLOSURE_NESTED 271
 MSG_CLOSURE_PLACE 272
 MSG_CLOSURE_LIMIT 273
+MSG_ASYNC_SYNTAX 274
+MSG_ASYNC_PLACE 275
+MSG_ASYNC_TARGET 276
+MSG_ASYNC_LOCAL 277
+MSG_ASYNC_LIMIT 278
 @end
-MSG_COUNT 273
+MSG_COUNT 278
 # ==== section messages end
 
 # ==== section lexer begin
@@ -890,7 +895,7 @@ FT_MANYPARAMS 11
 FT_TRAPS 12
 @end
 # ---- limits
-LV_MAX 8                       # highest language level this compiler implements
+LV_MAX 9                       # highest language level this compiler implements
 MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
 MAX_IMPORT_DEPTH 64
 MAX_UNITS 4096
@@ -904,7 +909,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 9007199254740990    # feature bits 1 .. 52
+LV_ALL_FEATURES 36028797018963966    # feature bits 1 .. 54
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -918,9 +923,9 @@ SL_LV_PLINE SL_LV_FIRST + 5    # line of the keyword of the pragma found last
 SL_LV_PEND SL_LV_FIRST + 6     # line the lexer continues on after the pragma found last
 @end
 # ---- token extensions (token_extensions.vtra)
-XK_COUNT 30                    # entries of the extended keyword table
+XK_COUNT 32                    # entries of the extended keyword table
 XK_REC 32                      # bytes of one entry: hash, kind, length, text address
-XK_TABLE_BYTES 960             # XK_COUNT * XK_REC
+XK_TABLE_BYTES 1024            # XK_COUNT * XK_REC
 # ---- lexer extensions (lexer_extensions.vtra)
 @group lexer_ext_slots
 SL_XL_PATHMODE SL_XL_FIRST + 0 # 1 while the next token is an import path
@@ -1828,3 +1833,43 @@ CN_VOID 5
 CN_FN 6
 @end
 # ==== section traits end
+# ==== section async begin
+# (owner: async author; LADDER_INTERFACES_K.md section 2)
+@group async_features
+FT_ASYNC 53
+FT_AWAIT 54
+@end
+@group async_token_kinds
+TK_KW_ASYNC 158
+TK_KW_AWAIT 159
+@end
+AY_FN_MAX 256                  # async functions of one program
+AY_LOCAL_MAX 128               # parameters and locals saved in the state machine of one async function
+AY_CHILD_MAX 128               # await points that build a child future in one async function
+AY_LOOP_MAX 32                 # nesting of lowered loops
+AY_BUF_BYTES 4096              # text of the declarations being generated
+AY_STATE_BYTES 256
+@group async_state_slots
+AYS_FNTAB 0
+AYS_FNCOUNT 1
+AYS_LOCALS 2
+AYS_LOCALN 3
+AYS_CHILDREN 4
+AYS_CHILDN 5
+AYS_BLOCKS 6                   # state numbers handed out so far in the current function
+AYS_REF 7                      # token that supplies the line of generated tokens
+AYS_BUFLEN 8
+AYS_LOOPS 9
+AYS_LOOPN 10
+AYS_VOID 11                    # 1 when the current function has no result
+AYS_NAME 12                    # the name token of the current function
+AYS_HASHNAME 13
+AYS_PARAMS 14
+AYS_PARAME 15
+AYS_RS 16
+AYS_RE 17
+AYS_BS 18                      # body of the current function: first record after the brace, record of the closing brace
+AYS_BE 19
+AYS_FIRST 20                   # records of the unit being rewritten
+@end
+# ==== section async end

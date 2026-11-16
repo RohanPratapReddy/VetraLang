@@ -1,0 +1,30 @@
+$struct: Tick { int64 turns; int64 need; }
+$fn:"poll"(&Tick t) -> int64 {
+    $if (t.turns >= t.need) { $ret 1; }
+    t.turns <- t.turns + 1;
+    $ret 0;
+}
+$fn:"take"(&Tick t) -> int64 { $ret t.turns; }
+$async $fn:"wait"(int64 need) -> int64 {
+    $var: Tick t;
+    t.turns <- 0;
+    t.need <- need;
+    $ret $await t;
+}
+$fn:"block_on"[F](&F f) -> int64 {
+    $var: int64 polls <- 0;
+    $while (poll(f) == 0) { polls <- polls + 1; }
+    $ret polls;
+}
+$async $fn:"two"() -> int64 {
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    a <- $await wait(3);
+    b <- $await wait(4);
+    $ret a * 10 + b;
+}
+$fn:"main"() -> int64 {
+    $var: async__two f <- two();
+    $var: int64 polls <- block_on[async__two](&f);
+    $ret take(&f) + polls;
+}

@@ -1,6 +1,6 @@
 # generated, do not edit: produced by tools/amalgam.sh from the part files under src/compiler;
 # change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
-# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types trait_table generic_table generic_expander trait_expander closure_expander secret_check emitter templates template_extensions memory_templates aggregate_templates intrinsic_templates secret_templates float_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data sum_codegen intrinsic_codegen tree_emitter tree_extensions memory_walker aggregate_walker sum_walker intrinsic_walker secret_walker float_walker driver
+# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types trait_table generic_table generic_expander trait_expander closure_expander async_expander secret_check emitter templates template_extensions memory_templates aggregate_templates intrinsic_templates secret_templates float_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data sum_codegen intrinsic_codegen tree_emitter tree_extensions memory_walker aggregate_walker sum_walker intrinsic_walker secret_walker float_walker driver
 # ---- part: state ----
 # PART state
 # LEVEL L0
@@ -1022,6 +1022,11 @@ $fn:"mg_text_j"(int64 id) -> ptr {
     $if (id == 271) { $ret "a closure inside the body of a closure is not supported"; }
     $if (id == 272) { $ret "a closure must be built inside a function body"; }
     $if (id == 273) { $ret "too many closures, closure types or captured variables"; }
+    $if (id == 274) { $ret "malformed async function: $async $fn:\"name\"(params) -> R { body }"; }
+    $if (id == 275) { $ret "$await must start a statement, follow <- or $ret, and stay out of for, switch and match statements and of expressions, and belong to an async function"; }
+    $if (id == 276) { $ret "$await needs a call of an async function or a local of a future type"; }
+    $if (id == 277) { $ret "an async function saves only typed locals: declare each with a type and a unique name"; }
+    $if (id == 278) { $ret "too many async functions, saved locals or await points"; }
     $ret "unknown message";
 }
 
@@ -1036,19 +1041,19 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 181 && id <= 210) { $ret mg_text_g(id); }
     $if (id >= 211 && id <= 240) { $ret mg_text_h(id); }
     $if (id >= 241 && id <= 270) { $ret mg_text_i(id); }
-    $if (id >= 271 && id <= 273) { $ret mg_text_j(id); }
+    $if (id >= 271 && id <= 278) { $ret mg_text_j(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 273) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 278) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 273;
+    $ret 278;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -1521,6 +1526,14 @@ $fn:"lv_on_eight"(int64 id) -> int64 {
     $ret (st_get(320) >&s id) & 1;
 }
 
+# lv_on_nine(id) -> 1 when the effective level is at least 9 and the feature id is on; the guard of every hook of language level 9.
+$fn:"lv_on_nine"(int64 id) -> int64 {
+    $if (st_get(7) < 9) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
 # lv_idc(c) -> 1 for a byte of an identifier.
 $fn:"lv_idc"(int64 c) -> int64 {
     $var: int64 low <- c | 32;
@@ -1548,10 +1561,10 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 52) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52)
+# lv_feature_id(text, len) -> the feature id (1 .. 54) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52), F9.01 .. F9.02 (ids 53 .. 54)
 # or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0asyncfn\0await\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -1618,7 +1631,14 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         }
         $ret 0;
     }
-    $while (id <= 52) {
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 9 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 2) {
+            $ret num + 52;
+        }
+        $ret 0;
+    }
+    $while (id <= 54) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -1725,7 +1745,7 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     val <- load_i64(argv + (idx + 1) * 8);
     $if (isl != 0) {
         num <- lv_number(val, sr_len(val));
-        $if (num < 0 || num > 8) {
+        $if (num < 0 || num > 9) {
             dg_usage();
         }
         st_set(1553, num + 1);
@@ -1750,7 +1770,7 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(7, opt - 1);
     }
-    st_set(320, 9007199254740990);
+    st_set(320, 36028797018963966);
     $if (fopt != 0) {
         st_set(320, fopt & ~1);
     }
@@ -1911,7 +1931,7 @@ $fn:"lv_probe"(ptr src, int64 len) -> int64 {
         $ret 0;
     }
     val <- st_get(324);
-    $if (val > 8) {
+    $if (val > 9) {
         dg_fail_id(97, st_get(325));
     }
     $if (opt > 0 && val > opt - 1) {
@@ -2057,7 +2077,7 @@ $fn:"tk_continues"(int64 kind) -> int64 {
 # TK_LADDER_END, contract: LADDER_INTERFACES.md section 6.1): the extended keyword table, the integer suffix table and the name and
 # spelling of every new kind. Every lookup answers "not mine" at level 0.
 
-$buf[uint8:960] xk_kwtab;
+$buf[uint8:1024] xk_kwtab;
 
 # xk_add(slot, kind, text) -> 0; fills entry slot of the extended keyword table: hash, kind, length, text address.
 $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
@@ -2102,11 +2122,16 @@ $fn:"xk_init"() -> int64 {
     xk_add(27, 155, "$pkg");
     xk_add(28, 156, "$trait");
     xk_add(29, 157, "$impl");
+    xk_add(30, 158, "$async");
+    xk_add(31, 159, "$await");
     $ret 0;
 }
 
 # xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match, 3 for $sys_call.
 $fn:"xk_minlevel"(int64 kind) -> int64 {
+    $if (kind == 158 || kind == 159) {
+        $ret 9;
+    }
     $if (kind == 156 || kind == 157) {
         $ret 8;
     }
@@ -2127,6 +2152,12 @@ $fn:"xk_minlevel"(int64 kind) -> int64 {
 
 # xk_feature(kind) -> the feature id (FT_*) that governs a keyword kind of the language levels.
 $fn:"xk_feature"(int64 kind) -> int64 {
+    $if (kind == 158) {
+        $ret 53;
+    }
+    $if (kind == 159) {
+        $ret 54;
+    }
     $if (kind == 156 || kind == 157) {
         $ret 50;
     }
@@ -2184,11 +2215,17 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
     $if (st_get(7) < 1) {
         $ret 0;
     }
-    $while (idx < 30) {
+    $while (idx < 32) {
         rec <- xk_kwtab + idx * 32;
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
             $if (st_get(7) < xk_minlevel(kind)) {
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 9) {
+                $if (lv_on_nine(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
                 $ret 0;
             }
             $if (xk_minlevel(kind) >= 8) {
@@ -2264,6 +2301,8 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 155) { $ret "KW_PKG"; }
     $if (kind == 156) { $ret "KW_TRAIT"; }
     $if (kind == 157) { $ret "KW_IMPL"; }
+    $if (kind == 158) { $ret "KW_ASYNC"; }
+    $if (kind == 159) { $ret "KW_AWAIT"; }
     $if (kind == 163) { $ret "OP_FATARROW"; }
     $if (kind == 164) { $ret "OP_AT"; }
     $if (kind == 162) { $ret "OP_SCOPE"; }
@@ -2321,6 +2360,8 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 155) { $ret "'$pkg'"; }
     $if (kind == 156) { $ret "'$trait'"; }
     $if (kind == 157) { $ret "'$impl'"; }
+    $if (kind == 158) { $ret "'$async'"; }
+    $if (kind == 159) { $ret "'$await'"; }
     $if (kind == 163) { $ret "'=>'"; }
     $if (kind == 164) { $ret "'@'"; }
     $if (kind == 162) { $ret "'::'"; }
@@ -19431,6 +19472,791 @@ $fn:"cx_run"() -> int64 {
     st_set(273, ar_used(1) // 32 - start);
     $ret 0;
 }
+# ---- part: async_expander ----
+# PART async_expander
+# LEVEL L0
+# OWNER bootstrap-async
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,generic_table,generic_expander
+# PROVIDES ay_*
+# async_expander.vtra : the lowering of language level 9 (spec/level_nine_async.md). One pass over the token region before the trait and generic
+# expanders: every `$async $fn:"f"(params) -> R { body }` becomes a state machine written as ordinary declarations, in this order: the struct
+# `async__f` (state tag, result, parameters, locals, child futures), the constructor `f(params) -> async__f`, the resume function `poll(&async__f)
+# -> int64` (0 pending, 1 ready) and `take(&async__f) -> R`. The body is cut into numbered blocks at its await points; loops and branches that
+# contain an await become blocks joined by state assignments, everything else is copied. Generated code is written as text and scanned by the lexer
+# (ay_flush) so that the declarations read like the source that a person would write. A stream without `$async` is left unchanged.
+
+$buf[uint8:4096] ay_buf;
+$buf[uint8:256] ay_state;
+
+$fn:"ay_get"(int64 slot) -> int64 {
+    $ret load_i64(ay_state + slot * 8);
+}
+
+$fn:"ay_put"(int64 slot, int64 val) -> int64 {
+    store_i64(ay_state + slot * 8, val);
+    $ret val;
+}
+
+# ---- generated text
+
+# ay_flush() -> 0; scans the text collected in ay_buf and appends its tokens (with the line and unit of the reference token) to the output.
+$fn:"ay_flush"() -> int64 {
+    $var: int64 len <- ay_get(8);
+    $var: int64 base <- st_get(276);
+    $var: int64 line <- st_get(6);
+    $var: int64 uf <- st_get(272);
+    $var: int64 uc <- st_get(273);
+    $var: int64 ref <- ay_get(7);
+    $var: int64 kind <- 1;
+    $var: int64 rec <- 0;
+    $if (len == 0) {
+        $ret 0;
+    }
+    ay_put(8, 0);
+    lx_begin(gt_dup(ay_buf, len), len, 0);
+    st_set(276, base);
+    $while (kind != 0) {
+        kind <- lx_scan();
+        $if (kind != 0 && (kind != 93 || st_get(269) != 0)) {
+            rec <- ar_alloc(gt_get(4), 32);
+            store_i64(rec, st_get(265) | st_get(270));
+            store_i64(rec + 8, load_i64(ref + 8));
+            store_i64(rec + 16, st_get(267));
+            store_i64(rec + 24, st_get(268) | (st_get(269) <&s 40));
+        }
+    }
+    st_set(276, base);
+    st_set(6, line);
+    st_set(272, uf);
+    st_set(273, uc);
+    $ret 0;
+}
+
+# ay_put_bytes(text, n) -> 0; appends n bytes to the text being generated.
+$fn:"ay_put_bytes"(int64 text, int64 n) -> int64 {
+    $if (ay_get(8) + n + 1 > 4096) {
+        ay_flush();
+    }
+    sr_copy(ay_buf + ay_get(8), text, n);
+    ay_put(8, ay_get(8) + n);
+    $ret 0;
+}
+
+# ay_text(s) -> 0; a NUL terminated piece of generated text. ay_name(rec) a piece spelled like the identifier or string token rec.
+$fn:"ay_text"(ptr s) -> int64 {
+    $ret ay_put_bytes(s, sr_len(s));
+}
+
+$fn:"ay_name"(int64 rec) -> int64 {
+    $ret ay_put_bytes(gt_text(rec), gt_tlen(rec));
+}
+
+# ay_num(n) -> 0; the decimal number n (not negative) as a piece of text.
+$fn:"ay_num"(int64 n) -> int64 {
+    $var: int64 tmp <- ar_alloc(11, 24);
+    $var: int64 len <- sr_fmt_u64(n, tmp);
+    ay_put_bytes(tmp, len);
+    $ret 0;
+}
+
+# ay_emit(rec) -> 0; the token record rec after the pending text. ay_raw(from, to) the records from .. to.
+$fn:"ay_emit"(int64 rec) -> int64 {
+    ay_flush();
+    gx_emit(rec);
+    $ret 0;
+}
+
+$fn:"ay_raw"(int64 from, int64 to) -> int64 {
+    ay_flush();
+    $while (from < to) {
+        gx_emit(from);
+        from <- from + 32;
+    }
+    $ret 0;
+}
+
+# ---- tables
+
+# ay_fn_find(hash) -> the index of the async function whose name has the hash, or -1.
+$fn:"ay_fn_find"(int64 hash) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < ay_get(1)) {
+        $if (load_i64(ay_get(0) + k * 16) == hash) {
+            $ret k;
+        }
+        k <- k + 1;
+    }
+    $ret -1;
+}
+
+# ay_local_find(hash) -> the index of the saved name with the hash, or -1; entries: hash, first and end record of the type, record of the name.
+$fn:"ay_local_find"(int64 hash) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < ay_get(3)) {
+        $if (load_i64(ay_get(2) + k * 32) == hash) {
+            $ret k;
+        }
+        k <- k + 1;
+    }
+    $ret -1;
+}
+
+$fn:"ay_local_add"(int64 ts, int64 te, int64 name) -> int64 {
+    $var: int64 n <- ay_get(3);
+    $var: int64 at <- 0;
+    $if (ay_local_find(gt_val(name)) >= 0) {
+        gt_fail(277, name);
+    }
+    $if (n >= 128) {
+        gt_fail(278, name);
+    }
+    at <- ay_get(2) + n * 32;
+    store_i64(at, gt_val(name));
+    store_i64(at + 8, ts);
+    store_i64(at + 16, te);
+    store_i64(at + 24, name);
+    ay_put(3, n + 1);
+    $ret 0;
+}
+
+# ay_is_local(p) -> 1 when the record p is a saved name used as a value (not a field after a dot, not a field label).
+$fn:"ay_is_local"(int64 p) -> int64 {
+    $if (gt_kind(p) != 1 || gt_kind(p - 32) == 95 || gt_kind(p + 32) == 94) {
+        $ret 0;
+    }
+    $ret ay_local_find(gt_val(p)) >= 0;
+}
+
+# ---- reading the source
+
+# ay_has_await(from, to) -> 1 when an await keyword is among the records from .. to.
+$fn:"ay_has_await"(int64 from, int64 to) -> int64 {
+    $while (from < to) {
+        $if (gt_kind(from) == 159) {
+            $ret 1;
+        }
+        from <- from + 32;
+    }
+    $ret 0;
+}
+
+# ay_semi(p, to) -> the address of the semicolon that ends the statement starting at p (depth 0), or to.
+$fn:"ay_semi"(int64 p, int64 to) -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 kind <- 0;
+    $while (p < to) {
+        kind <- gt_kind(p);
+        $if (depth == 0 && kind == 93) {
+            $ret p;
+        }
+        $if (kind == 86 || kind == 90 || kind == 88) {
+            depth <- depth + 1;
+        }
+        $if (kind == 87 || kind == 91 || kind == 89) {
+            depth <- depth - 1;
+        }
+        p <- p + 32;
+    }
+    $ret to;
+}
+
+# ay_end(p, to) -> the address after the statement that starts at p: a compound statement with its else chain, or a statement up to its semicolon.
+$fn:"ay_end"(int64 p, int64 to) -> int64 {
+    $var: int64 kind <- gt_kind(p);
+    $var: int64 q <- p + 32;
+    $var: int64 semi <- 0;
+    $if (kind == 20 || kind == 22 || kind == 134 || kind == 135 || kind == 136 || kind == 144) {
+        $if (q < to && gt_kind(q) == 86) {
+            q <- gt_balanced(q);
+        }
+        $if (q >= to || gt_kind(q) != 88) {
+            gt_fail(274, p);
+        }
+        q <- gt_balanced(q);
+        $if (kind == 20 && q < to && gt_kind(q) == 21) {
+            q <- q + 32;
+            $if (gt_kind(q) == 20) {
+                $ret ay_end(q, to);
+            }
+            $if (gt_kind(q) != 88) {
+                gt_fail(274, p);
+            }
+            q <- gt_balanced(q);
+        }
+        $ret q;
+    }
+    semi <- ay_semi(p, to);
+    $if (semi >= to) {
+        gt_fail(274, p);
+    }
+    $ret semi + 32;
+}
+
+# ---- loops that were lowered to blocks
+
+$fn:"ay_loop_push"(int64 brk, int64 cont) -> int64 {
+    $var: int64 n <- ay_get(10);
+    $if (n >= 32) {
+        gt_fail(278, ay_get(7));
+    }
+    store_i64(ay_get(9) + n * 16, brk);
+    store_i64(ay_get(9) + n * 16 + 8, cont);
+    ay_put(10, n + 1);
+    $ret 0;
+}
+
+# ay_loop_target(which) -> the state that `$break` (0) or `$continue` (1) of the innermost lowered loop sets.
+$fn:"ay_loop_target"(int64 which) -> int64 {
+    $ret load_i64(ay_get(9) + (ay_get(10) - 1) * 16 + which * 8);
+}
+
+# ---- blocks
+
+# ay_goto(n) -> 0; the end of a block: state n, back to the dispatch loop. ay_open(n) / ay_close() the block of state n.
+$fn:"ay_goto"(int64 n) -> int64 {
+    ay_text("async_self.async_state <- ");
+    ay_num(n);
+    ay_text("; $continue;");
+    $ret 0;
+}
+
+$fn:"ay_open"(int64 n) -> int64 {
+    ay_text("$if (async_self.async_state == ");
+    ay_num(n);
+    ay_text(") {");
+    $ret 0;
+}
+
+$fn:"ay_close"() -> int64 {
+    ay_text("}");
+    $ret 0;
+}
+
+$fn:"ay_block"() -> int64 {
+    $var: int64 n <- ay_get(6);
+    ay_put(6, n + 1);
+    $ret n;
+}
+
+# ay_copy(from, to) -> 0; a statement range without await: saved names read and written through the state, declarations of saved locals
+# become assignments, `$ret` stores the result and finishes, `$break` and `$continue` that belong to a lowered loop set its state.
+$fn:"ay_copy"(int64 from, int64 to) -> int64 {
+    $var: int64 p <- from;
+    $var: int64 kind <- 0;
+    $var: int64 bits <- 0;
+    $var: int64 nloops <- 0;
+    $var: int64 pending <- 0;
+    $var: int64 te <- 0;
+    $var: int64 e <- 0;
+    $while (p < to) {
+        kind <- gt_kind(p);
+        $if (kind == 159) {
+            gt_fail(275, p);
+        }
+        $if (kind == 1) {
+            $if (ay_is_local(p) != 0) {
+                ay_text("async_self.");
+            }
+            ay_emit(p);
+            p <- p + 32;
+        } $else $if (kind == 18 && gt_kind(p + 32) == 94) {
+            te <- gx_extent(p + 2 * 32, to);
+            $if (gt_kind(te + 32) == 93) {
+                p <- te + 2 * 32;
+            } $else {
+                ay_text("async_self.");
+                ay_name(te);
+                p <- te + 32;
+            }
+        } $else $if (kind == 25) {
+            e <- ay_semi(p, to);
+            $if (e > p + 32) {
+                ay_text("async_self.async_value <- ");
+                ay_copy(p + 32, e);
+                ay_text(";");
+            }
+            ay_text("async_self.async_state <- -1; $ret 1");
+            p <- e;
+        } $else $if ((kind == 23 || kind == 24) && nloops == 0 && ay_get(10) > 0) {
+            ay_text("async_self.async_state <- ");
+            ay_num(ay_loop_target(kind == 24));
+            ay_text("; $continue");
+            p <- p + 32;
+        } $else {
+            $if (kind == 22 || kind == 134 || kind == 135) {
+                pending <- 1;
+            }
+            $if (kind == 88) {
+                bits <- bits * 2 + pending;
+                nloops <- nloops + pending;
+                pending <- 0;
+            }
+            $if (kind == 89) {
+                nloops <- nloops - (bits & 1);
+                bits <- bits >&s 1;
+            }
+            ay_emit(p);
+            p <- p + 32;
+        }
+    }
+    $ret 0;
+}
+
+$fn:"ay_seq"(int64 from, int64 to) -> int64 {
+    $var: int64 p <- from;
+    $while (p < to) {
+        p <- ay_stmt(p, to);
+    }
+    $ret 0;
+}
+
+# ay_cond(p) -> the address after the parenthesized condition at p; the condition (without parentheses) is copied after `$if (`.
+$fn:"ay_cond"(int64 p) -> int64 {
+    $var: int64 ce <- gt_balanced(p);
+    ay_text("$if (");
+    ay_copy(p + 32, ce - 32);
+    ay_text(") {");
+    $ret ce;
+}
+
+# ay_while(p) -> 0; `$while (c) { body }` that contains an await: a header block that tests c, the body blocks and the exit block.
+$fn:"ay_while"(int64 p) -> int64 {
+    $var: int64 cs <- p + 32;
+    $var: int64 ce <- gt_balanced(cs);
+    $var: int64 be <- gt_balanced(ce);
+    $var: int64 head <- ay_block();
+    $var: int64 body <- ay_block();
+    $var: int64 out <- ay_block();
+    ay_goto(head);
+    ay_close();
+    ay_open(head);
+    ay_cond(cs);
+    ay_text("async_self.async_state <- ");
+    ay_num(body);
+    ay_text("; } $else { async_self.async_state <- ");
+    ay_num(out);
+    ay_text("; } $continue;");
+    ay_close();
+    ay_open(body);
+    ay_loop_push(out, head);
+    ay_seq(ce + 32, be - 32);
+    ay_put(10, ay_get(10) - 1);
+    ay_goto(head);
+    ay_close();
+    ay_open(out);
+    $ret 0;
+}
+
+# ay_forever(p) -> 0; `$loop { body }` that contains an await.
+$fn:"ay_forever"(int64 p) -> int64 {
+    $var: int64 be <- gt_balanced(p + 32);
+    $var: int64 body <- ay_block();
+    $var: int64 out <- ay_block();
+    ay_goto(body);
+    ay_close();
+    ay_open(body);
+    ay_loop_push(out, body);
+    ay_seq(p + 2 * 32, be - 32);
+    ay_put(10, ay_get(10) - 1);
+    ay_goto(body);
+    ay_close();
+    ay_open(out);
+    $ret 0;
+}
+
+# ay_if(p, e) -> 0; `$if (c) { a } $else { b }` that contains an await: the branches become blocks that meet in a join block.
+$fn:"ay_if"(int64 p, int64 e) -> int64 {
+    $var: int64 cs <- p + 32;
+    $var: int64 ce <- gt_balanced(cs);
+    $var: int64 be <- gt_balanced(ce);
+    $var: int64 hasel <- be < e && gt_kind(be) == 21;
+    $var: int64 join <- ay_block();
+    $var: int64 then <- ay_block();
+    $var: int64 other <- join;
+    $var: int64 ep <- 0;
+    $if (hasel != 0) {
+        other <- ay_block();
+    }
+    ay_cond(cs);
+    ay_text("async_self.async_state <- ");
+    ay_num(then);
+    ay_text("; } $else { async_self.async_state <- ");
+    ay_num(other);
+    ay_text("; } $continue;");
+    ay_close();
+    ay_open(then);
+    ay_seq(ce + 32, be - 32);
+    ay_goto(join);
+    ay_close();
+    $if (hasel != 0) {
+        ay_open(other);
+        ep <- be + 32;
+        $if (gt_kind(ep) == 88) {
+            ay_seq(ep + 32, gt_balanced(ep) - 32);
+        } $else {
+            ay_stmt(ep, e);
+        }
+        ay_goto(join);
+        ay_close();
+    }
+    ay_open(join);
+    $ret 0;
+}
+
+# ay_child(mode, k, rec) -> 0; the text of the future that an await polls: child number k built from a call, or the saved local rec.
+$fn:"ay_child"(int64 mode, int64 k, int64 rec) -> int64 {
+    ay_text("async_self.");
+    $if (mode == 0) {
+        ay_text("async_child__");
+        ay_num(k);
+    } $else {
+        ay_name(rec);
+    }
+    $ret 0;
+}
+
+# ay_await(p, e) -> 0; a statement with `$await`: `$await x;`, `$var: T v <- $await x;`, `v <- $await x;` or `$ret $await x;`, where x is a call of an
+# async function (a child future is built in a state, then polled in the next) or a saved local of a future type (polled in the next state).
+$fn:"ay_await"(int64 p, int64 e) -> int64 {
+    $var: int64 kind <- gt_kind(p);
+    $var: int64 semi <- e - 32;
+    $var: int64 ex <- 0;
+    $var: int64 mode <- 0;
+    $var: int64 lhs <- 0;
+    $var: int64 te <- 0;
+    $var: int64 k <- 0;
+    $var: int64 cmode <- 0;
+    $var: int64 n <- 0;
+    $if (kind == 159) {
+        ex <- p + 32;
+    } $else $if (kind == 25 && gt_kind(p + 32) == 159) {
+        ex <- p + 2 * 32;
+        mode <- 3;
+    } $else $if (kind == 18 && gt_kind(p + 32) == 94) {
+        te <- gx_extent(p + 2 * 32, e);
+        $if (gt_kind(te) == 1 && gt_kind(te + 32) == 84 && gt_kind(te + 2 * 32) == 159) {
+            ex <- te + 3 * 32;
+            mode <- 1;
+            lhs <- te;
+        }
+    } $else $if (kind == 1 && gt_kind(p + 32) == 84 && gt_kind(p + 2 * 32) == 159) {
+        ex <- p + 3 * 32;
+        mode <- 2;
+        lhs <- p;
+    }
+    $if (ex == 0 || ex >= semi || ay_has_await(ex, semi) != 0) {
+        gt_fail(275, p);
+    }
+    k <- ay_block();
+    $if (gt_kind(ex) == 1 && gt_kind(ex + 32) == 86 && gt_balanced(ex + 32) == semi && ay_fn_find(gt_val(ex)) >= 0) {
+        n <- ay_get(5);
+        $if (n >= 128) {
+            gt_fail(278, p);
+        }
+        store_i64(ay_get(4) + n * 16, k);
+        store_i64(ay_get(4) + n * 16 + 8, ex);
+        ay_put(5, n + 1);
+        ay_child(0, k, 0);
+        ay_text(" <- ");
+        ay_copy(ex, semi);
+        ay_text(";");
+    } $else $if (gt_kind(ex) == 1 && ex + 32 == semi && ay_local_find(gt_val(ex)) >= 0) {
+        cmode <- 1;
+    } $else {
+        gt_fail(276, ex);
+    }
+    ay_goto(k);
+    ay_close();
+    ay_open(k);
+    ay_text("$if (poll(&");
+    ay_child(cmode, k, ex);
+    ay_text(") == 0) { $ret 0; }");
+    $if (mode == 1 || mode == 2) {
+        ay_text("async_self.");
+        ay_name(lhs);
+        ay_text(" <- take(&");
+        ay_child(cmode, k, ex);
+        ay_text(");");
+    }
+    $if (mode == 3) {
+        ay_text("async_self.async_value <- take(&");
+        ay_child(cmode, k, ex);
+        ay_text("); async_self.async_state <- -1; $ret 1;");
+    }
+    $ret 0;
+}
+
+# ay_stmt(p, to) -> the address after the statement at p, generated into the open block.
+$fn:"ay_stmt"(int64 p, int64 to) -> int64 {
+    $var: int64 e <- ay_end(p, to);
+    $var: int64 kind <- gt_kind(p);
+    ay_put(7, p);
+    $if (ay_has_await(p, e) == 0) {
+        ay_copy(p, e);
+        $ret e;
+    }
+    $if (kind == 22) {
+        ay_while(p);
+    } $else $if (kind == 134) {
+        ay_forever(p);
+    } $else $if (kind == 20) {
+        ay_if(p, e);
+    } $else $if (kind == 135 || kind == 136 || kind == 144) {
+        gt_fail(275, p);
+    } $else {
+        ay_await(p, e);
+    }
+    $ret e;
+}
+
+# ---- one function
+
+# ay_collect(from, to) -> 0; every `$var: Type name` in the body becomes a saved local.
+$fn:"ay_collect"(int64 from, int64 to) -> int64 {
+    $var: int64 te <- 0;
+    $while (from < to) {
+        $if (gt_kind(from) == 18 && gt_kind(from + 32) == 94) {
+            te <- gx_extent(from + 2 * 32, to);
+            $if (te == from + 2 * 32 || gt_kind(te) != 1 || (gt_kind(te + 32) != 84 && gt_kind(te + 32) != 93)) {
+                gt_fail(277, from);
+            }
+            ay_local_add(from + 2 * 32, te, te);
+        }
+        from <- from + 32;
+    }
+    $ret 0;
+}
+
+# ay_params(from, to) -> the number of parameters; each `Type name` of the list from .. to becomes a saved name.
+$fn:"ay_params"(int64 from, int64 to) -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 start <- from;
+    $var: int64 p <- from;
+    $var: int64 kind <- 0;
+    $var: int64 n <- 0;
+    $if (from >= to) {
+        $ret 0;
+    }
+    $while (p <= to) {
+        kind <- 92;
+        $if (p < to) {
+            kind <- gt_kind(p);
+        }
+        $if (kind == 86 || kind == 90 || kind == 88) {
+            depth <- depth + 1;
+        }
+        $if (kind == 87 || kind == 91 || kind == 89) {
+            depth <- depth - 1;
+        }
+        $if (depth == 0 && kind == 92) {
+            $if (p - start < 2 * 32 || gt_kind(p - 32) != 1 || gx_extent(start, p - 32) != p - 32) {
+                gt_fail(274, start);
+            }
+            ay_local_add(start, p - 32, p - 32);
+            n <- n + 1;
+            start <- p + 32;
+        }
+        p <- p + 32;
+    }
+    $ret n;
+}
+
+# ay_parse(p, last) -> the address after the body of the async function at p; fills the slots with its name, parameter list, result type and body.
+$fn:"ay_parse"(int64 p, int64 last) -> int64 {
+    $var: int64 q <- 0;
+    $var: int64 rs <- 0;
+    $var: int64 re <- 0;
+    $if (p + 5 * 32 >= last || gt_kind(p + 32) != 17 || gt_kind(p + 2 * 32) != 94
+        || gt_kind(p + 3 * 32) != 3 || gt_kind(p + 4 * 32) != 86) {
+        gt_fail(274, p);
+    }
+    ay_put(12, p + 3 * 32);
+    ay_put(14, p + 4 * 32);
+    q <- gt_balanced(p + 4 * 32);
+    ay_put(15, q);
+    $if (gt_kind(q) == 85) {
+        rs <- q + 32;
+        re <- gx_extent(rs, last);
+        $if (re == rs) {
+            gt_fail(274, p);
+        }
+        q <- re;
+    }
+    ay_put(16, rs);
+    ay_put(17, re);
+    $if (q >= last || gt_kind(q) != 88) {
+        gt_fail(274, p);
+    }
+    ay_put(18, q + 32);
+    q <- gt_balanced(q);
+    ay_put(19, q - 32);
+    $ret q;
+}
+
+# ay_is_void() -> 1 when the function parsed last has no result or the result type void.
+$fn:"ay_is_void"() -> int64 {
+    $var: int64 rs <- ay_get(16);
+    $if (rs == 0) {
+        $ret 1;
+    }
+    $ret ay_get(17) == rs + 32 && sr_eq_slice(gt_text(rs), gt_tlen(rs), "void", 4) != 0;
+}
+
+# ay_function(p, last) -> the address after the async function at p, replaced by its struct, constructor, resume function and result reader.
+$fn:"ay_function"(int64 p, int64 last) -> int64 {
+    $var: int64 q <- ay_parse(p, last);
+    $var: int64 name <- ay_get(12);
+    $var: int64 nparams <- 0;
+    $var: int64 k <- 0;
+    $var: int64 at <- 0;
+    $var: int64 isvoid <- ay_is_void();
+    ay_put(3, 0);
+    ay_put(5, 0);
+    ay_put(10, 0);
+    ay_put(6, 1);
+    ay_put(7, name);
+    nparams <- ay_params(ay_get(14) + 32, ay_get(15) - 32);
+    ay_collect(ay_get(18), ay_get(19));
+    ay_text("$fn:\"");
+    ay_name(name);
+    ay_text("\"(");
+    ay_raw(ay_get(14) + 32, ay_get(15) - 32);
+    ay_text(") -> async__");
+    ay_name(name);
+    ay_text(" { $var: async__");
+    ay_name(name);
+    ay_text(" async_new; async_new.async_state <- 0; ");
+    $while (k < nparams) {
+        at <- load_i64(ay_get(2) + k * 32 + 24);
+        ay_text("async_new.");
+        ay_name(at);
+        ay_text(" <- ");
+        ay_name(at);
+        ay_text("; ");
+        k <- k + 1;
+    }
+    ay_text("$ret async_new; } ");
+    ay_text("$fn:\"poll\"(&async__");
+    ay_name(name);
+    ay_text(" async_self) -> int64 { $if (async_self.async_state == -1) { $ret 1; } $while (1) {");
+    ay_open(0);
+    ay_seq(ay_get(18), ay_get(19));
+    ay_put(7, q - 32);
+    ay_text("async_self.async_state <- -1; $ret 1; } } $ret 0; }");
+    $if (isvoid == 0) {
+        ay_text("$fn:\"take\"(&async__");
+        ay_name(name);
+        ay_text(" async_self) -> ");
+        ay_raw(ay_get(16), ay_get(17));
+        ay_text(" { $ret async_self.async_value; } ");
+    }
+    ay_text("$struct: async__");
+    ay_name(name);
+    ay_text(" { int64 async_state; ");
+    $if (isvoid == 0) {
+        ay_raw(ay_get(16), ay_get(17));
+        ay_text(" async_value; ");
+    }
+    k <- 0;
+    $while (k < ay_get(3)) {
+        at <- ay_get(2) + k * 32;
+        ay_raw(load_i64(at + 8), load_i64(at + 16));
+        ay_text(" ");
+        ay_name(load_i64(at + 24));
+        ay_text("; ");
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < ay_get(5)) {
+        at <- ay_get(4) + k * 16;
+        ay_text("async__");
+        ay_name(load_i64(at + 8));
+        ay_text(" async_child__");
+        ay_num(load_i64(at));
+        ay_text("; ");
+        k <- k + 1;
+    }
+    ay_text("}");
+    ay_flush();
+    $ret q;
+}
+
+# ay_run() -> 0; the pass over the token region of the unit: with `$async` in it a new token run is appended and becomes the unit.
+$fn:"ay_run"() -> int64 {
+    $var: int64 first <- ar_at(1, st_get(272) * 32);
+    $var: int64 last <- first + (st_get(273) - 1) * 32;
+    $var: int64 p <- first;
+    $var: int64 kind <- 0;
+    $var: int64 depth <- 0;
+    $var: int64 start <- 0;
+    $var: int64 n <- 0;
+    $var: int64 any <- 0;
+    gt_init();
+    $while (p < last) {
+        $if (gt_kind(p) == 158 || gt_kind(p) == 159) {
+            any <- 1;
+        }
+        p <- p + 32;
+    }
+    $if (any == 0) {
+        $ret 0;
+    }
+    sr_set(ay_state, 0, 256);
+    ay_put(0, ar_alloc(2, 256 * 16));
+    ay_put(2, ar_alloc(2, 128 * 32));
+    ay_put(4, ar_alloc(2, 128 * 16));
+    ay_put(9, ar_alloc(2, 32 * 16));
+    ay_put(7, first);
+    p <- first;
+    $while (p < last) {
+        kind <- gt_kind(p);
+        $if (kind == 158 && depth == 0) {
+            $if (ay_get(1) >= 256) {
+                gt_fail(278, p);
+            }
+            p <- ay_parse(p, last);
+            n <- ay_get(1);
+            store_i64(ay_get(0) + n * 16, hs_fnv(gt_text(ay_get(12)), gt_tlen(ay_get(12))));
+            ay_put(1, n + 1);
+        } $else {
+            $if (kind == 88) {
+                depth <- depth + 1;
+            }
+            $if (kind == 89) {
+                depth <- depth - 1;
+            }
+            $if (kind == 158 || (kind == 159 && depth == 0)) {
+                gt_fail(275, p);
+            }
+            p <- p + 32;
+        }
+    }
+    start <- ar_used(1) // 32;
+    p <- first;
+    depth <- 0;
+    $while (p < last) {
+        kind <- gt_kind(p);
+        $if (kind == 158) {
+            p <- ay_function(p, last);
+        } $else {
+            $if (kind == 88) {
+                depth <- depth + 1;
+            }
+            $if (kind == 89) {
+                depth <- depth - 1;
+            }
+            $if (kind == 159) {
+                gt_fail(275, p);
+            }
+            gx_emit(p);
+            p <- p + 32;
+        }
+    }
+    gx_emit(last);
+    st_set(272, start);
+    st_set(273, ar_used(1) // 32 - start);
+    $ret 0;
+}
 # ---- part: secret_check ----
 # PART secret_check
 # LEVEL L4
@@ -25695,7 +26521,7 @@ $fn:"fw_expr"(int64 node) -> int64 {
 # PART driver
 # LEVEL L0
 # OWNER bootstrap-integration
-# REQUIRES state,strings,syscalls,hashing,messages,diagnostics,regions,tokens,lexer,token_dump,token_cursor,nodes,symbols,types,attribution,intrinsics,prescan,expression_parser,statement_parser,declaration_parser,emitter,templates,image,codegen,tree_emitter,generic_expander,trait_expander,closure_expander
+# REQUIRES state,strings,syscalls,hashing,messages,diagnostics,regions,tokens,lexer,token_dump,token_cursor,nodes,symbols,types,attribution,intrinsics,prescan,expression_parser,statement_parser,declaration_parser,emitter,templates,image,codegen,tree_emitter,generic_expander,trait_expander,closure_expander,async_expander
 # PROVIDES dr_*
 # driver.vtra : the command line and the pipeline of the bootstrap compiler, the same command line as the primitive compiler:
 #   bootstrap_compiler <source> -o <output> [--arena-mb N] [--eol-semicolons] [--dump-tokens] [--dump-code] [--no-emit]
@@ -25872,6 +26698,9 @@ $fn:"dr_ladder_lex"(int64 len) -> int64 {
     }
     tk_kw_init();
     un_load_all(src, len);
+    $if (lv_on_nine(53) != 0) {
+        ay_run();
+    }
     $if (lv_on_eight(50) != 0) {
         tx_run();
     }

@@ -1,0 +1,42 @@
+$struct: Tick { int64 turns; int64 need; }
+$fn:"poll"(&Tick t) -> int64 {
+    $if (t.turns >= t.need) { $ret 1; }
+    t.turns <- t.turns + 1;
+    $ret 0;
+}
+$fn:"take"(&Tick t) -> int64 { $ret t.turns; }
+$fn:"two"(int64 a) -> async__two {
+    $var: async__two async_new;
+    async_new.async_state <- 0;
+    async_new.a <- a;
+    $ret async_new;
+}
+$fn:"poll"(&async__two async_self) -> int64 {
+    $if (async_self.async_state == -1) { $ret 1; }
+    $while (1) {
+        $if (async_self.async_state == 0) {
+            async_self.b <- 0;
+            async_self.t.turns <- 0;
+            async_self.t.need <- async_self.a;
+            async_self.async_state <- 1;
+            $continue;
+        }
+        $if (async_self.async_state == 1) {
+            $if (poll(&async_self.t) == 0) { $ret 0; }
+            async_self.b <- take(&async_self.t);
+            async_self.async_value <- async_self.b + 1;
+            async_self.async_state <- -1;
+            $ret 1;
+            async_self.async_state <- -1;
+            $ret 1;
+        }
+    }
+    $ret 0;
+}
+$fn:"take"(&async__two async_self) -> int64 { $ret async_self.async_value; }
+$struct: async__two { int64 async_state; int64 async_value; int64 a; Tick t; int64 b; }
+$fn:"main"() -> int64 {
+    $var: async__two f <- two(2);
+    $while (poll(&f) == 0) { }
+    $ret take(&f);
+}
