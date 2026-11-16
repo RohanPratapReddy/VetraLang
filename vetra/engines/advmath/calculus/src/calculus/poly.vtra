@@ -1,0 +1,71 @@
+# calculus/poly.vtra : exact polynomial calculus. cal_derivative(a, na, out, &nout), cal_integrate(a, na, out, &nout) (out = num/den pairs), cal_integrate_definite(a, na, out, &nout) (a = [lo, hi, c...]),
+#   cal_integrate_numeric(a, na, out, &nout) (a = [lo, hi, steps, c...] in integers, Simpson rule in Q32.32 into out[0]).
+$import: $am::common::src::common;
+$import: $sm::advmath_common::fixed;
+$import: $sm::advmath_common::rational;
+
+$fn:"cal_derivative"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: int64 i <- 1; $var: int64 p <- 0;
+    $if (na < 1) { $ret ae_code(16001, 4); }
+    $if (ae_need(a.len, na, out.len, na) != 0) { $ret ADV_E_LENGTH; }
+    $if (na == 1) { out[0] <- 0; *nout <- 1; $ret ADV_OK; }
+    $while (i < na) { $if (math_checked_mul_i64(a[i], i, &p) != 0) { $ret ADV_E_OVERFLOW; } out[i - 1] <- p; i <- i + 1; }
+    *nout <- na - 1; $ret ADV_OK;
+}
+
+$fn:"cal_integrate"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: int64 i <- 0; $var: Rat r;
+    $if (na < 1) { $ret ae_code(16001, 4); }
+    $if (ae_need(a.len, na, out.len, 2 * na + 2) != 0) { $ret ADV_E_LENGTH; }
+    out[0] <- 0; out[1] <- 1;
+    $while (i < na) { rat_make(a[i], i + 1, &r); out[2 * i + 2] <- r.num; out[2 * i + 3] <- r.den; i <- i + 1; }
+    *nout <- 2 * na + 2; $ret ADV_OK;
+}
+
+# value of the antiderivative at an integer x as an exact rational
+$fn:"cal_antiderivative_at"(&[int64] a, int64 off, int64 na, int64 x, &Rat out) -> int64 {
+    $var: int64 i <- 0; $var: int64 xp <- x; $var: int64 t <- 0; $var: Rat s <- rat_from_int(0); $var: Rat term;
+    $while (i < na) {
+        $if (math_checked_mul_i64(a[off + i], xp, &t) != 0) { $ret ADV_E_OVERFLOW; }
+        $if (rat_make(t, i + 1, &term) != 0) { $ret ADV_E_OVERFLOW; }
+        $if (rat_add(s, term, &s) != 0) { $ret ADV_E_OVERFLOW; }
+        $if (math_checked_mul_i64(xp, x, &xp) != 0) { $ret ADV_E_OVERFLOW; }
+        i <- i + 1;
+    }
+    *out <- s; $ret ADV_OK;
+}
+
+$fn:"cal_integrate_definite"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: Rat fa; $var: Rat fb; $var: Rat d; $var: int64 st <- 0;
+    $if (na < 3) { $ret ae_code(16001, 4); }
+    $if (ae_need(a.len, na, out.len, 2) != 0) { $ret ADV_E_LENGTH; }
+    st <- cal_antiderivative_at(a, 2, na - 2, a[0], &fa); $if (st != 0) { $ret st; }
+    st <- cal_antiderivative_at(a, 2, na - 2, a[1], &fb); $if (st != 0) { $ret st; }
+    $if (rat_sub(fb, fa, &d) != 0) { $ret ADV_E_OVERFLOW; }
+    out[0] <- d.num; out[1] <- d.den; *nout <- 2; $ret ADV_OK;
+}
+
+$fn:"cal_integrate_numeric"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: int64 m <- 0; $var: int64 lo <- 0; $var: int64 hi <- 0; $var: int64 h <- 0; $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 w <- 0; $var: int64 s <- 0;
+    $var: int64 st <- 0; $var: int64 q <- 0;
+    $if (na < 4) { $ret ae_code(16001, 4); }
+    $if (ae_need(a.len, na, out.len, 1) != 0) { $ret ADV_E_LENGTH; }
+    m <- a[2]; $if (m < 2 || m % 2 != 0) { $ret ae_code(16001, 4); }
+    lo <- fx_from_int(a[0]); hi <- fx_from_int(a[1]);
+    $if (fx_div(hi - lo, fx_from_int(m), &h) != 0) { $ret ADV_E_DOMAIN; }
+    $while (i <= m) {
+        x <- lo + h * i;
+        st <- ae_poly_eval_fx(a, 3, na - 3, x, &y); $if (st != 0) { $ret st; }
+        w <- 2; $if (i == 0 || i == m) { w <- 1; } $else { $if (i % 2 == 1) { w <- 4; } }
+        s <- s + w * y; i <- i + 1;
+    }
+    st <- fx_div(fx_mul(s, h), fx_from_int(3), &q); $if (st != 0) { $ret st; }
+    out[0] <- q; *nout <- 1; $ret ADV_OK;
+}
+
+# Horner evaluation with integer coefficients at a Q32.32 point
+$fn:"ae_poly_eval_fx"(&[int64] c, int64 off, int64 n, int64 x, &int64 out) -> int64 {
+    $var: int64 i <- n - 1; $var: int64 s <- 0;
+    $while (i >= 0) { s <- fx_mul(s, x) + fx_from_int(c[off + i]); i <- i - 1; }
+    *out <- s; $ret ADV_OK;
+}

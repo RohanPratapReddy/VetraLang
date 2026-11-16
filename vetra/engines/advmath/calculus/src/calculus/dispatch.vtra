@@ -1,0 +1,32 @@
+# calculus/dispatch.vtra : cal_dispatch(method, variant, args, na, out, &nout) -> status. Variant check first (gated band or float variant answers the gate status), then the argument validation of the method.
+$import: $am::common::src::common;
+$import: ./methods;
+$import: ./poly;
+$import: ./analysis;
+
+$fn:"cal_method_find"(str name) -> int64 {
+    $var: int64 m <- 0;
+    $while (m < cal_method_count()) { $if (cal_method_name(m) == name) { $ret m; } m <- m + 1; }
+    $ret -1;
+}
+
+$fn:"cal_dispatch"(int64 method, int64 variant, &[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: int64 st <- 0;
+    $if (method < 0 || method >= cal_method_count()) { $ret ADV_E_ARGUMENT; }
+    st <- ae_variant_status(variant, cal_method_band(method)); $if (st != 0) { $ret st; }
+    $if (na < 0 || na > a.len) { $ret ADV_E_LENGTH; }
+    $switch (method) {
+        $case 0: { $ret cal_derivative(a, na, out, nout); }
+        $case 4: { $ret cal_integrate(a, na, out, nout); }
+        $case 5: { $ret cal_integrate_definite(a, na, out, nout); }
+        $case 6: { $ret cal_integrate_numeric(a, na, out, nout); }
+        $case 7: { $ret cal_limit_inf(a, na, out, nout); }
+        $case 8: { $ret cal_residue_simple(a, na, out, nout); }
+        $case 9: { $ret cal_contour_sum(a, na, out, nout); }
+        $case 10: { $ret cal_ode_linear(a, na, out, nout); }
+        $case 11: { $ret cal_ode_classify(a, na, out, nout); }
+        $case 12: { $ret cal_pde_classify(a, na, out, nout); }
+        else: { $ret ADV_E_GATE; }
+    }
+    $ret ADV_E_GATE;
+}

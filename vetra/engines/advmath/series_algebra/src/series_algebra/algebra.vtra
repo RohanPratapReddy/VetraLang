@@ -1,0 +1,95 @@
+# series_algebra/algebra.vtra : partial fractions, factor / expand / solve, 2x2 spectral lookup and matrix identities, exact integer and rational.
+#   sal_apart [np, a, b, p...] p/((x-a)(x-b)), a != b, deg p < 2 -> [A num, A den, B num, B den] with p/.. = A/(x-a) + B/(x-b)
+#   sal_together [p1, a, p2, b] -> [n0, n1, d0, d1, d2]  p1/(x-a) + p2/(x-b) = (n0 + n1 x) / (d0 + d1 x + d2 x^2)
+#   sal_factor [A, B, C] -> [kind, r1 num, r1 den, r2 num, r2 den] kind 0 rational roots, 1 irreducible over the rationals
+#   sal_expand [k, r1..rk] -> coefficients of prod (x - ri), k + 1 values
+#   sal_solve [A, B, C] linear (A = 0) or quadratic equation, same output as sal_factor with kind 2 for a single root (r2 unused)
+#   sal_eigen [a, b, c, d] eigenvalues of the 2x2 matrix, output as sal_factor  sal_matrix_identity [a, b, c, d] -> [det, trace, Cayley-Hamilton holds (1)]
+$import: $am::common::src::common;
+$import: $sm::advmath_common::rational;
+$import: $sm::math::numtheory;
+
+$fn:"sal_apart"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: int64 np <- 0; $var: int64 pa <- 0; $var: int64 pb <- 0; $var: int64 st <- 0; $var: Rat r;
+    $if (na < 3) { $ret ae_code(16051, 4); }
+    np <- a[0];
+    $if (np < 1 || ae_need(a.len, 3 + np, out.len, 4) != 0) { $ret ADV_E_LENGTH; }
+    $if (np > 2 && (a[5] != 0 || np > 3)) { $ret ae_code(16051, 1); }
+    $if (a[1] == a[2]) { $ret ae_code(16051, 1); }
+    st <- ae_poly_eval(a, 3, np, a[1], &pa); $if (st != 0) { $ret st; }
+    st <- ae_poly_eval(a, 3, np, a[2], &pb); $if (st != 0) { $ret st; }
+    $if (rat_make(pa, a[1] - a[2], &r) != 0) { $ret ADV_E_OVERFLOW; }
+    out[0] <- r.num; out[1] <- r.den;
+    $if (rat_make(pb, a[2] - a[1], &r) != 0) { $ret ADV_E_OVERFLOW; }
+    out[2] <- r.num; out[3] <- r.den; *nout <- 4; $ret ADV_OK;
+}
+
+$fn:"sal_together"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $if (na < 4 || ae_need(a.len, 4, out.len, 5) != 0) { $ret ADV_E_LENGTH; }
+    out[0] <- 0 - (a[0] * a[3] + a[2] * a[1]); out[1] <- a[0] + a[2];
+    out[2] <- a[1] * a[3]; out[3] <- 0 - (a[1] + a[3]); out[4] <- 1; *nout <- 5; $ret ADV_OK;
+}
+
+# quadratic roots A x^2 + B x + C : writes kind and the two rational roots at out[0..4]
+$fn:"sal_quad"(int64 qa, int64 qb, int64 qc, &[int64] out) -> int64 {
+    $var: int64 b2 <- 0; $var: int64 ac <- 0; $var: int64 d <- 0; $var: uint64 r <- 0; $var: Rat x1; $var: Rat x2; $var: int64 s <- 0;
+    $if (qa == 0) {
+        $if (qb == 0) { $ret ae_code(16051, 0); }
+        $if (rat_make(0 - qc, qb, &x1) != 0) { $ret ADV_E_OVERFLOW; }
+        out[0] <- 2; out[1] <- x1.num; out[2] <- x1.den; out[3] <- 0; out[4] <- 1; $ret ADV_OK;
+    }
+    $if (math_checked_mul_i64(qb, qb, &b2) != 0 || math_checked_mul_i64(qa, qc, &ac) != 0 || math_checked_mul_i64(4, ac, &ac) != 0) { $ret ADV_E_OVERFLOW; }
+    d <- b2 - ac;
+    out[0] <- 1; out[1] <- 0; out[2] <- 1; out[3] <- 0; out[4] <- 1;
+    $if (d < 0) { $ret ADV_OK; }
+    $if (math_isqrt_exact_u64(d as uint64, &r) != 0) { $ret ADV_OK; }
+    s <- r as int64;
+    $if (rat_make(0 - qb + s, 2 * qa, &x1) != 0 || rat_make(0 - qb - s, 2 * qa, &x2) != 0) { $ret ADV_E_OVERFLOW; }
+    out[0] <- 0; out[1] <- x1.num; out[2] <- x1.den; out[3] <- x2.num; out[4] <- x2.den; $ret ADV_OK;
+}
+
+$fn:"sal_factor"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $if (na < 3 || ae_need(a.len, 3, out.len, 5) != 0) { $ret ADV_E_LENGTH; }
+    $if (a[0] == 0) { $ret ae_code(16051, 1); }
+    *nout <- 5; $ret sal_quad(a[0], a[1], a[2], out);
+}
+$fn:"sal_solve"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $if (na < 3 || ae_need(a.len, 3, out.len, 5) != 0) { $ret ADV_E_LENGTH; }
+    *nout <- 5; $ret sal_quad(a[0], a[1], a[2], out);
+}
+
+$fn:"sal_expand"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: int64 k <- 0; $var: int64 j <- 0; $var: int64 i <- 0; $var: int64 p <- 0;
+    $if (na < 1) { $ret ADV_E_LENGTH; }
+    k <- a[0];
+    $if (k < 0 || k > 16 || na < 1 + k || ae_need(a.len, 1 + k, out.len, k + 1) != 0) { $ret ae_code(16051, 4); }
+    out[0] <- 1; i <- 1; $while (i <= k) { out[i] <- 0; i <- i + 1; }
+    j <- 0;
+    $while (j < k) {
+        i <- j + 1;
+        $while (i >= 0) {
+            p <- 0 - a[1 + j] * out[i];
+            $if (i > 0) { p <- p + out[i - 1]; }
+            out[i] <- p; i <- i - 1;
+        }
+        j <- j + 1;
+    }
+    *nout <- k + 1; $ret ADV_OK;
+}
+
+$fn:"sal_eigen"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $if (na < 4 || ae_need(a.len, 4, out.len, 5) != 0) { $ret ADV_E_LENGTH; }
+    *nout <- 5; $ret sal_quad(1, 0 - (a[0] + a[3]), a[0] * a[3] - a[1] * a[2], out);
+}
+
+$fn:"sal_matrix_identity"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: int64 det <- 0; $var: int64 tr <- 0; $var: int64 m00 <- 0; $var: int64 m01 <- 0; $var: int64 m10 <- 0; $var: int64 m11 <- 0;
+    $if (na < 4 || ae_need(a.len, 4, out.len, 3) != 0) { $ret ADV_E_LENGTH; }
+    det <- a[0] * a[3] - a[1] * a[2]; tr <- a[0] + a[3];
+    m00 <- a[0] * a[0] + a[1] * a[2] - tr * a[0] + det;
+    m01 <- a[0] * a[1] + a[1] * a[3] - tr * a[1];
+    m10 <- a[2] * a[0] + a[3] * a[2] - tr * a[2];
+    m11 <- a[2] * a[1] + a[3] * a[3] - tr * a[3] + det;
+    out[0] <- det; out[1] <- tr; out[2] <- 0; $if (m00 == 0 && m01 == 0 && m10 == 0 && m11 == 0) { out[2] <- 1; }
+    *nout <- 3; $ret ADV_OK;
+}

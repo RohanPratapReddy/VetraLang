@@ -1,0 +1,43 @@
+# transforms/methods.vtra : method table. trn_method_count() trn_method_name(m) trn_method_band(m) (0 exact, 1 fixed, 2 gated) trn_method_base(m); rule families: pair ids per transform are in rules.
+$import: $am::common::src::common;
+$fn:"trn_method_count"() -> int64 { $ret 12; }
+$fn:"trn_method_name"(int64 m) -> str {
+    $switch (m) {
+        $case 0: { $ret "fourier_rule"; }
+        $case 1: { $ret "inv_fourier_rule"; }
+        $case 2: { $ret "laplace_rule"; }
+        $case 3: { $ret "inv_laplace_rule"; }
+        $case 4: { $ret "z_rule"; }
+        $case 5: { $ret "inv_z_rule"; }
+        $case 6: { $ret "hankel_rule"; }
+        $case 7: { $ret "mellin_rule"; }
+        $case 8: { $ret "inv_mellin_rule"; }
+        $case 9: { $ret "fourier_numeric"; }
+        $case 10: { $ret "laplace_numeric_inversion"; }
+        $case 11: { $ret "hankel_numeric"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+$fn:"trn_method_band"(int64 m) -> int64 {
+    $if (m == 6) { $ret 1; }
+    $if (m >= 8) { $ret 2; }
+    $ret 0;
+}
+$fn:"trn_method_base"(int64 m) -> int64 {
+    $switch (m) {
+        $case 0: { $ret 16061; }
+        $case 1: { $ret 16061; }
+        $case 2: { $ret 16071; }
+        $case 3: { $ret 16071; }
+        $case 4: { $ret 16081; }
+        $case 5: { $ret 16081; }
+        $case 6: { $ret 16101; }
+        $case 7: { $ret 16091; }
+        $case 8: { $ret 16091; }
+        $case 9: { $ret 16061; }
+        $case 10: { $ret 16071; }
+        else: { $ret 16101; }
+    }
+    $ret 16061;
+}

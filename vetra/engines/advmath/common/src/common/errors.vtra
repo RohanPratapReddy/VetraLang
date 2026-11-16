@@ -1,0 +1,49 @@
+# common/errors.vtra : error ids of the engine blocks E16001..E16118 (base + kind), variant selectors and argument validation shared by the advmath engines.
+#   Block bases: integral 16001, limits 16011, residues 16021, series 16031, sequences 16041, partial fractions 16051, fourier 16061, laplace 16071, z 16081, mellin 16091, hankel 16101, functional approximation 16111.
+#   Kinds (offset in the block): 0 no result, 1 domain or divergent, 2 stamp failure, 3 budget, 4 argument, 5 text cap, 6 region cap, 7 deadline.
+#   Variants: 0 auto (exact, else gate), 1 exact only, 2 fixed point Q32.32, 3 float (gated). Bands of a method: 0 exact, 1 fixed point, 2 gated.
+$import: $sm::advmath_common::gate;
+$import: $sm::math::int_wide;
+
+$const: int64 AE_KIND_NO_RESULT <- 0;
+$const: int64 AE_KIND_DOMAIN <- 1;
+$const: int64 AE_KIND_STAMP <- 2;
+$const: int64 AE_KIND_BUDGET <- 3;
+$const: int64 AE_KIND_ARGUMENT <- 4;
+$const: int64 AE_KIND_TEXT <- 5;
+$const: int64 AE_KIND_REGION <- 6;
+$const: int64 AE_KIND_DEADLINE <- 7;
+$const: int64 AE_VAR_AUTO <- 0;
+$const: int64 AE_VAR_EXACT <- 1;
+$const: int64 AE_VAR_FIXED <- 2;
+$const: int64 AE_VAR_FLOAT <- 3;
+$const: int64 AE_BAND_EXACT <- 0;
+$const: int64 AE_BAND_FIXED <- 1;
+$const: int64 AE_BAND_GATED <- 2;
+
+$fn:"ae_code"(int64 base, int64 kind) -> int64 { $ret base + kind; }
+
+# ae_variant_status(variant, band) : 0 when the variant can run a method of the band, else the gate status (float variant, or a gated band) or the argument status (unknown variant).
+$fn:"ae_variant_status"(int64 variant, int64 band) -> int64 {
+    $if (variant < 0 || variant > 3) { $ret ADV_E_ARGUMENT; }
+    $if (band == 2 || variant == 3) { $ret ADV_E_GATE; }
+    $if (variant == 1 && band != 0) { $ret ADV_E_GATE; }
+    $if (variant == 2 && band == 0) { $ret ADV_E_ARGUMENT; }
+    $ret ADV_OK;
+}
+
+# ae_need(have, want_in, out_len, want_out) : length validation of an argument and an output slice.
+$fn:"ae_need"(int64 have, int64 want_in, int64 out_len, int64 want_out) -> int64 {
+    $if (have < want_in || out_len < want_out) { $ret ADV_E_LENGTH; }
+    $ret ADV_OK;
+}
+
+# ae_poly_eval(c, n, x, &out) : Horner evaluation of an integer polynomial (c[0] constant term), checked.
+$fn:"ae_poly_eval"(&[int64] c, int64 off, int64 n, int64 x, &int64 out) -> int64 {
+    $var: int64 i <- n - 1; $var: int64 s <- 0; $var: int64 p <- 0;
+    $while (i >= 0) {
+        $if (math_checked_mul_i64(s, x, &p) != 0 || math_checked_add_i64(p, c[off + i], &s) != 0) { $ret ADV_E_OVERFLOW; }
+        i <- i - 1;
+    }
+    *out <- s; $ret ADV_OK;
+}

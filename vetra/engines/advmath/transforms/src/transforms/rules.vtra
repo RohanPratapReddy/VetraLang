@@ -1,0 +1,85 @@
+# transforms/rules.vtra : catalog rules of the exponential-polynomial family, exact. Argument [pair, n, a] : pair 0 t^n e^(a t) (Laplace, Fourier use e^(-a t) with a > 0), n >= 0.
+#   Forward results [coef, a, order] meaning coef / (s - a)^order (Laplace, region Re s > a), coef / (a + j w)^order (Fourier, needs a > 0, else E16062 not integrable),
+#   coef / (1 - a z^-1)^order shape for z (pair 0 a^n u[n], order 1; pair 1 n a^n u[n] -> coef a z^-1, order 2 ; a = 0 is E16082).
+#   Inverse rules take [coef_num, coef_den, a, order] and give [num, den, power, a] : time function (num/den) t^power e^(a t) / power! absorbed; z gives [num, den, a, order].
+#   trn_mellin [s] -> Gamma(s) = (s - 1)! for integers 1 <= s <= 20 (strip Re s > 0, else E16092)
+#   trn_hankel [a_fx, k_fx] Hankel order zero of e^(-a r): a / (a^2 + k^2)^(3/2) in Q32.32
+$import: $am::common::src::common;
+$import: $sm::advmath_common::fixed;
+$import: $sm::advmath_common::rational;
+
+$fn:"trn_fact"(int64 n) -> int64 {
+    $var: int64 r <- 1; $var: int64 i <- 2;
+    $while (i <= n) { r <- r * i; i <- i + 1; }
+    $ret r;
+}
+
+$fn:"trn_laplace"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $if (na < 3 || ae_need(a.len, 3, out.len, 3) != 0) { $ret ADV_E_LENGTH; }
+    $if (a[0] != 0 || a[1] < 0 || a[1] > 20) { $ret ae_code(16071, 4); }
+    out[0] <- trn_fact(a[1]); out[1] <- a[2]; out[2] <- a[1] + 1; *nout <- 3; $ret ADV_OK;
+}
+
+$fn:"trn_inv_laplace"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: Rat r; $var: int64 f <- 0;
+    $if (na < 4 || ae_need(a.len, 4, out.len, 4) != 0) { $ret ADV_E_LENGTH; }
+    $if (a[3] < 1 || a[3] > 21 || a[1] == 0) { $ret ae_code(16071, 4); }
+    f <- trn_fact(a[3] - 1);
+    $if (rat_make(a[0], a[1] * f, &r) != 0) { $ret ADV_E_OVERFLOW; }
+    out[0] <- r.num; out[1] <- r.den; out[2] <- a[3] - 1; out[3] <- a[2]; *nout <- 4; $ret ADV_OK;
+}
+
+$fn:"trn_fourier"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $if (na < 3 || ae_need(a.len, 3, out.len, 3) != 0) { $ret ADV_E_LENGTH; }
+    $if (a[0] != 0 || a[1] < 0 || a[1] > 20) { $ret ae_code(16061, 4); }
+    $if (a[2] <= 0) { $ret ae_code(16061, 1); }
+    out[0] <- trn_fact(a[1]); out[1] <- a[2]; out[2] <- a[1] + 1; *nout <- 3; $ret ADV_OK;
+}
+
+$fn:"trn_inv_fourier"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $if (na < 4) { $ret ADV_E_LENGTH; }
+    $if (a[2] <= 0) { $ret ae_code(16061, 1); }
+    $ret trn_inv_laplace_core(a, out, nout, 0 - a[2]);
+}
+$fn:"trn_inv_laplace_core"(&[int64] a, &[int64] out, &int64 nout, int64 pole) -> int64 {
+    $var: Rat r; $var: int64 f <- 0;
+    $if (out.len < 4) { $ret ADV_E_LENGTH; }
+    $if (a[3] < 1 || a[3] > 21 || a[1] == 0) { $ret ae_code(16061, 4); }
+    f <- trn_fact(a[3] - 1);
+    $if (rat_make(a[0], a[1] * f, &r) != 0) { $ret ADV_E_OVERFLOW; }
+    out[0] <- r.num; out[1] <- r.den; out[2] <- a[3] - 1; out[3] <- pole; *nout <- 4; $ret ADV_OK;
+}
+
+$fn:"trn_z"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $if (na < 3 || ae_need(a.len, 3, out.len, 3) != 0) { $ret ADV_E_LENGTH; }
+    $if (a[0] < 0 || a[0] > 1) { $ret ae_code(16081, 4); }
+    $if (a[2] == 0) { $ret ae_code(16081, 1); }
+    out[0] <- 1; out[1] <- a[2]; out[2] <- 1; $if (a[0] == 1) { out[0] <- a[2]; out[2] <- 2; }
+    *nout <- 3; $ret ADV_OK;
+}
+
+# inverse z: [coef_num, coef_den, a, order] order 1 : a^n, order 2 : n a^n / a (needs a != 0)
+$fn:"trn_inv_z"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $if (na < 4 || ae_need(a.len, 4, out.len, 4) != 0) { $ret ADV_E_LENGTH; }
+    $if (a[2] == 0) { $ret ae_code(16081, 3); }
+    $if (a[3] < 1 || a[3] > 2 || a[1] == 0) { $ret ae_code(16081, 4); }
+    out[0] <- a[0]; out[1] <- a[1]; out[2] <- a[2]; out[3] <- a[3]; *nout <- 4; $ret ADV_OK;
+}
+
+$fn:"trn_mellin"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $if (na < 1 || ae_need(a.len, 1, out.len, 1) != 0) { $ret ADV_E_LENGTH; }
+    $if (a[0] < 1) { $ret ae_code(16091, 1); }
+    $if (a[0] > 20) { $ret ae_code(16091, 3); }
+    out[0] <- trn_fact(a[0] - 1); *nout <- 1; $ret ADV_OK;
+}
+
+$fn:"trn_hankel"(&[int64] a, int64 na, &[int64] out, &int64 nout) -> int64 {
+    $var: int64 d <- 0; $var: int64 r <- 0; $var: int64 c <- 0; $var: int64 q <- 0; $var: int64 st <- 0;
+    $if (na < 2 || ae_need(a.len, 2, out.len, 1) != 0) { $ret ADV_E_LENGTH; }
+    $if (a[0] <= 0) { $ret ae_code(16101, 1); }
+    d <- fx_mul(a[0], a[0]) + fx_mul(a[1], a[1]);
+    st <- fx_sqrt(d, &r); $if (st != 0) { $ret st; }
+    c <- fx_mul(d, r);
+    st <- fx_div(a[0], c, &q); $if (st != 0) { $ret st; }
+    out[0] <- q; *nout <- 1; $ret ADV_OK;
+}
