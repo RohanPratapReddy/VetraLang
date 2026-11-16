@@ -21,7 +21,7 @@ $enum: DcvbfError : u16 {
     ERR_DCV_NOT_RECOVERABLE        = 7680,   # no DCV bit, stripped, recovery policy 0, or tier not available
     ERR_DCV_MANIFEST_INVALID       = 7681,   # DCVM, DCVW or recovery section structure fails check 18
     ERR_DCV_UNSUPPORTED_VERSION    = 7682,   # dcv_major or suite_id not supported for back-conversion
-    ERR_DCV_UNSUPPORTED_FEATURE    = 7683,   # an unknown recovery_features bit (lowering is unaffected)
+    ERR_DCV_UNSUPPORTED_FEATURE    = 7683,   # an unknown recovery_features bit or an unknown VLZ dict_id (lowering is unaffected)
     ERR_DCV_NO_WRAP                = 7684,   # no wrap record opens with a key of the requester, or none was given at emission
     ERR_DCV_KEY_COMMIT_FAILED      = 7685,   # the unwrapped key does not match the committed key
     ERR_DCV_DECRYPT_FAILED         = 7686,   # AEAD or wrap failure (uniform, no oracle)
@@ -33,15 +33,15 @@ $enum: DcvbfError : u16 {
     ERR_DCV_AUDIT_FAILED           = 7692,   # the audit entry could not be written; recovery aborted
     ERR_DCV_STRIP_REFUSED          = 7693,   # strip-recovery input inconsistent or output hash differs from plain_core_hash
     ERR_DCV_EMIT_FAILED            = 7694,   # the writer could not produce the recovery sections (cause: inner error)
-    ERR_DCV_SOURCE_INVALID         = 7695,   # source tree or name not representable, or recovered tree malformed
+    ERR_DCV_SOURCE_INVALID         = 7695,   # source tree, name or text not representable, or recovered tables or text streams malformed
     ERR_DCV_FORMATTER_MISMATCH     = 7696,   # the formatter named by fmt_ident is not available
-    ERR_DCV_RESOURCE_LIMIT         = 7697,   # a limit of Section 7 of the manifest file or the ratio cap is exceeded
+    ERR_DCV_RESOURCE_LIMIT         = 7697,   # a limit of Section 7 of the manifest file or the ratio cap (also of a VLZ text stream) is exceeded
     ERR_DCV_SHARE_INSUFFICIENT     = 7698,   # fewer than threshold distinct approver shares
     ERR_DCV_INTERNAL               = 7699    # invariant violation inside the DCVBF layer
 }
 ```
 
-The enum is complete in its band (20 of 20).
+The enum is complete in its band (20 of 20). DCVBF 2.0 introduces **no new code**: the new failure causes of the VLZ text streams and the uid-keyed tables map onto the entries above (Section 2).
 
 # 2. Meaning and Typical Causes
 
@@ -52,6 +52,9 @@ The enum is complete in its band (20 of 20).
 | `ERR_DCV_RECOVERY_DENIED` | any `VcError` (`E7660..E7679`) or `SealError::ERR_SEAL_GRANT_REQUIRED` (`E7657`) |
 | `ERR_DCV_MANIFEST_INVALID`, `ERR_DCV_CORE_MISMATCH` | `ERR_INTERP_BYTECODE_VERIFY` (`E9467`) check `recovery`, `CompileError::ERR_COMP_IR_VERIFY_FAILED` (`E9221`) |
 | `ERR_DCV_KEY_COMMIT_FAILED` | none: a commitment failure has no lower-level error |
+| `ERR_DCV_UNSUPPORTED_FEATURE` | an unknown `recovery_features` bit; an unknown VLZ `dict_id` in `RTX1` or `RTX2` (decoding only, lowering is unaffected); `dict_id 2` without `RTX1` |
+| `ERR_DCV_RESOURCE_LIMIT` | the ratio `raw_len / enc_len` above 1024 or a size above `2^31 - 1` of a section or text stream; a count that exceeds the remaining bytes |
+| `ERR_DCV_SOURCE_INVALID` (after successful decryption and plaintext hash) | malformed VLZ text (distance beyond history, match beyond `raw_len`, more than 5 virtual bytes, `raw_len` different from the manifest, with `ERR_INTERP_BYTECODE_VERIFY` (`E9467`, check `container`, rule `V1.13`) as the cause); text segments that do not consume the decompressed stream exactly; a name outside `[A-Za-z0-9_]+`, starting with a digit or longer than 255 bytes; a NUL byte inside a source text at emission; `RNAM` rows not ascending by uid, `core_uid_count` different from the decoded core, a `uid_ref` out of range; an unknown node `kind` or attribute `vtype` |
 
 # 3. Rules
 

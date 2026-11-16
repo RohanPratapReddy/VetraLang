@@ -1036,7 +1036,7 @@ The classic third-party range `E20000`–`E59999` and the classic example range 
 | ACCEL | `E9500`–`E9599` | Accelerator target gates (NEFF/TPU/NPU) | targets, tensor-engine | E9501 | 3 | - | 9 |
 | ML | `E9600`–`E9699` | ML/DL runtime ($std::ml); block full | std-ml-library and ml-dl docs | - | 6 | - | 0 |
 | ENGSEC | `E9700`–`E9899` | Network, process & security engines | network-engine, process-and-hardware-control, security-and-cryptography | E9701 | 5 | `E9770` | 49 |
-| SYS | `E10000`–`E11999` | Systems, backend, devtools & non-std | std/systems, std/backend, std/devtools, non-std/* | - | 39 | `E10000` | 1144 |
+| SYS | `E10000`–`E11999` | Systems, backend, devtools & non-std | std/systems, std/backend, std/devtools, non-std/* | - | 40 | `E10000` | 1124 |
 | MATHSCI | `E12000`–`E12999` | Math, numerics, linear algebra, signals & science | std/math/*, std/science/* (`E12600`–`E12979` reserved for adv-math-calc tree containers) | - | 28 | `E12560` | 60 |
 | CORE | `E13000`–`E13999` | Core std runtime ($std::errors, io, mem) | std-errors-and-exceptions-library, std-exceptions-library, std-io-library, std-memory-ops-and-casting-library | - | 18 | `E13400` | 501 |
 | COREOVF | `E14000`–`E14999` | Core-std overflow (encoding, functools, typing, util, errors-lib, resilience, join, regex, stream, hash, concurrency, C-lib, hooks, mem-res, lint, profiling-inspection, testing-lib, debug-lib, highlight); `E14440`–`E14459` retired (ex-`GenericsError`) | std/core/* | - | 21 | `E14180` | 550 |
@@ -1494,6 +1494,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `SimdError` | `E10980..E10999` | absolute | 16 | `E10980`..`E10995` | 20 | [`std/systems/std-simd-library.md`](../std/systems/std-simd-library.md) |
 | `ProfilerError` | `E11000..E11005` | absolute | 6 | `E11000`..`E11005` | 6 | [`std/core/std-profiler-library.md`](../std/core/std-profiler-library.md) |
 | `GraphicsError` | `E11040..E11059` | absolute | 19 | `E11040`..`E11058` | 20 | [`std/graphics-flow/std-graphics-library.md`](../std/graphics-flow/std-graphics-library.md) |
+| `supervisor_sync_error` | `E11060..E11079` | absolute | 16 | `E11060`..`E11075` | 20 | [`std/systems/std-ring0-synchronizers-library.md`](../std/systems/std-ring0-synchronizers-library.md) |
 
 ### E12000-E12999 math, numerics, science
 

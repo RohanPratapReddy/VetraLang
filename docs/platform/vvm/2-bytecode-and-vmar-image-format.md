@@ -379,7 +379,7 @@ A program of several modules needs a *container of containers* and a module path
 
 The package manager of the language (`registrar.pkg.yml`, [`../conventions/modules-and-package-manager.md`](../../conventions/modules-and-package-manager.md)) defines source-level packages; mapping a package to one or more `.vmar` files is a VRE and VDK concern.
 
-**See also (VBF)**: a `.vmar` is a runnable, register-allocated image for one VVM, not a portable payload. The portable form that is lowered to native code on another OS or CPU, and from which a `.vmar` can be produced for the integer profile, is VBF: [`../vbf/2-relation-to-vir-vmar-and-conversions.md`](../vbf/2-relation-to-vir-vmar-and-conversions.md) (conversion table) and [`../vbf/3-container-header-and-section-table.md`](../vbf/3-container-header-and-section-table.md).
+**See also (VBF)**: a `.vmar` is a runnable, register-allocated image for one VVM, not a portable payload. The portable form that is lowered to native code on another OS or CPU, and from which a `.vmar` can be produced for the integer profile, is VBF: [`../vbf/2-relation-to-vir-vmar-and-conversions.md`](../vbf/2-relation-to-vir-vmar-and-conversions.md) (conversion table) and [`../vbf/3-container-header-and-section-table.md`](../vbf/3-container-header-and-section-table.md). VBF 2.0 is nameless (functions and globals are entity-table rows identified by uid, imports by the `core_hash` of the imported module and ordinals), so the `.vmar` `STRTAB` names of a lowered image come from the build's symbol table or from DCVBF, never from the VBF module; `call.imp` and `iaddr` no longer exist in VBF (an imported function is called with `call`, R14-VBF2-06).
 
 ---
 

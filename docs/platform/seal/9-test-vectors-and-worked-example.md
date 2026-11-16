@@ -3,7 +3,7 @@
 - **NOTE**: This file gives known-answer vectors for the primitives of suite 1 and one complete sealed container, byte by byte, from keys to the final file. An implementation (the std crypto library, the seal library, the VRE) must reproduce every value here exactly. The container is the one defined in [`3-container-format.md`](3-container-format.md); the cryptography is that of [`2-cryptographic-design.md`](2-cryptographic-design.md).
 - **NOTE (how the values were verified)**: the values were **computed**, not copied from memory. Tools used for the private verification (kept outside the repository): OpenSSL 3.5.5 (Ed25519 public key, the manifest signature, HKDF-SHA256 output, SHA-256 of the file) and a second independent cryptographic library (every value in this file, including X25519, XChaCha20-Poly1305, the container assembly and CRC-32C). Two values could be produced by only one of them and are marked: the RFC 8032 TEST 1 signature of the **empty** message (the OpenSSL command-line signer rejects an empty input) and every XChaCha20-Poly1305 output (OpenSSL has no XChaCha20; the construction `HChaCha20` plus ChaCha20-Poly1305 was checked against the published `draft-irtf-cfrg-xchacha` vectors, shown in Section 4).
 - **NOTE (inputs from RFC 8032)**: the two seeds below are the secret keys of **RFC 8032 Section 7.1 TEST 1 and TEST 2** (inputs); the public keys and signatures are computed outputs, and the computed TEST 1 and TEST 2 public keys and signatures agree with the published RFC 8032 values.
-- **NOTE (the payload)**: the payload of the worked example is the **real 297-byte VBF module `demo_sum`** of [`../vbf/18-worked-example.md`](../vbf/18-worked-example.md) (its bytes, `core_hash` and `full_hash` are defined by the VBF set and were recomputed here). Only the VBF **interface hash** in the manifest is a placeholder (SHA-256 of the empty string) until the VBF set fixes it (R8-VBF-19). The example demonstrates the container; the VBF format belongs to the VBF set.
+- **NOTE (the payload)**: the payload of the worked example is the **156-byte VBF 2.0 module `demo_sum`** of [`../vbf/18-worked-example.md`](../vbf/18-worked-example.md) (its bytes, `core_hash` and `full_hash` are defined by the VBF set, contract Section 12.2, and were recomputed here from the 156 bytes). The VBF **interface hash** in the manifest is the real value of the version 2 definition (R8-VBF-19 is closed, [`../vbf/10-integrity-hashes-and-seal-binding.md`](../vbf/10-integrity-hashes-and-seal-binding.md) Section 5), computed here from the exported uid and the structure of its type. The example demonstrates the container; the VBF format belongs to the VBF set. **Every value derived from the payload was recomputed for VBF 2.0** (the section ciphertext, `pt_sha256`, `ct_sha256`, the manifest, its hash, the signature, the key wrap, the section table, the file layout, the trailer and the file hash); the values that do not depend on the payload (keys, `container_id`, `K`, `section_key`, `key_commit`, `E`, the shared secret, `PRK`, the header and its CRC) are unchanged.
 - **NOTE (status)**: DESIGN; keys here are public test keys and must never be used for anything real. All numbers are hexadecimal bytes in transmission order unless stated.
 
 ## Table of Contents
@@ -84,22 +84,23 @@ Both rows confirm that the map and the clamping agree. A conforming implementati
 | content key `K` | `202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f` |
 | ephemeral secret `e` | `a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf` |
 | section nonce prefix | `909192939495969798999a9b9c9d9e9f` |
-| payload | the **real 297-byte VBF module `demo_sum`** of [`../vbf/18-worked-example.md`](../vbf/18-worked-example.md) Section 4 (a library with one exported function `sum_to`), file SHA-256 `4e0452df33e0ae4dd4f09c3e7031de37808d4c467acf7215994f1a1e6e481719`; its bytes are listed in that file, the first 16 are `89564246 0d0a1a0a 01000000 70000000` |
+| payload | the **156-byte VBF 2.0 module `demo_sum`** of [`../vbf/18-worked-example.md`](../vbf/18-worked-example.md) (a library with one exported function), file SHA-256 `80a892b952e73a15c2ade04813654db6958f3e8b4572e893e8ee5c2bca1b5a99`; its bytes are listed in that file, the first 16 are `89564246 0d0a1a0a 02000000 60000200` (magic, `major 2`, `minor 0`, `header_size 96`, `flags` `LIBRARY`) |
 | section | `section_id 1`, `kind 1` (`VBF_MODULE`), no target (`0xFFFF`), one segment |
-| segment size | `2^16`; the 297-byte module fits one segment |
-| compression | none: the module's six sections are stored uncompressed (flags 0), see [`2-cryptographic-design.md`](2-cryptographic-design.md) Section 5.4 |
+| segment size | `2^16`; the 156-byte module fits one segment |
+| compression | none: the module's five sections (`META`, `TYPS`, `ENTY`, `EXPT`, `FLOW`) are stored uncompressed (`comp` 0; the 25-byte `FLOW` would be 26 bytes with VLZ), see [`2-cryptographic-design.md`](2-cryptographic-design.md) Section 5.4 |
 | toolchain id (manifest tag `000d`) | `vetrac/0.1.0+demo` (a stand-in compiler build id: VBF carries no producer string) |
 
-VBF facts of the module (from the VBF worked example; verified there with independent tools, and **re-verified here** by recomputing the leaf, core and full hashes from the 297 bytes with the rules of [`../vbf/10-integrity-hashes-and-seal-binding.md`](../vbf/10-integrity-hashes-and-seal-binding.md) Section 2):
+VBF facts of the module (from the VBF worked example, COMPUTED there; **re-verified here** by recomputing the five leaf hashes, the core hash and the full hash from the 156 bytes with `printf`, `xxd` and `sha256sum` and the rules of [`../vbf/10-integrity-hashes-and-seal-binding.md`](../vbf/10-integrity-hashes-and-seal-binding.md) Section 2; they equal the values of the format contract):
 
 | VBF value | Result |
 | :--- | :--- |
-| `core_hash` | `bfff8e0c2ad144b4e38952188127a99aee3b3c697a6c47f86abe7c99a54d1588` |
-| `full_hash` | `818a01c1ef2f9ab4fbf424f1f03f4538a8ebee0b548f5c64e7e8d5be8d4a16a8` |
+| `core_hash` | `fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3` |
+| `full_hash` | `c1e03789c134cd7ae26b82292e5e237e8173e3208cde2bcbf9d66e2d30d5b5d4` |
 | `required_features` | `0` |
-| `ptr_width`, `endian` (in `META`) | `0` (erased) and `2` (not specialized) |
-| raw size | 297 |
-| interface hash | **placeholder**: SHA-256 of the empty string `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` until the VBF pending convention for the interface hash (R8-VBF-19) is fixed |
+| `ptr_width`, `endian` (in `META`: `ptr_width` byte `00`, endian bits 5 to 6 of `pof` `0x45`) | `0` (erased) and `2` (not specialized) |
+| raw size | 156 |
+| `typehash` of the exported type `fn(i32) -> i32` | SHA-256 of `0b 01 01 20 01 20` = `d3dd570d1e4381a8182726d39738ea3c790f41f915b3de4e6ca4fffd3c305a02` |
+| interface hash | SHA-256 of `"VBFifce" 00 \|\| 00 \|\| typehash` (one exported uid, entity kind `FUNC` 0) = `34290b25be8f02f977984f00529342680ebcf69c4bd95eb43b1c9a0d8adc8774` (computed here from the definition of Section 5 of the VBF integrity file; the VBF worked example must give the same value) |
 
 Derived values:
 
@@ -107,25 +108,21 @@ Derived values:
 | :--- | :--- | :--- |
 | `section_key` | `HKDF-SHA256(salt = container_id, ikm = K, info = "vetra-seal/v1/section" \|\| 0100 \|\| 0100, L = 32)` | `38ee299345bdcb57b772d3c65eac7cdc02108754814b1da36c33324d3cdba0d8` |
 | segment nonce (24 bytes) | `nonce_prefix \|\| u64le(0)` | `909192939495969798999a9b9c9d9e9f0000000000000000` |
-| segment AAD | `"vetra-seal/v1/seg\0" \|\| container_id \|\| 0100 \|\| 0000000000000000 \|\| 01 \|\| 2901000000000000` | `76657472612d7365616c2f76312f73656700000102030405060708090a0b0c0d0e0f01000000000000000000012901000000000000` |
-| section ciphertext (297 + 16 tag = 313 bytes) | XChaCha20-Poly1305 with the section key | listed below |
-| `pt_sha256` | SHA-256 of the 297 module bytes | `4e0452df33e0ae4dd4f09c3e7031de37808d4c467acf7215994f1a1e6e481719` |
-| `ct_sha256` | SHA-256 of the 313 stored bytes | `74ac56c525bdfed3ab4e2d3e144a26dad94505c1b0e7914ae8caa2d215df091c` |
+| segment AAD | `"vetra-seal/v1/seg\0" \|\| container_id \|\| 0100 \|\| 0000000000000000 \|\| 01 \|\| 9c00000000000000` | `76657472612d7365616c2f76312f73656700000102030405060708090a0b0c0d0e0f01000000000000000000019c00000000000000` |
+| section ciphertext (156 + 16 tag = 172 bytes) | XChaCha20-Poly1305 with the section key | listed below |
+| `pt_sha256` | SHA-256 of the 156 module bytes | `80a892b952e73a15c2ade04813654db6958f3e8b4572e893e8ee5c2bca1b5a99` |
+| `ct_sha256` | SHA-256 of the 172 stored bytes | `104e3b364a0ebf3aef31a3693609774c68fb5f61cbaf45989db472adcd20feff` |
 | `key_commit` | `HKDF-SHA256(salt = container_id, ikm = K, info = "vetra-seal/v1/commit", L = 32)` | `cc3dd6f928eeb967e6e61b6ad7e2feadce9dbf0f1ac896fed52496c8b5193b26` |
 
-Section ciphertext (313 bytes: 297 ciphertext bytes followed by the 16-byte tag):
+Section ciphertext (172 bytes: 156 ciphertext bytes followed by the 16-byte tag):
 
 ```text
-9e34ed3485ba0c5dcad3c6740f31281553466fe3372040575ac961de717bcf15
-e0659be4b39c8e55c0407e95b1f0f52a66bbacf20db0c24b8bd0a0ca6fe407b2
-c6d6cf3e61a8664ec02c57537e1ac91ab8969b6beedd4671eda31c5b03c44960
-6f53da6ed8857cf51baac16dbf30848a955169144f4187390b968864b4616011
-0fe24b9e7a53c2910054ea5b0a4e02f7fe60e0a2b148cfd508c15c00e5879619
-7cc3e44fe14e841a3361561089ec24b90d21248de66e3ffc798a7ec033573ce1
-bb6bc7661605382e055af6b07d8057a446b9b9663881fe9c19a5068a480a3c02
-7df2f38bf873dae148cb259d5fe4d796160257e8976e8812087705f5fb4e2905
-1fac17cdd927a4c72d20f6f8ee042684ac352e7f2f83e2c306ed83ab8ff39930
-736e488afc748ee2ba5ac8ad3de46696a859f39e1434194f43
+9e34ed3485ba0c5dc9d3c6741f312a1551466fe337204057c6c961de727bcf15
+374d07304fae601326f6c13b5b72eace19cd275a3a92807eacf70b89e5c82889
+6d88842e05d1bebca3cdd4bbbf6b70d0c2115cba923c2882bc9e9c7d679ea0d0
+89bb08d355c86c5d18adc16eb5309d8a94512c149f418538219d8964be606010
+0ce24a86ba53c3900c55ebb5054a02f3dd62e1615b49ced30dc05c041b828c48
+ae74ee23ae8cca2d73d90bd2
 ```
 
 The `ct_sha256` value appears in the manifest `sections` entry directly after `pt_sha256` and before the nonce prefix.
@@ -152,20 +149,20 @@ The manifest has 484 bytes: 15 TLV entries in ascending tag order.
 | `000c` | `key_commit` | 32 | `cc3dd6f9...3b26` (Section 5) |
 | `000d` | `toolchain_id` | 17 | `7665747261632f302e312e302b64656d6f` (`vetrac/0.1.0+demo`) |
 | `000f` | `targets` | 43 | count `0100`; entry: idx `0000`, os `01` (Windows), arch `01` (x86_64), kind `01` (PE), abi `01`, isa `0300`, reserved `0000`, cpu `0000000000000000`, triple length `16`, `x86_64-pc-windows-msvc` |
-| `0010` | `sections` | 106 | count `0100`; entry (104 bytes): `0100` id, `0100` kind, `ffff` target, `0000` flags, `2901000000000000` pt_len 297, `3901000000000000` ct_len 313, `pt_sha256`, `ct_sha256`, nonce prefix |
-| `0011` | `portable` | 118 | `0100` vbf_major, `0000` vbf_minor, `00000000` required features, `0100` section id, `01` payload kind (VBF), `00` ptr width (not specialized), `02` endian (not specialized), `01` flags (full hash present), `2901000000000000` raw size 297, `vbf_core_hash`, `vbf_full_hash`, `vbf_interface_hash` (placeholder) |
+| `0010` | `sections` | 106 | count `0100`; entry (104 bytes): `0100` id, `0100` kind, `ffff` target, `0000` flags, `9c00000000000000` pt_len 156, `ac00000000000000` ct_len 172, `pt_sha256`, `ct_sha256`, nonce prefix |
+| `0011` | `portable` | 118 | `0200` vbf_major (2), `0000` vbf_minor, `00000000` required features, `0100` section id, `01` payload kind (VBF), `00` ptr width (not specialized), `02` endian (not specialized), `01` flags (full hash present), `9c00000000000000` raw size 156, `vbf_core_hash`, `vbf_full_hash`, `vbf_interface_hash` (the real version 2 value) |
 
-In the `sections` entry the bytes are, in order: `pt_sha256` = `4e0452df...1719`, `ct_sha256` = `74ac56c5...091c`, nonce prefix `909192939495969798999a9b9c9d9e9f`. In the `portable` entry the two VBF hashes are the real `core_hash` `bfff8e0c...1588` and `full_hash` `818a01c1...16a8` of Section 5.
+In the `sections` entry the bytes are, in order: `pt_sha256` = `80a892b9...5a99`, `ct_sha256` = `104e3b36...feff`, nonce prefix `909192939495969798999a9b9c9d9e9f`. In the `portable` entry the two VBF hashes are the real `core_hash` `fe299cd4...68c3` and `full_hash` `c1e03789...b5d4` of Section 5, and the interface hash is `34290b25...8774`.
 
-The `portable` entry follows the manifest fields that the VBF set requires ([`../vbf/10-integrity-hashes-and-seal-binding.md`](../vbf/10-integrity-hashes-and-seal-binding.md) Section 4.1) with the final VBF encodings (`endian`: 0 little, 1 big, 2 not specialized). Only the interface hash is a placeholder (SHA-256 of the empty string).
+The `portable` entry follows the manifest fields that the VBF set requires ([`../vbf/10-integrity-hashes-and-seal-binding.md`](../vbf/10-integrity-hashes-and-seal-binding.md) Section 4.1) with the final VBF encodings (`endian`: 0 little, 1 big, 2 not specialized). The manifest length stays 484 bytes: only values changed, no field was added or removed.
 
 Full manifest bytes (484 bytes, continuous hex):
 
 ```text
-010010000000000102030405060708090a0b0c0d0e0f020002000000010003000200000001000400100000006f72672e6578616d706c652e64656d6f050005000000312e302e30060008000000010000000000000007000800000000d2496b000000000800080000000000000000000000090001000000020a000500000001010201010b0001000000100c0020000000cc3dd6f928eeb967e6e61b6ad7e2feadce9dbf0f1ac896fed52496c8b5193b260d00110000007665747261632f302e312e302b64656d6f0f002b0000000100000001010101030000000000000000000000167838365f36342d70632d77696e646f77732d6d73766310006a000000010001000100ffff0000290100000000000039010000000000004e0452df33e0ae4dd4f09c3e7031de37808d4c467acf7215994f1a1e6e48171974ac56c525bdfed3ab4e2d3e144a26dad94505c1b0e7914ae8caa2d215df091c909192939495969798999a9b9c9d9e9f11007600000001000000000000000100010002012901000000000000bfff8e0c2ad144b4e38952188127a99aee3b3c697a6c47f86abe7c99a54d1588818a01c1ef2f9ab4fbf424f1f03f4538a8ebee0b548f5c64e7e8d5be8d4a16a8e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+010010000000000102030405060708090a0b0c0d0e0f020002000000010003000200000001000400100000006f72672e6578616d706c652e64656d6f050005000000312e302e30060008000000010000000000000007000800000000d2496b000000000800080000000000000000000000090001000000020a000500000001010201010b0001000000100c0020000000cc3dd6f928eeb967e6e61b6ad7e2feadce9dbf0f1ac896fed52496c8b5193b260d00110000007665747261632f302e312e302b64656d6f0f002b0000000100000001010101030000000000000000000000167838365f36342d70632d77696e646f77732d6d73766310006a000000010001000100ffff00009c00000000000000ac0000000000000080a892b952e73a15c2ade04813654db6958f3e8b4572e893e8ee5c2bca1b5a99104e3b364a0ebf3aef31a3693609774c68fb5f61cbaf45989db472adcd20feff909192939495969798999a9b9c9d9e9f11007600000002000000000000000100010002019c00000000000000fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3c1e03789c134cd7ae26b82292e5e237e8173e3208cde2bcbf9d66e2d30d5b5d434290b25be8f02f977984f00529342680ebcf69c4bd95eb43b1c9a0d8adc8774
 ```
 
-`SHA-256(manifest)` = `cb57fe048dcaff340cc3786f48d8e997d0c830ff8643a5a65da1d32d8d4bced0`.
+`SHA-256(manifest)` = `ff7316b7447692a2697d92cb7b2ab8f96a24d2443922aa0c7798938a3a17a4c4` (the manifest bytes were rebuilt from the previous revision by changing only the values named above; its length is 484 bytes, and the hash was computed with `sha256sum` and with `openssl dgst` over the 484 bytes read back from the assembled file).
 
 ---
 
@@ -176,11 +173,11 @@ Full manifest bytes (484 bytes, continuous hex):
 ```text
 message   = "vetra-seal/v1/manifest\0" || manifest (484 bytes)           (507 bytes total)
 signature = Ed25519-Pure-Sign(P1 seed, message)
-          = d675e91bf552621edb95ffbee0d2325f73b62a663e06e4828854fd63ce962e51
-            88cca266ed116be5cf24033171fbb56a9830d0c0fb9c43bab211be6c5ab20b0f
+          = 8d468032888b2e8acf3bb6d7298404ba38fdb309f51a7676b28c27c98d3c3984
+            c8fb85e0b499aadba2f710e7d281af766db1617904d7611142c8ae4dcdd14709
 ```
 
-(Computed with OpenSSL and the second library; both give the same 64 bytes.)
+(Computed with OpenSSL (`pkeyutl -sign -rawin` from the seed wrapped in a PKCS#8 header) and verified with `pkeyutl -verify` against the public key of `P1` over the message read back from the assembled file. Ed25519 signatures are deterministic, so the 64 bytes are reproducible.)
 
 ## 7.2 Key wrap to `P2`
 
@@ -190,13 +187,13 @@ signature = Ed25519-Pure-Sign(P1 seed, message)
 | `E = X25519(e, 9)` | ephemeral public | `605a725d2a4adfeeb1a29e17edd621c1b7593ee8cdbc44ac6c4ab6e2f805d23c` |
 | `shared = X25519(e, R)` | | `d5fd28ee65c90cda7389c405e709ca8da30cfc830428055f31a6998b2820d046` |
 | HKDF salt | `E \|\| R` | `605a725d...d23c` followed by `25c704c5...8d47` |
-| HKDF info | `"vetra-seal/v1/wrap\0" \|\| 0100 \|\| container_id \|\| SHA-256(manifest)` | `76657472612d7365616c2f76312f77726170000100000102030405060708090a0b0c0d0e0fcb57fe048dcaff340cc3786f48d8e997d0c830ff8643a5a65da1d32d8d4bced0` |
+| HKDF info | `"vetra-seal/v1/wrap\0" \|\| 0100 \|\| container_id \|\| SHA-256(manifest)` | `76657472612d7365616c2f76312f77726170000100000102030405060708090a0b0c0d0e0fff7316b7447692a2697d92cb7b2ab8f96a24d2443922aa0c7798938a3a17a4c4` |
 | `PRK` | `HKDF-Extract(salt, shared)` | `dba0b1e9812b7496976ee1f472104eef5f87c9da024b8da922b24f61bfb8d3c0` |
-| `OKM` (56 bytes) | `HKDF-Expand(PRK, info, 56)` (OpenSSL agrees) | `6a444b0e0c554930fffb328444d31c10eb1a5cebbf0e57e7e4996a464e3b2e7f` then `d1e240c2ca58170e8598fcac584abb93a1a9b4d091d61013` |
-| `wrap_key` | `OKM[0..32]` | `6a444b0e0c554930fffb328444d31c10eb1a5cebbf0e57e7e4996a464e3b2e7f` |
-| `wrap_nonce` | `OKM[32..56]` | `d1e240c2ca58170e8598fcac584abb93a1a9b4d091d61013` |
+| `OKM` (56 bytes) | `HKDF-Expand(PRK, info, 56)` (OpenSSL agrees) | `f6672509716fec6a03d833c00b89c8f30c3a80132876175adc0794166d3611d9` then `f9fce05800104b64c41be8047bfb3e52ff8eff30c66299f7` |
+| `wrap_key` | `OKM[0..32]` | `f6672509716fec6a03d833c00b89c8f30c3a80132876175adc0794166d3611d9` |
+| `wrap_nonce` | `OKM[32..56]` | `f9fce05800104b64c41be8047bfb3e52ff8eff30c66299f7` |
 | wrap AAD | `"vetra-seal/v1/wrapaad\0" \|\| key_id(P2)` | text prefix then `ab70650468b2236b6b12b35d7a4e1905` |
-| `wrapped_key` (32 + 16) | XChaCha20-Poly1305 of `K` | `770a80d4e7eba97b2196338b16d97744f69ba4ad0912f54f2fcb3345aab60387d720e846194691a58949988959d02741` |
+| `wrapped_key` (32 + 16) | XChaCha20-Poly1305 of `K` | `b6a845b2ad038209c4343eba4e1db36723f72961002005515917d0128d969d7835a137dab831777043220c2e8bcd9ac6` |
 
 ## 7.3 Records
 
@@ -204,11 +201,11 @@ signature = Ed25519-Pure-Sign(P1 seed, message)
 | :--- | :--- |
 | signature record (112 bytes) | `7000` rec_len 112, `01` publisher, `01` Ed25519, `00000000`, public key `d75a9801...511a`, signature (Section 7.1), `0000` cert_len, six zero bytes |
 | wrap record (104 bytes) | `6800` rec_len 104, `01` wrap alg, `00` flags, `00000000`, `ab70650468b2236b6b12b35d7a4e1905`, `E`, `wrapped_key` |
-| section table entry (32 bytes) | `01000100ffff0000 8003000000000000 3901000000000000 0100000000000000` (id 1, kind 1, target none, flags 0, offset `0x380` = 896, stored length 313, segment count 1, reserved 0) |
+| section table entry (32 bytes) | `01000100ffff0000 8003000000000000 ac00000000000000 0100000000000000` (id 1, kind 1, target none, flags 0, offset `0x380` = 896, stored length 172, segment count 1, reserved 0) |
 
-Full signature record: `7000010100000000d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511ad675e91bf552621edb95ffbee0d2325f73b62a663e06e4828854fd63ce962e5188cca266ed116be5cf24033171fbb56a9830d0c0fb9c43bab211be6c5ab20b0f0000000000000000`
+Full signature record: `7000010100000000d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a8d468032888b2e8acf3bb6d7298404ba38fdb309f51a7676b28c27c98d3c3984c8fb85e0b499aadba2f710e7d281af766db1617904d7611142c8ae4dcdd147090000000000000000`
 
-Full wrap record: `6800010000000000ab70650468b2236b6b12b35d7a4e1905605a725d2a4adfeeb1a29e17edd621c1b7593ee8cdbc44ac6c4ab6e2f805d23c770a80d4e7eba97b2196338b16d97744f69ba4ad0912f54f2fcb3345aab60387d720e846194691a58949988959d02741`
+Full wrap record: `6800010000000000ab70650468b2236b6b12b35d7a4e1905605a725d2a4adfeeb1a29e17edd621c1b7593ee8cdbc44ac6c4ab6e2f805d23cb6a845b2ad038209c4343eba4e1db36723f72961002005515917d0128d969d7835a137dab831777043220c2e8bcd9ac6`
 
 ---
 
@@ -222,10 +219,10 @@ Full wrap record: `6800010000000000ab70650468b2236b6b12b35d7a4e1905605a725d2a4ad
 | Wrap table | 704 | 104 (+24 zero padding) | Section 7.3 |
 | Section table | 832 | 32 (+32 zero padding) | Section 7.3 |
 | **Metadata block ends** (`meta_len` = 896 = `0x380`) | 896 | | |
-| Section 1 (stored) | 896 | 313 | the ciphertext listed in Section 5 |
-| padding to 16 | 1209 | 7 | zero |
-| Trailer | 1216 | 32 | below |
-| **File length** | | 1248 | |
+| Section 1 (stored) | 896 | 172 | the ciphertext listed in Section 5 |
+| padding to 16 | 1068 | 4 | zero |
+| Trailer | 1072 | 32 | below |
+| **File length** | | 1104 | |
 
 Fixed header (64 bytes; the last four bytes are `hdr_crc32c`, the CRC-32C of the first 60 bytes):
 
@@ -240,13 +237,13 @@ Fixed header (64 bytes; the last four bytes are `hdr_crc32c`, the CRC-32C of the
 
 Continuous header hex: `565345414c0d0a1a01000000010001008003000040000000e40100004002000070000000c00200006800000040030000200000000100010001000000842ce6be`
 
-**Recovery-wrap field in this example (unchanged bytes).** The recovery-wrap records of [`3-container-format.md`](3-container-format.md) Section 6.1 use the two bytes at header offset 58, which are `0000` here (shown as `reserved` above), and flag bit 6 `RECOVERY_WRAPS` of `flags`. This container carries a plain VBF payload (`payload_kind` 1), so `rwrap_count` is 0 and bit 6 is clear (`flags` = `0100` in the header and in the manifest tag `0003`). **Nothing in this worked example changes**: the header bytes (bytes 58 and 59 stay `0000`), `hdr_crc32c` `0xbee62c84`, the 484-byte manifest and its SHA-256 `cb57fe04...bced0`, the signature, the wrap table, the section table, the metadata length 896, the 1248-byte file length and the file SHA-256 `e4d59c5e...4c59` are all as listed. Re-verified for this revision: the CRC-32C was recomputed over the 60 header bytes with an independent routine (`0xbee62c84`, stored little-endian `842ce6be`, bytes 58 and 59 equal `0000`) and the manifest SHA-256 and length were recomputed with OpenSSL from the continuous hex above. A DCVBF container with recovery-wrap records has its own vector: the 128-byte record of the tier 2 wrap is in [`../dcvbf/16-test-vectors-and-worked-example.md`](../dcvbf/16-test-vectors-and-worked-example.md) Section 7, and a container that carries it sets `rwrap_count` to the number of records and flag bit 6 in `flags` (`4100` in the header, which changes the manifest and every value derived from it, so that example is not part of this file).
+**Recovery-wrap field in this example (unchanged bytes).** The recovery-wrap records of [`3-container-format.md`](3-container-format.md) Section 6.1 use the two bytes at header offset 58, which are `0000` here (shown as `reserved` above), and flag bit 6 `RECOVERY_WRAPS` of `flags`. This container carries a plain VBF payload (`payload_kind` 1), so `rwrap_count` is 0 and bit 6 is clear (`flags` = `0100` in the header and in the manifest tag `0003`). **Nothing in this worked example changes**: the header bytes (bytes 58 and 59 stay `0000`), `hdr_crc32c` `0xbee62c84`, the 484-byte manifest and its SHA-256 `ff7316b7...a4c4`, the signature, the wrap table, the section table, the metadata length 896, the 1104-byte file length and the file SHA-256 `c41310fa...110d` are all as listed (the values of the previous revision, which carried the 297-byte first-draft module, are superseded). Re-verified for this revision: the CRC-32C was recomputed over the 60 header bytes with two independent routines (bitwise and table driven; `0xbee62c84`, stored little-endian `842ce6be`, bytes 58 and 59 equal `0000`) and the manifest SHA-256 and length were recomputed with OpenSSL from the continuous hex above. A DCVBF container with recovery-wrap records has its own vector: the 128-byte record of the tier 2 wrap is in [`../dcvbf/16-test-vectors-and-worked-example.md`](../dcvbf/16-test-vectors-and-worked-example.md) Section 7, and a container that carries it sets `rwrap_count` to the number of records and flag bit 6 in `flags` (`4100` in the header, which changes the manifest and every value derived from it, so that example is not part of this file).
 
-Trailer (32 bytes): `565345414c54524c0000000000000000c0040000000000001b30d0fd00000000` (`VSEALTRL`, container offset 0, container length 1216 = `0x4c0`, `trailer_crc32c` `0xfdd0301b`, reserved 0).
+Trailer (32 bytes): `565345414c54524c000000000000000030040000000000006001a75a00000000` (`VSEALTRL`, container offset 0, container length 1072 = `0x430`, `trailer_crc32c` `0x5aa70160` stored little-endian `6001a75a`, reserved 0; the CRC covers the first 24 bytes).
 
-**SHA-256 of the complete 1248-byte file**: `e4d59c5e069e238f3c5376534703a87b9f6583fe8e45183bd7feced835314c59` (OpenSSL and the second library agree).
+**SHA-256 of the complete 1104-byte file**: `c41310faf4b628fa41abc4403aa3dd2b7e030274a62afdcb0b2ad8c62029110d` (`sha256sum` and `openssl dgst` agree).
 
-**Which values were verified by two implementations**: the Ed25519 public key of `P1`; the manifest signature; the HKDF-SHA256 outputs (`OKM` of the wrap and the section key); every SHA-256 value (manifest, ciphertext, file, module); and the VBF `core_hash` and `full_hash` (recomputed from the 297 bytes with the VBF rules and compared with the VBF worked example). **Verified by the second library only** (OpenSSL has no XChaCha20 and its command-line signer cannot sign an empty message): X25519 values, the XChaCha20-Poly1305 outputs (section ciphertext, wrapped key), CRC-32C values, the TEST 1 empty-message signature, and the byte assembly of the container (offsets and lengths cross-checked by re-parsing the file and recomputing the hashes of each region with OpenSSL).
+**Which values were verified by which tool (revision for VBF 2.0).** Verified by OpenSSL 3.5.5 and `sha256sum`/`xxd`/`printf`: the five VBF leaf hashes, `core_hash`, `full_hash`, the `typehash` and the interface hash (shell recomputation from the 156 bytes); the file SHA-256 of the module, `pt_sha256`, `ct_sha256`, the manifest SHA-256 (also over the 484 bytes read back from the assembled file), the SHA-256 of the whole file; the Ed25519 manifest signature (signed with `pkeyutl -sign -rawin`, verified with `pkeyutl -verify` over the message read back from the file); `section_key` and the 56-byte `OKM` of the wrap (`openssl kdf HKDF`), `PRK` (HMAC-SHA256), and the X25519 shared secret (`pkeyutl -derive`). **Produced by the second library only** (a private script on the Python `cryptography` package, with a private HChaCha20; OpenSSL has no XChaCha20): the section ciphertext (172 bytes) and the `wrapped_key`, and the CRC-32C values (computed by two independent routines inside that script, bitwise and table driven, which also reproduce the previous revision's header CRC `0xbee62c84`, trailer CRC `0xfdd0301b` and check value `0xe3069283`). Before computing the new values the script was **self-tested against the previous revision**: it decrypted the previous 313-byte ciphertext to the 297-byte module (`pt_sha256` `4e0452df...1719`) and re-encrypted it to identical bytes, and it reproduced the previous `OKM` and `wrapped_key` from the previous manifest hash. The byte assembly of the container (offsets, lengths, padding) was cross-checked by reading the regions back from the assembled file with `dd` and hashing them with OpenSSL. The RFC 8032 and X25519 conversion vectors of Sections 2 and 3 and the AEAD known answers of Section 4 do not depend on the payload and are unchanged from the previous revision (their tool attribution is as stated in the notes at the top of this file).
 
 ---
 
@@ -261,11 +258,11 @@ Trailer (32 bytes): `565345414c54524c0000000000000000c0040000000000001b30d0fd000
 | V5 | `Ed25519-Strict-Verify(P1, signature, "vetra-seal/v1/manifest\0" || manifest)` | pass |
 | V6 | `P1` in the trust store with scope `seal-sign` | assumed trusted |
 | V7 and V8 | not revoked; counter 1 not below the stored mark | pass |
-| V10 | `SHA-256(section bytes)` equals `ct_sha256` `74ac56c5...091c` | pass |
+| V10 | `SHA-256(section bytes)` equals `ct_sha256` `104e3b36...feff` | pass |
 | V11 | wrap with `recipient_key_id = ab706504...1905` found: the key of `P2` | pass |
 | V12 | `shared = X25519(clamp(SHA-512(P2 seed)[0..32]), E)` equals Section 7.2; `OKM` as above; the AEAD opens `wrapped_key` to `K`; `key_commit` recomputed equals the signed value | pass |
-| V13 | segment 0 opens with the section key and the AAD of Section 5; plaintext is the 297-byte `demo_sum` module; `SHA-256` equals `pt_sha256` `4e0452df...1719` | pass |
-| V14 | recomputed `core_hash` `bfff8e0c...1588` equals the manifest `vbf_core_hash` equals the module header value; recomputed `full_hash` `818a01c1...16a8` equals the manifest value (flag bit 0 set); then the VBF verifier at the safe level on the module | pass (the hash recomputation was performed for this file) |
+| V13 | segment 0 opens with the section key and the AAD of Section 5; plaintext is the 156-byte `demo_sum` module; `SHA-256` equals `pt_sha256` `80a892b9...5a99` | pass |
+| V14 | recomputed `core_hash` `fe299cd4...68c3` equals the manifest `vbf_core_hash` equals the module header value; recomputed `full_hash` `c1e03789...b5d4` equals the manifest value (flag bit 0 set); then the VBF verifier at the safe level on the module | pass (the hash recomputation was performed for this file) |
 
 ---
 

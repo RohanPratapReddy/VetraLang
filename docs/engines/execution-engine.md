@@ -3,6 +3,7 @@
 - **NOTE**: This specification defines the complete end-to-end architecture, runtime subsystems, execution models, and hardware orchestration layer of the native **Execution Engine**.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 executor/scheduler `__xxx__` controls (`__exec_*__`, `__tc_*__`, `__hw_*__`, `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+- **NOTE (see also, ring-0 synchronizers)**: the primitives behind the synchronous gates of Section 17.1 (atomic `__pipeline__` slot commit, SPSC ring append, TLB/page-table commit, dependency-counter joins, steal commit for `__exec_steal__`, `__tc_rings__` rings) are specified, with progress guarantees and bounded retry rules, in [`../std/systems/std-ring0-synchronizers-library.md`](../std/systems/std-ring0-synchronizers-library.md) (`$std::systems::supervisor_sync`, dunder map in its Section 13).
 
 ---
 

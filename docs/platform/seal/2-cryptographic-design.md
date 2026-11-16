@@ -180,16 +180,16 @@ The std `StreamSealer` and `StreamOpener` (`StreamAlg::XChaCha20Poly1305Stream`)
 Ciphertext is incompressible, so any compression happens **before** encryption, never after. The order for a VBF payload is
 
 ```text
-canonical VBF module  ->  per-section compression (zstd, as the VBF section flags define)  ->  stored module file
+canonical VBF module  ->  per-section compression (VLZ with the reference encoder, as the VBF section flags define)  ->  stored module file
                       ->  segmenting  ->  AEAD (this section)  ->  ciphertext in the container
 ```
 
 | Rule | Statement |
 | :--- | :--- |
-| who compresses | the VBF producer, inside the module: each VBF section may carry `compression = 1` (zstd) and the required feature bit `ZSTD` ([`../vbf/3-container-header-and-section-table.md`](../vbf/3-container-header-and-section-table.md) Section 7); the seal layer does not recompress the module |
+| who compresses | the VBF producer, inside the module: each VBF section may carry `comp = 2` (VLZ, required feature bit `VLZ`) or the older `comp = 1` (zstd, feature bit `ZSTD`) ([`../vbf/3-container-header-and-section-table.md`](../vbf/3-container-header-and-section-table.md) Section 7; the codec is [`../vbf/11-compression-and-size-analysis.md`](../vbf/11-compression-and-size-analysis.md) Section 9); the seal layer does not recompress the module |
 | what the seal hashes | `pt_sha256` and `vbf_raw_size` cover the **stored** module bytes (as sealed); `vbf_core_hash` and `vbf_full_hash` are computed over the **raw** decompressed payloads by the VBF rules, so identity does not depend on whether sections are compressed |
 | other sections | machine slices, source bundles and resources may be compressed by their producer with a pinned encoder before sealing; the container records no compression state for them (the format of the plaintext is the producer's), so a consumer decompresses after decryption and after the hash checks |
-| determinism | a compressed stored form is byte-reproducible only with a **pinned encoder** (zstd frame, no dictionary, content size present, checksum off, fixed level and encoder version, [`../vbf/9-canonical-form-and-determinism.md`](../vbf/9-canonical-form-and-determinism.md)); the encoder version and level belong in `toolchain_id` or `build_flags_sha256`; module **identity** stays reproducible regardless; sealed output is reproducible only with `--seal-deterministic` and a pinned encoder |
+| determinism | the VLZ **reference encoder** is normative and fixes the stored bytes of a section byte for byte (greedy parse, canonical range-coder finish, [`../vbf/11-compression-and-size-analysis.md`](../vbf/11-compression-and-size-analysis.md) Section 9.7), so the plaintext frame bytes are reproducible and **no pinned third-party encoder library is needed**; a producer that uses another encoder (or the older zstd method, which still needs a pinned frame: no dictionary, content size present, checksum off, fixed level and encoder version) gives up byte reproducibility of the stored form and records the encoder in `toolchain_id` or `build_flags_sha256`; module **identity** stays reproducible regardless; sealed output is reproducible only with `--seal-deterministic` and the reference encoder (or a pinned encoder) |
 | decompression bombs | the decompression ratio cap of VBF (1024) and the size limit `vbf_raw_size` are enforced **after** decryption and before allocation of the raw size; an authenticated container can still carry a hostile module, so the cap is mandatory |
 | length leakage | ciphertext length reveals the compressed size of each section; this is accepted (no attacker-controlled plaintext is mixed with secrets, so compression-oracle attacks do not apply) |
 | padding | none; segment sizes are public |

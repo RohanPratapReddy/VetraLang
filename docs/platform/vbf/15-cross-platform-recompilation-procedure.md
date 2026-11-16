@@ -40,7 +40,7 @@ The VRE is defined as the VVM plus libraries and configuration, and **no compile
 
 | Component | Needed | Source |
 | :--- | :-: | :--- |
-| VBF reader and verifier | yes | this set |
+| VBF reader and verifier, including the **VLZ decoder** (section compression method 2, [`11-compression-and-size-analysis.md`](11-compression-and-size-analysis.md) Section 9) and the `IMPI` resolver (import entries to imported entities by `core_hash`, in the module store) | yes | this set |
 | VIR to LIR construction, instruction selection, register allocation, emission for the **local** target | yes | compilation engine phases 9 and 10 |
 | object assembler | yes | same |
 | linker (`vlink`) and the local standard library objects or `.vlib` files | yes | compilation engine Section 9.4, [`../vre/4-standard-library-as-shipped.md`](../vre/4-standard-library-as-shipped.md) |
@@ -57,11 +57,11 @@ This is a **conflict** with the VRE document set's statement that the VRE contai
 | :-: | :--- | :--- | :--- |
 | 1 | **seal verification**: verify the manifest signature against the trust store; check policy (toggles, target class, `release_counter`) | trusted manifest | reject; nothing decrypted |
 | 2 | **decrypt**: unwrap the content key, decrypt the portable payload into protected memory (AEAD authenticates) | plaintext VBF bytes in the protected region | reject; erase buffers |
-| 3 | **container verification** (VBF check 1): magic, version, features, section table, leaf hashes, `core_hash`, `full_hash`; compare with the manifest values | three-way agreement ([`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) Section 4.2) | reject with `ERR_INTERP_BYTECODE_VERIFY` (`container`) |
-| 4 | **policy against module facts**: `required_features` supported by the local lowering; `META.ptr_width` and `endian` compatible with the target; `TREQ` requirements satisfied; the module's `profile` allowed; limits | accept | refuse with `ERR_COMP_UNSUPPORTED_TARGET` before parsing bodies |
-| 5 | **VBF verify** (safe level, checks 2 to 16): structure, names, types, constants, declarations, targets, operations, control flow, SSA, typing, effects, exceptions, natives, limits | verified module | reject with `ERR_INTERP_BYTECODE_VERIFY` and the payload of [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) Section 6 |
+| 3 | **container verification** (VBF check 1): magic, `major` 2, the 96-byte header, features, the variable section table (`96 + table_length + sum(stored) == file_size`), **VLZ decode** of every compressed section under the ratio cap, leaf hashes of the raw payloads, `core_hash` (which includes the import closure through `IMPI`), `full_hash`; compare with the manifest values | three-way agreement ([`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) Section 4.2) | reject with `ERR_INTERP_BYTECODE_VERIFY` (`container`) |
+| 4 | **policy against module facts**: `required_features` supported by the local lowering (including `GRAPH`, `VLZ` and `UID64`); `META.ptr_width` and the endian bits of `META.pof` compatible with the target; `TREQ` requirements satisfied; the module's `profile` allowed; limits | accept | refuse with `ERR_COMP_UNSUPPORTED_TARGET` before parsing bodies |
+| 5 | **VBF verify** (safe level, checks 2 to 16): structure, `ident` (the import identity table and the uid numbering, check 4; the part that needs the imported modules, `V4.05`, runs here against the local module store), types, constants, declarations (`ENTY`, `EXPT`, `GRPH`), targets, operations, control flow, SSA, typing, effects, exceptions, natives, limits | verified module | reject with `ERR_INTERP_BYTECODE_VERIFY` and the payload of [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) Section 6 |
 | 6 | **lower**: VBF to VIR, variant selection, layout folding, LIR, machine IR, object bytes ([`14-lowering-to-backends.md`](14-lowering-to-backends.md)) | object files for the module | `ERR_COMP_UNSUPPORTED_TARGET`, `ERR_COMP_IR_VERIFY_FAILED` (an ICE: reproducer written into a protected location, never the plaintext module) |
-| 7 | **assemble and link**: resolve imports against the local libraries; check `PINNED` imports; link into the executable or shared object for the OS container; apply OS-required signing (Mach-O) | executable in a staging directory | `ERR_COMP_LINK_UNDEFINED_SYMBOL`, `ERR_COMP_LINK_DUPLICATE_SYMBOL`, `ERR_COMP_RELOC_OVERFLOW` |
+| 7 | **assemble and link**: resolve imports against the local libraries by the `core_hash` identity of each `IMPI` entry (a missing or different module is `ERR_COMP_LINK_UNDEFINED_SYMBOL`; there is no separate `PINNED` flag); link into the executable or shared object for the OS container; apply OS-required signing (Mach-O) | executable in a staging directory | `ERR_COMP_LINK_UNDEFINED_SYMBOL`, `ERR_COMP_LINK_DUPLICATE_SYMBOL`, `ERR_COMP_RELOC_OVERFLOW` |
 | 8 | **verify against the manifest**: exports of the result equal the manifest's promised interface (`vbf_interface_hash`); the result's provenance record names the `core_hash` and the lowering configuration | match | reject; discard staging |
 | 9 | **atomic install**: write the executable and provenance record to staging, then rename into place in one step; update the cache index | installed | roll back; previous state untouched |
 | 10 | **erase**: clear the plaintext VBF and intermediate objects from protected memory; keep only the installed result and the cache entry (no plaintext VBF is stored unless the policy explicitly asks) | | |
@@ -106,11 +106,11 @@ The lowered binary cannot equal the vendor's machine slice (a different target),
 | Check | Compared |
 | :--- | :--- |
 | identity | the VBF `core_hash` the result was lowered from equals `vbf_core_hash` of the signed manifest |
-| interface | the result's exports (names and structural types) hash to `vbf_interface_hash` |
+| interface | the exported uids of the result and the structural types of those entities hash to `vbf_interface_hash` (uid-ordered; **no names are compared**: the module holds none) |
 | target | the result's triple is the local target |
 | completeness | every export of the VBF module is present; no extra exported symbol |
 
-The **provenance record** stored with the installed result (a small sidecar or a custom section of the executable) contains: `core_hash`, `full_hash` (if present), VBF major and minor, target triple and CPU baseline, lowering build id, pass bit vector, linked library identities (module name, version, `core_hash` of each), manifest identity (signature key id, release counter). It contains no timestamp and no path (determinism). With it, a later rematerialization with the same configuration can be recognized as a cache hit, and the result can be re-verified by rebuilding (`vbf lower --verify-reproducible`, [`19-tooling-and-cli-commands.md`](19-tooling-and-cli-commands.md)).
+The **provenance record** stored with the installed result (a small sidecar or a custom section of the executable) contains: `core_hash`, `full_hash` (if present), VBF major and minor, target triple and CPU baseline, lowering build id, pass bit vector, linked library identities (the `core_hash` of each `IMPI` entry and its library version from `META`; a module has no name), manifest identity (signature key id, release counter). It contains no timestamp and no path (determinism). With it, a later rematerialization with the same configuration can be recognized as a cache hit, and the result can be re-verified by rebuilding (`vbf lower --verify-reproducible`, [`19-tooling-and-cli-commands.md`](19-tooling-and-cli-commands.md)).
 
 # 7. Atomic Install and Caching
 
@@ -125,7 +125,7 @@ The **provenance record** stored with the installed result (a small sidecar or a
 
 # 8. Concurrency and Resources
 
-Functions are independent after verification (the `body_size` field allows parallel parsing), so lowering parallelizes per function with deterministic commit order ([`14-lowering-to-backends.md`](14-lowering-to-backends.md) Section 8). Memory is bounded by the module size times a small factor plus per-function tables; the VRE enforces its configured limits ([`../vre/6-memory-limits-security-policy-and-diagnostics.md`](../vre/6-memory-limits-security-policy-and-diagnostics.md)). The procedure never blocks the rest of the VRE: it runs in the seal agent's worker and reports through the asynchronous interface.
+Functions are independent after verification (the `body_size` prefix of each body in `FLOW` allows parallel parsing; the entity table is parsed first so every callee type is known), so lowering parallelizes per function with deterministic commit order ([`14-lowering-to-backends.md`](14-lowering-to-backends.md) Section 8). Memory is bounded by the module size times a small factor plus per-function tables; the VRE enforces its configured limits ([`../vre/6-memory-limits-security-policy-and-diagnostics.md`](../vre/6-memory-limits-security-policy-and-diagnostics.md)). The procedure never blocks the rest of the VRE: it runs in the seal agent's worker and reports through the asynchronous interface.
 
 # 9. Worked Walk-Through
 
@@ -135,9 +135,9 @@ A Linux x86-64 vendor ships `app.sealed` with a Linux x86-64 slice and a VBF pay
 | :-: | :--- |
 | 1 | the VRE finds no `aarch64-apple-darwin` slice and policy allows rematerialization |
 | 2 | manifest signature verified against the trust store; content key unwrapped; payload decrypted |
-| 3 | the VBF header checks and three-way hash agreement pass |
+| 3 | the 96-byte header, the section table, the VLZ decode of the compressed `FLOW` and the three-way hash agreement pass |
 | 4 | features supported; no `SPEC`; `TREQ` has a variant set with an `aarch64` alternative and a `true` default, so the target is covered |
-| 5 | verify passes |
+| 5 | verify passes (the `IMPI` entry for `$std` is resolved by `core_hash` in the local module store) |
 | 6 | variants selected for `aarch64`/`darwin`; `layout.*` folded with 8-byte pointers and 16 KiB pages; AArch64 object emitted |
 | 7 | linked against the local `$std` objects; Mach-O ad-hoc signature applied by the linker |
 | 8 | export interface hash matches the manifest |

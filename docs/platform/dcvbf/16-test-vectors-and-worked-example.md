@@ -1,30 +1,30 @@
 # DCVBF: TEST VECTORS AND A COMPLETE WORKED EXAMPLE
 
-- **NOTE**: One complete DCVBF module, byte by byte, from source to the final file: the core is the **real, verified VBF module of the VBF worked example** ([`../vbf/18-worked-example.md`](../vbf/18-worked-example.md), `demo_sum`, 297 bytes), extended with five recovery sections for its source. An implementation must reproduce every value here exactly. The certificate side of the example (VC bytes, signatures, chain, CSR, revocation list) is in [`../seal/20-vc-test-vectors-and-worked-example.md`](../seal/20-vc-test-vectors-and-worked-example.md); the same keys are used.
-- **NOTE (how the values were verified)**: all values were **computed** by private scripts kept outside the repository (never in the repo). Implementation A: a Python script with the `cryptography` package (Ed25519, X25519, ChaCha20-Poly1305 primitives) plus a hand-written HKDF and a hand-written HChaCha20 for XChaCha20-Poly1305 (checked against the `draft-irtf-cfrg-xchacha` Appendix A.3.1 vector, which it reproduces). Implementation B: a Go program using the Go standard library (`crypto/ed25519`, `crypto/ecdh`, `crypto/hkdf`, `crypto/sha256`) and `golang.org/x/crypto/chacha20poly1305` (`NewX`). Implementation C (partial): the OpenSSL 3.5.5 command line (`pkeyutl` Ed25519 sign and X25519 derive, `kdf` HKDF, `sha256sum`). The Python package links OpenSSL, so A and C are not fully independent of each other; **B is independent of both**. Agreement is marked per row in Section 11.
-- **NOTE (what is placeholder)**: the **canonical formatter** used for the level 1 and 2 data is a **stand-in** (`example-fmt/0`): it differs from the original only in writing `$fn: "sum_to"` with a space after the colon. It is **not** the behaviour of `vetra fmt` (R10-DCV-02). The **source tree node kinds** of `RAST` use the test schema `0x7F` (R10-DCV-01) and are not normative. The keys are public test keys (RFC 8032 Section 7.1 TEST 1, TEST 2, TEST 3 secret keys) and must never be used for anything real. All numbers are hexadecimal bytes in transmission order unless stated.
+- **NOTE**: One module, byte by byte, from source to recovered source. The core is the **real 156-byte VBF 2.0 module** `demo_sum` of the VBF worked example ([`../vbf/18-worked-example.md`](../vbf/18-worked-example.md)); the recovery sections are the **real artifacts of the prototype toolchain** `tools_v2` (results file `.dmp/.oth/round4/v2/results.md`; files `demo_sum.dcv.vbf`, `demo_sum.canonical.vtra`, `demo_sum.T1.txt`, `demo_sum.T2.txt`, `dict1.bin`): `RSRC`, `RMAP`, `RNAM`, `RTRV`, `RLIT`, `RAST`, `RIMP` and the two VLZ text streams `RTX1` and `RTX2`, built from the real source and the real module. The real module `convert.vtra` (22 functions) supplies the **measured sizes** of the same sections (Section 7).
+- **NOTE (scope of the prototype)**: the prototype builds the recovery **plaintext layer** only. The encryption layer (`DCVM`, `DCVW`, AEAD wraps, tiers, key commitments) is **not built**: the sections are written in the clear, `RRES` is omitted (no residue), and the file has no `DCVM`, so it is **not a conforming DCVBF module** (check 18 would refuse it, test N14 of [`15-conformance-tests.md`](15-conformance-tests.md)); it shows the layer that the encryption wraps. The plaintext sizes are the sizes the encryption layer needs (add 16 bytes per segment for the AEAD tag, [`7-recovery-encryption-and-key-wrapping.md`](7-recovery-encryption-and-key-wrapping.md)). The byte vectors of the first-draft example (keys, nonces, ciphertexts, `DCVM`, wraps for the 297-byte module) are **withdrawn**: they were computed over the removed core and over name pools that no longer exist, and they are recomputed when the encryption layer is built (Section 11).
+- **NOTE (labels)**: **COMPUTED** is a byte string produced by the prototype from the specification; **MEASURED** is a size measured by the prototype on the real module; **CONTRACT** is a value of the format contract that the prototype reproduced. All numbers are hexadecimal bytes in transmission order unless stated. The formatter used for levels 1 and 2 is the stand-in `proto-fmt/1` (it prints what the tree says), **not** `vetra fmt` (**PENDING CONVENTION (R14-DCV2-04)**); the `RAST` node kinds are the 16-bit codes of the owner's code tables with `ast_schema` `0x7F` (test schema, **PENDING CONVENTION (R14-DCV2-01)**).
 - **NOTE (status)**: DESIGN.
 
 ## Table of Contents
 
-1. [Inputs: Source and Core](#1-inputs-source-and-core)
-2. [Keys](#2-keys)
-3. [Recovery Plaintexts](#3-recovery-plaintexts)
-4. [Recovery Key Material](#4-recovery-key-material)
-5. [Encrypted Sections](#5-encrypted-sections)
-6. [`DCVM`](#6-dcvm)
-7. [`DCVW` and the Wraps](#7-dcvw-and-the-wraps)
-8. [The Assembled Module](#8-the-assembled-module)
-9. [Seal Binding Values](#9-seal-binding-values)
-10. [Walk-Throughs](#10-walk-throughs)
-11. [Verification Status](#11-verification-status)
+1. [Inputs: Source, Core and Canonical Text](#1-inputs-source-core-and-canonical-text)
+2. [Keys and Test Constants](#2-keys-and-test-constants)
+3. [The uid Space of the Example](#3-the-uid-space-of-the-example)
+4. [The Recovery Sections Byte by Byte](#4-the-recovery-sections-byte-by-byte)
+5. [The Text Streams and the Names-Only Vectors](#5-the-text-streams-and-the-names-only-vectors)
+6. [The Prototype File](#6-the-prototype-file)
+7. [Measured Sizes for `convert.vtra`](#7-measured-sizes-for-convertvtra)
+8. [Strip-Recovery](#8-strip-recovery)
+9. [Back-Conversion and Fidelity](#9-back-conversion-and-fidelity)
+10. [Negative Tests of the Prototype](#10-negative-tests-of-the-prototype)
+11. [The Encryption Layer and Verification Status](#11-the-encryption-layer-and-verification-status)
 12. [Cross-Links](#12-cross-links)
 
 ---
 
-# 1. Inputs: Source and Core
+# 1. Inputs: Source, Core and Canonical Text
 
-The source file `demo/sum.vtra` (logical name), 201 bytes, LF line endings, final newline, exactly the source of [`../vbf/18-worked-example.md`](../vbf/18-worked-example.md) Section 1:
+The source file (logical name `demo_sum.vtra`), 201 bytes, LF line endings, final newline, the source of [`../vbf/18-worked-example.md`](../vbf/18-worked-example.md) Section 1:
 
 ```vetra
 $module: demo_sum;
@@ -42,23 +42,37 @@ $fn:"sum_to"(i32 n) -> i32 {
 $export: { $fn: { sum_to } }
 ```
 
+The core is the plain module of 156 bytes (five sections `META`, `TYPS`, `ENTY`, `EXPT`, `FLOW`; no name anywhere). The canonical text that the formatter prints from the recovered tree is `demo_sum.canonical.vtra` (210 bytes): the formatter normalizes the alias spellings `i32` to `int32` and `while` to `$while`:
+
+```vetra
+$module: demo_sum;
+
+$fn:"sum_to"(int32 n) -> int32 {
+    $var: int32 acc <- 0;
+    $var: int32 i <- 0;
+    $while (i < n) {
+        acc += i;
+        i += 1;
+    }
+    $ret acc;
+}
+
+$export: { $fn: { sum_to } }
+```
+
 | Quantity | Value |
 | :--- | :--- |
-| original source SHA-256 | `7239516857f45446dab38bc9bc6df1005191f6d32b079b63b3c4fa9d2c5a7bb0` |
-| stand-in canonical text | the original with `$fn:"sum_to"` replaced by `$fn: "sum_to"` (202 bytes) |
-| canonical text SHA-256 | `aefa51ccf244bffc3e891378d451a7ef2c16b557877f93304859fea316db3b31` |
-| layout delta (canonical to original) | `6006c405` = copy 24, skip 1, copy 177: `ULEB` values `0x60` (copy 24: `24 << 2`), `0x06` (skip 1: `1 << 2 \| 2`), `0xC4 0x05` (copy 177: `177 << 2 = 708`); applying it to the canonical text gives the original (checked) |
+| original source SHA-256 | `7239516857f45446dab38bc9bc6df1005191f6d32b079b63b3c4fa9d2c5a7bb0` (201 bytes) |
+| canonical text SHA-256 (`canon_sha256`) | `9c40bcae238524d72ee7af7b3fa6ea1a82cd6ee5ea5d1cb50a7996816aad8af1` (210 bytes) |
+| plain `core_hash` (= `plain_core_hash`) | `fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3` |
+| plain `full_hash` | `c1e03789c134cd7ae26b82292e5e237e8173e3208cde2bcbf9d66e2d30d5b5d4` |
+| file SHA-256 of the plain module | `80a892b952e73a15c2ade04813654db6958f3e8b4572e893e8ee5c2bca1b5a99` |
 
-Core sections (verbatim from the VBF example): `META` (10 bytes), `NAMS` (14), `TYPS` (7), `EXPT` (5), `FUNC` (3), `BODY` (50). The plain VBF module is 297 bytes with
+The plain values are those of the VBF example (recomputed there with `sha256sum`).
 
-| Hash | Value |
-| :--- | :--- |
-| plain `core_hash` (= `plain_core_hash`) | `bfff8e0c2ad144b4e38952188127a99aee3b3c697a6c47f86abe7c99a54d1588` |
-| plain `full_hash` | `818a01c1ef2f9ab4fbf424f1f03f4538a8ebee0b548f5c64e7e8d5be8d4a16a8` |
+# 2. Keys and Test Constants
 
-which equal the values in the VBF example (the script reproduced the 297-byte file and both hashes before building anything else).
-
-# 2. Keys
+The certificate vectors ([`../seal/20-vc-test-vectors-and-worked-example.md`](../seal/20-vc-test-vectors-and-worked-example.md)) and the approval object use these public test keys and one constant; they do not depend on the module and are unchanged. The keys are the RFC 8032 Section 7.1 secret keys TEST 1, TEST 3 and TEST 2 and must never be used for anything real.
 
 | Name | Role | Seed (RFC 8032 secret key) | Public key | `key_id` |
 | :--- | :--- | :--- | :--- | :--- |
@@ -66,371 +80,377 @@ which equal the values in the VBF example (the script reproduced the 297-byte fi
 | `org` | organization CA, `recovery_authority` | TEST 3: `c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7` | `fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025` | `d5b55f45b90a7b2195b79877dd2c3fbe` |
 | `holder` | recovery officer, wrap recipient | TEST 2: `4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb` | `3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c` | `ab70650468b2236b6b12b35d7a4e1905` |
 
-`key_id(P) = SHA-256("vetra-seal/v1/keyid\0" || P)[0..16]`. Wrap recipient conversion for `holder`: scalar `68bd9ed75882d52815a97585caf4790a7f6c6b3b7f821c5e259a24b02e502e51`, `u(P)` by the birational map `25c704c594b88afc00a76b69d1ed2b984d7e22550f3ed0802d04fbcd07d38d47` (the X25519 public key computed from the scalar is the same value). The VC of `holder` (scope `source-recovery`, constraint `recovery_modules` = `demo_sum`) is in the VC example file; the `recovery_authority` of this module is the `org` key.
+`key_id(P) = SHA-256("vetra-seal/v1/keyid\0" || P)[0..16]`. The test `rec_id` is the first 16 bytes of `SHA-256("dcvbf test rec_id")`: `96fcae777dedf63e06261b690052cec7` (recomputed with `sha256sum`; the prototype file has no `DCVM` and therefore no `rec_id` of its own).
 
-# 3. Recovery Plaintexts
+# 3. The uid Space of the Example
 
-Sections are shown **before** encryption, no inner compression, in the layouts of [`6-recovery-payload-sections.md`](6-recovery-payload-sections.md). `RIMP`, `RTRV` and `RRES` are omitted because the source has no imports, comments or dead code (empty sections are omitted).
+The recovery tables are keyed by an enumeration that extends the core uids ([`6-recovery-payload-sections.md`](6-recovery-payload-sections.md) Section 1.1). It is reproducible from the decoded core alone: for `demo_sum` it is (all ASSIGNED, in this order):
 
-## 3.1 `RSRC` (102 bytes, kind 50)
+| Order | Range | Content | In `demo_sum` |
+| :-: | :--- | :--- | :--- |
+| 1 | `[0, 1)` | entities | uid 0: the function (`sum_to`) |
+| 2 | `[1, 3)` | types | uid 1: `i32`; uid 2: `fn(i32) -> i32` |
+| 3 | `[3, 3)` | struct and union fields | none |
+| 4 | `[3, 9)` | values of function 0 (`%v0` to `%v5`) | uid 3: `%v0` = `n`; uid 4: `%v1` = the constant 0; uid 5: `%v2` = `acc`; uid 6: `%v3` = `i`; uids 7, 8: `%v4`, `%v5` |
+| 4 | `[9, 13)` | blocks of function 0 (`bb0` to `bb3`) | uids 9 to 12 |
+| 5 | from 13 | source-only items | uid 13: the module path segment `demo_sum` (role 8) |
+
+`core_uid_count` is 13. The value uid of a source variable is the **lowest numbered live core value that carries it** (`acc` is the loop-head parameter `%v2` = uid 5, `i` is `%v3` = uid 6); this rule is a decision of the prototype (**PENDING CONVENTION (R14-DCV2-11)**, Section 10).
+
+# 4. The Recovery Sections Byte by Byte
+
+All plaintext, before inner compression and encryption (COMPUTED by the prototype; the bytes are those of the file `demo_sum.dcv.vbf`, Section 6).
+
+| Kind | Section | Tier | Bytes | Role in this module |
+| :-: | :--- | :-: | -: | :--- |
+| 50 | `RSRC` | 1 | 84 | one file: size, hashes, end of line, formatter identity, the layout script |
+| 51 | `RMAP` | 1 | 13 | source map |
+| 52 | `RNAM` | 1 | 8 | the name table keyed by uid |
+| 53 | `RTRV` | 2 | 7 | two groups of blank lines |
+| 54 | `RLIT` | 2 | 3 | two literal spellings |
+| 55 | `RAST` | 2 | 217 | the source tree, 36 nodes |
+| 56 | `RIMP` | 2 | 1 | no import statement |
+| 58 | `RTX1` | 1 | 44 | tier 1 text stream (VLZ, 50 bytes raw) |
+| 59 | `RTX2` | 2 | 7 | tier 2 text stream (VLZ, 4 bytes raw) |
+| | total | | 384 | |
+
+`RRES` (57) is omitted: no item was removed from the core.
+
+## 4.1 `RSRC` (84 bytes, kind 50)
 
 ```text
-010d64656d6f2f73756d2e76747261c9017239516857f45446dab38bc9bc6df1005191f6d32b079b63b3c4fa9d2c5a7bb00002aefa51ccf244bffc3e891378d451a7ef2c16b557877f93304859fea316db3b310d6578616d706c652d666d742f30046006c405
+01 c9 01 7239516857f45446dab38bc9bc6df1005191f6d32b079b63b3c4fa9d2c5a7bb0 00 02 9c40bcae238524d72ee7af7b3fa6ea1a82cd6ee5ea5d1cb50a7996816aad8af1 01 0b 88 01 0a 28 0a 40 0a 60 0a 3c 06 98 03
 ```
 
 | Bytes | Field |
 | :--- | :--- |
-| `01` | `file_count` 1 |
-| `0d 64656d6f2f73756d2e767472 61` | `name` `demo/sum.vtra` (13 bytes) |
+| `01` | `file_count` 1 (the file name is the first string of segment S2 of `RTX1`) |
 | `c9 01` | `size` 201 |
-| 32 bytes | `sha256` of the original: `7239516857f45446dab38bc9bc6df1005191f6d32b079b63b3c4fa9d2c5a7bb0` |
+| 32 bytes | `sha256` of the original: `7239516857f4...5a7bb0` |
 | `00` | `eol` LF |
-| `02` | `flags`: final newline |
-| 32 bytes | `canon_sha256`: `aefa51ccf244bffc3e891378d451a7ef2c16b557877f93304859fea316db3b31` |
-| `0d 6578616d706c652d666d742f30` | `fmt_ident` `example-fmt/0` |
-| `04 6006c405` | `layout_delta` (4 bytes) |
+| `02` | `flags`: bit 1, final newline present |
+| 32 bytes | `canon_sha256`: `9c40bcae...ad8af1` |
+| `01` | `fmt`: the string at index 0 of segment S3 plus one (`proto-fmt/1`) |
+| `0b` | `nops` 11 |
+| `88 01 0a 28 0a 40 0a 60 0a 3c 06 98 03` | the layout script, 11 `ULEB` operations (Section 9.2) |
 
-## 3.2 `RNAM` (33 bytes, kind 52)
-
-```text
-050010c300414d3ff4d53402403804d537f50f0003020000030200020002000302
-```
-
-Pool of five names sorted by symbol code (`acc`, `demo_sum`, `i`, `n`, `sum_to`; indices 0 to 4): `05` then the 6-bit stream `00 10 c3 00 41 4d 3f f4 d5 34 02 40 38 04 d5 37 f5 0f 00`; then `03` entries `(kind 2, owner 0, index, name)`: value 0 is `n` (3), value 2 is `acc` (0), value 3 is `i` (2): `02 00 00 03 | 02 00 02 00 | 02 00 03 02`.
-
-## 3.3 `RLIT` (9 bytes, kind 54)
+## 4.2 `RMAP` (13 bytes, kind 51)
 
 ```text
-020000013001000131
+01 00 01  00 00 00 14 96 01 03  01 00 03
 ```
 
-Two literals: id 0 integer `0`, id 1 integer `1`.
-
-## 3.4 `RMAP` (62 bytes, kind 51)
-
-```text
-010009000000c60001060001001d370901000007050a010100790d0902000018080e0201001701130202007b0611020300560d090300003c091401000002
-```
-
-Function 0 with nine rows (absolute values shown; the bytes store `start_delta`):
-
-| block | insn | start byte | len | node |
-| :-: | :-: | :-: | :-: | :-: |
-| 0 | 0 | 70 | 1 | 6 |
-| 0 | 1 | 99 | 55 | 9 |
-| 1 | 0 | 106 | 5 | 10 |
-| 1 | 1 | 99 | 13 | 9 |
-| 2 | 0 | 123 | 8 | 14 |
-| 2 | 1 | 146 | 1 | 19 |
-| 2 | 2 | 141 | 6 | 17 |
-| 2 | 3 | 99 | 13 | 9 |
-| 3 | 0 | 159 | 9 | 20 |
-
-Then one entity: `(kind 0 function, index 0, node 2)`. Spans index the original source bytes: for example row `(0, 0)` is byte 70, length 1: the `0` of `$var: i32 acc <- 0;`.
-
-## 3.5 `RAST` (159 bytes, kind 55)
-
-```text
-7f0100170103000200010102010302020102040207036933320400020102030207036933320504000601020102000207036933320a00010303000601020102020207036933320a00010303000702000802010407013c0900010102020900010102030502000b02010407022b3d0900010102000900010102020b02010407022b3d0900010102020a00010303010c01000900010102000d0002010204050000
-```
-
-Header `7f 01 00 17` (schema `0x7F`, one file, root node 0, 23 nodes). Nodes in preorder (kinds are those of the **test schema**; attribute tags: 1 name, 2 type text, 3 literal, 4 operator text, 5 export kind):
-
-| Id | Kind | Children | Attributes | Source form |
-| :-: | :--- | :-: | :--- | :--- |
-| 0 | file (1) | 3 | | the file |
-| 1 | module declaration (2) | 0 | name `demo_sum` | `$module: demo_sum;` |
-| 2 | function declaration (3) | 2 | name `sum_to`, type `i32` | `$fn:"sum_to"(...) -> i32 {...}` |
-| 3 | parameter (4) | 0 | name `n`, type `i32` | `i32 n` |
-| 4 | block (5) | 4 | | the function body |
-| 5 | variable declaration (6) | 1 | name `acc`, type `i32` | `$var: i32 acc <- 0;` |
-| 6 | integer literal (10) | 0 | literal 0 | `0` |
-| 7 | variable declaration (6) | 1 | name `i`, type `i32` | `$var: i32 i <- 0;` |
-| 8 | integer literal (10) | 0 | literal 0 | `0` |
-| 9 | while (7) | 2 | | `while (i < n) {...}` |
-| 10 | binary (8) | 2 | operator `<` | `i < n` |
-| 11 | name use (9) | 0 | name `i` | `i` |
-| 12 | name use (9) | 0 | name `n` | `n` |
-| 13 | block (5) | 2 | | loop body |
-| 14 | compound assignment (11) | 2 | operator `+=` | `acc += i;` |
-| 15 | name use (9) | 0 | name `acc` | `acc` |
-| 16 | name use (9) | 0 | name `i` | `i` |
-| 17 | compound assignment (11) | 2 | operator `+=` | `i += 1;` |
-| 18 | name use (9) | 0 | name `i` | `i` |
-| 19 | integer literal (10) | 0 | literal 1 | `1` |
-| 20 | return (12) | 1 | | `$ret acc;` |
-| 21 | name use (9) | 0 | name `acc` | `acc` |
-| 22 | export declaration (13) | 0 | name `sum_to`, export kind 0 (function) | `$export: { $fn: { sum_to } }` |
-
-This is exactly the information plain VBF lost for this module: the `while` loop (a CFG with block parameters in the core), `+=` (an `add.wrap`), the names `n`, `acc`, `i`, and the original text of every construct.
-
-# 4. Recovery Key Material
-
-| Quantity | Value |
+| Bytes | Field |
 | :--- | :--- |
-| `rec_id` | `96fcae777dedf63e06261b690052cec7` (first 16 bytes of `SHA-256("dcvbf test rec_id")`) |
-| master key `K` | `00da656dab31133538032c294e99562a73e323c4941c067c6b2a406f40e08c09` (`SHA-256("dcvbf test recovery key")`) |
-| tier 1 key `K1` = `HKDF-SHA256(salt = rec_id, ikm = K, info = "vetra-dcvbf/v1/tier\0" \|\| 01, L = 32)` | `6576832c6bbceac2ab60590560bcf7c80426209a4e85159441fd59787b15c151` |
-| `commit_t1` | `203a23eae60bc1a50f3f553ceb10c3cd03db34faaa57aace0654654e905375c4` |
-| `commit_t2` | `17756a9f36bae8a21a0b28002ba2bf95c1de1af80d52c9eaad1b0dedb7be75cc` |
-| DCVBF `core_hash` (bit 12 and `LIBRARY` in the input) | `f8ec2df98bd427d5a3de66f5056c1f05d9231b991c990b0f002989af13088e2f` |
+| `01` | `func_count` 1 |
+| `00` | `uid_delta` 0: the function entity uid 0 |
+| `01` | `nrows` 1 |
+| `00 00` | row: `block` 0, `insn` 0 |
+| `00` | `file_delta` 0 |
+| `14` | `start_delta` 20: the span starts at byte 20 (the `$fn` after `$module: demo_sum;` and the blank line) |
+| `96 01` | `len` 150: the span is the whole function declaration (bytes 20 to 169) |
+| `03` | `node` 3: the `RAST` node of the function declaration (`$fn`) |
+| `01 00 03` | `entity_count` 1; `uid_delta` 0; `node` 3 |
 
-These fixed values replace the random draws of a real emission; a conforming writer uses `OsCsprng`. Nonce prefixes are the first 16 bytes of `SHA-256("dcvbf test nonce prefix <kind>")`.
+A row is written where the origin statement changes and applies until the next row (a decision of the prototype, **PENDING CONVENTION (R14-DCV2-11)**); all instructions of `demo_sum` have the function as origin, so one row suffices. One row per instruction would be 7 rows.
 
-# 5. Encrypted Sections
-
-Section key `= HKDF-SHA256(salt = rec_id, ikm = Kt, info = "vetra-dcvbf/v1/section\0" || u16le(kind), L = 32)` with `Kt = K1` for kinds 50, 51, 52 and `K` for 54, 55. Single segment each (`seg_size_log2` 16). Nonce = prefix `||` `0000000000000000`. AAD = `"vetra-dcvbf/v1/seg\0" || rec_id || core_hash || u16le(kind) || 0000000000000000 || 01 || u64le(enc_len)`.
-
-Example AAD for `RSRC`: `76657472612d64637662662f76312f7365670096fcae777dedf63e06261b690052cec7f8ec2df98bd427d5a3de66f5056c1f05d9231b991c990b0f002989af13088e2f32000000000000000000016600000000000000`
-
-| Section | Section key | Nonce prefix | Ciphertext with tag |
-| :--- | :--- | :--- | :--- |
-| 50 `RSRC` | `ac68c7baedde259850e5c2643a2814a93d6414e004a7bc9712064bb75c69abcc` | `eb1502acd332fbc67e402a01f53dc012` | `1779e77ab878656fb2f605b9f5a96f34728f26cd54475f42b3e6888d7318564faf3479dba69c1ba1191812b737ace20d7b507aec8938d3329bfa0d3a44f350a936a26f523062357889835d670ba402991ce7d1f79f636c281f326d3952679e3256f4f89cf9a37f5c4768fd2425d96c665421cc34838b` |
-| 51 `RMAP` | `773aa48f59c9343cc6b0e5ffca2efd03e1ce6657c6abf8098a1f8c63f0adf3d2` | `d3a720448e1dd29d2b2a18e24d6bf753` | `26378084a04a336aa17db0b46f4ba87d2b579246ae2285a5af3df6ca0fd6ae7c6d22e451c28b1a57f93cc3cf954cbf78c981ccb6f49c719dfdd18f159952adb585f9cd9859b5698723bbe5ab1460` |
-| 52 `RNAM` | `02afd380051fdd0ec510e42fd9b14e34913fbeb6fd5ab911d1f5c2cb76e2eb6e` | `8faf8699d2c6ba56d9c600a76226de5e` | `1ec1fe631989c440a697c7ef19deb07ad7b2ec68dc4ea0ee3cac5773b95f6d6bfe01287c548c61aa6d5826b7f6f7e296fb` |
-| 54 `RLIT` | `96e3901ff804fd7abdc6a520727c5e1c410c906c2c5aba6d69512dc9afa80f54` | `22a02a273eea5e9de7d5b0f1e52ef78b` | `39ad6d6f9e8d903b7be6dfa3d72dff27f39404a38fd357a815` |
-| 55 `RAST` | `257b4f64d2c089b1776c5f24eee17a17f6e5a4008866437f36fc13939a59b1a1` | `4a89e79a85b28d7a47c35b5510287fd4` | `6593ddf55b758594b2a638fd743dc8ff96d12d15d75c2fc69a74d4f8fcdcbde9469f39bc67050a3787bdbb9cf2a8d9f729b81340c84efda9bd0a39386eb977450576c259df472f590752b920a6486648e6220937bacf32293206cfaa95350d134463931560ff47da17cf1cd491e18bd28c4cfc7cc60ff71c587c910df59146f53201026f3e5e3aad4d3cb876aa2a22d3164e1c64360fc6e3eb79b3f09649e86e8f8897ff126e0e0ac0d58013cc7ef6` |
-
-# 6. `DCVM`
-
-`DCVM` payload, 433 bytes:
+## 4.3 `RNAM` (8 bytes, kind 52)
 
 ```text
-01000000010001020000000000001003 96fcae777dedf63e06261b690052cec7 bfff8e0c2ad144b4e38952188127a99a ee3b3c697a6c47f86abe7c99a54d1588 fc51cd8e6218a1a38da47ed00230f058 0816ed13ba3303ac5deb911548908025 203a23eae60bc1a50f3f553ceb10c3cd 03db34faaa57aace0654654e905375c4 17756a9f36bae8a21a0b28002ba2bf95 c1de1af80d52c9eaad1b0dedb7be75cc 05320001006666eb1502acd332fbc67e 402a01f53dc012a84046b3988fe96301 00c00c74feea4d72a5b97aded39b1767 b9308757ce61dd330001003e3ed3a720 448e1dd29d2b2a18e24d6bf753017c25 f5a9d6fe4f655fb9a16626837a34a6f9 0603c691530effa39d7f0ecced340001 0021218faf8699d2c6ba56d9c600a762 26de5e92b04177e082ed52c3b227c8c8 0b4f94fdf2db85da3d9b54621b86db4c bd331236000200090922a02a273eea5e 9de7d5b0f1e52ef78b8c9446b2e4b4b6 4c02867a49b452d25288533b45af66fe 9c87c86d7f50adcc21370002009f019f 014a89e79a85b28d7a47c35b5510287f d4b81b5810e9a7abdc8de58ac3a50ae0 8fe49d3a1078afcd4deac63a28a4daee 43
+05 0d 00 04 02 00 0d 08
 ```
 
-| Offset | Bytes | Field |
-| --: | :--- | :--- |
-| 0 | `0100 0000` | `dcv_major` 1, `dcv_minor` 0 |
-| 4 | `0100` | `suite_id` 1 |
-| 6 | `01` | `recovery_policy` 1 |
-| 7 | `02` | `fidelity` 2 (`byte_identical`, with the stand-in formatter) |
-| 8 | `00000000` | `recovery_features` none |
-| 12 | `0000` | `flags` |
-| 14 | `10` | `seg_size_log2` 16 |
-| 15 | `03` | `tiers_present` both |
-| 16 | `96fcae777dedf63e06261b690052cec7` | `rec_id` |
-| 32 | `bfff8e0c2ad144b4e38952188127a99aee3b3c697a6c47f86abe7c99a54d1588` | `plain_core_hash` |
-| 64 | `fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025` | `recovery_authority` (`org` key) |
-| 96 | `203a23eae60bc1a50f3f553ceb10c3cd03db34faaa57aace0654654e905375c4` | `commit_t1` |
-| 128 | `17756a9f36bae8a21a0b28002ba2bf95c1de1af80d52c9eaad1b0dedb7be75cc` | `commit_t2` |
-| 160 | `05` | `section_count` |
+| Bytes | Row | uid | Role | Name (string of segment S1) |
+| :--- | :-: | :-: | :--- | :--- |
+| `05` | | | `n_rows` 5 | |
+| `0d` | | | `core_uid_count` 13 | |
+| `00` | 1 | 0 | `X` 0: implied, function | `sum_to` |
+| `04` | 2 | 3 | `X` 0: implied, value (`uid_delta` 2) | `n` |
+| `02` | 3 | 5 | `X` 0: implied, value (`uid_delta` 1) | `acc` |
+| `00` | 4 | 6 | `X` 0: implied, value (`uid_delta` 0) | `i` |
+| `0d 08` | 5 | 13 | `X` 1, `uid_delta` 6: role byte `08` = module path segment | `demo_sum` |
 
-Entries (`kind`, `tier`, `inner_comp`, `enc_len`, `raw_len`, nonce prefix, `pt_sha256`):
+The four-row prefix `04 0d 00 04 02 00` is the **names-only vector** of the format contract (Section 5.1); the complete recovery of the module also needs the module path segment, a source-only uid 13 (erratum ERR-8: an incompleteness of the contract vector, not an error).
 
-| Kind | Name | Tier | `inner_comp` | `enc_len` | `raw_len` | Nonce prefix | `pt_sha256` |
-| :-: | :--- | :-: | :-: | :-: | :-: | :--- | :--- |
-| 50 | RSRC | 1 | 0 | 102 | 102 | `eb1502acd332fbc67e402a01f53dc012` | `a84046b3988fe9630100c00c74feea4d72a5b97aded39b1767b9308757ce61dd` |
-| 51 | RMAP | 1 | 0 | 62 | 62 | `d3a720448e1dd29d2b2a18e24d6bf753` | `017c25f5a9d6fe4f655fb9a16626837a34a6f90603c691530effa39d7f0ecced` |
-| 52 | RNAM | 1 | 0 | 33 | 33 | `8faf8699d2c6ba56d9c600a76226de5e` | `92b04177e082ed52c3b227c8c80b4f94fdf2db85da3d9b54621b86db4cbd3312` |
-| 54 | RLIT | 2 | 0 | 9 | 9 | `22a02a273eea5e9de7d5b0f1e52ef78b` | `8c9446b2e4b4b64c02867a49b452d25288533b45af66fe9c87c86d7f50adcc21` |
-| 55 | RAST | 2 | 0 | 159 | 159 | `4a89e79a85b28d7a47c35b5510287fd4` | `b81b5810e9a7abdc8de58ac3a50ae08fe49d3a1078afcd4deac63a28a4daee43` |
+## 4.4 `RTRV` (7 bytes, kind 53)
 
-`SHA-256(DCVM)` = `dcad744307e26dc85747e7ad06a88fc90fe8a205a7a7ac6c5d21d6fb1e8e85ea` (an input of every wrap).
+```text
+02 03 18 01 1f 18 01
+```
 
-# 7. `DCVW` and the Wraps
+`item_count 2`. Item 1: `node_delta 3` (node 3, the `$fn`), `pk 18` (`0x18`: position bits 0 to 2 are `0` leading, kind bits 3 to 5 are `3` blank lines), count `01`: one blank line before the function. Item 2: `node_delta 0x1f = 31` (node 34, the export statement), `pk 18`, count `01`: one blank line before the export. Blank lines carry no text, so segment S5 is empty.
 
-Both wraps are to `holder`. Ephemeral secrets: first the tier 1 value `86c68c75c8aa168efc3cf8ea40617f0ed1826a2642d8b1e568669c4f8a2db803`, then tier 2 `24925d3d2e5e9dc45a0819757cf6c565f53693032d36ab86146bc0db5f9f62e2` (`SHA-256("dcvbf test ephemeral tier1")`, `...tier2`).
+## 4.5 `RLIT` (3 bytes, kind 54)
 
-| Quantity | Tier 2 wrap (`K`) | Tier 1 wrap (`K1`) |
+```text
+02 00 00
+```
+
+`lit_count 2`, two entries of `kind 0` (integer); the spellings are the strings of segment S4 of `RTX2`: `0` and `1` (the `0` is used by two nodes, the `1` by one).
+
+## 4.6 `RIMP` (1 byte, kind 56)
+
+```text
+00
+```
+
+`stmt_count 0`: the module has no import statement.
+
+## 4.7 `RAST` (217 bytes, kind 55)
+
+```text
+7f0100240086030002b00100088300010f020d00900400008300010f02000a8601000b86020007870001090942028300010f02030787000109094202860400048604000010000007870001090942028300010f0205008200010e0300048604000010000007870001090942028300010f0206008200010e030003c1020007850201000a0772028300010f0206028300010f02030286020008850201000a0073028300010f0205028300010f020608850201000a0073028300010f0206008200010e030100300100028300010f020509860100008300010f0200
+```
+
+Header `7f 01 00 24`: `ast_schema` `0x7F` (test schema), `file_count 1`, root node 0, `node_count` 36 (`0x24`). Each node is `kind` (`u16` little-endian), `child_count`, `attr_count`, attributes `(tag u8, vtype u8, value)`. Attribute value types used: `uid_ref` (`vtype 2`, tag `0x0F` is `0x8B0F`), `lit_ref` (`vtype 3`, tag `0x0E`), `tag_byte` (`vtype 9`, tag `0x09`) and `code16` (`vtype 10`, tag `0x00` is `0x8B00`, the written operator spelling).
+
+| Id | Bytes | Kind | Meaning | Attributes | Source |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| 0 | `00 86 03 00` | `0x8600` | file root, 3 children | | the file |
+| 1 | `02 b0 01 00` | `0xB002` | `$module`, 1 child | | `$module: demo_sum;` |
+| 2 | `08 83 00 01 0f 02 0d` | `0x8308` | module path segment | `uid_ref` 13 | `demo_sum` |
+| 3 | `00 90 04 00` | `0x9000` | `$fn`, 4 children | | the function declaration |
+| 4 | `00 83 00 01 0f 02 00` | `0x8300` | function name | `uid_ref` 0 | `sum_to` |
+| 5 | `0a 86 01 00` | `0x860A` | parameter list, 1 child | | `(i32 n)` |
+| 6 | `0b 86 02 00` | `0x860B` | parameter, 2 children | | `i32 n` |
+| 7 | `07 87 00 01 09 09 42` | `0x8707` | dtype tag reference | `tag_byte` `0x42` (`int32`) | `i32` |
+| 8 | `02 83 00 01 0f 02 03` | `0x8302` | value name | `uid_ref` 3 | `n` |
+| 9 | `07 87 00 01 09 09 42` | `0x8707` | dtype tag reference (result type) | `tag_byte` `0x42` | `i32` |
+| 10 | `02 86 04 00` | `0x8602` | block, 4 children | | the body |
+| 11 | `04 86 04 00` | `0x8604` | binding statement, 4 children | | `$var: i32 acc <- 0;` |
+| 12 | `00 10 00 00` | `0x1000` | `$var` | | `$var:` |
+| 13 | `07 87 00 01 09 09 42` | `0x8707` | dtype tag reference | `tag_byte` `0x42` | `i32` |
+| 14 | `02 83 00 01 0f 02 05` | `0x8302` | value name | `uid_ref` 5 | `acc` |
+| 15 | `00 82 00 01 0e 03 00` | `0x8200` | integer literal | `lit_ref` 0 | `0` |
+| 16 | `04 86 04 00` | `0x8604` | binding statement, 4 children | | `$var: i32 i <- 0;` |
+| 17 | `00 10 00 00` | `0x1000` | `$var` | | `$var:` |
+| 18 | `07 87 00 01 09 09 42` | `0x8707` | dtype tag reference | `tag_byte` `0x42` | `i32` |
+| 19 | `02 83 00 01 0f 02 06` | `0x8302` | value name | `uid_ref` 6 | `i` |
+| 20 | `00 82 00 01 0e 03 00` | `0x8200` | integer literal | `lit_ref` 0 | `0` |
+| 21 | `03 c1 02 00` | `0xC103` | `$while`, 2 children | | `while (...) {...}` |
+| 22 | `07 85 02 01 00 0a 07 72` | `0x8507` | binary expression, 2 children | `code16` `0x7207` (`<`) | `i < n` |
+| 23 | `02 83 00 01 0f 02 06` | `0x8302` | value name | `uid_ref` 6 | `i` |
+| 24 | `02 83 00 01 0f 02 03` | `0x8302` | value name | `uid_ref` 3 | `n` |
+| 25 | `02 86 02 00` | `0x8602` | block, 2 children | | the loop body |
+| 26 | `08 85 02 01 00 0a 00 73` | `0x8508` | assignment expression, 2 children | `code16` `0x7300` (`+`) | `acc += i;` |
+| 27 | `02 83 00 01 0f 02 05` | `0x8302` | value name | `uid_ref` 5 | `acc` |
+| 28 | `02 83 00 01 0f 02 06` | `0x8302` | value name | `uid_ref` 6 | `i` |
+| 29 | `08 85 02 01 00 0a 00 73` | `0x8508` | assignment expression, 2 children | `code16` `0x7300` (`+`) | `i += 1;` |
+| 30 | `02 83 00 01 0f 02 06` | `0x8302` | value name | `uid_ref` 6 | `i` |
+| 31 | `00 82 00 01 0e 03 01` | `0x8200` | integer literal | `lit_ref` 1 | `1` |
+| 32 | `00 30 01 00` | `0x3000` | `$ret`, 1 child | | `$ret acc;` |
+| 33 | `02 83 00 01 0f 02 05` | `0x8302` | value name | `uid_ref` 5 | `acc` |
+| 34 | `09 86 01 00` | `0x8609` | export statement, 1 child | | `$export: { $fn: { sum_to } }` |
+| 35 | `00 83 00 01 0f 02 00` | `0x8300` | function name | `uid_ref` 0 | `sum_to` |
+
+Total: 4 header bytes plus 213 node bytes = 217. Compound assignment `+=` is **not** a distinct construct code: it is an assignment node whose operator attribute holds the arithmetic operator (`+`); this is a decision of the prototype because the registry has no code for the compound spellings (**PENDING CONVENTION (R14-DCV2-11)**). Every `uid_ref` is below `core_uid_count` 13 except node 2 (the source-only module segment, uid 13).
+
+# 5. The Text Streams and the Names-Only Vectors
+
+## 5.1 The names-only vectors (CONTRACT, reproduced)
+
+The vectors of the format contract cover the names of the core only (no module path segment):
+
+| Vector | Bytes | Meaning |
 | :--- | :--- | :--- |
-| `E = X25519(e, 9)` | `33a3a16dc0dd31693506a03e460e7b21c900cb7a2584988dc2b5c2b35df0c834` | `545f8e22959736ae4c85eabdba638758a021d707317e1ac9ead4cf413e828a58` |
-| shared `X25519(e, u(holder))` | `fa627e4280b5e8b20b0833a4431a55700a749c5f6d6449c2752c89c0ce24a70e` | `5df87245c8e80158ea6e3b451e233b3dd2caaa9d5a538cd7f4455afe426c6001` |
-| `info` | `76657472612d64637662662f76312f7772617000010096fcae777dedf63e06261b690052cec7dcad744307e26dc85747e7ad06a88fc90fe8a205a7a7ac6c5d21d6fb1e8e85ea02` | `76657472612d64637662662f76312f7772617000010096fcae777dedf63e06261b690052cec7dcad744307e26dc85747e7ad06a88fc90fe8a205a7a7ac6c5d21d6fb1e8e85ea01` |
-| `okm` (56 bytes) | `7fffc00991a9116c4841ff708915051ef2a7535b2612c1191985edf25752c04c038672f043433ecaf8d6cb777ae41c05df77d66fbcea98cf` | `66dead7d8598b4eb9eae9356ecc08a04c0827b369cc7b42dcbe8935e513f1d0afb930bfe39f89e63922de72b50ca1ec003acaf0ce68c5e98` |
-| wrap AAD | `76657472612d64637662662f76312f7772617061616400ab70650468b2236b6b12b35d7a4e190502` | `76657472612d64637662662f76312f7772617061616400ab70650468b2236b6b12b35d7a4e190501` |
-| `wrapped` (48 bytes) | `0fd277f500e320b07b73c2ee6b7e49c694c5a0300093c6755d4ac46d3289eb328813c2f1fd81d226b665d9f2e96035cd` | `cb463d9cec73570e5e00ef1decc03d3eaccb354f17c47692c33a5b69c49d13322e057f49b00c58cd38b04a47d1fa59fc` |
-| 100-byte record | `ab70650468b2236b6b12b35d7a4e19050200000033a3a16dc0dd31693506a03e460e7b21c900cb7a2584988dc2b5c2b35df0c8340fd277f500e320b07b73c2ee6b7e49c694c5a0300093c6755d4ac46d3289eb328813c2f1fd81d226b665d9f2e96035cd` | `ab70650468b2236b6b12b35d7a4e190501000000545f8e22959736ae4c85eabdba638758a021d707317e1ac9ead4cf413e828a58cb463d9cec73570e5e00ef1decc03d3eaccb354f17c47692c33a5b69c49d13322e057f49b00c58cd38b04a47d1fa59fc` |
+| `RNAM`, names only | `04 0d 00 04 02 00` | 4 rows, `core_uid_count` 13; uids 0, 3, 5, 6 (rebuilt by the prototype from the uid space) |
+| tier 1 text, names only | `sum_to NUL n NUL acc NUL i NUL demo_sum.vtra NUL` (29 bytes) | four names (S1), one file name (S2) |
+| its VLZ stream, `dict_id 0` | `03 00 1d 39 9e 35 2e 19 09 40 16 a7 f3 d0 df cf a3 07 f9 e7 7b f4 67 ae 96 41 71 94 d2 a6 df a0` | 32 bytes |
+| its VLZ stream, `dict_id 1` | `03 01 1d 89 9b db 0b 64 60 64 f2 b4 5e ac 9b c4 4f a7 62 30 c5 c7 e9 77 28 58 5d f0` | 28 bytes (decoded and re-encoded by the prototype, equal) |
 
-HKDF `salt = E || u(holder)`. `DCVW` payload (count 2, tier 1 record first because records sort by `(key_id, tier)`):
+## 5.2 The complete streams of the example
 
-```text
-02ab70650468b2236b6b12b35d7a4e19 0501000000545f8e22959736ae4c85ea bdba638758a021d707317e1ac9ead4cf 413e828a58cb463d9cec73570e5e00ef 1decc03d3eaccb354f17c47692c33a5b 69c49d13322e057f49b00c58cd38b04a 47d1fa59fcab70650468b2236b6b12b3 5d7a4e19050200000033a3a16dc0dd31 693506a03e460e7b21c900cb7a258498 8dc2b5c2b35df0c8340fd277f500e320 b07b73c2ee6b7e49c694c5a0300093c6 755d4ac46d3289eb328813c2f1fd81d2 26b665d9f2e96035cd
-```
+The complete recovery text of `demo_sum` is one string layout, split at the tier boundary ([`6-recovery-payload-sections.md`](6-recovery-payload-sections.md) Section 10):
 
-Container-level recovery-wrap record of the tier 2 wrap (128 bytes, [`11-relation-to-sealing.md`](11-relation-to-sealing.md) Section 4):
+| Stream | Plaintext (segments) | Raw bytes | VLZ stream | Stored bytes |
+| :--- | :--- | -: | :--- | -: |
+| `RTX1` (`dict_id 1`) | S1 `sum_to NUL n NUL acc NUL i NUL demo_sum NUL`; S2 `demo_sum.vtra NUL`; S3 `proto-fmt/1 NUL` | 50 | `03 01 32 89 9b db 0b 64 60 64 f2 b4 5e ac 9b c4 4f a7 62 30 c5 c7 fc ed ba e8 77 c9 f9 d6 78 58 8b bd f7 04 f7 47 e8 f2 76 88 61 80` | 44 |
+| `RTX2` (`dict_id 2`) | S4 `0 NUL 1 NUL` (S5, S6, S7, S8 empty) | 4 | `03 02 04 18 00 1f 14` | 7 |
 
-```text
-8000010002000000ab70650468b2236b6b12b35d7a4e190533a3a16dc0dd31693506a03e460e7b21c900cb7a2584988dc2b5c2b35df0c8340fd277f500e320b07b73c2ee6b7e49c694c5a0300093c6755d4ac46d3289eb328813c2f1fd81d226b665d9f2e96035cd96fcae777dedf63e06261b690052cec70000000000000000
-```
+`RTX1`: `props 03` (`lc 3, lp 0, pb 0`), `dict_id 01`, `raw_len 0x32` = 50, then 41 range coder bytes. `RTX2`: `props 03`, `dict_id 02` (dictionary 1 followed by the 50-byte `RTX1` plaintext), `raw_len 04`, 4 range coder bytes. Both streams were **decoded with the frozen dictionary** (`dict1.bin`, 8780 bytes, SHA-256 `86fd2e4dd26ef3594722322aa7974fae0e948e66ed0b87e49feccc6711951ab0`, equal to the specification) and produced exactly the plaintexts above (rechecked here). `RTX2` is larger than its raw text (7 against 4 bytes): the rule that a compressed section must be smaller applies to plain VBF sections, while kinds 58 and 59 always carry `inner_comp 2`.
 
-# 8. The Assembled Module
+# 6. The Prototype File
 
-`1488` bytes, SHA-256 of the file `6c837520b182d081acd7cf6b6c3551222838e89208224dea9f56cb3060baf5b2`.
+`demo_sum.dcv.vbf`: **568 bytes**, SHA-256 `e0ba664f3b394de59ec04c005d82bc35c5ff80cdf48266189d61d1df2d1a2a3d`. The module is the plain core plus the nine recovery sections above, all with the `OPTIONAL` section flag, in clear, with the feature bit `DCV` (12) set.
 
-Header (112 bytes): `major` 1, `minor` 0, `header_size` 112, `flags` `00000003` (`HAS_DEBUG`, `LIBRARY`), `required_features` `00100000` (little-endian `0x1000`, bit 12 `DCV`), `optional_features` 0, `section_count` 13.
+| Header field | Bytes | Value |
+| :--- | :--- | :--- |
+| `major`, `minor` | `02 00 00 00` | 2.0 |
+| `header_size` | `60 00` | 96 |
+| `flags` | `03 00` | `HAS_DEBUG` (a non-core section is present) and `LIBRARY` |
+| `required_features` | `00 10 00 00` | `0x1000`: bit 12 `DCV` |
+| `optional_features` | `00 00 00 00` | none |
+| `file_size` | `38 02 00 00` | 568 |
+| `section_count` | `0e 00` | 14 |
+| `core_hash` | `ff033997d06fce5b205948822e4fc96ad82405e0d658f4d065cb79b962f54054` | DCV `core_hash` (differs from the plain value: `required_features` is hashed) |
+| `full_hash` | `80be032a1cd88d47c5477d902a6f27790a0f851aa2ec1397bbb0266093223299` | covers the nine recovery leaves |
 
-```text
-895642460d0a1a0a01000000700000000300000000100000000000000d000000d005000000000000f8ec2df98bd427d5a3de66f5056c1f05d9231b991c990b0f002989af13088e2fb8ea7a7001ed190eb1b563ed41e8da125f1c20833576528f55bfbfb8e9e103480000000000000000
-```
+Section table (43 bytes; the plain table is 15 bytes plus 28 bytes for the nine new entries; `flags` `01` is `OPTIONAL`):
 
-| Header hash | Value |
+| Bytes | Kind | Stored size | Payload offset |
+| :--- | :--- | -: | -: |
+| `01 00 07` | 1 `META` | 7 | 139 |
+| `03 00 07` | 3 `TYPS` | 7 | 146 |
+| `06 00 03` | 6 `ENTY` | 3 | 153 |
+| `07 00 03` | 7 `EXPT` | 3 | 156 |
+| `0a 00 19` | 10 `FLOW` | 25 | 159 |
+| `32 01 54` | 50 `RSRC` | 84 | 184 |
+| `33 01 0d` | 51 `RMAP` | 13 | 268 |
+| `34 01 08` | 52 `RNAM` | 8 | 281 |
+| `35 01 07` | 53 `RTRV` | 7 | 289 |
+| `36 01 03` | 54 `RLIT` | 3 | 296 |
+| `37 01 d9 01` | 55 `RAST` | 217 | 299 |
+| `38 01 01` | 56 `RIMP` | 1 | 516 |
+| `3a 01 2c` | 58 `RTX1` | 44 | 517 |
+| `3b 01 07` | 59 `RTX2` | 7 | 561 |
+
+Check of the arithmetic: `96 + 43 + (7 + 7 + 3 + 3 + 25) + (84 + 13 + 8 + 7 + 3 + 217 + 1 + 44 + 7) = 139 + 45 + 384 = 568`.
+
+Leaf hashes of the recovery sections (`logical_flags` 1 = `OPTIONAL`; recomputed with `printf`, `xxd` and `sha256sum`; the five core leaves are those of [`../vbf/18-worked-example.md`](../vbf/18-worked-example.md) Section 5.1):
+
+| Kind | Section | Leaf (SHA-256) |
+| :-: | :--- | :--- |
+| 50 | `RSRC` | `139a825a8e1666a1567ddb3fd9cab6aa82f341b5808cbddc0c94facbea44d827` |
+| 51 | `RMAP` | `c5e5b42fd9b51e2ac94391be20c6a62e0a8122d5cbe6fbc506a5fa5d19d3b5ef` |
+| 52 | `RNAM` | `98530c8f5126880670a95b28e235d5a2f2a5ddc99cec8fd627c3e8dfef135535` |
+| 53 | `RTRV` | `9471f9f0277e531dfe1098521ca2ac62daf0fb3ec69bb2711e289d305cc799d3` |
+| 54 | `RLIT` | `24e6584244e178ce10f1457d0be935f6c52c02bcaba4c35fa22c95b4889a8d31` |
+| 55 | `RAST` | `e802c29a284bb60e821662c43a535c376342f1889da56e16ee40da9ce309d31b` |
+| 56 | `RIMP` | `4efade41427430ec0140fbb0daad187ed3be4b793bb4ad53ede598039565651a` |
+| 58 | `RTX1` | `2f84343b75592a4e617b860040a4cea4f20f488e0c933bc67ab6234f24e3fa10` |
+| 59 | `RTX2` | `dfc2375794aebf022d65b5197b61416502cbdebfd32efc3c94da070a19c8076d` |
+
+The DCV `core_hash` input is `"VBFcore" 00 || 02 00 || 00 10 00 00 || 02 00 00 00 ||` the five core leaves; the DCV `full_hash` input is `"VBFfull" 00 || 02 00 00 00 || 03 00 00 00 || 00 10 00 00 || 00 00 00 00 ||` the DCV `core_hash` and the nine leaves above in table order. Both values were recomputed here and equal the header.
+
+# 7. Measured Sizes for `convert.vtra`
+
+The same sections for the real module (source 9468 bytes, 1451 `RAST` nodes, 130 `RNAM` rows of which 16 are source-only, 32 literals, 10 one-line block flags). MEASURED by the prototype; inner VLZ is `props 0x00` without a dictionary for the structure sections; the last column is what is stored when the compressed form is smaller. This **answers R14-DCV2-08**.
+
+| Section | Raw bytes | Inner VLZ | Stored with inner VLZ when smaller |
+| :--- | -: | -: | -: |
+| `RAST` | 9238 | 1600 | 1600 |
+| `RMAP` | 1475 | 1033 | 1033 |
+| `RNAM` | 151 | 67 | 67 |
+| `RTRV` | 118 | 56 | 56 |
+| `RLIT` | 33 | 15 | 15 |
+| `RSRC` | 74 | 51 | 51 |
+| `RIMP` | 4 | 7 | 4 |
+| `RTX1` (VLZ, `dict_id 1`) | 308 | already VLZ | 308 |
+| `RTX2` (VLZ, `dict_id 2`) | 1165 | already VLZ | 1165 |
+| **total** | **12,566** | | **4299** |
+
+**Correction of the results file.** The prototype results file prints the stored total as 5751 bytes. That figure is a summation error of the report script: it adds the 1452-byte inner VLZ size of the per-instruction `RMAP` alternative (a variant that is not written) to the nine stored sections. The nine stored sizes of the column above add up to 4299 bytes (1600 + 1033 + 67 + 56 + 15 + 51 + 4 + 308 + 1165), which is the value used throughout these documents; the raw total 12,566 is unaffected.
+
+`RAST` is 6.4 bytes per node raw (1451 nodes; 2902 bytes of it are the `u16` kinds and the counts, the structure that a frequency-ordered code table could shrink, **PENDING CONVENTION (R14-DCV2-06)**). `RMAP` has 188 rows (a row only where the origin statement changes); one row per instruction would be 399 rows, 3010 bytes raw and 1452 bytes with VLZ. The tier 1 sections (`RSRC`, `RMAP`, `RNAM`, `RTX1`) are 51 + 1033 + 67 + 308 = 1459 stored bytes; the tier 2 sections are 4 + 56 + 15 + 1600 + 1165 = 2840 bytes. Encrypted, each section grows by 16 bytes per segment (nine sections, one segment each: 144 bytes); the whole recovery payload of `convert.vtra` is therefore about 4.4 KB (4299 + 144 = 4443 bytes) for a 1.7 KB core (and 9.5 KB of source), before `DCVM` and `DCVW`.
+
+| Text stream | Raw | VLZ result | Comparison |
+| :--- | -: | -: | :--- |
+| `RTX1` (names in uid order, file name, tool line) | 780 | 308 | no dictionary: 338 |
+| `RTX2` (literals, comments, inserts, imports) | 2617 | 1165 | dictionary 1 only: 1228; no dictionary: 1285 |
+| both as one single stream, dictionary 1 | 3397 | 1448 | two streams total 1473: the price of the tier boundary is **1.7 percent** |
+| both as one single stream, no dictionary | 3397 | 1510 | |
+
+The format contract estimated tier 1 text 713 bytes to 253 bytes and tier 2 text 2608 bytes to 1162 bytes for names, literals and comments only; the real streams are larger on the tier 1 side because they also hold the 16 source-only names (constants and struct names) and the file and tool lines (erratum ERR-15). For `demo_sum` (source 201 bytes): `RNAM` 8, `RLIT` 3, `RTRV` 7, `RAST` 217, `RMAP` 13, `RSRC` 84, `RIMP` 1, `RTX1` 44, `RTX2` 7.
+
+# 8. Strip-Recovery
+
+Removing the kinds 50 to 59, clearing the feature bit `DCV` and the flag `HAS_DEBUG` (no other non-core section remains), rewriting the table and recomputing the sizes and both hashes ([`9-strip-recovery-and-downgrade-resistance.md`](9-strip-recovery-and-downgrade-resistance.md)) gives:
+
+| Quantity | DCV module (568 bytes) | After strip-recovery |
+| :--- | :--- | :--- |
+| bytes | the file of Section 6 | **equal, byte for byte, to the plain 156-byte module** (file SHA-256 `80a892b9...5a99`) |
+| `core_hash` | `ff033997d06fce5b...f54054` | `fe299cd4fc32ee46...4068c3` = `plain_core_hash` |
+| `full_hash` | `80be032a1cd88d47...223299` | `c1e03789c134cd7a...d5b5d4` |
+| `required_features` | `0x1000` | `0` |
+| `flags` | `HAS_DEBUG`, `LIBRARY` | `LIBRARY` |
+
+The prototype checked the equality of the output with the plain module and of `plain_core_hash` for both `demo_sum` and `convert.vtra` (plain `core_hash` `6ca76ac17dbf4e23...`, DCV `core_hash` `0c0c389755bdf209...`). The lowering of the DCV module and of its plain projection reads the same five core sections and therefore produces the same machine code.
+
+# 9. Back-Conversion and Fidelity
+
+## 9.1 Printing the tree
+
+A holder of the tier 2 key rebuilds the tree from `RAST`, the names from `RNAM` and `RTX1`, the literals from `RLIT` and `RTX2`, the comments and blank lines from `RTRV` and prints with the formatter named by `RSRC` (`proto-fmt/1`). The result for `demo_sum` is the canonical text of Section 1; its SHA-256 equals `canon_sha256` (`9c40bcae...ad8af1`), so **fidelity 1 is met**. The printed text is **not** the original: the canonical form says `int32` and `$while`, the author wrote `i32` and `while`.
+
+## 9.2 The layout script (fidelity 2)
+
+The 11 operations of `RSRC` (`ULEB` `v`, `n = v >> 2`, `kind = v & 3`; 0 copy, 2 skip; no kind 1 (insert) occurs, so segment S6 of `RTX2` is empty) turn the 210-byte canonical text into the 201-byte original:
+
+| Op | `ULEB` | `kind` | `n` | Effect on the canonical text |
+| :-: | :--- | :--- | -: | :--- |
+| 1 | `88 01` | copy | 34 | `$module: demo_sum;`, the blank line, `$fn:"sum_to"(i` |
+| 2 | `0a` | skip | 2 | `nt` (of `int32`: the parameter type becomes `i32`) |
+| 3 | `28` | copy | 10 | `32 n) -> i` |
+| 4 | `0a` | skip | 2 | `nt` (the result type) |
+| 5 | `40` | copy | 16 | `32 {` and the next line up to `$var: i` |
+| 6 | `0a` | skip | 2 | `nt` |
+| 7 | `60` | copy | 24 | `32 acc <- 0;` and the next line up to `$var: i` |
+| 8 | `0a` | skip | 2 | `nt` |
+| 9 | `3c` | copy | 15 | `32 i <- 0;` and the indent of the loop line |
+| 10 | `06` | skip | 1 | `$` of `$while` (the original wrote `while`) |
+| 11 | `98 03` | copy | 102 | the rest of the file |
+
+After the last operation the cursor equals 210, the canonical length (checked). The script has 9 deleted bytes and 0 inserted bytes (skips only); applying it gives 201 bytes whose SHA-256 is `7239516857f4...5a7bb0` (recomputed here from the decoded streams and the file): **fidelity 2 is met**. For `demo_sum` the claim must be `byte_identical` (`fidelity 2`) to restore the original text: `canonical` alone returns the normalized spelling.
+
+## 9.3 Fidelity notes
+
+| Note | Statement |
 | :--- | :--- |
-| `core_hash` | `f8ec2df98bd427d5a3de66f5056c1f05d9231b991c990b0f002989af13088e2f` |
-| `full_hash` | `b8ea7a7001ed190eb1b563ed41e8da125f1c20833576528f55bfbfb8e9e10348` |
+| alias spellings | the canonical formatter normalizes `i32` to `int32` and `while` to `$while`; a module whose source uses aliases needs the layout script for level 2 (`demo_sum`: 11 operations, 0 inserted bytes); a source written in the canonical spellings has an empty script |
+| `convert.vtra` | a fixed point of the formatter: a single copy operation, 0 inserted bytes; the canonical text equals the original text **provided the 10 one-line block flags are present** (attribute `0x8B10`, a proposed code written through the `0xFF` escape), because the author of `convert.vtra` writes identical statements in both layouts and the formatter cannot derive the layout from the tree; without the flag level 1 would need the layout script |
+| level 0 check | recompiling the recovered `convert.vtra` gives `core_hash` `6ca76ac17dbf4e23c5404ceac0809be5a264077d574a5d4a04e40ff7872183a2`, equal to `plain_core_hash` |
+| function texts | the source text of `clib_digit_value`, `c_abs`, `c_atoi` and `c_div` is reproduced inside the recovered canonical text |
+| the formatter | `proto-fmt/1` prints what the tree says (blank lines and comments from `RTRV`, one-line blocks from the flag); it is a stand-in; a real `vetra fmt` has no identity yet (**PENDING CONVENTION (R14-DCV2-04)**) |
 
-Section table (13 entries, offsets of the payloads, all sizes stored = raw):
+# 10. Negative Tests of the Prototype
 
-| Kind | Name | Offset | Size |
-| :-: | :--- | :-: | :-: |
-| 1 | `META` | 320 (0x140) | 10 |
-| 2 | `NAMS` | 330 (0x14a) | 14 |
-| 3 | `TYPS` | 344 (0x158) | 7 |
-| 7 | `EXPT` | 351 (0x15f) | 5 |
-| 9 | `FUNC` | 356 (0x164) | 3 |
-| 10 | `BODY` | 359 (0x167) | 50 |
-| 48 | `DCVM` | 409 (0x199) | 433 |
-| 49 | `DCVW` | 842 (0x34a) | 201 |
-| 50 | `RSRC` | 1043 (0x413) | 118 |
-| 51 | `RMAP` | 1161 (0x489) | 78 |
-| 52 | `RNAM` | 1239 (0x4d7) | 49 |
-| 54 | `RLIT` | 1288 (0x508) | 25 |
-| 55 | `RAST` | 1313 (0x521) | 175 |
+Nine corrupted copies of the recovery sections, each rejected by the expected check:
 
-Table bytes: `01000000400100000a0000000a000000 020000004a0100000e0000000e000000 03000000580100000700000007000000 070000005f0100000500000005000000 09000000640100000300000003000000 0a000000670100003200000032000000 3000000099010000b1010000b1010000 310000004a030000c9000000c9000000 32000000130400007600000076000000 33000000890400004e0000004e000000 34000000d70400003100000031000000 36000000080500001900000019000000 3700000021050000af000000af000000`
+| # | Corruption | Reported by | Maps to |
+| :-: | :--- | :--- | :--- |
+| 1 | `RNAM` `core_uid_count` wrong (452 against 451 in the enumeration of the core) | `core_uid_count` check | `ERR_DCV_SOURCE_INVALID` |
+| 2 | `RNAM` row count disagrees with the text | trailing bytes in `RNAM` | `ERR_DCV_SOURCE_INVALID` |
+| 3 | `RTX1` with `dict_id 2` | unknown `dict_id` | `ERR_DCV_UNSUPPORTED_FEATURE` |
+| 4 | `RTX2` truncated | segment counts do not consume the text | `ERR_DCV_SOURCE_INVALID` |
+| 5 | `RAST` truncated | `V3.01` | `ERR_DCV_SOURCE_INVALID` |
+| 6 | `RAST` `lit_ref` out of range | `lit_ref` out of range | `ERR_DCV_SOURCE_INVALID` |
+| 7 | `RSRC` original hash flipped | fidelity check | `ERR_DCV_FIDELITY_UNMET` |
+| 8 | `RTX1` replaced by another text | VLZ distance beyond the history | `ERR_DCV_SOURCE_INVALID` (cause `ERR_INTERP_BYTECODE_VERIFY`, `V1.13`) |
+| 9 | feature bit `DCV` cleared while kinds 50 to 59 are present | `V2.03` (check 2 `features`) | `ERR_INTERP_BYTECODE_VERIFY` (the plain VBF verifier refuses; test N15) |
 
-Complete file:
+The mapping of the prototype's messages onto registry entries is that of [`12-dcvbf-error-enum.md`](12-dcvbf-error-enum.md); no new code exists.
 
-```text
-0000  89 56 42 46 0d 0a 1a 0a 01 00 00 00 70 00 00 00
-0010  03 00 00 00 00 10 00 00 00 00 00 00 0d 00 00 00
-0020  d0 05 00 00 00 00 00 00 f8 ec 2d f9 8b d4 27 d5
-0030  a3 de 66 f5 05 6c 1f 05 d9 23 1b 99 1c 99 0b 0f
-0040  00 29 89 af 13 08 8e 2f b8 ea 7a 70 01 ed 19 0e
-0050  b1 b5 63 ed 41 e8 da 12 5f 1c 20 83 35 76 52 8f
-0060  55 bf bf b8 e9 e1 03 48 00 00 00 00 00 00 00 00
-0070  01 00 00 00 40 01 00 00 0a 00 00 00 0a 00 00 00
-0080  02 00 00 00 4a 01 00 00 0e 00 00 00 0e 00 00 00
-0090  03 00 00 00 58 01 00 00 07 00 00 00 07 00 00 00
-00a0  07 00 00 00 5f 01 00 00 05 00 00 00 05 00 00 00
-00b0  09 00 00 00 64 01 00 00 03 00 00 00 03 00 00 00
-00c0  0a 00 00 00 67 01 00 00 32 00 00 00 32 00 00 00
-00d0  30 00 00 00 99 01 00 00 b1 01 00 00 b1 01 00 00
-00e0  31 00 00 00 4a 03 00 00 c9 00 00 00 c9 00 00 00
-00f0  32 00 00 00 13 04 00 00 76 00 00 00 76 00 00 00
-0100  33 00 00 00 89 04 00 00 4e 00 00 00 4e 00 00 00
-0110  34 00 00 00 d7 04 00 00 31 00 00 00 31 00 00 00
-0120  36 00 00 00 08 05 00 00 19 00 00 00 19 00 00 00
-0130  37 00 00 00 21 05 00 00 af 00 00 00 af 00 00 00
-0140  02 00 00 00 00 01 01 00 02 00 02 00 41 4d 3f f4
-0150  d5 34 04 d5 37 f5 0f 00 02 01 20 0b 01 00 00 01
-0160  02 01 00 00 01 01 00 01 30 04 00 00 02 10 00 00
-0170  01 01 02 01 01 00 02 00 00 02 5e 01 04 02 01 02
-0180  00 03 00 00 00 04 20 03 02 10 00 01 20 04 01 01
-0190  01 02 03 01 00 00 01 00 06 01 00 00 00 01 00 01
-01a0  02 00 00 00 00 00 00 10 03 96 fc ae 77 7d ed f6
-01b0  3e 06 26 1b 69 00 52 ce c7 bf ff 8e 0c 2a d1 44
-01c0  b4 e3 89 52 18 81 27 a9 9a ee 3b 3c 69 7a 6c 47
-01d0  f8 6a be 7c 99 a5 4d 15 88 fc 51 cd 8e 62 18 a1
-01e0  a3 8d a4 7e d0 02 30 f0 58 08 16 ed 13 ba 33 03
-01f0  ac 5d eb 91 15 48 90 80 25 20 3a 23 ea e6 0b c1
-0200  a5 0f 3f 55 3c eb 10 c3 cd 03 db 34 fa aa 57 aa
-0210  ce 06 54 65 4e 90 53 75 c4 17 75 6a 9f 36 ba e8
-0220  a2 1a 0b 28 00 2b a2 bf 95 c1 de 1a f8 0d 52 c9
-0230  ea ad 1b 0d ed b7 be 75 cc 05 32 00 01 00 66 66
-0240  eb 15 02 ac d3 32 fb c6 7e 40 2a 01 f5 3d c0 12
-0250  a8 40 46 b3 98 8f e9 63 01 00 c0 0c 74 fe ea 4d
-0260  72 a5 b9 7a de d3 9b 17 67 b9 30 87 57 ce 61 dd
-0270  33 00 01 00 3e 3e d3 a7 20 44 8e 1d d2 9d 2b 2a
-0280  18 e2 4d 6b f7 53 01 7c 25 f5 a9 d6 fe 4f 65 5f
-0290  b9 a1 66 26 83 7a 34 a6 f9 06 03 c6 91 53 0e ff
-02a0  a3 9d 7f 0e cc ed 34 00 01 00 21 21 8f af 86 99
-02b0  d2 c6 ba 56 d9 c6 00 a7 62 26 de 5e 92 b0 41 77
-02c0  e0 82 ed 52 c3 b2 27 c8 c8 0b 4f 94 fd f2 db 85
-02d0  da 3d 9b 54 62 1b 86 db 4c bd 33 12 36 00 02 00
-02e0  09 09 22 a0 2a 27 3e ea 5e 9d e7 d5 b0 f1 e5 2e
-02f0  f7 8b 8c 94 46 b2 e4 b4 b6 4c 02 86 7a 49 b4 52
-0300  d2 52 88 53 3b 45 af 66 fe 9c 87 c8 6d 7f 50 ad
-0310  cc 21 37 00 02 00 9f 01 9f 01 4a 89 e7 9a 85 b2
-0320  8d 7a 47 c3 5b 55 10 28 7f d4 b8 1b 58 10 e9 a7
-0330  ab dc 8d e5 8a c3 a5 0a e0 8f e4 9d 3a 10 78 af
-0340  cd 4d ea c6 3a 28 a4 da ee 43 02 ab 70 65 04 68
-0350  b2 23 6b 6b 12 b3 5d 7a 4e 19 05 01 00 00 00 54
-0360  5f 8e 22 95 97 36 ae 4c 85 ea bd ba 63 87 58 a0
-0370  21 d7 07 31 7e 1a c9 ea d4 cf 41 3e 82 8a 58 cb
-0380  46 3d 9c ec 73 57 0e 5e 00 ef 1d ec c0 3d 3e ac
-0390  cb 35 4f 17 c4 76 92 c3 3a 5b 69 c4 9d 13 32 2e
-03a0  05 7f 49 b0 0c 58 cd 38 b0 4a 47 d1 fa 59 fc ab
-03b0  70 65 04 68 b2 23 6b 6b 12 b3 5d 7a 4e 19 05 02
-03c0  00 00 00 33 a3 a1 6d c0 dd 31 69 35 06 a0 3e 46
-03d0  0e 7b 21 c9 00 cb 7a 25 84 98 8d c2 b5 c2 b3 5d
-03e0  f0 c8 34 0f d2 77 f5 00 e3 20 b0 7b 73 c2 ee 6b
-03f0  7e 49 c6 94 c5 a0 30 00 93 c6 75 5d 4a c4 6d 32
-0400  89 eb 32 88 13 c2 f1 fd 81 d2 26 b6 65 d9 f2 e9
-0410  60 35 cd 17 79 e7 7a b8 78 65 6f b2 f6 05 b9 f5
-0420  a9 6f 34 72 8f 26 cd 54 47 5f 42 b3 e6 88 8d 73
-0430  18 56 4f af 34 79 db a6 9c 1b a1 19 18 12 b7 37
-0440  ac e2 0d 7b 50 7a ec 89 38 d3 32 9b fa 0d 3a 44
-0450  f3 50 a9 36 a2 6f 52 30 62 35 78 89 83 5d 67 0b
-0460  a4 02 99 1c e7 d1 f7 9f 63 6c 28 1f 32 6d 39 52
-0470  67 9e 32 56 f4 f8 9c f9 a3 7f 5c 47 68 fd 24 25
-0480  d9 6c 66 54 21 cc 34 83 8b 26 37 80 84 a0 4a 33
-0490  6a a1 7d b0 b4 6f 4b a8 7d 2b 57 92 46 ae 22 85
-04a0  a5 af 3d f6 ca 0f d6 ae 7c 6d 22 e4 51 c2 8b 1a
-04b0  57 f9 3c c3 cf 95 4c bf 78 c9 81 cc b6 f4 9c 71
-04c0  9d fd d1 8f 15 99 52 ad b5 85 f9 cd 98 59 b5 69
-04d0  87 23 bb e5 ab 14 60 1e c1 fe 63 19 89 c4 40 a6
-04e0  97 c7 ef 19 de b0 7a d7 b2 ec 68 dc 4e a0 ee 3c
-04f0  ac 57 73 b9 5f 6d 6b fe 01 28 7c 54 8c 61 aa 6d
-0500  58 26 b7 f6 f7 e2 96 fb 39 ad 6d 6f 9e 8d 90 3b
-0510  7b e6 df a3 d7 2d ff 27 f3 94 04 a3 8f d3 57 a8
-0520  15 65 93 dd f5 5b 75 85 94 b2 a6 38 fd 74 3d c8
-0530  ff 96 d1 2d 15 d7 5c 2f c6 9a 74 d4 f8 fc dc bd
-0540  e9 46 9f 39 bc 67 05 0a 37 87 bd bb 9c f2 a8 d9
-0550  f7 29 b8 13 40 c8 4e fd a9 bd 0a 39 38 6e b9 77
-0560  45 05 76 c2 59 df 47 2f 59 07 52 b9 20 a6 48 66
-0570  48 e6 22 09 37 ba cf 32 29 32 06 cf aa 95 35 0d
-0580  13 44 63 93 15 60 ff 47 da 17 cf 1c d4 91 e1 8b
-0590  d2 8c 4c fc 7c c6 0f f7 1c 58 7c 91 0d f5 91 46
-05a0  f5 32 01 02 6f 3e 5e 3a ad 4d 3c b8 76 aa 2a 22
-05b0  d3 16 4e 1c 64 36 0f c6 e3 eb 79 b3 f0 96 49 e8
-05c0  6e 8f 88 97 ff 12 6e 0e 0a c0 d5 80 13 cc 7e f6
-```
+## 10.1 Decisions of the prototype that the contract left open (**PENDING CONVENTION (R14-DCV2-11)**)
 
-# 9. Seal Binding Values
+These are the **defaults applied** until the owner states the final rules (erratum ERR-9 to ERR-11); every vector of this file depends on them.
 
-| Quantity | Value |
-| :--- | :--- |
-| `dcvbf_extra_hash` = `SHA-256("DCVxtra\0" \|\| leaf(DCVM) \|\| leaf(50) \|\| leaf(51) \|\| leaf(52) \|\| leaf(54) \|\| leaf(55))` (no `DCVW`) | `1ac69920e40feb3e027602cc2d506a1fd8eb02080dbd2c2b4627cc766bc1ca3f` |
-| manifest tag `0017` value (74 bytes): `recovery_policy` 1, reserved 0, `dcvbf_major` 1, `dcvbf_minor` 0, header `required_features` `0x1000`, extra hash, `recovery_authority` | `010001000000001000001ac69920e40feb3e027602cc2d506a1fd8eb02080dbd2c2b4627cc766bc1ca3ffc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025` |
+| Item | Default applied (the prototype's choice) | The owner must state |
+| :--- | :--- | :--- |
+| nominal struct names of merged types | `CStrtol` and `CStrtoul` share one `TYPS` entry, so they cannot be keyed by one core uid: they are two source-only names of role 5 | the final rule for names of merged types |
+| constants folded into the code | `CSTRTO_*`, `C_EINVAL`, `INT64_MIN` and the like are source-only names: role 1 when declared in this file, role 7 when declared in an import | the roles |
+| the module path segment | a source-only uid (role 8): uid 13 for `demo_sum` | confirmation |
+| which core value names a source variable | the **lowest numbered live core value** that carries it (a parameter, a loop block parameter, an `alloca`); a variable whose value was removed as dead code gets a source-only uid (role 2) | the variable-to-value mapping |
+| registry codes | compound assignment is an assignment node (`0x8508`) whose operator attribute holds the code of the arithmetic operator; `imp_ref` attribute tag `0x8B11` and the one-line block flag `0x8B10` are **proposed** codes written through the `0xFF` escape, `ast_schema 0x7F` | the codes in the registry (the registry has none for `+=`, `-=`, `*=`, for the `imp_ref` tag and for the one-line block) |
+| meaning of an `RMAP` row | a row is written where the origin statement changes and applies until the next row (188 rows for `convert.vtra`, 1475 bytes raw, 1033 bytes with VLZ); the alternative, one row per instruction, is 399 rows and 3010 bytes raw, 1452 with VLZ | the meaning of a row |
 
-# 10. Walk-Throughs
+# 11. The Encryption Layer and Verification Status
 
-## 10.1 Lowering without a key
+**Not built.** The prototype has no `DCVM`, `DCVW`, key derivation, AEAD or key commitment. A conforming module needs, in addition to the sections of Section 4: `DCVM` with `dcv_major 2`, the section list (kind, tier, `inner_comp`, `enc_len`, `raw_len`, nonce prefix, `pt_sha256`) and the two key commitments; `DCVW` with at least one wrap (or the container records of a sealed payload); and each section replaced by its ciphertext, `enc_len + 16` bytes per segment ([`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md), [`7-recovery-encryption-and-key-wrapping.md`](7-recovery-encryption-and-key-wrapping.md)). The `DCVM` section list for `demo_sum` would have nine entries; `raw_len` of each is the plaintext size of Section 4 (84, 13, 8, 7, 3, 217, 1, 50, 4: for the text streams `raw_len` is the VLZ `raw_len`, and the stored plaintext is the stream of 44 and 7 bytes). The first byte vectors of this layer for the 156-byte module are produced when the layer is built; the values of the first draft are withdrawn.
 
-Read the header, table and leaf hashes; recompute `core_hash` over `META`, `NAMS`, `TYPS`, `EXPT`, `FUNC`, `BODY`, major 1, `required_features` `0x1000`, content flags `00000002`: it equals `f8ec2df98bd427d5a3de66f5056c1f05d9231b991c990b0f002989af13088e2f`; recompute `full_hash`; run checks 1 to 17; lower. The six core payloads are those of the VBF example, so the machine code is the one the VBF example describes.
+| Group | Values | Method |
+| :--- | :--- | :--- |
+| the 156-byte core, its hashes, the plain file SHA-256 | Section 1 | prototype encoder; hashes also recomputed with `sha256sum` (see [`../vbf/18-worked-example.md`](../vbf/18-worked-example.md) Section 9) |
+| the nine recovery sections and their hex | Section 4 | prototype (`tools_v2`); `RSRC`, `RMAP`, `RNAM`, `RTRV`, `RLIT`, `RIMP` fields and the 36 nodes of `RAST` re-decoded here from the bytes of the file |
+| the two VLZ streams, the dictionary hash | Section 5 | prototype VLZ; both streams decoded again with the frozen dictionary here (private script, host only) and equal to the plaintexts; dictionary SHA-256 recomputed |
+| the layout script and canonical hash | Section 9 | applied here to `demo_sum.canonical.vtra` (private script): the result equals the original and the SHA-256 values match |
+| leaf hashes of the recovery sections, DCV `core_hash`, DCV `full_hash`, file SHA-256 | Section 6 | **recomputed here with `printf`, `xxd` and `sha256sum`**; equal to the file header |
+| strip-recovery output equals the plain module | Section 8 | prototype proof, plus the two recomputed `core_hash` values |
+| sizes of `convert.vtra` | Section 7 | prototype (MEASURED) |
+| test keys and `rec_id` | Section 2 | the keys are the RFC 8032 vectors; `rec_id` recomputed with `sha256sum` |
+| encryption layer | | not built, no vector |
 
-## 10.2 Strip
-
-Remove kinds 48 to 55, clear bit 12 and `HAS_DEBUG`: the result is the 297-byte plain module whose `core_hash` is `bfff8e0c2ad144b4e38952188127a99aee3b3c697a6c47f86abe7c99a54d1588`, equal to `plain_core_hash` in `DCVM` (checked; the stripped bytes equal the VBF example file byte for byte).
-
-## 10.3 Recovery by `holder`
-
-1. Validate the VC chain `root` to `org` to `holder` ([`../seal/20-vc-test-vectors-and-worked-example.md`](../seal/20-vc-test-vectors-and-worked-example.md)); the `org` key equals `recovery_authority`; module name `demo_sum` is in the VC constraint.
-2. Find the tier 2 record with `recipient_key_id` `ab70650468b2236b6b12b35d7a4e1905`; compute `shared = X25519(clamp(SHA-512(holder_seed)[0..32]), E)`; derive `okm` with the `info` above; open `wrapped` to get `K`.
-3. Recompute `commit_t2`; it matches.
-4. Derive section keys; decrypt the five sections (each opens); each plaintext SHA-256 equals its `pt_sha256`.
-5. Rebuild the tree, names, literals; print with the formatter; the SHA-256 of the canonical text equals `canon_sha256`; apply the delta; the result has `size` 201 and SHA-256 `7239516857f45446dab38bc9bc6df1005191f6d32b079b63b3c4fa9d2c5a7bb0`. The recovered bytes are the source of Section 1.
-
-# 11. Verification Status
-
-| Group | Values | Implementation A | Implementation B | Implementation C |
-| :--- | :--- | :-: | :-: | :-: |
-| plain core and full hash, 297-byte module | Section 1 | yes (reproduces the 297-byte file) | partly: recomputes the plain `core_hash` from the six payloads | `sha256sum` of files only |
-| key ids, `u(P)`, clamped scalars | Section 2 | yes | yes | no |
-| `K1`, commitments, section keys | Sections 4, 5 | yes | yes | no |
-| section ciphertexts (XChaCha20-Poly1305) | Section 5 | yes | yes | no (OpenSSL has no XChaCha20) |
-| X25519 shared values | Section 7 | yes | yes | yes |
-| HKDF `okm` of the wrap | Section 7 | yes | yes | yes (tier 2) |
-| `wrapped` values and records | Section 7 | yes | yes | no |
-| `DCVM`, `DCVW`, header, table, assembled module | Sections 6, 8 | yes (built) | partly: B recomputes `core_hash`, section hashes, `dcvm_sha256` and `dcvbf_extra_hash` from the hex of the parts; the byte assembly of the container itself was built by A only | no |
-| seal tag `0017` value, container record | Sections 7, 9 | A only | no | no |
-| decryption and unwrap round trip | Section 10 | yes | no | no |
-| negative vectors (tests N1, N2, N9, N10 of the test plan: tampered ciphertext, wrong key, modified `DCVM`, wrong core hash in the AAD, each fails) | [`15-conformance-tests.md`](15-conformance-tests.md) | yes | no | no |
-| XChaCha20-Poly1305 implementation check | `draft-irtf-cfrg-xchacha` A.3.1 | yes (own HChaCha20 reproduces the vector) | yes (library) | no |
-
-Values marked "A only" were produced by one implementation; they should be treated as design-level until a second implementation reproduces them.
+No second independent implementation of the recovery writer exists; the values are design-level until a compiler under `vetra/` reproduces them.
 
 # 12. Cross-Links
 
-[`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) · [`6-recovery-payload-sections.md`](6-recovery-payload-sections.md) · [`7-recovery-encryption-and-key-wrapping.md`](7-recovery-encryption-and-key-wrapping.md) · [`15-conformance-tests.md`](15-conformance-tests.md) · [`../vbf/18-worked-example.md`](../vbf/18-worked-example.md) · [`../seal/9-test-vectors-and-worked-example.md`](../seal/9-test-vectors-and-worked-example.md)
+[`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) · [`6-recovery-payload-sections.md`](6-recovery-payload-sections.md) · [`7-recovery-encryption-and-key-wrapping.md`](7-recovery-encryption-and-key-wrapping.md) · [`9-strip-recovery-and-downgrade-resistance.md`](9-strip-recovery-and-downgrade-resistance.md) · [`15-conformance-tests.md`](15-conformance-tests.md) · [`19-status-licensing-and-pending-conventions.md`](19-status-licensing-and-pending-conventions.md) · [`../vbf/18-worked-example.md`](../vbf/18-worked-example.md) · [`../vbf/11-compression-and-size-analysis.md`](../vbf/11-compression-and-size-analysis.md) · [`../seal/9-test-vectors-and-worked-example.md`](../seal/9-test-vectors-and-worked-example.md) · [`../seal/20-vc-test-vectors-and-worked-example.md`](../seal/20-vc-test-vectors-and-worked-example.md)

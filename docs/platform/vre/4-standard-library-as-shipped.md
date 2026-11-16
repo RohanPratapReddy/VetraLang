@@ -1,6 +1,6 @@
 # VRE STANDARD LIBRARY AS SHIPPED: EVERY `docs/std` FAMILY AND MODULE, LOADING MODE, DEPENDENCIES AND PLATFORM NEEDS
 
-- **NOTE**: The standard library is specified, module by module, in `docs/std` (13 family folders, **134 module specifications**). This file is the **shipping view** of those specifications: for each module, what the VRE installs, in which form, how it is loaded, what it needs from the host and from other modules. It never restates module APIs; the module documents own them.
+- **NOTE**: The standard library is specified, module by module, in `docs/std` (13 family folders, **135 module specifications**). This file is the **shipping view** of those specifications: for each module, what the VRE installs, in which form, how it is loaded, what it needs from the host and from other modules. It never restates module APIs; the module documents own them.
 - **NOTE**: The classification columns (layer, loading mode, capabilities, runtime dependencies) are **derived from each module's specification** (its title, its `$std::` imports and its stated host needs) and are the *proposed shipping convention*: **PENDING CONVENTION (R6-VRE-11)** for the layer names (`core`/`alloc`/`std`, which the modules document already proposes as `R2-A3-23`) and for the loading-mode assignments. A conformance check compares this table with `runtime.yml` ([`9-conformance-testing-and-jre-comparison.md`](9-conformance-testing-and-jre-comparison.md)).
 - Status of the artifacts: the standard-library bodies are **DESIGN** for the bytecode form (the implemented compiler reaches the integer profile only; see [`../vvm/1-architecture-and-goals.md`](../vvm/1-architecture-and-goals.md) Section 9). The *table of what ships* is normative for the distribution regardless of how far the compiler has come.
 - Related: [`1-runtime-contents-and-installed-layout.md`](1-runtime-contents-and-installed-layout.md) (where files go), [`3-module-discovery-resolution-and-versioning.md`](3-module-discovery-resolution-and-versioning.md) (how names are found), [`8-slim-profiles-containers-and-embedding.md`](8-slim-profiles-containers-and-embedding.md) (subsets).
@@ -12,7 +12,7 @@
 1. [How to Read the Table](#1-how-to-read-the-table)
 2. [Shipping Forms and Loading Modes](#2-shipping-forms-and-loading-modes)
 3. [The Eager Set and the Boot Image](#3-the-eager-set-and-the-boot-image)
-4. [Complete Table of the 134 Shipped Modules](#4-complete-table-of-the-134-shipped-modules)
+4. [Complete Table of the 135 Shipped Modules](#4-complete-table-of-the-135-shipped-modules)
 5. [Family Summary](#5-family-summary)
 6. [Per-Family Notes](#6-per-family-notes)
 7. [Capability Legend and Platform Availability](#7-capability-legend-and-platform-availability)
@@ -30,7 +30,7 @@
 
 | Column | Meaning |
 | :--- | :--- |
-| # | row number, 1 to 134 |
+| # | row number, 1 to 135 |
 | family | the `docs/std/<family>` folder, which is also the directory `lib/std/<family>/` of an installed runtime |
 | module | the specification stem, linked to the module document; the shipped archive is `<stem without std- prefix>.vlib` |
 | namespace | the `$std::...` namespace(s) the specification defines (spelled as in the document title) |
@@ -48,7 +48,7 @@
 
 | Form | Content | Used for |
 | :--- | :--- | :--- |
-| `.vlib` (bytecode) | one archive of `.vmar` modules, export table, manifest (`R6-VRE-03`) | every module (134 of 134) |
+| `.vlib` (bytecode) | one archive of `.vmar` modules, export table, manifest (`R6-VRE-03`) | every module (135 of 135) |
 | native binding | a shared library implementing `CALL_NATIVE` services declared by the module's native constants | the 26 modules marked `native`: the hot numeric kernels, cryptographic primitives, compression, device and network accelerators, graphics |
 | data files | `share/certs`, `share/locale`, `share/tz` | `$std::ssl` family, `$std::strings::locale`, `$std::time::datetime` |
 
@@ -101,9 +101,9 @@ The 26 eager modules are those a typical program touches at start-up or in its f
 
 ---
 
-# 4. Complete Table of the 134 Shipped Modules
+# 4. Complete Table of the 135 Shipped Modules
 
-All rows below correspond one-to-one to the files returned by listing `docs/std` recursively (134 `std-*-library.md` files).
+All rows below correspond one-to-one to the files returned by listing `docs/std` recursively (135 `std-*-library.md` files).
 
 | # | family | module | namespace | layer | ships as | loading | capabilities | runtime dependencies |
 | :-: | :--- | :--- | :--- | :-: | :--- | :-: | :--- | :--- |
@@ -240,9 +240,10 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 131 | `systems` | [`std-interrupts`](../../std/systems/std-interrupts-library.md) | `$std::interrupts` | core | `.vlib` | eager | dev | errors-and-exceptions |
 | 132 | `systems` | [`std-kernel`](../../std/systems/std-kernel-library.md) | `$std::kernel` | std | `.vlib` + native | native | dev | interrupts, mem |
 | 133 | `systems` | [`std-process`](../../std/systems/std-process-library.md) | `$std::process` | std | `.vlib` | eager | proc, env, thr | io, errors-and-exceptions |
-| 134 | `systems` | [`std-simd`](../../std/systems/std-simd-library.md) | `$std::simd` | core | `.vlib` + native | native | none | memory-ops-and-casting |
+| 134 | `systems` | [`std-ring0-synchronizers`](../../std/systems/std-ring0-synchronizers-library.md) | `$std::systems::supervisor_sync` | core | `.vlib` | lazy | dev | sync, interrupts |
+| 135 | `systems` | [`std-simd`](../../std/systems/std-simd-library.md) | `$std::simd` | core | `.vlib` + native | native | none | memory-ops-and-casting |
 
-Counts: 134 modules; layers `core` 12, `alloc` 56, `std` 66; loading `eager` 26, `lazy` 82, `native` 26.
+Counts: 135 modules; layers `core` 13, `alloc` 56, `std` 66; loading `eager` 26, `lazy` 83, `native` 26.
 
 ---
 
@@ -262,8 +263,8 @@ Counts: 134 modules; layers `core` 12, `alloc` 56, `std` 66; loading `eager` 26,
 | `ml-dl` | 15 | 0 | 15 | 0 |
 | `net` | 4 | 0 | 3 | 1 |
 | `science` | 7 | 0 | 7 | 0 |
-| `systems` | 9 | 2 | 1 | 6 |
-| **total** | **134** | **26** | **82** | **26** |
+| `systems` | 10 | 2 | 2 | 6 |
+| **total** | **135** | **26** | **83** | **26** |
 
 | family | shipped directory | typical use | slim-profile role (see the slim-profile file) |
 | :--- | :--- | :--- | :--- |
@@ -289,7 +290,7 @@ Counts: 134 modules; layers `core` 12, `alloc` 56, `std` 66; loading `eager` 26,
 
 | Topic | Notes |
 | :--- | :--- |
-| Layers | eight `core`-layer modules (`concepts-and-traits`, `errors-and-exceptions`, `future-typing-annotations`, `generics-and-templates`, `iterators-and-algorithms`, `memory-ops-and-casting`, `sync`, `time`; four more `core`-layer modules live in `math` and `systems`: `math`, `numerics`, `interrupts`, `simd`): freestanding builds link these without an allocator |
+| Layers | eight `core`-layer modules (`concepts-and-traits`, `errors-and-exceptions`, `future-typing-annotations`, `generics-and-templates`, `iterators-and-algorithms`, `memory-ops-and-casting`, `sync`, `time`; five more `core`-layer modules live in `math` and `systems`: `math`, `numerics`, `interrupts`, `supervisor_sync`, `simd`): freestanding builds link these without an allocator |
 | Overlap | `std-errors-and-exceptions` (`$std::errors`) and `std-exceptions` (`$std::except`) both ship; `$std::errors` is the `core` model (`Result`, `Option`, traps), `$std::except` the hosted hierarchy and system errors layered on it; both are eager |
 | Memory trio | `mem` (allocators, smart pointers, DMA diagnostics), `memory-resources` (`$std::memory`, scoped allocators), `memory-ops-and-casting` (`$std::memops`); all eager, because the VVM native bridge pointer rules sit under them |
 | Native | `compress` is the only `core` native module (codec kernels) |
@@ -470,7 +471,7 @@ Libraries documented under `docs/non-std` (`lib-*-library.md`, `$lib::*`, scope 
 
 | Check | Method |
 | :--- | :--- |
-| the table has exactly the modules present in `docs/std` | list `docs/std` recursively and compare stems with column 3; the count must be 134 |
+| the table has exactly the modules present in `docs/std` | list `docs/std` recursively and compare stems with column 3; the count must be 135 |
 | every row's family equals the folder of the document | path check |
 | `runtime.yml` modules equal the table rows | `vre verify --manifest` |
 | layer rule holds | dependency column + `.vlib` import tables |

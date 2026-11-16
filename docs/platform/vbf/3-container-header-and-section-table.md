@@ -1,13 +1,15 @@
-# VBF CONTAINER: MAGIC, HEADER, SECTION TABLE, ALIGNMENT AND LENGTH ENCODINGS
+# VBF CONTAINER: MAGIC, HEADER, SECTION TABLE, SECTION KINDS AND LENGTH ENCODINGS
 
-- **NOTE**: This file defines the outer layer of a `.vbf` file: the magic, the format version fields, the 112-byte header, the section table, the section kinds, alignment, the integer and length encodings (LEB128) and the global limits. The content of the sections is in files 4 to 8. Status: **DESIGN**.
+- **NOTE**: This file defines the outer layer of a `.vbf` file (format version **2.0**): the magic, the format version fields, the 96-byte header, the variable-length section table, the compression methods, the section kinds, the integer and length encodings (LEB128), the feature bits and the global limits. The content of the sections is in files 4 to 8. Status: **DESIGN** (no VBF module exists in the wild, so version 2 replaces the first draft outright, [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) Section 7).
 - **NOTE (rules)**: all fixed-width fields are **little-endian**; every variable-length integer is **canonical LEB128**; every reserved field must be zero and a verifier rejects a non-zero reserved field so that a later revision can assign it unambiguously (the rule the `.vmar` header already follows, [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md) Section 2).
-- **NOTE (worked bytes)**: a complete header and table with computed values are in [`18-worked-example.md`](18-worked-example.md).
+- **NOTE (labels)**: **COMPUTED** is a byte string produced by a private script that implements this specification; **MEASURED** is a number produced by the prototype toolchain on real data (the real `convert.vtra` module, [`18-worked-example.md`](18-worked-example.md) Section 8); the earlier label ESTIMATE no longer applies, because the prototype confirmed the sizes of this file. Normative source of this version: `.dmp/.oth/round4/vbf-v2-format-contract.md` Section 1.
+- **NOTE (no names)**: plain VBF stores **no names at all** (no name pool, no module name, no export or import names); everything is identified by ids that are **assigned** by a canonical traversal ([`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Sections 3 and 7).
+- **NOTE (worked bytes)**: a complete header and table with computed values are in Section 2.1 and in [`18-worked-example.md`](18-worked-example.md).
 
 ## Table of Contents
 
 1. [File Model](#1-file-model)
-2. [The Header (112 Bytes)](#2-the-header-112-bytes)
+2. [The Header (96 Bytes)](#2-the-header-96-bytes)
 3. [The Section Table](#3-the-section-table)
 4. [Integer and Length Encodings](#4-integer-and-length-encodings)
 5. [Section Kinds](#5-section-kinds)
@@ -24,9 +26,9 @@
 One `.vbf` file holds exactly one **module**. Layout in file order:
 
 ```text
-offset 0      header                 112 bytes, fixed
-offset 112    section table          section_count * 16 bytes
-offset 112 + 16 * section_count
+offset 0      header                 96 bytes, fixed
+offset 96     section table          section_count entries, variable length (table_length bytes)
+offset 96 + table_length
               section payloads       back to back, in table order, no padding
 end of file   = end of the last payload  (file_size)
 ```
@@ -34,86 +36,130 @@ end of file   = end of the last payload  (file_size)
 | Property | Rule |
 | :--- | :--- |
 | endianness | little-endian for fixed-width fields; byte streams inside payloads are defined by their own grammar |
-| self-describing | a reader needs nothing but the file |
+| self-describing | a reader needs nothing but the file (and, to resolve imports, the modules named by `IMPI`) |
 | no trailing data | `file_size` equals the file length; bytes after the last payload are an error |
 | no padding | payload `i + 1` starts exactly where payload `i` ends (Section 6) |
+| no stored offsets | a payload offset is **computed** from the table; a gap or an overlap cannot be written (Section 3) |
 | single pass | the table precedes the payloads, so a reader can verify layout before touching any payload |
 
-# 2. The Header (112 Bytes)
+## 1.1 Version, magic and retired ids
 
-| Offset | Size | Field | Rule |
-| --: | --: | :--- | :--- |
-| 0 | 8 | `magic` | `89 56 42 46 0D 0A 1A 0A` (`0x89`, `VBF`, CR, LF, Ctrl-Z, LF). The high bit detects 7-bit stripping, CR LF and LF detect newline translation, Ctrl-Z stops DOS `type`; distinct from the `.vmar` magic (`VMAR`) |
-| 8 | 2 | `major` | `1`; a reader refuses a higher major; `0` is rejected |
-| 10 | 2 | `minor` | `0`; a reader accepts any minor of its major (Section 7, [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md)) |
-| 12 | 4 | `header_size` | `112` |
-| 16 | 4 | `flags` | Section 7.1; undefined bits must be zero |
-| 20 | 4 | `required_features` | bit set of features the reader must understand; an unknown bit means refuse (Section 7.2) |
-| 24 | 4 | `optional_features` | bit set of features a reader may ignore; unknown bits are ignored |
-| 28 | 4 | `section_count` | at most `64` |
-| 32 | 8 | `file_size` | equals the file length; in version 1 at most `0xFFFFFFFF` |
-| 40 | 32 | `core_hash` | SHA-256 over the core content ([`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) Section 2) |
-| 72 | 32 | `full_hash` | SHA-256 over header fields, core hash and debug content (same file) |
-| 104 | 8 | reserved | zero |
+| Item | Value |
+| :--- | :--- |
+| magic | `89 56 42 46 0D 0A 1A 0A` (unchanged from the first draft; the `major` field separates the versions) |
+| `major` | `2` |
+| `minor` | `0`; a reader accepts any minor of its major ([`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) Section 2) |
+| DCVBF version | `dcv_major 2`, `dcv_minor 0` (inside `DCVM`); DCVBF v2 requires VBF v2 ([`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md)) |
+| retired section kinds | the first-draft kinds `NAMS` (2), `IMPT` (6), `GLOB` (8), `FUNC` (9), `BODY` (10) and `DBGN` (33) are retired; the numbers 2, 6, 8 and 10 are reused by version 2 with a new meaning (Section 5); this cannot be confused because the `major` field is checked first |
 
-Total `112` bytes (a multiple of 16).
+# 2. The Header (96 Bytes)
+
+| Offset | Size | Field | Encoding | Rule |
+| --: | --: | :--- | :--- | :--- |
+| 0 | 8 | `magic` | bytes | `89 56 42 46 0D 0A 1A 0A` (`0x89`, `VBF`, CR, LF, Ctrl-Z, LF). The high bit detects 7-bit stripping, CR LF and LF detect newline translation, Ctrl-Z stops DOS `type`; distinct from the `.vmar` magic (`VMAR`) |
+| 8 | 2 | `major` | `u16` | `2`; `0`, `1` and values above `2` are refused |
+| 10 | 2 | `minor` | `u16` | `0`; a reader accepts any minor of its major (Section 7, [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md)) |
+| 12 | 2 | `header_size` | `u16` | `96`; a version 2.0 reader requires exactly `96` (a later minor may enlarge it in steps of 16) |
+| 14 | 2 | `flags` | `u16` | Section 7.1; undefined bits must be zero |
+| 16 | 4 | `required_features` | `u32` | bit set of features the reader must understand; an unknown bit means refuse (Section 7.2) |
+| 20 | 4 | `optional_features` | `u32` | bit set of features a reader may ignore; unknown bits are ignored (all bits are reserved and zero in 2.0) |
+| 24 | 4 | `file_size` | `u32` | equals the file length; at most `2^32 - 1` |
+| 28 | 2 | `section_count` | `u16` | at most `64` |
+| 30 | 2 | reserved | `u16` | zero |
+| 32 | 32 | `core_hash` | bytes | SHA-256 over the core content ([`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) Section 2) |
+| 64 | 32 | `full_hash` | bytes | SHA-256 over header fields, core hash and debug content (same file) |
+
+Total `96` bytes (a multiple of 16). Against the first draft (112 bytes): `header_size` and `flags` shrink to `u16`, `file_size` to `u32`, and the 8 reserved bytes are dropped, which saves 16 bytes per file.
 
 Properties:
 
-1. `core_hash` and `full_hash` are **not** hashes of the header bytes; they are computed from logical content so that moving a payload (for example after compression changes) does not change identity ([`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md)).
-2. `header_size` is explicit so a later minor version may enlarge the header only if `header_size` grows in steps of 16 and the new bytes are covered by an optional feature; a version-1 reader requires exactly `112`.
-3. There is no entry-point field: the entry function (if any) is named in `META` ([`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 2).
+1. `core_hash` and `full_hash` are **not** hashes of the header bytes; they are computed from logical content so that moving a payload (for example after compression changes) does not change identity ([`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md)). The `core_hash` includes the **import closure** (the `core_hash` of every imported module, through the `IMPI` leaf), so a module has no file name or module name in its identity.
+2. `header_size` is explicit so a later minor version may enlarge the header only if `header_size` grows in steps of 16 and the new bytes are covered by an optional feature; a version 2.0 reader requires exactly `96`.
+3. There is no entry-point field: the entry function (if any) is given in `META` as a uid plus one ([`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 2).
 4. There is **no signature field and no signature section**. The seal layer signs the core hash externally ([`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) Section 4). This differs deliberately from the `.vmar` `SIG` section, which is rejected by the implemented VVM.
+
+## 2.1 Worked header (COMPUTED)
+
+The module `demo_sum` (library, no feature, five sections, 156 bytes in total; full file in [`18-worked-example.md`](18-worked-example.md)) has this 96-byte header; the first 32 bytes are fixed fields and the two hashes follow:
+
+| Offset | Bytes (hex) | Field | Value |
+| --: | :--- | :--- | :--- |
+| 0 | `89 56 42 46 0d 0a 1a 0a` | `magic` | |
+| 8 | `02 00` | `major` | 2 |
+| 10 | `00 00` | `minor` | 0 |
+| 12 | `60 00` | `header_size` | 96 |
+| 14 | `02 00` | `flags` | `LIBRARY` (bit 1) |
+| 16 | `00 00 00 00` | `required_features` | none |
+| 20 | `00 00 00 00` | `optional_features` | none |
+| 24 | `9c 00 00 00` | `file_size` | 156 |
+| 28 | `05 00` | `section_count` | 5 |
+| 30 | `00 00` | reserved | |
+| 32 | `fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3` | `core_hash` | |
+| 64 | `c1e03789c134cd7ae26b82292e5e237e8173e3208cde2bcbf9d66e2d30d5b5d4` | `full_hash` | |
 
 # 3. The Section Table
 
-At offset `112`, `section_count` entries of 16 bytes:
+The table starts at offset `96` and holds `section_count` entries in strictly ascending `kind` order; the payloads follow back to back in table order. An entry is **variable length**:
 
-| Offset | Size | Field | Rule |
-| --: | --: | :--- | :--- |
-| 0 | 2 | `kind` | Section 5; strictly ascending along the table |
-| 2 | 2 | `flags` | bit 0 `OPTIONAL`, bits 1 to 2 `compression` (0 none, 1 zstd, 2 and 3 reserved), bits 3 to 15 zero |
-| 4 | 4 | `offset` | from the start of the file; equals the end of the previous payload (or the end of the table for the first) |
-| 8 | 4 | `stored_size` | bytes occupied in the file |
-| 12 | 4 | `raw_size` | bytes after decompression; equals `stored_size` when `compression` is 0 |
+| Field | Encoding | Rule |
+| :--- | :--- | :--- |
+| `kind` | `ULEB` | Section 5; strictly ascending along the table; at most `65535` |
+| `flags` | `u8` | bit 0 `OPTIONAL`; bits 1 to 3 `comp` (compression method, Section 3.1); bits 4 to 7 zero |
+| `stored_size` | `ULEB` | bytes the payload occupies in the file |
+| `raw_size` | `ULEB` | **present only when `comp` is not 0**: bytes after decompression; when `comp` is 0 it equals `stored_size` and is not written |
+
+There is **no `offset` field**. The offset of payload `i` is `96 + table_length + sum(stored_size of entries 0 .. i-1)`, where `table_length` is the number of bytes of the whole table. For `convert.vtra` the table is 19 bytes instead of 96 (MEASURED).
 
 Rules (checked by the `container` check, [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) Section 3):
 
 | Rule | Failure family |
 | :--- | :--- |
 | `kind` strictly ascending (so each kind occurs at most once) | order |
-| payloads lie inside the file, behind the table, contiguous, in table order | bounds, gap, overlap |
-| `offset + stored_size` does not overflow and the last payload ends at `file_size` | file size |
-| `compression` zero implies `raw_size == stored_size`; non-zero requires the matching required feature bit (`ZSTD`, Section 7.2) | compression |
+| `96 + table_length + sum(stored_size) == file_size` (no overflow; the last payload ends at `file_size`) | table arithmetic (`V1.14`), file size |
+| `comp` zero means `raw_size` is absent; non-zero requires the matching required feature bit (`ZSTD` or `VLZ`, Section 7.2) | compression |
 | `raw_size` of any section within the global limits of Section 8 | limit |
 | `OPTIONAL` only on kinds a reader may skip (Section 5) | flags |
 | a required section is present (Section 5) | missing section |
 | the module contains no section with `raw_size` 0 (empty sections are omitted in canonical form) | canonical |
 
-`OPTIONAL` means: a reader that does not understand the `kind` may skip the payload. It is included in the leaf hash of the section ([`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) Section 2.1), so skipping does not change the hash a signature covers.
+`OPTIONAL` means: a reader that does not understand the `kind` may skip the payload. It is included in the leaf hash of the section ([`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) Section 2.1), so skipping does not change the hash a signature covers; the compression bits are **not** part of the leaf hash.
+
+Examples of entries (COMPUTED): `META`, 7 bytes, uncompressed: `01 00 07`. `FLOW`, uncompressed, 1408 bytes: `0A 00 80 0B` (`1408` is `80 0B` as `ULEB`). `FLOW` compressed with VLZ (method 2, so `flags = 2 << 1 = 0x04`), 808 bytes stored and 1408 raw (MEASURED by the prototype): `0A 04 A8 06 80 0B`. The complete `demo_sum` table (15 bytes, five entries, nothing compressed): `01 00 07 | 03 00 07 | 06 00 03 | 07 00 03 | 0a 00 19`.
+
+## 3.1 Compression methods
+
+| `comp` | Method | Required feature | Rule |
+| :-: | :--- | :--- | :--- |
+| 0 | none | none | |
+| 1 | zstd (RFC 8878 frame, no dictionary, content size present, checksum off) | `ZSTD` | as in the first draft |
+| **2** | **VLZ** (an LZMA-style codec with a normative reference encoder, [`11-compression-and-size-analysis.md`](11-compression-and-size-analysis.md)), `dict_id` 0 only for plain VBF sections | `VLZ` | one stream per section |
+| 3 to 7 | reserved | | refused |
+
+A producer compresses a section only when the stored size is smaller than the raw size (the VLZ stream has a 3-byte minimum header, so very small sections stay raw: the 25-byte `FLOW` of `demo_sum` does not shrink). Hashes use the raw payload (the identity rule is unchanged). The ratio cap of Section 8 applies to every compressed section. For `convert.vtra`, `FLOW` compressed with VLZ is 808 bytes stored and the file 1127 bytes (MEASURED by the prototype toolchain).
 
 # 4. Integer and Length Encodings
 
 | Encoding | Definition | Used for |
 | :--- | :--- | :--- |
-| `u8`, `u16`, `u32`, `u64` | fixed width, little-endian | header, section table |
-| `ULEB` | unsigned LEB128: 7 bits per byte, low group first, bit 7 set on all but the last byte | counts, ids, sizes, distances, indices, flags, unsigned immediates |
+| `u8`, `u16`, `u32`, `u64` | fixed width, little-endian | header, section table `flags` |
+| `ULEB` | unsigned LEB128: 7 bits per byte, low group first, bit 7 set on all but the last byte | counts, ids, uids, sizes, distances, indices, flags, unsigned immediates, section kinds and sizes |
 | `SLEB` | signed LEB128: as ULEB; sign bit is bit 6 of the last byte | signed immediates, switch case values |
-| `bytes(n)` | `n` raw bytes | hash fields, float bit patterns, raw constants |
-| `name` | a sequence of 6-bit symbols, MSB-first, NULL-delimited (only inside a name pool) | identifiers ([`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 3) |
-| `path` | `ULEB` head `(segments << 1) \| root`, then `segments` name indices | qualified names such as `$std::io` (same file, Section 3.5) |
+| `bytes(n)` | `n` raw bytes | hash fields, identities, float bit patterns, raw constants |
+| `zz(d)` | zigzag: `2d` for `d >= 0`, `-2d - 1` for `d < 0` (`0, -1, 1, -2, 2` map to `0, 1, 2, 3, 4`) | signed edge distances, written as a `ULEB` ([`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md)) |
 | `vec[T]` | `ULEB` count then `count` items | tables |
+
+There is **no `name` or `path` encoding** in plain VBF: the 6-bit name packing of the first draft is retired. The validated symbol set of identifiers now exists only in DCVBF ([`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 3).
 
 ## 4.1 Canonical LEB128
 
 | Rule | Detail |
 | :--- | :--- |
 | minimal length | the encoding of a value uses the fewest bytes; a final byte of `0x00` after a continuation byte (ULEB), or a final byte that only repeats the sign (SLEB), is non-canonical and rejected |
-| maximum length | 5 bytes for a `u32`-ranged field, 10 bytes for a 64-bit field; longer is rejected |
+| maximum length | 5 bytes for a `u32`-ranged field, 10 bytes for a 64-bit field (a uid at or above `2^32`, [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 7.1); longer is rejected |
 | range | the decoded value must fit the field's range stated in the table that uses it |
 | unused bits | in the last byte of a maximum-length encoding the bits above the field width must be zero (ULEB) or a sign extension (SLEB) |
 
-Examples (unsigned): `0` is `00`; `127` is `7F`; `128` is `80 01`; `300` is `AC 02`. Signed: `-1` is `7F`; `63` is `3F`; `64` is `C0 00`; `-64` is `40`; `-65` is `BF 7F`.
+Examples (unsigned): `0` is `00`; `127` is `7F`; `128` is `80 01`; `300` is `AC 02`; `808` is `A8 06`; `1408` is `80 0B`. Signed: `-1` is `7F`; `63` is `3F`; `64` is `C0 00`; `-64` is `40`; `-65` is `BF 7F`.
 
 The minimality rule is what makes the byte encoding of a logical module unique, a precondition of the hash identity (G5 in [`1-overview-and-goals.md`](1-overview-and-goals.md)).
 
@@ -127,36 +173,47 @@ Kinds below `32` are **core** (they determine generated code); kinds `32` and ab
 
 | Kind | Name | Content | Core | Required | Defined in |
 | :-: | :--- | :--- | :-: | :-: | :--- |
-| 1 | `META` | module name, version, build profile, optimization level, target assumptions, entry function | yes | yes | [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 2 |
-| 2 | `NAMS` | name pool: 6-bit alphabet, NULL-delimited, sorted | yes | when any section uses names | same, Section 3 |
+| 1 | `META` | version, build facts, entry uid (no name) | yes | yes | [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 2 |
+| 2 | `IMPI` | import identity table: the imported modules and the used exports | yes | when the module imports or folds anything | same, Section 8 |
 | 3 | `TYPS` | type table | yes | when any type is used | same, Section 4 |
 | 4 | `CNST` | constant pool | yes | no | same, Section 5 |
 | 5 | `DATA` | data blobs (read-only and initialized) | yes | no | same, Section 6 |
-| 6 | `IMPT` | import table | yes | no | same, Section 7 |
-| 7 | `EXPT` | export table | yes | no | same, Section 8 |
-| 8 | `GLOB` | global variable declarations | yes | no | same, Section 9 |
-| 9 | `FUNC` | function declarations (type, attributes) | yes | when `BODY` present | same, Section 10 |
-| 10 | `BODY` | function bodies, one per `FUNC` entry | yes | when `FUNC` present | [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) |
-| 11 | `TREQ` | target predicates for variants and module target requirements | yes | when variants exist | [`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) Section 6 |
-| 12 | `PROF` | profile-guided hints (counters from `.vprof`) | yes | no (OPTIONAL) | [`8-debug-and-optional-sections.md`](8-debug-and-optional-sections.md) Section 5 |
+| 6 | `ENTY` | entity table: imports, functions, globals, variant sets | yes | when the module has any entity | same, Section 9 |
+| 7 | `EXPT` | export runs (local uids) | yes | no | same, Section 10 |
+| 8 | `GRPH` | state-machine and pipeline rows | yes | no | same, Section 11 |
+| 9 | reserved core | was `FUNC`; never reused in 2.x without a new feature | yes | no | |
+| 10 | `FLOW` | the flow table: one body per function entity | yes | when `ENTY` has a function with a body | [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) |
+| 11 | `TREQ` | target predicates and variant sets (registry numbers instead of names) | yes | when variants exist | [`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) Section 6 |
+| 12 | `PROF` | profile-guided hints, including cold block hints | yes | no (OPTIONAL) | [`8-debug-and-optional-sections.md`](8-debug-and-optional-sections.md) Section 5 |
 | 13 to 31 | reserved core | assigned by later minors; unknown kind in this range without `OPTIONAL` is a refusal | yes | no | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) |
-| 32 | `DBGL` | line table | no | no | [`8-debug-and-optional-sections.md`](8-debug-and-optional-sections.md) Section 2 |
-| 33 | `DBGN` | value, block and symbol names | no | no | same, Section 3 |
-| 34 | `DBGS` | scopes and variable descriptors | no | no | same, Section 4 |
+| 32 | `DBGL` | line table keyed by function uid | no | no | [`8-debug-and-optional-sections.md`](8-debug-and-optional-sections.md) Section 2 |
+| 33 | retired | was `DBGN`; names exist only in DCVBF; a module that carries kind 33 is refused | | | |
+| 34 | `DBGS` | scopes and variable descriptors keyed by uid (no names) | no | no | same, Section 4 |
 | 35 | `SRCH` | source file identities (logical name and content hash) | no | no | same, Section 2.3 |
 | 36 to 47 | reserved non-core | assigned by later minors | no | no | |
-| 48 to 63 | reserved for **DCVBF** (the recoverable variant, [`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md)) | extra sections that carry what back-conversion needs; defined by the DCVBF set, never by this one (kinds 48 to 57 are assigned in [`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md) Section 3: `DCVM`, `DCVW`, `RSRC`, `RMAP`, `RNAM`, `RTRV`, `RLIT`, `RAST`, `RIMP`, `RRES`; 58 to 63 stay reserved); a plain VBF reader refuses them unless `OPTIONAL` | no | no | [`2-relation-to-vir-vmar-and-conversions.md`](2-relation-to-vir-vmar-and-conversions.md) Section 10 |
+| 48 to 63 | **DCVBF** (the recoverable variant, [`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md)) | 48 `DCVM`, 49 `DCVW`, 50 `RSRC`, 51 `RMAP`, 52 `RNAM`, 53 `RTRV`, 54 `RLIT`, 55 `RAST`, 56 `RIMP`, 57 `RRES`, 58 `RTX1`, 59 `RTX2`; 60 to 63 stay reserved; defined by the DCVBF set, never by this one ([`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md) Section 3); a plain VBF reader refuses them unless `OPTIONAL` (and a module that carries them declares `DCV`) | no | no | [`2-relation-to-vir-vmar-and-conversions.md`](2-relation-to-vir-vmar-and-conversions.md) Section 10 |
 | 64 to 32767 | reserved | rejected unless `OPTIONAL` | no | no | |
-| 32768 to 65535 | vendor | always `OPTIONAL`; ignored by readers that do not know the vendor; hashed in the full hash | no | no | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) Section 5 |
+| 32768 to 65535 | vendor | always `OPTIONAL`; the first 4 payload bytes are a `u32` vendor id (registry **PENDING CONVENTION (R14-VBF2-12)**); ignored by readers that do not know the vendor; hashed in the full hash | no | no | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) Section 5 |
 
 A module must contain `META`. The canonical writer omits every empty optional section and writes the others in ascending kind order.
+
+## 5.1 Reserved ranges
+
+| Range | Rule |
+| :--- | :--- |
+| kinds 13 to 31, 36 to 47 | reserved; skipped only with `OPTIONAL` |
+| kinds 48 to 63 | DCVBF only; 60 to 63 reserved by DCVBF |
+| kinds 64 to 32767 | reserved; skipped only with `OPTIONAL` |
+| kinds 32768 to 65535 | vendor |
+| opcodes `0D` to `0F`, `1D` to `1F`, `3E`, `3F`, `FC`, `FD` and every byte not in the opcode map | reserved (rejected); `FE` extension prefix, `FF` invalid ([`6-operation-set.md`](6-operation-set.md)) |
+| feature bits 16 to 31 | reserved |
 
 # 6. Alignment and Padding
 
 | Item | Rule |
 | :--- | :--- |
-| header | starts at offset 0; 112 bytes |
-| section table | starts at 112 (16-byte aligned) |
+| header | starts at offset 0; 96 bytes |
+| section table | starts at 96 (16-byte aligned); its length is variable and not padded |
 | payloads | **byte-aligned, no padding** |
 
 Rationale: VBF payloads are byte streams of variable-length integers; every fixed-width field inside a payload is read byte by byte, so alignment buys nothing and each alignment byte costs size. Contrast `.vmar`, whose sections are 16-byte aligned because the interpreter indexes them in place. A VBF reader always parses into its own structures, so in-place access is not a goal. A module that a tool wants to memory-map for in-place access can be copied to an aligned buffer; the format does not forbid it.
@@ -169,68 +226,75 @@ Rationale: VBF payloads are byte streams of variable-length integers; every fixe
 | :-: | :--- | :--- | :-: |
 | 0 | `HAS_DEBUG` | at least one non-core section is present | no |
 | 1 | `LIBRARY` | the module has no entry function (`META.entry` is 0) | yes |
-| 2 to 31 | reserved | zero | |
+| 2 to 15 | reserved | zero | |
 
-`HAS_DEBUG` must equal "some non-core section present" (check `container`).
+`HAS_DEBUG` must equal "some non-core section present" (check `container`); only bit 1 enters the core hash.
 
 ## 7.2 `required_features` and `optional_features`
 
-A feature bit is **required** when a module that uses it cannot be correctly lowered by a reader that ignores it. A module must set a required bit for **every** capability it uses (the verifier checks "used implies declared" and "declared implies used" is **not** required, so a writer may over-declare).
+A feature bit is **required** when a module that uses it cannot be correctly lowered by a reader that ignores it. A module must set a required bit for **every** capability it uses (the verifier checks "used implies declared" and "declared implies used" is **not** required, so a writer may over-declare; the one exception is `UID64`, which is set exactly when needed).
 
-| Bit | Name | Capability | Gate |
-| :-: | :--- | :--- | :--- |
-| 0 | `WIDEINT` | integer types wider than 128 bits | type table |
-| 1 | `SVEC` | scalable vector types and operations | type table, operations |
-| 2 | `EH` | `invoke`, `invoke.ind`, `resume`, landing-pad blocks | operations |
-| 3 | `ASYNC` | `async.*`, `intr.*`, `routine.*`, `chan.*`, `tc.*`, `stmac.step` | operations |
-| 4 | `VMEM` | `vmem.*` operations and `ptr` tiers 1 to 5 | operations, types |
-| 5 | `CT` | `ct.select`, `mem.wipe` | operations |
-| 6 | `FLOATX` | `f80`, `f128` | type table |
-| 7 | `TCOND` | `TREQ` variant sets | sections |
-| 8 | `ZSTD` | a section with `compression` 1 | section table |
-| 9 | `ATOMIC` | atomic operations and fences | operations |
-| 10 | `VECTOR` | fixed vector types and operations | type table, operations |
-| 11 | `SPEC` | `META` records a pointer-width or endianness assumption | `META` |
-| 12 | `DCV` | reserved for DCVBF: the module carries recovery sections (kinds 48 to 63) and must be handled by a DCVBF-aware reader; **never set by plain VBF**; `vbf strip` refuses a module with this bit ([`19-tooling-and-cli-commands.md`](19-tooling-and-cli-commands.md)); a DCVBF-aware lowering reader accepts it ([`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md) Section 5) | DCVBF sections |
-| 13 to 31 | reserved | zero | |
+| Bit | Name | Capability | Gate | Change in 2.0 |
+| :-: | :--- | :--- | :--- | :--- |
+| 0 | `WIDEINT` | integer types wider than 128 bits | type table | unchanged |
+| 1 | `SVEC` | scalable vector types and operations | type table, operations | unchanged |
+| 2 | `EH` | `invoke`, `invoke.ind`, `resume`, landing-pad blocks | operations | unchanged |
+| 3 | `ASYNC` | `async.*`, `intr.*`, `routine.*`, `chan.*`, `tc.*` | operations | `stmac.step` moves to `GRAPH` |
+| 4 | `VMEM` | `vmem.*` operations and `ptr` tiers 1 to 5 | operations, types | unchanged |
+| 5 | `CT` | `ct.select`, `mem.wipe` | operations | unchanged |
+| 6 | `FLOATX` | `f80`, `f128` | type table | unchanged; no float kind below `f16` or above `f128` exists (micro-floats are lowered by the front end) |
+| 7 | `TCOND` | `TREQ` variant sets | sections | unchanged |
+| 8 | `ZSTD` | a section with `comp` 1 | section table | unchanged |
+| 9 | `ATOMIC` | atomic operations and fences | operations | unchanged |
+| 10 | `VECTOR` | fixed vector types and operations | type table, operations | unchanged |
+| 11 | `SPEC` | `META` records a pointer-width or endianness assumption | `META` | unchanged |
+| 12 | `DCV` | the module carries recovery sections (kinds 48 to 63) and must be handled by a DCVBF-aware reader; **never set by plain VBF**; `vbf strip` refuses a module with this bit ([`19-tooling-and-cli-commands.md`](19-tooling-and-cli-commands.md)); a DCVBF-aware lowering reader accepts it ([`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md) Section 5) | DCVBF sections | unchanged |
+| 13 | `GRAPH` | the module has a `GRPH` section or uses `stmac.step` | sections, operations | new |
+| 14 | `VLZ` | a section with `comp` 2 (Section 3.1) | section table | new |
+| 15 | `UID64` | some uid or enumeration count exceeds `2^32 - 1` ([`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 7.1) | uid fields | new |
+| 16 to 31 | reserved | zero | | |
 
-`optional_features` is for hints a reader may ignore: bit 0 `HINT_COLD_SPLIT` (the writer has marked cold blocks), bit 1 `HINT_LOOP` (loop-hint operations are present). Both are informational; bits 2 to 31 are reserved.
+`optional_features` is for hints a reader may ignore. In 2.0 **all 32 bits are reserved and zero**: the first-draft bit 0 `HINT_COLD_SPLIT` is retired (cold hints live in `PROF`) and bit 1 `HINT_LOOP` is retired together with the `LOOP_HEAD` block flag.
 
 # 8. Global Limits
 
-Design defaults; a stricter policy may lower them (VRE policy, [`../vre/6-memory-limits-security-policy-and-diagnostics.md`](../vre/6-memory-limits-security-policy-and-diagnostics.md)), a verifier may never raise them above these values in version 1.
+Design defaults; a stricter policy may lower them (VRE policy, [`../vre/6-memory-limits-security-policy-and-diagnostics.md`](../vre/6-memory-limits-security-policy-and-diagnostics.md)), a verifier may never raise them above these values in version 2.
 
 | Quantity | Limit |
 | :--- | :--- |
-| file size | `2^32 - 1` bytes (design default policy: 1 GiB) |
+| file size | `2^32 - 1` bytes (the header field is `u32`; design default policy: 1 GiB) |
 | sections | 64 |
+| imported modules (`IMPI` entries) | `2^16` |
+| entity rows (`ENTY`: imports, functions, globals, variant sets) | `2^22` |
+| used entities per imported module | `2^22` |
 | `raw_size` of one section | `2^31 - 1` bytes |
 | total of all `raw_size` values | 2 GiB |
 | decompression ratio (`raw_size / stored_size`) | at most 1024 for any section |
-| names | `2^24`; one name at most 255 symbols; a path at most 64 segments |
 | types | `2^22`; nesting depth of a type at most 64 |
-| functions, imports, exports, globals | `2^22` each |
 | constants | `2^24` |
 | blocks per function | `2^20` |
 | instructions per function | `2^22` |
 | values per function | `2^22` |
-| call arguments, edge arguments, switch cases | 65535 |
+| edge arguments, call arguments, switch cases | 65535 |
 | integer width | 16384 bits |
 | static stack frame (sum of `alloca` bytes of constant size) | policy value; default 16 MiB |
+| names | **none in plain VBF**: the 255-symbol name rule moved to the DCVBF name table ([`../dcvbf/6-recovery-payload-sections.md`](../dcvbf/6-recovery-payload-sections.md)) |
+
+Removed limits: names `2^24` and path segments 64 (there are no names or paths), functions, imports, exports and globals `2^22` each (replaced by the `ENTY` and `IMPI` limits).
 
 The `.vmar` limits (for example 1,048,576 words per function and 255 registers without `WIDE`) are VM lowering limits, not VBF limits ([`2-relation-to-vir-vmar-and-conversions.md`](2-relation-to-vir-vmar-and-conversions.md) Section 4).
 
 # 9. Reading Algorithm
 
-1. Read 112 bytes; check magic, `major`, `header_size`, reserved bytes, flags, features.
-2. Read the section table; apply the table rules of Section 3.
-3. For each section in table order: bound-check, decompress under the ratio cap, compute the leaf hash.
+1. Read 96 bytes; check magic, `major`, `header_size`, the reserved `u16`, flags, features.
+2. Read the section table (variable length); apply the table rules of Section 3, including `96 + table_length + sum(stored_size) == file_size`.
+3. For each section in table order: bound-check, decompress under the ratio cap (VLZ or zstd), compute the leaf hash of the raw payload.
 4. Recompute `core_hash` and `full_hash`; compare with the header.
-5. Parse the sections in the order `META`, `NAMS`, `TYPS`, `CNST`, `DATA`, `IMPT`, `EXPT`, `GLOB`, `FUNC`, `TREQ`, `BODY` (dependencies run forward; `BODY` is parsed last).
+5. Parse the sections in the order `META`, `IMPI`, `TYPS`, `CNST`, `DATA`, `ENTY`, `EXPT`, `GRPH`, `TREQ`, `FLOW` (dependencies run forward; `ENTY` is parsed before `FLOW` because `FLOW` needs the type of every callee, and `FLOW` is parsed last).
 6. Run the remaining checks of [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md).
 
 Nothing in steps 1 to 4 allocates memory proportional to an unchecked field.
 
 # 10. Cross-Links
 
-[`1-overview-and-goals.md`](1-overview-and-goals.md) · [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) · [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`18-worked-example.md`](18-worked-example.md) · [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md)
+[`1-overview-and-goals.md`](1-overview-and-goals.md) · [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) · [`11-compression-and-size-analysis.md`](11-compression-and-size-analysis.md) · [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`18-worked-example.md`](18-worked-example.md) · [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md)

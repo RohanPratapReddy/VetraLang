@@ -1,6 +1,6 @@
-# VETRA x86-64 PHASE-0 CONVERSION TABLE, GROUP E: `std/systems`, `net`, `db`, `crypto`, `science`, `backend`, `devtools`, `graphics-flow`, `graphs` (52 SPECIFICATIONS)
+# VETRA x86-64 PHASE-0 CONVERSION TABLE, GROUP E: `std/systems`, `net`, `db`, `crypto`, `science`, `backend`, `devtools`, `graphics-flow`, `graphs` (53 SPECIFICATIONS)
 
-- **NOTE**: This file is group E of the x86-64-only phase-0 conversion tables ([`0-index.md`](0-index.md), language-level companion [`1-seed-contract.md`](1-seed-contract.md)). Each of the 52 documents under [`../../std/systems/`](../../std/systems/std-kernel-library.md) (9), [`../../std/net/`](../../std/net/std-net-library.md) (4), [`../../std/db/`](../../std/db/std-db-library.md) (5), [`../../std/crypto/`](../../std/crypto/std-crypto-library.md) (9), [`../../std/science/`](../../std/science/std-science-library.md) (7), [`../../std/backend/`](../../std/backend/std-backend-library.md) (6), [`../../std/devtools/`](../../std/devtools/std-devtools-library.md) (7), [`../../std/graphics-flow/`](../../std/graphics-flow/std-graphics-library.md) (2) and [`../../std/graphs/`](../../std/graphs/std-graph-tree-library.md) (3) gets one row saying how it is brought up on x86-64 from the phase-0 assembly seed. It is deeper than, and replaces for x86-64, the multi-arch tables [`../vetra-bootstrap-tables-std-sys-net-db-sci.md`](../vetra-bootstrap-tables-std-sys-net-db-sci.md) and [`../vetra-bootstrap-tables-std-backend-dev-graph.md`](../vetra-bootstrap-tables-std-backend-dev-graph.md); no non-x86 column is carried over.
+- **NOTE**: This file is group E of the x86-64-only phase-0 conversion tables ([`0-index.md`](0-index.md), language-level companion [`1-seed-contract.md`](1-seed-contract.md)). Each of the 53 documents under [`../../std/systems/`](../../std/systems/std-kernel-library.md) (10), [`../../std/net/`](../../std/net/std-net-library.md) (4), [`../../std/db/`](../../std/db/std-db-library.md) (5), [`../../std/crypto/`](../../std/crypto/std-crypto-library.md) (9), [`../../std/science/`](../../std/science/std-science-library.md) (7), [`../../std/backend/`](../../std/backend/std-backend-library.md) (6), [`../../std/devtools/`](../../std/devtools/std-devtools-library.md) (7), [`../../std/graphics-flow/`](../../std/graphics-flow/std-graphics-library.md) (2) and [`../../std/graphs/`](../../std/graphs/std-graph-tree-library.md) (3) gets one row saying how it is brought up on x86-64 from the phase-0 assembly seed. It is deeper than, and replaces for x86-64, the multi-arch tables [`../vetra-bootstrap-tables-std-sys-net-db-sci.md`](../vetra-bootstrap-tables-std-sys-net-db-sci.md) and [`../vetra-bootstrap-tables-std-backend-dev-graph.md`](../vetra-bootstrap-tables-std-backend-dev-graph.md); no non-x86 column is carried over.
 - **NOTE (phase 0)**: "Phase 0" is the Stage-0 host compiler in x86-64 assembly (`vetra/bootstrap/primitive/primitive_x86_64.*`) plus the `Vetra-0` subset it compiles ([`../vetra-asm-self-hosting-bootstrap.md`](../vetra-asm-self-hosting-bootstrap.md) sections 3, 15, 16; register roles, syscalls and emitters in [`../vetra-bootstrap-arch-x86-64.md`](../vetra-bootstrap-arch-x86-64.md)). **None of the 52 libraries exists before Stage 2.** The seed provides only the six `$sys_*` intrinsics (`syscall`), `exit_group`, integer arithmetic, and (for Stage 1) FNV-1a and SHA-256; every other row therefore gives the minimal x86-64 primitive that the first use of the library needs.
 - **NOTE (execution class)**: Stage 0 and Stage 1 are seed-synchronous. From Stage 2 the only `SYNC-GATE`s are the bounded O(1)-class commits of the Non-Blocking Contract ([`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) section 15.8, [`../../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) section 18.8): ISR acknowledge, `lock cmpxchg`/`cmpxchg16b` slot or pointer commits, a TLB/W^X commit, `mfence` MMIO barriers, constant-time zeroization, and a strict durability fence. Everything else is `ASYNC` (returns `$handle`) or `COMPUTE`.
 - **NOTE (determinism)**: floating-point paths of the science, graphics and dataframe rows run under MXCSR `0x1F80` with no FTZ/DAZ, no mul+add contraction to FMA unless a program calls `fma`, no `rcpps`/`rsqrtps`, no x87 transcendentals, and reductions in the canonical tree order of the specs; this is what makes the SSE2, AVX2 and AVX-512 paths bit-identical and the Stage-2 == Stage-3 `sha256` gate meaningful (master doc 6.1).
@@ -18,7 +18,7 @@
 
 # 1. Scope, legend and reused error enums
 
-- **Row identity**: rows are numbered 1-52 in the order systems (1-9), net (10-13), db (14-18), crypto (19-27), science (28-34), backend (35-40), devtools (41-47), graphics-flow (48-49), graphs (50-52). Cross-references inside cells ("row 21", "block `ghash_mul`") use these numbers and the block names of section 6.
+- **Row identity**: rows are numbered 1-53 in the order systems (1-9, plus the addendum row 53 of 3.10), net (10-13), db (14-18), crypto (19-27), science (28-34), backend (35-40), devtools (41-47), graphics-flow (48-49), graphs (50-52). Cross-references inside cells ("row 21", "block `ghash_mul`") use these numbers and the block names of section 6.
 - **Syscall numbers** are the native x86-64 Linux numbers (`arch/x86/entry/syscalls/syscall_64.tbl`, arch doc 2.1.1); the register order is `RAX = number`, `RDI, RSI, RDX, R10, R8, R9` for arguments, `RCX` and `R11` clobbered, failure as `-errno` in `[-4095, -1]`. Windows and macOS lowerings are out of scope for this file (see the arch doc, sections 3.2 and 2.1.1).
 - **Execution class legend**: `SYNC-GATE` = bounded O(1) commit (the cell states the instruction and why it cannot loop); `ASYNC` = returns `$handle[T]`, completes through `$intr`/`$intr_cycle`; `COMPUTE` = pure bounded CPU work that never parks (long loops `$yield` cooperatively); seed-synchronous = Stage 0/1 only.
 - **"Verify against" cells**: a cell that says "verify" is also listed in section 7; no encoding in this file is guessed (mnemonic forms were assembled with GNU `as` and the byte forms quoted in section 5 were read back with `objdump`).
@@ -27,7 +27,7 @@ Error enums reused, none invented (each row keeps the enum of its own spec): sys
 
 # 2. Seed subset and lowering order
 
-**Which rows Stage 0/1 need.** Stage 0 (assembly) needs none of the 52 documents. Stage 1 (`bootstrap_compiler.vtra`, written in `Vetra-0`) needs only the following slices of group E, all of which are already inside the seed contract: row 6 (`$sys_exit` / `exit_group` 231), row 5 (the divisor pre-test that replaces a `#DE` handler, arch doc 2.2.3 and 9.2 item 8), row 8 (scalar `int64` only, no vectors, master doc 2.2) and row 21 (the Stage-1 `$std::hash` SHA-256, block `sha256_compress`, plus FNV-1a of arch doc 2.2.5). Everything else is first lowered by the Stage-2 compiler.
+**Which rows Stage 0/1 need.** Stage 0 (assembly) needs none of the 53 documents. Stage 1 (`bootstrap_compiler.vtra`, written in `Vetra-0`) needs only the following slices of group E, all of which are already inside the seed contract: row 6 (`$sys_exit` / `exit_group` 231), row 5 (the divisor pre-test that replaces a `#DE` handler, arch doc 2.2.3 and 9.2 item 8), row 8 (scalar `int64` only, no vectors, master doc 2.2) and row 21 (the Stage-1 `$std::hash` SHA-256, block `sha256_compress`, plus FNV-1a of arch doc 2.2.5). Everything else is first lowered by the Stage-2 compiler.
 
 **Lowering order for Stage 2 and later (topological).** A row is lowered after the rows it needs; parent packages come before their members (the specs state the member relation: `std-crypto` 8-file package, `std-db` members #113-#116, `std-science` members #2-#7, `std-backend`, `std-devtools`, `std-graph-tree`).
 
@@ -144,6 +144,12 @@ Column legend is the brief's: stage and why, phase-0 seed equivalent, Stage-2+ l
 | 50 | [`std-graph-tree-library.md`](../../std/graphs/std-graph-tree-library.md) (`$std::graph`, `$std::tree`, `$std::graph::io`) | Stage 2. Needs generics, CSR/PMA stores, views, file formats. | None. | CSR neighbour scans stream `col_idx[e]`; `x[col_idx[e]]` by AVX2 `vgatherdps`/AVX-512 `vgatherdps zmm{k}` (block `gather8_f32`) with software `prefetcht0` ahead; bit-matrix rows by `popcnt` (CPUID.1:ECX[23]) and `tzcnt`/`blsr` set-bit iteration (BMI1, 7.0:EBX[3]; block `bitset_and_popcount`); `.vgr` header CRC-32C by SSE4.2 `crc32`, 64-byte aligned sections, zero-copy `mmap` 9 read-only (`MAP_PRIVATE`, `MAP_POPULATE` or `madvise` `MADV_WILLNEED`); durable write = data `pwrite64` then `fdatasync` 75. | COMPUTE for container operations; ASYNC for file, `mmap` and bulk-build APIs; the only SYNC-GATE is the optional strict durability fence of `write_vgr(durable <- true)`, one `fdatasync`-class commit after asynchronous writes (spec section 9.1). | Canonical vertex/edge order makes `.vgr` bytes identical for the same graph; CRC-32C detects corruption at mount. Check: write/read round trip, SHA-256 of the `.vgr` file equal across builds, NetworkX-parity golden graphs, common-neighbour counts vs naive. |
 | 51 | [`std-graphs-algorithms-library.md`](../../std/graphs/std-graphs-algorithms-library.md) (`$std::graph::algo`, `$std::graph::gen`, `$std::graph::layout`) | Stage 2. Needs generic graph traits, priority queues, result structs. | None. | Direction-optimising BFS with frontier bitmaps (`tzcnt`, `popcnt`); scatter-min/scatter-add relaxations with AVX-512 `vpconflictd` so duplicate destination lanes are serialised (block `hist16_conflict` is the same pattern); parallel Delta-stepping and union-find with `lock cmpxchg` loops; PageRank with a fixed reduction tree; cooperative `$yield` every 4096 relaxations. | COMPUTE for every algorithm (never parks, never a SYNC-GATE); ASYNC only for IO-bound generators; cancellation at yield points. | Integer algorithms give identical results for any thread count; float algorithms (PageRank, centrality) use the fixed tree so bits match across ISAs. Check: karate-club and random-graph goldens against NetworkX, thread-count independence test, conflict-path vs scalar-path histogram equality. |
 | 52 | [`std-trees-containers-library.md`](../../std/graphs/std-trees-containers-library.md) (`$std::tree::*`) | Stage 2. Needs generics, ordered-map traits, persistent structures. | None. | B+tree / ART node search with `vpcmpgtq` or `vpcmpuq k` + `vpmovmskb`/`kmov` + `tzcnt` inside 64-byte aligned nodes, ART node16 by `pcmpeqb` + `pmovmskb`, child `prefetcht0`; wavelet/succinct rank-select with `popcnt` and `pdep` + `tzcnt` select (BMI2, 7.0:EBX[8]); Merkle trees hash nodes with row 21 (domain-separated); persistent and disjoint-set structures publish by `lock cmpxchg`. | COMPUTE for every container operation (O(log N) class, never parks); ASYNC for bulk builds and proofs (`*_async`); no SYNC-GATE. | Iteration order and Merkle roots are pure functions of the content. Check: ordered-map invariants under random insert/delete, Merkle root equals reference implementation, rank/select equals naive on random bitvectors. |
+
+## 3.10 `std/systems` addendum (row 53)
+
+| # | Spec (link) and namespace | Earliest stage (0/1/2/3) and why | Phase-0/Vetra-0 seed equivalent on x86-64 | Stage-2+ lowering on x86-64 | Execution class and gate bound | Determinism + verification check |
+| :-: | :--- | :--- | :--- | :--- | :--- | :--- |
+| 53 | [`std-ring0-synchronizers-library.md`](../../std/systems/std-ring0-synchronizers-library.md) (`$std::systems::supervisor_sync`) | Stage 2. Gates, rings and joins need the type pass and `$atomic` lowering; the seed is single-threaded user mode (`$sys_*` only) and needs no synchroniser. | None. Stage 0/1 are single-threaded; the seed never executes a `lock` instruction. | `lock cmpxchg` (commit gate), `lock cmpxchg16b` (CPUID.1:ECX[13], 16-byte aligned: `__pipeline__` slot commit), `lock xadd` (counters, dependency counter), `xchg` (mailbox take, inbox detach), plain `mov` release/acquire (TSO) for ring cells and seqlock, `pause` in bounded retries only, `mfence`/`lock or` for `SeqCst`, `cli`/`sti` or `pushfq`/`popfq` for the bounded masked section, `invlpg`/`invpcid` (CPUID.7.0:EBX[10]) + x2APIC `wrmsr` 0x830 for the acknowledged shootdown, AMD `invlpgb`/`tlbsync` where present; blocks 6.22. | `SYNC-GATE` for `lock cmpxchg`, `cmpxchg16b`, `lock xadd`, `xchg`; `COMPUTE` for bounded loops (at most the budget of the spec, Section 2); `ASYNC` for the IPI ticket; no instruction waits for another CPU. | Litmus SB (`mfence`/`xchg` forbid `0,0`), MP, LB, IRIW never violated; gate, join, ring, seqlock, mailbox exact under 4 to 6 threads (spec Section 20); privileged forms assembled only. |
 
 # 4. CPUID and OS-state gates used by this group
 
@@ -2063,6 +2069,340 @@ All five systems expose the same primitive: *sleep if the word still holds the e
 
 Hosted lowering rule: `AtomicU32::wait`/`notify_*` and the `Parker` map to the row of the target; on a target without such a call (`$baremetal`) they degrade to `wfe`/`sev`, `hlt` + IPI or `wfi` loops as in `std-sync-library.md` 8.4. The per-OS row of that table and the one in the execution engine (park/unpark) are the normative statement; this table adds the word sizes, timeout kinds and the defects.
 
+## 6.22 Ring-0 non-blocking synchronizers: commit gates, counters, bounded ring, seqlock, epoch advance, litmus (row 53; spec `std-ring0-synchronizers-library.md`)
+
+All routines follow the System V AMD64 ABI, use no stack and no syscall, never wait for another CPU, and return a status for every failure (bounded retry, then the caller goes asynchronous). They were linked with a private C test harness and run natively on four pinned threads (results in the spec, Section 20: forbidden litmus outcomes never seen, 4,000,000 gate calls, 200,000 six-way joins, 1,000,000 ring items, 2,000,000 seqlock writes, 500,000 mailbox messages, all exact). `lock`, `xchg` and `cmpxchg16b` behave identically at CPL 0. The sixth block needs ring 0 and was **assembled only**.
+
+```asm
+# r0s_cas64(rdi = word*, rsi = expected, rdx = desired) -> rax = observed value (committed iff rax == rsi); ONE attempt, wait-free
+r0s_cas64:
+    mov rax, rsi
+    lock cmpxchg [rdi], rdx
+    ret
+# r0s_cas128(rdi = 16-byte aligned word*, rsi = expected[2]*, rdx = desired[2]*) -> eax = 1 committed | 0 failed; expected[] receives the observed pair (CPUID.1:ECX[13])
+r0s_cas128:
+    push rbx
+    mov r8, rdx
+    mov rax, [rsi]
+    mov rdx, [rsi + 8]
+    mov rbx, [r8]
+    mov rcx, [r8 + 8]
+    lock cmpxchg16b [rdi]
+    sete r9b
+    mov [rsi], rax
+    mov [rsi + 8], rdx
+    movzx eax, r9b
+    pop rbx
+    ret
+# r0s_cas_inc_bounded(rdi = word*, esi = max_tries) -> rax = old value, edx = 0 committed | 1 bound exceeded (lock-free with a bound: the caller then goes asynchronous)
+r0s_cas_inc_bounded:
+    mov rax, [rdi]
+.Lci_retry:
+    lea rcx, [rax + 1]
+    lock cmpxchg [rdi], rcx
+    jz .Lci_ok
+    dec esi
+    jnz .Lci_retry
+    mov edx, 1
+    ret
+.Lci_ok:
+    xor edx, edx
+    ret
+# r0s_counter_add(rdi = counter*, rsi = delta) -> rax = previous value ; wait-free
+r0s_counter_add:
+    mov rax, rsi
+    lock xadd [rdi], rax
+    ret
+# r0s_dep_arrive(rdi = counter32*) -> eax = 1 last arriver | 0 more outstanding | 2 over-arrival ; wait-free (one lock xadd)
+r0s_dep_arrive:
+    mov eax, -1
+    lock xadd [rdi], eax
+    cmp eax, 1
+    je .Lda_last
+    jg .Lda_more
+    mov eax, 2
+    ret
+.Lda_last:
+    mov eax, 1
+    ret
+.Lda_more:
+    xor eax, eax
+    ret
+# r0s_mailbox_post(rdi = slot*, rsi = message != 0) -> rax = 0 posted | the non-zero value found (slot full): one lock cmpxchg
+r0s_mailbox_post:
+    xor eax, eax
+    lock cmpxchg [rdi], rsi
+    ret
+# r0s_mailbox_take(rdi = slot*) -> rax = message or 0: one xchg (implicitly locked); the receiver never waits for a sender
+r0s_mailbox_take:
+    xor eax, eax
+    xchg [rdi], rax
+    ret
+```
+
+The bounded multi-producer multi-consumer ring is the Vyukov sequence-stamped ring: positions on separate cache lines, claim by CAS, payload then release-store of the cell sequence (a plain `mov` under TSO). A producer that claimed a cell and was interrupted leaves it `slot not ready` for the consumers, who return instead of waiting.
+
+```asm
+# ring layout: enq_pos @0, deq_pos @64, mask @128, cells* @136 ; cell = { u64 seq @0, u64 data @8 } (16 bytes), cell[i].seq initialised to i
+# r0s_ring_push(rdi = ring*, rsi = value, edx = max_tries) -> eax = 0 ok | 1 full | 2 bound exceeded
+r0s_ring_push:
+    mov r8, [rdi + 128]
+    mov r9, [rdi + 136]
+    mov rax, [rdi]
+.Lpu_retry:
+    mov rcx, rax
+    and rcx, r8
+    shl rcx, 4
+    add rcx, r9
+    mov r10, [rcx]
+    sub r10, rax
+    jz .Lpu_claim
+    js .Lpu_full
+    mov rax, [rdi]
+    dec edx
+    jnz .Lpu_retry
+    mov eax, 2
+    ret
+.Lpu_claim:
+    lea r10, [rax + 1]
+    lock cmpxchg [rdi], r10
+    jz .Lpu_commit
+    dec edx
+    jnz .Lpu_retry
+    mov eax, 2
+    ret
+.Lpu_commit:
+    mov [rcx + 8], rsi
+    lea r10, [rax + 1]
+    mov [rcx], r10
+    xor eax, eax
+    ret
+.Lpu_full:
+    mov eax, 1
+    ret
+# r0s_ring_pop(rdi = ring*, rsi = out u64*, edx = max_tries) -> eax = 0 ok | 1 empty (or slot not ready) | 2 bound exceeded
+r0s_ring_pop:
+    mov r8, [rdi + 128]
+    mov r9, [rdi + 136]
+    mov rax, [rdi + 64]
+.Lpo_retry:
+    mov rcx, rax
+    and rcx, r8
+    shl rcx, 4
+    add rcx, r9
+    mov r10, [rcx]
+    lea r11, [rax + 1]
+    sub r10, r11
+    jz .Lpo_claim
+    js .Lpo_empty
+    mov rax, [rdi + 64]
+    dec edx
+    jnz .Lpo_retry
+    mov eax, 2
+    ret
+.Lpo_claim:
+    lock cmpxchg [rdi + 64], r11
+    jz .Lpo_commit
+    dec edx
+    jnz .Lpo_retry
+    mov eax, 2
+    ret
+.Lpo_commit:
+    mov r10, [rcx + 8]
+    mov [rsi], r10
+    lea r10, [rax + r8 + 1]
+    mov [rcx], r10
+    xor eax, eax
+    ret
+.Lpo_empty:
+    mov eax, 1
+    ret
+```
+
+The seqlock keeps writers exclusive without a lock: the second writer fails at once (`r0s_seq_write_begin` returns 0) and the caller takes the asynchronous path. The reader loads the sequence, copies the payload and compares the sequence again; on x86-64 no fence instruction is needed (TSO keeps load-load and store-store order); on AArch64 and RISC-V the barriers of `vetra-bootstrap-arch-aarch64.md` 3.7 are required.
+
+```asm
+# r0s_seq_write_begin(rdi = seq*) -> eax = 1 odd value published | 0 another writer is inside (never waits)
+r0s_seq_write_begin:
+    mov rax, [rdi]
+    test al, 1
+    jnz .Lsw_busy
+    lea rdx, [rax + 1]
+    lock cmpxchg [rdi], rdx
+    sete al
+    movzx eax, al
+    ret
+.Lsw_busy:
+    xor eax, eax
+    ret
+# r0s_seq_write_end(rdi = seq*): back to even; the caller stored the payload between begin and end (plain movs; store-store order is architectural under TSO)
+r0s_seq_write_end:
+    add qword ptr [rdi], 1
+    ret
+# r0s_seq_read2(rdi = seq*, rsi = data[2]*, rdx = out[2]*, ecx = max_tries) -> eax = 0 consistent copy | 1 bound exceeded (obstruction-free, bounded)
+r0s_seq_read2:
+.Lsr_retry:
+    mov rax, [rdi]
+    test al, 1
+    jnz .Lsr_again
+    mov r8, [rsi]
+    mov r9, [rsi + 8]
+    cmp rax, [rdi]
+    jne .Lsr_again
+    mov [rdx], r8
+    mov [rdx + 8], r9
+    xor eax, eax
+    ret
+.Lsr_again:
+    pause
+    dec ecx
+    jnz .Lsr_retry
+    mov eax, 1
+    ret
+```
+
+Epoch advance for the asynchronous grace period: a slot holds `(epoch << 1) | active`; the global epoch advances (one CAS) only if every **active** slot already shows the current epoch; idle slots never block it. The scan is bounded by the CPU count.
+
+```asm
+# r0s_epoch_try_advance(rdi = global_epoch*, rsi = slots* (u64 per CPU: epoch << 1 | active), edx = ncpu) -> eax = 1 advanced | 0 some active CPU is behind (or the CAS lost)
+r0s_epoch_try_advance:
+    mov rax, [rdi]
+    xor ecx, ecx
+.Lep_scan:
+    cmp ecx, edx
+    jae .Lep_cas
+    mov r8, [rsi + rcx * 8]
+    test r8b, 1
+    jz .Lep_next
+    shr r8, 1
+    cmp r8, rax
+    jne .Lep_behind
+.Lep_next:
+    inc ecx
+    jmp .Lep_scan
+.Lep_cas:
+    lea rcx, [rax + 1]
+    lock cmpxchg [rdi], rcx
+    sete al
+    movzx eax, al
+    ret
+.Lep_behind:
+    xor eax, eax
+    ret
+```
+
+Litmus kernels used by the harness (each thread runs one of these per round after a shared start flag). SB with a plain store is the only outcome-visible case on x86-TSO; `mfence` and `xchg` forbid it; MP, LB and IRIW cannot fail on TSO.
+
+```asm
+# r0s_sb_plain(rdi = mine*, rsi = other*) -> eax : X = 1 ; r = Y   (store buffering, plain mov store)
+r0s_sb_plain:
+    mov dword ptr [rdi], 1
+    mov eax, [rsi]
+    ret
+# r0s_sb_mfence: the same with mfence between the store and the load (forbids r1 = r2 = 0)
+r0s_sb_mfence:
+    mov dword ptr [rdi], 1
+    mfence
+    mov eax, [rsi]
+    ret
+# r0s_sb_xchg: the store is an xchg (implicitly locked, a full barrier): forbids r1 = r2 = 0
+r0s_sb_xchg:
+    mov eax, 1
+    xchg [rdi], eax
+    mov eax, [rsi]
+    ret
+# r0s_mp_write(rdi = data*, rsi = flag*): message passing, producer: data = 1 ; flag = 1
+r0s_mp_write:
+    mov dword ptr [rdi], 1
+    mov dword ptr [rsi], 1
+    ret
+# r0s_mp_read(rdi = flag*, rsi = data*) -> eax = flag | (data << 1): consumer loads flag, then data; (flag = 1, data = 0) must never appear
+r0s_mp_read:
+    mov eax, [rdi]
+    mov edx, [rsi]
+    shl edx, 1
+    or eax, edx
+    ret
+# r0s_lb_t(rdi = mine*, rsi = other*) -> eax : r = X ; Y = 1   (load buffering: both threads reading 1 is forbidden on TSO)
+r0s_lb_t:
+    mov eax, [rdi]
+    mov dword ptr [rsi], 1
+    ret
+# r0s_load / r0s_store1: single plain load and store (IRIW: two writers, two readers loading in opposite orders)
+r0s_load:
+    mov eax, [rdi]
+    ret
+r0s_store1:
+    mov dword ptr [rdi], 1
+    ret
+```
+
+Privileged forms of the same protocols (ring 0 only; assembled with `as --64`, **not run**: they fault at CPL 3): bounded interrupt masking that restores the saved flag, local `invlpg`/`invpcid`, an x2APIC IPI and EOI by `wrmsr`, the idle `monitor`/`mwait` and `sti; hlt` pairs (idle loop only, never inside a gate), a protection-key write and the per-CPU base read.
+
+```asm
+# r0s_irq_save() -> rax = RFLAGS before cli (bounded masked section: the caller restores with r0s_irq_restore)
+r0s_irq_save:
+    pushfq
+    pop rax
+    cli
+    ret
+# r0s_irq_restore(rdi = saved RFLAGS): re-enable only if IF was set before (nesting-safe)
+r0s_irq_restore:
+    test edi, 0x200
+    jz .Lirq_done
+    sti
+.Lirq_done:
+    ret
+# r0s_tlb_invlpg_local(rdi = linear address*) and r0s_pcid_invalidate(rdi = type 0..3, rsi = 16-byte descriptor*): CPUID.7.0:EBX[10] for invpcid
+r0s_tlb_invlpg_local:
+    invlpg [rdi]
+    ret
+r0s_pcid_invalidate:
+    invpcid rdi, [rsi]
+    ret
+# r0s_apic_ipi_x2apic(edi = destination x2APIC id, esi = vector): ICR is MSR 0x830, destination in EDX, fixed delivery, physical mode; posted, nothing is waited for
+r0s_apic_ipi_x2apic:
+    mov ecx, 0x830
+    mov eax, esi
+    mov edx, edi
+    wrmsr
+    ret
+# r0s_apic_eoi_x2apic(): EOI is MSR 0x80B
+r0s_apic_eoi_x2apic:
+    xor eax, eax
+    xor edx, edx
+    mov ecx, 0x80B
+    wrmsr
+    ret
+# idle loop only, outside every gate: monitor a line then mwait (CPUID.05H), and the race-free sti; hlt
+r0s_idle_monitor_wait:
+    mov rax, rdi
+    xor ecx, ecx
+    xor edx, edx
+    monitor rax, ecx, edx
+    xor eax, eax
+    xor ecx, ecx
+    mwait eax, ecx
+    ret
+r0s_idle_sti_hlt:
+    sti
+    hlt
+    ret
+# r0s_pkru_write(edi = PKRU value): opens or closes a protection-key window in one bounded instruction (not a lock)
+r0s_pkru_write:
+    mov eax, edi
+    xor ecx, ecx
+    xor edx, edx
+    wrpkru
+    ret
+# r0s_percpu_base() -> rax = self pointer stored at gs:[0] (per-CPU block; gs base set by the kernel, swapgs on ring change)
+r0s_percpu_base:
+    mov rax, gs:[0]
+    ret
+```
+
+AMD `invlpgb` and `tlbsync` (broadcast TLB invalidation without IPIs, CPUID `Fn8000_0008.EBX[3]`) also assemble with the host `as` (checked as two bare mnemonics) and were not run. Verify cells: the `invlpgb` operand encoding in `rax`/`edx`/`ecx` (AMD APM Vol. 3) and the per-CPU base layout (OS-defined).
+
 # 7. Gap list, verify cells and inconsistencies
 
 **Cells flagged "verify against ..."** (rows 2, 3, 4, 5, 19, 21, 24, 27, 28, 45, 48): row 2 PE subsystem value 10 for UEFI applications (PE/COFF specification); row 3 DMA coherence on non-coherent root complexes; row 4 `ioctl` request numbers of GPIO v2 and SPI (kernel UAPI headers); row 5 the QEMU IRQ-replay harness (environment); row 19 the Intel DOITM enable/CPUID location (SDM Vol. 2/3 and Intel guidance); row 21 `CPUID.7.1:EAX` bits for SHA512, SM3, SM4 (SDM Vol. 2A); row 24 floating-point arithmetic requirements of FN-DSA (draft FIPS 206); row 27 kTLS socket option numbers (kernel UAPI); row 28 the Philox known-answer values (Random123 reference); row 45 availability of a QEMU harness on the build host (environment, not a manual fact); row 48 DRM `ioctl` request numbers (`drm.h`). Section 5 also marks row 14 (`PEXT`/`PDEP` speed on pre-Zen-3 AMD) and row 48 as verify items.
@@ -2083,4 +2423,4 @@ Hosted lowering rule: `AtomicU32::wait`/`notify_*` and the `Parker` map to the r
 
 # 8. Coverage check
 
-Computed from `inventory.json` and from the rows of section 3 of this file: group E documents = 52 = systems 9 + net 4 + db 5 + crypto 9 + science 7 + backend 6 + devtools 7 + graphics-flow 2 + graphs 3; table rows in this file = 52; `asm` fences in this file = 20 (15 earlier + `vt_abort`, 6.16 + `put_kv`, the allocator stress driver, the litmus drivers and the mutex contention driver, 6.17 to 6.20); flagged "verify" rows = 11.
+Computed from `inventory.json` and from the rows of section 3 of this file: group E documents = 53 = systems 10 + net 4 + db 5 + crypto 9 + science 7 + backend 6 + devtools 7 + graphics-flow 2 + graphs 3; table rows in this file = 53; `asm` fences in this file = 26 (15 earlier + `vt_abort`, 6.16 + `put_kv`, the allocator stress driver, the litmus drivers and the mutex contention driver, 6.17 to 6.20 + the six ring-0 synchronizer blocks of 6.22); flagged "verify" rows = 11.

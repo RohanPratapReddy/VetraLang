@@ -32,8 +32,8 @@ A sealed `dcvbf` payload can be lowered by any recipient that can decrypt the co
 
 | Manifest field | Value for a DCVBF payload |
 | :--- | :--- |
-| tag `0011` `portable` | the facts of the module as stored (sealed form): `vbf_major`, `vbf_minor`, `vbf_core_hash` = header `core_hash` of the DCVBF module (bit 12 included), `vbf_full_hash` (stable in sealed form, Section 5), `vbf_required_features` (includes bit 12), interface hash, `payload_kind` 3 |
-| tag `0017` `source_recovery` (74 bytes) | `recovery_policy` = `DCVM.recovery_policy`; `dcvbf_major`, `dcvbf_minor` = `DCVM.dcv_major`, `dcv_minor`; field at offset 6 = the module header `required_features` word (the seal text calls it `dcvbf_required_features` and requires it to agree with the header; it is **not** the `DCVM.recovery_features` word, which is internal to `DCVM`); `dcvbf_extra_hash` = [`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) Section 6; `recovery_authority` = `DCVM.recovery_authority` |
+| tag `0011` `portable` (118 bytes, layout unchanged) | the facts of the module as stored (sealed form): `vbf_major` 2, `vbf_minor` 0, `vbf_core_hash` = header `core_hash` of the DCVBF module (bit 12 included; the v2 hash includes the import closure), `vbf_full_hash` (stable in sealed form, Section 5), `vbf_required_features` (includes bit 12, possibly bits 13 to 15), the v2 interface hash (uid-ordered, nameless), `payload_kind` 3 |
+| tag `0017` `source_recovery` (74 bytes, layout unchanged) | `recovery_policy` = `DCVM.recovery_policy`; `dcvbf_major` 2, `dcvbf_minor` 0 = `DCVM.dcv_major`, `dcv_minor`; field at offset 6 = the module header `required_features` word (the seal text calls it `dcvbf_required_features` and requires it to agree with the header; it may now carry bits 13 to 15 as well; it is **not** the `DCVM.recovery_features` word, which is internal to `DCVM`); `dcvbf_extra_hash` = [`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) Section 6, which now covers the two text sections `RTX1` and `RTX2` (kinds 58 and 59); `recovery_authority` = `DCVM.recovery_authority` |
 | everything else | as for plain VBF payloads |
 
 The two copies of `recovery_policy`, version and `recovery_authority` must agree (`ERR_DCV_BIND_MISMATCH`).
@@ -44,7 +44,7 @@ The two copies of `recovery_policy`, version and `recovery_authority` must agree
 | :-: | :--- |
 | 1 | the seal signature covers tag `0011` and tag `0017`, hence `vbf_core_hash`, `vbf_full_hash` and `dcvbf_extra_hash` |
 | 2 | after decryption of the payload, the three agreeing values of the VBF chain ([`../vbf/10-integrity-hashes-and-seal-binding.md`](../vbf/10-integrity-hashes-and-seal-binding.md) Section 4.2) hold for `core_hash` and `full_hash` |
-| 3 | `dcvbf_extra_hash` is recomputed from `DCVM` and kinds 50 to 63 and compared with tag `0017` |
+| 3 | `dcvbf_extra_hash` is recomputed from `DCVM` and kinds 50 to 63 (including 58 and 59) and compared with tag `0017` |
 | 4 | `DCVM` fields agree with tag `0017` (Section 2) |
 
 The extra hash is the data hashed by tag `0017`: **the recovery sections are the content that `dcvbf_extra_hash` covers**, and no byte of them is outside either that hash or the (sealed-form) `full_hash`.
@@ -79,7 +79,7 @@ Decision (option A of the seal agent's question): **recovery wraps live outside 
 | limit | at most 1024 records |
 | `encrypted` flag | present only when the container is `ENCRYPTED` and `payload_kind` is 3 |
 
-Example: the container-level form of the tier 2 wrap of the worked example is in [`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md) Section 8.
+Example: no byte vector of a container-level record exists yet for the 156-byte example module (the prototype builds the recovery plaintext layer only, [`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md) Section 11); the first vector is produced when the encryption layer is built.
 
 # 5. Sealed Form and Unsealed Form
 
@@ -96,6 +96,8 @@ Example: the container-level form of the tier 2 wrap of the worked example is in
 | :--- | :--- | :--- | :--- |
 | container | seal content key `K_seal` (wrapped to installation or group keys) | the recipient installation | the whole module, including the lowering input |
 | recovery | recovery key `K` (wrapped to VC subject keys) | a VC holder | the recovery sections only |
+
+**Compression and encryption order.** Both layers follow the platform order: canonical bytes, then compress, then encrypt; identity hashes stay over the uncompressed canonical content. Recovery layer: the text streams are VLZ-compressed (`inner_comp 2`, dictionaries 1 and 2) **before** the recovery AEAD, so the ciphertext of `RTX1` and `RTX2` is incompressible and the outer section compression of kinds 48 to 63 is 0. Container layer: a plain VBF section may be VLZ-compressed (method 2) before the container encryption; with the normative reference encoder the plaintext frame bytes are reproducible, which replaces the pinned-encoder rule of the seal text ([`../seal/2-cryptographic-design.md`](../seal/2-cryptographic-design.md) Section 5.4).
 
 An installation that can **run** the program (opens the container, lowers the core) obtains the DCVBF module in plaintext **with the recovery sections still encrypted**: the agent's policy is therefore not the only barrier; the second layer holds even if the agent's release rule were bypassed. The two key sets are independent; the subject key of the VC may be the installation key or a group key (the seal rule), in which case one key opens both layers.
 

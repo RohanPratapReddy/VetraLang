@@ -1,8 +1,8 @@
 # DCVBF: RECOVERY ENCRYPTION, TIERS AND KEY WRAPPING
 
-- **NOTE**: The recovery sections are encrypted so that **a party without a private key whose public half was wrapped cannot back-convert even with the complete file**. The constructions are those of the seal set ([`../seal/2-cryptographic-design.md`](../seal/2-cryptographic-design.md) Sections 2 to 8: Ed25519 to X25519 map, HKDF-SHA256, XChaCha20-Poly1305, segments, key commitment, wrap); this file reuses them with DCVBF domain tags (`vetra-dcvbf/v1/`) and states only the differences. Names of primitives and classes are those of the std crypto documents ([`../../std/crypto/std-crypto-library.md`](../../std/crypto/std-crypto-library.md)).
+- **NOTE**: The recovery sections are encrypted so that **a party without a private key whose public half was wrapped cannot back-convert even with the complete file**. The constructions are those of the seal set ([`../seal/2-cryptographic-design.md`](../seal/2-cryptographic-design.md) Sections 2 to 8: Ed25519 to X25519 map, HKDF-SHA256, XChaCha20-Poly1305, segments, key commitment, wrap); this file reuses them with DCVBF domain tags (`vetra-dcvbf/v1/`) and states only the differences. The cryptographic construction is **unchanged in DCVBF 2.0**: the `v1` in the tags names the construction, not the format version, and a tag never changes once released; what changes is the content that is encrypted (two more sections, kinds 58 and 59, and VLZ inner compression, Section 6). Names of primitives and classes are those of the std crypto documents ([`../../std/crypto/std-crypto-library.md`](../../std/crypto/std-crypto-library.md)).
 - **NOTE (what the cryptography does and does not do)**: it enforces **possession of a private key**. It does not enforce VC validity, expiry, revocation or scope after the wrap exists ([`../seal/18-vc-recovery-authorization-workflow-and-audit-log.md`](../seal/18-vc-recovery-authorization-workflow-and-audit-log.md), [`14-threat-model-and-limits.md`](14-threat-model-and-limits.md)).
-- **NOTE (verification)**: every value of the worked example in [`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md) was computed by two independent implementations (marked there).
+- **NOTE (verification)**: the worked example in [`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md) covers the recovery plaintext layer of the real 156-byte module; **no byte vector of the encryption layer of this file exists yet** (the prototype does not build it, and the vectors of the first draft were withdrawn with the old core). The constructions are those of the seal set, whose vectors are verified ([`../seal/9-test-vectors-and-worked-example.md`](../seal/9-test-vectors-and-worked-example.md)).
 
 ## Table of Contents
 
@@ -25,12 +25,12 @@
 | Key | Size | Derivation | Opens |
 | :--- | :-: | :--- | :--- |
 | master recovery key `K` | 32 B | `OsCsprng`, fresh per emission, never stored in clear | tier 2 sections and, by derivation, tier 1 |
-| tier 1 key `K1` | 32 B | `HKDF-SHA256(salt = rec_id, ikm = K, info = "vetra-dcvbf/v1/tier\0" \|\| 0x01, L = 32)` | tier 1 sections (`RSRC`, `RMAP`, `RNAM`) only |
+| tier 1 key `K1` | 32 B | `HKDF-SHA256(salt = rec_id, ikm = K, info = "vetra-dcvbf/v1/tier\0" \|\| 0x01, L = 32)` | tier 1 sections (`RSRC`, `RMAP`, `RNAM`, `RTX1`) only |
 | section key | 32 B | `HKDF-SHA256(salt = rec_id, ikm = Kt, info = "vetra-dcvbf/v1/section\0" \|\| u16le(kind), L = 32)` with `Kt = K1` for tier 1 kinds and `Kt = K` for tier 2 kinds | one section |
 
 | Property | Statement |
 | :--- | :--- |
-| tiers | a wrap of `K1` gives names, source map and file table (enough for a debugger to show source names and positions, not the code structure or comments); a wrap of `K` gives everything |
+| tiers | a wrap of `K1` gives the name table with its names (`RNAM` plus `RTX1`), the source map and the file table (enough for a debugger to show source names and positions, not the code structure, comments, literal spellings or layout bytes); a wrap of `K` gives everything, including `RTX2` |
 | one-way | `K1` is derived from `K`; `K` cannot be derived from `K1` |
 | independence from the seal | `K` is unrelated to the seal content key; sealing the module does not reveal `K` |
 | scope constraint | the VC constraint `recovery_max_tier` ([`../seal/13-vc-scopes-constraints-and-extensions.md`](../seal/13-vc-scopes-constraints-and-extensions.md)) says which tier a holder may be wrapped for; the emission tool refuses a wrap beyond it |
@@ -65,7 +65,7 @@ sealed_seg(i)  = XChaCha20-Poly1305-Seal(section_key, nonce(i), aad(i), segment(
 stored payload = sealed_seg(0) || sealed_seg(1) || ...                          (enc_len + 16 * segments bytes)
 ```
 
-`core_hash` in the AAD is the **header `core_hash` of the DCVBF module** (bit 12 included). Effects:
+`core_hash` in the AAD is the **header `core_hash` of the DCVBF module** (bit 12 included, v2 formula with the import closure). The plaintext `P` of the text streams is a VLZ stream (Section 6). Effects:
 
 | Property | How |
 | :--- | :--- |
@@ -114,7 +114,17 @@ with `Kt = K1` for tier 1 and `K` for tier 2. After unwrapping, the recipient re
 
 # 6. Inner Compression
 
-Sections are compressed **before** encryption when it helps (`inner_comp` 1, zstd frame, no dictionary, content size present, checksum off). Outer VBF compression is always 0 for kinds 50 to 63 because ciphertext is incompressible. The ratio cap 1024 applies to `raw_len / enc_len`. A writer pins the encoder (version, level) outside the module if it wants byte-reproducible **plaintext frames**; the encrypted bytes are in any case not reproducible (random key, random nonce prefixes). Compression before encryption leaks the compressed length class through the section size, which `DCVM` states in clear anyway ([`14-threat-model-and-limits.md`](14-threat-model-and-limits.md) Section 4).
+Order is unchanged: canonical bytes, then compress, then encrypt; identity hashes (`pt_sha256`) stay over the **raw** (uncompressed) plaintext. Outer VBF compression is always 0 for kinds 50 to 63 because ciphertext is incompressible; the compression described here is the **inner** one, declared per entry in `DCVM` by `inner_comp`.
+
+| `inner_comp` | Method | Use |
+| :-: | :--- | :--- |
+| 0 | none | structure sections that do not shrink |
+| 1 | zstd frame (no dictionary, content size present, checksum off); needs `recovery_features` bit 0 | optional, any kind except 58 and 59 |
+| **2** | **VLZ** stream ([`../vbf/11-compression-and-size-analysis.md`](../vbf/11-compression-and-size-analysis.md)): `props`, `dict_id`, `raw_len`, range coder bytes; needs bit 3 `INNER_VLZ` | **required** for `RTX1` and `RTX2`; optional for the structure sections |
+
+Rules for the text streams: `RTX1` is encoded with `dict_id 1` (the frozen public-names dictionary, 8780 bytes, 1020 entries, SHA-256 `86fd2e4dd26ef3594722322aa7974fae0e948e66ed0b87e49feccc6711951ab0`, MEASURED on the std snapshot of 2026-11-15; freezing the snapshot is R14-DCV2-02, part of the format version and holding only public text); `RTX2` with `dict_id 2` (dictionary 1 followed by the plaintext of `RTX1`), legal only in `RTX2` and only when `RTX1` is in the same module. **Decode order**: authenticate and decrypt `RTX1`, decompress it with dictionary 1, then decrypt `RTX2` and decompress it primed with the `RTX1` plaintext; a holder of tier 2 always holds the tier 1 key, so this order is always possible. A producer may always use `dict_id 0`; an unknown `dict_id` is refused for decoding as `ERR_DCV_UNSUPPORTED_FEATURE`. The decoder limits of VLZ apply: `raw_len` equals the `raw_len` of the `DCVM` entry and is at most `2^31 - 1`, the ratio `raw_len / enc_len` is at most 1024 (`ERR_DCV_RESOURCE_LIMIT`), at most 5 virtual bytes past the end, a distance beyond the history or a match beyond `raw_len` is malformed text (`ERR_DCV_SOURCE_INVALID`, after successful decryption); all decode errors reuse the registry entry `ERR_INTERP_BYTECODE_VERIFY` (`E9467`, rule `V1.13`) as the cause, and no new error code exists.
+
+**Reproducibility.** The VLZ reference encoder is normative (greedy parse, fixed tie rules), so the **plaintext VLZ stream** for a given text, parameters (`lc 3, lp 0, pb 0` for text) and dictionary is byte-reproducible; this removes the pinned-library dependency of the seal set for the plaintext frames. The encrypted bytes are in any case not reproducible (random key, random nonce prefixes). Compression before encryption leaks the compressed length class through the section size, which `DCVM` states in clear anyway ([`14-threat-model-and-limits.md`](14-threat-model-and-limits.md) Section 4); the content of dictionary 1 is public, so the dictionary adds no secret.
 
 # 7. Share Wraps and Service Wraps
 

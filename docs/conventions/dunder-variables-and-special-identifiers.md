@@ -739,4 +739,5 @@ $test: "dunder_registry_inner_lengths_match_width_class" {
 - Diagnostic catalog: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)
 - Class visibility rules (`$_` / `_$`): [`struct,classes-and-functions.md`](struct,classes-and-functions.md)
 - Module/export rules (`ERR_MOD_501`): [`imports-and-exports.md`](imports-and-exports.md)
+- Ring-0 non-blocking synchronizers that the engine dunders `__pipeline__`, `__tc_rings__`, `__exec_sched__`, `__exec_steal__`, `__vm_tierup__`, `__vmem_*__`, `__stackpointer__` and `__vetragot__` use for their ordered commits (dunder-to-primitive map): [`../std/systems/std-ring0-synchronizers-library.md`](../std/systems/std-ring0-synchronizers-library.md) Section 13.
 - Engines owning the registry schemas: [`compilation-engine.md`](../engines/compilation-engine.md), [`execution-engine.md`](../engines/execution-engine.md), [`interpreter-engine.md`](../engines/interpreter-engine.md), [`debug-engine.md`](../engines/debug-engine.md), [`memory-safety.md`](../engines/memory-safety.md)

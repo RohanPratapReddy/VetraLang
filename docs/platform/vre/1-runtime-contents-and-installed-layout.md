@@ -101,7 +101,7 @@ An item belongs to the VRE if and only if a *verified, already-built* program ca
 | Certificates | none at run time; read from `share/certs` |
 | Crash-dump writer | a writable directory (Section 8) |
 
-**See also (VBF)**: a runtime that rebuilds sealed binaries for the local OS and CPU needs a lowering component (VBF reader and verifier, back end for the local target, assembler, linker); it is proposed as a VRE component in [`../vbf/15-cross-platform-recompilation-procedure.md`](../vbf/15-cross-platform-recompilation-procedure.md) Section 2 (**R8-VBF-24**). The runtime layout above does not yet list it.
+**See also (VBF)**: a runtime that rebuilds sealed binaries for the local OS and CPU needs a lowering component (VBF 2.0 reader and verifier including the VLZ decoder and the import identity resolver, back end for the local target, assembler, linker); it is proposed as a VRE component in [`../vbf/15-cross-platform-recompilation-procedure.md`](../vbf/15-cross-platform-recompilation-procedure.md) Section 2 (**R8-VBF-24**). The runtime layout above does not yet list it.
 
 ---
 

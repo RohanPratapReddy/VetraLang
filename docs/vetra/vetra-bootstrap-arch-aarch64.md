@@ -912,6 +912,289 @@ Order mapping facts taken from the same clang 21 run (C11 operations on 32-bit `
 
 The `rv64gc_ztso` column is the clang 21 output with the `Ztso` extension enabled (all `.aq`/`.rl` bits and the acquire/release fences disappear; the `SeqCst` fences remain). Items that the circulating C11-to-assembly tables get wrong and that this document corrects: (1) `SeqCst` loads and stores on AArch64 need no `dmb` (only the fence does); (2) an `acq_rel` read-modify-write is `ldaxr`/`stlxr` (LL/SC) or `…al` forms (LSE), not `ldar`/`stlr` pairs around a plain add; (3) a `Relaxed` RMW uses `ldxr`/`stxr` or the suffix-less `cas`/`ldadd`, never the `a`/`l` forms; (4) a `ldaddal x1, x0, [x0]` that reuses the address register as result assembles but destroys the address, so the register allocation must keep them apart when the address is needed again; (5) a loop with `ldxr` must tolerate spurious `stxr` failure and must not touch memory between `ldxr` and `stxr`; (6) the RISC-V `seq_cst` load and store sequences are those of the unprivileged specification mapping table (`fence rw,rw; l*; fence r,rw` and `fence rw,w; s*; fence rw,rw` as emitted by clang 21 and GCC); the alternative mapping that uses `.aqrl` AMOs and `lr.aq`/`sc.rl` is also legal but must not be mixed with it in one program (`PENDING CONVENTION R5-MEM-03`: the compilation engine 6.7-style table has no RISC-V section, so which of the two mappings the extra RISC-V target uses is not fixed).
 
+## 3.7 Ring-0 Non-Blocking Synchronizers: Commit Gates, Joins, Mailbox, Seqlock, Ring Push (assembled only)
+
+The library [`std-ring0-synchronizers-library.md`](../std/systems/std-ring0-synchronizers-library.md) (`$std::systems::supervisor_sync`) lowers its gates to the sequences below. Every routine is a single attempt or a **bounded** retry that returns a failure status (the caller then takes the asynchronous path); none waits for another CPU. The x86-64 twins of the same routines were **executed** natively ([`x86_64/6-std-systems-net-db-crypto-science-backend-devtools-graphs.md`](x86_64/6-std-systems-net-db-crypto-science-backend-devtools-graphs.md) 6.22); these AArch64 and RISC-V forms are **assembled only** (clang 21.1.8 integrated assembler, `aarch64-linux-gnu` with `-march=armv8-a` for the LL/SC and privileged blocks and `-march=armv8.1-a` for the LSE block; `riscv64-linux-gnu` `rv64gc`), **not run on the host** (no AArch64 or RISC-V hardware or emulator). Spot encodings read back with `llvm-objdump`: `casal x3, x2, [x0]` = `0xc8e3fc02`, `ldaddal x1, x2, [x0]` = `0xf8e10002`, `swpal xzr, x0, [x1]` = `0xf8ff8020`, RISC-V `lr.d.aq a2, (a0)` = `0x1405362f`, `amoadd.w.aqrl a2, a1, (a0)` = `0x06b5262f`. Argument and result registers follow AAPCS64 (`x0..x7`) and the RISC-V calling convention (`a0..a7`).
+
+LL/SC (ARMv8.0, no LSE): one attempt reports a lost reservation as a failed attempt; the bounded increment is a constrained loop (only register arithmetic between `ldxr` and `stxr`); the dependency counter is a bounded-in-practice LL/SC loop (lock-free; with `FEAT_LSE` use the `ldaddal` form below, which is wait-free).
+
+```gas
+// r0s_cas64_llsc(x0 = word*, x1 = expected, x2 = desired) -> x0 = observed, w1 = 0 committed | 1 failed
+// One attempt only (the gate never loops); a lost reservation is reported as a failed attempt.
+r0s_cas64_llsc:
+    ldaxr x3, [x0]
+    cmp   x3, x1
+    b.ne  .Lc_mismatch
+    stlxr w4, x2, [x0]
+    cbnz  w4, .Lc_lost
+    mov   x0, x3
+    mov   w1, #0
+    ret
+.Lc_mismatch:
+    clrex
+.Lc_lost:
+    mov   x0, x3
+    mov   w1, #1
+    ret
+
+// r0s_cas_inc_bounded_llsc(x0 = word*, w1 = max_tries) -> x0 = old value, w1 = 0 committed | 1 bound hit
+// Constrained loop: only register arithmetic between ldxr and stxr.
+r0s_cas_inc_bounded_llsc:
+.Lci_retry:
+    ldxr  x2, [x0]
+    add   x3, x2, #1
+    stxr  w4, x3, [x0]
+    cbz   w4, .Lci_ok
+    subs  w1, w1, #1
+    b.ne  .Lci_retry
+    mov   w1, #1
+    ret
+.Lci_ok:
+    mov   x0, x2
+    mov   w1, #0
+    ret
+
+// r0s_dep_arrive_llsc(x0 = counter32*) -> w0 = 1 last arriver | 0 more outstanding | 2 over-arrival
+r0s_dep_arrive_llsc:
+.Lda_retry:
+    ldaxr w1, [x0]
+    sub   w2, w1, #1
+    stlxr w3, w2, [x0]
+    cbnz  w3, .Lda_retry
+    cmp   w1, #1
+    b.eq  .Lda_last
+    b.gt  .Lda_more
+    mov   w0, #2
+    ret
+.Lda_last:
+    mov   w0, #1
+    ret
+.Lda_more:
+    mov   w0, #0
+    ret
+```
+
+LSE (`FEAT_LSE`, ARMv8.1): single-instruction commits. The seqlock writer adds `dmb ishst` after publishing the odd value (the Linux `smp_wmb` after the increment) so that the payload stores cannot become visible before it; the reader orders its payload loads before the second sequence load with `dmb ishld`; the ring publishes the payload with a release store (`stlr`) and reads the cell sequence with an acquire load (`ldar`).
+
+```gas
+// r0s_cas64_lse(x0 = word*, x1 = expected, x2 = desired) -> x0 = observed (committed iff x0 == x1)
+r0s_cas64_lse:
+    mov    x3, x1
+    casal  x3, x2, [x0]
+    mov    x0, x3
+    ret
+
+// r0s_cas128_lse(x0 = 16-byte aligned word*, x1 = expected[2]*, x2 = desired[2]*) -> w0 = 1 committed | 0 failed; expected[] = observed
+r0s_cas128_lse:
+    ldp    x4, x5, [x1]
+    mov    x6, x4
+    mov    x7, x5
+    ldp    x8, x9, [x2]
+    caspal x4, x5, x8, x9, [x0]
+    stp    x4, x5, [x1]
+    eor    x6, x6, x4
+    eor    x7, x7, x5
+    orr    x6, x6, x7
+    cmp    x6, #0
+    cset   w0, eq
+    ret
+
+// r0s_counter_add_lse(x0 = ctr*, x1 = delta) -> x0 = old value (wait-free)
+r0s_counter_add_lse:
+    ldaddal x1, x2, [x0]
+    mov    x0, x2
+    ret
+
+// r0s_dep_arrive_lse(x0 = counter32*) -> w0 = 1 last arriver | 0 more outstanding | 2 over-arrival
+r0s_dep_arrive_lse:
+    mov    w1, #-1
+    ldaddal w1, w2, [x0]
+    cmp    w2, #1
+    b.eq   .Lla_last
+    b.gt   .Lla_more
+    mov    w0, #2
+    ret
+.Lla_last:
+    mov    w0, #1
+    ret
+.Lla_more:
+    mov    w0, #0
+    ret
+
+// r0s_mailbox_post_lse(x0 = slot*, x1 = msg != 0) -> x0 = 0 posted | observed non-zero (slot full)
+r0s_mailbox_post_lse:
+    mov    x2, xzr
+    casal  x2, x1, [x0]
+    mov    x0, x2
+    ret
+// r0s_mailbox_take_lse(x0 = slot*) -> x0 = message or 0
+r0s_mailbox_take_lse:
+    mov    x1, x0
+    swpal  xzr, x0, [x1]
+    ret
+
+// r0s_seq_write_begin_lse(x0 = seq*) -> w0 = 1 odd value published | 0 another writer is active
+r0s_seq_write_begin_lse:
+    ldr    x1, [x0]
+    tbnz   x1, #0, .Lsw_busy
+    add    x2, x1, #1
+    mov    x3, x1
+    casal  x3, x2, [x0]
+    cmp    x3, x1
+    cset   w0, eq
+    dmb    ishst                 // odd value is visible before any data store (Linux smp_wmb after the increment)
+    ret
+.Lsw_busy:
+    mov    w0, #0
+    ret
+// r0s_seq_write_end(x0 = seq*): even value, release store orders every data store before it
+r0s_seq_write_end:
+    ldr    x1, [x0]
+    add    x1, x1, #1
+    stlr   x1, [x0]
+    ret
+// r0s_seq_read2(x0 = seq*, x1 = data[2]*, x2 = out[2]*, w3 = max_tries) -> w0 = 0 consistent | 1 bound hit
+r0s_seq_read2:
+.Lsr_retry:
+    ldar   x4, [x0]
+    tbnz   x4, #0, .Lsr_again
+    ldp    x5, x6, [x1]
+    dmb    ishld                 // data loads complete before the second sequence load
+    ldr    x7, [x0]
+    cmp    x4, x7
+    b.ne   .Lsr_again
+    stp    x5, x6, [x2]
+    mov    w0, #0
+    ret
+.Lsr_again:
+    yield
+    subs   w3, w3, #1
+    b.ne   .Lsr_retry
+    mov    w0, #1
+    ret
+
+// r0s_ring_push_lse(x0 = ring*, x1 = value, w2 = max_tries) -> w0 = 0 ok | 1 full | 2 bound hit
+// ring: enq @0, deq @64, mask @128, cells* @136; cell = { u64 seq; u64 data }; the pop side mirrors this with seq - (pos + 1)
+r0s_ring_push_lse:
+    ldr    x8, [x0, #128]
+    ldr    x9, [x0, #136]
+    ldr    x3, [x0]
+.Lpu_retry:
+    and    x4, x3, x8
+    add    x4, x9, x4, lsl #4
+    ldar   x5, [x4]              // acquire: pairs with the consumer's release of seq
+    subs   x5, x5, x3
+    b.eq   .Lpu_claim
+    b.mi   .Lpu_full
+    ldr    x3, [x0]
+    b      .Lpu_spent
+.Lpu_claim:
+    add    x6, x3, #1
+    mov    x7, x3
+    cas    x7, x6, [x0]          // claim position; relaxed: positions carry no data
+    cmp    x7, x3
+    b.eq   .Lpu_commit
+    mov    x3, x7
+.Lpu_spent:
+    subs   w2, w2, #1
+    b.ne   .Lpu_retry
+    mov    w0, #2
+    ret
+.Lpu_commit:
+    str    x1, [x4, #8]
+    add    x6, x3, #1
+    stlr   x6, [x4]              // release: payload before seq
+    mov    w0, #0
+    ret
+.Lpu_full:
+    mov    w0, #1
+    ret
+```
+
+EL1-only forms: bounded masking that returns the previous `DAIF`, the inner-shareable TLB invalidation (hardware broadcast: no IPI, the `dsb ish` is the completion barrier of the asynchronous shootdown ticket), the wake hint and the idle `wfe` (idle loop only, never inside a gate). They fault at EL0 and were assembled only.
+
+```gas
+// EL1 only: assembled, not run on the host
+r0s_irq_save:                    // bounded O(1)-instruction critical section: returns the previous DAIF value
+    mrs    x0, daif
+    msr    daifset, #2           // mask IRQ (I bit)
+    ret
+r0s_irq_restore:                 // x0 = value returned by r0s_irq_save
+    msr    daif, x0
+    ret
+r0s_tlb_shootdown_commit:        // x0 = (asid << 48) | (va >> 12); inner-shareable broadcast, no IPI
+    dsb    ishst                 // page-table store is visible before the invalidate
+    tlbi   vae1is, x0
+    dsb    ish                   // invalidate complete in the inner-shareable domain
+    isb
+    ret
+r0s_event_signal:                // wake hint for cores parked in the idle loop; never part of a synchronizer
+    dsb    ishst
+    sev
+    ret
+r0s_idle_once:                   // idle loop only, outside every gate; wfe returns on any event, interrupt or spurious wake
+    wfe
+    ret
+```
+
+RISC-V (`rv64gc`): the bounded increment is a constrained LR/SC loop (at most 16 instructions, only simple integer instructions between `lr` and `sc`, so the architecture guarantees eventual success of an uncontended-enough loop; the retry bound still applies), the dependency counter and the mailbox take are single AMOs, there is no 128-bit CAS in the base ISA (Zacas `amocas.q` where present, else a packed `{index, generation}` word), and the S-mode forms mask `sstatus.SIE`. `wfi` may be a no-op and is idle-loop only. Remote TLB invalidation is an SBI RFENCE call (`ecall`), not shown.
+
+```gas
+# r0s_cas_inc_bounded_rv(a0 = word*, a1 = max_tries) -> a0 = old value, a1 = 0 committed | 1 bound hit
+r0s_cas_inc_bounded_rv:
+1:  lr.d.aq  a2, (a0)
+    addi     a3, a2, 1
+    sc.d.rl  a4, a3, (a0)
+    beqz     a4, 2f
+    addi     a1, a1, -1
+    bnez     a1, 1b
+    li       a1, 1
+    ret
+2:  mv       a0, a2
+    li       a1, 0
+    ret
+# r0s_dep_arrive_rv(a0 = counter32*) -> a0 = 1 last arriver | 0 more outstanding | 2 over-arrival
+r0s_dep_arrive_rv:
+    li       a1, -1
+    amoadd.w.aqrl a2, a1, (a0)
+    li       a3, 1
+    beq      a2, a3, 3f
+    bgt      a2, a3, 4f
+    li       a0, 2
+    ret
+3:  li       a0, 1
+    ret
+4:  li       a0, 0
+    ret
+# r0s_mailbox_take_rv(a0 = slot*) -> a0 = message or 0
+r0s_mailbox_take_rv:
+    amoswap.d.aqrl a0, zero, (a0)
+    ret
+# r0s_seq_read_check_rv(a0 = seq*, a1 = expected even value) -> a0 = 1 unchanged | 0 changed
+r0s_seq_read_check_rv:
+    fence    r, r
+    ld       a2, 0(a0)
+    xor      a0, a2, a1
+    seqz     a0, a0
+    ret
+# S-mode only: assembled, not run on the host
+r0s_irq_save_rv:                 # clears sstatus.SIE (bit 1), returns the old sstatus
+    csrrci   a0, sstatus, 2
+    ret
+r0s_irq_restore_rv:              # a0 = old sstatus: restores SIE only
+    andi     a0, a0, 2
+    csrs     sstatus, a0
+    ret
+r0s_remote_fence_rv:             # local TLB flush for one address; remote harts need SBI RFENCE (ecall), not run here
+    sfence.vma a0, zero
+    ret
+r0s_idle_once_rv:
+    wfi
+    ret
+```
+
+Obligations when these forms are first run (pass criteria, in addition to Section 8.5): the MP litmus test with plain accesses must show the stale-data outcome on AArch64 and never with the `ldar`/`stlr` forms above; the seqlock reader must never accept a torn pair with the barriers shown and must be able to accept one if `dmb ishld` is removed; every `stxr`/`sc` failure injected at random must leave each bounded routine inside its bound.
+
 ---
 
 # 4. NEON, CRYPTO EXTENSIONS, SVE2 & SME ACCELERATION
@@ -1600,6 +1883,7 @@ $test: "isa_gate_prefers_sme_then_sve2_then_neon" {
 | SME kernels | against a scalar reference for `SVL ∈ {128, 256, 512, 2048}` (QEMU) | max relative error ≤ 2^-8 per BF16 input rounding |
 | Bit-identity | `sha256(stage2) == sha256(stage3)` per host OS | equal (`ERR_BOOT_012` otherwise) |
 | Lock-free arena allocator and C11 order table (Section 3.6) | the three `gas` blocks assembled with clang 21's integrated assembler for `aarch64-linux-gnu` (`armv8-a`, `armv8.1-a`) and `riscv64-linux-gnu` (`rv64gc`); the table rows come from `clang -O2 -S` of the equivalent C11 operations for `armv8-a`, `armv8.1-a`, `armv8.3-a+rcpc`, `rv64gc`, `rv64gc_ztso`; the same algorithm in x86-64 was executed (4 threads, byte-level audit) | assembled only, **not executed** (no AArch64 or RISC-V host): run the x86-64 driver logic (`x86_64/6-...` 6.18) on hardware before relying on it; a weak-memory litmus run (MP with Relaxed accesses is allowed to show violations on AArch64, which TSO cannot show) is the missing positive control |
+| Ring-0 non-blocking synchronizers (Section 3.7) | the `gas` blocks assembled with clang 21.1.8 for `aarch64-linux-gnu` (`armv8-a`, `armv8.1-a`) and `riscv64-linux-gnu` (`rv64gc`); the x86-64 twins were executed natively (spec `std-ring0-synchronizers-library.md` Section 20) | assembled only, **not executed** (no AArch64 or RISC-V host); pass criteria when run: Section 3.7 closing paragraph |
 | Elementary-function kernels (Section 4.8) | assemble with `clang --target=aarch64-linux-gnu -march=armv9-a+sve2`; run under QEMU or hardware and compare with the x86-64 outputs of the same operation sequence | assembled only on the x86-64 build host, **not executed** (ARM-VK-1); pass criterion when run: bit-equal to the x86-64 scalar twin on the sample set of the math spec Section 10.12 |
 
 ## 8.6 Hyper-Async vs. Minimal AArch64 Synchronous Gates

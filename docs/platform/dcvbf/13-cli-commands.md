@@ -1,7 +1,8 @@
 # DCVBF: PROPOSED CLI COMMANDS (`vetra dcvbf`) FOR TRANSCRIPTION BY THE CLI DOCUMENTATION
 
 - **NOTE**: This is the **one file** that collects every proposed DCVBF command, for the CLI documentation owner to transcribe into [`../../cli/vetra-seal-keys-and-vbf-cli.md`](../../cli/vetra-seal-keys-and-vbf-cli.md) (the `docs/cli` files are owned by the CLI agent and are **not edited here**). The commands of the VC (`vetra vc ...`) are in [`../seal/22-vc-cli-commands.md`](../seal/22-vc-cli-commands.md). Option conventions are those of the existing CLI: global flags (`--json`, `--message-format`, `-q`, `-v`, `--profile`, `--target`), `--dry-run`, `-o`, key references (`<key-ref>` = alias, `key_id` or `.vkey`/VC file), the seal options of [`../seal/5-cli-commands-and-toggles.md`](../seal/5-cli-commands-and-toggles.md) and the exit-code classes of the CLI architecture document.
-- **NOTE (status)**: DESIGN; ids `R10-DCV-nn` ([`19-status-licensing-and-pending-conventions.md`](19-status-licensing-and-pending-conventions.md)); proposed CLI integration id: **R10-DCV-13** (CLI transcription).
+- **NOTE (status)**: DESIGN; ids `R10-DCV-nn` and `R14-DCV2-nn` ([`19-status-licensing-and-pending-conventions.md`](19-status-licensing-and-pending-conventions.md)); proposed CLI integration id: **R10-DCV-13** (CLI transcription).
+- **NOTE (version 2)**: the commands work on DCVBF 2.0: a module has **no names** in its core, so every name the commands print comes from the recovery sections (the name table `RNAM` keyed by uid and the tier 1 text stream `RTX1`); `emit` writes the sections `RSRC` to `RTX2` (kinds 50 to 59), the two text streams always with VLZ; sizes in the examples are those measured by the prototype ([`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md)). The prototype toolchain implements no `vetra` command: the commands below are design.
 
 ## Table of Contents
 
@@ -42,7 +43,7 @@ vetra dcvbf emit <source|package>... [-o <out.dcvbf>] [-O<n>] [--profile=<p>] [-
                  [--recipient=<vc-file>[:tier=1|2]]... [--author-recipient=<auto|none>]
                  [--share-recipient=<vc-file>]... [--threshold=<k>] [--service-recipient=<vc-file>]
                  [--authority=<key-ref>] [--trust=<file>] [--revocation=strict|soft]
-                 [--seg-size-log2=<12..24>] [--inner-compress=on|off]
+                 [--seg-size-log2=<12..24>] [--inner-compress=on|off] [--text-dictionary=1|0]
                  [--remap-path-prefix=<from>=<to>] [--dry-run] [--json]
 ```
 
@@ -56,10 +57,11 @@ vetra dcvbf emit <source|package>... [-o <out.dcvbf>] [-O<n>] [--profile=<p>] [-
 | `--service-recipient` | VC file | none | a service wrap |
 | `--authority` | key-ref | `seal.recovery_authority` | `DCVM.recovery_authority` |
 | `--trust` | path | `conf/policy/trust.yml` | trust file for validating recipient VCs |
-| `--seg-size-log2`, `--inner-compress` | integer, enum | `16`, `on` | segmenting and inner compression |
+| `--seg-size-log2`, `--inner-compress` | integer, enum | `16`, `on` | segmenting; `--inner-compress` applies to the structure sections (`RAST`, `RMAP` and the others: VLZ with `props 0x00`, stored only when smaller than the raw bytes, [`7-recovery-encryption-and-key-wrapping.md`](7-recovery-encryption-and-key-wrapping.md) Section 6); the text streams `RTX1` and `RTX2` are **always** VLZ |
+| `--text-dictionary` | `1` or `0` | `1` | VLZ `dict_id` of `RTX1` (`1`: the frozen public-names dictionary; `0`: none; the tier 1 stream of `convert.vtra` is then 338 instead of 308 bytes); `RTX2` follows (`dict_id 2` or `0`) |
 | `--remap-path-prefix` | `from=to` | none | same meaning as for VBF; logical file names only, no host path is recorded |
 
-Rules: a policy `recoverable` with no recipient and `--author-recipient=none` is `ERR_DCV_NO_WRAP`; `--recipient` without `source-recovery` scope is refused (`ERR_DCV_RECOVERY_DENIED`, cause `ERR_VC_USAGE_DENIED`); the command prints the `plain_core_hash`, the DCVBF `core_hash`, the `dcvbf_extra_hash` and the claimed fidelity.
+Rules: a policy `recoverable` with no recipient and `--author-recipient=none` is `ERR_DCV_NO_WRAP`; `--recipient` without `source-recovery` scope is refused (`ERR_DCV_RECOVERY_DENIED`, cause `ERR_VC_USAGE_DENIED`); the command prints the `plain_core_hash`, the DCVBF `core_hash`, the `dcvbf_extra_hash`, the claimed fidelity, the `core_uid_count` and the plaintext and stored size of every recovery section (for the `demo_sum` example: 384 bytes of recovery plaintext for a 156-byte core, [`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md)). A source that uses alias spellings (`i32`, `while`) needs `--fidelity=byte_identical` to get the original text back, because the canonical formatter normalizes them (11 layout operations for `demo_sum`); `--fidelity=canonical` returns the normalized text.
 
 # 3. `vetra dcvbf decompile`
 
@@ -76,7 +78,7 @@ vetra dcvbf decompile <module|container> -o <dir> [--vc=<file>]... [--chain=<fil
 | `--vc`, `--chain` | the presenter's VC and intermediate certificates (optional when installed in the key store) |
 | `--key` | the private key reference; the key itself never leaves the key store or the agent ([`../seal/8-hardening-and-key-stores.md`](../seal/8-hardening-and-key-stores.md)) |
 | `--tier` | highest tier requested (default: the highest the VC allows) |
-| `--print` | `source` writes files under `-o`; `names` prints names and positions from tier 1; `map` prints the source map |
+| `--print` | `source` writes files under `-o`; `names` prints the name table from tier 1 as `uid role name` rows (the names are keyed by **uid**: `0 function sum_to`, `3 value n`, `5 value acc`, `6 value i`, `13 module-segment demo_sum` for the example module), with positions from `RMAP`; `map` prints the source map |
 | `--verify` | `full` runs the checks of [`8-emission-and-back-conversion-procedures.md`](8-emission-and-back-conversion-procedures.md) Section 5 (default); `skip` skips recompilation and fidelity checks and says so in the output header and the audit entry |
 | `--accept-lower-level` | permit output at a lower fidelity than claimed (header in every file) |
 | `--approval` | approval files from `vetra dcvbf approve` (dual control) |
@@ -91,7 +93,7 @@ For a sealed container the command goes through the seal agent; `-o` is honoured
 vetra dcvbf inspect <module|container> [--json] [--wraps] [--sections]
 ```
 
-Prints the cleartext `DCVM` (versions, suite, policy, fidelity, features, `rec_id`, `plain_core_hash`, `recovery_authority`, sections with kind, tier, lengths), the wrap records' `recipient_key_id`, tier and kind (never key material), the three hashes, and findings such as "policy 1 but no wraps". Never prints plaintext or keys.
+Prints the cleartext `DCVM` (versions, suite, policy, fidelity, features including `INNER_VLZ`, `rec_id`, `plain_core_hash`, `recovery_authority`, sections with kind, tier, `inner_comp`, `enc_len`, `raw_len`; the text streams `RTX1` and `RTX2` appear as kinds 58 and 59 with their lengths), the wrap records' `recipient_key_id`, tier and kind (never key material), the three hashes, and findings such as "policy 1 but no wraps". Never prints plaintext or keys: a name of the module is not available without a tier 1 key, because the core holds none.
 
 # 5. `vetra dcvbf verify`
 
@@ -104,7 +106,7 @@ vetra dcvbf verify <module|container> [--level=hashes|structure|recovery] [--dec
 | `hashes` | VBF check 1 only plus the leaf hashes of 48 to 63 |
 | `structure` | VBF checks 1 to 17 |
 | `recovery` (default) | checks 1 to 18 |
-| with `--decrypt` | additionally steps 4 to 11 of the decompiler without writing output; audited like `decompile` |
+| with `--decrypt` | additionally steps 4 to 11 of the decompiler without writing output (including the decode of both VLZ text streams, the segment counts of the text layout and the uid-keyed consistency rules of [`6-recovery-payload-sections.md`](6-recovery-payload-sections.md) Section 11); audited like `decompile` |
 
 # 6. `vetra dcvbf strip-recovery`
 
@@ -163,7 +165,7 @@ Rule (R9-CLI-14, RESOLVED): signature, trust and revocation failures of sealed, 
 ```text
 # emit for an author and an auditor (tier 2) and a debugger service (tier 1)
 vetra dcvbf emit demo_sum.vtra -O1 --profile=$release --deterministic \
-   --recipient=auditor.vc:tier=2 --recipient=symbols.vc:tier=1 --fidelity=canonical -o demo_sum.dcvbf
+   --recipient=auditor.vc:tier=2 --recipient=symbols.vc:tier=1 --fidelity=byte_identical -o demo_sum.dcvbf
 
 # lower it like any VBF module (no VC)
 vetra vbf lower demo_sum.dcvbf --target aarch64-apple-darwin --emit=bin -o demo_sum.arm64
@@ -171,7 +173,7 @@ vetra vbf lower demo_sum.dcvbf --target aarch64-apple-darwin --emit=bin -o demo_
 # back-convert with a certificate
 vetra dcvbf decompile demo_sum.dcvbf --vc=auditor.vc --key=auditor -o recovered/
 
-# give a plain module to a registry
+# give a plain module to a registry (the output is the 156-byte plain module, core_hash fe299cd4...)
 vetra dcvbf strip-recovery demo_sum.dcvbf -o demo_sum.vbf
 ```
 

@@ -1,6 +1,7 @@
 # VBF LOWERING TO BACK ENDS
 
 - **NOTE**: This file defines how a verified VBF module is lowered to each kind of target: the common pipeline, the legalization rules, what each back end needs from the module, the offload split, the handling of unsupported features, and the determinism requirements of lowering. The back ends themselves are specified by the compilation engine and the architecture documents; this file only states what VBF requires of them. Status: **DESIGN** (the implemented compiler has no VIR and no VBF).
+- **NOTE (version 2)**: the module lowered here is a VBF **2.0** module: nameless, with an entity table and a flow table, uids assigned by a canonical traversal, and the compact and immediate operation forms of [`6-operation-set.md`](6-operation-set.md). Normative source: `.dmp/.oth/round4/vbf-v2-format-contract.md` Sections 2 and 3.4. Ids and uids are **assigned**, never chosen by the back end.
 - **NOTE (sources)**: [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Sections 5 (x86-64), 6 (AArch64), 7 (cross-architectural mapping), 8 (accelerators), 9 (objects and linker); the target list [`../../vetra/targets.md`](../../vetra/targets.md); per-architecture documents under [`../../vetra/`](../../vetra/vetra-bootstrap-arch-x86-64.md); the VDK back-end summary [`../vdk/3-compiler-pipeline-and-bytecode-generation.md`](../vdk/3-compiler-pipeline-and-bytecode-generation.md) Section 6 and the target matrix [`../vdk/10-cross-compilation-and-target-matrices.md`](../vdk/10-cross-compilation-and-target-matrices.md).
 
 ## Table of Contents
@@ -21,7 +22,7 @@
 
 | Step | Input | Output | Notes |
 | :-: | :--- | :--- | :--- |
-| 1 | VBF module (safe-verified) | VIR (MIR level) in memory | deserialization; no re-optimization required |
+| 1 | VBF module (safe-verified) | VIR (MIR level) in memory | deserialization: VLZ decode of compressed sections, resolution of `IMPI` (import entries to the imported entities by `core_hash`), `ENTY` before `FLOW` (the flow table needs the type of every callee), block parameters derived from the first incoming edge; no re-optimization required |
 | 2 | VIR, target description | VIR with variants selected, `layout.*` and `target.query` folded, dead alternatives removed | the target-dependent cleanup; may run bounded constant folding |
 | 3 | VIR | LIR | target resolved: pointer width, layout, calling convention lowered, vector widths legalized, `gep` folded into addressing-mode candidates (compilation engine Section 3.7) |
 | 4 | LIR | machine IR | instruction selection, scheduling, register allocation per target |
@@ -70,6 +71,12 @@ Steps 3 to 6 are the compilation engine's phases 9 to 11 (Section 1.4), unchange
 | `.sat` arithmetic | native saturating instruction where present, otherwise compare and select |
 | `.def` shifts | mask or compare-select so count at least `N` gives the defined result |
 | `sdiv`/`srem` | truncating hardware division with an explicit check for divisor 0 and minimum divided by `-1` (traps `div0` and `overflow`) |
+| `sdiv.fl`, `srem.fl` | floor division and floor remainder (sign of the divisor): the truncating division plus the one-step correction when the remainder is non-zero and its sign differs from the divisor's; the same traps `div0` and `overflow`; targets with no hardware form use the same sequence |
+| immediates (`add.i` family, `store.i`, `ret.i`, `iconst.8` to `iconst.ptr`) | the constant becomes an immediate operand when the target encoding allows it, otherwise it is materialized in a register; no difference in result. `iconst.ptr` is resolved to the pointer width of the target |
+| `brcmp.<pred>`, `brcmp.<pred>.i` | one fused compare-and-branch where the target has it (RISC-V, some AArch64 forms) or compare plus conditional branch (x86-64 `cmp`/`jcc`, AArch64 `cmp`/`b.cond`, `cbz`/`tbz` for compare with zero); predicate order `eq ne ult ule ugt uge slt sle sgt sge` |
+| `bounds`, `trap.if` | non-terminating checks: a compare and a conditional branch to the target's shared trap stub with the reason (`oob` 6, or the reason byte of `trap.if`) in a register or immediate, no block split in the VBF; a target may fold several checks of one block into one stub. A device back end that cannot trap lowers the check to its abort sequence |
+| `gep.elem.ps`, `gep.elem.pu`, `gep.elem.u` | `ptr + index * sizeof(pointee)` with the index sign-extended (`.ps`) or zero-extended (`.pu`, `.u`) to the pointer width, or truncated modulo `2^pointer width` on a narrower target; the stride is the resolved layout |
+| `load.n`, `store.n`, `gep.field.p`, `ptrcast`, `extract`, `insert` | the pointee-derived forms use the pointee type of the operand as the general forms use their explicit type operand; `ptrcast` emits no code; `extract` and `insert` are register-pair or stack-slot operations for aggregates |
 | float `f16`, `bf16` | native where present, otherwise convert to `f32` and back, with round-to-nearest-even at each operation boundary |
 | `f80`, `f128` | native `f80` on x86 SysV only (feature `FLOATX`); `f128` by software; a target without them refuses (Section 6) |
 | `fma` | hardware fused instruction or exact software emulation |
@@ -78,7 +85,7 @@ Steps 3 to 6 are the compilation engine's phases 9 to 11 (Section 1.4), unchange
 | atomics | map orders per the memory model; widths above the lock-free maximum use a lock or a library call with the same result |
 | `fence.load/store/full` | the target's barrier family (`mfence`, `dsb`/`dmb`, device fences) |
 | `layout.*`, `target.query` | folded to constants |
-| `gep.elem` | `ptr + index * stride` with the stride from the resolved layout |
+| `gep.elem` | `ptr + index * stride` with the stride from the resolved layout; any integer index of width at most 64 or `intptr`, sign-extended |
 | `switch` | jump table when dense, binary search otherwise; same results |
 | `invoke`/`PAD` | the target's unwinding tables (`.eh_frame`, SEH) generated from the CFG |
 | `tailcall` | a real tail call or refusal |
@@ -91,7 +98,7 @@ All rules produce the **same observable results** on every target (floating-poin
 
 # 5. Host and Device Split
 
-A module that targets an accelerator splits at function granularity: functions that `async.spawn` or launch a device function across a host and device boundary follow the host/device compilation of the VDK ([`../vdk/10-cross-compilation-and-target-matrices.md`](../vdk/10-cross-compilation-and-target-matrices.md) Section 7). The marker for a device entry function is the reserved `KERNEL` bit of `FUNC` (**PENDING CONVENTION (R8-VBF-10)**); until it is assigned a module may only describe device work through `$pl` pipeline operations that the accelerator back end lowers to kernels as in compilation engine Section 8.1. A device back end must refuse a function that uses operations the device cannot express (exceptions, unbounded recursion, indirect calls to host functions) with `ERR_COMP_UNSUPPORTED_TARGET`.
+A module that targets an accelerator splits at function granularity: functions that `async.spawn` or launch a device function across a host and device boundary follow the host/device compilation of the VDK ([`../vdk/10-cross-compilation-and-target-matrices.md`](../vdk/10-cross-compilation-and-target-matrices.md) Section 7). The marker for a device entry function is the reserved `KERNEL` bit (bit 7 of the `ext` word of a `FUNC` row of `ENTY`; **PENDING CONVENTION (R14-VBF2-13, was R8-VBF-10)**); until it is assigned a module may only describe device work through `$pl` pipeline operations that the accelerator back end lowers to kernels as in compilation engine Section 8.1. A device back end must refuse a function that uses operations the device cannot express (exceptions, unbounded recursion, indirect calls to host functions) with `ERR_COMP_UNSUPPORTED_TARGET`.
 
 # 6. Unsupported Features and Refusal
 
@@ -102,7 +109,7 @@ A module that targets an accelerator splits at function granularity: functions t
 | `TREQ` requirement unmet | refuse |
 | specialization mismatch (`ptr_width`, `endian`) | refuse |
 | a floating-point NaN payload that the target cannot preserve | refuse; never alter |
-| a module with required bit 12 `DCV` (DCVBF) | **lower it**: step 1 verifies the container and the core, ignores the content of kinds 48 to 63 and needs no key; a reader that does not know bit 12 refuses it instead (unknown required feature); see [`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md) Section 5 |
+| a module with required bit 12 `DCV` (DCVBF) | **lower it**: step 1 verifies the container and the core, ignores the content of kinds 48 to 63 (including the text sections 58 and 59) and needs no key; a reader that does not know bit 12 refuses it instead (unknown required feature); see [`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md) Section 5 |
 | a tier the target cannot honour | map to the nearest tier if the `targets.md` mapping allows, otherwise refuse |
 | an unsupported vector or atomic width | legalize per Section 4; refuse only if no legalization preserves results |
 
@@ -112,16 +119,18 @@ Silent degradation (dropping an operation, weakening an order, replacing a const
 
 | Item | Rule |
 | :--- | :--- |
-| imports | resolved against the installed libraries lowered for the target (`$std`) and the module path ([`../vre/3-module-discovery-resolution-and-versioning.md`](../vre/3-module-discovery-resolution-and-versioning.md)) |
-| exports | become the object's exported symbols with names produced by the target's symbol rules from the path (the path is joined with the target's separator or mangling) |
-| pins | a `PINNED` import is checked against the providing module's `core_hash` |
+| imports | an `IMPI` entry is resolved by the **`core_hash` of the imported module** against the installed libraries lowered for the target (`$std`) ([`../vre/3-module-discovery-resolution-and-versioning.md`](../vre/3-module-discovery-resolution-and-versioning.md)); the import rows of `ENTY` then name the used exports by **ordinal** in the imported module's export list, so the lowering needs no symbol name for the match. A missing module is `ERR_COMP_LINK_UNDEFINED_SYMBOL` ([`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md) Section 4) |
+| exports | **a plain module carries no export names**: the exported uids (the runs of `EXPT`) are the interface. The object's exported symbols get names from the **linking environment**, not from the module: a symbol table supplied by the build (for a DCVBF module the `RNAM` rows of the exported uids give the source names) or, with none, a deterministic synthetic symbol derived from the `core_hash` prefix and the export ordinal, produced by the target's symbol rules. An entity with the `ABI_C` flag that must have a C name needs the name from the build's symbol table (the front end supplies it; the module does not hold it) |
+| uids | uids are closure-relative (Section 2.10 of the contract): the lowering keeps one map `uid -> symbol` per module and renumbers nothing; for a link of several modules the `vbf link` renumbering applies first ([`19-tooling-and-cli-commands.md`](19-tooling-and-cli-commands.md)) |
+| pins | the `core_hash` identity of every `IMPI` entry is the pin: there is no separate `PINNED` flag |
+| `$typeid` and RTTI | the module holds no type names, so a back end never derives a `$typeid` hash from a name: the front end computes the value at compile time and the module carries it as ordinary constant data ([`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md) Section 7); the back end emits the `.rodata.rtti` record from that constant like any other data |
 | container | ELF64, PE32+, Mach-O, or the device container, from the triple; section layout by the stable sort key of the linker |
 | signing of the result | Mach-O ad-hoc signature and any OS signature are applied at link; the Vetra seal is separate ([`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md)) |
 | build id | the SHA-256 of the output content (`--build-id=sha256`), not of the module |
 
 # 8. Determinism of Lowering
 
-Given identical VBF bytes, identical target triple and CPU baseline, identical lowering build id, identical pass bit vector and identical library set, the lowered object and executable bytes are identical (compilation engine Section 1.5, Section 9.4 item 8). The lowering must therefore: (1) use sorted or insertion-ordered maps keyed by stable keys (module path, symbol, generic-argument hash); (2) break register allocation ties by virtual-register number, which for VBF is the value number; (3) iterate functions in `FUNC` order and blocks in layout order; (4) commit parallel results in sorted order; (5) never use the module's file offsets, compression choice or debug presence as input (the full hash differs, the core hash does not; lowering depends only on core content and on debug content only when debug emission is requested). The VRE records `core_hash`, target triple, baseline, lowering build id and pass vector with every installed result ([`15-cross-platform-recompilation-procedure.md`](15-cross-platform-recompilation-procedure.md) Section 6).
+Given identical VBF bytes, identical target triple and CPU baseline, identical lowering build id, identical pass bit vector and identical library set, the lowered object and executable bytes are identical (compilation engine Section 1.5, Section 9.4 item 8). The lowering must therefore: (1) use sorted or insertion-ordered maps keyed by stable keys (module path, symbol, generic-argument hash); (2) break register allocation ties by virtual-register number, which for VBF is the value number; (3) iterate functions in uid order (the order of the local `FUNC` rows of `ENTY`, which is the order of the bodies in `FLOW`) and blocks in layout order; (4) commit parallel results in sorted order; (5) never use the module's section sizes, compression choice (VLZ or raw, stored bytes) or debug presence as input (the full hash differs, the core hash does not; lowering depends only on core content and on debug content only when debug emission is requested). The VRE records `core_hash`, target triple, baseline, lowering build id and pass vector with every installed result ([`15-cross-platform-recompilation-procedure.md`](15-cross-platform-recompilation-procedure.md) Section 6).
 
 # 9. Cross-Links
 

@@ -213,7 +213,7 @@ When a VBF module is requested (`--emit=vbf`, `vetrac emit-vbf`, or implicitly b
 
 | Property | Rule |
 | :--- | :--- |
-| canonical | one byte string per module: sorted tables, minimal `ULEB`/`SLEB`, 6-bit name pool, no producer string, no host path, no time ([`../vbf/9-canonical-form-and-determinism.md`](../vbf/9-canonical-form-and-determinism.md)); the writer never needs a post-pass |
+| canonical | one byte string per module: sorted arrays, minimal `ULEB`/`SLEB`, the **entity table and flow table** with uids **assigned** by the canonical traversal from the code and its imports, **no names at all** (no name pool, no module, export or import name), no producer string, no host path, no time; the writer computes any `$typeid` hash itself and emits it as constant data ([`../vbf/16-libraries-modules-and-linking.md`](../vbf/16-libraries-modules-and-linking.md) Section 7); optional section compression is VLZ with the normative reference encoder, so stored bytes are reproducible ([`../vbf/9-canonical-form-and-determinism.md`](../vbf/9-canonical-form-and-determinism.md)); the writer never needs a post-pass |
 | deterministic | same source, flags and `--remap-path-prefix` give byte-identical modules on any host; `core_hash` is an input of the attestation (file 12) |
 | profile gate | optimizer passes that make the VIR target-dependent (auto-vectorization to fixed width, tile selection) run **after** the writer, in the lowering; the schedule per level (Section 5.2) records which pass families run before the writer |
 | front-end cooperation | the front end exposes target-dependent `$comptime` values as variants or refuses (R8-VBF-03); borrow facts are erased before the writer (R8-VBF-05) |

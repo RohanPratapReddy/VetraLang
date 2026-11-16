@@ -230,31 +230,31 @@ The VC files (certificate format, scopes, chains, validation, issuance, revocati
 
 ## 4.6 Portable bytecode set (`vbf/`, 23 files, design)
 
-VBF (Vetra Bytecode Format): the compact, platform-independent, canonical intermediate representation that sealed binaries carry instead of full source, so the VRE on another OS or CPU can verify it and lower it to a local binary; also the compact form of libraries and cross-compilation input. A canonical, target-erased profile of MIR-level VIR with its own container; not executed by the VVM (the `.vmar` is one of its lowering targets). Nothing in it is implemented; ids `R8-VBF-nn`, listed in [`vbf/23-implementation-status-and-pending-conventions.md`](vbf/23-implementation-status-and-pending-conventions.md) Section 3. Entry: [`vbf/1-overview-and-goals.md`](vbf/1-overview-and-goals.md).
+VBF (Vetra Bytecode Format): the compact, platform-independent, canonical intermediate representation that sealed binaries carry instead of full source, so the VRE on another OS or CPU can verify it and lower it to a local binary; also the compact form of libraries and cross-compilation input. A canonical, target-erased, nameless profile of MIR-level VIR (an entity table and a flow table, ids assigned by a canonical traversal, codec VLZ) with its own container (format version 2.0); not executed by the VVM (the `.vmar` is one of its lowering targets). Nothing in it is implemented; ids `R8-VBF-nn`, listed in [`vbf/23-implementation-status-and-pending-conventions.md`](vbf/23-implementation-status-and-pending-conventions.md) Section 3. Entry: [`vbf/1-overview-and-goals.md`](vbf/1-overview-and-goals.md).
 
 | File | Content |
 | :--- | :--- |
 | `vbf/1-overview-and-goals.md` | purpose, goals, non-goals, decisions, document map |
 | `vbf/2-relation-to-vir-vmar-and-conversions.md` | VIR profile decision, `.vmar` relation, conversion table, DCVBF pointer |
 | `vbf/3-container-header-and-section-table.md` | magic, header, section table, LEB128, features, limits |
-| `vbf/4-pools-types-and-symbol-tables.md` | 6-bit name pool, types, constants, data, imports, exports, declarations |
+| `vbf/4-pools-types-and-symbol-tables.md` | no names (validated symbol set), types, constants, data, uids, import identity table, entity table, exports, graph rows |
 | `vbf/5-function-bodies-ssa-and-control-flow.md` | SSA choice, value numbering, bodies, blocks, exceptions |
 | `vbf/6-operation-set.md` | all operations with opcodes and semantics |
 | `vbf/7-target-independence-and-layout.md` | erased and parameterized properties, abstract layout, target variants |
-| `vbf/8-debug-and-optional-sections.md` | debug, profile and vendor sections, stripping |
-| `vbf/9-canonical-form-and-determinism.md` | canonical ordering, id assignment, forbidden content |
-| `vbf/10-integrity-hashes-and-seal-binding.md` | leaf, core, full, interface hashes; seal binding |
-| `vbf/11-compression-and-size-analysis.md` | compression, size methodology, design targets |
+| `vbf/8-debug-and-optional-sections.md` | debug (by uid, no names), profile and vendor sections, stripping |
+| `vbf/9-canonical-form-and-determinism.md` | canonical ordering, uid assignment, forbidden content |
+| `vbf/10-integrity-hashes-and-seal-binding.md` | leaf, core (with import closure), full, interface hashes; seal binding |
+| `vbf/11-compression-and-size-analysis.md` | compression, the codec VLZ and its dictionaries, size methodology, design targets |
 | `vbf/12-versioning-and-compatibility.md` | versions, features, unknown content |
 | `vbf/13-verifier-rules-and-errors.md` | verifier checks, limits, error mapping |
 | `vbf/14-lowering-to-backends.md` | per-target lowering needs |
 | `vbf/15-cross-platform-recompilation-procedure.md` | the VRE rematerialization procedure |
-| `vbf/16-libraries-modules-and-linking.md` | libraries, identity, VBF link |
+| `vbf/16-libraries-modules-and-linking.md` | libraries, closed world, import identity, VBF link, plugins, `$typeid` as constant data |
 | `vbf/17-textual-form-vbfs.md` | the `.vbfs` text form |
-| `vbf/18-worked-example.md` | source, `.vbfs`, annotated bytes, hashes |
+| `vbf/18-worked-example.md` | the 156-byte `demo_sum` file: source, `.vbfs`, annotated bytes, hashes; a second function; the real `convert.vtra` module (sizes, per-function table, ablation) |
 | `vbf/19-tooling-and-cli-commands.md` | proposed commands |
 | `vbf/20-conformance-and-test-plan.md` | conformance levels and test layers |
-| `vbf/21-security-considerations.md` | threats, hardening, limits |
+| `vbf/21-security-considerations.md` | threats, hardening, limits; VLZ decoder limits, nameless modules, import closure, uid overflow |
 | `vbf/22-comparison-with-other-formats.md` | WebAssembly, JVM, LLVM bitcode, CIL, SPIR-V |
 | `vbf/23-implementation-status-and-pending-conventions.md` | status, conflicts, pending ids, integration lists |
 
@@ -269,7 +269,7 @@ DCVBF (Dual Conversion Vetra Bytecode Format): a VBF module plus encrypted recov
 | `dcvbf/3-inventory-of-recovered-information.md` | what plain VBF discards and which section restores it |
 | `dcvbf/4-round-trip-fidelity-levels.md` | semantic, canonical formatted, byte-identical |
 | `dcvbf/5-recovery-manifest-and-wrap-sections.md` | `DCVM`, `DCVW`, the extra hash |
-| `dcvbf/6-recovery-payload-sections.md` | `RSRC`, `RMAP`, `RNAM`, `RTRV`, `RLIT`, `RAST`, `RIMP`, `RRES` byte layouts |
+| `dcvbf/6-recovery-payload-sections.md` | `RSRC`, `RMAP`, `RNAM`, `RTRV`, `RLIT`, `RAST`, `RIMP`, `RRES` byte layouts and the two VLZ text streams `RTX1`, `RTX2` |
 | `dcvbf/7-recovery-encryption-and-key-wrapping.md` | recovery key, tiers, AEAD segments, wraps to VC keys, shares |
 | `dcvbf/8-emission-and-back-conversion-procedures.md` | emit, lower without a VC, decompile, verify |
 | `dcvbf/9-strip-recovery-and-downgrade-resistance.md` | irreversible strip to plain VBF, downgrade defences |
@@ -279,10 +279,10 @@ DCVBF (Dual Conversion Vetra Bytecode Format): a VBF module plus encrypted recov
 | `dcvbf/13-cli-commands.md` | proposed `vetra dcvbf` commands for the CLI owner |
 | `dcvbf/14-threat-model-and-limits.md` | threat model and stated limits |
 | `dcvbf/15-conformance-tests.md` | positive and negative tests |
-| `dcvbf/16-test-vectors-and-worked-example.md` | verified module on the VBF worked example |
+| `dcvbf/16-test-vectors-and-worked-example.md` | the recovery sections of the real 156-byte module byte by byte, VLZ streams, strip, fidelity, measured sizes of `convert.vtra` |
 | `dcvbf/17-versioning-and-compatibility.md` | versions, features, unknown content |
 | `dcvbf/18-comparison-with-other-formats.md` | source maps, ProGuard mappings, .NET PDBs, WASM name sections |
-| `dcvbf/19-status-licensing-and-pending-conventions.md` | status, licensing note, pending ids `R10-DCV-nn`, integration list |
+| `dcvbf/19-status-licensing-and-pending-conventions.md` | status, licensing note, pending ids `R14-DCV2-nn` and `R10-DCV-nn`, integration list |
 
 ---
 
@@ -421,6 +421,8 @@ Each series is listed with its subjects in the file named in the last column; th
 | `R8-VBF-nn` | 01 to 26 | VBF set | [`vbf/23-implementation-status-and-pending-conventions.md`](vbf/23-implementation-status-and-pending-conventions.md) Section 3 (Section 3.1 cites the DCVBF ids that touch VBF) |
 | `R9-CLI-nn` | 01 to 17 | CLI integration (`docs/cli`) | [`../cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) Section 9.3 |
 | `R10-DCV-nn` | 01 to 15 | DCVBF set and the VC files | [`dcvbf/19-status-licensing-and-pending-conventions.md`](dcvbf/19-status-licensing-and-pending-conventions.md) Section 2; VC subset in [`seal/21-vc-conformance-and-pending.md`](seal/21-vc-conformance-and-pending.md) Section 5 |
+| `R14-VBF2-nn` | 01 to 18 | VBF 2.0 redesign | [`vbf/23-implementation-status-and-pending-conventions.md`](vbf/23-implementation-status-and-pending-conventions.md) Section 3.1 |
+| `R14-DCV2-nn` | 01 to 11 | DCVBF 2.0 redesign | [`dcvbf/19-status-licensing-and-pending-conventions.md`](dcvbf/19-status-licensing-and-pending-conventions.md) Section 2.1 |
 | `R11-NAME-nn` | 01 to 07 | naming conventions | [`../conventions/naming-and-identifiers.md`](../conventions/naming-and-identifiers.md) Section 13 |
 | `R12-STR-nn` | 01 to 15 | strings and encoding (std strings library) | [`../std/core/std-string-methods-library.md`](../std/core/std-string-methods-library.md) Section 30 |
 

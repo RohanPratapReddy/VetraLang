@@ -1,7 +1,7 @@
 # DCVBF: IMPLEMENTATION STATUS, LICENSING NOTE, PENDING CONVENTIONS AND INTEGRATION LIST
 
-- **NOTE**: Everything in the DCVBF set and in the VC files ([`../seal/11-vc-overview-and-relation-to-x509.md`](../seal/11-vc-overview-and-relation-to-x509.md) to [`../seal/22-vc-cli-commands.md`](../seal/22-vc-cli-commands.md)) is **design**: nothing is implemented. The only evidence outside the documents is the set of verified byte vectors ([`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md)) produced by private scripts.
-- **NOTE (rules)**: undefined conventions carry ids `R10-DCV-nn`; the list below is the **single master list** for DCVBF and VC; the VC subset is repeated in [`../seal/21-vc-conformance-and-pending.md`](../seal/21-vc-conformance-and-pending.md).
+- **NOTE**: Everything in the DCVBF set and in the VC files ([`../seal/11-vc-overview-and-relation-to-x509.md`](../seal/11-vc-overview-and-relation-to-x509.md) to [`../seal/22-vc-cli-commands.md`](../seal/22-vc-cli-commands.md)) is **design**: nothing is implemented under `vetra/`. The evidence outside the documents is the artifact set of the **prototype toolchain** `tools_v2` (results file `.dmp/.oth/round4/v2/results.md`): the recovery plaintext layer of the real modules `demo_sum` and `convert.vtra` ([`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md)); the encryption layer is not built.
+- **NOTE (rules)**: undefined conventions carry ids `R14-DCV2-nn` (version 2) or `R10-DCV-nn` (the surviving ids of the first draft); the lists below are the **single master list** for DCVBF and VC; the VC subset is repeated in [`../seal/21-vc-conformance-and-pending.md`](../seal/21-vc-conformance-and-pending.md). Ids are ASSIGNED; this file uses no other word for it.
 
 ## Table of Contents
 
@@ -25,9 +25,30 @@
 | VC tooling | design ([`../seal/22-vc-cli-commands.md`](../seal/22-vc-cli-commands.md)) |
 | release service (service wraps) | not designed beyond the interface (R10-DCV-05) |
 | std crypto primitives used | exist as std API names in the std crypto documents (documentation level); the Vetra code of the crypto library is a separate matter |
-| test vectors | computed and verified (see the verification table of the vectors file) |
+| prototype toolchain `tools_v2` (host-side, outside the repository) | builds the recovery sections `RSRC`, `RMAP`, `RNAM`, `RTRV`, `RLIT`, `RAST`, `RIMP`, `RTX1`, `RTX2` for `demo_sum` and all of `convert.vtra`, in the clear; checks strip equality, canonical text, the layout script and nine negative cases; no `DCVM`, `DCVW`, wraps or encryption; no `RRES` |
+| test vectors | the plaintext layer: real prototype artifacts, byte by byte; the encryption layer: no vectors (the values of the first draft are withdrawn with the old core) |
 
 # 2. Pending Conventions
+
+## 2.1 Version 2 Ids (`R14-DCV2-nn`)
+
+Each id has a default that is applied until the owner decides. The prototype of the real modules answered or narrowed several of them; the **prototype's choices are the defaults**, and **the owner must state the final rule** wherever the table says so.
+
+| Id | Subject | Default applied and the prototype's answer |
+| :--- | :--- | :--- |
+| R14-DCV2-01 | node-kind registry: the schema is the 16-bit codes of the owner's tables (Parts I to III); attribute value types final for 2.0 | as [`6-recovery-payload-sections.md`](6-recovery-payload-sections.md); the prototype ran with `ast_schema 0x7F` (test schema) and found three missing codes: compound assignment, the `imp_ref` attribute tag, the one-line block flag (see R14-DCV2-11) |
+| R14-DCV2-02 | freezing dictionary 1: tag the std snapshot, publish `dict1.bin` with its SHA-256, confirm the generator under another awk | **answered in part**: on the std snapshot of the first run the generator gave 8780 bytes and SHA-256 `86fd2e4dd26ef3594722322aa7974fae0e948e66ed0b87e49feccc6711951ab0` under GNU awk 5.3.2 **and** mawk 1.3.4, byte-identical; a later run on the live tree (other work had added and changed `vetra/std` sources) gave a different dictionary (8928 bytes, `566e01c0402cf97f7aeaf43b410339b26e7d91172eeaa87cb61b9f5bafe5a26a`, under both awks). The frozen file `dict1.bin` has the specified hash. **Still to decide:** the tag of the std snapshot; until then the frozen file is the dictionary |
+| R14-DCV2-03 | one stream or two (tier boundary); the owner may drop tier 1 for text | two streams with `dict_id 2`; measured price of the boundary on `convert.vtra`: 1473 bytes against 1448 for one stream with dictionary 1 (**1.7 percent**, 25 bytes) |
+| R14-DCV2-04 | `fmt_ident` text and `temp_origin` registry (maps R10-DCV-02, R10-DCV-03) | unchanged pending; the prototype used the stand-in `proto-fmt/1`, which prints what the tree says and is not `vetra fmt` |
+| R14-DCV2-05 | NUL inside a source file: refused at emission | refused (`ERR_DCV_SOURCE_INVALID`) |
+| R14-DCV2-06 | `RAST` size: a frequency-ordered construct code table | not applied; measured: `RAST` is 6.4 bytes per node raw, 2902 of the 9238 bytes of `convert.vtra` are `u16` kinds and counts |
+| R14-DCV2-07 | `RIMP` and `RAST` texts of generic and macro expansions (maps R10-DCV-06) | not in 2.0 |
+| R14-DCV2-08 | measured size of `RAST` and `RMAP` for `convert.vtra` | **answered by the prototype**: `RAST` 9238 B raw and 1600 B with inner VLZ (1451 nodes); `RMAP` 1475 B and 1033 B (188 rows; one row per instruction would be 399 rows, 3010 B and 1452 B); `RNAM` 151 B and 67 B; `RTRV` 118 B and 56 B; `RLIT` 33 B and 15 B; `RSRC` 74 B and 51 B; `RIMP` 4 B (VLZ would be 7); `RTX1` 308 B; `RTX2` 1165 B; **total 12,566 B raw and 4299 B stored** (the results file prints 5751, which adds the per-instruction `RMAP` variant of 1452 B a second time; [`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md) Section 7) |
+| R14-DCV2-09 | `ast_schema` id registry beyond 1 and `0x7F` | none |
+| R14-DCV2-10 | how the VC constraint `recovery_modules` is matched now that `META` carries no module name | the seal manifest name, or a tier 1 unwrap and the module path segment of `RNAM`; see [`10-recovery-authorization-rules.md`](10-recovery-authorization-rules.md) Section 4 |
+| R14-DCV2-11 | **the rules the prototype had to choose** (errata ERR-9 to ERR-11): (a) which core value uid names a source variable that is lowered to several SSA values; (b) the source-only roles of nominal names of merged structs, folded constants and the module path segment; (c) the registry codes for compound assignment, the `imp_ref` attribute tag and the one-line block flag; (d) the meaning of an `RMAP` row | **default applied (the prototype's choice):** (a) the lowest numbered live core value that carries the variable, a variable whose value was removed as dead code gets a source-only uid of role 2; (b) role 5 for merged struct names (`CStrtol` and `CStrtoul` share one `TYPS` entry), role 1 for constants declared in the file, role 7 for constants declared in an import, role 8 for the module path segment; (c) an assignment node `0x8508` whose operator attribute holds the code of the arithmetic operator, the proposed attribute codes `0x8B11` (`imp_ref`) and `0x8B10` (one-line block) written through the `0xFF` escape, `ast_schema 0x7F`; (d) a row is written where the origin statement changes and applies until the next row. **The owner must state the final rule for each of (a) to (d).** Without the one-line block flag `convert.vtra` would need the layout script for level 1 (10 blocks) |
+
+## 2.2 Surviving First-Draft Ids (`R10-DCV-nn`)
 
 | Id | Subject | Raised in | Proposal summary |
 | :--- | :--- | :--- | :--- |

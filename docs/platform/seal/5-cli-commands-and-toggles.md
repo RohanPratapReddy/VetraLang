@@ -59,7 +59,7 @@ For `vetra build`, `vetra run` (implicit build), `vetrac compile`, `vetrac link`
 | `--seal-expire=<dur\|date>` | duration (`90d`) or RFC 3339 date | none | manifest `not_after` |
 | `--seal-recovery-authority=<key-ref>` | alias, `key_id` or `.vkey` | `seal.recovery_authority` | with `--seal-payload=dcvbf`: the organization whose VC chain may authorize source recovery (manifest tag `0017`) |
 | `--seal-counter=<u64\|auto>` | integer | `auto` | `release_counter`; `auto` takes the next value of the signer and product |
-| `--seal-deterministic` | boolean | off | deterministic sealing ([`2-cryptographic-design.md`](2-cryptographic-design.md) Section 9) |
+| `--seal-deterministic` | boolean | off | deterministic sealing ([`2-cryptographic-design.md`](2-cryptographic-design.md) Section 9); the VBF payload must use the VLZ reference encoder (`--compress=vlz`) or no compression, so that the stored module bytes are reproducible ([`2-cryptographic-design.md`](2-cryptographic-design.md) Section 5.4) |
 | `--seal-stub=<auto\|none>` | enum | `auto` | native wrapper stub for PE, ELF, Mach-O outputs (`none` produces a `.vseal` file) |
 | `--seal-interface` | boolean | off | embed a cleartext `INTERFACE` section for dependents |
 | `--seal-symbols=<none\|granted\|clear>` | enum | `granted` | `DEBUG_SYMBOLS`: omit, encrypted with `GRANT_REQUIRED`, or cleartext |

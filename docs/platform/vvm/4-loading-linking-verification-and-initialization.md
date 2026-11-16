@@ -277,7 +277,7 @@ The integer profile has no separate "static initializer" phase: globals are data
 
 A cached verification result is valid only for the same `content_sha256`, the same `isa_rev` and the same verifier build; a verifier fix invalidates the cache.
 
-**See also (VBF)**: the verifier of the portable VBF module reuses the structure of these checks (ordered, first failure wins, payload with check name, function and position) and the registry entry `ERR_INTERP_BYTECODE_VERIFY`; the mapping of each of the 13 checks is in [`../vbf/13-verifier-rules-and-errors.md`](../vbf/13-verifier-rules-and-errors.md) Section 4.5. A `.vmar` produced by VM lowering is verified again by the checks here.
+**See also (VBF)**: the verifier of the portable VBF module reuses the structure of these checks (ordered, first failure wins, payload with check name, function and position) and the registry entry `ERR_INTERP_BYTECODE_VERIFY`; the mapping of each of the 13 checks is in [`../vbf/13-verifier-rules-and-errors.md`](../vbf/13-verifier-rules-and-errors.md) Section 4.5 (VBF 2.0 replaces the name check by the import identity check `ident`: imports are linked by the `core_hash` of the imported module and export ordinals, [`../vbf/16-libraries-modules-and-linking.md`](../vbf/16-libraries-modules-and-linking.md) Section 4, not by name). A `.vmar` produced by VM lowering is verified again by the checks here.
 
 ---
 

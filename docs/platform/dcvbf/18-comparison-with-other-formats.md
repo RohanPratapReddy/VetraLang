@@ -17,7 +17,7 @@
 | Aspect | JavaScript source map (v3) | ProGuard / R8 `mapping.txt` | .NET Portable PDB | WASM `name` section (and DWARF) | **DCVBF** |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | purpose | map generated code positions to original files, lines, names | map obfuscated class, method, field names (and line ranges) back to original | debug info for managed code: documents, sequence points, local scopes and variables, imports, custom data | names of module, functions, locals (and later items) for tooling; DWARF in custom sections for source-level debugging | exact source reconstruction plus verification against the code |
-| restores names | yes (`names` array) | yes (obfuscated to original) | yes (locals, scopes) | yes (function and local names) | yes (`RNAM`) |
+| restores names | yes (`names` array) | yes (obfuscated to original) | yes (locals, scopes) | yes (function and local names) | yes, **all** of them: plain VBF 2.0 holds no name, so `RNAM` (keyed by uid) and the text stream `RTX1` are the only source of names |
 | restores positions | yes (VLQ `mappings`) | line number ranges only | yes (sequence points) | line tables in DWARF only | yes (`RMAP`, byte spans plus node ids) |
 | restores source text | optional `sourcesContent` | no | optional embedded source (compressed) or Source Link URL | no (DWARF may reference files) | **yes**, as a tree plus trivia, literals, layout (`RAST`, `RTRV`, `RLIT`, `RSRC`) |
 | restores comments and formatting | only if the embedded text has them | no | only with embedded text | no | yes, by level (canonical, byte-identical) |
@@ -29,6 +29,8 @@
 | integrity binding to the code | none (the map may belong to another build) | build id conventions in tooling | PDB id and checksum matched by the debugger | none by format | **cryptographic**: AAD with `core_hash`, `plain_core_hash`, plaintext hashes, extra hash signed by the seal |
 | verifiable correspondence | no | no | partly (document checksums) | no | **yes**: recompile and compare `plain_core_hash`; hashes of canonical and original text |
 | exactness guarantee | none | none | none | none | **three stated levels**, each checked |
+| size of the side data | the map is about the size of the generated code positions (not measured here) | a text file proportional to the number of renamed items (not measured here) | proportional to documents, points and locals (not measured here) | names are small, DWARF is often larger than the code (not measured here) | **MEASURED** for `convert.vtra`: 4299 bytes stored with inner VLZ for a 9468-byte source (about 45 percent; 12,566 bytes raw), before the 16-byte AEAD tag of each section; the tree (`RAST`) is 1600 of them |
+| text compression | none by format | none | optional embedded-source compression | none | one codec, VLZ, with a frozen public dictionary; the recovery text of `convert.vtra` is 3397 bytes raw and 1473 bytes stored |
 | mixes with obfuscation | yes (used with minifiers) | is the mapping of an obfuscator | n/a | n/a | n/a (names already erased by VBF; this is recovery, not obfuscation) |
 
 # 2. Reading the Table
@@ -45,7 +47,7 @@
 | Borrowed | From |
 | :--- | :--- |
 | delta-coded positions (`start_delta`, `file_delta`) | source map `mappings`, VBF `DBGL` |
-| a name pool referenced by index | WASM `name`, PDB tables, VBF `DBGN` |
+| a name table owned by an id, names stored once | WASM `name`, PDB tables (VBF's own `DBGN` section is retired in version 2: names exist only here, keyed by uid, in uid order, plain and compressed by LZ matching rather than front coding) |
 | optional embedded source with a content hash | `sourcesContent`, Portable PDB embedded source, VBF `SRCH` |
 | split between "needed for execution" and "needed for tooling" | all four, VBF core versus non-core |
 

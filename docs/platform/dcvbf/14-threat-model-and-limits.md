@@ -1,7 +1,7 @@
 # DCVBF: THREAT MODEL AND LIMITS
 
 - **NOTE**: What the design defends, against whom, and what it **cannot** do. Stated plainly: this protects **source-level information**, not behaviour. Anyone holding a valid VC private key can recover; a leaked VC key defeats the protection for every module wrapped to it; running code can still be reverse engineered at machine level.
-- **NOTE (status)**: DESIGN; no security review exists.
+- **NOTE (status)**: DESIGN; no security review exists. DCVBF 2.0 on VBF 2.0: names live only in the recovery sections (keyed by uid), the recovery text is compressed with VLZ before encryption, and the encryption layer has no byte vectors yet ([`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md) Section 11); statements about that layer rest on the construction of the seal set, not on a built implementation.
 
 ## Table of Contents
 
@@ -21,7 +21,7 @@
 
 | Asset | Where |
 | :--- | :--- |
-| source text, comments, structure, names, literal spellings, layout, dead code | encrypted recovery sections |
+| source text, comments, structure, **every name** (plain VBF 2.0 holds none), literal spellings, layout, dead code | encrypted recovery sections (names in `RNAM` keyed by uid and in the text stream `RTX1`) |
 | recovery key `K`, `K1` | only inside wraps; in memory of a recovering party |
 | VC private keys | key stores of holders |
 | the audit trail | seal audit log or local log |
@@ -57,7 +57,9 @@
 | :--- | :--- | :--- |
 | that the module is recoverable, its fidelity level, the recovery authority key | `DCVM` is cleartext so tools and the seal can bind | none; in a sealed container this is inside the encrypted module for non-recipients |
 | number, kinds and sizes of recovery sections | needed for structure checks | pad by choosing coarse `seg_size_log2`; size of comments and source correlates with `RTRV`/`RAST` length |
-| plaintext hashes `pt_sha256` of each section | binding and verification | allows an attacker who **guesses** a whole section (for example a known library source) to confirm the guess; unguessable content is not affected; a salted variant is not defined (candidate for a later minor) |
+| plaintext hashes `pt_sha256` of each section | binding and verification | allows an attacker who **guesses** a whole section (for example a known library source) to confirm the guess; unguessable content is not affected; a salted variant is not defined (candidate for a later minor). The text streams are included: the `pt_sha256` of `RTX1` is a hash of the names, so a module whose names are a known set (a std module) can be recognized |
+| the stored sizes of `RTX1`, `RTX2` and the structure sections | `DCVM` entries | the compressed length class of the names and of the text correlates with the amount of source text; the VLZ dictionary is **public** text (the construct spellings, the engine dunders and std names) and contains no secret, so priming with it adds no leak |
+| tier 1 content | by design | a tier 1 holder reads all names, the file names (logical, remapped), the formatter identity and the source positions of the instructions, which is more than a stack trace shows; tier 2 (structure, comments, literals, layout) stays closed |
 | recipient `key_id`s | wrap lookup | reveals which keys can recover; "hidden recipient" is out of scope as in the seal |
 | `plain_core_hash` | check 18 | equals the hash of the plain module: links the DCVBF module to its plain projection |
 
@@ -68,7 +70,7 @@
 | anyone with a valid VC private key can recover | possession is the credential; cryptography does not know whether the holder is entitled |
 | a leaked VC key defeats it | every module wrapped to that key (past and future wraps are readable by the thief; ciphertext already distributed cannot be recalled) |
 | revocation and expiry are not cryptographic with direct wraps | an expired VC's key still opens old wraps; compliant tools refuse, a modified tool does not; use service or share wraps for time-of-use control |
-| behaviour is not protected | lowering produces machine code from the plain core; A7 can analyze machine code, memory and I/O; the core is a CFG with exports named and imports named ([`../vbf/21-security-considerations.md`](../vbf/21-security-considerations.md)) |
+| behaviour is not protected | lowering produces machine code from the plain core; A7 can analyze machine code, memory and I/O; the core is a CFG with **no name at all**: exports are uids, imports are module hashes, so the core already hides names from a reader without the tier 1 key ([`../vbf/21-security-considerations.md`](../vbf/21-security-considerations.md)) |
 | CFG-level decompilation | anyone can lift the core to a high-level but name-less program; DCVBF adds nothing there and takes nothing away |
 | side channels of the running program | outside scope |
 | host compromise during recovery | recovered source exists in the recovering process memory; same limit as the seal's staging protections ([`../seal/8-hardening-and-key-stores.md`](../seal/8-hardening-and-key-stores.md)) |
@@ -96,7 +98,11 @@
 | chosen-ciphertext against the recovery key | uniform failure; no partial plaintext |
 | key-commitment attack (one ciphertext, two keys) | key commitment per tier |
 | malicious source tree (crafted `RAST` after authentic decryption) | the plaintext is authentic only if the emitter was honest; the decompiler bounds all counts and never executes anything from the tree; printing is data-only |
-| zip-bomb through inner compression | ratio cap 1024 and limits |
+| zip-bomb through inner compression | ratio cap 1024 (`raw_len / enc_len`), `raw_len` declared first and checked against the `DCVM` entry and `2^31 - 1`, matches beyond `raw_len` and distances beyond the history rejected; `ERR_DCV_RESOURCE_LIMIT` or `ERR_DCV_SOURCE_INVALID`, with `ERR_INTERP_BYTECODE_VERIFY` (`V1.13`) as the cause ([`../vbf/21-security-considerations.md`](../vbf/21-security-considerations.md) Section 4.2) |
+| VLZ stream cut by up to 5 bytes | the decoder reads zeros past the end and fails only beyond 5 virtual bytes, so such a cut is **not** detected by the decoder; it is detected by the AEAD tag (the ciphertext is cut too), by `pt_sha256` of the raw text and by the segment-count rule of the text layout (the segments must consume the text exactly) |
+| wrong or substituted dictionary | dictionary 1 is frozen by its SHA-256; a different dictionary gives a distance beyond the history or text that fails `pt_sha256`; an unknown `dict_id` is `ERR_DCV_UNSUPPORTED_FEATURE` for decoding only, lowering is unaffected |
+| uid-keyed tables that disagree with the core (an authentic but wrong `RNAM`, a shifted `core_uid_count`) | the uid space is rebuilt from the decoded core and `core_uid_count` is checked (`ERR_DCV_SOURCE_INVALID`); the recompilation check proves that the recovered tree is a source for this code and reproduces every uid, but it does **not** prove that a name belongs to the right value: names are an assertion of the emitter (level 0 promises no names) |
+| a name made to mislead (a hostile emitter writes a harmless name for a dangerous function) | the recovered names are source-level labels, never identity: nothing in the platform binds a name to behaviour; a reviewer reads the structure and the core, and trust comes from the signer of the module |
 
 # 7. Key Compromise Scenarios
 

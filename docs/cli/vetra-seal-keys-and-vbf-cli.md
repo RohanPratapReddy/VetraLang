@@ -681,9 +681,9 @@ vetrac compile   <INPUT.vtra | ...> --emit=vbf [-o out.vbf] [FLAGS]      # same 
 | `--vbf-debug=<none\|lines\|full>` | `none` | which debug sections to emit |
 | `--vbf-specialize=<erased\|auto>` | `auto` | `erased` fails if a target dependency forces a layout assumption; `auto` records the minimal assumption |
 | `--vbf-prof <file.vprof>` | none | embed profile hints |
-| `--vbf-compress=<none\|zstd>` | `none` | compress eligible sections; default none so output is a pure function of source and flags |
+| `--compress=<none\|zstd\|vlz>` (alias `--vbf-compress`) | `none` | compress eligible sections: `vlz` is section compression method 2 with the normative reference encoder (feature `VLZ`; the stored bytes are reproducible), `zstd` is method 1 (feature `ZSTD`); a section is stored compressed only when smaller; default none so output is a pure function of source and flags |
 | `--deterministic` | `true` under `$bootstrap` (default in `emit-vbf`) | required for byte-reproducible output |
-| `--remap-path-prefix FROM=TO` | repeatable | logical names in the source-hint section |
+| `--remap-path-prefix FROM=TO` | repeatable | logical names in the source-hint section (`SRCH`); a plain module stores no other names |
 | `--export-only` | false | write exports as roots and drop everything unreachable |
 | `--emit-vbf-text` | false | also write `out.vbfs` |
 
@@ -692,32 +692,32 @@ vetrac compile   <INPUT.vtra | ...> --emit=vbf [-o out.vbf] [FLAGS]      # same 
 ## 6.3 Inspecting and Verifying
 
 ```text
-vetra vbf inspect <file.vbf> [--sections] [--types] [--names] [--imports] [--exports] [--target-reqs]
+vetra vbf inspect <file.vbf> [--sections] [--types] [--entities] [--imports] [--exports] [--target-reqs]
                               [--hashes] [--stats] [--json]
 vetra vbf verify  <file.vbf> [--level=hash|safe|canonical] [--limits <policy.yml>] [--features-allowed <list>]
                               [--skip-debug] [--json]
 ```
 
-`inspect --sections` prints kind, flags, offset, stored and raw size; `--hashes` prints leaf, core, full and interface hashes; `--stats` prints per-section and per-opcode-family byte counts. `verify --level`: `hash` runs the hash check only, `safe` runs the structural and type checks, `canonical` adds the canonical-form checks; `--limits` overrides limits downwards only; `--skip-debug` skips the debug-section check. Output is human text, or JSON with `--json` / `--message-format=json`.
+`inspect --sections` prints kind, section name, flags, the computed offset (the version 2 table stores none), stored and raw size and the compression method (`none`, `zstd`, `vlz`); `--entities` prints the entity rows by uid (kind, flags, type; **no names**: a plain module holds none, so the first-draft `--names` option is gone); `--imports` prints the import identity table (`core_hash` identity, flags, used ordinals); `--exports` the exported uid runs; `--hashes` prints leaf, core, full and interface hashes (the core hash includes the import closure); `--stats` prints per-section and per-opcode-family byte counts and the stored against raw size of compressed sections. `verify --level`: `hash` runs the hash check only, `safe` runs the structural and type checks, `canonical` adds the canonical-form checks; `--limits` overrides limits downwards only; `--skip-debug` skips the debug-section check. Output is human text, or JSON with `--json` / `--message-format=json`.
 
 ## 6.4 Text Form, Canonicalizing, Stripping, Hashing, Linking
 
 ```text
 vetra vbf dis   <file.vbf> [-o out.vbfs] [--no-debug] [--vir]
 vetra vbf asm   <file.vbfs> [-o out.vbf] [--strict] [--no-verify] [--canonicalize]
-vetra vbf canon <in.vbf> -o <out.vbf> [--check]
+vetra vbf canon <in.vbf> -o <out.vbf> [--check] [--compress=<none|zstd|vlz>]
 vetra vbf strip <in.vbf> -o <out.vbf> [--keep-prof] [--drop-vendor]
 vetra vbf hash  <file.vbf> [--core] [--full] [--interface] [--leaves]
-vetra vbf link  <a.vbf> <b.vbf> ... -o <out.vbf> [--name <path>] [--version X.Y.Z]
-                [--export <name>]... [--entry <name>] [--keep-debug] [--icf=safe]
+vetra vbf link  <a.vbf> <b.vbf> ... -o <out.vbf> [--version X.Y.Z]
+                [--export <ordinal>]... [--entry <ordinal>] [--keep-debug] [--icf=safe] [--compress=<none|zstd|vlz>]
 ```
 
-`strip` **refuses a module with required feature bit 12 `DCV`** (a DCVBF module; the only strip of such a module is `vetra dcvbf strip-recovery`, Section 4.4.6); `verify` and `lower` **accept** DCVBF modules (`verify` at the safe level also runs check 18 `recovery`; `lower` needs no certificate and no key and ignores the content of kinds 48 to 63); `dis --vir` prints the `.vir` dialect (lossy for ids); `asm --strict` requires canonical text, `--canonicalize` (default) renumbers and sorts, `--no-verify` skips the verifier; `canon --check` exits `4` if the input is not canonical and writes nothing; `strip` removes the strippable sections (the core hash is unchanged, removing profile data changes it); `hash` prints the requested hashes in hex; `link` merges modules.
+`strip` **refuses a module with required feature bit 12 `DCV`** (a DCVBF module; the only strip of such a module is `vetra dcvbf strip-recovery`, Section 4.4.6); `verify` and `lower` **accept** DCVBF modules (`verify` at the safe level also runs check 18 `recovery`; `lower` needs no certificate and no key and ignores the content of kinds 48 to 63); `dis --vir` prints the `.vir` dialect (lossy for ids); `asm --strict` requires canonical text, `--canonicalize` (default) renumbers and sorts, `--no-verify` skips the verifier; `canon --check` exits `4` if the input is not canonical and writes nothing; `strip` removes the strippable sections (the core hash is unchanged, removing profile data changes it); `hash` prints the requested hashes in hex; `link` merges modules (it resolves every import identity entry by `core_hash`, renumbers the uids, drops resolved entries and keeps unresolved ones; the result is a new module with a new `core_hash` and no name, so the first-draft `--name` option is gone and `--export` and `--entry` take export ordinals); `strip` never removes a name because a plain module holds none (the debug name section no longer exists).
 
 ## 6.5 Diffing and Patching
 
 ```text
-vetra vbf diff  <a.vbf> <b.vbf> [--level=bytes|sections|logical] [--function <name>] [--exit-code] [--json]
+vetra vbf diff  <a.vbf> <b.vbf> [--level=bytes|sections|logical] [--function <uid>] [--exit-code] [--json]
 vetra vbf patch <in.vbf> -o <out.vbf> --set <where>=<value>... [--rehash]
 ```
 
@@ -749,7 +749,7 @@ vre rematerialize <container.vseal> [--target <triple>] [--policy <file>] [--cac
 vetra vbf upgrade <in.vbf> -o <out.vbf>
 ```
 
-`vre rematerialize` invokes the **atomic materializer** of the seal set (the transaction of [`../platform/seal/7-rematerialization-transaction.md`](../platform/seal/7-rematerialization-transaction.md)) on a container and installs the result into the cache; it is the VBF set's spelling of `vre seal materialize` / `vetra seal materialize` (Section 4.1) and has the same cross-platform guarantees (private staging, single commit point, crash-safe journal, cache key by VBF hash, target, compiler version and policy). **It is not a user-invokable compiler**: it accepts no optimization level, codegen option, `--emit` kind or linker flag, only `--target`, `--policy`, `--cache`/`--no-cache` (equivalent to `--seal-cache=on|off`), `--json` and `--dry-run` (runs the verification steps and stops, reporting features, target compatibility and the verifier verdict). The seal scope `cross` must be on. `vetra vbf upgrade` reads an older major with the older reader and writes the current major; it refuses when the older major is not implemented.
+`vre rematerialize` invokes the **atomic materializer** of the seal set (the transaction of [`../platform/seal/7-rematerialization-transaction.md`](../platform/seal/7-rematerialization-transaction.md)) on a container and installs the result into the cache; it is the VBF set's spelling of `vre seal materialize` / `vetra seal materialize` (Section 4.1) and has the same cross-platform guarantees (private staging, single commit point, crash-safe journal, cache key by VBF hash, target, compiler version and policy). **It is not a user-invokable compiler**: it accepts no optimization level, codegen option, `--emit` kind or linker flag, only `--target`, `--policy`, `--cache`/`--no-cache` (equivalent to `--seal-cache=on|off`), `--json` and `--dry-run` (runs the verification steps and stops, reporting features, target compatibility and the verifier verdict). The seal scope `cross` must be on. `vetra vbf upgrade` reads an older major with the older reader and writes the current major; it refuses when the older major is not implemented, and it **refuses major 1** (VBF 2.0 replaces the first draft outright; no major 1 module exists in the wild).
 
 ## 6.8 Exit Statuses and Output
 

@@ -20,14 +20,14 @@
 | Step | Action |
 | :-: | :--- |
 | 1 | read and verify the DCVBF module (checks 1 to 18); refuse a module that fails |
-| 2 | remove every section of kinds 48 to 63 |
-| 3 | clear `required_features` bit 12 `DCV` |
+| 2 | remove every section of kinds 48 to 63 (in 2.0: `DCVM`, `DCVW`, `RSRC` to `RRES` and the text streams `RTX1` and `RTX2`) |
+| 3 | clear `required_features` bit 12 `DCV` (the bits `GRAPH`, `VLZ`, `UID64` belong to the core and stay as they are) |
 | 4 | clear header flag `HAS_DEBUG` if no other non-core section remains (VBF rule: it must equal "some non-core section present") |
-| 5 | rewrite the section table and offsets; recompute `file_size`, `core_hash` and `full_hash` with the VBF formulas |
+| 5 | rewrite the variable section table (there are no offsets to patch: they are implicit); recompute `file_size`, `section_count`, `core_hash` and `full_hash` with the VBF v2 formulas |
 | 6 | verify the result as plain VBF; its `core_hash` **must equal** the `plain_core_hash` stored in `DCVM` (otherwise `ERR_DCV_STRIP_REFUSED`: the module was inconsistent) |
 | 7 | write the output; optionally a one-line audit entry (`strip_recovery`, input and output hashes) |
 
-Debug sections (kinds 32 to 35) of the input, if present, are kept unless the caller also asks for `vbf strip` semantics; the two strips are independent ([`../vbf/8-debug-and-optional-sections.md`](../vbf/8-debug-and-optional-sections.md) Section 7).
+Debug sections (kinds 32 to 35, now without names) of the input, if present, are kept unless the caller also asks for `vbf strip` semantics; the two strips are independent ([`../vbf/8-debug-and-optional-sections.md`](../vbf/8-debug-and-optional-sections.md) Section 7). The core, including the import identity table and the uid numbering, is untouched: the plain projection carries exactly the uids of the DCVBF module, but no name of any kind.
 
 Needs no key and no VC: stripping removes information, it does not reveal any. The command is therefore available to everyone who holds the file; that is intended (an owner who wants to ship a plain module from a DCVBF build does not need the recovery key).
 
@@ -38,16 +38,17 @@ Needs no key and no VC: stripping removes information, it does not reveal any. T
 | `required_features` | contains bit 12 | bit 12 clear |
 | `core_hash` | `C_dcv` | `C_plain` (different: `required_features` is hashed) |
 | `plain_core_hash` in `DCVM` | `C_plain` | not present |
-| `full_hash` | covers recovery sections | covers only what remains |
+| `full_hash` | covers recovery sections, including `RTX1` and `RTX2` | covers only what remains |
 | machine code produced by lowering | `M` | `M` (identical: same core sections) |
+| import closure in the identity | yes, through the `IMPI` leaf of the core | the same `IMPI` leaf, so the same closure |
 
-`C_plain` equals the `core_hash` that the plain VBF writer would have produced from the same compilation; the worked example shows both values ([`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md)).
+`C_plain` equals the v2 `core_hash` that the plain VBF writer would have produced from the same compilation (the module has no name, so two modules with equal code and imports have equal identity); the worked example shows both values ([`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md)).
 
 # 3. Why It Is Irreversible
 
 | Fact | Consequence |
 | :--- | :--- |
-| the recovery sections are the only carrier of the source information | after removal nothing remains to decrypt |
+| the recovery sections are the only carrier of the source information, **including every name** (plain VBF v2 holds none, so no name survives a strip, not even an export name) | after removal nothing remains to decrypt |
 | `K` exists only inside wraps; wraps live in `DCVW` or in container records | removing `DCVW` also removes the means to open the sections, even if a copy of the sections survived elsewhere |
 | ciphertext is bound to the DCVBF `core_hash` through the AAD | a copy of the encrypted sections cannot be re-attached to the plain projection: its `core_hash` differs, and a re-attachment would require `DCV` to be set again, which changes the `core_hash` back |
 | re-attaching recovery sections from an earlier copy of the **same** DCVBF module | works only for the holder of that copy, yields the original DCVBF module bit for bit, and still needs a wrap holder; it is a restore, not a reconstruction |

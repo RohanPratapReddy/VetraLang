@@ -1138,7 +1138,7 @@ A call writes arguments into consecutive registers starting at the caller's `cal
 
 # 20. BYTECODE VERIFIER, LOADING & `.vmar` CONTAINER
 
-> **See also (VBF)**: the `.vmar` is a *lowering target*, not the portable payload; the portable, target-erased bytecode format that the VRE lowers on another OS or CPU (and from which a `.vmar` can be produced) is [`../platform/vbf/1-overview-and-goals.md`](../platform/vbf/1-overview-and-goals.md).
+> **See also (VBF)**: the `.vmar` is a *lowering target*, not the portable payload; the portable, target-erased bytecode format that the VRE lowers on another OS or CPU (and from which a `.vmar` can be produced) is [`../platform/vbf/1-overview-and-goals.md`](../platform/vbf/1-overview-and-goals.md) (VBF 2.0 is nameless: entity and flow tables identified by uid; a `.vmar` lowered from it takes its symbol names from the build, not from the module).
 
 Every code object entering Tier 1 (compiled from source, loaded from `.vmar`, or produced by `$inptrexec`) passes the **verifier** exactly once; verification is `ASYNC` per module and cached by content hash. Verified code is trusted by the tiers; unverified code never executes.
 

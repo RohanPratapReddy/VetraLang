@@ -177,14 +177,16 @@ Effect: the holder VC (issuer `org`, serial `59fe540bdd30885049529523762a84b6`) 
 
 # 9. The Approval Object
 
-Dual control ([`18-vc-recovery-authorization-workflow-and-audit-log.md`](18-vc-recovery-authorization-workflow-and-audit-log.md) Section 5): approver `org` (its key stands in as an approver for the example) approves recovery of the DCVBF example module by `holder`: `rec_id` `96fcae777dedf63e06261b690052cec7`, `plain_core_hash` `bfff8e0c2ad144b4e38952188127a99aee3b3c697a6c47f86abe7c99a54d1588`, requester key id `ab70650468b2236b6b12b35d7a4e1905`, `approved_at` 1790000000, `expires_at` 1790003600.
+Dual control ([`18-vc-recovery-authorization-workflow-and-audit-log.md`](18-vc-recovery-authorization-workflow-and-audit-log.md) Section 5): approver `org` (its key stands in as an approver for the example) approves recovery of the DCVBF example module (the 156-byte VBF 2.0 `demo_sum`, [`../dcvbf/16-test-vectors-and-worked-example.md`](../dcvbf/16-test-vectors-and-worked-example.md)) by `holder`: `rec_id` `96fcae777dedf63e06261b690052cec7` (a test constant, `SHA-256("dcvbf test rec_id")[0..16]`), `plain_core_hash` `fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3` (the `core_hash` of the plain 156-byte module; it replaces the value `bfff8e0c...` of the first-draft 297-byte module), requester key id `ab70650468b2236b6b12b35d7a4e1905`, `approved_at` 1790000000, `expires_at` 1790003600.
 
 | Item | Value |
 | :--- | :--- |
-| body (114 bytes after the 8-byte magic: version through `expires_at`) | `010096fcae777dedf63e06261b690052cec7bfff8e0c2ad144b4e38952188127a99aee3b3c697a6c47f86abe7c99a54d1588ab70650468b2236b6b12b35d7a4e1905fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025803bb16a000000009049b16a00000000` |
-| signature (by `org`, over `vetra-dcvbf/v1/approval\0` followed by the body) | `b949faf6e292ff87a42c48fbe40d06c4aa2d14701ff2e14ba75e18aab87e2e53294fa042f25ce1dcb503c138328b45e41fc6c3c6f783891ec93ac6d72d986c00` |
-| complete file (186 bytes) | `56444150520d0a1a010096fcae777dedf63e06261b690052cec7bfff8e0c2ad144b4e38952188127a99aee3b3c697a6c47f86abe7c99a54d1588ab70650468b2236b6b12b35d7a4e1905fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025803bb16a000000009049b16a00000000b949faf6e292ff87a42c48fbe40d06c4aa2d14701ff2e14ba75e18aab87e2e53294fa042f25ce1dcb503c138328b45e41fc6c3c6f783891ec93ac6d72d986c00` |
-| SHA-256 of the file | `6065b943c7220c1f8c380beb376dfb9072d69573cddcc10b6ba9a13286b1f1ba` |
+| body (114 bytes after the 8-byte magic: version through `expires_at`) | `010096fcae777dedf63e06261b690052cec7fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3ab70650468b2236b6b12b35d7a4e1905fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025803bb16a000000009049b16a00000000` |
+| signature (by `org`, over `vetra-dcvbf/v1/approval\0` followed by the body) | `fa7dee2c5545ff71107bcc130ab6d3a7085bdeab5f218c75860e3ab566bb254597e6c5db24710bf64804e24adb8f0a72b55cdd0f5e88041d068011e80284c60e` |
+| complete file (186 bytes) | `56444150520d0a1a010096fcae777dedf63e06261b690052cec7fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3ab70650468b2236b6b12b35d7a4e1905fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025803bb16a000000009049b16a00000000fa7dee2c5545ff71107bcc130ab6d3a7085bdeab5f218c75860e3ab566bb254597e6c5db24710bf64804e24adb8f0a72b55cdd0f5e88041d068011e80284c60e` |
+| SHA-256 of the file | `9903cbe860de82b3c496f9941b6458a7d01dc1b56521227b0075bf6260bf308e` |
+
+Recomputed for the 156-byte module (OpenSSL 3.5.5): the Ed25519 signature was produced with `openssl pkeyutl -sign -rawin` from the `org` seed (RFC 8032 TEST 3, loaded as a PKCS#8 key with the 16-byte Ed25519 prefix `302e020100300506032b657004220420`) over the domain tag, a NUL and the 114-byte body, verified with `openssl pkeyutl -verify` under the `org` public key, and the file hash is `sha256sum` of the 186 bytes. The same procedure applied to the first-draft body (with `plain_core_hash` `bfff8e0c...`) reproduces the earlier signature `b949faf6...` and file hash `6065b943...` exactly, which checks the method. Ed25519 is deterministic, so no second signature can differ.
 
 # 10. Negative Vectors
 
@@ -217,7 +219,7 @@ Rows marked "logical" have no byte vector; their expected results follow from th
 | `cert_id` hashes | yes | yes | no |
 | CSR signature | yes | yes (verified) | yes (re-signed, equal) |
 | `VRL` signature | yes | yes (verified) | yes (re-signed, equal) |
-| approval signature | yes | yes (verified) | yes (re-signed, equal) |
+| approval signature (recomputed for the 156-byte module) | not rerun | not rerun | yes (signed and verified with OpenSSL; the method reproduces the first-draft value) |
 | file assembly (headers, TLV, armor) | yes (built) | no | no |
 | negative vectors V1 to V4 | yes | no | no |
 

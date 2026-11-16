@@ -3,7 +3,7 @@
 - **NOTE**: This specification is the single authority for how Vetra code names things: the exact lexical grammar of an identifier, the casing category of every kind of name, the length limit, the reserved forms, the `$lint` rule set that enforces them, and the migration plan for existing documentation examples. All coding conventions strictly adhere to the **`$xxx`** standard (keywords are `$`-sigil tokens and are never identifiers).
 - **NOTE**: **Owner rule A**: Vetra follows **strict snake_case** for its code. Every other statement in the documentation that prescribes `PascalCase`, `camelCase` or mixed case for code identifiers is superseded by this document (Section 14 lists each place); the older text is kept and marked with a note.
 - **NOTE**: Three decisions are deliberately open and carry a default: type names `R11-NAME-01`, type parameters `R11-NAME-02`, enum variants `R11-NAME-03` (Section 13). The default is the strict rule: snake_case.
-- **NOTE**: The 6-bit name alphabet of the Vetra Binary Format ([`../platform/vbf/4-pools-types-and-symbol-tables.md`](../platform/vbf/4-pools-types-and-symbol-tables.md) Section 3) already fixes the identifier alphabet and the maximum length (255 symbols); this document aligns with it and does not change it.
+- **NOTE**: The validated symbol set of the Vetra Binary Format ([`../platform/vbf/4-pools-types-and-symbol-tables.md`](../platform/vbf/4-pools-types-and-symbol-tables.md) Section 3: `[A-Za-z0-9_]`, first symbol not a digit, at most 255 bytes; a rule of DCVBF names only, since plain VBF 2.0 stores **no names at all**) is the identifier alphabet and the maximum length (255 symbols) that this document uses; this document aligns with it and does not change it. The 6-bit packing of the first VBF draft no longer exists as a storage form.
 
 ## Table of Contents
 
@@ -13,7 +13,7 @@
 4. Reserved and Special Forms (Underscore Tiers)
 5. Casing Categories
 6. Generics, Labels, `$`-Keywords and Spec-Mandated Names
-7. Length Limit and the VBF 6-Bit Alphabet
+7. Length Limit and the VBF Validated Symbol Set
 8. Keywords, Raw Identifiers and Shadowing of Built-Ins
 9. Interaction with FFI, Imports, Generated Code, `$std`, Reflection and Serialization
 10. Diagnostics and `$lint` Rules (`naming` Group)
@@ -274,30 +274,30 @@ $const: int32 DEFAULT_LANES <- 8;
 
 ---
 
-# 7. LENGTH LIMIT AND THE VBF 6-BIT ALPHABET
+# 7. LENGTH LIMIT AND THE VBF VALIDATED SYMBOL SET
 
 ## 7.1 The limit
 
 | Limit | Value | Source | Diagnostic |
 | :--- | :--- | :--- | :--- |
-| hard maximum, any name (identifier) | **255 symbols** | the VBF name pool rule "a name has at most 255 symbols" ([`../platform/vbf/4-pools-types-and-symbol-tables.md`](../platform/vbf/4-pools-types-and-symbol-tables.md) Section 3.2) | `E0817` `E_IDENT_TOO_LONG` |
+| hard maximum, any name (identifier) | **255 symbols** | the VBF validated-symbol-set rule "a name has at most 255 bytes" (now a DCVBF name-table rule; [`../platform/vbf/4-pools-types-and-symbol-tables.md`](../platform/vbf/4-pools-types-and-symbol-tables.md) Section 3) | `E0817` `E_IDENT_TOO_LONG` |
 | recommended maximum | **63 symbols** (the C99 count of guaranteed significant characters for internal identifiers) | portability to C and linker backends | lint `identifier_length` (pedantic group, `allow` by default; threshold `R11-NAME-04`) |
 | engine dunder inner text | 12 / 28 / 60 symbols (128 / 256 / 512-bit mode) | dunder document Section 2 | `E0806` (unchanged) |
-| qualified path | no limit on segment count; each segment is an identifier | VBF path = segment list | n/a |
+| qualified path | no limit on segment count; each segment is an identifier | a path is a segment list in source and in DCVBF; plain VBF stores no path | n/a |
 
-Names of monomorphized generic instances are the plain name plus a suffix of letters, digits and underscores; the 255 limit applies to the whole mangled name and the mangling rule is VBF's `R8-VBF-17` (PENDING there). A compiler that cannot fit an instance name in 255 symbols hashes the tail (the VBF rule), it never truncates silently.
+Names of monomorphized generic instances are the plain name plus a suffix of letters, digits and underscores; the 255 limit applies to the whole mangled name and the mangling rule is `R8-VBF-17` (PENDING; it concerns DCVBF names only, because plain VBF stores no names). A compiler that cannot fit an instance name in 255 symbols hashes the tail, it never truncates silently.
 
-## 7.2 Representability in the 6-bit table
+## 7.2 Representability in the validated symbol set
 
-The VBF alphabet is `NULL (0)`, `a`-`z` (1-26), `A`-`Z` (27-52), `0`-`9` (53-62), `_` (63). The identifier alphabet of Section 2.1 is **exactly** the non-NULL part of that table, so every conforming identifier is representable; consequences:
+The VBF validated symbol set is `a`-`z`, `A`-`Z`, `0`-`9` and `_` (63 symbols, plus the `NUL` terminator of the DCVBF text stream); it is **not** a storage form (names are stored one byte per character, the codec learns the symbols). The identifier alphabet of Section 2.1 is **exactly** that set, so every conforming identifier is representable; consequences:
 
 | Fact | Consequence |
 | :--- | :--- |
-| the first symbol is not a digit | the VBF verifier check `names` and the lexer rule agree |
-| `$`, `@`, `::`, `-`, `.`, Unicode are not in the table | they never appear in a stored name; a path is a segment list |
-| SCREAMING and snake names use disjoint letter ranges | lowercase and uppercase share the table; the pool sort order is **code order**, not ASCII order |
-| strict snake_case uses 37 of the 63 non-NULL symbols in ordinary names | the 6-bit pool stays at 6 bits per symbol; no change to the 3-quarters size rule |
-| a source local that the compiler cannot express in the alphabet | impossible for a conforming program (Section 2); a generator that emits one fails with `ERR_COMP_IR_VERIFY_FAILED` (`E9221`) as the VBF document states |
+| the first symbol is not a digit | the DCVBF name-table check (static check 3) and the lexer rule agree |
+| `$`, `@`, `::`, `-`, `.`, Unicode are not in the set | they never appear in a stored name; a path is a segment list |
+| SCREAMING and snake names use disjoint letter ranges | lowercase and uppercase share the set; type names are snake_case (Q4), constants may stay `SCREAMING_SNAKE_CASE` |
+| strict snake_case uses 37 of the 63 symbols in ordinary names | the literal model of the VLZ codec learns the symbols actually used; no bit packing and no size rule depend on the set |
+| a source local that the compiler cannot express in the symbol set | impossible for a conforming program (Section 2); a producer that meets one cannot emit DCVBF recovery text for it (plain VBF holds no identifier and is not affected) |
 
 ---
 
@@ -367,7 +367,7 @@ Names that cross a process or file boundary are data, not identifiers, and are f
 | reflection (`type_name`, `field_names`, RTTI) | reports the Vetra (snake_case) name; a foreign display name is a separate metadata string |
 | serialization (`$@ser(rename: "x")`, `rename_all`) | the wire name is a string and may be any casing (`"snake_case"`, `"camelCase"`, `"SCREAMING_SNAKE_CASE"`, `"kebab-case"`, see [`../std/core/std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md)); the **default** wire name is the Vetra field name unchanged, so strict snake_case fields serialize as snake_case |
 | `$dict` keys, JSON keys, database column names | strings, not identifiers; no lint |
-| the VBF name pool | identifiers only; wire-format strings use data blobs, not names |
+| the DCVBF name table (plain VBF has no names) | identifiers only; wire-format strings use data blobs, not names |
 
 ---
 
@@ -421,7 +421,7 @@ $fn:"checksum"(&u8 data) -> int32 { $ret 0; }
 
 ## 10.5 Conformance tests
 
-Golden tests (key: code or lint name plus primary span): one valid and one invalid case per row of Sections 2.3, 3.2, 4.2 and 10.3; boundary lengths 63, 64, 255 and 256; `a__b`, `_A`, `__a`, `___a`; `utf8_decode`, `x86_64`, `sha3_256`; the VBF round trip of every valid name through the 6-bit encoder ([`../platform/vbf/20-conformance-and-test-plan.md`](../platform/vbf/20-conformance-and-test-plan.md) names corpus).
+Golden tests (key: code or lint name plus primary span): one valid and one invalid case per row of Sections 2.3, 3.2, 4.2 and 10.3; boundary lengths 63, 64, 255 and 256; `a__b`, `_A`, `__a`, `___a`; `utf8_decode`, `x86_64`, `sha3_256`; the DCVBF round trip of every valid name through the recovery text stream (VLZ) ([`../platform/vbf/20-conformance-and-test-plan.md`](../platform/vbf/20-conformance-and-test-plan.md) names corpus).
 
 ---
 
@@ -571,7 +571,7 @@ Deterministic conversion `to_snake(old)`:
 - Diagnostics registry, lint levels and groups, `E0816`..`E0818`: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)
 - Attributes (`@link_name`, `@no_mangle`, `@generated`): [`directives-and-build-profiles.md`](directives-and-build-profiles.md)
 - Package names and manifests: [`modules-and-package-manager.md`](modules-and-package-manager.md)
-- VBF name pool, 6-bit alphabet, 255 limit: [`../platform/vbf/4-pools-types-and-symbol-tables.md`](../platform/vbf/4-pools-types-and-symbol-tables.md)
+- VBF validated symbol set (names are a DCVBF fact), 255 limit: [`../platform/vbf/4-pools-types-and-symbol-tables.md`](../platform/vbf/4-pools-types-and-symbol-tables.md)
 - Rule engine, autofix, baselines and the new rule families that extend the `naming` group's machinery (extension only, no redefinition): [`../std/core/std-lint-and-analysis-library.md`](../std/core/std-lint-and-analysis-library.md)
 - `vetra lint` options: [`../cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md)
 - Serialization names: [`../std/core/std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md)

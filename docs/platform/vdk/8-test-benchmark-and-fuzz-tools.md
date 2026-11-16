@@ -248,8 +248,8 @@ The platform design sets add parsers that read **untrusted bytes before any sign
 
 | Target | Input | Owner of strategy and properties |
 | :--- | :--- | :--- |
-| `vbf_reader_target` | header, section table, `ULEB`/`SLEB`, bodies, decompression (ratio cap 1024) of a `.vbf` | [`../vbf/20-conformance-and-test-plan.md`](../vbf/20-conformance-and-test-plan.md) Section 4 |
-| `vbf_name_pool_target` | 6-bit name pool streams | same |
+| `vbf_reader_target` | 96-byte header, variable section table, `ULEB`/`SLEB`, `IMPI`, `ENTY`, flow bodies, decompression (ratio cap 1024) of a `.vbf` | [`../vbf/20-conformance-and-test-plan.md`](../vbf/20-conformance-and-test-plan.md) Section 4 |
+| `vbf_vlz_target` | VLZ streams (`props`, `dict_id`, `raw_len`, range-coder bytes; at most 5 virtual bytes, ratio cap 1024); replaces the first-draft 6-bit name pool target, since a plain module holds no names | same |
 | `vbfs_parser_target` | `.vbfs` text | same (diagnostics with line and column) |
 | `seal_container_target` | fixed header, manifest TLV, signature, key-wrap and recovery-wrap tables, section table, trailer; mutations of a sealed container | [`../seal/10-conformance-failure-modes-and-pending.md`](../seal/10-conformance-failure-modes-and-pending.md) Section 4 (malicious manifest rows); the parser allocates at most `meta_len` plus small constants before the signature verifies ([`../seal/3-container-format.md`](../seal/3-container-format.md) Section 11) |
 | `vc_parser_target` | VC, CSR, `VRL`, PEM-style armor, approval files | [`../seal/21-vc-conformance-and-pending.md`](../seal/21-vc-conformance-and-pending.md) Section 3 |

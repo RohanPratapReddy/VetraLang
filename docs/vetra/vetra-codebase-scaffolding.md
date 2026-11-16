@@ -191,7 +191,7 @@ vetra/
 │   ├── tensor/src/                              # Fused tensor engine, $diagconv, $einsum, zero-copy DMA, async contractions
 │   └── testing_bench/src/                       # `$test`, `$bench`, fuzzing, property testing & coverage runner
 │
-├── std/                                         # All 135 Pure-Vetra Standard Library implementations (13 domains)
+├── std/                                         # All 136 Pure-Vetra Standard Library implementations (13 domains)
 │   ├── core/src/                                # 39 modules: algo, clib, collections, collections_abc, compress,
 │   │                                            #   concepts_traits, concurrency, debug, decorators, encoding, errors,
 │   │                                            #   exceptions, flowchart, fs, functional_dataclasses, future_typing_annotations,
@@ -215,8 +215,8 @@ vetra/
 │   ├── ml_dl/src/                               # 15 modules: ml, 5 ml_*, dl, 5 dl_*, dataloader_tensordata, model_format, quantization_compression
 │   ├── science/src/                             # 7 modules: science, mechanics, electrodynamics, thermodynamics,
 │   │                                            #   electrical_powersystems, optics, quantum
-│   ├── systems/src/                             # 9 modules: kernel, firmware, driver, bus, interrupts, process,
-│   │                                            #   daemon, simd, engine
+│   ├── systems/src/                             # 10 modules: kernel, firmware, driver, bus, interrupts, process,
+│   │                                            #   daemon, simd, engine, supervisor_sync
 │   ├── backend/src/                             # 6 modules: backend, api, fullstack, orm_auth, workers, desktop
 │   ├── devtools/src/                            # 7 modules: devtools, cli, tui, gui, webui, sysdev, firmware
 │   ├── graphics_flow/src/                       # 2 modules: graphics, disp
@@ -347,7 +347,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`translational-engine.md`](../engines/translational-engine.md) | `engines/translational/src/*.vtra` (asynchronous polyglot FFI dispatch, non-blocking model store deserialization, cross-language async future mapping) |
 | [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) | `engines/backprop_wube/src/*.vtra`, `compiler/vir/src/autograd_ir.vtra` (asynchronous reverse-mode autodiff, non-blocking parameter updates, `$async_shadow_ring` gradient synchronization) |
 
-## 3.3 Standard Libraries (`docs/std/` — 135 Specs across 13 Domains)
+## 3.3 Standard Libraries (`docs/std/` — 136 Specs across 13 Domains)
 
 ### `std/core/` (39 Specs -> `vetra/std/core/src/`)
 | Specification | Target `.vtra` module |
@@ -489,7 +489,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`std-science-quantum-library.md`](../std/science/std-science-quantum-library.md) | `quantum.vtra` |
 | [`std-science-thermodynamics-library.md`](../std/science/std-science-thermodynamics-library.md) | `thermodynamics.vtra` |
 
-### `std/systems/` (9 Specs -> `vetra/std/systems/src/`)
+### `std/systems/` (10 Specs -> `vetra/std/systems/src/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
 | [`std-bus-library.md`](../std/systems/std-bus-library.md) | `bus.vtra` |
@@ -500,6 +500,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`std-interrupts-library.md`](../std/systems/std-interrupts-library.md) | `interrupts.vtra` |
 | [`std-kernel-library.md`](../std/systems/std-kernel-library.md) | `kernel.vtra` |
 | [`std-process-library.md`](../std/systems/std-process-library.md) | `process.vtra` |
+| [`std-ring0-synchronizers-library.md`](../std/systems/std-ring0-synchronizers-library.md) | `supervisor_sync.vtra` |
 | [`std-simd-library.md`](../std/systems/std-simd-library.md) | `simd.vtra` |
 
 ### `std/backend/` (6 Specs -> `vetra/std/backend/src/`)
@@ -1158,7 +1159,7 @@ The numbers in this document come from walking `docs/`; the same walk is what `v
 | `conventions` | 17 |
 | `engines` | 16 |
 | `cli` | 3 |
-| `std` (all domains) | 135 |
+| `std` (all domains) | 136 |
 | `non-std` (all domains) | 16 |
 | classic spec set | 183 |
 | `docs/vetra/` documents (excl. `targets.md`) | 11 |

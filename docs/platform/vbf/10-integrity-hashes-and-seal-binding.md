@@ -1,6 +1,7 @@
 # VBF INTEGRITY: HASHES AND HOW THE SEAL SIGNATURE COVERS THEM
 
-- **NOTE**: This file defines how a VBF module is hashed (per-section leaf hashes, the core hash, the full hash and the derived interface hash), why the module carries **no signature of its own**, and the exact fields the seal manifest must carry so that its signature covers the VBF module. Status: **DESIGN**. The hash algorithm is SHA-256.
+- **NOTE**: This file defines how a VBF module (format version **2.0**) is hashed (per-section leaf hashes, the core hash, the full hash and the derived interface hash), why the module carries **no signature of its own**, and the exact fields the seal manifest must carry so that its signature covers the VBF module. Status: **DESIGN**. The hash algorithm is SHA-256. Normative source of this version: `.dmp/.oth/round4/vbf-v2-format-contract.md` Section 9; ESTIMATE, MEASURED and COMPUTED have the meaning stated in [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md).
+- **NOTE (what version 2 changes)**: (1) the set of core sections is `META`, `IMPI`, `TYPS`, `CNST`, `DATA`, `ENTY`, `EXPT`, `GRPH`, `FLOW`, `TREQ`, `PROF` (not `NAMS`, `IMPT`, `GLOB`, `FUNC`, `BODY`); (2) the **import closure enters the identity** through the `IMPI` leaf, which holds the `core_hash` of every imported module; (3) the module has **no name**, so two modules with equal code and equal imports have equal identity whatever their file name; (4) the interface hash is over exported **uids** and type structure, never over names; (5) `typehash` is now defined (it closes R8-VBF-19).
 - **NOTE (consistency with the seal set)**: the seal set states that the portable payload is an encrypted VBF module and that plaintext hashes are reproducible ([`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md)). Its manifest entry `portable` already carries the fields of Section 4.1 ([`../seal/3-container-format.md`](../seal/3-container-format.md) Section 4.3); the remaining differences are listed in [`23-implementation-status-and-pending-conventions.md`](23-implementation-status-and-pending-conventions.md) Section 6.
 
 ## Table of Contents
@@ -20,7 +21,8 @@
 
 | Requirement | Consequence |
 | :--- | :--- |
-| identity independent of compression | hashes are computed over **raw** (decompressed) payloads |
+| identity independent of compression | hashes are computed over **raw** (decompressed) payloads; the stored bytes of a compressed section are reproducible only with the VLZ reference encoder ([`11-compression-and-size-analysis.md`](11-compression-and-size-analysis.md) Section 5), and the seal binds the VBF hashes, not the file hash |
+| identity includes the imports | an importer's identity depends on the `core_hash` of each module it imports (the `IMPI` leaf), so a rebuilt dependency makes a different importer ([`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md)) |
 | debug data removable without changing what a signature covers | two hashes: **core** (code-bearing sections) and **full** (core plus debug) |
 | hash does not include itself | `core_hash` and `full_hash` are header fields **excluded** from their own inputs; they are not hashes of the header bytes |
 | structure changes are detected | the section kinds, sizes and flags are inside the leaf hashes; the section table is thereby covered without hashing offsets (offsets are derivable from sizes) |
@@ -50,7 +52,7 @@ core_input = "VBFcore" 0x00                     # 8 bytes: ASCII VBFcore, then N
 core_hash  = SHA-256(core_input)
 ```
 
-`minor`, `optional_features` and `HAS_DEBUG` are **not** in the core hash: a minor revision that only adds optional sections, or the removal of debug data, does not change module identity.
+`major` is `2`. `minor`, `optional_features` and `HAS_DEBUG` are **not** in the core hash: a minor revision that only adds optional sections, or the removal of debug data, does not change module identity. The core sections are those of the table of [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) Section 5 below kind 32: `META`, `IMPI`, `TYPS`, `CNST`, `DATA`, `ENTY`, `EXPT`, `GRPH`, `FLOW`, `TREQ` and `PROF` (kind 9 is reserved and never present). Because `IMPI` is a core section, the `core_hash` values of the imported modules are inside this module's identity. Because no name exists anywhere in a core section, the file name of a module is not part of its identity.
 
 ## 2.3 Full hash
 
@@ -65,7 +67,7 @@ full_input = "VBFfull" 0x00                     # 8 bytes
 full_hash  = SHA-256(full_input)
 ```
 
-A module without non-core sections still has a `full_hash` (it binds `minor` and `optional_features`).
+A module without non-core sections still has a `full_hash` (it binds `minor` and `optional_features`). The formula is unchanged from the first draft; the `flags` word is the zero-extended `u16` header field.
 
 ## 2.3.1 Hash cost
 
@@ -73,7 +75,7 @@ Design target: hashing is linear in the raw size (one pass, SHA-256 throughput o
 
 ## 2.4 Worked values
 
-The module of [`18-worked-example.md`](18-worked-example.md) has six sections and no non-core section; its leaf, core and full hashes are computed there byte by byte and cross-checked with `sha256sum`.
+The module of [`18-worked-example.md`](18-worked-example.md) (`demo_sum`, 156 bytes) has five sections (`META`, `TYPS`, `ENTY`, `EXPT`, `FLOW`) and no non-core section; its leaf, core and full hashes are COMPUTED there byte by byte and cross-checked with `sha256sum`: `core_hash = fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3`, `full_hash = c1e03789c134cd7ae26b82292e5e237e8173e3208cde2bcbf9d66e2d30d5b5d4` (contract Section 12.2). The hash input of the core hash is `"VBFcore" 00 || 02 00 || 00 00 00 00 || 02 00 00 00 ||` the five leaves.
 
 # 3. Header Consistency and Verification Order
 
@@ -81,9 +83,9 @@ A verifier computes and compares **in this order**; the first mismatch stops ver
 
 | Step | Check |
 | :-: | :--- |
-| 1 | magic, `major`, `header_size`, flags, features, reserved bytes |
-| 2 | section table well formed |
-| 3 | per section: decompress (capped), compute the leaf hash |
+| 1 | magic, `major` (must be 2), `header_size` (must be 96), flags, features, reserved bytes |
+| 2 | section table well formed (variable length; `96 + table_length + sum(stored_size) == file_size`) |
+| 3 | per section: decompress (capped; VLZ or zstd, ratio at most 1024), compute the leaf hash of the raw payload |
 | 4 | `core_hash` equals the recomputed value |
 | 5 | `full_hash` equals the recomputed value |
 | 6 | **only then** parse payloads |
@@ -98,16 +100,16 @@ VBF has no `SIG` section and no signature field. Reasons: (1) the seal layer alr
 
 | Manifest field | Source | Purpose |
 | :--- | :--- | :--- |
-| `vbf_major`, `vbf_minor` | header | readers can refuse before decrypting if they do not support the major |
-| `vbf_core_hash` (32 bytes) | header `core_hash` | **mandatory**: the signed identity of the code |
-| `vbf_full_hash` (32 bytes) | header `full_hash` | optional: present when debug sections are shipped and must be bound |
-| `vbf_required_features` | header | refuse early on unsupported features |
-| `vbf_ptr_width`, `vbf_endian` | `META` | refuse a cross-platform target class the module is specialized against |
-| `vbf_raw_size` | file size of the plaintext module | resource limit before decrypt-and-parse |
-| `vbf_interface_hash` | Section 5 | link-time check of exports against the manifest |
+| `vbf_major`, `vbf_minor` | header | readers can refuse before decrypting if they do not support the major; values `2`, `0` |
+| `vbf_core_hash` (32 bytes) | header `core_hash` | **mandatory**: the signed identity of the code **and of its import closure** (the v2 `core_hash`) |
+| `vbf_full_hash` (32 bytes) | header `full_hash` | optional: present when debug sections are shipped and must be bound (formula unchanged) |
+| `vbf_required_features` | header | refuse early on unsupported features; the bits 13 `GRAPH`, 14 `VLZ` and 15 `UID64` are new, the early refusal rule is unchanged |
+| `vbf_ptr_width`, `vbf_endian` | `META` (`ptr_width` and the endian bits of `pof`) | refuse a cross-platform target class the module is specialized against; meaning unchanged |
+| `vbf_raw_size` | file size of the plaintext module (smaller than before: the module is nameless and uses the compact forms) | resource limit before decrypt-and-parse; the ratio cap 1024 is checked after decryption as before |
+| `vbf_interface_hash` | Section 5 | link-time check of exports against the manifest (uid-ordered, nameless) |
 | `payload_kind` | seal | identifies the payload as a VBF module (versus embedded source) |
 
-The signature covers the manifest, hence covers `vbf_core_hash`, hence (SHA-256 collision resistance) covers every core section byte: code, types, constants, data, imports, exports, target requirements. Debug data is covered only if `vbf_full_hash` is present.
+The signature covers the manifest, hence covers `vbf_core_hash`, hence (SHA-256 collision resistance) covers every core section byte: code, types, constants, data, import identities, exports, target requirements. Debug data is covered only if `vbf_full_hash` is present. The layouts of the seal tags (`0011` portable, 118 bytes; `0017` source recovery, 74 bytes) do not change, only the values and the meaning of the hashes ([`../seal/3-container-format.md`](../seal/3-container-format.md) Sections 4.3 and 4.4).
 
 ## 4.2 Verification chain at the VRE
 
@@ -125,18 +127,38 @@ Three agreeing values (manifest, header, recomputation) are required; any disagr
 
 A recipient may strip debug sections: `core_hash` is unchanged, so a signature that bound only `vbf_core_hash` stays valid and the stripped module verifies against the same manifest. If the manifest bound `vbf_full_hash`, stripping invalidates it, and the recipient must not strip before verification.
 
-**DCVBF payloads.** For a payload that is a DCVBF module ([`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md)) the same chain applies to the module **as stored**: bit 12 is part of `required_features`, hence of `core_hash`, so `vbf_core_hash` is the DCVBF module's own core hash; the recovery sections (kinds 48 to 63) are non-core and enter `full_hash`; and the seal additionally binds them through `dcvbf_extra_hash` ([`../dcvbf/11-relation-to-sealing.md`](../dcvbf/11-relation-to-sealing.md) Section 3). `vbf strip` must not be applied to such a module; the only strip of a DCVBF module is the irreversible `vetra dcvbf strip-recovery` (option `--keep-debug` keeps the debug sections) ([`../dcvbf/9-strip-recovery-and-downgrade-resistance.md`](../dcvbf/9-strip-recovery-and-downgrade-resistance.md)).
+**DCVBF payloads.** For a payload that is a DCVBF module ([`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md)) the same chain applies to the module **as stored**: bit 12 is part of `required_features`, hence of `core_hash`, so `vbf_core_hash` is the DCVBF module's own core hash; the recovery sections (kinds 48 to 63, including the new text sections `RTX1` and `RTX2`, kinds 58 and 59) are non-core and enter `full_hash`; and the seal additionally binds them through `dcvbf_extra_hash`, whose formula is unchanged and which covers kinds 58 and 59 automatically (tag `0017` keeps its 74-byte layout; `dcvbf_major` is `2`, `dcvbf_minor` `0`; `dcvbf_required_features` copies the module header word, which may also carry bits 13 to 15) ([`../dcvbf/11-relation-to-sealing.md`](../dcvbf/11-relation-to-sealing.md) Section 3). The `plain_core_hash` of the plain projection is the v2 core hash with the kinds 48 to 63 removed and bit 12 cleared. `vbf strip` must not be applied to such a module; the only strip of a DCVBF module is the irreversible `vetra dcvbf strip-recovery` (option `--keep-debug` keeps the debug sections) ([`../dcvbf/9-strip-recovery-and-downgrade-resistance.md`](../dcvbf/9-strip-recovery-and-downgrade-resistance.md)).
 
 # 5. The Interface Hash
 
 `interface_hash` is **computed**, not stored in the header (it is derived from content already hashed):
 
 ```text
-interface_hash = SHA-256( "VBFifce" 0x00 || for each export in EXPT order:
-                          path-bytes(name) || kind:u8 || typehash(type of the export) )
+interface_hash = SHA-256( "VBFifce" 0x00 || for each exported uid, ascending:
+                          kind:u8 || typehash(type of the entity) )
 ```
 
-where `path-bytes` is the sequence of segments rendered as ASCII names joined by the byte `0x3A 0x3A` (`::`) with a leading `$std` marker byte for `root`, and `typehash` is SHA-256 of the canonical structural serialization of the type (the type table entries it reaches, serialized with ids replaced by structural content, so two modules with different type ids but equal types agree). It exists so a consumer or the seal can check that a lowered module exports exactly the interface the manifest promised, independent of table numbering. The serialization of `typehash` input is **PENDING CONVENTION (R8-VBF-19)** until the first implementation fixes the byte-level form; the hash is part of the manifest only if both sides implement the same convention.
+`kind` is the entity kind byte (`FUNC` 0, `GLOBAL` 1, `VARSET` 2) of [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 7.2, and the `tier` inside `S(ptr)` is a `u8` (the contract left both widths open; these are the choices of the prototype toolchain, which computed the interface hashes of `demo_sum` and `convert.vtra` with them, [`18-worked-example.md`](18-worked-example.md) Sections 5.4 and 8.1). **Exported entities carry no name**, so the hash contains none: it is over the exported uids in ascending order and the structure of their types. Entities that are alive only through the `KEEP` flag are not exported and are **excluded** from the interface hash (they are kept alive without becoming interface). `typehash` is SHA-256 of the canonical structural serialization `S(t)` of the type, so two modules with different type ids but equal types agree:
+
+| Type | `S(t)` |
+| :--- | :--- |
+| `int` | `01 ULEB(width)` |
+| `float` | `02 kind` |
+| `ptr` | `03 tier S(pointee)` |
+| `vec` | `04 S(elem) ULEB(lanes)` |
+| `svec` | `05 S(elem) ULEB(min_lanes)` |
+| `array` | `06 S(elem) ULEB(count)` |
+| `struct` | `07 layout ULEB(align) ULEB(nfields) S(field)...` (the `NOMINAL` bit is part of `layout`; no name) |
+| `handle` | `08 S(elem)` |
+| `void` | `09` |
+| `never` | `0A` |
+| `fn` | `0B ULEB(n) S(param)... S(ret)` |
+| `fnvar` | `0C ...` as `fn` with the variadic marker |
+| `union` | `0D ULEB(align) ULEB(nfields) S(field)...` |
+| `intptr` | `0E` |
+| a pointee that closes a cycle | `F0 ULEB(distance on the current stack)` |
+
+The serialization closes **R8-VBF-19**. The interface hash exists so a consumer or the seal can check that a lowered module exports exactly the interface the manifest promised, independent of table numbering. For a **library** the importer does not use this hash to bind (binding is by the exporter's `core_hash` in `IMPI`, [`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md) Section 4); it is the check that two builds of the same interface agree.
 
 # 6. Comparison With `.vmar` Integrity
 
@@ -152,7 +174,7 @@ Accidental corruption in transit is detected by the same SHA-256 recomputation; 
 
 # 7. Algorithm Agility
 
-SHA-256 is fixed for major version 1. A change of hash function is a **major** version change (the field widths in the header would change too); the seal manifest's algorithm agility ([`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md), cryptographic design file) is independent: it governs signatures and encryption, not VBF content hashes.
+SHA-256 is fixed for major version 2. A change of hash function is a **major** version change (the field widths in the header would change too); the seal manifest's algorithm agility ([`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md), cryptographic design file) is independent: it governs signatures and encryption, not VBF content hashes.
 
 # 8. Cross-Links
 

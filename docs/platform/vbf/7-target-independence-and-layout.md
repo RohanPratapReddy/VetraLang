@@ -1,6 +1,6 @@
 # VBF TARGET INDEPENDENCE: WHAT IS ERASED, PARAMETERIZED OR SPECIALIZED
 
-- **NOTE**: A VBF module must lower on a machine the producer never saw. This file states, property by property, what the format **erases** (does not mention), what it **parameterizes** (states symbolically and lowering resolves) and the single escape hatch, **specialization**, for programs that cannot stay erased. It defines abstract struct layout, target-conditional variants (`TREQ`) and the target query operation. Status: **DESIGN**.
+- **NOTE**: A VBF module must lower on a machine the producer never saw. This file states, property by property, what the format **erases** (does not mention), what it **parameterizes** (states symbolically and lowering resolves) and the single escape hatch, **specialization**, for programs that cannot stay erased. It defines abstract struct layout, aggregate values and the string scalarization contract, target-conditional variants (`TREQ`, with registry numbers instead of names) and the target query operation. Version 2.0 stores **no names at all**: no module name, no export or import names, no struct names, no predicate names, so nothing in a module can differ between targets by spelling. Status: **DESIGN**.
 - **NOTE (sources)**: the target list is [`../../vetra/targets.md`](../../vetra/targets.md) Section 1 (read-only); layout rules are in [`../../conventions/struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md) and [`../../conventions/datatypes,buffers,registers-and-containers.md`](../../conventions/datatypes,buffers,registers-and-containers.md); `@cfg` predicates in [`../../conventions/directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md) Section 10; the VDK view in [`../vdk/10-cross-compilation-and-target-matrices.md`](../vdk/10-cross-compilation-and-target-matrices.md) Section 10.
 
 ## Table of Contents
@@ -27,7 +27,9 @@
 | endianness | **erased**; no operation exposes byte order except `bitcast` of vectors and multi-byte reads of data blobs (Section 8) | lowering |
 | scalar sizes and alignments | fixed by the language (`i32` is 4 bytes); only pointers, `intptr`, `int128`/`f128` alignment and wide-integer alignment vary | lowering |
 | struct size, field offsets, padding | **parameterized**: kind and alignment stored, `layout.size/align/offset` operations | lowering |
-| array element stride | **parameterized**: `gep.elem` multiplies by `sizeof(elem)` | lowering |
+| array element stride | **parameterized**: `gep.elem` and the compact `gep.elem.ps`, `gep.elem.pu` multiply by `sizeof(pointee)` | lowering |
+| names of modules, entities, imports, exports, structs | **erased**: none exist in plain VBF; entities are **assigned** uids and imports are identified by the `core_hash` of the imported module; names are a DCVBF recovery fact | not applicable |
+| `intptr` width in conversions | **parameterized**: `zext`, `sext`, `trunc` between `iN` and `intptr` extend or truncate to the target pointer width | lowering |
 | calling convention and ABI classification | **erased**: calls state callee and arguments only; `ABI_C` marks a C boundary | lowering (SysV AMD64, Win64, AAPCS64, ...) |
 | stack frame layout, red zone, alignment | **erased** | lowering |
 | system calls, OS services | **erased**: only imports and natives | lowering, linking |
@@ -49,8 +51,9 @@
 | `ptr<T, tier>` | width not stated; the size of a pointer is the target's addressing mode (the language's `compact_64`, `medium_128`, `extended_256` modes of `__vmem_addrs__` are lowering decisions, [`../../conventions/struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md) scalar-size table) |
 | `intptr` | the integer type with the width of a pointer; used for sizes, indices and offsets |
 | `ptrtoint`, `inttoptr` | between `ptr` and `intptr` only |
+| `iN` to `intptr` | `zext`, `sext` and `trunc` between an integer type and `intptr` are legal (finding F3); `iconst.ptr` is the pointer-sized constant; a constant outside the signed 32-bit range in `iconst.ptr` is target-specific and needs specialization (Section 8) |
 | fixed widths | `i8` to `i128` and wider are exactly that wide on every target |
-| indexing | `gep.elem` takes an `intptr` index; a 32-bit source index is `sext` or `zext` to `intptr` by the producer |
+| indexing | `gep.elem`, `gep.elem.ps` and `gep.elem.pu` take **any integer index of width at most 64, or `intptr`**: `.ps` and `gep.elem` sign-extend it, `.pu` and `gep.elem.u` zero-extend it (or truncate modulo `2^pointer width` on narrower targets); the producer no longer inserts a `zext` or `sext` to `intptr` before an index |
 | pointer comparison | `icmp` of pointers compares addresses as unsigned `intptr` |
 | `usize`-like constants | never folded by the producer; they are `layout.size`/`target.query` results |
 
@@ -61,9 +64,10 @@ A call names the callee's declaration; the back end classifies the abstract sign
 | Aspect | Rule |
 | :--- | :--- |
 | scalar arguments | passed per the target ABI by their type (integer class, float class, pointer class) |
-| aggregates | classified by the **resolved** layout of the struct type (by value in registers or by hidden reference) |
+| aggregates | classified by the **resolved** layout of the struct type (by value in registers or by hidden reference); aggregate values are built and taken apart with `extract` and `insert`, and aggregate `load` and `store` are legal (finding F5) |
+| strings and slices | there is no `str` or slice type: the producer **scalarizes** a string into a pointer (`ptr<i8>`) and a length (`i64`) and passes the two as separate parameters and results (**PENDING CONVENTION (R14-VBF2-02)**, default: scalarization, no slice type) |
 | results | `fn` has one result; an aggregate result is a struct type, returned per ABI (registers or hidden pointer) |
-| C boundary | `ABI_C` on a `FUNC` or `IMPT` entry selects the target's C ABI (`@repr(C)` structs, variadics only with `fnvar`) |
+| C boundary | `ABI_C` in the `ext` word of a function or native entity row (`ENTY`) selects the target's C ABI (`@repr(C)` structs, variadics only with `fnvar`) |
 | Vetra convention | any convention the back end chooses; it must be identical for all calls within one lowered module set (the lowering is closed over a link unit) |
 | tail calls | `tailcall` requires the back end to guarantee a jump; a target that cannot refuses the module (`ERR_COMP_UNSUPPORTED_TARGET`) |
 | varargs | only through `fnvar` |
@@ -72,7 +76,7 @@ Per-target ABIs are those of the architecture documents: System V AMD64 and Win6
 
 # 4. Struct Layout
 
-**Stored:** the struct's `layout` kind, explicit `align`, field type list in declaration order, and an optional name (RTTI only) ([`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 4.1). **Not stored:** size, alignment (unless explicit), field offsets, padding, bit-field positions.
+**Stored:** the struct's `layout` kind (bit 7 `NOMINAL`), explicit `align` and field type list in declaration order ([`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 4.1). **No name is stored**: structural uniqueness merges nominally distinct types with equal structure (finding F7, for example two structs of equal fields); nominal identity is a DCVBF fact (type nodes of the recovery tree), and a producer that needs distinct types sets `NOMINAL`, whose entry is never merged (default off). **Not stored:** size, alignment (unless explicit), field offsets, padding, bit-field positions.
 
 Resolution at lowering for a target `X` (`size_of`, `align_of`, `offset_of` are `$comptime` queries in the language, resolved at lowering by `layout.*`):
 
@@ -91,7 +95,7 @@ Layout of enums and `Option`/`Result` niches is resolved by the front end into e
 
 # 5. Vector Widths and Loop Hints
 
-Auto-vectorization chooses a width for a specific ISA, so it belongs after lowering. A VBF producer therefore (1) does **not** run the SIME auto-vectorizer of the compilation engine's target-independent stage for VBF output (Section 4.2 of [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) is target-parameterized by `--mcpu` and is a consumer-side pass); (2) leaves loops scalar; (3) may attach the loop hint through the `LOOP_HEAD` block flag and the optional `HINT_LOOP` feature; (4) keeps vectors that the **program** wrote (`vec` types of a stated width) because those are semantics, not an optimization.
+Auto-vectorization chooses a width for a specific ISA, so it belongs after lowering. A VBF producer therefore (1) does **not** run the SIME auto-vectorizer of the compilation engine's target-independent stage for VBF output (Section 4.2 of [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) is target-parameterized by `--mcpu` and is a consumer-side pass); (2) leaves loops scalar; (3) attaches **no loop hint**: the `LOOP_HEAD` block flag and the optional `HINT_LOOP` feature are retired because a loop head is recoverable from the CFG (a back edge goes to a block of equal or smaller layout index; finding F1); (4) keeps vectors that the **program** wrote (`vec` types of a stated width) because those are semantics, not an optimization.
 
 Legalization: a `vec` of a width the target lacks is split into supported pieces or scalarized; a lane count that is not a power of two is padded and masked; `svec` uses the target's scalable extension (SVE2, RVV) or a fixed width chosen by the target and recorded in the object; an operation without a vector form is scalarized lane by lane with identical results ([`14-lowering-to-backends.md`](14-lowering-to-backends.md) Section 4).
 
@@ -99,7 +103,7 @@ Legalization: a `vec` of a width the target lacks is split into supported pieces
 
 The source form is `@cfg(target_arch = "...")`, `@cfg(target_os = "...")`, `@cfg(target_env = ...)`, `@cfg(target_vendor = ...)`, `@cfg(target_endian = ...)`, `@cfg(target_pointer_width = ...)` and `target_feature` ([`../../conventions/directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md) Section 10). The conventions have no `$target` conditional spelling; VBF stores the semantic equivalent. Predicates that do **not** depend on the target (`profile`, `feature`, `layer`) are resolved by the front end and never reach VBF.
 
-A function or global that differs by target is a **variant set**: a `FUNC` or `GLOB` entry flagged `VARIANT_SET` with no body or initializer, plus an entry in `TREQ` listing alternatives. All references (`call`, `faddr`, `gaddr`, `EXPT`) name the set; lowering replaces each reference by the first alternative whose predicate holds for the target and drops every other alternative from the output.
+A function or global that differs by target is a **variant set**: an entity row of kind `VARSET` (no body, no initializer, no `ext` word) plus an entry in `TREQ` listing alternatives. All references (`call`, `faddr`, `gaddr`, `EXPT`) name the set by its uid; lowering replaces each reference by the first alternative whose predicate holds for the target and drops every other alternative from the output. The alternatives are local `FUNC` or `GLOBAL` entities, discovered in listed order at the moment the set is numbered ([`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md)).
 
 ## 6.1 `TREQ` payload
 
@@ -108,7 +112,7 @@ A function or global that differs by target is a **variant set**: a `FUNC` or `G
 | predicate count | `ULEB` |
 | predicates | each a prefix-encoded tree, Section 6.2 |
 | variant set count | `ULEB` |
-| variant sets | `kind u8` (0 function, 1 global), `set` `ULEB` (index of the `VARIANT_SET` entry), `nalt` `ULEB`, then `nalt` pairs (`pred` `ULEB` index, `impl` `ULEB` index of a normal `FUNC` or `GLOB` entry) |
+| variant sets | sorted by `(kind, set uid)`: `kind u8` (0 function, 1 global), `set` `ULEB` (the **uid** of the `VARSET` entity row), `nalt` `ULEB`, then `nalt` pairs (`pred` `ULEB` index, `impl` `ULEB` uid of a local `FUNC` or `GLOBAL` entity); the alternatives keep their listed order, which is semantic |
 | requirement count | `ULEB` |
 | requirements | `ULEB` predicate indices; the module can be lowered only for targets satisfying **all** of them |
 
@@ -117,22 +121,33 @@ A function or global that differs by target is a **variant set**: a `FUNC` or `G
 | Tag | Name | Fields |
 | :-: | :--- | :--- |
 | `00` | `true` | none |
-| `01` | `key_name` | `key` `u8`, value `ULEB` name index |
-| `02` | `key_num` | `key` `u8`, value `ULEB` |
-| `03` | `feature` | name index of the feature (for example `avx512f`, `sve2`) |
+| `01` | `key_name` | `key` `u8`, value `ULEB` **registry number** (no name index) |
+| `02` | `key_num` | `key` `u8`, value `ULEB` (unchanged) |
+| `03` | `feature` | `ULEB` registry number of the feature (for example the numbers assigned to `avx512f`, `sve2` in the published feature table) |
 | `04` | `all` | `n` `ULEB`, `n` predicate trees |
 | `05` | `any` | `n` `ULEB`, `n` predicate trees |
 | `06` | `not` | one predicate tree |
 
-Keys: `0` `target_arch`, `1` `target_os`, `2` `target_env`, `3` `target_vendor`, `4` `target_endian` (value `little` or `big`), `5` `target_pointer_width` (numeric, bits; `key_num`). A predicate string whose value is not a legal name (for example a numeric pointer width) is therefore stored with `key_num`; arch names such as `x86_64` and `aarch64` are legal names.
+Keys: `0` `target_arch`, `1` `target_os`, `2` `target_env`, `3` `target_vendor`, `4` `target_endian` (value `0` little, `1` big), `5` `target_pointer_width` (numeric, bits; `key_num`). Values are **registry numbers**, not strings: no name is stored in a module. The proposed starting numbers (**PENDING CONVENTION (R14-VBF2-10)**; the published registry and the feature id table are pending):
+
+| Key | Registry numbers |
+| :--- | :--- |
+| arch | 1 `x86_64`, 2 `aarch64`, 3 `riscv64`, 4 `x86`, 5 `arm`, 6 `wasm32`, 7 `ppc64le`, 8 `s390x` |
+| os | 1 `linux`, 2 `windows`, 3 `macos`, 4 `freebsd`, 5 `none` |
+| env | 1 `gnu`, 2 `musl`, 3 `msvc`, 4 `none` |
+| vendor | 1 `pc`, 2 `apple`, 3 `unknown` |
+| endian | 0 little, 1 big |
+| feature | assigned in a published table (`avx2`, `avx512f`, `sve2`, ...) |
+
+An unknown registry number is refused (check `target`). The source spelling of a predicate (`@cfg(target_arch = "x86_64")`) maps to the registry number in the front end and is recovered from the registry, never from the module.
 
 | Rule | Check |
 | :--- | :--- |
-| the set entry has no body (`FUNC`) or no initializer (`GLOB`); every `impl` has exactly the set's type and is not itself a set | `target` |
+| the set entity (`VARSET`) has no body, no initializer and no `ext` word; every `impl` is a local entity of the set's kind, has exactly the set's type and is not itself a set | `target` |
 | alternatives are tried in listed order; the producer lists the most specific first and ends with a `true` alternative when a default exists | `target` |
 | a lowering for which **no** alternative of a referenced set matches fails with `ERR_COMP_UNSUPPORTED_TARGET` (`E9223`) | lowering |
 | predicate indices in range, trees well formed, depth at most 16 | `target` |
-| variant sets sorted by `(kind, set)`; predicates in first-use order | `target` (canonical) |
+| variant sets sorted by `(kind, set uid)`; predicates in first-use order | `target` (canonical) |
 | feature `TCOND` declared when `TREQ` has any set or requirement | `features` |
 
 Statement-level `@cfg` inside a function is **outlined** by the producer: the differing statements become a small function, and that function is a variant set; this keeps all target conditionals at function granularity. Block-level conditionals are **PENDING CONVENTION (R8-VBF-04)**.
@@ -141,11 +156,11 @@ Statement-level `@cfg` inside a function is **outlined** by the producer: the di
 
 | Concern | VBF form | Resolved at |
 | :--- | :--- | :--- |
-| operating-system services (files, sockets, processes, time) | calls of standard-library functions (`call.imp` of `$std::*` symbols) or natives (`IMPT` kind 2) with a capability class | link: the VRE binds the symbol to the installed standard library, which was lowered for the host; natives bind to the host table |
+| operating-system services (files, sockets, processes, time) | `call` of an imported function entity (a function of the standard-library module named in `IMPI` by its `core_hash`) or of a native entity (entity kind `IMP_NATIVE`, a row of a `NATIVE` entry of `IMPI`) with a capability class (the `cap` byte of the row) | link: the VRE binds the module identity to the installed standard library, which was lowered for the host; natives bind to the host table by namespace id (registry **PENDING CONVENTION (R14-VBF2-09)**) |
 | raw system calls | none: there is no operation | |
 | inline machine instructions | none | |
 | target intrinsics in source (`$asm`-like, vendor intrinsics) | allowed only inside a variant alternative for a specific predicate | the alternative is a function that either calls a native or contains portable operations |
-| foreign (`$lang`) code | an import with `ABI_C`, or a data blob compiled separately; translational-engine output enters as VIR before VBF | link |
+| foreign (`$lang`) code | an imported entity with `ABI_C`, or a data blob compiled separately; translational-engine output enters as VIR before VBF | link |
 
 The VRE must therefore ship a standard library lowered for the local machine ([`../vre/4-standard-library-as-shipped.md`](../vre/4-standard-library-as-shipped.md)); a VBF module that imports `$std::io` never contains the library body.
 
@@ -155,8 +170,8 @@ A module may record a target assumption when the program cannot stay erased:
 
 | `META` field | Value | Meaning |
 | :--- | :--- | :--- |
-| `ptr_width` | non-zero | the module assumes pointers of that many bits |
-| `endian` | `0` or `1` (`2` means not specialized) | the module assumes little (`0`) or big (`1`) endian byte order |
+| `ptr_width` | non-zero (`0` erased, otherwise 32, 64, 128 or 256) | the module assumes pointers of that many bits |
+| endian (bits 5 to 6 of the packed `pof` byte) | `0` little or `1` big (`2` means not specialized) | the module assumes little (`0`) or big (`1`) endian byte order |
 
 Reasons that force it: (1) a type whose structure depends on a target value (an array length computed from `$sizeof(T)` or from `target_pointer_width`); (2) a data blob read with multi-byte loads; (3) a `bitcast` of a vector to an integer of a different lane grouping on which byte order matters; (4) user `@repr(C)` types with explicit layout assertions. The producer sets the minimal assumption. How the front end exposes target-dependent `$comptime` values (so that the emitter can tell a target-dependent type from a target-independent one) is **PENDING CONVENTION (R8-VBF-03)**: until it is defined, the emitter must conservatively treat any `$comptime` value derived from `$sizeof`, `$alignof` or `target_*` that reaches a type as a forced specialization. The lowering **refuses** a target that violates an assumption (`ERR_COMP_UNSUPPORTED_TARGET`); it never "adapts". Feature `SPEC` marks such modules, and a sealing policy may refuse them for cross-platform rematerialization when the target class differs ([`15-cross-platform-recompilation-procedure.md`](15-cross-platform-recompilation-procedure.md) Section 4). A producer can also emit one module per target class (64-bit little-endian, 32-bit little-endian, 64-bit big-endian) and let the container carry the matching one; the format itself ships a single module.
 
@@ -184,7 +199,9 @@ A query byte not defined in the reader's minor is rejected. A module whose contr
 | leave auto-vectorization and register decisions to the consumer | Section 5 |
 | outline statement-level `@cfg` into function variants | Section 6 |
 | resolve profile, feature and layer predicates itself | not target data |
-| set the minimal specialization (`META.ptr_width`, `META.endian`) | Section 8 |
+| set the minimal specialization (`META.ptr_width` and the endian bits of `META.pof`) | Section 8 |
+| write no name anywhere in the module (module, entity, import, export, struct, predicate): ids are assigned, predicates are registry numbers | Section 6; determinism and IP protection |
+| scalarize strings and slices into a pointer and a length | Section 3 |
 | keep ABI details out of types and calls | Section 3 |
 | not embed a path, host name, time or CPU feature probe (`--mcpu=native` is forbidden under `--deterministic`, [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 10.2) | determinism |
 

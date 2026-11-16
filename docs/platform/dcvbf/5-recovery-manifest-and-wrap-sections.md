@@ -1,7 +1,7 @@
 # DCVBF: THE RECOVERY MANIFEST (`DCVM`), THE WRAPS (`DCVW`) AND THE EXTRA HASH
 
-- **NOTE**: This file defines the two cleartext recovery sections and the hash that the seal signs. All integers follow VBF: fixed fields little-endian, counts and lengths canonical `ULEB` ([`../vbf/3-container-header-and-section-table.md`](../vbf/3-container-header-and-section-table.md) Section 4). Sections are kinds 48 and 49 ([`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) Section 3). The cryptographic meaning of the fields is in [`7-recovery-encryption-and-key-wrapping.md`](7-recovery-encryption-and-key-wrapping.md).
-- **NOTE (status)**: DESIGN. A complete example with computed bytes is in [`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md).
+- **NOTE**: This file defines the two cleartext recovery sections and the hash that the seal signs, for DCVBF **2.0**. All integers follow VBF v2: fixed fields little-endian, counts and lengths canonical `ULEB` ([`../vbf/3-container-header-and-section-table.md`](../vbf/3-container-header-and-section-table.md) Section 4). Sections are kinds 48 and 49 ([`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) Section 3). The cryptographic meaning of the fields is in [`7-recovery-encryption-and-key-wrapping.md`](7-recovery-encryption-and-key-wrapping.md).
+- **NOTE (status)**: DESIGN. The example in [`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md) shows the recovery sections of a real module in the clear; no byte vector of `DCVM` or `DCVW` exists yet (the prototype does not build the encryption layer).
 
 ## Table of Contents
 
@@ -20,7 +20,7 @@
 
 | Section | Content | Cleartext | In `dcvbf_extra_hash` |
 | :--- | :--- | :-: | :-: |
-| `DCVM` (48) | version, policy, fidelity, identities, key commitments, the list of encrypted sections with nonce prefixes and plaintext hashes | yes | yes |
+| `DCVM` (48) | version (`dcv_major 2`), policy, fidelity, identities, key commitments, the list of encrypted sections (kinds 50 to 59 in 2.0) with inner compression method, nonce prefixes and plaintext hashes | yes | yes |
 | `DCVW` (49) | wrap records (recipients of the recovery key) | yes | **no** (re-wrappable) |
 
 `DCVM` is cleartext on purpose: tools list what a module offers, check the structure and bind the seal without any key. It reveals the **number**, **kinds** and **sizes** of the recovery sections and the plaintext hashes of their contents (see the leak analysis in [`14-threat-model-and-limits.md`](14-threat-model-and-limits.md) Section 4).
@@ -29,13 +29,13 @@
 
 | Offset | Size | Field | Rule |
 | --: | --: | :--- | :--- |
-| 0 | 2 | `dcv_major` | `1`; a reader refuses a higher major |
+| 0 | 2 | `dcv_major` | `2`; a reader refuses a higher major, and refuses `1` (no v1 module exists; DCVBF v2 requires VBF v2) |
 | 2 | 2 | `dcv_minor` | `0`; a reader accepts any minor of its major |
 | 4 | 2 | `suite_id` | `1` = suite 1 of [`../seal/2-cryptographic-design.md`](../seal/2-cryptographic-design.md) Section 1 (Ed25519, SHA-256, HKDF-SHA256, X25519, XChaCha20-Poly1305); unknown suite is refused for back-conversion |
 | 6 | 1 | `recovery_policy` | `0` not recoverable (sections shipped, never released), `1` recoverable only with a VC authorizing `source-recovery`; equals the seal manifest tag `0017` field when sealed |
 | 7 | 1 | `fidelity` | `0` semantic, `1` canonical, `2` byte_identical ([`4-round-trip-fidelity-levels.md`](4-round-trip-fidelity-levels.md)) |
 | 8 | 4 | `recovery_features` | bit set; Section 3 |
-| 12 | 2 | `flags` | zero in version 1 |
+| 12 | 2 | `flags` | zero in version 2.0 |
 | 14 | 1 | `seg_size_log2` | `12` to `24`, default `16`: AEAD segment size `2^seg_size_log2` |
 | 15 | 1 | `tiers_present` | bit 0 tier 1 sections exist, bit 1 tier 2 sections exist; other bits zero |
 | 16 | 16 | `rec_id` | random per emission; names this recovery set |
@@ -52,9 +52,9 @@ Entry:
 | --: | --: | :--- | :--- |
 | 0 | 2 | `kind` | 50 to 63; must exist in the section table with that kind |
 | 2 | 1 | `tier` | `1` or `2`; fixed per kind (Section 3) |
-| 3 | 1 | `inner_comp` | `0` none, `1` zstd (the plaintext that is encrypted is a zstd frame); needs feature bit `INNER_ZSTD` |
+| 3 | 1 | `inner_comp` | `0` none, `1` zstd (the plaintext that is encrypted is a zstd frame; needs `recovery_features` bit 0 `INNER_ZSTD`), **`2` VLZ** (the plaintext that is encrypted is a VLZ stream of the codec of [`../vbf/11-compression-and-size-analysis.md`](../vbf/11-compression-and-size-analysis.md); needs bit 3 `INNER_VLZ`); kinds 58 and 59 must use `inner_comp 2` |
 | 4 | var | `enc_len` | `ULEB`: number of plaintext bytes that are encrypted (after inner compression) |
-| next | var | `raw_len` | `ULEB`: bytes after inner decompression; equals `enc_len` when `inner_comp` is 0 |
+| next | var | `raw_len` | `ULEB`: bytes after inner decompression; equals `enc_len` when `inner_comp` is 0; for `inner_comp 2` equals the `raw_len` field of the VLZ stream header |
 | next | 16 | `nonce_prefix` | random per section; distinct for every section of the module |
 | next | 32 | `pt_sha256` | SHA-256 of the **raw** (decompressed) plaintext |
 
@@ -62,11 +62,13 @@ Entry:
 
 | Rule | Statement |
 | :--- | :--- |
-| tier of a kind | 50, 51, 52 are tier 1; 53, 54, 55, 56, 57 are tier 2 |
+| tier of a kind | 50, 51, 52 and 58 are tier 1; 53, 54, 55, 56, 57 and 59 are tier 2 |
 | stored size | the section's stored size equals `enc_len + 16 * segments`, `segments = max(1, ceil(enc_len / 2^seg_size_log2))`; the VBF table `stored_size` and `raw_size` are equal (outer compression 0) |
-| `recovery_features` bits | bit 0 `INNER_ZSTD` (some entry uses `inner_comp` 1), bit 1 `SHARE_WRAP` (a wrap record has kind 1), bit 2 `SERVICE_WRAP` (kind 2), bits 3 to 31 reserved zero; **these bits never prevent lowering**, only back-conversion ([`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) Section 5); a writer sets a bit for every capability used |
+| `recovery_features` bits | bit 0 `INNER_ZSTD` (some entry uses `inner_comp` 1), bit 1 `SHARE_WRAP` (a wrap record has kind 1), bit 2 `SERVICE_WRAP` (kind 2), **bit 3 `INNER_VLZ`** (some entry uses `inner_comp 2`; a writer sets it for every module with kinds 58 or 59), bits 4 to 31 reserved zero; **these bits never prevent lowering**, only back-conversion ([`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) Section 5); a writer sets a bit for every capability used |
+| text streams | `RTX1` (58) and `RTX2` (59) are entries like any other with `inner_comp 2`; `RTX2` requires `RTX1` in the same module (its VLZ `dict_id 2` primes the decoder with dictionary 1 followed by the `RTX1` plaintext); the `pt_sha256` of each is over the raw text (the decompressed bytes) |
 | `recovery_policy` 0 | `DCVW` may be empty and a conforming agent never releases the sections; the module is still a valid DCVBF module (an explicit "never recoverable by anyone" archive) |
-| `plain_core_hash` | verifier check 18 recomputes it from the core ([`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) Section 6) |
+| `plain_core_hash` | verifier check 18 recomputes it from the core ([`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) Section 6); it is the v2 core hash and therefore includes the import closure |
+| `section_count` | at most 13, a limit kept from version 1; version 2.0 defines ten encrypted kinds (50 to 59), so an entry list is at most 10 long in practice (kinds 60 to 63 are reserved) |
 | `tiers_present` | agrees with the entries; a tier 2 holder holds the master key and can derive tier 1 |
 | uniqueness | one entry per kind; `nonce_prefix` values pairwise different |
 | no host data | none of the fields holds a path, name or time |
@@ -117,7 +119,7 @@ dcvbf_extra_hash = SHA-256(extra_input)
 
 | Property | Statement |
 | :--- | :--- |
-| covers | the manifest, hence (through the commitments and the plaintext hashes) the identity of the recovery key and of every plaintext; and every encrypted section byte |
+| covers | the manifest, hence (through the commitments and the plaintext hashes) the identity of the recovery key and of every plaintext; and every encrypted section byte, including the text streams `RTX1` and `RTX2` (kinds 58 and 59 lie in the range 50 to 63, so no formula change is needed) |
 | excludes | `DCVW` and the container-level recovery-wrap records |
 | domain separation | the prefix `DCVxtra` differs from `VBFcore`, `VBFfull` and the leaf tag |
 | independence | a module without recovery sections has no extra hash; it is plain VBF |
@@ -130,7 +132,7 @@ dcvbf_extra_hash = SHA-256(extra_input)
 | sections of kinds 48 to 63 | at most 16 (all kinds) |
 | `section_count` in `DCVM` | at most 13 |
 | `DCVW` records | at most 1024 |
-| `enc_len` and `raw_len` of one section | at most `2^31 - 1`; ratio `raw_len / enc_len` at most 1024 |
+| `enc_len` and `raw_len` of one section | at most `2^31 - 1`; ratio `raw_len / enc_len` at most 1024 (`ERR_DCV_RESOURCE_LIMIT`) |
 | `seg_size_log2` | 12 to 24 |
 
 Every count is checked against the remaining bytes before allocation, as in VBF ([`../vbf/3-container-header-and-section-table.md`](../vbf/3-container-header-and-section-table.md) Section 4.2).

@@ -1,23 +1,27 @@
-# VBF POOLS, TYPE TABLE AND SYMBOL TABLES
+# VBF POOLS, TYPE TABLE, ENTITY AND IMPORT TABLES
 
-- **NOTE**: This file defines the content of the declaration sections: `META`, `NAMS` (the 6-bit name pool), `TYPS` (type table), `CNST` (constant pool), `DATA` (data blobs), `IMPT`, `EXPT`, `GLOB` and `FUNC`. Function bodies are in [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md); the operations in [`6-operation-set.md`](6-operation-set.md). Encodings are those of [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) Section 4. Status: **DESIGN**.
-- **NOTE (ids)**: every table is indexed by its position (0-based). An index into a table is a `ULEB` unless stated. Ids are dense and assigned by the canonical order of [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) Section 3.
-- **NOTE (validation)**: each rule below names the check of [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) that enforces it.
+- **NOTE**: This file defines the content of the declaration sections of VBF 2.0: `META`, `IMPI` (the import identity table), `TYPS` (type table), `CNST` (constant pool), `DATA` (data blobs), `ENTY` (the entity table), `EXPT` (export runs) and `GRPH` (state-machine and pipeline rows), and the **uid** that identifies every entity. Function bodies (`FLOW`) are in [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md); the operations in [`6-operation-set.md`](6-operation-set.md). Encodings are those of [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) Section 4. Status: **DESIGN**.
+- **NOTE (no names)**: plain VBF stores **no names**: there is no name pool (`NAMS` is removed), no module name, no export or import name, no struct or union name. Entities are identified by uids; names exist only in DCVBF, keyed by uid (Section 3).
+- **NOTE (ids)**: type, constant and blob ids are the position in their table (0-based) and are `ULEB`. An **entity id is a uid**: the position of the entity in the canonical enumeration of Section 7. Ids are **assigned** by the canonical order of [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) Section 3; the producer never chooses them.
+- **NOTE (validation)**: each rule below names the check of [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) that enforces it (check `names` of the first draft is replaced by check `ident`).
+- **NOTE (labels)**: ESTIMATE, MEASURED and COMPUTED have the meaning stated in [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md); normative source: `.dmp/.oth/round4/vbf-v2-format-contract.md` Sections 2 and 4.
 
 ## Table of Contents
 
 1. [Section Order and Dependencies](#1-section-order-and-dependencies)
 2. [META](#2-meta)
-3. [NAMS: The Name Pool (6-Bit Alphabet)](#3-nams-the-name-pool-6-bit-alphabet)
+3. [No Names in Plain VBF (the Validated Symbol Set)](#3-no-names-in-plain-vbf-the-validated-symbol-set)
 4. [TYPS: The Type Table](#4-typs-the-type-table)
 5. [CNST: The Constant Pool](#5-cnst-the-constant-pool)
 6. [DATA: Data Blobs](#6-data-data-blobs)
-7. [IMPT: Imports](#7-impt-imports)
-8. [EXPT: Exports](#8-expt-exports)
-9. [GLOB: Globals](#9-glob-globals)
-10. [FUNC: Function Declarations](#10-func-function-declarations)
-11. [Name Erasure Summary](#11-name-erasure-summary)
-12. [Cross-Links](#12-cross-links)
+7. [The uid, Entity Kinds and uid Assignment](#7-the-uid-entity-kinds-and-uid-assignment)
+8. [IMPI: The Import Identity Table](#8-impi-the-import-identity-table)
+9. [ENTY: The Entity Table](#9-enty-the-entity-table)
+10. [EXPT: Exports](#10-expt-exports)
+11. [GRPH: State-Machine and Pipeline Rows](#11-grph-state-machine-and-pipeline-rows)
+12. [Closed World, Linking and Plugins](#12-closed-world-linking-and-plugins)
+13. [Name Erasure Summary](#13-name-erasure-summary)
+14. [Cross-Links](#14-cross-links)
 
 ---
 
@@ -25,187 +29,86 @@
 
 ```text
 META
-NAMS            <- referenced by META, TYPS (struct names), IMPT, EXPT, TREQ
-TYPS            <- references NAMS, TYPS (earlier ids; forward ids only as pointee)
+IMPI            <- references nothing (identities are hashes or native namespace ids)
+TYPS            <- references TYPS (earlier ids; forward ids only as pointee)
 DATA            <- no references
 CNST            <- references TYPS, DATA, CNST (earlier)
-IMPT            <- references NAMS, TYPS
-GLOB            <- references TYPS, CNST
-FUNC            <- references TYPS
-EXPT            <- references NAMS, FUNC, GLOB
-TREQ            <- references NAMS, FUNC, GLOB
-BODY            <- references everything above
+ENTY            <- references IMPI (row count), TYPS, CNST
+EXPT            <- references ENTY (local uids)
+GRPH            <- references ENTY (function uids)
+TREQ            <- references ENTY (variant set uids), registry numbers
+FLOW            <- references everything above (entity uids, types, constants)
 ```
 
-A reference to a missing table (for example a type id when `TYPS` is absent) is a `decl` failure.
+A reference to a missing table (for example a type id when `TYPS` is absent) is a `decl` failure. Parsing order is the order of [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) Section 9.
 
 # 2. META
 
-One record, no count.
+One record, no count. **The module has no name.**
 
 | Order | Field | Encoding | Rule |
 | :-: | :--- | :--- | :--- |
-| 1 | `name` | `path` (Section 3.5, `head` at least 2) | module name path (for example `demo_sum` is `02 00`, `$std::io` is root plus `io`); required |
-| 2 | `ver_major` | `ULEB` | module version (semantic version of the library, not the VBF version) |
-| 3 | `ver_minor` | `ULEB` | |
-| 4 | `ver_patch` | `ULEB` | |
-| 5 | `profile` | `u8` | build profile the module was lowered from: `0` `$dev`, `1` `$release`, `2` `$bootstrap`, `3` `$baremetal` (the values of the CLI `--profile`, [`../../cli/vetra-cli-architecture-and-commands.md`](../../cli/vetra-cli-architecture-and-commands.md) Section 1.1) |
-| 6 | `opt` | `u8` | optimization level already applied: `0` to `3`, `4` size, `5` minimal size |
-| 7 | `ptr_width` | `ULEB` | `0` erased; otherwise the assumed pointer width in bits (32, 64, 128, 256) |
-| 8 | `endian` | `u8` | `0` little, `1` big, `2` not specialized (erased: target-resolved at lowering); the same numbering as the `endian` target query and the `target_endian` predicate, with `2` as the "not specialized" escape; values above 2 are rejected |
-| 9 | `entry` | `ULEB` | `0` none (`LIBRARY` flag set), otherwise function id plus one |
+| 1 | `ver_major`, `ver_minor`, `ver_patch` | three `ULEB` | module version (semantic version of the library, not the VBF version) |
+| 2 | `pof` | `u8` | bits 0 to 1 profile (`0` `$dev`, `1` `$release`, `2` `$bootstrap`, `3` `$baremetal`: the values of the CLI `--profile`, [`../../cli/vetra-cli-architecture-and-commands.md`](../../cli/vetra-cli-architecture-and-commands.md) Section 1.1); bits 2 to 4 optimization level already applied (`0` to `3`, `4` size, `5` minimal size; `0` means "no pass beyond the front end's constant folding"); bits 5 to 6 endian (`0` little, `1` big, `2` not specialized, erased); bit 7 zero |
+| 3 | `ptr_width` | `ULEB` | `0` erased; otherwise the assumed pointer width in bits (32, 64, 128, 256) |
+| 4 | `lang` | `ULEB` | source language level (`$lang`); `0` not declared (recorded, one byte) |
+| 5 | `entry` | `ULEB` | `0` none (`LIBRARY` flag set), otherwise the **uid** of the entry function plus one |
 
 Rules:
 
-1. `ptr_width` non-zero, or `endian` not equal to `2`, requires feature `SPEC` (and `SPEC` set requires at least one of them); the reason is a type or constant that cannot stay target-erased ([`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) Section 8). Lowering for a target that disagrees is refused with `ERR_COMP_UNSUPPORTED_TARGET`.
-2. `profile` fixes the meaning of arithmetic modes already resolved in the bodies (`$dev` modules use trapping forms where `$release` modules use wrapping forms); it is informational for tools and part of the core hash.
-3. `entry` names a function whose type has at most the entry parameters of the VRE launcher ([`../vre/2-launcher-command-line-and-environment.md`](../vre/2-launcher-command-line-and-environment.md) Section 7); the function must not be a variant set.
-4. There is **no producer string, no timestamp and no path**; two compilers that produce the same logical module produce the same bytes (Section 9 of [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md)).
+1. `ptr_width` non-zero, or endian not equal to `2`, requires feature `SPEC` (and `SPEC` set requires at least one of them); the reason is a type or constant that cannot stay target-erased ([`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) Section 8). Lowering for a target that disagrees is refused with `ERR_COMP_UNSUPPORTED_TARGET`. Endian values above 2 are rejected.
+2. The profile fixes the meaning of arithmetic modes already resolved in the bodies (`$dev` modules use trapping forms where `$release` modules use wrapping forms); it is informational for tools and part of the core hash.
+3. `entry` names a local function entity (kind `FUNC`, Section 7.2) whose type has at most the entry parameters of the VRE launcher ([`../vre/2-launcher-command-line-and-environment.md`](../vre/2-launcher-command-line-and-environment.md) Section 7); it must not be a variant set (`V7.07`). The `LIBRARY` flag equals "`entry` is 0" (`V7.08`).
+4. There is **no producer string, no timestamp, no path and no name**; two compilers that produce the same logical module produce the same bytes (Section 9 of [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md)).
 
-# 3. NAMS: The Name Pool (6-Bit Alphabet)
+Example (COMPUTED): `convert.vtra` has version 0.0.0, profile `$release`, opt 0, endian erased, pointer width erased, `lang` 0, entry none: `pof = 1 + (0 << 2) + (2 << 5) = 0x41`; the payload is `00 00 00 41 00 01 00` (7 bytes; the `01` is `lang`). `demo_sum` (opt 1, no `$lang`, library): `00 00 00 45 00 00 00`.
 
-**Owner requirement.** Every identifier stored in a VBF module (variable, constant, function, type, class, struct, enum, variant, field, module, label, import, export) is written in a **6-bit alphabet** instead of 8-bit ASCII. Non-identifier text (string literals, documentation strings, debug source text, file names) is **not** a name: string literals are data blobs (Section 6) and debug text lives in separate byte pools of the debug sections ([`8-debug-and-optional-sections.md`](8-debug-and-optional-sections.md) Section 2.3); neither is affected by this section.
+# 3. No Names in Plain VBF (the Validated Symbol Set)
 
-## 3.1 The alphabet
+**Decision.** The name pool `NAMS`, the debug name section `DBGN`, the module name in `META`, export and import names, struct and union names, target predicate names and vendor section names are **all removed** from VBF. A name is never stored in the core, never stored in a debug section and never used as a key. The source of truth for names is DCVBF: one name table keyed by uid, stored once, plus its text in the recovery text streams ([`../dcvbf/6-recovery-payload-sections.md`](../dcvbf/6-recovery-payload-sections.md)).
 
-Exactly 64 symbols, code `0` to `63`:
-
-| Codes | Symbols | Count |
-| :-: | :--- | :-: |
-| 0 | `NULL` (the delimiter) | 1 |
-| 1 to 26 | `a` to `z` | 26 |
-| 27 to 52 | `A` to `Z` | 26 |
-| 53 to 62 | `0` to `9` | 10 |
-| 63 | `_` (underscore) | 1 |
-
-As a string: `{NULL}abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_`. The code order of the alphabet is `NULL` < lowercase < uppercase < digits < underscore; it differs from ASCII order (where digits precede uppercase, uppercase precedes underscore, and underscore precedes lowercase) and **all ordering in VBF uses code order**.
-
-| Rule | Check |
+| Item that had a name in the first draft | Version 2 |
 | :--- | :--- |
-| a name consists of one or more symbols from codes 1 to 63 | `names` |
-| the first symbol of a name is not a digit (codes 53 to 62) | `names` |
-| a name has at most 255 symbols (the name of a monomorphized generic instance is the plain name plus a generic-argument hash suffix of letters, digits and underscores; the mangling rule is **PENDING CONVENTION (R8-VBF-17)**, exports of instances are named by it) | `names` |
-| there is no other character: `::`, `$`, `-`, `.`, `@`, Unicode, spaces are not in the alphabet | `names` |
+| module | no name; identity is `core_hash` plus the import closure |
+| exported function or global | an exported uid (Section 10); no name |
+| imported symbol | an ordinal in the imported module's export list (Section 8); no name |
+| struct, union | no name; `NOMINAL` bit when nominal identity must survive (Section 4.1) |
+| target predicate key and feature | a registry number ([`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) Section 6) |
+| vendor section | a `u32` vendor id (**PENDING CONVENTION (R14-VBF2-12)**) |
+| debug names of values, blocks, fields | DCVBF name table keyed by uid |
 
-A compiler that meets a source identifier outside the alphabet (a conforming program cannot, because the language is strict snake case, Section 3.7) fails the VBF emission with `ERR_COMP_IR_VERIFY_FAILED` (`E9221`) naming the identifier; a verifier given a module whose pool decodes to a non-conforming name rejects it with `ERR_INTERP_BYTECODE_VERIFY` (`E9467`), check `names`. No name is ever silently mapped, truncated or escaped.
+**The 6-bit alphabet is not a storage form.** The first draft packed identifiers into a 6-bit stream. Version 2 has no such stream. What remains is the **validated symbol set**, a rule of DCVBF only: a name is `[A-Za-z0-9_]+`, its first symbol is not a digit, it has at most 255 bytes, and it is stored as one byte per character (the codec's literal model learns the 63 used symbols; no bit packing). `NUL` terminates a string in the DCVBF text stream. The Vetra language follows strict snake case ([`naming-and-identifiers.md`](../../conventions/naming-and-identifiers.md): identifier grammar `[A-Za-z_][A-Za-z0-9_]*`, limit 255 symbols = `E0817`); type names are snake case and `SCREAMING_SNAKE_CASE` stays legal for constants; this set neither redefines nor enforces any casing. The rule, its checks and the DCVBF table are in [`../dcvbf/6-recovery-payload-sections.md`](../dcvbf/6-recovery-payload-sections.md) and [`../dcvbf/3-inventory-of-recovered-information.md`](../dcvbf/3-inventory-of-recovered-information.md).
 
-## 3.2 Pool layout and delimiters
+A producer that meets a source identifier outside the symbol set cannot emit DCVBF recovery text for it; plain VBF is not affected because it holds no identifier. The open mangling convention for monomorphized instance names (**R8-VBF-17**) and the casing categories (**R8-VBF-16**, tracked as R11-NAME-01 to R11-NAME-03) concern DCVBF names only and are recorded in [`23-implementation-status-and-pending-conventions.md`](23-implementation-status-and-pending-conventions.md).
 
-Payload: `count` (`ULEB`, the number of names), then **one bit stream** of 6-bit symbols:
-
-```text
-NULL name_0 NULL name_1 NULL ... NULL name_{n-1} NULL
-```
-
-A name is bracketed by `NULL` at its start and its end, and **consecutive names share the delimiter**: `n` names use `n + 1` delimiters. With `L` the total number of name symbols (sum of the name lengths), the stream has `S = L + n + 1` symbols. The stream is empty (and the whole section omitted) when `n = 0`.
-
-## 3.3 Bit packing
-
-| Property | Rule |
-| :--- | :--- |
-| order | **MSB-first**: symbol 0 occupies bits 7..2 of stream byte 0; symbol 1 occupies bits 1..0 of byte 0 and bits 7..4 of byte 1; four symbols fill three bytes exactly |
-| group | symbols `4k .. 4k+3` occupy bytes `3k .. 3k+2`: `byte0 = s0 << 2 \| s1 >> 4`, `byte1 = (s1 & 15) << 4 \| s2 >> 2`, `byte2 = (s2 & 3) << 6 \| s3` |
-| end of stream | padding zero bits up to the next **byte** boundary; the padding is the **minimum** (0, 2, 4 or 6 bits, equal to `(8 - (6 * S mod 8)) mod 8`); non-zero padding or more padding than the minimum is rejected |
-| stream length | `ceil(6 * S / 8)` bytes, i.e. `ceil(3 * S / 4)`; the section's `raw_size` must equal the `count` field's length plus this value |
-| deterministic | the packing is defined bit by bit and independent of host endianness |
-
-Padding zero bits are a (partial) `NULL` symbol, which is why the rule can be read as "pad with `NULL` symbols to the byte boundary, minimally"; the decoder never reads them as a name because it stops after `count` names.
-
-**Why MSB-first.** (1) Comparing two packed streams byte by byte (`memcmp`) orders names exactly as their symbol sequences are ordered, so a tool can sort, merge and binary-search packed names without unpacking; with LSB-first packing a symbol is split across bytes in reversed significance and byte comparison no longer agrees with symbol order. (2) It is the order of base64 and of every big-endian bit reader, so the table in Section 3.8 is the same on every host. (3) The decode shift table (Section 3.6) is regular: the same four-symbol, three-byte group repeats. LSB-first has a marginally cheaper extraction on little-endian machines with a 64-bit load; MSB-first needs a byte swap on those machines, which is one instruction per eight bytes and was judged cheaper than losing byte-order comparability.
-
-**Word alignment.** A 3-byte group (four symbols) is the natural "word"; a decoder that wants group-aligned input copies the stream into a buffer zero-extended to a multiple of 3 bytes. The format stores no group padding (it would cost up to 2 bytes per pool).
-
-## 3.4 Interning, dedup, ordering and references
-
-| Rule | Detail | Check |
-| :--- | :--- | :--- |
-| order | names are in **strictly increasing order of their symbol codes** (lexicographic; a name that is a proper prefix of another comes first because it ends in `NULL` = 0) | `names` |
-| uniqueness | follows from strict order; a duplicate is rejected | `names` |
-| interning | a name that no table of the module references is non-canonical and rejected in canonical check | `names` (canonical) |
-| reference | **by index**: name `i` is the `i`-th name of the sorted pool, referenced as a `ULEB` index; **offsets are never used** (a bit offset into a 6-bit stream is awkward and not byte-addressable) | `decl` |
-| index construction | a reader makes one pass over the stream to record the start of each name (an array of `n` bit offsets) | |
-| debug names | names that only the debug sections use are **not** in `NAMS`; they live in a pool of identical encoding inside `DBGN`, so stripping debug leaves the core hash unchanged | `names` |
-
-## 3.5 Qualified paths
-
-`::` is not in the alphabet and no qualified name is stored as one name. A **path** is a segment list:
-
-| Field | Encoding | Meaning |
-| :--- | :--- | :--- |
-| `head` | `ULEB` | `(nseg << 1) \| root` |
-| `segments` | `nseg` name indices (`ULEB`) | one name per `::` segment, outermost first |
-
-`root` is `1` when the path begins with the reserved standard namespace (`$std::io` is `root = 1`, segments `io`); the sigil `$` is not stored. `nseg` is at least 1, at most 64. A path position that is optional in a table uses `head = 0` for "none" and says so. The exact treatment of other sigil-prefixed special names (`$init`, `$drop`, `$call` hooks, `$main`) is **PENDING CONVENTION (R8-VBF-16)**: they never appear as stored names today because bodies and declarations are anonymous and the entry function is named by index in `META`.
-
-Example: the path `$std::io::print_line` has the root marker for `$std` and two stored segments, `io` and `print_line`, so `head = (2 << 1) | 1 = 5` followed by the two name indices. The path `demo_sum` has one segment and no root: `head = (1 << 1) | 0 = 2` followed by one index (`02 00` in the worked example).
-
-## 3.6 Fast encode and decode
-
-Encode: map each byte through a 256-entry table `code[ch]` (0 for any byte outside the alphabet, which the writer rejects first), then pack groups of four symbols into three bytes with the shifts of Section 3.3. Decode: for each 3-byte group compute `s0 = b0 >> 2`, `s1 = (b0 & 3) << 4 | b1 >> 4`, `s2 = (b1 & 15) << 2 | b2 >> 6`, `s3 = b2 & 63`, then map through a 64-entry table `ch[code]`.
-
-| Step | Table or operation | Cost |
-| :--- | :--- | :--- |
-| symbol to character | 64-byte lookup `ch[]` | one load per symbol |
-| character to symbol | 256-byte lookup `code[]` | one load per character |
-| group decode | 3 loads (or one 32-bit load plus byte swap), 4 shift-and-mask expressions | no branches |
-| SIMD | four symbols per 3 bytes maps to byte shuffles plus `and`/shift on 16- or 32-byte vectors (the same as base64 decoding with a 6-bit table in place of the base64 alphabet); the character lookup becomes a 64-entry table lookup (`pshufb`, `tbl`) or a range-compare sequence (`a`..`z`, `A`..`Z`, `0`..`9`, `_`) | design note, not a measurement |
-| validation | the delimiter positions are found by comparing symbols with zero (a vector compare); a first-symbol-digit test is one range compare per name start | |
-
-## 3.7 Strict snake case and the alphabet
-
-The Vetra language follows **strict snake case** for all code identifiers: lowercase letters, digits and underscores are the normal case; the uppercase range exists for constants (`SCREAMING_SNAKE_CASE`) and for spec-mandated names. The exact casing categories (which identifier kinds are lowercase, which are uppercase, whether type names are snake case) are defined by [`naming-and-identifiers.md`](../../conventions/naming-and-identifiers.md) (identifier grammar `[A-Za-z_][A-Za-z0-9_]*`, hard limit 255 symbols per name = `E0817`, casing table; type-name casing is PENDING R11-NAME-01); this set does **not** redefine them and does **not** enforce any casing: the verifier enforces only the alphabet and the first-symbol rule. The remaining open casing choices are **PENDING CONVENTION (R8-VBF-16, tracked as R11-NAME-01..03 in the conventions)** and are recorded in [`23-implementation-status-and-pending-conventions.md`](23-implementation-status-and-pending-conventions.md) (existing documents under `docs/conventions` still show `UpperCamelCase` type names such as `InterpError` and `TargetDescriptor`; both fit the alphabet).
-
-## 3.8 Size against 8-bit ASCII
-
-For `n` names of total length `L` symbols:
-
-| Encoding | Bytes | Note |
-| :--- | :--- | :--- |
-| 6-bit, NULL-delimited (this format) | `ceil(3 * (L + n + 1) / 4)` | exactly three quarters of the next row before the ceiling |
-| 8-bit ASCII, NULL-delimited | `L + n + 1` | same delimiter structure; the 6-bit form is **25% smaller** before the byte-boundary rounding |
-| 8-bit ASCII, one length byte per name (lengths below 128) | `L + n` | the usual layout |
-
-Saving against the NULL-delimited ASCII form: `(L + n + 1) - ceil(3 * (L + n + 1) / 4)` bytes, i.e. `floor((L + n + 1) / 4)`. Worked example (computed with `awk`): the module of [`18-worked-example.md`](18-worked-example.md) has two names, `demo_sum` (8 symbols) and `sum_to` (6 symbols): `n = 2`, `L = 14`, `S = 17`; 6-bit stream `ceil(51 / 4) = 13` bytes (102 bits, 2 padding bits); ASCII NULL-delimited 17 bytes; ASCII length-prefixed 16 bytes; saving against the delimited ASCII form 4 bytes (23.5%); against the length-prefixed form 3 bytes (18.8%). The more names share delimiters, the closer the saving gets to 25%.
-
-## 3.9 Test vectors
-
-Computed by hand and verified with `awk`. Symbols are codes of Section 3.1; the stream is padded to a byte boundary with zero bits.
-
-| Names (in pool order) | Symbols (including delimiters) | Packed bytes (hex) |
-| :--- | :--- | :--- |
-| `a` | 0, 1, 0 | `00 10 00` |
-| `a`, `b` | 0, 1, 0, 2, 0 | `00 10 02 00` |
-| `x` | 0, 24, 0 | `01 80 00` |
-| `abc`, `abd`, `z_9`, `Z` (not sorted: encoder test only) | 0, 1, 2, 3, 0, 1, 2, 4, 0, 26, 63, 62, 0, 52, 0 | `00 10 83 00 10 84 01 af fe 03 40 00` |
-| `main`, `MAX_LEN`, `x1` (not sorted: encoder test only) | 0, 39, 27, 50, 63, 38, 31, 40, 0, 13, 1, 9, 14, 0, 24, 54, 0 | `02 76 f2 fe 67 e8 00 d0 49 38 06 36 00` |
-| `demo_sum`, `sum_to` | 0, 4, 5, 13, 15, 63, 19, 21, 13, 0, 19, 21, 13, 63, 20, 15, 0 | `00 41 4d 3f f4 d5 34 04 d5 37 f5 0f 00` |
-
-Hand check of the first row: symbols `000000 000001 000000` are the 18 bits `000000000001000000`, padded with six zero bits to 24 bits: bytes `00000000 00010000 00000000` = `00 10 00`. Hand check of the second group of the last row: symbols 15, 63, 19, 21 are `001111 111111 010011 010101`; the 24 bits `00111111 11110100 11010101` are `3f f4 d5`. The two rows marked "not sorted" show the packing only; a pool in a module is always sorted (`main` sorts before `MAX_LEN` because lowercase codes precede uppercase codes).
-
-Invalid inputs for the verifier tests: a name starting with a digit (`9lives`), a name with a symbol outside the alphabet (`a-b`, `a::b`), a name of 256 symbols, a pool whose padding bits are not zero, a pool with one extra padding byte, two equal names, two names out of order, a pool whose last symbol is not `NULL`, a pool with fewer than `count` names.
+**Run-time type information.** The compilation engine derives the canonical `$typeid` hash from a type name ([`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 9.3). With no struct or union name in plain VBF, a program that keeps run-time type information carries that hash as ordinary constant data produced by the front end (an 8-byte constant in `CNST`); the mechanism is decided in [`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md) Section 7, and its engine-side consequence is **PENDING CONVENTION (R14-VBF2-17)**.
 
 # 4. TYPS: The Type Table
 
-Payload: `count` (`ULEB`), then `count` entries. An entry is a one-byte tag followed by tag-specific fields. Types are structurally unique (no two entries are equal).
+Payload: `count` (`ULEB`), then `count` entries. An entry is a one-byte tag followed by tag-specific fields. Types are structurally unique (no two entries are equal) except `NOMINAL` structs (Section 4.1).
 
 | Tag | Name | Fields | Meaning |
 | :-: | :--- | :--- | :--- |
 | `01` | `int` | `width` `ULEB` (1 to 16384) | integer of `width` bits; no signedness (operations carry it); width above 128 needs `WIDEINT`; `i1` is width 1 |
-| `02` | `float` | `kind` `u8`: `0` f16, `1` bf16, `2` f32, `3` f64, `4` f80, `5` f128 | IEEE binary formats (and bf16); `4`, `5` need `FLOATX` |
+| `02` | `float` | `kind` `u8`: `0` f16, `1` bf16, `2` f32, `3` f64, `4` f80, `5` f128 | IEEE binary formats (and bf16); `4`, `5` need `FLOATX`; values 6 and above are reserved (micro-floats and floats above 128 bits are lowered by the front end) |
 | `03` | `ptr` | `pointee` `ULEB` type id, `tier` `u8` (0 to 5) | pointer to `pointee` in `$vmem` tier `tier`; tiers 1 to 5 need `VMEM`; the width of a pointer is **not** stated |
 | `04` | `vec` | `elem` `ULEB`, `lanes` `ULEB` (at least 1) | fixed-length vector; `elem` is an integer or float type; needs `VECTOR` |
 | `05` | `svec` | `elem` `ULEB`, `min_lanes` `ULEB` (at least 1) | scalable vector: a multiple of `min_lanes` lanes chosen by the target; needs `SVEC` |
 | `06` | `array` | `elem` `ULEB`, `count` `ULEB` | array of `count` elements |
-| `07` | `struct` | `layout` `u8`, `align` `ULEB`, `name` optional `path`, `nfields` `ULEB`, `nfields` field type ids | record; see Section 4.1 |
+| `07` | `struct` | `layout` `u8`, `align` `ULEB`, `nfields` `ULEB`, `nfields` field type ids | record **without a name**; see Section 4.1 |
 | `08` | `handle` | `elem` `ULEB` | execution handle of a `$handle[T]`; needs `ASYNC` |
 | `09` | `void` | none | no value |
 | `0A` | `never` | none | type of a call that does not return |
 | `0B` | `fn` | `nparams` `ULEB`, `nparams` type ids, `ret` `ULEB` | function type; one result (`void` for none); aggregate results use a struct |
 | `0C` | `fnvar` | as `fn` | function type with trailing variadic arguments (C ABI only) |
-| `0D` | `union` | `align` `ULEB`, `name` optional `path`, `nfields` `ULEB`, field type ids | `@repr(C)` union: all fields at offset 0 |
-| `0E` | `intptr` | none | pointer-sized integer (target width); the type of `layout.size`, `layout.align`, `layout.offset`, `ptrtoint`, `gep.elem` indices |
+| `0D` | `union` | `align` `ULEB`, `nfields` `ULEB`, field type ids | `@repr(C)` union without a name: all fields at offset 0 |
+| `0E` | `intptr` | none | pointer-sized integer (target width); the type of `layout.size`, `layout.align`, `layout.offset`, `ptrtoint` and of `iconst.ptr`; `zext`, `sext` and `trunc` between `iN` and `intptr` are legal ([`6-operation-set.md`](6-operation-set.md)) |
 
-## 4.1 Struct layout (abstract)
+Changes against the first draft: `struct` loses its optional `name` path (`07 layout align nfields fields`), `union` loses its name (`0D align nfields fields`), bit 7 of the struct `layout` byte is `NOMINAL`, and float kinds above 5 are reserved.
+
+## 4.1 Struct layout (abstract) and nominal identity
+
+The low bits of `layout` select the layout rule; **bit 7 is `NOMINAL`**, so the byte is `layout` or `0x80 | layout`.
 
 | `layout` | Meaning | Source |
 | :-: | :--- | :--- |
@@ -213,8 +116,13 @@ Payload: `count` (`ULEB`), then `count` entries. An entry is a one-byte tag foll
 | 1 | `@repr(C)`: declaration order, C padding rules of the active ABI | conventions |
 | 2 | `@repr(packed)`: alignment capped at 1 | conventions |
 | 3 | `@repr(transparent)`: exactly one field; size, alignment, ABI of the field | conventions (newtype layout, [`../../conventions/datatypes,buffers,registers-and-containers.md`](../../conventions/datatypes,buffers,registers-and-containers.md)) |
+| bit 7 | `NOMINAL` | the entry is never merged with a structurally equal entry; equality of `NOMINAL` types is by id; default off |
 
-`align` is the explicit `@align(N)` value (`0` means natural alignment, otherwise a power of two). `name` is a `path` whose `head` is `0` for an anonymous struct; names are written only when the program keeps run-time type information (`$rtti` not false), because the canonical `$typeid` hash is derived from the name ([`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 9.3). No offset, size or padding is stored anywhere ([`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) Section 4).
+`align` is the explicit `@align(N)` value (`0` means natural alignment, otherwise a power of two). No offset, size or padding is stored anywhere ([`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) Section 4).
+
+**Merge rule.** Structural uniqueness merges nominally distinct types with equal structure (for example the two `convert.vtra` structs `CStrtol` and `CStrtoul`, or `LDivT` and `LLDivT`); the nominal identity is a DCVBF fact (type nodes of `RAST`). A producer that needs distinct types sets `NOMINAL`. Cost if used for the five nominal structs of `convert.vtra`: six more type entries, about 40 bytes (ESTIMATE; the first draft measured 66 bytes with names kept).
+
+**`i1` in memory.** A value of type `i1` occupies one byte in memory: a store writes `0` or `1`, a load yields `byte != 0`.
 
 ## 4.2 Type table rules
 
@@ -224,17 +132,21 @@ Payload: `count` (`ULEB`), then `count` entries. An entry is a one-byte tag foll
 | a struct, union or array that contains itself **by value** (directly or through other by-value fields) is rejected | `types` |
 | `ptr` tier is 0 to 5; no seventh tier exists ([`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 3.5) | `types` |
 | `int` width 1 to 16384; `vec` and `svec` element is an `int` or `float` type; `fn` parameters are not `void` or `never` | `types` |
+| `float` kind is 0 to 5 | `types` |
 | `fn` result may be `void` or `never`; a `never`-returning function must never reach `ret` (see [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md)) | `types`, `cfg` |
 | a type used but whose feature bit is not declared is rejected | `features` |
 | nesting depth at most 64 | `types` |
-| entries are pairwise distinct (canonical) | `types` (canonical) |
+| entries are pairwise distinct, `NOMINAL` structs excepted (canonical) | `types` (canonical) |
+| entries follow the post-order of [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) Section 3.2 (canonical) | `types` (canonical) |
 | tier aliases (`$tier1_hbm`, ...) never appear; they were resolved to `tier0`..`tier5` before VIR construction | n/a (compiler) |
 
 Enumerations, `Option`, `Result`, closures and state-machine states have no type tag: the front end has lowered them to integers, structs and pointers before MIR (`$stmac` states are individual `$struct` types by the state-struct invariant, [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 3.3).
 
+Size (MEASURED by the prototype toolchain): the `convert.vtra` type table has 23 entries and 112 bytes in version 2 (116 bytes in the first draft, which stored struct names).
+
 # 5. CNST: The Constant Pool
 
-The pool holds constants that are **not** cheap to repeat inline: aggregates and data addresses. Scalar integer and float constants used by instructions are written inline (`iconst`, `fconst`, [`6-operation-set.md`](6-operation-set.md) Section 3). Payload: `count` then entries; an entry is a kind byte plus fields.
+The pool holds constants that are **not** cheap to repeat inline: aggregates and data addresses. Scalar integer and float constants used by instructions are written inline (`iconst`, `iconst.8` to `iconst.64`, `iconst.ptr`, `fconst`, [`6-operation-set.md`](6-operation-set.md) Section 3). The pool is unchanged by version 2. Payload: `count` then entries; an entry is a kind byte plus fields.
 
 | Kind | Name | Fields | Meaning |
 | :-: | :--- | :--- | :--- |
@@ -257,7 +169,7 @@ Floating-point NaN payloads are preserved bit for bit; a back end that cannot pr
 
 # 6. DATA: Data Blobs
 
-Payload: `count` then entries:
+Unchanged by version 2. Payload: `count` then entries:
 
 | Field | Encoding | Meaning |
 | :--- | :--- | :--- |
@@ -270,105 +182,211 @@ Payload: `count` then entries:
 | :--- | :--- |
 | a `TEXT` blob is valid UTF-8 and contains no NUL byte | `data` |
 | blobs are pairwise distinct (canonical: duplicates are merged) | `data` (canonical) |
-| a blob is **opaque bytes**: a multi-byte value stored in a blob is read in the byte order of the target, so a writer that reads a blob with a multi-byte load must set `META.endian` (feature `SPEC`); a verifier cannot detect this misuse | **PENDING CONVENTION (R8-VBF-08)**: typed tables should be expressed as aggregate constants (Section 5); a typed-blob form is not defined |
+| a blob is **opaque bytes**: a multi-byte value stored in a blob is read in the byte order of the target, so a writer that reads a blob with a multi-byte load must set the `META` endian (feature `SPEC`); a verifier cannot detect this misuse | **PENDING CONVENTION (R8-VBF-08)**: typed tables should be expressed as aggregate constants (Section 5); a typed-blob form is not defined |
 
-Mutable initialized data is a global (Section 9) whose initializer is a constant; a blob is always read-only.
+Mutable initialized data is a global (Section 9) whose initializer is a constant; a blob is always read-only. String literal contents are program data and stay in blobs.
 
-# 7. IMPT: Imports
+# 7. The uid, Entity Kinds and uid Assignment
 
-Payload: `count` then entries:
+## 7.1 The uid: 32 bits, with 64 bits only on overflow
 
-| Field | Encoding | Meaning |
+| Item | Rule |
+| :--- | :--- |
+| definition | a **uid** is the position of a thing in the canonical enumeration of Section 7.3; it is a counter value, so two things never share a uid inside one link closure |
+| width | 32 bits normally. The logical uid is `upper:lower` (two `u32`); the **upper 32 bits are present only when the enumeration exceeds `2^32 - 1` things**; the upper part is **not** a scope or module id |
+| encoding | wherever a uid is stored it is a canonical `ULEB` of the 64-bit value `(upper << 32) \| lower`; a uid below `2^32` is at most 5 bytes and has no upper part, a uid from `2^32` on carries the upper part automatically in the higher `ULEB` groups (at most 10 bytes). Deltas of sparse tables (`uid_delta`) are `ULEB` as well, so a delta is small in either case |
+| declaration | required feature `UID64` is set **iff** the total enumeration count of Section 7.2 (computed from the decoded core) is at least `2^32`; a 32-bit reader refuses such a module before parsing; a module without `UID64` whose `ULEB` uid exceeds `0xFFFFFFFF` is rejected |
+| in plain VBF | plain VBF stores uids only for entities (call, address, export, entry, variant set, graph rows); entity counts are at most `2^22`, so `UID64` can only be needed by DCVBF name keys for modules with more than `2^32` enumerated things (the values and blocks of all functions) |
+
+## 7.2 The entity kind (VBF-owned, 4 bits)
+
+The first design asked for a construct id per row. **Plain VBF has no 16-bit construct code**: each entity row carries a 4-bit **entity kind** from a small VBF-owned space; the 16-bit source construct codes (the construct registry, Appendix A and Part III of `vetra-types-and-constructs.md`) are used by DCVBF only (the node kinds of `RAST`).
+
+| Argument | Evidence |
+| :--- | :--- |
+| VBF is a lowered IR | many source constructs lower to one IR entity: `$fn`, methods, lambdas, closures and `$stmac` state handlers all become a function; `$const`, `$static`, `$rodata` become a global or a constant; `$struct`, `$enum`, `$class` become `TYPS` entries; the source construct is not recoverable from the core, which is the intellectual-property goal of the lowered-IR choice |
+| size | a 16-bit code costs 2 bytes per row; the entity kind plus the `KEEP` and `EXT` flags cost no extra byte (one byte `b0` carries all three): 22 rows save 44 bytes (ESTIMATE) |
+| stability | the construct code space is a target inventory that grows; an IR table must not change with it |
+
+Entity kinds (`b0 & 0x0F`):
+
+| Value | Name | Local | Meaning |
+| :-: | :--- | :-: | :--- |
+| 0 | `FUNC` | yes | a function with a body in `FLOW` |
+| 1 | `GLOBAL` | yes | a global variable |
+| 2 | `VARSET` | yes | a variant set (function or global; `TREQ` lists the alternatives) |
+| 3 to 7 | reserved local | | refused (**PENDING CONVENTION (R14-VBF2-16)**) |
+| 8 | `IMP_FUNC` | no (import) | imported function |
+| 9 | `IMP_DATA` | no | imported data object |
+| 10 | `IMP_NATIVE` | no | imported native service |
+| 11 to 15 | reserved import | | refused |
+
+The DCVBF **uid space** (used only to key DCVBF tables) enumerates, in this order and in contiguous ranges: entities `[0, E)` (imports first); types `[E, E + T)` (uid = `E` plus the type id); struct and union fields `[E + T, E + T + F)` in `TYPS` order; then, for each function entity in uid order, its values (`nvals` of them, value number = position) followed by its blocks (`nblocks` of them); then residue and source-only items. `nvals` and `nblocks` come from the decoded `FLOW`, so the enumeration is reproducible from the core alone ([`../dcvbf/6-recovery-payload-sections.md`](../dcvbf/6-recovery-payload-sections.md)).
+
+## 7.3 How uids are assigned (canonical traversal)
+
+The writer decides the set of live entities, then numbers them in this order. The result depends only on the logical module and on its import set, never on the order in which the compiler created things.
+
+| Step | Rule |
+| :-: | :--- |
+| 1 | **imports first**: modules in `IMPI` order (sorted, Section 8); inside a module the used entities in ascending ordinal; the imported entity rows are the uids `0 .. I-1` |
+| 2 | **roots**: the local entities that are roots (the entry function if `META.entry` is not 0, every exported entity, every entity with the `KEEP` flag) take the next `\|R\|` uids, `I .. I+\|R\|-1`, in the producer's root order (the source declaration order of the exports and the entry; this order is a producer choice that is part of the module, like instruction order in [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) Section 5; the canonical check validates **membership** of the root block, not the order inside it: **PENDING CONVENTION (R14-VBF2-01)**) |
+| 3 | **discovery**: scan the function entities in ascending uid order; each body in layout order, instruction by instruction, operands left to right; every local entity reference not yet numbered (`call`, `tailcall`, `invoke`, `faddr`, `gaddr`, `async.spawn`, `routine.spawn`, and for a variant set each alternative in listed order at the moment the set is numbered) takes the next uid. Global rows are discovered the same way; they have no body to scan |
+| 4 | an entity that is neither imported, nor a root, nor discovered is **dead** and is not present |
+| 5 | types, constants and data blobs follow the post-order of [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) Section 3 |
+
+Reproducibility test: run the traversal on the decoded module; the numbering must equal the stored order (checks `V4.07` and `V7.09`). Example (MEASURED by the prototype toolchain; the export set follows **PENDING CONVENTION (R14-VBF2-18)**, [`18-worked-example.md`](18-worked-example.md) Section 8.2): in `convert.vtra` the 19 exports (`c_strtoll` ... `c_ldiv`, in source order) are uids `0 .. 18`; no import row exists (the `status` dependency is a dependency-only entry with no rows); the helpers are discovered: `clib_strto_scan` 19, `clib_tdiv` 20, `clib_digit_value` 21. Function ids are no longer alphabetical because no name exists to sort by.
+
+# 8. IMPI: The Import Identity Table
+
+`IMPI` (kind 2) records **which modules the uids were assigned against** and **which exports of each are used**, so a loader can reproduce the assignment and the verifier can detect a changed import.
+
+| Part | Encoding | Rule |
 | :--- | :--- | :--- |
-| `kind` | `u8` | `0` function, `1` data object, `2` native service |
-| `flags` | `u8` | bit 0 `PINNED` (a core hash follows), bit 1 `WEAK`, bit 2 `ABI_C` (C calling convention, `$extern: "C"`), bits 3 to 7 zero |
-| `module` | `path` | module that defines the symbol (for example `$std::io`); for `native` the logical namespace of the host table |
-| `name` | `path` | symbol name (a path, so a method of a type is `type::method`) |
-| `type` | `ULEB` type id | `fn` or `fnvar` for kinds 0 and 2; the value type for kind 1 |
-| `cap` | `u8` | present only for `kind` 2: capability class |
-| `pin` | `bytes(32)` | present only with `PINNED`: required `core_hash` of the providing module |
+| `nmod` | `ULEB` | number of entries; at most `2^16` |
+| entries | `nmod` entries | sorted by `(NATIVE, identity)` ascending, `identity` compared as bytes (memcmp); unique |
+
+Entry:
+
+| Field | Encoding | Rule |
+| :--- | :--- | :--- |
+| `mflags` | `u8` | bit 0 `NATIVE` (a host native table, not a module); bit 1 `DEP_ONLY` (compile-time dependency only: constants or types were folded; `nused` is 0 and no entity row exists); bits 2 to 7 zero |
+| `identity` | `bytes(32)` or `bytes(4)` | for a module: **the imported module's `core_hash`**; for `NATIVE`: a `u32` little-endian native namespace id (registry **PENDING CONVENTION (R14-VBF2-09)**) |
+| `nused` | `ULEB` | number of used entities; zero only with `DEP_ONLY` |
+| `used` | `nused` `ULEB` | ascending: the first is the ordinal, each next is `ordinal - previous - 1` |
+
+**Ordinal.** For a module, the ordinal of an exported entity is its index in the imported module's own export list, taken in ascending uid (the expanded runs of its `EXPT`). Only exported entities can be imported. For a `NATIVE` entry the ordinal is the native service id.
+
+**Assignment reproduced by the loader.** The loader walks `IMPI` in order; for entry `j` with `used = [o_0, o_1, ...]` it resolves `identity` to the imported module (by `core_hash`, in the VRE module store), looks up the exported uid of each `o_k`, and gives the importing module's import row `base_j + k` (`base_j` is the sum of `nused` of the earlier entries) that entity. It then checks that the kind and the structural type of the row equal the imported entity's declared kind and type (`V4.05`). A missing module is `ERR_COMP_LINK_UNDEFINED_SYMBOL`; a module with a different `core_hash` is a different module, so a rebuilt dependency makes the importer's identity stale (Section 12).
+
+**Dead-import elimination rule (canonical).**
+
+1. An `IMPI` entry exists if and only if at least one of its entities is referenced by the code (a `call`, `faddr`, `gaddr` or a `TREQ` alternative) or it is `DEP_ONLY`.
+2. Every used ordinal is referenced at least once.
+3. Used ordinals are ordered by ordinal, not by first use (so adding a use elsewhere never renumbers the others).
+4. An imported entity is never re-exported.
+
+**Compile-time dependencies.** A module whose constants or struct types were folded from a source module records that module as a `DEP_ONLY` entry. The cost for `convert.vtra` is 35 bytes (MEASURED by the prototype toolchain: `nmod` 1, `mflags` 1, identity 32, `nused` 1). The identity is a placeholder until the imported source (`status.vtra`) has its own version 2 module: **PENDING CONVENTION (R14-VBF2-04)**; the encoder prints the stand-in it used and flags it.
+
+Encoding examples (COMPUTED by hand): one dependency-only module with identity `H` (32 bytes) is `01 02 H 00` (`nmod 1`, `mflags 0x02`, `H`, `nused 0`) = 35 bytes. One module with identity `H` and used ordinals 0, 1, 5 is `01 00 H 03 00 00 03` (`nmod 1`, `mflags 0`, `H`, `nused 3`, ordinal 0, delta 0 for 1, delta `5 - 1 - 1 = 3` for 5).
+
+| Rule | Check |
+| :--- | :--- |
+| `IMPI` sorted and unique | `ident` (`V4.01`) |
+| `nused` zero only with `DEP_ONLY` | `ident` (`V4.02`) |
+| used ordinals ascending, delta well formed | `ident` (`V4.03`) |
+| `NATIVE` entries use 4-byte identities | `ident` (`V4.04`) |
+| resolved imported entities agree with the row kind and type (needs the imported module; skippable offline) | `ident` (`V4.05`) |
+| every used import is referenced and no unused one is present | `ident` (`V4.06`) |
+| the uid numbering equals the canonical traversal of Section 7.3 | `ident` (`V4.07`) |
+
+# 9. ENTY: The Entity Table
+
+| Part | Encoding |
+| :--- | :--- |
+| `count` | `ULEB`: rows `E = I + L` (imports plus locals); the import rows must equal `sum(nused of IMPI)` |
+| rows | `count` rows in uid order; **the uid is the row index and is not stored** |
+
+Row:
+
+| Field | Encoding | Rule |
+| :--- | :--- | :--- |
+| `b0` | `u8` | bits 0 to 3 entity kind (Section 7.2); bit 4 `KEEP` (a root that is not exported and keeps the entity alive without entering the interface hash); bit 5 `EXT` (an `ext` word follows the type); bits 6 and 7 zero |
+| `type` | `ULEB` | `TYPS` id: a `fn` type for functions, imported functions and natives; the value type for globals and imported data |
+| `cap` | `u8` | present only for `IMP_NATIVE`: the capability class (below) |
+| `ext` | `ULEB` | present if and only if `EXT`; Section 9.1 |
+| global extras | | present only for `GLOBAL` rows whose `ext` has `HAS_ALIGN` and/or `HAS_INIT`: `align` `ULEB` first (`0` natural, otherwise a power of two), then `init` `ULEB` (a `CNST` index) |
+
+Rows `0 .. I-1` must have entity kind 8 to 10; rows `I ..` kind 0 to 2. The local `FUNC` rows, in uid order, are exactly the bodies of `FLOW`, in that order.
 
 Capability classes use the numbers of the VVM class table ([`../vvm/8-native-interface-and-system-call-bridge.md`](../vvm/8-native-interface-and-system-call-bridge.md) Section 4.1): `1` files, `2` memory, `3` exit; the design classes (network, process, foreign, environment) get numbers when **R6-VVM-07** assigns them: **PENDING CONVENTION (R8-VBF-09)**.
 
-| Rule | Check |
+## 9.1 The `ext` word
+
+| Entity kind | Bits |
 | :--- | :--- |
-| entries sorted by `(module path, name path)` with the order of Section 8, unique pairs | `decl` |
-| `type` is a `fn`/`fnvar` for kinds 0 and 2; `ABI_C` only with function or native kinds; `fnvar` only with `ABI_C` | `decl` |
-| a native's capability class is a defined class; the session must grant it (`native` check) | `native` |
+| `FUNC`, `IMP_FUNC`, `IMP_NATIVE` | 0 `WEAK`, 1 `ABI_C` (C calling convention, `$extern: "C"`), 2 `COLD`, 3 `NORETURN`, 4 `PURE`, 5 `INLINE_ALWAYS`, 6 `INLINE_NEVER`, 7 `KERNEL` (reserved, **PENDING CONVENTION (R8-VBF-10)**, tracked as R14-VBF2-13) |
+| `GLOBAL`, `IMP_DATA` | 0 `MUTABLE`, 1 `THREAD_LOCAL`, 2 `WEAK`, 3 `READONLY`, 4 `ZEROINIT`, 5 `HAS_ALIGN`, 6 `HAS_INIT` |
+| `VARSET` | none (`ext` must be absent) |
 
-An **import index** is the position in this table. An imported symbol is bound at lowering or link time ([`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md) Section 4). System services are reached only through function imports of the standard library and native imports; there is no system-call instruction ([`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) Section 7).
-
-# 8. EXPT: Exports
-
-Payload: `count` then entries:
-
-| Field | Encoding | Meaning |
-| :--- | :--- | :--- |
-| `name` | `path` | exported symbol name |
-| `kind` | `u8` | `0` function, `1` global |
-| `index` | `ULEB` | function id or global id |
+The `VARIANT_SET` flag of the first draft is replaced by entity kind 2. The `PINNED` import flag is gone: every import is pinned by the `core_hash` identity of its `IMPI` entry.
 
 | Rule | Check |
 | :--- | :--- |
-| entries sorted by the path as a **list of name indices compared lexicographically** (equivalently by symbol codes segment by segment), paths unique; a `root` path sorts before a non-root path | `decl` |
-| `index` in range for its kind | `decl` |
-| the exported entity is not a function that is only a variant alternative; exporting the variant set id is allowed | `decl` |
-
-An exported symbol's *interface* is its name plus the canonical structure of its type; the module's `interface_hash` is computed from exactly these ([`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) Section 5).
-
-# 9. GLOB: Globals
-
-Payload: `count` then entries:
-
-| Field | Encoding | Meaning |
-| :--- | :--- | :--- |
-| `type` | `ULEB` | value type (not `void`, `never`, `fn`) |
-| `flags` | `ULEB` | bit 0 `MUTABLE`, bit 1 `THREAD_LOCAL`, bit 2 `WEAK`, bit 3 `READONLY`, bit 4 `ZEROINIT`, bit 5 `VARIANT_SET` |
-| `align` | `ULEB` | `0` natural, otherwise a power of two |
-| `init` | `ULEB` | `0` none, otherwise constant index plus one |
-
-| Rule | Check |
-| :--- | :--- |
-| `MUTABLE` and `READONLY` are exclusive; `ZEROINIT` requires `init` 0; a non-`ZEROINIT` global without `init` and not `MUTABLE` is rejected | `decl` |
+| counts equal `sum(nused)` plus the local rows | `decl` (`V7.01`) |
+| import rows have kind 8 to 10, local rows 0 to 2 | `decl` (`V7.02`) |
+| `EXT` is set if and only if `ext` is not 0; the `ext` bits are legal for the kind | `decl` (`V7.03`) |
+| `KEEP` only on a local row that is not exported and not the entry (an exported entity needs no `KEEP`) | `decl` (`V7.04`) |
+| `type` is a `fn` type for function, import-function and native rows (`fnvar` only with `ABI_C`); a global's type is not `void`, `never` or `fn` | `decl` |
+| `MUTABLE` and `READONLY` are exclusive; `ZEROINIT` requires no `init`; a non-`ZEROINIT` global without `init` and not `MUTABLE` is rejected | `decl` |
 | the initializer constant's type equals the global's type | `consts` |
-| `VARIANT_SET` entries have no `init` and appear in `TREQ` ([`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) Section 6) | `decl` |
-
-A global is addressed with `gaddr`. Run-time initialization code is ordinary functions called by the entry function (the module initializer convention is **R6-VVM-12**, [`../vvm/14-versioning-and-compatibility.md`](../vvm/14-versioning-and-compatibility.md) Section 9).
-
-# 10. FUNC: Function Declarations
-
-Payload: `count` then entries:
-
-| Field | Encoding | Meaning |
-| :--- | :--- | :--- |
-| `type` | `ULEB` | a `fn` type |
-| `flags` | `ULEB` | bit 0 `WEAK`, 1 `ABI_C`, 2 `COLD`, 3 `NORETURN`, 4 `PURE`, 5 `INLINE_ALWAYS`, 6 `INLINE_NEVER`, 7 `KERNEL` (reserved, **PENDING CONVENTION (R8-VBF-10)**), 8 `VARIANT_SET` |
-
-There is no name: a function's external name is its `EXPT` entry; its debug name is in `DBGN`. A `VARIANT_SET` entry has no body; every other entry has exactly one body, in `BODY` order.
-
-| Rule | Check |
-| :--- | :--- |
-| `type` is a `fn` type (`fnvar` only with `ABI_C`) | `decl` |
 | `NORETURN` requires the result type to be `never` or the body to end without `ret` (checked by `cfg`) | `decl` |
 | `INLINE_ALWAYS` and `INLINE_NEVER` are exclusive | `decl` |
-| `PURE` functions contain no store, atomic, call to a non-`PURE` function, `async.*` or `vmem.*` operation | `effects` |
-| number of bodies in `BODY` equals the number of entries without `VARIANT_SET` | `decl` |
+| `PURE` functions contain no store, atomic, call to a non-`PURE` function, `async.*`, `vmem.*`, `bounds` or `trap.if` operation | `effects` |
+| a native's capability class is a defined class; the session must grant it | `native` |
+| local `FUNC` count equals the number of bodies in `FLOW` | `decl` (`V7.09`) |
 
-Attribute spellings in the compilation engine (`@pure`, `@used`, `@hot`, `@no_mono`) are themselves **PENDING CONVENTION (R2-B4-17)**; VBF stores the semantic effect (`PURE`, `COLD`), never the source attribute.
+A global is addressed with `gaddr`; an entity of any kind is addressed by its uid. Run-time initialization code is ordinary functions called by the entry function (the module initializer convention is **R6-VVM-12**, [`../vvm/14-versioning-and-compatibility.md`](../vvm/14-versioning-and-compatibility.md) Section 9). Attribute spellings in the compilation engine (`@pure`, `@used`, `@hot`, `@no_mono`) are themselves **PENDING CONVENTION (R2-B4-17)**; VBF stores the semantic effect (`PURE`, `COLD`), never the source attribute.
 
-# 11. Name Erasure Summary
+Row examples (COMPUTED): a plain exported function of type 1: `00 01`. A function with `PURE` of type 3: `20 03 10` (`b0 = 0x20`, type 3, `ext = 0x10`). A global of type 2, mutable, with alignment 8 and initial constant 5: `21 02 61 08 05` (`ext = MUTABLE + HAS_ALIGN + HAS_INIT = 1 + 32 + 64 = 0x61`). An imported function of type 4: `08 04`. A `KEEP` helper function of type 1: `10 01`. The `demo_sum` table is `01 00 01` (one row, a function of type 1). The `convert.vtra` table is 22 rows of 2 bytes plus the count, 45 bytes (ESTIMATE: 19 exported rows, 3 helper rows, none `KEEP`, none `EXT`).
 
-| Entity | Name kept in the core? | Where kept otherwise |
+# 10. EXPT: Exports
+
+Exports are a **sorted list of local uids stored as runs**. They carry **no name**.
+
+| Part | Encoding |
+| :--- | :--- |
+| `nruns` | `ULEB` |
+| runs | each `gap` `ULEB`, `len` `ULEB` (at least 1) |
+
+The exported uids are the union of the runs, in ascending order. The first run's `gap` counts from `I` (the first local uid); every next `gap` counts from the end of the previous run, so `gap >= 1` for every run after the first: runs are **maximal** (canonical). Every exported uid is a local `FUNC`, `GLOBAL` or `VARSET`; an exported entity is not a function that is only a variant alternative (exporting the variant set uid is allowed). `META.entry` is a uid plus one or 0.
+
+| Rule | Check |
+| :--- | :--- |
+| runs ascending, maximal, local and in range | `decl` (`V7.06`) |
+| roots are exactly the first `\|R\|` local uids: the entry, the exported uids and the `KEEP` rows | `decl` (`V7.05`) |
+| non-maximal runs (canonical) | `decl` (canonical, `V2-05`) |
+
+An exported entity's *interface* is its uid kind plus the canonical structure of its type; the module's `interface_hash` is computed from exactly these ([`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) Section 5). Examples (COMPUTED): `convert.vtra` exports 19 entities at uids `0 .. 18` with `I = 0`: `01 00 13` (3 bytes, against 89 bytes with names in the first draft). `demo_sum`: `01 00 01`.
+
+# 11. GRPH: State-Machine and Pipeline Rows
+
+Only state-machine and pipeline rows carry explicit previous and next links; instructions in `FLOW` never carry links. `GRPH` (kind 8, feature `GRAPH`) holds them.
+
+| Part | Encoding |
+| :--- | :--- |
+| `ngraphs` | `ULEB`; the graph index is the position |
+| graph | `gkind` `u8` (`0` state machine, `1` pipeline), `nnodes` `ULEB`, then `nnodes` nodes |
+| node | `fn` `ULEB` (uid of the local `FUNC` that implements the state or stage), `prev` `ULEB` (node index plus one, 0 none), `next` `ULEB` (node index plus one, 0 none), `nedges` `ULEB`, then `nedges` edges |
+| edge | `event` `ULEB`, `target` `ULEB` (node index) |
+
+Rules (`V7.10`): `prev` and `next` agree (`next` of node `a` is `b` implies `prev` of `b` is `a`); a pipeline has `nedges` 0 for every node and exactly one chain; a state machine's edges are sorted by `event` ascending and events are unique per node; every `fn` is a local `FUNC`. `stmac.step` has the template `u v v` (graph index, state pointer, event); this closes **R8-VBF-13** for `stmac.step` only, the rest of that item stays open as **PENDING CONVENTION (R14-VBF2-14)**. Graph rows are sorted arrays (dense by graph index, nodes dense, edges sorted by event).
+
+# 12. Closed World, Linking and Plugins
+
+| Topic | Rule |
+| :--- | :--- |
+| ids are closure-relative | uids are meaningful only inside the module and the imports named by its `IMPI`; a different import (another core hash) is a different closure |
+| rebuild on change | a rebuilt dependency has a new `core_hash`; the importer's `IMPI` is then stale and the importer must be rebuilt (`ERR_COMP_LINK_UNDEFINED_SYMBOL` at load); this is the same lock-hash binding as [`../vre/3-module-discovery-resolution-and-versioning.md`](../vre/3-module-discovery-resolution-and-versioning.md) and [`../seal/6-verification-pipeline-and-error-codes.md`](../seal/6-verification-pipeline-and-error-codes.md) |
+| `vbf link` | merging resolves every `IMPI` entry against the supplied modules, renumbers (the steps of Section 7.3 on the merged set), drops the resolved entries and keeps the unresolved ones; the result is a new module with a new `core_hash` ([`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md)) |
+| dynamic modules and plugins | cannot share uids with the host automatically; the VRE builds a load-time map (host import ordinal to plugin export ordinal) from the plugin's `IMPI` and the host's `EXPT`; a stable plugin interface descriptor is **PENDING CONVENTION (R14-VBF2-05)** |
+| DCVBF | the name table is keyed by uid, hence bound to the same closure; recovering names needs only the core and `RIMP` (imported entities have local alias names in `RNAM`) |
+
+# 13. Name Erasure Summary
+
+| Entity | Name kept in plain VBF? | Where kept otherwise |
 | :--- | :-: | :--- |
-| module | yes (`META.name`) | needed for linking and `pin` |
-| exported function or global | yes (`EXPT`) | |
-| imported symbol | yes (`IMPT`, with module) | |
-| internal function, global, local value, block | no | `DBGN` (strippable) |
-| struct or union | only with RTTI | |
-| field | never in the core | `DBGS` |
+| module | no | `core_hash` plus the import closure is the identity; DCVBF `RSRC` has file names |
+| exported function or global | no (an exported uid) | DCVBF `RNAM`, keyed by uid |
+| imported symbol | no (module `core_hash` plus ordinal) | DCVBF `RNAM` (local alias) and `RIMP` (module spelling) |
+| internal function, global, local value, block | no | DCVBF `RNAM` |
+| struct or union | no (`NOMINAL` bit only) | DCVBF `RAST` type nodes and `RNAM` |
+| field | no | DCVBF `RNAM` |
+| target predicate key and feature | no (registry number) | published registry |
+| vendor section | no (`u32` vendor id) | vendor registry |
 | string literal contents | yes, as data | data blobs are program data |
-| source file path | never | `SRCH` carries a logical name after `--remap-path-prefix` and a content hash |
+| source file path | never | `SRCH` carries a logical name after `--remap-path-prefix` and a content hash; DCVBF `RSRC` |
 
-# 12. Cross-Links
+# 14. Cross-Links
 
-[`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) · [`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md) · [`../../conventions/datatypes,buffers,registers-and-containers.md`](../../conventions/datatypes,buffers,registers-and-containers.md) · [`../../conventions/struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md)
+[`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) · [`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md) · [`../dcvbf/6-recovery-payload-sections.md`](../dcvbf/6-recovery-payload-sections.md) · [`../../conventions/datatypes,buffers,registers-and-containers.md`](../../conventions/datatypes,buffers,registers-and-containers.md) · [`../../conventions/struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md)

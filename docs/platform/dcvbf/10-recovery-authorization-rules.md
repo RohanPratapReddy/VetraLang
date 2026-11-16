@@ -1,7 +1,7 @@
 # DCVBF: RECOVERY AUTHORIZATION RULES
 
 - **NOTE**: Who may back-convert a DCVBF module, and what is checked, enforced by what. The certificate format, chains, validation algorithm, issuance, revocation and the operational workflow (author, organization, escrowed auditor, dual control, audit log) are in the VC set of the seal folder: [`../seal/18-vc-recovery-authorization-workflow-and-audit-log.md`](../seal/18-vc-recovery-authorization-workflow-and-audit-log.md) is the normative workflow; this file states the DCVBF-side rules and links, and does not duplicate it.
-- **NOTE (status)**: DESIGN.
+- **NOTE (status)**: DESIGN. The rules of DCVBF 1 carry over unchanged, except for the tier wording where the text streams are named (Section 3) and the matching of the module-path constraint (Section 4), which lost its clear source when plain VBF dropped all names.
 
 ## Table of Contents
 
@@ -40,8 +40,8 @@ Honest reading: with **direct wraps** a holder of the private key can decrypt wi
 
 | Holder | Wrap | Gets | Typical VC |
 | :--- | :--- | :--- | :--- |
-| debugger or crash symbolization service | tier 1 | names, source map, file table | `source-recovery` with `recovery_max_tier` 1 |
-| author, organization recovery officer, escrowed auditor | tier 2 | everything | `source-recovery` with `recovery_max_tier` 2 |
+| debugger or crash symbolization service | tier 1 | the name table and its names (`RNAM`, `RTX1`), source map, file table | `source-recovery` with `recovery_max_tier` 1 |
+| author, organization recovery officer, escrowed auditor | tier 2 | everything (adds `RTX2`: comment, literal and layout texts) | `source-recovery` with `recovery_max_tier` 2 |
 | approver in dual control | tier 2 share | a share only | `source-recovery` with the `recovery_approver` constraint |
 
 # 4. Matching a VC to a Module
@@ -50,9 +50,9 @@ The constraints of the VC ([`../seal/13-vc-scopes-constraints-and-extensions.md`
 
 | Constraint | Module fact |
 | :--- | :--- |
-| `recovery_modules` | the module name path from `META` (rendered `a::b` with segments from `NAMS`), compared segment-wise |
+| `recovery_modules` | **no module name exists in the clear module any more**: VBF v2 `META` carries no name and there is no name pool, so the version 1 source (the module name path from `META` with segments from `NAMS`) is gone. The module path is therefore compared against a name the **seal manifest** records for the payload, when the manifest carries one; an unsealed module has no clear module name and a VC with this constraint then does not match, unless the tool opens tier 1 first and compares the module path segments of the name table (the check then runs after a tier 1 unwrap, which weakens its role as a gate). The constraint is kept unchanged in the VC set; how it is matched is **PENDING CONVENTION (R14-DCV2-10)**, an id proposed in this revision that is not yet in the format contract's register |
 | `recovery_publishers` | `key_id` of the signer of the sealed container (seal manifest), or of the publisher recorded by the tool; unsealed modules have none and then a VC with this constraint does not match |
-| `recovery_hashes` | `plain_core_hash` from `DCVM` (or the DCVBF `core_hash`) |
+| `recovery_hashes` | `plain_core_hash` from `DCVM` (or the DCVBF `core_hash`); both are v2 core hashes and include the import closure, so a rebuilt dependency changes the hash a VC was issued for |
 | `recovery_max_tier` | the tier of the wrap being opened |
 | `product_prefixes` | the seal manifest `product_id` when sealed |
 

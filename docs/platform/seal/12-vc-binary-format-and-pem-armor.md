@@ -76,7 +76,7 @@ The value of tag `000B` is a sequence of **entries** `etag(u8) | elen(u16) | eva
 | :-: | :--- | :--- | :--- |
 | `01` | `product_prefixes` | `u16` count, then `u8 len` + UTF-8 each | seal `product_id` must start with one of the prefixes |
 | `02` | `name_permit` | same encoding | for an `org-ca`: `subject_name` of issued VCs must start with one of the prefixes |
-| `03` | `recovery_modules` | same encoding; each item a module path rendered `a::b` (segments in the 6-bit alphabet) | modules whose recovery is allowed |
+| `03` | `recovery_modules` | same encoding; each item a module path rendered `a::b` (segments in the identifier symbol set `[A-Za-z0-9_]`; a VC names source modules, which plain VBF does not store) | modules whose recovery is allowed |
 | `04` | `recovery_publishers` | `u16` count, then 16-byte `key_id` each | signers of the sealed container whose modules may be recovered |
 | `05` | `recovery_hashes` | `u16` count, then 32-byte hash each | `plain_core_hash` or DCVBF `core_hash` values that may be recovered |
 | `06` | `recovery_max_tier` | `u8`: `1` or `2` | highest recovery tier the holder may be wrapped for |

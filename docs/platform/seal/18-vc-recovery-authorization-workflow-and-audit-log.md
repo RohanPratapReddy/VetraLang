@@ -130,7 +130,7 @@ Fields (all optional except `time`, `event`, `outcome`; **never** keys, seeds, `
 Example line (illustrative values, not a test vector):
 
 ```text
-{"time":"2026-09-21T10:00:00Z","event":"recovery_requested","outcome":"incomplete","step":5,"rec_id":"96fcae777dedf63e06261b690052cec7","plain_core_hash":"bfff8e0c2ad144b4e38952188127a99aee3b3c697a6c47f86abe7c99a54d1588","requester_key_id":"ab70650468b2236b6b12b35d7a4e1905","tier":2,"reason":"audit ticket 4711","peer":"uid=1001","prev":"<hex>","chain_hash":"<hex>"}
+{"time":"2026-09-21T10:00:00Z","event":"recovery_requested","outcome":"incomplete","step":5,"rec_id":"96fcae777dedf63e06261b690052cec7","plain_core_hash":"fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3","requester_key_id":"ab70650468b2236b6b12b35d7a4e1905","tier":2,"reason":"audit ticket 4711","peer":"uid=1001","prev":"<hex>","chain_hash":"<hex>"}
 ```
 
 # 7. Tamper Evidence

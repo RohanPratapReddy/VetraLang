@@ -167,18 +167,18 @@ The fields are those the VBF set requires the seal manifest to carry ([`../vbf/1
 
 | Offset | Size | Field |
 | --: | --: | :--- |
-| 0 | 2 | `vbf_major`: the VBF format major (the **VBF version field**) |
-| 2 | 2 | `vbf_minor` |
-| 4 | 4 | `vbf_required_features`: the **VBF feature flags** the module needs; a VRE whose lowering lacks any set bit refuses with `ERR_SEAL_REBUILD_FAILED` before decrypting anything |
+| 0 | 2 | `vbf_major`: the VBF format major (the **VBF version field**); `2` for VBF 2.0 (a reader that supports only major 1 or lower refuses before decrypting) |
+| 2 | 2 | `vbf_minor`: `0` for VBF 2.0 |
+| 4 | 4 | `vbf_required_features`: the **VBF feature flags** the module needs (a copy of the module header word; version 2 adds bit 13 `GRAPH`, bit 14 `VLZ` and bit 15 `UID64`); a VRE whose lowering lacks any set bit refuses with `ERR_SEAL_REBUILD_FAILED` before decrypting anything |
 | 8 | 2 | `vbf_section_id`: the section holding the module |
 | 10 | 1 | `payload_kind`: 0 none, 1 VBF, 2 source bundle, 3 DCVBF (VBF plus extra sections allowing back-conversion to Vetra source; see Section 4.4) |
-| 11 | 1 | `vbf_ptr_width`: the module's `META.ptr_width`, `0` = not specialized |
-| 12 | 1 | `vbf_endian`: the module's `META.endian` in the **final VBF encoding**: `0` little, `1` big, `2` not specialized (erased) |
+| 11 | 1 | `vbf_ptr_width`: the module's `META.ptr_width` (a `ULEB` field of `META`; the manifest byte holds the same value), `0` = not specialized |
+| 12 | 1 | `vbf_endian`: the endian value of the module (bits 5 to 6 of `META.pof`) in the **final VBF encoding**: `0` little, `1` big, `2` not specialized (erased); the meaning is unchanged |
 | 13 | 1 | `flags`: bit 0 `FULL_HASH_PRESENT` |
-| 14 | 8 | `vbf_raw_size`: size in bytes of the module file as stored and sealed (its stored form, including any per-section compression the producer applied); a resource limit checked before decrypt-and-parse. The decompression ratio cap of the VBF set (1024) applies after decryption |
-| 22 | 32 | `vbf_core_hash`: the VBF `core_hash` (**mandatory; the signed identity of the code**) |
-| 54 | 32 | `vbf_full_hash`: the VBF `full_hash`, zero when bit 0 of `flags` is clear (present when debug sections are shipped and must be bound, and always for a DCVBF payload, where it is the full hash of the **sealed form**, Section 4.4) |
-| 86 | 32 | `vbf_interface_hash`: the VBF interface hash, checked against the rebuilt exports |
+| 14 | 8 | `vbf_raw_size`: size in bytes of the module file as stored and sealed (its stored form, including any per-section compression the producer applied; smaller than before because version 2 is nameless and compact); a resource limit checked before decrypt-and-parse. The decompression ratio cap of the VBF set (1024) applies after decryption |
+| 22 | 32 | `vbf_core_hash`: the VBF `core_hash` (**mandatory; the signed identity of the code**; the version 2 value **includes the import closure** through the `IMPI` leaf) |
+| 54 | 32 | `vbf_full_hash`: the VBF `full_hash` (formula unchanged), zero when bit 0 of `flags` is clear (present when debug sections are shipped and must be bound, and always for a DCVBF payload, where it is the full hash of the **sealed form**, Section 4.4) |
+| 86 | 32 | `vbf_interface_hash`: the VBF interface hash (version 2: over the exported uids in ascending order and the structure of their types, no names), checked against the rebuilt exports |
 
 The signature covers the manifest, hence `vbf_core_hash`, hence every core byte of the module. The container's own `pt_sha256` of the module section is **in addition**: it binds the exact plaintext bytes including non-core sections, while the VBF hashes bind the logical content and let a recipient strip debug sections without invalidating the signature when only the core hash was bound. The verification chain at the VRE ([`../vbf/10-integrity-hashes-and-seal-binding.md`](../vbf/10-integrity-hashes-and-seal-binding.md) Section 4.2) needs three agreeing values (manifest, module header, recomputation) and fails closed otherwise; those checks are V13 and V14 of [`6-verification-pipeline-and-error-codes.md`](6-verification-pipeline-and-error-codes.md).
 
@@ -190,10 +190,10 @@ A **DCVBF** (Dual Conversion Vetra Bytecode Format, the set [`../dcvbf/`](../dcv
 | --: | --: | :--- |
 | 0 | 1 | `recovery_policy`: 0 not recoverable (the extra sections are shipped but never released), 1 recoverable only with a VC authorizing `source-recovery` |
 | 1 | 1 | reserved, zero |
-| 2 | 2 | `dcvbf_major` (format major, owned by the DCVBF set) |
-| 4 | 2 | `dcvbf_minor` |
-| 6 | 4 | `dcvbf_required_features`: a copy of the **module header `required_features` word** (bit 12 `DCV` included); the module header is authoritative and the two must agree. It is **not** the `recovery_features` word of the `DCVM` manifest (bits `INNER_ZSTD`, `SHARE_WRAP`, `SERVICE_WRAP`), which is internal to the module ([`../dcvbf/5-recovery-manifest-and-wrap-sections.md`](../dcvbf/5-recovery-manifest-and-wrap-sections.md) Section 3) |
-| 10 | 32 | `dcvbf_extra_hash`: SHA-256 over `"DCVxtra" 0x00`, the leaf hash of `DCVM` and the leaf hashes of kinds 50 to 63 in table order, as defined by the DCVBF set; excludes `DCVW` and the recovery-wrap records; covered by the signature; consistent with `vbf_full_hash` in the sealed form (text above) |
+| 2 | 2 | `dcvbf_major` (format major, owned by the DCVBF set; `2` for DCVBF 2.0, which requires VBF 2.0) |
+| 4 | 2 | `dcvbf_minor` (`0`) |
+| 6 | 4 | `dcvbf_required_features`: a copy of the **module header `required_features` word** (bit 12 `DCV` included; version 2 may also carry bits 13 to 15); the module header is authoritative and the two must agree. It is **not** the `recovery_features` word of the `DCVM` manifest (bits `INNER_ZSTD`, `SHARE_WRAP`, `SERVICE_WRAP` and, in version 2, bit 3 `INNER_VLZ`), which is internal to the module ([`../dcvbf/5-recovery-manifest-and-wrap-sections.md`](../dcvbf/5-recovery-manifest-and-wrap-sections.md) Section 3) |
+| 10 | 32 | `dcvbf_extra_hash`: SHA-256 over `"DCVxtra" 0x00`, the leaf hash of `DCVM` and the leaf hashes of kinds 50 to 63 in table order, as defined by the DCVBF set; excludes `DCVW` and the recovery-wrap records; covered by the signature; consistent with `vbf_full_hash` in the sealed form (text above); in version 2 it covers the two text sections `RTX1` and `RTX2` (kinds 58 and 59) automatically, because they lie in the range 50 to 63 |
 | 42 | 32 | `recovery_authority`: Ed25519 public key of the organization (VC issuer) whose chain must authorize recovery; 32 zero bytes = any organization trusted for scope `source-recovery` |
 
 The DCVBF module is stored in a section of kind 9 `DCVBF_MODULE` (Section 7.1); the extra sections inside it are not separate container sections, so the container encrypts the module as one unit (only the recovery wraps are container-level records, Section 6.1) and the **agent** enforces the release rule of [`6-verification-pipeline-and-error-codes.md`](6-verification-pipeline-and-error-codes.md) Section 7.5.
@@ -267,7 +267,7 @@ Fixed **128-byte** records that wrap the **recovery key** of a DCVBF module to a
 | limits | at most 1024 records; every record's `rec_len` is 128 and its reserved bytes zero, otherwise `ERR_SEAL_CONTAINER_INVALID` |
 | integrity risk | an attacker who can edit the container can delete records (denial) or add junk records (ignored after a failed AEAD); it cannot make a wrong key accepted and cannot add a wrap without the key material |
 
-The container-level form of the tier 2 wrap of the DCVBF worked example (128 bytes) is in [`../dcvbf/16-test-vectors-and-worked-example.md`](../dcvbf/16-test-vectors-and-worked-example.md) Section 7. The worked container of [`9-test-vectors-and-worked-example.md`](9-test-vectors-and-worked-example.md) has `rwrap_count = 0` and flag bit 6 clear.
+The 128-byte record layout is that of [`../dcvbf/11-relation-to-sealing.md`](../dcvbf/11-relation-to-sealing.md) Section 4; no byte vector of a record exists for the 156-byte VBF 2.0 example module, because the prototype of the DCVBF example builds the recovery plaintext layer only ([`../dcvbf/16-test-vectors-and-worked-example.md`](../dcvbf/16-test-vectors-and-worked-example.md) Section 11). The worked container of [`9-test-vectors-and-worked-example.md`](9-test-vectors-and-worked-example.md) has `rwrap_count = 0` and flag bit 6 clear.
 
 ---
 
