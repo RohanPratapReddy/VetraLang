@@ -1,0 +1,336 @@
+$lang: 1;
+# rpc.vtra : xmlrpc.client and xmlrpc.server logic without a transport (doc sections 8 and 9): constants, escaping, value writers, a pull parser, fault documents, the method registry.
+#   MAXINT 2147483647, MININT -2147483648; fault codes PARSE_ERROR -32700, SERVER_ERROR -32600, APPLICATION_ERROR -32500, SYSTEM_ERROR -32400, TRANSPORT_ERROR -32300,
+#   NOT_WELLFORMED_ERROR -32700, UNSUPPORTED_ENCODING -32701, INVALID_ENCODING_CHAR -32702, INVALID_XMLRPC -32600, METHOD_NOT_FOUND -32601, INVALID_METHOD_PARAMS -32602, INTERNAL_ERROR -32603
+#   hs_rpc_escape(&[uint8] s, out, &len) -> int64 (& < > only), hs_rpc_unescape(&[uint8] s, out, &len) -> int64 (the five named entities and &#N; &#xN;)
+#   writers on a NetOut: hs_rpc_call_begin(&NetOut w, &[uint8] method), hs_rpc_response_begin(&NetOut w), hs_rpc_params_end(&NetOut w, bool call), hs_rpc_dump_int(&NetOut w, int64 v) -> int64 (ERR_HSRV_RPC_INT_RANGE outside int32),
+#   hs_rpc_dump_long, hs_rpc_dump_bool, hs_rpc_dump_string, hs_rpc_dump_nil(&NetOut w, bool allow_none) -> int64, hs_rpc_dump_base64(&NetOut w, &[uint8] data) -> int64, hs_rpc_dump_double(...) -> ERR_HSRV_FLOAT_GATE,
+#   hs_rpc_array_begin / hs_rpc_array_end / hs_rpc_struct_begin / hs_rpc_member(&NetOut w, &[uint8] name) / hs_rpc_struct_end, hs_rpc_fault_document(&NetOut w, int64 code, &[uint8] text)
+#   hs_rpc_next(&[uint8] xml, &uint64 at, &uint64 ev, &uint64 ts, &uint64 te) -> int64    pull parser: 1 event, 0 end of input, ERR_HSRV_RPC_PARSE; events RPC_EV_*; ts..te is the (still escaped) text of the event
+#   $struct:HsRpcEnt, $struct:HsRpcReg : method registry; hs_rpc_reg_init, hs_rpc_register(&HsRpcReg r, &[uint8] name, uint64 id) -> int64, hs_rpc_find(&HsRpcReg r, &[uint8] name, bool allow_dotted) -> int64 (id or ERR_HSRV_RPC_METHOD_NOT_FOUND; a segment starting with '_' is refused),
+#   hs_rpc_list_public(&HsRpcReg r, out, &len) -> int64, hs_rpc_system_methods() -> &[uint8]
+#   hs_rpc_path_valid(&[uint8] path, &[uint8] paths_lf) -> bool, hs_rpc_fault_code_of(int64 status) -> int64
+
+$import: $sn::net::bytes;
+$import: $sc::encoding::baseenc;
+$import: ./errors;
+
+$const: int64 MAXINT <- 2147483647;
+$const: int64 MININT <- 0 - 2147483648;
+$const: int64 PARSE_ERROR <- 0 - 32700;
+$const: int64 SERVER_ERROR <- 0 - 32600;
+$const: int64 APPLICATION_ERROR <- 0 - 32500;
+$const: int64 SYSTEM_ERROR <- 0 - 32400;
+$const: int64 TRANSPORT_ERROR <- 0 - 32300;
+$const: int64 NOT_WELLFORMED_ERROR <- 0 - 32700;
+$const: int64 UNSUPPORTED_ENCODING <- 0 - 32701;
+$const: int64 INVALID_ENCODING_CHAR <- 0 - 32702;
+$const: int64 INVALID_XMLRPC <- 0 - 32600;
+$const: int64 METHOD_NOT_FOUND <- 0 - 32601;
+$const: int64 INVALID_METHOD_PARAMS <- 0 - 32602;
+$const: int64 INTERNAL_ERROR <- 0 - 32603;
+
+$const: uint64 RPC_EV_METHOD_NAME <- 1;
+$const: uint64 RPC_EV_INT <- 2;
+$const: uint64 RPC_EV_BOOL <- 3;
+$const: uint64 RPC_EV_STRING <- 4;
+$const: uint64 RPC_EV_DOUBLE <- 5;
+$const: uint64 RPC_EV_BASE64 <- 6;
+$const: uint64 RPC_EV_DATETIME <- 7;
+$const: uint64 RPC_EV_NIL <- 8;
+$const: uint64 RPC_EV_ARRAY_START <- 9;
+$const: uint64 RPC_EV_ARRAY_END <- 10;
+$const: uint64 RPC_EV_STRUCT_START <- 11;
+$const: uint64 RPC_EV_STRUCT_END <- 12;
+$const: uint64 RPC_EV_MEMBER_NAME <- 13;
+$const: uint64 RPC_EV_FAULT <- 14;
+$const: uint64 RPC_EV_PARAM <- 15;
+
+$fn:"hs_rpc_escape"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    net_out_init(&w, out);
+    $while (i < s.len) {
+        $if (s[i] == '&') { net_out_str(&w, "&amp;"); } $else $if (s[i] == '<') { net_out_str(&w, "&lt;"); } $else $if (s[i] == '>') { net_out_str(&w, "&gt;"); }
+        $else { net_out_byte(&w, s[i] as uint64); }
+        i += 1;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"hs_rpc_unescape"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 v <- 0;
+    net_out_init(&w, out);
+    $while (i < s.len) {
+        $if (s[i] == '&') {
+            j <- i + 1;
+            $while (j < s.len && s[j] != ';') { j += 1; }
+            $if (j < s.len) {
+                $if (net_eq(s[i + 1:j], "amp")) { net_out_byte(&w, '&'); i <- j + 1; $continue; }
+                $if (net_eq(s[i + 1:j], "lt")) { net_out_byte(&w, '<'); i <- j + 1; $continue; }
+                $if (net_eq(s[i + 1:j], "gt")) { net_out_byte(&w, '>'); i <- j + 1; $continue; }
+                $if (net_eq(s[i + 1:j], "quot")) { net_out_byte(&w, '"'); i <- j + 1; $continue; }
+                $if (net_eq(s[i + 1:j], "apos")) { net_out_byte(&w, 39); i <- j + 1; $continue; }
+                $if (j > i + 2 && s[i + 1] == '#' && j - i - 2 < 4 && net_parse_dec(s[i + 2:j], &v) && v < 128) { net_out_byte(&w, v); i <- j + 1; $continue; }
+            }
+        }
+        net_out_byte(&w, s[i] as uint64); i += 1;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"hs_rpc_call_begin"(&NetOut w, &[uint8] method) {
+    net_out_str(w, "<?xml version='1.0'?>\n<methodCall>\n<methodName>"); net_out_str(w, method); net_out_str(w, "</methodName>\n<params>\n");
+    $ret;
+}
+$fn:"hs_rpc_response_begin"(&NetOut w) {
+    net_out_str(w, "<?xml version='1.0'?>\n<methodResponse>\n<params>\n");
+    $ret;
+}
+$fn:"hs_rpc_params_end"(&NetOut w, bool call) {
+    net_out_str(w, "</params>\n");
+    $if (call) { net_out_str(w, "</methodCall>\n"); } $else { net_out_str(w, "</methodResponse>\n"); }
+    $ret;
+}
+$fn:"hs_rpc_param_begin"(&NetOut w) { net_out_str(w, "<param>\n"); $ret; }
+$fn:"hs_rpc_param_end"(&NetOut w) { net_out_str(w, "</param>\n"); $ret; }
+
+$fn:"hs_rpc_dump_int"(&NetOut w, int64 v) -> int64 {
+    $if (v > MAXINT || v < MININT) { $ret ERR_HSRV_RPC_INT_RANGE; }
+    net_out_str(w, "<value><int>");
+    $if (v < 0) { net_out_byte(w, '-'); net_out_dec(w, (0 - v) as uint64); } $else { net_out_dec(w, v as uint64); }
+    net_out_str(w, "</int></value>\n");
+    $ret HS_OK;
+}
+$fn:"hs_rpc_dump_long"(&NetOut w, int64 v) -> int64 {
+    net_out_str(w, "<value><i8>");
+    $if (v < 0) { net_out_byte(w, '-'); net_out_dec(w, (0 - v) as uint64); } $else { net_out_dec(w, v as uint64); }
+    net_out_str(w, "</i8></value>\n");
+    $ret HS_OK;
+}
+$fn:"hs_rpc_dump_bool"(&NetOut w, bool v) -> int64 {
+    $if (v) { net_out_str(w, "<value><boolean>1</boolean></value>\n"); } $else { net_out_str(w, "<value><boolean>0</boolean></value>\n"); }
+    $ret HS_OK;
+}
+$fn:"hs_rpc_dump_string"(&NetOut w, &[uint8] s) -> int64 {
+    $var: Arr[uint8:4096] tmp;
+    $var: uint64 n <- 0;
+    $if (hs_rpc_escape(s, tmp[0:4096], &n) != 0) { $ret ERR_HSRV_SHORT_BUFFER; }
+    net_out_str(w, "<value><string>"); net_out_str(w, tmp[0:n]); net_out_str(w, "</string></value>\n");
+    $ret HS_OK;
+}
+$fn:"hs_rpc_dump_nil"(&NetOut w, bool allow_none) -> int64 {
+    $if (!allow_none) { $ret ERR_HSRV_RPC_UNSUPPORTED_TYPE; }
+    net_out_str(w, "<value><nil/></value>\n");
+    $ret HS_OK;
+}
+$fn:"hs_rpc_dump_double"(&NetOut w, uint64 bits) -> int64 { $ret ERR_HSRV_FLOAT_GATE; }
+$fn:"hs_rpc_dump_base64"(&NetOut w, &[uint8] data) -> int64 {
+    $var: EncError e;
+    $var: Arr[uint8:4096] tmp;
+    $var: int64 n <- enc_b64_encode(data, false, tmp[0:4096], &e);
+    $if (n < 0) { $ret ERR_HSRV_SHORT_BUFFER; }
+    net_out_str(w, "<value><base64>\n"); net_out_str(w, tmp[0:n as uint64]); net_out_str(w, "\n</base64></value>\n");
+    $ret HS_OK;
+}
+$fn:"hs_rpc_array_begin"(&NetOut w) { net_out_str(w, "<value><array><data>\n"); $ret; }
+$fn:"hs_rpc_array_end"(&NetOut w) { net_out_str(w, "</data></array></value>\n"); $ret; }
+$fn:"hs_rpc_struct_begin"(&NetOut w) { net_out_str(w, "<value><struct>\n"); $ret; }
+$fn:"hs_rpc_member"(&NetOut w, &[uint8] name) { net_out_str(w, "<member>\n<name>"); net_out_str(w, name); net_out_str(w, "</name>\n"); $ret; }
+$fn:"hs_rpc_member_end"(&NetOut w) { net_out_str(w, "</member>\n"); $ret; }
+$fn:"hs_rpc_struct_end"(&NetOut w) { net_out_str(w, "</struct></value>\n"); $ret; }
+
+$fn:"hs_rpc_fault_document"(&NetOut w, int64 code, &[uint8] text) {
+    net_out_str(w, "<?xml version='1.0'?>\n<methodResponse>\n<fault>\n");
+    hs_rpc_struct_begin(w);
+    hs_rpc_member(w, "faultCode"); hs_rpc_dump_int(w, code); hs_rpc_member_end(w);
+    hs_rpc_member(w, "faultString"); hs_rpc_dump_string(w, text); hs_rpc_member_end(w);
+    hs_rpc_struct_end(w);
+    net_out_str(w, "</fault>\n</methodResponse>\n");
+    $ret;
+}
+
+# the text between the current position and the next '<'
+$fn:"hs_rpc_text_end"(&[uint8] xml, uint64 from) -> uint64 {
+    $var: uint64 i <- from;
+    $while (i < xml.len && xml[i] != '<') { i += 1; }
+    $ret i;
+}
+
+$fn:"hs_rpc_scalar_event"(&[uint8] tag) -> uint64 {
+    $if (net_eq(tag, "i4") || net_eq(tag, "int") || net_eq(tag, "i8") || net_eq(tag, "ex:i8")) { $ret RPC_EV_INT; }
+    $if (net_eq(tag, "boolean")) { $ret RPC_EV_BOOL; }
+    $if (net_eq(tag, "string")) { $ret RPC_EV_STRING; }
+    $if (net_eq(tag, "double")) { $ret RPC_EV_DOUBLE; }
+    $if (net_eq(tag, "base64")) { $ret RPC_EV_BASE64; }
+    $if (net_eq(tag, "dateTime.iso8601")) { $ret RPC_EV_DATETIME; }
+    $if (net_eq(tag, "methodName")) { $ret RPC_EV_METHOD_NAME; }
+    $if (net_eq(tag, "name")) { $ret RPC_EV_MEMBER_NAME; }
+    $ret 0;
+}
+
+$fn:"hs_rpc_next"(&[uint8] xml, &uint64 at, &uint64 ev, &uint64 ts, &uint64 te) -> int64 {
+    $var: uint64 i <- *at;
+    $var: uint64 gt <- 0;
+    $var: uint64 ne <- 0;
+    $var: uint64 ns <- 0;
+    $var: uint64 closing <- 0;
+    $var: uint64 selfclose <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 e <- 0;
+    $var: &[uint8] tag <- xml;
+    *ts <- 0; *te <- 0;
+    $while (i < xml.len) {
+        $while (i < xml.len && xml[i] != '<') { i += 1; }
+        $if (i >= xml.len) { *at <- i; $ret 0; }
+        $if (i + 1 < xml.len && (xml[i + 1] == '?' || xml[i + 1] == '!')) {
+            gt <- i;
+            $while (gt < xml.len && xml[gt] != '>') { gt += 1; }
+            $if (gt >= xml.len) { $ret ERR_HSRV_RPC_PARSE; }
+            i <- gt + 1; $continue;
+        }
+        gt <- i + 1;
+        $while (gt < xml.len && xml[gt] != '>') { gt += 1; }
+        $if (gt >= xml.len) { $ret ERR_HSRV_RPC_PARSE; }
+        closing <- 0; ns <- i + 1;
+        $if (xml[ns] == '/') { closing <- 1; ns += 1; }
+        selfclose <- 0; ne <- gt;
+        $if (ne > ns && xml[ne - 1] == '/') { selfclose <- 1; ne -= 1; }
+        k <- ns;
+        $while (k < ne && xml[k] != ' ') { k += 1; }
+        tag <- xml[ns:k];
+        i <- gt + 1;
+        $if (closing == 1) {
+            $if (net_eq(tag, "array")) { *ev <- RPC_EV_ARRAY_END; *at <- i; $ret 1; }
+            $if (net_eq(tag, "struct")) { *ev <- RPC_EV_STRUCT_END; *at <- i; $ret 1; }
+            $continue;
+        }
+        $if (selfclose == 1 && net_eq(tag, "nil")) { *ev <- RPC_EV_NIL; *ts <- gt; *te <- gt; *at <- i; $ret 1; }
+        $if (net_eq(tag, "array")) { *ev <- RPC_EV_ARRAY_START; *at <- i; $ret 1; }
+        $if (net_eq(tag, "struct")) { *ev <- RPC_EV_STRUCT_START; *at <- i; $ret 1; }
+        $if (net_eq(tag, "fault")) { *ev <- RPC_EV_FAULT; *at <- i; $ret 1; }
+        $if (net_eq(tag, "param")) { *ev <- RPC_EV_PARAM; *at <- i; $ret 1; }
+        $if (net_eq(tag, "value")) {
+            # bare text inside <value> is a string
+            k <- i;
+            $while (k < xml.len && (xml[k] == ' ' || xml[k] == 10 || xml[k] == 13 || xml[k] == 9)) { k += 1; }
+            $if (k < xml.len && xml[k] != '<') {
+                e <- hs_rpc_text_end(xml, i);
+                *ev <- RPC_EV_STRING; *ts <- i; *te <- e; *at <- e; $ret 1;
+            }
+            $if (k + 1 < xml.len && xml[k] == '<' && xml[k + 1] == '/') { *ev <- RPC_EV_STRING; *ts <- i; *te <- i; *at <- i; $ret 1; }
+            $continue;
+        }
+        *ev <- hs_rpc_scalar_event(tag);
+        $if (*ev != 0) {
+            e <- hs_rpc_text_end(xml, i);
+            *ts <- i; *te <- e; *at <- e;
+            $ret 1;
+        }
+    }
+    *at <- i;
+    $ret 0;
+}
+
+$struct:HsRpcEnt {
+    uint64 off;
+    uint64 len;
+    uint64 id;
+}
+
+$struct:HsRpcReg {
+    &[HsRpcEnt] ents;
+    uint64 count;
+    &[uint8] arena;
+    uint64 apos;
+}
+
+$fn:"hs_rpc_reg_init"(&HsRpcReg r, &[HsRpcEnt] ents, &[uint8] arena) { r.ents <- ents; r.count <- 0; r.arena <- arena; r.apos <- 0; $ret; }
+
+$fn:"hs_rpc_name_ok"(&[uint8] name, bool allow_dotted) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $if (name.len == 0) { $ret false; }
+    $while (i <= name.len) {
+        $if (i == name.len || name[i] == '.') {
+            $if (i == s) { $ret false; }
+            $if (name[s] == '_') { $ret false; }
+            $if (i < name.len && !allow_dotted) { $ret false; }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"hs_rpc_register"(&HsRpcReg r, &[uint8] name, uint64 id) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 0;
+    $if (r.count >= r.ents.len || r.apos + name.len > r.arena.len) { $ret ERR_HSRV_SHORT_BUFFER; }
+    $while (i < r.count) {
+        $if (net_eq(r.arena[r.ents[i].off:r.ents[i].off + r.ents[i].len], name)) { r.ents[i].id <- id; $ret HS_OK; }
+        i += 1;
+    }
+    r.ents[r.count].off <- r.apos; r.ents[r.count].len <- name.len; r.ents[r.count].id <- id;
+    $while (k < name.len) { r.arena[r.apos] <- name[k]; r.apos += 1; k += 1; }
+    r.count += 1;
+    $ret HS_OK;
+}
+
+$fn:"hs_rpc_find"(&HsRpcReg r, &[uint8] name, bool allow_dotted) -> int64 {
+    $var: uint64 i <- 0;
+    $if (!hs_rpc_name_ok(name, allow_dotted)) { $ret ERR_HSRV_RPC_METHOD_NOT_FOUND; }
+    $while (i < r.count) {
+        $if (net_eq(r.arena[r.ents[i].off:r.ents[i].off + r.ents[i].len], name)) { $ret r.ents[i].id as int64; }
+        i += 1;
+    }
+    $ret ERR_HSRV_RPC_METHOD_NOT_FOUND;
+}
+
+$fn:"hs_rpc_list_public"(&HsRpcReg r, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: &[uint8] nm <- out;
+    net_out_init(&w, out);
+    $while (i < r.count) {
+        nm <- r.arena[r.ents[i].off:r.ents[i].off + r.ents[i].len];
+        $if (nm.len > 0 && nm[0] != '_') { $if (n > 0) { net_out_byte(&w, 10); } net_out_str(&w, nm); n += 1; }
+        i += 1;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"hs_rpc_system_methods"() -> &[uint8] { $ret "system.listMethods\nsystem.methodSignature\nsystem.methodHelp\nsystem.multicall"; }
+
+$fn:"hs_rpc_path_valid"(&[uint8] path, &[uint8] paths_lf) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $while (i <= paths_lf.len) {
+        $if (i == paths_lf.len || paths_lf[i] == 10) { $if (net_eq(paths_lf[s:i], path)) { $ret true; } s <- i + 1; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"hs_rpc_fault_code_of"(int64 st) -> int64 {
+    $if (st == ERR_HSRV_RPC_PARSE) { $ret PARSE_ERROR; }
+    $if (st == ERR_HSRV_RPC_INVALID) { $ret INVALID_XMLRPC; }
+    $if (st == ERR_HSRV_RPC_METHOD_NOT_FOUND) { $ret METHOD_NOT_FOUND; }
+    $if (st == ERR_HSRV_RPC_BAD_PARAMS) { $ret INVALID_METHOD_PARAMS; }
+    $ret INTERNAL_ERROR;
+}
+
+$fn:"hs_rpc_binary_decode"(&[uint8] b64, &[uint8] out, &uint64 len) -> int64 {
+    $var: EncError e;
+    $var: int64 n <- enc_b64_decode(b64, out, &e);
+    $if (n < 0) { $ret ERR_HSRV_RPC_PARSE; }
+    *len <- n as uint64;
+    $ret HS_OK;
+}

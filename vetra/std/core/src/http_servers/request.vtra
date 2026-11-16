@@ -1,0 +1,282 @@
+$lang: 1;
+# request.vtra : http.server BaseHTTPRequestHandler and SimpleHTTPRequestHandler logic without sockets (doc sections 4.2 and 4.3).
+#   $struct:HsRequest { method_off method_len target_off target_len minor close_connection }   ranges of the request text; minor is the HTTP/1.x minor version (0 or 1)
+#   hs_parse_request(&[uint8] text, &HsRequest r, &HcHeaders h, &uint64 consumed, &uint64 http_code) -> int64
+#       0 parsed (consumed = bytes of line and headers), 1 more data needed; on a protocol error ERR_HSRV_* with http_code the status to send (400, 414, 431, 505); limits HS_MAX_REQUEST_LINE 65536 and HS_MAX_HEADERS 100
+#   hs_method_slot(&[uint8] m) -> int64    index of do_get .. do_connect (GET 0 HEAD 1 POST 2 PUT 3 DELETE 4 OPTIONS 5 PATCH 6 TRACE 7 CONNECT 8), -1 gives a 501 response
+#   $struct:HsResponse { out pos failed ended minor close_connection head_only }
+#   hs_resp_init(&HsResponse r, &[uint8] out, uint64 minor, bool head_only), hs_send_response(&HsResponse r, uint64 code, &[uint8] message, &[uint8] server_version, int64 now) -> int64,
+#   hs_send_header(&HsResponse r, &[uint8] key, &[uint8] value) -> int64 (ERR_HSRV_HEADER_INJECTION for CR or LF, ERR_HSRV_HEADERS_SENT after the end), hs_end_headers(&HsResponse r) -> int64, hs_resp_len(&HsResponse r) -> uint64
+#   hs_send_error(&HsResponse r, uint64 code, &[uint8] message, &[uint8] explain, &[uint8] server_version, int64 now) -> int64    status line, headers and the HTML body (no body for HEAD, 1xx, 204, 205, 304)
+#   hs_log_date(int64 unix, out, &len) -> int64  "[06/Nov/1994 08:49:37]"; hs_date_time_string(int64 unix, out, &len) -> int64
+#   hs_translate_path(&[uint8] directory, &[uint8] path, &[uint8] out, &uint64 len) -> int64    query and fragment removed, percent decoded, "." and ".." and empty segments dropped, trailing slash kept; NUL is ERR_HSRV_PATH_ESCAPE
+#   hs_guess_type(&[uint8] path) -> &[uint8] (application/octet-stream when unknown), hs_not_modified(&[uint8] if_modified_since, int64 mtime) -> bool
+#   hs_dir_listing(&[uint8] display_path, &[uint8] names_lf, &[uint8] out, &uint64 len) -> int64    HTML listing of LF separated names (a trailing / marks a directory); sorting is the caller's job
+
+$import: $sn::net::bytes;
+$import: $sn::http_client::headers;
+$import: $sn::http_client::status;
+$import: $sn::http_client::date;
+$import: $sc::url_tools::quote;
+$import: $sc::url_tools::mime;
+$import: ./errors;
+$import: ./status;
+
+$const: uint64 HS_MAX_REQUEST_LINE <- 65536;
+$const: uint64 HS_MAX_HEADERS <- 100;
+
+$struct:HsRequest {
+    uint64 method_off;
+    uint64 method_len;
+    uint64 target_off;
+    uint64 target_len;
+    uint64 minor;
+    uint64 close_connection;
+}
+
+$fn:"hs_method_slot"(&[uint8] m) -> int64 {
+    $if (net_eq(m, "GET")) { $ret 0; }
+    $if (net_eq(m, "HEAD")) { $ret 1; }
+    $if (net_eq(m, "POST")) { $ret 2; }
+    $if (net_eq(m, "PUT")) { $ret 3; }
+    $if (net_eq(m, "DELETE")) { $ret 4; }
+    $if (net_eq(m, "OPTIONS")) { $ret 5; }
+    $if (net_eq(m, "PATCH")) { $ret 6; }
+    $if (net_eq(m, "TRACE")) { $ret 7; }
+    $if (net_eq(m, "CONNECT")) { $ret 8; }
+    $ret 0 - 1;
+}
+
+$fn:"hs_parse_request"(&[uint8] text, &HsRequest r, &HcHeaders h, &uint64 consumed, &uint64 http_code) -> int64 {
+    $var: uint64 e <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 major <- 0;
+    $var: uint64 minor <- 0;
+    $var: int64 st <- 0;
+    $var: &[uint8] ver <- text;
+    $var: &[uint8] conn <- text;
+    *http_code <- 0;
+    $while (e < text.len && text[e] != 10) { e += 1; }
+    $if (e >= text.len) {
+        $if (text.len > HS_MAX_REQUEST_LINE) { *http_code <- 414; $ret ERR_HSRV_REQUEST_LINE_TOO_LONG; }
+        $ret 1;
+    }
+    $if (e > HS_MAX_REQUEST_LINE) { *http_code <- 414; $ret ERR_HSRV_REQUEST_LINE_TOO_LONG; }
+    le <- e; $if (le > 0 && text[le - 1] == 13) { le -= 1; }
+    # method SP target SP version
+    a <- 0;
+    $while (a < le && text[a] != ' ') { a += 1; }
+    b <- a + 1;
+    $while (b < le && text[b] != ' ') { b += 1; }
+    $if (a == 0 || a >= le || b >= le || b == a + 1) {
+        # two words (HTTP/0.9 style) are only valid for GET; anything else is a bad request
+        *http_code <- 400; $ret ERR_HSRV_BAD_REQUEST;
+    }
+    r.method_off <- 0; r.method_len <- a; r.target_off <- a + 1; r.target_len <- b - a - 1;
+    ver <- text[b + 1:le];
+    $if (ver.len < 8 || !net_starts(ver, "HTTP/") || ver[6] != '.') { *http_code <- 400; $ret ERR_HSRV_BAD_REQUEST; }
+    $if (!net_parse_dec(ver[5:6], &major) || !net_parse_dec(ver[7:ver.len], &minor)) { *http_code <- 400; $ret ERR_HSRV_BAD_REQUEST; }
+    $if (major >= 2) { *http_code <- 505; $ret ERR_HSRV_BAD_VERSION; }
+    r.minor <- 0; $if (major == 1 && minor >= 1) { r.minor <- 1; }
+    r.close_connection <- 1; $if (r.minor == 1) { r.close_connection <- 0; }
+    st <- hc_hdr_parse_block(h, text[e + 1:text.len], false, &used);
+    $if (st == 1) { $ret 1; }
+    $if (st == ERR_HTTP_HEADER_TOO_LARGE) { *http_code <- 431; $ret ERR_HSRV_TOO_MANY_HEADERS; }
+    $if (st != 0) { *http_code <- 400; $ret ERR_HSRV_BAD_REQUEST; }
+    conn <- hc_hdr_get(h, "Connection");
+    $if (hc_list_has_token(conn, "close")) { r.close_connection <- 1; }
+    $else $if (hc_list_has_token(conn, "keep-alive") && r.minor == 0) { r.close_connection <- 0; }
+    *consumed <- e + 1 + used;
+    $ret HS_OK;
+}
+
+$struct:HsResponse {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+    uint64 ended;
+    uint64 minor;
+    uint64 close_connection;
+    uint64 head_only;
+}
+
+$fn:"hs_resp_init"(&HsResponse r, &[uint8] out, uint64 minor, bool head_only) {
+    r.out <- out; r.pos <- 0; r.failed <- 0; r.ended <- 0; r.minor <- minor; r.close_connection <- 0; r.head_only <- 0;
+    $if (head_only) { r.head_only <- 1; }
+    $ret;
+}
+
+$fn:"hs_resp_str"(&HsResponse r, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        $if (r.pos < r.out.len) { r.out[r.pos] <- s[i]; r.pos += 1; } $else { r.failed <- 1; }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"hs_resp_dec"(&HsResponse r, uint64 v) {
+    $var: Arr[uint8:24] t;
+    $var: uint64 n <- 0;
+    $var: uint64 d <- 0;
+    $if (v == 0) { t[0] <- '0'; n <- 1; }
+    $while (v > 0) { t[n] <- ('0' + v % 10) as uint8; v <- v // 10; n += 1; }
+    $while (n > 0) { n -= 1; d <- n; hs_resp_str(r, t[d:d + 1]); }
+    $ret;
+}
+
+$fn:"hs_resp_len"(&HsResponse r) -> uint64 { $ret r.pos; }
+
+$fn:"hs_date_time_string"(int64 unix, &[uint8] out, &uint64 len) -> int64 {
+    $if (hc_http_date_format(unix, out, len) != 0) { $ret ERR_HSRV_BAD_STATUS; }
+    $ret HS_OK;
+}
+
+$fn:"hs_log_date"(int64 unix, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:40] d;
+    $var: NetOut w;
+    $var: uint64 n <- 0;
+    $if (hc_http_date_format(unix, d[0:40], &n) != 0) { $ret ERR_HSRV_BAD_STATUS; }
+    net_out_init(&w, out);
+    net_out_byte(&w, '['); net_out_str(&w, d[5:7]); net_out_byte(&w, '/'); net_out_str(&w, d[8:11]); net_out_byte(&w, '/'); net_out_str(&w, d[12:16]);
+    net_out_byte(&w, ' '); net_out_str(&w, d[17:25]); net_out_byte(&w, ']');
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"hs_send_response"(&HsResponse r, uint64 code, &[uint8] message, &[uint8] server_version, int64 now) -> int64 {
+    $var: Arr[uint8:40] d;
+    $var: uint64 n <- 0;
+    $if (code < 100 || code > 599) { $ret ERR_HSRV_BAD_STATUS; }
+    $if (r.ended == 1) { $ret ERR_HSRV_HEADERS_SENT; }
+    hs_resp_str(r, "HTTP/1."); hs_resp_dec(r, r.minor); hs_resp_str(r, " "); hs_resp_dec(r, code); hs_resp_str(r, " ");
+    $if (message.len > 0) { hs_resp_str(r, message); } $else { hs_resp_str(r, hc_status_reason(code)); }
+    hs_resp_str(r, "\r\n");
+    hs_resp_str(r, "Server: "); hs_resp_str(r, server_version); hs_resp_str(r, "\r\n");
+    $if (hc_http_date_format(now, d[0:40], &n) != 0) { $ret ERR_HSRV_BAD_STATUS; }
+    hs_resp_str(r, "Date: "); hs_resp_str(r, d[0:n]); hs_resp_str(r, "\r\n");
+    $ret HS_OK;
+}
+
+$fn:"hs_send_header"(&HsResponse r, &[uint8] key, &[uint8] value) -> int64 {
+    $var: uint64 i <- 0;
+    $if (r.ended == 1) { $ret ERR_HSRV_HEADERS_SENT; }
+    $while (i < key.len) { $if (key[i] == 13 || key[i] == 10) { $ret ERR_HSRV_HEADER_INJECTION; } i += 1; }
+    i <- 0;
+    $while (i < value.len) { $if (value[i] == 13 || value[i] == 10) { $ret ERR_HSRV_HEADER_INJECTION; } i += 1; }
+    hs_resp_str(r, key); hs_resp_str(r, ": "); hs_resp_str(r, value); hs_resp_str(r, "\r\n");
+    $if (net_ieq(key, "Connection")) {
+        $if (net_ieq(net_trim(value), "close")) { r.close_connection <- 1; }
+        $if (net_ieq(net_trim(value), "keep-alive")) { r.close_connection <- 0; }
+    }
+    $ret HS_OK;
+}
+
+$fn:"hs_end_headers"(&HsResponse r) -> int64 {
+    $if (r.ended == 1) { $ret ERR_HSRV_HEADERS_SENT; }
+    hs_resp_str(r, "\r\n");
+    r.ended <- 1;
+    $if (r.failed == 1) { $ret ERR_HSRV_SHORT_BUFFER; }
+    $ret HS_OK;
+}
+
+$fn:"hs_send_error"(&HsResponse r, uint64 code, &[uint8] message, &[uint8] explain, &[uint8] server_version, int64 now) -> int64 {
+    $var: Arr[uint8:2048] body;
+    $var: uint64 n <- 0;
+    $var: uint64 bodyless <- 0;
+    $var: int64 st <- 0;
+    $var: Arr[uint8:24] num;
+    $var: &[uint8] exp <- explain;
+    $if (exp.len == 0) { exp <- hs_status_description(code); }
+    $if (r.head_only == 1 || code < 200 || code == 204 || code == 205 || code == 304) { bodyless <- 1; }
+    st <- hs_send_response(r, code, message, server_version, now);
+    $if (st != 0) { $ret st; }
+    hs_send_header(r, "Connection", "close");
+    $if (bodyless == 0) {
+        $if (hs_error_page(code, message, exp, body[0:2048], &n) != 0) { $ret ERR_HSRV_SHORT_BUFFER; }
+        hs_send_header(r, "Content-Type", hs_default_error_content_type());
+        hs_resp_str(r, "Content-Length: "); hs_resp_dec(r, n); hs_resp_str(r, "\r\n");
+    }
+    st <- hs_end_headers(r);
+    $if (st != 0) { $ret st; }
+    $if (bodyless == 0) { hs_resp_str(r, body[0:n]); }
+    $ret HS_OK;
+}
+
+$fn:"hs_translate_path"(&[uint8] directory, &[uint8] path, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:2048] dec;
+    $var: uint64 n <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 trail <- 0;
+    $var: &[uint8] seg <- path;
+    $while (end < path.len && path[end] != '?' && path[end] != '#') { end += 1; }
+    $if (ut_unquote(path[0:end], false, dec[0:2048], &n) != 0) { $ret ERR_HSRV_BAD_REQUEST; }
+    i <- 0;
+    $while (i < n) { $if (dec[i] == 0) { $ret ERR_HSRV_PATH_ESCAPE; } i += 1; }
+    net_out_init(&w, out);
+    net_out_str(&w, directory);
+    $if (n > 0 && dec[n - 1] == '/') { trail <- 1; }
+    i <- 0; s <- 0;
+    $while (i <= n) {
+        $if (i == n || dec[i] == '/') {
+            seg <- dec[s:i];
+            $if (seg.len > 0 && !net_eq(seg, ".") && !net_eq(seg, "..")) { net_out_byte(&w, '/'); net_out_str(&w, seg); }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $if (trail == 1) { net_out_byte(&w, '/'); }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"hs_guess_type"(&[uint8] path) -> &[uint8] {
+    $var: UtGuess g;
+    ut_guess_type(path, false, &g);
+    $if (g.type.len == 0) { $ret "application/octet-stream"; }
+    $ret g.type;
+}
+
+$fn:"hs_not_modified"(&[uint8] ims, int64 mtime) -> bool {
+    $var: int64 t <- 0;
+    $if (!hc_http_date_parse(ims, &t)) { $ret false; }
+    $ret mtime <= t;
+}
+
+$fn:"hs_dir_listing"(&[uint8] display, &[uint8] names, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:1024] esc;
+    $var: Arr[uint8:1024] q;
+    $var: uint64 n <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: &[uint8] nm <- names;
+    net_out_init(&w, out);
+    hs_html_escape(display, esc[0:1024], &n);
+    net_out_str(&w, "<!DOCTYPE HTML>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Directory listing for ");
+    net_out_str(&w, esc[0:n]);
+    net_out_str(&w, "</title>\n</head>\n<body>\n<h1>Directory listing for "); net_out_str(&w, esc[0:n]); net_out_str(&w, "</h1>\n<hr>\n<ul>\n");
+    $while (i <= names.len) {
+        $if (i == names.len || names[i] == 10) {
+            nm <- names[s:i];
+            $if (nm.len > 0) {
+                ut_quote(nm, "/", false, q[0:1024], &m);
+                net_out_str(&w, "<li><a href=\""); net_out_str(&w, q[0:m]); net_out_str(&w, "\">");
+                hs_html_escape(nm, esc[0:1024], &n); net_out_str(&w, esc[0:n]); net_out_str(&w, "</a></li>\n");
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    net_out_str(&w, "</ul>\n<hr>\n</body>\n</html>\n");
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}

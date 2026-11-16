@@ -1,0 +1,111 @@
+$lang: 1;
+# mailbox.vtra : mailbox formats as pure logic (doc section 5): mbox From_ lines and mangling, mbox and MMDF message splitting, Maildir names and flags. No folder is read or written.
+#   mp_mbox_from_line(&[uint8] sender, int64 unix, &[uint8] out, &uint64 len) -> int64    "From sender Sun Nov  6 08:49:37 1994\n" (UTC)
+#   mp_mbox_is_from(&[uint8] line) -> bool, mp_mbox_mangle(&[uint8] body, &[uint8] out, &uint64 len) -> int64 (">From " for lines matching ^>*From ), mp_mbox_unmangle(...)
+#   mp_mbox_next(&[uint8] text, &uint64 at, &uint64 ms, &uint64 me) -> bool    message ranges (after the From_ line, before the next one)
+#   mp_mmdf_delim() -> &[uint8] (four SOH bytes and LF), mp_maildir_unique(uint64 secs, uint64 usecs, uint64 pid, uint64 count, &[uint8] host, out, &len) -> int64
+#   mp_maildir_flags(&[uint8] name, &uint64 s, &uint64 e) -> bool   the flag letters after ":2," ; mp_maildir_flags_normalize(&[uint8] flags, out, &len) -> int64 (sorted, unique, letters DFPRST only)
+#   mp_mailbox_open(...) and folder operations return ERR_MAIL_UNSUPPORTED (no file access)
+
+$import: $sn::net::bytes;
+$import: $sn::http_client::date;
+$import: ./errors;
+
+$fn:"mp_mbox_from_line"(&[uint8] sender, int64 unix, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:40] d;
+    $var: uint64 n <- 0;
+    net_out_init(&w, out);
+    $if (hc_http_date_format(unix, d[0:40], &n) != 0) { $ret ERR_MAIL_PARSE; }
+    net_out_str(&w, "From "); net_out_str(&w, sender); net_out_byte(&w, ' ');
+    net_out_str(&w, d[0:3]); net_out_byte(&w, ' '); net_out_str(&w, d[8:11]); net_out_byte(&w, ' ');
+    $if (d[5] == '0') { net_out_byte(&w, ' '); net_out_byte(&w, d[6] as uint64); } $else { net_out_str(&w, d[5:7]); }
+    net_out_byte(&w, ' '); net_out_str(&w, d[17:25]); net_out_byte(&w, ' '); net_out_str(&w, d[12:16]); net_out_byte(&w, 10);
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_mbox_is_from"(&[uint8] line) -> bool { $ret net_starts(line, "From "); }
+
+$fn:"mp_mbox_from_like"(&[uint8] text, uint64 at) -> bool {
+    $var: uint64 i <- at;
+    $while (i < text.len && text[i] == '>') { i += 1; }
+    $ret i + 5 <= text.len && net_eq(text[i:i + 5], "From ");
+}
+
+$fn:"mp_mbox_mangle"(&[uint8] body, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    net_out_init(&w, out);
+    $while (i < body.len) {
+        $if ((i == 0 || body[i - 1] == 10) && mp_mbox_from_like(body, i)) { net_out_byte(&w, '>'); }
+        net_out_byte(&w, body[i] as uint64); i += 1;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_mbox_unmangle"(&[uint8] body, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    net_out_init(&w, out);
+    $while (i < body.len) {
+        $if ((i == 0 || body[i - 1] == 10) && body[i] == '>' && mp_mbox_from_like(body, i)) { i += 1; $continue; }
+        net_out_byte(&w, body[i] as uint64); i += 1;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_mbox_next"(&[uint8] text, &uint64 at, &uint64 ms, &uint64 me) -> bool {
+    $var: uint64 i <- *at;
+    $var: uint64 j <- 0;
+    $while (i < text.len && !((i == 0 || text[i - 1] == 10) && net_starts(text[i:text.len], "From "))) { i += 1; }
+    $if (i >= text.len) { $ret false; }
+    j <- i;
+    $while (j < text.len && text[j] != 10) { j += 1; }
+    *ms <- j + 1;
+    j <- *ms;
+    $while (j < text.len && !(text[j - 1] == 10 && net_starts(text[j:text.len], "From "))) { j += 1; }
+    *me <- j;
+    *at <- j;
+    $ret true;
+}
+
+$fn:"mp_mmdf_delim"() -> &[uint8] { $ret "\x01\x01\x01\x01\n"; }
+
+$fn:"mp_maildir_unique"(uint64 secs, uint64 usecs, uint64 pid, uint64 count, &[uint8] host, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    net_out_init(&w, out);
+    net_out_dec(&w, secs); net_out_str(&w, ".M"); net_out_dec(&w, usecs); net_out_byte(&w, 'P'); net_out_dec(&w, pid); net_out_byte(&w, 'Q'); net_out_dec(&w, count);
+    net_out_byte(&w, '.'); net_out_str(&w, host);
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_maildir_flags"(&[uint8] name, &uint64 s, &uint64 e) -> bool {
+    $var: int64 k <- net_find(name, ":2,", 0);
+    $if (k < 0) { $ret false; }
+    *s <- k as uint64 + 3; *e <- name.len;
+    $ret true;
+}
+
+$fn:"mp_maildir_flags_normalize"(&[uint8] flags, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 c <- 68;
+    $var: uint64 k <- 0;
+    net_out_init(&w, out);
+    $while (c <= 84) {
+        $if (c == 68 || c == 70 || c == 80 || c == 82 || c == 83 || c == 84) {
+            k <- 0;
+            $while (k < flags.len) { $if (flags[k] == c) { net_out_byte(&w, c); $break; } k += 1; }
+        }
+        c += 1;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_mailbox_open"(&[uint8] path, uint64 format) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
+$fn:"mp_mailbox_add"(&[uint8] message) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
+$fn:"mp_mailbox_lock"() -> int64 { $ret ERR_MAIL_UNSUPPORTED; }

@@ -36,7 +36,7 @@ $fn:"ut_quote"(&[uint8] s, &[uint8] safe, bool plus, &[uint8] out, &uint64 len) 
         c <- s[i] as uint64;
         $if (ut_always_safe(c) || ut_in_bytes(safe, c)) { net_out_byte(&w, c); }
         $else $if (plus && c == ' ') { net_out_byte(&w, '+'); }
-        $else { net_out_byte(&w, '%'); net_out_hex(&w, c, 2); }
+        $else { net_out_byte(&w, '%'); net_out_byte(&w, ut_hex_digit(c >&s 4)); net_out_byte(&w, ut_hex_digit(c & 15)); }
         i += 1;
     }
     *len <- w.pos;
@@ -115,4 +115,9 @@ $fn:"ut_qsl_count"(&[uint8] qs, uint64 sep, uint64 max_num_fields) -> int64 {
     $while (i < qs.len) { $if (qs[i] == sep) { n += 1; } i += 1; }
     $if (max_num_fields > 0 && n > max_num_fields) { $ret ERR_URL_TOO_MANY_FIELDS; }
     $ret UT_OK;
+}
+
+$fn:"ut_hex_digit"(uint64 v) -> uint64 {
+    $if (v < 10) { $ret '0' + v; }
+    $ret 'A' + v - 10;
 }

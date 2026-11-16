@@ -1,0 +1,186 @@
+$lang: 1;
+# imap.vtra : imaplib logic without a socket (doc section 4): ports, states, the command table, tags, Int2AP, ParseFlags, internal dates, response lines, literals.
+#   IMAP_PORT 143, IMAPS_PORT 993; states MP_IMAP_LOGOUT 1, NONAUTH 2, AUTH 4, SELECTED 8 (bit masks)
+#   mp_imap_command_states(&[uint8] cmd) -> uint64    allowed state mask of IMAP_COMMANDS (0 for an unknown command), mp_imap_command_allowed(&[uint8] cmd, uint64 state) -> int64   0 or ERR_MAIL_IMAP_STATE (ERR_MAIL_UNSUPPORTED for unknown)
+#   mp_imap_int_to_ap(uint64 n, &[uint8] out, &uint64 len) -> int64     base 16 with the letters A to P
+#   mp_imap_flags_next(&[uint8] resp, &uint64 at, &uint64 s, &uint64 e) -> bool   the flags inside the first parentheses after FLAGS, one per call
+#   mp_imap_internaldate_parse(&[uint8] s, &int64 unix, &int64 tz_minutes) -> bool   "17-Jul-1996 02:44:25 -0700" (quotes allowed), mp_imap_time_to_internaldate(int64 unix, int64 tz_minutes, &[uint8] out, &uint64 len) -> int64
+#   mp_imap_cmd_line(&[uint8] tag, &[uint8] cmd, &[uint8] args, &[uint8] out, &uint64 len) -> int64   "TAG CMD args\r\n"
+#   mp_imap_status_line(&[uint8] line, &[uint8] tag, &uint64 kind, &uint64 text_start) -> bool   tagged status of the command: kind 1 OK, 2 NO, 3 BAD, 4 BYE, 5 PREAUTH; untagged lines give kind 0 via mp_imap_untagged
+#   mp_imap_literal_len(&[uint8] line) -> int64    "{123}" at the end of a line, else -1;  mp_imap_quote(&[uint8] s, out, &len) -> int64 (quoted string)
+#   mp_imap_connect(...) and all protocol methods return ERR_MAIL_UNSUPPORTED (no sockets)
+
+$import: $sn::net::bytes;
+$import: $sn::http_client::date;
+$import: ./errors;
+
+$const: uint64 IMAP_PORT <- 143;
+$const: uint64 IMAPS_PORT <- 993;
+$const: uint64 MP_IMAP_LOGOUT <- 1;
+$const: uint64 MP_IMAP_NONAUTH <- 2;
+$const: uint64 MP_IMAP_AUTH <- 4;
+$const: uint64 MP_IMAP_SELECTED <- 8;
+
+$fn:"mp_imap_command_states"(&[uint8] c) -> uint64 {
+    $if (net_ieq(c, "append") || net_ieq(c, "create") || net_ieq(c, "delete") || net_ieq(c, "deleteacl") || net_ieq(c, "getacl") || net_ieq(c, "getannotation") || net_ieq(c, "getquota")
+        || net_ieq(c, "getquotaroot") || net_ieq(c, "myrights") || net_ieq(c, "list") || net_ieq(c, "lsub") || net_ieq(c, "namespace") || net_ieq(c, "rename") || net_ieq(c, "setacl")
+        || net_ieq(c, "setannotation") || net_ieq(c, "setquota") || net_ieq(c, "status") || net_ieq(c, "subscribe") || net_ieq(c, "unsubscribe") || net_ieq(c, "examine") || net_ieq(c, "select")) { $ret 12; }
+    $if (net_ieq(c, "authenticate") || net_ieq(c, "login") || net_ieq(c, "starttls")) { $ret 2; }
+    $if (net_ieq(c, "capability") || net_ieq(c, "logout") || net_ieq(c, "noop")) { $ret 15; }
+    $if (net_ieq(c, "enable") || net_ieq(c, "proxyauth")) { $ret 4; }
+    $if (net_ieq(c, "check") || net_ieq(c, "close") || net_ieq(c, "copy") || net_ieq(c, "expunge") || net_ieq(c, "fetch") || net_ieq(c, "move") || net_ieq(c, "partial") || net_ieq(c, "search")
+        || net_ieq(c, "sort") || net_ieq(c, "store") || net_ieq(c, "thread") || net_ieq(c, "uid") || net_ieq(c, "unselect")) { $ret 8; }
+    $if (net_ieq(c, "xatom")) { $ret 14; }
+    $ret 0;
+}
+
+$fn:"mp_imap_command_allowed"(&[uint8] cmd, uint64 state) -> int64 {
+    $var: uint64 m <- mp_imap_command_states(cmd);
+    $if (m == 0) { $ret ERR_MAIL_UNSUPPORTED; }
+    $if ((m & state) == 0) { $ret ERR_MAIL_IMAP_STATE; }
+    $ret MP_OK;
+}
+
+$fn:"mp_imap_int_to_ap"(uint64 n, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 div <- 1;
+    net_out_init(&w, out);
+    $while (n // div >= 16) { div *= 16; }
+    $while (div > 0) { net_out_byte(&w, 'A' + (n // div) % 16); div <- div // 16; }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_imap_flags_next"(&[uint8] r, &uint64 at, &uint64 s, &uint64 e) -> bool {
+    $var: uint64 i <- *at;
+    $var: int64 f <- 0;
+    $if (i == 0) {
+        f <- net_find(r, "FLAGS (", 0);
+        $if (f < 0) { $ret false; }
+        i <- f as uint64 + 7;
+    }
+    $while (i < r.len && r[i] == ' ') { i += 1; }
+    $if (i >= r.len || r[i] == ')') { *at <- r.len + 1; $ret false; }
+    $if (i > r.len) { $ret false; }
+    *s <- i;
+    $while (i < r.len && r[i] != ' ' && r[i] != ')') { i += 1; }
+    *e <- i; *at <- i;
+    $ret true;
+}
+
+$fn:"mp_imap_internaldate_parse"(&[uint8] s0, &int64 unix, &int64 tz) -> bool {
+    $var: &[uint8] s <- net_trim(s0);
+    $var: uint64 day <- 0;
+    $var: uint64 mon <- 0;
+    $var: int64 year <- 0;
+    $var: uint64 hh <- 0;
+    $var: uint64 mm <- 0;
+    $var: uint64 ss <- 0;
+    $var: uint64 v <- 0;
+    $var: int64 sign <- 1;
+    $var: int64 zv <- 0;
+    $var: uint64 o <- 0;
+    $if (s.len >= 2 && s[0] == '"') { s <- s[1:s.len - 1]; }
+    $if (s.len < 26) { $ret false; }
+    o <- 0;
+    $if (s[0] == ' ') { o <- 1; }
+    $if (s[o + 1] == '-') { $if (!net_parse_dec(s[o:o + 1], &day)) { $ret false; } o <- o + 2; }
+    $else { $if (!net_parse_dec(s[o:o + 2], &day)) { $ret false; } o <- o + 3; }
+    mon <- hc_month_index(s[o:o + 3]);
+    $if (mon == 0 || s[o + 3] != '-') { $ret false; }
+    $if (!net_parse_dec(s[o + 4:o + 8], &v)) { $ret false; }
+    year <- v as int64;
+    $if (!net_parse_dec(s[o + 9:o + 11], &hh) || !net_parse_dec(s[o + 12:o + 14], &mm) || !net_parse_dec(s[o + 15:o + 17], &ss)) { $ret false; }
+    $if (s[o + 18] == '-') { sign <- 0 - 1; }
+    $if (!net_parse_dec(s[o + 19:o + 21], &v)) { $ret false; }
+    zv <- v as int64 * 60;
+    $if (!net_parse_dec(s[o + 21:o + 23], &v)) { $ret false; }
+    zv <- zv + v as int64;
+    *tz <- sign * zv;
+    *unix <- hc_days_from_civil(year, mon, day) * 86400 + (hh * 3600 + mm * 60 + ss) as int64 - *tz * 60;
+    $ret true;
+}
+
+$fn:"mp_imap_time_to_internaldate"(int64 unix, int64 tz, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:40] d;
+    $var: NetOut w;
+    $var: uint64 n <- 0;
+    $var: int64 local <- unix + tz * 60;
+    $var: uint64 a <- 0;
+    $var: uint64 m <- 0;
+    net_out_init(&w, out);
+    $if (hc_http_date_format(local, d[0:40], &n) != 0) { $ret ERR_MAIL_PARSE; }
+    # "Sun, 06 Nov 1994 08:49:37 GMT" -> "06-Nov-1994 08:49:37 +0000"
+    net_out_str(&w, d[5:7]); net_out_byte(&w, '-'); net_out_str(&w, d[8:11]); net_out_byte(&w, '-'); net_out_str(&w, d[12:16]); net_out_byte(&w, ' '); net_out_str(&w, d[17:25]); net_out_byte(&w, ' ');
+    a <- (tz as uint64); $if (tz < 0) { net_out_byte(&w, '-'); a <- (0 - tz) as uint64; } $else { net_out_byte(&w, '+'); }
+    m <- a % 60; a <- a // 60;
+    net_out_byte(&w, '0' + a // 10); net_out_byte(&w, '0' + a % 10); net_out_byte(&w, '0' + m // 10); net_out_byte(&w, '0' + m % 10);
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_imap_cmd_line"(&[uint8] tag, &[uint8] cmd, &[uint8] args, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $while (i < args.len) { $if (args[i] == 13 || args[i] == 10) { $ret ERR_MAIL_PROTOCOL; } i += 1; }
+    net_out_init(&w, out);
+    net_out_str(&w, tag); net_out_byte(&w, ' '); net_out_str(&w, cmd);
+    $if (args.len > 0) { net_out_byte(&w, ' '); net_out_str(&w, args); }
+    net_out_str(&w, "\r\n");
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_imap_status_line"(&[uint8] line, &[uint8] tag, &uint64 kind, &uint64 ts) -> bool {
+    $var: uint64 p <- tag.len + 1;
+    $var: uint64 e <- 0;
+    $if (line.len < tag.len + 3 || !net_starts(line, tag) || line[tag.len] != ' ') { $ret false; }
+    e <- p;
+    $while (e < line.len && line[e] != ' ' && line[e] != 13 && line[e] != 10) { e += 1; }
+    *kind <- 0;
+    $if (net_ieq(line[p:e], "OK")) { *kind <- 1; }
+    $if (net_ieq(line[p:e], "NO")) { *kind <- 2; }
+    $if (net_ieq(line[p:e], "BAD")) { *kind <- 3; }
+    $if (*kind == 0) { $ret false; }
+    *ts <- e; $if (e < line.len && line[e] == ' ') { *ts <- e + 1; }
+    $ret true;
+}
+
+# an untagged line "* OK|NO|BAD|BYE|PREAUTH ..." gives its kind, 0 for other data lines, -1 when the line is not untagged
+$fn:"mp_imap_untagged"(&[uint8] line) -> int64 {
+    $if (line.len < 2 || line[0] != '*' || line[1] != ' ') { $ret 0 - 1; }
+    $if (net_istarts(line[2:line.len], "OK")) { $ret 1; }
+    $if (net_istarts(line[2:line.len], "NO")) { $ret 2; }
+    $if (net_istarts(line[2:line.len], "BAD")) { $ret 3; }
+    $if (net_istarts(line[2:line.len], "BYE")) { $ret 4; }
+    $if (net_istarts(line[2:line.len], "PREAUTH")) { $ret 5; }
+    $ret 0;
+}
+
+$fn:"mp_imap_literal_len"(&[uint8] line) -> int64 {
+    $var: uint64 e <- line.len;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $while (e > 0 && (line[e - 1] == 13 || line[e - 1] == 10)) { e -= 1; }
+    $if (e < 3 || line[e - 1] != '}') { $ret 0 - 1; }
+    i <- e - 1;
+    $while (i > 0 && line[i - 1] != '{') { i -= 1; }
+    $if (i == 0 || !net_parse_dec(line[i:e - 1], &v)) { $ret 0 - 1; }
+    $ret v as int64;
+}
+
+$fn:"mp_imap_quote"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    net_out_init(&w, out);
+    net_out_byte(&w, '"');
+    $while (i < s.len) { $if (s[i] == '"' || s[i] == 92) { net_out_byte(&w, 92); } net_out_byte(&w, s[i] as uint64); i += 1; }
+    net_out_byte(&w, '"');
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_imap_connect"(&[uint8] host, uint64 port) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
+$fn:"mp_imap_login"(&[uint8] user, &[uint8] password) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
+$fn:"mp_imap_select"(&[uint8] mailbox, bool readonly) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
+$fn:"mp_imap_fetch"(&[uint8] message_set, &[uint8] parts) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }

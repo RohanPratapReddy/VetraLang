@@ -1,0 +1,123 @@
+$lang: 1;
+# nntp.vtra : nntplib logic without a socket (doc section 4): ports, reply classification, group and overview lines, capabilities, RFC 2047 header decoding, dot unstuffing; the client verbs return ERR_LEGACY_UNSUPPORTED.
+#   NNTP_PORT 119, NNTPS_PORT 563
+#   nntp_status(&[uint8] line, &uint64 code, &uint64 text_start) -> int64   0 for 1xx 2xx 3xx, ERR_LEGACY_TEMP 4xx, ERR_LEGACY_PERM 5xx, ERR_LEGACY_PROTO for a line without a three digit code
+#   nntp_group_line(&[uint8] line, &uint64 last, &uint64 first, &uint64 flag_s, &uint64 flag_e, &uint64 name_end) -> bool   "misc.test 3002322 3000234 y": the group is line[0:name_end]
+#   nntp_group_reply(&[uint8] line, &uint64 count, &uint64 first, &uint64 last, &uint64 name_s) -> bool   "211 n first last name"
+#   nntp_tab_next(&[uint8] line, &uint64 at, &uint64 s, &uint64 e) -> bool    overview fields
+#   nntp_caps_next(&[uint8] text, &uint64 at, &uint64 ls, &uint64 le) -> bool   one capability line per call (a line is "NAME arg arg")
+#   nntp_decode_header(&[uint8] s, &[uint8] out, &uint64 len) -> int64   RFC 2047 words decoded (utf-8 and ascii kept as bytes), whitespace between adjacent encoded words dropped
+#   nntp_unstuff(&[uint8] data, &[uint8] out, &uint64 len, &uint64 consumed) -> int64   multi line block with dot unstuffing (1 when more data is needed)
+#   nntp_connect(...), nntp_login(...), nntp_group(...), nntp_article(...), nntp_post(...) -> ERR_LEGACY_UNSUPPORTED
+
+$import: $sn::net::bytes;
+$import: $sc::mail_protocols::codec;
+$import: $sc::mail_protocols::pop;
+$import: ./errors;
+
+$const: uint64 NNTP_PORT <- 119;
+$const: uint64 NNTPS_PORT <- 563;
+
+$fn:"nntp_status"(&[uint8] line, &uint64 code, &uint64 ts) -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 k <- 0;
+    $if (line.len < 3) { $ret ERR_LEGACY_PROTO; }
+    $while (k < 3) { $if (line[k] < '0' || line[k] > '9') { $ret ERR_LEGACY_PROTO; } v <- v * 10 + (line[k] as uint64 - '0'); k += 1; }
+    $if (line.len > 3 && line[3] != ' ') { $ret ERR_LEGACY_PROTO; }
+    *code <- v; *ts <- 3; $if (line.len > 3) { *ts <- 4; }
+    $ret ln_classify_reply(v);
+}
+
+$fn:"nntp_next_word"(&[uint8] s, &uint64 at, &uint64 ws, &uint64 we) -> bool {
+    $var: uint64 i <- *at;
+    $while (i < s.len && (s[i] == ' ' || s[i] == 9)) { i += 1; }
+    $if (i >= s.len) { $ret false; }
+    *ws <- i;
+    $while (i < s.len && s[i] != ' ' && s[i] != 9) { i += 1; }
+    *we <- i; *at <- i;
+    $ret true;
+}
+
+$fn:"nntp_group_line"(&[uint8] line, &uint64 last, &uint64 first, &uint64 fs, &uint64 fe, &uint64 name_end) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 ws <- 0;
+    $var: uint64 we <- 0;
+    $if (!nntp_next_word(line, &at, &ws, &we)) { $ret false; }
+    *name_end <- we;
+    $if (!nntp_next_word(line, &at, &ws, &we) || !net_parse_dec(line[ws:we], last)) { $ret false; }
+    $if (!nntp_next_word(line, &at, &ws, &we) || !net_parse_dec(line[ws:we], first)) { $ret false; }
+    $if (!nntp_next_word(line, &at, &ws, &we)) { $ret false; }
+    *fs <- ws; *fe <- we;
+    $ret true;
+}
+
+$fn:"nntp_group_reply"(&[uint8] line, &uint64 count, &uint64 first, &uint64 last, &uint64 name_s) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 ws <- 0;
+    $var: uint64 we <- 0;
+    $if (!net_starts(line, "211")) { $ret false; }
+    at <- 3;
+    $if (!nntp_next_word(line, &at, &ws, &we) || !net_parse_dec(line[ws:we], count)) { $ret false; }
+    $if (!nntp_next_word(line, &at, &ws, &we) || !net_parse_dec(line[ws:we], first)) { $ret false; }
+    $if (!nntp_next_word(line, &at, &ws, &we) || !net_parse_dec(line[ws:we], last)) { $ret false; }
+    $if (!nntp_next_word(line, &at, &ws, &we)) { $ret false; }
+    *name_s <- ws;
+    $ret true;
+}
+
+$fn:"nntp_tab_next"(&[uint8] line, &uint64 at, &uint64 s, &uint64 e) -> bool {
+    $var: uint64 i <- *at;
+    $if (i > line.len) { $ret false; }
+    *s <- i;
+    $while (i < line.len && line[i] != 9) { i += 1; }
+    *e <- i; *at <- i + 1;
+    $ret true;
+}
+
+$fn:"nntp_caps_next"(&[uint8] text, &uint64 at, &uint64 ls, &uint64 le) -> bool {
+    $var: uint64 i <- *at;
+    $if (i >= text.len) { $ret false; }
+    *ls <- i;
+    $while (i < text.len && text[i] != 10) { i += 1; }
+    *le <- i; $if (*le > *ls && text[*le - 1] == 13) { *le -= 1; }
+    *at <- i + 1;
+    $ret true;
+}
+
+$fn:"nntp_decode_header"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:1024] tmp;
+    $var: uint64 at <- 0;
+    $var: uint64 ws <- 0;
+    $var: uint64 we <- 0;
+    $var: uint64 gap <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 cs <- 0;
+    $var: uint64 kd <- 0;
+    $var: uint64 ts <- 0;
+    $var: uint64 te <- 0;
+    $var: uint64 prev_enc <- 0;
+    $var: uint64 first <- 1;
+    net_out_init(&w, out);
+    $while (nntp_next_word(s, &at, &ws, &we)) {
+        gap <- ws;
+        $if (mp_ew_parse(s[ws:we], &cs, &kd, &ts, &te) && mp_ew_decode(s[ws:we], tmp[0:1024], &n) == 0) {
+            $if (first == 0 && prev_enc == 0) { net_out_byte(&w, ' '); }
+            net_out_str(&w, tmp[0:n]); prev_enc <- 1;
+        } $else {
+            $if (first == 0) { net_out_byte(&w, ' '); }
+            net_out_str(&w, s[ws:we]); prev_enc <- 0;
+        }
+        first <- 0;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"nntp_unstuff"(&[uint8] data, &[uint8] out, &uint64 len, &uint64 consumed) -> int64 { $ret mp_pop_body(data, out, len, consumed); }
+
+$fn:"nntp_connect"(&[uint8] host, uint64 port) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
+$fn:"nntp_login"(&[uint8] user, &[uint8] password) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
+$fn:"nntp_group"(&[uint8] name) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
+$fn:"nntp_article"(&[uint8] spec) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
+$fn:"nntp_post"(&[uint8] data) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }

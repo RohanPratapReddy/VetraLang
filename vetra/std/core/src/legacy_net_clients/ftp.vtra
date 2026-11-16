@@ -1,0 +1,206 @@
+$lang: 1;
+# ftp.vtra : ftplib logic without a socket (doc section 2): constants, reply parsing, command lines, PORT and EPRT, MLSD facts, the plaintext rule; transfer and session entry points return ERR_LEGACY_UNSUPPORTED.
+#   FTP_PORT 21, FTP_MAX_LINE 8192, ftp_crlf() -> &[uint8]; ftp_error_kind_names() -> &[uint8] (LF separated, all_errors)
+#   ftp_parse_transfer_size(&[uint8] resp, &uint64 size) -> bool   parse150: "150 ... (123 bytes)"; ERR via ftp_check_prefix
+#   ftp_parse_passive_v4(&[uint8] resp, &[uint8] host_out, &uint64 host_len, &uint64 port) -> int64   parse227; ERR_LEGACY_REPLY when not 227, ERR_LEGACY_PROTO when the tuple is bad
+#   ftp_parse_passive_ext(&[uint8] resp, &uint64 port) -> int64   parse229 "(|||6446|)", the host is the peer
+#   ftp_parse_pwd(&[uint8] resp, &[uint8] out, &uint64 len) -> int64   parse257 (doubled quotes folded), "" when the reply has no quoted name
+#   ftp_putcmd(&[uint8] line, &[uint8] out, &uint64 len) -> int64   CR or LF inside is ERR_LEGACY_PROTO; a line above FTP_MAX_LINE is ERR_LEGACY_LINE_TOO_LONG
+#   ftp_sanitize(&[uint8] s, &[uint8] out, &uint64 len) -> int64   "PASS secret" becomes "PASS ****" for debug output
+#   ftp_reply(&[uint8] buf, &uint64 code, &uint64 text_start, &uint64 consumed) -> int64   0 reply, 1 need more, else ERR_LEGACY_PROTO (multi line replies as in smtp)
+#   ftp_sendport(&[uint8] host, uint64 port, out, &len) -> int64, ftp_sendeprt(&[uint8] host, uint64 port, out, &len) -> int64
+#   ftp_mlsd_fact_next(&[uint8] line, &uint64 at, &uint64 ks, &uint64 ke, &uint64 vs, &uint64 ve) -> bool, ftp_mlsd_name(&[uint8] line) -> &[uint8], ftp_mlsd_time(&[uint8] s, &int64 unix) -> bool (YYYYMMDDHHMMSS)
+#   ftp_plaintext_allowed(bool tls, bool allow_plaintext) -> int64, ftp_pasv_use_server_host(bool trust_server_pasv_ipv4_address) -> bool (false: the peer address is used)
+#   ftp_connect(...), ftp_login(...), ftp_retr(...), ftp_stor(...), ftp_copy(...) -> ERR_LEGACY_UNSUPPORTED
+
+$import: $sn::net::bytes;
+$import: $sn::http_client::date;
+$import: $sc::mail_protocols::smtp;
+$import: ./errors;
+
+$const: uint64 FTP_PORT <- 21;
+$const: uint64 FTP_MAX_LINE <- 8192;
+
+$fn:"ftp_crlf"() -> &[uint8] { $ret "\r\n"; }
+$fn:"ftp_error_kind_names"() -> &[uint8] { $ret "ERR_LEGACY_REPLY\nERR_LEGACY_TEMP\nERR_LEGACY_PERM\nERR_LEGACY_PROTO\nERR_LEGACY_EOF"; }
+
+$fn:"ftp_parse_transfer_size"(&[uint8] resp, &uint64 size) -> bool {
+    $var: uint64 close <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $if (!net_starts(resp, "150")) { $ret false; }
+    close <- resp.len;
+    $while (close > 0 && resp[close - 1] != ')') { close -= 1; }
+    $if (close < 8) { $ret false; }
+    i <- close - 1;
+    $if (i < 7 || !net_ieq(resp[i - 6:i], " bytes")) { $ret false; }
+    j <- i - 6;
+    i <- j;
+    $while (i > 0 && resp[i - 1] >= '0' && resp[i - 1] <= '9') { i -= 1; }
+    $if (i == j || i == 0 || resp[i - 1] != '(') { $ret false; }
+    $ret net_parse_dec(resp[i:j], size);
+}
+
+$fn:"ftp_parse_passive_v4"(&[uint8] resp, &[uint8] host, &uint64 hl, &uint64 port) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 p1 <- 0;
+    $var: uint64 digits <- 0;
+    $if (!net_starts(resp, "227")) { $ret ERR_LEGACY_REPLY; }
+    i <- 3;
+    $while (i < resp.len && resp[i] != '(') { i += 1; }
+    $if (i >= resp.len) { $ret ERR_LEGACY_PROTO; }
+    i += 1;
+    net_out_init(&w, host);
+    $while (n < 6) {
+        v <- 0; digits <- 0;
+        $while (i < resp.len && resp[i] >= '0' && resp[i] <= '9') { v <- v * 10 + (resp[i] as uint64 - '0'); i += 1; digits += 1; }
+        $if (digits == 0 || v > 255) { $ret ERR_LEGACY_PROTO; }
+        $if (n < 4) { $if (n > 0) { net_out_byte(&w, '.'); } net_out_dec(&w, v); }
+        $if (n == 4) { p1 <- v; }
+        $if (n == 5) { *port <- p1 * 256 + v; }
+        n += 1;
+        $if (n < 6) { $if (i >= resp.len || resp[i] != ',') { $ret ERR_LEGACY_PROTO; } i += 1; }
+    }
+    *hl <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"ftp_parse_passive_ext"(&[uint8] resp, &uint64 port) -> int64 {
+    $var: uint64 i <- 3;
+    $var: uint64 d <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 digits <- 0;
+    $if (!net_starts(resp, "229")) { $ret ERR_LEGACY_REPLY; }
+    $while (i < resp.len && resp[i] != '(') { i += 1; }
+    $if (i + 5 >= resp.len) { $ret ERR_LEGACY_PROTO; }
+    i += 1; d <- resp[i] as uint64;
+    $if (resp[i + 1] != d || resp[i + 2] != d) { $ret ERR_LEGACY_PROTO; }
+    i += 3;
+    $while (i < resp.len && resp[i] >= '0' && resp[i] <= '9') { v <- v * 10 + (resp[i] as uint64 - '0'); i += 1; digits += 1; $if (v > 65535) { $ret ERR_LEGACY_PROTO; } }
+    $if (digits == 0 || i >= resp.len || resp[i] != d) { $ret ERR_LEGACY_PROTO; }
+    *port <- v;
+    $ret LN_OK;
+}
+
+$fn:"ftp_parse_pwd"(&[uint8] resp, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    net_out_init(&w, out);
+    *len <- 0;
+    $if (!net_starts(resp, "257")) { $ret ERR_LEGACY_REPLY; }
+    $if (resp.len < 5 || resp[3] != ' ' || resp[4] != '"') { $ret LN_OK; }
+    i <- 5;
+    $while (i < resp.len) {
+        $if (resp[i] == '"') {
+            $if (i + 1 < resp.len && resp[i + 1] == '"') { net_out_byte(&w, '"'); i += 2; $continue; }
+            $break;
+        }
+        net_out_byte(&w, resp[i] as uint64); i += 1;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"ftp_putcmd"(&[uint8] line, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $while (i < line.len) { $if (line[i] == 13 || line[i] == 10) { $ret ERR_LEGACY_PROTO; } i += 1; }
+    $if (line.len > FTP_MAX_LINE) { $ret ERR_LEGACY_LINE_TOO_LONG; }
+    net_out_init(&w, out);
+    net_out_str(&w, line); net_out_str(&w, "\r\n");
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"ftp_sanitize"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    net_out_init(&w, out);
+    $if (net_istarts(s, "pass ") || net_istarts(s, "acct ")) { net_out_str(&w, s[0:5]); net_out_str(&w, "****"); }
+    $else { net_out_str(&w, s); }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"ftp_reply"(&[uint8] buf, &uint64 code, &uint64 ts, &uint64 consumed) -> int64 {
+    $var: int64 st <- mp_smtp_reply(buf, code, ts, consumed);
+    $if (st == 1) { $ret 1; }
+    $if (st != 0) { $ret ERR_LEGACY_PROTO; }
+    $ret LN_OK;
+}
+
+$fn:"ftp_sendport"(&[uint8] host, uint64 port, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $if (port > 65535) { $ret ERR_LEGACY_PROTO; }
+    net_out_init(&w, out);
+    net_out_str(&w, "PORT ");
+    $while (i < host.len) { $if (host[i] == '.') { net_out_byte(&w, ','); } $else { net_out_byte(&w, host[i] as uint64); } i += 1; }
+    net_out_byte(&w, ','); net_out_dec(&w, port // 256); net_out_byte(&w, ','); net_out_dec(&w, port % 256);
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"ftp_sendeprt"(&[uint8] host, uint64 port, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $if (port > 65535) { $ret ERR_LEGACY_PROTO; }
+    net_out_init(&w, out);
+    net_out_str(&w, "EPRT |");
+    $if (net_find(host, ":", 0) >= 0) { net_out_byte(&w, '2'); } $else { net_out_byte(&w, '1'); }
+    net_out_byte(&w, '|'); net_out_str(&w, host); net_out_byte(&w, '|'); net_out_dec(&w, port); net_out_byte(&w, '|');
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+# facts are "name=value;" pairs before the first space of the line
+$fn:"ftp_mlsd_name"(&[uint8] line) -> &[uint8] {
+    $var: int64 sp <- net_find(line, " ", 0);
+    $if (sp < 0) { $ret line[0:0]; }
+    $ret line[sp as uint64 + 1:line.len];
+}
+
+$fn:"ftp_mlsd_fact_next"(&[uint8] line, &uint64 at, &uint64 ks, &uint64 ke, &uint64 vs, &uint64 ve) -> bool {
+    $var: int64 sp <- net_find(line, " ", 0);
+    $var: uint64 end <- line.len;
+    $var: uint64 i <- *at;
+    $var: uint64 e <- 0;
+    $var: uint64 q <- 0;
+    $if (sp >= 0) { end <- sp as uint64; }
+    $if (i >= end) { $ret false; }
+    e <- i;
+    $while (e < end && line[e] != ';') { e += 1; }
+    q <- i;
+    $while (q < e && line[q] != '=') { q += 1; }
+    $if (q >= e) { *at <- e + 1; *ks <- i; *ke <- e; *vs <- e; *ve <- e; $ret true; }
+    *ks <- i; *ke <- q; *vs <- q + 1; *ve <- e; *at <- e + 1;
+    $ret true;
+}
+
+$fn:"ftp_mlsd_time"(&[uint8] s, &int64 unix) -> bool {
+    $var: uint64 y <- 0;
+    $var: uint64 mo <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 hh <- 0;
+    $var: uint64 mm <- 0;
+    $var: uint64 ss <- 0;
+    $if (s.len < 14) { $ret false; }
+    $if (!net_parse_dec(s[0:4], &y) || !net_parse_dec(s[4:6], &mo) || !net_parse_dec(s[6:8], &d) || !net_parse_dec(s[8:10], &hh) || !net_parse_dec(s[10:12], &mm) || !net_parse_dec(s[12:14], &ss)) { $ret false; }
+    $if (mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mm > 59 || ss > 60) { $ret false; }
+    *unix <- hc_days_from_civil(y as int64, mo, d) * 86400 + (hh * 3600 + mm * 60 + ss) as int64;
+    $ret true;
+}
+
+$fn:"ftp_plaintext_allowed"(bool tls, bool allow_plaintext) -> int64 {
+    $if (tls || allow_plaintext) { $ret LN_OK; }
+    $ret ERR_LEGACY_PLAINTEXT_DENIED;
+}
+
+$fn:"ftp_pasv_use_server_host"(bool trust) -> bool { $ret trust; }
+
+$fn:"ftp_connect"(&[uint8] host, uint64 port) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
+$fn:"ftp_login"(&[uint8] user, &[uint8] passwd, &[uint8] acct) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
+$fn:"ftp_retr"(&[uint8] cmd, uint64 blocksize) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
+$fn:"ftp_stor"(&[uint8] cmd, uint64 blocksize) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
+$fn:"ftp_copy"(&[uint8] srcname, &[uint8] dstname) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }

@@ -1,0 +1,205 @@
+$lang: 1;
+# cookies.vtra : http.cookies Morsel, BaseCookie and SimpleCookie (doc section 5): key rules, RFC 6265 style quoting, output, load.
+#   $struct:HsMorsel { key value comment domain expires path samesite version max_age secure httponly partitioned }   slice fields point into the caller's buffers; max_age -1 means absent
+#   hs_cookie_legal_key(&[uint8] k) -> bool, hs_is_reserved_key(&[uint8] k) -> bool, hs_samesite_valid(&[uint8] v) -> bool (Strict, Lax, None)
+#   hs_cookie_value_encode(&[uint8] v, &[uint8] out, &uint64 len) -> int64, hs_cookie_value_decode(&[uint8] coded, &[uint8] out, &uint64 len) -> int64
+#   hs_morsel_init(&HsMorsel m, &[uint8] key, &[uint8] value) -> int64 (ERR_HSRV_COOKIE_ILLEGAL_KEY), hs_morsel_set_attr(&HsMorsel m, &[uint8] name, &[uint8] value) -> int64 (ERR_HSRV_COOKIE_BAD_ATTR)
+#   hs_morsel_output(&HsMorsel m, &[uint8] header, &[uint8] out, &uint64 len) -> int64    "Set-Cookie: k=v; Domain=..." with the attributes in sorted key order; hs_morsel_js_output(&HsMorsel m, out, &len) -> int64
+#   hs_cookie_load(&[uint8] text, &[HsMorsel] table, &uint64 count, &[uint8] arena) -> int64    "a=1; b=\"x y\"; Path=/" (attributes go to the last morsel); ERR_HSRV_COOKIE_PARSE
+#   hs_cookie_expires(int64 unix, out, &len) -> int64 (the date form of Morsel expires given as a number)
+
+$import: $sn::net::bytes;
+$import: $sn::http_client::date;
+$import: ./errors;
+
+$struct:HsMorsel {
+    &[uint8] key;
+    &[uint8] value;
+    &[uint8] comment;
+    &[uint8] domain;
+    &[uint8] expires;
+    &[uint8] path;
+    &[uint8] samesite;
+    &[uint8] version;
+    int64 max_age;
+    uint64 secure;
+    uint64 httponly;
+    uint64 partitioned;
+}
+
+$fn:"hs_legal_char"(uint64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == 39 || c == '*' || c == '+'
+        || c == '-' || c == '.' || c == '^' || c == '_' || c == '`' || c == '|' || c == '~' || c == ':';
+}
+
+$fn:"hs_cookie_legal_key"(&[uint8] k) -> bool {
+    $var: uint64 i <- 0;
+    $if (k.len == 0) { $ret false; }
+    $while (i < k.len) { $if (!hs_legal_char(k[i] as uint64)) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"hs_is_reserved_key"(&[uint8] k) -> bool {
+    $ret net_ieq(k, "expires") || net_ieq(k, "path") || net_ieq(k, "comment") || net_ieq(k, "domain") || net_ieq(k, "max-age") || net_ieq(k, "secure") || net_ieq(k, "httponly")
+        || net_ieq(k, "version") || net_ieq(k, "samesite") || net_ieq(k, "partitioned");
+}
+
+$fn:"hs_samesite_valid"(&[uint8] v) -> bool { $ret net_ieq(v, "Strict") || net_ieq(v, "Lax") || net_ieq(v, "None"); }
+
+$fn:"hs_cookie_value_encode"(&[uint8] v, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 plain <- 1;
+    net_out_init(&w, out);
+    $while (i < v.len) { $if (!hs_legal_char(v[i] as uint64)) { plain <- 0; } i += 1; }
+    $if (plain == 1) { net_out_str(&w, v); *len <- w.pos; $ret net_out_status(&w); }
+    net_out_byte(&w, '"');
+    i <- 0;
+    $while (i < v.len) {
+        c <- v[i] as uint64;
+        $if (c == '"') { net_out_byte(&w, 92); net_out_byte(&w, '"'); }
+        $else $if (c == 92) { net_out_byte(&w, 92); net_out_byte(&w, 92); }
+        $else $if (hs_legal_char(c) || c == ' ' || c == '(' || c == ')' || c == '/' || c == '<' || c == '=' || c == '>' || c == '?' || c == '@' || c == '[' || c == ']' || c == '{' || c == '}') { net_out_byte(&w, c); }
+        $else { net_out_byte(&w, 92); net_out_byte(&w, '0' + ((c >&s 6) & 7)); net_out_byte(&w, '0' + ((c >&s 3) & 7)); net_out_byte(&w, '0' + (c & 7)); }
+        i += 1;
+    }
+    net_out_byte(&w, '"');
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"hs_octal"(uint64 c) -> bool { $ret c >= '0' && c <= '7'; }
+
+$fn:"hs_cookie_value_decode"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: &[uint8] t <- s;
+    net_out_init(&w, out);
+    $if (t.len < 2 || t[0] != '"' || t[t.len - 1] != '"') { net_out_str(&w, t); *len <- w.pos; $ret net_out_status(&w); }
+    t <- t[1:t.len - 1];
+    $while (i < t.len) {
+        $if (t[i] == 92 && i + 3 < t.len + 0 && hs_octal(t[i + 1] as uint64) && hs_octal(t[i + 2] as uint64) && hs_octal(t[i + 3] as uint64)) {
+            net_out_byte(&w, ((t[i + 1] as uint64 - '0') * 64 + (t[i + 2] as uint64 - '0') * 8 + (t[i + 3] as uint64 - '0')) & 255); i += 4;
+        } $else $if (t[i] == 92 && i + 1 < t.len) { net_out_byte(&w, t[i + 1] as uint64); i += 2; }
+        $else { net_out_byte(&w, t[i] as uint64); i += 1; }
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"hs_morsel_init"(&HsMorsel m, &[uint8] key, &[uint8] value) -> int64 {
+    $if (hs_is_reserved_key(key)) { $ret ERR_HSRV_COOKIE_ILLEGAL_KEY; }
+    $if (!hs_cookie_legal_key(key)) { $ret ERR_HSRV_COOKIE_ILLEGAL_KEY; }
+    m.key <- key; m.value <- value; m.comment <- ""; m.domain <- ""; m.expires <- ""; m.path <- ""; m.samesite <- ""; m.version <- "";
+    m.max_age <- 0 - 1; m.secure <- 0; m.httponly <- 0; m.partitioned <- 0;
+    $ret HS_OK;
+}
+
+$fn:"hs_morsel_set_attr"(&HsMorsel m, &[uint8] name, &[uint8] value) -> int64 {
+    $var: uint64 n <- 0;
+    $if (net_ieq(name, "expires")) { m.expires <- value; $ret HS_OK; }
+    $if (net_ieq(name, "path")) { m.path <- value; $ret HS_OK; }
+    $if (net_ieq(name, "comment")) { m.comment <- value; $ret HS_OK; }
+    $if (net_ieq(name, "domain")) { m.domain <- value; $ret HS_OK; }
+    $if (net_ieq(name, "version")) { m.version <- value; $ret HS_OK; }
+    $if (net_ieq(name, "samesite")) { $if (!hs_samesite_valid(value)) { $ret ERR_HSRV_COOKIE_BAD_ATTR; } m.samesite <- value; $ret HS_OK; }
+    $if (net_ieq(name, "max-age")) { $if (!net_parse_dec(value, &n)) { $ret ERR_HSRV_COOKIE_BAD_ATTR; } m.max_age <- n as int64; $ret HS_OK; }
+    $if (net_ieq(name, "secure")) { m.secure <- 1; $ret HS_OK; }
+    $if (net_ieq(name, "httponly")) { m.httponly <- 1; $ret HS_OK; }
+    $if (net_ieq(name, "partitioned")) { m.partitioned <- 1; $ret HS_OK; }
+    $ret ERR_HSRV_COOKIE_BAD_ATTR;
+}
+
+$fn:"hs_morsel_attr"(&NetOut w, &[uint8] label, &[uint8] value) {
+    net_out_str(w, "; "); net_out_str(w, label); net_out_byte(w, '='); net_out_str(w, value);
+    $ret;
+}
+
+$fn:"hs_morsel_output"(&HsMorsel m, &[uint8] header, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:2048] enc;
+    $var: uint64 n <- 0;
+    net_out_init(&w, out);
+    $if (header.len > 0) { net_out_str(&w, header); net_out_byte(&w, ' '); }
+    $if (hs_cookie_value_encode(m.value, enc[0:2048], &n) != 0) { $ret ERR_HSRV_SHORT_BUFFER; }
+    net_out_str(&w, m.key); net_out_byte(&w, '='); net_out_str(&w, enc[0:n]);
+    $if (m.comment.len > 0) { hs_morsel_attr(&w, "Comment", m.comment); }
+    $if (m.domain.len > 0) { hs_morsel_attr(&w, "Domain", m.domain); }
+    $if (m.expires.len > 0) { hs_morsel_attr(&w, "expires", m.expires); }
+    $if (m.httponly == 1) { net_out_str(&w, "; HttpOnly"); }
+    $if (m.max_age >= 0) { net_out_str(&w, "; Max-Age="); net_out_dec(&w, m.max_age as uint64); }
+    $if (m.partitioned == 1) { net_out_str(&w, "; Partitioned"); }
+    $if (m.path.len > 0) { hs_morsel_attr(&w, "Path", m.path); }
+    $if (m.samesite.len > 0) { hs_morsel_attr(&w, "SameSite", m.samesite); }
+    $if (m.secure == 1) { net_out_str(&w, "; Secure"); }
+    $if (m.version.len > 0) { hs_morsel_attr(&w, "Version", m.version); }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"hs_morsel_js_output"(&HsMorsel m, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:2048] line;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $if (hs_morsel_output(m, "", line[0:2048], &n) != 0) { $ret ERR_HSRV_SHORT_BUFFER; }
+    net_out_init(&w, out);
+    net_out_str(&w, "\n        <script type=\"text/javascript\">\n        <!-- begin hiding\n        document.cookie = \"");
+    $while (k < n) { $if (line[k] == '"') { net_out_byte(&w, 92); } net_out_byte(&w, line[k] as uint64); k += 1; }
+    net_out_str(&w, "\";\n        // end hiding -->\n        </script>\n        ");
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"hs_cookie_expires"(int64 unix, &[uint8] out, &uint64 len) -> int64 {
+    $if (hc_http_date_format(unix, out, len) != 0) { $ret ERR_HSRV_BAD_STATUS; }
+    $ret HS_OK;
+}
+
+$fn:"hs_cookie_load"(&[uint8] text, &[HsMorsel] table, &uint64 count, &[uint8] arena) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 inq <- 0;
+    $var: uint64 apos <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 eq <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 k <- 0;
+    $var: &[uint8] item <- text;
+    $var: &[uint8] key <- text;
+    $var: &[uint8] val <- text;
+    $var: uint64 cnt <- 0;
+    $var: int64 st <- 0;
+    $while (i <= text.len) {
+        $if (i < text.len && text[i] == '"') { inq <- 1 - inq; }
+        $if (i == text.len || (text[i] == ';' && inq == 0)) {
+            item <- net_trim(text[s:i]);
+            s <- i + 1;
+            $if (item.len > 0) {
+                found <- 0; eq <- 0;
+                $while (eq < item.len) { $if (item[eq] == '=') { found <- 1; $break; } eq += 1; }
+                $if (found == 1) { key <- net_trim(item[0:eq]); val <- net_trim(item[eq + 1:item.len]); } $else { key <- item; val <- item[0:0]; }
+                $if (key.len > 0 && key[0] == '$') { key <- key[1:key.len]; }
+                $if (hs_is_reserved_key(key)) {
+                    $if (cnt == 0) { $ret ERR_HSRV_COOKIE_PARSE; }
+                    k <- 0;
+                    $if (hs_cookie_value_decode(val, arena[apos:arena.len], &n) != 0) { $ret ERR_HSRV_SHORT_BUFFER; }
+                    st <- hs_morsel_set_attr(&table[cnt - 1], key, arena[apos:apos + n]);
+                    apos += n;
+                    $if (st != 0) { $ret ERR_HSRV_COOKIE_PARSE; }
+                } $else {
+                    $if (found == 0 || !hs_cookie_legal_key(key) || cnt >= table.len) { $ret ERR_HSRV_COOKIE_PARSE; }
+                    $if (hs_cookie_value_decode(val, arena[apos:arena.len], &n) != 0) { $ret ERR_HSRV_SHORT_BUFFER; }
+                    st <- hs_morsel_init(&table[cnt], key, arena[apos:apos + n]);
+                    apos += n;
+                    $if (st != 0) { $ret ERR_HSRV_COOKIE_PARSE; }
+                    cnt += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    *count <- cnt;
+    $ret HS_OK;
+}

@@ -1,0 +1,39 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sc::legacy_net_clients;
+$buf[uint8:512] outb;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 ev <- 0;
+    $var: uint64 at <- 0;
+    $var: int64 unix <- 0;
+    $var: &[uint8] raw <- "ab\xff\xffc\xff\xfd\x01\xff\xfa\x18\x01x\xff\xf0z";
+    $var: &[uint8] line <- "type=file;size=12;modify=19941115124526; my file.txt";
+    tk_init();
+    tk_i64(ftp_parse_transfer_size("150 Opening BINARY mode data connection for f (1234 bytes)", &a) as int64); tk_u64(a); tk_str(" ");
+    tk_i64(ftp_parse_passive_v4("227 Entering Passive Mode (192,168,1,2,19,136).", outb[0:512], &n, &b)); tk_bytes(outb[0:n]); tk_str(":"); tk_u64(b); tk_str(" ");
+    tk_i64(ftp_parse_passive_v4("226 done", outb[0:512], &n, &b)); tk_i64(ftp_parse_passive_v4("227 (1,2,3,4,5)", outb[0:512], &n, &b)); tk_str(" ");
+    tk_i64(ftp_parse_passive_ext("229 Entering Extended Passive Mode (|||6446|)", &b)); tk_u64(b); tk_nl();
+    ftp_parse_pwd("257 \"/a \"\"q\"\" b\" created", outb[0:512], &n); tk_bytes(outb[0:n]); tk_nl();
+    tk_i64(ftp_putcmd("RETR a\r\nDELE b", outb[0:512], &n)); ftp_sanitize("PASS secret", outb[0:512], &n); tk_bytes(outb[0:n]); tk_nl();
+    ftp_sendport("10.0.0.1", 5000, outb[0:512], &n); tk_bytes(outb[0:n]); tk_str(" "); ftp_sendeprt("::1", 21, outb[0:512], &n); tk_bytes(outb[0:n]); tk_nl();
+    at <- 0;
+    $while (ftp_mlsd_fact_next(line, &at, &a, &b, &c, &d)) { tk_bytes(line[a:b]); tk_str("="); tk_bytes(line[c:d]); tk_str(","); }
+    tk_bytes(ftp_mlsd_name(line)); tk_str(" "); ftp_mlsd_time("19941115124526", &unix); tk_i64(unix); tk_nl();
+    tk_i64(ftp_reply("226-a\r\n226 b\r\n", &a, &b, &c)); tk_u64(a); tk_u64(c); tk_i64(ftp_plaintext_allowed(false, false)); tk_nl();
+    telnet_escape("a\xffb", outb[0:512], &n); tk_hexbytes(outb[0:n]); tk_str(" "); telnet_unescape(raw, outb[0:512], &n); tk_hexbytes(outb[0:n]); tk_nl();
+    at <- 0;
+    $while (telnet_next(raw, &at, &ev, &a, &b, &c) == 1) { tk_u64(ev); tk_str(":"); tk_u64(a); tk_str(","); tk_u64(b); tk_str(" "); }
+    tk_nl();
+    telnet_refuse(TELNET_DO, TELNET_OPT_ECHO, outb[0:512], &n); tk_hexbytes(outb[0:n]); tk_str(" "); tk_i64(telnet_connect("h", 23, false)); tk_i64(telnet_read_until("login: x", "login:")); tk_nl();
+    tk_i64(nntp_status("411 no such group", &a, &b)); tk_u64(a); tk_str(" ");
+    tk_i64(nntp_group_line("misc.test 3002322 3000234 y", &a, &b, &c, &d, &e) as int64); tk_u64(a); tk_u64(b); tk_u64(e); tk_str(" ");
+    nntp_decode_header("=?utf-8?q?h=C3=A9?= =?utf-8?q?llo?= plain", outb[0:512], &n); tk_bytes(outb[0:n]); tk_nl();
+    tk_i64(nntp_connect("h", 119)); tk_nl();
+    $ret tk_finish();
+}

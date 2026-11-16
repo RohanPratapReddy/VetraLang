@@ -1,0 +1,146 @@
+$lang: 1;
+# wsgi.vtra : wsgiref util, headers, handlers constants and validation (doc section 7), on byte ranges and the http_client header table (HcHeaders).
+#   hs_guess_scheme(&[uint8] https_var) -> &[uint8]    "https" for yes, on or 1, else "http"
+#   hs_request_uri(scheme, host, script_name, path_info, query, bool include_query, out, &len) -> int64, hs_application_uri(scheme, host, script_name, out, &len) -> int64
+#   hs_shift_path_info(&[uint8] script_name, &[uint8] path_info, &uint64 seg_s, &uint64 seg_e, &uint64 new_script_len) -> bool   the first path segment of path_info moves to the script name
+#   hs_is_hop_by_hop(&[uint8] name) -> bool, hs_format_date_time(int64 unix, out, &len) -> int64
+#   hs_wsgi_add_header(&HcHeaders h, &[uint8] name, &[uint8] value, &[uint8] params) -> int64    params "k=v;k2=v2" becomes "; k=\"v\"" pairs (value-only params keep the bare key)
+#   hs_check_status(&[uint8] status) -> int64 (3 digit code, space, reason; ERR_HSRV_WSGI_INVALID), hs_check_headers(&HcHeaders h) -> int64 (no ':' or control byte in names, no trailing '-' or '_', no hop by hop header, no CR or LF in values)
+#   hs_check_content_type(&[uint8] status, &HcHeaders h) -> int64   a status without a body (204, 304, 1xx) must not carry Content-Type; any other must
+#   hs_wsgi_start_response(bool headers_sent, bool has_exc_info) -> int64 (ERR_HSRV_WSGI_HEADERS_SENT after the body began without exc_info)
+#   HOP_BY_HOP list in hs_is_hop_by_hop; WSGI_VERSION_MAJOR 1, WSGI_VERSION_MINOR 0; BaseHandler flags hs_wsgi_multithread()/multiprocess()/run_once() -> bool (all false)
+
+$import: $sn::net::bytes;
+$import: $sn::http_client::headers;
+$import: $sn::http_client::date;
+$import: $sc::url_tools::quote;
+$import: ./errors;
+
+$const: uint64 WSGI_VERSION_MAJOR <- 1;
+$const: uint64 WSGI_VERSION_MINOR <- 0;
+
+$fn:"hs_wsgi_multithread"() -> bool { $ret false; }
+$fn:"hs_wsgi_multiprocess"() -> bool { $ret false; }
+$fn:"hs_wsgi_run_once"() -> bool { $ret false; }
+
+$fn:"hs_guess_scheme"(&[uint8] v) -> &[uint8] {
+    $if (net_eq(v, "yes") || net_eq(v, "on") || net_eq(v, "1")) { $ret "https"; }
+    $ret "http";
+}
+
+$fn:"hs_application_uri"(&[uint8] scheme, &[uint8] host, &[uint8] script, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:1024] q;
+    $var: uint64 n <- 0;
+    net_out_init(&w, out);
+    net_out_str(&w, scheme); net_out_str(&w, "://"); net_out_str(&w, host);
+    $if (ut_quote(script, "/;=,", false, q[0:1024], &n) != 0) { $ret ERR_HSRV_SHORT_BUFFER; }
+    $if (n == 0) { net_out_byte(&w, '/'); } $else { net_out_str(&w, q[0:n]); }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"hs_request_uri"(&[uint8] scheme, &[uint8] host, &[uint8] script, &[uint8] path, &[uint8] query, bool include_query, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:1024] q;
+    $var: uint64 n <- 0;
+    $var: uint64 al <- 0;
+    $var: int64 st <- hs_application_uri(scheme, host, script, out, &al);
+    $if (st != 0) { $ret st; }
+    net_out_init(&w, out); w.pos <- al;
+    $if (ut_quote(path, "/;=,", false, q[0:1024], &n) != 0) { $ret ERR_HSRV_SHORT_BUFFER; }
+    $if (script.len == 0 && n > 0) { net_out_str(&w, q[1:n]); } $else { net_out_str(&w, q[0:n]); }
+    $if (include_query && query.len > 0) { net_out_byte(&w, '?'); net_out_str(&w, query); }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"hs_shift_path_info"(&[uint8] script, &[uint8] path, &uint64 ss, &uint64 se, &uint64 new_script_len) -> bool {
+    $var: uint64 i <- 0;
+    $if (path.len == 0) { $ret false; }
+    $while (i < path.len && path[i] == '/') { i += 1; }
+    $if (i >= path.len) { $ret false; }
+    *ss <- i;
+    $while (i < path.len && path[i] != '/') { i += 1; }
+    *se <- i;
+    *new_script_len <- script.len + i;
+    $ret true;
+}
+
+$fn:"hs_is_hop_by_hop"(&[uint8] n) -> bool {
+    $ret net_ieq(n, "connection") || net_ieq(n, "keep-alive") || net_ieq(n, "proxy-authenticate") || net_ieq(n, "proxy-authorization") || net_ieq(n, "te") || net_ieq(n, "trailers")
+        || net_ieq(n, "transfer-encoding") || net_ieq(n, "upgrade");
+}
+
+$fn:"hs_format_date_time"(int64 unix, &[uint8] out, &uint64 len) -> int64 {
+    $if (hc_http_date_format(unix, out, len) != 0) { $ret ERR_HSRV_BAD_STATUS; }
+    $ret HS_OK;
+}
+
+$fn:"hs_wsgi_add_header"(&HcHeaders h, &[uint8] name, &[uint8] value, &[uint8] params) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:1024] tmp;
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: int64 eq <- 0;
+    $var: &[uint8] p <- params;
+    net_out_init(&w, tmp[0:1024]);
+    net_out_str(&w, value);
+    $while (i <= params.len) {
+        $if (i == params.len || params[i] == ';') {
+            p <- net_trim(params[s:i]);
+            $if (p.len > 0) {
+                net_out_str(&w, "; ");
+                eq <- net_find(p, "=", 0);
+                $if (eq < 0) { net_out_str(&w, p); }
+                $else { net_out_str(&w, p[0:eq as uint64]); net_out_str(&w, "=\""); net_out_str(&w, p[eq as uint64 + 1:p.len]); net_out_byte(&w, '"'); }
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $if (net_out_status(&w) != 0) { $ret ERR_HSRV_SHORT_BUFFER; }
+    $if (hc_hdr_add(h, name, tmp[0:w.pos]) != 0) { $ret ERR_HSRV_WSGI_INVALID; }
+    $ret HS_OK;
+}
+
+$fn:"hs_check_status"(&[uint8] s) -> int64 {
+    $var: uint64 i <- 0;
+    $if (s.len < 4 || s[3] != ' ') { $ret ERR_HSRV_WSGI_INVALID; }
+    $while (i < 3) { $if (s[i] < '0' || s[i] > '9') { $ret ERR_HSRV_WSGI_INVALID; } i += 1; }
+    $if (s[0] < '1' || s[0] > '5') { $ret ERR_HSRV_WSGI_INVALID; }
+    i <- 4;
+    $while (i < s.len) { $if (s[i] < 32 || s[i] == 127) { $ret ERR_HSRV_WSGI_INVALID; } i += 1; }
+    $ret HS_OK;
+}
+
+$fn:"hs_check_headers"(&HcHeaders h) -> int64 {
+    $var: uint64 i <- 0;
+    $var: &[uint8] n <- "";
+    $var: &[uint8] v <- "";
+    $var: uint64 k <- 0;
+    $while (i < h.count) {
+        $if (h.items[i].live == 1) {
+            n <- hc_hdr_name(h, i); v <- hc_hdr_value(h, i);
+            $if (!hc_hdr_token_ok(n) || hs_is_hop_by_hop(n) || n[n.len - 1] == '-' || n[n.len - 1] == '_') { $ret ERR_HSRV_WSGI_INVALID; }
+            k <- 0;
+            $while (k < v.len) { $if (v[k] == 13 || v[k] == 10) { $ret ERR_HSRV_WSGI_INVALID; } k += 1; }
+        }
+        i += 1;
+    }
+    $ret HS_OK;
+}
+
+$fn:"hs_check_content_type"(&[uint8] status, &HcHeaders h) -> int64 {
+    $var: uint64 code <- 0;
+    $var: bool has <- hc_hdr_has(h, "Content-Type");
+    $if (status.len < 3 || !net_parse_dec(status[0:3], &code)) { $ret ERR_HSRV_WSGI_INVALID; }
+    $if (code == 204 || code == 304 || code < 200) { $if (has) { $ret ERR_HSRV_WSGI_INVALID; } $ret HS_OK; }
+    $if (!has) { $ret ERR_HSRV_WSGI_INVALID; }
+    $ret HS_OK;
+}
+
+$fn:"hs_wsgi_start_response"(bool headers_sent, bool has_exc_info) -> int64 {
+    $if (headers_sent && !has_exc_info) { $ret ERR_HSRV_WSGI_HEADERS_SENT; }
+    $ret HS_OK;
+}
