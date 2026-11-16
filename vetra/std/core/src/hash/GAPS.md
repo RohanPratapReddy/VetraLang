@@ -45,7 +45,7 @@ Status words: `done` (available subset of the section is built and tested), `sub
 | std-hash-library#11.3 | cache admission with a Bloom filter | blocked-by-rung | `Result`, classes |
 | std-hash-library#11.4 | heavy hitters | blocked-by-rung | |
 | std-hash-library#12 | parity and migration | informative | |
-| std-hash-library#13 | tests and benchmarks | subset | the known answers of the document are checked in `tests/stdlib/core/hash/doc_values`; `$test:` and `$bench:` items need rung 4 |
+| std-hash-library#13 | tests and benchmarks | subset | the known answers of the document are checked in `tests/stdlib/hash/doc_values`; `$test:` and `$bench:` items need rung 4 |
 
 Beyond the document: SHA-256, SHA-384 and SHA-512 (`digest_sha256`, `digest_sha512`) are promoted for the encoding checksums (Base58Check) and as test oracles; the cryptographic library owns the full digest family.
 

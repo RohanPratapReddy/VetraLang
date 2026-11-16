@@ -22,6 +22,6 @@
 | std-utilities-library#7, #7.1 | worked example | blocked-by-rung | uses `Expected`, `Variant`, closures |
 | std-utilities-library#8, #8.2 | errors | done | the five codes used by the built items; the others belong to blocked types |
 | std-utilities-library#8.1 | signature roster | subset | cmp_* family and operator functors built; `bind`, `Placeholder` blocked-by-rung 3a |
-| std-utilities-library#8.4 | tests | subset | `tests/stdlib/core/utilities`; `$test:` and `$bench:` items need rung 4 |
+| std-utilities-library#8.4 | tests | subset | `tests/stdlib/utilities`; `$test:` and `$bench:` items need rung 4 |
 
 Doc example census: 19 blocks, 16 gated, 2 module, 1 decl-only.

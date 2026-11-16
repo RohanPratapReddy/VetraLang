@@ -1,8 +1,11 @@
 # check_layout.awk : compare the vetra tree with the tables of the scaffolding document (run by check_layout.sh).
 # Variables: scaf (scaffolding markdown), inv (inventory: "f <path>" or "d <path>/" per entry, relative to the vetra directory),
-# digits (layout_digit_names.table), allow (layout.allow), dmp (file with "<path>" lines that mention the notes folder), complete (0/1).
+# digits (layout_digit_names.table), allow (layout.allow), dmp (file with "<path>" lines that mention the notes folder),
+# empty (file with "<path>" lines of the empty files), complete (0/1).
 # Expectations come from the module tables of section 3 (a row's target column) and the file entries of the directory tree of section 2.
-# Output: "<CODE> <path>" lines (sorted by the caller): MISSING (only counted unless complete=1), EXTRAFILE, EXTRADIR, CASE, DIGITS, DMPREF.
+# Output: "<CODE> <path>" lines (sorted by the caller): MISSING (only counted unless complete=1), EXTRAFILE, EXTRADIR, CASE, DIGITS, DMPREF,
+# PYFILE (a Python file), CFILE (a C source or header), KEBAB (a hyphen in the last name of a path), STRAYROOT (a file directly in the
+# vetra directory other than README.md), EMPTYFILE (a 0-byte file outside tests/).
 function brace(s, out,   m, pre, body, post, n, a, i, k) {
     if (match(s, /\{[^{}]*\}/) == 0) { out[++k_out] = s; return }
     pre = substr(s, 1, RSTART - 1); body = substr(s, RSTART + 1, RLENGTH - 2); post = substr(s, RSTART + RLENGTH)
@@ -34,6 +37,8 @@ BEGIN {
     close(digits)
     while ((getline l < allow) > 0) { if (l ~ /^#/ || l ~ /^[ \t]*$/) continue; split(l, a, "|"); na++; acode[na] = a[1]; apath[na] = a[2] }
     close(allow)
+    while ((getline l < empty) > 0) emptyf[l] = 1
+    close(empty)
     while ((getline l < dmp) > 0) dmpf[l] = 1
     close(dmp)
     sec = ""; indir = ""; intree = 0
@@ -109,7 +114,7 @@ BEGIN {
     # digits in names inside the checked roots
     for (i = 1; i <= nfile + ndir; i++) {
         p = (i <= nfile) ? files[i] : dirs[i - nfile]
-        if (p !~ /^(compiler|cli|engines|std|non_std|engine_controls|data|examples)\// && p !~ /^tests\/(conventions|engines|cli|stdlib|tools|vmem_resilience|backends)\//) continue
+        if (p !~ /^(compiler|cli|engines|std|non_std|engine_controls|data|examples)\// && p !~ /^tests\//) continue
         n = split(p, a, "/")
         for (j = 1; j <= n; j++) {
             s = tolower(a[j]); if (s == "" || (a[j] in comp)) continue
@@ -118,6 +123,16 @@ BEGIN {
             if (s ~ /[0-9]/ && !allowed("DIGITS", p)) { print "DIGITS " p | srt; break }
         }
     }
+    # file kinds and names over the whole tree
+    for (i = 1; i <= nfile + ndir; i++) {
+        p = (i <= nfile) ? files[i] : dirs[i - nfile]
+        pq = p; sub(/\/$/, "", pq); plast = pq; sub(/^.*\//, "", plast)
+        if (i <= nfile && p ~ /\.(py|pyc|pyw)$/ && !allowed("PYFILE", p)) print "PYFILE " p | srt
+        if (i <= nfile && p ~ /\.(c|h|cc|cpp|cxx|hpp)$/ && !allowed("CFILE", p)) print "CFILE " p | srt
+        if (index(plast, "-") > 0 && !allowed("KEBAB", p)) print "KEBAB " p | srt
+        if (i <= nfile && p !~ /\// && p != "README.md" && !allowed("STRAYROOT", p)) print "STRAYROOT " p | srt
+    }
+    for (p in emptyf) if (p !~ /^tests\// && !allowed("EMPTYFILE", p)) print "EMPTYFILE " p | srt
     for (p in dmpf) if (!allowed("DMPREF", p)) print "DMPREF " p | srt
     print "#missing " missing | srt
     close(srt)

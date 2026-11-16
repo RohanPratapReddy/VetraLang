@@ -4,7 +4,7 @@
 # the first 8 primes (64 bits); H384: square roots of primes 9..16 (64 bits); H256: first 32 bits of the square roots of the first 8 primes.
 # Exit 0 when every constant matches, 1 otherwise, SKIP(bc) (exit 0) when bc is missing.
 HERE=$(cd "$(dirname "$0")" && pwd)
-SRC=$HERE/../../../../std/core/src/hash
+SRC=$HERE/../../../std/core/src/hash
 command -v bc > /dev/null || { echo "SKIP(bc)"; exit 0; }
 export LC_ALL=C BC_LINE_LENGTH=0
 T=$(mktemp -d "${TMPDIR:-/tmp}/shaconst.XXXXXX") || exit 99

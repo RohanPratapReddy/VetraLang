@@ -1,4 +1,4 @@
-# oracle.awk : independent reference implementations used by the generators of tests/stdlib/core (gawk with -M, arbitrary precision integers).
+# oracle.awk : independent reference implementations used by the generators of tests/stdlib/support_text (gawk with -M, arbitrary precision integers).
 # Every function works on a byte array b[0..n-1] of integers 0..255. None of this is shared with the Vetra code under test.
 function xand(a, b) { return and(a, b) }
 function bytes_text(s, b,    i, n) { n = length(s); for (i = 0; i < n; i++) b[i] = ord[substr(s, i + 1, 1)]; return n }

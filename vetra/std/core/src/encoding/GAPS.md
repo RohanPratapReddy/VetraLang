@@ -27,6 +27,6 @@ Status words as in hash/GAPS.md: done, subset, blocked-by-rung, blocked-by-oracl
 | std-encoding-library#11.2 | edge cases | done | RFC 8259 rules, varint rules, UTF-8 rules covered by tests |
 | std-encoding-library#11.3 | error codes | done | 14 kinds, messages, ids |
 | std-encoding-library#11.4 | thread safety | informative | |
-| std-encoding-library#13 | tests | subset | known answers in `tests/stdlib/core/encoding`; `$test:` items need rung 4 |
+| std-encoding-library#13 | tests | subset | known answers in `tests/stdlib/encoding`; `$test:` items need rung 4 |
 
 Doc example census (doc_examples.sh index): 18 blocks, 15 gated, 1 module, 1 decl-only, 1 test; none runs at this level.

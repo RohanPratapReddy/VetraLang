@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/primitive/disasm/run.sh : layer "disasm" = independent decoding of the emitted machine code + native execution.
-# For every NAME.vtra (composite programs, gen_cases.py):
+# For every NAME.vtra (composite programs, gen_cases.sh):
 #   1. compile with $PRIMITIVE_DEBUG (also --dump-code, to learn the code length N);
 #   2. decode the ELF text (file offset 0xB0+93 (after the runtime prelude), N-93 bytes) with
 #        objdump -b binary -m i386:x86-64 -M intel -D --start-address=0xB0+93 --stop-address=0xB0+N
