@@ -1,0 +1,51 @@
+$lang: 1;
+# core.vtra : validation helpers and fit lifecycle of the ml base library (doc sections 2, 3).
+#   mlc_check_xy(n_samples_x, n_samples_y, n_features) -> int64     ERR_MLC_INVALID_DATA for empty or mismatched input
+#   mlc_unique_sorted(&[uint64] sorted) -> uint64                    number of distinct values of a sorted label array
+#   mlc_is_multiclass(&[uint64] sorted) -> uint64                    one when more than two classes
+#   $struct:MlcEstimator { state n_features fit_count }              states MLC_UNFITTED, MLC_FITTED
+#   mlc_init(&MlcEstimator e), mlc_fit_done(&MlcEstimator e, n_features), mlc_predict_check(&MlcEstimator e, n_features) -> int64
+#   mlc_cross_val() -> int64                                         stub: ERR_MLC_NOT_IMPLEMENTED
+
+$const: int64 ERR_MLC_NOT_FITTED <- 9600;
+$const: int64 ERR_MLC_INVALID_DATA <- 9601;
+$const: int64 ERR_MLC_FEATURE_MISMATCH <- 9602;
+$const: int64 ERR_MLC_NOT_IMPLEMENTED <- 9619;
+$const: uint64 MLC_UNFITTED <- 0;
+$const: uint64 MLC_FITTED <- 1;
+
+$struct:MlcEstimator {
+    uint64 state;
+    uint64 n_features;
+    uint64 fit_count;
+}
+
+$fn:"mlc_check_xy"(uint64 nx, uint64 ny, uint64 nf) -> int64 {
+    $if (nx == 0 || nf == 0 || nx != ny) { $ret ERR_MLC_INVALID_DATA; }
+    $ret 0;
+}
+
+$fn:"mlc_unique_sorted"(&[uint64] s) -> uint64 {
+    $var: uint64 i <- 1;
+    $var: uint64 n <- 1;
+    $if (s.len == 0) { $ret 0; }
+    $while (i < s.len) { $if (s[i] != s[i - 1]) { n += 1; } i += 1; }
+    $ret n;
+}
+
+$fn:"mlc_is_multiclass"(&[uint64] s) -> uint64 {
+    $if (mlc_unique_sorted(s) > 2) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"mlc_init"(&MlcEstimator e) { e.state <- MLC_UNFITTED; e.n_features <- 0; e.fit_count <- 0; $ret; }
+
+$fn:"mlc_fit_done"(&MlcEstimator e, uint64 nf) { e.state <- MLC_FITTED; e.n_features <- nf; e.fit_count += 1; $ret; }
+
+$fn:"mlc_predict_check"(&MlcEstimator e, uint64 nf) -> int64 {
+    $if (e.state != MLC_FITTED) { $ret ERR_MLC_NOT_FITTED; }
+    $if (e.n_features != nf) { $ret ERR_MLC_FEATURE_MISMATCH; }
+    $ret 0;
+}
+
+$fn:"mlc_cross_val"() -> int64 { $ret ERR_MLC_NOT_IMPLEMENTED; }

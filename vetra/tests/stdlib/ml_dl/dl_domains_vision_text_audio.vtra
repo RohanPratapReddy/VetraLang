@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sm::dl_domains_vision_text_audio;
+$buf[uint64:12] boxes;
+$buf[uint64:3] order;
+$buf[uint64:3] keep;
+$buf[uint64:4] voc;
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_u64(vis_iou_q16(0, 0, 10, 10, 5, 0, 15, 10)); tk_nl();
+    tk_u64(vis_out_size(32, 3, 1, 2, 1)); tk_u64(vis_out_size(2, 5, 0, 1, 1)); tk_nl();
+    boxes[0] <- 0; boxes[1] <- 0; boxes[2] <- 10; boxes[3] <- 10;
+    boxes[4] <- 1; boxes[5] <- 1; boxes[6] <- 10; boxes[7] <- 10;
+    boxes[8] <- 20; boxes[9] <- 20; boxes[10] <- 30; boxes[11] <- 30;
+    order[0] <- 0; order[1] <- 1; order[2] <- 2;
+    tk_u64(vis_nms_keep(boxes[0:12], order[0:3], keep[0:3], 32768)); tk_u64(keep[1]); tk_nl();
+    voc[0] <- 77; voc[1] <- 5; voc[2] <- 88; voc[3] <- 6;
+    tk_u64(vis_vocab_lookup(voc[0:4], 88)); tk_u64(vis_vocab_lookup(voc[0:4], 1)); tk_nl();
+    tk_i64(vis_resize()); tk_nl();
+    $ret tk_finish();
+}

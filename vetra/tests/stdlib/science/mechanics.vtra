@@ -1,0 +1,19 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sm::mechanics;
+$buf[int64:4] a;
+$buf[int64:4] b;
+$buf[int64:4] o;
+$fn:"main"() -> int64 {
+    $var: MecState st;
+    tk_init();
+    tk_i64(mec_velocity(10, 3, 4)); tk_str(" "); tk_i64(mec_displacement(10, 3, 4)); tk_nl();
+    tk_u64(mec_speed_from_distance(0, 2, 8)); tk_nl();
+    st.x <- 0; st.v <- 0; mec_leapfrog(&st, 10, 2); tk_i64(st.x); tk_str(" "); tk_i64(st.v); tk_nl();
+    tk_u64(mec_inertia_q16(MEC_DISC, 4, 3) >&s 16); tk_u64(mec_inertia_q16(MEC_SPHERE, 5, 2) >&s 16); tk_nl();
+    tk_u64(mec_kinetic_x2(2, 5)); tk_nl();
+    a[0] <- 0; a[1] <- 65536; a[2] <- 0; a[3] <- 0; b[0] <- 0; b[1] <- 0; b[2] <- 65536; b[3] <- 0;
+    mec_quat_mul(a[0:4], b[0:4], o[0:4]); tk_i64(o[0]); tk_str(" "); tk_i64(o[1]); tk_str(" "); tk_i64(o[2]); tk_str(" "); tk_i64(o[3]); tk_nl();
+    tk_i64(mec_orbit_step()); tk_nl();
+    $ret tk_finish();
+}

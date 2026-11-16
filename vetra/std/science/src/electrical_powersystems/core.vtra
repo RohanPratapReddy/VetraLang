@@ -1,0 +1,65 @@
+$lang: 1;
+# core.vtra : integer circuit and power quantities of the electrical and power systems library (doc sections 1-3, 8-10).
+#   Quantities are integers in a caller chosen milli or micro unit; factors are Q16.
+#   ele_series(a, b) -> uint64, ele_parallel(a, b) -> uint64                    resistance combination (parallel is zero when either is zero)
+#   ele_divider(vin, r1, r2) -> uint64                                          voltage across r2
+#   ele_wye_from_line_q16(v_line) -> uint64                                   line to wye voltage, factor 1 over the square root of 3 (a Q16 constant)
+#   ele_apparent(p, q) -> uint64                                                sqrt(p^2 + q^2) by integer square root
+#   ele_power_factor_q16(p, s) -> uint64
+#   ele_per_unit_q16(actual, base) -> uint64
+#   ele_cmul_q16(ar, ai, br, bi, &re, &im)                                      complex product of Q16 values (int64)
+#   ele_rot_a_q16(re, im, &ore, &oim)                                           multiply by the Fortescue operator a = -1/2 + j sqrt(3)/2
+#   ele_newton_raphson() -> int64                                               stub: ERR_ELE_NOT_IMPLEMENTED
+
+$const: int64 ERR_ELE_INVALID_ARGUMENT <- 12440;
+$const: int64 ERR_ELE_NOT_IMPLEMENTED <- 12459;
+
+$fn:"ele_series"(uint64 a, uint64 b) -> uint64 { $ret a + b; }
+
+$fn:"ele_parallel"(uint64 a, uint64 b) -> uint64 {
+    $if (a == 0 || b == 0) { $ret 0; }
+    $ret (a * b) // (a + b);
+}
+
+$fn:"ele_divider"(uint64 vin, uint64 r1, uint64 r2) -> uint64 {
+    $if (r1 + r2 == 0) { $ret 0; }
+    $ret vin * r2 // (r1 + r2);
+}
+
+$fn:"ele_wye_from_line_q16"(uint64 v) -> uint64 { $ret (v * 37837) >&s 16; }
+
+$fn:"ele_isqrt"(uint64 n) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 4294967296;
+    $var: uint64 mid <- 0;
+    $while (lo + 1 < hi) {
+        mid <- (lo + hi) // 2;
+        $if (mid * mid <= n) { lo <- mid; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn:"ele_apparent"(uint64 p, uint64 q) -> uint64 { $ret ele_isqrt(p * p + q * q); }
+
+$fn:"ele_power_factor_q16"(uint64 p, uint64 s) -> uint64 {
+    $if (s == 0) { $ret 0; }
+    $ret (p <&s 16) // s;
+}
+
+$fn:"ele_per_unit_q16"(uint64 actual, uint64 base) -> uint64 {
+    $if (base == 0) { $ret 0; }
+    $ret (actual <&s 16) // base;
+}
+
+$fn:"ele_cmul_q16"(int64 ar, int64 ai, int64 br, int64 bi, &int64 re, &int64 im) {
+    *re <- (ar * br - ai * bi) // 65536;
+    *im <- (ar * bi + ai * br) // 65536;
+    $ret;
+}
+
+$fn:"ele_rot_a_q16"(int64 re, int64 im, &int64 ore, &int64 oim) {
+    ele_cmul_q16(re, im, -32768, 56756, ore, oim);
+    $ret;
+}
+
+$fn:"ele_newton_raphson"() -> int64 { $ret ERR_ELE_NOT_IMPLEMENTED; }

@@ -1,0 +1,16 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sm::dl_data_amp_distributions;
+$buf[uint64:3] p;
+$fn:"main"() -> int64 {
+    $var: AmpScaler s; $var: uint64 a <- 0; $var: uint64 b <- 0;
+    tk_init();
+    amp_scaler_init(&s, 1024, 2);
+    amp_scale_update(&s, 0); amp_scale_update(&s, 0); tk_u64(s.scale); tk_nl();
+    amp_scale_update(&s, 1); tk_u64(s.scale); tk_str(" "); tk_u64(s.skipped); tk_nl();
+    amp_ckpt_segments(10, 3, 1, &a, &b); tk_u64(a); tk_str(" "); tk_u64(b); tk_nl();
+    p[0] <- 32768; p[1] <- 16384; p[2] <- 16384; tk_i64(amp_dist_valid_probs(p[0:3])); tk_nl();
+    p[2] <- 0; tk_i64(amp_dist_valid_probs(p[0:3])); tk_nl();
+    tk_i64(amp_autocast_f16()); tk_nl();
+    $ret tk_finish();
+}

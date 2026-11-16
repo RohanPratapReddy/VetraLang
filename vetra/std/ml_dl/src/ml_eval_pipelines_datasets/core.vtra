@@ -1,0 +1,62 @@
+$lang: 1;
+# core.vtra : confusion counts, ratio metrics and split bounds of the evaluation, pipelines and datasets library (doc sections 2, 3, 7, 9).
+#   $struct:MevConf { tp fp tn fn }
+#   mev_confusion(&[uint64] y, &[uint64] p, &MevConf c) -> int64      binary labels 0 or 1; ERR_MEV_LENGTH_MISMATCH
+#   mev_accuracy_q16, mev_precision_q16, mev_recall_q16, mev_f1_q16(&MevConf c) -> uint64      Q16, zero division gives zero
+#   mev_kfold_bounds(n, k, i, &start, &end) -> int64                  test fold i of an unshuffled KFold
+#   mev_split_sizes(n, test_pct, &n_train, &n_test)                   train_test_split sizes, test size rounded up
+#   mev_log_loss() -> int64                                           stub: ERR_MEV_NOT_IMPLEMENTED (needs log)
+
+$const: int64 ERR_MEV_LENGTH_MISMATCH <- 9660;
+$const: int64 ERR_MEV_INVALID_ARGUMENT <- 9661;
+$const: int64 ERR_MEV_NOT_IMPLEMENTED <- 9669;
+
+$struct:MevConf {
+    uint64 tp;
+    uint64 fp;
+    uint64 tn;
+    uint64 fn;
+}
+
+$fn:"mev_confusion"(&[uint64] y, &[uint64] p, &MevConf c) -> int64 {
+    $var: uint64 i <- 0;
+    c.tp <- 0; c.fp <- 0; c.tn <- 0; c.fn <- 0;
+    $if (y.len != p.len) { $ret ERR_MEV_LENGTH_MISMATCH; }
+    $while (i < y.len) {
+        $if (y[i] != 0 && p[i] != 0) { c.tp += 1; }
+        $if (y[i] == 0 && p[i] != 0) { c.fp += 1; }
+        $if (y[i] == 0 && p[i] == 0) { c.tn += 1; }
+        $if (y[i] != 0 && p[i] == 0) { c.fn += 1; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"mev_ratio_q16"(uint64 a, uint64 b) -> uint64 {
+    $if (b == 0) { $ret 0; }
+    $ret (a <&s 16) // b;
+}
+
+$fn:"mev_accuracy_q16"(&MevConf c) -> uint64 { $ret mev_ratio_q16(c.tp + c.tn, c.tp + c.fp + c.tn + c.fn); }
+$fn:"mev_precision_q16"(&MevConf c) -> uint64 { $ret mev_ratio_q16(c.tp, c.tp + c.fp); }
+$fn:"mev_recall_q16"(&MevConf c) -> uint64 { $ret mev_ratio_q16(c.tp, c.tp + c.fn); }
+$fn:"mev_f1_q16"(&MevConf c) -> uint64 { $ret mev_ratio_q16(2 * c.tp, 2 * c.tp + c.fp + c.fn); }
+
+$fn:"mev_kfold_bounds"(uint64 n, uint64 k, uint64 i, &uint64 start, &uint64 end) -> int64 {
+    $var: uint64 q <- 0;
+    $var: uint64 r <- 0;
+    $if (k < 2 || k > n || i >= k) { $ret ERR_MEV_INVALID_ARGUMENT; }
+    q <- n // k; r <- n % k;
+    $if (i < r) { *start <- i * (q + 1); *end <- *start + q + 1; }
+    $else { *start <- r * (q + 1) + (i - r) * q; *end <- *start + q; }
+    $ret 0;
+}
+
+$fn:"mev_split_sizes"(uint64 n, uint64 test_pct, &uint64 n_train, &uint64 n_test) {
+    *n_test <- (n * test_pct + 99) // 100;
+    $if (*n_test > n) { *n_test <- n; }
+    *n_train <- n - *n_test;
+    $ret;
+}
+
+$fn:"mev_log_loss"() -> int64 { $ret ERR_MEV_NOT_IMPLEMENTED; }

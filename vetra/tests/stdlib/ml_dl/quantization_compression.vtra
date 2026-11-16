@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sm::quantization_compression;
+$buf[int64:4] x;
+$buf[int64:4] q;
+$buf[uint8:2] pk;
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 0;
+    tk_init();
+    x[0] <- 0 - 127; x[1] <- 0; x[2] <- 64; x[3] <- 127;
+    s <- qnt_quantize_row(x[0:4], q[0:4], 127); tk_u64(s); tk_nl();
+    tk_i64(q[0]); tk_str(" "); tk_i64(q[1]); tk_str(" "); tk_i64(q[2]); tk_str(" "); tk_i64(q[3]); tk_nl();
+    tk_i64(qnt_dequantize(q[3], s)); tk_nl();
+    q[0] <- 0 - 8; q[1] <- 7; q[2] <- 0; q[3] <- 3;
+    tk_i64(qnt_pack_int4(q[0:4], pk[0:2])); tk_hexbytes(pk[0:2]); tk_nl();
+    q[0] <- 0; q[1] <- 0; q[2] <- 0; q[3] <- 0; qnt_unpack_int4(pk[0:2], q[0:4]);
+    tk_i64(q[0]); tk_str(" "); tk_i64(q[1]); tk_str(" "); tk_i64(q[2]); tk_str(" "); tk_i64(q[3]); tk_nl();
+    q[0] <- 9; tk_i64(qnt_pack_int4(q[0:4], pk[0:2])); tk_nl();
+    tk_i64(qnt_nf4_quantize()); tk_nl();
+    $ret tk_finish();
+}

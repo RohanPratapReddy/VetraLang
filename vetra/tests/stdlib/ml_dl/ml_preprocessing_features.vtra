@@ -1,0 +1,22 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sm::ml_preprocessing_features;
+$buf[uint64:3] cls;
+$buf[uint64:3] oh;
+$buf[uint64:4] col;
+$buf[uint64:4] mk;
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_u64(mlp_minmax_q16(5, 0, 10)); tk_str(" "); tk_u64(mlp_minmax_q16(20, 0, 10)); tk_str(" "); tk_u64(mlp_minmax_q16(3, 3, 3)); tk_nl();
+    cls[0] <- 10; cls[1] <- 20; cls[2] <- 30;
+    tk_u64(mlp_label_encode(cls[0:3], 20)); tk_nl();
+    tk_u64(mlp_label_encode(cls[0:3], 99) == MLP_UNKNOWN); tk_nl();
+    tk_i64(mlp_onehot(2, oh[0:3])); tk_u64(oh[0]); tk_u64(oh[1]); tk_u64(oh[2]); tk_nl();
+    tk_i64(mlp_onehot(3, oh[0:3])); tk_nl();
+    tk_u64(mlp_bin_index(25, 0, 10, 5)); tk_u64(mlp_bin_index(900, 0, 10, 5)); tk_nl();
+    col[0] <- 2; col[1] <- 4; col[2] <- 999; col[3] <- 6; mk[0] <- 0; mk[1] <- 0; mk[2] <- 1; mk[3] <- 0;
+    tk_u64(mlp_impute_mean(col[0:4], mk[0:4])); tk_nl();
+    tk_u64(mlp_hash_bucket("a", 1000)); tk_nl();
+    tk_i64(mlp_power_transform()); tk_nl();
+    $ret tk_finish();
+}

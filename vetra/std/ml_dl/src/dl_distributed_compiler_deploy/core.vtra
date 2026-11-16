@@ -1,0 +1,50 @@
+$lang: 1;
+# core.vtra : process group and collective schedule arithmetic of the distributed, compiler and deploy library (doc sections 0-2).
+#   dist_group_check(rank, world) -> int64        ERR_DIST_INVALID_RANK unless rank < world
+#   dist_chunk_bounds(n, world, rank, &start, &end) -> int64     ring all reduce chunk of rank
+#   dist_ring_send_peer(rank, world) -> uint64, dist_ring_recv_peer(rank, world) -> uint64
+#   dist_ring_chunk(rank, world, step) -> uint64                 chunk index sent at a reduce scatter step
+#   dist_tp_shard(dim, tp, rank, &start, &end) -> int64          tensor parallel split of a dimension (dim % tp must be zero)
+#   dist_pp_stage(layers, stages, layer) -> uint64               pipeline stage owning a layer
+#   dist_all_reduce() -> int64                                   stub: ERR_DIST_NOT_IMPLEMENTED
+
+$const: int64 ERR_DIST_INVALID_RANK <- 6200;
+$const: int64 ERR_DIST_INVALID_SPLIT <- 6201;
+$const: int64 ERR_DIST_NOT_IMPLEMENTED <- 6239;
+
+$fn:"dist_group_check"(uint64 rank, uint64 world) -> int64 {
+    $if (world == 0 || rank >= world) { $ret ERR_DIST_INVALID_RANK; }
+    $ret 0;
+}
+
+$fn:"dist_chunk_bounds"(uint64 n, uint64 world, uint64 rank, &uint64 start, &uint64 end) -> int64 {
+    $var: uint64 q <- 0;
+    $var: uint64 r <- 0;
+    $if (dist_group_check(rank, world) != 0) { $ret ERR_DIST_INVALID_RANK; }
+    q <- n // world; r <- n % world;
+    $if (rank < r) { *start <- rank * (q + 1); *end <- *start + q + 1; }
+    $else { *start <- r * (q + 1) + (rank - r) * q; *end <- *start + q; }
+    $ret 0;
+}
+
+$fn:"dist_ring_send_peer"(uint64 rank, uint64 world) -> uint64 { $ret (rank + 1) % world; }
+$fn:"dist_ring_recv_peer"(uint64 rank, uint64 world) -> uint64 { $ret (rank + world - 1) % world; }
+$fn:"dist_ring_chunk"(uint64 rank, uint64 world, uint64 step) -> uint64 { $ret (rank + world - (step % world)) % world; }
+
+$fn:"dist_tp_shard"(uint64 dim, uint64 tp, uint64 rank, &uint64 start, &uint64 end) -> int64 {
+    $if (tp == 0 || rank >= tp || dim % tp != 0) { $ret ERR_DIST_INVALID_SPLIT; }
+    *start <- rank * (dim // tp); *end <- *start + dim // tp;
+    $ret 0;
+}
+
+$fn:"dist_pp_stage"(uint64 layers, uint64 stages, uint64 layer) -> uint64 {
+    $var: uint64 q <- 0;
+    $var: uint64 r <- 0;
+    $if (stages == 0 || layers == 0) { $ret 0; }
+    q <- layers // stages; r <- layers % stages;
+    $if (layer < r * (q + 1)) { $ret layer // (q + 1); }
+    $if (q == 0) { $ret stages - 1; }
+    $ret r + (layer - r * (q + 1)) // q;
+}
+
+$fn:"dist_all_reduce"() -> int64 { $ret ERR_DIST_NOT_IMPLEMENTED; }

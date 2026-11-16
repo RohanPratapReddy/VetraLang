@@ -1,0 +1,63 @@
+$lang: 1;
+# core.vtra : learning rate schedules and optimizer step counters of the optimizers and schedules library (doc sections 1-3).
+#   Learning rates are uint64 in nano units (1e-9), factors are Q16.
+#   opt_pow_q16(base_q16, n) -> uint64                         base^n by repeated multiplication
+#   opt_step_lr(base, step, step_size, gamma_q16) -> uint64    StepLR / ExponentialLR with step_size one
+#   opt_multistep_lr(base, step, &[uint64] milestones, gamma_q16) -> uint64
+#   opt_linear_warmup(base, step, warmup) -> uint64
+#   opt_poly_lr(base, step, total, power) -> uint64            PolynomialLR with an integer power, floor zero at total
+#   opt_one_cycle(base, step, total, up_pct) -> uint64         linear up then linear down, up_pct percent of steps
+#   opt_bias_correction_q16(beta_q16, step) -> uint64          1 - beta^step in Q16
+#   opt_cosine_lr() -> int64                                   stub: ERR_OPT_NOT_IMPLEMENTED (cos needs floats)
+
+$const: int64 ERR_OPT_INVALID_ARGUMENT <- 6330;
+$const: int64 ERR_OPT_NOT_IMPLEMENTED <- 6369;
+
+$fn:"opt_pow_q16"(uint64 base, uint64 n) -> uint64 {
+    $var: uint64 r <- 65536;
+    $var: uint64 i <- 0;
+    $while (i < n) { r <- (r * base) >&s 16; i += 1; }
+    $ret r;
+}
+
+$fn:"opt_step_lr"(uint64 base, uint64 step, uint64 step_size, uint64 gamma) -> uint64 {
+    $if (step_size == 0) { $ret base; }
+    $ret (base * opt_pow_q16(gamma, step // step_size)) >&s 16;
+}
+
+$fn:"opt_multistep_lr"(uint64 base, uint64 step, &[uint64] ms, uint64 gamma) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < ms.len) { $if (ms[i] <= step) { c += 1; } i += 1; }
+    $ret (base * opt_pow_q16(gamma, c)) >&s 16;
+}
+
+$fn:"opt_linear_warmup"(uint64 base, uint64 step, uint64 warmup) -> uint64 {
+    $if (warmup == 0 || step >= warmup) { $ret base; }
+    $ret base * step // warmup;
+}
+
+$fn:"opt_poly_lr"(uint64 base, uint64 step, uint64 total, uint64 power) -> uint64 {
+    $var: uint64 r <- 65536;
+    $var: uint64 f <- 0;
+    $var: uint64 i <- 0;
+    $if (total == 0 || step >= total) { $ret 0; }
+    f <- ((total - step) <&s 16) // total;
+    $while (i < power) { r <- (r * f) >&s 16; i += 1; }
+    $ret (base * r) >&s 16;
+}
+
+$fn:"opt_one_cycle"(uint64 base, uint64 step, uint64 total, uint64 up_pct) -> uint64 {
+    $var: uint64 up <- total * up_pct // 100;
+    $if (total == 0 || step >= total) { $ret 0; }
+    $if (up == 0) { $ret base * (total - step) // total; }
+    $if (step < up) { $ret base * step // up; }
+    $if (total == up) { $ret base; }
+    $ret base * (total - step) // (total - up);
+}
+
+$fn:"opt_bias_correction_q16"(uint64 beta, uint64 step) -> uint64 {
+    $ret 65536 - opt_pow_q16(beta, step);
+}
+
+$fn:"opt_cosine_lr"() -> int64 { $ret ERR_OPT_NOT_IMPLEMENTED; }

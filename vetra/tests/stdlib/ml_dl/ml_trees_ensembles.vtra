@@ -1,0 +1,25 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sm::ml_trees_ensembles;
+$buf[uint64:2] cnt;
+$buf[uint64:6] x;
+$buf[uint64:6] y;
+$buf[uint64:15] nd;
+$buf[uint64:2] row;
+$buf[uint64:5] pr;
+$fn:"main"() -> int64 {
+    $var: MltSplit s; $var: uint64 i <- 0;
+    tk_init();
+    cnt[0] <- 5; cnt[1] <- 5; tk_u64(mlt_gini_q16(cnt[0:2])); tk_nl();
+    x[0] <- 1; x[1] <- 2; x[2] <- 3; x[3] <- 10; x[4] <- 11; x[5] <- 12;
+    y[0] <- 0; y[1] <- 0; y[2] <- 0; y[3] <- 1; y[4] <- 1; y[5] <- 1;
+    tk_i64(mlt_best_split(x[0:6], y[0:6], &s)); tk_u64(s.threshold); tk_str(" "); tk_u64(s.impurity); tk_nl();
+    nd[0] <- 1; nd[1] <- 5; nd[2] <- 1; nd[3] <- 2; nd[4] <- 0;
+    nd[5] <- 0; nd[6] <- 0; nd[7] <- MLT_LEAF; nd[8] <- 0; nd[9] <- 7;
+    nd[10] <- 0; nd[11] <- 0; nd[12] <- MLT_LEAF; nd[13] <- 0; nd[14] <- 9;
+    row[0] <- 0; row[1] <- 4; tk_u64(mlt_predict(nd[0:15], row[0:2]));
+    row[1] <- 6; tk_u64(mlt_predict(nd[0:15], row[0:2])); tk_nl();
+    pr[0] <- 1; pr[1] <- 2; pr[2] <- 2; pr[3] <- 1; pr[4] <- 2; tk_u64(mlt_vote(pr[0:5], 3)); tk_nl();
+    tk_i64(mlt_fit_forest()); tk_nl();
+    $ret tk_finish();
+}

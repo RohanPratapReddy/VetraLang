@@ -1,0 +1,64 @@
+$lang: 1;
+# core.vtra : thin lens, Fresnel and ABCD matrix helpers in integers of the optics library (doc sections 1-3, 6-8).
+#   Distances are int64 in a caller chosen unit; factors are Q16 (int64).
+#   opx_image_distance(f, d) -> int64                   thin lens 1/f = 1/d + 1/di: di = f d / (d - f), zero when d equals f (image at infinity, ERR value via opx_image_status)
+#   opx_image_status(f, d) -> int64                     0, or ERR_OPX_IMAGE_AT_INFINITY
+#   opx_magnification_q16(di, d) -> int64               m = -di / d
+#   opx_fresnel_normal_q16(n1_q16, n2_q16) -> uint64    reflectance ((n1 - n2) / (n1 + n2))^2 in Q16
+#   opx_abcd_mul(&[int64] m1, &[int64] m2, &[int64] out)   2x2 Q16 matrices, row major (A B C D)
+#   opx_abcd_lens(f_q16, &[int64] out), opx_abcd_free(d_q16, &[int64] out)    ray transfer matrices
+#   opx_f_number_q16(f, aperture) -> uint64
+#   opx_snell() -> int64                                stub: ERR_OPX_NOT_IMPLEMENTED (asin, complex fields)
+
+$const: int64 ERR_OPX_IMAGE_AT_INFINITY <- 12500;
+$const: int64 ERR_OPX_INVALID_ARGUMENT <- 12501;
+$const: int64 ERR_OPX_NOT_IMPLEMENTED <- 12519;
+
+$fn:"opx_image_status"(int64 f, int64 d) -> int64 {
+    $if (d == f) { $ret ERR_OPX_IMAGE_AT_INFINITY; }
+    $ret 0;
+}
+
+$fn:"opx_image_distance"(int64 f, int64 d) -> int64 {
+    $if (d == f) { $ret 0; }
+    $ret (f * d) // (d - f);
+}
+
+$fn:"opx_magnification_q16"(int64 di, int64 d) -> int64 {
+    $if (d == 0) { $ret 0; }
+    $ret 0 - ((di * 65536) // d);
+}
+
+$fn:"opx_fresnel_normal_q16"(uint64 n1, uint64 n2) -> uint64 {
+    $var: uint64 diff <- n1;
+    $var: uint64 q <- 0;
+    $if (n2 > n1) { diff <- n2 - n1; } $else { diff <- n1 - n2; }
+    $if (n1 + n2 == 0) { $ret 0; }
+    q <- (diff <&s 16) // (n1 + n2);
+    $ret (q * q) >&s 16;
+}
+
+$fn:"opx_abcd_mul"(&[int64] m1, &[int64] m2, &[int64] out) {
+    out[0] <- (m1[0] * m2[0] + m1[1] * m2[2]) // 65536;
+    out[1] <- (m1[0] * m2[1] + m1[1] * m2[3]) // 65536;
+    out[2] <- (m1[2] * m2[0] + m1[3] * m2[2]) // 65536;
+    out[3] <- (m1[2] * m2[1] + m1[3] * m2[3]) // 65536;
+    $ret;
+}
+
+$fn:"opx_abcd_lens"(int64 f_q16, &[int64] out) {
+    out[0] <- 65536; out[1] <- 0; out[2] <- 0 - ((65536 * 65536) // f_q16); out[3] <- 65536;
+    $ret;
+}
+
+$fn:"opx_abcd_free"(int64 d_q16, &[int64] out) {
+    out[0] <- 65536; out[1] <- d_q16; out[2] <- 0; out[3] <- 65536;
+    $ret;
+}
+
+$fn:"opx_f_number_q16"(uint64 f, uint64 aperture) -> uint64 {
+    $if (aperture == 0) { $ret 0; }
+    $ret (f <&s 16) // aperture;
+}
+
+$fn:"opx_snell"() -> int64 { $ret ERR_OPX_NOT_IMPLEMENTED; }

@@ -1,0 +1,62 @@
+$lang: 1;
+# core.vtra : integer scalers, encoders and hashing of the preprocessing and features library (doc sections 1-3).
+#   mlp_minmax_q16(x, lo, hi) -> uint64                 (x - lo) / (hi - lo) in Q16, clamped to 0 .. 65536, zero for a constant column
+#   mlp_label_encode(&[uint64] classes, v) -> uint64     index in the sorted class table, MLP_UNKNOWN when absent
+#   mlp_onehot(idx, &[uint64] out) -> int64              out is zeroed then out[idx] is one; ERR_MLP_UNKNOWN_CATEGORY when idx is MLP_UNKNOWN or too large
+#   mlp_bin_index(x, lo, width, bins) -> uint64          uniform discretizer bin, clamped to the last bin
+#   mlp_impute_mean(&[uint64] col, &[uint64] missing_mask) -> uint64      integer mean of the present values
+#   mlp_hash_bucket(&[uint8] token, buckets) -> uint64   feature hashing: FNV one a over the bytes, modulo buckets
+#   mlp_power_transform() -> int64                       stub: ERR_MLP_NOT_IMPLEMENTED (needs floats)
+
+$const: int64 ERR_MLP_UNKNOWN_CATEGORY <- 9540;
+$const: int64 ERR_MLP_INVALID_ARGUMENT <- 9541;
+$const: int64 ERR_MLP_NOT_IMPLEMENTED <- 9569;
+$const: uint64 MLP_UNKNOWN <- 0xFFFFFFFFFFFFFFFF;
+
+$fn:"mlp_minmax_q16"(uint64 x, uint64 lo, uint64 hi) -> uint64 {
+    $if (hi <= lo) { $ret 0; }
+    $if (x <= lo) { $ret 0; }
+    $if (x >= hi) { $ret 65536; }
+    $ret ((x - lo) <&s 16) // (hi - lo);
+}
+
+$fn:"mlp_label_encode"(&[uint64] classes, uint64 v) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < classes.len) { $if (classes[i] == v) { $ret i; } i += 1; }
+    $ret MLP_UNKNOWN;
+}
+
+$fn:"mlp_onehot"(uint64 idx, &[uint64] out) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < out.len) { out[i] <- 0; i += 1; }
+    $if (idx >= out.len) { $ret ERR_MLP_UNKNOWN_CATEGORY; }
+    out[idx] <- 1;
+    $ret 0;
+}
+
+$fn:"mlp_bin_index"(uint64 x, uint64 lo, uint64 width, uint64 bins) -> uint64 {
+    $var: uint64 b <- 0;
+    $if (width == 0 || bins == 0 || x <= lo) { $ret 0; }
+    b <- (x - lo) // width;
+    $if (b >= bins) { $ret bins - 1; }
+    $ret b;
+}
+
+$fn:"mlp_impute_mean"(&[uint64] col, &[uint64] miss) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 n <- 0;
+    $while (i < col.len) { $if (miss[i] == 0) { s += col[i]; n += 1; } i += 1; }
+    $if (n == 0) { $ret 0; }
+    $ret s // n;
+}
+
+$fn:"mlp_hash_bucket"(&[uint8] token, uint64 buckets) -> uint64 {
+    $var: uint64 h <- 0xCBF29CE484222325;
+    $var: uint64 i <- 0;
+    $if (buckets == 0) { $ret 0; }
+    $while (i < token.len) { h <- (h ^ (token[i] as uint64)) * 0x100000001B3; i += 1; }
+    $ret h % buckets;
+}
+
+$fn:"mlp_power_transform"() -> int64 { $ret ERR_MLP_NOT_IMPLEMENTED; }

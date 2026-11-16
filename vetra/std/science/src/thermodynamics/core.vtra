@@ -1,0 +1,47 @@
+$lang: 1;
+# core.vtra : integer temperature, gas and radiation helpers of the thermodynamics library (doc sections 1-3, 7-9).
+#   Temperatures are millikelvin (uint64); heat capacities and energies use caller chosen integer units.
+#   thm_c_to_mk(c_milli) -> uint64                        celsius (milli) to millikelvin, zero below absolute zero
+#   thm_mk_to_c_milli(mk) -> int64
+#   thm_carnot_q16(t_cold_mk, t_hot_mk) -> uint64         1 - Tc / Th in Q16, zero when Th <= Tc
+#   thm_ideal_gas_pa(n_mmol, t_mk, v_ml) -> uint64        P = n R T / V in pascal, R = 8.314462618 J/(mol K); n times T below 2.2e9
+#   thm_heat(m, c, dt) -> uint64                          Q = m c dT
+#   thm_stefan_boltzmann_wm2(t_k) -> uint64               sigma T^4 with sigma = 5.670374419e-8, T in whole kelvin up to about 1500
+#   thm_equilibrium_mk(m1, c1, t1, m2, c2, t2) -> uint64  final temperature of two bodies in contact
+#   thm_steam_table() -> int64                            stub: ERR_THM_NOT_IMPLEMENTED (IAPWS-IF97 needs floats)
+
+$const: int64 ERR_THM_INVALID_ARGUMENT <- 12540;
+$const: int64 ERR_THM_NOT_IMPLEMENTED <- 12559;
+
+$fn:"thm_c_to_mk"(int64 c) -> uint64 {
+    $if (c + 273150 < 0) { $ret 0; }
+    $ret (c + 273150) as uint64;
+}
+
+$fn:"thm_mk_to_c_milli"(uint64 mk) -> int64 { $ret (mk as int64) - 273150; }
+
+$fn:"thm_carnot_q16"(uint64 tc, uint64 th) -> uint64 {
+    $if (th <= tc) { $ret 0; }
+    $ret 65536 - ((tc <&s 16) // th);
+}
+
+$fn:"thm_ideal_gas_pa"(uint64 n_mmol, uint64 t_mk, uint64 v_ml) -> uint64 {
+    $if (v_ml == 0) { $ret 0; }
+    $ret (n_mmol * t_mk * 8314462618) // (v_ml * 1000000000);
+}
+
+$fn:"thm_heat"(uint64 m, uint64 c, uint64 dt) -> uint64 { $ret m * c * dt; }
+
+$fn:"thm_stefan_boltzmann_wm2"(uint64 t) -> uint64 {
+    $var: uint64 t4 <- t * t * t * t;
+    $ret ((t4 // 1000000) * 5670374419) // 100000000000;
+}
+
+$fn:"thm_equilibrium_mk"(uint64 m1, uint64 c1, uint64 t1, uint64 m2, uint64 c2, uint64 t2) -> uint64 {
+    $var: uint64 k1 <- m1 * c1;
+    $var: uint64 k2 <- m2 * c2;
+    $if (k1 + k2 == 0) { $ret 0; }
+    $ret (k1 * t1 + k2 * t2) // (k1 + k2);
+}
+
+$fn:"thm_steam_table"() -> int64 { $ret ERR_THM_NOT_IMPLEMENTED; }

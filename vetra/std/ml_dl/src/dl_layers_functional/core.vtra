@@ -1,0 +1,71 @@
+$lang: 1;
+# core.vtra : parameter counts, padding and integer activations of the layers and functional library (doc sections 0-3).
+#   lay_linear_params(inf, outf, bias) -> uint64
+#   lay_conv_params(cin, cout, k, groups, bias) -> uint64        k is the kernel element count (k_h * k_w)
+#   lay_conv_out(n, k, pad, stride, dil) -> uint64
+#   lay_same_pad(k, dil) -> uint64                                total padding for stride one same output
+#   lay_relu_q16(x, neg_flag) -> uint64                           x as sign flag plus magnitude: negative values give zero
+#   lay_relu6_q16(x) -> uint64                                    clamp to 6.0 in Q16
+#   lay_hard_sigmoid_q16(x, neg) -> uint64                        clip(x / 6 + 0.5, 0, 1) in Q16
+#   lay_dropout_keep(seed, index, p_q16) -> uint64                deterministic keep mask bit
+#   lay_softmax() -> int64                                        stub: ERR_LAY_NOT_IMPLEMENTED (float gate)
+
+$const: int64 ERR_LAY_SHAPE_MISMATCH <- 6270;
+$const: int64 ERR_LAY_NOT_IMPLEMENTED <- 6329;
+
+$fn:"lay_linear_params"(uint64 inf, uint64 outf, uint64 bias) -> uint64 {
+    $var: uint64 n <- inf * outf;
+    $if (bias != 0) { n += outf; }
+    $ret n;
+}
+
+$fn:"lay_conv_params"(uint64 cin, uint64 cout, uint64 k, uint64 groups, uint64 bias) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (groups == 0) { $ret 0; }
+    n <- cout * (cin // groups) * k;
+    $if (bias != 0) { n += cout; }
+    $ret n;
+}
+
+$fn:"lay_conv_out"(uint64 n, uint64 k, uint64 pad, uint64 stride, uint64 dil) -> uint64 {
+    $var: uint64 eff <- 0;
+    $if (stride == 0 || dil == 0 || k == 0) { $ret 0; }
+    eff <- dil * (k - 1) + 1;
+    $if (n + 2 * pad < eff) { $ret 0; }
+    $ret (n + 2 * pad - eff) // stride + 1;
+}
+
+$fn:"lay_same_pad"(uint64 k, uint64 dil) -> uint64 {
+    $if (k == 0 || dil == 0) { $ret 0; }
+    $ret dil * (k - 1);
+}
+
+$fn:"lay_relu_q16"(uint64 x, uint64 neg) -> uint64 {
+    $if (neg != 0) { $ret 0; }
+    $ret x;
+}
+
+$fn:"lay_relu6_q16"(uint64 x) -> uint64 {
+    $if (x > 393216) { $ret 393216; }
+    $ret x;
+}
+
+$fn:"lay_hard_sigmoid_q16"(uint64 x, uint64 neg) -> uint64 {
+    $var: uint64 t <- x // 6;
+    $if (neg != 0) {
+        $if (t >= 32768) { $ret 0; }
+        $ret 32768 - t;
+    }
+    $if (t >= 32768) { $ret 65536; }
+    $ret 32768 + t;
+}
+
+$fn:"lay_dropout_keep"(uint64 seed, uint64 index, uint64 p_q16) -> uint64 {
+    $var: uint64 h <- (seed + index) * 6364136223846793005 + 1442695040888963407;
+    h <- h ^ (h >&s 29);
+    h <- h * 6364136223846793005;
+    $if (((h >&s 40) & 65535) < p_q16) { $ret 0; }
+    $ret 1;
+}
+
+$fn:"lay_softmax"() -> int64 { $ret ERR_LAY_NOT_IMPLEMENTED; }

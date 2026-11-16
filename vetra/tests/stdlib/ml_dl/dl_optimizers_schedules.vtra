@@ -1,0 +1,15 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sm::dl_optimizers_schedules;
+$buf[uint64:2] ms;
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_u64(opt_step_lr(1000000, 25, 10, 32768)); tk_nl();
+    ms[0] <- 5; ms[1] <- 10; tk_u64(opt_multistep_lr(1000000, 7, ms[0:2], 6554)); tk_nl();
+    tk_u64(opt_linear_warmup(1000, 25, 100)); tk_u64(opt_linear_warmup(1000, 150, 100)); tk_nl();
+    tk_u64(opt_poly_lr(1000000, 50, 100, 2)); tk_nl();
+    tk_u64(opt_one_cycle(1000, 15, 100, 30)); tk_u64(opt_one_cycle(1000, 65, 100, 30)); tk_nl();
+    tk_u64(opt_bias_correction_q16(58982, 1)); tk_nl();
+    tk_i64(opt_cosine_lr()); tk_nl();
+    $ret tk_finish();
+}
