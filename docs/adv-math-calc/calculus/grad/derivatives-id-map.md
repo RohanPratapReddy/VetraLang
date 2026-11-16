@@ -35,7 +35,7 @@ The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 
 
 | Domain | Name | Blocks | Id range | Capacity | In block | In overflow | Free in block | Filled |
 |:---|:---|---:|:---|---:|---:|---:|---:|---:|
-| `CALC` | Calculus rules and elementary functions | `0x00`-`0x0B` | `0x0000`-`0x0BFF` | 3,072 | 1,824 | 0 | 1,248 | 59.4% |
+| `CALC` | Calculus rules and elementary functions | `0x00`-`0x0B` | `0x0000`-`0x0BFF` | 3,072 | 2,082 | 0 | 990 | 67.8% |
 | `SPEC` | Special functions | `0x0C`-`0x17` | `0x0C00`-`0x17FF` | 3,072 | 1,991 | 0 | 1,081 | 64.8% |
 | `ML` | Machine learning, autodiff and framework rules | `0x18`-`0x27` | `0x1800`-`0x27FF` | 4,096 | 3,796 | 0 | 300 | 92.7% |
 | `LA` | Vectors, matrices and tensors | `0x28`-`0x35` | `0x2800`-`0x35FF` | 3,584 | 3,196 | 0 | 388 | 89.2% |
@@ -66,7 +66,7 @@ The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 
 | `INFO` | Cryptography, coding and information theory | `0xED`-`0xEF` | `0xED00`-`0xEFFF` | 768 | 332 | 0 | 436 | 43.2% |
 | `RESV` | Reserved for future patterns and experimental ids | `0xF0`-`0xFF` | `0xF000`-`0xFFFF` | 4,096 | 0 | 0 | 4,096 | 0.0% |
 
-Totals: **48,703** patterns; **47,278** in their domain blocks, **1,425** in the overflow range `0xF000`-`0xF7FF` (domains that outgrew their blocks keep their logical domain in the registry `domain` column; `0xF000`-`0xF7FF` has 623 ids left); `0xF800`-`0xFFFF` (2,048 ids) is still reserved.
+Totals: **48,961** patterns; **47,536** in their domain blocks, **1,425** in the overflow range `0xF000`-`0xF7FF` (domains that outgrew their blocks keep their logical domain in the registry `domain` column; `0xF000`-`0xF7FF` has 623 ids left); `0xF800`-`0xFFFF` (2,048 ids) is still reserved.
 
 ## 3. Reserved ranges (`0xF000`-`0xFFFF`)
 

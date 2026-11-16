@@ -1,7 +1,7 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
-- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 48703 entries** of [`derivatives.md`](./derivatives.md) (47366 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
+- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 48961 entries** of [`derivatives.md`](./derivatives.md) (47624 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
@@ -40,7 +40,7 @@ Point lookups never walk the tree: a **perfect hash** jumps straight to the leaf
 
 ```mermaid
 flowchart LR
-    CAT["derivatives.md<br/>(48703 entries, source of truth)"]
+    CAT["derivatives.md<br/>(48961 entries, source of truth)"]
     BLD["GradientTreeBuilder<br/>parse -> canonicalize -> hash-cons -> PHF"]
     VGT[".vgt file (mmap, CRC32C)"]
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
@@ -83,19 +83,19 @@ The tree has **4 levels** below the root. The shape is fixed by `derivatives.md`
 | Level | Name | Count (*computed*) | Example |
 | :-: | :--- | :-: | :--- |
 | 0 | Root | 1 | `grad` |
-| 1 | **Part** (a major section of `derivatives.md`) | 539 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
-| 2 | **Chapter** (a topic table) | 990 | "Trigonometry", "Special Functions", "Matrices" |
-| 3 | **Group** (a bold sub-heading or the Rules block) | 2919 | "Rules", "Constants and powers", per-family activation groups |
-| 4 | **Leaf** (one rule or one table row) | 48703 | `sin(x) -> cos(x)` |
+| 1 | **Part** (a major section of `derivatives.md`) | 540 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
+| 2 | **Chapter** (a topic table) | 1004 | "Trigonometry", "Special Functions", "Matrices" |
+| 3 | **Group** (a bold sub-heading or the Rules block) | 2938 | "Rules", "Constants and powers", per-family activation groups |
+| 4 | **Leaf** (one rule or one table row) | 48961 | `sin(x) -> cos(x)` |
 
-Total branch records (levels 1-3 plus root): **4449**.
+Total branch records (levels 1-3 plus root): **4483**.
 
 ### 3.1 Leaf kinds
 
 | `LeafKind` | Meaning | Count (*computed*) |
 | :--- | :--- | :-: |
 | `Rule` | A differentiation **rule** (`Name: lhs -> rhs`): structural, takes sub-derivatives as inputs (product, chain, Faa di Bruno, Itô, adjoint, ...) | 1337 |
-| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 47366 |
+| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 47624 |
 
 ---
 
@@ -264,7 +264,7 @@ $struct: DomainGuard {
 
 | Section | Target tier | Why |
 | :--- | :--- | :--- |
-| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 420226 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
+| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 422622 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
 | `GradLeafHot[]` | **`$tier2_dram`** (2 MB HugePages, `madvise` hot) | One 8-byte read per lookup; sequential for subtree scans; no TLB thrash |
 | Eager `RuleProgram`s (elementary, activations, losses, core rules) | **`$tier2_dram`** | Compiled at build, always resident |
 | Lazy `RuleProgram`s (special, matrix, tensor, number theory, ...) | **`$tier4_zram`** until first use | LZ4-compressed; decompressed block on first compile/use |
@@ -276,17 +276,17 @@ $struct: DomainGuard {
 
 | Quantity | Formula | Value |
 | :--- | :--- | :-: |
-| Leaves `N` | rows + rules | **48703** |
-| Branch records `B` | root + parts + chapters + groups | **4449** |
-| Hot leaf array | `8 * N` bytes | **389624 B** |
-| Branch records | `16 * B` bytes | **71184 B** |
-| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **349042 B** |
-| **Total hot working set** | leaf + branch + HeadIndex | **809850 B** |
-| Raw catalog text (expr + deriv) | UTF-8 bytes | 5421218 B |
-| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1958264 B |
-| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 47829 distinct, 1651 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
+| Leaves `N` | rows + rules | **48961** |
+| Branch records `B` | root + parts + chapters + groups | **4483** |
+| Hot leaf array | `8 * N` bytes | **391688 B** |
+| Branch records | `16 * B` bytes | **71728 B** |
+| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **350894 B** |
+| **Total hot working set** | leaf + branch + HeadIndex | **814310 B** |
+| Raw catalog text (expr + deriv) | UTF-8 bytes | 5488366 B |
+| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1984364 B |
+| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 48071 distinct, 1682 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `809850` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`420226` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `814310` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`422622` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
 
 ---
 
@@ -476,7 +476,7 @@ The PHF is built **offline** (CHD/PTHash-style, §6 `build_head_index`); a build
 
 ## 7.2 Path B — expression match: `O(1)` head step + `O(c)` shape disambiguation
 
-For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 48703 leaves have **10588 distinct derived head symbols**; the mean head-bucket size is **4.60** leaves, the median is **1**, and the largest buckets are `d` (969), `d2` (633), `(` (389), `aten` (367), `x` (340), `Euler` (298), `y` (266), `tf` (265). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
+For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 48961 leaves have **10613 distinct derived head symbols**; the mean head-bucket size is **4.61** leaves, the median is **1**, and the largest buckets are `d` (969), `d2` (633), `(` (389), `aten` (367), `x` (340), `Euler` (298), `y` (266), `tf` (265). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
 
 ## 7.3 Path C — duplicate-key resolution
 
@@ -896,7 +896,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 | Test | Assertion |
 | :--- | :--- |
-| **Coverage** | tree leaf count == number of catalog entries (48703); every `src_line` of the source appears exactly once |
+| **Coverage** | tree leaf count == number of catalog entries (48961); every `src_line` of the source appears exactly once |
 | **Round-trip** | `ingest -> freeze -> write_vgt -> open_mmap` yields identical `expr_text`/`deriv_text` for all leaves |
 | **PHF** | all keys resolve; foreign-key false-positive rate below 2^-16 (fingerprint) |
 | **Finite-difference** | for every leaf with a closed form and numeric evaluator, `RuleProgram` vs central difference on 4+ sample points inside its guard |
@@ -923,10 +923,10 @@ $test: "gradtree_coverage_and_ordinals" {
     $var: GradientTreeView v <- GradientTreeView::open_mmap("derivatives.vgt").unwrap();
     $var: &GradientTree t <- v.tree();
     assert_eq(t.stats().lookups, 0u64);
-    assert_eq(48703u32, t.$_leaf_count_$);                 # 47366 rows + 1337 rule lines
-    assert_eq(4449u32, t.$_branch_count_$);                # root + 539 parts + 990 chapters + 2919 groups
+    assert_eq(48961u32, t.$_leaf_count_$);                 # 47624 rows + 1337 rule lines
+    assert_eq(4483u32, t.$_branch_count_$);                # root + 540 parts + 1004 chapters + 2938 groups
     $var: (u32, u32) all <- t.subtree(0u16);              # root slice
-    assert_eq((0u32, 48703u32), all);
+    assert_eq((0u32, 48961u32), all);
 }
 
 $test: "gradtree_duplicate_key_scope_order" {
@@ -2547,17 +2547,32 @@ The catalog (not the tree) decides which rules exist; the tree never invents row
 | P539.C01 | log1p, expm1, softplus, logit and sigmoid: cancellation hazards and stable forms | 48687 | 48693 | 6 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | P539.C02 | Double-precision reduction constants (hi/lo splits, verified against 60-digit pi and ln 2) | 48693 | 48696 | 3 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | P539.C03 | Special inputs and branchless blend plans for the elementary kernels | 48696 | 48703 | 7 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P540** | **Fallback and Approximation Methods: derivatives and gradients when no rule matches or the exact derivative is unavailable, unstable or too expensive** | 48703 | 48961 | 258 |  |  |  |  |
+| P540.C01 | Diagnosis: choosing a derivative method by function class | 48703 | 48715 | 12 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C02 | Step selection for finite differences | 48715 | 48732 | 17 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C03 | Extrapolation and contour methods | 48732 | 48742 | 10 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C04 | Complex-step, multicomplex and hyper-dual numbers | 48742 | 48759 | 17 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C05 | Spectral, Fourier and regularised differentiation | 48759 | 48781 | 22 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C06 | Stochastic and black-box gradient estimators | 48781 | 48808 | 27 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C07 | Implicit, adjoint and solver-in-the-loop differentiation | 48808 | 48833 | 25 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C08 | Higher-order and Taylor-mode automatic differentiation | 48833 | 48854 | 21 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C09 | Checkpointing, memory and mixed precision | 48854 | 48870 | 16 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C10 | Sparse Jacobians and Hessians | 48870 | 48883 | 13 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C11 | Derivative surrogates: secant updates, finite-difference Hessians and Jacobian-free methods | 48883 | 48900 | 17 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C12 | Non-smooth and generalised derivatives | 48900 | 48918 | 18 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C13 | Surrogates, interval methods and verification | 48918 | 48936 | 18 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P540.C14 | Derivatives of numerical procedures and special situations | 48936 | 48961 | 25 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `derivatives.md`, 67835 lines, SHA-256 `40151a8edce85a08c7b7f320361df2aeaf7ca3a6a0cddca2ee02bc82aca0879f` |
-| Table rows parsed | 47366 |
+| Source file | `derivatives.md`, 68221 lines, SHA-256 `7e68ff682f398d86c2b037997d1b2ebe79a748644a29c56b9a92022365cc1231` |
+| Table rows parsed | 47624 |
 | Rule lines parsed | 1337 |
-| **Leaves emitted below** | **48703** |
-| Source pipe-lines accounted for | 54541 = 47366 rows + 1337 rule rows + 2919 header rows + 2919 separator rows |
+| **Leaves emitted below** | **48961** |
+| Source pipe-lines accounted for | 54837 = 47624 rows + 1337 rule rows + 2938 header rows + 2938 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 48703 of 48703 |
+| Entries present in the output | 48961 of 48961 |
 
 ## 16.2 Reading the catalog
 
@@ -61756,6 +61771,370 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 48700 | `0x071D` | `a0a16f97` | `Row` | `Blend instead of branch: cost model` | `a masked blend evaluates both paths for every lane: cost = path 1 + path 2 + 1 compare + 1 blend; skip a path with one movemask/kortest when its mask is all false or all true (profitable when the probability that the whole vector agrees exceeds the path cost ratio); typical splits: erf regimes at abs(x) = 1 and 3.9193, tanh at 0.25 and 9.011, sinh at 0.25, J0 at 7.53, lgamma at z0 = 3.73` |
 | 48701 | `0x071E` | `981585cf` | `Row` | `tan near its poles` | `tan = sin/cos needs no mask: cos(f32(pi/2)) = -4.37e-8 gives tan = -2.29e7 in float32 (the pole is at an irrational point, never hit exactly); error stays 1.6-2.6 ULP because sin and cos each have 1.5 ULP and the quotient adds rounding` |
 | 48702 | `0x071F` | `867405a1` | `Row` | `Stable choices by interval for the inverse functions (float32, measured)` | `asinh: log1p form (naive acceptable from abs(x) >= 0.52); acosh: log1p(t + sqrt(t*(t + 2))) always; atanh: log1p form (naive acceptable from 0.45); acos: 2*atan(sqrt((1 - x)/(1 + x))) always; acot, asec, acsc, acoth, asech, acsch: forms in x directly, never through 1/x followed by the plain inverse near the singular point` |
+
+
+### Part P540 — Fallback and Approximation Methods: derivatives and gradients when no rule matches or the exact derivative is unavailable, unstable or too expensive  (leaves 48703..48960)
+
+
+#### P540.C01 Diagnosis: choosing a derivative method by function class  (leaves 48703..48714, 12 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Selection by function class** | |
+| 48703 | `0x0720` | `c5b87a30` | `Row` | `Fallback ladder for a derivative` | `try in order: (1) symbolic rule from the registry, (2) algorithmic differentiation (forward or reverse, exact to rounding), (3) implicit/adjoint differentiation when the value is a solver output, (4) complex-step or multicomplex when only black-box analytic code exists, (5) extrapolated finite differences, (6) statistical estimators for noisy or stochastic functions, (7) surrogate models; every step down loses accuracy and gains generality` |
+| 48704 | `0x0721` | `c22387dc` | `Row` | `Smooth analytic black box, source available` | `AD (exact to rounding, cost 2-4 times one evaluation for a forward directional derivative, at most about 5 times for a reverse gradient) beats every approximation; use complex step only when the code cannot be transformed` |
+| 48705 | `0x0722` | `1277d5fb` | `Row` | `Smooth analytic black box, binary only` | `complex step if the code can be recompiled with complex type (error O(h**2) with h = 1e-20, no cancellation); otherwise Ridders extrapolated central differences (error near 1e-12 relative at 6-10 evaluations in double precision)` |
+| 48706 | `0x0723` | `72e6ac8b` | `Row` | `Noisy function (simulation, measurement)` | `no step h makes finite differences consistent: variance sigma**2/(2 h**2) for a central difference; use noise-estimated step (ECnoise), regression/Savitzky-Golay over many points, SPSA/Gaussian smoothing, or a surrogate fitted to many samples` |
+| 48707 | `0x0724` | `f746149d` | `Row` | `Discontinuous or piecewise function` | `finite differences return O(1/h) near a jump and the average slope across a kink; use one-sided stencils inside each piece, smoothing with width at least one kink spacing, subgradients (convex), Clarke sampling (Lipschitz), or boundary-term formulas (jump location)` |
+| 48708 | `0x0725` | `3eaa1538` | `Row` | `Stochastic objective E[f(x,xi)]` | `choose pathwise (reparameterisation) when f is differentiable in x along sample paths, score function when f is discontinuous or the density depends on the parameter, measure-valued derivatives when both fail` |
+| 48709 | `0x0726` | `c52aa55d` | `Row` | `Implicit function y(x) from F(x,y)=0` | `never differentiate the iteration blindly: use the implicit-function formula with one linear solve per output (forward) or per scalar objective (adjoint)` |
+| 48710 | `0x0727` | `ea7901f0` | `Row` | `High dimension n, scalar output` | `reverse mode or adjoint: cost independent of n; finite differences cost n+1 evaluations (forward) or 2n (central), SPSA costs 2 independent of n at the price of variance proportional to n` |
+| 48711 | `0x0728` | `6247e938` | `Row` | `Expensive evaluation (minutes per run)` | `gradient-enhanced Gaussian process or polynomial-chaos surrogate fitted on few runs; adjoint if the solver is available; simplex gradient with n+1 evaluations reused from the optimiser history` |
+| 48712 | `0x0729` | `fc2374a1` | `Row` | `Diagnostic: how smooth is it` | `compute the difference table of f on a grid of step h: if k-th differences stop decaying like h**k the function is rough or noisy at that scale; noise level sigma ~ sqrt(gamma_k/(m+1-k) * sum (Delta**k f_i)**2)` |
+| 48713 | `0x072A` | `10f5e43c` | `Row` | `Diagnostic: gradient check` | `compare the candidate gradient g with central differences along a random direction v: relative error \|g.v - D_v f\|/\|D_v f\| near 1e-6 for double precision is a pass for FD references; a few random v suffice because one wrong component shows in almost every direction` |
+| 48714 | `0x072B` | `49542799` | `Row` | `Diagnostic: dot-product (adjoint) test` | `for linear map A and its adjoint code A^T: \|<Ax,y> - <x,A^T y>\| must be about machine epsilon times \|Ax\|\|y\| for random x,y; detects transposition and indexing errors in hand adjoints` |
+
+
+#### P540.C02 Step selection for finite differences  (leaves 48715..48731, 17 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Optimal step laws** | |
+| 48715 | `0x072C` | `b3aa08cf` | `Row` | `Forward difference optimal step` | `error = eps \|f\|/h + h \|f''\|/2 minimised at h* = 2 sqrt(eps \|f\|/\|f''\|), error 2 sqrt(eps \|f\| \|f''\|); with unit roundoff eps = 1.1e-16 and \|f/f''\| near 1 this is h* = 2.1e-8 and error 2.1e-8` |
+| 48716 | `0x072D` | `be81250f` | `Row` | `Central difference optimal step` | `error bound eps \|f\|/h + h**2 \|f'''\|/6 minimised at h* = (3 eps \|f\|/\|f'''\|)**(1/3), error (3**(2/3)/2) (eps**2 f**2 \|f'''\|)**(1/3), the constant 3**(2/3)/2 being 1.04; with eps = 1.1e-16 and \|f/f'''\| near 1 the step is 6.9e-6 and the error about 2e-11 (checked: h=1e-5 gives 1.4e-10 on exp(x)/sqrt(sin**3+cos**3) at x=1.5, h=1e-8 gives 8e-9)` |
+| 48717 | `0x072E` | `1bfc956a` | `Row` | `General accuracy law` | `stencil of order p for the m-th derivative: truncation c h**p, roundoff eps/h**m; optimum h ~ eps**(1/(m+p)), error ~ eps**(p/(m+p)); forward first derivative eps**(1/2), central first eps**(2/3), 4th order central first eps**(4/5), central second derivative eps**(1/2) with h ~ eps**(1/4)` |
+| 48718 | `0x072F` | `25e03cb8` | `Row` | `Scale-aware step` | `h = eps**(1/(m+p)) * max(\|x\|, typical_x) with typical_x supplied; for a vector direction v use h/\|v\| so the perturbation size is fixed` |
+| 48719 | `0x0730` | `8af610e7` | `Row` | `Exactly representable step` | `take t = x + h; h = t - x; then (x+h)-x equals h in floating point and the evaluated difference quotient divides by the true increment (removes an O(eps/h) bias of order 1e-8 for h near 1e-8)` |
+| 48720 | `0x0731` | `9ef0f709` | `Row` | `Stepleman-Winarsky adaptive step` | `halve h repeatedly; track the sequence of Richardson-corrected estimates; stop when the successive change \|D_k - D_{k-1}\| stops decreasing monotonically (roundoff starts dominating) and return the previous value; needs about 6-12 evaluations, no derivative bound required` |
+| 48721 | `0x0732` | `f84c2c94` | `Row` | `Gill-Murray-Saunders-Wright step search` | `estimate the noise level eps_f from a difference table, then adjust h until the ratio of estimated truncation error to roundoff error lies in a window (recollection: between 1e-3 and 0.1) so that h is neither dominated by cancellation nor by truncation; returns h, an estimate of f'' and a flag; used in finite-difference optimisers (unchecked statement of constants)` |
+| 48722 | `0x0733` | `cf98a462` | `Row` | `More-Wild noise-aware step` | `with noise standard deviation eps_f and curvature mu_2: forward h* = 8**(1/4) sqrt(eps_f/mu_2) = 1.68 sqrt(eps_f/mu_2); central h* = 9**(1/6) (eps_f/mu_3)**(1/3) = 1.44 (eps_f/mu_3)**(1/3) (derived by minimising bias**2 + variance)` |
+| 48723 | `0x0734` | `42b8db75` | `Row` | `ECnoise estimator` | `evaluate f at m+1 points spaced h apart; difference table Delta**k; sigma_k**2 = gamma_k/(m+1-k) sum_i (Delta**k f_i)**2 with gamma_k = (k!)**2/(2k)!; the noise level is accepted when sigma_k are equal to within a factor 4 for consecutive k; typical m = 8 and tables k = 1..6; cost m+1 evaluations` |
+| 48724 | `0x0735` | `2d03dbb5` | `Row` | `Step too small symptom` | `a difference quotient that changes erratically between h and h/10 with sign flips and digits lost grows like eps/h; halving h doubles the error; use as stopping rule for step search` |
+| 48725 | `0x0736` | `24d6def9` | `Row` | `Step too large symptom` | `error shrinks by 2**p when h halves (p = stencil order): fit the observed order log2(E(h)/E(h/2)) and reject if it differs from p by more than 0.5` |
+| 48726 | `0x0737` | `999b927f` | `Row` | `Directional step in Jacobian-free Newton-Krylov` | `J v = (F(x + e v) - F(x))/e with e = sqrt(eps)(1 + \|x\|)/\|v\| (Pernice-Walker style); one residual evaluation per Krylov iteration; error O(e \|v\|**2 \|F''\|) plus eps/e \|F\|` |
+| 48727 | `0x0738` | `b63f7048` | `Row` | `Table of central stencils (first derivative)` | `order 2: (-1/2, 0, 1/2)/h; order 4: (1/12, -2/3, 0, 2/3, -1/12)/h with error -h**4 f^(5)/30; order 6: (-1/60, 3/20, -3/4, 0, 3/4, -3/20, 1/60)/h with error +h**6 f^(7)/140 (signs checked on sin at x=1)` |
+| 48728 | `0x0739` | `6c73976b` | `Row` | `Table of one-sided stencils (first derivative)` | `forward 3-point (-3 f0 + 4 f1 - f2)/(2h) with error -h**2 f'''/3 (checked); forward 5-point (-25 f0 + 48 f1 - 36 f2 + 16 f3 - 3 f4)/(12 h) with error h**4 f^(5)/5; use at boundaries and inside piecewise regions` |
+| 48729 | `0x073A` | `62a386a5` | `Row` | `Second derivative stencils` | `central (1, -2, 1)/h**2 error h**2 f''''/12; order 4 (-1/12, 4/3, -5/2, 4/3, -1/12)/h**2; forward (2, -5, 4, -1)/h**2 with error -11 h**2 f''''/12 (checked on sin); roundoff eps/h**2 forces h ~ eps**(1/4)` |
+| 48730 | `0x073B` | `d5e532a5` | `Row` | `Mixed second partial` | `f_xy ~ (f(x+h,y+k) - f(x+h,y-k) - f(x-h,y+k) + f(x-h,y-k))/(4 h k), error O(h**2 + k**2), roundoff 4 eps/(4 h k) per evaluation; cost 4 evaluations per pair, so a full dense Hessian costs about 2 n**2 + 1` |
+| 48731 | `0x073C` | `26fc35d6` | `Row` | `Arbitrary grid weights (Fornberg)` | `weights for the m-th derivative on any nodes x_0..x_N come from a recurrence on Lagrange basis derivatives in O(m N**2) operations, stable for N up to a few hundred; N+1 nodes give order at least N+1-m (one more on symmetric grids)` |
+
+
+#### P540.C03 Extrapolation and contour methods  (leaves 48732..48741, 10 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Richardson, Ridders, Romberg for derivatives** | |
+| 48732 | `0x073D` | `50af2eea` | `Row` | `Richardson on central differences` | `D(h) = f' + c2 h**2 + c4 h**4 +  and higher terms; T[i][0] = D(h/2**i), T[i][j] = (4**j T[i][j-1] - T[i-1][j-1])/(4**j - 1) cancels c_{2j}; order 2j+2 after j extrapolations; checked on exp(x)/sqrt(sin**3+cos**3): errors 1.3e-2, 3.3e-5, 1.9e-8, 3.5e-12, 3.7e-15 along the diagonal for h = 0.1` |
+| 48733 | `0x073E` | `f9bb0b25` | `Row` | `Ridders algorithm` | `tableau as above with step ratio 1.4 (so factors 1.96**j in place of 4**j), at most 10 rows; error estimate max(\|T[i][j]-T[i][j-1]\|, \|T[i][j]-T[i-1][j-1]\|); stop when the estimate has grown by a factor 2 relative to the best so far; starting h should be large (a fraction of the feature size) because the extrapolation removes truncation, not roundoff` |
+| 48734 | `0x073F` | `f46af196` | `Row` | `Roundoff growth in extrapolation` | `the combination weights of order 2j+2 sum in absolute value to more than 1 (about 1.4-3), so roundoff stays near eps/h_min times that factor; use the best diagonal entry rather than the last` |
+| 48735 | `0x0740` | `45f77043` | `Row` | `Richardson with ratio r` | `for an error series in h**p, h**q and higher terms: T = (r**p D(h/r) - D(h))/(r**p - 1); a wrong assumed p wrecks the cancellation: estimate p from three evaluations p = log((D(h)-D(h/2))/(D(h/2)-D(h/4)))/log 2` |
+| 48736 | `0x0741` | `da3755bf` | `Row` | `Romberg-style derivative on one-sided differences` | `forward difference has error series in h, h**2,  and higher terms: T[i][j] = (2**j T[i][j-1] - T[i-1][j-1])/(2**j - 1); needed at endpoints; k rows give order k at cost k+1 evaluations` |
+| 48737 | `0x0742` | `0fa5e1b6` | `Row` | `Lyness-Moler / Cauchy integral derivative` | `f^(n)(x) = n!/(2 pi i) integral over \|z-x\|=r of f(z)/(z-x)**(n+1) dz; trapezoid with N points: n!/(N r**n) sum_k f(x + r w**k) w**(-k n), w = exp(2 pi i/N); error ~ n! \|a_{n+N}\| r**N (aliasing); checked on exp at 0: n=1,N=8,r=1 error 2.756e-6 = 1/9!; n=2,N=16 error 2e-16` |
+| 48738 | `0x0743` | `02ddd46c` | `Row` | `Choosing the radius` | `geometric convergence needs r below the distance rho to the nearest singularity; r = rho/2 gives error ratio 2**(-N) times growth; amplification of rounding errors is eps max\|f\| n!/r**n, so r too small loses digits; real f: use conjugate symmetry and N/2 complex evaluations` |
+| 48739 | `0x0744` | `62d1dced` | `Row` | `Cauchy-integral derivative needs complex evaluation` | `only valid if f extends analytically to the disc: fails for code using abs, max, branches or comparisons, and when the disc crosses a branch cut` |
+| 48740 | `0x0745` | `272d77c8` | `Row` | `Cost of high-order derivatives by Cauchy` | `all derivatives of order 0..n at once from one FFT of the N samples: coefficient k = FFT_k / (N r**k); cost N evaluations plus O(N log N), obtains Taylor coefficients up to N/2 with error amplification r**(-k)` |
+| 48741 | `0x0746` | `a7af43a4` | `Row` | `Numerical differentiation of analytic data on a circle` | `for samples of an analytic function on a closed analytic curve the trapezoid rule is spectrally accurate; this is the basis of contour derivative in FEAST/Taylor-coefficient extraction` |
+
+
+#### P540.C04 Complex-step, multicomplex and hyper-dual numbers  (leaves 48742..48758, 17 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Complex step** | |
+| 48742 | `0x0747` | `58d11c34` | `Row` | `Complex-step order law` | `f real-analytic: Im f(x + i h)/h = f'(x) - h**2 f'''(x)/6 + h**4 f^(5)(x)/120 -  and higher terms; no subtraction, so h can be 1e-20 and the result equals f'(x) to a few ulp; checked: relative error 1.3e-8 at h=1e-4, 0 at 1e-8, 2.2e-16 at h=1e-20 and 1e-100` |
+| 48743 | `0x0748` | `49c9e00a` | `Row` | `Complex-step step limits` | `h must satisfy h**2 \|f'''/(6 f')\| < eps (so h < 1e-8 suffices for scale 1) and must not underflow: h \|f'\| above the smallest normal number (2.2e-308 double, 1.2e-38 single), so h in [1e-150, 1e-8] is safe in double; use h = 1e-20 independent of the scale of x` |
+| 48744 | `0x0749` | `64fa4321` | `Row` | `Complex-step cost` | `one complex evaluation per direction: about 2.5-4 times a real evaluation (complex multiply 4 mults 2 adds, divide and elementary functions dearer); equal to the cost of forward-mode dual numbers (3 flops per multiply) but needs no operator overloading beyond a complex type` |
+| 48745 | `0x074A` | `f02ea257` | `Row` | `Complex-step requirements (reality)` | `f(conj z) = conj f(z) and f analytic at x; code must use only analytic operations: replace abs(z) by z*sign(Re z), replace Hermitian dot/conj/norm by plain transpose products, compare by Re parts, avoid atan2 on complex unless the complex form is defined` |
+| 48746 | `0x074B` | `46c8670b` | `Row` | `Complex-step failure cases` | `abs, max, min, sign, floor, conj, real, comparisons on Re parts only, complex-unsafe libraries (linear solvers pivoting with abs, FFTs assuming real input), branch cuts of sqrt and log crossed at x with Im perturbation h, iterative solvers whose convergence test uses \|z\|` |
+| 48747 | `0x074C` | `14472f40` | `Row` | `Complex-step of a linear solve` | `solve (A + i h dA) y = b with complex LU: Im y/h = -A**(-1) dA y to O(h**2); requires a complex solver; cost 4 times a real LU for dense, less with real-imag block form [[A, -hdA],[hdA, A]] of twice the size` |
+| 48748 | `0x074D` | `91d23c72` | `Row` | `Complex step second derivative from the real part` | `f''(x) = 2 (f(x) - Re f(x + i h))/h**2 + h**2 f''''/12 +  and higher terms; has cancellation eps/h**2 so h ~ eps**(1/4) = 1e-4 and error about 1e-8; checked: error 2.265e-5 at h=1e-2 for exp at 1 against h**2 e/12 = 2.265e-5` |
+| 48749 | `0x074E` | `946cd8f4` | `Row` | `Complex step over reverse mode (Hessian-vector)` | `run the gradient code at x + i h v: Im grad(x + i h v)/h = H v + O(h**2) exactly to rounding; cost one gradient evaluation per Hessian column; needs complex-capable reverse code` |
+| 48750 | `0x074F` | `51cfa679` | `Row` | `Complex step for gradient with n columns` | `n complex evaluations (one per coordinate direction) or one per compressed colour in the sparse case; same count as forward-mode, no cancellation` |
+| 48751 | `0x0750` | `9875796c` | `Row` | `Multicomplex numbers` | `z = x + i1 a + i2 b + i1 i2 c with i1, i2 commuting imaginary units (i1 i2 = i2 i1, i1**2 = i2**2 = -1, zero divisors exist); f(x + h i1 + h i2) has i1 i2 component = h**2 f''(x) exactly: (i1+i2)**2 = -2 + 2 i1 i2 and (i1+i2)**3 = -4 (i1+i2) has no i1 i2 part, so truncation is O(h**4 f'''') and no subtraction occurs` |
+| 48752 | `0x0751` | `2351d07e` | `Row` | `Multicomplex derivatives of order m` | `use m imaginary units in x + h(i1+ and higher terms+im): the i1 and higher termsim component divided by h**m equals f^(m)(x) with relative error O(h**2) and no cancellation; cost grows as 2**m real components per number (hypercomplex of dimension 2**m); practical to m about 6` |
+| 48753 | `0x0752` | `7ec26fcb` | `Row` | `Multicomplex mixed partials` | `f(x + h i1, y + k i2): the i1 i2 component divided by h k equals f_xy(x,y) with error O(h**2 + k**2); a full dense Hessian by n(n+1)/2 evaluations with bicomplex numbers; each bicomplex number costs about 4 complex ops` |
+| 48754 | `0x0753` | `af9bfe53` | `Row` | `Multicomplex step choice` | `h = 1e-20 loses nothing in the first-order component but the m-th order component lives at h**m: choose h with h**m above the underflow threshold, for m = 2 in double h around 1e-100 is the limit; h = 1e-10 is typical for m = 3` |
+| 48755 | `0x0754` | `81b20e99` | `Row` | `Hyper-dual numbers (Fike-Alonso)` | `x + a e1 + b e2 + c e1 e2 with e1**2 = e2**2 = (e1 e2)**2 = 0; f(x + h1 e1 + h2 e2 + 0 e1e2) = f + h1 f' e1 + h2 f' e2 + h1 h2 f'' e1e2 exactly (no truncation); gives exact first and second derivative in one evaluation of a 4-component number, no step tuning, no cancellation; cost about 5-8 flops per multiply` |
+| 48756 | `0x0755` | `b21b99ed` | `Row` | `Hyper-dual Hessian` | `for f: R**n -> R seeds (e_i, e_j) give f_i, f_j, f_ij in one evaluation: n(n+1)/2 evaluations for the full Hessian; exact to rounding; compare complex-step Hessian that has O(h**2) error` |
+| 48757 | `0x0756` | `fde267c3` | `Row` | `Hyper-dual versus Taylor jets` | `hyper-dual is the second-order truncated polynomial algebra in two nilpotent seeds (a degenerate case of a jet over several variables); for orders above 2 jets (Taylor mode) are cheaper than nesting` |
+| 48758 | `0x0757` | `5dba9555` | `Row` | `Dual numbers with higher nilpotent order` | `the ring R[e]/(e**k) gives the Taylor coefficients up to order k-1 of f(x + e): jet coefficients, f^(j)(x)/j! in component j; cost O(k**2) per multiply` |
+
+
+#### P540.C05 Spectral, Fourier and regularised differentiation  (leaves 48759..48780, 22 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Spectral differentiation** | |
+| 48759 | `0x0758` | `85302aa0` | `Row` | `Chebyshev differentiation matrix` | `nodes x_j = cos(pi j/N), D_ij = (c_i/c_j) (-1)**(i+j)/(x_i - x_j) for i != j, c_0 = c_N = 2 else 1, D_ii = -sum_{j != i} D_ij (negative-sum trick, removes the cancellation of the diagonal formula); checked N=16 on exp: error 2.7e-14` |
+| 48760 | `0x0759` | `43e77d18` | `Row` | `Spectral accuracy law` | `for f analytic in a Bernstein ellipse of parameter rho the derivative error is O(rho**(-N)) (geometric); for f in C**k it is O(N**(m-k)) for the m-th derivative; roundoff grows like N**(2m) eps because \|\|D\|\| ~ N**2` |
+| 48761 | `0x075A` | `71f13b10` | `Row` | `Chebyshev differentiation by FFT` | `f -> Chebyshev coefficients (DCT, O(N log N)); coefficient recurrence c'_{k-1} = c'_{k+1} + 2 k c_k (descending k, c'_N = c'_{N+1} = 0, halve c'_0 at the end); back-transform; cost O(N log N) versus O(N**2) for the matrix` |
+| 48762 | `0x075B` | `f4ad7f36` | `Row` | `Spectrum of Chebyshev matrices` | `D has all eigenvalues zero in exact arithmetic (nilpotent) but pseudospectra grow; second derivative D**2 (Dirichlet) has largest eigenvalue magnitude about 0.047 N**4 (so explicit time stepping needs dt ~ 1/N**4); condition of D**2 ~ N**4` |
+| 48763 | `0x075C` | `045a6f64` | `Row` | `Fourier (periodic) differentiation` | `for 2 pi-periodic samples f_j at N points: v = IFFT(i k FFT(f)) with wave numbers k = -N/2+1..N/2-1 and the Nyquist coefficient set to zero for odd derivatives (set to the real part for even derivatives); error spectral for smooth periodic f; fails (Gibbs, O(1) error) at jumps and aliases frequencies above N/2` |
+| 48764 | `0x075D` | `e272937f` | `Row` | `Non-periodic functions on a uniform grid` | `do not use polynomial interpolation on equispaced nodes (Runge phenomenon, condition number 2**N); use Chebyshev points, Floater-Hormann barycentric rational interpolation (blending degree d gives order d+1 convergence on equispaced nodes) or Fourier extension` |
+| 48765 | `0x075E` | `f139be2e` | `Row` | `Barycentric rational differentiation` | `differentiate the barycentric interpolant r(x) = sum w_j f_j/(x - x_j) / sum w_j/(x - x_j) with the quotient rule on node sums; the Floater-Hormann weights are explicit; stable for equispaced data with N up to a few hundred with order d+1` |
+| 48766 | `0x075F` | `086845d3` | `Row` | `RBF-FD stencils` | `weights solving [Phi P; P^T 0][w; c] = [L phi; L p] with polyharmonic splines r**(2k+1) plus polynomials of degree p: derivative error O(h**(p - m + 1)) independent of nodes layout; local stencils of 2 times dim(P) nodes; meshless derivative on scattered points` |
+| 48767 | `0x0760` | `7eb9d193` | `Row` | `Differentiation of band-limited / sampled signals` | `symmetric FIR differentiator of length 2m+1 with the ideal response i omega on the pass band; error equals the response mismatch near Nyquist; equivalent to central stencils of order 2m` |
+| | | | | **Noisy data: smoothing derivatives** | |
+| 48768 | `0x0761` | `34532cd6` | `Row` | `Differentiation noise amplification` | `central difference of data with independent noise sigma: variance sigma**2/(2 h**2); the standard deviation of an m-th derivative grows like sigma h**(-m): differentiation is ill-posed (unbounded operator), so regularisation is mandatory` |
+| 48769 | `0x0762` | `18d23ac6` | `Row` | `Savitzky-Golay derivative` | `least-squares polynomial of degree p over 2m+1 points, derivative at the centre; first-derivative weights for p = 1 or 2 are k/sum j**2 = 3k/(m(m+1)(2m+1)) (m=2: (-2,-1,0,1,2)/10); p = 2 and p = 1 coincide (odd/even decoupling), p = 3 and p = 4 coincide` |
+| 48770 | `0x0763` | `86c37f88` | `Row` | `Savitzky-Golay variance and bias` | `variance sigma**2/(h**2 sum j**2) = 3 sigma**2/(h**2 m(m+1)(2m+1)) (m=2: sigma**2/(10 h**2)); bias for p = 2 is f''' h**2 (sum k**4/sum k**2)/6 (m=2: 3.4 h**2 f'''/6, checked: -0.966 versus -1 for t**3 - t at h = 0.1); wider windows lower variance as m**(-3) and raise bias as m**2` |
+| 48771 | `0x0764` | `5ec377f5` | `Row` | `Savitzky-Golay 5-point cubic` | `weights (1, -8, 0, 8, -1)/(12 h) equal the 5-point central stencil; derivative of order d from the polynomial coefficient times d!; cost 2m+1 multiply-adds per output, FIR filter; boundary: fit the first window asymmetrically` |
+| 48772 | `0x0765` | `40946a5a` | `Row` | `Optimal window for noisy data` | `minimise bias**2 + variance over m: bias m**2 h**2 \|f'''\|/6 against standard deviation sigma m**(-3/2)/h balance at m ~ (sigma/(h**(5/2) \|f'''\|))**(2/7); practical rule: increase m until the residual of the fit reaches the noise level sigma (discrepancy principle)` |
+| 48773 | `0x0766` | `2eb4978e` | `Row` | `Tikhonov-regularised differentiation` | `solve min_u \|\|A u - f\|\|**2 + alpha \|\|u'\|\|**2 (or \|\|u''\|\|**2) with A = cumulative integration; for noise level delta and bounded smoothness the error is O(delta**(1/2)) for alpha ~ delta; alpha by discrepancy principle \|\|A u - f\|\| = delta, GCV or the L-curve corner` |
+| 48774 | `0x0767` | `7a6e334b` | `Row` | `Total-variation regularised differentiation (Chartrand)` | `minimise alpha TV(u) + 1/2 \|\|A u - f\|\|**2 where u = f'; allows jumps in u' (kinks of f) without oscillation; solved by lagged-diffusivity (iteratively reweighted) Newton-CG with cost O(n) per iteration through the banded system; alpha chosen by discrepancy` |
+| 48775 | `0x0768` | `5a01bcaa` | `Row` | `Smoothing splines for derivatives` | `cubic smoothing spline minimises sum (y_i - s(x_i))**2 + lambda integral s''**2; derivative s' is piecewise quadratic; effective bandwidth h ~ (lambda/n)**(1/4); for f with two derivatives in L2 the derivative converges at the minimax rate n**(-2/5) in L2-risk of f'` |
+| 48776 | `0x0769` | `58c169e6` | `Row` | `Local polynomial regression derivative` | `weighted degree-p fit with kernel bandwidth b: estimator of f' is consistent with variance O(sigma**2/(n b**3)) and bias O(b**(p)) (p odd for f'), optimal b ~ n**(-1/(2p+3)) with mean-square error of order n**(-2p/(2p+3)) (p = 3 gives n**(-2/3) for f')` |
+| 48777 | `0x076A` | `47058b38` | `Row` | `Kalman-Rauch-Tung-Striebel derivative` | `model f as an integrated Wiener process (state (f, f')) with process noise q and measurement noise sigma**2; the RTS smoother returns f' with posterior variance; O(n) time; equivalent to a cubic smoothing spline with lambda = sigma**2/q` |
+| 48778 | `0x076B` | `94eef922` | `Row` | `Gaussian process derivative` | `for kernel k and data y at X: E[f'(x)] = dk(x,X)/dx K**(-1) y, Var = d**2k(x,x')/dxdx' at x=x' - dk(x,X) K**(-1) dk(x,X)**T (K includes noise); cost O(N**3) once then O(N) per query` |
+| 48779 | `0x076C` | `7dc1b828` | `Row` | `Differentiation by total least squares / local regression in x and y noise` | `errors in the abscissae x_i bias slope estimates towards zero (attenuation); use Deming/total least squares or instrumental variables when var(x) is not small relative to the spacing` |
+| 48780 | `0x076D` | `503bddae` | `Row` | `Numerical differentiation of an interpolant` | `differentiating a degree-n interpolant costs one order of accuracy per derivative: error O(h**(n+1-m)) for the m-th derivative, and the boundary of the interval is worse by O(1) factor than the interior (Lebesgue constants)` |
+
+
+#### P540.C06 Stochastic and black-box gradient estimators  (leaves 48781..48807, 27 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Simultaneous perturbation (SPSA)** | |
+| 48781 | `0x076E` | `5d114a7e` | `Row` | `SPSA two-sided estimator` | `g_i = (y(x + c d) - y(x - c d))/(2 c d_i) with d_i independent symmetric Bernoulli +-1 (Rademacher); two evaluations for any dimension n; bias O(c**2) (third derivatives), E[1/d_i] must be finite so uniform or normal d are not allowed` |
+| 48782 | `0x076F` | `f5a78cf3` | `Row` | `SPSA variance law` | `Var(g_i) = sum_{j != i} (df/dx_j)**2 (noise-free, bias neglected) + sigma_y**2/(2 c**2); checked on f = sum x**2, n = 10, df/dx_j = 2: simulated 35.58 versus predicted 9 * 4 = 36; variance grows linearly with n, so n directions averaged recover the full-gradient variance of n/2 evaluation pairs` |
+| 48783 | `0x0770` | `6acff13a` | `Row` | `SPSA versus Kiefer-Wolfowitz` | `finite-difference stochastic approximation needs 2n evaluations per gradient; asymptotically SPSA reaches the same accuracy with about n times fewer evaluations (Spall); both rates k**(-1/3) in the iterate error with the optimal gains a_k ~ 1/k and c_k ~ k**(-1/6)` |
+| 48784 | `0x0771` | `8b168e59` | `Row` | `SPSA gain sequences` | `a_k = a/(A + k + 1)**alpha, c_k = c/(k + 1)**gamma; asymptotically optimal alpha = 1, gamma = 1/6; practical alpha = 0.602, gamma = 0.101; A about 10 percent of the iteration budget; c about the noise standard deviation of y; a so that the first step has size about 0.1-1 in the parameter` |
+| 48785 | `0x0772` | `2814380d` | `Row` | `SPSA with Hessian estimate (2SPSA)` | `adds a third pair of evaluations with a second perturbation to form a Hessian estimate H_hat = (dg/(2 c d')) symmetrised and averaged over iterations; second-order convergence of the stochastic Newton type; cost 4 evaluations per iteration` |
+| 48786 | `0x0773` | `da2d8eb0` | `Row` | `SPSA bias reduction` | `average over m perturbations: variance divided by m, cost 2m; use common random numbers for y(x+cd) and y(x-cd) to cancel noise: variance of the difference reduces by 1 - correlation` |
+| 48787 | `0x0774` | `8e2dc369` | `Row` | `Common random numbers in finite differences` | `evaluate f(x+h) and f(x-h) with the same random seed: noise difference variance 2 sigma**2 (1 - rho), for a smooth sample path rho near 1 and an O(1) noise reduction; essential before choosing h from eps_f` |
+| | | | | **Smoothing estimators** | |
+| 48788 | `0x0775` | `dcb39148` | `Row` | `Gaussian smoothing gradient` | `f_mu(x) = E f(x + mu u), u ~ N(0, I); grad f_mu(x) = E[(f(x + mu u) - f(x)) u]/mu, one-sided estimator g = (f(x + mu u) - f(x)) u/mu; bias \|grad f_mu - grad f\| <= mu L1 (n+3)**(3/2)/2 for L1-Lipschitz gradient (Nesterov-Spokoiny, recollection of constants)` |
+| 48789 | `0x0776` | `29abea00` | `Row` | `Gaussian smoothing second moment` | `E\|g\|**2 <= 2 (n+4) \|grad f\|**2 + (mu**2/2) L1**2 (n+6)**3 (Nesterov-Spokoiny); the dimension factor n+4 gives n-fold more iterations than first-order methods: O(n/epsilon) function queries for smooth convex problems` |
+| 48790 | `0x0777` | `e19e748d` | `Row` | `Uniform-sphere smoothing (Flaxman)` | `f_mu(x) = E f(x + mu v), v uniform in the unit ball; grad f_mu(x) = (n/mu) E[f(x + mu u) u], u uniform on the unit sphere; single-point estimator with variance bound (n C/mu)**2 for \|f\| <= C; \|f_mu - f\| <= L mu for L-Lipschitz f` |
+| 48791 | `0x0778` | `a142339f` | `Row` | `Smoothness of a smoothed Lipschitz function` | `for L-Lipschitz f and Gaussian smoothing mu the gradient of f_mu is Lipschitz with constant L sqrt(n)/mu (Duchi et al.), so a Lipschitz non-smooth problem becomes smooth at the price of bias L mu sqrt(n)` |
+| 48792 | `0x0779` | `9a95d9c8` | `Row` | `Antithetic and orthogonal directions` | `pair +u and -u, or draw directions orthogonal (random rotation of a basis): variance of the estimator falls by up to a factor 1 - 1/n; with n orthogonal directions the estimator equals a (randomly rotated) finite-difference gradient` |
+| 48793 | `0x077A` | `4ed18528` | `Row` | `Evolution-strategy gradient` | `theta <- theta + alpha/(N sigma) sum_i F_i eps_i with eps_i ~ N(0,I), the Gaussian-smoothing estimator of the expected fitness; fitness shaping (rank transform) and mirrored sampling reduce variance; parallel with a shared seed list so that only scalars are communicated` |
+| | | | | **Score function, pathwise, measure-valued** | |
+| 48794 | `0x077B` | `c8ea899b` | `Row` | `Score-function (likelihood-ratio) gradient` | `grad_theta E_{x ~ p_theta} f(x) = E[f(x) grad_theta log p_theta(x)]; works for discontinuous f and discrete x; variance grows with \|f\|**2 and with sequence length; unbiased` |
+| 48795 | `0x077C` | `319795e3` | `Row` | `Baseline (control variate) for score function` | `subtract b: E[(f - b) s] unchanged since E[s] = 0; optimal constant baseline b* = E[f \|s\|**2]/E[\|s\|**2]; leave-one-out baselines (RLOO) use the mean of the other k - 1 samples, remove variance of order Var(f) without bias` |
+| 48796 | `0x077D` | `cf594722` | `Row` | `Pathwise (reparameterisation) gradient` | `x = g(theta, eps), eps ~ q fixed: grad_theta E f(g(theta,eps)) = E[grad_x f . d g/d theta]; lower variance than score function by orders of magnitude; requires f differentiable (or Lipschitz) in x and a reparameterisable distribution` |
+| 48797 | `0x077E` | `e4f75a1a` | `Row` | `Gaussian pathwise formulas` | `x = mu + sigma eps: d/dmu E f = E[f'(x)], d/dsigma E f = E[f'(x) eps]; Stein/Price: d/dmu E f(x) = E f', d/d(Sigma) E f = (1/2) E[Hessian f] for x ~ N(mu, Sigma)` |
+| 48798 | `0x077F` | `7ac7e93b` | `Row` | `Implicit reparameterisation gradient` | `for x = F_theta**(-1)(u): dx/dtheta = -(dF_theta(x)/dtheta)/p_theta(x), no inverse CDF needed; gives pathwise gradients for gamma, Student-t, von Mises and other CDF-only distributions` |
+| 48799 | `0x0780` | `34727747` | `Row` | `Measure-valued (weak) derivative` | `d/dtheta E f(x) = c (E f(x+) - E f(x-)) with x+ and x- from explicit positive measures (e.g. Gaussian mean: Weibull-sampled shifts); unbiased, handles discontinuous f, variance between score and pathwise` |
+| 48800 | `0x0781` | `c770d427` | `Row` | `Gumbel-softmax relaxation` | `y_i = softmax_i((log pi_i + g_i)/tau), g_i Gumbel; biased gradient of a discrete expectation, bias vanishes as tau -> 0 while variance grows like 1/tau; straight-through version samples hard argmax forward and uses the soft gradient backward` |
+| 48801 | `0x0782` | `91529f88` | `Row` | `REBAR/RELAX control variates` | `control variate built from the relaxation with learned scaling and a learned surrogate; unbiased gradient for discrete variables with variance far below the score function; cost 3 evaluations plus a surrogate network` |
+| 48802 | `0x0783` | `e08aeb5e` | `Row` | `Rao-Blackwellised score estimator` | `replace sampling of a coordinate by its conditional expectation analytically; the variance is never larger (law of total variance); the basis of local expectation gradients` |
+| 48803 | `0x0784` | `868cb636` | `Row` | `Perturbed optimisers (Berthet)` | `F_eps(theta) = E max_y <y, theta + eps Z> over a polytope; grad = E[y*(theta + eps Z)]; Jacobian of the argmax = E[y*(theta + eps Z) Z**T]/eps; makes discrete combinatorial layers (ranking, shortest paths) differentiable with the Fenchel-Young loss` |
+| 48804 | `0x0785` | `03f90657` | `Row` | `Differentiation through discontinuities` | `for I(p) = E[1{g(x,p) > 0} h(x)]: dI/dp = integral over the surface g = 0 of h * (dg/dp)/\|grad_x g\| times density (boundary term); score function handles it for smooth densities; pathwise misses it entirely (zero gradient almost surely)` |
+| 48805 | `0x0786` | `984b36b2` | `Row` | `Straight-through estimator forms` | `forward y = round(x) or sign(x), backward dy/dx := 1 (identity) or 1{\|x\| <= 1} (clipped); biased, no convergence guarantee but works as a heuristic in quantised networks; the clipped form is the exact gradient of the hard-tanh surrogate` |
+| 48806 | `0x0787` | `25044b96` | `Row` | `Differentiable sorting and ranking` | `soft sort by entropic optimal transport (Sinkhorn with temperature eps) or isotonic-regression projection: O(n log n) with exact gradient by implicit differentiation, bias vanishing as eps -> 0` |
+| 48807 | `0x0788` | `acac2c37` | `Row` | `Sparsemax and entmax` | `projection onto the simplex argmin \|p - z\|**2 has Jacobian diag(s) - s s^T/sum s with s the support indicator: a differentiable argmax with exactly sparse output` |
+
+
+#### P540.C07 Implicit, adjoint and solver-in-the-loop differentiation  (leaves 48808..48832, 25 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Implicit and adjoint methods** | |
+| 48808 | `0x0789` | `477fa87e` | `Row` | `Implicit differentiation cost law` | `y(x) defined by F(x,y) = 0: dy/dx = -F_y**(-1) F_x; one factorisation of F_y reused for all right-hand sides; adjoint for scalar J(x,y): solve F_y**T lam = J_y**T once, grad_x J = J_x - lam**T F_x, cost independent of dim x (one transposed solve)` |
+| 48809 | `0x078A` | `631ef343` | `Row` | `Implicit differentiation versus unrolling` | `differentiating the converged result by the implicit formula costs one solve and needs no storage of iterations; unrolled AD through N iterations stores N states and gives the exact derivative of the truncated iteration, which converges to the true one only linearly with rate rho of the contraction (Gilbert)` |
+| 48810 | `0x078B` | `ee11049d` | `Row` | `Delayed convergence of derivative iterates` | `for a contraction z_{k+1} = f(z_k, x) with rate rho < 1 the iterate derivatives dz_k/dx converge like k rho**k (an extra factor k, so more iterations than the value needs): stop differentiating by the derivative residual, not the value residual` |
+| 48811 | `0x078C` | `cb15fe09` | `Row` | `Two-phase / piggyback fixed-point differentiation` | `after the value has converged run the reverse sweep iteration lam <- lam f_z + J_z (Christianson reverse accumulation) repeating only the last iteration's tape: memory of one iteration, convergence rate rho of the primal solver` |
+| 48812 | `0x078D` | `d2fc6b58` | `Row` | `Neumann-series adjoint` | `(I - f_z)**(-T) v = sum_{k >= 0} (f_z**T)**k v, convergent iff spectral radius of f_z is below 1; truncated after K terms the error is about rho**K \|v\|/(1-rho); K = 1 gives the Jacobian-free (one-step) approximation` |
+| 48813 | `0x078E` | `8a826951` | `Row` | `One-step differentiation` | `differentiate only the last iterate z_N = f(z_{N-1}, x) with z_{N-1} treated as constant: the Jacobian error is O(rho) for a linearly convergent iteration and superlinear for Newton-type iterations (Bolte et al.); zero memory, exact in the limit of quadratically convergent solvers` |
+| 48814 | `0x078F` | `732decd7` | `Row` | `Conjugate-gradient adjoint` | `solve (I - f_z)**T lam = v by CG/GMRES using only vector-Jacobian products of f: matrix-free, memory O(m n) for m Krylov vectors, iterations about sqrt(kappa)` |
+| 48815 | `0x0790` | `13dc2162` | `Row` | `Implicit differentiation of an optimum` | `x*(theta) = argmin_x f(x,theta) smooth strongly convex: dx*/dtheta = -(f_xx)**(-1) f_x_theta; for a scalar loss L(x*): solve f_xx w = L_x then grad_theta L = -w**T f_xtheta; cost one Hessian-vector-product CG solve` |
+| 48816 | `0x0791` | `b32c9105` | `Row` | `KKT differentiation of constrained problems` | `differentiate the KKT system [[H, A**T],[A, 0]] [dx; dlam] = -[d(grad L); d(constraint)]; OptNet for QPs reuses the factorisation of the KKT matrix; inequality constraints via complementary slackness rows with diag(lam) and diag(G x - h), gradients exist at non-degenerate solutions only` |
+| 48817 | `0x0792` | `2e85ca26` | `Row` | `Cone programs and projections` | `derivative of the solution map of a conic program by differentiating the residual map of the homogeneous self-dual embedding (diffcp); projection onto the PSD cone has an explicit Frechet derivative in the eigenbasis with divided differences (lam_i^+ - lam_j^+)/(lam_i - lam_j)` |
+| 48818 | `0x0793` | `522f1c62` | `Row` | `Linear solve adjoint` | `x = A**(-1) b: bar b = A**(-T) bar x, bar A = -bar b x**T, reuse the LU of A (O(n**2) per transposed solve after O(n**3) factorisation); never form A**(-1)` |
+| 48819 | `0x0794` | `a5d837a5` | `Row` | `Eigenvalue derivative` | `simple eigenvalue lam of A with right v and left w: d lam = w**H dA v/(w**H v); symmetric A: v**T dA v; eigenvector (Nelson) needs the pseudo-inverse of (lam I - A) on the complement, singular for repeated eigenvalues where the map is not differentiable` |
+| 48820 | `0x0795` | `3604679c` | `Row` | `Singular value derivative` | `sigma_i simple: d sigma_i = u_i**T dA v_i; singular vectors have terms 1/(sigma_i**2 - sigma_j**2) that blow up for close values: clamp or use the derivative of the subspace projector instead` |
+| 48821 | `0x0796` | `ee50bbab` | `Row` | `Matrix function Frechet derivative by block matrix` | `f([[A, E],[0, A]]) = [[f(A), L_f(A,E)],[0, f(A)]] with L_f the Frechet derivative in direction E (Mathias); doubles the dimension, exact to rounding for any analytic f; Al-Mohy-Higham computes expm and L_exp together at about three times the cost of expm` |
+| 48822 | `0x0797` | `99ddb635` | `Row` | `Log-determinant and trace derivatives` | `d log det A = tr(A**(-1) dA), d tr(A**(-1)) = -tr(A**(-2) dA), d det A = det A tr(A**(-1) dA); the tr(A**(-1) dA) in a high dimension is estimated by Hutchinson probes with CG solves` |
+| 48823 | `0x0798` | `b96c5d79` | `Row` | `Cholesky and QR derivatives` | `Cholesky L: dL = L Phi(L**(-1) dA L**(-T)) with Phi the lower triangle with halved diagonal; reverse form costs O(n**3), same order as the factorisation; QR: formulas with the lower/upper triangular projectors; always cheaper than differentiating the algorithm` |
+| 48824 | `0x0799` | `800ee68d` | `Row` | `Forward sensitivity equations (ODE)` | `for y' = f(t,y,p): S = dy/dp obeys S' = f_y S + f_p, size n x n_p; solved with the state (staggered or simultaneous corrector); cost about n_p + 1 times the state solve for explicit schemes, error control on S with the same step controller` |
+| 48825 | `0x079A` | `16369506` | `Row` | `Continuous adjoint for ODE` | `J = integral g dt: lam' = -f_y**T lam - g_y**T, lam(T) = 0 (backward), dJ/dp = integral (g_p + lam**T f_p) dt; cost one backward solve independent of n_p; needs the forward trajectory (stored or checkpointed)` |
+| 48826 | `0x079B` | `65563f5f` | `Row` | `Discretise-then-optimise versus optimise-then-discretise` | `discrete adjoint gives the exact gradient of the computed objective (consistent for any step size); the continuous adjoint is consistent only to O(h**p) and the gradient can fail to be a descent direction at coarse steps` |
+| 48827 | `0x079C` | `e3995fef` | `Row` | `Adjoint instability when integrating state backwards` | `recomputing y backwards for the adjoint (neural-ODE trick, no storage) is unstable for dissipative or stiff systems (error grows like exp(\|lambda\| T)): use checkpoints with the stored states or interpolation (interpolated reverse dynamic method)` |
+| 48828 | `0x079D` | `be88b95a` | `Row` | `Event-time sensitivity` | `for an event g(t*, y(t*), p) = 0: dt*/dp = -(g_p + g_y S)/(g_t + g_y f); state jump sensitivities add (f_after - f_before) dt*/dp; needed for hybrid systems and neural event layers` |
+| 48829 | `0x079E` | `6f1c3039` | `Row` | `Differentiating a PDE solution` | `adjoint of the discretised PDE: reverse mode over time steps with checkpointing; shape derivative (Hadamard) integral of boundary traces: grad = integral over the boundary of (state . adjoint terms) (n . V) ds, cost one adjoint PDE solve` |
+| 48830 | `0x079F` | `558d4e9b` | `Row` | `Sensitivity through a nonlinear solver by Newton` | `at the converged Newton iterate use the Jacobian already factorised: dy/dp = -J**(-1) F_p; differentiate the residual only, never the Newton loop; cost one back-substitution per parameter` |
+| 48831 | `0x07A0` | `5ed2e7b5` | `Row` | `Hessian of an implicit function` | `d2y/dx2 = -F_y**(-1) (F_xx + 2 F_xy y_x + F_yy y_x y_x); second-order adjoint: one extra linear solve per Hessian-vector direction, so Hessian-vector product costs two solves` |
+| 48832 | `0x07A1` | `18b1033a` | `Row` | `Inverse function derivative` | `if y = g(x) is invertible: (g**(-1))'(y) = 1/g'(x); Jacobian of the inverse = J_g**(-1); use for normalising flows (log-determinant of triangular Jacobians in O(n))` |
+
+
+#### P540.C08 Higher-order and Taylor-mode automatic differentiation  (leaves 48833..48853, 21 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Taylor jets** | |
+| 48833 | `0x07A2` | `0bc5871c` | `Row` | `Taylor mode cost` | `a univariate series of order d propagates with a Cauchy product, O(d**2) flops per multiplication and O(d**2) per elementary function by its ODE recurrence; a d-th derivative of a scalar function along one direction costs O(d**2) times one evaluation, versus O(2**d) for nested first-order AD` |
+| 48834 | `0x07A3` | `7cfa87f6` | `Row` | `Exp recurrence` | `e = exp(x): k e_k = sum_{j=1..k} j x_j e_{k-j}; log l = log(x): l_k = (x_k - (1/k) sum_{j=1..k-1} j l_j x_{k-j})/x_0; sin and cos jointly with s_k = (1/k) sum j x_j c_{k-j}, c_k = -(1/k) sum j x_j s_{k-j}` |
+| 48835 | `0x07A4` | `59b4b378` | `Row` | `Power and sqrt recurrences` | `u = x**a: x_0 k u_k = sum_{j=1..k} (a j - (k - j)) x_j u_{k-j}; quotient w = u/v: w_k = (u_k - sum_{j=1..k} v_j w_{k-j})/v_0; reciprocal and sqrt follow; the jet of a function g satisfying g' = h(g, x) is built by the same single sweep` |
+| 48836 | `0x07A5` | `9914298c` | `Row` | `Faa di Bruno inside jets` | `the mixed high-order chain rule is implicit in the Cauchy product so no partition enumeration (number of terms grows like the Bell number) is needed; use jets, not symbolic expansion, above order 4` |
+| 48837 | `0x07A6` | `c29510a1` | `Row` | `Mixed partials from univariate jets (interpolation)` | `all N(n,d) = C(n+d-1, d) partials of order d in n variables follow by evaluating d-th order univariate jets along C(n+d-1, d) directions and inverting a small Vandermonde-like system (Griewank-Utke-Walther); cost O(C(n+d-1,d) d**2)` |
+| 48838 | `0x07A7` | `60da538d` | `Row` | `Stochastic Taylor derivative estimators` | `an expectation of a high-order operator, e.g. Laplacian: Laplacian f = E_v[v**T H v] with E v v**T = I (Hutchinson), evaluated by second-order jets along random v: cost O(batch x d**2) instead of O(n) jets for the exact Laplacian` |
+| 48839 | `0x07A8` | `8d1955eb` | `Row` | `Forward Laplacian` | `propagate (f, grad f, Laplacian f) through the network in one forward sweep: cost about n times a forward evaluation versus n+1 passes for Hessian trace by AD; used for neural wavefunctions; exact` |
+| 48840 | `0x07A9` | `14b33959` | `Row` | `Jets for ODE Taylor integrators` | `order-p Taylor method uses Taylor coefficients of y(t) by the recurrence y_{k+1} = f_k(y)/(k+1) with f_k the k-th jet coefficient; per-step cost O(p**2) and step size from the radius of convergence estimate (\|y_p\|)**(-1/p)` |
+| 48841 | `0x07AA` | `ac05cb8f` | `Row` | `Directional derivative of order d` | `D**d f(x)[v, and higher terms,v] = d! times the coefficient t**d of f(x + t v) computed by a jet; polarisation gives the symmetric multilinear form with 2**(d-1) directions (or C(n+d-1,d)); exact to rounding` |
+| 48842 | `0x07AB` | `983e7163` | `Row` | `Dual-over-dual versus jets` | `nested duals cost O(2**d) per operation and trigger perturbation confusion (using one epsilon for two nested derivatives); jets avoid both` |
+| 48843 | `0x07AC` | `8d1eddfc` | `Row` | `Perturbation confusion` | `nested derivative operators must use distinct infinitesimals: d/dx of x * (d/dy (x y) at y = 2) at x = 1 equals d/dx of x*x = 2, but a single shared infinitesimal returns 1; tag perturbations by derivative level to be correct` |
+| 48844 | `0x07AD` | `2a7fcb35` | `Row` | `High-order reverse mode` | `forward-over-reverse gives Hessian-vector products at 2-3 times gradient cost; reverse-over-reverse costs about 4 times, reverse-over-forward (Taylor mode then reverse) gives high-order gradient of a scalar in O(d**2 cost of f) per direction` |
+| 48845 | `0x07AE` | `0167fbb3` | `Row` | `Forward-over-reverse Hessian` | `Hv by seeding a forward tangent v through the reverse sweep: cost about (2 to 3) x gradient cost; Pearlmutter R-operator form; n columns by n products; sparse H by colouring chi products` |
+| 48846 | `0x07AF` | `97570440` | `Row` | `Reverse-over-forward vs forward-over-reverse` | `for the same Hv reverse-over-forward (differentiate the tangent code) has the same order of cost; choose by the memory footprint of the tape and by which transformation is available in the tool` |
+| 48847 | `0x07B0` | `64264469` | `Row` | `Gauss-Newton matrix-vector` | `G v = J**T (H_loss (J v)): one forward tangent, one loss-Hessian multiply, one reverse sweep; positive semidefinite, dropping the term sum r_i H_i of the true Hessian; no second derivatives of the model needed` |
+| 48848 | `0x07B1` | `c9b16f0e` | `Row` | `Fisher / empirical Fisher products` | `F v = E[g g**T] v from per-sample gradients, or the true Fisher J**T F_out J v = same cost as Gauss-Newton; K-FAC factorises by layer: F ~ A (x) G with two small Kronecker factors, cost O(sum layer dims**3)` |
+| 48849 | `0x07B2` | `30e84d2e` | `Row` | `Hessian diagonal by random probing` | `diag H ~ E[z o (H z)] with Rademacher z (o = elementwise product), variance sum_{j != i} H_ij**2 per entry; exact if H is diagonal; cost one Hv per probe` |
+| 48850 | `0x07B3` | `bd6d77ef` | `Row` | `Hutchinson trace estimator` | `tr(M) = E[z**T M z]; Rademacher z variance 2(\|M\|_F**2 - sum M_ii**2), Gaussian z variance 2\|M\|_F**2; relative error with k probes about sqrt(2/k) \|M\|_F/\|tr M\|; for M = H or Hessian of a log-density it estimates the Laplacian/divergence` |
+| 48851 | `0x07B4` | `3865b693` | `Row` | `Hutch++` | `split k probes: one third sketch Q = orth(M S) with S of k/3 columns, trace exactly on the range of Q, Hutchinson on the deflated rest: error epsilon with O(1/epsilon) matrix-vector products for PSD M (versus O(1/epsilon**2) for Hutchinson)` |
+| 48852 | `0x07B5` | `417a4a48` | `Row` | `Stochastic Lanczos quadrature` | `tr f(A) = E[z**T f(A) z] with each quadratic form approximated by m Lanczos steps: z**T f(A) z ~ \|z\|**2 e1**T f(T_m) e1 (Gauss quadrature, exact for polynomials of degree 2m-1); log det via f = log, cost k m matvecs` |
+| 48853 | `0x07B6` | `618c9c86` | `Row` | `Gradient of log det by CG and Hutchinson` | `d/dtheta log det K = tr(K**(-1) dK) ~ (1/k) sum z_i**T K**(-1) dK z_i with K**(-1) z_i by CG (about sqrt(kappa) iterations); the gradient estimate is unbiased only if CG is converged; preconditioning reduces variance` |
+
+
+#### P540.C09 Checkpointing, memory and mixed precision  (leaves 48854..48869, 16 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Reverse-mode memory control** | |
+| 48854 | `0x07B7` | `a2db58ac` | `Row` | `Binomial checkpointing (Revolve)` | `with c checkpoints and each step recomputed at most r times, l = C(c + r, c) steps can be reversed (c = 3, r = 2 gives 10); this is optimal for a known number of steps; r = c gives l = C(2c, c) ~ 4**c/sqrt(pi c), so memory grows like log l and recomputation factor like log l` |
+| 48855 | `0x07B8` | `e525335f` | `Row` | `Uniform checkpointing` | `store the state every sqrt(l) steps: memory 2 sqrt(l) states, one extra forward sweep (total cost about 2 times the forward pass plus the reverse); simple, near binomial optimum for moderate l` |
+| 48856 | `0x07B9` | `24c3840b` | `Row` | `Online checkpointing for unknown length` | `when the number of steps is not known in advance (adaptive time stepping) the checkpoints are re-distributed as the run proceeds (Stumm-Walther, Wang-Moin-Griewank), at most a small constant factor above the offline optimum` |
+| 48857 | `0x07BA` | `7f268fc9` | `Row` | `Multi-level checkpointing` | `write checkpoints to RAM, then SSD, then disk with level costs; dynamic programming minimises total I/O plus recompute cost; the optimal count per level follows the binomial law with level-dependent weights` |
+| 48858 | `0x07BB` | `4787d218` | `Row` | `Checkpointing layers of a network (activation recomputation)` | `store inputs of every k-th block and recompute the others in the backward pass: memory O(sqrt(L)) layers for L layers at about one extra forward pass (33 percent more compute)` |
+| 48859 | `0x07BC` | `674db296` | `Row` | `Reversible architectures` | `invertible layers (coupling flows, RevNets) recompute activations from outputs: memory O(1) in depth at the price of one extra forward pass per layer; numerical error in the inverse limits depth in low precision` |
+| 48860 | `0x07BD` | `6ba72b15` | `Row` | `Tape compression` | `store only the operands that the partial derivatives need (no copy of linear operations); delay storing constants; save-for-backward lists cut the tape by 2-3 times compared with storing all intermediates` |
+| 48861 | `0x07BE` | `a4b09f47` | `Row` | `Reverse mode with in-place updates` | `overwrites need recording of the overwritten values (or recomputation); static single assignment removes the problem but costs memory` |
+| 48862 | `0x07BF` | `87147581` | `Row` | `Cross-country elimination` | `choose the elimination order of the linearised computational graph (edge, vertex or face elimination) to minimise multiplications: optimal Jacobian accumulation is NP-hard (Naumann), heuristics (Markowitz) beat pure forward or reverse on structured graphs` |
+| 48863 | `0x07C0` | `7ba28657` | `Row` | `Mixed-precision AD (loss scaling)` | `in fp16 (subnormal min 6e-8, max 65504) scale the loss by 2**k so that backward values stay above underflow, unscale gradients in fp32; dynamic scaling halves k at overflow; bf16 has fp32 range so scaling is unnecessary` |
+| 48864 | `0x07C1` | `03edb823` | `Row` | `Accumulating gradients in higher precision` | `sum of N small contributions in precision u has error N u \|sum\|; accumulate in fp32/fp64 (or pairwise/Kahan summation: error O(u) or O(log N u)) even when the forward pass is in fp16 or bf16` |
+| 48865 | `0x07C2` | `c0caf56a` | `Row` | `Complex step in single precision` | `h = 1e-10 or smaller works in fp32 (the first-order component is not subject to cancellation); underflow limit h \|f'\| > 1.2e-38; the second-order term h**2 f'''/6 is below fp32 eps = 6e-8 for h < 1e-3` |
+| 48866 | `0x07C3` | `8aef53cc` | `Row` | `Finite differences in mixed precision` | `evaluating f in fp32 gives eps = 6e-8, the optimal central step is h ~ 4e-3 and error about 3e-5: no step recovers double-precision accuracy; use complex step or AD (exact to the working precision of the derivative code)` |
+| 48867 | `0x07C4` | `7d5f4371` | `Row` | `Forward-mode tangents in low precision` | `the tangent recursion is linear in the tangent, so relative error stays about n_ops u; ratios of tangent to primal precision can differ: keep the tangent in the same or higher precision than the primal to avoid cancellation in sums` |
+| 48868 | `0x07C5` | `11ba3ca7` | `Row` | `Iterative refinement of adjoint solves` | `solve A**T lam = b with an fp32 LU, residual in fp64: converges to fp64 accuracy if kappa(A) u32 < 1 (kappa below about 1e7), cost one O(n**3) fp32 factorisation plus O(n**2) per refinement step` |
+| 48869 | `0x07C6` | `2242bd70` | `Row` | `Stochastic rounding for gradients` | `rounding the weight updates stochastically makes the expected accumulation unbiased in fp16/bf16, removing the stagnation of updates smaller than half an ulp` |
+
+
+#### P540.C10 Sparse Jacobians and Hessians  (leaves 48870..48882, 13 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Sparsity exploitation** | |
+| 48870 | `0x07C7` | `ccc09211` | `Row` | `Curtis-Powell-Reid column grouping` | `group structurally orthogonal columns (no common nonzero row); each group is one directional derivative (forward AD or one finite difference) so the Jacobian costs chi products where chi is the number of groups, chi >= max nonzeros per row rho; a banded matrix with bandwidth lb + ub + 1 needs lb + ub + 1 products (tridiagonal: 3)` |
+| 48871 | `0x07C8` | `dc448ab9` | `Row` | `Distance-two colouring formulation` | `structurally orthogonal groups = distance-2 colouring of the column intersection graph; greedy colouring with smallest-last ordering uses at most degeneracy + 1 colours, largest-first at most max degree + 1; the bounds rho <= chi <= max degree + 1 hold (standard statement)` |
+| 48872 | `0x07C9` | `c8d81397` | `Row` | `Reverse-mode row colouring` | `colour rows instead: m by m rows needed chi_r vector-Jacobian products; choose the smaller of the forward and reverse counts` |
+| 48873 | `0x07CA` | `8ee388d0` | `Row` | `Bidirectional colouring (Coleman-Verma)` | `mixed forward and reverse products: an arrow matrix (full first row and column plus diagonal) needs n colours either way but 2 products with a hybrid scheme; recovers entries by substitution` |
+| 48874 | `0x07CB` | `b052cce0` | `Row` | `Direct versus substitution recovery` | `direct: every entry read off from a unique compressed entry; substitution: entries solved from a triangular system of the compressed values; substitution methods use fewer colours at O(nnz) extra work and a small roundoff cost` |
+| 48875 | `0x07CC` | `63b0e648` | `Row` | `Hessian star colouring` | `symmetric Hessian by star colouring: chi_star products with direct recovery of entries (Coleman-More): needs the colouring in which every path of 4 vertices uses at least 3 colours; arrowhead matrix needs 2 products versus n by plain distance 2 colouring` |
+| 48876 | `0x07CD` | `5a2dee6c` | `Row` | `Acyclic colouring for Hessians` | `acyclic colouring (every two-colour subgraph is a forest) lets substitution recover the Hessian entries (Coleman-Cai, Powell-Toint); chi_acyclic <= chi_star; cost of computing the colouring is O(n d) heuristically` |
+| 48877 | `0x07CE` | `487bfb23` | `Row` | `Sparsity pattern detection` | `structure by one forward pass of index sets (operator overloading with bitsets) or by Jacobian pattern of random probes (the Jacobian of a random direction has the right pattern with probability 1 up to cancellation); Hessian pattern through the symmetric second-order propagation of nonlinear interaction sets (Walther)` |
+| 48878 | `0x07CF` | `63b8ffd9` | `Row` | `Finite-difference Jacobian with colouring` | `chi + 1 evaluations of F instead of n + 1; error per column as for the single-direction difference; with noise the combined perturbation of several columns must still satisfy \|h\| in the step window` |
+| 48879 | `0x07D0` | `2afc22d2` | `Row` | `Matrix-free Jacobian by the nonzero structure` | `build J from compressed products B = J S (S = seed matrix of 0/1 columns by colour): entry (i,j) = B(i, colour(j)) for direct recovery` |
+| 48880 | `0x07D1` | `022f53e7` | `Row` | `Jacobian by graph structure for PDE stencils` | `5-point 2D stencil: J has at most 5 nonzeros per row, chi = 5 (Jacobi-like grids use 3 + 2 colours); 3D 7-point stencil chi = 7; independent of grid size, so cost O(1) products` |
+| 48881 | `0x07D2` | `66e1c019` | `Row` | `Sparse Hessian cost` | `with chi Hessian-vector products at about 3 gradient cost each: 3 chi gradients in total; versus n for the dense Hessian; chi is bounded by the maximum number of nonzeros per row for banded/stencil structure` |
+| 48882 | `0x07D3` | `2221c4d8` | `Row` | `Sparse reverse-mode accumulation (Griewank-Reese)` | `dense Jacobian rows are compressed by storing only active intermediate partials; local Jacobians are sparse for most elementary operations, so the reverse sweep is O(nnz of the local Jacobians)` |
+
+
+#### P540.C11 Derivative surrogates: secant updates, finite-difference Hessians and Jacobian-free methods  (leaves 48883..48899, 17 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Secant and quasi-Newton surrogates** | |
+| 48883 | `0x07D4` | `4a4493e4` | `Row` | `Secant condition` | `B_{k+1} s_k = y_k with s_k = x_{k+1} - x_k, y_k = g_{k+1} - g_k; defines a low-rank update of a Hessian (or Jacobian) surrogate without any second derivative; exact on quadratics after n independent steps for SR1` |
+| 48884 | `0x07D5` | `fcb543ea` | `Row` | `BFGS update` | `B+ = B - B s s**T B/(s**T B s) + y y**T/(y**T s); inverse form H+ = (I - rho s y**T) H (I - rho y s**T) + rho s s**T with rho = 1/(y**T s); positive definite iff y**T s > 0 (guaranteed by the Wolfe line search); superlinear convergence under Dennis-More, cost O(n**2) per update` |
+| 48885 | `0x07D6` | `a719c655` | `Row` | `L-BFGS two-loop recursion` | `store m pairs (s_i, y_i); the product H grad costs 4 m n flops and 2 m n memory; typical m = 5-20; initial scaling H0 = (s**T y/y**T y) I from the latest pair` |
+| 48886 | `0x07D7` | `b3f942b2` | `Row` | `SR1 update` | `B+ = B + (y - B s)(y - B s)**T/((y - B s)**T s), skip the update when \|(y - B s)**T s\| < 1e-8 \|s\|\|y - B s\|; the matrices converge to the true Hessian for uniformly independent steps (Conn-Gould-Toint); not necessarily positive definite, so pair it with trust regions` |
+| 48887 | `0x07D8` | `2a7b7de6` | `Row` | `Quasi-Newton matrices do not converge to the Hessian` | `BFGS reaches superlinear convergence without B_k -> H(x*); the surrogate is accurate only along the explored directions; use for the step but do not use as a Hessian for sensitivity or covariance without checking` |
+| 48888 | `0x07D9` | `96386ae4` | `Row` | `Broyden's method for a Jacobian` | `J+ = J + (y - J s) s**T/(s**T s) (good Broyden); q-superlinear for smooth F, exact after 2n steps on linear systems; limited-memory/inverse versions with O(m n) memory; bad Broyden updates the inverse` |
+| 48889 | `0x07DA` | `3101544b` | `Row` | `Anderson acceleration` | `for a fixed-point map g: x_{k+1} = sum_i alpha_i g(x_{k-m+i}) with alpha minimising \|sum alpha_i (g(x_i) - x_i)\|; equivalent to a multi-secant quasi-Newton method; cost O(m n) per iteration plus an m x m least squares` |
+| 48890 | `0x07DB` | `a3f8856c` | `Row` | `Multi-secant and Schubert sparse updates` | `update only the structurally nonzero entries of a sparse Jacobian (Schubert/Broyden-Toint) with a row-wise least-change correction; cost O(nnz)` |
+| | | | | **Finite-difference Hessians** | |
+| 48891 | `0x07DC` | `faf6391f` | `Row` | `Hessian by differences of gradients` | `H e_j ~ (g(x + h e_j) - g(x))/h with h ~ sqrt(eps) (error O(h) + eps/h) or central with h ~ eps**(1/3); symmetrise (H + H**T)/2; cost n gradients (or chi with colouring)` |
+| 48892 | `0x07DD` | `8956333c` | `Row` | `Hessian from function values only` | `diagonal (f(x+h e_i) - 2 f + f(x-h e_i))/h**2 with h ~ eps**(1/4) = 1e-4 and error about sqrt(eps) = 1e-8 relative; off-diagonal four-point formula; full Hessian 2 n**2 + 1 evaluations (n(n+1) + 1 with shared points)` |
+| 48893 | `0x07DE` | `bfbc5021` | `Row` | `Hessian-vector product by one difference` | `H v ~ (g(x + h v) - g(x - h v))/(2 h) with h = eps**(1/3)(1 + \|x\|)/\|v\|: two gradients, error O(h**2) + eps/h; no tape; exact variants use forward-over-reverse` |
+| 48894 | `0x07DF` | `48e6f7e7` | `Row` | `Gauss-Newton Hessian for least squares` | `H ~ J**T J (drops sum r_i H_i): quadratic convergence for zero-residual problems, linear for large residuals; damping (Levenberg-Marquardt) with lambda from the gain ratio; J by AD, never by differences when AD is available` |
+| 48895 | `0x07E0` | `0af3f950` | `Row` | `Hessian by interpolation from reused samples` | `fit a quadratic model to the last (n+1)(n+2)/2 points (minimum Frobenius norm change between models when fewer points are available, Powell's DFO); error O(Delta) for a model radius Delta for fully linear models` |
+| 48896 | `0x07E1` | `3d516c85` | `Row` | `Simplex gradient` | `g_s = S**(-T) (f(x_i) - f(x_0)) over the n+1 simplex vertices (S matrix of edge vectors); error O(Delta kappa(S) L) (forward) or O(Delta**2) for the centered simplex gradient; usable with noise only if Delta is above the noise-induced error sigma/Delta` |
+| 48897 | `0x07E2` | `26ae544f` | `Row` | `Linear interpolation model, fully linear condition` | `m(y) fully linear in radius Delta if \|grad f - grad m\| <= kappa_g Delta and \|f - m\| <= kappa_f Delta**2 for all points in the ball; guaranteed by Lambda-poised sample sets (derivative-free trust-region theory of Conn-Scheinberg-Vicente)` |
+| 48898 | `0x07E3` | `4c79ebd4` | `Row` | `Jacobian-free Newton-Krylov` | `solve J dx = -F by GMRES with J v from a directional difference: no Jacobian formed, memory m n; accuracy limits the nonlinear tolerance by about sqrt(eps); preconditioned with an approximate Jacobian` |
+| 48899 | `0x07E4` | `3ceb9dab` | `Row` | `Matrix-free adjoint by secant` | `when only forward code is available, approximate J**T by a Broyden-type update or by a learned linear map; error unquantified, use only for descent directions with line-search safeguard` |
+
+
+#### P540.C12 Non-smooth and generalised derivatives  (leaves 48900..48917, 18 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Subgradients, Clarke and conservative fields** | |
+| 48900 | `0x07E5` | `9f1ba65d` | `Row` | `Convex subdifferential` | `df(x) = {g : f(y) >= f(x) + g**T (y - x) for all y}; df(\|x\|)(0) = [-1, 1]; df(max(f1,f2)) = conv of the active gradients; optimality 0 in df(x*); chain rule exact for convex compositions with affine inner map` |
+| 48901 | `0x07E6` | `22cc7a20` | `Row` | `Subgradient method` | `x+ = x - t_k g with g in df(x): O(1/sqrt(k)) rate in function value for step t_k ~ 1/sqrt(k), not a descent method; Polyak step t = (f(x) - f*)/\|g\|**2 when f* is known, geometric convergence on sharp minima` |
+| 48902 | `0x07E7` | `2e4a0156` | `Row` | `Clarke generalised gradient` | `f locally Lipschitz: df(x) = conv{lim grad f(x_k): x_k -> x, x_k outside a null set and the set of nondifferentiability}; exists by Rademacher's theorem; df(-\|x\|)(0) = [-1, 1]; chain rule only as an inclusion df(g o h) contained in conv(dg dh)` |
+| 48903 | `0x07E8` | `56b3967d` | `Row` | `Gradient sampling (Burke-Lewis-Overton)` | `sample m >= n + 1 points uniformly in the ball of radius eps, take the minimum-norm element of the convex hull of their gradients (a QP in m variables), line search along its negative, shrink eps: converges to Clarke stationarity with probability 1; cost m gradients plus a QP per iteration` |
+| 48904 | `0x07E9` | `6a859459` | `Row` | `Bundle methods` | `keep a bundle of (x_i, f_i, g_i) with cutting-plane model max_i (f_i + g_i**T(x - x_i)), solve the proximal QP min model + (mu/2)\|x - x_k\|**2, accept descent steps or add a null step; converges for convex f without smoothing; level-bundle variant fixes a level instead of mu` |
+| 48905 | `0x07EA` | `db98a06d` | `Row` | `Moreau envelope and Huber` | `f_mu(x) = min_y f(y) + \|x - y\|**2/(2 mu); grad f_mu = (x - prox_{mu f}(x))/mu is (1/mu)-Lipschitz, f_mu <= f <= f_mu + mu \|g\|**2/2 for bounded subgradients; Huber is the Moreau envelope of \|x\| with width mu` |
+| 48906 | `0x07EB` | `b95dc835` | `Row` | `Nesterov smoothing` | `f(x) = max_u <Ax, u> - phi(u) smoothed by the prox term mu d(u): gradient Lipschitz \|A\|**2/(mu sigma_d), error <= mu D; accelerated gradient reaches epsilon with O(1/epsilon) iterations versus O(1/epsilon**2) for subgradients` |
+| 48907 | `0x07EC` | `5a53fdd9` | `Row` | `Softmax smoothing of max and min` | `mu log sum exp(x_i/mu): gradient = softmax(x/mu) (convex weights), error between 0 and mu log n above max, curvature 1/mu; the smooth-max used in log-sum-exp, soft-min barriers and differentiable path planners` |
+| 48908 | `0x07ED` | `1dad666e` | `Row` | `Smooth approximations of abs, sign, relu and step` | `sqrt(x**2 + eps**2) (error eps), x tanh(x/eps), sigmoid(x/eps) for the step; softplus eps log(1 + exp(x/eps)) for relu with error eps log 2; pick eps at least twice the finite-difference step or the noise scale, or the derivative error blows up like 1/eps` |
+| 48909 | `0x07EE` | `e66e8359` | `Row` | `Finite differences at a kink` | `central difference of \|x\| at 0 gives 0 for every h; one-sided differences give +-1; the difference quotient across a jump of size J is J/h: reports an unbounded derivative; use one-sided stencils inside the smooth pieces` |
+| 48910 | `0x07EF` | `8866bffb` | `Row` | `Algorithmic differentiation at kinks (conservative gradients)` | `AD returns an element of a conservative field of the function (Bolte-Pauwels): for definable (semialgebraic, o-minimal) functions it equals the gradient except on a null set, but f(x) = relu(x) - relu(-x) - x is zero identically while AD with relu'(0) = 0 gives -1 at x = 0: values on null sets are not derivatives` |
+| 48911 | `0x07F0` | `176a525f` | `Row` | `Lexicographic derivatives (Khan-Barton)` | `for piecewise-differentiable f: a lexicographic derivative is the matrix from a directional-derivative sequence along the columns of a full-rank matrix M; the chain rule holds with equality; computed by forward AD with vector directional-derivative propagation (abs-factorable programs)` |
+| 48912 | `0x07F1` | `a56a923e` | `Row` | `Abs-normal form (Griewank-Walther)` | `a piecewise linear function is z = c + Z x + L \|z\|, y = b + J x + Y \|z\| with L strictly lower triangular: exact generalised Jacobian and local polyhedral approximation, used to solve piecewise-linear equations and optimise with finite termination` |
+| 48913 | `0x07F2` | `8ffd72dc` | `Row` | `Directional derivative of max and min` | `f = max(f1, f2): f'(x; d) = max over the active set of grad f_i . d (equal values) otherwise the active branch; not linear in d at ties, so forward AD must carry the directional rule` |
+| 48914 | `0x07F3` | `9438f838` | `Row` | `Differentiation of argmax, sort, top-k` | `piecewise constant, derivative zero almost everywhere and undefined at ties: replace by softmax/soft-rank with temperature, perturbed optimiser expectation, or straight-through gradient` |
+| 48915 | `0x07F4` | `133f310b` | `Row` | `Differentiating through a root of a nonsmooth equation` | `for x* solving F(x,p) = 0 with F Lipschitz but nonsmooth: use the semi-smooth Newton generalised Jacobian (Clarke) if F is strongly BD-regular at the root; implicit formulas hold with any element of the generalised Jacobian under that condition` |
+| 48916 | `0x07F5` | `63198dbf` | `Row` | `Differentiation of expectations of indicator functions` | `smoothed indicator (sigmoid of width mu: bias O(mu**2) for a smooth density), or a surface integral formula (boundary term) which is unbiased; finite differences with common random numbers have variance of order 1/h` |
+| 48917 | `0x07F6` | `78339e1c` | `Row` | `Differentiable rendering and visibility` | `derivative of a discontinuous image integral = interior (pathwise) term + boundary term over silhouette edges (edge sampling): ignoring the boundary term gives zero gradient for geometry change` |
+
+
+#### P540.C13 Surrogates, interval methods and verification  (leaves 48918..48935, 18 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Surrogate models for derivatives** | |
+| 48918 | `0x07F7` | `b39cb54e` | `Row` | `Gradient-enhanced Gaussian process` | `train on values and gradients (n(d+1) observations): kernel matrix of size n(d+1), cost O((n(d+1))**3); improves the response and its derivatives drastically for n d samples but conditioning requires nuggets; use a sparse or cheaper-than-O(N**3) approximation when n d > 5000` |
+| 48919 | `0x07F8` | `dc6a1d66` | `Row` | `Derivative of an RBF interpolant` | `s(x) = sum c_j phi(\|x - x_j\|): s' = sum c_j phi'(r) (x - x_j)/r; error for functions in the native space: \|D s - D f\| <= C h**(m - 1 - d/2) \|f\| with fill distance h (loses one order per derivative); stable evaluation needs RBF-QR or regularisation for flat kernels` |
+| 48920 | `0x07F9` | `707ae398` | `Row` | `Polynomial chaos derivative` | `differentiate the expansion coefficients: Legendre c'_{k-1} = c'_{k+1} + (2k - 1) c_k, Hermite H_k' = k H_{k-1}; the surrogate derivative error is of the order of the expansion truncation error times N**2 (Markov inequality for polynomials of degree N)` |
+| 48921 | `0x07FA` | `9ff47c06` | `Row` | `Derivative error of a polynomial surrogate` | `Markov brothers inequality: \|p'\| <= N**2 max\|p\| on [-1,1] (equal at the Chebyshev polynomial), so an L-infinity surrogate error eps_s gives a derivative error up to N**2 eps_s, attained only in the worst case` |
+| 48922 | `0x07FB` | `397c3c49` | `Row` | `Neural surrogate derivative` | `derivatives of the network by AD are exact for the network but can be wrong for the true function; use Sobolev training (loss on values and derivatives), check with a held-out gradient test; the derivative error is typically 10-100 times the value error` |
+| 48923 | `0x07FC` | `355d9f30` | `Row` | `Active subspace gradient estimation` | `C = E[grad f grad f**T] = W Lambda W**T, dominant eigenvectors from sampled gradients (Monte Carlo with k log n samples), or from a local linear fit with n+1 samples; the ridge function f(W1**T x) captures most of the variation and reduces the effective dimension` |
+| 48924 | `0x07FD` | `c44c457b` | `Row` | `Sensitivity by Sobol and Morris screening` | `not derivatives but gradient-based global indices: derivative-based global sensitivity measure nu_i = E[(df/dx_i)**2] bounds the total Sobol index: S_T,i <= C(P) nu_i / Var f (Poincare constant C(P)), allowing cheap screening with few gradient samples` |
+| 48925 | `0x07FE` | `ab664742` | `Row` | `Adjoint-based a posteriori error for derivatives` | `J(u) - J(u_h) ~ (residual of u_h with the adjoint z): the error in a derivative quantity is estimated with the dual-weighted residual; refine where the product is large` |
+| | | | | **Interval and validated derivatives** | |
+| 48926 | `0x07FF` | `00b1fa98` | `Row` | `Interval automatic differentiation` | `evaluate the forward-mode dual pair (f, f') over interval arguments with directed rounding: the result [f'] encloses f'(x) for all x in X rigorously; overestimation from the dependency problem grows as the box width` |
+| 48927 | `0x0800` | `9acce38f` | `Row` | `Mean value form` | `f(Y) in f(c) + f'(X)(Y - c) for c in Y in X: the enclosure width is O(w(Y)**2) (quadratic convergence) versus O(w(Y)) for the natural extension, enabling verified root finders (interval Newton, Krawczyk)` |
+| 48928 | `0x0801` | `04c78c88` | `Row` | `Validated finite-difference error` | `\|f'(x) - (f(x+h) - f(x-h))/(2h)\| <= (h**2/6) sup over [x-h,x+h] of \|f'''\| with the sup enclosed by interval Taylor arithmetic, plus a rounding bound eps_f/h: turns a finite difference into a certified enclosure` |
+| 48929 | `0x0802` | `91064c3c` | `Row` | `Taylor models (Makino-Berz)` | `polynomial plus rigorous remainder interval; the derivative enclosure of order d has remainder O(w**(d+1)); controls the wrapping effect so far better than boxes` |
+| 48930 | `0x0803` | `9fad6d77` | `Row` | `Affine arithmetic derivative` | `x = x0 + sum x_i e_i with e_i in [-1,1]: tracks linear dependence among terms, removes most dependency overestimation for monotone expressions; non-affine operations add one new noise symbol` |
+| 48931 | `0x0804` | `3103979f` | `Row` | `Slopes (Krawczyk-Neumaier)` | `f(x) - f(c) = s(c,x)(x - c): slope enclosures are sharper than derivative enclosures by a factor up to 2 and need only Lipschitz data; used in global optimisation with branch and bound` |
+| 48932 | `0x0805` | `0c8c50b1` | `Row` | `Certified gradient bound for optimisation` | `interval gradient on a box excluding 0 proves no stationary point there; an enclosure containing 0 with positive-definite interval Hessian proves a unique minimiser by the Brouwer/Krawczyk theorem` |
+| 48933 | `0x0806` | `6da6764c` | `Row` | `Two-method comparison check` | `accept a derivative only if two independent methods (e.g. AD and Ridders; adjoint and tangent) agree to the expected accuracy; the discrepancy beyond a few times the larger error estimate flags a bug, a non-smooth point or noise` |
+| 48934 | `0x0807` | `23aa8f4e` | `Row` | `Backward error of an approximate gradient` | `g_hat is the exact gradient of a perturbed function f(x + dx) with \|dx\| small iff the derivative residual \|g_hat - grad f(x + dx)\| vanishes; for AD, reverse accumulation is backward stable to O(n_ops u) in the generic case; for finite differences backward stability is not available` |
+| 48935 | `0x0808` | `31150fc7` | `Row` | `Complexity of derivative classes` | `gradient: O(1) times f via reverse mode (Baur-Strassen); Jacobian: O(min(n,m)) times f; Hessian: O(n) times f; sparse: O(chi) times f; third derivative tensor: O(n**2) times f: the dimension dependence is the true cost and cannot be avoided in the worst case` |
+
+
+#### P540.C14 Derivatives of numerical procedures and special situations  (leaves 48936..48960, 25 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Differentiating numerical algorithms** | |
+| 48936 | `0x0809` | `e0ec6b52` | `Row` | `Derivative of a parametric integral` | `d/dp integral(a(p)..b(p)) f(x,p) dx = integral f_p dx + f(b,p) b' - f(a,p) a'; with a quadrature rule differentiate the weights-fixed sum sum w_i f_p(x_i,p) (exact derivative of the rule): freeze nodes and weights, because adaptive node selection is not differentiable` |
+| 48937 | `0x080A` | `3cca0544` | `Row` | `Adaptive solvers and frozen step sequences` | `differentiating through an adaptive ODE solver without freezing the step sizes gives noise of size tol in the derivative (external differentiation error); internal numerical differentiation (Bock) freezes the grid and the order, and differentiates the discretisation exactly` |
+| 48938 | `0x080B` | `9776d5a4` | `Row` | `Error control for sensitivities` | `include the sensitivity variables in the local error test (CVODES with errconS): otherwise the derivative error can exceed the tolerance of the state by a factor 10-1000` |
+| 48939 | `0x080C` | `bca36cb7` | `Row` | `Differentiating a Monte Carlo estimator` | `with fixed random numbers (common random numbers) the estimator is a deterministic function of the parameters, differentiable by AD if the sample path is; with an accept/reject step the derivative misses the accept probability, use score function or a smoothed acceptance` |
+| 48940 | `0x080D` | `1c6fe7bf` | `Row` | `Differentiating through an iterative linear solver` | `the CG iteration is not differentiable at breakdown and the unrolled derivative depends on the iteration count; prefer the adjoint A**(-T) rule with its own CG solve and tolerance` |
+| 48941 | `0x080E` | `d3001959` | `Row` | `Differentiating through special functions` | `parameter derivatives of Bessel, hypergeometric and gamma-type functions: use the recurrence/series in the parameter (digamma for the gamma, derivative of 2F1 by the sum of derivative terms) or complex step; AD through a library routine with a branch on the argument region needs the routine to be coded in differentiable form` |
+| 48942 | `0x080F` | `69eda79b` | `Row` | `Wirtinger gradient for complex parameters` | `for real-valued L(z): the steepest ascent direction is 2 dL/d conj(z) = conj(2 dL/dz); AD frameworks return the conjugate Wirtinger derivative; descent uses z <- z - alpha dL/d conj(z)` |
+| 48943 | `0x0810` | `335073e3` | `Row` | `Chaotic dynamics: exponential blow-up of sensitivities` | `for a system with a largest Lyapunov exponent lambda > 0 the tangent and adjoint norms grow like exp(lambda T); the long-time-average derivative from the plain adjoint diverges (does not equal the derivative of the average): use least-squares shadowing (solve a shadowing trajectory in a KKT system of size n T/dt), non-intrusive shadowing or ensemble adjoint with truncated horizon T << 1/lambda` |
+| 48944 | `0x0811` | `743505b5` | `Row` | `Least-squares shadowing` | `find the perturbation v(t) minimising integral \|v\|**2 dt subject to v' = f_y v + f_p (+ time dilation); derivative of the mean = mean of the shadowing perturbation of the objective; cost O((nT/dt)) linear solves, bounded for hyperbolic systems` |
+| 48945 | `0x0812` | `dd0b0f39` | `Row` | `Derivative of a kernel density estimate` | `the r-th derivative of a kernel density estimate with second-order kernel has optimal bandwidth h ~ n**(-1/(2r+5)) and mean squared error of order n**(-4/(2r+5)) (r = 1: n**(-4/7) with h ~ n**(-1/7)), slower than the density itself` |
+| 48946 | `0x0813` | `d14a8711` | `Row` | `Derivative of a quantile (value-at-risk)` | `d q_alpha/d theta = -E[df/dtheta \| f = q_alpha] (conditional expectation of the sample sensitivity at the quantile): estimated by kernel-weighted pathwise derivatives with bandwidth ~ n**(-1/5) or by batching` |
+| 48947 | `0x0814` | `68630f8e` | `Row` | `Gradient of an optimal-transport cost` | `grad_a W(a,b) = dual potential (Kantorovich f) centred; for Sinkhorn with temperature eps the gradient is eps log(u) from the scaling vector, obtained by implicit differentiation of the fixed point at cost of one more linear solve` |
+| 48948 | `0x0815` | `fc0257bf` | `Row` | `Gradient of a neural network layer by hand` | `the standard rules (matrix product: bar A = bar C B**T, bar B = A**T bar C; softmax: bar x = s o (bar s - <bar s, s>); layer norm; convolution = correlation with flipped kernel) cost the same as the forward layer; use a dot-product and gradient check against complex step or double-precision differences` |
+| 48949 | `0x0816` | `9d341223` | `Row` | `Numerical gradient check protocol` | `check in double precision, a smooth region, random direction v: pass when \|(g.v) - (f(x + h v) - f(x - h v))/(2h)\| < 1e-6 max(\|g.v\|, 1) with h = 1e-5; failures near kinks (relu, max) are expected: perturb away from ties; use the complex step to check to 1e-12` |
+| 48950 | `0x0817` | `50a667cf` | `Row` | `Lipschitz and curvature estimation from samples` | `the maximum over sampled pairs of \|f(x) - f(y)\|/\|x - y\| is a lower bound for the Lipschitz constant (use extreme value statistics for an estimate); the largest second difference over a stencil estimates the curvature for step selection` |
+| 48951 | `0x0818` | `37854a75` | `Row` | `Parameter-space derivative of a stochastic simulation via infinitesimal perturbation analysis` | `IPA: dE f/dp = E[df/dp along a sample path] (unbiased if the sample function is a.s. continuous and the sample path derivative exists, fails for discontinuities such as threshold crossings of queues); likelihood-ratio estimator as fallback` |
+| 48952 | `0x0819` | `723c0e42` | `Row` | `Gradient of the log-likelihood from a latent variable model` | `Fisher identity: grad log p(y; theta) = E_{z \| y}[grad log p(y, z; theta)]: use posterior samples (MCMC) or variational posteriors; variance grows with the posterior mismatch` |
+| 48953 | `0x081A` | `fdb84a8a` | `Row` | `Derivative of a spectral quantity by contour` | `for a spectral projector P = (1/2 pi i) integral (z - A)**(-1) dz, dP = (1/2 pi i) integral (z - A)**(-1) dA (z - A)**(-1) dz: differentiate along the same quadrature nodes, exact for the quadrature rule` |
+| 48954 | `0x081B` | `5d53e8c2` | `Row` | `Numerical differentiation with a rational approximant` | `AAA or Pade approximant r of f from samples, then r' by the quotient rule: exponentially accurate for meromorphic f when the poles are resolved; the derivative error is about the approximation error times the distance factor 1/d (d = distance of the point to the nearest pole)` |
+| 48955 | `0x081C` | `6c521771` | `Row` | `Fourier extension differentiation` | `for smooth non-periodic f extend on a larger periodic interval and differentiate by FFT with a regularised least squares (condition number controlled, accuracy near 1e-10 with oversampling 2): spectral accuracy without Chebyshev clustering` |
+| 48956 | `0x081D` | `8dd7346d` | `Row` | `Local derivative estimation from scattered data` | `local linear/quadratic regression with weights (moving least squares): gradient error O(h) (linear) or O(h**2) (quadratic) for fill distance h; needs at least n+1 (resp. (n+1)(n+2)/2) non-degenerate neighbours` |
+| 48957 | `0x081E` | `26cd6f7a` | `Row` | `Numerical Jacobian of a flow map` | `monodromy/state transition matrix by integrating the variational equations Phi' = f_y Phi; by finite differences of the flow needs steps sqrt(eps) of the integration tolerance and is noisy for adaptive steps: prefer variational equations or complex-step capable integrator` |
+| 48958 | `0x081F` | `37675e91` | `Row` | `Sensitivity of a root (simple root)` | `x*(p) with f(x*,p) = 0: dx*/dp = -f_p/f_x; condition number \|p f_p\|/\|x* f_x\|; a multiple root of multiplicity m has sensitivity eps**(1/m): derivative unbounded, formula invalid` |
+| 48959 | `0x0820` | `9bb0f8af` | `Row` | `Differentiating a fixed point at a bifurcation` | `the implicit formula fails when I - f_z is singular (turning point, bifurcation): detect by the condition number of the linear solve; use the pseudo-arclength continuation augmented system to remain regular` |
+| 48960 | `0x0821` | `9e52bef4` | `Row` | `Choosing a fallback by cost and accuracy` | `exact derivative in rounding: AD or complex step (about 1e-16); smooth FD with extrapolation: 1e-10 to 1e-13 at 6-10 evaluations; plain central difference: 1e-10 at 2 evaluations; noisy: statistical rate sigma**(2/3) at best for FD, sigma**(1/2) to sigma**(1) for regularised or regression methods; non-smooth: only generalised derivatives, no rate` |
 
 
 # 17. REGENERATION
