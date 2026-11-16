@@ -1,0 +1,36 @@
+$lang: 1;
+# abc_table : known answers for the 26 abstract base traits as data.
+$import: $tk::testkit;
+$import: $sc::collections_abc;
+$buf[uint64:4] reg;
+$fn:"main"() -> int64 {
+    $var: uint64 have <- 0; $var: uint64 cnt <- 0; $var: uint64 inferred <- 0; $var: uint64 i <- 0; $var: bool ok <- true;
+    tk_init();
+    tk_check("names", abc_name(0) == "Container" && abc_name(9) == "Sequence" && abc_name(25) == "AsyncGenerator" && abc_name(26) == "" && abc_method_name(0) == "contains" && abc_method_name(54) == "aclose" && abc_method_name(55) == "");
+    ok <- true; i <- 0;
+    $while (i < 26) { $if (abc_name(i) == "") { ok <- false; } i += 1; }
+    tk_check("every_abc_named", ok);
+    ok <- true; i <- 0;
+    $while (i < 55) { $if (abc_method_name(i) == "") { ok <- false; } i += 1; }
+    tk_check("every_method_named", ok);
+    tk_check("required_sequence", abc_required(ABC_SEQUENCE) == (ABC_M_GET_ITEM | ABC_M_LEN) && abc_required(ABC_MUTABLE_SEQUENCE) == (ABC_M_GET_ITEM | ABC_M_SET_ITEM | ABC_M_DEL_ITEM | ABC_M_LEN | ABC_M_INSERT));
+    tk_check("required_mapping", abc_required(ABC_MAPPING) == (ABC_M_GET_ITEM | ABC_M_ITER | ABC_M_LEN) && abc_required(ABC_MUTABLE_MAPPING) == (ABC_M_GET_ITEM | ABC_M_SET_ITEM | ABC_M_DEL_ITEM | ABC_M_ITER | ABC_M_LEN) && abc_required(ABC_KEYS_VIEW) == 0);
+    tk_check("required_iterator_and_async", abc_required(ABC_ITERATOR) == (ABC_M_NEXT | ABC_M_ITER) && abc_required(ABC_ASYNC_ITERATOR) == (ABC_M_ANEXT | ABC_M_AITER) && abc_required(ABC_COROUTINE) == (ABC_M_SEND | ABC_M_THROW) && abc_required(ABC_BUFFER) == (ABC_M_BUFFER | ABC_M_RELEASE_BUFFER));
+    tk_check("mixins", abc_mixins(ABC_MAPPING) == (ABC_M_CONTAINS | ABC_M_KEYS | ABC_M_ITEMS | ABC_M_VALUES | ABC_M_GET | ABC_M_EQ | ABC_M_NE) && abc_mixins(ABC_MUTABLE_MAPPING) == (ABC_M_POP | ABC_M_POPITEM | ABC_M_CLEAR | ABC_M_UPDATE | ABC_M_SETDEFAULT) && abc_mixins(ABC_CONTAINER) == 0 && abc_mixins(ABC_SEQUENCE) == (ABC_M_CONTAINS | ABC_M_ITER | ABC_M_REVERSED | ABC_M_INDEX | ABC_M_COUNT));
+    tk_check("inheritance", abc_is_a(ABC_MUTABLE_MAPPING, ABC_MAPPING) && abc_is_a(ABC_MUTABLE_MAPPING, ABC_COLLECTION) && abc_is_a(ABC_MUTABLE_MAPPING, ABC_SIZED) && abc_is_a(ABC_MUTABLE_MAPPING, ABC_CONTAINER) && abc_is_a(ABC_MUTABLE_MAPPING, ABC_MUTABLE_MAPPING) && !abc_is_a(ABC_MAPPING, ABC_MUTABLE_MAPPING) && abc_is_a(ABC_MUTABLE_SEQUENCE, ABC_REVERSIBLE) && abc_is_a(ABC_MUTABLE_SEQUENCE, ABC_ITERABLE) && !abc_is_a(ABC_SET, ABC_SEQUENCE) && abc_is_a(ABC_ASYNC_GENERATOR, ABC_ASYNC_ITERABLE) && abc_is_a(ABC_GENERATOR, ABC_ITERABLE) && abc_is_a(ABC_KEYS_VIEW, ABC_SET) && abc_is_a(ABC_KEYS_VIEW, ABC_CONTAINER) && !abc_is_a(30, 1));
+    have <- ABC_M_GET_ITEM | ABC_M_LEN;
+    tk_check("conformance", abc_conforms(ABC_SEQUENCE, have) && abc_conforms(ABC_SIZED, have) && !abc_conforms(ABC_MAPPING, have) && abc_missing(ABC_MAPPING, have) == ABC_M_ITER && abc_missing(ABC_SEQUENCE, have) == 0 && !abc_conforms(26, have));
+    tk_check("provided", abc_provided(ABC_SEQUENCE, have) == abc_mixins(ABC_SEQUENCE) && abc_provided(ABC_MAPPING, have) == 0);
+    inferred <- abc_infer(have);
+    tk_check("infer", (inferred & (1 <&s ABC_SEQUENCE)) != 0 && (inferred & (1 <&s ABC_SIZED)) != 0 && (inferred & (1 <&s ABC_BYTE_STRING)) != 0 && (inferred & (1 <&s ABC_MAPPING)) == 0 && (inferred & (1 <&s ABC_MUTABLE_SEQUENCE)) == 0 && (inferred & (1 <&s ABC_KEYS_VIEW)) == 0);
+    have <- ABC_M_CONTAINS | ABC_M_ITER | ABC_M_LEN | ABC_M_GET_ITEM | ABC_M_SET_ITEM | ABC_M_DEL_ITEM;
+    inferred <- abc_infer(have);
+    tk_check("infer_mapping", (inferred & (1 <&s ABC_MUTABLE_MAPPING)) != 0 && (inferred & (1 <&s ABC_MAPPING)) != 0 && (inferred & (1 <&s ABC_COLLECTION)) != 0 && (inferred & (1 <&s ABC_SET)) != 0 && (inferred & (1 <&s ABC_MUTABLE_SET)) == 0 && (inferred & (1 <&s ABC_MUTABLE_SEQUENCE)) == 0);
+    cnt <- 0;
+    tk_check("register", abc_register(reg[0:4], &cnt, 7, ABC_MUTABLE_MAPPING, have) == 0 && cnt == 1 && abc_register(reg[0:4], &cnt, 7, ABC_MUTABLE_MAPPING, have) == 0 && cnt == 1 && abc_register(reg[0:4], &cnt, 8, ABC_SEQUENCE, have) == 0 && cnt == 2);
+    tk_check("register_refused", abc_register(reg[0:4], &cnt, 9, ABC_MUTABLE_SEQUENCE, have) == 13374 && cnt == 2 && abc_register(reg[0:4], &cnt, 9, 40, have) == 13374);
+    tk_check("is_registered", abc_is_registered(reg[0:4], cnt, 7, ABC_MAPPING) && abc_is_registered(reg[0:4], cnt, 7, ABC_MUTABLE_MAPPING) && abc_is_registered(reg[0:4], cnt, 7, ABC_SIZED) && !abc_is_registered(reg[0:4], cnt, 7, ABC_SEQUENCE) && !abc_is_registered(reg[0:4], cnt, 99, ABC_MAPPING) && abc_is_registered(reg[0:4], cnt, 8, ABC_REVERSIBLE));
+    abc_register(reg[0:4], &cnt, 10, ABC_SEQUENCE, have); abc_register(reg[0:4], &cnt, 11, ABC_SEQUENCE, have);
+    tk_check("register_full", cnt == 4 && abc_register(reg[0:4], &cnt, 12, ABC_SEQUENCE, have) == 13262);
+    $ret tk_finish();
+}

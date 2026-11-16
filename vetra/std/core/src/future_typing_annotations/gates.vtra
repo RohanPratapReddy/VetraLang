@@ -1,0 +1,115 @@
+$lang: 1;
+# gates.vtra : the feature gate registry of std-future-typing-annotations-library 2.2 and AnnotationFormat of 3.1.
+#   fut_gate_count() -> uint64 (10), fut_gate_name(uint64 i) -> str (the all_feature_names order), fut_gate_find(&[uint8] name) -> uint64 (the index, FUT_NONE when unknown)
+#   fut_gate_mandatory(uint64 i) -> bool                     every registered gate is always on (mandatory since 1.0.0)
+#   fut_enable(&uint64 mask, &[uint8] name) -> int64         sets the bit of the gate (compiler_flag = its index) and keeps the cumulative mask; TYPE_E_UNKNOWN_FEATURE (14047) for any other name
+#   fut_format_try_from(int64 v, &uint64 out) -> int64       AnnotationFormat Value 1, ValueWithFakeGlobals 2, ForwardRef 3, String 4; 0 and 5 .. are TYPE_E_INVALID_FORMAT (14048)
+#   fut_semver_cmp(maj_a, min_a, pat_a, pre_a, maj_b, min_b, pat_b, pre_b) -> int64    SemVer 2.0 precedence (build metadata is not an input): -1, 0, 1; the pre-release is a byte string, empty ranks above any tag
+$import: ./errors;
+
+$const: uint64 FUT_NONE <- 0xFFFFFFFFFFFFFFFF;
+
+$fn:"fut_gate_count"() -> uint64 { $ret 10; }
+
+$fn:"fut_gate_name"(uint64 i) -> str {
+    $if (i == 0) { $ret "nested_scopes"; }
+    $if (i == 1) { $ret "generators"; }
+    $if (i == 2) { $ret "division"; }
+    $if (i == 3) { $ret "absolute_import"; }
+    $if (i == 4) { $ret "with_statement"; }
+    $if (i == 5) { $ret "print_function"; }
+    $if (i == 6) { $ret "unicode_literals"; }
+    $if (i == 7) { $ret "generator_stop"; }
+    $if (i == 8) { $ret "annotations"; }
+    $if (i == 9) { $ret "deferred_annotations"; }
+    $ret "";
+}
+
+$fn:"fut_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"fut_gate_find"(&[uint8] name) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < 10) { $if (fut_same(fut_gate_name(i), name)) { $ret i; } i += 1; }
+    $ret 0xFFFFFFFFFFFFFFFF;
+}
+
+$fn:"fut_gate_mandatory"(uint64 i) -> bool { $ret i < 10; }
+
+$fn:"fut_enable"(&uint64 mask, &[uint8] name) -> int64 {
+    $var: uint64 i <- fut_gate_find(name);
+    $if (i == 0xFFFFFFFFFFFFFFFF) { $ret TYPE_E_UNKNOWN_FEATURE; }
+    *mask <- *mask | (1 <&s i);
+    $ret TYPE_OK;
+}
+
+$fn:"fut_format_try_from"(int64 v, &uint64 out) -> int64 {
+    $if (v < 1 || v > 4) { $ret TYPE_E_INVALID_FORMAT; }
+    *out <- v as uint64;
+    $ret TYPE_OK;
+}
+
+$fn:"fut_cmp_u"(uint64 a, uint64 b) -> int64 {
+    $if (a < b) { $ret 0 - 1; }
+    $if (a > b) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"fut_isnum"(&[uint8] s) -> bool {
+    $var: uint64 i <- 0;
+    $if (s.len == 0) { $ret false; }
+    $while (i < s.len) { $if (s[i] < '0' || s[i] > '9') { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"fut_numval"(&[uint8] s) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $while (i < s.len) { v <- v * 10 + (s[i] - '0'); i += 1; }
+    $ret v;
+}
+
+# compare two dot separated pre-release identifier lists
+$fn:"fut_pre_cmp"(&[uint8] a, &[uint8] b) -> int64 {
+    $var: uint64 ia <- 0;
+    $var: uint64 ib <- 0;
+    $var: uint64 ea <- 0;
+    $var: uint64 eb <- 0;
+    $var: int64 c <- 0;
+    $var: uint64 k <- 0;
+    $if (a.len == 0 && b.len == 0) { $ret 0; }
+    $if (a.len == 0) { $ret 1; }
+    $if (b.len == 0) { $ret 0 - 1; }
+    $while (true) {
+        ea <- ia; $while (ea < a.len && a[ea] != '.') { ea += 1; }
+        eb <- ib; $while (eb < b.len && b[eb] != '.') { eb += 1; }
+        $if (fut_isnum(a[ia:ea]) && fut_isnum(b[ib:eb])) { c <- fut_cmp_u(fut_numval(a[ia:ea]), fut_numval(b[ib:eb])); }
+        $else $if (fut_isnum(a[ia:ea])) { c <- 0 - 1; }
+        $else $if (fut_isnum(b[ib:eb])) { c <- 1; }
+        $else {
+            c <- 0; k <- 0;
+            $while (ia + k < ea && ib + k < eb && c == 0) { c <- fut_cmp_u(a[ia + k] as uint64, b[ib + k] as uint64); k += 1; }
+            $if (c == 0) { c <- fut_cmp_u(ea - ia, eb - ib); }
+        }
+        $if (c != 0) { $ret c; }
+        $if (ea >= a.len && eb >= b.len) { $ret 0; }
+        $if (ea >= a.len) { $ret 0 - 1; }
+        $if (eb >= b.len) { $ret 1; }
+        ia <- ea + 1; ib <- eb + 1;
+    }
+    $ret 0;
+}
+
+$fn:"fut_semver_cmp"(uint64 maj_a, uint64 min_a, uint64 pat_a, &[uint8] pre_a, uint64 maj_b, uint64 min_b, uint64 pat_b, &[uint8] pre_b) -> int64 {
+    $var: int64 c <- fut_cmp_u(maj_a, maj_b);
+    $if (c != 0) { $ret c; }
+    c <- fut_cmp_u(min_a, min_b);
+    $if (c != 0) { $ret c; }
+    c <- fut_cmp_u(pat_a, pat_b);
+    $if (c != 0) { $ret c; }
+    $ret fut_pre_cmp(pre_a, pre_b);
+}

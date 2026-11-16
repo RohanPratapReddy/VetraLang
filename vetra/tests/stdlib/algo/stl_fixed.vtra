@@ -1,0 +1,107 @@
+$lang: 1;
+# stl_fixed : known answers for the fixed capacity STL containers of $sc::stl_containers (StaticArray, Span, Mdspan, multi maps and sets).
+$import: $tk::testkit;
+$import: $sc::stl_containers;
+$buf[uint64:16] a;
+$buf[uint64:16] b;
+$buf[uint64:16] d;
+$buf[uint64:8] mk;
+$buf[uint64:8] mv;
+$buf[uint64:8] un;
+$buf[uint64:8] uh;
+$buf[uint64:8] ua;
+$buf[uint64:8] ub;
+$buf[uint64:8] uc;
+$buf[uint64:4] ud;
+$buf[uint64:8] sh;
+$buf[uint64:8] sv;
+$buf[uint64:8] sn;
+$buf[uint64:4] sb;
+$buf[uint64:8] so;
+$buf[uint64:8] sl;
+$buf[uint8:64] arena;
+$buf[uint8:8] bytes;
+$fn:"triple"(uint64 x) -> uint64 { $ret x * 3; }
+$fn:"slot_sum"(&UMulti m, uint64 key) -> uint64 {
+    $var: uint64 s <- stl_umulti_find(m, key); $var: uint64 t <- 0;
+    $while (s != UMULTI_NONE) { t += stl_umulti_val_at(m, s); s <- stl_umulti_next_same(m, s); }
+    $ret t;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 v <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 at <- 0; $var: Mdspan2 m; $var: Mdspan2 sub; $var: OMulti om; $var: UMulti um; $var: UMultiStr us;
+    $var: uint64 i <- 0; $var: bool ok <- true; $var: uint64 s <- 0;
+    tk_init();
+    stl_sa_fill_u64(a[0:4], 7);
+    tk_check("sa_fill_at", a[0] == 7 && a[3] == 7 && stl_sa_at_u64(a[0:4], 3, &v) == 0 && v == 7 && stl_sa_at_u64(a[0:4], 4, &v) == 14080 && stl_sa_front_u64(a[0:0], &v) == 14080 && stl_sa_back_u64(a[0:0], &v) == 14080);
+    a[0] <- 1; a[1] <- 2; a[2] <- 3; a[3] <- 4;
+    tk_check("sa_front_back", stl_sa_front_u64(a[0:4], &v) == 0 && v == 1 && stl_sa_back_u64(a[0:4], &v) == 0 && v == 4);
+    b[0] <- 9; b[1] <- 8; b[2] <- 7; b[3] <- 6;
+    tk_check("sa_swap", stl_sa_swap_u64(a[0:4], b[0:4]) == 0 && a[0] == 9 && b[3] == 4 && stl_sa_swap_u64(a[0:4], b[0:3]) == 14086);
+    tk_check("sa_map", stl_sa_map_u64(b[0:4], d[0:4], &triple) == 0 && d[0] == 3 && d[3] == 12 && stl_sa_map_u64(b[0:4], d[0:3], &triple) == 14086);
+    tk_check("sa_eq_cmp", stl_sa_eq_u64(a[0:4], a[0:4]) && !stl_sa_eq_u64(a[0:4], b[0:4]) && !stl_sa_eq_u64(a[0:3], a[0:4]) && stl_sa_cmp_u64(a[0:4], b[0:4]) == 1 && stl_sa_cmp_u64(b[0:4], a[0:4]) == 0 - 1 && stl_sa_cmp_u64(a[0:3], a[0:4]) == 0 - 1 && stl_sa_cmp_u64(a[0:4], a[0:4]) == 0);
+    tk_check("sa_hash", stl_sa_hash_u64(a[0:4]) == stl_sa_hash_u64(a[0:4]) && stl_sa_hash_u64(a[0:4]) != stl_sa_hash_u64(b[0:4]) && stl_sa_hash_u8("a") == 0xAF63DC4C8601EC8C && stl_sa_hash_u8("") == 0xCBF29CE484222325 && stl_sa_hash_u8("foobar") == 0x85944171F73967E8);
+    tk_check("sa_bytes", stl_sa_eq_u8("abc", "abc") && !stl_sa_eq_u8("abc", "abd") && stl_sa_cmp_u8("abc", "abd") == 0 - 1 && stl_sa_cmp_u8("abc", "ab") == 1 && stl_sa_cmp_u8("ab", "ab") == 0);
+    stl_sa_fill_u8(bytes[0:8], 65);
+    tk_check("sa_fill_bytes", bytes[7] == 65 && stl_sa_at_u8(bytes[0:8], 7, &v) == 0 && v == 65 && stl_sa_at_u8(bytes[0:8], 8, &v) == 14080);
+    # span
+    i <- 0; $while (i < 10) { a[i] <- i * 10; i += 1; }
+    tk_check("span_views", stl_span_first_u64(a[0:10], 3).len == 3 && stl_span_first_u64(a[0:10], 30).len == 10 && stl_span_last_u64(a[0:10], 4).len == 4 && stl_span_last_u64(a[0:10], 4)[0] == 60 && stl_span_subspan_u64(a[0:10], 2, 3)[0] == 20 && stl_span_subspan_u64(a[0:10], 2, 3).len == 3 && stl_span_subspan_u64(a[0:10], 8, STL_DYNAMIC_EXTENT).len == 2 && stl_span_subspan_u64(a[0:10], 11, 1).len == 0 && stl_span_size_bytes(10, 8) == 80);
+    tk_check("span_bounds", stl_span_subspan_bounds(10, 2, 3, &lo, &hi) == 0 && lo == 2 && hi == 5 && stl_span_subspan_bounds(10, 10, STL_DYNAMIC_EXTENT, &lo, &hi) == 0 && lo == 10 && hi == 10 && stl_span_subspan_bounds(10, 8, 3, &lo, &hi) == 14080 && stl_span_subspan_bounds(10, 11, 0, &lo, &hi) == 14080);
+    # mdspan: a 2 x 3 matrix in row major and column major layouts over the same 6 words
+    i <- 0; $while (i < 6) { a[i] <- i; i += 1; }
+    stl_md_new_right(&m, 2, 3);
+    tk_check("mdspan_right", stl_md_extent(&m, 0) == 2 && stl_md_extent(&m, 1) == 3 && stl_md_extent(&m, 2) == 0 && stl_md_stride(&m, 0) == 3 && stl_md_stride(&m, 1) == 1 && stl_md_size(&m) == 6 && stl_md_required(&m) == 6 && stl_md_at_u64(&m, a[0:6], 1, 2, &v) == 0 && v == 5 && stl_md_at_u64(&m, a[0:6], 0, 1, &v) == 0 && v == 1 && stl_md_at_u64(&m, a[0:6], 2, 0, &v) == 14080 && stl_md_at_u64(&m, a[0:6], 0, 3, &v) == 14080 && stl_md_at_u64(&m, a[0:5], 1, 2, &v) == 14080);
+    stl_md_new_left(&m, 2, 3);
+    tk_check("mdspan_left", stl_md_at_u64(&m, a[0:6], 1, 2, &v) == 0 && v == 5 && stl_md_at_u64(&m, a[0:6], 0, 1, &v) == 0 && v == 2 && stl_md_at_u64(&m, a[0:6], 1, 0, &v) == 0 && v == 1);
+    a[6] <- 6; stl_md_new_stride(&m, 2, 2, 4, 2);
+    tk_check("mdspan_stride", stl_md_required(&m) == 7 && stl_md_at_u64(&m, a[0:7], 1, 1, &v) == 0 && v == 6 && stl_md_at_u64(&m, a[0:6], 1, 1, &v) == 14080);
+    stl_md_new_right(&m, 3, 4);
+    i <- 0; $while (i < 12) { a[i] <- i; i += 1; }
+    tk_check("submdspan", stl_md_submdspan(&m, 1, 3, 1, 3, &sub) == 0 && sub.rows == 2 && sub.cols == 2 && stl_md_at_u64(&sub, a[0:12], 0, 0, &v) == 0 && v == 5 && stl_md_at_u64(&sub, a[0:12], 1, 1, &v) == 0 && v == 10 && stl_md_required(&sub) == 11 && stl_md_submdspan(&m, 1, 1, 0, 2, &sub) == 14080 && stl_md_submdspan(&m, 0, 4, 0, 2, &sub) == 14080);
+    tk_check("mdspan_set", stl_md_set_u64(&m, a[0:12], 2, 3, 99) == 0 && a[11] == 99 && stl_md_set_u64(&m, a[0:12], 3, 0, 1) == 14080);
+    stl_md_new_right(&m, 0, 5);
+    tk_check("mdspan_empty", stl_md_size(&m) == 0 && stl_md_required(&m) == 0 && stl_md_index(&m, 0, 0, &at) == 14080);
+    # ordered multi map and set
+    tk_check("omulti_init", stl_omulti_init(&om, mk[0:0], mv[0:0]) == 14086 && stl_omulti_init(&om, mk[0:8], mv[0:4]) == 14086 && stl_omulti_init(&om, mk[0:8], mv[0:8]) == 0);
+    stl_omulti_insert(&om, 5, 50); stl_omulti_insert(&om, 3, 30); stl_omulti_insert(&om, 5, 51); stl_omulti_insert(&om, 9, 90); stl_omulti_insert(&om, 5, 52); stl_omulti_insert(&om, 3, 31);
+    tk_check("omulti_order_and_count", stl_omulti_len(&om) == 6 && stl_omulti_count(&om, 5) == 3 && stl_omulti_count(&om, 3) == 2 && stl_omulti_count(&om, 4) == 0 && stl_omulti_key_at(&om, 0) == 3 && stl_omulti_key_at(&om, 5) == 9);
+    stl_omulti_equal_range(&om, 5, &lo, &hi);
+    tk_check("omulti_equal_range_keeps_insertion_order", lo == 2 && hi == 5 && stl_omulti_val_at(&om, 2) == 50 && stl_omulti_val_at(&om, 3) == 51 && stl_omulti_val_at(&om, 4) == 52 && stl_omulti_val_at(&om, 0) == 30 && stl_omulti_val_at(&om, 1) == 31);
+    tk_check("omulti_bounds_find", stl_omulti_lower_bound(&om, 4) == 2 && stl_omulti_upper_bound(&om, 9) == 6 && stl_omulti_find(&om, 9, &at) && at == 5 && !stl_omulti_find(&om, 4, &at));
+    tk_check("omulti_erase", stl_omulti_erase(&om, 5) == 3 && stl_omulti_len(&om) == 3 && stl_omulti_count(&om, 5) == 0 && stl_omulti_key_at(&om, 2) == 9 && stl_omulti_erase(&om, 77) == 0);
+    tk_check("omulti_erase_at", stl_omulti_erase_at(&om, 0) == 0 && stl_omulti_key_at(&om, 0) == 3 && stl_omulti_val_at(&om, 0) == 31 && stl_omulti_erase_at(&om, 5) == 14080);
+    i <- 0; $while (i < 8) { stl_omulti_insert(&om, 100 - i, i); i += 1; }
+    tk_check("omulti_full", stl_omulti_len(&om) == 8 && stl_omulti_insert(&om, 1, 1) == 13262);
+    stl_omulti_clear(&om);
+    tk_check("omulti_clear", stl_omulti_len(&om) == 0 && stl_omulti_insert(&om, 1, 1) == 0);
+    # unordered multi map
+    tk_check("umulti_init", stl_umulti_init(&um, un[0:8], uh[0:8], ua[0:8], ub[0:6]) == 13281 && stl_umulti_init(&um, un[0:0], uh[0:8], ua[0:8], ub[0:8]) == 14086 && stl_umulti_init(&um, un[0:8], uh[0:8], ua[0:8], ub[0:4]) == 0);
+    stl_umulti_insert(&um, 5, 1); stl_umulti_insert(&um, 6, 100); stl_umulti_insert(&um, 5, 2); stl_umulti_insert(&um, 7, 1000); stl_umulti_insert(&um, 5, 4); stl_umulti_insert(&um, 6, 200);
+    tk_check("umulti_counts_and_walk", stl_umulti_len(&um) == 6 && stl_umulti_count(&um, 5) == 3 && stl_umulti_count(&um, 6) == 2 && stl_umulti_count(&um, 7) == 1 && stl_umulti_count(&um, 8) == 0 && slot_sum(&um, 5) == 7 && slot_sum(&um, 6) == 300 && slot_sum(&um, 7) == 1000 && stl_umulti_find(&um, 8) == UMULTI_NONE);
+    tk_check("umulti_erase", stl_umulti_erase(&um, 5) == 3 && stl_umulti_count(&um, 5) == 0 && stl_umulti_len(&um) == 3 && slot_sum(&um, 6) == 300 && stl_umulti_erase(&um, 5) == 0);
+    stl_umulti_insert(&um, 5, 8); stl_umulti_insert(&um, 5, 9);
+    tk_check("umulti_slot_reuse", stl_umulti_len(&um) == 5 && slot_sum(&um, 5) == 17 && um.top <= 8);
+    i <- 0; $while (i < 3) { stl_umulti_insert(&um, 20 + i, i); i += 1; }
+    tk_check("umulti_full", stl_umulti_len(&um) == 8 && stl_umulti_insert(&um, 99, 1) == 13262);
+    # churn through a small capacity: insert and erase 200 keys, chains stay consistent
+    stl_umulti_clear(&um); ok <- true; i <- 0;
+    $while (i < 200) {
+        stl_umulti_insert(&um, i, i); stl_umulti_insert(&um, i, i + 1000);
+        $if (i >= 3) { $if (stl_umulti_erase(&um, i - 3) != 2) { ok <- false; } }
+        i += 1;
+    }
+    tk_check("umulti_churn", ok && stl_umulti_len(&um) == 6 && slot_sum(&um, 199) == 199 + 1199 && stl_umulti_count(&um, 197) == 2 && stl_umulti_count(&um, 196) == 0);
+    # unordered multi map with byte string keys
+    tk_check("umultistr_init", stl_umultistr_init(&us, sh[0:8], sv[0:8], sn[0:8], sb[0:4], so[0:8], sl[0:8], arena[0:64]) == 0);
+    stl_umultistr_insert(&us, "apple", 1); stl_umultistr_insert(&us, "pear", 2); stl_umultistr_insert(&us, "apple", 3); stl_umultistr_insert(&us, "fig", 4); stl_umultistr_insert(&us, "apple", 5);
+    tk_check("umultistr_count", stl_umultistr_count(&us, "apple") == 3 && stl_umultistr_count(&us, "pear") == 1 && stl_umultistr_count(&us, "fig") == 1 && stl_umultistr_count(&us, "plum") == 0 && stl_umultistr_count(&us, "") == 0 && stl_umultistr_find(&us, "plum") == UMULTI_NONE);
+    s <- stl_umultistr_find(&us, "apple"); v <- 0;
+    $while (s != UMULTI_NONE) { v += stl_umultistr_val_at(&us, s); s <- stl_umultistr_next_same(&us, s); }
+    tk_check("umultistr_walk", v == 9);
+    tk_check("umultistr_erase", stl_umultistr_erase(&us, "apple") == 3 && stl_umultistr_count(&us, "apple") == 0 && stl_umultistr_count(&us, "pear") == 1 && stl_umultistr_erase(&us, "apple") == 0 && us.core.len == 2);
+    stl_umultistr_insert(&us, "", 7);
+    tk_check("umultistr_empty_key", stl_umultistr_count(&us, "") == 1 && stl_umultistr_erase(&us, "") == 1);
+    stl_umultistr_insert(&us, "0123456789012345678901234567890123456789ab", 1);
+    tk_check("umultistr_arena_full", stl_umultistr_insert(&us, "xxxxxxxxxxxxxxxxxxxx", 1) == 13262 && stl_umultistr_insert(&us, "0123456789012345678901234567890123456789ab", 2) == 13262 && us.used == 64);
+    $ret tk_finish();
+}

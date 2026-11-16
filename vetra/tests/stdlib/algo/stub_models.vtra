@@ -1,0 +1,37 @@
+$lang: 1;
+# stub_models : known answers for the error bands and pure models of the modules whose compiler gates are not built (hooks, decorators, concepts_traits, concurrency, generics_templates, functional_dataclasses, future_typing_annotations).
+$import: $tk::testkit;
+$import: $sc::hooks;
+$import: $sc::decorators;
+$import: $sc::concepts_traits;
+$import: $sc::concurrency;
+$import: $sc::generics_templates;
+$import: $sc::functional_dataclasses;
+$import: $sc::future_typing_annotations;
+$buf[uint64:3] d3;
+$fn:"main"() -> int64 {
+    $var: TokenBucket b; $var: Barrier br; $var: uint64 c <- 0; $var: uint64 mx <- 0; $var: uint64 t <- 0; $var: uint64 t2 <- 0; $var: uint64 mask <- 0; $var: uint64 f <- 0;
+    tk_init();
+    tk_check("error_bands", HOOK_E_REGISTRATION_FAILED == 14460 && HOOK_E_PATCH_FAILED == 14475 && hook_error_name(14471) == "ERR_HOOK_CALLBACK_PANICKED" && DEC_E_RATE_LIMITED == 14061 && dec_error_name(14065) == "ERR_DEC_RETRY_EXHAUSTED" && RTTI_E_BAD_CAST == 13378 && CONC_E_UNSUPPORTED == 14419 && conc_error_name(14400) == "ERR_CONC_NOT_JOINABLE" && GEN_E_CANNOT_INFER == 3811 && FUNC_E_INVALID_ARGUMENT == 14038 && func_error_name(14020) == "ERR_FUNC_FROZEN_INSTANCE" && TYPE_E_TYPE_MISMATCH == 14049 && type_error_name(14040) == "ERR_TYPE_UNRESOLVED_FORWARD_REF" && type_error_name(1) == "");
+    tk_check("retry_delay", dec_check_retry(0) == 14062 && dec_check_retry(3) == 0 && dec_retry_delay_ms(10, 0) == 0 && dec_retry_delay_ms(10, 1) == 10 && dec_retry_delay_ms(10, 4) == 80 && dec_retry_delay_ms(10, 40) == 30000 && dec_retry_delay_ms(40000, 1) == 30000);
+    tk_check("bucket_init", dec_bucket_init(&b, 0, 0, 0) == 14062 && dec_bucket_init(&b, 10, 2, 0) == 0);
+    tk_check("bucket_burst_and_refill", dec_bucket_acquire(&b, 0) == 0 && dec_bucket_acquire(&b, 0) == 0 && dec_bucket_acquire(&b, 0) == 14061 && dec_bucket_wait_ms(&b, 0) == 100 && dec_bucket_acquire(&b, 99) == 14061 && dec_bucket_acquire(&b, 100) == 0 && dec_bucket_wait_ms(&b, 100) == 100 && dec_bucket_acquire(&b, 100000) == 0 && dec_bucket_acquire(&b, 100000) == 0 && dec_bucket_acquire(&b, 100000) == 14061);
+    tk_check("traits_categories", traits_is_integral(0) && traits_is_integral(8) && !traits_is_integral(9) && traits_is_floating_point(10) && traits_is_arithmetic(10) && !traits_is_arithmetic(11) && traits_is_signed(9) && !traits_is_signed(0) && traits_is_unsigned(0) && traits_is_unsigned(7) && !traits_is_unsigned(3));
+    tk_check("traits_layout_and_sign_change", traits_size_of(0) == 1 && traits_size_of(6) == 2 && traits_size_of(3) == 4 && traits_size_of(10) == 8 && traits_size_of(11) == 0 && traits_align_of(4) == 8 && traits_make_signed(7) == 3 && traits_make_unsigned(4) == 8 && traits_make_signed(3) == 3 && traits_make_signed(9) == 0xFFFFFFFFFFFFFFFF && traits_make_unsigned(0) == 0xFFFFFFFFFFFFFFFF);
+    tk_check("traits_convertible", traits_is_same(3, 3) && !traits_is_same(3, 7) && traits_is_lossless_convertible(1, 4) && !traits_is_lossless_convertible(4, 1) && traits_is_lossless_convertible(5, 4) && !traits_is_lossless_convertible(5, 1) && !traits_is_lossless_convertible(8, 4) && !traits_is_lossless_convertible(3, 7) && traits_is_lossless_convertible(0, 5) && traits_is_lossless_convertible(2, 9) && !traits_is_lossless_convertible(3, 9) && traits_is_lossless_convertible(3, 10) && !traits_is_lossless_convertible(4, 10) && traits_is_lossless_convertible(9, 10) && !traits_is_lossless_convertible(10, 9) && !traits_is_lossless_convertible(9, 4) && traits_name(7) == "u32");
+    tk_check("semaphore", conc_sem_init(&c, &mx, 0 - 1, 4) == 14405 && conc_sem_init(&c, &mx, 5, 4) == 14405 && conc_sem_init(&c, &mx, 2, 4) == 0 && conc_sem_try_acquire(&c) && conc_sem_try_acquire(&c) && !conc_sem_try_acquire(&c) && conc_sem_release(&c, mx, 4) == 0 && conc_sem_release(&c, mx, 1) == 14405 && c == 4);
+    tk_check("latch", conc_latch_init(&c, 0 - 1) == 14406 && conc_latch_init(&c, 3) == 0 && !conc_latch_try_wait(&c) && conc_latch_count_down(&c, 2) == 0 && conc_latch_count_down(&c, 2) == 14406 && conc_latch_count_down(&c, 0 - 1) == 14406 && conc_latch_count_down(&c, 1) == 0 && conc_latch_try_wait(&c));
+    tk_check("barrier_rounds", conc_barrier_init(&br, 0) == 14413 && conc_barrier_init(&br, 2) == 0 && conc_barrier_arrive(&br, &t) == 0 && t == 0 && !conc_barrier_done(&br, t) && conc_barrier_arrive(&br, &t2) == 0 && t2 == 0 && conc_barrier_done(&br, t) && conc_barrier_arrive(&br, &t) == 0 && t == 1 && !conc_barrier_done(&br, t));
+    tk_check("barrier_drop", conc_barrier_init(&br, 2) == 0 && conc_barrier_drop(&br) == 0 && br.expected == 1 && conc_barrier_arrive(&br, &t) == 0 && conc_barrier_done(&br, t));
+    tk_check("concurrency_stubs", conc_thread_spawn() == 0 - 38 && conc_executor_run() == 0 - 38);
+    tk_check("generics_checks", gen_check_recursion(256) == 0 && gen_check_recursion(257) == 3801 && gen_check_pack_arity(2, 2) == 0 && gen_check_pack_arity(2, 3) == 3804 && gen_check_const_param_kind(0) == 0 && gen_check_const_param_kind(4) == 3810);
+    d3[0] <- 0; d3[1] <- 1; d3[2] <- 1;
+    tk_check("default_param_order", gen_check_default_order(d3[0:3]) == 0);
+    d3[0] <- 1; d3[1] <- 0;
+    tk_check("default_param_order_violation", gen_check_default_order(d3[0:3]) == 3812);
+    tk_check("gate_registry", fut_gate_count() == 10 && fut_gate_name(0) == "nested_scopes" && fut_gate_name(9) == "deferred_annotations" && fut_gate_name(10) == "" && fut_gate_find("annotations") == 8 && fut_gate_find("braces") == 0xFFFFFFFFFFFFFFFF && fut_gate_mandatory(3));
+    tk_check("gate_enable_mask", fut_enable(&mask, "division") == 0 && mask == 4 && fut_enable(&mask, "annotations") == 0 && mask == 260 && fut_enable(&mask, "braces") == 14047 && mask == 260);
+    tk_check("annotation_format", fut_format_try_from(1, &f) == 0 && f == 1 && fut_format_try_from(4, &f) == 0 && f == 4 && fut_format_try_from(0, &f) == 14048 && fut_format_try_from(5, &f) == 14048);
+    tk_check("semver_precedence", fut_semver_cmp(1, 2, 3, "", 1, 2, 3, "") == 0 && fut_semver_cmp(1, 2, 3, "", 1, 10, 0, "") == 0 - 1 && fut_semver_cmp(2, 0, 0, "", 1, 9, 9, "") == 1 && fut_semver_cmp(1, 0, 0, "alpha", 1, 0, 0, "") == 0 - 1 && fut_semver_cmp(1, 0, 0, "alpha", 1, 0, 0, "alpha.1") == 0 - 1 && fut_semver_cmp(1, 0, 0, "alpha.1", 1, 0, 0, "alpha.beta") == 0 - 1 && fut_semver_cmp(1, 0, 0, "alpha.beta", 1, 0, 0, "beta") == 0 - 1 && fut_semver_cmp(1, 0, 0, "beta.2", 1, 0, 0, "beta.11") == 0 - 1 && fut_semver_cmp(1, 0, 0, "beta.11", 1, 0, 0, "rc.1") == 0 - 1 && fut_semver_cmp(1, 0, 0, "rc.1", 1, 0, 0, "") == 0 - 1 && fut_semver_cmp(1, 0, 0, "rc.2", 1, 0, 0, "rc.1") == 1);
+    $ret tk_finish();
+}

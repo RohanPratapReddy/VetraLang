@@ -1,0 +1,71 @@
+$lang: 1;
+# scalars.vtra : the type trait queries of std-concepts-and-traits-library 2.2 to 2.6 over the scalar types as a numbered table (the generic $comptime form is blocked, GAPS.md).
+# Type codes: TT_BOOL 0, TT_I8 1, TT_I16 2, TT_I32 3, TT_I64 4, TT_U8 5, TT_U16 6, TT_U32 7, TT_U64 8, TT_F32 9, TT_F64 10.
+#   traits_is_integral(t), traits_is_floating_point(t), traits_is_arithmetic(t), traits_is_signed(t) (float true, bool false: the document), traits_is_unsigned(t) -> bool
+#   traits_size_of(t) -> uint64 (the width in bytes, 0 for an unknown code), traits_align_of(t) -> uint64 (equal to the size for scalars)
+#   traits_make_signed(t), traits_make_unsigned(t) -> uint64   same width integer of the other signedness; TT_NONE (0xFFFFFFFFFFFFFFFF) for bool and floats
+#   traits_is_same(a, b) -> bool, traits_is_lossless_convertible(from, to) -> bool    same code; widening inside one signedness, unsigned into a wider signed, bool into any integer, integers up to 16 bits into f32 and up to 32 bits into f64, f32 into f64 (conservative table, the document names no list)
+#   traits_name(t) -> str
+$import: ./errors;
+
+$const: uint64 TT_NONE <- 0xFFFFFFFFFFFFFFFF;
+
+$fn:"traits_is_integral"(uint64 t) -> bool { $ret t <= 8; }
+$fn:"traits_is_floating_point"(uint64 t) -> bool { $ret t == 9 || t == 10; }
+$fn:"traits_is_arithmetic"(uint64 t) -> bool { $ret t <= 10; }
+$fn:"traits_is_signed"(uint64 t) -> bool { $ret (t >= 1 && t <= 4) || t == 9 || t == 10; }
+$fn:"traits_is_unsigned"(uint64 t) -> bool { $ret t == 0 || (t >= 5 && t <= 8); }
+
+$fn:"traits_size_of"(uint64 t) -> uint64 {
+    $if (t == 0 || t == 1 || t == 5) { $ret 1; }
+    $if (t == 2 || t == 6) { $ret 2; }
+    $if (t == 3 || t == 7 || t == 9) { $ret 4; }
+    $if (t == 4 || t == 8 || t == 10) { $ret 8; }
+    $ret 0;
+}
+
+$fn:"traits_align_of"(uint64 t) -> uint64 { $ret traits_size_of(t); }
+
+$fn:"traits_make_signed"(uint64 t) -> uint64 {
+    $if (t >= 1 && t <= 4) { $ret t; }
+    $if (t >= 5 && t <= 8) { $ret t - 4; }
+    $ret 0xFFFFFFFFFFFFFFFF;
+}
+
+$fn:"traits_make_unsigned"(uint64 t) -> uint64 {
+    $if (t >= 5 && t <= 8) { $ret t; }
+    $if (t >= 1 && t <= 4) { $ret t + 4; }
+    $ret 0xFFFFFFFFFFFFFFFF;
+}
+
+$fn:"traits_is_same"(uint64 a, uint64 b) -> bool { $ret a == b && a <= 10; }
+
+$fn:"traits_is_lossless_convertible"(uint64 f, uint64 t) -> bool {
+    $var: uint64 fw <- traits_size_of(f) * 8;
+    $var: uint64 tw <- traits_size_of(t) * 8;
+    $if (f > 10 || t > 10) { $ret false; }
+    $if (f == t) { $ret true; }
+    $if (f == 0) { $ret t >= 1 && t <= 8; }
+    $if (t == 0) { $ret false; }
+    $if (t == 9) { $ret (traits_is_integral(f) && fw <= 16) || false; }
+    $if (t == 10) { $ret (traits_is_integral(f) && fw <= 32) || f == 9; }
+    $if (f == 9 || f == 10) { $ret false; }
+    $if (traits_is_signed(f) == traits_is_signed(t)) { $ret tw >= fw; }
+    $if (traits_is_unsigned(f)) { $ret tw > fw; }
+    $ret false;
+}
+
+$fn:"traits_name"(uint64 t) -> str {
+    $if (t == 0) { $ret "bool"; }
+    $if (t == 1) { $ret "i8"; }
+    $if (t == 2) { $ret "i16"; }
+    $if (t == 3) { $ret "i32"; }
+    $if (t == 4) { $ret "i64"; }
+    $if (t == 5) { $ret "u8"; }
+    $if (t == 6) { $ret "u16"; }
+    $if (t == 7) { $ret "u32"; }
+    $if (t == 8) { $ret "u64"; }
+    $if (t == 9) { $ret "f32"; }
+    $if (t == 10) { $ret "f64"; }
+    $ret "";
+}

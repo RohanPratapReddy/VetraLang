@@ -1,0 +1,257 @@
+$lang: 1;
+# dp.vtra : dynamic programming and combinatorics of std-algo-library 6 over caller scratch slices (nothing allocates).
+#   algo_lis_length_u64(&[uint64] s, &[uint64] tails, &uint64 out) -> int64                strictly increasing; tails holds s.len words
+#   algo_knapsack_01(&[uint64] w, &[uint64] v, uint64 cap, &[uint64] dp, &uint64 out) -> int64     dp holds cap + 1 words; w and v of equal length
+#   algo_coin_change_min(&[uint64] coins, uint64 amount, &[uint64] dp, &uint64 out) -> int64       0, or 1 when the amount cannot be formed; dp holds amount + 1 words
+#   algo_coin_ways(&[uint64] coins, uint64 amount, &[uint64] dp, &uint64 out) -> int64             the number of combinations (order ignored); wraps modulo 2^64 is an overflow: ALGO_E_PATH_COST_OVERFLOW
+#   algo_subset_sum(&[uint64] s, uint64 target, &[uint64] dp) -> int64                             0 when a subset reaches the target, else 1; dp holds target + 1 words
+#   algo_matrix_chain_order(&[uint64] dims, &[uint64] dp, &uint64 out) -> int64                    dims holds n + 1 sizes for n matrices; dp holds n * n words
+#   algo_binomial(uint64 n, uint64 k, &uint64 out) -> int64                                        exact, ALGO_E_PATH_COST_OVERFLOW when the value exceeds 64 bits
+#   algo_factorial(uint64 n, &uint64 out) -> int64                                                 exact up to 20
+#   algo_max_subarray_sum(&[int64] s, &int64 out) -> int64                                         Kadane; ALGO_E_EMPTY_INPUT for an empty slice, ALGO_E_PATH_COST_OVERFLOW on overflow
+#   algo_next_permutation_u64(&[uint64] s) -> bool, algo_prev_permutation_u64   lexicographic successor and predecessor in place; false (and the slice wrapped) at the end
+$import: ./errors;
+$import: ./search;
+
+$fn:"algo_lis_length_u64"(&[uint64] s, &[uint64] tails, &uint64 out) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 p <- 0;
+    $if (tails.len < s.len) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    $while (i < s.len) {
+        p <- algo_lower_bound_u64(tails[0:n], s[i]);
+        tails[p] <- s[i];
+        $if (p == n) { n += 1; }
+        i += 1;
+    }
+    *out <- n;
+    $ret ALGO_OK;
+}
+
+$fn:"algo_knapsack_01"(&[uint64] w, &[uint64] v, uint64 cap, &[uint64] dp, &uint64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 cand <- 0;
+    $if (w.len != v.len) { $ret ALGO_E_DIMENSION_MISMATCH; }
+    $if (cap == 0xFFFFFFFFFFFFFFFF || dp.len < cap + 1) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    c <- 0;
+    $while (c <= cap) { dp[c] <- 0; c += 1; }
+    $while (i < w.len) {
+        c <- cap + 1;
+        $while (c > w[i]) {
+            c -= 1;
+            cand <- dp[c - w[i]] + v[i];
+            $if (cand < v[i]) { $ret ALGO_E_PATH_COST_OVERFLOW; }
+            $if (cand > dp[c]) { dp[c] <- cand; }
+            $if (c == 0) { $break; }
+        }
+        i += 1;
+    }
+    *out <- dp[cap];
+    $ret ALGO_OK;
+}
+
+$fn:"algo_coin_change_min"(&[uint64] coins, uint64 amount, &[uint64] dp, &uint64 out) -> int64 {
+    $var: uint64 a <- 1;
+    $var: uint64 i <- 0;
+    $if (amount == 0xFFFFFFFFFFFFFFFF || dp.len < amount + 1) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    dp[0] <- 0;
+    $while (a <= amount) {
+        dp[a] <- ALGO_INF;
+        i <- 0;
+        $while (i < coins.len) {
+            $if (coins[i] > 0 && coins[i] <= a) {
+                $if (dp[a - coins[i]] != ALGO_INF && dp[a - coins[i]] + 1 < dp[a]) { dp[a] <- dp[a - coins[i]] + 1; }
+            }
+            i += 1;
+        }
+        a += 1;
+    }
+    $if (dp[amount] == ALGO_INF) { $ret ALGO_NOT_FOUND; }
+    *out <- dp[amount];
+    $ret ALGO_OK;
+}
+
+$fn:"algo_coin_ways"(&[uint64] coins, uint64 amount, &[uint64] dp, &uint64 out) -> int64 {
+    $var: uint64 a <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $if (amount == 0xFFFFFFFFFFFFFFFF || dp.len < amount + 1) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    a <- 0;
+    $while (a <= amount) { dp[a] <- 0; a += 1; }
+    dp[0] <- 1;
+    $while (i < coins.len) {
+        $if (coins[i] > 0) {
+            a <- coins[i];
+            $while (a <= amount) {
+                t <- dp[a] + dp[a - coins[i]];
+                $if (t < dp[a]) { $ret ALGO_E_PATH_COST_OVERFLOW; }
+                dp[a] <- t;
+                a += 1;
+            }
+        }
+        i += 1;
+    }
+    *out <- dp[amount];
+    $ret ALGO_OK;
+}
+
+$fn:"algo_subset_sum"(&[uint64] s, uint64 target, &[uint64] dp) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $if (target == 0xFFFFFFFFFFFFFFFF || dp.len < target + 1) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    t <- 0;
+    $while (t <= target) { dp[t] <- 0; t += 1; }
+    dp[0] <- 1;
+    $while (i < s.len) {
+        t <- target + 1;
+        $while (t > s[i]) {
+            t -= 1;
+            $if (dp[t - s[i]] != 0) { dp[t] <- 1; }
+            $if (t == 0) { $break; }
+        }
+        i += 1;
+    }
+    $if (dp[target] != 0) { $ret ALGO_OK; }
+    $ret ALGO_NOT_FOUND;
+}
+
+$fn:"algo_matrix_chain_order"(&[uint64] dims, &[uint64] dp, &uint64 out) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 len <- 2;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 cost <- 0;
+    $var: uint64 best <- 0;
+    $if (dims.len < 2) { $ret ALGO_E_EMPTY_INPUT; }
+    n <- dims.len - 1;
+    $if (dp.len < n * n) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    i <- 0;
+    $while (i < n) { dp[i * n + i] <- 0; i += 1; }
+    $while (len <= n) {
+        i <- 0;
+        $while (i + len <= n) {
+            j <- i + len - 1;
+            best <- ALGO_INF;
+            k <- i;
+            $while (k < j) {
+                cost <- dp[i * n + k] + dp[(k + 1) * n + j] + dims[i] * dims[k + 1] * dims[j + 1];
+                $if (cost < best) { best <- cost; }
+                k += 1;
+            }
+            dp[i * n + j] <- best;
+            i += 1;
+        }
+        len += 1;
+    }
+    *out <- dp[n - 1];
+    $ret ALGO_OK;
+}
+
+$fn:"algo_binomial"(uint64 n, uint64 k, &uint64 out) -> int64 {
+    $var: uint64 r <- 1;
+    $var: uint64 i <- 1;
+    $var: uint64 f <- 0;
+    $var: uint64 g <- 0;
+    $var: uint64 kk <- k;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 f2 <- 0;
+    $if (k > n) { *out <- 0; $ret ALGO_OK; }
+    $if (n - k < kk) { kk <- n - k; }
+    $while (i <= kk) {
+        f <- n - kk + i;
+        # r * f / i is exact; divide the common factor first to keep the product small
+        g <- r;
+        a <- g;
+        b <- i;
+        $while (b != 0) { t <- a % b; a <- b; b <- t; }
+        g <- r // a;
+        d <- i // a;
+        f2 <- f // d;
+        $if (f2 * d != f) { $ret ALGO_E_PATH_COST_OVERFLOW; }
+        $if (f2 != 0 && g > 0xFFFFFFFFFFFFFFFF // f2) { $ret ALGO_E_PATH_COST_OVERFLOW; }
+        r <- g * f2;
+        i += 1;
+    }
+    *out <- r;
+    $ret ALGO_OK;
+}
+
+$fn:"algo_factorial"(uint64 n, &uint64 out) -> int64 {
+    $var: uint64 r <- 1;
+    $var: uint64 i <- 2;
+    $while (i <= n) {
+        $if (r > 0xFFFFFFFFFFFFFFFF // i) { $ret ALGO_E_PATH_COST_OVERFLOW; }
+        r *= i;
+        i += 1;
+    }
+    *out <- r;
+    $ret ALGO_OK;
+}
+
+$fn:"algo_max_subarray_sum"(&[int64] s, &int64 out) -> int64 {
+    $var: int64 cur <- 0;
+    $var: int64 best <- 0;
+    $var: uint64 i <- 1;
+    $if (s.len == 0) { $ret ALGO_E_EMPTY_INPUT; }
+    cur <- s[0];
+    best <- s[0];
+    $while (i < s.len) {
+        $if (cur > 0) {
+            $if (s[i] > 0 && cur > 0x7FFFFFFFFFFFFFFF - s[i]) { $ret ALGO_E_PATH_COST_OVERFLOW; }
+            cur <- cur + s[i];
+        } $else { cur <- s[i]; }
+        $if (cur > best) { best <- cur; }
+        i += 1;
+    }
+    *out <- best;
+    $ret ALGO_OK;
+}
+
+$fn:"algo_next_permutation_u64"(&[uint64] s) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $if (s.len < 2) { $ret false; }
+    i <- s.len - 1;
+    $while (i > 0 && s[i - 1] >= s[i]) { i -= 1; }
+    $if (i == 0) {
+        a <- 0; b <- s.len;
+        $while (a + 1 < b) { b -= 1; t <- s[a]; s[a] <- s[b]; s[b] <- t; a += 1; }
+        $ret false;
+    }
+    j <- s.len - 1;
+    $while (s[j] <= s[i - 1]) { j -= 1; }
+    t <- s[i - 1]; s[i - 1] <- s[j]; s[j] <- t;
+    a <- i; b <- s.len;
+    $while (a + 1 < b) { b -= 1; t <- s[a]; s[a] <- s[b]; s[b] <- t; a += 1; }
+    $ret true;
+}
+
+$fn:"algo_prev_permutation_u64"(&[uint64] s) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $if (s.len < 2) { $ret false; }
+    i <- s.len - 1;
+    $while (i > 0 && s[i - 1] <= s[i]) { i -= 1; }
+    $if (i == 0) {
+        a <- 0; b <- s.len;
+        $while (a + 1 < b) { b -= 1; t <- s[a]; s[a] <- s[b]; s[b] <- t; a += 1; }
+        $ret false;
+    }
+    j <- s.len - 1;
+    $while (s[j] >= s[i - 1]) { j -= 1; }
+    t <- s[i - 1]; s[i - 1] <- s[j]; s[j] <- t;
+    a <- i; b <- s.len;
+    $while (a + 1 < b) { b -= 1; t <- s[a]; s[a] <- s[b]; s[b] <- t; a += 1; }
+    $ret true;
+}

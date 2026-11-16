@@ -1,0 +1,238 @@
+$lang: 1;
+# graph.vtra : graph algorithms of std-algo-library 3 over compressed sparse row graphs in caller slices (nothing allocates).
+# A CSR graph of n vertices: offs (n + 1 words, offs[v] .. offs[v + 1] are the out edges of v), tgt (edge targets), wgt (int64 edge weights, same length as tgt).
+# Edge list graphs (Bellman-Ford, Kruskal) use three slices from, to and w. Unreachable distances are ALGO_INF (uint64) or INF_I (int64 0x7FFFFFFFFFFFFFFF).
+#   algo_dsu_init(&[uint64] parent, &[uint64] rank), algo_dsu_find(&[uint64] parent, uint64 x) -> uint64 (path halving), algo_dsu_union(&[uint64] parent, &[uint64] rank, uint64 a, uint64 b) -> bool (true when merged)
+#   algo_bfs(offs, tgt, uint64 src, &[uint64] dist, &[uint64] queue) -> int64                         hop counts; dist and queue hold n words
+#   algo_dijkstra(offs, tgt, wgt, uint64 src, &[uint64] dist, &[uint64] done) -> int64                  array scan version, O(V^2 + E); a negative weight is ALGO_E_NEGATIVE_EDGE_WEIGHT, a path cost above 63 bits ALGO_E_PATH_COST_OVERFLOW
+#   algo_bellman_ford(&[uint64] from, &[uint64] to, &[int64] w, uint64 n, uint64 src, &[int64] dist) -> int64     ALGO_E_NEGATIVE_CYCLE when a cycle reachable from src is negative
+#   algo_floyd_warshall(&[int64] d, uint64 n) -> int64                                                  d is n * n row major, INF_I for no edge; ALGO_E_NEGATIVE_CYCLE when some d[i][i] < 0
+#   algo_toposort(offs, tgt, indeg, order) -> int64                                                     Kahn; ALGO_E_GRAPH_HAS_CYCLE when order cannot hold every vertex
+#   algo_kruskal(from, to, w, n, perm, scratch, parent, rank, chosen, &total, &count) -> int64     minimum spanning forest: see the function comment
+$import: ./errors;
+$import: ./sort;
+
+$const: int64 INF_I <- 0x7FFFFFFFFFFFFFFF;
+
+$fn:"algo_dsu_init"(&[uint64] parent, &[uint64] rank) {
+    $var: uint64 i <- 0;
+    $while (i < parent.len) { parent[i] <- i; i += 1; }
+    i <- 0;
+    $while (i < rank.len) { rank[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"algo_dsu_find"(&[uint64] parent, uint64 x) -> uint64 {
+    $var: uint64 v <- x;
+    $while (parent[v] != v) {
+        parent[v] <- parent[parent[v]];
+        v <- parent[v];
+    }
+    $ret v;
+}
+
+$fn:"algo_dsu_union"(&[uint64] parent, &[uint64] rank, uint64 a, uint64 b) -> bool {
+    $var: uint64 ra <- algo_dsu_find(parent, a);
+    $var: uint64 rb <- algo_dsu_find(parent, b);
+    $if (ra == rb) { $ret false; }
+    $if (rank[ra] < rank[rb]) { parent[ra] <- rb; $ret true; }
+    $if (rank[ra] > rank[rb]) { parent[rb] <- ra; $ret true; }
+    parent[rb] <- ra;
+    rank[ra] += 1;
+    $ret true;
+}
+
+$fn:"algo_bfs"(&[uint64] offs, &[uint64] tgt, uint64 src, &[uint64] dist, &[uint64] queue) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 head <- 0;
+    $var: uint64 tail <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 t <- 0;
+    $if (offs.len == 0) { $ret ALGO_E_EMPTY_INPUT; }
+    n <- offs.len - 1;
+    $if (src >= n) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    $if (dist.len < n || queue.len < n) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    v <- 0;
+    $while (v < n) { dist[v] <- ALGO_INF; v += 1; }
+    dist[src] <- 0;
+    queue[0] <- src;
+    tail <- 1;
+    $while (head < tail) {
+        v <- queue[head];
+        head += 1;
+        e <- offs[v];
+        $while (e < offs[v + 1]) {
+            t <- tgt[e];
+            $if (dist[t] == ALGO_INF) {
+                dist[t] <- dist[v] + 1;
+                queue[tail] <- t;
+                tail += 1;
+            }
+            e += 1;
+        }
+    }
+    $ret ALGO_OK;
+}
+
+$fn:"algo_dijkstra"(&[uint64] offs, &[uint64] tgt, &[int64] wgt, uint64 src, &[uint64] dist, &[uint64] done) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 nd <- 0;
+    $var: uint64 round <- 0;
+    $if (offs.len == 0) { $ret ALGO_E_EMPTY_INPUT; }
+    n <- offs.len - 1;
+    $if (src >= n || dist.len < n || done.len < n || wgt.len < tgt.len) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    e <- 0;
+    $while (e < tgt.len) { $if (wgt[e] < 0) { $ret ALGO_E_NEGATIVE_EDGE_WEIGHT; } e += 1; }
+    v <- 0;
+    $while (v < n) { dist[v] <- ALGO_INF; done[v] <- 0; v += 1; }
+    dist[src] <- 0;
+    $while (round < n) {
+        best <- ALGO_INF;
+        v <- 0;
+        t <- n;
+        $while (v < n) {
+            $if (done[v] == 0 && dist[v] != ALGO_INF && (t == n || dist[v] < dist[t])) { t <- v; }
+            v += 1;
+        }
+        $if (t == n) { $break; }
+        done[t] <- 1;
+        e <- offs[t];
+        $while (e < offs[t + 1]) {
+            nd <- dist[t] + (wgt[e] as uint64);
+            $if (nd > 0x7FFFFFFFFFFFFFFF) { $ret ALGO_E_PATH_COST_OVERFLOW; }
+            $if (nd < dist[tgt[e]]) { dist[tgt[e]] <- nd; }
+            e += 1;
+        }
+        round += 1;
+    }
+    $ret ALGO_OK;
+}
+
+$fn:"algo_bellman_ford"(&[uint64] from, &[uint64] to, &[int64] w, uint64 n, uint64 src, &[int64] dist) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 e <- 0;
+    $var: bool changed <- true;
+    $var: int64 nd <- 0;
+    $if (from.len != to.len || from.len != w.len) { $ret ALGO_E_DIMENSION_MISMATCH; }
+    $if (src >= n || dist.len < n) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    i <- 0;
+    $while (i < n) { dist[i] <- INF_I; i += 1; }
+    dist[src] <- 0;
+    i <- 0;
+    $while (i < n && changed) {
+        changed <- false;
+        e <- 0;
+        $while (e < from.len) {
+            $if (dist[from[e]] != INF_I) {
+                nd <- dist[from[e]] + w[e];
+                $if (nd < dist[to[e]]) { dist[to[e]] <- nd; changed <- true; }
+            }
+            e += 1;
+        }
+        i += 1;
+    }
+    $if (changed) { $ret ALGO_E_NEGATIVE_CYCLE; }
+    $ret ALGO_OK;
+}
+
+$fn:"algo_floyd_warshall"(&[int64] d, uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 nd <- 0;
+    $if (d.len < n * n) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    i <- 0;
+    $while (i < n) { $if (d[i * n + i] > 0) { d[i * n + i] <- 0; } i += 1; }
+    k <- 0;
+    $while (k < n) {
+        i <- 0;
+        $while (i < n) {
+            $if (d[i * n + k] != INF_I) {
+                j <- 0;
+                $while (j < n) {
+                    $if (d[k * n + j] != INF_I) {
+                        nd <- d[i * n + k] + d[k * n + j];
+                        $if (nd < d[i * n + j]) { d[i * n + j] <- nd; }
+                    }
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+        k += 1;
+    }
+    i <- 0;
+    $while (i < n) { $if (d[i * n + i] < 0) { $ret ALGO_E_NEGATIVE_CYCLE; } i += 1; }
+    $ret ALGO_OK;
+}
+
+$fn:"algo_toposort"(&[uint64] offs, &[uint64] tgt, &[uint64] indeg, &[uint64] order) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 head <- 0;
+    $var: uint64 tail <- 0;
+    $var: uint64 t <- 0;
+    $if (offs.len == 0) { $ret ALGO_E_EMPTY_INPUT; }
+    n <- offs.len - 1;
+    $if (indeg.len < n || order.len < n) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    v <- 0;
+    $while (v < n) { indeg[v] <- 0; v += 1; }
+    e <- 0;
+    $while (e < tgt.len) { indeg[tgt[e]] += 1; e += 1; }
+    v <- 0;
+    $while (v < n) { $if (indeg[v] == 0) { order[tail] <- v; tail += 1; } v += 1; }
+    $while (head < tail) {
+        v <- order[head];
+        head += 1;
+        e <- offs[v];
+        $while (e < offs[v + 1]) {
+            t <- tgt[e];
+            indeg[t] -= 1;
+            $if (indeg[t] == 0) { order[tail] <- t; tail += 1; }
+            e += 1;
+        }
+    }
+    $if (tail < n) { $ret ALGO_E_GRAPH_HAS_CYCLE; }
+    $ret ALGO_OK;
+}
+
+# algo_kruskal_u64(from, to, w, n, perm, scratch, parent, rank, chosen, &total, &count): minimum spanning forest of an undirected edge list.
+# perm and scratch hold one word per edge, parent and rank one word per vertex, chosen one word per edge (it receives the indices of the chosen edges in order of weight).
+# A negative weight is ALGO_E_NEGATIVE_EDGE_WEIGHT. total is the summed weight of the chosen edges, count their number (n - components).
+$fn:"algo_kruskal"(&[uint64] from, &[uint64] to, &[int64] w, uint64 n, &[uint64] perm, &[uint64] scratch, &[uint64] parent, &[uint64] rank, &[uint64] chosen, &uint64 total, &uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 sum <- 0;
+    $var: int64 st <- 0;
+    $if (from.len != to.len || from.len != w.len) { $ret ALGO_E_DIMENSION_MISMATCH; }
+    $if (parent.len < n || rank.len < n || chosen.len < from.len) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    i <- 0;
+    $while (i < w.len) {
+        $if (w[i] < 0) { $ret ALGO_E_NEGATIVE_EDGE_WEIGHT; }
+        $if (from[i] >= n || to[i] >= n) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+        i += 1;
+    }
+    st <- algo_argsort_i64(w, perm, scratch, false);
+    $if (st != 0) { $ret st; }
+    algo_dsu_init(parent[0:n], rank[0:n]);
+    i <- 0;
+    $while (i < w.len) {
+        e <- perm[i];
+        $if (algo_dsu_union(parent, rank, from[e], to[e])) {
+            chosen[c] <- e;
+            c += 1;
+            sum += w[e] as uint64;
+        }
+        i += 1;
+    }
+    *total <- sum;
+    *count <- c;
+    $ret ALGO_OK;
+}

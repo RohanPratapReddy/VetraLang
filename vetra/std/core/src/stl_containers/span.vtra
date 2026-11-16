@@ -1,0 +1,119 @@
+$lang: 1;
+# span.vtra : Span and Mdspan of std-stl-containers-library 7.2 and 7.3. The native slice &[T] is the span; these are the checked view operations. Status 0 or STL_E_RANGE (14080).
+#   STL_DYNAMIC_EXTENT = 0xFFFFFFFFFFFFFFFF
+#   stl_span_size_bytes(uint64 len, uint64 elem_size) -> uint64
+#   stl_span_subspan_bounds(uint64 len, uint64 offset, uint64 count, &uint64 lo, &uint64 hi) -> int64     count = STL_DYNAMIC_EXTENT means to the end; offset > len or offset + count > len is STL_E_RANGE
+#   stl_span_first_u64(&[uint64] s, uint64 n) -> &[uint64], stl_span_last_u64(&[uint64] s, uint64 n) -> &[uint64]       n above the length is clamped to it (check with stl_span_subspan_bounds first)
+#   stl_span_subspan_u64(&[uint64] s, uint64 offset, uint64 count) -> &[uint64]                       an invalid range yields the empty slice
+#   Mdspan2 { rows, cols, row_stride, col_stride, base }   a rank 2 view: element (i, j) is at base + i * row_stride + j * col_stride of the data
+#   stl_md_new_right(&Mdspan2 m, uint64 rows, uint64 cols)      LayoutRight, row major;  stl_md_new_left(&Mdspan2 m, uint64 rows, uint64 cols) LayoutLeft, column major
+#   stl_md_new_stride(&Mdspan2 m, uint64 rows, uint64 cols, uint64 row_stride, uint64 col_stride)         LayoutStride
+#   stl_md_extent(&Mdspan2 m, uint64 k) -> uint64, stl_md_stride(&Mdspan2 m, uint64 k) -> uint64            k 0 rows, 1 columns; other k answers 0
+#   stl_md_size(&Mdspan2 m) -> uint64, stl_md_required(&Mdspan2 m) -> uint64                                 element count; the data length the view needs (0 for an empty view)
+#   stl_md_index(&Mdspan2 m, uint64 i, uint64 j, &uint64 at) -> int64                                       STL_E_RANGE outside the extents
+#   stl_md_at_u64(&Mdspan2 m, &[uint64] data, uint64 i, uint64 j, &uint64 out) -> int64, stl_md_set_u64(&Mdspan2 m, &[uint64] data, uint64 i, uint64 j, uint64 v) -> int64     STL_E_RANGE also when data is shorter than stl_md_required
+#   stl_md_submdspan(&Mdspan2 m, uint64 r0, uint64 r1, uint64 c0, uint64 c1, &Mdspan2 out) -> int64         rows r0 .. r1, columns c0 .. c1 (half open); an empty or reversed range is STL_E_RANGE
+$import: $stdlib::collections::errors;
+
+$const: uint64 STL_DYNAMIC_EXTENT <- 0xFFFFFFFFFFFFFFFF;
+
+$fn:"stl_span_size_bytes"(uint64 len, uint64 elem_size) -> uint64 { $ret len * elem_size; }
+
+$fn:"stl_span_subspan_bounds"(uint64 len, uint64 offset, uint64 count, &uint64 lo, &uint64 hi) -> int64 {
+    $var: uint64 n <- count;
+    $if (offset > len) { $ret STL_E_RANGE; }
+    $if (n == 0xFFFFFFFFFFFFFFFF) { n <- len - offset; }
+    $if (n > len - offset) { $ret STL_E_RANGE; }
+    *lo <- offset;
+    *hi <- offset + n;
+    $ret COL_OK;
+}
+
+$fn:"stl_span_first_u64"(&[uint64] s, uint64 n) -> &[uint64] {
+    $if (n > s.len) { $ret s[0:s.len]; }
+    $ret s[0:n];
+}
+
+$fn:"stl_span_last_u64"(&[uint64] s, uint64 n) -> &[uint64] {
+    $if (n > s.len) { $ret s[0:s.len]; }
+    $ret s[s.len - n:s.len];
+}
+
+$fn:"stl_span_subspan_u64"(&[uint64] s, uint64 offset, uint64 count) -> &[uint64] {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $if (stl_span_subspan_bounds(s.len, offset, count, &lo, &hi) != 0) { $ret s[0:0]; }
+    $ret s[lo:hi];
+}
+
+$struct:Mdspan2 {
+    uint64 rows;
+    uint64 cols;
+    uint64 row_stride;
+    uint64 col_stride;
+    uint64 base;
+}
+
+$fn:"stl_md_new_right"(&Mdspan2 m, uint64 rows, uint64 cols) {
+    m.rows <- rows; m.cols <- cols; m.row_stride <- cols; m.col_stride <- 1; m.base <- 0;
+    $ret;
+}
+
+$fn:"stl_md_new_left"(&Mdspan2 m, uint64 rows, uint64 cols) {
+    m.rows <- rows; m.cols <- cols; m.row_stride <- 1; m.col_stride <- rows; m.base <- 0;
+    $ret;
+}
+
+$fn:"stl_md_new_stride"(&Mdspan2 m, uint64 rows, uint64 cols, uint64 row_stride, uint64 col_stride) {
+    m.rows <- rows; m.cols <- cols; m.row_stride <- row_stride; m.col_stride <- col_stride; m.base <- 0;
+    $ret;
+}
+
+$fn:"stl_md_extent"(&Mdspan2 m, uint64 k) -> uint64 {
+    $if (k == 0) { $ret m.rows; }
+    $if (k == 1) { $ret m.cols; }
+    $ret 0;
+}
+
+$fn:"stl_md_stride"(&Mdspan2 m, uint64 k) -> uint64 {
+    $if (k == 0) { $ret m.row_stride; }
+    $if (k == 1) { $ret m.col_stride; }
+    $ret 0;
+}
+
+$fn:"stl_md_size"(&Mdspan2 m) -> uint64 { $ret m.rows * m.cols; }
+
+$fn:"stl_md_required"(&Mdspan2 m) -> uint64 {
+    $if (m.rows == 0 || m.cols == 0) { $ret 0; }
+    $ret m.base + (m.rows - 1) * m.row_stride + (m.cols - 1) * m.col_stride + 1;
+}
+
+$fn:"stl_md_index"(&Mdspan2 m, uint64 i, uint64 j, &uint64 at) -> int64 {
+    $if (i >= m.rows || j >= m.cols) { $ret STL_E_RANGE; }
+    *at <- m.base + i * m.row_stride + j * m.col_stride;
+    $ret COL_OK;
+}
+
+$fn:"stl_md_at_u64"(&Mdspan2 m, &[uint64] data, uint64 i, uint64 j, &uint64 out) -> int64 {
+    $var: uint64 at <- 0;
+    $if (stl_md_index(m, i, j, &at) != 0 || data.len < stl_md_required(m)) { $ret STL_E_RANGE; }
+    *out <- data[at];
+    $ret COL_OK;
+}
+
+$fn:"stl_md_set_u64"(&Mdspan2 m, &[uint64] data, uint64 i, uint64 j, uint64 v) -> int64 {
+    $var: uint64 at <- 0;
+    $if (stl_md_index(m, i, j, &at) != 0 || data.len < stl_md_required(m)) { $ret STL_E_RANGE; }
+    data[at] <- v;
+    $ret COL_OK;
+}
+
+$fn:"stl_md_submdspan"(&Mdspan2 m, uint64 r0, uint64 r1, uint64 c0, uint64 c1, &Mdspan2 out) -> int64 {
+    $if (r0 >= r1 || c0 >= c1 || r1 > m.rows || c1 > m.cols) { $ret STL_E_RANGE; }
+    out.base <- m.base + r0 * m.row_stride + c0 * m.col_stride;
+    out.rows <- r1 - r0;
+    out.cols <- c1 - c0;
+    out.row_stride <- m.row_stride;
+    out.col_stride <- m.col_stride;
+    $ret COL_OK;
+}

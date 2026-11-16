@@ -1,0 +1,134 @@
+$lang: 1;
+# routines_models : known answers for the enumerations, state machines, channels, scheduler structures and pipeline models of $sc::routines.
+$import: $tk::testkit;
+$import: $sc::routines;
+$buf[uint64:8] b0;
+$buf[uint64:8] b1;
+$buf[uint64:8] b2;
+$buf[uint64:8] t1;
+$buf[uint64:8] t2;
+$buf[uint64:8] c0;
+$buf[uint64:8] c1;
+$buf[uint64:8] c2;
+$buf[uint64:8] c3;
+$buf[uint64:8] c4;
+$buf[uint64:32] ins;
+$buf[uint64:8] out;
+$buf[uint64:4] ch;
+$fn:"walk"(uint64 fsm, &[uint64] events) -> uint64 {
+    $var: uint64 s <- 0; $var: uint64 i <- 0;
+    $while (i < events.len) {
+        $if (fsm == 0) { s <- rtn_lc_step(s, events[i]); }
+        $if (fsm == 1) { s <- rtn_pl_step(s, events[i]); }
+        $if (fsm == 2) { s <- rtn_tc_step(s, events[i]); }
+        $if (fsm == 3) { s <- rtn_at_step(s, events[i]); }
+        $if (s == RTN_FSM_NONE) { $ret s; }
+        i += 1;
+    }
+    $ret s;
+}
+$fn:"set_ins"(uint64 i, uint64 op, uint64 dst, uint64 a, uint64 b) { ins[i * 4] <- op; ins[i * 4 + 1] <- dst; ins[i * 4 + 2] <- a; ins[i * 4 + 3] <- b; $ret; }
+$fn:"main"() -> int64 {
+    $var: BoundedChan c; $var: PriorityChan pc; $var: WsDeque d; $var: WsDeque e; $var: StopState sp; $var: TcPolicy pol; $var: LaneQueue q0; $var: LaneQueue q1; $var: LaneQueue q2; $var: Rob rob;
+    $var: uint64 v <- 0; $var: uint64 n <- 0; $var: uint64 slot <- 0; $var: uint64 wg <- 0; $var: uint64 stalls <- 0; $var: bool ok <- true; $var: uint64 i <- 0;
+    tk_init();
+    tk_check("error_names", rtn_error_name(13980) == "ERR_RTN_NON_SEND_CAPTURE" && rtn_error_name(13996) == "ERR_RTN_DEADLOCK_DETECTED" && rtn_error_name(13997) == "" && RTN_E_NOSYS == 0 - 38);
+    tk_check("enum_values", RTN_TIER_HYPERTHREAD == 0 && RTN_TIER_PICOWARPROUTINE == 5 && RTN_HAZ_RAW == 1 && RTN_HAZ_CONTROLBRANCH == 5 && RTN_ADMIT_SHED == 3 && RTN_CHAN_CLOSEDDRAINED == 2 && RTN_CANCEL_SHUTDOWN == 4 && RTN_ATT_BLOCKUSAGE == 6);
+    tk_check("enum_names", rtn_routine_tier_name(2) == "LanguageRoutine" && rtn_execution_model_name(3) == "MIME" && rtn_hazard_kind_name(1) == "RAW" && rtn_tc_priority_tier_name(0) == "P0CriticalNano" && rtn_backpressure_action_name(4) == "ShedIngress" && rtn_routine_state_name(7) == "Panicked" && rtn_chan_state_name(1) == "ClosedDraining" && rtn_schedule_policy_name(3) == "ReplayDeterministic" && rtn_tc_admission_name(1) == "AdmitDegraded" && rtn_pipeline_mode_name(2) == "ParallelSuperscalar" && rtn_steal_topology_name(0) == "SmtSiblingFirst" && rtn_attach_target_kind_name(5) == "StateMachine" && rtn_cancel_reason_name(2) == "DeadlineExceeded" && rtn_routine_tier_name(6) == "");
+    tk_check("enum_helpers", rtn_exec_model_multiple_execution(RTN_EXEC_MISE) && rtn_exec_model_multiple_execution(RTN_EXEC_MIME) && !rtn_exec_model_multiple_execution(RTN_EXEC_SISE) && !rtn_exec_model_multiple_execution(RTN_EXEC_SIME) && rtn_tier_is_stackless(RTN_TIER_MICROROUTINE) && !rtn_tier_is_stackless(RTN_TIER_LANGUAGEROUTINE));
+    # state machines
+    b0[0] <- 0; b0[1] <- 2; b0[2] <- 3; b0[3] <- 4; b0[4] <- 2; b0[5] <- 7;
+    tk_check("lifecycle_path", walk(0, b0[0:6]) == 6 && rtn_lc_state_name(6) == "COMPLETED");
+    b0[0] <- 0; b0[1] <- 1; b0[2] <- 2; b0[3] <- 5; b0[4] <- 6;
+    tk_check("lifecycle_steal_preempt_requeue", walk(0, b0[0:5]) == 1 && rtn_lc_step(0, 7) == RTN_FSM_NONE && rtn_lc_step(6, 0) == RTN_FSM_NONE && rtn_lc_state_name(7) == "");
+    b0[0] <- 0; b0[1] <- 1; b0[2] <- 2; b0[3] <- 3; b0[4] <- 4; b0[5] <- 5; b0[6] <- 6; b0[7] <- 7;
+    tk_check("pipeline_path", walk(1, b0[0:8]) == RTN_FSM_NONE);
+    b0[0] <- 0; b0[1] <- 1; b0[2] <- 2; b0[3] <- 7; b0[4] <- 9; b0[5] <- 10;
+    tk_check("pipeline_clean_commit", walk(1, b0[0:6]) == 8 && rtn_pl_state_name(8) == "COMMIT_ROB");
+    b0[0] <- 0; b0[1] <- 1; b0[2] <- 2; b0[3] <- 3; b0[4] <- 5; b0[5] <- 9;
+    tk_check("pipeline_stall_then_writeback", walk(1, b0[0:6]) == 7);
+    b0[0] <- 0; b0[1] <- 1; b0[2] <- 2; b0[3] <- 4; b0[4] <- 6; b0[5] <- 8;
+    tk_check("pipeline_bypass_then_flush", walk(1, b0[0:6]) == 9 && rtn_pl_state_name(9) == "FLUSHED" && rtn_fsm_is_terminal(1, 9));
+    tk_check("tc_table", rtn_tc_step(0, 0) == 1 && rtn_tc_step(1, 1) == 2 && rtn_tc_step(2, 2) == 3 && rtn_tc_step(3, 3) == 4 && rtn_tc_step(4, 4) == 0 && rtn_tc_step(0, 5) == 5 && rtn_tc_step(5, 0) == RTN_FSM_NONE && rtn_tc_state_name(3) == "AUTOSCALE_EXPAND");
+    tk_check("tc_metrics", rtn_tc_step_metrics(0, 26, 10, 0, 80, 20, false, false) == 1 && rtn_tc_step_metrics(0, 25, 10, 0, 80, 20, false, false) == 0 && rtn_tc_step_metrics(0, 99, 99, 99, 80, 20, true, true) == 5 && rtn_tc_step_metrics(1, 0, 79, 0, 80, 20, false, false) == 1 && rtn_tc_step_metrics(1, 0, 80, 0, 80, 20, false, false) == 2 && rtn_tc_step_metrics(2, 0, 90, 5, 80, 20, false, false) == 2 && rtn_tc_step_metrics(2, 0, 90, 6, 80, 20, false, false) == 3 && rtn_tc_step_metrics(3, 0, 21, 0, 80, 20, false, false) == 3 && rtn_tc_step_metrics(3, 0, 20, 0, 80, 20, false, false) == 4 && rtn_tc_step_metrics(4, 0, 0, 0, 80, 20, false, false) == 4 && rtn_tc_step_metrics(4, 0, 0, 0, 80, 20, true, false) == 0 && rtn_tc_step_metrics(5, 99, 99, 99, 80, 20, true, true) == 5);
+    b0[0] <- 0; b0[1] <- 1; b0[2] <- 2; b0[3] <- 3; b0[4] <- 4;
+    tk_check("attach_path", walk(3, b0[0:5]) == 5 && rtn_at_state_name(5) == "DETACHED" && rtn_at_step(1, 3) == RTN_FSM_NONE && rtn_at_state_name(2) == "TYPECHECKING");
+    tk_check("terminal_states", rtn_fsm_is_terminal(0, 6) && !rtn_fsm_is_terminal(0, 3) && rtn_fsm_is_terminal(2, 5) && rtn_fsm_is_terminal(3, 5) && !rtn_fsm_is_terminal(3, 4) && !rtn_fsm_is_terminal(9, 0));
+    # channels
+    rtn_chan_init(&c, ch[0:3]);
+    tk_check("chan_fifo_and_full", rtn_chan_try_send(&c, 1) == 0 && rtn_chan_try_send(&c, 2) == 0 && rtn_chan_try_send(&c, 3) == 0 && rtn_chan_try_send(&c, 4) == 13989 && rtn_chan_len(&c) == 3 && rtn_chan_capacity(&c) == 3 && rtn_chan_try_recv(&c, &v) == 0 && v == 1 && rtn_chan_try_send(&c, 5) == 0 && rtn_chan_try_recv(&c, &v) == 0 && v == 2 && rtn_chan_try_recv(&c, &v) == 0 && v == 3 && rtn_chan_try_recv(&c, &v) == 0 && v == 5 && rtn_chan_try_recv(&c, &v) == 13990);
+    rtn_chan_try_send(&c, 8); rtn_chan_try_send(&c, 9);
+    tk_check("chan_state_open", rtn_chan_state(&c) == RTN_CHAN_OPEN);
+    rtn_chan_close(&c); rtn_chan_close(&c);
+    tk_check("chan_close_drains_then_reports", rtn_chan_state(&c) == RTN_CHAN_CLOSEDDRAINING && rtn_chan_try_send(&c, 1) == 13981 && rtn_chan_try_recv(&c, &v) == 0 && v == 8 && rtn_chan_try_recv(&c, &v) == 0 && v == 9 && rtn_chan_state(&c) == RTN_CHAN_CLOSEDDRAINED && rtn_chan_try_recv(&c, &v) == 13982);
+    rtn_chan_init(&c, ch[0:0]);
+    tk_check("chan_rendezvous", rtn_chan_try_send(&c, 1) == 13989 && rtn_chan_try_recv(&c, &v) == 13990 && rtn_chan_capacity(&c) == 0);
+    rtn_pchan_init(&pc, b0[0:4], b1[0:4], b2[0:4]);
+    rtn_pchan_send(&pc, 2, 20); rtn_pchan_send(&pc, 1, 10); rtn_pchan_send(&pc, 2, 21); rtn_pchan_send(&pc, 0, 1);
+    tk_check("pchan_priority_order", rtn_pchan_send(&pc, 3, 0) == 13997 && rtn_pchan_recv(&pc, &v) == 0 && v == 1 && rtn_pchan_recv(&pc, &v) == 0 && v == 10 && rtn_pchan_recv(&pc, &v) == 0 && v == 20 && rtn_pchan_recv(&pc, &v) == 0 && v == 21 && rtn_pchan_recv(&pc, &v) == 13990);
+    # deque
+    rtn_ws_init(&d, b0[0:4]); rtn_ws_init(&e, b1[0:8]);
+    rtn_ws_push_bottom(&d, 1); rtn_ws_push_bottom(&d, 2); rtn_ws_push_bottom(&d, 3); rtn_ws_push_bottom(&d, 4);
+    tk_check("ws_full_and_orders", rtn_ws_push_bottom(&d, 5) == 13989 && rtn_ws_len(&d) == 4 && rtn_ws_pop_bottom(&d, &v) && v == 4 && rtn_ws_steal_top(&d, &v) && v == 1 && rtn_ws_len(&d) == 2);
+    rtn_ws_push_bottom(&d, 5); rtn_ws_push_bottom(&d, 6);
+    tk_check("ws_wraps", rtn_ws_len(&d) == 4 && rtn_ws_steal_top(&d, &v) && v == 2 && rtn_ws_steal_top(&d, &v) && v == 3 && rtn_ws_pop_bottom(&d, &v) && v == 6 && rtn_ws_pop_bottom(&d, &v) && v == 5 && !rtn_ws_pop_bottom(&d, &v) && !rtn_ws_steal_top(&d, &v));
+    rtn_ws_init(&d, b0[0:8]);
+    i <- 1; $while (i <= 5) { rtn_ws_push_bottom(&d, i); i += 1; }
+    tk_check("ws_steal_half", rtn_ws_steal_half(&d, &e) == 2 && rtn_ws_len(&d) == 3 && rtn_ws_len(&e) == 2 && rtn_ws_steal_top(&e, &v) && v == 1 && rtn_ws_pop_bottom(&d, &v) && v == 5);
+    rtn_ws_init(&d, b0[0:8]); rtn_ws_init(&e, b1[0:8]); rtn_ws_push_bottom(&d, 9);
+    tk_check("ws_steal_half_single_and_empty", rtn_ws_steal_half(&d, &e) == 1 && rtn_ws_len(&d) == 0 && rtn_ws_steal_half(&d, &e) == 0 && rtn_ws_len(&e) == 1);
+    # wait group, stop token, scope
+    rtn_wg_add(&wg, 2);
+    tk_check("waitgroup", !rtn_wg_is_zero(&wg) && rtn_wg_done(&wg) == 0 && rtn_wg_done(&wg) == 0 && rtn_wg_is_zero(&wg) && rtn_wg_done(&wg) == 13994);
+    sp.requested <- 0;
+    tk_check("stop_first_wins", !rtn_stop_requested(&sp) && rtn_stop_request(&sp, RTN_CANCEL_REQUESTED) && !rtn_stop_request(&sp, RTN_CANCEL_SHUTDOWN) && sp.reason == RTN_CANCEL_REQUESTED && rtn_stop_requested(&sp));
+    c0[0] <- 0; c0[1] <- 1; c0[2] <- 0; c1[0] <- 0; c1[1] <- RTN_CANCEL_SIBLINGPANICKED; c1[2] <- 0;
+    rtn_scope_propagate(&sp, c0[0:3], c1[0:3]);
+    tk_check("scope_propagates_to_unstopped_children", c0[0] == 1 && c1[0] == RTN_CANCEL_PARENTCANCELLED && c0[1] == 1 && c1[1] == RTN_CANCEL_SIBLINGPANICKED && c0[2] == 1 && c1[2] == RTN_CANCEL_PARENTCANCELLED);
+    sp.requested <- 0; c0[0] <- 0; c1[0] <- 0;
+    rtn_scope_propagate(&sp, c0[0:1], c1[0:1]);
+    tk_check("scope_quiet_without_parent_stop", c0[0] == 0);
+    # traffic controller
+    tk_check("tc_policy", rtn_tc_policy(&pol, 20, 80) == 0 && rtn_tc_policy(&pol, 80, 80) == 13984 && rtn_tc_policy(&pol, 90, 80) == 13984 && rtn_tc_policy(&pol, 20, 101) == 13984 && rtn_tc_policy(&pol, 20, 80) == 0);
+    tk_check("tc_admission", rtn_tc_admit(&pol, 10, true) == RTN_ADMIT_ADMIT && rtn_tc_admit(&pol, 20, true) == RTN_ADMIT_ADMITDEGRADED && rtn_tc_admit(&pol, 20, false) == RTN_ADMIT_ADMIT && rtn_tc_admit(&pol, 79, true) == RTN_ADMIT_ADMITDEGRADED && rtn_tc_admit(&pol, 80, true) == RTN_ADMIT_DEFER && rtn_tc_admit(&pol, 99, false) == RTN_ADMIT_DEFER && rtn_tc_admit(&pol, 100, true) == RTN_ADMIT_SHED);
+    # scheduler lanes with aging
+    rtn_lane_init(&q0, c0[0:4], c1[0:4]); rtn_lane_init(&q1, c2[0:4], c3[0:4]); rtn_lane_init(&q2, b2[0:4], t2[0:4]);
+    rtn_lane_push(&q2, 200, 0); rtn_lane_push(&q2, 201, 500); rtn_lane_push(&q1, 100, 900);
+    tk_check("sched_priority_without_aging", rtn_sched_pick(&q0, &q1, &q2, 1000, 250, &v) == 1 && v == 100 && rtn_sched_pick(&q0, &q1, &q2, 1000, 250, &v) == 2 && v == 200 && rtn_sched_pick(&q0, &q1, &q2, 1000, 250, &v) == 2 && v == 201 && rtn_sched_pick(&q0, &q1, &q2, 1000, 250, &v) == 0 - 1);
+    rtn_lane_push(&q2, 300, 0); rtn_lane_push(&q0, 5, 2000);
+    tk_check("sched_aging_promotes_then_p0_wins", rtn_sched_pick(&q0, &q1, &q2, 2000, 250, &v) == 0 && v == 5 && rtn_lane_len(&q1) == 1 && rtn_lane_len(&q2) == 0 && rtn_sched_pick(&q0, &q1, &q2, 2000, 250, &v) == 1 && v == 300);
+    rtn_lane_push(&q2, 400, 1000);
+    tk_check("sched_no_promotion_within_four_quanta", rtn_sched_pick(&q0, &q1, &q2, 2000, 250, &v) == 2 && v == 400 && rtn_lane_len(&q1) == 0);
+    rtn_lane_push(&q2, 500, 1000);
+    tk_check("sched_promotion_boundary", rtn_sched_pick(&q0, &q1, &q2, 2001, 250, &v) == 1 && v == 500);
+    tk_check("global_queue_tick", !rtn_sched_global_due(0) && !rtn_sched_global_due(60) && rtn_sched_global_due(61) && rtn_sched_global_due(122) && !rtn_sched_global_due(62));
+    tk_check("steal_order", rtn_steal_class(RTN_STEAL_SMTSIBLINGFIRST, 0) == 0 && rtn_steal_class(RTN_STEAL_SMTSIBLINGFIRST, 3) == 3 && rtn_steal_class(RTN_STEAL_SMTSIBLINGFIRST, 4) == 0xFFFFFFFFFFFFFFFF && rtn_steal_class(RTN_STEAL_NUMAAWARE, 1) == 0xFFFFFFFFFFFFFFFF);
+    # hazards and the in order pipeline
+    set_ins(0, RTN_OP_ALU, 1, 2, 3); set_ins(1, RTN_OP_ALU, 4, 1, 5); set_ins(2, RTN_OP_ALU, 1, 6, 7); set_ins(3, RTN_OP_ALU, 8, 4, 0); set_ins(4, RTN_OP_ALU, 9, 0, 0);
+    tk_check("hazard_kinds", rtn_hazard_between(ins[0:20], 0, 1) == RTN_HAZ_RAW && rtn_hazard_between(ins[0:20], 0, 2) == RTN_HAZ_WAW && rtn_hazard_between(ins[0:20], 1, 2) == RTN_HAZ_WAR && rtn_hazard_between(ins[0:20], 0, 4) == RTN_HAZ_NONE && rtn_hazard_between(ins[0:20], 1, 3) == RTN_HAZ_RAW);
+    tk_check("pipe_independent", rtn_pipe_cycles(ins[16:20], true, 0, &stalls) == 5 && stalls == 0);
+    set_ins(0, RTN_OP_ALU, 1, 2, 3); set_ins(1, RTN_OP_ALU, 4, 1, 5);
+    tk_check("pipe_raw_forwarding_free", rtn_pipe_cycles(ins[0:8], true, 0, &stalls) == 6 && stalls == 0);
+    tk_check("pipe_raw_without_forwarding", rtn_pipe_cycles(ins[0:8], false, 0, &stalls) == 8 && stalls == 2);
+    set_ins(0, RTN_OP_LOAD, 1, 2, 0); set_ins(1, RTN_OP_ALU, 4, 1, 5); set_ins(2, RTN_OP_ALU, 6, 7, 8);
+    tk_check("pipe_load_use", rtn_pipe_cycles(ins[0:12], true, 0, &stalls) == 8 && stalls == 1);
+    set_ins(0, RTN_OP_ALU, 1, 2, 3); set_ins(1, RTN_OP_ALU, 5, 6, 7); set_ins(2, RTN_OP_ALU, 9, 1, 8);
+    tk_check("pipe_distance_two", rtn_pipe_cycles(ins[0:12], false, 0, &stalls) == 8 && stalls == 1 && rtn_pipe_cycles(ins[0:12], true, 0, &stalls) == 7 && stalls == 0);
+    set_ins(0, RTN_OP_ALU, 1, 2, 3); set_ins(1, RTN_OP_BRANCH, 0, 1, 0); set_ins(2, RTN_OP_ALU, 4, 5, 6);
+    tk_check("pipe_branch_flush", rtn_pipe_cycles(ins[0:12], true, 3, &stalls) == 10 && stalls == 3 && rtn_pipe_cycles(ins[0:0], true, 3, &stalls) == 0 && stalls == 0);
+    # reorder buffer
+    tk_check("rob_init", rtn_rob_init(&rob, c0[0:0], c1[0:4], 2) == 13997 && rtn_rob_init(&rob, c0[0:4], c1[0:4], 0) == 13997 && rtn_rob_init(&rob, c0[0:4], c1[0:4], 2) == 0);
+    tk_check("rob_allocate_full", rtn_rob_allocate(&rob, &slot) && slot == 0 && rtn_rob_allocate(&rob, &slot) && slot == 1 && rtn_rob_allocate(&rob, &slot) && slot == 2 && rtn_rob_allocate(&rob, &slot) && slot == 3 && !rtn_rob_allocate(&rob, &slot) && rtn_rob_len(&rob) == 4);
+    rtn_rob_complete(&rob, 1, 11); rtn_rob_complete(&rob, 2, 12);
+    tk_check("rob_in_order_retire_stops_at_pending", rtn_rob_retire(&rob, out[0:8], &n) == 0 && n == 0 && rtn_rob_len(&rob) == 4);
+    rtn_rob_complete(&rob, 0, 10);
+    tk_check("rob_commit_width", rtn_rob_retire(&rob, out[0:8], &n) == 0 && n == 2 && out[0] == 10 && out[1] == 11 && rtn_rob_retire(&rob, out[0:8], &n) == 0 && n == 1 && out[0] == 12 && rtn_rob_len(&rob) == 1);
+    tk_check("rob_slot_reuse_wraps", rtn_rob_allocate(&rob, &slot) && slot == 0 && rtn_rob_complete(&rob, 0, 7) == 0 && rtn_rob_complete(&rob, 0, 8) == 13997 && rtn_rob_complete(&rob, 9, 1) == 13997);
+    rtn_rob_complete(&rob, 3, 13);
+    tk_check("rob_wrap_order", rtn_rob_retire(&rob, out[0:8], &n) == 0 && n == 2 && out[0] == 13 && out[1] == 7 && rtn_rob_len(&rob) == 0);
+    rtn_rob_allocate(&rob, &slot); rtn_rob_allocate(&rob, &slot); rtn_rob_mark_exception(&rob, 1); rtn_rob_complete(&rob, 0, 5);
+    tk_check("rob_exception_squashes", rtn_rob_mark_exception(&rob, 1) == 13997 && rtn_rob_retire(&rob, out[0:8], &n) == 13985 && rtn_rob_len(&rob) == 0 && rtn_rob_allocate(&rob, &slot) && slot == 0);
+    rtn_rob_flush(&rob);
+    tk_check("rob_flush", rtn_rob_len(&rob) == 0);
+    $ret tk_finish();
+}
