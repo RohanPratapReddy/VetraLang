@@ -1,0 +1,171 @@
+$lang: 6;
+# canvas.vtra : 2D canvas math without a device: affine matrices, polygon fill and line stroke coverage, cubic flattening, flex layout, hit testing (doc sections 4 and 6).
+#   Affine matrix m has 6 entries (a, b, c, d, e, f): x' = a x + c y + e, y' = b x + d y + f.
+#   disp_mat2d_identity(m)   disp_mat2d_mul(a, b, out)   (apply b first, then a)   disp_mat2d_apply(m, x, y, out)   disp_mat2d_invert(m, out) -> int64
+#   disp_mat2d_translate(tx, ty, out)   disp_mat2d_scale(sx, sy, out)   disp_mat2d_rotate(angle, out)
+#   disp_canvas_fill_polygon(w, h, pts, npts, evenodd, buf, value) -> int64       pixel centers inside; pts is x, y pairs
+#   disp_canvas_stroke_line(w, h, x0, y0, x1, y1, width, buf, value) -> int64      butt caps; pixels within half width of the segment
+#   disp_path_flatten_cubic(p, segments, out) -> int64                              p holds 8 entries; segments + 1 points
+#   disp_layout_solve(n, basis, grow, shrink, total, out) -> int64                  one axis flex layout; 0 or ERR_DISP_INVALID_STATE
+#   disp_hit_test(rects, n, px, py) -> int64                                        topmost (last) rectangle x0, y0, x1, y1 containing the point, or -1
+$import: ./errors;
+
+$fn:"disp_sin"(float64 x0) -> float64 {
+    $var: float64 pi <- 3.141592653589793;
+    $var: float64 x <- x0;
+    $var: float64 t <- 0.0;
+    $var: float64 s <- 0.0;
+    $var: float64 x2 <- 0.0;
+    $var: int64 i <- 1;
+    $while (x > pi) { x <- x - 2.0 * pi; }
+    $while (x < 0.0 - pi) { x <- x + 2.0 * pi; }
+    t <- x; s <- x; x2 <- x * x;
+    $while (i < 14) { t <- 0.0 - t * x2 / (((2 * i) * (2 * i + 1)) as float64); s <- s + t; i += 1; }
+    $ret s;
+}
+
+$fn:"disp_mat2d_identity"(&[float64] m) { m[0] <- 1.0; m[1] <- 0.0; m[2] <- 0.0; m[3] <- 1.0; m[4] <- 0.0; m[5] <- 0.0; $ret; }
+
+$fn:"disp_mat2d_mul"(&[float64] a, &[float64] b, &[float64] out) {
+    $var: float64 m0 <- a[0] * b[0] + a[2] * b[1];
+    $var: float64 m1 <- a[1] * b[0] + a[3] * b[1];
+    $var: float64 m2 <- a[0] * b[2] + a[2] * b[3];
+    $var: float64 m3 <- a[1] * b[2] + a[3] * b[3];
+    $var: float64 m4 <- a[0] * b[4] + a[2] * b[5] + a[4];
+    $var: float64 m5 <- a[1] * b[4] + a[3] * b[5] + a[5];
+    out[0] <- m0; out[1] <- m1; out[2] <- m2; out[3] <- m3; out[4] <- m4; out[5] <- m5;
+    $ret;
+}
+
+$fn:"disp_mat2d_apply"(&[float64] m, float64 x, float64 y, &[float64] out) {
+    $var: float64 nx <- m[0] * x + m[2] * y + m[4];
+    $var: float64 ny <- m[1] * x + m[3] * y + m[5];
+    out[0] <- nx; out[1] <- ny;
+    $ret;
+}
+
+$fn:"disp_mat2d_invert"(&[float64] m, &[float64] out) -> int64 {
+    $var: float64 det <- m[0] * m[3] - m[1] * m[2];
+    $var: float64 a <- 0.0; $var: float64 b <- 0.0; $var: float64 c <- 0.0; $var: float64 d <- 0.0;
+    $if (fabs(det) < 0.000000000001) { $ret ERR_DISP_INVALID_STATE; }
+    a <- m[3] / det; b <- 0.0 - m[1] / det; c <- 0.0 - m[2] / det; d <- m[0] / det;
+    out[4] <- 0.0 - (a * m[4] + c * m[5]); out[5] <- 0.0 - (b * m[4] + d * m[5]);
+    out[0] <- a; out[1] <- b; out[2] <- c; out[3] <- d;
+    $ret 0;
+}
+
+$fn:"disp_mat2d_translate"(float64 tx, float64 ty, &[float64] out) { disp_mat2d_identity(out); out[4] <- tx; out[5] <- ty; $ret; }
+$fn:"disp_mat2d_scale"(float64 sx, float64 sy, &[float64] out) { disp_mat2d_identity(out); out[0] <- sx; out[3] <- sy; $ret; }
+$fn:"disp_mat2d_rotate"(float64 angle, &[float64] out) {
+    $var: float64 s <- disp_sin(angle);
+    $var: float64 c <- disp_sin(angle + 1.570796326794897);
+    out[0] <- c; out[1] <- s; out[2] <- 0.0 - s; out[3] <- c; out[4] <- 0.0; out[5] <- 0.0;
+    $ret;
+}
+
+# winding number of the polygon around (px, py) by upward and downward crossings of the ray to +x
+$fn:"disp_winding"(&[float64] pts, int64 npts, float64 px, float64 py) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 wn <- 0;
+    $var: float64 x0 <- 0.0; $var: float64 y0 <- 0.0; $var: float64 x1 <- 0.0; $var: float64 y1 <- 0.0;
+    $var: float64 cross <- 0.0;
+    $while (i < npts) {
+        j <- (i + 1) % npts;
+        x0 <- pts[(i * 2) as uint64]; y0 <- pts[(i * 2 + 1) as uint64]; x1 <- pts[(j * 2) as uint64]; y1 <- pts[(j * 2 + 1) as uint64];
+        cross <- (x1 - x0) * (py - y0) - (px - x0) * (y1 - y0);
+        $if (y0 <= py) { $if (y1 > py && cross > 0.0) { wn += 1; } }
+        $else { $if (y1 <= py && cross < 0.0) { wn -= 1; } }
+        i += 1;
+    }
+    $ret wn;
+}
+
+$fn:"disp_canvas_fill_polygon"(int64 w, int64 h, &[float64] pts, int64 npts, bool evenodd, &[uint8] buf, uint8 value) -> int64 {
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 wn <- 0;
+    $if (w < 1 || h < 1 || (buf.len as int64) < w * h) { $ret ERR_DISP_CANVAS_NO_TARGET; }
+    $if (npts < 3 || (pts.len as int64) < npts * 2) { $ret ERR_DISP_PATH_INVALID; }
+    $while (y < h) {
+        x <- 0;
+        $while (x < w) {
+            wn <- disp_winding(pts, npts, (x as float64) + 0.5, (y as float64) + 0.5);
+            $if ((evenodd && wn % 2 != 0) || (!evenodd && wn != 0)) { buf[(y * w + x) as uint64] <- value; cnt += 1; }
+            x += 1;
+        }
+        y += 1;
+    }
+    $ret cnt;
+}
+
+$fn:"disp_canvas_stroke_line"(int64 w, int64 h, float64 x0, float64 y0, float64 x1, float64 y1, float64 width, &[uint8] buf, uint8 value) -> int64 {
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $var: int64 cnt <- 0;
+    $var: float64 dx <- x1 - x0;
+    $var: float64 dy <- y1 - y0;
+    $var: float64 len2 <- dx * dx + dy * dy;
+    $var: float64 px <- 0.0; $var: float64 py <- 0.0;
+    $var: float64 t <- 0.0;
+    $var: float64 qx <- 0.0; $var: float64 qy <- 0.0;
+    $if (w < 1 || h < 1 || (buf.len as int64) < w * h) { $ret ERR_DISP_CANVAS_NO_TARGET; }
+    $if (width <= 0.0 || len2 == 0.0) { $ret ERR_DISP_PATH_INVALID; }
+    $while (y < h) {
+        x <- 0;
+        $while (x < w) {
+            px <- (x as float64) + 0.5; py <- (y as float64) + 0.5;
+            t <- ((px - x0) * dx + (py - y0) * dy) / len2;
+            qx <- px - (x0 + t * dx); qy <- py - (y0 + t * dy);
+            $if (t >= 0.0 && t <= 1.0 && qx * qx + qy * qy <= width * width * 0.25) { buf[(y * w + x) as uint64] <- value; cnt += 1; }
+            x += 1;
+        }
+        y += 1;
+    }
+    $ret cnt;
+}
+
+$fn:"disp_path_flatten_cubic"(&[float64] p, int64 segments, &[float64] out) -> int64 {
+    $var: int64 i <- 0;
+    $var: float64 t <- 0.0;
+    $var: float64 u <- 0.0;
+    $if (segments < 1 || (out.len as int64) < (segments + 1) * 2 || p.len < 8) { $ret ERR_DISP_PATH_INVALID; }
+    $while (i <= segments) {
+        t <- (i as float64) / (segments as float64); u <- 1.0 - t;
+        out[(i * 2) as uint64] <- u * u * u * p[0] + 3.0 * u * u * t * p[2] + 3.0 * u * t * t * p[4] + t * t * t * p[6];
+        out[(i * 2 + 1) as uint64] <- u * u * u * p[1] + 3.0 * u * u * t * p[3] + 3.0 * u * t * t * p[5] + t * t * t * p[7];
+        i += 1;
+    }
+    $ret segments + 1;
+}
+
+# free space grows items by grow weight; a deficit shrinks them by shrink weight times basis; sizes never go below zero
+$fn:"disp_layout_solve"(int64 n, &[float64] basis, &[float64] grow, &[float64] shrink, float64 total, &[float64] out) -> int64 {
+    $var: int64 i <- 0;
+    $var: float64 sum <- 0.0;
+    $var: float64 gw <- 0.0;
+    $var: float64 sw <- 0.0;
+    $var: float64 free <- 0.0;
+    $if (n < 0 || (basis.len as int64) < n || (grow.len as int64) < n || (shrink.len as int64) < n || (out.len as int64) < n || total < 0.0) { $ret ERR_DISP_INVALID_STATE; }
+    $while (i < n) { sum <- sum + basis[i as uint64]; gw <- gw + grow[i as uint64]; sw <- sw + shrink[i as uint64] * basis[i as uint64]; i += 1; }
+    free <- total - sum;
+    i <- 0;
+    $while (i < n) {
+        out[i as uint64] <- basis[i as uint64];
+        $if (free > 0.0 && gw > 0.0) { out[i as uint64] <- basis[i as uint64] + free * grow[i as uint64] / gw; }
+        $if (free < 0.0 && sw > 0.0) { out[i as uint64] <- basis[i as uint64] + free * shrink[i as uint64] * basis[i as uint64] / sw; }
+        $if (out[i as uint64] < 0.0) { out[i as uint64] <- 0.0; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"disp_hit_test"(&[float64] rects, int64 n, float64 px, float64 py) -> int64 {
+    $var: int64 i <- n - 1;
+    $while (i >= 0) {
+        $if (px >= rects[(i * 4) as uint64] && px < rects[(i * 4 + 2) as uint64] && py >= rects[(i * 4 + 1) as uint64] && py < rects[(i * 4 + 3) as uint64]) { $ret i; }
+        i -= 1;
+    }
+    $ret 0 - 1;
+}

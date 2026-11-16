@@ -1,0 +1,103 @@
+$lang: 6;
+# coll.vtra : in process collectives. The buffers of all ranks are laid out one after another: rank r owns bufs[r * n .. (r + 1) * n].
+#   dist_all_reduce(&[float64] bufs, world, n, op) -> int64      ring reduce scatter then all gather; op 0 sum, 1 max, 2 mean; every rank ends with the same values
+#   dist_broadcast(bufs, world, n, root) -> int64, dist_reduce(bufs, world, n, root) -> int64 (sum into root)
+#   dist_all_gather(&[float64] shards, world, &[float64] out) -> int64    shards hold one value block per rank, out holds world blocks on every rank
+#   dist_ddp_average(&[float64] grads, world, n) -> int64         gradient averaging of data parallel training
+$import: ./core;
+
+$fn:"dist_coll_check"(&[float64] bufs, uint64 world, uint64 n) -> int64 {
+    $if (world == 0 || bufs.len < world * n) { $ret ERR_DIST_INVALID_SPLIT; }
+    $ret 0;
+}
+
+$fn:"dist_all_reduce"(&[float64] bufs, uint64 world, uint64 n, uint64 op) -> int64 {
+    $var: uint64 step <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 peer <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 0;
+    $if (dist_coll_check(bufs, world, n) != 0 || op > 2) { $ret ERR_DIST_INVALID_SPLIT; }
+    $while (step + 1 < world) {
+        r <- 0;
+        $while (r < world) {
+            c <- dist_ring_chunk(r, world, step);
+            dist_chunk_bounds(n, world, c, &s, &e);
+            peer <- dist_ring_send_peer(r, world);
+            k <- s;
+            $while (k < e) {
+                $if (op == 1) { $if (bufs[r * n + k] > bufs[peer * n + k]) { bufs[peer * n + k] <- bufs[r * n + k]; } }
+                $else { bufs[peer * n + k] <- bufs[peer * n + k] + bufs[r * n + k]; }
+                k += 1;
+            }
+            r += 1;
+        }
+        step += 1;
+    }
+    step <- 0;
+    $while (step + 1 < world) {
+        r <- 0;
+        $while (r < world) {
+            c <- (r + 1 + world - (step % world)) % world;
+            dist_chunk_bounds(n, world, c, &s, &e);
+            peer <- dist_ring_send_peer(r, world);
+            k <- s;
+            $while (k < e) { bufs[peer * n + k] <- bufs[r * n + k]; k += 1; }
+            r += 1;
+        }
+        step += 1;
+    }
+    $if (op == 2) {
+        i <- 0;
+        $while (i < world * n) { bufs[i] <- bufs[i] / (world as float64); i += 1; }
+    }
+    $ret 0;
+}
+
+$fn:"dist_broadcast"(&[float64] bufs, uint64 world, uint64 n, uint64 root) -> int64 {
+    $var: uint64 r <- 0;
+    $var: uint64 k <- 0;
+    $if (dist_coll_check(bufs, world, n) != 0 || root >= world) { $ret ERR_DIST_INVALID_RANK; }
+    $while (r < world) {
+        k <- 0;
+        $while (k < n) { bufs[r * n + k] <- bufs[root * n + k]; k += 1; }
+        r += 1;
+    }
+    $ret 0;
+}
+
+$fn:"dist_reduce"(&[float64] bufs, uint64 world, uint64 n, uint64 root) -> int64 {
+    $var: uint64 r <- 0;
+    $var: uint64 k <- 0;
+    $var: float64 s <- 0.0;
+    $if (dist_coll_check(bufs, world, n) != 0 || root >= world) { $ret ERR_DIST_INVALID_RANK; }
+    $while (k < n) {
+        s <- 0.0; r <- 0;
+        $while (r < world) { s <- s + bufs[r * n + k]; r += 1; }
+        bufs[root * n + k] <- s;
+        k += 1;
+    }
+    $ret 0;
+}
+
+$fn:"dist_all_gather"(&[float64] shards, uint64 world, uint64 blk, &[float64] out) -> int64 {
+    $var: uint64 r <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 k <- 0;
+    $if (world == 0 || shards.len < world * blk || out.len < world * world * blk) { $ret ERR_DIST_INVALID_SPLIT; }
+    $while (r < world) {
+        q <- 0;
+        $while (q < world) {
+            k <- 0;
+            $while (k < blk) { out[r * world * blk + q * blk + k] <- shards[q * blk + k]; k += 1; }
+            q += 1;
+        }
+        r += 1;
+    }
+    $ret 0;
+}
+
+$fn:"dist_ddp_average"(&[float64] grads, uint64 world, uint64 n) -> int64 { $ret dist_all_reduce(grads, world, n, 2); }

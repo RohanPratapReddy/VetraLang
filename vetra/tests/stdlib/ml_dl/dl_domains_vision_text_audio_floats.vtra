@@ -1,0 +1,26 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::dl_domains_vision_text_audio;
+$buf[float64:16] img;
+$buf[float64:16] big;
+$buf[float64:4] rs;
+$buf[float64:3] hv;
+$buf[float64:64] sig;
+$buf[float64:96] spec;
+$buf[float64:30] mel;
+$buf[float64:5] rsm;
+$fn:"pf"(float64 x) { tk_i64((x * 1000000.0) as int64); tk_str(" "); $ret; }
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0;
+    tk_init();
+    $while (i < 16) { img[i] <- (i as float64) * 0.5; i += 1; }
+    tk_i64(vis_resize_bilinear(img[0:16], 4, 4, big[0:16], 2, 2)); tk_str(" "); pf(big[0]); pf(big[1]); pf(big[2]); pf(big[3]); tk_nl();
+    tk_i64(vis_resize_nearest(img[0:16], 4, 4, big[0:16], 2, 2)); tk_str(" "); pf(big[0]); pf(big[3]); tk_nl();
+    tk_i64(vis_roi_align(img[0:16], 4, 4, 0.0, 0.0, 4.0, 4.0, 2, 2, rs[0:4], 2)); tk_str(" "); pf(rs[0]); pf(rs[1]); pf(rs[2]); pf(rs[3]); tk_nl();
+    vis_rgb_to_hsv(0.2, 0.6, 0.4, hv[0:3]); pf(hv[0]); pf(hv[1]); pf(hv[2]); vis_hsv_to_rgb(hv[0], hv[1], hv[2], hv[0:3]); pf(hv[0]); pf(hv[1]); pf(hv[2]); pf(vis_gray(1.0, 0.5, 0.0)); tk_nl();
+    i <- 0; $while (i < 64) { sig[i] <- aud_hann(64, i) * 0.0 + (i as float64) * 0.1; i += 1; }
+    tk_u64(aud_stft_power(sig[0:64], 32, 16, spec[0:96])); tk_str(" "); pf(spec[0] / 100.0); pf(spec[1] / 100.0); pf(spec[17] / 100.0); tk_nl();
+    pf(aud_hz_to_mel(1000.0)); pf(aud_mel_to_hz(1000.0)); tk_i64(aud_mel_filterbank(3, 8, 16000.0, mel[0:30])); tk_str(" "); pf(mel[1]); pf(mel[2]); pf(mel[3]); pf(mel[6]); tk_nl();
+    img[0] <- 0.0; img[1] <- 1.0; img[2] <- 4.0; tk_i64(aud_resample_linear(img[0:3], rsm[0:5])); tk_str(" "); pf(rsm[1]); pf(rsm[2]); pf(rsm[3]); tk_nl();
+    $ret tk_finish();
+}

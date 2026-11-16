@@ -1,0 +1,48 @@
+$lang: 7;
+$import: $tk::testkit;
+$import: $er::regex_parser;
+$buf[uint64:1300] pg; $buf[uint8:64] pat; $buf[uint8:64] txt; $buf[uint64:12] caps; $buf[uint64:300] wk; $buf[uint64:4096] tr; $buf[uint8:16] acc; $buf[uint64:400] sets; $buf[uint8:8] pre;
+$fn:"pp"(str s) -> uint64 { $var: uint64 i <- 0; $while (i < s.len) { pat[i] <- s[i]; i += 1; } $ret s.len; }
+$fn:"pt"(str s) -> uint64 { $var: uint64 i <- 0; $while (i < s.len) { txt[i] <- s[i]; i += 1; } $ret s.len; }
+$fn:"comp"(str s) -> int64 { $var: uint64 n <- pp(s); $ret rgx_compile_pattern(pg[0:1300], pat[0:n], 64, 4); }
+$fn:"find"(str p, str t, &uint64 st, &uint64 en) -> int64 {
+    $var: int64 c <- comp(p); $var: uint64 n <- pt(t); $var: int64 r <- 0;
+    $if (c != 0) { $ret c; }
+    r <- rgx_bt_find(pg[0:1300], txt[0:n], 0, caps[0:12], 1000000);
+    $if (r == 0) { *st <- caps[0]; *en <- caps[1]; }
+    $ret r;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 n <- 0; $var: uint64 ns <- 0; $var: uint64 st <- 0; $var: uint64 hits <- 0; $var: uint64 pl <- 0;
+    tk_init();
+    tk_check("group", find("a(b|c)*d", "xxabcbd", &s, &e) == 0 && s == 2 && e == 7 && caps[2] == 5 && caps[3] == 6);
+    tk_check("counted", find("\\d{2,3}-\\w+", "tel 12-ab 123-x", &s, &e) == 0 && s == 4 && e == 9);
+    tk_check("lazy", find("<.+?>", "<a><b>", &s, &e) == 0 && e == 3 && find("<.+>", "<a><b>", &s, &e) == 0 && e == 6);
+    tk_check("class", find("[^a-c]+", "abxyzc", &s, &e) == 0 && s == 2 && e == 5);
+    tk_check("zero", find("xa{0}y", "xy", &s, &e) == 0 && s == 0 && e == 2);
+    tk_check("anchor", find("^ab$", "ab", &s, &e) == 0 && find("^ab$", "abc", &s, &e) == RGX_NO_MATCH);
+    tk_check("errors", comp("(ab") == ERR_RGX_PATTERN_SYNTAX && comp("a**") == ERR_RGX_UNSUPPORTED_FEATURE && comp("(?=a)") == ERR_RGX_UNSUPPORTED_FEATURE && comp("[z-a]") == ERR_RGX_PATTERN_SYNTAX && comp("*a") == ERR_RGX_PATTERN_SYNTAX && comp("a)") == ERR_RGX_PATTERN_SYNTAX && comp("\\1") == ERR_RGX_UNSUPPORTED_FEATURE);
+    tk_check("budget", comp("(a*)*b") == 0 && rgx_bt_find(pg[0:1300], txt[0:pt("aaaaaaaaaaaaaaaaaaaaaaaaaaaa")], 0, caps[0:12], 5000) == ERR_RGX_COST_BUDGET_EXCEEDED);
+    comp("a|ab|abc"); n <- pt("abcd");
+    tk_check("longest", rgx_nfa_match_at(pg[0:1300], txt[0:n], 0, wk[0:300], &e) == 0 && e == 3 && rgx_bt_match_at(pg[0:1300], txt[0:n], 0, caps[0:12], 1000) == 0 && caps[1] == 1);
+    comp("(ab|a)c*");
+    tk_check("dfa", rgx_dfa_build(pg[0:1300], tr[0:4096], acc[0:16], sets[0:400], wk[0:300], &ns) == 0 && ns >= 3);
+    n <- pt("xxabccxac");
+    tk_check("dfa_find", rgx_dfa_find(tr[0:4096], acc[0:ns], txt[0:n], 0, &s, &e) == 0 && s == 2 && e == 6 && rgx_dfa_count(tr[0:4096], acc[0:ns], txt[0:n]) == 2);
+    rgx_stream_open(&st);
+    pt("xxab"); rgx_stream_feed(tr[0:4096], acc[0:ns], &st, txt[0:4], &hits);
+    pt("ccx"); rgx_stream_feed(tr[0:4096], acc[0:ns], &st, txt[0:3], &hits);
+    tk_check("stream", hits >= 2);
+    comp("hello(w)"); pl <- rgx_prefilter_build(pg[0:1300], pre[0:8]);
+    tk_check("prefix", pl == 6 && pre[0] == 104 && pre[4] == 111 && pre[5] == 119);
+    comp("^a"); tk_check("dfa_anchor", rgx_dfa_build(pg[0:1300], tr[0:4096], acc[0:16], sets[0:400], wk[0:300], &ns) == ERR_RGX_UNSUPPORTED_FEATURE);
+    n <- pp("ab+");
+    $match: rgx_compile_res(pg[0:1300], pat[0:n], 64, 4) { RgxRes[uint64, int64]::Ok(k) => { tk_u64(k); tk_nl(); }, RgxRes[uint64, int64]::Err(c) => { tk_i64(c); tk_nl(); } }
+    n <- pp("(a");
+    $match: rgx_compile_res(pg[0:1300], pat[0:n], 64, 4) { RgxRes[uint64, int64]::Ok(k) => { tk_u64(k); tk_nl(); }, RgxRes[uint64, int64]::Err(c) => { tk_i64(c); tk_nl(); } }
+    n <- pp("b+"); rgx_compile_pattern(pg[0:1300], pat[0:n], 64, 4); n <- pt("aabbb");
+    $match: rgx_search(pg[0:1300], txt[0:n], 0, caps[0:12]) { RgxOpt[uint64]::Some(v) => { tk_u64(v); tk_nl(); }, RgxOpt[uint64]::None => { tk_str("none"); tk_nl(); } }
+    n <- pt("aaa");
+    $match: rgx_search(pg[0:1300], txt[0:n], 0, caps[0:12]) { RgxOpt[uint64]::Some(v) => { tk_u64(v); tk_nl(); }, RgxOpt[uint64]::None => { tk_str("none"); tk_nl(); } }
+    $ret tk_finish();
+}

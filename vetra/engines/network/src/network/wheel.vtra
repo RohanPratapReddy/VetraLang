@@ -1,0 +1,86 @@
+$lang: 6;
+# wheel.vtra : hierarchical timing wheel with intrusive doubly linked slot lists over a caller slab (doc 3.2).
+# Slab: [now, levels, bits, timer capacity, free list head plus one, pending count] then levels * 2^bits slot heads (timer index plus one, 0 empty) then timers of four words:
+#   deadline, next plus one, previous plus one, id. A free timer chains through its next word.
+$import: ./errors;
+$const: uint64 NET_WHEEL_HEADER <- 6;
+$fn:"net_wheel_slots"(uint64 bits) -> uint64 { $var: uint64 s <- 1; $var: uint64 k <- 0; $while (k < bits) { s <- s * 2; k += 1; } $ret s; }
+$fn:"net_wheel_tbase"(&[uint64] w, uint64 idx) -> uint64 { $ret NET_WHEEL_HEADER + w[1] * net_wheel_slots(w[2]) + idx * 4; }
+$fn:"net_wheel_init"(&[uint64] w, uint64 levels, uint64 bits, uint64 now) -> int64 {
+    $var: uint64 size <- net_wheel_slots(bits); $var: uint64 heads <- levels * size; $var: uint64 i <- 0; $var: uint64 cap <- 0; $var: uint64 tb <- 0;
+    $if (levels == 0 || levels > 8 || bits == 0 || bits > 8 || w.len < NET_WHEEL_HEADER + heads + 4) { $ret ERR_NETE_SLAB_EXHAUSTED; }
+    cap <- (w.len - NET_WHEEL_HEADER - heads) // 4;
+    w[0] <- now; w[1] <- levels; w[2] <- bits; w[3] <- cap; w[4] <- 1; w[5] <- 0;
+    i <- 0; $while (i < heads) { w[NET_WHEEL_HEADER + i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < cap) {
+        tb <- NET_WHEEL_HEADER + heads + i * 4;
+        w[tb + 1] <- 0; w[tb + 3] <- 18446744073709551615; $if (i + 1 < cap) { w[tb + 1] <- i + 2; }
+        i += 1;
+    }
+    $ret NETE_OK;
+}
+# put timer t (deadline already set) on the list for its deadline relative to now: level l is the lowest with (deadline - now) < size^(l+1)
+$fn:"net_wheel_link"(&[uint64] w, uint64 t) -> int64 {
+    $var: uint64 size <- net_wheel_slots(w[2]); $var: uint64 tb <- net_wheel_tbase(w, t); $var: uint64 delta <- w[tb] - w[0]; $var: uint64 unit <- 1; $var: uint64 l <- 0; $var: uint64 span <- size; $var: uint64 slot <- 0; $var: uint64 hp <- 0; $var: uint64 head <- 0;
+    $while (l < w[1] && delta >= span) { l += 1; unit <- unit * size; span <- span * size; }
+    $if (l >= w[1]) { $ret ERR_NETE_TIMER_OVERFLOW; }
+    slot <- (w[tb] // unit) % size; hp <- NET_WHEEL_HEADER + l * size + slot; head <- w[hp];
+    w[tb + 1] <- head; w[tb + 2] <- 0;
+    $if (head != 0) { w[net_wheel_tbase(w, head - 1) + 2] <- t + 1; }
+    w[hp] <- t + 1;
+    $ret NETE_OK;
+}
+$fn:"net_wheel_unlink"(&[uint64] w, uint64 t) {
+    $var: uint64 size <- net_wheel_slots(w[2]); $var: uint64 tb <- net_wheel_tbase(w, t); $var: uint64 nx <- w[tb + 1]; $var: uint64 pv <- w[tb + 2]; $var: uint64 l <- 0; $var: uint64 unit <- 1; $var: uint64 delta <- 0;
+    $if (nx != 0) { w[net_wheel_tbase(w, nx - 1) + 2] <- pv; }
+    $if (pv != 0) { w[net_wheel_tbase(w, pv - 1) + 1] <- nx; }
+    $else {
+        # head of its list: clear the slot head that points at it
+        l <- 0;
+        $while (l < w[1] * size) { $if (w[NET_WHEEL_HEADER + l] == t + 1) { w[NET_WHEEL_HEADER + l] <- nx; } l += 1; }
+    }
+    $ret;
+}
+# schedule id after delay ticks (delay 0 fires at the next advance); handle (timer index) in out
+$fn:"net_wheel_add"(&[uint64] w, uint64 delay, uint64 id, &uint64 out) -> int64 {
+    $var: uint64 t <- w[4]; $var: uint64 tb <- 0; $var: int64 st <- 0;
+    $if (t == 0) { $ret ERR_NETE_SLAB_EXHAUSTED; }
+    t <- t - 1; tb <- net_wheel_tbase(w, t);
+    w[4] <- w[tb + 1];
+    w[tb] <- w[0] + delay; w[tb + 3] <- id;
+    $if (delay == 0) { w[tb] <- w[0] + 1; }
+    st <- net_wheel_link(w, t);
+    $if (st != NETE_OK) { w[tb + 1] <- w[4]; w[4] <- t + 1; $ret st; }
+    w[5] <- w[5] + 1; *out <- t;
+    $ret NETE_OK;
+}
+$fn:"net_wheel_cancel"(&[uint64] w, uint64 t) -> int64 {
+    $var: uint64 tb <- net_wheel_tbase(w, t);
+    $if (t >= w[3] || w[tb + 3] == 18446744073709551615) { $ret ERR_NETE_REGISTER_FAILED; }
+    net_wheel_unlink(w, t);
+    w[tb + 3] <- 18446744073709551615; w[tb + 1] <- w[4]; w[4] <- t + 1; w[5] <- w[5] - 1;
+    $ret NETE_OK;
+}
+# advance to new_now one tick at a time: cascade the higher levels whose slot boundary is crossed, fire level zero; ids of expired timers go to out (at most out.len); returns the count fired
+$fn:"net_wheel_advance"(&[uint64] w, uint64 new_now, &[uint64] out) -> uint64 {
+    $var: uint64 size <- net_wheel_slots(w[2]); $var: uint64 fired <- 0; $var: uint64 l <- 0; $var: uint64 unit <- 1; $var: uint64 hp <- 0; $var: uint64 head <- 0; $var: uint64 nx <- 0; $var: uint64 tb <- 0; $var: uint64 tk <- 0;
+    $while (w[0] < new_now) {
+        w[0] <- w[0] + 1; tk <- w[0];
+        l <- 1; unit <- size;
+        $while (l < w[1] && tk % unit == 0) {
+            hp <- NET_WHEEL_HEADER + l * size + (tk // unit) % size; head <- w[hp]; w[hp] <- 0;
+            $while (head != 0) { tb <- net_wheel_tbase(w, head - 1); nx <- w[tb + 1]; net_wheel_link(w, head - 1); head <- nx; }
+            l += 1; unit <- unit * size;
+        }
+        hp <- NET_WHEEL_HEADER + tk % size; head <- w[hp]; w[hp] <- 0;
+        $while (head != 0) {
+            tb <- net_wheel_tbase(w, head - 1); nx <- w[tb + 1];
+            $if (fired < out.len) { out[fired] <- w[tb + 3]; fired += 1; }
+            w[tb + 3] <- 18446744073709551615; w[tb + 1] <- w[4]; w[4] <- head; w[5] <- w[5] - 1;
+            head <- nx;
+        }
+    }
+    $ret fired;
+}
+$fn:"net_wheel_pending"(&[uint64] w) -> uint64 { $ret w[5]; }

@@ -1,0 +1,340 @@
+$lang: 8;
+# fpaths.vtra : float64 weighted shortest paths over csr stores; wf is parallel to cols. Index heap over float keys: hv heap array, hp position (-1 absent, -2 closed), sz[0] size.
+#   fh_push(hv, hp, sz, key, v) / fh_pop(hv, hp, sz, key) -> vertex     insert or decrease key; pop the minimum
+#   dijkstra_float(n, off, cols, wf, s, dist, parent, hv, hp, sz) -> int64     heap Dijkstra; 0, ERR_GALGO_NEGATIVE_WEIGHT_EDGE, ERR_GALGO_WEIGHT_NAN or E_GRAPH_NODE_NOT_FOUND
+#   multi_source_dijkstra(n, off, cols, wf, srcs, dist, parent, hv, hp, sz) -> int64
+#   dijkstra_path(n, off, cols, wf, s, t, dist, parent, hv, hp, sz, out) -> int64      path length in vertices or E_GRAPH_NO_PATH
+#   a_star_path(n, off, cols, wf, s, t, fn(int64) -> float64 heuristic, g, parent, key, hv, hp, sz, out) -> int64
+#   bellman_ford_float(n, off, cols, wf, s, dist, parent) -> int64      0 or E_GRAPH_NEGATIVE_CYCLE (also bellman_ford_path)
+#   johnson_apsp(n, off, cols, wf, h, wr, dist, parent, hv, hp, sz) -> int64      dist is n*n; negative arcs allowed
+#   yen_k_shortest_paths(n, off, cols, wf, s, t, k, ap, alen, acost, bp, blen, bcost, bn, be, dist, parent, hv, hp, sz, tmp) -> int64     simple loopless paths found
+$import: $sg::graph_tree;
+$import: ./errors;
+$import: ./paths;
+
+$fn:"gal_inf"() -> float64 { $ret 1.0 / 0.0; }
+
+$fn:"fh_swap"(&[int64] hv, &[int64] hp, int64 a, int64 b) {
+    $var: int64 t <- hv[a as uint64];
+    hv[a as uint64] <- hv[b as uint64]; hv[b as uint64] <- t;
+    hp[hv[a as uint64] as uint64] <- a; hp[hv[b as uint64] as uint64] <- b;
+    $ret;
+}
+
+$fn:"fh_up"(&[int64] hv, &[int64] hp, &[float64] key, int64 i0) {
+    $var: int64 i <- i0;
+    $var: int64 p <- 0;
+    $while (i > 0) {
+        p <- (i - 1) // 2;
+        $if (key[hv[i as uint64] as uint64] < key[hv[p as uint64] as uint64]) { fh_swap(hv, hp, i, p); i <- p; } $else { $break; }
+    }
+    $ret;
+}
+
+$fn:"fh_down"(&[int64] hv, &[int64] hp, int64 cnt, &[float64] key, int64 i0) {
+    $var: int64 i <- i0;
+    $var: int64 l <- 0;
+    $var: int64 r <- 0;
+    $var: int64 m <- 0;
+    $while (true) {
+        l <- 2 * i + 1; r <- l + 1; m <- i;
+        $if (l < cnt && key[hv[l as uint64] as uint64] < key[hv[m as uint64] as uint64]) { m <- l; }
+        $if (r < cnt && key[hv[r as uint64] as uint64] < key[hv[m as uint64] as uint64]) { m <- r; }
+        $if (m == i) { $break; }
+        fh_swap(hv, hp, i, m); i <- m;
+    }
+    $ret;
+}
+
+$fn:"fh_push"(&[int64] hv, &[int64] hp, &[int64] sz, &[float64] key, int64 v) {
+    $if (hp[v as uint64] >= 0) { fh_up(hv, hp, key, hp[v as uint64]); $ret; }
+    hv[sz[0] as uint64] <- v; hp[v as uint64] <- sz[0]; sz[0] += 1;
+    fh_up(hv, hp, key, sz[0] - 1);
+    $ret;
+}
+
+$fn:"fh_pop"(&[int64] hv, &[int64] hp, &[int64] sz, &[float64] key) -> int64 {
+    $var: int64 top <- hv[0];
+    sz[0] -= 1;
+    $if (sz[0] > 0) { hv[0] <- hv[sz[0] as uint64]; hp[hv[0] as uint64] <- 0; fh_down(hv, hp, sz[0], key, 0); }
+    hp[top as uint64] <- 0 - 2;
+    $ret top;
+}
+
+$fn:"fl_check_weights"(int64 n, &[int64] off, &[float64] wf) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < off[n as uint64]) {
+        $if (wf[i as uint64] != wf[i as uint64]) { $ret ERR_GALGO_WEIGHT_NAN; }
+        $if (wf[i as uint64] < 0.0) { $ret ERR_GALGO_NEGATIVE_WEIGHT_EDGE; }
+        i += 1;
+    }
+    $ret GRAPH_OK;
+}
+
+# core: sources already seeded in dist (zero) and heap; run to exhaustion or until target t popped (t < 0 for none); bn and be may be empty slices
+$fn:"fl_dijkstra_run"(int64 n, &[int64] off, &[int64] cols, &[float64] wf, int64 t, &[int64] bn, &[int64] be, &[float64] dist, &[int64] parent, &[int64] hv, &[int64] hp, &[int64] sz) {
+    $var: int64 u <- 0;
+    $var: int64 i <- 0;
+    $var: int64 v <- 0;
+    $var: float64 nd <- 0.0;
+    $while (sz[0] > 0) {
+        u <- fh_pop(hv, hp, sz, dist);
+        $if (u == t) { $ret; }
+        i <- off[u as uint64];
+        $while (i < off[(u + 1) as uint64]) {
+            v <- cols[i as uint64];
+            $if ((be.len == 0 || be[i as uint64] == 0) && (bn.len == 0 || bn[v as uint64] == 0)) {
+                nd <- dist[u as uint64] + wf[i as uint64];
+                $if (nd < dist[v as uint64]) { dist[v as uint64] <- nd; parent[v as uint64] <- u; fh_push(hv, hp, sz, dist, v); }
+            }
+            i += 1;
+        }
+    }
+    $ret;
+}
+
+$fn:"fl_reset"(int64 n, &[float64] dist, &[int64] parent, &[int64] hp, &[int64] sz) {
+    $var: int64 i <- 0;
+    $while (i < n) { dist[i as uint64] <- gal_inf(); parent[i as uint64] <- 0 - 1; hp[i as uint64] <- 0 - 1; i += 1; }
+    sz[0] <- 0;
+    $ret;
+}
+
+$fn:"dijkstra_float"(int64 n, &[int64] off, &[int64] cols, &[float64] wf, int64 s, &[float64] dist, &[int64] parent, &[int64] hv, &[int64] hp, &[int64] sz) -> int64 {
+    $var: int64 st <- 0;
+    $var: int64 none <- 0 - 1;
+    $if (s < 0 || s >= n) { $ret E_GRAPH_NODE_NOT_FOUND; }
+    st <- fl_check_weights(n, off, wf);
+    $if (st != GRAPH_OK) { $ret st; }
+    fl_reset(n, dist, parent, hp, sz);
+    dist[s as uint64] <- 0.0; fh_push(hv, hp, sz, dist, s);
+    fl_dijkstra_run(n, off, cols, wf, none, hv[0:0], hv[0:0], dist, parent, hv, hp, sz);
+    $ret GRAPH_OK;
+}
+
+$fn:"multi_source_dijkstra"(int64 n, &[int64] off, &[int64] cols, &[float64] wf, &[int64] srcs, &[float64] dist, &[int64] parent, &[int64] hv, &[int64] hp, &[int64] sz) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 none <- 0 - 1;
+    st <- fl_check_weights(n, off, wf);
+    $if (st != GRAPH_OK) { $ret st; }
+    fl_reset(n, dist, parent, hp, sz);
+    $while (i < srcs.len) {
+        $if (srcs[i] < 0 || srcs[i] >= n) { $ret E_GRAPH_NODE_NOT_FOUND; }
+        dist[srcs[i] as uint64] <- 0.0; fh_push(hv, hp, sz, dist, srcs[i]);
+        i += 1;
+    }
+    fl_dijkstra_run(n, off, cols, wf, none, hv[0:0], hv[0:0], dist, parent, hv, hp, sz);
+    $ret GRAPH_OK;
+}
+
+$fn:"fl_path_out"(&[int64] parent, int64 s, int64 t, &[int64] out) -> int64 { $ret path_extract(parent, s, t, out); }
+
+$fn:"dijkstra_path"(int64 n, &[int64] off, &[int64] cols, &[float64] wf, int64 s, int64 t, &[float64] dist, &[int64] parent, &[int64] hv, &[int64] hp, &[int64] sz, &[int64] out) -> int64 {
+    $var: int64 st <- dijkstra_float(n, off, cols, wf, s, dist, parent, hv, hp, sz);
+    $if (st != GRAPH_OK) { $ret st; }
+    $if (t < 0 || t >= n) { $ret E_GRAPH_NODE_NOT_FOUND; }
+    $if (dist[t as uint64] == gal_inf()) { $ret E_GRAPH_NO_PATH; }
+    $ret path_extract(parent, s, t, out);
+}
+
+# A*: g holds path costs, key = g + heuristic; closed vertices are reopened when a cheaper route appears (inconsistent heuristics stay correct)
+$fn:"a_star_path"(int64 n, &[int64] off, &[int64] cols, &[float64] wf, int64 s, int64 t, fn(int64) -> float64 heur, &[float64] g, &[int64] parent, &[float64] key, &[int64] hv, &[int64] hp, &[int64] sz, &[int64] out) -> int64 {
+    $var: int64 st <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $var: float64 nd <- 0.0;
+    $if (s < 0 || s >= n || t < 0 || t >= n) { $ret E_GRAPH_NODE_NOT_FOUND; }
+    st <- fl_check_weights(n, off, wf);
+    $if (st != GRAPH_OK) { $ret st; }
+    fl_reset(n, g, parent, hp, sz);
+    g[s as uint64] <- 0.0; key[s as uint64] <- heur(s); fh_push(hv, hp, sz, key, s);
+    $while (sz[0] > 0) {
+        u <- fh_pop(hv, hp, sz, key);
+        $if (u == t) { $ret path_extract(parent, s, t, out); }
+        i <- off[u as uint64];
+        $while (i < off[(u + 1) as uint64]) {
+            v <- cols[i as uint64];
+            nd <- g[u as uint64] + wf[i as uint64];
+            $if (nd < g[v as uint64]) {
+                g[v as uint64] <- nd; parent[v as uint64] <- u; key[v as uint64] <- nd + heur(v);
+                $if (hp[v as uint64] == 0 - 2) { hp[v as uint64] <- 0 - 1; }
+                fh_push(hv, hp, sz, key, v);
+            }
+            i += 1;
+        }
+    }
+    $ret E_GRAPH_NO_PATH;
+}
+
+$fn:"bellman_ford_float"(int64 n, &[int64] off, &[int64] cols, &[float64] wf, int64 s, &[float64] dist, &[int64] parent) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 pass <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: bool changed <- true;
+    $if (s < 0 || s >= n) { $ret E_GRAPH_NODE_NOT_FOUND; }
+    $while (i < n) { dist[i as uint64] <- gal_inf(); parent[i as uint64] <- 0 - 1; i += 1; }
+    dist[s as uint64] <- 0.0;
+    $while (pass < n && changed) {
+        changed <- false; u <- 0;
+        $while (u < n) {
+            $if (dist[u as uint64] < gal_inf()) {
+                i <- off[u as uint64];
+                $while (i < off[(u + 1) as uint64]) {
+                    v <- cols[i as uint64];
+                    $if (dist[u as uint64] + wf[i as uint64] < dist[v as uint64]) { dist[v as uint64] <- dist[u as uint64] + wf[i as uint64]; parent[v as uint64] <- u; changed <- true; }
+                    i += 1;
+                }
+            }
+            u += 1;
+        }
+        pass += 1;
+    }
+    $if (changed) { $ret E_GRAPH_NEGATIVE_CYCLE; }
+    $ret GRAPH_OK;
+}
+
+$fn:"bellman_ford_path"(int64 n, &[int64] off, &[int64] cols, &[float64] wf, int64 s, int64 t, &[float64] dist, &[int64] parent, &[int64] out) -> int64 {
+    $var: int64 st <- bellman_ford_float(n, off, cols, wf, s, dist, parent);
+    $if (st != GRAPH_OK) { $ret st; }
+    $if (t < 0 || t >= n) { $ret E_GRAPH_NODE_NOT_FOUND; }
+    $if (dist[t as uint64] == gal_inf()) { $ret E_GRAPH_NO_PATH; }
+    $ret path_extract(parent, s, t, out);
+}
+
+# Johnson: h from Bellman Ford with a virtual source (all potentials start at zero), reduced weights wr, one heap Dijkstra per source; unreachable pairs stay infinite
+$fn:"johnson_apsp"(int64 n, &[int64] off, &[int64] cols, &[float64] wf, &[float64] h, &[float64] wr, &[float64] dist, &[int64] parent, &[int64] hv, &[int64] hp, &[int64] sz) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 pass <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 s <- 0;
+    $var: bool changed <- true;
+    $if ((dist.len as int64) < n * n) { $ret ERR_GALGO_CAPACITY; }
+    $while (i < n) { h[i as uint64] <- 0.0; i += 1; }
+    $while (pass <= n && changed) {
+        changed <- false; u <- 0;
+        $while (u < n) {
+            i <- off[u as uint64];
+            $while (i < off[(u + 1) as uint64]) {
+                v <- cols[i as uint64];
+                $if (h[u as uint64] + wf[i as uint64] < h[v as uint64]) { h[v as uint64] <- h[u as uint64] + wf[i as uint64]; changed <- true; }
+                i += 1;
+            }
+            u += 1;
+        }
+        pass += 1;
+    }
+    $if (changed) { $ret E_GRAPH_NEGATIVE_CYCLE; }
+    u <- 0;
+    $while (u < n) {
+        i <- off[u as uint64];
+        $while (i < off[(u + 1) as uint64]) { wr[i as uint64] <- wf[i as uint64] + h[u as uint64] - h[cols[i as uint64] as uint64]; $if (wr[i as uint64] < 0.0) { wr[i as uint64] <- 0.0; } i += 1; }
+        u += 1;
+    }
+    s <- 0;
+    $while (s < n) {
+        dijkstra_float(n, off, cols, wr, s, dist[(s * n) as uint64 : ((s + 1) * n) as uint64], parent, hv, hp, sz);
+        v <- 0;
+        $while (v < n) {
+            $if (dist[(s * n + v) as uint64] < gal_inf()) { dist[(s * n + v) as uint64] <- dist[(s * n + v) as uint64] - h[s as uint64] + h[v as uint64]; }
+            v += 1;
+        }
+        s += 1;
+    }
+    $ret GRAPH_OK;
+}
+
+$fn:"fl_arc_weight"(&[int64] off, &[int64] cols, &[float64] wf, int64 u, int64 v) -> float64 {
+    $var: int64 i <- off[u as uint64];
+    $var: float64 best <- gal_inf();
+    $while (i < off[(u + 1) as uint64]) {
+        $if (cols[i as uint64] == v && wf[i as uint64] < best) { best <- wf[i as uint64]; }
+        i += 1;
+    }
+    $ret best;
+}
+
+# Yen: A paths in ap (rows of n vertices, lengths alen, costs acost), candidates in bp/blen/bcost (blen -1 marks a free or used slot); tmp has n entries
+$fn:"yen_k_shortest_paths"(int64 n, &[int64] off, &[int64] cols, &[float64] wf, int64 s, int64 t, int64 k, &[int64] ap, &[int64] alen, &[float64] acost, &[int64] bp, &[int64] blen, &[float64] bcost, &[int64] bn, &[int64] be, &[float64] dist, &[int64] parent, &[int64] hv, &[int64] hp, &[int64] sz, &[int64] tmp) -> int64 {
+    $var: int64 found <- 0;
+    $var: int64 kk <- 0;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 p <- 0;
+    $var: int64 spur <- 0;
+    $var: int64 prevlen <- 0;
+    $var: int64 cap <- (bp.len as int64) // n;
+    $var: float64 rootc <- 0.0;
+    $var: float64 tot <- 0.0;
+    $var: bool same <- true;
+    $var: int64 plen <- 0;
+    $var: int64 best <- 0;
+    $var: int64 a <- 0;
+    $var: int64 slot <- 0;
+    $var: bool dup <- false;
+    $var: int64 st <- dijkstra_path(n, off, cols, wf, s, t, dist, parent, hv, hp, sz, tmp);
+    $if (st < 0 || st >= 8000) { $ret 0; }
+    $if (k <= 0) { $ret 0; }
+    j <- 0; $while (j < st) { ap[j as uint64] <- tmp[j as uint64]; j += 1; }
+    alen[0] <- st; acost[0] <- dist[t as uint64]; found <- 1;
+    j <- 0; $while (j < cap) { blen[j as uint64] <- 0 - 1; j += 1; }
+    kk <- 1;
+    $while (kk < k) {
+        prevlen <- alen[(kk - 1) as uint64];
+        i <- 0; rootc <- 0.0;
+        $while (i < prevlen - 1) {
+            spur <- ap[((kk - 1) * n + i) as uint64];
+            j <- 0; $while (j < n) { bn[j as uint64] <- 0; j += 1; }
+            j <- 0; $while (j < off[n as uint64]) { be[j as uint64] <- 0; j += 1; }
+            p <- 0;
+            $while (p < found) {
+                same <- alen[p as uint64] > i + 1;
+                j <- 0;
+                $while (same && j <= i) { $if (ap[(p * n + j) as uint64] != ap[((kk - 1) * n + j) as uint64]) { same <- false; } j += 1; }
+                $if (same) {
+                    a <- off[spur as uint64];
+                    $while (a < off[(spur + 1) as uint64]) { $if (cols[a as uint64] == ap[(p * n + i + 1) as uint64]) { be[a as uint64] <- 1; } a += 1; }
+                }
+                p += 1;
+            }
+            j <- 0; $while (j < i) { bn[ap[((kk - 1) * n + j) as uint64] as uint64] <- 1; j += 1; }
+            fl_reset(n, dist, parent, hp, sz);
+            dist[spur as uint64] <- 0.0; fh_push(hv, hp, sz, dist, spur);
+            fl_dijkstra_run(n, off, cols, wf, t, bn, be, dist, parent, hv, hp, sz);
+            $if (dist[t as uint64] < gal_inf()) {
+                plen <- path_extract(parent, spur, t, tmp);
+                tot <- rootc + dist[t as uint64];
+                # candidate row: root (i vertices) then spur path
+                slot <- 0 - 1; j <- 0;
+                $while (j < cap) { $if (blen[j as uint64] < 0 && slot < 0) { slot <- j; } j += 1; }
+                $if (slot >= 0) {
+                    a <- 0; $while (a < i) { bp[(slot * n + a) as uint64] <- ap[((kk - 1) * n + a) as uint64]; a += 1; }
+                    a <- 0; $while (a < plen) { bp[(slot * n + i + a) as uint64] <- tmp[a as uint64]; a += 1; }
+                    dup <- false; j <- 0;
+                    $while (j < cap) {
+                        $if (j != slot && blen[j as uint64] == i + plen) {
+                            same <- true; a <- 0;
+                            $while (same && a < i + plen) { $if (bp[(j * n + a) as uint64] != bp[(slot * n + a) as uint64]) { same <- false; } a += 1; }
+                            $if (same) { dup <- true; }
+                        }
+                        j += 1;
+                    }
+                    $if (!dup) { blen[slot as uint64] <- i + plen; bcost[slot as uint64] <- tot; }
+                }
+            }
+            rootc <- rootc + fl_arc_weight(off, cols, wf, spur, ap[((kk - 1) * n + i + 1) as uint64]);
+            i += 1;
+        }
+        best <- 0 - 1; j <- 0;
+        $while (j < cap) { $if (blen[j as uint64] >= 0 && (best < 0 || bcost[j as uint64] < bcost[best as uint64])) { best <- j; } j += 1; }
+        $if (best < 0) { $ret found; }
+        a <- 0; $while (a < blen[best as uint64]) { ap[(found * n + a) as uint64] <- bp[(best * n + a) as uint64]; a += 1; }
+        alen[found as uint64] <- blen[best as uint64]; acost[found as uint64] <- bcost[best as uint64];
+        blen[best as uint64] <- 0 - 1;
+        found += 1; kk += 1;
+    }
+    $ret found;
+}

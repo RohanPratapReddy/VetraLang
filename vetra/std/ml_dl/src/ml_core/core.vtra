@@ -1,4 +1,4 @@
-$lang: 1;
+$lang: 8;
 # core.vtra : validation helpers and fit lifecycle of the ml base library (doc sections 2, 3).
 #   mlc_check_xy(n_samples_x, n_samples_y, n_features) -> int64     ERR_MLC_INVALID_DATA for empty or mismatched input
 #   mlc_unique_sorted(&[uint64] sorted) -> uint64                    number of distinct values of a sorted label array
@@ -49,3 +49,51 @@ $fn:"mlc_predict_check"(&MlcEstimator e, uint64 nf) -> int64 {
 }
 
 $fn:"mlc_cross_val"() -> int64 { $ret ERR_MLC_NOT_IMPLEMENTED; }
+
+# ---- float64 and closure forms (level six and above) ----
+#   mlc_cross_val_fn(n, k, fn(uint64, uint64) -> float64 score) -> float64    mean of score(start, end) over the k unshuffled test folds; NaN on bad k
+#   mlc_mean(&[float64]), mlc_variance(&[float64]) -> float64                  population statistics, NaN when empty
+#   mlc_check_xy_f(&[float64] x, n, d, &[float64] y) -> int64                  ERR_MLC_INVALID_DATA for shape mismatch or a non finite value
+$fn:"mlc_cross_val_fn"(uint64 n, uint64 k, fn(uint64, uint64) -> float64 score) -> float64 {
+    $var: uint64 i <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: float64 s <- 0.0;
+    $if (k < 2 || k > n) { $ret 0.0 / 0.0; }
+    q <- n // k; r <- n % k;
+    $while (i < k) {
+        $if (i < r) { a <- i * (q + 1); b <- a + q + 1; }
+        $else { a <- r * (q + 1) + (i - r) * q; b <- a + q; }
+        s <- s + score(a, b);
+        i += 1;
+    }
+    $ret s / (k as float64);
+}
+
+$fn:"mlc_mean"(&[float64] x) -> float64 {
+    $var: uint64 i <- 0;
+    $var: float64 s <- 0.0;
+    $if (x.len == 0) { $ret 0.0 / 0.0; }
+    $while (i < x.len) { s <- s + x[i]; i += 1; }
+    $ret s / (x.len as float64);
+}
+
+$fn:"mlc_variance"(&[float64] x) -> float64 {
+    $var: uint64 i <- 0;
+    $var: float64 m <- mlc_mean(x);
+    $var: float64 s <- 0.0;
+    $if (x.len == 0) { $ret 0.0 / 0.0; }
+    $while (i < x.len) { s <- s + (x[i] - m) * (x[i] - m); i += 1; }
+    $ret s / (x.len as float64);
+}
+
+$fn:"mlc_check_xy_f"(&[float64] x, uint64 n, uint64 d, &[float64] y) -> int64 {
+    $var: uint64 i <- 0;
+    $if (n == 0 || d == 0 || x.len != n * d || y.len != n) { $ret ERR_MLC_INVALID_DATA; }
+    $while (i < x.len) { $if (x[i] - x[i] != 0.0) { $ret ERR_MLC_INVALID_DATA; } i += 1; }
+    i <- 0;
+    $while (i < y.len) { $if (y[i] - y[i] != 0.0) { $ret ERR_MLC_INVALID_DATA; } i += 1; }
+    $ret 0;
+}

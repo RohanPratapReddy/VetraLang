@@ -1,0 +1,102 @@
+$lang: 6;
+# layout.vtra : layered (Sugiyama style) layout of a parsed graph slab with float64 coordinates: ranks over the DFS forward edges (back edges ignored), barycenter ordering sweeps, coordinates from label widths.
+# work (uint64) needs 3 * m + 12 * n + 2 words (m edges, n nodes); fw (float64) needs 5 * n + 2: centers (x, y) per node at fw[2 * i], bounding width and height at fw[2 * n], fw[2 * n + 1].
+# Unit sizes: node height 36, label width 7 per byte plus 24, node gap 30, layer gap 50. Directions: 0 TB 1 BT 2 RL 3 LR.
+$import: ./errors;
+$import: ./parse;
+$import: ./scc;
+$fn:"fpe_node_height"() -> float64 { $ret 36.0; }
+$fn:"fpe_node_width"(&[uint64] g, uint64 v) -> float64 {
+    $var: uint64 l <- g[8 + v * 6 + 3];
+    $if (l == 0) { l <- g[8 + v * 6 + 1]; }
+    $ret (l as float64) * 7.0 + 24.0;
+}
+# count of edge pairs between the same two adjacent ranks that cross under the order pos
+$fn:"fpe_layout_crossings"(&[uint64] from, &[uint64] to, &[uint64] rank, &[uint64] pos) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 c <- 0;
+    $while (i < from.len) {
+        j <- i + 1;
+        $while (j < from.len) {
+            $if (rank[from[i]] == rank[from[j]] && rank[to[i]] == rank[to[j]] && rank[from[i]] + 1 == rank[to[i]]) {
+                $if ((pos[from[i]] < pos[from[j]] && pos[to[i]] > pos[to[j]]) || (pos[from[i]] > pos[from[j]] && pos[to[i]] < pos[to[j]])) { c += 1; }
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    $ret c;
+}
+# order inside each rank from barycenters held in bary
+$fn:"fpe_reorder"(&[uint64] rank, &[uint64] pos, &[float64] bary, uint64 n) {
+    $var: uint64 v <- 0; $var: uint64 u <- 0; $var: uint64 c <- 0;
+    $while (v < n) {
+        c <- 0; u <- 0;
+        $while (u < n) {
+            $if (rank[u] == rank[v] && (bary[u] < bary[v] || (bary[u] == bary[v] && u < v))) { c += 1; }
+            u += 1;
+        }
+        pos[v] <- c; v += 1;
+    }
+    $ret;
+}
+$fn:"fpe_layout_sugiyama"(&[uint64] g, &[uint64] work, &[float64] fw, &uint64 layers) -> int64 {
+    $var: uint64 n <- g[0]; $var: uint64 m <- g[1]; $var: uint64 j <- 0; $var: uint64 v <- 0; $var: uint64 u <- 0; $var: uint64 pass <- 0; $var: uint64 changed <- 1; $var: uint64 nl <- 0; $var: uint64 c <- 0; $var: uint64 eb <- 0; $var: uint64 k <- 0;
+    $var: float64 sum <- 0.0; $var: float64 maxw <- 0.0; $var: float64 prefix <- 0.0; $var: float64 x <- 0.0; $var: float64 y <- 0.0; $var: float64 hh <- 0.0;
+    $if (n == 0) { $ret ERR_FPE_NO_ENTRY; }
+    $if (work.len < 3 * m + 12 * n + 2 || fw.len < 5 * n + 2) { $ret ERR_FPE_LAYOUT_FAILED; }
+    # layout of work: from (m), to (m), post (n), rank (n), pos (n), cnt (n), scratch
+    $var: uint64 fr <- 0; $var: uint64 to <- m; $var: uint64 cp <- 2 * m; $var: uint64 rk <- 2 * m + n; $var: uint64 ps <- 2 * m + 2 * n; $var: uint64 ct <- 2 * m + 3 * n; $var: uint64 sc <- 2 * m + 4 * n;
+    $var: uint64 bar <- 2 * n + 2; $var: uint64 wd <- 3 * n + 2; $var: uint64 lw <- 4 * n + 2;
+    eb <- 8 + g[4] * 6;
+    j <- 0; $while (j < m) { work[fr + j] <- g[eb + j * 6]; work[to + j] <- g[eb + j * 6 + 1]; j += 1; }
+    fpe_dfs_post(work[fr:fr + m], work[to:to + m], n, work[cp:cp + n], work[sc:sc + 8 * n + 2 + m]);
+    v <- 0; $while (v < n) { work[rk + v] <- 0; v += 1; }
+    $while (changed == 1 && pass <= n) {
+        changed <- 0; j <- 0;
+        $while (j < m) {
+            $if (work[cp + work[fr + j]] > work[cp + work[to + j]] && work[rk + work[fr + j]] + 1 > work[rk + work[to + j]]) { work[rk + work[to + j]] <- work[rk + work[fr + j]] + 1; changed <- 1; }
+            j += 1;
+        }
+        pass += 1;
+    }
+    v <- 0; $while (v < n) { $if (work[rk + v] + 1 > nl) { nl <- work[rk + v] + 1; } v += 1; }
+    v <- 0; $while (v < nl) { work[ct + v] <- 0; v += 1; }
+    v <- 0; $while (v < n) { work[ps + v] <- work[ct + work[rk + v]]; work[ct + work[rk + v]] <- work[ct + work[rk + v]] + 1; fw[wd + v] <- fpe_node_width(g, v); fw[bar + v] <- work[ps + v] as float64; v += 1; }
+    pass <- 0;
+    $while (pass < 4) {
+        v <- 0;
+        $while (v < n) {
+            sum <- 0.0; c <- 0; j <- 0;
+            $while (j < m) {
+                $if (pass < 2) { $if (work[to + j] == v && work[rk + work[fr + j]] < work[rk + v]) { sum <- sum + (work[ps + work[fr + j]] as float64); c += 1; } }
+                $else { $if (work[fr + j] == v && work[rk + work[to + j]] > work[rk + v]) { sum <- sum + (work[ps + work[to + j]] as float64); c += 1; } }
+                j += 1;
+            }
+            $if (c > 0) { fw[bar + v] <- sum / (c as float64); } $else { fw[bar + v] <- work[ps + v] as float64; }
+            v += 1;
+        }
+        fpe_reorder(work[rk:rk + n], work[ps:ps + n], fw[bar:bar + n], n);
+        v <- 0; $while (v < n) { fw[bar + v] <- work[ps + v] as float64; v += 1; }
+        pass += 1;
+    }
+    v <- 0; $while (v < nl) { fw[lw + v] <- 0.0; v += 1; }
+    v <- 0; $while (v < n) { k <- work[rk + v]; fw[lw + k] <- fw[lw + k] + fw[wd + v] + 30.0; v += 1; }
+    v <- 0; $while (v < nl) { fw[lw + v] <- fw[lw + v] - 30.0; $if (fw[lw + v] > maxw) { maxw <- fw[lw + v]; } v += 1; }
+    hh <- fpe_node_height();
+    v <- 0;
+    $while (v < n) {
+        prefix <- 0.0; u <- 0;
+        $while (u < n) { $if (work[rk + u] == work[rk + v] && work[ps + u] < work[ps + v]) { prefix <- prefix + fw[wd + u] + 30.0; } u += 1; }
+        x <- (maxw - fw[lw + work[rk + v]]) * 0.5 + prefix + fw[wd + v] * 0.5;
+        y <- (work[rk + v] as float64) * (hh + 50.0) + hh * 0.5;
+        fw[2 * v] <- x; fw[2 * v + 1] <- y;
+        v += 1;
+    }
+    y <- (nl as float64) * (hh + 50.0) - 50.0;
+    $if (g[2] == 1) { v <- 0; $while (v < n) { fw[2 * v + 1] <- y - fw[2 * v + 1]; v += 1; } fw[2 * n] <- maxw; fw[2 * n + 1] <- y; }
+    $else { $if (g[2] == 3) { v <- 0; $while (v < n) { x <- fw[2 * v]; fw[2 * v] <- fw[2 * v + 1]; fw[2 * v + 1] <- x; v += 1; } fw[2 * n] <- y; fw[2 * n + 1] <- maxw; }
+    $else { $if (g[2] == 2) { v <- 0; $while (v < n) { x <- fw[2 * v]; fw[2 * v] <- y - fw[2 * v + 1]; fw[2 * v + 1] <- x; v += 1; } fw[2 * n] <- y; fw[2 * n + 1] <- maxw; }
+    $else { fw[2 * n] <- maxw; fw[2 * n + 1] <- y; } } }
+    *layers <- nl;
+    $ret FPE_OK;
+}

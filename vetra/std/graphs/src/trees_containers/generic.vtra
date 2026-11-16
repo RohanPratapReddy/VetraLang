@@ -1,0 +1,75 @@
+$lang: 8;
+# generic.vtra : Option and Result enums, generic containers over caller slices and closure callbacks (language level seven and eight).
+#   Option[T] { None, Some(T) }   Result[T, E] { Ok(T), Err(E) }   instances are named explicitly: gstack_push[int64](buf, &n, x)
+#   gstack_push[T](&[T] buf, &int64 n, T x) -> Result[int64, int64]     Ok(new size) or Err(ERR_TREE_CAPACITY_EXCEEDED)
+#   gstack_pop[T](&[T] buf, &int64 n) -> Option[T]    gstack_peek[T](&[T] buf, int64 n) -> Option[T]
+#   gsorted_insert[T](&[T] keys, &int64 n, T k) -> Result[int64, int64]     Ok(position); a key already present gives Err(ERR_TREE_INVALID_PARAM)
+#   gsorted_find[T](&[T] keys, int64 n, T k) -> Option[int64]   gsorted_get[T](&[T] keys, int64 n, int64 i) -> Result[T, int64]
+#   gfold[T](&[T] a, int64 n, T init, fn(T, T) -> T f) -> T       gcount_if[T](&[T] a, int64 n, fn(T) -> bool pred) -> int64
+$import: ./errors;
+
+$enum: Option[T] { None, Some(T) }
+$enum: Result[T, E] { Ok(T), Err(E) }
+
+$fn:"gstack_push"[T](&[T] buf, &int64 n, T x) -> Result[int64, int64] {
+    $if ((*n as uint64) >= buf.len) { $ret Result[int64, int64]::Err(ERR_TREE_CAPACITY_EXCEEDED); }
+    buf[*n as uint64] <- x; *n <- *n + 1;
+    $ret Result[int64, int64]::Ok(*n);
+}
+
+$fn:"gstack_pop"[T](&[T] buf, &int64 n) -> Option[T] {
+    $if (*n <= 0) { $ret Option[T]::None; }
+    *n <- *n - 1;
+    $ret Option[T]::Some(buf[*n as uint64]);
+}
+
+$fn:"gstack_peek"[T](&[T] buf, int64 n) -> Option[T] {
+    $if (n <= 0) { $ret Option[T]::None; }
+    $ret Option[T]::Some(buf[(n - 1) as uint64]);
+}
+
+$fn:"gsorted_lower"[T](&[T] keys, int64 n, T k) -> int64 {
+    $var: int64 lo <- 0;
+    $var: int64 hi <- n;
+    $var: int64 mid <- 0;
+    $while (lo < hi) {
+        mid <- (lo + hi) // 2;
+        $if (keys[mid as uint64] < k) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn:"gsorted_insert"[T](&[T] keys, &int64 n, T k) -> Result[int64, int64] {
+    $var: int64 p <- gsorted_lower[T](keys, *n, k);
+    $var: int64 i <- *n;
+    $if ((*n as uint64) >= keys.len) { $ret Result[int64, int64]::Err(ERR_TREE_CAPACITY_EXCEEDED); }
+    $if (p < *n && keys[p as uint64] == k) { $ret Result[int64, int64]::Err(ERR_TREE_INVALID_PARAM); }
+    $while (i > p) { keys[i as uint64] <- keys[(i - 1) as uint64]; i -= 1; }
+    keys[p as uint64] <- k; *n <- *n + 1;
+    $ret Result[int64, int64]::Ok(p);
+}
+
+$fn:"gsorted_find"[T](&[T] keys, int64 n, T k) -> Option[int64] {
+    $var: int64 p <- gsorted_lower[T](keys, n, k);
+    $if (p < n && keys[p as uint64] == k) { $ret Option[int64]::Some(p); }
+    $ret Option[int64]::None;
+}
+
+$fn:"gsorted_get"[T](&[T] keys, int64 n, int64 i) -> Result[T, int64] {
+    $if (i < 0 || i >= n) { $ret Result[T, int64]::Err(ERR_TREE_INDEX_OUT_OF_RANGE); }
+    $ret Result[T, int64]::Ok(keys[i as uint64]);
+}
+
+$fn:"gfold"[T](&[T] a, int64 n, T init, fn(T, T) -> T f) -> T {
+    $var: T acc <- init;
+    $var: int64 i <- 0;
+    $while (i < n) { acc <- f(acc, a[i as uint64]); i += 1; }
+    $ret acc;
+}
+
+$fn:"gcount_if"[T](&[T] a, int64 n, fn(T) -> bool pred) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 c <- 0;
+    $while (i < n) { $if (pred(a[i as uint64])) { c += 1; } i += 1; }
+    $ret c;
+}

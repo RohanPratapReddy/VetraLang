@@ -1,0 +1,26 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::ml_preprocessing_features;
+$buf[float64:7] x;
+$buf[float64:7] t;
+$buf[float64:6] c;
+$buf[float64:6] o;
+$buf[uint64:7] mk;
+$fn:"pf"(float64 v) { tk_i64((v * 1000000.0) as int64); tk_str(" "); $ret; }
+$fn:"main"() -> int64 {
+    $var: MlpScaler s; $var: uint64 i <- 0;
+    tk_init();
+    x[0] <- 1.0; x[1] <- 2.0; x[2] <- 4.0; x[3] <- 7.0; x[4] <- 11.0; x[5] <- 16.0; x[6] <- 100.0;
+    mlp_standard_fit(x[0:7], &s); pf(s.center); pf(s.scale); pf(mlp_scale_apply(&s, 7.0)); pf(mlp_scale_inverse(&s, 1.0)); tk_nl();
+    mlp_robust_fit(x[0:7], t[0:7], &s); pf(s.center); pf(s.scale); pf(mlp_scale_apply(&s, 100.0)); tk_nl();
+    pf(mlp_minmax_f(7.0, 1.0, 100.0)); pf(mlp_yeo_johnson(3.0, 0.5)); pf(mlp_yeo_johnson(-3.0, 0.5)); pf(mlp_yeo_johnson(2.0, 0.0)); pf(mlp_yeo_johnson(-2.0, 2.0)); tk_nl();
+    pf(mlp_yeo_johnson_fit(x[0:7])); tk_nl();
+    x[2] <- 4.0; x[0] <- 5.0; x[1] <- 5.0; x[3] <- 9.0; x[4] <- 5.0; x[5] <- 9.0; x[6] <- 1.0;
+    mk[0] <- 0; mk[1] <- 0; mk[2] <- 1; mk[3] <- 0; mk[4] <- 0; mk[5] <- 0; mk[6] <- 1;
+    pf(mlp_impute_fill(x[0:7], mk[0:7], 0, t[0:7])); pf(mlp_impute_fill(x[0:7], mk[0:7], 1, t[0:7])); pf(mlp_impute_fill(x[0:7], mk[0:7], 2, t[0:7]));
+    mlp_impute_apply(x[0:7], mk[0:7], 6.5); pf(x[2]); pf(x[6]); tk_nl();
+    c[0] <- 2.0; c[1] <- 0.0; c[2] <- 1.0; c[3] <- 1.0; c[4] <- 1.0; c[5] <- 0.0;
+    tk_i64(mlp_tfidf(c[0:6], 2, 3, o[0:6]));
+    i <- 0; $while (i < 6) { pf(o[i]); i += 1; } tk_nl();
+    $ret tk_finish();
+}

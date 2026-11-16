@@ -1,14 +1,19 @@
-$lang: 1;
+$lang: 6;
 $import: $tk::testkit;
 $import: $sm::dl_layers_functional;
+$buf[float64:3] lg; $buf[float64:3] sm; $buf[float64:3] pr; $buf[float64:3] tg;
 $fn:"main"() -> int64 {
     tk_init();
+    lg[0] <- 1.0; lg[1] <- 2.0; lg[2] <- 3.0; pr[0] <- 0.9; pr[1] <- 0.2; pr[2] <- 0.6; tg[0] <- 1.0; tg[1] <- 0.0; tg[2] <- 1.0;
     tk_u64(lay_linear_params(128, 10, 1)); tk_nl();
     tk_u64(lay_conv_params(16, 32, 9, 2, 1)); tk_nl();
     tk_u64(lay_conv_out(224, 7, 3, 2, 1)); tk_u64(lay_same_pad(3, 2)); tk_nl();
     tk_u64(lay_relu_q16(5, 1)); tk_u64(lay_relu6_q16(500000)); tk_nl();
     tk_u64(lay_hard_sigmoid_q16(0, 0)); tk_u64(lay_hard_sigmoid_q16(393216, 0)); tk_u64(lay_hard_sigmoid_q16(393216, 1)); tk_nl();
     tk_u64(lay_dropout_keep(1, 1, 0)); tk_u64(lay_dropout_keep(1, 1, 65536)); tk_nl();
-    tk_i64(lay_softmax()); tk_nl();
+    tk_i64(lay_softmax(lg[0:3], sm[0:3])); tk_nl();
+    tk_i64((lay_exp(1.5) * 1000000.0) as int64); tk_str(" "); tk_i64((lay_log(10.0) * 1000000.0) as int64); tk_str(" "); tk_i64((lay_tanh(0.5) * 1000000.0) as int64); tk_str(" "); tk_i64((lay_sigmoid(-2.0) * 1000000.0) as int64); tk_nl();
+    tk_i64((sm[0] * 1000000.0) as int64); tk_str(" "); tk_i64((sm[2] * 1000000.0) as int64); tk_nl();
+    tk_i64((lay_mse(lg[0:3], pr[0:3]) * 1000000.0) as int64); tk_str(" "); tk_i64((lay_cross_entropy(lg[0:3], 2) * 1000000.0) as int64); tk_str(" "); tk_i64((lay_bce(pr[0:3], tg[0:3]) * 1000000.0) as int64); tk_nl();
     $ret tk_finish();
 }

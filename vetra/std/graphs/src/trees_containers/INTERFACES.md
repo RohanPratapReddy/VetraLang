@@ -7,3 +7,5 @@ Facade `std/graphs/src/trees_containers.vtra`, parts in this folder. Import `$im
 * Graph store: CSR, `off` (n+1 entries) and `cols` (one per arc), weights `w` parallel to `cols`; an undirected edge is two arcs.
 * Doc spelling `Result[T, E]` maps to the status `int64` plus out parameters; `$cls` methods map to functions `prefix_verb(slices, ...)`.
 * Names carry no digits; error codes are the doc codes (graph 8102..8114, 8130..8159, 8160..8179; tree 8180..8199).
+
+Balanced (avl_*, treap_* over stride five node tables), spatial (kd_* over px, py, idx) and generic (Option, Result, gstack_*, gsorted_*, gfold, gcount_if) parts at level eight.

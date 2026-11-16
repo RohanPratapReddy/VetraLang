@@ -1,0 +1,76 @@
+$lang: 6;
+# congestion.vtra : CUBIC and BBR window models and a token bucket as float64 pure state over caller slices (units: segments, seconds).
+$import: ./errors;
+# cube root by Newton iteration from an upper bound start
+$fn:"net_cbrt"(float64 v) -> float64 {
+    $var: float64 x <- 0.0; $var: uint64 i <- 0;
+    $if (v <= 0.0) { $ret 0.0; }
+    x <- 1.0 + v;
+    $if (v < 1.0) { x <- 1.0; }
+    $while (i < 80) { x <- (2.0 * x + v / (x * x)) / 3.0; i += 1; }
+    $ret x;
+}
+# CUBIC (RFC 9438) state slab: [cwnd, ssthresh, w_max, k, epoch start (negative: none), c, beta]
+$fn:"net_cubic_init"(&[float64] s, float64 cwnd) { s[0] <- cwnd; s[1] <- 1000000000.0; s[2] <- cwnd; s[3] <- 0.0; s[4] <- 0.0 - 1.0; s[5] <- 0.4; s[6] <- 0.7; $ret; }
+$fn:"net_cubic_target"(&[float64] s, float64 t) -> float64 { $var: float64 d <- t - s[3]; $ret s[5] * d * d * d + s[2]; }
+# loss event at time now: w_max is the window at loss (fast convergence lowers it when below the previous), window cut by beta
+$fn:"net_cubic_on_loss"(&[float64] s, float64 now) {
+    $if (s[0] < s[2]) { s[2] <- s[0] * (1.0 + s[6]) * 0.5; } $else { s[2] <- s[0]; }
+    s[0] <- s[0] * s[6]; s[1] <- s[0];
+    s[3] <- net_cbrt(s[2] * (1.0 - s[6]) / s[5]); s[4] <- now;
+    $ret;
+}
+# ack of acked segments at time now: slow start below ssthresh, else grow toward the cubic target (at most 1.5 segments per segment acked)
+$fn:"net_cubic_on_ack"(&[float64] s, float64 now, float64 acked) {
+    $var: float64 tgt <- 0.0; $var: float64 inc <- 0.0;
+    $if (s[0] < s[1]) { s[0] <- s[0] + acked; $ret; }
+    $if (s[4] < 0.0) { s[4] <- now; s[3] <- 0.0; s[2] <- s[0]; }
+    tgt <- net_cubic_target(s, now - s[4]);
+    $if (tgt > s[0]) { inc <- (tgt - s[0]) / s[0] * acked; $if (inc > 1.5 * acked) { inc <- 1.5 * acked; } } $else { inc <- 0.01 * acked / s[0]; }
+    s[0] <- s[0] + inc;
+    $ret;
+}
+# BBR state slab: [mode (0 startup 1 drain 2 probe_bw 3 probe_rtt), btl_bw, rt_prop, pacing gain, cwnd gain, cycle index, full bw, full bw count, round count]
+$fn:"net_bbr_init"(&[float64] b) {
+    $var: uint64 i <- 0;
+    $while (i < 9) { b[i] <- 0.0; i += 1; }
+    b[2] <- 1000000.0; b[3] <- 2.885; b[4] <- 2.885;
+    $ret;
+}
+$fn:"net_bbr_bdp"(&[float64] b) -> float64 { $ret b[1] * b[2]; }
+$fn:"net_bbr_pacing_rate"(&[float64] b) -> float64 { $ret b[1] * b[3]; }
+$fn:"net_bbr_cwnd"(&[float64] b, float64 floor_cwnd) -> float64 {
+    $var: float64 c <- net_bbr_bdp(b) * b[4];
+    $if (c < floor_cwnd) { $ret floor_cwnd; }
+    $ret c;
+}
+$fn:"net_bbr_mode"(&[float64] b) -> uint64 { $ret b[0] as uint64; }
+# one round trip sample: delivery rate and round trip time; inflight is the data in flight. Startup ends when bandwidth stops growing by 25% for three rounds; drain until inflight is within the BDP; probe_bw cycles the gains 1.25 0.75 1 1 1 1 1 1
+$fn:"net_bbr_on_round"(&[float64] b, float64 rate, float64 rtt, float64 inflight) {
+    $var: uint64 mode <- b[0] as uint64; $var: uint64 cyc <- 0;
+    $if (rate > b[1]) { b[1] <- rate; }
+    $if (rtt < b[2]) { b[2] <- rtt; }
+    b[8] <- b[8] + 1.0;
+    $if (mode == 0) {
+        $if (b[1] >= b[6] * 1.25) { b[6] <- b[1]; b[7] <- 0.0; } $else { b[7] <- b[7] + 1.0; }
+        $if (b[7] >= 3.0) { b[0] <- 1.0; b[3] <- 0.347; b[4] <- 2.885; }
+        $ret;
+    }
+    $if (mode == 1) {
+        $if (inflight <= net_bbr_bdp(b)) { b[0] <- 2.0; b[3] <- 1.0; b[4] <- 2.0; b[5] <- 0.0; }
+        $ret;
+    }
+    $if (mode == 2) {
+        cyc <- ((b[5] as uint64) + 1) % 8; b[5] <- cyc as float64;
+        $if (cyc == 0) { b[3] <- 1.25; } $else { $if (cyc == 1) { b[3] <- 0.75; } $else { b[3] <- 1.0; } }
+    }
+    $ret;
+}
+# token bucket slab: [tokens, capacity, refill per second, last time]
+$fn:"net_bucket_init"(&[float64] t, float64 cap, float64 rate, float64 now) { t[0] <- cap; t[1] <- cap; t[2] <- rate; t[3] <- now; $ret; }
+$fn:"net_rate_limiter_run"(&[float64] t, float64 now, float64 cost) -> int64 {
+    $var: float64 add <- (now - t[3]) * t[2];
+    $if (add > 0.0) { t[0] <- t[0] + add; $if (t[0] > t[1]) { t[0] <- t[1]; } t[3] <- now; }
+    $if (t[0] >= cost) { t[0] <- t[0] - cost; $ret NETE_OK; }
+    $ret ERR_NETE_FRAME_FLOOD;
+}

@@ -1,0 +1,147 @@
+$lang: 9;
+# raft.vtra : Raft replicated log and key value state machine as pure state over caller slabs, plus single decree Paxos rounds over acceptor slabs. No transport: the caller moves the messages.
+# Log slab: [current term, voted for (0 none), commit index, applied index, last index, entry capacity, snapshot index, snapshot term] then entries of three words (term, key, value); entry i sits at 8 + (i - snapshot index - 1) * 3.
+# State machine slab: [count, capacity] then (key, value) pairs; value DIST_DELETE removes the key.
+$import: ./errors;
+$import: ./consensus;
+$const: uint64 DIST_DELETE <- 18446744073709551615;
+$const: int64 DIST_LOG_MISMATCH <- 1;
+
+$fn:"dist_raft_init"(&[uint64] r) -> int64 {
+    $var: uint64 i <- 0;
+    $if (r.len < 11) { $ret ERR_DIST_MSG_TOO_LARGE; }
+    $while (i < 8) { r[i] <- 0; i += 1; }
+    r[5] <- (r.len - 8) // 3;
+    $ret DIST_OK;
+}
+$fn:"dist_raft_pos"(&[uint64] r, uint64 idx) -> uint64 { $ret 8 + (idx - r[6] - 1) * 3; }
+$fn:"dist_raft_term_at"(&[uint64] r, uint64 idx) -> uint64 {
+    $if (idx == r[6]) { $ret r[7]; }
+    $if (idx < r[6] || idx > r[4]) { $ret 0; }
+    $ret r[dist_raft_pos(r, idx)];
+}
+$fn:"dist_raft_last_term"(&[uint64] r) -> uint64 { $ret dist_raft_term_at(r, r[4]); }
+# leader: append one entry in the current term; returns its index (0 when the slab is full)
+$fn:"dist_raft_append_local"(&[uint64] r, uint64 key, uint64 val) -> uint64 {
+    $var: uint64 p <- 0;
+    $if (r[4] - r[6] >= r[5]) { $ret 0; }
+    r[4] <- r[4] + 1; p <- dist_raft_pos(r, r[4]);
+    r[p] <- r[0]; r[p + 1] <- key; r[p + 2] <- val;
+    $ret r[4];
+}
+# vote request: grants when the term rule and the log up to date rule hold; adopts a higher term and records the vote
+$fn:"dist_raft_request_vote"(&[uint64] r, uint64 term, uint64 cand, uint64 last_index, uint64 last_term) -> bool {
+    $if (term > r[0]) { r[0] <- term; r[1] <- 0; }
+    $if (dist_vote_grant(term, r[0], r[1], cand, last_term, last_index, dist_raft_last_term(r), r[4])) { r[1] <- cand; $ret true; }
+    $ret false;
+}
+# follower side of AppendEntries: ents holds n entries of three words (term, key, value) that start after prev_index. DIST_OK with the match index in matched,
+# DIST_LOG_MISMATCH when the previous entry is absent or differs (the leader backs up), ERR_DIST_STALE_LEADER for an old term.
+$fn:"dist_raft_handle_append"(&[uint64] r, uint64 term, uint64 prev_index, uint64 prev_term, &[uint64] ents, uint64 leader_commit, &uint64 matched) -> int64 {
+    $var: uint64 n <- ents.len // 3; $var: uint64 i <- 0; $var: uint64 idx <- 0; $var: uint64 p <- 0; $var: uint64 last_new <- 0;
+    $if (term < r[0]) { $ret ERR_DIST_STALE_LEADER; }
+    $if (term > r[0]) { r[0] <- term; r[1] <- 0; }
+    $if (prev_index < r[6] || prev_index > r[4] || dist_raft_term_at(r, prev_index) != prev_term) { $ret DIST_LOG_MISMATCH; }
+    last_new <- prev_index;
+    $while (i < n) {
+        idx <- prev_index + 1 + i;
+        $if (idx <= r[4] && dist_raft_term_at(r, idx) != ents[i * 3]) { r[4] <- idx - 1; }
+        $if (idx > r[4]) {
+            $if (r[4] - r[6] >= r[5]) { $ret ERR_DIST_MSG_TOO_LARGE; }
+            r[4] <- idx; p <- dist_raft_pos(r, idx);
+            r[p] <- ents[i * 3]; r[p + 1] <- ents[i * 3 + 1]; r[p + 2] <- ents[i * 3 + 2];
+        }
+        last_new <- idx; i += 1;
+    }
+    $if (leader_commit > r[2]) { $if (leader_commit < last_new) { r[2] <- leader_commit; } $else { r[2] <- last_new; } }
+    *matched <- last_new;
+    $ret DIST_OK;
+}
+$fn:"dist_sm_init"(&[uint64] sm) -> int64 {
+    $if (sm.len < 4) { $ret ERR_DIST_MSG_TOO_LARGE; }
+    sm[0] <- 0; sm[1] <- (sm.len - 2) // 2;
+    $ret DIST_OK;
+}
+$fn:"dist_sm_get"(&[uint64] sm, uint64 key, &uint64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < sm[0]) { $if (sm[2 + i * 2] == key) { *out <- sm[3 + i * 2]; $ret DIST_OK; } i += 1; }
+    $ret 1;
+}
+$fn:"dist_sm_apply"(&[uint64] sm, uint64 key, uint64 val) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- sm[0];
+    $while (i < n && sm[2 + i * 2] != key) { i += 1; }
+    $if (val == DIST_DELETE) {
+        $if (i == n) { $ret DIST_OK; }
+        $while (i + 1 < n) { sm[2 + i * 2] <- sm[4 + i * 2]; sm[3 + i * 2] <- sm[5 + i * 2]; i += 1; }
+        sm[0] <- n - 1; $ret DIST_OK;
+    }
+    $if (i == n) { $if (n >= sm[1]) { $ret ERR_DIST_ALLOC_FAILED; } sm[0] <- n + 1; sm[2 + i * 2] <- key; }
+    sm[3 + i * 2] <- val;
+    $ret DIST_OK;
+}
+# apply committed entries in order to the state machine; returns how many were applied (or a negative status)
+$fn:"dist_apply_entries"(&[uint64] r, &[uint64] sm) -> int64 {
+    $var: int64 cnt <- 0; $var: uint64 p <- 0; $var: int64 st <- 0;
+    $while (r[3] < r[2]) {
+        r[3] <- r[3] + 1; p <- dist_raft_pos(r, r[3]);
+        st <- dist_sm_apply(sm, r[p + 1], r[p + 2]);
+        $if (st != DIST_OK) { r[3] <- r[3] - 1; $ret st; }
+        cnt += 1;
+    }
+    $ret cnt;
+}
+# leader commit index from the match indexes of all nodes (leader included) and the term of each log entry at that index
+$fn:"dist_raft_leader_commit"(&[uint64] r, &[uint64] match) -> uint64 {
+    $var: uint64 q <- dist_quorum(match.len); $var: uint64 c <- r[4]; $var: uint64 i <- 0; $var: uint64 have <- 0;
+    $while (c > r[2]) {
+        have <- 0; i <- 0;
+        $while (i < match.len) { $if (match[i] >= c) { have += 1; } i += 1; }
+        $if (have >= q && dist_raft_term_at(r, c) == r[0]) { r[2] <- c; $ret c; }
+        c -= 1;
+    }
+    $ret r[2];
+}
+# log compaction: drop entries up to the applied index (snapshot of the state machine is the caller's); returns the new snapshot index
+$fn:"dist_raft_snapshot_install"(&[uint64] r) -> uint64 {
+    $var: uint64 upto <- r[3]; $var: uint64 term <- dist_raft_term_at(r, upto); $var: uint64 keep <- r[4] - upto; $var: uint64 i <- 0; $var: uint64 src <- 0;
+    $if (upto <= r[6]) { $ret r[6]; }
+    src <- dist_raft_pos(r, upto + 1);
+    $while (i < keep * 3) { r[8 + i] <- r[src + i]; i += 1; }
+    r[6] <- upto; r[7] <- term;
+    $ret upto;
+}
+
+# Paxos acceptor slab: three words (promised ballot, accepted ballot, accepted value). prepare answers the previous accepted pair.
+$fn:"dist_paxos_prepare"(&[uint64] a, uint64 ballot, &uint64 acc_ballot, &uint64 acc_val) -> bool {
+    $if (!dist_paxos_promise(ballot, a[0])) { $ret false; }
+    a[0] <- ballot; *acc_ballot <- a[1]; *acc_val <- a[2];
+    $ret true;
+}
+$fn:"dist_paxos_accept"(&[uint64] a, uint64 ballot, uint64 val) -> bool {
+    $if (ballot < a[0]) { $ret false; }
+    a[0] <- ballot; a[1] <- ballot; a[2] <- val;
+    $ret true;
+}
+# one synchronous proposer round over n acceptors laid out as n slabs of three words; the proposer adopts the value of the highest accepted ballot among the promises.
+# up_mask bit i set means acceptor i is reachable (bit tests by division). chosen gets the value; ERR_DIST_ABORTED when a quorum is missing in either step.
+$fn:"dist_paxos_run"(&[uint64] accs, uint64 n, uint64 up_mask, uint64 ballot, uint64 val, &uint64 chosen) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 up <- 0; $var: uint64 pro <- 0; $var: uint64 acks <- 0; $var: uint64 bb <- 0; $var: uint64 bv <- 0; $var: uint64 hb <- 0; $var: uint64 v <- val; $var: uint64 bit <- 1; $var: uint64 ab <- 0; $var: uint64 av <- 0;
+    $if (accs.len < n * 3 || n == 0 || n > 60) { $ret ERR_DIST_INVALID_STATE; }
+    i <- 0; bit <- 1;
+    $while (i < n) {
+        up <- (up_mask // bit) & 1;
+        $if (up == 1 && dist_paxos_prepare(accs[i * 3:i * 3 + 3], ballot, &ab, &av)) { pro += 1; $if (ab > hb) { hb <- ab; bv <- av; bb <- ab; } }
+        bit <- bit * 2; i += 1;
+    }
+    $if (pro < dist_quorum(n)) { $ret ERR_DIST_ABORTED; }
+    $if (hb > 0) { v <- bv; }
+    i <- 0; bit <- 1;
+    $while (i < n) {
+        up <- (up_mask // bit) & 1;
+        $if (up == 1 && dist_paxos_accept(accs[i * 3:i * 3 + 3], ballot, v)) { acks += 1; }
+        bit <- bit * 2; i += 1;
+    }
+    $if (acks < dist_quorum(n)) { $ret ERR_DIST_ABORTED; }
+    *chosen <- v;
+    $ret DIST_OK;
+}

@@ -1,0 +1,30 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $ef::flowchart_parser;
+$buf[uint8:400] src; $buf[uint64:400] g; $buf[uint64:400] wk; $buf[float64:100] fw; $buf[uint8:2000] out; $buf[uint64:8] fr; $buf[uint64:8] to; $buf[uint64:8] cp; $buf[uint64:100] sw; $buf[uint64:8] idom;
+$fn:"put"(str s) -> uint64 { $var: uint64 i <- 0; $while (i < s.len) { src[i] <- s[i]; i += 1; } $ret s.len; }
+$fn:"main"() -> int64 {
+    $var: FpeLimits lim; $var: uint64 n <- 0; $var: uint64 layers <- 0; $var: uint64 ol <- 0; $var: uint64 nc <- 0; $var: uint64 b <- 0; $var: uint64 i <- 0;
+    tk_init();
+    fpe_limits_default(&lim);
+    n <- put("flowchart TD\n  A[Start] --> B{Ok?}\n  B -->|yes| C(Go)\n  B -- no --> D[[Stop]]\n  C & D --> E\n%% c\n  E --- A\n");
+    tk_check("parse", fpe_parse_graph(src[0:n], &lim, g[0:400], 16, 16) == 0 && fpe_graph_nodes(g[0:400]) == 5 && fpe_graph_edges(g[0:400]) == 6 && g[2] == 0 && g[3] == 1);
+    tk_check("shapes", g[8 + 4] == 0 && g[8 + 6 + 4] == 7 && g[8 + 12 + 4] == 1 && g[8 + 18 + 4] == 3 && g[8 + 6 + 3] == 3);
+    b <- 8 + 16 * 6 + 1 * 6;
+    tk_check("labels", g[b + 5] == 3 && g[b + 2] == 1 && g[8 + 16 * 6 + 2 * 6 + 5] == 2);
+    tk_check("layout", fpe_layout_sugiyama(g[0:400], wk[0:400], fw[0:100], &layers) == 0 && layers == 4);
+    tk_i64((fw[0] * 1000.0) as int64); tk_str(" "); tk_i64((fw[1] * 1000.0) as int64); tk_nl();
+    tk_i64((fw[2] * 1000.0) as int64); tk_str(" "); tk_i64((fw[3] * 1000.0) as int64); tk_nl();
+    tk_i64((fw[4] * 1000.0) as int64); tk_str(" "); tk_i64((fw[6] * 1000.0) as int64); tk_str(" "); tk_i64((fw[10] * 1000.0) as int64); tk_str(" "); tk_i64((fw[11] * 1000.0) as int64); tk_nl();
+    tk_check("dot", fpe_render_dot(g[0:400], src[0:n], out[0:2000], &ol) == 0 && ol > 40 && out[0] == 'd');
+    tk_check("svg", fpe_render_svg(g[0:400], src[0:n], fw[0:100], out[0:2000], &ol) == 0 && ol > 100 && out[1] == 's');
+    tk_check("errors", fpe_parse_graph(src[0:put("graph LR\nA[open --> B")], &lim, g[0:400], 16, 16) == ERR_FPE_UNCLOSED_SHAPE && fpe_parse_graph(src[0:put("graph LR\nA --> B\nend")], &lim, g[0:400], 16, 16) == ERR_FPE_UNSUPPORTED_DIALECT_FEATURE && fpe_parse_graph(src[0:put("graph LR\nA --> B\nB --> C")], &lim, g[0:400], 2, 16) == ERR_FPE_INPUT_TOO_LARGE && fpe_parse_graph(src[0:put("foo")], &lim, g[0:400], 16, 16) == ERR_FPE_UNSUPPORTED_DIALECT_FEATURE);
+    n <- put("graph LR\nsubgraph s\nA --> B\nend\nclassDef x fill:#f00\nB ==> C\nC -.-> A\n");
+    tk_check("cycle", fpe_parse_graph(src[0:n], &lim, g[0:400], 16, 16) == 0 && g[6] == 1 && fpe_layout_sugiyama(g[0:400], wk[0:400], fw[0:100], &layers) == 0 && layers >= 1);
+    tk_u64(layers); tk_str(" "); tk_u64(fpe_graph_nodes(g[0:400])); tk_str(" "); tk_u64(fpe_graph_edges(g[0:400])); tk_str(" "); tk_i64((fw[6] * 1000.0) as int64); tk_nl();
+    fr[0] <- 0; to[0] <- 1; fr[1] <- 1; to[1] <- 2; fr[2] <- 2; to[2] <- 0; fr[3] <- 2; to[3] <- 3; fr[4] <- 3; to[4] <- 4; fr[5] <- 4; to[5] <- 3; fr[6] <- 0; to[6] <- 3;
+    nc <- fpe_tarjan_scc(fr[0:7], to[0:7], 5, cp[0:5], sw[0:100]);
+    tk_check("tarjan", nc == 2 && cp[0] == cp[1] && cp[1] == cp[2] && cp[3] == cp[4] && cp[0] != cp[3]);
+    tk_check("dom", fpe_dominator_tree(fr[0:7], to[0:7], 5, 0, idom[0:8], sw[0:100]) == 5 && idom[0] == 0 && idom[1] == 0 && idom[2] == 1 && idom[3] == 0 && idom[4] == 3);
+    $ret tk_finish();
+}

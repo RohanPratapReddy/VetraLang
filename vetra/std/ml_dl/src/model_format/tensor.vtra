@@ -1,0 +1,86 @@
+$lang: 6;
+# tensor.vtra : float tensor payloads of the artifact format, little endian.
+#   dtype ids are the dl_core ids (0 f32, 1 f16, 2 bf16) plus MDL_DT_F64 and MDL_DT_FP8_E4M3, MDL_DT_FP8_E5M2
+#   mdl_payload_size(dtype, n) -> uint64                 bytes, zero for an unknown dtype
+#   mdl_tensor_pack(&[float64] x, dtype, &[uint8] out) -> int64, mdl_tensor_unpack(&[uint8] b, dtype, &[float64] out) -> int64   out holds n values (n = out.len)
+#   mdl_save(&[uint8] out, magic_id, dtype, &[float64] x, &uint64 total) -> int64     64 byte header, 8 byte metadata at 64 (payload crc32c, count), payload at 4096
+#   mdl_load(&[uint8] b, dtype, &[float64] out) -> int64                              checks header, metadata, payload length and crc
+$import: $sm::dl_core;
+$import: ./core;
+
+$const: uint64 MDL_DT_F64 <- 16;
+$const: uint64 MDL_DT_FP8_E4M3 <- 17;
+$const: uint64 MDL_DT_FP8_E5M2 <- 18;
+$const: int64 ERR_MDL_BAD_DTYPE <- 8875;
+$const: int64 ERR_MDL_PAYLOAD_CRC <- 8876;
+
+$fn:"mdl_payload_size"(uint64 dtype, uint64 n) -> uint64 {
+    $if (dtype == DLC_F32) { $ret 4 * n; }
+    $if (dtype == DLC_F16 || dtype == DLC_BF16) { $ret 2 * n; }
+    $if (dtype == MDL_DT_F64) { $ret 8 * n; }
+    $if (dtype == MDL_DT_FP8_E4M3 || dtype == MDL_DT_FP8_E5M2) { $ret n; }
+    $ret 0;
+}
+
+$fn:"mdl_tensor_pack"(&[float64] x, uint64 dtype, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 sz <- mdl_payload_size(dtype, x.len);
+    $if (sz == 0 && x.len != 0) { $ret ERR_MDL_BAD_DTYPE; }
+    $if (out.len < sz) { $ret ERR_MDL_TRUNCATED; }
+    $while (i < x.len) {
+        $if (dtype == DLC_F32) { mdl_put(out, 4 * i, 4, dlc_f32_bits(x[i] as float32)); }
+        $if (dtype == DLC_F16) { mdl_put(out, 2 * i, 2, dlc_f64_to_f16(x[i])); }
+        $if (dtype == DLC_BF16) { mdl_put(out, 2 * i, 2, dlc_f64_to_bf16(x[i])); }
+        $if (dtype == MDL_DT_F64) { mdl_put(out, 8 * i, 8, dlc_f64_bits(x[i])); }
+        $if (dtype == MDL_DT_FP8_E4M3) { out[i] <- dlc_f64_to_fp8_e4m3(x[i]) as uint8; }
+        $if (dtype == MDL_DT_FP8_E5M2) { out[i] <- dlc_f64_to_fp8_e5m2(x[i]) as uint8; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"mdl_tensor_unpack"(&[uint8] b, uint64 dtype, &[float64] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 sz <- mdl_payload_size(dtype, out.len);
+    $if (sz == 0 && out.len != 0) { $ret ERR_MDL_BAD_DTYPE; }
+    $if (b.len < sz) { $ret ERR_MDL_TRUNCATED; }
+    $while (i < out.len) {
+        $if (dtype == DLC_F32) { out[i] <- dlc_bits_f32(mdl_get(b, 4 * i, 4)) as float64; }
+        $if (dtype == DLC_F16) { out[i] <- dlc_f16_to_f64(mdl_get(b, 2 * i, 2)); }
+        $if (dtype == DLC_BF16) { out[i] <- dlc_bf16_to_f64(mdl_get(b, 2 * i, 2)); }
+        $if (dtype == MDL_DT_F64) { out[i] <- dlc_bits_f64(mdl_get(b, 8 * i, 8)); }
+        $if (dtype == MDL_DT_FP8_E4M3) { out[i] <- dlc_fp8_e4m3_to_f64(b[i] as uint64); }
+        $if (dtype == MDL_DT_FP8_E5M2) { out[i] <- dlc_fp8_e5m2_to_f64(b[i] as uint64); }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"mdl_save"(&[uint8] out, uint64 magic_id, uint64 dtype, &[float64] x, &uint64 total) -> int64 {
+    $var: uint64 sz <- mdl_payload_size(dtype, x.len);
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $if (sz == 0 && x.len != 0) { $ret ERR_MDL_BAD_DTYPE; }
+    $if (out.len < 4096 + sz) { $ret ERR_MDL_TRUNCATED; }
+    $while (i < 4096) { out[i] <- 0; i += 1; }
+    st <- mdl_tensor_pack(x, dtype, out[4096:4096 + sz]);
+    $if (st != 0) { $ret st; }
+    st <- mdl_header_write(out[0:64], magic_id, 0, 64, 8, 4096, sz);
+    $if (st != 0) { $ret st; }
+    mdl_put(out, 64, 4, mdl_crc32c(out[4096:4096 + sz]));
+    mdl_put(out, 68, 4, x.len);
+    *total <- 4096 + sz;
+    $ret 0;
+}
+
+$fn:"mdl_load"(&[uint8] b, uint64 dtype, &[float64] out) -> int64 {
+    $var: MdlHeader h;
+    $var: int64 st <- mdl_header_read(b, &h);
+    $var: uint64 n <- 0;
+    $if (st != 0) { $ret st; }
+    $if (h.meta_len < 8 || b.len < h.meta_off + 8 || b.len < h.pay_off + h.pay_len) { $ret ERR_MDL_TRUNCATED; }
+    n <- mdl_get(b, h.meta_off + 4, 4);
+    $if (out.len < n || mdl_payload_size(dtype, n) != h.pay_len) { $ret ERR_MDL_BAD_DTYPE; }
+    $if (mdl_get(b, h.meta_off, 4) != mdl_crc32c(b[h.pay_off:h.pay_off + h.pay_len])) { $ret ERR_MDL_PAYLOAD_CRC; }
+    $ret mdl_tensor_unpack(b[h.pay_off:h.pay_off + h.pay_len], dtype, out[0:n]);
+}

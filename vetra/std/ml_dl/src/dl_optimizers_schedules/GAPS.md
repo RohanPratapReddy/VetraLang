@@ -4,6 +4,6 @@ Rigorous tests still to write: known answer tables against the reference librari
 
 | Section | Status | Notes |
 | :--- | :--- | :--- |
-| 1 torch.optim, lr_scheduler, swa | subset | schedules StepLR, MultiStepLR, ExponentialLR, linear warmup, PolynomialLR, OneCycle linear form, Adam bias correction in integers; optimizer updates over float tensors blocked (float gate); cosine schedules, ReduceLROnPlateau blocked, `opt_cosine_lr` stub |
+| 1 torch.optim, lr_scheduler, swa | subset | integer schedules; float64 cosine annealing, SGD momentum with weight decay, Adam and AdamW steps over slices; ReduceLROnPlateau, Lion, swa blocked |
 | 2 keras optimizers, schedules, callbacks, metrics | blocked | closures, floats |
 | 3 reference | informative | |

@@ -1,0 +1,302 @@
+$lang: 6;
+# floats.vtra : float kernels of the tensor engine (float64 slices; float32 where named). Every buffer is the caller's.
+#   ten_matmul_f32(&[float32] a, b, m, k, n, &[float32] c), ten_matmul_f64(&[float64] ..), ten_matmul_bf16(&[float32] a, b, m, k, n, &[float32] c)   inputs rounded to bf16, float32 accumulation
+#   ten_elementwise_f64(&[float64] a, b, op, out) (op as dlc_ew: 0 add 1 sub 2 mul 3 div 4 max 5 min), ten_elementwise_f32(&[float32] ...) (op 0..2)
+#   ten_reduce_f64(&[float64] x, rows, cols, op, axis, &[float64] out)    op 0 sum 1 mean 2 max 3 min
+#   ten_softmax(&[float64] x, rows, cols, &[float64] out)                 row wise, max subtracted
+#   ten_normal_box_muller(&[uint64] ctr, &[uint64] key, &[float64] out)   one Philox block gives two normals (out needs two)
+#   ten_conv(&[float64] x, h, w, &[float64] k, kh, kw, stride, pad, &[float64] out) -> int64     single channel cross correlation, zero padding
+#   ten_attention(&[float64] q, k, v, n, d, causal, &[float64] out)       one head, softmax(q k^T / sqrt(d)) v, k and v rows are keys
+#   ten_eigval(&[float64] a, n, &[float64] vals), ten_eigvec(a, n, &[float64] vals, &[float64] vecs)   symmetric Jacobi, a is overwritten, ascending values, eigenvectors in columns
+#   ten_sparse_matmul(&[uint64] row_ptr, &[uint64] col, &[float64] val, &[float64] x, &[float64] y) -> int64     CSR matrix times vector
+$import: ./errors;
+$import: ./kernel;
+$import: $sm::dl_core;
+$import: $sm::dl_layers_functional;
+$buf[uint64:4] ten_blk;
+$buf[float64:64] ten_att_row;
+
+$fn:"ten_matmul_f32"(&[float32] a, &[float32] b, uint64 m, uint64 k, uint64 n, &[float32] c) -> int64 {
+    $if (dlc_matmul_f32(a, b, m, k, n, c) != 0) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $ret TEN_OK;
+}
+
+$fn:"ten_matmul_f64"(&[float64] a, &[float64] b, uint64 m, uint64 k, uint64 n, &[float64] c) -> int64 {
+    $if (dlc_matmul(a, b, m, k, n, c) != 0) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $ret TEN_OK;
+}
+
+$fn:"ten_bf16_round"(float32 x) -> float32 { $ret dlc_round_bf16(x as float64) as float32; }
+
+$fn:"ten_matmul_bf16"(&[float32] a, &[float32] b, uint64 m, uint64 k, uint64 n, &[float32] c) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 t <- 0;
+    $var: float32 s <- 0.0 as float32;
+    $if (a.len < m * k || b.len < k * n || c.len < m * n) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $while (i < m) {
+        j <- 0;
+        $while (j < n) {
+            s <- 0.0 as float32; t <- 0;
+            $while (t < k) { s <- s + ten_bf16_round(a[i * k + t]) * ten_bf16_round(b[t * n + j]); t += 1; }
+            c[i * n + j] <- s; j += 1;
+        }
+        i += 1;
+    }
+    $ret TEN_OK;
+}
+
+$fn:"ten_elementwise_f64"(&[float64] a, &[float64] b, uint64 op, &[float64] out) -> int64 {
+    $if (dlc_ew(op, a, b, out) != 0) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $ret TEN_OK;
+}
+
+$fn:"ten_elementwise_f32"(&[float32] a, &[float32] b, uint64 op, &[float32] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len || out.len < a.len || op > 2) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $while (i < a.len) {
+        $if (op == 0) { out[i] <- a[i] + b[i]; }
+        $if (op == 1) { out[i] <- a[i] - b[i]; }
+        $if (op == 2) { out[i] <- a[i] * b[i]; }
+        i += 1;
+    }
+    $ret TEN_OK;
+}
+
+$fn:"ten_reduce_f64"(&[float64] x, uint64 rows, uint64 cols, uint64 op, uint64 axis, &[float64] out) -> int64 {
+    $var: uint64 o <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 outn <- rows;
+    $var: float64 v <- 0.0;
+    $var: float64 acc <- 0.0;
+    $if (axis > 1 || op > 3 || x.len < rows * cols) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $if (axis == 0) { cnt <- rows; } $else { cnt <- cols; }
+    $if (axis == 0) { outn <- cols; }
+    $if (out.len < outn || cnt == 0) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $while (o < outn) {
+        t <- 0;
+        $while (t < cnt) {
+            $if (axis == 0) { at <- t * cols + o; } $else { at <- o * cols + t; }
+            v <- x[at];
+            $if (t == 0) { acc <- v; }
+            $else {
+                $if (op <= 1) { acc <- acc + v; }
+                $if (op == 2 && v > acc) { acc <- v; }
+                $if (op == 3 && v < acc) { acc <- v; }
+            }
+            t += 1;
+        }
+        $if (op == 1) { acc <- acc / (cnt as float64); }
+        out[o] <- acc;
+        o += 1;
+    }
+    $ret TEN_OK;
+}
+
+$fn:"ten_softmax"(&[float64] x, uint64 rows, uint64 cols, &[float64] out) -> int64 {
+    $var: uint64 r <- 0;
+    $var: uint64 c <- 0;
+    $var: float64 mx <- 0.0;
+    $var: float64 s <- 0.0;
+    $if (x.len < rows * cols || out.len < rows * cols || cols == 0) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $while (r < rows) {
+        mx <- x[r * cols]; c <- 1;
+        $while (c < cols) { $if (x[r * cols + c] > mx) { mx <- x[r * cols + c]; } c += 1; }
+        s <- 0.0; c <- 0;
+        $while (c < cols) { out[r * cols + c] <- lay_exp(x[r * cols + c] - mx); s <- s + out[r * cols + c]; c += 1; }
+        c <- 0;
+        $while (c < cols) { out[r * cols + c] <- out[r * cols + c] / s; c += 1; }
+        r += 1;
+    }
+    $ret TEN_OK;
+}
+
+$fn:"ten_normal_box_muller"(&[uint64] ctr, &[uint64] key, &[float64] out) -> int64 {
+    $var: float64 u1 <- 0.0;
+    $var: float64 u2 <- 0.0;
+    $var: float64 rr <- 0.0;
+    $if (out.len < 2 || ctr.len < 4 || key.len < 2) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    ten_philox(ctr, key, ten_blk[0:4]);
+    u1 <- ((ten_blk[0] as float64) + 0.5) / 4294967296.0;
+    u2 <- ((ten_blk[1] as float64) + 0.5) / 4294967296.0;
+    rr <- sqrt(-2.0 * lay_log(u1));
+    out[0] <- rr * dlc_cos(6.283185307179586 * u2);
+    out[1] <- rr * dlc_sin(6.283185307179586 * u2);
+    $ret TEN_OK;
+}
+
+$fn:"ten_conv"(&[float64] x, uint64 h, uint64 w, &[float64] k, uint64 kh, uint64 kw, uint64 stride, uint64 pad, &[float64] out) -> int64 {
+    $var: uint64 oh <- 0;
+    $var: uint64 ow <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 yy <- 0;
+    $var: uint64 xx <- 0;
+    $var: float64 s <- 0.0;
+    $if (stride == 0 || kh == 0 || kw == 0 || h + 2 * pad < kh || w + 2 * pad < kw || x.len < h * w || k.len < kh * kw) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    oh <- (h + 2 * pad - kh) // stride + 1;
+    ow <- (w + 2 * pad - kw) // stride + 1;
+    $if (out.len < oh * ow) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $while (i < oh) {
+        j <- 0;
+        $while (j < ow) {
+            s <- 0.0; a <- 0;
+            $while (a < kh) {
+                b <- 0;
+                $while (b < kw) {
+                    yy <- i * stride + a; xx <- j * stride + b;
+                    $if (yy >= pad && yy < h + pad && xx >= pad && xx < w + pad) { s <- s + x[(yy - pad) * w + (xx - pad)] * k[a * kw + b]; }
+                    b += 1;
+                }
+                a += 1;
+            }
+            out[i * ow + j] <- s;
+            j += 1;
+        }
+        i += 1;
+    }
+    $ret TEN_OK;
+}
+
+$fn:"ten_attention"(&[float64] q, &[float64] k, &[float64] v, uint64 n, uint64 d, uint64 causal, &[float64] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 t <- 0;
+    $var: float64 sc <- 0.0;
+    $var: float64 mx <- 0.0;
+    $var: float64 s <- 0.0;
+    $var: float64 acc <- 0.0;
+    $var: float64 wgt <- 0.0;
+    $var: uint64 lim <- 0;
+    $if (n == 0 || d == 0 || q.len < n * d || k.len < n * d || v.len < n * d || out.len < n * d || n > 64) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $while (i < n) {
+        lim <- n;
+        $if (causal != 0) { lim <- i + 1; }
+        mx <- 0.0; j <- 0;
+        $while (j < lim) {
+            sc <- 0.0; t <- 0;
+            $while (t < d) { sc <- sc + q[i * d + t] * k[j * d + t]; t += 1; }
+            sc <- sc / sqrt(d as float64);
+            $if (j == 0 || sc > mx) { mx <- sc; }
+            ten_att_row[j] <- sc;
+            j += 1;
+        }
+        s <- 0.0; j <- 0;
+        $while (j < lim) { ten_att_row[j] <- lay_exp(ten_att_row[j] - mx); s <- s + ten_att_row[j]; j += 1; }
+        t <- 0;
+        $while (t < d) {
+            acc <- 0.0; j <- 0;
+            $while (j < lim) { wgt <- ten_att_row[j] / s; acc <- acc + wgt * v[j * d + t]; j += 1; }
+            out[i * d + t] <- acc;
+            t += 1;
+        }
+        i += 1;
+    }
+    $ret TEN_OK;
+}
+
+# cyclic Jacobi on a symmetric n x n matrix (n up to 16); vecs may be empty to skip eigenvectors
+$fn:"ten_jacobi"(&[float64] a, uint64 n, &[float64] vals, &[float64] vecs) -> int64 {
+    $var: uint64 sweep <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 r <- 0;
+    $var: float64 off <- 0.0;
+    $var: float64 theta <- 0.0;
+    $var: float64 t <- 0.0;
+    $var: float64 c <- 0.0;
+    $var: float64 s <- 0.0;
+    $var: float64 x <- 0.0;
+    $var: float64 y <- 0.0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $if (n == 0 || a.len < n * n || vals.len < n) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $if (vecs.len >= n * n) {
+        i <- 0;
+        $while (i < n * n) { vecs[i] <- 0.0; i += 1; }
+        i <- 0;
+        $while (i < n) { vecs[i * n + i] <- 1.0; i += 1; }
+    }
+    $while (sweep < 60) {
+        off <- 0.0; p <- 0;
+        $while (p < n) { q <- p + 1; $while (q < n) { off <- off + a[p * n + q] * a[p * n + q]; q += 1; } p += 1; }
+        $if (off < 0.00000000000000000001) { $break; }
+        p <- 0;
+        $while (p < n) {
+            q <- p + 1;
+            $while (q < n) {
+                $if (fabs(a[p * n + q]) > 0.0000000000000000000001) {
+                    theta <- (a[q * n + q] - a[p * n + p]) / (2.0 * a[p * n + q]);
+                    $if (theta >= 0.0) { t <- 1.0 / (theta + sqrt(theta * theta + 1.0)); } $else { t <- -1.0 / (-theta + sqrt(theta * theta + 1.0)); }
+                    c <- 1.0 / sqrt(t * t + 1.0); s <- t * c;
+                    r <- 0;
+                    $while (r < n) {
+                        x <- a[r * n + p]; y <- a[r * n + q];
+                        a[r * n + p] <- c * x - s * y; a[r * n + q] <- s * x + c * y;
+                        r += 1;
+                    }
+                    r <- 0;
+                    $while (r < n) {
+                        x <- a[p * n + r]; y <- a[q * n + r];
+                        a[p * n + r] <- c * x - s * y; a[q * n + r] <- s * x + c * y;
+                        r += 1;
+                    }
+                    $if (vecs.len >= n * n) {
+                        r <- 0;
+                        $while (r < n) {
+                            x <- vecs[r * n + p]; y <- vecs[r * n + q];
+                            vecs[r * n + p] <- c * x - s * y; vecs[r * n + q] <- s * x + c * y;
+                            r += 1;
+                        }
+                    }
+                }
+                q += 1;
+            }
+            p += 1;
+        }
+        sweep += 1;
+    }
+    i <- 0;
+    $while (i < n) { vals[i] <- a[i * n + i]; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        j <- i + 1;
+        $while (j < n) {
+            $if (vals[j] < vals[i]) {
+                x <- vals[i]; vals[i] <- vals[j]; vals[j] <- x;
+                $if (vecs.len >= n * n) {
+                    r <- 0;
+                    $while (r < n) { x <- vecs[r * n + i]; vecs[r * n + i] <- vecs[r * n + j]; vecs[r * n + j] <- x; r += 1; }
+                }
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    $ret TEN_OK;
+}
+
+$fn:"ten_eigval"(&[float64] a, uint64 n, &[float64] vals) -> int64 { $ret ten_jacobi(a, n, vals, a[0:0]); }
+$fn:"ten_eigvec"(&[float64] a, uint64 n, &[float64] vals, &[float64] vecs) -> int64 { $ret ten_jacobi(a, n, vals, vecs); }
+
+$fn:"ten_sparse_matmul"(&[uint64] row_ptr, &[uint64] col, &[float64] val, &[float64] x, &[float64] y) -> int64 {
+    $var: uint64 r <- 0;
+    $var: uint64 e <- 0;
+    $var: float64 s <- 0.0;
+    $if (row_ptr.len < 1 || y.len + 1 < row_ptr.len) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $while (r + 1 < row_ptr.len) {
+        s <- 0.0; e <- row_ptr[r];
+        $while (e < row_ptr[r + 1]) {
+            $if (e >= col.len || e >= val.len || col[e] >= x.len) { $ret ERR_TENSOR_DIM_MISMATCH; }
+            s <- s + val[e] * x[col[e]];
+            e += 1;
+        }
+        y[r] <- s;
+        r += 1;
+    }
+    $ret TEN_OK;
+}

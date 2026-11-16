@@ -1,0 +1,27 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::dl_core;
+$buf[float64:6] ma;
+$buf[float64:6] mb;
+$buf[float64:6] mc;
+$buf[float32:2] f32a;
+$buf[uint64:2] sa;
+$buf[uint64:2] sb;
+$fn:"pf"(float64 x) { tk_i64((x * 1000000.0) as int64); tk_str(" "); $ret; }
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_hex(dlc_f64_to_f16(1.0), 4); tk_str(" "); tk_hex(dlc_f64_to_f16(65504.0), 4); tk_str(" "); tk_hex(dlc_f64_to_f16(65520.0), 4); tk_str(" ");
+    tk_hex(dlc_f64_to_f16(0.1), 4); tk_str(" "); tk_hex(dlc_f64_to_f16(-2.5), 4); tk_str(" "); tk_hex(dlc_f64_to_f16((1.0 / 16777216.0)), 4); tk_nl();
+    tk_hex(dlc_f64_to_bf16(1.0), 4); tk_str(" "); tk_hex(dlc_f64_to_bf16(3.140625), 4); tk_str(" ");
+    tk_hex(dlc_f64_to_fp8_e4m3(448.0), 2); tk_str(" "); tk_hex(dlc_f64_to_fp8_e4m3(500.0), 2); tk_str(" "); tk_hex(dlc_f64_to_fp8_e4m3(0.001953125), 2); tk_str(" ");
+    tk_hex(dlc_f64_to_fp8_e5m2(57344.0), 2); tk_str(" "); tk_hex(dlc_f64_to_fp8_e5m2(1.5), 2); tk_nl();
+    pf(dlc_f16_to_f64(0x2E66)); pf(dlc_f16_to_f64(0xC100)); pf(dlc_bf16_to_f64(0x4049)); pf(dlc_fp8_e4m3_to_f64(0x7E)); pf(dlc_fp8_e5m2_to_f64(0x3E)); tk_nl();
+    ma[0] <- 1.0; ma[1] <- 2.0; ma[2] <- 3.0; ma[3] <- 4.0; ma[4] <- 5.0; ma[5] <- 6.0;
+    mb[0] <- 1.0; mb[1] <- 0.5; mb[2] <- 2.0; mb[3] <- 1.0; mb[4] <- 0.0; mb[5] <- 3.0;
+    tk_i64(dlc_matmul(ma[0:6], mb[0:6], 2, 3, 2, mc[0:6])); tk_str(" "); pf(mc[0]); pf(mc[1]); pf(mc[2]); pf(mc[3]); tk_nl();
+    sa[0] <- 2; sa[1] <- 3; sb[0] <- 3;
+    tk_i64(dlc_bcast_ew(0, ma[0:6], sa[0:2], mb[0:3], sb[0:1], mc[0:6])); tk_str(" "); pf(mc[0]); pf(mc[2]); pf(mc[3]); pf(mc[5]); tk_nl();
+    f32a[0] <- 1.5 as float32; tk_u64(dlc_f32_bits(f32a[0])); tk_str(" "); pf(dlc_bits_f64(0x4000000000000000)); tk_nl();
+    pf(dlc_sin(10.0)); pf(dlc_cos(1.0)); pf(dlc_sin(-100.5)); pf(dlc_sum(ma[0:6])); pf(dlc_mean(ma[0:6])); tk_nl();
+    $ret tk_finish();
+}

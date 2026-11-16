@@ -1,0 +1,46 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::ml_linear_svm_neighbors;
+$buf[float64:16] x;
+$buf[float64:8] y;
+$buf[float64:8] yb;
+$buf[float64:8] ys;
+$buf[float64:2] coef;
+$buf[float64:40] work;
+$buf[float64:8] al;
+$buf[float64:8] er;
+$buf[float64:8] dist;
+$buf[float64:3] sel;
+$buf[float64:2] row;
+$buf[float64:4] gm;
+$buf[float64:4] gv;
+$buf[float64:2] gp;
+$buf[float64:4] lc;
+$buf[float64:2] li;
+$fn:"pf"(float64 v) { tk_i64((v * 1000000.0) as int64); tk_str(" "); $ret; }
+$fn:"main"() -> int64 {
+    $var: float64 b <- 0.0; $var: uint64 i <- 0;
+    tk_init();
+    x[0] <- 1.0; x[1] <- 2.0; x[2] <- 2.0; x[3] <- 1.0; x[4] <- 3.0; x[5] <- 4.0; x[6] <- 4.0; x[7] <- 3.0;
+    x[8] <- 5.0; x[9] <- 6.0; x[10] <- 6.0; x[11] <- 5.0; x[12] <- 7.0; x[13] <- 9.0; x[14] <- 8.0; x[15] <- 7.0;
+    y[0] <- 4.1; y[1] <- 3.9; y[2] <- 9.2; y[3] <- 7.8; y[4] <- 12.1; y[5] <- 10.9; y[6] <- 20.2; y[7] <- 15.8;
+    tk_i64(mll_ridge_fit(x[0:16], 8, 2, y[0:8], 0.0, coef[0:2], &b, work[0:16])); pf(coef[0]); pf(coef[1]); pf(b); tk_nl();
+    tk_i64(mll_ridge_fit(x[0:16], 8, 2, y[0:8], 2.0, coef[0:2], &b, work[0:16])); pf(coef[0]); pf(coef[1]); pf(b); tk_nl();
+    tk_u64(mll_enet_fit(x[0:16], 8, 2, y[0:8], 0.5, 1.0, 1000, 0.00000001, coef[0:2], &b, work[0:10])); pf(coef[0]); pf(coef[1]); pf(b); tk_nl();
+    tk_u64(mll_enet_fit(x[0:16], 8, 2, y[0:8], 0.5, 0.5, 1000, 0.00000001, coef[0:2], &b, work[0:10])); pf(coef[0]); pf(coef[1]); pf(b); tk_nl();
+    yb[0] <- 0.0; yb[1] <- 0.0; yb[2] <- 1.0; yb[3] <- 0.0; yb[4] <- 0.0; yb[5] <- 1.0; yb[6] <- 1.0; yb[7] <- 1.0;
+    tk_u64(mll_logistic_fit(x[0:16], 8, 2, yb[0:8], 1.0, 50, coef[0:2], &b, work[0:12])); pf(coef[0]); pf(coef[1]); pf(b);
+    row[0] <- 6.0; row[1] <- 6.0; pf(mll_logistic_proba(coef[0:2], b, row[0:2])); tk_nl();
+    ys[0] <- -1.0; ys[1] <- -1.0; ys[2] <- 1.0; ys[3] <- -1.0; ys[4] <- -1.0; ys[5] <- 1.0; ys[6] <- 1.0; ys[7] <- 1.0;
+    tk_u64(mll_svm_fit(x[0:16], 8, 2, ys[0:8], 10.0, MLL_KERNEL_LINEAR, 0.0, 0.001, 3, al[0:8], &b, er[0:8])); pf(b);
+    i <- 0; $while (i < 8) { pf(al[i]); i += 1; }
+    row[0] <- 6.0; row[1] <- 6.0; pf(mll_svm_decision(x[0:16], 8, 2, ys[0:8], al[0:8], b, MLL_KERNEL_LINEAR, 0.0, row[0:2])); tk_nl();
+    tk_u64(mll_svm_fit(x[0:16], 8, 2, ys[0:8], 10.0, MLL_KERNEL_RBF, 0.1, 0.001, 3, al[0:8], &b, er[0:8])); pf(b);
+    pf(mll_svm_decision(x[0:16], 8, 2, ys[0:8], al[0:8], b, MLL_KERNEL_RBF, 0.1, row[0:2])); row[0] <- 1.0; row[1] <- 2.0; pf(mll_svm_decision(x[0:16], 8, 2, ys[0:8], al[0:8], b, MLL_KERNEL_RBF, 0.1, row[0:2])); tk_nl();
+    row[0] <- 5.0; row[1] <- 5.5; pf(mll_knn_classify(x[0:16], 8, 2, yb[0:8], row[0:2], 3, dist[0:8], sel[0:3])); pf(mll_knn_regress(x[0:16], 8, 2, y[0:8], row[0:2], 3, dist[0:8], sel[0:3])); tk_nl();
+    tk_i64(mll_gnb_fit(x[0:16], 8, 2, yb[0:8], 2, gm[0:4], gv[0:4], gp[0:2])); pf(gm[0]); pf(gv[0]); pf(gm[3]); pf(gv[3]); pf(gp[1]);
+    tk_u64(mll_gnb_predict(2, 2, gm[0:4], gv[0:4], gp[0:2], row[0:2])); row[0] <- 1.0; row[1] <- 1.0; tk_u64(mll_gnb_predict(2, 2, gm[0:4], gv[0:4], gp[0:2], row[0:2])); tk_nl();
+    tk_i64(mll_lda_fit(x[0:16], 8, 2, yb[0:8], 2, gm[0:4], lc[0:4], li[0:2], work[0:8])); pf(lc[0]); pf(lc[1]); pf(lc[2]); pf(lc[3]); pf(li[0]); pf(li[1]);
+    row[0] <- 6.0; row[1] <- 6.5; tk_u64(mll_lda_predict(2, 2, lc[0:4], li[0:2], row[0:2])); row[0] <- 1.0; row[1] <- 1.0; tk_u64(mll_lda_predict(2, 2, lc[0:4], li[0:2], row[0:2])); tk_nl();
+    $ret tk_finish();
+}

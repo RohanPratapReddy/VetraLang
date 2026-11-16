@@ -5,7 +5,7 @@ Rigorous tests still to write: known answer tables against the reference librari
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 1 data utilities | subset | covered by dataloader_tensordata; tf.data closures blocked |
-| 2 amp loss scaling | subset | scale update and unscale in integers; autocast and fp16 and bf16 casts blocked (float gate), `amp_autocast_f16` stub |
+| 2 amp loss scaling and autocast | subset | integer scale logic plus float autocast round trip, inf check (dist.vtra); the checkpoint recompute needs a closure per segment and is not built |
 | 2 activation checkpointing | subset | segment bounds only; recompute needs closures |
-| 2 distributions | subset | probability table validation; sampling, log_prob, entropy blocked (float gate) |
+| 2 distributions | subset | normal, bernoulli, uniform, exponential, categorical: sample, log_prob, entropy, KL of normals (dist.vtra); no multivariate, beta, gamma, dirichlet |
 | 3 errors and extended surface | subset | band constants only |

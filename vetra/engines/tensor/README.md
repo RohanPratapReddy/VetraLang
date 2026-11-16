@@ -1,6 +1,6 @@
 # tensor engine
 
-Tensor shape algebra, einsum grammar, integer kernels and Philox RNG. Implemented in Vetra from `docs/engines/tensor-engine.md`: error band, configuration and id tables, pure integer logic, and stubs that answer the registered not-implemented status where floats, sockets, SIMD, async or hardware are required.
+Tensor shape algebra, einsum grammar, integer and float kernels and Philox RNG. Implemented in Vetra from `docs/engines/tensor-engine.md`: error band, configuration and id tables, pure integer logic, and stubs that answer the registered not-implemented status where floats, sockets, SIMD, async or hardware are required.
 
 | Path | Content |
 | :-- | :-- |

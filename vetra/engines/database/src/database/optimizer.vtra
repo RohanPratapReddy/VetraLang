@@ -1,0 +1,78 @@
+$lang: 6;
+# optimizer.vtra : wait-for graph deadlock detection over edge lists and the cost model of the optimizer (float64 costs, postgres-like unit costs).
+$import: ./errors;
+$const: uint64 DBE_WFG_MAX <- 64;
+# edges (waiter from[i] waits for holder to[i]) over txns 0..n-1, n <= 64: transitive closure, txns on a cycle counted; victim = youngest (highest id) on a cycle
+$fn:"dbe_wfg_victim"(&[uint64] from, &[uint64] to, uint64 n, &uint64 victim) -> uint64 {
+    $var: Arr[uint8:4096] r; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0; $var: uint64 cnt <- 0;
+    $if (n > DBE_WFG_MAX || from.len != to.len) { $ret 0; }
+    $while (i < 4096) { r[i] <- 0; i += 1; }
+    i <- 0; $while (i < from.len) { $if (from[i] < n && to[i] < n) { r[from[i] * n + to[i]] <- 1; } i += 1; }
+    k <- 0;
+    $while (k < n) {
+        i <- 0;
+        $while (i < n) {
+            $if (r[i * n + k] != 0) { j <- 0; $while (j < n) { $if (r[k * n + j] != 0) { r[i * n + j] <- 1; } j += 1; } }
+            i += 1;
+        }
+        k += 1;
+    }
+    i <- 0;
+    $while (i < n) { $if (r[i * n + i] != 0) { cnt += 1; *victim <- i; } i += 1; }
+    $ret cnt;
+}
+$fn:"dbe_wfg_status"(&[uint64] from, &[uint64] to, uint64 n) -> int64 {
+    $var: uint64 v <- 0;
+    $if (dbe_wfg_victim(from, to, n, &v) != 0) { $ret ERR_DBE_DEADLOCK_DETECTED; }
+    $ret DBE_OK;
+}
+
+# natural logarithm by range reduction to [1, 2) and the atanh series
+$fn:"dbe_ln"(float64 x) -> float64 {
+    $var: float64 m <- x; $var: float64 k <- 0.0; $var: float64 t <- 0.0; $var: float64 t2 <- 0.0; $var: float64 s <- 0.0;
+    $if (x <= 0.0) { $ret 0.0; }
+    $while (m >= 2.0) { m <- m * 0.5; k <- k + 1.0; }
+    $while (m < 1.0) { m <- m * 2.0; k <- k - 1.0; }
+    t <- (m - 1.0) / (m + 1.0); t2 <- t * t;
+    s <- t * (1.0 + t2 * (0.3333333333333333 + t2 * (0.2 + t2 * (0.142857142857143 + t2 * (0.1111111111111111 + t2 * 0.0909090909090909)))));
+    $ret 2.0 * s + k * 0.6931471805599453;
+}
+$fn:"dbe_log2"(float64 x) -> float64 { $ret dbe_ln(x) / 0.6931471805599453; }
+# unit costs: sequential page 1.0, random page 4.0, tuple 0.01, index tuple 0.005, operator 0.0025
+$fn:"dbe_cost_seq_scan"(float64 pages, float64 rows) -> float64 { $ret pages + rows * 0.01; }
+$fn:"dbe_cost_index_scan"(float64 height, float64 out_rows) -> float64 { $ret height * 4.0 + out_rows * 4.0 + out_rows * 0.005; }
+$fn:"dbe_cost_sort"(float64 rows) -> float64 {
+    $if (rows <= 1.0) { $ret 0.0; }
+    $ret rows * dbe_log2(rows) * 0.005;
+}
+$fn:"dbe_cost_nested_loop"(float64 outer_rows, float64 inner_cost) -> float64 { $ret outer_rows * inner_cost; }
+$fn:"dbe_cost_hash_join"(float64 outer_rows, float64 inner_rows) -> float64 { $ret inner_rows * 0.0125 + outer_rows * 0.0075; }
+$fn:"dbe_cost_merge_join"(float64 outer_rows, float64 inner_rows) -> float64 { $ret dbe_cost_sort(outer_rows) + dbe_cost_sort(inner_rows) + (outer_rows + inner_rows) * 0.005; }
+# selectivity of lo..hi over an equi-depth histogram: bounds b[0..m] split the column into m buckets of equal row share
+$fn:"dbe_sel_range"(&[int64] b, int64 lo, int64 hi) -> float64 {
+    $var: uint64 i <- 0; $var: float64 acc <- 0.0; $var: float64 bl <- 0.0; $var: float64 bh <- 0.0; $var: float64 a <- 0.0; $var: float64 z <- 0.0;
+    $if (b.len < 2 || hi < lo) { $ret 0.0; }
+    $while (i + 1 < b.len) {
+        bl <- b[i] as float64; bh <- b[i + 1] as float64; a <- lo as float64; z <- hi as float64;
+        $if (z >= bl && a <= bh) {
+            $if (bh > bl) {
+                $if (a < bl) { a <- bl; } $if (z > bh) { z <- bh; }
+                acc <- acc + (z - a) / (bh - bl);
+            } $else { acc <- acc + 1.0; }
+        }
+        i += 1;
+    }
+    $ret acc / ((b.len - 1) as float64);
+}
+# scan choice: 0 sequential, 1 index
+$fn:"dbe_optimize"(float64 rows, float64 pages, float64 sel, float64 height) -> uint64 {
+    $if (dbe_cost_index_scan(height, rows * sel) < dbe_cost_seq_scan(pages, rows)) { $ret 1; }
+    $ret 0;
+}
+# join choice: 0 nested loop over an index probe, 1 hash, 2 merge; returns the cheapest, ties to the lower id
+$fn:"dbe_join_choice"(float64 outer_rows, float64 inner_rows, float64 probe_cost) -> uint64 {
+    $var: float64 nl <- dbe_cost_nested_loop(outer_rows, probe_cost); $var: float64 hj <- dbe_cost_hash_join(outer_rows, inner_rows); $var: float64 mj <- dbe_cost_merge_join(outer_rows, inner_rows);
+    $if (nl <= hj && nl <= mj) { $ret 0; }
+    $if (hj <= mj) { $ret 1; }
+    $ret 2;
+}

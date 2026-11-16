@@ -6,7 +6,8 @@ Reused libraries: std/ml_dl dl_core (container exclusivity), dl_optimizers_sched
 
 Functions (catalog): wube_optimizer_integer wube_mode_check wube_mode_needs_backward wube_mode_mem_percent wube_exec_class 
 
-Stubs (answer the not-implemented status): wube_backward wube_step wube_adam_step wube_adamw_step wube_lion_step wube_shampoo_step wube_vjp_register wube_jvp wube_gradcheck wube_rollback_ckpt wube_unscale wube_dni_attach wube_feedback_alignment wube_forward_forward wube_reversible_backward wube_allreduce_grads wube_shadow_ring_step wube_state_dict wube_cosine_lr 
+Float64 steps: wube_adam_step wube_adamw_step wube_lion_step wube_unscale wube_cosine_lr (level six).
+Stubs (answer the not-implemented status): wube_backward wube_step wube_shampoo_step wube_vjp_register wube_jvp wube_gradcheck wube_rollback_ckpt wube_dni_attach wube_feedback_alignment wube_forward_forward wube_reversible_backward wube_allreduce_grads wube_shadow_ring_step wube_state_dict
 
 Functions (update): wube_isqrt wube_param_exclusive wube_grad_check wube_sgd_step wube_clip_value wube_clip_norm wube_accum_step_now wube_scaler_update wube_ckpt_segment wube_ckpt_boundary wube_lr wube_loss_spike wube_quant_range 
 
