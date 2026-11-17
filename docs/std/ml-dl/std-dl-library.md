@@ -51,7 +51,9 @@ Cancellation: dropping the `$handle` of an async step rolls the parameters back 
 |   ├── std-dl-optimizers-schedules-library.md    ::optim, ::lr_scheduler, ::swa, ::callbacks, ::metrics   |
 |   ├── std-dl-data-amp-distributions-library.md  ::data, ::tf_data, ::amp, ::checkpoint, ::distributions  |
 |   ├── std-dl-distributed-compiler-deploy-library::distributed ($pshard), ::compile/fx/export, ::ao/tflite|
-|   └── std-dl-domains-vision-text-audio-library  ::vision, ::audio, ::text, ::applications, ::trainer     |
+|   ├── std-dl-domains-vision-text-audio-library  ::vision, ::audio, ::text, ::applications, ::trainer     |
+|   ├── std-langchain-and-langgraph-library.md    $std::langchain, $std::langgraph (Agentic RAG & Pregel)  |
+|   └── std-agent-orchestrators-rewoo-codeact-library.md $std::agent_orch / ::rewoo / ::codeact / ::hybrid|
 +----------------------------------------------------------------------------------------------------------+
 ```
 
@@ -63,6 +65,8 @@ Cancellation: dropping the `$handle` of an async step rolls the parameters back 
 | **4** | [`std-dl-data-amp-distributions-library.md`](std-dl-data-amp-distributions-library.md) | `torch.utils.data`, `tf.data`, `torch.amp`, `keras.mixed_precision`, `torch.utils.checkpoint`, `torch.distributions` | `DataLoader`/`Dataset`/Samplers, complete `tf.data.Dataset` pipeline, `AutocastGuard`/`GradScaler`/`PrecisionPolicy`, `checkpoint`, and reparameterized neural distributions |
 | **5** | [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md) | `torch.distributed` (`DDP`/`FSDP`/`DTensor`/`TP`/`PP`), `tf.distribute`, `torch.compile`/`fx`/`export`/`jit`, `torch.ao.quantization`, `onnx`, `saved_model`, `tflite` | Distributed training on `$pshard`, `CUDAGraph`, `FxTracer`/`ExportedProgram`, `TfFunctionXla`, PTQ/QAT/PT2E quantization, ONNX, `SavedModel`, and `TFLite` |
 | **6** | [`std-dl-domains-vision-text-audio-library.md`](std-dl-domains-vision-text-audio-library.md) | `torchvision`, `torchaudio`, `torchtext`, `keras.applications`, `DlTrainer` | Vision transforms v2 & detection ops (`nms`/`roi_align`/`focal_loss`), Audio spectrograms/MFCC/Resample, Text tokenization/BPE/RoPE, Backbones (`ResNet`/`ViT`/`ConvNeXt`), high-level `DlTrainer` |
+| **7** | [`std-langchain-and-langgraph-library.md`](std-langchain-and-langgraph-library.md) | `$std::langchain`, `$std::langgraph` (`langchain`, `langgraph`, `langgraph_supervisor`, `langgraph_swarm`) | LCEL `Runnable` pipe fusion, Messages/Prompts/Structured Outputs, Tools/HITL, Hybrid RAG (`HNSW`+`BM25`+`RRF`), Pregel `StateGraph`, Channels/Reducers, `Send`, `Command`, `interrupt()`, Time-Travel Checkpointers, `BaseStore`, `ToolNode`, ReAct, Supervisor & Swarm |
+| **8** | [`std-agent-orchestrators-rewoo-codeact-library.md`](std-agent-orchestrators-rewoo-codeact-library.md) | `$std::agent_orch`, `$std::rewoo`, `$std::codeact`, `$std::smolagents` | Plan-and-Execute / `ReWOO` & `LLMCompiler` topological DAG waves (`#E1..#Ek`), `CodeAct` AST/WASM/`E2B`-MicroVM sandbox execution, Native Interleaved `<think>` tool runners, Event-Driven Actor handoffs, and 3-Layer Hybrid `LangGraph + ReWOO + CodeAct` Skeleton+Brain agents |
 
 ```vetra
 $pkg: {
@@ -79,7 +83,9 @@ $pkg: {
             "std-dl-optimizers-schedules-library.md",
             "std-dl-data-amp-distributions-library.md",
             "std-dl-distributed-compiler-deploy-library.md",
-            "std-dl-domains-vision-text-audio-library.md"
+            "std-dl-domains-vision-text-audio-library.md",
+            "std-langchain-and-langgraph-library.md",
+            "std-agent-orchestrators-rewoo-codeact-library.md"
         ]
     },
 
@@ -91,11 +97,12 @@ $pkg: {
         "std-file-binaryfmt":  "$default",  # SafeTensorsFile, ModelCheckpointIo, TfRecordWriter/Reader
         "std-ml":              "$default",  # SklearnDlBridge
         "std-transforms":      "$default",  # STFT/Spectrogram/FFT audio kernels
-        "std-flowchart":       "$default"   # $stmac training FSM & $pl stage execution
+        "std-flowchart":       "$default",  # $stmac training FSM & $pl stage execution
+        "std-cache":           "$default"   # CacheBackedEmbeddings & ModelStateCache prefix reuse
     },
 
     $features: {
-        "default":   ["containers", "nn", "keras", "optim", "data", "amp", "distributions", "distributed", "compile", "deploy", "domains", "hetero_mesh_coexec"],
+        "default":   ["containers", "nn", "keras", "optim", "data", "amp", "distributions", "distributed", "compile", "deploy", "domains", "agentic_chains_graphs", "agent_orchestrators", "hetero_mesh_coexec"],
         "gpu_accel": ["$tier1_vram", "flash_sdpa", "nccl_fsdp", "xla_inductor_cudagraphs", "barrier_free_vmem_cross_fetch"]
     }
 }
@@ -103,6 +110,11 @@ $pkg: {
 at $env:$path::$default <- "std.dl" get .
 at $env:$path::$default <- "std.tf" get { "TfVariable", "GradientTape", "TfFunction", "TfDataset", "SavedModelExporter" }
 at $env:$path::$default <- "std.keras" get { "KerasLayer", "KerasModel", "KerasSequential", "KerasInput", "KerasAdamW" }
+at $env:$path::$default <- "std.langchain" get .
+at $env:$path::$default <- "std.langgraph" get .
+at $env:$path::$default <- "std.agent_orch" get .
+at $env:$path::$default <- "std.rewoo" get .
+at $env:$path::$default <- "std.codeact" get .
 ```
 
 ---
