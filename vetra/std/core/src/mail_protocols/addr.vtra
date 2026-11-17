@@ -33,7 +33,8 @@ $fn:"mp_parse_addr"(&[uint8] s, &uint64 ns, &uint64 ne, &uint64 asp, &uint64 ae)
         $while (*ns < *ne && (s[*ns] == ' ' || s[*ns] == 9)) { *ns += 1; }
         $while (*ne > *ns && (s[*ne - 1] == ' ' || s[*ne - 1] == 9)) { *ne -= 1; }
         $if (*ne - *ns >= 2 && s[*ns] == '"' && s[*ne - 1] == '"') { *ns += 1; *ne -= 1; }
-        $ret mp_addr_spec_ok(s[*asp:*ae]);
+        $if (!mp_addr_spec_ok(s[*asp:*ae])) { *ns <- 0; *ne <- 0; *asp <- 0; *ae <- 0; $ret false; }
+        $ret true;
     }
     # addr (comment) or bare addr
     k <- 0;
@@ -46,7 +47,8 @@ $fn:"mp_parse_addr"(&[uint8] s, &uint64 ns, &uint64 ne, &uint64 asp, &uint64 ae)
     *asp <- 0; *ae <- end;
     $while (*asp < *ae && s[*asp] == ' ') { *asp += 1; }
     $while (*ae > *asp && s[*ae - 1] == ' ') { *ae -= 1; }
-    $ret mp_addr_spec_ok(s[*asp:*ae]);
+    $if (!mp_addr_spec_ok(s[*asp:*ae])) { *ns <- 0; *ne <- 0; *asp <- 0; *ae <- 0; $ret false; }
+    $ret true;
 }
 
 $fn:"mp_addr_spec_ok"(&[uint8] a) -> bool {

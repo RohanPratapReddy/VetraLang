@@ -1,6 +1,6 @@
 # linalg_decompositions_solvers: status of the document
 
-`done`, `subset`, `blocked` (needs floats, generics, closures, async or another module). Rigorous tests still to write: property tests against an independent oracle for every built function, overflow and domain edges, every status code.
+`done`, `subset`, `blocked` (needs floats, generics, closures, async or another module). Rigorous tests written: tests/stdlib/math/ldec_rigorous,ldec_fx_rigorous (python oracle vectors, differential cases with fixed seeds, every status code, mutation lines in mutation.table); gated names are checked against the document export list in surface_rigorous.
 
 | Item | Status | Notes |
 | :--- | :--- | :--- |

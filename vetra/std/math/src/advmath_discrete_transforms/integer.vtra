@@ -32,8 +32,8 @@ $fn:"dtr_ntt"(&[uint64] a, int64 n, uint64 p, uint64 g, bool inverse) -> int64 {
             w <- 1; k <- 0;
             $while (k < half) {
                 u <- a[i + k]; v <- math_mulmod_u64(a[i + k + half], w, p);
-                a[i + k] <- (u + v) % p;
-                a[i + k + half] <- (u + p - v) % p;
+                $if (u >= p - v) { a[i + k] <- u - (p - v); } $else { a[i + k] <- u + v; }
+                $if (u >= v) { a[i + k + half] <- u - v; } $else { a[i + k + half] <- u + (p - v); }
                 w <- math_mulmod_u64(w, wl, p);
                 k <- k + 1;
             }
@@ -130,7 +130,7 @@ $fn:"dtr_conv_cyclic"(&[int64] a, &[int64] b, int64 n, &[int64] out) -> int64 {
 $fn:"dtr_karatsuba"(&[int64] a, &[int64] b, int64 n, &[int64] out, &[int64] w) -> int64 {
     $var: int64 h <- n // 2; $var: int64 i <- 0; $var: int64 st <- 0;
     $if (!dtr_is_pow2(n) || a.len < n || b.len < n || out.len < 2 * n || w.len < 6 * n) { $ret ADV_E_ARGUMENT; }
-    $if (n <= 4) { $ret dtr_conv_linear(a[0:n], n, b[0:n], n, out[0:2 * n - 1]); }
+    $if (n <= 4) { out[2 * n - 1] <- 0; $ret dtr_conv_linear(a[0:n], n, b[0:n], n, out[0:2 * n - 1]); }
     # w[0..h) sum a, w[h..2h) sum b, w[2h..4h) z1, rest for the recursion
     $while (i < h) { w[i] <- a[i] + a[h + i]; w[h + i] <- b[i] + b[h + i]; i <- i + 1; }
     st <- dtr_karatsuba(w[0:h], w[h:2 * h], h, w[2 * h:4 * h], w[4 * h:6 * n]); $if (st != 0) { $ret st; }

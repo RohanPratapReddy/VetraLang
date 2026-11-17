@@ -1,0 +1,80 @@
+$lang: 1;
+# rigor_charset_diff : differential run of decoding and encoding with the five error policies over pseudo random byte strings built from a biased alphabet
+# (ASCII, UTF-8 lead and continuation bytes, overlong and surrogate leads, 0xFF, zero) against the host codecs (utf-8, ascii, latin-1, utf-16-le/be, utf-32-le).
+# (surrogateescape on UTF-16 and UTF-32 is left out: the host refuses bytes below 0x80 inside an error range, the library keeps them as they are.)
+# Decoding prints the UTF-8 form of the result (surrogate escapes in generalized form) or "err" and the byte offset of the first error; the incremental
+# decoder fed in two pseudo random chunks must give the same bytes as the one shot decode. Encoding starts from UTF-8 text with ASCII, Latin-1, euro sign
+# and astral characters.
+$import: $tk::testkit;
+$import: $sc::encoding;
+$buf[uint8:64] rc_in;
+$buf[uint8:1024] rc_out;
+$buf[uint8:1024] rc_out2;
+$buf[uint8:64] rc_alpha;
+$buf[uint8:128] rc_text;
+$fn:"pick"(uint64 st, uint64 mod) -> uint64 {
+    $ret (st >&s 33) % mod;
+}
+$fn:"setup"() {
+    $var: Arr[uint8:24] a <- [0x41, 0x7a, 0x00, 0x7f, 0x80, 0xbf, 0xc2, 0xc0, 0xc1, 0xe0, 0xe2, 0xed, 0xa0, 0x9f, 0xf0, 0xf4, 0x90, 0xf5, 0xff, 0x82, 0xac, 0x20, 0x0a, 0xdc];
+    $var: uint64 i <- 0;
+    $while (i < 24) { rc_alpha[i] <- a[i]; i += 1; }
+    $ret;
+}
+$fn:"same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 cs <- 0;
+    $var: uint64 pol <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 w2 <- 0;
+    $var: uint64 cut <- 0;
+    $var: int64 r <- 0;
+    $var: int64 r2 <- 0;
+    $var: EncError e;
+    $var: IncDec d;
+    $var: uint64 bad <- 0;
+    $var: Arr[uint64:5] css <- [0, 7, 1, 2, 4];
+    tk_init();
+    setup();
+    $while (i < 150) {
+        st <- 5000 + i;
+        n <- 1 + i % 23;
+        j <- 0;
+        $while (j < n) { st <- tk_lcg(st); rc_in[j] <- rc_alpha[pick(st, 24)]; j += 1; }
+        cs <- 0;
+        $while (cs < 5) {
+            pol <- 0;
+            $while (pol < 5) {
+                $if (pol == 4 && cs >= 2) { pol += 1; $continue; }
+                r <- enc_decode_policy(rc_in[0:n], css[cs], pol, rc_out[0:1024], &w, &e);
+                tk_u64(i); tk_str(" "); tk_u64(css[cs]); tk_str(" "); tk_u64(pol); tk_str(" ");
+                $if (r < 0) { tk_str("err "); tk_u64(e.offset); } $else { tk_hexbytes(rc_out[0:w]); }
+                tk_nl();
+                $if (r >= 0) {
+                    st <- tk_lcg(st); cut <- pick(st, n + 1);
+                    enc_incdec_init(&d, css[cs], pol);
+                    r2 <- enc_incdec_decode(&d, rc_in[0:cut], false, rc_out2[0:512], &w2, &e);
+                    $if (r2 >= 0) {
+                        w2 <- w2;
+                        r2 <- enc_incdec_decode(&d, rc_in[cut:n], true, rc_out2[w2:1024], &cut, &e);
+                        $if (r2 < 0 || !same(rc_out2[0:w2 + cut], rc_out[0:w])) { bad += 1; }
+                    } $else { bad += 1; }
+                }
+                pol += 1;
+            }
+            cs += 1;
+        }
+        i += 1;
+    }
+    tk_str("incremental_mismatches "); tk_u64(bad); tk_nl();
+    $ret tk_finish();
+}

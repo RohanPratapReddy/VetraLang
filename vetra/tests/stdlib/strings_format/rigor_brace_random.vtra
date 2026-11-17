@@ -1,0 +1,57 @@
+$lang: 1;
+# rigor_brace_random : differential run of fmt_format against the host Python format() over 600 pseudo random replacement fields (optional fill and align,
+# sign, alternate form, zero flag, width, grouping, precision, type) applied to pseudo random signed integers (types d b o x X) and moderate doubles
+# (types e f g E G F), including the type letters that do not fit (reported as error).
+$import: $tk::testkit;
+$import: $sc::strings_format;
+$buf[uint8:2048] tb_out;
+$buf[uint8:64] sp;
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 8675309;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 val <- 0;
+    $var: uint64 tr <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 pr <- 0;
+    $var: uint64 ty <- 0;
+    $var: uint64 isf <- 0;
+    $var: int64 m <- 0;
+    $var: Arr[FmtArg:2] a;
+    $var: str aligns <- "<>^=";
+    $var: str fills <- "*_x.";
+    $var: str ints <- "dbxoX";
+    $var: str fls <- "efgEGF";
+    tk_init();
+    $while (i < 600) {
+        s <- tk_lcg(s); r <- s >&s 16;
+        s <- tk_lcg(s); q <- s >&s 16;
+        s <- tk_lcg(s); val <- s >&s 5;
+        isf <- (r >&s 40) & 1;
+        w <- (r >&s 3) % 18; pr <- (r >&s 8) % 12; ty <- (r >&s 13) % 6;
+        n <- 0;
+        sp[n] <- '{'; n += 1; sp[n] <- ':'; n += 1;
+        $if ((q & 3) != 0) {
+            $if ((q & 4) != 0) { sp[n] <- fills[(q >&s 3) % 4]; n += 1; }
+            sp[n] <- aligns[(q >&s 5) % 4]; n += 1;
+        }
+        $if ((q & 24) == 8) { sp[n] <- '+'; n += 1; }
+        $if ((q & 24) == 16) { sp[n] <- ' '; n += 1; }
+        $if ((q & 24) == 24) { sp[n] <- '-'; n += 1; }
+        $if ((q & 32) != 0 && isf == 0 && ty != 0) { sp[n] <- '#'; n += 1; }
+        $if ((q & 64) != 0) { sp[n] <- '0'; n += 1; }
+        $if (w != 0) { $if (w >= 10) { sp[n] <- '1'; n += 1; sp[n] <- ('0' + w - 10) as uint8; n += 1; } $else { sp[n] <- ('0' + w) as uint8; n += 1; } }
+        $if ((q & 128) != 0 && (isf == 1 || ty == 0)) { sp[n] <- ','; n += 1; }
+        $if (pr < 10 && isf == 1) { sp[n] <- '.'; n += 1; sp[n] <- ('0' + pr) as uint8; n += 1; }
+        $if (isf == 0) { sp[n] <- ints[ty % 5]; n += 1; } $else { sp[n] <- fls[ty]; n += 1; }
+        sp[n] <- '}'; n += 1;
+        $if (isf == 0) { a[0] <- fmt_arg_int((val & 0xFFFFFFFFFF) as int64 - 549755813888); }
+        $else { a[0] <- fmt_arg_f64((((val <&s 12) | (val >&s 3)) & 0x800FFFFFFFFFFFFF) | ((1000 + (val % 48)) <&s 52)); }
+        m <- fmt_format(sp[0:n], a[0:1], tb_out[0:2048], &tr);
+        tk_bytes(sp[0:n]); tk_str(" "); tk_hex(a[0].num, 16); tk_str(" ["); $if (m >= 0) { tk_bytes(tb_out[0:m as uint64]); } $else { tk_str("error"); } tk_str("]"); tk_nl();
+        i += 1;
+    }
+    $ret tk_finish();
+}

@@ -25,7 +25,7 @@ $fn:"ser_erfcx"(float64 x) -> float64 {
 }
 $fn:"ser_ndtr_f"(float64 x) -> float64 { $ret 0.5 * num_erfc(0.0 - x * 0.7071067811865476); }
 $fn:"ser_log_ndtr"(float64 x) -> float64 {
-    $if (x > 0.0 - 5.0) { $ret num_log(ser_ndtr_f(x)); }
+    $if (x >= 0.0 - 5.0) { $ret num_log(ser_ndtr_f(x)); }
     $if (x < 0.0 - 5.0) { $ret 0.0 - 0.5 * x * x + num_log(0.5 * num_erfcx_cf(0.0 - x * 0.7071067811865476)); }
     $var: float64 x2 <- x * x;
     $ret 0.0 - 0.5 * x2 - num_log(0.0 - x) - 0.918938533204673 + num_log(1.0 - 1.0 / x2 + 3.0 / (x2 * x2) - 15.0 / (x2 * x2 * x2));
@@ -53,8 +53,12 @@ $fn:"ser_comb_exact"(int64 n, int64 k, &int64 out) -> int64 {
     $var: int64 r <- 1; $var: int64 i <- 1;
     $while (i <= kk) {
         $var: int64 m <- n - kk + i;
-        $if (r > 9223372036854775807 // m) { $ret ADV_E_OVERFLOW; }
-        r <- r * m // i; i <- i + 1;
+        # r * m / i exactly: divide the common factor of r and i out first, so only a result beyond the range overflows
+        $var: int64 ga <- r; $var: int64 gb <- i;
+        $while (gb != 0) { $var: int64 tg <- ga % gb; ga <- gb; gb <- tg; }
+        $var: int64 r1 <- r // ga; $var: int64 m1 <- m // (i // ga);
+        $if (r1 > 9223372036854775807 // m1) { $ret ADV_E_OVERFLOW; }
+        r <- r1 * m1; i <- i + 1;
     }
     *out <- r; $ret ADV_OK;
 }
@@ -70,16 +74,18 @@ $fn:"ser_sum_powers_faulhaber_exact"(int64 n, int64 p, &int64 out) -> int64 {
     }
     *out <- s; $ret ADV_OK;
 }
-$buf[float64:64] ser_bn;
+# Bernoulli numbers: B_n = 0 for odd n > 1; even n from zeta(n) = sum 1 / j^n (Euler-Maclaurin tail beyond 40 terms): B_n = (-1)^(n / 2 + 1) 2 n! zeta(n) / (2 pi)^n; B_1 = 1 / 2 (the plus convention)
 $fn:"ser_bernoulli_number"(int64 n, &float64 out) -> int64 {
     $if (n < 0 || n > 40) { $ret ADV_E_ARGUMENT; }
-    $var: int64 m <- 0; $var: int64 j <- 0;
-    $while (m <= n) {
-        ser_bn[m] <- 1.0 / ((m + 1) as float64); j <- m;
-        $while (j >= 1) { ser_bn[j - 1] <- (j as float64) * (ser_bn[j - 1] - ser_bn[j]); j <- j - 1; }
-        m <- m + 1;
-    }
-    *out <- ser_bn[0]; $ret ADV_OK;
+    $if (n == 0) { *out <- 1.0; $ret ADV_OK; }
+    $if (n == 1) { *out <- 0.5; $ret ADV_OK; }
+    $if (n % 2 == 1) { *out <- 0.0; $ret ADV_OK; }
+    $var: float64 s <- 0.0; $var: int64 j <- 40; $var: float64 nf <- n as float64; $var: float64 big <- 40.0;
+    $while (j >= 1) { s <- s + num_pown(1.0 / (j as float64), n); j <- j - 1; }
+    s <- s + num_pown(1.0 / big, n - 1) / (nf - 1.0) - 0.5 * num_pown(1.0 / big, n) + nf * num_pown(1.0 / big, n + 1) / 12.0 - nf * (nf + 1.0) * (nf + 2.0) * num_pown(1.0 / big, n + 3) / 720.0;
+    $var: float64 t <- 2.0 * num_factorial(n) * s / num_pown(6.283185307179586, n);
+    $if ((n // 2) % 2 == 0) { t <- 0.0 - t; }
+    *out <- t; $ret ADV_OK;
 }
 # Legendre nodes and weights on [-1, 1] by Newton on P_n
 $fn:"ser_roots_legendre"(int64 n, &[float64] x, &[float64] w) -> int64 {

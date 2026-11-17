@@ -32,8 +32,21 @@ $fn:"tr_dft"(&[float64] re, &[float64] im, int64 n, bool inverse) -> int64 {
     $ret ADV_OK;
 }
 $fn:"tr_idft"(&[float64] re, &[float64] im, int64 n) -> int64 { $ret tr_dft(re, im, n, true); }
-$fn:"tr_dtfs_forward"(&[float64] re, &[float64] im, int64 n) -> int64 { $ret tr_dft(re, im, n, false) ; }
-$fn:"tr_dtfs_inverse"(&[float64] re, &[float64] im, int64 n) -> int64 { $ret tr_dft(re, im, n, true); }
+# discrete time Fourier series of a period of n samples: a_k = (1 / n) sum x_j e^{-2 pi i k j / n}, synthesis x_j = sum a_k e^{+2 pi i k j / n}
+$fn:"tr_dtfs_forward"(&[float64] re, &[float64] im, int64 n) -> int64 {
+    $var: int64 st <- tr_dft(re, im, n, false);
+    $var: int64 k <- 0;
+    $if (st != ADV_OK) { $ret st; }
+    $while (k < n) { re[k] <- re[k] / (n as float64); im[k] <- im[k] / (n as float64); k <- k + 1; }
+    $ret ADV_OK;
+}
+$fn:"tr_dtfs_inverse"(&[float64] re, &[float64] im, int64 n) -> int64 {
+    $var: int64 st <- tr_dft(re, im, n, true);
+    $var: int64 k <- 0;
+    $if (st != ADV_OK) { $ret st; }
+    $while (k < n) { re[k] <- re[k] * (n as float64); im[k] <- im[k] * (n as float64); k <- k + 1; }
+    $ret ADV_OK;
+}
 # radix two FFT, n a power of two; the inverse divides by n
 $fn:"tr_fft_core"(&[float64] re, &[float64] im, int64 n, bool inverse) -> int64 {
     $var: int64 st <- tr_check_len(n, re.len, im.len);

@@ -169,9 +169,10 @@ $fn:"strm_insert_num"(&OStream o, uint64 v, bool negative, bool signed_value) ->
             $if (upper) { pre[plen + 1] <- 88; }
             plen += 2;
         }
-        $if (base == 8) { pre[plen] <- 48; plen += 1; }
     }
     at <- strm_digits(v, base, upper, buf[0:72]);
+    # octal: the leading 0 of showbase belongs to the digits (internal padding goes before it, as in C++)
+    $if ((o.ios.flags & STRM_FMT_SHOW_BASE) != 0 && v != 0 && base == 8) { at -= 1; buf[at] <- 48; }
     $ret strm_field(o, pre[0:plen], buf[at:72], 72 - at);
 }
 

@@ -1,0 +1,143 @@
+$lang: 1;
+# rigor_hash_errors : every status of the module (1 ERR_HASH_INVALID_PARAMS, 2 ERR_HASH_MERGE_MISMATCH, 3 ERR_HASH_INVALID_SERIALIZED) at its boundary,
+# and the Bloom wire format cut at every length and corrupted at every header byte. Expected values are the statuses the document names.
+$import: $tk::testkit;
+$import: $sc::hash;
+$buf[uint64:64] he_w1;
+$buf[uint64:64] he_w2;
+$buf[uint64:64] he_w3;
+$buf[uint64:64] he_small;
+$buf[uint8:600] he_wire;
+$buf[uint8:600] he_bad;
+$buf[uint8:64] he_c1;
+$buf[uint8:64] he_c2;
+$fn:"st"(str name, int64 v) {
+    tk_label(name); tk_i64(v); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: BloomFilter a;
+    $var: BloomFilter b;
+    $var: BloomFilter c;
+    $var: CountingBloom ca;
+    $var: CountMin m1;
+    $var: CountMin m2;
+    $var: CountMin m3;
+    $var: TopK tk;
+    $var: MinHash mh;
+    $var: MinHash mh2;
+    $var: uint64 out <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 accepted <- 0;
+    $var: uint64 rejected <- 0;
+    $var: int64 r <- 0;
+    tk_init();
+    st("bloom-ok", hash_bloom_init(&a, he_w1[0:64], 512, 1, 5));
+    st("bloom-k32", hash_bloom_init(&b, he_w2[0:64], 512, 32, 5));
+    st("bloom-k0", hash_bloom_init(&b, he_w2[0:64], 512, 0, 5));
+    st("bloom-k33", hash_bloom_init(&b, he_w2[0:64], 512, 33, 5));
+    st("bloom-bits0", hash_bloom_init(&b, he_w2[0:64], 0, 3, 5));
+    st("bloom-small-storage", hash_bloom_init(&b, he_small[0:7], 512, 3, 5));
+    st("bloom-exact-storage", hash_bloom_init(&b, he_small[0:8], 512, 3, 5));
+    st("bloom-round-up", hash_bloom_init(&b, he_w2[0:64], 513, 3, 5));
+    tk_label("bloom-round-words"); tk_u64(hash_bloom_words_for(513)); tk_nl();
+    tk_label("bloom-one-bit-words"); tk_u64(hash_bloom_words_for(1)); tk_nl();
+    st("bloom-round-need-more", hash_bloom_init(&b, he_small[0:8], 513, 3, 5));
+    hash_bloom_init(&a, he_w1[0:64], 512, 3, 5);
+    hash_bloom_init(&b, he_w2[0:64], 512, 3, 5);
+    st("union-same", hash_bloom_union(&a, &b));
+    st("inter-same", hash_bloom_intersect(&a, &b));
+    hash_bloom_init(&c, he_w3[0:64], 512, 4, 5);
+    st("union-k", hash_bloom_union(&a, &c));
+    st("inter-k", hash_bloom_intersect(&a, &c));
+    hash_bloom_init(&c, he_w3[0:64], 512, 3, 6);
+    st("union-seed", hash_bloom_union(&a, &c));
+    hash_bloom_init(&c, he_w3[0:64], 1024, 3, 5);
+    st("union-m", hash_bloom_union(&a, &c));
+    hash_bloom_init(&a, he_w1[0:64], 512, 3, 5);
+    hash_bloom_insert(&a, "alpha"); hash_bloom_insert(&a, "beta"); hash_bloom_insert(&a, "gamma");
+    n <- hash_bloom_to_bytes(&a, he_wire[0:600]);
+    tk_label("wire-len"); tk_u64(n); tk_nl();
+    tk_label("wire-small-out"); tk_u64(hash_bloom_to_bytes(&a, he_wire[0:n - 1])); tk_nl();
+    tk_label("wire-magic"); tk_bytes(he_wire[0:4]); tk_nl();
+    st("wire-ok", hash_bloom_from_bytes(&c, he_w3[0:64], he_wire[0:n]));
+    tk_check("wire-round-trip-contains", hash_bloom_contains(&c, "alpha") && hash_bloom_contains(&c, "beta") && hash_bloom_contains(&c, "gamma"));
+    tk_check("wire-round-trip-popcount", hash_bloom_popcount(&c) == hash_bloom_popcount(&a));
+    i <- 0;
+    $while (i < n) {
+        r <- hash_bloom_from_bytes(&c, he_w3[0:64], he_wire[0:i]);
+        $if (r == 3) { rejected += 1; } $else { accepted += 1; }
+        i += 1;
+    }
+    tk_label("wire-prefix-rejected"); tk_u64(rejected); tk_str(" "); tk_label("accepted"); tk_u64(accepted); tk_nl();
+    st("wire-extra-byte", hash_bloom_from_bytes(&c, he_w3[0:64], he_wire[0:n + 1]));
+    st("wire-small-storage", hash_bloom_from_bytes(&c, he_small[0:7], he_wire[0:n]));
+    i <- 0; rejected <- 0;
+    $while (i < 4) {
+        r <- 0;
+        $while (r < n) { he_bad[r] <- he_wire[r]; r += 1; }
+        he_bad[i] <- (he_wire[i] ^ 1);
+        $if (hash_bloom_from_bytes(&c, he_w3[0:64], he_bad[0:n]) == 3) { rejected += 1; }
+        i += 1;
+    }
+    tk_label("wire-magic-flip-rejected"); tk_u64(rejected); tk_nl();
+    r <- 0;
+    $while (r < n) { he_bad[r] <- he_wire[r]; r += 1; }
+    he_bad[12] <- 0;
+    st("wire-k-zero", hash_bloom_from_bytes(&c, he_w3[0:64], he_bad[0:n]));
+    he_bad[12] <- 33;
+    st("wire-k-33", hash_bloom_from_bytes(&c, he_w3[0:64], he_bad[0:n]));
+    he_bad[12] <- 32;
+    st("wire-k-32", hash_bloom_from_bytes(&c, he_w3[0:64], he_bad[0:n]));
+    he_bad[12] <- 3;
+    he_bad[4] <- 0; he_bad[5] <- 0;
+    st("wire-m-zero", hash_bloom_from_bytes(&c, he_w3[0:64], he_bad[0:n]));
+    he_wire[100] <- he_wire[100] ^ 255;
+    st("wire-payload-flip-accepted", hash_bloom_from_bytes(&c, he_w3[0:64], he_wire[0:n]));
+    st("cbloom-ok", hash_cbloom_init(&ca, he_c1[0:64], 128, 3, 1));
+    st("cbloom-exact", hash_cbloom_init(&ca, he_c1[0:5], 9, 3, 1));
+    st("cbloom-short", hash_cbloom_init(&ca, he_c1[0:4], 9, 3, 1));
+    st("cbloom-zero", hash_cbloom_init(&ca, he_c1[0:64], 0, 3, 1));
+    st("cbloom-k0", hash_cbloom_init(&ca, he_c1[0:64], 8, 0, 1));
+    st("cbloom-k33", hash_cbloom_init(&ca, he_c1[0:64], 8, 33, 1));
+    st("cms-ok", hash_cms_init(&m1, he_w1[0:64], 4, 16));
+    st("cms-exact", hash_cms_init(&m2, he_w2[0:64], 8, 8));
+    st("cms-short", hash_cms_init(&m2, he_w2[0:63], 8, 8));
+    st("cms-depth0", hash_cms_init(&m2, he_w2[0:64], 0, 8));
+    st("cms-width0", hash_cms_init(&m2, he_w2[0:64], 8, 0));
+    hash_cms_init(&m1, he_w1[0:64], 4, 16);
+    hash_cms_init(&m2, he_w2[0:64], 4, 16);
+    hash_cms_init(&m3, he_w3[0:64], 8, 8);
+    st("cms-merge-ok", hash_cms_merge(&m1, &m2));
+    st("cms-merge-dim", hash_cms_merge(&m1, &m3));
+    st("cms-ip-ok", hash_cms_inner_product(&m1, &m2, &out));
+    st("cms-ip-dim", hash_cms_inner_product(&m1, &m3, &out));
+    st("topk-ok", hash_topk_init(&tk, he_w1[0:8], he_w2[0:8], he_w3[0:8], 8));
+    st("topk-k0", hash_topk_init(&tk, he_w1[0:8], he_w2[0:8], he_w3[0:8], 0));
+    st("topk-items-short", hash_topk_init(&tk, he_w1[0:7], he_w2[0:8], he_w3[0:8], 8));
+    st("topk-counts-short", hash_topk_init(&tk, he_w1[0:8], he_w2[0:7], he_w3[0:8], 8));
+    st("topk-errors-short", hash_topk_init(&tk, he_w1[0:8], he_w2[0:8], he_w3[0:7], 8));
+    st("minhash-ok", hash_minhash_init(&mh, he_w1[0:16], 16, 3));
+    st("minhash-zero", hash_minhash_init(&mh, he_w1[0:16], 0, 3));
+    st("minhash-short", hash_minhash_init(&mh, he_w1[0:15], 16, 3));
+    hash_minhash_init(&mh, he_w1[0:16], 16, 3);
+    hash_minhash_init(&mh2, he_w2[0:8], 8, 3);
+    st("minhash-matches-mismatch", hash_minhash_matches(&mh, &mh2, &out));
+    st("minhash-jaccard-mismatch", hash_minhash_jaccard_ppm(&mh, &mh2, &out));
+    st("minhash-merge-mismatch", hash_minhash_merge(&mh, &mh2));
+    hash_minhash_init(&mh2, he_w2[0:16], 16, 4);
+    st("minhash-merge-seed", hash_minhash_merge(&mh, &mh2));
+    st("minhash-bands-zero", hash_minhash_lsh_bands(&mh, 0, he_w3[0:16]));
+    st("minhash-bands-not-divisor", hash_minhash_lsh_bands(&mh, 5, he_w3[0:16]));
+    st("minhash-bands-ok", hash_minhash_lsh_bands(&mh, 4, he_w3[0:16]));
+    st("jump-zero", hash_consistent_try_jump(5, 0, &out));
+    st("jump-one", hash_consistent_try_jump(5, 1, &out));
+    tk_label("jump-one-bucket"); tk_u64(out); tk_nl();
+    st("jump-max", hash_consistent_try_jump(5, 2147483648, &out));
+    st("jump-over", hash_consistent_try_jump(5, 2147483649, &out));
+    st("ring-ok", hash_consistent_ring_build(he_w1[0:12], he_w2[0:12], he_w3[0:3], 4));
+    st("ring-points-short", hash_consistent_ring_build(he_w1[0:11], he_w2[0:12], he_w3[0:3], 4));
+    st("ring-owners-short", hash_consistent_ring_build(he_w1[0:12], he_w2[0:11], he_w3[0:3], 4));
+    $ret tk_finish();
+}

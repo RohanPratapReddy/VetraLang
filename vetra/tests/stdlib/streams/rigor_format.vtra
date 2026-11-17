@@ -1,0 +1,86 @@
+$lang: 1;
+# rigor_format : differential run of OStream integer insertion against the C++ iostream (g++ libstdc++, expected digests computed once): adjust field (right, left,
+# internal) x base (dec, hex, oct) x showbase x showpos x uppercase, each group inserting 15 boundary values signed and unsigned under 5 widths and 3 fill characters (unsigned decimal under showpos is left out: the document adds + to every non negative decimal, C++ does not for unsigned).
+$import: $tk::testkit;
+$import: $sc::streams::ostream;
+$buf[uint8:8192] sbuf;
+$fn:"sv"(uint64 i) -> int64 {
+    $if (i == 0) { $ret 0; } $if (i == 1) { $ret 1; } $if (i == 2) { $ret 0 - 1; } $if (i == 3) { $ret 7; } $if (i == 4) { $ret 8; }
+    $if (i == 5) { $ret 9; } $if (i == 6) { $ret 10; } $if (i == 7) { $ret 15; } $if (i == 8) { $ret 16; } $if (i == 9) { $ret 255; }
+    $if (i == 10) { $ret 0 - 255; } $if (i == 11) { $ret 65535; } $if (i == 12) { $ret 123456789; }
+    $if (i == 13) { $ret 9223372036854775807; }
+    $ret (0 - 9223372036854775807) - 1;
+}
+$fn:"uv"(uint64 i) -> uint64 {
+    $var: int64 s <- sv(i);
+    $if (i == 13) { $ret 18446744073709551615; }
+    $if (i == 14) { $ret 9223372036854775808; }
+    $if (s < 0) { $ret (0 - s) as uint64; }
+    $ret s as uint64;
+}
+$fn:"main"() -> int64 {
+    $var: Cursor c;
+    $var: Writer w;
+    $var: OStream o;
+    $var: Arr[uint64:5] ws;
+    $var: Arr[uint64:3] fl;
+    $var: uint64 adj <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 sb <- 0;
+    $var: uint64 sp <- 0;
+    $var: uint64 up <- 0;
+    $var: uint64 wi <- 0;
+    $var: uint64 fi <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 k <- 0;
+    $var: str out;
+    tk_init();
+    ws[0] <- 0; ws[1] <- 1; ws[2] <- 4; ws[3] <- 9; ws[4] <- 25;
+    fl[0] <- '.'; fl[1] <- '0'; fl[2] <- ' ';
+    $while (adj < 3) {
+      base <- 0;
+      $while (base < 3) {
+        sb <- 0;
+        $while (sb < 2) {
+          sp <- 0;
+          $while (sp < 2) {
+            up <- 0;
+            $while (up < 2) {
+              Cursor_new(&c, sbuf[0:8192], 0, true);
+              Writer_of_cursor(&c, &w);
+              OStream_new(&o, &w);
+              $if (adj == 0) { OStream_right(&o); } $if (adj == 1) { OStream_left(&o); } $if (adj == 2) { OStream_internal(&o); }
+              $if (base == 0) { OStream_dec(&o); } $if (base == 1) { OStream_hex(&o); } $if (base == 2) { OStream_oct(&o); }
+              $if (sb == 1) { OStream_showbase(&o); } $if (sp == 1) { OStream_showpos(&o); } $if (up == 1) { OStream_uppercase(&o); }
+              wi <- 0;
+              $while (wi < 5) {
+                fi <- 0;
+                $while (fi < 3) {
+                  v <- 0;
+                  $while (v < 15) {
+                    OStream_setw(&o, ws[wi]); OStream_setfill(&o, fl[fi]); OStream_insert_i64(&o, sv(v)); OStream_put(&o, '|');
+                    $if (sp == 0 || base != 0) { OStream_setw(&o, ws[wi]); OStream_setfill(&o, fl[fi]); OStream_insert_u64(&o, uv(v)); OStream_put(&o, '|'); }
+                    v += 1;
+                  }
+                  fi += 1;
+                }
+                wi += 1;
+              }
+              out <- Cursor_getvalue(&c);
+              h <- 1469598103934665603; k <- 0;
+              $while (k < out.len) { h <- h * 1000003 + (out[k] as uint64); k += 1; }
+              tk_str("fmt "); tk_u64(adj); tk_str(" "); tk_u64(base); tk_str(" "); tk_u64(sb); tk_str(" "); tk_u64(sp); tk_str(" "); tk_u64(up);
+              tk_str(" "); tk_u64(out.len); tk_str(" "); tk_u64(h); tk_nl();
+              up += 1;
+            }
+            sp += 1;
+          }
+          sb += 1;
+        }
+        base += 1;
+      }
+      adj += 1;
+    }
+    $ret tk_finish();
+}

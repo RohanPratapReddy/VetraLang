@@ -1,0 +1,47 @@
+$lang: 1;
+# rigor_text_random : differential run of the ASCII case functions and the view functions against the host Python string methods: 300 pseudo random strings of
+# 0 to 31 bytes over an alphabet of letters, digits, tabs, newlines, separators and spaces; every result is printed as hex (upper, lower, swapcase, capitalize,
+# title, expandtabs, find, rfind, count, replace, strip, split piece count, pad start, pad end, center, zfill, partition).
+$import: $tk::testkit;
+$import: $sc::strings_format;
+$buf[uint8:256] src;
+$buf[uint8:512] ob;
+$fn:"hx"(&[uint8] b, int64 n) { tk_str(" "); $if (n < 0) { tk_str("-"); tk_i64(0 - n); } $else { tk_str("."); tk_hexbytes(b[0:n as uint64]); } $ret; }
+$fn:"hs"(str s) { tk_str(" ."); tk_hexbytes(s); $ret; }
+$fn:"one"(str t) {
+        tk_hexbytes(t);
+        hx(ob[0:512], ascii_upper(t, ob[0:512]));
+        hx(ob[0:512], ascii_lower(t, ob[0:512]));
+        hx(ob[0:512], ascii_swapcase(t, ob[0:512]));
+        hx(ob[0:512], ascii_capitalize(t, ob[0:512]));
+        hx(ob[0:512], ascii_title(t, ob[0:512]));
+        hx(ob[0:512], ascii_expandtabs(t, 4, ob[0:512]));
+        tk_str(" "); tk_u64(sv_find(t, "ab", 0)); tk_str(" "); tk_u64(sv_rfind(t, "ab", STR_NPOS));
+        tk_str(" "); tk_u64(sv_count_matches(t, "a"));
+        hx(ob[0:512], sv_replace_all(t, "a", "XYZ", ob[0:512]));
+        hs(sv_trim(t));
+        tk_str(" "); tk_u64(sv_split_count(t, ","));
+        hx(ob[0:512], sv_pad_start(t, 20, '*', ob[0:512]));
+        hx(ob[0:512], sv_pad_end(t, 20, '*', ob[0:512]));
+        hx(ob[0:512], sv_center(t, 20, '*', ob[0:512]));
+        hx(ob[0:512], sv_zfill(t, 20, ob[0:512]));
+        tk_nl();
+        $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 424242;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 j <- 0;
+    $var: str al <- "abAB xY09\t\n,._-ba ";
+    tk_init();
+    $while (i < 300) {
+        s <- tk_lcg(s);
+        n <- (s >&s 33) % 32;
+        j <- 0;
+        $while (j < n) { s <- tk_lcg(s); src[j] <- al[(s >&s 35) % al.len]; j += 1; }
+        one(src[0:n]);
+        i += 1;
+    }
+    $ret tk_finish();
+}

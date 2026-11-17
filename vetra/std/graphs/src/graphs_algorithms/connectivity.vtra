@@ -81,9 +81,9 @@ $fn:"gal_lowlink"(&[int64] off, &[int64] cols, int64 u, int64 p, &[int64] art, &
 $fn:"gal_lowlink_all"(int64 n, &[int64] off, &[int64] cols, &[int64] art, &[int64] disc, &[int64] low, &[int64] bu, &[int64] bv, &[int64] info) {
     $var: int64 i <- 0;
     $while (i < n) { art[i as uint64] <- 0; disc[i as uint64] <- 0 - 1; low[i as uint64] <- 0; i += 1; }
-    info[0] <- 0; info[1] <- 0;
+    info[0] <- 0; info[1] <- 0; info[2] <- 0;
     i <- 0;
-    $while (i < n) { $if (disc[i as uint64] < 0) { gal_lowlink(off, cols, i, 0 - 1, art, disc, low, bu, bv, info); } i += 1; }
+    $while (i < n) { $if (disc[i as uint64] < 0) { info[2] += 1; gal_lowlink(off, cols, i, 0 - 1, art, disc, low, bu, bv, info); } i += 1; }
     $ret;
 }
 
@@ -106,7 +106,7 @@ $fn:"is_biconnected"(int64 n, &[int64] off, &[int64] cols, &[int64] art, &[int64
     $if (n < 2) { $ret false; }
     gal_lowlink_all(n, off, cols, art, disc, low, bu, bv, info);
     $while (i < n) { $if (disc[i as uint64] < 0 || art[i as uint64] != 0) { $ret false; } i += 1; }
-    $ret info[0] == n;
+    $ret info[0] == n && info[2] == 1;
 }
 
 $fn:"core_number"(int64 n, &[int64] off, &[int64] cols, &[int64] deg, &[int64] core, &[int64] done) -> int64 {

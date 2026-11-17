@@ -2,6 +2,7 @@
 # gen_errors.sh [--check] : TimeError (std-time-library 7.6) against the document: the 19 codes E13920..E13938 are read from the enum block of the document itself, their names and
 # legacy ERR_TIME_001..008 aliases checked, the negated status constants, and the calendar constants of 5.1.
 HERE=$(cd "$(dirname "$0")" && pwd)
+GEN_LANG=6
 . "$HERE/../support_platform/gen_lib.sh"
 export LC_ALL=C
 DOC=$HERE/../../../../docs/std/core/std-time-library.md

@@ -1,0 +1,218 @@
+$lang: 1;
+# rigor_edge : error and boundary cases of the streams module: a numeric extraction table (base, sign, prefix, overflow limits; expected values from an independent
+# model script), failing, short, zero and busy readers and writers (BadBit, WouldBlock, retry), sticky state, flush counts under unitbuf, getline and ignore
+# edges, exact capacity of span streams, composed adaptors under several buffer sizes, copy and the synchronized stream.
+$import: $tk::testkit;
+$import: $stdlib::streams;
+$buf[uint8:64] tb;
+$buf[uint8:16] ib;
+$buf[uint8:32] ob;
+$buf[uint8:64] sp1;
+$buf[uint8:64] sp2;
+$buf[uint8:64] ra;
+$buf[uint8:64] rb;
+$buf[uint8:16] rc2;
+$buf[uint8:64] rd;
+$static: int64 mode <- 0;
+$static: uint64 flushes <- 0;
+$static: uint64 calls <- 0;
+$fn:"hw"(ptr ctx, str data) -> int64 {
+    calls += 1;
+    $if (mode == 1) { $ret IO_E_IO; }
+    $if (mode == 2) { $ret 0; }
+    $if (mode == 3) { $if (calls % 2 == 1) { $ret IO_E_INTR; } $ret data.len as int64; }
+    $if (data.len > 2) { $ret 2; }
+    $ret data.len as int64;
+}
+$fn:"hf"(ptr ctx) -> int64 {
+    flushes += 1;
+    $if (mode == 4) { $ret IO_E_IO; }
+    $ret 0;
+}
+$fn:"hr"(ptr ctx, &[uint8] dst) -> int64 {
+    calls += 1;
+    $if (mode == 1) { $ret IO_E_IO; }
+    $if (mode == 2) { $ret IO_E_AGAIN; }
+    $if (mode == 3) { $if (calls == 1) { $ret IO_E_INTR; } dst[0] <- 'q'; $ret 1; }
+    $ret 0;
+}
+$fn:"st"(&OStream o) {
+    tk_str(" st "); tk_u64(ios_rdstate(&o.ios)); tk_str(" p "); tk_u64(OStream_tellp(o)); tk_nl();
+    $ret;
+}
+$fn:"wcase"(int64 m, str label) {
+    $var: Writer w;
+    $var: OStream o;
+    w.ctx <- 0 as ptr; w.write <- &hw; w.flush <- &hf;
+    mode <- m; calls <- 0; flushes <- 0;
+    OStream_new(&o, &w);
+    tk_str(label); tk_str(" "); tk_i64(OStream_write(&o, "abcdef"));
+    tk_str(" "); tk_i64(OStream_insert_u64(&o, 12));
+    tk_str(" "); tk_i64(OStream_flush(&o)); tk_str(" "); tk_i64(OStream_endl(&o)); st(&o);
+    OStream_clear(&o);
+    tk_str(" after clear good "); tk_u64(OStream_good(&o) as uint64); tk_str(" fl "); tk_u64(flushes); tk_nl();
+    $ret;
+}
+$fn:"unitbuf_case"(bool on) {
+    $var: Writer w;
+    $var: OStream o;
+    w.ctx <- 0 as ptr; w.write <- &hw; w.flush <- &hf;
+    mode <- 0; calls <- 0; flushes <- 0;
+    OStream_new(&o, &w);
+    $if (on) { OStream_unitbuf(&o); }
+    OStream_write(&o, "a"); OStream_put(&o, 98); OStream_insert_u64(&o, 5); OStream_write(&o, "");
+    tk_str("unitbuf "); tk_u64(on as uint64); tk_str(" flushes "); tk_u64(flushes); tk_nl();
+    $ret;
+}
+$fn:"rcase"(int64 m, str label) {
+    $var: Reader r;
+    $var: IStream s;
+    $var: uint64 b <- 0;
+    $var: uint64 u <- 0;
+    r.ctx <- 0 as ptr; r.read <- &hr;
+    mode <- m; calls <- 0;
+    IStream_new(&s, &r, ib[0:4]);
+    tk_str(label); tk_str(" peek "); tk_i64(IStream_peek(&s)); tk_str(" get "); tk_i64(IStream_get(&s, &b));
+    tk_str(" ext "); tk_i64(IStream_extract_u64(&s, &u)); tk_str(" state "); tk_u64(ios_rdstate(&s.ios)); tk_str(" bad "); tk_u64(IStream_bad(&s) as uint64); tk_nl();
+    $ret;
+}
+$fn:"numcase"(uint64 i, str text, uint64 base, uint64 sg) {
+    $var: Cursor c;
+    $var: Reader r;
+    $var: IStream s;
+    $var: uint64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 rc <- 0;
+    Cursor_new(&c, tb[0:64], 0, true);
+    Cursor_write(&c, text);
+    Cursor_set_position(&c, 0);
+    Reader_of_cursor(&c, &r);
+    IStream_new(&s, &r, ib[0:3]);
+    $if (base == 16) { ios_setf(&s.ios, STRM_FMT_HEX, STRM_FMT_BASE_FIELD); }
+    $if (base == 8) { ios_setf(&s.ios, STRM_FMT_OCT, STRM_FMT_BASE_FIELD); }
+    tk_str("n "); tk_u64(i); tk_str(" ");
+    $if (sg == 1) { rc <- IStream_extract_i64(&s, &v); } $else { rc <- IStream_extract_u64(&s, &u); }
+    $if (rc < 0) { tk_str("fail"); }
+    $else {
+        tk_i64(rc); tk_str(" ");
+        $if (sg == 1) { tk_i64(v); } $else { tk_u64(u); }
+        tk_str(" "); tk_u64(IStream_tellg(&s));
+    }
+    tk_nl();
+    $ret;
+}
+$fn:"chain_case"(uint64 bs, uint64 lim) {
+    $var: IStringStream a;
+    $var: IStringStream b;
+    $var: ChainStream ch;
+    $var: LimitedStream ls;
+    $var: IStream joined;
+    $var: IStream top;
+    $var: Cursor c;
+    $var: Writer w;
+    $var: OStream o;
+    $var: uint64 n <- 0;
+    IStringStream_new(&a, "hello world", ra[0:64], ib[0:1]);
+    IStringStream_new(&b, "0123456789", rb[0:64], rc2[0:2]);
+    ChainStream_new(&ch, IStringStream_is(&a), IStringStream_is(&b), &joined, rd[0:bs]);
+    LimitedStream_new(&ls, &joined, lim, &top, sp2[0:bs]);
+    Cursor_new(&c, ob[0:32], 0, true);
+    Writer_of_cursor(&c, &w);
+    OStream_new(&o, &w);
+    tk_str("chain "); tk_u64(bs); tk_str(" "); tk_u64(lim); tk_str(" "); tk_i64(strm_copy(&top, &o, &n)); tk_str(" "); tk_u64(n); tk_str(" ");
+    tk_bytes(Cursor_getvalue(&c)); tk_str(" rem "); tk_u64(LimitedStream_remaining(&ls)); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: Cursor c;
+    $var: Reader r;
+    $var: IStream s;
+    $var: OSpanStream sp;
+    $var: IStringStream iss;
+    $var: Writer w;
+    $var: OStream o;
+    $var: OStream o2;
+    $var: TeeStream tee;
+    $var: OSyncStream sy;
+    $var: uint64 b <- 0;
+    $var: uint64 n <- 0;
+    tk_init();
+    numcase(0, "0", 10, 0);
+    numcase(1, "-0", 10, 1);
+    numcase(2, "+7", 10, 0);
+    numcase(3, "+7", 10, 1);
+    numcase(4, "007", 10, 0);
+    numcase(5, "18446744073709551615", 10, 0);
+    numcase(6, "18446744073709551616", 10, 0);
+    numcase(7, "-1", 10, 0);
+    numcase(8, "9223372036854775807", 10, 1);
+    numcase(9, "9223372036854775808", 10, 1);
+    numcase(10, "-9223372036854775808", 10, 1);
+    numcase(11, "-9223372036854775809", 10, 1);
+    numcase(12, "abc", 10, 0);
+    numcase(13, "-", 10, 1);
+    numcase(14, "+", 10, 1);
+    numcase(15, "", 10, 0);
+    numcase(16, "   \n", 10, 0);
+    numcase(17, "  12abc", 10, 0);
+    numcase(18, "12 34", 10, 0);
+    numcase(19, "--5", 10, 1);
+    numcase(20, "+-5", 10, 1);
+    numcase(21, "0x", 16, 0);
+    numcase(22, "0xg", 16, 0);
+    numcase(23, "0XfF", 16, 0);
+    numcase(24, "ff", 16, 0);
+    numcase(25, "FF", 16, 0);
+    numcase(26, "0", 16, 0);
+    numcase(27, "0x0", 16, 0);
+    numcase(28, "-0x10", 16, 1);
+    numcase(29, "ffffffffffffffff", 16, 0);
+    numcase(30, "10000000000000000", 16, 0);
+    numcase(31, "0xz", 16, 0);
+    numcase(32, "1g", 16, 0);
+    numcase(33, "777", 8, 0);
+    numcase(34, "8", 8, 0);
+    numcase(35, "0", 8, 0);
+    numcase(36, "1777777777777777777777", 8, 0);
+    numcase(37, "2000000000000000000000", 8, 0);
+    numcase(38, "-777", 8, 1);
+    numcase(39, "0x10", 8, 0);
+    numcase(40, "0x10", 10, 0);
+    wcase(1, "failing"); wcase(2, "zero"); wcase(3, "intr"); wcase(0, "short"); wcase(4, "flushfail");
+    unitbuf_case(false); unitbuf_case(true);
+    rcase(1, "rfail"); rcase(2, "ragain"); rcase(3, "rintr"); rcase(0, "reof");
+    Cursor_new(&c, tb[0:64], 0, true); Cursor_write(&c, "ab\n\ncd"); Cursor_set_position(&c, 0);
+    Reader_of_cursor(&c, &r); IStream_new(&s, &r, ib[0:2]);
+    tk_str("unget0 "); tk_i64(IStream_unget(&s)); tk_u64(ios_rdstate(&s.ios)); IStream_clear(&s);
+    tk_str(" get "); tk_i64(IStream_get(&s, &b)); tk_u64(b); tk_str(" "); tk_i64(IStream_get(&s, &b)); tk_u64(b);
+    tk_str(" unget "); tk_i64(IStream_unget(&s)); tk_str(" tellg "); tk_u64(IStream_tellg(&s)); tk_str(" get "); tk_i64(IStream_get(&s, &b)); tk_u64(b); tk_nl();
+    tk_str("getline "); tk_i64(IStream_getline(&s, ob[0:8], 10, &n)); tk_u64(n); tk_u64(IStream_gcount(&s));
+    tk_str(" "); tk_i64(IStream_getline(&s, ob[0:8], 10, &n)); tk_u64(n); tk_u64(IStream_gcount(&s));
+    tk_str(" "); tk_i64(IStream_getline(&s, ob[0:8], 10, &n)); tk_u64(n); tk_u64(IStream_gcount(&s)); tk_u64(ios_rdstate(&s.ios));
+    tk_str(" "); tk_i64(IStream_getline(&s, ob[0:8], 10, &n)); tk_u64(ios_rdstate(&s.ios));
+    tk_str(" peek "); tk_i64(IStream_peek(&s)); tk_str(" read "); tk_i64(IStream_read(&s, ob[0:4])); IStream_clear(&s);
+    tk_str(" ign "); tk_i64(IStream_ignore(&s, 3, 0 - 1)); tk_u64(ios_rdstate(&s.ios)); tk_nl();
+    tk_str("word "); Cursor_set_position(&c, 0); IStream_new(&s, &r, ib[0:2]);
+    tk_i64(IStream_extract_word(&s, ob[0:1], &n)); tk_u64(n); tk_u64(ios_rdstate(&s.ios)); IStream_clear(&s);
+    tk_str(" "); tk_i64(IStream_extract_char(&s, &b)); tk_u64(b); tk_str(" "); tk_i64(IStream_extract_char(&s, &b)); tk_u64(b); tk_nl();
+    tk_str("short "); IStringStream_new(&iss, "abc", ob[0:8], ib[0:2]); tk_i64(IStream_read(IStringStream_is(&iss), sp1[0:8])); tk_u64(ios_rdstate(&IStringStream_is(&iss).ios));
+    tk_str(" "); tk_i64(IStream_read(IStringStream_is(&iss), sp1[0:8]));
+    tk_str(" over "); tk_i64(IStringStream_new(&iss, "abcdefghi", ob[0:8], ib[0:2])); tk_i64(IStringStream_new(&iss, "abcdefgh", ob[0:8], ib[0:2])); tk_nl();
+    OSpanStream_new(&sp, sp1[0:8]);
+    tk_str("span "); tk_i64(OSpanStream_write(&sp, "abcdefgh")); tk_u64(ios_rdstate(&sp.os.ios)); tk_i64(OSpanStream_write(&sp, "i")); tk_u64(ios_rdstate(&sp.os.ios));
+    tk_bytes(OSpanStream_str(&sp)); OSpanStream_clear_contents(&sp);
+    tk_str(" "); tk_i64(OSpanStream_write(&sp, "abcdefghi")); tk_u64(ios_rdstate(&sp.os.ios)); tk_str(" "); tk_u64(OSpanStream_str(&sp).len);
+    OSpanStream_clear_contents(&sp); tk_str(" ins "); tk_i64(OStream_insert_u64(OSpanStream_os(&sp), 1234567890)); tk_u64(ios_rdstate(&sp.os.ios)); tk_nl();
+    OSpanStream_new(&sp, sp1[0:64]); OSpanStream_new(&sp, sp1[0:64]);
+    chain_case(1, 100); chain_case(2, 15); chain_case(3, 15); chain_case(8, 0); chain_case(8, 21); chain_case(64, 21); chain_case(5, 4);
+    OSpanStream_new(&sp, sp1[0:5]);
+    IStringStream_new(&iss, "0123456789", ob[0:16], ib[0:4]);
+    tk_str("copy "); tk_i64(strm_copy(IStringStream_is(&iss), OSpanStream_os(&sp), &n)); tk_u64(n); tk_u64(ios_rdstate(&sp.os.ios)); tk_nl();
+    OSpanStream_new(&sp, sp1[0:64]);
+    OStream_new(&o, &sp.w); OStream_new(&o2, &sp.w);
+    OSyncStream_new(&sy, &o, sp2[0:6]);
+    tk_str("sync "); tk_i64(OSyncStream_write(&sy, "abc")); tk_u64(OSyncStream_pending(&sy)); tk_i64(OSyncStream_write(&sy, "def")); tk_u64(OSyncStream_pending(&sy));
+    tk_u64(OSpanStream_str(&sp).len); tk_i64(OSyncStream_write(&sy, "g")); tk_u64(OSyncStream_pending(&sy)); tk_bytes(OSpanStream_str(&sp));
+    tk_i64(OSyncStream_write(&sy, "0123456789")); tk_u64(OSyncStream_pending(&sy)); tk_bytes(OSpanStream_str(&sp)); tk_i64(OSyncStream_emit(&sy)); tk_i64(OSyncStream_emit(&sy)); tk_bytes(OSpanStream_str(&sp)); tk_nl();
+    $ret tk_finish();
+}

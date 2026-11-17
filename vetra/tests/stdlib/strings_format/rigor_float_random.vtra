@@ -1,0 +1,45 @@
+$lang: 1;
+# rigor_float_random : differential run of the float conversions against the host Python (repr for the shortest digits, C style % formatting for the
+# fixed precision forms): 600 pseudo random binary64 patterns from the testkit generator (raw patterns with the exponent field 2047 folded away, and patterns
+# with a moderate exponent), each printed as shortest scientific, %.17e, %.3g and (moderate ones) %.4f, plus the parse back of two of the texts.
+$import: $tk::testkit;
+$import: $sc::strings_format;
+$buf[uint8:2048] tb_out;
+$fn:"pf"(str spec, uint64 bits) {
+    $var: Arr[FmtArg:2] a; $var: uint64 tr <- 0; $var: int64 n <- 0;
+    a[0] <- fmt_arg_f64(bits);
+    n <- fmt_printf(spec, a[0:1], tb_out[0:2048], &tr);
+    tk_str(" "); tk_bytes(tb_out[0:n as uint64]);
+    $ret;
+}
+$fn:"back"(str text, uint64 bits) {
+    $var: FromCharsResult r; $var: uint64 b <- 0;
+    fc_from_chars_float(text, 64, FC_GENERAL, &b, &r);
+    $if (r.ok == 1 && r.consumed == text.len && b == bits) { tk_str(" ok"); } $else { tk_str(" BAD"); }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 12345;
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 ex <- 0;
+    $var: ToCharsResult t;
+    tk_init();
+    $while (i < 600) {
+        s <- tk_lcg(s);
+        x <- s ^ (s >&s 31);
+        ex <- (x >&s 52) & 2047;
+        $if (i % 2 == 1) { x <- (x & 0x800FFFFFFFFFFFFF) | ((896 + (ex & 127)) <&s 52); }
+        $else $if (ex == 2047) { x <- x & 0xBFFFFFFFFFFFFFFF; }
+        tk_hex(x, 16);
+        fc_to_chars_float(x, 64, FC_SCIENTIFIC, -1, tb_out[0:2048], &t);
+        tk_str(" "); tk_bytes(tb_out[0:t.written]);
+        back(tb_out[0:t.written], x);
+        pf("%.17e", x);
+        pf("%.3g", x);
+        $if (i % 2 == 1) { pf("%.4f", x); }
+        tk_nl();
+        i += 1;
+    }
+    $ret tk_finish();
+}

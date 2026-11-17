@@ -8,6 +8,7 @@ export LC_ALL=C
 rc=0
 sh "$VETRA/tests/stdlib/support_text/selftest_wrong.sh" "$HERE" checksum_table || rc=1
 sh "$VETRA/tests/stdlib/support_text/selftest_wrong.sh" "$HERE" vectors_deflate || rc=1
+sh "$VETRA/tests/stdlib/support_text/selftest_wrong.sh" "$HERE" rigor_host_streams || rc=1
 T=$(mktemp -d "${TMPDIR:-/tmp}/compressself.XXXXXX") || exit 99
 trap 'rm -rf "$T"' EXIT
 { cat "$HERE/contract.table"; echo "no_such_symbol_anywhere|selftest"; } > "$T/table"

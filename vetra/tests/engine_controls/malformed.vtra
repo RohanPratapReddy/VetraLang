@@ -1,0 +1,33 @@
+$lang: 1;
+# malformed : malformed and boundary control blocks; statuses reasoned from the grammar (1 syntax, 1000 value, 805 unknown, 807 illegal, 0 accepted).
+$import: $tk::testkit;
+$import: $ec::engine_controls;
+
+$static: EngineSettings es;
+
+$fn:"run"(str label, str src) {
+    tk_str(label); tk_str(" "); tk_u64(ctl_eval(src, 0, &es)); tk_nl();
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    run("empty", "");
+    run("comment_only", "# nothing\n# more\n");
+    run("blank_lines", "\n\n\n");
+    run("unterminated_string", "__comp_isa__ <- \"abc;\n");
+    run("unterminated_brace", "__stackpointer__ <- { ;\n");
+    run("missing_semicolon", "__comp_opt__ <- 1\n");
+    run("missing_arrow", "__comp_opt__ 1;\n");
+    run("missing_value", "__comp_opt__ <- ;\n");
+    run("overflow_decimal", "__comp_opt__ <- 99999999999999999999;\n");
+    run("max_decimal", "__comp_opt__ <- 18446744073709551615;\n");
+    run("negative", "__comp_opt__ <- -1;\n");
+    run("inline_comment", "__comp_opt__ <- 2; # ok\n");
+    run("two_on_a_line", "__comp_opt__ <- 2; __par_dep__ <- \"on\";\n");
+    run("unknown", "__no_such_control__ <- 1;\n");
+    run("legacy_init", "__init__ <- 1;\n");
+    run("legacy_main", "__main__ <- 1;\n");
+    run("plain_ident", "comp_opt <- 1;\n");
+    $ret tk_finish();
+}

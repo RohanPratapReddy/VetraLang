@@ -26,6 +26,7 @@ $fn:"mp_smtp_quote_addr"(&[uint8] a, &[uint8] out, &uint64 len) -> int64 {
     $var: uint64 asp <- 0;
     $var: uint64 ae <- 0;
     net_out_init(&w, out);
+    $if (net_eq(net_trim(a), "<>")) { net_out_str(&w, "<>"); *len <- w.pos; $ret net_out_status(&w); }
     $if (mp_parse_addr(a, &ns, &ne, &asp, &ae)) { net_out_byte(&w, '<'); net_out_str(&w, a[asp:ae]); net_out_byte(&w, '>'); }
     $else { net_out_byte(&w, '<'); net_out_str(&w, net_trim(a)); net_out_byte(&w, '>'); }
     *len <- w.pos;

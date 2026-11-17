@@ -86,10 +86,12 @@ $fn:"dtr_fwht_sequency"(&[float64] x, int64 n) -> int64 {
     }
     $var: int64 bits <- 0; $var: int64 t <- n; $while (t > 1) { t <- t // 2; bits <- bits + 1; }
     $var: int64 k <- 0;
+    $while (k < n) { ser_we0[k] <- x[k]; k <- k + 1; }
+    k <- 0;
     $while (k < n) {
         $var: int64 g <- k ^ (k // 2); $var: int64 r <- 0; $var: int64 b <- 0;
         $var: int64 pw <- 1; $var: int64 pr <- n; $while (b < bits) { pr <- pr // 2; $if ((g // pw) % 2 == 1) { r <- r + pr; } pw <- pw * 2; b <- b + 1; }
-        $if (r > k) { $var: float64 tt <- x[k]; x[k] <- x[r]; x[r] <- tt; }
+        x[k] <- ser_we0[r];
         k <- k + 1;
     }
     $ret ADV_OK;

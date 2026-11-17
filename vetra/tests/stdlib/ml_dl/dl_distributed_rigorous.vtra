@@ -1,0 +1,133 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sm::dl_distributed_compiler_deploy;
+$static: uint64 rs <- 12345;
+$static: uint64 hh <- 0;
+$buf[float64:256] bufs; $buf[float64:512] outs; $buf[float64:64] ref;
+$fn:"nx"(uint64 m) -> uint64 { rs <- rs * 6364136223846793005 + 1442695040888963407; $ret (rs >&s 33) % m; }
+$fn:"fold"(int64 v) { hh <- hh * 1099511628211 + (v as uint64); $ret; }
+$fn:"c_groups"() {
+    $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 n <- 0; $var: uint64 w <- 0; $var: uint64 r <- 0; $var: uint64 prev <- 0; $var: bool good <- true; $var: uint64 st <- 0; $var: uint64 layer <- 0; $var: uint64 last <- 0;
+    tk_check("group_check", dist_group_check(0, 1) == 0 && dist_group_check(3, 4) == 0 && dist_group_check(4, 4) == ERR_DIST_INVALID_RANK && dist_group_check(0, 0) == ERR_DIST_INVALID_RANK);
+    tk_check("chunk_bad_rank", dist_chunk_bounds(10, 3, 3, &s, &e) == ERR_DIST_INVALID_RANK && dist_chunk_bounds(10, 0, 0, &s, &e) == ERR_DIST_INVALID_RANK);
+    tk_check("chunk_known", dist_chunk_bounds(10, 3, 0, &s, &e) == 0 && s == 0 && e == 4 && dist_chunk_bounds(10, 3, 2, &s, &e) == 0 && s == 7 && e == 10);
+    hh <- 0;
+    n <- 0;
+    $while (n < 50) {
+        w <- 1;
+        $while (w < 9) {
+            r <- 0; prev <- 0;
+            $while (r < w) {
+                $if (dist_chunk_bounds(n, w, r, &s, &e) != 0 || s != prev || e < s || e - s > n // w + 1) { good <- false; }
+                fold(s as int64); fold(e as int64); prev <- e; r += 1;
+            }
+            $if (prev != n) { good <- false; }
+            w += 1;
+        }
+        n += 1;
+    }
+    tk_check("chunk_partition_invariants", good);
+    tk_str("chunks "); tk_u64(hh); tk_nl();
+    good <- true; w <- 1;
+    $while (w < 12) {
+        r <- 0;
+        $while (r < w) {
+            $if (dist_ring_recv_peer(dist_ring_send_peer(r, w), w) != r || dist_ring_send_peer(dist_ring_recv_peer(r, w), w) != r) { good <- false; }
+            $if (dist_ring_send_peer(r, w) != (r + 1) % w) { good <- false; }
+            $if (dist_ring_chunk(r, w, 0) != r) { good <- false; }
+            $if (dist_ring_chunk(r, w, w) != r) { good <- false; }
+            $if (dist_ring_chunk((r + 1) % w, w, 1) != r) { good <- false; }
+            r += 1;
+        }
+        w += 1;
+    }
+    tk_check("ring_peer_and_chunk_identities", good);
+    tk_check("tp_shard", dist_tp_shard(12, 4, 1, &s, &e) == 0 && s == 3 && e == 6 && dist_tp_shard(12, 4, 3, &s, &e) == 0 && e == 12);
+    tk_check("tp_shard_errors", dist_tp_shard(10, 4, 0, &s, &e) == ERR_DIST_INVALID_SPLIT && dist_tp_shard(12, 0, 0, &s, &e) == ERR_DIST_INVALID_SPLIT && dist_tp_shard(12, 4, 4, &s, &e) == ERR_DIST_INVALID_SPLIT);
+    tk_check("tp_shard_dim_zero", dist_tp_shard(0, 4, 2, &s, &e) == 0 && s == 0 && e == 0);
+    hh <- 0; good <- true; n <- 1;
+    $while (n < 30) {
+        st <- 1;
+        $while (st <= n && st < 9) {
+            layer <- 0; last <- 0;
+            $while (layer < n) {
+                w <- dist_pp_stage(n, st, layer);
+                $if (w < last || w >= st || w > last + 1) { good <- false; }
+                fold(w as int64); last <- w; layer += 1;
+            }
+            $if (last != st - 1) { good <- false; }
+            st += 1;
+        }
+        n += 1;
+    }
+    tk_check("pp_stage_monotone_onto", good);
+    tk_str("stages "); tk_u64(hh); tk_nl();
+    tk_check("pp_stage_zero", dist_pp_stage(0, 3, 0) == 0 && dist_pp_stage(5, 0, 2) == 0);
+    tk_check("stub_band", ERR_DIST_NOT_IMPLEMENTED == 6239 && ERR_DIST_INVALID_RANK == 6200 && ERR_DIST_INVALID_SPLIT == 6201);
+    $ret;
+}
+$fn:"c_collectives"() {
+    $var: uint64 it <- 0; $var: uint64 w <- 0; $var: uint64 n <- 0; $var: uint64 op <- 0; $var: uint64 i <- 0; $var: uint64 r <- 0; $var: uint64 k <- 0; $var: bool good <- true; $var: float64 acc <- 0.0; $var: uint64 root <- 0;
+    hh <- 0; rs <- 31;
+    $while (it < 120) {
+        w <- 1 + nx(6); n <- nx(14); op <- it % 3;
+        i <- 0; $while (i < w * n) { bufs[i] <- ((nx(4001) as float64) - 2000.0) / 1024.0; ref[i % 64] <- 0.0; i += 1; }
+        k <- 0;
+        $while (k < n) {
+            acc <- bufs[k]; r <- 1;
+            $while (r < w) {
+                $if (op == 1) { $if (bufs[r * n + k] > acc) { acc <- bufs[r * n + k]; } } $else { acc <- acc + bufs[r * n + k]; }
+                r += 1;
+            }
+            $if (op == 2) { acc <- acc / (w as float64); }
+            ref[k] <- acc;
+            k += 1;
+        }
+        $if (dist_all_reduce(bufs[0:w * n], w, n, op) != 0) { good <- false; }
+        r <- 0;
+        $while (r < w) { k <- 0; $while (k < n) { $if (bufs[r * n + k] != ref[k]) { good <- false; } fold((bufs[r * n + k] * 1024.0) as int64); k += 1; } r += 1; }
+        it += 1;
+    }
+    tk_check("all_reduce_matches_independent_reduction", good);
+    tk_str("allreduce "); tk_u64(hh); tk_nl();
+    hh <- 0; it <- 0; good <- true;
+    $while (it < 60) {
+        w <- 1 + nx(6); n <- 1 + nx(8); root <- nx(w);
+        i <- 0; $while (i < w * n) { bufs[i] <- ((nx(4001) as float64) - 2000.0) / 1024.0; i += 1; }
+        k <- 0; $while (k < n) { acc <- 0.0; r <- 0; $while (r < w) { acc <- acc + bufs[r * n + k]; r += 1; } ref[k] <- acc; k += 1; }
+        $if (dist_reduce(bufs[0:w * n], w, n, root) != 0) { good <- false; }
+        k <- 0; $while (k < n) { $if (bufs[root * n + k] != ref[k]) { good <- false; } fold((ref[k] * 1024.0) as int64); k += 1; }
+        k <- 0; $while (k < n) { ref[k] <- bufs[root * n + k]; k += 1; }
+        root <- nx(w);
+        $if (dist_broadcast(bufs[0:w * n], w, n, root) != 0) { good <- false; }
+        r <- 0; $while (r < w) { k <- 0; $while (k < n) { $if (bufs[r * n + k] != bufs[root * n + k]) { good <- false; } k += 1; } r += 1; }
+        it += 1;
+    }
+    tk_check("reduce_and_broadcast", good);
+    tk_str("reducebcast "); tk_u64(hh); tk_nl();
+    good <- true; it <- 0;
+    $while (it < 40) {
+        w <- 1 + nx(5); n <- 1 + nx(5);
+        i <- 0; $while (i < w * n) { bufs[i] <- (nx(1000) as float64); i += 1; }
+        $if (dist_all_gather(bufs[0:w * n], w, n, outs[0:w * w * n]) != 0) { good <- false; }
+        r <- 0; $while (r < w) { i <- 0; $while (i < w * n) { $if (outs[r * w * n + i] != bufs[i]) { good <- false; } i += 1; } r += 1; }
+        it += 1;
+    }
+    tk_check("all_gather_every_rank_sees_all_shards", good);
+    bufs[0] <- 2.0; bufs[1] <- 4.0; bufs[2] <- 6.0; bufs[3] <- 8.0;
+    tk_check("ddp_average", dist_ddp_average(bufs[0:4], 2, 2) == 0 && bufs[0] == 4.0 && bufs[1] == 6.0 && bufs[2] == 4.0 && bufs[3] == 6.0);
+    tk_check("all_reduce_bad_args", dist_all_reduce(bufs[0:3], 2, 2, 0) == ERR_DIST_INVALID_SPLIT && dist_all_reduce(bufs[0:4], 0, 2, 0) == ERR_DIST_INVALID_SPLIT && dist_all_reduce(bufs[0:4], 2, 2, 3) == ERR_DIST_INVALID_SPLIT);
+    tk_check("broadcast_bad_args", dist_broadcast(bufs[0:4], 2, 2, 2) == ERR_DIST_INVALID_RANK && dist_broadcast(bufs[0:3], 2, 2, 0) == ERR_DIST_INVALID_RANK && dist_reduce(bufs[0:4], 2, 2, 2) == ERR_DIST_INVALID_RANK);
+    tk_check("all_gather_bad_args", dist_all_gather(bufs[0:4], 0, 2, outs[0:8]) == ERR_DIST_INVALID_SPLIT && dist_all_gather(bufs[0:3], 2, 2, outs[0:8]) == ERR_DIST_INVALID_SPLIT && dist_all_gather(bufs[0:4], 2, 2, outs[0:7]) == ERR_DIST_INVALID_SPLIT);
+    bufs[0] <- 3.0; bufs[1] <- 1.0; bufs[2] <- 2.0; bufs[3] <- 5.0; bufs[4] <- 9.0; bufs[5] <- 4.0;
+    tk_check("all_reduce_max_known", dist_all_reduce(bufs[0:6], 3, 2, 1) == 0 && bufs[0] == 9.0 && bufs[1] == 5.0 && bufs[2] == 9.0 && bufs[3] == 5.0 && bufs[4] == 9.0 && bufs[5] == 5.0);
+    bufs[0] <- 5.0;
+    tk_check("single_rank_identity", dist_all_reduce(bufs[0:1], 1, 1, 0) == 0 && bufs[0] == 5.0 && dist_all_reduce(bufs[0:1], 1, 1, 2) == 0 && bufs[0] == 5.0);
+    tk_check("zero_length_buffers", dist_all_reduce(bufs[0:0], 3, 0, 0) == 0);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    c_groups(); c_collectives();
+    $ret tk_finish();
+}

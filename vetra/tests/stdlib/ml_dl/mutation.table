@@ -48,3 +48,16 @@ std/ml_dl/src/dl_layers_functional/core.vtra|s/\$ret x \* slope; }/$ret x * slop
 std/ml_dl/src/dl_layers_functional/core.vtra|s/\$ret 32768 + t;/$ret 32769 + t;/|dl_layers_rigorous
 std/ml_dl/src/dl_layers_functional/core.vtra|s/\$if (x > 709.0)/$if (x > 700.0)/|dl_layers_rigorous
 std/ml_dl/src/dl_layers_functional/core.vtra|s/\$if (x < -745.0)/$if (x < -700.0)/|dl_layers_rigorous
+std/ml_dl/src/dl_distributed_compiler_deploy/core.vtra|s/\$ret (rank + world - (step % world)) % world; }/$ret (rank + world - (step % world) + 1) % world; }/|dl_distributed_rigorous
+std/ml_dl/src/dl_distributed_compiler_deploy/core.vtra|s/\$if (layer < r \* (q + 1)) { \$ret layer \/\/ (q + 1); }/$if (layer < r * q) { $ret layer \/\/ (q + 1); }/|dl_distributed_rigorous
+std/ml_dl/src/dl_distributed_compiler_deploy/coll.vtra|s/c <- (r + 1 + world - (step % world)) % world;/c <- (r + world - (step % world)) % world;/|dl_distributed_rigorous
+std/ml_dl/src/dl_distributed_compiler_deploy/coll.vtra|s/\$if (op == 1) { \$if (bufs\[r \* n + k\] > bufs\[peer \* n + k\])/$if (op == 1) { $if (bufs[r * n + k] < bufs[peer * n + k])/|dl_distributed_rigorous
+std/ml_dl/src/dl_distributed_compiler_deploy/coll.vtra|s/bufs\[i\] <- bufs\[i\] \/ (world as float64);/bufs[i] <- bufs[i] \/ ((world + 1) as float64);/|dl_distributed_rigorous
+std/ml_dl/src/dl_distributed_compiler_deploy/core.vtra|s/dim % tp != 0/dim % tp != 1/|dl_distributed_rigorous
+std/ml_dl/src/dl_data_amp_distributions/core.vtra|s/\$if (s.scale < 0x8000000000000000) { s.scale <- s.scale \* 2; }/s.scale <- s.scale * 2;/|dl_amp_rigorous
+std/ml_dl/src/dl_data_amp_distributions/core.vtra|s/\$if (s.scale == 0) { s.scale <- 1; }/$if (s.scale == 0) { s.scale <- 2; }/|dl_amp_rigorous
+std/ml_dl/src/dl_data_amp_distributions/core.vtra|s/\$if (sum != 65536) { \$ret ERR_AMP_INVALID_DISTRIBUTION; }/$if (sum > 65536) { $ret ERR_AMP_INVALID_DISTRIBUTION; }/|dl_amp_rigorous
+std/ml_dl/src/dl_data_amp_distributions/dist.vtra|s/\$ret mu + sigma \* sqrt(-2.0 \* lay_log(u1))/$ret mu + sigma * sqrt(-1.0 * lay_log(u1))/|dl_amp_rigorous
+std/ml_dl/src/dl_data_amp_distributions/dist.vtra|s/\$ret 1.418938533204673 + lay_log(sigma); }/$ret 1.418938533204673 - lay_log(sigma); }/|dl_amp_rigorous
+std/ml_dl/src/dl_data_amp_distributions/dist.vtra|s/\$ret lay_log(s2 \/ s1) + (s1/$ret lay_log(s1 \/ s2) + (s1/|dl_amp_rigorous
+std/ml_dl/src/dl_data_amp_distributions/dist.vtra|s/\$if (fabs(s - 1.0) > 0.000000001)/$if (fabs(s - 1.0) > 0.001)/|dl_amp_rigorous

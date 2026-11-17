@@ -6,3 +6,7 @@ sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" base_table || exit $?
 sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" vectors || exit $?
 sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" props || exit $?
 sh "$HERE/gen_charsets.sh" --check
+sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" rigor_base_diff
+sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" rigor_charset_diff
+sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" rigor_json_diff
+sh "$HERE/../support_text/selftest_mutations.sh" "$HERE"

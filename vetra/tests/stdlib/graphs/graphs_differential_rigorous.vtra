@@ -1,0 +1,282 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sg::graph_tree;
+$import: $sg::graphs_algorithms;
+$static: uint64 rs <- 12345;
+$static: uint64 hh <- 0;
+$buf[int64:64] src; $buf[int64:64] dst; $buf[int64:64] wt; $buf[int64:64] wz; $buf[int64:64] wn;
+$buf[int64:16] off; $buf[int64:128] cols; $buf[int64:128] aw; $buf[int64:128] az; $buf[int64:128] an; $buf[int64:16] off2; $buf[int64:128] cols2;
+$buf[int64:16] r1; $buf[int64:16] r2; $buf[int64:16] r3; $buf[int64:16] r4; $buf[int64:16] r5; $buf[int64:16] r6a; $buf[int64:16] r7; $buf[int64:16] r8; $buf[int64:16] r9;
+$buf[int64:100] mat; $buf[int64:100] cap; $buf[int64:100] orig; $buf[int64:128] am; $buf[int64:16] cur; $buf[int64:64] chosen; $buf[int64:64] idx; $buf[int64:16] dsu;
+$buf[float64:16] key; $buf[int64:16] hv; $buf[int64:16] hp; $buf[int64:4] sz; $buf[int64:4] tot; $buf[int64:4] info;
+$fn:"nx"(uint64 m) -> uint64 { rs <- rs * 6364136223846793005 + 1442695040888963407; $ret (rs >&s 33) % m; }
+$fn:"fold"(int64 v) { hh <- hh * 1099511628211 + (v as uint64); $ret; }
+$fn:"fa"(&[int64] a, int64 n) { $var: int64 i <- 0; $while (i < n) { fold(a[i as uint64]); i += 1; } $ret; }
+$fn:"mkgraph"(int64 n, int64 tries, bool directed, bool dag) -> int64 {
+    $var: int64 m <- 0; $var: int64 t <- 0; $var: int64 u <- 0; $var: int64 v <- 0; $var: int64 i <- 0; $var: int64 x <- 0;
+    $while (i < n * n) { am[i as uint64] <- 0; i += 1; }
+    $while (t < tries) {
+        u <- nx(n as uint64) as int64; v <- nx(n as uint64) as int64;
+        $if (dag && u > v) { x <- u; u <- v; v <- x; }
+        $if (u != v && am[(u * n + v) as uint64] == 0 && (directed || am[(v * n + u) as uint64] == 0)) {
+            am[(u * n + v) as uint64] <- 1; src[m as uint64] <- u; dst[m as uint64] <- v;
+            wt[m as uint64] <- 1 + (nx(9) as int64); wz[m as uint64] <- nx(2) as int64; wn[m as uint64] <- (nx(13) as int64) - 3;
+            m += 1;
+        }
+        t += 1;
+    }
+    $ret m;
+}
+$fn:"build"(int64 n, int64 m, bool dr) -> int64 {
+    $var: int64 i <- 0; $var: int64 u <- 0; $var: int64 v <- 0; $var: int64 pu <- 0; $var: int64 pv <- 0;
+    $if (csr_build(n, m, src[0:64], dst[0:64], dr, off[0:16], cols[0:128]) != 0) { $ret 1; }
+    i <- 0; $while (i < n) { cur[i as uint64] <- off[i as uint64]; i += 1; }
+    i <- 0;
+    $while (i < m) {
+        u <- src[i as uint64]; v <- dst[i as uint64];
+        pu <- cur[u as uint64]; cur[u as uint64] += 1;
+        aw[pu as uint64] <- wt[i as uint64]; az[pu as uint64] <- wz[i as uint64]; an[pu as uint64] <- wn[i as uint64];
+        $if (!dr) { pv <- cur[v as uint64]; cur[v as uint64] += 1; aw[pv as uint64] <- wt[i as uint64]; az[pv as uint64] <- wz[i as uint64]; an[pv as uint64] <- wn[i as uint64]; }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"canon"(&[int64] a, int64 n, &[int64] out) {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 next <- 0; $var: int64 f <- 0;
+    $while (i < n) {
+        f <- 0 - 1; j <- 0;
+        $while (j < i) { $if (a[j as uint64] == a[i as uint64]) { f <- out[j as uint64]; $break; } j += 1; }
+        $if (f < 0) { f <- next; next += 1; }
+        out[i as uint64] <- f; i += 1;
+    }
+    $ret;
+}
+$fn:"c_traversal_paths"() {
+    $var: uint64 it <- 0; $var: int64 n <- 0; $var: int64 m <- 0; $var: bool dr <- false; $var: int64 i <- 0; $var: int64 c <- 0; $var: int64 s <- 0; $var: bool good <- true; $var: int64 e <- 0; $var: int64 x <- 0;
+    hh <- 0; rs <- 100;
+    $while (it < 80) {
+        n <- 2 + (nx(9) as int64); dr <- (it % 2 == 1);
+        m <- mkgraph(n, n + (nx((2 * n) as uint64) as int64), dr, false);
+        $if (build(n, m, dr) != 0) { good <- false; }
+        c <- bfs_order(n, off[0:16], cols[0:128], 0, r1[0:16], r2[0:16]);
+        fold(c); fa(r1[0:16], c); fa(r2[0:16], n);
+        fold(bfs_layer_count(n, off[0:16], cols[0:128], 0, r1[0:16], r2[0:16]));
+        fold(has_path(n, off[0:16], cols[0:128], 0, n - 1, r1[0:16], r2[0:16]) as int64);
+        fold(reachable_count(n, off[0:16], cols[0:128], n - 1, r1[0:16], r2[0:16]));
+        c <- dfs_preorder(n, off[0:16], cols[0:128], 0, r1[0:16], r2[0:16], r3[0:16]); $if (false) { c <- 0; }
+        fold(c); fa(r1[0:16], c);
+        c <- dfs_postorder(n, off[0:16], cols[0:128], 0, r1[0:16], r2[0:16], r3[0:16], r4[0:16]);
+        fold(c); fa(r1[0:16], c);
+        $if (!dr) {
+            c <- connected_components(n, off[0:16], cols[0:128], r1[0:16], r2[0:16]);
+            fold(c); fa(r1[0:16], n); fold(is_connected(n, off[0:16], cols[0:128], r1[0:16], r2[0:16]) as int64);
+        }
+        $if (!dr) { $if (dijkstra_sssp(n, off[0:16], cols[0:128], aw[0:128], 0, r1[0:16], r2[0:16], r3[0:16]) != 0) { good <- false; } }
+        $else { $if (dijkstra_sssp(n, off[0:16], cols[0:128], aw[0:128], 0, r1[0:16], r2[0:16], r3[0:16]) != 0) { good <- false; } }
+        fa(r1[0:16], n);
+        i <- 0;
+        $while (i < n) {
+            $if (r1[i as uint64] < GALGO_INF) {
+                c <- path_extract(r2[0:16], 0, i, r4[0:16]);
+                $if (c < 1) { good <- false; } $else {
+                    x <- 0; e <- 0;
+                    $while (e + 1 < c) {
+                        s <- off[r4[e as uint64] as uint64]; $var: int64 best <- GALGO_INF;
+                        $while (s < off[(r4[e as uint64] + 1) as uint64]) { $if (cols[s as uint64] == r4[(e + 1) as uint64] && aw[s as uint64] < best) { best <- aw[s as uint64]; } s += 1; }
+                        x += best; e += 1;
+                    }
+                    $if (x != r1[i as uint64]) { good <- false; }
+                }
+            } $else { $if (path_extract(r2[0:16], 0, i, r4[0:16]) != E_GRAPH_NO_PATH) { good <- false; } }
+            i += 1;
+        }
+        tk_check("zero_one_ok", zero_one_bfs(n, off[0:16], cols[0:128], az[0:128], 0, r1[0:16], r2[0:16], r3[0:16]) == 0);
+        fa(r1[0:16], n);
+        fold(bellman_ford(n, off[0:16], cols[0:128], aw[0:128], n - 1, r1[0:16], r2[0:16]));
+        fa(r1[0:16], n);
+        $if (dr) {
+            s <- bellman_ford(n, off[0:16], cols[0:128], an[0:128], 0, r1[0:16], r2[0:16]);
+            fold(s); $if (s == 0) { fa(r1[0:16], n); }
+            fold(spfa_shortest_paths(n, off[0:16], cols[0:128], an[0:128], 0, r3[0:16], r4[0:16]));
+            fold(negative_edge_cycle(n, off[0:16], cols[0:128], an[0:128], r1[0:16]) as int64);
+            i <- 0; $while (i < n * n) { $if (i % (n + 1) == 0) { mat[i as uint64] <- 0; } $else { mat[i as uint64] <- GALGO_INF; } i += 1; }
+            i <- 0; $while (i < m) { $if (wn[i as uint64] < mat[(src[i as uint64] * n + dst[i as uint64]) as uint64]) { mat[(src[i as uint64] * n + dst[i as uint64]) as uint64] <- wn[i as uint64]; } i += 1; }
+            s <- floyd_warshall(n, mat[0:100]);
+            fold(s); $if (s == 0) { fa(mat[0:100], n * n); }
+        }
+        it += 1;
+    }
+    tk_check("traversal_paths_valid", good);
+    tk_str("traversalpaths "); tk_u64(hh); tk_nl();
+    $ret;
+}
+$fn:"c_structure"() {
+    $var: uint64 it <- 0; $var: int64 n <- 0; $var: int64 m <- 0; $var: bool dr <- false; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 c <- 0; $var: int64 s <- 0; $var: bool good <- true; $var: int64 e <- 0;
+    hh <- 0; rs <- 200;
+    $while (it < 80) {
+        n <- 2 + (nx(9) as int64); dr <- (it % 2 == 1);
+        m <- mkgraph(n, n + (nx((2 * n) as uint64) as int64), dr, it % 4 == 1);
+        $if (build(n, m, dr) != 0) { good <- false; }
+        c <- kruskal(n, m, src[0:64], dst[0:64], wt[0:64], idx[0:64], dsu[0:16], chosen[0:64], &tot[0]);
+        fold(c); fold(tot[0]);
+        $if (!dr) {
+            s <- prim_mst(n, off[0:16], cols[0:128], aw[0:128], 0, r1[0:16], key[0:16], hv[0:16], hp[0:16], sz[0:4], &tot[1]);
+            fold(s); $if (s > 0) { fold(tot[1]); }
+            s <- maximum_spanning_tree(n, off[0:16], cols[0:128], aw[0:128], 0, r1[0:16], key[0:16], hv[0:16], hp[0:16], sz[0:4], &tot[2]);
+            fold(s); $if (s > 0) { fold(tot[2]); }
+        }
+        s <- topological_sort_kahn(n, off[0:16], cols[0:128], r1[0:16], r2[0:16]);
+        fold(s);
+        $if (s == 0) {
+            fa(r1[0:16], n); i <- 0; $while (i < n) { r3[r1[i as uint64] as uint64] <- i; i += 1; }
+            i <- 0; $while (i < m) { $if (r3[src[i as uint64] as uint64] >= r3[dst[i as uint64] as uint64]) { good <- false; } i += 1; }
+            fold(dag_longest_path(n, off[0:16], cols[0:128], aw[0:128], r1[0:16], r4[0:16], r2[0:16]));
+        } $else { fold(dag_longest_path(n, off[0:16], cols[0:128], aw[0:128], r1[0:16], r4[0:16], r2[0:16])); }
+        fold(is_directed_acyclic_graph(n, off[0:16], cols[0:128], r1[0:16], r2[0:16]) as int64);
+        c <- scc_kosaraju(n, off[0:16], cols[0:128], off2[0:16], cols2[0:128], r1[0:16], r2[0:16], r3[0:16], r4[0:16], r5[0:16]);
+        fold(c); canon(r1[0:16], n, r6a[0:16]); fa(r6a[0:16], n);
+        $if (!dr) {
+            fold(articulation_points(n, off[0:16], cols[0:128], r1[0:16], r2[0:16], r3[0:16], r7[0:16], r8[0:16], info[0:4]));
+            fa(r1[0:16], n);
+            c <- bridges(n, off[0:16], cols[0:128], r1[0:16], r2[0:16], r3[0:16], r7[0:16], r8[0:16], info[0:4]);
+            fold(c);
+            fold(is_biconnected(n, off[0:16], cols[0:128], r1[0:16], r2[0:16], r3[0:16], r7[0:16], r8[0:16], info[0:4]) as int64);
+            fold(core_number(n, off[0:16], cols[0:128], r1[0:16], r2[0:16], r3[0:16])); fa(r2[0:16], n);
+            fold(label_propagation_communities(n, off[0:16], cols[0:128], r1[0:16], r2[0:16], 20)); fa(r1[0:16], n);
+            i <- 0; $while (i < n) { fold(eccentricity(n, off[0:16], cols[0:128], i, r1[0:16], r2[0:16])); i += 1; }
+            fold(diameter_and_radius(n, off[0:16], cols[0:128], r1[0:16], r2[0:16], r9[0:16])); fold(r9[0]); fold(r9[1]);
+            fold(wiener_index(n, off[0:16], cols[0:128], r1[0:16], r2[0:16]));
+            c <- greedy_coloring(n, off[0:16], cols[0:128], r1[0:16], r2[0:16]);
+            fold(c); fa(r1[0:16], n);
+            i <- 0; $while (i < n) { j <- off[i as uint64]; $while (j < off[(i + 1) as uint64]) { $if (r1[i as uint64] == r1[cols[j as uint64] as uint64]) { good <- false; } j += 1; } i += 1; }
+            s <- bipartite_color(n, off[0:16], cols[0:128], r1[0:16], r2[0:16]);
+            fold(s); $if (s == 0) { fa(r1[0:16], n); }
+            fold(triangle_count(n, off[0:16], cols[0:128]));
+            fold(max_degree(n, off[0:16])); fold(min_degree(n, off[0:16])); fold(degree_sum(n, off[0:16])); fold(density_permille(n, off[0:16])); fold(euler_odd_count(n, off[0:16]));
+        }
+        $if (dr) {
+            i <- 0; $while (i < n * n) { cap[i as uint64] <- 0; i += 1; }
+            i <- 0; $while (i < m) { cap[(src[i as uint64] * n + dst[i as uint64]) as uint64] <- wt[i as uint64]; i += 1; }
+            i <- 0; $while (i < n * n) { orig[i as uint64] <- cap[i as uint64]; i += 1; }
+            e <- max_flow(n, cap[0:100], 0, n - 1, r1[0:16], r2[0:16]);
+            fold(e);
+            c <- min_cut_side(n, cap[0:100], 0, r3[0:16], r2[0:16]);
+            fold(c);
+            s <- 0; i <- 0;
+            $while (i < n) { j <- 0; $while (j < n) { $if (r3[i as uint64] == 1 && r3[j as uint64] == 0) { s += orig[(i * n + j) as uint64]; } j += 1; } i += 1; }
+            $if (s != e || r3[(n - 1) as uint64] != 0) { good <- false; }
+        }
+        it += 1;
+    }
+    tk_check("structure_valid", good);
+    tk_str("structure "); tk_u64(hh); tk_nl();
+    $ret;
+}
+$fn:"c_matching_errors"() {
+    $var: uint64 it <- 0; $var: int64 nl <- 0; $var: int64 nr <- 0; $var: int64 m <- 0; $var: int64 i <- 0; $var: int64 t <- 0; $var: int64 l <- 0; $var: int64 r <- 0; $var: int64 nn <- 0; $var: int64 msz <- 0; $var: bool good <- true;
+    hh <- 0; rs <- 300;
+    $while (it < 80) {
+        nl <- 1 + (nx(6) as int64); nr <- 1 + (nx(6) as int64); nn <- nl; $if (nr > nn) { nn <- nr; }
+        i <- 0; $while (i < 64) { am[i as uint64] <- 0; i += 1; }
+        m <- 0; t <- 0;
+        $while (t < nl + nr + 3) {
+            l <- nx(nl as uint64) as int64; r <- nx(nr as uint64) as int64;
+            $if (am[(l * 8 + r) as uint64] == 0) { am[(l * 8 + r) as uint64] <- 1; src[m as uint64] <- l; dst[m as uint64] <- r; m += 1; }
+            t += 1;
+        }
+        $if (csr_build(nn, m, src[0:64], dst[0:64], true, off[0:16], cols[0:128]) != 0) { good <- false; }
+        msz <- bipartite_matching(nl, nr, off[0:16], cols[0:128], r1[0:16], r2[0:16], r3[0:16]);
+        fold(msz);
+        i <- 0; l <- 0;
+        $while (i < nl) { $if (r1[i as uint64] >= 0) { l += 1; $if (r2[r1[i as uint64] as uint64] != i || am[(i * 8 + r1[i as uint64]) as uint64] != 1) { good <- false; } } i += 1; }
+        $if (l != msz) { good <- false; }
+        it += 1;
+    }
+    tk_check("matching_consistent", good);
+    tk_str("matching "); tk_u64(hh); tk_nl();
+    cap[0] <- 0; cap[1] <- 3; cap[2] <- 0; cap[3] <- 0;
+    tk_check("flow_same_endpoint", max_flow(2, cap[0:100], 1, 1, r1[0:16], r2[0:16]) == E_GRAPH_UNFEASIBLE);
+    tk_check("flow_bad_node", max_flow(2, cap[0:100], 0, 2, r1[0:16], r2[0:16]) == E_GRAPH_NODE_NOT_FOUND && max_flow(2, cap[0:100], 0 - 1, 1, r1[0:16], r2[0:16]) == E_GRAPH_NODE_NOT_FOUND);
+    cap[1] <- 0 - 3;
+    tk_check("flow_negative_capacity", max_flow(2, cap[0:100], 0, 1, r1[0:16], r2[0:16]) == ERR_GALGO_CAPACITY_INVALID);
+    cap[1] <- 3;
+    tk_check("flow_single_arc", max_flow(2, cap[0:100], 0, 1, r1[0:16], r2[0:16]) == 3 && cap[1] == 0 && cap[2] == 3);
+    tk_check("flow_unreachable_sink", max_flow(2, cap[0:100], 1, 0, r1[0:16], r2[0:16]) == 3);
+    cap[0] <- 0; cap[1] <- 0; cap[2] <- 0; cap[3] <- 0;
+    tk_check("flow_no_arcs", max_flow(2, cap[0:100], 0, 1, r1[0:16], r2[0:16]) == 0 && min_cut_side(2, cap[0:100], 0, r3[0:16], r2[0:16]) == 1);
+    tk_check("dijkstra_errors", dijkstra_sssp(2, off[0:16], cols[0:128], aw[0:128], 5, r1[0:16], r2[0:16], r3[0:16]) == E_GRAPH_NODE_NOT_FOUND && dijkstra_sssp(2, off[0:16], cols[0:128], aw[0:128], 0 - 1, r1[0:16], r2[0:16], r3[0:16]) == E_GRAPH_NODE_NOT_FOUND);
+    src[0] <- 0; dst[0] <- 1; wt[0] <- 0 - 2;
+    csr_build(2, 1, src[0:64], dst[0:64], true, off[0:16], cols[0:128]);
+    aw[0] <- 0 - 2;
+    tk_check("dijkstra_negative_weight", dijkstra_sssp(2, off[0:16], cols[0:128], aw[0:128], 0, r1[0:16], r2[0:16], r3[0:16]) == ERR_GALGO_NEGATIVE_WEIGHT_EDGE);
+    tk_check("bellman_ford_bad_source", bellman_ford(2, off[0:16], cols[0:128], aw[0:128], 7, r1[0:16], r2[0:16]) == E_GRAPH_NODE_NOT_FOUND && bellman_ford(2, off[0:16], cols[0:128], aw[0:128], 0, r1[0:16], r2[0:16]) == 0 && r1[1] == 0 - 2);
+    az[0] <- 2;
+    tk_check("zero_one_rejects_two", zero_one_bfs(2, off[0:16], cols[0:128], az[0:128], 0, r1[0:16], r2[0:16], r3[0:16]) == ERR_GALGO_INVALID_ARGUMENT);
+    tk_check("bfs_bad_source", bfs_order(2, off[0:16], cols[0:128], 5, r1[0:16], r2[0:16]) == 0 && r2[0] == 0 - 1 && bfs_layer_count(2, off[0:16], cols[0:128], 0 - 1, r1[0:16], r2[0:16]) == 0 && !has_path(2, off[0:16], cols[0:128], 0, 9, r1[0:16], r2[0:16]));
+    tk_check("dfs_bad_source", dfs_preorder(2, off[0:16], cols[0:128], 9, r1[0:16], r2[0:16], r3[0:16]) == 0 && dfs_postorder(2, off[0:16], cols[0:128], 9, r1[0:16], r2[0:16], r3[0:16], r4[0:16]) == 0);
+    tk_check("floyd_capacity", floyd_warshall(4, mat[0:10]) == ERR_GALGO_CAPACITY);
+    tk_check("prim_bad_root", prim_mst(2, off[0:16], cols[0:128], aw[0:128], 5, r1[0:16], key[0:16], hv[0:16], hp[0:16], sz[0:4], &tot[0]) == E_GRAPH_NODE_NOT_FOUND);
+    tk_check("is_connected_empty", !is_connected(0, off[0:16], cols[0:128], r1[0:16], r2[0:16]));
+    tk_check("biconnected_small", !is_biconnected(1, off[0:16], cols[0:128], r1[0:16], r2[0:16], r3[0:16], r7[0:16], r8[0:16], info[0:4]));
+    src[0] <- 0; dst[0] <- 1; src[1] <- 1; dst[1] <- 2; src[2] <- 2; dst[2] <- 0; src[3] <- 3; dst[3] <- 4; src[4] <- 4; dst[4] <- 5; src[5] <- 5; dst[5] <- 3;
+    csr_build(6, 6, src[0:64], dst[0:64], false, off[0:16], cols[0:128]);
+    tk_check("biconnected_false_when_disconnected", !is_biconnected(6, off[0:16], cols[0:128], r1[0:16], r2[0:16], r3[0:16], r7[0:16], r8[0:16], info[0:4]) && articulation_points(6, off[0:16], cols[0:128], r1[0:16], r2[0:16], r3[0:16], r7[0:16], r8[0:16], info[0:4]) == 0);
+    csr_build(3, 3, src[0:64], dst[0:64], false, off[0:16], cols[0:128]);
+    tk_check("biconnected_triangle_true", is_biconnected(3, off[0:16], cols[0:128], r1[0:16], r2[0:16], r3[0:16], r7[0:16], r8[0:16], info[0:4]));
+    tk_check("diameter_empty", diameter_and_radius(0, off[0:16], cols[0:128], r1[0:16], r2[0:16], r9[0:16]) == ERR_GALGO_INVALID_ARGUMENT);
+    $ret;
+}
+$fn:"c_generators"() {
+    $var: int64 n <- 0; $var: int64 m <- 0; $var: int64 i <- 0; $var: int64 rows <- 0; $var: int64 cl <- 0; $var: bool good <- true; $var: int64 k <- 0;
+    hh <- 0;
+    n <- 0;
+    $while (n < 9) {
+        tk_check("gen_path_ok", gen_path(n, src[0:64], dst[0:64], &m) == 0);
+        $if (n > 0 && m != n - 1) { good <- false; } $if (n == 0 && m != 0) { good <- false; }
+        i <- 0; $while (i < m) { $if (src[i as uint64] != i || dst[i as uint64] != i + 1) { good <- false; } fold(src[i as uint64]); fold(dst[i as uint64]); i += 1; }
+        $if (n >= 3) {
+            gen_cycle(n, src[0:64], dst[0:64], &m);
+            $if (m != n || src[(m - 1) as uint64] != 0 || dst[(m - 1) as uint64] != n - 1) { good <- false; }
+        } $else { $if (gen_cycle(n, src[0:64], dst[0:64], &m) != ERR_GALGO_PARAM_RANGE) { good <- false; } }
+        gen_star(n, src[0:64], dst[0:64], &m);
+        $if (n > 0 && m != n - 1) { good <- false; }
+        i <- 0; $while (i < m) { $if (src[i as uint64] != 0 || dst[i as uint64] != i + 1) { good <- false; } i += 1; }
+        gen_complete(n, src[0:64], dst[0:64], &m);
+        $if (m != n * (n - 1) // 2) { good <- false; }
+        fold(m);
+        i <- 0; $while (i < m) { $if (src[i as uint64] >= dst[i as uint64]) { good <- false; } i += 1; }
+        n += 1;
+    }
+    rows <- 0;
+    $while (rows < 5) {
+        cl <- 0;
+        $while (cl < 5) {
+            $if (gen_grid(rows, cl, src[0:64], dst[0:64], &m) != 0) { good <- false; }
+            k <- 0; $if (rows > 0 && cl > 0) { k <- rows * (cl - 1) + cl * (rows - 1); }
+            $if (m != k) { good <- false; }
+            fold(m); i <- 0; $while (i < m) { fold(src[i as uint64]); fold(dst[i as uint64]); i += 1; }
+            cl += 1;
+        }
+        rows += 1;
+    }
+    tk_check("generators_shapes", good);
+    tk_check("generator_param_errors", gen_path(0 - 1, src[0:64], dst[0:64], &m) == ERR_GALGO_PARAM_RANGE && gen_star(0 - 1, src[0:64], dst[0:64], &m) == ERR_GALGO_PARAM_RANGE && gen_complete(0 - 1, src[0:64], dst[0:64], &m) == ERR_GALGO_PARAM_RANGE && gen_grid(0 - 1, 2, src[0:64], dst[0:64], &m) == ERR_GALGO_PARAM_RANGE && gen_grid(2, 0 - 1, src[0:64], dst[0:64], &m) == ERR_GALGO_PARAM_RANGE);
+    tk_check("generator_capacity", gen_path(10, src[0:5], dst[0:64], &m) == ERR_GALGO_CAPACITY && gen_complete(5, src[0:9], dst[0:64], &m) == ERR_GALGO_CAPACITY && gen_complete(5, src[0:10], dst[0:10], &m) == 0 && m == 10);
+    tk_str("generators "); tk_u64(hh); tk_nl();
+    hh <- 0; n <- 0;
+    $while (n < 12) {
+        tk_check("gnp_ok", erdos_renyi_gnp(n, 0.3, 1000 + n, src[0:64], dst[0:64], &m) == 0);
+        fold(m); i <- 0; $while (i < m) { fold(src[i as uint64]); fold(dst[i as uint64]); i += 1; }
+        n += 1;
+    }
+    tk_str("gnp "); tk_u64(hh); tk_nl();
+    tk_check("gnp_param_errors", erdos_renyi_gnp(5, 1.5, 7, src[0:64], dst[0:64], &m) == ERR_GALGO_PARAM_RANGE && erdos_renyi_gnp(5, 0.0 - 0.1, 7, src[0:64], dst[0:64], &m) == ERR_GALGO_PARAM_RANGE && erdos_renyi_gnp(5, 0.5, 0, src[0:64], dst[0:64], &m) == ERR_GALGO_PARAM_RANGE && erdos_renyi_gnp(0 - 1, 0.5, 5, src[0:64], dst[0:64], &m) == ERR_GALGO_PARAM_RANGE);
+    tk_check("gnp_extremes", erdos_renyi_gnp(6, 0.0, 5, src[0:64], dst[0:64], &m) == 0 && m == 0 && erdos_renyi_gnp(6, 1.0, 5, src[0:64], dst[0:64], &m) == 0 && m == 15);
+    tk_check("gnp_capacity", erdos_renyi_gnp(6, 1.0, 5, src[0:4], dst[0:64], &m) == ERR_GALGO_CAPACITY);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    c_traversal_paths(); c_structure(); c_matching_errors(); c_generators();
+    $ret tk_finish();
+}

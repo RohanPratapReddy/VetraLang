@@ -3,4 +3,5 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" printf_int_table || exit $?
 sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" views || exit $?
-sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" props
+sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" props || exit $?
+for c in rigor_float_random rigor_int_random rigor_text_random rigor_printf_random rigor_brace_random; do sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" $c || exit $?; done

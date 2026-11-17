@@ -81,11 +81,12 @@ $fn:"mp_imap_internaldate_parse"(&[uint8] s0, &int64 unix, &int64 tz) -> bool {
     $var: int64 zv <- 0;
     $var: uint64 o <- 0;
     $if (s.len >= 2 && s[0] == '"') { s <- s[1:s.len - 1]; }
-    $if (s.len < 26) { $ret false; }
+    $if (s.len < 25) { $ret false; }
     o <- 0;
     $if (s[0] == ' ') { o <- 1; }
     $if (s[o + 1] == '-') { $if (!net_parse_dec(s[o:o + 1], &day)) { $ret false; } o <- o + 2; }
     $else { $if (!net_parse_dec(s[o:o + 2], &day)) { $ret false; } o <- o + 3; }
+    $if (s.len < o + 23) { $ret false; }
     mon <- hc_month_index(s[o:o + 3]);
     $if (mon == 0 || s[o + 3] != '-') { $ret false; }
     $if (!net_parse_dec(s[o + 4:o + 8], &v)) { $ret false; }

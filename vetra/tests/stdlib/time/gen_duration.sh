@@ -4,6 +4,7 @@
 # status of 2^64 seconds), abs_diff, mul_u32, div_u32, floor, ceil and round (ties to even) to a unit; the 128 bit signed nanosecond count converted to seconds and nanoseconds with
 # the sign on both fields and back; ISO 8601 and human text of 120 durations below 2^40 seconds and the round trip through the parsers.
 HERE=$(cd "$(dirname "$0")" && pwd)
+GEN_LANG=6
 . "$HERE/../support_platform/gen_lib.sh"
 export LC_ALL=C
 command -v gawk > /dev/null || { echo "SKIP(gawk)"; exit 0; }

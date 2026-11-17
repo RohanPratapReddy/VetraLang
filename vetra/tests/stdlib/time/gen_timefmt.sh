@@ -5,6 +5,7 @@
 # text (T separator), the HTTP date, the RFC 850 and asctime forms (UTC, 1969 to 2068), and the RFC 2822 text of `date -R`. The fraction specifiers %f %.f %.3f %.6f %.9f are derived
 # from GNU %N. Strict parse failures are typed from the grammar of RFC 3339.
 HERE=$(cd "$(dirname "$0")" && pwd)
+GEN_LANG=6
 . "$HERE/../support_platform/gen_lib.sh"
 export LC_ALL=C
 command -v date > /dev/null || { echo "SKIP(date)"; exit 0; }

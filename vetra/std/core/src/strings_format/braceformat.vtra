@@ -202,6 +202,34 @@ $fn:"bf_emit"(&FmtSink s, &BfSpec sp, str sign, str prefix, &[uint8] body, uint6
     $ret;
 }
 
+# bf_zero_group(sp) -> true when the zero flag asks for zero fill that continues the digit groups (the width is reached with leading zeros, separators included)
+$fn:"bf_zero_group"(&BfSpec sp) -> bool {
+    $ret sp.group != 0 && sp.zero == 1 && sp.explicit_fill == 0 && (sp.explicit_align == 0 || sp.align == '=');
+}
+
+# bf_emit_zero_group(sink, sp, sign, prefix, digits, nd, every, tail, nt): the zero filled, grouped form of a number: the integer digits get as many leading
+# zeros as needed for the grouped text to reach the width (the least digit count whose grouped length is at least the room left after the sign, the
+# prefix and the tail), like Python format with the 0 flag and a grouping option
+$fn:"bf_emit_zero_group"(&FmtSink s, &BfSpec sp, str sign, str prefix, &[uint8] digits, uint64 nd, uint64 every, &[uint8] tail, uint64 nt) {
+    $var: uint64 room <- 0;
+    $var: uint64 n <- nd;
+    $var: uint64 i <- 0;
+    $var: uint64 lead <- 0;
+    $if (sp.width > sign.len + prefix.len + nt) { room <- sp.width - sign.len - prefix.len - nt; }
+    $while (n + (n - 1) // every < room) { n += 1; }
+    lead <- n - nd;
+    fmt_sink_text(s, sign);
+    fmt_sink_text(s, prefix);
+    $while (i < n) {
+        $if (i > 0 && (n - i) % every == 0) { fmt_sink_put(s, sp.group); }
+        $if (i < lead) { fmt_sink_put(s, '0'); } $else { fmt_sink_put(s, digits[i - lead] as uint64); }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < nt) { fmt_sink_put(s, tail[i] as uint64); i += 1; }
+    $ret;
+}
+
 $fn:"bf_sign"(&BfSpec sp, bool negative) -> str {
     $if (negative) { $ret "-"; }
     $if (sp.sign == '+') { $ret "+"; }
@@ -261,7 +289,9 @@ $fn:"bf_render_int"(&FmtSink s, &BfSpec sp, &FmtArg a) -> int64 {
         $if (conv == 'o') { prefix <- "0o"; }
         $if (conv == 'b') { prefix <- "0b"; }
     }
-    $if (sp.group != 0) {
+    $if (bf_zero_group(sp) && nd > 0) {
+        bf_emit_zero_group(s, sp, bf_sign(sp, negative == 1), prefix, digits[0:80], nd, every, digits[0:0], 0);
+    } $else $if (sp.group != 0) {
         nd <- bf_group(digits[0:80], nd, every, sp.group, grouped[0:120]);
         bf_emit(s, sp, bf_sign(sp, negative == 1), prefix, grouped[0:120], nd, nd, true);
     } $else {
@@ -301,6 +331,14 @@ $fn:"bf_render_float"(&FmtSink s, &BfSpec sp, &FmtArg a, uint64 width) -> int64 
     $if (n > 0 && body[0] == '-') {
         neg <- 1;
         skip <- 1;
+    }
+    $if (bf_zero_group(sp)) {
+        ip <- skip;
+        $while (ip < n && body[ip] >= '0' && body[ip] <= '9') { ip += 1; }
+        $if (ip > skip) {
+            bf_emit_zero_group(s, sp, bf_sign(sp, neg == 1), "", body[skip:ip], ip - skip, 3, body[ip:n], n - ip);
+            $ret 0;
+        }
     }
     $if (sp.group != 0) {
         # group the integer digits before the first '.', 'e' or 'p'

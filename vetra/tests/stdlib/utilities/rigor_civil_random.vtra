@@ -1,0 +1,41 @@
+$lang: 1;
+# rigor_civil_random : differential run of the civil calendar functions against the host Python datetime and calendar modules over 3000 pseudo random days
+# of the years 1 to 9999: civil from days, days from civil (checked in place against the input, BAD on a mismatch), weekday, leap year, days in month and the
+# unix seconds of a date and time of day.
+$import: $tk::testkit;
+$import: $sc::utilities;
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 20240229;
+    $var: uint64 i <- 0;
+    $var: int64 z <- 0;
+    $var: int64 y <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 hh <- 0;
+    $var: uint64 mi <- 0;
+    $var: uint64 ss <- 0;
+    $var: int64 yy <- 0;
+    $var: uint64 mm <- 0;
+    tk_init();
+    $while (i < 3000) {
+        s <- tk_lcg(s);
+        z <- ((s >&s 33) % 3652059) as int64 - 719162;
+        $if (i == 0) { z <- 0 - 719162; }
+        $if (i == 1) { z <- 2932896; }
+        $if (i == 2) { z <- 0; }
+        $if (i == 3) { z <- 11016; }
+        util_civil_from_days(z, &y, &m, &d);
+        tk_i64(z); tk_str(" "); tk_i64(y); tk_str(" "); tk_u64(m); tk_str(" "); tk_u64(d);
+        tk_str(" "); tk_u64(util_weekday_from_days(z));
+        $if (util_days_from_civil(y, m, d) == z) { tk_str(" ok"); } $else { tk_str(" BAD"); }
+        s <- tk_lcg(s);
+        yy <- ((s >&s 40) % 9999) as int64 + 1;
+        mm <- ((s >&s 20) % 12) + 1;
+        tk_str(" "); tk_u64(util_is_leap(yy) as uint64); tk_str(" "); tk_u64(util_days_in_month(yy, mm));
+        hh <- (s >&s 8) % 24; mi <- (s >&s 14) % 60; ss <- (s >&s 3) % 60;
+        tk_str(" "); tk_i64(util_to_unix_seconds(y, m, d, hh, mi, ss));
+        tk_nl();
+        i += 1;
+    }
+    $ret tk_finish();
+}

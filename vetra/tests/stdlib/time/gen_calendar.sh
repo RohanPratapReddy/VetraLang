@@ -4,6 +4,7 @@
 # ISO week and year (%G %V); Date_from_iso_week and Date_from_ordinal must return the day number. Month and year arithmetic (add_months with end of month clamping, add_years,
 # months_until) is compared with an awk model written from the Java ChronoUnit rules; nth_weekday_of_month with a weekday scan of GNU date for twelve months.
 HERE=$(cd "$(dirname "$0")" && pwd)
+GEN_LANG=6
 . "$HERE/../support_platform/gen_lib.sh"
 export LC_ALL=C
 for t in date gawk; do command -v $t > /dev/null || { echo "SKIP($t)"; exit 0; }; done

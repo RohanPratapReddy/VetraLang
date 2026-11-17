@@ -30,7 +30,10 @@ $fn:"amp_scale_update"(&AmpScaler s, uint64 found_inf) {
         $ret;
     }
     s.clean_steps += 1;
-    $if (s.clean_steps >= s.growth_interval) { s.scale <- s.scale * 2; s.clean_steps <- 0; }
+    $if (s.clean_steps >= s.growth_interval) {
+        $if (s.scale < 0x8000000000000000) { s.scale <- s.scale * 2; }
+        s.clean_steps <- 0;
+    }
     $ret;
 }
 
