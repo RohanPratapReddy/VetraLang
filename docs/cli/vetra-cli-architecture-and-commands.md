@@ -1230,4 +1230,4 @@ vetra inspect <file> [--json]       # sniffs the magic and dispatches; read-only
 
 All other conventions used in Sections 7 and 8 keep the ids of their owners (`R6-VVM-nn`, `R6-VRE-nn`, `R6-VDK-nn`, `R7-SEAL-nn`, `R8-VBF-nn`, `R10-DCV-nn`).
 
-> **PENDING (pk facade commands)**: `vetra pkg facades`, the `--to-vpi` rewrite and the `src/vpi.vtra` library template are proposals of [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) Section 10.10; the owner has not fixed their spelling. `vetra check --verify-scaffolding` and `vetra lint` report the `ERR_PKG_VPI_*` / `WARN_PKG_VPI_*` ids of that section.
+> **PENDING (vpi facade commands)**: `vetra pkg facades`, the `--to-vpi` rewrite and the `src/vpi.vtra` library template are proposals of [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) Section 10.10; the owner has not fixed their spelling. `vetra check --verify-scaffolding` and `vetra lint` report the `ERR_PKG_VPI_*` / `WARN_PKG_VPI_*` ids of that section.

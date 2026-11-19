@@ -378,7 +378,7 @@ The `data/adv_math_calc/` inputs are *generated* by the `vetra/std/graphs/src/ge
 
 ## 2.1 Module folder: facade plus parts folder (std and platform)
 
-> **Going forward: `vpi.vtra` is the package facade.** The std, non_std and platform trees (and every other source tree under `vetra/`) use the directory-package file **`vpi.vtra`** as the facade of a module folder and of every nested package folder: `<module>/vpi.vtra` declares the parts with `$module`, holds package-level declarations and re-exports the public surface, exactly as `__init__.py` / `mod.rs` do in other ecosystems. Specification: [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) Section 10 (a directory with `vpi.vtra` is a package; a directory without it is a plain folder). The `<module>.vtra` plus `<module>/` form is the **transitional form** (migrated everywhere except `*_main` entry files): it stays valid and is not ambiguous until a `vpi.vtra` appears in the parts folder, at which point both together are `ERR_PKG_VPI_FACADE_AMBIGUOUS`. Migration is mechanical (move the facade content into `<module>/vpi.vtra`, delete `<module>.vtra`, update the trace row of Section 3, which then names `<module>/vpi.vtra`). `bootstrap/tools/lint_names.sh` and `tests/tools/check_layout.sh` learn the rules of Section 10.8 of the modules document when the code step lands; `pk` is a documented layout name (lowercase, no digit). Planned tree entries below that read `<m>.vtra` as a facade mean `<m>/vpi.vtra` once migrated.
+> **Going forward: `vpi.vtra` is the package facade.** The std, non_std and platform trees (and every other source tree under `vetra/`) use the directory-package file **`vpi.vtra`** as the facade of a module folder and of every nested package folder: `<module>/vpi.vtra` declares the parts with `$module`, holds package-level declarations and re-exports the public surface, exactly as `__init__.py` / `mod.rs` do in other ecosystems. Specification: [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) Section 10 (a directory with `vpi.vtra` is a package; a directory without it is a plain folder). The `<module>.vtra` plus `<module>/` form is the **transitional form** (migrated everywhere except `*_main` entry files): it stays valid and is not ambiguous until a `vpi.vtra` appears in the parts folder, at which point both together are `ERR_PKG_VPI_FACADE_AMBIGUOUS`. Migration is mechanical (move the facade content into `<module>/vpi.vtra`, delete `<module>.vtra`, update the trace row of Section 3, which then names `<module>/vpi.vtra`). `bootstrap/tools/lint_names.sh` and `tests/tools/check_layout.sh` learn the rules of Section 10.8 of the modules document when the code step lands; `vpi` is a documented layout name (lowercase, no digit). Planned tree entries below that read `<m>.vtra` as a facade mean `<m>/vpi.vtra` once migrated.
 
 Every module of `std/`, `non_std/` and `platform/` is a **directory package**: the facade `<module>/vpi.vtra` inside the parts folder `<module>/` (migrated by `bootstrap/tools/facades_to_vpi.sh`; its `--check` lists any module still on the transitional form `<module>.vtra` beside `<module>/`, which remains only for entry files named `*_main`).
 
@@ -446,6 +446,14 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`state-machines.md`](../conventions/state-machines.md) | `compiler/parser/src/parser_stmac_pl.vtra`, `compiler/sema/src/stmac_checker.vtra` |
 | [`strings-and-encoding.md`](../conventions/strings-and-encoding.md) | `compiler/lexer/src/scanner.vtra`, `std/core/src/strings_format.vtra` |
 | [`struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md) | `compiler/ast/src/decls.vtra`, `compiler/sema/src/anti_dunder_audit.vtra` |
+| [`byte-dtype-and-operations.md`](../conventions/byte-dtype-and-operations.md) | `compiler/lexer/src/scalars.vtra`, `compiler/sema/src/type_resolver.vtra` |
+| [`caching-and-model-state-cache-conventions.md`](../conventions/caching-and-model-state-cache-conventions.md) | `engines/cache/src/*.vtra`, `std/cache/src/cache_model_state_and_prompt.vtra` |
+| [`complex-dtype-and-operations.md`](../conventions/complex-dtype-and-operations.md) | `compiler/lexer/src/scalars.vtra`, `compiler/sema/src/type_resolver.vtra` |
+| [`dsa-containers-and-algorithms-conventions.md`](../conventions/dsa-containers-and-algorithms-conventions.md) | `engines/dsa/src/*.vtra`, `std/dsa/src/dsa_containers.vtra`, `std/dsa/src/dsa_algorithms.vtra` |
+| [`fraction-and-decimal-dtypes-and-operations.md`](../conventions/fraction-and-decimal-dtypes-and-operations.md) | `compiler/lexer/src/scalars.vtra`, `compiler/sema/src/type_resolver.vtra` |
+| [`stack-container-and-operations.md`](../conventions/stack-container-and-operations.md) | `compiler/sema/src/type_resolver.vtra`, `std/dsa/src/dsa_containers.vtra` |
+| [`state-machine-v2-format.md`](../conventions/state-machine-v2-format.md) | `compiler/parser/src/parser_core.vtra`, `compiler/sema/src/type_resolver.vtra` |
+| [`string-dtype-and-operations.md`](../conventions/string-dtype-and-operations.md) | `compiler/lexer/src/scalars.vtra`, `compiler/sema/src/type_resolver.vtra` |
 
 ## 3.2 Engines & Memory Safety (`docs/engines/` — 16 Specs)
 | Specification Document | `vetra/` Implementation Target |
@@ -468,6 +476,13 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) | `engines/testing_bench/src/*.vtra`, `vetra/tests/` (asynchronous test harness, non-blocking fuzzing worker pools, micro-architectural benchmark timers) |
 | [`translational-engine.md`](../engines/translational-engine.md) | `engines/translational/src/*.vtra` (asynchronous polyglot FFI dispatch, non-blocking model store deserialization, cross-language async future mapping) |
 | [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) | `engines/backprop_wube/src/*.vtra`, `compiler/vir/src/autograd_ir.vtra` (asynchronous reverse-mode autodiff, non-blocking parameter updates, `$async_shadow_ring` gradient synchronization) |
+| [`agentic-chain-and-graph-engine.md`](../engines/agentic-chain-and-graph-engine.md) | `engines/agentic_chain_graph/src/*.vtra` (agentic chain and graph execution) |
+| [`cache-engine.md`](../engines/cache-engine.md) | `engines/cache/src/*.vtra` (unified caching and AI model-state execution) |
+| [`dsa-engine.md`](../engines/dsa-engine.md) | `engines/dsa/src/*.vtra` (DSA container and algorithm execution) |
+| [`modern-agent-orchestration-engines.md`](../engines/modern-agent-orchestration-engines.md) | `engines/agent_orchestration/src/*.vtra` (modern agent orchestration) |
+| [`swarm-fabric-and-dcompute-engine.md`](../engines/swarm-fabric-and-dcompute-engine.md) | `engines/swarm_fabric/src/*.vtra` (swarm fabric and distributed compute) |
+| [`system-design-mesh-and-nodes-engine.md`](../engines/system-design-mesh-and-nodes-engine.md) | `engines/system_design_mesh/src/*.vtra` (system-design mesh and nodes) |
+| [`vmem-compressed-succinct-store-note.md`](../engines/vmem-compressed-succinct-store-note.md) | `engines/vmem_succinct_store/src/*.vtra` (compressed succinct `$vmem` store) |
 
 ## 3.3 Standard Libraries (`docs/std/` — 136 Specs across 13 Domains)
 
@@ -632,6 +647,10 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-ml-unsupervised-manifold-library.md`](../std/ml-dl/std-ml-unsupervised-manifold-library.md) | `ml_unsupervised_manifold.vtra` |
 | [`std-model-format-and-serialization-library.md`](../std/ml-dl/std-model-format-and-serialization-library.md) | `model_format.vtra` |
 | [`std-quantization-compression-library.md`](../std/ml-dl/std-quantization-compression-library.md) | `quantization_compression.vtra` |
+| [`std-dl-airllm-library.md`](../std/ml-dl/std-dl-airllm-library.md) | `airllm.vtra` |
+| [`std-dl-pipeline-utils-library.md`](../std/ml-dl/std-dl-pipeline-utils-library.md) | `pipeline_utils.vtra` |
+| [`std-dl-training-library.md`](../std/ml-dl/std-dl-training-library.md) | `training.vtra` |
+| [`std-dl-vllm-library.md`](../std/ml-dl/std-dl-vllm-library.md) | `vllm.vtra` |
 
 ### `std/science/` (7 Specs -> `vetra/std/science/src/`)
 | Specification | Target `.vtra` module |
@@ -692,6 +711,51 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-graph-tree-library.md`](../std/graphs/std-graph-tree-library.md) | `graph_tree.vtra` |
 | [`std-graphs-algorithms-library.md`](../std/graphs/std-graphs-algorithms-library.md) | `graphs_algorithms.vtra` |
 | [`std-trees-containers-library.md`](../std/graphs/std-trees-containers-library.md) | `trees_containers.vtra` |
+
+### `std/cache/` (3 Specs -> `vetra/std/cache/src/`)
+| Specification | Target `.vtra` module |
+| :--- | :--- |
+| [`std-cache-library.md`](../std/cache/std-cache-library.md) | `cache.vtra` |
+| [`std-cache-general-and-distributed-library.md`](../std/cache/std-cache-general-and-distributed-library.md) | `cache_general_and_distributed.vtra` |
+| [`std-cache-model-state-and-prompt-library.md`](../std/cache/std-cache-model-state-and-prompt-library.md) | `cache_model_state_and_prompt.vtra` |
+
+### `std/dsa/` (3 Specs -> `vetra/std/dsa/src/`)
+| Specification | Target `.vtra` module |
+| :--- | :--- |
+| [`std-dsa-library.md`](../std/dsa/std-dsa-library.md) | `dsa.vtra` |
+| [`std-dsa-algorithms-library.md`](../std/dsa/std-dsa-algorithms-library.md) | `dsa_algorithms.vtra` |
+| [`std-dsa-containers-library.md`](../std/dsa/std-dsa-containers-library.md) | `dsa_containers.vtra` |
+
+### `std/sysdesign/` (3 Specs -> `vetra/std/sysdesign/src/`)
+| Specification | Target `.vtra` module |
+| :--- | :--- |
+| [`std-sysdesign-library.md`](../std/sysdesign/std-sysdesign-library.md) | `sysdesign.vtra` |
+| [`std-sysdesign-components-and-builders-library.md`](../std/sysdesign/std-sysdesign-components-and-builders-library.md) | `sysdesign_components_and_builders.vtra` |
+| [`std-sysdesign-nodes-daemons-and-dcompute-library.md`](../std/sysdesign/std-sysdesign-nodes-daemons-and-dcompute-library.md) | `sysdesign_nodes_daemons_and_dcompute.vtra` |
+
+### `std/loom/` (20 Specs -> `vetra/std/loom/src/`)
+| Specification | Target `.vtra` module |
+| :--- | :--- |
+| [`std-loom-library.md`](../std/loom/std-loom-library.md) | `loom_core.vtra` |
+| [`std-loom-architecture-library.md`](../std/loom/std-loom-architecture-library.md) | `loom_architecture.vtra` |
+| [`std-loom-execution-library.md`](../std/loom/std-loom-execution-library.md) | `loom_execution.vtra` |
+| [`std-loom-channels-library.md`](../std/loom/std-loom-channels-library.md) | `loom_channels.vtra` |
+| [`std-loom-pipelines-library.md`](../std/loom/std-loom-pipelines-library.md) | `loom_pipelines.vtra` |
+| [`std-loom-memory-library.md`](../std/loom/std-loom-memory-library.md) | `loom_memory.vtra` |
+| [`std-loom-identity-library.md`](../std/loom/std-loom-identity-library.md) | `loom_identity.vtra` |
+| [`std-loom-networking-library.md`](../std/loom/std-loom-networking-library.md) | `loom_networking.vtra` |
+| [`std-loom-consensus-library.md`](../std/loom/std-loom-consensus-library.md) | `loom_consensus.vtra` |
+| [`std-loom-storage-library.md`](../std/loom/std-loom-storage-library.md) | `loom_storage.vtra` |
+| [`std-loom-messaging-library.md`](../std/loom/std-loom-messaging-library.md) | `loom_messaging.vtra` |
+| [`std-loom-compilers-library.md`](../std/loom/std-loom-compilers-library.md) | `loom_compilers.vtra` |
+| [`std-loom-build-deploy-library.md`](../std/loom/std-loom-build-deploy-library.md) | `loom_build_deploy.vtra` |
+| [`std-loom-observability-library.md`](../std/loom/std-loom-observability-library.md) | `loom_observability.vtra` |
+| [`std-loom-errors-library.md`](../std/loom/std-loom-errors-library.md) | `loom_errors.vtra` |
+| [`std-loom-export-library.md`](../std/loom/std-loom-export-library.md) | `loom_export.vtra` |
+| [`std-loom-ownership-library.md`](../std/loom/std-loom-ownership-library.md) | `loom_ownership.vtra` |
+| [`std-loom-migration-library.md`](../std/loom/std-loom-migration-library.md) | `loom_migration.vtra` |
+| [`std-loom-blueprints-library.md`](../std/loom/std-loom-blueprints-library.md) | `loom_blueprints.vtra` |
+| [`std-loom-testing-library.md`](../std/loom/std-loom-testing-library.md) | `loom_testing.vtra` |
 
 ## 3.4 Non-Standard Libraries (`docs/non-std/` — 16 Specs)
 

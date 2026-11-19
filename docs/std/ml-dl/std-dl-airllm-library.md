@@ -125,7 +125,7 @@ Every single one of the 23 engine documents in `/root/projects/Vetra/docs/engine
 | 22 | [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) | `Result[T, AirLlmError]` / `Option[T]`, `?` propagation, `@error_band("E6160..E6199")` 40-code enum, causal error chains & `ErrorGroup`. |
 | 23 | [`directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md) | `@cfg` gating (`AVX-512` / `AMX` / `NEON` / `CUDA` / `ROCm` / `MPU`), `@inline`, `$iffn`/`$ifcls`, `$release` vs `$dev` bounds guards. |
 | 24 | [`imports-and-exports.md`](../../conventions/imports-and-exports.md) | `at $env:$path::$default <- "std.dl.airllm" get ...`, authoritative `$export: { ... }` block matching `doc_exports.awk`. |
-| 25 | [`modules-and-package-manager.md`](../../conventions/modules-and-package-manager.md) | `$pkg <- "std-dl-airllm"` (`pk.vtra` directory package facade, MVS versioned dependencies on `std-dl`, `std-quant`, `std-cache`, `std-model`). |
+| 25 | [`modules-and-package-manager.md`](../../conventions/modules-and-package-manager.md) | `$pkg <- "std-dl-airllm"` (`vpi.vtra` directory package facade, MVS versioned dependencies on `std-dl`, `std-quant`, `std-cache`, `std-model`). |
 | 26 | [`naming-and-identifiers.md`](../../conventions/naming-and-identifiers.md) | Strict `snake_case` functions/fields/methods, `PascalCase` types/enums, `$state_*` naming, compliant 6-tier lexical partition. |
 
 ---

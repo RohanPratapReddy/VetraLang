@@ -995,7 +995,7 @@ Terminology: a **manifest package** is the unit described by `registrar.pkg.yml`
 2. `$import: pkg::dir` and the path form `at $env:$path <- "./dir" get ...` resolve a directory package to `dir/vpi.vtra`. Importers receive the **export surface of `vpi.vtra`** and nothing else; the files inside the directory are private implementation (Section 10.4).
 3. `vpi.vtra` **declares** its children (files and nested directory packages) with the existing `$module` statement, holds package-level declarations, and re-publishes the public surface with `$export` / `$reexport` (Section 10.2).
 4. Nesting is unbounded except by the path-length limit of the VRE (255 UTF-8 bytes, [`../platform/vre/3-module-discovery-resolution-and-versioning.md`](../platform/vre/3-module-discovery-resolution-and-versioning.md) Section 7).
-5. The file name is exactly `vpi.vtra` (lowercase, no digits, no hyphen, as required by [`naming-and-identifiers.md`](naming-and-identifiers.md)). `pk` is a **reserved module name**: a child named `pk` cannot be declared, and a file named `vpi.vtra` is always a facade, never an ordinary module.
+5. The file name is exactly `vpi.vtra` (lowercase, no digits, no hyphen, as required by [`naming-and-identifiers.md`](naming-and-identifiers.md)). `vpi` is a **reserved module name**: a child named `vpi` cannot be declared, and a file named `vpi.vtra` is always a facade, never an ordinary module.
 6. `vpi.vtra` replaces `mod.vtra` and `index.vtra` as the directory facade name (Section 10.3 rule 5 states the transition). The file-plus-folder form `<m>.vtra` beside `<m>/` is kept as the **transitional form** (Section 10.3 rule 3).
 
 ## 10.2 The `vpi.vtra` File
