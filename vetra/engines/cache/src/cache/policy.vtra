@@ -1,0 +1,44 @@
+$lang: 6;
+# policy.vtra : LRU, LFU, FIFO and TTL caches of the general subsystem over a caller slab.
+# Slab: [policy, capacity, count, tick, ttl] then entries of five words: key, value, stamp (use tick, or insert tick for FIFO), frequency, expiry (0 none). Policies 0 lru 1 lfu 2 fifo.
+$import: ./errors;
+$const: uint64 CACHEE_HEAD <- 5;
+$fn:"cachee_init"(&[uint64] c, uint64 policy, uint64 ttl) -> int64 {
+    $if (c.len < CACHEE_HEAD + 5 || policy > 2) { $ret ERR_CACHEE_BAD_ARGUMENT; }
+    c[0] <- policy; c[1] <- (c.len - CACHEE_HEAD) // 5; c[2] <- 0; c[3] <- 0; c[4] <- ttl; $ret CACHEE_OK;
+}
+$fn:"cachee_find"(&[uint64] c, uint64 key, uint64 now) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < c[2]) { $if (c[CACHEE_HEAD + i * 5] == key && (c[CACHEE_HEAD + i * 5 + 4] == 0 || c[CACHEE_HEAD + i * 5 + 4] > now)) { $ret i; } i += 1; }
+    $ret c[1] + 1;
+}
+$fn:"cachee_get"(&[uint64] c, uint64 key, uint64 now, &uint64 value) -> int64 {
+    $var: uint64 i <- cachee_find(c, key, now); $var: uint64 p <- 0;
+    $if (i > c[1]) { $ret ERR_CACHEE_MISS; }
+    p <- CACHEE_HEAD + i * 5; c[3] <- c[3] + 1;
+    $if (c[0] == 0) { c[p + 2] <- c[3]; }
+    c[p + 3] <- c[p + 3] + 1; *value <- c[p + 1]; $ret CACHEE_OK;
+}
+# victim index: lru smallest stamp, fifo smallest stamp, lfu smallest frequency (ties by stamp); an expired entry is always preferred
+$fn:"cachee_victim"(&[uint64] c, uint64 now) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 best <- 0; $var: uint64 p <- 0; $var: uint64 q <- 0; $var: bool better <- false;
+    $while (i < c[2]) {
+        p <- CACHEE_HEAD + i * 5; q <- CACHEE_HEAD + best * 5; better <- false;
+        $if (c[p + 4] != 0 && c[p + 4] <= now) { $ret i; }
+        $if (c[0] == 1) { $if (c[p + 3] < c[q + 3] || (c[p + 3] == c[q + 3] && c[p + 2] < c[q + 2])) { better <- true; } }
+        $else { $if (c[p + 2] < c[q + 2]) { better <- true; } }
+        $if (better) { best <- i; }
+        i += 1;
+    }
+    $ret best;
+}
+$fn:"cachee_put"(&[uint64] c, uint64 key, uint64 value, uint64 now) -> int64 {
+    $var: uint64 i <- cachee_find(c, key, now); $var: uint64 p <- 0; $var: uint64 exp <- 0;
+    c[3] <- c[3] + 1;
+    $if (c[4] != 0) { exp <- now + c[4]; }
+    $if (i <= c[1]) { p <- CACHEE_HEAD + i * 5; c[p + 1] <- value; c[p + 4] <- exp; $if (c[0] != 2) { c[p + 2] <- c[3]; } $ret CACHEE_OK; }
+    $if (c[2] >= c[1]) { i <- cachee_victim(c, now); } $else { i <- c[2]; c[2] <- c[2] + 1; }
+    p <- CACHEE_HEAD + i * 5;
+    c[p] <- key; c[p + 1] <- value; c[p + 2] <- c[3]; c[p + 3] <- 1; c[p + 4] <- exp;
+    $ret CACHEE_OK;
+}

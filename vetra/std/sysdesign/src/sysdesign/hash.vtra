@@ -1,0 +1,56 @@
+$lang: 6;
+# hash.vtra : mixing, jump hash, rendezvous (HRW), consistent hash ring and Bloom filter (components library sections 1).
+$import: ./errors;
+$fn:"sd_mix"(uint64 x) -> uint64 {
+    $var: uint64 z <- x + 0x9E3779B97F4A7C15;
+    z <- (z ^ (z // 1073741824)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z // 134217728)) * 0x94D049BB133111EB;
+    $ret z ^ (z // 2147483648);
+}
+# Lamping and Veach jump consistent hash in integer arithmetic (the double step of the paper is a scaled division)
+$fn:"sd_jump_hash"(uint64 key, uint64 buckets) -> uint64 {
+    $var: int64 b <- 0 - 1; $var: int64 j <- 0; $var: int64 nb <- buckets as int64; $var: uint64 k <- key; $var: float64 f <- 0.0;
+    $if (buckets == 0) { $ret 0; }
+    $while (j < nb) {
+        b <- j;
+        k <- k * 2862933555777941757 + 1;
+        f <- ((b + 1) as float64) * (2147483648.0 / ((((k // 2147483648) & 0xFFFFFFFF) + 1) as float64));
+        j <- f as int64;
+    }
+    $ret b as uint64;
+}
+# highest random weight: index of the node with the largest mixed score
+$fn:"sd_hrw_pick"(uint64 key, &[uint64] nodes) -> uint64 {
+    $var: uint64 best <- 0; $var: uint64 bs <- 0; $var: uint64 i <- 0; $var: uint64 s <- 0;
+    $while (i < nodes.len) { s <- sd_mix(key ^ sd_mix(nodes[i])); $if (i == 0 || s > bs) { bs <- s; best <- i; } i += 1; }
+    $ret best;
+}
+# ring: sorted points (hash) in ring[0..n), owner node ids in owners[0..n); lookup is the first point >= key, wrapping
+$fn:"sd_ring_add"(&[uint64] ring, &[uint64] owners, uint64 n, uint64 node, uint64 vnodes) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 h <- 0; $var: uint64 i <- 0;
+    $while (v < vnodes && n < ring.len) {
+        h <- sd_mix(node * 1000003 + v); i <- n;
+        $while (i > 0 && ring[i - 1] > h) { ring[i] <- ring[i - 1]; owners[i] <- owners[i - 1]; i -= 1; }
+        ring[i] <- h; owners[i] <- node; n += 1; v += 1;
+    }
+    $ret n;
+}
+$fn:"sd_ring_lookup"(&[uint64] ring, &[uint64] owners, uint64 n, uint64 key) -> uint64 {
+    $var: uint64 lo <- 0; $var: uint64 hi <- n; $var: uint64 mid <- 0; $var: uint64 h <- sd_mix(key);
+    $if (n == 0) { $ret 0; }
+    $while (lo < hi) { mid <- (lo + hi) // 2; $if (ring[mid] < h) { lo <- mid + 1; } $else { hi <- mid; } }
+    $if (lo == n) { lo <- 0; }
+    $ret owners[lo];
+}
+# Bloom filter over a caller bit slab of words; k probes by double hashing
+$fn:"sd_bloom_add"(&[uint64] bits, uint64 key, uint64 k) {
+    $var: uint64 h1 <- sd_mix(key); $var: uint64 h2 <- sd_mix(h1) | 1; $var: uint64 i <- 0; $var: uint64 p <- 0; $var: uint64 m <- bits.len * 64;
+    $while (i < k) { p <- (h1 + i * h2) % m; bits[p // 64] <- bits[p // 64] | sd_bit(p % 64); i += 1; }
+    $ret;
+}
+$fn:"sd_bloom_has"(&[uint64] bits, uint64 key, uint64 k) -> bool {
+    $var: uint64 h1 <- sd_mix(key); $var: uint64 h2 <- sd_mix(h1) | 1; $var: uint64 i <- 0; $var: uint64 p <- 0; $var: uint64 m <- bits.len * 64;
+    $while (i < k) { p <- (h1 + i * h2) % m; $if ((bits[p // 64] & sd_bit(p % 64)) == 0) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"sd_bit"(uint64 n) -> uint64 { $var: uint64 r <- 1; $var: uint64 i <- 0; $while (i < n) { r <- r * 2; i += 1; } $ret r; }

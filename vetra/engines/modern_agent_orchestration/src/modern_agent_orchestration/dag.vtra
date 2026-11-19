@@ -1,0 +1,31 @@
+$lang: 6;
+# dag.vtra : ReWOO task DAG (#E1 .. #E64): dependency masks, wave levels, cycle detection (doc section 3.2); engine selection of section 3.3.
+$import: ./errors;
+$fn:"maoe_bit"(uint64 n) -> uint64 { $var: uint64 r <- 1; $var: uint64 i <- 0; $while (i < n) { r <- r * 2; i += 1; } $ret r; }
+# deps[i] is the mask of tasks task i waits for; wave[i] receives the level (0 for no dependency); cycle -> ERR_MAOE_CYCLE
+$fn:"maoe_waves"(&[uint64] deps, &[uint64] wave, &uint64 wave_count) -> int64 {
+    $var: uint64 n <- deps.len; $var: uint64 done <- 0; $var: uint64 level <- 0; $var: uint64 i <- 0; $var: uint64 ready <- 0;
+    $if (n == 0 || n > 64 || wave.len < n) { $ret ERR_MAOE_BAD_GRAPH; }
+    $while (done != maoe_all(n)) {
+        ready <- 0; i <- 0;
+        $while (i < n) { $if ((done // maoe_bit(i)) % 2 == 0 && (deps[i] & done) == deps[i]) { ready <- ready | maoe_bit(i); wave[i] <- level; } i += 1; }
+        $if (ready == 0) { $ret ERR_MAOE_CYCLE; }
+        done <- done | ready; level += 1;
+    }
+    *wave_count <- level; $ret MAOE_OK;
+}
+$fn:"maoe_all"(uint64 n) -> uint64 { $var: uint64 r <- 0; $var: uint64 i <- 0; $while (i < n) { r <- r + maoe_bit(i); i += 1; } $ret r; }
+# engine kinds: 0 react 1 stateful graph 2 rewoo dag 3 codeact sandbox 4 hybrid; pick by task traits
+$fn:"maoe_select_engine"(bool needs_cycles, bool independent_tools, bool needs_code, bool needs_hitl) -> uint64 {
+    $if (independent_tools && needs_code) { $ret 4; }
+    $if (needs_code) { $ret 3; }
+    $if (independent_tools) { $ret 2; }
+    $if (needs_cycles || needs_hitl) { $ret 1; }
+    $ret 0;
+}
+# LLM calls: react makes one per action plus one answer; rewoo plans once and solves once
+$fn:"maoe_llm_calls"(uint64 engine, uint64 actions) -> uint64 {
+    $if (engine == 0) { $ret actions + 1; }
+    $if (engine == 2 || engine == 4) { $ret 2; }
+    $ret 1;
+}

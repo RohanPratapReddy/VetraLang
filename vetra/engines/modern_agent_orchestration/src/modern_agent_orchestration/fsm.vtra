@@ -1,0 +1,15 @@
+$lang: 6;
+# fsm.vtra : HybridSkeletonBrainOrchestratorFSM. States 0 idle 1 rewoo_planning 2 rewoo_wave_executing 3 hitl_code_approval 4 codeact_sandbox_running 5 solving_final 6 completed 7 fault.
+# Events 1 start_task 2 graph_ready 3 wave_complete 4 all_waves_resolved 5 hitl_approved 6 codeact_ok 7 codeact_exception 8 solver_done 9 abort 10 reset. Guards: pending_left, hitl_required, retries below three (self heal).
+$const: uint64 MAOE_MAX_HEAL <- 3;
+$fn:"maoe_fsm_next"(uint64 s, uint64 ev, uint64 pending_left, bool hitl_required, uint64 retries) -> uint64 {
+    $if (ev == 9) { $ret 7; } $if (ev == 10) { $ret 0; }
+    $if (s == 0 && ev == 1) { $ret 1; } $if (s == 1 && ev == 2) { $ret 2; }
+    $if (s == 2 && ev == 3 && pending_left > 0) { $ret 2; }
+    $if (s == 2 && ev == 4) { $if (hitl_required) { $ret 3; } $ret 4; }
+    $if (s == 3 && ev == 5) { $ret 4; }
+    $if (s == 4 && ev == 6) { $ret 5; }
+    $if (s == 4 && ev == 7) { $if (retries < MAOE_MAX_HEAL) { $ret 1; } $ret 7; }
+    $if (s == 5 && ev == 8) { $ret 6; }
+    $ret 7;
+}

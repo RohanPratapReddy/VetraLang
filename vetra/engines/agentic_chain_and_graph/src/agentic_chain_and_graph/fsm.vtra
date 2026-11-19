@@ -1,0 +1,10 @@
+$lang: 6;
+# fsm.vtra : AgentGraphPregelFSM. States 0 graph_idle 1 pregel_planning 2 executing_nodes_and_tools 3 channel_reducing_and_ckpt 4 interrupted_hitl 5 streaming_flush 6 completed 7 fault.
+# Events 1 start_invoke 2 nodes_scheduled 3 command_end 4 superstep_workers_done 5 interrupt_triggered 6 command_resume 7 stream_tick 8 ckpt_committed 9 abort 10 reset_graph. Invalid event: fault.
+$fn:"agce_fsm_next"(uint64 s, uint64 ev) -> uint64 {
+    $if (ev == 9) { $ret 7; } $if (ev == 10) { $ret 0; }
+    $if (s == 0 && ev == 1) { $ret 1; } $if (s == 1 && ev == 2) { $ret 2; } $if (s == 1 && ev == 3) { $ret 6; }
+    $if (s == 2 && ev == 4) { $ret 3; } $if (s == 2 && ev == 5) { $ret 4; } $if (s == 4 && ev == 6) { $ret 1; }
+    $if (s == 3 && ev == 7) { $ret 5; } $if (s == 3 && ev == 8) { $ret 1; } $if (s == 5 && ev == 8) { $ret 1; }
+    $ret 7;
+}

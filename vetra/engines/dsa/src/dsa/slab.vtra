@@ -1,0 +1,27 @@
+$lang: 6;
+# slab.vtra : DsaSlabPool with generation tagged handles (section 3.1): handle = generation * 4294967296 + slot.
+# Slab: [slots, free head plus one, live count] then per slot (generation, next free plus one, live flag).
+$import: ./errors;
+$fn:"dsae_slab_init"(&[uint64] s, uint64 slots) -> int64 {
+    $var: uint64 i <- 0;
+    $if (slots == 0 || s.len < 3 + slots * 3) { $ret ERR_DSAE_BAD_ARGUMENT; }
+    s[0] <- slots; s[1] <- 1; s[2] <- 0;
+    $while (i < slots) { s[3 + i * 3] <- 1; s[4 + i * 3] <- 0; s[5 + i * 3] <- 0; $if (i + 1 < slots) { s[4 + i * 3] <- i + 2; } i += 1; }
+    $ret DSAE_OK;
+}
+$fn:"dsae_slab_alloc"(&[uint64] s, &uint64 handle) -> int64 {
+    $var: uint64 slot <- 0;
+    $if (s[1] == 0) { $ret ERR_DSAE_SLAB_EXHAUSTED; }
+    slot <- s[1] - 1; s[1] <- s[4 + slot * 3]; s[5 + slot * 3] <- 1; s[2] <- s[2] + 1;
+    *handle <- s[3 + slot * 3] * 4294967296 + slot; $ret DSAE_OK;
+}
+$fn:"dsae_slab_valid"(&[uint64] s, uint64 handle) -> bool {
+    $var: uint64 slot <- handle & 0xFFFFFFFF;
+    $ret slot < s[0] && s[5 + slot * 3] == 1 && s[3 + slot * 3] == handle // 4294967296;
+}
+$fn:"dsae_slab_free"(&[uint64] s, uint64 handle) -> int64 {
+    $var: uint64 slot <- handle & 0xFFFFFFFF;
+    $if (!dsae_slab_valid(s, handle)) { $ret ERR_DSAE_STALE_HANDLE; }
+    s[5 + slot * 3] <- 0; s[3 + slot * 3] <- s[3 + slot * 3] + 1; s[4 + slot * 3] <- s[1]; s[1] <- slot + 1; s[2] <- s[2] - 1;
+    $ret DSAE_OK;
+}

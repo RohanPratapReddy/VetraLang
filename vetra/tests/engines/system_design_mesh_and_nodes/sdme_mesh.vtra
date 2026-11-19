@@ -1,0 +1,16 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sd::sysdesign;
+$import: $en::system_design_mesh_and_nodes;
+$buf[uint64:1] lane;
+$fn:"main"() -> int64 {
+    $var: uint64 e <- 0;
+    tk_init();
+    tk_check("plane", sdme_component_plane(1) == 1 && sdme_component_plane(5) == 3 && sdme_component_plane(6) == 4 && sdme_component_plane(15) == 5 && sdme_component_plane(22) == 0);
+    tk_check("slot", sdme_cache_slot(16385) == 1 && sdme_shard_owner(5, 1) == 0 && sdme_swim_suspect_ms(99, 5, 1000) == 10000 && sdme_erasure_overhead(4, 2) == 1500);
+    e <- sdme_lane_claim(lane[0:1]);
+    tk_check("lane", e == 1 && sdme_lane_write(lane[0:1], 1) == 0 && sdme_lane_claim(lane[0:1]) == 2 && sdme_lane_write(lane[0:1], 1) == ERR_FENCED_EPOCH);
+    tk_check("run", sdme_run_check(0) == ERR_RUN_ORPHAN && sdme_run_check(3) == 0 && SDME_MESH_ENGINE_ID == 64258);
+    tk_check("stub", sdme_processd_start() == ERR_SDME_NOT_IMPLEMENTED);
+    $ret tk_finish();
+}

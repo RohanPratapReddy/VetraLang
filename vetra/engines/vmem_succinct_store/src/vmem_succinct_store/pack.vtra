@@ -1,0 +1,50 @@
+$lang: 6;
+# pack.vtra : frequency ranked alphabet, nibble and byte packing, rank and select bit vectors, zero copy views (note sections 1, 5, 6).
+$import: ./errors;
+# rank symbols of a byte text by descending count: rank_of[byte] = id (ties by byte value), sym_of[id] = byte; returns the distinct count
+$fn:"vms_rank_alphabet"(&[uint8] text, &[uint64] counts, &[uint8] rank_of, &[uint8] sym_of) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 d <- 0; $var: uint64 best <- 0; $var: uint64 bi <- 0; $var: uint64 j <- 0;
+    $while (i < 256) { counts[i] <- 0; i += 1; }
+    i <- 0; $while (i < text.len) { counts[text[i]] <- counts[text[i]] + 1; i += 1; }
+    $while (true) {
+        best <- 0; bi <- 256; j <- 0;
+        $while (j < 256) { $if (counts[j] > best) { best <- counts[j]; bi <- j; } j += 1; }
+        $if (bi == 256) { $ret d; }
+        rank_of[bi] <- d as uint8; sym_of[d] <- bi as uint8; d += 1; counts[bi] <- 0;
+    }
+    $ret d;
+}
+# bits needed for n symbols: 4 for at most 16, 8 for at most 256, 16 otherwise
+$fn:"vms_width_bits"(uint64 n) -> uint64 { $if (n <= 16) { $ret 4; } $if (n <= 256) { $ret 8; } $ret 16; }
+# nibble pack of ids below 16: two per byte, low nibble first
+$fn:"vms_nibble_set"(&[uint8] b, uint64 i, uint64 v) {
+    $var: uint64 cur <- b[i // 2];
+    $if (i % 2 == 0) { b[i // 2] <- ((cur & 0xF0) | (v & 0x0F)) as uint8; } $else { b[i // 2] <- ((cur & 0x0F) | ((v & 0x0F) * 16)) as uint8; }
+    $ret;
+}
+$fn:"vms_nibble_get"(&[uint8] b, uint64 i) -> uint64 { $if (i % 2 == 0) { $ret b[i // 2] & 0x0F; } $ret b[i // 2] // 16; }
+# bit vector over uint64 words with a rank directory kept by the caller: rank1(pos) = ones in [0, pos)
+$fn:"vms_popcount"(uint64 w) -> uint64 { $var: uint64 c <- 0; $var: uint64 v <- w; $while (v != 0) { v <- v & (v - 1); c += 1; } $ret c; }
+$fn:"vms_rank"(&[uint64] bits, uint64 pos) -> uint64 {
+    $var: uint64 full <- pos // 64; $var: uint64 i <- 0; $var: uint64 c <- 0; $var: uint64 rem <- pos % 64; $var: uint64 mask <- 0; $var: uint64 k <- 0;
+    $while (i < full) { c <- c + vms_popcount(bits[i]); i += 1; }
+    $if (rem > 0) { mask <- 1; k <- 0; $while (k < rem) { k += 1; $if (k < rem) { mask <- mask * 2; } } mask <- mask * 2 - 1; c <- c + vms_popcount(bits[full] & mask); }
+    $ret c;
+}
+# select1(k): position of the k-th one (zero based), ERR_VMS_NOT_FOUND via out status when absent
+$fn:"vms_select"(&[uint64] bits, uint64 k, &uint64 pos) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 seen <- 0; $var: uint64 b <- 0; $var: uint64 p <- 0;
+    $while (i < bits.len * 64) {
+        p <- i // 64; b <- i % 64;
+        $if (((bits[p] // vms_pow2(b)) & 1) == 1) { $if (seen == k) { *pos <- i; $ret VMS_OK; } seen += 1; }
+        i += 1;
+    }
+    $ret ERR_VMS_NOT_FOUND;
+}
+$fn:"vms_pow2"(uint64 n) -> uint64 { $var: uint64 r <- 1; $var: uint64 i <- 0; $while (i < n) { r <- r * 2; i += 1; } $ret r; }
+$fn:"vms_bit_set"(&[uint64] bits, uint64 i) { bits[i // 64] <- bits[i // 64] | vms_pow2(i % 64); $ret; }
+# zero copy view: a descriptor (start, length) checked against the backing length
+$fn:"vms_view_check"(uint64 backing_len, uint64 start, uint64 len) -> int64 {
+    $if (start > backing_len || len > backing_len - start) { $ret ERR_VMS_OUT_OF_RANGE; }
+    $ret VMS_OK;
+}

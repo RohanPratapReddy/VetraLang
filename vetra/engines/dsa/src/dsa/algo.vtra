@@ -1,0 +1,83 @@
+$lang: 6;
+# algo.vtra : search, sort, union find, string and number theory kernels of the algorithm subsystem (section 4), integer reference versions without SIMD or GPU.
+$import: ./errors;
+# first index with a[i] >= key in a sorted slice
+$fn:"dsae_lower_bound"(&[int64] a, int64 key) -> uint64 {
+    $var: uint64 lo <- 0; $var: uint64 hi <- a.len; $var: uint64 mid <- 0;
+    $while (lo < hi) { mid <- (lo + hi) // 2; $if (a[mid] < key) { lo <- mid + 1; } $else { hi <- mid; } }
+    $ret lo;
+}
+$fn:"dsae_upper_bound"(&[int64] a, int64 key) -> uint64 {
+    $var: uint64 lo <- 0; $var: uint64 hi <- a.len; $var: uint64 mid <- 0;
+    $while (lo < hi) { mid <- (lo + hi) // 2; $if (a[mid] <= key) { lo <- mid + 1; } $else { hi <- mid; } }
+    $ret lo;
+}
+$fn:"dsae_sift"(&[int64] a, uint64 root, uint64 n) {
+    $var: uint64 r <- root; $var: uint64 c <- 0; $var: int64 t <- 0;
+    $while (r * 2 + 1 < n) {
+        c <- r * 2 + 1;
+        $if (c + 1 < n && a[c + 1] > a[c]) { c += 1; }
+        $if (a[r] >= a[c]) { $ret; }
+        t <- a[r]; a[r] <- a[c]; a[c] <- t; r <- c;
+    }
+    $ret;
+}
+$fn:"dsae_heap_sort"(&[int64] a) {
+    $var: uint64 i <- a.len // 2; $var: uint64 n <- a.len; $var: int64 t <- 0;
+    $while (i > 0) { i -= 1; dsae_sift(a, i, n); }
+    $while (n > 1) { n -= 1; t <- a[0]; a[0] <- a[n]; a[n] <- t; dsae_sift(a, 0, n); }
+    $ret;
+}
+$fn:"dsae_is_sorted"(&[int64] a) -> bool { $var: uint64 i <- 1; $while (i < a.len) { $if (a[i - 1] > a[i]) { $ret false; } i += 1; } $ret true; }
+# union find with path halving; parent in p, rank not kept (union by smaller root index)
+$fn:"dsae_uf_init"(&[uint64] p) { $var: uint64 i <- 0; $while (i < p.len) { p[i] <- i; i += 1; } $ret; }
+$fn:"dsae_uf_find"(&[uint64] p, uint64 x) -> uint64 {
+    $var: uint64 v <- x;
+    $while (p[v] != v) { p[v] <- p[p[v]]; v <- p[v]; }
+    $ret v;
+}
+$fn:"dsae_uf_union"(&[uint64] p, uint64 a, uint64 b) -> bool {
+    $var: uint64 ra <- dsae_uf_find(p, a); $var: uint64 rb <- dsae_uf_find(p, b);
+    $if (ra == rb) { $ret false; }
+    $if (ra < rb) { p[rb] <- ra; } $else { p[ra] <- rb; }
+    $ret true;
+}
+# KMP: first match index of pat in text, text.len when absent; fail table in f (length pat.len)
+$fn:"dsae_kmp_find"(&[uint8] text, &[uint8] pat, &[uint64] f) -> uint64 {
+    $var: uint64 i <- 1; $var: uint64 k <- 0; $var: uint64 j <- 0;
+    $if (pat.len == 0) { $ret 0; }
+    f[0] <- 0;
+    $while (i < pat.len) { $while (k > 0 && pat[i] != pat[k]) { k <- f[k - 1]; } $if (pat[i] == pat[k]) { k += 1; } f[i] <- k; i += 1; }
+    i <- 0; k <- 0;
+    $while (i < text.len) {
+        $while (k > 0 && text[i] != pat[k]) { k <- f[k - 1]; }
+        $if (text[i] == pat[k]) { k += 1; }
+        $if (k == pat.len) { $ret i + 1 - pat.len; }
+        i += 1;
+    }
+    $ret text.len;
+}
+$fn:"dsae_gcd"(uint64 a, uint64 b) -> uint64 { $var: uint64 x <- a; $var: uint64 y <- b; $var: uint64 t <- 0; $while (y != 0) { t <- x % y; x <- y; y <- t; } $ret x; }
+# modular power for moduli below 2^32
+$fn:"dsae_mod_pow"(uint64 base, uint64 exp, uint64 m) -> uint64 {
+    $var: uint64 r <- 1 % m; $var: uint64 b <- base % m; $var: uint64 e <- exp;
+    $while (e > 0) { $if ((e & 1) == 1) { r <- (r * b) % m; } b <- (b * b) % m; e <- e // 2; }
+    $ret r;
+}
+# edit distance of two byte strings with a caller row of (b.len + 1) words
+$fn:"dsae_edit_distance"(&[uint8] a, &[uint8] b, &[uint64] row) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 diag <- 0; $var: uint64 up <- 0; $var: uint64 cost <- 0; $var: uint64 best <- 0;
+    $while (j <= b.len) { row[j] <- j; j += 1; }
+    $while (i < a.len) {
+        diag <- row[0]; row[0] <- i + 1; j <- 0;
+        $while (j < b.len) {
+            up <- row[j + 1]; cost <- 1; $if (a[i] == b[j]) { cost <- 0; }
+            best <- diag + cost;
+            $if (up + 1 < best) { best <- up + 1; }
+            $if (row[j] + 1 < best) { best <- row[j] + 1; }
+            row[j + 1] <- best; diag <- up; j += 1;
+        }
+        i += 1;
+    }
+    $ret row[b.len];
+}

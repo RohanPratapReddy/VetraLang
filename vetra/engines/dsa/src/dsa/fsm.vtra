@@ -1,0 +1,13 @@
+$lang: 6;
+# fsm.vtra : DsaEngineExecutionFSM. States 0 idle 1 slab_allocating 2 compute_executing 3 rehash_or_rebalance 4 parallel_stealing 5 async_waiting 6 completed 7 fault.
+# Events 1 submit_compute 2 need_slab_grow 3 slab_committed_ok 4 slab_committed_bad 5 rebalance_required 6 fanout_parallel 7 intr_resume 8 park_async 9 yield_quantum 10 complete 11 abort 12 reset.
+$fn:"dsae_fsm_next"(uint64 s, uint64 ev) -> uint64 {
+    $if (ev == 11) { $ret 7; } $if (ev == 12) { $ret 0; }
+    $if (s == 0 && ev == 1) { $ret 2; } $if (s == 0 && ev == 2) { $ret 1; } $if (s == 2 && ev == 2) { $ret 1; }
+    $if (s == 1 && ev == 3) { $ret 2; } $if (s == 1 && ev == 4) { $ret 7; }
+    $if (s == 2 && ev == 5) { $ret 3; } $if (s == 3 && ev == 3) { $ret 2; }
+    $if (s == 2 && ev == 6) { $ret 4; } $if (s == 4 && ev == 7) { $ret 2; }
+    $if (s == 2 && ev == 8) { $ret 5; } $if (s == 5 && ev == 7) { $ret 2; }
+    $if (s == 2 && ev == 9) { $ret 2; } $if (s == 2 && ev == 10) { $ret 6; }
+    $ret 7;
+}

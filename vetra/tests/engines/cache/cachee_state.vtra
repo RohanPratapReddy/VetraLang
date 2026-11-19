@@ -1,0 +1,20 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $en::cache;
+$buf[uint64:40] p; $buf[uint8:3] t;
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 x <- 0;
+    tk_init();
+    cachee_pool_init(p[0:40], 2);
+    tk_check("alloc", cachee_page_alloc(p[0:40], &a) == 0 && cachee_page_alloc(p[0:40], &b) == 0 && a != b && cachee_page_alloc(p[0:40], &x) == ERR_CACHEE_NO_PAGE);
+    cachee_page_share(p[0:40], a);
+    tk_check("cow", cachee_page_needs_cow(p[0:40], a) && !cachee_page_needs_cow(p[0:40], b));
+    cachee_page_release(p[0:40], a); cachee_page_release(p[0:40], a);
+    tk_check("release", cachee_page_alloc(p[0:40], &x) == 0 && x == a);
+    tk_check("crop", cachee_validate_crop(5, 9, true, 0) == 0 && cachee_validate_crop(5, 9, true, 2) == ERR_CACHEE_UNSAFE_CROP && cachee_validate_crop(10, 9, false, 0) == ERR_CACHEE_UNSAFE_CROP);
+    t[0] <- 65; t[1] <- 10; t[2] <- 66;
+    tk_check("delim", cachee_delimiter_ok(t[0:2]) == 0 && cachee_delimiter_ok(t[0:3]) == ERR_CACHEE_BAD_DELIMITER);
+    tk_check("fsm", cachee_fsm_next(0, 4, false) == 2 && cachee_fsm_next(2, 5, false) == 7 && cachee_fsm_next(5, 9, true) == 3 && cachee_fsm_next(5, 9, false) == 0 && cachee_fsm_next(3, 7, false) == 4);
+    tk_check("stub", cachee_redis_connect() == ERR_CACHEE_NOT_IMPLEMENTED);
+    $ret tk_finish();
+}

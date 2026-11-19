@@ -1,0 +1,13 @@
+$lang: 6;
+# fsm.vtra : CacheEngineExecutionFSM. States 0 ready_lookup 1 evicting_or_expiring 2 model_prefill 3 model_step 4 model_cropped 5 dma_or_dist_wait 6 bypassed 7 fault.
+# Events 1 lookup_hit 2 insert_full 3 evict_complete 4 begin_prefill_ok 5 begin_prefill_bad 6 update_step 7 crop 8 offload_or_net 9 intr_done 10 enter_bypass 11 exit_bypass 12 fault 13 reset. model_mode tells where wait returns.
+$fn:"cachee_fsm_next"(uint64 s, uint64 ev, bool model_mode) -> uint64 {
+    $if (ev == 12) { $ret 7; } $if (ev == 13) { $ret 0; }
+    $if (s == 0 && ev == 1) { $ret 0; } $if (s == 0 && ev == 2) { $ret 1; } $if (s == 1 && ev == 3) { $ret 0; }
+    $if (s == 0 && ev == 4) { $ret 2; } $if (s == 2 && ev == 5) { $ret 7; } $if (s == 2 && ev == 6) { $ret 3; }
+    $if (s == 3 && ev == 6) { $ret 3; } $if (s == 3 && ev == 7) { $ret 4; } $if (s == 4 && ev == 6) { $ret 3; }
+    $if ((s == 0 || s == 3) && ev == 8) { $ret 5; }
+    $if (s == 5 && ev == 9) { $if (model_mode) { $ret 3; } $ret 0; }
+    $if (s == 0 && ev == 10) { $ret 6; } $if (s == 6 && ev == 11) { $ret 0; }
+    $ret 7;
+}

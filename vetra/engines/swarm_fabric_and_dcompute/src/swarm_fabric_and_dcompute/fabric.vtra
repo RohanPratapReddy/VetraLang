@@ -1,0 +1,41 @@
+$lang: 6;
+# fabric.vtra : hybrid logical clock with drift bound, dedup window, 9x9 interaction index, lease election tally and handoff kinds (swarm fabric and dcompute engine sections 2 to 4). Frame, flags, fencing: std/sysdesign.
+$import: $sd::sysdesign;
+$import: ./errors;
+$const: uint64 SFDE_HLC_DRIFT_MS <- 500;
+$const: uint64 SFDE_CLASS_COUNT <- 9;
+# HLC state [wall_ms, logical]; local event or send
+$fn:"sfde_hlc_send"(&[uint64] h, uint64 phys_ms) {
+    $if (phys_ms > h[0]) { h[0] <- phys_ms; h[1] <- 0; } $else { h[1] <- h[1] + 1; }
+    $ret;
+}
+# receive: merge a remote stamp; drift beyond the bound is ERR_HLC_DRIFT_BOUND
+$fn:"sfde_hlc_recv"(&[uint64] h, uint64 phys_ms, uint64 rwall, uint64 rlogical) -> int64 {
+    $var: uint64 w <- h[0]; $var: uint64 l <- h[1];
+    $if (rwall > phys_ms + SFDE_HLC_DRIFT_MS) { $ret ERR_HLC_DRIFT_BOUND; }
+    $if (phys_ms > w && phys_ms > rwall) { h[0] <- phys_ms; h[1] <- 0; $ret SD_OK; }
+    $if (w == rwall) { $if (l > rlogical) { h[1] <- l + 1; } $else { h[1] <- rlogical + 1; } $ret SD_OK; }
+    $if (w > rwall) { h[1] <- l + 1; $ret SD_OK; }
+    h[0] <- rwall; h[1] <- rlogical + 1; $ret SD_OK;
+}
+# entity classes 0 agent 1 data 2 store 3 endpoint 4 node 5 distributed 6 workflow 7 pipeline 8 model; matrix index row major
+$fn:"sfde_matrix_index"(uint64 src, uint64 dst) -> uint64 { $if (src >= 9 || dst >= 9) { $ret 81; } $ret src * 9 + dst; }
+$fn:"sfde_matrix_src"(uint64 idx) -> uint64 { $ret idx // 9; }
+$fn:"sfde_matrix_dst"(uint64 idx) -> uint64 { $ret idx % 9; }
+# dedup window of the last n message ids in a ring: [next, count] then ids; true when the id is a duplicate (and records it otherwise)
+$fn:"sfde_dedup_seen"(&[uint64] w, uint64 msg_id) -> bool {
+    $var: uint64 cap <- w.len - 2; $var: uint64 i <- 0;
+    $while (i < w[1]) { $if (w[2 + i] == msg_id) { $ret true; } i += 1; }
+    w[2 + w[0]] <- msg_id; w[0] <- (w[0] + 1) % cap; $if (w[1] < cap) { w[1] <- w[1] + 1; }
+    $ret false;
+}
+# lease election: votes granted of n voters must exceed floor(n / 2)
+$fn:"sfde_lease_granted"(uint64 votes, uint64 voters) -> int64 { $if (votes > voters // 2) { $ret SD_OK; } $ret ERR_QUORUM_UNREACHABLE; }
+# handoff commit: epoch plus one only from the current holder epoch; stale epochs fence out
+$fn:"sfde_handoff_commit"(&[uint64] epoch, uint64 writer_epoch) -> int64 {
+    $var: int64 st <- sd_fence_check(epoch[0], writer_epoch);
+    $if (st != SD_OK) { $ret st; }
+    epoch[0] <- epoch[0] + 1; $ret SD_OK;
+}
+# handoff kinds: 0 planned 1 failure 2 steal 3 gang
+$fn:"sfde_handoff_kind_valid"(uint64 k) -> bool { $ret k <= 3; }
