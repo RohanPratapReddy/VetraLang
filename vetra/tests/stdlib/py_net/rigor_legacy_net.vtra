@@ -1,0 +1,322 @@
+$lang: 9;
+# rigor_legacy_net : legacy_net_clients against the host ftplib (parse150, parse227, parse229, parse257, PORT and EPRT command text, multi line replies read
+# through getmultiline, MLSD fact parsing, MLSD time through calendar.timegm) and email.header (RFC 2047 words), plus telnet and nntp checked against the
+# RFC 854, 855 and 3977 byte layouts (telnetlib and nntplib are gone from the host): escaping, negotiation scanning, refusal replies, status classes, group
+# lines, overview fields, capability lines and dot unstuffing.
+$import: $tk::testkit;
+$import: $sc::legacy_net_clients;
+$buf[uint8:1024] ob;
+$buf[uint8:1024] ob2;
+$static: uint64 cn;
+$static: uint64 cf;
+$fn:"gi"(str name, int64 got, int64 want) {
+    cn += 1;
+    $if (got != want) { cf += 1; tk_str("fail "); tk_str(name); tk_str(" "); tk_i64(got); tk_str(" "); tk_i64(want); tk_nl(); }
+    $ret;
+}
+$fn:"gs"(str name, &[uint8] got, str want) {
+    $var: uint64 i <- 0;
+    $var: bool same <- got.len == want.len;
+    cn += 1;
+    $while (same && i < got.len) { $if (got[i] != want[i]) { same <- false; } i += 1; }
+    $if (!same) { cf += 1; tk_str("fail "); tk_str(name); tk_str(" "); tk_bytes(got); tk_nl(); }
+    $ret;
+}
+$fn:"gdone"(str g) {
+    $if (cf == 0) { tk_str("ok "); tk_str(g); tk_str(" "); tk_u64(cn); tk_nl(); }
+    fmt_flush(&tk_fmt);
+    cn <- 0; cf <- 0;
+    $ret;
+}
+$fn:"p150"(str r, int64 want) {
+    $var: uint64 size <- 0;
+    $var: bool ok <- ftp_parse_transfer_size(r, &size);
+    $if (want < 0) { gi(r, ok as int64, 0); } $else { gi(r, ok as int64, 1); gi("size", size as int64, want); }
+    $ret;
+}
+$fn:"p227"(str r, str want) {
+    $var: uint64 n <- 0;
+    $var: uint64 port <- 0;
+    $var: int64 st <- ftp_parse_passive_v4(r, ob[0:1024], &n, &port);
+    $var: uint64 k <- 0;
+    $if (st != 0) { gs(r, "ERR", want); $ret; }
+    k <- n;
+    ob[k] <- ':'; k += 1;
+    k += utoa(port, k);
+    gs(r, ob[0:k], want);
+    $ret;
+}
+$fn:"utoa"(uint64 v, uint64 at) -> uint64 {
+    $var: Arr[uint8:24] t;
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $if (v == 0) { ob[at] <- '0'; $ret 1; }
+    $while (v > 0) { t[k] <- ('0' + v % 10) as uint8; k += 1; v <- v // 10; }
+    $while (k > 0) { k -= 1; ob[at + j] <- t[k]; j += 1; }
+    $ret j;
+}
+$fn:"p229"(str r, str want) {
+    $var: uint64 port <- 0;
+    $var: int64 st <- ftp_parse_passive_ext(r, &port);
+    $var: uint64 n <- 0;
+    $if (st != 0) { gs(r, "ERR", want); $ret; }
+    n <- utoa(port, 0);
+    gs(r, ob[0:n], want);
+    $ret;
+}
+$fn:"p257"(str r, str want, int64 err) {
+    $var: uint64 n <- 0;
+    $var: int64 st <- ftp_parse_pwd(r, ob[0:1024], &n);
+    $if (err == 1 && st != 0) { gi(r, 1, 1); $ret; }
+    $if (err == 1) { gs(r, ob[0:n], want); $ret; }
+    gi(r, st, 0);
+    gs(r, ob[0:n], want);
+    $ret;
+}
+$fn:"sport"(str h, uint64 port, str want) {
+    $var: uint64 n <- 0;
+    gi("port status", ftp_sendport(h, port, ob[0:1024], &n), 0);
+    gs(h, ob[0:n], want);
+    $ret;
+}
+$fn:"seprt"(str h, uint64 port, str want) {
+    $var: uint64 n <- 0;
+    gi("eprt status", ftp_sendeprt(h, port, ob[0:1024], &n), 0);
+    gs(h, ob[0:n], want);
+    $ret;
+}
+$fn:"frep"(str r, uint64 code, uint64 used) {
+    $var: uint64 c <- 0;
+    $var: uint64 ts <- 0;
+    $var: uint64 cons <- 0;
+    gi(r, ftp_reply(r, &c, &ts, &cons), 0);
+    gi("code", c as int64, code as int64);
+    gi("consumed", cons as int64, used as int64);
+    $ret;
+}
+$fn:"freperr"(str r) { $var: uint64 c <- 0; $var: uint64 ts <- 0; $var: uint64 cons <- 0; gi(r, (ftp_reply(r, &c, &ts, &cons) != 0) as int64, 1); $ret; }
+$fn:"mls"(str line, str facts, str name) {
+    $var: uint64 at <- 0;
+    $var: uint64 ks <- 0;
+    $var: uint64 ke <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (ftp_mlsd_fact_next(line, &at, &ks, &ke, &vs, &ve)) {
+        $if (p > 0) { ob[p] <- ','; p += 1; }
+        i <- ks;
+        $while (i < ke) { c <- line[i] as uint64; $if (c >= 'A' && c <= 'Z') { c <- c + 32; } ob[p] <- c as uint8; p += 1; i += 1; }
+        ob[p] <- '='; p += 1;
+        i <- vs;
+        $while (i < ve) { ob[p] <- line[i]; p += 1; i += 1; }
+    }
+    gs(line, ob[0:p], facts);
+    gs("name", ftp_mlsd_name(line), name);
+    $ret;
+}
+$fn:"mtime"(str t, bool ok, int64 want) {
+    $var: int64 u <- 0;
+    gi(t, ftp_mlsd_time(t, &u) as int64, ok as int64);
+    $if (ok) { gi("unix", u, want); }
+    $ret;
+}
+$fn:"dh"(str s, str want) {
+    $var: uint64 n <- 0;
+    gi("dh status", nntp_decode_header(s, ob[0:1024], &n), 0);
+    gs(s, ob[0:n], want);
+    $ret;
+}
+$fn:"tn"(&[uint8] raw, str want) {
+    $var: uint64 at <- 0;
+    $var: uint64 ev <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 p <- 0;
+    $var: int64 st <- 0;
+    $while (true) {
+        st <- telnet_next(raw, &at, &ev, &a, &b, &c);
+        $if (st == 0) { $break; }
+        $if (st == 2) { ob[p] <- 'M'; p += 1; $break; }
+        ob[p] <- '0' + ev as uint8; p += 1; ob[p] <- ':'; p += 1;
+        $if (ev == TELNET_EV_DATA) { p += utoa(b - a, p); }
+        $if (ev == TELNET_EV_NEG) { p += utoa(a, p); ob[p] <- ','; p += 1; p += utoa(b, p); }
+        $if (ev == TELNET_EV_SB) { p += utoa(a, p); ob[p] <- ','; p += 1; p += utoa(c - b, p); }
+        $if (ev == TELNET_EV_CMD) { p += utoa(a, p); }
+        ob[p] <- ' '; p += 1;
+    }
+    gs("telnet", ob[0:p], want);
+    $ret;
+}
+$fn:"ns"(str line, int64 st, uint64 code) {
+    $var: uint64 c <- 0;
+    $var: uint64 ts <- 0;
+    gi(line, nntp_status(line, &c, &ts), st);
+    $if (st != ERR_LEGACY_PROTO) { gi("code", c as int64, code as int64); }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 k <- 0;
+    tk_init();
+    p150("150 Opening BINARY mode data connection for f (1234 bytes)", 1234);
+    p150("150 Here comes (12 bytes)", 12);
+    p150("150 no size", -1);
+    p150("150 x (5 BYTES)", 5);
+    p150("150 (5 bytes)", -1);
+    p150("150 a (0 bytes)", 0);
+    p150("150 a (99999999999 bytes)", 99999999999);
+    p150("226 done (5 bytes)", -1);
+    p150("150 f (12 bytes) extra", 12);
+    p150("150 f (1 bytes)(2 bytes)", 1);
+    p150("150  (7 bytes)", 7);
+    p150("150 file (abc bytes)", -1);
+    p227("227 Entering Passive Mode (192,168,1,2,19,136).", "192.168.1.2:5000");
+    p227("227 (1,2,3,4,5,6)", "1.2.3.4:1286");
+    p227("227 Entering (10,0,0,1,0,21)", "10.0.0.1:21");
+    p227("227 ok 10,0,0,1,0,21", "10.0.0.1:21");
+    p227("227 (1,2,3,4,5)", "ERR");
+    p227("227 (1,2,3,4,5,6,7)", "1.2.3.4:1286");
+    p227("226 (1,2,3,4,5,6)", "ERR");
+    p227("227 no tuple", "ERR");
+    p227("227 (a,b,c,d,e,f)", "ERR");
+    p227("227 (0,0,0,0,0,0)", "0.0.0.0:0");
+    p227("227 (127,0,0,1,255,255)", "127.0.0.1:65535");
+    p227("227  ( 1,2,3,4,5,6 )", "1.2.3.4:1286");
+    p229("229 Entering Extended Passive Mode (|||6446|)", "6446");
+    p229("229 (|||21|)", "21");
+    p229("229 (!!!21!)", "21");
+    p229("229 (|||21)", "ERR");
+    p229("229 (||||)", "ERR");
+    p229("229 nothing", "ERR");
+    p229("228 (|||21|)", "ERR");
+    p229("229 (|||65535|)", "65535");
+    p229("229 (|||0|)", "0");
+    p229("229 (|a|b|c|d|)", "ERR");
+    p229("229 (|||x|)", "ERR");
+    p257("257 \"/a/b\" created", "/a/b", 0);
+    p257("257 \"/\"", "/", 0);
+    p257("257 \"/a \"\"q\"\" b\" created", "/a \"q\" b", 0);
+    p257("257 \"\"", "", 0);
+    p257("257 \"unterminated", "unterminated", 0);
+    p257("257 no quote", "", 0);
+    p257("257", "", 0);
+    p257("257 \"a\"\"", "a\"", 0);
+    p257("257 \"\"\"\"", "\"", 0);
+    p257("257 \"\"x\"\"", "", 0);
+    p257("226 \"/x\"", "", 1);
+    p257("257  \"/x\"", "", 0);
+    p257("257 \"a\"b\"c\"", "a", 0);
+    gdone("ftp parse");
+    sport("10.0.0.1", 5000, "PORT 10,0,0,1,19,136");
+    sport("192.168.1.2", 21, "PORT 192,168,1,2,0,21");
+    sport("1.2.3.4", 65535, "PORT 1,2,3,4,255,255");
+    sport("1.2.3.4", 0, "PORT 1,2,3,4,0,0");
+    sport("127.0.0.1", 256, "PORT 127,0,0,1,1,0");
+    sport("127.0.0.1", 255, "PORT 127,0,0,1,0,255");
+    seprt("10.0.0.1", 21, "EPRT |1|10.0.0.1|21|");
+    seprt("::1", 21, "EPRT |2|::1|21|");
+    seprt("2001:db8::1", 65535, "EPRT |2|2001:db8::1|65535|");
+    seprt("1.2.3.4", 1, "EPRT |1|1.2.3.4|1|");
+    frep("220 hello\r\n", 220, 11);
+    frep("226-a\r\n226 b\r\n", 226, 14);
+    frep("211-Features:\r\n MDTM\r\n SIZE\r\n211 End\r\n", 211, 38);
+    frep("250-x\r\n250-y\r\n250 z\r\nXXX", 250, 21);
+    frep("200 \r\n", 200, 6);
+    frep("200\r\n", 200, 5);
+    frep("123-a\r\n456 b\r\n123 c\r\n", 123, 21);
+    frep("230 ok\nnext", 230, 7);
+    frep("331-multi\r\n331 done\r\n220 more\r\n", 331, 21);
+    gdone("ftp commands");
+    mls("type=file;size=12;modify=19941115124526; my file.txt", "type=file,size=12,modify=19941115124526", "my file.txt");
+    mls("type=dir;Modify=20240229235959;UNIX.mode=0755; a b", "type=dir,modify=20240229235959,unix.mode=0755", "a b");
+    mls("size=1; x", "size=1", "x");
+    mls("type=cdir; .", "type=cdir", ".");
+    mls("a=;b=2; n", "a=,b=2", "n");
+    mls("type=file;size=1;; s p a c e", "type=file,size=1,=", "s p a c e");
+    mtime("19941115124526", true, 784903526);
+    mtime("20240229235959", true, 1709251199);
+    mtime("20230229000000", false, 0);
+    mtime("19700101000000", true, 0);
+    mtime("20000101000000", true, 946684800);
+    mtime("99991231235959", true, 253402300799);
+    mtime("19691231235959", true, -1);
+    mtime("20241301000000", false, 0);
+    mtime("20240001000000", false, 0);
+    mtime("2024", false, 0);
+    mtime("abc", false, 0);
+    mtime("20240230000000", false, 0);
+    mtime("1994111512452", false, 0);
+    mtime("19941115124526x", true, 784903526);
+    gdone("mlsd");
+    dh("=?utf-8?q?h=C3=A9llo?=", "héllo");
+    dh("=?utf-8?q?h=C3=A9?= =?utf-8?q?llo?=", "héllo");
+    dh("plain text", "plain text");
+    dh("=?utf-8?b?aMOpbGxv?= tail", "héllo tail");
+    dh("head =?utf-8?q?x=41?= tail", "head xA tail");
+    dh("=?US-ASCII?Q?a_b?=", "a b");
+    dh("=?utf-8?q?bad", "=?utf-8?q?bad");
+    dh("=?utf-8?q??=", "");
+    dh("a =?utf-8?b?QQ==?= =?utf-8?b?Qg==?= b", "a AB b");
+    gdone("headers");
+    gi("putcmd ok", ftp_putcmd("RETR a", ob[0:1024], &n), 0); gs("putcmd", ob[0:n], "RETR a\r\n");
+    gi("putcmd cr", ftp_putcmd("A\rB", ob[0:1024], &n), ERR_LEGACY_PROTO); gi("putcmd lf", ftp_putcmd("A\nB", ob[0:1024], &n), ERR_LEGACY_PROTO);
+    gi("sendport big", ftp_sendport("1.2.3.4", 65536, ob[0:1024], &n), ERR_LEGACY_PROTO); gi("sendeprt big", ftp_sendeprt("1.2.3.4", 65536, ob[0:1024], &n), ERR_LEGACY_PROTO);
+    gi("plain denied", ftp_plaintext_allowed(false, false), ERR_LEGACY_PLAINTEXT_DENIED); gi("plain tls", ftp_plaintext_allowed(true, false), 0); gi("plain allowed", ftp_plaintext_allowed(false, true), 0);
+    gi("server host", ftp_pasv_use_server_host(false) as int64, 0);
+    gi("connect", ftp_connect("h", 21), ERR_LEGACY_UNSUPPORTED); gi("login", ftp_login("u", "p", ""), ERR_LEGACY_UNSUPPORTED);
+    ftp_sanitize("PASS secret", ob[0:1024], &n); gs("sanitize pass", ob[0:n], "PASS ****"); ftp_sanitize("USER bob", ob[0:1024], &n); gs("sanitize user", ob[0:n], "USER bob");
+    gi("reply more", ftp_reply("226-a\r\n", &a, &b, &c), 1); gi("reply bad", ftp_reply("xyz\r\n", &a, &b, &c), ERR_LEGACY_PROTO);
+    freperr("2x0 bad\r\n");
+    frep("220 hello\r\n", 220, 11); frep("226-a\r\n226 b\r\n", 226, 14);
+    gdone("ftp misc");
+    telnet_escape("a\xffb\xff\xff", ob[0:1024], &n); gs("escape", ob[0:n], "a\xff\xffb\xff\xff\xff\xff");
+    telnet_escape("", ob[0:1024], &n); gi("escape empty", n as int64, 0);
+    telnet_escape("abc", ob[0:1024], &n); gs("escape plain", ob[0:n], "abc");
+    gi("escape short", telnet_escape("\xff\xff", ob[0:3], &n), NET_ERR_SHORT_BUFFER);
+    telnet_unescape("a\xff\xffb", ob[0:1024], &n); gs("unescape", ob[0:n], "a\xffb");
+    telnet_unescape("x\xff\xfd\x01y", ob[0:1024], &n); gs("unescape neg", ob[0:n], "xy");
+    telnet_unescape("x\xff\xfa\x18\x01z\xff\xf0y", ob[0:1024], &n); gs("unescape sb", ob[0:n], "xy");
+    telnet_unescape("\xff\xf1\xff\xf9q", ob[0:1024], &n); gs("unescape cmd", ob[0:n], "q");
+    tn("ab\xff\xffc", "1:2 1:2 1:1 ");
+    tn("\xff\xfd\x01", "2:253,1 ");
+    tn("\xff\xfb\x03\xff\xfc\x18\xff\xfe\x00", "2:251,3 2:252,24 2:254,0 ");
+    tn("\xff\xfa\x18\x01xy\xff\xf0z", "3:24,3 1:1 ");
+    tn("\xff", "M");
+    tn("\xff\xfd", "M");
+    tn("\xff\xfa\x18\x01xy", "M");
+    tn("\xff\xf1\xff\xf4", "4:241 4:244 ");
+    tn("", "");
+    telnet_refuse(TELNET_DO, 1, ob[0:1024], &n); gs("refuse do", ob[0:n], "\xff\xfc\x01");
+    telnet_refuse(TELNET_WILL, 3, ob[0:1024], &n); gs("refuse will", ob[0:n], "\xff\xfe\x03");
+    telnet_refuse(TELNET_DONT, 3, ob[0:1024], &n); gi("refuse dont", n as int64, 0); telnet_refuse(TELNET_WONT, 3, ob[0:1024], &n); gi("refuse wont", n as int64, 0);
+    gi("until", telnet_read_until("login: bob", "login:"), 6); gi("until none", telnet_read_until("pass", "login:"), 0 - 1); gi("until start", telnet_read_until("xx", "x"), 1); gi("until empty", telnet_read_until("abc", ""), 0);
+    gi("plain tn", telnet_plaintext_allowed(false), ERR_LEGACY_PLAINTEXT_DENIED); gi("plain tn ok", telnet_plaintext_allowed(true), 0);
+    gi("opt", TELNET_OPT_ECHO as int64, 1); gi("iac", TELNET_IAC as int64, 255); gi("se", TELNET_SE as int64, 240); gi("sb", TELNET_SB as int64, 250); gi("will", TELNET_WILL as int64, 251);
+    gdone("telnet");
+    ns("200 ready", 0, 200); ns("100 help", 0, 100); ns("381 more", 0, 381); ns("411 no", ERR_LEGACY_TEMP, 411); ns("500 bad", ERR_LEGACY_PERM, 500); ns("200", 0, 200); ns("20 x", ERR_LEGACY_PROTO, 0); ns("2000 x", ERR_LEGACY_PROTO, 0);
+    ns("abc def", ERR_LEGACY_PROTO, 0); ns("", ERR_LEGACY_PROTO, 0); ns("200-x", ERR_LEGACY_PROTO, 0);
+    gi("group", nntp_group_line("misc.test 3002322 3000234 y", &a, &b, &c, &d, &e) as int64, 1); gi("last", a as int64, 3002322); gi("first", b as int64, 3000234); gi("name end", e as int64, 9); gi("flag", (d - c) as int64, 1);
+    gi("group short", nntp_group_line("misc.test 3 4", &a, &b, &c, &d, &e) as int64, 0); gi("group nan", nntp_group_line("g x 4 y", &a, &b, &c, &d, &e) as int64, 0); gi("group empty", nntp_group_line("", &a, &b, &c, &d, &e) as int64, 0);
+    gi("greply", nntp_group_reply("211 1234 1 1234 misc.test", &a, &b, &c, &d) as int64, 1); gi("count", a as int64, 1234); gi("gfirst", b as int64, 1); gi("glast", c as int64, 1234); gi("gname", d as int64, 16);
+    gi("greply bad", nntp_group_reply("411 no", &a, &b, &c, &d) as int64, 0); gi("greply short", nntp_group_reply("211 1 2", &a, &b, &c, &d) as int64, 0);
+    at <- 0; k <- 0;
+    $while (nntp_tab_next("1\tSubject\tFrom\t\tx", &at, &a, &b)) { k += 1; $if (k == 4) { gi("empty field", (b - a) as int64, 0); } }
+    gi("tab fields", k as int64, 5);
+    at <- 0; k <- 0;
+    $while (nntp_caps_next("VERSION 2\r\nREADER\nXOVER\r\n", &at, &a, &b)) { k += 1; }
+    gi("caps", k as int64, 3);
+    gi("unstuff", nntp_unstuff("a\r\n..b\r\n.\r\nrest", ob[0:1024], &n, &a), 0); gs("unstuff text", ob[0:n], "a\n.b\n"); gi("unstuff used", a as int64, 11);
+    gi("unstuff more", nntp_unstuff("a\r\nb\r\n", ob[0:1024], &n, &a), 1);
+    gi("nntp connect", nntp_connect("h", 119), ERR_LEGACY_UNSUPPORTED);
+    gdone("nntp");
+    $ret tk_finish();
+}

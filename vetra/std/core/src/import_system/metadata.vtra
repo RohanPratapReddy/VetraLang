@@ -62,30 +62,65 @@ $fn:"version_of"(str text, &str value) -> int64 {
     $ret metadata_get_nth(text, "Version", 0, value);
 }
 
-$fn:"entry_point_split"(str value, &str module, &str attr) -> int64 {
+$fn:"md_word_char"(uint8 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.';
+}
+
+$fn:"md_skip_space"(str v, uint64 i) -> uint64 {
+    $var: uint64 k <- i;
+    $while (k < v.len && (v[k] == ' ' || v[k] == 9)) { k += 1; }
+    $ret k;
+}
+
+# the importlib.metadata pattern: module [ : attr ] [ [extras] ], words of letters, digits, underscore and dots, blanks allowed between the parts, nothing else
+# bracket_at receives the index of the "[" (value.len when absent); 0 - 14760 when the value does not match
+$fn:"md_entry_parse"(str value, &uint64 mod_end, &uint64 attr_start, &uint64 attr_end, &uint64 bracket_at) -> int64 {
     $var: uint64 i <- 0;
-    $var: uint64 e <- value.len;
-    $var: uint64 c <- 0;
-    $while (i < value.len && value[i] != '[' ) { i += 1; }
-    e <- i;
-    $while (e > 0 && value[e - 1] == ' ') { e -= 1; }
-    c <- 0;
-    $while (c < e && value[c] != ':') { c += 1; }
-    $if (c == 0) { $ret 0 - 14760; }
-    *module <- value[0:c];
-    $if (c < e) { *attr <- value[c + 1:e]; } $else { *attr <- ""; }
+    $var: uint64 last <- 0;
+    $while (i < value.len && md_word_char(value[i])) { i += 1; }
+    $if (i == 0) { $ret 0 - 14760; }
+    *mod_end <- i; *attr_start <- i; *attr_end <- i; *bracket_at <- value.len;
+    i <- md_skip_space(value, i);
+    $if (i < value.len && value[i] == ':') {
+        i <- md_skip_space(value, i + 1);
+        *attr_start <- i;
+        $while (i < value.len && md_word_char(value[i])) { i += 1; }
+        $if (i == *attr_start) { $ret 0 - 14760; }
+        *attr_end <- i;
+        i <- md_skip_space(value, i);
+    }
+    $if (i < value.len && value[i] == '[') {
+        *bracket_at <- i;
+        last <- value.len;
+        $while (last > i && (value[last - 1] == ' ' || value[last - 1] == 9)) { last -= 1; }
+        $if (last <= i + 1 || value[last - 1] != ']') { $ret 0 - 14760; }
+        $ret 0;
+    }
+    $if (i != value.len) { $ret 0 - 14760; }
+    $ret 0;
+}
+
+$fn:"entry_point_split"(str value, &str module, &str attr) -> int64 {
+    $var: uint64 me <- 0;
+    $var: uint64 a_start <- 0;
+    $var: uint64 ae <- 0;
+    $var: uint64 br <- 0;
+    $var: int64 st <- md_entry_parse(value, &me, &a_start, &ae, &br);
+    $if (st != 0) { $ret st; }
+    *module <- value[0:me];
+    *attr <- value[a_start:ae];
     $ret 0;
 }
 
 $fn:"entry_point_extras"(str value, &str extras) -> bool {
-    $var: uint64 i <- 0;
-    $var: uint64 j <- 0;
-    $while (i < value.len && value[i] != '[') { i += 1; }
-    $if (i >= value.len) { $ret false; }
-    j <- i + 1;
-    $while (j < value.len && value[j] != ']') { j += 1; }
-    $if (j >= value.len) { $ret false; }
-    *extras <- value[i + 1:j];
+    $var: uint64 me <- 0;
+    $var: uint64 a_start <- 0;
+    $var: uint64 ae <- 0;
+    $var: uint64 br <- 0;
+    $var: uint64 last <- value.len;
+    $if (md_entry_parse(value, &me, &a_start, &ae, &br) != 0 || br >= value.len) { $ret false; }
+    $while (last > br && (value[last - 1] == ' ' || value[last - 1] == 9)) { last -= 1; }
+    *extras <- value[br + 1:last - 1];
     $ret true;
 }
 

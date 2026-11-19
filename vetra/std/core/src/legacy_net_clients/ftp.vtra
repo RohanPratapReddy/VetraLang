@@ -24,46 +24,55 @@ $const: uint64 FTP_MAX_LINE <- 8192;
 $fn:"ftp_crlf"() -> &[uint8] { $ret "\r\n"; }
 $fn:"ftp_error_kind_names"() -> &[uint8] { $ret "ERR_LEGACY_REPLY\nERR_LEGACY_TEMP\nERR_LEGACY_PERM\nERR_LEGACY_PROTO\nERR_LEGACY_EOF"; }
 
+# parse150: the last " (N bytes)" of the reply (the host regex "150 .* \((\d+) bytes\)", case blind, greedy), the reply must start with "150 "
 $fn:"ftp_parse_transfer_size"(&[uint8] resp, &uint64 size) -> bool {
-    $var: uint64 close <- 0;
+    $var: uint64 close <- resp.len;
     $var: uint64 i <- 0;
     $var: uint64 j <- 0;
-    $if (!net_starts(resp, "150")) { $ret false; }
-    close <- resp.len;
-    $while (close > 0 && resp[close - 1] != ')') { close -= 1; }
-    $if (close < 8) { $ret false; }
-    i <- close - 1;
-    $if (i < 7 || !net_ieq(resp[i - 6:i], " bytes")) { $ret false; }
-    j <- i - 6;
-    i <- j;
-    $while (i > 0 && resp[i - 1] >= '0' && resp[i - 1] <= '9') { i -= 1; }
-    $if (i == j || i == 0 || resp[i - 1] != '(') { $ret false; }
-    $ret net_parse_dec(resp[i:j], size);
+    $if (!net_starts(resp, "150 ")) { $ret false; }
+    $while (close > 0) {
+        close -= 1;
+        $if (resp[close] == ')' && close >= 8 && net_ieq(resp[close - 6:close], " bytes")) {
+            j <- close - 6;
+            i <- j;
+            $while (i > 0 && resp[i - 1] >= '0' && resp[i - 1] <= '9') { i -= 1; }
+            $if (i < j && i >= 6 && resp[i - 1] == '(' && resp[i - 2] == ' ') { $ret net_parse_dec(resp[i:j], size); }
+        }
+    }
+    $ret false;
 }
 
+# parse227: the first six comma separated numbers anywhere after "227" (parentheses are customary, not required); each must fit a byte
 $fn:"ftp_parse_passive_v4"(&[uint8] resp, &[uint8] host, &uint64 hl, &uint64 port) -> int64 {
     $var: NetOut w;
+    $var: uint64 s <- 3;
     $var: uint64 i <- 0;
     $var: uint64 v <- 0;
     $var: uint64 n <- 0;
     $var: uint64 p1 <- 0;
     $var: uint64 digits <- 0;
+    $var: bool ok <- false;
+    $var: bool bad <- false;
     $if (!net_starts(resp, "227")) { $ret ERR_LEGACY_REPLY; }
-    i <- 3;
-    $while (i < resp.len && resp[i] != '(') { i += 1; }
-    $if (i >= resp.len) { $ret ERR_LEGACY_PROTO; }
-    i += 1;
-    net_out_init(&w, host);
-    $while (n < 6) {
-        v <- 0; digits <- 0;
-        $while (i < resp.len && resp[i] >= '0' && resp[i] <= '9') { v <- v * 10 + (resp[i] as uint64 - '0'); i += 1; digits += 1; }
-        $if (digits == 0 || v > 255) { $ret ERR_LEGACY_PROTO; }
-        $if (n < 4) { $if (n > 0) { net_out_byte(&w, '.'); } net_out_dec(&w, v); }
-        $if (n == 4) { p1 <- v; }
-        $if (n == 5) { *port <- p1 * 256 + v; }
-        n += 1;
-        $if (n < 6) { $if (i >= resp.len || resp[i] != ',') { $ret ERR_LEGACY_PROTO; } i += 1; }
+    $while (s < resp.len && !ok) {
+        i <- s; n <- 0; ok <- true;
+        net_out_init(&w, host);
+        $while (n < 6 && ok) {
+            v <- 0; digits <- 0;
+            $while (i < resp.len && resp[i] >= '0' && resp[i] <= '9' && digits < 18) { v <- v * 10 + (resp[i] as uint64 - '0'); i += 1; digits += 1; }
+            $if (digits == 0) { ok <- false; } $else {
+                $if (v > 255) { bad <- true; }
+                $if (n < 4) { $if (n > 0) { net_out_byte(&w, '.'); } net_out_dec(&w, v); }
+                $if (n == 4) { p1 <- v; }
+                $if (n == 5) { *port <- p1 * 256 + v; }
+                n += 1;
+                $if (n < 6) { $if (i >= resp.len || resp[i] != ',') { ok <- false; } $else { i += 1; } }
+            }
+        }
+        $if (!ok) { s += 1; }
     }
+    $if (!ok) { $ret ERR_LEGACY_PROTO; }
+    $if (bad) { $ret ERR_LEGACY_PROTO; }
     *hl <- w.pos;
     $ret net_out_status(&w);
 }
@@ -124,11 +133,31 @@ $fn:"ftp_sanitize"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
     $ret net_out_status(&w);
 }
 
+# a reply is "ddd text" or a block "ddd-text" ... "ddd text"; lines between the first and the last may hold any text (ftplib getmultiline)
 $fn:"ftp_reply"(&[uint8] buf, &uint64 code, &uint64 ts, &uint64 consumed) -> int64 {
-    $var: int64 st <- mp_smtp_reply(buf, code, ts, consumed);
-    $if (st == 1) { $ret 1; }
-    $if (st != 0) { $ret ERR_LEGACY_PROTO; }
-    $ret LN_OK;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 e <- 0;
+    $var: bool multi <- false;
+    $if (buf.len < 3) { $ret 1; }
+    $while (k < 3) { $if (buf[k] < '0' || buf[k] > '9') { $ret ERR_LEGACY_PROTO; } v <- v * 10 + (buf[k] as uint64 - '0'); k += 1; }
+    $if (buf.len > 3 && buf[3] != ' ' && buf[3] != '-' && buf[3] != 13 && buf[3] != 10) { $ret ERR_LEGACY_PROTO; }
+    $if (buf.len > 3 && buf[3] == '-') { multi <- true; }
+    *code <- v; *ts <- 3; $if (buf.len > 3 && (buf[3] == ' ' || buf[3] == '-')) { *ts <- 4; }
+    $while (i < buf.len) {
+        e <- i;
+        $while (e < buf.len && buf[e] != 10) { e += 1; }
+        $if (e >= buf.len) { $ret 1; }
+        $if (i == 0) {
+            $if (!multi) { *consumed <- e + 1; $ret LN_OK; }
+        } $else {
+            $if (e - i >= 3 && buf[i] == buf[0] && buf[i + 1] == buf[1] && buf[i + 2] == buf[2] && (e - i == 3 || buf[i + 3] != '-')) { *consumed <- e + 1; $ret LN_OK; }
+            $if (e - i == 4 && buf[i + 3] == 13 && buf[i] == buf[0] && buf[i + 1] == buf[1] && buf[i + 2] == buf[2]) { *consumed <- e + 1; $ret LN_OK; }
+        }
+        i <- e + 1;
+    }
+    $ret 1;
 }
 
 $fn:"ftp_sendport"(&[uint8] host, uint64 port, &[uint8] out, &uint64 len) -> int64 {
@@ -188,6 +217,13 @@ $fn:"ftp_mlsd_time"(&[uint8] s, &int64 unix) -> bool {
     $if (s.len < 14) { $ret false; }
     $if (!net_parse_dec(s[0:4], &y) || !net_parse_dec(s[4:6], &mo) || !net_parse_dec(s[6:8], &d) || !net_parse_dec(s[8:10], &hh) || !net_parse_dec(s[10:12], &mm) || !net_parse_dec(s[12:14], &ss)) { $ret false; }
     $if (mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mm > 59 || ss > 60) { $ret false; }
+    $var: uint64 dim <- 31;
+    $if (mo == 4 || mo == 6 || mo == 9 || mo == 11) { dim <- 30; }
+    $if (mo == 2) {
+        dim <- 28;
+        $if ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) { dim <- 29; }
+    }
+    $if (d > dim) { $ret false; }
     *unix <- hc_days_from_civil(y as int64, mo, d) * 86400 + (hh * 3600 + mm * 60 + ss) as int64;
     $ret true;
 }

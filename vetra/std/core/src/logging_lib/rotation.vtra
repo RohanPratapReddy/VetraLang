@@ -20,12 +20,26 @@ $fn:"log_rotation_name"(&DebugTx tx, &[uint8] base, uint64 n) {
     $ret;
 }
 
+# case blind match of a word given in lower case
+$fn:"log_when_is_midnight"(&[uint8] w) -> bool {
+    $var: uint64 i <- 0;
+    $var: str m <- "midnight";
+    $if (w.len != m.len) { $ret false; }
+    $while (i < w.len) {
+        $var: uint64 c <- w[i] as uint64;
+        $if (c >= 'A' && c <= 'Z') { c <- c + 32; }
+        $if (c != m[i] as uint64) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
 $fn:"log_when_interval"(&[uint8] when, uint64 interval) -> int64 {
     $if (interval == 0) { $ret 0 - LOG_E_BAD_WHEN; }
     $if (log_eq(when, "S") || log_eq(when, "s")) { $ret interval as int64; }
     $if (log_eq(when, "M") || log_eq(when, "m")) { $ret (interval * 60) as int64; }
     $if (log_eq(when, "H") || log_eq(when, "h")) { $ret (interval * 3600) as int64; }
-    $if (log_eq(when, "D") || log_eq(when, "d") || log_eq(when, "midnight")) { $ret (interval * 86400) as int64; }
+    $if (log_eq(when, "D") || log_eq(when, "d") || log_when_is_midnight(when)) { $ret (interval * 86400) as int64; }
     $if (when.len == 2 && (when[0] == 'W' || when[0] == 'w') && when[1] >= '0' && when[1] <= '6') { $ret (interval * 604800) as int64; }
     $ret 0 - LOG_E_BAD_WHEN;
 }

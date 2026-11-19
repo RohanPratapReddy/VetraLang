@@ -43,11 +43,30 @@ $fn:"log_filename"(&[uint8] path) -> &[uint8] {
 $fn:"log_module_name"(&[uint8] path) -> &[uint8] {
     $var: &[uint8] f <- log_filename(path);
     $var: uint64 i <- f.len;
+    $var: uint64 j <- 0;
+    $var: bool lead <- true;
     $while (i > 0) {
-        $if (f[i - 1] == '.') { $ret f[0:i - 1]; }
+        $if (f[i - 1] == '.') {
+            lead <- true;
+            j <- 0;
+            $while (j < i - 1) { $if (f[j] != '.') { lead <- false; } j += 1; }
+            $if (!lead) { $ret f[0:i - 1]; }
+        }
         i -= 1;
     }
     $ret f;
+}
+
+# %x of a signed value: lower case hex of the magnitude, a minus sign first when negative
+$fn:"log_write_hex"(&DebugTx tx, int64 v) {
+    $var: uint64 m <- v as uint64;
+    $var: uint64 n <- 1;
+    $var: uint64 t <- 0;
+    $if (v < 0) { debug_tx_byte(tx, '-'); m <- 0 - m; }
+    t <- m;
+    $while (t >= 16) { t <- t // 16; n += 1; }
+    debug_tx_hex(tx, m, n);
+    $ret;
 }
 
 $fn:"log_format_message"(&DebugTx tx, &[uint8] msg, &[LogArg] args) -> int64 {
@@ -65,7 +84,7 @@ $fn:"log_format_message"(&DebugTx tx, &[uint8] msg, &[LogArg] args) -> int64 {
         } $else {
             $if (args[k].kind != LOG_ARG_INT) { $ret LOG_E_BAD_FORMAT; }
             $if (c == 'd') { debug_tx_int(tx, args[k].ival); } $else {
-                $if (c == 'x') { debug_tx_hex(tx, args[k].ival as uint64, 1); } $else { $ret LOG_E_BAD_FORMAT; }
+                $if (c == 'x') { log_write_hex(tx, args[k].ival); } $else { $ret LOG_E_BAD_FORMAT; }
             }
         }
         k += 1;

@@ -68,7 +68,10 @@ $fn:"hs_method_description"(&[uint8] m) -> &[uint8] { $ret hs_method_phrase(m); 
 
 $fn:"hs_default_error_content_type"() -> &[uint8] { $ret "text/html;charset=utf-8"; }
 
-$fn:"hs_html_escape"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+$fn:"hs_html_escape"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 { $ret hs_escape_core(s, out, len, true); }
+
+# quote false: only & < > are escaped (the form http.server uses for the error page fields)
+$fn:"hs_escape_core"(&[uint8] s, &[uint8] out, &uint64 len, bool quote) -> int64 {
     $var: NetOut w;
     $var: uint64 i <- 0;
     $var: uint64 c <- 0;
@@ -78,8 +81,8 @@ $fn:"hs_html_escape"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
         $if (c == '&') { net_out_str(&w, "&amp;"); }
         $else $if (c == '<') { net_out_str(&w, "&lt;"); }
         $else $if (c == '>') { net_out_str(&w, "&gt;"); }
-        $else $if (c == '"') { net_out_str(&w, "&quot;"); }
-        $else $if (c == 39) { net_out_str(&w, "&#x27;"); }
+        $else $if (quote && c == '"') { net_out_str(&w, "&quot;"); }
+        $else $if (quote && c == 39) { net_out_str(&w, "&#x27;"); }
         $else { net_out_byte(&w, c); }
         i += 1;
     }
@@ -98,10 +101,10 @@ $fn:"hs_error_page"(uint64 code, &[uint8] message, &[uint8] explain, &[uint8] ou
     net_out_str(&w, "<!DOCTYPE HTML>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"utf-8\">\n        <title>Error response</title>\n    </head>\n    <body>\n        <h1>Error response</h1>\n        <p>Error code: ");
     net_out_dec(&w, code);
     net_out_str(&w, "</p>\n        <p>Message: ");
-    hs_html_escape(msg, tmp[0:512], &n); net_out_str(&w, tmp[0:n]);
+    hs_escape_core(msg, tmp[0:512], &n, false); net_out_str(&w, tmp[0:n]);
     net_out_str(&w, ".</p>\n        <p>Error code explanation: ");
     net_out_dec(&w, code); net_out_str(&w, " - ");
-    hs_html_escape(exp, tmp[0:512], &n); net_out_str(&w, tmp[0:n]);
+    hs_escape_core(exp, tmp[0:512], &n, false); net_out_str(&w, tmp[0:n]);
     net_out_str(&w, ".</p>\n    </body>\n</html>\n");
     *len <- w.pos;
     $ret net_out_status(&w) as int64;

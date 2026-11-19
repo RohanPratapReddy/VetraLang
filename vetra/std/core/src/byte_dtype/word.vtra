@@ -1,0 +1,96 @@
+$lang: 1;
+# word.vtra : Byte {uint8 raw} (non-arithmetic: no + - * /; arithmetic only through to_uint) and word operations on uint64 values of `bits` 4, 8, 16, 32 or 64.
+# Shifts and rotates take bits modulo nothing: a shift by bits or more gives 0, a rotate reduces the count modulo the width.
+$import: ./errors;
+$struct:Byte { uint8 raw; }
+$fn:"byt_from_u8"(uint8 v) -> Byte { $var: Byte b; b.raw <- v; $ret b; }
+$fn:"byt_to_u8"(Byte b) -> uint8 { $ret b.raw; }
+$fn:"byt_from_i8"(int64 v) -> Byte { $var: Byte b; b.raw <- (v & 255) as uint8; $ret b; }
+$fn:"byt_to_i8"(Byte b) -> int64 { $var: int64 v <- b.raw as int64; $if (v >= 128) { $ret v - 256; } $ret v; }
+$fn:"byt_from_uint"(uint64 v, uint64 bits) -> uint64 { $ret v & byt_mask(bits); }
+$fn:"byt_mask"(uint64 bits) -> uint64 { $if (bits >= 64) { $ret 18446744073709551615; } $ret (1 << bits) - 1; }
+$fn:"byt_low_nibble"(Byte b) -> uint64 { $ret (b.raw as uint64) & 15; }
+$fn:"byt_high_nibble"(Byte b) -> uint64 { $ret ((b.raw as uint64) >> 4) & 15; }
+$fn:"byt_from_nibbles"(uint64 high, uint64 low) -> Byte { $var: Byte b; b.raw <- (((high & 15) << 4) | (low & 15)) as uint8; $ret b; }
+$fn:"byt_test_bit"(uint64 v, uint64 idx, uint64 bits) -> bool { $if (idx >= bits) { $ret false; } $ret ((v >> idx) & 1) == 1; }
+$fn:"byt_get_bit"(uint64 v, uint64 idx, uint64 bits) -> uint64 { $if (idx >= bits) { $ret 0; } $ret (v >> idx) & 1; }
+$fn:"byt_set_bit"(&uint64 v, uint64 idx, uint64 bits) -> int64 { $if (idx >= bits) { $ret ERR_BYTE_BAD_INDEX; } *v <- *v | (1 << idx); $ret BYTE_OK; }
+$fn:"byt_clear_bit"(&uint64 v, uint64 idx, uint64 bits) -> int64 { $if (idx >= bits) { $ret ERR_BYTE_BAD_INDEX; } *v <- *v & (byt_mask(64) ^ (1 << idx)); $ret BYTE_OK; }
+$fn:"byt_toggle_bit"(&uint64 v, uint64 idx, uint64 bits) -> int64 { $if (idx >= bits) { $ret ERR_BYTE_BAD_INDEX; } *v <- *v ^ (1 << idx); $ret BYTE_OK; }
+$fn:"byt_bitand"(uint64 a, uint64 b) -> uint64 { $ret a & b; }
+$fn:"byt_bitor"(uint64 a, uint64 b) -> uint64 { $ret a | b; }
+$fn:"byt_bitxor"(uint64 a, uint64 b) -> uint64 { $ret a ^ b; }
+$fn:"byt_bitnot"(uint64 a, uint64 bits) -> uint64 { $ret (a ^ byt_mask(64)) & byt_mask(bits); }
+$fn:"byt_shl"(uint64 a, uint64 n, uint64 bits) -> uint64 { $if (n >= bits) { $ret 0; } $ret (a << n) & byt_mask(bits); }
+$fn:"byt_shr"(uint64 a, uint64 n, uint64 bits) -> uint64 { $if (n >= bits) { $ret 0; } $ret (a & byt_mask(bits)) >> n; }
+$fn:"byt_rotl"(uint64 a, uint64 n, uint64 bits) -> uint64 {
+    $var: uint64 k <- n % bits; $var: uint64 x <- a & byt_mask(bits);
+    $if (k == 0) { $ret x; }
+    $ret ((x << k) | (x >> (bits - k))) & byt_mask(bits);
+}
+$fn:"byt_rotr"(uint64 a, uint64 n, uint64 bits) -> uint64 { $var: uint64 k <- n % bits; $ret byt_rotl(a, bits - k, bits); }
+$fn:"byt_count_ones"(uint64 a, uint64 bits) -> uint64 {
+    $var: uint64 x <- a & byt_mask(bits); $var: uint64 c <- 0;
+    $while (x != 0) { x <- x & (x - 1); c += 1; }
+    $ret c;
+}
+$fn:"byt_count_zeros"(uint64 a, uint64 bits) -> uint64 { $ret bits - byt_count_ones(a, bits); }
+$fn:"byt_leading_zeros"(uint64 a, uint64 bits) -> uint64 {
+    $var: uint64 x <- a & byt_mask(bits); $var: uint64 i <- bits;
+    $while (i > 0) { i -= 1; $if (((x >> i) & 1) == 1) { $ret bits - 1 - i; } }
+    $ret bits;
+}
+$fn:"byt_trailing_zeros"(uint64 a, uint64 bits) -> uint64 {
+    $var: uint64 x <- a & byt_mask(bits); $var: uint64 i <- 0;
+    $while (i < bits) { $if (((x >> i) & 1) == 1) { $ret i; } i += 1; }
+    $ret bits;
+}
+$fn:"byt_leading_ones"(uint64 a, uint64 bits) -> uint64 { $ret byt_leading_zeros(byt_bitnot(a, bits), bits); }
+$fn:"byt_trailing_ones"(uint64 a, uint64 bits) -> uint64 { $ret byt_trailing_zeros(byt_bitnot(a, bits), bits); }
+$fn:"byt_reverse_bits"(uint64 a, uint64 bits) -> uint64 {
+    $var: uint64 x <- a & byt_mask(bits); $var: uint64 r <- 0; $var: uint64 i <- 0;
+    $while (i < bits) { r <- (r << 1) | (x & 1); x <- x >> 1; i += 1; }
+    $ret r;
+}
+$fn:"byt_swap_bytes"(uint64 a, uint64 bits) -> uint64 {
+    $var: uint64 x <- a & byt_mask(bits); $var: uint64 r <- 0; $var: uint64 i <- 0;
+    $while (i < bits // 8) { r <- (r << 8) | (x & 255); x <- x >> 8; i += 1; }
+    $ret r;
+}
+$fn:"byt_parity"(uint64 a, uint64 bits) -> bool { $ret byt_count_ones(a, bits) % 2 == 1; }
+# host is little endian: to_le is the identity, to_be swaps; from_* are the same maps
+$fn:"byt_to_le"(uint64 a, uint64 bits) -> uint64 { $ret a & byt_mask(bits); }
+$fn:"byt_to_be"(uint64 a, uint64 bits) -> uint64 { $ret byt_swap_bytes(a, bits); }
+$fn:"byt_from_le"(uint64 a, uint64 bits) -> uint64 { $ret a & byt_mask(bits); }
+$fn:"byt_from_be"(uint64 a, uint64 bits) -> uint64 { $ret byt_swap_bytes(a, bits); }
+$fn:"byt_to_le_bytes"(uint64 a, uint64 bits, &[uint8] out) -> int64 {
+    $var: uint64 n <- bits // 8; $var: uint64 i <- 0;
+    $if (out.len < n) { $ret ERR_BYTE_BUFFER; }
+    $while (i < n) { out[i] <- ((a >> (8 * i)) & 255) as uint8; i += 1; }
+    $ret BYTE_OK;
+}
+$fn:"byt_to_be_bytes"(uint64 a, uint64 bits, &[uint8] out) -> int64 {
+    $var: uint64 n <- bits // 8; $var: uint64 i <- 0;
+    $if (out.len < n) { $ret ERR_BYTE_BUFFER; }
+    $while (i < n) { out[n - 1 - i] <- ((a >> (8 * i)) & 255) as uint8; i += 1; }
+    $ret BYTE_OK;
+}
+$fn:"byt_from_le_bytes"(&[uint8] b, uint64 bits, &uint64 out) -> int64 {
+    $var: uint64 n <- bits // 8; $var: uint64 i <- 0; $var: uint64 r <- 0;
+    $if (b.len < n) { $ret ERR_BYTE_LENGTH; }
+    $while (i < n) { r <- r | ((b[i] as uint64) << (8 * i)); i += 1; }
+    *out <- r; $ret BYTE_OK;
+}
+$fn:"byt_from_be_bytes"(&[uint8] b, uint64 bits, &uint64 out) -> int64 {
+    $var: uint64 n <- bits // 8; $var: uint64 i <- 0; $var: uint64 r <- 0;
+    $if (b.len < n) { $ret ERR_BYTE_LENGTH; }
+    $while (i < n) { r <- (r << 8) | (b[i] as uint64); i += 1; }
+    *out <- r; $ret BYTE_OK;
+}
+# constant time (no data dependent branch): mask of all ones when a == b
+$fn:"byt_ct_eq"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 d <- a ^ b;
+    $var: uint64 nz <- (d | (0 - d)) >> 63;
+    $ret nz ^ 1;
+}
+$fn:"byt_ct_select"(uint64 cond, uint64 a, uint64 b) -> uint64 { $var: uint64 m <- 0 - (cond & 1); $ret (a & m) | (b & (m ^ byt_mask(64))); }

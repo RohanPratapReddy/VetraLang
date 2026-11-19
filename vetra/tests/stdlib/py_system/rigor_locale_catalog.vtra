@@ -1,0 +1,209 @@
+$lang: 9;
+# rigor_locale_catalog : text_locale against the host gettext and locale modules: a .mo catalog written here in both byte orders and read back (gettext,
+# ngettext with a Russian rule over ten counts, pgettext key, header, missing keys), malformed catalogs, language expansion (gettext _expand_lang), the C locale
+# nl_langinfo table (50 keys joined and compared with the host), strcoll order, atoi, normalize_locale and the text domain state.
+$import: $tk::testkit;
+$import: $sc::text_locale;
+$buf[uint8:1024] ob;
+$buf[uint8:1024] mo;
+$buf[uint8:600] ids;
+$buf[uint8:600] strs;
+$buf[uint64:16] kl;
+$buf[uint64:16] ko;
+$buf[uint64:16] vl;
+$buf[uint64:16] vo;
+$static: uint64 nm;
+$static: uint64 idn;
+$static: uint64 stn;
+$static: uint64 cn;
+$static: uint64 cf;
+$fn:"gi"(str name, int64 got, int64 want) {
+    cn += 1;
+    $if (got != want) { cf += 1; tk_str("fail "); tk_str(name); tk_str(" "); tk_i64(got); tk_str(" "); tk_i64(want); tk_nl(); }
+    $ret;
+}
+$fn:"gs"(str name, &[uint8] got, str want) {
+    $var: uint64 i <- 0;
+    $var: bool same <- got.len == want.len;
+    cn += 1;
+    $while (same && i < got.len) { $if (got[i] != want[i]) { same <- false; } i += 1; }
+    $if (!same) { cf += 1; tk_str("fail "); tk_str(name); tk_str(" "); tk_bytes(got); tk_nl(); }
+    $ret;
+}
+$fn:"gdone"(str g) {
+    $if (cf == 0) { tk_str("ok "); tk_str(g); tk_str(" "); tk_u64(cn); tk_nl(); }
+    fmt_flush(&tk_fmt);
+    cn <- 0; cf <- 0;
+    $ret;
+}
+$fn:"add"(&[uint8] k, &[uint8] v) {
+    $var: uint64 i <- 0;
+    kl[nm] <- k.len; ko[nm] <- idn;
+    $while (i < k.len) { ids[idn + i] <- k[i]; i += 1; }
+    ids[idn + k.len] <- 0; idn += k.len + 1;
+    vl[nm] <- v.len; vo[nm] <- stn;
+    i <- 0;
+    $while (i < v.len) { strs[stn + i] <- v[i]; i += 1; }
+    strs[stn + v.len] <- 0; stn += v.len + 1;
+    nm += 1;
+    $ret;
+}
+$fn:"w32"(uint64 at, uint64 v, bool big) {
+    $var: uint64 j <- 0;
+    $while (j < 4) {
+        $if (big) { mo[at + 3 - j] <- ((v >&s (8 * j)) & 255) as uint8; } $else { mo[at + j] <- ((v >&s (8 * j)) & 255) as uint8; }
+        j += 1;
+    }
+    $ret;
+}
+$fn:"fin"(bool big) -> &[uint8] {
+    $var: uint64 i <- 0;
+    $var: uint64 kt <- 28 + 16 * nm;
+    $var: uint64 vt <- kt + idn;
+    w32(0, 0x950412DE, big); w32(4, 0, big); w32(8, nm, big); w32(12, 28, big); w32(16, 28 + 8 * nm, big); w32(20, 0, big); w32(24, 0, big);
+    $while (i < nm) {
+        w32(28 + 8 * i, kl[i], big); w32(32 + 8 * i, kt + ko[i], big);
+        w32(28 + 8 * nm + 8 * i, vl[i], big); w32(32 + 8 * nm + 8 * i, vt + vo[i], big);
+        i += 1;
+    }
+    i <- 0;
+    $while (i < idn) { mo[kt + i] <- ids[i]; i += 1; }
+    i <- 0;
+    $while (i < stn) { mo[vt + i] <- strs[i]; i += 1; }
+    $ret mo[0:vt + stn];
+}
+$fn:"build"(bool big, bool header) -> &[uint8] {
+    nm <- 0; idn <- 0; stn <- 0;
+    add("Bye", "Poka"); add("Hello", "Privet"); add("apple\x00apples", "yabloko\x00yabloka\x00yablok"); add("caf\xc3\xa9", "coffee"); add("ctx\x04Open", "Otkryt");
+    $if (header) { add("", "Content-Type: text/plain; charset=UTF-8\nPlural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"); }
+    $ret fin(big);
+}
+$fn:"get"(&[uint8] m, str key, str want) {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $if (loc_mo_gettext(m, key, &s, &e)) { gs(key, m[s:e], want); } $else { gs(key, "<none>", want); }
+    $ret;
+}
+$fn:"nget"(&[uint8] m, uint64 n, str want) {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $if (loc_mo_ngettext(m, "apple", n, &s, &e)) { gs("n", m[s:e], want); } $else { gs("n", "<none>", want); }
+    $ret;
+}
+$fn:"expand"(str lang, str want) {
+    $var: int64 n <- loc_expand_lang(lang, ob[0:1024]);
+    gs(lang, ob[0:n as uint64], want);
+    $ret;
+}
+$fn:"norm"(str name, str want) {
+    $var: int64 n <- loc_normalize_locale(name, ob[0:1024]);
+    gs(name, ob[0:n as uint64], want);
+    $ret;
+}
+$fn:"coll"(str a, str b, int64 want) { gi(a, loc_str_coll(a, b), want); $ret; }
+$fn:"atoi"(str s, int64 st, int64 val) {
+    $var: int64 v <- 0 - 7;
+    gi(s, loc_atoi(s, &v), st);
+    $if (st == 0) { gi(s, v, val); }
+    $ret;
+}
+$fn:"cat"(bool big) {
+    $var: &[uint8] m <- build(big, true);
+    $var: uint64 b <- 9;
+    $var: uint64 n <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    gi("open", loc_mo_open(m, &b, &n), 0);
+    gi("count", n as int64, 6);
+    $if (big) { gi("big", b as int64, 1); } $else { gi("big", b as int64, 0); }
+    get(m, "Hello", "Privet"); get(m, "Bye", "Poka"); get(m, "caf\xc3\xa9", "coffee"); get(m, "nope", "<none>"); get(m, "hello", "<none>"); get(m, "Hell", "<none>");
+    get(m, "apple", "yabloko");
+    gi("ctx", loc_context_key("ctx", "Open", ob[0:1024]), 8);
+    get(m, ob[0:8], "Otkryt");
+    gi("ctx short", loc_context_key("ctx", "Open", ob[0:7]), 0 - 1);
+    nget(m, 0, "yablok"); nget(m, 1, "yabloko"); nget(m, 2, "yabloka"); nget(m, 5, "yablok"); nget(m, 11, "yablok"); nget(m, 21, "yabloko"); nget(m, 22, "yabloka"); nget(m, 25, "yablok"); nget(m, 101, "yabloko"); nget(m, 111, "yablok");
+    gi("info", loc_mo_info(m, &s, &e), 0);
+    gi("info text", m[s] as int64, 'C' as int64);
+    gi("form two", loc_mo_form(m, 0, 0, 0, &s, &e) as int64, 1);
+    gi("missing plural", loc_mo_ngettext(m, "zzz", 1, &s, &e) as int64, 0);
+    gi("find missing", loc_mo_find(m, "zzz", &s, &e), 0 - ERR_I18N_NO_CATALOG);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 n <- 0;
+    $var: int64 k <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: &[uint8] m <- mo[0:0];
+    $var: LocaleConv lc;
+    tk_init();
+    cat(false); gdone("mo little");
+    cat(true); gdone("mo big");
+    m <- build(false, false);
+    $if (loc_mo_ngettext(m, "apple", 1, &s, &e)) { gs("nohdr one", m[s:e], "yabloko"); } $else { gi("nohdr", 0, 1); }
+    $if (loc_mo_ngettext(m, "apple", 0, &s, &e)) { gs("nohdr zero", m[s:e], "yabloka"); } $else { gi("nohdr", 0, 1); }
+    $if (loc_mo_ngettext(m, "apple", 7, &s, &e)) { gs("nohdr seven", m[s:e], "yabloka"); } $else { gi("nohdr", 0, 1); }
+    gi("nohdr info", loc_mo_info(m, &s, &e), 0 - ERR_I18N_NO_CATALOG);
+    gdone("no header");
+    gi("short", loc_mo_open(mo[0:27], &b, &c), 0 - ERR_I18N_BAD_CATALOG);
+    gi("empty", loc_mo_open(mo[0:0], &b, &c), 0 - ERR_I18N_BAD_CATALOG);
+    m <- build(false, true);
+    mo[0] <- 0;
+    gi("magic", loc_mo_open(mo[0:m.len], &b, &c), 0 - ERR_I18N_BAD_CATALOG);
+    gi("magic find", loc_mo_find(mo[0:m.len], "Hello", &s, &e), 0 - ERR_I18N_BAD_CATALOG);
+    m <- build(false, true);
+    gi("table past end", loc_mo_open(mo[0:60], &b, &c), 0 - ERR_I18N_BAD_CATALOG);
+    gi("table fits", loc_mo_open(mo[0:28 + 6 * 16], &b, &c), 0);
+    m <- build(false, true);
+    gi("entry past end", loc_mo_entry(mo[0:40], false, 28, 0, &s, &e) as int64, 0);
+    gi("entry ok", loc_mo_entry(m, false, 28, 0, &s, &e) as int64, 1);
+    gi("entry len", (e - s) as int64, 3);
+    gdone("malformed");
+    expand("de_DE.UTF-8", "de_DE.UTF-8\nde_DE\nde.UTF-8\nde");
+    expand("ca_ES.UTF-8@valencia", "ca_ES.UTF-8@valencia\nca_ES@valencia\nca.UTF-8@valencia\nca@valencia\nca_ES.UTF-8\nca_ES\nca.UTF-8\nca");
+    expand("sr_RS.UTF-8@latin", "sr_RS.UTF-8@latin\nsr_RS@latin\nsr.UTF-8@latin\nsr@latin\nsr_RS.UTF-8\nsr_RS\nsr.UTF-8\nsr");
+    expand("a_B.c@d", "a_B.c@d\na_B@d\na.c@d\na@d\na_B.c\na_B\na.c\na");
+    expand("en_US", "en_US\nen");
+    expand("de", "de");
+    expand("de@x", "de@x\nde");
+    expand("de.UTF-8", "de.UTF-8\nde");
+    gi("expand short", loc_expand_lang("de_DE.UTF-8", ob[0:10]), 0 - 1);
+    gdone("expand");
+    norm("en_US.UTF-8", "en_US.UTF-8"); norm("EN_us.utf8", "en_US.UTF-8"); norm("de_DE.iso88591", "de_DE.ISO8859-1"); norm("en_GB.latin1", "en_GB.ISO8859-1");
+    norm("zh_CN.UTF-8@x", "zh_CN.UTF-8@x"); norm("ca_ES.UTF-8@valencia", "ca_ES.UTF-8@valencia"); norm("C", "C"); norm("POSIX", "C");
+    gdone("normalize");
+    i <- 1;
+    $while (i <= 50) {
+        $if (i > 1) { ob[p] <- '|'; p += 1; }
+        n <- loc_lang_info(i as int64, ob[p:1024]);
+        p += n as uint64;
+        i += 1;
+    }
+    gs("langinfo", ob[0:p], "%a %b %e %H:%M:%S %Y|%m/%d/%y|%H:%M:%S|%I:%M:%S %p|AM|PM|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sun|Mon|Tue|Wed|Thu|Fri|Sat|January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|.||^[yY]|^[nN]|-|");
+    gi("info unknown", loc_lang_info(55, ob[0:64]), 0 - ERR_I18N_PLATFORM);
+    gi("info negative", loc_lang_info(0 - 1, ob[0:64]), 0 - ERR_I18N_PLATFORM);
+    gi("info short", loc_lang_info(LI_D_T_FMT, ob[0:3]), 0 - 1);
+    gi("encoding", loc_get_encoding(ob[0:64]), 5);
+    gdone("langinfo");
+    coll("a", "b", 0 - 1); coll("b", "a", 1); coll("abc", "abc", 0); coll("abc", "abd", 0 - 1); coll("ab", "abc", 0 - 1); coll("abc", "ab", 1); coll("", "a", 0 - 1); coll("\xff", "a", 1); coll("Z", "a", 0 - 1);
+    gdone("coll");
+    atoi("42", 0, 42); atoi(" -42 ", 0, 0 - 42); atoi("+7", 0, 7); atoi("", 0 - ERR_I18N_PARSE_NUMBER, 0); atoi("-", 0 - ERR_I18N_PARSE_NUMBER, 0); atoi("4x", 0 - ERR_I18N_PARSE_NUMBER, 0); atoi("1 2", 0 - ERR_I18N_PARSE_NUMBER, 0);
+    atoi("   ", 0 - ERR_I18N_PARSE_NUMBER, 0); atoi("007", 0, 7);
+    gdone("atoi");
+    gi("set c", loc_set_locale(LC_ALL, "C"), 0); gi("set empty", loc_set_locale(LC_CTYPE, ""), 0); gi("set posix", loc_set_locale(LC_NUMERIC, "POSIX"), 0); gi("set utf", loc_set_locale(LC_TIME, "C.UTF-8"), 0);
+    gi("set xx", loc_set_locale(LC_ALL, "de_DE"), 0 - ERR_I18N_UNSUPPORTED_LOCALE); gi("set cat", loc_set_locale(7, "C"), 0 - ERR_I18N_UNSUPPORTED_LOCALE); gi("set neg", loc_set_locale(0 - 1, "C"), 0 - ERR_I18N_UNSUPPORTED_LOCALE);
+    loc_locale_conv(&lc);
+    gi("dp", lc.decimal_point as int64, '.' as int64); gi("ts", lc.thousands_sep as int64, 0); gi("ifd", lc.int_frac_digits, 127); gi("pcs", lc.p_cs_precedes, 127); gi("nsp", lc.n_sign_posn, 127);
+    gi("domain default", loc_text_domain_get(ob[0:64]), 8);
+    gs("domain default text", ob[0:8], "messages");
+    gi("domain set", loc_text_domain_set("app"), 0); gi("domain get", loc_text_domain_get(ob[0:64]), 3); gs("domain text", ob[0:3], "app");
+    gi("domain empty", loc_text_domain_set(""), 0 - ERR_I18N_BUFFER_SHORT);
+    gi("domain short", loc_text_domain_get(ob[0:2]), 0 - ERR_I18N_BUFFER_SHORT);
+    gi("bind", loc_bind_text_domain("/usr/share/locale"), 0); gi("bind len", loc_localedir_length() as int64, 17);
+    gdone("state");
+    $ret tk_finish();
+}

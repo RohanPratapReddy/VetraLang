@@ -1,0 +1,115 @@
+$lang: 1;
+# digits.vtra : magnitudes as decimal digit arrays (one digit per byte, most significant first, no leading zeros; zero is the single digit 0).
+$fn:"dm_trim"(&[uint8] a, uint64 n) -> uint64 {
+    $var: uint64 z <- 0;
+    $while (z + 1 < n && a[z] == 0) { z += 1; }
+    $if (z > 0) { $var: uint64 i <- 0; $while (i + z < n) { a[i] <- a[i + z]; i += 1; } }
+    $ret n - z;
+}
+$fn:"dm_is_zero"(&[uint8] a, uint64 n) -> bool { $var: uint64 i <- 0; $while (i < n) { $if (a[i] != 0) { $ret false; } i += 1; } $ret true; }
+$fn:"dm_cmp"(&[uint8] a, uint64 na, &[uint8] b, uint64 nb) -> int64 {
+    $if (na != nb) { $if (na < nb) { $ret -1; } $ret 1; }
+    $var: uint64 i <- 0;
+    $while (i < na) { $if (a[i] < b[i]) { $ret -1; } $if (a[i] > b[i]) { $ret 1; } i += 1; }
+    $ret 0;
+}
+$fn:"dm_add"(&[uint8] a, uint64 na, &[uint8] b, uint64 nb, &[uint8] out) -> uint64 {
+    $var: uint64 n <- na; $if (nb > n) { n <- nb; }
+    $var: uint64 carry <- 0; $var: uint64 k <- 0; $var: uint64 s <- 0;
+    $while (k < n) {
+        s <- carry;
+        $if (k < na) { s += a[na - 1 - k] as uint64; }
+        $if (k < nb) { s += b[nb - 1 - k] as uint64; }
+        out[n - k] <- (s % 10) as uint8; carry <- s / 10; k += 1;
+    }
+    out[0] <- carry as uint8;
+    $var: uint64 m <- n + 1;
+    $ret dm_trim(out, m);
+}
+# a - b with a >= b
+$fn:"dm_sub"(&[uint8] a, uint64 na, &[uint8] b, uint64 nb, &[uint8] out) -> uint64 {
+    $var: int64 borrow <- 0; $var: uint64 k <- 0; $var: int64 s <- 0;
+    $while (k < na) {
+        s <- (a[na - 1 - k] as int64) - borrow;
+        $if (k < nb) { s -= b[nb - 1 - k] as int64; }
+        $if (s < 0) { s += 10; borrow <- 1; } $else { borrow <- 0; }
+        out[na - 1 - k] <- s as uint8; k += 1;
+    }
+    $ret dm_trim(out, na);
+}
+# schoolbook product; out holds na + nb digits
+$fn:"dm_mul"(&[uint8] a, uint64 na, &[uint8] b, uint64 nb, &[uint8] out) -> uint64 {
+    $var: uint64 n <- na + nb; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 carry <- 0; $var: uint64 t <- 0;
+    i <- 0; $while (i < n) { out[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < na) {
+        carry <- 0; j <- 0;
+        $while (j < nb) {
+            t <- (out[n - 1 - i - j] as uint64) + (a[na - 1 - i] as uint64) * (b[nb - 1 - j] as uint64) + carry;
+            out[n - 1 - i - j] <- (t % 10) as uint8; carry <- t / 10; j += 1;
+        }
+        $var: uint64 p <- n - 1 - i - nb;
+        out[p] <- carry as uint8;
+        i += 1;
+    }
+    $ret dm_trim(out, n);
+}
+# multiply by a small number (< 1000000), in place on a buffer with room for growth; returns the new length
+$fn:"dm_mul_small"(&[uint8] a, uint64 n, uint64 m, &[uint8] out) -> uint64 {
+    $var: uint64 carry <- 0; $var: uint64 k <- 0; $var: uint64 t <- 0; $var: uint64 len <- n;
+    $while (k < n) { t <- (a[n - 1 - k] as uint64) * m + carry; out[n + 8 - 1 - k] <- (t % 10) as uint8; carry <- t / 10; k += 1; }
+    $var: uint64 p <- 8;
+    $while (p > 0) { p -= 1; out[p] <- (carry % 10) as uint8; carry <- carry / 10; }
+    $ret dm_trim(out, n + 8);
+}
+# long division: q = a // b, r = a % b (b not zero); q holds na digits, r holds nb + 1 digits
+$fn:"dm_divmod"(&[uint8] a, uint64 na, &[uint8] b, uint64 nb, &[uint8] q, &uint64 nq, &[uint8] r, &uint64 nr) {
+    $var: Arr[uint8:260] cur; $var: Arr[uint8:260] tmp; $var: uint64 nc <- 1; $var: uint64 nt <- 0; $var: uint64 i <- 0; $var: uint64 cnt <- 0; $var: uint64 k <- 0;
+    cur[0] <- 0;
+    $while (i < na) {
+        # cur = cur * 10 + a[i]
+        $if (nc == 1 && cur[0] == 0) { cur[0] <- a[i]; } $else { cur[nc] <- a[i]; nc += 1; }
+        cnt <- 0;
+        $while (dm_cmp(cur[0:nc], nc, b, nb) >= 0) {
+            nt <- dm_sub(cur[0:nc], nc, b, nb, tmp[0:260]);
+            k <- 0; $while (k < nt) { cur[k] <- tmp[k]; k += 1; }
+            nc <- nt; cnt += 1;
+        }
+        q[i] <- cnt as uint8; i += 1;
+    }
+    *nq <- dm_trim(q, na);
+    i <- 0; $while (i < nc) { r[i] <- cur[i]; i += 1; }
+    *nr <- nc;
+    $ret;
+}
+# digit by digit integer square root of N (nn digits): root and a flag 1 when N is a perfect square
+$fn:"dm_isqrt"(&[uint8] nd, uint64 nn, &[uint8] root, &uint64 nroot, &uint64 exact) {
+    $var: Arr[uint8:330] rem; $var: Arr[uint8:330] t; $var: Arr[uint8:330] y; $var: Arr[uint8:330] w; $var: Arr[uint8:330] p; $var: Arr[uint8:10] one;
+    $var: uint64 nrem <- 1; $var: uint64 np <- 1; $var: uint64 nt <- 0; $var: uint64 ny <- 0; $var: uint64 nw <- 0; $var: uint64 i <- 0; $var: uint64 pairs <- (nn + 1) / 2;
+    $var: uint64 pos <- 0; $var: uint64 hi <- 0; $var: uint64 lo <- 0; $var: int64 x <- 0; $var: bool found <- false;
+    rem[0] <- 0; p[0] <- 0;
+    $var: uint64 k <- 0;
+    $while (k < pairs) {
+        $if (nn % 2 == 1) { $if (k == 0) { hi <- 0; lo <- nd[0] as uint64; } $else { hi <- nd[2 * k - 1] as uint64; lo <- nd[2 * k] as uint64; } }
+        $else { hi <- nd[2 * k] as uint64; lo <- nd[2 * k + 1] as uint64; }
+        $if (nrem == 1 && rem[0] == 0) { rem[0] <- (hi * 10 + lo) as uint8; $if (rem[0] >= 10) { rem[1] <- rem[0] % 10; rem[0] <- rem[0] / 10; nrem <- 2; } }
+        $else { rem[nrem] <- hi as uint8; rem[nrem + 1] <- lo as uint8; nrem += 2; }
+        nrem <- dm_trim(rem[0:330], nrem);
+        $if (np == 1 && p[0] == 0) { nt <- 1; t[0] <- 0; } $else { nt <- dm_mul_small(p[0:330], np, 20, t[0:330]); }
+        x <- 9; found <- false;
+        $while (x >= 0 && !found) {
+            one[0] <- x as uint8;
+            nw <- dm_add(t[0:330], nt, one[0:10], 1, w[0:330]);
+            ny <- dm_mul_small(w[0:330], nw, x as uint64, y[0:330]);
+            $if (dm_cmp(y[0:330], ny, rem[0:330], nrem) <= 0) { found <- true; } $else { x -= 1; }
+        }
+        nrem <- dm_sub(rem[0:330], nrem, y[0:330], ny, w[0:330]);
+        i <- 0; $while (i < nrem) { rem[i] <- w[i]; i += 1; }
+        $if (np == 1 && p[0] == 0) { p[0] <- x as uint8; } $else { p[np] <- x as uint8; np += 1; }
+        k += 1;
+    }
+    i <- 0; $while (i < np) { root[i] <- p[i]; i += 1; }
+    *nroot <- np;
+    $if (nrem == 1 && rem[0] == 0) { *exact <- 1; } $else { *exact <- 0; }
+    $ret;
+}

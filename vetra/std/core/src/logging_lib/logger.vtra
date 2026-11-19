@@ -86,6 +86,15 @@ $fn:"log_get_logger"(&LogManager m, &[LogLogger] tbl, &[uint8] name) -> int64 {
     tbl[k].propagate <- true;
     tbl[k].disabled <- false;
     m.count += 1;
+    # children created before this logger move under it unless they already sit under a closer logger
+    $var: uint64 c <- 1;
+    $while (c < k) {
+        $if (tbl[c].name.len > name.len && tbl[c].name[name.len] == '.' && log_same(tbl[c].name[0:name.len], name)) {
+            $var: &[uint8] pn <- tbl[tbl[c].parent as uint64].name;
+            $if (pn.len < name.len || !log_same(pn[0:name.len], name)) { tbl[c].parent <- k as int64; }
+        }
+        c += 1;
+    }
     $ret k as int64;
 }
 

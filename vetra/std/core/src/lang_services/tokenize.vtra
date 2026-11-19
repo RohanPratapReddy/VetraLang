@@ -153,31 +153,46 @@ $fn:"tok_digit_value"(uint8 c) -> int64 {
 $fn:"literal_eval_int"(str t, &int64 v) -> int64 {
     $var: uint64 i <- 0;
     $var: bool neg <- false;
-    $var: int64 base <- 10;
-    $var: int64 acc <- 0;
+    $var: uint64 base <- 10;
+    $var: uint64 acc <- 0;
+    $var: uint64 limit <- 0x7fffffffffffffff;
     $var: int64 d <- 0;
     $var: uint64 digits <- 0;
+    $var: uint64 nonzero <- 0;
+    $var: bool last_us <- false;
+    $var: bool lead_zero <- false;
     $if (i < t.len && (t[i] == '-' || t[i] == '+')) {
         neg <- t[i] == '-';
         i += 1;
     }
+    $if (neg) { limit <- 0x8000000000000000; }
     $if (i + 1 < t.len && t[i] == '0') {
         $if (t[i + 1] == 'x' || t[i + 1] == 'X') { base <- 16; i += 2; }
-        $if (t[i + 1] == 'o' || t[i + 1] == 'O') { base <- 8; i += 2; }
-        $if (t[i + 1] == 'b' || t[i + 1] == 'B') { base <- 2; i += 2; }
+        $else $if (t[i + 1] == 'o' || t[i + 1] == 'O') { base <- 8; i += 2; }
+        $else $if (t[i + 1] == 'b' || t[i + 1] == 'B') { base <- 2; i += 2; }
     }
     $while (i < t.len) {
-        $if (t[i] == '_') { i += 1; $continue; }
+        # an underscore may follow a base prefix or a digit, never start a decimal, double up or end the literal
+        $if (t[i] == '_') {
+            $if (last_us || (digits == 0 && base == 10)) { $ret 0 - 14741; }
+            last_us <- true;
+            i += 1;
+            $continue;
+        }
+        last_us <- false;
         d <- tok_digit_value(t[i]);
-        $if (d >= base) { $ret 0 - 14741; }
-        $if (acc > (0x7fffffffffffffff - d) // base) { $ret 0 - 14741; }
-        acc <- acc * base + d;
+        $if ((d as uint64) >= base) { $ret 0 - 14741; }
+        $if (acc > (limit - (d as uint64)) // base) { $ret 0 - 14741; }
+        $if (digits == 0 && d == 0) { lead_zero <- true; }
+        acc <- acc * base + (d as uint64);
+        $if (d != 0) { nonzero += 1; }
         digits += 1;
         i += 1;
     }
-    $if (digits == 0) { $ret 0 - 14741; }
-    $if (neg) { acc <- 0 - acc; }
-    *v <- acc;
+    $if (digits == 0 || last_us) { $ret 0 - 14741; }
+    # a decimal literal with a leading zero must be all zeros
+    $if (base == 10 && lead_zero && nonzero > 0) { $ret 0 - 14741; }
+    $if (neg) { *v <- 0 - (acc as int64); } $else { *v <- acc as int64; }
     $ret 0;
 }
 

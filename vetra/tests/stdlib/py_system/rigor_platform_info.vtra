@@ -1,0 +1,140 @@
+$lang: 9;
+# rigor_platform_info : platform_info against the host platform module: platform string forms (_platform), SunOS to Solaris release arithmetic (system_alias),
+# os-release parsing (_parse_os_release), the highest glibc tag of a binary (libc_ver), header probes of ELF, Mach-O and PE images, family codes and error returns.
+$import: $tk::testkit;
+$import: $sc::platform_info;
+$buf[uint8:128] ob;
+$buf[uint8:128] ob2;
+$buf[uint8:256] img;
+$static: uint64 cn;
+$static: uint64 cf;
+$fn:"gi"(str name, int64 got, int64 want) {
+    cn += 1;
+    $if (got != want) { cf += 1; tk_str("fail "); tk_str(name); tk_str(" "); tk_i64(got); tk_str(" "); tk_i64(want); tk_nl(); }
+    $ret;
+}
+$fn:"gs"(str name, &[uint8] got, str want) {
+    $var: uint64 i <- 0;
+    $var: bool same <- got.len == want.len;
+    cn += 1;
+    $while (same && i < got.len) { $if (got[i] != want[i]) { same <- false; } i += 1; }
+    $if (!same) { cf += 1; tk_str("fail "); tk_str(name); tk_str(" "); tk_bytes(got); tk_nl(); }
+    $ret;
+}
+$fn:"gdone"(str g) {
+    $if (cf == 0) { tk_str("ok "); tk_str(g); tk_str(" "); tk_u64(cn); tk_nl(); }
+    fmt_flush(&tk_fmt);
+    cn <- 0; cf <- 0;
+    $ret;
+}
+$fn:"ps"(str s, str r, str m, str want, str wantterse) {
+    gs(s, ob[0:platform_string(s, r, m, false, ob[0:128]) as uint64], want);
+    gs(s, ob[0:platform_string(s, r, m, true, ob[0:128]) as uint64], wantterse);
+    $ret;
+}
+$fn:"al"(str s, str r, str ws, str wr) {
+    $var: int64 v <- platform_system_alias(s, r, ob[0:128], ob2[0:128]);
+    gs(s, ob[0:(v >&s 32) as uint64], ws);
+    gs(r, ob2[0:(v & 0xFFFFFFFF) as uint64], wr);
+    $ret;
+}
+$fn:"osr"(str text, str key, str want) {
+    $var: int64 n <- platform_os_release_get(text, key, ob[0:128]);
+    $if (n < 0) { gi(key, n, 0); } $else { gs(key, ob[0:n as uint64], want); }
+    $ret;
+}
+$fn:"gl"(str body, uint64 wmaj, uint64 wmin, int64 wfound) {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: int64 f <- platform_libc_glibc(body, &a, &b);
+    gi(body, f, wfound);
+    $if (wfound == 1) { gi("major", a as int64, wmaj as int64); gi("minor", b as int64, wmin as int64); }
+    $ret;
+}
+$fn:"clear"() { $var: uint64 i <- 0; $while (i < 256) { img[i] <- 0; i += 1; } $ret; }
+$fn:"arch"(&[uint8] h, int64 wst, uint64 wbits, uint64 wlink) {
+    $var: uint64 bits <- 99;
+    $var: uint64 lk <- 99;
+    gi("arch status", platform_architecture(h, &bits, &lk), wst);
+    gi("arch bits", bits as int64, wbits as int64);
+    gi("arch link", lk as int64, wlink as int64);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0;
+    tk_init();
+    ps("Linux", "6.1.0", "x86_64", "Linux-6.1.0-x86_64", "Linux-6.1.0");
+    ps("Linux", "", "x86_64", "Linux-x86_64", "Linux");
+    ps("", "6.1", "x", "6.1-x", "6.1");
+    ps("", "", "", "", "");
+    ps("Darwin", "23.1.0", "arm64", "Darwin-23.1.0-arm64", "Darwin-23.1.0");
+    ps("Windows", "10", "AMD64", "Windows-10-AMD64", "Windows-10");
+    ps("Linux", "6.1", "", "Linux-6.1", "Linux-6.1");
+    gi("short", platform_string("Linux", "6.1.0", "x86_64", false, ob[0:17]), 0 - 1);
+    gi("exact", platform_string("Linux", "6.1.0", "x86_64", false, ob[0:18]), 18);
+    gdone("platform string");
+    al("SunOS", "5.11", "Solaris", "2.11"); al("SunOS", "5.8", "Solaris", "2.8"); al("SunOS", "5.10.1", "Solaris", "2.10.1"); al("SunOS", "5.3", "Solaris", "2.3");
+    al("SunOS", "4.1.3", "SunOS", "4.1.3"); al("SunOS", "5", "Solaris", "2"); al("SunOS", "6.0", "Solaris", "3.0"); al("SunOS", "15.2", "SunOS", "15.2");
+    al("Linux", "6.1.0", "Linux", "6.1.0"); al("Windows", "10", "Windows", "10"); al("", "", "", ""); al("SunOS", "5.x", "Solaris", "2.x");
+    gi("alias short", platform_system_alias("Linux", "6.1", ob[0:3], ob2[0:8]), 0 - 1);
+    gi("alias short release", platform_system_alias("Linux", "6.1", ob[0:8], ob2[0:2]), 0 - 1);
+    gdone("alias");
+    osr("NAME=\"Debian GNU/Linux\"\nVERSION_ID=\"12\"\nID=debian\n", "NAME", "Debian GNU/Linux");
+    osr("NAME=\"Debian GNU/Linux\"\nVERSION_ID=\"12\"\nID=debian\n", "VERSION_ID", "12");
+    osr("NAME=\"Debian GNU/Linux\"\nVERSION_ID=\"12\"\nID=debian\n", "ID", "debian");
+    osr("# c\nID=arch\nNAME='Arch Linux'\n\nPRETTY_NAME=\"a \\\"q\\\" b\"\n", "ID", "arch");
+    osr("# c\nID=arch\nNAME='Arch Linux'\n\nPRETTY_NAME=\"a \\\"q\\\" b\"\n", "NAME", "Arch Linux");
+    osr("# c\nID=arch\nNAME='Arch Linux'\n\nPRETTY_NAME=\"a \\\"q\\\" b\"\n", "PRETTY_NAME", "a \"q\" b");
+    osr("A=1\nAB=2\nB=3\n", "A", "1"); osr("A=1\nAB=2\nB=3\n", "AB", "2"); osr("A=1\nAB=2\nB=3\n", "B", "3");
+    gi("absent", platform_os_release_get("A=1\n", "NAME", ob[0:8]), 0 - 1);
+    gi("prefix absent", platform_os_release_get("AB=1\n", "A", ob[0:8]), 0 - 1);
+    gi("commented", platform_os_release_get("#A=1\n", "A", ob[0:8]), 0 - 1);
+    gi("short out", platform_os_release_get("A=123456\n", "A", ob[0:3]), 0 - 2);
+    gi("exact out", platform_os_release_get("A=123\n", "A", ob[0:3]), 3);
+    gi("empty value", platform_os_release_get("A=\n", "A", ob[0:3]), 0);
+    gi("no newline", platform_os_release_get("A=xy", "A", ob[0:3]), 2);
+    gi("pick etc", platform_os_release_pick(true, true), 0); gi("pick usr", platform_os_release_pick(false, true), 1); gi("pick none", platform_os_release_pick(false, false), 0 - ERR_PLATFORM_OS_RELEASE_MISSING);
+    gdone("os release");
+    gl("xx GLIBC_2.2.5 GLIBC_2.34 GLIBC_2.9 yy", 2, 34, 1); gl("GLIBC_2.10 GLIBC_2.9", 2, 10, 1); gl("GLIBC_2.9 GLIBC_2.10 GLIBC_PRIVATE", 2, 10, 1);
+    gl("GLIBC_1.10 GLIBC_2.1", 2, 1, 1); gl("nothing", 0, 0, 0); gl("GLIBC_2.4GLIBC_2.31", 2, 31, 1); gl("", 0, 0, 0); gl("GLIBC_PRIVATE", 0, 0, 0);
+    gdone("libc");
+    clear();
+    arch(img[0:19], 0 - ERR_PLATFORM_BINARY_UNREADABLE, 0, 0);
+    arch(img[0:20], 0, 0, 0);
+    img[0] <- 0x7F; img[1] <- 'E'; img[2] <- 'L'; img[3] <- 'F'; img[4] <- 1;
+    arch(img[0:20], 0, 32, 1);
+    img[4] <- 2; arch(img[0:20], 0, 64, 1);
+    img[4] <- 3; arch(img[0:20], 0, 0, 1);
+    clear();
+    img[0] <- 0xCE; img[1] <- 0xFA; img[2] <- 0xED; img[3] <- 0xFE; arch(img[0:32], 0, 32, 2);
+    img[0] <- 0xFE; img[1] <- 0xED; img[2] <- 0xFA; img[3] <- 0xCE; arch(img[0:32], 0, 32, 2);
+    img[0] <- 0xCF; img[1] <- 0xFA; img[2] <- 0xED; img[3] <- 0xFE; arch(img[0:32], 0, 64, 2);
+    img[0] <- 0xFE; img[1] <- 0xED; img[2] <- 0xFA; img[3] <- 0xCF; arch(img[0:32], 0, 64, 2);
+    clear();
+    img[0] <- 'M'; img[1] <- 'Z'; img[0x3C] <- 0x80; img[0x80] <- 'P'; img[0x81] <- 'E'; img[0x84] <- 0x4C; img[0x85] <- 0x01;
+    arch(img[0:256], 0, 32, 3);
+    img[0x84] <- 0x64; img[0x85] <- 0x86; arch(img[0:256], 0, 64, 3);
+    img[0x84] <- 0x64; img[0x85] <- 0xAA; arch(img[0:256], 0, 64, 3);
+    img[0x84] <- 0x00; img[0x85] <- 0x00; arch(img[0:256], 0, 0, 3);
+    arch(img[0:0x40], 0, 0, 0);
+    img[0x3C] <- 0xFE; arch(img[0:256], 0, 0, 0);
+    gdone("architecture");
+    gi("bits 64", platform_bits_text(64, ob[0:16]), 5); gs("bits64", ob[0:5], "64bit");
+    gi("bits 32", platform_bits_text(32, ob[0:16]), 5); gs("bits32", ob[0:5], "32bit");
+    gi("bits 0", platform_bits_text(0, ob[0:16]), 0);
+    gi("link elf", platform_linkage_text(1, ob[0:16]), 3); gs("elf", ob[0:3], "ELF");
+    gi("link macho", platform_linkage_text(2, ob[0:16]), 6); gs("macho", ob[0:6], "Mach-O");
+    gi("link pe", platform_linkage_text(3, ob[0:16]), 9); gs("pe", ob[0:9], "WindowsPE");
+    gi("link none", platform_linkage_text(0, ob[0:16]), 0);
+    gi("family linux", platform_os_family("Linux") as int64, OS_LINUX as int64); gi("family darwin", platform_os_family("Darwin") as int64, OS_DARWIN as int64);
+    gi("family windows", platform_os_family("Windows") as int64, OS_WINDOWS as int64); gi("family freebsd", platform_os_family("FreeBSD") as int64, OS_BSD as int64);
+    gi("family openbsd", platform_os_family("OpenBSD") as int64, OS_BSD as int64); gi("family netbsd", platform_os_family("NetBSD") as int64, OS_BSD as int64);
+    gi("family dragonfly", platform_os_family("DragonFly") as int64, OS_BSD as int64); gi("family android", platform_os_family("Android") as int64, OS_ANDROID as int64);
+    gi("family ios", platform_os_family("iOS") as int64, OS_IOS as int64); gi("family wasi", platform_os_family("wasi") as int64, OS_WASI as int64);
+    gi("family other", platform_os_family("Plan9") as int64, OS_OTHER as int64); gi("family case", platform_os_family("linux") as int64, OS_OTHER as int64); gi("family empty", platform_os_family("") as int64, OS_OTHER as int64);
+    gi("probe uname", platform_uname(), 0 - ERR_PLATFORM_PROBE_FAILED); gi("probe cpu", platform_cpu_count(), 0 - ERR_PLATFORM_PROBE_FAILED);
+    gi("mac", platform_mac_ver() as int64, 0); gi("iot", platform_win32_is_iot() as int64, 0); gi("refresh", platform_refresh(), 0);
+    n <- platform_endianness(ob[0:16]); gs("endian", ob[0:n as uint64], "little");
+    gdone("misc");
+    $ret tk_finish();
+}

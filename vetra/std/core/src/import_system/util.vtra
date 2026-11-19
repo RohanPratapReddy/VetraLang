@@ -119,6 +119,11 @@ $fn:"decode_source_check"(&uint8 p, uint64 len) -> int64 {
         $if (c < 0x80) { need <- 0; }
         $else { $if (c >= 0xc2 && c <= 0xdf) { need <- 1; } $else { $if (c >= 0xe0 && c <= 0xef) { need <- 2; } $else { $if (c >= 0xf0 && c <= 0xf4) { need <- 3; } $else { $ret 0 - 14762; } } } }
         $if (i + need >= len && need > 0) { $ret 0 - 14762; }
+        # the second byte is narrowed after E0 (no overlong), ED (no surrogate), F0 (no overlong) and F4 (nothing above U+10FFFF)
+        $if (c == 0xe0 && *(p + i + 1) < 0xa0) { $ret 0 - 14762; }
+        $if (c == 0xed && *(p + i + 1) > 0x9f) { $ret 0 - 14762; }
+        $if (c == 0xf0 && *(p + i + 1) < 0x90) { $ret 0 - 14762; }
+        $if (c == 0xf4 && *(p + i + 1) > 0x8f) { $ret 0 - 14762; }
         i += 1;
         $while (need > 0) {
             $if ((*(p + i) & 0xc0) != 0x80) { $ret 0 - 14762; }
@@ -191,4 +196,10 @@ $fn:"import_end"(str name) -> int64 {
     $ret 0;
 }
 
-$fn:"import_inflight_count"() -> uint64 { $ret imp_in_n; }
+# entries in flight: ended entries that are not the newest stay in the table as tombstones and do not count
+$fn:"import_inflight_count"() -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < imp_in_n) { $if (imp_in_len[i] != 0xffffffff) { n += 1; } i += 1; }
+    $ret n;
+}

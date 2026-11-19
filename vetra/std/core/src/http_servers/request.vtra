@@ -78,8 +78,10 @@ $fn:"hs_parse_request"(&[uint8] text, &HsRequest r, &HcHeaders h, &uint64 consum
     }
     r.method_off <- 0; r.method_len <- a; r.target_off <- a + 1; r.target_len <- b - a - 1;
     ver <- text[b + 1:le];
-    $if (ver.len < 8 || !net_starts(ver, "HTTP/") || ver[6] != '.') { *http_code <- 400; $ret ERR_HSRV_BAD_REQUEST; }
-    $if (!net_parse_dec(ver[5:6], &major) || !net_parse_dec(ver[7:ver.len], &minor)) { *http_code <- 400; $ret ERR_HSRV_BAD_REQUEST; }
+    $if (ver.len < 8 || !net_starts(ver, "HTTP/")) { *http_code <- 400; $ret ERR_HSRV_BAD_REQUEST; }
+    k <- 5;
+    $while (k < ver.len && ver[k] != '.') { k += 1; }
+    $if (k >= ver.len || !net_parse_dec(ver[5:k], &major) || !net_parse_dec(ver[k + 1:ver.len], &minor)) { *http_code <- 400; $ret ERR_HSRV_BAD_REQUEST; }
     $if (major >= 2) { *http_code <- 505; $ret ERR_HSRV_BAD_VERSION; }
     r.minor <- 0; $if (major == 1 && minor >= 1) { r.minor <- 1; }
     r.close_connection <- 1; $if (r.minor == 1) { r.close_connection <- 0; }
@@ -216,6 +218,8 @@ $fn:"hs_translate_path"(&[uint8] directory, &[uint8] path, &[uint8] out, &uint64
     $var: uint64 s <- 0;
     $var: uint64 trail <- 0;
     $var: &[uint8] seg <- path;
+    $var: Arr[uint64:256] marks;
+    $var: uint64 depth <- 0;
     $while (end < path.len && path[end] != '?' && path[end] != '#') { end += 1; }
     $if (ut_unquote(path[0:end], false, dec[0:2048], &n) != 0) { $ret ERR_HSRV_BAD_REQUEST; }
     i <- 0;
@@ -227,7 +231,13 @@ $fn:"hs_translate_path"(&[uint8] directory, &[uint8] path, &[uint8] out, &uint64
     $while (i <= n) {
         $if (i == n || dec[i] == '/') {
             seg <- dec[s:i];
-            $if (seg.len > 0 && !net_eq(seg, ".") && !net_eq(seg, "..")) { net_out_byte(&w, '/'); net_out_str(&w, seg); }
+            # normpath first: ".." removes the segment before it (nothing at the root), "." and empty segments vanish
+            $if (net_eq(seg, "..")) { $if (depth > 0) { depth -= 1; $if (depth < 256) { w.pos <- marks[depth]; } } }
+            $else $if (seg.len > 0 && !net_eq(seg, ".")) {
+                $if (depth < 256) { marks[depth] <- w.pos; }
+                depth += 1;
+                net_out_byte(&w, '/'); net_out_str(&w, seg);
+            }
             s <- i + 1;
         }
         i += 1;
