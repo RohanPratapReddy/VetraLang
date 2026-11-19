@@ -1,0 +1,85 @@
+$lang: 9;
+# rigor_debug : DebugTx numeric and escaping output and the redaction glob against oracle_debug.awk (lines before the marker), then bounded writer checks.
+$import: $tk::testkit;
+$import: $sc::debug;
+$buf[uint8:256] ob;
+$buf[uint8:8] small;
+$buf[uint8:16] pb;
+$buf[uint8:16] sb;
+$fn:"nx"(&uint64 seed) -> uint64 {
+    *seed <- (*seed * 16807) % 2147483647;
+    $ret *seed;
+}
+$fn:"pick"(uint64 i) -> str {
+    $if (i == 0) { $ret "plain"; } $if (i == 1) { $ret "a\"b"; } $if (i == 2) { $ret "c\\d"; } $if (i == 3) { $ret "x\ny"; }
+    $if (i == 4) { $ret "t\tab"; } $if (i == 5) { $ret "<a&b>"; } $if (i == 6) { $ret "say \"hi\" & <bye>"; }
+    $ret "";
+}
+$fn:"shown"(&[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        $if (s[i] == 10) { tk_str("~N"); } $else $if (s[i] == 9) { tk_str("~T"); } $else { tk_bytes(s[i:i + 1]); }
+        i += 1;
+    }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: uint64 seed <- 555; $var: uint64 t <- 0; $var: uint64 v <- 0; $var: uint64 w <- 0; $var: uint64 neg <- 0; $var: uint64 d <- 0; $var: DebugTx tx; $var: uint64 sh <- 0; $var: uint64 p <- 0; $var: uint64 i <- 0; $var: &[uint8] vw <- ob[0:0];
+    $while (t < 40) {
+        v <- nx(&seed); sh <- nx(&seed) % 20; p <- 1; i <- 0; $while (i < sh) { p <- p * 2; i += 1; }
+        v <- v * p; w <- nx(&seed) % 21; neg <- nx(&seed) % 2; d <- nx(&seed) % 16 + 1;
+        debug_tx_init(&tx, ob[0:256]); debug_tx_pad_uint(&tx, v, w);
+        tk_str("uint "); tk_u64(v); tk_str(" "); tk_u64(w); tk_str(" "); tk_bytes(debug_tx_view(&tx)); tk_nl();
+        debug_tx_init(&tx, ob[0:256]);
+        $if (neg != 0) { debug_tx_int(&tx, 0 - (v as int64)); } $else { debug_tx_int(&tx, v as int64); }
+        tk_str("int "); $if (neg != 0) { tk_i64(0 - (v as int64)); } $else { tk_i64(v as int64); } tk_str(" "); tk_bytes(debug_tx_view(&tx)); tk_nl();
+        debug_tx_init(&tx, ob[0:256]); debug_tx_hex(&tx, v, d);
+        tk_str("hex "); tk_u64(v); tk_str(" "); tk_u64(d); tk_str(" "); tk_bytes(debug_tx_view(&tx)); tk_nl();
+        t += 1;
+    }
+    i <- 0;
+    $while (i < 8) {
+        debug_tx_init(&tx, ob[0:256]); debug_tx_json_text(&tx, pick(i));
+        tk_str("json "); shown(pick(i)); tk_str(" "); shown(debug_tx_view(&tx)); tk_nl();
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 8) {
+        debug_tx_init(&tx, ob[0:256]); debug_tx_xml_text(&tx, pick(i));
+        tk_str("xml "); shown(pick(i)); tk_str(" "); shown(debug_tx_view(&tx)); tk_nl();
+        i += 1;
+    }
+    $var: str al <- "abAB"; $var: uint64 pl <- 0; $var: uint64 tl <- 0; $var: uint64 k <- 0;
+    t <- 0;
+    $while (t < 300) {
+        pl <- nx(&seed) % 6; tl <- nx(&seed) % 7; i <- 0;
+        $while (i < pl) { k <- nx(&seed) % 6; $if (k < 4) { pb[i] <- al[k]; } $else $if (k == 4) { pb[i] <- 42; } $else { pb[i] <- 63; } i += 1; }
+        i <- 0;
+        $while (i < tl) { sb[i] <- al[nx(&seed) % 4]; i += 1; }
+        tk_str("glob ["); tk_bytes(pb[0:pl]); tk_str("] ["); tk_bytes(sb[0:tl]); tk_str("] ");
+        $if (debug_redact_glob(pb[0:pl], sb[0:tl])) { tk_str("1"); } $else { tk_str("0"); }
+        tk_nl();
+        t += 1;
+    }
+    tk_str("marker"); tk_nl();
+    debug_tx_init(&tx, small[0:8]);
+    debug_tx_text(&tx, "0123456789");
+    tk_check("tx_bounded_len", debug_tx_len(&tx) == 8 && debug_tx_ok(&tx) == false);
+    vw <- debug_tx_view(&tx);
+    tk_check("tx_bounded_keeps_prefix", vw.len == 8 && vw[7] == 55);
+    debug_tx_init(&tx, small[0:8]);
+    debug_tx_text(&tx, "abc");
+    tk_check("tx_fits", debug_tx_len(&tx) == 3 && debug_tx_ok(&tx));
+    debug_tx_init(&tx, ob[0:256]);
+    debug_tx_int(&tx, 0 - 9223372036854775807 - 1);
+    tk_check("int_min", debug_tx_len(&tx) == 20);
+    debug_tx_init(&tx, ob[0:256]);
+    debug_tx_pad_uint(&tx, 0, 0);
+    tk_check("pad_zero_value", debug_tx_len(&tx) == 1);
+    debug_tx_init(&tx, ob[0:256]); debug_tx_hex(&tx, 255, 0);
+    tk_check("hex_zero_digits", debug_tx_len(&tx) == 0);
+    tk_check("glob_empty_pattern", debug_redact_glob("", "") && debug_redact_glob("", "a") == false && debug_redact_glob("*", "") && debug_redact_glob("?", "") == false);
+    tk_check("glob_case", debug_redact_glob("PASS*", "password") && debug_redact_glob("a?c", "ABC"));
+    $ret tk_finish();
+}

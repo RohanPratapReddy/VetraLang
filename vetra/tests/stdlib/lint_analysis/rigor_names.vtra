@@ -1,0 +1,34 @@
+$lang: 1;
+# rigor_names : the identifier predicates of the naming document over every string of length one to five on the alphabet {a, B, underscore, 1} (1364 names):
+# per length the number of names accepted by each predicate (snake, screaming, acronym run, reserved form, trailing misuse) and a rolling checksum of all
+# verdicts. The reference is an independent regular expression model of the documented rules, computed once on the host.
+$import: $tk::testkit;
+$import: $sc::lint_analysis;
+$buf[uint8:8] nm;
+$fn:"main"() -> int64 {
+    $var: uint64 len <- 1; $var: uint64 total <- 0; $var: uint64 idx <- 0; $var: uint64 k <- 0; $var: uint64 v <- 0; $var: uint64 j <- 0; $var: uint64 ck <- 0;
+    $var: uint64 c0 <- 0; $var: uint64 c1 <- 0; $var: uint64 c2 <- 0; $var: uint64 c3 <- 0; $var: uint64 c4 <- 0; $var: uint64 r <- 0;
+    tk_init();
+    $while (len <= 5) {
+        total <- 1; k <- 0; c0 <- 0; c1 <- 0; c2 <- 0; c3 <- 0; c4 <- 0;
+        $while (k < len) { total <- total * 4; k += 1; }
+        idx <- 0;
+        $while (idx < total) {
+            v <- idx; j <- 0;
+            $while (j < len) {
+                $if (v % 4 == 0) { nm[j] <- 'a'; } $else $if (v % 4 == 1) { nm[j] <- 'B'; } $else $if (v % 4 == 2) { nm[j] <- '_'; } $else { nm[j] <- '1'; }
+                v <- v // 4; j += 1;
+            }
+            r <- 0; $if (lint_is_snake(nm[0:len])) { r <- 1; c0 += 1; } ck <- (ck * 31 + r + 1) % 1000003;
+            r <- 0; $if (lint_is_screaming(nm[0:len])) { r <- 1; c1 += 1; } ck <- (ck * 31 + r + 1) % 1000003;
+            r <- 0; $if (lint_has_acronym_run(nm[0:len])) { r <- 1; c2 += 1; } ck <- (ck * 31 + r + 1) % 1000003;
+            r <- 0; $if (lint_reserved_form(nm[0:len])) { r <- 1; c3 += 1; } ck <- (ck * 31 + r + 1) % 1000003;
+            r <- 0; $if (lint_trailing_misuse(nm[0:len])) { r <- 1; c4 += 1; } ck <- (ck * 31 + r + 1) % 1000003;
+            idx += 1;
+        }
+        tk_str("len "); tk_u64(len); tk_str(" "); tk_u64(c0); tk_str(" "); tk_u64(c1); tk_str(" "); tk_u64(c2); tk_str(" "); tk_u64(c3); tk_str(" "); tk_u64(c4); tk_nl();
+        len += 1;
+    }
+    tk_str("sum "); tk_u64(ck); tk_nl();
+    $ret tk_finish();
+}

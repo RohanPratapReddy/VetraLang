@@ -2,7 +2,7 @@ $lang: 8;
 # functools.vtra : reduce, partial, compose, lru cache and the itertools index generators of std-functional-dataclasses-library section 4 and 5 over closures and generics.
 $import: ./errors;
 $fn:"ft_reduce"[T](&[T] s, fn(T, T) -> T f, &T out) -> int64 {
-    $if (s.len == 0) { $ret 1; }
+    $if (s.len == 0) { $ret 14022; }
     $var: T acc <- s[0]; $var: uint64 i <- 1;
     $while (i < s.len) { acc <- f(acc, s[i]); i += 1; }
     *out <- acc;
@@ -31,6 +31,7 @@ $fn:"ft_lru_call"(&LruCache c, int64 k, fn(int64) -> int64 f) -> int64 {
 # itertools.combinations: next index combination of k out of n in lexicographic order; returns 0 when idx was the last
 $fn:"ft_next_combination"(&[uint64] idx, uint64 n) -> int64 {
     $var: uint64 k <- idx.len; $var: uint64 i <- k;
+    $if (k > n) { $ret 0; }
     $while (i > 0) {
         i -= 1;
         $if (idx[i] < n - k + i) {

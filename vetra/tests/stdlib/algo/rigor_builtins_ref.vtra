@@ -1,0 +1,94 @@
+$lang: 9;
+# rigor_builtins_ref : differential run of bin/oct/hex, chr/ord, divmod, modular pow and round_even against oracle_builtins.awk, then error and boundary checks.
+$import: $tk::testkit;
+$import: $sc::builtins_ref;
+$buf[uint8:128] ob;
+$fn:"nx"(&uint64 seed) -> uint64 {
+    *seed <- (*seed * 16807) % 2147483647;
+    $ret *seed;
+}
+$fn:"txt"(&[uint8] b, int64 n) {
+    tk_bytes(b[0:n as uint64]);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: uint64 seed <- 31337; $var: uint64 t <- 0; $var: uint64 sh <- 0; $var: int64 x <- 0; $var: int64 n <- 0; $var: uint64 p <- 1; $var: uint64 i <- 0;
+    $while (t < 120) {
+        sh <- nx(&seed) % 40; x <- ((nx(&seed) % 2000001) as int64 - 1000000);
+        p <- 1; i <- 0; $while (i < sh % 20) { p <- p * 2; i += 1; }
+        x <- x * (p as int64);
+        $if (t % 7 == 0) { x <- 0; }
+        tk_str("radix "); tk_i64(x); tk_str(" ");
+        n <- builtins_bin(x, ob[0:128]); txt(ob[0:128], n); tk_str(" ");
+        n <- builtins_oct(x, ob[0:128]); txt(ob[0:128], n); tk_str(" ");
+        n <- builtins_hex(x, ob[0:128]); txt(ob[0:128], n); tk_nl();
+        t += 1;
+    }
+    $var: uint64 cp <- 0; $var: uint64 back <- 0; $var: int64 st <- 0;
+    $while (t < 130) {
+        i <- t - 120;
+        $if (i == 0) { cp <- 0; } $if (i == 1) { cp <- 127; } $if (i == 2) { cp <- 128; } $if (i == 3) { cp <- 2047; } $if (i == 4) { cp <- 2048; }
+        $if (i == 5) { cp <- 55295; } $if (i == 6) { cp <- 57344; } $if (i == 7) { cp <- 65535; } $if (i == 8) { cp <- 65536; } $if (i == 9) { cp <- 1114111; }
+        n <- builtins_chr(cp, ob[0:128]);
+        tk_str("chr "); tk_u64(cp); tk_str(" "); tk_hexbytes(ob[0:n as uint64]); tk_nl();
+        st <- builtins_ord(ob[0:n as uint64], &back);
+        $if (st != 0 || back != cp) { tk_str("ORD_ROUNDTRIP_FAIL"); tk_nl(); }
+        t += 1;
+    }
+    t <- 0;
+    $while (t < 60) {
+        cp <- nx(&seed) % 1114112; $if (cp >= 55296 && cp <= 57343) { cp -= 2048; }
+        n <- builtins_chr(cp, ob[0:128]);
+        tk_str("chr "); tk_u64(cp); tk_str(" "); tk_hexbytes(ob[0:n as uint64]); tk_nl();
+        st <- builtins_ord(ob[0:n as uint64], &back);
+        $if (st != 0 || back != cp) { tk_str("ORD_ROUNDTRIP_FAIL"); tk_nl(); }
+        t += 1;
+    }
+    $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 q <- 0; $var: int64 r <- 0;
+    t <- 0;
+    $while (t < 150) {
+        a <- (nx(&seed) % 2000001) as int64 - 1000000; b <- (nx(&seed) % 2001) as int64 - 1000;
+        st <- builtins_divmod(a, b, &q, &r);
+        $if (st != 0) { tk_str("divmod "); tk_i64(a); tk_str(" "); tk_i64(b); tk_str(" E"); }
+        $else { tk_str("divmod "); tk_i64(a); tk_str(" "); tk_i64(b); tk_str(" "); tk_i64(q); tk_str(" "); tk_i64(r); }
+        tk_nl();
+        t += 1;
+    }
+    $var: int64 e <- 0; $var: int64 m <- 0; $var: int64 o <- 0;
+    t <- 0;
+    $while (t < 80) {
+        b <- (nx(&seed) % 2001) as int64 - 1000; e <- (nx(&seed) % 60) as int64; m <- (nx(&seed) % 999999) as int64 + 2;
+        builtins_pow(b, e, m, &o);
+        tk_str("powmod "); tk_i64(b); tk_str(" "); tk_i64(e); tk_str(" "); tk_i64(m); tk_str(" "); tk_i64(o); tk_nl();
+        t += 1;
+    }
+    t <- 0;
+    $while (t < 120) {
+        a <- (nx(&seed) % 20001) as int64 - 10000; b <- (nx(&seed) % 9) as int64 + 1;
+        tk_str("round "); tk_i64(a); tk_str(" "); tk_i64(b); tk_str(" "); tk_i64(builtins_round_even(a, b)); tk_nl();
+        t += 1;
+    }
+    tk_str("marker"); tk_nl();
+    $var: int64 minv <- 0 - 9223372036854775807 - 1;
+    tk_check("abs_min_overflow", builtins_abs(minv, &o) == 4);
+    tk_check("abs_negative", builtins_abs(0 - 7, &o) == 0 && o == 7);
+    tk_check("divmod_zero", builtins_divmod(5, 0, &q, &r) == 3);
+    tk_check("divmod_min_by_minus_one", builtins_divmod(minv, 0 - 1, &q, &r) == 4);
+    tk_check("divmod_floor_negative", builtins_divmod(0 - 7, 2, &q, &r) == 0 && q == 0 - 4 && r == 1);
+    tk_check("divmod_floor_negative_divisor", builtins_divmod(7, 0 - 2, &q, &r) == 0 && q == 0 - 4 && r == 0 - 1);
+    tk_check("pow_negative_exponent", builtins_pow(2, 0 - 1, 0, &o) != 0);
+    tk_check("pow_plain", builtins_pow(3, 13, 0, &o) == 0 && o == 1594323);
+    tk_check("pow_zero_exponent", builtins_pow(0, 0, 0, &o) == 0 && o == 1);
+    tk_check("hex_too_small", builtins_hex(255, ob[0:3]) == 0 - 1 && builtins_hex(255, ob[0:4]) == 4);
+    tk_check("hex_min", builtins_hex(minv, ob[0:128]) == 19);
+    tk_check("chr_surrogate", builtins_chr(55296, ob[0:8]) == 0 - 1 && builtins_chr(57343, ob[0:8]) == 0 - 1);
+    tk_check("chr_above_max", builtins_chr(1114112, ob[0:8]) == 0 - 1);
+    tk_check("ord_empty", builtins_ord(ob[0:0], &back) == 2);
+    tk_check("ord_two_chars", builtins_ord("ab", &back) == 2);
+    tk_check("zip_strict", builtins_zip_strict_check(3, 3) == 0 && builtins_zip_strict_check(3, 4) == 7 && builtins_zip_strict_check(0, 0) == 0);
+    tk_check("dynamic_code", builtins_dynamic_code() == 6);
+    tk_check("checklist", builtins_checklist_count() == 71 && builtins_debug());
+    tk_check("unsupported_names", builtins_unsupported("getattr") && builtins_unsupported("globals") && builtins_unsupported("print") == false && builtins_unsupported("") == false);
+    $ret tk_finish();
+}

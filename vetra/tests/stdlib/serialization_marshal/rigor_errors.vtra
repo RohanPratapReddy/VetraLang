@@ -1,0 +1,162 @@
+$lang: 1;
+# rigor_errors : JSON accept/reject table (host json module as oracle), prefix sweeps of every form, marshal bit flip and truncation sweeps (CRC-32
+# catches every single bit flip), depth and table limits, unsupported CBOR and MessagePack items, float bit patterns (half, single, double via struct),
+# trailing bytes and non minimal varints. Expected values computed once on the host; a lone surrogate escape is rejected (host json accepts it) and CBOR tags are read through.
+$import: $tk::testkit;
+$import: $sc::serialization_marshal;
+$buf[SerNode:64] na;
+$buf[uint8:1024] aa;
+$buf[uint8:2048] om;
+$buf[uint8:64] jd;
+$buf[uint8:2048] oc;
+$buf[uint8:2048] oa;
+$fn:"jp"(uint64 i, str s) {
+    $var: SerDoc d; $var: SerError e; $var: int64 n <- 0;
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0);
+    n <- ser_json_parse(&d, s, &e);
+    tk_u64(i); tk_str(" "); tk_i64(n); tk_nl();
+    $ret;
+}
+$fn:"kind"(str label, int64 n, uint64 k) { tk_str(label); tk_str(" "); tk_i64(n); tk_str(" "); $if (n < 0) { tk_u64(k); } $else { tk_str("-"); } tk_nl(); $ret; }
+$fn:"fl"(str label, &[uint8] src, uint64 cbor) {
+    $var: SerDoc d; $var: SerError e; $var: int64 n <- 0;
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0);
+    $if (cbor == 1) { n <- ser_cbor_parse(&d, src, &e); } $else { n <- ser_mp_parse(&d, src, &e); }
+    $if (n == 0) { n <- ser_marshal_encode(&d, oa[0:2048], &e); tk_str(label); tk_str(" "); tk_hexbytes(oa[0:n as uint64]); } $else { tk_str(label); tk_str(" err"); }
+    tk_nl(); $ret;
+}
+$fn:"main"() -> int64 {
+    $var: SerDoc d; $var: SerError e; $var: int64 n <- 0; $var: uint64 i <- 0; $var: uint64 cm <- 0; $var: uint64 ci <- 0; $var: uint64 co <- 0; $var: uint64 pf <- 0; $var: uint64 L <- 0;
+    tk_init();
+    jp(0, "[1,]");
+    jp(1, "{a:1}");
+    jp(2, "01");
+    jp(3, "[1 2]");
+    jp(4, "\"\\x\"");
+    jp(5, "tru");
+    jp(6, "[");
+    jp(7, "{\"a\"}");
+    jp(8, "nul");
+    jp(9, "-");
+    jp(10, "1.");
+    jp(11, ".5");
+    jp(12, "\"a\nb\"");
+    jp(13, "[1]x");
+    jp(14, " [1] ");
+    jp(15, "  ");
+    jp(16, "");
+    jp(17, "1e5");
+    jp(18, "1E+2");
+    jp(19, "-0");
+    jp(20, "-01");
+    jp(21, "+1");
+    jp(22, "[,1]");
+    jp(23, "{\"a\":1,}");
+    jp(24, "{\"a\" 1}");
+    jp(25, "\"\\u00e9\"");
+    jp(26, "\"\\ud83d\\ude00\"");
+    jp(27, "\"\\ud83d\"");
+    jp(28, "[[]]");
+    jp(29, "{\"a\":{\"b\":[]}}");
+    jp(30, "tRue");
+    jp(31, "1.5e");
+    jp(32, "0x10");
+    jp(33, "\"abc");
+    jp(34, "'a'");
+    jp(35, "[1,2,3");
+    jp(36, "{\"a\":1 \"b\":2}");
+    jp(37, "{\"a\":1,\"a\":2}");
+    jp(38, "9223372036854775808");
+    jp(39, "-9223372036854775809");
+    jp(40, "18446744073709551616");
+    jp(41, "123456789012345678901234567890");
+    jp(42, "1e400");
+    jp(43, "[true,false,null]");
+    jp(44, "\"\\/\"");
+    jp(45, "\"\\b\\f\\r\"");
+    jp(46, "\"\\q\"");
+    jp(47, "--1");
+    jp(48, "1 2");
+    jp(49, "[1]]");
+    jp(50, "{}}");
+    jp(51, "nan");
+    jp(52, "Infinity");
+    jp(53, "[1e2,2E-2,0.5]");
+    fl("f9 3c00", "\xf9\x3c\x00", 1);
+    fl("f9 c000", "\xf9\xc0\x00", 1);
+    fl("f9 7bff", "\xf9\x7b\xff", 1);
+    fl("fa 3fc00000", "\xfa\x3f\xc0\x00\x00", 1);
+    fl("fb 3ff8", "\xfb\x3f\xf8\x00\x00\x00\x00\x00\x00", 1);
+    fl("fb max", "\xfb\x7f\xef\xff\xff\xff\xff\xff\xff", 1);
+    fl("fb negzero", "\xfb\x80\x00\x00\x00\x00\x00\x00\x00", 1);
+    fl("fb inf", "\xfb\x7f\xf0\x00\x00\x00\x00\x00\x00", 1);
+    fl("ca 3fc00000", "\xca\x3f\xc0\x00\x00", 0);
+    fl("cb 3ff8", "\xcb\x3f\xf8\x00\x00\x00\x00\x00\x00", 0);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_cbor_parse(&d, "\x9f\xff", &e); kind("cbor indef", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_cbor_parse(&d, "\xc0\x01", &e); kind("cbor tag", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_cbor_parse(&d, "\x3b\xff\xff\xff\xff\xff\xff\xff\xff", &e); kind("cbor neg big", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_cbor_parse(&d, "\x01\x00", &e); kind("cbor trailing", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_cbor_parse(&d, "\xf0", &e); kind("cbor simple", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_mp_parse(&d, "\xd4\x01\x00", &e); kind("mp ext", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_mp_parse(&d, "\xc0\xc0", &e); kind("mp trailing", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_mp_parse(&d, "\xc1", &e); kind("mp never used", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_mp_parse(&d, "\x93\x01", &e); kind("mp short array", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_cbor_parse(&d, "\x63\x41", &e); kind("cbor short text", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_marshal_decode(&d, "\x56\x4d\x41\x52", &e); kind("m short", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_marshal_decode(&d, "\x56\x4d\x41\x52\x02\x00\x00\x00\x00\x00", &e); kind("m version", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_marshal_decode(&d, "\x56\x4d\x41\x53\x01\x00\x00\x00\x00\x00", &e); kind("m magic", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_marshal_decode(&d, "\x56\x4d\x41\x52\x01\x03\x80\x00\x00\xff\x84\xc6", &e); kind("m noncanon", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_marshal_decode(&d, "\x56\x4d\x41\x52\x01\x00\x00\xff\x12\xd9\x41", &e); kind("m trailing", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_marshal_decode(&d, "\x56\x4d\x41\x52\x01\x09\x05\x39\x5d\x71\xe0", &e); kind("m count", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_marshal_decode(&d, "\x56\x4d\x41\x52\x01\x0b\x05\x36\xd0\x45", &e); kind("m badtag", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_marshal_decode(&d, "\x56\x4d\x41\x52\x01\x00\x00\x00\x00\x00", &e); kind("m badcrc", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0); n <- ser_marshal_decode(&d, "\x56\x4d\x41\x52\x01\x00\x8d\xef\x02\xd2", &e); kind("m ok", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 2); n <- ser_marshal_decode(&d, "\x56\x4d\x41\x52\x01\x09\x01\x00\xdc\xd3\x8b\xe9", &e); kind("m depth 1", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 2); n <- ser_marshal_decode(&d, "\x56\x4d\x41\x52\x01\x09\x01\x09\x01\x00\xc7\xf8\x44\x65", &e); kind("m depth 2", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 3); n <- ser_json_parse(&d, "[]", &e); kind("depth 3 1", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 3); n <- ser_json_parse(&d, "[[]]", &e); kind("depth 3 2", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 3); n <- ser_json_parse(&d, "[[[]]]", &e); kind("depth 3 3", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 3); n <- ser_json_parse(&d, "[[[[]]]]", &e); kind("depth 3 4", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 1); n <- ser_json_parse(&d, "[]", &e); kind("depth 1 1", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 1); n <- ser_json_parse(&d, "[[]]", &e); kind("depth 1 2", n, e.kind);
+    ser_doc_init(&d, na[0:4], aa[0:1024], 0); n <- ser_json_parse(&d, "[1,2]", &e); kind("nodes 4 [1,2]", n, e.kind);
+    ser_doc_init(&d, na[0:4], aa[0:1024], 0); n <- ser_json_parse(&d, "[1,2,3]", &e); kind("nodes 4 [1,2,3]", n, e.kind);
+    ser_doc_init(&d, na[0:2], aa[0:1024], 0); n <- ser_json_parse(&d, "[1]", &e); kind("nodes 2 [1]", n, e.kind);
+    ser_doc_init(&d, na[0:2], aa[0:1024], 0); n <- ser_json_parse(&d, "[1,2]", &e); kind("nodes 2 [1,2]", n, e.kind);
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0);
+    n <- ser_json_parse(&d, "{\"a\":[1,\"xy\",true],\"b\":null}", &e);
+    $var: &[uint8] jsrc <- "{\"a\":[1,\"xy\",true],\"b\":null}";
+    L <- 0; $while (L < 28) { jd[L] <- jsrc[L]; L += 1; }
+    pf <- 0; L <- 0;
+    $while (L < 28) { ser_doc_init(&d, na[0:64], aa[0:1024], 0); $if (ser_json_parse(&d, jd[0:L], &e) < 0) { pf += 1; } L += 1; }
+    tk_str("json prefixes failing "); tk_u64(pf); tk_nl();
+    ser_doc_init(&d, na[0:64], aa[0:1024], 0);
+    n <- ser_json_parse(&d, "{\"a\":[1,\"xy\",true],\"b\":null}", &e);
+    cm <- ser_mp_write(&d, om[0:2048], &e) as uint64; ci <- ser_cbor_write(&d, oc[0:2048], &e) as uint64; co <- ser_marshal_encode(&d, oa[0:2048], &e) as uint64;
+    pf <- 0; L <- 0;
+    $while (L < cm) { ser_doc_init(&d, na[0:64], aa[0:1024], 0); $if (ser_mp_parse(&d, om[0:L], &e) < 0) { pf += 1; } L += 1; }
+    tk_str("mp prefixes failing "); tk_u64(pf); tk_str(" of "); tk_u64(cm); tk_nl();
+    pf <- 0; L <- 0;
+    $while (L < ci) { ser_doc_init(&d, na[0:64], aa[0:1024], 0); $if (ser_cbor_parse(&d, oc[0:L], &e) < 0) { pf += 1; } L += 1; }
+    tk_str("cbor prefixes failing "); tk_u64(pf); tk_str(" of "); tk_u64(ci); tk_nl();
+    i <- 0; ci <- 0; cm <- 0; pf <- 0;
+    $while (i < co * 8) {
+        L <- 0;
+        $while (L < co) { oc[L] <- oa[L]; L += 1; }
+        oc[i // 8] <- (oc[i // 8] as uint64 ^ (1 <&s (i % 8))) as uint8;
+        ser_doc_init(&d, na[0:64], aa[0:1024], 0);
+        n <- ser_marshal_decode(&d, oc[0:co], &e);
+        $if (n < 0 && e.kind == 8821) { cm += 1; } $else $if (n < 0 && e.kind == 8822) { ci += 1; } $else { pf += 1; }
+        i += 1;
+    }
+    tk_str("flips magic "); tk_u64(cm); tk_str(" integrity "); tk_u64(ci); tk_str(" other "); tk_u64(pf); tk_nl();
+    i <- 0; ci <- 0; cm <- 0; pf <- 0;
+    $while (i < co) {
+        ser_doc_init(&d, na[0:64], aa[0:1024], 0);
+        n <- ser_marshal_decode(&d, oa[0:i], &e);
+        $if (n < 0 && e.kind == 8821) { cm += 1; } $else $if (n < 0 && e.kind == 8822) { ci += 1; } $else { pf += 1; }
+        i += 1;
+    }
+    tk_str("truncs magic "); tk_u64(cm); tk_str(" integrity "); tk_u64(ci); tk_str(" other "); tk_u64(pf); tk_nl();
+    $ret tk_finish();
+}

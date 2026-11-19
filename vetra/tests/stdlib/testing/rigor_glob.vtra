@@ -1,0 +1,62 @@
+$lang: 8;
+# rigor_glob : differential run of the selection glob matcher (star stops at a colon, double star does not, question mark is one byte except a colon) over
+# every pattern of length zero to four on the alphabet {a, colon, star, question} against every text of length zero to five on {a, colon}, against a host
+# regular expression model; and of the snapshot normaliser (trailing spaces per line, trailing blank lines) over every string of length zero to seven on
+# {space, a, newline}, with a rolling checksum of the normalised bytes. Expected values computed once on the host.
+$import: $sup::chk;
+$import: $stdlib::testing;
+$buf[uint8:16] pb;
+$buf[uint8:16] tb;
+$buf[uint8:16] nb;
+$buf[uint8:16] ob;
+$fn:"fill"(&[uint8] b, str alpha, uint64 idx, uint64 len) {
+    $var: uint64 j <- 0; $var: uint64 v <- idx; $var: uint64 m <- alpha.len;
+    $while (j < len) { b[j] <- alpha[v % m]; v <- v // m; j += 1; }
+    $ret;
+}
+$fn:"pow"(uint64 b, uint64 e) -> uint64 { $var: uint64 r <- 1; $var: uint64 k <- 0; $while (k < e) { r <- r * b; k += 1; } $ret r; }
+$fn:"want_hits"(uint64 l) -> uint64 {
+    $if (l == 0) { $ret 1; } $if (l == 1) { $ret 9; } $if (l == 2) { $ret 102; } $if (l == 3) { $ret 409; }
+    $ret 1471;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 pl <- 0; $var: uint64 pi <- 0; $var: uint64 tl <- 0; $var: uint64 ti <- 0; $var: uint64 hits <- 0; $var: uint64 ck <- 0; $var: uint64 r <- 0;
+    $var: uint64 total <- 0; $var: uint64 n <- 0; $var: uint64 j <- 0;
+    chk_begin(); chk_group("glob");
+    $while (pl <= 4) {
+        hits <- 0; pi <- 0;
+        $while (pi < pow(4, pl)) {
+            fill(pb[0:16], "a:*?", pi, pl);
+            tl <- 0;
+            $while (tl <= 5) {
+                ti <- 0;
+                $while (ti < pow(2, tl)) {
+                    fill(tb[0:16], "a:", ti, tl);
+                    r <- 0; $if (testing_glob(pb[0:pl], tb[0:tl])) { r <- 1; hits += 1; }
+                    ck <- (ck * 31 + r + 1) % 1000003;
+                    ti += 1;
+                }
+                tl += 1;
+            }
+            pi += 1;
+        }
+        chk_u("glob hits", hits, want_hits(pl));
+        pl += 1;
+    }
+    chk_u("glob checksum", ck, 763674); chk_group("norm");
+    ck <- 0; pl <- 0;
+    $while (pl <= 7) {
+        pi <- 0;
+        $while (pi < pow(3, pl)) {
+            fill(nb[0:16], " a\n", pi, pl);
+            n <- testing_snapshot_normalize(nb[0:pl], ob[0:16]);
+            total += n; ck <- (ck * 131 + n + 1) % 1000003;
+            j <- 0;
+            $while (j < n) { ck <- (ck * 131 + ob[j] as uint64) % 1000003; j += 1; }
+            pi += 1;
+        }
+        pl += 1;
+    }
+    chk_u("norm total", total, 13927); chk_u("norm checksum", ck, 192295);
+    $ret chk_end();
+}

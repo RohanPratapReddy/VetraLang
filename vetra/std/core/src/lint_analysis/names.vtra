@@ -82,5 +82,11 @@ $fn:"lint_reserved_form"(&[uint8] n) -> bool {
 }
 
 $fn:"lint_trailing_misuse"(&[uint8] n) -> bool {
-    $ret n.len >= 3 && n[0] == '_' && n[n.len - 1] == '_';
+    $var: uint64 i <- 0;
+    $if (n.len < 3 || n[0] != '_' || n[n.len - 1] != '_') { $ret false; }
+    $while (i < n.len) {
+        $if (lint_name_upper(n[i] as uint64) || lint_name_lower(n[i] as uint64)) { $ret true; }
+        i += 1;
+    }
+    $ret false;
 }

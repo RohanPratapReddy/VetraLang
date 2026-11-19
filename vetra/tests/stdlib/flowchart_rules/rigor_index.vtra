@@ -1,0 +1,25 @@
+$lang: 1;
+# rigor_index : the rule index flowchart-rules.md against its source document (ids, order and severity tags extracted with a host script, computed once): row count, every
+# row found back by its id, an unknown and a near miss id, out of range rows, field access past the end, and a stride sample of rows.
+$import: $tk::testkit;
+$import: $sc::flowchart_rules;
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: uint64 bad <- 0; $var: uint64 wl <- 0; $var: uint64 w2 <- 0; $var: str r <- "";
+    tk_init();
+    tk_u64(flowchart_rules_count()); tk_nl();
+    $while (i < flowchart_rules_count()) {
+        r <- flowchart_rules_text(i);
+        $if (flowchart_rules_find(flowchart_rules_field(r, 0)) != i as int64) { bad += 1; }
+        $if (flowchart_rules_field(r, 1).len == 5) { wl += 1; }
+        $if (flowchart_rules_field(r, 2).len == 3) { w2 += 1; }
+        $if (i % 7 == 0) { tk_u64(i); tk_str(" "); tk_str(flowchart_rules_field(r, 0)); tk_str(" "); tk_str(flowchart_rules_field(r, 1)); tk_nl(); }
+        i += 1;
+    }
+    tk_str("bad "); tk_u64(bad); tk_nl();
+    tk_str("w "); tk_u64(wl); tk_str(" "); tk_u64(w2); tk_nl();
+    tk_i64(flowchart_rules_find("")); tk_str(" "); tk_i64(flowchart_rules_find("FLW-")); tk_str(" "); tk_i64(flowchart_rules_find("FLW-ZZZ-99")); tk_nl();
+    tk_u64(flowchart_rules_text(354).len); tk_u64(flowchart_rules_text(359).len); tk_u64(flowchart_rules_text(18446744073709551615).len); tk_nl();
+    tk_u64(flowchart_rules_field("a b", 5).len); tk_u64(flowchart_rules_field("", 0).len); tk_u64(flowchart_rules_field("a  b", 1).len); tk_nl();
+    tk_str(flowchart_rules_field(flowchart_rules_text(353), 0)); tk_nl();
+    $ret tk_finish();
+}

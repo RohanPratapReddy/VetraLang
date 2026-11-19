@@ -1,0 +1,83 @@
+$lang: 9;
+# rigor_concurrency_concepts : scalar trait table against oracle_traits.awk (lines before the marker), then semaphore, latch and barrier models with a fixed seed round simulation.
+$import: $tk::testkit;
+$import: $sc::concepts_traits;
+$import: $sc::concurrency;
+$fn:"nx"(&uint64 seed) -> uint64 {
+    *seed <- (*seed * 16807) % 2147483647;
+    $ret *seed;
+}
+$fn:"opt"(uint64 v) {
+    $if (v == 0xFFFFFFFFFFFFFFFF) { tk_str("n"); } $else { tk_u64(v); }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: uint64 t <- 0; $var: uint64 f <- 0;
+    $while (t <= 10) {
+        tk_str("type "); tk_u64(t); tk_str(" size "); tk_u64(traits_size_of(t));
+        tk_str(" signed "); $if (traits_is_signed(t)) { tk_str("1"); } $else { tk_str("0"); }
+        tk_str(" unsigned "); $if (traits_is_unsigned(t)) { tk_str("1"); } $else { tk_str("0"); }
+        tk_str(" integral "); $if (traits_is_integral(t)) { tk_str("1"); } $else { tk_str("0"); }
+        tk_str(" float "); $if (traits_is_floating_point(t)) { tk_str("1"); } $else { tk_str("0"); }
+        tk_str(" make_signed "); opt(traits_make_signed(t)); tk_str(" make_unsigned "); opt(traits_make_unsigned(t)); tk_nl();
+        t += 1;
+    }
+    f <- 0;
+    $while (f <= 10) {
+        tk_str("lossless "); tk_u64(f); tk_str(" ");
+        t <- 0;
+        $while (t <= 10) { $if (traits_is_lossless_convertible(f, t)) { tk_str("1"); } $else { tk_str("0"); } t += 1; }
+        tk_nl();
+        f += 1;
+    }
+    tk_str("marker"); tk_nl();
+    $var: uint64 cnt <- 0; $var: uint64 mx <- 0; $var: uint64 tok <- 0; $var: Barrier b; $var: uint64 tok2 <- 0;
+    tk_check("traits_unknown_code", traits_size_of(11) == 0 && traits_is_arithmetic(11) == false && traits_is_integral(11) == false && traits_name(11).len == 0);
+    tk_check("traits_is_same", traits_is_same(3, 3) && traits_is_same(3, 4) == false && traits_is_same(11, 11) == false);
+    tk_check("traits_names", traits_name(0) == "bool" && traits_name(10) == "f64" && traits_name(5) == "u8");
+    tk_check("traits_align_equals_size", traits_align_of(4) == 8 && traits_align_of(9) == 4);
+    tk_check("lossless_out_of_range", traits_is_lossless_convertible(11, 3) == false && traits_is_lossless_convertible(3, 11) == false);
+    tk_check("sem_init_bad", conc_sem_init(&cnt, &mx, 0 - 1, 5) == 14405 && conc_sem_init(&cnt, &mx, 6, 5) == 14405);
+    tk_check("sem_init_edges", conc_sem_init(&cnt, &mx, 5, 5) == 0 && cnt == 5 && mx == 5 && conc_sem_init(&cnt, &mx, 0, 0) == 0);
+    conc_sem_init(&cnt, &mx, 2, 3);
+    tk_check("sem_acquire_to_zero", conc_sem_try_acquire(&cnt) && conc_sem_try_acquire(&cnt) && conc_sem_try_acquire(&cnt) == false && cnt == 0);
+    tk_check("sem_release_overflow", conc_sem_release(&cnt, mx, 4) == 14405 && cnt == 0 && conc_sem_release(&cnt, mx, 3) == 0 && cnt == 3 && conc_sem_release(&cnt, mx, 1) == 14405);
+    tk_check("sem_release_zero", conc_sem_release(&cnt, mx, 0) == 0 && cnt == 3);
+    tk_check("sem_release_huge_no_wrap", conc_sem_release(&cnt, mx, 0xFFFFFFFFFFFFFFFF) == 14405);
+    tk_check("latch_negative_init", conc_latch_init(&cnt, 0 - 1) == 14406);
+    conc_latch_init(&cnt, 3);
+    tk_check("latch_try_wait", conc_latch_try_wait(&cnt) == false && conc_latch_count_down(&cnt, 2) == 0 && conc_latch_try_wait(&cnt) == false && conc_latch_count_down(&cnt, 1) == 0 && conc_latch_try_wait(&cnt));
+    tk_check("latch_underflow", conc_latch_count_down(&cnt, 1) == 14406 && cnt == 0 && conc_latch_count_down(&cnt, 0 - 1) == 14406 && conc_latch_count_down(&cnt, 0) == 0);
+    tk_check("barrier_zero", conc_barrier_init(&b, 0) == 14413);
+    conc_barrier_init(&b, 3);
+    conc_barrier_arrive(&b, &tok); conc_barrier_arrive(&b, &tok2);
+    tk_check("barrier_round_open", tok == 0 && tok2 == 0 && conc_barrier_done(&b, 0) == false);
+    conc_barrier_arrive(&b, &tok);
+    tk_check("barrier_round_done", tok == 0 && conc_barrier_done(&b, 0) && conc_barrier_done(&b, 1) == false && b.round == 1 && b.arrived == 0);
+    # drop: the dropping participant counts for the current round, later rounds expect one fewer
+    conc_barrier_init(&b, 3);
+    tk_check("barrier_drop_first", conc_barrier_drop(&b) == 0 && b.round == 0 && conc_barrier_done(&b, 0) == false);
+    conc_barrier_arrive(&b, &tok);
+    tk_check("barrier_drop_round_still_open", conc_barrier_done(&b, 0) == false);
+    conc_barrier_arrive(&b, &tok2);
+    tk_check("barrier_drop_round_closes", conc_barrier_done(&b, 0) && b.expected == 2);
+    conc_barrier_arrive(&b, &tok); conc_barrier_arrive(&b, &tok2);
+    tk_check("barrier_next_round_two", conc_barrier_done(&b, 1) && b.round == 2);
+    conc_barrier_init(&b, 1);
+    tk_check("barrier_single_drop_then_overflow", conc_barrier_drop(&b) == 0 && b.expected == 0 && conc_barrier_arrive(&b, &tok) == 14407 && conc_barrier_drop(&b) == 14407);
+    tk_check("stubs", conc_thread_spawn() == 0 - 38 && conc_executor_run() == 0 - 38);
+    $var: uint64 seed <- 77; $var: uint64 r <- 0; $var: uint64 k <- 0; $var: uint64 np <- 0; $var: uint64 bad <- 0; $var: uint64 rounds <- 0; $var: uint64 arrivals <- 0; $var: uint64 exp_total <- 0;
+    r <- 0;
+    $while (r < 100) {
+        np <- nx(&seed) % 6 + 1; conc_barrier_init(&b, np); k <- 0; rounds <- 0;
+        $while (k < np) {
+            $if (conc_barrier_arrive(&b, &tok) != 0 || tok != 0) { bad += 1; }
+            k += 1;
+        }
+        $if (b.round != 1 || b.arrived != 0 || conc_barrier_done(&b, 0) == false) { bad += 1; }
+        r += 1;
+    }
+    tk_check("barrier_fuzz_full_round", bad == 0);
+    $ret tk_finish();
+}

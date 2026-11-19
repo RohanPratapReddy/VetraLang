@@ -1,0 +1,110 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sd::dsa;
+$import: $sd::dsa_containers;
+$fn:"lt"(int64 a, int64 b) -> bool { $ret a < b; }
+$fn:"sum"(int64 a, int64 b) -> int64 { $ret a + b; }
+$fn:"mn"(int64 a, int64 b) -> int64 { $if (a < b) { $ret a; } $ret b; }
+$fn:"rnd"(&uint64 st, uint64 bound) -> uint64 { *st <- (*st * 1103515245 + 12345) % 2147483648; $ret (*st // 65536) % bound; }
+$fn:"fold"(uint64 h, int64 v) -> uint64 { $ret (h * 131 + ((v + 20000) as uint64)) % 1000000007; }
+$fn:"main"() -> int64 {
+    $var: uint64 st <- 11; $var: uint64 i <- 0; $var: uint64 op <- 0; $var: uint64 k <- 0; $var: uint64 h <- 0; $var: int64 o <- 0; $var: int64 s <- 0; $var: uint64 j <- 0; $var: uint64 bad <- 0;
+    $var: RhMap rm; $var: Arr[int64:16] hp; $var: uint64 hl <- 0; $var: DList dl; $var: Arr[uint64:40] hdl; $var: uint64 n <- 0; $var: uint64 nh <- 0; $var: uint64 hh <- 0; $var: uint64 stale <- 0; $var: uint64 oldh <- 0;
+    $var: Fenwick fw; $var: Arr[int64:64] ref; $var: Arr[int64:128] tr; $var: Arr[int64:128] tr2; $var: Arr[int64:40] lv; $var: Dsu d; $var: Arr[uint64:40] lab; $var: Bloom bl; $var: CountMin cm; $var: Arr[uint64:64] cnt; $var: Hll hy;
+    tk_init();
+    rh_init(&rm); h <- 0; i <- 0;
+    $while (i < 900) {
+        op <- rnd(&st, 3); k <- rnd(&st, 90);
+        $if (op == 0) { s <- rh_insert(&rm, k, (rnd(&st, 1000) as int64)); h <- fold(h, s); }
+        $if (op == 1) { s <- rh_get(&rm, k, &o); h <- fold(h, s); $if (s == 0) { h <- fold(h, o); } }
+        $if (op == 2) { s <- rh_remove(&rm, k, &o); h <- fold(h, s); $if (s == 0) { h <- fold(h, o); } }
+        i += 1;
+    }
+    tk_i64(h as int64); tk_i64(rm.len as int64); tk_nl();
+    h <- 0; i <- 0; hl <- 0;
+    $while (i < 700) {
+        op <- rnd(&st, 5);
+        $if (op < 3) { s <- bh_push[int64](hp[0:16], &hl, (rnd(&st, 200) as int64) - 100, |int64 a, int64 b| -> bool lt(a, b)); h <- fold(h, s); }
+        $else { s <- bh_pop[int64](hp[0:16], &hl, &o, |int64 a, int64 b| -> bool lt(a, b)); h <- fold(h, s); $if (s == 0) { h <- fold(h, o); } }
+        $if (!bh_is_heap[int64](hp[0:16], hl, |int64 a, int64 b| -> bool lt(a, b))) { bad += 1; }
+        i += 1;
+    }
+    tk_i64(h as int64); tk_i64(hl as int64); tk_i64(bad as int64); tk_nl();
+    dl_init(&dl); n <- 0; h <- 0; i <- 0; stale <- 0;
+    $while (i < 700) {
+        op <- rnd(&st, 6); k <- rnd(&st, 1000);
+        $if (op == 0) { s <- dl_push_back(&dl, k as int64, &hh); h <- fold(h, s); $if (s == 0) { hdl[n] <- hh; n += 1; } }
+        $if (op == 1) { s <- dl_push_front(&dl, k as int64, &hh); h <- fold(h, s); $if (s == 0) { j <- n; $while (j > 0) { hdl[j] <- hdl[j - 1]; j -= 1; } hdl[0] <- hh; n += 1; } }
+        $if (op == 2) { s <- dl_pop_front(&dl, &o); h <- fold(h, s); $if (s == 0) { h <- fold(h, o); j <- 0; $while (j + 1 < n) { hdl[j] <- hdl[j + 1]; j += 1; } n -= 1; } }
+        $if (op == 3) { s <- dl_pop_back(&dl, &o); h <- fold(h, s); $if (s == 0) { h <- fold(h, o); n -= 1; } }
+        $if (op == 4 && n > 0) {
+            j <- k % n; oldh <- hdl[j]; s <- dl_remove(&dl, oldh, &o); h <- fold(h, s); h <- fold(h, o);
+            $if (dl_get(&dl, oldh, &o) == 14504) { stale += 1; }
+            $if (dl_remove(&dl, oldh, &o) == 14504) { stale += 1; }
+            $while (j + 1 < n) { hdl[j] <- hdl[j + 1]; j += 1; } n -= 1;
+        }
+        $if (op == 5 && n > 0) {
+            j <- k % n; oldh <- hdl[j]; s <- dl_move_to_front(&dl, oldh); h <- fold(h, s);
+            $while (j > 0) { hdl[j] <- hdl[j - 1]; j -= 1; } hdl[0] <- oldh;
+        }
+        $if (n > 0) { dl_front(&dl, &o); h <- fold(h, o); dl_back(&dl, &o); h <- fold(h, o); }
+        h <- fold(h, dl.len as int64);
+        i += 1;
+    }
+    tk_i64(h as int64); tk_i64(stale as int64); tk_i64(dl.len as int64); tk_nl();
+    h <- 0; $while (dl_pop_front(&dl, &o) == 0) { h <- fold(h, o); } tk_i64(h as int64); tk_nl();
+    fen_init(&fw, 50); i <- 0; $while (i < 50) { ref[i] <- 0; i += 1; } h <- 0; i <- 0;
+    $while (i < 300) {
+        k <- rnd(&st, 50); o <- (rnd(&st, 201) as int64) - 100; fen_add(&fw, k, o); ref[k] <- ref[k] + o;
+        k <- rnd(&st, 51); j <- rnd(&st, 51); $if (j < k) { n <- j; j <- k; k <- n; }
+        h <- fold(h, fen_prefix(&fw, k)); h <- fold(h, fen_range(&fw, k, j));
+        i += 1;
+    }
+    tk_i64(h as int64); tk_nl();
+    h <- 0; i <- 0; bad <- 0;
+    $while (i < 40) { lv[i] <- (rnd(&st, 100) as int64) - 50; i += 1; }
+    seg_build[int64](tr[0:128], 37, lv[0:40], |int64 a, int64 b| -> int64 sum(a, b));
+    seg_build[int64](tr2[0:128], 37, lv[0:40], |int64 a, int64 b| -> int64 mn(a, b));
+    i <- 0;
+    $while (i < 400) {
+        k <- rnd(&st, 37); o <- (rnd(&st, 100) as int64) - 50;
+        $if (rnd(&st, 2) == 0) { seg_update[int64](tr[0:128], 37, k, o, |int64 a, int64 b| -> int64 sum(a, b)); seg_update[int64](tr2[0:128], 37, k, o, |int64 a, int64 b| -> int64 mn(a, b)); }
+        k <- rnd(&st, 37); j <- k + 1 + rnd(&st, 37 - k);
+        h <- fold(h, seg_query[int64](tr[0:128], 37, k, j, 0, |int64 a, int64 b| -> int64 sum(a, b)));
+        h <- fold(h, seg_query[int64](tr2[0:128], 37, k, j, 100000, |int64 a, int64 b| -> int64 mn(a, b)));
+        i += 1;
+    }
+    tk_i64(h as int64); tk_nl();
+    dsu_init(&d, 40); i <- 0; $while (i < 40) { lab[i] <- i; i += 1; } h <- 0; i <- 0; bad <- 0;
+    $while (i < 200) {
+        k <- rnd(&st, 40); j <- rnd(&st, 40);
+        $if (dsu_union(&d, k, j)) { h <- fold(h, 1); } $else { h <- fold(h, 0); }
+        n <- lab[k]; nh <- lab[j]; $if (n != nh) { op <- 0; $while (op < 40) { $if (lab[op] == nh) { lab[op] <- n; } op += 1; } }
+        k <- rnd(&st, 40); j <- rnd(&st, 40);
+        $if ((dsu_find(&d, k) == dsu_find(&d, j)) != (lab[k] == lab[j])) { bad += 1; }
+        h <- fold(h, d.sets as int64);
+        i += 1;
+    }
+    tk_i64(h as int64); tk_i64(bad as int64); tk_nl();
+    bloom_init(&bl, 3); cms_init(&cm); hll_init(&hy); i <- 0; $while (i < 64) { cnt[i] <- 0; i += 1; } bad <- 0; n <- 0; i <- 0;
+    $while (i < 80) { k <- rnd(&st, 5000); bloom_add(&bl, k); hll_add(&hy, k); op <- rnd(&st, 3) + 1; cms_add(&cm, k % 64, op); cnt[k % 64] += op; n += op; i += 1; }
+    i <- 0; $while (i < 64) { $if (cms_estimate(&cm, i) < cnt[i]) { bad += 1; } $if (cms_estimate(&cm, i) > n) { bad += 1; } i += 1; }
+    tk_i64(bad as int64); tk_nl();
+    st <- 11; i <- 0; bad <- 0;
+    $while (i < 64) { k <- i * 31 + 5; bloom_add(&bl, k); $if (!bloom_has(&bl, k)) { bad += 1; } i += 1; }
+    tk_i64(bad as int64); tk_nl();
+    bloom_init(&bl, 3); i <- 0; $while (i < 100) { bloom_add(&bl, i * 977); i += 1; } i <- 0; bad <- 0;
+    $while (i < 1000) { $if (bloom_has(&bl, 1000000 + i * 13)) { bad += 1; } i += 1; }
+    tk_check("bloom_fp_rate", bad < 30);
+    $var: float64 ex <- 0.0; $var: float64 est <- 0.0; $var: uint64 z <- 0; $var: uint64 q <- 0;
+    q <- 0; z <- 1;
+    $while (z <= 63) {
+        i <- 0; $while (i < 64) { $if (i < z) { hy.reg[i] <- 0; } $else { hy.reg[i] <- 1; } i += 1; }
+        est <- hll_estimate(&hy);
+        $if (z == 1) { ex <- 266.2; } $if (z == 2) { ex <- 221.8; } $if (z == 8) { ex <- 133.1; } $if (z == 32) { ex <- 44.4; } $if (z == 63) { ex <- 1.0; }
+        $if (z == 1 || z == 2 || z == 8 || z == 32 || z == 63) { $if (est > ex * 0.97 && est < ex * 1.03) { q += 1; } }
+        z <- z + 1;
+    }
+    tk_i64(q as int64); tk_nl();
+    $ret tk_finish();
+}

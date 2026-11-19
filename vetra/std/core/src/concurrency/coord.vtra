@@ -45,11 +45,12 @@ $struct:Barrier {
     uint64 expected;
     uint64 arrived;
     uint64 round;
+    uint64 drops;
 }
 
 $fn:"conc_barrier_init"(&Barrier b, uint64 expected) -> int64 {
     $if (expected == 0) { $ret CONC_E_INVALID_ARGUMENT; }
-    b.expected <- expected; b.arrived <- 0; b.round <- 0;
+    b.expected <- expected; b.arrived <- 0; b.round <- 0; b.drops <- 0;
     $ret CONC_OK;
 }
 
@@ -57,18 +58,18 @@ $fn:"conc_barrier_arrive"(&Barrier b, &uint64 token) -> int64 {
     $if (b.expected == 0 || b.arrived >= b.expected) { $ret CONC_E_BARRIER_ARRIVE_OVERFLOW; }
     *token <- b.round;
     b.arrived += 1;
-    $if (b.arrived == b.expected) { b.round += 1; b.arrived <- 0; }
+    $if (b.arrived == b.expected) { b.round += 1; b.arrived <- 0; b.expected -= b.drops; b.drops <- 0; }
     $ret CONC_OK;
 }
 
 $fn:"conc_barrier_drop"(&Barrier b) -> int64 {
+    # the dropping participant arrives for the current round (which still expects every participant); the rounds after it expect one fewer
     $var: uint64 t <- 0;
-    $var: int64 st <- conc_barrier_arrive(b, &t);
-    $if (st != 0) { $ret st; }
-    # the arrival counted for the current round; the next rounds expect one fewer (a round that just completed is already reset)
-    b.expected -= 1;
-    $if (b.arrived >= b.expected && b.expected > 0) { b.round += 1; b.arrived <- 0; }
-    $ret CONC_OK;
+    $var: int64 st <- 0;
+    $if (b.expected == 0 || b.arrived >= b.expected) { $ret CONC_E_BARRIER_ARRIVE_OVERFLOW; }
+    b.drops += 1;
+    st <- conc_barrier_arrive(b, &t);
+    $ret st;
 }
 
 $fn:"conc_barrier_done"(&Barrier b, uint64 token) -> bool { $ret b.round > token; }

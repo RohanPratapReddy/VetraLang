@@ -1,0 +1,42 @@
+$lang: 8;
+# rigor_lines : the line table ranking over 120 seeded hits on three files and six lines (18 distinct rows, many equal times): rows ranked by descending
+# time with ties by file name then line (host sort as oracle), hits and time per row folded into a checksum, the row count, and that a nineteenth row is
+# refused without changing the table. Expected values computed once on the host.
+$import: $sup::chk;
+$import: $stdlib::profiler;
+$import: $stdlib::profiling_inspection;
+$static: Arr[LineRow:18] rows;
+$static: LineProfile lp;
+$static: LineRow out;
+$static: uint64 x <- 777;
+$fn:"fname"(uint64 f) -> str {
+    $if (f == 0) { $ret "a.vtra"; }
+    $if (f == 1) { $ret "b.vtra"; }
+    $ret "c.vtra";
+}
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: uint64 ck <- 0; $var: uint64 f <- 0; $var: uint64 fi <- 0; $var: int64 st <- 0; $var: int64 ix <- 0;
+    chk_begin(); chk_group("lines");
+    profi_line_new(&lp, rows[0:18]);
+    $while (i < 120) {
+        x <- x * 6364136223846793005 + 1442695040888963407;
+        profi_line_hit(&lp, fname((x >&s 33) % 3), ((x >&s 40) % 6) + 1, ((x >&s 48) % 5) * 10);
+        i += 1;
+    }
+    chk_u("rows", lp.nrows, 18);
+    i <- 0;
+    $while (i < lp.nrows) {
+        ix <- profi_line_top(&lp, i) as int64; out <- lp.rows[ix as uint64];
+        f <- 0; fi <- 0;
+        $while (fi < 3) { $if (out.file[0] == fname(fi)[0]) { f <- fi; } fi += 1; }
+        ck <- (ck * 131 + f * 1000 + out.line) % 1000003;
+        ck <- (ck * 131 + out.hits) % 1000003;
+        ck <- (ck * 131 + out.ns) % 1000003;
+        i += 1;
+    }
+    chk_u("ranking checksum", ck, 633437);
+    st <- profi_line_hit(&lp, "z.vtra", 1, 1);
+    chk_true("nineteenth row refused", st != 0);
+    chk_u("rows unchanged", lp.nrows, 18);
+    $ret chk_end();
+}

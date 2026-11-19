@@ -1,0 +1,71 @@
+$lang: 9;
+# rigor_decorators : error names and codes, parameter checks, wrapper semantics, and a fixed seed differential run of the retry delay and the token bucket;
+# the printed lines are the output of oracle_decorators.awk (the checks of the wrappers follow after the marker line).
+$import: $tk::testkit;
+$import: $sc::decorators;
+$fn:"nx"(&uint64 seed) -> uint64 {
+    *seed <- (*seed * 16807) % 2147483647;
+    $ret *seed;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: uint64 b <- 0; $var: uint64 a <- 0; $var: uint64 seed <- 777; $var: uint64 t <- 0; $var: TokenBucket tb; $var: uint64 rate <- 0; $var: uint64 burst <- 0; $var: uint64 now <- 0;
+    $while (b <= 5) {
+        a <- 0;
+        $while (a <= 20) { tk_str("delay "); tk_u64(b * 997); tk_str(" "); tk_u64(a); tk_str(" "); tk_u64(dec_retry_delay_ms(b * 997, a)); tk_nl(); a += 4; }
+        b += 1;
+    }
+    $while (t < 12) {
+        $var: uint64 s <- 0; $var: int64 st <- 0; $var: uint64 op <- 0;
+        rate <- nx(&seed) % 9 + 1; burst <- nx(&seed) % 4; now <- nx(&seed) % 5000;
+        dec_bucket_init(&tb, rate, burst, now);
+        tk_str("bucket "); tk_u64(rate); tk_str(" "); tk_u64(burst); tk_str(" "); tk_u64(now); tk_nl();
+        $while (s < 40) {
+            now += nx(&seed) % 1500; op <- nx(&seed) % 2;
+            $if (op == 0) { st <- dec_bucket_acquire(&tb, now); tk_str("acq "); tk_i64(st); tk_str(" "); tk_u64(tb.milli); tk_nl(); }
+            $else { tk_str("wait "); tk_u64(dec_bucket_wait_ms(&tb, now)); tk_nl(); }
+            s += 1;
+        }
+        t += 1;
+    }
+    tk_str("marker"); tk_nl();
+    $var: uint64 d <- 0; $var: int64 ls <- 0; $var: MemoTable m; $var: OnceCell oc; $var: Breaker br; $var: int64 o <- 0; $var: int64 calls <- 0; $var: uint64 el <- 0;
+    tk_check("name_first", dec_error_name(14060).len == 23);
+    tk_check("name_last", dec_error_name(14065).len == 23);
+    tk_check("name_below", dec_error_name(14059).len == 0);
+    tk_check("name_above", dec_error_name(14066).len == 0);
+    tk_check("name_mid", dec_error_name(14062).len == 21);
+    tk_check("codes", DEC_E_NOSYS == 0 - 38 && DEC_E_RETRY_EXHAUSTED == 14065 && DEC_E_PROCEED_REUSE == 14063 && DEC_E_BUILD_FAILED == 14064 && DEC_E_MEMO_UNHASHABLE == 14060);
+    tk_check("retry_zero_tries", dec_retry(|int64 x| -> int64 0, 0, 10, &d, &ls) == 14062);
+    tk_check("retry_first_success_no_delay", dec_retry(|int64 x| -> int64 0, 4, 10, &d, &ls) == 0 && d == 0 && ls == 0);
+    tk_check("retry_exhausted_delay", dec_retry(|int64 x| -> int64 9, 4, 10, &d, &ls) == 14065 && d == 70 && ls == 9);
+    tk_check("retry_one_try_no_delay", dec_retry(|int64 x| -> int64 9, 1, 10, &d, &ls) == 14065 && d == 0);
+    tk_check("retry_delay_capped", dec_retry(|int64 x| -> int64 9, 6, 20000, &d, &ls) == 14065 && d == 140000);
+    tk_check("jitter_zero", dec_retry_delay_jitter_ms(100, 2, || -> uint64 0) == 0);
+    tk_check("jitter_max", dec_retry_delay_jitter_ms(100, 2, || -> uint64 999) == 199);
+    tk_check("jitter_mod", dec_retry_delay_jitter_ms(100, 2, || -> uint64 2500) == 100);
+    dec_memo_init(&m); a <- 0;
+    $while (a < 40) { dec_memo_call(&m, a as int64, |int64 x| -> int64 x + 100); a += 1; }
+    tk_check("memo_miss_counts", m.misses == 40 && m.hits == 0);
+    tk_check("memo_cached_hit", dec_memo_call(&m, 3, |int64 x| -> int64 0 - 1) == 103 && m.hits == 1);
+    tk_check("memo_full_calls_through", dec_memo_call(&m, 39, |int64 x| -> int64 0 - 1) == 0 - 1 && m.misses == 41);
+    tk_check("memo_negative_key", dec_memo_call(&m, 0 - 5, |int64 x| -> int64 x * 2) == 0 - 10);
+    tk_check("once_value_kept", dec_once_call(&oc, || -> int64 5) == 5 && dec_once_call(&oc, || -> int64 6) == 5);
+    tk_check("breaker_bad_threshold", dec_breaker_init(&br, 0) == 14062 && dec_breaker_init(&br, 0 - 3) == 14062);
+    dec_breaker_init(&br, 3);
+    dec_breaker_call(&br, || -> int64 1); dec_breaker_call(&br, || -> int64 0);
+    dec_breaker_call(&br, || -> int64 1); dec_breaker_call(&br, || -> int64 1);
+    tk_check("breaker_success_resets", br.state == 0 && br.fails == 2);
+    tk_check("breaker_returns_failure", dec_breaker_call(&br, || -> int64 4) == 4 && br.state == 1);
+    tk_check("breaker_open_rejects", dec_breaker_call(&br, || -> int64 0) == 14061);
+    tk_check("bucket_zero_rate", dec_bucket_init(&tb, 0, 5, 0) == 14062);
+    dec_bucket_init(&tb, 2, 3, 100);
+    tk_check("bucket_burst_three", dec_bucket_acquire(&tb, 100) == 0 && dec_bucket_acquire(&tb, 100) == 0 && dec_bucket_acquire(&tb, 100) == 0 && dec_bucket_acquire(&tb, 100) == 14061);
+    tk_check("bucket_clock_backwards", dec_bucket_acquire(&tb, 50) == 14061 && tb.last_ms == 100);
+    tk_check("bucket_refill_half_second", dec_bucket_acquire(&tb, 600) == 0);
+    tk_check("bucket_cap", dec_bucket_acquire(&tb, 1000000) == 0 && tb.milli == 2000);
+    tk_check("rate_limited_blocks_call", dec_rate_limited_call(&tb, 1000000, |int64 x| -> int64 x + 1, 1, &o) == 0 && o == 2);
+    dec_bucket_init(&tb, 1, 1, 0); dec_bucket_acquire(&tb, 0); o <- 77;
+    tk_check("rate_limited_skips_call", dec_rate_limited_call(&tb, 0, |int64 x| -> int64 x + 1, 1, &o) == 14061 && o == 77);
+    $ret tk_finish();
+}
