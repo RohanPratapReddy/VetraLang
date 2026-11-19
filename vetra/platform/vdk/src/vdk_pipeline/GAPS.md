@@ -16,7 +16,7 @@
 
 Rigorous tests needed later: option matrix of the compile command, target alias table against `targets.md`, triple grammar fuzz, a step map consistency check against the compilation engine document.
 
-## `cachekey` (pk.vtra directory packages)
+## `cachekey` (vpi.vtra directory packages)
 
 | Item | State |
 | :--- | :--- |

@@ -4,7 +4,7 @@
 
 | File in a case | Meaning |
 | :--- | :--- |
-| `main.vtra` | the root unit; the rest of the tree is the case (facades `pk.vtra`, files, plain folders) |
+| `main.vtra` | the root unit; the rest of the tree is the case (facades `vpi.vtra`, files, plain folders) |
 | `main.flags` | replaces the default options `--lang 5` |
 | `main.rej` | the program must be rejected: one line `TAG<TAB>FILE<TAB>LINE<TAB>MESSAGE` (`-` for `main.vtra`); exit 1, no output, exactly `[TAG] MESSAGE (FILE:LINE)` |
 | `main.warn` | accepted with exactly these stderr lines (warnings); without it stderr must be empty |

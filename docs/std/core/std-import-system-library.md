@@ -1,7 +1,7 @@
 # IMPORT SYSTEM LIBRARY ($std::import_system)
 
 - **NOTE**: Covers Python `importlib` (`.abc .machinery .util .metadata .resources .readers .simple`), `pkgutil`, `runpy`, `zipimport`, `modulefinder`, `venv`, `ensurepip`, and records `imp` as removed (public variables, functions, classes only).
-- **NOTE**: Vetra links modules at build time (`$import`/`pk.vtra`); this library covers the runtime side: dynamic loading of `.vtra`/VBC units and sealed bundles, package metadata, package data and isolated environments. File access is `ASYNC` (`$handle[Result[T, ImportError]]`); table/spec logic is `COMPUTE`.
+- **NOTE**: Vetra links modules at build time (`$import`/`vpi.vtra`); this library covers the runtime side: dynamic loading of `.vtra`/VBC units and sealed bundles, package metadata, package data and isolated environments. File access is `ASYNC` (`$handle[Result[T, ImportError]]`); table/spec logic is `COMPUTE`.
 
 ## 1. Purpose and dependencies
 

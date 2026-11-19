@@ -5,13 +5,13 @@
 #   -r  the vetra directory to check            (default: the one that holds this tools directory)
 #   -s  scaffolding document                    (default: ../docs/vetra/vetra-codebase-scaffolding.md next to the vetra directory)
 #   -c  complete mode: every expected module file must exist (default: missing files are only counted)
-#   -W  deny warnings: the warning codes PKORPHAN, PKLEGACY and PKOUTSIDE count as violations (default: printed on stderr as "warning <CODE> <path>")
+#   -W  deny warnings: the warning codes VPIORPHAN, VPILEGACY and VPIOUTSIDE count as violations (default: printed on stderr as "warning <CODE> <path>")
 # Checks (name rules over the whole tree: PYFILE, CFILE, KEBAB, STRAYROOT, EMPTYFILE, see check_layout.awk): EXTRAFILE (a module .vtra that no table names and that is not a part inside a module folder), EXTRADIR (unknown top-level
 # folder), CASE (two paths equal ignoring case), DIGITS (a digit in a name inside the module folders and tests/, except the
 # spec-mandated tokens of layout_digit_names.table), DMPREF (a file mentions the private notes folder), MISSING (with -c).
-# Directory packages (the facade file pk.vtra, rules of bootstrap/tools/pk_rules.awk): PKAMBIG (<m>.vtra beside <m>/pk.vtra, or mod, index or lib beside
-# pk.vtra), PKRESERVED (a folder or child named pk), PKMODMISSING and PKMODDUP ($module lines), PKHEADER (a $pkg header in a nested pk.vtra);
-# warnings PKORPHAN, PKLEGACY, PKOUTSIDE (stderr; violations with -W).
+# Directory packages (the facade file vpi.vtra, rules of bootstrap/tools/vpi_rules.awk): VPIAMBIG (<m>.vtra beside <m>/vpi.vtra, or mod, index or lib beside
+# vpi.vtra), VPIRESERVED (a folder or child named vpi), VPIMODMISSING and VPIMODDUP ($module lines), VPIHEADER (a $pkg header in a nested vpi.vtra);
+# warnings VPIORPHAN, VPILEGACY, VPIOUTSIDE (stderr; violations with -W).
 # Exceptions: layout.allow. Output lines "<CODE> <path>", sorted; last line "check_layout: <n> violations, <m> expected files missing".
 # Exit 0 clean, 1 violations, 2 usage error.
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -38,17 +38,17 @@ $AWK -f "$HERE/check_layout.awk" -v scaf="$SCAF" -v inv="$TMP/inv" -v digits="$H
     -v dmp="$TMP/dmp" -v empty="$TMP/empty" -v complete="$COMPLETE" /dev/null > "$TMP/out"
 grep -v '^#missing' "$TMP/out" > "$TMP/viol"
 miss=$(sed -n 's/^#missing //p' "$TMP/out")
-# directory packages: the rules of pk_rules.awk (PK_RULES overrides the location); skipped with a note when the file is absent
-PKR=${PK_RULES:-$HERE/../../bootstrap/tools/pk_rules.awk}
+# directory packages: the rules of vpi_rules.awk (PK_RULES overrides the location); skipped with a note when the file is absent
+PKR=${PK_RULES:-$HERE/../../bootstrap/tools/vpi_rules.awk}
 if [ -f "$PKR" ]; then
     sed -n "s/^f //p" "$TMP/inv" > "$TMP/pkfiles"
     $AWK -f "$PKR" -v root="$VETRA" -v files="$TMP/pkfiles" /dev/null | $AWK -F"\t" -v deny="$DENYW" -v we="$TMP/pkwarn" '
-        function code(id) { if (id ~ /AMBIGUOUS/) return "PKAMBIG"; if (id ~ /RESERVED/) return "PKRESERVED"; if (id ~ /MODULE_MISSING/) return "PKMODMISSING"
-            if (id ~ /MODULE_DUPLICATE/) return "PKMODDUP"; if (id ~ /HEADER/) return "PKHEADER"; if (id ~ /ORPHAN/) return "PKORPHAN"; if (id ~ /LEGACY/) return "PKLEGACY"; return "PKOUTSIDE" }
+        function code(id) { if (id ~ /AMBIGUOUS/) return "VPIAMBIG"; if (id ~ /RESERVED/) return "VPIRESERVED"; if (id ~ /MODULE_MISSING/) return "VPIMODMISSING"
+            if (id ~ /MODULE_DUPLICATE/) return "VPIMODDUP"; if (id ~ /HEADER/) return "VPIHEADER"; if (id ~ /ORPHAN/) return "VPIORPHAN"; if (id ~ /LEGACY/) return "VPILEGACY"; return "VPIOUTSIDE" }
         { line = code($2) " " $3; if ($1 == "ERR" || deny == 1) print line; else print line >> we }' >> "$TMP/viol"
     LC_ALL=C sort -o "$TMP/viol" "$TMP/viol"
     [ -s "$TMP/pkwarn" ] && sed "s/^/warning /" "$TMP/pkwarn" | sort -u >&2
-else echo "check_layout: pk_rules.awk not found, directory-package rules skipped" >&2
+else echo "check_layout: vpi_rules.awk not found, directory-package rules skipped" >&2
 fi
 cat "$TMP/viol"
 n=$(wc -l < "$TMP/viol" | tr -d ' ')

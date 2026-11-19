@@ -1,6 +1,6 @@
 # distributed engine: interfaces and conventions
 
-Facade `../distributed.vtra`, parts in this folder: see the module list of `pk.vtra`. Import `$import: $ex::distributed;` (compile with `--root ex=<vetra>/engines/distributed/src`, plus the roots named in the facade header). Nothing allocates and nothing calls the operating system: every buffer is the caller's. Status is an `int64` (0 success, else the registered band number of `errors.vtra`); `Result[T, E]`, enums with payloads, classes, floats, async handles and `$stmac` of the doc become status codes, out parameters, `uint64` or Q16 `int64` forms and functions with the engine prefix.
+Facade `../distributed.vtra`, parts in this folder: see the module list of `vpi.vtra`. Import `$import: $ex::distributed;` (compile with `--root ex=<vetra>/engines/distributed/src`, plus the roots named in the facade header). Nothing allocates and nothing calls the operating system: every buffer is the caller's. Status is an `int64` (0 success, else the registered band number of `errors.vtra`); `Result[T, E]`, enums with payloads, classes, floats, async handles and `$stmac` of the doc become status codes, out parameters, `uint64` or Q16 `int64` forms and functions with the engine prefix.
 
 Reused libraries: none.
 

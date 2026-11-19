@@ -2,17 +2,17 @@ $lang: 1;
 # cachekey.vtra : the hash inputs of the directory packages as data models (docs/conventions/modules-and-package-manager.md section 10.7). No digest is computed here:
 # the records are the exact inputs a digest (SHA-256, the toolchain hash) is later applied to; the digest and the byte layout of a file hash are PENDING.
 # Tree hash: entries are `path|file_hash` lines (NFC path with `/` separators, relative to the manifest root; file_hash a hex text), sorted bytewise by path;
-# the hash input is the sorted records `path NUL file_hash`. A pk.vtra is an ordinary entry, so adding, removing or renaming a facade changes the input.
+# the hash input is the sorted records `path NUL file_hash`. A vpi.vtra is an ordinary entry, so adding, removing or renaming a facade changes the input.
 #   vdk_tree_path_ok(str path) -> bool                  relative, `/` separators, no empty, dot or dot-dot segment, no backslash, no NUL
 #   vdk_tree_check(str entries) -> int64                0 when every path is ok, unique and in bytewise order, else the one-based line of the first fault
-#   vdk_tree_count(str entries) -> uint64, vdk_tree_facades(str entries) -> uint64     entries and pk.vtra entries
+#   vdk_tree_count(str entries) -> uint64, vdk_tree_facades(str entries) -> uint64     entries and vpi.vtra entries
 #   vdk_tree_input_len(str entries, uint64 hash_len) -> uint64       bytes of the record stream for a file hash of hash_len bytes: path + one NUL + hash per entry
 # Interface hash input of a directory package: its export surface, then the interface hash of each RE-EXPORTED child in `$module` declaration order.
 #   vdk_iface_inputs(str modules, str reexported) -> uint64          number of child hashes that join the input (modules: one child name per line, reexported: comma list)
 #   vdk_iface_input_child(str modules, str reexported, uint64 k) -> str     the k-th joining child, empty past the end
-# Build-rule cache key: the content hash of every pk.vtra in the import closure of a compilation unit joins the key.
-#   vdk_cachekey_pk_count(str closure) -> uint64                     closure: one path per line; the number of pk.vtra files in it
-#   vdk_cachekey_pk_inputs(str closure, uint64 k) -> str             the k-th pk.vtra path in bytewise order, empty past the end
+# Build-rule cache key: the content hash of every vpi.vtra in the import closure of a compilation unit joins the key.
+#   vdk_cachekey_pk_count(str closure) -> uint64                     closure: one path per line; the number of vpi.vtra files in it
+#   vdk_cachekey_pk_inputs(str closure, uint64 k) -> str             the k-th vpi.vtra path in bytewise order, empty past the end
 $import: $vdk::vdk_layout::text;
 
 $fn:"vdk_tree_path_ok"(str path) -> bool {
@@ -75,10 +75,10 @@ $fn:"vdk_tree_count"(str entries) -> uint64 {
     $ret n;
 }
 
-# a path names a facade when its last segment is pk.vtra
+# a path names a facade when its last segment is vpi.vtra
 $fn:"vdk_tree_is_facade"(str path) -> bool {
-    $if (vdk_str_eq(path, "pk.vtra")) { $ret true; }
-    $ret path.len > 8 && path[path.len - 8] == 47 && vdk_str_eq(path[path.len - 7:path.len], "pk.vtra");
+    $if (vdk_str_eq(path, "vpi.vtra")) { $ret true; }
+    $ret path.len > 9 && path[path.len - 9] == 47 && vdk_str_eq(path[path.len - 8:path.len], "vpi.vtra");
 }
 
 $fn:"vdk_tree_facades"(str entries) -> uint64 {
@@ -147,7 +147,7 @@ $fn:"vdk_cachekey_pk_count"(str closure) -> uint64 {
     $ret n;
 }
 
-# the k-th pk.vtra of the closure in bytewise order: the smallest path that has exactly k smaller facade paths
+# the k-th vpi.vtra of the closure in bytewise order: the smallest path that has exactly k smaller facade paths
 $fn:"vdk_cachekey_pk_inputs"(str closure, uint64 k) -> str {
     $var: uint64 pos <- 0;
     $var: uint64 end <- 0;

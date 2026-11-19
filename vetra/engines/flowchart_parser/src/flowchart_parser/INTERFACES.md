@@ -1,6 +1,6 @@
 # flowchart_parser engine: interfaces and conventions
 
-Facade `../flowchart_parser.vtra`, parts in this folder: see the module list of `pk.vtra`. Import `$import: $ef::flowchart_parser;` (compile with `--root ef=<vetra>/engines/flowchart_parser/src`, plus the roots named in the facade header). Nothing allocates and nothing calls the operating system: every buffer is the caller's. Status is an `int64` (0 success, else the registered band number of `errors.vtra`); `Result[T, E]`, enums with payloads, classes, floats, async handles and `$stmac` of the doc become status codes, out parameters, `uint64` or Q16 `int64` forms and functions with the engine prefix.
+Facade `../flowchart_parser.vtra`, parts in this folder: see the module list of `vpi.vtra`. Import `$import: $ef::flowchart_parser;` (compile with `--root ef=<vetra>/engines/flowchart_parser/src`, plus the roots named in the facade header). Nothing allocates and nothing calls the operating system: every buffer is the caller's. Status is an `int64` (0 success, else the registered band number of `errors.vtra`); `Result[T, E]`, enums with payloads, classes, floats, async handles and `$stmac` of the doc become status codes, out parameters, `uint64` or Q16 `int64` forms and functions with the engine prefix.
 
 Reused libraries: none (std/core flowchart is not committed; the engine tables are self contained).
 

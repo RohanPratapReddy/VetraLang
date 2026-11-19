@@ -1,8 +1,8 @@
 $lang: 1;
-# pkg_facades.vtra : the command `vetra pkg facades [--to-pk] [--check] [--path=<dir>]` of the directory-package facade file pk.vtra
+# pkg_facades.vtra : the command `vetra pkg facades [--to-vpi] [--check] [--path=<dir>]` of the directory-package facade file vpi.vtra
 # (docs/cli/vetra-cli-architecture-and-commands.md section 3.2, docs/conventions/modules-and-package-manager.md section 10.10; the spelling is PENDING owner confirmation).
-# Meaning of the modes: no flag lists the directory packages and the findings; --to-pk rewrites mod.vtra, index.vtra and <m>.vtra facades to <m>/pk.vtra;
-# --check never writes and ends with a failure status when a rewrite is needed; --to-pk --check is the dry run of the rewrite.
+# Meaning of the modes: no flag lists the directory packages and the findings; --to-vpi rewrites mod.vtra, index.vtra and <m>.vtra facades to <m>/vpi.vtra;
+# --check never writes and ends with a failure status when a rewrite is needed; --to-vpi --check is the dry run of the rewrite.
 #   $struct:VdkPkgFacades { to_pk check path_off path_len }
 #   vdk_pkgfac_flag_count() -> uint64, vdk_pkgfac_flag_row(uint64 i) -> str     rows `flag|takes value (none or text)|effect`
 #   vdk_pkgfac_parse(str line, &VdkArgs a, &VdkPkgFacades out) -> int64          reads the tokens behind the subcommand (a.rest_off); 0 or ERR_CLI_BAD_FLAG
@@ -27,7 +27,7 @@ $fn:"vdk_pkgfac_flag_count"() -> uint64 {
 
 $fn:"vdk_pkgfac_flag_row"(uint64 i) -> str {
     $switch (i) {
-        $case 0: { $ret "--to-pk|none|rewrite mod.vtra, index.vtra and <m>.vtra facades to <m>/pk.vtra"; }
+        $case 0: { $ret "--to-vpi|none|rewrite mod.vtra, index.vtra and <m>.vtra facades to <m>/vpi.vtra"; }
         $case 1: { $ret "--check|none|report only; a needed rewrite is a failure status"; }
         $case 2: { $ret "--path|text|directory to scan (default the manifest source root)"; }
         else: { $ret ""; }
@@ -49,7 +49,7 @@ $fn:"vdk_pkgfac_parse"(str line, &VdkArgs a, &VdkPkgFacades out) -> int64 {
         eq <- 0;
         $while (eq < tok.len && tok[eq] != 61) { eq += 1; }
         name <- tok[0:eq];
-        $if (vdk_str_eq(name, "--to-pk") && eq == tok.len) {
+        $if (vdk_str_eq(name, "--to-vpi") && eq == tok.len) {
             $if ((seen & 1) != 0) { $ret ERR_CLI_BAD_FLAG; }
             seen <- seen | 1; out.to_pk <- 1;
         } $else $if (vdk_str_eq(name, "--check") && eq == tok.len) {

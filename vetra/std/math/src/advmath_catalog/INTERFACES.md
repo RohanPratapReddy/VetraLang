@@ -1,6 +1,6 @@
 # advmath_catalog module: interfaces and conventions
 
-Facade `pk.vtra` (directory package), parts `rows` in this folder. Import `$import: $sm::advmath_catalog;` (compile with `--root sm=<vetra>/std/math/src`; the common slot parts `../advmath_common` are imported by relative path). Document: `docs/std/math/std-advmath-catalog-index.md`. Language level 1c; no floating point.
+Facade `vpi.vtra` (directory package), parts `rows` in this folder. Import `$import: $sm::advmath_catalog;` (compile with `--root sm=<vetra>/std/math/src`; the common slot parts `../advmath_common` are imported by relative path). Document: `docs/std/math/std-advmath-catalog-index.md`. Language level 1c; no floating point.
 
 | Final spelling in the document | Spelling here | Removal condition |
 | :--- | :--- | :--- |

@@ -8,7 +8,7 @@ Every test layer and the tools that check the tree. Everything is POSIX `sh` and
 | `bootstrap_compiler/` | the bootstrap compiler: lexical, frontend, backend, driver, chain, differential, the ladder layers and more; `sh bootstrap_compiler/run.sh [layer ...]` |
 | `interpreter/` | the interpreter engine: arithmetic, bytecode_compiler, container, debugger, determinism, differential, fuzz, machine, random_programs, selfcheck, tables, verifier; `sh interpreter/run.sh` |
 | `stdlib/` | one folder per std module (`stdlib/<module>/run.sh`, `--selftest` where the module has one), the shared folders `support_runtime/`, `support_platform/`, `support_text/`, the trace folder and the document example manifest; `core/run.sh` runs the text modules together |
-| `tools/` | the tools of the tree: layout check, document coverage, document example extraction, stamp check, test harness; `sh tools/run.sh` runs their tests | The `pk.vtra` layout rules have their own folder: `sh tools/pk_package/run.sh`. |
+| `tools/` | the tools of the tree: layout check, document coverage, document example extraction, stamp check, test harness; `sh tools/run.sh` runs their tests | The `vpi.vtra` layout rules have their own folder: `sh tools/vpi_package/run.sh`. |
 
 ## Conventions
 

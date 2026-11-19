@@ -1,12 +1,12 @@
 #!/bin/sh
-# boot_pk.sh UNIT [compiler args...] : run the bootstrap compiler ($BOOT_COMPILER) on UNIT at language level 5, the level that resolves directory
-# packages (`$import: pkg::dir` -> dir/pk.vtra, modules-and-package-manager.md section 10). The level pragma of the root unit decides the level of a
+# boot_vpi.sh UNIT [compiler args...] : run the bootstrap compiler ($BOOT_COMPILER) on UNIT at language level 5, the level that resolves directory
+# packages (`$import: pkg::dir` -> dir/vpi.vtra, modules-and-package-manager.md section 10). The level pragma of the root unit decides the level of a
 # compilation, so a root `$lang: N;` line is blanked in a scratch copy beside UNIT (line numbers of diagnostics stay); the units it imports keep
 # their own pragmas. The features of levels 1 to 5 are on except those of level 4 (secrets, constant time intrinsics and secure_zero), whose reserved names collide with library
 # function secure_zero of std/core (single-unit model); when that build fails the unit is built again with every feature of level 5 (units that use the
 # intrinsic, as std/crypto does); a root of level 4 keeps every feature. Exit status is the last compiler run.
-[ "$#" -ge 1 ] || { echo "usage: boot_pk.sh UNIT [args...]" >&2; exit 2; }
-[ -x "${BOOT_COMPILER:-}" ] || { echo "boot_pk.sh: BOOT_COMPILER is not an executable" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "usage: boot_vpi.sh UNIT [args...]" >&2; exit 2; }
+[ -x "${BOOT_COMPILER:-}" ] || { echo "boot_vpi.sh: BOOT_COMPILER is not an executable" >&2; exit 2; }
 U=$1; shift
 T=${U%.vtra}.pkroot.vtra
 trap 'rm -f "$T"' EXIT

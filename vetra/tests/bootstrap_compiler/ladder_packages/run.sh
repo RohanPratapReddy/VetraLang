@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_packages/run.sh : layer "ladder_packages" = language level 5 (directory packages: pk.vtra facades, $module children, export surface). Format: FORMAT.md.
+# tests/bootstrap_compiler/ladder_packages/run.sh : layer "ladder_packages" = language level 5 (directory packages: vpi.vtra facades, $module children, export surface). Format: FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, TMPDIR, QUICK=1 (fewer baseline cases).
 # Groups (every expectation comes from the specification text, hand values or the byte comparison with a hand written single file twin, never from the compiler under test):
 #   case/<name>        cases/<name>.case/: a directory tree whose root unit is main.vtra

@@ -16,4 +16,4 @@
 
 ## Not built (from `bootstrap/spec/level_five_packages.md` section 4)
 
-orphan and outside-source-root warnings; `ERR_PKG_PK_ROOT_NESTED_MANIFEST` and the manifest name check of `ERR_PKG_PK_HEADER_MISMATCH`; `$pkg_init` and `ERR_PKG_PK_INIT_CYCLE`; `$pub(pkg)`, `$pub(super)` and the `ERR_MOD_501` leak check; `ERR_MOD_001` for facade declarations that need a child; `src/lib.vtra` beside `src/pk.vtra`; `$lazy`; interface and tree hashes; a warning facility with `--deny warnings`; numeric ids of the `ERR_PKG_PK_*` family (PENDING in the conventions).
+orphan and outside-source-root warnings; `ERR_PKG_VPI_ROOT_NESTED_MANIFEST` and the manifest name check of `ERR_PKG_VPI_HEADER_MISMATCH`; `$pkg_init` and `ERR_PKG_VPI_INIT_CYCLE`; `$pub(pkg)`, `$pub(super)` and the `ERR_MOD_501` leak check; `ERR_MOD_001` for facade declarations that need a child; `src/lib.vtra` beside `src/vpi.vtra`; `$lazy`; interface and tree hashes; a warning facility with `--deny warnings`; numeric ids of the `ERR_PKG_VPI_*` family (PENDING in the conventions).

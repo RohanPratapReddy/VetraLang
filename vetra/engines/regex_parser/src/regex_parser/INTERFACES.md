@@ -1,6 +1,6 @@
 # regex_parser engine: interfaces and conventions
 
-Facade `../regex_parser.vtra`, parts in this folder: see the module list of `pk.vtra`. Import `$import: $er::regex_parser;` (compile with `--root er=<vetra>/engines/regex_parser/src`, plus the roots named in the facade header). Nothing allocates and nothing calls the operating system: every buffer is the caller's. Status is an `int64` (0 success, else the registered band number of `errors.vtra`); `Result[T, E]`, enums with payloads, classes, floats, async handles and `$stmac` of the doc become status codes, out parameters, `uint64` or Q16 `int64` forms and functions with the engine prefix.
+Facade `../regex_parser.vtra`, parts in this folder: see the module list of `vpi.vtra`. Import `$import: $er::regex_parser;` (compile with `--root er=<vetra>/engines/regex_parser/src`, plus the roots named in the facade header). Nothing allocates and nothing calls the operating system: every buffer is the caller's. Status is an `int64` (0 success, else the registered band number of `errors.vtra`); `Result[T, E]`, enums with payloads, classes, floats, async handles and `$stmac` of the doc become status codes, out parameters, `uint64` or Q16 `int64` forms and functions with the engine prefix.
 
 Reused libraries: std/core regex is the complete matcher; this engine adds the D-FSA configuration, dispatch and flat-table scanner and uses no other library.
 

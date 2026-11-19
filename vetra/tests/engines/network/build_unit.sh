@@ -8,6 +8,6 @@ VETRA=$(cd "$HERE/../../.." && pwd)
 T=${1%.vtra}.lvroot.vtra
 trap 'rm -f "$T"' EXIT
 LV=$(sed -n '1,3s/^\$lang:[ 	]*\([0-9]*\);.*/\1/p' "$1" | head -n 1)
-if [ "${LV:-1}" -le 5 ]; then exec sh "$HERE/../../tools/boot_pk.sh" "$1" -o "$2" --arena-mb "${ARENA_MB:-48}" --root sc="$VETRA/std/core/src" --root en="$VETRA/engines/network/src" --root bt="$VETRA/bootstrap/lib" --root tk="$VETRA/tests/stdlib/support_text"; fi
+if [ "${LV:-1}" -le 5 ]; then exec sh "$HERE/../../tools/boot_vpi.sh" "$1" -o "$2" --arena-mb "${ARENA_MB:-48}" --root sc="$VETRA/std/core/src" --root en="$VETRA/engines/network/src" --root bt="$VETRA/bootstrap/lib" --root tk="$VETRA/tests/stdlib/support_text"; fi
 sed '1,3s/^\$lang:[ 	]*[0-9]*;[ 	]*$/#/' "$1" > "$T" || exit 2
 "$BOOT_COMPILER" "$T" -o "$2" --arena-mb "${ARENA_MB:-48}" --root sc="$VETRA/std/core/src" --root en="$VETRA/engines/network/src" --root bt="$VETRA/bootstrap/lib" --root tk="$VETRA/tests/stdlib/support_text" --lang "$LV"

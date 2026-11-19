@@ -1,6 +1,6 @@
 # dataframe module: interfaces and conventions
 
-Facade `pk.vtra`, parts `errors frame ops group join floatcol` (floatcol needs `$lang: 6`; units that import the package build at level nine, see tests/stdlib/db/build_unit.sh). Import `$import: $sd::dataframe;` (compile with `--root sd=<vetra>/std/db/src`); it imports `db_core` for the text sink. All cells live in a caller `DfStore`.
+Facade `vpi.vtra`, parts `errors frame ops group join floatcol` (floatcol needs `$lang: 6`; units that import the package build at level nine, see tests/stdlib/db/build_unit.sh). Import `$import: $sd::dataframe;` (compile with `--root sd=<vetra>/std/db/src`); it imports `db_core` for the text sink. All cells live in a caller `DfStore`.
 
 | Final spelling in the document | Spelling here | Removal condition |
 | :--- | :--- | :--- |

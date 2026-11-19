@@ -17,7 +17,7 @@ Status words: done, subset (works for the stated subset), open (not built), bloc
 
 Rigorous tests needed later: SemVer precedence against the 2.0.0 test corpus, release descriptors with malformed lines at every position, a layout walk of a real installed tree, home discovery with symlinked executables, fuzzed descriptors.
 
-## `pk_errors`
+## `vpi_errors`
 
 | Item | State |
 | :--- | :--- |

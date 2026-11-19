@@ -974,18 +974,18 @@ $fn:"mg_text_h"(int64 id) -> ptr {
     $if (id == 233) { $ret "a secret value cannot be passed to a function that is not const_time"; }
     $if (id == 234) { $ret "a constant time operation takes 64 bit integer or pointer operands"; }
     $if (id == 235) { $ret "const_time must be followed by a function declaration"; }
-    $if (id == 236) { $ret "ERR_PKG_PK_FACADE_AMBIGUOUS: a module file and a directory facade (pk.vtra, mod.vtra or index.vtra) both exist for this name"; }
-    $if (id == 237) { $ret "ERR_PKG_PK_NOT_A_PACKAGE: this directory has no pk.vtra; add pk.vtra to make it a package"; }
-    $if (id == 238) { $ret "ERR_PKG_PK_MODULE_MISSING: neither a file nor a directory package exists for this module declaration"; }
-    $if (id == 239) { $ret "ERR_PKG_PK_MODULE_DUPLICATE: this child module is declared twice in one unit"; }
-    $if (id == 240) { $ret "ERR_PKG_PK_BYPASS_FACADE: this path reaches inside a directory package; import its facade or a $pub child"; }
+    $if (id == 236) { $ret "ERR_PKG_VPI_FACADE_AMBIGUOUS: a module file and a directory facade (vpi.vtra, mod.vtra or index.vtra) both exist for this name"; }
+    $if (id == 237) { $ret "ERR_PKG_VPI_NOT_A_PACKAGE: this directory has no vpi.vtra; add vpi.vtra to make it a package"; }
+    $if (id == 238) { $ret "ERR_PKG_VPI_MODULE_MISSING: neither a file nor a directory package exists for this module declaration"; }
+    $if (id == 239) { $ret "ERR_PKG_VPI_MODULE_DUPLICATE: this child module is declared twice in one unit"; }
+    $if (id == 240) { $ret "ERR_PKG_VPI_BYPASS_FACADE: this path reaches inside a directory package; import its facade or a $pub child"; }
     $ret "unknown message";
 }
 
 # mg_text_i(id) -> address of the text of ids 241..270, or the unknown-message text.
 $fn:"mg_text_i"(int64 id) -> ptr {
-    $if (id == 241) { $ret "ERR_PKG_PK_RESERVED_NAME: pk is a reserved module name"; }
-    $if (id == 242) { $ret "ERR_PKG_PK_HEADER_MISMATCH: a $pkg header is not allowed in a nested directory package"; }
+    $if (id == 241) { $ret "ERR_PKG_VPI_RESERVED_NAME: vpi is a reserved module name"; }
+    $if (id == 242) { $ret "ERR_PKG_VPI_HEADER_MISMATCH: a $pkg header is not allowed in a nested directory package"; }
     $if (id == 243) { $ret "ERR_MOD_002: the symbol is not exported by the facade of the directory package"; }
     $if (id == 244) { $ret "this operator is not defined for floating-point operands (only + - * / and the comparisons are)"; }
     $if (id == 245) { $ret "the operator / takes floating-point operands; use // for integers"; }
@@ -7473,7 +7473,7 @@ $fn:"un_cat"(int64 a, int64 alen, ptr b) -> int64 {
     $ret out;
 }
 
-# un_facade_at(base, blen, name) -> the address of the text base/name (name is "/pk.vtra" and the like; an empty base drops the slash).
+# un_facade_at(base, blen, name) -> the address of the text base/name (name is "/vpi.vtra" and the like; an empty base drops the slash).
 $fn:"un_facade_at"(int64 base, int64 blen, ptr name) -> int64 {
     $if (blen == 0) {
         $ret un_cat(base, 0, name + 1);
@@ -7489,17 +7489,17 @@ $fn:"un_name_eq"(int64 a, int64 alen, int64 b, int64 blen) -> int64 {
     $ret sr_eq(a, b, alen);
 }
 
-# un_last_is_pk(text, len) -> 1 when the last path segment of the text is pk.
-$fn:"un_last_is_pk"(int64 text, int64 len) -> int64 {
-    $if (len < 2 || load_u8(text + len - 1) != 107 || load_u8(text + len - 2) != 112) {
+# un_last_is_vpi(text, len) -> 1 when the last path segment of the text is vpi.
+$fn:"un_last_is_vpi"(int64 text, int64 len) -> int64 {
+    $if (len < 3 || load_u8(text + len - 1) != 105 || load_u8(text + len - 2) != 112 || load_u8(text + len - 3) != 118) {
         $ret 0;
     }
-    $ret len == 2 || load_u8(text + len - 3) == 47;
+    $ret len == 3 || load_u8(text + len - 4) == 47;
 }
 
-# un_warn(unit, line, text) -> 0; one warning line on descriptor 2 (the run goes on): [WARN_PKG_PK_LEGACY_FACADE] text (unit:line).
+# un_warn(unit, line, text) -> 0; one warning line on descriptor 2 (the run goes on): [WARN_PKG_VPI_LEGACY_FACADE] text (unit:line).
 $fn:"un_warn"(int64 unit, int64 line, ptr text) -> int64 {
-    sy_puts(2, "[WARN_PKG_PK_LEGACY_FACADE] ");
+    sy_puts(2, "[WARN_PKG_VPI_LEGACY_FACADE] ");
     sy_puts(2, text);
     sy_puts(2, " (");
     sy_puts(2, un_name(unit));
@@ -7511,10 +7511,10 @@ $fn:"un_warn"(int64 unit, int64 line, ptr text) -> int64 {
 }
 
 # un_pick(importer, base, blen, line, mode) -> the address of the NUL-terminated path of the file that the name base stands for (length in
-# SL_UN_JLEN). mode 0: an import name, the candidates are base.vtra, base/pk.vtra, base/mod.vtra, base/index.vtra; mode 1: the facade of
-# the directory base (the forms . and ..), no file candidate; mode 2: a $module child. Two candidates, or pk.vtra beside a legacy
-# spelling, are ERR_PKG_PK_FACADE_AMBIGUOUS. A legacy facade (mod.vtra, then index.vtra) is used with a warning. Nothing found: a
-# directory is ERR_PKG_PK_NOT_A_PACKAGE (a child: ERR_PKG_PK_MODULE_MISSING), anything else keeps base.vtra so that the reader reports it.
+# SL_UN_JLEN). mode 0: an import name, the candidates are base.vtra, base/vpi.vtra, base/mod.vtra, base/index.vtra; mode 1: the facade of
+# the directory base (the forms . and ..), no file candidate; mode 2: a $module child. Two candidates, or vpi.vtra beside a legacy
+# spelling, are ERR_PKG_VPI_FACADE_AMBIGUOUS. A legacy facade (mod.vtra, then index.vtra) is used with a warning. Nothing found: a
+# directory is ERR_PKG_VPI_NOT_A_PACKAGE (a child: ERR_PKG_VPI_MODULE_MISSING), anything else keeps base.vtra so that the reader reports it.
 $fn:"un_pick"(int64 importer, int64 base, int64 blen, int64 line, int64 mode) -> int64 {
     $var: int64 kf <- 0;
     $var: int64 kp <- 0;
@@ -7531,7 +7531,7 @@ $fn:"un_pick"(int64 importer, int64 base, int64 blen, int64 line, int64 mode) ->
             pf <- 1;
         }
     }
-    kp <- un_facade_at(base, blen, "/pk.vtra");
+    kp <- un_facade_at(base, blen, "/vpi.vtra");
     $if (un_probe(kp) == 1) {
         pp <- 1;
     }
@@ -7552,14 +7552,14 @@ $fn:"un_pick"(int64 importer, int64 base, int64 blen, int64 line, int64 mode) ->
         $ret kf;
     }
     $if (pp != 0) {
-        $ret un_facade_at(base, blen, "/pk.vtra");
+        $ret un_facade_at(base, blen, "/vpi.vtra");
     }
     $if (pm != 0) {
-        un_warn(importer, line, "mod.vtra is a legacy facade name; rename it to pk.vtra");
+        un_warn(importer, line, "mod.vtra is a legacy facade name; rename it to vpi.vtra");
         $ret un_facade_at(base, blen, "/mod.vtra");
     }
     $if (pi != 0) {
-        un_warn(importer, line, "index.vtra is a legacy facade name; rename it to pk.vtra");
+        un_warn(importer, line, "index.vtra is a legacy facade name; rename it to vpi.vtra");
         $ret un_facade_at(base, blen, "/index.vtra");
     }
     $if (mode == 2) {
@@ -7633,10 +7633,10 @@ $fn:"un_inside"(int64 ikey, int64 dir, int64 dlen) -> int64 {
     $ret sr_eq(ikey, dir, dlen) != 0 && load_u8(ikey + dlen) == 47;
 }
 
-# un_facade_flags(key) -> the UF_FACADE or UF_LEGACY bit of a unit path by its file name (pk.vtra; mod.vtra and index.vtra), else 0.
+# un_facade_flags(key) -> the UF_FACADE or UF_LEGACY bit of a unit path by its file name (vpi.vtra; mod.vtra and index.vtra), else 0.
 $fn:"un_facade_flags"(int64 key) -> int64 {
     $var: int64 name <- key + un_dirlen(key);
-    $if (sr_eq_str(name, "pk.vtra") != 0) {
+    $if (sr_eq_str(name, "vpi.vtra") != 0) {
         $ret 2;
     }
     $if (sr_eq_str(name, "mod.vtra") != 0 || sr_eq_str(name, "index.vtra") != 0) {
@@ -7699,7 +7699,7 @@ $fn:"un_exports"(int64 unit, int64 name, int64 nlen) -> int64 {
 }
 
 # un_child_key(unit, rec) -> the address of the path of the file of the child that the module record rec of the unit declares (length in
-# SL_UN_JLEN). The children of a facade (pk.vtra, mod.vtra, index.vtra) live in its directory, those of any other file x.vtra in the folder x.
+# SL_UN_JLEN). The children of a facade (vpi.vtra, mod.vtra, index.vtra) live in its directory, those of any other file x.vtra in the folder x.
 $fn:"un_child_key"(int64 unit, int64 rec) -> int64 {
     $var: int64 key <- un_get(unit, 1);
     $var: int64 dl <- un_dirlen(key);
@@ -7769,9 +7769,9 @@ $fn:"un_ensure"(int64 importer, int64 line, int64 key, int64 klen, int64 depth) 
     $ret unit;
 }
 
-# un_bypass(importer, key, klen, line, depth) -> 0; a path from outside a directory package (a directory D that holds pk.vtra) must go through its
-# facade: for every such D that does not hold the importer, the first path part below D has to be the pk.vtra of D itself or a child that the
-# facade of D declares with $pub $module (the facade is loaded for that). Anything else is ERR_PKG_PK_BYPASS_FACADE.
+# un_bypass(importer, key, klen, line, depth) -> 0; a path from outside a directory package (a directory D that holds vpi.vtra) must go through its
+# facade: for every such D that does not hold the importer, the first path part below D has to be the vpi.vtra of D itself or a child that the
+# facade of D declares with $pub $module (the facade is loaded for that). Anything else is ERR_PKG_VPI_BYPASS_FACADE.
 $fn:"un_bypass"(int64 importer, int64 key, int64 klen, int64 line, int64 depth) -> int64 {
     $var: int64 ikey <- un_get(importer, 1);
     $var: int64 pos <- klen - 1;
@@ -7785,7 +7785,7 @@ $fn:"un_bypass"(int64 importer, int64 key, int64 klen, int64 line, int64 depth) 
     $while (pos > 0) {
         $if (load_u8(key + pos) == 47) {
             mark <- ar_mark(11);
-            fkey <- un_cat(key, pos, "/pk.vtra");
+            fkey <- un_cat(key, pos, "/vpi.vtra");
             fl <- st_get(365);
             $if (un_probe(fkey) == 1 && un_name_eq(key, klen, fkey, fl) == 0 && un_inside(ikey, key, pos) == 0) {
                 start <- pos + 1;
@@ -7847,7 +7847,7 @@ $fn:"un_surface_one"(int64 unit, int64 target, int64 text, int64 n, int64 line) 
 }
 
 # un_surface_all(unit) -> 0; after the unit and its children are loaded: every import of the unit that names symbols of a directory package
-# from outside it is checked against the export surface of the pk.vtra facade (the visible names are what its $export and $reexport blocks list).
+# from outside it is checked against the export surface of the vpi.vtra facade (the visible names are what its $export and $reexport blocks list).
 $fn:"un_surface_all"(int64 unit) -> int64 {
     $var: int64 imps <- un_get(unit, 6);
     $var: int64 nimp <- un_get(unit, 7);
@@ -7942,7 +7942,7 @@ $fn:"un_read"(int64 importer, int64 line, int64 key) -> int64 {
 # un_key_of(importer, path, plen, line, check, depth) -> the address of the NUL-terminated normalized path, extension included, of the file
 # that the import path of a statement of the importing unit names (length in SL_UN_JLEN; scratch region). Below language level 5 (feature
 # dirpackages off) the file is the path with .vtra. With the feature: a symbol tail (::Name or ::{a, b}) is split off; the forms . and ..
-# name the facade of the directory; a path whose last part is pk is the reserved name error; un_pick chooses between the file and the
+# name the facade of the directory; a path whose last part is vpi is the reserved name error; un_pick chooses between the file and the
 # directory facade; check 1 also applies the facade rule (un_bypass, which may load a facade).
 $fn:"un_key_of"(int64 importer, int64 path, int64 plen, int64 line, int64 check, int64 depth) -> int64 {
     $var: int64 on <- lv_on_five(42);
@@ -7977,7 +7977,7 @@ $fn:"un_key_of"(int64 importer, int64 path, int64 plen, int64 line, int64 check,
         st_set(365, nlen + 5);
         $ret norm;
     }
-    $if (dot == 0 && un_last_is_pk(norm, nlen) != 0) {
+    $if (dot == 0 && un_last_is_vpi(norm, nlen) != 0) {
         un_fail(importer, 241, line);
     }
     norm <- un_pick(importer, norm, nlen, line, dot);
@@ -8063,7 +8063,7 @@ $fn:"un_scan_import"(int64 line) -> int64 {
 }
 
 # un_scan_module(unit, line, pub) -> 0; the scratch token is $module at the top level of the unit being scanned: reads the colon, the child name and
-# the semicolon and appends a module record (kind UK_PUB_MODULE when a $pub precedes). The name pk is reserved; a name declared twice is an error.
+# the semicolon and appends a module record (kind UK_PUB_MODULE when a $pub precedes). The name vpi is reserved; a name declared twice is an error.
 $fn:"un_scan_module"(int64 unit, int64 line, int64 pub) -> int64 {
     $var: int64 kind <- lx_scan();
     $var: int64 addr <- 0;
@@ -8081,7 +8081,7 @@ $fn:"un_scan_module"(int64 unit, int64 line, int64 pub) -> int64 {
     }
     addr <- st_get(276) + st_get(268);
     len <- st_get(269);
-    $if (len == 2 && load_u8(addr) == 112 && load_u8(addr + 1) == 107) {
+    $if (len == 3 && load_u8(addr) == 118 && load_u8(addr + 1) == 112 && load_u8(addr + 2) == 105) {
         un_fail(unit, 241, line);
     }
     $while (idx < st_get(358)) {
@@ -8217,7 +8217,7 @@ $fn:"un_append"(int64 unit) -> int64 {
     $ret 0;
 }
 
-# un_check_children(unit) -> 0; every child that the unit declares with $module has to resolve (ERR_PKG_PK_MODULE_MISSING or the ambiguity
+# un_check_children(unit) -> 0; every child that the unit declares with $module has to resolve (ERR_PKG_VPI_MODULE_MISSING or the ambiguity
 # error otherwise), before any import of the unit is opened.
 $fn:"un_check_children"(int64 unit) -> int64 {
     $var: int64 imps <- un_get(unit, 6);

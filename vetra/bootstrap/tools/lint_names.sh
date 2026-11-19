@@ -13,8 +13,8 @@
 #                below, stage/phase/plan/part followed by digits, s<digits>, l<digits>[letter]
 #   text-word    a line contains one of the banned words (whole word, any case; stage followed by a digit counts too)
 #   text-dmp     a line refers to the private notes folder (a path starting with a dot and the letters dmp)
-#   pk-ambiguous, pk-reserved, pk-module-missing, pk-module-duplicate, pk-header  directory-package errors of the facade file pk.vtra (rules and ids in
-#                pk_rules.awk; the message carries the symbolic ERR_PKG_PK_* id). pk-orphan, pk-legacy, pk-outside-root are warnings (WARN_PKG_PK_*):
+#   vpi-ambiguous, vpi-reserved, vpi-module-missing, vpi-module-duplicate, vpi-header  directory-package errors of the facade file vpi.vtra (rules and ids in
+#                vpi_rules.awk; the message carries the symbolic ERR_PKG_VPI_* id). vpi-orphan, vpi-legacy, vpi-outside-root are warnings (WARN_PKG_VPI_*):
 #                printed on stderr, they do not change the exit status unless --deny-warnings is given.
 # Spec-mandated digits (x86_64, uint8, ERR_BOOT_002) are fine: only the patterns above are rejected.
 #
@@ -84,13 +84,13 @@ if [ "$DO_NAMES" -eq 1 ]; then
             if (l ~ /(^|[^a-z0-9])(phase|plan)([^a-z0-9]|$)|(^|[^a-z0-9])stage[ _-]?[0-9]/) printf "text-word\t%s\t%s\tbanned ordinal or milestone word\n", f, ln
         }' >> "$V"
     done < "$TMP/files"
-    # ---- directory packages (pk.vtra): layout rules of pk_rules.awk; warnings go to stderr unless --deny-warnings
+    # ---- directory packages (vpi.vtra): layout rules of vpi_rules.awk; warnings go to stderr unless --deny-warnings
     ( cd "$ROOT" && find . -path ./.git -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort ) > "$TMP/allfiles"
-    awk -f "$HERE/pk_rules.awk" -v root="$ROOT" -v files="$TMP/allfiles" /dev/null | awk -F'\t' -v deny="$DENY" -v we="$TMP/warnings" '
+    awk -f "$HERE/vpi_rules.awk" -v root="$ROOT" -v files="$TMP/allfiles" /dev/null | awk -F'\t' -v deny="$DENY" -v we="$TMP/warnings" '
         function rule(id) {
-            if (id ~ /AMBIGUOUS/) return "pk-ambiguous"; if (id ~ /RESERVED/) return "pk-reserved"; if (id ~ /MODULE_MISSING/) return "pk-module-missing"
-            if (id ~ /MODULE_DUPLICATE/) return "pk-module-duplicate"; if (id ~ /HEADER/) return "pk-header"; if (id ~ /ORPHAN/) return "pk-orphan"
-            if (id ~ /LEGACY/) return "pk-legacy"; return "pk-outside-root"
+            if (id ~ /AMBIGUOUS/) return "vpi-ambiguous"; if (id ~ /RESERVED/) return "vpi-reserved"; if (id ~ /MODULE_MISSING/) return "vpi-module-missing"
+            if (id ~ /MODULE_DUPLICATE/) return "vpi-module-duplicate"; if (id ~ /HEADER/) return "vpi-header"; if (id ~ /ORPHAN/) return "vpi-orphan"
+            if (id ~ /LEGACY/) return "vpi-legacy"; return "vpi-outside-root"
         }
         { line = sprintf("%s\t%s\t%s\t[%s] %s", rule($2), $3, $4, $2, $5)
           if ($1 == "ERR" || deny == 1) print line; else print line >> we }' >> "$V"

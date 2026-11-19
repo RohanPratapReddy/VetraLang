@@ -570,7 +570,7 @@ Deterministic conversion `to_snake(old)`:
 - Keywords, bare aliases, shadowing: [`language-keywords-and-state-machines-reference.md`](language-keywords-and-state-machines-reference.md) Section 18
 - Diagnostics registry, lint levels and groups, `E0816`..`E0818`: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)
 - Attributes (`@link_name`, `@no_mangle`, `@generated`): [`directives-and-build-profiles.md`](directives-and-build-profiles.md)
-- Package names and manifests: [`modules-and-package-manager.md`](modules-and-package-manager.md); the directory-package file `pk.vtra` (exact lowercase name, reserved module name `pk`, child names are snake_case file or folder names without digits or hyphens): Section 10 of the same document
+- Package names and manifests: [`modules-and-package-manager.md`](modules-and-package-manager.md); the directory-package file `vpi.vtra` (exact lowercase name, reserved module name `pk`, child names are snake_case file or folder names without digits or hyphens): Section 10 of the same document
 - VBF validated symbol set (names are a DCVBF fact), 255 limit: [`../platform/vbf/4-pools-types-and-symbol-tables.md`](../platform/vbf/4-pools-types-and-symbol-tables.md)
 - Rule engine, autofix, baselines and the new rule families that extend the `naming` group's machinery (extension only, no redefinition): [`../std/core/std-lint-and-analysis-library.md`](../std/core/std-lint-and-analysis-library.md)
 - `vetra lint` options: [`../cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md)

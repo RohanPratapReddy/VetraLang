@@ -20,6 +20,6 @@ Facade `../vdk_layout.vtra`, parts in this folder. Import: `$import: $vdk::vdk_l
 `home`: `vdk_home_resolve vdk_home_from_exe vdk_host_count vdk_host_row vdk_host_find vdk_exe_name`, `VDK_HOME_*`.
 `compat`: `vdk_runtime_accepts vdk_release_aligned vdk_edition_in_window vdk_lang_level_max vdk_lang_level_ok vdk_source_needs`.
 
-## `pk_errors`
+## `vpi_errors`
 
-`ERR_PKG_PK_*` (9 errors, local values -101 to -109) and `WARN_PKG_PK_*` (3 warnings, -201 to -203) as constants, plus `vdk_pkdiag_count vdk_pkdiag_row vdk_pkdiag_find vdk_pkdiag_name vdk_pkdiag_severity vdk_pkdiag_exit vdk_pkdiag_publish_id`. Rows `name|severity|local value|note printed`. Fatal ids exit 3; warnings exit 0 unless denied; `vetra pkg publish` reports the whole family as `ERR_PKG_016`. Registry ordinals are pending: the names are the contract and the negative local values never collide with registry numbers. `vdk_error_name` and `vdk_error_number` are unchanged (they know the registered statuses only).
+`ERR_PKG_VPI_*` (9 errors, local values -101 to -109) and `WARN_PKG_VPI_*` (3 warnings, -201 to -203) as constants, plus `vdk_pkdiag_count vdk_pkdiag_row vdk_pkdiag_find vdk_pkdiag_name vdk_pkdiag_severity vdk_pkdiag_exit vdk_pkdiag_publish_id`. Rows `name|severity|local value|note printed`. Fatal ids exit 3; warnings exit 0 unless denied; `vetra pkg publish` reports the whole family as `ERR_PKG_016`. Registry ordinals are pending: the names are the contract and the negative local values never collide with registry numbers. `vdk_error_name` and `vdk_error_number` are unchanged (they know the registered statuses only).

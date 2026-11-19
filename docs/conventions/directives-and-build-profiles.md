@@ -66,7 +66,7 @@ $import: $std::gpu::cuda;
 | Property | Rule |
 | :--- | :--- |
 | Evaluation phase | after Phase-0 `__comp_*__` engine controls, **before** name resolution and type checking; a false predicate removes the annotated item from the AST (the tokens must still *parse*, see Section 10.3) |
-| Applicable to | `$fn`, `$mtd`, `$cls`, `$struct`, `$enum`, `$trait`, `$stmac` declarations; `$import` / `at $env:...` ingestion lines; `$module` declarations of a `pk.vtra`; `$const` / `$static` / `$var` module items; `$current_state` bindings inside `$stmac` (shown in Section 5); `$test` / `$bench` / `$fuzz` / `$kat` items |
+| Applicable to | `$fn`, `$mtd`, `$cls`, `$struct`, `$enum`, `$trait`, `$stmac` declarations; `$import` / `at $env:...` ingestion lines; `$module` declarations of a `vpi.vtra`; `$const` / `$static` / `$var` module items; `$current_state` bindings inside `$stmac` (shown in Section 5); `$test` / `$bench` / `$fuzz` / `$kat` items |
 | Applicable to *(proposed)* | struct fields, enum variants, match arms, individual statements and expressions, and conditional attribute application (Rust `#[cfg_attr(pred, attr)]`, `cfg!(...)`): **PENDING R2-A4-06** |
 | Duplicate definitions | two mutually exclusive `@cfg` items may define the same name; if both predicates can be true for one target the compiler reports `E0600`-range "duplicate definition" after cfg evaluation |
 | Exhaustiveness | the compiler does not prove that some branch is active: if every `@cfg` alternative of a called function is false the call fails name resolution (`E1000`-range unresolved symbol) with a note listing the cfg alternatives |
@@ -915,7 +915,7 @@ $fn:"simd_fast_path"(Arr[float32:64] buf) -> float32 {
 ## 10.5 Cross-Links
 - Phase-0 `__comp_*__` & `__mk_*__` controls: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)
 - Build profiles & `.vtramk` integration: [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md)
-- `@cfg` and attributes apply to `$module` declarations and items of a `pk.vtra` like to any module item; a `$module` pruned by `@cfg` is not resolved and not an orphan. Directory packages: [`modules-and-package-manager.md`](modules-and-package-manager.md) Section 10
+- `@cfg` and attributes apply to `$module` declarations and items of a `vpi.vtra` like to any module item; a `$module` pruned by `@cfg` is not resolved and not an orphan. Directory packages: [`modules-and-package-manager.md`](modules-and-package-manager.md) Section 10
 - Diagnostic suppression (`@warn.allow`, `@error.deny`): [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)
 - Normative `$std::testing` assertions (`assert_eq`, `assert_ne`, `assert_true`, `assert_false`, `assert_close`, `$fail`, `$match`): [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md)
 

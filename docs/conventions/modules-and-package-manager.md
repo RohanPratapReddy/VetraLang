@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 engine-only `__xxx__` identifiers (`<=12`/`28`/`60` inner chars, zero function/class exceptions, non-exportable) and `$xxx` module metadata (`$name`, `$version`, `$file`, `$main`, `$all`) are governed by [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
-**Contents**: 1 manifest (1.2 full key reference, 1.3 features) · 2 lockfile & resolution (2.3 requirement grammar, 2.4 MVS, 2.5 `$patch`, 2.6 lock spec, 2.7 hermetic resolution) · 3 workspaces (3.2 semantics) · 4 standard library (4.4 versioning/layering, 4.5 name resolution) · 5 lifecycle FSMs (5.1 build, 5.2 fetch) · 6 supplemental reference · 7 registry protocol, publishing, supply-chain security · 8 `vetra pkg` command reference · 9 `ERR_PKG_*` ids, tests, cross-links · 10 directory packages (`pk.vtra`: grammar, resolution, visibility, init order, hashing, diagnostics, comparison).
+**Contents**: 1 manifest (1.2 full key reference, 1.3 features) · 2 lockfile & resolution (2.3 requirement grammar, 2.4 MVS, 2.5 `$patch`, 2.6 lock spec, 2.7 hermetic resolution) · 3 workspaces (3.2 semantics) · 4 standard library (4.4 versioning/layering, 4.5 name resolution) · 5 lifecycle FSMs (5.1 build, 5.2 fetch) · 6 supplemental reference · 7 registry protocol, publishing, supply-chain security · 8 `vetra pkg` command reference · 9 `ERR_PKG_*` ids, tests, cross-links · 10 directory packages (`vpi.vtra`: grammar, resolution, visibility, init order, hashing, diagnostics, comparison).
 
 > **Execution classes**: manifest parsing, MVS and lock hashing are pure/CPU-bound. All registry, network and download operations are **ASYNC** (`$handle[...]`, completion through `$intr_cycle`); the only **SYNC-GATE** is the atomic rename + durability fence that publishes a verified cache entry (and constant-time hash comparison).
 
@@ -562,7 +562,7 @@ $fn:"tensor_algebra_pipeline"($mat[f32, 64, 64] A, $mat[f32, 64, 64] B, $vec[f32
 
 ## 4.5 Name Resolution Summary (Pointer to the Authoritative Rules)
 
-> **Directory packages**: step 3 below resolves a directory to its `pk.vtra` facade (Section 10); a directory without `pk.vtra` is a plain folder and not importable as a package.
+> **Directory packages**: step 3 below resolves a directory to its `vpi.vtra` facade (Section 10); a directory without `vpi.vtra` is a plain folder and not importable as a package.
 
 The authoritative module-resolution order, `$default`/`$installed` scopes, relative paths, git/url ingestion and wildcard rules are in [`imports-and-exports.md`](imports-and-exports.md) Sections 1-2; this document adds the **package-level** layer in front of them:
 
@@ -709,7 +709,7 @@ Additional ecosystems for reference: **Go modules** (`go.mod` minimum versions +
 
 1. **Directory & File Resolution**:
    - Package entry points are `src/lib.vtra` (library) and `src/main.vtra` (binary).
-   - A submodule `a::b` resolves to either `src/a/b.vtra` OR `src/a/b/mod.vtra` (never both simultaneously; having both `b.vtra` and `b/mod.vtra` is a fatal ambiguity error, `ERR_PKG_018`). **Update**: the directory facade is now `src/a/b/pk.vtra` (Section 10); `mod.vtra` is the deprecated spelling (`WARN_PKG_PK_LEGACY_FACADE`), and `b.vtra` beside `b/pk.vtra` is `ERR_PKG_PK_FACADE_AMBIGUOUS`. The `mod.vtra` names in the example below are the transitional form of `pk.vtra`.
+   - A submodule `a::b` resolves to either `src/a/b.vtra` OR `src/a/b/mod.vtra` (never both simultaneously; having both `b.vtra` and `b/mod.vtra` is a fatal ambiguity error, `ERR_PKG_018`). **Update**: the directory facade is now `src/a/b/vpi.vtra` (Section 10); `mod.vtra` is the deprecated spelling (`WARN_PKG_VPI_LEGACY_FACADE`), and `b.vtra` beside `b/vpi.vtra` is `ERR_PKG_VPI_FACADE_AMBIGUOUS`. The `mod.vtra` names in the example below are the transitional form of `vpi.vtra`.
    - Parent modules declare child modules explicitly with `$module: b;` (or `$pub $module: b;`).
 2. **Scoped Visibility Modifiers**:
    - **Unqualified / `_name`**: Private to the defining module file (and its inline child modules).
@@ -920,7 +920,7 @@ Symbolic ordinal ids in the sense of [`error-handling-and-diagnostics.md`](error
 | `ERR_PKG_015` | `3` | fatal | duplicate workspace member name or path |
 | `ERR_PKG_016` | `3` | fatal | publish validation failed (metadata, `*` requirement, path-only dependency, confusable name, forbidden file, semver-check) |
 | `ERR_PKG_017` | `3` | fatal | `$dev_dependencies` package used from production (`src/`) code, or `$build_dependencies` used from target code |
-| `ERR_PKG_018` | `3` | fatal | ambiguous module file: both `a/b.vtra` and `a/b/mod.vtra` exist (Section 6.2); the `pk.vtra` successors are the `ERR_PKG_PK_*` ids of Section 10.8 |
+| `ERR_PKG_018` | `3` | fatal | ambiguous module file: both `a/b.vtra` and `a/b/mod.vtra` exist (Section 6.2); the `vpi.vtra` successors are the `ERR_PKG_VPI_*` ids of Section 10.8 |
 | `ERR_PKG_019` | `3` | fatal | `$edition` or `$min_vetra` not supported by this toolchain |
 | `ERR_PKG_020` | `3` | fatal | two packages declare the same `$links` native library |
 | `ERR_PKG_021` | `3` | fatal | vendored directory inconsistent with `pkg.lock` |
@@ -983,26 +983,26 @@ Complexity targets: `10,000` packages / `40,000` edges resolve in `< 25 ms` from
 
 ---
 
-# 10. DIRECTORY PACKAGES: THE `pk.vtra` FACADE FILE
+# 10. DIRECTORY PACKAGES: THE `vpi.vtra` FACADE FILE
 
-This section is the normative definition of **`pk.vtra`**, the directory-package file of Vetra. It plays the role of Python's `__init__.py` and Rust's `mod.rs`: a directory that contains a file named `pk.vtra` is a **directory package**; the file is its facade, its declaration list, its package-level scope and its public surface. It is the single mechanism by which source trees are grouped into packages at any depth: in user code, in `std/`, `non_std/` and `platform/`, in tests, examples and generated trees.
+This section is the normative definition of **`vpi.vtra`**, the directory-package file of Vetra. It plays the role of Python's `__init__.py` and Rust's `mod.rs`: a directory that contains a file named `vpi.vtra` is a **directory package**; the file is its facade, its declaration list, its package-level scope and its public surface. It is the single mechanism by which source trees are grouped into packages at any depth: in user code, in `std/`, `non_std/` and `platform/`, in tests, examples and generated trees.
 
-Terminology: a **manifest package** is the unit described by `registrar.pkg.yml` (Sections 1 to 3); a **directory package** is a directory with a `pk.vtra`. A manifest package contains a tree of directory packages below its source root. The two layers do not replace each other (Section 10.6).
+Terminology: a **manifest package** is the unit described by `registrar.pkg.yml` (Sections 1 to 3); a **directory package** is a directory with a `vpi.vtra`. A manifest package contains a tree of directory packages below its source root. The two layers do not replace each other (Section 10.6).
 
 ## 10.1 Definition and Rules in Brief
 
-1. A directory `D` is a directory package if and only if `D/pk.vtra` exists. Directories without `pk.vtra` are **plain folders**: they hold files and further folders, they are never importable as packages, and they never become a package by accident (no auto-discovery, no namespace packages).
-2. `$import: pkg::dir` and the path form `at $env:$path <- "./dir" get ...` resolve a directory package to `dir/pk.vtra`. Importers receive the **export surface of `pk.vtra`** and nothing else; the files inside the directory are private implementation (Section 10.4).
-3. `pk.vtra` **declares** its children (files and nested directory packages) with the existing `$module` statement, holds package-level declarations, and re-publishes the public surface with `$export` / `$reexport` (Section 10.2).
+1. A directory `D` is a directory package if and only if `D/vpi.vtra` exists. Directories without `vpi.vtra` are **plain folders**: they hold files and further folders, they are never importable as packages, and they never become a package by accident (no auto-discovery, no namespace packages).
+2. `$import: pkg::dir` and the path form `at $env:$path <- "./dir" get ...` resolve a directory package to `dir/vpi.vtra`. Importers receive the **export surface of `vpi.vtra`** and nothing else; the files inside the directory are private implementation (Section 10.4).
+3. `vpi.vtra` **declares** its children (files and nested directory packages) with the existing `$module` statement, holds package-level declarations, and re-publishes the public surface with `$export` / `$reexport` (Section 10.2).
 4. Nesting is unbounded except by the path-length limit of the VRE (255 UTF-8 bytes, [`../platform/vre/3-module-discovery-resolution-and-versioning.md`](../platform/vre/3-module-discovery-resolution-and-versioning.md) Section 7).
-5. The file name is exactly `pk.vtra` (lowercase, no digits, no hyphen, as required by [`naming-and-identifiers.md`](naming-and-identifiers.md)). `pk` is a **reserved module name**: a child named `pk` cannot be declared, and a file named `pk.vtra` is always a facade, never an ordinary module.
-6. `pk.vtra` replaces `mod.vtra` and `index.vtra` as the directory facade name (Section 10.3 rule 5 states the transition). The file-plus-folder form `<m>.vtra` beside `<m>/` is kept as the **transitional form** (Section 10.3 rule 3).
+5. The file name is exactly `vpi.vtra` (lowercase, no digits, no hyphen, as required by [`naming-and-identifiers.md`](naming-and-identifiers.md)). `pk` is a **reserved module name**: a child named `pk` cannot be declared, and a file named `vpi.vtra` is always a facade, never an ordinary module.
+6. `vpi.vtra` replaces `mod.vtra` and `index.vtra` as the directory facade name (Section 10.3 rule 5 states the transition). The file-plus-folder form `<m>.vtra` beside `<m>/` is kept as the **transitional form** (Section 10.3 rule 3).
 
-## 10.2 The `pk.vtra` File
+## 10.2 The `vpi.vtra` File
 
 ### 10.2.1 Grammar
 
-`pk.vtra` is an ordinary Vetra source file with a restricted head and the full item grammar below it. Nothing new is added to the import or export grammar of [`imports-and-exports.md`](imports-and-exports.md) Section 2.8; the productions below only name which existing statements appear and in which order.
+`vpi.vtra` is an ordinary Vetra source file with a restricted head and the full item grammar below it. Nothing new is added to the import or export grammar of [`imports-and-exports.md`](imports-and-exports.md) Section 2.8; the productions below only name which existing statements appear and in which order.
 
 ```ebnf
 pk_file        = [ pk_header ] { pk_member } ;
@@ -1016,46 +1016,46 @@ pkg_init       = "$pkg_init" ":" "{" { stmt } "}" ;           (* PENDING owner c
 
 Rules:
 
-1. **Header**: `$pkg: name;` is optional. In the facade of a manifest source root it must equal the manifest `$name` (otherwise `ERR_PKG_PK_HEADER_MISMATCH`); in a nested `pk.vtra` it is not allowed (the name of a nested package is its directory name).
-2. **Children**: `$module: x;` declares the child `x`, which is `x.vtra` or the directory package `x/pk.vtra` in the same directory (resolution in Section 10.3). `$pub $module: x;` additionally makes the namespace `<package>::x` addressable from outside; without `$pub` the child is internal and reachable only through what `pk.vtra` re-exports. `$pub(pkg)` and `$pub(super)` follow Section 6.2.
-3. **Imports and exports**: `$import`, `at $env:$path ...`, `$export`, `$reexport` and the additive `$export` blocks of [`imports-and-exports.md`](imports-and-exports.md) Sections 5 and 13.2 behave exactly as in any module. Re-exporting from a child uses an import of the child followed by `$reexport`: `$import: ./codec::{decode_frame}; $reexport: { decode_frame }`. `$export: $all` in `pk.vtra` exports the declarations of `pk.vtra` itself (never the children's items implicitly).
-4. **Package initialisation** (Section 10.5): module-level `$const` and `$static` items of `pk.vtra` are initialised as for any module. The optional `$pkg_init: { ... }` block holds statements that run once, after every child and every import of the package is initialised. **PENDING (owner confirmation)**: the keyword `$pkg_init` is the only new syntax in this section; without it, `$static` initialisers are the only package-level initialisation and everything else in this section stays valid.
-5. **Orphans**: a `.vtra` file or directory package that sits in a package directory but is not declared by `$module` in its `pk.vtra` (and is not a test, example or generated-data folder) is not part of the build: `WARN_PKG_PK_ORPHAN_FILE` (an error under `--deny warnings` and in `vetra pkg publish`). There is no auto-discovery by directory listing (Rust-style explicit declaration, not Python-style implicit discovery).
+1. **Header**: `$pkg: name;` is optional. In the facade of a manifest source root it must equal the manifest `$name` (otherwise `ERR_PKG_VPI_HEADER_MISMATCH`); in a nested `vpi.vtra` it is not allowed (the name of a nested package is its directory name).
+2. **Children**: `$module: x;` declares the child `x`, which is `x.vtra` or the directory package `x/vpi.vtra` in the same directory (resolution in Section 10.3). `$pub $module: x;` additionally makes the namespace `<package>::x` addressable from outside; without `$pub` the child is internal and reachable only through what `vpi.vtra` re-exports. `$pub(pkg)` and `$pub(super)` follow Section 6.2.
+3. **Imports and exports**: `$import`, `at $env:$path ...`, `$export`, `$reexport` and the additive `$export` blocks of [`imports-and-exports.md`](imports-and-exports.md) Sections 5 and 13.2 behave exactly as in any module. Re-exporting from a child uses an import of the child followed by `$reexport`: `$import: ./codec::{decode_frame}; $reexport: { decode_frame }`. `$export: $all` in `vpi.vtra` exports the declarations of `vpi.vtra` itself (never the children's items implicitly).
+4. **Package initialisation** (Section 10.5): module-level `$const` and `$static` items of `vpi.vtra` are initialised as for any module. The optional `$pkg_init: { ... }` block holds statements that run once, after every child and every import of the package is initialised. **PENDING (owner confirmation)**: the keyword `$pkg_init` is the only new syntax in this section; without it, `$static` initialisers are the only package-level initialisation and everything else in this section stays valid.
+5. **Orphans**: a `.vtra` file or directory package that sits in a package directory but is not declared by `$module` in its `vpi.vtra` (and is not a test, example or generated-data folder) is not part of the build: `WARN_PKG_VPI_ORPHAN_FILE` (an error under `--deny warnings` and in `vetra pkg publish`). There is no auto-discovery by directory listing (Rust-style explicit declaration, not Python-style implicit discovery).
 6. **Encoding**: UTF-8, LF, final newline, like every source file; `vetra fmt` orders members as header, `$module` lines (declaration order is semantic, Section 10.5), imports, declarations, `$pkg_init`, `$export` blocks.
 
 ### 10.2.2 Source root of a manifest package
 
-The source root of a manifest package is `src/`. Its facade is `src/lib.vtra` (library) or `src/main.vtra` (binary), **or** `src/pk.vtra` for a library: `src/pk.vtra` is exactly `src/lib.vtra` with the directory-package rules of this section. Having both `src/lib.vtra` and `src/pk.vtra` is `ERR_PKG_PK_FACADE_AMBIGUOUS`. A binary keeps `src/main.vtra` as its entry; it declares children with `$module` and may sit beside a `src/pk.vtra` only when the manifest has a `$lib` target (the library facade).
+The source root of a manifest package is `src/`. Its facade is `src/lib.vtra` (library) or `src/main.vtra` (binary), **or** `src/vpi.vtra` for a library: `src/vpi.vtra` is exactly `src/lib.vtra` with the directory-package rules of this section. Having both `src/lib.vtra` and `src/vpi.vtra` is `ERR_PKG_VPI_FACADE_AMBIGUOUS`. A binary keeps `src/main.vtra` as its entry; it declares children with `$module` and may sit beside a `src/vpi.vtra` only when the manifest has a `$lib` target (the library facade).
 
 ## 10.3 Resolution Rules
 
 Given an import path `s1::s2::...::sn` evaluated after the package layer of Section 4.5 selected a **start directory** (the dependency's source root, the current package's directory for a relative or `$module`-declared first segment, or the `.vlib` member path at run time):
 
-1. **Walk**: for each segment `s` in directory `D` the candidates are the file module `D/s.vtra` and the directory package `D/s/pk.vtra`. The segment must be declared by `$module: s;` in the facade of `D` (or be reachable by a relative path from inside the same package, rule 6). Exactly one candidate may exist; if the candidate is a directory package the walk continues in `D/s/`.
+1. **Walk**: for each segment `s` in directory `D` the candidates are the file module `D/s.vtra` and the directory package `D/s/vpi.vtra`. The segment must be declared by `$module: s;` in the facade of `D` (or be reachable by a relative path from inside the same package, rule 6). Exactly one candidate may exist; if the candidate is a directory package the walk continues in `D/s/`.
 2. **Last segment**: after the last module segment, a remaining name selects a symbol of that module's export surface (`ERR_MOD_002` if not exported). A name that is both a child module and an exported symbol resolves to the module, as in [`imports-and-exports.md`](imports-and-exports.md) Section 2.7 rule 2; write `$import: a::b::{b}` for the symbol.
 3. **Precedence of `<name>.vtra` beside `<name>/`**: the default is **no precedence, no guessing**:
-   - only `<name>.vtra` exists (with or without a plain folder `<name>/` holding its parts): that file is the module. This is the **file-plus-folder transitional form** (the std/platform facade-plus-parts convention): the children declared in `<name>.vtra` resolve inside `<name>/`, which stays a plain folder as long as it holds no `pk.vtra`;
-   - only `<name>/pk.vtra` exists: that directory package is the module;
-   - both `<name>.vtra` and `<name>/pk.vtra` exist: **`ERR_PKG_PK_FACADE_AMBIGUOUS`** (fatal, both paths printed, fix-it "merge `<name>.vtra` into `<name>/pk.vtra` and delete it"). No silent winner, no fall-through to a later resolution scope (consistent with [`imports-and-exports.md`](imports-and-exports.md) Section 1.4 step 2);
-   - `<name>/` exists without `pk.vtra`, no `<name>.vtra`, and the import addresses `<name>` as a module: **`ERR_PKG_PK_NOT_A_PACKAGE`** with the note "add `<name>/pk.vtra` to make this directory a package".
-4. **Path form**: `at $env:$path <- "../shared/linear_algebra" get ...` and the short form `$import: ./linear_algebra::X` apply rule 3 to the last path component (`linear_algebra.vtra` or `linear_algebra/pk.vtra`). The short form `.` names the facade of the current directory (`./pk.vtra`), `..` the facade of the parent directory.
-5. **Legacy spellings** (transition): when `<name>/pk.vtra` is absent, `<name>/mod.vtra` and then `<name>/index.vtra` are still recognised as the directory facade and raise `WARN_PKG_PK_LEGACY_FACADE`; if one of them coexists with `pk.vtra` the result is `ERR_PKG_PK_FACADE_AMBIGUOUS` (this is the successor of `ERR_PKG_018`, which remains the id for the `b.vtra` plus `b/mod.vtra` case in trees that have not migrated). `vetra pkg facades --to-pk` (PENDING, Section 10.10) rewrites the tree.
-6. **Encapsulation of the inside**: a file inside a directory package can be reached from **outside that directory** only through the package's facade. A relative path or `$module`-style import that names an inner file or an undeclared child from outside the package is `ERR_PKG_PK_BYPASS_FACADE`. Inside the package, siblings import each other by `./name`, and a child imports the package-level declarations of its facade by `.` (Section 10.5 explains why this is not a cycle).
+   - only `<name>.vtra` exists (with or without a plain folder `<name>/` holding its parts): that file is the module. This is the **file-plus-folder transitional form** (the std/platform facade-plus-parts convention): the children declared in `<name>.vtra` resolve inside `<name>/`, which stays a plain folder as long as it holds no `vpi.vtra`;
+   - only `<name>/vpi.vtra` exists: that directory package is the module;
+   - both `<name>.vtra` and `<name>/vpi.vtra` exist: **`ERR_PKG_VPI_FACADE_AMBIGUOUS`** (fatal, both paths printed, fix-it "merge `<name>.vtra` into `<name>/vpi.vtra` and delete it"). No silent winner, no fall-through to a later resolution scope (consistent with [`imports-and-exports.md`](imports-and-exports.md) Section 1.4 step 2);
+   - `<name>/` exists without `vpi.vtra`, no `<name>.vtra`, and the import addresses `<name>` as a module: **`ERR_PKG_VPI_NOT_A_PACKAGE`** with the note "add `<name>/vpi.vtra` to make this directory a package".
+4. **Path form**: `at $env:$path <- "../shared/linear_algebra" get ...` and the short form `$import: ./linear_algebra::X` apply rule 3 to the last path component (`linear_algebra.vtra` or `linear_algebra/vpi.vtra`). The short form `.` names the facade of the current directory (`./vpi.vtra`), `..` the facade of the parent directory.
+5. **Legacy spellings** (transition): when `<name>/vpi.vtra` is absent, `<name>/mod.vtra` and then `<name>/index.vtra` are still recognised as the directory facade and raise `WARN_PKG_VPI_LEGACY_FACADE`; if one of them coexists with `vpi.vtra` the result is `ERR_PKG_VPI_FACADE_AMBIGUOUS` (this is the successor of `ERR_PKG_018`, which remains the id for the `b.vtra` plus `b/mod.vtra` case in trees that have not migrated). `vetra pkg facades --to-vpi` (PENDING, Section 10.10) rewrites the tree.
+6. **Encapsulation of the inside**: a file inside a directory package can be reached from **outside that directory** only through the package's facade. A relative path or `$module`-style import that names an inner file or an undeclared child from outside the package is `ERR_PKG_VPI_BYPASS_FACADE`. Inside the package, siblings import each other by `./name`, and a child imports the package-level declarations of its facade by `.` (Section 10.5 explains why this is not a cycle).
 7. **Case and normalisation**: segment comparison is byte-wise on NFC names, as in [`imports-and-exports.md`](imports-and-exports.md) Section 13.2; two directory entries differing only in case are ambiguous on case-insensitive file systems.
-8. **Run time**: a directory package `a/b/c` of manifest package `p` is the member `a/b/c` of `p.vlib`; the facade is stored as the member's interface record (`.vdep`) and its initialisation entry. The VRE never reads `pk.vtra` source; the rule table of [`../platform/vre/3-module-discovery-resolution-and-versioning.md`](../platform/vre/3-module-discovery-resolution-and-versioning.md) Section 7 applies unchanged.
+8. **Run time**: a directory package `a/b/c` of manifest package `p` is the member `a/b/c` of `p.vlib`; the facade is stored as the member's interface record (`.vdep`) and its initialisation entry. The VRE never reads `vpi.vtra` source; the rule table of [`../platform/vre/3-module-discovery-resolution-and-versioning.md`](../platform/vre/3-module-discovery-resolution-and-versioning.md) Section 7 applies unchanged.
 
 ## 10.4 Visibility Rules
 
 | Item | Visible to |
 | :--- | :--- |
-| declaration in `pk.vtra`, no modifier or `_name` | `pk.vtra` only (and its inline modules) |
-| `$pub(super)` declaration in a child | the child's facade (`pk.vtra`) and the child's siblings |
+| declaration in `vpi.vtra`, no modifier or `_name` | `vpi.vtra` only (and its inline modules) |
+| `$pub(super)` declaration in a child | the child's facade (`vpi.vtra`) and the child's siblings |
 | `$pub(pkg)` declaration | every module of the same manifest package (never exported) |
-| `$pub` declaration plus `$export` / `$reexport` in `pk.vtra` | every importer of the directory package |
+| `$pub` declaration plus `$export` / `$reexport` in `vpi.vtra` | every importer of the directory package |
 | `$pub $module: x;` | the namespace `<package>::x` is addressable by importers; they still see only `x`'s own export surface |
-| `$module: x;` without `$pub` | internal; importers cannot name `x` (`ERR_PKG_PK_BYPASS_FACADE`) |
+| `$module: x;` without `$pub` | internal; importers cannot name `x` (`ERR_PKG_VPI_BYPASS_FACADE`) |
 
-- The export surface of a directory package is exactly its `pk.vtra` `$export` blocks (additive blocks merged, duplicates `ERR_MOD_501`). A symbol that exists in a child but is not re-exported by `pk.vtra` is not exported by the package (`ERR_MOD_002`, with the nearest candidates and the note "declared in child `x`, not re-exported").
+- The export surface of a directory package is exactly its `vpi.vtra` `$export` blocks (additive blocks merged, duplicates `ERR_MOD_501`). A symbol that exists in a child but is not re-exported by `vpi.vtra` is not exported by the package (`ERR_MOD_002`, with the nearest candidates and the note "declared in child `x`, not re-exported").
 - Re-exporting a `$pub(pkg)` or `$pub(super)` symbol through the facade is the visibility leak `ERR_MOD_501`.
 - The reserved-name rules of [`imports-and-exports.md`](imports-and-exports.md) Section 7 (`__xxx`, `__xxx__`, `_private`) apply to the facade exports unchanged.
 
@@ -1063,7 +1063,7 @@ Given an import path `s1::s2::...::sn` evaluated after the package layer of Sect
 
 The compiler models each directory package as **two nodes** of the import DAG ([`imports-and-exports.md`](imports-and-exports.md) Section 1.4 step 5):
 
-- the **declaration node**: the items declared in `pk.vtra` (`$const`, `$static`, functions, types) and its imports;
+- the **declaration node**: the items declared in `vpi.vtra` (`$const`, `$static`, functions, types) and its imports;
 - the **export node**: the `$export` / `$reexport` surface, which depends on the children it re-publishes.
 
 Edges: export node -> declaration node; export node -> every re-exported child; child -> declaration node (when the child imports the facade with `.`); there is **no** edge from a declaration node to a child. Consequently a child using the package's own declarations is not a cycle, while a facade whose *declarations* need a child's items is rejected as an unresolved name (`ERR_MOD_001`; use `$pkg_init` or a function body, which are not initialisers).
@@ -1071,34 +1071,34 @@ Edges: export node -> declaration node; export node -> every re-exported child; 
 Initialisation proceeds in this order, entirely at compile time for `$const` and before `$main` in dependency order for `$static` ([`imports-and-exports.md`](imports-and-exports.md) Section 1.4 step 8; Vetra modules still have no import-time side effects):
 
 1. the packages and modules that the directory package imports (every edge leaving the package's nodes), in topological order of the DAG;
-2. the declaration node of `pk.vtra`, items in dependency order, ties broken by source order;
-3. the children, in topological order among siblings; ties are broken by the **order of the `$module` lines in `pk.vtra`**, so the order is deterministic and visible in the source;
+2. the declaration node of `vpi.vtra`, items in dependency order, ties broken by source order;
+3. the children, in topological order among siblings; ties are broken by the **order of the `$module` lines in `vpi.vtra`**, so the order is deterministic and visible in the source;
 4. the `$pkg_init` block (PENDING keyword), once, after rule 3;
 5. the parent package continues.
 
-Each package initialises exactly once per image; a `$lazy` import of a directory package defers the whole sequence to the first access (trampoline of [`imports-and-exports.md`](imports-and-exports.md) Section 4). Cycles: two siblings that import each other, a child that imports a sibling that re-imports it through the facade's export node, or a cycle between two directory packages is `ERR_MOD_003` with the shortest cycle printed (each package prints as `dir/pk.vtra`). A cyclic dependency between `$static` initialisers inside one declaration node is `ERR_PKG_PK_INIT_CYCLE`. Package-level (manifest) cycles stay `ERR_PKG_006`.
+Each package initialises exactly once per image; a `$lazy` import of a directory package defers the whole sequence to the first access (trampoline of [`imports-and-exports.md`](imports-and-exports.md) Section 4). Cycles: two siblings that import each other, a child that imports a sibling that re-imports it through the facade's export node, or a cycle between two directory packages is `ERR_MOD_003` with the shortest cycle printed (each package prints as `dir/vpi.vtra`). A cyclic dependency between `$static` initialisers inside one declaration node is `ERR_PKG_VPI_INIT_CYCLE`. Package-level (manifest) cycles stay `ERR_PKG_006`.
 
 ## 10.6 Interaction With `registrar.pkg.yml`, Workspaces and Roots
 
 | Question | Rule |
 | :--- | :--- |
-| manifest root versus package root | the **manifest root** is the directory holding `registrar.pkg.yml`; the **source root** is `src/` below it; `pk.vtra` roots are the directories below the source root. A `pk.vtra` next to `registrar.pkg.yml` (outside any source root) is not a facade: `WARN_PKG_PK_OUTSIDE_SOURCE_ROOT` |
-| nested manifests | a directory below a source root that holds its own `registrar.pkg.yml` is a separate manifest package; a `pk.vtra` never spans it, and an inner `$module` that points across it is `ERR_PKG_PK_ROOT_NESTED_MANIFEST` |
-| workspace members | members are found only by `registrar.pkg.yml` ([Section 3.2](#32-workspace-semantics-complete)); a lone `pk.vtra` never makes a workspace member |
+| manifest root versus package root | the **manifest root** is the directory holding `registrar.pkg.yml`; the **source root** is `src/` below it; `vpi.vtra` roots are the directories below the source root. A `vpi.vtra` next to `registrar.pkg.yml` (outside any source root) is not a facade: `WARN_PKG_VPI_OUTSIDE_SOURCE_ROOT` |
+| nested manifests | a directory below a source root that holds its own `registrar.pkg.yml` is a separate manifest package; a `vpi.vtra` never spans it, and an inner `$module` that points across it is `ERR_PKG_VPI_ROOT_NESTED_MANIFEST` |
+| workspace members | members are found only by `registrar.pkg.yml` ([Section 3.2](#32-workspace-semantics-complete)); a lone `vpi.vtra` never makes a workspace member |
 | dependency imports | `$import: dep::dir::Item` selects the dependency's `.vlib` (Section 4.5 step 2), then walks its directory packages by Section 10.3; the first segment after the dependency name is a child of the dependency's source-root facade |
-| path dependencies | `path: "../x"` resolves `x/registrar.pkg.yml`, then `x/src/lib.vtra` or `x/src/pk.vtra` as the root facade |
+| path dependencies | `path: "../x"` resolves `x/registrar.pkg.yml`, then `x/src/lib.vtra` or `x/src/vpi.vtra` as the root facade |
 | test, bench, fuzz, example targets | each target root (`tests/`, `benches/`, `fuzz/`, `examples/`) may contain directory packages with the same rules; they are separate from the library tree and see it only through `$import: <own_package>::...` |
-| std, non_std, platform trees | one manifest per module folder as in [`../vetra/vetra-codebase-scaffolding.md`](../vetra/vetra-codebase-scaffolding.md) Section 2.1; the module's facade is its `pk.vtra` (going forward) |
-| `vetra new --template lib` | scaffolds `src/pk.vtra` (declaring no children and one `$export` block) in place of `src/lib.vtra` once the toolchain implements this section (PENDING, Section 10.10) |
+| std, non_std, platform trees | one manifest per module folder as in [`../vetra/vetra-codebase-scaffolding.md`](../vetra/vetra-codebase-scaffolding.md) Section 2.1; the module's facade is its `vpi.vtra` (going forward) |
+| `vetra new --template lib` | scaffolds `src/vpi.vtra` (declaring no children and one `$export` block) in place of `src/lib.vtra` once the toolchain implements this section (PENDING, Section 10.10) |
 
 ## 10.7 Lockfile and Cache Hashing of the Package Tree
 
-- A source tree is hashed as a **Merkle-style sorted tree**: entries are the relative paths (NFC, `/` separators) of every file that belongs to the manifest package, sorted bytewise, each with its SHA-256; the tree hash is the SHA-256 of the sorted `path NUL file_hash` records. `pk.vtra` files are ordinary entries, so adding, removing or renaming a facade (including moving `m.vtra` to `m/pk.vtra`) changes the hash. This is the hash recorded for path dependencies and verified for registry archives (`ERR_PKG_008` on mismatch).
-- The tree hash input includes no host metadata (no mtime, no mode, no owner); an empty directory contributes nothing, so a directory package is identified by its `pk.vtra` file alone.
+- A source tree is hashed as a **Merkle-style sorted tree**: entries are the relative paths (NFC, `/` separators) of every file that belongs to the manifest package, sorted bytewise, each with its SHA-256; the tree hash is the SHA-256 of the sorted `path NUL file_hash` records. `vpi.vtra` files are ordinary entries, so adding, removing or renaming a facade (including moving `m.vtra` to `m/vpi.vtra`) changes the hash. This is the hash recorded for path dependencies and verified for registry archives (`ERR_PKG_008` on mismatch).
+- The tree hash input includes no host metadata (no mtime, no mode, no owner); an empty directory contributes nothing, so a directory package is identified by its `vpi.vtra` file alone.
 - `pkg.lock` needs **no new key**: the `$checksum` of a dependency already covers the whole tree. `vetra pkg sync --frozen-lockfile` fails (`ERR_PKG_007`) if the tree changed.
-- **Interface hash** of a directory package (`.vdep` key): SHA-256 over the export surface of `pk.vtra` and, in `$module` declaration order, the interface hashes of the re-exported children. A change to a child body that leaves every exported signature unchanged does not change the package's interface hash, so importers of the package are not recompiled (incremental rules of [`../engines/compilation-engine.md`](../engines/compilation-engine.md) Section 17.3).
-- The build-rule cache key of [`../cli/vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) includes the content hash of every `pk.vtra` in the import closure of the compilation unit.
-- `vetra pkg publish` validates the tree before archiving: no orphan files, no unresolved `$module`, no `ERR_PKG_PK_*` error (reported as `ERR_PKG_016`).
+- **Interface hash** of a directory package (`.vdep` key): SHA-256 over the export surface of `vpi.vtra` and, in `$module` declaration order, the interface hashes of the re-exported children. A change to a child body that leaves every exported signature unchanged does not change the package's interface hash, so importers of the package are not recompiled (incremental rules of [`../engines/compilation-engine.md`](../engines/compilation-engine.md) Section 17.3).
+- The build-rule cache key of [`../cli/vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) includes the content hash of every `vpi.vtra` in the import closure of the compilation unit.
+- `vetra pkg publish` validates the tree before archiving: no orphan files, no unresolved `$module`, no `ERR_PKG_VPI_*` error (reported as `ERR_PKG_016`).
 
 ## 10.8 Diagnostics
 
@@ -1106,18 +1106,18 @@ Symbolic ids in the sense of Section 9: names, not registry numbers; the ordinal
 
 | Id | Severity | Condition | Notes printed |
 | :--- | :-: | :--- | :--- |
-| `ERR_PKG_PK_FACADE_AMBIGUOUS` | fatal | `<m>.vtra` and `<m>/pk.vtra` both exist; or `pk.vtra` coexists with `mod.vtra` / `index.vtra` in one directory; or `src/lib.vtra` and `src/pk.vtra` both exist | both paths, fix-it to merge |
-| `ERR_PKG_PK_NOT_A_PACKAGE` | fatal | an import addresses a directory as a module but it has no `pk.vtra` and no sibling `<m>.vtra` | "add `<dir>/pk.vtra`" |
-| `ERR_PKG_PK_MODULE_MISSING` | fatal | `$module: x;` and neither `x.vtra` nor `x/pk.vtra` exists | searched paths, nearest names |
-| `ERR_PKG_PK_MODULE_DUPLICATE` | fatal | the same child declared twice in one `pk.vtra` | both lines |
-| `ERR_PKG_PK_BYPASS_FACADE` | fatal | importing an inner file or an undeclared or non-`$pub` child from outside the package by path | the facade to import instead |
-| `ERR_PKG_PK_RESERVED_NAME` | fatal | `$module: pk;` or an import that names `pk` as a module | rule 5 of Section 10.1 |
-| `ERR_PKG_PK_HEADER_MISMATCH` | fatal | `$pkg:` differs from the manifest `$name`, or appears in a nested `pk.vtra` | both names |
-| `ERR_PKG_PK_INIT_CYCLE` | fatal | `$static` initialisers of one `pk.vtra` depend on each other | the cycle |
-| `ERR_PKG_PK_ROOT_NESTED_MANIFEST` | fatal | a `$module` or relative import crosses into a directory that has its own `registrar.pkg.yml` | both manifest paths |
-| `WARN_PKG_PK_ORPHAN_FILE` | warning | a `.vtra` file or package directory is not declared by its `pk.vtra` | the line to add |
-| `WARN_PKG_PK_LEGACY_FACADE` | warning | `mod.vtra` or `index.vtra` used as the directory facade | `vetra pkg facades --to-pk` |
-| `WARN_PKG_PK_OUTSIDE_SOURCE_ROOT` | warning | `pk.vtra` beside `registrar.pkg.yml` or outside every source root | the roots |
+| `ERR_PKG_VPI_FACADE_AMBIGUOUS` | fatal | `<m>.vtra` and `<m>/vpi.vtra` both exist; or `vpi.vtra` coexists with `mod.vtra` / `index.vtra` in one directory; or `src/lib.vtra` and `src/vpi.vtra` both exist | both paths, fix-it to merge |
+| `ERR_PKG_VPI_NOT_A_PACKAGE` | fatal | an import addresses a directory as a module but it has no `vpi.vtra` and no sibling `<m>.vtra` | "add `<dir>/vpi.vtra`" |
+| `ERR_PKG_VPI_MODULE_MISSING` | fatal | `$module: x;` and neither `x.vtra` nor `x/vpi.vtra` exists | searched paths, nearest names |
+| `ERR_PKG_VPI_MODULE_DUPLICATE` | fatal | the same child declared twice in one `vpi.vtra` | both lines |
+| `ERR_PKG_VPI_BYPASS_FACADE` | fatal | importing an inner file or an undeclared or non-`$pub` child from outside the package by path | the facade to import instead |
+| `ERR_PKG_VPI_RESERVED_NAME` | fatal | `$module: vpi;` or an import that names `vpi` as a module | rule 5 of Section 10.1 |
+| `ERR_PKG_VPI_HEADER_MISMATCH` | fatal | `$pkg:` differs from the manifest `$name`, or appears in a nested `vpi.vtra` | both names |
+| `ERR_PKG_VPI_INIT_CYCLE` | fatal | `$static` initialisers of one `vpi.vtra` depend on each other | the cycle |
+| `ERR_PKG_VPI_ROOT_NESTED_MANIFEST` | fatal | a `$module` or relative import crosses into a directory that has its own `registrar.pkg.yml` | both manifest paths |
+| `WARN_PKG_VPI_ORPHAN_FILE` | warning | a `.vtra` file or package directory is not declared by its `vpi.vtra` | the line to add |
+| `WARN_PKG_VPI_LEGACY_FACADE` | warning | `mod.vtra` or `index.vtra` used as the directory facade | `vetra pkg facades --to-vpi` |
+| `WARN_PKG_VPI_OUTSIDE_SOURCE_ROOT` | warning | `vpi.vtra` beside `registrar.pkg.yml` or outside every source root | the roots |
 
 ## 10.9 Worked Example
 
@@ -1125,20 +1125,20 @@ Symbolic ids in the sense of Section 9: names, not registry numbers; the ordinal
 net_kit/
   registrar.pkg.yml                 # $package: { $name: "net_kit" ... }
   src/
-    pk.vtra                         # root facade of the package (library)
+    vpi.vtra                         # root facade of the package (library)
     net/
-      pk.vtra                       # directory package `net`
+      vpi.vtra                       # directory package `net`
       codec.vtra                    # file module
       wire/
-        pk.vtra                     # nested directory package `net::wire`
+        vpi.vtra                     # nested directory package `net::wire`
         frame.vtra
         checksum.vtra
-    scratch/                        # plain folder: no pk.vtra, not importable
+    scratch/                        # plain folder: no vpi.vtra, not importable
       notes.vtra
 ```
 
 ```vetra
-# File: src/pk.vtra
+# File: src/vpi.vtra
 $pkg: net_kit;
 $pub $module: net;
 $import: ./net::{decode_frame, Frame};
@@ -1146,7 +1146,7 @@ $reexport: { decode_frame, Frame }
 ```
 
 ```vetra
-# File: src/net/pk.vtra  (package net)
+# File: src/net/vpi.vtra  (package net)
 $module: codec;                     # internal child
 $pub $module: wire;                 # namespace net::wire is addressable
 $import: ./codec::{decode_frame};
@@ -1160,7 +1160,7 @@ $import: .::{limit};                # child reads its facade's $pub(super) item
 $import: ./wire::{Frame};           # sibling directory package, through its facade
 $pub $fn: "decode_frame"(bytes: &[uint8]) -> Result[Frame, CodecError] { $ret parse(bytes, limit()); }
 
-# File: src/net/wire/pk.vtra  (package net::wire)
+# File: src/net/wire/vpi.vtra  (package net::wire)
 $module: frame;
 $module: checksum;
 $import: ./frame::{Frame};
@@ -1170,20 +1170,20 @@ $reexport: { Frame }
 Consumer in another package that declared `net_kit` in `$dependencies`:
 
 ```vetra
-$import: net_kit::net::{decode_frame};      # resolves net_kit .vlib -> net/pk.vtra
+$import: net_kit::net::{decode_frame};      # resolves net_kit .vlib -> net/vpi.vtra
 $import: net_kit::net::wire::{Frame};       # nested package
-# $import: net_kit::net::codec::decode_frame;   -> ERR_PKG_PK_BYPASS_FACADE (codec is not $pub)
-# $import: net_kit::scratch::notes::X;           -> ERR_PKG_PK_NOT_A_PACKAGE (plain folder)
+# $import: net_kit::net::codec::decode_frame;   -> ERR_PKG_VPI_BYPASS_FACADE (codec is not $pub)
+# $import: net_kit::scratch::notes::X;           -> ERR_PKG_VPI_NOT_A_PACKAGE (plain folder)
 ```
 
 Initialisation order inside `net_kit::net`: imports of `net` (none external), declaration node (`max_frame_len`, `limit`), children in `$module` order: `codec` (needs `wire`, so `wire` initialises first by topological order, its own `frame` before `checksum` by declaration order unless `frame` imports `checksum`), then the export node.
 
 ## 10.10 Comparison and Pending Items
 
-| Aspect | Vetra `pk.vtra` | Python `__init__.py` | Rust `mod.rs` |
+| Aspect | Vetra `vpi.vtra` | Python `__init__.py` | Rust `mod.rs` |
 | :--- | :--- | :--- | :--- |
-| marker of a package | `pk.vtra` required; plain folders are not packages | optional since PEP 420 (namespace packages) | none required; the `mod` declaration, not the folder, defines a module |
-| file or folder form | `<m>/pk.vtra`; `<m>.vtra` beside `<m>/` is the transitional form; both together is an error | package directory only (a module file `m.py` and package `m/` clash silently by search order) | `m/mod.rs` or `m.rs` plus `m/`; both together is an error |
+| marker of a package | `vpi.vtra` required; plain folders are not packages | optional since PEP 420 (namespace packages) | none required; the `mod` declaration, not the folder, defines a module |
+| file or folder form | `<m>/vpi.vtra`; `<m>.vtra` beside `<m>/` is the transitional form; both together is an error | package directory only (a module file `m.py` and package `m/` clash silently by search order) | `m/mod.rs` or `m.rs` plus `m/`; both together is an error |
 | declares children | yes, `$module` (explicit, orphans warned) | no (any file in the directory is importable) | yes, `mod x;` |
 | re-export surface | `$export` / `$reexport`; importers see only it | `from .x import y` and `__all__` (importers can still reach submodules) | `pub use`, `pub mod` |
 | private by default | yes; `$pub`, `$pub(pkg)`, `$pub(super)` | no (`_x` convention) | yes; `pub`, `pub(crate)`, `pub(super)` |
@@ -1194,4 +1194,4 @@ Initialisation order inside `net_kit::net`: imports of `net` (none external), de
 | nesting | any depth | any depth | any depth |
 | hashing and locking | whole source tree in the Merkle tree hash; per-package interface hash | wheel hash | `Cargo.lock` per crate |
 
-**PENDING owner confirmation**: (1) the `$pkg_init` keyword (Section 10.2.1 rule 4); (2) whether `src/pk.vtra` should become the default library facade in `vetra new --template lib` and whether `src/lib.vtra` is then retired after one edition; (3) the `vetra pkg facades --to-pk [--check]` migration command (CLI document Section 3.2); (4) the numeric ordinals of the `ERR_PKG_PK_*` ids; (5) whether a `$module: $all;` shorthand (declare every sibling in lexical order) is wanted for very large generated packages; the default here is explicit declaration only.
+**PENDING owner confirmation**: (1) the `$pkg_init` keyword (Section 10.2.1 rule 4); (2) whether `src/vpi.vtra` should become the default library facade in `vetra new --template lib` and whether `src/lib.vtra` is then retired after one edition; (3) the `vetra pkg facades --to-vpi [--check]` migration command (CLI document Section 3.2); (4) the numeric ordinals of the `ERR_PKG_VPI_*` ids; (5) whether a `$module: $all;` shorthand (declare every sibling in lexical order) is wanted for very large generated packages; the default here is explicit declaration only.

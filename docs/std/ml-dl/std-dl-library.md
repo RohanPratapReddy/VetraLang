@@ -53,7 +53,11 @@ Cancellation: dropping the `$handle` of an async step rolls the parameters back 
 |   ├── std-dl-distributed-compiler-deploy-library::distributed ($pshard), ::compile/fx/export, ::ao/tflite|
 |   ├── std-dl-domains-vision-text-audio-library  ::vision, ::audio, ::text, ::applications, ::trainer     |
 |   ├── std-langchain-and-langgraph-library.md    $std::langchain, $std::langgraph (Agentic RAG & Pregel)  |
-|   └── std-agent-orchestrators-rewoo-codeact-library.md $std::agent_orch / ::rewoo / ::codeact / ::hybrid|
+|   ├── std-agent-orchestrators-rewoo-codeact-library.md $std::agent_orch / ::rewoo / ::codeact / ::hybrid|
+|   ├── std-dl-training-library.md                $std::dl::training, $std::mactf, $std::vpu_train        |
+|   ├── std-dl-pipeline-utils-library.md          $std::dl::pipeline_utils ($pl / $ppl / Sentinel VPU)   |
+|   ├── std-dl-airllm-library.md                  $std::dl::airllm (6-tier $vmem layer-streamed inference)|
+|   └── std-dl-vllm-library.md                    $std::dl::vllm / ::mactf (PagedKV / Continuous Batching) |
 +----------------------------------------------------------------------------------------------------------+
 ```
 
@@ -67,6 +71,10 @@ Cancellation: dropping the `$handle` of an async step rolls the parameters back 
 | **6** | [`std-dl-domains-vision-text-audio-library.md`](std-dl-domains-vision-text-audio-library.md) | `torchvision`, `torchaudio`, `torchtext`, `keras.applications`, `DlTrainer` | Vision transforms v2 & detection ops (`nms`/`roi_align`/`focal_loss`), Audio spectrograms/MFCC/Resample, Text tokenization/BPE/RoPE, Backbones (`ResNet`/`ViT`/`ConvNeXt`), high-level `DlTrainer` |
 | **7** | [`std-langchain-and-langgraph-library.md`](std-langchain-and-langgraph-library.md) | `$std::langchain`, `$std::langgraph` (`langchain`, `langgraph`, `langgraph_supervisor`, `langgraph_swarm`) | LCEL `Runnable` pipe fusion, Messages/Prompts/Structured Outputs, Tools/HITL, Hybrid RAG (`HNSW`+`BM25`+`RRF`), Pregel `StateGraph`, Channels/Reducers, `Send`, `Command`, `interrupt()`, Time-Travel Checkpointers, `BaseStore`, `ToolNode`, ReAct, Supervisor & Swarm |
 | **8** | [`std-agent-orchestrators-rewoo-codeact-library.md`](std-agent-orchestrators-rewoo-codeact-library.md) | `$std::agent_orch`, `$std::rewoo`, `$std::codeact`, `$std::smolagents` | Plan-and-Execute / `ReWOO` & `LLMCompiler` topological DAG waves (`#E1..#Ek`), `CodeAct` AST/WASM/`E2B`-MicroVM sandbox execution, Native Interleaved `<think>` tool runners, Event-Driven Actor handoffs, and 3-Layer Hybrid `LangGraph + ReWOO + CodeAct` Skeleton+Brain agents |
+| **9** | [`std-dl-training-library.md`](std-dl-training-library.md) | `$std::dl::training`, `$std::mactf`, `$std::vpu_train` | Exhaustive training algorithms/losses/constraints/optimizers/VPU opcodes (Sentinel) + multi-agent coopetition training (`MACTF`) |
+| **10** | [`std-dl-pipeline-utils-library.md`](std-dl-pipeline-utils-library.md) | `$std::dl::pipeline_utils` | Native `$pl`/`$ppl`/`$sig`/`$cl`/`$log` extrapolation + Sentinel backend pipeline utility library |
+| **11** | [`std-dl-airllm-library.md`](std-dl-airllm-library.md) | `$std::dl::airllm` | Ultra-low-VRAM 6-tier `$vmem` layer-streamed inference, sparse MoE selective DMA, tiered KV state & QLoRA/FF fine-tuning |
+| **12** | [`std-dl-vllm-library.md`](std-dl-vllm-library.md) | `$std::dl::vllm`, `$std::dl::vllm::mactf` | vLLM PagedAttention KV, continuous batching, speculative decoding, multi-LoRA Punica/S-LoRA, VPU inference ISA & MACTF rollouts |
 
 ```vetra
 $pkg: {
@@ -85,7 +93,11 @@ $pkg: {
             "std-dl-distributed-compiler-deploy-library.md",
             "std-dl-domains-vision-text-audio-library.md",
             "std-langchain-and-langgraph-library.md",
-            "std-agent-orchestrators-rewoo-codeact-library.md"
+            "std-agent-orchestrators-rewoo-codeact-library.md",
+            "std-dl-training-library.md",
+            "std-dl-pipeline-utils-library.md",
+            "std-dl-airllm-library.md",
+            "std-dl-vllm-library.md"
         ]
     },
 
