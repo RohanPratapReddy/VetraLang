@@ -1,0 +1,58 @@
+$lang: 9;
+# table.vtra : cross language equivalents of doc section 16. loom_mig_equiv(row, lang): lang 0 Rust, 1 Go, 2 Python, 3 Erlang, 4 C++; loom_mig_abstraction(row).
+$fn:"loom_mig_count"() -> uint64 { $ret 8; }
+$fn:"loom_mig_lang_count"() -> uint64 { $ret 5; }
+$fn:"loom_mig_abstraction"(uint64 row) -> &[uint8] {
+    $if (row == 0) { $ret "LoomWorker + LoomSupervisor"; }
+    $if (row == 1) { $ret "$stmac ($struct: $state_*)"; }
+    $if (row == 2) { $ret "$pl / $ppl + $latch"; }
+    $if (row == 3) { $ret "LoomLoadBalancer + LoomEdgeIngressXdsGateway"; }
+    $if (row == 4) { $ret "LoomConsensusMembership + Ticket"; }
+    $if (row == 5) { $ret "LoomWorkflowSagaEngine + LoomWalCacheStore"; }
+    $if (row == 6) { $ret "LoomAgentMcpSessionHost + LoomAllocator"; }
+    $if (row == 7) { $ret "@Loom*Attr ($dec)"; }
+    $ret "";
+}
+$fn:"loom_mig_equiv"(uint64 row, uint64 lang) -> &[uint8] {
+    $if (row == 0 && lang == 0) { $ret "tokio::task + custom restart loop"; }
+    $if (row == 0 && lang == 1) { $ret "errgroup.Group + goroutine restart"; }
+    $if (row == 0 && lang == 2) { $ret "asyncio.TaskGroup / Actor"; }
+    $if (row == 0 && lang == 3) { $ret "gen_server + supervisor"; }
+    $if (row == 0 && lang == 4) { $ret "seastar::future + reactor shard"; }
+    $if (row == 1 && lang == 0) { $ret "Typestate pattern + enum FSM"; }
+    $if (row == 1 && lang == 1) { $ret "Explicit state struct + switch"; }
+    $if (row == 1 && lang == 2) { $ret "transitions / Temporal Workflow"; }
+    $if (row == 1 && lang == 3) { $ret "gen_statem callbacks"; }
+    $if (row == 1 && lang == 4) { $ret "std::variant + state visitor"; }
+    $if (row == 2 && lang == 0) { $ret "tokio::sync::mpsc + rayon"; }
+    $if (row == 2 && lang == 1) { $ret "Bounded chan + fanout goroutines"; }
+    $if (row == 2 && lang == 2) { $ret "asyncio.Queue + gather"; }
+    $if (row == 2 && lang == 3) { $ret "Bounded mailbox + pmap"; }
+    $if (row == 2 && lang == 4) { $ret "spsc_queue + fork-join pool"; }
+    $if (row == 3 && lang == 0) { $ret "tower::balance + hyper"; }
+    $if (row == 3 && lang == 1) { $ret "httputil.ReverseProxy + EWMA"; }
+    $if (row == 3 && lang == 2) { $ret "aiohttp / Envoy xDS control plane"; }
+    $if (row == 3 && lang == 3) { $ret "cowboy + ranch pool"; }
+    $if (row == 3 && lang == 4) { $ret "proxygen / folly::Socket"; }
+    $if (row == 4 && lang == 0) { $ret "openraft + fencing epoch"; }
+    $if (row == 4 && lang == 1) { $ret "etcd/raft + lease revision"; }
+    $if (row == 4 && lang == 2) { $ret "pysyncobj + fencing token"; }
+    $if (row == 4 && lang == 3) { $ret "ra library"; }
+    $if (row == 4 && lang == 4) { $ret "NuRaft"; }
+    $if (row == 5 && lang == 0) { $ret "sqlx outbox + saga worker"; }
+    $if (row == 5 && lang == 1) { $ret "River/Temporal Go SDK + WAL"; }
+    $if (row == 5 && lang == 2) { $ret "temporalio Python SDK"; }
+    $if (row == 5 && lang == 3) { $ret "Saga process + Mnesia"; }
+    $if (row == 5 && lang == 4) { $ret "Outbox WAL + gRPC worker"; }
+    $if (row == 6 && lang == 0) { $ret "rig/candle + slab paged KV"; }
+    $if (row == 6 && lang == 1) { $ret "Go gRPC orchestrator + arena"; }
+    $if (row == 6 && lang == 2) { $ret "Agentic tool host + PagedAttention"; }
+    $if (row == 6 && lang == 3) { $ret "Port NIF -> tensor worker"; }
+    $if (row == 6 && lang == 4) { $ret "CUDA/C++ continuous batching"; }
+    $if (row == 7 && lang == 0) { $ret "Tower Layer + proc-macro attribute"; }
+    $if (row == 7 && lang == 1) { $ret "gRPC Unary/Stream Interceptor"; }
+    $if (row == 7 && lang == 2) { $ret "@functools.wraps async decorator"; }
+    $if (row == 7 && lang == 3) { $ret "Parse transform / telemetry hook"; }
+    $if (row == 7 && lang == 4) { $ret "CRTP / template policy mixin"; }
+    $ret "";
+}

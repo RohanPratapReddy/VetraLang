@@ -1,0 +1,44 @@
+$lang: 1;
+# process.vtra : Process / Subprocess / Pty Runner (docs/std/loom, section 1.8): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_PRC_FAULT.
+# Functions: loom_prc_fsm_next(st, ev) -> next state or -1; loom_prc_symbol_count(); loom_prc_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_PRC_SUBPROCESSCONFINEMENT_NAMESPACESECCOMP <- 0;
+$const: int64 LOOM_PRC_SUBPROCESSCONFINEMENT_CHROOTPIVOTROOT <- 1;
+$const: int64 LOOM_PRC_SUBPROCESSCONFINEMENT_ROOTLESSBUILDERJAIL <- 2;
+$const: int64 LOOM_PRC_SUBPROCESSCONFINEMENT_PTYSESSION <- 3;
+$const: int64 LOOM_PRC_CHILDTERMINATIONESCALATION_SIGTERMONLY <- 0;
+$const: int64 LOOM_PRC_CHILDTERMINATIONESCALATION_SIGTERMTHENSIGKILL <- 1;
+$const: int64 LOOM_PRC_CHILDTERMINATIONESCALATION_PROCESSGROUPTREEKILL <- 2;
+$const: int64 LOOM_PRC_CHILDTERMINATIONESCALATION_DEADMANIMMEDIATE <- 3;
+$const: int64 LOOM_PRC_ST_PREPARING <- 0;
+$const: int64 LOOM_PRC_ST_RUNNING <- 1;
+$const: int64 LOOM_PRC_ST_TERMINATING <- 2;
+$const: int64 LOOM_PRC_ST_EXITED <- 3;
+$const: int64 LOOM_PRC_ST_BLOCKED <- 4;
+$const: int64 LOOM_PRC_EV_CHILD_EXECED <- 0;
+$const: int64 LOOM_PRC_EV_GRACEFUL_STOP <- 1;
+$const: int64 LOOM_PRC_EV_SIGCHLD_REAPED <- 2;
+$const: int64 LOOM_PRC_EV_CLEANED <- 3;
+$const: int64 LOOM_PRC_EV_CLEARED <- 4;
+$fn:"loom_prc_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_PRC_ST_PREPARING && ev == LOOM_PRC_EV_CHILD_EXECED) { $ret LOOM_PRC_ST_RUNNING; }
+    $if (st == LOOM_PRC_ST_RUNNING && ev == LOOM_PRC_EV_GRACEFUL_STOP) { $ret LOOM_PRC_ST_TERMINATING; }
+    $if (st == LOOM_PRC_ST_TERMINATING && ev == LOOM_PRC_EV_SIGCHLD_REAPED) { $ret LOOM_PRC_ST_EXITED; }
+    $if (st == LOOM_PRC_ST_EXITED && ev == LOOM_PRC_EV_CLEANED) { $ret LOOM_PRC_ST_PREPARING; }
+    $if (st == LOOM_PRC_ST_BLOCKED && ev == LOOM_PRC_EV_CLEARED) { $ret LOOM_PRC_ST_PREPARING; }
+    $ret -1;
+}
+$fn:"loom_prc_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_prc_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_prc_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomProcessRunnerConfig"; }
+    $if (i == 1) { $ret "LoomProcessRunnerTicket"; }
+    $if (i == 2) { $ret "LoomProcessRunnerTelemetry"; }
+    $if (i == 3) { $ret "ProcessRunnerExtension"; }
+    $if (i == 4) { $ret "LoomProcessRunner"; }
+    $ret "";
+}
+$fn:"loom_prc_on_pty_resize"() -> int64 { $ret ERR_LOOM_PRC_FAULT; }
+$fn:"loom_prc_on_child_exit"() -> int64 { $ret ERR_LOOM_PRC_FAULT; }
+$fn:"loom_prc_spawn_hardened_child"() -> int64 { $ret ERR_LOOM_PRC_FAULT; }
+$fn:"loom_prc_terminate_process_tree"() -> int64 { $ret ERR_LOOM_PRC_FAULT; }

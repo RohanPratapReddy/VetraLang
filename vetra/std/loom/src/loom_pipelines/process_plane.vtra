@@ -1,0 +1,47 @@
+$lang: 1;
+# process_plane.vtra : Durable-process-engine / Human-task-workflow / Event-runbook & Lock Coordinator (docs/std/loom, section 3.4): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_PRCP_FAULT.
+# Functions: loom_prcp_fsm_next(st, ev) -> next state or -1; loom_prcp_symbol_count(); loom_prcp_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_PRCP_PROCESSSUBRECONCILER_DEFINITIONSPLANE <- 0;
+$const: int64 LOOM_PRCP_PROCESSSUBRECONCILER_RUNSPLANE <- 1;
+$const: int64 LOOM_PRCP_PROCESSSUBRECONCILER_EVENTSTRIGGERSPLANE <- 2;
+$const: int64 LOOM_PRCP_PROCESSSUBRECONCILER_HUMANTASKSPLANE <- 3;
+$const: int64 LOOM_PRCP_PROCESSLOCKACTION_ACQUIREENTITYMUTEX <- 0;
+$const: int64 LOOM_PRCP_PROCESSLOCKACTION_EXTENDLEASE <- 1;
+$const: int64 LOOM_PRCP_PROCESSLOCKACTION_RELEASECLEAN <- 2;
+$const: int64 LOOM_PRCP_PROCESSLOCKACTION_ADMINBREAKLOCK <- 3;
+$const: int64 LOOM_PRCP_ST_DRAFTING <- 0;
+$const: int64 LOOM_PRCP_ST_ACTIVE_VERSION <- 1;
+$const: int64 LOOM_PRCP_ST_AWAITING_HUMAN <- 2;
+$const: int64 LOOM_PRCP_ST_MUTEX_LOCKED <- 3;
+$const: int64 LOOM_PRCP_ST_COMPACTED <- 4;
+$const: int64 LOOM_PRCP_EV_PUBLISHED_IMMUTABLE <- 0;
+$const: int64 LOOM_PRCP_EV_HUMAN_TASK_OPENED <- 1;
+$const: int64 LOOM_PRCP_EV_DECISION_SIGNED <- 2;
+$const: int64 LOOM_PRCP_EV_LOCK_RELEASED_OR_BROKEN <- 3;
+$const: int64 LOOM_PRCP_EV_RESUMED <- 4;
+$fn:"loom_prcp_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_PRCP_ST_DRAFTING && ev == LOOM_PRCP_EV_PUBLISHED_IMMUTABLE) { $ret LOOM_PRCP_ST_ACTIVE_VERSION; }
+    $if (st == LOOM_PRCP_ST_ACTIVE_VERSION && ev == LOOM_PRCP_EV_HUMAN_TASK_OPENED) { $ret LOOM_PRCP_ST_AWAITING_HUMAN; }
+    $if (st == LOOM_PRCP_ST_AWAITING_HUMAN && ev == LOOM_PRCP_EV_DECISION_SIGNED) { $ret LOOM_PRCP_ST_ACTIVE_VERSION; }
+    $if (st == LOOM_PRCP_ST_MUTEX_LOCKED && ev == LOOM_PRCP_EV_LOCK_RELEASED_OR_BROKEN) { $ret LOOM_PRCP_ST_ACTIVE_VERSION; }
+    $if (st == LOOM_PRCP_ST_COMPACTED && ev == LOOM_PRCP_EV_RESUMED) { $ret LOOM_PRCP_ST_ACTIVE_VERSION; }
+    $ret -1;
+}
+$fn:"loom_prcp_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_prcp_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_prcp_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomDurableProcessPlaneConfig"; }
+    $if (i == 1) { $ret "LoomDurableProcessPlaneTicket"; }
+    $if (i == 2) { $ret "LoomDurableProcessPlaneTelemetry"; }
+    $if (i == 3) { $ret "DurableProcessPlaneExtension"; }
+    $if (i == 4) { $ret "LoomDurableProcessPlane"; }
+    $ret "";
+}
+$fn:"loom_prcp_step_definition_publish"() -> int64 { $ret ERR_LOOM_PRCP_FAULT; }
+$fn:"loom_prcp_claim_human_approval"() -> int64 { $ret ERR_LOOM_PRCP_FAULT; }
+$fn:"loom_prcp_run_parameterized_runbook"() -> int64 { $ret ERR_LOOM_PRCP_FAULT; }
+$fn:"loom_prcp_publish_immutable_version"() -> int64 { $ret ERR_LOOM_PRCP_FAULT; }
+$fn:"loom_prcp_claim_skip_locked_step"() -> int64 { $ret ERR_LOOM_PRCP_FAULT; }
+$fn:"loom_prcp_acquire_entity_mutex_fenced"() -> int64 { $ret ERR_LOOM_PRCP_FAULT; }
+$fn:"loom_prcp_checkpoint_continue_as_new"() -> int64 { $ret ERR_LOOM_PRCP_FAULT; }

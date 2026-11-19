@@ -1,0 +1,43 @@
+$lang: 1;
+# timesync.vtra : Time-synchronization / Authenticated-clock / Leap-smear & Fencing-oracle Engine (docs/std/loom, section 7.4): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_TIM_FAULT.
+# Functions: loom_tim_fsm_next(st, ev) -> next state or -1; loom_tim_symbol_count(); loom_tim_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_TIM_TIMEREFERENCETIER_HARDWAREGNSSPPS <- 0;
+$const: int64 LOOM_TIM_TIMEREFERENCETIER_OSCILLATORHOLDOVER <- 3;
+$const: int64 LOOM_TIM_CLOCKSAFETYGATESTATUS_GATEOPENSERVING <- 0;
+$const: int64 LOOM_TIM_CLOCKSAFETYGATESTATUS_WARNINGOFFSETDRIFT <- 1;
+$const: int64 LOOM_TIM_CLOCKSAFETYGATESTATUS_FENCEDREFUSINGSIGN <- 2;
+$const: int64 LOOM_TIM_CLOCKSAFETYGATESTATUS_MANUALOVERRIDECLOSED <- 3;
+$const: int64 LOOM_TIM_ST_COLD_UNSYNCED <- 0;
+$const: int64 LOOM_TIM_ST_LOCKED_OPEN <- 1;
+$const: int64 LOOM_TIM_ST_HOLDOVER_COUNTING <- 2;
+$const: int64 LOOM_TIM_ST_FENCED_CLOSED <- 3;
+$const: int64 LOOM_TIM_ST_SPOOF_EXCLUDED <- 4;
+$const: int64 LOOM_TIM_EV_STRATA_LOCKED <- 0;
+$const: int64 LOOM_TIM_EV_DRIFT_EXCEEDS_LIMIT <- 1;
+$const: int64 LOOM_TIM_EV_BUDGET_EXHAUSTED <- 2;
+$const: int64 LOOM_TIM_EV_SOURCES_VERIFIED <- 3;
+$const: int64 LOOM_TIM_EV_HEALTHY_QUORUM <- 4;
+$fn:"loom_tim_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_TIM_ST_COLD_UNSYNCED && ev == LOOM_TIM_EV_STRATA_LOCKED) { $ret LOOM_TIM_ST_LOCKED_OPEN; }
+    $if (st == LOOM_TIM_ST_LOCKED_OPEN && ev == LOOM_TIM_EV_DRIFT_EXCEEDS_LIMIT) { $ret LOOM_TIM_ST_FENCED_CLOSED; }
+    $if (st == LOOM_TIM_ST_HOLDOVER_COUNTING && ev == LOOM_TIM_EV_BUDGET_EXHAUSTED) { $ret LOOM_TIM_ST_FENCED_CLOSED; }
+    $if (st == LOOM_TIM_ST_FENCED_CLOSED && ev == LOOM_TIM_EV_SOURCES_VERIFIED) { $ret LOOM_TIM_ST_LOCKED_OPEN; }
+    $if (st == LOOM_TIM_ST_SPOOF_EXCLUDED && ev == LOOM_TIM_EV_HEALTHY_QUORUM) { $ret LOOM_TIM_ST_LOCKED_OPEN; }
+    $ret -1;
+}
+$fn:"loom_tim_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_tim_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_tim_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomAuthenticatedTimeOracleConfig"; }
+    $if (i == 1) { $ret "LoomAuthenticatedTimeOracleTicket"; }
+    $if (i == 2) { $ret "LoomAuthenticatedTimeOracleTelemetry"; }
+    $if (i == 3) { $ret "AuthenticatedTimeOracleExtension"; }
+    $if (i == 4) { $ret "LoomAuthenticatedTimeOracle"; }
+    $ret "";
+}
+$fn:"loom_tim_mint_signed_time_receipt"() -> int64 { $ret ERR_LOOM_TIM_FAULT; }
+$fn:"loom_tim_audit_peer_nts_chain"() -> int64 { $ret ERR_LOOM_TIM_FAULT; }
+$fn:"loom_tim_evaluate_and_drive_gate"() -> int64 { $ret ERR_LOOM_TIM_FAULT; }
+$fn:"loom_tim_apply_signed_time_policy"() -> int64 { $ret ERR_LOOM_TIM_FAULT; }
+$fn:"loom_tim_force_gate_incident_override"() -> int64 { $ret ERR_LOOM_TIM_FAULT; }

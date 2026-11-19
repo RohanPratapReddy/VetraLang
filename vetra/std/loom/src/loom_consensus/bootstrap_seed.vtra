@@ -1,0 +1,44 @@
+$lang: 1;
+# bootstrap_seed.vtra : Bootstrap-seed / Tuf-network-map / Trust-root-rotator & Joiner-enrollment Relay (docs/std/loom, section 7.5): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_SEED_FAULT.
+# Functions: loom_seed_fsm_next(st, ev) -> next state or -1; loom_seed_symbol_count(); loom_seed_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_SEED_TUFMETADATAROLE_ROOTTHRESHOLD <- 0;
+$const: int64 LOOM_SEED_TUFMETADATAROLE_TIMESTAMPFRESH <- 1;
+$const: int64 LOOM_SEED_TUFMETADATAROLE_SNAPSHOTMANIFEST <- 2;
+$const: int64 LOOM_SEED_TUFMETADATAROLE_TARGETSNETWORKMAP <- 3;
+$const: int64 LOOM_SEED_SEEDHTTPFRONTKIND_CADDYSTATIC <- 0;
+$const: int64 LOOM_SEED_SEEDHTTPFRONTKIND_NGINXSTATIC <- 1;
+$const: int64 LOOM_SEED_SEEDHTTPFRONTKIND_EMBEDDEDASYNCSERVE <- 2;
+$const: int64 LOOM_SEED_ST_VERIFYING_GENESIS <- 0;
+$const: int64 LOOM_SEED_ST_SERVING_STATIC <- 1;
+$const: int64 LOOM_SEED_ST_ROTATING_ROOTS <- 2;
+$const: int64 LOOM_SEED_ST_DOS_THROTTLED <- 3;
+$const: int64 LOOM_SEED_ST_DRAINING <- 4;
+$const: int64 LOOM_SEED_EV_MAP_VERIFIED <- 0;
+$const: int64 LOOM_SEED_EV_ROOT_ROTATION_PUSHED <- 1;
+$const: int64 LOOM_SEED_EV_MIRRORS_CONVERGED <- 2;
+$const: int64 LOOM_SEED_EV_FLOOD_ABATED <- 3;
+$const: int64 LOOM_SEED_EV_LISTENER_STOPPED <- 4;
+$fn:"loom_seed_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_SEED_ST_VERIFYING_GENESIS && ev == LOOM_SEED_EV_MAP_VERIFIED) { $ret LOOM_SEED_ST_SERVING_STATIC; }
+    $if (st == LOOM_SEED_ST_SERVING_STATIC && ev == LOOM_SEED_EV_ROOT_ROTATION_PUSHED) { $ret LOOM_SEED_ST_ROTATING_ROOTS; }
+    $if (st == LOOM_SEED_ST_ROTATING_ROOTS && ev == LOOM_SEED_EV_MIRRORS_CONVERGED) { $ret LOOM_SEED_ST_SERVING_STATIC; }
+    $if (st == LOOM_SEED_ST_DOS_THROTTLED && ev == LOOM_SEED_EV_FLOOD_ABATED) { $ret LOOM_SEED_ST_SERVING_STATIC; }
+    $if (st == LOOM_SEED_ST_DRAINING && ev == LOOM_SEED_EV_LISTENER_STOPPED) { $ret LOOM_SEED_ST_VERIFYING_GENESIS; }
+    $ret -1;
+}
+$fn:"loom_seed_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_seed_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_seed_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomBootstrapSeedRelayConfig"; }
+    $if (i == 1) { $ret "LoomBootstrapSeedRelayTicket"; }
+    $if (i == 2) { $ret "LoomBootstrapSeedRelayTelemetry"; }
+    $if (i == 3) { $ret "BootstrapSeedRelayExtension"; }
+    $if (i == 4) { $ret "LoomBootstrapSeedRelay"; }
+    $ret "";
+}
+$fn:"loom_seed_relay_joiner_challenge"() -> int64 { $ret ERR_LOOM_SEED_FAULT; }
+$fn:"loom_seed_verify_cross_seed_digest"() -> int64 { $ret ERR_LOOM_SEED_FAULT; }
+$fn:"loom_seed_push_threshold_signed_map"() -> int64 { $ret ERR_LOOM_SEED_FAULT; }
+$fn:"loom_seed_rotate_trust_root_chained"() -> int64 { $ret ERR_LOOM_SEED_FAULT; }
+$fn:"loom_seed_drain_seed_public_ns"() -> int64 { $ret ERR_LOOM_SEED_FAULT; }

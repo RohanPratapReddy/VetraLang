@@ -1,0 +1,45 @@
+$lang: 1;
+# actor.vtra : Actor / State Machine (fsm) (docs/std/loom, section 3.2): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_ACT_FAULT.
+# Functions: loom_act_fsm_next(st, ev) -> next state or -1; loom_act_symbol_count(); loom_act_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_ACT_MAILBOXDISCIPLINE_BOUNDEDFIFO <- 0;
+$const: int64 LOOM_ACT_MAILBOXDISCIPLINE_PRIORITYSYSTEMSPLIT <- 1;
+$const: int64 LOOM_ACT_MAILBOXDISCIPLINE_STASHDEFERRED <- 2;
+$const: int64 LOOM_ACT_MAILBOXDISCIPLINE_EPOCHFENCEDDROPSTALE <- 3;
+$const: int64 LOOM_ACT_FSMFAILURESEMANTICS_HONORTERMINALSTATE <- 0;
+$const: int64 LOOM_ACT_FSMFAILURESEMANTICS_SUPERVISERESTART <- 1;
+$const: int64 LOOM_ACT_FSMFAILURESEMANTICS_PASSIVATEIDLE <- 2;
+$const: int64 LOOM_ACT_FSMFAILURESEMANTICS_JOURNALREPLAYRECOVER <- 3;
+$const: int64 LOOM_ACT_ST_ACTIVATING <- 0;
+$const: int64 LOOM_ACT_ST_IDLE_WAITING <- 1;
+$const: int64 LOOM_ACT_ST_IN_TURN <- 2;
+$const: int64 LOOM_ACT_ST_PENDING_QUORUM <- 3;
+$const: int64 LOOM_ACT_ST_HONEST_FAILED <- 4;
+$const: int64 LOOM_ACT_EV_SNAPSHOT_REPLAYED <- 0;
+$const: int64 LOOM_ACT_EV_MSG_DISPATCHED <- 1;
+$const: int64 LOOM_ACT_EV_TURN_COMMITTED <- 2;
+$const: int64 LOOM_ACT_EV_QUORUM_MET <- 3;
+$const: int64 LOOM_ACT_EV_PASSIVATED <- 4;
+$fn:"loom_act_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_ACT_ST_ACTIVATING && ev == LOOM_ACT_EV_SNAPSHOT_REPLAYED) { $ret LOOM_ACT_ST_IDLE_WAITING; }
+    $if (st == LOOM_ACT_ST_IDLE_WAITING && ev == LOOM_ACT_EV_MSG_DISPATCHED) { $ret LOOM_ACT_ST_IN_TURN; }
+    $if (st == LOOM_ACT_ST_IN_TURN && ev == LOOM_ACT_EV_TURN_COMMITTED) { $ret LOOM_ACT_ST_IDLE_WAITING; }
+    $if (st == LOOM_ACT_ST_PENDING_QUORUM && ev == LOOM_ACT_EV_QUORUM_MET) { $ret LOOM_ACT_ST_IDLE_WAITING; }
+    $if (st == LOOM_ACT_ST_HONEST_FAILED && ev == LOOM_ACT_EV_PASSIVATED) { $ret LOOM_ACT_ST_ACTIVATING; }
+    $ret -1;
+}
+$fn:"loom_act_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_act_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_act_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomActorFsmEngineConfig"; }
+    $if (i == 1) { $ret "LoomActorFsmEngineTicket"; }
+    $if (i == 2) { $ret "LoomActorFsmEngineTelemetry"; }
+    $if (i == 3) { $ret "ActorFsmEngineExtension"; }
+    $if (i == 4) { $ret "LoomActorFsmEngine"; }
+    $ret "";
+}
+$fn:"loom_act_run_outbox_effect"() -> int64 { $ret ERR_LOOM_ACT_FAULT; }
+$fn:"loom_act_eval_dual_control_guard"() -> int64 { $ret ERR_LOOM_ACT_FAULT; }
+$fn:"loom_act_ask_with_timeout"() -> int64 { $ret ERR_LOOM_ACT_FAULT; }
+$fn:"loom_act_become_swapped_behavior"() -> int64 { $ret ERR_LOOM_ACT_FAULT; }
+$fn:"loom_act_replay_event_journal"() -> int64 { $ret ERR_LOOM_ACT_FAULT; }

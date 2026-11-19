@@ -1,0 +1,44 @@
+$lang: 1;
+# search.vtra : Search / Inverted-vector-hybrid Index & Ranking Engine (docs/std/loom, section 9.3): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_SRCH_FAULT.
+# Functions: loom_srch_fsm_next(st, ev) -> next state or -1; loom_srch_symbol_count(); loom_srch_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_SRCH_HYBRIDRETRIEVALMODE_VECTORANNHNSW <- 1;
+$const: int64 LOOM_SRCH_HYBRIDRETRIEVALMODE_WEIGHTEDLINEARCOMBINE <- 2;
+$const: int64 LOOM_SRCH_HYBRIDRETRIEVALMODE_RECIPROCALRANKFUSIONRRF <- 3;
+$const: int64 LOOM_SRCH_INDEXALIASSTATE_ACTIVEPRIMARY <- 0;
+$const: int64 LOOM_SRCH_INDEXALIASSTATE_SHADOWREINDEXING <- 1;
+$const: int64 LOOM_SRCH_INDEXALIASSTATE_SWAPPINGCAS <- 2;
+$const: int64 LOOM_SRCH_INDEXALIASSTATE_RESTORINGSNAPSHOT <- 3;
+$const: int64 LOOM_SRCH_ST_GREEN_SERVING <- 0;
+$const: int64 LOOM_SRCH_ST_SHADOW_REINDEXING <- 1;
+$const: int64 LOOM_SRCH_ST_YELLOW_DEGRADED <- 2;
+$const: int64 LOOM_SRCH_ST_INGEST_PAUSED <- 3;
+$const: int64 LOOM_SRCH_ST_RESTORING_SNAP <- 4;
+$const: int64 LOOM_SRCH_EV_REINDEX_TRIGGERED <- 0;
+$const: int64 LOOM_SRCH_EV_CAS_ALIAS_SWAPPED <- 1;
+$const: int64 LOOM_SRCH_EV_HRW_COPY_RECOVERED <- 2;
+$const: int64 LOOM_SRCH_EV_RESUMED_CAUGHT_UP <- 3;
+$const: int64 LOOM_SRCH_EV_SEGMENTS_VERIFIED <- 4;
+$fn:"loom_srch_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_SRCH_ST_GREEN_SERVING && ev == LOOM_SRCH_EV_REINDEX_TRIGGERED) { $ret LOOM_SRCH_ST_SHADOW_REINDEXING; }
+    $if (st == LOOM_SRCH_ST_SHADOW_REINDEXING && ev == LOOM_SRCH_EV_CAS_ALIAS_SWAPPED) { $ret LOOM_SRCH_ST_GREEN_SERVING; }
+    $if (st == LOOM_SRCH_ST_YELLOW_DEGRADED && ev == LOOM_SRCH_EV_HRW_COPY_RECOVERED) { $ret LOOM_SRCH_ST_GREEN_SERVING; }
+    $if (st == LOOM_SRCH_ST_INGEST_PAUSED && ev == LOOM_SRCH_EV_RESUMED_CAUGHT_UP) { $ret LOOM_SRCH_ST_GREEN_SERVING; }
+    $if (st == LOOM_SRCH_ST_RESTORING_SNAP && ev == LOOM_SRCH_EV_SEGMENTS_VERIFIED) { $ret LOOM_SRCH_ST_GREEN_SERVING; }
+    $ret -1;
+}
+$fn:"loom_srch_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_srch_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_srch_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomHybridSearchIndexEngineConfig"; }
+    $if (i == 1) { $ret "LoomHybridSearchIndexEngineTicket"; }
+    $if (i == 2) { $ret "LoomHybridSearchIndexEngineTelemetry"; }
+    $if (i == 3) { $ret "HybridSearchIndexEngineExtension"; }
+    $if (i == 4) { $ret "LoomHybridSearchIndexEngine"; }
+    $ret "";
+}
+$fn:"loom_srch_on_cdc_ingest_record"() -> int64 { $ret ERR_LOOM_SRCH_FAULT; }
+$fn:"loom_srch_upsert_mapping_cas"() -> int64 { $ret ERR_LOOM_SRCH_FAULT; }
+$fn:"loom_srch_reindex_and_swap_alias_cas"() -> int64 { $ret ERR_LOOM_SRCH_FAULT; }
+$fn:"loom_srch_hybrid_query_tenant"() -> int64 { $ret ERR_LOOM_SRCH_FAULT; }
+$fn:"loom_srch_control_cdc_ingest"() -> int64 { $ret ERR_LOOM_SRCH_FAULT; }

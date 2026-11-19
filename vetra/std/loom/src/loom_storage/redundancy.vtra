@@ -1,0 +1,44 @@
+$lang: 1;
+# redundancy.vtra : Redundancy / Stand-in-takeover / Recycle-bin & Disaster-recovery Drill Engine (docs/std/loom, section 8.6): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_RDN_FAULT.
+# Functions: loom_rdn_fsm_next(st, ev) -> next state or -1; loom_rdn_symbol_count(); loom_rdn_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_RDN_TAKEOVERACTIVATIONMODE_MODEORCHESTRATORGRANTED <- 0;
+$const: int64 LOOM_RDN_TAKEOVERACTIVATIONMODE_MODEAUTONOMOUSQUORUM <- 1;
+$const: int64 LOOM_RDN_HANDOFFOWNERPATTERN_JOBMIGRATIONHANDOFF <- 0;
+$const: int64 LOOM_RDN_HANDOFFOWNERPATTERN_NODEFAILOVERTAKEOVER <- 1;
+$const: int64 LOOM_RDN_HANDOFFOWNERPATTERN_LAYOUTNEDMAINTENANCEDRAIN <- 2;
+$const: int64 LOOM_RDN_ST_PROTECTING_HEALTHY <- 0;
+$const: int64 LOOM_RDN_ST_CLAIMING_TAKEOVER <- 1;
+$const: int64 LOOM_RDN_ST_STANDIN_ACTIVE <- 2;
+$const: int64 LOOM_RDN_ST_HANDING_BACK <- 3;
+$const: int64 LOOM_RDN_ST_DEGRADED_REBUILDING <- 4;
+$const: int64 LOOM_RDN_EV_PRIMARY_SUSPECTED <- 0;
+$const: int64 LOOM_RDN_EV_FENCED_GRANTED <- 1;
+$const: int64 LOOM_RDN_EV_PRIMARY_RECOVERED <- 2;
+$const: int64 LOOM_RDN_EV_STANDBY_RELEASED <- 3;
+$const: int64 LOOM_RDN_EV_STRIPES_REPAIRED <- 4;
+$fn:"loom_rdn_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_RDN_ST_PROTECTING_HEALTHY && ev == LOOM_RDN_EV_PRIMARY_SUSPECTED) { $ret LOOM_RDN_ST_CLAIMING_TAKEOVER; }
+    $if (st == LOOM_RDN_ST_CLAIMING_TAKEOVER && ev == LOOM_RDN_EV_FENCED_GRANTED) { $ret LOOM_RDN_ST_STANDIN_ACTIVE; }
+    $if (st == LOOM_RDN_ST_STANDIN_ACTIVE && ev == LOOM_RDN_EV_PRIMARY_RECOVERED) { $ret LOOM_RDN_ST_HANDING_BACK; }
+    $if (st == LOOM_RDN_ST_HANDING_BACK && ev == LOOM_RDN_EV_STANDBY_RELEASED) { $ret LOOM_RDN_ST_PROTECTING_HEALTHY; }
+    $if (st == LOOM_RDN_ST_DEGRADED_REBUILDING && ev == LOOM_RDN_EV_STRIPES_REPAIRED) { $ret LOOM_RDN_ST_PROTECTING_HEALTHY; }
+    $ret -1;
+}
+$fn:"loom_rdn_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_rdn_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_rdn_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomRedundancyTakeoverEngineConfig"; }
+    $if (i == 1) { $ret "LoomRedundancyTakeoverEngineTicket"; }
+    $if (i == 2) { $ret "LoomRedundancyTakeoverEngineTelemetry"; }
+    $if (i == 3) { $ret "RedundancyTakeoverEngineExtension"; }
+    $if (i == 4) { $ret "LoomRedundancyTakeoverEngine"; }
+    $ret "";
+}
+$fn:"loom_rdn_on_claim_takeover_vote"() -> int64 { $ret ERR_LOOM_RDN_FAULT; }
+$fn:"loom_rdn_on_handback_primary"() -> int64 { $ret ERR_LOOM_RDN_FAULT; }
+$fn:"loom_rdn_on_scrub_erasure_cell"() -> int64 { $ret ERR_LOOM_RDN_FAULT; }
+$fn:"loom_rdn_charter_cell_standby"() -> int64 { $ret ERR_LOOM_RDN_FAULT; }
+$fn:"loom_rdn_claim_and_activate_takeover"() -> int64 { $ret ERR_LOOM_RDN_FAULT; }
+$fn:"loom_rdn_put_or_restore_recycle_bin"() -> int64 { $ret ERR_LOOM_RDN_FAULT; }
+$fn:"loom_rdn_begin_and_complete_handback"() -> int64 { $ret ERR_LOOM_RDN_FAULT; }

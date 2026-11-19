@@ -1,0 +1,45 @@
+$lang: 1;
+# supervisor.vtra : Supervisor / Hypervisor (docs/std/loom, section 1.3): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_SUP_FAULT.
+# Functions: loom_sup_fsm_next(st, ev) -> next state or -1; loom_sup_symbol_count(); loom_sup_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_SUP_RESTARTSTRATEGY_ONEFORONE <- 0;
+$const: int64 LOOM_SUP_RESTARTSTRATEGY_ONEFORALL <- 1;
+$const: int64 LOOM_SUP_RESTARTSTRATEGY_RESTFORONE <- 2;
+$const: int64 LOOM_SUP_RESTARTSTRATEGY_ESCALATINGCIRCUIT <- 3;
+$const: int64 LOOM_SUP_COLOCATIONVERDICT_ALLOWSHAREDCONTAINER <- 0;
+$const: int64 LOOM_SUP_COLOCATIONVERDICT_ESCALATEMICROVM <- 1;
+$const: int64 LOOM_SUP_COLOCATIONVERDICT_DEDICATEDSILICON <- 2;
+$const: int64 LOOM_SUP_COLOCATIONVERDICT_DENYPLACEMENT <- 3;
+$const: int64 LOOM_SUP_ST_BOOTING <- 0;
+$const: int64 LOOM_SUP_ST_SUPERVISING <- 1;
+$const: int64 LOOM_SUP_ST_ESCALATED <- 2;
+$const: int64 LOOM_SUP_ST_PROMOTING <- 3;
+$const: int64 LOOM_SUP_ST_HALTED <- 4;
+$const: int64 LOOM_SUP_EV_PROBES_PASSED <- 0;
+$const: int64 LOOM_SUP_EV_THRESHOLD_BREACHED <- 1;
+$const: int64 LOOM_SUP_EV_BACKOFF_ELAPSED <- 2;
+$const: int64 LOOM_SUP_EV_DEMOTION_WIPED <- 3;
+$const: int64 LOOM_SUP_EV_MANUAL_RESET <- 4;
+$fn:"loom_sup_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_SUP_ST_BOOTING && ev == LOOM_SUP_EV_PROBES_PASSED) { $ret LOOM_SUP_ST_SUPERVISING; }
+    $if (st == LOOM_SUP_ST_SUPERVISING && ev == LOOM_SUP_EV_THRESHOLD_BREACHED) { $ret LOOM_SUP_ST_ESCALATED; }
+    $if (st == LOOM_SUP_ST_ESCALATED && ev == LOOM_SUP_EV_BACKOFF_ELAPSED) { $ret LOOM_SUP_ST_SUPERVISING; }
+    $if (st == LOOM_SUP_ST_PROMOTING && ev == LOOM_SUP_EV_DEMOTION_WIPED) { $ret LOOM_SUP_ST_SUPERVISING; }
+    $if (st == LOOM_SUP_ST_HALTED && ev == LOOM_SUP_EV_MANUAL_RESET) { $ret LOOM_SUP_ST_BOOTING; }
+    $ret -1;
+}
+$fn:"loom_sup_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_sup_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_sup_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomSupervisorConfig"; }
+    $if (i == 1) { $ret "LoomSupervisorTicket"; }
+    $if (i == 2) { $ret "LoomSupervisorTelemetry"; }
+    $if (i == 3) { $ret "SupervisorExtension"; }
+    $if (i == 4) { $ret "LoomSupervisor"; }
+    $ret "";
+}
+$fn:"loom_sup_on_child_crash"() -> int64 { $ret ERR_LOOM_SUP_FAULT; }
+$fn:"loom_sup_on_neutral_promote"() -> int64 { $ret ERR_LOOM_SUP_FAULT; }
+$fn:"loom_sup_spawn_isolated"() -> int64 { $ret ERR_LOOM_SUP_FAULT; }
+$fn:"loom_sup_promote_neutral_standby"() -> int64 { $ret ERR_LOOM_SUP_FAULT; }
+$fn:"loom_sup_socket_drain_and_reap"() -> int64 { $ret ERR_LOOM_SUP_FAULT; }

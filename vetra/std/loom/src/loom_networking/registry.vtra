@@ -1,0 +1,41 @@
+$lang: 1;
+# registry.vtra : Registry / Directory / Discovery / Router (docs/std/loom, section 6.2): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_REG_FAULT.
+# Functions: loom_reg_fsm_next(st, ev) -> next state or -1; loom_reg_symbol_count(); loom_reg_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_REG_ROUTEMATCHKIND_EXACTCOORDINATE <- 0;
+$const: int64 LOOM_REG_ROUTEMATCHKIND_LONGESTPREFIX <- 1;
+$const: int64 LOOM_REG_ROUTEMATCHKIND_WILDCARDTOPIC <- 2;
+$const: int64 LOOM_REG_ROUTEMATCHKIND_CANARYWEIGHTED <- 3;
+$const: int64 LOOM_REG_DISCOVERYCONSISTENCY_STRONGCONSENSUSETCD <- 0;
+$const: int64 LOOM_REG_DISCOVERYCONSISTENCY_EMBEDDEDWALLOCAL <- 1;
+$const: int64 LOOM_REG_DISCOVERYCONSISTENCY_EVENTUALGOSSIPANTIENTROPY <- 2;
+$const: int64 LOOM_REG_ST_HYDRATING <- 0;
+$const: int64 LOOM_REG_ST_SERVING <- 1;
+$const: int64 LOOM_REG_ST_EVICTING_EP <- 2;
+$const: int64 LOOM_REG_ST_LKG_OFFLINE <- 3;
+$const: int64 LOOM_REG_ST_ROLLING_BACK <- 4;
+$const: int64 LOOM_REG_EV_LAYOUT_VALIDATED <- 0;
+$const: int64 LOOM_REG_EV_LEASE_EXPIRED <- 1;
+$const: int64 LOOM_REG_EV_CASCADE_DONE <- 2;
+$const: int64 LOOM_REG_EV_CTRL_RECONNECTED <- 3;
+$const: int64 LOOM_REG_EV_SWAPPED <- 4;
+$fn:"loom_reg_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_REG_ST_HYDRATING && ev == LOOM_REG_EV_LAYOUT_VALIDATED) { $ret LOOM_REG_ST_SERVING; }
+    $if (st == LOOM_REG_ST_SERVING && ev == LOOM_REG_EV_LEASE_EXPIRED) { $ret LOOM_REG_ST_EVICTING_EP; }
+    $if (st == LOOM_REG_ST_EVICTING_EP && ev == LOOM_REG_EV_CASCADE_DONE) { $ret LOOM_REG_ST_SERVING; }
+    $if (st == LOOM_REG_ST_LKG_OFFLINE && ev == LOOM_REG_EV_CTRL_RECONNECTED) { $ret LOOM_REG_ST_SERVING; }
+    $if (st == LOOM_REG_ST_ROLLING_BACK && ev == LOOM_REG_EV_SWAPPED) { $ret LOOM_REG_ST_SERVING; }
+    $ret -1;
+}
+$fn:"loom_reg_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_reg_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_reg_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomServiceRegistryRouterConfig"; }
+    $if (i == 1) { $ret "LoomServiceRegistryRouterTicket"; }
+    $if (i == 2) { $ret "LoomServiceRegistryRouterTelemetry"; }
+    $if (i == 3) { $ret "ServiceRegistryRouterExtension"; }
+    $if (i == 4) { $ret "LoomServiceRegistryRouter"; }
+    $ret "";
+}
+$fn:"loom_reg_register_with_lease_and_custody"() -> int64 { $ret ERR_LOOM_REG_FAULT; }
+$fn:"loom_reg_rollback_to_prior_layout"() -> int64 { $ret ERR_LOOM_REG_FAULT; }

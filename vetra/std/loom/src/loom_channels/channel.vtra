@@ -1,0 +1,44 @@
+$lang: 1;
+# channel.vtra : Channel / Queue / Bus (docs/std/loom, section 2.1): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_CHN_FAULT.
+# Functions: loom_chn_fsm_next(st, ev) -> next state or -1; loom_chn_symbol_count(); loom_chn_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_CHN_CHANNELPLANEKIND_DURABLETOPICQUEUE <- 0;
+$const: int64 LOOM_CHN_CHANNELPLANEKIND_LOWLATENCYSTREAM <- 1;
+$const: int64 LOOM_CHN_CHANNELPLANEKIND_INTERACTIVESESSION <- 2;
+$const: int64 LOOM_CHN_CHANNELOVERFLOWPOLICY_BLOCKPRODUCER <- 0;
+$const: int64 LOOM_CHN_CHANNELOVERFLOWPOLICY_DROPOLDEST <- 1;
+$const: int64 LOOM_CHN_CHANNELOVERFLOWPOLICY_DISCARDNEWREJECT <- 2;
+$const: int64 LOOM_CHN_CHANNELOVERFLOWPOLICY_DEADLETTERSPILL <- 3;
+$const: int64 LOOM_CHN_ST_OPEN <- 0;
+$const: int64 LOOM_CHN_ST_PRESSURED <- 1;
+$const: int64 LOOM_CHN_ST_DLQ_REDRIVING <- 2;
+$const: int64 LOOM_CHN_ST_HALF_CLOSED <- 3;
+$const: int64 LOOM_CHN_ST_CLOSED <- 4;
+$const: int64 LOOM_CHN_EV_WATERMARK_FULL <- 0;
+$const: int64 LOOM_CHN_EV_DEPTH_BELOW_LOW_WM <- 1;
+$const: int64 LOOM_CHN_EV_REPLAY_FINISHED <- 2;
+$const: int64 LOOM_CHN_EV_DRAINED <- 3;
+$const: int64 LOOM_CHN_EV_REOPENED <- 4;
+$fn:"loom_chn_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_CHN_ST_OPEN && ev == LOOM_CHN_EV_WATERMARK_FULL) { $ret LOOM_CHN_ST_PRESSURED; }
+    $if (st == LOOM_CHN_ST_PRESSURED && ev == LOOM_CHN_EV_DEPTH_BELOW_LOW_WM) { $ret LOOM_CHN_ST_OPEN; }
+    $if (st == LOOM_CHN_ST_DLQ_REDRIVING && ev == LOOM_CHN_EV_REPLAY_FINISHED) { $ret LOOM_CHN_ST_OPEN; }
+    $if (st == LOOM_CHN_ST_HALF_CLOSED && ev == LOOM_CHN_EV_DRAINED) { $ret LOOM_CHN_ST_CLOSED; }
+    $if (st == LOOM_CHN_ST_CLOSED && ev == LOOM_CHN_EV_REOPENED) { $ret LOOM_CHN_ST_OPEN; }
+    $ret -1;
+}
+$fn:"loom_chn_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_chn_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_chn_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomChannelBusConfig"; }
+    $if (i == 1) { $ret "LoomChannelBusTicket"; }
+    $if (i == 2) { $ret "LoomChannelBusTelemetry"; }
+    $if (i == 3) { $ret "ChannelBusExtension"; }
+    $if (i == 4) { $ret "LoomChannelBus"; }
+    $ret "";
+}
+$fn:"loom_chn_on_cdc_publish"() -> int64 { $ret ERR_LOOM_CHN_FAULT; }
+$fn:"loom_chn_on_settle"() -> int64 { $ret ERR_LOOM_CHN_FAULT; }
+$fn:"loom_chn_publish_with_backpressure"() -> int64 { $ret ERR_LOOM_CHN_FAULT; }
+$fn:"loom_chn_fetch_with_delivery_token"() -> int64 { $ret ERR_LOOM_CHN_FAULT; }
+$fn:"loom_chn_dry_run_dlq_replay"() -> int64 { $ret ERR_LOOM_CHN_FAULT; }

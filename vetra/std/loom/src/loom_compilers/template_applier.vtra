@@ -1,0 +1,65 @@
+$lang: 9;
+# template_applier.vtra : Declarative-template-renderer / Foreign-edit-detector & Staged-os-config Applier (doc section 10.10): archetype data, typed FSM, method table, config check, part trait impl.
+$import: $sl::loom_errors;
+$import: ./common;
+
+$fn:"loom_template_applier_error"() -> int64 { $ret ERR_LOOM_TPL_FAULT; }
+$fn:"loom_template_applier_pillars"() -> uint64 { $ret 12; }
+$fn:"loom_template_applier_tier"() -> uint64 { $ret 5; }
+$fn:"loom_template_applier_send"() -> bool { $ret true; }
+$fn:"loom_template_applier_sync"() -> bool { $ret false; }
+$fn:"loom_template_applier_fsm_name"() -> &[uint8] { $ret "loom_tpl_fsm"; }
+$fn:"loom_template_applier_state_count"() -> uint64 { $ret 5; }
+$fn:"loom_template_applier_state_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "state_tpl_modeling"; }
+    $if (i == 1) { $ret "state_tpl_checking_headers_native"; }
+    $if (i == 2) { $ret "state_tpl_foreign_refused"; }
+    $if (i == 3) { $ret "state_tpl_applying_ordered"; }
+    $if (i == 4) { $ret "state_tpl_boot_hash_verified"; }
+    $ret "";
+}
+$fn:"loom_template_applier_state_index"(&[uint8] name) -> int64 {
+    $if (loom_str_eq(name, "state_tpl_modeling")) { $ret 0; }
+    $if (loom_str_eq(name, "state_tpl_checking_headers_native")) { $ret 1; }
+    $if (loom_str_eq(name, "state_tpl_foreign_refused")) { $ret 2; }
+    $if (loom_str_eq(name, "state_tpl_applying_ordered")) { $ret 3; }
+    $if (loom_str_eq(name, "state_tpl_boot_hash_verified")) { $ret 4; }
+    $ret 0 - 1;
+}
+$fn:"loom_template_applier_transition_count"() -> uint64 { $ret 5; }
+# one event from a state: sets *to, else the registered invalid transition error
+$fn:"loom_template_applier_step"(uint64 from, &[uint8] event, &uint64 to) -> int64 {
+    $if (from == 0 && loom_str_eq(event, "rendered_typed")) { *to <- 1; $ret 0; }
+    $if (from == 1 && loom_str_eq(event, "foreign_mismatch")) { *to <- 2; $ret 0; }
+    $if (from == 2 && loom_str_eq(event, "adopted_or_reverted")) { *to <- 1; $ret 0; }
+    $if (from == 3 && loom_str_eq(event, "reloaded_daemons")) { *to <- 4; $ret 0; }
+    $if (from == 4 && loom_str_eq(event, "ready_next")) { *to <- 0; $ret 0; }
+    $ret ERR_LOOM_FSM_INVALID_TRANSITION;
+}
+$fn:"loom_template_applier_method_count"() -> uint64 { $ret 6; }
+$fn:"loom_template_applier_method_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "new"; }
+    $if (i == 1) { $ret "slot_and_verify_config_layout"; }
+    $if (i == 2) { $ret "commit_layout_atomic_ordered"; }
+    $if (i == 3) { $ret "detect_and_diff_foreign_edits"; }
+    $if (i == 4) { $ret "run_vps_vs_prod_matrix_check"; }
+    $if (i == 5) { $ret "telemetry"; }
+    $ret "";
+}
+$fn:"loom_template_applier_method_async"(uint64 i) -> bool {
+    $if (i == 1) { $ret true; }
+    $if (i == 2) { $ret true; }
+    $if (i == 4) { $ret true; }
+    $ret false;
+}
+# typed configuration bound of the engine config: permits and deadline must be positive
+$fn:"loom_template_applier_validate"(uint64 max_inflight_permits, uint64 default_deadline_ms) -> int64 {
+    $if (max_inflight_permits == 0 || default_deadline_ms == 0) { $ret ERR_LOOM_INVALID_CONFIG; }
+    $ret 0;
+}
+
+$struct: LoomTemplateApplierPart { uint64 epoch; }
+$impl: LoomCompilersPart for LoomTemplateApplierPart {
+    $fn:"part_name"(&LoomTemplateApplierPart self) -> &[uint8] { $ret "template_applier"; }
+    $fn:"part_error"(&LoomTemplateApplierPart self) -> int64 { $ret ERR_LOOM_TPL_FAULT; }
+}

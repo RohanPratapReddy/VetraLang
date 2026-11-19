@@ -1,0 +1,45 @@
+$lang: 1;
+# worker.vtra : Worker (docs/std/loom, section 1.1): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_WRK_FAULT.
+# Functions: loom_wrk_fsm_next(st, ev) -> next state or -1; loom_wrk_symbol_count(); loom_wrk_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_WRK_WORKERSANDBOXTIER_OCIHARDENED <- 0;
+$const: int64 LOOM_WRK_WORKERSANDBOXTIER_GVISORSYSTRAP <- 1;
+$const: int64 LOOM_WRK_WORKERSANDBOXTIER_MICROVMHW <- 2;
+$const: int64 LOOM_WRK_WORKERSANDBOXTIER_WASMTIMEFUEL <- 3;
+$const: int64 LOOM_WRK_WORKERISOLATIONMODE_SHAREDFIRSTPARTY <- 0;
+$const: int64 LOOM_WRK_WORKERISOLATIONMODE_TENANTISOLATED <- 1;
+$const: int64 LOOM_WRK_WORKERISOLATIONMODE_HARDWARECONFIDENTIAL <- 2;
+$const: int64 LOOM_WRK_WORKERISOLATIONMODE_QUARANTINED <- 3;
+$const: int64 LOOM_WRK_ST_IDLE <- 0;
+$const: int64 LOOM_WRK_ST_ADMITTING <- 1;
+$const: int64 LOOM_WRK_ST_ACTIVE <- 2;
+$const: int64 LOOM_WRK_ST_DRAINING <- 3;
+$const: int64 LOOM_WRK_ST_TERMINATED <- 4;
+$const: int64 LOOM_WRK_EV_TASK_ASSIGNED <- 0;
+$const: int64 LOOM_WRK_EV_SANDBOX_READY <- 1;
+$const: int64 LOOM_WRK_EV_HANDOFF_REQUESTED <- 2;
+$const: int64 LOOM_WRK_EV_WIPE_COMPLETED <- 3;
+$const: int64 LOOM_WRK_EV_REINITIALIZED <- 4;
+$fn:"loom_wrk_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_WRK_ST_IDLE && ev == LOOM_WRK_EV_TASK_ASSIGNED) { $ret LOOM_WRK_ST_ADMITTING; }
+    $if (st == LOOM_WRK_ST_ADMITTING && ev == LOOM_WRK_EV_SANDBOX_READY) { $ret LOOM_WRK_ST_ACTIVE; }
+    $if (st == LOOM_WRK_ST_ACTIVE && ev == LOOM_WRK_EV_HANDOFF_REQUESTED) { $ret LOOM_WRK_ST_DRAINING; }
+    $if (st == LOOM_WRK_ST_DRAINING && ev == LOOM_WRK_EV_WIPE_COMPLETED) { $ret LOOM_WRK_ST_TERMINATED; }
+    $if (st == LOOM_WRK_ST_TERMINATED && ev == LOOM_WRK_EV_REINITIALIZED) { $ret LOOM_WRK_ST_IDLE; }
+    $ret -1;
+}
+$fn:"loom_wrk_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_wrk_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_wrk_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomWorkerConfig"; }
+    $if (i == 1) { $ret "LoomWorkerTicket"; }
+    $if (i == 2) { $ret "LoomWorkerTelemetry"; }
+    $if (i == 3) { $ret "WorkerExtension"; }
+    $if (i == 4) { $ret "LoomWorker"; }
+    $ret "";
+}
+$fn:"loom_wrk_on_execute"() -> int64 { $ret ERR_LOOM_WRK_FAULT; }
+$fn:"loom_wrk_on_wipe"() -> int64 { $ret ERR_LOOM_WRK_FAULT; }
+$fn:"loom_wrk_admit_and_spawn"() -> int64 { $ret ERR_LOOM_WRK_FAULT; }
+$fn:"loom_wrk_handoff_and_drain"() -> int64 { $ret ERR_LOOM_WRK_FAULT; }
+$fn:"loom_wrk_execute_wipe_layout"() -> int64 { $ret ERR_LOOM_WRK_FAULT; }

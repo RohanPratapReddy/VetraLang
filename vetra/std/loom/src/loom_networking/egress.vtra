@@ -1,0 +1,43 @@
+$lang: 1;
+# egress.vtra : Egress-controller / Outbound-policy / Dlp & Exfiltration Guard (docs/std/loom, section 6.9): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_EGR_FAULT.
+# Functions: loom_egr_fsm_next(st, ev) -> next state or -1; loom_egr_symbol_count(); loom_egr_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_EGR_EGRESSRULEDEFAULT_DEFAULTDENYALL <- 0;
+$const: int64 LOOM_EGR_EGRESSRULEDEFAULT_ALLOWLISTEDCATEGORIESONLY <- 1;
+$const: int64 LOOM_EGR_EGRESSRULEDEFAULT_APPROVEDTASKGRANTONLY <- 2;
+$const: int64 LOOM_EGR_RESOLVERGATESTATE_SERVINGHEALTHY <- 0;
+$const: int64 LOOM_EGR_RESOLVERGATESTATE_UPSTREAMDEGRADEDHOLDOVER <- 1;
+$const: int64 LOOM_EGR_RESOLVERGATESTATE_FAILCLOSEDHALTED <- 2;
+$const: int64 LOOM_EGR_ST_FAIL_CLOSED <- 0;
+$const: int64 LOOM_EGR_ST_ENFORCING_DEFAULT_DENY <- 1;
+$const: int64 LOOM_EGR_ST_QUARANTINED_KILL <- 2;
+$const: int64 LOOM_EGR_ST_UPSTREAM_OUTAGE <- 3;
+$const: int64 LOOM_EGR_ST_DRAINING <- 4;
+$const: int64 LOOM_EGR_EV_RESOLVER_HEALTHY <- 0;
+$const: int64 LOOM_EGR_EV_DLP_OR_CANARY_HIT <- 1;
+$const: int64 LOOM_EGR_EV_SECURITY_CLEARED <- 2;
+$const: int64 LOOM_EGR_EV_DNS_RECOVERED <- 3;
+$const: int64 LOOM_EGR_EV_CUT_COMPLETED <- 4;
+$fn:"loom_egr_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_EGR_ST_FAIL_CLOSED && ev == LOOM_EGR_EV_RESOLVER_HEALTHY) { $ret LOOM_EGR_ST_ENFORCING_DEFAULT_DENY; }
+    $if (st == LOOM_EGR_ST_ENFORCING_DEFAULT_DENY && ev == LOOM_EGR_EV_DLP_OR_CANARY_HIT) { $ret LOOM_EGR_ST_QUARANTINED_KILL; }
+    $if (st == LOOM_EGR_ST_QUARANTINED_KILL && ev == LOOM_EGR_EV_SECURITY_CLEARED) { $ret LOOM_EGR_ST_ENFORCING_DEFAULT_DENY; }
+    $if (st == LOOM_EGR_ST_UPSTREAM_OUTAGE && ev == LOOM_EGR_EV_DNS_RECOVERED) { $ret LOOM_EGR_ST_ENFORCING_DEFAULT_DENY; }
+    $if (st == LOOM_EGR_ST_DRAINING && ev == LOOM_EGR_EV_CUT_COMPLETED) { $ret LOOM_EGR_ST_FAIL_CLOSED; }
+    $ret -1;
+}
+$fn:"loom_egr_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_egr_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_egr_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomEgressDlpPolicyGuardConfig"; }
+    $if (i == 1) { $ret "LoomEgressDlpPolicyGuardTicket"; }
+    $if (i == 2) { $ret "LoomEgressDlpPolicyGuardTelemetry"; }
+    $if (i == 3) { $ret "EgressDlpPolicyGuardExtension"; }
+    $if (i == 4) { $ret "LoomEgressDlpPolicyGuard"; }
+    $ret "";
+}
+$fn:"loom_egr_inspect_outbound_dlp"() -> int64 { $ret ERR_LOOM_EGR_FAULT; }
+$fn:"loom_egr_admit_timed_job_grant"() -> int64 { $ret ERR_LOOM_EGR_FAULT; }
+$fn:"loom_egr_resolve_and_pin_connect"() -> int64 { $ret ERR_LOOM_EGR_FAULT; }
+$fn:"loom_egr_kill_tunnel_or_revoke_grant"() -> int64 { $ret ERR_LOOM_EGR_FAULT; }
+$fn:"loom_egr_drain_egress_with_cut"() -> int64 { $ret ERR_LOOM_EGR_FAULT; }

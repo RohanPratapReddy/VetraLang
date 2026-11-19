@@ -1,0 +1,43 @@
+$lang: 1;
+# volatile_cache.vtra : Volatile-cache / Structured-keyspace / Invalidation-fanout & Hot-slot Counter Engine (docs/std/loom, section 8.10): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_VKC_FAULT.
+# Functions: loom_vkc_fsm_next(st, ev) -> next state or -1; loom_vkc_symbol_count(); loom_vkc_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_VKC_KEYSPACEVALUECLASS_EPHEMERALROUTESNAP <- 0;
+$const: int64 LOOM_VKC_KEYSPACEVALUECLASS_SESSIONAUTHREVOKE <- 1;
+$const: int64 LOOM_VKC_KEYSPACEVALUECLASS_HOTSLOTRATECOUNTER <- 2;
+$const: int64 LOOM_VKC_KEYSPACEVALUECLASS_SYSCONTROLRESERVED <- 3;
+$const: int64 LOOM_VKC_CACHEKEYSPACEFAILMODE_HITTHROUGHNORMAL <- 0;
+$const: int64 LOOM_VKC_CACHEKEYSPACEFAILMODE_BYPASSORIGINDIRECT <- 1;
+$const: int64 LOOM_VKC_CACHEKEYSPACEFAILMODE_SHORTTTLDEGRADED <- 2;
+$const: int64 LOOM_VKC_ST_LOADING_SPECS <- 0;
+$const: int64 LOOM_VKC_ST_SERVING <- 1;
+$const: int64 LOOM_VKC_ST_BYPASS_FAILSAFE <- 2;
+$const: int64 LOOM_VKC_ST_BUSTING_TOMBSTONES <- 3;
+$const: int64 LOOM_VKC_ST_DRAINING <- 4;
+$const: int64 LOOM_VKC_EV_READY_SERVING <- 0;
+$const: int64 LOOM_VKC_EV_STREAM_LAG_OR_DROP <- 1;
+$const: int64 LOOM_VKC_EV_STREAM_CAUGHT_UP <- 2;
+$const: int64 LOOM_VKC_EV_FANOUT_DONE <- 3;
+$const: int64 LOOM_VKC_EV_DRAINED <- 4;
+$fn:"loom_vkc_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_VKC_ST_LOADING_SPECS && ev == LOOM_VKC_EV_READY_SERVING) { $ret LOOM_VKC_ST_SERVING; }
+    $if (st == LOOM_VKC_ST_SERVING && ev == LOOM_VKC_EV_STREAM_LAG_OR_DROP) { $ret LOOM_VKC_ST_BYPASS_FAILSAFE; }
+    $if (st == LOOM_VKC_ST_BYPASS_FAILSAFE && ev == LOOM_VKC_EV_STREAM_CAUGHT_UP) { $ret LOOM_VKC_ST_SERVING; }
+    $if (st == LOOM_VKC_ST_BUSTING_TOMBSTONES && ev == LOOM_VKC_EV_FANOUT_DONE) { $ret LOOM_VKC_ST_SERVING; }
+    $if (st == LOOM_VKC_ST_DRAINING && ev == LOOM_VKC_EV_DRAINED) { $ret LOOM_VKC_ST_LOADING_SPECS; }
+    $ret -1;
+}
+$fn:"loom_vkc_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_vkc_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_vkc_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomVolatileKeyspaceCacheConfig"; }
+    $if (i == 1) { $ret "LoomVolatileKeyspaceCacheTicket"; }
+    $if (i == 2) { $ret "LoomVolatileKeyspaceCacheTelemetry"; }
+    $if (i == 3) { $ret "VolatileKeyspaceCacheExtension"; }
+    $if (i == 4) { $ret "LoomVolatileKeyspaceCache"; }
+    $ret "";
+}
+$fn:"loom_vkc_on_consume_bust_stream"() -> int64 { $ret ERR_LOOM_VKC_FAULT; }
+$fn:"loom_vkc_put_enforcing_ns_contract"() -> int64 { $ret ERR_LOOM_VKC_FAULT; }
+$fn:"loom_vkc_reload_ns_specs_and_tls"() -> int64 { $ret ERR_LOOM_VKC_FAULT; }
+$fn:"loom_vkc_drain_namespace_to_ring"() -> int64 { $ret ERR_LOOM_VKC_FAULT; }

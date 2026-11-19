@@ -1,0 +1,38 @@
+$lang: 1;
+# erasure.vtra : Compression / Erasure-coding / Integrity Engine (docs/std/loom, section 8.3): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_ERS_FAULT.
+# Functions: loom_ers_fsm_next(st, ev) -> next state or -1; loom_ers_symbol_count(); loom_ers_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_ERS_ERASUREPROFILEKIND_REEDSOLOMONKM <- 0;
+$const: int64 LOOM_ERS_ERASUREPROFILEKIND_LOCALRECONSTRUCTIONLRC <- 1;
+$const: int64 LOOM_ERS_ERASUREPROFILEKIND_XORRAIDPARITY <- 2;
+$const: int64 LOOM_ERS_ERASUREPROFILEKIND_MULTICOPYTHREETIER <- 3;
+$const: int64 LOOM_ERS_ST_HEALTHY_VERIFIED <- 0;
+$const: int64 LOOM_ERS_ST_RECONSTRUCTING <- 1;
+$const: int64 LOOM_ERS_ST_AUDITING_LEDGER <- 2;
+$const: int64 LOOM_ERS_ST_BOMB_BLOCKED <- 3;
+$const: int64 LOOM_ERS_ST_DEGRADED_DOUBLE_FAULT <- 4;
+$const: int64 LOOM_ERS_EV_SHARD_CORRUPT_OR_MISSING <- 0;
+$const: int64 LOOM_ERS_EV_CRC_VERIFIED <- 1;
+$const: int64 LOOM_ERS_EV_AUDIT_PASSED <- 2;
+$const: int64 LOOM_ERS_EV_STREAM_REJECTED <- 3;
+$const: int64 LOOM_ERS_EV_OFFLINE_VAULT_RESTORED <- 4;
+$fn:"loom_ers_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_ERS_ST_HEALTHY_VERIFIED && ev == LOOM_ERS_EV_SHARD_CORRUPT_OR_MISSING) { $ret LOOM_ERS_ST_RECONSTRUCTING; }
+    $if (st == LOOM_ERS_ST_RECONSTRUCTING && ev == LOOM_ERS_EV_CRC_VERIFIED) { $ret LOOM_ERS_ST_HEALTHY_VERIFIED; }
+    $if (st == LOOM_ERS_ST_AUDITING_LEDGER && ev == LOOM_ERS_EV_AUDIT_PASSED) { $ret LOOM_ERS_ST_HEALTHY_VERIFIED; }
+    $if (st == LOOM_ERS_ST_BOMB_BLOCKED && ev == LOOM_ERS_EV_STREAM_REJECTED) { $ret LOOM_ERS_ST_HEALTHY_VERIFIED; }
+    $if (st == LOOM_ERS_ST_DEGRADED_DOUBLE_FAULT && ev == LOOM_ERS_EV_OFFLINE_VAULT_RESTORED) { $ret LOOM_ERS_ST_HEALTHY_VERIFIED; }
+    $ret -1;
+}
+$fn:"loom_ers_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_ers_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_ers_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomErasureIntegrityEngineConfig"; }
+    $if (i == 1) { $ret "LoomErasureIntegrityEngineTicket"; }
+    $if (i == 2) { $ret "LoomErasureIntegrityEngineTelemetry"; }
+    $if (i == 3) { $ret "ErasureIntegrityEngineExtension"; }
+    $if (i == 4) { $ret "LoomErasureIntegrityEngine"; }
+    $ret "";
+}
+$fn:"loom_ers_on_weekly_full_ledger_verify"() -> int64 { $ret ERR_LOOM_ERS_FAULT; }
+$fn:"loom_ers_reconstruct_erasure_dry_or_live"() -> int64 { $ret ERR_LOOM_ERS_FAULT; }

@@ -1,0 +1,41 @@
+$lang: 1;
+# alloc.vtra : Allocator / Memory & Buffer Manager (docs/std/loom, section 4.1): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_ALC_FAULT.
+# Functions: loom_alc_fsm_next(st, ev) -> next state or -1; loom_alc_symbol_count(); loom_alc_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_ALC_ALLOCATORSTRATEGY_THREADLOCALSLAB <- 0;
+$const: int64 LOOM_ALC_ALLOCATORSTRATEGY_ARENABUMP <- 1;
+$const: int64 LOOM_ALC_ALLOCATORSTRATEGY_BUDDYCOALESCE <- 2;
+$const: int64 LOOM_ALC_ALLOCATORSTRATEGY_FIXEDNOALLOCEMBEDDED <- 3;
+$const: int64 LOOM_ALC_SECUREMEMCLASS_GENERALHEAP <- 0;
+$const: int64 LOOM_ALC_SECUREMEMCLASS_MLOCKZEROONDROPKEY <- 1;
+$const: int64 LOOM_ALC_SECUREMEMCLASS_PINNEDDMAIOVEC <- 2;
+$const: int64 LOOM_ALC_SECUREMEMCLASS_PAGEDKVHBMBLOCK <- 3;
+$const: int64 LOOM_ALC_ST_HEALTHY <- 0;
+$const: int64 LOOM_ALC_ST_RECLAIMING <- 1;
+$const: int64 LOOM_ALC_ST_SANITIZING_DEVICE <- 2;
+$const: int64 LOOM_ALC_ST_OOM_CRITICAL <- 3;
+$const: int64 LOOM_ALC_ST_QUARANTINED_ECC <- 4;
+$const: int64 LOOM_ALC_EV_SOFT_WATERMARK_HIT <- 0;
+$const: int64 LOOM_ALC_EV_BELOW_LOW_WM <- 1;
+$const: int64 LOOM_ALC_EV_ZEROED_CLEAN <- 2;
+$const: int64 LOOM_ALC_EV_EMERGENCY_EVICTED <- 3;
+$const: int64 LOOM_ALC_EV_RESET_POOL <- 4;
+$fn:"loom_alc_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_ALC_ST_HEALTHY && ev == LOOM_ALC_EV_SOFT_WATERMARK_HIT) { $ret LOOM_ALC_ST_RECLAIMING; }
+    $if (st == LOOM_ALC_ST_RECLAIMING && ev == LOOM_ALC_EV_BELOW_LOW_WM) { $ret LOOM_ALC_ST_HEALTHY; }
+    $if (st == LOOM_ALC_ST_SANITIZING_DEVICE && ev == LOOM_ALC_EV_ZEROED_CLEAN) { $ret LOOM_ALC_ST_HEALTHY; }
+    $if (st == LOOM_ALC_ST_OOM_CRITICAL && ev == LOOM_ALC_EV_EMERGENCY_EVICTED) { $ret LOOM_ALC_ST_RECLAIMING; }
+    $if (st == LOOM_ALC_ST_QUARANTINED_ECC && ev == LOOM_ALC_EV_RESET_POOL) { $ret LOOM_ALC_ST_HEALTHY; }
+    $ret -1;
+}
+$fn:"loom_alc_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_alc_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_alc_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomAllocatorConfig"; }
+    $if (i == 1) { $ret "LoomAllocatorTicket"; }
+    $if (i == 2) { $ret "LoomAllocatorTelemetry"; }
+    $if (i == 3) { $ret "AllocatorExtension"; }
+    $if (i == 4) { $ret "LoomAllocator"; }
+    $ret "";
+}
+$fn:"loom_alc_crypto_erase_ephemeral_thin"() -> int64 { $ret ERR_LOOM_ALC_FAULT; }

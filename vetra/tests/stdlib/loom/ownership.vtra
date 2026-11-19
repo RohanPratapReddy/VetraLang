@@ -1,0 +1,12 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sl::loom_ownership;
+$import: $sl::loom_errors;
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_u64(loom_own_count()); tk_str(" "); tk_bytes(loom_own_module(0)); tk_str(" "); tk_bytes(loom_own_class(0)); tk_nl();
+    tk_check("find", loom_own_find("supervisor") == 2 && loom_own_find("nothing") == 0 - 1);
+    tk_check("sync", loom_own_sync(2) && !loom_own_sync(0));
+    tk_u64(loom_own_tier(1)); tk_nl();
+    $ret tk_finish();
+}

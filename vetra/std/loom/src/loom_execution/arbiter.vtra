@@ -1,0 +1,42 @@
+$lang: 1;
+# arbiter.vtra : Arbiter / Scheduler (docs/std/loom, section 1.6): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_ARB_FAULT.
+# Functions: loom_arb_fsm_next(st, ev) -> next state or -1; loom_arb_symbol_count(); loom_arb_symbol(i); one stub per documented method.
+$import: ../loom_errors/codes;
+$const: int64 LOOM_ARB_ARBITRATIONPOLICY_WEIGHTEDFAIRQUEUE <- 0;
+$const: int64 LOOM_ARB_ARBITRATIONPOLICY_EARLIESTDEADLINEFIRST <- 1;
+$const: int64 LOOM_ARB_ARBITRATIONPOLICY_DEFICITROUNDROBIN <- 2;
+$const: int64 LOOM_ARB_ARBITRATIONPOLICY_TOMASULOSCOREBOARD <- 3;
+$const: int64 LOOM_ARB_PREEMPTIONMODE_NONPREEMPTIVE <- 0;
+$const: int64 LOOM_ARB_PREEMPTIONMODE_PRIORITYINHERIT <- 1;
+$const: int64 LOOM_ARB_PREEMPTIONMODE_ELASTICBORROWRECLAIM <- 2;
+$const: int64 LOOM_ARB_PREEMPTIONMODE_DEADLINESLACKSTEAL <- 3;
+$const: int64 LOOM_ARB_ST_IDLE <- 0;
+$const: int64 LOOM_ARB_ST_SCORING <- 1;
+$const: int64 LOOM_ARB_ST_GRANTING <- 2;
+$const: int64 LOOM_ARB_ST_STARVATION_BOOST <- 3;
+$const: int64 LOOM_ARB_ST_STALLED <- 4;
+$const: int64 LOOM_ARB_EV_CONTENDERS_QUEUED <- 0;
+$const: int64 LOOM_ARB_EV_BIND_SELECTED <- 1;
+$const: int64 LOOM_ARB_EV_CYCLE_COMMITTED <- 2;
+$const: int64 LOOM_ARB_EV_AGING_RESOLVED <- 3;
+$const: int64 LOOM_ARB_EV_CAPACITY_ADDED <- 4;
+$fn:"loom_arb_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_ARB_ST_IDLE && ev == LOOM_ARB_EV_CONTENDERS_QUEUED) { $ret LOOM_ARB_ST_SCORING; }
+    $if (st == LOOM_ARB_ST_SCORING && ev == LOOM_ARB_EV_BIND_SELECTED) { $ret LOOM_ARB_ST_GRANTING; }
+    $if (st == LOOM_ARB_ST_GRANTING && ev == LOOM_ARB_EV_CYCLE_COMMITTED) { $ret LOOM_ARB_ST_IDLE; }
+    $if (st == LOOM_ARB_ST_STARVATION_BOOST && ev == LOOM_ARB_EV_AGING_RESOLVED) { $ret LOOM_ARB_ST_SCORING; }
+    $if (st == LOOM_ARB_ST_STALLED && ev == LOOM_ARB_EV_CAPACITY_ADDED) { $ret LOOM_ARB_ST_SCORING; }
+    $ret -1;
+}
+$fn:"loom_arb_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_arb_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_arb_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomArbiterConfig"; }
+    $if (i == 1) { $ret "LoomArbiterTicket"; }
+    $if (i == 2) { $ret "LoomArbiterTelemetry"; }
+    $if (i == 3) { $ret "ArbiterExtension"; }
+    $if (i == 4) { $ret "LoomArbiter"; }
+    $ret "";
+}
+$fn:"loom_arb_commit_sublease"() -> int64 { $ret ERR_LOOM_ARB_FAULT; }
+$fn:"loom_arb_arbitrate_cycle"() -> int64 { $ret ERR_LOOM_ARB_FAULT; }
