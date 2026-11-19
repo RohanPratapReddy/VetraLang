@@ -1,6 +1,6 @@
 $lang: 1;
 # cli_args/getopt.vtra : getopt and gnu_getopt (doc 6). Arguments come as one zero separated text (see text.vtra); results go to caller tables of spans into that text.
-#   CliPair { opt, val, is_long }  (opt is the long name with dashes, or the single option character of a short option; val is empty when the option takes none), CliSpan { s }, CliGetopt { pairs, rest, status, err_opt, err_code }
+#   CliPair { opt, canon, val, is_long }  (canon is the full option name without dashes: the typed text of an abbreviated long option expands to it; opt is the long name with dashes, or the single option character of a short option; val is empty when the option takes none), CliSpan { s }, CliGetopt { pairs, rest, status, err_opt, err_code }
 #   cli_getopt(argv, shortopts, longopts, gnu, &[CliPair], &[CliSpan] rest, &CliGetopt out) -> status (0 or CLI_E_GETOPT); longopts is zero separated, an entry ending in `=` takes a value
 #   cli_short_has_arg(shortopts, ch) -> -1 unknown, 0 flag, 1 takes a value;  cli_long_has_args(longopts, name, &CliLongMatch) -> status (unique prefix match; exact match wins)
 #   err_code of CliGetopt: CLI_GE_UNKNOWN, CLI_GE_NEEDS_ARG, CLI_GE_NO_ARG, CLI_GE_AMBIGUOUS, CLI_GE_FULL (table full)
@@ -15,6 +15,7 @@ $const: uint64 CLI_GE_FULL <- 5;
 
 $struct:CliPair {
     &[uint8] opt;
+    &[uint8] canon;
     &[uint8] val;
     bool is_long;
 }
@@ -116,7 +117,7 @@ $fn:"cli_getopt"(&[uint8] argv, &[uint8] shortopts, &[uint8] longopts, bool gnu,
             }
             $if (!lm.has_arg && has_val) { $ret cli_getopt_fail(out, a, CLI_GE_NO_ARG); }
             $if (out.pairs >= pairs.len) { $ret cli_getopt_fail(out, a, CLI_GE_FULL); }
-            pairs[out.pairs].opt <- a[0:eq]; pairs[out.pairs].is_long <- true; pairs[out.pairs].val <- val; out.pairs += 1;
+            pairs[out.pairs].opt <- a[0:eq]; pairs[out.pairs].canon <- lm.full; pairs[out.pairs].is_long <- true; pairs[out.pairs].val <- val; out.pairs += 1;
             k += 1;
             $continue;
         }
@@ -126,7 +127,7 @@ $fn:"cli_getopt"(&[uint8] argv, &[uint8] shortopts, &[uint8] longopts, bool gnu,
                 $var: int64 h <- cli_short_has_arg(shortopts, a[j] as uint64);
                 $if (h < 0) { $ret cli_getopt_fail(out, a[j:j + 1], CLI_GE_UNKNOWN); }
                 $if (out.pairs >= pairs.len) { $ret cli_getopt_fail(out, a, CLI_GE_FULL); }
-                pairs[out.pairs].opt <- a[j:j + 1]; pairs[out.pairs].is_long <- false;
+                pairs[out.pairs].opt <- a[j:j + 1]; pairs[out.pairs].canon <- a[j:j + 1]; pairs[out.pairs].is_long <- false;
                 pairs[out.pairs].val <- a[0:0];
                 $if (h == 1) {
                     $if (j + 1 < a.len) { pairs[out.pairs].val <- a[j + 1:a.len]; }

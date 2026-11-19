@@ -3,7 +3,7 @@ function nx() { seed = (seed * 16807) % 2147483647; return seed }
 function bit(m, b) { return int(m / b) % 2 }
 function fmode(m,   ft, t, s, i, r, x, b) {
     ft = int(m / 4096) * 4096
-    t = (ft == 16384) ? "d" : (ft == 8192) ? "c" : (ft == 24576) ? "b" : (ft == 32768) ? "-" : (ft == 4096) ? "p" : (ft == 40960) ? "l" : (ft == 49152) ? "s" : "-"
+    t = (ft == 16384) ? "d" : (ft == 8192) ? "c" : (ft == 24576) ? "b" : (ft == 32768) ? "-" : (ft == 4096) ? "p" : (ft == 40960) ? "l" : (ft == 49152) ? "s" : "?"
     r = t
     for (i = 0; i < 3; i++) {
         b = 2 ^ (8 - 3 * i)

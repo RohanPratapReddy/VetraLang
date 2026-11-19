@@ -4,7 +4,7 @@ $import: $tk::testkit;
 $import: $sc::diagnostics;
 $fn:"main"() -> int64 {
     tk_init();
-    $var: uint64 c <- 0; $var: uint64 b <- 0; $var: bool bad <- false; $var: DiagFilter o; $var: DiagState s; $var: Arr[DiagFilter:8] f; $var: Arr[DiagSeen:6] seen; $var: DiagSeenCount sc;
+    $var: uint64 vers <- 0; $var: uint64 c <- 0; $var: uint64 b <- 0; $var: bool bad <- false; $var: DiagFilter o; $var: DiagState s; $var: Arr[DiagFilter:8] f; $var: Arr[DiagSeen:6] seen; $var: DiagSeenCount sc;
     $while (c < 14) {
         tk_check("category_roundtrip", diag_category_id(diag_category_name(c)) == (c as int64));
         b <- 0; bad <- false;
@@ -37,8 +37,9 @@ $fn:"main"() -> int64 {
     tk_check("import_ignored", diag_warn_decide(&s, f[0:8], seen[0:6], &sc, DIAG_W_IMPORT, "a", "m", 1) == DIAG_ACT_IGNORE);
     tk_check("resource_ignored", diag_warn_decide(&s, f[0:8], seen[0:6], &sc, DIAG_W_RESOURCE, "a", "m", 1) == DIAG_ACT_IGNORE);
     tk_check("pending_ignored", diag_warn_decide(&s, f[0:8], seen[0:6], &sc, DIAG_W_PENDING_DEPRECATION, "a", "__main__", 1) == DIAG_ACT_IGNORE);
+    vers <- s.version;
     diag_resetwarnings(&s);
-    tk_check("reset_empties", s.count == 0 && s.version == 2);
+    tk_check("reset_empties", s.count == 0 && s.version == vers + 1);
     tk_check("filter_always", diag_filterwarnings(&s, f[0:8], DIAG_ACT_ALWAYS, "", DIAG_W_USER, "", 0, false) == 0);
     tk_check("always_repeats", diag_warn_decide(&s, f[0:8], seen[0:6], &sc, DIAG_W_USER, "a", "m", 1) == DIAG_ACT_ALWAYS && diag_warn_decide(&s, f[0:8], seen[0:6], &sc, DIAG_W_USER, "a", "m", 1) == DIAG_ACT_ALWAYS);
     diag_filterwarnings(&s, f[0:8], DIAG_ACT_ERROR, "boom", DIAG_W_USER, "", 0, false);

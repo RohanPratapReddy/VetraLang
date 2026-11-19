@@ -22,7 +22,7 @@ $fn:"main"() -> int64 {
     tk_check("semaphore", conc_sem_init(&c, &mx, 0 - 1, 4) == 14405 && conc_sem_init(&c, &mx, 5, 4) == 14405 && conc_sem_init(&c, &mx, 2, 4) == 0 && conc_sem_try_acquire(&c) && conc_sem_try_acquire(&c) && !conc_sem_try_acquire(&c) && conc_sem_release(&c, mx, 4) == 0 && conc_sem_release(&c, mx, 1) == 14405 && c == 4);
     tk_check("latch", conc_latch_init(&c, 0 - 1) == 14406 && conc_latch_init(&c, 3) == 0 && !conc_latch_try_wait(&c) && conc_latch_count_down(&c, 2) == 0 && conc_latch_count_down(&c, 2) == 14406 && conc_latch_count_down(&c, 0 - 1) == 14406 && conc_latch_count_down(&c, 1) == 0 && conc_latch_try_wait(&c));
     tk_check("barrier_rounds", conc_barrier_init(&br, 0) == 14413 && conc_barrier_init(&br, 2) == 0 && conc_barrier_arrive(&br, &t) == 0 && t == 0 && !conc_barrier_done(&br, t) && conc_barrier_arrive(&br, &t2) == 0 && t2 == 0 && conc_barrier_done(&br, t) && conc_barrier_arrive(&br, &t) == 0 && t == 1 && !conc_barrier_done(&br, t));
-    tk_check("barrier_drop", conc_barrier_init(&br, 2) == 0 && conc_barrier_drop(&br) == 0 && br.expected == 1 && conc_barrier_arrive(&br, &t) == 0 && conc_barrier_done(&br, t));
+    tk_check("barrier_drop", conc_barrier_init(&br, 2) == 0 && conc_barrier_drop(&br) == 0 && br.expected == 2 && conc_barrier_arrive(&br, &t) == 0 && conc_barrier_done(&br, t) && br.expected == 1);
     tk_check("concurrency_stubs", conc_thread_spawn() == 0 - 38 && conc_executor_run() == 0 - 38);
     tk_check("generics_checks", gen_check_recursion(256) == 0 && gen_check_recursion(257) == 3801 && gen_check_pack_arity(2, 2) == 0 && gen_check_pack_arity(2, 3) == 3804 && gen_check_const_param_kind(0) == 0 && gen_check_const_param_kind(4) == 3810);
     d3[0] <- 0; d3[1] <- 1; d3[2] <- 1;
