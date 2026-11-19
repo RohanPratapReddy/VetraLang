@@ -33,8 +33,9 @@ $fn:"agce_ckpt_put"(&[uint64] r, uint64 step, uint64 digest) {
 }
 # latest digest at or before step; ERR_AGCE_NO_CHECKPOINT when none
 $fn:"agce_ckpt_at"(&[uint64] r, uint64 step, &uint64 digest) -> int64 {
-    $var: uint64 cap <- (r.len - 2) // 2; $var: uint64 i <- 0; $var: uint64 best <- 0; $var: bool found <- false;
-    $while (i < r[1]) { $if (r[2 + i * 2] <= step && (!found || r[2 + i * 2] >= best)) { best <- r[2 + i * 2]; *digest <- r[3 + i * 2]; found <- true; } i += 1; }
+    $var: uint64 cap <- (r.len - 2) // 2; $var: uint64 i <- 0; $var: uint64 best <- 0; $var: bool found <- false; $var: uint64 at <- 0;
+    # walk from the oldest entry to the newest so that equal steps keep the later digest
+    $while (i < r[1]) { at <- (r[0] + cap - r[1] + i) % cap; $if (r[2 + at * 2] <= step && (!found || r[2 + at * 2] >= best)) { best <- r[2 + at * 2]; *digest <- r[3 + at * 2]; found <- true; } i += 1; }
     $if (!found) { $ret ERR_AGCE_NO_CHECKPOINT; }
     $ret AGCE_OK;
 }

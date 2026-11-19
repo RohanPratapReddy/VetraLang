@@ -97,11 +97,18 @@ $fn:"vll_min_p"(&[float64] probs, float64 min_p) -> int64 {
     $ret 0;
 }
 
+# true when seen[i] already occurred at a lower index (the penalty applies once per distinct token)
+$fn:"vll_seen_before"(&[uint64] seen, uint64 i) -> bool {
+    $var: uint64 j <- 0;
+    $while (j < i) { $if (seen[j] == seen[i]) { $ret true; } j += 1; }
+    $ret false;
+}
+
 $fn:"vll_repetition_penalty"(&[float64] logits, &[uint64] seen, float64 penalty) -> int64 {
     $var: uint64 i <- 0;
     $if (penalty <= 0.0) { $ret ERR_VLLM_INVALID_SAMPLING_PARAMS; }
     $while (i < seen.len) {
-        $if (seen[i] < logits.len) {
+        $if (seen[i] < logits.len && !vll_seen_before(seen, i)) {
             $if (logits[seen[i]] > 0.0) { logits[seen[i]] <- logits[seen[i]] / penalty; } $else { logits[seen[i]] <- logits[seen[i]] * penalty; }
         }
         i += 1;

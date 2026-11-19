@@ -51,6 +51,8 @@ $fn:"plu_topo"(uint64 n, &[uint64] from, &[uint64] to, &[uint64] order) -> int64
     $var: uint64 tail <- 0;
     $var: uint64 u <- 0;
     $if (n > 64 || order.len < n || to.len < from.len) { $ret ERR_PIP_NODE_UNRESOLVED; }
+    $while (i < n) { plu_indeg[i] <- 0; i += 1; }
+    i <- 0;
     $while (e < from.len) {
         $if (from[e] >= n || to[e] >= n) { $ret ERR_PIP_NODE_UNRESOLVED; }
         plu_indeg[to[e]] += 1;
@@ -107,12 +109,16 @@ $fn:"plu_flag_locked_check"(uint64 locked) -> int64 {
 }
 
 $fn:"plu_flag_set"(uint64 word, uint64 offset, uint64 width, uint64 value) -> uint64 {
-    $var: uint64 mask <- ((1 <&s width) - 1) <&s offset;
+    $var: uint64 wm <- 0xFFFFFFFFFFFFFFFF;
+    $if (width < 64) { wm <- (1 <&s width) - 1; }
+    $var: uint64 mask <- wm <&s offset;
     $ret (word & ~mask) | ((value <&s offset) & mask);
 }
 
 $fn:"plu_flag_get"(uint64 word, uint64 offset, uint64 width) -> uint64 {
-    $ret (word >&s offset) & ((1 <&s width) - 1);
+    $var: uint64 wm <- 0xFFFFFFFFFFFFFFFF;
+    $if (width < 64) { wm <- (1 <&s width) - 1; }
+    $ret (word >&s offset) & wm;
 }
 
 $fn:"plu_bus_check"(uint64 words, uint64 low_priority) -> int64 {

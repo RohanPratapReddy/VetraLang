@@ -14,4 +14,8 @@ fi
 export BOOT_COMPILER
 export VTEST_PATH_A="sh $HERE/build_unit.sh"
 unset VTEST_PATH_B
-exec sh "$VETRA/tests/tools/vtest.sh" "$HERE" "$@"
+sh "$VETRA/tests/tools/vtest.sh" "$HERE" "$@" || exit $?
+# document conformance of the FSM tables and the error matrix (whole suite runs only)
+[ "$#" -eq 0 ] || exit 0
+sh "$HERE/fsm_doc_check.sh" || exit 1
+sh "$HERE/errors_doc_check.sh" || exit 1

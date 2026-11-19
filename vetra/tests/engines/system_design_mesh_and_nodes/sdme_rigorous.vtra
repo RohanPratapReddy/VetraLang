@@ -1,0 +1,28 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sd::sysdesign;
+$import: $en::system_design_mesh_and_nodes;
+$buf[uint64:1] lane;
+$fn:"rnd"(&uint64 s, uint64 bound) -> uint64 { *s <- (*s * 1103515245 + 12345) % 2147483648; $ret (*s // 65536) % bound; }
+$fn:"fold"(uint64 hh, uint64 v) -> uint64 { $ret (hh * 131 + v) % 1000000007; }
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 53; $var: uint64 i <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 c <- 0; $var: uint64 h <- 0; $var: uint64 h2 <- 0; $var: uint64 h3 <- 0; $var: uint64 bad <- 0; $var: int64 r <- 0;
+    tk_init();
+    i <- 0; $while (i < 24) { tk_u64(sdme_component_plane(i)); i += 1; } tk_nl();
+    $while (i < 400) {
+        a <- rnd(&s, 2147483648) * 4294967296 + rnd(&s, 2147483648) * 2; b <- 1 + rnd(&s, 50); c <- rnd(&s, 1000000);
+        h <- fold(h, sdme_cache_slot(a)); h2 <- fold(h2, sdme_shard_owner(a, b)); $if (sdme_shard_owner(a, b) >= b) { bad += 1; }
+        h3 <- fold(h3, sdme_swim_suspect_ms(c, 1 + rnd(&s, 8), 100 + rnd(&s, 900))); h3 <- fold(h3, sdme_erasure_overhead(1 + rnd(&s, 16), rnd(&s, 8)));
+        i += 1;
+    }
+    tk_u64(h); tk_u64(h2); tk_u64(h3); tk_u64(bad); tk_nl();
+    tk_u64(sdme_swim_suspect_ms(0, 5, 1000)); tk_u64(sdme_swim_suspect_ms(9, 5, 1000)); tk_u64(sdme_swim_suspect_ms(10, 5, 1000)); tk_u64(sdme_swim_suspect_ms(99, 5, 1000)); tk_u64(sdme_swim_suspect_ms(100, 5, 1000)); tk_u64(sdme_swim_suspect_ms(999999, 4, 250)); tk_u64(sdme_erasure_overhead(4, 2)); tk_u64(sdme_erasure_overhead(8, 3)); tk_u64(sdme_erasure_overhead(1, 2)); tk_u64(sdme_erasure_overhead(10, 0)); tk_u64(sdme_cache_slot(16383)); tk_u64(sdme_cache_slot(16384)); tk_nl();
+    lane[0] <- 0; h <- 0; i <- 0;
+    $while (i < 300) {
+        $if (rnd(&s, 3) == 0) { h <- fold(h, sdme_lane_claim(lane[0:1])); } $else { a <- rnd(&s, 12); r <- sdme_lane_write(lane[0:1], a); h <- fold(h, (r + 100000) as uint64); }
+        h <- fold(h, lane[0]);
+        i += 1;
+    }
+    tk_u64(h); tk_i64(sdme_run_check(0)); tk_i64(sdme_run_check(1)); tk_i64(sdme_run_check(0xFFFFFFFFFFFFFFFF)); tk_nl();
+    $ret tk_finish();
+}

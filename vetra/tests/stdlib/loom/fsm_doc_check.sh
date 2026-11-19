@@ -13,7 +13,7 @@ check() {
     rc=0; nd=0; nt=0
     for doc in "$DOCS"/std-loom-*-library.md; do
         n=$(basename "$doc" .md); n=${n#std-loom-}; n=${n%-library}
-        case $n in build-deploy) d=build_deploy ;; *) d=loom_$n ;; esac
+        case $n in build-deploy) d=build_deploy ;; *) d=$n ;; esac
         [ -d "$SRC/$d" ] || continue
         sed -n 's/.*\$transition: *(from: *\$state_\([a-z0-9_]*\), *to: *\$state_\([a-z0-9_]*\), *on: *\([A-Za-z0-9_]*\).*/\1|\2|\3/p' "$doc" |
             awk -F'|' 'function nm(x) { gsub(/p2p/,"p",x); gsub(/[0-9]/,"",x); gsub(/staged/,"stepd",x); gsub(/plan/,"layout",x); return x } { f=$1; t=$2; sub(/^[a-z0-9]+_/,"",f); sub(/^[a-z0-9]+_/,"",t); e=$3; f=nm(f); t=nm(t); e=nm(e); print toupper(f) "|" toupper(t) "|" toupper(e) }' | sort -u > "$T/doc"

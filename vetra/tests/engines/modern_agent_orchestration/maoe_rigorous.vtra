@@ -1,0 +1,31 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $en::modern_agent_orchestration;
+$buf[uint64:12] d; $buf[uint64:12] w;
+$fn:"rnd"(&uint64 s, uint64 bound) -> uint64 { *s <- (*s * 1103515245 + 12345) % 2147483648; $ret (*s // 65536) % bound; }
+$fn:"fold"(uint64 hh, uint64 v) -> uint64 { $ret (hh * 131 + v) % 1000000007; }
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 67; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 n <- 0; $var: uint64 k <- 0; $var: uint64 h <- 0; $var: uint64 h2 <- 0; $var: uint64 cnt <- 0; $var: int64 r <- 0; $var: uint64 m <- 0; $var: uint64 b <- 0; $var: uint64 bad <- 0;
+    tk_init();
+    $while (i < 250) {
+        n <- 1 + rnd(&s, 12); j <- 0;
+        $while (j < n) {
+            d[j] <- 0; k <- 0;
+            $while (k < n) { $if (rnd(&s, 100) < 14) { $if (i % 3 != 0) { $if (k < j) { d[j] <- d[j] | maoe_bit(k); } } $else { d[j] <- d[j] | maoe_bit(k); } } k += 1; }
+            j += 1;
+        }
+        r <- maoe_waves(d[0:n], w[0:12], &cnt); h <- fold(h, (r + 100000) as uint64);
+        $if (r == 0) { h <- fold(h, cnt); j <- 0; $while (j < n) { h <- fold(h, w[j]); j += 1; } }
+        i += 1;
+    }
+    tk_u64(h); tk_nl();
+    d[0] <- 0; d[1] <- 4; tk_i64(maoe_waves(d[0:2], w[0:12], &cnt)); d[0] <- 0; d[1] <- 0; tk_i64(maoe_waves(d[0:0], w[0:12], &cnt)); tk_i64(maoe_waves(d[0:2], w[0:1], &cnt)); d[0] <- 1; tk_i64(maoe_waves(d[0:1], w[0:12], &cnt)); d[0] <- 0; tk_i64(maoe_waves(d[0:1], w[0:12], &cnt)); tk_u64(cnt); tk_nl();
+    i <- 0; h <- 0; h2 <- 0;
+    $while (i < 16) { h <- fold(h, maoe_select_engine(i % 2 == 1, (i // 2) % 2 == 1, (i // 4) % 2 == 1, (i // 8) % 2 == 1)); i += 1; }
+    i <- 0; $while (i < 6) { j <- 0; $while (j < 10) { h2 <- fold(h2, maoe_llm_calls(i, j)); j += 1; } i += 1; }
+    tk_u64(h); tk_u64(h2); tk_nl();
+    i <- 0; h <- 0; bad <- 0;
+    $while (i < 8) { j <- 0; $while (j < 12) { m <- 0; $while (m < 3) { b <- 0; $while (b < 5) { h <- fold(h, maoe_fsm_next(i, j, m, b % 2 == 1, b)); b += 1; } m += 1; } j += 1; } i += 1; }
+    tk_u64(h); tk_u64(maoe_fsm_next(0, 1, 0, false, 0)); tk_u64(maoe_fsm_next(1, 2, 0, false, 0)); tk_u64(maoe_fsm_next(2, 3, 1, false, 0)); tk_u64(maoe_fsm_next(2, 3, 0, false, 0)); tk_u64(maoe_fsm_next(2, 4, 0, true, 0)); tk_u64(maoe_fsm_next(2, 4, 0, false, 0)); tk_u64(maoe_fsm_next(3, 5, 0, false, 0)); tk_u64(maoe_fsm_next(4, 6, 0, false, 0)); tk_u64(maoe_fsm_next(4, 7, 0, false, 2)); tk_u64(maoe_fsm_next(4, 7, 0, false, 3)); tk_u64(maoe_fsm_next(5, 8, 0, false, 0)); tk_u64(maoe_fsm_next(3, 9, 0, false, 0)); tk_u64(maoe_fsm_next(7, 10, 0, false, 0)); tk_nl();
+    $ret tk_finish();
+}

@@ -6,6 +6,8 @@ $fn:"maoe_bit"(uint64 n) -> uint64 { $var: uint64 r <- 1; $var: uint64 i <- 0; $
 $fn:"maoe_waves"(&[uint64] deps, &[uint64] wave, &uint64 wave_count) -> int64 {
     $var: uint64 n <- deps.len; $var: uint64 done <- 0; $var: uint64 level <- 0; $var: uint64 i <- 0; $var: uint64 ready <- 0;
     $if (n == 0 || n > 64 || wave.len < n) { $ret ERR_MAOE_BAD_GRAPH; }
+    i <- 0;
+    $while (i < n) { $if (n < 64 && deps[i] // maoe_bit(n) != 0) { $ret ERR_MAOE_BAD_GRAPH; } i += 1; }
     $while (done != maoe_all(n)) {
         ready <- 0; i <- 0;
         $while (i < n) { $if ((done // maoe_bit(i)) % 2 == 0 && (deps[i] & done) == deps[i]) { ready <- ready | maoe_bit(i); wave[i] <- level; } i += 1; }
