@@ -1,0 +1,23 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::training;
+$buf[uint64:4] pg; $buf[uint64:4] stt; $buf[float64:3] g; $buf[float64:3] r; $buf[float64:3] o; $buf[float64:3] v; $buf[float64:3] wt;
+$fn:"main"() -> int64 {
+    tk_init();
+    pg[0] <- trn_word(2, 34, 1, 2, 7); tk_u64(trn_class(pg[0])); tk_u64(trn_op(pg[0])); tk_u64(trn_dst(pg[0])); tk_u64(trn_src(pg[0])); tk_u64(trn_imm(pg[0])); tk_nl();
+    pg[0] <- trn_word(4, 65, 0, 0, 2); pg[1] <- trn_word(2, 34, 0, 0, 0); pg[2] <- trn_word(2, 34, 0, 0, 0); pg[3] <- trn_word(0, 1, 0, 0, 0);
+    tk_i64(trn_run(pg[0:4], stt[0:4])); tk_u64(stt[0]); tk_u64(stt[1]); tk_u64(stt[2]); tk_nl();
+    tk_i64(trn_op_valid(34)); tk_i64(trn_op_valid(7)); tk_i64(trn_reg_check(16)); tk_i64(trn_quant_check(1, 1, 1)); tk_nl();
+    tk_i64((trn_warmup_cosine(50, 0, 100) * 1000000.0) as int64); tk_i64((trn_warmup_linear(25, 10, 110) * 1000.0) as int64); tk_i64((trn_inverse_sqrt(400, 100) * 1000.0) as int64); tk_nl();
+    g[0] <- 3.0; g[1] <- 4.0; g[2] <- 0.0;
+    tk_i64((trn_clip_grad_norm(g[0:3], 1.0) * 1000.0) as int64); tk_i64((g[0] * 1000.0) as int64); tk_nl();
+    r[0] <- 1.0; r[1] <- 1.0; r[2] <- 1.0;
+    tk_i64(trn_discounted(r[0:3], 0.5, o[0:3])); tk_i64((o[0] * 1000.0) as int64); tk_nl();
+    v[0] <- 0.0; v[1] <- 0.0; v[2] <- 0.0;
+    tk_i64(trn_gae(r[0:3], v[0:3], 0.0, 1.0, 1.0, o[0:3])); tk_i64((o[0] * 1000.0) as int64); tk_nl();
+    g[0] <- 1.0; g[1] <- 1.0; g[2] <- 1.0;
+    tk_i64(trn_kappa_softmax(g[0:3], 2.0, wt[0:3])); tk_i64((wt[0] * 1000.0) as int64); tk_nl();
+    tk_i64(trn_fit());
+    tk_nl();
+    $ret tk_finish();
+}

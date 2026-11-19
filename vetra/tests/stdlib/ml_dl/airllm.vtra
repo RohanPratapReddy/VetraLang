@@ -1,0 +1,18 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::airllm;
+$buf[uint64:3] st; $buf[uint64:3] ep; $buf[uint8:9] d;
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_u64(alm_layer_bytes(128, ALM_COMP_NONE)); tk_u64(alm_layer_bytes(128, ALM_COMP_BLOCK_EIGHT)); tk_u64(alm_layer_bytes(128, ALM_COMP_BLOCK_FOUR)); tk_nl();
+    tk_i64(alm_budget_check(100, 50, 140)); tk_i64(alm_budget_check(100, 50, 150)); tk_nl();
+    alm_ring_init(st[0:3], ep[0:3]);
+    tk_u64(alm_ring_acquire(st[0:3], ep[0:3])); tk_i64(alm_ring_mark(st[0:3], 0, ALM_SLOT_READY)); tk_i64(alm_ring_mark(st[0:3], 0, ALM_SLOT_FREE)); tk_nl();
+    alm_ring_rotate(st[0:3], ep[0:3], 0); tk_i64(alm_ring_pin_valid(ep[0:3], 0, 0)); tk_i64(alm_ring_pin_valid(ep[0:3], 0, 1)); tk_nl();
+    tk_u64(alm_kv_pages(1000, 256)); tk_u64(alm_kv_tier(500, 100, 1000)); tk_u64(alm_fsm_next(ALM_ST_IDLE, 1)); tk_u64(alm_fsm_next(ALM_ST_IDLE, 2)); tk_nl();
+    d[0] <- 49; d[1] <- 50; d[2] <- 51; d[3] <- 52; d[4] <- 53; d[5] <- 54; d[6] <- 55; d[7] <- 56; d[8] <- 57;
+    tk_u64(alm_crc32c(d[0:9])); tk_nl();
+    tk_i64(alm_split_checkpoint());
+    tk_nl();
+    $ret tk_finish();
+}

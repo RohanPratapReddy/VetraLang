@@ -1,0 +1,181 @@
+$lang: 6;
+# core.vtra : layer streamed large model engine, integer logic (doc sections 3, 4, 5, 7, 8, 11).
+#   alm_layer_bytes(params, mode) -> uint64                     bytes of one compressed layer (mode ALM_COMP_*)
+#   alm_budget_check(layer_bytes, workspace, budget) -> int64   ERR_AIRLLM_VRAM_BUDGET_EXCEEDED when over
+#   alm_arch_known(kind) -> int64                               ERR_AIRLLM_UNSUPPORTED_ARCH when kind >= ALM_ARCH_COUNT
+#   alm_ring_init(&[uint64] state, &[uint64] epoch)             all slots Free, epoch zero
+#   alm_ring_acquire(state, epoch) -> uint64                    slot index to load, ALM_NO_SLOT when exhausted
+#   alm_ring_mark(state, slot, new_state) -> int64              legal transitions Free>Loading>Ready>Pinned>Free
+#   alm_ring_rotate(state, epoch, slot)                         release a slot and bump its epoch
+#   alm_ring_pin_valid(epoch, slot, seen_epoch) -> int64        ERR_AIRLLM_EPOCH_STALE_PIN when rotated
+#   alm_moe_check(expert, num_experts) -> int64                 ERR_AIRLLM_MOE_ROUTER_INVALID
+#   alm_kv_pages(tokens, page_tokens) -> uint64; alm_kv_bytes(tokens, layers, heads, dim, kv_bits) -> uint64
+#   alm_kv_tier(tokens, vram_tokens, dram_tokens) -> uint64     0 vram, 1 dram, 2 storage
+#   alm_rope_crop_ok(from_tail) -> int64                        ERR_AIRLLM_ROPE_SLICE_CORRUPTION unless cropping from the tail
+#   alm_fsm_next(state, event) -> uint64                        execution state machine table, ALM_ST_FAULT on illegal event
+#   alm_crc32c(&[uint8] data) -> uint64                         shard checksum
+#   stubs returning ERR_AIRLLM_NOT_IMPLEMENTED: alm_split_checkpoint, alm_stream_layer, alm_decrypt_shard, alm_train_layerwise, alm_swarm_dispatch
+
+$const: int64 ERR_AIRLLM_MANIFEST_NOT_FOUND <- 6160;
+$const: int64 ERR_AIRLLM_SHARD_CHECKSUM_MISMATCH <- 6161;
+$const: int64 ERR_AIRLLM_AEAD_DECRYPT_FAILED <- 6162;
+$const: int64 ERR_AIRLLM_VRAM_BUDGET_EXCEEDED <- 6163;
+$const: int64 ERR_AIRLLM_RING_SLOT_EXHAUSTED <- 6164;
+$const: int64 ERR_AIRLLM_EPOCH_STALE_PIN <- 6165;
+$const: int64 ERR_AIRLLM_DMA_PREFETCH_TIMEOUT <- 6166;
+$const: int64 ERR_AIRLLM_UNSUPPORTED_ARCH <- 6167;
+$const: int64 ERR_AIRLLM_COMPRESSION_MISMATCH <- 6168;
+$const: int64 ERR_AIRLLM_MOE_ROUTER_INVALID <- 6169;
+$const: int64 ERR_AIRLLM_MOE_EXPERT_SHARD_MISSING <- 6170;
+$const: int64 ERR_AIRLLM_KV_BPE_MERGE_RISK <- 6171;
+$const: int64 ERR_AIRLLM_KV_TIER_SYNC_TIMEOUT <- 6172;
+$const: int64 ERR_AIRLLM_ROPE_SLICE_CORRUPTION <- 6173;
+$const: int64 ERR_AIRLLM_BACKWARD_CKPT_MISSING <- 6174;
+$const: int64 ERR_AIRLLM_DNI_CRITIC_DIVERGED <- 6175;
+$const: int64 ERR_AIRLLM_SWARM_PEER_DROPPED <- 6176;
+$const: int64 ERR_AIRLLM_CHECKPOINT_FAULT <- 6177;
+$const: int64 ERR_AIRLLM_NOT_IMPLEMENTED <- 6199;
+
+$const: uint64 ALM_COMP_NONE <- 0;
+$const: uint64 ALM_COMP_BLOCK_EIGHT <- 1;
+$const: uint64 ALM_COMP_BLOCK_FOUR <- 2;
+$const: uint64 ALM_COMP_COUNT <- 3;
+$const: uint64 ALM_ARCH_COUNT <- 13;
+$const: uint64 ALM_NO_SLOT <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 ALM_SLOT_FREE <- 0;
+$const: uint64 ALM_SLOT_LOADING <- 1;
+$const: uint64 ALM_SLOT_READY <- 2;
+$const: uint64 ALM_SLOT_PINNED <- 3;
+$const: uint64 ALM_BLOCK_WEIGHTS <- 64;
+$const: uint64 ALM_ST_IDLE <- 0;
+$const: uint64 ALM_ST_SPLITTING <- 1;
+$const: uint64 ALM_ST_PREFILL <- 2;
+$const: uint64 ALM_ST_DECODE <- 3;
+$const: uint64 ALM_ST_MOE <- 4;
+$const: uint64 ALM_ST_BACKWARD <- 5;
+$const: uint64 ALM_ST_KV_SYNC <- 6;
+$const: uint64 ALM_ST_CHECKPOINT <- 7;
+$const: uint64 ALM_ST_FAULT <- 8;
+
+# bits per weight 16 (none), 8 or 4 plus a two byte scale per block of 64
+$fn:"alm_layer_bytes"(uint64 params, uint64 mode) -> uint64 {
+    $var: uint64 blocks <- (params + ALM_BLOCK_WEIGHTS - 1) // ALM_BLOCK_WEIGHTS;
+    $if (mode == ALM_COMP_NONE) { $ret params * 2; }
+    $if (mode == ALM_COMP_BLOCK_EIGHT) { $ret params + blocks * 2; }
+    $if (mode == ALM_COMP_BLOCK_FOUR) { $ret (params + 1) // 2 + blocks * 2; }
+    $ret 0xFFFFFFFFFFFFFFFF;
+}
+
+$fn:"alm_budget_check"(uint64 layer_bytes, uint64 workspace, uint64 budget) -> int64 {
+    $if (layer_bytes + workspace > budget) { $ret ERR_AIRLLM_VRAM_BUDGET_EXCEEDED; }
+    $ret 0;
+}
+
+$fn:"alm_arch_known"(uint64 kind) -> int64 {
+    $if (kind >= ALM_ARCH_COUNT) { $ret ERR_AIRLLM_UNSUPPORTED_ARCH; }
+    $ret 0;
+}
+
+$fn:"alm_ring_init"(&[uint64] state, &[uint64] epoch) {
+    $var: uint64 i <- 0;
+    $while (i < state.len) { state[i] <- ALM_SLOT_FREE; i += 1; }
+    i <- 0;
+    $while (i < epoch.len) { epoch[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"alm_ring_acquire"(&[uint64] state, &[uint64] epoch) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < state.len) {
+        $if (state[i] == ALM_SLOT_FREE) { state[i] <- ALM_SLOT_LOADING; $ret i; }
+        i += 1;
+    }
+    $ret ALM_NO_SLOT;
+}
+
+$fn:"alm_ring_mark"(&[uint64] state, uint64 slot, uint64 next) -> int64 {
+    $if (slot >= state.len) { $ret ERR_AIRLLM_RING_SLOT_EXHAUSTED; }
+    $if (next == state[slot] + 1 && next <= ALM_SLOT_PINNED) { state[slot] <- next; $ret 0; }
+    $ret ERR_AIRLLM_RING_SLOT_EXHAUSTED;
+}
+
+$fn:"alm_ring_rotate"(&[uint64] state, &[uint64] epoch, uint64 slot) {
+    $if (slot < state.len && slot < epoch.len) { state[slot] <- ALM_SLOT_FREE; epoch[slot] += 1; }
+    $ret;
+}
+
+$fn:"alm_ring_pin_valid"(&[uint64] epoch, uint64 slot, uint64 seen) -> int64 {
+    $if (slot >= epoch.len || epoch[slot] != seen) { $ret ERR_AIRLLM_EPOCH_STALE_PIN; }
+    $ret 0;
+}
+
+$fn:"alm_moe_check"(uint64 expert, uint64 num_experts) -> int64 {
+    $if (expert >= num_experts) { $ret ERR_AIRLLM_MOE_ROUTER_INVALID; }
+    $ret 0;
+}
+
+$fn:"alm_kv_pages"(uint64 tokens, uint64 page_tokens) -> uint64 {
+    $if (page_tokens == 0) { $ret 0; }
+    $ret (tokens + page_tokens - 1) // page_tokens;
+}
+
+$fn:"alm_kv_bytes"(uint64 tokens, uint64 layers, uint64 heads, uint64 dim, uint64 kv_bits) -> uint64 {
+    $ret (2 * tokens * layers * heads * dim * kv_bits + 7) // 8;
+}
+
+$fn:"alm_kv_tier"(uint64 tokens, uint64 vram_tokens, uint64 dram_tokens) -> uint64 {
+    $if (tokens <= vram_tokens) { $ret 0; }
+    $if (tokens <= vram_tokens + dram_tokens) { $ret 1; }
+    $ret 2;
+}
+
+$fn:"alm_rope_crop_ok"(uint64 from_tail) -> int64 {
+    $if (from_tail == 0) { $ret ERR_AIRLLM_ROPE_SLICE_CORRUPTION; }
+    $ret 0;
+}
+
+# events: 0 split, 1 prefill, 2 decode, 3 moe route, 4 backward, 5 kv sync, 6 checkpoint, 7 done, 8 fault
+$fn:"alm_fsm_next"(uint64 state, uint64 event) -> uint64 {
+    $if (event == 8) { $ret ALM_ST_FAULT; }
+    $if (state == ALM_ST_FAULT) { $ret ALM_ST_FAULT; }
+    $if (event == 7) { $ret ALM_ST_IDLE; }
+    $if (state == ALM_ST_IDLE) {
+        $if (event == 0) { $ret ALM_ST_SPLITTING; }
+        $if (event == 1) { $ret ALM_ST_PREFILL; }
+        $if (event == 4) { $ret ALM_ST_BACKWARD; }
+        $ret ALM_ST_FAULT;
+    }
+    $if (state == ALM_ST_SPLITTING && event == 1) { $ret ALM_ST_PREFILL; }
+    $if (state == ALM_ST_PREFILL && event == 2) { $ret ALM_ST_DECODE; }
+    $if (state == ALM_ST_PREFILL && event == 3) { $ret ALM_ST_MOE; }
+    $if (state == ALM_ST_DECODE && event == 3) { $ret ALM_ST_MOE; }
+    $if (state == ALM_ST_MOE && event == 2) { $ret ALM_ST_DECODE; }
+    $if ((state == ALM_ST_DECODE || state == ALM_ST_PREFILL) && event == 5) { $ret ALM_ST_KV_SYNC; }
+    $if (state == ALM_ST_KV_SYNC && event == 2) { $ret ALM_ST_DECODE; }
+    $if (state == ALM_ST_BACKWARD && event == 6) { $ret ALM_ST_CHECKPOINT; }
+    $if (state == ALM_ST_CHECKPOINT && event == 4) { $ret ALM_ST_BACKWARD; }
+    $ret ALM_ST_FAULT;
+}
+
+# CRC32C (Castagnoli, reflected polynomial 0x82F63B78)
+$fn:"alm_crc32c"(&[uint8] data) -> uint64 {
+    $var: uint64 crc <- 0xFFFFFFFF;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < data.len) {
+        crc <- crc ^ (data[i] as uint64);
+        k <- 0;
+        $while (k < 8) {
+            $if ((crc & 1) == 1) { crc <- (crc >&s 1) ^ 0x82F63B78; } $else { crc <- crc >&s 1; }
+            k += 1;
+        }
+        i += 1;
+    }
+    $ret crc ^ 0xFFFFFFFF;
+}
+
+$fn:"alm_split_checkpoint"() -> int64 { $ret ERR_AIRLLM_NOT_IMPLEMENTED; }
+$fn:"alm_stream_layer"() -> int64 { $ret ERR_AIRLLM_NOT_IMPLEMENTED; }
+$fn:"alm_decrypt_shard"() -> int64 { $ret ERR_AIRLLM_NOT_IMPLEMENTED; }
+$fn:"alm_train_layerwise"() -> int64 { $ret ERR_AIRLLM_NOT_IMPLEMENTED; }
+$fn:"alm_swarm_dispatch"() -> int64 { $ret ERR_AIRLLM_NOT_IMPLEMENTED; }

@@ -1,0 +1,22 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::vllm;
+$buf[uint64:4] rf; $buf[uint64:3] ou; $buf[uint64:3] pend; $buf[uint64:3] tk3; $buf[float64:4] lg; $buf[float64:4] pr; $buf[uint64:2] seen;
+$fn:"main"() -> int64 {
+    tk_init();
+    vll_pool_init(rf[0:4]);
+    tk_i64(vll_alloc_seq(rf[0:4], 3, ou[0:3])); tk_u64(vll_free_count(rf[0:4])); tk_i64(vll_alloc_seq(rf[0:4], 2, ou[0:3])); tk_u64(vll_free_count(rf[0:4])); tk_nl();
+    tk_i64(vll_share(rf[0:4], 0)); tk_u64(vll_cow(rf[0:4], 0)); tk_u64(vll_cow(rf[0:4], 3)); tk_nl();
+    pend[0] <- 6; pend[1] <- 6; pend[2] <- 6;
+    tk_u64(vll_schedule(pend[0:3], tk3[0:3], 10, 2)); tk_u64(tk3[0]); tk_u64(tk3[1]); tk_u64(tk3[2]); tk_nl();
+    tk_u64(vll_fsm_next(VLL_ST_UNINIT, 0)); tk_u64(vll_fsm_next(VLL_ST_DECODE, 3)); tk_u64(vll_fsm_next(VLL_ST_DECODE, 1)); tk_nl();
+    lg[0] <- 1.0; lg[1] <- 3.0; lg[2] <- 2.0; lg[3] <- 0.0;
+    tk_u64(vll_argmax(lg[0:4])); tk_i64(vll_top_k(lg[0:4], 2)); tk_i64((lg[2] * 10.0) as int64); tk_i64((lg[0] < -1.0e19) as int64); tk_nl();
+    pr[0] <- 0.5; pr[1] <- 0.3; pr[2] <- 0.15; pr[3] <- 0.05;
+    tk_i64(vll_top_p(pr[0:4], 0.7)); tk_i64((pr[0] * 1000.0) as int64); tk_i64((pr[1] * 1000.0) as int64); tk_i64((pr[2] * 1000.0) as int64); tk_nl();
+    tk_u64(vll_sample(pr[0:4], 0.7)); tk_i64(vll_spec_accept(0.4, 0.5, 0.9)); tk_i64(vll_spec_accept(0.4, 0.5, 0.7)); tk_nl();
+    tk_i64(vll_params_check(1.0, 0.9, 0, 0.0, 16, 1)); tk_i64(vll_params_check(-1.0, 0.9, 0, 0.0, 16, 1)); tk_nl();
+    tk_i64(vll_engine_step());
+    tk_nl();
+    $ret tk_finish();
+}
