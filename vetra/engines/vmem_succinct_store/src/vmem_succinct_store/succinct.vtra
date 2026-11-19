@@ -1,0 +1,193 @@
+$lang: 6;
+# succinct.vtra : LOUDS trees, delta packed CSR graphs, wavelet matrix and FM index over caller slices (note sections 1, 5, 6). Positions and ranks are zero based, node numbers one based (LOUDS).
+$import: ./errors;
+$import: ./pack;
+$import: ./codec;
+$fn:"vms_rank_zero"(&[uint64] bits, uint64 pos) -> uint64 { $ret pos - vms_rank(bits, pos); }
+$fn:"vms_select_zero"(&[uint64] bits, uint64 nbits, uint64 k, &uint64 pos) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 seen <- 0;
+    $while (i < nbits) {
+        $if (!vms_bool_get(bits, i)) { $if (seen == k) { *pos <- i; $ret 0; } seen += 1; }
+        i += 1;
+    }
+    $ret ERR_VMS_NOT_FOUND;
+}
+
+# LOUDS: bits are 1 0 then, per node in breadth first order, one 1 per child and a 0. childcount[x - 1] is the child count of node x.
+$struct: VmsLouds { uint64 nbits; uint64 nodes; }
+$fn:"vms_louds_build"(&[uint64] childcount, &[uint64] bits, &VmsLouds t) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 x <- 0; $var: uint64 k <- 0;
+    $var: uint64 total <- 2;
+    $while (x < childcount.len) { total <- total + childcount[x] + 1; x += 1; }
+    $if (bits.len * 64 < total) { $ret ERR_VMS_NO_SPACE; }
+    vms_zero_words(bits);
+    vms_bit_set(bits, 0); p <- 2; x <- 0;
+    $while (x < childcount.len) {
+        k <- 0;
+        $while (k < childcount[x]) { vms_bit_set(bits, p); p += 1; k += 1; }
+        p += 1; x += 1;
+    }
+    t.nbits <- p; t.nodes <- childcount.len;
+    $ret 0;
+}
+# select0(x) of the x-th zero (one based) is the end of the description of node x - 1
+$fn:"vms_louds_degree"(&VmsLouds t, &[uint64] bits, uint64 x) -> uint64 {
+    $var: uint64 a <- 0; $var: uint64 b <- 0;
+    vms_select_zero(bits, t.nbits, x - 1, &a); vms_select_zero(bits, t.nbits, x, &b);
+    $ret b - a - 1;
+}
+# child k (zero based) of node x, 0 when absent
+$fn:"vms_louds_child"(&VmsLouds t, &[uint64] bits, uint64 x, uint64 k) -> uint64 {
+    $var: uint64 a <- 0;
+    $if (k >= vms_louds_degree(t, bits, x)) { $ret 0; }
+    vms_select_zero(bits, t.nbits, x - 1, &a);
+    $ret vms_rank(bits, a + 1 + k + 1);
+}
+$fn:"vms_louds_parent"(&VmsLouds t, &[uint64] bits, uint64 x) -> uint64 {
+    $var: uint64 p <- 0;
+    $if (x <= 1) { $ret 0; }
+    vms_select(bits, x - 1, &p);
+    $ret vms_rank_zero(bits, p);
+}
+
+# CSR graph: offsets (nodes + 1 words) and per node ascending neighbour lists stored as deltas (first neighbour raw)
+$fn:"vms_csr_build"(&[uint64] src, &[uint64] dst, uint64 nodes, &[uint64] offsets, &[uint64] deltas, &[uint64] fill) -> int64 {
+    $var: uint64 e <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 t <- 0; $var: uint64 s <- 0;
+    $if (src.len != dst.len || offsets.len < nodes + 1 || deltas.len < src.len || fill.len < nodes) { $ret ERR_VMS_BAD_ARGUMENT; }
+    i <- 0; $while (i <= nodes) { offsets[i] <- 0; i += 1; }
+    i <- 0; $while (i < src.len) { $if (src[i] >= nodes || dst[i] >= nodes) { $ret ERR_VMS_OUT_OF_RANGE; } offsets[src[i] + 1] <- offsets[src[i] + 1] + 1; i += 1; }
+    i <- 0; $while (i < nodes) { offsets[i + 1] <- offsets[i + 1] + offsets[i]; fill[i] <- 0; i += 1; }
+    i <- 0; $while (i < src.len) { s <- src[i]; deltas[offsets[s] + fill[s]] <- dst[i]; fill[s] <- fill[s] + 1; i += 1; }
+    i <- 0;
+    $while (i < nodes) {
+        j <- offsets[i] + 1;
+        $while (j < offsets[i + 1]) {
+            e <- j;
+            $while (e > offsets[i] && deltas[e] < deltas[e - 1]) { t <- deltas[e]; deltas[e] <- deltas[e - 1]; deltas[e - 1] <- t; e -= 1; }
+            j += 1;
+        }
+        j <- offsets[i + 1];
+        $while (j > offsets[i] + 1) { j -= 1; deltas[j] <- deltas[j] - deltas[j - 1]; }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"vms_csr_degree"(&[uint64] offsets, uint64 v) -> uint64 { $ret offsets[v + 1] - offsets[v]; }
+$fn:"vms_csr_neighbor"(&[uint64] offsets, &[uint64] deltas, uint64 v, uint64 k) -> uint64 {
+    $var: uint64 a <- deltas[offsets[v]]; $var: uint64 i <- 1;
+    $while (i <= k) { a <- a + deltas[offsets[v] + i]; i += 1; }
+    $ret a;
+}
+
+# wavelet matrix over symbols below 2^levels. lv holds levels * wp words (wp = (n + 63) // 64), zs one zero count per level, scratch 2 * n words.
+$struct: VmsWavelet { uint64 n; uint64 levels; uint64 wp; }
+$fn:"vms_wavelet_words"(uint64 n) -> uint64 { $ret (n + 63) // 64; }
+$fn:"vms_wavelet_levels"(uint64 maxsym) -> uint64 { $ret vms_bits_for(maxsym); }
+$fn:"vms_wavelet_make"(&[uint64] syms, uint64 levels, &[uint64] lv, &[uint64] zs, &[uint64] scratch, &VmsWavelet w) -> int64 {
+    $var: uint64 n <- syms.len; $var: uint64 wp <- vms_wavelet_words(syms.len); $var: uint64 l <- 0; $var: uint64 i <- 0; $var: uint64 z <- 0; $var: uint64 o <- 0; $var: uint64 b <- 0;
+    $var: uint64 base <- 0;
+    $if (levels == 0 || levels > 64 || lv.len < levels * wp || zs.len < levels || scratch.len < 2 * n) { $ret ERR_VMS_NO_SPACE; }
+    vms_zero_words(lv);
+    i <- 0; $while (i < n) { scratch[i] <- syms[i]; i += 1; }
+    l <- 0;
+    $while (l < levels) {
+        base <- l * wp; z <- 0; i <- 0;
+        $while (i < n) {
+            b <- (scratch[i] // vms_pow2(levels - 1 - l)) & 1;
+            $if (b == 1) { lv[base + i // 64] <- lv[base + i // 64] | vms_pow2(i % 64); } $else { z += 1; }
+            i += 1;
+        }
+        zs[l] <- z;
+        o <- 0; i <- 0; z <- 0;
+        $while (i < n) {
+            b <- (scratch[i] // vms_pow2(levels - 1 - l)) & 1;
+            $if (b == 0) { scratch[n + z] <- scratch[i]; z += 1; } $else { scratch[n + zs[l] + o] <- scratch[i]; o += 1; }
+            i += 1;
+        }
+        i <- 0; $while (i < n) { scratch[i] <- scratch[n + i]; i += 1; }
+        l += 1;
+    }
+    w.n <- n; w.levels <- levels; w.wp <- wp;
+    $ret 0;
+}
+$fn:"vms_wavelet_access"(&VmsWavelet w, &[uint64] lv, &[uint64] zs, uint64 i, &uint64 sym) -> int64 {
+    $var: uint64 l <- 0; $var: uint64 pos <- i; $var: uint64 s <- 0; $var: uint64 b <- 0;
+    $if (i >= w.n) { $ret ERR_VMS_OUT_OF_RANGE; }
+    $while (l < w.levels) {
+        b <- (lv[l * w.wp + pos // 64] // vms_pow2(pos % 64)) & 1;
+        s <- s * 2 + b;
+        $if (b == 0) { pos <- pos - vms_rank(lv[l * w.wp:(l + 1) * w.wp], pos); } $else { pos <- zs[l] + vms_rank(lv[l * w.wp:(l + 1) * w.wp], pos); }
+        l += 1;
+    }
+    *sym <- s;
+    $ret 0;
+}
+# occurrences of sym in positions [0, pos)
+$fn:"vms_wavelet_rank"(&VmsWavelet w, &[uint64] lv, &[uint64] zs, uint64 sym, uint64 pos) -> uint64 {
+    $var: uint64 l <- 0; $var: uint64 s <- 0; $var: uint64 e <- pos; $var: uint64 b <- 0; $var: uint64 rs <- 0; $var: uint64 re <- 0;
+    $if (pos > w.n || sym >= vms_pow2(w.levels) && w.levels < 64) { $ret 0; }
+    $while (l < w.levels) {
+        b <- (sym // vms_pow2(w.levels - 1 - l)) & 1;
+        rs <- vms_rank(lv[l * w.wp:(l + 1) * w.wp], s); re <- vms_rank(lv[l * w.wp:(l + 1) * w.wp], e);
+        $if (b == 0) { s <- s - rs; e <- e - re; } $else { s <- zs[l] + rs; e <- zs[l] + re; }
+        l += 1;
+    }
+    $ret e - s;
+}
+
+# FM index: suffix array by insertion sort (small texts), BWT in a wavelet matrix of eight levels, backward search. The text must not contain a zero byte (the sentinel).
+$struct: VmsFm { uint64 n1; uint64 wn; uint64 wlevels; uint64 wwp; }
+$fn:"vms_fm_suffix_less"(&[uint8] t, uint64 a, uint64 b) -> bool {
+    $var: uint64 x <- 0; $var: uint64 y <- 0;
+    $while (true) {
+        x <- 0; y <- 0;
+        $if (a < t.len) { x <- t[a]; } $if (b < t.len) { y <- t[b]; }
+        $if (x != y) { $ret x < y; }
+        $if (a >= t.len) { $ret false; }
+        a += 1; b += 1;
+    }
+    $ret false;
+}
+$fn:"vms_fm_build"(&[uint8] text, &VmsFm f, &[uint64] sa, &[uint64] c256, &[uint64] lv, &[uint64] zs, &[uint64] scratch) -> int64 {
+    $var: uint64 n1 <- text.len + 1; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 t <- 0; $var: uint64 run <- 0;
+    $var: uint64 cur <- 0;
+    $if (sa.len < n1 || c256.len < 256 || scratch.len < 3 * n1) { $ret ERR_VMS_NO_SPACE; }
+    i <- 0; $while (i < text.len) { $if (text[i] == 0) { $ret ERR_VMS_BAD_ARGUMENT; } i += 1; }
+    i <- 0; $while (i < n1) { sa[i] <- i; i += 1; }
+    i <- 1;
+    $while (i < n1) {
+        j <- i;
+        $while (j > 0 && vms_fm_suffix_less(text, sa[j], sa[j - 1])) { t <- sa[j]; sa[j] <- sa[j - 1]; sa[j - 1] <- t; j -= 1; }
+        i += 1;
+    }
+    i <- 0; $while (i < 256) { c256[i] <- 0; i += 1; }
+    c256[0] <- 1;
+    i <- 0; $while (i < text.len) { c256[text[i]] <- c256[text[i]] + 1; i += 1; }
+    run <- 0; i <- 0;
+    $while (i < 256) { cur <- c256[i]; c256[i] <- run; run <- run + cur; i += 1; }
+    i <- 0;
+    $while (i < n1) {
+        $if (sa[i] == 0) { scratch[2 * n1 + i] <- 0; } $else { scratch[2 * n1 + i] <- text[sa[i] - 1] as uint64; }
+        i += 1;
+    }
+    f.n1 <- n1;
+    $var: VmsWavelet w;
+    $var: int64 st <- vms_wavelet_make(scratch[2 * n1:3 * n1], 8, lv, zs, scratch[0:2 * n1], &w);
+    $if (st != 0) { $ret st; }
+    f.wn <- w.n; f.wlevels <- w.levels; f.wwp <- w.wp;
+    $ret 0;
+}
+# number of occurrences; lo and hi bound the rows of the pattern in the suffix array
+$fn:"vms_fm_count"(&VmsFm f, &[uint64] c256, &[uint64] lv, &[uint64] zs, &[uint8] pat, &uint64 lo, &uint64 hi) -> uint64 {
+    $var: uint64 l <- 0; $var: uint64 h <- f.n1; $var: uint64 i <- pat.len; $var: uint64 c <- 0;
+    $var: VmsWavelet w; w.n <- f.wn; w.levels <- f.wlevels; w.wp <- f.wwp;
+    $while (i > 0) {
+        i -= 1; c <- pat[i] as uint64;
+        l <- c256[c] + vms_wavelet_rank(&w, lv, zs, c, l);
+        h <- c256[c] + vms_wavelet_rank(&w, lv, zs, c, h);
+        $if (l >= h) { *lo <- 0; *hi <- 0; $ret 0; }
+    }
+    *lo <- l; *hi <- h;
+    $ret h - l;
+}
+$fn:"vms_fm_locate"(&[uint64] sa, uint64 lo, uint64 k) -> uint64 { $ret sa[lo + k]; }

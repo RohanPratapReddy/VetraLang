@@ -1,0 +1,179 @@
+$lang: 1;
+# layout.vtra : record of the string dtype, ownership forms, capacity growth and construction (doc sections 1.1, 1.2, 2).
+#   $struct:Sd { data length capacity encoding }   data is the byte slice (a view when capacity == 0, the owned slab otherwise); length counts bytes; encoding 0 utf8, 1 utf16, 2 utf32, 8 cstr, 9 bstr
+#   SD_UTF8 SD_UTF16 SD_UTF32 SD_CSTR SD_BSTR       encodings;   SD_MIN_CAP 16, SD_CACHE_LINE 64, SD_CACHE_ABOVE 256, SD_MAX_LEN 2^63 - 1
+#   sd_tag(uint64 enc) -> uint64                    DCVBF tag byte: 0x90, 0x91, 0x92, 0x98, 0x99
+#   sd_view(&Sd s, str t, uint64 enc)               borrowed form over t (capacity 0, no allocation)
+#   sd_init_owned(&Sd s, &[uint8] slab, uint64 enc) empty owned string over a caller slab (capacity = slab.len); an empty string never needs a slab
+#   sd_next_capacity(uint64 cap, uint64 need) -> uint64    doubling from SD_MIN_CAP, rounded up to a multiple of 64 above 256; 0 when need overflows SD_MAX_LEN
+#   sd_reserve(&Sd s, uint64 extra, &[uint8] bigger) -> int64   no-op when it fits; else adopts `bigger` (copy of the bytes) when bigger.len >= sd_next_capacity, else 0 - 13327
+#   sd_shrink_to_fit(&Sd s, &[uint8] smaller) -> int64     adopts `smaller` (length <= smaller.len)
+#   sd_len sd_is_empty sd_capacity sd_clear sd_as_bytes sd_is_owned
+#   sd_char_count(&Sd s) -> uint64                  scalars of the active encoding
+#   sd_from_utf8(&Sd s, &[uint8] bytes) -> int64    validates; borrowed on success (0 - 13328 otherwise, *valid_up_to in sd_valid_up_to)
+#   sd_from_utf8_lossy(&Sd s, &[uint8] bytes, &[uint8] slab) -> int64   owned copy with U+FFFD for ill formed stretches; 0 - 13322 when slab is short
+#   sd_from_utf16(&Sd s, &[uint16] u, &[uint8] slab) -> int64, sd_from_utf32(&Sd s, &[uint32] u, &[uint8] slab) -> int64   transcode to utf8 into slab
+#   sd_to_utf16(&Sd s, &[uint16] out, &uint64 n) -> int64, sd_to_utf32(...)       from a utf8 string
+#   sd_next_scalar(&Sd s, uint64 at, &uint64 cp, &uint64 len) -> bool            iteration over the scalars of a utf8 string (chars / char_indices)
+$import: $sc::encoding::unicode;
+$import: $sc::strings_format::view;
+
+$const: uint64 SD_UTF8 <- 0;
+$const: uint64 SD_UTF16 <- 1;
+$const: uint64 SD_UTF32 <- 2;
+$const: uint64 SD_CSTR <- 8;
+$const: uint64 SD_BSTR <- 9;
+$const: uint64 SD_MIN_CAP <- 16;
+$const: uint64 SD_CACHE_LINE <- 64;
+$const: uint64 SD_CACHE_ABOVE <- 256;
+$const: uint64 SD_MAX_LEN <- 9223372036854775807;
+
+$struct:Sd {
+    &[uint8] data;
+    uint64 length;
+    uint64 capacity;
+    uint64 encoding;
+}
+
+$fn:"sd_tag"(uint64 enc) -> uint64 {
+    $if (enc == 0) { $ret 0x90; }
+    $if (enc == 1) { $ret 0x91; }
+    $if (enc == 2) { $ret 0x92; }
+    $if (enc == 8) { $ret 0x98; }
+    $ret 0x99;
+}
+
+$fn:"sd_view"(&Sd s, str t, uint64 enc) {
+    s.data <- t;
+    s.length <- t.len;
+    s.capacity <- 0;
+    s.encoding <- enc;
+    $ret;
+}
+
+$fn:"sd_init_owned"(&Sd s, &[uint8] slab, uint64 enc) {
+    s.data <- slab;
+    s.length <- 0;
+    s.capacity <- slab.len;
+    s.encoding <- enc;
+    $ret;
+}
+
+$fn:"sd_len"(&Sd s) -> uint64 { $ret s.length; }
+$fn:"sd_is_empty"(&Sd s) -> bool { $ret s.length == 0; }
+$fn:"sd_capacity"(&Sd s) -> uint64 { $ret s.capacity; }
+$fn:"sd_is_owned"(&Sd s) -> bool { $ret s.capacity != 0; }
+$fn:"sd_clear"(&Sd s) { s.length <- 0; $ret; }
+$fn:"sd_as_bytes"(&Sd s) -> &[uint8] { $ret s.data[0:s.length]; }
+
+$fn:"sd_next_capacity"(uint64 cap, uint64 need) -> uint64 {
+    $var: uint64 c <- cap;
+    $if (need > SD_MAX_LEN) { $ret 0; }
+    $if (c < SD_MIN_CAP) { c <- SD_MIN_CAP; }
+    $while (c < need) {
+        $if (c > SD_MAX_LEN // 2) { $ret 0; }
+        c <- c * 2;
+    }
+    $if (c > SD_CACHE_ABOVE) { c <- ((c + SD_CACHE_LINE - 1) // SD_CACHE_LINE) * SD_CACHE_LINE; }
+    $ret c;
+}
+
+$fn:"sd_adopt"(&Sd s, &[uint8] slab) {
+    $var: uint64 i <- 0;
+    $while (i < s.length) { slab[i] <- s.data[i]; i += 1; }
+    s.data <- slab;
+    s.capacity <- slab.len;
+    $ret;
+}
+
+$fn:"sd_reserve"(&Sd s, uint64 extra, &[uint8] bigger) -> int64 {
+    $var: uint64 need <- s.length + extra;
+    $var: uint64 target <- 0;
+    $if (extra > SD_MAX_LEN - s.length) { $ret 0 - 13327; }
+    $if (s.capacity != 0 && need <= s.capacity) { $ret 0; }
+    target <- sd_next_capacity(s.capacity, need);
+    $if (target == 0 || bigger.len < target) { $ret 0 - 13327; }
+    sd_adopt(s, bigger);
+    $ret 0;
+}
+
+$fn:"sd_shrink_to_fit"(&Sd s, &[uint8] smaller) -> int64 {
+    $if (smaller.len < s.length) { $ret 0 - 13322; }
+    sd_adopt(s, smaller);
+    $ret 0;
+}
+
+$fn:"sd_char_count"(&Sd s) -> uint64 {
+    $if (s.encoding == SD_UTF16) {
+        $var: uint64 n <- 0; $var: uint64 i <- 0;
+        $while (i + 1 < s.length + 1 && i + 1 <= s.length) {
+            $var: uint64 u <- (s.data[i] as uint64) + (s.data[i + 1] as uint64) * 256;
+            $if (u >= 0xD800 && u < 0xDC00) { i += 4; } $else { i += 2; }
+            n += 1;
+        }
+        $ret n;
+    }
+    $if (s.encoding == SD_UTF32) { $ret s.length // 4; }
+    $if (s.encoding == SD_BSTR || s.encoding == SD_CSTR) { $ret s.length; }
+    $ret enc_utf8_char_count(s.data[0:s.length]);
+}
+
+$fn:"sd_valid_up_to"(&[uint8] bytes) -> uint64 { $ret enc_utf8_valid_prefix(bytes); }
+
+$fn:"sd_from_utf8"(&Sd s, &[uint8] bytes) -> int64 {
+    $if (!enc_utf8_validate(bytes)) { $ret 0 - 13328; }
+    sd_view(s, bytes, SD_UTF8);
+    $ret 0;
+}
+
+$fn:"sd_from_utf8_lossy"(&Sd s, &[uint8] bytes, &[uint8] slab) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 w <- 0; $var: uint64 cp <- 0; $var: uint64 ln <- 0; $var: uint64 i <- 0;
+    $var: Arr[uint8:4] tmp;
+    $var: uint64 n <- 0;
+    $while (at < bytes.len) {
+        enc_utf8_next(bytes, at, &cp, &ln);
+        n <- enc_utf8_encode(cp, tmp[0:4], 0);
+        $if (w + n > slab.len) { $ret 0 - 13322; }
+        i <- 0;
+        $while (i < n) { slab[w + i] <- tmp[i]; i += 1; }
+        w += n;
+        at += ln;
+    }
+    sd_init_owned(s, slab, SD_UTF8);
+    s.length <- w;
+    $ret 0;
+}
+
+$fn:"sd_from_utf16"(&Sd s, &[uint16] u, &[uint8] slab) -> int64 {
+    $var: uint64 w <- 0; $var: EncError e;
+    $if (enc_utf16_to_utf8(u, slab, &w, &e) != 0) { $ret 0 - 13328; }
+    sd_init_owned(s, slab, SD_UTF8);
+    s.length <- w;
+    $ret 0;
+}
+
+$fn:"sd_from_utf32"(&Sd s, &[uint32] u, &[uint8] slab) -> int64 {
+    $var: uint64 w <- 0; $var: EncError e;
+    $if (enc_utf32_to_utf8(u, slab, &w, &e) != 0) { $ret 0 - 13328; }
+    sd_init_owned(s, slab, SD_UTF8);
+    s.length <- w;
+    $ret 0;
+}
+
+$fn:"sd_to_utf16"(&Sd s, &[uint16] out, &uint64 n) -> int64 {
+    $var: EncError e;
+    $if (enc_utf8_to_utf16(s.data[0:s.length], out, n, &e) != 0) { $ret 0 - 13328; }
+    $ret 0;
+}
+
+$fn:"sd_to_utf32"(&Sd s, &[uint32] out, &uint64 n) -> int64 {
+    $var: EncError e;
+    $if (enc_utf8_to_utf32(s.data[0:s.length], out, n, &e) != 0) { $ret 0 - 13328; }
+    $ret 0;
+}
+
+$fn:"sd_next_scalar"(&Sd s, uint64 at, &uint64 cp, &uint64 len) -> bool {
+    $if (at >= s.length) { $ret false; }
+    enc_utf8_next(s.data[0:s.length], at, cp, len);
+    $ret true;
+}

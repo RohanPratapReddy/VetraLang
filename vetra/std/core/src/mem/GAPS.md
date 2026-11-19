@@ -36,3 +36,4 @@ Status values: `done` (the section is implemented and tested), `subset` (impleme
 | std-mem-library#11.5 | informative | parity table |
 | std-mem-library#11.6 | subset | model based fuzz of TLSF, buddy, pool, slab, arena, guarded+TLSF with fixed seeds; benchmark items need `$bench` (G6); the leak and cycle tests need threads (G8) |
 | std-mem-library#11.7 | informative | glibc heap facts; the clib bridge is another module |
+| tiers.vtra: non dram tiers, compressed store hook, C heap reference | subset | declarations and pure rules; tiers other than dram answer MEM_E_TIER_UNAVAILABLE; MEM_E_POLICY_VIOLATION 13972 is local until registered; the hook registers nothing |

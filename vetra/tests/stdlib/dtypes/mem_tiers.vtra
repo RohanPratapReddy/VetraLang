@@ -1,0 +1,14 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sc::mem;
+$fn:"main"() -> int64 {
+    $var: CompressedStoreHook h;
+    tk_init();
+    h.kind <- 3; h.lanes_width <- 8; h.secret <- false;
+    tk_check("tier_check", MemTier_check(MEM_TIER_DRAM) == 0 && MemTier_check(MEM_TIER_VRAM) == MEM_E_TIER && MemTier_check(7) == MEM_E_ALIGN && MemTier_spill_target(MEM_TIER_DRAM) == MEM_TIER_ZRAM && MemTier_cold(MEM_TIER_STORAGE));
+    tk_check("compress_hook", MemCompress_check(&h, MEM_TIER_DRAM) == 0 && MemCompress_register(&h) == MEM_E_TIER);
+    h.secret <- true;
+    tk_check("secret_excluded", MemCompress_check(&h, MEM_TIER_DRAM) == MEM_E_POLICY_VIOLATION);
+    tk_check("heap_rules", MemHeap_usable_size(1) == 24 && MemHeap_usable_size(25) == 40 && MemHeap_usable_size(100) == 104 && MemHeap_aligned_alloc_ok(64, 128) && !MemHeap_aligned_alloc_ok(3, 12) && MemHeap_posix_memalign_status(3) == 22 && !MemHeap_uses_mmap(131000) && MemHeap_uses_mmap(131073));
+    $ret tk_finish();
+}

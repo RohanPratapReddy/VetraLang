@@ -1,0 +1,75 @@
+$lang: 6;
+# store.vtra : SuccinctVmemStore over integer lanes with a Codec (note section 5): build, get, decode_slice, find, save and load. Zero copy views are checked with vms_view_check.
+#   $struct: VmsStore { codec lut_len }   codec is the VmsCodec of codec.vtra, lut_len the codebook size
+#   vms_store_build(&[uint64] vals, uint64 kind, &VmsStore s, &[uint64] words, &[uint64] lut, &[uint64] cnt) -> int64     kind VMS_KIND_FOR, VMS_KIND_DELTA, VMS_KIND_CODEBOOK
+#   vms_store_get(&VmsStore s, &[uint64] words, &[uint64] lut, uint64 i, &uint64 out) -> int64
+#   vms_store_decode_slice(&VmsStore s, &[uint64] words, &[uint64] lut, uint64 start, uint64 len, &[uint64] out) -> int64   only the window is decoded
+#   vms_store_count_eq(&VmsStore s, &[uint64] words, &[uint64] lut, uint64 v) -> uint64   in place on the compressed lanes
+#   vms_store_save(&VmsStore s, &[uint64] words, &[uint64] lut, &[uint8] out, &uint64 written) -> int64     header of seven words (magic, kind, base, width, count, lut_len, word_count), lut, words; little endian
+#   vms_store_load(&[uint8] bytes, &VmsStore s, &[uint64] words, &[uint64] lut) -> int64       ERR_VMS_CORRUPT on a bad magic or short input
+$import: ./errors;
+$import: ./pack;
+$import: ./codec;
+$const: uint64 VMS_MAGIC <- 0x56534D53;
+$struct: VmsStore { VmsCodec codec; uint64 lut_len; }
+
+$fn:"vms_store_build"(&[uint64] vals, uint64 kind, &VmsStore s, &[uint64] words, &[uint64] lut, &[uint64] cnt) -> int64 {
+    $var: VmsCodec c; $var: int64 st <- 0; $var: uint64 d <- 0;
+    s.lut_len <- 0;
+    $if (kind == VMS_KIND_FOR) { st <- vms_for_encode(vals, words, &c); }
+    $else $if (kind == VMS_KIND_DELTA) { st <- vms_delta_encode(vals, words, &c); }
+    $else $if (kind == VMS_KIND_CODEBOOK) { st <- vms_codebook_build(vals, lut, cnt, words, &c, &d); s.lut_len <- d; }
+    $else { $ret ERR_VMS_BAD_ARGUMENT; }
+    $if (st != 0) { $ret st; }
+    s.codec.kind <- c.kind; s.codec.base <- c.base; s.codec.width <- c.width; s.codec.count <- c.count;
+    $ret 0;
+}
+$fn:"vms_store_value"(&VmsStore s, &[uint64] words, &[uint64] lut, uint64 i) -> uint64 {
+    $var: VmsCodec c; c.kind <- s.codec.kind; c.base <- s.codec.base; c.width <- s.codec.width; c.count <- s.codec.count;
+    $if (c.kind == VMS_KIND_FOR) { $ret vms_for_get(&c, words, i); }
+    $if (c.kind == VMS_KIND_DELTA) { $ret vms_delta_get(&c, words, i); }
+    $ret vms_codebook_get(&c, lut, words, i);
+}
+$fn:"vms_store_get"(&VmsStore s, &[uint64] words, &[uint64] lut, uint64 i, &uint64 out) -> int64 {
+    $if (i >= s.codec.count) { $ret ERR_VMS_OUT_OF_RANGE; }
+    *out <- vms_store_value(s, words, lut, i);
+    $ret 0;
+}
+$fn:"vms_store_decode_slice"(&VmsStore s, &[uint64] words, &[uint64] lut, uint64 start, uint64 len, &[uint64] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (vms_view_check(s.codec.count, start, len) != 0) { $ret ERR_VMS_OUT_OF_RANGE; }
+    $if (out.len < len) { $ret ERR_VMS_NO_SPACE; }
+    $while (i < len) { out[i] <- vms_store_value(s, words, lut, start + i); i += 1; }
+    $ret 0;
+}
+$fn:"vms_store_count_eq"(&VmsStore s, &[uint64] words, &[uint64] lut, uint64 v) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $while (i < s.codec.count) { $if (vms_store_value(s, words, lut, i) == v) { n += 1; } i += 1; }
+    $ret n;
+}
+$fn:"vms_put_word"(&[uint8] o, uint64 at, uint64 v) { $var: uint64 k <- 0; $while (k < 8) { o[at + k] <- ((v // vms_pow2(8 * k)) & 255) as uint8; k += 1; } $ret; }
+$fn:"vms_get_word"(&[uint8] b, uint64 at) -> uint64 { $var: uint64 k <- 0; $var: uint64 v <- 0; $while (k < 8) { v <- v + (b[at + k] as uint64) * vms_pow2(8 * k); k += 1; } $ret v; }
+$fn:"vms_store_save"(&VmsStore s, &[uint64] words, &[uint64] lut, &[uint8] out, &uint64 written) -> int64 {
+    $var: uint64 wc <- vms_pack_words(s.codec.count, s.codec.width); $var: uint64 at <- 56; $var: uint64 i <- 0;
+    $if (out.len < 56 + 8 * (s.lut_len + wc)) { $ret ERR_VMS_NO_SPACE; }
+    vms_put_word(out, 0, VMS_MAGIC); vms_put_word(out, 8, s.codec.kind); vms_put_word(out, 16, s.codec.base); vms_put_word(out, 24, s.codec.width);
+    vms_put_word(out, 32, s.codec.count); vms_put_word(out, 40, s.lut_len); vms_put_word(out, 48, wc);
+    $while (i < s.lut_len) { vms_put_word(out, at, lut[i]); at += 8; i += 1; }
+    i <- 0;
+    $while (i < wc) { vms_put_word(out, at, words[i]); at += 8; i += 1; }
+    *written <- at;
+    $ret 0;
+}
+$fn:"vms_store_load"(&[uint8] b, &VmsStore s, &[uint64] words, &[uint64] lut) -> int64 {
+    $var: uint64 ll <- 0; $var: uint64 wc <- 0; $var: uint64 at <- 56; $var: uint64 i <- 0;
+    $if (b.len < 56 || vms_get_word(b, 0) != VMS_MAGIC) { $ret ERR_VMS_CORRUPT; }
+    ll <- vms_get_word(b, 40); wc <- vms_get_word(b, 48);
+    $if (b.len < 56 + 8 * (ll + wc)) { $ret ERR_VMS_CORRUPT; }
+    $if (lut.len < ll || words.len < wc) { $ret ERR_VMS_NO_SPACE; }
+    s.codec.kind <- vms_get_word(b, 8); s.codec.base <- vms_get_word(b, 16); s.codec.width <- vms_get_word(b, 24); s.codec.count <- vms_get_word(b, 32); s.lut_len <- ll;
+    $if (s.codec.width == 0 || s.codec.width > 64 || vms_pack_words(s.codec.count, s.codec.width) != wc) { $ret ERR_VMS_CORRUPT; }
+    $while (i < ll) { lut[i] <- vms_get_word(b, at); at += 8; i += 1; }
+    i <- 0;
+    $while (i < wc) { words[i] <- vms_get_word(b, at); at += 8; i += 1; }
+    $ret 0;
+}

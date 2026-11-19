@@ -1,0 +1,44 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $en::vmem_succinct_store;
+$buf[uint64:256] cnt; $buf[uint8:256] rk; $buf[uint8:256] sy; $buf[uint8:300] tx; $buf[uint8:64] nb; $buf[uint64:5] bits; $buf[uint8:64] ref;
+$fn:"rnd"(&uint64 s, uint64 bound) -> uint64 { *s <- (*s * 1103515245 + 12345) % 2147483648; $ret (*s // 65536) % bound; }
+$fn:"fold"(uint64 h, uint64 v) -> uint64 { $ret (h * 131 + v) % 1000000007; }
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 41; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 n <- 0; $var: uint64 d <- 0; $var: uint64 h <- 0; $var: uint64 h2 <- 0; $var: uint64 h3 <- 0; $var: uint64 bad <- 0; $var: uint64 k <- 0; $var: uint64 pos <- 0; $var: int64 r <- 0; $var: uint64 w <- 0;
+    tk_init();
+    $while (i < 150) {
+        n <- rnd(&s, 300); k <- 1 + rnd(&s, 40); j <- 0;
+        $while (j < n) { tx[j] <- (rnd(&s, k) * 7 + rnd(&s, 2)) as uint8; j += 1; }
+        d <- vms_rank_alphabet(tx[0:n], cnt[0:256], rk[0:256], sy[0:256]);
+        h <- fold(h, d); j <- 0; $while (j < d) { h <- fold(h, sy[j] as uint64); h2 <- fold(h2, rk[sy[j] as uint64] as uint64); j += 1; }
+        h3 <- fold(h3, vms_width_bits(d));
+        i += 1;
+    }
+    tk_u64(h); tk_u64(h2); tk_u64(h3); tk_nl();
+    i <- 0; h <- 0; bad <- 0;
+    $while (i < 100) {
+        n <- 1 + rnd(&s, 120); j <- 0; $while (j < 64) { nb[j] <- 0; ref[j] <- 0; j += 1; }
+        j <- 0; $while (j < 300) { k <- rnd(&s, n); w <- rnd(&s, 16); vms_nibble_set(nb[0:64], k, w); ref[k % 64] <- 0; j += 7; h <- fold(h, vms_nibble_get(nb[0:64], k)); $if (vms_nibble_get(nb[0:64], k) != w) { bad += 1; } }
+        i += 1;
+    }
+    tk_u64(bad); tk_u64(h); tk_nl();
+    i <- 0; h <- 0; h2 <- 0; h3 <- 0; bad <- 0;
+    $while (i < 100) {
+        j <- 0; $while (j < 5) { bits[j] <- 0; j += 1; }
+        k <- rnd(&s, 40); j <- 0; $while (j < k) { vms_bit_set(bits[0:5], rnd(&s, 320)); j += 1; }
+        j <- 0; $while (j < 8) { pos <- rnd(&s, 321); h <- fold(h, vms_rank(bits[0:5], pos)); j += 1; }
+        j <- 0; $while (j < 8) { r <- vms_select(bits[0:5], rnd(&s, 45), &pos); h2 <- fold(h2, (r + 100000) as uint64); $if (r == 0) { h2 <- fold(h2, pos); } j += 1; }
+        j <- 0; $while (j < 5) { h3 <- fold(h3, vms_popcount(bits[j])); j += 1; }
+        i += 1;
+    }
+    tk_u64(h); tk_u64(h2); tk_u64(h3); tk_nl();
+    h <- 0; i <- 0; $while (i < 400) { h <- fold(h, vms_popcount(rnd(&s, 2147483648) * 4294967296 + rnd(&s, 2147483648) * 2)); i += 1; }
+    tk_u64(h); tk_u64(vms_popcount(0)); tk_u64(vms_popcount(0xFFFFFFFFFFFFFFFF)); tk_u64(vms_popcount(0x8000000000000000)); tk_nl();
+    h <- 0; i <- 0;
+    $while (i < 14) { j <- 0; $while (j < 14) { k <- 0; $while (k < 14) { h <- fold(h, (vms_view_check(i, j, k) + 100000) as uint64); k += 1; } j += 1; } i += 1; }
+    tk_u64(h); tk_i64(vms_view_check(0, 0, 0)); tk_i64(vms_view_check(0, 1, 0)); tk_i64(vms_view_check(5, 5, 0)); tk_i64(vms_view_check(5, 5, 1)); tk_i64(vms_view_check(5, 0, 0xFFFFFFFFFFFFFFFF)); tk_i64(vms_view_check(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0)); tk_nl();
+    tk_u64(vms_width_bits(0)); tk_u64(vms_width_bits(16)); tk_u64(vms_width_bits(17)); tk_u64(vms_width_bits(256)); tk_u64(vms_width_bits(257)); tk_u64(vms_rank_alphabet(tx[0:0], cnt[0:256], rk[0:256], sy[0:256])); tk_nl();
+    tk_i64(vms_select(bits[0:0], 0, &pos)); tk_i64(vms_gpu_scan()); tk_nl();
+    $ret tk_finish();
+}

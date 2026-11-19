@@ -1,0 +1,178 @@
+$lang: 1;
+# ops.vtra : operations of the string dtype over Sd records of utf8 (doc sections 3 to 8). Status words are 0 or 0 - code (13321 index, 13322 buffer too small, 13325 boundary, 13327 growth, 13328 invalid).
+#   sd_get_slice(&Sd s, uint64 a, uint64 b, &str out) -> int64       zero copy sub slice; 0 - 13321 when out of range, 0 - 13325 inside a scalar
+#   sd_is_char_boundary, sd_floor_char_boundary, sd_ceil_char_boundary(&Sd s, uint64 i)
+#   sd_contains sd_starts_with sd_ends_with(&Sd s, str p) -> bool;  sd_find sd_rfind(&Sd s, str p) -> int64 (-1 when absent);  sd_count_matches(&Sd s, str p) -> uint64
+#   sd_find_any_of(&Sd s, str set) -> int64, sd_span(&Sd s, str set) -> uint64, sd_cspan(&Sd s, str set) -> uint64        strspn / strcspn
+#   sd_trim sd_trim_start sd_trim_end(&Sd s, &str out);  sd_strip_prefix sd_strip_suffix(&Sd s, str p, &str out) -> bool;  sd_split_once(&Sd s, str sep, &str a, &str b) -> bool
+#   sd_push_str(&Sd s, str t) -> int64, sd_push(&Sd s, uint64 cp) -> int64      0 - 13327 when the slab is full (call sd_reserve with a bigger slab), 0 - 13328 for an invalid scalar
+#   sd_insert(&Sd s, uint64 at, str t) -> int64, sd_remove(&Sd s, uint64 at, &uint64 cp) -> int64, sd_pop(&Sd s, &uint64 cp) -> bool, sd_truncate(&Sd s, uint64 n) -> int64
+#   sd_replace_range(&Sd s, uint64 a, uint64 b, str t) -> int64
+#   sd_make_ascii_upper(&Sd s), sd_make_ascii_lower(&Sd s), sd_eq_ignore_case(&Sd a, &Sd b) -> bool
+#   sd_compare(&Sd a, &Sd b) -> int64 (-1, 0, 1), sd_eq, sd_ct_eq, sd_hash(&Sd s) -> uint64 (FNV one a over the bytes, capacity ignored)
+#   sd_escape_unicode(&Sd s, &[uint8] out, &uint64 n) -> int64      \U{hex} per scalar above 0x7F, ASCII kept
+$import: $sc::encoding::unicode;
+$import: $sc::strings_format::view;
+$import: ./layout;
+
+$fn:"sd_view_of"(&Sd s) -> str { $ret s.data[0:s.length]; }
+
+$fn:"sd_is_char_boundary"(&Sd s, uint64 i) -> bool { $ret sv_is_char_boundary(sd_view_of(s), i); }
+$fn:"sd_floor_char_boundary"(&Sd s, uint64 i) -> uint64 {
+    $var: uint64 j <- i;
+    $if (j > s.length) { j <- s.length; }
+    $while (j > 0 && !sd_is_char_boundary(s, j)) { j -= 1; }
+    $ret j;
+}
+$fn:"sd_ceil_char_boundary"(&Sd s, uint64 i) -> uint64 {
+    $var: uint64 j <- i;
+    $if (j > s.length) { $ret s.length; }
+    $while (j < s.length && !sd_is_char_boundary(s, j)) { j += 1; }
+    $ret j;
+}
+
+$fn:"sd_get_slice"(&Sd s, uint64 a, uint64 b, &str out) -> int64 {
+    $if (a > b || b > s.length) { $ret 0 - 13321; }
+    $if (!sd_is_char_boundary(s, a) || !sd_is_char_boundary(s, b)) { $ret 0 - 13325; }
+    *out <- s.data[a:b];
+    $ret 0;
+}
+
+$fn:"sd_contains"(&Sd s, str p) -> bool { $ret sv_contains(sd_view_of(s), p); }
+$fn:"sd_starts_with"(&Sd s, str p) -> bool { $ret sv_starts_with(sd_view_of(s), p); }
+$fn:"sd_ends_with"(&Sd s, str p) -> bool { $ret sv_ends_with(sd_view_of(s), p); }
+$fn:"sd_find"(&Sd s, str p) -> int64 {
+    $var: uint64 r <- sv_find(sd_view_of(s), p, 0);
+    $if (r == STR_NPOS) { $ret 0 - 1; }
+    $ret r as int64;
+}
+$fn:"sd_rfind"(&Sd s, str p) -> int64 {
+    $var: uint64 r <- sv_rfind(sd_view_of(s), p, STR_NPOS);
+    $if (r == STR_NPOS) { $ret 0 - 1; }
+    $ret r as int64;
+}
+$fn:"sd_count_matches"(&Sd s, str p) -> uint64 { $ret sv_count_matches(sd_view_of(s), p); }
+$fn:"sd_find_any_of"(&Sd s, str set) -> int64 {
+    $var: uint64 r <- sv_find_first_of(sd_view_of(s), set, 0);
+    $if (r == STR_NPOS) { $ret 0 - 1; }
+    $ret r as int64;
+}
+$fn:"sd_span"(&Sd s, str set) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.length && sv_in_set(set, s.data[i])) { i += 1; }
+    $ret i;
+}
+$fn:"sd_cspan"(&Sd s, str set) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.length && !sv_in_set(set, s.data[i])) { i += 1; }
+    $ret i;
+}
+
+$fn:"sd_trim"(&Sd s, &str out) { *out <- sv_trim(sd_view_of(s)); $ret; }
+$fn:"sd_trim_start"(&Sd s, &str out) { *out <- sv_trim_start(sd_view_of(s)); $ret; }
+$fn:"sd_trim_end"(&Sd s, &str out) { *out <- sv_trim_end(sd_view_of(s)); $ret; }
+$fn:"sd_strip_prefix"(&Sd s, str p, &str out) -> bool { $ret sv_strip_prefix(sd_view_of(s), p, out); }
+$fn:"sd_strip_suffix"(&Sd s, str p, &str out) -> bool { $ret sv_strip_suffix(sd_view_of(s), p, out); }
+$fn:"sd_split_once"(&Sd s, str sep, &str a, &str b) -> bool { $ret sv_partition(sd_view_of(s), sep, a, b); }
+
+$fn:"sd_push_str"(&Sd s, str t) -> int64 {
+    $var: uint64 i <- 0;
+    $if (s.capacity == 0 || t.len > s.capacity - s.length) { $ret 0 - 13327; }
+    $while (i < t.len) { s.data[s.length + i] <- t[i]; i += 1; }
+    s.length <- s.length + t.len;
+    $ret 0;
+}
+$fn:"sd_push"(&Sd s, uint64 cp) -> int64 {
+    $var: Arr[uint8:4] tmp;
+    $var: uint64 n <- enc_utf8_encode(cp, tmp[0:4], 0);
+    $if (n == 0) { $ret 0 - 13328; }
+    $ret sd_push_str(s, tmp[0:n]);
+}
+$fn:"sd_replace_range"(&Sd s, uint64 a, uint64 b, str t) -> int64 {
+    $var: uint64 tail <- 0; $var: uint64 i <- 0; $var: uint64 nl <- 0;
+    $if (a > b || b > s.length) { $ret 0 - 13321; }
+    $if (!sd_is_char_boundary(s, a) || !sd_is_char_boundary(s, b)) { $ret 0 - 13325; }
+    tail <- s.length - b;
+    nl <- a + t.len + tail;
+    $if (s.capacity == 0 || nl > s.capacity) { $ret 0 - 13327; }
+    $if (t.len > b - a) {
+        i <- tail;
+        $while (i > 0) { i -= 1; s.data[a + t.len + i] <- s.data[b + i]; }
+    } $else {
+        i <- 0;
+        $while (i < tail) { s.data[a + t.len + i] <- s.data[b + i]; i += 1; }
+    }
+    i <- 0;
+    $while (i < t.len) { s.data[a + i] <- t[i]; i += 1; }
+    s.length <- nl;
+    $ret 0;
+}
+$fn:"sd_insert"(&Sd s, uint64 at, str t) -> int64 { $ret sd_replace_range(s, at, at, t); }
+$fn:"sd_remove"(&Sd s, uint64 at, &uint64 cp) -> int64 {
+    $var: uint64 ln <- 0;
+    $if (at >= s.length) { $ret 0 - 13321; }
+    $if (!sd_is_char_boundary(s, at)) { $ret 0 - 13325; }
+    enc_utf8_next(sd_view_of(s), at, cp, &ln);
+    $ret sd_replace_range(s, at, at + ln, "");
+}
+$fn:"sd_pop"(&Sd s, &uint64 cp) -> bool {
+    $var: uint64 j <- 0;
+    $if (s.length == 0) { $ret false; }
+    j <- sd_floor_char_boundary(s, s.length - 1);
+    $if (sd_remove(s, j, cp) != 0) { $ret false; }
+    $ret true;
+}
+$fn:"sd_truncate"(&Sd s, uint64 n) -> int64 {
+    $if (n > s.length) { $ret 0 - 13321; }
+    $if (!sd_is_char_boundary(s, n)) { $ret 0 - 13325; }
+    s.length <- n;
+    $ret 0;
+}
+
+$fn:"sd_make_ascii_upper"(&Sd s) {
+    $var: uint64 i <- 0;
+    $while (i < s.length) { $if (s.data[i] >= 97 && s.data[i] <= 122) { s.data[i] <- (s.data[i] - 32) as uint8; } i += 1; }
+    $ret;
+}
+$fn:"sd_make_ascii_lower"(&Sd s) {
+    $var: uint64 i <- 0;
+    $while (i < s.length) { $if (s.data[i] >= 65 && s.data[i] <= 90) { s.data[i] <- (s.data[i] + 32) as uint8; } i += 1; }
+    $ret;
+}
+$fn:"sd_eq_ignore_case"(&Sd a, &Sd b) -> bool { $ret sv_eq_ignore_ascii_case(sd_view_of(a), sd_view_of(b)); }
+$fn:"sd_compare"(&Sd a, &Sd b) -> int64 { $ret sv_compare(sd_view_of(a), sd_view_of(b)); }
+$fn:"sd_eq"(&Sd a, &Sd b) -> bool { $ret sv_compare(sd_view_of(a), sd_view_of(b)) == 0; }
+$fn:"sd_ct_eq"(&Sd a, &Sd b) -> bool { $ret sv_ct_eq(sd_view_of(a), sd_view_of(b)); }
+$fn:"sd_hash"(&Sd s) -> uint64 {
+    $var: uint64 h <- 14695981039346656037; $var: uint64 i <- 0;
+    $while (i < s.length) { h <- (h ^ (s.data[i] as uint64)) * 1099511628211; i += 1; }
+    $ret h;
+}
+
+$fn:"sd_escape_unicode"(&Sd s, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 w <- 0; $var: uint64 cp <- 0; $var: uint64 ln <- 0; $var: uint64 d <- 0; $var: uint64 k <- 0; $var: uint64 v <- 0;
+    $while (at < s.length) {
+        enc_utf8_next(sd_view_of(s), at, &cp, &ln);
+        $if (cp < 0x80) {
+            $if (w + 1 > out.len) { $ret 0 - 13322; }
+            out[w] <- cp as uint8; w += 1;
+        } $else {
+            d <- 1; v <- cp;
+            $while (v >= 16) { v <- v // 16; d += 1; }
+            $if (w + 4 + d > out.len) { $ret 0 - 13322; }
+            out[w] <- 92; out[w + 1] <- 85; out[w + 2] <- 123; w += 3;
+            k <- d;
+            $while (k > 0) {
+                k -= 1;
+                v <- (cp // sd_pow16(k)) % 16;
+                $if (v < 10) { out[w] <- (48 + v) as uint8; } $else { out[w] <- (87 + v) as uint8; }
+                w += 1;
+            }
+            out[w] <- 125; w += 1;
+        }
+        at += ln;
+    }
+    *n <- w;
+    $ret 0;
+}
+$fn:"sd_pow16"(uint64 k) -> uint64 { $var: uint64 r <- 1; $var: uint64 i <- 0; $while (i < k) { r <- r * 16; i += 1; } $ret r; }

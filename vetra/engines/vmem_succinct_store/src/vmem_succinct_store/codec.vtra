@@ -1,0 +1,177 @@
+$lang: 6;
+# codec.vtra : Codec over integer lanes (note section 5): bit packed streams, frame of reference, delta, frequency ranked codebook, bool bit vectors, columnar select.
+# A stream is a slice of uint64 words holding `count` fields of `width` bits (1 .. 64), low bits first. Nothing allocates; the caller sizes the slices (vms_pack_words(count, width)).
+$import: ./errors;
+$import: ./pack;
+$const: uint64 VMS_ALL <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 VMS_KIND_FOR <- 0;
+$const: uint64 VMS_KIND_DELTA <- 1;
+$const: uint64 VMS_KIND_CODEBOOK <- 2;
+$const: uint64 VMS_KIND_BOOL <- 3;
+$struct: VmsCodec { uint64 kind; uint64 base; uint64 width; uint64 count; }
+
+$fn:"vms_bits_for"(uint64 maxval) -> uint64 {
+    $var: uint64 w <- 1;
+    $while (w < 64 && maxval >= vms_pow2(w)) { w += 1; }
+    $ret w;
+}
+$fn:"vms_pack_words"(uint64 count, uint64 width) -> uint64 { $ret (count * width + 63) // 64; }
+$fn:"vms_mask_of"(uint64 width) -> uint64 { $if (width >= 64) { $ret VMS_ALL; } $ret vms_pow2(width) - 1; }
+$fn:"vms_pack_set"(&[uint64] w, uint64 i, uint64 width, uint64 v) {
+    $var: uint64 bit <- i * width; $var: uint64 wd <- bit // 64; $var: uint64 off <- bit % 64;
+    $var: uint64 mask <- vms_mask_of(width); $var: uint64 x <- v & mask; $var: uint64 lm <- mask * vms_pow2(off);
+    $var: uint64 hi <- 0; $var: uint64 hm <- 0;
+    w[wd] <- (w[wd] & (lm ^ VMS_ALL)) | (x * vms_pow2(off));
+    $if (off + width > 64) {
+        hi <- off + width - 64; hm <- vms_pow2(hi) - 1;
+        w[wd + 1] <- (w[wd + 1] & (hm ^ VMS_ALL)) | (x // vms_pow2(64 - off));
+    }
+    $ret;
+}
+$fn:"vms_pack_get"(&[uint64] w, uint64 i, uint64 width) -> uint64 {
+    $var: uint64 bit <- i * width; $var: uint64 wd <- bit // 64; $var: uint64 off <- bit % 64;
+    $var: uint64 r <- w[wd] // vms_pow2(off); $var: uint64 hm <- 0;
+    $if (off + width > 64) {
+        hm <- vms_pow2(off + width - 64) - 1;
+        r <- r | ((w[wd + 1] & hm) * vms_pow2(64 - off));
+    }
+    $ret r & vms_mask_of(width);
+}
+$fn:"vms_zero_words"(&[uint64] w) { $var: uint64 i <- 0; $while (i < w.len) { w[i] <- 0; i += 1; } $ret; }
+
+# frame of reference: base = min, fields = value - base
+$fn:"vms_for_encode"(&[uint64] vals, &[uint64] out, &VmsCodec c) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 mn <- 0; $var: uint64 mx <- 0;
+    $if (vals.len == 0) { $ret ERR_VMS_BAD_ARGUMENT; }
+    mn <- vals[0]; mx <- vals[0];
+    $while (i < vals.len) { $if (vals[i] < mn) { mn <- vals[i]; } $if (vals[i] > mx) { mx <- vals[i]; } i += 1; }
+    c.kind <- VMS_KIND_FOR; c.base <- mn; c.width <- vms_bits_for(mx - mn); c.count <- vals.len;
+    $if (out.len < vms_pack_words(c.count, c.width)) { $ret ERR_VMS_NO_SPACE; }
+    vms_zero_words(out);
+    i <- 0;
+    $while (i < vals.len) { vms_pack_set(out, i, c.width, vals[i] - mn); i += 1; }
+    $ret 0;
+}
+$fn:"vms_for_get"(&VmsCodec c, &[uint64] w, uint64 i) -> uint64 { $ret c.base + vms_pack_get(w, i, c.width); }
+# in place operations on the packed deltas
+$fn:"vms_for_sum"(&VmsCodec c, &[uint64] w) -> uint64 {
+    $var: uint64 s <- c.base * c.count; $var: uint64 i <- 0;
+    $while (i < c.count) { s <- s + vms_pack_get(w, i, c.width); i += 1; }
+    $ret s;
+}
+$fn:"vms_for_count_eq"(&VmsCodec c, &[uint64] w, uint64 v) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $if (v < c.base) { $ret 0; }
+    $while (i < c.count) { $if (vms_pack_get(w, i, c.width) == v - c.base) { n += 1; } i += 1; }
+    $ret n;
+}
+$fn:"vms_for_count_range"(&VmsCodec c, &[uint64] w, uint64 lo, uint64 hi) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 v <- 0;
+    $while (i < c.count) { v <- c.base + vms_pack_get(w, i, c.width); $if (v >= lo && v < hi) { n += 1; } i += 1; }
+    $ret n;
+}
+$fn:"vms_for_min"(&VmsCodec c, &[uint64] w) -> uint64 {
+    $var: uint64 m <- vms_for_get(c, w, 0); $var: uint64 i <- 1; $var: uint64 v <- 0;
+    $while (i < c.count) { v <- vms_for_get(c, w, i); $if (v < m) { m <- v; } i += 1; }
+    $ret m;
+}
+$fn:"vms_for_max"(&VmsCodec c, &[uint64] w) -> uint64 {
+    $var: uint64 m <- vms_for_get(c, w, 0); $var: uint64 i <- 1; $var: uint64 v <- 0;
+    $while (i < c.count) { v <- vms_for_get(c, w, i); $if (v > m) { m <- v; } i += 1; }
+    $ret m;
+}
+
+# delta packing of a non decreasing sequence: base = first value, fields = difference to the previous value
+$fn:"vms_delta_encode"(&[uint64] vals, &[uint64] out, &VmsCodec c) -> int64 {
+    $var: uint64 i <- 1; $var: uint64 mx <- 0;
+    $if (vals.len == 0) { $ret ERR_VMS_BAD_ARGUMENT; }
+    $while (i < vals.len) { $if (vals[i] < vals[i - 1]) { $ret ERR_VMS_BAD_ARGUMENT; } $if (vals[i] - vals[i - 1] > mx) { mx <- vals[i] - vals[i - 1]; } i += 1; }
+    c.kind <- VMS_KIND_DELTA; c.base <- vals[0]; c.width <- vms_bits_for(mx); c.count <- vals.len;
+    $if (out.len < vms_pack_words(c.count, c.width)) { $ret ERR_VMS_NO_SPACE; }
+    vms_zero_words(out);
+    i <- 1;
+    $while (i < vals.len) { vms_pack_set(out, i, c.width, vals[i] - vals[i - 1]); i += 1; }
+    $ret 0;
+}
+$fn:"vms_delta_get"(&VmsCodec c, &[uint64] w, uint64 i) -> uint64 {
+    $var: uint64 v <- c.base; $var: uint64 k <- 1;
+    $while (k <= i) { v <- v + vms_pack_get(w, k, c.width); k += 1; }
+    $ret v;
+}
+
+# codebook: distinct values ranked by descending count (ties by value); lut gets the values, fields are ranks. Returns the distinct count through d.
+$fn:"vms_codebook_build"(&[uint64] vals, &[uint64] lut, &[uint64] cnt, &[uint64] out, &VmsCodec c, &uint64 d) -> int64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 t <- 0; $var: bool found <- false;
+    $if (vals.len == 0 || lut.len != cnt.len) { $ret ERR_VMS_BAD_ARGUMENT; }
+    $while (i < vals.len) {
+        j <- 0; found <- false;
+        $while (j < n) { $if (lut[j] == vals[i]) { cnt[j] <- cnt[j] + 1; found <- true; j <- n; } j += 1; }
+        $if (!found) { $if (n >= lut.len) { $ret ERR_VMS_NO_SPACE; } lut[n] <- vals[i]; cnt[n] <- 1; n += 1; }
+        i += 1;
+    }
+    i <- 1;
+    $while (i < n) {
+        j <- i;
+        $while (j > 0 && (cnt[j] > cnt[j - 1] || (cnt[j] == cnt[j - 1] && lut[j] < lut[j - 1]))) {
+            t <- cnt[j]; cnt[j] <- cnt[j - 1]; cnt[j - 1] <- t;
+            t <- lut[j]; lut[j] <- lut[j - 1]; lut[j - 1] <- t;
+            j -= 1;
+        }
+        i += 1;
+    }
+    c.kind <- VMS_KIND_CODEBOOK; c.base <- 0; c.width <- vms_bits_for(n - 1); c.count <- vals.len;
+    $if (out.len < vms_pack_words(c.count, c.width)) { $ret ERR_VMS_NO_SPACE; }
+    vms_zero_words(out);
+    i <- 0;
+    $while (i < vals.len) {
+        j <- 0;
+        $while (lut[j] != vals[i]) { j += 1; }
+        vms_pack_set(out, i, c.width, j);
+        i += 1;
+    }
+    *d <- n;
+    $ret 0;
+}
+$fn:"vms_codebook_get"(&VmsCodec c, &[uint64] lut, &[uint64] w, uint64 i) -> uint64 { $ret lut[vms_pack_get(w, i, c.width)]; }
+# query quantized once: the rank of a value, or ERR_VMS_NOT_FOUND
+$fn:"vms_codebook_rank_of"(&[uint64] lut, uint64 d, uint64 v, &uint64 id) -> int64 {
+    $var: uint64 j <- 0;
+    $while (j < d) { $if (lut[j] == v) { *id <- j; $ret 0; } j += 1; }
+    $ret ERR_VMS_NOT_FOUND;
+}
+$fn:"vms_codebook_count_eq"(&VmsCodec c, &[uint64] lut, uint64 d, &[uint64] w, uint64 v) -> uint64 {
+    $var: uint64 id <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $if (vms_codebook_rank_of(lut, d, v, &id) != 0) { $ret 0; }
+    $while (i < c.count) { $if (vms_pack_get(w, i, c.width) == id) { n += 1; } i += 1; }
+    $ret n;
+}
+
+# bool vectors: one bit each, any flag byte above zero is one
+$fn:"vms_bool_pack"(&[uint8] flags, &[uint64] bits) -> int64 {
+    $var: uint64 i <- 0;
+    $if (bits.len * 64 < flags.len) { $ret ERR_VMS_NO_SPACE; }
+    vms_zero_words(bits);
+    $while (i < flags.len) { $if (flags[i] > 0) { vms_bit_set(bits, i); } i += 1; }
+    $ret 0;
+}
+$fn:"vms_bool_get"(&[uint64] bits, uint64 i) -> bool { $ret ((bits[i // 64] // vms_pow2(i % 64)) & 1) == 1; }
+$fn:"vms_bool_count"(&[uint64] bits) -> uint64 { $var: uint64 i <- 0; $var: uint64 n <- 0; $while (i < bits.len) { n <- n + vms_popcount(bits[i]); i += 1; } $ret n; }
+$fn:"vms_bool_and"(&[uint64] a, &[uint64] b, &[uint64] o) { $var: uint64 i <- 0; $while (i < o.len) { o[i] <- a[i] & b[i]; i += 1; } $ret; }
+$fn:"vms_bool_or"(&[uint64] a, &[uint64] b, &[uint64] o) { $var: uint64 i <- 0; $while (i < o.len) { o[i] <- a[i] | b[i]; i += 1; } $ret; }
+$fn:"vms_bool_xor"(&[uint64] a, &[uint64] b, &[uint64] o) { $var: uint64 i <- 0; $while (i < o.len) { o[i] <- a[i] ^ b[i]; i += 1; } $ret; }
+
+# columnar records: each field of a record array is its own packed column; a predicate scans one column only
+$fn:"vms_column_pack"(&[uint64] vals, uint64 width, &[uint64] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (out.len < vms_pack_words(vals.len, width)) { $ret ERR_VMS_NO_SPACE; }
+    vms_zero_words(out);
+    $while (i < vals.len) { vms_pack_set(out, i, width, vals[i]); i += 1; }
+    $ret 0;
+}
+# select_eq: sets bit i of hits for each field equal to key, returns the match count
+$fn:"vms_column_select_eq"(&[uint64] w, uint64 width, uint64 n, uint64 key, &[uint64] hits) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 m <- 0;
+    vms_zero_words(hits);
+    $while (i < n) { $if (vms_pack_get(w, i, width) == key) { vms_bit_set(hits, i); m += 1; } i += 1; }
+    $ret m;
+}
