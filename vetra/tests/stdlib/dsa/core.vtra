@@ -1,0 +1,25 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sd::dsa;
+$fn:"less_i"(int64 a, int64 b) -> bool { $ret a < b; }
+$fn:"main"() -> int64 {
+    $var: Arr[int64:16] buf; $var: DynMeta m; $var: int64 o <- 0; $var: uint64 i <- 0; $var: DList l; $var: uint64 h1 <- 0; $var: uint64 h2 <- 0; $var: uint64 h3 <- 0;
+    $var: RhMap rm; $var: Arr[int64:8] hp; $var: uint64 hl <- 0; $var: DsaGen g; $var: DsaIter it; $var: uint64 pos <- 0;
+    tk_init();
+    dyn_init(&m, 0);
+    $while (i < 10) { dyn_append[int64](buf[0:16], &m, (i as int64) * 3); i += 1; }
+    dyn_insert[int64](buf[0:16], &m, 2, 99); dyn_remove_at[int64](buf[0:16], &m, 0, &o);
+    tk_i64(m.size as int64); tk_i64(m.cap as int64); tk_i64(o); tk_i64(buf[1]); tk_i64(dyn_get[int64](buf[0:16], &m, 50, &o)); tk_nl();
+    dl_init(&l); dl_push_back(&l, 1, &h1); dl_push_back(&l, 2, &h2); dl_push_front(&l, 3, &h3);
+    dl_move_to_front(&l, h2); dl_front(&l, &o); tk_i64(o); dl_back(&l, &o); tk_i64(o);
+    dl_remove(&l, h1, &o); tk_i64(dl_get(&l, h1, &o)); tk_i64(l.len as int64); tk_nl();
+    rh_init(&rm); i <- 0;
+    $while (i < 40) { rh_insert(&rm, i * 7, (i as int64) + 100); i += 1; }
+    rh_remove(&rm, 14, &o); tk_i64(o); tk_i64(rh_get(&rm, 14, &o)); rh_get(&rm, 21, &o); tk_i64(o); tk_i64(rm.len as int64); tk_nl();
+    i <- 0; $while (i < 6) { bh_push[int64](hp[0:8], &hl, 10 - (i as int64) * 2, |int64 a, int64 b| -> bool less_i(a, b)); i += 1; }
+    bh_pop[int64](hp[0:8], &hl, &o, |int64 a, int64 b| -> bool less_i(a, b)); tk_i64(o);
+    bh_replace[int64](hp[0:8], hl, 100, &o, |int64 a, int64 b| -> bool less_i(a, b)); tk_i64(o);
+    tk_check("is_heap", bh_is_heap[int64](hp[0:8], hl, |int64 a, int64 b| -> bool less_i(a, b))); tk_nl();
+    g.gen <- 1; g.len <- 2; it_begin(&g, &it); tk_i64(it_next(&g, &it, &pos)); it_mutated(&g, 3); tk_i64(it_next(&g, &it, &pos)); tk_nl();
+    $ret tk_finish();
+}

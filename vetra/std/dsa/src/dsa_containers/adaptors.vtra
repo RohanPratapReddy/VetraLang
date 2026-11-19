@@ -1,0 +1,41 @@
+$lang: 8;
+# adaptors.vtra : Stack, Queue/Deque/CircularBuffer over a ring of 32 int64, MonotonicStack (doc section 2). Statuses: 0 ok, 14500 empty, 14502 full.
+$const: int64 DC_EMPTY <- 14500;
+$const: int64 DC_FULL <- 14502;
+$const: int64 DC_NOT_IMPLEMENTED <- 14599;
+$const: uint64 RING_CAP <- 32;
+$struct: Stack { Arr[int64:32] d; uint64 len; }
+$fn:"stack_init"(&Stack s) { s.len <- 0; }
+$fn:"stack_push"(&Stack s, int64 v) -> int64 { $if (s.len >= RING_CAP) { $ret DC_FULL; } s.d[s.len] <- v; s.len <- s.len + 1; $ret 0; }
+$fn:"stack_pop"(&Stack s, &int64 out) -> int64 { $if (s.len == 0) { $ret DC_EMPTY; } s.len <- s.len - 1; *out <- s.d[s.len]; $ret 0; }
+$fn:"stack_peek"(&Stack s, &int64 out) -> int64 { $if (s.len == 0) { $ret DC_EMPTY; } *out <- s.d[s.len - 1]; $ret 0; }
+$struct: Ring { Arr[int64:32] d; uint64 head; uint64 len; }
+$fn:"ring_init"(&Ring r) { r.head <- 0; r.len <- 0; }
+$fn:"ring_push_back"(&Ring r, int64 v) -> int64 { $if (r.len >= RING_CAP) { $ret DC_FULL; } r.d[(r.head + r.len) % RING_CAP] <- v; r.len <- r.len + 1; $ret 0; }
+$fn:"ring_push_front"(&Ring r, int64 v) -> int64 { $if (r.len >= RING_CAP) { $ret DC_FULL; } r.head <- (r.head + RING_CAP - 1) % RING_CAP; r.d[r.head] <- v; r.len <- r.len + 1; $ret 0; }
+$fn:"ring_pop_front"(&Ring r, &int64 out) -> int64 { $if (r.len == 0) { $ret DC_EMPTY; } *out <- r.d[r.head]; r.head <- (r.head + 1) % RING_CAP; r.len <- r.len - 1; $ret 0; }
+$fn:"ring_pop_back"(&Ring r, &int64 out) -> int64 { $if (r.len == 0) { $ret DC_EMPTY; } *out <- r.d[(r.head + r.len - 1) % RING_CAP]; r.len <- r.len - 1; $ret 0; }
+# circular buffer: overwrite the oldest item when full
+$fn:"ring_push_overwrite"(&Ring r, int64 v) -> int64 {
+    $if (r.len < RING_CAP) { $ret ring_push_back(r, v); }
+    r.d[r.head] <- v; r.head <- (r.head + 1) % RING_CAP; $ret 0;
+}
+$fn:"queue_enqueue"(&Ring r, int64 v) -> int64 { $ret ring_push_back(r, v); }
+$fn:"queue_dequeue"(&Ring r, &int64 out) -> int64 { $ret ring_pop_front(r, out); }
+# monotonic stack: keeps strictly decreasing values from bottom (max_mode) or increasing; returns the evicted count
+$fn:"mono_push"(&Stack s, int64 v, bool max_mode) -> uint64 {
+    $var: uint64 ev <- 0;
+    $while (s.len > 0 && ((max_mode && s.d[s.len - 1] <= v) || (!max_mode && s.d[s.len - 1] >= v))) { s.len <- s.len - 1; ev += 1; }
+    s.d[s.len] <- v; s.len <- s.len + 1; $ret ev;
+}
+# next greater element indices (len when none) for a slice, via the monotonic idea
+$fn:"next_greater"(&[int64] a, &[uint64] out) {
+    $var: Stack st; $var: uint64 i <- a.len; $var: int64 t <- 0; $var: bool done <- false;
+    stack_init(&st);
+    $while (i > 0) {
+        i -= 1; done <- false;
+        $while (!done && st.len > 0) { $if (a[st.d[st.len - 1] as uint64] <= a[i]) { st.len <- st.len - 1; } $else { done <- true; } }
+        $if (st.len == 0) { out[i] <- a.len; } $else { out[i] <- st.d[st.len - 1] as uint64; }
+        st.d[st.len] <- i as int64; st.len <- st.len + 1;
+    }
+}

@@ -1,0 +1,15 @@
+$lang: 8;
+# iterstate.vtra : iterator and reference stability state machine (doc 5): an iterator records the generation of its container and is stale once a mutation bumped it.
+$import: ./errors;
+$const: uint64 IT_VALID <- 0;
+$const: uint64 IT_STALE <- 1;
+$const: uint64 IT_END <- 2;
+$struct: DsaIter { uint64 gen; uint64 pos; uint64 state; }
+$struct: DsaGen { uint64 gen; uint64 len; }
+$fn:"it_begin"(&DsaGen g, &DsaIter it) { it.gen <- g.gen; it.pos <- 0; it.state <- IT_VALID; $if (g.len == 0) { it.state <- IT_END; } }
+$fn:"it_mutated"(&DsaGen g, uint64 new_len) { g.gen <- g.gen + 1; g.len <- new_len; }
+$fn:"it_next"(&DsaGen g, &DsaIter it, &uint64 pos) -> int64 {
+    $if (it.gen != g.gen) { it.state <- IT_STALE; $ret ERR_DSA_STALE_ITER_OR_HANDLE; }
+    $if (it.pos >= g.len) { it.state <- IT_END; $ret ERR_DSA_OUT_OF_RANGE; }
+    *pos <- it.pos; it.pos <- it.pos + 1; $ret 0;
+}

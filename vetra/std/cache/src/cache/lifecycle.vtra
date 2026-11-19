@@ -1,0 +1,36 @@
+$lang: 8;
+# lifecycle.vtra : CacheEntryLifecycleFSM (section 4): five states, six events, the transition graph and its guard.
+$import: ./errors;
+$const: uint64 CE_COLD_MISS <- 0;
+$const: uint64 CE_WARM_HIT <- 1;
+$const: uint64 CE_STALE_OR_EXPIRED <- 2;
+$const: uint64 CE_EVICTED_OR_CLEARED <- 3;
+$const: uint64 CE_BYPASSED <- 4;
+$const: uint64 EV_STORE_VALUE <- 0;
+$const: uint64 EV_PROBE <- 1;
+$const: uint64 EV_TTL_SWEEP <- 2;
+$const: uint64 EV_EVICT_POLICY <- 3;
+$const: uint64 EV_BYPASS_CALL <- 4;
+$const: uint64 EV_CLEAR_ALL <- 5;
+$struct: CeFsm { uint64 state; uint64 total_hits; uint64 total_misses; bool ttl_enabled; float64 expires_at; uint64 reason; bool live; }
+$fn:"ce_init"(&CeFsm f, bool ttl_enabled) { f.state <- CE_COLD_MISS; f.total_hits <- 0; f.total_misses <- 0; f.ttl_enabled <- ttl_enabled; f.expires_at <- 0.0; f.reason <- 0; f.live <- false; }
+$fn:"ce_is_expired"(&CeFsm f, float64 now) -> bool { $ret f.ttl_enabled && now >= f.expires_at; }
+# ttl_or_now: ttl seconds for EV_STORE_VALUE (0 or less means no expiry), the clock for EV_PROBE, 1 for live on EV_BYPASS_CALL, a reason code on EV_EVICT_POLICY
+$fn:"ce_step"(&CeFsm f, uint64 ev, float64 arg) -> int64 {
+    $if (ev == EV_CLEAR_ALL) { f.state <- CE_EVICTED_OR_CLEARED; f.reason <- 4; $ret 0; }
+    $if (f.state == CE_COLD_MISS) {
+        $if (ev == EV_STORE_VALUE) { f.state <- CE_WARM_HIT; f.ttl_enabled <- arg > 0.0; f.expires_at <- arg; $ret 0; }
+        $if (ev == EV_PROBE) { f.total_misses += 1; $ret 0; }
+        $if (ev == EV_BYPASS_CALL) { f.state <- CE_BYPASSED; f.live <- arg > 0.0; $ret 0; }
+    }
+    $if (f.state == CE_WARM_HIT) {
+        $if (ev == EV_PROBE) {
+            $if (ce_is_expired(f, arg)) { f.state <- CE_STALE_OR_EXPIRED; f.total_misses += 1; } $else { f.total_hits += 1; }
+            $ret 0;
+        }
+        $if (ev == EV_EVICT_POLICY) { f.state <- CE_EVICTED_OR_CLEARED; f.reason <- 0; $ret 0; }
+        $if (ev == EV_BYPASS_CALL) { f.state <- CE_BYPASSED; f.live <- arg > 0.0; $ret 0; }
+    }
+    $if (f.state == CE_STALE_OR_EXPIRED && ev == EV_TTL_SWEEP) { f.state <- CE_EVICTED_OR_CLEARED; f.reason <- 1; $ret 0; }
+    $ret ERR_CACHE_MISS;
+}

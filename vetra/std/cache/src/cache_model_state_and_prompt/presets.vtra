@@ -1,0 +1,64 @@
+$lang: 8;
+# presets.vtra : preset builders of section 2 and the concrete specializations of 3.1 as LayerCacheSpec fillers (the CustomArchCacheBuilder of the document is the same call sequence on a spec).
+$import: ./schema;
+$const: uint64 LK_DEEPSEEK_MLA <- 1;
+$const: uint64 LK_KIMI_DELTA <- 2;
+$const: uint64 LK_KIMI_MOBA <- 3;
+$const: uint64 LK_MAMBA <- 4;
+$const: uint64 LK_CROSS_MODAL <- 5;
+$const: uint64 LK_DIT_SKIP <- 6;
+$const: uint64 LK_DYNAMIC <- 7;
+$const: uint64 LK_SLIDING <- 8;
+$const: uint64 LK_CUSTOM <- 9;
+$fn:"spec_new"(&LayerCacheSpec l, uint64 idx, uint64 kind, uint64 max_cap, uint64 stride) { l.layer_idx <- idx; l.layer_kind <- kind; l.nslots <- 0; l.max_seq_cap <- max_cap; l.checkpoint_stride <- stride; }
+# fluent add_slot of the builder; false when the layer already has four slots
+$fn:"spec_add_slot"(&LayerCacheSpec l, uint64 id, uint64 rule, uint64 crop, uint64 pos) -> bool {
+    $if (l.nslots >= 4) { $ret false; }
+    slot_default(&l.slots[l.nslots], id, rule, crop, pos); l.nslots += 1; $ret true;
+}
+# latent slot plus decoupled RoPE slot
+$fn:"preset_deepseek_mla"(&LayerCacheSpec l, uint64 idx, uint64 max_cap) {
+    spec_new(l, idx, LK_DEEPSEEK_MLA, max_cap, 0);
+    spec_add_slot(l, 1, RULE_LOW_RANK_LATENT_COMPRESS, CROP_SLICE_AXIS, POS_NONE_RECURRENT);
+    spec_add_slot(l, 2, RULE_CONCAT_AXIS, CROP_SLICE_AXIS, POS_ROPE);
+}
+$fn:"preset_kimi_delta"(&LayerCacheSpec l, uint64 idx, uint64 stride) {
+    spec_new(l, idx, LK_KIMI_DELTA, 0, stride);
+    spec_add_slot(l, 1, RULE_DELTA_RULE_UPDATE, CROP_CHECKPOINT_RING_ROLLBACK, POS_NONE_RECURRENT);
+    spec_add_slot(l, 2, RULE_RING_OVERWRITE, CROP_SLICE_AXIS, POS_NONE_RECURRENT);
+}
+$fn:"preset_ssm"(&LayerCacheSpec l, uint64 idx, uint64 stride) {
+    spec_new(l, idx, LK_MAMBA, 0, stride);
+    spec_add_slot(l, 1, RULE_IN_PLACE_STATE_TRANSITION, CROP_CHECKPOINT_RING_ROLLBACK, POS_NONE_RECURRENT);
+    spec_add_slot(l, 2, RULE_RING_OVERWRITE, CROP_SLICE_AXIS, POS_NONE_RECURRENT);
+}
+$fn:"preset_dynamic"(&LayerCacheSpec l, uint64 idx) {
+    spec_new(l, idx, LK_DYNAMIC, 0, 0);
+    spec_add_slot(l, 1, RULE_CONCAT_AXIS, CROP_SLICE_AXIS, POS_ROPE);
+    spec_add_slot(l, 2, RULE_CONCAT_AXIS, CROP_SLICE_AXIS, POS_ROPE);
+}
+$fn:"preset_static"(&LayerCacheSpec l, uint64 idx, uint64 max_cap) { preset_dynamic(l, idx); l.max_seq_cap <- max_cap; }
+$fn:"preset_sliding_window"(&LayerCacheSpec l, uint64 idx, uint64 window) {
+    spec_new(l, idx, LK_SLIDING, window, 0);
+    spec_add_slot(l, 1, RULE_RING_OVERWRITE, CROP_SLICE_AXIS, POS_ROPE);
+}
+$fn:"preset_cross_modal"(&LayerCacheSpec l, uint64 idx) {
+    spec_new(l, idx, LK_CROSS_MODAL, 0, 0);
+    spec_add_slot(l, 1, RULE_CONCAT_AXIS, CROP_SLICE_AXIS, POS_ROPE);
+    spec_add_slot(l, 2, RULE_WRITE_ONCE_STATIC, CROP_NO_OP_STATIC, POS_NONE_RECURRENT);
+}
+$fn:"preset_quantized"(&LayerCacheSpec l, uint64 idx, uint64 format) { preset_dynamic(l, idx); l.slots[0].quant.format <- format; l.slots[1].quant.format <- format; }
+# paged state cache: block table of fixed pages with reference counts for copy on write
+$struct: Pages { Arr[uint64:16] refs; uint64 page_len; uint64 used; }
+$fn:"pages_init"(&Pages p, uint64 page_len) { $var: uint64 i <- 0; p.page_len <- page_len; p.used <- 0; $while (i < 16) { p.refs[i] <- 0; i += 1; } }
+$fn:"pages_alloc"(&Pages p, &uint64 page) -> bool { $var: uint64 i <- 0; $while (i < 16) { $if (p.refs[i] == 0) { p.refs[i] <- 1; p.used += 1; *page <- i; $ret true; } i += 1; } $ret false; }
+$fn:"pages_share"(&Pages p, uint64 page) { p.refs[page] += 1; }
+# copy on write: a shared page gets a private copy; returns the page to write
+$fn:"pages_write"(&Pages p, uint64 page, &uint64 out) -> bool {
+    $if (p.refs[page] <= 1) { *out <- page; $ret true; }
+    $var: uint64 n <- 0;
+    $if (!pages_alloc(p, &n)) { $ret false; }
+    p.refs[page] -= 1; *out <- n; $ret true;
+}
+$fn:"pages_release"(&Pages p, uint64 page) { $if (p.refs[page] > 0) { p.refs[page] -= 1; $if (p.refs[page] == 0) { p.used -= 1; } } }
+$fn:"pages_needed"(&Pages p, uint64 tokens) -> uint64 { $ret (tokens + p.page_len - 1) // p.page_len; }

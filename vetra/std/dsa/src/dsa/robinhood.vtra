@@ -1,0 +1,49 @@
+$lang: 8;
+# robinhood.vtra : RobinHoodHashMap (doc 4.3), fixed 64 slots, uint64 keys to int64 values, backward shift deletion (no tombstones). dist holds probe distance plus one, zero marks an empty slot.
+$import: ./errors;
+$const: uint64 RH_CAP <- 64;
+$struct: RhMap { Arr[uint64:64] key; Arr[int64:64] val; Arr[uint64:64] dist; uint64 len; }
+$fn:"rh_init"(&RhMap m) { $var: uint64 i <- 0; m.len <- 0; $while (i < RH_CAP) { m.dist[i] <- 0; i += 1; } }
+$fn:"rh_hash"(uint64 k) -> uint64 { $var: uint64 h <- (k ^ (k // 4294967296)) * 11400714819323198485; $ret (h // 1048576) % RH_CAP; }
+$fn:"rh_find"(&RhMap m, uint64 k, &uint64 slot) -> bool {
+    $var: uint64 i <- rh_hash(k); $var: uint64 d <- 1;
+    $while (d <= RH_CAP) {
+        $if (m.dist[i] == 0 || m.dist[i] < d) { $ret false; }
+        $if (m.key[i] == k) { *slot <- i; $ret true; }
+        i <- (i + 1) % RH_CAP; d += 1;
+    }
+    $ret false;
+}
+$fn:"rh_insert"(&RhMap m, uint64 k, int64 v) -> int64 {
+    $var: uint64 s <- 0;
+    $if (rh_find(m, k, &s)) { m.val[s] <- v; $ret 0; }
+    $if (m.len >= RH_CAP) { $ret ERR_DSA_CAPACITY_OVERFLOW; }
+    $var: uint64 i <- rh_hash(k); $var: uint64 d <- 1; $var: uint64 ck <- k; $var: int64 cv <- v;
+    $var: uint64 tk <- 0; $var: int64 tv <- 0; $var: uint64 td <- 0;
+    $while (true) {
+        $if (m.dist[i] == 0) { m.key[i] <- ck; m.val[i] <- cv; m.dist[i] <- d; m.len <- m.len + 1; $ret 0; }
+        $if (m.dist[i] < d) {
+            tk <- m.key[i]; tv <- m.val[i]; td <- m.dist[i];
+            m.key[i] <- ck; m.val[i] <- cv; m.dist[i] <- d;
+            ck <- tk; cv <- tv; d <- td;
+        }
+        i <- (i + 1) % RH_CAP; d += 1;
+    }
+    $ret 0;
+}
+$fn:"rh_get"(&RhMap m, uint64 k, &int64 out) -> int64 {
+    $var: uint64 s <- 0;
+    $if (!rh_find(m, k, &s)) { $ret ERR_DSA_KEY_NOT_FOUND; }
+    *out <- m.val[s]; $ret 0;
+}
+$fn:"rh_remove"(&RhMap m, uint64 k, &int64 out) -> int64 {
+    $var: uint64 s <- 0;
+    $if (!rh_find(m, k, &s)) { $ret ERR_DSA_KEY_NOT_FOUND; }
+    *out <- m.val[s];
+    $var: uint64 n <- (s + 1) % RH_CAP;
+    $while (m.dist[n] > 1) {
+        m.key[s] <- m.key[n]; m.val[s] <- m.val[n]; m.dist[s] <- m.dist[n] - 1;
+        s <- n; n <- (n + 1) % RH_CAP;
+    }
+    m.dist[s] <- 0; m.len <- m.len - 1; $ret 0;
+}

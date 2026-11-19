@@ -1,0 +1,16 @@
+$lang: 8;
+# stubs.vtra : containers of the document not built yet; dc_container_status gives 0 built, 1 stub, 2 unknown; dc_stub returns ERR_DSA_NOT_IMPLEMENTED (14599).
+$fn:"dc_stub"() -> int64 { $ret 14599; }
+$fn:"dc_container_status"(&[uint8] name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: Arr[&[uint8]:8] built;
+    built[0] <- "Stack"; built[1] <- "Queue"; built[2] <- "Deque"; built[3] <- "CircularBuffer"; built[4] <- "FenwickTree"; built[5] <- "SegmentTree"; built[6] <- "DisjointSetUnion"; built[7] <- "BloomFilter";
+    $while (i < 8) { $if (dc_same(name, built[i])) { $ret 0; } i += 1; }
+    $ret 1;
+}
+$fn:"dc_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}

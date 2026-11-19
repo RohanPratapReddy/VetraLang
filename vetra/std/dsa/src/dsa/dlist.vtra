@@ -1,0 +1,67 @@
+$lang: 8;
+# dlist.vtra : DoublyLinkedList (doc 4.2) as a circular sentinel list over a fixed node pool of int64 values; handles carry a generation so stale handles are rejected. Slot zero is the sentinel.
+$import: ./errors;
+$const: uint64 DL_CAP <- 32;
+$struct: DList {
+    Arr[int64:33] val; Arr[uint64:33] prev; Arr[uint64:33] next; Arr[uint64:33] gen; Arr[uint64:33] live;
+    uint64 len; uint64 free_top; Arr[uint64:33] free_next;
+}
+$fn:"dl_init"(&DList l) {
+    $var: uint64 i <- 0;
+    l.prev[0] <- 0; l.next[0] <- 0; l.len <- 0; l.free_top <- 1;
+    $while (i <= DL_CAP) { l.gen[i] <- 1; l.live[i] <- 0; l.free_next[i] <- i + 1; i += 1; }
+    l.free_next[DL_CAP] <- 0;
+}
+# handle = gen * 64 + slot
+$fn:"dl_handle"(&DList l, uint64 slot) -> uint64 { $ret l.gen[slot] * 64 + slot; }
+$fn:"dl_slot"(&DList l, uint64 h, &uint64 slot) -> int64 {
+    $var: uint64 s <- h % 64;
+    $if (s == 0 || s > DL_CAP || l.live[s] == 0 || l.gen[s] != h // 64) { $ret ERR_DSA_STALE_ITER_OR_HANDLE; }
+    *slot <- s; $ret 0;
+}
+$fn:"dl_link_after"(&DList l, uint64 at, uint64 s) {
+    $var: uint64 n <- l.next[at];
+    l.prev[s] <- at; l.next[s] <- n; l.next[at] <- s; l.prev[n] <- s;
+}
+$fn:"dl_unlink"(&DList l, uint64 s) {
+    l.next[l.prev[s]] <- l.next[s]; l.prev[l.next[s]] <- l.prev[s];
+}
+$fn:"dl_alloc"(&DList l, int64 v, uint64 after, &uint64 h) -> int64 {
+    $if (l.free_top == 0) { $ret ERR_DSA_CAPACITY_OVERFLOW; }
+    $var: uint64 s <- l.free_top;
+    l.free_top <- l.free_next[s]; l.val[s] <- v; l.live[s] <- 1;
+    dl_link_after(l, after, s); l.len <- l.len + 1;
+    *h <- dl_handle(l, s); $ret 0;
+}
+$fn:"dl_push_front"(&DList l, int64 v, &uint64 h) -> int64 { $ret dl_alloc(l, v, 0, h); }
+$fn:"dl_push_back"(&DList l, int64 v, &uint64 h) -> int64 { $ret dl_alloc(l, v, l.prev[0], h); }
+$fn:"dl_remove"(&DList l, uint64 h, &int64 out) -> int64 {
+    $var: uint64 s <- 0;
+    $var: int64 st <- dl_slot(l, h, &s);
+    $if (st != 0) { $ret st; }
+    *out <- l.val[s]; dl_unlink(l, s);
+    l.live[s] <- 0; l.gen[s] <- l.gen[s] + 1; l.free_next[s] <- l.free_top; l.free_top <- s; l.len <- l.len - 1;
+    $ret 0;
+}
+$fn:"dl_pop_front"(&DList l, &int64 out) -> int64 {
+    $if (l.len == 0) { $ret ERR_DSA_OUT_OF_RANGE; }
+    $ret dl_remove(l, dl_handle(l, l.next[0]), out);
+}
+$fn:"dl_pop_back"(&DList l, &int64 out) -> int64 {
+    $if (l.len == 0) { $ret ERR_DSA_OUT_OF_RANGE; }
+    $ret dl_remove(l, dl_handle(l, l.prev[0]), out);
+}
+$fn:"dl_move_to_front"(&DList l, uint64 h) -> int64 {
+    $var: uint64 s <- 0;
+    $var: int64 st <- dl_slot(l, h, &s);
+    $if (st != 0) { $ret st; }
+    dl_unlink(l, s); dl_link_after(l, 0, s); $ret 0;
+}
+$fn:"dl_front"(&DList l, &int64 out) -> int64 { $if (l.len == 0) { $ret ERR_DSA_OUT_OF_RANGE; } *out <- l.val[l.next[0]]; $ret 0; }
+$fn:"dl_back"(&DList l, &int64 out) -> int64 { $if (l.len == 0) { $ret ERR_DSA_OUT_OF_RANGE; } *out <- l.val[l.prev[0]]; $ret 0; }
+$fn:"dl_get"(&DList l, uint64 h, &int64 out) -> int64 {
+    $var: uint64 s <- 0;
+    $var: int64 st <- dl_slot(l, h, &s);
+    $if (st != 0) { $ret st; }
+    *out <- l.val[s]; $ret 0;
+}

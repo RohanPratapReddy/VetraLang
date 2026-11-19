@@ -1,0 +1,86 @@
+$lang: 8;
+# graph.vtra : graph algorithms over a dense weight matrix of n * n int64 cells (doc section 3); weight DG_INF means no edge. Statuses of dsa: 14505 negative cycle, 14506 cycle, 14508 bad argument.
+$const: int64 DG_INF <- 4611686018427387904;
+$fn:"dijkstra"(&[int64] w, uint64 n, uint64 src, &[int64] dist) -> int64 {
+    $var: Arr[bool:32] done; $var: uint64 i <- 0; $var: uint64 u <- 0; $var: uint64 v <- 0; $var: uint64 r <- 0; $var: int64 best <- 0;
+    $if (n > 32 || src >= n) { $ret 14508; }
+    $while (i < n) { dist[i] <- DG_INF; done[i] <- false; i += 1; }
+    dist[src] <- 0;
+    $while (r < n) {
+        best <- DG_INF; u <- n; i <- 0;
+        $while (i < n) { $if (!done[i] && dist[i] < best) { best <- dist[i]; u <- i; } i += 1; }
+        $if (u == n) { $break; }
+        done[u] <- true; v <- 0;
+        $while (v < n) {
+            $if (w[u * n + v] < 0) { $ret 14508; }
+            $if (w[u * n + v] != DG_INF && dist[u] + w[u * n + v] < dist[v]) { dist[v] <- dist[u] + w[u * n + v]; }
+            v += 1;
+        }
+        r += 1;
+    }
+    $ret 0;
+}
+$fn:"bellman_ford"(&[int64] w, uint64 n, uint64 src, &[int64] dist) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 u <- 0; $var: uint64 v <- 0; $var: uint64 r <- 0; $var: bool ch <- false;
+    $if (src >= n) { $ret 14508; }
+    $while (i < n) { dist[i] <- DG_INF; i += 1; }
+    dist[src] <- 0;
+    $while (r <= n) {
+        ch <- false; u <- 0;
+        $while (u < n) {
+            v <- 0;
+            $while (v < n) {
+                $if (dist[u] != DG_INF && w[u * n + v] != DG_INF && dist[u] + w[u * n + v] < dist[v]) { dist[v] <- dist[u] + w[u * n + v]; ch <- true; }
+                v += 1;
+            }
+            u += 1;
+        }
+        $if (!ch) { $ret 0; }
+        r += 1;
+    }
+    $ret 14505;
+}
+# dist is the n * n matrix, initialised here from w
+$fn:"floyd_warshall"(&[int64] w, uint64 n, &[int64] dist) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0;
+    $while (i < n * n) { dist[i] <- w[i]; i += 1; }
+    i <- 0; $while (i < n) { $if (dist[i * n + i] > 0) { dist[i * n + i] <- 0; } i += 1; }
+    $while (k < n) {
+        i <- 0;
+        $while (i < n) {
+            j <- 0;
+            $while (j < n) {
+                $if (dist[i * n + k] != DG_INF && dist[k * n + j] != DG_INF && dist[i * n + k] + dist[k * n + j] < dist[i * n + j]) { dist[i * n + j] <- dist[i * n + k] + dist[k * n + j]; }
+                j += 1;
+            }
+            i += 1;
+        }
+        k += 1;
+    }
+    i <- 0; $while (i < n) { $if (dist[i * n + i] < 0) { $ret 14505; } i += 1; }
+    $ret 0;
+}
+# breadth first order from src over cells that are not DG_INF; returns visited count
+$fn:"bfs_order"(&[int64] w, uint64 n, uint64 src, &[uint64] order) -> uint64 {
+    $var: Arr[bool:32] seen; $var: uint64 h <- 0; $var: uint64 t <- 0; $var: uint64 i <- 0; $var: uint64 u <- 0;
+    $while (i < n) { seen[i] <- false; i += 1; }
+    order[0] <- src; t <- 1; seen[src] <- true;
+    $while (h < t) {
+        u <- order[h]; h += 1; i <- 0;
+        $while (i < n) { $if (w[u * n + i] != DG_INF && !seen[i]) { seen[i] <- true; order[t] <- i; t += 1; } i += 1; }
+    }
+    $ret t;
+}
+# Kahn topological sort; returns 14506 when the graph has a cycle
+$fn:"topo_sort"(&[int64] w, uint64 n, &[uint64] order) -> int64 {
+    $var: Arr[uint64:32] indeg; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 h <- 0; $var: uint64 t <- 0; $var: uint64 u <- 0;
+    $while (i < n) { indeg[i] <- 0; i += 1; }
+    i <- 0; $while (i < n) { j <- 0; $while (j < n) { $if (w[i * n + j] != DG_INF) { indeg[j] += 1; } j += 1; } i += 1; }
+    i <- 0; $while (i < n) { $if (indeg[i] == 0) { order[t] <- i; t += 1; } i += 1; }
+    $while (h < t) {
+        u <- order[h]; h += 1; j <- 0;
+        $while (j < n) { $if (w[u * n + j] != DG_INF) { indeg[j] -= 1; $if (indeg[j] == 0) { order[t] <- j; t += 1; } } j += 1; }
+    }
+    $if (t != n) { $ret 14506; }
+    $ret 0;
+}
