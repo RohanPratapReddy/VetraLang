@@ -1,0 +1,45 @@
+$lang: 1;
+# msg_broker.vtra : Message-broker / Stream-queue-bridge / Delivery-token & Dlq-replay Engine (docs/std/loom, section 9.4): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_MQ_FAULT.
+# Functions: loom_mq_fsm_next(st, ev) -> next state or -1; loom_mq_symbol_count(); loom_mq_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_MQ_BROKERENGINEBACKEND_NATSJETSTREAM <- 0;
+$const: int64 LOOM_MQ_BROKERENGINEBACKEND_KAFKAPARTITIONED <- 1;
+$const: int64 LOOM_MQ_BROKERENGINEBACKEND_INMEMORYTESTRING <- 2;
+$const: int64 LOOM_MQ_MESSAGEFLOWCONTROL_FLOWHEALTHY <- 0;
+$const: int64 LOOM_MQ_MESSAGEFLOWCONTROL_BACKLOGPRESSURED <- 1;
+$const: int64 LOOM_MQ_MESSAGEFLOWCONTROL_DISCARDNEWREJECTCDC <- 2;
+$const: int64 LOOM_MQ_MESSAGEFLOWCONTROL_CONSUMERREBALANCEPAUSED <- 3;
+$const: int64 LOOM_MQ_ST_BOOTING_BRIDGE <- 0;
+$const: int64 LOOM_MQ_ST_SERVING_TOPICS <- 1;
+$const: int64 LOOM_MQ_ST_REJECTING_CDC_NEW <- 2;
+$const: int64 LOOM_MQ_ST_REPARTITION_STUCK <- 3;
+$const: int64 LOOM_MQ_ST_SNAPSHOTTING_DR <- 4;
+$const: int64 LOOM_MQ_EV_ENGINE_READY <- 0;
+$const: int64 LOOM_MQ_EV_CDC_BUFFER_FULL <- 1;
+$const: int64 LOOM_MQ_EV_CONSUMERS_CAUGHT_UP <- 2;
+$const: int64 LOOM_MQ_EV_FORCE_RELEASED <- 3;
+$const: int64 LOOM_MQ_EV_SNAPSHOT_VERIFIED <- 4;
+$fn:"loom_mq_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_MQ_ST_BOOTING_BRIDGE && ev == LOOM_MQ_EV_ENGINE_READY) { $ret LOOM_MQ_ST_SERVING_TOPICS; }
+    $if (st == LOOM_MQ_ST_SERVING_TOPICS && ev == LOOM_MQ_EV_CDC_BUFFER_FULL) { $ret LOOM_MQ_ST_REJECTING_CDC_NEW; }
+    $if (st == LOOM_MQ_ST_REJECTING_CDC_NEW && ev == LOOM_MQ_EV_CONSUMERS_CAUGHT_UP) { $ret LOOM_MQ_ST_SERVING_TOPICS; }
+    $if (st == LOOM_MQ_ST_REPARTITION_STUCK && ev == LOOM_MQ_EV_FORCE_RELEASED) { $ret LOOM_MQ_ST_SERVING_TOPICS; }
+    $if (st == LOOM_MQ_ST_SNAPSHOTTING_DR && ev == LOOM_MQ_EV_SNAPSHOT_VERIFIED) { $ret LOOM_MQ_ST_SERVING_TOPICS; }
+    $ret -1;
+}
+$fn:"loom_mq_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_mq_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_mq_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomMessageBrokerBridgeConfig"; }
+    $if (i == 1) { $ret "LoomMessageBrokerBridgeTicket"; }
+    $if (i == 2) { $ret "LoomMessageBrokerBridgeTelemetry"; }
+    $if (i == 3) { $ret "MessageBrokerBridgeExtension"; }
+    $if (i == 4) { $ret "LoomMessageBrokerBridge"; }
+    $ret "";
+}
+$fn:"loom_mq_verify_offline_acl_quota_bundle"() -> int64 { $ret ERR_LOOM_MQ_FAULT; }
+$fn:"loom_mq_release_stuck_partitions"() -> int64 { $ret ERR_LOOM_MQ_FAULT; }
+$fn:"loom_mq_declare_topic_with_guards"() -> int64 { $ret ERR_LOOM_MQ_FAULT; }
+$fn:"loom_mq_publish_signed_idempotent"() -> int64 { $ret ERR_LOOM_MQ_FAULT; }
+$fn:"loom_mq_fetch_and_settle_with_token"() -> int64 { $ret ERR_LOOM_MQ_FAULT; }
+$fn:"loom_mq_rotate_delivery_token_keys"() -> int64 { $ret ERR_LOOM_MQ_FAULT; }

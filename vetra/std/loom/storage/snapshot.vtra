@@ -1,0 +1,46 @@
+$lang: 1;
+# snapshot.vtra : Snapshot / Backup / Archive / Tiering Manager (docs/std/loom, section 8.4): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_SNP_FAULT.
+# Functions: loom_snp_fsm_next(st, ev) -> next state or -1; loom_snp_symbol_count(); loom_snp_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_SNP_SNAPSHOTPULLDIRECTION_AIRGAPPULLWINDOWONLY <- 0;
+$const: int64 LOOM_SNP_SNAPSHOTPULLDIRECTION_COWCLONELOCAL <- 1;
+$const: int64 LOOM_SNP_SNAPSHOTPULLDIRECTION_WALCONTINUOUSSTREAM <- 2;
+$const: int64 LOOM_SNP_ARCHIVESTORAGETIER_HOTNVMELOCAL <- 0;
+$const: int64 LOOM_SNP_ARCHIVESTORAGETIER_WARMOBJECTLOCKVAULT <- 1;
+$const: int64 LOOM_SNP_ARCHIVESTORAGETIER_OFFSITERCLONEPEER <- 2;
+$const: int64 LOOM_SNP_ARCHIVESTORAGETIER_OFFLINECOLDLTFSMEDIA <- 3;
+$const: int64 LOOM_SNP_ST_WINDOW_CLOSED <- 0;
+$const: int64 LOOM_SNP_ST_PULLING_CHUNKS <- 1;
+$const: int64 LOOM_SNP_ST_WITNESSED_ARCHIVED <- 2;
+$const: int64 LOOM_SNP_ST_RUNNING_DRILL <- 3;
+$const: int64 LOOM_SNP_ST_RESTORE_ACTIVE <- 4;
+$const: int64 LOOM_SNP_EV_PULL_WINDOW_OPENED <- 0;
+$const: int64 LOOM_SNP_EV_WINDOW_SEALED <- 1;
+$const: int64 LOOM_SNP_EV_DRILL_SCHEDULED <- 2;
+$const: int64 LOOM_SNP_EV_DRILL_PROOF_SIGNED <- 3;
+$const: int64 LOOM_SNP_EV_RESTORE_VERIFIED <- 4;
+$fn:"loom_snp_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_SNP_ST_WINDOW_CLOSED && ev == LOOM_SNP_EV_PULL_WINDOW_OPENED) { $ret LOOM_SNP_ST_PULLING_CHUNKS; }
+    $if (st == LOOM_SNP_ST_PULLING_CHUNKS && ev == LOOM_SNP_EV_WINDOW_SEALED) { $ret LOOM_SNP_ST_WITNESSED_ARCHIVED; }
+    $if (st == LOOM_SNP_ST_WITNESSED_ARCHIVED && ev == LOOM_SNP_EV_DRILL_SCHEDULED) { $ret LOOM_SNP_ST_RUNNING_DRILL; }
+    $if (st == LOOM_SNP_ST_RUNNING_DRILL && ev == LOOM_SNP_EV_DRILL_PROOF_SIGNED) { $ret LOOM_SNP_ST_WINDOW_CLOSED; }
+    $if (st == LOOM_SNP_ST_RESTORE_ACTIVE && ev == LOOM_SNP_EV_RESTORE_VERIFIED) { $ret LOOM_SNP_ST_WINDOW_CLOSED; }
+    $ret -1;
+}
+$fn:"loom_snp_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_snp_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_snp_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomSnapshotArchiveManagerConfig"; }
+    $if (i == 1) { $ret "LoomSnapshotArchiveManagerTicket"; }
+    $if (i == 2) { $ret "LoomSnapshotArchiveManagerTelemetry"; }
+    $if (i == 3) { $ret "SnapshotArchiveManagerExtension"; }
+    $if (i == 4) { $ret "LoomSnapshotArchiveManager"; }
+    $ret "";
+}
+$fn:"loom_snp_on_pull_window_open"() -> int64 { $ret ERR_LOOM_SNP_FAULT; }
+$fn:"loom_snp_on_emit_witness_receipt"() -> int64 { $ret ERR_LOOM_SNP_FAULT; }
+$fn:"loom_snp_on_restore_drill"() -> int64 { $ret ERR_LOOM_SNP_FAULT; }
+$fn:"loom_snp_step_consistent_barrier_snap"() -> int64 { $ret ERR_LOOM_SNP_FAULT; }
+$fn:"loom_snp_pull_and_seal_in_window"() -> int64 { $ret ERR_LOOM_SNP_FAULT; }
+$fn:"loom_snp_restore_with_approval_gate"() -> int64 { $ret ERR_LOOM_SNP_FAULT; }
+$fn:"loom_snp_sync_offsite_or_offline_media"() -> int64 { $ret ERR_LOOM_SNP_FAULT; }

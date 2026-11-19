@@ -1,11 +1,11 @@
 #!/bin/sh
 # errors_doc_check.sh [--selftest] : every row of the diagnostic matrix of the loom errors document (code, name, category, policy) must equal the
-# loom_error_name, loom_error_category and loom_error_policy answers of src/loom_errors/matrix.vtra, and every name must be a constant of codes.vtra
+# loom_error_name, loom_error_category and loom_error_policy answers of src/errors/matrix.vtra, and every name must be a constant of codes.vtra
 # with the same value. --selftest proves that a changed table entry is reported.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 DOC=${LOOM_ERRDOC:-$VETRA/../docs/std/loom/std-loom-errors-library.md}
-SRC=${LOOM_ERRSRC:-$VETRA/std/loom/src/loom_errors}
+SRC=${LOOM_ERRSRC:-$VETRA/std/loom/errors}
 T=$(mktemp -d "${TMPDIR:-/tmp}/loomerr.XXXXXX") || exit 99
 trap 'rm -rf "$T"' EXIT
 check() {

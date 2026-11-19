@@ -1,0 +1,44 @@
+$lang: 1;
+# bgp_anycast.vtra : Bgp / Anycast-speaker / Route-health-injector & Drain Choreographer (docs/std/loom, section 6.18): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_BGP_FAULT.
+# Functions: loom_bgp_fsm_next(st, ev) -> next state or -1; loom_bgp_symbol_count(); loom_bgp_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_BGP_ANYCASTSPEAKERENGINE_GOBGPDAEMON <- 0;
+$const: int64 LOOM_BGP_ANYCASTSPEAKERENGINE_BIRDDAEMON <- 1;
+$const: int64 LOOM_BGP_ANYCASTSPEAKERENGINE_DEADMANCONTROLLED <- 2;
+$const: int64 LOOM_BGP_ANYCASTDRAINSEQUENCE_HEALTHGATEDANNOUNCE <- 0;
+$const: int64 LOOM_BGP_ANYCASTDRAINSEQUENCE_GRACEFULRESTARTHOLD <- 1;
+$const: int64 LOOM_BGP_ANYCASTDRAINSEQUENCE_WITHDRAWINGTTLWAIT <- 2;
+$const: int64 LOOM_BGP_ANYCASTDRAINSEQUENCE_DEADMANUNANNOUNCED <- 3;
+$const: int64 LOOM_BGP_ST_STANDBY_UNANNOUNCED <- 0;
+$const: int64 LOOM_BGP_ST_ANNOUNCING_VIPS <- 1;
+$const: int64 LOOM_BGP_ST_WITHDRAWING <- 2;
+$const: int64 LOOM_BGP_ST_GRACEFUL_RELOADING <- 3;
+$const: int64 LOOM_BGP_ST_CATCHMENT_SHIFTED <- 4;
+$const: int64 LOOM_BGP_EV_READINESS_AND_ROA_OK <- 0;
+$const: int64 LOOM_BGP_EV_DRAIN_OR_CRASH_TRAP <- 1;
+$const: int64 LOOM_BGP_EV_TTL_WINDOW_ELAPSED <- 2;
+$const: int64 LOOM_BGP_EV_SPEAKER_RECONNECTED <- 3;
+$const: int64 LOOM_BGP_EV_LOAD_NORMAL <- 4;
+$fn:"loom_bgp_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_BGP_ST_STANDBY_UNANNOUNCED && ev == LOOM_BGP_EV_READINESS_AND_ROA_OK) { $ret LOOM_BGP_ST_ANNOUNCING_VIPS; }
+    $if (st == LOOM_BGP_ST_ANNOUNCING_VIPS && ev == LOOM_BGP_EV_DRAIN_OR_CRASH_TRAP) { $ret LOOM_BGP_ST_WITHDRAWING; }
+    $if (st == LOOM_BGP_ST_WITHDRAWING && ev == LOOM_BGP_EV_TTL_WINDOW_ELAPSED) { $ret LOOM_BGP_ST_STANDBY_UNANNOUNCED; }
+    $if (st == LOOM_BGP_ST_GRACEFUL_RELOADING && ev == LOOM_BGP_EV_SPEAKER_RECONNECTED) { $ret LOOM_BGP_ST_ANNOUNCING_VIPS; }
+    $if (st == LOOM_BGP_ST_CATCHMENT_SHIFTED && ev == LOOM_BGP_EV_LOAD_NORMAL) { $ret LOOM_BGP_ST_ANNOUNCING_VIPS; }
+    $ret -1;
+}
+$fn:"loom_bgp_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_bgp_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_bgp_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomBgpAnycastSpeakerConfig"; }
+    $if (i == 1) { $ret "LoomBgpAnycastSpeakerTicket"; }
+    $if (i == 2) { $ret "LoomBgpAnycastSpeakerTelemetry"; }
+    $if (i == 3) { $ret "BgpAnycastSpeakerExtension"; }
+    $if (i == 4) { $ret "LoomBgpAnycastSpeaker"; }
+    $ret "";
+}
+$fn:"loom_bgp_evaluate_upstream_app_ready"() -> int64 { $ret ERR_LOOM_BGP_FAULT; }
+$fn:"loom_bgp_set_as_path_and_local_pref"() -> int64 { $ret ERR_LOOM_BGP_FAULT; }
+$fn:"loom_bgp_announce_health_gated_vip"() -> int64 { $ret ERR_LOOM_BGP_FAULT; }
+$fn:"loom_bgp_execute_drain_choreography"() -> int64 { $ret ERR_LOOM_BGP_FAULT; }
+$fn:"loom_bgp_trigger_deadman_withdraw"() -> int64 { $ret ERR_LOOM_BGP_FAULT; }

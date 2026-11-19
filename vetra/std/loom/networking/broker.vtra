@@ -1,0 +1,46 @@
+$lang: 1;
+# broker.vtra : Broker / Relay / Proxy / Gateway (docs/std/loom, section 6.3): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_GW_FAULT.
+# Functions: loom_gw_fsm_next(st, ev) -> next state or -1; loom_gw_symbol_count(); loom_gw_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_GW_PROXYROLEKIND_REVERSEAPIEDGE <- 0;
+$const: int64 LOOM_GW_PROXYROLEKIND_FORWARDEGRESSCONNECT <- 1;
+$const: int64 LOOM_GW_PROXYROLEKIND_BLINDCIPHERTEXTRELAY <- 2;
+$const: int64 LOOM_GW_PROXYROLEKIND_CACHINGSHIELDPOP <- 3;
+$const: int64 LOOM_GW_AUTHPOPULATIONMODE_HUMANINTERACTIVEOIDC <- 0;
+$const: int64 LOOM_GW_AUTHPOPULATIONMODE_MACHINEMTLSWORKLOAD <- 1;
+$const: int64 LOOM_GW_AUTHPOPULATIONMODE_APISUBSCRIPTIONKEY <- 2;
+$const: int64 LOOM_GW_AUTHPOPULATIONMODE_BLINDSIGNEDTICKET <- 3;
+$const: int64 LOOM_GW_ST_LISTENING <- 0;
+$const: int64 LOOM_GW_ST_FORWARDING <- 1;
+$const: int64 LOOM_GW_ST_CLOSING_TUNNEL <- 2;
+$const: int64 LOOM_GW_ST_RELOADING_POLICY <- 3;
+$const: int64 LOOM_GW_ST_DRAINING <- 4;
+$const: int64 LOOM_GW_EV_TICKET_OR_REQ_IN <- 0;
+$const: int64 LOOM_GW_EV_IDLE_OR_QUOTA_EXCEEDED <- 1;
+$const: int64 LOOM_GW_EV_CLEANED <- 2;
+$const: int64 LOOM_GW_EV_SWAPPED_LIVE <- 3;
+$const: int64 LOOM_GW_EV_GOAWAY_DONE <- 4;
+$fn:"loom_gw_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_GW_ST_LISTENING && ev == LOOM_GW_EV_TICKET_OR_REQ_IN) { $ret LOOM_GW_ST_FORWARDING; }
+    $if (st == LOOM_GW_ST_FORWARDING && ev == LOOM_GW_EV_IDLE_OR_QUOTA_EXCEEDED) { $ret LOOM_GW_ST_CLOSING_TUNNEL; }
+    $if (st == LOOM_GW_ST_CLOSING_TUNNEL && ev == LOOM_GW_EV_CLEANED) { $ret LOOM_GW_ST_LISTENING; }
+    $if (st == LOOM_GW_ST_RELOADING_POLICY && ev == LOOM_GW_EV_SWAPPED_LIVE) { $ret LOOM_GW_ST_LISTENING; }
+    $if (st == LOOM_GW_ST_DRAINING && ev == LOOM_GW_EV_GOAWAY_DONE) { $ret LOOM_GW_ST_LISTENING; }
+    $ret -1;
+}
+$fn:"loom_gw_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_gw_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_gw_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomGatewayProxyRelayConfig"; }
+    $if (i == 1) { $ret "LoomGatewayProxyRelayTicket"; }
+    $if (i == 2) { $ret "LoomGatewayProxyRelayTelemetry"; }
+    $if (i == 3) { $ret "GatewayProxyRelayExtension"; }
+    $if (i == 4) { $ret "LoomGatewayProxyRelay"; }
+    $ret "";
+}
+$fn:"loom_gw_on_admit_relay_pinhole"() -> int64 { $ret ERR_LOOM_GW_FAULT; }
+$fn:"loom_gw_on_bind_forward_dns_connect"() -> int64 { $ret ERR_LOOM_GW_FAULT; }
+$fn:"loom_gw_on_transform_api_product"() -> int64 { $ret ERR_LOOM_GW_FAULT; }
+$fn:"loom_gw_forward_zero_copy_tunnel"() -> int64 { $ret ERR_LOOM_GW_FAULT; }
+$fn:"loom_gw_terminate_and_route_api"() -> int64 { $ret ERR_LOOM_GW_FAULT; }
+$fn:"loom_gw_hot_reload_certs_and_routes"() -> int64 { $ret ERR_LOOM_GW_FAULT; }

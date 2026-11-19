@@ -1,0 +1,46 @@
+$lang: 1;
+# key_catalog.vtra : Security-management / Key-ring-catalog & Secret-metadata Engine (docs/std/loom, section 5.9): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_SKM_FAULT.
+# Functions: loom_skm_fsm_next(st, ev) -> next state or -1; loom_skm_symbol_count(); loom_skm_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_SKM_MANAGEDKEYPURPOSE_ENCRYPTDECRYPTONLY <- 0;
+$const: int64 LOOM_SKM_MANAGEDKEYPURPOSE_SIGNVERIFYONLY <- 1;
+$const: int64 LOOM_SKM_MANAGEDKEYPURPOSE_WRAPUNWRAPDEK <- 2;
+$const: int64 LOOM_SKM_MANAGEDKEYPURPOSE_HMACAUTHENTICATE <- 3;
+$const: int64 LOOM_SKM_KEYVERSIONLIFECYCLE_PENDINGGEN <- 0;
+$const: int64 LOOM_SKM_KEYVERSIONLIFECYCLE_PRIMARYENABLED <- 1;
+$const: int64 LOOM_SKM_KEYVERSIONLIFECYCLE_DECRYPTVERIFYONLY <- 2;
+$const: int64 LOOM_SKM_KEYVERSIONLIFECYCLE_PENDINGDESTROYCOOLDOWN <- 3;
+$const: int64 LOOM_SKM_KEYVERSIONLIFECYCLE_DESTROYEDSHREDDED <- 4;
+$const: int64 LOOM_SKM_ST_ENABLED_PRIMARY <- 0;
+$const: int64 LOOM_SKM_ST_ROTATING <- 1;
+$const: int64 LOOM_SKM_ST_PENDING_DESTROY <- 2;
+$const: int64 LOOM_SKM_ST_HOLD_FROZEN <- 3;
+$const: int64 LOOM_SKM_ST_SHREDDED <- 4;
+$const: int64 LOOM_SKM_EV_ROTATION_DUE <- 0;
+$const: int64 LOOM_SKM_EV_PRIMARY_SWITCHED <- 1;
+$const: int64 LOOM_SKM_EV_COOLDOWN_EXPIRED <- 2;
+$const: int64 LOOM_SKM_EV_DEPENDENCIES_REWRAPPED <- 3;
+$const: int64 LOOM_SKM_EV_AUDITED <- 4;
+$fn:"loom_skm_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_SKM_ST_ENABLED_PRIMARY && ev == LOOM_SKM_EV_ROTATION_DUE) { $ret LOOM_SKM_ST_ROTATING; }
+    $if (st == LOOM_SKM_ST_ROTATING && ev == LOOM_SKM_EV_PRIMARY_SWITCHED) { $ret LOOM_SKM_ST_ENABLED_PRIMARY; }
+    $if (st == LOOM_SKM_ST_PENDING_DESTROY && ev == LOOM_SKM_EV_COOLDOWN_EXPIRED) { $ret LOOM_SKM_ST_SHREDDED; }
+    $if (st == LOOM_SKM_ST_HOLD_FROZEN && ev == LOOM_SKM_EV_DEPENDENCIES_REWRAPPED) { $ret LOOM_SKM_ST_PENDING_DESTROY; }
+    $if (st == LOOM_SKM_ST_SHREDDED && ev == LOOM_SKM_EV_AUDITED) { $ret LOOM_SKM_ST_SHREDDED; }
+    $ret -1;
+}
+$fn:"loom_skm_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_skm_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_skm_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomKeyRingMetadataCatalogConfig"; }
+    $if (i == 1) { $ret "LoomKeyRingMetadataCatalogTicket"; }
+    $if (i == 2) { $ret "LoomKeyRingMetadataCatalogTelemetry"; }
+    $if (i == 3) { $ret "KeyRingMetadataCatalogExtension"; }
+    $if (i == 4) { $ret "LoomKeyRingMetadataCatalog"; }
+    $ret "";
+}
+$fn:"loom_skm_on_rotation_sweep_key"() -> int64 { $ret ERR_LOOM_SKM_FAULT; }
+$fn:"loom_skm_on_reconcile_hsm_slot"() -> int64 { $ret ERR_LOOM_SKM_FAULT; }
+$fn:"loom_skm_create_key_ring_and_policy"() -> int64 { $ret ERR_LOOM_SKM_FAULT; }
+$fn:"loom_skm_run_rotation_sweep"() -> int64 { $ret ERR_LOOM_SKM_FAULT; }
+$fn:"loom_skm_schedule_or_execute_destroy"() -> int64 { $ret ERR_LOOM_SKM_FAULT; }

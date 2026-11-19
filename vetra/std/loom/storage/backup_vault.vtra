@@ -1,0 +1,45 @@
+$lang: 1;
+# backup_vault.vtra : Backup-vault / Pull-window / Object-lock & Witnessed-merkle Archive Engine (docs/std/loom, section 8.11): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_BKV_FAULT.
+# Functions: loom_bkv_fsm_next(st, ev) -> next state or -1; loom_bkv_symbol_count(); loom_bkv_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_BKV_VAULTARCHIVEFORMAT_RESTICENCRYPTED <- 0;
+$const: int64 LOOM_BKV_VAULTARCHIVEFORMAT_KOPIAPACKED <- 1;
+$const: int64 LOOM_BKV_VAULTARCHIVEFORMAT_RAWSIGNEDMANIFEST <- 2;
+$const: int64 LOOM_BKV_VAULTCOPYTIER_LOCALOBJECTLOCKWORM <- 0;
+$const: int64 LOOM_BKV_VAULTCOPYTIER_OFFSITEPEERRCLONE <- 1;
+$const: int64 LOOM_BKV_VAULTCOPYTIER_OFFLINECOLDLTFSTAPE <- 2;
+$const: int64 LOOM_BKV_ST_SEALED_STANDBY <- 0;
+$const: int64 LOOM_BKV_ST_PULLING_WINDOW <- 1;
+$const: int64 LOOM_BKV_ST_ANOMALY_PAUSED <- 2;
+$const: int64 LOOM_BKV_ST_RESTORING_APPROVED <- 3;
+$const: int64 LOOM_BKV_ST_DRILLING_OFFSITE <- 4;
+$const: int64 LOOM_BKV_EV_WINDOW_OPENED <- 0;
+$const: int64 LOOM_BKV_EV_ANOMALY_SPIKE <- 1;
+$const: int64 LOOM_BKV_EV_CLEARED_BY_ADMIN <- 2;
+$const: int64 LOOM_BKV_EV_RESTORE_FINISHED <- 3;
+$const: int64 LOOM_BKV_EV_PROOF_ISSUED <- 4;
+$fn:"loom_bkv_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_BKV_ST_SEALED_STANDBY && ev == LOOM_BKV_EV_WINDOW_OPENED) { $ret LOOM_BKV_ST_PULLING_WINDOW; }
+    $if (st == LOOM_BKV_ST_PULLING_WINDOW && ev == LOOM_BKV_EV_ANOMALY_SPIKE) { $ret LOOM_BKV_ST_ANOMALY_PAUSED; }
+    $if (st == LOOM_BKV_ST_ANOMALY_PAUSED && ev == LOOM_BKV_EV_CLEARED_BY_ADMIN) { $ret LOOM_BKV_ST_PULLING_WINDOW; }
+    $if (st == LOOM_BKV_ST_RESTORING_APPROVED && ev == LOOM_BKV_EV_RESTORE_FINISHED) { $ret LOOM_BKV_ST_SEALED_STANDBY; }
+    $if (st == LOOM_BKV_ST_DRILLING_OFFSITE && ev == LOOM_BKV_EV_PROOF_ISSUED) { $ret LOOM_BKV_ST_SEALED_STANDBY; }
+    $ret -1;
+}
+$fn:"loom_bkv_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_bkv_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_bkv_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomBackupVaultArchiveConfig"; }
+    $if (i == 1) { $ret "LoomBackupVaultArchiveTicket"; }
+    $if (i == 2) { $ret "LoomBackupVaultArchiveTelemetry"; }
+    $if (i == 3) { $ret "BackupVaultArchiveExtension"; }
+    $if (i == 4) { $ret "LoomBackupVaultArchive"; }
+    $ret "";
+}
+$fn:"loom_bkv_on_anomaly_pause_window"() -> int64 { $ret ERR_LOOM_BKV_FAULT; }
+$fn:"loom_bkv_on_pull_verify_chunk"() -> int64 { $ret ERR_LOOM_BKV_FAULT; }
+$fn:"loom_bkv_on_ltfs_or_rclone_window"() -> int64 { $ret ERR_LOOM_BKV_FAULT; }
+$fn:"loom_bkv_open_or_close_pull_window"() -> int64 { $ret ERR_LOOM_BKV_FAULT; }
+$fn:"loom_bkv_pull_artifact_emit_receipt"() -> int64 { $ret ERR_LOOM_BKV_FAULT; }
+$fn:"loom_bkv_place_or_release_legal_hold"() -> int64 { $ret ERR_LOOM_BKV_FAULT; }
+$fn:"loom_bkv_verify_vault_and_drill_restore"() -> int64 { $ret ERR_LOOM_BKV_FAULT; }

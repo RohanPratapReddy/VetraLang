@@ -1,0 +1,44 @@
+$lang: 1;
+# data_recovery.vtra : Data-recovery / Pitr-window / Recovery-point-verifier & Dr-plane Engine (docs/std/loom, section 8.12): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_DRP_FAULT.
+# Functions: loom_drp_fsm_next(st, ev) -> next state or -1; loom_drp_symbol_count(); loom_drp_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_DRP_RECOVERYOBJECTIVECLASS_ZERORPOSYNCMIRROR <- 0;
+$const: int64 LOOM_DRP_RECOVERYOBJECTIVECLASS_CONTINUOUSWALPITR <- 1;
+$const: int64 LOOM_DRP_RECOVERYOBJECTIVECLASS_PERIODICFULLINCRSNAP <- 2;
+$const: int64 LOOM_DRP_RECOVERYVERIFICATIONSTATUS_UNVERIFIEDRAW <- 0;
+$const: int64 LOOM_DRP_RECOVERYVERIFICATIONSTATUS_DEPENDENCYCHAINCHECKED <- 1;
+$const: int64 LOOM_DRP_RECOVERYVERIFICATIONSTATUS_SANDBOXBOOTPROVEN <- 2;
+$const: int64 LOOM_DRP_RECOVERYVERIFICATIONSTATUS_CORRUPTEDBROKENCHAIN <- 3;
+$const: int64 LOOM_DRP_ST_PROTECTING_PITR <- 0;
+$const: int64 LOOM_DRP_ST_CHAIN_BROKEN_ALERT <- 1;
+$const: int64 LOOM_DRP_ST_DRILLING_SANDBOX <- 2;
+$const: int64 LOOM_DRP_ST_EXECUTING_FAILOVER <- 3;
+$const: int64 LOOM_DRP_ST_SWEEPING_EXPIRY <- 4;
+$const: int64 LOOM_DRP_EV_WAL_GAP_DETECTED <- 0;
+$const: int64 LOOM_DRP_EV_BASE_SNAPSHOT_RESEEDED <- 1;
+$const: int64 LOOM_DRP_EV_PROOF_CERT_SIGNED <- 2;
+$const: int64 LOOM_DRP_EV_CUTOVER_HEALTHY <- 3;
+$const: int64 LOOM_DRP_EV_SWEEP_DONE <- 4;
+$fn:"loom_drp_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_DRP_ST_PROTECTING_PITR && ev == LOOM_DRP_EV_WAL_GAP_DETECTED) { $ret LOOM_DRP_ST_CHAIN_BROKEN_ALERT; }
+    $if (st == LOOM_DRP_ST_CHAIN_BROKEN_ALERT && ev == LOOM_DRP_EV_BASE_SNAPSHOT_RESEEDED) { $ret LOOM_DRP_ST_PROTECTING_PITR; }
+    $if (st == LOOM_DRP_ST_DRILLING_SANDBOX && ev == LOOM_DRP_EV_PROOF_CERT_SIGNED) { $ret LOOM_DRP_ST_PROTECTING_PITR; }
+    $if (st == LOOM_DRP_ST_EXECUTING_FAILOVER && ev == LOOM_DRP_EV_CUTOVER_HEALTHY) { $ret LOOM_DRP_ST_PROTECTING_PITR; }
+    $if (st == LOOM_DRP_ST_SWEEPING_EXPIRY && ev == LOOM_DRP_EV_SWEEP_DONE) { $ret LOOM_DRP_ST_PROTECTING_PITR; }
+    $ret -1;
+}
+$fn:"loom_drp_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_drp_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_drp_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomDataRecoveryDrPlaneConfig"; }
+    $if (i == 1) { $ret "LoomDataRecoveryDrPlaneTicket"; }
+    $if (i == 2) { $ret "LoomDataRecoveryDrPlaneTelemetry"; }
+    $if (i == 3) { $ret "DataRecoveryDrPlaneExtension"; }
+    $if (i == 4) { $ret "LoomDataRecoveryDrPlane"; }
+    $ret "";
+}
+$fn:"loom_drp_verify_recovery_dep_graph"() -> int64 { $ret ERR_LOOM_DRP_FAULT; }
+$fn:"loom_drp_boot_sandbox_and_issue_proof"() -> int64 { $ret ERR_LOOM_DRP_FAULT; }
+$fn:"loom_drp_ingest_wal_pitr_segment"() -> int64 { $ret ERR_LOOM_DRP_FAULT; }
+$fn:"loom_drp_execute_dr_layout_dag"() -> int64 { $ret ERR_LOOM_DRP_FAULT; }
+$fn:"loom_drp_run_expiry_with_dep_check"() -> int64 { $ret ERR_LOOM_DRP_FAULT; }

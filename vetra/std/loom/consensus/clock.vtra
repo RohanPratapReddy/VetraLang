@@ -1,0 +1,42 @@
+$lang: 1;
+# clock.vtra : Clock / Timer / Ticker (docs/std/loom, section 7.1): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_CLK_FAULT.
+# Functions: loom_clk_fsm_next(st, ev) -> next state or -1; loom_clk_symbol_count(); loom_clk_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_CLK_CLOCKTIMEDOMAIN_MONOTONICSTEADY <- 0;
+$const: int64 LOOM_CLK_CLOCKTIMEDOMAIN_UTCWALL <- 1;
+$const: int64 LOOM_CLK_CLOCKTIMEDOMAIN_HARDWARETSC <- 2;
+$const: int64 LOOM_CLK_CLOCKTIMEDOMAIN_HYBRIDLOGICALHLC <- 3;
+$const: int64 LOOM_CLK_CLOCKTIMEDOMAIN_BUSINESSHOURSSLA <- 4;
+$const: int64 LOOM_CLK_MISSEDTICKPOLICY_BURSTCATCHUP <- 0;
+$const: int64 LOOM_CLK_MISSEDTICKPOLICY_DELAYFROMNOW <- 1;
+$const: int64 LOOM_CLK_MISSEDTICKPOLICY_SKIPMISSEDSLOTS <- 2;
+$const: int64 LOOM_CLK_MISSEDTICKPOLICY_HOLDOVERPAUSESLA <- 3;
+$const: int64 LOOM_CLK_ST_LOCKED_TRUSTED <- 0;
+$const: int64 LOOM_CLK_ST_FENCED_REFUSING <- 1;
+$const: int64 LOOM_CLK_ST_LEAP_SMEARING <- 2;
+$const: int64 LOOM_CLK_ST_SLA_PAUSED <- 3;
+$const: int64 LOOM_CLK_ST_VIRTUAL_WARPED <- 4;
+$const: int64 LOOM_CLK_EV_UNCERTAINTY_EXCEEDED <- 0;
+$const: int64 LOOM_CLK_EV_SYNC_LOCKED <- 1;
+$const: int64 LOOM_CLK_EV_SMEAR_COMPLETED <- 2;
+$const: int64 LOOM_CLK_EV_SLA_RESUMED <- 3;
+$const: int64 LOOM_CLK_EV_REAL_MODE <- 4;
+$fn:"loom_clk_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_CLK_ST_LOCKED_TRUSTED && ev == LOOM_CLK_EV_UNCERTAINTY_EXCEEDED) { $ret LOOM_CLK_ST_FENCED_REFUSING; }
+    $if (st == LOOM_CLK_ST_FENCED_REFUSING && ev == LOOM_CLK_EV_SYNC_LOCKED) { $ret LOOM_CLK_ST_LOCKED_TRUSTED; }
+    $if (st == LOOM_CLK_ST_LEAP_SMEARING && ev == LOOM_CLK_EV_SMEAR_COMPLETED) { $ret LOOM_CLK_ST_LOCKED_TRUSTED; }
+    $if (st == LOOM_CLK_ST_SLA_PAUSED && ev == LOOM_CLK_EV_SLA_RESUMED) { $ret LOOM_CLK_ST_LOCKED_TRUSTED; }
+    $if (st == LOOM_CLK_ST_VIRTUAL_WARPED && ev == LOOM_CLK_EV_REAL_MODE) { $ret LOOM_CLK_ST_LOCKED_TRUSTED; }
+    $ret -1;
+}
+$fn:"loom_clk_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_clk_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_clk_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomClockTimerTickerConfig"; }
+    $if (i == 1) { $ret "LoomClockTimerTickerTicket"; }
+    $if (i == 2) { $ret "LoomClockTimerTickerTelemetry"; }
+    $if (i == 3) { $ret "ClockTimerTickerExtension"; }
+    $if (i == 4) { $ret "LoomClockTimerTicker"; }
+    $ret "";
+}
+$fn:"loom_clk_apply_leap_smear_curve"() -> int64 { $ret ERR_LOOM_CLK_FAULT; }

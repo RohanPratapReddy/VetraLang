@@ -1,0 +1,44 @@
+$lang: 1;
+# sync.vtra : Synchronizer / Coordinator (docs/std/loom, section 2.3): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_SYN_FAULT.
+# Functions: loom_syn_fsm_next(st, ev) -> next state or -1; loom_syn_symbol_count(); loom_syn_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_SYN_SYNCPRIMITIVEKIND_ROUTINEASYNCMUTEX <- 0;
+$const: int64 LOOM_SYN_SYNCPRIMITIVEKIND_RWLOCKUPGRADABLE <- 1;
+$const: int64 LOOM_SYN_SYNCPRIMITIVEKIND_MCSQUEUELOCK <- 2;
+$const: int64 LOOM_SYN_SYNCPRIMITIVEKIND_DISTRIBUTEDFENCEDLEASE <- 3;
+$const: int64 LOOM_SYN_DEADLOCKDEFENSE_HIERARCHYORDER <- 0;
+$const: int64 LOOM_SYN_DEADLOCKDEFENSE_TRYLOCKTIMEOUT <- 1;
+$const: int64 LOOM_SYN_DEADLOCKDEFENSE_PRIORITYINHERITANCE <- 2;
+$const: int64 LOOM_SYN_DEADLOCKDEFENSE_WAITFORGRAPHAUDIT <- 3;
+$const: int64 LOOM_SYN_ST_UNLOCKED <- 0;
+$const: int64 LOOM_SYN_ST_HELD <- 1;
+$const: int64 LOOM_SYN_ST_CONTENDED_BOOST <- 2;
+$const: int64 LOOM_SYN_ST_POISONED <- 3;
+$const: int64 LOOM_SYN_ST_FENCED_EXPIRED <- 4;
+$const: int64 LOOM_SYN_EV_LOCK_ACQUIRED <- 0;
+$const: int64 LOOM_SYN_EV_RELEASE_CALLED <- 1;
+$const: int64 LOOM_SYN_EV_HOLDER_FINISHED <- 2;
+$const: int64 LOOM_SYN_EV_ADMIN_CLEARED <- 3;
+$const: int64 LOOM_SYN_EV_RE_ACQUIRED <- 4;
+$fn:"loom_syn_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_SYN_ST_UNLOCKED && ev == LOOM_SYN_EV_LOCK_ACQUIRED) { $ret LOOM_SYN_ST_HELD; }
+    $if (st == LOOM_SYN_ST_HELD && ev == LOOM_SYN_EV_RELEASE_CALLED) { $ret LOOM_SYN_ST_UNLOCKED; }
+    $if (st == LOOM_SYN_ST_CONTENDED_BOOST && ev == LOOM_SYN_EV_HOLDER_FINISHED) { $ret LOOM_SYN_ST_UNLOCKED; }
+    $if (st == LOOM_SYN_ST_POISONED && ev == LOOM_SYN_EV_ADMIN_CLEARED) { $ret LOOM_SYN_ST_UNLOCKED; }
+    $if (st == LOOM_SYN_ST_FENCED_EXPIRED && ev == LOOM_SYN_EV_RE_ACQUIRED) { $ret LOOM_SYN_ST_HELD; }
+    $ret -1;
+}
+$fn:"loom_syn_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_syn_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_syn_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomSynchronizerConfig"; }
+    $if (i == 1) { $ret "LoomSynchronizerTicket"; }
+    $if (i == 2) { $ret "LoomSynchronizerTelemetry"; }
+    $if (i == 3) { $ret "SynchronizerExtension"; }
+    $if (i == 4) { $ret "LoomSynchronizer"; }
+    $ret "";
+}
+$fn:"loom_syn_try_claim_skip_locked"() -> int64 { $ret ERR_LOOM_SYN_FAULT; }
+$fn:"loom_syn_acquire_ordered_multi"() -> int64 { $ret ERR_LOOM_SYN_FAULT; }
+$fn:"loom_syn_arrive_witness_barrier"() -> int64 { $ret ERR_LOOM_SYN_FAULT; }
+$fn:"loom_syn_switch_coordination_mode"() -> int64 { $ret ERR_LOOM_SYN_FAULT; }

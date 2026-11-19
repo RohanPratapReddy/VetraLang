@@ -1,0 +1,44 @@
+$lang: 1;
+# context.vtra : Context / Scope / Cancellation Tree (docs/std/loom, section 2.6): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_CTX_FAULT.
+# Functions: loom_ctx_fsm_next(st, ev) -> next state or -1; loom_ctx_symbol_count(); loom_ctx_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_CTX_REACHSCOPETIER_GLOBAL <- 0;
+$const: int64 LOOM_CTX_REACHSCOPETIER_GLOBALISOLATED <- 1;
+$const: int64 LOOM_CTX_REACHSCOPETIER_DOMAIN <- 2;
+$const: int64 LOOM_CTX_REACHSCOPETIER_DOMAINISOLATED <- 3;
+$const: int64 LOOM_CTX_REACHSCOPETIER_CELL <- 4;
+$const: int64 LOOM_CTX_REACHSCOPETIER_CELLISOLATED <- 5;
+$const: int64 LOOM_CTX_REACHSCOPETIER_NEUTRAL <- 6;
+$const: int64 LOOM_CTX_CANCELPROPAGATIONMODE_COOPERATIVETOKEN <- 0;
+$const: int64 LOOM_CTX_CANCELPROPAGATIONMODE_LINKEDDERIVED <- 1;
+$const: int64 LOOM_CTX_CANCELPROPAGATIONMODE_SHIELDEDCLEANUP <- 2;
+$const: int64 LOOM_CTX_CANCELPROPAGATIONMODE_DETACHEDEXPLICIT <- 3;
+$const: int64 LOOM_CTX_ST_ACTIVE <- 0;
+$const: int64 LOOM_CTX_ST_CANCELLING <- 1;
+$const: int64 LOOM_CTX_ST_SHIELDED <- 2;
+$const: int64 LOOM_CTX_ST_DETACHED <- 3;
+$const: int64 LOOM_CTX_ST_CLOSED <- 4;
+$const: int64 LOOM_CTX_EV_CANCEL_TRIGGERED <- 0;
+$const: int64 LOOM_CTX_EV_CLEANUP_SHIELDED <- 1;
+$const: int64 LOOM_CTX_EV_CHILDREN_JOINED <- 2;
+$const: int64 LOOM_CTX_EV_MANUAL_CANCEL <- 3;
+$const: int64 LOOM_CTX_EV_REUSED <- 4;
+$fn:"loom_ctx_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_CTX_ST_ACTIVE && ev == LOOM_CTX_EV_CANCEL_TRIGGERED) { $ret LOOM_CTX_ST_CANCELLING; }
+    $if (st == LOOM_CTX_ST_CANCELLING && ev == LOOM_CTX_EV_CLEANUP_SHIELDED) { $ret LOOM_CTX_ST_SHIELDED; }
+    $if (st == LOOM_CTX_ST_SHIELDED && ev == LOOM_CTX_EV_CHILDREN_JOINED) { $ret LOOM_CTX_ST_CLOSED; }
+    $if (st == LOOM_CTX_ST_DETACHED && ev == LOOM_CTX_EV_MANUAL_CANCEL) { $ret LOOM_CTX_ST_CANCELLING; }
+    $if (st == LOOM_CTX_ST_CLOSED && ev == LOOM_CTX_EV_REUSED) { $ret LOOM_CTX_ST_ACTIVE; }
+    $ret -1;
+}
+$fn:"loom_ctx_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_ctx_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_ctx_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomContextScopeTreeConfig"; }
+    $if (i == 1) { $ret "LoomContextScopeTreeTicket"; }
+    $if (i == 2) { $ret "LoomContextScopeTreeTelemetry"; }
+    $if (i == 3) { $ret "ContextScopeTreeExtension"; }
+    $if (i == 4) { $ret "LoomContextScopeTree"; }
+    $ret "";
+}
+$fn:"loom_ctx_trigger_cancel_cascade"() -> int64 { $ret ERR_LOOM_CTX_FAULT; }

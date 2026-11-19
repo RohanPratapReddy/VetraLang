@@ -1,0 +1,42 @@
+$lang: 1;
+# netsvc.vtra : Networking-services / Ipam / Virtual-network & Firewall-ruleset Data-plane Engine (docs/std/loom, section 6.13): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_NETD_FAULT.
+# Functions: loom_netd_fsm_next(st, ev) -> next state or -1; loom_netd_symbol_count(); loom_netd_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_NETD_NETWORKMIGRATIONCLASS_SAFEADDITIVEONLINE <- 0;
+$const: int64 LOOM_NETD_MIGRATIONCLASS_DESTRUCTIVEGUARDTOKEN <- 1;
+$const: int64 LOOM_NETD_NETWORKMIGRATIONCLASS_FORBIDDENCONFLICT <- 2;
+$const: int64 LOOM_NETD_FIREWALLCHAINTYPE_INGRESSFILTER <- 0;
+$const: int64 LOOM_NETD_FIREWALLCHAINTYPE_EGRESSFILTER <- 1;
+$const: int64 LOOM_NETD_FIREWALLCHAINTYPE_FORWARDINTERSCOPEDROP <- 2;
+$const: int64 LOOM_NETD_FIREWALLCHAINTYPE_SNATCLASSPOOL <- 3;
+$const: int64 LOOM_NETD_ST_VALIDATING_IPAM <- 0;
+$const: int64 LOOM_NETD_ST_COMPILING_NFT <- 1;
+$const: int64 LOOM_NETD_ST_PROPAGATING_FEED <- 2;
+$const: int64 LOOM_NETD_ST_MIGRATION_BLOCKED <- 3;
+$const: int64 LOOM_NETD_ST_ROLLBACK_LKG <- 4;
+$const: int64 LOOM_NETD_EV_COMMITTED <- 0;
+$const: int64 LOOM_NETD_EV_KERNEL_SWAPPED <- 1;
+$const: int64 LOOM_NETD_EV_CONVERGED <- 2;
+$const: int64 LOOM_NETD_EV_TOKEN_PROVIDED <- 3;
+$const: int64 LOOM_NETD_EV_RESTORED <- 4;
+$fn:"loom_netd_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_NETD_ST_VALIDATING_IPAM && ev == LOOM_NETD_EV_COMMITTED) { $ret LOOM_NETD_ST_COMPILING_NFT; }
+    $if (st == LOOM_NETD_ST_COMPILING_NFT && ev == LOOM_NETD_EV_KERNEL_SWAPPED) { $ret LOOM_NETD_ST_PROPAGATING_FEED; }
+    $if (st == LOOM_NETD_ST_PROPAGATING_FEED && ev == LOOM_NETD_EV_CONVERGED) { $ret LOOM_NETD_ST_VALIDATING_IPAM; }
+    $if (st == LOOM_NETD_ST_MIGRATION_BLOCKED && ev == LOOM_NETD_EV_TOKEN_PROVIDED) { $ret LOOM_NETD_ST_VALIDATING_IPAM; }
+    $if (st == LOOM_NETD_ST_ROLLBACK_LKG && ev == LOOM_NETD_EV_RESTORED) { $ret LOOM_NETD_ST_VALIDATING_IPAM; }
+    $ret -1;
+}
+$fn:"loom_netd_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_netd_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_netd_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomNetworkServicesDataPlaneConfig"; }
+    $if (i == 1) { $ret "LoomNetworkServicesDataPlaneTicket"; }
+    $if (i == 2) { $ret "LoomNetworkServicesDataPlaneTelemetry"; }
+    $if (i == 3) { $ret "NetworkServicesDataPlaneExtension"; }
+    $if (i == 4) { $ret "LoomNetworkServicesDataPlane"; }
+    $ret "";
+}
+$fn:"loom_netd_dry_check_nftables_compile"() -> int64 { $ret ERR_LOOM_NETD_FAULT; }
+$fn:"loom_netd_allocate_non_overlapping_cidr"() -> int64 { $ret ERR_LOOM_NETD_FAULT; }
+$fn:"loom_netd_commit_and_compile_firewall"() -> int64 { $ret ERR_LOOM_NETD_FAULT; }

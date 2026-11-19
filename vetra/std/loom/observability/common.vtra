@@ -1,0 +1,33 @@
+$lang: 9;
+$import: ../errors/streq;
+# common.vtra : part trait and registry of the observability group, plus the byte slice equality used by the parts.
+$trait: LoomObservabilityPart { $fn:"part_name"(&Self self) -> &[uint8]; $fn:"part_error"(&Self self) -> int64; }
+# generic use of the trait: the archetype error of any part
+$fn:"loom_observability_part_error"[T: LoomObservabilityPart](&T t) -> int64 { $ret part_error(t); }
+$fn:"loom_observability_module_count"() -> uint64 { $ret 10; }
+$fn:"loom_observability_module_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "telemetry"; }
+    $if (i == 1) { $ret "meter"; }
+    $if (i == 2) { $ret "auditor"; }
+    $if (i == 3) { $ret "ops_itsm"; }
+    $if (i == 4) { $ret "billing"; }
+    $if (i == 5) { $ret "governance"; }
+    $if (i == 6) { $ret "telemetry_collector"; }
+    $if (i == 7) { $ret "obs_reconciler"; }
+    $if (i == 8) { $ret "cloud_facade"; }
+    $if (i == 9) { $ret "foundation"; }
+    $ret "";
+}
+$fn:"loom_observability_module_error"(uint64 i) -> int64 {
+    $if (i == 0) { $ret ERR_LOOM_TLM_FAULT; }
+    $if (i == 1) { $ret ERR_LOOM_MTR_FAULT; }
+    $if (i == 2) { $ret ERR_LOOM_AUD_FAULT; }
+    $if (i == 3) { $ret ERR_LOOM_OPS_FAULT; }
+    $if (i == 4) { $ret ERR_LOOM_BIL_FAULT; }
+    $if (i == 5) { $ret ERR_LOOM_GOV_FAULT; }
+    $if (i == 6) { $ret ERR_LOOM_TLC_FAULT; }
+    $if (i == 7) { $ret ERR_LOOM_OBS_FAULT; }
+    $if (i == 8) { $ret ERR_LOOM_CLD_FAULT; }
+    $if (i == 9) { $ret ERR_LOOM_FND_FAULT; }
+    $ret 0;
+}

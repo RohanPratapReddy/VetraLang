@@ -733,29 +733,29 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-sysdesign-components-and-builders-library.md`](../std/sysdesign/std-sysdesign-components-and-builders-library.md) | `sysdesign_components_and_builders.vtra` |
 | [`std-sysdesign-nodes-daemons-and-dcompute-library.md`](../std/sysdesign/std-sysdesign-nodes-daemons-and-dcompute-library.md) | `sysdesign_nodes_daemons_and_dcompute.vtra` |
 
-### `std/loom/` (20 Specs -> `vetra/std/loom/src/`)
+### `std/loom/` (20 Specs -> `vetra/std/loom/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
-| [`std-loom-library.md`](../std/loom/std-loom-library.md) | `loom_core.vtra` |
-| [`std-loom-architecture-library.md`](../std/loom/std-loom-architecture-library.md) | `loom_architecture.vtra` |
-| [`std-loom-execution-library.md`](../std/loom/std-loom-execution-library.md) | `loom_execution.vtra` |
-| [`std-loom-channels-library.md`](../std/loom/std-loom-channels-library.md) | `loom_channels.vtra` |
-| [`std-loom-pipelines-library.md`](../std/loom/std-loom-pipelines-library.md) | `loom_pipelines.vtra` |
-| [`std-loom-memory-library.md`](../std/loom/std-loom-memory-library.md) | `loom_memory.vtra` |
-| [`std-loom-identity-library.md`](../std/loom/std-loom-identity-library.md) | `loom_identity.vtra` |
-| [`std-loom-networking-library.md`](../std/loom/std-loom-networking-library.md) | `loom_networking.vtra` |
-| [`std-loom-consensus-library.md`](../std/loom/std-loom-consensus-library.md) | `loom_consensus.vtra` |
-| [`std-loom-storage-library.md`](../std/loom/std-loom-storage-library.md) | `loom_storage.vtra` |
-| [`std-loom-messaging-library.md`](../std/loom/std-loom-messaging-library.md) | `loom_messaging.vtra` |
-| [`std-loom-compilers-library.md`](../std/loom/std-loom-compilers-library.md) | `loom_compilers.vtra` |
-| [`std-loom-build-deploy-library.md`](../std/loom/std-loom-build-deploy-library.md) | `loom_build_deploy.vtra` |
-| [`std-loom-observability-library.md`](../std/loom/std-loom-observability-library.md) | `loom_observability.vtra` |
-| [`std-loom-errors-library.md`](../std/loom/std-loom-errors-library.md) | `loom_errors.vtra` |
-| [`std-loom-export-library.md`](../std/loom/std-loom-export-library.md) | `loom_export.vtra` |
-| [`std-loom-ownership-library.md`](../std/loom/std-loom-ownership-library.md) | `loom_ownership.vtra` |
-| [`std-loom-migration-library.md`](../std/loom/std-loom-migration-library.md) | `loom_migration.vtra` |
-| [`std-loom-blueprints-library.md`](../std/loom/std-loom-blueprints-library.md) | `loom_blueprints.vtra` |
-| [`std-loom-testing-library.md`](../std/loom/std-loom-testing-library.md) | `loom_testing.vtra` |
+| [`std-loom-library.md`](../std/loom/std-loom-library.md) | `vpi.vtra` |
+| [`std-loom-architecture-library.md`](../std/loom/std-loom-architecture-library.md) | `architecture.vtra` |
+| [`std-loom-execution-library.md`](../std/loom/std-loom-execution-library.md) | `execution.vtra` |
+| [`std-loom-channels-library.md`](../std/loom/std-loom-channels-library.md) | `channels.vtra` |
+| [`std-loom-pipelines-library.md`](../std/loom/std-loom-pipelines-library.md) | `pipelines.vtra` |
+| [`std-loom-memory-library.md`](../std/loom/std-loom-memory-library.md) | `memory.vtra` |
+| [`std-loom-identity-library.md`](../std/loom/std-loom-identity-library.md) | `identity.vtra` |
+| [`std-loom-networking-library.md`](../std/loom/std-loom-networking-library.md) | `networking.vtra` |
+| [`std-loom-consensus-library.md`](../std/loom/std-loom-consensus-library.md) | `consensus.vtra` |
+| [`std-loom-storage-library.md`](../std/loom/std-loom-storage-library.md) | `storage.vtra` |
+| [`std-loom-messaging-library.md`](../std/loom/std-loom-messaging-library.md) | `messaging.vtra` |
+| [`std-loom-compilers-library.md`](../std/loom/std-loom-compilers-library.md) | `compilers.vtra` |
+| [`std-loom-build-deploy-library.md`](../std/loom/std-loom-build-deploy-library.md) | `build_deploy.vtra` |
+| [`std-loom-observability-library.md`](../std/loom/std-loom-observability-library.md) | `observability.vtra` |
+| [`std-loom-errors-library.md`](../std/loom/std-loom-errors-library.md) | `errors.vtra` |
+| [`std-loom-export-library.md`](../std/loom/std-loom-export-library.md) | `export.vtra` |
+| [`std-loom-ownership-library.md`](../std/loom/std-loom-ownership-library.md) | `ownership.vtra` |
+| [`std-loom-migration-library.md`](../std/loom/std-loom-migration-library.md) | `migration.vtra` |
+| [`std-loom-blueprints-library.md`](../std/loom/std-loom-blueprints-library.md) | `blueprints.vtra` |
+| [`std-loom-testing-library.md`](../std/loom/std-loom-testing-library.md) | `testing.vtra` |
 
 ## 3.4 Non-Standard Libraries (`docs/non-std/` — 16 Specs)
 

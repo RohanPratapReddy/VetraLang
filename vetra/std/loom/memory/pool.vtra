@@ -1,0 +1,45 @@
+$lang: 1;
+# pool.vtra : Resource Pool / Lease Manager (docs/std/loom, section 4.3): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_RPL_FAULT.
+# Functions: loom_rpl_fsm_next(st, ev) -> next state or -1; loom_rpl_symbol_count(); loom_rpl_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_RPL_POOLQUEUEDISCIPLINE_LIFOWARMCACHE <- 0;
+$const: int64 LOOM_RPL_POOLQUEUEDISCIPLINE_FIFOFAIR <- 1;
+$const: int64 LOOM_RPL_POOLQUEUEDISCIPLINE_PRIORITYBORROWER <- 2;
+$const: int64 LOOM_RPL_POOLQUEUEDISCIPLINE_WEIGHTEDTENANTQUOTA <- 3;
+$const: int64 LOOM_RPL_LEAKWATCHDOGACTION_WARNTELEMETRYONLY <- 0;
+$const: int64 LOOM_RPL_LEAKWATCHDOGACTION_FORCEREVOKEDROP <- 1;
+$const: int64 LOOM_RPL_LEAKWATCHDOGACTION_CAPTURESTACKANDRESET <- 2;
+$const: int64 LOOM_RPL_ST_WARMING <- 0;
+$const: int64 LOOM_RPL_ST_READY <- 1;
+$const: int64 LOOM_RPL_ST_SATURATED <- 2;
+$const: int64 LOOM_RPL_ST_PARTITION_HOLDOVER <- 3;
+$const: int64 LOOM_RPL_ST_DRAINING <- 4;
+$const: int64 LOOM_RPL_EV_MIN_IDLE_REACHED <- 0;
+$const: int64 LOOM_RPL_EV_MAX_TOTAL_HIT <- 1;
+$const: int64 LOOM_RPL_EV_LEASE_RETURNED <- 2;
+$const: int64 LOOM_RPL_EV_LEASE_EXPIRED <- 3;
+$const: int64 LOOM_RPL_EV_ALL_CLOSED <- 4;
+$fn:"loom_rpl_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_RPL_ST_WARMING && ev == LOOM_RPL_EV_MIN_IDLE_REACHED) { $ret LOOM_RPL_ST_READY; }
+    $if (st == LOOM_RPL_ST_READY && ev == LOOM_RPL_EV_MAX_TOTAL_HIT) { $ret LOOM_RPL_ST_SATURATED; }
+    $if (st == LOOM_RPL_ST_SATURATED && ev == LOOM_RPL_EV_LEASE_RETURNED) { $ret LOOM_RPL_ST_READY; }
+    $if (st == LOOM_RPL_ST_PARTITION_HOLDOVER && ev == LOOM_RPL_EV_LEASE_EXPIRED) { $ret LOOM_RPL_ST_WARMING; }
+    $if (st == LOOM_RPL_ST_DRAINING && ev == LOOM_RPL_EV_ALL_CLOSED) { $ret LOOM_RPL_ST_WARMING; }
+    $ret -1;
+}
+$fn:"loom_rpl_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_rpl_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_rpl_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomResourcePoolLeaseConfig"; }
+    $if (i == 1) { $ret "LoomResourcePoolLeaseTicket"; }
+    $if (i == 2) { $ret "LoomResourcePoolLeaseTelemetry"; }
+    $if (i == 3) { $ret "ResourcePoolLeaseExtension"; }
+    $if (i == 4) { $ret "LoomResourcePoolLease"; }
+    $ret "";
+}
+$fn:"loom_rpl_factory_create"() -> int64 { $ret ERR_LOOM_RPL_FAULT; }
+$fn:"loom_rpl_health_validate"() -> int64 { $ret ERR_LOOM_RPL_FAULT; }
+$fn:"loom_rpl_factory_destroy"() -> int64 { $ret ERR_LOOM_RPL_FAULT; }
+$fn:"loom_rpl_borrow_raii_lease"() -> int64 { $ret ERR_LOOM_RPL_FAULT; }
+$fn:"loom_rpl_reap_expired_and_leaks"() -> int64 { $ret ERR_LOOM_RPL_FAULT; }
+$fn:"loom_rpl_drain_pool_graceful"() -> int64 { $ret ERR_LOOM_RPL_FAULT; }

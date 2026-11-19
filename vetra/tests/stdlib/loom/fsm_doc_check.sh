@@ -6,14 +6,14 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 DOCS=${LOOM_DOCS:-$VETRA/../docs/std/loom}
-SRC=${LOOM_SRC:-$VETRA/std/loom/src}
+SRC=${LOOM_SRC:-$VETRA/std/loom}
 T=$(mktemp -d "${TMPDIR:-/tmp}/loomfsm.XXXXXX") || exit 99
 trap 'rm -rf "$T"' EXIT
 check() {
     rc=0; nd=0; nt=0
     for doc in "$DOCS"/std-loom-*-library.md; do
         n=$(basename "$doc" .md); n=${n#std-loom-}; n=${n%-library}
-        case $n in build-deploy) d=loom_build_deploy ;; *) d=loom_$n ;; esac
+        case $n in build-deploy) d=build_deploy ;; *) d=loom_$n ;; esac
         [ -d "$SRC/$d" ] || continue
         sed -n 's/.*\$transition: *(from: *\$state_\([a-z0-9_]*\), *to: *\$state_\([a-z0-9_]*\), *on: *\([A-Za-z0-9_]*\).*/\1|\2|\3/p' "$doc" |
             awk -F'|' 'function nm(x) { gsub(/p2p/,"p",x); gsub(/[0-9]/,"",x); gsub(/staged/,"stepd",x); gsub(/plan/,"layout",x); return x } { f=$1; t=$2; sub(/^[a-z0-9]+_/,"",f); sub(/^[a-z0-9]+_/,"",t); e=$3; f=nm(f); t=nm(t); e=nm(e); print toupper(f) "|" toupper(t) "|" toupper(e) }' | sort -u > "$T/doc"
@@ -36,7 +36,7 @@ if [ "${1:-}" = "--selftest" ]; then
     f=$T/d/std-loom-consensus-library.md; grep -v 'on: election_timeout' "$f" > "$f.n" && mv "$f.n" "$f"
     LOOM_DOCS=$T/d LOOM_SRC=$T/s sh "$0" > "$T/o2" 2>&1 && { echo "selftest: missing document transition not reported"; exit 1; }
     cp "$DOCS"/std-loom-consensus-library.md "$f"
-    sed 's/ev == LOOM_CON_EV_MAJORITY_GRANTED) { \$ret LOOM_CON_ST_LEADER/ev == LOOM_CON_EV_MAJORITY_GRANTED) { $ret LOOM_CON_ST_FOLLOWER/' "$T/s/loom_consensus/consensus.vtra" > "$T/x" && cp "$T/x" "$T/s/loom_consensus/consensus.vtra"
+    sed 's/ev == LOOM_CON_EV_MAJORITY_GRANTED) { \$ret LOOM_CON_ST_LEADER/ev == LOOM_CON_EV_MAJORITY_GRANTED) { $ret LOOM_CON_ST_FOLLOWER/' "$T/s/consensus/consensus.vtra" > "$T/x" && cp "$T/x" "$T/s/consensus/consensus.vtra"
     LOOM_DOCS=$T/d LOOM_SRC=$T/s sh "$0" > "$T/o3" 2>&1 && { echo "selftest: changed table entry not reported"; exit 1; }
     echo "selftest: ok"; exit 0
 fi

@@ -1,0 +1,65 @@
+$lang: 9;
+# inspector.vtra : Live-inspector / Runtime-debugger / Admin-console (doc section 10.4): archetype data, typed FSM, method table, config check, part trait impl.
+$import: $sl::errors;
+$import: ./common;
+
+$fn:"loom_inspector_error"() -> int64 { $ret ERR_LOOM_INS_FAULT; }
+$fn:"loom_inspector_pillars"() -> uint64 { $ret 13; }
+$fn:"loom_inspector_tier"() -> uint64 { $ret 2; }
+$fn:"loom_inspector_send"() -> bool { $ret true; }
+$fn:"loom_inspector_sync"() -> bool { $ret true; }
+$fn:"loom_inspector_fsm_name"() -> &[uint8] { $ret "loom_ins_fsm"; }
+$fn:"loom_inspector_state_count"() -> uint64 { $ret 5; }
+$fn:"loom_inspector_state_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "state_ins_idle_attached"; }
+    $if (i == 1) { $ret "state_ins_capturing_profile"; }
+    $if (i == 2) { $ret "state_ins_apc_active"; }
+    $if (i == 3) { $ret "state_ins_recording_playback"; }
+    $if (i == 4) { $ret "state_ins_cooldown_throttled"; }
+    $ret "";
+}
+$fn:"loom_inspector_state_index"(&[uint8] name) -> int64 {
+    $if (loom_str_eq(name, "state_ins_idle_attached")) { $ret 0; }
+    $if (loom_str_eq(name, "state_ins_capturing_profile")) { $ret 1; }
+    $if (loom_str_eq(name, "state_ins_apc_active")) { $ret 2; }
+    $if (loom_str_eq(name, "state_ins_recording_playback")) { $ret 3; }
+    $if (loom_str_eq(name, "state_ins_cooldown_throttled")) { $ret 4; }
+    $ret 0 - 1;
+}
+$fn:"loom_inspector_transition_count"() -> uint64 { $ret 5; }
+# one event from a state: sets *to, else the registered invalid transition error
+$fn:"loom_inspector_step"(uint64 from, &[uint8] event, &uint64 to) -> int64 {
+    $if (from == 0 && loom_str_eq(event, "dump_requested")) { *to <- 1; $ret 0; }
+    $if (from == 1 && loom_str_eq(event, "snapshot_returned")) { *to <- 0; $ret 0; }
+    $if (from == 2 && loom_str_eq(event, "investigation_closed")) { *to <- 0; $ret 0; }
+    $if (from == 3 && loom_str_eq(event, "playback_ended")) { *to <- 0; $ret 0; }
+    $if (from == 4 && loom_str_eq(event, "cooldown_expired")) { *to <- 0; $ret 0; }
+    $ret ERR_LOOM_FSM_INVALID_TRANSITION;
+}
+$fn:"loom_inspector_method_count"() -> uint64 { $ret 6; }
+$fn:"loom_inspector_method_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "new"; }
+    $if (i == 1) { $ret "dump_tasks_and_wait_for_graph"; }
+    $if (i == 2) { $ret "pull_flight_recorder_ring"; }
+    $if (i == 3) { $ret "attach_ephemeral_tracepoint"; }
+    $if (i == 4) { $ret "inspect_lane_heaviest_senders"; }
+    $if (i == 5) { $ret "telemetry"; }
+    $ret "";
+}
+$fn:"loom_inspector_method_async"(uint64 i) -> bool {
+    $if (i == 2) { $ret true; }
+    $if (i == 3) { $ret true; }
+    $if (i == 4) { $ret true; }
+    $ret false;
+}
+# typed configuration bound of the engine config: permits and deadline must be positive
+$fn:"loom_inspector_validate"(uint64 max_inflight_permits, uint64 default_deadline_ms) -> int64 {
+    $if (max_inflight_permits == 0 || default_deadline_ms == 0) { $ret ERR_LOOM_INVALID_CONFIG; }
+    $ret 0;
+}
+
+$struct: LoomInspectorPart { uint64 epoch; }
+$impl: LoomCompilersPart for LoomInspectorPart {
+    $fn:"part_name"(&LoomInspectorPart self) -> &[uint8] { $ret "inspector"; }
+    $fn:"part_error"(&LoomInspectorPart self) -> int64 { $ret ERR_LOOM_INS_FAULT; }
+}

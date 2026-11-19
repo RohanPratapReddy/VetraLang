@@ -1,0 +1,45 @@
+$lang: 1;
+# witness.vtra : Consensus-witness / Log-less-arbiter / Vote-safety & Split-brain-prevention Engine (docs/std/loom, section 7.6): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_WIT_FAULT.
+# Functions: loom_wit_fsm_next(st, ev) -> next state or -1; loom_wit_symbol_count(); loom_wit_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_WIT_WITNESSARBITERMODE_MODEAVOTINGMEMBERETCD <- 0;
+$const: int64 LOOM_WIT_WITNESSARBITERMODE_MODEBLOGLESSVOTEARBITER <- 1;
+$const: int64 LOOM_WIT_WITNESSVOTEOUTCOME_VOTEGRANTED <- 0;
+$const: int64 LOOM_WIT_WITNESSVOTEOUTCOME_DENYSTALETERM <- 1;
+$const: int64 LOOM_WIT_WITNESSVOTEOUTCOME_DENYCONFLICTINGVOTE <- 2;
+$const: int64 LOOM_WIT_WITNESSVOTEOUTCOME_DENYLEASEHOLDOVER <- 3;
+$const: int64 LOOM_WIT_WITNESSVOTEOUTCOME_DENYCLOCKORPAUSED <- 4;
+$const: int64 LOOM_WIT_ST_BOOT_SELFTEST <- 0;
+$const: int64 LOOM_WIT_ST_ARBITER_READY <- 1;
+$const: int64 LOOM_WIT_ST_EVALUATING_SAFETY <- 2;
+$const: int64 LOOM_WIT_ST_PAUSED_ADMIN <- 3;
+$const: int64 LOOM_WIT_ST_FENCED_CLOCK <- 4;
+$const: int64 LOOM_WIT_EV_LOG_VERIFIED <- 0;
+$const: int64 LOOM_WIT_EV_VOTE_REQUESTED <- 1;
+$const: int64 LOOM_WIT_EV_DECISION_FSYNCED <- 2;
+$const: int64 LOOM_WIT_EV_VOTE_LOG_VERIFIED <- 3;
+$const: int64 LOOM_WIT_EV_CLOCK_RECOVERED <- 4;
+$fn:"loom_wit_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_WIT_ST_BOOT_SELFTEST && ev == LOOM_WIT_EV_LOG_VERIFIED) { $ret LOOM_WIT_ST_ARBITER_READY; }
+    $if (st == LOOM_WIT_ST_ARBITER_READY && ev == LOOM_WIT_EV_VOTE_REQUESTED) { $ret LOOM_WIT_ST_EVALUATING_SAFETY; }
+    $if (st == LOOM_WIT_ST_EVALUATING_SAFETY && ev == LOOM_WIT_EV_DECISION_FSYNCED) { $ret LOOM_WIT_ST_ARBITER_READY; }
+    $if (st == LOOM_WIT_ST_PAUSED_ADMIN && ev == LOOM_WIT_EV_VOTE_LOG_VERIFIED) { $ret LOOM_WIT_ST_ARBITER_READY; }
+    $if (st == LOOM_WIT_ST_FENCED_CLOCK && ev == LOOM_WIT_EV_CLOCK_RECOVERED) { $ret LOOM_WIT_ST_ARBITER_READY; }
+    $ret -1;
+}
+$fn:"loom_wit_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_wit_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_wit_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomConsensusWitnessArbiterConfig"; }
+    $if (i == 1) { $ret "LoomConsensusWitnessArbiterTicket"; }
+    $if (i == 2) { $ret "LoomConsensusWitnessArbiterTelemetry"; }
+    $if (i == 3) { $ret "ConsensusWitnessArbiterExtension"; }
+    $if (i == 4) { $ret "LoomConsensusWitnessArbiter"; }
+    $ret "";
+}
+$fn:"loom_wit_fsync_append_vote_record"() -> int64 { $ret ERR_LOOM_WIT_FAULT; }
+$fn:"loom_wit_step_down_etcd_if_leader"() -> int64 { $ret ERR_LOOM_WIT_FAULT; }
+$fn:"loom_wit_request_prevote_or_real_vote"() -> int64 { $ret ERR_LOOM_WIT_FAULT; }
+$fn:"loom_wit_renew_active_leader_lease"() -> int64 { $ret ERR_LOOM_WIT_FAULT; }
+$fn:"loom_wit_pause_or_resume_with_log_audit"() -> int64 { $ret ERR_LOOM_WIT_FAULT; }
+$fn:"loom_wit_apply_joint_voter_config"() -> int64 { $ret ERR_LOOM_WIT_FAULT; }

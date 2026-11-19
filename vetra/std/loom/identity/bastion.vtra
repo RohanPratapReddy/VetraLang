@@ -1,0 +1,44 @@
+$lang: 1;
+# bastion.vtra : Bastion / Privileged-session-recorder / Jit-access & Break-glass Gateway (docs/std/loom, section 5.8): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_BST_FAULT.
+# Functions: loom_bst_fsm_next(st, ev) -> next state or -1; loom_bst_symbol_count(); loom_bst_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_BST_BASTIONGRANTKIND_JUSTINTIMESCOPED <- 0;
+$const: int64 LOOM_BST_BASTIONGRANTKIND_DUALAPPROVERBREAKGLASS <- 1;
+$const: int64 LOOM_BST_BASTIONGRANTKIND_STANDBYREADONLY <- 2;
+$const: int64 LOOM_BST_BASTIONHOSTKEYPOLICY_AUTOREJECTUNKNOWNSTRICT <- 0;
+$const: int64 LOOM_BST_BASTIONHOSTKEYPOLICY_PRESEEDEDSIGNEDONLY <- 1;
+$const: int64 LOOM_BST_ST_STANDBY_READY <- 0;
+$const: int64 LOOM_BST_ST_SERVING <- 1;
+$const: int64 LOOM_BST_ST_RECORDING_SESSION <- 2;
+$const: int64 LOOM_BST_ST_TERMINATING_CLEAN <- 3;
+$const: int64 LOOM_BST_ST_RECORDER_FULL_HALT <- 4;
+$const: int64 LOOM_BST_EV_PROMOTED_SERVING <- 0;
+$const: int64 LOOM_BST_EV_GRANT_ADMITTED <- 1;
+$const: int64 LOOM_BST_EV_GRANT_REVOKED_OR_IDLE <- 2;
+$const: int64 LOOM_BST_EV_SESSION_CLOSED <- 3;
+$const: int64 LOOM_BST_EV_SPOOL_SHIPPED <- 4;
+$fn:"loom_bst_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_BST_ST_STANDBY_READY && ev == LOOM_BST_EV_PROMOTED_SERVING) { $ret LOOM_BST_ST_SERVING; }
+    $if (st == LOOM_BST_ST_SERVING && ev == LOOM_BST_EV_GRANT_ADMITTED) { $ret LOOM_BST_ST_RECORDING_SESSION; }
+    $if (st == LOOM_BST_ST_RECORDING_SESSION && ev == LOOM_BST_EV_GRANT_REVOKED_OR_IDLE) { $ret LOOM_BST_ST_TERMINATING_CLEAN; }
+    $if (st == LOOM_BST_ST_TERMINATING_CLEAN && ev == LOOM_BST_EV_SESSION_CLOSED) { $ret LOOM_BST_ST_SERVING; }
+    $if (st == LOOM_BST_ST_RECORDER_FULL_HALT && ev == LOOM_BST_EV_SPOOL_SHIPPED) { $ret LOOM_BST_ST_SERVING; }
+    $ret -1;
+}
+$fn:"loom_bst_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_bst_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_bst_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomBastionSessionGatewayConfig"; }
+    $if (i == 1) { $ret "LoomBastionSessionGatewayTicket"; }
+    $if (i == 2) { $ret "LoomBastionSessionGatewayTelemetry"; }
+    $if (i == 3) { $ret "BastionSessionGatewayExtension"; }
+    $if (i == 4) { $ret "LoomBastionSessionGateway"; }
+    $ret "";
+}
+$fn:"loom_bst_verify_preseeded_host_key"() -> int64 { $ret ERR_LOOM_BST_FAULT; }
+$fn:"loom_bst_inject_jit_firewall_tuple"() -> int64 { $ret ERR_LOOM_BST_FAULT; }
+$fn:"loom_bst_spool_recording_chunk"() -> int64 { $ret ERR_LOOM_BST_FAULT; }
+$fn:"loom_bst_admit_breakglass_with_incident"() -> int64 { $ret ERR_LOOM_BST_FAULT; }
+$fn:"loom_bst_open_recorded_session"() -> int64 { $ret ERR_LOOM_BST_FAULT; }
+$fn:"loom_bst_reconcile_active_targets_drift"() -> int64 { $ret ERR_LOOM_BST_FAULT; }
+$fn:"loom_bst_emergency_kill_session"() -> int64 { $ret ERR_LOOM_BST_FAULT; }

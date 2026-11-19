@@ -1,0 +1,46 @@
+$lang: 1;
+# nat_relay.vtra : Nat-traversal / Stun-turn-derp / Blind-ciphertext Relay & Promotion Engine (docs/std/loom, section 6.16): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_RLY_FAULT.
+# Functions: loom_rly_fsm_next(st, ev) -> next state or -1; loom_rly_symbol_count(); loom_rly_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_RLY_RELAYWIREFRAMING_STUNBINDINGUDP <- 0;
+$const: int64 LOOM_RLY_RELAYWIREFRAMING_ALPNTLSBINDCHANNEL <- 1;
+$const: int64 LOOM_RLY_RELAYWIREFRAMING_CHANNELDATAUDP <- 2;
+$const: int64 LOOM_RLY_RELAYWIREFRAMING_DERPHTTPUPGRADETCP <- 3;
+$const: int64 LOOM_RLY_PROMOTIONSANDBOXSTATE_RELAYONLYNEUTRAL <- 0;
+$const: int64 LOOM_RLY_PROMOTIONSANDBOXSTATE_CHECKINGELIGIBILITY <- 1;
+$const: int64 LOOM_RLY_PROMOTIONSANDBOXSTATE_PROMOTEDORCHESTRATOR <- 2;
+$const: int64 LOOM_RLY_PROMOTIONSANDBOXSTATE_DEMOTINGCLEANWIPE <- 3;
+$const: int64 LOOM_RLY_ST_IDLE_RELAY <- 0;
+$const: int64 LOOM_RLY_ST_BINDING_PEERS <- 1;
+$const: int64 LOOM_RLY_ST_FORWARDING_BLIND <- 2;
+$const: int64 LOOM_RLY_ST_SANDBOX_PROMOTED <- 3;
+$const: int64 LOOM_RLY_ST_DEMOTING_WIPED <- 4;
+$const: int64 LOOM_RLY_EV_ALLOC_GRANTED <- 0;
+$const: int64 LOOM_RLY_EV_UDP_PROBES_PASSED <- 1;
+$const: int64 LOOM_RLY_EV_ALLOC_RELEASED_OR_EXP <- 2;
+$const: int64 LOOM_RLY_EV_PARENT_CTRL_RECOVERED <- 3;
+$const: int64 LOOM_RLY_EV_RETURNED_NEUTRAL <- 4;
+$fn:"loom_rly_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_RLY_ST_IDLE_RELAY && ev == LOOM_RLY_EV_ALLOC_GRANTED) { $ret LOOM_RLY_ST_BINDING_PEERS; }
+    $if (st == LOOM_RLY_ST_BINDING_PEERS && ev == LOOM_RLY_EV_UDP_PROBES_PASSED) { $ret LOOM_RLY_ST_FORWARDING_BLIND; }
+    $if (st == LOOM_RLY_ST_FORWARDING_BLIND && ev == LOOM_RLY_EV_ALLOC_RELEASED_OR_EXP) { $ret LOOM_RLY_ST_IDLE_RELAY; }
+    $if (st == LOOM_RLY_ST_SANDBOX_PROMOTED && ev == LOOM_RLY_EV_PARENT_CTRL_RECOVERED) { $ret LOOM_RLY_ST_DEMOTING_WIPED; }
+    $if (st == LOOM_RLY_ST_DEMOTING_WIPED && ev == LOOM_RLY_EV_RETURNED_NEUTRAL) { $ret LOOM_RLY_ST_IDLE_RELAY; }
+    $ret -1;
+}
+$fn:"loom_rly_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_rly_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_rly_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomNatRelayPromotionEngineConfig"; }
+    $if (i == 1) { $ret "LoomNatRelayPromotionEngineTicket"; }
+    $if (i == 2) { $ret "LoomNatRelayPromotionEngineTelemetry"; }
+    $if (i == 3) { $ret "NatRelayPromotionEngineExtension"; }
+    $if (i == 4) { $ret "LoomNatRelayPromotionEngine"; }
+    $ret "";
+}
+$fn:"loom_rly_on_admit_alloc_ticket"() -> int64 { $ret ERR_LOOM_RLY_FAULT; }
+$fn:"loom_rly_on_promote_sandbox_check"() -> int64 { $ret ERR_LOOM_RLY_FAULT; }
+$fn:"loom_rly_bind_peer_with_nonce_and_probe"() -> int64 { $ret ERR_LOOM_RLY_FAULT; }
+$fn:"loom_rly_accelerate_xdp_or_ethtool"() -> int64 { $ret ERR_LOOM_RLY_FAULT; }
+$fn:"loom_rly_promote_to_temp_orchestrator"() -> int64 { $ret ERR_LOOM_RLY_FAULT; }
+$fn:"loom_rly_demote_and_wipe_sandbox"() -> int64 { $ret ERR_LOOM_RLY_FAULT; }
