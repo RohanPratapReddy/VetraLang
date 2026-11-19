@@ -666,3 +666,5 @@ $fn:"render_printf"(&mut String out, str fmt, VaArgs ap) -> Result[u64, StrError
 ```
 
 > **PENDING CONVENTION (R4-IO-03)**: the walker uses two helpers that the library does not yet specify, `parse_printf_spec_prefix(StringView) -> Result[Tuple[PrintfFormatSpec, u64], StrError]` (a prefix form of `parse_printf_spec` that also returns the consumed length) and `render_one(...)`. Proposal: add both to 5 as the formal split of `vformat` for the C subset; the seed assembly implements their union.
+
+> **PENDING (owner decision): alignment with `$str` dtype.** `String` here must keep `$own str` semantics of [`string-dtype-and-operations.md`](../../conventions/string-dtype-and-operations.md) (empty never allocates, `16` byte minimum capacity, borrowed view `capacity == 0`); the `23` byte inline form is not in the dtype spec. No signature changes found. `\j` formatting of `cmplx-*` is unchanged; `$frac` / `$decimal` have no format specifier yet (PENDING).

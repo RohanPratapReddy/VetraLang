@@ -108,3 +108,14 @@ The `HybridStore` pattern (`char_to_id` / `id_to_char` + contiguous `uint8`/`uin
 4. **Demand-Page `$tier5_storage` & Slice by View**: Back large read-mostly stores from `$tier5_storage` via demand paging (`mmap`/GDS) and expose sub-ranges exclusively as zero-copy `$vmem` views (`$pslice`), decoding only final output windows.
 5. **Enforce `$secret` Isolation**: Never apply frequency ranking, codebook/dictionary deduplication, or compression to `$secret`-tagged `$vmem` allocations (`ERR_VMEM_POLICY_VIOLATION`).
 
+
+---
+
+## 8. Added Rows: `$frac`, `$decimal`, `str16`/`str32`, `$stack` (PENDING owner confirmation)
+
+| Construct | Compressed `$vmem` Representation | In-Place Operations | Allocation Rule |
+| :--- | :--- | :--- | :--- |
+| `$frac($_dtype)` | SoA `(sign[] 1-bit, num[], denom[])`, `num`/`denom` at narrowest active unsigned width | `O(1)` sign test, `denom == 1` integer test, compare via cross product | Value type; arrays elastic up to `$_dtype`; zero is `sign == false, num == 0, denom == 1` |
+| `$decimal($_esize, $_msize)` | `sign` bitvector + nibble-packed `exp` and `mantissa` (2 nibbles per byte), trailing zero nibbles elided | Nibble-wise sign/exponent compare without widening | Allocated by active nibble count; stretches up to `$_esize`/`$_msize` |
+| `str16` / `str32` | `char8` tokens until a wider scalar is stored, then `uint16`/`uint32`; Wavelet Tree / FM-Index for large read-mostly data | Same as `str` row of §5 | Empty never allocates; owned growth doubles from `16` bytes |
+| `$stack[T]` | Contiguous slab (`capacity` slots); cold bottom pages may go to `$tier4_zram`/`$tier3_cxl` under `__stackpointer__` | Top-of-stack stays resident; cold pages fault on deep `pop` | `capacity == 0` until first push; `max(capacity * 2, top + additional)` growth |

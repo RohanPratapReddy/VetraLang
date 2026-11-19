@@ -1010,3 +1010,5 @@ Python `array` public names: variables `typecodes`, `ArrayType`; class `array`. 
 | slicing, `+`, `*`, `==`, ordering | operators via traits | |
 
 Tests: typecode table round trip, `from_list` atomicity on a bad item, `buffer_info` length, `byteswap` twice is identity, `from_bytes` length guard.
+
+> **PENDING (owner decision): `$stack` and growth rules.** `$stack[T]` (see [`stack-container-and-operations.md`](../../conventions/stack-container-and-operations.md)) lives in `std/dsa`, not here; this library's `Vector[T]` growth must follow the container rules in `.dmp/.fmt/vetra-containers.md` §9 (lazy empty, geometric growth). No signature changes found.

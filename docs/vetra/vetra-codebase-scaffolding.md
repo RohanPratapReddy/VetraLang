@@ -489,6 +489,11 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 ### `std/core/` (39 Specs + 2 rule-book index modules -> `vetra/std/core/src/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
+| [`complex-dtype-and-operations.md`](../conventions/complex-dtype-and-operations.md) | `complex.vtra` (PENDING: also mapped to `compiler/lexer/src/scalars.vtra` in Section 3.1) |
+| [`byte-dtype-and-operations.md`](../conventions/byte-dtype-and-operations.md) | `byte_dtype.vtra` (PENDING: same dual mapping) |
+| [`fraction-and-decimal-dtypes-and-operations.md`](../conventions/fraction-and-decimal-dtypes-and-operations.md) | `fraction.vtra`, `decimal.vtra` (PENDING: one spec, two modules; same dual mapping) |
+| [`string-dtype-and-operations.md`](../conventions/string-dtype-and-operations.md) | `string_dtype.vtra` (PENDING: overlaps `strings_format.vtra` for `strings-and-encoding.md`) |
+| [`stack-container-and-operations.md`](../conventions/stack-container-and-operations.md) | `stack.vtra` (PENDING: Section 3.1 maps it to `std/dsa/src/dsa_containers.vtra`, conflict) |
 | [`std-algo-library.md`](../std/core/std-algo-library.md) | `algo.vtra` |
 | [`std-algo-library.md`](../std/core/std-algo-library.md) | `std/core/src/sync_lazy/` (lazy initialisation helper package of the sync module) |
 | [`std-clib-library.md`](../std/core/std-clib-library.md) | `clib.vtra` |

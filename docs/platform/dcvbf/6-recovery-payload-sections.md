@@ -320,3 +320,5 @@ Static checks after decryption and the plaintext hash; a failure is `ERR_DCV_SOU
 # 12. Cross-Links
 
 [`3-inventory-of-recovered-information.md`](3-inventory-of-recovered-information.md) · [`4-round-trip-fidelity-levels.md`](4-round-trip-fidelity-levels.md) · [`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) · [`8-emission-and-back-conversion-procedures.md`](8-emission-and-back-conversion-procedures.md) · [`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md) · [`../vbf/4-pools-types-and-symbol-tables.md`](../vbf/4-pools-types-and-symbol-tables.md) · [`../vbf/9-canonical-form-and-determinism.md`](../vbf/9-canonical-form-and-determinism.md) · [`../vbf/11-compression-and-size-analysis.md`](../vbf/11-compression-and-size-analysis.md)
+
+> **PENDING owner confirmation (new dtype tags):** `$frac($_dtype)` and `$decimal($_esize, $_msize)` have no row in the 8-bit dtype tag table of `.dmp/.fmt/vetra-dtypes.md` (MSB `0xB` to `0xF` reserved); proposed rows `0xB_` (`$frac`) and `0xC_` (`$decimal`). `$cmplx`, `$byte`, `$str` keep tags `0xA_`, `0x8_`, `0x9_`. No container tag change (`$stack[T]` = `0x46`).
