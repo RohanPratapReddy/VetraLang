@@ -2,7 +2,7 @@ $lang: 1;
 # inode_print.vtra : the printer and back converter keyed by inode id (docs/platform/dcvbf/21 section 6 and docs/platform/dcvbf/4, 8). print(n) walks the inode tree (children by source
 # rank) and the token and trivia rows of RLNK, RTOK and RTRV; no source tree is used. Canonical text is the formatter of the recorded identity: alias spellings print spelling zero, dtype
 # tokens print the name of their tag byte, a block opens on the same line, `;` and block edges end lines, four spaces per depth, one space between tokens except the rules of dcv_ip_space.
-# Mode zero is canonical, mode one writes the recorded spelling of each token. Fidelity level two is the canonical text plus the layout script derived by dcv_ip_layout (whitespace and
+# Mode zero is canonical, mode one writes the recorded spelling of each token, mode two is the expanded view (a macro_call prints its generated expansion instead of its raw tokens; GENERATED inodes are skipped in modes zero and one). Fidelity level two is the canonical text plus the layout script derived by dcv_ip_layout (whitespace and
 # spelling differences of the original). Level zero (recompile) is the hook of inode_verify.vtra.
 #
 #   dcv_ip_offsets(&DcvLnk l, &DcvTok t) -> int64        the start of every token text inside the heap (prefix sums of the RTOK lengths); heap size must match
@@ -138,6 +138,13 @@ $fn:"dcv_ip_node"(&DcvIp c, &DcvOut o, &VbfInodes ino, &DcvLnk l, &DcvTok t, &Dc
     $var: Arr[uint64:64] ch; $var: Arr[uint64:64] ky;
     $if (rs < 0 || o.err != 0) { o.err <- ERR_DCV_SOURCE_INVALID; $ret; }
     r <- rs as uint64; kind <- ino.kind[id];
+    $if ((ino.flags[id] & 512) != 0 && c.mode != 2) { $ret; }
+    $if (c.mode == 2 && (kind == 40 || kind == 41)) {
+        cnt <- vbf_ino_children_of(ino, id, ch[0:64], 64);
+        i <- 0;
+        $while (i < cnt) { dcv_ip_node(c, o, ino, l, t, m, ch[i]); i += 1; }
+        $ret;
+    }
     $if (dcv_ip_line(kind)) { dcv_ip_nl(c, o); }
     dcv_ip_trivia(c, o, m, l, r, 0, 4);
     cnt <- vbf_ino_children_of(ino, id, ch[0:64], 64);

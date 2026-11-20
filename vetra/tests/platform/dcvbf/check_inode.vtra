@@ -14,6 +14,7 @@ $import: $dcv::sections;
 $import: $dcv::emit;
 $import: $dcv::inode_links;
 $import: $dcv::strip;
+$import: $dcv::recompile;
 
 $struct:CiPend {
     uint64 n; Arr[uint64:128] el; Arr[uint64:128] ow; Arr[uint64:128] cnt; Arr[uint64:128] st; Arr[uint64:128] ln; Arr[uint64:128] sp;
@@ -387,6 +388,63 @@ $fn:"ci_worked"() {
     $ret;
 }
 
+$fn:"ci_reset"(str src) -> int64 {
+    vbf_ino_init(&ci_in);
+    dcv_syn_clear(&ci_s);
+    ci_p.n <- 0; ci_p.nv <- 0; ci_p.cur <- 0; ci_p.bad <- 0;
+    $ret dcv_syn_source(&ci_s, src);
+}
+
+# expanded view, comments at positions other than zero, doc comments, a struct (a construct class beyond the demo subset), the recompile check
+$fn:"ci_extra"(&[uint8] plain, uint64 pn) {
+    $var: uint64 n <- 0; $var: uint64 cn <- 0; $var: uint64 on <- 0; $var: uint64 k <- 0; $var: int64 st <- 0;
+    $var: Arr[uint64:16] sink;
+    st <- ci_reset("make(a) $fn: gen;");
+    k <- ci_add(0, VBF_INO_NONE, 0x8600); k <- ci_add(40, 0, 0x8900);
+    vbf_ino_add(&ci_in, 41, 1, 0, 0, 0, 512);
+    vbf_ino_add(&ci_in, 1, 2, 0, 0, 0, 512);
+    ci_in.cc[3] <- 0x9000;
+    ci_close(&ci_in);
+    ci_tok(0x8300, 1, 0, 0, "make"); ci_tok(0x8400, 1, 0, 0, "("); ci_tok(0x8300, 1, 0, 0, "a"); ci_tok(0x8401, 1, 0, 0, ")");
+    ci_tok(0x9000, 3, 0, 0, "$fn"); ci_tok(0x8408, 3, 0, 0, ":"); ci_tok(0x8300, 3, 0, 0, "gen"); ci_tok(0x8407, 3, 0, 0, ";");
+    st <- st + ci_flush();
+    st <- st + ci_stream(0);
+    tk_check("expansion tables streamed", st == 0);
+    st <- dcv_ip_print(&ci_in, &ci_l, &ci_t, &ci_m, 0, ci_out[0:65536], &n);
+    tk_check("canonical view skips generated inodes", st == 0 && ci_same(ci_out[0:n], "make(a)\n"));
+    st <- dcv_ip_print(&ci_in, &ci_l, &ci_t, &ci_m, 1, ci_out[0:65536], &n);
+    tk_check("recorded view skips generated inodes", st == 0 && ci_same(ci_out[0:n], "make(a)\n"));
+    st <- dcv_ip_print(&ci_in, &ci_l, &ci_t, &ci_m, 2, ci_out[0:65536], &n);
+    tk_check("expanded view prints the expansion instead of the call", st == 0 && ci_same(ci_out[0:n], "$fn:gen;\n"));
+    st <- ci_reset("/// doc\n$struct: p {\n    int32 x;  # tail\n    /* e */\n}\n");
+    k <- ci_add(0, VBF_INO_NONE, 0x8600); k <- ci_add(4, 0, 0xA100); k <- ci_add(9, 1, 0xA301);
+    ci_close(&ci_in);
+    ci_tok(0xA100, 1, 0, 0, "$struct"); ci_tok(0x8408, 1, 0, 0, ":"); ci_tok(0x8300, 1, 0, 0, "p"); ci_tok(0x8404, 1, 0, 0, "{");
+    ci_tok(0x8707, 2, 0, 0x42, "int32"); ci_tok(0x8300, 2, 0, 0, "x"); ci_tok(0x8407, 2, 0, 0, ";"); ci_tok(0x8405, 1, 1, 0, "}");
+    ci_trv(1, 2, 0, 0, ci_find(ci_s.src[0:ci_s.slen], "/// doc", 0), 7);
+    ci_trv(2, 0, 1, 0, ci_find(ci_s.src[0:ci_s.slen], "# tail", 0), 6);
+    ci_trv(1, 1, 2, 4, ci_find(ci_s.src[0:ci_s.slen], "/* e */", 0), 7);
+    st <- st + ci_flush();
+    st <- st + ci_stream(0);
+    st <- st + dcv_ip_print(&ci_in, &ci_l, &ci_t, &ci_m, 0, ci_out[0:65536], &n);
+    tk_check("doc, trailing and inner comments print at their positions", st == 0 && ci_same(ci_out[0:n], "/// doc\n$struct: p {\n    int32 x;  # tail\n    /* e */\n}\n"));
+    vbf_lk_init(3); vbf_lk_finish(3);
+    st <- dcv_attach_inode(&ci_e, &ci_m, &ci_l, &ci_t, &ci_g, &ci_y, &ci_in, &ci_s, plain[0:pn], ci_out[0:65536], &on, &ci_diag, 0);
+    tk_check("struct module attaches", st == 0);
+    st <- dcv_ip_convert(&ci_m2, &ci_l2, &ci_t2, &ci_g2, &ci_y2, &ci_in, ci_out[0:on], ci_canon[0:65536], &cn, ci_orig[0:65536], &n, &ci_diag);
+    tk_check("struct module round trips byte for byte", st == 0 && ci_same(ci_canon[0:cn], "/// doc\n$struct: p {\n    int32 x;  # tail\n    /* e */\n}\n") && ci_same(ci_orig[0:n], "/// doc\n$struct: p {\n    int32 x;  # tail\n    /* e */\n}\n"));
+    st <- dcv_ip_verify(&ci_m2, &ci_l2, &ci_t2, &ci_g2, &ci_y2, &ci_in, ci_out[0:on], &ci_diag);
+    tk_check("struct module passes check eighteen", st == 0);
+    # level zero: the canonical demo_sum text lowers to the plain core hash; an altered operator does not
+    n <- ci_load("demo_sum_canonical.txt", ci_text[0:65536]);
+    tk_check("recompile check accepts the canonical text", dcv_recompile_check(ci_text[0:n], plain[0:pn]) == 0);
+    k <- ci_find(ci_text[0:n], "acc += i", 0);
+    ci_text[k + 4] <- '-';
+    tk_check("recompile check rejects an altered operator", dcv_recompile_check(ci_text[0:n], plain[0:pn]) == ERR_DCV_CORE_MISMATCH);
+    tk_check("recompile check reports text outside the converter subset", dcv_recompile_check(ci_canon[0:cn], plain[0:pn]) == ERR_DCV_UNSUPPORTED_FEATURE);
+    $ret;
+}
+
 $fn:"main"() -> int64 {
     $var: uint64 pn <- 0; $var: uint64 sn <- 0; $var: uint64 cn <- 0; $var: uint64 on <- 0; $var: uint64 tn <- 0; $var: uint64 n <- 0; $var: uint64 k <- 0; $var: uint64 j <- 0;
     $var: uint64 accepted <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 fb <- 0;
@@ -565,5 +623,6 @@ $fn:"main"() -> int64 {
     }
     tk_check("a flipped bit never verifies into different text", fb == 0);
     tk_check("flipped bits are rejected (header slack tolerated)", accepted < 4);
+    ci_extra(ci_plain[0:pn], pn);
     $ret tk_finish();
 }
