@@ -1,6 +1,6 @@
 # generated, do not edit: produced by tools/amalgam.sh from the part files under compiler/parts;
 # change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
-# parts, in order: state strings syscalls hashing messages diagnostics regions tokens lexer token_cursor symbols levels nodes sized_integers types attribution intrinsics constants_evaluator prescan expression_parser statement_parser declaration_parser driver_check token_extensions lexer_extensions units_loader memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_extensions memory_statements aggregate_statements match_patterns declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types bytes console hash container bytecode_emit isa_tables verify_messages verify_core verify_header verify_flow verify_dataflow verify_driver machine_state dispatch_tree machine_data machine_arith machine_flow jit_slots machine_run fuzz disasm monitor tree_to_bytecode bytecode_compiler front_stubs driver
+# parts, in order: state strings syscalls hashing messages diagnostics regions tokens levels token_extensions lexer token_cursor symbols nodes sized_integers types attribution intrinsics constants_evaluator prescan expression_parser statement_parser declaration_parser driver_check lexer_extensions units_loader memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_extensions memory_statements aggregate_statements match_patterns declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types bytes console hash container bytecode_emit isa_tables verify_messages verify_core verify_header verify_flow verify_dataflow verify_driver machine_state dispatch_tree machine_data machine_arith machine_flow jit_slots machine_run fuzz disasm monitor tree_to_bytecode bytecode_compiler front_stubs driver
 # ---- part: state ----
 # PART state
 # LEVEL L0
@@ -1027,6 +1027,16 @@ $fn:"mg_text_j"(int64 id) -> ptr {
     $if (id == 276) { $ret "$await needs a call of an async function or a local of a future type"; }
     $if (id == 277) { $ret "an async function saves only typed locals: declare each with a type and a unique name"; }
     $if (id == 278) { $ret "too many async functions, saved locals or await points"; }
+    $if (id == 279) { $ret "malformed state machine: $stmac: \"name\" { sections of the version two format } with $stdef, $stinit, $stend, $stev, $stgph"; }
+    $if (id == 280) { $ret "$stmac belongs at the top level of a unit and its section words only inside it"; }
+    $if (id == 281) { $ret "a state is declared twice, is not declared in $stdef, or the count $n does not match the states"; }
+    $if (id == 282) { $ret "an event is declared twice or a rule names an event that $stev does not declare"; }
+    $if (id == 283) { $ret "a machine needs a declared $stinit state and at least one declared $stend state"; }
+    $if (id == 284) { $ret "illegal transition: a final state has an outgoing rule"; }
+    $if (id == 285) { $ret "state is not reachable from the initial state"; }
+    $if (id == 286) { $ret "rule can never fire: an earlier rule of the same state and event has no guard"; }
+    $if (id == 287) { $ret "timeouts, value triggers, dynamic targets and $trigger are not supported"; }
+    $if (id == 288) { $ret "too many states, events, rules, hooks, methods or fields in one machine"; }
     $ret "unknown message";
 }
 
@@ -1041,19 +1051,19 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 181 && id <= 210) { $ret mg_text_g(id); }
     $if (id >= 211 && id <= 240) { $ret mg_text_h(id); }
     $if (id >= 241 && id <= 270) { $ret mg_text_i(id); }
-    $if (id >= 271 && id <= 278) { $ret mg_text_j(id); }
+    $if (id >= 271 && id <= 288) { $ret mg_text_j(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 278) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 288) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 278;
+    $ret 288;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -1565,11 +1575,949 @@ $fn:"tk_continues"(int64 kind) -> int64 {
     $ret kind == 82 || kind == 81 || kind == 64 || kind == 65 || kind == 66
         || kind == 84 || kind == 85 || kind == 92 || kind == 95 || xk_continues(kind) != 0;
 }
+# ---- part: levels ----
+# PART levels
+# LEVEL L0
+# OWNER bootstrap-lexer
+# REQUIRES state,strings,messages,diagnostics
+# PROVIDES lv_*
+# levels.vtra : effective language level, feature mask, pragma probe and the ladder options (contract: LADDER_INTERFACES.md section 5).
+# The level is the state slot SL_LANG. The options --lang, --feat and --root are recognised by lv_option and stored; lv_select turns
+# them into the starting level and feature mask; lv_probe reads the pragma at the head of the root source and fixes the level.
+# Nothing here runs at level 0 unless an option or a pragma asks for it.
+
+$buf[uint8:512] lv_roots;
+
+# lv_level() -> the effective language level.
+$fn:"lv_level"() -> int64 {
+    $ret st_get(7);
+}
+
+# lv_feature(id) -> 1 when the feature id is in the mask, whatever the level.
+$fn:"lv_feature"(int64 id) -> int64 {
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_on(id) -> 1 when the level is at least the first rung and the feature id is on; the guard of every hook.
+$fn:"lv_on"(int64 id) -> int64 {
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_on_two(id) -> 1 when the effective level is at least 2 and the feature id is on; the guard of every hook of language level 2.
+$fn:"lv_on_two"(int64 id) -> int64 {
+    $if (st_get(7) < 2) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_on_three(id) -> 1 when the effective level is at least 3 and the feature id is on; the guard of every hook of language level 3.
+$fn:"lv_on_three"(int64 id) -> int64 {
+    $if (st_get(7) < 3) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_on_four(id) -> 1 when the effective level is at least 4 and the feature id is on; the guard of every hook of language level 4.
+$fn:"lv_on_four"(int64 id) -> int64 {
+    $if (st_get(7) < 4) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_on_five(id) -> 1 when the effective level is at least 5 and the feature id is on; the guard of every hook of language level 5.
+$fn:"lv_on_five"(int64 id) -> int64 {
+    $if (st_get(7) < 5) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_on_six(id) -> 1 when the effective level is at least 6 and the feature id is on; the guard of every hook of language level 6.
+$fn:"lv_on_six"(int64 id) -> int64 {
+    $if (st_get(7) < 6) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_on_seven(id) -> 1 when the effective level is at least 7 and the feature id is on; the guard of every hook of language level 7.
+$fn:"lv_on_seven"(int64 id) -> int64 {
+    $if (st_get(7) < 7) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_on_eight(id) -> 1 when the effective level is at least 8 and the feature id is on; the guard of every hook of language level 8.
+$fn:"lv_on_eight"(int64 id) -> int64 {
+    $if (st_get(7) < 8) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_on_nine(id) -> 1 when the effective level is at least 9 and the feature id is on; the guard of every hook of language level 9.
+$fn:"lv_on_nine"(int64 id) -> int64 {
+    $if (st_get(7) < 9) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_on_ten(id) -> 1 when the effective level is at least 10 and the feature id is on; the guard of every hook of language level 10.
+$fn:"lv_on_ten"(int64 id) -> int64 {
+    $if (st_get(7) < 10) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_idc(c) -> 1 for a byte of an identifier.
+$fn:"lv_idc"(int64 c) -> int64 {
+    $var: int64 low <- c | 32;
+    $ret (low >= 97 && low <= 122) || (c >= 48 && c <= 57) || c == 95;
+}
+
+# lv_number(text, len) -> the decimal value (saturating at LV_NUM_CAP), or -1 when the text is empty or holds a byte that is no digit.
+$fn:"lv_number"(ptr text, int64 len) -> int64 {
+    $var: int64 val <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 c <- 0;
+    $if (len <= 0) {
+        $ret -1;
+    }
+    $while (idx < len) {
+        c <- load_u8(text + idx);
+        $if (c < 48 || c > 57) {
+            $ret -1;
+        }
+        $if (val < 100000) {
+            val <- val * 10 + (c - 48);
+        }
+        idx <- idx + 1;
+    }
+    $ret val;
+}
+
+# lv_feature_id(text, len) -> the feature id (1 .. 54) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52), F9.01 .. F9.02 (ids 53 .. 54), F10.01 (id 55)
+# or by the feature name, else 0.
+$fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0asyncfn\0await\0machines\0";
+    $var: int64 at <- 0;
+    $var: int64 id <- 1;
+    $var: int64 nl <- 0;
+    $var: int64 num <- 0;
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 1 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 12) {
+            $ret num;
+        }
+        $if (num >= 20 && num <= 26) {
+            $ret num - 7;
+        }
+        $if (num >= 30 && num <= 34) {
+            $ret num - 10;
+        }
+        $ret 0;
+    }
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 2 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 7) {
+            $ret num + 24;
+        }
+        $ret 0;
+    }
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 3 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 7) {
+            $ret num + 31;
+        }
+        $ret 0;
+    }
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 4 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 3) {
+            $ret num + 38;
+        }
+        $ret 0;
+    }
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 5 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 2) {
+            $ret num + 41;
+        }
+        $ret 0;
+    }
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 6 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 3) {
+            $ret num + 43;
+        }
+        $ret 0;
+    }
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 7 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 3) {
+            $ret num + 46;
+        }
+        $ret 0;
+    }
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 8 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 3) {
+            $ret num + 49;
+        }
+        $ret 0;
+    }
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 9 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 2) {
+            $ret num + 52;
+        }
+        $ret 0;
+    }
+    $if (len == 6 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 1 && load_u8(text + 2) == 48 && load_u8(text + 3) == 46) {
+        $if (lv_number(text + 4, 2) == 1) {
+            $ret 55;
+        }
+        $ret 0;
+    }
+    $while (id <= 55) {
+        nl <- sr_len(names + at);
+        $if (nl == len && sr_eq(names + at, text, len) != 0) {
+            $ret id;
+        }
+        at <- at + nl + 1;
+        id <- id + 1;
+    }
+    $ret 0;
+}
+
+# lv_feat_list(text) -> the feature mask of a comma separated list, 0 when an item is empty or unknown.
+$fn:"lv_feat_list"(ptr text) -> int64 {
+    $var: int64 n <- sr_len(text);
+    $var: int64 start <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 mask <- 0;
+    $var: int64 id <- 0;
+    $while (idx <= n) {
+        $if (idx == n || load_u8(text + idx) == 44) {
+            id <- lv_feature_id(text + start, idx - start);
+            $if (id == 0) {
+                $ret 0;
+            }
+            mask <- mask | (1 <&s id);
+            start <- idx + 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret mask;
+}
+
+# lv_root_add(text) -> 0; records the entry NAME=DIR of --root (a bad entry or a seventeenth one is the usage error).
+$fn:"lv_root_add"(ptr text) -> int64 {
+    $var: int64 n <- sr_len(text);
+    $var: int64 eq <- sr_find_byte(text, n, 61);
+    $var: int64 idx <- 0;
+    $var: int64 c <- 0;
+    $var: int64 count <- st_get(323);
+    $var: int64 rec <- 0;
+    $if (eq < 1 || eq + 1 >= n || count >= 16) {
+        dg_usage();
+    }
+    $while (idx < eq) {
+        c <- load_u8(text + idx);
+        $if (lv_idc(c) == 0) {
+            dg_usage();
+        }
+        idx <- idx + 1;
+    }
+    rec <- lv_roots + count * 32;
+    store_i64(rec, text);
+    store_i64(rec + 8, eq);
+    store_i64(rec + 16, text + eq + 1);
+    store_i64(rec + 24, n - eq - 1);
+    st_set(323, count + 1);
+    $ret 0;
+}
+
+# lv_roots_find(name, len) -> the address of the NUL-terminated directory of the root with this name (the last entry of that name
+# wins), or 0.
+$fn:"lv_roots_find"(ptr name, int64 len) -> int64 {
+    $var: int64 idx <- st_get(323);
+    $var: int64 rec <- 0;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        rec <- lv_roots + idx * 32;
+        $if (load_i64(rec + 8) == len && sr_eq(load_i64(rec), name, len) != 0) {
+            $ret load_i64(rec + 16);
+        }
+    }
+    $ret 0;
+}
+
+# lv_roots_dirlen(name, len) -> the length of the directory found by lv_roots_find for the same name.
+$fn:"lv_roots_dirlen"(ptr name, int64 len) -> int64 {
+    $var: int64 idx <- st_get(323);
+    $var: int64 rec <- 0;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        rec <- lv_roots + idx * 32;
+        $if (load_i64(rec + 8) == len && sr_eq(load_i64(rec), name, len) != 0) {
+            $ret load_i64(rec + 24);
+        }
+    }
+    $ret 0;
+}
+
+# lv_option(argc, argv, idx) -> the number of arguments consumed from idx (2), or 0 when argument idx is no ladder option. --lang N takes a
+# decimal 0 .. LV_MAX, --feat LIST the feature ids, --root NAME=DIR a root; a missing or bad value is the usage error.
+$fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
+    $var: ptr arg <- load_i64(argv + idx * 8);
+    $var: ptr val <- 0;
+    $var: int64 num <- 0;
+    $var: int64 mask <- 0;
+    $var: int64 isl <- sr_eq_str(arg, "--lang");
+    $var: int64 isf <- sr_eq_str(arg, "--feat");
+    $var: int64 isr <- sr_eq_str(arg, "--root");
+    $if (isl == 0 && isf == 0 && isr == 0) {
+        $ret 0;
+    }
+    $if (idx + 1 >= argc) {
+        dg_usage();
+    }
+    val <- load_i64(argv + (idx + 1) * 8);
+    $if (isl != 0) {
+        num <- lv_number(val, sr_len(val));
+        $if (num < 0 || num > 10) {
+            dg_usage();
+        }
+        st_set(1553, num + 1);
+    } $else $if (isf != 0) {
+        mask <- lv_feat_list(val);
+        $if (mask == 0) {
+            dg_usage();
+        }
+        st_set(1554, mask | 1);
+    } $else {
+        lv_root_add(val);
+    }
+    $ret 2;
+}
+
+# lv_select() -> 0; after the command line: the starting level is the --lang value (0 when absent), the feature mask the --feat list
+# (every feature when absent), no pragma consumed yet.
+$fn:"lv_select"() -> int64 {
+    $var: int64 opt <- st_get(1553);
+    $var: int64 fopt <- st_get(1554);
+    st_set(7, 0);
+    $if (opt > 0) {
+        st_set(7, opt - 1);
+    }
+    st_set(320, 72057594037927934);
+    $if (fopt != 0) {
+        st_set(320, fopt & ~1);
+    }
+    st_set(321, 0);
+    st_set(322, 1);
+    $ret 0;
+}
+
+# lv_lines(src, pos) -> the number of line feeds in the bytes from src up to pos.
+$fn:"lv_lines"(int64 src, int64 pos) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 p <- src;
+    $while (p < pos) {
+        $if (load_u8(p) == 10) {
+            n <- n + 1;
+        }
+        p <- p + 1;
+    }
+    $ret n;
+}
+
+# lv_block(p, end) -> the cursor after the block comment that starts at p, or -1 when it is not terminated or holds a NUL byte.
+$fn:"lv_block"(int64 p, int64 end) -> int64 {
+    $var: int64 q <- p + 2;
+    $var: int64 c <- 0;
+    $while (q + 1 < end) {
+        c <- load_u8(q);
+        $if (c == 0) {
+            $ret -1;
+        }
+        $if (c == 63 && load_u8(q + 1) == 47) {
+            $ret q + 2;
+        }
+        q <- q + 1;
+    }
+    $ret -1;
+}
+
+# lv_blank(p, end) -> the cursor after the white space and comments that start at p; -1 when a comment is malformed (the lexer then
+# reports it).
+$fn:"lv_blank"(int64 p, int64 end) -> int64 {
+    $var: int64 c <- 0;
+    $var: int64 done <- 0;
+    $while (done == 0 && p < end) {
+        c <- load_u8(p);
+        $if (c == 32 || c == 9 || c == 13 || c == 10) {
+            p <- p + 1;
+        } $else $if (c == 35) {
+            p <- p + 1;
+            $while (p < end && load_u8(p) != 10) {
+                $if (load_u8(p) == 0) {
+                    $ret -1;
+                }
+                p <- p + 1;
+            }
+        } $else $if (c == 47 && p + 1 < end && load_u8(p + 1) == 63) {
+            p <- lv_block(p, end);
+            $if (p < 0) {
+                $ret -1;
+            }
+        } $else {
+            done <- 1;
+        }
+    }
+    $ret p;
+}
+
+# lv_tail(p, end) -> the cursor of the end of the pragma statement that follows the value, or -1: a semicolon (the cursor is at it), or, under
+# --eol-semicolons, the line end (the cursor is at the line feed, a comment or the end of the source).
+$fn:"lv_tail"(int64 p, int64 end) -> int64 {
+    $var: int64 q <- p;
+    $var: int64 c <- 0;
+    $if (st_flag(1) == 0) {
+        q <- lv_blank(p, end);
+        $if (q < 0 || q >= end || load_u8(q) != 59) {
+            $ret -1;
+        }
+        $ret q;
+    }
+    $while (q < end && (load_u8(q) == 32 || load_u8(q) == 9 || load_u8(q) == 13)) {
+        q <- q + 1;
+    }
+    $if (q >= end) {
+        $ret q;
+    }
+    c <- load_u8(q);
+    $if (c == 59 || c == 10 || c == 35) {
+        $ret q;
+    }
+    $ret -1;
+}
+
+# lv_pragma(src, len) -> the number of source bytes the pragma at the head of the source occupies (the cursor after its semicolon), 0
+# when the source has no pragma or the level feature is off. A source whose first token is $lang but is no well formed pragma is the
+# error malformed pragma. Leaves the value in SL_LV_PVAL, the line of the keyword in SL_LV_PLINE, the line the lexer continues on
+# in SL_LV_PEND. Changes nothing else.
+$fn:"lv_pragma"(ptr src, int64 len) -> int64 {
+    $var: int64 end <- src + len;
+    $var: int64 p <- 0;
+    $var: int64 q <- 0;
+    $var: int64 val <- 0;
+    $var: int64 line <- 0;
+    $var: int64 stop <- 0;
+    $if (lv_feature(1) == 0) {
+        $ret 0;
+    }
+    p <- lv_blank(src, end);
+    $if (p < 0 || p + 5 > end) {
+        $ret 0;
+    }
+    $if (sr_eq(p, "$lang", 5) == 0) {
+        $ret 0;
+    }
+    $if (p + 5 < end && lv_idc(load_u8(p + 5)) != 0) {
+        $ret 0;
+    }
+    line <- lv_lines(src, p) + 1;
+    p <- lv_blank(p + 5, end);
+    $if (p < 0 || p >= end || load_u8(p) != 58) {
+        dg_fail_id(96, line);
+    }
+    p <- lv_blank(p + 1, end);
+    $if (p < 0 || p >= end) {
+        dg_fail_id(96, line);
+    }
+    q <- p;
+    $while (q < end && load_u8(q) >= 48 && load_u8(q) <= 57) {
+        $if (val < 100000) {
+            val <- val * 10 + load_u8(q) - 48;
+        }
+        q <- q + 1;
+    }
+    $if (q == p || (q < end && lv_idc(load_u8(q)) != 0)) {
+        dg_fail_id(96, line);
+    }
+    stop <- lv_tail(q, end);
+    $if (stop < 0) {
+        dg_fail_id(96, line);
+    }
+    st_set(324, val);
+    st_set(325, line);
+    st_set(326, lv_lines(src, stop) + 1);
+    $if (stop < end && load_u8(stop) == 59) {
+        stop <- stop + 1;
+    }
+    $ret stop - src;
+}
+
+# lv_probe(src, len) -> the byte offset after the pragma (0 when none); sets SL_LANG (the pragma value, else the --lang value), SL_LV_SKIP
+# and SL_LV_LINE. A pragma above LV_MAX is language level not available; above an explicit --lang it is the exceeds error.
+$fn:"lv_probe"(ptr src, int64 len) -> int64 {
+    $var: int64 skip <- lv_pragma(src, len);
+    $var: int64 opt <- st_get(1553);
+    $var: int64 val <- 0;
+    st_set(321, skip);
+    st_set(322, 1);
+    $if (skip == 0) {
+        $ret 0;
+    }
+    val <- st_get(324);
+    $if (val > 10) {
+        dg_fail_id(97, st_get(325));
+    }
+    $if (opt > 0 && val > opt - 1) {
+        dg_fail_id(98, st_get(325));
+    }
+    st_set(7, val);
+    st_set(322, st_get(326));
+    $ret skip;
+}
+# ---- part: token_extensions ----
+# PART token_extensions
+# LEVEL L0
+# OWNER bootstrap-lexer
+# REQUIRES state,strings,hashing,levels,tokens
+# PROVIDES xk_*
+# token_extensions.vtra : names, spellings and tables of the token kinds of the language levels (kinds TK_LADDER_FIRST up to
+# TK_LADDER_END, contract: LADDER_INTERFACES.md section 6.1): the extended keyword table, the integer suffix table and the name and
+# spelling of every new kind. Every lookup answers "not mine" at level 0.
+
+$buf[uint8:1024] xk_kwtab;
+
+# xk_add(slot, kind, text) -> 0; fills entry slot of the extended keyword table: hash, kind, length, text address.
+$fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
+    $var: int64 rec <- xk_kwtab + slot * 32;
+    $var: int64 len <- sr_len(text);
+    store_i64(rec, hs_fnv(text, len));
+    store_i64(rec + 8, kind);
+    store_i64(rec + 16, len);
+    store_i64(rec + 24, text);
+    $ret 0;
+}
+
+# xk_init() -> 0; builds the extended keyword table (idempotent): twelve $-keywords, then as and in, the three keywords of typed memory, the two of aggregates, $match, $sys_call.
+$fn:"xk_init"() -> int64 {
+    xk_add(0, 128, "$lang");
+    xk_add(1, 129, "$import");
+    xk_add(2, 130, "$export");
+    xk_add(3, 131, "$const");
+    xk_add(4, 134, "$loop");
+    xk_add(5, 135, "$for");
+    xk_add(6, 136, "$switch");
+    xk_add(7, 137, "$case");
+    xk_add(8, 139, "$panic");
+    xk_add(9, 140, "$assert");
+    xk_add(10, 141, "$unreachable");
+    xk_add(11, 151, "$all");
+    xk_add(12, 149, "as");
+    xk_add(13, 150, "in");
+    xk_add(14, 132, "$sizeof");
+    xk_add(15, 133, "$alignof");
+    xk_add(16, 138, "$slice");
+    xk_add(17, 142, "$static");
+    xk_add(18, 143, "$enum");
+    xk_add(19, 144, "$match");
+    xk_add(20, 145, "$sys_call");
+    xk_add(21, 146, "$secret");
+    xk_add(22, 147, "$const_time");
+    xk_add(23, 148, "$declassify");
+    xk_add(24, 152, "$module");
+    xk_add(25, 153, "$pub");
+    xk_add(26, 154, "$reexport");
+    xk_add(27, 155, "$pkg");
+    xk_add(28, 156, "$trait");
+    xk_add(29, 157, "$impl");
+    xk_add(30, 158, "$async");
+    xk_add(31, 159, "$await");
+    $ret 0;
+}
+
+# xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match, 3 for $sys_call.
+$fn:"xk_minlevel"(int64 kind) -> int64 {
+    $if (kind == 158 || kind == 159) {
+        $ret 9;
+    }
+    $if (kind == 156 || kind == 157) {
+        $ret 8;
+    }
+    $if (kind == 152 || kind == 153 || kind == 154 || kind == 155) {
+        $ret 5;
+    }
+    $if (kind == 146 || kind == 147 || kind == 148) {
+        $ret 4;
+    }
+    $if (kind == 145) {
+        $ret 3;
+    }
+    $if (kind == 144) {
+        $ret 2;
+    }
+    $ret 1;
+}
+
+# xk_feature(kind) -> the feature id (FT_*) that governs a keyword kind of the language levels.
+$fn:"xk_feature"(int64 kind) -> int64 {
+    $if (kind == 158) {
+        $ret 53;
+    }
+    $if (kind == 159) {
+        $ret 54;
+    }
+    $if (kind == 156 || kind == 157) {
+        $ret 50;
+    }
+    $if (kind == 128) {
+        $ret 1;
+    }
+    $if (kind == 129 || kind == 130 || kind == 151) {
+        $ret 2;
+    }
+    $if (kind == 131) {
+        $ret 3;
+    }
+    $if (kind == 134 || kind == 135 || kind == 150) {
+        $ret 9;
+    }
+    $if (kind == 136 || kind == 137) {
+        $ret 10;
+    }
+    $if (kind == 149) {
+        $ret 5;
+    }
+    $if (kind == 132 || kind == 133) {
+        $ret 18;
+    }
+    $if (kind == 138) {
+        $ret 16;
+    }
+    $if (kind == 142) {
+        $ret 22;
+    }
+    $if (kind == 143) {
+        $ret 24;
+    }
+    $if (kind == 144) {
+        $ret 27;
+    }
+    $if (kind == 145) {
+        $ret 32;
+    }
+    $if (kind == 146 || kind == 147 || kind == 148) {
+        $ret 39;
+    }
+    $if (kind == 152 || kind == 153 || kind == 154 || kind == 155) {
+        $ret 43;
+    }
+    $ret 12;
+}
+
+# xk_stword(text, len) -> TK_ST_WORD when the $-lexeme (with the dollar) is a word of a state machine block ($stmac, its section words, hook words,
+# $n, $mtd, the trackers, $trigger, and every $state_ name) and language level 10 with its feature is on, else 0.
+$fn:"xk_stword"(ptr text, int64 len) -> int64 {
+    $var: ptr names <- "$stmac\0$state\0$stdef\0$stvar\0$stmtd\0$stev\0$stinit\0$stend\0$sthooks\0$stgph\0$sterr\0$mtd\0$n\0$on_enter\0$on_stay\0$on_exit\0$on_transition\0$on_timeout\0$current_state\0$prev_state\0$trigger\0";
+    $var: int64 at <- 0;
+    $var: int64 nl <- 0;
+    $if (lv_on_ten(55) == 0) {
+        $ret 0;
+    }
+    $if (len > 7 && sr_eq(text, "$state_", 7) != 0) {
+        $ret 165;
+    }
+    $while (load_u8(names + at) != 0) {
+        nl <- sr_len(names + at);
+        $if (nl == len && sr_eq(names + at, text, len) != 0) {
+            $ret 165;
+        }
+        at <- at + nl + 1;
+    }
+    $ret 0;
+}
+
+# xk_lookup(hash, text, len) -> the keyword kind of the lexeme ($-lexemes with the dollar, as and in without), 0 when it is none, when the
+# level is 0 or when the feature of the keyword is off.
+$fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 kind <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    $while (idx < 32) {
+        rec <- xk_kwtab + idx * 32;
+        $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
+            kind <- load_i64(rec + 8);
+            $if (st_get(7) < xk_minlevel(kind)) {
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 9) {
+                $if (lv_on_nine(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 8) {
+                $if (lv_on_eight(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 5) {
+                $if (lv_on_five(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 4) {
+                $if (lv_on_four(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 3) {
+                $if (lv_on_three(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 2) {
+                $if (lv_on_two(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
+                $ret 0;
+            }
+            $if (lv_on(xk_feature(kind)) != 0) {
+                $ret kind;
+            }
+            $ret 0;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# xk_name(kind) -> the NUL-terminated dump name of a kind of the language levels ("KW_LOOP", "OP_PLUSEQ", "CHAR", "PATH"), "?" for any
+# other number.
+$fn:"xk_name"(int64 kind) -> ptr {
+    $if (kind == 128) { $ret "KW_LANG"; }
+    $if (kind == 129) { $ret "KW_IMPORT"; }
+    $if (kind == 130) { $ret "KW_EXPORT"; }
+    $if (kind == 131) { $ret "KW_CONST"; }
+    $if (kind == 134) { $ret "KW_LOOP"; }
+    $if (kind == 135) { $ret "KW_FOR"; }
+    $if (kind == 136) { $ret "KW_SWITCH"; }
+    $if (kind == 137) { $ret "KW_CASE"; }
+    $if (kind == 139) { $ret "KW_PANIC"; }
+    $if (kind == 140) { $ret "KW_ASSERT"; }
+    $if (kind == 141) { $ret "KW_UNREACHABLE"; }
+    $if (kind == 149) { $ret "KW_AS"; }
+    $if (kind == 150) { $ret "KW_IN"; }
+    $if (kind == 151) { $ret "KW_ALL"; }
+    $if (kind == 132) { $ret "KW_SIZEOF"; }
+    $if (kind == 133) { $ret "KW_ALIGNOF"; }
+    $if (kind == 138) { $ret "KW_SLICE"; }
+    $if (kind == 142) { $ret "KW_STATIC"; }
+    $if (kind == 143) { $ret "KW_ENUM"; }
+    $if (kind == 144) { $ret "KW_MATCH"; }
+    $if (kind == 145) { $ret "KW_SYS_CALL"; }
+    $if (kind == 146) { $ret "KW_SECRET"; }
+    $if (kind == 147) { $ret "KW_CONST_TIME"; }
+    $if (kind == 148) { $ret "KW_DECLASSIFY"; }
+    $if (kind == 152) { $ret "KW_MODULE"; }
+    $if (kind == 153) { $ret "KW_PUB"; }
+    $if (kind == 154) { $ret "KW_REEXPORT"; }
+    $if (kind == 155) { $ret "KW_PKG"; }
+    $if (kind == 156) { $ret "KW_TRAIT"; }
+    $if (kind == 157) { $ret "KW_IMPL"; }
+    $if (kind == 158) { $ret "KW_ASYNC"; }
+    $if (kind == 159) { $ret "KW_AWAIT"; }
+    $if (kind == 165) { $ret "ST_WORD"; }
+    $if (kind == 163) { $ret "OP_FATARROW"; }
+    $if (kind == 164) { $ret "OP_AT"; }
+    $if (kind == 162) { $ret "OP_SCOPE"; }
+    $if (kind == 160) { $ret "OP_DOTDOT"; }
+    $if (kind == 161) { $ret "OP_DOTDOTEQ"; }
+    $if (kind == 166) { $ret "OP_PLUSEQ"; }
+    $if (kind == 167) { $ret "OP_MINUSEQ"; }
+    $if (kind == 168) { $ret "OP_STAREQ"; }
+    $if (kind == 169) { $ret "OP_FLOORDIVEQ"; }
+    $if (kind == 170) { $ret "OP_PERCENTEQ"; }
+    $if (kind == 171) { $ret "OP_AMPEQ"; }
+    $if (kind == 172) { $ret "OP_PIPEEQ"; }
+    $if (kind == 173) { $ret "OP_CARETEQ"; }
+    $if (kind == 174) { $ret "OP_SHLEQ"; }
+    $if (kind == 175) { $ret "OP_SHREQ"; }
+    $if (kind == 185) { $ret "FLOAT"; }
+    $if (kind == 186) { $ret "OP_SLASH"; }
+    $if (kind == 180) { $ret "CHAR"; }
+    $if (kind == 181) { $ret "BYTESTR"; }
+    $if (kind == 182) { $ret "CSTR"; }
+    $if (kind == 184) { $ret "PATH"; }
+    $ret "?";
+}
+
+# xk_spelling(kind) -> the NUL-terminated spelling used in "expected X" messages: the quoted source spelling of a keyword or operator,
+# the class name of a literal; "?" for any other number.
+$fn:"xk_spelling"(int64 kind) -> ptr {
+    $if (kind == 128) { $ret "'$lang'"; }
+    $if (kind == 129) { $ret "'$import'"; }
+    $if (kind == 130) { $ret "'$export'"; }
+    $if (kind == 131) { $ret "'$const'"; }
+    $if (kind == 134) { $ret "'$loop'"; }
+    $if (kind == 135) { $ret "'$for'"; }
+    $if (kind == 136) { $ret "'$switch'"; }
+    $if (kind == 137) { $ret "'$case'"; }
+    $if (kind == 139) { $ret "'$panic'"; }
+    $if (kind == 140) { $ret "'$assert'"; }
+    $if (kind == 141) { $ret "'$unreachable'"; }
+    $if (kind == 149) { $ret "'as'"; }
+    $if (kind == 150) { $ret "'in'"; }
+    $if (kind == 151) { $ret "'$all'"; }
+    $if (kind == 132) { $ret "'$sizeof'"; }
+    $if (kind == 133) { $ret "'$alignof'"; }
+    $if (kind == 138) { $ret "'$slice'"; }
+    $if (kind == 142) { $ret "'$static'"; }
+    $if (kind == 143) { $ret "'$enum'"; }
+    $if (kind == 144) { $ret "'$match'"; }
+    $if (kind == 145) { $ret "'$sys_call'"; }
+    $if (kind == 146) { $ret "'$secret'"; }
+    $if (kind == 147) { $ret "'$const_time'"; }
+    $if (kind == 148) { $ret "'$declassify'"; }
+    $if (kind == 152) { $ret "'$module'"; }
+    $if (kind == 153) { $ret "'$pub'"; }
+    $if (kind == 154) { $ret "'$reexport'"; }
+    $if (kind == 155) { $ret "'$pkg'"; }
+    $if (kind == 156) { $ret "'$trait'"; }
+    $if (kind == 157) { $ret "'$impl'"; }
+    $if (kind == 158) { $ret "'$async'"; }
+    $if (kind == 159) { $ret "'$await'"; }
+    $if (kind == 165) { $ret "a state machine word"; }
+    $if (kind == 163) { $ret "'=>'"; }
+    $if (kind == 164) { $ret "'@'"; }
+    $if (kind == 162) { $ret "'::'"; }
+    $if (kind == 160) { $ret "'..'"; }
+    $if (kind == 161) { $ret "'..='"; }
+    $if (kind == 166) { $ret "'+='"; }
+    $if (kind == 167) { $ret "'-='"; }
+    $if (kind == 168) { $ret "'*='"; }
+    $if (kind == 169) { $ret "'//='"; }
+    $if (kind == 170) { $ret "'%='"; }
+    $if (kind == 171) { $ret "'&='"; }
+    $if (kind == 172) { $ret "'|='"; }
+    $if (kind == 173) { $ret "'^='"; }
+    $if (kind == 174) { $ret "'<&s='"; }
+    $if (kind == 175) { $ret "'>&s='"; }
+    $if (kind == 180) { $ret "character literal"; }
+    $if (kind == 181) { $ret "byte string literal"; }
+    $if (kind == 182) { $ret "c string literal"; }
+    $if (kind == 184) { $ret "import path"; }
+    $if (kind == 185) { $ret "floating-point literal"; }
+    $if (kind == 186) { $ret "'/'"; }
+    $ret "?";
+}
+
+# xk_suffix_names() -> the NUL-separated suffix spellings in code order (code 1 first).
+$fn:"xk_suffix_names"() -> ptr {
+    $ret "u8\0i8\0u16\0i16\0u32\0i32\0u64\0i64\0usize\0isize\0";
+}
+
+# xk_suffix(text, len) -> the suffix code (SFX_*) of an identifier run that is exactly one of the ten suffixes, else 0.
+$fn:"xk_suffix"(ptr text, int64 len) -> int64 {
+    $var: ptr names <- xk_suffix_names();
+    $var: int64 at <- 0;
+    $var: int64 code <- 1;
+    $var: int64 nl <- 0;
+    $while (code <= 10) {
+        nl <- sr_len(names + at);
+        $if (nl == len && sr_eq(names + at, text, len) != 0) {
+            $ret code;
+        }
+        at <- at + nl + 1;
+        code <- code + 1;
+    }
+    $ret 0;
+}
+
+# xk_suffix_name(code) -> the NUL-terminated spelling of a suffix code ("u8", "isize"); the empty string for SFX_NONE or an unknown code.
+$fn:"xk_suffix_name"(int64 code) -> ptr {
+    $var: ptr names <- xk_suffix_names();
+    $var: int64 at <- 0;
+    $var: int64 idx <- 1;
+    $if (code < 1 || code > 10) {
+        $ret "";
+    }
+    $while (idx < code) {
+        at <- at + sr_len(names + at) + 1;
+        idx <- idx + 1;
+    }
+    $ret names + at;
+}
+
+# xk_suffix_type(code) -> the type word of a suffixed literal: the type kind of the suffix (usize is uint64, isize is int64); 0 for SFX_NONE.
+$fn:"xk_suffix_type"(int64 code) -> int64 {
+    $if (code == 1) { $ret 3; }
+    $if (code == 2) { $ret 9; }
+    $if (code == 3) { $ret 12; }
+    $if (code == 4) { $ret 10; }
+    $if (code == 5) { $ret 13; }
+    $if (code == 6) { $ret 11; }
+    $if (code == 7 || code == 9) { $ret 2; }
+    $if (code == 8 || code == 10) { $ret 1; }
+    $ret 0;
+}
+
+# xk_suffix_bits(code) -> the width in bits of a suffix type (8, 16, 32, 64); 0 for SFX_NONE.
+$fn:"xk_suffix_bits"(int64 code) -> int64 {
+    $if (code == 1 || code == 2) { $ret 8; }
+    $if (code == 3 || code == 4) { $ret 16; }
+    $if (code == 5 || code == 6) { $ret 32; }
+    $if (code >= 7 && code <= 10) { $ret 64; }
+    $ret 0;
+}
+
+# xk_suffix_signed(code) -> 1 when the suffix type is signed (i8 i16 i32 i64 isize).
+$fn:"xk_suffix_signed"(int64 code) -> int64 {
+    $ret code == 2 || code == 4 || code == 6 || code == 8 || code == 10;
+}
+
+# xk_continues(kind) -> 1 when a line that ends in this kind of the language levels continues the statement under --eol-semicolons: the
+# range operators, the scope operator, the compound assignment operators and as (an operand or a type must follow); 0 for every other kind.
+$fn:"xk_continues"(int64 kind) -> int64 {
+    $ret kind == 149 || kind == 163 || (kind >= 160 && kind <= 175);
+}
+
+# xk_rec_suffix(rec) -> the suffix code stored in word 0 of the token record at rec (bits 24 to 31).
+$fn:"xk_rec_suffix"(int64 rec) -> int64 {
+    $ret (load_i64(rec) >&s 24) & 255;
+}
+
+# xk_scratch_suffix() -> the suffix code of the scratch token (the INT token scanned last), read from its flag word.
+$fn:"xk_scratch_suffix"() -> int64 {
+    $ret (st_get(270) >&s 24) & 255;
+}
 # ---- part: lexer ----
 # PART lexer
 # LEVEL L0
 # OWNER bootstrap-lexer
-# REQUIRES state,strings,hashing,messages,diagnostics,regions,tokens
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,tokens,token_extensions
 # PROVIDES lx_*
 # lexer.vtra : the lexer of the primitive level (rules: spec/primitive_language.md section 2; reference: primitive/src/lexer.inc).
 #
@@ -1883,6 +2831,9 @@ $fn:"lx_dollar"(int64 cur) -> int64 {
         dg_fail_id(29, st_get(266));
     }
     kw <- tk_kw_lookup(hs_fnv(cur, n), cur, n);
+    $if (kw == 0) {
+        kw <- xk_stword(cur, n);
+    }
     $if (kw == 0) {
         dg_fail_id(46, st_get(266));
     }
@@ -2876,508 +3827,6 @@ $fn:"sm_fn_new"(int64 hash, ptr name, int64 len) -> int64 {
 # sm_label(rec) -> the label of a function record.
 $fn:"sm_label"(int64 rec) -> int64 {
     $ret load_i64(rec + 3 * 8);
-}
-# ---- part: levels ----
-# PART levels
-# LEVEL L0
-# OWNER bootstrap-lexer
-# REQUIRES state,strings,messages,diagnostics
-# PROVIDES lv_*
-# levels.vtra : effective language level, feature mask, pragma probe and the ladder options (contract: LADDER_INTERFACES.md section 5).
-# The level is the state slot SL_LANG. The options --lang, --feat and --root are recognised by lv_option and stored; lv_select turns
-# them into the starting level and feature mask; lv_probe reads the pragma at the head of the root source and fixes the level.
-# Nothing here runs at level 0 unless an option or a pragma asks for it.
-
-$buf[uint8:512] lv_roots;
-
-# lv_level() -> the effective language level.
-$fn:"lv_level"() -> int64 {
-    $ret st_get(7);
-}
-
-# lv_feature(id) -> 1 when the feature id is in the mask, whatever the level.
-$fn:"lv_feature"(int64 id) -> int64 {
-    $ret (st_get(320) >&s id) & 1;
-}
-
-# lv_on(id) -> 1 when the level is at least the first rung and the feature id is on; the guard of every hook.
-$fn:"lv_on"(int64 id) -> int64 {
-    $if (st_get(7) < 1) {
-        $ret 0;
-    }
-    $ret (st_get(320) >&s id) & 1;
-}
-
-# lv_on_two(id) -> 1 when the effective level is at least 2 and the feature id is on; the guard of every hook of language level 2.
-$fn:"lv_on_two"(int64 id) -> int64 {
-    $if (st_get(7) < 2) {
-        $ret 0;
-    }
-    $ret (st_get(320) >&s id) & 1;
-}
-
-# lv_on_three(id) -> 1 when the effective level is at least 3 and the feature id is on; the guard of every hook of language level 3.
-$fn:"lv_on_three"(int64 id) -> int64 {
-    $if (st_get(7) < 3) {
-        $ret 0;
-    }
-    $ret (st_get(320) >&s id) & 1;
-}
-
-# lv_on_four(id) -> 1 when the effective level is at least 4 and the feature id is on; the guard of every hook of language level 4.
-$fn:"lv_on_four"(int64 id) -> int64 {
-    $if (st_get(7) < 4) {
-        $ret 0;
-    }
-    $ret (st_get(320) >&s id) & 1;
-}
-
-# lv_on_five(id) -> 1 when the effective level is at least 5 and the feature id is on; the guard of every hook of language level 5.
-$fn:"lv_on_five"(int64 id) -> int64 {
-    $if (st_get(7) < 5) {
-        $ret 0;
-    }
-    $ret (st_get(320) >&s id) & 1;
-}
-
-# lv_on_six(id) -> 1 when the effective level is at least 6 and the feature id is on; the guard of every hook of language level 6.
-$fn:"lv_on_six"(int64 id) -> int64 {
-    $if (st_get(7) < 6) {
-        $ret 0;
-    }
-    $ret (st_get(320) >&s id) & 1;
-}
-
-# lv_on_seven(id) -> 1 when the effective level is at least 7 and the feature id is on; the guard of every hook of language level 7.
-$fn:"lv_on_seven"(int64 id) -> int64 {
-    $if (st_get(7) < 7) {
-        $ret 0;
-    }
-    $ret (st_get(320) >&s id) & 1;
-}
-
-# lv_on_eight(id) -> 1 when the effective level is at least 8 and the feature id is on; the guard of every hook of language level 8.
-$fn:"lv_on_eight"(int64 id) -> int64 {
-    $if (st_get(7) < 8) {
-        $ret 0;
-    }
-    $ret (st_get(320) >&s id) & 1;
-}
-
-# lv_on_nine(id) -> 1 when the effective level is at least 9 and the feature id is on; the guard of every hook of language level 9.
-$fn:"lv_on_nine"(int64 id) -> int64 {
-    $if (st_get(7) < 9) {
-        $ret 0;
-    }
-    $ret (st_get(320) >&s id) & 1;
-}
-
-# lv_idc(c) -> 1 for a byte of an identifier.
-$fn:"lv_idc"(int64 c) -> int64 {
-    $var: int64 low <- c | 32;
-    $ret (low >= 97 && low <= 122) || (c >= 48 && c <= 57) || c == 95;
-}
-
-# lv_number(text, len) -> the decimal value (saturating at LV_NUM_CAP), or -1 when the text is empty or holds a byte that is no digit.
-$fn:"lv_number"(ptr text, int64 len) -> int64 {
-    $var: int64 val <- 0;
-    $var: int64 idx <- 0;
-    $var: int64 c <- 0;
-    $if (len <= 0) {
-        $ret -1;
-    }
-    $while (idx < len) {
-        c <- load_u8(text + idx);
-        $if (c < 48 || c > 57) {
-            $ret -1;
-        }
-        $if (val < 100000) {
-            val <- val * 10 + (c - 48);
-        }
-        idx <- idx + 1;
-    }
-    $ret val;
-}
-
-# lv_feature_id(text, len) -> the feature id (1 .. 54) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52), F9.01 .. F9.02 (ids 53 .. 54)
-# or by the feature name, else 0.
-$fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0asyncfn\0await\0";
-    $var: int64 at <- 0;
-    $var: int64 id <- 1;
-    $var: int64 nl <- 0;
-    $var: int64 num <- 0;
-    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 1 && load_u8(text + 2) == 46) {
-        num <- lv_number(text + 3, 2);
-        $if (num >= 1 && num <= 12) {
-            $ret num;
-        }
-        $if (num >= 20 && num <= 26) {
-            $ret num - 7;
-        }
-        $if (num >= 30 && num <= 34) {
-            $ret num - 10;
-        }
-        $ret 0;
-    }
-    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 2 && load_u8(text + 2) == 46) {
-        num <- lv_number(text + 3, 2);
-        $if (num >= 1 && num <= 7) {
-            $ret num + 24;
-        }
-        $ret 0;
-    }
-    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 3 && load_u8(text + 2) == 46) {
-        num <- lv_number(text + 3, 2);
-        $if (num >= 1 && num <= 7) {
-            $ret num + 31;
-        }
-        $ret 0;
-    }
-    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 4 && load_u8(text + 2) == 46) {
-        num <- lv_number(text + 3, 2);
-        $if (num >= 1 && num <= 3) {
-            $ret num + 38;
-        }
-        $ret 0;
-    }
-    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 5 && load_u8(text + 2) == 46) {
-        num <- lv_number(text + 3, 2);
-        $if (num >= 1 && num <= 2) {
-            $ret num + 41;
-        }
-        $ret 0;
-    }
-    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 6 && load_u8(text + 2) == 46) {
-        num <- lv_number(text + 3, 2);
-        $if (num >= 1 && num <= 3) {
-            $ret num + 43;
-        }
-        $ret 0;
-    }
-    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 7 && load_u8(text + 2) == 46) {
-        num <- lv_number(text + 3, 2);
-        $if (num >= 1 && num <= 3) {
-            $ret num + 46;
-        }
-        $ret 0;
-    }
-    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 8 && load_u8(text + 2) == 46) {
-        num <- lv_number(text + 3, 2);
-        $if (num >= 1 && num <= 3) {
-            $ret num + 49;
-        }
-        $ret 0;
-    }
-    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 9 && load_u8(text + 2) == 46) {
-        num <- lv_number(text + 3, 2);
-        $if (num >= 1 && num <= 2) {
-            $ret num + 52;
-        }
-        $ret 0;
-    }
-    $while (id <= 54) {
-        nl <- sr_len(names + at);
-        $if (nl == len && sr_eq(names + at, text, len) != 0) {
-            $ret id;
-        }
-        at <- at + nl + 1;
-        id <- id + 1;
-    }
-    $ret 0;
-}
-
-# lv_feat_list(text) -> the feature mask of a comma separated list, 0 when an item is empty or unknown.
-$fn:"lv_feat_list"(ptr text) -> int64 {
-    $var: int64 n <- sr_len(text);
-    $var: int64 start <- 0;
-    $var: int64 idx <- 0;
-    $var: int64 mask <- 0;
-    $var: int64 id <- 0;
-    $while (idx <= n) {
-        $if (idx == n || load_u8(text + idx) == 44) {
-            id <- lv_feature_id(text + start, idx - start);
-            $if (id == 0) {
-                $ret 0;
-            }
-            mask <- mask | (1 <&s id);
-            start <- idx + 1;
-        }
-        idx <- idx + 1;
-    }
-    $ret mask;
-}
-
-# lv_root_add(text) -> 0; records the entry NAME=DIR of --root (a bad entry or a seventeenth one is the usage error).
-$fn:"lv_root_add"(ptr text) -> int64 {
-    $var: int64 n <- sr_len(text);
-    $var: int64 eq <- sr_find_byte(text, n, 61);
-    $var: int64 idx <- 0;
-    $var: int64 c <- 0;
-    $var: int64 count <- st_get(323);
-    $var: int64 rec <- 0;
-    $if (eq < 1 || eq + 1 >= n || count >= 16) {
-        dg_usage();
-    }
-    $while (idx < eq) {
-        c <- load_u8(text + idx);
-        $if (lv_idc(c) == 0) {
-            dg_usage();
-        }
-        idx <- idx + 1;
-    }
-    rec <- lv_roots + count * 32;
-    store_i64(rec, text);
-    store_i64(rec + 8, eq);
-    store_i64(rec + 16, text + eq + 1);
-    store_i64(rec + 24, n - eq - 1);
-    st_set(323, count + 1);
-    $ret 0;
-}
-
-# lv_roots_find(name, len) -> the address of the NUL-terminated directory of the root with this name (the last entry of that name
-# wins), or 0.
-$fn:"lv_roots_find"(ptr name, int64 len) -> int64 {
-    $var: int64 idx <- st_get(323);
-    $var: int64 rec <- 0;
-    $while (idx > 0) {
-        idx <- idx - 1;
-        rec <- lv_roots + idx * 32;
-        $if (load_i64(rec + 8) == len && sr_eq(load_i64(rec), name, len) != 0) {
-            $ret load_i64(rec + 16);
-        }
-    }
-    $ret 0;
-}
-
-# lv_roots_dirlen(name, len) -> the length of the directory found by lv_roots_find for the same name.
-$fn:"lv_roots_dirlen"(ptr name, int64 len) -> int64 {
-    $var: int64 idx <- st_get(323);
-    $var: int64 rec <- 0;
-    $while (idx > 0) {
-        idx <- idx - 1;
-        rec <- lv_roots + idx * 32;
-        $if (load_i64(rec + 8) == len && sr_eq(load_i64(rec), name, len) != 0) {
-            $ret load_i64(rec + 24);
-        }
-    }
-    $ret 0;
-}
-
-# lv_option(argc, argv, idx) -> the number of arguments consumed from idx (2), or 0 when argument idx is no ladder option. --lang N takes a
-# decimal 0 .. LV_MAX, --feat LIST the feature ids, --root NAME=DIR a root; a missing or bad value is the usage error.
-$fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
-    $var: ptr arg <- load_i64(argv + idx * 8);
-    $var: ptr val <- 0;
-    $var: int64 num <- 0;
-    $var: int64 mask <- 0;
-    $var: int64 isl <- sr_eq_str(arg, "--lang");
-    $var: int64 isf <- sr_eq_str(arg, "--feat");
-    $var: int64 isr <- sr_eq_str(arg, "--root");
-    $if (isl == 0 && isf == 0 && isr == 0) {
-        $ret 0;
-    }
-    $if (idx + 1 >= argc) {
-        dg_usage();
-    }
-    val <- load_i64(argv + (idx + 1) * 8);
-    $if (isl != 0) {
-        num <- lv_number(val, sr_len(val));
-        $if (num < 0 || num > 9) {
-            dg_usage();
-        }
-        st_set(1553, num + 1);
-    } $else $if (isf != 0) {
-        mask <- lv_feat_list(val);
-        $if (mask == 0) {
-            dg_usage();
-        }
-        st_set(1554, mask | 1);
-    } $else {
-        lv_root_add(val);
-    }
-    $ret 2;
-}
-
-# lv_select() -> 0; after the command line: the starting level is the --lang value (0 when absent), the feature mask the --feat list
-# (every feature when absent), no pragma consumed yet.
-$fn:"lv_select"() -> int64 {
-    $var: int64 opt <- st_get(1553);
-    $var: int64 fopt <- st_get(1554);
-    st_set(7, 0);
-    $if (opt > 0) {
-        st_set(7, opt - 1);
-    }
-    st_set(320, 36028797018963966);
-    $if (fopt != 0) {
-        st_set(320, fopt & ~1);
-    }
-    st_set(321, 0);
-    st_set(322, 1);
-    $ret 0;
-}
-
-# lv_lines(src, pos) -> the number of line feeds in the bytes from src up to pos.
-$fn:"lv_lines"(int64 src, int64 pos) -> int64 {
-    $var: int64 n <- 0;
-    $var: int64 p <- src;
-    $while (p < pos) {
-        $if (load_u8(p) == 10) {
-            n <- n + 1;
-        }
-        p <- p + 1;
-    }
-    $ret n;
-}
-
-# lv_block(p, end) -> the cursor after the block comment that starts at p, or -1 when it is not terminated or holds a NUL byte.
-$fn:"lv_block"(int64 p, int64 end) -> int64 {
-    $var: int64 q <- p + 2;
-    $var: int64 c <- 0;
-    $while (q + 1 < end) {
-        c <- load_u8(q);
-        $if (c == 0) {
-            $ret -1;
-        }
-        $if (c == 63 && load_u8(q + 1) == 47) {
-            $ret q + 2;
-        }
-        q <- q + 1;
-    }
-    $ret -1;
-}
-
-# lv_blank(p, end) -> the cursor after the white space and comments that start at p; -1 when a comment is malformed (the lexer then
-# reports it).
-$fn:"lv_blank"(int64 p, int64 end) -> int64 {
-    $var: int64 c <- 0;
-    $var: int64 done <- 0;
-    $while (done == 0 && p < end) {
-        c <- load_u8(p);
-        $if (c == 32 || c == 9 || c == 13 || c == 10) {
-            p <- p + 1;
-        } $else $if (c == 35) {
-            p <- p + 1;
-            $while (p < end && load_u8(p) != 10) {
-                $if (load_u8(p) == 0) {
-                    $ret -1;
-                }
-                p <- p + 1;
-            }
-        } $else $if (c == 47 && p + 1 < end && load_u8(p + 1) == 63) {
-            p <- lv_block(p, end);
-            $if (p < 0) {
-                $ret -1;
-            }
-        } $else {
-            done <- 1;
-        }
-    }
-    $ret p;
-}
-
-# lv_tail(p, end) -> the cursor of the end of the pragma statement that follows the value, or -1: a semicolon (the cursor is at it), or, under
-# --eol-semicolons, the line end (the cursor is at the line feed, a comment or the end of the source).
-$fn:"lv_tail"(int64 p, int64 end) -> int64 {
-    $var: int64 q <- p;
-    $var: int64 c <- 0;
-    $if (st_flag(1) == 0) {
-        q <- lv_blank(p, end);
-        $if (q < 0 || q >= end || load_u8(q) != 59) {
-            $ret -1;
-        }
-        $ret q;
-    }
-    $while (q < end && (load_u8(q) == 32 || load_u8(q) == 9 || load_u8(q) == 13)) {
-        q <- q + 1;
-    }
-    $if (q >= end) {
-        $ret q;
-    }
-    c <- load_u8(q);
-    $if (c == 59 || c == 10 || c == 35) {
-        $ret q;
-    }
-    $ret -1;
-}
-
-# lv_pragma(src, len) -> the number of source bytes the pragma at the head of the source occupies (the cursor after its semicolon), 0
-# when the source has no pragma or the level feature is off. A source whose first token is $lang but is no well formed pragma is the
-# error malformed pragma. Leaves the value in SL_LV_PVAL, the line of the keyword in SL_LV_PLINE, the line the lexer continues on
-# in SL_LV_PEND. Changes nothing else.
-$fn:"lv_pragma"(ptr src, int64 len) -> int64 {
-    $var: int64 end <- src + len;
-    $var: int64 p <- 0;
-    $var: int64 q <- 0;
-    $var: int64 val <- 0;
-    $var: int64 line <- 0;
-    $var: int64 stop <- 0;
-    $if (lv_feature(1) == 0) {
-        $ret 0;
-    }
-    p <- lv_blank(src, end);
-    $if (p < 0 || p + 5 > end) {
-        $ret 0;
-    }
-    $if (sr_eq(p, "$lang", 5) == 0) {
-        $ret 0;
-    }
-    $if (p + 5 < end && lv_idc(load_u8(p + 5)) != 0) {
-        $ret 0;
-    }
-    line <- lv_lines(src, p) + 1;
-    p <- lv_blank(p + 5, end);
-    $if (p < 0 || p >= end || load_u8(p) != 58) {
-        dg_fail_id(96, line);
-    }
-    p <- lv_blank(p + 1, end);
-    $if (p < 0 || p >= end) {
-        dg_fail_id(96, line);
-    }
-    q <- p;
-    $while (q < end && load_u8(q) >= 48 && load_u8(q) <= 57) {
-        $if (val < 100000) {
-            val <- val * 10 + load_u8(q) - 48;
-        }
-        q <- q + 1;
-    }
-    $if (q == p || (q < end && lv_idc(load_u8(q)) != 0)) {
-        dg_fail_id(96, line);
-    }
-    stop <- lv_tail(q, end);
-    $if (stop < 0) {
-        dg_fail_id(96, line);
-    }
-    st_set(324, val);
-    st_set(325, line);
-    st_set(326, lv_lines(src, stop) + 1);
-    $if (stop < end && load_u8(stop) == 59) {
-        stop <- stop + 1;
-    }
-    $ret stop - src;
-}
-
-# lv_probe(src, len) -> the byte offset after the pragma (0 when none); sets SL_LANG (the pragma value, else the --lang value), SL_LV_SKIP
-# and SL_LV_LINE. A pragma above LV_MAX is language level not available; above an explicit --lang it is the exceeds error.
-$fn:"lv_probe"(ptr src, int64 len) -> int64 {
-    $var: int64 skip <- lv_pragma(src, len);
-    $var: int64 opt <- st_get(1553);
-    $var: int64 val <- 0;
-    st_set(321, skip);
-    st_set(322, 1);
-    $if (skip == 0) {
-        $ret 0;
-    }
-    val <- st_get(324);
-    $if (val > 9) {
-        dg_fail_id(97, st_get(325));
-    }
-    $if (opt > 0 && val > opt - 1) {
-        dg_fail_id(98, st_get(325));
-    }
-    st_set(7, val);
-    st_set(322, st_get(326));
-    $ret skip;
 }
 # ---- part: nodes ----
 # PART nodes
@@ -6068,404 +6517,6 @@ $fn:"dc_run"(int64 argc, ptr argv) -> int64 {
     ar_init(mb);
     dc_check(dc_load(load_i64(argv + 8)));
     $ret 0;
-}
-# ---- part: token_extensions ----
-# PART token_extensions
-# LEVEL L0
-# OWNER bootstrap-lexer
-# REQUIRES state,strings,hashing,levels,tokens
-# PROVIDES xk_*
-# token_extensions.vtra : names, spellings and tables of the token kinds of the language levels (kinds TK_LADDER_FIRST up to
-# TK_LADDER_END, contract: LADDER_INTERFACES.md section 6.1): the extended keyword table, the integer suffix table and the name and
-# spelling of every new kind. Every lookup answers "not mine" at level 0.
-
-$buf[uint8:1024] xk_kwtab;
-
-# xk_add(slot, kind, text) -> 0; fills entry slot of the extended keyword table: hash, kind, length, text address.
-$fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
-    $var: int64 rec <- xk_kwtab + slot * 32;
-    $var: int64 len <- sr_len(text);
-    store_i64(rec, hs_fnv(text, len));
-    store_i64(rec + 8, kind);
-    store_i64(rec + 16, len);
-    store_i64(rec + 24, text);
-    $ret 0;
-}
-
-# xk_init() -> 0; builds the extended keyword table (idempotent): twelve $-keywords, then as and in, the three keywords of typed memory, the two of aggregates, $match, $sys_call.
-$fn:"xk_init"() -> int64 {
-    xk_add(0, 128, "$lang");
-    xk_add(1, 129, "$import");
-    xk_add(2, 130, "$export");
-    xk_add(3, 131, "$const");
-    xk_add(4, 134, "$loop");
-    xk_add(5, 135, "$for");
-    xk_add(6, 136, "$switch");
-    xk_add(7, 137, "$case");
-    xk_add(8, 139, "$panic");
-    xk_add(9, 140, "$assert");
-    xk_add(10, 141, "$unreachable");
-    xk_add(11, 151, "$all");
-    xk_add(12, 149, "as");
-    xk_add(13, 150, "in");
-    xk_add(14, 132, "$sizeof");
-    xk_add(15, 133, "$alignof");
-    xk_add(16, 138, "$slice");
-    xk_add(17, 142, "$static");
-    xk_add(18, 143, "$enum");
-    xk_add(19, 144, "$match");
-    xk_add(20, 145, "$sys_call");
-    xk_add(21, 146, "$secret");
-    xk_add(22, 147, "$const_time");
-    xk_add(23, 148, "$declassify");
-    xk_add(24, 152, "$module");
-    xk_add(25, 153, "$pub");
-    xk_add(26, 154, "$reexport");
-    xk_add(27, 155, "$pkg");
-    xk_add(28, 156, "$trait");
-    xk_add(29, 157, "$impl");
-    xk_add(30, 158, "$async");
-    xk_add(31, 159, "$await");
-    $ret 0;
-}
-
-# xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match, 3 for $sys_call.
-$fn:"xk_minlevel"(int64 kind) -> int64 {
-    $if (kind == 158 || kind == 159) {
-        $ret 9;
-    }
-    $if (kind == 156 || kind == 157) {
-        $ret 8;
-    }
-    $if (kind == 152 || kind == 153 || kind == 154 || kind == 155) {
-        $ret 5;
-    }
-    $if (kind == 146 || kind == 147 || kind == 148) {
-        $ret 4;
-    }
-    $if (kind == 145) {
-        $ret 3;
-    }
-    $if (kind == 144) {
-        $ret 2;
-    }
-    $ret 1;
-}
-
-# xk_feature(kind) -> the feature id (FT_*) that governs a keyword kind of the language levels.
-$fn:"xk_feature"(int64 kind) -> int64 {
-    $if (kind == 158) {
-        $ret 53;
-    }
-    $if (kind == 159) {
-        $ret 54;
-    }
-    $if (kind == 156 || kind == 157) {
-        $ret 50;
-    }
-    $if (kind == 128) {
-        $ret 1;
-    }
-    $if (kind == 129 || kind == 130 || kind == 151) {
-        $ret 2;
-    }
-    $if (kind == 131) {
-        $ret 3;
-    }
-    $if (kind == 134 || kind == 135 || kind == 150) {
-        $ret 9;
-    }
-    $if (kind == 136 || kind == 137) {
-        $ret 10;
-    }
-    $if (kind == 149) {
-        $ret 5;
-    }
-    $if (kind == 132 || kind == 133) {
-        $ret 18;
-    }
-    $if (kind == 138) {
-        $ret 16;
-    }
-    $if (kind == 142) {
-        $ret 22;
-    }
-    $if (kind == 143) {
-        $ret 24;
-    }
-    $if (kind == 144) {
-        $ret 27;
-    }
-    $if (kind == 145) {
-        $ret 32;
-    }
-    $if (kind == 146 || kind == 147 || kind == 148) {
-        $ret 39;
-    }
-    $if (kind == 152 || kind == 153 || kind == 154 || kind == 155) {
-        $ret 43;
-    }
-    $ret 12;
-}
-
-# xk_lookup(hash, text, len) -> the keyword kind of the lexeme ($-lexemes with the dollar, as and in without), 0 when it is none, when the
-# level is 0 or when the feature of the keyword is off.
-$fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
-    $var: int64 idx <- 0;
-    $var: int64 rec <- 0;
-    $var: int64 kind <- 0;
-    $if (st_get(7) < 1) {
-        $ret 0;
-    }
-    $while (idx < 32) {
-        rec <- xk_kwtab + idx * 32;
-        $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
-            kind <- load_i64(rec + 8);
-            $if (st_get(7) < xk_minlevel(kind)) {
-                $ret 0;
-            }
-            $if (xk_minlevel(kind) >= 9) {
-                $if (lv_on_nine(xk_feature(kind)) != 0) {
-                    $ret kind;
-                }
-                $ret 0;
-            }
-            $if (xk_minlevel(kind) >= 8) {
-                $if (lv_on_eight(xk_feature(kind)) != 0) {
-                    $ret kind;
-                }
-                $ret 0;
-            }
-            $if (xk_minlevel(kind) >= 5) {
-                $if (lv_on_five(xk_feature(kind)) != 0) {
-                    $ret kind;
-                }
-                $ret 0;
-            }
-            $if (xk_minlevel(kind) >= 4) {
-                $if (lv_on_four(xk_feature(kind)) != 0) {
-                    $ret kind;
-                }
-                $ret 0;
-            }
-            $if (xk_minlevel(kind) >= 3) {
-                $if (lv_on_three(xk_feature(kind)) != 0) {
-                    $ret kind;
-                }
-                $ret 0;
-            }
-            $if (xk_minlevel(kind) >= 2) {
-                $if (lv_on_two(xk_feature(kind)) != 0) {
-                    $ret kind;
-                }
-                $ret 0;
-            }
-            $if (lv_on(xk_feature(kind)) != 0) {
-                $ret kind;
-            }
-            $ret 0;
-        }
-        idx <- idx + 1;
-    }
-    $ret 0;
-}
-
-# xk_name(kind) -> the NUL-terminated dump name of a kind of the language levels ("KW_LOOP", "OP_PLUSEQ", "CHAR", "PATH"), "?" for any
-# other number.
-$fn:"xk_name"(int64 kind) -> ptr {
-    $if (kind == 128) { $ret "KW_LANG"; }
-    $if (kind == 129) { $ret "KW_IMPORT"; }
-    $if (kind == 130) { $ret "KW_EXPORT"; }
-    $if (kind == 131) { $ret "KW_CONST"; }
-    $if (kind == 134) { $ret "KW_LOOP"; }
-    $if (kind == 135) { $ret "KW_FOR"; }
-    $if (kind == 136) { $ret "KW_SWITCH"; }
-    $if (kind == 137) { $ret "KW_CASE"; }
-    $if (kind == 139) { $ret "KW_PANIC"; }
-    $if (kind == 140) { $ret "KW_ASSERT"; }
-    $if (kind == 141) { $ret "KW_UNREACHABLE"; }
-    $if (kind == 149) { $ret "KW_AS"; }
-    $if (kind == 150) { $ret "KW_IN"; }
-    $if (kind == 151) { $ret "KW_ALL"; }
-    $if (kind == 132) { $ret "KW_SIZEOF"; }
-    $if (kind == 133) { $ret "KW_ALIGNOF"; }
-    $if (kind == 138) { $ret "KW_SLICE"; }
-    $if (kind == 142) { $ret "KW_STATIC"; }
-    $if (kind == 143) { $ret "KW_ENUM"; }
-    $if (kind == 144) { $ret "KW_MATCH"; }
-    $if (kind == 145) { $ret "KW_SYS_CALL"; }
-    $if (kind == 146) { $ret "KW_SECRET"; }
-    $if (kind == 147) { $ret "KW_CONST_TIME"; }
-    $if (kind == 148) { $ret "KW_DECLASSIFY"; }
-    $if (kind == 152) { $ret "KW_MODULE"; }
-    $if (kind == 153) { $ret "KW_PUB"; }
-    $if (kind == 154) { $ret "KW_REEXPORT"; }
-    $if (kind == 155) { $ret "KW_PKG"; }
-    $if (kind == 156) { $ret "KW_TRAIT"; }
-    $if (kind == 157) { $ret "KW_IMPL"; }
-    $if (kind == 158) { $ret "KW_ASYNC"; }
-    $if (kind == 159) { $ret "KW_AWAIT"; }
-    $if (kind == 163) { $ret "OP_FATARROW"; }
-    $if (kind == 164) { $ret "OP_AT"; }
-    $if (kind == 162) { $ret "OP_SCOPE"; }
-    $if (kind == 160) { $ret "OP_DOTDOT"; }
-    $if (kind == 161) { $ret "OP_DOTDOTEQ"; }
-    $if (kind == 166) { $ret "OP_PLUSEQ"; }
-    $if (kind == 167) { $ret "OP_MINUSEQ"; }
-    $if (kind == 168) { $ret "OP_STAREQ"; }
-    $if (kind == 169) { $ret "OP_FLOORDIVEQ"; }
-    $if (kind == 170) { $ret "OP_PERCENTEQ"; }
-    $if (kind == 171) { $ret "OP_AMPEQ"; }
-    $if (kind == 172) { $ret "OP_PIPEEQ"; }
-    $if (kind == 173) { $ret "OP_CARETEQ"; }
-    $if (kind == 174) { $ret "OP_SHLEQ"; }
-    $if (kind == 175) { $ret "OP_SHREQ"; }
-    $if (kind == 185) { $ret "FLOAT"; }
-    $if (kind == 186) { $ret "OP_SLASH"; }
-    $if (kind == 180) { $ret "CHAR"; }
-    $if (kind == 181) { $ret "BYTESTR"; }
-    $if (kind == 182) { $ret "CSTR"; }
-    $if (kind == 184) { $ret "PATH"; }
-    $ret "?";
-}
-
-# xk_spelling(kind) -> the NUL-terminated spelling used in "expected X" messages: the quoted source spelling of a keyword or operator,
-# the class name of a literal; "?" for any other number.
-$fn:"xk_spelling"(int64 kind) -> ptr {
-    $if (kind == 128) { $ret "'$lang'"; }
-    $if (kind == 129) { $ret "'$import'"; }
-    $if (kind == 130) { $ret "'$export'"; }
-    $if (kind == 131) { $ret "'$const'"; }
-    $if (kind == 134) { $ret "'$loop'"; }
-    $if (kind == 135) { $ret "'$for'"; }
-    $if (kind == 136) { $ret "'$switch'"; }
-    $if (kind == 137) { $ret "'$case'"; }
-    $if (kind == 139) { $ret "'$panic'"; }
-    $if (kind == 140) { $ret "'$assert'"; }
-    $if (kind == 141) { $ret "'$unreachable'"; }
-    $if (kind == 149) { $ret "'as'"; }
-    $if (kind == 150) { $ret "'in'"; }
-    $if (kind == 151) { $ret "'$all'"; }
-    $if (kind == 132) { $ret "'$sizeof'"; }
-    $if (kind == 133) { $ret "'$alignof'"; }
-    $if (kind == 138) { $ret "'$slice'"; }
-    $if (kind == 142) { $ret "'$static'"; }
-    $if (kind == 143) { $ret "'$enum'"; }
-    $if (kind == 144) { $ret "'$match'"; }
-    $if (kind == 145) { $ret "'$sys_call'"; }
-    $if (kind == 146) { $ret "'$secret'"; }
-    $if (kind == 147) { $ret "'$const_time'"; }
-    $if (kind == 148) { $ret "'$declassify'"; }
-    $if (kind == 152) { $ret "'$module'"; }
-    $if (kind == 153) { $ret "'$pub'"; }
-    $if (kind == 154) { $ret "'$reexport'"; }
-    $if (kind == 155) { $ret "'$pkg'"; }
-    $if (kind == 156) { $ret "'$trait'"; }
-    $if (kind == 157) { $ret "'$impl'"; }
-    $if (kind == 158) { $ret "'$async'"; }
-    $if (kind == 159) { $ret "'$await'"; }
-    $if (kind == 163) { $ret "'=>'"; }
-    $if (kind == 164) { $ret "'@'"; }
-    $if (kind == 162) { $ret "'::'"; }
-    $if (kind == 160) { $ret "'..'"; }
-    $if (kind == 161) { $ret "'..='"; }
-    $if (kind == 166) { $ret "'+='"; }
-    $if (kind == 167) { $ret "'-='"; }
-    $if (kind == 168) { $ret "'*='"; }
-    $if (kind == 169) { $ret "'//='"; }
-    $if (kind == 170) { $ret "'%='"; }
-    $if (kind == 171) { $ret "'&='"; }
-    $if (kind == 172) { $ret "'|='"; }
-    $if (kind == 173) { $ret "'^='"; }
-    $if (kind == 174) { $ret "'<&s='"; }
-    $if (kind == 175) { $ret "'>&s='"; }
-    $if (kind == 180) { $ret "character literal"; }
-    $if (kind == 181) { $ret "byte string literal"; }
-    $if (kind == 182) { $ret "c string literal"; }
-    $if (kind == 184) { $ret "import path"; }
-    $if (kind == 185) { $ret "floating-point literal"; }
-    $if (kind == 186) { $ret "'/'"; }
-    $ret "?";
-}
-
-# xk_suffix_names() -> the NUL-separated suffix spellings in code order (code 1 first).
-$fn:"xk_suffix_names"() -> ptr {
-    $ret "u8\0i8\0u16\0i16\0u32\0i32\0u64\0i64\0usize\0isize\0";
-}
-
-# xk_suffix(text, len) -> the suffix code (SFX_*) of an identifier run that is exactly one of the ten suffixes, else 0.
-$fn:"xk_suffix"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- xk_suffix_names();
-    $var: int64 at <- 0;
-    $var: int64 code <- 1;
-    $var: int64 nl <- 0;
-    $while (code <= 10) {
-        nl <- sr_len(names + at);
-        $if (nl == len && sr_eq(names + at, text, len) != 0) {
-            $ret code;
-        }
-        at <- at + nl + 1;
-        code <- code + 1;
-    }
-    $ret 0;
-}
-
-# xk_suffix_name(code) -> the NUL-terminated spelling of a suffix code ("u8", "isize"); the empty string for SFX_NONE or an unknown code.
-$fn:"xk_suffix_name"(int64 code) -> ptr {
-    $var: ptr names <- xk_suffix_names();
-    $var: int64 at <- 0;
-    $var: int64 idx <- 1;
-    $if (code < 1 || code > 10) {
-        $ret "";
-    }
-    $while (idx < code) {
-        at <- at + sr_len(names + at) + 1;
-        idx <- idx + 1;
-    }
-    $ret names + at;
-}
-
-# xk_suffix_type(code) -> the type word of a suffixed literal: the type kind of the suffix (usize is uint64, isize is int64); 0 for SFX_NONE.
-$fn:"xk_suffix_type"(int64 code) -> int64 {
-    $if (code == 1) { $ret 3; }
-    $if (code == 2) { $ret 9; }
-    $if (code == 3) { $ret 12; }
-    $if (code == 4) { $ret 10; }
-    $if (code == 5) { $ret 13; }
-    $if (code == 6) { $ret 11; }
-    $if (code == 7 || code == 9) { $ret 2; }
-    $if (code == 8 || code == 10) { $ret 1; }
-    $ret 0;
-}
-
-# xk_suffix_bits(code) -> the width in bits of a suffix type (8, 16, 32, 64); 0 for SFX_NONE.
-$fn:"xk_suffix_bits"(int64 code) -> int64 {
-    $if (code == 1 || code == 2) { $ret 8; }
-    $if (code == 3 || code == 4) { $ret 16; }
-    $if (code == 5 || code == 6) { $ret 32; }
-    $if (code >= 7 && code <= 10) { $ret 64; }
-    $ret 0;
-}
-
-# xk_suffix_signed(code) -> 1 when the suffix type is signed (i8 i16 i32 i64 isize).
-$fn:"xk_suffix_signed"(int64 code) -> int64 {
-    $ret code == 2 || code == 4 || code == 6 || code == 8 || code == 10;
-}
-
-# xk_continues(kind) -> 1 when a line that ends in this kind of the language levels continues the statement under --eol-semicolons: the
-# range operators, the scope operator, the compound assignment operators and as (an operand or a type must follow); 0 for every other kind.
-$fn:"xk_continues"(int64 kind) -> int64 {
-    $ret kind == 149 || kind == 163 || (kind >= 160 && kind <= 175);
-}
-
-# xk_rec_suffix(rec) -> the suffix code stored in word 0 of the token record at rec (bits 24 to 31).
-$fn:"xk_rec_suffix"(int64 rec) -> int64 {
-    $ret (load_i64(rec) >&s 24) & 255;
-}
-
-# xk_scratch_suffix() -> the suffix code of the scratch token (the INT token scanned last), read from its flag word.
-$fn:"xk_scratch_suffix"() -> int64 {
-    $ret (st_get(270) >&s 24) & 255;
 }
 # ---- part: lexer_extensions ----
 # PART lexer_extensions

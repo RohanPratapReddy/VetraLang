@@ -1,0 +1,22 @@
+$stmac: "gate" {
+    $stdef: { $state_a, $state_b, $state_c }
+    $stvar: { int64 level; }
+    $stev: { ev_raise; }
+    $stinit: $state_a
+    $stend: $state_c
+    $stgph: {
+        $state_a -> $state_b on ev_raise;
+        $state_b -> $state_c if (level > 2);
+    }
+    $sthooks: { $on_enter($state_b) { level <- level + 2; } $on_stay($state_b) { level <- level + 1; } }
+}
+$fn:"main"() -> int64 {
+    $var: gate g <- gate_new();
+    g.level <- 0;
+    gate_fire_ev_raise(&g);
+    $if (gate_settle(&g) != 1) { $ret 3; }
+    gate_stay(&g);
+    $if (gate_settle(&g) != 0 || g.current_state != gate_state_c) { $ret 1; }
+    $if (g.finished != 1) { $ret 2; }
+    $ret 0;
+}

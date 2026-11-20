@@ -1,0 +1,63 @@
+$stmac: "door" {
+    $state:: $struct: {
+        $state_closed { int64 id; }
+        $state_open { int64 id; }
+    };
+    $stdef: {
+        $n = 4;
+        $state_closed, $state_open, $state_locked, $state_broken
+    }
+    $stvar: {
+        int64 opens;
+        int64 tries;
+    }
+    $stmtd: {
+        $mtd: can_open() -> int64 { $ret (tries < 3); }
+        $mtd: bump() -> int64 { tries <- tries + 1; $ret 0; }
+    }
+    $stev: {
+        ev_open;
+        ev_close;
+        ev_lock(code: int64);
+        ev_smash;
+    }
+    $stinit: $state_closed
+    $stend:  $state_broken
+    $sthooks: {
+        $on_enter($state_open) { opens <- opens + 1; }
+        $on_exit($state_open) { bump(); }
+        $on_transition($state_closed -> $state_open) { tries <- 0; }
+    }
+    $stgph: {
+        $state_closed -> $state_open on ev_open if (can_open());
+        $state_open -> $state_closed on ev_close;
+        $state_closed -> $state_locked on ev_lock;
+        * -> $state_broken on ev_smash;
+        $state_locked -> $state_closed on ev_lock if (code == 7);
+    }
+    $sterr: {
+        on_invalid_event: { tries <- tries + 10; ignore; }
+    }
+}
+$fn:"main"() -> int64 {
+    $var: door d <- door_new();
+    $var: int64 r <- 0;
+    d.opens <- 0; d.tries <- 0;
+    r <- door_fire_ev_open(&d);            # open: 0
+    r <- r + door_fire_ev_close(&d);       # closed
+    r <- r + door_fire_ev_open(&d);        # open again
+    $if (d.opens != 2) { $ret 90; }
+    r <- r + door_fire_ev_open(&d);        # invalid -> 1, tries +10
+    $if (r != 1) { $ret 91; }
+    r <- door_fire_ev_close(&d);
+    r <- door_fire_ev_lock(&d, 1);
+    $if (d.current_state != door_state_locked) { $ret 92; }
+    r <- door_fire_ev_lock(&d, 7);
+    $if (d.current_state != door_state_closed) { $ret 93; }
+    r <- door_fire_ev_smash(&d);
+    $if (d.finished != 1 || d.current_state != door_state_broken) { $ret 94; }
+    $if (door_fire_ev_open(&d) != -1) { $ret 95; }
+    $if (door_next(door_state_closed, door_ev_open) != door_state_open) { $ret 96; }
+    $if (door_next(door_state_broken, door_ev_open) != -1) { $ret 97; }
+    $ret 42;
+}

@@ -1,6 +1,6 @@
 # generated, do not edit: produced by tools/amalgam.sh from the part files under compiler/parts;
 # change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
-# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types trait_table generic_table generic_expander trait_expander closure_expander async_expander secret_check emitter templates template_extensions memory_templates aggregate_templates intrinsic_templates secret_templates float_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data sum_codegen intrinsic_codegen tree_emitter tree_extensions memory_walker aggregate_walker sum_walker intrinsic_walker secret_walker float_walker driver
+# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types trait_table generic_table generic_expander trait_expander closure_expander async_expander machine_expander secret_check emitter templates template_extensions memory_templates aggregate_templates intrinsic_templates secret_templates float_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data sum_codegen intrinsic_codegen tree_emitter tree_extensions memory_walker aggregate_walker sum_walker intrinsic_walker secret_walker float_walker driver
 # ---- part: state ----
 # PART state
 # LEVEL L0
@@ -1027,6 +1027,16 @@ $fn:"mg_text_j"(int64 id) -> ptr {
     $if (id == 276) { $ret "$await needs a call of an async function or a local of a future type"; }
     $if (id == 277) { $ret "an async function saves only typed locals: declare each with a type and a unique name"; }
     $if (id == 278) { $ret "too many async functions, saved locals or await points"; }
+    $if (id == 279) { $ret "malformed state machine: $stmac: \"name\" { sections of the version two format } with $stdef, $stinit, $stend, $stev, $stgph"; }
+    $if (id == 280) { $ret "$stmac belongs at the top level of a unit and its section words only inside it"; }
+    $if (id == 281) { $ret "a state is declared twice, is not declared in $stdef, or the count $n does not match the states"; }
+    $if (id == 282) { $ret "an event is declared twice or a rule names an event that $stev does not declare"; }
+    $if (id == 283) { $ret "a machine needs a declared $stinit state and at least one declared $stend state"; }
+    $if (id == 284) { $ret "illegal transition: a final state has an outgoing rule"; }
+    $if (id == 285) { $ret "state is not reachable from the initial state"; }
+    $if (id == 286) { $ret "rule can never fire: an earlier rule of the same state and event has no guard"; }
+    $if (id == 287) { $ret "timeouts, value triggers, dynamic targets and $trigger are not supported"; }
+    $if (id == 288) { $ret "too many states, events, rules, hooks, methods or fields in one machine"; }
     $ret "unknown message";
 }
 
@@ -1041,19 +1051,19 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 181 && id <= 210) { $ret mg_text_g(id); }
     $if (id >= 211 && id <= 240) { $ret mg_text_h(id); }
     $if (id >= 241 && id <= 270) { $ret mg_text_i(id); }
-    $if (id >= 271 && id <= 278) { $ret mg_text_j(id); }
+    $if (id >= 271 && id <= 288) { $ret mg_text_j(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 278) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 288) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 278;
+    $ret 288;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -1534,6 +1544,14 @@ $fn:"lv_on_nine"(int64 id) -> int64 {
     $ret (st_get(320) >&s id) & 1;
 }
 
+# lv_on_ten(id) -> 1 when the effective level is at least 10 and the feature id is on; the guard of every hook of language level 10.
+$fn:"lv_on_ten"(int64 id) -> int64 {
+    $if (st_get(7) < 10) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
 # lv_idc(c) -> 1 for a byte of an identifier.
 $fn:"lv_idc"(int64 c) -> int64 {
     $var: int64 low <- c | 32;
@@ -1561,10 +1579,10 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 54) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52), F9.01 .. F9.02 (ids 53 .. 54)
+# lv_feature_id(text, len) -> the feature id (1 .. 54) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52), F9.01 .. F9.02 (ids 53 .. 54), F10.01 (id 55)
 # or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0asyncfn\0await\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0asyncfn\0await\0machines\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -1638,7 +1656,13 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         }
         $ret 0;
     }
-    $while (id <= 54) {
+    $if (len == 6 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 1 && load_u8(text + 2) == 48 && load_u8(text + 3) == 46) {
+        $if (lv_number(text + 4, 2) == 1) {
+            $ret 55;
+        }
+        $ret 0;
+    }
+    $while (id <= 55) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -1745,7 +1769,7 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     val <- load_i64(argv + (idx + 1) * 8);
     $if (isl != 0) {
         num <- lv_number(val, sr_len(val));
-        $if (num < 0 || num > 9) {
+        $if (num < 0 || num > 10) {
             dg_usage();
         }
         st_set(1553, num + 1);
@@ -1770,7 +1794,7 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(7, opt - 1);
     }
-    st_set(320, 36028797018963966);
+    st_set(320, 72057594037927934);
     $if (fopt != 0) {
         st_set(320, fopt & ~1);
     }
@@ -1931,7 +1955,7 @@ $fn:"lv_probe"(ptr src, int64 len) -> int64 {
         $ret 0;
     }
     val <- st_get(324);
-    $if (val > 9) {
+    $if (val > 10) {
         dg_fail_id(97, st_get(325));
     }
     $if (opt > 0 && val > opt - 1) {
@@ -2206,6 +2230,28 @@ $fn:"xk_feature"(int64 kind) -> int64 {
     $ret 12;
 }
 
+# xk_stword(text, len) -> TK_ST_WORD when the $-lexeme (with the dollar) is a word of a state machine block ($stmac, its section words, hook words,
+# $n, $mtd, the trackers, $trigger, and every $state_ name) and language level 10 with its feature is on, else 0.
+$fn:"xk_stword"(ptr text, int64 len) -> int64 {
+    $var: ptr names <- "$stmac\0$state\0$stdef\0$stvar\0$stmtd\0$stev\0$stinit\0$stend\0$sthooks\0$stgph\0$sterr\0$mtd\0$n\0$on_enter\0$on_stay\0$on_exit\0$on_transition\0$on_timeout\0$current_state\0$prev_state\0$trigger\0";
+    $var: int64 at <- 0;
+    $var: int64 nl <- 0;
+    $if (lv_on_ten(55) == 0) {
+        $ret 0;
+    }
+    $if (len > 7 && sr_eq(text, "$state_", 7) != 0) {
+        $ret 165;
+    }
+    $while (load_u8(names + at) != 0) {
+        nl <- sr_len(names + at);
+        $if (nl == len && sr_eq(names + at, text, len) != 0) {
+            $ret 165;
+        }
+        at <- at + nl + 1;
+    }
+    $ret 0;
+}
+
 # xk_lookup(hash, text, len) -> the keyword kind of the lexeme ($-lexemes with the dollar, as and in without), 0 when it is none, when the
 # level is 0 or when the feature of the keyword is off.
 $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
@@ -2303,6 +2349,7 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 157) { $ret "KW_IMPL"; }
     $if (kind == 158) { $ret "KW_ASYNC"; }
     $if (kind == 159) { $ret "KW_AWAIT"; }
+    $if (kind == 165) { $ret "ST_WORD"; }
     $if (kind == 163) { $ret "OP_FATARROW"; }
     $if (kind == 164) { $ret "OP_AT"; }
     $if (kind == 162) { $ret "OP_SCOPE"; }
@@ -2362,6 +2409,7 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 157) { $ret "'$impl'"; }
     $if (kind == 158) { $ret "'$async'"; }
     $if (kind == 159) { $ret "'$await'"; }
+    $if (kind == 165) { $ret "a state machine word"; }
     $if (kind == 163) { $ret "'=>'"; }
     $if (kind == 164) { $ret "'@'"; }
     $if (kind == 162) { $ret "'::'"; }
@@ -2469,7 +2517,7 @@ $fn:"xk_scratch_suffix"() -> int64 {
 # PART lexer
 # LEVEL L0
 # OWNER bootstrap-lexer
-# REQUIRES state,strings,hashing,messages,diagnostics,regions,tokens
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,tokens,token_extensions
 # PROVIDES lx_*
 # lexer.vtra : the lexer of the primitive level (rules: spec/primitive_language.md section 2; reference: primitive/src/lexer.inc).
 #
@@ -2783,6 +2831,9 @@ $fn:"lx_dollar"(int64 cur) -> int64 {
         dg_fail_id(29, st_get(266));
     }
     kw <- tk_kw_lookup(hs_fnv(cur, n), cur, n);
+    $if (kw == 0) {
+        kw <- xk_stword(cur, n);
+    }
     $if (kw == 0) {
         dg_fail_id(46, st_get(266));
     }
@@ -20257,6 +20308,1205 @@ $fn:"ay_run"() -> int64 {
     st_set(273, ar_used(1) // 32 - start);
     $ret 0;
 }
+# ---- part: machine_expander ----
+# PART machine_expander
+# LEVEL L0
+# OWNER bootstrap-machines
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,generic_table,generic_expander,async_expander
+# PROVIDES qm_*
+# machine_expander.vtra : the lowering of language level 10 (spec/level_ten_machines.md). One pass over the token region before the async, trait and
+# generic expanders: every `$stmac: "name" { ... }` block of the version two format (docs/conventions/state-machine-v2-format.md) is parsed (states,
+# events with payloads, machine variables, methods, initial and final states, lifecycle hooks, guarded rules, the invalid event policy), checked
+# (undeclared states and events, rules out of final states, rules that can never fire, unreachable states) and replaced by ordinary declarations: constants for
+# states and events, the struct `name`, `name_new`, the transition table `name_next`, the dispatch `name_dispatch` (a switch over state and event
+# with the guards in declaration order), `name_step` (exit hook, transition hook, pointer update, enter hook, terminal check), one `name_fire_<event>` per
+# event and `name_settle` for rules without an event. Generated code is written as text through the helpers of async_expander (ay_text, ay_flush ...).
+# A stream without `$stmac` is left unchanged.
+
+$buf[uint8:256] qm_state;
+
+$fn:"qm_get"(int64 slot) -> int64 {
+    $ret load_i64(qm_state + slot * 8);
+}
+
+$fn:"qm_put"(int64 slot, int64 val) -> int64 {
+    store_i64(qm_state + slot * 8, val);
+    $ret val;
+}
+
+# qm_hash(rec) -> the hash of the text of an identifier, string or machine word token.
+$fn:"qm_hash"(int64 rec) -> int64 {
+    $ret hs_fnv(gt_text(rec), gt_tlen(rec));
+}
+
+# qm_is(rec, text) -> 1 when the token is an identifier or machine word spelled text.
+$fn:"qm_is"(int64 rec, ptr text) -> int64 {
+    $var: int64 kind <- gt_kind(rec);
+    $if (kind != 165 && kind != 1) {
+        $ret 0;
+    }
+    $ret sr_eq_slice(gt_text(rec), gt_tlen(rec), text, sr_len(text)) != 0;
+}
+
+# qm_find(tab, count, hash, stride) -> the index of the entry whose first word is hash, or -1.
+$fn:"qm_find"(int64 tab, int64 count, int64 hash, int64 stride) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < count) {
+        $if (load_i64(tab + k * stride) == hash) {
+            $ret k;
+        }
+        k <- k + 1;
+    }
+    $ret -1;
+}
+
+# qm_nm() -> 0; the name of the machine as text.
+$fn:"qm_nm"() -> int64 {
+    $ret ay_name(qm_get(0));
+}
+
+# qm_sname(rec) -> 0; the constant name of the state word rec: machine name, underscore, the word without its dollar.
+$fn:"qm_sname"(int64 rec) -> int64 {
+    qm_nm();
+    ay_text("_");
+    $ret ay_put_bytes(gt_text(rec) + 1, gt_tlen(rec) - 1);
+}
+
+# ---- tables
+
+$fn:"qm_state_add"(int64 rec) -> int64 {
+    $var: int64 n <- qm_get(1);
+    $var: int64 at <- 0;
+    $if (qm_find(qm_get(16), n, qm_hash(rec), 16) >= 0) {
+        gt_fail(281, rec);
+    }
+    $if (n >= 64) {
+        gt_fail(288, rec);
+    }
+    at <- qm_get(16) + n * 16;
+    store_i64(at, qm_hash(rec));
+    store_i64(at + 8, rec);
+    qm_put(1, n + 1);
+    $ret 0;
+}
+
+# qm_sref(rec) -> the state index of a state word, -2 for the wildcard star; an undeclared state is the state error.
+$fn:"qm_sref"(int64 rec) -> int64 {
+    $var: int64 idx <- 0;
+    $if (gt_kind(rec) == 66) {
+        $ret -2;
+    }
+    $if (gt_kind(rec) != 165) {
+        gt_fail(279, rec);
+    }
+    idx <- qm_find(qm_get(16), qm_get(1), qm_hash(rec), 16);
+    $if (idx < 0) {
+        gt_fail(281, rec);
+    }
+    $ret idx;
+}
+
+# qm_field_add(ts, te, name, strict) -> 0; a machine field `type name` (the type is the records ts .. te); a second field of one name is the syntax
+# error when strict, else ignored (an event payload name that is already a field).
+$fn:"qm_field_add"(int64 ts, int64 te, int64 name, int64 strict) -> int64 {
+    $var: int64 n <- qm_get(3);
+    $var: int64 at <- 0;
+    $if (qm_find(qm_get(18), n, qm_hash(name), 32) >= 0) {
+        $if (strict != 0) {
+            gt_fail(279, name);
+        }
+        $ret 0;
+    }
+    $if (n >= 64) {
+        gt_fail(288, name);
+    }
+    at <- qm_get(18) + n * 32;
+    store_i64(at, qm_hash(name));
+    store_i64(at + 8, ts);
+    store_i64(at + 16, te);
+    store_i64(at + 24, name);
+    qm_put(3, n + 1);
+    $ret 0;
+}
+
+# ---- reading the source
+
+# qm_expect(p, kind) -> 0; the record p must have the kind, else the syntax error.
+$fn:"qm_expect"(int64 p, int64 kind) -> int64 {
+    $if (gt_kind(p) != kind) {
+        gt_fail(279, p);
+    }
+    $ret 0;
+}
+
+# qm_stdef(first, last) -> 0; the states of `$stdef: { [$n = N;] $state_a, $state_b }`.
+$fn:"qm_stdef"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $if (p < last && qm_is(p, "$n") != 0) {
+        qm_expect(p + 2 * 32, 2);
+        qm_expect(p + 3 * 32, 93);
+        qm_put(8, gt_val(p + 2 * 32));
+        p <- p + 4 * 32;
+    }
+    $while (p < last) {
+        qm_expect(p, 165);
+        qm_state_add(p);
+        p <- p + 32;
+        $if (p < last) {
+            qm_expect(p, 92);
+            p <- p + 32;
+        }
+    }
+    $ret 0;
+}
+
+# qm_stvar(first, last) -> 0; the machine variables `Type name;`.
+$fn:"qm_stvar"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $var: int64 semi <- 0;
+    $var: int64 te <- 0;
+    $while (p < last) {
+        semi <- ay_semi(p, last);
+        te <- gx_extent(p, semi);
+        $if (semi >= last || te == p || te + 32 != semi || gt_kind(te) != 1) {
+            gt_fail(279, p);
+        }
+        qm_field_add(p, te, te, 1);
+        p <- semi + 32;
+    }
+    $ret 0;
+}
+
+# qm_params(ev, from, to) -> 0; the payload `name: Type, name: Type` of event ev.
+$fn:"qm_params"(int64 ev, int64 from, int64 to) -> int64 {
+    $var: int64 p <- from;
+    $var: int64 te <- 0;
+    $var: int64 n <- 0;
+    $var: int64 at <- 0;
+    $while (p < to) {
+        qm_expect(p, 1);
+        qm_expect(p + 32, 94);
+        te <- gx_extent(p + 2 * 32, to);
+        $if (te == p + 2 * 32) {
+            gt_fail(279, p);
+        }
+        n <- qm_get(7);
+        $if (n >= 128) {
+            gt_fail(288, p);
+        }
+        at <- qm_get(22) + n * 32;
+        store_i64(at, ev);
+        store_i64(at + 8, p + 2 * 32);
+        store_i64(at + 16, te);
+        store_i64(at + 24, p);
+        qm_put(7, n + 1);
+        qm_field_add(p + 2 * 32, te, p, 0);
+        p <- te;
+        $if (p < to) {
+            qm_expect(p, 92);
+            p <- p + 32;
+        }
+    }
+    $ret 0;
+}
+
+# qm_events(first, last) -> 0; `ev_name;` and `ev_name(p: Type, ...);`.
+$fn:"qm_events"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $var: int64 n <- 0;
+    $var: int64 at <- 0;
+    $var: int64 q <- 0;
+    $while (p < last) {
+        qm_expect(p, 1);
+        n <- qm_get(2);
+        $if (qm_find(qm_get(17), n, qm_hash(p), 16) >= 0) {
+            gt_fail(282, p);
+        }
+        $if (n >= 63) {
+            gt_fail(288, p);
+        }
+        at <- qm_get(17) + n * 16;
+        store_i64(at, qm_hash(p));
+        store_i64(at + 8, p);
+        qm_put(2, n + 1);
+        q <- p + 32;
+        $if (gt_kind(q) == 86) {
+            p <- gt_balanced(q);
+            qm_params(n, q + 32, p - 32);
+            q <- p;
+        }
+        qm_expect(q, 93);
+        p <- q + 32;
+    }
+    $ret 0;
+}
+
+# qm_methods(first, last) -> 0; `$mtd: name(params) -> R { body }` or `$fn:"name"(params) -> R { body }`.
+$fn:"qm_methods"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $var: int64 name <- 0;
+    $var: int64 rp <- 0;
+    $var: int64 q <- 0;
+    $var: int64 rs <- 0;
+    $var: int64 re <- 0;
+    $var: int64 at <- 0;
+    $var: int64 n <- 0;
+    $while (p < last) {
+        $if (qm_is(p, "$mtd") != 0 && gt_kind(p + 2 * 32) == 1) {
+            name <- p + 2 * 32;
+        } $else $if (gt_kind(p) == 17 && gt_kind(p + 2 * 32) == 3) {
+            name <- p + 2 * 32;
+        } $else {
+            gt_fail(279, p);
+        }
+        qm_expect(p + 32, 94);
+        qm_expect(name + 32, 86);
+        rp <- gt_balanced(name + 32) - 32;
+        q <- rp + 32;
+        rs <- 0;
+        re <- 0;
+        $if (gt_kind(q) == 85) {
+            rs <- q + 32;
+            re <- gx_extent(rs, last);
+            $if (re == rs) {
+                gt_fail(279, q);
+            }
+            q <- re;
+        }
+        qm_expect(q, 88);
+        n <- qm_get(4);
+        $if (n >= 32) {
+            gt_fail(288, p);
+        }
+        $if (qm_find(qm_get(19), n, qm_hash(name), 64) >= 0) {
+            gt_fail(279, name);
+        }
+        at <- qm_get(19) + n * 64;
+        store_i64(at, qm_hash(name));
+        store_i64(at + 8, name);
+        store_i64(at + 16, name + 2 * 32);
+        store_i64(at + 24, rp);
+        store_i64(at + 32, rs);
+        store_i64(at + 40, re);
+        store_i64(at + 48, q + 32);
+        store_i64(at + 56, gt_balanced(q) - 32);
+        qm_put(4, n + 1);
+        p <- gt_balanced(q);
+    }
+    $ret 0;
+}
+
+# ---- copying code of the machine
+
+# qm_word(p) -> 0; a machine word inside code: the trackers read the machine, a state is its constant; anything else is not supported.
+$fn:"qm_word"(int64 p) -> int64 {
+    $var: int64 len <- gt_tlen(p);
+    $if (qm_is(p, "$current_state") != 0) {
+        $ret ay_text("st_self.current_state");
+    }
+    $if (qm_is(p, "$prev_state") != 0) {
+        $ret ay_text("st_self.prev_state");
+    }
+    $if (qm_is(p, "$state_age") != 0) {
+        $ret ay_text("st_self.state_age");
+    }
+    $if (len > 7 && sr_eq(gt_text(p), "$state_", 7) != 0) {
+        qm_sref(p);
+        $ret qm_sname(p);
+    }
+    $ret gt_fail(287, p);
+}
+
+# qm_copy(from, to) -> 0; the records from .. to as code of the machine: machine variables and payload names are read through st_self, calls of the
+# methods of the machine get st_self as first argument, state words become constants.
+$fn:"qm_copy"(int64 from, int64 to) -> int64 {
+    $var: int64 p <- from;
+    $var: int64 kind <- 0;
+    $var: int64 hash <- 0;
+    $while (p < to) {
+        kind <- gt_kind(p);
+        $if (kind == 165) {
+            qm_word(p);
+            p <- p + 32;
+        } $else $if (kind != 1 || gt_kind(p - 32) == 95) {
+            ay_emit(p);
+            p <- p + 32;
+        } $else {
+            hash <- qm_hash(p);
+            $if (gt_kind(p + 32) == 86 && qm_find(qm_get(19), qm_get(4), hash, 64) >= 0) {
+                qm_nm();
+                ay_text("_");
+                ay_name(p);
+                ay_text("(st_self");
+                $if (gt_kind(p + 2 * 32) != 87) {
+                    ay_text(", ");
+                }
+                p <- p + 2 * 32;
+            } $else {
+                $if (gt_kind(p + 32) != 94 && qm_find(qm_get(18), qm_get(3), hash, 32) >= 0) {
+                    ay_text("st_self.");
+                }
+                ay_emit(p);
+                p <- p + 32;
+            }
+        }
+    }
+    $ret 0;
+}
+
+# ---- sections of the second pass
+
+$fn:"qm_statedata"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $while (p < last) {
+        qm_sref(p);
+        qm_expect(p + 32, 88);
+        p <- gt_balanced(p + 32);
+        $if (p < last && (gt_kind(p) == 93 || gt_kind(p) == 92)) {
+            p <- p + 32;
+        }
+    }
+    $ret 0;
+}
+
+# qm_hooks(first, last) -> 0; `$on_enter(S) { }`, `$on_exit(S)`, `$on_stay(S)`, `$on_transition(A -> B)`; S, A and B are state words or the star.
+$fn:"qm_hooks"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $var: int64 kind <- 0;
+    $var: int64 rp <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 at <- 0;
+    $var: int64 n <- 0;
+    $while (p < last) {
+        qm_expect(p, 165);
+        $if (qm_is(p, "$on_timeout") != 0) {
+            gt_fail(287, p);
+        }
+        kind <- 0;
+        $if (qm_is(p, "$on_exit") != 0) {
+            kind <- 1;
+        } $else $if (qm_is(p, "$on_stay") != 0) {
+            kind <- 2;
+        } $else $if (qm_is(p, "$on_transition") != 0) {
+            kind <- 3;
+        } $else $if (qm_is(p, "$on_enter") == 0) {
+            gt_fail(279, p);
+        }
+        qm_expect(p + 32, 86);
+        rp <- gt_balanced(p + 32) - 32;
+        a <- qm_sref(p + 2 * 32);
+        b <- 0;
+        $if (kind == 3) {
+            qm_expect(p + 3 * 32, 85);
+            b <- qm_sref(p + 4 * 32);
+            $if (rp != p + 5 * 32) {
+                gt_fail(279, p);
+            }
+        } $else $if (rp != p + 3 * 32) {
+            gt_fail(279, p);
+        }
+        qm_expect(rp + 32, 88);
+        n <- qm_get(6);
+        $if (n >= 64) {
+            gt_fail(288, p);
+        }
+        at <- qm_get(21) + n * 48;
+        store_i64(at, kind);
+        store_i64(at + 8, a);
+        store_i64(at + 16, b);
+        store_i64(at + 24, rp + 2 * 32);
+        store_i64(at + 32, gt_balanced(rp + 32) - 32);
+        store_i64(at + 40, p);
+        qm_put(6, n + 1);
+        p <- gt_balanced(rp + 32);
+        $if (p < last && gt_kind(p) == 93) {
+            p <- p + 32;
+        }
+    }
+    $ret 0;
+}
+
+# qm_rule(p, semi) -> 0; one rule `SRC -> DST [on EV] [if (guard) | else];` of the graph.
+$fn:"qm_rule"(int64 p, int64 semi) -> int64 {
+    $var: int64 from <- qm_sref(p);
+    $var: int64 to <- 0;
+    $var: int64 ev <- qm_get(2);
+    $var: int64 q <- p + 2 * 32;
+    $var: int64 gf <- 0;
+    $var: int64 ge <- 0;
+    $var: int64 flag <- 0;
+    $var: int64 at <- 0;
+    $var: int64 n <- qm_get(5);
+    qm_expect(p + 32, 85);
+    $if (qm_is(q, "$prev_state") != 0) {
+        to <- -3;
+    } $else {
+        to <- qm_sref(q);
+        $if (to == -2) {
+            gt_fail(287, q);
+        }
+    }
+    q <- q + 32;
+    $if (q < semi && qm_is(q, "on") != 0) {
+        $if (gt_kind(q + 32) != 1) {
+            gt_fail(287, q);
+        }
+        ev <- qm_find(qm_get(17), qm_get(2), qm_hash(q + 32), 16);
+        $if (ev < 0) {
+            gt_fail(282, q + 32);
+        }
+        q <- q + 2 * 32;
+        $if (q < semi && gt_kind(q) == 86) {
+            gt_fail(287, q);
+        }
+    }
+    $if (q < semi && (gt_kind(q) == 20 || qm_is(q, "if") != 0)) {
+        qm_expect(q + 32, 86);
+        ge <- gt_balanced(q + 32) - 32;
+        gf <- q + 2 * 32;
+        q <- ge + 32;
+    } $else $if (q < semi && (gt_kind(q) == 21 || qm_is(q, "else") != 0)) {
+        flag <- 1;
+        q <- q + 32;
+    } $else $if (q < semi && qm_is(q, "after") != 0) {
+        gt_fail(287, q);
+    }
+    $if (q != semi) {
+        gt_fail(279, q);
+    }
+    $if (n >= 256) {
+        gt_fail(288, p);
+    }
+    at <- qm_get(20) + n * 64;
+    store_i64(at, from);
+    store_i64(at + 8, to);
+    store_i64(at + 16, ev);
+    store_i64(at + 24, gf);
+    store_i64(at + 32, ge);
+    store_i64(at + 40, flag);
+    store_i64(at + 48, p);
+    qm_put(5, n + 1);
+    $ret 0;
+}
+
+$fn:"qm_rules"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $var: int64 semi <- 0;
+    $while (p < last) {
+        semi <- ay_semi(p, last);
+        $if (semi >= last) {
+            gt_fail(279, p);
+        }
+        qm_rule(p, semi);
+        p <- semi + 32;
+    }
+    $ret 0;
+}
+
+# qm_policy(first, semi) -> 0; `ignore`, `error(expr)`, `throw(expr)` or `fallback -> $state_x` as the policy for an invalid event.
+$fn:"qm_policy"(int64 first, int64 semi) -> int64 {
+    $if (qm_is(first, "ignore") != 0 && first + 32 == semi) {
+        qm_put(10, 1);
+        $ret 0;
+    }
+    $if ((qm_is(first, "error") != 0 || qm_is(first, "throw") != 0) && gt_kind(first + 32) == 86
+        && gt_balanced(first + 32) == semi) {
+        qm_put(10, 2);
+        qm_put(13, first + 2 * 32);
+        qm_put(14, semi - 32);
+        $ret 0;
+    }
+    $if (qm_is(first, "fallback") != 0 && gt_kind(first + 32) == 85 && first + 3 * 32 == semi) {
+        qm_put(10, 3);
+        qm_put(15, qm_sref(first + 2 * 32));
+        $ret 0;
+    }
+    $ret gt_fail(279, first);
+}
+
+# qm_errors(first, last) -> 0; the `$sterr` section: `on_invalid_event: policy;` or `on_invalid_event: { actions; policy; }`; `on_hook_panic: ...;` is read and ignored.
+$fn:"qm_errors"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $var: int64 q <- 0;
+    $var: int64 e <- 0;
+    $var: int64 semi <- 0;
+    $var: int64 start <- 0;
+    $var: int64 inner <- 0;
+    $var: int64 lim <- 0;
+    $var: int64 scan <- 0;
+    $while (p < last) {
+        qm_expect(p, 1);
+        qm_expect(p + 32, 94);
+        q <- p + 2 * 32;
+        $if (gt_kind(q) == 88) {
+            e <- gt_balanced(q);
+            $if (qm_is(p, "on_invalid_event") != 0) {
+                inner <- q + 32;
+                lim <- e - 32;
+                start <- inner;
+                scan <- inner;
+                $while (scan < lim) {
+                    start <- scan;
+                    scan <- ay_semi(scan, lim) + 32;
+                }
+                semi <- ay_semi(start, lim);
+                $if (start == lim || semi >= lim) {
+                    gt_fail(279, p);
+                }
+                qm_put(11, 0);
+                qm_put(12, 0);
+                $if (start > inner) {
+                    qm_put(11, inner);
+                    qm_put(12, start);
+                }
+                qm_policy(start, semi);
+            }
+            p <- e;
+            $if (p < last && gt_kind(p) == 93) {
+                p <- p + 32;
+            }
+        } $else {
+            semi <- ay_semi(q, last);
+            $if (semi >= last) {
+                gt_fail(279, p);
+            }
+            $if (qm_is(p, "on_invalid_event") != 0) {
+                qm_put(11, 0);
+                qm_put(12, 0);
+                qm_policy(q, semi);
+            }
+            p <- semi + 32;
+        }
+    }
+    $ret 0;
+}
+
+# qm_sections(first, last, pass) -> 0; the sections of the machine: pass 1 reads $stdef, $stvar, $stev and $stmtd, pass 2 the rest.
+$fn:"qm_sections"(int64 first, int64 last, int64 pass) -> int64 {
+    $var: int64 p <- first;
+    $var: int64 e <- 0;
+    $var: int64 q <- 0;
+    $var: int64 idx <- 0;
+    $while (p < last) {
+        qm_expect(p, 165);
+        $if (qm_is(p, "$stinit") != 0) {
+            qm_expect(p + 32, 94);
+            qm_expect(p + 2 * 32, 165);
+            $if (pass == 2) {
+                qm_put(9, qm_sref(p + 2 * 32));
+            }
+            p <- p + 3 * 32;
+        } $else $if (qm_is(p, "$stend") != 0) {
+            qm_expect(p + 32, 94);
+            q <- p + 2 * 32;
+            $while (1) {
+                qm_expect(q, 165);
+                $if (pass == 2) {
+                    idx <- qm_sref(q);
+                    $if (load_i64(qm_get(23) + idx * 8) == 0) {
+                        store_i64(qm_get(23) + idx * 8, 1);
+                        qm_put(25, qm_get(25) + 1);
+                    }
+                }
+                q <- q + 32;
+                $if (q < last && gt_kind(q) == 92) {
+                    q <- q + 32;
+                } $else {
+                    $break;
+                }
+            }
+            p <- q;
+        } $else {
+            $if (qm_is(p, "$state") != 0) {
+                qm_expect(p + 32, 162);
+                qm_expect(p + 2 * 32, 16);
+                qm_expect(p + 3 * 32, 94);
+                q <- p + 4 * 32;
+            } $else {
+                qm_expect(p + 32, 94);
+                q <- p + 2 * 32;
+            }
+            qm_expect(q, 88);
+            e <- gt_balanced(q);
+            $if (pass == 1 && qm_is(p, "$stdef") != 0) {
+                qm_stdef(q + 32, e - 32);
+            } $else $if (pass == 1 && qm_is(p, "$stvar") != 0) {
+                qm_stvar(q + 32, e - 32);
+            } $else $if (pass == 1 && qm_is(p, "$stev") != 0) {
+                qm_events(q + 32, e - 32);
+            } $else $if (pass == 1 && qm_is(p, "$stmtd") != 0) {
+                qm_methods(q + 32, e - 32);
+            } $else $if (pass == 2 && qm_is(p, "$state") != 0) {
+                qm_statedata(q + 32, e - 32);
+            } $else $if (pass == 2 && qm_is(p, "$sthooks") != 0) {
+                qm_hooks(q + 32, e - 32);
+            } $else $if (pass == 2 && qm_is(p, "$stgph") != 0) {
+                qm_rules(q + 32, e - 32);
+            } $else $if (pass == 2 && qm_is(p, "$sterr") != 0) {
+                qm_errors(q + 32, e - 32);
+            } $else $if (qm_is(p, "$stdef") == 0 && qm_is(p, "$stvar") == 0 && qm_is(p, "$stev") == 0 && qm_is(p, "$stmtd") == 0
+                && qm_is(p, "$state") == 0 && qm_is(p, "$sthooks") == 0 && qm_is(p, "$stgph") == 0 && qm_is(p, "$sterr") == 0) {
+                gt_fail(279, p);
+            }
+            p <- e;
+        }
+        $if (p < last && gt_kind(p) == 93) {
+            p <- p + 32;
+        }
+    }
+    $ret 0;
+}
+
+# ---- checks
+
+# qm_cell(s, e, which) -> the index of the which-th rule that applies to state s and event e (the rules written for s first, then the rules of
+# the star; the star does not reach a final state other than the initial one), or -1.
+$fn:"qm_cell"(int64 s, int64 e, int64 which) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 count <- 0;
+    $var: int64 at <- 0;
+    $var: int64 sweep <- 0;
+    $while (sweep < 2) {
+        $if (sweep == 0 || load_i64(qm_get(23) + s * 8) == 0 || s == qm_get(9)) {
+            k <- 0;
+            $while (k < qm_get(5)) {
+                at <- qm_get(20) + k * 64;
+                $if (load_i64(at) == s - sweep * (s + 2) && load_i64(at + 16) == e) {
+                    $if (count == which) {
+                        $ret k;
+                    }
+                    count <- count + 1;
+                }
+                k <- k + 1;
+            }
+        }
+        sweep <- sweep + 1;
+    }
+    $ret -1;
+}
+
+# qm_reach() -> 0; marks the states reachable from the initial state (a rule of the star starts from every state; the fallback state of the policy counts).
+$fn:"qm_reach"() -> int64 {
+    $var: int64 pass <- 0;
+    $var: int64 k <- 0;
+    $var: int64 at <- 0;
+    $var: int64 reach <- qm_get(24);
+    store_i64(reach + qm_get(9) * 8, 1);
+    $if (qm_get(10) == 3) {
+        store_i64(reach + qm_get(15) * 8, 1);
+    }
+    $while (pass <= qm_get(1)) {
+        k <- 0;
+        $while (k < qm_get(5)) {
+            at <- qm_get(20) + k * 64;
+            $if (load_i64(at + 8) >= 0 && (load_i64(at) == -2 || load_i64(reach + load_i64(at) * 8) != 0)) {
+                store_i64(reach + load_i64(at + 8) * 8, 1);
+            }
+            k <- k + 1;
+        }
+        pass <- pass + 1;
+    }
+    $ret 0;
+}
+
+# qm_check() -> 0; the checks of the whole machine after both passes.
+$fn:"qm_check"() -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 j <- 0;
+    $var: int64 at <- 0;
+    $var: int64 other <- 0;
+    $var: int64 name <- qm_get(0);
+    $if (qm_get(1) == 0 || (qm_get(8) >= 0 && qm_get(8) != qm_get(1))) {
+        gt_fail(281, name);
+    }
+    $if (qm_get(9) < 0 || qm_get(25) == 0) {
+        gt_fail(283, name);
+    }
+    $while (k < qm_get(5)) {
+        at <- qm_get(20) + k * 64;
+        $if (load_i64(at) >= 0 && load_i64(qm_get(23) + load_i64(at) * 8) != 0 && load_i64(at) != qm_get(9)) {
+            gt_fail(284, load_i64(at + 48));
+        }
+        j <- 0;
+        $while (j < k) {
+            other <- qm_get(20) + j * 64;
+            $if (load_i64(other) == load_i64(at) && load_i64(other + 16) == load_i64(at + 16) && load_i64(other + 24) == 0) {
+                gt_fail(286, load_i64(at + 48));
+            }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    qm_reach();
+    k <- 0;
+    $while (k < qm_get(1)) {
+        $if (load_i64(qm_get(24) + k * 8) == 0) {
+            gt_fail(285, load_i64(qm_get(16) + k * 16 + 8));
+        }
+        k <- k + 1;
+    }
+    $ret 0;
+}
+
+# ---- generated code
+
+# qm_fn(suffix, params) -> 0; the start of a function `name_suffix(&name st_self[, params]) -> int64 {`.
+$fn:"qm_fn"(ptr suffix, ptr params) -> int64 {
+    ay_text("$fn:\"");
+    qm_nm();
+    ay_text("_");
+    ay_text(suffix);
+    ay_text("\"(&");
+    qm_nm();
+    ay_text(" st_self");
+    ay_text(params);
+    ay_text(") -> int64 {");
+    $ret 0;
+}
+
+# qm_head() -> 0; constants of states and events, the struct and the constructor.
+$fn:"qm_head"() -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 at <- 0;
+    $while (k < qm_get(1)) {
+        ay_text("$const: int64 ");
+        qm_sname(load_i64(qm_get(16) + k * 16 + 8));
+        ay_text(" <- ");
+        ay_num(k);
+        ay_text("; ");
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < qm_get(2)) {
+        ay_text("$const: int64 ");
+        qm_nm();
+        ay_text("_");
+        ay_name(load_i64(qm_get(17) + k * 16 + 8));
+        ay_text(" <- ");
+        ay_num(k);
+        ay_text("; ");
+        k <- k + 1;
+    }
+    ay_text("$const: int64 ");
+    qm_nm();
+    ay_text("_state_count <- ");
+    ay_num(qm_get(1));
+    ay_text("; $const: int64 ");
+    qm_nm();
+    ay_text("_event_count <- ");
+    ay_num(qm_get(2));
+    ay_text("; $struct: ");
+    qm_nm();
+    ay_text(" { int64 current_state; int64 prev_state; int64 state_age; int64 finished; ");
+    k <- 0;
+    $while (k < qm_get(3)) {
+        at <- qm_get(18) + k * 32;
+        ay_raw(load_i64(at + 8), load_i64(at + 16));
+        ay_text(" ");
+        ay_name(load_i64(at + 24));
+        ay_text("; ");
+        k <- k + 1;
+    }
+    ay_text("} $fn:\"");
+    qm_nm();
+    ay_text("_new\"() -> ");
+    qm_nm();
+    ay_text(" { $var: ");
+    qm_nm();
+    ay_text(" st_new; st_new.current_state <- ");
+    ay_num(qm_get(9));
+    ay_text("; st_new.prev_state <- -1; st_new.state_age <- 0; st_new.finished <- 0; $ret st_new; } ");
+    $ret 0;
+}
+
+# qm_methods_gen() -> 0; the methods of the machine as functions with st_self as first parameter.
+$fn:"qm_methods_gen"() -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 at <- 0;
+    $while (k < qm_get(4)) {
+        at <- qm_get(19) + k * 64;
+        ay_text("$fn:\"");
+        qm_nm();
+        ay_text("_");
+        ay_name(load_i64(at + 8));
+        ay_text("\"(&");
+        qm_nm();
+        ay_text(" st_self");
+        $if (load_i64(at + 24) != load_i64(at + 16)) {
+            ay_text(", ");
+        }
+        ay_raw(load_i64(at + 16), load_i64(at + 24));
+        ay_text(")");
+        $if (load_i64(at + 32) != 0) {
+            ay_text(" -> ");
+            ay_raw(load_i64(at + 32), load_i64(at + 40));
+        }
+        ay_text(" {");
+        qm_copy(load_i64(at + 48), load_i64(at + 56));
+        ay_text("} ");
+        k <- k + 1;
+    }
+    $ret 0;
+}
+
+# qm_cond(var, idx) -> 0; the test of a hook against a state index (the star is always true).
+$fn:"qm_cond"(ptr text, int64 idx) -> int64 {
+    $if (idx == -2) {
+        $ret ay_text("1");
+    }
+    ay_text(text);
+    ay_text(" == ");
+    $ret ay_num(idx);
+}
+
+# qm_hooks_gen(kind, suffix, params) -> 0; the function that runs the hooks of one kind in declaration order (`name_stay` also ages the state by one).
+$fn:"qm_hooks_gen"(int64 kind, ptr suffix, ptr params) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 at <- 0;
+    qm_fn(suffix, params);
+    $while (k < qm_get(6)) {
+        at <- qm_get(21) + k * 48;
+        $if (load_i64(at) == kind) {
+            ay_text("$if (");
+            $if (kind == 3) {
+                qm_cond("st_from", load_i64(at + 8));
+                ay_text(" && ");
+                qm_cond("st_to", load_i64(at + 16));
+            } $else $if (kind == 2) {
+                qm_cond("st_self.current_state", load_i64(at + 8));
+            } $else {
+                qm_cond("st_state", load_i64(at + 8));
+            }
+            ay_text(") {");
+            qm_copy(load_i64(at + 24), load_i64(at + 32));
+            ay_text("} ");
+        }
+        k <- k + 1;
+    }
+    $if (kind == 2) {
+        ay_text("st_self.state_age <- st_self.state_age + 1; ");
+    }
+    ay_text("$ret 0; } ");
+    $ret 0;
+}
+
+# qm_final_gen() -> 0; `name_is_final(state)`.
+$fn:"qm_final_gen"() -> int64 {
+    $var: int64 k <- 0;
+    qm_fn("is_final", ", int64 st_state");
+    $while (k < qm_get(1)) {
+        $if (load_i64(qm_get(23) + k * 8) != 0) {
+            ay_text("$if (st_state == ");
+            ay_num(k);
+            ay_text(") { $ret 1; } ");
+        }
+        k <- k + 1;
+    }
+    ay_text("$ret 0; } ");
+    $ret 0;
+}
+
+# qm_invalid_gen() -> 0; `name_invalid`: the actions and the policy for an event that no rule takes. Returns 1 for ignore, the value of error(...), or the step to the fallback.
+$fn:"qm_invalid_gen"() -> int64 {
+    $var: int64 kind <- qm_get(10);
+    qm_fn("invalid", "");
+    $if (qm_get(11) != 0) {
+        qm_copy(qm_get(11), qm_get(12));
+    }
+    $if (kind == 2) {
+        ay_text("$ret (");
+        qm_copy(qm_get(13), qm_get(14));
+        ay_text("); } ");
+    } $else $if (kind == 3) {
+        ay_text("$ret ");
+        qm_nm();
+        ay_text("_step(st_self, ");
+        ay_num(qm_get(15));
+        ay_text("); } ");
+    } $else {
+        ay_text("$ret 1; } ");
+    }
+    $ret 0;
+}
+
+# qm_step_gen() -> 0; `name_step(state)`: exit hook, transition hook, pointer update, enter hook, terminal check; a negative state is an invalid event.
+$fn:"qm_step_gen"() -> int64 {
+    qm_fn("step", ", int64 st_to");
+    ay_text("$if (st_to < 0) { $ret ");
+    qm_nm();
+    ay_text("_invalid(st_self); } $var: int64 st_from <- st_self.current_state; $if (st_from != st_to) { ");
+    qm_nm();
+    ay_text("_exit(st_self, st_from); } ");
+    qm_nm();
+    ay_text("_trans(st_self, st_from, st_to); $if (st_from != st_to) { st_self.prev_state <- st_from; } st_self.current_state <- st_to; st_self.state_age <- 0; $if (st_from != st_to) { ");
+    qm_nm();
+    ay_text("_enter(st_self, st_to); } $if (");
+    qm_nm();
+    ay_text("_is_final(st_self, st_to) != 0 && st_from != st_to) { st_self.finished <- 1; } $ret 0; } ");
+    $ret 0;
+}
+
+# qm_target(to) -> 0; the argument of a step call for the target of a rule.
+$fn:"qm_target"(int64 to) -> int64 {
+    $if (to == -3) {
+        $ret ay_text("st_self.prev_state");
+    }
+    $ret ay_num(to);
+}
+
+# qm_table_gen() -> 0; the transition table `name_next(state, event)`: the target of the first rule of each cell (-2 for the previous state), -1 for none.
+$fn:"qm_table_gen"() -> int64 {
+    $var: int64 s <- 0;
+    $var: int64 e <- 0;
+    $var: int64 r <- 0;
+    $var: int64 to <- 0;
+    ay_text("$fn:\"");
+    qm_nm();
+    ay_text("_next\"(int64 st_s, int64 st_e) -> int64 { $switch (st_s * ");
+    ay_num(qm_get(2) + 1);
+    ay_text(" + st_e) {");
+    $while (s < qm_get(1)) {
+        e <- 0;
+        $while (e <= qm_get(2)) {
+            r <- qm_cell(s, e, 0);
+            $if (r >= 0) {
+                to <- load_i64(qm_get(20) + r * 64 + 8);
+                ay_text(" $case ");
+                ay_num(s * (qm_get(2) + 1) + e);
+                ay_text(": { $ret ");
+                $if (to == -3) {
+                    ay_text("-2");
+                } $else {
+                    ay_num(to);
+                }
+                ay_text("; }");
+            }
+            e <- e + 1;
+        }
+        s <- s + 1;
+    }
+    ay_text(" } $ret -1; } ");
+    $ret 0;
+}
+
+# qm_cell_gen(s, e) -> 0; the body of one case of the dispatch: the guards of the cell in order.
+$fn:"qm_cell_gen"(int64 s, int64 e) -> int64 {
+    $var: int64 which <- 0;
+    $var: int64 r <- qm_cell(s, e, 0);
+    $var: int64 at <- 0;
+    $while (r >= 0) {
+        at <- qm_get(20) + r * 64;
+        $if (load_i64(at + 24) != 0) {
+            ay_text("$if (");
+            qm_copy(load_i64(at + 24), load_i64(at + 32));
+            ay_text(") { $ret ");
+            qm_nm();
+            ay_text("_step(st_self, ");
+            qm_target(load_i64(at + 8));
+            ay_text("); } ");
+            which <- which + 1;
+            r <- qm_cell(s, e, which);
+        } $else {
+            ay_text("$ret ");
+            qm_nm();
+            ay_text("_step(st_self, ");
+            qm_target(load_i64(at + 8));
+            ay_text("); ");
+            r <- -1;
+        }
+    }
+    $ret 0;
+}
+
+# qm_dispatch_gen() -> 0; `name_dispatch(event)`: a switch over state and event. Returns -1 when the machine finished.
+$fn:"qm_dispatch_gen"() -> int64 {
+    $var: int64 s <- 0;
+    $var: int64 e <- 0;
+    qm_fn("dispatch", ", int64 st_e");
+    ay_text("$if (st_self.finished != 0) { $ret -1; } $switch (st_self.current_state * ");
+    ay_num(qm_get(2) + 1);
+    ay_text(" + st_e) {");
+    $while (s < qm_get(1)) {
+        e <- 0;
+        $while (e <= qm_get(2)) {
+            $if (qm_cell(s, e, 0) >= 0) {
+                ay_text(" $case ");
+                ay_num(s * (qm_get(2) + 1) + e);
+                ay_text(": {");
+                qm_cell_gen(s, e);
+                ay_text("}");
+            }
+            e <- e + 1;
+        }
+        s <- s + 1;
+    }
+    ay_text(" } $ret ");
+    qm_nm();
+    ay_text("_invalid(st_self); } ");
+    $ret 0;
+}
+
+# qm_fire_gen() -> 0; one `name_fire_<event>(payload...)` per event and `name_settle()` for the rules without an event.
+$fn:"qm_fire_gen"() -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 j <- 0;
+    $var: int64 at <- 0;
+    $while (k < qm_get(2)) {
+        ay_text("$fn:\"");
+        qm_nm();
+        ay_text("_fire_");
+        ay_name(load_i64(qm_get(17) + k * 16 + 8));
+        ay_text("\"(&");
+        qm_nm();
+        ay_text(" st_self");
+        j <- 0;
+        $while (j < qm_get(7)) {
+            at <- qm_get(22) + j * 32;
+            $if (load_i64(at) == k) {
+                ay_text(", ");
+                ay_raw(load_i64(at + 8), load_i64(at + 16));
+                ay_text(" st_p_");
+                ay_name(load_i64(at + 24));
+            }
+            j <- j + 1;
+        }
+        ay_text(") -> int64 { ");
+        j <- 0;
+        $while (j < qm_get(7)) {
+            at <- qm_get(22) + j * 32;
+            $if (load_i64(at) == k) {
+                ay_text("st_self.");
+                ay_name(load_i64(at + 24));
+                ay_text(" <- st_p_");
+                ay_name(load_i64(at + 24));
+                ay_text("; ");
+            }
+            j <- j + 1;
+        }
+        ay_text("$ret ");
+        qm_nm();
+        ay_text("_dispatch(st_self, ");
+        ay_num(k);
+        ay_text("); } ");
+        k <- k + 1;
+    }
+    qm_fn("settle", "");
+    ay_text("$ret ");
+    qm_nm();
+    ay_text("_dispatch(st_self, ");
+    ay_num(qm_get(2));
+    ay_text("); } ");
+    $ret 0;
+}
+
+# qm_machine(p, last) -> the address after the machine that starts at p, replaced by its declarations.
+$fn:"qm_machine"(int64 p, int64 last) -> int64 {
+    $var: int64 name <- p + 2 * 32;
+    $var: int64 end <- 0;
+    $var: int64 k <- 0;
+    $var: int64 len <- 0;
+    $var: int64 c <- 0;
+    $if (p + 4 * 32 >= last || gt_kind(p + 32) != 94 || gt_kind(name) != 3 || gt_kind(p + 3 * 32) != 88) {
+        gt_fail(279, p);
+    }
+    len <- gt_tlen(name);
+    $if (len == 0) {
+        gt_fail(279, name);
+    }
+    $while (k < len) {
+        c <- load_u8(gt_text(name) + k);
+        $if (lv_idc(c) == 0 || (k == 0 && c >= 48 && c <= 57)) {
+            gt_fail(279, name);
+        }
+        k <- k + 1;
+    }
+    end <- gt_balanced(p + 3 * 32);
+    $if (end > last) {
+        gt_fail(279, p);
+    }
+    sr_set(qm_state, 0, 8 * 16);
+    sr_set(qm_get(23), 0, 64 * 8);
+    sr_set(qm_get(24), 0, 64 * 8);
+    qm_put(0, name);
+    qm_put(8, -1);
+    qm_put(9, -1);
+    qm_put(25, 0);
+    ay_put(7, p);
+    qm_sections(p + 4 * 32, end - 32, 1);
+    qm_sections(p + 4 * 32, end - 32, 2);
+    qm_check();
+    qm_head();
+    qm_methods_gen();
+    qm_hooks_gen(0, "enter", ", int64 st_state");
+    qm_hooks_gen(1, "exit", ", int64 st_state");
+    qm_hooks_gen(3, "trans", ", int64 st_from, int64 st_to");
+    qm_hooks_gen(2, "stay", "");
+    qm_final_gen();
+    qm_invalid_gen();
+    qm_step_gen();
+    qm_table_gen();
+    qm_dispatch_gen();
+    qm_fire_gen();
+    ay_flush();
+    qm_put(26, qm_get(26) + 1);
+    $ret end;
+}
+
+# qm_run() -> 0; the pass over the token region of the unit: with `$stmac` in it a new token run is appended and becomes the unit.
+$fn:"qm_run"() -> int64 {
+    $var: int64 first <- ar_at(1, st_get(272) * 32);
+    $var: int64 last <- first + (st_get(273) - 1) * 32;
+    $var: int64 p <- first;
+    $var: int64 depth <- 0;
+    $var: int64 start <- 0;
+    $var: int64 any <- 0;
+    gt_init();
+    $while (p < last) {
+        $if (gt_kind(p) == 165) {
+            any <- 1;
+        }
+        p <- p + 32;
+    }
+    $if (any == 0) {
+        $ret 0;
+    }
+    sr_set(qm_state, 0, 256);
+    sr_set(ay_state, 0, 256);
+    qm_put(16, ar_alloc(2, 64 * 16));
+    qm_put(17, ar_alloc(2, (63 + 1) * 16));
+    qm_put(18, ar_alloc(2, 64 * 32));
+    qm_put(19, ar_alloc(2, 32 * 64));
+    qm_put(20, ar_alloc(2, 256 * 64));
+    qm_put(21, ar_alloc(2, 64 * 48));
+    qm_put(22, ar_alloc(2, 128 * 32));
+    qm_put(23, ar_alloc(2, 64 * 8));
+    qm_put(24, ar_alloc(2, 64 * 8));
+    ay_put(7, first);
+    start <- ar_used(1) // 32;
+    p <- first;
+    $while (p < last) {
+        $if (qm_is(p, "$stmac") != 0 && depth == 0) {
+            p <- qm_machine(p, last);
+        } $else {
+            $if (gt_kind(p) == 88) {
+                depth <- depth + 1;
+            }
+            $if (gt_kind(p) == 89) {
+                depth <- depth - 1;
+            }
+            $if (gt_kind(p) == 165) {
+                gt_fail(280, p);
+            }
+            gx_emit(p);
+            p <- p + 32;
+        }
+    }
+    gx_emit(last);
+    st_set(272, start);
+    st_set(273, ar_used(1) // 32 - start);
+    $ret 0;
+}
 # ---- part: secret_check ----
 # PART secret_check
 # LEVEL L4
@@ -26521,7 +27771,7 @@ $fn:"fw_expr"(int64 node) -> int64 {
 # PART driver
 # LEVEL L0
 # OWNER bootstrap-integration
-# REQUIRES state,strings,syscalls,hashing,messages,diagnostics,regions,tokens,lexer,token_dump,token_cursor,nodes,symbols,types,attribution,intrinsics,prescan,expression_parser,statement_parser,declaration_parser,emitter,templates,image,codegen,tree_emitter,generic_expander,trait_expander,closure_expander,async_expander
+# REQUIRES state,strings,syscalls,hashing,messages,diagnostics,regions,tokens,lexer,token_dump,token_cursor,nodes,symbols,types,attribution,intrinsics,prescan,expression_parser,statement_parser,declaration_parser,emitter,templates,image,codegen,tree_emitter,generic_expander,trait_expander,closure_expander,async_expander,machine_expander
 # PROVIDES dr_*
 # driver.vtra : the command line and the pipeline of the bootstrap compiler, the same command line as the primitive compiler:
 #   bootstrap_compiler <source> -o <output> [--arena-mb N] [--eol-semicolons] [--dump-tokens] [--dump-code] [--no-emit]
@@ -26698,6 +27948,9 @@ $fn:"dr_ladder_lex"(int64 len) -> int64 {
     }
     tk_kw_init();
     un_load_all(src, len);
+    $if (lv_on_ten(55) != 0) {
+        qm_run();
+    }
     $if (lv_on_nine(53) != 0) {
         ay_run();
     }

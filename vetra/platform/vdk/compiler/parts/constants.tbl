@@ -411,8 +411,18 @@ MSG_ASYNC_PLACE 275
 MSG_ASYNC_TARGET 276
 MSG_ASYNC_LOCAL 277
 MSG_ASYNC_LIMIT 278
+MSG_STMAC_SYNTAX 279
+MSG_STMAC_PLACE 280
+MSG_STMAC_STATE 281
+MSG_STMAC_EVENT 282
+MSG_STMAC_INIT 283
+MSG_STMAC_TRANSITION 284
+MSG_STMAC_UNREACHABLE 285
+MSG_STMAC_RULE 286
+MSG_STMAC_UNSUPPORTED 287
+MSG_STMAC_LIMIT 288
 @end
-MSG_COUNT 278
+MSG_COUNT 288
 # ==== section messages end
 
 # ==== section lexer begin
@@ -895,7 +905,7 @@ FT_MANYPARAMS 11
 FT_TRAPS 12
 @end
 # ---- limits
-LV_MAX 9                       # highest language level this compiler implements
+LV_MAX 10                      # highest language level this compiler implements
 MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
 MAX_IMPORT_DEPTH 64
 MAX_UNITS 4096
@@ -909,7 +919,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 36028797018963966    # feature bits 1 .. 54
+LV_ALL_FEATURES 72057594037927934    # feature bits 1 .. 55
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -1873,3 +1883,49 @@ AYS_BE 19
 AYS_FIRST 20                   # records of the unit being rewritten
 @end
 # ==== section async end
+# ==== section machines begin
+# (owner: machines author; LADDER_INTERFACES_L.md section 2)
+@group machine_features
+FT_STMAC 55
+@end
+@group machine_token_kinds
+TK_ST_WORD 165
+@end
+QM_STATE_MAX 64                # states of one machine
+QM_EVENT_MAX 63                # events of one machine (one more index is the completion event)
+QM_FIELD_MAX 64                # machine variables and event payload fields
+QM_METH_MAX 32                 # methods
+QM_RULE_MAX 256                # transition rules
+QM_HOOK_MAX 64                 # lifecycle hooks
+QM_PARAM_MAX 128               # event payload parameters
+QM_STATE_BYTES 256
+@group machine_state_slots
+QMS_NAME 0                     # the name string token of the machine being lowered
+QMS_NSTATES 1
+QMS_NEVENTS 2
+QMS_NFIELDS 3
+QMS_NMETH 4
+QMS_NRULES 5
+QMS_NHOOKS 6
+QMS_NPARAMS 7
+QMS_DECLN 8                    # the count written as $n, or -1
+QMS_INIT 9                     # index of the initial state, or -1
+QMS_ERRKIND 10                 # 0 none, 1 ignore, 2 error, 3 fallback
+QMS_ERRAF 11                   # action statements of the invalid event policy: first record and end
+QMS_ERRAE 12
+QMS_ERRXF 13                   # error expression: first record and end
+QMS_ERRXE 14
+QMS_ERRST 15                   # fallback state
+QMS_TSTATE 16                  # table addresses
+QMS_TEVENT 17
+QMS_TFIELD 18
+QMS_TMETH 19
+QMS_TRULE 20
+QMS_THOOK 21
+QMS_TPARAM 22
+QMS_TFINAL 23
+QMS_TREACH 24
+QMS_NFINAL 25
+QMS_USED 26                    # machines lowered so far
+@end
+# ==== section machines end

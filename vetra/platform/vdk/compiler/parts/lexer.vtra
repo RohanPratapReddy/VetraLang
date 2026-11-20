@@ -1,7 +1,7 @@
 # PART lexer
 # LEVEL L0
 # OWNER bootstrap-lexer
-# REQUIRES state,strings,hashing,messages,diagnostics,regions,tokens
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,tokens,token_extensions
 # PROVIDES lx_*
 # lexer.vtra : the lexer of the primitive level (rules: spec/primitive_language.md section 2; reference: primitive/src/lexer.inc).
 #
@@ -315,6 +315,9 @@ $fn:"lx_dollar"(int64 cur) -> int64 {
         dg_fail_id(MSG_IDENTIFIER_LONGER_THAN_60_BYTES, st_get(SL_LX_TLINE));
     }
     kw <- tk_kw_lookup(hs_fnv(cur, n), cur, n);
+    $if (kw == 0) {
+        kw <- xk_stword(cur, n);
+    }
     $if (kw == 0) {
         dg_fail_id(MSG_UNKNOWN_KEYWORD, st_get(SL_LX_TLINE));
     }

@@ -136,6 +136,28 @@ $fn:"xk_feature"(int64 kind) -> int64 {
     $ret FT_TRAPS;
 }
 
+# xk_stword(text, len) -> TK_ST_WORD when the $-lexeme (with the dollar) is a word of a state machine block ($stmac, its section words, hook words,
+# $n, $mtd, the trackers, $trigger, and every $state_ name) and language level 10 with its feature is on, else 0.
+$fn:"xk_stword"(ptr text, int64 len) -> int64 {
+    $var: ptr names <- "$stmac\0$state\0$stdef\0$stvar\0$stmtd\0$stev\0$stinit\0$stend\0$sthooks\0$stgph\0$sterr\0$mtd\0$n\0$on_enter\0$on_stay\0$on_exit\0$on_transition\0$on_timeout\0$current_state\0$prev_state\0$trigger\0";
+    $var: int64 at <- 0;
+    $var: int64 nl <- 0;
+    $if (lv_on_ten(FT_STMAC) == 0) {
+        $ret 0;
+    }
+    $if (len > 7 && sr_eq(text, "$state_", 7) != 0) {
+        $ret TK_ST_WORD;
+    }
+    $while (load_u8(names + at) != 0) {
+        nl <- sr_len(names + at);
+        $if (nl == len && sr_eq(names + at, text, len) != 0) {
+            $ret TK_ST_WORD;
+        }
+        at <- at + nl + 1;
+    }
+    $ret 0;
+}
+
 # xk_lookup(hash, text, len) -> the keyword kind of the lexeme ($-lexemes with the dollar, as and in without), 0 when it is none, when the
 # level is 0 or when the feature of the keyword is off.
 $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
@@ -233,6 +255,7 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == TK_KW_IMPL) { $ret "KW_IMPL"; }
     $if (kind == TK_KW_ASYNC) { $ret "KW_ASYNC"; }
     $if (kind == TK_KW_AWAIT) { $ret "KW_AWAIT"; }
+    $if (kind == TK_ST_WORD) { $ret "ST_WORD"; }
     $if (kind == TK_OP_FATARROW) { $ret "OP_FATARROW"; }
     $if (kind == TK_OP_AT) { $ret "OP_AT"; }
     $if (kind == TK_OP_SCOPE) { $ret "OP_SCOPE"; }
@@ -292,6 +315,7 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == TK_KW_IMPL) { $ret "'$impl'"; }
     $if (kind == TK_KW_ASYNC) { $ret "'$async'"; }
     $if (kind == TK_KW_AWAIT) { $ret "'$await'"; }
+    $if (kind == TK_ST_WORD) { $ret "a state machine word"; }
     $if (kind == TK_OP_FATARROW) { $ret "'=>'"; }
     $if (kind == TK_OP_AT) { $ret "'@'"; }
     $if (kind == TK_OP_SCOPE) { $ret "'::'"; }

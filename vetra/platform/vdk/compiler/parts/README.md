@@ -108,12 +108,15 @@ All parts listed in `order.txt` exist, are tested and are joined into the commit
 | `trait_expander` | `tx_` | 8 | traits and impls: cuts out the `$trait` declarations, lowers every `$impl` to ordinary functions (`Self` replaced, default methods added) and enters the impl in the table |
 | `closure_expander` | `cx_` | 8 | closures: closure types to structs, closures to generated functions plus environment structs built before the statement, closure calls to `f.code(f.env, ...)` |
 | `async_expander` | `ay_` | 9 | async functions: `$async $fn` to a state machine struct, constructor, `poll` and `take`; `$await` to blocks that poll a child future; loops and branches with an await to blocks (contract `LADDER_INTERFACES_K.md`) |
+| `machine_expander` | `qm_` | 10 | state machines: `$stmac` blocks parsed and checked, lowered to constants, a struct, the transition table `name_next`, the dispatch switch, `name_step`, hooks and one `name_fire_<event>` per event (contract `LADDER_INTERFACES_L.md`) |
 
 The unit main is appended by `../../tools/amalgam.sh` (`$fn:"main"(...) { $ret dr_run(argc, argv); }`, option `--entry`): a part cannot provide `main` because the part header grammar needs a prefix. The symbol budget printed by `amalgam.sh` (ceiling 16,384 live symbols at the default arena, 32,768 from `--arena-mb 34`) is 3,110 of 32,768 for the whole compiler with both rungs; the tests build it with `--arena-mb 24` and the chain primitive compiler, first, second and third generation is `../../build_chain.sh`. Features of later language levels land in new part files named for the feature, with a one-line hook in the base part.
 
 ## Language levels at the command line
 
 `--lang 9` and `$lang: 9;` select level 9, async functions and await (`LADDER_INTERFACES_K.md`; the two features `F9.01` .. `F9.02` `asyncfn await` take the feature bits 53 and 54; the part `async_expander`, called by the driver before `tx_run`).
+
+`--lang 10` and `$lang: 10;` select level 10, state machines (`LADDER_INTERFACES_L.md`; the feature `F10.01` `machines` takes the feature bit 55; the part `machine_expander`, called by the driver before `ay_run`).
 
 `--lang 8` and `$lang: 8;` select level 8, traits, methods and closures (`LADDER_INTERFACES_J.md`; the three features `F8.01` .. `F8.03` `traits traitbounds closures` take the feature bits 50 to 52; the parts `trait_table`, `trait_expander` and `closure_expander`, called by the driver around `gx_run`).
 
