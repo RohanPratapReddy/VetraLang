@@ -1,0 +1,80 @@
+# win_x86_64_api_list.inc : the API names the kit uses; W_<name> = slot index. Emits table rows only when WAPI_EMIT is set (win_x86_64_peb.inc).
+.include "common/win_x86_64_macros.inc"
+# kernel32 / kernelbase
+WAPI ExitProcess, H_kernel32
+WAPI GetStdHandle, H_kernel32
+WAPI SetStdHandle, H_kernel32
+WAPI WriteFile, H_kernel32
+WAPI ReadFile, H_kernel32
+WAPI CreateFileW, H_kernel32
+WAPI CloseHandle, H_kernel32
+WAPI SetFilePointerEx, H_kernel32
+WAPI GetFileInformationByHandle, H_kernel32
+WAPI GetFileType, H_kernel32
+WAPI FlushFileBuffers, H_kernel32
+WAPI SetEndOfFile, H_kernel32
+WAPI VirtualAlloc, H_kernel32
+WAPI VirtualFree, H_kernel32
+WAPI VirtualProtect, H_kernel32
+WAPI FlushInstructionCache, H_kernel32
+WAPI GetCurrentProcess, H_kernel32
+WAPI GetCurrentProcessId, H_kernel32
+WAPI GetCurrentThreadId, H_kernel32
+WAPI QueryPerformanceCounter, H_kernel32
+WAPI QueryPerformanceFrequency, H_kernel32
+WAPI GetSystemTimePreciseAsFileTime, H_kernel32
+WAPI Sleep, H_kernel32
+WAPI CreateThread, H_kernel32
+WAPI ExitThread, H_kernel32
+WAPI WaitForSingleObject, H_kernel32
+WAPI TlsAlloc, H_kernel32
+WAPI TlsSetValue, H_kernel32
+WAPI TlsGetValue, H_kernel32
+WAPI AddVectoredExceptionHandler, H_kernel32
+WAPI SetConsoleCtrlHandler, H_kernel32
+WAPI MoveFileExW, H_kernel32
+WAPI DeleteFileW, H_kernel32
+WAPI CreateDirectoryW, H_kernel32
+WAPI RemoveDirectoryW, H_kernel32
+WAPI SetCurrentDirectoryW, H_kernel32
+WAPI GetCurrentDirectoryW, H_kernel32
+WAPI CreatePipe, H_kernel32
+WAPI DuplicateHandle, H_kernel32
+WAPI CreateProcessW, H_kernel32
+WAPI GetExitCodeProcess, H_kernel32
+WAPI TerminateProcess, H_kernel32
+WAPI DeviceIoControl, H_kernel32
+WAPI GetLastError, H_kernel32
+WAPI SetLastError, H_kernel32
+WAPI LoadLibraryA, H_kernel32
+WAPI CreateFileMappingW, H_kernel32
+WAPI MapViewOfFile, H_kernel32
+WAPI UnmapViewOfFile, H_kernel32
+WAPI GetCommandLineW, H_kernel32
+WAPI GetEnvironmentStringsW, H_kernel32
+WAPI GetSystemInfo, H_kernel32
+# ntdll (documented user-mode stubs; the SSDT numbers in sysall.inc are never issued directly)
+WAPI RtlWaitOnAddress, H_ntdll
+WAPI RtlWakeAddressSingle, H_ntdll
+WAPI RtlWakeAddressAll, H_ntdll
+WAPI NtQueryDirectoryFile, H_ntdll
+WAPI NtDelayExecution, H_ntdll
+WAPI NtTerminateProcess, H_ntdll
+# bcryptprimitives (loaded on first use)
+WAPI ProcessPrng, H_bcryptp
+# ws2_32 (loaded on first socket call)
+WAPI WSAStartup, H_ws2
+WAPI socket, H_ws2
+WAPI connect, H_ws2
+WAPI bind, H_ws2
+WAPI listen, H_ws2
+WAPI accept, H_ws2
+WAPI sendto, H_ws2
+WAPI recvfrom, H_ws2
+WAPI shutdown, H_ws2
+WAPI setsockopt, H_ws2
+WAPI getsockopt, H_ws2
+WAPI closesocket, H_ws2
+.set W_COUNT, WIDX
+
+.set W_COUNT, WIDX
