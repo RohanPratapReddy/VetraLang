@@ -82,6 +82,8 @@ Backend caches key compiled machine code by (`chash`, target, optimization level
 
 `finish` (linear, streaming over the chunks) performs: collapse `DIDX` log to `ENTY`; renumber by the canonical traversal ([`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) Section 3); fold `FREC` into `FLOW`; compute `chash` per function, section leaf hashes, `core_hash`, `full_hash`; write the section table and clear `STREAM` and `STRM`. A sealed module and any module that is stored or shipped is canonical; a stream form is a working form only and **is never sealed**. A module that still has `STREAM` set is refused by `vbf strip`, `seal` and the VRE rematerialization (`container` check).
 
+Inode records (`INOD`, kind 16) are emitted as chunks right after their `FREC`; `subtree_end` and edge fix-ups are append-only trailer patches, see [`26-inode-linked-structure.md`](26-inode-linked-structure.md) Section 4; merge renumbering of inode ids is in its Section 6.
+
 # 7. Cross-Links
 
 [`24-replacing-the-syntax-tree.md`](24-replacing-the-syntax-tree.md) · [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`15-cross-platform-recompilation-procedure.md`](15-cross-platform-recompilation-procedure.md) · [`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md)

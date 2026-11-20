@@ -853,6 +853,7 @@ The platform documents specify the products that sit on top of the language: the
 | [`21-security-considerations.md`](../platform/vbf/21-security-considerations.md) | `platform/vbf/verifier.vtra`, `platform/vbf/hashes.vtra` |
 | [`22-comparison-with-other-formats.md`](../platform/vbf/22-comparison-with-other-formats.md) | none (comparison, status or index document; no module) |
 | [`23-implementation-status-and-pending-conventions.md`](../platform/vbf/23-implementation-status-and-pending-conventions.md) | none (comparison, status or index document; no module) |
+| [`26-inode-linked-structure.md`](../platform/vbf/26-inode-linked-structure.md) | `platform/vbf/inode.vtra` |
 
 ### `platform/seal/` (10 Specs; container, key store and trust, verification, rematerialization, hardening)
 | Specification | `vetra/` Implementation Target |
@@ -906,6 +907,7 @@ The platform documents specify the products that sit on top of the language: the
 | [`17-versioning-and-compatibility.md`](../platform/dcvbf/17-versioning-and-compatibility.md) | `platform/dcvbf/manifest.vtra` |
 | [`18-comparison-with-other-formats.md`](../platform/dcvbf/18-comparison-with-other-formats.md) | none (comparison, status or index document; no module) |
 | [`19-status-licensing-and-pending-conventions.md`](../platform/dcvbf/19-status-licensing-and-pending-conventions.md) | none (comparison, status or index document; no module) |
+| [`21-recovery-inode-links.md`](../platform/dcvbf/21-recovery-inode-links.md) | `platform/dcvbf/inode_links.vtra` |
 
 ### `platform/vvm/` (15 Specs; loader, verifier, execution links to `engines/interpreter`, launcher)
 | Specification | `vetra/` Implementation Target |

@@ -190,7 +190,13 @@ Reading order: 1, 2, 3, 4, 5, 6, 7 define the format; 9, 10, 12, 13 define its g
 
 [`2-relation-to-vir-vmar-and-conversions.md`](2-relation-to-vir-vmar-and-conversions.md) · [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md) · [`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md) · [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md) · [`../vre/7-installation-upgrade-and-distribution.md`](../vre/7-installation-upgrade-and-distribution.md) · [`../vdk/3-compiler-pipeline-and-bytecode-generation.md`](../vdk/3-compiler-pipeline-and-bytecode-generation.md) · [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md)
 
-# 9. Revision Notes (2.0 to 2.1)
+# 9. Revision Notes (2.0 to 2.1 and 2.2)
+
+| Area | Change in 2.2 |
+| :--- | :--- |
+| structure | inode-linked flat arrays replace the need for any tree: new core kind 16 `INOD`, new non-core kind 41 `ELNK`; additive, no id of 2.1 changes; defined in [`26-inode-linked-structure.md`](26-inode-linked-structure.md) |
+
+2.1 changes:
 
 | Area | Change |
 | :--- | :--- |

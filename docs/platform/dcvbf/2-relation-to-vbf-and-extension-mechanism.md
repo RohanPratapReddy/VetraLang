@@ -66,6 +66,8 @@ Kinds 48 to 63 (all assigned since 2.1) are assigned by this set (VBF reserves t
 | 62 | `RTOK` | pre-expansion tokens and expansion records | yes | 2 | no | same |
 | 63 | `RPAR` | partial-module recovery | yes | 2 | no | same |
 
+| 64 | `RLNK` | recovery links keyed by VBF inode id (kind number PENDING CONVENTION, band exhausted) | yes | 1 | no | [`21-recovery-inode-links.md`](21-recovery-inode-links.md) |
+
 Table order is ascending by kind; empty sections are omitted (VBF canonical rule on empty sections). `DCVW` is never omitted because a module with `DCV` and no wraps is meaningful (recovery policy 0, see [`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) Section 3), so `DCVW` with count 0 is the one-byte payload `00`.
 
 # 4. Hashes and Identity

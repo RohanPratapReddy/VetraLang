@@ -153,7 +153,13 @@ Reading order: 1 to 9 define DCVBF; 10 and 11 integrate the VC and the seal; 12,
 
 [`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) · [`../vbf/1-overview-and-goals.md`](../vbf/1-overview-and-goals.md) · [`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md) · [`../0-index.md`](../0-index.md)
 
-# 9. Revision Notes (2.0 to 2.1)
+# 9. Revision Notes (2.0 to 2.1 and 2.2)
+
+| Area | Change in 2.2 |
+| :--- | :--- |
+| structure | recovery rows keyed by VBF inode ids; new kind 64 `RLNK` (kind number PENDING CONVENTION, band 48 to 63 exhausted); `RAST` hangs off inodes; [`21-recovery-inode-links.md`](21-recovery-inode-links.md) |
+
+2.1 changes:
 
 | Area | Change |
 | :--- | :--- |

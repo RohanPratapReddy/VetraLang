@@ -163,6 +163,10 @@ No field of the first draft survives unchanged except the opcode numbers marked 
 
 Additive minor bump (architecture without a whole-program tree): kinds 13 to 15, 31, 36, 37, 39, 40; flag `STREAM`; features `STRM`, `GENI`. Table in [`1-overview-and-goals.md`](1-overview-and-goals.md) Section 9. No id of 2.0 changes.
 
+## 7.2a Revision 2.2
+
+Additive: core kind 16 `INOD`, non-core kind 41 `ELNK`; a 2.1 reader skips `ELNK` and refuses `INOD` only when feature use is declared. Details in [`26-inode-linked-structure.md`](26-inode-linked-structure.md) Section 7.
+
 ## 7.3 Later changes
 
 | Case | Procedure |

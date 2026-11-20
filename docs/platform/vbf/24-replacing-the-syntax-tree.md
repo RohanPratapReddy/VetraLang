@@ -51,6 +51,8 @@ Top-level statements (script style) are compiled into an anonymous function reco
 | debugging | AST annotated with locations | `DBGL` (32) lines, `DBGS` (34) scopes, `DBGI` (kind 39) **inlined-frame table and variable location ranges** (per function: inline frame tree as flat rows, value to variable range rows); strippable, non-core |
 | semantic checking that needs the whole program (borrow, escape) | whole-function or whole-module walk | per-function pass over the `FREC` (blocks and edges are explicit); cross-function facts are summaries stored in the signature (effect set, ownership of arguments) in `DIDX`, so a caller needs only the callee signature |
 
+Tree capabilities without a tree: the flat inode arrays of [`26-inode-linked-structure.md`](26-inode-linked-structure.md) provide parent, children, siblings, subtree ranges and graph edges in `O(1)`/`O(k)`; the table above names which section answers each caveat, and Section 3 of the inode document maps every AST use.
+
 # 4. New Sections of Revision 2.1
 
 | Kind | Name | Core | Content |

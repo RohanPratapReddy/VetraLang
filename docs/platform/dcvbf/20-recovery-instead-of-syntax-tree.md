@@ -50,6 +50,8 @@ Per-function granularity: a query decrypts and decodes only the segments of the 
 | debugging | VBF `DBGL`, `DBGS`, `DBGI`; `RMAP` for source |
 | generics | `RSYM` rows of instances point to the generic uid through the VBF `INST` provenance |
 
+Revision 2.2: every recovery row above may be keyed by VBF inode id and navigated in `O(1)` through the inode arrays; see [`21-recovery-inode-links.md`](21-recovery-inode-links.md).
+
 # 5. Revision Notes
 
 See [`1-overview-and-goals.md`](1-overview-and-goals.md) Section 9. Cross-links: [`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) · [`6-recovery-payload-sections.md`](6-recovery-payload-sections.md) · [`17-versioning-and-compatibility.md`](17-versioning-and-compatibility.md)
