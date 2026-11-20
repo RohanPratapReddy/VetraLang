@@ -13,7 +13,7 @@ $import: $vbf::writer;
 $import: $vbf::verifier;
 $import: $vbf::inode;
 # ---- per function state
-$buf[uint64:4096] cv_stk;
+$buf[uint64:16384] cv_stk;
 $buf[uint64:4] cv_sp;
 $buf[uint64:4] cv_cc;
 $static: VbfInodes cv_ino2;
@@ -21,7 +21,7 @@ $buf[uint8:65536] cv_inobuf;
 
 $fn:"cv_newv"(uint64 ty) -> uint64 {
     $var: uint64 id <- cv_c[3];
-    $if (id >= 4096) { cv_fail("function has too many values"); $ret 0; }
+    $if (id >= 16384) { cv_fail("function has too many values"); $ret 0; }
     cv_vty[id] <- ty; cv_c[3] <- id + 1;
     $ret id;
 }
@@ -36,7 +36,7 @@ $fn:"cv_nd"(uint64 kind, uint64 parent) -> uint64 {
 
 $fn:"cv_block_begin"(uint64 sym, uint64 nparams, uint64 base) {
     $var: uint64 k <- 0; $var: uint64 v <- 0; $var: uint64 var <- 0;
-    $if (sym >= 250) { cv_fail("function has too many blocks"); $ret; }
+    $if (sym >= 4000) { cv_fail("function has too many blocks"); $ret; }
     cv_c[7] <- 0;
     cv_putb(sym);
     cv_putc('(');

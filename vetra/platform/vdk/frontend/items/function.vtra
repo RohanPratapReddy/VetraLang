@@ -23,7 +23,7 @@ $fn:"cv_gen_fn"(uint64 fi) {
     root <- vbf_ino_add(&cv_ino, 1, 4294967295, 0, 0, 0, 0) as uint64; cv_na_reset();
     base <- cv_sp[0]; cv_stk[base] <- np; cv_sp[0] <- base + 1 + np;
     $while (k < np) {
-        cv_va[k] <- cv_fpa[fi * 8 + k]; cv_vt[k] <- cv_fpt[fi * 8 + k]; cv_vcur[k] <- 0; cv_stk[base + 1 + k] <- k;
+        cv_va[k] <- cv_fpa[fi * 16 + k]; cv_vt[k] <- cv_fpt[fi * 16 + k]; cv_vcur[k] <- 0; cv_stk[base + 1 + k] <- k;
         cv_nd(10, root);
         k += 1;
     }
@@ -47,7 +47,7 @@ $fn:"cv_gen_fn"(uint64 fi) {
     # renumber blocks in order of definition, append to the module body
     i <- 0; cnt <- 0;
     $while (i < cv_c[1]) {
-        $if (cv_fb[i] == 1 && (i == 0 || cv_fb[i - 1] == '\n')) { cv_bdef[cv_fb[i + 1] as uint64 - 1] <- cnt; cnt += 1; }
+        $if (cv_fb[i] == 1 && (i == 0 || cv_fb[i - 1] == '\n')) { cv_bdef[cv_symat(i)] <- cnt; cnt += 1; }
         i += 1;
     }
     q <- cv_c[2];
@@ -62,10 +62,10 @@ $fn:"cv_gen_fn"(uint64 fi) {
     $while (i < cv_c[1]) {
         $if (cv_fb[i] == 1) {
             cv_body[q] <- 'b'; cv_body[q + 1] <- 'b'; q += 2;
-            $var: uint64 num <- cv_bdef[cv_fb[i + 1] as uint64 - 1]; $var: uint64 dd <- 1;
+            $var: uint64 num <- cv_bdef[cv_symat(i)]; $var: uint64 dd <- 1;
             $while (num // dd >= 10) { dd *= 10; }
             $while (dd > 0) { cv_body[q] <- ('0' + (num // dd) % 10) as uint8; q += 1; dd //= 10; }
-            i += 2;
+            i += 3;
         } $else { cv_body[q] <- cv_fb[i]; q += 1; i += 1; }
         $if (q > 1040000) { cv_fail("module listing too large"); $ret; }
     }
@@ -83,7 +83,7 @@ $fn:"cv_put_type_lines"() {
         $if (cv_lk[i] == 1) { cv_put("void"); }
         $if (cv_lk[i] == 2) {
             cv_put("fn("); k <- 0;
-            $while (k < cv_ln[i]) { $if (k > 0) { cv_put(", "); } cv_putt(cv_lp[i * 8 + k]); k += 1; }
+            $while (k < cv_ln[i]) { $if (k > 0) { cv_put(", "); } cv_putt(cv_lp[i * 16 + k]); k += 1; }
             cv_put(") -> "); cv_putt(cv_lr[i]);
         }
         cv_putc('\n'); i += 1;

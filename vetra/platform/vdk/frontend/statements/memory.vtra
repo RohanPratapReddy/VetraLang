@@ -54,8 +54,8 @@ $fn:"cv_mem_prologue"(uint64 fi) {
     # parameters whose address is taken
     k <- 0;
     $while (k < np) {
-        $if ((cv_fr_scalar(cv_fpt[fi * 8 + k]) && !cv_fr_slice(cv_fpt[fi * 8 + k]) && cv_addr_taken(start, end, cv_fpa[fi * 8 + k])) || cv_lk[cv_fpt[fi * 8 + k] & 0xFFFFFFFF] == 5) {
-            n <- cv_ms_n[0]; cv_ms_tok[n] <- cv_fpa[fi * 8 + k]; cv_ms_val[n] <- cv_alloca(cv_fpt[fi * 8 + k]); cv_ms_n[0] <- n + 1;
+        $if ((cv_fr_scalar(cv_fpt[fi * 16 + k]) && !cv_fr_slice(cv_fpt[fi * 16 + k]) && cv_addr_taken(start, end, cv_fpa[fi * 16 + k])) || cv_fr_aggr(cv_fpt[fi * 16 + k])) {
+            n <- cv_ms_n[0]; cv_ms_tok[n] <- cv_fpa[fi * 16 + k]; cv_ms_val[n] <- cv_alloca(cv_fpt[fi * 16 + k]); cv_ms_n[0] <- n + 1;
         }
         k += 1;
     }
@@ -75,8 +75,8 @@ $fn:"cv_mem_prologue"(uint64 fi) {
     # spill the address-taken parameters
     k <- 0;
     $while (k < np) {
-        f <- cv_ms_find(cv_fpa[fi * 8 + k]);
-        $if (f >= 0 && !cv_fr_slice(cv_fpt[fi * 8 + k])) {
+        f <- cv_ms_find(cv_fpa[fi * 16 + k]);
+        $if (f >= 0 && !cv_fr_slice(cv_fpt[fi * 16 + k])) {
             cv_store(cv_vcur[k], cv_ms_val[f as uint64]);
             cv_vm[k] <- 1; cv_vcur[k] <- cv_ms_val[f as uint64];
         }
@@ -107,6 +107,68 @@ $fn:"cv_zero_value"(uint64 ty) -> uint64 {
     $ret id;
 }
 
+
+# initializer of an aggregate slot at addr with an array literal [a, b] or [v; n], or a struct literal Name { field: v, ... }; false leaves the expression to the generic path
+$fn:"cv_agg_init"(uint64 addr, uint64 ft, uint64 node) -> bool {
+    $var: uint64 k <- cv_lk[cv_ty_lt(ft)]; $var: uint64 el <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 ptr <- 0; $var: uint64 ea <- 0; $var: uint64 cnt <- 0;
+    $var: int64 fi <- 0; $var: uint64 st <- 0; $var: uint64 ftok <- 0; $var: uint64 ty <- 0; $var: uint64 v <- 0;
+    $if (k == 4 && cv_tk() == FL_T_PUNCT && cv_is("[")) {
+        el <- cv_fr_elem(ft); n <- cv_lb[cv_ty_lt(ft)];
+        $if (!cv_fr_scalar(el)) { cv_fail("array literal of aggregate elements not in the converted subset"); $ret true; }
+        ptr <- cv_arr_ptr(addr, ft);
+        cv_adv();
+        cv_expr(1, el, node);
+        $if (cv_c[11] != 0) { $ret true; }
+        $if (cv_is(";")) {
+            cv_adv();
+            $if (cv_tk() != FL_T_INT) { cv_fail("array literal count is not a constant"); $ret true; }
+            cnt <- cv_parse_int(cv_c[0]); cv_adv();
+            $if (cnt > n) { cv_fail("array literal longer than the array"); $ret true; }
+            $if (cnt > 256) { cv_fail("array literal fill too large for the converted subset"); $ret true; }
+            cv_coerce(el);
+            $if (cv_c[8] != 1) { v <- cv_mat(); cv_set(0, v, el); }
+            i <- 0;
+            $while (i < cnt && cv_c[11] == 0) {
+                ea <- cv_op2(ptr, cv_const(cv_ty_u64(), i as int64), cv_fr_ptrto(el), "gep.elem.pu");
+                cv_store_result(ea, el);
+                i += 1;
+            }
+        } $else {
+            i <- 0;
+            $loop {
+                $if (i >= n) { cv_fail("array literal longer than the array"); $ret true; }
+                ea <- cv_op2(ptr, cv_const(cv_ty_u64(), i as int64), cv_fr_ptrto(el), "gep.elem.pu");
+                cv_store_result(ea, el);
+                i += 1;
+                $if (cv_is(",")) { cv_adv(); $if (cv_is("]")) { $break; } cv_expr(1, el, node); $if (cv_c[11] != 0) { $ret true; } }
+                $else { $break; }
+            }
+        }
+        cv_expect("]");
+        $ret true;
+    }
+    $if (k == 5 && cv_tk() == FL_T_IDENT && cv_tkn(1) == FL_T_PUNCT && cv_isn(1, "{")) {
+        st <- cv_lb[cv_ty_lt(ft)];
+        $if (!cv_same(cv_c[0], cv_stn[st])) { $ret false; }
+        cv_adv(); cv_adv();
+        $while (!cv_is("}") && cv_tk() != FL_T_EOF && cv_c[11] == 0) {
+            ftok <- cv_c[0];
+            fi <- cv_st_field(st, ftok);
+            $if (fi < 0) { cv_fail("unknown field"); $ret true; }
+            cv_adv(); cv_expect(":");
+            ty <- cv_stt[st * 32 + (fi as uint64)];
+            $if (!cv_fr_scalar(ty) || cv_fr_slice(ty)) { cv_fail("struct literal field of this type not in the converted subset"); $ret true; }
+            cv_expr(1, ty, node);
+            ea <- cv_op2i(addr, fi, cv_fr_ptrto(ty), "gep.field.p");
+            cv_store_result(ea, ty);
+            $if (cv_is(",")) { cv_adv(); }
+        }
+        cv_expect("}");
+        $ret true;
+    }
+    $ret false;
+}
+
 # declarations the integer path does not cover; false leaves the statement to it
 $fn:"cv_mem_var"(uint64 parent) -> bool {
     $var: int64 f <- 0; $var: uint64 ft <- 0; $var: uint64 e <- 0; $var: int64 slot <- 0; $var: uint64 node <- 0; $var: uint64 v <- 0; $var: uint64 id <- 0;
@@ -124,7 +186,7 @@ $fn:"cv_mem_var"(uint64 parent) -> bool {
     v <- cv_c[4];
     $if (slot >= 0) {
         cv_va[v] <- e; cv_vt[v] <- ft; cv_vcur[v] <- cv_ms_val[slot as uint64]; cv_vm[v] <- 1; cv_c[4] <- v + 1;
-        $if (cv_is("<-")) { cv_adv(); cv_expr(1, ft, node); cv_store_result(cv_ms_val[slot as uint64], ft); }
+        $if (cv_is("<-")) { cv_adv(); $if (!cv_agg_init(cv_ms_val[slot as uint64], ft, node)) { cv_expr(1, ft, node); cv_store_result(cv_ms_val[slot as uint64], ft); } }
         $else { id <- cv_zero_value(ft); cv_store(id, cv_ms_val[slot as uint64]); }
         cv_expect(";"); cv_nd(11, node); $ret true;
     }

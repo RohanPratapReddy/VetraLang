@@ -9,20 +9,20 @@ $import: $vbf::writer;
 $import: $vbf::verifier;
 $import: $vbf::inode;
 # ---- listing types: front type = listing id | signed << 32
-$buf[uint64:8] cv_tmpp;
+$buf[uint64:16] cv_tmpp;
 $fn:"cv_lt_intern"(uint64 kind, uint64 bits, uint64 ret, uint64 np) -> uint64 {
     $var: uint64 i <- 0; $var: uint64 k <- 0; $var: bool eq <- true;
     $while (i < cv_lt[0]) {
         $if (cv_lk[i] == kind && cv_lb[i] == bits && cv_lr[i] == ret && cv_ln[i] == np) {
             eq <- true; k <- 0;
-            $while (k < np) { $if (cv_lp[i * 8 + k] != cv_tmpp[k]) { eq <- false; } k += 1; }
+            $while (k < np) { $if (cv_lp[i * 16 + k] != cv_tmpp[k]) { eq <- false; } k += 1; }
             $if (eq) { $ret i; }
         }
         i += 1;
     }
     $if (cv_lt[0] >= 1000) { cv_fail("type table full"); $ret 0; }
     i <- cv_lt[0]; cv_lk[i] <- kind; cv_lb[i] <- bits; cv_lr[i] <- ret; cv_ln[i] <- np; k <- 0;
-    $while (k < np) { cv_lp[i * 8 + k] <- cv_tmpp[k]; k += 1; }
+    $while (k < np) { cv_lp[i * 16 + k] <- cv_tmpp[k]; k += 1; }
     cv_lt[0] += 1;
     $ret i;
 }

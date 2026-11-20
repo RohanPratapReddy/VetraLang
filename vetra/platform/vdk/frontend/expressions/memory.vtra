@@ -200,6 +200,7 @@ $fn:"cv_cast"(uint64 parent) {
     $if (cv_c[8] == 4) { cv_load_place(); }
     $if (cv_c[8] != 0) { cv_fail("cast of this value not in the converted subset"); $ret; }
     v <- cv_c[9]; st <- cv_c[10]; sk <- cv_lk[cv_ty_lt(st)];
+    $if ((sk == 6 || k == 6) && cv_cast_float(tt, st, v)) { $ret; }
     $if (sk == 0 && k == 0) {
         sb <- cv_ty_bits(st); db <- cv_ty_bits(tt);
         $if (db == sb) { cv_set(0, v, tt); $ret; }
@@ -259,7 +260,9 @@ $fn:"cv_unary"(uint64 want, uint64 parent) {
         $ret;
     }
     cv_place(want, parent);
-    $if (cv_c[11] == 0 && cv_c[8] == 4) { cv_decay_or_load(); }
+    $if (cv_c[11] == 0 && cv_c[8] == 4) {
+        $if (want != 0 && cv_lk[cv_ty_lt(want)] == 4 && cv_c[10] == want) { cv_load_place(); } $else { cv_decay_or_load(); }
+    }
     cv_as_loop(parent);
     $ret;
 }

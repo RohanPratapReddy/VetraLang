@@ -42,7 +42,7 @@ $fn:"cv_str_decode"(uint64 tok, uint64 off) -> uint64 {
                 $if (a >= b) { $ret 99999; }
                 $if (u < 128) { c <- u; }
                 $else {
-                    $if (off + n + 4 > 16384) { $ret 99999; }
+                    $if (off + n + 4 > 262144) { $ret 99999; }
                     $if (u < 2048) { cv_sd[off + n] <- (192 | (u >&s 6)) as uint8; cv_sd[off + n + 1] <- (128 | (u & 63)) as uint8; n += 2; }
                     $else $if (u < 65536) { cv_sd[off + n] <- (224 | (u >&s 12)) as uint8; cv_sd[off + n + 1] <- (128 | ((u >&s 6) & 63)) as uint8; cv_sd[off + n + 2] <- (128 | (u & 63)) as uint8; n += 3; }
                     $else { cv_sd[off + n] <- (240 | (u >&s 18)) as uint8; cv_sd[off + n + 1] <- (128 | ((u >&s 12) & 63)) as uint8; cv_sd[off + n + 2] <- (128 | ((u >&s 6) & 63)) as uint8; cv_sd[off + n + 3] <- (128 | (u & 63)) as uint8; n += 4; }
@@ -50,7 +50,7 @@ $fn:"cv_str_decode"(uint64 tok, uint64 off) -> uint64 {
                 }
             } $else { $ret 99999; }
         }
-        $if (off + n >= 16384) { $ret 99999; }
+        $if (off + n >= 262144) { $ret 99999; }
         cv_sd[off + n] <- c as uint8; n += 1; a += 1;
     }
     $ret n;
@@ -68,7 +68,7 @@ $fn:"cv_str_intern"(uint64 tok) -> uint64 {
         }
         i += 1;
     }
-    $if (cv_sn[0] >= 500) { $ret 99999; }
+    $if (cv_sn[0] >= 2000) { $ret 99999; }
     cv_so[i] <- off; cv_sl[i] <- n; cv_sn[0] <- i + 1; cv_sn[1] <- off + n;
     $ret i;
 }
@@ -91,14 +91,14 @@ $fn:"cv_str_lit"(uint64 parent) {
 # string numbers used by the body in order of first reference: cv_su[string] = rank + 1, cv_sr[rank] = string
 $fn:"cv_str_scan"() {
     $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 v <- 0; $var: uint64 n <- 0;
-    $while (i < 512) { cv_su[i] <- 0; i += 1; }
+    $while (i < 2048) { cv_su[i] <- 0; i += 1; }
     cv_sn[2] <- 0;
     i <- 0;
     $while (i + 2 < cv_c[2]) {
         $if (cv_body[i] == '%' && cv_body[i + 1] == 'c' && cv_body[i + 2] >= '0' && cv_body[i + 2] <= '9') {
             j <- i + 2; v <- 0;
             $while (j < cv_c[2] && cv_body[j] >= '0' && cv_body[j] <= '9') { v <- v * 10 + (cv_body[j] as uint64 - '0'); j += 1; }
-            $if (v < 512 && cv_su[v] == 0) { n <- cv_sn[2]; cv_su[v] <- n + 1; cv_sr[n] <- v; cv_sn[2] <- n + 1; }
+            $if (v < 2048 && cv_su[v] == 0) { n <- cv_sn[2]; cv_su[v] <- n + 1; cv_sr[n] <- v; cv_sn[2] <- n + 1; }
             i <- j;
         } $else { i += 1; }
     }
@@ -174,7 +174,7 @@ $fn:"cv_sys_ext"(uint64 k, uint64 n) -> uint64 {
     $if (x >= 4096) { cv_fail("extern table full"); $ret 0; }
     pk <- 64 | (1 <&s 8);
     cv_xo[x] <- 0; cv_xl[x] <- 0; cv_xu[x] <- u; cv_xk[x] <- cv_sys[1]; cv_sys[1] += 1; cv_xnp[x] <- n; cv_xrt[x] <- pk; cv_xuse[x] <- 0;
-    i <- 0; $while (i < n) { cv_xpt[x * 8 + i] <- pk; i += 1; }
+    i <- 0; $while (i < n) { cv_xpt[x * 16 + i] <- pk; i += 1; }
     cv_xn[0] <- x + 1;
     cv_sysm[k * 8 + n] <- x + 1;
     $ret x;

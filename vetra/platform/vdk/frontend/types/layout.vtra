@@ -185,9 +185,9 @@ $fn:"cv_struct_scan_a"() {
                 p <- p + 2; n <- 0; ok <- true;
                 $while (ok && p < fl_stat[0] && !cv_teq_at(p, "}")) {
                     f <- cv_ty_front(p);
-                    $if (f < 0 || n >= 8 || fl_tk_kind[cv_tq[0]] != FL_T_IDENT) { ok <- false; }
+                    $if (f < 0 || n >= 16 || fl_tk_kind[cv_tq[0]] != FL_T_IDENT) { ok <- false; }
                     $else {
-                        cv_stf[s * 32 + n] <- cv_tq[0]; cv_stt[s * 32 + n] <- f as uint64; cv_lp[lt * 8 + n] <- (f as uint64) & 0xFFFFFFFF; n += 1;
+                        cv_stf[s * 32 + n] <- cv_tq[0]; cv_stt[s * 32 + n] <- f as uint64; cv_lp[lt * 16 + n] <- (f as uint64) & 0xFFFFFFFF; n += 1;
                         p <- cv_tq[0] + 1;
                         $if (cv_teq_at(p, ";") || cv_teq_at(p, ",")) { p += 1; }
                     }
@@ -210,8 +210,8 @@ $fn:"cv_ty_ncomp"(uint64 t) -> uint64 {
 }
 $fn:"cv_ty_comp"(uint64 t, uint64 j) -> uint64 {
     $var: uint64 k <- cv_lk[t];
-    $if (k == 2) { $if (j < cv_ln[t]) { $ret cv_lp[t * 8 + j]; } $ret cv_lr[t]; }
-    $if (k == 5) { $ret cv_lp[t * 8 + j]; }
+    $if (k == 2) { $if (j < cv_ln[t]) { $ret cv_lp[t * 16 + j]; } $ret cv_lr[t]; }
+    $if (k == 5) { $ret cv_lp[t * 16 + j]; }
     $ret cv_lr[t];
 }
 
@@ -242,10 +242,9 @@ $fn:"cv_decl_param"(uint64 fi, uint64 np) -> uint64 {
     ft <- t as uint64; e <- cv_tq[0];
     $if (e >= fl_stat[0] || fl_tk_kind[e] != FL_T_IDENT) { cv_fail("parameter shape not in the converted subset"); $ret 99; }
     $if (cv_c[12] != 0 && !cv_ext_ok(ft)) { cv_fail("parameter type not in the converted subset"); $ret 99; }
-    $if (cv_lk[ft & 0xFFFFFFFF] == 4) { cv_fail("array parameter not in the converted subset"); $ret 99; }
-    $if (np >= 8 || (cv_fr_slice(ft) && np >= 7)) { cv_fail("more than eight parameters"); $ret 99; }
-    cv_fpt[fi * 8 + np] <- ft; cv_fpa[fi * 8 + np] <- e; np += 1;
-    $if (cv_fr_slice(ft)) { cv_fpt[fi * 8 + np] <- cv_ty_int(64, 0); cv_fpa[fi * 8 + np] <- cv_fa[fi]; np += 1; }
+    $if (np >= 16 || (cv_fr_slice(ft) && np >= 15)) { cv_fail("more than fifteen parameters"); $ret 99; }
+    cv_fpt[fi * 16 + np] <- ft; cv_fpa[fi * 16 + np] <- e; np += 1;
+    $if (cv_fr_slice(ft)) { cv_fpt[fi * 16 + np] <- cv_ty_int(64, 0); cv_fpa[fi * 16 + np] <- cv_fa[fi]; np += 1; }
     cv_c[0] <- e + 1;
     $ret np;
 }

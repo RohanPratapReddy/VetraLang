@@ -1,0 +1,18 @@
+$fn:"scale"(float64 a, float64 b) -> float64 {
+    $var: float64 s <- a;
+    $if (a < b) { s <- a * b + 1.5; }
+    $if (s >= 2.5e-3) { s <- s / b - -0.25; }
+    $ret s;
+}
+$fn:"narrow"(float32 a) -> float32 {
+    $var: float32 r <- a * 0.1 - 3.0;
+    $if (r != a) { r <- r % 2.0; }
+    $ret r;
+}
+$fn:"casts"(int64 n, uint32 u, float64 d) -> int64 {
+    $var: float64 x <- n as float64 + u as float64;
+    $var: float32 y <- x as float32;
+    $var: float64 z <- y as float64 * d;
+    $if (z > 1e10) { $ret z as int64; }
+    $ret z as uint8 as int64;
+}

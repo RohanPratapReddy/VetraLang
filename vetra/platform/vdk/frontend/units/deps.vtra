@@ -39,6 +39,37 @@ $fn:"cv_pre_add"(uint64 from) {
     $ret;
 }
 
+# export filter of an imported unit: the names listed by its own export declarations ($export: { a, b }); a unit without any is fully visible
+$fn:"cv_dep_has_exports"() -> bool {
+    $var: uint64 j <- 0;
+    $while (j < fl_stat[0]) { $if (fl_tk_kind[j] == FL_T_DOLLAR && cv_teq_at(j, "$export")) { $ret true; } j += 1; }
+    $ret false;
+}
+$fn:"cv_dep_exported"(uint64 name) -> bool {
+    $var: uint64 j <- 0; $var: uint64 k <- 0;
+    $while (j < fl_stat[0]) {
+        $if (fl_tk_kind[j] == FL_T_DOLLAR && cv_teq_at(j, "$export")) {
+            k <- j + 1;
+            $while (k < fl_stat[0] && !cv_teq_at(k, "{") && !cv_teq_at(k, ";")) { k += 1; }
+            $if (k < fl_stat[0] && cv_teq_at(k, "{")) {
+                k += 1;
+                $while (k < fl_stat[0] && !cv_teq_at(k, "}")) {
+                    $if (fl_tk_kind[k] == FL_T_IDENT && fl_tk_b[k] - fl_tk_a[k] == fl_tk_b[name] - fl_tk_a[name] - 2 && cv_dep_name_is(k, name)) { $ret true; }
+                    k += 1;
+                }
+            }
+        }
+        j += 1;
+    }
+    $ret false;
+}
+# the identifier token k spells the quoted function name token name without its quotes
+$fn:"cv_dep_name_is"(uint64 k, uint64 name) -> bool {
+    $var: uint64 a <- fl_tk_a[k] as uint64; $var: uint64 b <- fl_tk_b[k] as uint64; $var: uint64 c <- (fl_tk_a[name] as uint64) + 1; $var: uint64 i <- 0;
+    $while (a + i < b) { $if (cv_src[a + i] != cv_src[c + i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
 $fn:"cv_dep_load"(&[uint8] src) -> int64 {
     $var: uint64 i <- 0; $var: uint64 u <- 0; $var: uint64 fi <- 0; $var: uint64 k <- 0; $var: uint64 a <- 0; $var: uint64 len <- 0; $var: uint64 x <- 0; $var: uint64 n <- 0;
     $var: Sha256 s;
@@ -59,14 +90,15 @@ $fn:"cv_dep_load"(&[uint8] src) -> int64 {
     u <- cv_xn[2]; cv_xn[2] <- u + 1;
     hash_sha256_init(&s); hash_sha256_update(&s, src); hash_sha256_finish(&s, cv_xdig[u * 32:u * 32 + 32]);
     fi <- 0;
+    $var: bool filt <- cv_dep_has_exports();
     $while (fi < cv_fn[0] && cv_xn[0] < 4096) {
         a <- (fl_tk_a[cv_fa[fi]] as uint64) + 1; len <- (fl_tk_b[cv_fa[fi]] as uint64) - a - 1;
-        $if (cv_xn[1] + len < 262144) {
+        $if (cv_xn[1] + len < 262144 && (!filt || cv_dep_exported(cv_fa[fi]))) {
             x <- cv_xn[0];
             k <- 0; $while (k < len) { cv_xnm[cv_xn[1] + k] <- cv_src[a + k]; k += 1; }
             cv_xo[x] <- cv_xn[1]; cv_xl[x] <- len; cv_xn[1] += len;
             cv_xu[x] <- u; cv_xk[x] <- fi; cv_xnp[x] <- cv_fnp[fi]; cv_xrt[x] <- cv_pack_ty(cv_fret[fi]); cv_xuse[x] <- 0;
-            k <- 0; $while (k < cv_fnp[fi]) { cv_xpt[x * 8 + k] <- cv_pack_ty(cv_fpt[fi * 8 + k]); k += 1; }
+            k <- 0; $while (k < cv_fnp[fi]) { cv_xpt[x * 16 + k] <- cv_pack_ty(cv_fpt[fi * 16 + k]); k += 1; }
             cv_xn[0] += 1;
         }
         fi += 1;
