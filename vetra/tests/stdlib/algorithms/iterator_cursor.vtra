@@ -1,0 +1,44 @@
+$lang: 9;
+# iter_cursor : known answers for the iterator categories, index cursors, range sources, adaptor arithmetic and the zip_eq and exactly_one checks.
+$import: $tk::testkit;
+$import: $sc::algorithms;
+$fn:"collect_sum"(&IterRange r, &uint64 count) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 sum <- 0; $var: uint64 n <- 0; $var: uint64 weight <- 1;
+    $while (iter_range_next(r, &v)) { sum += v * weight; weight += 1; n += 1; }
+    *count <- n;
+    $ret sum;
+}
+$fn:"main"() -> int64 {
+    $var: SliceCursor c; $var: SliceCursor d; $var: IterRange r; $var: uint64 idx <- 0; $var: uint64 n <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0;
+    tk_init();
+    tk_check("categories", iter_category_satisfies(CAT_CONTIGUOUS, CAT_INPUT) && iter_category_satisfies(CAT_RANDOM_ACCESS, CAT_BIDIRECTIONAL) && !iter_category_satisfies(CAT_FORWARD, CAT_BIDIRECTIONAL) && iter_category_satisfies(CAT_INPUT, CAT_INPUT));
+    iter_cursor_new(&c, 3, CAT_FORWARD);
+    tk_check("cursor_forward_walk", iter_cursor_next(&c, &idx) && idx == 0 && iter_cursor_next(&c, &idx) && idx == 1 && iter_cursor_remaining(&c) == 1 && iter_cursor_next(&c, &idx) && idx == 2 && !iter_cursor_next(&c, &idx));
+    iter_cursor_new(&c, 3, CAT_FORWARD);
+    tk_check("cursor_forward_limits", iter_cursor_advance(&c, 0 - 1) == 13300 && iter_cursor_advance(&c, 2) == 13300 && iter_cursor_advance(&c, 1) == 0 && c.pos == 1 && !iter_cursor_prev(&c, &idx));
+    iter_cursor_new(&c, 5, CAT_BIDIRECTIONAL);
+    iter_cursor_advance(&c, 1); iter_cursor_advance(&c, 1);
+    tk_check("cursor_bidirectional", iter_cursor_prev(&c, &idx) && idx == 1 && iter_cursor_advance(&c, 0 - 1) == 0 && c.pos == 0 && iter_cursor_advance(&c, 0 - 1) == 13311 && iter_cursor_advance(&c, 3) == 13300);
+    iter_cursor_new(&c, 10, CAT_RANDOM_ACCESS); iter_cursor_new(&d, 10, CAT_RANDOM_ACCESS);
+    tk_check("cursor_random_access", iter_cursor_advance(&c, 7) == 0 && iter_cursor_distance(&d, &c) == 7 && iter_cursor_distance(&c, &d) == 0 - 7 && iter_cursor_advance(&c, 4) == 13311 && iter_cursor_advance(&c, 3) == 0 && iter_cursor_remaining(&c) == 0 && iter_cursor_advance(&c, 0 - 10) == 0 && c.pos == 0);
+    iter_range_new(&r, 2, 10, 3);
+    tk_check("range_len", iter_range_len(&r) == 3);
+    tk_check("range_values", collect_sum(&r, &n) == 2 * 1 + 5 * 2 + 8 * 3 && n == 3);
+    iter_range_new(&r, 2, 10, 3); iter_range_rev(&r);
+    tk_check("range_reverse_values", collect_sum(&r, &n) == 8 * 1 + 5 * 2 + 2 * 3 && n == 3);
+    iter_range_new(&r, 5, 5, 1);
+    tk_check("range_empty", iter_range_len(&r) == 0 && collect_sum(&r, &n) == 0 && n == 0);
+    iter_range_new(&r, 0, 5, 0);
+    tk_check("range_zero_step", iter_range_len(&r) == 0 && collect_sum(&r, &n) == 0);
+    iter_range_new(&r, 0, 4, 1); iter_range_rev(&r);
+    tk_check("range_reverse_unit", collect_sum(&r, &n) == 3 * 1 + 2 * 2 + 1 * 3 + 0 && n == 4);
+    iter_range_new(&r, 7, 8, 100); iter_range_rev(&r);
+    tk_check("range_reverse_single", collect_sum(&r, &n) == 7 && n == 1);
+    tk_check("adaptor_sizes", iter_take_len(10, 3) == 3 && iter_take_len(2, 3) == 2 && iter_skip_len(10, 3) == 7 && iter_skip_len(2, 3) == 0 && iter_step_by_len(10, 3) == 4 && iter_step_by_len(9, 3) == 3 && iter_step_by_len(5, 0) == 0);
+    tk_check("window_counts", iter_windows_count(10, 3) == 8 && iter_windows_count(2, 3) == 0 && iter_windows_count(5, 0) == 0 && iter_chunks_count(10, 3) == 4 && iter_chunks_exact_count(10, 3) == 3 && iter_chunks_count(0, 3) == 0 && iter_chunks_count(4, 0) == 0);
+    tk_check("window_bounds", iter_window_bounds(10, 3, 7, &lo, &hi) == 0 && lo == 7 && hi == 10 && iter_window_bounds(10, 3, 8, &lo, &hi) == 13311);
+    tk_check("chunk_bounds_at", iter_chunk_bounds_at(10, 3, 3, &lo, &hi) == 0 && lo == 9 && hi == 10 && iter_chunk_bounds_at(10, 3, 1, &lo, &hi) == 0 && lo == 3 && hi == 6 && iter_chunk_bounds_at(10, 3, 4, &lo, &hi) == 13311);
+    tk_check("zip_eq_and_exactly_one", iter_try_zip_eq(3, 3) == 0 && iter_try_zip_eq(3, 4) == 13306 && iter_try_exactly_one(1) == 0 && iter_try_exactly_one(0) == 13308 && iter_try_exactly_one(2) == 13309 && iter_try_at_most_one(0) == 0 && iter_try_at_most_one(2) == 13309);
+    tk_check("error_names", iter_error_name(13300) == "ERR_ITER_CATEGORY_UNSUPPORTED" && iter_error_name(13310) == "ERR_ITER_CANCELLED" && iter_error_name(5) == "");
+    $ret tk_finish();
+}

@@ -4,7 +4,7 @@ The standard library. Each domain folder holds `src/`; each module is a facade `
 
 | Folder | Content |
 | :--- | :--- |
-| `core/` | the core modules: clib, collections, encoding, errors, fs, hash, io, mem, memory_ops_casting, memory_resources, strings_format, sync, time, utilities |
+| `core/` | the core modules: algorithms, clib, data_structures, encoding, errors, fs, hash, io, mem, memory_ops_casting, memory_resources, strings_format, sync, time, utilities |
 | `math/src/` | the math module |
 
 ## Module folder

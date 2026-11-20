@@ -197,12 +197,12 @@ vetra/
 │   └── testing_bench/                       # `$test`, `$bench`, fuzzing, property testing & coverage runner
 │
 ├── std/                                         # All 136 Pure-Vetra Standard Library implementations (13 domains); README.md BUILT; each module = facade <module>.vtra + parts folder <module>/ (Section 2.1)
-│   ├── core/                                    # 40 modules: algorithms, clib, collections, compress, data_structures,
+│   ├── core/                                    # 38 modules: algorithms, algorithms_topological, clib, compress, data_structures,
 │   │                                            #+ concurrency, config_readers, debug, encoding, errors,
 │   │                                            #+ flowchart, fs, future_typing_annotations, generic_programming,
-│   │                                            #+ hash, higher_order_functions, hooks, io, iterators_algorithms, lint_analysis, mem,
+│   │                                            #+ hash, higher_order_functions, hooks, io, lint_analysis, mem,
 │   │                                            #+ memory_ops_casting, memory_resources, profiler, profiling_inspection, regex, routines,
-│   │                                            #+ serialization_marshal, stl_containers, streams, strings_format, string_methods, sync, syntax_highlighting, testing, time, utilities
+│   │                                            #+ serialization_marshal, streams, strings_format, string_methods, sync, syntax_highlighting, testing, time, utilities
 │   │                                            #+ compress/ holds the VLZ codec and dictionary generator parts (vlz_decoder, vlz_reference_encoder, vlz_dictionary) used by platform/vbf
 │   ├── file/                                    # 12 modules: archive_bundle, csv_tsv, excel, external_store_formats, json_jsonl, media_formats,
 │   │                                            #+ parquet_arrow, pdf_docx, sqlite_hdf5_binary, text_markdown, xml_html, yaml_toml_ini
@@ -434,7 +434,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tools/check_layout.sh` compares module names only and cannot test them.
 | Specification Document | `vetra/` Implementation Target |
 | :--- | :--- |
-| [`collections-and-data-structures.md`](../conventions/collections-and-data-structures.md) | `compiler/ast/src/exprs.vtra`, `std/core/collections.vtra` |
+| [`collections-and-data-structures.md`](../conventions/collections-and-data-structures.md) | `compiler/ast/src/exprs.vtra`, `std/core/data_structures.vtra` |
 | [`conditional,control-and-loops.md`](../conventions/conditional,control-and-loops.md) | `compiler/parser/src/parser_core.vtra`, `compiler/vir/src/lowering.vtra` |
 | [`constants,notations-and-operators.md`](../conventions/constants,notations-and-operators.md) | `compiler/lexer/src/tokens.vtra`, `compiler/sema/src/type_resolver.vtra` |
 | [`containers-and-constants.md`](../conventions/containers-and-constants.md) | `compiler/ast/src/exprs.vtra`, `compiler/sema/src/type_resolver.vtra` |
@@ -500,8 +500,10 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`byte-dtype-and-operations.md`](../conventions/byte-dtype-and-operations.md) | `std/core/scalar_dtypes/vpi.vtra` (resolved: lives in `std/core`, part group `byte_*` of the directory package `std/core/scalar_dtypes/`) |
 | [`fraction-and-decimal-dtypes-and-operations.md`](../conventions/fraction-and-decimal-dtypes-and-operations.md) | `std/core/scalar_dtypes/vpi.vtra` (resolved: one spec, part groups `fraction_*` and `decimal_*` of the directory package `std/core/scalar_dtypes/`; tag blocks 0xB_ fraction and 0xC_ decimal) |
 | [`string-dtype-and-operations.md`](../conventions/string-dtype-and-operations.md) | `std/core/string_dtype/vpi.vtra` (resolved 2026-11-19: lives in `std/core`; `strings_format` keeps the formatting library) |
-| [`stack-container-and-operations.md`](../conventions/stack-container-and-operations.md) | `std/core/stack/vpi.vtra` (resolved 2026-11-19: lives in `std/core`; `std/core/data_structures` re-exports it) |
+| [`stack-container-and-operations.md`](../conventions/stack-container-and-operations.md) | `std/core/data_structures/stack_header.vtra`, `std/core/data_structures/stack_ops.vtra` (resolved 2026-11-19: lives in `std/core`; merged into `data_structures` as parts, see `docs/std/merge-map-collections.md`) |
+| [`unified-value-container-format.md`](../conventions/unified-value-container-format.md) | `std/core/value_container/` (directory package with the facade file vpi: the reference codec of the unified value container, parts named by function) |
 | [`std-algorithms-library.md`](../std/core/std-algorithms-library.md) | `algorithms.vtra` |
+| [`std-algorithms-library.md`](../std/core/std-algorithms-library.md) | `algorithms_topological.vtra` |
 | [`std-data-structures-library.md`](../std/core/std-data-structures-library.md) | `data_structures.vtra` |
 | [`std-algorithms-library.md`](../std/core/std-algorithms-library.md) | `std/core/sync_lazy/` (lazy initialisation helper package of the sync module) |
 | [`std-clib-library.md`](../std/core/std-clib-library.md) | `clib.vtra` |
@@ -510,12 +512,10 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-bit-fields-library.md`](../std/core/std-bit-fields-library.md) | `bit_fields.vtra` |
 | [`std-config-readers-library.md`](../std/core/std-config-readers-library.md) | `config_readers.vtra` |
 | [`std-contextvars-library.md`](../std/core/std-contextvars-library.md) | `contextvars.vtra` |
-| [`std-graphlib-library.md`](../std/core/std-graphlib-library.md) | `graphlib.vtra` |
 | [`std-html-entities-library.md`](../std/core/std-html-entities-library.md) | `html_entities.vtra` |
 | [`std-sched-library.md`](../std/core/std-sched-library.md) | `sched.vtra` |
 | [`std-schema-rules-library.md`](../std/core/std-schema-rules-library.md) | `schema_rules.vtra` |
 | [`std-zoneinfo-library.md`](../std/core/std-zoneinfo-library.md) | `zoneinfo.vtra` |
-| [`std-collections-library.md`](../std/core/std-collections-library.md) | `collections.vtra` |
 | [`std-compress-library.md`](../std/core/std-compress-library.md) | `compress.vtra` |
 | [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md) | `generic_programming.vtra` |
 | [`std-concurrency-library.md`](../std/core/std-concurrency-library.md) | `concurrency.vtra` |
@@ -528,7 +528,6 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-hash-library.md`](../std/core/std-hash-library.md) | `hash.vtra` |
 | [`std-hooks-library.md`](../std/core/std-hooks-library.md) | `hooks.vtra` |
 | [`std-io-library.md`](../std/core/std-io-library.md) | `io.vtra` |
-| [`std-iterators-and-algorithms-library.md`](../std/core/std-iterators-and-algorithms-library.md) | `iterators_algorithms.vtra` |
 | [`std-lint-and-analysis-library.md`](../std/core/std-lint-and-analysis-library.md) | `lint_analysis.vtra` |
 | [`std-mem-library.md`](../std/core/std-mem-library.md) | `mem.vtra` |
 | [`std-memory-ops-and-casting-library.md`](../std/core/std-memory-ops-and-casting-library.md) | `memory_ops_casting.vtra` |
@@ -538,7 +537,6 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-regex-library.md`](../std/core/std-regex-library.md) | `regex.vtra` |
 | [`std-routines-library.md`](../std/core/std-routines-library.md) | `routines.vtra` |
 | [`std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md) | `serialization_marshal.vtra` |
-| [`std-stl-containers-library.md`](../std/core/std-stl-containers-library.md) | `stl_containers.vtra` |
 | [`std-streams-library.md`](../std/core/std-streams-library.md) | `streams.vtra` |
 | [`std-strings-and-format-library.md`](../std/core/std-strings-and-format-library.md) | `strings_format.vtra` |
 | [`std-sync-library.md`](../std/core/std-sync-library.md) | `sync.vtra` |
@@ -554,7 +552,6 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-native-ffi-library.md`](../std/core/std-native-ffi-library.md) | `native_ffi.vtra` |
 | [`std-windows-services-library.md`](../std/core/std-windows-services-library.md) | `windows_services.vtra` |
 | [`std-builtins-ref-library.md`](../std/core/std-builtins-ref-library.md) | `builtins_ref.vtra` |
-| [`std-heap-bisect-library.md`](../std/core/std-heap-bisect-library.md) | `heap_bisect.vtra` |
 | [`std-pretty-print-library.md`](../std/core/std-pretty-print-library.md) | `pretty_print.vtra` |
 | [`std-identifiers-library.md`](../std/core/std-identifiers-library.md) | `identifiers.vtra` |
 | [`std-operator-funcs-library.md`](../std/core/std-operator-funcs-library.md) | `operator_funcs.vtra` |

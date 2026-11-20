@@ -115,8 +115,8 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 6 | `backend` | [`std-backend-workers`](../../std/backend/std-backend-workers-library.md) | `$std::backend::workers` | std | `.vlib` | lazy | net, thr, clock, rng | concurrency, time, backend |
 | 7 | `core` | [`std-algo`](../../std/core/std-algorithms-library.md) | `$std::algo` | alloc | `.vlib` | lazy | none | collections, numerics |
 | 8 | `core` | [`std-clib`](../../std/core/std-clib-library.md) | `$std::clib` | std | `.vlib` | lazy | ffi, fs, clock | strings-and-format, time, process |
-| 9 | `core` | [`std-collections`](../../std/core/std-collections-library.md) | `$std::collections::abc` | alloc | `.vlib` | eager | none | collections, sync |
-| 10 | `core` | [`std-collections`](../../std/core/std-collections-library.md) | `$std::collections` | alloc | `.vlib` | eager | none | collections-abc, stl-containers |
+| 9 | `core` | [`std-collections`](../../std/core/std-data-structures-library.md) | `$std::collections::abc` | alloc | `.vlib` | eager | none | collections, sync |
+| 10 | `core` | [`std-collections`](../../std/core/std-data-structures-library.md) | `$std::collections` | alloc | `.vlib` | eager | none | collections-abc, stl-containers |
 | 11 | `core` | [`std-compress`](../../std/core/std-compress-library.md) | `$std::compress` | std | `.vlib` + native | native | fs | io, streams |
 | 12 | `core` | [`std-concepts-and-traits`](../../std/core/std-generic-programming-library.md) | `$std::traits, $std::concepts` | core | `.vlib` | eager | none | generics-and-templates |
 | 13 | `core` | [`std-concurrency`](../../std/core/std-concurrency-library.md) | `$std::concurrency` | std | `.vlib` | eager | thr, clock | sync, routines |
@@ -133,7 +133,7 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 24 | `core` | [`std-hash`](../../std/core/std-hash-library.md) | `$std::hash` | alloc | `.vlib` | eager | none | crypto-hash-kdf |
 | 25 | `core` | [`std-hooks`](../../std/core/std-hooks-library.md) | `$std::hooks` | alloc | `.vlib` | lazy | none | routines |
 | 26 | `core` | [`std-io`](../../std/core/std-io-library.md) | `$std::io` | std | `.vlib` | eager | fs, tty, thr | errors-and-exceptions, sync |
-| 27 | `core` | [`std-iterators-and-algorithms`](../../std/core/std-iterators-and-algorithms-library.md) | `$std::iter, $std::algorithms` | core | `.vlib` | eager | none | concepts-and-traits |
+| 27 | `core` | [`std-iterators-and-algorithms`](../../std/core/std-algorithms-library.md) | `$std::iter, $std::algorithms` | core | `.vlib` | eager | none | concepts-and-traits |
 | 28 | `core` | [`std-lint-and-analysis`](../../std/core/std-lint-and-analysis-library.md) | `$std::lint, $std::analysis` | std | `.vlib` | lazy | fs | errors-and-exceptions, regex, io, fs |
 | 29 | `core` | [`std-mem`](../../std/core/std-mem-library.md) | `$std::mem` | alloc | `.vlib` | eager | dev | memory-ops-and-casting |
 | 30 | `core` | [`std-memory-ops-and-casting`](../../std/core/std-memory-ops-and-casting-library.md) | `$std::memops` | core | `.vlib` | eager | none | mem |
@@ -143,7 +143,7 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 34 | `core` | [`std-regex`](../../std/core/std-regex-library.md) | `$std::regex, $std::re` | alloc | `.vlib` | lazy | none | strings-and-format |
 | 35 | `core` | [`std-routines`](../../std/core/std-routines-library.md) | `$std::routines` | std | `.vlib` | eager | thr, clock | time, sync |
 | 36 | `core` | [`std-serialization-and-marshal`](../../std/core/std-serialization-and-marshal-library.md) | `$std::serialize, $std::marshal` | alloc | `.vlib` | lazy | none | encoding, memory-ops-and-casting |
-| 37 | `core` | [`std-stl-containers`](../../std/core/std-stl-containers-library.md) | `$std::stl` | alloc | `.vlib` | eager | none | memory-resources |
+| 37 | `core` | [`std-stl-containers`](../../std/core/std-data-structures-library.md) | `$std::stl` | alloc | `.vlib` | eager | none | memory-resources |
 | 38 | `core` | [`std-streams`](../../std/core/std-streams-library.md) | `$std::streams` | std | `.vlib` | lazy | fs, tty | io |
 | 39 | `core` | [`std-strings-and-format`](../../std/core/std-strings-and-format-library.md) | `$std::strings, $std::format` | alloc | `.vlib` | eager | none | memory-resources |
 | 40 | `core` | [`std-sync`](../../std/core/std-sync-library.md) | `$std::sync` | core | `.vlib` | eager | thr | time |

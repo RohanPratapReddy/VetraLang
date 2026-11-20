@@ -1,6 +1,6 @@
 # algorithms: interfaces and conventions
 
-Facade `vpi.vtra`, parts in this folder. Import `$import: $sc::algorithms;` (compile with `--root sc=<vetra>/std/core --root stdlib=<same>`). Specification: `docs/std/core/std-algorithms-library.md`. Part names are listed in `vpi.vtra`; the three groups below keep the conventions of the three modules that were merged (native element types and status codes of the first, closures and generic slices of the second, CSR graphs of the third). The graph algorithms import `$sc::data_structures` (the CSR stores); the data structures never import the algorithms.
+Facade `vpi.vtra`, parts in this folder. Import `$import: $sc::algorithms;` (compile with `--root sc=<vetra>/std/core --root stdlib=<same>`). Specification: `docs/std/core/std-algorithms-library.md`. Part names are listed in `vpi.vtra`; the groups below keep the conventions of the modules that were merged (native element types and status codes of the first, closures and generic slices of the second, CSR graphs of the third; then the iterator and algorithm suite, the sorted sequences and the separate level one package `algorithms_topological`). The heap queue and bisection names were renamed with the prefixes `sequence_heap` (in data_structures) and `sorted_sequence` (here). The graph algorithms import `$sc::data_structures` (the CSR stores); the data structures never import the algorithms.
 
 ## Native element types (formerly std-algo-library)
 
@@ -24,3 +24,20 @@ Generic algorithms take slices and a closure `fn(T, T) -> bool less`; scratch sl
 * Names carry no digits; error codes are the doc codes (graph 8102..8114, 8130..8159, 8160..8179; tree 8180..8199).
 
 Float, closure and generic parts (level eight): `graph_float_paths` (heap paths, A*, Johnson, Yen), `graph_centrality`, `graph_connectivity` (Prim, low link, cores, random model), `graph_layout`; `graph_spanning` holds Kruskal, topological layers and strongly connected components with its own `spanning_find`; weights `wf` parallel to cols, scratch slices passed by the caller, statuses as in errors.
+
+## Iterators and standard algorithms (formerly the iterator and algorithm suite package)
+
+Parts `iterator_*`, `execution_policy`; import `$import: $sc::algorithms;`. Level one parts. Algorithms work on slices (the iterator pair is a slice, a position is an index, "end" is the length); `iterator_ops.stamp` is expanded for `uint64` and `int64` (`stamp.list`), names `iter_<algorithm>_<u64|i64>`. Predicates and transforms are function pointers over the element widened to `uint64`. Statuses: IterError (13300 .. 13310, `ITER_E_*`) and `ITER_E_RANGE` 13311 for a short destination; the parallel policies answer `ITER_E_NOSYS` (-38). The sort family, binary searches, quickselect, partial sort, next permutation, shuffle and sample are the sort and search parts of this library.
+Parts: `iterator_errors`, `execution_policy` (execution policy records, grain and chunk arithmetic), `iterator_cursor` (categories, index cursors, range sources, window and chunk arithmetic), `iterator_ops`, `iterator_numeric` (gcd, lcm, midpoint).
+
+`iterator_generic` (level 8): `iter_map_into[T, U]`, `iter_filter_into`, `iter_fold[T, A]`, `iter_any_by`, `iter_all_by`, `iter_count_by`, `iter_find_by`, `iter_for_each_by`, `iter_zip_with_into`, `iter_scan_into`.
+
+## Sorted sequences (formerly the bisection part of the heap and bisection package, document sections 46 to 52 of std-algorithms-library)
+
+Level one part `sorted_sequence`: `int64` elements in a caller slice. Statuses: 0 ok, 3 `ERR_BISECT_BAD_RANGE`, 4 full buffer. Names: `sorted_sequence_left/right/point(a, x, lo, hi, *out)` (pass `a.len` for the default hi), `sorted_sequence_insert_left/right/insert(a, len, x, lo, hi, *out_len)`. The prefix `sorted_sequence_` replaces the `bisect_` and `insort_` names, because `bisect_left` is a stub name of the tree container part of `data_structures`.
+
+`sorted_sequence_generic` (level eight): `sorted_sequence_left_by/right_by`, `sorted_sequence_insert_right_by` over `[T]` with `fn(T, T) -> bool less`; `key=` is folded into `less`.
+
+## Topological sorter (package `algorithms_topological`, formerly the topological sorter package, document sections 53 to 59)
+
+A level one package of its own (`$import: $sc::algorithms_topological;`): the facade of `algorithms` is level eight and a level one unit cannot import it. Interfaces and status are in `../algorithms_topological/INTERFACES.md` and `GAPS.md`.

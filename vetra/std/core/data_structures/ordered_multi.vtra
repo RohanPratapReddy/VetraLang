@@ -1,0 +1,102 @@
+$lang: 1;
+# multi.vtra : OrderedMultiMap and OrderedMultiSet of std-data-structures-library 3 as a fixed capacity sorted array pair over caller slices (the red-black tree and its
+# node handles are not built, GAPS.md). Duplicate keys are allowed and stay in insertion order (a new equal key goes after the existing ones).
+#   OMulti { keys, vals, len }          the set form ignores vals: pass the same slice or any slice of the capacity length
+#   ordered_multi_init(&OMulti m, &[uint64] keys, &[uint64] vals) -> int64     CONTAINER_E_ARGUMENT when vals is shorter than keys or the capacity is 0
+#   ordered_multi_len(&OMulti m) -> uint64, ordered_multi_clear(&OMulti m)
+#   ordered_multi_insert(&OMulti m, uint64 key, uint64 val) -> int64            0, or COL_E_FULL (13262); the new element follows the equal keys
+#   ordered_multi_lower_bound(&OMulti m, uint64 key) -> uint64, ordered_multi_upper_bound(&OMulti m, uint64 key) -> uint64      first index with key >= k, first with key > k (len when none)
+#   ordered_multi_count(&OMulti m, uint64 key) -> uint64
+#   ordered_multi_equal_range(&OMulti m, uint64 key, &uint64 lo, &uint64 hi)
+#   ordered_multi_find(&OMulti m, uint64 key, &uint64 idx) -> bool              the first element of the key
+#   ordered_multi_erase(&OMulti m, uint64 key) -> uint64                        removes every element of the key, returns how many
+#   ordered_multi_erase_at(&OMulti m, uint64 idx) -> int64                      CONTAINER_E_RANGE past the end
+#   ordered_multi_key_at(&OMulti m, uint64 idx) -> uint64, ordered_multi_val_at(&OMulti m, uint64 idx) -> uint64
+$import: $stdlib::data_structures::collection_errors;
+
+$struct:OMulti {
+    &[uint64] keys;
+    &[uint64] vals;
+    uint64 len;
+}
+
+$fn:"ordered_multi_init"(&OMulti m, &[uint64] keys, &[uint64] vals) -> int64 {
+    $if (keys.len == 0 || vals.len < keys.len) { $ret CONTAINER_E_ARGUMENT; }
+    m.keys <- keys; m.vals <- vals; m.len <- 0;
+    $ret COL_OK;
+}
+
+$fn:"ordered_multi_len"(&OMulti m) -> uint64 { $ret m.len; }
+$fn:"ordered_multi_clear"(&OMulti m) { m.len <- 0; $ret; }
+
+$fn:"ordered_multi_lower_bound"(&OMulti m, uint64 key) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- m.len;
+    $var: uint64 mid <- 0;
+    $while (lo < hi) {
+        mid <- lo + (hi - lo) // 2;
+        $if (m.keys[mid] < key) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn:"ordered_multi_upper_bound"(&OMulti m, uint64 key) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- m.len;
+    $var: uint64 mid <- 0;
+    $while (lo < hi) {
+        mid <- lo + (hi - lo) // 2;
+        $if (m.keys[mid] <= key) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn:"ordered_multi_count"(&OMulti m, uint64 key) -> uint64 {
+    $ret ordered_multi_upper_bound(m, key) - ordered_multi_lower_bound(m, key);
+}
+
+$fn:"ordered_multi_equal_range"(&OMulti m, uint64 key, &uint64 lo, &uint64 hi) {
+    *lo <- ordered_multi_lower_bound(m, key);
+    *hi <- ordered_multi_upper_bound(m, key);
+    $ret;
+}
+
+$fn:"ordered_multi_find"(&OMulti m, uint64 key, &uint64 idx) -> bool {
+    $var: uint64 lb <- ordered_multi_lower_bound(m, key);
+    $if (lb < m.len && m.keys[lb] == key) { *idx <- lb; $ret true; }
+    $ret false;
+}
+
+$fn:"ordered_multi_insert"(&OMulti m, uint64 key, uint64 val) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $if (m.len >= m.keys.len) { $ret COL_E_FULL; }
+    at <- ordered_multi_upper_bound(m, key);
+    i <- m.len;
+    $while (i > at) { m.keys[i] <- m.keys[i - 1]; m.vals[i] <- m.vals[i - 1]; i -= 1; }
+    m.keys[at] <- key;
+    m.vals[at] <- val;
+    m.len += 1;
+    $ret COL_OK;
+}
+
+$fn:"ordered_multi_erase_at"(&OMulti m, uint64 idx) -> int64 {
+    $var: uint64 i <- idx;
+    $if (idx >= m.len) { $ret CONTAINER_E_RANGE; }
+    $while (i + 1 < m.len) { m.keys[i] <- m.keys[i + 1]; m.vals[i] <- m.vals[i + 1]; i += 1; }
+    m.len -= 1;
+    $ret COL_OK;
+}
+
+$fn:"ordered_multi_erase"(&OMulti m, uint64 key) -> uint64 {
+    $var: uint64 lo <- ordered_multi_lower_bound(m, key);
+    $var: uint64 hi <- ordered_multi_upper_bound(m, key);
+    $var: uint64 n <- hi - lo;
+    $var: uint64 i <- lo;
+    $while (i + n < m.len) { m.keys[i] <- m.keys[i + n]; m.vals[i] <- m.vals[i + n]; i += 1; }
+    m.len -= n;
+    $ret n;
+}
+
+$fn:"ordered_multi_key_at"(&OMulti m, uint64 idx) -> uint64 { $ret m.keys[idx]; }
+$fn:"ordered_multi_val_at"(&OMulti m, uint64 idx) -> uint64 { $ret m.vals[idx]; }

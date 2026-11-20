@@ -658,7 +658,7 @@ Every storage, structural, concurrent, memory, functional, isolation, and differ
 
 ## 5.1 Master Container Matrix: Execution Class, Allocation, Concurrency & Errors
 
-The eight families of the taxonomy share one set of cross-cutting rules; this matrix is the single place where they are stated. Operation-level signatures live in the owning documents ([`datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) Sections 4-7, [`collections-and-data-structures.md`](collections-and-data-structures.md), [`std-collections-library.md`](../std/core/std-collections-library.md), [`std-mem-library.md`](../std/core/std-mem-library.md), [`std-sync-library.md`](../std/core/std-sync-library.md)).
+The eight families of the taxonomy share one set of cross-cutting rules; this matrix is the single place where they are stated. Operation-level signatures live in the owning documents ([`datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) Sections 4-7, [`collections-and-data-structures.md`](collections-and-data-structures.md), [`std-data-structures-library.md`](../std/core/std-data-structures-library.md), [`std-mem-library.md`](../std/core/std-mem-library.md), [`std-sync-library.md`](../std/core/std-sync-library.md)).
 
 | Family / container | Allocation (where / when) | Growth | Operation execution class | Failure surface | Upstream equivalents |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -932,7 +932,7 @@ $test: "top_k_words_orders_by_count" {
 | inline-small vector | n/a | `boost::small_vector` | n/a | n/a | `smallvec::SmallVec` | `SmallVec[T, N]` |
 | deque | n/a | `std::deque` | `ArrayDeque` | `collections.deque` | `VecDeque` | `Deque[T]` |
 | hash map | n/a (`uthash`) | `std::unordered_map` | `HashMap` | `dict` | `HashMap` | `$dict` / `HashMap[K,V]` |
-| insertion-ordered map | n/a | n/a (`tsl::ordered_map`) | `LinkedHashMap` | `dict` (3.7+) / `OrderedDict` | `indexmap::IndexMap` | `OrderedDict[K,V]` ([`std-collections-library.md`](../std/core/std-collections-library.md)) |
+| insertion-ordered map | n/a | n/a (`tsl::ordered_map`) | `LinkedHashMap` | `dict` (3.7+) / `OrderedDict` | `indexmap::IndexMap` | `OrderedDict[K,V]` ([`std-data-structures-library.md`](../std/core/std-data-structures-library.md)) |
 | sorted map / set | n/a | `std::map` / `std::set` | `TreeMap` / `TreeSet` | `sortedcontainers` | `BTreeMap` / `BTreeSet` | `BTreeMap` / `BTreeSet` |
 | priority queue | n/a | `std::priority_queue` | `PriorityQueue` | `heapq` | `BinaryHeap` | `BinaryHeap[T]` |
 | bitset | bit ops | `std::bitset` / `vector<bool>` | `BitSet` | `int` bit ops | `bitvec`, `fixedbitset` | `$set` dense / `BitSet[N]` |

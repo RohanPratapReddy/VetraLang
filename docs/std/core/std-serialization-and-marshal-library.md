@@ -643,7 +643,7 @@ $bench: "vzbuf_open_validate_100mb"(iterations: 10, warmup: 1) {
 }
 ```
 
-> **PENDING CONVENTION (R2-C3-02)**: `await_blocking_in_test()` (test-only blocking wait on a `$handle`) is the same proposal as in [`std-iterators-and-algorithms-library.md`](std-iterators-and-algorithms-library.md) Section 8.5.
+> **PENDING CONVENTION (R2-C3-02)**: `await_blocking_in_test()` (test-only blocking wait on a `$handle`) is the same proposal as in [`std-algorithms-library.md`](std-algorithms-library.md) Section 45.5.
 
 Fuzzing: `load_vobj`, `from_bytes`, `unmarshal_fn`, `verify_vmar_bytecode`, `validate_arena`, the CBOR/MsgPack/BSON/Protobuf/FlatBuffers decoders and the sandboxed pickle reader are fuzz targets with the corpus seeded from valid artifacts plus structure-aware mutations (flip one header field, extend a length prefix, rewrite one `RelPtr`); invariants: no panic, no out-of-bounds read, no allocation above the configured limits, `Err` kind in the documented set. Property tests: `from_bytes(to_bytes(x)) == x` for all derive-able test types including generics, nested `Option`, enums with every variant shape, and cyclic graphs under `PreserveRef`.
 

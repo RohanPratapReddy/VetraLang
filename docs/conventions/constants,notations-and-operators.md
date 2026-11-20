@@ -280,7 +280,7 @@ $test: "overflow_policies" {
 | C++ `std::exclusive_scan` | `$std::algorithms::numeric::exclusive_scan` |
 | NumPy `np.cumsum` / `np.cumprod` | `+++ xs` / `NDArray::cumprod` ([`std-matrix-tensor-library.md`](../std/math/std-matrix-tensor-library.md)) |
 | Python `itertools.accumulate` | `+++ xs` (sum) / `$std::itertools::accumulate` (custom op) |
-| Rust `Iterator::scan` | the `scan` adaptor of [`std-iterators-and-algorithms-library.md`](../std/core/std-iterators-and-algorithms-library.md) (stateful closure); `+++` for plain sums |
+| Rust `Iterator::scan` | the `scan` adaptor of [`std-algorithms-library.md`](../std/core/std-algorithms-library.md) (stateful closure); `+++` for plain sums |
 | Java `Arrays.parallelPrefix` | `+++ xs` (parallel by construction) |
 
 ```vetra

@@ -53,3 +53,30 @@ Compiled at language level eight (floats, generics, closures); callers build wit
 
 Every other documented function exists as a stub `name() -> int64` answering ERR_GALGO_NOT_IMPLEMENTED (parts/stubs.vtra). Weights are slices parallel to cols (int64 `w`, float64 `wf`).
 Later (rigorous): comparison with an oracle on random graphs, negative cycle and unreachable corpus, flow conservation checks, Louvain aggregation levels, directed modularity, weighted centrality.
+
+## Iterators and standard algorithms (formerly std-algorithms-library, offset 37)
+
+Rigorous tests still to write: differential tests of every algorithm against awk oracles on random data, aliasing cases of copy and adjacent_difference, overflow edges, set operations on multisets with long runs.
+
+| Section | Status | Notes |
+| :--- | :--- | :--- |
+| 39.1 iterator taxonomy | subset | category numbers and index cursors; tag structs and traits blocked (traits) |
+| 39.3 to 39.5 sources, adaptors, consumers | subset | range source, size arithmetic, windows, chunks; eager closure adaptors in `iterator_generic` (map, filter, fold, any, all, count, find, for_each, zip_with, scan into caller slices); lazy adaptor chains need traits on generic instances |
+| 40 execution policies | subset | policy records and chunking arithmetic; seq and unseq run inline, par and par_unseq answer ENOSYS (no worker pool) |
+| 41.1 non-modifying | done | all names but `for_each_n`, `find_last_if`, `lexicographical_compare` returns -1, 0, 1 |
+| 41.2 modifying | subset | copy, copy_if, fill, transform, generate, replace, remove, swap_ranges, reverse, rotate, shift, unique, is_permutation; `copy_n`, `move_range`, `sample`, `shuffle` (see algo) not here |
+| 41.3 partition, sort, set, heap | subset | partition family, merge, set algebra, binary heap functions, min/max element, clamp; the sort and search functions are in algo |
+| 42 numeric | subset | accumulate (checked), scans with a function pointer, adjacent_difference, inner_product, iota, gcd, lcm, midpoint; `reduce`/`transform_reduce` policies, `lerp` blocked |
+| 43 state machine | blocked | `$stmac` |
+| 45.2 IterError | done | numbers and names |
+
+## Sorted sequences (formerly the bisect part of std-algorithms-library, offset 46)
+
+| Doc section | Status | Note |
+| :--- | :--- | :--- |
+| 48.1 bisect functions | done | int64, and any type with a `less` closure (`sorted_sequence_left_by`, `sorted_sequence_right_by`, `sorted_sequence_insert_right_by`); `key=` is folded into `less` |
+| 49 errors | subset | local code for a bad range; band numbers pending |
+
+## Topological sorter (package algorithms_topological, formerly std-algorithms-library, offset 53)
+
+Status table in `../algorithms_topological/GAPS.md` (section numbers 54 to 59 of this document).

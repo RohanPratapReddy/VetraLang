@@ -1,0 +1,48 @@
+$lang: 1;
+# sorted_sequence.vtra : binary search and sorted insertion over int64 slices (std-algorithms-library, former heap and bisection document). hi is passed explicitly (pass a.len for the default). Statuses: 0 success, 3 = ERR_BISECT_BAD_RANGE, 4 = full buffer.
+$const: int64 SORTED_SEQUENCE_OK <- 0;
+$const: int64 SORTED_SEQUENCE_ERR_BAD_RANGE <- 3;
+$const: int64 SORTED_SEQUENCE_ERR_FULL <- 4;
+$fn:"sorted_sequence_left"(&[int64] a, int64 x, uint64 lo, uint64 hi, &uint64 out) -> int64 {
+    $if (lo > hi || hi > a.len) { $ret SORTED_SEQUENCE_ERR_BAD_RANGE; }
+    $var: uint64 l <- lo; $var: uint64 h <- hi; $var: uint64 mid <- 0;
+    $while (l < h) {
+        mid <- l + (h - l) // 2;
+        $if (a[mid] < x) { l <- mid + 1; } $else { h <- mid; }
+    }
+    *out <- l;
+    $ret SORTED_SEQUENCE_OK;
+}
+$fn:"sorted_sequence_right"(&[int64] a, int64 x, uint64 lo, uint64 hi, &uint64 out) -> int64 {
+    $if (lo > hi || hi > a.len) { $ret SORTED_SEQUENCE_ERR_BAD_RANGE; }
+    $var: uint64 l <- lo; $var: uint64 h <- hi; $var: uint64 mid <- 0;
+    $while (l < h) {
+        mid <- l + (h - l) // 2;
+        $if (x < a[mid]) { h <- mid; } $else { l <- mid + 1; }
+    }
+    *out <- l;
+    $ret SORTED_SEQUENCE_OK;
+}
+$fn:"sorted_sequence_point"(&[int64] a, int64 x, uint64 lo, uint64 hi, &uint64 out) -> int64 { $ret sorted_sequence_right(a, x, lo, hi, out); }
+# insertion into the first len items of a (capacity a.len); hi is a bound within len; new length in out_len
+$fn:"sorted_sequence_insert_at"(&[int64] a, uint64 len, uint64 at, int64 x, &uint64 out_len) -> int64 {
+    $if (len >= a.len) { $ret SORTED_SEQUENCE_ERR_FULL; }
+    $var: uint64 i <- len;
+    $while (i > at) { a[i] <- a[i - 1]; i -= 1; }
+    a[at] <- x;
+    *out_len <- len + 1;
+    $ret SORTED_SEQUENCE_OK;
+}
+$fn:"sorted_sequence_insert_left"(&[int64] a, uint64 len, int64 x, uint64 lo, uint64 hi, &uint64 out_len) -> int64 {
+    $var: uint64 at <- 0;
+    $var: int64 s <- sorted_sequence_left(a[0:len], x, lo, hi, &at);
+    $if (s != 0) { $ret s; }
+    $ret sorted_sequence_insert_at(a, len, at, x, out_len);
+}
+$fn:"sorted_sequence_insert_right"(&[int64] a, uint64 len, int64 x, uint64 lo, uint64 hi, &uint64 out_len) -> int64 {
+    $var: uint64 at <- 0;
+    $var: int64 s <- sorted_sequence_right(a[0:len], x, lo, hi, &at);
+    $if (s != 0) { $ret s; }
+    $ret sorted_sequence_insert_at(a, len, at, x, out_len);
+}
+$fn:"sorted_sequence_insert"(&[int64] a, uint64 len, int64 x, uint64 lo, uint64 hi, &uint64 out_len) -> int64 { $ret sorted_sequence_insert_right(a, len, x, lo, hi, out_len); }

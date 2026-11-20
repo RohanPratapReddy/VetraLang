@@ -576,7 +576,7 @@ $impl: LruCache[K, V] {
 | Python `dict` / Java `LinkedHashMap` / Rust `indexmap::IndexMap` | `$dict[K, V]` |
 | C++ `std::unordered_set` / `std::bitset` / `std::vector<bool>`, Java `HashSet`/`BitSet`, Python `set`, Rust `HashSet`/`bitvec` | `$set[T]` (bitset form automatic for dense integers) |
 | C++ `std::queue`+mutex, Java `ArrayBlockingQueue`/`ConcurrentLinkedQueue`, Python `queue.Queue`, Rust `crossbeam::ArrayQueue` | `$queue[T]` (+ `enqueue_async`/`dequeue_async`) |
-| C++ `std::deque`, Java `ArrayDeque`, Python `collections.deque`, Rust `VecDeque` | `$std::collections::Deque[T]` ([std-collections-library.md](../std/core/std-collections-library.md)) |
+| C++ `std::deque`, Java `ArrayDeque`, Python `collections.deque`, Rust `VecDeque` | `$std::collections::Deque[T]` ([std-data-structures-library.md](../std/core/std-data-structures-library.md)) |
 | C++ `std::map`/`std::set`, Java `TreeMap`/`TreeSet`, Rust `BTreeMap`/`BTreeSet`, Python `sortedcontainers` | `$btree_map[K, V]` / `BTreeSet[T]` |
 | C++ `std::priority_queue`, Java `PriorityQueue`, Python `heapq`, Rust `BinaryHeap` | `$heap[T]` |
 | Python `collections.Counter`, `defaultdict` | `$hash_table[K, uint64]` + `entry().or_insert` / `or_default` |
@@ -802,7 +802,7 @@ $enum: CollectionError : u16 {
 | Bitset | `$set[uintN]` (dense form) | manual | `std::bitset` / `vector<bool>` | `int`/`bitarray` | `bitvec`/`fixedbitset` | `BitSet` |
 | Inline small vector | `$std::collections::SmallVec` | `alloca`/VLA | `boost::small_vector` | none | `smallvec::SmallVec` | none |
 
-**Not provided (by design)**: Java `Vector`/`Hashtable`/`Stack` (legacy synchronized classes: use `$list` + channels), `WeakHashMap` (no GC; use `$weak` references), Python `OrderedDict.move_to_end` (use `$dict::shift_remove` + `insert`), C++ `std::multimap` (use `$btree_map[K, $list[V]]`), `java.util.concurrent.ConcurrentHashMap` (a sharded `$hash_table` is provided by `$std::collections::concurrent`, see [`std-collections-library.md`](../std/core/std-collections-library.md)), Python GIL-protected atomicity guarantees (not applicable: Hyper-Async has no GIL).
+**Not provided (by design)**: Java `Vector`/`Hashtable`/`Stack` (legacy synchronized classes: use `$list` + channels), `WeakHashMap` (no GC; use `$weak` references), Python `OrderedDict.move_to_end` (use `$dict::shift_remove` + `insert`), C++ `std::multimap` (use `$btree_map[K, $list[V]]`), `java.util.concurrent.ConcurrentHashMap` (a sharded `$hash_table` is provided by `$std::collections::concurrent`, see [`std-data-structures-library.md`](../std/core/std-data-structures-library.md)), Python GIL-protected atomicity guarantees (not applicable: Hyper-Async has no GIL).
 
 ---
 
@@ -877,7 +877,7 @@ $bench: "hash_table_get_hit_1m"(iterations: 50, warmup: 5) {
 # 18. CROSS-LINKS
 - Exhaustive container & constant catalog: [`containers-and-constants.md`](containers-and-constants.md)
 - Algebraic containers (`$vec`, `$mat`, `$tensor`, `$poly`): [`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)
-- Standard collections library: [`std-collections-library.md`](../std/core/std-collections-library.md)
+- Standard collections library: [`std-data-structures-library.md`](../std/core/std-data-structures-library.md)
 - Error & borrow-checker diagnostics: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)
 - State machine rules (`$state_*` structs, `E4001`): [`state-machines.md`](state-machines.md)
 - Struct/class/function declarations (`Arr[T:N]`, `$queue`/`$ht` declaration forms): [`struct,classes-and-functions.md`](struct,classes-and-functions.md)

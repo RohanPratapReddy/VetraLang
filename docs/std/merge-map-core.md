@@ -88,7 +88,7 @@ This is a separate library from batch 3: it is about type constraints and generi
 | `os_services` + `unix_services` + `windows_services` | distinct platform API surfaces (Windows parts built from `lang_s`/`lang_t`/`win_c` fragments, platform gated), each with its own error band and registry namespace; not one job |
 | `regex` + `regex_rules` | `regex_rules` is a rule table for another family (generated table, 771 lines), `regex` the engine (1891 lines); different job |
 | `strings_format`, `string_methods`, `string_dtype`, `text_locale` | text census group with a shared document census gate (`support_text`) and generated tables; different jobs (formatting, methods, dtype, locale) |
-| `stl_containers` | container family of `collections` (its document is already a section source of the collections gaps list), level eight with its own parts; belongs to the collections/dsa merge owned by another pass |
+| `stl_containers` | merged into `data_structures` in a later pass, see [`merge-map-collections.md`](merge-map-collections.md) |
 | `os`/`fs`/`io`/`streams` | already one family each with distinct jobs (paths and files, byte streams, stream objects) |
 | `debug`, `logging_lib`, `pretty_print`, `hooks` | different jobs (debugger support, logging, printing, hook chains); `logging_lib` level eight, `pretty_print` level six |
 | `systems/*` (bus, daemon, driver, engine, firmware, interrupts, kernel, process, simd, supervisor_sync, container_images) | level nine control libraries with one document and one suite each over different subsystems; no pair has the same job |

@@ -949,7 +949,7 @@ int64 cycles = clock_cycle_counter.count;
 
 ## 7.11. Container Operation Matrix
 
-All containers are `$vmem`-backed, borrow-checked, and `Send`/`Sync` only when their element types are; unsynchronized concurrent mutation is rejected at compile time (`E3000`-range) — wrap with a `$@` decorator (Section 12) or channel the container. **Execution class: pure inline compute**; growth that allocates is $O(1)$ amortized and never suspends. Full API per container lives in [`collections-and-data-structures.md`](collections-and-data-structures.md) and [`std-collections-library.md`](../std/core/std-collections-library.md).
+All containers are `$vmem`-backed, borrow-checked, and `Send`/`Sync` only when their element types are; unsynchronized concurrent mutation is rejected at compile time (`E3000`-range) — wrap with a `$@` decorator (Section 12) or channel the container. **Execution class: pure inline compute**; growth that allocates is $O(1)$ amortized and never suspends. Full API per container lives in [`collections-and-data-structures.md`](collections-and-data-structures.md) and [`std-data-structures-library.md`](../std/core/std-data-structures-library.md).
 
 | Container | Core operations (complexity) | Ordering / uniqueness | Failure behavior | Default tier |
 | :--- | :--- | :--- | :--- | :--- |

@@ -54,7 +54,7 @@ Decision by function: algorithms (operations over slices and graph stores) are o
 | Item | Note |
 | :--- | :--- |
 | `std/graphs/vgr`, `docs/std/graphs/std-graphs-vgr-format.md`, tests `vgr_*` in `tests/stdlib/graphs` | graph and tree storage format; imports `$sg::vgr` with `--root sg=<std/graphs> --root sc=<std/core>`; the suite `tests/stdlib/graphs` keeps its `build_unit.sh` and now holds only the vgr cases |
-| `std/core/iterators_algorithms`, `heap_bisect`, `graphlib`, `stack`, `stl_containers`, `collections` | overlapping container or algorithm modules, not merged in this pass: each is the module of a Python or STL style document with its own namespace (`$std::iter`, `heapq`/`bisect`, `graphlib`, the stack convention), names that collide with the merged parts (`heap_push`, `heap_pop`, `bisect_left`, `bisect_right` also exist in the tree parts of `data_structures`) and registry namespaces that other batches own. Candidates for a later pass: `heap_bisect` (heap part into `data_structures`, bisect part into `algorithms`), `graphlib` (topological sorter into `algorithms`), `stack` and `stl_containers` into `data_structures` |
+| `std/core/iterators_algorithms`, `heap_bisect`, `graphlib`, `stack`, `stl_containers`, `collections` | merged in a later pass, see [`merge-map-collections.md`](merge-map-collections.md) |
 | `engines/dsa`, `docs/engines/dsa-engine.md`, `docs/conventions/dsa-containers-and-algorithms-conventions.md` | the engine and its convention document are not part of `std`; only their links to the merged documents were updated |
 
 ## Registry, tables and tools

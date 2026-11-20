@@ -11,8 +11,8 @@
 | `std-errors-library.md` | exception classes, `ExceptionGroup`, `ExceptionPtr` |
 | `std-string-methods-library.md` | `str`/`bytes` methods and the formatting builtins |
 | `std-strings-and-format-library.md` | `format`, `repr`, `ascii` |
-| `std-collections-library.md`, `std-stl-containers-library.md` | `list dict set frozenset tuple bytearray memoryview` equivalents |
-| `std-iterators-and-algorithms-library.md` | `iter next map filter zip enumerate reversed sorted sum min max all any` |
+| `std-data-structures-library.md`, `std-data-structures-library.md` | `list dict set frozenset tuple bytearray memoryview` equivalents |
+| `std-algorithms-library.md` | `iter next map filter zip enumerate reversed sorted sum min max all any` |
 | `std-higher-order-functions-library.md`, `std-future-typing-annotations-library.md` | `property classmethod staticmethod super type object` |
 | `std-io-library.md`, `std-fs-library.md` | `open input print` |
 

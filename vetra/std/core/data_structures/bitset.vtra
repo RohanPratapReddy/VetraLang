@@ -1,0 +1,308 @@
+# collections/bitset.vtra : Bitset, the dense bit vector (BitSet[N] of std-data-structures-library 7.1 and BitVec of std-data-structures-library): nbits bits in
+# 64 bit words of a CollStore, fixed over a caller region (Bitset_over) or growable (Bitset_new). The bits above nbits in the last word are always zero.
+# Status codes: ERR_CONTAINER_USAGE_OUT_OF_RANGE (14080) test beyond size, ERR_CONTAINER_USAGE_BITSET_OVERFLOW (14082) to_u64 with a set bit at 64 or above,
+# ERR_CONTAINER_USAGE_INVALID_ARGUMENT (14086) bad character, text longer than the set, operand sets of different sizes. Option[T] is bool plus out parameter.
+$import: ./collection_errors;
+$import: ./store;
+
+$struct:Bitset {
+    CollStore st;
+    uint64 nbits;
+}
+
+$fn:"bs_words"(uint64 nbits) -> uint64 {
+    $ret (nbits + 63) // 64;
+}
+
+$fn:"bs_mask_tail"(&Bitset b) {
+    $var: uint64 r <- b.nbits & 63;
+    $if (r != 0) {
+        *((b.st.data as &uint64) + bs_words(b.nbits) - 1) &= (1 <&s r) - 1;
+    }
+    $ret;
+}
+
+$fn:"Bitset_new"(&Bitset b, &Allocator a, uint64 nbits) -> int64 {
+    $var: int64 st <- 0;
+    CollStore_new(&b.st, a, 8, 8);
+    b.nbits <- 0;
+    $if (nbits != 0) {
+        st <- CollStore_reserve_exact(&b.st, bs_words(nbits));
+        $if (st != 0) {
+            $ret st;
+        }
+        col_zero(b.st.data, bs_words(nbits) * 8);
+    }
+    b.nbits <- nbits;
+    $ret 0;
+}
+
+# Bitset_over(b, region, bytes, nbits): the words live in the caller region; ERR_COLL_FULL when the region is too small
+$fn:"Bitset_over"(&Bitset b, &uint8 region, uint64 bytes, uint64 nbits) -> int64 {
+    CollStore_over(&b.st, region, bytes, 8, 8);
+    b.nbits <- 0;
+    $if (b.st.cap < bs_words(nbits)) {
+        $ret COL_E_FULL;
+    }
+    col_zero(b.st.data, bs_words(nbits) * 8);
+    b.nbits <- nbits;
+    $ret 0;
+}
+
+$fn:"Bitset_size"(&Bitset b) -> uint64 {
+    $ret b.nbits;
+}
+
+$fn:"bs_word"(&Bitset b, uint64 i) -> &uint64 {
+    $ret (b.st.data as &uint64) + i;
+}
+
+$fn:"Bitset_get"(&Bitset b, uint64 pos) -> bool {
+    $if (pos >= b.nbits) {
+        $ret false;
+    }
+    $ret ((*(bs_word(b, pos >&s 6)) >&s (pos & 63)) & 1) == 1;
+}
+
+$fn:"Bitset_test"(&Bitset b, uint64 pos, &uint64 out) -> int64 {
+    $if (pos >= b.nbits) {
+        $ret CONTAINER_E_RANGE;
+    }
+    *out <- (*(bs_word(b, pos >&s 6)) >&s (pos & 63)) & 1;
+    $ret 0;
+}
+
+$fn:"Bitset_set"(&Bitset b, uint64 pos, bool value) -> int64 {
+    $if (pos >= b.nbits) {
+        $ret CONTAINER_E_RANGE;
+    }
+    $if (value) {
+        *(bs_word(b, pos >&s 6)) |= 1 <&s (pos & 63);
+    } $else {
+        *(bs_word(b, pos >&s 6)) &= ~(1 <&s (pos & 63));
+    }
+    $ret 0;
+}
+
+$fn:"Bitset_reset"(&Bitset b, uint64 pos) -> int64 {
+    $ret Bitset_set(b, pos, false);
+}
+
+$fn:"Bitset_flip"(&Bitset b, uint64 pos) -> int64 {
+    $if (pos >= b.nbits) {
+        $ret CONTAINER_E_RANGE;
+    }
+    *(bs_word(b, pos >&s 6)) ^= 1 <&s (pos & 63);
+    $ret 0;
+}
+
+$fn:"Bitset_reset_all"(&Bitset b) {
+    col_zero(b.st.data, bs_words(b.nbits) * 8);
+    $ret;
+}
+
+$fn:"Bitset_set_all"(&Bitset b) {
+    $var: uint64 i <- 0;
+    $while (i < bs_words(b.nbits)) {
+        *(bs_word(b, i)) <- 0xFFFFFFFFFFFFFFFF;
+        i += 1;
+    }
+    bs_mask_tail(b);
+    $ret;
+}
+
+$fn:"Bitset_flip_all"(&Bitset b) {
+    $var: uint64 i <- 0;
+    $while (i < bs_words(b.nbits)) {
+        *(bs_word(b, i)) ^= 0xFFFFFFFFFFFFFFFF;
+        i += 1;
+    }
+    bs_mask_tail(b);
+    $ret;
+}
+
+# bs_popcount(w): number of one bits of a word (SWAR)
+$fn:"bs_popcount"(uint64 w) -> uint64 {
+    $var: uint64 x <- w - ((w >&s 1) & 0x5555555555555555);
+    x <- (x & 0x3333333333333333) + ((x >&s 2) & 0x3333333333333333);
+    x <- (x + (x >&s 4)) & 0x0F0F0F0F0F0F0F0F;
+    $ret (x * 0x0101010101010101) >&s 56;
+}
+
+$fn:"Bitset_count"(&Bitset b) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < bs_words(b.nbits)) {
+        n += bs_popcount(*(bs_word(b, i)));
+        i += 1;
+    }
+    $ret n;
+}
+
+$fn:"Bitset_any"(&Bitset b) -> bool {
+    $ret Bitset_count(b) != 0;
+}
+
+$fn:"Bitset_none"(&Bitset b) -> bool {
+    $ret Bitset_count(b) == 0;
+}
+
+$fn:"Bitset_all"(&Bitset b) -> bool {
+    $ret Bitset_count(b) == b.nbits;
+}
+
+# and_with / or_with / xor_with(b, o): in place with an operand of the same size
+$fn:"Bitset_and_with"(&Bitset b, &Bitset o) -> int64 {
+    $var: uint64 i <- 0;
+    $if (b.nbits != o.nbits) {
+        $ret CONTAINER_E_ARGUMENT;
+    }
+    $while (i < bs_words(b.nbits)) {
+        *(bs_word(b, i)) &= *(bs_word(o, i));
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"Bitset_or_with"(&Bitset b, &Bitset o) -> int64 {
+    $var: uint64 i <- 0;
+    $if (b.nbits != o.nbits) {
+        $ret CONTAINER_E_ARGUMENT;
+    }
+    $while (i < bs_words(b.nbits)) {
+        *(bs_word(b, i)) |= *(bs_word(o, i));
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"Bitset_xor_with"(&Bitset b, &Bitset o) -> int64 {
+    $var: uint64 i <- 0;
+    $if (b.nbits != o.nbits) {
+        $ret CONTAINER_E_ARGUMENT;
+    }
+    $while (i < bs_words(b.nbits)) {
+        *(bs_word(b, i)) ^= *(bs_word(o, i));
+        i += 1;
+    }
+    $ret 0;
+}
+
+# shift_left(b, n): bit i moves to i + n, bits shifted past the end are lost, zeros come in at the bottom (std::bitset <<)
+$fn:"Bitset_shift_left"(&Bitset b, uint64 n) {
+    $var: uint64 i <- b.nbits;
+    $while (i > 0) {
+        i -= 1;
+        $if (i >= n && Bitset_get(b, i - n)) {
+            Bitset_set(b, i, true);
+        } $else {
+            Bitset_set(b, i, false);
+        }
+    }
+    $ret;
+}
+
+$fn:"Bitset_shift_right"(&Bitset b, uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < b.nbits) {
+        $if (n < b.nbits && i + n < b.nbits && Bitset_get(b, i + n)) {
+            Bitset_set(b, i, true);
+        } $else {
+            Bitset_set(b, i, false);
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+# find_first(b, out) / find_next(b, pos, out): the lowest set bit, and the lowest set bit above pos
+$fn:"Bitset_find_next"(&Bitset b, uint64 pos, &uint64 out) -> bool {
+    $var: uint64 i <- pos + 1;
+    $while (i < b.nbits) {
+        $if (Bitset_get(b, i)) {
+            *out <- i;
+            $ret true;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"Bitset_find_first"(&Bitset b, &uint64 out) -> bool {
+    $if (Bitset_get(b, 0)) {
+        *out <- 0;
+        $ret true;
+    }
+    $ret Bitset_find_next(b, 0, out);
+}
+
+$fn:"Bitset_from_u64"(&Bitset b, uint64 mask) {
+    Bitset_reset_all(b);
+    $if (b.nbits > 0) {
+        *(bs_word(b, 0)) <- mask;
+        bs_mask_tail(b);
+    }
+    $ret;
+}
+
+$fn:"Bitset_to_u64"(&Bitset b, &uint64 out) -> int64 {
+    $var: uint64 i <- 1;
+    $while (i < bs_words(b.nbits)) {
+        $if (*(bs_word(b, i)) != 0) {
+            $ret CONTAINER_E_BITSET;
+        }
+        i += 1;
+    }
+    $if (b.nbits == 0) {
+        *out <- 0;
+    } $else {
+        *out <- *(bs_word(b, 0));
+    }
+    $ret 0;
+}
+
+# to_string(b, buf): nbits characters '0' / '1', most significant bit first, into buf (buf.len >= nbits, else ERR_CONTAINER_USAGE_INVALID_ARGUMENT)
+$fn:"Bitset_to_string"(&Bitset b, &[uint8] buf) -> int64 {
+    $var: uint64 i <- 0;
+    $if (buf.len < b.nbits) {
+        $ret CONTAINER_E_ARGUMENT;
+    }
+    $while (i < b.nbits) {
+        $if (Bitset_get(b, b.nbits - 1 - i)) {
+            buf[i] <- '1' as uint8;
+        } $else {
+            buf[i] <- '0' as uint8;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# from_string(b, s): s holds only '0' and '1' (most significant first) and is not longer than the set; shorter text fills the low bits
+$fn:"Bitset_from_string"(&Bitset b, str s) -> int64 {
+    $var: uint64 i <- 0;
+    $if (s.len > b.nbits) {
+        $ret CONTAINER_E_ARGUMENT;
+    }
+    $while (i < s.len) {
+        $if (s[i] != '0' && s[i] != '1') {
+            $ret CONTAINER_E_ARGUMENT;
+        }
+        i += 1;
+    }
+    Bitset_reset_all(b);
+    i <- 0;
+    $while (i < s.len) {
+        $if (s[i] == '1') {
+            Bitset_set(b, s.len - 1 - i, true);
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"Bitset_release"(&Bitset b) {
+    CollStore_release(&b.st);
+    b.nbits <- 0;
+    $ret;
+}

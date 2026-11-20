@@ -7,10 +7,10 @@ $struct: Bloom { Arr[uint64:16] bits; uint64 nbits; uint64 hashes; }
 $fn:"bloom_init"(&Bloom b, uint64 hashes) { $var: uint64 i <- 0; b.nbits <- 1024; b.hashes <- hashes; $while (i < 16) { b.bits[i] <- 0; i += 1; } }
 $fn:"bloom_add"(&Bloom b, uint64 k) { $var: uint64 i <- 0; $var: uint64 p <- 0; $var: uint64 m <- 1; $while (i < b.hashes) { p <- pb_mix(k, i) % b.nbits; m <- 1; m <- m <&s (p % 64); b.bits[p // 64] <- b.bits[p // 64] | m; i += 1; } }
 $fn:"bloom_has"(&Bloom b, uint64 k) -> bool { $var: uint64 i <- 0; $var: uint64 p <- 0; $var: uint64 m <- 1; $while (i < b.hashes) { p <- pb_mix(k, i) % b.nbits; m <- 1; m <- m <&s (p % 64); $if ((b.bits[p // 64] & m) == 0) { $ret false; } i += 1; } $ret true; }
-$struct: CountMin { Arr[uint64:128] c; }
-$fn:"cms_init"(&CountMin s) { $var: uint64 i <- 0; $while (i < 128) { s.c[i] <- 0; i += 1; } }
-$fn:"cms_add"(&CountMin s, uint64 k, uint64 n) { $var: uint64 r <- 0; $while (r < 4) { s.c[r * 32 + pb_mix(k, r + 100) % 32] += n; r += 1; } }
-$fn:"cms_estimate"(&CountMin s, uint64 k) -> uint64 { $var: uint64 r <- 0; $var: uint64 m <- 18446744073709551615; $var: uint64 v <- 0; $while (r < 4) { v <- s.c[r * 32 + pb_mix(k, r + 100) % 32]; $if (v < m) { m <- v; } r += 1; } $ret m; }
+$struct: CountMinSketch { Arr[uint64:128] c; }
+$fn:"cms_init"(&CountMinSketch s) { $var: uint64 i <- 0; $while (i < 128) { s.c[i] <- 0; i += 1; } }
+$fn:"cms_add"(&CountMinSketch s, uint64 k, uint64 n) { $var: uint64 r <- 0; $while (r < 4) { s.c[r * 32 + pb_mix(k, r + 100) % 32] += n; r += 1; } }
+$fn:"cms_estimate"(&CountMinSketch s, uint64 k) -> uint64 { $var: uint64 r <- 0; $var: uint64 m <- 18446744073709551615; $var: uint64 v <- 0; $while (r < 4) { v <- s.c[r * 32 + pb_mix(k, r + 100) % 32]; $if (v < m) { m <- v; } r += 1; } $ret m; }
 # HyperLogLog with 64 registers; estimate is a float64 with the small range correction
 $struct: Hll { Arr[uint8:64] reg; }
 $fn:"hll_init"(&Hll h) { $var: uint64 i <- 0; $while (i < 64) { h.reg[i] <- 0; i += 1; } }

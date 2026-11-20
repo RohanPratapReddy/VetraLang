@@ -1,0 +1,32 @@
+$lang: 8;
+# sorted_sequence_generic.vtra : binary search and sorted insertion over any element type T with a `less(a, b)` closure (the `key=` of the document is folded into `less` by the caller). Buffers are caller slices with an explicit length.
+# Statuses as sorted_sequence.vtra: 0 ok, 3 bad range, 4 full buffer.
+$fn:"sorted_sequence_left_by"[T](&[T] a, T x, uint64 lo, uint64 hi, fn(T, T) -> bool less, &uint64 out) -> int64 {
+    $if (lo > hi || hi > a.len) { $ret 3; }
+    $var: uint64 l <- lo; $var: uint64 h <- hi; $var: uint64 mid <- 0;
+    $while (l < h) {
+        mid <- l + (h - l) // 2;
+        $if (less(a[mid], x)) { l <- mid + 1; } $else { h <- mid; }
+    }
+    *out <- l;
+    $ret 0;
+}
+$fn:"sorted_sequence_right_by"[T](&[T] a, T x, uint64 lo, uint64 hi, fn(T, T) -> bool less, &uint64 out) -> int64 {
+    $if (lo > hi || hi > a.len) { $ret 3; }
+    $var: uint64 l <- lo; $var: uint64 h <- hi; $var: uint64 mid <- 0;
+    $while (l < h) {
+        mid <- l + (h - l) // 2;
+        $if (less(x, a[mid])) { h <- mid; } $else { l <- mid + 1; }
+    }
+    *out <- l;
+    $ret 0;
+}
+$fn:"sorted_sequence_insert_right_by"[T](&[T] a, uint64 len, T x, fn(T, T) -> bool less, &uint64 out_len) -> int64 {
+    $if (len >= a.len) { $ret 4; }
+    $var: uint64 at <- 0; $var: uint64 i <- len;
+    sorted_sequence_right_by[T](a, x, 0, len, less, &at);
+    $while (i > at) { a[i] <- a[i - 1]; i -= 1; }
+    a[at] <- x;
+    *out_len <- len + 1;
+    $ret 0;
+}

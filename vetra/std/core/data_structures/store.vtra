@@ -1,0 +1,203 @@
+# collections/store.vtra : CollStore, the element storage every container of the module sits on.
+# One CollStore is one contiguous block of `cap` elements of `elem_size` bytes. Two modes:
+#   over mode      CollStore_over adopts a caller region (an Arr, a $buf, a block from any allocator). The capacity is fixed: growing past it
+#                  answers ERR_COLL_FULL (13262) and nothing is allocated or freed. The store never releases the region.
+#   growable mode  CollStore_new takes an Allocator of std::mem. Growth allocates a new block, copies, frees the old one (geometric, x2,
+#                  first block 4 elements); an allocator that answers a failure makes growth answer ERR_COLL_ALLOC (13260) and leaves the
+#                  store untouched; a request whose byte size does not fit 64 bits is ERR_COLL_CAPACITY_OVERFLOW (13261).
+# Prefix col_ names are internal helpers.
+$import: $stdlib::mem;
+$import: ./collection_errors;
+
+$const: uint64 COL_MODE_NONE <- 0;
+$const: uint64 COL_MODE_OVER <- 1;
+$const: uint64 COL_MODE_GROW <- 2;
+$const: uint64 COL_FIRST_CAP <- 4;
+
+$struct:CollStore {
+    Allocator alloc;
+    &uint8 data;
+    uint64 cap;
+    uint64 elem_size;
+    uint64 align;
+    uint64 mode;
+}
+
+# col_move(dst, src, n): copy n bytes, correct for overlapping blocks
+$fn:"col_move"(&uint8 dst, &uint8 src, uint64 n) {
+    $var: uint64 i <- 0;
+    $if (n == 0 || dst == src) {
+        $ret;
+    }
+    $if ((dst as uint64) < (src as uint64)) {
+        $while (i < n) {
+            *(dst + i) <- *(src + i);
+            i += 1;
+        }
+    } $else {
+        i <- n;
+        $while (i > 0) {
+            i -= 1;
+            *(dst + i) <- *(src + i);
+        }
+    }
+    $ret;
+}
+
+$fn:"col_zero"(&uint8 p, uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        *(p + i) <- 0;
+        i += 1;
+    }
+    $ret;
+}
+
+# col_mul(a, b, out): checked product, false on overflow
+$fn:"col_mul"(uint64 a, uint64 b, &uint64 out) -> bool {
+    $if (a != 0 && b > 0xFFFFFFFFFFFFFFFF // a) {
+        $ret false;
+    }
+    *out <- a * b;
+    $ret true;
+}
+
+$fn:"col_is_pow2"(uint64 v) -> bool {
+    $ret v != 0 && (v & (v - 1)) == 0;
+}
+
+# col_ceil_pow2(v) -> the smallest power of two >= v (1 for 0); 0 when it does not fit 64 bits
+$fn:"col_ceil_pow2"(uint64 v) -> uint64 {
+    $var: uint64 p <- 1;
+    $while (p < v) {
+        $if (p > 0x7FFFFFFFFFFFFFFF) {
+            $ret 0;
+        }
+        p <- p * 2;
+    }
+    $ret p;
+}
+
+$fn:"CollStore_empty"(&CollStore s, uint64 elem_size, uint64 align) {
+    s.data <- 0;
+    s.cap <- 0;
+    s.elem_size <- elem_size;
+    s.align <- align;
+    s.mode <- COL_MODE_NONE;
+    $ret;
+}
+
+# CollStore_over(s, region, bytes, elem_size, align): fixed mode over a caller region; the first element sits at the first address of the
+# region that is a multiple of align, the capacity is what fits behind it
+$fn:"CollStore_over"(&CollStore s, &uint8 region, uint64 bytes, uint64 elem_size, uint64 align) {
+    $var: uint64 pad <- 0;
+    CollStore_empty(s, elem_size, align);
+    s.mode <- COL_MODE_OVER;
+    $if (align > 1) {
+        pad <- (align - ((region as uint64) & (align - 1))) & (align - 1);
+    }
+    $if (elem_size == 0 || pad >= bytes) {
+        $ret;
+    }
+    s.data <- region + pad;
+    s.cap <- (bytes - pad) // elem_size;
+    $ret;
+}
+
+# CollStore_new(s, alloc, elem_size, align): growable mode, nothing allocated yet; the allocator value is copied (its state pointer is shared)
+$fn:"CollStore_new"(&CollStore s, &Allocator alloc, uint64 elem_size, uint64 align) {
+    CollStore_empty(s, elem_size, align);
+    s.mode <- COL_MODE_GROW;
+    s.alloc <- *alloc;
+    $ret;
+}
+
+$fn:"CollStore_is_fixed"(&CollStore s) -> bool {
+    $ret s.mode != COL_MODE_GROW;
+}
+
+$fn:"CollStore_ptr"(&CollStore s, uint64 i) -> &uint8 {
+    $ret s.data + i * s.elem_size;
+}
+
+# col_regrow(s, new_cap): move the store to a block of exactly new_cap elements (new_cap >= 1), keeping min(cap, new_cap) elements
+$fn:"col_regrow"(&CollStore s, uint64 new_cap) -> int64 {
+    $var: uint64 bytes <- 0;
+    $var: uint64 keep <- s.cap;
+    $var: &uint8 p <- 0;
+    $var: int64 st <- 0;
+    $if (!col_mul(new_cap, s.elem_size, &bytes)) {
+        $ret COL_E_CAPACITY;
+    }
+    st <- Allocator_allocate(&s.alloc, bytes, s.align, &p);
+    $if (st != 0) {
+        $ret COL_E_ALLOC;
+    }
+    $if (new_cap < keep) {
+        keep <- new_cap;
+    }
+    col_move(p, s.data, keep * s.elem_size);
+    $if (s.cap != 0) {
+        Allocator_deallocate(&s.alloc, s.data, s.cap * s.elem_size, s.align);
+    }
+    s.data <- p;
+    s.cap <- new_cap;
+    $ret 0;
+}
+
+# CollStore_reserve(s, need) -> status: make room for at least `need` elements in total (geometric growth)
+$fn:"CollStore_reserve"(&CollStore s, uint64 need) -> int64 {
+    $var: uint64 nc <- s.cap;
+    $if (need <= s.cap) {
+        $ret 0;
+    }
+    $if (s.mode != COL_MODE_GROW) {
+        $ret COL_E_FULL;
+    }
+    $if (nc < COL_FIRST_CAP) {
+        nc <- COL_FIRST_CAP;
+    }
+    $while (nc < need) {
+        $if (nc > 0x3FFFFFFFFFFFFFFF) {
+            nc <- need;
+        } $else {
+            nc <- nc * 2;
+        }
+    }
+    $ret col_regrow(s, nc);
+}
+
+# CollStore_reserve_exact(s, need): like reserve without the geometric rounding
+$fn:"CollStore_reserve_exact"(&CollStore s, uint64 need) -> int64 {
+    $if (need <= s.cap) {
+        $ret 0;
+    }
+    $if (s.mode != COL_MODE_GROW) {
+        $ret COL_E_FULL;
+    }
+    $ret col_regrow(s, need);
+}
+
+# CollStore_shrink(s, len): growable mode: shrink the block to exactly len elements (the block is freed when len is 0); other modes: no-op
+$fn:"CollStore_shrink"(&CollStore s, uint64 len) -> int64 {
+    $if (s.mode != COL_MODE_GROW || len >= s.cap) {
+        $ret 0;
+    }
+    $if (len == 0) {
+        Allocator_deallocate(&s.alloc, s.data, s.cap * s.elem_size, s.align);
+        s.data <- 0;
+        s.cap <- 0;
+        $ret 0;
+    }
+    $ret col_regrow(s, len);
+}
+
+# CollStore_release(s): growable mode: free the block; every mode: back to the empty state (over mode keeps its mode and forgets the region)
+$fn:"CollStore_release"(&CollStore s) {
+    $if (s.mode == COL_MODE_GROW && s.cap != 0) {
+        Allocator_deallocate(&s.alloc, s.data, s.cap * s.elem_size, s.align);
+    }
+    s.data <- 0;
+    s.cap <- 0;
+    $ret;
+}

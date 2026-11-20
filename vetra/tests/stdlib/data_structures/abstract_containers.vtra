@@ -1,0 +1,136 @@
+$lang: 9;
+# abstract_containers : known answers for OrdTable (OrderedDict), defaultdict, Counter and ChainMap of $sc::data_structures.
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[uint64:8] k1;
+$buf[uint64:8] v1;
+$buf[uint64:8] p1;
+$buf[uint64:8] n1;
+$buf[uint64:16] i1;
+$buf[uint64:8] k2;
+$buf[uint64:8] v2;
+$buf[uint64:8] p2;
+$buf[uint64:8] n2;
+$buf[uint64:16] i2;
+$buf[uint64:8] k3;
+$buf[uint64:8] v3;
+$buf[uint64:8] p3;
+$buf[uint64:8] n3;
+$buf[uint64:16] i3;
+$buf[uint64:8] k4;
+$buf[uint64:8] v4;
+$buf[uint64:8] p4;
+$buf[uint64:8] n4;
+$buf[uint64:16] i4;
+$buf[uint64:8] k5;
+$buf[uint64:8] v5;
+$buf[uint64:8] p5;
+$buf[uint64:8] n5;
+$buf[uint64:16] i5;
+$buf[uint64:8] k6;
+$buf[uint64:8] v6;
+$buf[uint64:8] p6;
+$buf[uint64:8] n6;
+$buf[uint64:16] i6;
+$buf[uint64:8] k7;
+$buf[uint64:8] v7;
+$buf[uint64:8] p7;
+$buf[uint64:8] n7;
+$buf[uint64:16] i7;
+$buf[uint64:16] out;
+$buf[int64:16] cts;
+$buf[uint64:16] used;
+$static: uint64 made <- 0;
+$fn:"factory"() -> uint64 { made += 1; $ret 100 + made; }
+$fn:"order_of"(&OrdTable t, &[uint64] dst) -> uint64 {
+    $var: uint64 id <- ord_first_id(t); $var: uint64 n <- 0;
+    $while (id != 0xFFFFFFFFFFFFFFFF) { dst[n] <- ord_key_at(t, id); n += 1; id <- ord_next_id(t, id); }
+    $ret n;
+}
+$fn:"main"() -> int64 {
+    $var: OrdTable a; $var: OrdTable b; $var: OrdTable c; $var: DefaultDict dd; $var: Counter ct; $var: Counter cu; $var: ChainMap cm;
+    $var: uint64 v <- 0; $var: uint64 k <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: bool ok <- true; $var: uint64 got <- 0;
+    tk_init();
+    tk_check("init_checks", ord_init(&a, k1[0:8], v1[0:8], p1[0:8], n1[0:8], i1[0:15]) == 13281 && ord_init(&a, k1[0:8], v1[0:8], p1[0:8], n1[0:8], i1[0:8]) == 13281 && ord_init(&a, k1[0:0], v1[0:8], p1[0:8], n1[0:8], i1[0:16]) == 13374 && ord_init(&a, k1[0:8], v1[0:8], p1[0:8], n1[0:8], i1[0:16]) == 0);
+    tk_check("put_get_order", ord_put(&a, 30, 3) == 0 && ord_put(&a, 10, 1) == 0 && ord_put(&a, 20, 2) == 0 && ord_len(&a) == 3 && ord_get(&a, 10, &v) == 0 && v == 1 && ord_get(&a, 99, &v) == 13264 && order_of(&a, out[0:16]) == 3 && out[0] == 30 && out[1] == 10 && out[2] == 20);
+    tk_check("replace_keeps_position", ord_put(&a, 30, 33) == 1 && ord_get(&a, 30, &v) == 0 && v == 33 && order_of(&a, out[0:16]) == 3 && out[0] == 30);
+    tk_check("move_to_end", ord_move_to_end(&a, 30, true) == 0 && order_of(&a, out[0:16]) == 3 && out[0] == 10 && out[2] == 30 && ord_move_to_end(&a, 20, false) == 0 && out[0] == 10 && order_of(&a, out[0:16]) == 3 && out[0] == 20 && out[1] == 10 && out[2] == 30 && ord_move_to_end(&a, 77, true) == 13264);
+    tk_check("popitem", ord_popitem(&a, true, &k, &v) == 0 && k == 30 && v == 33 && ord_popitem(&a, false, &k, &v) == 0 && k == 20 && v == 2 && ord_len(&a) == 1 && ord_popitem(&a, true, &k, &v) == 0 && k == 10 && ord_popitem(&a, true, &k, &v) == 13373 && ord_len(&a) == 0);
+    tk_check("put_first", ord_put(&a, 1, 11) == 0 && ord_put_first(&a, 2, 22) == 0 && ord_put_first(&a, 3, 33) == 0 && order_of(&a, out[0:16]) == 3 && out[0] == 3 && out[1] == 2 && out[2] == 1 && ord_put_first(&a, 1, 111) == 1 && order_of(&a, out[0:16]) == 3 && out[0] == 1 && ord_get(&a, 1, &v) == 0 && v == 111);
+    tk_check("remove", ord_remove(&a, 2, &v) == 0 && v == 22 && ord_remove(&a, 2, &v) == 13264 && ord_len(&a) == 2 && order_of(&a, out[0:16]) == 2 && out[0] == 1 && out[1] == 3);
+    ord_clear(&a); ord_put(&a, 1, 1); ord_put(&a, 2, 2); ord_put(&a, 3, 3); ord_put(&a, 4, 4); ord_put(&a, 5, 5); ord_put(&a, 6, 6); ord_put(&a, 7, 7); ord_put(&a, 8, 8);
+    tk_check("full", ord_put(&a, 9, 9) == 13262 && ord_len(&a) == 8 && ord_put(&a, 8, 80) == 1);
+    # churn: insert and remove far more keys than the capacity; the table stays consistent
+    ord_clear(&a); ok <- true; i <- 0;
+    $while (i < 400) {
+        ord_put(&a, i, i * 3);
+        $if (i >= 5) { $if (ord_remove(&a, i - 5, &v) != 0 || v != (i - 5) * 3) { ok <- false; } }
+        i += 1;
+    }
+    tk_check("churn_consistent", ok && ord_len(&a) == 5 && ord_get(&a, 399, &v) == 0 && v == 1197 && ord_get(&a, 395, &v) == 0 && ord_get(&a, 394, &v) == 13264 && order_of(&a, out[0:16]) == 5 && out[0] == 395 && out[4] == 399);
+    # equality and merge
+    ord_clear(&a); ord_init(&b, k2[0:8], v2[0:8], p2[0:8], n2[0:8], i2[0:16]);
+    ord_put(&a, 1, 10); ord_put(&a, 2, 20); ord_put(&b, 1, 10); ord_put(&b, 2, 20);
+    tk_check("eq_ordered", ord_eq_ordered(&a, &b));
+    ord_move_to_end(&b, 1, true);
+    tk_check("eq_ordered_differs_by_order", !ord_eq_ordered(&a, &b));
+    ord_clear(&b); ord_put(&b, 2, 99); ord_put(&b, 3, 30);
+    tk_check("merge", ord_merge(&a, &b) == 0 && order_of(&a, out[0:16]) == 3 && out[0] == 1 && out[1] == 2 && out[2] == 3 && ord_get(&a, 2, &v) == 0 && v == 99 && ord_get(&a, 3, &v) == 0 && v == 30);
+    # defaultdict
+    ord_init(&dd.t, k4[0:8], v4[0:8], p4[0:8], n4[0:8], i4[0:16]); dd_new(&dd, &factory);
+    tk_check("defaultdict_factory", dd_get(&dd, 5, &v) == 0 && v == 101 && made == 1 && dd_get(&dd, 5, &v) == 0 && v == 101 && made == 1 && dd_get(&dd, 6, &v) == 0 && v == 102 && made == 2 && dd_peek(&dd, 7, &v) == 13264 && !dd_contains(&dd, 7) && dd_contains(&dd, 6) && made == 2);
+    ord_init(&dd.t, k4[0:8], v4[0:8], p4[0:8], n4[0:8], i4[0:16]); dd_new_plain(&dd);
+    tk_check("defaultdict_plain", dd_get(&dd, 5, &v) == 13264 && dd_set(&dd, 5, 7) == 0 && dd_get(&dd, 5, &v) == 0 && v == 7);
+    ord_init(&dd.t, k4[0:2], v4[0:2], p4[0:2], n4[0:2], i4[0:4]); dd_new(&dd, &factory); made <- 0;
+    dd_get(&dd, 1, &v); dd_get(&dd, 2, &v);
+    tk_check("defaultdict_full_leaves_unchanged", dd_get(&dd, 3, &v) == 13262 && made == 2 && ord_len(&dd.t) == 2);
+    # Counter
+    ord_init(&ct.t, k5[0:8], v5[0:8], p5[0:8], n5[0:8], i5[0:16]);
+    k3[0] <- 5; k3[1] <- 7; k3[2] <- 5; k3[3] <- 9; k3[4] <- 7; k3[5] <- 5; k3[6] <- 1;
+    tk_check("counter_update_and_get", counter_update_keys(&ct, k3[0:7]) == 0 && counter_get(&ct, 5) == 3 && counter_get(&ct, 7) == 2 && counter_get(&ct, 9) == 1 && counter_get(&ct, 42) == 0 && counter_len(&ct) == 4 && counter_total(&ct) == 7);
+    tk_check("counter_missing_never_inserts", counter_get(&ct, 1000) == 0 && counter_len(&ct) == 4);
+    tk_check("counter_elements", counter_elements(&ct, out[0:16], &n) == 0 && n == 7 && out[0] == 5 && out[2] == 5 && out[3] == 7 && out[5] == 9 && out[6] == 1 && counter_elements(&ct, out[0:3], &n) == 13262);
+    tk_check("counter_most_common", counter_most_common(&ct, 2, out[0:8], cts[0:8], used[0:8], &got) == 0 && got == 2 && out[0] == 5 && cts[0] == 3 && out[1] == 7 && cts[1] == 2);
+    tk_check("counter_ties_keep_insertion_order", counter_most_common(&ct, 0, out[0:8], cts[0:8], used[0:8], &got) == 0 && got == 4 && out[2] == 9 && out[3] == 1 && cts[2] == 1 && cts[3] == 1);
+    tk_check("counter_least_common", counter_least_common(&ct, 2, out[0:8], cts[0:8], used[0:8], &got) == 0 && out[0] == 9 && out[1] == 1 && cts[0] == 1);
+    tk_check("counter_common_short_buffers", counter_most_common(&ct, 3, out[0:2], cts[0:8], used[0:8], &got) == 13374 && counter_most_common(&ct, 3, out[0:8], cts[0:8], used[0:2], &got) == 13374);
+    tk_check("counter_subtract_keeps_zero_and_negative", counter_subtract_keys(&ct, k3[3:7]) == 0 && counter_get(&ct, 9) == 0 && counter_get(&ct, 1) == 0 && counter_len(&ct) == 4 && counter_get(&ct, 7) == 1 && counter_get(&ct, 5) == 2);
+    counter_set(&ct, 9, 0 - 4);
+    tk_check("counter_total_negative", counter_total(&ct) == 0 - 1 && counter_elements(&ct, out[0:16], &n) == 0 && n == 3);
+    ord_init(&cu.t, k6[0:8], v6[0:8], p6[0:8], n6[0:8], i6[0:16]);
+    counter_set(&cu, 5, 1); counter_set(&cu, 9, 6); counter_set(&cu, 3, 2);
+    tk_check("counter_update_counter", counter_update_counter(&ct, &cu) == 0 && counter_get(&ct, 5) == 3 && counter_get(&ct, 9) == 2 && counter_get(&ct, 3) == 2);
+    counter_positive(&ct);
+    tk_check("counter_positive", counter_len(&ct) == 4 && counter_get(&ct, 7) == 1 && counter_get(&ct, 1) == 0);
+    counter_set(&ct, 5, 3); counter_set(&ct, 9, 2); counter_set(&ct, 3, 2);
+    counter_intersect(&ct, &cu);
+    tk_check("counter_intersect", counter_len(&ct) == 3 && counter_get(&ct, 5) == 1 && counter_get(&ct, 9) == 2 && counter_get(&ct, 3) == 2);
+    tk_check("counter_union", counter_union(&ct, &cu) == 0 && counter_get(&ct, 9) == 6 && counter_get(&ct, 5) == 1);
+    tk_check("counter_sub_positive", counter_sub_positive(&ct, &cu) == 0 && counter_len(&ct) == 0);
+    counter_set(&ct, 5, 1); counter_set(&ct, 9, 7); counter_set(&ct, 3, 2);
+    tk_check("counter_is_subset", counter_is_subset(&ct, &cu) == false && counter_is_subset(&cu, &cu) && (counter_set(&ct, 9, 6) == 0) && counter_is_subset(&ct, &cu));
+    counter_set(&ct, 5, 4); counter_set(&ct, 1, 0 - 3);
+    counter_negated_nonpositive(&ct);
+    tk_check("counter_negated_nonpositive", counter_len(&ct) == 1 && counter_get(&ct, 1) == 3);
+    counter_del(&ct, 1); counter_del(&ct, 1);
+    tk_check("counter_del_noop", counter_len(&ct) == 0 && counter_fromkeys() == 13374);
+    counter_set(&ct, 4, 0x7FFFFFFFFFFFFFFF);
+    tk_check("counter_saturates", counter_add(&ct, 4, 5) == 0 && counter_get(&ct, 4) == 0x7FFFFFFFFFFFFFFF && counter_add(&ct, 4, 0 - 1) == 0 && counter_get(&ct, 4) == 0x7FFFFFFFFFFFFFFE);
+    counter_set(&ct, 6, 0 - 0x7FFFFFFFFFFFFFFF - 1);
+    tk_check("counter_saturates_low", counter_add(&ct, 6, 0 - 1) == 0 && counter_get(&ct, 6) == 0 - 0x7FFFFFFFFFFFFFFF - 1);
+    # ChainMap: layer 0 shadows layer 1, writes go to layer 0 only
+    ord_clear(&a); ord_clear(&b); ord_init(&c, k3[0:8], v3[0:8], p3[0:8], n3[0:8], i3[0:16]);
+    ord_put(&a, 1, 100); ord_put(&b, 1, 1); ord_put(&b, 2, 2); ord_put(&c, 3, 3); ord_put(&c, 2, 22);
+    chain_new(&cm);
+    tk_check("chain_empty", chain_get(&cm, 1, &v) == 13264 && chain_set(&cm, 1, 1) == 13373 && chain_del(&cm, 1) == 13373 && chain_parents(&cm) == 13373 && chain_len(&cm) == 0);
+    chain_push_layer(&cm, &c); chain_push_layer(&cm, &b); chain_push_layer(&cm, &a);
+    tk_check("chain_lookup_priority", chain_get(&cm, 1, &v) == 0 && v == 100 && chain_get(&cm, 2, &v) == 0 && v == 2 && chain_get(&cm, 3, &v) == 0 && v == 3 && chain_get(&cm, 4, &v) == 13264 && chain_contains(&cm, 3) && !chain_contains(&cm, 4));
+    tk_check("chain_len_union", chain_len(&cm) == 3);
+    tk_check("chain_writes_layer_zero", chain_set(&cm, 2, 200) == 0 && ord_get(&a, 2, &v) == 0 && v == 200 && ord_get(&b, 2, &v) == 0 && v == 2 && chain_del(&cm, 3) == 13264 && chain_del(&cm, 2) == 0 && ord_find(&a, 2) == 0xFFFFFFFFFFFFFFFF && chain_get(&cm, 2, &v) == 0 && v == 2);
+    ord_init(&dd.t, k7[0:8], v7[0:8], p7[0:8], n7[0:8], i7[0:16]);
+    tk_check("chain_flatten", chain_flatten(&cm, &dd.t) == 0 && order_of(&dd.t, out[0:16]) == 3 && out[0] == 3 && out[1] == 2 && out[2] == 1 && ord_get(&dd.t, 2, &v) == 0 && v == 2 && ord_get(&dd.t, 1, &v) == 0 && v == 100 && ord_get(&dd.t, 3, &v) == 0 && v == 3);
+    tk_check("chain_parents", chain_parents(&cm) == 0 && chain_get(&cm, 1, &v) == 0 && v == 1 && chain_len(&cm) == 3 && chain_parents(&cm) == 0 && chain_get(&cm, 1, &v) == 13264 && chain_get(&cm, 3, &v) == 0);
+    chain_push_layer(&cm, &a); chain_push_layer(&cm, &b); chain_push_layer(&cm, &c);
+    tk_check("chain_layer_limit", cm.n == 4 && chain_push_layer(&cm, &a) == 13262 && cm.n == 4);
+    $ret tk_finish();
+}

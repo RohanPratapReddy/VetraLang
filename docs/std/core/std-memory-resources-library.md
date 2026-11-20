@@ -240,7 +240,7 @@ $fn:"assume_aligned"[N: u64, T](*mut T ptr) -> *mut T;                     # com
 ```
 
 - Complexities: all `O(n)`; `uninitialized_copy`/`move` over `Pod` element types lower to one `memcpy`/`memmove` (`$std::memops::mem_copy`), `uninitialized_fill` of a zero value lowers to `memset`, `uninitialized_value_construct` for scalars to `mem_zero`.
-- **Ranges overloads** (`std::ranges::uninitialized_*`) are the same functions taking an `$iter`/slice pair; the iterator/sentinel pair form is covered by `FwdIter` generics (`std-iterators-and-algorithms-library.md`).
+- **Ranges overloads** (`std::ranges::uninitialized_*`) are the same functions taking an `$iter`/slice pair; the iterator/sentinel pair form is covered by `FwdIter` generics (`std-algorithms-library.md`).
 - `std::pointer_safety`, `declare_reachable`, `declare_no_pointers` are N-A (removed in C++23; Vetra has no conservative GC).
 - `align` mutates both `ptr` and `space` only on success. With `space < size + padding` it returns null and leaves them unchanged.
 

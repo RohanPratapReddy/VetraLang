@@ -5,10 +5,10 @@ $const: int64 DC_FULL <- 14502;
 $const: int64 DC_NOT_IMPLEMENTED <- 14599;
 $const: uint64 RING_CAP <- 32;
 $struct: Stack { Arr[int64:32] d; uint64 len; }
-$fn:"stack_init"(&Stack s) { s.len <- 0; }
-$fn:"stack_push"(&Stack s, int64 v) -> int64 { $if (s.len >= RING_CAP) { $ret DC_FULL; } s.d[s.len] <- v; s.len <- s.len + 1; $ret 0; }
-$fn:"stack_pop"(&Stack s, &int64 out) -> int64 { $if (s.len == 0) { $ret DC_EMPTY; } s.len <- s.len - 1; *out <- s.d[s.len]; $ret 0; }
-$fn:"stack_peek"(&Stack s, &int64 out) -> int64 { $if (s.len == 0) { $ret DC_EMPTY; } *out <- s.d[s.len - 1]; $ret 0; }
+$fn:"adaptor_stack_init"(&Stack s) { s.len <- 0; }
+$fn:"adaptor_stack_push"(&Stack s, int64 v) -> int64 { $if (s.len >= RING_CAP) { $ret DC_FULL; } s.d[s.len] <- v; s.len <- s.len + 1; $ret 0; }
+$fn:"adaptor_stack_pop"(&Stack s, &int64 out) -> int64 { $if (s.len == 0) { $ret DC_EMPTY; } s.len <- s.len - 1; *out <- s.d[s.len]; $ret 0; }
+$fn:"adaptor_stack_peek"(&Stack s, &int64 out) -> int64 { $if (s.len == 0) { $ret DC_EMPTY; } *out <- s.d[s.len - 1]; $ret 0; }
 $struct: Ring { Arr[int64:32] d; uint64 head; uint64 len; }
 $fn:"ring_init"(&Ring r) { r.head <- 0; r.len <- 0; }
 $fn:"ring_push_back"(&Ring r, int64 v) -> int64 { $if (r.len >= RING_CAP) { $ret DC_FULL; } r.d[(r.head + r.len) % RING_CAP] <- v; r.len <- r.len + 1; $ret 0; }
@@ -31,7 +31,7 @@ $fn:"mono_push"(&Stack s, int64 v, bool max_mode) -> uint64 {
 # next greater element indices (len when none) for a slice, via the monotonic idea
 $fn:"next_greater"(&[int64] a, &[uint64] out) {
     $var: Stack st; $var: uint64 i <- a.len; $var: int64 t <- 0; $var: bool done <- false;
-    stack_init(&st);
+    adaptor_stack_init(&st);
     $while (i > 0) {
         i -= 1; done <- false;
         $while (!done && st.len > 0) { $if (a[st.d[st.len - 1] as uint64] <= a[i]) { st.len <- st.len - 1; } $else { done <- true; } }

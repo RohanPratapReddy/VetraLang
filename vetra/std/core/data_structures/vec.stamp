@@ -1,0 +1,619 @@
+# vec.stamp : Vector, ArrayVec and SmallVec of std-data-structures-library sections 48.1, 2.3, 2.3.1 and 10.1 for every element type of stamp.list.
+# Names: Vec_<s> is the doc's Vector[T]; ArrayVec_<s>; SmallVec_<s>. Conventions: status int64 (0 success), Option[T] as bool plus an out parameter,
+# out parameters are 64 bit slots holding the value zero or sign extended (the address of a narrow variable cannot be taken).
+# A Vec is a CollStore (store.vtra) and a length: growable over an Allocator (Vec_<s>_new) or fixed over a caller region (Vec_<s>_over).
+$import: ./collection_errors;
+$import: ./store;
+
+$const: uint64 COL_ARRAYVEC_CAP <- 32;
+$const: uint64 COL_SMALLVEC_INLINE <- 8;
+
+# stamp:begin each
+$struct:Vec_@S@ {
+    CollStore st;
+    uint64 len;
+}
+
+$fn:"Vec_@S@_new"(&Vec_@S@ v, &Allocator a) {
+    CollStore_new(&v.st, a, @W@, @W@);
+    v.len <- 0;
+    $ret;
+}
+
+$fn:"Vec_@S@_over"(&Vec_@S@ v, &uint8 region, uint64 bytes) {
+    CollStore_over(&v.st, region, bytes, @W@, @W@);
+    v.len <- 0;
+    $ret;
+}
+
+$fn:"Vec_@S@_with_capacity"(&Vec_@S@ v, &Allocator a, uint64 cap) -> int64 {
+    Vec_@S@_new(v, a);
+    $ret CollStore_reserve_exact(&v.st, cap);
+}
+
+$fn:"Vec_@S@_len"(&Vec_@S@ v) -> uint64 {
+    $ret v.len;
+}
+
+$fn:"Vec_@S@_is_empty"(&Vec_@S@ v) -> bool {
+    $ret v.len == 0;
+}
+
+$fn:"Vec_@S@_capacity"(&Vec_@S@ v) -> uint64 {
+    $ret v.st.cap;
+}
+
+$fn:"Vec_@S@_spilled"(&Vec_@S@ v) -> bool {
+    $ret v.st.mode == COL_MODE_GROW && v.st.cap != 0;
+}
+
+$fn:"Vec_@S@_slot"(&Vec_@S@ v, uint64 i) -> &@T@ {
+    $ret (v.st.data as &@T@) + i;
+}
+
+$fn:"Vec_@S@_push"(&Vec_@S@ v, @T@ x) -> int64 {
+    $var: int64 st <- CollStore_reserve(&v.st, v.len + 1);
+    $if (st != 0) {
+        $ret st;
+    }
+    *(Vec_@S@_slot(v, v.len)) <- x;
+    v.len += 1;
+    $ret 0;
+}
+
+$fn:"Vec_@S@_pop"(&Vec_@S@ v, &uint64 out) -> bool {
+    $if (v.len == 0) {
+        $ret false;
+    }
+    v.len -= 1;
+    *out <- *(Vec_@S@_slot(v, v.len)) as uint64;
+    $ret true;
+}
+
+$fn:"Vec_@S@_get"(&Vec_@S@ v, uint64 i, &uint64 out) -> bool {
+    $if (i >= v.len) {
+        $ret false;
+    }
+    *out <- *(Vec_@S@_slot(v, i)) as uint64;
+    $ret true;
+}
+
+$fn:"Vec_@S@_first"(&Vec_@S@ v, &uint64 out) -> bool {
+    $ret Vec_@S@_get(v, 0, out);
+}
+
+$fn:"Vec_@S@_last"(&Vec_@S@ v, &uint64 out) -> bool {
+    $if (v.len == 0) {
+        $ret false;
+    }
+    $ret Vec_@S@_get(v, v.len - 1, out);
+}
+
+$fn:"Vec_@S@_set"(&Vec_@S@ v, uint64 i, @T@ x) -> int64 {
+    $if (i >= v.len) {
+        $ret COL_E_INDEX;
+    }
+    *(Vec_@S@_slot(v, i)) <- x;
+    $ret 0;
+}
+
+$fn:"Vec_@S@_swap"(&Vec_@S@ v, uint64 i, uint64 j) -> int64 {
+    $var: @T@ t <- 0;
+    $if (i >= v.len || j >= v.len) {
+        $ret COL_E_INDEX;
+    }
+    t <- *(Vec_@S@_slot(v, i));
+    *(Vec_@S@_slot(v, i)) <- *(Vec_@S@_slot(v, j));
+    *(Vec_@S@_slot(v, j)) <- t;
+    $ret 0;
+}
+
+# insert(v, i, x): i <= len, later elements move up one place; i > len is ERR_STDCOL_INDEX_OUT_OF_BOUNDS
+$fn:"Vec_@S@_insert"(&Vec_@S@ v, uint64 i, @T@ x) -> int64 {
+    $var: int64 st <- 0;
+    $if (i > v.len) {
+        $ret COL_E_INDEX;
+    }
+    st <- CollStore_reserve(&v.st, v.len + 1);
+    $if (st != 0) {
+        $ret st;
+    }
+    col_move((Vec_@S@_slot(v, i + 1)) as &uint8, (Vec_@S@_slot(v, i)) as &uint8, (v.len - i) * @W@);
+    *(Vec_@S@_slot(v, i)) <- x;
+    v.len += 1;
+    $ret 0;
+}
+
+$fn:"Vec_@S@_remove"(&Vec_@S@ v, uint64 i, &uint64 out) -> int64 {
+    $if (i >= v.len) {
+        $ret COL_E_INDEX;
+    }
+    *out <- *(Vec_@S@_slot(v, i)) as uint64;
+    col_move((Vec_@S@_slot(v, i)) as &uint8, (Vec_@S@_slot(v, i + 1)) as &uint8, (v.len - i - 1) * @W@);
+    v.len -= 1;
+    $ret 0;
+}
+
+$fn:"Vec_@S@_swap_remove"(&Vec_@S@ v, uint64 i, &uint64 out) -> int64 {
+    $if (i >= v.len) {
+        $ret COL_E_INDEX;
+    }
+    *out <- *(Vec_@S@_slot(v, i)) as uint64;
+    *(Vec_@S@_slot(v, i)) <- *(Vec_@S@_slot(v, v.len - 1));
+    v.len -= 1;
+    $ret 0;
+}
+
+$fn:"Vec_@S@_truncate"(&Vec_@S@ v, uint64 n) {
+    $if (n < v.len) {
+        v.len <- n;
+    }
+    $ret;
+}
+
+$fn:"Vec_@S@_clear"(&Vec_@S@ v) {
+    v.len <- 0;
+    $ret;
+}
+
+$fn:"Vec_@S@_reserve"(&Vec_@S@ v, uint64 additional) -> int64 {
+    $var: uint64 need <- v.len + additional;
+    $if (need < v.len) {
+        $ret COL_E_CAPACITY;
+    }
+    $ret CollStore_reserve(&v.st, need);
+}
+
+$fn:"Vec_@S@_try_reserve"(&Vec_@S@ v, uint64 additional) -> int64 {
+    $ret Vec_@S@_reserve(v, additional);
+}
+
+$fn:"Vec_@S@_shrink_to_fit"(&Vec_@S@ v) -> int64 {
+    $ret CollStore_shrink(&v.st, v.len);
+}
+
+$fn:"Vec_@S@_release"(&Vec_@S@ v) {
+    CollStore_release(&v.st);
+    v.len <- 0;
+    $ret;
+}
+
+# as_slice(v): the live elements as a slice (valid until the next growth)
+$fn:"Vec_@S@_as_slice"(&Vec_@S@ v) -> &[@T@] {
+    $ret $slice(v.st.data as &@T@, v.len);
+}
+
+$fn:"Vec_@S@_extend"(&Vec_@S@ v, &[@T@] s) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 st <- CollStore_reserve(&v.st, v.len + s.len);
+    $if (st != 0) {
+        $ret st;
+    }
+    $while (i < s.len) {
+        *(Vec_@S@_slot(v, v.len + i)) <- s[i];
+        i += 1;
+    }
+    v.len += s.len;
+    $ret 0;
+}
+
+$fn:"Vec_@S@_resize"(&Vec_@S@ v, uint64 n, @T@ fill) -> int64 {
+    $var: int64 st <- 0;
+    $if (n <= v.len) {
+        v.len <- n;
+        $ret 0;
+    }
+    st <- CollStore_reserve(&v.st, n);
+    $if (st != 0) {
+        $ret st;
+    }
+    $while (v.len < n) {
+        *(Vec_@S@_slot(v, v.len)) <- fill;
+        v.len += 1;
+    }
+    $ret 0;
+}
+
+$fn:"Vec_@S@_reverse"(&Vec_@S@ v) {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- v.len;
+    $var: @T@ t <- 0;
+    $while (i + 1 < j) {
+        j -= 1;
+        t <- *(Vec_@S@_slot(v, i));
+        *(Vec_@S@_slot(v, i)) <- *(Vec_@S@_slot(v, j));
+        *(Vec_@S@_slot(v, j)) <- t;
+        i += 1;
+    }
+    $ret;
+}
+
+# find(v, x, out_index): first index of x
+$fn:"Vec_@S@_find"(&Vec_@S@ v, @T@ x, &uint64 out) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < v.len) {
+        $if (*(Vec_@S@_slot(v, i)) == x) {
+            *out <- i;
+            $ret true;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"Vec_@S@_contains"(&Vec_@S@ v, @T@ x) -> bool {
+    $var: uint64 ix <- 0;
+    $ret Vec_@S@_find(v, x, &ix);
+}
+
+# dedup(v) -> number of removed elements: consecutive equal elements collapse to the first
+$fn:"Vec_@S@_dedup"(&Vec_@S@ v) -> uint64 {
+    $var: uint64 r <- 1;
+    $var: uint64 w <- 1;
+    $if (v.len < 2) {
+        $ret 0;
+    }
+    $while (r < v.len) {
+        $if (*(Vec_@S@_slot(v, r)) != *(Vec_@S@_slot(v, w - 1))) {
+            *(Vec_@S@_slot(v, w)) <- *(Vec_@S@_slot(v, r));
+            w += 1;
+        }
+        r += 1;
+    }
+    r <- v.len - w;
+    v.len <- w;
+    $ret r;
+}
+
+# retain(v, keep): keep the elements for which keep(element widened to uint64) is true; returns the number removed
+$fn:"Vec_@S@_retain"(&Vec_@S@ v, $fn(uint64) -> bool keep) -> uint64 {
+    $var: uint64 r <- 0;
+    $var: uint64 w <- 0;
+    $while (r < v.len) {
+        $if (keep(*(Vec_@S@_slot(v, r)) as uint64)) {
+            *(Vec_@S@_slot(v, w)) <- *(Vec_@S@_slot(v, r));
+            w += 1;
+        }
+        r += 1;
+    }
+    r <- v.len - w;
+    v.len <- w;
+    $ret r;
+}
+
+# sift helper of the heap sort: restores the max-heap property below `root` inside the first `n` elements
+$fn:"Vec_@S@_sift"(&Vec_@S@ v, uint64 root, uint64 n) {
+    $var: uint64 r <- root;
+    $var: uint64 c <- 0;
+    $var: @T@ t <- 0;
+    $loop {
+        c <- r * 2 + 1;
+        $if (c >= n) {
+            $break;
+        }
+        $if (c + 1 < n && *(Vec_@S@_slot(v, c)) < *(Vec_@S@_slot(v, c + 1))) {
+            c += 1;
+        }
+        $if (!(*(Vec_@S@_slot(v, r)) < *(Vec_@S@_slot(v, c)))) {
+            $break;
+        }
+        t <- *(Vec_@S@_slot(v, r));
+        *(Vec_@S@_slot(v, r)) <- *(Vec_@S@_slot(v, c));
+        *(Vec_@S@_slot(v, c)) <- t;
+        r <- c;
+    }
+    $ret;
+}
+
+# sort(v): ascending in place, heap sort (not stable, no allocation, O(n log n) worst case)
+$fn:"Vec_@S@_sort"(&Vec_@S@ v) {
+    $var: uint64 i <- v.len // 2;
+    $var: uint64 n <- v.len;
+    $var: @T@ t <- 0;
+    $while (i > 0) {
+        i -= 1;
+        Vec_@S@_sift(v, i, v.len);
+    }
+    $while (n > 1) {
+        n -= 1;
+        t <- *(Vec_@S@_slot(v, 0));
+        *(Vec_@S@_slot(v, 0)) <- *(Vec_@S@_slot(v, n));
+        *(Vec_@S@_slot(v, n)) <- t;
+        Vec_@S@_sift(v, 0, n);
+    }
+    $ret;
+}
+
+$fn:"Vec_@S@_is_sorted"(&Vec_@S@ v) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < v.len) {
+        $if (*(Vec_@S@_slot(v, i)) < *(Vec_@S@_slot(v, i - 1))) {
+            $ret false;
+        }
+        i += 1;
+    }
+    $ret true;
+}
+
+# lower_bound(v, x) -> the first index whose element is not less than x (v sorted ascending); len when none
+$fn:"Vec_@S@_lower_bound"(&Vec_@S@ v, @T@ x) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- v.len;
+    $var: uint64 mid <- 0;
+    $while (lo < hi) {
+        mid <- lo + (hi - lo) // 2;
+        $if (*(Vec_@S@_slot(v, mid)) < x) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+# binary_search(v, x, out_index) -> true when x is present (out_index is its first index); false: out_index is the insertion point
+$fn:"Vec_@S@_binary_search"(&Vec_@S@ v, @T@ x, &uint64 out) -> bool {
+    $var: uint64 p <- Vec_@S@_lower_bound(v, x);
+    *out <- p;
+    $ret p < v.len && *(Vec_@S@_slot(v, p)) == x;
+}
+
+# ---- ArrayVec: fixed capacity COL_ARRAYVEC_CAP inline, never allocates, never spills
+$struct:ArrayVec_@S@ {
+    Arr[@T@:32] storage;
+    uint64 len;
+}
+
+$fn:"ArrayVec_@S@_new"(&ArrayVec_@S@ a) {
+    a.len <- 0;
+    $ret;
+}
+
+$fn:"ArrayVec_@S@_len"(&ArrayVec_@S@ a) -> uint64 {
+    $ret a.len;
+}
+
+$fn:"ArrayVec_@S@_capacity"(&ArrayVec_@S@ a) -> uint64 {
+    $ret COL_ARRAYVEC_CAP;
+}
+
+$fn:"ArrayVec_@S@_push"(&ArrayVec_@S@ a, @T@ x) -> int64 {
+    $if (a.len >= COL_ARRAYVEC_CAP) {
+        $ret COL_E_FULL;
+    }
+    a.storage[a.len] <- x;
+    a.len += 1;
+    $ret 0;
+}
+
+$fn:"ArrayVec_@S@_try_push"(&ArrayVec_@S@ a, @T@ x) -> int64 {
+    $ret ArrayVec_@S@_push(a, x);
+}
+
+$fn:"ArrayVec_@S@_pop"(&ArrayVec_@S@ a, &uint64 out) -> bool {
+    $if (a.len == 0) {
+        $ret false;
+    }
+    a.len -= 1;
+    *out <- a.storage[a.len] as uint64;
+    $ret true;
+}
+
+$fn:"ArrayVec_@S@_get"(&ArrayVec_@S@ a, uint64 i, &uint64 out) -> bool {
+    $if (i >= a.len) {
+        $ret false;
+    }
+    *out <- a.storage[i] as uint64;
+    $ret true;
+}
+
+$fn:"ArrayVec_@S@_remove"(&ArrayVec_@S@ a, uint64 i, &uint64 out) -> int64 {
+    $var: uint64 k <- i;
+    $if (i >= a.len) {
+        $ret COL_E_INDEX;
+    }
+    *out <- a.storage[i] as uint64;
+    $while (k + 1 < a.len) {
+        a.storage[k] <- a.storage[k + 1];
+        k += 1;
+    }
+    a.len -= 1;
+    $ret 0;
+}
+
+$fn:"ArrayVec_@S@_swap_remove"(&ArrayVec_@S@ a, uint64 i, &uint64 out) -> int64 {
+    $if (i >= a.len) {
+        $ret COL_E_INDEX;
+    }
+    *out <- a.storage[i] as uint64;
+    a.storage[i] <- a.storage[a.len - 1];
+    a.len -= 1;
+    $ret 0;
+}
+
+$fn:"ArrayVec_@S@_clear"(&ArrayVec_@S@ a) {
+    a.len <- 0;
+    $ret;
+}
+
+$fn:"ArrayVec_@S@_as_slice"(&ArrayVec_@S@ a) -> &[@T@] {
+    $ret $slice(&a.storage[0], a.len);
+}
+
+# ---- SmallVec: the first COL_SMALLVEC_INLINE elements live in the object, the next push spills to a growable store of twice that size
+$struct:SmallVec_@S@ {
+    Arr[@T@:8] inline;
+    CollStore st;
+    uint64 len;
+    bool spilled;
+}
+
+$fn:"SmallVec_@S@_new"(&SmallVec_@S@ s, &Allocator a) {
+    CollStore_new(&s.st, a, @W@, @W@);
+    s.len <- 0;
+    s.spilled <- false;
+    $ret;
+}
+
+$fn:"SmallVec_@S@_len"(&SmallVec_@S@ s) -> uint64 {
+    $ret s.len;
+}
+
+$fn:"SmallVec_@S@_spilled"(&SmallVec_@S@ s) -> bool {
+    $ret s.spilled;
+}
+
+$fn:"SmallVec_@S@_inline_size"(&SmallVec_@S@ s) -> uint64 {
+    $ret COL_SMALLVEC_INLINE;
+}
+
+$fn:"SmallVec_@S@_capacity"(&SmallVec_@S@ s) -> uint64 {
+    $if (s.spilled) {
+        $ret s.st.cap;
+    }
+    $ret COL_SMALLVEC_INLINE;
+}
+
+$fn:"SmallVec_@S@_data"(&SmallVec_@S@ s) -> &@T@ {
+    $if (s.spilled) {
+        $ret s.st.data as &@T@;
+    }
+    $ret &s.inline[0];
+}
+
+# spill(s, need): move the elements to the heap store with room for `need` elements
+$fn:"SmallVec_@S@_spill"(&SmallVec_@S@ s, uint64 need) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $if (s.spilled) {
+        $ret CollStore_reserve(&s.st, need);
+    }
+    st <- CollStore_reserve(&s.st, need);
+    $if (st != 0) {
+        $ret st;
+    }
+    $while (i < s.len) {
+        *((s.st.data as &@T@) + i) <- s.inline[i];
+        i += 1;
+    }
+    s.spilled <- true;
+    $ret 0;
+}
+
+$fn:"SmallVec_@S@_push"(&SmallVec_@S@ s, @T@ x) -> int64 {
+    $var: int64 st <- 0;
+    $if (!s.spilled && s.len < COL_SMALLVEC_INLINE) {
+        s.inline[s.len] <- x;
+        s.len += 1;
+        $ret 0;
+    }
+    $if (!s.spilled) {
+        st <- SmallVec_@S@_spill(s, COL_SMALLVEC_INLINE * 2);
+    } $else {
+        st <- CollStore_reserve(&s.st, s.len + 1);
+    }
+    $if (st != 0) {
+        $ret st;
+    }
+    *((s.st.data as &@T@) + s.len) <- x;
+    s.len += 1;
+    $ret 0;
+}
+
+$fn:"SmallVec_@S@_try_push"(&SmallVec_@S@ s, @T@ x) -> int64 {
+    $ret SmallVec_@S@_push(s, x);
+}
+
+$fn:"SmallVec_@S@_get"(&SmallVec_@S@ s, uint64 i, &uint64 out) -> bool {
+    $if (i >= s.len) {
+        $ret false;
+    }
+    *out <- *(SmallVec_@S@_data(s) + i) as uint64;
+    $ret true;
+}
+
+$fn:"SmallVec_@S@_set"(&SmallVec_@S@ s, uint64 i, @T@ x) -> int64 {
+    $if (i >= s.len) {
+        $ret COL_E_INDEX;
+    }
+    *(SmallVec_@S@_data(s) + i) <- x;
+    $ret 0;
+}
+
+$fn:"SmallVec_@S@_pop"(&SmallVec_@S@ s, &uint64 out) -> bool {
+    $if (s.len == 0) {
+        $ret false;
+    }
+    s.len -= 1;
+    *out <- *(SmallVec_@S@_data(s) + s.len) as uint64;
+    $ret true;
+}
+
+$fn:"SmallVec_@S@_remove"(&SmallVec_@S@ s, uint64 i, &uint64 out) -> int64 {
+    $var: &@T@ d <- SmallVec_@S@_data(s);
+    $var: uint64 k <- i;
+    $if (i >= s.len) {
+        $ret COL_E_INDEX;
+    }
+    *out <- *(d + i) as uint64;
+    $while (k + 1 < s.len) {
+        *(d + k) <- *(d + k + 1);
+        k += 1;
+    }
+    s.len -= 1;
+    $ret 0;
+}
+
+$fn:"SmallVec_@S@_swap_remove"(&SmallVec_@S@ s, uint64 i, &uint64 out) -> int64 {
+    $var: &@T@ d <- SmallVec_@S@_data(s);
+    $if (i >= s.len) {
+        $ret COL_E_INDEX;
+    }
+    *out <- *(d + i) as uint64;
+    *(d + i) <- *(d + s.len - 1);
+    s.len -= 1;
+    $ret 0;
+}
+
+$fn:"SmallVec_@S@_truncate"(&SmallVec_@S@ s, uint64 n) {
+    $if (n < s.len) {
+        s.len <- n;
+    }
+    $ret;
+}
+
+$fn:"SmallVec_@S@_clear"(&SmallVec_@S@ s) {
+    s.len <- 0;
+    $ret;
+}
+
+$fn:"SmallVec_@S@_as_slice"(&SmallVec_@S@ s) -> &[@T@] {
+    $ret $slice(SmallVec_@S@_data(s), s.len);
+}
+
+# shrink_to_fit(s): when len <= inline size the data moves back inline and the heap block is freed (the inverse of the spill); otherwise the
+# heap block shrinks to len
+$fn:"SmallVec_@S@_shrink_to_fit"(&SmallVec_@S@ s) -> int64 {
+    $var: uint64 i <- 0;
+    $if (!s.spilled) {
+        $ret 0;
+    }
+    $if (s.len > COL_SMALLVEC_INLINE) {
+        $ret CollStore_shrink(&s.st, s.len);
+    }
+    $while (i < s.len) {
+        s.inline[i] <- *((s.st.data as &@T@) + i);
+        i += 1;
+    }
+    CollStore_release(&s.st);
+    s.spilled <- false;
+    $ret 0;
+}
+
+$fn:"SmallVec_@S@_release"(&SmallVec_@S@ s) {
+    CollStore_release(&s.st);
+    s.spilled <- false;
+    s.len <- 0;
+    $ret;
+}
+# stamp:end

@@ -63,7 +63,7 @@
 
 ## 2.1 `Hasher` and `BuildHasher`
 
-`Hasher` is the streaming interface implemented by every incremental hash in the library; `BuildHasher` constructs fresh hashers (carrying the seed/key) and is what container type parameters such as `HashMap[K, V, H]` (see [`std-collections-library.md`](std-collections-library.md)) accept.
+`Hasher` is the streaming interface implemented by every incremental hash in the library; `BuildHasher` constructs fresh hashers (carrying the seed/key) and is what container type parameters such as `HashMap[K, V, H]` (see [`std-data-structures-library.md`](std-data-structures-library.md)) accept.
 
 ```vetra
 $trait: Hasher {

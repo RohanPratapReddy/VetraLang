@@ -1,11 +1,12 @@
 $lang: 8;
-# rigor_heap : differential run of heap_bisect against the host heapq and bisect modules (expected values computed once; the max heap runs are the min heap
+# rigor_heap : differential run of heap_sorted_sequence against the host heapq and bisect modules (expected values computed once; the max heap runs are the min heap
 # of the negated values): 80 fixed seed scripts of 60 random push, pop, push-pop and replace operations (every result and the final drain are compared,
-# the empty heap error included), heapify then drain on 20 arrays, n_largest and n_smallest on 30 arrays (k up to 11, ties, k above the length), merge
-# of ascending and descending inputs with ties, and 120 bisect_left, bisect_right, insort_left and insort_right calls with lo and hi bounds (out of range
+# the empty heap error included), sequence_heapify then drain on 20 arrays, n_largest and n_smallest on 30 arrays (k up to 11, ties, k above the length), merge
+# of ascending and descending inputs with ties, and 120 sorted_sequence_left, sorted_sequence_right, sorted_sequence_insert_left and sorted_sequence_insert_right calls with lo and hi bounds (out of range
 # bounds are errors). The internal array order is not compared (heapq sifts differently); the heap invariant is asserted after every operation.
 $import: $tk::testkit;
-$import: $sc::heap_bisect;
+$import: $sc::data_structures;
+$import: $sc::algorithms;
 $buf[int64:64] h;
 $buf[int64:64] sc;
 $buf[int64:64] o;
@@ -34,18 +35,18 @@ $fn:"trial"(bool mx, uint64 t) {
         st <- tk_lcg(st); op <- (st >&s 33) % 7;
         st <- tk_lcg(st); v <- ((st >&s 33) % 101) as int64 - 50;
         $if (op <= 2 && len < 30) {
-            $if (mx) { heap_push_max(h[0:64], len, v, &len); } $else { heap_push(h[0:64], len, v, &len); }
+            $if (mx) { sequence_heap_push_max(h[0:64], len, v, &len); } $else { sequence_heap_push(h[0:64], len, v, &len); }
         }
         $if (op == 3) {
-            $if (mx) { s <- heap_pop_max(h[0:64], len, &r, &len); } $else { s <- heap_pop(h[0:64], len, &r, &len); }
+            $if (mx) { s <- sequence_heap_pop_max(h[0:64], len, &r, &len); } $else { s <- sequence_heap_pop(h[0:64], len, &r, &len); }
             tk_str(" "); $if (s != 0) { tk_str("E"); } $else { tk_i64(r); }
         }
         $if (op == 4) {
-            $if (mx) { r <- heap_push_pop_max(h[0:64], len, v); } $else { r <- heap_push_pop(h[0:64], len, v); }
+            $if (mx) { r <- sequence_heap_push_pop_max(h[0:64], len, v); } $else { r <- sequence_heap_push_pop(h[0:64], len, v); }
             tk_str(" "); tk_i64(r);
         }
         $if (op == 5) {
-            $if (mx) { s <- heap_replace_max(h[0:64], len, v, &r); } $else { s <- heap_replace(h[0:64], len, v, &r); }
+            $if (mx) { s <- sequence_heap_replace_max(h[0:64], len, v, &r); } $else { s <- sequence_heap_replace(h[0:64], len, v, &r); }
             tk_str(" "); $if (s != 0) { tk_str("E"); } $else { tk_i64(r); }
         }
         $if (valid(len, mx) == false) { bad += 1; }
@@ -53,7 +54,7 @@ $fn:"trial"(bool mx, uint64 t) {
     }
     tk_str(" |");
     $while (len > 0) {
-        $if (mx) { heap_pop_max(h[0:64], len, &r, &len); } $else { heap_pop(h[0:64], len, &r, &len); }
+        $if (mx) { sequence_heap_pop_max(h[0:64], len, &r, &len); } $else { sequence_heap_pop(h[0:64], len, &r, &len); }
         tk_str(" "); tk_i64(r);
     }
     $if (bad != 0) { tk_str(" INVARIANT_BROKEN"); }
@@ -75,11 +76,11 @@ $fn:"plsp"(&[int64] x, uint64 n) {
 $fn:"hfy"(uint64 n) {
     $var: uint64 len <- n;
     $var: int64 r <- 0;
-    tk_str("heapify "); tk_u64(n); tk_str(" "); pl(a[0:64], n); tk_str(" ::");
+    tk_str("sequence_heapify "); tk_u64(n); tk_str(" "); pl(a[0:64], n); tk_str(" ::");
     cp(h[0:64], a[0:64], n);
-    heapify(h[0:64], n);
+    sequence_heapify(h[0:64], n);
     $if (valid(n, false) == false) { tk_str(" INVARIANT_BROKEN"); }
-    $while (len > 0) { heap_pop(h[0:64], len, &r, &len); tk_str(" "); tk_i64(r); }
+    $while (len > 0) { sequence_heap_pop(h[0:64], len, &r, &len); tk_str(" "); tk_i64(r); }
     tk_nl();
     $ret;
 }
@@ -92,7 +93,7 @@ $fn:"sel"(uint64 n, uint64 k) {
     $ret;
 }
 $fn:"mrg"(bool rev, uint64 na, uint64 nb) {
-    $var: uint64 m <- heap_merge(a[0:na], b[0:nb], rev, o[0:64]);
+    $var: uint64 m <- sequence_heap_merge(a[0:na], b[0:nb], rev, o[0:64]);
     tk_str("merge "); tk_u64(rev as uint64); tk_str(" "); pl(a[0:64], na); tk_str(" "); pl(b[0:64], nb); tk_str(" :: "); plsp(o[0:64], m); tk_nl();
     $ret;
 }
@@ -100,15 +101,15 @@ $fn:"bis"(uint64 n, int64 x, uint64 lo, uint64 hi) {
     $var: uint64 p <- 0;
     $var: uint64 q <- 0;
     $var: uint64 len <- 0;
-    $var: int64 sone <- bisect_left(a[0:n], x, lo, hi, &p);
-    $var: int64 stwo <- bisect_right(a[0:n], x, lo, hi, &q);
+    $var: int64 sone <- sorted_sequence_left(a[0:n], x, lo, hi, &p);
+    $var: int64 stwo <- sorted_sequence_right(a[0:n], x, lo, hi, &q);
     tk_str("bisect "); pl(a[0:64], n); tk_str(" "); tk_i64(x); tk_str(" "); tk_u64(lo); tk_str(" "); tk_u64(hi); tk_str(" :: ");
     $if (sone != 0) { tk_str("E E E E"); tk_nl(); $ret; }
     tk_u64(p); tk_str(" "); tk_u64(q); tk_str(" ");
     cp(b[0:64], a[0:64], n);
-    insort_left(b[0:64], n, x, lo, hi, &len); pl(b[0:64], len); tk_str(" ");
+    sorted_sequence_insert_left(b[0:64], n, x, lo, hi, &len); pl(b[0:64], len); tk_str(" ");
     cp(b[0:64], a[0:64], n);
-    insort_right(b[0:64], n, x, lo, hi, &len); pl(b[0:64], len);
+    sorted_sequence_insert_right(b[0:64], n, x, lo, hi, &len); pl(b[0:64], len);
     tk_nl();
     $ret;
 }

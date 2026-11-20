@@ -7,7 +7,7 @@
 
 | Library | Doc | Code | Test cases | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `graphlib` | `std-graphlib-library.md` | `vetra/std/core/graphlib` | `graphlib_basic` (oracle CPython: order, cycle lists) | built, int64 nodes |
+| `graphlib` | `std-algorithms-library.md` (section 53) | `vetra/std/core/algorithms_topological` | `topological_sorter_basic` (oracle CPython: order, cycle lists) | built, int64 nodes |
 | `sched` | `std-sched-library.md` | `vetra/std/core/sched` | `sched_basic` (oracle CPython, scripted clock) | built, int64 ticks and argument |
 | `contextvars` | `std-contextvars-library.md` | `vetra/std/core/contextvars` | `contextvars_basic` | built; `Context.run` stub |
 | `configparser` | `std-config-readers-library.md` | `vetra/std/core/config_readers` | `config_readers_basic` (oracle CPython) | subset; interpolation, proxies, write stubs |
@@ -60,16 +60,16 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `datetime` | core/std-time-library.md | core/time | time | 2/9 | doc+code (names listed) |
 | `zoneinfo` | core/std-zoneinfo-library.md | core/zoneinfo | misc_modules | 0 (new this pass) | stub |
 | `calendar` | core/std-time-library.md | core/time | time | 15/45 | doc+code (names listed) |
-| `collections` | core/std-collections-library.md | core/collections | collections | 0/9 | doc+code (names listed) |
+| `collections` | core/std-data-structures-library.md | core/data_structures | data_structures | 0/9 | doc+code (names listed) |
 | `heapq` | graphs/std-data-structures-library.md | graphs/trees_containers | - | 0/13 | doc+code (names listed) |
-| `bisect` | core/std-heap-bisect-library.md | core/heap_bisect | - | 0/6 | doc+code (names listed) |
+| `bisect` | core/std-algorithms-library.md | core/algorithms | - | 0/6 | doc+code (names listed) |
 | `array` | dsa/std-data-structures-library.md | dsa/dsa | dsa | 0/3 | doc+code (names listed) |
 | `weakref` | core/std-higher-order-functions-library.md | core/higher_order_functions | - | 2/13 | doc+code (names listed) |
 | `types` | core/std-future-typing-annotations-library.md | core/future_typing_annotations | - | 6/33 | doc+code (names listed) |
 | `copy` | core/std-io-library.md | core/io | io | 0/4 | doc+code (names listed) |
 | `pprint` | core/std-pretty-print-library.md | core/pretty_print | - | 0/7 | doc+code (names listed) |
 | `enum` | core/std-text-locale-library.md | core/text_locale | - | 0/30 | doc+code (names listed) |
-| `graphlib` | core/std-graphlib-library.md | core/graphlib | misc_modules | 0 (new this pass) | built |
+| `graphlib` | core/std-algorithms-library.md | core/algorithms_topological | misc_modules | 0 (new this pass) | built |
 | `dataclasses` | file/std-file-json-jsonl-library.md | file/json_jsonl | - | 0/13 | doc+code (names listed) |
 | `typing` | core/std-future-typing-annotations-library.md | core/future_typing_annotations | - | 6/105 | doc+code (names listed) |
 | `annotationlib` | core/std-annotationlib-library.md | core/annotationlib | misc_modules | 0 (new this pass) | stub |
@@ -81,7 +81,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `random` | math/std-numerics-library.md | math/numerics | - | 2/26 | doc+code (names listed) |
 | `statistics` | devtools/std-tracemalloc-timeit-library.md | devtools/tracemalloc_timeit | tracemalloc_timeit | 0/22 | doc+code (names listed) |
 | `numbers` | math/std-numerics-library.md | math/numerics | - | 0/5 | doc+code (names listed) |
-| `itertools` | core/std-iterators-and-algorithms-library.md | - | - | 0/20 | doc only, code remaining |
+| `itertools` | core/std-algorithms-library.md | - | - | 0/20 | doc only, code remaining |
 | `functools` | cache/std-cache-library.md | cache/cache | cache | 0/15 | doc+code (names listed) |
 | `operator` | core/std-utilities-library.md | core/utilities | utilities | 0/57 | doc+code (names listed) |
 | `contextlib` | core/std-higher-order-functions-library.md | core/higher_order_functions | - | 0/14 | doc+code (names listed) |
@@ -255,7 +255,7 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 | `config_loading` | file/std-file-yaml-toml-ini-library.md | file/yaml_toml_ini | partial: dotenv and layered config rows remaining; INI reader built in core/config_readers | 9/9 |
 | `date_time_libs` | core/std-time-library.md | core/time | covered by civil time, zones pending | 9/9 |
 | `retry_resilience` | backend/std-backend-workers-library.md | backend/workers | covered (retry and backoff in the workers and sync docs) | 2/2 |
-| `iteration_utils` | core/std-iterators-and-algorithms-library.md | core/iterators_algorithms | covered (sorted containers: dsa containers) | 9/9 |
+| `iteration_utils` | core/std-algorithms-library.md | core/algorithms | covered (sorted containers: dsa containers) | 9/9 |
 | `logging_observability` | core/std-logging-lib-library.md | core/logging_lib | covered (tracing: loom observability) | 20/20 |
 | `test_runner` | core/std-testing-library.md | core/testing | covered | 40/40 |
 | `code_quality` | core/std-lint-and-analysis-library.md | core/lint_analysis | covered | 14/14 |
@@ -294,8 +294,8 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 
 | Area (sources) | Function module | Status |
 | :--- | :--- | :--- |
-| Collections and containers: C++ `<vector> <deque> <list> <map> <set> <queue> <stack> <array> <span> <mdspan> <hive> <inplace_vector>`, Rust `Vec HashMap BTreeMap VecDeque BinaryHeap LinkedList`, Go `container/heap list ring`, `slices maps`, Java `java.util` collections, JS `Array Map Set WeakMap WeakSet`, Python builtins | `core/collections`, `core/stl_containers`, `dsa/containers` | covered |
-| Algorithms and ranges: `<algorithm> <ranges> <numeric>`, Rust `Iterator`, Go `sort slices`, Java `java.util.stream`, JS iterator helpers | `core/algo`, `core/iterators_algorithms` | covered |
+| Collections and containers: C++ `<vector> <deque> <list> <map> <set> <queue> <stack> <array> <span> <mdspan> <hive> <inplace_vector>`, Rust `Vec HashMap BTreeMap VecDeque BinaryHeap LinkedList`, Go `container/heap list ring`, `slices maps`, Java `java.util` collections, JS `Array Map Set WeakMap WeakSet`, Python builtins | `core/data_structures` | covered |
+| Algorithms and ranges: `<algorithm> <ranges> <numeric>`, Rust `Iterator`, Go `sort slices`, Java `java.util.stream`, JS iterator helpers | `core/algorithms` | covered |
 | Strings, text, formatting: `<string> <string_view> <format> <charconv> <regex> <text_encoding>`, Rust `String str char fmt`, Go `strings strconv unicode regexp text/template`, Java `java.text java.util.regex`, JS `String RegExp Intl` | `core/string_methods`, `core/strings_format`, `core/regex`, `core/text_locale` | covered |
 | Numbers and math: `<cmath> <complex> <numbers> <random> <valarray> <linalg> <simd>`, Rust `num`, Go `math math/big math/cmplx math/rand`, Java `java.math`, JS `Math BigInt Number`, Fortran numeric and math intrinsics | `math/math`, `core/complex`, `core/scalar_dtypes`, `core/scalar_dtypes`, `math/numerics`, `math/linalg_*`, `math/advmath_*` | covered; Fortran bit intrinsics NEW as `core/bit_fields` |
 | Time and dates: `<chrono> <ctime>`, Rust `std::time`, Go `time`, Java `java.time`, JS `Date Temporal`, Fortran `date_and_time system_clock cpu_time` | `core/time` | covered (zone database pending) |
