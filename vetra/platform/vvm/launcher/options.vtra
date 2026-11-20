@@ -35,6 +35,9 @@ $struct: VvmOpts {
     uint64 tierup_first;
     uint64 tierup_second;
     uint64 tierup_preset;
+    uint64 async_compile;
+    uint64 compile_threads;
+    uint64 jit_tier;
     uint64 arena_mb;
     uint64 stack_mb;
     uint64 max_frames;
@@ -65,6 +68,9 @@ $fn:"vvm_opts_init"(&VvmOpts o) {
     o.tierup_first <- 1000;
     o.tierup_second <- 10000;
     o.tierup_preset <- 0;
+    o.async_compile <- 1;
+    o.compile_threads <- 0;
+    o.jit_tier <- 3;
     o.arena_mb <- 128;
     o.stack_mb <- 32;
     o.max_frames <- 1000000;
@@ -102,7 +108,7 @@ $fn:"vvm_subcommand"(&[uint8] s, uint64 off, uint64 len) -> uint64 {
     $ret 0;
 }
 
-# option id: 1 mode 2 jit 3 osr 4 tierup 5 arena-mb 6 stack-mb 7 max-frames 8 max-steps 9 caps 10 argv0 (take a value); 11 diag 12 counters 13 trace 14 strict 15 allow-foreign 16 require-signed
+# option id: 1 mode 2 jit 3 osr 4 tierup 5 arena-mb 6 stack-mb 7 max-frames 8 max-steps 9 caps 10 argv0 (take a value); 11 diag 12 counters 13 trace 14 strict 15 allow-foreign 16 require-signed; 17 async-compile 18 compile-threads 19 jit-tier (take a value)
 $fn:"vvm_opt_id"(&[uint8] s, uint64 off, uint64 len) -> uint64 {
     $if (vvm_slice_is(s, off, len, "--mode")) { $ret 1; }
     $if (vvm_slice_is(s, off, len, "--jit")) { $ret 2; }
@@ -120,6 +126,9 @@ $fn:"vvm_opt_id"(&[uint8] s, uint64 off, uint64 len) -> uint64 {
     $if (vvm_slice_is(s, off, len, "--strict")) { $ret 14; }
     $if (vvm_slice_is(s, off, len, "--allow-foreign")) { $ret 15; }
     $if (vvm_slice_is(s, off, len, "--require-signed")) { $ret 16; }
+    $if (vvm_slice_is(s, off, len, "--async-compile")) { $ret 17; }
+    $if (vvm_slice_is(s, off, len, "--compile-threads")) { $ret 18; }
+    $if (vvm_slice_is(s, off, len, "--jit-tier")) { $ret 19; }
     $ret 0;
 }
 
@@ -168,6 +177,24 @@ $fn:"vvm_set_opt"(&VvmOpts o, &[uint8] s, uint64 id, uint64 voff, uint64 vlen) -
         $if (id == 2) { o.jit <- v; }
         $else { o.osr <- v; }
         $ret true;
+    }
+    $if (id == 17) {
+        v <- vvm_on_off(s, voff, vlen);
+        $if (v == 2) { $ret false; }
+        o.async_compile <- v;
+        $ret true;
+    }
+    $if (id == 18) {
+        $if (vvm_parse_dec(s, voff, vlen, &v) == false || v == 0) { $ret false; }
+        o.compile_threads <- v;
+        $ret true;
+    }
+    $if (id == 19) {
+        $if (vvm_slice_is(s, voff, vlen, "zero")) { o.jit_tier <- 0; $ret true; }
+        $if (vvm_slice_is(s, voff, vlen, "one")) { o.jit_tier <- 1; $ret true; }
+        $if (vvm_slice_is(s, voff, vlen, "two")) { o.jit_tier <- 2; $ret true; }
+        $if (vvm_slice_is(s, voff, vlen, "auto")) { o.jit_tier <- 3; $ret true; }
+        $ret false;
     }
     $if (id == 4) { $ret vvm_set_tierup(o, s, voff, vlen); }
     $if (id == 5 || id == 6 || id == 7 || id == 8) {
@@ -231,7 +258,7 @@ $fn:"vvm_parse_tokens"(&VvmOpts o, &[uint8] s, uint64 explicit) -> int64 {
             }
             voff <- 0;
             vlen <- 0;
-            $if (id <= 10) {
+            $if (id <= 10 || id >= 17) {
                 $if (eq < len) { voff <- off + eq + 1; vlen <- len - eq - 1; }
                 $else {
                     $if (vvm_next_token(s, &pos, &voff, &vlen) == false) { o.error_off <- off; $ret VVM_E_BAD_FLAG; }

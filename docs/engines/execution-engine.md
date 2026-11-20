@@ -18,6 +18,22 @@
 5. **Flags** (add-only, see CLI docs): `--async-compile` [`on`], `--compile-threads` [cores minus one], `--jit-tier` [`auto`], `--eager-load` [`off`; loads and verifies the whole image at start].
 
 
+## 0.1 Tier policy, code cache and compile queue
+
+```text
+ Source/VBF ──> [Loader] ──> [VBF Verifier] ──> [Interpreter]   (always the first executor)
+                  class-loader      │                 ▲
+                  role              │ dashed          │ dashed
+                                    ▼                 ┆
+                                  [JIT] ┄┄┄┄┄┄┄┄┄┄┄┄┄┘
+   verifier -> JIT (dashed): verified VBF, hot-candidate hints, profile data
+   JIT -> interpreter (dashed): compiled code installed into the interpreter's function dispatch table,
+        entered on the next call or by on-stack replacement; a guard failure deoptimizes back to the interpreter
+   everything is async: compile queue, install, deopt notifications
+```
+
+Executor wiring: `exec_tier_select(heat, first, second, jit, jit_tier)` (`vetra/platform/vvm/executor/tiers.vtra`) is the tier policy; the code cache (bytes and entries limits, least recently used eviction, W^X mapping) and the compile queue live in `vetra/platform/vvm/jit`; compile requests run async on the executor's scheduler (`--async-compile`, `--compile-threads`). Machine code is allocated in private anonymous mappings (read-write while written, then read-execute, never both). When the unified-compute controller (vctrl) places a function on an accelerator, the request names the back end (`platform/vdk/backends`).
+
 # 1. EXECUTION ENGINE ARCHITECTURAL OVERVIEW
 
 ## 1.1 Engine Core Responsibilities & Hardware Interfacing

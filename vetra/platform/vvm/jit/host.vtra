@@ -1,0 +1,111 @@
+$lang: 3;
+# host.vtra : the interpreter side of the hand-offs. jit_host_run is the reference interpreter of the compiled subset (tier zero: the function dispatch
+# stub of an uncompiled cell, the deopt landing, and the OSR source); jit_exec is the dispatcher every call goes through: profile, publish to the compile
+# queue when hot, compiled entry when the cell has one, interpreter otherwise. jit_pump is the cooperative compile thread (the same step the scheduler
+# runs in the background): it drains the queue in order, then the pending OSR variants.
+#   jit_host_run(&JitCtx c, uint64 uid, &[int64] args, &int64 out) -> 0 or ERR_JIT_NOT_COMPILABLE (an opcode outside the subset)
+#   jit_exec(&JitCtx c, uint64 uid, &[int64] args, &int64 out) -> 0 or ERR_JIT_*      args: six values
+#   jit_pump(&JitCtx c, uint64 max) -> number of requests handled
+$import: ./errors;
+$import: ./model;
+$import: ./baseline;
+$import: ./profile;
+$import: ./queue;
+$import: ./install;
+$import: ./osr;
+$import: ./deopt;
+
+$fn:"jit_pump"(&JitCtx c, uint64 max) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 uid <- 0;
+    $var: uint64 tier <- 0;
+    $var: uint64 i <- 0;
+    $while (n < max && jit_q_pop(c, &uid, &tier) == 0) { jit_compile(c, uid, tier); n += 1; }
+    $while (i < JIT_MAXF) {
+        $if (c.s_osrp[i] != 0) { c.s_osrp[i] <- 0; jit_osr_prepare(c, i, c.s_osrw[i]); n += 1; }
+        i += 1;
+    }
+    $ret n;
+}
+
+$fn:"jit_host_run"(&JitCtx c, uint64 uid, &[int64] args, &int64 out) -> int64 {
+    $var: Arr[int64:256] r;
+    $var: uint64 nw <- c.f_nwords[uid];
+    $var: uint64 base <- uid * JIT_MAXW;
+    $var: uint64 pc <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 op <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 cc <- 0;
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 tg <- 0;
+    $var: int64 st <- 0;
+    $while (i < 256) { r[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < c.f_argc[uid]) { r[i] <- args[i]; i += 1; }
+    $while (pc < nw) {
+        w <- c.words[base + pc];
+        op <- (w >&s 24) & 255; a <- (w >&s 16) & 255; b <- (w >&s 8) & 255; cc <- w & 255;
+        pc += 1;
+        $if (op == JB_NOP || op == JB_SAFEPOINT) { $continue; }
+        $if (op == JB_OSR_ENTRY) {
+            jit_pump(c, 1);
+            $if (jit_prof_back(c, uid, 1) == 3) { c.s_osrp[uid] <- 1; c.s_osrw[uid] <- pc - 1; $if (c.cfg_async == 0) { jit_pump(c, 0); } }
+            $if (c.s_osrk[uid] != JK_INTERP && c.cfg_osr_on != 0 && c.cfg_on != 0 && c.s_dbg[uid] == 0 && c.p_back[uid] >= c.cfg_osr) {
+                st <- jit_osr_enter(c, uid, r[0:6], out);
+                $if (st == 0) { $ret 0; }
+            }
+            $continue;
+        }
+        $if (op == JB_LOAD_IMM) { r[a] <- jit_sext(w & 0xffff, 16); $continue; }
+        $if (op == JB_LOAD_ZERO) { r[a] <- 0; $continue; }
+        $if (op == JB_MOVE) { r[a] <- r[b]; $continue; }
+        $if (op == JB_ADD) { r[a] <- (r[b] as uint64 + r[cc] as uint64) as int64; $continue; }
+        $if (op == JB_SUB) { r[a] <- (r[b] as uint64 - r[cc] as uint64) as int64; $continue; }
+        $if (op == JB_MUL) { r[a] <- (r[b] as uint64 * r[cc] as uint64) as int64; $continue; }
+        $if (op == JB_AND) { r[a] <- r[b] & r[cc]; $continue; }
+        $if (op == JB_OR) { r[a] <- r[b] | r[cc]; $continue; }
+        $if (op == JB_XOR) { r[a] <- r[b] ^ r[cc]; $continue; }
+        $if (op == JB_ADD_IMM) { r[a] <- (r[b] as uint64 + jit_sext(cc, 8) as uint64) as int64; $continue; }
+        $if (op == JB_NEG) { r[a] <- (0 as uint64 - r[b] as uint64) as int64; $continue; }
+        $if (op == JB_CMP_EQ) { r[a] <- 0; $if (r[b] == r[cc]) { r[a] <- 1; } $continue; }
+        $if (op == JB_CMP_NE) { r[a] <- 0; $if (r[b] != r[cc]) { r[a] <- 1; } $continue; }
+        $if (op == JB_CMP_LT) { r[a] <- 0; $if (r[b] < r[cc]) { r[a] <- 1; } $continue; }
+        $if (op == JB_CMP_LE) { r[a] <- 0; $if (r[b] <= r[cc]) { r[a] <- 1; } $continue; }
+        $if (op == JB_JMP) { pc <- (pc + jit_sext(w & 0xffffff, 24)) as uint64; $continue; }
+        $if (op == JB_JMP_COND) { $if (r[a] != 0) { pc <- (pc + jit_sext(w & 0xffff, 16)) as uint64; } $continue; }
+        $if (op == JB_JMP_NCOND) { $if (r[a] == 0) { pc <- (pc + jit_sext(w & 0xffff, 16)) as uint64; } $continue; }
+        $if (op == JB_CMP_LT_JMP || op == JB_CMP_LE_JMP || op == JB_CMP_EQ_JMP || op == JB_CMP_NE_JMP || op == JB_CMP_ULT_JMP) {
+            x <- r[a]; y <- r[b];
+            tg <- (pc + 1 + jit_sext(c.words[base + pc], 32)) as uint64;
+            pc += 1;
+            $if (op == JB_CMP_LT_JMP && x < y) { pc <- tg; }
+            $if (op == JB_CMP_LE_JMP && x <= y) { pc <- tg; }
+            $if (op == JB_CMP_EQ_JMP && x == y) { pc <- tg; }
+            $if (op == JB_CMP_NE_JMP && x != y) { pc <- tg; }
+            $if (op == JB_CMP_ULT_JMP && (x as uint64) < (y as uint64)) { pc <- tg; }
+            $continue;
+        }
+        $if (op == JB_RET) { *out <- 0; $if (a != 255) { *out <- r[a]; } $ret 0; }
+        $ret ERR_JIT_NOT_COMPILABLE;
+    }
+    $ret ERR_JIT_NOT_COMPILABLE;
+}
+
+$fn:"jit_exec"(&JitCtx c, uint64 uid, &[int64] args, &int64 out) -> int64 {
+    $var: uint64 hint <- 0;
+    $var: uint64 oc <- 0;
+    $var: Arr[int64:6] dummy;
+    $if (uid >= JIT_MAXF || c.f_present[uid] == 0) { $ret ERR_JIT_UNKNOWN_FUNCTION; }
+    hint <- jit_prof_call(c, uid, args);
+    $if (hint != 0) {
+        jit_q_push(c, uid, hint, c.p_calls[uid]);
+        $if (c.cfg_async == 0) { jit_pump(c, 64); }
+    }
+    oc <- jit_call(c, uid, args, out);
+    $if (oc == JC_COMPILED) { $ret 0; }
+    $ret jit_host_run(c, uid, args, out);
+}

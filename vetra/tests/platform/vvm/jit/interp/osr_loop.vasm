@@ -1,0 +1,21 @@
+# osr_loop.vasm : spin(n) runs one long loop in a single call; the back edge count crosses the second threshold, spin is compiled while it runs
+# and the loop continues in the compiled code at the next loop head (on stack replacement). spin(20000) = 20000 * 20001 / 2 = 200010000.
+.module "osr_loop" isa 1 profile P0
+.fn 0 "main" nregs 8 argc 0 nret 1
+        LOAD_IMM v4, 20000
+        CALL_DIRECT spin, window 4, nret 1
+        CALL_DIRECT print_dec, window 4, nret 0
+        LOAD_IMM v0, 0
+        RET v0
+.end
+.fn 1 "spin" nregs 6 argc 1 nret 1
+        LOAD_IMM v1, 0
+        LOAD_IMM v2, 1
+Ll:     OSR_ENTRY loop 0
+        CMP_LT_I64_JMP v0, v2 -> Le
+        ADD_I64 v1, v1, v2
+        ADD_IMM_I64 v2, v2, 1
+        JMP Ll
+Le:     RET v1
+.end
+.include "../../interpreter/machine/lib/print.vasm"

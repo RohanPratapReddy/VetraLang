@@ -1,0 +1,30 @@
+# hot_sum.vasm : sum_to(n) = n(n+1)/2 called 40 times (n = 1..40) from main; the total of the results (= sum of triangular numbers 1..40 = 11480) is printed.
+# The function becomes hot after ten calls, is compiled and installed, later calls run in the compiled entry; the printed total must not change.
+.module "hot_sum" isa 1 profile P0
+.fn 0 "main" nregs 12 argc 0 nret 1
+        LOAD_IMM v0, 0
+        LOAD_IMM v1, 1
+        LOAD_IMM v2, 41
+Lh:     OSR_ENTRY loop 0
+        CMP_LE_I64_JMP v2, v1 -> Ld
+        MOVE v4, v1
+        CALL_DIRECT sum_to, window 4, nret 1
+        ADD_I64 v0, v0, v4
+        ADD_IMM_I64 v1, v1, 1
+        JMP Lh
+Ld:     MOVE v4, v0
+        CALL_DIRECT print_dec, window 4, nret 0
+        LOAD_IMM v0, 0
+        RET v0
+.end
+.fn 1 "sum_to" nregs 6 argc 1 nret 1
+        LOAD_IMM v1, 0
+        LOAD_IMM v2, 1
+Ll:     OSR_ENTRY loop 0
+        CMP_LT_I64_JMP v0, v2 -> Le
+        ADD_I64 v1, v1, v2
+        ADD_IMM_I64 v2, v2, 1
+        JMP Ll
+Le:     RET v1
+.end
+.include "../../interpreter/machine/lib/print.vasm"

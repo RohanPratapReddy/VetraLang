@@ -1,6 +1,6 @@
 # Interpreter engine (integer profile: compiler, container, verifier, machine, debugger)
 
-Written in Vetra-0 and compiled by the primitive compiler. What exists: the instruction set table and its documentation, the `.vmar` container writer and reader, the 13-check bytecode verifier, the integer-profile machine with trace hook, exact traps, per-function counters, a safepoint hook and replay support, an assembler in awk, a disassembler, the compiler from Vetra-0 to bytecode (it reuses the bootstrap compiler's front end, so programs are accepted and rejected exactly as the primitive compiler does), a debugger monitor with reverse execution, and the test layers under `tests/platform/vvm/interpreter`. Not built here: the JIT tiers, the REPL.
+Written in Vetra-0 and compiled by the primitive compiler. What exists: the instruction set table and its documentation, the `.vmar` container writer and reader, the 13-check bytecode verifier, the integer-profile machine with trace hook, exact traps, per-function counters, a safepoint hook and replay support, an assembler in awk, a disassembler, the compiler from Vetra-0 to bytecode (it reuses the bootstrap compiler's front end, so programs are accepted and rejected exactly as the primitive compiler does), a debugger monitor with reverse execution, and the test layers under `tests/platform/vvm/interpreter`. The dispatch table, compile queue, baseline lowering and simulated compiled entries are in `jit_slots.vtra` (off unless `--jit on`; machine code entries and the optimizing tier are in `../jit`). Not built here: the REPL.
 
 | Path | Content |
 | :-- | :-- |
@@ -10,6 +10,7 @@ Written in Vetra-0 and compiled by the primitive compiler. What exists: the inst
 | `spec/machine.md`, `spec/assembler.md` | machine and tool, `.vasm` syntax |
 | `spec/bytecode_compiler.md` | register layout, construct map, container sections, limits of the compiler |
 | `spec/debugger.md` | monitor commands, reverse execution, machine support (counters, polls) |
+| `jit_slots.vtra` | function dispatch table (entry slots, versions), compile queue, baseline lowering to operation records, simulated compiled tier, OSR and deopt landing; options `--jit on/off --tierup T1:T2 --async-compile on/off --jit-tier zero/one/two/auto --osr on/off --jit-stats` |
 | `*.vtra` | parts (see `order.txt`, front end roots in `frontend_order.txt`, completed from the part headers by `tools/front_closure.awk`; `front_stubs` stands in for back end functions the front end hooks call); `isa_tables`, `dispatch_tree`, `verify_messages`, `opcodes.tbl`, `messages.tbl` are generated |
 | `tools/` | `assemble.sh`/`.awk`, `expand.awk`, `gen_isa.sh`, `gen_messages.sh` |
 | `unit/` | generated amalgamated unit (front end parts and interpreter parts) and the entry point |

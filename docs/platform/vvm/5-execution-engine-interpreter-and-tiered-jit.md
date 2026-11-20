@@ -9,6 +9,56 @@
 **Decision (default).** The VVM executes VBF function records: tier zero is the VBF interpreter (`vbf_exec`), tier one the baseline JIT (`jit_baseline`), tier two the optimizing JIT (`jit_opt`); loader maps the function index and decodes/verifies functions lazily on first call; the verifier runs per function (async task keyed by function hash) and a function is executable only after its verify task completes. Tiers, OSR, deopt and thresholds: [interpreter-engine](../../engines/interpreter-engine.md) section 0; executor and code cache: [execution-engine](../../engines/execution-engine.md) section 0. Launcher flags `--jit` and `--tierup` are unchanged in meaning and defaults but now act on VBF; add-only flags: `--jit-tier={zero,one,two,auto}` [`auto`], `--async-compile` [`on`], `--compile-threads` [cores minus one], `--eager-load` [`off`]. The whole run (load, verify, compile, tier-up, tasks) is async on the VVM scheduler.
 
 
+## 0.1 Execution flow (the JVM diagram)
+
+```text
+ Source/VBF ──> [Loader] ──> [VBF Verifier] ──> [Interpreter]   (always the first executor)
+                  class-loader      │                 ▲
+                  role              │ dashed          │ dashed
+                                    ▼                 ┆
+                                  [JIT] ┄┄┄┄┄┄┄┄┄┄┄┄┄┘
+   verifier -> JIT (dashed): verified VBF, hot-candidate hints, profile data
+   JIT -> interpreter (dashed): compiled code installed into the interpreter's function dispatch table,
+        entered on the next call or by on-stack replacement; a guard failure deoptimizes back to the interpreter
+   everything is async: compile queue, install, deopt notifications
+```
+
+Hand-off interfaces: `loader -> verifier -> interpreter` (a function is executable once its verify task completes; the interpreter always runs first); `verifier -> jit` (a verified function record is published into the stream and the async pipe of `platform/vbf/async_pipeline`; the JIT polls the pipe by uid: ready queues the function, pending retries, poisoned or cancelled is refused); `jit -> interpreter` (the installer publishes the compiled entry into the dispatch cell; calls read the cell).
+
+## 0.2 Module list: `vetra/platform/vvm/jit`
+
+| Part | Role |
+| :-- | :-- |
+| `queue` | compile queue: hottest first, ties by publication order, duplicate refused, higher tier upgrades, cancel, bounded |
+| `profile` | call and back edge counters, argument feedback, tier decision |
+| `baseline` | verified words to operation records (x86-64 emitter input), one pass plus target mapping |
+| `optimizing` | speculation on stable arguments (guarded at the cell), constant folding, dead branch removal |
+| `install` | code cache, W^X mapping, dispatch cells, version, eviction, the call path |
+| `deopt` | reasons, interpreter frame rebuild, debugger switch |
+| `osr` | OSR variants and entry |
+| `sim` | deterministic simulated back-end for other targets and determinism mode |
+| `host`, `handoff` | reference interpreter and dispatcher, compile pump, verifier to JIT pipe poll |
+
+## 0.3 Dispatch table, code cache, W^X
+
+Each function has one entry cell: kind (interpreter stub, machine code, simulated), entry address, size, version counter, last-use tick, state. A call reads the cell: interpreter stub means run tier zero; compiled means check the cell guards, then enter. Install is atomic for readers: the entry, the size and the new version are written first and the kind last (single writer, release order); the previous code is unmapped after the switch. The code cache is bounded by bytes and by entries; installing past a limit evicts the least recently used entry (cell back to the interpreter stub, version + 1, state none so the function can queue again). Executable memory (x86-64 Linux): an anonymous private mapping by the raw `mmap` system call, written while read-write, then `mprotect` to read-execute; a mapping is never writable and executable at once (the write-plus-execute request is refused with `ERR_JIT_WX_VIOLATION` and counted); eviction and invalidation `munmap` the pages.
+
+## 0.4 Tier thresholds and flags
+
+Tier zero is the interpreter. Tier one (baseline) after 10 calls (the fixed engine constant); tier two (optimizing) at the first `--tierup` value (1000); OSR when the back edge count crosses the second value (10000). `--jit=on|off`, `--tierup=T1:T2`, `--jit-tier={zero,one,two,auto}` (zero never compiles, one caps at the baseline, two compiles the optimizing tier at the first threshold, auto climbs), `--async-compile=on|off` (off compiles inline at the request), `--compile-threads N` (workers; the cooperative pump of one thread is the deterministic default), `--osr=on|off`. `--max-steps` and `--trace` keep tier zero (exact fuel and exact steps).
+
+## 0.5 Deoptimization: reasons and state transfer
+
+Reasons: `GUARD_ARG` (a speculated argument differs), `DEBUGGER` (a breakpoint or step forces the interpreter), `INVALIDATED` (entry released), `STORM` (three deopts of one function: the entry is released and the function pinned for 60 ticks). Guards run before the first compiled instruction, so the state to transfer is the entry anchor: the interpreter frame is rebuilt at pc 0 with the arguments in v0.. and the other registers zero (from the VBF anchors and DCVBF for deeper anchors); the call then runs in the interpreter and yields the same result. Every deopt pushes a notification event.
+
+## 0.6 Debugger and unified-compute interplay
+
+Breakpoints and stepping force the interpreter: the function's cell is kept but calls skip it (`debug` switch), so the debugger always sees interpreter frames; patching compiled entries is not used. The JIT may target accelerator back ends (`platform/vdk/backends`: gpu, aarch64, fallback) when the vctrl controller places the work there; the compile request carries the placement, the lowering is selected by target id, and a failed lowering falls back to the simulated or CPU entry (unified compute and memory docs 30 to 35).
+
+## 0.7 Errors
+
+Registry namespace of module `vvm/jit` (`vetra/platform/vre/registry`, one namespace per module): `ERR_JIT_NOT_COMPILABLE`, `QUEUE_FULL`, `QUEUE_DUPLICATE`, `QUEUE_EMPTY`, `UNKNOWN_FUNCTION`, `NOT_VERIFIED`, `CANCELLED`, `POISONED`, `EXEC_MEMORY`, `WX_VIOLATION`, `CODE_TOO_LARGE`, `OSR_UNSUPPORTED`, `DEOPT_STORM`, `NO_ENTRY`, `BAD_TIER`, `HOST_UNSUPPORTED` (local numbers 1 to 16).
+
 ## Table of Contents
 
 0. [VBF-BASED TIERS (ASYNC, LAZY)](#0-vbf-based-tiers-async-lazy)

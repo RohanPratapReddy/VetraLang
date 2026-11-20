@@ -48,3 +48,16 @@ $fn:"exec_migrate_check"(uint64 from, uint64 to, uint64 pinned, uint64 secret) -
     $if (secret != 0 && to >= 4) { $ret ERR_EXEC_PAGE_MIGRATE_REFUSED; }
     $ret 0;
 }
+
+# exec_tier_select(uint64 heat, uint64 first, uint64 second, uint64 jit, uint64 jit_tier) -> 0, 1 or 2: the tier a function should run in (docs/platform/vvm/5 section 6).
+#   tier zero (interpreter) below the baseline threshold 10, tier one (baseline JIT) from 10, tier two (optimizing) from `first` (--tierup first value, 1000);
+#   `second` (10000) is the OSR back edge threshold, not a call threshold. jit 0 or jit_tier 0 keep tier zero; jit_tier 1 caps at one, 2 starts at two (from 10), 3 is automatic.
+$fn:"exec_tier_select"(uint64 heat, uint64 first, uint64 second, uint64 jit, uint64 jit_tier) -> uint64 {
+    $var: uint64 base <- 10;
+    $if (first < base) { base <- first; }
+    $if (jit == 0 || jit_tier == 0 || heat < base) { $ret 0; }
+    $if (jit_tier == 1) { $ret 1; }
+    $if (jit_tier == 2) { $ret 2; }
+    $if (heat >= first) { $ret 2; }
+    $ret 1;
+}

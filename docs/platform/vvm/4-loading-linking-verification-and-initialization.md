@@ -9,6 +9,22 @@
 **Decision (default).** The VVM executes VBF function records: tier zero is the VBF interpreter (`vbf_exec`), tier one the baseline JIT (`jit_baseline`), tier two the optimizing JIT (`jit_opt`); loader maps the function index and decodes/verifies functions lazily on first call; the verifier runs per function (async task keyed by function hash) and a function is executable only after its verify task completes. Tiers, OSR, deopt and thresholds: [interpreter-engine](../../engines/interpreter-engine.md) section 0; executor and code cache: [execution-engine](../../engines/execution-engine.md) section 0. Launcher flags `--jit` and `--tierup` are unchanged in meaning and defaults but now act on VBF; add-only flags: `--jit-tier={zero,one,two,auto}` [`auto`], `--async-compile` [`on`], `--compile-threads` [cores minus one], `--eager-load` [`off`]. The whole run (load, verify, compile, tier-up, tasks) is async on the VVM scheduler.
 
 
+## 0.1 Loader, verifier, interpreter and JIT hand-offs
+
+```text
+ Source/VBF ──> [Loader] ──> [VBF Verifier] ──> [Interpreter]   (always the first executor)
+                  class-loader      │                 ▲
+                  role              │ dashed          │ dashed
+                                    ▼                 ┆
+                                  [JIT] ┄┄┄┄┄┄┄┄┄┄┄┄┄┘
+   verifier -> JIT (dashed): verified VBF, hot-candidate hints, profile data
+   JIT -> interpreter (dashed): compiled code installed into the interpreter's function dispatch table,
+        entered on the next call or by on-stack replacement; a guard failure deoptimizes back to the interpreter
+   everything is async: compile queue, install, deopt notifications
+```
+
+The loader plays the class-loader role (read, header, policy, link, initialize; `vetra/platform/vvm/loader`); the verifier checks each function (`vetra/platform/vvm/verifier`); only a verified function is executable. After a function verifies, its record is published to the JIT through the async protocol of `platform/vbf/async_pipeline` (body: argc, nregs, instruction words); the JIT polls the pipe by uid (`vetra/platform/vvm/jit/handoff`): ready queues it, pending retries, poisoned or cancelled is refused with `ERR_JIT_POISONED` or `ERR_JIT_CANCELLED`. Module list, dispatch table and deopt: [doc 5](5-execution-engine-interpreter-and-tiered-jit.md) sections 0.1 to 0.7.
+
 ## Table of Contents
 
 0. [VBF-BASED TIERS (ASYNC, LAZY)](#0-vbf-based-tiers-async-lazy)

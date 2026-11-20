@@ -6,6 +6,22 @@
 - **NOTE**: All code fences follow the `$xxx` standard. Assembly never appears in `docs/platform`; the `.vasm` text form of the bytecode is described in prose and tables only.
 - **NOTE (error codes)**: no error code is invented in the VVM set. Runtime failures reuse `InterpError` (`E9460..E9477`), `VmemFailure` (`E8301..E8355`), `ExecEngineError` (`E9440..E9457`), `DebugError` (`E9400..E9418`) and `CliToolError` (`ERR_CLI_*`). Undefined conventions are marked **PENDING CONVENTION (R6-VVM-nn)**; the full list is in [`14-versioning-and-compatibility.md`](14-versioning-and-compatibility.md) Section 9.
 
+## Execution flow (JVM-style tiers)
+
+```text
+ Source/VBF ──> [Loader] ──> [VBF Verifier] ──> [Interpreter]   (always the first executor)
+                  class-loader      │                 ▲
+                  role              │ dashed          │ dashed
+                                    ▼                 ┆
+                                  [JIT] ┄┄┄┄┄┄┄┄┄┄┄┄┄┘
+   verifier -> JIT (dashed): verified VBF, hot-candidate hints, profile data
+   JIT -> interpreter (dashed): compiled code installed into the interpreter's function dispatch table,
+        entered on the next call or by on-stack replacement; a guard failure deoptimizes back to the interpreter
+   everything is async: compile queue, install, deopt notifications
+```
+
+Components of the flow: loader (class-loader role), verifier, interpreter (always first), JIT (`vetra/platform/vvm/jit`: queue, profile, baseline, optimizing, install, deopt, osr). Details in [doc 5](5-execution-engine-interpreter-and-tiered-jit.md) section 0.
+
 ## Table of Contents
 
 1. [Purpose, Scope and Non-Scope](#1-purpose-scope-and-non-scope)

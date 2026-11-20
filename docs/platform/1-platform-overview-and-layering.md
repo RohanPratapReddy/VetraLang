@@ -4,6 +4,22 @@
 - **NOTE (status marks)**: **IMPLEMENTED** = built under `vetra/` (today: the interpreter engine slice, the bootstrap compilers, the CLI skeleton as described in the scaffolding document); **DESIGN** = specified in `docs/`; **PLATFORM** = defined by the `docs/platform` set. This overview does not restate details; each section points at the file that owns them.
 - **NOTE (rules)**: no error code is invented; undefined conventions are marked **PENDING CONVENTION** with ids `R6-VVM-nn` (VVM set, consolidated in [`vvm/14-versioning-and-compatibility.md`](vvm/14-versioning-and-compatibility.md) Section 9); the other sets keep their own id series, registered in [`0-index.md`](0-index.md) Section 9.1.
 
+## Execution flow across the layers
+
+```text
+ Source/VBF ──> [Loader] ──> [VBF Verifier] ──> [Interpreter]   (always the first executor)
+                  class-loader      │                 ▲
+                  role              │ dashed          │ dashed
+                                    ▼                 ┆
+                                  [JIT] ┄┄┄┄┄┄┄┄┄┄┄┄┄┘
+   verifier -> JIT (dashed): verified VBF, hot-candidate hints, profile data
+   JIT -> interpreter (dashed): compiled code installed into the interpreter's function dispatch table,
+        entered on the next call or by on-stack replacement; a guard failure deoptimizes back to the interpreter
+   everything is async: compile queue, install, deopt notifications
+```
+
+The VVM layer implements this flow: loader, verifier, interpreter, and the JIT module `vetra/platform/vvm/jit`; the compilers behind it are the VDK backends (`platform/vdk/backends`), the executable memory policy is W^X. See `platform/vvm/5-execution-engine-interpreter-and-tiered-jit.md` section 0.
+
 ## Table of Contents
 
 1. [The Three Products](#1-the-three-products)

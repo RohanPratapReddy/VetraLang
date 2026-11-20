@@ -1,0 +1,24 @@
+$lang: 1;
+# launcher_jit_flags : the JIT flags of the launcher (docs/platform/vvm/12 section 3): defaults, --jit-tier, --async-compile, --compile-threads, errors.
+$import: $tk::testkit;
+$import: $vvm::launcher;
+
+$fn:"pa"(&VvmOpts o, str args) -> int64 {
+    vvm_opts_init(o);
+    $ret vvm_parse_args(o, args);
+}
+
+$fn:"main"() -> int64 {
+    $var: VvmOpts o;
+    tk_init();
+    vvm_opts_init(&o);
+    tk_check("defaults", o.jit == 1 && o.osr == 1 && o.tierup_first == 1000 && o.tierup_second == 10000 && o.async_compile == 1 && o.compile_threads == 0 && o.jit_tier == 3);
+    tk_check("all flags", pa(&o, "run --jit-tier two --async-compile off --compile-threads 3 --tierup=10:100 img") == VVM_OK && o.jit_tier == 2 && o.async_compile == 0 && o.compile_threads == 3 && o.tierup_first == 10 && o.tierup_second == 100);
+    tk_check("tier words", pa(&o, "run --jit-tier zero img") == VVM_OK && o.jit_tier == 0 && pa(&o, "run --jit-tier one img") == VVM_OK && o.jit_tier == 1 && pa(&o, "run --jit-tier auto img") == VVM_OK && o.jit_tier == 3);
+    tk_check("bad tier", pa(&o, "run --jit-tier fast img") != VVM_OK);
+    tk_check("bad async value", pa(&o, "run --async-compile maybe img") != VVM_OK);
+    tk_check("zero threads refused", pa(&o, "run --compile-threads 0 img") != VVM_OK);
+    tk_check("duplicate flag", pa(&o, "run --jit-tier one --jit-tier two img") != VVM_OK);
+    tk_check("missing value", pa(&o, "run img --compile-threads") != VVM_OK);
+    $ret tk_finish();
+}

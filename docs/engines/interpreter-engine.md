@@ -77,6 +77,22 @@ Compile and tier-up requests are jobs keyed by function hash, deduplicated; the 
 
 ---
 
+## 0.5 Dispatch table, compiled entries and the JIT hand-off
+
+```text
+ Source/VBF ──> [Loader] ──> [VBF Verifier] ──> [Interpreter]   (always the first executor)
+                  class-loader      │                 ▲
+                  role              │ dashed          │ dashed
+                                    ▼                 ┆
+                                  [JIT] ┄┄┄┄┄┄┄┄┄┄┄┄┄┘
+   verifier -> JIT (dashed): verified VBF, hot-candidate hints, profile data
+   JIT -> interpreter (dashed): compiled code installed into the interpreter's function dispatch table,
+        entered on the next call or by on-stack replacement; a guard failure deoptimizes back to the interpreter
+   everything is async: compile queue, install, deopt notifications
+```
+
+Interpreter side of the flow: the machine keeps a function dispatch table with one entry slot per function (interpreter stub or compiled entry) and a version counter, counts calls and back edges per function, publishes a function to the compile queue when its call count reaches the threshold, drains the queue at safepoints (`SAFEPOINT`, `OSR_ENTRY`: the cooperative compile thread), calls a compiled entry instead of pushing a frame when the slot has one, switches to the compiled loop at an `OSR_ENTRY` once the back edge count crosses the second threshold, and lands deoptimizations (`DEOPT`, guard failure, debugger) by returning the slot to the stub. Implemented in `vetra/platform/vvm/interpreter/jit_slots.vtra` (simulated compiled entries, same operation records as the JIT) and `vetra/platform/vvm/jit` (machine code, optimizing tier, deopt, OSR variants). Options: `--jit on|off`, `--tierup T1:T2`, `--async-compile`, `--jit-tier`, `--osr`, `--jit-stats`; off by default in `vmtool`.
+
 # 1. ARCHITECTURAL OVERVIEW & SINGLE-STEP COMPILATION-EXECUTION PIPELINE
 
 ## 1.1 Engine Core Philosophy & Subsystem Responsibilities

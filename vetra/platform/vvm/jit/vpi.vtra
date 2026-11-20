@@ -1,0 +1,26 @@
+$lang: 8;
+# jit : the JIT of the VVM (docs/platform/vvm/5 sections 6 to 14). Flow: Loader -> Verifier -> Interpreter (always first); the verifier also feeds the JIT
+# (verified function records, hot candidate hints, profile data, through the async pipe); the JIT output flows back into the interpreter's dispatch table
+# (compiled entry, entered on the next call or by on stack replacement; a failed guard deoptimizes to the interpreter). Parts:
+#   errors     ERR_JIT_* and names                 model      JitCtx: function store, cells, profile, queue, events, cache; constants
+#   baseline   words to operation records          optimizing argument speculation and constant folding
+#   profile    counters, argument feedback, tiers  queue      ordered compile queue (cancel, duplicate, full)
+#   sim        deterministic simulated back-end    install    code cache, W^X mapping, dispatch cells, eviction, call path
+#   deopt      reasons, frame rebuild, debugger    osr        OSR variants and entry
+#   host       reference interpreter, dispatcher, compile pump     handoff   verifier to JIT over the async pipe
+# Status: jit/GAPS.md; names: jit/INTERFACES.md. Compile with --root be=<vetra>/platform/vdk/backends --root vbf=<vetra>/platform/vbf (and sc, bt, vdk as the backends need).
+$module: errors;
+$module: model;
+$module: baseline;
+$module: optimizing;
+$module: profile;
+$module: queue;
+$module: sim;
+$module: install;
+$module: deopt;
+$module: osr;
+$module: host;
+$module: handoff;
+# exports: begin
+$export: $all;
+# exports: end

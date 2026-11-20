@@ -1,0 +1,359 @@
+# PART jit_slots
+# LEVEL L0
+# OWNER interpreter
+# REQUIRES machine_state,machine_data,machine_flow
+# PROVIDES jt_*
+# jit_slots.vtra : the function dispatch table (one entry slot per function: interpreter stub or compiled entry, a version counter), the compile
+# queue (published when a function gets hot, drained at safepoints: the cooperative compile thread), the baseline lowering of a verified function to
+# the five word operation records of platform/vvm/jit, and the simulated compiled tier that evaluates those records directly on the interpreter frame
+# (so on-stack replacement and deoptimization transfer no state). Native entries are executed by platform/vvm/jit (this unit has no indirect calls).
+# Off unless the run option --jit on is given; also off with --max-steps (exact fuel) and --trace.
+
+$buf[uint8:256] jt_cfg;
+$buf[uint8:128] jt_kind;
+$buf[uint8:128] jt_ver;
+$buf[uint8:128] jt_st;
+$buf[uint8:128] jt_nrec;
+$buf[uint8:128] jt_nreg;
+$buf[uint8:128] jt_argc;
+$buf[uint8:128] jt_deopt;
+$buf[uint8:128] jt_queue;
+$buf[uint8:16384] jt_at;
+$buf[uint8:163840] jt_rec;
+$buf[uint8:16] jt_scr;
+
+$fn:"jt_get"(int64 i) -> int64 { $ret load_i64(jt_cfg + i * 8); }
+$fn:"jt_put"(int64 i, int64 v) -> int64 { store_i64(jt_cfg + i * 8, v); $ret v; }
+$fn:"jt_bump"(int64 i) -> int64 { $ret jt_put(i, jt_get(i) + 1); }
+$fn:"jt_arr"(ptr a, int64 i) -> int64 { $ret load_i64(a + i * 8); }
+$fn:"jt_set"(ptr a, int64 i, int64 v) -> int64 { store_i64(a + i * 8, v); $ret v; }
+
+# jt_config(on, t1, t2, async, tier, osr) -> 0; resets the table. tier: 0 zero (never compile), 1 one, 2 two, 3 auto.
+$fn:"jt_config"(int64 on, int64 t1, int64 t2, int64 async, int64 tier, int64 osr) -> int64 {
+    by_zero(jt_cfg, 256);
+    by_zero(jt_kind, 128);
+    by_zero(jt_ver, 128);
+    by_zero(jt_st, 128);
+    by_zero(jt_deopt, 128);
+    jt_put(JC_ON, on);
+    jt_put(JC_T1, t1);
+    jt_put(JC_T2, t2);
+    jt_put(JC_ASYNC, async);
+    jt_put(JC_TIER, tier);
+    jt_put(JC_OSRON, osr);
+    $if (tier == 0) { jt_put(JC_ON, 0); }
+    $ret 0;
+}
+
+# jt_threshold() -> calls before a function is queued: the fixed engine constant 10, lowered by --tierup when its first value is smaller.
+$fn:"jt_threshold"() -> int64 {
+    $if (jt_get(JC_T1) < 10) { $ret jt_get(JC_T1); }
+    $ret 10;
+}
+
+# jt_emit(f, n, op, d, a, x, c) -> n + 1; appends one record.
+$fn:"jt_emit"(int64 f, int64 n, int64 op, int64 d, int64 a, int64 x) -> int64 {
+    $var: ptr r <- jt_rec + (f * JT_MAXR + n) * 40;
+    $if (n >= JT_MAXR) { $ret n; }
+    store_i64(r, op);
+    store_i64(r + 8, d);
+    store_i64(r + 16, a);
+    store_i64(r + 24, x);
+    store_i64(r + 32, 0);
+    $ret n + 1;
+}
+
+# jt_lower(cpu, f) -> the record count, or 0 - 1 when the function has an opcode, shape or size outside the baseline subset.
+$fn:"jt_lower"(Vm_cpu cpu, int64 f) -> int64 {
+    $var: ptr fe <- cpu.ftab + f * FN_ENT;
+    $var: ptr cb <- cpu.code + by_u32(fe + FN_O_CODEOFF) * 4;
+    $var: int64 nw <- by_u32(fe + FN_O_CODELEN);
+    $var: int64 nregs <- by_u16(fe + FN_O_NREGS);
+    $var: int64 i <- 0;
+    $var: int64 n <- 0;
+    $var: int64 w <- 0;
+    $var: int64 op <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 c <- 0;
+    $var: int64 t <- nregs;
+    $var: int64 z <- nregs + 1;
+    $var: int64 vop <- 0;
+    $var: int64 tg <- 0;
+    $var: ptr r <- 0;
+    $if ((nw > JT_MAXW) || (nregs > 200) || (load_u8(fe + FN_O_NRET) != 1) || (load_u8(fe + FN_O_ARGC) > 6)) { $ret 0 - 1; }
+    $while (i < nw) {
+        w <- by_word(cb + i * 4);
+        op <- w >&s 24;
+        a <- (w >&s 16) & 255;
+        b <- (w >&s 8) & 255;
+        c <- w & 255;
+        jt_set(jt_at + f * 1024, i, n);
+        $if ((op == OP_NOP) || (op == OP_SAFEPOINT) || (op == OP_OSR_ENTRY)) { i <- i + 1; $continue; }
+        $if (op == OP_LOAD_IMM) { n <- jt_emit(f, n, VO_ICONST, a, vm_sext(w & 0xFFFF, 16), 0); i <- i + 1; $continue; }
+        $if (op == OP_LOAD_ZERO) { n <- jt_emit(f, n, VO_ICONST, a, 0, 0); i <- i + 1; $continue; }
+        $if (op == OP_MOVE) { n <- jt_emit(f, n, VO_OR, a, b, b); i <- i + 1; $continue; }
+        vop <- 0 - 1;
+        $if (op == OP_ADD_I64) { vop <- VO_ADD; }
+        $if (op == OP_SUB_I64) { vop <- VO_SUB; }
+        $if (op == OP_MUL_I64) { vop <- VO_MUL; }
+        $if (op == OP_AND_I64) { vop <- VO_AND; }
+        $if (op == OP_OR_I64) { vop <- VO_OR; }
+        $if (op == OP_XOR_I64) { vop <- VO_XOR; }
+        $if (op == OP_CMP_EQ_I64) { vop <- VO_EQ; }
+        $if (op == OP_CMP_LT_I64) { vop <- VO_SLT; }
+        $if (op == OP_CMP_LE_I64) { vop <- VO_SLE; }
+        $if (op == OP_CMP_NE_I64) { vop <- VO_NE; }
+        $if (op == OP_ADD_IMM_I64) {
+            n <- jt_emit(f, n, VO_ICONST, z, vm_sext(c, 8), 0);
+            n <- jt_emit(f, n, VO_ADD, a, b, z);
+            i <- i + 1;
+            $continue;
+        }
+        $if (op == OP_NEG_I64) {
+            n <- jt_emit(f, n, VO_ICONST, z, 0, 0);
+            n <- jt_emit(f, n, VO_SUB, a, z, b);
+            i <- i + 1;
+            $continue;
+        }
+        $if (vop >= 0) { n <- jt_emit(f, n, vop, a, b, c); i <- i + 1; $continue; }
+        $if (op == OP_JMP) { n <- jt_emit(f, n, VO_BR, 0, i + 1 + vm_sext(w & 0xFFFFFF, 24), 0); jt_mark(f, n); i <- i + 1; $continue; }
+        $if (op == OP_JMP_COND) { n <- jt_emit(f, n, VO_BRIF, 0, a, i + 1 + vm_sext(w & 0xFFFF, 16)); jt_mark(f, n); i <- i + 1; $continue; }
+        $if (op == OP_JMP_NCOND) {
+            n <- jt_emit(f, n, VO_ICONST, z, 0, 0);
+            n <- jt_emit(f, n, VO_EQ, t, a, z);
+            n <- jt_emit(f, n, VO_BRIF, 0, t, i + 1 + vm_sext(w & 0xFFFF, 16)); jt_mark(f, n);
+            i <- i + 1;
+            $continue;
+        }
+        $if ((op == OP_CMP_LT_I64_JMP) || (op == OP_CMP_LE_I64_JMP) || (op == OP_CMP_EQ_I64_JMP) || (op == OP_CMP_NE_I64_JMP) || (op == OP_CMP_ULT_I64_JMP)) {
+            $if (i + 1 >= nw) { $ret 0 - 1; }
+            tg <- i + 2 + vm_sext(by_word(cb + (i + 1) * 4), 32);
+            $if (op == OP_CMP_LT_I64_JMP) { vop <- VO_SLT; }
+            $if (op == OP_CMP_LE_I64_JMP) { vop <- VO_SLE; }
+            $if (op == OP_CMP_EQ_I64_JMP) { vop <- VO_EQ; }
+            $if (op == OP_CMP_NE_I64_JMP) { vop <- VO_NE; }
+            $if (op == OP_CMP_ULT_I64_JMP) { vop <- VO_ULT; }
+            n <- jt_emit(f, n, vop, t, a, b);
+            n <- jt_emit(f, n, VO_BRIF, 0, t, tg); jt_mark(f, n);
+            jt_set(jt_at + f * 1024, i + 1, n);
+            i <- i + 2;
+            $continue;
+        }
+        $if (op == OP_RET) {
+            $if (b != 255) { $ret 0 - 1; }
+            $if (a == 255) { n <- jt_emit(f, n, VO_ICONST, t, 0, 0); a <- t; }
+            n <- jt_emit(f, n, VO_RET, 0, a, 0);
+            i <- i + 1;
+            $continue;
+        }
+        $ret 0 - 1;
+    }
+    jt_set(jt_at + f * 1024, nw, n);
+    $if ((n >= JT_MAXR) || (n == 0)) { $ret 0 - 1; }
+    i <- 0;
+    $while (i < n) {
+        r <- jt_rec + (f * JT_MAXR + i) * 40;
+        $if (load_i64(r + 32) == 1) {
+            $if (load_i64(r) == VO_BR) {
+                tg <- load_i64(r + 16);
+                $if ((tg < 0) || (tg >= nw)) { $ret 0 - 1; }
+                store_i64(r + 16, jt_arr(jt_at + f * 1024, tg));
+            } $else {
+                tg <- load_i64(r + 24);
+                $if ((tg < 0) || (tg >= nw)) { $ret 0 - 1; }
+                store_i64(r + 24, jt_arr(jt_at + f * 1024, tg));
+            }
+        }
+        i <- i + 1;
+    }
+    jt_set(jt_nreg, f, nregs);
+    jt_set(jt_argc, f, load_u8(fe + FN_O_ARGC));
+    $ret n;
+}
+
+# jt_val(fb, nregs, v) / jt_wr(fb, nregs, v, x): register v of the frame at fb; v at or past nregs is one of two scratch values.
+$fn:"jt_val"(ptr fb, int64 nregs, int64 v) -> int64 {
+    $if (v >= nregs) { $ret load_i64(jt_scr + (v - nregs) * 8); }
+    $ret load_i64(fb + v * 8);
+}
+
+$fn:"jt_wr"(ptr fb, int64 nregs, int64 v, int64 x) -> int64 {
+    $if (v >= nregs) { store_i64(jt_scr + (v - nregs) * 8, x); $ret x; }
+    store_i64(fb + v * 8, x);
+    $ret x;
+}
+
+# jt_sim(f, fb, start) -> the result of running the installed records of f from record start on the frame at fb.
+$fn:"jt_sim"(int64 f, ptr fb, int64 start) -> int64 {
+    $var: int64 nregs <- jt_arr(jt_nreg, f);
+    $var: int64 pc <- start;
+    $var: ptr r <- 0;
+    $var: int64 op <- 0;
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $var: uint64 ux <- 0;
+    $var: uint64 uy <- 0;
+    $while (pc >= 0) {
+        r <- jt_rec + (f * JT_MAXR + pc) * 40;
+        op <- load_i64(r);
+        pc <- pc + 1;
+        $if (op == VO_RET) { $ret jt_val(fb, nregs, load_i64(r + 16)); }
+        $if (op == VO_ICONST) { jt_wr(fb, nregs, load_i64(r + 8), load_i64(r + 16)); $continue; }
+        $if (op == VO_BR) { pc <- load_i64(r + 16); $continue; }
+        $if (op == VO_BRIF) {
+            $if (jt_val(fb, nregs, load_i64(r + 16)) != 0) { pc <- load_i64(r + 24); }
+            $continue;
+        }
+        x <- jt_val(fb, nregs, load_i64(r + 16));
+        y <- jt_val(fb, nregs, load_i64(r + 24));
+        ux <- x;
+        uy <- y;
+        $if (op == VO_ADD) { x <- x + y; }
+        $else $if (op == VO_SUB) { x <- x - y; }
+        $else $if (op == VO_MUL) { x <- x * y; }
+        $else $if (op == VO_AND) { x <- x & y; }
+        $else $if (op == VO_OR) { x <- x | y; }
+        $else $if (op == VO_XOR) { x <- x ^ y; }
+        $else $if (op == VO_EQ) { x <- x == y; }
+        $else $if (op == VO_NE) { x <- x != y; }
+        $else $if (op == VO_ULT) { x <- ux < uy; }
+        $else $if (op == VO_SLT) { x <- x < y; }
+        $else $if (op == VO_SLE) { x <- x <= y; }
+        $else { $ret 0; }
+        jt_wr(fb, nregs, load_i64(r + 8), x);
+    }
+    $ret 0;
+}
+
+# jt_install(f) -> 0; the slot of f now holds a simulated compiled entry (single publication: records first, the kind last; version + 1).
+$fn:"jt_install"(int64 f) -> int64 {
+    jt_set(jt_ver, f, jt_arr(jt_ver, f) + 1);
+    jt_set(jt_kind, f, JK_SIM);
+    jt_set(jt_st, f, JS_DONE);
+    jt_bump(JC_INSTALLED);
+    $ret 0;
+}
+
+# jt_compile(cpu, f) -> 0 installed, 1 rejected (stays in the interpreter).
+$fn:"jt_compile"(Vm_cpu cpu, int64 f) -> int64 {
+    $var: int64 n <- jt_lower(cpu, f);
+    $if (n < 0) {
+        jt_set(jt_st, f, JS_REJECTED);
+        jt_bump(JC_REJECTED);
+        $ret 1;
+    }
+    jt_set(jt_nrec, f, n);
+    $ret jt_install(f);
+}
+
+# jt_request(cpu, f) -> 0; publishes f to the compile queue (synchronous compile when async is off). A full queue drops the request (counted).
+$fn:"jt_request"(Vm_cpu cpu, int64 f) -> int64 {
+    $var: int64 n <- jt_get(JC_QN);
+    $if ((f >= JT_MAXF) || (jt_arr(jt_st, f) != JS_NONE)) { $ret 0; }
+    $if (jt_get(JC_ASYNC) == 0) { jt_compile(cpu, f); $ret 0; }
+    $if (n >= JT_QCAP) { jt_bump(JC_DROPPED); $ret 0; }
+    jt_set(jt_queue, (jt_get(JC_QHEAD) + n) & (JT_QCAP - 1), f);
+    jt_put(JC_QN, n + 1);
+    jt_set(jt_st, f, JS_QUEUED);
+    $ret 0;
+}
+
+# jt_pump(cpu) -> 0; the compile thread: one queued request per safepoint, in publication order.
+$fn:"jt_pump"(Vm_cpu cpu) -> int64 {
+    $var: int64 h <- 0;
+    $var: int64 f <- 0;
+    $if ((jt_get(JC_ON) == 0) || (jt_get(JC_QN) == 0)) { $ret 0; }
+    h <- jt_get(JC_QHEAD);
+    f <- jt_arr(jt_queue, h);
+    jt_put(JC_QHEAD, (h + 1) & (JT_QCAP - 1));
+    jt_put(JC_QN, jt_get(JC_QN) - 1);
+    jt_compile(cpu, f);
+    $ret 0;
+}
+
+# jt_try(cpu, f, nb) -> 1 when the call was served by a compiled entry (result in the callee window nb[0], the caller continues after the call).
+$fn:"jt_try"(Vm_cpu cpu, int64 f, ptr nb) -> int64 {
+    $var: int64 n <- 0;
+    $if ((jt_get(JC_ON) == 0) || (f >= JT_MAXF) || (cpu.maxsteps != 0) || (cpu.trace != 0)) { $ret 0; }
+    n <- load_i64(cpu.cnt + f * 16) + 1;
+    $if (jt_arr(jt_kind, f) == JK_SIM) {
+        store_i64(cpu.cnt + f * 16, n);
+        store_i64(nb, jt_sim(f, nb, 0));
+        jt_bump(JC_COMPCALLS);
+        $ret 1;
+    }
+    $if ((n >= jt_threshold()) && (jt_arr(jt_st, f) == JS_NONE)) { jt_request(cpu, f); }
+    $ret 0;
+}
+
+# jt_invalidate(f) -> 0; entry back to the interpreter stub, version + 1, function pinned (deoptimization landing and debugger forcing).
+$fn:"jt_invalidate"(int64 f) -> int64 {
+    $if ((f < 0) || (f >= JT_MAXF)) { $ret 0; }
+    $if (jt_arr(jt_kind, f) != JK_INTERP) {
+        jt_set(jt_kind, f, JK_INTERP);
+        jt_set(jt_ver, f, jt_arr(jt_ver, f) + 1);
+        jt_set(jt_deopt, f, jt_arr(jt_deopt, f) + 1);
+        jt_set(jt_st, f, JS_PINNED);
+        jt_bump(JC_DEOPTS);
+    }
+    $ret 0;
+}
+
+# jt_osr(cpu) -> RS status; at an OSR_ENTRY loop head of a hot function with a compiled entry the loop continues in the compiled code on the same
+# registers and the function returns from there; otherwise 0 (a request is queued when the back edge count crossed the second threshold).
+$fn:"jt_osr"(Vm_cpu cpu) -> int64 {
+    $var: int64 f <- cpu.fn;
+    $var: int64 ri <- 0;
+    $if ((jt_get(JC_ON) == 0) || (jt_get(JC_OSRON) == 0) || (f >= JT_MAXF) || (cpu.maxsteps != 0) || (cpu.trace != 0)) { $ret 0; }
+    $if (load_i64(cpu.cnt + f * 16 + 8) < jt_get(JC_T2)) { $ret 0; }
+    $if (jt_arr(jt_kind, f) != JK_SIM) {
+        $if (jt_arr(jt_st, f) == JS_NONE) { jt_request(cpu, f); }
+        $ret 0;
+    }
+    ri <- jt_arr(jt_at + f * 1024, (cpu.pc - cpu.fnbase) >&s 2);
+    vm_setreg(cpu, 0, jt_sim(f, cpu.rb, ri));
+    jt_bump(JC_OSRS);
+    cpu.a <- 0;
+    cpu.b <- cpu.noreg;
+    $ret vh_ret(cpu);
+}
+
+# jt_stats(fd) -> 0; one summary line and one line per function that has a slot state.
+$fn:"jt_stats"(int64 fd) -> int64 {
+    $var: int64 f <- 0;
+    io_puts(fd, "jit installed=");
+    io_put_dec(fd, jt_get(JC_INSTALLED));
+    io_puts(fd, " compiled_calls=");
+    io_put_dec(fd, jt_get(JC_COMPCALLS));
+    io_puts(fd, " osr=");
+    io_put_dec(fd, jt_get(JC_OSRS));
+    io_puts(fd, " deopts=");
+    io_put_dec(fd, jt_get(JC_DEOPTS));
+    io_puts(fd, " rejected=");
+    io_put_dec(fd, jt_get(JC_REJECTED));
+    io_puts(fd, " dropped=");
+    io_put_dec(fd, jt_get(JC_DROPPED));
+    io_nl(fd);
+    $while (f < JT_MAXF) {
+        $if (jt_arr(jt_st, f) != JS_NONE) {
+            io_puts(fd, "jit fn=");
+            io_put_dec(fd, f);
+            io_puts(fd, " state=");
+            io_put_dec(fd, jt_arr(jt_st, f));
+            io_puts(fd, " kind=");
+            io_put_dec(fd, jt_arr(jt_kind, f));
+            io_puts(fd, " version=");
+            io_put_dec(fd, jt_arr(jt_ver, f));
+            io_nl(fd);
+        }
+        f <- f + 1;
+    }
+    $ret 0;
+}
+
+# jt_mark(f, n) -> 0; flags record n - 1 as a branch whose target is still a word index.
+$fn:"jt_mark"(int64 f, int64 n) -> int64 {
+    store_i64(jt_rec + (f * JT_MAXR + n - 1) * 40 + 32, 1);
+    $ret 0;
+}

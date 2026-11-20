@@ -10,6 +10,22 @@
 **Decision (default).** The VVM executes VBF function records: tier zero is the VBF interpreter (`vbf_exec`), tier one the baseline JIT (`jit_baseline`), tier two the optimizing JIT (`jit_opt`); loader maps the function index and decodes/verifies functions lazily on first call; the verifier runs per function (async task keyed by function hash) and a function is executable only after its verify task completes. Tiers, OSR, deopt and thresholds: [interpreter-engine](../../engines/interpreter-engine.md) section 0; executor and code cache: [execution-engine](../../engines/execution-engine.md) section 0. Launcher flags `--jit` and `--tierup` are unchanged in meaning and defaults but now act on VBF; add-only flags: `--jit-tier={zero,one,two,auto}` [`auto`], `--async-compile` [`on`], `--compile-threads` [cores minus one], `--eager-load` [`off`]. The whole run (load, verify, compile, tier-up, tasks) is async on the VVM scheduler.
 
 
+## 0.1 Execution flow and JIT flags
+
+```text
+ Source/VBF ──> [Loader] ──> [VBF Verifier] ──> [Interpreter]   (always the first executor)
+                  class-loader      │                 ▲
+                  role              │ dashed          │ dashed
+                                    ▼                 ┆
+                                  [JIT] ┄┄┄┄┄┄┄┄┄┄┄┄┄┘
+   verifier -> JIT (dashed): verified VBF, hot-candidate hints, profile data
+   JIT -> interpreter (dashed): compiled code installed into the interpreter's function dispatch table,
+        entered on the next call or by on-stack replacement; a guard failure deoptimizes back to the interpreter
+   everything is async: compile queue, install, deopt notifications
+```
+
+Launcher flags that wire the flow: `--jit=on|off` (default on), `--tierup=T1:T2` (default `1000:10000`: optimizing tier at T1 calls, OSR at T2 back edges; baseline is fixed at 10 calls), `--jit-tier={zero,one,two,auto}` (default `auto`), `--async-compile=on|off` (default `on`), `--compile-threads N` (default cores minus one; 0 in the options record means "default"), `--osr=on|off`. Parsed into `VvmOpts` (`vetra/platform/vvm/launcher/options.vtra`: `jit`, `osr`, `tierup_first`, `tierup_second`, `async_compile`, `compile_threads`, `jit_tier`); the executor turns heat into a tier with `exec_tier_select`. The interpreter tool `vmtool run|exec` accepts the same names (`--jit-stats` prints the table). `--max-steps` and `--trace` keep tier zero.
+
 ## Table of Contents
 
 0. [VBF-BASED TIERS (ASYNC, LAZY)](#0-vbf-based-tiers-async-lazy)

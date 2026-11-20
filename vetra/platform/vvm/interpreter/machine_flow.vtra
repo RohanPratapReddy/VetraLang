@@ -19,6 +19,7 @@ $fn:"vm_branch"(Vm_cpu cpu, int64 off) -> int64 {
 # stops the run loop when a pause was requested (cpu.pending, set by a monitor). The machine stays resumable: the status is not changed.
 $fn:"vm_poll"(Vm_cpu cpu) -> int64 {
     cpu.polls <- cpu.polls + 1;
+    jt_pump(cpu);
     $if (cpu.pending != 0) {
         cpu.pending <- 0;
         $ret RS_PAUSED;
@@ -91,6 +92,7 @@ $fn:"vh_trap"(Vm_cpu cpu) -> int64 {
 }
 
 $fn:"vh_deopt"(Vm_cpu cpu) -> int64 {
+    jt_invalidate(cpu.fn);
     $ret vm_trap(cpu, TC_UNREACHABLE);
 }
 
@@ -107,7 +109,11 @@ $fn:"vh_safepoint"(Vm_cpu cpu) -> int64 {
 }
 
 $fn:"vh_osr_entry"(Vm_cpu cpu) -> int64 {
-    $ret vm_poll(cpu);
+    $var: int64 r <- vm_poll(cpu);
+    $if (r != 0) {
+        $ret r;
+    }
+    $ret jt_osr(cpu);
 }
 
 # vh_call_direct(cpu): the callee frame starts at the caller's window (callee v0 is the caller's register W), so the arguments are not copied.
@@ -120,6 +126,9 @@ $fn:"vh_call_direct"(Vm_cpu cpu) -> int64 {
     }
     $if (nb + by_u16(fe + FN_O_NREGS) * 8 > cpu.rhi) {
         $ret vm_trap(cpu, TC_STACK_DEPTH);
+    }
+    $if (jt_try(cpu, callee, nb) != 0) {
+        $ret 0;
     }
     vm_push_frame(cpu, cpu.pc, fe, cpu.rb - cpu.ab);
     cpu.rb <- nb;

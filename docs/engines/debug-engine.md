@@ -27,6 +27,22 @@
 Flags (add-only): `--debug-stop={task,all}` [`task`]; debug builds keep DCVBF always; release builds may strip it (`--dcvbf={full,lines,none}` [`lines`]).
 
 
+## 0.1 JIT interplay
+
+```text
+ Source/VBF ──> [Loader] ──> [VBF Verifier] ──> [Interpreter]   (always the first executor)
+                  class-loader      │                 ▲
+                  role              │ dashed          │ dashed
+                                    ▼                 ┆
+                                  [JIT] ┄┄┄┄┄┄┄┄┄┄┄┄┄┘
+   verifier -> JIT (dashed): verified VBF, hot-candidate hints, profile data
+   JIT -> interpreter (dashed): compiled code installed into the interpreter's function dispatch table,
+        entered on the next call or by on-stack replacement; a guard failure deoptimizes back to the interpreter
+   everything is async: compile queue, install, deopt notifications
+```
+
+Breakpoints and stepping force the interpreter for the function (compiled entry kept, calls skip it); a `DEBUGGER` deopt notification is pushed; compiled entries are never patched. Deopt lands at the entry anchor with the interpreter frame rebuilt from the arguments (DCVBF anchors for deeper frames). See `platform/vvm/5-execution-engine-interpreter-and-tiered-jit.md` section 0.6.
+
 ## Table of Contents
 
 - [0. DEBUGGER OVER VBF AND DCVBF (ASYNC)](#0-debugger-over-vbf-and-dcvbf-async)

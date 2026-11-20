@@ -11,6 +11,22 @@
 **Decision (default).** Translation (polyglot interop and source-to-source) no longer round-trips through an AST. Foreign front ends stream per declaration into the same VBF function records (with DCVBF source maps) as `.vtra` does ([`compilation-engine.md`](compilation-engine.md) section 0.1); code translated from VBF to another language is generated from VBF records plus DCVBF names, one function at a time. Bindings and polyglot stubs are VBF records with extern relocations by hash; loading and mapping of translated or JIT code follows the async lazy executor model in [`execution-engine.md`](execution-engine.md). Source formatting of generated output uses the token stream only.
 
 
+## 0.1 JIT as a consumer of the back ends
+
+```text
+ Source/VBF ──> [Loader] ──> [VBF Verifier] ──> [Interpreter]   (always the first executor)
+                  class-loader      │                 ▲
+                  role              │ dashed          │ dashed
+                                    ▼                 ┆
+                                  [JIT] ┄┄┄┄┄┄┄┄┄┄┄┄┄┘
+   verifier -> JIT (dashed): verified VBF, hot-candidate hints, profile data
+   JIT -> interpreter (dashed): compiled code installed into the interpreter's function dispatch table,
+        entered on the next call or by on-stack replacement; a guard failure deoptimizes back to the interpreter
+   everything is async: compile queue, install, deopt notifications
+```
+
+The JIT of the VVM lowers verified VBF through the same back-end emitters the translational engine uses (`platform/vdk/backends`: x86-64 machine code, simulated back-end for other targets); its output is installed into the interpreter's dispatch table, not written to a file. Accelerator targets are chosen by the vctrl placement. See `platform/vvm/5-execution-engine-interpreter-and-tiered-jit.md` section 0.
+
 ## Table of Contents
 
 0. [VBF AS THE TRANSLATION PIVOT (STREAMING, NO AST)](#0-vbf-as-the-translation-pivot-streaming-no-ast)
