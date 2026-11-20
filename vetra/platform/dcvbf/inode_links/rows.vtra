@@ -16,34 +16,35 @@ $import: ../errors;
 
 $struct:DcvLnk {
     uint64 n; uint64 nnode;
-    Arr[uint64:64] key; Arr[uint64:64] node1; Arr[uint64:64] file; Arr[uint64:64] rng1; Arr[uint64:64] tr0; Arr[uint64:64] tr1; Arr[uint64:64] tk0; Arr[uint64:64] tk1;
-    Arr[uint64:64] name1; Arr[uint64:64] sym1; Arr[uint64:64] n0; Arr[uint64:64] n1;
-    Arr[uint64:256] nown;
-    uint64 cols; Arr[uint64:64] code; Arr[uint64:64] spell; Arr[uint64:64] rank;
+    Arr[uint64:128] key; Arr[uint64:128] node1; Arr[uint64:128] file; Arr[uint64:128] rng1; Arr[uint64:128] tr0; Arr[uint64:128] tr1; Arr[uint64:128] tk0; Arr[uint64:128] tk1;
+    Arr[uint64:128] name1; Arr[uint64:128] sym1; Arr[uint64:128] n0; Arr[uint64:128] n1;
+    Arr[uint64:512] nown;
+    uint64 cols; Arr[uint64:128] code; Arr[uint64:128] spell; Arr[uint64:128] rank;
+    Arr[uint64:128] rst; Arr[uint64:128] rln; uint64 ntk; Arr[uint64:2048] tilv; uint64 nvo; Arr[uint64:1024] vord; uint64 nheap; Arr[uint8:16384] heap; Arr[uint64:2048] toff; Arr[uint64:2048] tsrc; Arr[uint64:1024] vsrc;
 }
 
-$fn:"dcv_lnk_clear"(&DcvLnk t) { t.n <- 0; t.nnode <- 0; t.cols <- 0; $ret; }
+$fn:"dcv_lnk_clear"(&DcvLnk t) { t.n <- 0; t.nnode <- 0; t.cols <- 0; t.ntk <- 0; t.nvo <- 0; t.nheap <- 0; $ret; }
 
 $fn:"dcv_lnk_add"(&DcvLnk t, uint64 key, uint64 node1, uint64 file, uint64 rng1, uint64 tr0, uint64 tr1, uint64 tk0, uint64 tk1, uint64 name1, uint64 sym1, uint64 n0, uint64 n1) -> int64 {
     $var: uint64 k <- t.n;
-    $if (k >= 64) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (k >= 128) { $ret ERR_DCV_RESOURCE_LIMIT; }
     $if (k > 0 && key <= t.key[k - 1]) { $ret ERR_DCV_SOURCE_INVALID; }
     $if (tr1 < tr0 || tk1 < tk0 || n1 < n0) { $ret ERR_DCV_SOURCE_INVALID; }
     t.key[k] <- key; t.node1[k] <- node1; t.file[k] <- file; t.rng1[k] <- rng1; t.tr0[k] <- tr0; t.tr1[k] <- tr1; t.tk0[k] <- tk0; t.tk1[k] <- tk1;
-    t.name1[k] <- name1; t.sym1[k] <- sym1; t.n0[k] <- n0; t.n1[k] <- n1; t.code[k] <- 0; t.spell[k] <- 0; t.rank[k] <- 0;
+    t.name1[k] <- name1; t.sym1[k] <- sym1; t.n0[k] <- n0; t.n1[k] <- n1; t.code[k] <- 0; t.spell[k] <- 0; t.rank[k] <- 0; t.rst[k] <- 0; t.rln[k] <- 0;
     t.n += 1;
     $ret 0;
 }
 
 $fn:"dcv_lnk_own"(&DcvLnk t, uint64 owner) -> int64 {
-    $if (t.nnode >= 256) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (t.nnode >= 512) { $ret ERR_DCV_RESOURCE_LIMIT; }
     t.nown[t.nnode] <- owner; t.nnode += 1;
     $ret 0;
 }
 
 $fn:"dcv_lnk_encode"(&DcvLnk t, &[uint8] out, &uint64 n) -> int64 {
-    $var: uint64 p <- 0; $var: uint64 k <- 0; $var: uint64 prev <- 0;
-    $if (out.len < 32 + t.n * 100 + t.nnode * 10) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $var: uint64 p <- 0; $var: uint64 k <- 0; $var: uint64 prev <- 0; $var: uint64 j <- 0; $var: uint64 nn <- 0;
+    $if (out.len < 64 + t.n * 100 + t.nnode * 10 + t.ntk * 24 + t.nvo * 10 + t.nheap) { $ret ERR_DCV_RESOURCE_LIMIT; }
     p <- vbf_wr_uleb(out, p, t.n);
     $while (k < t.n) {
         $if (k == 0) { p <- vbf_wr_uleb(out, p, t.key[k]); } $else { p <- vbf_wr_uleb(out, p, t.key[k] - prev - 1); }
@@ -61,16 +62,38 @@ $fn:"dcv_lnk_encode"(&DcvLnk t, &[uint8] out, &uint64 n) -> int64 {
         k <- 0;
         $while (k < t.n) { p <- vbf_wr_uleb(out, p, t.code[k]); p <- vbf_wr_uleb(out, p, t.spell[k]); p <- vbf_wr_uleb(out, p, t.rank[k]); k += 1; }
     }
+    $if (t.cols >= 2) {
+        k <- 0;
+        $while (k < t.n) { p <- vbf_wr_uleb(out, p, t.rst[k]); p <- vbf_wr_uleb(out, p, t.rln[k]); k += 1; }
+        p <- vbf_wr_uleb(out, p, t.ntk);
+        k <- 0;
+        $while (k < t.ntk) {
+            j <- k;
+            $while (j < t.ntk && t.tilv[j] == t.tilv[k]) { j += 1; }
+            p <- vbf_wr_uleb(out, p, t.tilv[k]); p <- vbf_wr_uleb(out, p, j - k);
+            k <- j;
+        }
+        k <- 0;
+        $while (k < t.ntk) { p <- vbf_wr_uleb(out, p, t.tsrc[k]); k += 1; }
+        p <- vbf_wr_uleb(out, p, t.nvo);
+        k <- 0;
+        $while (k < t.nvo) { p <- vbf_wr_uleb(out, p, t.vord[k]); k += 1; }
+        k <- 0;
+        $while (k < t.nvo) { p <- vbf_wr_uleb(out, p, t.vsrc[k]); k += 1; }
+        p <- vbf_wr_uleb(out, p, t.nheap);
+        k <- 0;
+        $while (k < t.nheap) { out[p] <- t.heap[k]; p += 1; k += 1; }
+    }
     *n <- p;
     $ret 0;
 }
 
 $fn:"dcv_lnk_decode"(&[uint8] data, &DcvLnk t) -> int64 {
-    $var: VbfRd r; $var: uint64 c <- 0; $var: uint64 k <- 0; $var: uint64 u <- 0; $var: uint64 prev <- 0;
+    $var: VbfRd r; $var: uint64 c <- 0; $var: uint64 k <- 0; $var: uint64 u <- 0; $var: uint64 prev <- 0; $var: uint64 j <- 0; $var: uint64 nn <- 0;
     vbf_rd_init(&r, data, 0, data.len);
     t.n <- 0; t.nnode <- 0;
     c <- vbf_rd_uleb(&r);
-    $if (r.err != 0 || c > 64) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (r.err != 0 || c > 128) { $ret ERR_DCV_SOURCE_INVALID; }
     $while (k < c) {
         u <- vbf_rd_uleb(&r);
         $if (k > 0) { u <- prev + 1 + u; }
@@ -82,7 +105,8 @@ $fn:"dcv_lnk_decode"(&[uint8] data, &DcvLnk t) -> int64 {
         k += 1;
     }
     u <- vbf_rd_uleb(&r);
-    $if (r.err != 0 || u > 256) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (r.err != 0 || u > 512) { $ret ERR_DCV_SOURCE_INVALID; }
+    nn <- u;
     k <- 0;
     $while (k < u) { t.nown[k] <- vbf_rd_uleb(&r); k += 1; }
     $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
@@ -90,11 +114,41 @@ $fn:"dcv_lnk_decode"(&[uint8] data, &DcvLnk t) -> int64 {
     k <- 0;
     $while (k < c) {
         t.code[k] <- 0; t.spell[k] <- 0; t.rank[k] <- 0;
-        $if (t.cols == 1) { t.code[k] <- vbf_rd_uleb(&r); t.spell[k] <- vbf_rd_uleb(&r); t.rank[k] <- vbf_rd_uleb(&r); }
+        $if (t.cols >= 1) { t.code[k] <- vbf_rd_uleb(&r); t.spell[k] <- vbf_rd_uleb(&r); t.rank[k] <- vbf_rd_uleb(&r); }
         k += 1;
     }
-    $if (r.err != 0 || t.cols > 1 || r.i != data.len) { $ret ERR_DCV_SOURCE_INVALID; }
-    t.n <- c; t.nnode <- u;
+    t.ntk <- 0; t.nvo <- 0; t.nheap <- 0;
+    k <- 0;
+    $while (k < c) { t.rst[k] <- 0; t.rln[k] <- 0; k += 1; }
+    $if (t.cols >= 2 && r.err == 0) {
+        k <- 0;
+        $while (k < c) { t.rst[k] <- vbf_rd_uleb(&r); t.rln[k] <- vbf_rd_uleb(&r); k += 1; }
+        u <- vbf_rd_uleb(&r);
+        $if (r.err != 0 || u > 2048) { $ret ERR_DCV_SOURCE_INVALID; }
+        k <- 0;
+        $while (k < u) {
+            prev <- vbf_rd_uleb(&r); j <- vbf_rd_uleb(&r);
+            $if (r.err != 0 || j == 0 || k + j > u) { $ret ERR_DCV_SOURCE_INVALID; }
+            $while (j > 0) { t.tilv[k] <- prev; k += 1; j -= 1; }
+        }
+        t.ntk <- u;
+        k <- 0;
+        $while (k < u) { t.tsrc[k] <- vbf_rd_uleb(&r); k += 1; }
+        u <- vbf_rd_uleb(&r);
+        $if (r.err != 0 || u > 1024) { $ret ERR_DCV_SOURCE_INVALID; }
+        k <- 0;
+        $while (k < u) { t.vord[k] <- vbf_rd_uleb(&r); k += 1; }
+        k <- 0;
+        $while (k < u) { t.vsrc[k] <- vbf_rd_uleb(&r); k += 1; }
+        t.nvo <- u;
+        u <- vbf_rd_uleb(&r);
+        $if (r.err != 0 || u > 16384) { $ret ERR_DCV_SOURCE_INVALID; }
+        k <- 0;
+        $while (k < u) { t.heap[k] <- vbf_rd_u8(&r) as uint8; k += 1; }
+        t.nheap <- u;
+    }
+    $if (r.err != 0 || t.cols > 2 || r.i != data.len) { $ret ERR_DCV_SOURCE_INVALID; }
+    t.n <- c; t.nnode <- nn;
     $ret 0;
 }
 
@@ -110,7 +164,7 @@ $fn:"dcv_lnk_row"(&DcvLnk t, uint64 key) -> int64 {
 
 $fn:"dcv_lnk_merge"(&DcvLnk a, &DcvLnk b, uint64 ibase, uint64 nodebase) -> int64 {
     $var: uint64 k <- 0; $var: uint64 n1 <- 0;
-    $if (a.nnode != nodebase || a.n + b.n > 64 || a.nnode + b.nnode > 256) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (a.nnode != nodebase || a.n + b.n > 128 || a.nnode + b.nnode > 512) { $ret ERR_DCV_RESOURCE_LIMIT; }
     $if (a.n > 0 && b.n > 0 && b.key[0] + ibase <= a.key[a.n - 1]) { $ret ERR_DCV_SOURCE_INVALID; }
     $while (k < b.n) {
         n1 <- a.n;
@@ -119,7 +173,7 @@ $fn:"dcv_lnk_merge"(&DcvLnk a, &DcvLnk b, uint64 ibase, uint64 nodebase) -> int6
         a.file[n1] <- b.file[k]; a.rng1[n1] <- b.rng1[k]; a.tr0[n1] <- b.tr0[k]; a.tr1[n1] <- b.tr1[k]; a.tk0[n1] <- b.tk0[k]; a.tk1[n1] <- b.tk1[k];
         a.name1[n1] <- b.name1[k]; a.sym1[n1] <- b.sym1[k];
         a.n0[n1] <- b.n0[k] + nodebase; a.n1[n1] <- b.n1[k] + nodebase;
-        a.code[n1] <- b.code[k]; a.spell[n1] <- b.spell[k]; a.rank[n1] <- b.rank[k];
+        a.code[n1] <- b.code[k]; a.spell[n1] <- b.spell[k]; a.rank[n1] <- b.rank[k]; a.rst[n1] <- b.rst[k]; a.rln[n1] <- b.rln[k];
         a.n += 1;
         k += 1;
     }
@@ -155,6 +209,8 @@ $fn:"dcv_lnk_renumber"(&DcvLnk t, &[uint64] remap) -> int64 {
             tmp <- t.code[j]; t.code[j] <- t.code[j - 1]; t.code[j - 1] <- tmp;
             tmp <- t.spell[j]; t.spell[j] <- t.spell[j - 1]; t.spell[j - 1] <- tmp;
             tmp <- t.rank[j]; t.rank[j] <- t.rank[j - 1]; t.rank[j - 1] <- tmp;
+            tmp <- t.rst[j]; t.rst[j] <- t.rst[j - 1]; t.rst[j - 1] <- tmp;
+            tmp <- t.rln[j]; t.rln[j] <- t.rln[j - 1]; t.rln[j - 1] <- tmp;
             j -= 1;
         }
         k += 1;
@@ -170,5 +226,15 @@ $fn:"dcv_lnk_cols"(&DcvLnk t, uint64 key, uint64 code, uint64 spell, uint64 rank
     $if (r < 0) { $ret ERR_DCV_SOURCE_INVALID; }
     t.code[r as uint64] <- code; t.spell[r as uint64] <- spell; t.rank[r as uint64] <- rank;
     t.cols <- 1;
+    $ret 0;
+}
+
+# the second extension (cols 2): source range of the construct per row (start, length, 0 when none) and the per token column (interleave count shifted left by eight, or'd with the spelling index),
+# plus the ordinal of every trivia row (token ordinal of an inner item). dcv_lnk_range sets the range of a row; tilv and vord are filled by the emitter. cols 2 includes cols 1.
+$fn:"dcv_lnk_range"(&DcvLnk t, uint64 key, uint64 start, uint64 len) -> int64 {
+    $var: int64 r <- dcv_lnk_row(t, key);
+    $if (r < 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    t.rst[r as uint64] <- start; t.rln[r as uint64] <- len;
+    t.cols <- 2;
     $ret 0;
 }

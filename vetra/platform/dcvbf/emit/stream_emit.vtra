@@ -1,0 +1,242 @@
+$lang: 1;
+# stream_emit.vtra : DCVBF recovery data built from the inode table, the token list with trivia and the source map (the interface of syn.vtra), with no source tree:
+# RAST is one node per inode (node index = inode id, kind = construct code, children = child inodes), RLNK keys every row by inode id (tokens, trivia, name, symbol, node range,
+# code, rank, source range, interleave and spelling per token, token spelling heap), RTOK holds one record per streamed unit, RRNG the source ranges of the tokens and trivia (disjoint, ascending),
+# RSYM the symbols with their use lists (from the VBF def-use rows when asked), RNAM, RLIT, RIMP and RTRV the name, literal, import and trivia rows. Streaming: dcv_ie_root, then
+# dcv_ie_range for each top level subtree (a function) in ascending order, then dcv_ie_finish; every unit gets a SHA-256 over its rows, tokens and token text.
+#
+#   $struct:DcvEmit      streaming state (next inode, unit table with hashes, per inode range rows)
+#   dcv_ie_begin(&DcvEmit e, &DcvModel m, &DcvLnk l, &DcvTok t, uint64 uselinks)
+#   dcv_ie_range(&DcvEmit e, &VbfInodes in, &DcvSyn s, &DcvModel m, &DcvLnk l, &DcvTok t, uint64 a, uint64 b) -> int64     inodes [a, b) in preorder, a equals the next expected inode
+#   dcv_ie_root(...) = dcv_ie_range with b = a + 1 at inode zero
+#   dcv_ie_finish(&DcvEmit e, &VbfInodes in, &DcvSyn s, &DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y) -> int64      RRNG, range ids of the rows, RSYM, cross check
+#   status: 0, ERR_DCV_SOURCE_INVALID (a gap, an unordered token, a block inode, a token of an unknown owner), ERR_DCV_RESOURCE_LIMIT
+
+$import: $vbf::container;
+$import: $vbf::inode;
+$import: ../errors;
+$import: ../sections;
+$import: ../inode_links;
+$import: ./syn;
+$import: ./back;
+
+$struct:DcvEmit {
+    uint64 nunit; Arr[uint64:64] unit; Arr[uint8:2048] usha;
+    uint64 tokcur; uint64 trvcur; uint64 next; uint64 uselinks;
+    Arr[uint64:128] rid1; Arr[uint64:128] nrow1;
+}
+
+$buf[uint8:65536] dcv_ie_hbuf;
+$buf[uint64:64] dcv_ie_use;
+$buf[uint64:64] dcv_ie_rid;
+$buf[uint64:1600] dcv_ie_sst;
+$buf[uint64:1600] dcv_ie_sln;
+$buf[uint64:1600] dcv_ie_sow;
+
+$fn:"dcv_ie_isdecl"(uint64 k) -> bool {
+    $if (k == 1 || k == 2 || k == 4 || k == 5 || k == 6 || k == 7 || k == 8 || k == 9 || k == 10 || k == 11) { $ret true; }
+    $if (k == 14 || k == 16 || k == 17 || k == 19 || k == 24 || k == 26 || k == 27 || k == 28 || k == 42) { $ret true; }
+    $ret false;
+}
+
+$fn:"dcv_ie_role"(uint64 kind) -> uint64 {
+    $if (kind == 1) { $ret 0; }
+    $if (kind == 2 || kind == 19) { $ret 1; }
+    $if (kind == 9 || kind == 8) { $ret 4; }
+    $if (kind == 4 || kind == 5 || kind == 6 || kind == 7 || kind == 17 || kind == 14) { $ret 5; }
+    $ret 2;
+}
+
+$fn:"dcv_ie_begin"(&DcvEmit e, &DcvModel m, &DcvLnk l, &DcvTok t, uint64 uselinks) {
+    $var: uint64 k <- 0;
+    dcv_model_clear(m); dcv_lnk_clear(l);
+    t.nfn <- 0; t.ntok <- 0; t.nexp <- 0;
+    e.nunit <- 0; e.tokcur <- 0; e.trvcur <- 0; e.next <- 0; e.uselinks <- uselinks;
+    $while (k < 128) { e.rid1[k] <- 0; e.nrow1[k] <- 0; k += 1; }
+    $ret;
+}
+
+# put one unit's rows into the hash buffer and hash them
+$fn:"dcv_ie_hash"(&DcvEmit e, &DcvLnk l, &DcvTok t, uint64 r0, uint64 r1, uint64 tk0) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 k <- r0; $var: uint64 j <- 0; $var: uint64 q <- 0;
+    $var: Arr[uint8:32] h;
+    $if (e.nunit >= 64) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (k < r1) {
+        $if (p + 200 > 65536) { $ret ERR_DCV_RESOURCE_LIMIT; }
+        p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.key[k]); p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.n0[k]); p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.n1[k]);
+        p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.tr0[k]); p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.tr1[k]); p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.tk0[k]);
+        p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.tk1[k]); p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.name1[k]); p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.code[k]);
+        p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.rank[k]); p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.rst[k]); p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.rln[k]);
+        k += 1;
+    }
+    j <- tk0;
+    $while (j < t.ntok) {
+        $if (p + 40 + t.tlen[j] > 65536) { $ret ERR_DCV_RESOURCE_LIMIT; }
+        p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, t.tkind[j]); p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, t.tlen[j]); p <- vbf_wr_uleb(dcv_ie_hbuf[0:65536], p, l.tilv[j]);
+        q <- 0;
+        $while (q < t.tlen[j]) { dcv_ie_hbuf[p] <- l.heap[l.toff[j] + q]; p += 1; q += 1; }
+        j += 1;
+    }
+    dcv_sha(dcv_ie_hbuf[0:p], h[0:32]);
+    q <- 0;
+    $while (q < 32) { e.usha[e.nunit * 32 + q] <- h[q]; q += 1; }
+    e.nunit += 1;
+    $ret 0;
+}
+
+$fn:"dcv_ie_range"(&DcvEmit e, &VbfInodes ino, &DcvSyn s, &DcvModel m, &DcvLnk l, &DcvTok t, uint64 a, uint64 b) -> int64 {
+    $var: uint64 k <- a; $var: uint64 j <- 0; $var: uint64 q <- 0; $var: uint64 nch <- 0; $var: uint64 tk0 <- 0; $var: uint64 tr0 <- 0; $var: uint64 name1 <- 0;
+    $var: uint64 lit <- DCV_NONE; $var: uint64 imp <- DCV_NONE; $var: uint64 code <- 0; $var: uint64 first <- 0; $var: uint64 r0 <- l.n; $var: uint64 utk <- t.ntok;
+    $var: uint64 role <- 0; $var: uint64 ix <- 0; $var: uint64 tl <- 0; $var: uint64 ts <- 0; $var: uint64 nm <- 0; $var: uint64 d <- 0;
+    $var: int64 st <- 0; $var: &[uint8] text;
+    $if (a != e.next || b <= a || b > ino.n || ino.n > 128 || e.nunit >= 64) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (a > 0 && ino.send[a] != b) { $ret ERR_DCV_SOURCE_INVALID; }
+    first <- 0;
+    $if (e.tokcur < s.ntok && s.tow[e.tokcur] >= a && s.tow[e.tokcur] < b) { first <- s.tst[e.tokcur]; }
+    st <- dcv_tok_function(t, a, first);
+    $if (st != 0) { $ret st; }
+    $while (k < b) {
+        $if (ino.kind[k] == 12) { $ret ERR_DCV_SOURCE_INVALID; }
+        tk0 <- t.ntok; tr0 <- m.ntriv; name1 <- 0; lit <- DCV_NONE; imp <- DCV_NONE;
+        $if (e.tokcur < s.ntok && s.tow[e.tokcur] < k) { $ret ERR_DCV_SOURCE_INVALID; }
+        $while (e.tokcur < s.ntok && s.tow[e.tokcur] == k) {
+            j <- e.tokcur;
+            $if (l.ntk >= 2048 || l.nheap + s.tln[j] > 16384) { $ret ERR_DCV_RESOURCE_LIMIT; }
+            st <- dcv_tok_token(t, s.tel[j], s.tln[j], 0);
+            $if (st != 0) { $ret st; }
+            l.tilv[l.ntk] <- (s.tcnt[j] <&s 8) | s.tsp[j];
+            l.toff[l.ntk] <- l.nheap; l.tsrc[l.ntk] <- s.tst[j];
+            q <- 0;
+            $while (q < s.tln[j]) { l.heap[l.nheap + q] <- s.src[s.tst[j] + q]; q += 1; }
+            l.nheap += s.tln[j]; l.ntk += 1;
+            e.tokcur += 1;
+        }
+        $if (e.trvcur < s.ntrv && s.vow[e.trvcur] < k) { $ret ERR_DCV_SOURCE_INVALID; }
+        $while (e.trvcur < s.ntrv && s.vow[e.trvcur] == k) {
+            j <- e.trvcur;
+            $if (l.nvo >= 1024) { $ret ERR_DCV_RESOURCE_LIMIT; }
+            $if (s.vkind[j] == 3) { ix <- dcv_add_blank(m, k, s.vpos[j], s.vln[j]); }
+            $else { ix <- dcv_add_comment(m, k, s.vpos[j], s.vkind[j], s.src[s.vst[j]:s.vst[j] + s.vln[j]]); }
+            $if (ix == DCV_NONE) { $ret ERR_DCV_RESOURCE_LIMIT; }
+            l.vord[l.nvo] <- s.vord[j]; l.vsrc[l.nvo] <- s.vst[j]; l.nvo += 1;
+            e.trvcur += 1;
+        }
+        # the first name token of a declaring inode is its name row; a name_ref points at the row of its definition
+        $if (dcv_ie_isdecl(ino.kind[k])) {
+            j <- tk0;
+            $while (j < t.ntok && (t.tkind[j] < 0x8300 || t.tkind[j] > 0x830E)) { j += 1; }
+            $if (j < t.ntok) {
+                ts <- l.toff[j]; tl <- t.tlen[j];
+                $if (tl >= 2 && l.heap[ts] == 34 && l.heap[ts + tl - 1] == 34) { ts += 1; tl -= 2; }
+                text <- l.heap[ts:ts + tl];
+                role <- t.tkind[j] - 0x8300;
+                $if (role == 6) { role <- 2; }
+                $if (dcv_name_ok(text)) {
+                    nm <- dcv_add_name(m, k, role, text);
+                    $if (nm == DCV_NONE) { $ret ERR_DCV_RESOURCE_LIMIT; }
+                    name1 <- nm + 1; e.nrow1[k] <- nm + 1;
+                }
+            }
+        }
+        $if (ino.kind[k] == 57 && ino.def[k] != 0 && ino.def[k] < 128) { name1 <- e.nrow1[ino.def[k]]; }
+        $if (ino.kind[k] == 54 && t.ntok > tk0) {
+            q <- 0;
+            $if (ino.cc[k] >= 0x8200 && ino.cc[k] <= 0x820C) { q <- ino.cc[k] - 0x8200; }
+            lit <- dcv_add_lit(m, q, l.heap[l.toff[tk0]:l.toff[tk0] + t.tlen[tk0]]);
+            $if (lit == DCV_NONE) { $ret ERR_DCV_RESOURCE_LIMIT; }
+        }
+        $if ((ino.kind[k] == 3 || ino.kind[k] == 20) && s.rln[k] > 0) {
+            imp <- dcv_add_import(m, 0, s.src[s.rst[k]:s.rst[k] + s.rln[k]]);
+            $if (imp == DCV_NONE) { $ret ERR_DCV_RESOURCE_LIMIT; }
+        }
+        nch <- 0; j <- k + 1;
+        $while (j < ino.send[k]) { $if (ino.parent[j] == k) { nch += 1; } j += 1; }
+        code <- ino.cc[k];
+        ix <- dcv_add_node(m, code, nch, DCV_NONE, DCV_NONE, DCV_NONE, lit, 0, imp);
+        $if (ix == DCV_NONE) { $ret ERR_DCV_RESOURCE_LIMIT; }
+        st <- dcv_lnk_own(l, k);
+        $if (st != 0) { $ret st; }
+        st <- dcv_lnk_add(l, k, k + 1, s.file, 0, tr0, m.ntriv, tk0, t.ntok, name1, 0, k, ino.send[k]);
+        $if (st != 0) { $ret st; }
+        st <- dcv_lnk_cols(l, k, code, 0, s.rank[k]);
+        $if (st != 0) { $ret st; }
+        st <- dcv_lnk_range(l, k, s.rst[k], s.rln[k]);
+        $if (st != 0) { $ret st; }
+        k += 1;
+    }
+    e.next <- b;
+    d <- dcv_ie_hash(e, l, t, r0, l.n, utk);
+    $ret d as int64;
+}
+
+$fn:"dcv_ie_finish"(&DcvEmit e, &VbfInodes ino, &DcvSyn s, &DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y) -> int64 {
+    $var: uint64 n <- 0; $var: uint64 k <- 0; $var: uint64 j <- 0; $var: uint64 tmp <- 0; $var: uint64 u <- 0; $var: uint64 c <- 0; $var: uint64 pe <- 0;
+    $var: int64 st <- 0;
+    $if (e.next != ino.n || l.n != ino.n) { $ret ERR_DCV_SOURCE_INVALID; }
+    # source ranges of tokens then trivia, sorted ascending by start
+    k <- 0;
+    $while (k < s.ntok) { dcv_ie_sst[n] <- s.tst[k]; dcv_ie_sln[n] <- s.tln[k]; dcv_ie_sow[n] <- s.tow[k]; n += 1; k += 1; }
+    k <- 0;
+    $while (k < s.ntrv) { $if (n >= 1600) { $ret ERR_DCV_RESOURCE_LIMIT; } dcv_ie_sst[n] <- s.vst[k]; dcv_ie_sln[n] <- s.vln[k]; dcv_ie_sow[n] <- s.vow[k]; n += 1; k += 1; }
+    $if (n > 1024) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    k <- 1;
+    $while (k < n) {
+        j <- k;
+        $while (j > 0 && dcv_ie_sst[j - 1] > dcv_ie_sst[j]) {
+            tmp <- dcv_ie_sst[j]; dcv_ie_sst[j] <- dcv_ie_sst[j - 1]; dcv_ie_sst[j - 1] <- tmp;
+            tmp <- dcv_ie_sln[j]; dcv_ie_sln[j] <- dcv_ie_sln[j - 1]; dcv_ie_sln[j - 1] <- tmp;
+            tmp <- dcv_ie_sow[j]; dcv_ie_sow[j] <- dcv_ie_sow[j - 1]; dcv_ie_sow[j - 1] <- tmp;
+            j -= 1;
+        }
+        k += 1;
+    }
+    g.nfile <- 0; g.n <- 0;
+    st <- dcv_rng_file(g, s.file);
+    $if (st != 0) { $ret st; }
+    k <- 0;
+    $while (k < n) {
+        st <- dcv_rng_add(g, dcv_ie_sst[k], dcv_ie_sln[k], dcv_ie_sow[k], dcv_ie_sow[k] + 1);
+        $if (st != 0) { $ret st; }
+        $if (e.rid1[dcv_ie_sow[k]] == 0) { e.rid1[dcv_ie_sow[k]] <- k + 1; }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < ino.n) { l.rng1[k] <- e.rid1[k]; k += 1; }
+    # symbols: declaring inodes with a name row or a use list; uses are range ids of the use inodes, ascending without duplicates
+    y.n <- 0; y.nuse <- 0;
+    k <- 0;
+    $while (k < ino.n) {
+        c <- 0;
+        $if (e.uselinks != 0 && dcv_ie_isdecl(ino.kind[k])) { c <- vbf_lk_uses(k, dcv_ie_use[0:64], 64); }
+        $if (dcv_ie_isdecl(ino.kind[k]) && (c > 0 || l.name1[k] != 0)) {
+            $if (e.rid1[k] != 0) { pe <- e.rid1[k] - 1; } $else { pe <- 0; }
+            st <- dcv_sym_add(y, k, dcv_ie_role(ino.kind[k]), pe, ino.ty[k]);
+            $if (st != 0) { $ret st; }
+            l.sym1[k] <- y.n;
+            u <- 0; j <- 0;
+            $while (j < c) {
+                $if (dcv_ie_use[j] < ino.n && e.rid1[dcv_ie_use[j]] != 0) { dcv_ie_rid[u] <- e.rid1[dcv_ie_use[j]] - 1; u += 1; }
+                j += 1;
+            }
+            j <- 1;
+            $while (j < u) {
+                tmp <- j;
+                $while (tmp > 0 && dcv_ie_rid[tmp - 1] > dcv_ie_rid[tmp]) {
+                    pe <- dcv_ie_rid[tmp]; dcv_ie_rid[tmp] <- dcv_ie_rid[tmp - 1]; dcv_ie_rid[tmp - 1] <- pe;
+                    tmp -= 1;
+                }
+                j += 1;
+            }
+            j <- 0;
+            $while (j < u) {
+                $if (j == 0 || dcv_ie_rid[j] != dcv_ie_rid[j - 1]) {
+                    st <- dcv_sym_use(y, dcv_ie_rid[j]);
+                    $if (st != 0) { $ret st; }
+                }
+                j += 1;
+            }
+        }
+        k += 1;
+    }
+    $ret dcv_rows_check(y, g);
+}

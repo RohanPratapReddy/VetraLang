@@ -1,0 +1,211 @@
+$lang: 1;
+# queries.vtra : the query and refactoring primitives on inode ids (docs/platform/dcvbf/20 and 21 section 2, docs/platform/vbf/26 section 4). The structure comes from the VBF inode record, the call and
+# def-use rows from the VBF link graphs (vbf_lk_*), the text facts (tokens, source positions, names) from RLNK and RTOK. Nothing needs a syntax tree.
+#
+#   navigation: dcv_iq_parent(in, n) -> int64 (-1 none), dcv_iq_children(in, n, out, cap), dcv_iq_subtree(in, n, &a, &b) (the id range [a, b)), dcv_iq_ancestors(in, n, out, cap),
+#       dcv_iq_callers(f, out, cap), dcv_iq_callees(f, out, cap), dcv_iq_uses(d, out, cap), dcv_iq_defs(site, out, cap), dcv_iq_type_of(in, n), dcv_iq_scope_of(in, n), dcv_iq_def_of(in, n) (int64, -1 none),
+#       dcv_iq_range_of(&DcvLnk l, n, &start, &len) -> bool (the source range column), dcv_iq_inode_at(&DcvLnk l, offset) -> int64 (the innermost inode whose range holds the offset, -1 none)
+#   edits: $struct:DcvEdit (token range replacements keyed by inode id); dcv_iq_edits_clear(&DcvEdit e); dcv_iq_edit(e, start, end, inode, text) -> int64 (a byte range; ERR_DCV_SOURCE_INVALID on a conflict:
+#       overlap with an edit already held, the same insertion point twice, or two edits of one inode at the same start); dcv_iq_replace(e, &DcvLnk l, &DcvTok t, inode, ord, cnt, text) -> int64 (the source range
+#       of the tokens ord .. ord + cnt - 1 of an inode); dcv_iq_apply(&DcvEdit e, &[uint8] src, &[uint8] out, &uint64 n) -> int64 (edits sorted, applied; out of bounds is ERR_DCV_SOURCE_INVALID)
+#   dcv_iq_rename(&VbfInodes in, &DcvLnk l, &DcvTok t, uint64 def, &[uint8] newname, &DcvEdit e) -> int64      one edit per name token of the definition and of every use inode; a name that
+#       already declares a sibling, an invalid name or a definition without a name token is ERR_DCV_SOURCE_INVALID
+#   dcv_iq_hover(&VbfInodes in, &DcvLnk l, &DcvTok t, &DcvModel m, inode, &[uint8] out, &uint64 n) -> int64      "<kind> <name>: type <N>, <K> uses" (type index of the slot, uses of the def-use row)
+
+$import: $vbf::inode;
+$import: ../errors;
+$import: ../sections;
+$import: ./rows;
+
+$struct:DcvEdit {
+    uint64 n; Arr[uint64:64] st; Arr[uint64:64] en; Arr[uint64:64] node; Arr[uint64:64] to; Arr[uint64:64] tl;
+    uint64 pn; Arr[uint8:4096] pool;
+}
+
+$buf[uint64:64] dcv_iq_tmp;
+
+$fn:"dcv_iq_parent"(&VbfInodes ino, uint64 n) -> int64 { $ret vbf_ino_parent(ino, n); }
+$fn:"dcv_iq_children"(&VbfInodes ino, uint64 n, &[uint64] out, uint64 cap) -> uint64 { $ret vbf_ino_children_of(ino, n, out, cap); }
+$fn:"dcv_iq_subtree"(&VbfInodes ino, uint64 n, &uint64 a, &uint64 b) { *a <- n; *b <- vbf_ino_subtree_end(ino, n); $ret; }
+$fn:"dcv_iq_ancestors"(&VbfInodes ino, uint64 n, &[uint64] out, uint64 cap) -> uint64 { $ret vbf_ino_ancestors(ino, n, out, cap); }
+$fn:"dcv_iq_callers"(uint64 f, &[uint64] out, uint64 cap) -> uint64 { $ret vbf_lk_callers(f, out, cap); }
+$fn:"dcv_iq_callees"(uint64 f, &[uint64] out, uint64 cap) -> uint64 { $ret vbf_lk_callees(f, out, cap); }
+$fn:"dcv_iq_uses"(uint64 d, &[uint64] out, uint64 cap) -> uint64 { $ret vbf_lk_uses(d, out, cap); }
+$fn:"dcv_iq_defs"(uint64 site, &[uint64] out, uint64 cap) -> uint64 { $ret vbf_lk_defs(site, out, cap); }
+$fn:"dcv_iq_type_of"(&VbfInodes ino, uint64 n) -> int64 { $ret vbf_ino_type_of(ino, n); }
+$fn:"dcv_iq_scope_of"(&VbfInodes ino, uint64 n) -> int64 { $ret vbf_ino_scope_of(ino, n); }
+$fn:"dcv_iq_def_of"(&VbfInodes ino, uint64 n) -> int64 { $ret vbf_ino_def_of(ino, n); }
+
+$fn:"dcv_iq_range_of"(&DcvLnk l, uint64 n, &uint64 start, &uint64 len) -> bool {
+    $var: int64 r <- dcv_lnk_row(l, n);
+    $if (r < 0 || l.rln[r as uint64] == 0) { $ret false; }
+    *start <- l.rst[r as uint64]; *len <- l.rln[r as uint64];
+    $ret true;
+}
+
+$fn:"dcv_iq_inode_at"(&DcvLnk l, uint64 offset) -> int64 {
+    $var: uint64 k <- 0; $var: int64 best <- 0 - 1;
+    $while (k < l.n) {
+        $if (l.rln[k] > 0 && offset >= l.rst[k] && offset < l.rst[k] + l.rln[k]) { best <- l.key[k] as int64; }
+        k += 1;
+    }
+    $ret best;
+}
+
+$fn:"dcv_iq_edits_clear"(&DcvEdit e) { e.n <- 0; e.pn <- 0; $ret; }
+
+$fn:"dcv_iq_edit"(&DcvEdit e, uint64 start, uint64 end, uint64 inode, &[uint8] text) -> int64 {
+    $var: uint64 j <- 0; $var: uint64 k <- 0;
+    $if (end < start) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (e.n >= 64 || e.pn + text.len > 4096) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (j < e.n) {
+        $if (start < e.en[j] && e.st[j] < end) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (start == end && e.st[j] == e.en[j] && e.st[j] == start) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (e.node[j] == inode && e.st[j] == start) { $ret ERR_DCV_SOURCE_INVALID; }
+        j += 1;
+    }
+    e.st[e.n] <- start; e.en[e.n] <- end; e.node[e.n] <- inode; e.to[e.n] <- e.pn; e.tl[e.n] <- text.len;
+    $while (k < text.len) { e.pool[e.pn + k] <- text[k]; k += 1; }
+    e.pn += text.len; e.n += 1;
+    $ret 0;
+}
+
+$fn:"dcv_iq_replace"(&DcvEdit e, &DcvLnk l, &DcvTok t, uint64 inode, uint64 ord, uint64 cnt, &[uint8] text) -> int64 {
+    $var: int64 r <- dcv_lnk_row(l, inode); $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 s0 <- 0; $var: uint64 s1 <- 0;
+    $if (r < 0 || cnt == 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    a <- l.tk0[r as uint64] + ord; b <- a + cnt - 1;
+    $if (b >= l.tk1[r as uint64]) { $ret ERR_DCV_SOURCE_INVALID; }
+    s0 <- l.tsrc[a]; s1 <- l.tsrc[b] + t.tlen[b];
+    $ret dcv_iq_edit(e, s0, s1, inode, text);
+}
+
+$fn:"dcv_iq_apply"(&DcvEdit e, &[uint8] src, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 j <- 0; $var: uint64 k <- 0; $var: uint64 tmp <- 0; $var: uint64 p <- 0; $var: uint64 cur <- 0; $var: uint64 q <- 0; $var: uint64 x <- 0;
+    *n <- 0;
+    $while (j < e.n) { dcv_iq_tmp[j] <- j; j += 1; }
+    j <- 1;
+    $while (j < e.n) {
+        k <- j;
+        $while (k > 0 && e.st[dcv_iq_tmp[k - 1]] > e.st[dcv_iq_tmp[k]]) { tmp <- dcv_iq_tmp[k]; dcv_iq_tmp[k] <- dcv_iq_tmp[k - 1]; dcv_iq_tmp[k - 1] <- tmp; k -= 1; }
+        j += 1;
+    }
+    j <- 0;
+    $while (j < e.n) {
+        x <- dcv_iq_tmp[j];
+        $if (e.en[x] > src.len || e.st[x] < cur) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (p + (e.st[x] - cur) + e.tl[x] > out.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+        q <- cur;
+        $while (q < e.st[x]) { out[p] <- src[q]; p += 1; q += 1; }
+        q <- 0;
+        $while (q < e.tl[x]) { out[p] <- e.pool[e.to[x] + q]; p += 1; q += 1; }
+        cur <- e.en[x];
+        j += 1;
+    }
+    $if (p + (src.len - cur) > out.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    q <- cur;
+    $while (q < src.len) { out[p] <- src[q]; p += 1; q += 1; }
+    *n <- p;
+    $ret 0;
+}
+
+# index of the first name token of an inode (element codes 0x8300 to 0x830E), -1 when none
+$fn:"dcv_iq_name_tok"(&DcvLnk l, &DcvTok t, uint64 row) -> int64 {
+    $var: uint64 j <- l.tk0[row];
+    $while (j < l.tk1[row]) {
+        $if (t.tkind[j] >= 0x8300 && t.tkind[j] <= 0x830E) { $ret j as int64; }
+        j += 1;
+    }
+    $ret 0 - 1;
+}
+
+# the text of token j without surrounding double quotes: start and length inside the heap
+$fn:"dcv_iq_tok_text"(&DcvLnk l, &DcvTok t, uint64 j, &uint64 a, &uint64 len) {
+    *a <- l.toff[j]; *len <- t.tlen[j];
+    $if (t.tlen[j] >= 2 && l.heap[l.toff[j]] == 34 && l.heap[l.toff[j] + t.tlen[j] - 1] == 34) { *a <- l.toff[j] + 1; *len <- t.tlen[j] - 2; }
+    $ret;
+}
+
+$fn:"dcv_iq_same"(&DcvLnk l, uint64 a, uint64 len, &[uint8] s) -> bool {
+    $var: uint64 k <- 0;
+    $if (len != s.len) { $ret false; }
+    $while (k < len) { $if (l.heap[a + k] != s[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"dcv_iq_rename"(&VbfInodes ino, &DcvLnk l, &DcvTok t, uint64 def, &[uint8] newname, &DcvEdit e) -> int64 {
+    $var: int64 dr <- dcv_lnk_row(l, def); $var: int64 jd <- 0; $var: uint64 oa <- 0; $var: uint64 ol <- 0; $var: uint64 k <- 0; $var: uint64 j <- 0; $var: uint64 c <- 0;
+    $var: uint64 x <- 0; $var: uint64 a <- 0; $var: uint64 len <- 0; $var: int64 nj <- 0; $var: int64 st <- 0; $var: uint64 q <- 0; $var: int64 xr <- 0;
+    $var: Arr[uint64:64] tg;
+    $if (dr < 0 || !dcv_name_ok(newname)) { $ret ERR_DCV_SOURCE_INVALID; }
+    jd <- dcv_iq_name_tok(l, t, dr as uint64);
+    $if (jd < 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    dcv_iq_tok_text(l, t, jd as uint64, &oa, &ol);
+    # a sibling that already declares the new name
+    k <- 0;
+    $while (k < l.n) {
+        $if (l.key[k] != def && ino.parent[l.key[k]] == ino.parent[def] && l.name1[k] != 0) {
+            nj <- dcv_iq_name_tok(l, t, k);
+            $if (nj >= 0) {
+                dcv_iq_tok_text(l, t, nj as uint64, &a, &len);
+                $if (dcv_iq_same(l, a, len, newname)) { $ret ERR_DCV_SOURCE_INVALID; }
+            }
+        }
+        k += 1;
+    }
+    tg[0] <- def; c <- 1;
+    c += vbf_lk_uses(def, tg[1:64], 63);
+    k <- 0;
+    $while (k < c) {
+        x <- tg[k];
+        xr <- dcv_lnk_row(l, x);
+        $if (xr >= 0) {
+            j <- l.tk0[xr as uint64];
+            $while (j < l.tk1[xr as uint64]) {
+                $if (t.tkind[j] >= 0x8300 && t.tkind[j] <= 0x830E) {
+                    dcv_iq_tok_text(l, t, j, &a, &len);
+                    $if (len == ol && dcv_iq_same(l, a, len, l.heap[oa:oa + ol])) {
+                        q <- l.tsrc[j];
+                        $if (a != l.toff[j]) { q += 1; }
+                        st <- dcv_iq_edit(e, q, q + len, x, newname);
+                        $if (st != 0) { $ret st; }
+                    }
+                }
+                j += 1;
+            }
+        }
+        k += 1;
+    }
+    $ret 0;
+}
+
+$fn:"dcv_iq_put"(&[uint8] out, uint64 p, &[uint8] s) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < s.len && p < out.len) { out[p] <- s[k]; p += 1; k += 1; }
+    $ret p;
+}
+
+$fn:"dcv_iq_dec"(&[uint8] out, uint64 p, uint64 v) -> uint64 {
+    $var: Arr[uint8:24] d; $var: uint64 c <- 0;
+    $if (v == 0) { d[0] <- 48; c <- 1; }
+    $while (v > 0) { d[c] <- (48 + (v - (v // 10) * 10)) as uint8; c += 1; v <- v // 10; }
+    $while (c > 0 && p < out.len) { c -= 1; out[p] <- d[c]; p += 1; }
+    $ret p;
+}
+
+$fn:"dcv_iq_hover"(&VbfInodes ino, &DcvLnk l, &DcvTok t, &DcvModel m, uint64 inode, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 p <- 0; $var: int64 r <- dcv_lnk_row(l, inode); $var: uint64 u <- 0;
+    $var: Arr[uint64:64] us;
+    *n <- 0;
+    $if (r < 0 || inode >= ino.n) { $ret ERR_DCV_SOURCE_INVALID; }
+    p <- dcv_iq_put(out, p, vbf_kind_name(ino.kind[inode]));
+    p <- dcv_iq_put(out, p, " ");
+    $if (l.name1[r as uint64] != 0) { p <- dcv_iq_put(out, p, dcv_pool_str(m, m.rname[l.name1[r as uint64] - 1])); } $else { p <- dcv_iq_put(out, p, "?"); }
+    p <- dcv_iq_put(out, p, ": ");
+    $if (ino.ty[inode] != 0) { p <- dcv_iq_put(out, p, "type "); p <- dcv_iq_dec(out, p, ino.ty[inode] - 1); } $else { p <- dcv_iq_put(out, p, "no type"); }
+    u <- vbf_lk_uses(inode, us[0:64], 64);
+    p <- dcv_iq_put(out, p, ", ");
+    p <- dcv_iq_dec(out, p, u);
+    p <- dcv_iq_put(out, p, " uses");
+    *n <- p;
+    $ret 0;
+}

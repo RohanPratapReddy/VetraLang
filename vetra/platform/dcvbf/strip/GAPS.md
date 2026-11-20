@@ -14,3 +14,5 @@ The document was consulted through the prototype oracle and the format contract 
 Update: `dcv_strip_result` (part `strip_result`) is the `Result[uint64, int64]` form of `dcv_strip`.
 
 Done in `dcvbf_logic::checks`: downgrade check, projection check against `plain_core_hash`; the seal manifest binding stays blocked.
+
+Update: `dcv_strip_inode` (part `strip_inode`) verifies with check 18 on the inode format (`dcv_ip_verify`) and strips kinds 48 to 64 (RLNK included); `INOD` and every core section keep their bytes (demo_sum strips to the plain fixture byte for byte). The seal bindings stay blocked.

@@ -1,0 +1,34 @@
+$lang: 1;
+# strip_inode.vtra : strip-recovery on the inode format (docs/platform/dcvbf/9, 21 section 3): the module is first verified by check 18 with every rule of the inode links (dcv_ip_verify, the inode table
+# supplied by the caller or read from the INOD section), then the recovery kinds 48 to 64 (RLNK included) are removed with the feature bit and the hashes rewritten; the INOD section and every core
+# section keep their stored bytes, so the projection is the plain module byte for byte. Stripping never reads or writes the inode table.
+#
+#   dcv_strip_inode(&DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y, &VbfInodes in, &[uint8] data, &[uint8] out, &uint64 n, &VbfDiag d) -> int64
+#         ERR_DCV_STRIP_REFUSED when the module does not verify or the projection still holds a recovery kind or the feature bit
+
+$import: $vbf::reader;
+$import: $vbf::inode;
+$import: ../errors;
+$import: ../manifest;
+$import: ../sections;
+$import: ../inode_links;
+$import: ../emit;
+
+$static: VbfModule dcv_si_vm;
+$static: VbfCont dcv_si_vc;
+$static: VbfDiag dcv_si_diag;
+$static: DcvExtra dcv_si_none;
+
+$fn:"dcv_strip_inode"(&DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y, &VbfInodes ino, &[uint8] data, &[uint8] out, &uint64 n, &VbfDiag d) -> int64 {
+    $var: int64 st <- 0; $var: uint64 k <- 0;
+    *n <- 0;
+    st <- dcv_ip_verify(m, l, t, g, y, ino, data, d);
+    $if (st != 0) { $ret ERR_DCV_STRIP_REFUSED; }
+    dcv_si_none.n <- 0;
+    st <- dcv_rebuild(data, 1, &dcv_si_none, data[0:0], out, n, d);
+    $if (st != 0) { $ret st; }
+    $if (vbf_read(&dcv_si_vm, &dcv_si_vc, out[0:*n], 1, &dcv_si_diag) != 0) { $ret ERR_DCV_STRIP_REFUSED; }
+    $while (k < dcv_si_vc.nsec) { $if (dcv_si_vc.kind[k] >= 48 && dcv_si_vc.kind[k] <= 64) { $ret ERR_DCV_STRIP_REFUSED; } k += 1; }
+    $if ((dcv_si_vc.req & DCV_FEATURE_BIT) != 0) { $ret ERR_DCV_STRIP_REFUSED; }
+    $ret 0;
+}

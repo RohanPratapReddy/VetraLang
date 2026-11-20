@@ -15,3 +15,15 @@ The documents were consulted through the prototype oracle (`dcv2.py`, `dcvsrc.py
 | conformance tests (document 15) and negative tests | open: only four small checks in `tests/platform/dcvbf/check.vtra` |
 
 Done in `dcvbf_logic::checks`: fidelity check and the recompile check (`ERR_DCV_CORE_MISMATCH`) over a closure; the front end that produces the recompiled core stays blocked.
+
+## Inode format (revision 2.2, `stream_emit`, `inode_print`, `inode_attach`, `inode_verify`)
+
+| Item | Status |
+| :--- | :--- |
+| recovery sections from inode table, token list and source map, per unit streaming, unit hashes | done (RSRC, RNAM, RTRV, RLIT, RAST, RIMP, RTX1, RTX2, RSYM, RRNG, RTOK, RLNK); RMAP is written empty (instruction origins need the lowering driver); RRES, RPAR rows are not produced |
+| printer by inode id, canonical text (level one), layout script derived by diff (level two) | done; exact on demo_sum (canonical fixture, source bytes); constructs are printed from tokens, so every construct class prints as far as the front end supplies tokens; the spacing rules are the subset of `inode_print.vtra` (no wrapping of long lines, no alignment, `exact` mode is the recorded spelling plus the layout script) |
+| level zero recompile | hook `dcv_ip_recompile` returns `ERR_DCV_UNSUPPORTED_FEATURE`; `vdk/frontend` has no driver entry yet |
+| `expanded` print mode, RRES excluded source, tool directives, several files, EOL other than LF | open (tokens of tool lines print as comments; one file, one EOL) |
+| limits | 128 inodes, 1024 tokens, 512 trivia rows, 32 KiB source, 256 layout ops |
+| old path on an inode file | `dcv_verify` of the tree path is not meant for inode files (its printer is not hardened against foreign trees and can trap); use `dcv_ip_verify` |
+| VBF library | `vbf_ino_close` clears flags with the mask 0xFE and so drops flags above bit seven (BODYNODE, GENERATED); `vbf_read` now accepts kinds 60 to 64 inside the DCV window |

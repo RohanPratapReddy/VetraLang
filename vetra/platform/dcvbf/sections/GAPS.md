@@ -15,3 +15,5 @@ The contract with its errata and the prototype were the sources; documents 3 and
 | rigorous tests (every decode rule with a mutated section, count versus remaining byte limits, node counts at capacity, all attribute types) | open |
 
 | RSYM, RRNG, RTOK, RPAR (revision 2.1, part recovery_rows) | done: tables, encode, decode, cross check; recovery feature bits 4 to 7 are assigned here (the document lists the bits without numbers) |
+
+Update: limits of RSYM (128 symbols, 1024 uses), RRNG (1024 ranges), RTOK (64 units, 1024 tokens) and RLNK raised for the inode format; the byte layouts of revision 2.0 and 2.1 are unchanged.

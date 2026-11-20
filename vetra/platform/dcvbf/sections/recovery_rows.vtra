@@ -13,12 +13,12 @@ $lang: 1;
 $import: $vbf::container;
 $import: ../errors;
 
-$struct:DcvSym { uint64 n; uint64 nuse; Arr[uint64:64] uid; Arr[uint64:64] role; Arr[uint64:64] defr; Arr[uint64:64] ty; Arr[uint64:64] cnt; Arr[uint64:64] first; Arr[uint64:256] uses; }
-$struct:DcvRng { uint64 nfile; uint64 n; Arr[uint64:8] file; Arr[uint64:8] ffirst; Arr[uint64:8] fcount; Arr[uint64:256] start; Arr[uint64:256] len; Arr[uint64:256] node; Arr[uint64:256] uid1; }
+$struct:DcvSym { uint64 n; uint64 nuse; Arr[uint64:128] uid; Arr[uint64:128] role; Arr[uint64:128] defr; Arr[uint64:128] ty; Arr[uint64:128] cnt; Arr[uint64:128] first; Arr[uint64:1024] uses; }
+$struct:DcvRng { uint64 nfile; uint64 n; Arr[uint64:8] file; Arr[uint64:8] ffirst; Arr[uint64:8] fcount; Arr[uint64:1024] start; Arr[uint64:1024] len; Arr[uint64:1024] node; Arr[uint64:1024] uid1; }
 $struct:DcvTok {
     uint64 nfn; uint64 ntok; uint64 nexp;
-    Arr[uint64:8] fuid; Arr[uint64:8] fstart; Arr[uint64:8] ftok; Arr[uint64:8] fntok; Arr[uint64:8] fexp; Arr[uint64:8] fnexp;
-    Arr[uint64:256] tkind; Arr[uint64:256] tlen; Arr[uint64:256] tsp;
+    Arr[uint64:64] fuid; Arr[uint64:64] fstart; Arr[uint64:64] ftok; Arr[uint64:64] fntok; Arr[uint64:64] fexp; Arr[uint64:64] fnexp;
+    Arr[uint64:1024] tkind; Arr[uint64:1024] tlen; Arr[uint64:1024] tsp;
     Arr[uint64:64] emac; Arr[uint64:64] ecall; Arr[uint64:64] eexp; Arr[uint64:64] ehyg;
 }
 $struct:DcvPar { uint64 n; Arr[uint64:32] uid; Arr[uint64:32] rng; Arr[uint64:32] want; Arr[uint64:32] found; Arr[uint64:32] skip; Arr[uint64:32] skiplen; Arr[uint64:32] resync; }
@@ -30,7 +30,7 @@ $fn:"dcv_row_delta"(&[uint8] out, uint64 p, uint64 k, uint64 v, uint64 prev) -> 
 
 # ---------------------------------------------------------------- RSYM
 $fn:"dcv_sym_add"(&DcvSym s, uint64 uid, uint64 role, uint64 defr, uint64 ty) -> int64 {
-    $if (s.n >= 64) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (s.n >= 128) { $ret ERR_DCV_RESOURCE_LIMIT; }
     $if (s.n > 0 && uid <= s.uid[s.n - 1]) { $ret ERR_DCV_SOURCE_INVALID; }
     s.uid[s.n] <- uid; s.role[s.n] <- role; s.defr[s.n] <- defr; s.ty[s.n] <- ty; s.cnt[s.n] <- 0; s.first[s.n] <- s.nuse; s.n += 1;
     $ret 0;
@@ -38,7 +38,7 @@ $fn:"dcv_sym_add"(&DcvSym s, uint64 uid, uint64 role, uint64 defr, uint64 ty) ->
 
 $fn:"dcv_sym_use"(&DcvSym s, uint64 rid) -> int64 {
     $var: uint64 last <- 0;
-    $if (s.n == 0 || s.nuse >= 256) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (s.n == 0 || s.nuse >= 1024) { $ret ERR_DCV_RESOURCE_LIMIT; }
     $if (s.cnt[s.n - 1] > 0 && rid <= s.uses[s.nuse - 1]) { $ret ERR_DCV_SOURCE_INVALID; }
     s.uses[s.nuse] <- rid; s.nuse += 1; s.cnt[s.n - 1] += 1;
     $ret 0;
@@ -73,7 +73,7 @@ $fn:"dcv_sym_decode"(&[uint8] data, &DcvSym s) -> int64 {
     vbf_rd_init(&r, data, 0, data.len);
     s.n <- 0; s.nuse <- 0;
     c <- vbf_rd_uleb(&r);
-    $if (r.err != 0 || c > 64) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (r.err != 0 || c > 128) { $ret ERR_DCV_SOURCE_INVALID; }
     $while (k < c) {
         u <- vbf_rd_uleb(&r);
         $if (k > 0) { u <- prev + 1 + u; }
@@ -82,7 +82,7 @@ $fn:"dcv_sym_decode"(&[uint8] data, &DcvSym s) -> int64 {
         $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
         $if (s.role[k] > 8 && s.role[k] != 255) { $ret ERR_DCV_SOURCE_INVALID; }
         s.first[k] <- total; total += s.cnt[k];
-        $if (total > 256) { $ret ERR_DCV_RESOURCE_LIMIT; }
+        $if (total > 1024) { $ret ERR_DCV_RESOURCE_LIMIT; }
         k += 1;
     }
     k <- 0;
@@ -113,7 +113,7 @@ $fn:"dcv_rng_file"(&DcvRng g, uint64 file) -> int64 {
 
 $fn:"dcv_rng_add"(&DcvRng g, uint64 start, uint64 len, uint64 node, uint64 uid1) -> int64 {
     $var: uint64 f <- 0; $var: uint64 pe <- 0;
-    $if (g.nfile == 0 || g.n >= 256) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (g.nfile == 0 || g.n >= 1024) { $ret ERR_DCV_RESOURCE_LIMIT; }
     $if (len == 0) { $ret ERR_DCV_SOURCE_INVALID; }
     f <- g.nfile - 1;
     $if (g.fcount[f] > 0) {
@@ -158,7 +158,7 @@ $fn:"dcv_rng_decode"(&[uint8] data, &DcvRng g) -> int64 {
         g.file[f] <- u; g.ffirst[f] <- total;
         nr <- vbf_rd_uleb(&r);
         $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
-        $if (total + nr > 256) { $ret ERR_DCV_RESOURCE_LIMIT; }
+        $if (total + nr > 1024) { $ret ERR_DCV_RESOURCE_LIMIT; }
         pe <- 0; j <- 0;
         $while (j < nr) {
             g.start[total] <- pe + vbf_rd_uleb(&r); g.len[total] <- vbf_rd_uleb(&r); g.node[total] <- vbf_rd_uleb(&r); g.uid1[total] <- vbf_rd_uleb(&r);
@@ -176,14 +176,14 @@ $fn:"dcv_rng_decode"(&[uint8] data, &DcvRng g) -> int64 {
 
 # ---------------------------------------------------------------- RTOK
 $fn:"dcv_tok_function"(&DcvTok t, uint64 uid, uint64 start) -> int64 {
-    $if (t.nfn >= 8) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (t.nfn >= 64) { $ret ERR_DCV_RESOURCE_LIMIT; }
     $if (t.nfn > 0 && uid <= t.fuid[t.nfn - 1]) { $ret ERR_DCV_SOURCE_INVALID; }
     t.fuid[t.nfn] <- uid; t.fstart[t.nfn] <- start; t.ftok[t.nfn] <- t.ntok; t.fntok[t.nfn] <- 0; t.fexp[t.nfn] <- t.nexp; t.fnexp[t.nfn] <- 0; t.nfn += 1;
     $ret 0;
 }
 
 $fn:"dcv_tok_token"(&DcvTok t, uint64 kind, uint64 len, uint64 sp1) -> int64 {
-    $if (t.nfn == 0 || t.ntok >= 256) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (t.nfn == 0 || t.ntok >= 1024) { $ret ERR_DCV_RESOURCE_LIMIT; }
     t.tkind[t.ntok] <- kind; t.tlen[t.ntok] <- len; t.tsp[t.ntok] <- sp1; t.ntok += 1; t.fntok[t.nfn - 1] += 1;
     $ret 0;
 }
@@ -217,14 +217,14 @@ $fn:"dcv_tok_decode"(&[uint8] data, &DcvTok t) -> int64 {
     vbf_rd_init(&r, data, 0, data.len);
     t.nfn <- 0; t.ntok <- 0; t.nexp <- 0;
     c <- vbf_rd_uleb(&r);
-    $if (r.err != 0 || c > 8) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (r.err != 0 || c > 64) { $ret ERR_DCV_SOURCE_INVALID; }
     $while (k < c) {
         u <- vbf_rd_uleb(&r);
         $if (k > 0) { u <- prev + 1 + u; }
         prev <- u;
         t.fuid[k] <- u; t.fstart[k] <- vbf_rd_uleb(&r); t.ftok[k] <- t.ntok; t.fexp[k] <- t.nexp;
         nt <- vbf_rd_uleb(&r);
-        $if (r.err != 0 || t.ntok + nt > 256) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (r.err != 0 || t.ntok + nt > 1024) { $ret ERR_DCV_SOURCE_INVALID; }
         j <- 0;
         $while (j < nt) { t.tkind[t.ntok] <- vbf_rd_uleb(&r); t.tlen[t.ntok] <- vbf_rd_uleb(&r); t.tsp[t.ntok] <- vbf_rd_uleb(&r); t.ntok += 1; j += 1; }
         ne <- vbf_rd_uleb(&r);

@@ -35,3 +35,9 @@ mkdir "$RUN/mutr" && sed 's/"0203000209020302010401010100"/"02030002090203020104
 BUILD_RIGOR "$RUN/mutr/check_rows.vtra" "$RUN/mutr/bin" || { echo "run.sh: rows mutant build failed"; exit 1; }
 if (cd "$HERE" && "$RUN/mutr/bin" < /dev/null) > /dev/null 2>&1; then echo "FAIL rows mutant passed"; exit 1; fi
 echo "ok rows mutant rejected"
+# the inode format: streaming emitter, writer, reader, check 18 with every inode link rule, printer, layout script, strip, queries, refactoring primitives, worked examples, sweeps, mutants
+BUILD_RIGOR "$HERE/check_inode.vtra" "$RUN/check_inode" || { echo "run.sh: inode build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_inode" < /dev/null) > "$RUN/inode.out"; ST=$?
+grep -v '^ok ' "$RUN/inode.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: inode checks failed"; exit 1; }
+echo "check_inode ok: $(grep -c '^ok ' "$RUN/inode.out") checks"
