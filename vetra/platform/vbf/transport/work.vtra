@@ -1,0 +1,144 @@
+$lang: 1;
+# work.vtra : the work unit messages of distributed computing, all of them struct containers of the shape of wire.vtra (the field map is the one of docs/platform/vbf/28 section 7).
+#   job         meta: stream = job id, seq = entry function uid, total = flags (bit 0: the module travels in stream form), offset = module size, part kind = image form,
+#               aux a = minimum VBF minor, aux b = memory limit in MiB, total bytes = deadline in milliseconds; refs[0] = the module core hash and size; text a = target triple;
+#               text b = dictionary or kit id; payload = the argument bytes (opaque to the transport)
+#   result      stream = job id, seq = status (0 ok), total = result kind, offset = result length; refs[0] = SHA-256 of the result bytes; payload = the result bytes
+#   error       stream = job id, seq = registered error code, total = detail (function uid or minus one as all ones), text a = message, text b = the registered variant name
+#   capability  stream = request id, seq = feature bits (1 stream form, 2 VLZ sections, 4 sealed, 8 encrypted, 16 blob forms), total = max frame bytes, offset = max image bytes,
+#               part kind = max frames in flight, text a = supported target triples (space separated), text b = dictionary or kit ids
+#   ack         stream = stream id, seq = next frame the receiver needs, total = frames held, offset = bytes held, aux a = status of the last message
+# A received work message is authenticated and replay checked by the same path as a frame (vbf_transport_work_open). Error codes carried by an error message must be registered:
+# vbf_transport_error_registered(code) accepts the bands of the value container, of this transport and of the compiler pipeline.
+$import: $sc::hash::digest_sha256;
+$import: ./errors;
+$import: ./wire;
+$import: ./split;
+$import: ./send;
+$import: ./receive;
+
+$struct:VbfTransportJob {
+    uint64 job; uint64 entry; uint64 flags; uint64 module_size; uint64 form; uint64 minor; uint64 memory_mib; uint64 deadline_ms;
+    Arr[uint8:32] module_hash;
+    uint64 triple_len; Arr[uint8:128] triple; uint64 kit_len; Arr[uint8:128] kit;
+}
+
+$const: uint64 VBF_TRANSPORT_CAP_STREAM <- 1;
+$const: uint64 VBF_TRANSPORT_CAP_VLZ <- 2;
+$const: uint64 VBF_TRANSPORT_CAP_SEALED <- 4;
+$const: uint64 VBF_TRANSPORT_CAP_ENCRYPTED <- 8;
+$const: uint64 VBF_TRANSPORT_CAP_BLOB <- 16;
+
+$fn:"vbf_transport_error_registered"(uint64 code) -> bool {
+    $if (code >= 14900 && code <= 14959) { $ret true; }
+    $if (code >= 9344 && code <= 9351) { $ret true; }
+    $ret false;
+}
+
+# authenticate, replay check and kind check of any received message; the fields are in m and the buffers of b
+$fn:"vbf_transport_work_open"(&VbfTransportRx rx, &VbfTransportKeys keys, &ValueLimits lim, &VbfTransportBufs b, &[uint8] msg, uint64 kind, &VbfTransportMsg m) -> int64 {
+    $var: int64 r <- vbf_transport_unpack(lim, keys, msg, b.scratch, b.refs, b.text_a, b.text_b, b.payload, m);
+    $if (r != 0) { $ret r; }
+    r <- vbf_transport_replay_admit(rx, m.sender, m.counter);
+    $if (r != 0) { $ret r; }
+    $if (m.kind != kind) { $ret ERR_VBF_TRANSPORT_BAD_KIND; }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_job_send"(&ValueLimits lim, &VbfTransportKeys keys, &VbfTransportTx tx, &VbfTransportJob j, &[uint8] args, &[uint8] scratch, &[uint8] dst, &uint64 len) -> int64 {
+    $var: VbfTransportMsg m;
+    $var: Arr[uint8:41] rec;
+    $var: uint64 k <- 0;
+    $if (j.triple_len == 0 || j.triple_len > 128 || j.kit_len == 0 || j.kit_len > 128 || j.module_size == 0 || j.form > VBF_TRANSPORT_FORM_BLOB) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+    rec[0] <- 1;
+    $while (k < 32) { rec[1 + k] <- j.module_hash[k]; k += 1; }
+    k <- 0;
+    $while (k < 8) { rec[33 + k] <- ((j.module_size >&s (56 - 8 * k)) & 255) as uint8; k += 1; }
+    vbf_transport_msg_begin(&m, tx, VBF_TRANSPORT_KIND_JOB);
+    m.stream <- j.job; m.seq <- j.entry; m.total <- j.flags; m.offset <- j.module_size; m.part_kind <- j.form; m.aux_a <- j.minor; m.aux_b <- j.memory_mib; m.total_bytes <- j.deadline_ms; m.nrefs <- 1;
+    $ret vbf_transport_pack(lim, keys, &m, rec[0:41], j.triple[0:j.triple_len], j.kit[0:j.kit_len], args, scratch, dst, len);
+}
+
+$fn:"vbf_transport_job_receive"(&VbfTransportRx rx, &VbfTransportKeys keys, &ValueLimits lim, &VbfTransportBufs b, &[uint8] msg, &VbfTransportJob j, &VbfTransportMsg m) -> int64 {
+    $var: uint64 k <- 0;
+    $var: int64 r <- vbf_transport_work_open(rx, keys, lim, b, msg, VBF_TRANSPORT_KIND_JOB, m);
+    $if (r != 0) { $ret r; }
+    $if (m.nrefs != 1 || m.text_a_len == 0 || m.text_a_len > 128 || m.text_b_len == 0 || m.text_b_len > 128 || m.part_kind > VBF_TRANSPORT_FORM_BLOB || b.refs[0] != 1) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+    j.job <- m.stream; j.entry <- m.seq; j.flags <- m.total; j.module_size <- m.offset; j.form <- m.part_kind; j.minor <- m.aux_a; j.memory_mib <- m.aux_b; j.deadline_ms <- m.total_bytes;
+    $if (j.module_size == 0 || j.module_size != vbf_transport_rec_len(b.refs, 0)) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+    $while (k < 32) { j.module_hash[k] <- b.refs[1 + k]; k += 1; }
+    j.triple_len <- m.text_a_len; j.kit_len <- m.text_b_len;
+    k <- 0;
+    $while (k < j.triple_len) { j.triple[k] <- b.text_a[k]; k += 1; }
+    k <- 0;
+    $while (k < j.kit_len) { j.kit[k] <- b.text_b[k]; k += 1; }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_result_send"(&ValueLimits lim, &VbfTransportKeys keys, &VbfTransportTx tx, uint64 job, uint64 status, uint64 kind, &[uint8] result, &[uint8] scratch, &[uint8] dst, &uint64 len) -> int64 {
+    $var: VbfTransportMsg m;
+    $var: Arr[uint8:41] rec;
+    $var: uint64 k <- 0;
+    rec[0] <- 1;
+    hash_sha256_digest(result, rec[1:33]);
+    $while (k < 8) { rec[33 + k] <- ((result.len >&s (56 - 8 * k)) & 255) as uint8; k += 1; }
+    vbf_transport_msg_begin(&m, tx, VBF_TRANSPORT_KIND_RESULT);
+    m.stream <- job; m.seq <- status; m.total <- kind; m.offset <- result.len; m.nrefs <- 1;
+    $ret vbf_transport_pack(lim, keys, &m, rec[0:41], vbf_transport_empty[0:0], vbf_transport_empty[0:0], result, scratch, dst, len);
+}
+
+# the result bytes are checked against their own address before the message is returned
+$fn:"vbf_transport_result_receive"(&VbfTransportRx rx, &VbfTransportKeys keys, &ValueLimits lim, &VbfTransportBufs b, &[uint8] msg, &VbfTransportMsg m) -> int64 {
+    $var: Arr[uint8:32] h;
+    $var: int64 r <- vbf_transport_work_open(rx, keys, lim, b, msg, VBF_TRANSPORT_KIND_RESULT, m);
+    $if (r != 0) { $ret r; }
+    $if (m.nrefs != 1 || m.payload_len != m.offset || b.refs[0] != 1 || vbf_transport_rec_len(b.refs, 0) != m.payload_len) { $ret ERR_VBF_TRANSPORT_SIZE_MISMATCH; }
+    hash_sha256_digest(b.payload[0:m.payload_len], h[0:32]);
+    $if (!vbf_transport_id_same(h[0:32], 0, b.refs, 1)) { $ret ERR_VBF_TRANSPORT_HASH_MISMATCH; }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_error_send"(&ValueLimits lim, &VbfTransportKeys keys, &VbfTransportTx tx, uint64 job, uint64 code, uint64 detail, &[uint8] message, &[uint8] scratch, &[uint8] dst, &uint64 len) -> int64 {
+    $var: VbfTransportMsg m;
+    $var: str name <- vbf_transport_error_name(code as int64);
+    $if (!vbf_transport_error_registered(code)) { $ret ERR_VBF_TRANSPORT_UNREGISTERED_ERROR; }
+    vbf_transport_msg_begin(&m, tx, VBF_TRANSPORT_KIND_ERROR);
+    m.stream <- job; m.seq <- code; m.total <- detail;
+    $ret vbf_transport_pack(lim, keys, &m, vbf_transport_empty[0:0], message, name, vbf_transport_empty[0:0], scratch, dst, len);
+}
+
+$fn:"vbf_transport_error_receive"(&VbfTransportRx rx, &VbfTransportKeys keys, &ValueLimits lim, &VbfTransportBufs b, &[uint8] msg, &VbfTransportMsg m) -> int64 {
+    $var: int64 r <- vbf_transport_work_open(rx, keys, lim, b, msg, VBF_TRANSPORT_KIND_ERROR, m);
+    $if (r != 0) { $ret r; }
+    $if (!vbf_transport_error_registered(m.seq)) { $ret ERR_VBF_TRANSPORT_UNREGISTERED_ERROR; }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_capability_send"(&ValueLimits lim, &VbfTransportKeys keys, &VbfTransportTx tx, uint64 request, uint64 features, uint64 max_frame, uint64 max_image, uint64 in_flight, &[uint8] triples, &[uint8] kits, &[uint8] scratch, &[uint8] dst, &uint64 len) -> int64 {
+    $var: VbfTransportMsg m;
+    vbf_transport_msg_begin(&m, tx, VBF_TRANSPORT_KIND_CAPABILITY);
+    m.stream <- request; m.seq <- features; m.total <- max_frame; m.offset <- max_image; m.part_kind <- in_flight;
+    $ret vbf_transport_pack(lim, keys, &m, vbf_transport_empty[0:0], triples, kits, vbf_transport_empty[0:0], scratch, dst, len);
+}
+
+$fn:"vbf_transport_capability_receive"(&VbfTransportRx rx, &VbfTransportKeys keys, &ValueLimits lim, &VbfTransportBufs b, &[uint8] msg, &VbfTransportMsg m) -> int64 {
+    $var: int64 r <- vbf_transport_work_open(rx, keys, lim, b, msg, VBF_TRANSPORT_KIND_CAPABILITY, m);
+    $if (r != 0) { $ret r; }
+    $if (m.total == 0 || m.total > VBF_TRANSPORT_FRAME_MAX || m.offset == 0) { $ret ERR_VBF_TRANSPORT_LIMIT; }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_ack_send"(&ValueLimits lim, &VbfTransportKeys keys, &VbfTransportTx tx, &VbfTransportRx rx, uint64 status, &[uint8] scratch, &[uint8] dst, &uint64 len) -> int64 {
+    $var: VbfTransportMsg m;
+    $var: uint64 held <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 bytes <- 0;
+    $while (i < rx.nframes) { $if (rx.have[i] != 0) { held += 1; bytes += rx.flen[i]; } i += 1; }
+    vbf_transport_msg_begin(&m, tx, VBF_TRANSPORT_KIND_ACK);
+    m.stream <- rx.stream; m.seq <- vbf_transport_first_missing(rx); m.total <- held; m.offset <- bytes; m.aux_a <- status;
+    $ret vbf_transport_pack(lim, keys, &m, vbf_transport_empty[0:0], vbf_transport_empty[0:0], vbf_transport_empty[0:0], vbf_transport_empty[0:0], scratch, dst, len);
+}
+
+$fn:"vbf_transport_ack_receive"(&VbfTransportRx rx, &VbfTransportKeys keys, &ValueLimits lim, &VbfTransportBufs b, &[uint8] msg, &VbfTransportMsg m) -> int64 {
+    $ret vbf_transport_work_open(rx, keys, lim, b, msg, VBF_TRANSPORT_KIND_ACK, m);
+}

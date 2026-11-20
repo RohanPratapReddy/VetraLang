@@ -41,3 +41,26 @@ Status words as in `std/core/hash/GAPS.md`.
 ### Rigorous tests still to write (separate pass)
 
 Large generated chains (RSA-free: many Ed25519 paths, depth up to 8, pathLen edge cases, v1 roots, keyUsage without keyCertSign), fuzzed DER mutations of every certificate byte (parse must refuse or verify must fail), CRL with many entries and extensions, PEM with CRLF and long lines, selftest and mutation table growth, differential runs against `openssl verify` over generated paths.
+
+## Container adapters (part `container`)
+
+The crypto facing side of the unified value container (docs/conventions/unified-value-container-format.md, section 11) lives in the part `container`. The envelope itself is built in `std/core/value_container` (it uses the crypto primitives, so these names are here and not in `primitives`, which would be a dependency cycle). Keys never appear in a container: 16 byte key reference, 32 byte key, 12 byte nonce chosen by the caller and never reused with a key. Layouts bytes or mapped. Statuses are `ERR_VALUE_CONTAINER_*` (band E14900 to E14929).
+
+| Function | Purpose |
+| :--- | :--- |
+| `seal_value` | seal the value at a bit offset: HMAC-SHA-256 trailer under a per seal key derived from the key and the key reference |
+| `open_value` | verify the trailer in constant time and every container rule; no value is released on failure |
+| `sealed_key_reference` | read the 16 byte key reference of a sealed value, to look the key up before `open_value` |
+| `encrypt_value` | ChaCha20-Poly1305 wrapper over complete container bytes; header, count, key reference and nonce are associated data |
+| `decrypt_value` | verify the tag before any plaintext byte is written, then return the inner container bytes (decode them with the limits of the receiver) |
+
+| Record (schema name) | Functions | Fields after the schema name and version |
+| :--- | :--- | :--- |
+| `tls_record` | `tls_record_container_encode` / `_decode` | content type (uint), version (uint), fragment (bytes) |
+| `tls_alert` | `tls_alert_container_encode` / `_decode` | level (uint), description (uint) |
+| `x509` | `x509_container_encode` / `_decode` | kind (uint, 0 certificate, 1 CRL), DER bytes (kept in their own format, wrapped not replaced) |
+
+| Status | Notes |
+| :--- | :--- |
+| done | tests `x509_pki/container_envelope` (round trip, wrong key, wrong schema, hostile count, truncation, every bit flip refused through seal and encryption) |
+| subset | public key signature trailers and AES-GCM wrappers are not offered (see value_container GAPS); `primitives` has no container API by design (cycle) |

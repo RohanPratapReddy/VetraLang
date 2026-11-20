@@ -11,3 +11,10 @@ Facade `../core.vtra`, parts `sink errors dialect value bind dsn txn driver`. Im
 | driver classes, pools | `DbPool`, `DbTxn` counters and state machine; driver calls return `ERR_DB_DRIVER_UNAVAILABLE` | sockets, async |
 
 Functions: `dbs_*` (text sink), `db_error_name`, `db_sqlstate_class/kind`, `db_error_retryable`, `db_dialect_*`, `db_quote_ident`, `db_write_placeholder`, `dbv_*`, `db_ph_next`, `db_bind_rewrite`, `db_bind_values`, `db_inline`, `db_dsn_*`, `db_pct_decode`, `db_txn_*`, `db_isolation_sql`, `db_pool_*`, `db_retry_*`, `db_connect`.
+
+## Value container mapping
+
+* `db_rows_to_container` / `db_rows_from_container` (`core_container` part): a row major `DbVal` table as one record; per column a kind byte run, a signed value run, a length run and a byte run of text and bytes cells; column names as text.
+* `db_page_to_container` / `db_page_from_container`: a table page as a byte run plus its content hash address (SHA-256 and length); decoding verifies the hash.
+
+The container is the storage value format only; the in memory values keep their types. Float data would be passed as bit patterns (the container refuses non canonical NaN).

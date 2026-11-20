@@ -25,3 +25,12 @@ $struct:"Mesh" { $list[Vec3] vertices; $list[[uint32; 3]] faces; }   # float run
 A size mismatch is reported as `ERR_MODEL_SIZE`, not as text: callers then try the text check. Counts are read, not trusted for allocation (a declared 4 billion triangles in a short file fails the size rule first). Line counting treats LF only (CRLF files still count because the word follows the line start).
 ## 6. Test plan
 `tests/stdlib/misc_modules/model_formats_basic`: binary size rule, text counts, OBJ counts, PLY header with errors, DXF sections. Later: truncated and oversized inputs, real file samples.
+
+## Value container mapping
+
+The container is the storage value format only (`docs/conventions/unified-value-container-format.md` section 15); external formats keep their bytes and are wrapped. Part `model_formats_container`.
+
+| Value | Container form | Status |
+| :--- | :--- | :--- |
+| Mesh or drawing file image (stl, obj, ply, dxf) | byte run plus content hash address | Tier one, `model_image_*` |
+| Weights | record of name text and tensor pairs, scalar domain 0, shared element type per call | Tier two, `model_weights_*`; a true map struct (sorted keys) and mixed element types per call remain; safetensors or gguf parsing is outside the module |

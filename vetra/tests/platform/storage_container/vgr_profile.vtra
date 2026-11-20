@@ -1,0 +1,106 @@
+$lang: 8;
+# vgr_profile : the container profile of a vgr file: wrap and unwrap round trip, both forms readable, canonical bytes, hostile inputs, node value columns
+$import: $tk::testkit;
+$import: $sg::vgr;
+$import: $sc::value_container;
+$import: $ps::storage_container;
+$buf[uint64:512] pa;
+$buf[uint64:64] coff;
+$buf[uint64:64] ctgt;
+$buf[uint64:64] cin;
+$buf[uint64:128] scr;
+$buf[uint8:2048] fl;
+$buf[uint8:4096] body;
+$buf[uint8:4096] wr;
+$buf[uint8:4096] wr2;
+$buf[uint8:2048] back;
+$buf[uint64:16] vals;
+$buf[uint64:16] vout;
+
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: VgrView v;
+    $var: VgrMem mm;
+    $var: ValueLimits lim;
+    $var: uint64 len <- 0;
+    $var: uint64 wl <- 0;
+    $var: uint64 wl2 <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 kind <- 9;
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 same <- 1;
+    $var: int64 r <- 0;
+    coff[0] <- 0; coff[1] <- 2; coff[2] <- 2; coff[3] <- 2; coff[4] <- 3;
+    ctgt[0] <- 3; ctgt[1] <- 1; ctgt[2] <- 2;
+    v.flags <- VGR_F_TREE; v.node_fields <- 1; v.ntag[0] <- 0x52; v.edge_mode <- 0; v.edge_fields <- 0; v.arms <- 0;
+    r <- vgr_schema_layout(&v);
+    vgr_mem_layout(&mm, 4, 0, 4, 1, 0);
+    r <- vgr_tree_build(&mm, pa[0:512], 0, coff[0:5], ctgt[0:3], 0, scr[0:16]);
+    cin[0] <- 100; cin[1] <- 101; cin[2] <- 102; cin[3] <- 103;
+    vgr_nodes_apply(&mm, pa[0:512], cin[0:4]);
+    r <- vgr_write(&v, &mm, pa[0:512], 0, 0, fl[0:2048], &len, scr[0:128]);
+    tk_check("native file built", r == 0);
+    r <- value_container_limits_make(VALUE_CONTAINER_LAYOUT_BYTES, VALUE_CONTAINER_CLASS_STORAGE, &lim);
+    r <- storage_vgr_wrap(&lim, fl[0:len], body[0:4096], wr[0:4096], &wl);
+    tk_check("wrap", r == 0 && wl > len);
+    tk_check("wrapped value is canonical", value_container_canonical_check(wr[0:wl], &lim, 0) == 0);
+    r <- storage_vgr_unwrap(&lim, wr[0:wl], back[0:2048], &got);
+    tk_check("unwrap length", r == 0 && got == len);
+    i <- 0;
+    $while (i < len) { $if (back[i] != fl[i]) { same <- 0; } i += 1; }
+    tk_check("unwrap bytes equal", same == 1);
+    r <- storage_vgr_wrap(&lim, back[0:got], body[0:4096], wr2[0:4096], &wl2);
+    same <- 1;
+    i <- 0;
+    $while (i < wl) { $if (wr2[i] != wr[i]) { same <- 0; } i += 1; }
+    tk_check("canonical rewrap", r == 0 && wl2 == wl && same == 1);
+    r <- storage_vgr_open_any(&lim, fl[0:len], back[0:2048], &got, &kind);
+    tk_check("native stays readable", r == 0 && kind == 0 && got == len);
+    r <- storage_vgr_open_any(&lim, wr[0:wl], back[0:2048], &got, &kind);
+    tk_check("wrapped readable", r == 0 && kind == 1 && got == len);
+    tk_check("unwrapped file opens", vgr_open_view(back[0:got], &v, &mm) == 0);
+    tk_check("not a vgr file", storage_vgr_wrap(&lim, wr2[0:16], body[0:4096], wr[0:4096], &wl2) != 0);
+    tk_check("destination small", storage_vgr_unwrap(&lim, wr2[0:wl], back[0:8], &got) != 0);
+    tk_check("empty refused", storage_vgr_unwrap(&lim, wr2[0:0], back[0:2048], &got) != 0);
+    r <- storage_vgr_wrap(&lim, fl[0:len], body[0:4096], wr[0:4096], &wl);
+    i <- 1;
+    bad <- 0;
+    $while (i < wl) {
+        $if (storage_vgr_unwrap(&lim, wr[0:i], back[0:2048], &got) == 0) { bad += 1; }
+        i += 1;
+    }
+    tk_check("every truncation refused", bad == 0);
+    wr[wl] <- 0;
+    tk_check("trailing byte refused", storage_vgr_unwrap(&lim, wr[0:wl + 1], back[0:2048], &got) != 0);
+    i <- 0;
+    bad <- 0;
+    $while (i < 64) {
+        wr[i // 8] <- wr[i // 8] ^ (1 <&s (i & 7)) as uint8;
+        r <- storage_vgr_unwrap(&lim, wr[0:wl], back[0:2048], &got);
+        $if (r == 0) {
+            $if (got != len || back[0] != fl[0] || back[len - 1] != fl[len - 1]) { bad += 1; }
+        }
+        wr[i // 8] <- wr[i // 8] ^ (1 <&s (i & 7)) as uint8;
+        i += 1;
+    }
+    tk_check("header bit flips refused or harmless", bad == 0);
+    # a flip inside the file bytes stays a valid container but the vgr check still rules: corrupt the magic inside the payload
+    r <- storage_vgr_wrap(&lim, fl[0:len], body[0:4096], wr[0:4096], &wl);
+    i <- 0;
+    $while (i + 8 <= wl) {
+        $if (wr[i] == 0x89 && wr[i + 1] == 0x56 && wr[i + 2] == 0x47) { wr[i + 1] <- 0x57; i <- wl; }
+        i += 1;
+    }
+    tk_check("corrupt inner magic refused", storage_vgr_unwrap(&lim, wr[0:wl], back[0:2048], &got) == ERR_VGR_BAD_MAGIC);
+    vals[0] <- 1; vals[1] <- 255; vals[2] <- 70000; vals[3] <- 4000000000;
+    r <- storage_vgr_column_put(&lim, 0x52, vals[0:4], wr[0:4096], &wl);
+    tk_check("uint32 column put", r == 0);
+    r <- storage_vgr_column_get(&lim, 0x52, wr[0:wl], vout[0:16], &got);
+    tk_check("uint32 column get", r == 0 && got == 4 && vout[0] == 1 && vout[2] == 70000 && vout[3] == 4000000000);
+    tk_check("column wrong dtype", storage_vgr_column_get(&lim, 0x53, wr[0:wl], vout[0:16], &got) == ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE);
+    tk_check("column unknown tag", storage_vgr_column_put(&lim, 0x20, vals[0:4], wr[0:4096], &wl2) == ERR_VGR_DTYPE);
+    vals[0] <- 0x1FFFFFFFF;
+    tk_check("column value too wide kept out", storage_vgr_column_put(&lim, 0x52, vals[0:4], wr2[0:4096], &wl2) != 0 || storage_vgr_column_get(&lim, 0x52, wr2[0:wl2], vout[0:16], &got) != 0 || vout[0] != 0x1FFFFFFFF);
+    $ret tk_finish();
+}

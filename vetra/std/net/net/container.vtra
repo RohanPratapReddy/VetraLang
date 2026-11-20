@@ -1,0 +1,285 @@
+$lang: 1;
+# container.vtra : adapters of the records and messages of net to the unified value container (docs/conventions/unified-value-container-format.md section 15).
+# Each record is one sequential struct (std/core/value_container/record): child 1 the schema name (text), child 2 the version (uint 1), then the fields in the order of the
+# parameter list; text fields are utf8 text, byte fields are opaque byte runs. Decoding verifies the whole value with the limits of the receiver first; a wrong schema, a
+# wrong field kind, missing or trailing children are refused. Statuses are ERR_VALUE_CONTAINER_* (band E14900 .. E14929). Sealing and encryption of the result:
+# value_container seal_value / envelope functions (crypto facing names in std/crypto/secure_transport/container).
+# encode: (&ValueLimits lim, fields..., &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> status
+# decode: (&ValueLimits lim, &[uint8] buf, uint64 start, outs (a byte or text field gives a slice and <field>_len), &uint64 end) -> status
+#   adapters: http_request, http_response, dns_rr, socket, socket_address, cookie, automation_result, scrape_page
+$import: $sc::value_container::errors;
+$import: $sc::value_container::limits;
+$import: $sc::value_container::record;
+
+$fn:"net_container_schema_put"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] name) {
+    value_container_record_put_text(lim, w, body, name);
+    value_container_record_put_uint(lim, w, body, 1);
+    $ret;
+}
+
+$fn:"net_container_schema_check"(&ValueLimits lim, &[uint8] buf, &RecordReader rd, &[uint8] name) -> int64 {
+    $var: Arr[uint8:48] got;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- value_container_record_next_text(lim, buf, rd, got[0:48], &len);
+    $if (s != 0) { $ret s; }
+    $if (len != name.len) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $while (i < len) {
+        $if (got[i] != name[i]) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+        i += 1;
+    }
+    s <- value_container_record_next_uint(lim, buf, rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"net_container_http_request_encode"(&ValueLimits lim, &[uint8] method, &[uint8] target, uint64 minor, &[uint8] head, &[uint8] body, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    net_container_schema_put(lim, &w, scratch, "net_http_request");
+    value_container_record_put_text(lim, &w, scratch, method);
+    value_container_record_put_text(lim, &w, scratch, target);
+    value_container_record_put_uint(lim, &w, scratch, minor);
+    value_container_record_put_bytes(lim, &w, scratch, head);
+    value_container_record_put_bytes(lim, &w, scratch, body);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"net_container_http_request_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] method, &uint64 method_len, &[uint8] target, &uint64 target_len, &uint64 minor, &[uint8] head, &uint64 head_len, &[uint8] body, &uint64 body_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- net_container_schema_check(lim, buf, &rd, "net_http_request");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, method, method_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, target, target_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, minor);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, head, head_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, body, body_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"net_container_http_response_encode"(&ValueLimits lim, uint64 minor, uint64 status, &[uint8] reason, &[uint8] head, &[uint8] body, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    net_container_schema_put(lim, &w, scratch, "net_http_response");
+    value_container_record_put_uint(lim, &w, scratch, minor);
+    value_container_record_put_uint(lim, &w, scratch, status);
+    value_container_record_put_text(lim, &w, scratch, reason);
+    value_container_record_put_bytes(lim, &w, scratch, head);
+    value_container_record_put_bytes(lim, &w, scratch, body);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"net_container_http_response_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 minor, &uint64 status, &[uint8] reason, &uint64 reason_len, &[uint8] head, &uint64 head_len, &[uint8] body, &uint64 body_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- net_container_schema_check(lim, buf, &rd, "net_http_response");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, minor);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, status);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, reason, reason_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, head, head_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, body, body_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"net_container_dns_rr_encode"(&ValueLimits lim, uint64 rtype, uint64 rclass, uint64 ttl, &[uint8] name, &[uint8] rdata, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    net_container_schema_put(lim, &w, scratch, "net_dns_rr");
+    value_container_record_put_uint(lim, &w, scratch, rtype);
+    value_container_record_put_uint(lim, &w, scratch, rclass);
+    value_container_record_put_uint(lim, &w, scratch, ttl);
+    value_container_record_put_text(lim, &w, scratch, name);
+    value_container_record_put_bytes(lim, &w, scratch, rdata);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"net_container_dns_rr_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 rtype, &uint64 rclass, &uint64 ttl, &[uint8] name, &uint64 name_len, &[uint8] rdata, &uint64 rdata_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- net_container_schema_check(lim, buf, &rd, "net_dns_rr");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, rtype);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, rclass);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, ttl);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, name, name_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, rdata, rdata_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"net_container_socket_encode"(&ValueLimits lim, uint64 family, uint64 kind, uint64 state, uint64 port, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    net_container_schema_put(lim, &w, scratch, "net_socket");
+    value_container_record_put_uint(lim, &w, scratch, family);
+    value_container_record_put_uint(lim, &w, scratch, kind);
+    value_container_record_put_uint(lim, &w, scratch, state);
+    value_container_record_put_uint(lim, &w, scratch, port);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"net_container_socket_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 family, &uint64 kind, &uint64 state, &uint64 port, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- net_container_schema_check(lim, buf, &rd, "net_socket");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, family);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, kind);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, state);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, port);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"net_container_socket_address_encode"(&ValueLimits lim, uint64 family, uint64 kind, uint64 port, &[uint8] host, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    net_container_schema_put(lim, &w, scratch, "net_socket_address");
+    value_container_record_put_uint(lim, &w, scratch, family);
+    value_container_record_put_uint(lim, &w, scratch, kind);
+    value_container_record_put_uint(lim, &w, scratch, port);
+    value_container_record_put_text(lim, &w, scratch, host);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"net_container_socket_address_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 family, &uint64 kind, &uint64 port, &[uint8] host, &uint64 host_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- net_container_schema_check(lim, buf, &rd, "net_socket_address");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, family);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, kind);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, port);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, host, host_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"net_container_cookie_encode"(&ValueLimits lim, &[uint8] name, &[uint8] value, &[uint8] domain, &[uint8] path, int64 expires, uint64 flags, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    net_container_schema_put(lim, &w, scratch, "net_cookie");
+    value_container_record_put_text(lim, &w, scratch, name);
+    value_container_record_put_text(lim, &w, scratch, value);
+    value_container_record_put_text(lim, &w, scratch, domain);
+    value_container_record_put_text(lim, &w, scratch, path);
+    value_container_record_put_int(lim, &w, scratch, expires);
+    value_container_record_put_uint(lim, &w, scratch, flags);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"net_container_cookie_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] name, &uint64 name_len, &[uint8] value, &uint64 value_len, &[uint8] domain, &uint64 domain_len, &[uint8] path, &uint64 path_len, &int64 expires, &uint64 flags, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- net_container_schema_check(lim, buf, &rd, "net_cookie");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, name, name_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, value, value_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, domain, domain_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, path, path_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_int(lim, buf, &rd, expires);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, flags);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"net_container_automation_result_encode"(&ValueLimits lim, &[uint8] device, int64 status, &[uint8] output, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    net_container_schema_put(lim, &w, scratch, "net_automation_result");
+    value_container_record_put_text(lim, &w, scratch, device);
+    value_container_record_put_int(lim, &w, scratch, status);
+    value_container_record_put_bytes(lim, &w, scratch, output);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"net_container_automation_result_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] device, &uint64 device_len, &int64 status, &[uint8] output, &uint64 output_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- net_container_schema_check(lim, buf, &rd, "net_automation_result");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, device, device_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_int(lim, buf, &rd, status);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, output, output_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"net_container_scrape_page_encode"(&ValueLimits lim, &[uint8] url, uint64 status, &[uint8] body, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    net_container_schema_put(lim, &w, scratch, "net_scrape_page");
+    value_container_record_put_text(lim, &w, scratch, url);
+    value_container_record_put_uint(lim, &w, scratch, status);
+    value_container_record_put_bytes(lim, &w, scratch, body);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"net_container_scrape_page_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] url, &uint64 url_len, &uint64 status, &[uint8] body, &uint64 body_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- net_container_schema_check(lim, buf, &rd, "net_scrape_page");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, url, url_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, status);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, body, body_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+
+$fn:"net_container_netsocket_encode"(&ValueLimits lim, &NetSocket s, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $ret net_container_socket_encode(lim, s.family, s.kind, s.state, s.port, scratch, dst, start, end);
+}
+
+$fn:"net_container_netsocket_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &NetSocket s, &uint64 end) -> int64 {
+    $var: uint64 f <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 p <- 0;
+    $var: int64 r <- net_container_socket_decode(lim, buf, start, &f, &k, &st, &p, end);
+    $if (r != 0) { $ret r; }
+    s.family <- f; s.kind <- k; s.state <- st; s.port <- p;
+    $ret VALUE_CONTAINER_OK;
+}

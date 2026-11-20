@@ -27,3 +27,12 @@ $enum: "Geometry" { Point(Coord), Line($list[Coord]), Polygon($list[$list[Coord]
 Longitude 180 and latitude 90 map into the last cell (the interval test is `>=`). Micro degrees give about 0.1 m resolution; a geohash of 12 characters is finer, so decoding bounds are rounded outward. WKT numbers keep at most six fraction digits (extra digits are dropped, not rounded). Header checks read only the first bytes and do not validate the rest.
 ## 6. Test plan
 `tests/stdlib/misc_modules/geospatial_formats_basic`: geohash against an independent floating point bisection (`u4pruydq`, `6gkzwgjz`, poles, corners), decode bounds, WKT forms and errors, TIFF both orders and the big variant, shapefile header. Later: 10000 random coordinates round trip, nested prefix property.
+
+## Value container mapping
+
+The container is the storage value format only (`docs/conventions/unified-value-container-format.md` section 15); external formats keep their bytes and are wrapped. Part `geospatial_formats_container`.
+
+| Value | Container form | Status |
+| :--- | :--- | :--- |
+| Raster or vector file image (tiff, shapefile, text geometry) | byte run plus content hash address | Tier one, `geo_image_*` |
+| Points, boxes, raster bands | struct and tensor | Remaining |

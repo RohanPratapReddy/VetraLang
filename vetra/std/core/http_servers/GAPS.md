@@ -16,3 +16,12 @@ Rigorous tests still to write: request parser corpus (smuggling, obs-fold, overs
 | 9 xmlrpc.server | subset | method registry, name rules, system methods, path check, fault codes; dispatcher call and doc servers blocked |
 | 10 cgi | done | not provided by decision |
 | 11 error band | done | provisional numbers E7830 .. E7865 (`ERR_HSRV_SHORT_BUFFER`, `ERR_HSRV_NOT_BUILT` are additions) |
+
+## Container adapters (part `container`)
+
+| Topic | Status | Notes |
+| :--- | :--- | :--- |
+| adapters (request, response) | done | flat field lists over `value_container/record`; first children schema name and version |
+| seal and encryption | done | through the value container envelope; tests flip every bit |
+| adapters taking the offset based structs of this module directly | subset | the adapters take logical fields; callers pass slices of their buffers |
+| streaming of bodies above the struct body limit (2^24 bits) | specified | refused with `ERR_VALUE_CONTAINER_LIMIT_EXCEEDED`; chunked bodies are for a later extension |

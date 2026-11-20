@@ -858,3 +858,14 @@ $export: {
 ```
 
 Merged first-round split classes (`I2cControllerExt`, `SpiBusExt`, `UartChannelExt`, `CanBusControllerExt`, `GpioPinExt`) are **removed** from the export surface; import the primary class instead. The main manifest of Section 10 exports every other public symbol exactly once (`SmbusProtocol` is exported here additively and therefore must not appear in Section 10; it is deliberately listed only in this block).
+
+## Container adapters
+
+Records of this module that cross a process, node or storage boundary are encoded as unified value container values (`docs/conventions/unified-value-container-format.md`, section 15): one sequential struct per record, never an in memory dump. Part `container` of the module; statuses are the `ERR_VALUE_CONTAINER_*` band; seal and encrypt with the crypto facing `seal_value` and `encrypt_value` of `std/crypto/secure_transport` before transfer.
+
+| Functions | Record | Layout |
+| :--- | :--- | :--- |
+| `bus_container_i2c_transfer_encode` / `_decode` | record `i2c_transfer` | schema text `i2c_transfer`, version 1, then the fields in parameter order |
+| `bus_container_spi_transfer_encode` / `_decode` | record `spi_transfer` | schema text `spi_transfer`, version 1, then the fields in parameter order |
+| `bus_container_uart_chunk_encode` / `_decode` | record `uart_chunk` | schema text `uart_chunk`, version 1, then the fields in parameter order |
+| `bus_container_can_frame_encode` / `_decode` | record `can_frame` | schema text `can_frame`, version 1, then the fields in parameter order |

@@ -683,3 +683,16 @@ Python `zipapp` builds an executable archive. Vetra form: a runnable bundle with
 | `main(args)`, `MAIN_TEMPLATE`, `shebang_encoding` | none | CLI/internal; out of scope |
 
 Tests: create from a fixture directory with `main`, run through `run_path`, shebang round trip with `get_interpreter`, missing entry fails, `filter` excludes a file, `compressed` smaller than stored.
+
+## Value container mapping
+
+Storage format: the unified value container (docs/conventions/unified-value-container-format.md section 15), never used for in-memory values. Tier one `arc_to_container` / `arc_from_container` wraps the image unchanged and checks its sha256 on decode (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch).
+
+| Stored | Domain and subtype |
+| :--- | :--- |
+| Whole image bytes (unchanged) | byte run, domain scalar subtype byte |
+| Image content hash | address, content hash (sha256 and length) |
+| Schema name "archive_bundle_image", version one, kind "archive_file_image" | text, uint |
+| Tar entry list (name, kind, size, mode, mtime, data) | struct record; text, uint scalars, byte run, content hash address (arc_entries_to_container) |
+
+Remaining: zip entry list, entry extraction streams, links and uid or gid; zip images use tier one.

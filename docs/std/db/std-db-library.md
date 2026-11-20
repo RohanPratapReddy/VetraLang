@@ -1113,3 +1113,15 @@ Fuzz targets: PG backend-message parser, MySQL packet/auth-switch parser, TNS pa
 ## 8.9 Cross-links
 
 - Runtime: [`database-engine.md`](../../engines/database-engine.md); error structs: [`std-errors-library.md`](../core/std-errors-library.md) section 13; TLS: [`std-crypto-secure-transport-library.md`](../crypto/std-crypto-secure-transport-library.md); sockets/ring: [`std-net-library.md`](../net/std-net-library.md); embedded stores: [`std-file-sqlite-hdf5-binary-library.md`](../file/std-file-sqlite-hdf5-binary-library.md); ORM layers: [`std-db-orm-library.md`](std-db-orm-library.md); NoSQL: [`std-db-nosql-library.md`](std-db-nosql-library.md); frames: [`std-dataframe-library.md`](std-dataframe-library.md).
+
+## Value container mapping
+
+The module stores its values in the unified value container (docs/conventions/unified-value-container-format.md section 15), as the storage format only.
+
+* `db_rows_to_container` / `db_rows_from_container` (`core_container` part): a row major `DbVal` table as one record; per column a kind byte run, a signed value run, a length run and a byte run of text and bytes cells; column names as text.
+* `db_page_to_container` / `db_page_from_container`: a table page as a byte run plus its content hash address (SHA-256 and length); decoding verifies the hash.
+
+| Stored | Domain / subtype | What remains |
+| :--- | :--- | :--- |
+| result set columns | scalar dense runs (signed 64, unsigned lengths) and byte runs | row major cells only; no per column schema types beyond DBV kinds; text cells are opaque bytes (no utf8 check) |
+| table pages | byte run + address (content hash) | no page header model: the module has no page format, the caller supplies the bytes |

@@ -26,3 +26,12 @@ $trait TableFormat { $fn:"commit"(&mut self, Operation op, $list[DataFile] files
 Snapshot ids start at 1 (0 means "current" or "none"). A delete of an absent file is ignored. Rolling back does not delete later snapshots (the reference formats keep them until expiry). Chains are limited to 64 snapshots in this port (`ERR_LAKE_FULL`); the real formats checkpoint. Concurrent writers need compare and swap on the log head (not modelled).
 ## 6. Test plan
 `tests/stdlib/misc_modules/lakehouse_tables_basic`: append, time travel, delete, overwrite, old snapshots intact, rollback, errors. Later: random commit sequences against a set model.
+
+## Value container mapping
+
+The container is the storage value format only (`docs/conventions/unified-value-container-format.md` section 15); external formats keep their bytes and are wrapped. Part `lakehouse_tables_container`.
+
+| Value | Container form | Status |
+| :--- | :--- | :--- |
+| Serialized table log image | byte run plus content hash address | Tier one, `lake_image_*` |
+| TableLog snapshots and data file ids | struct with dense runs of ids | Remaining: the log is an in memory structure with fixed capacity tables |

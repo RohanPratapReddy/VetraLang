@@ -1,0 +1,497 @@
+$lang: 8;
+# check_transport.vtra : small targeted checks of platform/vbf/transport: a real module of the frontend corpus (convert_vtra.vbf) crosses the transport in all four protection modes and
+# is accepted only after the VBF verifier; chunk chains, deduplication by address, want lists, the stream form, blobs, the work unit messages, and the refusals: every bit flip and every
+# truncation of sealed and encrypted frames, wrong keys and key references, a policy downgrade, replay, duplicates, order, hash mismatch, a module the verifier rejects, a wrong identity,
+# oversize counts. Run by sh run.sh from this folder (fixtures are read from here).
+$import: $tk::testkit;
+$import: $sc::hash::digest_sha256;
+$import: $sc::value_container;
+$import: $sc::value_container_sealed;
+$import: $vbf::container;
+$import: $vbf::stream;
+$import: $vbf::transport;
+
+$buf[uint8:65536] ct_img;
+$buf[uint8:65536] ct_asm;
+$buf[uint8:65536] ct_bad;
+$buf[uint8:16384] ct_msg;
+$buf[uint8:16384] ct_work;
+$buf[uint8:16384] ct_scr;
+$buf[uint8:16384] ct_scr2;
+$buf[uint8:10496] ct_refs;
+$buf[uint8:256] ct_ta;
+$buf[uint8:256] ct_tb;
+$buf[uint8:262144] ct_pay;
+$buf[uint8:8192] ct_strm;
+$buf[uint8:2048] ct_blob;
+$static: VbfTransportSplit ct_split;
+$static: VbfTransportRx ct_rx;
+$static: VbfTransportRx ct_rx2;
+$static: VbfTransportStore ct_store;
+$static: VbfTransportStore ct_store2;
+$static: VbfTransportKeys ct_keys;
+$static: VbfTransportTx ct_tx;
+$static: VbfTransportTx ct_tx2;
+$static: VbfTransportMsg ct_m;
+$static: VbfTransportBufs ct_b;
+$static: ValueLimits ct_lim;
+$static: VbfTransportJob ct_job;
+$static: VbfTransportJob ct_job2;
+$static: VbfStream ct_vs;
+$static: VbfCont ct_cont;
+$static: VbfDiag ct_diag;
+$buf[uint8:32] ct_core;
+$buf[uint8:32] ct_full;
+
+$fn:"ct_load"(&[uint8] path, &[uint8] buf) -> uint64 {
+    $var: int64 fd <- $sys_open(path.ptr, 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 n <- 0;
+    $if (fd < 0) { $ret 0; }
+    $loop {
+        got <- $sys_read(fd, &buf[n], buf.len - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $sys_close(fd);
+    $ret n;
+}
+
+$fn:"ct_same"(&[uint8] a, &[uint8] b, uint64 n) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < n) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"ct_copy"(&[uint8] dst, &[uint8] src, uint64 n) { $var: uint64 k <- 0; $while (k < n) { dst[k] <- src[k]; k += 1; } $ret; }
+
+$fn:"ct_keys_set"(uint64 mode, uint64 salt) {
+    $var: uint64 k <- 0;
+    ct_keys.mode <- mode;
+    $while (k < 32) { ct_keys.seal_key[k] <- ((k + salt) & 255) as uint8; ct_keys.enc_key[k] <- ((k * 3 + salt + 100) & 255) as uint8; k += 1; }
+    k <- 0;
+    $while (k < 16) { ct_keys.seal_ref[k] <- (k + 40) as uint8; ct_keys.enc_ref[k] <- (k + 70) as uint8; k += 1; }
+    $ret;
+}
+
+$fn:"ct_bufs"() {
+    ct_b.scratch <- ct_scr2[0:16384]; ct_b.refs <- ct_refs[0:10496]; ct_b.text_a <- ct_ta[0:256]; ct_b.text_b <- ct_tb[0:256]; ct_b.payload <- ct_pay[0:262144];
+    $ret;
+}
+
+$fn:"ct_fresh"(uint64 sender) {
+    vbf_transport_rx_open(&ct_rx, 60000);
+    vbf_transport_store_open(&ct_store);
+    vbf_transport_tx_open(&ct_tx, sender, 7);
+    $ret;
+}
+
+# send the manifest and then every frame through the receiver; the status of the first failure, else 0 (the last frame's status when the image is complete)
+$fn:"ct_transfer"(&[uint8] img, uint64 skip_have) -> int64 {
+    $var: uint64 len <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 r <- vbf_transport_send_manifest(&ct_lim, &ct_keys, &ct_tx, &ct_split, ct_scr[0:16384], ct_msg[0:16384], &len);
+    $if (r != 0) { $ret r; }
+    r <- vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], ct_asm[0:65536], &ct_m);
+    $if (r != 0) { $ret r; }
+    $while (i < ct_split.nframes) {
+        $if (skip_have != 0 && ct_rx.have[i] != 0) { i += 1; } $else {
+            r <- vbf_transport_send_frame(&ct_lim, &ct_keys, &ct_tx, &ct_split, img, i, ct_scr[0:16384], ct_msg[0:16384], &len);
+            $if (r != 0) { $ret r; }
+            r <- vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], ct_asm[0:65536], &ct_m);
+            $if (r != 0) { $ret r; }
+            i += 1;
+        }
+    }
+    $ret 0;
+}
+
+$fn:"t_modes"(uint64 n) {
+    $var: uint64 mode <- 0;
+    $var: int64 r <- 0;
+    $while (mode < 4) {
+        ct_keys_set(mode, 1);
+        ct_fresh(11);
+        r <- ct_transfer(ct_img[0:65536], 0);
+        tk_check("round trip of the corpus module in the mode", r == 0 && ct_m.complete == 1 && ct_rx.done == 1);
+        tk_check("assembled bytes equal the source", ct_same(ct_asm[0:n], ct_img[0:n], n));
+        tk_check("identity is the header core hash of the module", ct_same(ct_rx.identity[0:32], ct_img[32:64], 32));
+        mode += 1;
+    }
+    $ret;
+}
+
+
+$buf[uint8:4096] ct_man;
+$buf[uint8:4096] ct_pris;
+
+$fn:"ct_one"(uint64 i, &uint64 len) -> int64 {
+    $ret vbf_transport_send_frame(&ct_lim, &ct_keys, &ct_tx, &ct_split, ct_img[0:65536], i, ct_scr[0:16384], ct_msg[0:16384], len);
+}
+
+$fn:"ct_unpack"(uint64 len) -> int64 {
+    $ret vbf_transport_unpack(&ct_lim, &ct_keys, ct_msg[0:len], ct_scr2[0:16384], ct_refs[0:10496], ct_ta[0:256], ct_tb[0:256], ct_pay[0:262144], &ct_m);
+}
+
+# every single bit flip and every truncation of one frame message must be refused
+$fn:"t_tamper"(uint64 mode) {
+    $var: uint64 len <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 accepted <- 0;
+    $var: uint64 cut <- 0;
+    $var: uint64 cut_ok <- 0;
+    ct_keys_set(mode, 1);
+    ct_fresh(11);
+    tk_check("a frame is built", ct_one(1, &len) == 0 && len > 100);
+    tk_check("the pristine frame opens", ct_unpack(len) == 0 && ct_m.seq == 1 && ct_m.kind == 2);
+    $while (b < len * 8) {
+        ct_msg[b >&s 3] <- (ct_msg[b >&s 3] ^ (128 >&s (b & 7))) as uint8;
+        $if (ct_unpack(len) == 0) { accepted += 1; }
+        ct_msg[b >&s 3] <- (ct_msg[b >&s 3] ^ (128 >&s (b & 7))) as uint8;
+        b += 1;
+    }
+    $if (mode != 0) { tk_check("no single bit flip is accepted", accepted == 0); }
+    $while (cut < len) { $if (ct_unpack(cut) == 0) { cut_ok += 1; } cut += 1; }
+    tk_check("no truncation is accepted", cut_ok == 0);
+    ct_msg[len] <- 0;
+    tk_check("a trailing byte is refused", ct_unpack(len + 1) != 0);
+    tk_check("the pristine frame still opens", ct_unpack(len) == 0);
+    $ret;
+}
+
+$fn:"t_keys"() {
+    $var: uint64 len <- 0;
+    $var: uint64 mode <- 1;
+    $var: uint64 pm <- 0;
+    $while (mode < 4) {
+        ct_keys_set(mode, 1);
+        ct_fresh(11);
+        ct_one(1, &len);
+        ct_keys_set(mode, 2);
+        tk_check("wrong keys are refused", ct_unpack(len) != 0);
+        ct_keys_set(mode, 1);
+        ct_keys.seal_ref[3] <- 99; ct_keys.enc_ref[3] <- 99;
+        tk_check("wrong key reference is refused", ct_unpack(len) == ERR_VBF_TRANSPORT_KEY_REFERENCE || ct_unpack(len) == ERR_VALUE_CONTAINER_SEAL_MISMATCH);
+        pm <- 0;
+        $while (pm < 4) {
+            ct_keys_set(pm, 1);
+            $if (pm != mode) { tk_check("policy of another mode refuses (no downgrade)", ct_unpack(len) == ERR_VBF_TRANSPORT_MODE_REFUSED); }
+            $if (pm == mode) { tk_check("policy of the same mode opens", ct_unpack(len) == 0); }
+            pm += 1;
+        }
+        mode += 1;
+    }
+    ct_keys_set(0, 1);
+    ct_fresh(11);
+    ct_one(1, &len);
+    ct_keys.mode <- 1;
+    tk_check("plain frame refused by the sealed policy", ct_unpack(len) == ERR_VBF_TRANSPORT_MODE_REFUSED);
+    $ret;
+}
+
+$fn:"t_order"(uint64 n) {
+    $var: uint64 len <- 0;
+    $var: uint64 mlen <- 0;
+    $var: int64 r <- 0;
+    ct_keys_set(1, 1);
+    ct_fresh(11);
+    tk_check("manifest accepted", vbf_transport_send_manifest(&ct_lim, &ct_keys, &ct_tx, &ct_split, ct_scr[0:16384], ct_msg[0:16384], &mlen) == 0);
+    ct_copy(ct_man[0:4096], ct_msg[0:mlen], mlen);
+    tk_check("manifest message opens", vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_msg[0:mlen], ct_asm[0:65536], &ct_m) == 0 && ct_m.missing == ct_split.nframes);
+    tk_check("a replayed manifest is refused (replay)", vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_man[0:mlen], ct_asm[0:65536], &ct_m) == ERR_VBF_TRANSPORT_REPLAY);
+    ct_one(2, &len);
+    r <- vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], ct_asm[0:65536], &ct_m);
+    tk_check("a frame out of order is refused", r == ERR_VBF_TRANSPORT_OUT_OF_ORDER);
+    ct_one(0, &len);
+    ct_copy(ct_pris[0:4096], ct_msg[0:len], len);
+    tk_check("frame zero is accepted", vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], ct_asm[0:65536], &ct_m) == 0);
+    tk_check("the same bytes again are a replay", vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_pris[0:len], ct_asm[0:65536], &ct_m) == ERR_VBF_TRANSPORT_REPLAY);
+    ct_one(0, &len);
+    tk_check("frame zero with a new counter is a duplicate", vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], ct_asm[0:65536], &ct_m) == ERR_VBF_TRANSPORT_DUPLICATE);
+    tk_check("the stream stays open and completes", ct_transfer(ct_img[0:65536], 1) == ERR_VBF_TRANSPORT_STREAM_ACTIVE || ct_rx.active == 1);
+    $ret;
+}
+
+# plain mode: the payload of an accepted frame always equals the source bytes (a flipped bit is caught by the address of the manifest)
+$fn:"t_plain_binding"(uint64 n) {
+    $var: uint64 len <- 0;
+    $var: uint64 mlen <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 acc <- 0;
+    ct_keys_set(0, 1);
+    ct_fresh(11);
+    vbf_transport_send_manifest(&ct_lim, &ct_keys, &ct_tx, &ct_split, ct_scr[0:16384], ct_man[0:4096], &mlen);
+    ct_one(0, &len);
+    ct_copy(ct_pris[0:4096], ct_msg[0:len], len);
+    $while (b < len * 8) {
+        ct_copy(ct_msg[0:4096], ct_pris[0:len], len);
+        ct_msg[b >&s 3] <- (ct_msg[b >&s 3] ^ (128 >&s (b & 7))) as uint8;
+        vbf_transport_rx_open(&ct_rx, 60000);
+        vbf_transport_store_open(&ct_store);
+        ct_asm[0] <- 0;
+        vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_man[0:mlen], ct_asm[0:65536], &ct_m);
+        $if (vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], ct_asm[0:65536], &ct_m) == 0) {
+            acc += 1;
+            $if (ct_rx.have[0] != 0 && !ct_same(ct_asm[0:ct_split.len[0]], ct_img[0:ct_split.len[0]], ct_split.len[0])) { bad += 1; }
+        }
+        b += 1;
+    }
+    tk_check("plain mode: no accepted flip changes the assembled bytes", bad == 0);
+    $ret;
+}
+
+$fn:"t_verifier"(uint64 n) {
+    $var: int64 r <- 0;
+    ct_keys_set(3, 1);
+    ct_copy(ct_work[0:16384], ct_img[0:n], n);
+    ct_img[n - 20] <- (ct_img[n - 20] ^ 8) as uint8;
+    tk_check("split of the tampered module", vbf_transport_split_module(&ct_split, ct_img[0:n], 300) == 0);
+    ct_fresh(11);
+    r <- ct_transfer(ct_img[0:65536], 0);
+    tk_check("every frame is intact but the verifier rejects the module", r == ERR_VBF_TRANSPORT_MODULE_REJECTED && ct_rx.active == 0 && ct_m.complete == 0);
+    ct_copy(ct_img[0:n], ct_work[0:n], n);
+    tk_check("split again", vbf_transport_split_module(&ct_split, ct_img[0:n], 300) == 0);
+    ct_fresh(11);
+    vbf_transport_rx_expect(&ct_rx, ct_img[64:96]);
+    r <- ct_transfer(ct_img[0:65536], 0);
+    tk_check("a wrong expected identity is refused", r == ERR_VBF_TRANSPORT_MODULE_IDENTITY);
+    ct_fresh(11);
+    vbf_transport_rx_expect(&ct_rx, ct_img[32:64]);
+    tk_check("the expected identity is accepted", ct_transfer(ct_img[0:65536], 0) == 0 && ct_m.complete == 1);
+    ct_fresh(11);
+    vbf_transport_rx_open(&ct_rx, 1000);
+    tk_check("an image above the policy bound is refused", ct_transfer(ct_img[0:65536], 0) == ERR_VBF_TRANSPORT_LIMIT);
+    tk_check("more frames than the limit are refused at the sender", vbf_transport_split_module(&ct_split, ct_img[0:n], 1) == ERR_VBF_TRANSPORT_SPLIT_REFUSED);
+    tk_check("split once more", vbf_transport_split_module(&ct_split, ct_img[0:n], 300) == 0);
+    $ret;
+}
+
+$fn:"t_dedupe"(uint64 n) {
+    $var: uint64 len <- 0;
+    $var: uint64 mlen <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 nwant <- 0;
+    $var: int64 r <- 0;
+    ct_keys_set(1, 1);
+    ct_fresh(11);
+    tk_check("first transfer fills the store", ct_transfer(ct_img[0:65536], 0) == 0 && ct_store.n >= 6);
+    vbf_transport_rx_open(&ct_rx, 60000);
+    vbf_transport_tx_open(&ct_tx, 11, 8);
+    ct_asm[5] <- 0;
+    r <- vbf_transport_send_manifest(&ct_lim, &ct_keys, &ct_tx, &ct_split, ct_scr[0:16384], ct_msg[0:16384], &mlen);
+    r <- vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_msg[0:mlen], ct_asm[0:65536], &ct_m);
+    tk_check("a known module completes from the manifest alone (deduplication)", r == 0 && ct_m.missing == 0 && ct_m.complete == 1 && ct_same(ct_asm[0:n], ct_img[0:n], n));
+    # partial store: only the first two frames are known; the receiver asks for the rest by address
+    vbf_transport_store_open(&ct_store);
+    vbf_transport_store_add(&ct_store, ct_split.id[0:32], ct_img[ct_split.off[0]:ct_split.off[0] + ct_split.len[0]]);
+    vbf_transport_store_add(&ct_store, ct_split.id[32:64], ct_img[ct_split.off[1]:ct_split.off[1] + ct_split.len[1]]);
+    vbf_transport_rx_open(&ct_rx, 60000);
+    vbf_transport_rx_open(&ct_rx2, 60000);
+    vbf_transport_tx_open(&ct_tx, 11, 9);
+    vbf_transport_tx_open(&ct_tx2, 22, 9);
+    vbf_transport_send_manifest(&ct_lim, &ct_keys, &ct_tx, &ct_split, ct_scr[0:16384], ct_msg[0:16384], &mlen);
+    r <- vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_msg[0:mlen], ct_asm[0:65536], &ct_m);
+    tk_check("two frames are taken from the store", r == 0 && ct_m.missing == ct_split.nframes - 2 && vbf_transport_rx_missing(&ct_rx) == ct_split.nframes - 2);
+    r <- vbf_transport_rx_want(&ct_rx, &ct_tx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:16384], &len);
+    tk_check("the want message is built", r == 0);
+    r <- vbf_transport_work_open(&ct_rx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], 3, &ct_m);
+    nwant <- ct_m.nrefs;
+    tk_check("the want message lists the missing frames by address", r == 0 && nwant == ct_split.nframes - 2);
+    ct_copy(ct_work[0:16384], ct_refs[0:nwant * 41], nwant * 41);
+    k <- 0;
+    r <- 0;
+    $while (k < nwant && r == 0) {
+        r <- vbf_transport_send_wanted(&ct_lim, &ct_keys, &ct_tx, &ct_split, ct_work[41 * k:41 * nwant], nwant - k, ct_img[0:65536], ct_scr[0:16384], ct_msg[0:16384], &len, &mlen);
+        $if (r == 0) { r <- vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], ct_asm[0:65536], &ct_m); }
+        k += 1;
+    }
+    tk_check("the wanted frames complete and verify the module", r == 0 && ct_m.complete == 1 && ct_same(ct_asm[0:n], ct_img[0:n], n));
+    $ret;
+}
+
+$fn:"t_chain"(uint64 n) {
+    $var: uint64 len <- 0;
+    $var: uint64 len1 <- 0;
+    $var: int64 r <- 0;
+    ct_copy(ct_work[0:16384], ct_img[0:n], n);
+    tk_fill_pattern(ct_img[0:1900]);
+    tk_check("small chunk profile", vbf_transport_profile(4096, &ct_lim) == 0 && ct_lim.chunk_limit_bits == 4096);
+    tk_check("an unaligned chunk limit is refused", vbf_transport_profile(4100, &ct_lim) != 0 && vbf_transport_profile(64, &ct_lim) != 0);
+    vbf_transport_profile(4096, &ct_lim);
+    ct_keys_set(1, 1);
+    tk_check("blob split in frames of 1000 bytes", vbf_transport_split_blob(&ct_split, ct_img[0:1900], 1000, 5) == 0 && ct_split.nframes == 2);
+    ct_fresh(11);
+    ct_one(0, &len);
+    r <- ct_unpack(len);
+    tk_check("a sealed frame with a chunk chain opens and has its length", r == 0 && ct_m.payload_len == 1000 && ct_same(ct_pay[0:1000], ct_img[0:1000], 1000));
+    tk_check("the whole blob crosses with chained frames", ct_transfer(ct_img[0:65536], 0) == 0 && ct_m.complete == 1 && ct_same(ct_asm[0:1900], ct_img[0:1900], 1900));
+    vbf_transport_profile(0, &ct_lim);
+    ct_fresh(11);
+    ct_one(0, &len1);
+    tk_check("the chain costs headers over the single segment form", len > len1);
+    vbf_transport_profile(4096, &ct_lim);
+    ct_keys_set(2, 1);
+    r <- ct_one(0, &len);
+    tk_check("an encrypted frame larger than the chunk limit is refused at the sender", r != 0);
+    vbf_transport_profile(0, &ct_lim);
+    ct_copy(ct_img[0:n], ct_work[0:n], n);
+    tk_check("split back to the default frames", vbf_transport_split_module(&ct_split, ct_img[0:n], 300) == 0);
+    $ret;
+}
+
+$fn:"ct_make_stream"() -> int64 {
+    $var: Arr[uint8:4] ty; $var: Arr[uint8:4] b; $var: Arr[uint8:16] lh;
+    vbf_strm_open(&ct_vs, ct_strm[0:8192]);
+    ty[0] <- 9;
+    $if (vbf_strm_pool(&ct_vs, 3, 1, ty[0:1]) != 0) { $ret 1; }
+    vbf_strm_declare(&ct_vs, 1, 0, 0); vbf_strm_declare(&ct_vs, 1, 0, 0); vbf_strm_declare(&ct_vs, 1, 0, 0);
+    b[0] <- 0x11;
+    $if (vbf_strm_define(&ct_vs, 0, 0, b[0:1], lh[0:16]) != 0) { $ret 1; }
+    b[0] <- 0x12;
+    $if (vbf_strm_define(&ct_vs, 2, 0, b[0:1], lh[0:16]) != 0) { $ret 1; }
+    b[0] <- 0x13;
+    $if (vbf_strm_define(&ct_vs, 1, 0, b[0:1], lh[0:16]) != 0) { $ret 1; }
+    $if (vbf_strm_export(&ct_vs, 0) != 0) { $ret 1; }
+    $ret vbf_strm_finish(&ct_vs, 1, ct_core[0:32], ct_full[0:32]);
+}
+
+$fn:"t_stream"() {
+    $var: uint64 sn <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 cut <- 0;
+    $var: int64 r <- 0;
+    ct_keys_set(3, 1);
+    tk_check("a stream is built", ct_make_stream() == 0);
+    sn <- ct_vs.len;
+    tk_check("stream split into small frames with kinds", vbf_transport_split_stream(&ct_split, ct_strm[0:sn], 40) == 0 && ct_split.total == sn && ct_split.kind[0] == VBF_TRANSPORT_PART_HEAD && ct_split.nframes > 6);
+    k <- 0;
+    $while (k < ct_split.nframes && ct_split.kind[k] != VBF_TRANSPORT_PART_FUNCTION_RECORD) { k += 1; }
+    tk_check("function records are frames of their own kind", k < ct_split.nframes);
+    ct_fresh(31);
+    r <- ct_transfer(ct_strm[0:8192], 0);
+    tk_check("the stream form is verified incrementally and accepted", r == 0 && ct_m.complete == 1 && ct_same(ct_asm[0:sn], ct_strm[0:sn], sn) && ct_same(ct_rx.identity[0:32], ct_core[0:32], 32));
+    # a stream without its trailer is never accepted
+    k <- 0;
+    $while (k < ct_split.nframes && ct_split.kind[k] != VBF_TRANSPORT_PART_TRAILER) { k += 1; }
+    cut <- ct_split.off[k];
+    tk_check("split of the truncated stream", vbf_transport_split_stream(&ct_split, ct_strm[0:cut], 40) == 0);
+    ct_fresh(31);
+    r <- ct_transfer(ct_strm[0:8192], 0);
+    tk_check("a stream without the trailer is rejected", r == ERR_VBF_TRANSPORT_MODULE_REJECTED && ct_rx.active == 0);
+    # a flipped bit inside a function record: the frames are intact (the sender hashed them) but the strict stream view refuses it
+    tk_check("split of the stream again", vbf_transport_split_stream(&ct_split, ct_strm[0:sn], 40) == 0);
+    k <- 0;
+    $while (k < ct_split.nframes && ct_split.kind[k] != VBF_TRANSPORT_PART_FUNCTION_RECORD) { k += 1; }
+    cut <- ct_split.off[k] + ct_split.len[k] - 6;
+    ct_strm[cut] <- (ct_strm[cut] ^ 4) as uint8;
+    tk_check("a hostile sender frames the tampered stream itself", vbf_transport_split_blob(&ct_split, ct_strm[0:sn], 40, 0) == 0);
+    ct_split.form <- VBF_TRANSPORT_FORM_STREAM;
+    ct_fresh(31);
+    r <- ct_transfer(ct_strm[0:8192], 0);
+    tk_check("a tampered stream is rejected before it completes", r == ERR_VBF_TRANSPORT_MODULE_REJECTED && ct_m.complete == 0);
+    ct_strm[cut] <- (ct_strm[cut] ^ 4) as uint8;
+    $ret;
+}
+
+$fn:"t_blob"() {
+    $var: Arr[uint8:32] h;
+    $var: int64 r <- 0;
+    tk_fill_pattern(ct_blob[0:1000]);
+    tk_check("blob split", vbf_transport_split_blob(&ct_split, ct_blob[0:1000], 256, 3) == 0 && ct_split.nframes == 4 && ct_split.kind[0] == VBF_TRANSPORT_PART_BLOB);
+    ct_keys_set(2, 1);
+    ct_fresh(41);
+    hash_sha256_digest(ct_blob[0:1000], h[0:32]);
+    vbf_transport_rx_expect(&ct_rx, h[0:32]);
+    r <- ct_transfer(ct_blob[0:2048], 0);
+    tk_check("an encrypted blob (code segment) is accepted by its address", r == 0 && ct_m.complete == 1 && ct_same(ct_asm[0:1000], ct_blob[0:1000], 1000));
+    h[0] <- (h[0] ^ 1) as uint8;
+    ct_fresh(41);
+    vbf_transport_rx_expect(&ct_rx, h[0:32]);
+    tk_check("a blob of another address is refused", ct_transfer(ct_blob[0:2048], 0) == ERR_VBF_TRANSPORT_MODULE_IDENTITY);
+    $ret;
+}
+
+$fn:"ct_text"(&[uint8] dst, str s) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < s.len) { dst[k] <- s[k]; k += 1; }
+    $ret s.len;
+}
+
+$fn:"t_work"(uint64 n) {
+    $var: uint64 len <- 0;
+    $var: uint64 k <- 0;
+    $var: VbfTransportMsg m2;
+    $var: int64 r <- 0;
+    ct_keys_set(3, 1);
+    ct_fresh(51);
+    vbf_transport_rx_open(&ct_rx2, 60000);
+    ct_job.job <- 5; ct_job.entry <- 2; ct_job.flags <- 1; ct_job.module_size <- n; ct_job.form <- 0; ct_job.minor <- 0; ct_job.memory_mib <- 64; ct_job.deadline_ms <- 1000;
+    k <- 0;
+    $while (k < 32) { ct_job.module_hash[k] <- ct_img[32 + k]; k += 1; }
+    ct_job.triple_len <- ct_text(ct_job.triple[0:128], "x86_64_linux_gnu");
+    ct_job.kit_len <- ct_text(ct_job.kit[0:128], "base");
+    ct_work[0] <- 9; ct_work[1] <- 8;
+    tk_check("job is built", vbf_transport_job_send(&ct_lim, &ct_keys, &ct_tx, &ct_job, ct_work[0:2], ct_scr[0:16384], ct_msg[0:16384], &len) == 0);
+    r <- vbf_transport_job_receive(&ct_rx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], &ct_job2, &ct_m);
+    tk_check("job fields round trip", r == 0 && ct_job2.job == 5 && ct_job2.entry == 2 && ct_job2.flags == 1 && ct_job2.module_size == n && ct_job2.memory_mib == 64 && ct_job2.deadline_ms == 1000 && ct_job2.triple_len == 16 && ct_job2.kit_len == 4);
+    tk_check("job target, kit, module hash and arguments", ct_job2.triple[0] == 'x' && ct_job2.triple[15] == 'u' && ct_job2.kit[0] == 'b' && ct_same(ct_job2.module_hash[0:32], ct_img[32:64], 32) && ct_m.payload_len == 2 && ct_pay[0] == 9 && ct_pay[1] == 8);
+    tk_check("a replayed job is refused", vbf_transport_job_receive(&ct_rx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], &ct_job2, &ct_m) == ERR_VBF_TRANSPORT_REPLAY);
+    ct_job.module_size <- 0;
+    tk_check("a job without module size is refused at the sender", vbf_transport_job_send(&ct_lim, &ct_keys, &ct_tx, &ct_job, ct_work[0:2], ct_scr[0:16384], ct_msg[0:16384], &len) == ERR_VBF_TRANSPORT_BAD_JOB);
+    ct_job.module_size <- n;
+    # result: the result bytes are bound to their address
+    tk_fill_pattern(ct_work[0:20]);
+    tk_check("result is built", vbf_transport_result_send(&ct_lim, &ct_keys, &ct_tx, 5, 0, 1, ct_work[0:20], ct_scr[0:16384], ct_msg[0:16384], &len) == 0);
+    r <- vbf_transport_result_receive(&ct_rx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], &ct_m);
+    tk_check("result round trip", r == 0 && ct_m.stream == 5 && ct_m.payload_len == 20 && ct_same(ct_pay[0:20], ct_work[0:20], 20));
+    ct_keys_set(0, 1);
+    vbf_transport_result_send(&ct_lim, &ct_keys, &ct_tx, 5, 0, 1, ct_work[0:20], ct_scr[0:16384], ct_msg[0:16384], &len);
+    ct_msg[len - 1] <- (ct_msg[len - 1] ^ 1) as uint8;
+    tk_check("a result whose bytes changed is refused by its address", vbf_transport_result_receive(&ct_rx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], &ct_m) == ERR_VBF_TRANSPORT_HASH_MISMATCH);
+    ct_keys_set(3, 1);
+    # error: registered codes only
+    tk_check("an unregistered error code is refused at the sender", vbf_transport_error_send(&ct_lim, &ct_keys, &ct_tx, 5, 12345, 0, "boom", ct_scr[0:16384], ct_msg[0:16384], &len) == ERR_VBF_TRANSPORT_UNREGISTERED_ERROR);
+    tk_check("an error is built", vbf_transport_error_send(&ct_lim, &ct_keys, &ct_tx, 5, 14936, 7, "frame seen twice", ct_scr[0:16384], ct_msg[0:16384], &len) == 0);
+    r <- vbf_transport_error_receive(&ct_rx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], &ct_m);
+    tk_check("error round trip with the registered name", r == 0 && ct_m.seq == 14936 && ct_m.total == 7 && ct_m.text_a_len == 16 && ct_m.text_b_len == 27 && ct_tb[0] == 'E' && ct_tb[4] == 'V');
+    m2.kind <- 6; m2.sender <- 99; m2.counter <- 1; m2.stream <- 5; m2.seq <- 12345; m2.nrefs <- 0;
+    vbf_transport_pack(&ct_lim, &ct_keys, &m2, ct_pay[0:0], ct_pay[0:0], ct_pay[0:0], ct_pay[0:0], ct_scr[0:16384], ct_msg[0:16384], &len);
+    tk_check("an unregistered error code received is refused", vbf_transport_error_receive(&ct_rx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], &ct_m) == ERR_VBF_TRANSPORT_UNREGISTERED_ERROR);
+    # capability and acknowledgement
+    tk_check("capability is built", vbf_transport_capability_send(&ct_lim, &ct_keys, &ct_tx, 3, 31, 262144, 65536, 4, "x86_64_linux_gnu aarch64_linux_gnu", "base", ct_scr[0:16384], ct_msg[0:16384], &len) == 0);
+    r <- vbf_transport_capability_receive(&ct_rx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], &ct_m);
+    tk_check("capability round trip", r == 0 && ct_m.seq == 31 && ct_m.total == 262144 && ct_m.offset == 65536 && ct_m.part_kind == 4 && ct_m.text_a_len == 34);
+    ct_fresh(51);
+    vbf_transport_rx_open(&ct_rx2, 60000);
+    vbf_transport_send_manifest(&ct_lim, &ct_keys, &ct_tx, &ct_split, ct_scr[0:16384], ct_msg[0:16384], &len);
+    vbf_transport_rx_accept(&ct_rx, &ct_store, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], ct_asm[0:65536], &ct_m);
+    tk_check("ack is built", vbf_transport_ack_send(&ct_lim, &ct_keys, &ct_tx2, &ct_rx, 0, ct_scr[0:16384], ct_msg[0:16384], &len) == 0);
+    r <- vbf_transport_ack_receive(&ct_rx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], &ct_m);
+    tk_check("ack round trip", r == 0 && ct_m.stream == 7 && ct_m.seq == 0 && ct_m.total == 0 && ct_m.offset == 0);
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 ct_want_len <- 1725;
+    $var: uint64 mode <- 0;
+    tk_init();
+    n <- ct_load("convert_vtra.vbf", ct_img[0:65536]);
+    tk_check("fixture loaded", n == ct_want_len);
+    ct_bufs();
+    tk_check("profile", vbf_transport_profile(0, &ct_lim) == 0);
+    tk_check("split of the module", vbf_transport_split_module(&ct_split, ct_img[0:n], 300) == 0 && ct_split.total == n && ct_split.nframes >= 6);
+    t_modes(n);
+    $while (mode < 4) { t_tamper(mode); mode += 1; }
+    t_keys();
+    t_order(n);
+    t_plain_binding(n);
+    t_verifier(n);
+    t_dedupe(n);
+    t_chain(n);
+    t_stream();
+    t_blob();
+    t_work(n);
+    $ret tk_finish();
+}

@@ -27,3 +27,9 @@ Rigorous tests still to write: golden SQL per dialect over a generated tree corp
 | 5B window frames, LATERAL, VALUES, RECURSIVE CTE, MERGE | blocked | not built |
 | 5B DML | subset | INSERT rows or SELECT, upsert (ON CONFLICT, ON DUPLICATE KEY, INSERT IGNORE), UPDATE, DELETE, RETURNING or OUTPUT; no Oracle RETURNING INTO, no multi-table UPDATE |
 | 7.1 error band | done | all 20 codes defined; produced: 8058, 8059, 8064, 8054, 8068 |
+
+## Value container mapping
+
+| Stored | Domain / subtype | What remains |
+| :--- | :--- | :--- |
+| session identity map | struct, nested record per instance, text names + uint values | entity field values are not held by the module (only handles and state); OrmOp lists are derived and not stored; registry and metadata are not stored |

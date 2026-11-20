@@ -12,3 +12,10 @@ Rigorous tests still to write: placeholder scanner corpus (comments, nested quot
 | 6 pool and transaction state machine | subset | counters and states; no waiting, timeouts or idle reaping |
 | 8.4 `DbErrorKind` | done | all 18 codes (the two step commit failure is `ERR_DB_TWO_STEP_COMMIT_FAILED`) |
 | bound parameters | done | five styles plus dollar; quotes, comments, casts, percent doubling; dollar quoted strings are not scanned |
+
+## Value container mapping
+
+| Stored | Domain / subtype | What remains |
+| :--- | :--- | :--- |
+| result set columns | scalar dense runs (signed 64, unsigned lengths) and byte runs | row major cells only; no per column schema types beyond DBV kinds; text cells are opaque bytes (no utf8 check) |
+| table pages | byte run + address (content hash) | no page header model: the module has no page format, the caller supplies the bytes |

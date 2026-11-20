@@ -15,3 +15,12 @@ Status words: `done`, `subset`, `blocked`. Rigorous tests still to write: every 
 | models (added) | subset | sqlite open, record cursor, wal, hdf5 superblock, npy load and save, safetensors table, tfrecord, struct pack and unpack; fixed capacity tables, status codes; rigorous corpora still to write |
 
 | constant tables (sqlite_result_codes:sqlite3) | vars | built | data tables added by the constants pass |
+
+## Value container mapping
+
+The container is the storage value format only (`docs/conventions/unified-value-container-format.md` section 15); external formats keep their bytes and are wrapped. Part `sqlite_hdf_five_binary_container`.
+
+| Value | Container form | Status |
+| :--- | :--- | :--- |
+| Sqlite, hdf5, npy, safetensors, tfrecord image | byte run plus content hash address | Tier one, `bf_image_*` |
+| Rows and datasets | struct and tensor | Remaining: the module has no row or dataset value type to map yet |

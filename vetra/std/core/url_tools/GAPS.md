@@ -20,3 +20,12 @@ Rigorous tests still to write: RFC 3986 section 5.4 vectors for `urljoin`, `urls
 * `ut_urljoin` resolves through `hc_url_resolve` (RFC 3986 section 5.2, std/net): it answers `ERR_URL_INVALID` for a base that is not a plain absolute URL (control bytes, spaces, empty host with port), for a same-scheme reference such as `http:g`, and does not apply Python's rules for non hierarchical schemes (`tel:`, `urn:`), empty path segments, or scheme case. Python 3.14 `urljoin` accepts all of these.
 * `ut_urlsplit` checks only that brackets are balanced; Python 3.11.4 and later also rejects a bracketed host that is not an IP literal and text after the closing bracket (`ftp://[::1]a/b`, `x://[a]/`).
 * `ut_urlunsplit` follows Python before 3.12.4: `////x` unsplits to `//x`, and `HTTP:` to `HTTP://`.
+
+## Container adapters (part `container`)
+
+| Topic | Status | Notes |
+| :--- | :--- | :--- |
+| adapters (parts, response) | done | flat field lists over `value_container/record`; first children schema name and version |
+| seal and encryption | done | through the value container envelope; tests flip every bit |
+| adapters taking the offset based structs of this module directly | subset | the adapters take logical fields; callers pass slices of their buffers |
+| streaming of bodies above the struct body limit (2^24 bits) | specified | refused with `ERR_VALUE_CONTAINER_LIMIT_EXCEEDED`; chunked bodies are for a later extension |

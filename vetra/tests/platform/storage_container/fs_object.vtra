@@ -1,0 +1,75 @@
+$lang: 8;
+# fs_object : object, token and value entries of the FS layer: round trip, canonical rewrap, name rules, embedded container values, hostile inputs
+$import: $tk::testkit;
+$import: $sc::value_container;
+$import: $ps::storage_container;
+$buf[uint8:2048] body;
+$buf[uint8:2048] wr;
+$buf[uint8:2048] wr2;
+$buf[uint8:512] pay;
+$buf[uint8:512] pout;
+$buf[uint8:128] nm;
+$buf[uint8:128] nout;
+$buf[uint8:256] inner;
+$buf[uint64:4] one;
+
+$fn:"same"(&[uint8] a, &[uint8] b, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: ValueLimits lim;
+    $var: ContainerHeader h;
+    $var: uint64 wl <- 0;
+    $var: uint64 wl2 <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 mode <- 0;
+    $var: uint64 pl <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    $var: int64 mt <- 0;
+    $var: int64 r <- 0;
+    r <- value_container_limits_make(VALUE_CONTAINER_LAYOUT_BYTES, VALUE_CONTAINER_CLASS_STORAGE, &lim);
+    i <- 0;
+    $while (i < 200) { pay[i] <- (i ^ 90) as uint8; i += 1; }
+    r <- storage_fs_object_wrap(&lim, 0, "/data/a.bin", 420, 0 - 5, pay[0:200], body[0:2048], wr[0:2048], &wl);
+    tk_check("object wrap", r == 0);
+    r <- storage_fs_object_unwrap(&lim, wr[0:wl], &kind, nout[0:128], &nl, &mode, &mt, pout[0:512], &pl);
+    tk_check("object unwrap", r == 0 && kind == 0 && nl == 11 && nout[1] == 'd' && mode == 420 && mt == 0 - 5 && pl == 200 && same(pout[0:512], pay[0:512], 200));
+    r <- storage_fs_object_wrap(&lim, 0, nout[0:nl], mode, mt, pout[0:pl], body[0:2048], wr2[0:2048], &wl2);
+    tk_check("canonical rewrap", r == 0 && wl2 == wl && same(wr[0:2048], wr2[0:2048], wl));
+    tk_check("token entry", storage_fs_object_wrap(&lim, 1, "tok", 384, 1, pay[0:32], body[0:2048], wr2[0:2048], &wl2) == 0 && storage_fs_object_unwrap(&lim, wr2[0:wl2], &kind, nout[0:128], &nl, &mode, &mt, pout[0:512], &pl) == 0 && kind == 1 && pl == 32);
+    one[0] <- 4242;
+    r <- value_container_encode_elements(&lim, 0, VALUE_CONTAINER_SCALAR_UINT, 0, 32, one[0:1], 0, 0, inner[0:256], 0, &h);
+    pl <- (h.end + 7) >&s 3;
+    tk_check("value entry with a container value", r == 0 && storage_fs_object_wrap(&lim, 2, "v", 384, 1, inner[0:pl], body[0:2048], wr2[0:2048], &wl2) == 0);
+    tk_check("value entry unwraps", storage_fs_object_unwrap(&lim, wr2[0:wl2], &kind, nout[0:128], &nl, &mode, &mt, pout[0:512], &pl) == 0 && kind == 2);
+    tk_check("value entry refuses a non container payload", storage_fs_object_wrap(&lim, 2, "v", 384, 1, pay[0:7], body[0:2048], wr2[0:2048], &wl2) != 0);
+    tk_check("kind three refused", storage_fs_object_wrap(&lim, 3, "x", 1, 1, pay[0:4], body[0:2048], wr2[0:2048], &wl2) == ERR_VALUE_CONTAINER_INVALID_VALUE);
+    tk_check("empty name refused", storage_fs_object_wrap(&lim, 0, nm[0:0], 1, 1, pay[0:4], body[0:2048], wr2[0:2048], &wl2) == ERR_VALUE_CONTAINER_INVALID_VALUE);
+    nm[0] <- 'a'; nm[1] <- 0; nm[2] <- 'b';
+    tk_check("zero byte in name refused", storage_fs_object_wrap(&lim, 0, nm[0:3], 1, 1, pay[0:4], body[0:2048], wr2[0:2048], &wl2) == ERR_VALUE_CONTAINER_INVALID_VALUE);
+    tk_check("empty payload", storage_fs_object_wrap(&lim, 0, "e", 1, 1, pay[0:0], body[0:2048], wr2[0:2048], &wl2) == 0 && storage_fs_object_unwrap(&lim, wr2[0:wl2], &kind, nout[0:128], &nl, &mode, &mt, pout[0:512], &pl) == 0 && pl == 0);
+    i <- 1;
+    bad <- 0;
+    $while (i < wl) { $if (storage_fs_object_unwrap(&lim, wr[0:i], &kind, nout[0:128], &nl, &mode, &mt, pout[0:512], &pl) == 0) { bad += 1; } i += 1; }
+    tk_check("every truncation refused", bad == 0);
+    wr[wl] <- 7;
+    tk_check("trailing byte refused", storage_fs_object_unwrap(&lim, wr[0:wl + 1], &kind, nout[0:128], &nl, &mode, &mt, pout[0:512], &pl) != 0);
+    tk_check("payload destination small", storage_fs_object_unwrap(&lim, wr[0:wl], &kind, nout[0:128], &nl, &mode, &mt, pout[0:16], &pl) != 0);
+    tk_check("name destination small", storage_fs_object_unwrap(&lim, wr[0:wl], &kind, nout[0:4], &nl, &mode, &mt, pout[0:512], &pl) != 0);
+    i <- 0;
+    bad <- 0;
+    $while (i < wl * 8) {
+        wr[i // 8] <- wr[i // 8] ^ (1 <&s (i & 7)) as uint8;
+        r <- storage_fs_object_unwrap(&lim, wr[0:wl], &kind, nout[0:128], &nl, &mode, &mt, pout[0:512], &pl);
+        wr[i // 8] <- wr[i // 8] ^ (1 <&s (i & 7)) as uint8;
+        i += 1;
+    }
+    tk_check("every single bit flip returns without a trap", i == wl * 8);
+    $ret tk_finish();
+}

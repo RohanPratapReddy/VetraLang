@@ -36,3 +36,7 @@ Import `$import: $cr::secure_transport;` (compile with `--root cr=<vetra>/std/cr
 * Signatures other than Ed25519 (RSA, ECDSA) are parsed (the certificate is accepted by `x509_parse`) and refused with `X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM` at verification.
 * Revocation is explicit: `x509_crl_parse`, `x509_crl_verify` with the issuer key, `x509_crl_revoked`; the chain verifier does not consult CRLs.
 * Nothing allocates and nothing calls the operating system. Names that contain digits keep the standard spelling in code only (`RENAMES.md`).
+
+## Container adapters (part `container`)
+
+Imports `$sc::value_container::errors`, `::limits`, `$sc::value_container_sealed::envelope`, `::record` (compile with `--root cr=<vetra>/std/crypto --root sc=<vetra>/std/core`). Names: `seal_value open_value sealed_key_reference encrypt_value decrypt_value tls_record_container_encode/decode tls_alert_container_encode/decode x509_container_encode/decode`.

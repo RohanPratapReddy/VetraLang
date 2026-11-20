@@ -917,3 +917,15 @@ $export: {
 - [`std-file-xml-html-library.md`](std-file-xml-html-library.md) - HTML5 tokenizer/DOM used by the sanitizer; [`std-encoding-library.md`](../core/std-encoding-library.md) - legacy charsets, percent-encoding, entities.
 - [`std-regex-library.md`](../core/std-regex-library.md) - linear-time regex engine (no backtracking) for search/replace helpers; [`std-fs-library.md`](../core/std-fs-library.md) - file watchers, atomic rename, mmap.
 - [`std-strings-and-format-library.md`](../core/std-strings-and-format-library.md) - `str` APIs and Unicode tables; [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) section 8.
+
+## Value container mapping
+
+Storage format: the unified value container (docs/conventions/unified-value-container-format.md section 15), never used for in-memory values. Tier one `md_to_container` / `md_from_container` wraps the image unchanged and checks its sha256 on decode (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch).
+
+| Stored | Domain and subtype |
+| :--- | :--- |
+| Whole image bytes (unchanged) | byte run, domain scalar subtype byte |
+| Image content hash | address, content hash (sha256 and length) |
+| Schema name "markdown_text_image", version one, kind "markdown_document_image" | text, uint |
+
+Remaining: node tree as struct (tier two).

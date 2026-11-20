@@ -800,3 +800,10 @@ Integer constants that were listed as missing names, added as data tables in the
 | Table file | Source module | Constants added |
 | :--- | :--- | :--- |
 | `core/compress/compression_constants.vtra` | zlib and lzma | 48 |
+
+## Value container mapping
+The module's storage values map onto the unified value container (part `compress_container` of the library):
+
+* compressed frame image (any format of the module): image wrap: text schema, uint version, text kind, byte run, SHA-256 address; functions `compress_to_container`, `compress_from_container`.
+
+The frame is stored opaque and verified by hash only; no per format parsing, no frame metadata fields, no streaming of frames larger than one buffer. Float data is passed as bit patterns; the container refuses non canonical NaN.

@@ -707,3 +707,12 @@ $bench: "println_hot_loop_1m"(iterations: 5, warmup: 1) {
     black_box(sink.str().len());
 }
 ```
+
+## Container adapters
+
+Records of this module that cross a process, node or storage boundary are encoded as unified value container values (`docs/conventions/unified-value-container-format.md`, section 15): one sequential struct per record, never an in memory dump. Part `container` of the module; statuses are the `ERR_VALUE_CONTAINER_*` band; seal and encrypt with the crypto facing `seal_value` and `encrypt_value` of `std/crypto/secure_transport` before transfer.
+
+| Functions | Record | Layout |
+| :--- | :--- | :--- |
+| `streams_container_stream_frame_encode` / `_decode` | record `stream_frame` | schema text `stream_frame`, version 1, then the fields in parameter order |
+| `streams_container_stream_state_encode` / `_decode` | record `stream_state` | schema text `stream_state`, version 1, then the fields in parameter order |

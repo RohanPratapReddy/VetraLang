@@ -752,3 +752,15 @@ Libraries of the same function that were not yet named in this document. Each ma
 | Source library | What it does | Vetra equivalent |
 | :--- | :--- | :--- |
 | `azure-sdk-for-go` | Azure client modules for Go | object_store (blob parts) plus the http client; service management out of scope |
+
+## Value container mapping
+
+Storage format: the unified value container (docs/conventions/unified-value-container-format.md section 15), never used for in-memory values. Tier one `es_to_container` / `es_from_container` wraps the image unchanged and checks its sha256 on decode (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch).
+
+| Stored | Domain and subtype |
+| :--- | :--- |
+| Whole image bytes (unchanged) | byte run, domain scalar subtype byte |
+| Image content hash | address, content hash (sha256 and length) |
+| Schema name "external_store_image", version one, kind "external_model_image" | text, uint |
+
+Remaining: tensor and header adapters (tier two) for pickle, safetensors and similar images.

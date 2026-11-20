@@ -978,3 +978,15 @@ $bench: "excel_recalc_1m_sum_formulas" {
 - **Round-trip suite**: every feature of Sections 2-5 has a `save` -> `load_workbook` -> compare test, and a differential test against files produced by Excel/LibreOffice (opened read-only by the test harness); unknown parts must round-trip byte-identically (`ExcelPackage::replace_part` of one part leaves all other parts unchanged).
 - **Fuzzing**: `Workbook::load_from_buffer`, `XlsxStreamReader::next_row`, and `Formula::parse` have structure-aware `$fuzz` targets (mutated OPC package, mutated sheet XML, mutated formula text); they must return `ERR_EXCEL_*` and never abort.
 - **Conformance**: Excel's published function examples (docs for each function in Section 7.2) are vendored as `$test` vectors; LibreOffice is used as a second oracle; numeric results are compared at 15 significant digits.
+
+## Value container mapping
+
+Storage format: the unified value container (docs/conventions/unified-value-container-format.md section 15), never used for in-memory values. Tier one `xl_to_container` / `xl_from_container` wraps the image unchanged and checks its sha256 on decode (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch).
+
+| Stored | Domain and subtype |
+| :--- | :--- |
+| Whole image bytes (unchanged) | byte run, domain scalar subtype byte |
+| Image content hash | address, content hash (sha256 and length) |
+| Schema name "excel_workbook_image", version one, kind "excel_package_image" | text, uint |
+
+Remaining: cells and sheets as columns (tier two): the workbook model is entangled with the formula evaluator.

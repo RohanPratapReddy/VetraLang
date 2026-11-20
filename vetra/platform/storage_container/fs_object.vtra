@@ -1,0 +1,73 @@
+$lang: 8;
+# fs_object.vtra : object, token and value storage of the file system layer (std/core/fs and the custom FS of std/systems and platform): one stored entry as one record.
+# Record fields after tag and version: [kind uint][name utf8 text][mode uint][mtime int][payload byte run]. Kinds: 0 object (opaque file or object bytes),
+# 1 token (an opaque access token, never interpreted here), 2 value (the payload is itself a container value and must pass the canonical check of the same limits, on write and on read).
+# The name must be non empty and without a zero byte. Directory metadata beyond mode and mtime belongs to the FS layer and is not part of this record.
+#
+#   storage_fs_object_wrap(&ValueLimits lim, uint64 kind, &[uint8] name, uint64 mode, int64 mtime, &[uint8] payload, &[uint8] body, &[uint8] dst, &uint64 out_len) -> status
+#   storage_fs_object_unwrap(&ValueLimits lim, &[uint8] wrapped, &uint64 kind, &[uint8] name, &uint64 name_len, &uint64 mode, &int64 mtime, &[uint8] payload, &uint64 payload_len) -> status
+# Statuses: ERR_VALUE_CONTAINER_* only (INVALID_VALUE for a bad kind or name, BAD_STRUCT for a record of another artifact).
+$import: $sc::value_container;
+$import: ./common;
+
+$fn:"storage_fs_name_ok"(&[uint8] name) -> bool {
+    $var: uint64 i <- 0;
+    $if (name.len == 0) { $ret false; }
+    $while (i < name.len) {
+        $if (name[i] == 0) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"storage_fs_object_wrap"(&ValueLimits lim, uint64 kind, &[uint8] name, uint64 mode, int64 mtime, &[uint8] payload, &[uint8] body, &[uint8] dst, &uint64 out_len) -> int64 {
+    $var: RecordWriter w;
+    $var: int64 r <- 0;
+    $if (kind > 2 || !storage_fs_name_ok(name)) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    $if (kind == 2) {
+        r <- value_container_canonical_check(payload, lim, 0);
+        $if (r != 0) { $ret r; }
+    }
+    storage_wrap_begin(lim, &w, body, STORAGE_ARTIFACT_FS_OBJECT);
+    value_container_record_put_uint(lim, &w, body, kind);
+    value_container_record_put_text(lim, &w, body, name);
+    value_container_record_put_uint(lim, &w, body, mode);
+    value_container_record_put_int(lim, &w, body, mtime);
+    value_container_record_put_bytes(lim, &w, body, payload);
+    $ret storage_wrap_finish(lim, &w, body, dst, out_len);
+}
+
+$fn:"storage_fs_object_unwrap"(&ValueLimits lim, &[uint8] wrapped, &uint64 kind, &[uint8] name, &uint64 name_len, &uint64 mode, &int64 mtime, &[uint8] payload, &uint64 payload_len) -> int64 {
+    $var: RecordReader rd;
+    $var: uint64 k <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 pl <- 0;
+    $var: uint64 m <- 0;
+    $var: int64 t <- 0;
+    $var: int64 r <- storage_unwrap_open(lim, wrapped, STORAGE_ARTIFACT_FS_OBJECT, &rd);
+    $if (r != 0) { $ret r; }
+    r <- value_container_record_next_uint(lim, wrapped, &rd, &k);
+    $if (r != 0) { $ret r; }
+    $if (k > 2) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    r <- value_container_record_next_text(lim, wrapped, &rd, name, &nl);
+    $if (r != 0) { $ret r; }
+    r <- value_container_record_next_uint(lim, wrapped, &rd, &m);
+    $if (r != 0) { $ret r; }
+    r <- value_container_record_next_int(lim, wrapped, &rd, &t);
+    $if (r != 0) { $ret r; }
+    r <- value_container_record_next_bytes(lim, wrapped, &rd, payload, &pl);
+    $if (r != 0) { $ret r; }
+    r <- storage_unwrap_close(&rd);
+    $if (r != 0) { $ret r; }
+    $if (!storage_fs_name_ok(name[0:nl])) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    $if (k == 2) {
+        r <- value_container_canonical_check(payload[0:pl], lim, 0);
+        $if (r != 0) { $ret r; }
+    }
+    *kind <- k;
+    *name_len <- nl;
+    *mode <- m;
+    *mtime <- t;
+    *payload_len <- pl;
+    $ret 0;
+}

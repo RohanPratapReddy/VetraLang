@@ -1278,3 +1278,14 @@ $ppl: (
 );
 ```
 
+
+## Container adapters
+
+Each record is one sequential struct of the unified value container (docs/conventions/unified-value-container-format.md): first child the schema name (text), second the version (uint 1), then the fields in the order shown. Statuses are the container statuses (ERR_VALUE_CONTAINER_*). Seal or encrypt the written bytes with the envelope (seal_value, encrypt_value of secure_transport, or the value_container envelope).
+
+| Record (schema name) | Functions | Fields after the schema name and version |
+| :--- | :--- | :--- |
+| `vote_request` | `loom_consensus_container_vote_request_encode` / `_decode` | term (uint), candidate (text), last_index (uint), last_term (uint) |
+| `vote_reply` | `loom_consensus_container_vote_reply_encode` / `_decode` | term (uint), granted (uint) |
+| `append_entry` | `loom_consensus_container_append_entry_encode` / `_decode` | term (uint), index (uint), prev_index (uint), prev_term (uint), commit (uint), payload (bytes) |
+| `append_reply` | `loom_consensus_container_append_reply_encode` / `_decode` | term (uint), success (uint), match_index (uint) |

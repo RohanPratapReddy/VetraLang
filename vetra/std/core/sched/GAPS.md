@@ -13,3 +13,11 @@
 | `__all__` | var | out-of-scope | interpreter plumbing |
 
 Rigorous tests later: random events, reentrancy, buffer-full.
+
+## Container adapters (part `container`)
+
+| Item | Status | Notes |
+| :--- | :--- | :--- |
+| adapters job_record, sched_event | done | round trip, truncation, hostile count, wrong schema, every bit flip refused through seal and encryption (test `sched_container`) |
+| in memory model structs of the module | not touched | owner decision: the container is not the in memory representation |
+| public key signature trailer, compression | not built | belongs to the container module |

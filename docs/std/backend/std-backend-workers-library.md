@@ -763,3 +763,12 @@ Libraries of the same function that were not yet named in this document. Each ma
 | `dagster` | asset based orchestration | workflow part of the workers module (dependency graphs with `graphlib`) |
 | `apache-airflow` | scheduled dag orchestration | workers module scheduling with `sched` and `graphlib` |
 | `luigi` | dependency resolution for batch jobs | `graphlib` ordering plus workers |
+
+## Container adapters
+
+Each record is one sequential struct of the unified value container (docs/conventions/unified-value-container-format.md): first child the schema name (text), second the version (uint 1), then the fields in the order shown. Statuses are the container statuses (ERR_VALUE_CONTAINER_*). Seal or encrypt the written bytes with the envelope (seal_value, encrypt_value of secure_transport, or the value_container envelope).
+
+| Record (schema name) | Functions | Fields after the schema name and version |
+| :--- | :--- | :--- |
+| `job_payload` | `backend_workers_container_job_payload_encode` / `_decode` | task (text), job (text), args (bytes), attempt (uint), eta (uint), priority (uint) |
+| `job_result` | `backend_workers_container_job_result_encode` / `_decode` | job (text), status (uint), value (bytes), error_code (int) |

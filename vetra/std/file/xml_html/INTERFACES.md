@@ -11,3 +11,5 @@ Facade `../xml_html.vtra`, parts `common`, `parse`, `write`. Import `$import: $s
 Functions: `xml_doc_init`, `xml_parse`, `xml_write`, `xml_attr`, `xml_attr_value`, `xml_child`, `xml_text_content`, `xml_entity`, `xml_name`, `xml_text_of`. Nothing reads files or the network: external entities and DTDs are never loaded.
 
 Part `walk` added (`$lang: 9`): handler trait, `xml_sax_walk[H: XmlHandler]`, `xml_find_all`, `xml_count_with`.
+
+Part `xml_html_container` (`$lang: 1`): `xml_to_container`, `xml_from_container`. Signatures are in the header of the part file.

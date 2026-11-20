@@ -75,3 +75,6 @@ Float part `tensor` (language level 6): float tensor payloads (f32 f16 bf16 f64 
 ## pipeline utilities (parts `pipeline_utilities`)
 
 Import `$import: $sm::deep_learning;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is `int64` (0 success, else band number 6130..6199). Function list is the header comment of `core.vtra` (prefix `plu_`; graphs are edge arrays of node indices).
+
+Value container mapping (part `model_format_container`; status `int64`, 0 or an ERR_VALUE_CONTAINER_* code; import `$sc::value_container` needs `--root cr=<std/crypto>` at build):
+* `mdl_to_container`, `mdl_from_container`: model format checkpoint image (VTRA_CKP, also any other magic) (image wrap: text schema, uint version, text kind, byte run, SHA-256 address)

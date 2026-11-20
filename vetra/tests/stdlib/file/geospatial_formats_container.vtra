@@ -1,0 +1,43 @@
+$lang: 1;
+# geospatial_formats_container : generic image wrap as a container record, canonical check, decode, byte exact compare, hash tamper refused
+$import: $tk::testkit;
+$import: $sc::value_container;
+$import: $sf::geospatial_formats;
+$buf[uint8:1024] body;
+$buf[uint8:1024] dst;
+$buf[uint8:1024] dst2;
+$buf[uint8:256] out;
+$fn:"main"() -> int64 {
+    $var: ValueLimits lim;
+    $var: ValueLimits lu;
+    $var: uint64 end <- 0;
+    $var: uint64 end2 <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 same <- 1;
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    $var: int64 r <- 0;
+    tk_init();
+    value_container_limits_make(1, 0, &lim);
+    value_container_limits_make(1, 2, &lu);
+    r <- geo_image_to_container(&lim, "POINT (1 2)", body[0:1024], dst[0:1024], 0, &end);
+    tk_label("encode"); tk_i64(r); tk_nl();
+    r <- value_container_canonical_check(dst[0:end >&s 3], &lim, 0);
+    tk_label("canonical"); tk_i64(r); tk_nl();
+    r <- geo_image_from_container(&lim, dst[0:end >&s 3], 0, out[0:256], &n, &end2);
+    tk_label("decode"); tk_i64(r); tk_nl();
+    tk_label("equal"); tk_u64(out[0:n] == "POINT (1 2)"); tk_u64(end2 == end); tk_nl();
+    r <- geo_image_to_container(&lim, out[0:n], body[0:1024], dst2[0:1024], 0, &end2);
+    same <- 1;
+    i <- 0;
+    $while (i < (end >&s 3)) { $if (dst[i] != dst2[i]) { same <- 0; } i += 1; }
+    tk_label("reencode_same"); tk_u64(end == end2); tk_u64(same); tk_nl();
+    i <- (end >&s 3) - 1;
+    $if (dst2[i] == 0) { dst2[i] <- 1; } $else { dst2[i] <- 0; }
+    r <- geo_image_from_container(&lim, dst2[0:end >&s 3], 0, out[0:256], &n, &end2);
+    tk_label("tamper_refused"); tk_u64(r == ERR_VALUE_CONTAINER_INVALID_VALUE); tk_nl();
+    $ret tk_finish();
+}

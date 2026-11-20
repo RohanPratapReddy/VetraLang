@@ -21,3 +21,11 @@
 ## Tests the module will need later
 
 Differential against a C++ iostream oracle (via a host program) for the integer formatting matrix (base x showbase x showpos x uppercase x width x fill x adjust, signed and unsigned, boundaries); extraction edge cases (overflow, sign on unsigned, hex prefix, EOF mid-number, white space only); getline with every buffer size from 1 to the line length; buffer sizes of 1 for `IStream`; short and failing writers and readers (BadBit paths); `OSpanStream` exact capacity; adaptors composed (limited over chain, tee into a span); a sync stream with interleaved producers once threads exist.
+
+## Container adapters (part `container`)
+
+| Item | Status | Notes |
+| :--- | :--- | :--- |
+| adapters stream_frame, stream_state | done | round trip, truncation, hostile count, wrong schema, every bit flip refused through seal and encryption (test `streams_container`) |
+| in memory model structs of the module | not touched | owner decision: the container is not the in memory representation |
+| public key signature trailer, compression | not built | belongs to the container module |

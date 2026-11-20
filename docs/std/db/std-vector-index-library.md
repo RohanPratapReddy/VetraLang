@@ -27,3 +27,15 @@ $trait VectorIndex { $fn:"add"(&mut self, uint64 id, &[float32] v); $fn:"search"
 Ties keep insertion order. `k` larger than the count returns all vectors. Squared distances overflow int64 when components exceed about 2^30: scale down. Exact search is O(n d) per query; use it for small sets and as the recall oracle.
 ## 6. Test plan
 `tests/stdlib/misc_modules/vector_index_basic`: both metrics, ordering, k beyond count, removal, dimension errors, full index. Later: random sets against a sort based model.
+
+## Value container mapping
+
+The module stores its values in the unified value container (docs/conventions/unified-value-container-format.md section 15), as the storage format only.
+
+* `vec_index_to_container` / `vec_index_from_container` (`vector_index_container` part): a `FlatIndex` as one record (schema text, dim and count uint, id run, rank two tensor count x dim of signed 64 bit elements, big endian payload); decoding needs an index of the same dimension.
+
+| Stored | Domain / subtype | What remains |
+| :--- | :--- | :--- |
+| vectors | tensor rank two, signed 64 bit elements | float embeddings (bit patterns) not produced by this module; an empty index is refused by the tensor rules |
+| ids | scalar unsigned run of 64 bits |  |
+| dimension and count | scalar uint | metric is a search argument, not stored state |

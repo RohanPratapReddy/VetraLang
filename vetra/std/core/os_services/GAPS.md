@@ -15,3 +15,11 @@
 | real system calls | subset (Linux x86_64) | `sys_linux`: files, mmap/munmap/mprotect, fork/exec/wait/kill, sockets, clock_gettime, signals (default or ignore), getrandom; other targets answer ERR_OS_UNSUPPORTED_PLATFORM; a user signal handler needs a restorer stub, not built; stat, getdents, chown, utime, statfs not wired |
 
 | constant tables (errno_codes:errno os_flag_constants:os signal_constants:signal poll_constants:select mmap_constants:mmap) | vars | built | data tables added by the constants pass |
+
+## Container adapters (part `container`)
+
+| Item | Status | Notes |
+| :--- | :--- | :--- |
+| adapters proc_exit, signal_record | done | round trip, truncation, hostile count, wrong schema, every bit flip refused through seal and encryption (test `os_services_container`) |
+| in memory model structs of the module | not touched | owner decision: the container is not the in memory representation |
+| public key signature trailer, compression | not built | belongs to the container module |

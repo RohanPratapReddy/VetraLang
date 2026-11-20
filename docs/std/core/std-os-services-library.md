@@ -348,3 +348,12 @@ Integer constants that were listed as missing names, added as data tables in the
 | `core/os_services/signal_constants.vtra` | signal | 45 |
 | `core/os_services/poll_constants.vtra` | select | 29 |
 | `core/os_services/mmap_constants.vtra` | mmap | 35 |
+
+## Container adapters
+
+Records of this module that cross a process, node or storage boundary are encoded as unified value container values (`docs/conventions/unified-value-container-format.md`, section 15): one sequential struct per record, never an in memory dump. Part `container` of the module; statuses are the `ERR_VALUE_CONTAINER_*` band; seal and encrypt with the crypto facing `seal_value` and `encrypt_value` of `std/crypto/secure_transport` before transfer.
+
+| Functions | Record | Layout |
+| :--- | :--- | :--- |
+| `os_services_container_proc_exit_encode` / `_decode` | record `proc_exit` | schema text `proc_exit`, version 1, then the fields in parameter order |
+| `os_services_container_signal_record_encode` / `_decode` | record `signal_record` | schema text `signal_record`, version 1, then the fields in parameter order |

@@ -28,3 +28,11 @@ $class: "Consumer" { $method: "poll"(Duration timeout) -> Result[Delivery, MqErr
 A message whose lease expired is delivered again with `attempts + 1`; acking a message that is no longer in flight fails (the late ack of a redelivered message). Ids are positions and are never reused. Idempotent consumers are required: redelivery is by design. Payloads are copied; buffers bound memory.
 ## 6. Test plan
 `tests/stdlib/misc_modules/message_queue_basic`: order, lease expiry, ack, nack, dead letters, full queue, bad ack. Later: randomized publish/receive/ack interleavings against a model, 10000 messages.
+
+## Container adapters
+
+The unified value container (`docs/conventions/unified-value-container-format.md`) is the common format for sending and storing the messages of this module. Part `container` adds adapters; the public API above is unchanged. Each record is one sequential struct: schema name (text), version (uint 1), then the fields. Decoding verifies the whole value with the limits of the receiver first; wrong schema, wrong field kind, truncation and trailing children are refused. Sealing and encryption use the envelope of the container (`seal_value`, `open_value`, `encrypt_value`, `decrypt_value` in `std/crypto/secure_transport`).
+
+| Functions | Schema | Fields in order |
+| :--- | :--- | :--- |
+| `message_queue_container_message_encode` / `_decode` | `message_queue_message` version 1 | state (uint), attempts (uint), visible_at (int), payload (bytes) |

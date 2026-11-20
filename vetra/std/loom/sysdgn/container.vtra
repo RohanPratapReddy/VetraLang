@@ -1,0 +1,94 @@
+$lang: 6;
+# container.vtra : adapters of the records of sysdgn to the unified value container (docs/conventions/unified-value-container-format.md, sections 11 and 15).
+# The fabric L3 frame (flags, header bytes, body bytes) and the dcompute message envelope (message code, lease epoch, hop count, timestamp, payload) are records:
+# one sequential struct whose first two children are the schema name (text) and the version (uint 1). The 10 byte wire header of sd_frame_write stays the
+# external frame format (wrapped, not replaced). Decoding verifies the whole value with the limits of the receiver, then every field kind, the schema and that
+# no child is left over. Statuses are ERR_VALUE_CONTAINER_*. Seal or encrypt with secure_transport seal_value / encrypt_value over the bytes written here.
+$import: $sc::value_container::errors;
+$import: $sc::value_container::limits;
+$import: $sc::value_container::record;
+
+$fn:"sysdgn_container_schema_put"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] name) {
+    value_container_record_put_text(lim, w, body, name);
+    value_container_record_put_uint(lim, w, body, 1);
+    $ret;
+}
+
+$fn:"sysdgn_container_schema_check"(&ValueLimits lim, &[uint8] buf, &RecordReader rd, &[uint8] name) -> int64 {
+    $var: Arr[uint8:48] got;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- value_container_record_next_text(lim, buf, rd, got[0:48], &len);
+    $if (s != 0) { $ret s; }
+    $if (len != name.len) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $while (i < len) {
+        $if (got[i] != name[i]) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+        i += 1;
+    }
+    s <- value_container_record_next_uint(lim, buf, rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"sysdgn_container_frame_encode"(&ValueLimits lim, uint64 flags, &[uint8] header, &[uint8] body, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    $if (flags > 255 || header.len > 65535) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    value_container_record_begin(&w);
+    sysdgn_container_schema_put(lim, &w, scratch, "sysdgn_frame");
+    value_container_record_put_uint(lim, &w, scratch, flags);
+    value_container_record_put_bytes(lim, &w, scratch, header);
+    value_container_record_put_bytes(lim, &w, scratch, body);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"sysdgn_container_frame_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 flags, &[uint8] header, &uint64 header_len, &[uint8] body, &uint64 body_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- sysdgn_container_schema_check(lim, buf, &rd, "sysdgn_frame");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, flags);
+    $if (s != 0) { $ret s; }
+    $if (*flags > 255) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, header, header_len);
+    $if (s != 0) { $ret s; }
+    $if (*header_len > 65535) { $ret ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, body, body_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"sysdgn_container_dc_message_encode"(&ValueLimits lim, uint64 code, uint64 epoch, uint64 hops, uint64 timestamp_ms, &[uint8] payload, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    $if (code < 1 || code > 14) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    value_container_record_begin(&w);
+    sysdgn_container_schema_put(lim, &w, scratch, "sysdgn_dc_message");
+    value_container_record_put_uint(lim, &w, scratch, code);
+    value_container_record_put_uint(lim, &w, scratch, epoch);
+    value_container_record_put_uint(lim, &w, scratch, hops);
+    value_container_record_put_uint(lim, &w, scratch, timestamp_ms);
+    value_container_record_put_bytes(lim, &w, scratch, payload);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"sysdgn_container_dc_message_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 code, &uint64 epoch, &uint64 hops, &uint64 timestamp_ms, &[uint8] payload, &uint64 payload_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- sysdgn_container_schema_check(lim, buf, &rd, "sysdgn_dc_message");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, code);
+    $if (s != 0) { $ret s; }
+    $if (*code < 1 || *code > 14) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, epoch);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, hops);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, timestamp_ms);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, payload, payload_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}

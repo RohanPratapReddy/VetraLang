@@ -845,3 +845,15 @@ Reference: CPython `Lib/xml/dom/minidom.py` (a small, fully in-memory implementa
 | `Document.createElement`, `createTextNode`, `createComment`, `createCDATASection`, `createProcessingInstruction`, `createAttribute`, `documentElement`, `getElementById`, `importNode`, `renameNode` | factory methods of `XmlDocument` | built except `renameNode` and `getElementById` DTD ids (stubs) |
 | `toxml`, `toprettyxml`, `writexml`, `unlink` | serializer functions (`to_string`, `to_pretty_string`); `unlink` is a no-op (no reference cycles to break) | built |
 | `NodeList`, `EmptyNodeList`, `NamedNodeMap`, `AttributeList`, `ReadOnlySequentialNamedNodeMap`, `ElementInfo`, `TypeInfo`, `Childless`, `Identified`, `defproperty`, `EMPTY_NAMESPACE`, `EMPTY_PREFIX`, `XMLNS_NAMESPACE`, `StringTypes` | collection views and constants of the tree API | `EMPTY_NAMESPACE`, `XMLNS_NAMESPACE` constants built; others interpreter plumbing, out of scope |
+
+## Value container mapping
+
+Storage format: the unified value container (docs/conventions/unified-value-container-format.md section 15), never used for in-memory values. Tier one `xml_to_container` / `xml_from_container` wraps the image unchanged and checks its sha256 on decode (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch).
+
+| Stored | Domain and subtype |
+| :--- | :--- |
+| Whole image bytes (unchanged) | byte run, domain scalar subtype byte |
+| Image content hash | address, content hash (sha256 and length) |
+| Schema name "xml_document_image", version one, kind "markup_document_image" | text, uint |
+
+Remaining: node tree as struct (tier two).

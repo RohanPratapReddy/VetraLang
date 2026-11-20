@@ -1063,3 +1063,12 @@ $export: {
 A backend driver is one row of the target matrix: it implements the launch API class of its target (doc 30 Section 4), publishes a `BackendCaps` descriptor (doc 30 Section 5), and exposes copy engine, queue and event primitives to the submitter workers; it never decides placement (doc 33 Section 1).
 
 Set: [`30`](../../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.
+
+## Container adapters
+
+Records of this module that cross a process, node or storage boundary are encoded as unified value container values (`docs/conventions/unified-value-container-format.md`, section 15): one sequential struct per record, never an in memory dump. Part `container` of the module; statuses are the `ERR_VALUE_CONTAINER_*` band; seal and encrypt with the crypto facing `seal_value` and `encrypt_value` of `std/crypto/secure_transport` before transfer.
+
+| Functions | Record | Layout |
+| :--- | :--- | :--- |
+| `driver_container_driver_request_encode` / `_decode` | record `driver_request` | schema text `driver_request`, version 1, then the fields in parameter order |
+| `driver_container_driver_reply_encode` / `_decode` | record `driver_reply` | schema text `driver_reply`, version 1, then the fields in parameter order |

@@ -11,3 +11,11 @@ Rigorous tests still to write: every error code of the band produced by its real
 | 6 executors | subset | single thread closure runner only; thread pool blocked (threads) |
 | 7 state machines | blocked | `$stmac` |
 | 12.2 ConcError | done | numbers and names |
+
+## Container adapters (part `container`)
+
+| Item | Status | Notes |
+| :--- | :--- | :--- |
+| adapters task_message, future_result | done | round trip, truncation, hostile count, wrong schema, every bit flip refused through seal and encryption (test `concurrency_container`) |
+| in memory model structs of the module | not touched | owner decision: the container is not the in memory representation |
+| public key signature trailer, compression | not built | belongs to the container module |

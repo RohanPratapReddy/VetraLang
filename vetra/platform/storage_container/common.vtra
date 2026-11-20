@@ -1,0 +1,86 @@
+$lang: 8;
+# common.vtra : shared pieces of the storage adapters (docs/conventions/unified-value-container-format.md sections 13 and 15, rule D13).
+# Every adapter value is one sequential record in the bytes layout: [tag uint][version uint][fields of the artifact]. The tag names the artifact (STORAGE_TAG_BASE
+# plus the artifact id), so a record of one artifact is never read as another; the version is 1. A record is verified in full (canonical check of the whole buffer,
+# then the record rules) before any field is read. Dense columns are one scalar segment of K elements of at most 64 bits.
+#
+#   storage_wrap_begin(&ValueLimits lim, &RecordWriter w, &[uint8] body, uint64 artifact)       writes tag and version
+#   storage_wrap_finish(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] dst, &uint64 out_len) -> status    out_len in bytes
+#   storage_unwrap_open(&ValueLimits lim, &[uint8] buf, uint64 artifact, &RecordReader rd) -> status    canonical check, record open, tag and version check
+#   storage_unwrap_close(&RecordReader rd) -> status        refused unless every field was read
+#   storage_column_put(&ValueLimits lim, uint64 subtype, uint64 n, &[uint64] vals, &[uint8] dst, &uint64 out_len) -> status
+#   storage_column_get(&ValueLimits lim, uint64 subtype, uint64 n, &[uint8] src, &[uint64] out, &uint64 count) -> status
+# Statuses are the ERR_VALUE_CONTAINER_* codes of the codec; a record of another artifact or version is ERR_VALUE_CONTAINER_BAD_STRUCT. Nothing here allocates.
+$import: $sc::value_container;
+
+$const: uint64 STORAGE_TAG_BASE <- 0x5643535400000000;
+$const: uint64 STORAGE_VERSION <- 1;
+$const: uint64 STORAGE_ARTIFACT_VGR <- 1;
+$const: uint64 STORAGE_ARTIFACT_FRAME <- 2;
+$const: uint64 STORAGE_ARTIFACT_PAGE <- 3;
+$const: uint64 STORAGE_ARTIFACT_CHECKPOINT <- 4;
+$const: uint64 STORAGE_ARTIFACT_SNAPSHOT <- 5;
+$const: uint64 STORAGE_ARTIFACT_REGISTRY <- 6;
+$const: uint64 STORAGE_ARTIFACT_FS_OBJECT <- 7;
+$const: uint64 STORAGE_ARTIFACT_STATE <- 8;
+
+$fn:"storage_wrap_begin"(&ValueLimits lim, &RecordWriter w, &[uint8] body, uint64 artifact) {
+    value_container_record_begin(w);
+    value_container_record_put_uint(lim, w, body, STORAGE_TAG_BASE | artifact);
+    value_container_record_put_uint(lim, w, body, STORAGE_VERSION);
+    $ret;
+}
+
+$fn:"storage_wrap_finish"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] dst, &uint64 out_len) -> int64 {
+    $var: uint64 end <- 0;
+    $var: int64 r <- value_container_record_finish(lim, w, body, dst, 0, &end);
+    $if (r != 0) { $ret r; }
+    *out_len <- (end + 7) >&s 3;
+    $ret 0;
+}
+
+$fn:"storage_unwrap_open"(&ValueLimits lim, &[uint8] buf, uint64 artifact, &RecordReader rd) -> int64 {
+    $var: uint64 end <- 0;
+    $var: uint64 tag <- 0;
+    $var: uint64 ver <- 0;
+    $var: int64 r <- value_container_canonical_check(buf, lim, 0);
+    $if (r != 0) { $ret r; }
+    r <- value_container_record_open(lim, buf, 0, rd, &end);
+    $if (r != 0) { $ret r; }
+    r <- value_container_record_next_uint(lim, buf, rd, &tag);
+    $if (r != 0) { $ret r; }
+    r <- value_container_record_next_uint(lim, buf, rd, &ver);
+    $if (r != 0) { $ret r; }
+    $if (tag != (STORAGE_TAG_BASE | artifact) || ver != STORAGE_VERSION) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $ret 0;
+}
+
+$fn:"storage_unwrap_close"(&RecordReader rd) -> int64 {
+    $ret value_container_record_close(rd);
+}
+
+$fn:"storage_column_put"(&ValueLimits lim, uint64 subtype, uint64 n, &[uint64] vals, &[uint8] dst, &uint64 out_len) -> int64 {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_encode_elements(lim, 0, subtype, 0, n, vals, 0, 0, dst, 0, &h);
+    $if (r != 0) { $ret r; }
+    *out_len <- (h.end + 7) >&s 3;
+    $ret 0;
+}
+
+$fn:"storage_column_get"(&ValueLimits lim, uint64 subtype, uint64 n, &[uint8] src, &[uint64] out, &uint64 count) -> int64 {
+    $var: ContainerHeader h;
+    $var: uint64 end <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 r <- value_container_canonical_check(src, lim, 0);
+    $if (r != 0) { $ret r; }
+    r <- value_container_decode_value(src, 0, lim, &h, &end);
+    $if (r != 0) { $ret r; }
+    $if (h.domain != 0 || h.subtype != subtype || h.elem_bits != n || h.continued != 0) { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+    $if (h.count > out.len) { $ret ERR_VALUE_CONTAINER_DESTINATION_TOO_SMALL; }
+    $while (i < h.count) {
+        out[i] <- value_container_element_get(src, &h, i);
+        i += 1;
+    }
+    *count <- h.count;
+    $ret 0;
+}

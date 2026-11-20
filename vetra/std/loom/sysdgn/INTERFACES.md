@@ -18,3 +18,7 @@ Functions (nodes): sd_role_domain sd_role_default_port sd_role_valid
 
 Functions (stubs): sd_mesh_engine_start sd_fabric_engine_start sd_dcompute_engine_start sd_process_control_start sd_hub_ipc_connect sd_template_render sd_sim_run sd_pipeline_compile sd_lease_etcd_acquire sd_broker_connect sd_cdn_fetch sd_split_dns_resolve 
 
+
+## Container adapters (part `container`)
+
+Imports `$sc::value_container::errors`, `::limits`, `::record` (compile with `--root sc=<vetra>/std/core`). Functions `sysdgn_container_<record>_encode(lim, fields.., scratch, dst, start, &end)` and `_decode(lim, buf, start, outs.., &end)`; level 6 part.

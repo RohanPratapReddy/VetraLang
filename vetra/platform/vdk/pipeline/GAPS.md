@@ -35,3 +35,7 @@ Rigorous tests needed later: option matrix of the compile command, target alias 
 | Targets: the driver passes `-t` to the dictionary kit; only x86_64 Linux executes | lowering GAPS |
 | The facade `vpi.vtra` does not declare `chain` and `build_main.vtra` (orphan warnings of the name lint): a facade import would pull the front end into every importer | decision: keep the chain separate, or accept the dependency |
 | Rigorous tests (option matrix, many programs against the bootstrap compiler, the chain compiling the bootstrap compiler and running it on the conformance corpus) | later pass |
+
+## `transport`
+
+Built: send and receive of VBF images (module and stream form) in the unified value container with seal and encryption. Open: sockets, several concurrent streams, a daemon that keeps the receiver state between runs (the driver keeps it for one run).

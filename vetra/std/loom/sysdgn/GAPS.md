@@ -12,3 +12,17 @@
 | nodes | subset | 40 role numbers, domain, default port; no daemon registry strings |
 | dcompute and fabric | subset | 14 message codes, L3 frame, fence, hop, replay, lease lifecycle; no codec, signing, transport |
 | process, sim_pipeline, templates, hub-ipc | blocked | stubs answering ERR_SD_NOT_IMPLEMENTED |
+
+## Container adapters (part `container`)
+
+Each record is one sequential struct of the unified value container (docs/conventions/unified-value-container-format.md): first child the schema name (text), second the version (uint 1), then the fields in the order shown. Statuses are the container statuses `ERR_VALUE_CONTAINER_*`; seal or encrypt the written bytes with `seal_value` / `encrypt_value` of `secure_transport`. The 10 byte `sd_frame_write` header stays the external frame format.
+
+| Record (schema name) | Functions | Fields after the schema name and version |
+| :--- | :--- | :--- |
+| `sysdgn_frame` | `sysdgn_container_frame_encode` / `_decode` | flags (uint, at most 255), header (bytes, at most 65535), body (bytes) |
+| `sysdgn_dc_message` | `sysdgn_container_dc_message_encode` / `_decode` | message code (uint, 1 to 14), lease epoch (uint), hop count (uint), timestamp in milliseconds (uint), payload (bytes) |
+
+| Status | Notes |
+| :--- | :--- |
+| done | adapters and test `container_sysdgn` (round trip, wrong schema, truncation, hostile count, seal and encryption bit flips) |
+| subset | the 14 dcompute messages share one envelope record; per message payload fields are the caller's bytes |

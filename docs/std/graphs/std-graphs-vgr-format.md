@@ -519,3 +519,14 @@ The compressed forms are not given byte by byte; the tests check exact round tri
 Built (module `vetra/std/graphs/vgr`): everything above except the reserved items: the entropy stage (`codec` byte 1), the name index, the shared (hash consed) form, multi start searches, parallel decode, lazy per chunk expansion and mapped zero decode loads (the code copies plain arrays into the pool). `vetra/std/graphs/vgr/GAPS.md` lists them.
 
 Cross-links: [`../core/std-data-structures-library.md`](../core/std-data-structures-library.md) Section 5 formats, [`../core/std-algorithms-library.md`](../core/std-algorithms-library.md), [`../core/std-data-structures-library.md`](../core/std-data-structures-library.md), [`../../platform/vbf/26-inode-linked-structure.md`](../../platform/vbf/26-inode-linked-structure.md), [`../../platform/vbf/10-integrity-hashes-and-seal-binding.md`](../../platform/vbf/10-integrity-hashes-and-seal-binding.md), [`../../platform/vvm/16-compression-engine-scope-and-layering.md`](../../platform/vvm/16-compression-engine-scope-and-layering.md), [`../../engines/vmem-compressed-succinct-store-note.md`](../../engines/vmem-compressed-succinct-store-note.md), [`../../conventions/dsa-containers-and-algorithms-conventions.md`](../../conventions/dsa-containers-and-algorithms-conventions.md).
+
+## Container profile (add-only)
+
+A `.vgr` file can be stored or transferred wrapped in the unified value container (`docs/conventions/unified-value-container-format.md` Sections 15 and 18): the native bytes are carried unchanged as a byte run, so the format above is not altered and native files stay readable. `storage_vgr_wrap`, `storage_vgr_unwrap` and `storage_vgr_open_any` (either form) and the node value column helpers `storage_vgr_column_put` and `storage_vgr_column_get` live in `vetra/platform/storage_container/vgr_profile.vtra`. A column codec id inside the section table is not defined.
+
+## Value container mapping
+The module's storage values map onto the unified value container (part `vgr_container` of the library):
+
+* .vgr image: image wrap: text schema, uint version, text kind, byte run, SHA-256 address; functions `vgr_to_container`, `vgr_from_container`.
+
+Wrap only (file image kept byte exact); column level mapping lives in the platform storage container profile, not here. Float data is passed as bit patterns; the container refuses non canonical NaN.

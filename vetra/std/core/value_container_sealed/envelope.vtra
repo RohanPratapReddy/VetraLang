@@ -1,5 +1,5 @@
 $lang: 1;
-# envelope.vtra : seal and encryption of a value for storage and transfer (document section 11). The primitives are the ones of std/crypto:
+# envelope.vtra : (module value_container_sealed) seal and encryption of a value for storage and transfer (document section 11). The primitives are the ones of std/crypto:
 # HMAC-SHA-256 and ChaCha20-Poly1305 through the facades of crypto core and crypto primitives. Keys are never part of a container: a segment carries a 16 byte key reference
 # and the caller fetches the 32 byte key from its key store; nonces are chosen by the caller (12 bytes, the sender id and a counter, never reused with a key).
 # Both operations need an aligned layout (bytes or mapped): the seal and the associated data are computed over whole bytes.
@@ -17,12 +17,7 @@ $lang: 1;
 #   value_container_envelope_decrypt(&ValueLimits lim, &[uint8] key, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &uint64 end) -> status
 # The tag is verified before any plaintext byte is written (the primitive wipes the output on failure). Decoding the plaintext is a separate call with
 # the limits of the receiver (the secret key domain stays refused unless the receiver sets allow_secret_domain for this inner decode).
-$import: ./errors;
-$import: ./bitstream;
-$import: ./limits;
-$import: ./count;
-$import: ./header;
-$import: ./struct;
+$import: $sc::value_container;
 $import: $cr::core;
 $import: $cr::primitives;
 

@@ -45,7 +45,7 @@ Bit order: bit 0 of a buffer is the most significant bit of byte 0. Both header 
 | 15..13 | `align` | alignment mode: 0 packed (bit after bit), 1 byte, 2 word of 4 bytes, 3 word of 8 bytes, 4 cache line of 64 bytes for the payload (segments still 8 byte aligned); 5 to 7 refused |
 | 12 | `planar` | 0 interleaved (L0 R0 L1 R1, RGBRGB), 1 planar (all of channel 0, then channel 1, ...); only domains 3 and 4, otherwise `ERR_VALUE_CONTAINER_BAD_RUN_META`. It is part of the value: a planar and an interleaved run are two different values |
 | 11 | `little` | byte order of `K`, of the element patterns and of every multi byte integer field of struct, tensor and address bodies: 0 big endian, 1 little endian. Must equal the profile (Section 7.1) |
-| 10..8 | `dim` | dimensionality hint: 0 none, 1 vector, 2 matrix or image, 3 volume or video, 4 higher; 5 to 7 refused. In a tensor it is forced to `min(rank, 4)` (Section 6.4); elsewhere it is metadata and part of the value |
+| 10..8 | `dim` | dimensionality hint: 0 none, 1 vector, 2 matrix or image, 3 volume or video, 4 higher; 5 to 7 refused. In a tensor segment and in its element segment it is forced to `min(rank, 4)` (Section 6.4); in every other segment it must be 0 (`ERR_VALUE_CONTAINER_BAD_RUN_META`), so no two byte strings decode to the same value (correction: an earlier revision accepted any hint up to 4 elsewhere) |
 | 7 | `sealed` | a seal trailer follows the value (Section 11.1) |
 | 6 | `encrypted` | the segment is an encryption wrapper (Section 11.2); only on a byte scalar segment with `N = 8` |
 | 5 | `compressed` | the payload bytes are a compressed frame (Section 4.1.1); only on a byte scalar segment with `N = 8` |
@@ -306,7 +306,7 @@ Hashes, seals and signatures need exactly one encoding per value. The decoder of
 | R13 | chunk chains are the forced chains of 6.6; a short value is never chunked | `CHUNK_VIOLATION` |
 | R14 | the sealed flag is on the first segment of a value only, and a trailer of exactly 48 bytes follows | `SEAL_MISMATCH`, `CHUNK_VIOLATION` |
 | R15 | the buffer holds the value (or the stream up to its end marker) and nothing else; in the packed layout the unused bits of the last byte are zero and the buffer is the shortest one | `TRAILING_DATA`, `NON_CANONICAL_ENCODING` |
-| R16 | an unused dimension hint, `planar` outside domains 3 and 4, a transform flag outside a byte wrapper are refused | `BAD_RUN_META` |
+| R16 | a nonzero dimension hint outside a tensor and its element segment, `planar` outside domains 3 and 4, a transform flag outside a byte wrapper are refused | `BAD_RUN_META` |
 
 Identity of a value (for hashes, seals, signatures, deduplication) is the SHA-256 of its **bytes layout** form; the packed and mapped layouts are re-encodings (`transcode`, Section 17) and a seal made in a layout covers that layout's bytes (the layout is inside the bytes through `align` and `little`, so two layouts never share a tag).
 
@@ -378,6 +378,8 @@ All offsets, counts and products are unsigned 64 bit. A product is formed only a
 
 ## 11. Envelope: seal and encryption for transfer
 
+> Add-only note: the envelope is implemented in its own module `vetra/std/core/value_container_sealed` (facade with `$export`, tests in `tests/stdlib/value_container_sealed`), so the core `value_container` facade has no crypto import and needs no `cr` root; the function names and the format are unchanged. The shape check of the seal trailer (Section 11.1, R14) stays in the core verifier because it needs no key.
+
 Both operations need an aligned layout (bytes or mapped). The primitives are the existing Vetra libraries `std/crypto/primitives` (HMAC-SHA-256 in `hash_hmac`, ChaCha20-Poly1305 in `cipher_chacha_aead`) reached through the facades of `std/crypto/core` and `std/crypto/primitives`.
 
 **Keys and nonces** (D12): a key is never inside a container. A segment carries a 16 byte **key reference** (an identifier the receiver resolves in its key store, for example the truncated hash of the key id); the 32 byte key is fetched by the caller and passed in. A nonce is chosen by the caller (12 bytes: a 32 bit sender id and a 64 bit counter, never reused with a key; no random nonce generation in the codec) and is carried in the wrapper because it is public.
@@ -403,7 +405,7 @@ The fixed part, the count and the payload offsets of a wrapper are readable with
 
 ## 13. Reference codec
 
-`vetra/std/core/value_container` (import `$import: $sc::value_container;`, compile with `--root sc=<std/core> --root cr=<std/crypto>`):
+`vetra/std/core/value_container` (import `$import: $sc::value_container;`, compile with `--root sc=<std/core>` only; the envelope module also needs `--root cr=<std/crypto>`):
 
 | Part | Content |
 | :--- | :--- |
@@ -416,7 +418,7 @@ The fixed part, the count and the payload offsets of a wrapper are readable with
 | `scalar`, `text` | value rules of Sections 4.1 to 4.3 |
 | `address`, `tensor`, `struct` | Sections 6.1 to 6.5; `struct` also holds the recursive `verify_segment`, `verify_chain`, `verify_value` |
 | `canonical` | `encode_elements`, `encode_payload`, `encode_chunked`, `encode_end`, `decode_value`, `canonical_check` |
-| `envelope` | `seal_value`, `seal_check`, `seal_key_reference`, `envelope_encrypt`, `envelope_decrypt` |
+| `envelope` (module `value_container_sealed`, not the core facade) | `seal_value`, `seal_check`, `seal_key_reference`, `envelope_encrypt`, `envelope_decrypt` |
 
 Interfaces and status of every section: `value_container/INTERFACES.md` and `value_container/GAPS.md`.
 
@@ -443,7 +445,7 @@ Rule (D13): **an existing binary format with its own sections, hashes and reader
 | Artifact (source document) | Mapping | Keeps its format? | Why | Priority |
 | :--- | :--- | :--- | :--- | :-: |
 | `.vbf` module image and its sections (`platform/vbf`) | wrap: sections as chunked byte segments, section table as an indexed struct of addresses, whole file sealed | yes | own section table, canonical form, hashes and seal binding (VBF 3, 9, 10) are defined and read by the loader, linker and verifier | P0 |
-| VBF segments on the network (swarm fabric, distributed compute) | replace framing: each segment is a container value, large ones chunk chains, optionally an encryption wrapper | framing only | transfer needs one parser with limits and one seal | P0 |
+| VBF segments on the network (swarm fabric, distributed compute) | replace framing: each segment is a container value, large ones chunk chains, optionally an encryption wrapper | framing only (built: `platform/vbf/transport`, `docs/platform/vbf/28`) | transfer needs one parser with limits and one seal | P0 |
 | `.dcvbf` recovery container (`platform/dcvbf`) | wrap as byte run, encrypted wrapper when the recovery sections are encrypted | yes | own recovery sections and key wrapping | P1 |
 | `.vmar` bytecode image (`platform/vvm/2`) | wrap for transfer and cache | yes | own loader format | P2 |
 | seal files, `.vseal` / `.vsig`, seal trailers (`platform/seal`) | not wrapped as values; the container has its own seal (Section 11) | yes | their trust model (certificate chains, PE sections) is separate | P3 |
@@ -498,3 +500,18 @@ The scan covers the documents named; artifacts that appear later follow the same
 * The seal is HMAC (shared key); a public key signature trailer (Ed25519, `std/crypto`) is a second trailer kind, not built.
 * A dtype tag for bfloat16 (G1) and the exact `0xC_` block of `$decimal` are open in the dtype conventions.
 * Rigorous differential tests against a second implementation, fuzzing and performance measurement are for the final pass; the current tests are the targeted vectors in `vetra/tests/stdlib/value_container` (bit exact vectors, 87 rejection cases, hostile lengths, bit flip mutation, seal and encryption with independently computed HMAC and ChaCha20-Poly1305 values).
+
+## 18. Platform storage adapters (built)
+
+The platform side of the inventory in Section 15 is adopted by `vetra/platform/storage_container` (facade `$ps::storage_container`, tests `vetra/tests/platform/storage_container`, status and gaps in its `GAPS.md`). Each adapter value is one sequential record in the bytes layout, `[tag uint][version uint][fields]`, whose tag names the artifact, so a record of one artifact is never read as another. A format with its own sections, hashes and reader keeps its bytes (D13) and is validated by its own reader on write and on read; in memory typed values are not touched. The package is separate from the std and vvm packages it serves because the container facade imports the crypto envelope: a package that imported it would force the crypto root on every consumer.
+
+| Artifact | Adapter | What is stored |
+| :--- | :--- | :--- |
+| `.vgr` | `vgr_profile` | the file bytes (checked with `vgr_view_open`), readable beside native files through `storage_vgr_open_any`; node value columns of the dtype tags `0x4_`, `0x5_`, `0x6_`, `0x80` as dense runs |
+| compression frames | `vmem_tiers` | codec, raw length and the frame bytes, checked with `cmp_frame_read` |
+| `$vmem` cold tiers | `vmem_tiers` | page records for tiers 4 and 5 (extent, version, bytes); persistent quantized streams as dense uint or int runs |
+| `.vckpt`, process snapshots, platform state files | `bundle` | named slots (scalar, bytes, text, tensor bytes) with a declared count; the hot slot is wrapped by the encryption wrapper of Section 11.2 |
+| `err.vrg` | `registry_export` | the file bytes, their SHA-256 and a `vrg_verify` check on both sides |
+| FS layer entries (std/core/fs, custom FS) | `fs_object` | kind (object, token, value), name, mode, mtime, payload; a value payload must be a canonical container value |
+
+Not built: the column codec id inside a `.vgr` section table (it would change the `.vgr` format), fraction and complex stream storage, the checkpoint zone and the sfs engine, and the VBF, std/file, std/db, std/cache and std/net rows, which belong to other owners.

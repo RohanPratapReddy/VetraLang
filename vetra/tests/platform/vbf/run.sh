@@ -15,7 +15,7 @@ if [ -z "${BOOT_COMPILER:-}" ]; then
     "$PRIM" "$UNIT" -o "$RUN/boot" --arena-mb 64 || { echo "run.sh: compiler build failed"; exit 1; }
     BOOT_COMPILER=$RUN/boot; export BOOT_COMPILER
 fi
-BUILD() { sh "$HERE/../../tools/boot_vpi.sh" "$1" -o "$2" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="$VETRA/platform/vbf" --root bt="$LIB" --root tk="$VETRA/tests/stdlib/support_text"; }
+BUILD() { sh "$HERE/../../tools/boot_vpi.sh" "$1" -o "$2" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="${VBF_ROOT:-$VETRA/platform/vbf}" --root cr="$VETRA/std/crypto" --root vdk="$VETRA/platform/vdk" --root bt="$LIB" --root tk="$VETRA/tests/stdlib/support_text"; }
 BUILD "$HERE/check.vtra" "$RUN/check" || { echo "run.sh: build failed"; exit 1; }
 cd "$HERE" && "$RUN/check" < /dev/null || exit 1
 BUILD "$HERE/check_version.vtra" "$RUN/check_version" || { echo "run.sh: version build failed"; exit 1; }
@@ -62,3 +62,21 @@ if (cd "$HERE" && "$RUN/mut_passes" < /dev/null > /dev/null); then echo "FAIL pa
 sed 's/"vbf_pass_dce_unused"//; s/"merge_ab.vbfs"/"merge_a.vbfs"/' "$HERE/check_passes.vtra" > "$RUN/mut_merge.vtra"
 BUILD "$RUN/mut_merge.vtra" "$RUN/mut_merge" || { echo "run.sh: merge mutant build failed"; exit 1; }
 if (cd "$HERE" && "$RUN/mut_merge" < /dev/null > /dev/null); then echo "FAIL merge mutant passed"; exit 1; else echo "ok merge mutant rejected"; fi
+# transport of VBF over the unified value container (platform/vbf/transport): round trips, tamper cases, replay, work messages
+BUILD "$HERE/check_transport.vtra" "$RUN/check_transport" || { echo "run.sh: transport build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_transport" < /dev/null) > "$RUN/transport.out"; ST=$?
+grep -v '^ok ' "$RUN/transport.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: check_transport failed"; exit 1; }
+echo "check_transport ok: $(grep -c '^ok ' "$RUN/transport.out") checks"
+sed 's/ct_want_len <- 1725;/ct_want_len <- 1726;/' "$HERE/check_transport.vtra" > "$RUN/mut_transport.vtra"
+BUILD "$RUN/mut_transport.vtra" "$RUN/mut_transport" || { echo "run.sh: transport mutant build failed"; exit 1; }
+if (cd "$HERE" && "$RUN/mut_transport" < /dev/null > /dev/null); then echo "FAIL transport mutant passed"; exit 1; else echo "ok transport mutant rejected"; fi
+# a weakened receiver (the mode policy check removed) must fail the tamper and downgrade checks
+cp -r "$VETRA/platform/vbf" "$RUN/vbfmut" || exit 1
+sed 's/^    \$if (h.sealed != (keys.mode & 1).*$//' "$VETRA/platform/vbf/transport/wire.vtra" > "$RUN/vbfmut/transport/wire.vtra"
+cmp -s "$RUN/vbfmut/transport/wire.vtra" "$VETRA/platform/vbf/transport/wire.vtra" && { echo "FAIL weakened receiver mutation did not apply"; exit 1; }
+VBF_ROOT=$RUN/vbfmut BUILD "$HERE/check_transport.vtra" "$RUN/mut_weak" || { echo "run.sh: weakened receiver build failed"; exit 1; }
+if (cd "$HERE" && "$RUN/mut_weak" < /dev/null > /dev/null); then echo "FAIL weakened receiver passed"; exit 1; else echo "ok weakened receiver rejected"; fi
+# the pipeline wiring over pipes (vdk_pipeline_send and vdk_pipeline_receive through transport_main)
+export HERE VETRA RUN
+. "$HERE/transport_cli.sh" || exit 1

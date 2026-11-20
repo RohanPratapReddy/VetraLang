@@ -162,3 +162,12 @@ Rigorous tests still to write: topological sort on random DAGs against an oracle
 | 5 planes, 6 vpu_rust, 7 subsystems | stub | `plu_vpu_run`, hosts blocked |
 | 8 lifecycle state machines | subset | table form |
 | 9 translated utility modules (89) | blocked | classes, files, vpu hosts; `plu_save_pretrain`, `plu_migrate_pipeline` stubs |
+
+## Value container mapping
+The unified value container is the storage format (docs/conventions/unified-value-container-format.md section 15); in memory values and the existing byte formats are unchanged. Part `model_format_container`.
+
+| Stored form | Domain and subtype | What remains |
+| :--- | :--- | :--- |
+| model format checkpoint image (VTRA_CKP, also any other magic) | image wrap: text schema, uint version, text kind, byte run, SHA-256 address | see note |
+
+Not done: optimizer state and checkpoint as a map struct of tensors (tier two); the image is wrapped opaque, tensors are not split into tensor segments.

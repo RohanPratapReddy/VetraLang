@@ -13,3 +13,7 @@ Facade `../daemon.vtra`, parts `errors`, `fsm`, `logic`, `surface` in this folde
 Manifest: `*_symbol_name(i)` and `*_symbol_kind(i)` list the 40 exported symbols of the document; 49 stub functions return `ERR_DAEMON_NOT_SUPPORTED`.
 
 Model part (`model`, level nine): pid lock table, systemd notifier datagrams, watchdog and drain futures, signal bus closures, child supervisor backoff, log sinks, control socket protocol. Calls take the model state struct by reference (`&State`), fallible calls return the module result enum (`<Mod>Res[T]`, `Ok` or `Err(code)`) with `*_res_or` / `*_res_code` helpers; callbacks are closures. Tests import at `$lang: 9`.
+
+## Container adapters
+
+Part `container` (`daemon_container_<record>_encode(lim, fields..., body, dst, start, &end)` and `_decode(lim, buf, start, &fields..., &end)`; binary and text fields take a slice and return `<field>_len`). `body` is the caller's scratch buffer. Records: control_message, notify_message, log_record. First two children: schema name (text) and version (uint 1).

@@ -865,3 +865,12 @@ Integer constants that were listed as missing names, added as data tables in the
 | Table file | Source module | Constants added |
 | :--- | :--- | :--- |
 | `file/sqlite_hdf_five_binary/sqlite_result_codes.vtra` | sqlite3 | 171 |
+
+## Value container mapping
+
+The container is the storage value format only (`docs/conventions/unified-value-container-format.md` section 15); external formats keep their bytes and are wrapped. Part `sqlite_hdf_five_binary_container`.
+
+| Value | Container form | Status |
+| :--- | :--- | :--- |
+| Sqlite, hdf5, npy, safetensors, tfrecord image | byte run plus content hash address | Tier one, `bf_image_*` |
+| Rows and datasets | struct and tensor | Remaining: the module has no row or dataset value type to map yet |

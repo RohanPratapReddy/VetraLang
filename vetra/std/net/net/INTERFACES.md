@@ -58,3 +58,7 @@ Facade `../browser_scraping.vtra`, parts `common`, `selector`, `extract`, `robot
 Documents are parsed by `std/file` `xml_html` (`$sf::xml_html`), not by a second parser. The selector tables, the extraction buffers and the frontier tables are passed in by the caller.
 
 Part `browser` (language level 9): generics, traits, closures, async and float64 models over in-memory transports; see GAPS.md.
+
+## Container adapters (part `container`)
+
+Names `net_container_<record>_encode` and `net_container_<record>_decode` for http_request, http_response, dns_rr, socket, socket_address, cookie, automation_result, scrape_page; helpers `net_container_schema_put` and `net_container_schema_check`. Encode takes the profile `&ValueLimits`, the fields, a scratch body buffer, the destination, the start bit and `&end`; decode takes the profile, the buffer, the start bit, one out per field (byte and text fields give a slice and `<field>_len`) and `&end`. Statuses are `ERR_VALUE_CONTAINER_*`. Imports are the submodules `$sc::value_container::errors`, `::limits`, `::record` (compile with `--root sc=<std/core>`; the tests also need `--root cr=<std/crypto>`).

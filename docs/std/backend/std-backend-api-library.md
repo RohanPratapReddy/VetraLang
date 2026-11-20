@@ -796,3 +796,13 @@ Libraries of the same function that were not yet named in this document. Each ma
 | `elysia` | web framework for Bun | backend api module routing |
 | `nuxt` | full stack vue framework | backend fullstack module |
 | `sveltekit` | full stack svelte framework | backend fullstack module |
+
+## Container adapters
+
+Each record is one sequential struct of the unified value container (docs/conventions/unified-value-container-format.md): first child the schema name (text), second the version (uint 1), then the fields in the order shown. Statuses are the container statuses (ERR_VALUE_CONTAINER_*). Seal or encrypt the written bytes with the envelope (seal_value, encrypt_value of secure_transport, or the value_container envelope).
+
+| Record (schema name) | Functions | Fields after the schema name and version |
+| :--- | :--- | :--- |
+| `request` | `backend_api_container_request_encode` / `_decode` | method (text), path (text), headers (bytes), body (bytes), idempotency (text) |
+| `response` | `backend_api_container_response_encode` / `_decode` | status (uint), headers (bytes), body (bytes), error_code (int) |
+| `webhook_event` | `backend_api_container_webhook_event_encode` / `_decode` | event (text), timestamp (uint), signature (bytes), body (bytes) |

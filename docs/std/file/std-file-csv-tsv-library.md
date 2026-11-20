@@ -651,3 +651,16 @@ $export: {
     $stmac:  { csv_streaming_parser_fsm }
 }
 ```
+
+## Value container mapping
+
+Storage format: the unified value container (docs/conventions/unified-value-container-format.md section 15), never used for in-memory values. Tier one `csv_to_container` / `csv_from_container` wraps the image unchanged and checks its sha256 on decode (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch).
+
+| Stored | Domain and subtype |
+| :--- | :--- |
+| Whole image bytes (unchanged) | byte run, domain scalar subtype byte |
+| Image content hash | address, content hash (sha256 and length) |
+| Schema name "csv_table_image", version one, kind "csv_text_image" | text, uint |
+| Table (header names, row count, cell lengths, cell bytes) | struct record; per column text name, uint run of lengths, byte run (csv_table_to_container) |
+
+Remaining: typed int and float columns as dense runs (CsvIntCell, CsvFloatCell); the dialect is not stored.

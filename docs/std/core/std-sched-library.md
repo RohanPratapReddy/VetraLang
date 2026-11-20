@@ -51,3 +51,12 @@ Events with equal time and priority run in insertion order. An event whose time 
 
 ## 6. Test plan
 Known answers from CPython with a scripted clock (`tests/stdlib/misc_modules/sched_basic`): queue order, cancel, not-due delay, partial and blocking run, action failure. Later: 1000 random events versus a sorted reference, reentrant scheduling from actions, buffer-full.
+
+## Container adapters
+
+Records of this module that cross a process, node or storage boundary are encoded as unified value container values (`docs/conventions/unified-value-container-format.md`, section 15): one sequential struct per record, never an in memory dump. Part `container` of the module; statuses are the `ERR_VALUE_CONTAINER_*` band; seal and encrypt with the crypto facing `seal_value` and `encrypt_value` of `std/crypto/secure_transport` before transfer.
+
+| Functions | Record | Layout |
+| :--- | :--- | :--- |
+| `sched_container_job_record_encode` / `_decode` | record `job_record` | schema text `job_record`, version 1, then the fields in parameter order |
+| `sched_container_sched_event_encode` / `_decode` | record `sched_event` | schema text `sched_event`, version 1, then the fields in parameter order |

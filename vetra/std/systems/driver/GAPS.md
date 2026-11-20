@@ -12,3 +12,11 @@ Status values: `done`, `subset`, `blocked`.
 | stubs | blocked | 102 stubs remain in `surface` (real hardware, OS, network or JIT only), answering the registered not-supported code |
 
 Rigorous pass done (tests/stdlib/systems): seeded differential corpora against an independent oracle for every pure function with no hidden state, every error code and band edge against the document, overflow edge cases of the bounds checks (fixed), byte buffer fuzz where the module has slice functions, and mutation_check.sh. Still open: the in-memory model parts and the stubs.
+
+## Container adapters (part `container`)
+
+| Item | Status | Notes |
+| :--- | :--- | :--- |
+| adapters driver_request, driver_reply | done | round trip, truncation, hostile count, wrong schema, every bit flip refused through seal and encryption (test `driver_container`) |
+| in memory model structs of the module | not touched | owner decision: the container is not the in memory representation |
+| public key signature trailer, compression | not built | belongs to the container module |

@@ -1,0 +1,133 @@
+$lang: 1;
+# dataframe_container.vtra : a DfFrame as one unified value container record (docs/conventions/unified-value-container-format.md section 15, columns as dense runs).
+# Record children in order: text "dataframe_frame", uint ncols, uint nrows, then per column: text name, uint dtype, byte run of nrows validity bytes (0 or 1),
+# then for DF_INT and DF_BOOL one signed run of nrows 64 bit cells (a null cell holds 0), for DF_STR one unsigned run of nrows lengths and one byte run of
+# the cell bytes back to back (a null cell has length 0). The in memory DfStore slots are not stored; decoding rebuilds them.
+#   df_to_container(&ValueLimits lim, &DfFrame f, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end, &[uint64] scratch, &[uint8] tmp) -> int64
+#       scratch holds nrows 64 bit values, tmp the larger of nrows and the longest text column in bytes; status 0 or an ERR_VALUE_CONTAINER_* code
+#   df_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &DfFrame f, &[uint64] scratch, &uint64 end) -> int64
+#       f is an initialized empty frame (df_frame_init); names, validity and text bytes are rebuilt inside its store; a module error from the store
+#       or column table is returned as its negated ERR_DF_* code
+$import: $sc::value_container;
+$import: ./errors;
+$import: ./frame;
+
+$fn:"df_to_container"(&ValueLimits lim, &DfFrame f, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end, &[uint64] scratch, &[uint8] tmp) -> int64 {
+    $var: RecordWriter w;
+    $var: uint64 c <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 j <- 0;
+    $var: &[uint8] s <- "";
+    $if (scratch.len < f.nrows || tmp.len < f.nrows) { $ret ERR_VALUE_CONTAINER_DESTINATION_TOO_SMALL; }
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "dataframe_frame");
+    value_container_record_put_uint(lim, &w, body, f.ncols);
+    value_container_record_put_uint(lim, &w, body, f.nrows);
+    c <- 0;
+    $while (c < f.ncols) {
+        value_container_record_put_text(lim, &w, body, f.cols[c].name);
+        value_container_record_put_uint(lim, &w, body, f.cols[c].dtype);
+        r <- 0;
+        $while (r < f.nrows) { $if (df_is_null(f, c, r)) { tmp[r] <- 0; } $else { tmp[r] <- 1; } r += 1; }
+        value_container_record_put_bytes(lim, &w, body, tmp[0:f.nrows]);
+        $if (f.cols[c].dtype == DF_STR) {
+            pos <- 0;
+            r <- 0;
+            $while (r < f.nrows) {
+                scratch[r] <- 0;
+                $if (!df_is_null(f, c, r)) { s <- df_get_str(f, c, r); scratch[r] <- s.len; pos += s.len; }
+                r += 1;
+            }
+            value_container_record_put_run(lim, &w, body, 0, 3, 64, scratch[0:f.nrows]);
+            $if (tmp.len < pos) { $ret ERR_VALUE_CONTAINER_DESTINATION_TOO_SMALL; }
+            pos <- 0;
+            r <- 0;
+            $while (r < f.nrows) {
+                $if (!df_is_null(f, c, r)) {
+                    s <- df_get_str(f, c, r);
+                    j <- 0;
+                    $while (j < s.len) { tmp[pos + j] <- s[j]; j += 1; }
+                    pos += s.len;
+                }
+                r += 1;
+            }
+            value_container_record_put_bytes(lim, &w, body, tmp[0:pos]);
+        } $else {
+            r <- 0;
+            $while (r < f.nrows) { scratch[r] <- df_get_int(f, c, r) as uint64; r += 1; }
+            value_container_record_put_run(lim, &w, body, 0, 2, 64, scratch[0:f.nrows]);
+        }
+        c += 1;
+    }
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"df_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &DfFrame f, &[uint64] scratch, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: uint64 ncols <- 0;
+    $var: uint64 nrows <- 0;
+    $var: uint64 dtype <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 r <- 0;
+    $var: int64 s <- 0;
+    $var: int64 k <- 0;
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    at <- f.st.nbytes;
+    s <- value_container_record_next_text(lim, buf, &rd, f.st.bytes[at:f.st.bytes.len], &len);
+    $if (s != 0) { $ret s; }
+    $if (len != 15) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ncols);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &nrows);
+    $if (s != 0) { $ret s; }
+    $if (ncols > f.cols.len || nrows > scratch.len) { $ret ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; }
+    c <- 0;
+    $while (c < ncols) {
+        at <- f.st.nbytes;
+        s <- value_container_record_next_text(lim, buf, &rd, f.st.bytes[at:f.st.bytes.len], &len);
+        $if (s != 0) { $ret s; }
+        f.st.nbytes <- at + len;
+        s <- value_container_record_next_uint(lim, buf, &rd, &dtype);
+        $if (s != 0) { $ret s; }
+        base <- f.st.nvals;
+        k <- df_col_alloc(f, f.st.bytes[at:at + len], dtype, nrows);
+        $if (k < 0) { $ret k; }
+        s <- value_container_record_next_bytes(lim, buf, &rd, f.st.valid[base:base + nrows], &len);
+        $if (s != 0) { $ret s; }
+        r <- 0;
+        $while (r < nrows) { $if (f.st.valid[base + r] > 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; } r += 1; }
+        $if (dtype == DF_STR) {
+            s <- value_container_record_next_run(lim, buf, &rd, scratch, &cnt);
+            $if (s != 0) { $ret s; }
+            $if (cnt != nrows) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+            at <- f.st.nbytes;
+            s <- value_container_record_next_bytes(lim, buf, &rd, f.st.bytes[at:f.st.bytes.len], &len);
+            $if (s != 0) { $ret s; }
+            f.st.nbytes <- at + len;
+            pos <- 0;
+            r <- 0;
+            $while (r < nrows) {
+                $if (scratch[r] > len - pos) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+                f.st.vals[base + r] <- ((((at + pos) <&s 32) | scratch[r]) as int64);
+                pos += scratch[r];
+                r += 1;
+            }
+            $if (pos != len) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+        } $else {
+            s <- value_container_record_next_run(lim, buf, &rd, scratch, &cnt);
+            $if (s != 0) { $ret s; }
+            $if (cnt != nrows) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+            r <- 0;
+            $while (r < nrows) { f.st.vals[base + r] <- scratch[r] as int64; r += 1; }
+        }
+        c += 1;
+    }
+    $ret value_container_record_close(&rd);
+}

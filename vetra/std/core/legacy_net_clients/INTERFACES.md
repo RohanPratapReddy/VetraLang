@@ -9,3 +9,7 @@ Facade `../legacy_net_clients.vtra`, parts `errors`, `ftp`, `telnet`, `nntp`. Im
 | `parse150/227/229/257` | `ftp_parse_transfer_size`, `ftp_parse_passive_v4`, `ftp_parse_passive_ext`, `ftp_parse_pwd` | none |
 
 Reused: `$sc::mail_protocols` (`mp_smtp_reply` for multi line replies, `mp_ew_decode` for RFC 2047, `mp_pop_body` for dot unstuffing), `$sn::net::http_client_date`.
+
+## Container adapters (part `container`)
+
+Names `legacy_net_clients_container_<record>_encode` and `legacy_net_clients_container_<record>_decode` for reply, command; helpers `legacy_net_clients_container_schema_put` and `legacy_net_clients_container_schema_check`. Encode takes the profile `&ValueLimits`, the fields, a scratch body buffer, the destination, the start bit and `&end`; decode takes the profile, the buffer, the start bit, one out per field (byte and text fields give a slice and `<field>_len`) and `&end`. Statuses are `ERR_VALUE_CONTAINER_*`. Imports are the submodules `$sc::value_container::errors`, `::limits`, `::record` (compile with `--root sc=<std/core>`; the tests also need `--root cr=<std/crypto>`).

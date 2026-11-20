@@ -194,3 +194,7 @@ Out-of-range values are rejected by the controller with `ERR_VMEM_POLICY_INVALID
 # 12. Cross-Links
 
 [`16-compression-engine-scope-and-layering.md`](16-compression-engine-scope-and-layering.md) · [`17-compression-codec-catalog-and-frame-formats.md`](17-compression-codec-catalog-and-frame-formats.md) · [`18-compression-stores-and-selection-policy.md`](18-compression-stores-and-selection-policy.md) · [`22-compression-determinism-errors-performance-and-tests.md`](22-compression-determinism-errors-performance-and-tests.md) · [`../../engines/memory-safety.md`](../../engines/memory-safety.md) · [`../../engines/vmem-compressed-succinct-store-note.md`](../../engines/vmem-compressed-succinct-store-note.md)
+
+## 13. Container storage forms (add-only)
+
+For storage and transfer, a compression frame and a cold `$vmem` page (tiers 4 and 5) are wrapped in the unified value container (`docs/conventions/unified-value-container-format.md` Sections 15 and 18): the frame bytes are unchanged and are checked by `cmp_frame_read` on write and on read; a page record adds tier, extent and version. Persistent quantized streams are dense scalar runs. In memory SoA streams are unchanged. Adapters: `vetra/platform/storage_container/vmem_tiers.vtra`.

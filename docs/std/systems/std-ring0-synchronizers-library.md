@@ -952,3 +952,13 @@ $export: {
     $fn: { supervisor_sync_error_message, supervisor_sync_error_is_retryable }
 }
 ```
+
+## Container adapters
+
+Records of this module that cross a process, node or storage boundary are encoded as unified value container values (`docs/conventions/unified-value-container-format.md`, section 15): one sequential struct per record, never an in memory dump. Part `container` of the module; statuses are the `ERR_VALUE_CONTAINER_*` band; seal and encrypt with the crypto facing `seal_value` and `encrypt_value` of `std/crypto/secure_transport` before transfer.
+
+| Functions | Record | Layout |
+| :--- | :--- | :--- |
+| `supervisor_sync_container_ring_message_encode` / `_decode` | record `ring_message` | schema text `ring_message`, version 1, then the fields in parameter order |
+| `supervisor_sync_container_mailbox_message_encode` / `_decode` | record `mailbox_message` | schema text `mailbox_message`, version 1, then the fields in parameter order |
+| `supervisor_sync_container_ipi_message_encode` / `_decode` | record `ipi_message` | schema text `ipi_message`, version 1, then the fields in parameter order |

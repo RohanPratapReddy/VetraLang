@@ -37,3 +37,6 @@ No part allocates. Workspaces are structs the caller declares (`$static:` or ins
 ## Behaviour contracts
 
 Deterministic encoders: output is a pure function of the arguments. Decoders validate: header fields, reserved bits, sizes, checksums (gzip CRC-32 and ISIZE, zlib Adler-32, LZ4 frame xxHash32 header, block and content, Snappy masked CRC-32C, xz CRC-32/CRC-64/SHA-256 and index and footer, bzip2 block and stream CRC, zstd xxHash64), the Huffman code sets (oversubscribed and incomplete), distances, offsets, window size (zstd and xz limits), declared content sizes. Bomb handling: the output is bounded by `dst.len` and `max_out`, a declared size larger than the ratio the format can produce is rejected before any output (`1032:1` DEFLATE, `255:1` LZ4, snappy 22:1 per preamble).
+
+Value container mapping (part `compress_container`; status `int64`, 0 or an ERR_VALUE_CONTAINER_* code; import `$sc::value_container` needs `--root cr=<std/crypto>` at build):
+* `compress_to_container`, `compress_from_container`: compressed frame image (any format of the module) (image wrap: text schema, uint version, text kind, byte run, SHA-256 address)

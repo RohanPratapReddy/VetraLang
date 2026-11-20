@@ -1,0 +1,57 @@
+$lang: 8;
+# registry_export.vtra : the transfer and storage wrapper of the error registry file err.vrg (platform/vre/registry). err.vrg keeps its own bytes (memory mapped, index sorted by code,
+# reader protocol of vre section 10); the container only carries it for distribution, with the SHA-256 of the file as a content check.
+# Record fields after tag and version: [file length uint][SHA-256 of the file, 32 byte run][file bytes]. The file must pass vrg_verify (hashes, tables, rows, name index) on write and on read.
+#
+#   storage_registry_wrap(&ValueLimits lim, &[uint8] file, &[uint8] body, &[uint8] dst, &uint64 out_len) -> status
+#   storage_registry_unwrap(&ValueLimits lim, &[uint8] wrapped, &[uint8] out, &uint64 len) -> status
+# Statuses: VRG_E_* from the registry verifier, ERR_VALUE_CONTAINER_* from the codec; a hash that does not match the bytes is ERR_VALUE_CONTAINER_SEAL_MISMATCH.
+$import: $sc::value_container;
+$import: $cr::primitives;
+$import: $vr::registry;
+$import: ./common;
+
+$fn:"storage_registry_wrap"(&ValueLimits lim, &[uint8] file, &[uint8] body, &[uint8] dst, &uint64 out_len) -> int64 {
+    $var: RecordWriter w;
+    $var: Arr[uint8:32] h;
+    $var: int64 r <- vrg_verify(file);
+    $if (r != 0) { $ret r; }
+    r <- hash_oneshot(HashAlg::Sha256, file, h[0:32]);
+    $if (r != 0) { $ret ERR_VALUE_CONTAINER_ENVELOPE_INVALID; }
+    storage_wrap_begin(lim, &w, body, STORAGE_ARTIFACT_REGISTRY);
+    value_container_record_put_uint(lim, &w, body, file.len);
+    value_container_record_put_bytes(lim, &w, body, h[0:32]);
+    value_container_record_put_bytes(lim, &w, body, file);
+    $ret storage_wrap_finish(lim, &w, body, dst, out_len);
+}
+
+$fn:"storage_registry_unwrap"(&ValueLimits lim, &[uint8] wrapped, &[uint8] out, &uint64 len) -> int64 {
+    $var: RecordReader rd;
+    $var: Arr[uint8:32] want;
+    $var: Arr[uint8:32] have;
+    $var: uint64 flen <- 0;
+    $var: uint64 hl <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 diff <- 0;
+    $var: int64 r <- storage_unwrap_open(lim, wrapped, STORAGE_ARTIFACT_REGISTRY, &rd);
+    $if (r != 0) { $ret r; }
+    r <- value_container_record_next_uint(lim, wrapped, &rd, &flen);
+    $if (r != 0) { $ret r; }
+    r <- value_container_record_next_bytes(lim, wrapped, &rd, want[0:32], &hl);
+    $if (r != 0) { $ret r; }
+    $if (hl != 32) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    r <- value_container_record_next_bytes(lim, wrapped, &rd, out, &got);
+    $if (r != 0) { $ret r; }
+    r <- storage_unwrap_close(&rd);
+    $if (r != 0) { $ret r; }
+    $if (got != flen) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    r <- hash_oneshot(HashAlg::Sha256, out[0:got], have[0:32]);
+    $if (r != 0) { $ret ERR_VALUE_CONTAINER_ENVELOPE_INVALID; }
+    $while (i < 32) { diff |= (want[i] ^ have[i]) as uint64; i += 1; }
+    $if (diff != 0) { $ret ERR_VALUE_CONTAINER_SEAL_MISMATCH; }
+    r <- vrg_verify(out[0:got]);
+    $if (r != 0) { $ret r; }
+    *len <- got;
+    $ret 0;
+}

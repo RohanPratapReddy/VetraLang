@@ -1,0 +1,84 @@
+$lang: 8;
+# vgr_profile.vtra : the container profile of a .vgr file (std/graphs/vgr). The native bytes (sections, FNV checks, hashes, decode in place) never change: the
+# container wraps them for storage and transfer, and carries a node value column as a dense run. Both forms stay readable through `storage_vgr_open_any`.
+# Record fields after tag and version: [file length uint][file bytes]. The wrapped bytes must pass vgr_view_open (magic, version, flags, section table) when written and when read;
+# section hashes are still checked by vgr_verify on the unwrapped file, as for a native file.
+#
+#   storage_vgr_wrap(&ValueLimits lim, &[uint8] file, &[uint8] body, &[uint8] dst, &uint64 out_len) -> status
+#   storage_vgr_unwrap(&ValueLimits lim, &[uint8] wrapped, &[uint8] out, &uint64 len) -> status
+#   storage_vgr_open_any(&ValueLimits lim, &[uint8] src, &[uint8] out, &uint64 len, &uint64 kind) -> status    kind 0 native (nothing copied, len = src.len), 1 wrapped (copied into out)
+#   storage_vgr_column_put(&ValueLimits lim, uint64 tag, &[uint64] vals, &[uint8] dst, &uint64 out_len) -> status   one node value column of dtype tag (int 0x4_, uint 0x5_, float 0x6_, byte 0x80)
+#   storage_vgr_column_get(&ValueLimits lim, uint64 tag, &[uint8] src, &[uint64] out, &uint64 count) -> status
+# Statuses: ERR_VGR_* from the vgr side, ERR_VALUE_CONTAINER_* from the codec. Floats follow the container value rules (canonical NaN only): a column with a NaN payload is refused, never altered.
+$import: $sc::value_container;
+$import: $sg::vgr;
+$import: ./common;
+
+$fn:"storage_vgr_wrap"(&ValueLimits lim, &[uint8] file, &[uint8] body, &[uint8] dst, &uint64 out_len) -> int64 {
+    $var: RecordWriter w;
+    $var: VgrView v;
+    $var: int64 r <- vgr_view_open(file, &v);
+    $if (r != 0) { $ret r; }
+    storage_wrap_begin(lim, &w, body, STORAGE_ARTIFACT_VGR);
+    value_container_record_put_uint(lim, &w, body, file.len);
+    value_container_record_put_bytes(lim, &w, body, file);
+    $ret storage_wrap_finish(lim, &w, body, dst, out_len);
+}
+
+$fn:"storage_vgr_unwrap"(&ValueLimits lim, &[uint8] wrapped, &[uint8] out, &uint64 len) -> int64 {
+    $var: RecordReader rd;
+    $var: VgrView v;
+    $var: uint64 flen <- 0;
+    $var: uint64 got <- 0;
+    $var: int64 r <- storage_unwrap_open(lim, wrapped, STORAGE_ARTIFACT_VGR, &rd);
+    $if (r != 0) { $ret r; }
+    r <- value_container_record_next_uint(lim, wrapped, &rd, &flen);
+    $if (r != 0) { $ret r; }
+    r <- value_container_record_next_bytes(lim, wrapped, &rd, out, &got);
+    $if (r != 0) { $ret r; }
+    r <- storage_unwrap_close(&rd);
+    $if (r != 0) { $ret r; }
+    $if (got != flen) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    r <- vgr_view_open(out[0:got], &v);
+    $if (r != 0) { $ret r; }
+    *len <- got;
+    $ret 0;
+}
+
+$fn:"storage_vgr_open_any"(&ValueLimits lim, &[uint8] src, &[uint8] out, &uint64 len, &uint64 kind) -> int64 {
+    $var: VgrView v;
+    $var: int64 r <- 0;
+    $if (src.len >= 8 && src[0] == 0x89 && src[1] == 0x56 && src[2] == 0x47 && src[3] == 0x52) {
+        r <- vgr_view_open(src, &v);
+        $if (r != 0) { $ret r; }
+        *kind <- 0;
+        *len <- src.len;
+        $ret 0;
+    }
+    r <- storage_vgr_unwrap(lim, src, out, len);
+    $if (r != 0) { $ret r; }
+    *kind <- 1;
+    $ret 0;
+}
+
+# dtype tag -> container scalar subtype (0: the tag has none)
+$fn:"storage_vgr_subtype"(uint64 tag) -> uint64 {
+    $var: uint64 hi <- tag >&s 4;
+    $if (hi == 4) { $ret VALUE_CONTAINER_SCALAR_INT; }
+    $if (hi == 5) { $ret VALUE_CONTAINER_SCALAR_UINT; }
+    $if (hi == 6) { $ret VALUE_CONTAINER_SCALAR_FLOAT; }
+    $if (tag == 0x80) { $ret VALUE_CONTAINER_SCALAR_BYTE; }
+    $ret 0;
+}
+
+$fn:"storage_vgr_column_put"(&ValueLimits lim, uint64 tag, &[uint64] vals, &[uint8] dst, &uint64 out_len) -> int64 {
+    $var: uint64 sub <- storage_vgr_subtype(tag);
+    $if (sub == 0 || !vgr_tag_ok(tag)) { $ret ERR_VGR_DTYPE; }
+    $ret storage_column_put(lim, sub, vgr_tag_width(tag) * 8, vals, dst, out_len);
+}
+
+$fn:"storage_vgr_column_get"(&ValueLimits lim, uint64 tag, &[uint8] src, &[uint64] out, &uint64 count) -> int64 {
+    $var: uint64 sub <- storage_vgr_subtype(tag);
+    $if (sub == 0 || !vgr_tag_ok(tag)) { $ret ERR_VGR_DTYPE; }
+    $ret storage_column_get(lim, sub, vgr_tag_width(tag) * 8, src, out, count);
+}

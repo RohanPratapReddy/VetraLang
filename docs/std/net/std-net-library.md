@@ -4327,3 +4327,18 @@ Libraries of the same function that were not yet named in this document. Each ma
 | :--- | :--- | :--- |
 | `pyautogui` | screen, mouse and keyboard automation | desktop input injection is a platform bridge, not built; page level automation is the browser module |
 | `puppeteer` | drives a browser over its debugging protocol | browser automation sessions of the scraping module (page, element, navigation, evaluate) |
+
+## Container adapters
+
+The unified value container (`docs/conventions/unified-value-container-format.md`) is the common format for sending and storing the messages of this module. Part `container` adds adapters; the public API above is unchanged. Each record is one sequential struct: schema name (text), version (uint 1), then the fields. Decoding verifies the whole value with the limits of the receiver first; wrong schema, wrong field kind, truncation and trailing children are refused. Sealing and encryption use the envelope of the container (`seal_value`, `open_value`, `encrypt_value`, `decrypt_value` in `std/crypto/secure_transport`).
+
+| Functions | Schema | Fields in order |
+| :--- | :--- | :--- |
+| `net_container_http_request_encode` / `_decode` | `net_http_request` version 1 | method (text), target (text), minor (uint), head (bytes), body (bytes) |
+| `net_container_http_response_encode` / `_decode` | `net_http_response` version 1 | minor (uint), status (uint), reason (text), head (bytes), body (bytes) |
+| `net_container_dns_rr_encode` / `_decode` | `net_dns_rr` version 1 | rtype (uint), rclass (uint), ttl (uint), name (text), rdata (bytes) |
+| `net_container_socket_encode` / `_decode` | `net_socket` version 1 | family (uint), kind (uint), state (uint), port (uint) |
+| `net_container_socket_address_encode` / `_decode` | `net_socket_address` version 1 | family (uint), kind (uint), port (uint), host (text) |
+| `net_container_cookie_encode` / `_decode` | `net_cookie` version 1 | name (text), value (text), domain (text), path (text), expires (int), flags (uint) |
+| `net_container_automation_result_encode` / `_decode` | `net_automation_result` version 1 | device (text), status (int), output (bytes) |
+| `net_container_scrape_page_encode` / `_decode` | `net_scrape_page` version 1 | url (text), status (uint), body (bytes) |

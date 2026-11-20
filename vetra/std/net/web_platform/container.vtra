@@ -1,0 +1,90 @@
+$lang: 1;
+# container.vtra : adapters of the records and messages of web_platform to the unified value container (docs/conventions/unified-value-container-format.md section 15).
+# Each record is one sequential struct (std/core/value_container/record): child 1 the schema name (text), child 2 the version (uint 1), then the fields in the order of the
+# parameter list; text fields are utf8 text, byte fields are opaque byte runs. Decoding verifies the whole value with the limits of the receiver first; a wrong schema, a
+# wrong field kind, missing or trailing children are refused. Statuses are ERR_VALUE_CONTAINER_* (band E14900 .. E14929). Sealing and encryption of the result:
+# value_container seal_value / envelope functions (crypto facing names in std/crypto/secure_transport/container).
+# encode: (&ValueLimits lim, fields..., &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> status
+# decode: (&ValueLimits lim, &[uint8] buf, uint64 start, outs (a byte or text field gives a slice and <field>_len), &uint64 end) -> status
+#   adapters: sse_event, storage_item
+$import: $sc::value_container::errors;
+$import: $sc::value_container::limits;
+$import: $sc::value_container::record;
+
+$fn:"web_platform_container_schema_put"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] name) {
+    value_container_record_put_text(lim, w, body, name);
+    value_container_record_put_uint(lim, w, body, 1);
+    $ret;
+}
+
+$fn:"web_platform_container_schema_check"(&ValueLimits lim, &[uint8] buf, &RecordReader rd, &[uint8] name) -> int64 {
+    $var: Arr[uint8:48] got;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- value_container_record_next_text(lim, buf, rd, got[0:48], &len);
+    $if (s != 0) { $ret s; }
+    $if (len != name.len) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $while (i < len) {
+        $if (got[i] != name[i]) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+        i += 1;
+    }
+    s <- value_container_record_next_uint(lim, buf, rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"web_platform_container_sse_event_encode"(&ValueLimits lim, &[uint8] event_type, &[uint8] data, &[uint8] event_id, uint64 has_id, int64 retry, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    web_platform_container_schema_put(lim, &w, scratch, "web_platform_sse_event");
+    value_container_record_put_text(lim, &w, scratch, event_type);
+    value_container_record_put_text(lim, &w, scratch, data);
+    value_container_record_put_text(lim, &w, scratch, event_id);
+    value_container_record_put_uint(lim, &w, scratch, has_id);
+    value_container_record_put_int(lim, &w, scratch, retry);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"web_platform_container_sse_event_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] event_type, &uint64 event_type_len, &[uint8] data, &uint64 data_len, &[uint8] event_id, &uint64 event_id_len, &uint64 has_id, &int64 retry, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- web_platform_container_schema_check(lim, buf, &rd, "web_platform_sse_event");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, event_type, event_type_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, data, data_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, event_id, event_id_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, has_id);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_int(lim, buf, &rd, retry);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"web_platform_container_storage_item_encode"(&ValueLimits lim, &[uint8] key, &[uint8] value, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    web_platform_container_schema_put(lim, &w, scratch, "web_platform_storage_item");
+    value_container_record_put_text(lim, &w, scratch, key);
+    value_container_record_put_text(lim, &w, scratch, value);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"web_platform_container_storage_item_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] key, &uint64 key_len, &[uint8] value, &uint64 value_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- web_platform_container_schema_check(lim, buf, &rd, "web_platform_storage_item");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, key, key_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, value, value_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+

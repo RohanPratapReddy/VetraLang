@@ -1,0 +1,63 @@
+$lang: 9;
+# interrupts_container : container adapters of interrupts: round trip, seal and encryption tamper rejection (every bit flip), hostile lengths, wrong schema
+$import: $tk::testkit;
+$import: $stdlib::interrupts;
+$import: $sc::value_container;
+$import: $sc::value_container_sealed;
+$buf[uint8:1024] ct_body;
+$buf[uint8:1024] ct_dst;
+$buf[uint8:1024] ct_out;
+$buf[uint8:1024] ct_plain;
+$buf[uint8:256] ct_a;
+$buf[uint8:256] ct_b;
+$fn:"ct_flips_seal"(&ValueLimits lim, &[uint8] key, uint64 end2) -> uint64 {
+    $var: uint64 k <- 0; $var: uint64 bad <- 0; $var: uint64 e <- 0;
+    $while (k < end2) {
+        ct_dst[k >&s 3] <- ct_dst[k >&s 3] ^ ((1 <&s (7 - (k & 7))) as uint8);
+        $if (value_container_seal_check(lim, key, ct_dst[0:end2 >&s 3], 0, &e) == 0) { bad += 1; }
+        ct_dst[k >&s 3] <- ct_dst[k >&s 3] ^ ((1 <&s (7 - (k & 7))) as uint8);
+        k += 1;
+    }
+    $ret bad;
+}
+$fn:"ct_flips_encrypt"(&ValueLimits lim, &[uint8] key, uint64 end2) -> uint64 {
+    $var: uint64 k <- 0; $var: uint64 bad <- 0; $var: uint64 e <- 0; $var: uint64 l <- 0;
+    $while (k < end2) {
+        ct_dst[k >&s 3] <- ct_dst[k >&s 3] ^ ((1 <&s (7 - (k & 7))) as uint8);
+        $if (value_container_envelope_decrypt(lim, key, ct_dst[0:end2 >&s 3], 0, ct_out[0:1024], &l, &e) == 0) { bad += 1; }
+        ct_dst[k >&s 3] <- ct_dst[k >&s 3] ^ ((1 <&s (7 - (k & 7))) as uint8);
+        k += 1;
+    }
+    $ret bad;
+}
+$fn:"main"() -> int64 {
+    $var: ValueLimits lim; $var: ValueLimits lu; $var: uint64 end <- 0; $var: uint64 end2 <- 0; $var: int64 r <- 0; $var: uint64 k <- 0;
+    $var: uint64 u0 <- 0; $var: uint64 u1 <- 0; $var: uint64 u2 <- 0; $var: uint64 u3 <- 0; $var: int64 i0 <- 0; $var: uint64 la <- 0; $var: uint64 lb <- 0;
+    $var: Arr[uint8:32] key; $var: Arr[uint8:16] kref; $var: Arr[uint8:12] nonce;
+    tk_init(); value_container_limits_make(1, 1, &lim); value_container_limits_make(1, 2, &lu);
+    k <- 0; $while (k < 32) { key[k] <- (k + 1) as uint8; k += 1; }
+    k <- 0; $while (k < 16) { kref[k] <- (0xA0 + k) as uint8; k += 1; }
+    k <- 0; $while (k < 12) { nonce[k] <- (0xC0 + k) as uint8; k += 1; }
+    r <- interrupts_container_irq_event_encode(&lim, 7, 8, 9, 10, ct_body[0:1024], ct_dst[0:1024], 0, &end);
+    tk_label("irq_event_encode"); tk_i64(r); tk_nl();
+    r <- interrupts_container_irq_event_decode(&lim, ct_dst[0:end >&s 3], 0, &u0, &u1, &u2, &u3, &end2);
+    tk_label("irq_event_decode"); tk_i64(r);tk_str(" "); tk_u64(u0);tk_str(" "); tk_u64(u1);tk_str(" "); tk_u64(u2);tk_str(" "); tk_u64(u3); tk_nl();
+    r <- interrupts_container_irq_event_decode(&lu, ct_dst[0:(end >&s 3) - 1], 0, &u0, &u1, &u2, &u3, &end2);
+    tk_label("irq_event_truncated"); tk_i64(r); tk_nl();
+    ct_dst[12] <- 255;
+    r <- interrupts_container_irq_event_decode(&lu, ct_dst[0:end >&s 3], 0, &u0, &u1, &u2, &u3, &end2);
+    tk_label("irq_event_hostile_count"); tk_i64(r); tk_nl();
+    r <- interrupts_container_irq_event_encode(&lim, 7, 8, 9, 10, ct_body[0:1024], ct_dst[0:1024], 0, &end);
+    r <- interrupts_container_irq_event_decode(&lu, ct_dst[0:end >&s 3], 0, &u0, &u1, &u2, &u3, &end2);
+    tk_label("irq_event_wrong_schema"); tk_i64(r); tk_nl();
+    r <- interrupts_container_irq_event_encode(&lim, 7, 8, 9, 10, ct_body[0:1024], ct_dst[0:1024], 0, &end);
+    r <- value_container_seal_value(&lim, key[0:32], kref[0:16], ct_dst[0:1024], 0, &end2);
+    tk_label("seal"); tk_i64(r); tk_nl();
+    tk_label("seal_flips_accepted"); tk_u64(ct_flips_seal(&lim, key[0:32], end2)); tk_nl();
+    r <- interrupts_container_irq_event_encode(&lim, 7, 8, 9, 10, ct_body[0:1024], ct_dst[0:1024], 0, &end);
+    r <- value_container_envelope_encrypt(&lim, key[0:32], kref[0:16], nonce[0:12], ct_dst[0:end >&s 3], ct_plain[0:1024], 0, &end2);
+    k <- 0; $while (k < (end2 >&s 3)) { ct_dst[k] <- ct_plain[k]; k += 1; }
+    tk_label("encrypt"); tk_i64(r); tk_nl();
+    tk_label("encrypt_flips_accepted"); tk_u64(ct_flips_encrypt(&lim, key[0:32], end2)); tk_nl();
+    $ret tk_finish();
+}

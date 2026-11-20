@@ -771,3 +771,13 @@ Libraries of the same function that were not yet named in this document. Each ma
 | Source library | What it does | Vetra equivalent |
 | :--- | :--- | :--- |
 | `rawpy` | reads camera raw files | media formats module (raw image headers stubs) |
+
+## Value container mapping
+
+The container is the storage value format only (`docs/conventions/unified-value-container-format.md` section 15); external formats keep their bytes and are wrapped. Part `media_formats_container`.
+
+| Value | Container form | Status |
+| :--- | :--- | :--- |
+| Image bytes (png, jpeg, wav, any container) | byte scalar run (domain 0 subtype 1) plus content hash address | Tier one, `mf_image_*` |
+| Decoded pixels (RGB, 8 bit) | tensor of pixel domain 3 packed RGB subtype 2, dims h w 3 | Tier two, `mf_pixels_*`; other pixel subtypes remain |
+| PCM samples (16 bit LPCM) | tensor of audio domain 4 subtype 0, dims frames channels | Tier two, `mf_pcm_*`; channel layout flags stay 0 (record helper writes tensor elements with flags 0), float and other widths remain |

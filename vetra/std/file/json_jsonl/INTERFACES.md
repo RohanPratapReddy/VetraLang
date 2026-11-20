@@ -12,3 +12,5 @@ Facade `../json_jsonl.vtra`, parts `json` and `jsonl`. Import `$import: $sf::jso
 Functions: `json_loads`, `json_check_duplicates`, `json_dumps` (compact or pretty), `json_pointer_get`, `json_error_code`, `jsonl_init`, `jsonl_next`, `jsonl_write`.
 
 Parts added with the language ladder: `jfloat` (`$lang: 9`, so units that import the facade compile at that level).
+
+Part `json_jsonl_container` (`$lang: 1`): `json_to_container`, `json_from_container`, `json_tree_to_container`, `json_tree_from_container`. Signatures are in the header of the part file.

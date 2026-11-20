@@ -11,3 +11,7 @@ Facade `../http_servers.vtra`, parts `errors`, `status`, `request`, `cookies`, `
 | `socketserver` servers and mixins | `HsServer` configuration; bind, serve, shutdown return `ERR_HSRV_NOT_BUILT` (E7865, added to the doc list as the not-implemented error) | sockets |
 
 Reused: `$sn::net` (`hc_status_reason`, `hc_hdr_*`, `hc_http_date_format`, `hc_http_date_parse`), `$sc::url_tools` (`ut_quote`, `ut_unquote`, `ut_guess_type`), `$sc::encoding::baseenc`.
+
+## Container adapters (part `container`)
+
+Names `http_servers_container_<record>_encode` and `http_servers_container_<record>_decode` for request, response; helpers `http_servers_container_schema_put` and `http_servers_container_schema_check`. Encode takes the profile `&ValueLimits`, the fields, a scratch body buffer, the destination, the start bit and `&end`; decode takes the profile, the buffer, the start bit, one out per field (byte and text fields give a slice and `<field>_len`) and `&end`. Statuses are `ERR_VALUE_CONTAINER_*`. Imports are the submodules `$sc::value_container::errors`, `::limits`, `::record` (compile with `--root sc=<std/core>`; the tests also need `--root cr=<std/crypto>`).

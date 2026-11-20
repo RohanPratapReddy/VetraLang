@@ -7,3 +7,5 @@ Functions (core): xl_col_index xl_col_name xl_sheet_name_check xl_serial_to_date
 Models (part `models`, `$lang: 9`; generics, closures, float64 and enums in use): sheets (add, remove, rename, find), cells, merges, range visitor closure, fixed decimal number format, float64 formula evaluator. Names of the document that took real signatures are no longer stubs.
 
 Stubs (answer the not-implemented code, need OS, network, hardware or an engine): xl_workbook_open xl_workbook_save xl_workbook_save_to_buffer xl_range_write xl_style_apply xl_defined_name_add xl_chart_add xl_image_add xl_conditional_format xl_data_validation xl_stream_read_rows xl_stream_write_rows xl_export_csv xl_import_csv xl_biff_read xl_ods_read xl_xlsb_read 
+
+Part `excel_container` (`$lang: 1`): `xl_to_container`, `xl_from_container`. Signatures are in the header of the part file.

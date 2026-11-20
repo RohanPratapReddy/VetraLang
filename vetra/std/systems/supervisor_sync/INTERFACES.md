@@ -39,3 +39,7 @@ Facade `std/systems/supervisor_sync.vtra`, parts in this folder. Import with `$i
 * Precedence: `&` binds looser than `==` and `!=`; every mask test is parenthesised.
 
 Model part `model` (level nine): closure bounded update and simulated CPU forms; test roots run at `$lang: 9`.
+
+## Container adapters
+
+Part `container` (`supervisor_sync_container_<record>_encode(lim, fields..., body, dst, start, &end)` and `_decode(lim, buf, start, &fields..., &end)`; binary and text fields take a slice and return `<field>_len`). `body` is the caller's scratch buffer. Records: ring_message, mailbox_message, ipi_message. First two children: schema name (text) and version (uint 1).

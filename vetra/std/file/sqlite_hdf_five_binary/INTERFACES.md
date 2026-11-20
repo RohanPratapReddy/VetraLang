@@ -7,3 +7,5 @@ Functions (core): bf_starts bf_sqlite_header bf_sqlite_varint bf_npy_header bf_s
 Models (part `models`, `$lang: 9`; generics, closures, float64 and enums in use): sqlite open, record cursor, wal, hdf5 superblock, npy load and save, safetensors table, tfrecord, struct pack and unpack. Names of the document that took real signatures are no longer stubs.
 
 Stubs (answer the not-implemented code, need OS, network, hardware or an engine): bf_sqlite_execute bf_sqlite_backup bf_sqlite_create_function bf_dbm_open bf_shelve_open bf_safetensors_save bf_npz_load bf_pickle_loads_safe bf_gds_load 
+
+Value container (part `sqlite_hdf_five_binary_container`): bf_image_to_container bf_image_from_container

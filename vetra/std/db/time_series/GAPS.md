@@ -8,3 +8,10 @@
 | gap filling, interpolation, rolling windows, rate, quantiles | functions | stub | |
 | retention, continuous queries, compression, out of order writes | functions | stub | storage engine |
 | client classes (InfluxDB, QuestDB, Timescale) | classes | stub | |
+
+## Value container mapping
+
+| Stored | Domain / subtype | What remains |
+| :--- | :--- | :--- |
+| series times and values | scalar signed dense runs of 64 bits (struct record around them) | values are int64 only; float series would use bit pattern runs, none exist; no line protocol image wrap |
+| series name, step, origin | text, scalar int | tags and field sets do not exist in the module |

@@ -1,0 +1,85 @@
+$lang: 9;
+# media_formats_container : generic image wrap as a container record, canonical check, decode, byte exact compare, hash tamper refused, adapters
+$import: $tk::testkit;
+$import: $sc::value_container;
+$import: $sf::media_formats;
+$buf[uint8:1024] body;
+$buf[uint8:1024] dst;
+$buf[uint8:1024] dst2;
+$buf[uint8:256] out;
+$buf[uint8:6] px;
+$buf[uint8:6] px2;
+$buf[uint8:8] pcm;
+$buf[uint8:8] pcm2;
+$fn:"main"() -> int64 {
+    $var: ValueLimits lim;
+    $var: ValueLimits lu;
+    $var: uint64 end <- 0;
+    $var: uint64 end2 <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 same <- 1;
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    $var: int64 r <- 0;
+    tk_init();
+    value_container_limits_make(1, 0, &lim);
+    value_container_limits_make(1, 2, &lu);
+    r <- mf_image_to_container(&lim, "RIFF....WAVEfmt data", body[0:1024], dst[0:1024], 0, &end);
+    tk_label("encode"); tk_i64(r); tk_nl();
+    r <- value_container_canonical_check(dst[0:end >&s 3], &lim, 0);
+    tk_label("canonical"); tk_i64(r); tk_nl();
+    r <- mf_image_from_container(&lim, dst[0:end >&s 3], 0, out[0:256], &n, &end2);
+    tk_label("decode"); tk_i64(r); tk_nl();
+    tk_label("equal"); tk_u64(out[0:n] == "RIFF....WAVEfmt data"); tk_u64(end2 == end); tk_nl();
+    r <- mf_image_to_container(&lim, out[0:n], body[0:1024], dst2[0:1024], 0, &end2);
+    same <- 1;
+    i <- 0;
+    $while (i < (end >&s 3)) { $if (dst[i] != dst2[i]) { same <- 0; } i += 1; }
+    tk_label("reencode_same"); tk_u64(end == end2); tk_u64(same); tk_nl();
+    i <- (end >&s 3) - 1;
+    $if (dst2[i] == 0) { dst2[i] <- 1; } $else { dst2[i] <- 0; }
+    r <- mf_image_from_container(&lim, dst2[0:end >&s 3], 0, out[0:256], &n, &end2);
+    tk_label("tamper_refused"); tk_u64(r == ERR_VALUE_CONTAINER_INVALID_VALUE); tk_nl();
+    i <- 0;
+    $while (i < 6) { px[i] <- (i * 40 + 3) as uint8; i += 1; }
+    r <- mf_pixels_to_container(&lim, px[0:6], 2, 1, body[0:1024], dst[0:1024], 0, &end);
+    tk_label("pixels_encode"); tk_i64(r); tk_nl();
+    r <- value_container_canonical_check(dst[0:end >&s 3], &lim, 0);
+    tk_label("pixels_canonical"); tk_i64(r); tk_nl();
+    r <- mf_pixels_from_container(&lim, dst[0:end >&s 3], 0, px2[0:6], &a, &b, &end2);
+    tk_label("pixels_decode"); tk_i64(r); tk_nl();
+    same <- 1;
+    i <- 0;
+    $while (i < 6) { $if (px[i] != px2[i]) { same <- 0; } i += 1; }
+    tk_label("pixels_equal"); tk_u64(same); tk_u64(a == 2); tk_u64(b == 1); tk_nl();
+    r <- mf_pixels_to_container(&lim, px[0:5], 2, 1, body[0:1024], dst[0:1024], 0, &end);
+    tk_label("pixels_bad_size"); tk_u64(r != 0); tk_nl();
+    i <- 0;
+    $while (i < 8) { pcm[i] <- (i * 31 + 5) as uint8; i += 1; }
+    r <- mf_pcm_to_container(&lim, pcm[0:8], 2, 8000, body[0:1024], dst[0:1024], 0, &end);
+    tk_label("pcm_encode"); tk_i64(r); tk_nl();
+    r <- value_container_canonical_check(dst[0:end >&s 3], &lim, 0);
+    tk_label("pcm_canonical"); tk_i64(r); tk_nl();
+    r <- mf_pcm_from_container(&lim, dst[0:end >&s 3], 0, pcm2[0:8], &a, &b, &c, &end2);
+    tk_label("pcm_decode"); tk_i64(r); tk_nl();
+    same <- 1;
+    i <- 0;
+    $while (i < 8) { $if (pcm[i] != pcm2[i]) { same <- 0; } i += 1; }
+    tk_label("pcm_equal"); tk_u64(same); tk_u64(a == 2); tk_u64(b == 8000); tk_u64(c == 8); tk_nl();
+    bad <- 0;
+    i <- 1;
+    $while (i < (end >&s 3)) {
+        r <- mf_image_from_container(&lu, dst[0:i], 0, out[0:256], &n, &end2);
+        $if (r == 0) { bad += 1; }
+        i += 1;
+    }
+    tk_label("cuts_accepted"); tk_u64(bad); tk_nl();
+    i <- 0;
+    $while (i < 8) { dst2[i] <- 255; i += 1; }
+    r <- mf_image_from_container(&lu, dst2[0:64], 0, out[0:256], &n, &end2);
+    tk_label("huge_header_refused"); tk_u64(r != 0); tk_nl();
+    $ret tk_finish();
+}

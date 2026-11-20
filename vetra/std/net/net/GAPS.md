@@ -73,3 +73,12 @@ Rigorous tests still to write: selector conformance corpus (web-platform-tests s
 | 5 scheduler state machine | done | `bs_sched_next`, `bs_crawl_run` with pipeline closure |
 | 7.1 error taxonomy | subset | 9 codes plus 7269 for an invalid selector |
 | CSS features | subset | type, universal, id, class, attribute operators, first-child, last-child, only-child, empty, nth-child with a number, odd or even; `:not`, `:has`, `:is`, `an+b`, pseudo elements, escapes, namespaces not built |
+
+## Container adapters (part `container`)
+
+| Topic | Status | Notes |
+| :--- | :--- | :--- |
+| adapters (http_request, http_response, dns_rr, socket, socket_address, cookie, automation_result, scrape_page) | done | flat field lists over `value_container/record`; first children schema name and version |
+| seal and encryption | done | through the value container envelope; tests flip every bit |
+| adapters taking the offset based structs of this module directly | subset | the adapters take logical fields; callers pass slices of their buffers |
+| streaming of bodies above the struct body limit (2^24 bits) | specified | refused with `ERR_VALUE_CONTAINER_LIMIT_EXCEEDED`; chunked bodies are for a later extension |

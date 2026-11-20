@@ -3812,3 +3812,12 @@ $ppl: (
 );
 ```
 
+
+## Container adapters
+
+Each record is one sequential struct of the unified value container (docs/conventions/unified-value-container-format.md): first child the schema name (text), second the version (uint 1), then the fields in the order shown. Statuses are the container statuses (ERR_VALUE_CONTAINER_*). Seal or encrypt the written bytes with the envelope (seal_value, encrypt_value of secure_transport, or the value_container envelope).
+
+| Record (schema name) | Functions | Fields after the schema name and version |
+| :--- | :--- | :--- |
+| `rpc_call` | `loom_networking_container_rpc_call_encode` / `_decode` | service (text), method (text), request (uint), deadline (uint), payload (bytes) |
+| `rpc_reply` | `loom_networking_container_rpc_reply_encode` / `_decode` | request (uint), status (int), payload (bytes) |

@@ -988,3 +988,15 @@ Libraries of the same function that were not yet named in this document. Each ma
 | `configobj` | nested ini like configuration | `core/configparser` (sections, options) plus nesting by dotted section names |
 | `envconfig` | struct fields from environment variables | environment access of os services mapped through a field table; not built |
 | `godotenv` | reads `.env` files into the environment | key value file reader (`core/configparser` default section style); setting the environment is os services |
+
+## Value container mapping
+
+Storage format: the unified value container (docs/conventions/unified-value-container-format.md section 15), never used for in-memory values. Tier one `cfg_to_container` / `cfg_from_container` wraps the image unchanged and checks its sha256 on decode (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch).
+
+| Stored | Domain and subtype |
+| :--- | :--- |
+| Whole image bytes (unchanged) | byte run, domain scalar subtype byte |
+| Image content hash | address, content hash (sha256 and length) |
+| Schema name "config_text_image", version one, kind "config_document_image" | text, uint |
+
+Remaining: value tree through the same preorder mapping as json_tree_to_container (tier two).

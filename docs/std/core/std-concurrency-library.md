@@ -1190,3 +1190,12 @@ Libraries of the same function that were not yet named in this document. Each ma
 | `async-trait` | macro for async methods in traits | trait and async rung; no macro needed (traits support async methods) |
 | `oneTBB` | task parallelism and concurrent containers | thread pool, parallel for and concurrent containers of the concurrency and sync modules |
 | `socket.io` | event based bidirectional web channel | channels of `std-loom-channels-library.md` over the websocket support of net |
+
+## Container adapters
+
+Records of this module that cross a process, node or storage boundary are encoded as unified value container values (`docs/conventions/unified-value-container-format.md`, section 15): one sequential struct per record, never an in memory dump. Part `container` of the module; statuses are the `ERR_VALUE_CONTAINER_*` band; seal and encrypt with the crypto facing `seal_value` and `encrypt_value` of `std/crypto/secure_transport` before transfer.
+
+| Functions | Record | Layout |
+| :--- | :--- | :--- |
+| `concurrency_container_task_message_encode` / `_decode` | record `task_message` | schema text `task_message`, version 1, then the fields in parameter order |
+| `concurrency_container_future_result_encode` / `_decode` | record `future_result` | schema text `future_result`, version 1, then the fields in parameter order |

@@ -57,3 +57,12 @@ Recorded in `tests/tools/compiler_requests.table` (rows for this module): a `$st
 The suite in `tests/stdlib/compress` already holds vectors, round trips, host tool cross checks, corruption sweeps, fuzz and bombs; the remaining needs are: mutation rows that kill the VLZ encoder decisions (rep versus match, length 2 distance limit) with larger VLZ vectors; byte exact comparison of the VLZ encoder with a second implementation inside the repository gate; zstd compressed-block cases from `--long` and dictionary frames (raw content dictionaries); xz multi-block and BCJ-free filter header negatives; LZ4 and Snappy library-made fixtures for max-window offsets in every frame variant; gzip FEXTRA, FNAME, FCOMMENT and FHCRC members made by the host tool; bit flip sweeps over streams of several blocks; the doc census extended to the examples once classes exist; path B (interpreter) twins.
 
 | constant tables (compression_constants:zlib and lzma) | vars | built | data tables added by the constants pass |
+
+## Value container mapping
+The unified value container is the storage format (docs/conventions/unified-value-container-format.md section 15); in memory values and the existing byte formats are unchanged. Part `compress_container`.
+
+| Stored form | Domain and subtype | What remains |
+| :--- | :--- | :--- |
+| compressed frame image (any format of the module) | image wrap: text schema, uint version, text kind, byte run, SHA-256 address | see note |
+
+The frame is stored opaque and verified by hash only; no per format parsing, no frame metadata fields, no streaming of frames larger than one buffer.

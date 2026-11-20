@@ -9,3 +9,6 @@ Facade `std/graphs/vgr/vpi.vtra` (`$import: $sg::vgr;`, roots `sg=<std/graphs>` 
 * Parts: errors, header (magic, table, trailer, hashes), schema, columns (codecs raw, for, delta, rle, dict), succinct (bit vectors with rank and select, Elias-Fano, ULEB, delta CSR, LOUDS chunks, balanced parentheses), model, order (tree and search builders, ORDR, TOPO), nodes, edges, writer, reader (open, load, navigation), verifier, convert (csr stores), dump (text view on demand).
 * Write: fill `VgrView` (schema, flags), `vgr_mem_layout`, a builder (`vgr_tree_build`, `vgr_graph_search` + `vgr_graph_relabel`, or `vgr_graph_from_store`, `vgr_tree_from_store`), `vgr_nodes_apply`, then `vgr_write`. Read: `vgr_open_view`, `vgr_verify` (full checks and load) or `vgr_load`, then the navigation functions.
 * `vgr_load` trusts the section bytes it decodes: run `vgr_verify` (hashes first) on untrusted files.
+
+Value container mapping (part `vgr_container`; status `int64`, 0 or an ERR_VALUE_CONTAINER_* code; import `$sc::value_container` needs `--root cr=<std/crypto>` at build):
+* `vgr_to_container`, `vgr_from_container`: .vgr image (image wrap: text schema, uint version, text kind, byte run, SHA-256 address)

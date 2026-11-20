@@ -2119,3 +2119,13 @@ Fuzz/property tests: statement-AST round trip (`compile` of random well-typed AS
 ## 24.7 Cross-links
 
 [`std-db-library.md`](std-db-library.md) (drivers, PEP 249 errors, pool FSM), [`std-db-orm-library.md`](std-db-orm-library.md) (lightweight ORMs), [`std-dataframe-library.md`](std-dataframe-library.md) (`read_sql`), [`database-engine.md`](../../engines/database-engine.md), [`std-errors-library.md`](../core/std-errors-library.md) section 13.
+
+## Value container mapping
+
+The module stores its values in the unified value container (docs/conventions/unified-value-container-format.md section 15), as the storage format only.
+
+* `orm_session_to_container` / `orm_session_from_container` (`orm_container` part): the identity map of an `OrmSession` as one record; each instance a nested record of five text column names with uint values (model, pk, state, dirty, version).
+
+| Stored | Domain / subtype | What remains |
+| :--- | :--- | :--- |
+| session identity map | struct, nested record per instance, text names + uint values | entity field values are not held by the module (only handles and state); OrmOp lists are derived and not stored; registry and metadata are not stored |

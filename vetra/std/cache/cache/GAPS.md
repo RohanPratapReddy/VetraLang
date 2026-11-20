@@ -26,3 +26,15 @@ Rigorous tests later: eviction order vs reference model, ttl boundaries, seriali
 | 4 ten operations | done on the counter model; async offload and prefetch blocked (stubs) |
 | 5 patterns, 6 pitfalls | subset: boundary check, prefix length, mutation guard, rope guard; disk save and load blocked |
 Rigorous tests later: crop vs recompute equivalence, ring rollback depth, reorder permutations.
+
+## Value container mapping
+The unified value container is the storage format (docs/conventions/unified-value-container-format.md section 15); in memory values and the existing byte formats are unchanged. Part `cache_container`.
+
+| Stored form | Domain and subtype | What remains |
+| :--- | :--- | :--- |
+| cache entry (key, value, ttl, expiry, hits, created) | struct record; key and value byte runs, metadata uint scalars | see note |
+| cache entry with tensor value | struct record; tensor segment (domain 0 element, rank, dims) | see note |
+| Kv snapshot (all used slots as one record) | struct record; uint key, int value, expiry float64 bit pattern as uint, uint tag | see note |
+| ModelState snapshot | struct record; scalars plus 64 bit uint runs (counters, no tensors in this model) | see note |
+
+Not done: Memo, Policy, Lazy snapshots; disk backend files (the DiskCache sqlite file stays external); real KV tensors (ModelState has none, so tensors appear only in the entry form); engine owned entry layout is this record.

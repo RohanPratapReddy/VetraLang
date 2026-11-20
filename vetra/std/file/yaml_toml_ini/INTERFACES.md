@@ -12,3 +12,5 @@ Facade `../yaml_toml_ini.vtra`, parts `tree`, `ini`, `toml`, `yaml`. Import `$im
 Functions: `cfg_ini_parse/write`, `cfg_toml_parse/write`, `cfg_yaml_parse/write` (the YAML parser takes a scratch table of four words per line), helpers `cfg_str`, `cfg_map_add`, `cfg_arr_add`, `cfg_map_find`, `cfg_line`. The TOML writer keeps a static path buffer (not reentrant).
 
 Part `cfgfloat` added (`$lang: 9`): float64 reads of tree numbers, `CfgResult[T]`. TOML floats are `SER_NUMTEXT` nodes.
+
+Part `yaml_toml_ini_container` (`$lang: 1`): `cfg_to_container`, `cfg_from_container`. Signatures are in the header of the part file.

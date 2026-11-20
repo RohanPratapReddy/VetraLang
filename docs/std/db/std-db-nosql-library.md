@@ -1139,3 +1139,15 @@ Libraries of the same function that were not yet named in this document. Each ma
 | `zodb` | object database for persistent objects | nosql module object persistence |
 | `go-redis` | redis client for Go | nosql module key value commands |
 | `ioredis` | redis client for Node | nosql module key value commands |
+
+## Value container mapping
+
+The module stores its values in the unified value container (docs/conventions/unified-value-container-format.md section 15), as the storage format only.
+
+* `nosql_coll_to_container` / `nosql_coll_from_container` (`nosql_container` part): the live documents of an `NsColl` as one container record, each document a nested record (text schema, JSON text); `next_id` and count kept; decoding fills an initialized empty collection. Statuses `ERR_VALUE_CONTAINER_*`.
+* `nosql_kv_to_container` / `nosql_kv_from_container`: the live entries of an `NsKv` (key text, value byte run, expire uint) and the clock as one record; dead and expired entries are dropped.
+
+| Stored | Domain / subtype | What remains |
+| :--- | :--- | :--- |
+| collection documents | struct (nested record per document) holding text | documents stay JSON text, no field level records (needs a value tree walker); the in memory scratch trees are not stored |
+| key-value entries | struct, text key, byte run value, uint expire, uint clock | no list, hash or set types exist yet |

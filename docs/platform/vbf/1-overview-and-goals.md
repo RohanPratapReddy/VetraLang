@@ -160,6 +160,7 @@ The file names of the set are unchanged by version 2.
 | 25 | [`25-streaming-merge-and-async-pipeline.md`](25-streaming-merge-and-async-pipeline.md): stream form, declaration index, hashes, merge, async protocol |
 | 26 | [`26-inode-linked-structure.md`](26-inode-linked-structure.md): `INOD` and `ELNK` sections, inode kinds and links |
 | 27 | [`27-atomic-and-vector-operations.md`](27-atomic-and-vector-operations.md): atomic operations, fences, vector types, masks and the vector operation set |
+| 28 | [`28-transport-over-the-value-container.md`](28-transport-over-the-value-container.md): VBF modules, stream chunks and code segments over the network in the unified value container; threat model, message formats |
 
 Reading order: 1, 2, 3, 4, 5, 6, 7 define the format; 9, 10, 12, 13 define its guarantees; 14, 15, 16 define its use; 17 to 20 are tooling and tests; 21 to 23 are review material. The recoverable sibling set is [`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md).
 

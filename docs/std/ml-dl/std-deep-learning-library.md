@@ -44822,3 +44822,10 @@ $bench: "mermaid_flag_decode_64_words" {
     assert_eq(decoded.len(), 0u);
 }
 ```
+
+## Value container mapping
+The module's storage values map onto the unified value container (part `model_format_container` of the library):
+
+* model format checkpoint image (VTRA_CKP, also any other magic): image wrap: text schema, uint version, text kind, byte run, SHA-256 address; functions `mdl_to_container`, `mdl_from_container`.
+
+Not done: optimizer state and checkpoint as a map struct of tensors (tier two); the image is wrapped opaque, tensors are not split into tensor segments. Float data is passed as bit patterns; the container refuses non canonical NaN.

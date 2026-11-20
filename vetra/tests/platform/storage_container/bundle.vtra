@@ -1,0 +1,126 @@
+$lang: 8;
+# bundle : slot bundles for checkpoints, process snapshots and state files: round trip of every slot kind, canonical rewrap, artifact separation, hostile inputs, hot slot encryption
+$import: $tk::testkit;
+$import: $sc::value_container;
+$import: $ps::storage_container;
+$buf[uint8:4096] body;
+$buf[uint8:4096] wr;
+$buf[uint8:4096] wr2;
+$buf[uint8:4096] plain;
+$buf[uint8:256] data;
+$buf[uint8:64] nm;
+$buf[uint8:64] key;
+$buf[uint8:16] kref;
+$buf[uint8:12] nonce;
+
+$fn:"same"(&[uint8] a, &[uint8] b, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"build"(&ValueLimits lim, uint64 artifact, &[uint8] dst, &uint64 wl) -> int64 {
+    $var: StorageBundleWriter bw;
+    $var: uint64 i <- 0;
+    $var: Arr[uint8:4] t;
+    storage_bundle_begin(lim, &bw, body[0:4096], artifact, 4);
+    storage_bundle_put_uint(lim, &bw, body[0:4096], "step", 1234567);
+    storage_bundle_put_text(lim, &bw, body[0:4096], "model", "tiny-model");
+    i <- 0;
+    $while (i < 100) { data[i] <- (i * 3) as uint8; i += 1; }
+    storage_bundle_put_tensor(lim, &bw, body[0:4096], "weights", 5, data[0:100]);
+    storage_bundle_put_bytes(lim, &bw, body[0:4096], "opaque", data[0:0]);
+    $ret storage_bundle_finish(lim, &bw, body[0:4096], dst, wl);
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: ValueLimits lim;
+    $var: StorageBundleReader br;
+    $var: uint64 wl <- 0;
+    $var: uint64 wl2 <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 num <- 0;
+    $var: uint64 dl <- 0;
+    $var: uint64 good <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    $var: int64 r <- 0;
+    $var: StorageBundleWriter bw;
+    r <- value_container_limits_make(VALUE_CONTAINER_LAYOUT_BYTES, VALUE_CONTAINER_CLASS_STORAGE, &lim);
+    tk_check("build checkpoint", build(&lim, STORAGE_ARTIFACT_CHECKPOINT, wr[0:4096], &wl) == 0);
+    tk_check("bundle is canonical", value_container_canonical_check(wr[0:wl], &lim, 0) == 0);
+    r <- storage_bundle_open(&lim, wr[0:wl], STORAGE_ARTIFACT_CHECKPOINT, &br);
+    tk_check("open", r == 0 && br.declared == 4);
+    r <- storage_bundle_next(&lim, wr[0:wl], &br, nm[0:64], &nl, &kind, &num, plain[0:4096], &dl);
+    tk_check("slot scalar", r == 0 && nl == 4 && nm[0] == 's' && kind == 0 && num == 1234567);
+    r <- storage_bundle_next(&lim, wr[0:wl], &br, nm[0:64], &nl, &kind, &num, plain[0:4096], &dl);
+    tk_check("slot text", r == 0 && nl == 5 && kind == 2 && dl == 10 && plain[0] == 't');
+    r <- storage_bundle_next(&lim, wr[0:wl], &br, nm[0:64], &nl, &kind, &num, plain[0:4096], &dl);
+    tk_check("slot tensor", r == 0 && nl == 7 && kind == 3 && num == 5 && dl == 100 && plain[99] == 41 && same(plain[0:4096], data[0:256], 100));
+    tk_check("close refused early", storage_bundle_close(&br) != 0);
+    r <- storage_bundle_next(&lim, wr[0:wl], &br, nm[0:64], &nl, &kind, &num, plain[0:4096], &dl);
+    tk_check("slot empty bytes", r == 0 && kind == 1 && dl == 0);
+    tk_check("close", storage_bundle_close(&br) == 0);
+    tk_check("read past the last slot refused", storage_bundle_next(&lim, wr[0:wl], &br, nm[0:64], &nl, &kind, &num, plain[0:4096], &dl) != 0);
+    tk_check("rebuild is identical", build(&lim, STORAGE_ARTIFACT_CHECKPOINT, wr2[0:4096], &wl2) == 0 && wl2 == wl && same(wr[0:4096], wr2[0:4096], wl));
+    tk_check("snapshot bytes differ from checkpoint", build(&lim, STORAGE_ARTIFACT_SNAPSHOT, wr2[0:4096], &wl2) == 0 && !same(wr[0:4096], wr2[0:4096], wl));
+    tk_check("artifact mismatch refused", storage_bundle_open(&lim, wr[0:wl], STORAGE_ARTIFACT_SNAPSHOT, &br) == ERR_VALUE_CONTAINER_BAD_STRUCT);
+    tk_check("unknown artifact refused", storage_bundle_open(&lim, wr[0:wl], STORAGE_ARTIFACT_VGR, &br) == ERR_VALUE_CONTAINER_INVALID_VALUE);
+    storage_bundle_begin(&lim, &bw, body[0:4096], STORAGE_ARTIFACT_STATE, 2);
+    storage_bundle_put_uint(&lim, &bw, body[0:4096], "generation", 7);
+    tk_check("declared count enforced", storage_bundle_finish(&lim, &bw, body[0:4096], wr2[0:4096], &wl2) == ERR_VALUE_CONTAINER_BAD_STRUCT);
+    storage_bundle_begin(&lim, &bw, body[0:4096], STORAGE_ARTIFACT_VGR, 0);
+    tk_check("writer refuses a non bundle artifact", storage_bundle_finish(&lim, &bw, body[0:4096], wr2[0:4096], &wl2) == ERR_VALUE_CONTAINER_INVALID_VALUE);
+    storage_bundle_begin(&lim, &bw, body[0:4096], STORAGE_ARTIFACT_STATE, 1);
+    data[0] <- 0xff; data[1] <- 0xfe;
+    storage_bundle_put_text(&lim, &bw, body[0:4096], "bad", data[0:2]);
+    tk_check("text that is not utf8 refused", storage_bundle_finish(&lim, &bw, body[0:4096], wr2[0:4096], &wl2) != 0);
+    # hostile
+    build(&lim, STORAGE_ARTIFACT_CHECKPOINT, wr[0:4096], &wl);
+    i <- 1;
+    bad <- 0;
+    $while (i < wl) {
+        $if (storage_bundle_open(&lim, wr[0:i], STORAGE_ARTIFACT_CHECKPOINT, &br) == 0) { bad += 1; }
+        i += 1;
+    }
+    tk_check("every truncation refused", bad == 0);
+    wr[wl] <- 0;
+    tk_check("trailing byte refused", storage_bundle_open(&lim, wr[0:wl + 1], STORAGE_ARTIFACT_CHECKPOINT, &br) != 0);
+    i <- 0;
+    bad <- 0;
+    $while (i < wl * 8) {
+        wr[i // 8] <- wr[i // 8] ^ (1 <&s (i & 7)) as uint8;
+        r <- storage_bundle_open(&lim, wr[0:wl], STORAGE_ARTIFACT_CHECKPOINT, &br);
+        $if (r == 0) {
+            good <- 0;
+            $while (good < 4 && r == 0) {
+                r <- storage_bundle_next(&lim, wr[0:wl], &br, nm[0:64], &nl, &kind, &num, plain[0:4096], &dl);
+                good += 1;
+            }
+        }
+        wr[i // 8] <- wr[i // 8] ^ (1 <&s (i & 7)) as uint8;
+        i += 1;
+    }
+    tk_check("every single bit flip walks without a trap", i == wl * 8);
+    # hot slot encryption
+    i <- 0;
+    $while (i < 32) { key[i] <- (i + 1) as uint8; i += 1; }
+    i <- 0;
+    $while (i < 16) { kref[i] <- (0xa0 + i) as uint8; i += 1; }
+    i <- 0;
+    $while (i < 12) { nonce[i] <- (i + 5) as uint8; i += 1; }
+    r <- storage_bundle_seal_hot(&lim, key[0:32], kref[0:16], nonce[0:12], wr[0:wl], wr2[0:4096], &end);
+    tk_check("seal hot", r == 0 && end > wl * 8);
+    wl2 <- (end + 7) >&s 3;
+    r <- storage_bundle_open_hot(&lim, key[0:32], wr2[0:wl2], plain[0:4096], &dl);
+    tk_check("open hot", r == 0 && dl == wl && same(plain[0:4096], wr[0:4096], wl));
+    key[0] <- 0x77;
+    tk_check("wrong key refused", storage_bundle_open_hot(&lim, key[0:32], wr2[0:wl2], plain[0:4096], &dl) != 0);
+    key[0] <- 1;
+    wr2[wl2 - 1] <- ((wr2[wl2 - 1] as uint64) ^ 1) as uint8;
+    tk_check("tag flip refused", storage_bundle_open_hot(&lim, key[0:32], wr2[0:wl2], plain[0:4096], &dl) != 0);
+    $ret tk_finish();
+}

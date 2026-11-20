@@ -23,3 +23,14 @@ $fn:"tsdb_resample"(&[int64] ts, &[int64] val, int64 step, int64 origin, uint64 
 Times before the origin floor correctly (bucket of -5 with step 60 is -60). Unsorted input is rejected, not sorted. Mean is the integer quotient (toward zero). The line protocol writer escapes the measurement only; tag keys and values must already be escaped by the caller.
 ## 6. Test plan
 `tests/stdlib/misc_modules/time_series_basic`: bucket arithmetic with origins and negative times, every aggregate on a 5 sample series, errors, line protocol. Later: random series against a straightforward model, 100000 samples.
+
+## Value container mapping
+
+The module stores its values in the unified value container (docs/conventions/unified-value-container-format.md section 15), as the storage format only.
+
+* `tsdb_series_to_container` / `tsdb_series_from_container` (`time_series_container` part): a series (name text, step and origin int, count uint, times as a signed 64 bit run, values as a signed 64 bit run) as one record; decoding rechecks time order.
+
+| Stored | Domain / subtype | What remains |
+| :--- | :--- | :--- |
+| series times and values | scalar signed dense runs of 64 bits (struct record around them) | values are int64 only; float series would use bit pattern runs, none exist; no line protocol image wrap |
+| series name, step, origin | text, scalar int | tags and field sets do not exist in the module |

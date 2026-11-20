@@ -174,3 +174,12 @@ f.quit().unwrap();
 5. NNTP stub: capability parse and `ERR_LEGACY_UNSUPPORTED` for unfixtured commands; `nntp_decode_header` RFC 2047.
 6. Error mapping: each 4xx/5xx and EOF to the right `LegacyNetErrorKind`.
 7. Timeout and oversize line handling.
+
+## Container adapters
+
+The unified value container (`docs/conventions/unified-value-container-format.md`) is the common format for sending and storing the messages of this module. Part `container` adds adapters; the public API above is unchanged. Each record is one sequential struct: schema name (text), version (uint 1), then the fields. Decoding verifies the whole value with the limits of the receiver first; wrong schema, wrong field kind, truncation and trailing children are refused. Sealing and encryption use the envelope of the container (`seal_value`, `open_value`, `encrypt_value`, `decrypt_value` in `std/crypto/secure_transport`).
+
+| Functions | Schema | Fields in order |
+| :--- | :--- | :--- |
+| `legacy_net_clients_container_reply_encode` / `_decode` | `legacy_net_clients_reply` version 1 | protocol (uint), code (uint), text (text) |
+| `legacy_net_clients_container_command_encode` / `_decode` | `legacy_net_clients_command` version 1 | protocol (uint), verb (text), argument (text) |

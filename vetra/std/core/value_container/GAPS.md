@@ -19,11 +19,13 @@ Status words: `done` (built and tested), `subset` (part built, the rest named), 
 | 7.2 | fast path for `B <= 64` | subset | the reference reads `K` through the bit reader (a byte loop); a single wide load is a later optimization |
 | 8 | canonical rules R1 to R16 | done | enforced by the decoder; 87 rejection cases in the tests |
 | 9 | limits, check order, errors | done | three limit classes; the checks of Section 9 in that order |
-| 11.1 | seal | done | HMAC-SHA-256 trailer; a public key signature trailer is not built |
-| 11.2 | encryption wrapper | done | ChaCha20-Poly1305; AES-GCM and the extended nonce variant are not offered |
+| 11.1 | seal | done (module `value_container_sealed`) | HMAC-SHA-256 trailer; a public key signature trailer is not built |
+| 11.2 | encryption wrapper | done (module `value_container_sealed`) | ChaCha20-Poly1305; AES-GCM and the extended nonce variant are not offered |
 | 15 | wiring into storage, transfer and std modules | specified | later work; this module is the codec only |
 | 17 | `transcode` between layouts | specified | decode then encode does it today |
 
 ## Test coverage (targeted, `tests/stdlib/value_container`)
 
 Bit exact vectors (scalar subtypes, packed and mapped layouts, text, struct, tensor, address, chunks), 87 rejection cases, hostile lengths and nesting bombs, every single bit flip of nine valid values in all layouts (no trap, accepted flips re-encode identically), seal and encryption against independently computed HMAC and ChaCha20-Poly1305 with every bit flip refused. Rigorous differential and fuzz tests, and performance measurement, are for the final pass.
+
+Record helpers (`record`, `record_helpers`): done; tests `record` and `record_roundtrip`. Open: sorted-key map builder, strided tensor writer. The dimension hint is canonical only in a tensor and its element segment (0 elsewhere, `ERR_VALUE_CONTAINER_BAD_RUN_META`).

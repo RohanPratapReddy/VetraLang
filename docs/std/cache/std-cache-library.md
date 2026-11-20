@@ -637,3 +637,13 @@ All 10 operations work uniformly across `ModelStateCache`, custom architectures 
 1. **Token Boundary Merging (BPE Merge Protection):** Always terminate cached prefixes with an explicit clean delimiter (`\n` or `<|im_end|>\n`) so Byte-Pair Encoding (`BPE`) does not merge the last prefix character with the first query character (`ERR_CACHE_BPE_BOUNDARY_MERGE`).
 2. **In-Place Mutation Concurrency:** Because decoding mutates state caches in-place, Vetra forbids sharing one `&mut ModelStateCache` / `&mut DynamicCache` concurrently across request threads (`ERR_CACHE_CONCURRENT_MUTATION`); use `clone()` (`deepcopy`) or COW `PagedStateCache` blocks.
 3. **RoPE Positional Embeddings & Non-Reversible State Integrity:** Never middle-slice sequence slots carrying `PosEncodingKind::RoPE` without explicit RoPE re-rotation (`ERR_CACHE_ROPE_SLICE_CORRUPTION`) — always crop strictly from the tail via `.crop(max_length)`; for recurrent/linear-delta layers (`DeltaRuleUpdate`, `InPlaceStateTransition` on Kimi Linear, Mamba, RWKV), set `checkpoint_stride > 0` so `StateCheckpointRing` preserves exact rollback states.
+
+## Value container mapping
+The module's storage values map onto the unified value container (part `cache_container` of the library):
+
+* cache entry (key, value, ttl, expiry, hits, created): struct record; key and value byte runs, metadata uint scalars; functions `cache_entry_to_container`, `cache_entry_from_container`.
+* cache entry with tensor value: struct record; tensor segment (domain 0 element, rank, dims); functions `cache_entry_tensor_to_container`, `cache_entry_tensor_from_container`.
+* Kv snapshot (all used slots as one record): struct record; uint key, int value, expiry float64 bit pattern as uint, uint tag; functions `cache_kv_to_container`, `cache_kv_from_container`.
+* ModelState snapshot: struct record; scalars plus 64 bit uint runs (counters, no tensors in this model); functions `cache_model_state_to_container`, `cache_model_state_from_container`.
+
+Not done: Memo, Policy, Lazy snapshots; disk backend files (the DiskCache sqlite file stays external); real KV tensors (ModelState has none, so tensors appear only in the entry form); engine owned entry layout is this record. Float data is passed as bit patterns; the container refuses non canonical NaN.

@@ -32,3 +32,7 @@ Hash inputs of directory packages as data, no digest computed (modules document 
 | `build_main.vtra` | command line driver: stdin `PB cat tab bind stream` header and bytes, stdout the ELF, stderr `err CODE LINE MESSAGE`, status 1 |
 
 Scripts: `vdk_pipeline_build.sh [-t TARGET] SOURCE OUTPUT` (flat import closure by `frontend/units/resolve.sh`, bindings by `bind.awk`, exit 0, 1 front end refusal, 2 lowering or driver failure); `vdk_pipeline_census.sh` (which files of the compiler, front end and VBF sources the chain compiles; run and compare with the bootstrap compiler where a file has a `main`); `vdk_pipeline_blockers.sh SOURCE` (every refused function, by stubbing the refused ones one by one). Tests: `tests/platform/vdk/pipeline/run.sh`.
+
+## `transport` (not in the facade; roots vdk vbf sc cr)
+
+`transport.vtra`: `vdk_pipeline_send`, `vdk_pipeline_receive`, `vdk_pipeline_result` on byte buffers (length prefixed messages: job, manifest, frames); `transport_main.vtra`: driver over standard input and output (`PT send ...` / `PT receive ...` header line). Design: `docs/platform/vbf/28-transport-over-the-value-container.md`. Tests: `tests/platform/vbf/run.sh` (`transport_cli.sh`).

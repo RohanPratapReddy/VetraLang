@@ -2325,3 +2325,11 @@ $ppl: (
 );
 ```
 
+
+## Container adapters
+
+Each record is one sequential struct of the unified value container (docs/conventions/unified-value-container-format.md): first child the schema name (text), second the version (uint 1), then the fields in the order shown. Statuses are the container statuses (ERR_VALUE_CONTAINER_*). Seal or encrypt the written bytes with the envelope (seal_value, encrypt_value of secure_transport, or the value_container envelope).
+
+| Record (schema name) | Functions | Fields after the schema name and version |
+| :--- | :--- | :--- |
+| `credential_token` | `loom_identity_container_credential_token_encode` / `_decode` | subject (text), tenant (text), scope (text), issued (uint), expires (uint), signature (bytes) |

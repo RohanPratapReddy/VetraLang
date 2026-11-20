@@ -1,0 +1,63 @@
+$lang: 1;
+# send.vtra : the sender state and the message builders. Every message gets the next counter of its sender (strictly increasing, starting at 1), which is what the receiver's replay
+# check and the encryption nonce rely on; a sender object is therefore never shared between two keys or two processes.
+#   vbf_transport_tx_open(&VbfTransportTx tx, sender, stream)
+#   vbf_transport_send_manifest(&ValueLimits, &VbfTransportKeys, &VbfTransportTx, &VbfTransportSplit, scratch, dst, &len) -> status    the frame addresses, form, sizes
+#   vbf_transport_send_frame(&ValueLimits, &VbfTransportKeys, &VbfTransportTx, &VbfTransportSplit, &[uint8] image, i, scratch, dst, &len) -> status   frame i with its own address
+#   vbf_transport_send_wanted(&ValueLimits, &VbfTransportKeys, &VbfTransportTx, &VbfTransportSplit, &[uint8] want_refs, nrefs, &[uint8] image, scratch, dst, &len, &uint64 sent_seq) -> status
+#       the frame the receiver asked for by address: the first address of the want list that is still unsent (call once per frame); sent_seq receives the frame index
+$import: ./errors;
+$import: ./wire;
+$import: ./split;
+
+$struct:VbfTransportTx { uint64 sender; uint64 counter; uint64 stream; }
+
+$buf[uint8:10496] vbf_transport_refbuf;
+$buf[uint8:8] vbf_transport_empty;
+
+$fn:"vbf_transport_tx_open"(&VbfTransportTx tx, uint64 sender, uint64 stream) {
+    tx.sender <- sender & 0xFFFFFFFF; tx.counter <- 0; tx.stream <- stream;
+    $ret;
+}
+
+$fn:"vbf_transport_msg_clear"(&VbfTransportMsg m) {
+    m.kind <- 0; m.sender <- 0; m.counter <- 0; m.stream <- 0; m.seq <- 0; m.total <- 0; m.offset <- 0; m.part_kind <- 0; m.aux_a <- 0; m.aux_b <- 0; m.total_bytes <- 0;
+    m.nrefs <- 0; m.text_a_len <- 0; m.text_b_len <- 0; m.payload_len <- 0; m.complete <- 0; m.missing <- 0;
+    $ret;
+}
+
+$fn:"vbf_transport_msg_begin"(&VbfTransportMsg m, &VbfTransportTx tx, uint64 kind) {
+    vbf_transport_msg_clear(m);
+    tx.counter += 1;
+    m.kind <- kind; m.sender <- tx.sender; m.counter <- tx.counter; m.stream <- tx.stream;
+    $ret;
+}
+
+$fn:"vbf_transport_send_manifest"(&ValueLimits lim, &VbfTransportKeys keys, &VbfTransportTx tx, &VbfTransportSplit s, &[uint8] scratch, &[uint8] dst, &uint64 len) -> int64 {
+    $var: VbfTransportMsg m;
+    $var: int64 r <- vbf_transport_split_records(s, vbf_transport_refbuf[0:10496]);
+    $if (r != 0) { $ret r; }
+    vbf_transport_msg_begin(&m, tx, VBF_TRANSPORT_KIND_MANIFEST);
+    m.total <- s.nframes; m.total_bytes <- s.total; m.aux_a <- s.form; m.nrefs <- s.nframes;
+    $ret vbf_transport_pack(lim, keys, &m, vbf_transport_refbuf[0:s.nframes * 41], vbf_transport_empty[0:0], vbf_transport_empty[0:0], vbf_transport_empty[0:0], scratch, dst, len);
+}
+
+$fn:"vbf_transport_send_frame"(&ValueLimits lim, &VbfTransportKeys keys, &VbfTransportTx tx, &VbfTransportSplit s, &[uint8] image, uint64 i, &[uint8] scratch, &[uint8] dst, &uint64 len) -> int64 {
+    $var: VbfTransportMsg m;
+    $var: int64 r <- 0;
+    $if (i >= s.nframes) { $ret ERR_VBF_TRANSPORT_SPLIT_REFUSED; }
+    r <- vbf_transport_split_record(s, i, vbf_transport_refbuf[0:41]);
+    $if (r != 0) { $ret r; }
+    vbf_transport_msg_begin(&m, tx, VBF_TRANSPORT_KIND_FRAME);
+    m.seq <- i; m.total <- s.nframes; m.offset <- s.off[i]; m.part_kind <- s.kind[i]; m.aux_a <- s.aux[i]; m.aux_b <- s.form; m.total_bytes <- s.total; m.nrefs <- 1;
+    $ret vbf_transport_pack(lim, keys, &m, vbf_transport_refbuf[0:41], vbf_transport_empty[0:0], vbf_transport_empty[0:0], image[s.off[i]:s.off[i] + s.len[i]], scratch, dst, len);
+}
+
+$fn:"vbf_transport_send_wanted"(&ValueLimits lim, &VbfTransportKeys keys, &VbfTransportTx tx, &VbfTransportSplit s, &[uint8] want, uint64 nwant, &[uint8] image, &[uint8] scratch, &[uint8] dst, &uint64 len, &uint64 sent) -> int64 {
+    $var: int64 at <- 0;
+    $if (nwant == 0 || want.len < nwant * 41) { $ret ERR_VBF_TRANSPORT_UNKNOWN_REFERENCE; }
+    at <- vbf_transport_split_find(s, want[0:41]);
+    $if (at < 0) { $ret ERR_VBF_TRANSPORT_UNKNOWN_REFERENCE; }
+    *sent <- at as uint64;
+    $ret vbf_transport_send_frame(lim, keys, tx, s, image, at as uint64, scratch, dst, len);
+}

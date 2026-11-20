@@ -7,3 +7,5 @@ Functions (core): pd_starts pd_header pd_startxref pd_ooxml_check pd_page_check 
 Models (part `models`, `$lang: 9`; generics, closures, float64 and enums in use): open summaries, xref repair, text extract, render size, split and merge maps, docx paragraph, table and style xml. Names of the document that took real signatures are no longer stubs.
 
 Stubs (answer the not-implemented code, need OS, network, hardware or an engine): pd_pdf_save pd_pdf_page_get pd_pdf_decrypt pd_pdf_encrypt pd_pdf_form_fill pd_pdf_sign pd_pdf_verify pd_pdf_redact pd_docx_save pd_docx_to_pdf pd_pptx_slide_add pd_xlsx_bridge pd_font_embed 
+
+Part `pdf_docx_container` (`$lang: 1`): `pd_to_container`, `pd_from_container`. Signatures are in the header of the part file.

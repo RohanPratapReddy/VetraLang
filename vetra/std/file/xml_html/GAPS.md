@@ -12,3 +12,15 @@ Rigorous tests still to write: XML conformance corpus (well-formed and not), ent
 | 5B.5 sanitizer | blocked | not built |
 | 6.2 error enum | subset | 8640, 8641, 8643, 8650, 8651, 8652, 8656 produced |
 | 6.4 security | subset | entity declarations blocked, no external loads, depth, attribute and node limits; no entity expansion exists, so no expansion budget |
+
+## Value container mapping
+
+Storage format: the unified value container (docs/conventions/unified-value-container-format.md section 15), never used for in-memory values. Tier one `xml_to_container` / `xml_from_container` wraps the image unchanged and checks its sha256 on decode (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch).
+
+| Stored | Domain and subtype |
+| :--- | :--- |
+| Whole image bytes (unchanged) | byte run, domain scalar subtype byte |
+| Image content hash | address, content hash (sha256 and length) |
+| Schema name "xml_document_image", version one, kind "markup_document_image" | text, uint |
+
+Remaining: node tree as struct (tier two).

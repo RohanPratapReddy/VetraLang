@@ -1170,3 +1170,11 @@ $bench: "interrupts_top_half_enqueue" {
 > **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`. The authoritative manifest is Section 9.1 (updated in this revision to include every new symbol); nothing is exported twice.
 
 > **PENDING CONVENTION (R2-G1-09)**: `$@ InterruptHandler(...)`, `$@ CustomInterrupt(...)`, `$@ IrqCriticalSection`, `$@ IrqNoAllocGuard` are written with a space after `$@` in the original text; the conventions define `$@Name` without a space. Spelling normalised in new text; original lines retained. Rust `#[interrupt]` (cortex-m-rt) / `#[entry]`, C `__attribute__((interrupt))`, C++ `[[gnu::interrupt]]`, Java none, Python none. The lint id `W_IRQ_LONG_CRITICAL` is pending the engine lint registry (R2-B2-02).
+
+## Container adapters
+
+Records of this module that cross a process, node or storage boundary are encoded as unified value container values (`docs/conventions/unified-value-container-format.md`, section 15): one sequential struct per record, never an in memory dump. Part `container` of the module; statuses are the `ERR_VALUE_CONTAINER_*` band; seal and encrypt with the crypto facing `seal_value` and `encrypt_value` of `std/crypto/secure_transport` before transfer.
+
+| Functions | Record | Layout |
+| :--- | :--- | :--- |
+| `interrupts_container_irq_event_encode` / `_decode` | record `irq_event` | schema text `irq_event`, version 1, then the fields in parameter order |

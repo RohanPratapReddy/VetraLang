@@ -1,0 +1,89 @@
+$lang: 1;
+# nosql_container : a collection and a key-value store encoded as container records, canonical check, decoded and compared, re-encoded identically; hostile cuts refused
+$import: $tk::testkit;
+$import: $sc::value_container;
+$import: $sd::nosql;
+$buf[uint8:2048] arena;
+$buf[NsDoc:8] docs;
+$buf[SerNode:64] nodes;
+$buf[uint8:512] sarena;
+$buf[uint8:2048] arena2;
+$buf[NsDoc:8] docs2;
+$buf[uint8:256] karena;
+$buf[NsKvEnt:8] kents;
+$buf[uint8:256] karena2;
+$buf[NsKvEnt:8] kents2;
+$buf[uint8:2048] body;
+$buf[uint8:512] cbody;
+$buf[uint8:512] seg;
+$buf[uint8:2048] dst;
+$buf[uint8:2048] dst2;
+$static: NsColl a;
+$static: NsColl b;
+$static: NsKv ka;
+$static: NsKv kb;
+$fn:"main"() -> int64 {
+    $var: ValueLimits lim;
+    $var: ValueLimits lu;
+    $var: uint64 end <- 0;
+    $var: uint64 end2 <- 0;
+    $var: uint64 id <- 0;
+    $var: uint64 same <- 1;
+    $var: uint64 bad <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 g <- 0;
+    $var: int64 r <- 0;
+    tk_init();
+    value_container_limits_make(1, 0, &lim);
+    value_container_limits_make(1, 2, &lu);
+    ns_coll_init(&a, arena[0:2048], docs[0:8], nodes[0:64], sarena[0:512]);
+    ns_coll_init(&b, arena2[0:2048], docs2[0:8], nodes[0:64], sarena[0:512]);
+    ns_insert(&a, "{\"name\":\"ann\",\"tags\":[1,2]}", &id);
+    ns_insert(&a, "{\"_id\":7,\"n\":{\"x\":true}}", &id);
+    ns_insert(&a, "{\"name\":\"bo\"}", &id);
+    ns_delete(&a, "{\"name\":\"bo\"}", 0, &f);
+    r <- nosql_coll_to_container(&lim, &a, body[0:2048], cbody[0:512], seg[0:512], dst[0:2048], 0, &end);
+    tk_label("coll_encode"); tk_i64(r); tk_nl();
+    r <- value_container_canonical_check(dst[0:end >&s 3], &lim, 0);
+    tk_label("coll_canonical"); tk_i64(r); tk_nl();
+    r <- nosql_coll_from_container(&lim, dst[0:end >&s 3], 0, &b, seg[0:512], &end2);
+    tk_label("coll_decode"); tk_i64(r); tk_str(" "); tk_u64(b.ndocs); tk_u64(b.live); tk_u64(b.next_id); tk_nl();
+    i <- 0;
+    $while (i < a.ndocs) { $if (ns_live(&a, i)) { $if (ns_doc(&a, i) != ns_doc(&b, i)) { same <- 0; } } i += 1; }
+    tk_label("coll_equal"); tk_u64(same); tk_nl();
+    r <- nosql_coll_to_container(&lim, &b, body[0:2048], cbody[0:512], seg[0:512], dst2[0:2048], 0, &end2);
+    tk_label("coll_reencode_same"); tk_u64(end == end2); tk_nl();
+    tk_label("coll_find"); r <- ns_count(&b, "{\"_id\":7}", &f); tk_i64(r); tk_u64(f); tk_nl();
+    nskv_init(&ka, karena[0:256], kents[0:8]);
+    nskv_init(&kb, karena2[0:256], kents2[0:8]);
+    nskv_set(&ka, "a", "1", 0);
+    nskv_set(&ka, "b", "hello", 10);
+    nskv_set(&ka, "c", "x", 0);
+    nskv_del(&ka, "c");
+    nskv_tick(&ka, 3);
+    r <- nosql_kv_to_container(&lim, &ka, body[0:2048], dst[0:2048], 0, &end);
+    tk_label("kv_encode"); tk_i64(r); tk_nl();
+    r <- value_container_canonical_check(dst[0:end >&s 3], &lim, 0);
+    tk_label("kv_canonical"); tk_i64(r); tk_nl();
+    r <- nosql_kv_from_container(&lim, dst[0:end >&s 3], 0, &kb, &end2);
+    tk_label("kv_decode"); tk_i64(r); tk_str(" "); tk_u64(nskv_len(&kb)); tk_nl();
+    same <- 1;
+    $if (nskv_get(&kb, "a", &f) != "1" || f != 1) { same <- 0; }
+    $if (nskv_get(&kb, "b", &f) != "hello" || f != 1) { same <- 0; }
+    $if (nskv_ttl(&kb, "b") != nskv_ttl(&ka, "b") || nskv_ttl(&kb, "a") != -1) { same <- 0; }
+    tk_label("kv_equal"); tk_u64(same); tk_i64(nskv_ttl(&kb, "b")); tk_nl();
+    r <- nosql_kv_to_container(&lim, &kb, body[0:2048], dst2[0:2048], 0, &end2);
+    tk_label("kv_reencode_same"); tk_u64(end == end2); tk_nl();
+    # hostile: every cut prefix of the store image is refused under the untrusted profile
+    bad <- 0;
+    i <- 1;
+    $while (i < (end >&s 3)) {
+        nskv_init(&kb, karena2[0:256], kents2[0:8]);
+        r <- nosql_kv_from_container(&lu, dst[0:i], 0, &kb, &end2);
+        $if (r == 0) { bad += 1; }
+        i += 1;
+    }
+    tk_label("kv_cuts_accepted"); tk_u64(bad); tk_nl();
+    $ret tk_finish();
+}

@@ -32,3 +32,11 @@ Done: single thread step tests (statuses, errors, rings, mailbox, inbox, tagged 
 Later (rigorous): a model checking interleaving simulator for the gate, ring, seq, epoch and ticket protocols; memory-order litmus tests on weak architectures (AArch64, RISC-V); stalled reader and full retire ring stress; NMI-style reentrancy tests (a higher context calling the same primitive on the same object); fuzzing of hostile budgets and addresses; the `$stmac` machines against the compiler's own state machine support.
 
 Rigorous pass (tests/stdlib/systems rigorous_ssync_tables): all three state machines checked for every (state, event) pair against the document and the error band messages, retryable and status flags. The interleaving simulator above is still open.
+
+## Container adapters (part `container`)
+
+| Item | Status | Notes |
+| :--- | :--- | :--- |
+| adapters ring_message, mailbox_message, ipi_message | done | round trip, truncation, hostile count, wrong schema, every bit flip refused through seal and encryption (test `supervisor_sync_container`) |
+| in memory model structs of the module | not touched | owner decision: the container is not the in memory representation |
+| public key signature trailer, compression | not built | belongs to the container module |

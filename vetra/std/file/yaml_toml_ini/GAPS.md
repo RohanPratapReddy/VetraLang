@@ -15,3 +15,15 @@ Rigorous tests still to write: YAML test suite subset against PyYAML (block, flo
 | 5.3 .properties, 6 dotenv | blocked | not built |
 | 7 schema, typed deserialization, layering, env overrides, atomic editing | subset | `cfgfloat`: `CfgResult[T]`, `cfg_get_f64`, closure reader `cfg_get_with`; schema, layering, env, atomic editing blocked (fs) |
 | error enum | subset | 8660, 8662, 8663, 8666 to 8671, 8673, 8679 produced |
+
+## Value container mapping
+
+Storage format: the unified value container (docs/conventions/unified-value-container-format.md section 15), never used for in-memory values. Tier one `cfg_to_container` / `cfg_from_container` wraps the image unchanged and checks its sha256 on decode (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch).
+
+| Stored | Domain and subtype |
+| :--- | :--- |
+| Whole image bytes (unchanged) | byte run, domain scalar subtype byte |
+| Image content hash | address, content hash (sha256 and length) |
+| Schema name "config_text_image", version one, kind "config_document_image" | text, uint |
+
+Remaining: value tree through the same preorder mapping as json_tree_to_container (tier two).

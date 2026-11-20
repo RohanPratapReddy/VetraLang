@@ -1,0 +1,55 @@
+$lang: 1;
+# store.vtra : a small content store of frames, keyed by the SHA-256 of their bytes: what a receiver already holds is not sent again (deduplication) and is found by its address.
+# Fixed capacity (128 entries, 256 KiB of bytes), no eviction: a full store answers ERR_VBF_TRANSPORT_STORE_FULL and the caller decides (the receiver ignores it, the frame is only not cached).
+#   vbf_transport_store_open(&VbfTransportStore s)
+#   vbf_transport_store_add(&VbfTransportStore s, &[uint8] id, &[uint8] bytes) -> status          the caller has computed id; a present id is a no-op
+#   vbf_transport_store_find(&VbfTransportStore s, &[uint8] id) -> int64                          entry index or minus one
+#   vbf_transport_store_copy(&VbfTransportStore s, uint64 index, &[uint8] dst) -> uint64          bytes copied (0 when dst is too small)
+$import: ./errors;
+
+$struct:VbfTransportStore {
+    uint64 n; uint64 used;
+    Arr[uint64:128] off; Arr[uint64:128] len;
+    Arr[uint8:4096] id;
+    Arr[uint8:262144] arena;
+}
+
+$fn:"vbf_transport_store_open"(&VbfTransportStore s) {
+    s.n <- 0; s.used <- 0;
+    $ret;
+}
+
+$fn:"vbf_transport_store_find"(&VbfTransportStore s, &[uint8] id) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 same <- 0;
+    $if (id.len < 32) { $ret 0 - 1; }
+    $while (i < s.n) {
+        same <- 1;
+        k <- 0;
+        $while (k < 32) { $if (s.id[32 * i + k] != id[k]) { same <- 0; } k += 1; }
+        $if (same != 0) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"vbf_transport_store_add"(&VbfTransportStore s, &[uint8] id, &[uint8] bytes) -> int64 {
+    $var: uint64 k <- 0;
+    $if (vbf_transport_store_find(s, id) >= 0) { $ret VBF_TRANSPORT_OK; }
+    $if (s.n >= 128 || bytes.len > 262144 - s.used) { $ret ERR_VBF_TRANSPORT_STORE_FULL; }
+    $while (k < 32) { s.id[32 * s.n + k] <- id[k]; k += 1; }
+    k <- 0;
+    $while (k < bytes.len) { s.arena[s.used + k] <- bytes[k]; k += 1; }
+    s.off[s.n] <- s.used; s.len[s.n] <- bytes.len;
+    s.used += bytes.len;
+    s.n += 1;
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_store_copy"(&VbfTransportStore s, uint64 index, &[uint8] dst) -> uint64 {
+    $var: uint64 k <- 0;
+    $if (index >= s.n || dst.len < s.len[index]) { $ret 0; }
+    $while (k < s.len[index]) { dst[k] <- s.arena[s.off[index] + k]; k += 1; }
+    $ret s.len[index];
+}

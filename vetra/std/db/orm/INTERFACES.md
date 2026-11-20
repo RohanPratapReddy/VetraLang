@@ -23,3 +23,9 @@ Facade `../sqlalchemy.vtra`, parts `errors ast render stmt compile schema ddl en
 | compiler per dialect | `sql_render` with `SqlCtx` (dialect, placeholder style, literal binding) | none |
 
 Rendering is deterministic: the same tree and dialect give the same bytes. Literals are bound parameters by default (`bind_literals` 0 writes them inline for logs and tests).
+
+## Value container mapping
+
+* `orm_session_to_container` / `orm_session_from_container` (`orm_container` part): the identity map of an `OrmSession` as one record; each instance a nested record of five text column names with uint values (model, pk, state, dirty, version).
+
+The container is the storage value format only; the in memory values keep their types. Float data would be passed as bit patterns (the container refuses non canonical NaN).

@@ -384,3 +384,12 @@ c.quit().unwrap();
 8. IMAP scripted loopback: literal parsing, `fetch`/`uid`/`search`/`idle`, state errors.
 9. POP scripted loopback: `stat`/`list`/`retr`/`top`/`uidl`/`capa`.
 10. Mailbox: each of five formats add/get/remove/iterate/flush with lock; folder ops on Maildir/MH; cross-format message conversion.
+
+## Container adapters
+
+The unified value container (`docs/conventions/unified-value-container-format.md`) is the common format for sending and storing the messages of this module. Part `container` adds adapters; the public API above is unchanged. Each record is one sequential struct: schema name (text), version (uint 1), then the fields. Decoding verifies the whole value with the limits of the receiver first; wrong schema, wrong field kind, truncation and trailing children are refused. Sealing and encryption use the envelope of the container (`seal_value`, `open_value`, `encrypt_value`, `decrypt_value` in `std/crypto/secure_transport`).
+
+| Functions | Schema | Fields in order |
+| :--- | :--- | :--- |
+| `mail_protocols_container_message_encode` / `_decode` | `mail_protocols_message` version 1 | sender (text), recipient (text), subject (text), head (bytes), body (bytes) |
+| `mail_protocols_container_reply_encode` / `_decode` | `mail_protocols_reply` version 1 | code (uint), text (text) |

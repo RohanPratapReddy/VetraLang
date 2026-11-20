@@ -17,3 +17,12 @@ Status words: done, subset, blocked-by-rung, not built. Rungs: payload enums and
 Rigorous tests needed later: oracle cross-checks of MessagePack and CBOR against reference encoders on a generated corpus, JSON round trips against a reference parser, depth and size limit boundaries for every form, marshal corruption sweeps (bit flips caught by CRC, truncation at every offset), non-minimal varint rejection, float bit patterns through all three wire forms.
 
 | constant tables (pickle_opcodes:pickle opcodes (prefix PICKLE_, byte values)) | vars | built | data tables added by the constants pass |
+
+## Value container mapping
+The unified value container is the storage format (docs/conventions/unified-value-container-format.md section 15); in memory values and the existing byte formats are unchanged. Part `marshal_container`.
+
+| Stored form | Domain and subtype | What remains |
+| :--- | :--- | :--- |
+| SerDoc value tree (null, bool, int, uint, float, str, bytes, numtext, array, map) | one struct record; pre order nodes, each a uint kind then payload; floats as 64 bit float scalars | see note |
+
+The marshal dump bytes (VMAR) are unchanged. None is the kind number, not a void segment (the record helper has no void put). Non canonical NaN float patterns are refused; keep such payloads as bytes. Nested records are not used (flat pre order).

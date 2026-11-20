@@ -16,3 +16,12 @@ Status: `done`, `subset`, `later`.
 | convert | subset | csr stores (int64) both ways; GraphML, DOT, Newick not built |
 | verifier | subset | rules R1 to R12; decoders are bounded but only run after hashes pass; no decoder fuzzing |
 | rigorous tests later | later | decoder robustness with forged hashes, multi start, large graphs, load time and size tables measured |
+
+## Value container mapping
+The unified value container is the storage format (docs/conventions/unified-value-container-format.md section 15); in memory values and the existing byte formats are unchanged. Part `vgr_container`.
+
+| Stored form | Domain and subtype | What remains |
+| :--- | :--- | :--- |
+| .vgr image | image wrap: text schema, uint version, text kind, byte run, SHA-256 address | see note |
+
+Wrap only (file image kept byte exact); column level mapping lives in the platform storage container profile, not here.

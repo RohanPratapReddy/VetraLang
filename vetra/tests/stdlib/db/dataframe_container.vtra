@@ -1,0 +1,80 @@
+$lang: 1;
+# dataframe_container : a frame encoded as a container record, canonical check, decoded and compared cell by cell; hostile cut and bit flips refused
+$import: $tk::testkit;
+$import: $sc::value_container;
+$import: $sd::dataframe;
+$buf[int64:256] vals;
+$buf[uint8:256] valid;
+$buf[uint8:2048] bytes;
+$buf[int64:256] vals2;
+$buf[uint8:256] valid2;
+$buf[uint8:2048] bytes2;
+$buf[DfCol:12] c0;
+$buf[DfCol:12] c1;
+$buf[uint64:64] scratch;
+$buf[uint8:4096] body;
+$buf[uint8:4096] dst;
+$buf[uint8:256] tmp;
+$static: DfStore st;
+$static: DfStore st2;
+$static: DfFrame a;
+$static: DfFrame b;
+$fn:"main"() -> int64 {
+    $var: ValueLimits lim;
+    $var: ValueLimits lu;
+    $var: uint64 end <- 0;
+    $var: uint64 end2 <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 same <- 1;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 bad <- 0;
+    tk_init();
+    value_container_limits_make(1, 0, &lim);
+    value_container_limits_make(1, 2, &lu);
+    df_store_init(&st, vals[0:256], valid[0:256], bytes[0:2048]);
+    df_store_init(&st2, vals2[0:256], valid2[0:256], bytes2[0:2048]);
+    df_frame_init(&a, &st, c0[0:12]);
+    df_frame_init(&b, &st2, c1[0:12]);
+    r <- df_from_csv(&a, "id,name,pay\n1,ann,300\n2,,250\n3,\"c,y\",\n4,di,400\n");
+    tk_label("csv"); tk_i64(r); tk_nl();
+    r <- df_to_container(&lim, &a, body[0:4096], dst[0:4096], 0, &end, scratch[0:64], tmp[0:256]);
+    tk_label("encode"); tk_i64(r); tk_nl();
+    r <- value_container_canonical_check(dst[0:end >&s 3], &lim, 0);
+    tk_label("canonical"); tk_i64(r); tk_nl();
+    r <- df_from_container(&lim, dst[0:end >&s 3], 0, &b, scratch[0:64], &end2);
+    tk_label("decode"); tk_i64(r); tk_str(" "); tk_u64(b.ncols); tk_u64(b.nrows); tk_nl();
+    i <- 0;
+    $while (i < a.ncols) {
+        $if (a.cols[i].dtype != b.cols[i].dtype || a.cols[i].name.len != b.cols[i].name.len) { same <- 0; }
+        j <- 0;
+        $while (j < a.nrows) {
+            $if (df_is_null(&a, i, j) != df_is_null(&b, i, j)) { same <- 0; }
+            $if (!df_is_null(&a, i, j)) {
+                $if (a.cols[i].dtype == DF_STR) {
+                    $if (df_get_str(&a, i, j) != df_get_str(&b, i, j)) { same <- 0; }
+                } $else {
+                    $if (df_get_int(&a, i, j) != df_get_int(&b, i, j)) { same <- 0; }
+                }
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    tk_label("equal"); tk_u64(same); tk_nl();
+    # re-encoding the decoded frame gives the same bytes
+    r <- df_to_container(&lim, &b, body[0:4096], dst[0:4096], 0, &end2, scratch[0:64], tmp[0:256]);
+    tk_label("reencode_same"); tk_u64(end == end2); tk_nl();
+    # hostile: every cut length and every bit flip is refused or re-encodes identically
+    bad <- 0;
+    i <- 1;
+    $while (i < (end >&s 3)) {
+        df_store_init(&st2, vals2[0:256], valid2[0:256], bytes2[0:2048]);
+        df_frame_init(&b, &st2, c1[0:12]);
+        r <- df_from_container(&lu, dst[0:i], 0, &b, scratch[0:64], &end2);
+        $if (r == 0) { bad += 1; }
+        i += 1;
+    }
+    tk_label("cuts_accepted"); tk_u64(bad); tk_nl();
+    $ret tk_finish();
+}

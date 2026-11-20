@@ -1,0 +1,224 @@
+$lang: 1;
+# receive.vtra : the receiving side. A frame is accepted only after, in this order: the profile bounded decode of the container, the seal (and key reference), the AEAD tag, the
+# structure and fields, the replay check of (sender, counter), then the stream rules (known stream, in range, not a duplicate, the next missing frame, size, offset, SHA-256 equal to the
+# address of the manifest), and finally, when the last frame arrived, the VBF checks of docs/platform/vbf/10 and 13: the leaf, core and full hashes, then the verifier at the canonical
+# level (form 0), or the strict stream view with a complete trailer (form 1), or the whole blob address (form 2); and the identity expected by a job when one was set.
+#   vbf_transport_rx_open(&VbfTransportRx rx, max_bytes)                 policy bound on the size of one assembled image
+#   vbf_transport_rx_expect(&VbfTransportRx rx, &[uint8] core_hash)      the identity (VBF core hash, or SHA-256 of a blob) the finished stream must have
+#   vbf_transport_replay_admit(&VbfTransportRx rx, sender, counter) -> status     counters of an authenticated sender strictly increase
+#   vbf_transport_rx_accept(&VbfTransportRx, &VbfTransportStore, &VbfTransportKeys, &ValueLimits, &VbfTransportBufs, &[uint8] msg, &[uint8] image, &VbfTransportMsg m) -> status
+#       manifest and frame messages drive the stream (image receives the bytes in place); every other kind is authenticated, replay checked and returned in m and in the buffers
+#   vbf_transport_rx_missing(&VbfTransportRx rx) -> uint64               frames still needed
+#   vbf_transport_rx_want(&VbfTransportRx, &VbfTransportTx, &VbfTransportKeys, &ValueLimits, &VbfTransportBufs, &[uint8] dst, &uint64 len) -> status    the WANT message (addresses of the missing frames)
+# After a rejection of the whole image (verifier, identity) the stream is dropped; after a rejected frame (replay, duplicate, order, hash) it stays open. image must be at least total bytes.
+$import: $sc::hash::digest_sha256;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::reader;
+$import: $vbf::verifier;
+$import: $vbf::stream;
+$import: ./errors;
+$import: ./wire;
+$import: ./split;
+$import: ./send;
+$import: ./store;
+
+$struct:VbfTransportBufs { &[uint8] scratch; &[uint8] refs; &[uint8] text_a; &[uint8] text_b; &[uint8] payload; }
+
+$struct:VbfTransportRx {
+    uint64 nsenders; Arr[uint64:16] sender; Arr[uint64:16] last;
+    uint64 active; uint64 stream; uint64 form; uint64 nframes; uint64 total; uint64 missing; uint64 contig; uint64 done; uint64 fed;
+    uint64 max_bytes; uint64 expect_set; Arr[uint8:32] expect; Arr[uint8:32] identity;
+    Arr[uint64:256] foff; Arr[uint64:256] flen; Arr[uint64:256] have; Arr[uint8:8192] fid;
+}
+
+$static: VbfModule vbf_transport_rmod;
+$static: VbfCont vbf_transport_rcont;
+$static: VbfDiag vbf_transport_rdiag;
+$static: VbfStreamView vbf_transport_rview;
+
+$fn:"vbf_transport_rx_open"(&VbfTransportRx rx, uint64 max_bytes) {
+    rx.nsenders <- 0; rx.active <- 0; rx.stream <- 0; rx.form <- 0; rx.nframes <- 0; rx.total <- 0; rx.missing <- 0; rx.contig <- 0; rx.done <- 0; rx.fed <- 0;
+    rx.max_bytes <- max_bytes; rx.expect_set <- 0;
+    $ret;
+}
+
+$fn:"vbf_transport_rx_expect"(&VbfTransportRx rx, &[uint8] hash) {
+    $var: uint64 k <- 0;
+    $while (k < 32) { rx.expect[k] <- hash[k]; k += 1; }
+    rx.expect_set <- 1;
+    $ret;
+}
+
+$fn:"vbf_transport_rx_missing"(&VbfTransportRx rx) -> uint64 {
+    $if (rx.active == 0) { $ret 0; }
+    $ret rx.missing;
+}
+
+$fn:"vbf_transport_replay_admit"(&VbfTransportRx rx, uint64 sender, uint64 counter) -> int64 {
+    $var: uint64 i <- 0;
+    $if (counter == 0) { $ret ERR_VBF_TRANSPORT_REPLAY; }
+    $while (i < rx.nsenders) {
+        $if (rx.sender[i] == sender) {
+            $if (counter <= rx.last[i]) { $ret ERR_VBF_TRANSPORT_REPLAY; }
+            rx.last[i] <- counter;
+            $ret VBF_TRANSPORT_OK;
+        }
+        i += 1;
+    }
+    $if (rx.nsenders >= 16) { $ret ERR_VBF_TRANSPORT_LIMIT; }
+    rx.sender[rx.nsenders] <- sender; rx.last[rx.nsenders] <- counter;
+    rx.nsenders += 1;
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_rec_len"(&[uint8] rec, uint64 at) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 k <- 0;
+    $while (k < 8) { v <- (v <&s 8) | (rec[at + 33 + k] as uint64); k += 1; }
+    $ret v;
+}
+
+$fn:"vbf_transport_id_same"(&[uint8] a, uint64 ao, &[uint8] b, uint64 bo) -> bool {
+    $var: uint64 k <- 0;
+    $var: uint64 acc <- 0;
+    $while (k < 32) { acc |= (a[ao + k] ^ b[bo + k]) as uint64; k += 1; }
+    $ret acc == 0;
+}
+
+$fn:"vbf_transport_first_missing"(&VbfTransportRx rx) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < rx.nframes && rx.have[i] != 0) { i += 1; }
+    $ret i;
+}
+
+# the stream view may only see whole chunks: a truncated chunk at the end of the contiguous prefix is not a failure yet (V3.01), anything else is
+$fn:"vbf_transport_feed"(&VbfTransportRx rx, &[uint8] image) -> int64 {
+    $var: uint64 upto <- 0;
+    $if (rx.form != VBF_TRANSPORT_FORM_STREAM) { $ret VBF_TRANSPORT_OK; }
+    $while (rx.contig < rx.nframes && rx.have[rx.contig] != 0) { rx.contig += 1; }
+    $if (rx.contig == rx.nframes) { upto <- rx.total; } $else { upto <- rx.foff[rx.contig]; }
+    $if (rx.fed == 0) {
+        $if (upto < 96) { $ret VBF_TRANSPORT_OK; }
+        vbf_view_init(&vbf_transport_rview, 1);
+        $if (vbf_view_header(&vbf_transport_rview, image[0:upto], &vbf_transport_rdiag) != 0) { $ret ERR_VBF_TRANSPORT_MODULE_REJECTED; }
+        rx.fed <- 1;
+    }
+    $if (vbf_view_feed(&vbf_transport_rview, image[0:upto], upto, &vbf_transport_rdiag) != 0) {
+        $if (vbf_transport_rdiag.rule.len == 5 && vbf_transport_rdiag.rule[1] == '3' && vbf_transport_rdiag.rule[3] == '0' && vbf_transport_rdiag.rule[4] == '1') { $ret VBF_TRANSPORT_OK; }
+        $ret ERR_VBF_TRANSPORT_MODULE_REJECTED;
+    }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_finish"(&VbfTransportRx rx, &[uint8] image, &VbfTransportMsg m) -> int64 {
+    $var: uint64 k <- 0;
+    $var: int64 r <- 0;
+    $if (rx.form == VBF_TRANSPORT_FORM_MODULE) {
+        $if (vbf_verify(&vbf_transport_rmod, &vbf_transport_rcont, image[0:rx.total], 1, &vbf_transport_rdiag) != 0) { r <- ERR_VBF_TRANSPORT_MODULE_REJECTED; }
+        $if (r == 0) { $while (k < 32) { rx.identity[k] <- image[32 + k]; k += 1; } }
+    }
+    $if (rx.form == VBF_TRANSPORT_FORM_STREAM) {
+        $if (vbf_transport_rview.trailer != 1 || vbf_transport_rview.complete != 1 || vbf_transport_rview.pos != rx.total || vbf_transport_rview.good_end != rx.total) { r <- ERR_VBF_TRANSPORT_MODULE_REJECTED; }
+        $if (r == 0) { $while (k < 32) { rx.identity[k] <- vbf_transport_rview.core[k]; k += 1; } }
+    }
+    $if (rx.form == VBF_TRANSPORT_FORM_BLOB) { hash_sha256_digest(image[0:rx.total], rx.identity[0:32]); }
+    $if (r == 0 && rx.expect_set != 0 && !vbf_transport_id_same(rx.identity[0:32], 0, rx.expect[0:32], 0)) { r <- ERR_VBF_TRANSPORT_MODULE_IDENTITY; }
+    $if (r != 0) { rx.active <- 0; $ret r; }
+    rx.done <- 1;
+    m.complete <- 1;
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_on_manifest"(&VbfTransportRx rx, &VbfTransportStore st, &VbfTransportBufs b, &[uint8] image, &VbfTransportMsg m) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 at <- 0;
+    $var: int64 hit <- 0;
+    $var: int64 r <- 0;
+    $if (rx.active != 0 && rx.done == 0) { $ret ERR_VBF_TRANSPORT_STREAM_ACTIVE; }
+    $if (m.total == 0 || m.total > VBF_TRANSPORT_MAX_FRAMES || m.nrefs != m.total || m.aux_a > VBF_TRANSPORT_FORM_BLOB) { $ret ERR_VBF_TRANSPORT_LIMIT; }
+    $if (m.total_bytes == 0 || m.total_bytes > image.len || m.total_bytes > rx.max_bytes) { $ret ERR_VBF_TRANSPORT_LIMIT; }
+    $while (i < m.total) {
+        $if (b.refs[41 * i] != 1) { $ret ERR_VBF_TRANSPORT_BAD_MESSAGE; }
+        k <- vbf_transport_rec_len(b.refs, 41 * i);
+        $if (k == 0 || k > VBF_TRANSPORT_FRAME_MAX || k > m.total_bytes - sum) { $ret ERR_VBF_TRANSPORT_SIZE_MISMATCH; }
+        rx.foff[i] <- sum; rx.flen[i] <- k; rx.have[i] <- 0;
+        k <- 0;
+        $while (k < 32) { rx.fid[32 * i + k] <- b.refs[41 * i + 1 + k]; k += 1; }
+        sum += rx.flen[i];
+        i += 1;
+    }
+    $if (sum != m.total_bytes) { $ret ERR_VBF_TRANSPORT_SIZE_MISMATCH; }
+    rx.active <- 1; rx.done <- 0; rx.stream <- m.stream; rx.form <- m.aux_a; rx.nframes <- m.total; rx.total <- m.total_bytes; rx.missing <- m.total; rx.contig <- 0; rx.fed <- 0;
+    # frames already held by address are taken from the store, nothing is sent for them
+    i <- 0;
+    $while (i < rx.nframes) {
+        hit <- vbf_transport_store_find(st, rx.fid[32 * i:32 * i + 32]);
+        $if (hit >= 0 && st.len[hit as uint64] == rx.flen[i]) {
+            at <- vbf_transport_store_copy(st, hit as uint64, image[rx.foff[i]:rx.foff[i] + rx.flen[i]]);
+            $if (at == rx.flen[i]) { rx.have[i] <- 1; rx.missing -= 1; }
+        }
+        i += 1;
+    }
+    r <- vbf_transport_feed(rx, image);
+    $if (r != 0) { rx.active <- 0; $ret r; }
+    m.missing <- rx.missing;
+    $if (rx.missing == 0) { $ret vbf_transport_finish(rx, image, m); }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_on_frame"(&VbfTransportRx rx, &VbfTransportStore st, &VbfTransportBufs b, &[uint8] image, &VbfTransportMsg m) -> int64 {
+    $var: Arr[uint8:32] h;
+    $var: uint64 s <- m.seq;
+    $var: int64 r <- 0;
+    $if (rx.active == 0 || rx.done != 0 || m.stream != rx.stream || m.total != rx.nframes || s >= rx.nframes) { $ret ERR_VBF_TRANSPORT_BAD_STREAM; }
+    $if (rx.have[s] != 0) { $ret ERR_VBF_TRANSPORT_DUPLICATE; }
+    $if (s != vbf_transport_first_missing(rx)) { $ret ERR_VBF_TRANSPORT_OUT_OF_ORDER; }
+    $if (m.payload_len != rx.flen[s] || m.offset != rx.foff[s] || m.total_bytes != rx.total || m.nrefs != 1) { $ret ERR_VBF_TRANSPORT_SIZE_MISMATCH; }
+    hash_sha256_digest(b.payload[0:m.payload_len], h[0:32]);
+    $if (!vbf_transport_id_same(h[0:32], 0, rx.fid[0:8192], 32 * s)) { $ret ERR_VBF_TRANSPORT_HASH_MISMATCH; }
+    $if (!vbf_transport_id_same(h[0:32], 0, b.refs, 1)) { $ret ERR_VBF_TRANSPORT_HASH_MISMATCH; }
+    value_container_bits_copy(b.payload, 0, image, rx.foff[s] * 8, m.payload_len * 8);
+    vbf_transport_store_add(st, h[0:32], b.payload[0:m.payload_len]);
+    rx.have[s] <- 1;
+    rx.missing -= 1;
+    m.missing <- rx.missing;
+    r <- vbf_transport_feed(rx, image);
+    $if (r != 0) { rx.active <- 0; $ret r; }
+    $if (rx.missing == 0) { $ret vbf_transport_finish(rx, image, m); }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_rx_accept"(&VbfTransportRx rx, &VbfTransportStore st, &VbfTransportKeys keys, &ValueLimits lim, &VbfTransportBufs b, &[uint8] msg, &[uint8] image, &VbfTransportMsg m) -> int64 {
+    $var: int64 r <- vbf_transport_unpack(lim, keys, msg, b.scratch, b.refs, b.text_a, b.text_b, b.payload, m);
+    $if (r != 0) { $ret r; }
+    r <- vbf_transport_replay_admit(rx, m.sender, m.counter);
+    $if (r != 0) { $ret r; }
+    $if (m.kind == VBF_TRANSPORT_KIND_MANIFEST) { $ret vbf_transport_on_manifest(rx, st, b, image, m); }
+    $if (m.kind == VBF_TRANSPORT_KIND_FRAME) { $ret vbf_transport_on_frame(rx, st, b, image, m); }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_rx_want"(&VbfTransportRx rx, &VbfTransportTx tx, &VbfTransportKeys keys, &ValueLimits lim, &VbfTransportBufs b, &[uint8] dst, &uint64 len) -> int64 {
+    $var: VbfTransportMsg m;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $if (rx.active == 0) { $ret ERR_VBF_TRANSPORT_BAD_STREAM; }
+    $while (i < rx.nframes) {
+        $if (rx.have[i] == 0) {
+            b.refs[41 * n] <- 1;
+            k <- 0;
+            $while (k < 32) { b.refs[41 * n + 1 + k] <- rx.fid[32 * i + k]; k += 1; }
+            k <- 0;
+            $while (k < 8) { b.refs[41 * n + 33 + k] <- ((rx.flen[i] >&s (56 - 8 * k)) & 255) as uint8; k += 1; }
+            n += 1;
+        }
+        i += 1;
+    }
+    vbf_transport_msg_begin(&m, tx, VBF_TRANSPORT_KIND_WANT);
+    m.stream <- rx.stream; m.total <- rx.nframes; m.nrefs <- n; m.seq <- vbf_transport_first_missing(rx);
+    $ret vbf_transport_pack(lim, keys, &m, b.refs[0:41 * n], vbf_transport_empty[0:0], vbf_transport_empty[0:0], vbf_transport_empty[0:0], b.scratch, dst, len);
+}

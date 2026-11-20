@@ -13,3 +13,7 @@ Facade `../driver.vtra`, parts `errors`, `fsm`, `logic`, `surface` in this folde
 Manifest: `*_symbol_name(i)` and `*_symbol_kind(i)` list the 72 exported symbols of the document; 165 stub functions return `ERR_DRIVER_NOT_SUPPORTED`.
 
 Model part (`model`, level nine): MMIO region, register block, driver registry with probe closures, devres, PCI config space, DMA ring and allocator, IOMMU table, interrupt controller, power, ioctl codec, clock. Calls take the model state struct by reference (`&State`), fallible calls return the module result enum (`<Mod>Res[T]`, `Ok` or `Err(code)`) with `*_res_or` / `*_res_code` helpers; callbacks are closures. Tests import at `$lang: 9`.
+
+## Container adapters
+
+Part `container` (`driver_container_<record>_encode(lim, fields..., body, dst, start, &end)` and `_decode(lim, buf, start, &fields..., &end)`; binary and text fields take a slice and return `<field>_len`). `body` is the caller's scratch buffer. Records: driver_request, driver_reply. First two children: schema name (text) and version (uint 1).

@@ -1,0 +1,59 @@
+$lang: 9;
+# container.vtra : container adapters of interrupts (docs/conventions/unified-value-container-format.md section 15): interrupt event records
+# Each record is one sequential struct: schema name text, version uint 1, then the fields in the order of the parameters. Statuses are ERR_VALUE_CONTAINER_*.
+# The scratch `body` buffer is the caller's; seal and encrypt the result with the envelope of std/crypto (seal_value, encrypt_value) before it leaves the process.
+$import: $sc::value_container::errors;
+$import: $sc::value_container::limits;
+$import: $sc::value_container::record;
+
+$fn:"interrupts_container_schema_put"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] name) {
+    value_container_record_put_text(lim, w, body, name);
+    value_container_record_put_uint(lim, w, body, 1);
+    $ret;
+}
+
+$fn:"interrupts_container_schema_check"(&ValueLimits lim, &[uint8] buf, &RecordReader rd, &[uint8] name) -> int64 {
+    $var: Arr[uint8:48] got;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- value_container_record_next_text(lim, buf, rd, got[0:48], &len);
+    $if (s != 0) { $ret s; }
+    $if (len != name.len) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $while (i < len) {
+        $if (got[i] != name[i]) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+        i += 1;
+    }
+    s <- value_container_record_next_uint(lim, buf, rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"interrupts_container_irq_event_encode"(&ValueLimits lim, uint64 line, uint64 vector, uint64 cpu, uint64 sequence, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    interrupts_container_schema_put(lim, &w, body, "irq_event");
+    value_container_record_put_uint(lim, &w, body, line);
+    value_container_record_put_uint(lim, &w, body, vector);
+    value_container_record_put_uint(lim, &w, body, cpu);
+    value_container_record_put_uint(lim, &w, body, sequence);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"interrupts_container_irq_event_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 line, &uint64 vector, &uint64 cpu, &uint64 sequence, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- interrupts_container_schema_check(lim, buf, &rd, "irq_event");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, line);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, vector);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, cpu);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, sequence);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}

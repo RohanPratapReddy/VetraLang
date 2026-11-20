@@ -11,3 +11,7 @@ Facade `../os_services.vtra`; import `$import: $sc::os_services;`. Parts: `const
 | u32/i32 types | `int64` / `uint64` | narrow ABI |
 
 Functions: path `os_isabs basename_start dirname_len splitext_at splitroot_len normpath join commonprefix commonpath relpath expandvars expanduser normcase fsencode fsdecode path_next pathname2url url2pathname`; proc `os_wifexited wexitstatus wifsignaled wtermsig wifstopped wstopsig wifcontinued wcoredump waitstatus_to_exitcode major minor makedev tuple_index`; errors `os_stub_status os_function_names os_strerror`; records `StatResult StatvfsResult UnameResult TerminalSize TimesResult SchedParam WaitidResult`. Constants of Section 2 keep their names with Linux values.
+
+## Container adapters
+
+Part `container` (`os_services_container_<record>_encode(lim, fields..., body, dst, start, &end)` and `_decode(lim, buf, start, &fields..., &end)`; binary and text fields take a slice and return `<field>_len`). `body` is the caller's scratch buffer. Records: proc_exit, signal_record. First two children: schema name (text) and version (uint 1).

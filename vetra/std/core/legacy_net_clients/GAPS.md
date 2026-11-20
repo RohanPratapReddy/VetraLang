@@ -10,3 +10,12 @@ Rigorous tests still to write: ftplib parse corpus from CPython `test_ftplib`, s
 | 4 nntplib | subset | ports, reply classification, group and overview parsing, capabilities, header decoding, dot unstuffing; client is a stub as the document states |
 | 5 decisions | done | plaintext rule (`ERR_LEGACY_PLAINTEXT_DENIED`), peer address for PASV |
 | 6 error band | done | provisional numbers E7910 .. E7922 (`ERR_LEGACY_SHORT_BUFFER` is an addition); registry row still to be added |
+
+## Container adapters (part `container`)
+
+| Topic | Status | Notes |
+| :--- | :--- | :--- |
+| adapters (reply, command) | done | flat field lists over `value_container/record`; first children schema name and version |
+| seal and encryption | done | through the value container envelope; tests flip every bit |
+| adapters taking the offset based structs of this module directly | subset | the adapters take logical fields; callers pass slices of their buffers |
+| streaming of bodies above the struct body limit (2^24 bits) | specified | refused with `ERR_VALUE_CONTAINER_LIMIT_EXCEEDED`; chunked bodies are for a later extension |

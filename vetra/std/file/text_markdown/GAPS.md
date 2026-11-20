@@ -13,3 +13,15 @@ Rigorous tests still to write: the CommonMark spec examples (by section, against
 | 4.6 slugs, TOC, frontmatter | subset | `txt_frontmatter` split; `txt_slug` (`slug`); TOC blocked |
 | 4.7 reStructuredText bridge | blocked | not built |
 | 5.x diff, patch, merge | blocked | not built |
+
+## Value container mapping
+
+Storage format: the unified value container (docs/conventions/unified-value-container-format.md section 15), never used for in-memory values. Tier one `md_to_container` / `md_from_container` wraps the image unchanged and checks its sha256 on decode (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch).
+
+| Stored | Domain and subtype |
+| :--- | :--- |
+| Whole image bytes (unchanged) | byte run, domain scalar subtype byte |
+| Image content hash | address, content hash (sha256 and length) |
+| Schema name "markdown_text_image", version one, kind "markdown_document_image" | text, uint |
+
+Remaining: node tree as struct (tier two).

@@ -12,3 +12,5 @@ Facade `../csv_tsv.vtra`, parts `dialect`, `reader`, `writer` in this folder. Im
 Functions: `csv_dialect_csv/tsv/check`, `csv_sniff`, `csv_reader_init`, `csv_next`, `csv_field`, `csv_writer_init`, `csv_write_field`, `csv_write_end`, `csv_writer_len`. Errors: `ERR_CSV_*` constants of the registered band (`dialect.vtra`).
 
 Part `typed` added (`$lang: 9`): typed cells, formula neutralization, column fold with a closure.
+
+Part `csv_tsv_container` (`$lang: 1`): `csv_to_container`, `csv_from_container`, `csv_table_to_container`, `csv_table_from_container`. Signatures are in the header of the part file.

@@ -11,3 +11,12 @@ Rigorous tests still to write: RFC 5322 address and date corpora (CPython `test_
 | 4 imaplib, poplib | subset | command state table, tags, Int2AP, flags, internal dates, status and literal lines, quoting; POP replies, STAT, LIST, dot unstuffing; APOP, CRAM-MD5 and clients blocked |
 | 5 mailbox | subset | mbox From_ line, mangling, splitting; Maildir names and flags; MMDF delimiter; folders, locking, MH and Babyl blocked |
 | 6 error band | done | provisional numbers E7870 .. E7893 (`ERR_MAIL_SHORT_BUFFER` is an addition); registry row still to be added |
+
+## Container adapters (part `container`)
+
+| Topic | Status | Notes |
+| :--- | :--- | :--- |
+| adapters (message, reply) | done | flat field lists over `value_container/record`; first children schema name and version |
+| seal and encryption | done | through the value container envelope; tests flip every bit |
+| adapters taking the offset based structs of this module directly | subset | the adapters take logical fields; callers pass slices of their buffers |
+| streaming of bodies above the struct body limit (2^24 bits) | specified | refused with `ERR_VALUE_CONTAINER_LIMIT_EXCEEDED`; chunked bodies are for a later extension |

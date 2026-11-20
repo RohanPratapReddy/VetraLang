@@ -876,3 +876,15 @@ Libraries of the same function that were not yet named in this document. Each ma
 | `moviepy` | video editing scripts | media formats module (container and clip editing stubs) |
 | `weasyprint` | html to pdf renderer | pdf docx module writer plus html module |
 | `pdfminer.six` | pdf text extraction | pdf docx module reader |
+
+## Value container mapping
+
+Storage format: the unified value container (docs/conventions/unified-value-container-format.md section 15), never used for in-memory values. Tier one `pd_to_container` / `pd_from_container` wraps the image unchanged and checks its sha256 on decode (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch).
+
+| Stored | Domain and subtype |
+| :--- | :--- |
+| Whole image bytes (unchanged) | byte run, domain scalar subtype byte |
+| Image content hash | address, content hash (sha256 and length) |
+| Schema name "pdf_document_image", version one, kind "portable_document_image" | text, uint |
+
+Remaining: page text, objects and xref as struct (tier two); the PDF and OOXML bytes keep their own sections and hashes.

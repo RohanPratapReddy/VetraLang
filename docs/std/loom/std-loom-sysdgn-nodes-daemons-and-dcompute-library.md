@@ -395,3 +395,12 @@ $export:: {
 }
 ```
 
+
+## Container adapters
+
+Each record is one sequential struct of the unified value container (docs/conventions/unified-value-container-format.md): first child the schema name (text), second the version (uint 1), then the fields in the order shown. Statuses are the container statuses `ERR_VALUE_CONTAINER_*`; seal or encrypt the written bytes with `seal_value` / `encrypt_value` of `secure_transport`. The 10 byte `sd_frame_write` header stays the external frame format.
+
+| Record (schema name) | Functions | Fields after the schema name and version |
+| :--- | :--- | :--- |
+| `sysdgn_frame` | `sysdgn_container_frame_encode` / `_decode` | flags (uint, at most 255), header (bytes, at most 65535), body (bytes) |
+| `sysdgn_dc_message` | `sysdgn_container_dc_message_encode` / `_decode` | message code (uint, 1 to 14), lease epoch (uint), hop count (uint), timestamp in milliseconds (uint), payload (bytes) |

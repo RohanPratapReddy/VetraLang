@@ -298,3 +298,12 @@ $fn:"main"() -> $handle[Result[$void, HttpServerError]] {
 | wsgiref | `make_server` with `demo_app`, `validator` negative cases, `shift_path_info`, `request_uri`, `setup_testing_defaults`, `FileWrapper`, `WsgiHeaders`, CGI handlers |
 | xmlrpc | `dumps`/`loads` for every type, int range, `allow_none`, datetime and binary, `multicall`, introspection, fault codes, gzip bomb cap, client against own server |
 | errors | each `ERR_HSRV_*` |
+
+## Container adapters
+
+The unified value container (`docs/conventions/unified-value-container-format.md`) is the common format for sending and storing the messages of this module. Part `container` adds adapters; the public API above is unchanged. Each record is one sequential struct: schema name (text), version (uint 1), then the fields. Decoding verifies the whole value with the limits of the receiver first; wrong schema, wrong field kind, truncation and trailing children are refused. Sealing and encryption use the envelope of the container (`seal_value`, `open_value`, `encrypt_value`, `decrypt_value` in `std/crypto/secure_transport`).
+
+| Functions | Schema | Fields in order |
+| :--- | :--- | :--- |
+| `http_servers_container_request_encode` / `_decode` | `http_servers_request` version 1 | method (text), target (text), minor (uint), close_connection (uint), head (bytes), body (bytes) |
+| `http_servers_container_response_encode` / `_decode` | `http_servers_response` version 1 | status (uint), minor (uint), close_connection (uint), head (bytes), body (bytes) |

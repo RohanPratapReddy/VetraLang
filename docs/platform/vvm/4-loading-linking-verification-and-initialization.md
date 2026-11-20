@@ -79,6 +79,8 @@ Loading never executes code and never trusts an offset before it has been range-
 | received over a network or from another tenant | untrusted | full verification; `SIGNED` additionally requires the signature chain (DESIGN) |
 | produced by `$inptrexec` in a session | verified once per code object | cached by content hash (DESIGN) |
 
+**Distributed computing**: an image received from another host arrives in the unified value container ([`../vbf/28-transport-over-the-value-container.md`](../vbf/28-transport-over-the-value-container.md)): sealed or encrypted frames, frame addresses, the VBF reader hashes and the verifier at the canonical level are checked by the transport receiver (`vdk_pipeline_receive`) before the loader sees the bytes; the loader then treats the image like one read from disk.
+
 **Sealed input (design, code sealing set)**: when a sealing scope is on, bytes that arrive as a sealed container or as a `.vmar` with `SIGNED` pass the seal checks first: framing, suite, signature, trust, revocation and rollback (public checks, in process), then, for encrypted containers, wrap opening and decryption inside the seal agent. Only the verified, decrypted image is handed to the 13 checks below, which are unchanged. "Nothing unverified is ever loaded for execution" therefore gains a stage in front of the existing phases; it does not replace any. The verified-module cache of Section 10 keys on the **plaintext** content hash and is never persisted in clear for sealed code. See [`../seal/6-verification-pipeline-and-error-codes.md`](../seal/6-verification-pipeline-and-error-codes.md) Sections 2 and 5.
 
 ---

@@ -1,0 +1,162 @@
+$lang: 1;
+# split.vtra : the sender side. A VBF image is cut into frames at the boundaries of its own structure (header and section table, then every section; or the stream header, then
+# every chunk of the stream form: function records FREC, declaration index DIDX, instances INST, link segments, the trailer TRLR) and each frame is longer than nothing and at most
+# frame_bytes, so a large section streams as several frames. The identity of a frame is the SHA-256 of its bytes (content address, record [1][digest][length u64]); the frame
+# list is the manifest, and a receiver that already holds a frame by its address does not need it again (dedupe, fetch by hash). The VBF bytes are not changed.
+#   vbf_transport_split_module(&VbfTransportSplit s, &[uint8] image, frame_bytes) -> status      canonical module (form 0); the image must parse (container checks)
+#   vbf_transport_split_stream(&VbfTransportSplit s, &[uint8] image, frame_bytes) -> status      stream form (form 1): 96 byte header, then chunk by chunk
+#   vbf_transport_split_blob(&VbfTransportSplit s, &[uint8] blob, frame_bytes, blob_kind) -> status   opaque bytes (form 2: a VMAR image, a DCVBF container, a code segment)
+#   vbf_transport_split_record(&VbfTransportSplit s, i, &[uint8] out) -> status                  the 41 byte address record of frame i
+#   vbf_transport_split_records(&VbfTransportSplit s, &[uint8] out) -> status                    all records, in order (the manifest references)
+#   vbf_transport_split_find(&VbfTransportSplit s, &[uint8] record) -> int64                     index of the frame with that address, or minus one
+# Part kinds of a frame: head, section, function record, declaration index, instance, trailer, link, blob.
+$import: $sc::hash::digest_sha256;
+$import: $vbf::container;
+$import: $vbf::stream;
+$import: ./errors;
+$import: ./wire;
+
+$const: uint64 VBF_TRANSPORT_MAX_FRAMES <- 256;
+$const: uint64 VBF_TRANSPORT_FRAME_MAX <- 262144;
+$const: uint64 VBF_TRANSPORT_FORM_MODULE <- 0;
+$const: uint64 VBF_TRANSPORT_FORM_STREAM <- 1;
+$const: uint64 VBF_TRANSPORT_FORM_BLOB <- 2;
+$const: uint64 VBF_TRANSPORT_PART_HEAD <- 1;
+$const: uint64 VBF_TRANSPORT_PART_SECTION <- 2;
+$const: uint64 VBF_TRANSPORT_PART_FUNCTION_RECORD <- 3;
+$const: uint64 VBF_TRANSPORT_PART_DECLARATION_INDEX <- 4;
+$const: uint64 VBF_TRANSPORT_PART_INSTANCE <- 5;
+$const: uint64 VBF_TRANSPORT_PART_TRAILER <- 6;
+$const: uint64 VBF_TRANSPORT_PART_LINK <- 7;
+$const: uint64 VBF_TRANSPORT_PART_BLOB <- 8;
+
+$struct:VbfTransportSplit {
+    uint64 form; uint64 nframes; uint64 total; uint64 frame_bytes;
+    Arr[uint64:256] off; Arr[uint64:256] len; Arr[uint64:256] kind; Arr[uint64:256] aux;
+    Arr[uint8:8192] id;
+}
+
+$static: VbfCont vbf_transport_scont;
+$static: VbfDiag vbf_transport_sdiag;
+
+$fn:"vbf_transport_part_kind"(uint64 chunk_kind) -> uint64 {
+    $if (chunk_kind == VBF_KIND_FREC) { $ret VBF_TRANSPORT_PART_FUNCTION_RECORD; }
+    $if (chunk_kind == VBF_KIND_DIDX) { $ret VBF_TRANSPORT_PART_DECLARATION_INDEX; }
+    $if (chunk_kind == VBF_KIND_INST) { $ret VBF_TRANSPORT_PART_INSTANCE; }
+    $if (chunk_kind == VBF_KIND_TRLR) { $ret VBF_TRANSPORT_PART_TRAILER; }
+    $if (chunk_kind == VBF_KIND_ELNK || chunk_kind == VBF_KIND_INOD) { $ret VBF_TRANSPORT_PART_LINK; }
+    $ret VBF_TRANSPORT_PART_SECTION;
+}
+
+$fn:"vbf_transport_split_open"(&VbfTransportSplit s, uint64 form, uint64 frame_bytes) -> int64 {
+    $if (frame_bytes == 0 || frame_bytes > VBF_TRANSPORT_FRAME_MAX) { $ret ERR_VBF_TRANSPORT_SPLIT_REFUSED; }
+    s.form <- form; s.nframes <- 0; s.total <- 0; s.frame_bytes <- frame_bytes;
+    $ret VBF_TRANSPORT_OK;
+}
+
+# add [from, to) as frames of at most frame_bytes
+$fn:"vbf_transport_split_add"(&VbfTransportSplit s, uint64 from, uint64 to, uint64 kind, uint64 aux) -> int64 {
+    $var: uint64 at <- from;
+    $var: uint64 take <- 0;
+    $while (at < to) {
+        $if (s.nframes >= VBF_TRANSPORT_MAX_FRAMES) { $ret ERR_VBF_TRANSPORT_SPLIT_REFUSED; }
+        take <- to - at;
+        $if (take > s.frame_bytes) { take <- s.frame_bytes; }
+        s.off[s.nframes] <- at; s.len[s.nframes] <- take; s.kind[s.nframes] <- kind; s.aux[s.nframes] <- aux;
+        s.nframes += 1;
+        s.total += take;
+        at += take;
+    }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_split_ids"(&VbfTransportSplit s, &[uint8] image) {
+    $var: uint64 i <- 0;
+    $while (i < s.nframes) {
+        hash_sha256_digest(image[s.off[i]:s.off[i] + s.len[i]], s.id[32 * i:32 * i + 32]);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"vbf_transport_split_module"(&VbfTransportSplit s, &[uint8] image, uint64 frame_bytes) -> int64 {
+    $var: uint64 k <- 0;
+    $var: int64 r <- vbf_transport_split_open(s, VBF_TRANSPORT_FORM_MODULE, frame_bytes);
+    $if (r != 0) { $ret r; }
+    $if (vbf_cont_parse(&vbf_transport_scont, image, &vbf_transport_sdiag) != 0) { $ret ERR_VBF_TRANSPORT_SPLIT_REFUSED; }
+    r <- vbf_transport_split_add(s, 0, 96 + vbf_transport_scont.tlen, VBF_TRANSPORT_PART_HEAD, 0);
+    $if (r != 0) { $ret r; }
+    $while (k < vbf_transport_scont.nsec) {
+        r <- vbf_transport_split_add(s, vbf_transport_scont.off[k], vbf_transport_scont.off[k] + vbf_transport_scont.stored[k], vbf_transport_part_kind(vbf_transport_scont.kind[k]), vbf_transport_scont.kind[k]);
+        $if (r != 0) { $ret r; }
+        k += 1;
+    }
+    $if (s.total != image.len) { $ret ERR_VBF_TRANSPORT_SPLIT_REFUSED; }
+    vbf_transport_split_ids(s, image);
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_split_stream"(&VbfTransportSplit s, &[uint8] image, uint64 frame_bytes) -> int64 {
+    $var: VbfRd rd;
+    $var: VbfChunk c;
+    $var: uint64 pos <- 96;
+    $var: int64 r <- vbf_transport_split_open(s, VBF_TRANSPORT_FORM_STREAM, frame_bytes);
+    $if (r != 0) { $ret r; }
+    $if (image.len < 96) { $ret ERR_VBF_TRANSPORT_SPLIT_REFUSED; }
+    r <- vbf_transport_split_add(s, 0, 96, VBF_TRANSPORT_PART_HEAD, 0);
+    $if (r != 0) { $ret r; }
+    $while (pos < image.len) {
+        vbf_rd_init(&rd, image, pos, image.len);
+        $if (vbf_strm_chunk_get(&rd, &c, &vbf_transport_sdiag) != 0) { $ret ERR_VBF_TRANSPORT_SPLIT_REFUSED; }
+        r <- vbf_transport_split_add(s, pos, c.end, vbf_transport_part_kind(c.kind), c.kind);
+        $if (r != 0) { $ret r; }
+        pos <- c.end;
+    }
+    vbf_transport_split_ids(s, image);
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_split_blob"(&VbfTransportSplit s, &[uint8] blob, uint64 frame_bytes, uint64 blob_kind) -> int64 {
+    $var: int64 r <- vbf_transport_split_open(s, VBF_TRANSPORT_FORM_BLOB, frame_bytes);
+    $if (r != 0) { $ret r; }
+    $if (blob.len == 0) { $ret ERR_VBF_TRANSPORT_SPLIT_REFUSED; }
+    r <- vbf_transport_split_add(s, 0, blob.len, VBF_TRANSPORT_PART_BLOB, blob_kind);
+    $if (r != 0) { $ret r; }
+    vbf_transport_split_ids(s, blob);
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_split_record"(&VbfTransportSplit s, uint64 i, &[uint8] out) -> int64 {
+    $var: uint64 k <- 0;
+    $if (i >= s.nframes || out.len < 41) { $ret ERR_VBF_TRANSPORT_SPLIT_REFUSED; }
+    out[0] <- 1;
+    $while (k < 32) { out[1 + k] <- s.id[32 * i + k]; k += 1; }
+    k <- 0;
+    $while (k < 8) { out[33 + k] <- ((s.len[i] >&s (56 - 8 * k)) & 255) as uint8; k += 1; }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_split_records"(&VbfTransportSplit s, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (out.len < s.nframes * 41) { $ret ERR_VBF_TRANSPORT_DESTINATION_TOO_SMALL; }
+    $while (i < s.nframes) {
+        vbf_transport_split_record(s, i, out[41 * i:41 * i + 41]);
+        i += 1;
+    }
+    $ret VBF_TRANSPORT_OK;
+}
+
+$fn:"vbf_transport_split_find"(&VbfTransportSplit s, &[uint8] record) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 same <- 0;
+    $if (record.len < 41 || record[0] != 1) { $ret 0 - 1; }
+    $while (i < s.nframes) {
+        same <- 1;
+        k <- 0;
+        $while (k < 32) { $if (record[1 + k] != s.id[32 * i + k]) { same <- 0; } k += 1; }
+        $if (same != 0) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}

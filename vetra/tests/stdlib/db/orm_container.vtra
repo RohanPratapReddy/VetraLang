@@ -1,0 +1,49 @@
+$lang: 1;
+# orm_container : a session identity map encoded as a container record, canonical check, decoded and compared object by object, re-encoded identically; a bad state refused
+$import: $tk::testkit;
+$import: $sc::value_container;
+$import: $sd::orm;
+$buf[OrmObj:8] objs;
+$buf[OrmObj:8] objs2;
+$buf[uint8:2048] body;
+$buf[uint8:512] cbody;
+$buf[uint8:512] seg;
+$buf[uint8:2048] dst;
+$buf[uint8:2048] dst2;
+$static: OrmSession a;
+$static: OrmSession b;
+$fn:"main"() -> int64 {
+    $var: ValueLimits lim;
+    $var: uint64 end <- 0;
+    $var: uint64 end2 <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 same <- 1;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    tk_init();
+    value_container_limits_make(1, 0, &lim);
+    orm_sess_init(&a, objs[0:8]);
+    orm_sess_init(&b, objs2[0:8]);
+    orm_sess_add(&a, 1, 0, &h);
+    orm_sess_load(&a, 1, 5, 2, &h);
+    orm_sess_touch(&a, h, 1);
+    orm_sess_load(&a, 2, 9, 0, &h);
+    r <- orm_session_to_container(&lim, &a, body[0:2048], cbody[0:512], seg[0:512], dst[0:2048], 0, &end);
+    tk_label("encode"); tk_i64(r); tk_nl();
+    r <- value_container_canonical_check(dst[0:end >&s 3], &lim, 0);
+    tk_label("canonical"); tk_i64(r); tk_nl();
+    r <- orm_session_from_container(&lim, dst[0:end >&s 3], 0, &b, seg[0:512], &end2);
+    tk_label("decode"); tk_i64(r); tk_str(" "); tk_u64(b.n); tk_u64(b.open); tk_nl();
+    $while (i < a.n) {
+        $if (a.objs[i].model != b.objs[i].model || a.objs[i].pk != b.objs[i].pk || a.objs[i].state != b.objs[i].state || a.objs[i].dirty != b.objs[i].dirty || a.objs[i].version != b.objs[i].version) { same <- 0; }
+        i += 1;
+    }
+    tk_label("equal"); tk_u64(same); tk_u64(b.objs[1].state); tk_nl();
+    r <- orm_session_to_container(&lim, &b, body[0:2048], cbody[0:512], seg[0:512], dst2[0:2048], 0, &end2);
+    tk_label("reencode_same"); tk_u64(end == end2); tk_nl();
+    a.objs[0].state <- 99;
+    r <- orm_session_to_container(&lim, &a, body[0:2048], cbody[0:512], seg[0:512], dst2[0:2048], 0, &end2);
+    r <- orm_session_from_container(&lim, dst2[0:end2 >&s 3], 0, &b, seg[0:512], &end2);
+    tk_label("bad_state"); tk_i64(r == ERR_VALUE_CONTAINER_INVALID_VALUE); tk_nl();
+    $ret tk_finish();
+}

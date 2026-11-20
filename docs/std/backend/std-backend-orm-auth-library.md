@@ -1057,3 +1057,11 @@ $export: {
     $fn: { orm_auth_error_message, orm_auth_error_is_retryable, orm_auth_error_http_status }
 }
 ```
+
+## Container adapters
+
+Each record is one sequential struct of the unified value container (docs/conventions/unified-value-container-format.md): first child the schema name (text), second the version (uint 1), then the fields in the order shown. Statuses are the container statuses (ERR_VALUE_CONTAINER_*). Seal or encrypt the written bytes with the envelope (seal_value, encrypt_value of secure_transport, or the value_container envelope).
+
+| Record (schema name) | Functions | Fields after the schema name and version |
+| :--- | :--- | :--- |
+| `session_record` | `backend_orm_auth_container_session_record_encode` / `_decode` | session (text), user (text), issued (uint), expires (uint), claims (bytes) |

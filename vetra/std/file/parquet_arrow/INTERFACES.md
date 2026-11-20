@@ -7,3 +7,5 @@ Functions (core): pa_starts pa_parquet_check pa_footer_len pa_arrow_message pa_a
 Models (part `models`, `$lang: 9`; generics, closures, float64 and enums in use): rle hybrid, dictionary, plain pages, statistics, generic pushdown, bloom probe, schema merge, batch slice, buffer view, partitions, snappy. Names of the document that took real signatures are no longer stubs.
 
 Stubs (answer the not-implemented code, need OS, network, hardware or an engine): pa_parquet_read pa_parquet_write pa_row_group_read pa_column_chunk_decode pa_schema_read pa_dataset_scan pa_arrow_ipc_read pa_arrow_ipc_write pa_arrow_stream_read pa_table_to_parquet pa_encryption_open 
+
+Value container (part `parquet_arrow_container`): pa_image_to_container pa_image_from_container pa_columns_to_container pa_columns_from_container

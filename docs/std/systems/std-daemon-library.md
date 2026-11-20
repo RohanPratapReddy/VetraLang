@@ -729,3 +729,13 @@ $bench: "journal_sink_log_small"(iterations: 100, warmup: 10) {
     for (i in 0..100000) { black_box(j.log(LogLevel.Info, "tick", {"N": "1"})); }
 }
 ```
+
+## Container adapters
+
+Records of this module that cross a process, node or storage boundary are encoded as unified value container values (`docs/conventions/unified-value-container-format.md`, section 15): one sequential struct per record, never an in memory dump. Part `container` of the module; statuses are the `ERR_VALUE_CONTAINER_*` band; seal and encrypt with the crypto facing `seal_value` and `encrypt_value` of `std/crypto/secure_transport` before transfer.
+
+| Functions | Record | Layout |
+| :--- | :--- | :--- |
+| `daemon_container_control_message_encode` / `_decode` | record `control_message` | schema text `control_message`, version 1, then the fields in parameter order |
+| `daemon_container_notify_message_encode` / `_decode` | record `notify_message` | schema text `notify_message`, version 1, then the fields in parameter order |
+| `daemon_container_log_record_encode` / `_decode` | record `log_record` | schema text `log_record`, version 1, then the fields in parameter order |

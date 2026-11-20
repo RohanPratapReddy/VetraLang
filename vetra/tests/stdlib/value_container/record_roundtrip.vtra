@@ -1,0 +1,146 @@
+$lang: 1;
+# record_roundtrip : the record builder and reader (including the helper part) against bit exact bytes of an independent model, read back field by field
+$import: $tk::testkit;
+$import: $sc::value_container;
+$buf[uint8:2048] vt_dst;
+$buf[uint8:2048] vt_cb;
+$buf[uint8:2048] vt_in;
+$buf[uint64:32] vt_vals;
+$buf[uint64:8] vt_dims;
+$buf[uint64:8] vt_strides;
+$buf[uint64:8] vt_lens;
+$fn:"vt_emit"(&ValueLimits lim, str label, int64 r, uint64 end_bit) {
+    $var: int64 c <- 0;
+    $var: uint64 nb <- (end_bit + 7) >&s 3;
+    tk_label(label);
+    tk_i64(r);
+    tk_str(" ");
+    $if (r == 0) {
+        tk_hexbytes(vt_dst[0:nb]);
+        c <- value_container_canonical_check(vt_dst[0:nb], lim, 0);
+        tk_str(" ");
+        tk_i64(c);
+    }
+    tk_nl();
+    $ret;
+}
+$fn:"vt_elems"(&ValueLimits lim, str label, uint64 domain, uint64 sub, uint64 flags, uint64 n, uint64 nv, uint64 planar, uint64 dim) {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_encode_elements(lim, domain, sub, flags, n, vt_vals[0:nv], planar, dim, vt_dst[0:2048], 0, &h);
+    vt_emit(lim, label, r, h.end);
+    $ret;
+}
+$fn:"vt_payload"(&ValueLimits lim, str label, uint64 domain, uint64 sub, uint64 flags, uint64 n, uint64 count, uint64 nbytes) {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_encode_payload(lim, domain, sub, flags, n, count, 0, 0, vt_cb[0:nbytes], vt_dst[0:2048], 0, &h);
+    vt_emit(lim, label, r, h.end);
+    $ret;
+}
+$fn:"vt_load"(str hex) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < hex.len) {
+        vt_cb[i] <- ((tk_hexval(hex[i * 2] as uint64) <&s 4) | tk_hexval(hex[i * 2 + 1] as uint64)) as uint8;
+        i += 1;
+    }
+    $ret i;
+}
+$fn:"vt_child"(&ValueLimits lim, uint64 domain, uint64 sub, uint64 flags, uint64 n, uint64 nv, uint64 pos) -> uint64 {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_encode_elements(lim, domain, sub, flags, n, vt_vals[0:nv], 0, 0, vt_cb[0:2048], pos, &h);
+    $ret h.end;
+}
+$fn:"vt_struct"(&ValueLimits lim, str label, uint64 sub, uint64 body_bits) {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_struct_encode(lim, sub, vt_cb[0:2048], body_bits, vt_dst[0:2048], 0, &h);
+    vt_emit(lim, label, r, h.end);
+    $ret;
+}
+$fn:"vt_tensor"(&ValueLimits lim, str label, uint64 sub, uint64 flags, uint64 rank, uint64 edomain, uint64 esub, uint64 eflags, uint64 en, uint64 ecount, uint64 nbytes) {
+    $var: ContainerHeader e;
+    $var: ContainerHeader o;
+    $var: int64 r <- 0;
+    e.domain <- edomain; e.subtype <- esub; e.flags <- eflags; e.elem_bits <- en; e.count <- ecount; e.planar <- 0;
+    r <- value_container_tensor_encode(lim, sub, flags, rank, vt_dims[0:rank], vt_strides[0:rank], &e, vt_cb[0:nbytes], vt_dst[0:2048], 0, &o);
+    vt_emit(lim, label, r, o.end);
+    $ret;
+}
+$fn:"vt_hex"(str hex) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < hex.len) {
+        vt_in[i] <- ((tk_hexval(hex[i * 2] as uint64) <&s 4) | tk_hexval(hex[i * 2 + 1] as uint64)) as uint8;
+        i += 1;
+    }
+    $ret i;
+}
+
+$buf[uint8:1024] rc_body;
+$buf[uint8:256] rc_inner;
+$buf[uint8:256] rc_scratch;
+$buf[uint8:64] rc_out;
+$fn:"main"() -> int64 {
+    $var: ValueLimits lim;
+    $var: RecordWriter w;
+    $var: RecordWriter iw;
+    $var: RecordReader rd;
+    $var: uint64 end <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 u <- 0;
+    $var: int64 i <- 0;
+    $var: int64 r <- 0;
+    tk_init();
+    value_container_limits_make(1, 1, &lim);
+    value_container_record_begin(&iw);
+    value_container_record_put_text(&lim, &iw, rc_inner[0:256], "in");
+    value_container_record_put_uint(&lim, &iw, rc_inner[0:256], 5);
+    value_container_record_begin(&w);
+    value_container_record_put_text(&lim, &w, rc_body[0:1024], "rec");
+    value_container_record_put_uint(&lim, &w, rc_body[0:1024], 1);
+    value_container_record_put_int(&lim, &w, rc_body[0:1024], 0 - 2);
+    value_container_record_put_void(&lim, &w, rc_body[0:1024]);
+    vt_vals[0] <- 0xffff; vt_vals[1] <- 2;
+    value_container_record_put_int_run(&lim, &w, rc_body[0:1024], 16, vt_vals[0:2]);
+    vt_vals[0] <- 0x3f800000;
+    value_container_record_put_float_run(&lim, &w, rc_body[0:1024], 32, vt_vals[0:1]);
+    vt_vals[0] <- 0x38;
+    value_container_record_put_run_flags(&lim, &w, rc_body[0:1024], 0, 6, 1, 8, vt_vals[0:1]);
+    vt_cb[0] <- 1; vt_cb[1] <- 16; vt_cb[2] <- 3;
+    value_container_record_put_bytes(&lim, &w, rc_body[0:1024], vt_cb[0:3]);
+    value_container_record_put_nested(&lim, &w, rc_body[0:1024], &iw, rc_inner[0:256], rc_scratch[0:256]);
+    r <- value_container_record_finish(&lim, &w, rc_body[0:1024], vt_dst[0:2048], 0, &end);
+    vt_emit(&lim, "record_build", r, end);
+    r <- value_container_record_open(&lim, vt_dst[0:end >&s 3], 0, &rd, &n);
+    tk_label("record_open"); tk_i64(r); tk_nl();
+    r <- value_container_record_next_text_limited(&lim, vt_dst[0:end >&s 3], &rd, rc_out[0:64], &n, 2);
+    tk_label("next_text_limited_two"); tk_i64(r); tk_nl();
+    r <- value_container_record_next_text_limited(&lim, vt_dst[0:end >&s 3], &rd, rc_out[0:64], &n, 3);
+    tk_label("next_text"); tk_i64(r); tk_str(" "); tk_hexbytes(rc_out[0:n]); tk_nl();
+    r <- value_container_record_next_uint(&lim, vt_dst[0:end >&s 3], &rd, &u);
+    tk_label("next_uint"); tk_i64(r); tk_str(" "); tk_u64(u); tk_nl();
+    r <- value_container_record_next_int(&lim, vt_dst[0:end >&s 3], &rd, &i);
+    tk_label("next_int"); tk_i64(r); tk_str(" "); tk_i64(i); tk_nl();
+    r <- value_container_record_next_scalar(&lim, vt_dst[0:end >&s 3], &rd, &u);
+    tk_label("next_void"); tk_i64(r); tk_str(" "); tk_u64(u); tk_nl();
+    r <- value_container_record_next_run(&lim, vt_dst[0:end >&s 3], &rd, vt_vals[0:4], &n);
+    tk_label("next_int_run"); tk_i64(r); tk_str(" "); tk_u64(n); tk_str(" "); tk_hex(vt_vals[0], 4); tk_str(" "); tk_hex(vt_vals[1], 4); tk_nl();
+    r <- value_container_record_next_run(&lim, vt_dst[0:end >&s 3], &rd, vt_vals[0:4], &n);
+    tk_label("next_float_run"); tk_i64(r); tk_str(" "); tk_u64(n); tk_str(" "); tk_hex(vt_vals[0], 8); tk_nl();
+    r <- value_container_record_next_run(&lim, vt_dst[0:end >&s 3], &rd, vt_vals[0:4], &n);
+    tk_label("next_micro_run"); tk_i64(r); tk_str(" "); tk_hex(vt_vals[0], 2); tk_nl();
+    r <- value_container_record_next_bytes_limited(&lim, vt_dst[0:end >&s 3], &rd, rc_out[0:64], &n, 2);
+    tk_label("next_bytes_limited_two"); tk_i64(r); tk_nl();
+    r <- value_container_record_next_bytes_limited(&lim, vt_dst[0:end >&s 3], &rd, rc_out[0:64], &n, 3);
+    tk_label("next_bytes"); tk_i64(r); tk_str(" "); tk_hexbytes(rc_out[0:n]); tk_nl();
+    tk_label("close_with_child_left"); tk_i64(value_container_record_close(&rd)); tk_nl();
+    r <- value_container_record_next_child(&lim, vt_dst[0:end >&s 3], &rd, rc_out[0:64], &n);
+    tk_label("next_child"); tk_i64(r); tk_str(" "); tk_u64(n); tk_str(" "); tk_hexbytes(rc_out[0:(n + 7) >&s 3]); tk_nl();
+    tk_label("close"); tk_i64(value_container_record_close(&rd)); tk_nl();
+    r <- value_container_record_next_uint(&lim, vt_dst[0:end >&s 3], &rd, &u);
+    tk_label("next_past_end"); tk_i64(r); tk_nl();
+    value_container_record_begin(&w);
+    value_container_record_put_float_run(&lim, &w, rc_body[0:1024], 32, vt_vals[0:1]);
+    vt_vals[0] <- 0x7fc00001;
+    value_container_record_put_float_run(&lim, &w, rc_body[0:1024], 32, vt_vals[0:1]);
+    value_container_record_put_uint(&lim, &w, rc_body[0:1024], 1);
+    tk_label("sticky_failure"); tk_i64(value_container_record_finish(&lim, &w, rc_body[0:1024], vt_dst[0:2048], 0, &end)); tk_nl();
+    $ret tk_finish();
+}

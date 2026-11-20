@@ -710,3 +710,12 @@ Libraries of the same function that were not yet named in this document. Each ma
 | Source library | What it does | Vetra equivalent |
 | :--- | :--- | :--- |
 | `fastparquet` | reads and writes parquet | parquet module readers and writers |
+
+## Value container mapping
+
+The container is the storage value format only (`docs/conventions/unified-value-container-format.md` section 15); external formats keep their bytes and are wrapped. Part `parquet_arrow_container`.
+
+| Value | Container form | Status |
+| :--- | :--- | :--- |
+| Parquet or Arrow file image | byte run plus content hash address | Tier one, `pa_image_*` |
+| Decoded integer columns | dense runs, scalar domain 0 subtype 2 (64 bit signed), column major | Tier two, `pa_columns_*`; validity bitmaps, text and float columns remain |

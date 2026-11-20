@@ -22,3 +22,12 @@ $class: "Kernel" { $method: "execute"(str code) -> Result[Outputs, KernelError];
 Marker lines are exact prefixes (`# %%`); a marker inside a string is still a marker, as in the reference tools. Cell bodies keep their trailing newline. Executing untrusted notebooks runs arbitrary code: use the sandboxing modules of the systems library.
 ## 6. Test plan
 `tests/stdlib/misc_modules/notebook_cells_basic`: kinds, bodies, preamble cell, stop at first failure, no markers, empty, full. Later: round trip with the JSON form.
+
+## Value container mapping
+
+The container is the storage value format only (`docs/conventions/unified-value-container-format.md` section 15); external formats keep their bytes and are wrapped. Part `notebook_cells_container`.
+
+| Value | Container form | Status |
+| :--- | :--- | :--- |
+| Percent script text | byte run plus content hash address | Tier one, `nb_image_*` |
+| Cells (kind, text) | struct of text children | Remaining |

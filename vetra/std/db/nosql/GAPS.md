@@ -13,3 +13,10 @@ Rigorous tests still to write: operator corpus against a MongoDB server, nested 
 | 2 Redis | subset | strings, counters, expiry, locks; no lists, hashes, sets, streams, pub/sub, cluster |
 | 3 Cassandra, Neo4j | blocked | URL kinds only; connect returns `ERR_DB_DRIVER_UNAVAILABLE` |
 | 6.1 `NoSqlErrorKind` | done | all 20 codes defined; produced: 8523, 8524, 8526, 8534, 8537 |
+
+## Value container mapping
+
+| Stored | Domain / subtype | What remains |
+| :--- | :--- | :--- |
+| collection documents | struct (nested record per document) holding text | documents stay JSON text, no field level records (needs a value tree walker); the in memory scratch trees are not stored |
+| key-value entries | struct, text key, byte run value, uint expire, uint clock | no list, hash or set types exist yet |

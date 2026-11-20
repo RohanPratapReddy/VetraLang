@@ -687,3 +687,10 @@ Integer constants that were listed as missing names, added as data tables in the
 | Table file | Source module | Constants added |
 | :--- | :--- | :--- |
 | `core/serialization_marshal/pickle_opcodes.vtra` | pickle opcodes (prefix PICKLE_, byte values) | 68 |
+
+## Value container mapping
+The module's storage values map onto the unified value container (part `marshal_container` of the library):
+
+* SerDoc value tree (null, bool, int, uint, float, str, bytes, numtext, array, map): one struct record; pre order nodes, each a uint kind then payload; floats as 64 bit float scalars; functions `ser_to_container`, `ser_from_container`.
+
+The marshal dump bytes (VMAR) are unchanged. None is the kind number, not a void segment (the record helper has no void put). Non canonical NaN float patterns are refused; keep such payloads as bytes. Nested records are not used (flat pre order). Float data is passed as bit patterns; the container refuses non canonical NaN.

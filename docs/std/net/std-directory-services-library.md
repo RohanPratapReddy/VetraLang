@@ -23,3 +23,12 @@ $trait DirectoryContext { $fn:"search"(&self, &[uint8] base, &[uint8] filter) ->
 Always escape user input before placing it in a filter or DN. A multi-valued relative name is returned one attribute per call (the separator `+` is consumed like `,`; callers needing the grouping compare positions). Attribute types are returned as written (case is not folded). A hex pair wins over a single escaped character when both digits are hex.
 ## 6. Test plan
 `tests/stdlib/misc_modules/directory_services_basic`: the RFC example name, escaped comma, plus separator, hex pairs, errors, filter and DN escapes, buffer full. Later: round trip of escape then parse for random values.
+
+## Container adapters
+
+The unified value container (`docs/conventions/unified-value-container-format.md`) is the common format for sending and storing the messages of this module. Part `container` adds adapters; the public API above is unchanged. Each record is one sequential struct: schema name (text), version (uint 1), then the fields. Decoding verifies the whole value with the limits of the receiver first; wrong schema, wrong field kind, truncation and trailing children are refused. Sealing and encryption use the envelope of the container (`seal_value`, `open_value`, `encrypt_value`, `decrypt_value` in `std/crypto/secure_transport`).
+
+| Functions | Schema | Fields in order |
+| :--- | :--- | :--- |
+| `directory_services_container_entry_encode` / `_decode` | `directory_services_entry` version 1 | dn (text), attribute (text), value (bytes) |
+| `directory_services_container_filter_encode` / `_decode` | `directory_services_filter` version 1 | filter_text (text) |

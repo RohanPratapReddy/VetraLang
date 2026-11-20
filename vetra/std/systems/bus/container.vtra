@@ -1,0 +1,128 @@
+$lang: 9;
+# container.vtra : container adapters of bus (docs/conventions/unified-value-container-format.md section 15): bus transfer records: i2c, spi, uart and can frames
+# Each record is one sequential struct: schema name text, version uint 1, then the fields in the order of the parameters. Statuses are ERR_VALUE_CONTAINER_*.
+# The scratch `body` buffer is the caller's; seal and encrypt the result with the envelope of std/crypto (seal_value, encrypt_value) before it leaves the process.
+$import: $sc::value_container::errors;
+$import: $sc::value_container::limits;
+$import: $sc::value_container::record;
+
+$fn:"bus_container_schema_put"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] name) {
+    value_container_record_put_text(lim, w, body, name);
+    value_container_record_put_uint(lim, w, body, 1);
+    $ret;
+}
+
+$fn:"bus_container_schema_check"(&ValueLimits lim, &[uint8] buf, &RecordReader rd, &[uint8] name) -> int64 {
+    $var: Arr[uint8:48] got;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- value_container_record_next_text(lim, buf, rd, got[0:48], &len);
+    $if (s != 0) { $ret s; }
+    $if (len != name.len) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $while (i < len) {
+        $if (got[i] != name[i]) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+        i += 1;
+    }
+    s <- value_container_record_next_uint(lim, buf, rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"bus_container_i2c_transfer_encode"(&ValueLimits lim, uint64 addr, &[uint8] write_bytes, uint64 read_len, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    bus_container_schema_put(lim, &w, body, "i2c_transfer");
+    value_container_record_put_uint(lim, &w, body, addr);
+    value_container_record_put_bytes(lim, &w, body, write_bytes);
+    value_container_record_put_uint(lim, &w, body, read_len);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"bus_container_i2c_transfer_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 addr, &[uint8] write_bytes, &uint64 write_bytes_len, &uint64 read_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- bus_container_schema_check(lim, buf, &rd, "i2c_transfer");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, addr);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, write_bytes, write_bytes_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, read_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"bus_container_spi_transfer_encode"(&ValueLimits lim, uint64 mode, uint64 divisor, &[uint8] words, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    bus_container_schema_put(lim, &w, body, "spi_transfer");
+    value_container_record_put_uint(lim, &w, body, mode);
+    value_container_record_put_uint(lim, &w, body, divisor);
+    value_container_record_put_bytes(lim, &w, body, words);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"bus_container_spi_transfer_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 mode, &uint64 divisor, &[uint8] words, &uint64 words_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- bus_container_schema_check(lim, buf, &rd, "spi_transfer");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, mode);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, divisor);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, words, words_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"bus_container_uart_chunk_encode"(&ValueLimits lim, uint64 baud, &[uint8] data, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    bus_container_schema_put(lim, &w, body, "uart_chunk");
+    value_container_record_put_uint(lim, &w, body, baud);
+    value_container_record_put_bytes(lim, &w, body, data);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"bus_container_uart_chunk_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 baud, &[uint8] data, &uint64 data_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- bus_container_schema_check(lim, buf, &rd, "uart_chunk");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, baud);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, data, data_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"bus_container_can_frame_encode"(&ValueLimits lim, uint64 id, uint64 len, uint64 data, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    bus_container_schema_put(lim, &w, body, "can_frame");
+    value_container_record_put_uint(lim, &w, body, id);
+    value_container_record_put_uint(lim, &w, body, len);
+    value_container_record_put_uint(lim, &w, body, data);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"bus_container_can_frame_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 id, &uint64 len, &uint64 data, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- bus_container_schema_check(lim, buf, &rd, "can_frame");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, id);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, data);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}

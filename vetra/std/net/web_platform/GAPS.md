@@ -29,3 +29,12 @@
 | `QuotaExceededError` | class | built | `ERR_WSTORE_QUOTA` |
 | `storage` event, `navigator.storage.estimate/persist` | functions | subset | `wstore_used`; events and persistence stubs |
 | `IndexedDB` (`IDBDatabase`, `IDBTransaction`, `IDBObjectStore`), Cache API | classes | out-of-scope | mapped to the db nosql documents |
+
+## Container adapters (part `container`)
+
+| Topic | Status | Notes |
+| :--- | :--- | :--- |
+| adapters (sse_event, storage_item) | done | flat field lists over `value_container/record`; first children schema name and version |
+| seal and encryption | done | through the value container envelope; tests flip every bit |
+| adapters taking the offset based structs of this module directly | subset | the adapters take logical fields; callers pass slices of their buffers |
+| streaming of bodies above the struct body limit (2^24 bits) | specified | refused with `ERR_VALUE_CONTAINER_LIMIT_EXCEEDED`; chunked bodies are for a later extension |

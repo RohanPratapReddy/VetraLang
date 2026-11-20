@@ -27,3 +27,12 @@ The built layer is the pure part (URI, listing, parts); the trait is implemented
 Listing requires sorted input (stores guarantee it); duplicate common prefixes are suppressed by comparing with the previous entry. A key equal to the prefix is an object. An empty delimiter lists flat. Parts: the last part is shorter, a total of zero bytes is rejected. Security: never build keys from untrusted input without checking `obj_key_valid`; `..` has no meaning in a flat store but breaks local mirrors.
 ## 6. Test plan
 `tests/stdlib/misc_modules/object_store_basic`: URI forms, key validity, listing with and without delimiter, buffer full, part ranges and limits. Later: 10000 key listings against a prefix tree model.
+
+## Value container mapping
+
+The container is the storage value format only (`docs/conventions/unified-value-container-format.md` section 15); external formats keep their bytes and are wrapped. Part `object_store_container`.
+
+| Value | Container form | Status |
+| :--- | :--- | :--- |
+| Object body image | byte run plus content hash address | Tier one, `obj_image_*` |
+| Object reference (bucket, key, body hash and size) | record of texts plus content hash address (domain address subtype 2); body bytes not stored | Tier two, `obj_reference_*`; store reference addresses (subtype 3) remain |
