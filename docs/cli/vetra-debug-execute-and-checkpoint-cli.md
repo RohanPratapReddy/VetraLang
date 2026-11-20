@@ -8,6 +8,11 @@
 
 ---
 
+# 0. STREAMING, ASYNC AND DEBUG BEHAVIOR
+
+**Decision (default).** `vetra run` and `vetra exec` run `source -> VBF -> JIT -> executor`, fully async ([execution-engine](../engines/execution-engine.md) section 0, [interpreter-engine](../engines/interpreter-engine.md) section 0). `vetra debug` attaches the VBF/DCVBF debugger ([debug-engine](../engines/debug-engine.md) section 0): breakpoints by anchor, `--jit-tier` is forced to `zero` for stepping by default (`--debug-tier={zero,auto}` [`zero`]), async tasks listed and stepped logically, `--debug-stop={task,all}` [`task`]. Add-only flags shared with the other commands: `--async-compile` [`on`], `--compile-threads` [cores minus one], `--jit-tier` [`auto`], `--eager-load` [off], `--dcvbf` [`full` for debug]; see [vetra-cli-architecture-and-commands](vetra-cli-architecture-and-commands.md) section 0. Checkpoints capture the function store index and tier state; restored code is re-installed lazily by hash.
+
+
 ## Table of Contents
 
 1. [`vetra run` / `vetra exec` — Execution & `$vmem` Runtime CLI](#1-vetra-run--vetra-exec--execution--vmem-runtime-cli)

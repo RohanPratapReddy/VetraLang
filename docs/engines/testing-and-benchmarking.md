@@ -6,6 +6,19 @@
 - **NOTE (round 2)**: the command-line surface of this engine (`vetra test`, `vetra bench`, `vetra fuzz`, flags, exit codes `0/4/5/10`) is specified normatively in [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) Section 3.4; where this document names a flag it uses the spelling of that section (`--timeout`, `--test-threads`, `--shuffle --seed`, `--sched-fuzz`, `--junit`, `--baseline/--save-baseline/--compare`). Execution classes: every API below is `ASYNC` (returns `$handle[T]` or completes through `$intr`/`$intr_cycle`) or `COMPUTE` (runs on the caller, never parks) unless it is labelled `SYNC-GATE`; the only SYNC-GATEs of this engine are listed in Section 8.7.
 - **NOTE**: Error enums of this document carry `@error_band("E9202..E9219")` (`TestError`; `E9201` stays a legacy numeric code) as registered for the toolchain engines in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) Section 8; see Section 17 and gap `R2-B4-02`.
 
+# 0. COMPILE-SPEED BENCHMARK TARGETS (STREAMING PIPELINE)
+
+| Benchmark | Metric | Target |
+| :--- | :--- | :--- |
+| `compile_lines_per_second` | source lines/s through lex, parse, lower, baseline back end, single core | at least `500000` |
+| `compile_cold_large` | wall time for a `100000` line program, all cores, no cache | under `1 s` |
+| `compile_incremental` | one function body edited in a `100000` line program | under `50 ms` to runnable |
+| `compile_working_set` | peak resident compiler working data, independent of program size | at most `compile_threads x 16 MiB` plus buffers; checked at `10x` size growth stays flat |
+| `first_call_latency` | time from stub to executing tier-one code | under `1 ms` per average function |
+
+The benchmarks run with `vetra bench --suite compile`, compare against the stored baseline, and fail on a regression above `10 percent` (existing regression rule). Pipeline: [`compilation-engine.md`](compilation-engine.md) section 0.
+
+
 ## Table of Contents
 
 1. Unit & integration testing harness (`$test`): 1.1 declarations, 1.2 attributes, 1.3 assertion catalog, 1.4 async/pipeline tests, 1.5 fixtures & lifecycle, 1.6 test discovery & naming, 1.7 test isolation

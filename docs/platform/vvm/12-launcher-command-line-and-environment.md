@@ -5,6 +5,11 @@
 - **NOTE (alignment)**: `vetra run` and `vetra exec` are defined for source-building and native-binary execution and do not select the VM engine; the plan's `--engine=vm` is not defined in `docs/cli`. The `vvm` launcher therefore does not depend on it.
 - **NOTE (error codes)**: launcher diagnostics reuse `CliToolError` (`ERR_CLI_*`, band `E9230..E9269`); none is invented.
 
+# 0. VBF-BASED TIERS (ASYNC, LAZY)
+
+**Decision (default).** The VVM executes VBF function records: tier zero is the VBF interpreter (`vbf_exec`), tier one the baseline JIT (`jit_baseline`), tier two the optimizing JIT (`jit_opt`); loader maps the function index and decodes/verifies functions lazily on first call; the verifier runs per function (async task keyed by function hash) and a function is executable only after its verify task completes. Tiers, OSR, deopt and thresholds: [interpreter-engine](../../engines/interpreter-engine.md) section 0; executor and code cache: [execution-engine](../../engines/execution-engine.md) section 0. Launcher flags `--jit` and `--tierup` are unchanged in meaning and defaults but now act on VBF; add-only flags: `--jit-tier={zero,one,two,auto}` [`auto`], `--async-compile` [`on`], `--compile-threads` [cores minus one], `--eager-load` [`off`]. The whole run (load, verify, compile, tier-up, tasks) is async on the VVM scheduler.
+
+
 ## Table of Contents
 
 1. [Synopsis and Subcommands](#1-synopsis-and-subcommands)

@@ -45,7 +45,7 @@ Bit 12 is **never** set by plain VBF. The verifier rule "used implies declared" 
 
 # 3. Section Kind Assignment
 
-Kinds 48 to 63 are assigned by this set (VBF reserves them for it). All are non-core, so none enters `core_hash`; all enter `full_hash`.
+Kinds 48 to 63 (all assigned since 2.1) are assigned by this set (VBF reserves them for it). All are non-core, so none enters `core_hash`; all enter `full_hash`.
 
 | Kind | Name | Content | Encrypted | Tier | Required | Defined in |
 | :-: | :--- | :--- | :-: | :-: | :-: | :--- |
@@ -61,7 +61,10 @@ Kinds 48 to 63 are assigned by this set (VBF reserves them for it). All are non-
 | 57 | `RRES` | residue: source items absent from the core | yes | 2 | no | same |
 | 58 | `RTX1` | tier 1 text stream (VLZ, `dict_id 1`): names, file names, tool lines | yes | 1 | when any tier 1 text exists | same |
 | 59 | `RTX2` | tier 2 text stream (VLZ, `dict_id 2`): literal, comment, layout, attribute and import texts | yes | 2 | when any tier 2 text exists; requires `RTX1` | same |
-| 60 to 63 | reserved | assigned by later DCVBF minors | | | | [`17-versioning-and-compatibility.md`](17-versioning-and-compatibility.md) |
+| 60 | `RSYM` | symbol and type index | yes | 1 | no | [`20-recovery-instead-of-syntax-tree.md`](20-recovery-instead-of-syntax-tree.md) |
+| 61 | `RRNG` | range index of `RAST` | yes | 1 | no | same |
+| 62 | `RTOK` | pre-expansion tokens and expansion records | yes | 2 | no | same |
+| 63 | `RPAR` | partial-module recovery | yes | 2 | no | same |
 
 Table order is ascending by kind; empty sections are omitted (VBF canonical rule on empty sections). `DCVW` is never omitted because a module with `DCV` and no wraps is meaningful (recovery policy 0, see [`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) Section 3), so `DCVW` with count 0 is the one-byte payload `00`.
 

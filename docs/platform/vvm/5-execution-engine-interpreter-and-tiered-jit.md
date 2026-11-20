@@ -4,6 +4,11 @@
 - **NOTE (status marks)**: **IMPLEMENTED** = Tier 1 integer-profile machine; **DESIGN** = everything else in this file.
 - **NOTE**: tier-up numbers are quoted from the interpreter document. The compiler document uses other numbers; both are given (Section 6).
 
+# 0. VBF-BASED TIERS (ASYNC, LAZY)
+
+**Decision (default).** The VVM executes VBF function records: tier zero is the VBF interpreter (`vbf_exec`), tier one the baseline JIT (`jit_baseline`), tier two the optimizing JIT (`jit_opt`); loader maps the function index and decodes/verifies functions lazily on first call; the verifier runs per function (async task keyed by function hash) and a function is executable only after its verify task completes. Tiers, OSR, deopt and thresholds: [interpreter-engine](../../engines/interpreter-engine.md) section 0; executor and code cache: [execution-engine](../../engines/execution-engine.md) section 0. Launcher flags `--jit` and `--tierup` are unchanged in meaning and defaults but now act on VBF; add-only flags: `--jit-tier={zero,one,two,auto}` [`auto`], `--async-compile` [`on`], `--compile-threads` [cores minus one], `--eager-load` [`off`]. The whole run (load, verify, compile, tier-up, tasks) is async on the VVM scheduler.
+
+
 ## Table of Contents
 
 1. [Execution Model Overview](#1-execution-model-overview)

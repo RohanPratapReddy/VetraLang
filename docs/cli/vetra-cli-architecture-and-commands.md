@@ -8,6 +8,22 @@
 - **NOTE**: **Execution class of the CLI**: every `vetra` subcommand body is `ASYNC` — the dispatcher spawns the command handler as a `$routine`, receives a `$handle[int32]`, and `$await`s it; file, network, process and registry I/O all complete through `$intr`/`$intr_cycle`. The only `SYNC-GATE` operations touched by the CLI are those owned by the engines it drives (strict durability fence when `vetra pkg sync` commits `pkg.lock`, `vetra checkpoint` zeroization, `$vmem` ECC trap on `vetra run`); the CLI itself adds no blocking gate.
 - **NOTE**: CLI diagnostics are the numeric `$enum` `CliToolError` (`@error_band("E9230..E9269", overflow: "E1-923000000..E1-923000019")`, variants `ERR_CLI_*`, declared once in Section 6.4); a diagnostic prints as `[E9230] ERR_CLI_BAD_FLAG message` and maps to a process exit status (Section 1.2). The former ordinals `ERR_CLI_nnn` are documented aliases (Section 6.4). `ERR_MK_nnn` and `ERR_BOOT_nnn` stay symbolic names (registry §8.9). Numeric registry codes in CLI output (`E0382`, `E4001`, `E8312`, ...) come from [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §8. The library-level error enum for programmatic use is `CliError` (`@error_band("E10540..E10559")`, [`std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) §7).
 
+# 0. STREAMING AND ASYNC COMMAND BEHAVIOR
+
+**Decision (default).** `run`, `build`, `check`, `debug`, `exec` use the streaming pipeline (source -> VBF/DCVBF -> machine code -> execution; [compilation-engine](../engines/compilation-engine.md) section 0): diagnostics appear as functions finish, `run` starts executing as soon as the entry function is installed, and everything is async. New flags (add-only rows; defaults shown):
+
+| Flag | Applies to | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `--async-compile[=on or off]` | run, build, check, debug, exec | `on` | background compile, verify, tier-up; `off` = deterministic single-task mode |
+| `--compile-threads N` | same | cores minus one (min `1`) | compile worker count |
+| `--jit-tier {zero,one,two,auto}` | run, exec, debug | `auto` | cap or force execution tier |
+| `--fn-arena-limit SIZE` | build, check, run | `16MiB` | per-function working data cap |
+| `--eager-load` | run, exec | off | load and verify the whole image first |
+| `--dcvbf {full,lines,none}` | build, debug | `lines` release, `full` debug | debug data kept |
+
+Exit classes unchanged. `vetra fmt` and `vetra lint` run on the token stream plus DCVBF tables, not an AST.
+
+
 ## Table of Contents
 1. [Unified CLI Grammar, Global Flags & Exit Codes](#1-unified-cli-grammar-global-flags--exit-codes)
 2. [Complete CLI Command Matrix](#2-complete-cli-command-matrix)

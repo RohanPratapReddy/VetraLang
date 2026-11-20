@@ -159,7 +159,11 @@ No field of the first draft survives unchanged except the opcode numbers marked 
 | a converter, if ever wanted | the round 4 decoder tool `vbfdis.py` (in the private `.dmp` tools) reads the first draft and is the reference for a one-off converter; none is built |
 | minor policy for 2.x | a 2.x reader accepts any minor; new operations come with a required feature or in the `FE` extension space |
 
-## 7.2 Later changes
+## 7.2 Revision 2.1
+
+Additive minor bump (architecture without a whole-program tree): kinds 13 to 15, 31, 36, 37, 39, 40; flag `STREAM`; features `STRM`, `GENI`. Table in [`1-overview-and-goals.md`](1-overview-and-goals.md) Section 9. No id of 2.0 changes.
+
+## 7.3 Later changes
 
 | Case | Procedure |
 | :--- | :--- |

@@ -7,6 +7,129 @@
 - **NOTE**: Execution classes. The compiler follows the Hyper-Async model: every pass and every long-latency step is `ASYNC` (a `$handle[T]` on the compiler worker pool, completion by `$intr`/`$intr_cycle`); the only `SYNC-GATE`s are the three O(1) *publish* gates of Section 15.7 (module-DAG verdict publish, per-shard symbol-table epoch CAS, final link publish); every gate is bounded and obeys the Non-Blocking Contract NB-01..NB-10 of Section 15.8, and no stage, including link-edit, is a blocking barrier (Section 15.9). Short pure functions on one compilation unit (type-unification, constant folding) are `COMPUTE`.
 - **NOTE**: Assembly mnemonics in this document appear in **tables and inline code spans only**; per the repository rule, `vetra` fences contain pure Vetra, `text` fences contain IR dumps / diagrams, and assembly *listings* live in the `docs/vetra/` architecture documents.
 
+# 0. STREAMING ARCHITECTURE: `.vtra source -> VBF/DCVBF -> machine code -> execution` (SUPERSEDES THE BOUNDED-AST PIPELINE)
+
+**Decision (owner order, default ON, flag `--stream`, no off switch in release builds).** The compiler no longer builds a whole-program or whole-file AST. The front end is a single streaming recursive-descent pass that handles **one declaration (function, type, trait, impl, global, top-level statement) at a time**, lowers it at once into **VBF function records** (with a **DCVBF** side record for debug/source/diagnostic data), runs optimization passes over that function's private working data, emits machine code (or lets the executor JIT it from VBF), then **frees the function's working data**. Format details live in `docs/platform/vbf` and `docs/platform/dcvbf`; this document only states how the pipeline uses them. Every statement in the older chapters that says "AST", "parse tree" or "tree walk" is read as "the per-declaration working data of the streaming front end" unless it is in the AST-removal table below.
+
+## 0.1 End-to-end pipeline (text diagram; `~>` = async hand-off through a bounded `$channel`, `->` = synchronous call in the same task)
+
+```text
+ .vtra bytes (mmap / include stack)
+   |
+   v
+ [lexer: streaming, zero-copy tokens, include/import pushes a buffer on a stack]
+   |  -> (token window, no token array)
+   v
+ [parser: recursive descent, ONE declaration at a time; interns names into the symbol table]
+   |  -> decl signature published to the symbol table at once (enables forward use by hash)
+   |  ~> body_job(function_hash) queued
+   v
+ [lower: sema + type check + borrow/lifetime check + macro/generic resolution, on the function's arena]
+   |  -> emits VBF function record (instructions, per-function constant pool, relocs by hash)
+   |  -> emits DCVBF record (anchors, line map, variable table, inline table, diagnostics)
+   |  -> frees function arena (working set bound, see 0.7)
+   v
+ [VBF function store: content-addressed by function hash, memory + on-disk cache]
+   |  ~> verify_job(function_hash)            (VBF verifier; links to vvm verifier docs)
+   v
+ ==== three consumers of verified VBF (selected by mode) ===========================
+   |                      |                              |
+   v                      v                              v
+ [vbf_exec interpreter] [jit_baseline: 1 linear pass]  [AOT back end: jit_opt passes +
+   (tier zero)            (tier one)                   x86-64/arm64/..., object/image]
+   |   ^ tier-up counters ~> jit_opt (tier two, background thread, SSA built FROM VBF
+   |   |                      per function, discarded after codegen)
+   v   |
+ [executable memory: W^X pages, code cache keyed by function hash, trampolines patched]
+   |
+   v
+ [executor: lazy VBF load, async task model, run]  <~> [debugger: DCVBF anchors, events]
+```
+
+Async hand-offs (every `~>`): parser -> lower (body jobs), lower -> verify, verify -> back end (per function hash), tier counters -> optimizing JIT, code cache -> executor install, executor/debugger events. Nothing in the process blocks on a whole-program barrier except an explicit `link` of an AOT image (see 0.6).
+
+## 0.2 Per-function lowering and optimization on working data (no AST stage)
+
+| Step | Input | Output | Notes |
+| :--- | :--- | :--- | :--- |
+| `stream` lex+parse | token window | declaration signature + body cursor | body is parsed lazily into the lowering builder, never stored as a tree |
+| lower | body cursor + symbol table | linear typed VIR records in function arena | type inference is a constraint set per function, solved at function end |
+| function passes | VIR of one function | VIR of one function | constant fold, copy propagation, dead code, simple register allocation (linear scan) on the function; all linear in function size |
+| emit | VIR | VBF record + DCVBF record | VIR is dropped after emit; later passes rebuild what they need from VBF |
+| back end | VBF record | x86-64 / arm64 / riscv / accelerator bytes | table driven, one function at a time, writes straight into executable memory (JIT) or image buffer (AOT) |
+
+Whole-program transforms (inlining, devirtualization, dead-function elimination, link-time optimization) are performed by `jit_opt` / the AOT back end **on VBF**: callee records are fetched by hash from the function store, inlined into the caller's SSA, and the inline table is written to DCVBF. They are bounded by inline budget (default `64` VBF instructions per callee, `8` levels) and are tier-two or `--opt` only; the default fast path never does them.
+
+## 0.3 AST caveat table (the five reasons modern compilers keep an AST) and the answer in Vetra
+
+| Caveat | Answer without a tree | Default |
+| :--- | :--- | :--- |
+| Out-of-order declarations and inference | declaration signatures are published at parse time; a call to a not-yet-seen function emits a **forward reference by name hash** resolved at store/link time (like HolyC symbol patching); function-local inference is solved per function; module-level cycles are allowed because only signatures, not bodies, are needed to lower a caller | forward refs on |
+| Aggressive optimization | per-function passes in the fast path; inlining/SSA/vectorization run on **VBF** in `jit_opt` (async, tier two) or AOT `--opt`; VBF keeps enough typed structure (basic blocks, typed values, loop markers) to rebuild SSA without the source | tier two optimizes hot code only |
+| IDE tooling, formatter, linter, refactoring | **DCVBF** carries spans, types per anchor, symbol/reference table, comments/trivia ranges; the formatter and lint rules are token-stream tools (lossless token stream re-lexed on demand); LSP queries are answered from DCVBF plus an on-demand re-lower of the one function under the cursor | see 0.8 |
+| Macros and metaprogramming | macros operate on **token streams** (hygienic token trees with scope marks), not AST: `$macro` expansion happens inside the lexer/parser loop before lowering of the declaration; `$const_eval` runs the interpreter tier on already emitted VBF of earlier declarations | token-tree macros |
+| Error messages and recovery | the parser resynchronizes at declaration boundaries and at statement terminators; each function lowers independently so one error never hides errors in other functions; diagnostics are DCVBF-shaped records with span, expected set, and fix-it text edits; "expected X found Y" context comes from the parser's small context stack | per-function recovery |
+
+## 0.4 Generics, traits, closures, async, macros, diagnostics without a tree
+
+- **Generics/templates**: a generic declaration is stored as a **generic VBF record** (type parameters as placeholders, constraint list in DCVBF). Each instantiation is lowered **on first use** by substituting into the generic record (monomorphization keyed by `hash(generic, type_args)`), producing an ordinary function record; instantiations are cached and shared across crates by hash.
+- **Traits/impls**: impl headers go in the symbol table at parse time; method resolution uses trait/impl tables keyed by type hash. Dyn dispatch uses vtable records emitted as VBF data records. Coherence is checked when an impl header is published, not by walking trees.
+- **Closures**: lowered as a synthesized environment struct plus a function record in the same declaration's arena; capture analysis is a single backward pass over the enclosing function's VIR before emission.
+- **`$async` / `$await`** (bootstrap level nine, see `docs/std/core/std-concurrency-library.md` and `std-routines-library.md`): lowered per function into a **state-machine record**: locals live across await points are spilled into a frame struct, each await is a suspension anchor, the function becomes `poll(frame, waker) -> Poll<T>`. The runtime hooks the pipeline itself uses are the same: `Future`, `poll`, `Waker`, `$channel`, `spawn`.
+- **Macros**: see table; hygiene via scope marks on tokens; expansion limit `128` nested levels.
+- **Diagnostics**: each pipeline stage returns diagnostics to a per-function list, merged into a global ordered sink by `(file, offset)`; DCVBF diagnostic records are kept for LSP.
+
+## 0.5 Async pipeline stages and scheduling by function hash
+
+Stages are tasks on the `$async` runtime (`async_pipeline` module): `lex_parse` (one task per source file, sequential inside a file), `lower` (one task per declaration, parallel), `verify`, `emit_code`, `tier_up`, `install`. Scheduling rules (decisions, defaults in brackets):
+
+1. Work key is the **function hash** (content hash of the signature plus body tokens); a job for a hash already `done`, `running` or `cached` is dropped (deduplication) [on].
+2. Worker pool size `--compile-threads` [number of logical cores minus one, at least `1`]; the parse task of the current file always runs on its own task and is never starved.
+3. Dependencies: a lowering task needs only the **signatures** of callees (already published); it never waits for callee bodies. Back end tasks need verified VBF of the function only; a call to a function whose code is not yet installed goes through a **stub** that triggers compile on demand (lazy compile) and is then patched.
+4. Priority order: on-demand (executor blocked on a stub) > top-level statement > hot tier-up > background warm/AOT [fixed].
+5. Backpressure: each `$channel` between stages is bounded [`256` jobs]; a full channel suspends the producer, which bounds the working set.
+6. `--async-compile=off` runs all stages inline in one task (deterministic mode, used by conformance tests and the bootstrap compiler).
+
+## 0.6 Incremental and cached compile
+
+Function store key = `hash(function record)`; build cache key = `hash(source token digest of the declaration, hash of every callee signature used, compiler id, flags)`. On edit, only declarations whose digest or used-signature hashes changed are re-lowered; unchanged VBF and machine code are loaded from the cache (`.vtra_cache`, content-addressed, see `docs/platform/vdk/5-build-system-and-vtramk-makefiles.md`). Changing a body re-lowers that function only; changing a signature re-lowers its callers (found through DCVBF reference table). AOT `link` is the only barrier: it lays out functions in call-graph order, resolves hash relocations, and writes the image.
+
+## 0.7 Working-set bound
+
+Per-function arena cap `--fn-arena-limit` [`16 MiB`; exceeding is diagnostic `E_FN_TOO_LARGE`, with a hint to split]. Total live working data is `compile_threads x arena cap + channel buffers`, independent of program size. Source buffers are mmap'd and released after the declaration is lowered. Only VBF, DCVBF and the symbol table grow with program size.
+
+## 0.8 AST-removal summary (each former AST consumer -> replacement)
+
+| Former AST consumer | Replacement |
+| :--- | :--- |
+| Type checker / semantic analysis | per-function constraint solve inside `lower` over the function arena, using published signatures; results stored as typed VBF values and DCVBF type table |
+| Borrow / lifetime checker | linear pass over the function's VIR before emit (CFG exists per function); region data kept in DCVBF for diagnostics |
+| Optimizer | function passes on VIR in `lower`; cross-function and SSA passes in `jit_opt` / AOT rebuilt from VBF by hash |
+| Code generator | back ends read VBF records directly (x86-64, arm64, riscv, accelerators); no tree walk |
+| Formatter / linter | lossless token stream (trivia kept) with a bracket/indent state machine; lint rules run over tokens plus DCVBF symbol/type tables |
+| LSP (hover, goto, rename, completion) | DCVBF reference/symbol/type tables; the single function under the cursor is re-lowered on demand (async, cancellable) for completion and live diagnostics |
+| Debugger | DCVBF anchors, line map, variable table, inline table (see `debug-engine.md`) |
+| Macro expander | token-tree expander in the lexer/parser loop, hygiene by scope marks |
+| Documentation extractor | doc-comment tokens attached to declaration signatures and stored in DCVBF |
+
+## 0.9 Compile-speed targets and new modules
+
+Targets (see `testing-and-benchmarking.md`): front end plus per-function passes plus baseline back end at least `500000` lines per second per core on the reference machine; first-run latency of a `100000` line program under `1 s` with all cores; working set bound as in 0.7. New compiler modules (names only): `stream` (streaming lexer/parser/lowering driver), `async_pipeline` (stage tasks, queues, scheduling by hash, cache). The `$state_acomp_*` states below remain; `$state_acomp_async_parsing` now means the parse task.
+
+## 0.10 Decisions
+
+| Decision | Default | Status |
+| :--- | :--- | :--- |
+| No AST between parser and VBF | yes | decided |
+| Forward references by name hash, patched at store/link | yes | decided |
+| Macros on token trees | yes | decided |
+| Back end input is VBF only | yes | decided |
+| Cross-function inlining in the fast path | off (tier two and `--opt` only) | decided |
+| Per-function arena cap | `16 MiB` | decided |
+| Whole-file semantic edits for refactoring (rename across files) via DCVBF reference table | on | decided |
+| Exact lint rules that need whole-file context beyond tokens plus DCVBF | token plus DCVBF only | PENDING review of rule list |
+
+
 ## Table of Contents
 
 1. Compilation engine architectural overview (1.1 separation, 1.2 modes, 1.3 SSA principles, 1.4 pass pipeline map, 1.5 determinism contract)

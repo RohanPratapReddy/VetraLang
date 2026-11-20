@@ -22,7 +22,7 @@
 | :--- | :--- | :--- |
 | VBF format | header `major`, `minor` | the container ([`../vbf/12-versioning-and-compatibility.md`](../vbf/12-versioning-and-compatibility.md)); DCVBF 2.0 needs `major` 2 |
 | `DCV` bit | `required_features` bit 12 | the module carries recovery sections; the one VBF-visible DCVBF flag |
-| DCVBF format | `DCVM.dcv_major`, `dcv_minor` (2, 0) | layouts of kinds 48 to 59 |
+| DCVBF format | `DCVM.dcv_major`, `dcv_minor` (2, 1) | layouts of kinds 48 to 63 (2.1 adds 60 to 63; see [`1-overview-and-goals.md`](1-overview-and-goals.md) Section 9) |
 | recovery suite | `DCVM.suite_id` | crypto algorithm set (1 = seal suite 1) |
 | recovery features | `DCVM.recovery_features` | capabilities needed for back-conversion only |
 | source tree schema | `RAST.ast_schema` | node kinds and attribute tags (**PENDING CONVENTION (R14-DCV2-01)**; `0x7F` is reserved for test schemas) |

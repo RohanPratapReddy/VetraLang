@@ -7,6 +7,17 @@
 
 ---
 
+# 0. EXECUTOR OVER VBF AND JIT CODE (ASYNC, LAZY)
+
+**Decision (default).** The executor runs `.vtra source -> VBF/DCVBF -> compiled machine code -> execution` (pipeline: [`compilation-engine.md`](compilation-engine.md) section 0.1; tiers: [`interpreter-engine.md`](interpreter-engine.md) section 0). Module `executor` (engines/interpreter):
+
+1. **Lazy load**: the image or in-memory function store is mapped; only the function index (hash -> offset) is read at start. A function record is decoded and verified the first time a call stub fires; callees stay as stubs. Startup cost is independent of program size.
+2. **Code mapping**: machine code from `jit_baseline`, `jit_opt` or an AOT image is placed in W^X pages (write, then flip to execute, never both); a code cache keyed by function hash tracks entry points; stubs are patched atomically; superseded code is retired after all tasks pass a safepoint.
+3. **Task model**: every call chain runs inside a task on the `$async` scheduler; blocking compile-on-demand, I/O and checkpoint operations are awaits. Tasks are scheduled by function hash for compile work and by readiness (poll protocol) for user code. The entry point, top-level statements and `$async` functions all use the same model; `$async` lowering is a bootstrap level nine feature.
+4. **Hand-offs**: stub -> `async_pipeline` (compile job) -> `install` -> stub patched; debugger events and checkpoints travel on bounded channels.
+5. **Flags** (add-only, see CLI docs): `--async-compile` [`on`], `--compile-threads` [cores minus one], `--jit-tier` [`auto`], `--eager-load` [`off`; loads and verifies the whole image at start].
+
+
 # 1. EXECUTION ENGINE ARCHITECTURAL OVERVIEW
 
 ## 1.1 Engine Core Responsibilities & Hardware Interfacing

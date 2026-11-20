@@ -5,6 +5,11 @@
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 - **NOTE (round 2)**: errors are the typed `$enum` `ConcError` (Section 12.2, band `E14400..E14419`, overflow range; the former ordinals `ERR_CONC_001`..`ERR_CONC_010` are documented aliases). `MemoryOrder` and `MemScope` are **defined in** [`std-sync-library.md`](std-sync-library.md) Section 2.1 (`Consume` is an alias of `Acquire`) and are only re-used here; the earlier local copy of the enum is removed. Every API that can wait is `ASYNC` (Section 1.2): the calling `$routine` parks, **never an OS `$thread`**; the earlier blocking `lock() -> void`/`join() -> Result[void, string]` signatures are now `$handle` forms.
 
+# 0. ASYNC RUNTIME HOOKS USED BY THE COMPILER PIPELINE
+
+The streaming compiler, executor and debugger ([compilation-engine](../../engines/compilation-engine.md) section 0.5) are built on this runtime: `Future` and the `poll(frame, waker) -> Poll` protocol, `Waker`, bounded `$channel` between pipeline stages (default capacity `256`, a full channel suspends the producer), `spawn` for per-function jobs keyed by function hash with deduplication, a worker pool sized by `--compile-threads`, and cancellation tokens (used to cancel superseded LSP and tier-up jobs). `$async`/`$await` lowering is a bootstrap level nine feature: each `$async` function becomes a state machine record whose suspension points are VBF/DCVBF anchors, which is also what the async debugger steps over. `--async-compile=off` runs the same code with an inline single-task executor.
+
+
 ## Table of contents
 
 1. Architecture, execution classes & layering over `$std::sync`

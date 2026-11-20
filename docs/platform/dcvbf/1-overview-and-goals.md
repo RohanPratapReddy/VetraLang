@@ -15,6 +15,7 @@
 6. [Document Set Map](#6-document-set-map)
 7. [Terms](#7-terms)
 8. [Cross-Links](#8-cross-links)
+9. [Revision Notes](#9-revision-notes-20-to-21)
 
 ---
 
@@ -120,6 +121,7 @@ Plain VBF is deliberately **not** source-recoverable and, in version 2, holds no
 | 16 | [`16-test-vectors-and-worked-example.md`](16-test-vectors-and-worked-example.md): a real module, verified |
 | 17 | [`17-versioning-and-compatibility.md`](17-versioning-and-compatibility.md) |
 | 18 | [`18-comparison-with-other-formats.md`](18-comparison-with-other-formats.md): source maps, ProGuard mappings, .NET PDBs, WASM name sections |
+| 20 | [`20-recovery-instead-of-syntax-tree.md`](20-recovery-instead-of-syntax-tree.md): per-function streamed recovery, kinds 60 to 63, query API |
 | 19 | [`19-status-licensing-and-pending-conventions.md`](19-status-licensing-and-pending-conventions.md) |
 
 The VC set (certificate format, chains, validation, issuance, revocation, key storage, authorization workflow, `VcError`, vectors, CLI) is in [`../seal/11-vc-overview-and-relation-to-x509.md`](../seal/11-vc-overview-and-relation-to-x509.md) to [`../seal/22-vc-cli-commands.md`](../seal/22-vc-cli-commands.md).
@@ -150,3 +152,13 @@ Reading order: 1 to 9 define DCVBF; 10 and 11 integrate the VC and the seal; 12,
 # 8. Cross-Links
 
 [`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) · [`../vbf/1-overview-and-goals.md`](../vbf/1-overview-and-goals.md) · [`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md) · [`../0-index.md`](../0-index.md)
+
+# 9. Revision Notes (2.0 to 2.1)
+
+| Area | Change |
+| :--- | :--- |
+| version | `dcv_minor 1`; needs VBF `2.1`; requires nothing new in the header |
+| emission | recovery data is emitted per function as the front end streams (no whole-program source tree); `RAST` is a per-function subtree sequence |
+| sections | new kinds 60 `RSYM`, 61 `RRNG`, 62 `RTOK`, 63 `RPAR`; kinds 48 to 59 unchanged |
+| tools | query API (symbol at offset, hover, rename, references, pre-expansion tokens, diagnostics) |
+| crypto | one AEAD segment per recovery chunk; tiers unchanged |

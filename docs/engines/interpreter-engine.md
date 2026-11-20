@@ -9,6 +9,42 @@
 
 > **Owner decision (2026-11-13)**: `$inptreval(...)` (run-time expression evaluation), `$inptrexec('''...''')` (run-time statement/block executor of the interpreter) and `$probe { ... }` (live-probe block) are final spellings; `$exec` is reserved for the *executor* only (the execution engine and build-rule commands such as `$mk_rule: { $exec: ... }`), never for the interpreter. The interpreter directive family (`$interp`, `$jit`, `$osr`, `$code_cache`, `$cache_sync`) is specified normatively by this document (Sections 2, 23, 24) and remains **PENDING CONVENTION (R2-B5-04)** for `docs/conventions/`.
 
+# 0. VBF-DIRECT TIERED EXECUTION (SUPERSEDES THE AST-WALKING INTERPRETER)
+
+**Decision (default).** The interpreter has no AST and no tree-walking mode. The path is `source -> streaming front end -> VBF -> compiler JIT -> executor`, exactly the pipeline in [`compilation-engine.md`](compilation-engine.md) section 0.1; this engine owns the execution side and **the whole process is async** (compile, verify, tier-up, load, run, debug events are tasks scheduled by function hash on the `$async` runtime). Module names (engines/interpreter): `vbf_exec` (tier zero VBF interpreter), `jit_baseline` (tier one), `jit_opt` (tier two), `executor` (loader, code cache, task model). Wherever older chapters say "AST interpreter" or "bytecode walk" read "`vbf_exec` over VBF records"; top-level statements and `vetra eval` lines are lowered by the streaming front end into a one-shot VBF function, run, and freed (HolyC style).
+
+## 0.1 Tiers
+
+| Tier | Module | Input | Entry condition | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| zero | `vbf_exec` | verified VBF function record, decoded in place (no copy) | first call, or `--jit-tier=zero` | threaded dispatch over VBF instructions; counters in a side table per function hash |
+| one | `jit_baseline` | VBF record | invocation count at or above the existing `--tierup` threshold (default unchanged) | one linear pass, template per VBF instruction, direct into executable memory; runs on a background task; compile-time target microseconds per function |
+| two | `jit_opt` | VBF record plus callee records by hash | hot loop/call counters at the existing second threshold (unchanged) | SSA built from VBF, inlining, loop opts, register allocation; background task with its own arena; result is installed atomically |
+
+`--jit` (enable tiers one and two), `--tierup` (thresholds) and the other launcher flags keep their meaning and defaults; they now act on VBF. New flag `--jit-tier={zero,one,two,auto}` [`auto`] caps/forces the tier; `--async-compile` [`on`] allows background tier-up and compile-on-demand; `--compile-threads` [cores minus one].
+
+## 0.2 OSR and deoptimization
+
+- **OSR**: backedge counters in `vbf_exec` and `jit_baseline`; on threshold the loop header is a VBF **anchor** (see DCVBF); `jit_opt` compiles an OSR entry whose live-in set is the anchor's variable table; the running frame is converted in place at the next backedge. Frame conversion is a task on the executing thread at a safepoint.
+- **Deopt**: optimized code carries, per guard and call site, a DCVBF **deopt map** (VBF anchor id plus value locations). On guard failure (type speculation, inline cache miss, debugger breakpoint, invalidated callee) the frame is rebuilt as a `vbf_exec` frame at the anchor and execution continues in tier zero; the function's tier counters are reset with exponential backoff [first retry after `2x` threshold].
+- Inlined frames are reconstructed from the inline table during deopt and during stack walks.
+
+## 0.3 Async model
+
+Compile and tier-up requests are jobs keyed by function hash, deduplicated; the interpreter never waits for tier one/two (it keeps running the lower tier and the new code is picked up at the next call through the patched entry). Compile-on-demand for a not-yet-lowered callee suspends only the calling task (`await`), not the thread. User `$async` functions run as state machines (`poll` protocol) on the same scheduler. `--async-compile=off` is deterministic single-task mode.
+
+## 0.4 Decisions
+
+| Decision | Default | Status |
+| :--- | :--- | :--- |
+| No AST-walking interpreter; tier zero executes VBF | yes | decided |
+| Tier-up thresholds | unchanged from current `--tierup` defaults | decided |
+| Tier-two compile on separate thread | yes | decided |
+| Deopt target is tier zero | yes | decided |
+| Profile persistence across runs (warm start from cached code) | on, content-addressed cache | decided |
+| Type-feedback inline caches in tier zero | on | PENDING measure of dispatch cost |
+
+
 ## Table of Contents
 
 - [1. ARCHITECTURAL OVERVIEW & SINGLE-STEP COMPILATION-EXECUTION PIPELINE](#1-architectural-overview--single-step-compilation-execution-pipeline)

@@ -7,6 +7,11 @@
 
 ---
 
+# 0. COMPILATION ON THE TARGET
+
+**Decision (default).** Where the runtime compiles on the target (`vetra run file.vtra`, `eval`, JIT of cached VBF), it uses the streaming pipeline: source -> VBF/DCVBF -> baseline/optimizing JIT -> executable memory ([compilation-engine](../../engines/compilation-engine.md) section 0). No AST is built or shipped; slim profiles may ship VBF only (no front end) or VBF plus front end. Compilation is async with `--async-compile` [`on`] and `--compile-threads` [cores minus one]; the per-function cache lives in the runtime cache directory, keyed by function hash.
+
+
 ## Table of Contents
 
 1. [Launcher Identity](#1-launcher-identity)

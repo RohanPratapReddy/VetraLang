@@ -48,7 +48,7 @@ end of file   = end of the last payload  (file_size)
 | :--- | :--- |
 | magic | `89 56 42 46 0D 0A 1A 0A` (unchanged from the first draft; the `major` field separates the versions) |
 | `major` | `2` |
-| `minor` | `0`; a reader accepts any minor of its major ([`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) Section 2) |
+| `minor` | `1` (2.1; a canonical module using no new bit is valid 2.0); a reader accepts any minor of its major ([`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) Section 2) |
 | DCVBF version | `dcv_major 2`, `dcv_minor 0` (inside `DCVM`); DCVBF v2 requires VBF v2 ([`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md)) |
 | retired section kinds | the first-draft kinds `NAMS` (2), `IMPT` (6), `GLOB` (8), `FUNC` (9), `BODY` (10) and `DBGN` (33) are retired; the numbers 2, 6, 8 and 10 are reused by version 2 with a new meaning (Section 5); this cannot be confused because the `major` field is checked first |
 
@@ -185,13 +185,22 @@ Kinds below `32` are **core** (they determine generated code); kinds `32` and ab
 | 10 | `FLOW` | the flow table: one body per function entity | yes | when `ENTY` has a function with a body | [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) |
 | 11 | `TREQ` | target predicates and variant sets (registry numbers instead of names) | yes | when variants exist | [`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) Section 6 |
 | 12 | `PROF` | profile-guided hints, including cold block hints | yes | no (OPTIONAL) | [`8-debug-and-optional-sections.md`](8-debug-and-optional-sections.md) Section 5 |
-| 13 to 31 | reserved core | assigned by later minors; unknown kind in this range without `OPTIONAL` is a refusal | yes | no | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) |
+| 13 | `DIDX` | declaration index (append-only log in stream form, state table in canonical form) | yes | stream form | [`25-streaming-merge-and-async-pipeline.md`](25-streaming-merge-and-async-pipeline.md) Section 2 |
+| 14 | `FREC` | function record chunk (stream form; folded into `FLOW` in canonical form) | yes | stream form | [`24-replacing-the-syntax-tree.md`](24-replacing-the-syntax-tree.md) Section 4 |
+| 15 | `INST` | generic instantiation table | yes | with `GENI` | same |
+| 16 to 30 | reserved core | assigned by later minors; unknown kind in this range without `OPTIONAL` is a refusal | yes | no | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) |
+| 31 | `TRLR` | stream trailer (framing, not hashed) | no | stream form | [`25-streaming-merge-and-async-pipeline.md`](25-streaming-merge-and-async-pipeline.md) Section 1 |
 | 32 | `DBGL` | line table keyed by function uid | no | no | [`8-debug-and-optional-sections.md`](8-debug-and-optional-sections.md) Section 2 |
 | 33 | retired | was `DBGN`; names exist only in DCVBF; a module that carries kind 33 is refused | | | |
 | 34 | `DBGS` | scopes and variable descriptors keyed by uid (no names) | no | no | same, Section 4 |
 | 35 | `SRCH` | source file identities (logical name and content hash) | no | no | same, Section 2.3 |
-| 36 to 47 | reserved non-core | assigned by later minors | no | no | |
-| 48 to 63 | **DCVBF** (the recoverable variant, [`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md)) | 48 `DCVM`, 49 `DCVW`, 50 `RSRC`, 51 `RMAP`, 52 `RNAM`, 53 `RTRV`, 54 `RLIT`, 55 `RAST`, 56 `RIMP`, 57 `RRES`, 58 `RTX1`, 59 `RTX2`; 60 to 63 stay reserved; defined by the DCVBF set, never by this one ([`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md) Section 3); a plain VBF reader refuses them unless `OPTIONAL` (and a module that carries them declares `DCV`) | no | no | [`2-relation-to-vir-vmar-and-conversions.md`](2-relation-to-vir-vmar-and-conversions.md) Section 10 |
+| 36 | `DIAG` | diagnostic anchors per instruction | no | no | [`24-replacing-the-syntax-tree.md`](24-replacing-the-syntax-tree.md) |
+| 37 | `PERR` | partial-module recovery rows | no | no | same |
+| 38 | reserved non-core | | no | no | |
+| 39 | `DBGI` | inlined frames and variable ranges | no | no | same |
+| 40 | `MACX` | macro expansion records | no | no | same |
+| 41 to 47 | reserved non-core | assigned by later minors | no | no | |
+| 48 to 63 | **DCVBF** (the recoverable variant, [`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md)) | 48 `DCVM`, 49 `DCVW`, 50 `RSRC`, 51 `RMAP`, 52 `RNAM`, 53 `RTRV`, 54 `RLIT`, 55 `RAST`, 56 `RIMP`, 57 `RRES`, 58 `RTX1`, 59 `RTX2`, 60 `RSYM`, 61 `RRNG`, 62 `RTOK`, 63 `RPAR`; defined by the DCVBF set, never by this one ([`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md) Section 3); a plain VBF reader refuses them unless `OPTIONAL` (and a module that carries them declares `DCV`) | no | no | [`2-relation-to-vir-vmar-and-conversions.md`](2-relation-to-vir-vmar-and-conversions.md) Section 10 |
 | 64 to 32767 | reserved | rejected unless `OPTIONAL` | no | no | |
 | 32768 to 65535 | vendor | always `OPTIONAL`; the first 4 payload bytes are a `u32` vendor id (registry **PENDING CONVENTION (R14-VBF2-12)**); ignored by readers that do not know the vendor; hashed in the full hash | no | no | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) Section 5 |
 
@@ -201,8 +210,8 @@ A module must contain `META`. The canonical writer omits every empty optional se
 
 | Range | Rule |
 | :--- | :--- |
-| kinds 13 to 31, 36 to 47 | reserved; skipped only with `OPTIONAL` |
-| kinds 48 to 63 | DCVBF only; 60 to 63 reserved by DCVBF |
+| kinds 16 to 30, 38, 41 to 47 | reserved; skipped only with `OPTIONAL` |
+| kinds 48 to 63 | DCVBF only |
 | kinds 64 to 32767 | reserved; skipped only with `OPTIONAL` |
 | kinds 32768 to 65535 | vendor |
 | opcodes `0D` to `0F`, `1D` to `1F`, `3E`, `3F`, `FC`, `FD` and every byte not in the opcode map | reserved (rejected); `FE` extension prefix, `FF` invalid ([`6-operation-set.md`](6-operation-set.md)) |
@@ -226,7 +235,8 @@ Rationale: VBF payloads are byte streams of variable-length integers; every fixe
 | :-: | :--- | :--- | :-: |
 | 0 | `HAS_DEBUG` | at least one non-core section is present | no |
 | 1 | `LIBRARY` | the module has no entry function (`META.entry` is 0) | yes |
-| 2 to 15 | reserved | zero | |
+| 2 | `STREAM` | stream form (chunk framing, no section table); never in a sealed or stored module | no |
+| 3 to 15 | reserved | zero | |
 
 `HAS_DEBUG` must equal "some non-core section present" (check `container`); only bit 1 enters the core hash.
 
@@ -252,7 +262,9 @@ A feature bit is **required** when a module that uses it cannot be correctly low
 | 13 | `GRAPH` | the module has a `GRPH` section or uses `stmac.step` | sections, operations | new |
 | 14 | `VLZ` | a section with `comp` 2 (Section 3.1) | section table | new |
 | 15 | `UID64` | some uid or enumeration count exceeds `2^32 - 1` ([`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 7.1) | uid fields | new |
-| 16 to 31 | reserved | zero | | |
+| 16 | `STRM` | stream form chunks (kinds 13, 14, 31 as chunks) | flag `STREAM` | new in 2.1 |
+| 17 | `GENI` | the module has an `INST` table | sections | new in 2.1 |
+| 18 to 31 | reserved | zero | | | |
 
 `optional_features` is for hints a reader may ignore. In 2.0 **all 32 bits are reserved and zero**: the first-draft bit 0 `HINT_COLD_SPLIT` is retired (cold hints live in `PROF`) and bit 1 `HINT_LOOP` is retired together with the `LOOP_HEAD` block flag.
 

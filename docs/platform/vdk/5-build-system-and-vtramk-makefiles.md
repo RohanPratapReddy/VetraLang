@@ -5,6 +5,11 @@
 - **NOTE (spelling)**: the build file extension is `.vtramk`, the command `vetra make`; the plan text that says `vetra.mk` means this (plan 7, terminology note).
 - **NOTE (rules)**: `.vtramk` examples are shown in `text` fences because Phase-0 `__mk_*__` names exceed the 12-character width law for ordinary Vetra fences in some cases; the `$mk_*` constructs themselves are Vetra syntax.
 
+# 0. STREAMING AND ASYNC BUILDS
+
+**Decision (default).** `vetra make` drives the streaming compiler ([compilation-engine](../../engines/compilation-engine.md) section 0): targets compile as async jobs keyed by function hash, not whole-file ASTs. The build cache is content-addressed per function (key: declaration token digest, callee signature hashes, compiler id, flags), so an edit re-lowers only the changed declaration and its signature dependents. `.vtramk` gains add-only keys: `async_compile` [`true`], `compile_threads` [cores minus one], `jit_tier` [`auto`]. Hermetic builds stay deterministic: output order is by function hash, and `--async-compile=off` yields the single-task reference result; both must produce byte-identical images.
+
+
 ## Table of Contents
 
 1. [Role and Position](#1-role-and-position)

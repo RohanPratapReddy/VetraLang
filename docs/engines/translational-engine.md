@@ -6,6 +6,11 @@
 - **NOTE**: Execution classes (conventions Section 3.7 of imports-and-exports): a foreign call is `ASYNC` (dedicated `$tc` foreign-call ring, returns `$handle[T]`; the caller parks, the OS worker is not held) unless the bridge function is annotated `@nonblocking` (**PENDING R2-A4-17**), in which case it is a non-parking `COMPUTE` call. The only SYNC-GATEs of this engine are the atomic publication of a patched call-site pointer, the `PinGuard` pin/unpin page-table commit, the GIL state transition, and the foreign-fault trap (Section 10.7).
 - **NOTE**: Error enums carry `@error_band(...)`: `TranslateError` is `@error_band("E9880..E9899")` (Section 16; gap `R2-B4-05`).
 
+# 0. VBF AS THE TRANSLATION PIVOT (STREAMING, NO AST)
+
+**Decision (default).** Translation (polyglot interop and source-to-source) no longer round-trips through an AST. Foreign front ends stream per declaration into the same VBF function records (with DCVBF source maps) as `.vtra` does ([`compilation-engine.md`](compilation-engine.md) section 0.1); code translated from VBF to another language is generated from VBF records plus DCVBF names, one function at a time. Bindings and polyglot stubs are VBF records with extern relocations by hash; loading and mapping of translated or JIT code follows the async lazy executor model in [`execution-engine.md`](execution-engine.md). Source formatting of generated output uses the token stream only.
+
+
 ## Table of Contents
 
 1. Core architecture & the translational engine (1.1 philosophy, 1.2 `$translate` flag, 1.3 cache, 1.4 pipeline stages, 1.5 trust model)

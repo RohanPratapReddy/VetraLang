@@ -7,6 +7,11 @@
 - **Interrupt & Bottom-Half Bridge**: Hardware top-half ISRs (`IrqReturn::WakeBottomHalf`) defer execution onto `$routine` / `$micro_routine` / `$nano_routine` `$worker_pool` queues (`ThreadedIrqWorker`) governed by `$tc` watermark backpressure and `$rob` `$flush` squashing via [`$std::interrupts`](../systems/std-interrupts-library.md).
 - **NOTE (round 2)**: the earlier revision declared most classes with placeholder bodies (`{ $ret true; }`, `{ $ret $cslf; }`); they are now *specifications* (signature + contract) because behaviour is defined by the scheduler of section 1.3 and the runtime, not by user-visible bodies. Errors are the typed `$enum` `RoutinesError` (section 14.2); the ordinals `ERR_RTN_001`..`ERR_RTN_006` (cited by [`constants,notations-and-operators.md`](../../conventions/constants,notations-and-operators.md) section on operator execution classes as `ERR_RTN_002`/`ERR_RTN_003`) remain as name aliases in the mapping table. Signatures carry no receiver parameter (owner rule R3-1); bodies reach the instance through `$cslf`. Single-writer FSM states, generics and `Arr[T:N]` array notation are kept as already used here.
 
+# 0. ASYNC RUNTIME HOOKS USED BY THE COMPILER PIPELINE
+
+The streaming compiler, executor and debugger ([compilation-engine](../../engines/compilation-engine.md) section 0.5) are built on this runtime: `Future` and the `poll(frame, waker) -> Poll` protocol, `Waker`, bounded `$channel` between pipeline stages (default capacity `256`, a full channel suspends the producer), `spawn` for per-function jobs keyed by function hash with deduplication, a worker pool sized by `--compile-threads`, and cancellation tokens (used to cancel superseded LSP and tier-up jobs). `$async`/`$await` lowering is a bootstrap level nine feature: each `$async` function becomes a state machine record whose suspension points are VBF/DCVBF anchors, which is also what the async debugger steps over. `--async-compile=off` runs the same code with an inline single-task executor.
+
+
 ## Table of contents
 
 1. Architecture, `$default` registration & sub-namespace layout (scheduler design, execution classes)

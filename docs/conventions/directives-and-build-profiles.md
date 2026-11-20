@@ -4,6 +4,11 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 compiler-modification `__xxx__` controls (`__comp_opt__`, `__comp_isa__`, `__comp_passes__`, `__comp_pass_schedule__`, etc.) execute *prior* to `@cfg` AST gating per [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
+# 0. DIRECTIVES UNDER THE STREAMING PIPELINE
+
+**Decision (default).** Directives (`@cfg`, `$macro`, pragmas, profiles) are evaluated inside the streaming lexer/parser loop ([compilation-engine](../engines/compilation-engine.md) section 0): `@cfg` false regions are skipped at token level and never lowered; macros run on token trees; profile flags map to pipeline switches. Add-only profile keys: `async_compile` [`true`; `false` in the deterministic bootstrap profile], `compile_threads` [cores minus one], `jit_tier` [`auto`], `fn_arena_limit` [`16MiB`], `dcvbf` [`lines`; `full` in debug profile].
+
+
 ## Table of Contents
 1. Conditional compilation (`@cfg`): 1.1 arch/OS gating, 1.2 feature gating, 1.3 semantics & applicability, 1.4 C/C++ preprocessor parity map
 2. Optimization pragmas: 2.1 `@inline`, 2.2 `@unroll`, 2.3 `@hot`/`@cold`, 2.4 inlining/unrolling/hint semantics, 2.5 attribute parity catalog

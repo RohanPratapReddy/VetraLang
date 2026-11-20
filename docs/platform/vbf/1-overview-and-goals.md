@@ -1,6 +1,6 @@
 # VBF: OVERVIEW, GOALS, NON-GOALS AND THE DOCUMENT SET
 
-- **NOTE**: **VBF** (Vetra Bytecode Format), version **2.0**, is the compact, platform-independent, portable intermediate representation that Vetra ships **instead of full source code**. A sealed (signed and encrypted) binary carries a VBF module next to its machine code; the VRE on a different operating system or CPU decrypts the module, verifies it, lowers it to the local machine's binary form and installs the result, without the vendor having to store or ship the entire source tree. VBF is also the compact shareable form of libraries and the input of cross-compilation. VBF v2 is a **lowered IR with no names at all**: every entity is identified by a **uid** (an id ASSIGNED by a canonical traversal of the code and its imports), the module is an **entity table** plus a **flow table**, and text (names, comments, spellings) exists only in the recoverable sibling format DCVBF. This file states the purpose, the goals and non-goals, the core design decisions in one table and the map of the set.
+- **NOTE**: **VBF** (Vetra Bytecode Format), version **2.1** (revision of 2.0, see Section 9), is the compact, platform-independent, portable intermediate representation that Vetra ships **instead of full source code**. A sealed (signed and encrypted) binary carries a VBF module next to its machine code; the VRE on a different operating system or CPU decrypts the module, verifies it, lowers it to the local machine's binary form and installs the result, without the vendor having to store or ship the entire source tree. VBF is also the compact shareable form of libraries and the input of cross-compilation. VBF v2 is a **lowered IR with no names at all**: every entity is identified by a **uid** (an id ASSIGNED by a canonical traversal of the code and its imports), the module is an **entity table** plus a **flow table**, and text (names, comments, spellings) exists only in the recoverable sibling format DCVBF. This file states the purpose, the goals and non-goals, the core design decisions in one table and the map of the set.
 - **NOTE (status)**: **nothing in this set is implemented**. Every statement about VBF is **DESIGN** (specified here, not built) unless a row says **IMPLEMENTED** about a neighbouring component (the `.vmar` ISA of `vetra/engines/interpreter`). No VBF module exists in the wild, so version 2 replaces version 1 outright (no migration, no v1 reader). Numbers are labelled **ESTIMATE** (a private experiment re-encoded the decoded `convert.vtra` module with the v2 rules; the prototype encoder must confirm or replace it), **MEASURED** (a private script on real data) or **COMPUTED** (a private script that implements the specification) wherever they appear; unlabelled "design target" numbers are never measurements.
 - **NOTE (rules)**: `vetra` fences contain pure Vetra with `$xxx` syntax; VBF text dumps and byte layouts are `text` fences or tables; assembly appears only in `docs/vetra/` architecture documents; foreign-language material is tables or prose. Undefined conventions are marked **PENDING CONVENTION** with ids `R14-VBF2-nn` (version 2) or the surviving `R8-VBF-nn` (version 1 series), all listed in [`23-implementation-status-and-pending-conventions.md`](23-implementation-status-and-pending-conventions.md) Section 3. No error code is invented: registry entries are reused (see [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) Section 7). The word for an id is always **ASSIGNED**.
 - **NOTE (neighbours)**: the sealing layer that encrypts and signs a VBF module is specified in [`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md); the runnable image it must not be confused with is the `.vmar` of [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md); the compiler representation it serializes is VIR of [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 3; the recoverable sibling that adds names and source structure on top of the same core is [`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md).
@@ -15,6 +15,7 @@
 6. [Document Set Map](#6-document-set-map)
 7. [Terms](#7-terms)
 8. [Cross-Links](#8-cross-links)
+9. [Revision Notes](#9-revision-notes-20-to-21)
 
 ---
 
@@ -62,7 +63,9 @@ Machine code cannot be turned back into Vetra source reliably, and a vendor who 
 
 | Decision | Choice | Where justified |
 | :--- | :--- | :--- |
-| version | `2.0`; magic unchanged (`89 56 42 46 0D 0A 1A 0A`); a v2 reader rejects major 1 and a v1 reader rejects major 2; no v1 module exists | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) |
+| architecture | `.vtra source -> VBF/DCVBF -> machine code -> execution`; VBF is the only tree-free representation between front end and back ends; the front end streams one function record at a time (working set = one function plus the symbol table) | [`24-replacing-the-syntax-tree.md`](24-replacing-the-syntax-tree.md) |
+| streaming | stream form with chunks, append-only declaration index (`DIDX`), function records (`FREC`), per-function hashes, async protocol, incremental merge | [`25-streaming-merge-and-async-pipeline.md`](25-streaming-merge-and-async-pipeline.md) |
+| version | `2.1` (minor bump, additive; header `minor 1`); ids below kept stable; magic unchanged (`89 56 42 46 0D 0A 1A 0A`); a v2 reader rejects major 1 and a v1 reader rejects major 2; no v1 module exists | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) |
 | relation to VIR | VBF is a **canonical, target-erased serialization profile of MIR-level VIR** (a **lowered IR**, owner choice A) with its own container and its own operation id space; `.virb` stays the compiler's private cache format | [`2-relation-to-vir-vmar-and-conversions.md`](2-relation-to-vir-vmar-and-conversions.md) Section 2 |
 | relation to `.vmar` | **not** a superset and not derived from it; `.vmar` is produced from VBF by an optional VM lowering | same file, Section 3 |
 | ids | a **32-bit uid** per entity, ASSIGNED by a canonical traversal (imports first, then roots, then discovery); an entity row stores no uid (the row index is the uid); the upper 32 bits exist only when the enumeration overflows `2^32 - 1` (feature `UID64`) | [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md), [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) |
@@ -153,6 +156,8 @@ The file names of the set are unchanged by version 2.
 | 21 | [`21-security-considerations.md`](21-security-considerations.md): threats and limits |
 | 22 | [`22-comparison-with-other-formats.md`](22-comparison-with-other-formats.md): WebAssembly, JVM, LLVM, CIL, SPIR-V |
 | 23 | [`23-implementation-status-and-pending-conventions.md`](23-implementation-status-and-pending-conventions.md): status, conflicts, pending ids, integration list |
+| 24 | [`24-replacing-the-syntax-tree.md`](24-replacing-the-syntax-tree.md): no whole-program tree; caveat table; new sections; size budget |
+| 25 | [`25-streaming-merge-and-async-pipeline.md`](25-streaming-merge-and-async-pipeline.md): stream form, declaration index, hashes, merge, async protocol |
 
 Reading order: 1, 2, 3, 4, 5, 6, 7 define the format; 9, 10, 12, 13 define its guarantees; 14, 15, 16 define its use; 17 to 20 are tooling and tests; 21 to 23 are review material. The recoverable sibling set is [`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md).
 
@@ -184,3 +189,15 @@ Reading order: 1, 2, 3, 4, 5, 6, 7 define the format; 9, 10, 12, 13 define its g
 # 8. Cross-Links
 
 [`2-relation-to-vir-vmar-and-conversions.md`](2-relation-to-vir-vmar-and-conversions.md) · [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md) · [`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md) · [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md) · [`../vre/7-installation-upgrade-and-distribution.md`](../vre/7-installation-upgrade-and-distribution.md) · [`../vdk/3-compiler-pipeline-and-bytecode-generation.md`](../vdk/3-compiler-pipeline-and-bytecode-generation.md) · [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md)
+
+# 9. Revision Notes (2.0 to 2.1)
+
+| Area | Change |
+| :--- | :--- |
+| architecture | no whole-program AST; streaming function-at-a-time front end; VBF is the tree-free interchange |
+| container | header `minor 1`; flag bit 2 `STREAM`; features bit 16 `STRM`, bit 17 `GENI`; chunk framing for the stream form |
+| sections | new core kinds 13 `DIDX`, 14 `FREC`, 15 `INST`, 31 `TRLR`; new non-core 36 `DIAG`, 37 `PERR`, 39 `DBGI`, 40 `MACX`; every existing kind and id unchanged |
+| hashes | per-function `lhash` and `chash`; `core_hash` and `full_hash` rules unchanged, computed on the canonical form only |
+| link | incremental merge, link-time inliner, dce, icf |
+| runtime | async protocol (await by uid or hash, cancel, error propagation) |
+| compatibility | a 2.0 reader accepts a canonical 2.1 module that sets no new bit; stream form and `GENI` require a 2.1 reader (unknown required feature refuses) |

@@ -9,6 +9,24 @@
 
 > **PENDING CONVENTION (R2-B5-01)**: the debugger directive family and the `dbg.*` command object have no definition in `docs/conventions/`; this document specifies them normatively (Sections 2, 3, 24). The in-source statement form `$breakpoint(condition <- expr);` (Section 25.4) is likewise proposed.
 
+# 0. DEBUGGER OVER VBF AND DCVBF (ASYNC)
+
+**Decision (default).** The debugger works on `VBF` (code) and `DCVBF` (debug data), never on an AST; module `vbf_debug` (engines/debug). Pipeline context: [`compilation-engine.md`](compilation-engine.md) section 0.1. Any older text that says "AST node", "tree position" or "AST breakpoint" is read as the DCVBF record below.
+
+| Facility | Mechanism |
+| :--- | :--- |
+| Breakpoints | placed at **VBF instruction anchors** (stable ids `(function_hash, anchor)`); resolved from `file:line` through the DCVBF line map (all anchors of the line, statement-start preferred). The executor maps an anchor to the current location in whichever tier is live: tier zero = VBF pc, baseline/optimized code = machine address from the code map (`0xCC` / `BRK` patched there). Breakpoints survive tier-up: installing new code re-applies them; `jit_opt` is not allowed to elide an anchor with a breakpoint (it deopts instead) |
+| Source maps | DCVBF line map: anchor -> `(file, line, column, span)`, plus machine-address ranges per tier recorded by the back ends |
+| Variable tables | DCVBF per-scope tables: name, type hash, location expressions per anchor range (register/stack/frame slot/constant); optimized code uses ranges, "optimized out" is reported only where no range covers the anchor |
+| Inlined frames | DCVBF inline table: virtual frames are synthesized in stack traces and stepping (`step in` enters an inlined callee without a call); `finish` works on virtual frames |
+| Deopt for debugging | setting a breakpoint, watchpoint or single-step in optimized code triggers deopt of that frame to tier zero at the nearest anchor ([`interpreter-engine.md`](interpreter-engine.md) section 0.2) |
+| Async stepping | `$async` functions are state machines: a **logical async stack** is rebuilt from frames and awaiter links; `step over await` runs until the same task resumes in the same function; `step out` returns to the awaiting caller; tasks are listed with state (ready, suspended on what, running) and can be filtered by function hash |
+| Events | debug events (breakpoint hit, step done, exception, task spawn/complete, code installed, tier change, deopt) are published on a bounded async channel; the debugger session is itself a task and never blocks the scheduler except for the stopped task set (default policy `stop_task`, optional `stop_all`) |
+| Expression evaluation | an expression typed in the debugger is lowered by the streaming front end into a one-shot VBF function using DCVBF scope, executed in tier zero in the stopped frame |
+
+Flags (add-only): `--debug-stop={task,all}` [`task`]; debug builds keep DCVBF always; release builds may strip it (`--dcvbf={full,lines,none}` [`lines`]).
+
+
 ## Table of Contents
 
 - [1. DEBUG ENGINE ARCHITECTURAL OVERVIEW & DEBUGGING PROTOCOL](#1-debug-engine-architectural-overview--debugging-protocol)

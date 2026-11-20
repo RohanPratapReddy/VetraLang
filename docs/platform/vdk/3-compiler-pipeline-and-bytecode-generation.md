@@ -5,6 +5,11 @@
 - **NOTE (what exists today)**: the compiler that exists is the **bootstrap compiler** (`vetra/bootstrap/src/compiler`): a single-pass-per-function compiler for the language levels of the ladder (levels 0, 1a, 1b; level 1c parts present, see Section 12), written in Vetra, emitting static Linux x86-64 ELF64 executables with the byte templates of the primitive compiler. Plus the **bytecode generator for language level 0** in `vetra/engines/interpreter`, which reuses the bootstrap compiler's front end unchanged. Everything in Sections 3 to 9 beyond those two is DOCUMENTED design.
 - **NOTE (LLVM-free)**: Vetra's back end is LLVM-free; LLVM IR appears only as an optional interchange format for foreign code. The lineage contains no C, Rust or Python seed.
 
+# 0. STREAMING PIPELINE (SUPERSEDES THE AST AND WHOLE-PROGRAM VIR STAGES)
+
+**Decision (default).** The VDK compiler is `.vtra source -> VBF/DCVBF -> machine code -> execution`: the front end streams one declaration at a time into VBF function records plus DCVBF side records, passes run on the single function's working data, back ends read VBF, and nothing keeps a whole-program AST. Full pipeline diagram, AST caveat answers, AST-removal table and async scheduling by function hash: [compilation-engine](../../engines/compilation-engine.md) section 0. Where this document says AST, VIR program, or sequential phase map, read: per-function working data, emitted as VBF; the phase map rows are async tasks (`async_pipeline`). The `.vmar` generator packs VBF function records (lazy-loadable, hash-indexed) and DCVBF. Compiler modules: `stream`, `async_pipeline`. New `vetrac` flags (add-only): `--async-compile` [`on`], `--compile-threads` [cores minus one], `--fn-arena-limit` [`16 MiB`].
+
+
 ## Table of Contents
 
 1. [Position in the Platform](#1-position-in-the-platform)
