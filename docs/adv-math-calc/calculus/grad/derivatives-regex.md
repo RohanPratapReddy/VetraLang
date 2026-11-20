@@ -79,3 +79,5 @@ Ambiguity (sample of 4,000 flat lines, each tested against all flat regexes with
 ## Regeneration
 
 When `derivatives.csv` changes, run `python3 tools/derivatives_regex_gen.py` and `derivatives_regex_out.py` from the scratch layout (the writer imports the generator as `rxgen`; copy it under that name), then regenerate the three files. Ids are permanent, so unchanged entries keep their rows.
+
+> Add-only note: `derivatives-unified.csv` carries four more columns after the 40 described above (`vetra_segments`, `vetra_derivative_segment`, `vbf_hex_segments`, `vbf_hex_derivative`); see section 7 of [derivatives-id-map.md](./derivatives-id-map.md).
