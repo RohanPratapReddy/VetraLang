@@ -18,7 +18,7 @@ Status values: `done`, `subset` (deviations named), `blocked` (needs a rung, an 
 | 10 per-architecture, 11 per-OS | informative | tables only; `arch_has_*` probes answer false; monitor / mwait, wfe, AArch64 and RISC-V forms blocked (not buildable here); the document defines no assembly text table for the privileged conversions |
 | 12 not provided | informative | no lock, spin lock, waiting barrier or condition variable exists in the module (by design) |
 | 13 dunder mapping, 14 SYNC-GATE surface | informative | the surface is the `*_once` and wait-free calls; `ERR_SSYNC_NOT_SYNC_GATE_CLASS` returned by `fsm_commit_step` for a missing transition |
-| 15 state machines | subset | the three machines as data driven table functions plus `fsm_commit_step` (single CAS); the `$stmac` form with one struct per state blocked (compiler request) |
+| 15 state machines | subset | the three machines as data driven table functions plus `fsm_commit_step` (single CAS); the v2 block layout is declared in the fence of `machines.vtra` and driven by `stmac_engine` of `$sc::routines` through `ssync_fsm_engine_init` (the `$stmac` block itself is not parsed by the bootstrap compiler) |
 | 16 error model | done | enum 11060..11075, messages, `is_retryable`, `is_status`; `@error_band` attribute blocked |
 | 17, 26 `$export` manifest | subset | the facade exports `$all`; the doc's class names do not exist at this rung |
 | 18-22 ownership, equivalents, verification, threat model | informative | |

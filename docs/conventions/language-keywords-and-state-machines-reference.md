@@ -276,6 +276,8 @@ The core language grammar is driven by an authoritative set of native keywords (
 
 ### Concrete Keyword Ingestion Examples:
 
+> **v2 layout pointer:** the canonical `$stmac: "<Name>" { ... }` block (twelve components, trackers, execution order) is defined in [`state-machine-v2-format.md`](state-machine-v2-format.md); the `$stmac` example in this block predates it.
+
 ```vetra
 # Control Flow & Branching (if, else, switch, case, loop, while, for)
 $fn:"demo_control_flow"(i32 val) -> void {

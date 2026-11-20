@@ -10,5 +10,5 @@ Rigorous tests still to write: random schedules against a reference model for th
 | 4 channels, deque, ROB | subset | single threaded models; waiting forms, rendezvous hand-off, atomics, slab arena not built |
 | 6 pipelines (closure form) | subset (`stages`, level 8) | `rtn_pipe_two/three[T]`, `rtn_workers_run[R]`, `rtn_workers_reduce[R]` run on the calling thread |
 | 5 classes, `$pl`, `$@`, 8 to 13 attachment and decorators | blocked | classes, `$pl`, `$@`, async runtime with workers |
-| 7 state machines | subset | transition tables, not `$stmac` |
+| 7 state machines | subset | transition tables plus the v2 block fence and the table driven runtime `stmac_engine` (`rtn_fsm_engine_init`); the `$stmac` block itself is not parsed by the bootstrap compiler |
 | 14.2 RoutinesError | done | numbers and names |

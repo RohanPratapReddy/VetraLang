@@ -16,7 +16,7 @@ Facade `std/systems/supervisor_sync.vtra`, parts in this folder. Import with `$i
 | `gate_outcome`, `ring_status` returns | the enum value as `int64` (`0` committed or ok); compare with `gate_outcome::lost_race as int64` |
 | `u64`, `u32` words | `uint64`, `uint32`; names carry no digits (`gate_cas_once_word`, `gate_cas_once_wide`) |
 | `$fn(...)` callback | a small integer id stored in the record; the dispatcher `$fn(uint64, uint64) -> int64` (id, object or argument) is a parameter of `epoch_poll_reclaim` and `ipi_ack` |
-| `$stmac` | `*_fsm_next(state, event)` table functions, state and event ids as constants, `FSM_NONE` (255) for no transition |
+| `$stmac` (v2 layout) | `*_fsm_next(state, event)` table functions, state and event ids as constants, `FSM_NONE` (255) for no transition; `ssync_fsm_engine_init` builds the `StmacMachine` of `$sc::routines` (needs `--root sc=<vetra/std/core>`) |
 
 ## Layouts (bytes)
 

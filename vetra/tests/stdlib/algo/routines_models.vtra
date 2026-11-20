@@ -15,6 +15,10 @@ $buf[uint64:8] c4;
 $buf[uint64:32] ins;
 $buf[uint64:8] out;
 $buf[uint64:4] ch;
+$buf[uint64:640] engr;
+$buf[uint64:8] engh;
+$buf[uint64:64] engt;
+$static: StmacMachine engm;
 $fn:"walk"(uint64 fsm, &[uint64] events) -> uint64 {
     $var: uint64 s <- 0; $var: uint64 i <- 0;
     $while (i < events.len) {
@@ -130,5 +134,15 @@ $fn:"main"() -> int64 {
     tk_check("rob_exception_squashes", rtn_rob_mark_exception(&rob, 1) == 13997 && rtn_rob_retire(&rob, out[0:8], &n) == 13985 && rtn_rob_len(&rob) == 0 && rtn_rob_allocate(&rob, &slot) && slot == 0);
     rtn_rob_flush(&rob);
     tk_check("rob_flush", rtn_rob_len(&rob) == 0);
+    tk_check("engine_lifecycle_machine_matches_step_table", rtn_fsm_engine_init(&engm, 0, engr[0:640], engh[0:8], engt[0:64]) == 0 && engm.nrules == 9 && engm.nstates == 7 && engm.end_mask == 64);
+    stmac_start(&engm, 0);
+    tk_check("engine_lifecycle_path_and_trackers", stmac_dispatch(&engm, 0, 0, 0, 1) == 0 && stmac_dispatch(&engm, 2, 0, 0, 2) == 0 && stmac_dispatch(&engm, 3, 0, 0, 3) == 0 && stmac_current(&engm) == 4 && stmac_prev(&engm) == 3 && stmac_age(&engm, 8) == 5);
+    tk_check("engine_lifecycle_hook_order", stmac_trace_len(&engm) == 7 && stmac_trace_kind(&engm, 0) == SM_HK_ENTER && stmac_trace_kind(&engm, 1) == SM_HK_EXIT && stmac_trace_id(&engm, 1) == RTN_FSM_HOOK_EXIT && stmac_trace_kind(&engm, 2) == SM_HK_ENTER && stmac_trace_id(&engm, 2) == RTN_FSM_HOOK_ENTER);
+    tk_check("engine_lifecycle_invalid_event_error_policy", stmac_dispatch(&engm, 7, 0, 0, 9) == 13985 && stmac_current(&engm) == 4 && stmac_last_err(&engm) == 13985);
+    tk_check("engine_lifecycle_terminal_halts", stmac_dispatch(&engm, 4, 0, 0, 10) == 0 && stmac_dispatch(&engm, 2, 0, 0, 11) == 0 && stmac_dispatch(&engm, 7, 0, 0, 12) == 0 && stmac_done(&engm) && stmac_current(&engm) == 6 && stmac_dispatch(&engm, 0, 0, 0, 13) == SM_COMPLETED);
+    tk_check("engine_pipeline_dims", rtn_fsm_engine_init(&engm, 1, engr[0:640], engh[0:8], engt[0:64]) == 0 && engm.end_mask == 768 && engm.nrules == 11);
+    tk_check("engine_traffic_dims", rtn_fsm_engine_init(&engm, 2, engr[0:640], engh[0:8], engt[0:64]) == 0 && engm.end_mask == 32 && engm.nrules == 6);
+    tk_check("engine_attachment_dims", rtn_fsm_engine_init(&engm, 3, engr[0:640], engh[0:8], engt[0:64]) == 0 && engm.end_mask == 32 && engm.nrules == 5);
+    tk_check("engine_init_rejects_bad_machine_or_buffer", rtn_fsm_engine_init(&engm, 9, engr[0:640], engh[0:8], engt[0:64]) == SM_E_ARG && rtn_fsm_engine_init(&engm, 1, engr[0:20], engh[0:8], engt[0:64]) == SM_E_ARG);
     $ret tk_finish();
 }

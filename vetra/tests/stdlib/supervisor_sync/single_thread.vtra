@@ -3,6 +3,7 @@
 $lang: 9;
 $import: $ts::thread_support;
 $import: $stdlib::supervisor_sync;
+$import: $sc::routines;
 
 $fn:"run_cb"(uint64 id, uint64 obj) -> int64 {
     atomic_fetch_add_u64(thread_arena() + 60000, 1);
@@ -164,6 +165,39 @@ $fn:"fsm_checks"() -> int64 {
     $ret 0;
 }
 
+$buf[uint64:200] eng_rules;
+$buf[uint64:8] eng_hooks;
+$buf[uint64:64] eng_trace;
+$static: StmacMachine eng_m;
+$fn:"fsm_engine_checks"() -> int64 {
+    $if (ssync_fsm_engine_init(&eng_m, 0, eng_rules[0:200], eng_hooks[0:8], eng_trace[0:64]) != 0) { $ret 200; }
+    $if (ssync_fsm_engine_init(&eng_m, 7, eng_rules[0:200], eng_hooks[0:8], eng_trace[0:64]) != SM_E_ARG) { $ret 201; }
+    $if (ssync_fsm_engine_init(&eng_m, 0, eng_rules[0:4], eng_hooks[0:8], eng_trace[0:64]) != SM_E_ARG) { $ret 202; }
+    ssync_fsm_engine_init(&eng_m, 0, eng_rules[0:200], eng_hooks[0:8], eng_trace[0:64]);
+    stmac_start(&eng_m, 0);
+    $if (stmac_trace_len(&eng_m) != 1 || stmac_trace_id(&eng_m, 0) != SSYNC_HOOK_ENTER) { $ret 203; }
+    $if (stmac_dispatch(&eng_m, GATE_EV_ENTERED, 0, 0, 1) != 0 || stmac_current(&eng_m) != GATE_ATTEMPTING || stmac_prev(&eng_m) != GATE_STAGED) { $ret 204; }
+    $if (stmac_dispatch(&eng_m, GATE_EV_CAS_LOST_RETRY, 0, 0, 2) != 0 || stmac_current(&eng_m) != GATE_ATTEMPTING || stmac_trace_len(&eng_m) != 3) { $ret 205; }
+    $if (stmac_dispatch(&eng_m, GATE_EV_RESTAGED, 0, 0, 3) != SSYNC_E_NOT_GATE_CLASS as int64 || stmac_last_err(&eng_m) != SSYNC_E_NOT_GATE_CLASS as uint64) { $ret 206; }
+    $if (stmac_dispatch(&eng_m, GATE_EV_CAS_SUCCEEDED, 0, 0, 4) != 0 || stmac_current(&eng_m) != GATE_COMMITTED || !stmac_done(&eng_m)) { $ret 207; }
+    $if (stmac_dispatch(&eng_m, GATE_EV_ENTERED, 0, 0, 5) != SM_COMPLETED) { $ret 208; }
+    $if (stmac_trace_id(&eng_m, 3) != SSYNC_HOOK_EXIT || stmac_trace_id(&eng_m, 4) != SSYNC_HOOK_ENTER) { $ret 209; }
+    ssync_fsm_engine_init(&eng_m, 1, eng_rules[0:200], eng_hooks[0:8], eng_trace[0:64]);
+    stmac_start(&eng_m, 0);
+    $var: uint64 ev <- SD_EV_ENTRY_COMMITTED;
+    $while (ev <= SD_EV_REMOTE_ACK) {
+        $if (stmac_dispatch(&eng_m, ev, 0, 0, ev + 1) != 0) { $ret 210; }
+        ev += 1;
+    }
+    $if (stmac_current(&eng_m) != SD_ACKS_PENDING) { $ret 211; }
+    $if (stmac_dispatch(&eng_m, SD_EV_WATCHDOG_TIMEOUT, 0, 0, 9) != 0 || stmac_current(&eng_m) != SD_OVERDUE || stmac_prev(&eng_m) != SD_ACKS_PENDING) { $ret 212; }
+    $if (stmac_dispatch(&eng_m, SD_EV_LAST_ACK, 0, 0, 10) != 0 || stmac_current(&eng_m) != SD_COMPLETE || !stmac_done(&eng_m)) { $ret 213; }
+    ssync_fsm_engine_init(&eng_m, 2, eng_rules[0:200], eng_hooks[0:8], eng_trace[0:64]);
+    stmac_start(&eng_m, 0);
+    $if (stmac_dispatch(&eng_m, ER_EV_RETIRED, 0, 0, 1) != 0 || stmac_dispatch(&eng_m, ER_EV_ADVANCED, 0, 0, 2) != 0 || stmac_dispatch(&eng_m, ER_EV_ADVANCED_AGAIN, 0, 0, 3) != 0 || stmac_current(&eng_m) != ER_GRACE) { $ret 214; }
+    $if (stmac_dispatch(&eng_m, ER_EV_CALLBACK_RAN, 0, 0, 4) != 0 || stmac_current(&eng_m) != ER_FREED || !stmac_done(&eng_m)) { $ret 215; }
+    $ret 0;
+}
 $fn:"main"() -> int64 {
     $var: int64 r <- 0;
     r <- errors_checks(); $if (r != 0) { $ret r; }
@@ -174,5 +208,6 @@ $fn:"main"() -> int64 {
     r <- epoch_checks(); $if (r != 0) { $ret r; }
     r <- ipi_checks(); $if (r != 0) { $ret r; }
     r <- fsm_checks(); $if (r != 0) { $ret r; }
+    r <- fsm_engine_checks(); $if (r != 0) { $ret r; }
     $ret 0;
 }

@@ -1,7 +1,8 @@
 # supervisor_sync/machines.vtra : the three state machines of std-ring0-synchronizers-library section 15 as data driven models: a transition is a
-# row (from, event, to) of a table function; step returns the next state or FSM_NONE when no transition exists. Every state keeps its own id (the
-# one struct per state rule maps to one id per state here, the $stmac declaration form is blocked, see GAPS.md). A machine value is one 8 byte
-# word holding the active state, advanced with one CAS (stmac.step lowers to gate_cas_once_word).
+# row (from, event, to) of a table function; step returns the next state or FSM_NONE when no transition exists. Every state keeps its own id. The v2 block
+# layout (docs/conventions/state-machine-v2-format.md) is declared in the fence at the end and driven by the stmac_engine engine of $sc::routines (ssync_fsm_engine_init).
+# A machine value is one 8 byte word holding the active state, advanced with one CAS (fsm_commit_step lowers to gate_cas_once_word).
+$import: $sc::routines;
 $import: ./errors;
 $import: ./gate;
 
@@ -87,3 +88,88 @@ $fn:"fsm_commit_step"(&uint8 machine, uint64 from, uint64 to) -> int64 {
     }
     $ret gate_cas_once_word(machine, from, to, &seen);
 }
+
+# v2 layout: ssync_fsm_engine_init builds the StmacMachine of machine `which` (0 commit gate, 1 shootdown, 2 epoch reclaim) from the *_fsm_next tables: one row per enabled
+# (state, event) pair, catch all on_enter and on_exit hooks (ids SSYNC_HOOK_ENTER, SSYNC_HOOK_EXIT), the stend state, policy error(SSYNC_E_NOT_GATE_CLASS).
+# rules needs nstates * nevents * 5 words, hooks 8 words. After a successful dispatch the caller publishes the new state with fsm_commit_step(machine word, from, stmac_current(m)).
+$const: uint64 SSYNC_HOOK_ENTER <- 200;
+$const: uint64 SSYNC_HOOK_EXIT <- 201;
+
+$fn:"ssync_fsm_dims"(uint64 which, &uint64 nstates, &uint64 nevents, &uint64 end_state) -> bool {
+    $if (which == 0) { *nstates <- 4; *nevents <- 5; *end_state <- GATE_COMMITTED; $ret true; }
+    $if (which == 1) { *nstates <- 6; *nevents <- 6; *end_state <- SD_COMPLETE; $ret true; }
+    $if (which == 2) { *nstates <- 4; *nevents <- 4; *end_state <- ER_FREED; $ret true; }
+    $ret false;
+}
+
+$fn:"ssync_fsm_next"(uint64 which, uint64 s, uint64 e) -> uint64 {
+    $if (which == 0) { $ret commit_gate_fsm_next(s, e); }
+    $if (which == 1) { $ret shootdown_fsm_next(s, e); }
+    $if (which == 2) { $ret epoch_reclaim_fsm_next(s, e); }
+    $ret FSM_NONE;
+}
+
+$fn:"ssync_fsm_engine_init"(&StmacMachine m, uint64 which, &[uint64] rules, &[uint64] hooks, &[uint64] trace) -> int64 {
+    $var: uint64 ns <- 0; $var: uint64 ne <- 0; $var: uint64 endst <- 0;
+    $if (!ssync_fsm_dims(which, &ns, &ne, &endst)) { $ret SM_E_ARG; }
+    $if (rules.len < ns * ne * 5 || hooks.len < 8) { $ret SM_E_ARG; }
+    $var: uint64 n <- 0; $var: uint64 s <- 0;
+    $while (s < ns) {
+        $var: uint64 e <- 0;
+        $while (e < ne) {
+            $var: uint64 t <- ssync_fsm_next(which, s, e);
+            $if (t != FSM_NONE) { stmac_rule_put(rules, n, s, e, t, 0, 0); n += 1; }
+            e += 1;
+        }
+        s += 1;
+    }
+    stmac_hook_put(hooks, 0, SM_HK_ENTER, SM_ANY, 0, SSYNC_HOOK_ENTER);
+    stmac_hook_put(hooks, 1, SM_HK_EXIT, SM_ANY, 0, SSYNC_HOOK_EXIT);
+    $var: int64 st <- stmac_init(m, rules, n, hooks, 2, trace, ns, 0, stmac_bit(endst));
+    $if (st != 0) { $ret st; }
+    stmac_set_policy(m, SM_POLICY_ERROR, SSYNC_E_NOT_GATE_CLASS as uint64, 0);
+    $ret 0;
+}
+
+# $stmac-v2 begin
+# $stmac: "commit_gate_fsm" {
+#     $stdef: { $n = 4; }   # one state id per constant above
+#     $stinit: $state_gate_staged
+#     $sthooks: { $on_enter(*) { SSYNC_HOOK_ENTER } $on_exit(*) { SSYNC_HOOK_EXIT } }
+#     $stgph: {
+#         $state_gate_staged -> $state_gate_attempting on ev_gate_ev_entered;
+#         $state_gate_attempting -> $state_gate_committed on ev_gate_ev_cas_succeeded;
+#         $state_gate_attempting -> $state_gate_attempting on ev_gate_ev_cas_lost_retry;
+#         $state_gate_attempting -> $state_gate_deferred on ev_gate_ev_budget_exceeded;
+#         $state_gate_deferred -> $state_gate_staged on ev_gate_ev_restaged;
+#     }
+#     $sterr: { on_invalid_event: error(SSYNC_E_NOT_GATE_CLASS); }
+# }
+# $stmac: "shootdown_fsm" {
+#     $stdef: { $n = 6; }   # one state id per constant above
+#     $stinit: $state_sd_staged
+#     $sthooks: { $on_enter(*) { SSYNC_HOOK_ENTER } $on_exit(*) { SSYNC_HOOK_EXIT } }
+#     $stgph: {
+#         $state_sd_staged -> $state_sd_published on ev_sd_ev_entry_committed;
+#         $state_sd_published -> $state_sd_posted on ev_sd_ev_doorbells_written;
+#         $state_sd_posted -> $state_sd_acks_pending on ev_sd_ev_initiator_returned;
+#         $state_sd_acks_pending -> $state_sd_acks_pending on ev_sd_ev_remote_ack;
+#         $state_sd_acks_pending -> $state_sd_complete on ev_sd_ev_last_ack;
+#         $state_sd_acks_pending -> $state_sd_overdue on ev_sd_ev_watchdog_timeout;
+#         $state_sd_overdue -> $state_sd_complete on ev_sd_ev_last_ack;
+#     }
+#     $sterr: { on_invalid_event: error(SSYNC_E_NOT_GATE_CLASS); }
+# }
+# $stmac: "epoch_reclaim_fsm" {
+#     $stdef: { $n = 4; }   # one state id per constant above
+#     $stinit: $state_er_linked
+#     $sthooks: { $on_enter(*) { SSYNC_HOOK_ENTER } $on_exit(*) { SSYNC_HOOK_EXIT } }
+#     $stgph: {
+#         $state_er_linked -> $state_er_retired on ev_er_ev_retired;
+#         $state_er_retired -> $state_er_grace on ev_er_ev_advanced;
+#         $state_er_grace -> $state_er_grace on ev_er_ev_advanced_again;
+#         $state_er_grace -> $state_er_freed on ev_er_ev_callback_ran;
+#     }
+#     $sterr: { on_invalid_event: error(SSYNC_E_NOT_GATE_CLASS); }
+# }
+# $stmac-v2 end

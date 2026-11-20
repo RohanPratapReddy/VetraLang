@@ -82,6 +82,7 @@
   4. **State Machine Serialization**: A running state machine can be checkpointed, migrated across NUMA nodes or network streams, and restored by simply serializing its active state struct.
 
 ## 1.2 Syntax for Defining a State Machine ($stmac)
+- **v2 block layout**: the canonical block structure (`$state:: $struct:`, `$stdef`, `$stvar`, `$stmtd`, `$stev`, `$stinit`, `$stend`, `$sthooks`, `$stgph`, `$sterr`, runtime trackers and the deterministic execution order) is specified in [`state-machine-v2-format.md`](state-machine-v2-format.md); where this section shows another layout, the v2 document wins.
 - The `$stmac` keyword defines a state machine instance.
 - Syntax:
 ```vetra
