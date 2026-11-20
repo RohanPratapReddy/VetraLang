@@ -10,6 +10,7 @@ $lang: 1;
 #   dcv_ie_range(&DcvEmit e, &VbfInodes in, &DcvSyn s, &DcvModel m, &DcvLnk l, &DcvTok t, uint64 a, uint64 b) -> int64     inodes [a, b) in preorder, a equals the next expected inode
 #   dcv_ie_root(...) = dcv_ie_range with b = a + 1 at inode zero
 #   dcv_ie_finish(&DcvEmit e, &VbfInodes in, &DcvSyn s, &DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y) -> int64      RRNG, range ids of the rows, RSYM, cross check
+#   RMAP entity rows (uid map) are added for every named function and global inode below the core uid count (m.core set by the caller); instruction rows need the lowering driver
 #   status: 0, ERR_DCV_SOURCE_INVALID (a gap, an unordered token, a block inode, a token of an unknown owner), ERR_DCV_RESOURCE_LIMIT
 
 $import: $vbf::container;
@@ -135,6 +136,10 @@ $fn:"dcv_ie_range"(&DcvEmit e, &VbfInodes ino, &DcvSyn s, &DcvModel m, &DcvLnk l
                     nm <- dcv_add_name(m, k, role, text);
                     $if (nm == DCV_NONE) { $ret ERR_DCV_RESOURCE_LIMIT; }
                     name1 <- nm + 1; e.nrow1[k] <- nm + 1;
+                    # RMAP entity rows (the uid map): a function or global entity of the core, uid and node are the inode id
+                    $if ((role == 0 || role == 1)) {
+                        $if (dcv_add_rmap_ent(m, k, k) == DCV_NONE) { $ret ERR_DCV_RESOURCE_LIMIT; }
+                    }
                 }
             }
         }

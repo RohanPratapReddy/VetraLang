@@ -4,7 +4,7 @@
 
 ## 1. New Section
 
-The DCVBF band 48 to 63 is exhausted, so the new section takes kind **64** `RLNK` (non-core, tier 1, encrypted) as **PENDING CONVENTION (R10-DCV-13)** for the number; a reader treats 64 as `RLNK` once the convention lands and skips it as reserved (`OPTIONAL`) before. `DCVM.recovery_features` gains one bit for `RLNK`.
+The DCVBF band 48 to 63 is exhausted, so the new section takes kind **64** `RLNK` (non-core, tier 1, encrypted). **RESOLVED (R10-DCV-13, kind number)**: 64 is adopted as assigned, with `OPTIONAL` always set by writers so a reader that does not know it skips the section (leaf hash still in `full_hash`); the kind band of DCVBF is closed at 64, and the next recovery kind takes 65 under a new `recovery_features` bit and a minor version, never a reuse of 48 to 63. The error band `E7680..E7699` stays full: failures of RLNK reuse `ERR_DCV_MANIFEST_INVALID` (structure) and `ERR_DCV_SOURCE_INVALID` (rows). `DCVM.recovery_features` gains one bit for `RLNK`.
 
 | Row group | Key | Content |
 | :--- | :--- | :--- |

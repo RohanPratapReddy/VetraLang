@@ -41,3 +41,9 @@ BUILD_RIGOR "$HERE/check_inode.vtra" "$RUN/check_inode" || { echo "run.sh: inode
 grep -v '^ok ' "$RUN/inode.out"
 [ "$ST" -eq 0 ] || { echo "run.sh: inode checks failed"; exit 1; }
 echo "check_inode ok: $(grep -c '^ok ' "$RUN/inode.out") checks"
+# the recompile check on the grown converter subset, RRES and the RMAP uid map
+BUILD_RIGOR "$HERE/check_ext.vtra" "$RUN/check_ext" || { echo "run.sh: ext build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_ext" < /dev/null) > "$RUN/ext.out"; ST=$?
+grep -v '^ok ' "$RUN/ext.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: ext checks failed"; exit 1; }
+echo "check_ext ok: $(grep -c '^ok ' "$RUN/ext.out") checks"

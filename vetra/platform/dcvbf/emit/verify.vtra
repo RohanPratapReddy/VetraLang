@@ -40,6 +40,7 @@ $fn:"dcv_vf_checks"(&DcvModel m) -> int64 {
     $var: uint64 k <- 0;
     $var: uint64 j <- 0;
     $var: bool found <- false;
+    $var: int64 fi <- 0;
     k <- 0;
     $while (k < m.nrows) { $if (!dcv_name_ok(dcv_pool_str(m, m.rname[k]))) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
     k <- 0;
@@ -59,12 +60,23 @@ $fn:"dcv_vf_checks"(&DcvModel m) -> int64 {
     }
     k <- 0;
     $while (k < m.nme) {
-        $if (m.meuid[k] >= dcv_vf_vm.nent || m.menode[k] >= m.nnodes) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (m.menode[k] >= m.nnodes) { $ret ERR_DCV_SOURCE_INVALID; }
         k += 1;
     }
     k <- 0;
     $while (k < m.nmr) { $if (m.mrnode[k] >= m.nnodes) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
-    $ret 0;
+    # check 10: the file index of every row (running sum of file_delta per function) is below the RSRC file count, which is one
+    k <- 0;
+    $while (k < m.nmf) {
+        fi <- 0; j <- 0;
+        $while (j < m.mfn[k]) {
+            fi <- fi + m.mrfd[m.mfrow[k] + j];
+            $if (fi != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+            j += 1;
+        }
+        k += 1;
+    }
+    $ret dcv_res_check(m);
 }
 
 $fn:"dcv_load"(&DcvModel m, &[uint8] data, &VbfDiag d) -> int64 {
@@ -96,6 +108,8 @@ $fn:"dcv_load"(&DcvModel m, &[uint8] data, &VbfDiag d) -> int64 {
     $if (st != 0) { $ret st; }
     i <- dcv_vf_section(DCV_KIND_RMAP); st <- dcv_dec_rmap(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64));
     $if (st != 0) { $ret st; }
+    i <- dcv_vf_section(DCV_KIND_RRES);
+    $if (i >= 0) { st <- dcv_dec_rres(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64)); $if (st != 0) { $ret st; } }
     i <- dcv_vf_section(DCV_KIND_RSRC); st <- dcv_dec_rsrc(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64));
     $if (st != 0) { $ret st; }
     i <- dcv_vf_section(DCV_KIND_RTX_ONE);

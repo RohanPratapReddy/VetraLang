@@ -5,6 +5,8 @@ $lang: 1;
 #
 #   $struct:DcvModel, dcv_model_clear(&DcvModel m)
 #   dcv_pool_put(m, &[uint8] s) -> uint64        append s and a NUL, return its offset (DCV_NONE when full); dcv_pool_len, dcv_pool_str(m, off) -> &[uint8]
+#   residue (RRES): dcv_res_stage(node, item, reason, &[uint8] name) -> uint64 (nodes ascending; DCV_NONE when full or out of order), dcv_res_stage_clear(), dcv_res_apply(&DcvModel m) -> int64
+#             (moves the staged entries into m: entry k gets the source only uid core + k and a role 7 name row; call after the name rows below core are added; clears the stage)
 #   builders: dcv_add_node, dcv_add_name, dcv_add_lit, dcv_add_blank, dcv_add_comment, dcv_add_import, dcv_set_file, dcv_add_op, dcv_add_rmap_fn,
 #             dcv_add_rmap_row, dcv_add_rmap_ent
 #   dcv_link_tree(m) -> int64        first child and next sibling arrays from the preorder list; 0, or ERR_DCV_SOURCE_INVALID when the child counts do not
@@ -147,8 +149,12 @@ $struct:DcvModel {
     Arr[uint32:1024] mrlen;
     Arr[uint32:1024] mrnode;
     uint64 nme;
-    Arr[uint32:64] meuid;
-    Arr[uint32:64] menode;
+    Arr[uint32:128] meuid;
+    Arr[uint32:128] menode;
+    uint64 nres;
+    Arr[uint32:32] resnode;
+    Arr[uint8:32] resitem;
+    Arr[uint8:32] resreason;
     uint64 pooln;
     Arr[uint8:65536] pool;
 }
@@ -156,7 +162,7 @@ $struct:DcvModel {
 $fn:"dcv_model_clear"(&DcvModel m) {
     m.nnodes <- 0; m.core <- 0; m.nrows <- 0; m.nlits <- 0; m.ntriv <- 0; m.nimps <- 0;
     m.fsize <- 0; m.feol <- 0; m.fflags <- 0; m.fname <- DCV_NONE; m.ffmt <- DCV_NONE; m.nops <- 0;
-    m.nmf <- 0; m.nmr <- 0; m.nme <- 0; m.pooln <- 0;
+    m.nmf <- 0; m.nmr <- 0; m.nme <- 0; m.nres <- 0; m.pooln <- 0;
     $ret;
 }
 
@@ -266,7 +272,7 @@ $fn:"dcv_add_rmap_row"(&DcvModel m, uint64 blk, uint64 ins, int64 fd, int64 sd, 
 
 $fn:"dcv_add_rmap_ent"(&DcvModel m, uint64 uid, uint64 node) -> uint64 {
     $var: uint64 i <- m.nme;
-    $if (i >= 64) { $ret DCV_NONE; }
+    $if (i >= 128) { $ret DCV_NONE; }
     m.meuid[i] <- uid as uint32; m.menode[i] <- node as uint32;
     m.nme <- i + 1;
     $ret i;
@@ -297,5 +303,45 @@ $fn:"dcv_link_tree"(&DcvModel m) -> int64 {
         i += 1;
     }
     $if (depth != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $ret 0;
+}
+
+# staged residue entries: survive dcv_model_clear, so a caller stages them before an attach and the attach applies them
+$buf[uint32:32] dcv_stg_node;
+$buf[uint8:32] dcv_stg_item;
+$buf[uint8:32] dcv_stg_reason;
+$buf[uint32:32] dcv_stg_off;
+$buf[uint32:32] dcv_stg_len;
+$buf[uint8:2048] dcv_stg_text;
+$buf[uint64:2] dcv_stg_n;
+
+$fn:"dcv_res_stage_clear"() {
+    dcv_stg_n[0] <- 0; dcv_stg_n[1] <- 0;
+    $ret;
+}
+
+$fn:"dcv_res_stage"(uint64 node, uint64 item, uint64 reason, &[uint8] name) -> uint64 {
+    $var: uint64 i <- dcv_stg_n[0];
+    $var: uint64 at <- dcv_stg_n[1];
+    $var: uint64 k <- 0;
+    $if (i >= 32 || at + name.len > 2048 || item > 4 || reason > 3) { $ret DCV_NONE; }
+    $if (i > 0 && node <= dcv_stg_node[i - 1] as uint64) { $ret DCV_NONE; }
+    $while (k < name.len) { dcv_stg_text[at + k] <- name[k]; k += 1; }
+    dcv_stg_node[i] <- node as uint32; dcv_stg_item[i] <- item as uint8; dcv_stg_reason[i] <- reason as uint8;
+    dcv_stg_off[i] <- at as uint32; dcv_stg_len[i] <- name.len as uint32;
+    dcv_stg_n[0] <- i + 1; dcv_stg_n[1] <- at + name.len;
+    $ret i;
+}
+
+$fn:"dcv_res_apply"(&DcvModel m) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- dcv_stg_n[0];
+    $while (i < n) {
+        $if (dcv_add_name(m, m.core + i, DCV_ROLE_ABSENT, dcv_stg_text[dcv_stg_off[i] as uint64:(dcv_stg_off[i] + dcv_stg_len[i]) as uint64]) == DCV_NONE) { dcv_res_stage_clear(); $ret ERR_DCV_RESOURCE_LIMIT; }
+        m.resnode[i] <- dcv_stg_node[i]; m.resitem[i] <- dcv_stg_item[i]; m.resreason[i] <- dcv_stg_reason[i];
+        i += 1;
+    }
+    m.nres <- n;
+    dcv_res_stage_clear();
     $ret 0;
 }

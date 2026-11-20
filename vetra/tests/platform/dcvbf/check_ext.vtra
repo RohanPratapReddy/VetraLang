@@ -1,0 +1,89 @@
+$lang: 8;
+# check_ext.vtra : the recompile check on the grown converter subset (floats, constants, buffers, array and struct literals, enums, memory intrinsics, range for) and the RRES and RMAP tables of the sections package.
+$import: $tk::testkit;
+$import: $fe::convert;
+$import: $dcv::errors;
+$import: $dcv::sections;
+$import: $dcv::recompile;
+
+$buf[uint8:1024] ce_core;
+$buf[uint8:4096] ce_pay;
+$buf[uint8:4096] ce_text;
+$static: DcvModel ce_a;
+$static: DcvModel ce_b;
+
+# the text lowers; the check against its own module is zero; a text with one byte changed (at the marked place) is a mismatch or a refusal
+$fn:"ce_text_case"(str name, str src, str from, str to) {
+    $var: uint64 k <- 0; $var: uint64 at <- 0; $var: bool found <- false; $var: int64 st <- 0;
+    $var: Arr[uint8:64] plain;
+    $var: Arr[uint8:32] core;
+    k <- 0;
+    $while (k < src.len) { ce_text[k] <- src[k]; k += 1; }
+    st <- cv_convert(ce_text[0:src.len]);
+    tk_check(name, st == 0 && cv_stat[0] >= 64);
+    $if (st != 0 || cv_stat[0] < 64) { $ret; }
+    k <- 0;
+    $while (k < 64) { plain[k] <- cv_out[k]; k += 1; }
+    tk_check("same text reaches the same core hash", dcv_recompile_check(ce_text[0:src.len], plain[0:64]) == 0 && dcv_recompile_core(ce_text[0:src.len], core[0:32]) == 0);
+    k <- 0;
+    $while (k + from.len <= src.len && !found) {
+        found <- true; at <- 0;
+        $while (at < from.len) { $if (src[k + at] != from[at]) { found <- false; } at += 1; }
+        $if (!found) { k += 1; }
+    }
+    at <- 0;
+    $while (at < to.len) { ce_text[k + at] <- to[at]; at += 1; }
+    tk_check("altered text is a mismatch", found && dcv_recompile_check(ce_text[0:src.len], plain[0:64]) == ERR_DCV_CORE_MISMATCH);
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 m <- 0; $var: int64 st <- 0;
+    tk_init();
+    ce_text_case("float function converts", "$module: m;\n\n$fn:\"half\"(float64 x) -> float64 {\n    $ret x / 2.0;\n}\n\n$export: { $fn: { half } }\n", "2.0", "4.0");
+    ce_text_case("constant converts", "$module: m;\n\n$const: int64 k <- 7;\n\n$fn:\"get\"() -> int64 {\n    $ret k + 1;\n}\n\n$export: { $fn: { get } }\n", "+ 1", "+ 2");
+    ce_text_case("buffer global converts", "$module: m;\n\n$buf[uint8:16] g;\n\n$fn:\"put\"(int64 v) {\n    g[0] <- v as uint8;\n    $ret;\n}\n\n$export: { $fn: { put } }\n", "[0]", "[1]");
+    ce_text_case("array literal converts", "$module: m;\n\n$fn:\"pick\"() -> int64 {\n    $var: Arr[int64:3] a <- [1, 2, 3];\n    $ret a[1];\n}\n\n$export: { $fn: { pick } }\n", "a[1]", "a[2]");
+    ce_text_case("struct literal converts", "$module: m;\n\n$struct: pt {\n    int64 x;\n    int64 y;\n}\n\n$fn:\"sum\"() -> int64 {\n    $var: pt p <- pt { x: 1, y: 2 };\n    $ret p.x + p.y;\n}\n\n$export: { $fn: { sum } }\n", "p.x +", "p.y +");
+    ce_text_case("enum converts", "$module: m;\n\n$enum: color { red, green, blue }\n\n$fn:\"pick\"() -> int64 {\n    $var: color c <- color::green;\n    $ret c as int64 + 1;\n}\n\n$export: { $fn: { pick } }\n", "+ 1", "+ 2");
+    ce_text_case("memory intrinsic converts", "$module: m;\n\n$fn:\"first\"(ptr p, int64 i) -> int64 {\n    $ret load_u8(p + i);\n}\n\n$export: { $fn: { first } }\n", "p + i", "p - i");
+    ce_text_case("range for converts", "$module: m;\n\n$fn:\"total\"(int64 n) -> int64 {\n    $var: int64 s <- 0;\n    $for (i in 0..n) {\n        s += i;\n    }\n    $ret s;\n}\n\n$export: { $fn: { total } }\n", "s += i", "s -= i");
+    # RRES: staged entries become rows with role seven names, encode, decode, check
+    dcv_model_clear(&ce_a);
+    ce_a.core <- 10;
+    k_nodes(&ce_a);
+    dcv_res_stage_clear();
+    tk_check("residue stage keeps nodes ascending", dcv_res_stage(2, 1, 0, "dead_fn") == 0 && dcv_res_stage(2, 0, 0, "x") == DCV_NONE && dcv_res_stage(1, 0, 0, "y") == DCV_NONE && dcv_res_stage(2, 5, 0, "z") == DCV_NONE);
+    tk_check("residue applies as role seven rows", dcv_res_apply(&ce_a) == 0 && ce_a.nres == 1 && ce_a.nrows == 1 && ce_a.ruid[0] == 10 && ce_a.rrole[0] == DCV_ROLE_ABSENT);
+    n <- dcv_enc_rres(&ce_a, ce_pay[0:4096]);
+    tk_check("RRES bytes of the document example", n == 4 && ce_pay[0] == 1 && ce_pay[1] == 2 && ce_pay[2] == 1 && ce_pay[3] == 0);
+    dcv_model_clear(&ce_b);
+    st <- dcv_dec_rres(&ce_b, ce_pay[0:n]);
+    tk_check("RRES decodes to the same entry", st == 0 && ce_b.nres == 1 && ce_b.resnode[0] == 2 && ce_b.resitem[0] == 1 && ce_b.resreason[0] == 0);
+    ce_b.core <- 10; ce_b.nnodes <- 3; ce_b.nrows <- 1; ce_b.ruid[0] <- 10; ce_b.rrole[0] <- DCV_ROLE_ABSENT as uint8;
+    tk_check("check accepts the residue", dcv_res_check(&ce_b) == 0);
+    ce_b.nnodes <- 2;
+    tk_check("check refuses a node outside the tree", dcv_res_check(&ce_b) == ERR_DCV_SOURCE_INVALID);
+    ce_b.nnodes <- 3; ce_b.rrole[0] <- 2;
+    tk_check("check refuses a missing role seven row", dcv_res_check(&ce_b) == ERR_DCV_SOURCE_INVALID);
+    ce_b.rrole[0] <- DCV_ROLE_ABSENT as uint8; ce_b.nme <- 1; ce_b.meuid[0] <- 1; ce_b.menode[0] <- 2;
+    tk_check("check refuses a residue node that RMAP maps", dcv_res_check(&ce_b) == ERR_DCV_SOURCE_INVALID);
+    ce_pay[3] <- 9;
+    tk_check("decode refuses an unknown reason", dcv_dec_rres(&ce_b, ce_pay[0:4]) == ERR_DCV_SOURCE_INVALID);
+    # RMAP entity rows: more than sixty four, and a row with a file change
+    dcv_model_clear(&ce_a);
+    m <- 0;
+    $while (m < 100) { dcv_add_rmap_ent(&ce_a, m * 2, m); m += 1; }
+    n <- dcv_enc_rmap(&ce_a, ce_pay[0:4096]);
+    dcv_model_clear(&ce_b);
+    tk_check("rmap holds one hundred entity rows", n != DCV_NONE && dcv_dec_rmap(&ce_b, ce_pay[0:n]) == 0 && ce_b.nme == 100 && ce_b.meuid[99] == 198 && ce_b.menode[99] == 99);
+    tk_check("rmap refuses entities out of order", dcv_add_rmap_ent(&ce_a, 5, 1) != DCV_NONE && dcv_enc_rmap(&ce_a, ce_pay[0:4096]) == DCV_NONE);
+    $ret tk_finish();
+}
+
+$fn:"k_nodes"(&DcvModel m) {
+    dcv_add_node(m, DCV_C_FILE, 2, DCV_NONE, DCV_NONE, DCV_NONE, DCV_NONE, 0, DCV_NONE);
+    dcv_add_node(m, DCV_C_LANG, 0, DCV_NONE, DCV_NONE, DCV_NONE, DCV_NONE, 0, DCV_NONE);
+    dcv_add_node(m, DCV_C_KW_FN, 0, DCV_NONE, DCV_NONE, DCV_NONE, DCV_NONE, 0, DCV_NONE);
+    $ret;
+}

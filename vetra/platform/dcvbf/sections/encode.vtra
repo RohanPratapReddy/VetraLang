@@ -164,3 +164,18 @@ $fn:"dcv_enc_rsrc"(&DcvModel m, &[uint8] out) -> uint64 {
     $while (k < m.nops) { p <- vbf_wr_uleb(out, p, (m.opn[k] <&s 2) | m.opk[k]); k += 1; }
     $ret p;
 }
+
+# RRES (kind 57): entry_count, then per entry the RAST node (ascending), item_kind and reason bytes
+$fn:"dcv_enc_rres"(&DcvModel m, &[uint8] out) -> uint64 {
+    $var: uint64 p <- 0;
+    $var: uint64 k <- 0;
+    $if (out.len < 16 + m.nres * 8) { $ret DCV_NONE; }
+    p <- vbf_wr_uleb(out, p, m.nres);
+    $while (k < m.nres) {
+        $if (k > 0 && m.resnode[k] <= m.resnode[k - 1]) { $ret DCV_NONE; }
+        p <- vbf_wr_uleb(out, p, m.resnode[k]);
+        out[p] <- m.resitem[k]; out[p + 1] <- m.resreason[k]; p += 2;
+        k += 1;
+    }
+    $ret p;
+}

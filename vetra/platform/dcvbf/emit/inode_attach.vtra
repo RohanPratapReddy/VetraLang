@@ -6,7 +6,7 @@ $lang: 1;
 #   dcv_attach_inode(&DcvEmit e, &DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y, &VbfInodes in, &DcvSyn s, &[uint8] plain, &[uint8] out, &uint64 n, &VbfDiag d, uint64 uselinks) -> int64
 #         the tables are caller owned (they are left filled, so queries and checks can use them); uselinks nonzero reads the use lists from the VBF def-use rows (vbf_lk_*)
 #         status 0 or an ERR_DCV_* code; ERR_DCV_FIDELITY_UNMET when the layout script does not turn the canonical text into the source text
-#   The RMAP rows (instruction origins) need the lowering driver and are written empty; the file is named source.vtra with the formatter identity proto-fmt/1.
+#   RMAP carries the entity rows (uid map) and no instruction rows (instruction origins need the lowering driver); RRES is written when residue entries were staged with dcv_res_stage before the call; the file is named source.vtra with the formatter identity proto-fmt/1.
 
 $import: $vbf::reader;
 $import: $vbf::inode;
@@ -53,6 +53,8 @@ $fn:"dcv_attach_inode"(&DcvEmit e, &DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g,
     }
     st <- dcv_ie_finish(e, ino, s, m, l, t, g, y);
     $if (st != 0) { $ret st; }
+    st <- dcv_res_apply(m);
+    $if (st != 0) { $ret st; }
     st <- dcv_link_tree(m);
     $if (st != 0) { $ret st; }
     dcv_set_file(m, "source.vtra", "proto-fmt/1");
@@ -91,6 +93,11 @@ $fn:"dcv_attach_inode"(&DcvEmit e, &DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g,
     len <- dcv_enc_rimp(m, dcv_ia_pay[pos:262144]);
     $if (len == DCV_NONE) { $ret ERR_DCV_EMIT_FAILED; }
     dcv_ia_add(DCV_KIND_RIMP, pos, len); pos += len;
+    $if (m.nres > 0) {
+        len <- dcv_enc_rres(m, dcv_ia_pay[pos:262144]);
+        $if (len == DCV_NONE) { $ret ERR_DCV_EMIT_FAILED; }
+        dcv_ia_add(DCV_KIND_RRES, pos, len); pos += len;
+    }
     st <- dcv_sym_encode(y, dcv_ia_pay[pos:262144], &len);
     $if (st != 0) { $ret st; }
     dcv_ia_add(DCV_KIND_RSYM, pos, len); pos += len;

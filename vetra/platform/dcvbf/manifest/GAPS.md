@@ -13,3 +13,5 @@ The documents were consulted through the prototype oracle and the format contrac
 | rigorous tests (every container rule of a DCVBF file with a mutated byte, section order permutations, kinds 60 to 63) | open, a separate pass writes them |
 
 Done in `dcvbf_logic::manifest_rules`: DCVM head and kind acceptance, version and feature rules (17); the byte layout and the encryption layer stay blocked.
+
+Update: `RRES` (kind 57) is written (inode writer, staged entries) and read; kind 64 `RLNK` is final (see inode_links/GAPS.md).

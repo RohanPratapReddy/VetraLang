@@ -27,3 +27,5 @@ Done in `dcvbf_logic::checks`: fidelity check and the recompile check (`ERR_DCV_
 | limits | 128 inodes, 1024 tokens, 512 trivia rows, 32 KiB source, 256 layout ops |
 | old path on an inode file | `dcv_verify` of the tree path is not meant for inode files (its printer is not hardened against foreign trees and can trap); use `dcv_ip_verify` |
 | VBF library | `vbf_ino_close` clears flags with the mask 0xFE and so drops flags above bit seven (BODYNODE, GENERATED); `vbf_read` now accepts kinds 60 to 64 inside the DCV window |
+
+Update: `RMAP` of the inode writer now carries the entity rows (uid map); `RRES` is written from staged entries and read by `dcv_load` (kind 57 optional, check 11 in `dcv_vf_checks`). Level zero for the grown converter subset (floats, constants, buffers, array and struct literals, enums, memory intrinsics, range for) is tested in `tests/platform/dcvbf/check_ext.vtra` through `dcv_recompile_check`. Open: instruction origin rows, several files, `expanded` mode for residue.

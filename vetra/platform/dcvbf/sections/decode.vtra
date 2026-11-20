@@ -223,7 +223,7 @@ $fn:"dcv_dec_rmap"(&DcvModel m, &[uint8] p) -> int64 {
     }
     m.nmf <- nf; m.nmr <- total;
     nf <- vbf_rd_uleb(&r);
-    $if (r.err != 0 || nf > 64 || nf > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $if (r.err != 0 || nf > 128 || nf > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
     f <- 0;
     $while (f < nf) {
         $if (f == 0) { u <- vbf_rd_uleb(&r); } $else { u <- u + 1 + vbf_rd_uleb(&r); }
@@ -322,5 +322,45 @@ $fn:"dcv_dec_texts"(&DcvModel m, &[uint8] t1, &[uint8] t2) -> int64 {
     }
     k <- 0;
     $while (k < m.nimps) { m.isp[k] <- dcv_off_two[at]; at += 1; k += 1; }
+    $ret 0;
+}
+
+$fn:"dcv_dec_rres"(&DcvModel m, &[uint8] p) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    n <- vbf_rd_uleb(&r);
+    $if (r.err != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (n > 32 || n > p.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (k < n) {
+        m.resnode[k] <- vbf_rd_uleb(&r) as uint32;
+        m.resitem[k] <- vbf_rd_u8(&r) as uint8;
+        m.resreason[k] <- vbf_rd_u8(&r) as uint8;
+        $if (r.err != 0 || m.resitem[k] > 4 || m.resreason[k] > 3) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (k > 0 && m.resnode[k] <= m.resnode[k - 1]) { $ret ERR_DCV_SOURCE_INVALID; }
+        k += 1;
+    }
+    $if (r.i != p.len) { $ret ERR_DCV_SOURCE_INVALID; }
+    m.nres <- n;
+    $ret 0;
+}
+
+# document 6 section 11, checks 9 and 11 for RRES: nodes exist and are not mapped by RMAP; entry k owns the role 7 row of uid core + k
+$fn:"dcv_res_check"(&DcvModel m) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: bool row <- false;
+    $while (k < m.nres) {
+        $if (m.resnode[k] >= m.nnodes) { $ret ERR_DCV_SOURCE_INVALID; }
+        j <- 0;
+        $while (j < m.nme) { $if (m.menode[j] == m.resnode[k]) { $ret ERR_DCV_SOURCE_INVALID; } j += 1; }
+        j <- 0;
+        $while (j < m.nmr) { $if (m.mrnode[j] == m.resnode[k]) { $ret ERR_DCV_SOURCE_INVALID; } j += 1; }
+        row <- false; j <- 0;
+        $while (j < m.nrows) { $if (m.ruid[j] == m.core + k && m.rrole[j] == DCV_ROLE_ABSENT) { row <- true; } j += 1; }
+        $if (!row) { $ret ERR_DCV_SOURCE_INVALID; }
+        k += 1;
+    }
     $ret 0;
 }

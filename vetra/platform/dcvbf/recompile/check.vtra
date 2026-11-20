@@ -8,6 +8,16 @@ $lang: 1;
 $import: $fe::convert;
 $import: ../errors;
 
+# dcv_recompile_core(&[uint8] canon, &[uint8] core) -> int64     lower the text and copy the 32 byte core hash of the produced module into core (core.len at least 32);
+#         0, ERR_DCV_UNSUPPORTED_FEATURE when the converter refuses the text, ERR_DCV_SOURCE_INVALID for an empty text or a short core
+$fn:"dcv_recompile_core"(&[uint8] canon, &[uint8] core) -> int64 {
+    $var: uint64 k <- 0;
+    $if (canon.len == 0 || core.len < 32) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (cv_convert(canon) != 0 || cv_stat[0] < 64) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+    $while (k < 32) { core[k] <- cv_out[32 + k]; k += 1; }
+    $ret 0;
+}
+
 $fn:"dcv_recompile_check"(&[uint8] canon, &[uint8] plain) -> int64 {
     $var: uint64 k <- 0;
     $if (canon.len == 0 || plain.len < 64) { $ret ERR_DCV_SOURCE_INVALID; }
