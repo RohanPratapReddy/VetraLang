@@ -70,14 +70,7 @@ $fn:"cv_decl_fn"() -> bool {
     $if (fi >= 1000) { cv_fail("function table full"); $ret false; }
     cv_fa[fi] <- cv_c[0]; cv_adv(); cv_expect("(");
     $while (!cv_is(")") && cv_tk() != FL_T_EOF) {
-        e <- cv_ty_parse(cv_c[0]);
-        $if (e == 0 || e >= fl_stat[0] || fl_tk_kind[e] != FL_T_IDENT) { cv_fail("parameter shape not in the converted subset"); $ret false; }
-        $if (cv_tp[0] != 1) { cv_fail_ty("parameter", cv_tp[0]); $ret false; }
-        t <- cv_type_word(cv_c[0]);
-        $if (t < 0) { cv_fail("parameter type not in the converted subset"); $ret false; }
-        $if (np >= 8) { cv_fail("more than eight parameters"); $ret false; }
-        cv_fpt[fi * 8 + np] <- t as uint64; cv_fpa[fi * 8 + np] <- cv_c[0] + 1; np += 1;
-        cv_adv(); cv_adv();
+        np <- cv_decl_param(fi, np); $if (np == 99) { $ret false; }
         $if (cv_is(",")) { cv_adv(); }
     }
     cv_expect(")");
@@ -85,11 +78,9 @@ $fn:"cv_decl_fn"() -> bool {
     $if (!cv_is("->")) { ret <- cv_ty_void(); }
     $if (cv_is("->")) {
         cv_adv();
-        t <- cv_type_word(cv_c[0]);
-        e <- cv_ty_parse(cv_c[0]);
-        $if (e != 0 && cv_tp[0] != 1) { cv_fail_ty("result", cv_tp[0]); $ret false; }
-        $if (t < 0) { cv_fail("result type not in the converted subset"); $ret false; }
-        ret <- t as uint64; cv_adv();
+        t <- cv_ty_front(cv_c[0]);
+        $if (t < 0 || !cv_fr_result(t as uint64)) { cv_fail("result type not in the converted subset"); $ret false; }
+        ret <- t as uint64; cv_c[0] <- cv_tq[0];
     }
     # intern parameter types, then result, then the function type (components first)
     $while (k < np) { cv_tmpp[k] <- cv_ty_lt(cv_fpt[fi * 8 + k]); k += 1; }
@@ -106,6 +97,7 @@ $fn:"cv_decl_fn"() -> bool {
 $fn:"cv_declare"() {
     $var: uint64 start <- 0;
     cv_c[0] <- 0;
+    cv_struct_scan();
     $while (cv_tk() != FL_T_EOF) {
         $if (cv_tk() == FL_T_DOLLAR && cv_is("$fn")) {
             start <- cv_c[0];

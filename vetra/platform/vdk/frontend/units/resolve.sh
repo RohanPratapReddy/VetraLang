@@ -66,7 +66,12 @@ pkg() {
         if [ -f "$1/$m.vtra" ]; then emit "$1/$m.vtra"; elif [ -f "$1/$m/vpi.vtra" ]; then pkg "$1/$m"; fi
     done
 }
-[ -n "${VETRA_FLAT:-}" ] && { VETRA_CLOSURE=1; VETRA_LIST=1; export VETRA_CLOSURE VETRA_LIST; sh "$0" "$FILE" | while read -r u; do awk '/^[ \t]*(\$pub )?\$(import|module|export|reexport|lang)/ { skip = 1 } skip { if (index($0, ";") > 0) skip = 0; next } { print }' "$u"; printf '\n'; done; exit; }
 [ -n "${VETRA_CLOSURE:-}" ] && DEEP=1
+if [ -n "${VETRA_FLAT:-}" ]; then
+    env -u VETRA_FLAT VETRA_LIST=1 VETRA_CLOSURE=1 sh "$0" "$FILE" | while read -r u; do
+        awk '/^[ \t]*([$]pub )?[$](import|module|export|reexport|lang)/ { skip = 1 } skip { if (index($0, ";") > 0) skip = 0; next } { print }' "$u"; printf '\n'
+    done
+    exit
+fi
 unit_imports "$FILE"
 if [ -n "${VETRA_LIST:-}" ]; then echo "$FILE"; else cat "$FILE"; fi

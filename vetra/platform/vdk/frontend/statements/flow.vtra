@@ -211,6 +211,54 @@ $fn:"cv_switch"(uint64 parent) {
     $ret;
 }
 
+
+# $match: selector { pat | pat => { } , _ => { } } over an integer or bool selector with constant patterns (payload enums: types package)
+$fn:"cv_match_pat"(uint64 sel, uint64 bsym, uint64 nsym) -> bool {
+    $var: int64 lv <- 0;
+    $if (cv_tk() == FL_T_IDENT && cv_is("_")) { cv_adv(); $ret true; }
+    $if (cv_tk() == FL_T_IDENT && cv_is("true")) { lv <- 1; cv_adv(); }
+    $else { $if (cv_tk() == FL_T_IDENT && cv_is("false")) { lv <- 0; cv_adv(); }
+    $else { cv_ce[0] <- 0; lv <- cv_ce_expr(1); $if (cv_ce[0] != 0) { cv_fail("match pattern not in the converted subset"); $ret false; } } }
+    cv_put("  ("); cv_putv(sel); cv_put(", #"); cv_puts(lv); cv_put(", "); cv_putb(bsym); cv_put("(), "); cv_putb(nsym); cv_put("()) -> ctl : brcmp.eq.i\n");
+    $ret false;
+}
+
+$fn:"cv_matchgen"(uint64 parent) {
+    $var: uint64 node <- 0; $var: uint64 sel <- 0; $var: uint64 b <- 0; $var: uint64 e <- 0; $var: uint64 base <- 0; $var: uint64 n <- 0; $var: uint64 pb <- 0;
+    $var: uint64 jsym <- 0; $var: uint64 bsym <- 0; $var: uint64 nsym <- 0; $var: uint64 live <- 0; $var: bool wild <- false; $var: bool done <- false; $var: uint64 more <- 1;
+    $if (cv_c[6] != 0) { cv_fail("unreachable code"); $ret; }
+    cv_adv(); cv_expect(":");
+    node <- cv_nd(45, parent);
+    cv_expr(1, 0, node); sel <- cv_mat();
+    b <- cv_c[0];
+    $if (!cv_is("{")) { cv_fail("expected a block"); $ret; }
+    e <- cv_skip_braces(b);
+    base <- cv_prescan(b, e); n <- cv_stk[base];
+    jsym <- cv_newsym();
+    pb <- cv_pre_save(base);
+    cv_expect("{");
+    $while (!cv_is("}") && cv_tk() != FL_T_EOF && cv_c[11] == 0 && !done) {
+        bsym <- cv_newsym(); nsym <- cv_newsym(); more <- 1;
+        $while (more == 1 && cv_c[11] == 0) {
+            wild <- cv_match_pat(sel, bsym, nsym);
+            $if (wild) { more <- 0; }
+            $else { $if (cv_is("|")) { cv_adv(); cv_block_begin(nsym, 0, base); nsym <- cv_newsym(); } $else { more <- 0; } }
+        }
+        cv_expect("=>");
+        $if (wild) { done <- true; } $else { cv_block_begin(bsym, 0, base); }
+        cv_block(node);
+        $if (cv_c[6] == 0) { cv_branch_to(jsym, n, base); live += 1; }
+        $if (cv_is(",")) { cv_adv(); }
+        $if (!wild) { cv_pre_restore(base, pb); cv_block_begin(nsym, 0, base); }
+    }
+    cv_expect("}");
+    $if (cv_c[11] != 0) { $ret; }
+    $if (!wild) { cv_branch_to(jsym, n, base); live += 1; }
+    $if (live == 0) { cv_c[6] <- 1; } $else { cv_pre_restore(base, pb); cv_block_begin(jsym, n, base); }
+    cv_sp[0] <- base;
+    $ret;
+}
+
 $fn:"cv_stmt"(uint64 parent) {
     $var: uint64 node <- 0; $var: int64 t <- 0; $var: uint64 v <- 0; $var: int64 f <- 0; $var: uint64 op <- 0; $var: uint64 a <- 0; $var: uint64 vi <- 0; $var: uint64 ty <- 0; $var: uint64 e <- 0;
     $if (cv_is(";") && cv_tk() == FL_T_PUNCT) { cv_adv(); $ret; }
@@ -222,6 +270,7 @@ $fn:"cv_stmt"(uint64 parent) {
         $if (cv_is("$while")) { cv_while(parent); $ret; }
         $if (cv_is("$loop")) { cv_loopgen(parent, false); $ret; }
         $if (cv_is("$switch")) { cv_switch(parent); $ret; }
+        $if (cv_is("$match")) { cv_matchgen(parent); $ret; }
         $if (cv_is("$break") || cv_is("$continue")) {
             $var: bool isb <- cv_is("$break");
             $if (cv_ld[0] == 0) { cv_fail("break or continue outside a loop"); $ret; }

@@ -62,60 +62,27 @@ $fn:"cv_put_imports"() {
 $fn:"cv_copy_body"(uint64 q) -> uint64 {
     $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 k <- 0; $var: uint64 imp <- cv_xn[3];
     $while (i < cv_c[2]) {
+        $if (cv_body[i] == 64 && i + 2 < cv_c[2] && cv_body[i + 1] == 103 && cv_body[i + 2] >= 48 && cv_body[i + 2] <= 57) {
+            k <- i + 2; v <- 0;
+            $while (k < cv_c[2] && cv_body[k] >= 48 && cv_body[k] <= 57) { v <- v * 10 + (cv_body[k] as uint64 - 48); k += 1; }
+            cv_c[1] <- q; cv_put("@e"); cv_putn(cv_to_gent(v)); q <- cv_c[1];
+            i <- k;
+        } $else
         $if (imp != 0 && cv_body[i] == '@' && i + 2 < cv_c[2] && (cv_body[i + 1] == 'e' || cv_body[i + 1] == 'x') && cv_body[i + 2] >= '0' && cv_body[i + 2] <= '9') {
             k <- i + 2; v <- 0;
             $while (k < cv_c[2] && cv_body[k] >= '0' && cv_body[k] <= '9') { v <- v * 10 + (cv_body[k] as uint64 - '0'); k += 1; }
             $if (cv_body[i + 1] == 'e') { v += imp; } $else { v <- cv_xrank[v]; }
             cv_c[1] <- q; cv_put("@e"); cv_putn(v); q <- cv_c[1];
             i <- k;
-        } $else $if (imp != 0 && cv_body[i] == '%' && i + 2 < cv_c[2] && cv_body[i + 1] == 't' && cv_body[i + 2] >= '0' && cv_body[i + 2] <= '9') {
+        } $else $if (cv_body[i] == '%' && i + 2 < cv_c[2] && cv_body[i + 1] == 't' && cv_body[i + 2] >= '0' && cv_body[i + 2] <= '9') {
             k <- i + 2; v <- 0;
             $while (k < cv_c[2] && cv_body[k] >= '0' && cv_body[k] <= '9') { v <- v * 10 + (cv_body[k] as uint64 - '0'); k += 1; }
-            cv_c[1] <- q; cv_putt(cv_tmap(v)); q <- cv_c[1];
+            cv_c[1] <- q; cv_putt(cv_to_map(v)); q <- cv_c[1];
             i <- k;
         } $else { cv_fb[q] <- cv_body[i]; q += 1; i += 1; }
         $if (q > 1048000) { cv_fail("module listing too large"); $ret q; }
     }
     $ret q;
-}
-
-$buf[uint64:1024] cv_tperm;
-$buf[uint64:1024] cv_tinv;
-$buf[uint64:4] cv_tn;
-
-# canonical type order when functions are imported: the types of the entities in entity order (imports first), components before the type, then the rest
-$fn:"cv_tplace"(uint64 t) {
-    $var: uint64 k <- 0;
-    $if (cv_tperm[t] != 0) { $ret; }
-    $if (cv_lk[t] == 2) { $while (k < cv_ln[t]) { cv_tplace(cv_lp[t * 8 + k]); k += 1; } cv_tplace(cv_lr[t]); }
-    cv_tinv[cv_tn[0]] <- t; cv_tn[0] += 1; cv_tperm[t] <- cv_tn[0];
-    $ret;
-}
-$fn:"cv_type_order"() {
-    $var: uint64 i <- 0;
-    cv_tn[0] <- 0;
-    $while (i < cv_lt[0]) { cv_tperm[i] <- 0; i += 1; }
-    i <- 0; $while (i < cv_xn[3]) { cv_tplace(cv_xty[cv_xord[i]]); i += 1; }
-    i <- 0; $while (i < cv_fn[0]) { cv_tplace(cv_fty[i]); i += 1; }
-    i <- 0; $while (i < cv_lt[0]) { cv_tplace(i); i += 1; }
-    $ret;
-}
-$fn:"cv_tmap"(uint64 t) -> uint64 { $if (cv_xn[3] == 0) { $ret t; } $ret cv_tperm[t] - 1; }
-$fn:"cv_put_types"() {
-    $var: uint64 i <- 0; $var: uint64 t <- 0; $var: uint64 k <- 0;
-    $while (i < cv_lt[0]) {
-        t <- i; $if (cv_xn[3] != 0) { t <- cv_tinv[i]; }
-        cv_put("type "); cv_putt(i); cv_put(" = ");
-        $if (cv_lk[t] == 0) { cv_putc('i'); cv_putn(cv_lb[t]); }
-        $if (cv_lk[t] == 1) { cv_put("void"); }
-        $if (cv_lk[t] == 2) {
-            cv_put("fn("); k <- 0;
-            $while (k < cv_ln[t]) { $if (k > 0) { cv_put(", "); } cv_putt(cv_tmap(cv_lp[t * 8 + k])); k += 1; }
-            cv_put(") -> "); cv_putt(cv_tmap(cv_lr[t]));
-        }
-        cv_putc('\n'); i += 1;
-    }
-    $ret;
 }
 
 $fn:"cv_convert"(&[uint8] src) -> int64 {
@@ -138,14 +105,15 @@ $fn:"cv_convert"(&[uint8] src) -> int64 {
     cv_put("vbf 2.0\nflags library\nfeatures\nmodule version 0.0.0 profile release opt 1 ptr-width erased endian erased lang ");
     cv_putn(cv_stat[9]); cv_put("\n\n");
     cv_put_imports();
-    cv_type_order();
-    cv_put_types();
+    cv_to_order();
+    cv_to_put();
     cv_putc('\n');
     i <- 0;
-    $while (i < imp) { cv_put("entity @e"); cv_putn(i); cv_put(" : import-fn "); cv_putt(cv_tmap(cv_xty[cv_xord[i]])); cv_putc('\n'); i += 1; }
+    $while (i < imp) { cv_put("entity @e"); cv_putn(i); cv_put(" : import-fn "); cv_putt(cv_to_map(cv_xty[cv_xord[i]])); cv_putc('\n'); i += 1; }
     i <- 0;
-    $while (i < cv_fn[0]) { cv_put("entity @e"); cv_putn(imp + i); cv_put(" : fn "); cv_putt(cv_tmap(cv_fty[i])); cv_putc('\n'); i += 1; }
+    $while (i < cv_fn[0]) { cv_put("entity @e"); cv_putn(imp + i); cv_put(" : fn "); cv_putt(cv_to_map(cv_fty[i])); cv_putc('\n'); i += 1; }
 
+    cv_to_put_ents();
     $if (cv_fn[0] == 0) { cv_putc('\n'); } $else $if (cv_fn[0] == 1) { cv_put("export @e"); cv_putn(imp); cv_putc('\n'); } $else { cv_put("export @e"); cv_putn(imp); cv_put(" .. @e"); cv_putn(imp + cv_fn[0] - 1); cv_putc('\n'); }
     cv_putc('\n');
     q <- cv_copy_body(cv_c[1]);
