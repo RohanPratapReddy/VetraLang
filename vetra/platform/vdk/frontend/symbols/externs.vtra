@@ -32,6 +32,7 @@ $fn:"cv_pack_ty"(uint64 t) -> uint64 {
     $if (k == 3) {
         e <- cv_fr_elem(t);
         $if (cv_lk[cv_ty_lt(e)] == 5) { $ret (3 <&s 9) | (cv_lb[cv_ty_lt(e)] <&s 16); }
+        $if (cv_lk[cv_ty_lt(e)] == 4) { $ret cv_ty_bits(cv_fr_elem(e)) | (cv_ty_sg(cv_fr_elem(e)) <&s 8) | (4 <&s 9) | (cv_lb[cv_ty_lt(e)] <&s 16); }
         $if (cv_fr_slice(t)) { $ret cv_ty_bits(e) | (cv_ty_sg(e) <&s 8) | (2 <&s 9); }
         $ret cv_ty_bits(e) | (cv_ty_sg(e) <&s 8) | (1 <&s 9);
     }
@@ -41,6 +42,7 @@ $fn:"cv_unpack_ty"(uint64 p) -> uint64 {
     $var: uint64 k <- (p >&s 9) & 7; $var: uint64 e <- 0;
     $if (k == 0 && (p & 255) == 0) { $ret cv_ty_void(); }
     $if (k == 3) { $ret cv_fr_ptrto(cv_st_lt(p >&s 16)); }
+    $if (k == 4) { $ret cv_fr_ptrto(cv_fr_arrof(cv_ty_int(p & 255, (p >&s 8) & 1), p >&s 16)); }
     e <- cv_ty_int(p & 255, (p >&s 8) & 1);
     $if (k == 1) { $ret cv_fr_ptrto(e); }
     $if (k == 2) { $ret cv_fr_setslice(cv_fr_ptrto(e)); }

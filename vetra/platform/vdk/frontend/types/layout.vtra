@@ -108,9 +108,12 @@ $fn:"cv_enum_scan"() {
                     }
                     $if (ok && cv_teq_at(p, "}")) {
                         $if (ty < 0) {
-                            $if (lo >= 0 - 128 && hi <= 127) { ty <- cv_ty_int(8, 1) as int64; }
+                            $if (lo >= 0 && hi > 127 && hi <= 255) { ty <- cv_ty_int(8, 0) as int64; }
+                            $else { $if (lo >= 0 && hi > 32767 && hi <= 65535) { ty <- cv_ty_int(16, 0) as int64; }
+                            $else { $if (lo >= 0 && hi > 2147483647 && hi <= 4294967295) { ty <- cv_ty_int(32, 0) as int64; }
+                            $else { $if (lo >= 0 - 128 && hi <= 127) { ty <- cv_ty_int(8, 1) as int64; }
                             $else { $if (lo >= 0 - 32768 && hi <= 32767) { ty <- cv_ty_int(16, 1) as int64; }
-                            $else { $if (lo >= 0 - 2147483648 && hi <= 2147483647) { ty <- cv_ty_int(32, 1) as int64; } $else { ty <- cv_ty_int(64, 1) as int64; } } }
+                            $else { $if (lo >= 0 - 2147483648 && hi <= 2147483647) { ty <- cv_ty_int(32, 1) as int64; } $else { ty <- cv_ty_int(64, 1) as int64; } } } } } }
                         }
                         cv_en_nm[m] <- e; cv_en_ty[m] <- ty as uint64; cv_en_m0[m] <- cv_en_n[1]; cv_en_mc[m] <- cnt;
                         cv_en_n[1] <- cv_en_n[1] + cnt; cv_en_n[0] <- m + 1;
@@ -226,7 +229,7 @@ $fn:"cv_ty_num"(uint64 i) -> uint64 {
 $fn:"cv_ext_ok"(uint64 f) -> bool {
     $var: uint64 k <- cv_lk[f & 0xFFFFFFFF];
     $if (k == 0) { $ret true; }
-    $if (k == 3) { $ret cv_lk[cv_fr_elem(f) & 0xFFFFFFFF] == 0 || (cv_lk[cv_fr_elem(f) & 0xFFFFFFFF] == 5 && !cv_fr_slice(f)); }
+    $if (k == 3) { $ret cv_lk[cv_fr_elem(f) & 0xFFFFFFFF] == 0 || (cv_lk[cv_fr_elem(f) & 0xFFFFFFFF] == 5 && !cv_fr_slice(f)) || (cv_lk[cv_fr_elem(f) & 0xFFFFFFFF] == 4 && cv_lk[cv_fr_elem(cv_fr_elem(f)) & 0xFFFFFFFF] == 0 && !cv_fr_slice(f)); }
     $ret false;
 }
 

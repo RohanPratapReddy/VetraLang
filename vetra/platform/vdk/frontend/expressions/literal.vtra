@@ -226,10 +226,18 @@ $fn:"cv_size_expr"(uint64 parent) {
     $var: bool al <- cv_is("$alignof"); $var: int64 t <- 0;
     cv_nd(54, parent);
     cv_adv(); cv_expect("(");
+    $var: uint64 p <- cv_c[0]; $var: uint64 sz <- 0;
     t <- cv_ty_front(cv_c[0]);
     $if (t < 0) { cv_fail("size of a type not in the converted subset"); $ret; }
     cv_c[0] <- cv_tq[0]; cv_expect(")");
-    $if (al) { cv_set(1, cv_align_of(t as uint64), cv_ty_int(64, 0)); } $else { cv_set(1, cv_size_of(t as uint64), cv_ty_int(64, 0)); }
+    sz <- cv_size_of(t as uint64);
+    # an array of str or slices: the element is a pair of sixteen bytes (the listing element type drops the pair flag)
+    $if (cv_lk[(t as uint64) & 0xFFFFFFFF] == 4) {
+        $if (cv_teq_at(p, "Arr")) { p += 1; }
+        p += 1;
+        $if (cv_teq_at(p, "str") || (cv_teq_at(p, "&") && cv_teq_at(p + 1, "["))) { sz <- cv_lb[(t as uint64) & 0xFFFFFFFF] * 16; }
+    }
+    $if (al) { cv_set(1, cv_align_of(t as uint64), cv_ty_int(64, 0)); } $else { cv_set(1, sz, cv_ty_int(64, 0)); }
     $ret;
 }
 

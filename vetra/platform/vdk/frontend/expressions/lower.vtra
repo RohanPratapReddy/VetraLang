@@ -86,6 +86,7 @@ $fn:"cv_apply"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
     $if (lk == 2 || rk == 2) { cv_fail("a void value is used"); $ret; }
     sg <- cv_ty_sg(ty);
     $if (lk == 1) { cv_set(1, lv, lt); a <- cv_mat(); } $else { a <- lv; }
+    $if (rk == 1 && sg == 1 && (op == 9 || op == 10)) { b <- cv_const(ty, rv as int64); cv_set(0, b, ty); rk <- 0; rv <- b; }
     $if (rk == 1) {
         id <- cv_newv(ty);
         cv_put("  ("); cv_putv(a); cv_put(", #"); cv_puts(rv as int64); cv_put(") -> "); cv_putv(id); cv_put(" : ");
@@ -98,8 +99,8 @@ $fn:"cv_apply"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
         $case 1: { cv_put("add"); } $case 2: { cv_put("sub"); } $case 3: { cv_put("mul"); } $case 4: { cv_put("and"); } $case 5: { cv_put("or"); } $case 6: { cv_put("xor"); }
         $case 7: { cv_put("shl"); }
         $case 8: { $if (sg == 1) { cv_put("ashr"); } $else { cv_put("lshr"); } }
-        $case 9: { $if (sg == 1) { cv_put("sdiv"); } $else { cv_put("udiv"); } }
-        else: { $if (sg == 1) { cv_put("srem"); } $else { cv_put("urem"); } }
+        $case 9: { $if (sg == 1) { cv_put("sdiv.fl"); } $else { cv_put("udiv"); } }
+        else: { $if (sg == 1) { cv_put("srem.fl"); } $else { cv_put("urem"); } }
     }
     $if (rk == 1) { cv_put(".i"); }
     $else {
@@ -172,6 +173,7 @@ $fn:"cv_unary_base"(uint64 want, uint64 parent) {
         $if (cv_tkn(1) == FL_T_PUNCT && cv_isn(1, "(")) {
             f <- cv_find_fn(cv_c[0]);
             $if (f < 0) {
+                $if (cv_intr_mem(parent)) { $ret; }
                 f <- cv_ext_find(cv_c[0]);
                 $if (f < 0 && cv_intr_find(cv_c[0]) >= 0) { cv_fail("intrinsic not in the converted subset"); $ret; }
                 $if (f < 0) { cv_fail("call of an unknown function"); $ret; }

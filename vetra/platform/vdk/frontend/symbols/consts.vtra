@@ -27,7 +27,24 @@ $fn:"cv_ce_bad"() { cv_ce[0] <- 1; $ret; }
 
 $fn:"cv_ce_char"(uint64 i) -> int64 {
     $var: uint64 a <- fl_tk_a[i] as uint64 + 1;
-    $if (cv_src[a] != '\\') { $ret cv_src[a] as int64; }
+    $if (cv_src[a] != '\\') {
+        $var: uint64 c0 <- cv_src[a] as uint64;
+        # a multi byte UTF-8 character is its code point
+        $if (c0 >= 240) { $ret (((c0 & 7) <&s 18) | ((cv_src[a + 1] as uint64 & 63) <&s 12) | ((cv_src[a + 2] as uint64 & 63) <&s 6) | (cv_src[a + 3] as uint64 & 63)) as int64; }
+        $if (c0 >= 224) { $ret (((c0 & 15) <&s 12) | ((cv_src[a + 1] as uint64 & 63) <&s 6) | (cv_src[a + 2] as uint64 & 63)) as int64; }
+        $if (c0 >= 192) { $ret (((c0 & 31) <&s 6) | (cv_src[a + 1] as uint64 & 63)) as int64; }
+        $ret c0 as int64;
+    }
+    $if (cv_src[a + 1] == 'u' && cv_src[a + 2] == '{') {
+        $var: uint64 u <- 0; $var: uint64 q <- a + 3; $var: uint64 d <- 0;
+        $while (cv_src[q] != '}') {
+            d <- cv_src[q] as uint64;
+            $if (d >= 'a') { d <- d - 'a' + 10; } $else { $if (d >= 'A') { d <- d - 'A' + 10; } $else { d <- d - '0'; } }
+            $if (d > 15) { cv_ce_bad(); $ret 0; }
+            u <- u * 16 + d; q += 1;
+        }
+        $ret u as int64;
+    }
     $if (cv_src[a + 1] == 'n') { $ret 10; } $if (cv_src[a + 1] == 't') { $ret 9; } $if (cv_src[a + 1] == 'r') { $ret 13; } $if (cv_src[a + 1] == '0') { $ret 0; }
     $if (cv_src[a + 1] == '\\' || cv_src[a + 1] == '\'' || cv_src[a + 1] == '"') { $ret cv_src[a + 1] as int64; }
     $if (cv_src[a + 1] == 'x') {

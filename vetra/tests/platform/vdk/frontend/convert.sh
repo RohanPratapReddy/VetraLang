@@ -21,7 +21,7 @@ for f in "$HERE"/convert_cases/*.vtra; do
     check "case $n" "$("$CF" < "$f" | head -n 1)" "$(cat "${f%.vtra}.expect")"
 done
 # rejection with a named construct
-printf '$fn:"f"(int64 a) -> int64 { $for (i in 0..a) { } $ret a; }\n' | "$CF" | head -n 1 > "$T/rej"
+printf '$fn:"f"(int64 a) -> int64 { $unreachable(); $ret a; }\n' | "$CF" | head -n 1 > "$T/rej"
 check "unsupported statement is named" "$(cut -d' ' -f1,3- "$T/rej")" "err statement not in the converted subset"
 printf '$fn:"f"(int64 a) -> int64 { $ret g(a); }\n' | "$CF" | head -n 1 > "$T/rej"
 check "unknown call is rejected" "$(cut -d' ' -f1,3- "$T/rej")" "err call of an unknown function"
