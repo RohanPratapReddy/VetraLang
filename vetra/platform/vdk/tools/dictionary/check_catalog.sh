@@ -13,8 +13,8 @@ awk -F'|' '
 BEGIN { split("vbf_op construct syntax_element dtype container dunder intrinsic async trait_closure_generic stmac interrupt signal error_hook syscall_class abi_rule atomic_memory_order simd_op crypto_op float_op system_op", a, " "); for (i in a) ok[a[i]] = 1 }
 /^#/ { next }
 { n++
-  if (NF != 8) { print "bad column count line " NR; e++ }
-  if ($1 != n) { print "id not dense at row " n " (" $1 ")"; e++ }
+  if (NF != 9) { print "bad column count line " NR; e++ }
+  if ($1 <= last) { print "id not increasing at row " n " (" $1 ")"; e++ } last = $1
   if (!($2 in ok)) { print "bad kind " $2; e++ }
   if (($2 SUBSEP $3) in s) { print "duplicate kind+name " $2 " " $3; e++ } s[$2 SUBSEP $3] = 1
   if ($3 == "") { print "empty name row " n; e++ }

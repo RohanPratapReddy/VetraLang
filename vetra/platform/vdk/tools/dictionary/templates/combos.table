@@ -1,0 +1,157 @@
+# combos.table : multi-instruction sequences (complicated instructions built from several instructions). group :: name :: C function (token @K is the function name; u8 u16 u32 u64 are fixed width unsigned types)
+multiword :: add128 :: void @K(u64 *r, const u64 *a, const u64 *b) { u64 c = 0; for (int i = 0; i < 2; i++) { u64 s = a[i] + b[i]; u64 c1 = s < a[i]; u64 t = s + c; c = c1 | (t < s); r[i] = t; } }
+multiword :: sub128 :: void @K(u64 *r, const u64 *a, const u64 *b) { u64 c = 0; for (int i = 0; i < 2; i++) { u64 d = a[i] - b[i]; u64 b1 = a[i] < b[i]; u64 t = d - c; c = b1 | (d < c); r[i] = t; } }
+multiword :: add256 :: void @K(u64 *r, const u64 *a, const u64 *b) { u64 c = 0; for (int i = 0; i < 4; i++) { u64 s = a[i] + b[i]; u64 c1 = s < a[i]; u64 t = s + c; c = c1 | (t < s); r[i] = t; } }
+multiword :: sub256 :: void @K(u64 *r, const u64 *a, const u64 *b) { u64 c = 0; for (int i = 0; i < 4; i++) { u64 d = a[i] - b[i]; u64 b1 = a[i] < b[i]; u64 t = d - c; c = b1 | (d < c); r[i] = t; } }
+multiword :: mul128 :: void @K(u64 *r, const u64 *a, const u64 *b) { u32 x[4], y[4]; u64 acc[4] = {0, 0, 0, 0}; for (int i = 0; i < 4; i++) { x[i] = (u32)(a[i / 2] >> (32 * (i % 2))); y[i] = (u32)(b[i / 2] >> (32 * (i % 2))); } for (int i = 0; i < 4; i++) { u64 c = 0; for (int j = 0; i + j < 4; j++) { u64 t = (u64)x[i] * y[j] + (acc[i + j] & 0xffffffffu) + c; acc[i + j] = (acc[i + j] & ~0xffffffffull) | (t & 0xffffffffu); c = t >> 32; } } r[0] = (acc[0] & 0xffffffffu) | (acc[1] << 32); r[1] = (acc[2] & 0xffffffffu) | (acc[3] << 32); }
+multiword :: shl128 :: void @K(u64 *r, const u64 *a, unsigned n) { n &= 127; if (n >= 64) { r[1] = a[0] << (n - 64); r[0] = 0; } else if (n) { r[1] = (a[1] << n) | (a[0] >> (64 - n)); r[0] = a[0] << n; } else { r[0] = a[0]; r[1] = a[1]; } }
+multiword :: shr128 :: void @K(u64 *r, const u64 *a, unsigned n) { n &= 127; if (n >= 64) { r[0] = a[1] >> (n - 64); r[1] = 0; } else if (n) { r[0] = (a[0] >> n) | (a[1] << (64 - n)); r[1] = a[1] >> n; } else { r[0] = a[0]; r[1] = a[1]; } }
+multiword :: sar128 :: void @K(u64 *r, const u64 *a, unsigned n) { n &= 127; long long hi = (long long)a[1]; if (n >= 64) { r[0] = (u64)(hi >> (n - 64)); r[1] = (u64)(hi >> 63); } else if (n) { r[0] = (a[0] >> n) | ((u64)hi << (64 - n)); r[1] = (u64)(hi >> n); } else { r[0] = a[0]; r[1] = a[1]; } }
+multiword :: shl256 :: void @K(u64 *r, const u64 *a, unsigned n) { unsigned w = (n >> 6) & 3, s = n & 63; for (int i = 3; i >= 0; i--) { u64 v = (i >= (int)w) ? a[i - w] << s : 0; if (s && i > (int)w) v |= a[i - w - 1] >> (64 - s); r[i] = v; } }
+multiword :: shr256 :: void @K(u64 *r, const u64 *a, unsigned n) { unsigned w = (n >> 6) & 3, s = n & 63; for (int i = 0; i < 4; i++) { u64 v = (i + w < 4) ? a[i + w] >> s : 0; if (s && i + w + 1 < 4) v |= a[i + w + 1] << (64 - s); r[i] = v; } }
+multiword :: cmp128 :: int @K(const u64 *a, const u64 *b) { if (a[1] != b[1]) return a[1] < b[1] ? -1 : 1; if (a[0] != b[0]) return a[0] < b[0] ? -1 : 1; return 0; }
+multiword :: cmp256 :: int @K(const u64 *a, const u64 *b) { for (int i = 3; i >= 0; i--) if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1; return 0; }
+multiword :: neg128 :: void @K(u64 *r, const u64 *a) { u64 lo = ~a[0] + 1; r[1] = ~a[1] + (lo == 0); r[0] = lo; }
+multiword :: divmod64by32 :: u64 @K(u64 n, u32 d, u32 *rem) { u64 q = 0, r = 0; for (int i = 63; i >= 0; i--) { r = (r << 1) | ((n >> i) & 1); if (r >= d) { r -= d; q |= 1ull << i; } } *rem = (u32)r; return q; }
+multiword :: mulhi64soft :: u64 @K(u64 a, u64 b) { u64 a0 = (u32)a, a1 = a >> 32, b0 = (u32)b, b1 = b >> 32; u64 p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1; u64 mid = (p00 >> 32) + (u32)p01 + (u32)p10; return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32); }
+checked :: add_ovf_u64 :: int @K(u64 a, u64 b, u64 *r) { u64 s = a + b; *r = s; return s < a; }
+checked :: sub_ovf_s64 :: int @K(long long a, long long b, long long *r) { long long d = (long long)((u64)a - (u64)b); *r = d; return ((a ^ b) & (a ^ d)) < 0; }
+checked :: mul_ovf_u64 :: int @K(u64 a, u64 b, u64 *r) { u64 p = a * b; *r = p; return a != 0 && p / a != b; }
+checked :: mul_ovf_s32 :: int @K(int a, int b, int *r) { long long p = (long long)a * b; *r = (int)p; return p != (int)p; }
+checked :: add_sat_u32 :: u32 @K(u32 a, u32 b) { u32 s = a + b; return s < a ? 0xffffffffu : s; }
+checked :: sub_sat_u32 :: u32 @K(u32 a, u32 b) { return a > b ? a - b : 0; }
+checked :: add_sat_s32 :: int @K(int a, int b) { long long s = (long long)a + b; return s > 2147483647ll ? 2147483647 : s < -2147483648ll ? -2147483647 - 1 : (int)s; }
+checked :: abs_sat_s32 :: int @K(int a) { return a == -2147483647 - 1 ? 2147483647 : a < 0 ? -a : a; }
+checked :: div_trap_s32 :: int @K(int a, int b) { if (b == 0 || (a == -2147483647 - 1 && b == -1)) __builtin_trap(); return a / b; }
+checked :: shl_checked_u32 :: u32 @K(u32 a, u32 n) { if (n >= 32) __builtin_trap(); return a << n; }
+bits :: popcnt_swar32 :: u32 @K(u32 x) { x = x - ((x >> 1) & 0x55555555u); x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u); x = (x + (x >> 4)) & 0x0f0f0f0fu; return (x * 0x01010101u) >> 24; }
+bits :: popcnt_swar64 :: u32 @K(u64 x) { x = x - ((x >> 1) & 0x5555555555555555ull); x = (x & 0x3333333333333333ull) + ((x >> 2) & 0x3333333333333333ull); x = (x + (x >> 4)) & 0x0f0f0f0f0f0f0f0full; return (u32)((x * 0x0101010101010101ull) >> 56); }
+bits :: clz_search32 :: u32 @K(u32 x) { if (!x) return 32; u32 n = 0; if (!(x & 0xffff0000u)) { n += 16; x <<= 16; } if (!(x & 0xff000000u)) { n += 8; x <<= 8; } if (!(x & 0xf0000000u)) { n += 4; x <<= 4; } if (!(x & 0xc0000000u)) { n += 2; x <<= 2; } if (!(x & 0x80000000u)) n += 1; return n; }
+bits :: clz_search64 :: u32 @K(u64 x) { if (!x) return 64; u32 n = 0; if (!(x >> 32)) { n += 32; x <<= 32; } if (!(x >> 48)) { n += 16; x <<= 16; } if (!(x >> 56)) { n += 8; x <<= 8; } if (!(x >> 60)) { n += 4; x <<= 4; } if (!(x >> 62)) { n += 2; x <<= 2; } if (!(x >> 63)) n += 1; return n; }
+bits :: ctz_debruijn32 :: u32 @K(u32 x) { static const unsigned char t[32] = {0, 1, 28, 2, 29, 14, 24, 3, 30, 22, 20, 15, 25, 17, 4, 8, 31, 27, 13, 23, 21, 19, 16, 7, 26, 12, 18, 6, 11, 5, 10, 9}; return x ? t[((x & -x) * 0x077cb531u) >> 27] : 32; }
+bits :: ctz_loop64 :: u32 @K(u64 x) { if (!x) return 64; u32 n = 0; while (!(x & 1)) { x >>= 1; n++; } return n; }
+bits :: bswap32_soft :: u32 @K(u32 x) { return (x << 24) | ((x & 0xff00u) << 8) | ((x >> 8) & 0xff00u) | (x >> 24); }
+bits :: bswap64_soft :: u64 @K(u64 x) { x = ((x & 0x00ff00ff00ff00ffull) << 8) | ((x >> 8) & 0x00ff00ff00ff00ffull); x = ((x & 0x0000ffff0000ffffull) << 16) | ((x >> 16) & 0x0000ffff0000ffffull); return (x << 32) | (x >> 32); }
+bits :: bitrev32_soft :: u32 @K(u32 x) { x = ((x >> 1) & 0x55555555u) | ((x & 0x55555555u) << 1); x = ((x >> 2) & 0x33333333u) | ((x & 0x33333333u) << 2); x = ((x >> 4) & 0x0f0f0f0fu) | ((x & 0x0f0f0f0fu) << 4); return (x << 24) | ((x & 0xff00u) << 8) | ((x >> 8) & 0xff00u) | (x >> 24); }
+bits :: rotl32_soft :: u32 @K(u32 x, u32 n) { n &= 31; return (x << n) | (x >> ((32 - n) & 31)); }
+bits :: rotr64_soft :: u64 @K(u64 x, u32 n) { n &= 63; return (x >> n) | (x << ((64 - n) & 63)); }
+bits :: parity32 :: u32 @K(u32 x) { x ^= x >> 16; x ^= x >> 8; x ^= x >> 4; x ^= x >> 2; x ^= x >> 1; return x & 1; }
+bits :: isolate_lowest :: u64 @K(u64 x) { return x & (0 - x); }
+bits :: pext_loop :: u64 @K(u64 a, u64 m) { u64 r = 0; unsigned k = 0; while (m) { u64 low = m & (0 - m); if (a & low) r |= 1ull << k; k++; m ^= low; } return r; }
+bits :: sign_extend_field :: long long @K(u64 x, unsigned width) { u64 m = 1ull << (width - 1); x &= (m << 1) - 1; return (long long)((x ^ m) - m); }
+bits :: select_branchless :: u64 @K(u64 c, u64 a, u64 b) { return b ^ ((a ^ b) & (0 - (c & 1))); }
+memory :: copy_bytes :: void @K(u8 *d, const u8 *s, unsigned long n) { while (n--) *d++ = *s++; }
+memory :: copy_words :: void @K(unsigned long *d, const unsigned long *s, unsigned long n) { for (unsigned long i = 0; i < n; i++) d[i] = s[i]; }
+memory :: copy_backward :: void @K(u8 *d, const u8 *s, unsigned long n) { while (n--) d[n] = s[n]; }
+memory :: fill_bytes :: void @K(u8 *d, u8 v, unsigned long n) { while (n--) *d++ = v; }
+memory :: fill_words :: void @K(unsigned long *d, unsigned long v, unsigned long n) { for (unsigned long i = 0; i < n; i++) d[i] = v; }
+memory :: compare_bytes :: int @K(const u8 *a, const u8 *b, unsigned long n) { for (unsigned long i = 0; i < n; i++) if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1; return 0; }
+memory :: equal_ct :: int @K(const u8 *a, const u8 *b, unsigned long n) { u8 d = 0; for (unsigned long i = 0; i < n; i++) d |= a[i] ^ b[i]; return d == 0; }
+memory :: find_byte :: long @K(const u8 *p, u8 v, unsigned long n) { for (unsigned long i = 0; i < n; i++) if (p[i] == v) return (long)i; return -1; }
+memory :: swap_blocks :: void @K(unsigned long *a, unsigned long *b, unsigned long n) { for (unsigned long i = 0; i < n; i++) { unsigned long t = a[i]; a[i] = b[i]; b[i] = t; } }
+memory :: zero_secure :: void @K(volatile u8 *d, unsigned long n) { while (n--) *d++ = 0; __asm__ volatile("" ::: "memory"); }
+memory :: move_overlap :: void @K(u8 *d, const u8 *s, unsigned long n) { if (d < s) while (n--) *d++ = *s++; else while (n--) d[n] = s[n]; }
+atomic :: fetch_add_cas :: u32 @K(u32 *p, u32 v) { u32 o = __atomic_load_n(p, __ATOMIC_RELAXED); while (!__atomic_compare_exchange_n(p, &o, o + v, 1, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) ; return o; }
+atomic :: fetch_max_cas :: u64 @K(u64 *p, u64 v) { u64 o = __atomic_load_n(p, __ATOMIC_RELAXED); while (o < v && !__atomic_compare_exchange_n(p, &o, v, 1, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) ; return o; }
+atomic :: test_and_set :: int @K(volatile u8 *p) { return __atomic_test_and_set(p, __ATOMIC_ACQUIRE); }
+atomic :: spin_lock :: void @K(volatile u8 *l) { while (__atomic_test_and_set(l, __ATOMIC_ACQUIRE)) while (*l) ; }
+atomic :: spin_unlock :: void @K(volatile u8 *l) { __atomic_clear(l, __ATOMIC_RELEASE); }
+atomic :: cas_double :: int @K(unsigned long *p, unsigned long e0, unsigned long e1, unsigned long d0, unsigned long d1) { unsigned long o[2] = {e0, e1}; if (__atomic_compare_exchange_n(p, &o[0], d0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) { p[1] = d1; return 1; } return 0; }
+atomic :: refcount_dec :: int @K(unsigned *rc) { if (__atomic_fetch_sub(rc, 1, __ATOMIC_RELEASE) == 1) { __atomic_thread_fence(__ATOMIC_ACQUIRE); return 1; } return 0; }
+atomic :: seqlock_read :: u64 @K(const volatile u64 *seq, const volatile u64 *data) { u64 s0, v; do { s0 = __atomic_load_n(seq, __ATOMIC_ACQUIRE); v = *data; __atomic_thread_fence(__ATOMIC_ACQUIRE); } while ((s0 & 1) || s0 != __atomic_load_n(seq, __ATOMIC_RELAXED)); return v; }
+atomic :: mpsc_push :: void @K(void **head, void **node) { void *o = __atomic_load_n(head, __ATOMIC_RELAXED); do { *node = o; } while (!__atomic_compare_exchange_n(head, &o, (void *)node, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED)); }
+atomic :: ticket_lock :: void @K(unsigned *next, unsigned *serving) { unsigned t = __atomic_fetch_add(next, 1, __ATOMIC_RELAXED); while (__atomic_load_n(serving, __ATOMIC_ACQUIRE) != t) ; }
+atomic :: store_release_u64 :: void @K(u64 *p, u64 v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
+slice :: bounds_check_slice :: long @K(const long *p, unsigned long n, unsigned long i) { if (i >= n) __builtin_trap(); return p[i]; }
+slice :: fat_get :: long @K(struct vAp s, unsigned long i) { if (i >= s.n) __builtin_trap(); return ((long *)s.p)[i]; }
+slice :: subslice :: struct vAp @K(struct vAp s, unsigned long a, unsigned long b) { if (a > b || b > s.n) __builtin_trap(); struct vAp r = {(char *)s.p + a * sizeof(long), b - a}; return r; }
+slice :: split_at :: struct vAp @K(struct vAp s, unsigned long m, struct vAp *tail) { if (m > s.n) __builtin_trap(); tail->p = (char *)s.p + m * sizeof(long); tail->n = s.n - m; struct vAp r = {s.p, m}; return r; }
+slice :: window_sum :: long @K(const long *p, unsigned long n, unsigned long w) { long s = 0; for (unsigned long i = 0; i + w <= n; i++) s += p[i + w - 1] - p[i]; return s; }
+slice :: copy_checked :: void @K(struct vAp d, struct vAp s) { if (d.n != s.n) __builtin_trap(); __builtin_memcpy(d.p, s.p, s.n * sizeof(long)); }
+slice :: index_from_end :: long @K(struct vAp s, unsigned long k) { if (k == 0 || k > s.n) __builtin_trap(); return ((long *)s.p)[s.n - k]; }
+float :: round_even_f64 :: double @K(double x) { return __builtin_rint(x); }
+float :: floor_f64 :: double @K(double x) { return __builtin_floor(x); }
+float :: ceil_f32 :: float @K(float x) { return __builtin_ceilf(x); }
+float :: trunc_f64 :: double @K(double x) { return __builtin_trunc(x); }
+float :: round_half_away :: double @K(double x) { return __builtin_round(x); }
+float :: f64_to_i64_sat :: long long @K(double x) { return x != x ? 0 : x >= 9223372036854775807.0 ? 9223372036854775807ll : x <= -9223372036854775808.0 ? (-9223372036854775807ll - 1) : (long long)x; }
+float :: f32_to_u32_sat :: u32 @K(float x) { return x != x ? 0 : x <= 0.0f ? 0 : x >= 4294967296.0f ? 0xffffffffu : (u32)x; }
+float :: u64_to_f64 :: double @K(u64 x) { return (double)x; }
+float :: f64_split :: void @K(double x, long long *ip, double *fp) { double i = __builtin_trunc(x); *ip = (long long)i; *fp = x - i; }
+float :: copysign_f64 :: double @K(double a, double b) { return __builtin_copysign(a, b); }
+float :: min_nan :: double @K(double a, double b) { return a != a ? b : b != b ? a : a < b ? a : b; }
+float :: hypot_naive :: double @K(double a, double b) { return __builtin_sqrt(a * a + b * b); }
+float :: horner4 :: double @K(double x, const double *c) { return ((c[3] * x + c[2]) * x + c[1]) * x + c[0]; }
+float :: fma_chain :: double @K(double a, double b, double c) { return __builtin_fma(a, b, __builtin_fma(b, c, a)); }
+float :: classify_f64 :: int @K(double x) { u64 b; __builtin_memcpy(&b, &x, 8); u64 e = (b >> 52) & 0x7ff; return e == 0x7ff ? ((b << 12) ? 1 : 2) : e == 0 ? ((b << 12) ? 3 : 4) : 5; }
+simd :: lane_add_i32 :: v4i32 @K(v4i32 a, v4i32 b) { return a + b; }
+simd :: lane_mul_f32 :: v4f32 @K(v4f32 a, v4f32 b) { return a * b; }
+simd :: lane_min_i32 :: v4i32 @K(v4i32 a, v4i32 b) { return a < b ? a : b; }
+simd :: shuffle_reverse :: v4i32 @K(v4i32 a) { return __builtin_shufflevector(a, a, 3, 2, 1, 0); }
+simd :: shuffle_interleave :: v4i32 @K(v4i32 a, v4i32 b) { return __builtin_shufflevector(a, b, 0, 4, 1, 5); }
+simd :: broadcast_lane :: v4i32 @K(v4i32 a, unsigned i) { int v = a[i & 3]; return (v4i32){v, v, v, v}; }
+simd :: hsum_i32 :: int @K(v4i32 a) { return a[0] + a[1] + a[2] + a[3]; }
+simd :: blend_mask :: v4i32 @K(v4i32 a, v4i32 b, v4i32 m) { return (a & m) | (b & ~m); }
+simd :: dot_f32 :: float @K(v4f32 a, v4f32 b) { v4f32 p = a * b; return p[0] + p[1] + p[2] + p[3]; }
+simd :: widen_u8 :: v8i16 @K(v16i8 a) { return (v8i16){(u8)a[0], (u8)a[1], (u8)a[2], (u8)a[3], (u8)a[4], (u8)a[5], (u8)a[6], (u8)a[7]}; }
+simd :: movemask_i8 :: unsigned @K(v16i8 a) { unsigned m = 0; for (int i = 0; i < 16; i++) m |= (unsigned)((u8)a[i] >> 7) << i; return m; }
+simd :: cmp_eq_all :: int @K(v4i32 a, v4i32 b) { v4i32 e = a == b; return (e[0] & e[1] & e[2] & e[3]) != 0; }
+simd :: abs_diff_u8 :: unsigned @K(const u8 *a, const u8 *b) { unsigned s = 0; for (int i = 0; i < 16; i++) s += a[i] > b[i] ? a[i] - b[i] : b[i] - a[i]; return s; }
+varint :: leb128_encode_u64 :: unsigned @K(u8 *o, u64 v) { unsigned n = 0; do { u8 b = v & 0x7f; v >>= 7; if (v) b |= 0x80; o[n++] = b; } while (v); return n; }
+varint :: leb128_decode_u64 :: u64 @K(const u8 *p, unsigned *len) { u64 r = 0; unsigned s = 0, n = 0; u8 b; do { b = p[n++]; r |= (u64)(b & 0x7f) << s; s += 7; } while ((b & 0x80) && s < 64); *len = n; return r; }
+varint :: leb128_encode_s64 :: unsigned @K(u8 *o, long long v) { unsigned n = 0; int more = 1; while (more) { u8 b = v & 0x7f; v >>= 7; if ((v == 0 && !(b & 0x40)) || (v == -1 && (b & 0x40))) more = 0; else b |= 0x80; o[n++] = b; } return n; }
+varint :: leb128_decode_s64 :: long long @K(const u8 *p, unsigned *len) { long long r = 0; unsigned s = 0, n = 0; u8 b; do { b = p[n++]; r |= (long long)(b & 0x7f) << s; s += 7; } while (b & 0x80); if (s < 64 && (b & 0x40)) r |= -(1ll << s); *len = n; return r; }
+varint :: zigzag_encode :: u64 @K(long long v) { return ((u64)v << 1) ^ (u64)(v >> 63); }
+varint :: zigzag_decode :: long long @K(u64 v) { return (long long)(v >> 1) ^ -(long long)(v & 1); }
+varint :: vlq_len :: unsigned @K(u64 v) { unsigned n = 1; while (v >>= 7) n++; return n; }
+varint :: prefix_len :: unsigned @K(u8 b) { unsigned n = 1; while (n < 8 && !(b & (0x80 >> (n - 1)))) n++; return n; }
+utf8 :: encode_scalar :: unsigned @K(u8 *o, u32 c) { if (c < 0x80) { o[0] = (u8)c; return 1; } if (c < 0x800) { o[0] = 0xc0 | (c >> 6); o[1] = 0x80 | (c & 63); return 2; } if (c < 0x10000) { o[0] = 0xe0 | (c >> 12); o[1] = 0x80 | ((c >> 6) & 63); o[2] = 0x80 | (c & 63); return 3; } o[0] = 0xf0 | (c >> 18); o[1] = 0x80 | ((c >> 12) & 63); o[2] = 0x80 | ((c >> 6) & 63); o[3] = 0x80 | (c & 63); return 4; }
+utf8 :: decode_scalar :: u32 @K(const u8 *p, unsigned *len) { u8 b = p[0]; if (b < 0x80) { *len = 1; return b; } if (b < 0xe0) { *len = 2; return ((b & 31) << 6) | (p[1] & 63); } if (b < 0xf0) { *len = 3; return ((b & 15) << 12) | ((p[1] & 63) << 6) | (p[2] & 63); } *len = 4; return ((b & 7) << 18) | ((p[1] & 63) << 12) | ((p[2] & 63) << 6) | (p[3] & 63); }
+utf8 :: validate_step :: int @K(const u8 *p, unsigned long n) { unsigned long i = 0; while (i < n) { u8 b = p[i]; unsigned l = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 0; if (!l || i + l > n) return 0; for (unsigned k = 1; k < l; k++) if ((p[i + k] & 0xc0) != 0x80) return 0; i += l; } return 1; }
+utf8 :: count_scalars :: unsigned long @K(const u8 *p, unsigned long n) { unsigned long c = 0; for (unsigned long i = 0; i < n; i++) c += (p[i] & 0xc0) != 0x80; return c; }
+utf8 :: utf16_surrogate :: unsigned @K(u16 *o, u32 c) { if (c < 0x10000) { o[0] = (u16)c; return 1; } c -= 0x10000; o[0] = 0xd800 | (c >> 10); o[1] = 0xdc00 | (c & 0x3ff); return 2; }
+utf8 :: ascii_upper_run :: void @K(u8 *p, unsigned long n) { for (unsigned long i = 0; i < n; i++) if (p[i] >= 'a' && p[i] <= 'z') p[i] -= 32; }
+hash :: fnv1a64 :: u64 @K(const u8 *p, unsigned long n) { u64 h = 0xcbf29ce484222325ull; while (n--) { h ^= *p++; h *= 0x100000001b3ull; } return h; }
+hash :: crc32_bitwise :: u32 @K(const u8 *p, unsigned long n) { u32 c = 0xffffffffu; while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xedb88320u & (0 - (c & 1))); } return ~c; }
+hash :: chacha_quarter :: void @K(u32 *s) { u32 a = s[0], b = s[1], c = s[2], d = s[3]; a += b; d ^= a; d = (d << 16) | (d >> 16); c += d; b ^= c; b = (b << 12) | (b >> 20); a += b; d ^= a; d = (d << 8) | (d >> 24); c += d; b ^= c; b = (b << 7) | (b >> 25); s[0] = a; s[1] = b; s[2] = c; s[3] = d; }
+hash :: sha256_sigma :: u32 @K(u32 x, u32 y, u32 z) { u32 s0 = ((x >> 2) | (x << 30)) ^ ((x >> 13) | (x << 19)) ^ ((x >> 22) | (x << 10)); u32 mj = (x & y) ^ (x & z) ^ (y & z); return s0 + mj; }
+hash :: sha256_ch :: u32 @K(u32 e, u32 f, u32 g) { u32 s1 = ((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7)); return s1 + ((e & f) ^ (~e & g)); }
+hash :: siphash_round :: void @K(u64 *v) { v[0] += v[1]; v[1] = (v[1] << 13) | (v[1] >> 51); v[1] ^= v[0]; v[0] = (v[0] << 32) | (v[0] >> 32); v[2] += v[3]; v[3] = (v[3] << 16) | (v[3] >> 48); v[3] ^= v[2]; v[0] += v[3]; v[3] = (v[3] << 21) | (v[3] >> 43); v[3] ^= v[0]; v[2] += v[1]; v[1] = (v[1] << 17) | (v[1] >> 47); v[1] ^= v[2]; v[2] = (v[2] << 32) | (v[2] >> 32); }
+hash :: murmur_mix64 :: u64 @K(u64 k) { k ^= k >> 33; k *= 0xff51afd7ed558ccdull; k ^= k >> 33; k *= 0xc4ceb9fe1a85ec53ull; k ^= k >> 33; return k; }
+hash :: xorshift64 :: u64 @K(u64 *s) { u64 x = *s; x ^= x << 13; x ^= x >> 7; x ^= x << 17; return *s = x; }
+hash :: poly1305_step :: u64 @K(u64 h, u64 m, u64 r) { __UINT64_TYPE__ lo = (h + m) * r; return lo ^ (lo >> 44); }
+hash :: aes_sbox_step :: u32 @K(u32 x) { static const u8 sb[16] = {99, 124, 119, 123, 242, 107, 111, 197, 48, 1, 103, 43, 254, 215, 171, 118}; return sb[x & 15] | (sb[(x >> 8) & 15] << 8) | (sb[(x >> 16) & 15] << 16) | (sb[(x >> 24) & 15] << 24); }
+dispatch :: state_switch :: int @K(int st, int ev) { switch (st) { case 0: return ev ? 1 : 0; case 1: return ev ? 2 : 0; case 2: return ev ? 3 : 1; case 3: return 0; default: return -1; } }
+dispatch :: state_table :: int @K(int st, int ev) { static const signed char t[6][3] = {{1, 2, 0}, {3, 0, 1}, {2, 4, 5}, {0, 0, 3}, {5, 1, 1}, {0, 2, 4}}; return t[(unsigned)st % 6][(unsigned)ev % 3]; }
+dispatch :: computed_dispatch :: long @K(const unsigned char *pc, long *st) { long acc = 0; for (;;) { switch (*pc++) { case 0: return acc; case 1: acc += st[0]; break; case 2: acc ^= st[1]; break; case 3: acc <<= 1; break; case 4: st[0] = acc; break; case 5: acc -= st[2]; break; default: return -1; } } }
+dispatch :: async_resume :: long @K(struct vF *f, long v) { switch (f->st) { case 0: f->v = v; f->st = 1; return 0; case 1: f->v += v; f->st = 2; return f->v; case 2: f->st = 3; return f->v * 2; default: return -1; } }
+dispatch :: async_poll_loop :: long @K(struct vF **fs, unsigned n) { long done = 0; for (unsigned i = 0; i < n; i++) { struct vF *f = fs[i]; if (f->st == 2) done++; else if (f->k) f->k(f, 0); } return done; }
+dispatch :: vtable_call2 :: long @K(struct vO *o, long a, long b) { return ((long (*)(void *, long, long))o->vt[2])(o, a, b); }
+dispatch :: closure_call_env :: long @K(struct vC *c, long a) { return c->fn(c->env, a + c->cap[0]); }
+dispatch :: trait_object_drop :: void @K(struct vO *o) { ((void (*)(void *))o->vt[0])(o); }
+dispatch :: indirect_table :: long @K(long (**tab)(long), unsigned i, long a) { return tab[i & 7](a); }
+dispatch :: fn_ptr_compare :: int @K(long (*a)(long), long (*b)(long)) { return a == b; }
+unwind :: landing_pad_emulation :: long @K(long (*f)(long, long *), long a) { long e = 0; long r = f(a, &e); if (e) { extern void vt_cleanup(long); vt_cleanup(e); return -e; } return r; }
+unwind :: cleanup_chain :: void @K(void (**cl)(void *), void **env, unsigned n) { while (n--) cl[n](env[n]); }
+unwind :: panic_hook :: void @K(long code) { extern void vt_panic_hook(long) __attribute__((noreturn)); vt_panic_hook(code); }
+unwind :: frame_walk :: long @K(void **fp, void **out, unsigned n) { unsigned i = 0; while (fp && i < n) { out[i++] = fp[1]; fp = (void **)fp[0]; } return i; }
+unwind :: stack_probe_loop :: void @K(volatile char *base, unsigned long n) { while (n > 4096) { n -= 4096; base[-(long)n] = 0; } }
+tls :: global_dynamic :: long @K(void) { extern __thread long vt_tls_gd __attribute__((tls_model("global-dynamic"))); return vt_tls_gd; }
+tls :: local_dynamic :: long @K(void) { static __thread long v __attribute__((tls_model("local-dynamic"))); return ++v; }
+tls :: initial_exec :: long @K(void) { extern __thread long vt_tls_ie __attribute__((tls_model("initial-exec"))); return vt_tls_ie; }
+tls :: local_exec :: long @K(void) { static __thread long v __attribute__((tls_model("local-exec"))); return v += 2; }
+tls :: tls_pointer :: void * @K(void) { return __builtin_thread_pointer(); }
+tls :: tls_store :: void @K(long x) { extern __thread long vt_tls_gd2; vt_tls_gd2 = x; }
+syscall :: stub_x86_64_linux :: #if defined(__x86_64__) && !defined(_WIN32) && !defined(__APPLE__)\nlong @K(long n, long a, long b, long c) { long r; register long r10 __asm__("r10") = 0; __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10) : "rcx", "r11", "memory"); return r; }\n#endif
+syscall :: stub_x86_32_linux :: #if defined(__i386__) && defined(__linux__)\nlong @K(long n, long a, long b, long c) { long r; __asm__ volatile("int $0x80" : "=a"(r) : "a"(n), "b"(a), "c"(b), "d"(c) : "memory"); return r; }\n#endif
+syscall :: stub_aarch64_linux :: #if defined(__aarch64__) && !defined(__APPLE__) && !defined(_WIN32)\nlong @K(long n, long a, long b, long c) { register long x8 __asm__("x8") = n; register long x0 __asm__("x0") = a; register long x1 __asm__("x1") = b; register long x2 __asm__("x2") = c; __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory"); return x0; }\n#endif
+syscall :: stub_aarch64_apple :: #if defined(__aarch64__) && defined(__APPLE__)\nlong @K(long n, long a, long b, long c) { register long x16 __asm__("x16") = n; register long x0 __asm__("x0") = a; register long x1 __asm__("x1") = b; register long x2 __asm__("x2") = c; __asm__ volatile("svc #0x80" : "+r"(x0) : "r"(x16), "r"(x1), "r"(x2) : "memory", "cc"); return x0; }\n#endif
+syscall :: stub_arm_eabi :: #if defined(__arm__) && !defined(_WIN32)\nlong @K(long n, long a, long b, long c) { register long r7 __asm__("r7") = n; register long r0 __asm__("r0") = a; register long r1 __asm__("r1") = b; register long r2 __asm__("r2") = c; __asm__ volatile("svc #0" : "+r"(r0) : "r"(r7), "r"(r1), "r"(r2) : "memory"); return r0; }\n#endif
+syscall :: stub_riscv :: #if defined(__riscv)\nlong @K(long n, long a, long b, long c) { register long a7 __asm__("a7") = n; register long a0 __asm__("a0") = a; register long a1 __asm__("a1") = b; register long a2 __asm__("a2") = c; __asm__ volatile("ecall" : "+r"(a0) : "r"(a7), "r"(a1), "r"(a2) : "memory"); return a0; }\n#endif
+syscall :: stub_loongarch :: #if defined(__loongarch__)\nlong @K(long n, long a, long b, long c) { register long a7 __asm__("$a7") = n; register long a0 __asm__("$a0") = a; register long a1 __asm__("$a1") = b; register long a2 __asm__("$a2") = c; __asm__ volatile("syscall 0" : "+r"(a0) : "r"(a7), "r"(a1), "r"(a2) : "memory"); return a0; }\n#endif
+syscall :: stub_ppc :: #if defined(__powerpc__)\nlong @K(long n, long a, long b, long c) { register long r0 __asm__("r0") = n; register long r3 __asm__("r3") = a; register long r4 __asm__("r4") = b; register long r5 __asm__("r5") = c; __asm__ volatile("sc" : "+r"(r3) : "r"(r0), "r"(r4), "r"(r5) : "memory", "cr0", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "ctr"); return r3; }\n#endif
+syscall :: stub_s390x :: #if defined(__s390x__)\nlong @K(long n, long a, long b, long c) { register long r1 __asm__("1") = n; register long r2 __asm__("2") = a; register long r3 __asm__("3") = b; register long r4 __asm__("4") = c; __asm__ volatile("svc 0" : "+r"(r2) : "r"(r1), "r"(r3), "r"(r4) : "memory"); return r2; }\n#endif
+syscall :: stub_mips :: #if defined(__mips__)\nlong @K(long n, long a, long b, long c) { register long v0 __asm__("$2") = n; register long a0 __asm__("$4") = a; register long a1 __asm__("$5") = b; register long a2 __asm__("$6") = c; __asm__ volatile("syscall" : "+r"(v0) : "r"(a0), "r"(a1), "r"(a2) : "memory", "$7", "$1", "$3", "$8", "$9", "$10", "$11", "$12", "$13", "$14", "$15", "$24", "$25", "hi", "lo"); return v0; }\n#endif
+syscall :: stub_sparcv9 :: #if defined(__sparc__) && defined(__arch64__)\nlong @K(long n, long a, long b, long c) { register long g1 __asm__("g1") = n; register long o0 __asm__("o0") = a; register long o1 __asm__("o1") = b; register long o2 __asm__("o2") = c; __asm__ volatile("ta 0x6d" : "+r"(o0) : "r"(g1), "r"(o1), "r"(o2) : "memory", "cc"); return o0; }\n#endif
+syscall :: stub_windows_x64 :: #if defined(__x86_64__) && defined(_WIN32)\nlong @K(long n, long a, long b, long c) { long r; register long r10 __asm__("r10") = a; __asm__ volatile("syscall" : "=a"(r) : "a"(n), "r"(r10), "d"(b), "r"((long)c) : "rcx", "r11", "memory"); return r; }\n#endif
+syscall :: stub_bsd_x86_64 :: #if defined(__x86_64__) && (defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__APPLE__))\nlong @K(long n, long a, long b, long c) { long r; unsigned char cf; __asm__ volatile("syscall; setc %1" : "=a"(r), "=r"(cf) : "a"(n), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory", "cc"); return cf ? -r : r; }\n#endif

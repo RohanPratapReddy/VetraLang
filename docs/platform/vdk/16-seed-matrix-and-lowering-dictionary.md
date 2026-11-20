@@ -21,6 +21,7 @@
 14. [Test Schedule](#14-test-schedule)
 15. [Open Questions](#15-open-questions)
 16. [Cross-Links](#16-cross-links)
+17. [Generated Dictionary Status](#17-generated-dictionary-status)
 
 ---
 
@@ -209,3 +210,18 @@ Small checks first, rigorous sweeps last.
 # 16. Cross-Links
 
 [`3-compiler-pipeline-and-bytecode-generation.md`](3-compiler-pipeline-and-bytecode-generation.md) · [`4-assembler-linker-and-image-tools.md`](4-assembler-linker-and-image-tools.md) · [`10-cross-compilation-and-target-matrices.md`](10-cross-compilation-and-target-matrices.md) · [`12-bootstrap-and-reproducible-builds.md`](12-bootstrap-and-reproducible-builds.md) · [`../vbf/6-operation-set.md`](../vbf/6-operation-set.md) · [`../vbf/14-lowering-to-backends.md`](../vbf/14-lowering-to-backends.md) · [`../vvm/5-execution-engine-interpreter-and-tiered-jit.md`](../vvm/5-execution-engine-interpreter-and-tiered-jit.md) · [`../vvm/30-unified-compute-and-memory-backend-targets.md`](../vvm/30-unified-compute-and-memory-backend-targets.md)
+
+
+# 17. Generated Dictionary Status
+
+The generators in `vetra/platform/vdk/tools/dictionary` (sh and awk; README there) produce one directory per target id under `vetra/platform/vdk/dictionary/`:
+
+| Item | State |
+| :--- | :--- |
+| Id ledger | `tools/dictionary/ledger.table`, frozen and append-only; `catalog.table` has a ninth column `layout_only` |
+| Snippets | C reference snippets for every non-layout catalog row (VBF operations, constructs, intrinsics, state machines, async, dispatch, abi, interrupt, signal, error glue, float, simd, crypto and system cross products, combos); system-table instruction and syscall groups come from `.sysins` samples assembled by llvm-mc |
+| Targets | 54 compiling targets, each with `dictionary.table` (catalog id, variant, abi, status, asm, hex, slots, clobbers, source check, note; local and regenerable, not committed) and the rendered kit `lowering`, `combos`, `abi`, `interrupts`, `signals`, `errors` (package directories, `access.vtra` plus part files of at most 800 rows; six reference kits are committed) |
+| Verification | clang -O0, -O2 and -fpic (plus gcc on x86_64 Linux) bytes re-assembled with llvm-mc; mismatches classified as constant pool hole, trailing padding, padding or relaxation; the rest is dropped and listed in `COVERAGE.md` |
+| Coverage | `check_coverage.sh`: every non-layout catalog id has an entry or a reasoned NOT_APPLICABLE row for every target |
+| Listed gaps | bpf, xtensa, wasm, msp430, hexagon (encoding choices), riscv (relaxation pairs), x86_64 macOS and Windows (position dependent data in text), nvptx and spirv (no C function granularity) |
+| Tests | `tests/platform/vdk/dictionary/run.sh`: ledger, shapes, coverage gate, sampled re-assembly, native execution of x86_64 Linux rows against gcc and clang, javac semantics against the awk model, kit compile and run |

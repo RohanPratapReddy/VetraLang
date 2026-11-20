@@ -1,0 +1,52 @@
+$lang: 1;
+# hexcodec.vtra : machine code templates are lower case hex strings in memory order.
+#   dict_hex_valid(str h) -> bool         even length, hex digits only
+#   dict_hex_len(str h) -> uint64         length in bytes
+#   dict_hex_byte(str h, uint64 i) -> uint64      byte i (zero when out of range)
+#   dict_hex_equal(str a, str b) -> bool          same bytes
+#   dict_hex_sum(str h) -> uint64         sum of the bytes (cheap fingerprint for tests)
+#   dict_hex_find(str h, str w) -> int64          byte offset of the first occurrence of the byte string w, -1 when absent
+$import: $vdk::dictionary::logic::rowtext;
+
+$fn:"dict_hex_valid"(str h) -> bool {
+    $var: uint64 i <- 0;
+    $if (h.len % 2 != 0) { $ret false; }
+    $while (i < h.len) {
+        $if (dict_hex_digit(h[i] as uint64) < 0) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"dict_hex_len"(str h) -> uint64 {
+    $ret h.len // 2;
+}
+
+$fn:"dict_hex_byte"(str h, uint64 i) -> uint64 {
+    $if (i * 2 + 1 >= h.len) { $ret 0; }
+    $ret ((dict_hex_digit(h[i * 2] as uint64) as uint64) * 16) + (dict_hex_digit(h[i * 2 + 1] as uint64) as uint64);
+}
+
+$fn:"dict_hex_equal"(str a, str b) -> bool {
+    $ret dict_str_eq(a, b);
+}
+
+$fn:"dict_hex_sum"(str h) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $while (i < h.len // 2) {
+        s += dict_hex_byte(h, i);
+        i += 1;
+    }
+    $ret s;
+}
+
+$fn:"dict_hex_find"(str h, str w) -> int64 {
+    $var: uint64 i <- 0;
+    $if (w.len == 0 || w.len > h.len) { $ret -1; }
+    $while (i + w.len <= h.len) {
+        $if (dict_str_eq(h[i:i + w.len], w)) { $ret (i // 2) as int64; }
+        i += 2;
+    }
+    $ret -1;
+}

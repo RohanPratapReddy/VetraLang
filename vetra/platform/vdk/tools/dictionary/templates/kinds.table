@@ -1,0 +1,63 @@
+# kinds.table : C templates of the catalog kinds other than vbf_op. Fields ' :: ': kind :: name regex :: tag :: widths :: ret :: params :: body.
+# First matching regex of a kind wins; consecutive lines with the same regex are all emitted. Tokens as vbf_int.table plus @SYM (runtime hook symbol of the row), @ID (catalog id), @CODE (low byte of the id), @NS (state count), @AO (memory order of the row).
+construct :: ^\$(var|val|const|static|uninit)$ :: ld :: O :: long :: volatile long *p :: return *p;
+construct :: ^\$(var|val|const|static|uninit)$ :: st :: O :: void :: volatile long *p, long v :: *p = v;
+construct :: ^\$(rodata)$ :: tab :: O :: long :: unsigned i :: static const long t[8] = {5, 9, 14, 23, 37, 60, 97, 157}; return t[i & 7];
+construct :: ^\$(secret|volatile)$ :: zero :: O :: void :: volatile unsigned char *p, unsigned long n :: while (n--) *p++ = 0;
+construct :: ^\$(own|move|ref|mut_ref|borrow|borrow_checker|borrow_audit|'a|'static|unsafe)$ :: mv :: O :: void :: long **d, long **s :: *d = *s; *s = 0;
+construct :: ^(\$transmute|\$type|\$newtype|\$typeof|\$typeid|\$autocast|dyn|\$sizeof|\$alignof|type_name_of|\$fields_of|\$methods_of|\$variants_of) :: cast :: O :: unsigned long :: double a :: unsigned long r; __builtin_memcpy(&r, &a, sizeof r); return r;
+construct :: ^(\$abstract|\$sealed|\$permits|\$final|\$virtual|\$extern|\$comptime|\$cmplreval|\$inptreval|\$pub) :: vt :: O :: long :: long (**vt)(long), long a :: return vt[@ID & 3](a);
+construct :: ^(\$ret|\$break|\$continue|pass|\$fc_break|\$fc_continue|\$jump|\$label|\$cmp|\$jmp|\$goto|\$call|\$hlt|\$jz|\$jnz|\$jc|\$jnc|\$jp|\$jn|\$jpe|\$jpo) :: br :: O :: long :: long a, long b :: long s = 0; for (long i = 0; i < b; i++) { if (a & 1) { s += i; if (s > 1000) break; } else continue; a >>= 1; } return s;
+construct :: ^(\$error|\$throw|\?|\$panic|\$panic_with|\$fail|\$assert|\$static_assert|\$debug_assert|\$assume|\$unreachable|\$todo|\$unimplemented|\$compile_error|\$compile_warning) :: chk :: O :: void :: long c :: extern void vt_panic_@SYM(long); if (!c) vt_panic_@SYM(@ID);
+construct :: ^(clflush|clwb|clinv|stream_store|stream_copy|sfence|lfence|mfence|cohere|page_migrate|barrier|\$cache|\$l1|\$l2|\$l3|\$tlb|\$cat) :: mem :: O :: void :: char *p, long n :: __builtin_prefetch(p, 1, 3); __atomic_thread_fence(__ATOMIC_SEQ_CST); __builtin_memset(p, 0, n & 63);
+construct :: ^\$(tier|pu|mem|store|topology|cache_topology) :: tier :: O :: long :: long a :: extern long vt_tier_@SYM(long, long); return vt_tier_@SYM(a, @ID);
+construct :: ^\$(alloc|dealloc|malloc|calloc|valloc|vdealloc|vcalloc|vmalloc|gc|dfrag|tny-ptr) :: alloc :: O :: void * :: unsigned long n :: extern void *vt_alloc_@SYM(unsigned long, unsigned long); return vt_alloc_@SYM(n, 16);
+construct :: ^\$(en|dis-en|intr|intr_cycle|clock|trigger|counter|start|pause|restart|ack|timeout|steal|latch|forward|stall|flush|stop_grad) :: rt :: O :: long :: long a :: extern long vt_event_@SYM(long, long); return vt_event_@SYM(a, @ID);
+construct :: ^(MemoryOrder|MemScope|\$compiler_fence) :: fence :: O :: void :: void :: __atomic_signal_fence(__ATOMIC_SEQ_CST); __atomic_thread_fence(__ATOMIC_ACQ_REL);
+construct :: .* :: hook :: O :: long :: long a, long b :: extern long vt_construct_@SYM(long, long); return vt_construct_@SYM(a, b);
+syntax_element :: .* :: match :: O :: int :: const unsigned char *p, long n :: return n > 0 && p[0] == @CODE;
+syntax_element :: .* :: scan :: O :: long :: const unsigned char *p, long n :: long i = 0; while (i < n && p[i] >= (@CODE & 127) && p[i] != 10) i++; return i;
+dunder :: .* :: get :: O :: long :: void :: extern long vt_dunder_@SYM[4]; return vt_dunder_@SYM[@ID & 3];
+dunder :: .* :: set :: O :: void :: long v :: extern long vt_dunder_@SYM[4]; vt_dunder_@SYM[@ID & 3] = v;
+dtype :: .* :: copy :: O :: void :: struct vD *d, const struct vD *s :: *d = *s;
+dtype :: .* :: eq :: O :: int :: const struct vD *a, const struct vD *b :: return __builtin_memcmp(a, b, sizeof *a) == 0;
+intrinsic :: ^\$atomic$ :: rmw :: O :: long :: long *p, long v :: return __atomic_fetch_add(p, v, __ATOMIC_SEQ_CST);
+intrinsic :: ^\$fence$ :: f :: O :: void :: void :: __atomic_thread_fence(__ATOMIC_SEQ_CST);
+intrinsic :: ^prefetch(_stream)?$ :: pf :: O :: void :: const void *p :: __builtin_prefetch(p, 0, 0);
+intrinsic :: ^(ct_select)$ :: ct :: O :: unsigned long :: unsigned long m, unsigned long a, unsigned long b :: unsigned long k = 0 - (m & 1); return (a & k) | (b & ~k);
+intrinsic :: ^(ct_eq|ct_verify)$ :: ct :: O :: int :: const unsigned char *a, const unsigned char *b, unsigned long n :: unsigned char d = 0; for (unsigned long i = 0; i < n; i++) d |= a[i] ^ b[i]; return ((unsigned)d - 1) >> 31;
+intrinsic :: ^ct_compare$ :: ct :: O :: int :: const unsigned char *a, const unsigned char *b, unsigned long n :: int r = 0, m = 0; for (unsigned long i = n; i-- > 0;) { int x = a[i] - b[i]; r |= x & ~m & -(x != 0); m |= -(x != 0); } return r;
+intrinsic :: ^ct_cswap$ :: ct :: O :: void :: unsigned long *a, unsigned long *b, unsigned long m :: unsigned long k = 0 - (m & 1), t = k & (*a ^ *b); *a ^= t; *b ^= t;
+intrinsic :: ^ct_conditional_copy$ :: ct :: O :: void :: unsigned char *d, const unsigned char *s, unsigned long n, unsigned long m :: unsigned char k = (unsigned char)(0 - (m & 1)); for (unsigned long i = 0; i < n; i++) d[i] = (unsigned char)((s[i] & k) | (d[i] & ~k));
+intrinsic :: ^secure_zero$ :: z :: O :: void :: void *p, unsigned long n :: volatile unsigned char *q = p; while (n--) *q++ = 0; __asm__ volatile("" ::: "memory");
+intrinsic :: ^cycle_counter$ :: c :: O :: unsigned long long :: void :: return __builtin_readcyclecounter();
+intrinsic :: ^icache_flush$ :: c :: O :: void :: char *b, char *e :: __builtin___clear_cache(b, e);
+intrinsic :: ^tls_base_get$ :: c :: O :: void * :: void :: return __builtin_thread_pointer();
+intrinsic :: ^tls_slot_(load|store)$ :: c :: O :: long :: unsigned i :: extern __thread long vt_tls_slots[8]; return vt_tls_slots[i & 7];
+intrinsic :: ^spin_hint$ :: c :: O :: void :: volatile int *f :: while (!*f) __builtin_ia32_pause();
+intrinsic :: ^breakpoint$ :: c :: O :: void :: void :: __builtin_debugtrap();
+intrinsic :: ^unreachable_trap$ :: c :: O :: void :: void :: __builtin_trap();
+intrinsic :: ^alloca_dynamic$ :: c :: O :: void :: unsigned long n :: extern void vt_sink(void *); vt_sink(__builtin_alloca(n));
+intrinsic :: ^return_address$ :: c :: O :: void * :: void :: return __builtin_return_address(0);
+intrinsic :: ^frame_address$ :: c :: O :: void * :: void :: return __builtin_frame_address(0);
+intrinsic :: ^assume_aligned$ :: c :: O :: long :: long *p :: p = __builtin_assume_aligned(p, 64); return p[0] + p[1];
+intrinsic :: ^atomic\.(load|store|xchg|cas|cas_weak|fetch_add|fetch_sub|fetch_and|fetch_or|fetch_xor|fetch_nand|fetch_min|fetch_max)\.w(8|16|32|64|128|ptr)$ :: atom :: O :: AUTO :: AUTO :: AUTO
+intrinsic :: .* :: hook :: O :: long :: long a, long b :: extern long vt_intrinsic_@SYM(long, long); return vt_intrinsic_@SYM(a, b);
+stmac :: .* :: dense :: O :: int :: int st, int ev :: static const unsigned char t[@NS][4] = @TRANS; return t[(unsigned)st % @NS][ev & 3];
+stmac :: .* :: switch :: O :: int :: int st, int ev :: switch (st) { @CASES default: return -1; }
+stmac :: .* :: step :: O :: void :: struct vM *m, int ev :: extern void (*vt_state_fn[@NS])(struct vM *); m->st = (ev & 1) ? (m->st + 1) % @NS : m->st; vt_state_fn[m->st](m);
+async :: ^async\.state_alloc\. :: a :: O :: void * :: unsigned long n :: @ALLOC
+async :: ^async\.(state_init|suspend|resume|poll|complete|drop|cancel|spawn|await|join|select|channel_send|channel_recv|yield|wake|park|unpark|timer_arm|timer_cancel)\.(inline|heap|pooled)$ :: a :: O :: long :: struct vF *f, long v :: @ASYNC
+async :: .* :: hook :: O :: long :: struct vF *f, long v :: extern long vt_async_@SYM(struct vF *, long); return vt_async_@SYM(f, v);
+trait_closure_generic :: ^dispatch\.vtable_load\. :: d :: O :: void * :: struct vO *o :: return o->vt[@ID & 3];
+trait_closure_generic :: ^dispatch\.(vtable_call|dyn_cast|upcast|downcast|type_id|drop_glue|size_of_val|align_of_val)\. :: d :: O :: long :: struct vO *o, long a :: @DISPATCH
+trait_closure_generic :: ^closure\. :: c :: O :: long :: struct vC *c, long a :: @CLOSURE
+trait_closure_generic :: ^generic\. :: g :: O :: long :: long a :: return a * sizeof(struct vS) + _Alignof(struct vS) + (@ID & 7);
+trait_closure_generic :: .* :: hook :: O :: long :: long a, long b :: extern long vt_trait_@SYM(long, long); return vt_trait_@SYM(a, b);
+atomic_memory_order :: .* :: ld :: O :: long :: long *p :: return __atomic_load_n(p, @AO);
+atomic_memory_order :: .* :: rmw :: O :: long :: long *p, long v :: return __atomic_fetch_add(p, v, @AO);
+atomic_memory_order :: .* :: cas :: O :: int :: long *p, long *e, long d :: return __atomic_compare_exchange_n(p, e, d, 0, @AO, @AF);
+atomic_memory_order :: .* :: fence :: O :: void :: void :: __atomic_thread_fence(@AO);
+abi_rule :: ^abi_arg\. :: arg :: O :: long :: @ABIPARAMS :: @ABIBODY
+abi_rule :: ^abi_ret\. :: ret :: O :: @ABIRET :: long a, long b :: @ABIRETBODY
+abi_rule :: ^abi_frame\. :: frame :: O :: long :: long a :: @FRAMEBODY
