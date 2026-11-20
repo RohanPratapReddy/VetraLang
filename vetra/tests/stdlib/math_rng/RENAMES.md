@@ -1,4 +1,4 @@
-# Renames in tests/stdlib/math_rng and std/crypto/src/math_rng
+# Renames in tests/stdlib/math_rng and std/crypto/math_rng
 
 File names may not contain digits (layout rule). Algorithm and curve names that carry digits stay in code identifiers only.
 

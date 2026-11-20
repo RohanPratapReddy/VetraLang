@@ -1,5 +1,5 @@
 #!/bin/sh
-# gen_registry.sh [--check] : write std/core/src/errors/diag_registry.vtra from the diagnostic error structs of sections 13 and 14 of
+# gen_registry.sh [--check] : write std/core/errors/diag_registry.vtra from the diagnostic error structs of sections 13 and 14 of
 # docs/std/core/std-errors-and-exceptions-library.md. Every line `$struct: Name { u32 code <- 6001u; str error_id <- "E6001"; ... }` becomes one
 # row of the registry: code, struct name, the error id text. The module exposes diag_registry_count(), diag_registry_name(code) -> str
 # (the struct name, "" for an unknown code), diag_registry_id(code) -> str (the "E####" text), diag_registry_code_at(index) and
@@ -8,7 +8,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 DOC=${DOC:-$VETRA/../docs/std/core/std-errors-and-exceptions-library.md}
-TARGET=$VETRA/std/core/src/errors/diag_registry.vtra
+TARGET=$VETRA/std/core/errors/diag_registry.vtra
 OUT=$TARGET
 [ "${1:-}" = "--check" ] && { OUT=$(mktemp "${TMPDIR:-/tmp}/genreg.XXXXXX") || exit 1; trap 'rm -f "$OUT"' EXIT; }
 awk '

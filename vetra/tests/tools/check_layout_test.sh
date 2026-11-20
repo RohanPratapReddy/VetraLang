@@ -29,7 +29,7 @@ vetra/
 | :--- | :--- |
 | [`a.md`](../a.md) | `compiler/ast/src/exprs.vtra`, `engines/{alpha,beta}/src/*.vtra` (text with `$vmem` words) |
 
-### `std/core/` (1 Specs -> `vetra/std/core/src/`)
+### `std/core/` (1 Specs -> `vetra/std/core/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
 | [`std-x.md`](../std-x.md) | `mem.vtra` |
@@ -46,8 +46,8 @@ vetra/
 EOT
 build() {
     rm -rf "$V"
-    for d in cli/src compiler/ast/src engines/alpha/src engines/beta/src engines/regex_parser/rules std/core/src/mem tests/stdlib/mem; do mkdir -p "$V/$d"; done
-    for f in cli/src/cli_main cli/src/cmd_pkg compiler/ast/src/exprs engines/alpha/src/one engines/beta/src/other engines/regex_parser/rules/table std/core/src/mem std/core/src/mem/part; do printf '$fn:"f"() -> int32 { <- 0; }\n' > "$V/$f.vtra"; done
+    for d in cli/src compiler/ast/src engines/alpha/src engines/beta/src engines/regex_parser/rules std/core/mem tests/stdlib/mem; do mkdir -p "$V/$d"; done
+    for f in cli/src/cli_main cli/src/cmd_pkg compiler/ast/src/exprs engines/alpha/src/one engines/beta/src/other engines/regex_parser/rules/table std/core/mem std/core/mem/part; do printf '$fn:"f"() -> int32 { <- 0; }\n' > "$V/$f.vtra"; done
     : > "$V/tests/stdlib/mem/case.expect"
 }
 chk() { t_exec sh "$TOOLS/check_layout.sh" -r "$V" -s "$SC" "$@"; }
@@ -58,33 +58,33 @@ want() {   # name code [args]
 }
 build; chk -c; t_assert_rc clean_complete 0
 t_assert_out_re clean_line '^check_layout: 0 violations, 0 expected files missing$'
-build; touch "$V/std/core/src/extra.vtra"; want extra_file EXTRAFILE
+build; touch "$V/std/core/extra.vtra"; want extra_file EXTRAFILE
 build; touch "$V/cli/src/stray.vtra"; want extra_cli_file EXTRAFILE
-build; mkdir -p "$V/std/graphs/src/tree"; echo x > "$V/std/graphs/src/tree/grad.vtra"; chk; t_assert_rc provisional_not_extra 0
-build; rm "$V/std/core/src/mem.vtra"; want missing_complete MISSING -c
-t_assert_out_re missing_names_file '^MISSING std/core/src/mem.vtra$'
-build; rm "$V/std/core/src/mem.vtra"; chk; t_assert_rc missing_counted_not_failed 0
+build; mkdir -p "$V/std/graphs/tree"; echo x > "$V/std/graphs/tree/grad.vtra"; chk; t_assert_rc provisional_not_extra 0
+build; rm "$V/std/core/mem.vtra"; want missing_complete MISSING -c
+t_assert_out_re missing_names_file '^MISSING std/core/mem.vtra$'
+build; rm "$V/std/core/mem.vtra"; chk; t_assert_rc missing_counted_not_failed 0
 t_assert_out_re missing_count '1 expected files missing'
 build; rm "$V/engines/alpha/src/one.vtra"; want missing_tree_file MISSING -c
 build; rm "$V/engines/beta/src/other.vtra"; want missing_glob MISSING -c
 build; mkdir "$V/weird"; want extra_folder EXTRADIR
-build; touch "$V/std/core/src/Mem.vtra"; want case_collision CASE
-build; touch "$V/std/core/src/mem/part2.vtra"; want digit_in_name DIGITS
-build; echo x > "$V/std/core/src/mem/sha256.vtra"; chk; t_assert_rc spec_mandated_digits_ok 0
+build; touch "$V/std/core/Mem.vtra"; want case_collision CASE
+build; touch "$V/std/core/mem/part2.vtra"; want digit_in_name DIGITS
+build; echo x > "$V/std/core/mem/sha256.vtra"; chk; t_assert_rc spec_mandated_digits_ok 0
 build; : > "$V/tests/stdlib/mem/case1.expect"; want digit_in_test_name DIGITS
-build; printf '%s%s/x\n' '.d' 'mp' > "$V/std/core/src/mem/note.txt"; want notes_folder_reference DMPREF
+build; printf '%s%s/x\n' '.d' 'mp' > "$V/std/core/mem/note.txt"; want notes_folder_reference DMPREF
 build; printf 'path .d%s/x\n' mp > "$V/tests/stdlib/mem/case.expect"; want notes_reference_in_tests DMPREF
 build; touch "$V/compiler/ast/src/exprs.vtra" "$V/compiler/ast/src/other.vtra"; want extra_compiler_file EXTRAFILE
-build; touch "$V/std/core/src/mem/helper.py"; want python_file PYFILE
-build; touch "$V/std/core/src/mem/helper.c"; want c_source_file CFILE
-build; touch "$V/std/core/src/mem/helper.h"; want c_header_file CFILE
-build; touch "$V/std/core/src/mem/long-name.sh"; want hyphen_in_file_name KEBAB
+build; touch "$V/std/core/mem/helper.py"; want python_file PYFILE
+build; touch "$V/std/core/mem/helper.c"; want c_source_file CFILE
+build; touch "$V/std/core/mem/helper.h"; want c_header_file CFILE
+build; touch "$V/std/core/mem/long-name.sh"; want hyphen_in_file_name KEBAB
 build; mkdir "$V/tests/stdlib/mem/sub-dir"; want hyphen_in_folder_name KEBAB
 build; touch "$V/tests/stdlib/mem/case-one.expect"; want hyphen_in_test_name KEBAB
 build; touch "$V/tests/primitive-x.sh"; want hyphen_in_tests_root_name KEBAB
 build; touch "$V/stray.txt"; want stray_file_at_root STRAYROOT
 build; echo x > "$V/README.md"; chk; t_assert_rc root_readme_ok 0
-build; : > "$V/std/core/src/mem/empty.txt"; want empty_file_outside_tests EMPTYFILE
+build; : > "$V/std/core/mem/empty.txt"; want empty_file_outside_tests EMPTYFILE
 build; : > "$V/tests/stdlib/mem/empty_case.expect"; chk; t_assert_rc empty_file_in_tests_ok 0
 build; mkdir -p "$V/tests/primitive"; touch "$V/tests/primitive/ok-name.vtra"; want hyphen_name_in_tests_primitive KEBAB
 build; mkdir -p "$V/tests/primitive"; touch "$V/tests/primitive/case_7.vtra"; want digit_name_in_tests_primitive DIGITS

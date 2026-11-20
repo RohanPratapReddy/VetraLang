@@ -1,4 +1,4 @@
-# Renames in tests/stdlib/crypto_core and std/crypto/src/crypto_core
+# Renames in tests/stdlib/crypto_core and std/crypto/crypto_core
 
 File names may not contain digits (layout rule); spec-mandated tokens are listed in `tests/tools/layout_digit_names.table`. Names inside code may.
 

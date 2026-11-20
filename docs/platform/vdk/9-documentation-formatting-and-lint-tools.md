@@ -275,7 +275,7 @@ All implemented generators are POSIX `sh` and `awk`; all have a `--check` mode t
 | `bootstrap/tools/amalgam.sh` | part files and `order.txt` | `bootstrap_compiler.vtra` | `--check` |
 | `bootstrap/tools/subst_consts.awk` | `constants.tbl` | constants substituted in parts | in `amalgam.sh` |
 | `tests/tools/stamp.awk` | `<module>.stamp` templates and `stamp.list` | concrete instances until generics exist | `stamp_check.sh` |
-| `std/graphs/src/gen/*` (design) | catalogs under `docs/adv-math-calc` | frozen rule containers and lookup images in `data/adv_math_calc` (written in Vetra, no Python) | `verify_gen.vtra` |
+| `std/graphs/gen/*` (design) | catalogs under `docs/adv-math-calc` | frozen rule containers and lookup images in `data/adv_math_calc` (written in Vetra, no Python) | `verify_gen.vtra` |
 
 Repository naming laws enforced by `bootstrap/tools/lint_names.sh`: no digits or ordinals in file or folder names inside `vetra/` except spec-mandated names (`x86_64`, `elf64`, `uint8`, `sha256`), no `phase`, `plan` or `stage<N>` words in names, comments or docs, no references to the private notes folder; exceptions in `lint_names.allow` and `tests/tools/layout.allow`.
 

@@ -1,11 +1,11 @@
 #!/bin/sh
-# gen_enums.sh [--check] : write std/core/src/sync/enums.vtra from the enum blocks of docs/std/core/std-sync-library.md (MemoryOrder, MemScope,
+# gen_enums.sh [--check] : write std/core/sync/enums.vtra from the enum blocks of docs/std/core/std-sync-library.md (MemoryOrder, MemScope,
 # SyncError). Every enum gets Enum_name(code) -> str and Enum_valid(code) -> bool; SyncError also gets SyncError_legacy(code) -> str (the legacy
 # ids ERR_SYNC_001 .. ERR_SYNC_006 of the doc comments). The doc is the only source; --check regenerates and diffs (drift gate).
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 DOC=${DOC:-$VETRA/../docs/std/core/std-sync-library.md}
-TARGET=$VETRA/std/core/src/sync/enums.vtra
+TARGET=$VETRA/std/core/sync/enums.vtra
 OUT=$TARGET
 [ "${1:-}" = "--check" ] && { OUT=$(mktemp "${TMPDIR:-/tmp}/gensyncenum.XXXXXX") || exit 1; trap 'rm -f "$OUT"' EXIT; }
 awk -v want="MemoryOrder MemScope SyncError" '

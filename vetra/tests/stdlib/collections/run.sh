@@ -1,12 +1,12 @@
 #!/bin/sh
-# run.sh [--selftest] : the gate of std/core/src/collections.vtra (contract of the three documents, generated parts and cases, model based and
+# run.sh [--selftest] : the gate of std/core/collections.vtra (contract of the three documents, generated parts and cases, model based and
 # known answer units). The module gate checks the contract of std-collections-library; the other two documents are checked here the same way.
 # contract.sh matches the names of the document's export lists with grep patterns; the `$state_*` names of the state machine structs begin with a
 # dollar sign (an end of line anchor in a pattern), so those names are re-checked here with a fixed string search in GAPS.md.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 GATE=$HERE/../support_runtime
-GAPS=$VETRA/std/core/src/collections/GAPS.md
+GAPS=$VETRA/std/core/collections/GAPS.md
 rc=0
 contract() {   # contract DOCSTEM TABLE
     out=$(sh "$GATE/contract.sh" collections "$1" "$2" 2>&1)

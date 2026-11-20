@@ -1,0 +1,11 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sd::sysdgn;
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 0; $var: uint64 e <- 0;
+    tk_init();
+    $while (s < 7) { e <- 1; $while (e < 8) { tk_u64(s); tk_u64(e); tk_i64(sd_stack_next(s, e)); tk_nl(); e += 1; } s += 1; }
+    tk_i64(sd_stack_next(7, 1)); tk_i64(sd_stack_next(0, 0)); tk_i64(sd_stack_next(0, 8)); tk_i64(sd_stack_next(6, 7)); tk_nl();
+    tk_check("guard", sd_stack_guard_ready(1, 1) && !sd_stack_guard_ready(0, 1) && !sd_stack_guard_ready(1, 0));
+    $ret tk_finish();
+}

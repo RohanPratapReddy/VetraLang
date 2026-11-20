@@ -1,0 +1,312 @@
+$lang: 6;
+# kernel.vtra : private copy for the complex dtype of the numerics_float scalar functions (prefix cxk_); binary64 scalar functions built on + - * / sqrt fabs and casts only (series and argument reduction, no intrinsic for them).
+# Accuracy target: about 1e-14 relative on the usual ranges; domain errors give the hardware NaN, overflow gives infinity.
+$fn:"cxk_f_inf"() -> float64 { $var: float64 z <- 0.0; $ret 1.0 / z; }
+$fn:"cxk_f_nan"() -> float64 { $var: float64 z <- 0.0; $ret z / z; }
+$fn:"cxk_isnan"(float64 x) -> bool { $ret x != x; }
+$fn:"cxk_isinf"(float64 x) -> bool { $var: float64 i <- cxk_f_inf(); $ret x == i || x == 0.0 - i; }
+$fn:"cxk_isfinite"(float64 x) -> bool { $ret x == x && !cxk_isinf(x); }
+$fn:"cxk_signbit"(float64 x) -> bool { $if (x < 0.0) { $ret true; } $if (x == 0.0) { $ret 1.0 / x < 0.0; } $ret false; }
+$fn:"cxk_copysign"(float64 x, float64 s) -> float64 {
+    $var: float64 a <- fabs(x);
+    $if (cxk_signbit(s)) { $ret 0.0 - a; }
+    $ret a;
+}
+$fn:"cxk_trunc"(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (fabs(x) >= 4503599627370496.0) { $ret x; }
+    $var: int64 i <- x as int64;
+    $var: float64 f <- i as float64;
+    $if (f == 0.0 && cxk_signbit(x)) { $ret 0.0 - 0.0; }
+    $ret f;
+}
+$fn:"cxk_floor"(float64 x) -> float64 {
+    $var: float64 t <- cxk_trunc(x);
+    $if (t > x) { $ret t - 1.0; }
+    $ret t;
+}
+$fn:"cxk_ceil"(float64 x) -> float64 {
+    $var: float64 t <- cxk_trunc(x);
+    $if (t < x) { $ret t + 1.0; }
+    $ret t;
+}
+$fn:"cxk_round"(float64 x) -> float64 {
+    $var: float64 a <- fabs(x);
+    $if (a >= 4503599627370496.0) { $ret x; }
+    $var: float64 r <- cxk_floor(a);
+    $if (a - r >= 0.5) { r <- r + 1.0; }
+    $ret cxk_copysign(r, x);
+}
+$fn:"cxk_roundeven"(float64 x) -> float64 {
+    $if (!cxk_isfinite(x) || fabs(x) >= 4503599627370496.0) { $ret x; }
+    $var: float64 f <- cxk_floor(x);
+    $var: float64 d <- x - f;
+    $if (d < 0.5) { $ret f; }
+    $if (d > 0.5) { $ret f + 1.0; }
+    $var: float64 h <- f * 0.5;
+    $if (cxk_floor(h) == h) { $ret f; }
+    $ret f + 1.0;
+}
+# exact binary long division: ax >= 0, ay > 0 finite. Returns ax mod ay exactly and the low bits of the integer quotient in *qbits.
+$fn:"cxk_exp_of"(float64 x) -> int64 {
+    $var: float64 v <- x; $var: int64 adj <- 0; $var: &uint64 p <- (&v) as &uint64; $var: uint64 b <- *p;
+    $if (b < 4503599627370496) { v <- v * 4294967296.0 * 4194304.0; adj <- 54; b <- *p; }
+    $ret ((b >&s 52) as int64) - 1023 - adj;
+}
+$fn:"cxk_fmod_core"(float64 ax, float64 ay, &uint64 qbits) -> float64 {
+    $var: float64 r <- ax; $var: uint64 q <- 0; $var: int64 d <- 0; $var: float64 t <- ay; $var: uint64 bit <- 0; $var: int64 k <- 0;
+    *qbits <- 0;
+    $if (r < ay) { $ret r; }
+    d <- cxk_exp_of(ax) - cxk_exp_of(ay);
+    k <- d;
+    $while (k > 0) { t <- t * 2.0; k <- k - 1; }
+    $if (t > r) { $if (d > 0) { t <- t * 0.5; d <- d - 1; } }
+    k <- d;
+    $while (k >= 0) {
+        bit <- 0;
+        $if (r >= t) { r <- r - t; bit <- 1; }
+        q <- ((q <&s 1) | bit) & 15;
+        $if (k > 0) { t <- t * 0.5; }
+        k <- k - 1;
+    }
+    *qbits <- q;
+    $ret r;
+}
+$fn:"cxk_fmod"(float64 x, float64 y) -> float64 {
+    $if (y == 0.0 || !cxk_isfinite(x) || y != y) { $ret cxk_f_nan(); }
+    $if (cxk_isinf(y)) { $ret x; }
+    $var: uint64 q <- 0; $var: float64 r <- cxk_fmod_core(fabs(x), fabs(y), &q);
+    $if (cxk_signbit(x)) { $ret -r; }
+    $ret r;
+}
+$fn:"cxk_fmax"(float64 a, float64 b) -> float64 { $if (a != a) { $ret b; } $if (b != b) { $ret a; } $if (a > b) { $ret a; } $ret b; }
+$fn:"cxk_fmin"(float64 a, float64 b) -> float64 { $if (a != a) { $ret b; } $if (b != b) { $ret a; } $if (a < b) { $ret a; } $ret b; }
+$fn:"cxk_fdim"(float64 a, float64 b) -> float64 { $if (a > b) { $ret a - b; } $ret 0.0; }
+$fn:"cxk_lerp"(float64 a, float64 b, float64 t) -> float64 { $ret a + t * (b - a); }
+$fn:"cxk_midpoint"(float64 a, float64 b) -> float64 { $ret a * 0.5 + b * 0.5; }
+$fn:"cxk_hypot"(float64 x, float64 y) -> float64 {
+    $var: float64 a <- fabs(x); $var: float64 b <- fabs(y);
+    $if (cxk_isinf(a) || cxk_isinf(b)) { $ret cxk_f_inf(); }
+    $if (a < b) { $var: float64 t <- a; a <- b; b <- t; }
+    $if (a == 0.0) { $ret 0.0; }
+    $var: float64 q <- b / a;
+    $ret a * sqrt(1.0 + q * q);
+}
+$fn:"cxk_scalbn"(float64 x, int64 n) -> float64 {
+    $var: float64 r <- x; $var: int64 k <- n;
+    $while (k > 0) { r <- r * 2.0; k <- k - 1; }
+    $while (k < 0) { r <- r * 0.5; k <- k + 1; }
+    $ret r;
+}
+$fn:"cxk_exp"(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (x > 709.782712893384) { $ret cxk_f_inf(); }
+    $if (x < 0.0 - 745.2) { $ret 0.0; }
+    $var: float64 kf <- cxk_roundeven(x * (1.442695040888963 + 3.87e-16));
+    $var: float64 r <- (x - kf * 0.6931471803691238) - kf * 1.90821492927e-10;
+    $var: float64 term <- 1.0; $var: float64 sum <- 1.0; $var: int64 i <- 1;
+    $while (i <= 20) { term <- term * r / (i as float64); sum <- sum + term; i <- i + 1; }
+    $ret cxk_scalbn(sum, kf as int64);
+}
+$fn:"cxk_log"(float64 x) -> float64 {
+    $if (x != x || x < 0.0) { $ret cxk_f_nan(); }
+    $if (x == 0.0) { $ret 0.0 - cxk_f_inf(); }
+    $if (cxk_isinf(x)) { $ret x; }
+    $var: float64 m <- x; $var: int64 k <- 0;
+    $while (m > 1.414213562373095) { m <- m * 0.5; k <- k + 1; }
+    $while (m < 0.7071067811865476) { m <- m * 2.0; k <- k - 1; }
+    $var: float64 s <- (m - 1.0) / (m + 1.0); $var: float64 s2 <- s * s;
+    $var: float64 p <- s; $var: float64 sum <- 0.0; $var: int64 j <- 1;
+    $while (j <= 41) { sum <- sum + p / (j as float64); p <- p * s2; j <- j + 2; }
+    $ret 2.0 * sum + (k as float64) * 0.6931471805599453;
+}
+$fn:"cxk_log_two"(float64 x) -> float64 { $ret cxk_log(x) * (1.442695040888963 + 3.87e-16); }
+$fn:"cxk_log_ten"(float64 x) -> float64 { $ret cxk_log(x) * 0.4342944819032518; }
+$fn:"cxk_pown"(float64 x, int64 n) -> float64 {
+    $var: int64 k <- n; $var: float64 b <- x; $var: float64 r <- 1.0;
+    $if (k < 0) { k <- 0 - k; b <- 1.0 / x; }
+    $while (k > 0) { $if (k % 2 == 1) { r <- r * b; } b <- b * b; k <- k // 2; }
+    $ret r;
+}
+$fn:"cxk_pow"(float64 x, float64 y) -> float64 {
+    $if (y == 0.0) { $ret 1.0; }
+    $if (x == 1.0) { $ret 1.0; }
+    $var: bool yint <- y == cxk_trunc(y);
+    $if (yint && fabs(y) <= 1024.0) { $ret cxk_pown(x, y as int64); }
+    $if (x == 0.0) { $if (y < 0.0) { $ret cxk_f_inf(); } $ret 0.0; }
+    $if (x < 0.0) { $ret cxk_f_nan(); }
+    $ret cxk_exp(y * cxk_log(x));
+}
+$fn:"cxk_powr"(float64 x, float64 y) -> float64 { $if (x < 0.0) { $ret cxk_f_nan(); } $ret cxk_pow(x, y); }
+$fn:"cxk_rootn"(float64 x, int64 n) -> float64 {
+    $if (n == 0) { $ret cxk_f_nan(); }
+    $var: float64 nf <- n as float64;
+    $if (x < 0.0) {
+        $if (n % 2 == 0) { $ret cxk_f_nan(); }
+        $ret 0.0 - cxk_exp(cxk_log(0.0 - x) / nf);
+    }
+    $if (x == 0.0) { $if (n < 0) { $ret cxk_f_inf(); } $ret 0.0; }
+    $ret cxk_exp(cxk_log(x) / nf);
+}
+$fn:"cxk_cbrt"(float64 x) -> float64 {
+    $if (x == 0.0 || !cxk_isfinite(x)) { $ret x; }
+    $var: float64 a <- fabs(x);
+    $var: float64 r <- cxk_exp(cxk_log(a) / 3.0);
+    $var: int64 i <- 0;
+    $while (i < 3) { r <- r - (r * r * r - a) / (3.0 * r * r); i <- i + 1; }
+    $ret cxk_copysign(r, x);
+}
+$fn:"cxk_sinh"(float64 x) -> float64 {
+    $if (fabs(x) < 0.1) {
+        $var: float64 x2 <- x * x; $var: float64 t <- x; $var: float64 s <- x; $var: int64 n <- 1;
+        $while (n <= 9) { t <- t * x2 / (((2 * n) as float64) * ((2 * n + 1) as float64)); s <- s + t; n <- n + 1; }
+        $ret s;
+    }
+    $var: float64 e <- cxk_exp(x); $ret (e - 1.0 / e) * 0.5;
+}
+$fn:"cxk_cosh"(float64 x) -> float64 { $var: float64 e <- cxk_exp(x); $ret (e + 1.0 / e) * 0.5; }
+$fn:"cxk_tanh"(float64 x) -> float64 {
+    $if (x > 20.0) { $ret 1.0; }
+    $if (x < 0.0 - 20.0) { $ret 0.0 - 1.0; }
+    $var: float64 c <- cxk_cosh(x); $ret cxk_sinh(x) / c;
+}
+# sin and cos on |r| <= pi/4 by Taylor series
+$fn:"cxk_sin_core"(float64 r) -> float64 {
+    $var: float64 r2 <- r * r; $var: float64 t <- r; $var: float64 s <- r; $var: int64 n <- 1;
+    $while (n <= 13) { t <- 0.0 - t * r2 / (((2 * n) as float64) * ((2 * n + 1) as float64)); s <- s + t; n <- n + 1; }
+    $ret s;
+}
+$fn:"cxk_cos_core"(float64 r) -> float64 {
+    $var: float64 r2 <- r * r; $var: float64 t <- 1.0; $var: float64 s <- 1.0; $var: int64 n <- 1;
+    $while (n <= 13) { t <- 0.0 - t * r2 / (((2 * n - 1) as float64) * ((2 * n) as float64)); s <- s + t; n <- n + 1; }
+    $ret s;
+}
+# quadrant reduction: sets *q to k mod 4 and returns r = x - k pi/2
+$fn:"cxk_reduce"(float64 x, &int64 q) -> float64 {
+    $var: float64 kf <- cxk_roundeven(x * 0.6366197723675814);
+    $var: float64 r <- (x - kf * 1.570796326734125) - kf * 6.07716711989e-11;
+    $var: int64 k <- kf as int64;
+    $var: int64 m <- k % 4;
+    $if (m < 0) { m <- m + 4; }
+    *q <- m;
+    $ret r;
+}
+$fn:"cxk_sin"(float64 x) -> float64 {
+    $if (!cxk_isfinite(x)) { $ret cxk_f_nan(); }
+    $var: int64 q <- 0; $var: float64 r <- cxk_reduce(x, &q);
+    $switch (q) {
+        $case 0: { $ret cxk_sin_core(r); }
+        $case 1: { $ret cxk_cos_core(r); }
+        $case 2: { $ret 0.0 - cxk_sin_core(r); }
+        else: { $ret 0.0 - cxk_cos_core(r); }
+    }
+    $ret 0.0;
+}
+$fn:"cxk_cos"(float64 x) -> float64 {
+    $if (!cxk_isfinite(x)) { $ret cxk_f_nan(); }
+    $var: int64 q <- 0; $var: float64 r <- cxk_reduce(x, &q);
+    $switch (q) {
+        $case 0: { $ret cxk_cos_core(r); }
+        $case 1: { $ret 0.0 - cxk_sin_core(r); }
+        $case 2: { $ret 0.0 - cxk_cos_core(r); }
+        else: { $ret cxk_sin_core(r); }
+    }
+    $ret 0.0;
+}
+$fn:"cxk_tan"(float64 x) -> float64 { $var: float64 c <- cxk_cos(x); $ret cxk_sin(x) / c; }
+$fn:"cxk_atan"(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $var: float64 a <- fabs(x); $var: float64 off <- 0.0; $var: bool inv <- false;
+    $if (cxk_isinf(a)) { $ret cxk_copysign((1.570796326794896 + 5.58e-16), x); }
+    $if (a > 1.0) { a <- 1.0 / a; inv <- true; }
+    $if (a > 0.2679491924311227) { a <- (a * (1.732050807568877 + 2.0e-16) - 1.0) / ((1.732050807568877 + 2.0e-16) + a); off <- 0.5235987755982988; }
+    $var: float64 a2 <- a * a; $var: float64 p <- a; $var: float64 s <- 0.0; $var: int64 n <- 1; $var: float64 sg <- 1.0;
+    $while (n <= 41) { s <- s + sg * p / (n as float64); p <- p * a2; sg <- 0.0 - sg; n <- n + 2; }
+    $var: float64 r <- s + off;
+    $if (inv) { r <- (1.570796326794896 + 5.58e-16) - r; }
+    $ret cxk_copysign(r, x);
+}
+$fn:"cxk_atan_two"(float64 y, float64 x) -> float64 {
+    $if (x != x || y != y) { $ret cxk_f_nan(); }
+    $if (x == 0.0 && y == 0.0) { $if (cxk_signbit(x)) { $ret cxk_copysign(3.141592653589793, y); } $ret y; }
+    $if (x == 0.0) { $ret cxk_copysign((1.570796326794896 + 5.58e-16), y); }
+    $var: float64 a <- cxk_atan(y / x);
+    $if (x > 0.0) { $ret a; }
+    $if (y < 0.0 || (y == 0.0 && cxk_signbit(y))) { $ret a - 3.141592653589793; }
+    $ret a + 3.141592653589793;
+}
+$fn:"cxk_asin"(float64 x) -> float64 {
+    $if (x != x || fabs(x) > 1.0) { $ret cxk_f_nan(); }
+    $if (fabs(x) == 1.0) { $ret cxk_copysign((1.570796326794896 + 5.58e-16), x); }
+    $ret cxk_atan(x / sqrt(1.0 - x * x));
+}
+$fn:"cxk_acos"(float64 x) -> float64 { $if (x != x || fabs(x) > 1.0) { $ret cxk_f_nan(); } $ret (1.570796326794896 + 5.58e-16) - cxk_asin(x); }
+$fn:"cxk_sinpi"(float64 x) -> float64 {
+    $if (!cxk_isfinite(x)) { $ret cxk_f_nan(); }
+    $var: float64 r <- x - 2.0 * cxk_floor(x * 0.5); $var: float64 s <- 1.0;
+    $if (r > 1.0) { r <- r - 1.0; s <- 0.0 - 1.0; }
+    $if (r > 0.5) { r <- 1.0 - r; }
+    $if (r == 0.0) { $ret 0.0; }
+    $ret s * cxk_sin(3.141592653589793 * r);
+}
+$fn:"cxk_cospi"(float64 x) -> float64 {
+    $var: float64 r <- fabs(x); $var: float64 m <- r - 2.0 * cxk_floor(r * 0.5);
+    $if (m == 0.5 || m == 1.5) { $ret 0.0; }
+    $if (m == 0.0) { $ret 1.0; }
+    $if (m == 1.0) { $ret 0.0 - 1.0; }
+    $ret cxk_sinpi(m + 0.5);
+}
+$fn:"cxk_tanpi"(float64 x) -> float64 { $var: float64 c <- cxk_cospi(x); $ret cxk_sinpi(x) / c; }
+$fn:"cxk_erf"(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $var: float64 a <- fabs(x);
+    $if (a > 6.0) { $ret cxk_copysign(1.0, x); }
+    $var: float64 x2 <- a * a; $var: float64 term <- a; $var: float64 sum <- a; $var: int64 n <- 1;
+    $while (n < 200) { term <- term * 2.0 * x2 / ((2 * n + 1) as float64); sum <- sum + term; $if (term < 1.0e-18 * sum) { $break; } n <- n + 1; }
+    $var: float64 r <- (1.128379167095512 + 6.0e-16) * cxk_exp(0.0 - x2) * sum;
+    $if (r > 1.0) { r <- 1.0; }
+    $ret cxk_copysign(r, x);
+}
+# erfcx by the continued fraction for x >= 2 (backward evaluation)
+$fn:"cxk_erfcx_cf"(float64 x) -> float64 {
+    $var: float64 t <- x; $var: int64 k <- 80;
+    $while (k >= 1) { t <- x + ((k as float64) * 0.5) / t; k <- k - 1; }
+    $ret 1.0 / (1.772453850905516 * t);
+}
+$fn:"cxk_erfc"(float64 x) -> float64 {
+    $if (x >= 2.0) { $ret cxk_exp(0.0 - x * x) * cxk_erfcx_cf(x); }
+    $if (x <= 0.0 - 2.0) { $ret 2.0 - cxk_erfc(0.0 - x); }
+    $ret 1.0 - cxk_erf(x);
+}
+# log gamma for x > 0 by shifting to x >= 15 and the Stirling series
+$fn:"cxk_lgamma"(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (x <= 0.0 && x == cxk_floor(x)) { $ret cxk_f_inf(); }
+    $if (x < 0.5) { $ret cxk_log(3.141592653589793 / fabs(cxk_sinpi(x))) - cxk_lgamma(1.0 - x); }
+    $var: float64 z <- x; $var: float64 prod <- 1.0;
+    $while (z < 15.0) { prod <- prod * z; z <- z + 1.0; }
+    $var: float64 iz <- 1.0 / z; $var: float64 iz2 <- iz * iz;
+    $var: float64 ser <- iz * (0.08333333333333333 - iz2 * (0.002777777777777778 - iz2 * (0.0007936507936507937 - iz2 * 0.0005952380952380953)));
+    $ret (z - 0.5) * cxk_log(z) - z + 0.918938533204673 + ser - cxk_log(prod);
+}
+$fn:"cxk_tgamma"(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (x <= 0.0 && x == cxk_floor(x)) { $ret cxk_f_nan(); }
+    $if (x == cxk_floor(x) && x <= 20.0) { $ret cxk_factorial(x as int64 - 1); }
+    $if (x < 0.5) { $ret 3.141592653589793 / (cxk_sinpi(x) * cxk_tgamma(1.0 - x)); }
+    $ret cxk_exp(cxk_lgamma(x));
+}
+$fn:"cxk_factorial"(int64 n) -> float64 {
+    $var: float64 r <- 1.0; $var: int64 i <- 2;
+    $while (i <= n) { r <- r * (i as float64); i <- i + 1; }
+    $ret r;
+}
+$fn:"cxk_pi_v"() -> float64 { $ret 3.141592653589793; }
+$fn:"cxk_e_v"() -> float64 { $ret 2.718281828459045; }
+$fn:"cxk_tau_v"() -> float64 { $ret 6.283185307179586; }
+$fn:"cxk_inv_pi_v"() -> float64 { $ret 0.3183098861837907; }
+$fn:"cxk_inv_sqrtpi_v"() -> float64 { $ret 0.5641895835477563; }
+$fn:"cxk_egamma_v"() -> float64 { $ret 0.5772156649015329; }
+$fn:"cxk_phi_v"() -> float64 { $ret 1.618033988749895; }
+$fn:"cxk_lrint"(float64 x) -> int64 { $ret cxk_roundeven(x) as int64; }
+$fn:"cxk_lround"(float64 x) -> int64 { $ret cxk_round(x) as int64; }

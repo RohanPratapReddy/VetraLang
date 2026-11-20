@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh [--selftest] : the gate of std/crypto/src/symmetric.vtra (contract, constants, generated expectations, selftest with mutations, units).
+# run.sh [--selftest] : the gate of std/crypto/symmetric.vtra (contract, constants, generated expectations, selftest with mutations, units).
 HERE=$(cd "$(dirname "$0")" && pwd)
 GATE=$HERE/../support_crypto
 rc=0

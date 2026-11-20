@@ -1,4 +1,4 @@
-# Renames in tests/stdlib/hash_kdf and std/crypto/src/hash_kdf
+# Renames in tests/stdlib/hash_kdf and std/crypto/hash_kdf
 
 File and folder names may not contain digits (layout rule) except the tokens listed in `tests/tools/layout_digit_names.table` (spec-mandated: `sha1`, `sha256`, `sha384`, `sha3`, `blake2`, `blake3`, ...). Code identifiers (functions, constants) keep the algorithm spelling.
 

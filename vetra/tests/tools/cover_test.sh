@@ -12,8 +12,8 @@ export COVER_WAVES=$T_DIR/waves.table
 sh "$TOOLS/doc_examples.sh" manifest "$D" "$T_DIR/scratch" 2> /dev/null > "$T_DIR/manifest"
 
 build() {   # build a passing tree and map
-    rm -rf "$V" "$MAPD"; mkdir -p "$V/std/core/src" "$V/cli/src" "$V/tests/stdlib/core/sample" "$V/tests/cli/sample" "$MAPD"
-    cat > "$V/std/core/src/sample.vtra" <<'EOT'
+    rm -rf "$V" "$MAPD"; mkdir -p "$V/std/core" "$V/cli/src" "$V/tests/stdlib/core/sample" "$V/tests/cli/sample" "$MAPD"
+    cat > "$V/std/core/sample.vtra" <<'EOT'
 $struct: Alpha { int32 a; }
 $struct: Beta { int32 b; }
 $fn:"run_it"() -> int32 { <- 0; }
@@ -33,8 +33,8 @@ EOT
 # trace map of the synthetic tree
 sample_library|sample_library#table-of-contents|auto|-|*|-|informative|A
 sample_library|sample_library#1|auto|-|*|-|informative|A
-sample_library|sample_library#1.*|auto|std/core/src/sample.vtra|*|stdlib/core/sample|gated:G9|A
-sample_library|sample_library#*|auto|std/core/src/sample.vtra|*|stdlib/core/sample|done|A
+sample_library|sample_library#1.*|auto|std/core/sample.vtra|*|stdlib/core/sample|gated:G9|A
+sample_library|sample_library#*|auto|std/core/sample.vtra|*|stdlib/core/sample|done|A
 sample_cli|sample_cli#*|auto|cli/src/cli_main.vtra|*|cli/sample|done|B
 EOT
 }
@@ -69,28 +69,28 @@ cover; t_assert_rc empty_trace_fails 1
 t_assert_eq empty_unmapped_lines "$(count_of UNMAPPED)" 17
 
 # mutations
-build; rm "$V/std/core/src/sample.vtra"; expect_code nomodule NOMODULE
+build; rm "$V/std/core/sample.vtra"; expect_code nomodule NOMODULE
 build; rm "$V/tests/stdlib/core/sample/case.expect"; expect_code notest NOTEST
-build; echo 'sample_library|sample_library#9*|auto|std/core/src/sample.vtra|*|stdlib/core/sample|done|A' >> "$MAPD/ok.map"; expect_code orphan_rule ORPHAN
-build; echo 'nodoc|nodoc#*|auto|std/core/src/sample.vtra|*|stdlib/core/sample|done|A' >> "$MAPD/ok.map"; expect_code orphan_unknown_doc ORPHAN
-build; printf '$fn:"x"() -> int32 { <- 0; }\n' > "$V/std/core/src/extra.vtra"; expect_code orphan_module ORPHANMODULE
-build; mkdir -p "$V/std/core/src/sample"; printf '$fn:"part"() -> int32 { <- 0; }\n' > "$V/std/core/src/sample/part.vtra"; cover; t_assert_rc part_of_module_is_not_orphan 0
+build; echo 'sample_library|sample_library#9*|auto|std/core/sample.vtra|*|stdlib/core/sample|done|A' >> "$MAPD/ok.map"; expect_code orphan_rule ORPHAN
+build; echo 'nodoc|nodoc#*|auto|std/core/sample.vtra|*|stdlib/core/sample|done|A' >> "$MAPD/ok.map"; expect_code orphan_unknown_doc ORPHAN
+build; printf '$fn:"x"() -> int32 { <- 0; }\n' > "$V/std/core/extra.vtra"; expect_code orphan_module ORPHANMODULE
+build; mkdir -p "$V/std/core/sample"; printf '$fn:"part"() -> int32 { <- 0; }\n' > "$V/std/core/sample/part.vtra"; cover; t_assert_rc part_of_module_is_not_orphan 0
 build; mkdir -p "$V/engines/regex_parser/rules"; : > "$V/engines/regex_parser/rules/table.vtra"; expect_code orphan_rules_file ORPHANMODULE
 build; sed -i 's/|done|A$/|partial|A/' "$MAPD/ok.map"; expect_code stale_partial STALEPARTIAL -w 3
 build; sed -i 's/|done|A$/|partial|A/' "$MAPD/ok.map"; cover -w 1; t_assert_rc partial_in_own_wave_ok 0
 printf '1c|available|x\nG9|available|x\n' > "$T_DIR/rungs.open"
 build; COVER_RUNGS=$T_DIR/rungs.open expect_code gate_open GATEOPEN
-build; sed -i 's/ \$fn:"run_it"/ $fn:"renamed"/; s/^\$struct: Beta.*$//' "$V/std/core/src/sample.vtra"; expect_code missing_symbol MISSINGSYM
-build; sed -i 's/ERR_SAMPLE_OTHER/ERR_SAMPLE_RENAMED/' "$V/std/core/src/sample.vtra"; expect_code missing_code MISSINGCODE
-build; sed -i 's/E10020//' "$V/std/core/src/sample.vtra"; sed -i 's/ERR_SAMPLE_WORSE = 10020/ERR_SAMPLE_WORSE = 7/' "$V/std/core/src/sample.vtra"; expect_code missing_numeric_code MISSINGCODE
+build; sed -i 's/ \$fn:"run_it"/ $fn:"renamed"/; s/^\$struct: Beta.*$//' "$V/std/core/sample.vtra"; expect_code missing_symbol MISSINGSYM
+build; sed -i 's/ERR_SAMPLE_OTHER/ERR_SAMPLE_RENAMED/' "$V/std/core/sample.vtra"; expect_code missing_code MISSINGCODE
+build; sed -i 's/E10020//' "$V/std/core/sample.vtra"; sed -i 's/ERR_SAMPLE_WORSE = 10020/ERR_SAMPLE_WORSE = 7/' "$V/std/core/sample.vtra"; expect_code missing_numeric_code MISSINGCODE
 build; echo 'sample_library|sample_library#appendix|auto|-|*|-|informative|A' > "$MAPD/first.map"; expect_code bad_informative BADINFO
 build; echo 'sample_library|sample_library#appendix|informative:short closing note|-|*|-|informative|A' > "$MAPD/first.map"; cover; t_assert_rc justified_informative_ok 0
-build; echo 'sample_library|sample_library#1|auto|std/core/src/sample.vtra' >> "$MAPD/ok.map"; expect_code badrule_fields BADRULE
-build; echo 'sample_library|sample_library#9|auto|std/core/src/sample.vtra|*|stdlib/core/sample|bogus|A' >> "$MAPD/ok.map"; expect_code badrule_status BADRULE
-build; echo 'sample_library|sample_library#9|auto|std/core/src/sample.vtra|*|stdlib/core/sample|done|Z' >> "$MAPD/ok.map"; expect_code badrule_lane BADRULE
+build; echo 'sample_library|sample_library#1|auto|std/core/sample.vtra' >> "$MAPD/ok.map"; expect_code badrule_fields BADRULE
+build; echo 'sample_library|sample_library#9|auto|std/core/sample.vtra|*|stdlib/core/sample|bogus|A' >> "$MAPD/ok.map"; expect_code badrule_status BADRULE
+build; echo 'sample_library|sample_library#9|auto|std/core/sample.vtra|*|stdlib/core/sample|done|Z' >> "$MAPD/ok.map"; expect_code badrule_lane BADRULE
 # first matching rule wins: an earlier rule with a different test folder decides
 build; cat > "$MAPD/a.map" <<'EOT'
-sample_library|sample_library#2.1|auto|std/core/src/sample.vtra|*|stdlib/core/absent|done|A
+sample_library|sample_library#2.1|auto|std/core/sample.vtra|*|stdlib/core/absent|done|A
 EOT
 expect_code first_rule_wins NOTEST
 # scope: wave one leaves the second document out, with its rules ignored
@@ -112,6 +112,6 @@ t_assert_out_re example_drift_reported '^EXAMPLES DRIFT sample_cli#1:1$'
 build; cover -M "$T_DIR/none"; t_assert_rc missing_manifest_fails 1
 t_assert_out_re missing_manifest_reported '^EXAMPLES NOMANIFEST '
 # quiet mode prints no violation lines
-build; rm "$V/std/core/src/sample.vtra"; cover -q; t_assert_out_no quiet_no_violation_lines '^NOMODULE'
+build; rm "$V/std/core/sample.vtra"; cover -q; t_assert_out_no quiet_no_violation_lines '^NOMODULE'
 t_assert_out_re quiet_counts '^count NOMODULE [0-9]+$'
 t_summary

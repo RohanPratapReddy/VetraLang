@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh [--selftest] : the gate of std/crypto/src/x509_pki.vtra (contract, constants, generated expectations, selftest with mutations, units).
+# run.sh [--selftest] : the gate of std/crypto/x509_pki.vtra (contract, constants, generated expectations, selftest with mutations, units).
 HERE=$(cd "$(dirname "$0")" && pwd)
 GATE=$HERE/../support_crypto
 rc=0

@@ -322,7 +322,7 @@ The scaffolding defines the workspace DAG layers (Section 4.1 there), realized a
 | 2 | `compiler/{sema,vir}` |
 | 3 | `compiler/{backends,obj,driver}` (emit and link `vetrac`) |
 | 4 | `engines/*` |
-| 5 | `std/core` first, then the other twelve `std/*` families and `non_std/*` in parallel; `std/graphs/src/tree/*` after `std/math` |
+| 5 | `std/core` first, then the other twelve `std/*` families and `non_std/*` in parallel; `std/graphs/tree/*` after `std/math` |
 | 6 | `bootstrap/` and `tests/`: Stage 0 to 3 and the SHA-256 check |
 
 Node identity is a content hash of `(sources, manifest slice, compiler hash, target triple, profile, feature set)`; two builds with equal hashes produce byte-identical artifacts. Independent nodes run in parallel on the elastic worker pool; results are committed in sorted node order. A cycle is `ERR_MOD_CYCLE` before any compilation. One graph is built per `$targets` entry; cross compilation uses the host's Stage-2 `vetrac`, never the target's.

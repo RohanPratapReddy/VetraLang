@@ -241,7 +241,7 @@ The interface hash is not stored in the file; the seal manifest carries it (`vbf
 
 # 7. A Second Worked Function: `clib_digit_value`
 
-The function with uid 21 of `convert.vtra` ([`../../../vetra/std/core/src/clib/convert.vtra`](../../../vetra/std/core/src/clib/convert.vtra)), 10 blocks, 15 instructions, 61 `FLOW` bytes (the v1 `BODY` needed 153 bytes for 33 instructions). It shows the fused immediate compare-and-branch, an edge to a block that was reached before, and the shared `ret`:
+The function with uid 21 of `convert.vtra` ([`../../../vetra/std/core/clib/convert.vtra`](../../../vetra/std/core/clib/convert.vtra)), 10 blocks, 15 instructions, 61 `FLOW` bytes (the v1 `BODY` needed 153 bytes for 33 instructions). It shows the fused immediate compare-and-branch, an edge to a block that was reached before, and the shared `ret`:
 
 ```vetra
 $fn:"clib_digit_value"(uint64 c) -> uint64 {
@@ -309,7 +309,7 @@ The source has 6 comparisons, 5 subtractions or additions and 4 returns; the low
 
 # 8. The Real Module `convert.vtra`
 
-The source is `vetra/std/core/src/clib/convert.vtra`: 22 functions, 5 `$const`, 2 `$struct`, `$import: ./status`, 9468 bytes. It was lowered by the prototype encoder to a v2 module; the first-draft module of the same program was 3649 bytes. Files: `convert_vtra_v2.vbf` (1725 bytes), `convert_vtra_v2.vbf.hex`, `convert_vtra_v2.vbfs` (648 lines), `convert_vtra_v2_vlz.vbf` (`FLOW` compressed with VLZ, 1127 bytes), `convert_vtra_v2.names.json` (a host-side sidecar that maps uid to source name: names are **not** in VBF).
+The source is `vetra/std/core/clib/convert.vtra`: 22 functions, 5 `$const`, 2 `$struct`, `$import: ./status`, 9468 bytes. It was lowered by the prototype encoder to a v2 module; the first-draft module of the same program was 3649 bytes. Files: `convert_vtra_v2.vbf` (1725 bytes), `convert_vtra_v2.vbf.hex`, `convert_vtra_v2.vbfs` (648 lines), `convert_vtra_v2_vlz.vbf` (`FLOW` compressed with VLZ, 1127 bytes), `convert_vtra_v2.names.json` (a host-side sidecar that maps uid to source name: names are **not** in VBF).
 
 ## 8.1 Sections and header
 

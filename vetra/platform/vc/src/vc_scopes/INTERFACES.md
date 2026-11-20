@@ -1,6 +1,6 @@
 # vc_scopes: interfaces and conventions
 
-Facade `../vc_scopes.vtra`, parts in this folder. Library document set: `docs/platform/seal/11` to `22` (scope bit set and constraint block (seal 13, 12 sections 3 and 4)). Import `$import: $vc::vc_scopes;` (compile with `--root vc=<vetra>/platform/vc/src --root cr=<vetra>/std/crypto/src --root sc=<vetra>/std/core/src`); parts import alone. Parts are `$lang: 1;`; a unit that imports them needs a root unit of level 4 while `crypto_core` is level 4.
+Facade `../vc_scopes.vtra`, parts in this folder. Library document set: `docs/platform/seal/11` to `22` (scope bit set and constraint block (seal 13, 12 sections 3 and 4)). Import `$import: $vc::vc_scopes;` (compile with `--root vc=<vetra>/platform/vc/src --root cr=<vetra>/std/crypto --root sc=<vetra>/std/core`); parts import alone. Parts are `$lang: 1;`; a unit that imports them needs a root unit of level 4 while `crypto_core` is level 4.
 
 ## Conventions of the concrete subset
 

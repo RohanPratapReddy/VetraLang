@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh [--selftest] : the gate of std/core/src/io.vtra: contract, generated cases (--check of every gen_*.sh), unit, model and property cases (path A; path B is
+# run.sh [--selftest] : the gate of std/core/io.vtra: contract, generated cases (--check of every gen_*.sh), unit, model and property cases (path A; path B is
 # SKIP(path-b): the interpreter handles level 0 only), then diff_host.sh (differential layer against awk, cmp, od, stat, wc, seq).
 HERE=$(cd "$(dirname "$0")" && pwd)
 sh "$HERE/../support_platform/doc_census.sh" std-io-library "$HERE/doc_census.census" || exit 1

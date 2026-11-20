@@ -1,4 +1,4 @@
-# Renames in std/core/src/compress and tests/stdlib/compress
+# Renames in std/core/compress and tests/stdlib/compress
 
 File and folder names may not contain digits (layout rule). Names that the document spells with digits use words in file names; the function and constant names inside the code keep the digits of the format (`compress_lz4_*`, `compress_xxh32`).
 

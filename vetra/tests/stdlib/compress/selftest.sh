@@ -17,9 +17,9 @@ count=0
 while IFS='|' read -r file script case; do
     case $file in ''|'#'*) continue ;; esac
     [ -f "$HERE/$case.vtra" ] || { echo "selftest: no case $case (skipped mutation of $file)"; continue; }
-    rm -rf "$T/lib"; mkdir -p "$T/lib"; cp -r "$VETRA/std/core/src/." "$T/lib/"
+    rm -rf "$T/lib"; mkdir -p "$T/lib"; cp -r "$VETRA/std/core/." "$T/lib/"
     sed -i "$script" "$T/lib/$file"
-    cmp -s "$T/lib/$file" "$VETRA/std/core/src/$file" && { echo "selftest: mutation of $file changed nothing: $script"; rc=1; continue; }
+    cmp -s "$T/lib/$file" "$VETRA/std/core/$file" && { echo "selftest: mutation of $file changed nothing: $script"; rc=1; continue; }
     VT_STDLIB_ROOT=$T/lib sh "$VETRA/tests/tools/vtest.sh" "$HERE" "$case" > /dev/null 2>&1 && { echo "selftest: mutation of $file survived $case: $script"; rc=1; }
     count=$((count + 1))
 done < "$HERE/mutation.table"

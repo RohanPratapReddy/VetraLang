@@ -104,7 +104,7 @@ Verified standard-library facts used below: the interactive `pdb` command set is
 
 # 2. MODULE LAYOUT, REGISTRATION & EXECUTION CLASSES
 
-`$std::debug` is a hosted, lazily loaded module (`.vlib`, capabilities `tty, fs, clock`; [`../../platform/vre/4-standard-library-as-shipped.md`](../../platform/vre/4-standard-library-as-shipped.md)); target source `vetra/std/core/src/debug.vtra` with parts in `vetra/std/core/src/debug/` ([`../../vetra/vetra-codebase-scaffolding.md`](../../vetra/vetra-codebase-scaffolding.md) Section 3.3). It is **not** in the `$default` prelude. In `$release` builds every in-source helper (`show`, `breakpoint`, `debug_assert_*`, `$@ Snoop`) is stripped unless `$keep_debug: true` (build profile key, Section 10.3).
+`$std::debug` is a hosted, lazily loaded module (`.vlib`, capabilities `tty, fs, clock`; [`../../platform/vre/4-standard-library-as-shipped.md`](../../platform/vre/4-standard-library-as-shipped.md)); target source `vetra/std/core/debug.vtra` with parts in `vetra/std/core/debug/` ([`../../vetra/vetra-codebase-scaffolding.md`](../../vetra/vetra-codebase-scaffolding.md) Section 3.3). It is **not** in the `$default` prelude. In `$release` builds every in-source helper (`show`, `breakpoint`, `debug_assert_*`, `$@ Snoop`) is stripped unless `$keep_debug: true` (build profile key, Section 10.3).
 
 ```vetra
 $import: { $std::debug; }                            # show, breakpoint, inspect, install_traceback, post_mortem, ...

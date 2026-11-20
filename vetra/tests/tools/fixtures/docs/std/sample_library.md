@@ -69,7 +69,7 @@ $test:"adds" {
 ```
 
 ```vetra
-$import: ../core/src/mem;
+$import: ../core/mem;
 $fn:"helper"() -> int32 {
     <- 7;
 }

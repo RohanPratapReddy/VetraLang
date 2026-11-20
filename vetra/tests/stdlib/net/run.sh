@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : the gate of std/net/src (net, http_client, browser_scraping, net_automation): a few known answer cases per module.
+# run.sh : the gate of std/net (net, http_client, browser_scraping, net_automation): a few known answer cases per module.
 # Builds the bootstrap compiler unless BOOT_COMPILER is set, then runs tests/tools/vtest.sh on this folder with the build script beside it.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)

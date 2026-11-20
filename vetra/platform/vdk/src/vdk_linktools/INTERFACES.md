@@ -1,6 +1,6 @@
 # vdk_linktools: interfaces and conventions
 
-Facade `../vdk_linktools.vtra`, parts in this folder. Import: `$import: $vdk::vdk_linktools;` with `--root vdk=<vetra>/platform/vdk/src --root sc=<vetra>/std/core/src` (add `--root bt=<vetra>/bootstrap/lib` and `--root tk=<vetra>/tests/stdlib/support_text` for the test units). Every part also imports on its own. Language level 1 (the units compile at `$lang: 1`).
+Facade `../vdk_linktools.vtra`, parts in this folder. Import: `$import: $vdk::vdk_linktools;` with `--root vdk=<vetra>/platform/vdk/src --root sc=<vetra>/std/core` (add `--root bt=<vetra>/bootstrap/lib` and `--root tk=<vetra>/tests/stdlib/support_text` for the test units). Every part also imports on its own. Language level 1 (the units compile at `$lang: 1`).
 
 ## Conventions of the concrete subset
 

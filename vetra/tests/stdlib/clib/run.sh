@@ -1,17 +1,17 @@
 #!/bin/sh
-# run.sh [--selftest] [case ...] : the gate of std/core/src/clib.vtra.
+# run.sh [--selftest] [case ...] : the gate of std/core/clib.vtra.
 #   1. contract      every symbol of contract.table is declared in the module or its parts, and every $export symbol of the document that is not declared is
 #                    named in clib/GAPS.md or RENAMES.md (UNACCOUNTED otherwise); support_runtime/contract.sh
 #   2. generated     stamp_check (the generated parts equal their templates) and gen_cases.sh --check (the generated units equal the oracle output)
 #   3. doc census    the class census of the vetra blocks of the document equals doc_census.table
 #   4. cases         every unit with an expect file, built with build_unit.sh (path A); path B (the interpreter, level 0 only) is reported as SKIP(path-b)
 # --selftest proves the gate can fail: an unknown symbol in the contract, a changed expectation, and every mutation of mutation.table (lines
-# "file under std/core/src|sed script|unit that must fail") must make the named unit fail.
+# "file under std/core|sed script|unit that must fail") must make the named unit fail.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 export LC_ALL=C
 TOOLS=$VETRA/tests/tools
-SRC=$VETRA/std/core/src
+SRC=$VETRA/std/core
 SR=$VETRA/tests/stdlib/support_runtime
 VTEST_PATH_A="sh $HERE/build_unit.sh"; export VTEST_PATH_A
 unset VTEST_PATH_B

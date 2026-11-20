@@ -1,0 +1,175 @@
+$lang: 8;
+# base.vtra : Frac. Canonical form: denom != 0, zero is (false, 0, 1), gcd(num, denom) = 1. Failing operations return an int64 status and write through &Frac.
+# 128 bit products are used for comparisons; sums and products that do not fit the uint64 magnitudes return ERR_FRAC_OVERFLOW.
+$import: ./errors;
+$struct:Frac { bool sign; uint64 num; uint64 denom; }
+$fn:"fr_gcd"(uint64 a, uint64 b) -> uint64 { $var: uint64 x <- a; $var: uint64 y <- b; $var: uint64 t <- 0; $while (y != 0) { t <- x % y; x <- y; y <- t; } $ret x; }
+# lcm, 0 with overflow flag false when it does not fit
+$fn:"fr_lcm"(uint64 a, uint64 b, &uint64 out) -> bool {
+    $if (a == 0 || b == 0) { *out <- 0; $ret true; }
+    $var: uint64 g <- fr_gcd(a, b); $var: uint64 q <- a // g;
+    $ret fr_mulchk(q, b, out);
+}
+# a * b into out; false on overflow
+$fn:"fr_mulchk"(uint64 a, uint64 b, &uint64 out) -> bool {
+    $if (a == 0 || b == 0) { *out <- 0; $ret true; }
+    $if (b > 18446744073709551615 // a) { $ret false; }
+    *out <- a * b; $ret true;
+}
+$fn:"fr_addchk"(uint64 a, uint64 b, &uint64 out) -> bool { $if (b > 18446744073709551615 - a) { $ret false; } *out <- a + b; $ret true; }
+# 64 x 64 -> 128 through 32 bit limbs
+$fn:"fr_mul128"(uint64 a, uint64 b, &uint64 hi, &uint64 lo) {
+    $var: uint64 a0 <- a & 4294967295; $var: uint64 a1 <- a >&s 32; $var: uint64 b0 <- b & 4294967295; $var: uint64 b1 <- b >&s 32;
+    $var: uint64 p00 <- a0 * b0; $var: uint64 p01 <- a0 * b1; $var: uint64 p10 <- a1 * b0; $var: uint64 p11 <- a1 * b1;
+    $var: uint64 mid <- (p00 >&s 32) + (p01 & 4294967295) + (p10 & 4294967295);
+    *lo <- (p00 & 4294967295) | ((mid & 4294967295) <&s 32);
+    *hi <- p11 + (p01 >&s 32) + (p10 >&s 32) + (mid >&s 32);
+    $ret;
+}
+$fn:"fr_make"(bool sign, uint64 num, uint64 denom, &Frac out) -> int64 {
+    $if (denom == 0) { $ret ERR_FRAC_DIV_BY_ZERO; }
+    $var: Frac r;
+    $if (num == 0) { r.sign <- false; r.num <- 0; r.denom <- 1; *out <- r; $ret FRAC_OK; }
+    $var: uint64 g <- fr_gcd(num, denom);
+    r.sign <- sign; r.num <- num // g; r.denom <- denom // g;
+    *out <- r; $ret FRAC_OK;
+}
+# signed pair constructor: sign from both signs
+$fn:"fr_new"(int64 n, int64 d, &Frac out) -> int64 {
+    $var: uint64 un <- n as uint64; $var: uint64 ud <- d as uint64;
+    $if (n < 0) { un <- 0 - un; } $if (d < 0) { ud <- 0 - ud; }
+    $ret fr_make((n < 0) != (d < 0), un, ud, out);
+}
+$fn:"fr_zero"() -> Frac { $var: Frac r; r.sign <- false; r.num <- 0; r.denom <- 1; $ret r; }
+$fn:"fr_one"() -> Frac { $var: Frac r; r.sign <- false; r.num <- 1; r.denom <- 1; $ret r; }
+$fn:"fr_from_uint"(uint64 n) -> Frac { $var: Frac r; r.sign <- false; r.num <- n; r.denom <- 1; $ret r; }
+$fn:"fr_from_int"(int64 n) -> Frac {
+    $var: Frac r; r.denom <- 1; r.sign <- n < 0; r.num <- n as uint64;
+    $if (n < 0) { r.num <- 0 - r.num; }
+    $ret r;
+}
+$fn:"fr_reduce"(&Frac a) { $var: Frac r; fr_make(a.sign, a.num, a.denom, &r); *a <- r; $ret; }
+$fn:"fr_neg"(Frac a) -> Frac { $var: Frac r <- a; $if (a.num != 0) { r.sign <- !a.sign; } $ret r; }
+$fn:"fr_abs"(Frac a) -> Frac { $var: Frac r <- a; r.sign <- false; $ret r; }
+$fn:"fr_is_integer"(Frac a) -> bool { $ret a.denom == 1; }
+$fn:"fr_is_zero"(Frac a) -> bool { $ret a.num == 0; }
+$fn:"fr_is_positive"(Frac a) -> bool { $ret !a.sign && a.num > 0; }
+$fn:"fr_is_negative"(Frac a) -> bool { $ret a.sign && a.num > 0; }
+$fn:"fr_is_proper"(Frac a) -> bool { $ret a.num < a.denom; }
+$fn:"fr_signed_num"(Frac a, &int64 out) -> int64 {
+    $if (a.num > 9223372036854775807) { $ret ERR_FRAC_OVERFLOW; }
+    *out <- a.num as int64; $if (a.sign) { *out <- 0 - *out; }
+    $ret FRAC_OK;
+}
+$fn:"fr_hash"(Frac a) -> uint64 {
+    $var: uint64 h <- a.num ^ ((a.denom <&s 32) | (a.denom >&s 32));
+    $if (a.sign) { h <- h ^ 11400714819323198485; }
+    h <- h ^ (h >&s 33); h <- h ^ (h <&s 17); h <- h ^ (h >&s 29);
+    $ret h;
+}
+# magnitude add: a/b + c/d with the signs of the operands
+$fn:"fr_add"(Frac x, Frac y, &Frac out) -> int64 {
+    $var: uint64 g <- fr_gcd(x.denom, y.denom); $var: uint64 b1 <- x.denom // g; $var: uint64 d1 <- y.denom // g;
+    $var: uint64 den <- 0; $var: uint64 am <- 0; $var: uint64 bm <- 0; $var: uint64 m <- 0;
+    $if (!fr_mulchk(x.denom, d1, &den)) { $ret ERR_FRAC_OVERFLOW; }
+    $if (!fr_mulchk(x.num, d1, &am)) { $ret ERR_FRAC_OVERFLOW; }
+    $if (!fr_mulchk(y.num, b1, &bm)) { $ret ERR_FRAC_OVERFLOW; }
+    $var: bool sg <- x.sign;
+    $if (x.sign == y.sign) { $if (!fr_addchk(am, bm, &m)) { $ret ERR_FRAC_OVERFLOW; } }
+    $else {
+        $if (am >= bm) { m <- am - bm; sg <- x.sign; } $else { m <- bm - am; sg <- y.sign; }
+    }
+    $ret fr_make(sg, m, den, out);
+}
+$fn:"fr_sub"(Frac x, Frac y, &Frac out) -> int64 { $ret fr_add(x, fr_neg(y), out); }
+$fn:"fr_mul"(Frac x, Frac y, &Frac out) -> int64 {
+    $if (x.num == 0 || y.num == 0) { *out <- fr_zero(); $ret FRAC_OK; }
+    $var: uint64 g1 <- fr_gcd(x.num, y.denom); $var: uint64 g2 <- fr_gcd(y.num, x.denom);
+    $var: uint64 n <- 0; $var: uint64 d <- 0;
+    $if (!fr_mulchk(x.num // g1, y.num // g2, &n)) { $ret ERR_FRAC_OVERFLOW; }
+    $if (!fr_mulchk(x.denom // g2, y.denom // g1, &d)) { $ret ERR_FRAC_OVERFLOW; }
+    $ret fr_make(x.sign != y.sign, n, d, out);
+}
+$fn:"fr_inv"(Frac a, &Frac out) -> int64 {
+    $if (a.num == 0) { $ret ERR_FRAC_DIV_BY_ZERO; }
+    $var: Frac r; r.sign <- a.sign; r.num <- a.denom; r.denom <- a.num; *out <- r; $ret FRAC_OK;
+}
+$fn:"fr_div"(Frac x, Frac y, &Frac out) -> int64 {
+    $var: Frac iv; $var: int64 st <- fr_inv(y, &iv);
+    $if (st != 0) { $ret st; }
+    $ret fr_mul(x, iv, out);
+}
+$fn:"fr_pow"(Frac a, int64 k, &Frac out) -> int64 {
+    $var: int64 e <- k; $if (e < 0) { e <- 0 - e; }
+    $var: Frac base <- a; $var: Frac r <- fr_one(); $var: int64 st <- 0;
+    $if (k < 0) { st <- fr_inv(a, &base); $if (st != 0) { $ret st; } }
+    $while (e > 0) {
+        $if (e % 2 == 1) { st <- fr_mul(r, base, &r); $if (st != 0) { $ret st; } }
+        e <- e // 2;
+        $if (e > 0) { st <- fr_mul(base, base, &base); $if (st != 0) { $ret st; } }
+    }
+    *out <- r; $ret FRAC_OK;
+}
+# comparison: -1, 0, 1 by sign then the exact 128 bit cross product
+$fn:"fr_cmp"(Frac a, Frac b) -> int64 {
+    $if (a.num == 0 && b.num == 0) { $ret 0; }
+    $if (a.sign != b.sign) { $if (a.sign) { $ret -1; } $ret 1; }
+    $var: uint64 h1 <- 0; $var: uint64 l1 <- 0; $var: uint64 h2 <- 0; $var: uint64 l2 <- 0; $var: int64 c <- 0;
+    fr_mul128(a.num, b.denom, &h1, &l1); fr_mul128(b.num, a.denom, &h2, &l2);
+    $if (h1 < h2) { c <- -1; } $else $if (h1 > h2) { c <- 1; } $else $if (l1 < l2) { c <- -1; } $else $if (l1 > l2) { c <- 1; }
+    $if (a.sign) { c <- 0 - c; }
+    $ret c;
+}
+$fn:"fr_eq"(Frac a, Frac b) -> bool { $ret a.sign == b.sign && a.num == b.num && a.denom == b.denom; }
+$fn:"fr_neq"(Frac a, Frac b) -> bool { $ret !fr_eq(a, b); }
+$fn:"fr_lt"(Frac a, Frac b) -> bool { $ret fr_cmp(a, b) < 0; }
+$fn:"fr_le"(Frac a, Frac b) -> bool { $ret fr_cmp(a, b) <= 0; }
+$fn:"fr_gt"(Frac a, Frac b) -> bool { $ret fr_cmp(a, b) > 0; }
+$fn:"fr_ge"(Frac a, Frac b) -> bool { $ret fr_cmp(a, b) >= 0; }
+# rounding to an integer value (denom 1)
+$fn:"fr_trunc"(Frac a) -> Frac { $var: Frac r; r.sign <- a.sign; r.num <- a.num // a.denom; r.denom <- 1; $if (r.num == 0) { r.sign <- false; } $ret r; }
+$fn:"fr_floor"(Frac a) -> Frac {
+    $var: Frac r <- fr_trunc(a);
+    $if (a.sign && a.num % a.denom != 0) { r.num <- r.num + 1; r.sign <- true; }
+    $ret r;
+}
+$fn:"fr_ceil"(Frac a) -> Frac {
+    $var: Frac r <- fr_trunc(a);
+    $if (!a.sign && a.num % a.denom != 0) { r.num <- r.num + 1; }
+    $ret r;
+}
+# round half to even to ndigits decimal places (ndigits >= 0, at most 18)
+$fn:"fr_round"(Frac a, int64 ndigits, &Frac out) -> int64 {
+    $if (ndigits < 0 || ndigits > 18) { $ret ERR_FRAC_BAD_PARAM; }
+    $var: uint64 p <- 1; $var: int64 i <- 0;
+    $while (i < ndigits) { p <- p * 10; i += 1; }
+    $var: uint64 n <- 0;
+    $if (!fr_mulchk(a.num, p, &n)) { $ret ERR_FRAC_OVERFLOW; }
+    $var: uint64 q <- n // a.denom; $var: uint64 r <- n % a.denom;
+    $var: uint64 twice <- 0;
+    $if (!fr_mulchk(r, 2, &twice)) { $ret ERR_FRAC_OVERFLOW; }
+    $if (twice > a.denom || (twice == a.denom && q % 2 == 1)) { q += 1; }
+    $ret fr_make(a.sign, q, p, out);
+}
+$fn:"fr_divmod"(Frac x, Frac y, &Frac q, &Frac r) -> int64 {
+    $var: Frac d; $var: int64 st <- fr_div(x, y, &d);
+    $if (st != 0) { $ret st; }
+    $var: Frac f <- fr_floor(d); $var: Frac prod;
+    st <- fr_mul(f, y, &prod); $if (st != 0) { $ret st; }
+    st <- fr_sub(x, prod, r); $if (st != 0) { $ret st; }
+    *q <- f; $ret FRAC_OK;
+}
+$fn:"fr_fmod"(Frac x, Frac y, &Frac r) -> int64 {
+    $var: Frac d; $var: int64 st <- fr_div(x, y, &d);
+    $if (st != 0) { $ret st; }
+    $var: Frac f <- fr_trunc(d); $var: Frac prod;
+    st <- fr_mul(f, y, &prod); $if (st != 0) { $ret st; }
+    $ret fr_sub(x, prod, r);
+}
+# operator hooks (names as the doc `$operator` strings)
+$fn:"fr_op_add"(Frac a, Frac b, &Frac out) -> int64 { $ret fr_add(a, b, out); }
+$fn:"fr_op_sub"(Frac a, Frac b, &Frac out) -> int64 { $ret fr_sub(a, b, out); }
+$fn:"fr_op_mul"(Frac a, Frac b, &Frac out) -> int64 { $ret fr_mul(a, b, out); }
+$fn:"fr_op_div"(Frac a, Frac b, &Frac out) -> int64 { $ret fr_div(a, b, out); }
+$fn:"fr_op_neg"(Frac a) -> Frac { $ret fr_neg(a); }
+$fn:"fr_op_cmp"(Frac a, Frac b) -> int64 { $ret fr_cmp(a, b); }

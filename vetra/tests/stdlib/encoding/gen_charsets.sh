@@ -1,11 +1,11 @@
 #!/bin/sh
-# gen_charsets.sh : writes std/core/src/encoding/charset_tables.vtra from the iconv tables of the host (the oracle).
+# gen_charsets.sh : writes std/core/encoding/charset_tables.vtra from the iconv tables of the host (the oracle).
 # Usage: sh gen_charsets.sh            write the file          sh gen_charsets.sh --check    compare a fresh generation with the committed file
 # For each charset of charsets.table the bytes 0x80..0xFF, each followed by a line feed, are converted with `iconv -c -f <name> -t UTF-32BE`;
 # a byte without a mapping yields an empty line and is stored as 0xFFFF. Mappings are those of the host C library.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-DEST=$HERE/../../../std/core/src/encoding/charset_tables.vtra
+DEST=$HERE/../../../std/core/encoding/charset_tables.vtra
 for t in iconv od awk; do command -v $t > /dev/null || { echo "SKIP($t)"; exit 0; }; done
 OUT=$(mktemp "${TMPDIR:-/tmp}/charsets.XXXXXX") || exit 99
 trap 'rm -f "$OUT"' EXIT

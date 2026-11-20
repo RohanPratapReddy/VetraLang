@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : the gate of std/core/src url_tools, http_servers, mail_protocols, legacy_net_clients: a few smoke cases per module.
+# run.sh : the gate of std/core url_tools, http_servers, mail_protocols, legacy_net_clients: a few smoke cases per module.
 # Builds the bootstrap compiler unless BOOT_COMPILER is set, then runs tests/tools/vtest.sh on this folder with the build script beside it.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)

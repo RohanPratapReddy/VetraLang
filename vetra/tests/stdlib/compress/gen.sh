@@ -141,7 +141,7 @@ vector_units() {
     gen_vectors vectors_lz lz4f lz4b snappy snappyf
     gen_vectors vectors_lzma xz lzma
     gen_vectors vectors_bzip bz2
-    [ -f "$HERE/../../../std/core/src/compress/zstd_decoder.vtra" ] && gen_vectors vectors_zstd zstd
+    [ -f "$HERE/../../../std/core/compress/zstd_decoder.vtra" ] && gen_vectors vectors_zstd zstd
     return 0
 }
 
@@ -220,7 +220,7 @@ corrupt_units() {
     for t in gzip pigz zstd xz bzip2 awk xxd od; do have $t || { echo "SKIP(tool) corrupt: $t missing"; return 1; }; done
     : > "$T/rows_c"; : > "$T/rows_f"; : > "$OUT/corrupt.expect"; : > "$OUT/fuzz.expect"
     for c in gz zlib lz4f snappyf xz bz2 zstd vlz; do
-        [ "$c" = zstd ] && [ ! -f "$HERE/../../../std/core/src/compress/zstd_decoder.vtra" ] && continue
+        [ "$c" = zstd ] && [ ! -f "$HERE/../../../std/core/compress/zstd_decoder.vtra" ] && continue
         hex=$(grep "^cor_$c|" "$HERE/fixtures.table" | cut -d'|' -f5)
         id=$(cid $c)
         echo "    fuzz(\"$c\", \"$hex\", $id);" >> "$T/rows_f"

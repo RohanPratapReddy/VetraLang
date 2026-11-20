@@ -867,7 +867,7 @@ Benchmarks: uncontended and contended gate latency (ns, p50/p99), ring throughpu
 | Item | Status |
 | :--- | :--- |
 | Specification (this document) | written; design only |
-| Code under `vetra/std/systems/src/supervisor_sync.vtra` | not started |
+| Code under `vetra/std/systems/supervisor_sync.vtra` | not started |
 | x86-64 assembly (commit gates, counters, mailbox, bounded ring, seqlock, epoch advance, litmus) | assembled and **executed natively** in user mode (Section 20); blocks in `vetra/x86_64/...` 6.22 |
 | x86-64 privileged forms (`cli`, `sti`, `invlpg`, `wrmsr` IPI, `monitor`/`mwait`, `wrpkru`) | assembled only |
 | AArch64 forms (LL/SC and LSE, barriers, `daif`, `tlbi`, `wfe`/`sev`) | assembled only (clang 21.1.8); blocks in `vetra-bootstrap-arch-aarch64.md` 3.7 |

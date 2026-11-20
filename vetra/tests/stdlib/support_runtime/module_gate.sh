@@ -5,7 +5,7 @@
 #   3. unit, differential, property layers   run_suite.sh SUITE (every case with an expect file; path A, and path B when SUITE/pathb.list exists)
 # --selftest proves that the gate itself can fail: a contract table with an unknown symbol fails, a copy of the suite with one changed
 # expectation fails, and a copy of the library with an injected fault fails the suite named in SUITE/mutation.table (lines
-# "file under std/core/src|sed script|case that must fail").
+# "file under std/core|sed script|case that must fail").
 # Exit status: 0 every layer passed, 1 otherwise.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
@@ -23,9 +23,9 @@ if [ "$SELF" = "--selftest" ]; then
     if [ -f "$SUITE/mutation.table" ]; then
         while IFS='|' read -r file script case; do
             case $file in ''|'#'*) continue ;; esac
-            rm -rf "$T/lib"; mkdir -p "$T/lib"; cp -r "$VETRA/std/core/src/." "$T/lib/"
+            rm -rf "$T/lib"; mkdir -p "$T/lib"; cp -r "$VETRA/std/core/." "$T/lib/"
             sed -i "$script" "$T/lib/$file"
-            cmp -s "$T/lib/$file" "$VETRA/std/core/src/$file" && { echo "selftest: mutation of $file changed nothing"; rc=1; continue; }
+            cmp -s "$T/lib/$file" "$VETRA/std/core/$file" && { echo "selftest: mutation of $file changed nothing"; rc=1; continue; }
             VT_STDLIB_ROOT=$T/lib sh "$HERE/run_suite.sh" "$SUITE" "$case" > /dev/null 2>&1 && { echo "selftest: mutation of $file survived $case"; rc=1; }
         done < "$SUITE/mutation.table"
     fi
@@ -34,10 +34,10 @@ if [ "$SELF" = "--selftest" ]; then
 fi
 sh "$HERE/contract.sh" "$MODULE" "$STEM" "$SUITE/contract.table" || rc=1
 # generated parts: every <name>.stamp of the parts folder is regenerated and compared with the committed <name>.vtra (tests/tools/stamp.awk)
-for t in "$VETRA/std/core/src/$MODULE"/*.stamp; do
+for t in "$VETRA/std/core/$MODULE"/*.stamp; do
     [ -f "$t" ] || continue
     b=$(basename "$t" .stamp)
-    awk -f "$VETRA/tests/tools/stamp.awk" -v list="$(dirname "$t")/stamp.list" -v template="$b.stamp" "$t" | cmp -s - "$(dirname "$t")/$b.vtra" || { echo "DRIFT std/core/src/$MODULE/$b.vtra"; rc=1; }
+    awk -f "$VETRA/tests/tools/stamp.awk" -v list="$(dirname "$t")/stamp.list" -v template="$b.stamp" "$t" | cmp -s - "$(dirname "$t")/$b.vtra" || { echo "DRIFT std/core/$MODULE/$b.vtra"; rc=1; }
 done
 for g in "$SUITE"/gen_*.sh; do
     [ -f "$g" ] || continue

@@ -30,7 +30,7 @@ function allowed(code, p,   i) {
     for (i = 1; i <= na; i++) if ((acode[i] == code || acode[i] == "*") && index(p, apath[i]) == 1) return 1
     return 0
 }
-function provisional(p) { return p ~ /^std\/graphs\/src\/(tree|shadow|gen)\// || p ~ /^std\/math\/src\/lookup\// }
+function provisional(p) { return p ~ /^std\/graphs\/(tree|shadow|gen)\// || p ~ /^std\/math\/lookup\// }
 BEGIN {
     srt = "LC_ALL=C sort"
     while ((getline l < digits) > 0) { if (l ~ /^#/ || l ~ /^[ \t]*$/) continue; nd++; dtok[nd] = l }

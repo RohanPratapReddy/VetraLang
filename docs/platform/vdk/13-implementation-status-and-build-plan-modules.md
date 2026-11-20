@@ -135,22 +135,22 @@ Terminology note: the task text says `vetra.mk`; the documents and scaffolding s
 | Family | Documents | Target (relative to `vetra/`) |
 | :--- | :-: | :--- |
 | `docs/cli` | 3 | `cli/src/{cli_main, cmd_makefile, cmd_compile, cmd_execute, cmd_debug, cmd_checkpoint_load, cmd_pkg, cmd_test_bench, cmd_translate, completions}.vtra`, root `build.vtramk` |
-| `docs/conventions` | 17 | acceptance suites `tests/conventions/<doc>/`, check and lint libraries, `std/core/src/{collections, errors, strings_format}`, `linalg_containers` |
+| `docs/conventions` | 17 | acceptance suites `tests/conventions/<doc>/`, check and lint libraries, `std/core/{collections, errors, strings_format}`, `linalg_containers` |
 | `docs/engines` | 16 | `engines/<name>/src/*` (15 runtime engine directories; the compilation engine is realized by `compiler/`) |
 | `docs/others` | 2 | rule tables `engines/{regex_parser,flowchart_parser}/rules/` |
-| `docs/std/core` | 33 | `std/core/src/*` |
-| `docs/std/math` | 17 | `std/math/src/*` |
-| `docs/std/ml-dl` | 15 | `std/ml_dl/src/*` |
-| `docs/std/file` | 12 | `std/file/src/*` |
-| `docs/std/crypto` | 9 | `std/crypto/src/*` |
-| `docs/std/systems` | 9 | `std/systems/src/*` |
-| `docs/std/science` | 7 | `std/science/src/*` |
-| `docs/std/devtools` | 7 | `std/devtools/src/*` |
-| `docs/std/backend` | 6 | `std/backend/src/*` |
-| `docs/std/db` | 5 | `std/db/src/*` |
-| `docs/std/net` | 4 | `std/net/src/*` |
-| `docs/std/graphs` | 3 | `std/graphs/src/{graph_tree, trees_containers, graphs_algorithms}.vtra` |
-| `docs/std/graphics-flow` | 2 | `std/graphics_flow/src/*` |
+| `docs/std/core` | 33 | `std/core/*` |
+| `docs/std/math` | 17 | `std/math/*` |
+| `docs/std/ml-dl` | 15 | `std/ml_dl/*` |
+| `docs/std/file` | 12 | `std/file/*` |
+| `docs/std/crypto` | 9 | `std/crypto/*` |
+| `docs/std/systems` | 9 | `std/systems/*` |
+| `docs/std/science` | 7 | `std/science/*` |
+| `docs/std/devtools` | 7 | `std/devtools/*` |
+| `docs/std/backend` | 6 | `std/backend/*` |
+| `docs/std/db` | 5 | `std/db/*` |
+| `docs/std/net` | 4 | `std/net/*` |
+| `docs/std/graphs` | 3 | `std/graphs/{graph_tree, trees_containers, graphs_algorithms}.vtra` |
+| `docs/std/graphics-flow` | 2 | `std/graphics_flow/*` |
 
 Mapping notes: engine rows with `*` fix only the folder; the owner names part files by function from the doc's top-level sections. `std/graphs` rows build only the three module files (tree, shadow and generator folders are owner-locked or provisional). `linalg_containers.vtra` is a scaffolding target without a module doc of its own, built in W6 and traced to `containers-vector,matrix,tensor-and-polynomials.md`. Doc sections inside one document differ in gate: every std doc ends with a "freestanding" or "reference" layer that needs nothing beyond rung 1c, while its `$stmac`, `$export`, hyper-async and `$vmem` sections need higher gates; the coverage tooling tags each section by heading keyword and the wave exit counts only sections whose gate is available.
 
@@ -205,10 +205,10 @@ Parallelism: at most 5 agents (lanes A to E). Single-owner shared files (the wav
 | Wave | Content | Docs | Size | Entry | Exit |
 | :-: | :--- | :-: | :--- | :--- | :--- |
 | W0 | doc tooling and gates (`doc_sections.awk`, `doc_examples.sh`, `doc_exports.awk`, `cover.sh`, `check_layout.sh`, `stamp.awk`, `vtest.sh`, `rungs.table`, `compiler_requests.table`, `toolprobe.sh`) | | 1 week, 2 agents | none | the tools pass their own tests with deliberately wrong inputs failing; `cover.sh` runs on the empty trace and reports all 167 docs uncovered; the 3,354-block census generated: **DONE** |
-| W1 | std foundation: `std/core/src/{mem, memory_ops_casting, memory_resources, strings_format, encoding, io, fs, hash, time, sync, errors, exceptions, collections, utilities, clib}` and `std/math/src/math` (integer part first) | 16 | 1.2 MB, about 30k to 49k lines, 4 weeks, 5 agents | W0; level 1c | every available section mapped and tested; at least 60% of the census blocks classified `runnable` or `test` pass; 20 sample programs under `examples/` compile on path A and run equal on B; determinism check |
+| W1 | std foundation: `std/core/{mem, memory_ops_casting, memory_resources, strings_format, encoding, io, fs, hash, time, sync, errors, exceptions, collections, utilities, clib}` and `std/math/math` (integer part first) | 16 | 1.2 MB, about 30k to 49k lines, 4 weeks, 5 agents | W0; level 1c | every available section mapped and tested; at least 60% of the census blocks classified `runnable` or `test` pass; 20 sample programs under `examples/` compile on path A and run equal on B; determinism check |
 | W2 | conventions libraries and CLI skeleton: lane A `cli_main` with parser, command registry, `$CliDispatchFSM` as a state table until G7, completions generator; B `cmd_makefile` (`.vtramk` reader, Phase-0 first, SHA-256 DAG, `$BuildGraphFSM`) and root `build.vtramk`; C `cmd_execute`, `cmd_debug`, `cmd_checkpoint_load`, `cmd_compile`, `cmd_pkg`, `cmd_test_bench`, `cmd_translate`; D `tests/conventions/<doc>/` suites plus the completion of `collections`, `errors`, `strings_format`; E check and lint libraries (name law, layout checker, dunder placement, `$stmac` front) so `vetra check --verify-scaffolding` runs | 19 (45% plan 7's) | 1.8 MB, 25k to 40k lines, 5 weeks | W1 lanes C and D landed | a `vetra` binary built by path A runs `new init make check run test` against a sample workspace; every flag table of the three CLI documents has a table-driven test (flag, arity, exit code); one suite per convention doc; `--verify-scaffolding` passes on the repository |
 | W3 | engines on the foundation: compilation acceptance corpus; REPL front; the 12 execution files plan 5 does not own; memory-safety parts; debug breakpoint, watchpoint, unwind, frames, inspectors, sanitizer front; hardware control (`process_descriptor`, `numa_pinning`, `affinity`, `clocks_counters`, ...); testing (`test_runner`, `bench_timers`, `fuzz_pool`, ...) | 7 | 0.9 MB, 22k to 36k lines (half plan 7's), 4 weeks | W1, W2; plan 5 and 6 contracts frozen | each engine's available sections mapped and tested; `tests/vmem_resilience` extended; every engine contract has a real and a stub implementation behind one interface; hardware, enclave, DPDK and GPU paths are simulation or capability-probe only (`SKIP(hw)`) |
-| W4 | rule books, regex and flowchart engines: `rules_gen.sh` (awk) generates data modules from the two rule books with a `source-sha256` header and a drift check; `engines/regex_parser/src`, `engines/flowchart_parser/src`, `std/core/src/{regex, flowchart}` | 6 | 1.7 MB (1.26 MB data), 11k to 18k hand-written lines plus tables, 4 weeks, 3 agents | W1 (can overlap W2 and W3) | rule tables checked; regex against `grep -E` and `awk` and the rule book's case tables; flowchart against worked traces and a Mermaid corpus extracted from the rule book |
+| W4 | rule books, regex and flowchart engines: `rules_gen.sh` (awk) generates data modules from the two rule books with a `source-sha256` header and a drift check; `engines/regex_parser/src`, `engines/flowchart_parser/src`, `std/core/{regex, flowchart}` | 6 | 1.7 MB (1.26 MB data), 11k to 18k hand-written lines plus tables, 4 weeks, 3 agents | W1 (can overlap W2 and W3) | rule tables checked; regex against `grep -E` and `awk` and the rule book's case tables; flowchart against worked traces and a Mermaid corpus extracted from the rule book |
 | W5 | std core rest (16: `algo, collections_abc, compress, concepts_traits, concurrency, decorators, functional_dataclasses, future_typing_annotations, generics_templates, hooks, iterators_algorithms, profiler, routines, serialization_marshal, stl_containers, streams`) and file formats (12) | 28 | 1.7 MB, 42k to 68k lines, 6 weeks | G2a; W1 | oracles: host `gzip xz zstd bzip2 zip unzip`, `jq`, `awk`, RFC and format-spec vectors typed into hex tables, `sqlite3 .dump` |
 | W6 | math, graphs, tensor, backprop: `std/math` (16), graphs (3), `linalg_containers`, `engines/tensor`, `engines/backprop_wube` | 22 | 1.7 MB, 42k to 68k lines, 6 weeks | G2f (G3a preferred) | oracles: `awk -lm`, `bc -l` at 20 digits, closed forms, identities, small hand-checked graph cases |
 | W7 | crypto (9), net (4), db (5), and the network, database, distributed, translational, security engines | 23 | 1.9 MB, 47k to 76k lines, 7 weeks | W5 `compress`, `streams`; minimal G8 | oracles: NIST and RFC vectors in hex tables, `openssl` and `sha*sum` where present; all network tests on loopback with fixed ports, never external hosts, no web fetches by agents |

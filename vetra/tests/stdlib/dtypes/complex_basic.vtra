@@ -1,0 +1,30 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sc::complex;
+$import: $sc::byte_dtype;
+$import: $sc::fraction;
+$import: $sc::decimal;
+$import: $dt::dt_help;
+$fn:"main"() -> int64 {
+    tk_init();
+    dth_cx(cx_add(cx_make(3.0, 4.0), cx_make(1.0, -2.0)));
+    dth_cx(cx_sub(cx_make(3.0, 4.0), cx_make(1.0, -2.0)));
+    dth_cx(cx_mul(cx_make(3.0, 4.0), cx_make(1.0, -2.0)));
+    $var: Cmplx q; cx_div(cx_make(3.0, 4.0), cx_make(1.0, -2.0), &q); dth_cx(q);
+    $var: Cmplx v; tk_i64(cx_inv(cx_zero(), &v)); tk_nl();
+    dth_f(cx_mag(cx_make(3.0, 4.0))); tk_nl(); dth_f(cx_phi(cx_make(1.0, -2.0))); tk_nl(); dth_f(cx_mag_sq(cx_make(3.0, 4.0))); tk_nl();
+    dth_cx(cx_conj(cx_make(3.0, 4.0))); dth_cx(cx_neg(cx_make(1.0, -2.0))); dth_cx(cx_from_polar(2.0, 0.5)); dth_cx(cx_reciprocal(cx_make(3.0, 4.0)));
+    tk_i64(cx_eq(cx_make(3.0, 4.0), cx_make(3.0, 4.0)) as int64); tk_str(" "); tk_i64(cx_lt(cx_make(1.0, -2.0), cx_make(3.0, 4.0)) as int64); tk_str(" "); tk_i64(cx_isclose(cx_make(3.0, 4.0), cx_make(3.0000001, 4.0), 0.0001, 0.0) as int64); tk_nl();
+    $var: CmplxI gq; $var: CmplxI gr; cxi_divmod(cxi_make(27, 23), cxi_make(8, 1), &gq, &gr); tk_i64(gq.real); tk_str(" "); tk_i64(gq.imag); tk_str(" "); tk_i64(gr.real); tk_str(" "); tk_i64(gr.imag); tk_nl();
+    dth_cx(cx_from_int(cxi_gcd(cxi_make(11, 3), cxi_make(1, 8))));
+    $var: Arr[Cmplx:4] av; $var: Arr[Cmplx:4] bv;
+    av[0] <- cx_make(1.0, 2.0); bv[0] <- cx_make(-2.0, 0.5);
+    av[1] <- cx_make(3.0, -1.0); bv[1] <- cx_make(0.0, 4.0);
+    av[2] <- cx_make(0.0, 4.0); bv[2] <- cx_make(3.0, -1.0);
+    av[3] <- cx_make(-2.0, 0.5); bv[3] <- cx_make(1.0, 2.0);
+    dth_cx(cx_sum(av[0:4])); dth_cx(cx_prod(av[0:4]));
+    $var: Cmplx dd; cx_dot(av[0:4], bv[0:4], &dd); dth_cx(dd); cx_vdot(av[0:4], bv[0:4], &dd); dth_cx(dd); dth_f(cx_norm_l2(av[0:4])); tk_nl();
+    dth_cx(cx_polyval(av[0:4], cx_make(0.5, 1.0)));
+    $var: Arr[Cmplx:5] ls; cx_linspace(ls[0:5], cx_make(0.0, 0.0), cx_make(4.0, 2.0)); dth_cx(ls[3]);
+    $ret tk_finish();
+}

@@ -1,4 +1,4 @@
-# Renamed identifiers of std/core/src/exceptions (owner decision)
+# Renamed identifiers of std/core/exceptions (owner decision)
 
 The permanent naming rule (no milestone word inside vetra/) outranks doc spellings. Default taken: code names differ from the doc only where the rule forces it. The linter does not read tests/, so the doc spelling is shown here.
 

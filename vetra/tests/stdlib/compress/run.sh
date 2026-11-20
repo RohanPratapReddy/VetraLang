@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh [--selftest] : the gate of std/core/src/compress.vtra.
+# run.sh [--selftest] : the gate of std/core/compress.vtra.
 #   default     contract of the document (contract.table, doc exports), gen.sh --check (expectations against the host tools), the unit cases on path A,
 #               crosscheck.sh (our encoders against the host decoders), the doc census
 #   --selftest  wrong expectations, library mutations (mutation.table) and the census check must fail or pass as stated

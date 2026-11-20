@@ -5,8 +5,8 @@
 #   BLAKE2b initial vectors equal the SHA-512 initial state, BLAKE2s the SHA-256 one (RFC 7693 2.6), compared with the std/core hash module.
 # Exit 0 when all match, 1 otherwise.
 HERE=$(cd "$(dirname "$0")" && pwd)
-SRC=$HERE/../../../std/crypto/src/hash_kdf
-CORE=$HERE/../../../std/core/src/hash
+SRC=$HERE/../../../std/crypto/hash_kdf
+CORE=$HERE/../../../std/core/hash
 export LC_ALL=C
 T=$(mktemp -d "${TMPDIR:-/tmp}/hkconst.XXXXXX") || exit 99
 trap 'rm -rf "$T"' EXIT

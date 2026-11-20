@@ -1,16 +1,16 @@
 #!/bin/sh
-# run.sh [--selftest] : the gate of std/math/src/math.vtra (the integer part of the math module).
+# run.sh [--selftest] : the gate of std/math/math.vtra (the integer part of the math module).
 #   1. contract      every symbol of contract.table is declared in the module or its parts, and every $export symbol of the document that
 #                    is not declared is named in math/GAPS.md (UNACCOUNTED otherwise)
 #   2. generated     stamp_check (generated parts equal their templates) and gen_tables.sh --check (generated units equal the oracle output)
 #   3. cases         every unit with an expect file, built with build_unit.sh (path A); path B (the interpreter, level 0 only) is reported as SKIP(path-b)
 # --selftest proves the gate can fail: an unknown symbol in the contract, a changed expectation, and every mutation of mutation.table
-# (lines "file under std/math/src|sed script|unit that must fail") must make the named unit fail.
+# (lines "file under std/math|sed script|unit that must fail") must make the named unit fail.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 export LC_ALL=C
 TOOLS=$VETRA/tests/tools
-SRC=$VETRA/std/math/src
+SRC=$VETRA/std/math
 DOC=$VETRA/../docs/std/math/std-math-library.md
 VTEST_PATH_A="sh $HERE/build_unit.sh"; export VTEST_PATH_A
 unset VTEST_PATH_B

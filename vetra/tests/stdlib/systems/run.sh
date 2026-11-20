@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : the gate of std/systems/src (bus, daemon, driver, engine, firmware, interrupts, kernel, process, simd): a few known answer cases per module.
+# run.sh : the gate of std/systems (bus, daemon, driver, engine, firmware, interrupts, kernel, process, simd): a few known answer cases per module.
 # Builds the bootstrap compiler unless BOOT_COMPILER is set, then runs tests/tools/vtest.sh on this folder with the build script beside it.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)

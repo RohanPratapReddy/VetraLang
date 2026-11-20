@@ -71,19 +71,19 @@ badlist list_duplicate_suffix 'u8|uint8|1|int
 u8|int32|4|int'
 # stamp_check.sh on a small tree
 V=$T_DIR/v
-build() { rm -rf "$V"; mkdir -p "$V/std/core/src"; cp "$W/sample.stamp" "$W/stamp.list" "$V/std/core/src/"; sh "$TOOLS/stamp_check.sh" -r "$V" -w > /dev/null; }
+build() { rm -rf "$V"; mkdir -p "$V/std/core"; cp "$W/sample.stamp" "$W/stamp.list" "$V/std/core/"; sh "$TOOLS/stamp_check.sh" -r "$V" -w > /dev/null; }
 chkst() { t_exec sh "$TOOLS/stamp_check.sh" -r "$V"; }
 build; chkst; t_assert_rc check_clean 0
-t_assert_cmp check_writes_expected "$W/want" "$V/std/core/src/sample.vtra"
+t_assert_cmp check_writes_expected "$W/want" "$V/std/core/sample.vtra"
 t_assert_out_re check_clean_line '^stamp_check: 1 templates, 0 violations$'
-build; echo '# edited by hand' >> "$V/std/core/src/sample.vtra"; chkst; t_assert_rc drift_fails 1
-t_assert_out_re drift_file '^DRIFT std/core/src/sample.vtra$'
-build; sed -i 's/uint8/uint16/' "$V/std/core/src/stamp.list"; chkst; t_assert_rc list_change_is_drift 1
+build; echo '# edited by hand' >> "$V/std/core/sample.vtra"; chkst; t_assert_rc drift_fails 1
+t_assert_out_re drift_file '^DRIFT std/core/sample.vtra$'
+build; sed -i 's/uint8/uint16/' "$V/std/core/stamp.list"; chkst; t_assert_rc list_change_is_drift 1
 t_assert_out_re list_change_reported '^DRIFT '
-build; sed -i 's/^\$fn:"tail".*$/$fn:"tail"() -> int32 { <- 1; }/' "$V/std/core/src/sample.stamp"; chkst; t_assert_rc template_change_is_drift 1
-build; rm "$V/std/core/src/sample.vtra"; chkst; t_assert_out_re missing_generated '^NOGEN std/core/src/sample.vtra$'
-build; rm "$V/std/core/src/stamp.list"; chkst; t_assert_out_re missing_list '^NOLIST std/core/src/sample.stamp$'
-build; printf '# stamp:end\n' > "$V/std/core/src/sample.stamp"; chkst; t_assert_out_re broken_template '^BADTEMPLATE '
-build; cp "$V/std/core/src/sample.vtra" "$V/std/core/src/lonely.vtra"; chkst; t_assert_out_re orphan_generated '^ORPHANGEN std/core/src/lonely.vtra$'
-build; printf '$fn:"hand"() -> int32 { <- 0; }\n' > "$V/std/core/src/handwritten.vtra"; chkst; t_assert_rc handwritten_files_ignored 0
+build; sed -i 's/^\$fn:"tail".*$/$fn:"tail"() -> int32 { <- 1; }/' "$V/std/core/sample.stamp"; chkst; t_assert_rc template_change_is_drift 1
+build; rm "$V/std/core/sample.vtra"; chkst; t_assert_out_re missing_generated '^NOGEN std/core/sample.vtra$'
+build; rm "$V/std/core/stamp.list"; chkst; t_assert_out_re missing_list '^NOLIST std/core/sample.stamp$'
+build; printf '# stamp:end\n' > "$V/std/core/sample.stamp"; chkst; t_assert_out_re broken_template '^BADTEMPLATE '
+build; cp "$V/std/core/sample.vtra" "$V/std/core/lonely.vtra"; chkst; t_assert_out_re orphan_generated '^ORPHANGEN std/core/lonely.vtra$'
+build; printf '$fn:"hand"() -> int32 { <- 0; }\n' > "$V/std/core/handwritten.vtra"; chkst; t_assert_rc handwritten_files_ignored 0
 t_summary

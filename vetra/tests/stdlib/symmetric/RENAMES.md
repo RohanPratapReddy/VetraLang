@@ -1,4 +1,4 @@
-# Renames in tests/stdlib/symmetric and std/crypto/src/symmetric
+# Renames in tests/stdlib/symmetric and std/crypto/symmetric
 
 File and folder names carry no digits or hyphens. Code identifiers keep the algorithm spelling.
 

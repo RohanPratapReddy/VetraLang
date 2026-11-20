@@ -4,7 +4,7 @@
 
 | Section | Status | Notes |
 | :--- | :--- | :--- |
-| 1 engines | subset | engine ids; frame, fencing and lease lifecycle reused from std/sysdesign |
+| 1 engines | subset | engine ids; frame, fencing and lease lifecycle reused from std/loom |
 | 2 fabric | subset | HLC with drift bound, dedup window; no codec, JCS, signatures |
 | 3 9x9 matrix | subset | index only; the interaction labels are not tabulated |
 | 4 dcompute | subset | lease tally, handoff commit; no fat binary, no checkpointing |

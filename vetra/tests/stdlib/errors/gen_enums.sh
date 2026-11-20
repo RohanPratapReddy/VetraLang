@@ -1,12 +1,12 @@
 #!/bin/sh
-# gen_enums.sh [--check] : write std/core/src/errors/enums.vtra from the enum blocks of docs/std/core/std-errors-and-exceptions-library.md.
+# gen_enums.sh [--check] : write std/core/errors/enums.vtra from the enum blocks of docs/std/core/std-errors-and-exceptions-library.md.
 # Every listed enum becomes a `$enum` with the doc's names and values, a function Enum_name(code) -> str (the variant name, "" for a code that is
 # no variant) and Enum_valid(code) -> bool. Errc additionally gets Errc_errno_name(code) -> str, the POSIX macro of the doc comment (EPERM ...).
 # The doc is the only source; --check regenerates and diffs with the committed file (drift gate).
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 DOC=${DOC:-$VETRA/../docs/std/core/std-errors-and-exceptions-library.md}
-TARGET=$VETRA/std/core/src/errors/enums.vtra
+TARGET=$VETRA/std/core/errors/enums.vtra
 OUT=$TARGET
 [ "${1:-}" = "--check" ] && { OUT=$(mktemp "${TMPDIR:-/tmp}/genenums.XXXXXX") || exit 1; trap 'rm -f "$OUT"' EXIT; }
 ENUMS="DiagnosticSeverity BacktraceStatus ErrorsLibError Errc VmemErrc ScopeExitTrigger SignalKind SignalControlKind SupervisionPolicy ChannelError BackoffKind JitterKind ResilienceError WarningCategory WarningAction"

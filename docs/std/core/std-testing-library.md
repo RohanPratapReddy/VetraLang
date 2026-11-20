@@ -115,7 +115,7 @@ Facts verified on this host (Python 3.14.4, standard library): `unittest.mock.Mo
 
 # 2. MODULE LAYOUT, `$default` REGISTRATION & EXECUTION CLASSES
 
-`$std::testing` is **not** part of the `$default` prelude (test code imports it explicitly; a `$release` build has no reference to it). It is registered as a hosted, lazily loaded module (`.vlib`, capabilities `clock, fs, thr`; see [`../../platform/vre/4-standard-library-as-shipped.md`](../../platform/vre/4-standard-library-as-shipped.md)); target source file `vetra/std/core/src/testing.vtra` with parts in `vetra/std/core/src/testing/` ([`../../vetra/vetra-codebase-scaffolding.md`](../../vetra/vetra-codebase-scaffolding.md) Section 3.3).
+`$std::testing` is **not** part of the `$default` prelude (test code imports it explicitly; a `$release` build has no reference to it). It is registered as a hosted, lazily loaded module (`.vlib`, capabilities `clock, fs, thr`; see [`../../platform/vre/4-standard-library-as-shipped.md`](../../platform/vre/4-standard-library-as-shipped.md)); target source file `vetra/std/core/testing.vtra` with parts in `vetra/std/core/testing/` ([`../../vetra/vetra-codebase-scaffolding.md`](../../vetra/vetra-codebase-scaffolding.md) Section 3.3).
 
 ```vetra
 $import: { $std::testing; }                        # everything below, plus the engine assertion catalog

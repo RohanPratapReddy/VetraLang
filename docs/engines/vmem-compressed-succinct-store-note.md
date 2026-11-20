@@ -111,7 +111,9 @@ The `HybridStore` pattern (`char_to_id` / `id_to_char` + contiguous `uint8`/`uin
 
 ---
 
-## 8. Added Rows: `$frac`, `$decimal`, `str16`/`str32`, `$stack` (PENDING owner confirmation)
+## 8. Added Rows: `$frac`, `$decimal`, `str16`/`str32`, `$stack` (RESOLVED owner decision 2026-11-19)
+
+> **Decision (owner, 2026-11-19)**: small strings follow `string-dtype-and-operations.md` (no 23-byte small-string optimisation; empty never allocates); minimum capacity `str` 16, `$list` 8, `$stack` 8; `$stack` header 32 bytes (`top`, `limit` and the buffer fields), `$list` header 24 bytes, each per its own spec; scalar dtypes (`$cmplx`, `$byte`, `$frac`, `$decimal`), `$stack` and `$str` live in `std/core` (`std/dsa` re-exports `$stack`); VBF and DCVBF tags `0xB_` for `$frac` and `0xC_` for `$decimal` (`$decimal` moves to the next free block if it clashes with the `float256` .. `float16k` family); `byte` alignment 1, owned buffers 8-aligned at allocation.
 
 | Construct | Compressed `$vmem` Representation | In-Place Operations | Allocation Rule |
 | :--- | :--- | :--- | :--- |

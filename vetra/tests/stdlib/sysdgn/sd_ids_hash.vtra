@@ -1,0 +1,19 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sd::sysdgn;
+$buf[uint64:2] st; $buf[uint8:16] u; $buf[uint64:64] ring; $buf[uint64:64] own; $buf[uint64:4] bl; $buf[uint64:1] idv;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 a <- 0; $var: uint64 id <- 0;
+    tk_init();
+    tk_check("scope", sd_scope_check(2, 3) == ERR_CROSS_TENANT && sd_scope_check(2, 2) == 0 && sd_scope_check(3, 1) == 0);
+    tk_check("snow", sd_snowflake_next(st[0:2], 5, SNOWFLAKE_EPOCH_MS + 7, &id) == 0 && sd_snowflake_delta(id) == 7 && sd_snowflake_worker(id) == 5 && sd_snowflake_seq(id) == 0);
+    tk_check("snowseq", sd_snowflake_next(st[0:2], 5, SNOWFLAKE_EPOCH_MS + 7, &id) == 0 && sd_snowflake_seq(id) == 1);
+    tk_check("uuid", sd_uuid7_pack(u[0:16], 1767225600000, 0xABC, 0x123456789) == 0 && sd_uuid7_valid(u[0:16]) && sd_uuid7_ms(u[0:16]) == 1767225600000);
+    tk_check("jump", sd_jump_hash(0, 1) == 0 && sd_jump_hash(12345, 10) < 10 && sd_jump_hash(77, 1000) < 1000);
+    n <- sd_ring_add(ring[0:64], own[0:64], n, 1, 8); n <- sd_ring_add(ring[0:64], own[0:64], n, 2, 8);
+    a <- sd_ring_lookup(ring[0:64], own[0:64], n, 99);
+    tk_check("ring", n == 16 && (a == 1 || a == 2) && sd_ring_lookup(ring[0:64], own[0:64], n, 99) == a);
+    sd_bloom_add(bl[0:4], 42, 3);
+    tk_check("bloom", sd_bloom_has(bl[0:4], 42, 3));
+    $ret tk_finish();
+}

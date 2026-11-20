@@ -1,7 +1,7 @@
 # Vetra Standard Library: `$std::sysdesign` (`$std::swarm`) — Master Umbrella Specification
 
 > **Package:** `$std::sysdesign` (alias `$std::swarm`)  
-> **Directory:** `/root/projects/Vetra/docs/std/sysdesign/`  
+> **Directory:** `/root/projects/Vetra/docs/std/loom/`  
 > **Backing Engines:** `SwarmFabricEngine` (`0xFB00`), `DComputeEngine` (`0xFB01`), `SystemDesignMeshEngine` (`0xFB02`), `SwarmProcessControlEngine` (`0xFB03`)  
 > **Conventions Enforced:** `$struct` + `$impl` + `$cls` composition (`Rule R3-1`: implicit `$cslf` receiver, zero explicit `self` parameters), square-bracket arrays (`Arr[dtype:size]`) and generics (`Type[T]`), 6-tier `$vmem`, Hyper-Async (`COMPUTE` / `ASYNC` / `SYNC-GATE`), and 12-component `$stmac` v2 (`$state:: $struct: { ... };` + `* -> *`).
 

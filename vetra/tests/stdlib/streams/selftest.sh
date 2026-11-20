@@ -1,5 +1,5 @@
 #!/bin/sh
-# selftest.sh : proves the suite can fail. A changed expectation fails, and every line of mutation.table ("file under std/core/src|sed script|case that must fail")
+# selftest.sh : proves the suite can fail. A changed expectation fails, and every line of mutation.table ("file under std/core|sed script|case that must fail")
 # is applied to a private copy of the library; the named case must then fail (the suite build reads VT_STDLIB_ROOT).
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
@@ -13,9 +13,9 @@ VTEST_PATH_A="sh $HERE/build_unit.sh" sh "$VETRA/tests/tools/vtest.sh" "$T/suite
 n=0
 while IFS='|' read -r file script case; do
     case $file in ''|'#'*) continue ;; esac
-    rm -rf "$T/lib"; mkdir -p "$T/lib"; cp -r "$VETRA/std/core/src/." "$T/lib/"
+    rm -rf "$T/lib"; mkdir -p "$T/lib"; cp -r "$VETRA/std/core/." "$T/lib/"
     sed -i "$script" "$T/lib/$file"
-    cmp -s "$T/lib/$file" "$VETRA/std/core/src/$file" && { echo "selftest: mutation of $file changed nothing: $script"; rc=1; continue; }
+    cmp -s "$T/lib/$file" "$VETRA/std/core/$file" && { echo "selftest: mutation of $file changed nothing: $script"; rc=1; continue; }
     VT_STDLIB_ROOT=$T/lib sh "$HERE/run.sh" "$case" > /dev/null 2>&1 && { echo "selftest: mutation of $file survived $case"; rc=1; }
     n=$((n + 1))
 done < "$HERE/mutation.table"

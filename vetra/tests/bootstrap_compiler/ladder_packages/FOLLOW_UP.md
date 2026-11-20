@@ -12,7 +12,7 @@
 | `ladder_levels/cases/level_selection_two/reject_pragma_four_is_not_available.vtra`, `..._even_with_option_two.vtra` | `$lang: 6;` |
 | `ladder_levels/cases/level_selection_three/reject_pragma_four_is_not_available.vtra` | `$lang: 6;` |
 
-`tests/bootstrap_compiler/tools` (`lint_names/real_tree_is_clean`, `real_tree_prints_nothing`) fails only because of four banned-word lines in `std/science/src/electrical_powersystems/` (another change in flight); the layer ladder_packages adds none.
+`tests/bootstrap_compiler/tools` (`lint_names/real_tree_is_clean`, `real_tree_prints_nothing`) fails only because of four banned-word lines in `std/science/electrical_powersystems/` (another change in flight); the layer ladder_packages adds none.
 
 ## Not built (from `bootstrap/spec/level_five_packages.md` section 4)
 

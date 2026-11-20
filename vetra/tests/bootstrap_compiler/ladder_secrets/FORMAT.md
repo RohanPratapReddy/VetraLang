@@ -12,4 +12,4 @@
 | `timing` | informational: cycle counts of a constant time compare and an early exit compare for equal and unequal inputs (`programs/timing_compare.vtra`); never fails on the numbers |
 | `unchanged/...` | `unchanged_four.sh` over a sample of the corpus below level 4 (`QUICK=1`, every `QSTEP`-th case, default 24); without `QUICK` the whole corpus |
 
-Case names: lowercase words joined by underscores; `reject_` for a rejected program, `feature_off_` for a feature that is off. The positive cases are few on purpose (the rigorous end to end files come in a later pass: `GAPS` of `std/crypto/src/crypto_core`).
+Case names: lowercase words joined by underscores; `reject_` for a rejected program, `feature_off_` for a feature that is off. The positive cases are few on purpose (the rigorous end to end files come in a later pass: `GAPS` of `std/crypto/crypto_core`).

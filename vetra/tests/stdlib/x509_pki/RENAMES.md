@@ -1,4 +1,4 @@
-# Renames in tests/stdlib/x509_pki and std/crypto/src/x509_pki
+# Renames in tests/stdlib/x509_pki and std/crypto/x509_pki
 
 File and folder names carry no digits or hyphens. Code identifiers keep the standard spelling.
 

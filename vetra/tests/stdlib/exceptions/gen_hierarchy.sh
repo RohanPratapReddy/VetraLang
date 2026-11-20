@@ -1,5 +1,5 @@
 #!/bin/sh
-# gen_hierarchy.sh [--check] : write std/core/src/exceptions/hierarchy.vtra from the class tables of the two exception documents.
+# gen_hierarchy.sh [--check] : write std/core/exceptions/hierarchy.vtra from the class tables of the two exception documents.
 # Classes come from the `$cls: ($name <- "X"; $parent <- "Y") ...` lines of section 3 of docs/std/core/std-exceptions-library.md and of sections
 # 4 and 4.1 of docs/std/core/std-errors-and-exceptions-library.md (plus HardwareFault of its section 7); Exception is the root and NestedException
 # a mixin without parent (kind id 1, parent none). Ids are assigned in order of first appearance. The output has the kind enumeration, ExcKind_name,
@@ -8,7 +8,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 DOCS=$VETRA/../docs/std/core
-TARGET=$VETRA/std/core/src/exceptions/hierarchy.vtra
+TARGET=$VETRA/std/core/exceptions/hierarchy.vtra
 OUT=$TARGET
 [ "${1:-}" = "--check" ] && { OUT=$(mktemp "${TMPDIR:-/tmp}/genhier.XXXXXX") || exit 1; trap 'rm -f "$OUT"' EXIT; }
 {

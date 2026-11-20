@@ -1,6 +1,6 @@
 #!/bin/sh
 # contract.sh MODULE DOCSTEM TABLE : layer 1 (contract) check of a std/crypto module (POSIX sh + awk).
-#   MODULE  module stem under std/crypto/src (facade MODULE.vtra and parts folder MODULE/)
+#   MODULE  module stem under std/crypto (facade MODULE.vtra and parts folder MODULE/)
 #   DOCSTEM the document file name without .md under docs/std/crypto
 #   TABLE   <suite>/contract.table: lines "symbol|section" of symbols the implementation must declare
 # Checks: (1) every symbol of the table is declared in the module or its parts as a $fn, $struct, $enum or $const;
@@ -10,7 +10,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 MODULE=$1; DOC=$VETRA/../docs/std/crypto/$2.md; TABLE=$3
-SRC=$VETRA/std/crypto/src
+SRC=$VETRA/std/crypto
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/contract.XXXXXX") || exit 99
 trap 'rm -rf "$TMP"' EXIT
 cat "$SRC/$MODULE.vtra" "$SRC/$MODULE"/*.vtra 2>/dev/null > "$TMP/all.vtra"

@@ -6,6 +6,6 @@
 | :--- | :--- | :--- |
 | 1 engines | subset | engine ids |
 | 2 components | subset | plane of each of the 21, cache slot, shard owner, erasure overhead, SWIM suspicion time |
-| 3 roles | subset | reused from std/sysdesign nodes |
+| 3 roles | subset | reused from std/loom nodes |
 | 4 process plane | subset | lane epochs and orphan check; storage and daemons stubbed |
-| 6 node FSM | done | in std/sysdesign fsm |
+| 6 node FSM | done | in std/loom fsm |

@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh [--selftest] : the gate of std/core/src/time.vtra: contract, generated cases (--check of every gen_*.sh), unit, scripted clock and oracle cases (path A; path B is
+# run.sh [--selftest] : the gate of std/core/time.vtra: contract, generated cases (--check of every gen_*.sh), unit, scripted clock and oracle cases (path A; path B is
 # SKIP(path-b): the interpreter handles level 0 only), then diff_host.sh (the native clocks against date and /proc/uptime).
 HERE=$(cd "$(dirname "$0")" && pwd)
 sh "$HERE/../support_platform/doc_census.sh" std-time-library "$HERE/doc_census.census" || exit 1

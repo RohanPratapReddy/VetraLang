@@ -1,4 +1,4 @@
-# Renames in tests/stdlib/dh_ecc and std/crypto/src/dh_ecc
+# Renames in tests/stdlib/dh_ecc and std/crypto/dh_ecc
 
 File and folder names carry no digits or hyphens. Code identifiers keep the algorithm spelling.
 

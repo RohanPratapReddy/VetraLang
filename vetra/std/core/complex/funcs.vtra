@@ -1,0 +1,94 @@
+$lang: 8;
+# funcs.vtra : powers, roots, exponentials, logarithms, trigonometry, hyperbolic and inverse forms of the complex dtype (doc 6, 7), plus the complex step derivative.
+# Division by zero inside a formula gives the nan complex (no status); cx_log of zero gives -inf real part. Closures take `fn(Cmplx) -> Cmplx`.
+$import: ./base;
+$fn:"cx_nan"() -> Cmplx { $var: float64 n <- cxk_f_nan(); $ret cx_make(n, n); }
+$fn:"cx_rdiv"(Cmplx a, Cmplx b) -> Cmplx { $var: Cmplx o <- cx_zero(); $if (cx_div(a, b, &o) != 0) { $ret cx_nan(); } $ret o; }
+$fn:"cx_reciprocal"(Cmplx a) -> Cmplx { $ret cx_rdiv(cx_one(), a); }
+$fn:"cx_square"(Cmplx a) -> Cmplx { $ret cx_mul(a, a); }
+$fn:"cx_exp"(Cmplx a) -> Cmplx { $var: float64 e <- cxk_exp(a.real); $ret cx_make(e * cxk_cos(a.imag), e * cxk_sin(a.imag)); }
+$fn:"cx_iexp"(Cmplx a) -> Cmplx { $ret cx_exp(cx_make(0.0 - a.imag, a.real)); }
+$fn:"cx_log"(Cmplx a) -> Cmplx { $ret cx_make(cxk_log(cx_mag(a)), cx_phi(a)); }
+$fn:"cx_exp2"(Cmplx a) -> Cmplx { $ret cx_exp(cx_scale(a, 0.6931471805599453)); }
+$fn:"cx_exp10"(Cmplx a) -> Cmplx { $ret cx_exp(cx_scale(a, 2.302585092994046)); }
+$fn:"cx_expn"(float64 n, Cmplx a) -> Cmplx { $ret cx_exp(cx_scale(a, cxk_log(n))); }
+$fn:"cx_expm1"(Cmplx a) -> Cmplx { $ret cx_sub(cx_exp(a), cx_one()); }
+$fn:"cx_log2"(Cmplx a) -> Cmplx { $ret cx_scale(cx_log(a), 1.442695040888963); }
+$fn:"cx_log10"(Cmplx a) -> Cmplx { $ret cx_scale(cx_log(a), 0.4342944819032518); }
+$fn:"cx_logn"(Cmplx a, float64 n) -> Cmplx { $ret cx_scale(cx_log(a), 1.0 / cxk_log(n)); }
+$fn:"cx_log1p"(Cmplx a) -> Cmplx { $ret cx_log(cx_add(a, cx_one())); }
+$fn:"cx_xlogy"(Cmplx a, Cmplx b) -> Cmplx { $ret cx_mul(a, cx_log(b)); }
+$fn:"cx_logaddexp"(Cmplx a, Cmplx b) -> Cmplx { $ret cx_log(cx_add(cx_exp(a), cx_exp(b))); }
+# principal square root: (sqrt((|z| + a) / 2), sign(b) sqrt((|z| - a) / 2))
+$fn:"cx_sqrt"(Cmplx a) -> Cmplx {
+    $var: float64 m <- cx_mag(a);
+    $if (m == 0.0) { $ret cx_zero(); }
+    $var: float64 re <- sqrt((m + a.real) * 0.5);
+    $var: float64 im <- sqrt((m - a.real) * 0.5);
+    $if (a.imag < 0.0) { im <- 0.0 - im; }
+    $ret cx_make(re, im);
+}
+$fn:"cx_rsqrt"(Cmplx a) -> Cmplx { $ret cx_reciprocal(cx_sqrt(a)); }
+# integer power by squaring; negative exponent through the reciprocal
+$fn:"cx_pow_int"(Cmplx a, int64 n) -> Cmplx {
+    $var: int64 k <- n; $if (k < 0) { k <- 0 - k; }
+    $var: Cmplx r <- cx_one(); $var: Cmplx b <- a;
+    $while (k > 0) { $if (k % 2 == 1) { r <- cx_mul(r, b); } b <- cx_mul(b, b); k <- k // 2; }
+    $if (n < 0) { $ret cx_reciprocal(r); }
+    $ret r;
+}
+# z^w = exp(w log z); zero base gives zero for a positive real exponent
+$fn:"cx_pow"(Cmplx a, Cmplx w) -> Cmplx {
+    $if (a.real == 0.0 && a.imag == 0.0) { $if (w.real > 0.0) { $ret cx_zero(); } $if (w.real == 0.0 && w.imag == 0.0) { $ret cx_one(); } $ret cx_nan(); }
+    $ret cx_exp(cx_mul(w, cx_log(a)));
+}
+# k-th branch of the n-th root
+$fn:"cx_root"(Cmplx a, int64 n, int64 k) -> Cmplx {
+    $var: float64 nn <- n as float64;
+    $ret cx_from_polar(cxk_pow(cx_mag(a), 1.0 / nn), (cx_phi(a) + 6.283185307179586 * (k as float64)) / nn);
+}
+$fn:"cx_sin"(Cmplx a) -> Cmplx { $ret cx_make(cxk_sin(a.real) * cxk_cosh(a.imag), cxk_cos(a.real) * cxk_sinh(a.imag)); }
+$fn:"cx_cos"(Cmplx a) -> Cmplx { $ret cx_make(cxk_cos(a.real) * cxk_cosh(a.imag), 0.0 - cxk_sin(a.real) * cxk_sinh(a.imag)); }
+$fn:"cx_tan"(Cmplx a) -> Cmplx { $ret cx_rdiv(cx_sin(a), cx_cos(a)); }
+$fn:"cx_cot"(Cmplx a) -> Cmplx { $ret cx_rdiv(cx_cos(a), cx_sin(a)); }
+$fn:"cx_sec"(Cmplx a) -> Cmplx { $ret cx_reciprocal(cx_cos(a)); }
+$fn:"cx_cosec"(Cmplx a) -> Cmplx { $ret cx_reciprocal(cx_sin(a)); }
+$fn:"cx_sinh"(Cmplx a) -> Cmplx { $ret cx_make(cxk_sinh(a.real) * cxk_cos(a.imag), cxk_cosh(a.real) * cxk_sin(a.imag)); }
+$fn:"cx_cosh"(Cmplx a) -> Cmplx { $ret cx_make(cxk_cosh(a.real) * cxk_cos(a.imag), cxk_sinh(a.real) * cxk_sin(a.imag)); }
+$fn:"cx_tanh"(Cmplx a) -> Cmplx { $ret cx_rdiv(cx_sinh(a), cx_cosh(a)); }
+$fn:"cx_coth"(Cmplx a) -> Cmplx { $ret cx_rdiv(cx_cosh(a), cx_sinh(a)); }
+$fn:"cx_sech"(Cmplx a) -> Cmplx { $ret cx_reciprocal(cx_cosh(a)); }
+$fn:"cx_cosech"(Cmplx a) -> Cmplx { $ret cx_reciprocal(cx_sinh(a)); }
+# inverse circular: asin = -i ln(iz + sqrt(1 - z^2)); acos = pi/2 - asin; atan = i/2 ln((1 - iz) / (1 + iz))
+$fn:"cx_asin"(Cmplx a) -> Cmplx {
+    $var: Cmplx iz <- cx_make(0.0 - a.imag, a.real);
+    $var: Cmplx l <- cx_log(cx_add(iz, cx_sqrt(cx_sub(cx_one(), cx_square(a)))));
+    $ret cx_make(l.imag, 0.0 - l.real);
+}
+$fn:"cx_acos"(Cmplx a) -> Cmplx { $ret cx_sub(cx_make(1.570796326794897, 0.0), cx_asin(a)); }
+$fn:"cx_atan"(Cmplx a) -> Cmplx {
+    $var: Cmplx iz <- cx_make(0.0 - a.imag, a.real);
+    $var: Cmplx l <- cx_log(cx_rdiv(cx_sub(cx_one(), iz), cx_add(cx_one(), iz)));
+    $ret cx_make(0.0 - 0.5 * l.imag, 0.5 * l.real);
+}
+$fn:"cx_asec"(Cmplx a) -> Cmplx { $ret cx_acos(cx_reciprocal(a)); }
+$fn:"cx_acosec"(Cmplx a) -> Cmplx { $ret cx_asin(cx_reciprocal(a)); }
+$fn:"cx_acot"(Cmplx a) -> Cmplx { $ret cx_atan(cx_reciprocal(a)); }
+$fn:"cx_asinh"(Cmplx a) -> Cmplx { $ret cx_log(cx_add(a, cx_sqrt(cx_add(cx_square(a), cx_one())))); }
+$fn:"cx_acosh"(Cmplx a) -> Cmplx { $ret cx_log(cx_add(a, cx_sqrt(cx_sub(cx_square(a), cx_one())))); }
+$fn:"cx_atanh"(Cmplx a) -> Cmplx { $ret cx_scale(cx_log(cx_rdiv(cx_add(cx_one(), a), cx_sub(cx_one(), a))), 0.5); }
+$fn:"cx_acoth"(Cmplx a) -> Cmplx { $ret cx_atanh(cx_reciprocal(a)); }
+$fn:"cx_asech"(Cmplx a) -> Cmplx { $ret cx_acosh(cx_reciprocal(a)); }
+$fn:"cx_acosech"(Cmplx a) -> Cmplx { $ret cx_asinh(cx_reciprocal(a)); }
+$fn:"cx_sinc"(Cmplx a) -> Cmplx {
+    $if (a.real == 0.0 && a.imag == 0.0) { $ret cx_one(); }
+    $var: Cmplx p <- cx_scale(a, 3.141592653589793);
+    $ret cx_rdiv(cx_sin(p), p);
+}
+$fn:"cx_heaviside"(Cmplx a, Cmplx v) -> Cmplx { $if (cx_mag_sq(a) == 0.0) { $ret v; } $if (a.real > 0.0) { $ret cx_one(); } $ret cx_zero(); }
+# derivative helpers: complex step Im(f(x + i h)) / h (no subtraction; f must be analytic and accept the complex type) and the central difference fallback
+$fn:"cx_complex_step"(fn(Cmplx) -> Cmplx f, float64 x, float64 h) -> float64 { $var: Cmplx y <- f(cx_make(x, h)); $ret y.imag / h; }
+$fn:"cx_central_difference"(fn(Cmplx) -> Cmplx f, float64 x, float64 h) -> float64 {
+    $var: Cmplx p <- f(cx_make(x + h, 0.0)); $var: Cmplx m <- f(cx_make(x - h, 0.0));
+    $ret (p.real - m.real) / (2.0 * h);
+}

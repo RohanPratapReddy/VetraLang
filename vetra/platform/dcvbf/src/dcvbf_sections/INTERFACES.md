@@ -1,6 +1,6 @@
 # dcvbf_sections: interfaces and conventions
 
-Facade `../dcvbf_sections.vtra`, parts in this folder. Import: `$import: $dcv::dcvbf_sections;` with `--root dcv=<vetra>/platform/dcvbf/src --root vbf=<vetra>/platform/vbf/src --root sc=<vetra>/std/core/src`. Every part also imports on its own. Language level 1.
+Facade `../dcvbf_sections.vtra`, parts in this folder. Import: `$import: $dcv::dcvbf_sections;` with `--root dcv=<vetra>/platform/dcvbf/src --root vbf=<vetra>/platform/vbf/src --root sc=<vetra>/std/core`. Every part also imports on its own. Language level 1.
 
 ## Conventions of the concrete subset
 
