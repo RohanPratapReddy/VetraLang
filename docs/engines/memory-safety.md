@@ -1983,3 +1983,23 @@ This section maps five public vulnerability classes onto the rules of this docum
 | OI-4 | The release record of MSX-21 (hashes, verified fraction) has no format; `../platform/vvm/22-compression-determinism-errors-performance-and-tests.md` Section 1 rule 9 lists the manifest place as PENDING. |
 | OI-5 | The authentication boundary of MSX-17 for `$tier3_cxl` pools shared between nodes has no specified key hierarchy. |
 | OI-6 | Capability objects for storage and mapping (MSX-18) are specified here in principle only; the standard library I/O layer still uses free functions over raw descriptors. |
+
+### 18.11.8 What the fixed 64-bit container header gives, and what it does not (add-only, 2026-11-20)
+
+The unified value container ([`../conventions/unified-value-container-format.md`](../conventions/unified-value-container-format.md) Section 3) opens every value with a fixed 64-bit part: the count header (`run_meta`, `B`) and the value header (mode, domain, subtype, flags, element bit length `N`). A decoder reads those 8 bytes first, at fixed offsets, before any variable data. That has the following effects on the exploit classes of 18.11.1 to 18.11.6.
+
+| Property of the fixed part | Effect |
+| :--- | :--- |
+| The element width `N`, the domain and the subtype are stated before the payload and fix the exact bit layout of every element | The decoder never infers a layout from the payload bytes; there is no parser state that payload data can change (Shellshock and React2Shell class). |
+| `B` and then `K` give the exact payload size `K x N` bits before one payload bit is read | The total size is known and can be compared with the remaining buffer and with the profile limits before any allocation or copy; a length that exceeds what was received is rejected, not copied (Heartbleed class). |
+| Domain and subtype select from closed tables | A stored value can only name a type that the table defines; nothing is instantiated by name and no key reaches dispatch (React2Shell class). |
+| One canonical encoding per value | The same bytes cannot be parsed in two ways, so a check made on the header cannot be bypassed by an alternative reading. |
+
+The header does not protect by itself. A header is data supplied by the sender, and the Heartbleed mistake was to trust a length the sender wrote. The protection comes from what the decoder does with the fixed part:
+
+1. **Claims are checked, not trusted.** `B`, `K`, `N`, rank, dimensions and offsets are compared with the real remaining buffer length (subtraction form, overflow-safe) and with the profile limits, before any allocation or copy. A header that claims more than was received is `ERR_VALUE_CONTAINER_*` rejected (rules MSX-1 to MSX-6).
+2. **The header is covered by the seal.** For transfer and storage with a seal (container Section 11), the MAC covers the canonical bytes including the fixed part, and a frame is authenticated before it is decoded (MSX-17); otherwise a changed header would be accepted as a different, well-formed value.
+3. **Canonical form is enforced on decode.** A header that is valid but not minimal (larger `B` than needed, Mode 1 for a small `N`, non-zero reserved bits, trailing bytes) is rejected, so a hash or signature over the value identifies exactly one byte string.
+4. **Nothing in memory is changed through the header.** The decoder writes only to buffers it sized from checked values; the header never supplies an address or a function to call. The address domain carries a reference (relative offset, content hash, store reference) that is resolved through the capability rules of 18.11.5, and an absolute address is refused unless the profile allows it.
+
+Stated plainly: the fixed 64-bit part makes every length, width and type explicit and early, which is what makes the checks above cheap and uniform; it is the checks, the limits, the canonical rule and the seal that prevent a malicious value from reading or changing memory.

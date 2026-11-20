@@ -195,3 +195,14 @@ The store of this note is built from decoders of stored structures (frames, rank
 - The directory and sampled-offset checks of the succinct structures (wavelet matrix, FM-index, LOUDS, CSR) are stated here; documents 17 Section 6 and the `.vgr` format should repeat them as decode rules.
 - The release record of rule 9 (input and output hashes, verified fraction) has no format (document 22 Section 1 rule 9, PENDING).
 - Capability objects for storage and mapping (rule 8) are principle only; the I/O layer of the standard library still uses free functions over raw descriptors.
+
+### 11.4 The fixed 64-bit container header as the store's entry check (add-only, 2026-11-20)
+
+When store contents are held in the unified value container ([`../conventions/unified-value-container-format.md`](../conventions/unified-value-container-format.md) Section 3), every stored value starts with a fixed 64-bit part at a known offset: the count header and the value header. It states, before any payload bit is read, the element width, the domain and subtype (the exact layout), the bit width `B` of the count and then the count `K`, and therefore the exact payload size `K x N` bits. The store decoder uses this as its first and cheapest check:
+
+- the claimed payload size is compared with the bytes actually present in the frame or page, and with the storage profile limits, before any buffer is allocated or any byte is copied;
+- the domain and subtype must name an entry of the closed tables; an unknown or reserved code is rejected;
+- the element layout is fixed by the header, so slices, views and rank/select windows (rules 1 and 2 of Section 11.1) are computed from checked numbers only;
+- a header that is valid but not canonical (minimal `B`, correct mode, zero reserved bits, no trailing bytes) is rejected, so frame hashes and seals identify one byte string.
+
+This does not replace the rules of Section 11.1. The header is written by whoever produced the bytes, so its claims are verified against the real buffer and covered by the seal (authenticate before decode, rule 8) and are never trusted on their own; the fixed part makes those checks uniform and constant-time to start, it does not make a hostile value safe without them.
