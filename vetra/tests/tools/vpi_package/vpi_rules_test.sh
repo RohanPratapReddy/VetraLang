@@ -107,6 +107,18 @@ warn legacy_mod vpi-legacy VPILEGACY 'std/m/src/sub/mod.vtra'
 fresh outside
 mkf std/m/vpi.vtra ''; mkf std/m/registrar.pkg.yml 'x'
 warn beside_manifest vpi-outside-root VPIOUTSIDE 'std/m/vpi.vtra'
+fresh noexport
+mkf std/m/src/vpi.vtra '$pkg: m;
+$module: codec;'
+mkf std/m/src/codec.vtra '$fn:"decode"() -> int32 { $ret 0; }'
+warn no_export vpi-no-export VPINOEXPORT 'std/m/src/vpi.vtra'
+fresh withexport
+mkf std/m/src/vpi.vtra '$pkg: m;
+$module: codec;
+$export: $all;'
+mkf std/m/src/codec.vtra '$fn:"decode"() -> int32 { $ret 0; }'
+quiet with_export
+lint; t_assert_out_no with_export.no_warning "vpi-no-export"; lay; t_assert_out_no with_export.layout_none "VPINOEXPORT"
 # the real tree carries no pk rule finding that is an error
 t_exec sh "$LN" --names-only; t_assert_out_no real_tree_no_vpi_errors '\[vpi-(ambiguous|reserved|module-missing|module-duplicate|header)\]'
 t_exec sh "$CL"; t_assert_out_no real_layout_no_vpi_errors '^PK(AMBIG|RESERVED|MODMISSING|MODDUP|HEADER) '

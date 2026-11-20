@@ -12,6 +12,7 @@
 #   WARN_PKG_VPI_ORPHAN_FILE        a .vtra file or package folder beside a vpi.vtra that no $module line declares
 #   WARN_PKG_VPI_LEGACY_FACADE      <m>/mod.vtra or <m>/index.vtra used as the facade where no <m>/vpi.vtra exists
 #   WARN_PKG_VPI_OUTSIDE_SOURCE_ROOT  vpi.vtra beside registrar.pkg.yml (outside every source root)
+#   WARN_PKG_VPI_NO_EXPORT          a vpi.vtra without an $export or $reexport statement (the package surface, like __init__.py)
 # Not decidable from the file tree (compiler job): NOT_A_PACKAGE, BYPASS_FACADE, INIT_CYCLE, ROOT_NESTED_MANIFEST, and the manifest name
 # comparison of HEADER_MISMATCH.
 function emit(sev, id, path, ln, msg) { printf "%s\t%s\t%s\t%d\t%s\n", sev, id, path, ln, msg }
@@ -20,11 +21,12 @@ function base(p,   s) { s = p; sub(/^.*\//, "", s); return s }
 function join(d, n) { return (d == "") ? n : d "/" n }
 function skipdir(n) { return n ~ /^(tests|examples|benches|fuzz|data|gen|generated)$/ }
 function scan(pk,   d, ln, name, key, vis, t, line) {
-    d = dirof(pk)
+    d = dirof(pk); hasexp = 0
     delete seen
     while ((getline line < (root "/" pk)) > 0) {
         ln++
         sub(/#.*/, "", line)
+        if (line ~ /^[ \t]*\$(export|reexport)[ \t]*:/) hasexp = 1
         if (line ~ /^[ \t]*\$pkg[ \t]*:/ && d != "" && base(d) != "src" && !(join(d, "registrar.pkg.yml") in fset))
             emit("ERR", "ERR_PKG_VPI_HEADER_MISMATCH", pk, ln, "a nested vpi.vtra must not carry a $pkg header")
         if (match(line, /^[ \t]*(\$pub(\((pkg|super)\))?[ \t]+)?\$module[ \t]*:[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*;/) == 0) continue
@@ -37,6 +39,7 @@ function scan(pk,   d, ln, name, key, vis, t, line) {
             emit("ERR", "ERR_PKG_VPI_MODULE_MISSING", pk, ln, "neither " join(d, name ".vtra") " nor " join(d, name "/vpi.vtra") " exists")
     }
     close(root "/" pk)
+    if (!hasexp) emit("WARN", "WARN_PKG_VPI_NO_EXPORT", pk, 0, "no $export or $reexport: list the package surface (names importers use)")
 }
 BEGIN {
     while ((getline p < files) > 0) { if (p == "") continue; n++; list[n] = p; fset[p] = 1 }

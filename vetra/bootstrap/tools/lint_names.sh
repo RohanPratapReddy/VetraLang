@@ -14,7 +14,7 @@
 #   text-word    a line contains one of the banned words (whole word, any case; stage followed by a digit counts too)
 #   text-dmp     a line refers to the private notes folder (a path starting with a dot and the letters dmp)
 #   vpi-ambiguous, vpi-reserved, vpi-module-missing, vpi-module-duplicate, vpi-header  directory-package errors of the facade file vpi.vtra (rules and ids in
-#                vpi_rules.awk; the message carries the symbolic ERR_PKG_VPI_* id). vpi-orphan, vpi-legacy, vpi-outside-root are warnings (WARN_PKG_VPI_*):
+#                vpi_rules.awk; the message carries the symbolic ERR_PKG_VPI_* id). vpi-orphan, vpi-legacy, vpi-no-export, vpi-outside-root are warnings (WARN_PKG_VPI_*):
 #                printed on stderr, they do not change the exit status unless --deny-warnings is given.
 # Spec-mandated digits (x86_64, uint8, ERR_BOOT_002) are fine: only the patterns above are rejected.
 #
@@ -90,7 +90,7 @@ if [ "$DO_NAMES" -eq 1 ]; then
         function rule(id) {
             if (id ~ /AMBIGUOUS/) return "vpi-ambiguous"; if (id ~ /RESERVED/) return "vpi-reserved"; if (id ~ /MODULE_MISSING/) return "vpi-module-missing"
             if (id ~ /MODULE_DUPLICATE/) return "vpi-module-duplicate"; if (id ~ /HEADER/) return "vpi-header"; if (id ~ /ORPHAN/) return "vpi-orphan"
-            if (id ~ /LEGACY/) return "vpi-legacy"; return "vpi-outside-root"
+            if (id ~ /LEGACY/) return "vpi-legacy"; if (id ~ /NO_EXPORT/) return "vpi-no-export"; return "vpi-outside-root"
         }
         { line = sprintf("%s\t%s\t%s\t[%s] %s", rule($2), $3, $4, $2, $5)
           if ($1 == "ERR" || deny == 1) print line; else print line >> we }' >> "$V"
