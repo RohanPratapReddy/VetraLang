@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : the gate of the std/core modules complex, byte_dtype, fraction, decimal and the sibling scalar dtypes (string, stack, mem tiers): known answer cases with expected values from an independent oracle.
+# run.sh : the gate of the std/core module scalar_dtypes (decimal, fraction, complex, byte parts) and the sibling scalar dtypes (string, stack, mem tiers): known answer cases with expected values from an independent oracle.
 # Builds the bootstrap compiler unless BOOT_COMPILER is set, then runs tests/tools/vtest.sh on this folder with the build script beside it.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)

@@ -1030,7 +1030,7 @@ $bench: "bfs_direction_optimizing_rmat26"(iterations: 5, warmup: 1) { black_box(
 
 # CATALOG METHODS (`adv-math-calc`, add-only)
 
-- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advanced-math-library.md`](std-advanced-math-library.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
 
 | method | inputs | outputs | errors | fallback | catalog |
 | :--- | :--- | :--- | :--- | :--- | :--- |

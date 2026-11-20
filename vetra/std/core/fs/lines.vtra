@@ -1,0 +1,69 @@
+$lang: 1;
+# lines.vtra : linecache over text held in memory (doc 5). Reading files is a stub; the line splitter and the cache bookkeeping are real.
+$import: ./utility_errors;
+$const: uint64 LINES_CACHE_MAX <- 64;
+$static: Arr[uint64:64] lines_key;
+$static: Arr[uint64:64] lines_size;
+$static: Arr[uint64:64] lines_mtime;
+$static: uint64 lines_len <- 0;
+
+# span of line lineno (1 based) in text, the terminating line feed included; false when out of range
+$fn:"lines_span"(&[uint8] text, uint64 lineno, &uint64 start, &uint64 end) -> bool {
+    $if (lineno == 0) { $ret false; }
+    $var: uint64 n <- 1; $var: uint64 s <- 0; $var: uint64 i <- 0;
+    $while (i < text.len) {
+        $if (text[i] == 10) {
+            $if (n == lineno) { *start <- s; *end <- i + 1; $ret true; }
+            n += 1; s <- i + 1;
+        }
+        i += 1;
+    }
+    $if (n == lineno && s < text.len) { *start <- s; *end <- text.len; $ret true; }
+    $ret false;
+}
+$fn:"lines_count"(&[uint8] text) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $while (i < text.len) { $if (text[i] == 10) { n += 1; } i += 1; }
+    $if (text.len > 0 && text[text.len - 1] != 10) { n += 1; }
+    $ret n;
+}
+# getline into out: copies the line (empty for out of range); returns its length, or -1 when out is short
+$fn:"lines_getline"(&[uint8] text, uint64 lineno, &[uint8] out) -> int64 {
+    $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 i <- 0;
+    $if (!lines_span(text, lineno, &s, &e)) { $ret 0; }
+    $if (e - s > out.len) { $ret -1; }
+    $while (s + i < e) { out[i] <- text[s + i]; i += 1; }
+    $ret i as int64;
+}
+$fn:"lines_cache_find"(uint64 key) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < lines_len) { $if (lines_key[i] == key) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+$fn:"lines_cache_put"(uint64 key, uint64 size, uint64 mtime) {
+    $var: int64 f <- lines_cache_find(key);
+    $if (f < 0) {
+        $if (lines_len >= LINES_CACHE_MAX) { lines_len <- 0; }
+        f <- lines_len as int64; lines_len += 1;
+    }
+    lines_key[f as uint64] <- key; lines_size[f as uint64] <- size; lines_mtime[f as uint64] <- mtime;
+    $ret;
+}
+# checkcache decision for one entry: true when the entry is stale (size or mtime changed)
+$fn:"lines_cache_stale"(uint64 key, uint64 size, uint64 mtime) -> bool {
+    $var: int64 f <- lines_cache_find(key);
+    $if (f < 0) { $ret false; }
+    $ret lines_size[f as uint64] != size || lines_mtime[f as uint64] != mtime;
+}
+$fn:"lines_cache_drop"(uint64 key) {
+    $var: int64 f <- lines_cache_find(key);
+    $if (f < 0) { $ret; }
+    $var: uint64 i <- f as uint64;
+    $while (i + 1 < lines_len) { lines_key[i] <- lines_key[i + 1]; lines_size[i] <- lines_size[i + 1]; lines_mtime[i] <- lines_mtime[i + 1]; i += 1; }
+    lines_len -= 1;
+    $ret;
+}
+$fn:"lines_clearcache"() { lines_len <- 0; $ret; }
+$fn:"lines_cache_count"() -> uint64 { $ret lines_len; }
+$fn:"lines_updatecache"(&[uint8] filename) -> int64 { $ret 0 - ERR_FS_UTILITY_NOT_IMPLEMENTED; }
+$fn:"lines_lazycache"(&[uint8] filename) -> bool { $ret false; }

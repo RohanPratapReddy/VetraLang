@@ -3,9 +3,9 @@ $lang: 1;
 # One model is one table of `reg.meta` (same index), one field is one column (same index in meta.cols); relations are the foreign keys of the fields.
 #   $struct:OrmModel { name version }      version: the index in meta.cols of the version column + 1, 0 when the model has none
 #   $struct:OrmReg { meta models nmodels }
-#   orm_reg_init(&OrmReg r, &[SaTable] t, &[SaColumn] c, &[SaConstraint] k, &[OrmModel] m)
+#   orm_reg_init(&OrmReg r, &[SqlTable] t, &[SqlColumn] c, &[SqlConstraint] k, &[OrmModel] m)
 #   orm_model_add(&OrmReg r, &[uint8] name, &[uint8] table) -> int64        the model index, -1 when full
-#   orm_field_add(&OrmReg r, &[uint8] name, uint64 type, uint64 flags) -> int64     column index (flags SA_F_*), belongs to the last model
+#   orm_field_add(&OrmReg r, &[uint8] name, uint64 type, uint64 flags) -> int64     column index (flags SQL_F_*), belongs to the last model
 #   orm_field_fk(&OrmReg r, int64 col, &[uint8] table, &[uint8] column, uint64 ondelete), orm_field_length(.. col, n), orm_field_default(.. col, sql)
 #   orm_model_version(&OrmReg r, int64 col)     marks the integer column as the optimistic lock version
 #   orm_validate(&OrmReg r) -> int64   0; ERR_ORM_MAPPING_INVALID (duplicate model, field or table name, empty model, no primary key, version column that is not an integer);
@@ -15,7 +15,14 @@ $lang: 1;
 #   orm_pk_count(&OrmReg r, uint64 model) -> uint64, orm_pk_field(&OrmReg r, uint64 model) -> int64 (first primary key column)
 #   orm_fk_target(&OrmReg r, int64 col) -> int64 (model the column points to, -1), orm_reverse_count(&OrmReg r, uint64 model) -> uint64 (foreign keys pointing to the model)
 
-$import: $sd::sqlalchemy;
+$import: ./sql_errors;
+$import: ./sql_ast;
+$import: ./sql_render;
+$import: ./sql_statements;
+$import: ./sql_compile;
+$import: ./sql_schema;
+$import: ./sql_ddl;
+$import: ./sql_engine;
 $import: ./errors;
 
 $struct:OrmModel {
@@ -24,32 +31,32 @@ $struct:OrmModel {
 }
 
 $struct:OrmReg {
-    SaMeta meta;
+    SqlMeta meta;
     &[OrmModel] models;
     uint64 nmodels;
 }
 
-$fn:"orm_reg_init"(&OrmReg r, &[SaTable] t, &[SaColumn] c, &[SaConstraint] k, &[OrmModel] m) {
-    sa_meta_init(&r.meta, t, c, k);
+$fn:"orm_reg_init"(&OrmReg r, &[SqlTable] t, &[SqlColumn] c, &[SqlConstraint] k, &[OrmModel] m) {
+    sql_meta_init(&r.meta, t, c, k);
     r.models <- m; r.nmodels <- 0;
     $ret;
 }
 
 $fn:"orm_model_add"(&OrmReg r, &[uint8] name, &[uint8] table) -> int64 {
     $if (r.nmodels >= r.models.len) { $ret -1; }
-    $if (sa_table_add(&r.meta, table) < 0) { $ret -1; }
+    $if (sql_table_add(&r.meta, table) < 0) { $ret -1; }
     r.models[r.nmodels].name <- name; r.models[r.nmodels].version <- 0;
     r.nmodels += 1;
     $ret (r.nmodels - 1) as int64;
 }
 
 $fn:"orm_field_add"(&OrmReg r, &[uint8] name, uint64 type, uint64 flags) -> int64 {
-    $ret sa_column_add(&r.meta, name, type, flags);
+    $ret sql_column_add(&r.meta, name, type, flags);
 }
 
-$fn:"orm_field_fk"(&OrmReg r, int64 col, &[uint8] table, &[uint8] c, uint64 ondelete) { sa_col_fk(&r.meta, col, table, c, ondelete); $ret; }
-$fn:"orm_field_length"(&OrmReg r, int64 col, uint64 n) { sa_col_length(&r.meta, col, n); $ret; }
-$fn:"orm_field_default"(&OrmReg r, int64 col, &[uint8] sql) { sa_col_default(&r.meta, col, sql); $ret; }
+$fn:"orm_field_fk"(&OrmReg r, int64 col, &[uint8] table, &[uint8] c, uint64 ondelete) { sql_col_fk(&r.meta, col, table, c, ondelete); $ret; }
+$fn:"orm_field_length"(&OrmReg r, int64 col, uint64 n) { sql_col_length(&r.meta, col, n); $ret; }
+$fn:"orm_field_default"(&OrmReg r, int64 col, &[uint8] sql) { sql_col_default(&r.meta, col, sql); $ret; }
 
 $fn:"orm_model_version"(&OrmReg r, int64 col) {
     $if (r.nmodels > 0) { r.models[r.nmodels - 1].version <- (col as uint64) + 1; }
@@ -62,7 +69,7 @@ $fn:"orm_model_by_name"(&OrmReg r, &[uint8] name) -> int64 {
     $ret -1;
 }
 
-$fn:"orm_field_by_name"(&OrmReg r, uint64 model, &[uint8] name) -> int64 { $ret sa_meta_col(&r.meta, model, name); }
+$fn:"orm_field_by_name"(&OrmReg r, uint64 model, &[uint8] name) -> int64 { $ret sql_meta_col(&r.meta, model, name); }
 $fn:"orm_field_count"(&OrmReg r, uint64 model) -> uint64 { $ret r.meta.tables[model].ncols; }
 $fn:"orm_field_first"(&OrmReg r, uint64 model) -> uint64 { $ret r.meta.tables[model].first; }
 
@@ -70,20 +77,20 @@ $fn:"orm_pk_count"(&OrmReg r, uint64 model) -> uint64 {
     $var: uint64 i <- r.meta.tables[model].first;
     $var: uint64 e <- i + r.meta.tables[model].ncols;
     $var: uint64 n <- 0;
-    $while (i < e) { $if ((r.meta.cols[i].flags & SA_F_PK) != 0) { n += 1; } i += 1; }
+    $while (i < e) { $if ((r.meta.cols[i].flags & SQL_F_PK) != 0) { n += 1; } i += 1; }
     $ret n;
 }
 
 $fn:"orm_pk_field"(&OrmReg r, uint64 model) -> int64 {
     $var: uint64 i <- r.meta.tables[model].first;
     $var: uint64 e <- i + r.meta.tables[model].ncols;
-    $while (i < e) { $if ((r.meta.cols[i].flags & SA_F_PK) != 0) { $ret i as int64; } i += 1; }
+    $while (i < e) { $if ((r.meta.cols[i].flags & SQL_F_PK) != 0) { $ret i as int64; } i += 1; }
     $ret -1;
 }
 
 $fn:"orm_fk_target"(&OrmReg r, int64 col) -> int64 {
     $if (r.meta.cols[col as uint64].fk_table.len == 0) { $ret -1; }
-    $ret sa_meta_table(&r.meta, r.meta.cols[col as uint64].fk_table);
+    $ret sql_meta_table(&r.meta, r.meta.cols[col as uint64].fk_table);
 }
 
 $fn:"orm_reverse_count"(&OrmReg r, uint64 model) -> uint64 {
@@ -113,18 +120,18 @@ $fn:"orm_validate"(&OrmReg r) -> int64 {
             u += 1;
         }
         haspk <- 0; i <- r.meta.tables[m].first; e <- i + r.meta.tables[m].ncols;
-        $while (i < e) { $if ((r.meta.cols[i].flags & SA_F_PK) != 0) { haspk <- 1; } i += 1; }
+        $while (i < e) { $if ((r.meta.cols[i].flags & SQL_F_PK) != 0) { haspk <- 1; } i += 1; }
         k <- 0;
-        $while (k < r.meta.ncons) { $if (r.meta.cons[k].table == m && r.meta.cons[k].kind == SA_C_PK) { haspk <- 1; } k += 1; }
+        $while (k < r.meta.ncons) { $if (r.meta.cons[k].table == m && r.meta.cons[k].kind == SQL_C_PK) { haspk <- 1; } k += 1; }
         $if (haspk == 0) { $ret ERR_ORM_MAPPING_INVALID; }
         $if (r.models[m].version != 0) {
             vi <- r.models[m].version - 1;
-            $if (r.meta.cols[vi].type != SA_T_INTEGER && r.meta.cols[vi].type != SA_T_BIGINT && r.meta.cols[vi].type != SA_T_SMALLINT) { $ret ERR_ORM_MAPPING_INVALID; }
+            $if (r.meta.cols[vi].type != SQL_T_INTEGER && r.meta.cols[vi].type != SQL_T_BIGINT && r.meta.cols[vi].type != SQL_T_SMALLINT) { $ret ERR_ORM_MAPPING_INVALID; }
         }
         m += 1;
     }
-    st <- sa_meta_check(&r.meta);
-    $if (st == ERR_SQL_ALCHEMY_NO_REFERENCED_TABLE) { $ret ERR_ORM_MODEL_NOT_REGISTERED; }
+    st <- sql_meta_check(&r.meta);
+    $if (st == ERR_SQL_BUILDER_NO_REFERENCED_TABLE) { $ret ERR_ORM_MODEL_NOT_REGISTERED; }
     $if (st != 0) { $ret ERR_ORM_MAPPING_INVALID; }
     $ret 0;
 }

@@ -10,4 +10,4 @@ Facade `../url_tools.vtra`, parts `errors`, `parse`, `quote`, `request`, `robots
 | `RobotFileParser`, `HTTPPasswordMgr`, `MimeTypes` | `UtRobots`, `UtCreds`, `UtGuess` with tables passed by the caller | classes |
 | handlers, `OpenerDirector`, `urlopen`, `Browser` | scheme policy and pure helpers; `ut_urlopen` returns `ERR_URL_TRANSPORT`, browser entry points `ERR_URL_BROWSER_NOT_FOUND` | sockets, function values |
 
-Reused: `$sn::http_client::url` (`hc_url_parse`, `hc_url_resolve` for `urljoin`), `::policy` (`hc_no_proxy_match`, `hc_redirect_decide`), `::cookie` (`hc_trim_range`), `$sc::encoding::baseenc` (data: URLs). No function allocates or touches the network.
+Reused: `$sn::net::http_client_url` (`hc_url_parse`, `hc_url_resolve` for `urljoin`), `::policy` (`hc_no_proxy_match`, `hc_redirect_decide`), `::cookie` (`hc_trim_range`), `$sc::encoding::baseenc` (data: URLs). No function allocates or touches the network.

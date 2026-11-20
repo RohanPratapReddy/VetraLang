@@ -1,6 +1,6 @@
 # COMPLEX MATH FUNCTIONS LIBRARY ($std::cmath over $std::complex)
 
-- **NOTE**: Covers Python `cmath` (public constants, functions only). The code already exists as the `complex` module (`vetra/std/core/complex`, `docs/conventions/complex-dtype-and-operations.md`); this document is the name map and the list of what is missing. No new module is created (a duplicate would violate the no-duplication rule).
+- **NOTE**: Covers Python `cmath` (public constants, functions only). The code already exists as the `complex` module (`vetra/std/core/scalar_dtypes`, `docs/conventions/complex-dtype-and-operations.md`); this document is the name map and the list of what is missing. No new module is created (a duplicate would violate the no-duplication rule).
 - **NOTE**: Reference: CPython `Modules/cmathmodule.c` (C99 Annex G special-value tables, `c_sqrt`, `c_log`, `c_asinh` with the Hull et al. algorithms, `special_type` classification).
 
 ## 1. Purpose and internals

@@ -1,6 +1,6 @@
 # SCIENCE PACKAGE MEMBER: KINEMATICS, DYNAMICS, ROTATIONAL MECHANICS & LAGRANGIAN ($std::science::kinematics, rotational, lagrangian)
 
-- **NOTE**: Member #2 of the **`std-science`** Standard Library Package ([`std-science-library.md`](std-science-library.md), `$default` scope). Defines `$std::science::kinematics`, `$std::science::rotational`, `$std::science::lagrangian` and `$std::science::mechanics::continuum`, using vector/matrix solvers in [`$std::linalg`](../math/std-matrix-tensor-library.md) and adaptive/symplectic ODEs in [`$std::advmath::diff_eq`](../math/std-advmath-diffeq-library.md).
+- **NOTE**: Member #2 of the **`std-science`** Standard Library Package ([`std-science-library.md`](std-science-library.md), `$default` scope). Defines `$std::science::kinematics`, `$std::science::rotational`, `$std::science::lagrangian` and `$std::science::mechanics::continuum`, using vector/matrix solvers in [`$std::linalg`](../math/std-matrix-tensor-library.md) and adaptive/symplectic ODEs in [`$std::advmath::diff_eq`](../math/std-advanced-math-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form; no dunder identifiers appear in user-facing examples.
 - **NOTE (execution model)**: all closed-form functions and single-step integrators are pure-local `COMPUTE` (no I/O, no scheduling point, no SYNC-GATE). Multi-step solvers (`euler_lagrange_solve`, `hamiltonian_symplectic_solve`, `MultibodyWorld::run`, `lambert_solve` batches) expose `*_async` twins returning `$handle[Result[T, MechanicsError]]` that yield to the `$tc` every 256 steps. The library takes no SYNC-GATE.
 - **NOTE (units/frames)**: SI units; angles in radians; right-handed frames; quaternions are Hamilton convention `(w, x, y, z)`, unit-norm; matrices row-major.
@@ -592,7 +592,7 @@ $export: {
 | Upstream | Item | Vetra |
 | :--- | :--- | :--- |
 | Python `scipy.integrate` | `solve_ivp`, symplectic (none) | `$std::advmath::diff_eq` + `hamiltonian_symplectic_solve` |
-| Python `scipy.spatial.transform` | `Rotation.from_quat`, `as_euler` | `quat_exp_step`, `euler_from_quat`; full rotation API in [`std-advmath-geometry-fields-library.md`](../math/std-advmath-geometry-fields-library.md) |
+| Python `scipy.spatial.transform` | `Rotation.from_quat`, `as_euler` | `quat_exp_step`, `euler_from_quat`; full rotation API in [`std-advanced-math-library.md`](../math/std-advanced-math-library.md) |
 | Python `astropy`/`poliastro`/`sgp4` | Kepler elements, Lambert, propagation | `OrbitalMechanics` (SGP4/TLE propagation: not provided) |
 | Python `sympy.physics.mechanics` | `LagrangesMethod`, `KanesMethod` | `euler_lagrange_solve` (numeric autograd), symbolic derivation: not provided here |
 | Python/C++ Pinocchio, RBDL | RNEA/CRBA/ABA | Section 7 `ArticulatedTree` |

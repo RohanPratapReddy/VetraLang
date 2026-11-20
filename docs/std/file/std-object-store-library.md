@@ -1,6 +1,6 @@
 # OBJECT STORE LIBRARY ($std::file::object_store)
 
-- **NOTE**: One function module for the key model of object stores and the abstraction layers over them. Source libraries merged: boto3, botocore, aiobotocore, s3transfer, minio, google-cloud-storage, azure-storage-blob and azure-storage-file-datalake, obstore, fsspec backends (s3fs, gcsfs, adlfs), smart-open, pyfilesystem2, aws-sdk-go-v2, the Azure and Google Go SDKs, aws-lc-rs-free Rust `object_store` style crates, Java SDK clients. Authentication, signing and HTTP transport are `std-http-client-library.md`, `std-crypto-library.md`; vendor SDK feature surfaces (IAM, lifecycle policies, events) are out of scope.
+- **NOTE**: One function module for the key model of object stores and the abstraction layers over them. Source libraries merged: boto3, botocore, aiobotocore, s3transfer, minio, google-cloud-storage, azure-storage-blob and azure-storage-file-datalake, obstore, fsspec backends (s3fs, gcsfs, adlfs), smart-open, pyfilesystem2, aws-sdk-go-v2, the Azure and Google Go SDKs, aws-lc-rs-free Rust `object_store` style crates, Java SDK clients. Authentication, signing and HTTP transport are `std-net-library.md`, `std-crypto-library.md`; vendor SDK feature surfaces (IAM, lifecycle policies, events) are out of scope.
 - **NOTE**: Snake_case, no brand names in identifiers. Pure `COMPUTE`.
 
 ## 1. Purpose and internals

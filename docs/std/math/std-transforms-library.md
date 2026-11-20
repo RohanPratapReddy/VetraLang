@@ -821,7 +821,7 @@ The SASS names (`BREV`, `LDS.U.64`, `MUFU.SIN`/`MUFU.COS`, `SHFL.*`) are vendor 
 
 # CATALOG METHODS (`adv-math-calc`, add-only)
 
-- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advanced-math-library.md`](std-advanced-math-library.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
 
 | method | inputs | outputs | errors | fallback | catalog |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -829,4 +829,4 @@ The SASS names (`BREV`, `LDS.U.64`, `MUFU.SIN`/`MUFU.COS`, `SHFL.*`) are vendor 
 | `laplace_rule`, `inv_laplace_rule` | f, s | pair + ROC | `NoPair` | numeric inverse (Talbot) | [laplace](../../adv-math-calc/transforms/laplacian/laplace-transforms.md), [inv](../../adv-math-calc/transforms/inv-laplacian/inv-laplace-transforms.md) |
 | `z_rule`, `inv_z_rule` | seq, z | pair + ROC | `NoPair` | series/residue inverse | [z](../../adv-math-calc/transforms/z-tranform/z-transforms.md), [inv](../../adv-math-calc/transforms/inv-z-transform/inv-z-transforms.md) |
 | `hankel_rule`, `mellin_rule` | f, order | pair | `NoPair` | `fht`/quadrature | [hankel](../../adv-math-calc/transforms/hankel-transform/hankel-transforms.md), [mellin](../../adv-math-calc/transforms/mellin-transform/mellin-transforms.md) |
-| DFT/FFT/NUFFT/DCT/STFT rules | see discrete | - | - | - | [discrete](../../adv-math-calc/discrete/transformations/) ; extras in [discrete-transforms](std-advmath-discrete-transforms-library.md) |
+| DFT/FFT/NUFFT/DCT/STFT rules | see discrete | - | - | - | [discrete](../../adv-math-calc/discrete/transformations/) ; extras in [discrete-transforms](std-advanced-math-library.md) |

@@ -1,0 +1,104 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::orm;
+$buf[SqlNode:512] nodes;
+$buf[uint8:2048] ob;
+$buf[DbParam:16] binds;
+$static: SqlAst x;
+$static: SqlCtx c;
+$static: DbSink s;
+$static: uint64 force_style <- 99;
+$fn:"emit"(uint64 d, uint64 q, uint64 bind) {
+    $var: int64 st <- 0;
+    dbs_init(&s, ob[0:2048]);
+    sql_ctx_init(&c, &x, &s, d, binds[0:16]);
+    c.bind_literals <- bind;
+    $if (force_style != 99) { c.style <- force_style; }
+    st <- sql_render(&c, q);
+    tk_u64(d); tk_str(" "); tk_i64(st); tk_str(" ");
+    $if (st == 0) { tk_bytes(dbs_text(&s)); }
+    $if (bind == 1) { tk_str(" binds="); tk_u64(c.nbinds); }
+    tk_nl();
+    $ret;
+}
+$fn:"sel_page"() -> uint64 {
+    $var: uint64 q <- sql_select(&x);
+    sql_sel_col(&x, q, sql_col(&x, "", "id")); sql_sel_col(&x, q, sql_alias(&x, sql_col(&x, "", "name"), "n"));
+    sql_sel_from(&x, q, sql_table(&x, "public.user", ""));
+    sql_sel_where(&x, q, sql_bin(&x, SQL_GE, sql_col(&x, "", "age"), sql_int(&x, 18)));
+    sql_sel_where(&x, q, sql_bin(&x, SQL_LIKE, sql_col(&x, "", "name"), sql_text(&x, "o'%")));
+    sql_sel_order(&x, q, sql_col(&x, "", "id"), SQL_ORD_DESC);
+    sql_sel_limit(&x, q, 10); sql_sel_offset(&x, q, 20);
+    $ret q;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 q <- 0; $var: uint64 d <- 0; $var: uint64 l <- 0; $var: uint64 r <- 0; $var: uint64 j <- 0; $var: uint64 q2 <- 0; $var: uint64 w <- 0;
+    tk_init();
+    sql_ast_init(&x, nodes[0:512]);
+    # paging per dialect, literals inline
+    q <- sel_page();
+    d <- 0; $while (d < 6) { emit(d, q, 0); d += 1; }
+    emit(DB_POSTGRES, q, 1); emit(DB_MYSQL, q, 1); emit(DB_ORACLE, q, 1);
+    # limit only, offset only
+    q <- sql_select(&x); sql_sel_from(&x, q, sql_table(&x, "t", "")); sql_sel_limit(&x, q, 3);
+    emit(DB_MSSQL, q, 0); emit(DB_SQLITE, q, 0);
+    q <- sql_select(&x); sql_sel_from(&x, q, sql_table(&x, "t", "")); sql_sel_offset(&x, q, 3);
+    emit(DB_SQLITE, q, 0); emit(DB_MYSQL, q, 0); emit(DB_MSSQL, q, 0);
+    # select without from, distinct, star
+    q <- sql_select(&x); sql_sel_col(&x, q, sql_int(&x, 1)); emit(DB_ORACLE, q, 0); emit(DB_POSTGRES, q, 0);
+    q <- sql_select(&x); sql_sel_distinct(&x, q); sql_sel_col(&x, q, sql_star(&x, "u")); sql_sel_from(&x, q, sql_table(&x, "users", "u")); emit(DB_ORACLE, q, 0); emit(DB_POSTGRES, q, 0);
+    # joins, group by, having, count, window, case, in, between, exists
+    q <- sql_select(&x);
+    sql_sel_col(&x, q, sql_col(&x, "u", "name"));
+    sql_sel_col(&x, q, sql_alias(&x, sql_func_one(&x, "count", sql_star(&x, "")), "cnt"));
+    j <- sql_join(&x, SQL_LEFT, sql_table(&x, "users", "u"), sql_table(&x, "orders", "o"), sql_bin(&x, SQL_EQ, sql_col(&x, "u", "id"), sql_col(&x, "o", "user_id")));
+    sql_sel_from(&x, q, j);
+    sql_sel_group(&x, q, sql_col(&x, "u", "name"));
+    sql_sel_having(&x, q, sql_bin(&x, SQL_GT, sql_func_one(&x, "count", sql_star(&x, "")), sql_int(&x, 2)));
+    sql_sel_order(&x, q, sql_col(&x, "", "cnt"), SQL_ORD_DESC | SQL_ORD_NULLS_LAST);
+    emit(DB_POSTGRES, q, 0); emit(DB_MYSQL, q, 0);
+    q <- sql_select(&x); sql_sel_col(&x, q, sql_col(&x, "", "a")); sql_sel_from(&x, q, sql_table(&x, "t", ""));
+    l <- sql_list(&x); sql_push(&x, l, sql_int(&x, 1)); sql_push(&x, l, sql_int(&x, 2)); sql_push(&x, l, sql_int(&x, 3));
+    w <- sql_in(&x, sql_col(&x, "", "id"), l, 0);
+    w <- sql_and(&x, w, sql_between(&x, sql_col(&x, "", "age"), sql_int(&x, 5), sql_int(&x, 9), 1));
+    w <- sql_or(&x, sql_bin(&x, SQL_EQ, sql_col(&x, "", "z"), sql_param(&x, "zz")), w);
+    sql_sel_where(&x, q, w);
+    emit(DB_POSTGRES, q, 1); emit(DB_SQLITE, q, 1);
+    force_style <- DB_STYLE_NAMED;
+    q <- sql_select(&x); sql_sel_col(&x, q, sql_col(&x, "", "a")); sql_sel_from(&x, q, sql_table(&x, "t", ""));
+    sql_sel_where(&x, q, sql_bin(&x, SQL_AND, sql_bin(&x, SQL_EQ, sql_col(&x, "", "a"), sql_param(&x, "k")), sql_bin(&x, SQL_EQ, sql_col(&x, "", "b"), sql_param(&x, "k"))));
+    emit(DB_POSTGRES, q, 1); force_style <- 99;
+    # precedence and parentheses
+    q <- sql_select(&x);
+    sql_sel_col(&x, q, sql_bin(&x, SQL_MUL, sql_bin(&x, SQL_ADD, sql_col(&x, "", "a"), sql_col(&x, "", "b")), sql_col(&x, "", "c")));
+    sql_sel_col(&x, q, sql_bin(&x, SQL_SUB, sql_col(&x, "", "a"), sql_bin(&x, SQL_SUB, sql_col(&x, "", "b"), sql_col(&x, "", "c"))));
+    sql_sel_col(&x, q, sql_un(&x, SQL_NOT, sql_bin(&x, SQL_OR, sql_col(&x, "", "p"), sql_col(&x, "", "q"))));
+    sql_sel_col(&x, q, sql_bin(&x, SQL_CONCAT, sql_col(&x, "", "a"), sql_text(&x, "-")));
+    sql_sel_col(&x, q, sql_bin(&x, SQL_ILIKE, sql_col(&x, "", "n"), sql_text(&x, "x%")));
+    sql_sel_col(&x, q, sql_un(&x, SQL_ISNULL, sql_col(&x, "", "n")));
+    sql_sel_col(&x, q, sql_func_none(&x, "now"));
+    sql_sel_col(&x, q, sql_func_one(&x, "length", sql_col(&x, "", "n")));
+    d <- 0; $while (d < 6) { emit(d, q, 0); d += 1; }
+    # keywords and odd names are quoted
+    q <- sql_select(&x); sql_sel_col(&x, q, sql_col(&x, "t", "order")); sql_sel_col(&x, q, sql_col(&x, "", "Mixed")); sql_sel_col(&x, q, sql_col(&x, "", "a b"));
+    sql_sel_from(&x, q, sql_table(&x, "select", "")); emit(DB_POSTGRES, q, 0); emit(DB_MYSQL, q, 0); emit(DB_MSSQL, q, 0);
+    # CTE, set operation, subquery, exists
+    q2 <- sql_select(&x); sql_sel_col(&x, q2, sql_col(&x, "", "id")); sql_sel_from(&x, q2, sql_table(&x, "admins", ""));
+    q <- sql_select(&x); sql_sel_cte(&x, q, "adm", q2); sql_sel_col(&x, q, sql_star(&x, "")); sql_sel_from(&x, q, sql_table(&x, "adm", "")); emit(DB_POSTGRES, q, 0);
+    l <- sql_select(&x); sql_sel_col(&x, l, sql_col(&x, "", "id")); sql_sel_from(&x, l, sql_table(&x, "a", ""));
+    r <- sql_select(&x); sql_sel_col(&x, r, sql_col(&x, "", "id")); sql_sel_from(&x, r, sql_table(&x, "b", ""));
+    q <- sql_setop(&x, SQL_UNION_ALL, l, r); sql_sel_order(&x, q, sql_col(&x, "", "id"), 0); emit(DB_POSTGRES, q, 0);
+    l <- sql_select(&x); sql_sel_col(&x, l, sql_col(&x, "", "id")); sql_sel_from(&x, l, sql_table(&x, "a", ""));
+    r <- sql_select(&x); sql_sel_col(&x, r, sql_int(&x, 1)); sql_sel_from(&x, r, sql_table(&x, "b", "")); sql_sel_where(&x, r, sql_bin(&x, SQL_EQ, sql_col(&x, "b", "k"), sql_col(&x, "a", "k")));
+    sql_sel_where(&x, l, sql_un(&x, SQL_EXISTS, r)); emit(DB_POSTGRES, l, 0);
+    l <- sql_select(&x); sql_sel_col(&x, l, sql_col(&x, "s", "id")); sql_sel_from(&x, l, sql_subq(&x, q2, "s")); emit(DB_POSTGRES, l, 0); emit(DB_ORACLE, l, 0);
+    # empty IN
+    q <- sql_select(&x); sql_sel_from(&x, q, sql_table(&x, "t", "")); sql_sel_where(&x, q, sql_in(&x, sql_col(&x, "", "id"), sql_list(&x), 0)); emit(DB_POSTGRES, q, 0);
+    # raw text and strict
+    q <- sql_select(&x); sql_sel_col(&x, q, sql_raw(&x, "1 + 1")); emit(DB_POSTGRES, q, 0); c.strict <- 1;
+    dbs_init(&s, ob[0:2048]); sql_ctx_init(&c, &x, &s, DB_POSTGRES, binds[0:16]); c.strict <- 1; tk_i64(sql_render(&c, q)); tk_nl();
+    # table full
+    sql_ast_init(&x, nodes[0:6]); q <- sql_select(&x); sql_sel_col(&x, q, sql_int(&x, 1)); sql_sel_col(&x, q, sql_int(&x, 2));
+    dbs_init(&s, ob[0:2048]); sql_ctx_init(&c, &x, &s, DB_POSTGRES, binds[0:16]); tk_u64(x.full); tk_i64(sql_render(&c, q)); tk_nl();
+    $ret tk_finish();
+}

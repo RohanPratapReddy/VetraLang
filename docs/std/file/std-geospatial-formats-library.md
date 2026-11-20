@@ -15,7 +15,7 @@ Geohash interleaves longitude and latitude bisection bits (longitude first), fiv
 | `rasterio.open` driver probe (GTiff, COG), `tifffile.TiffFile`, GDAL `GTiff` identify | `geo_tiff_header(bytes, &little, &big, &first_ifd)` |
 | `fiona.open`, `pyogrio.read_dataframe`, `geopandas.read_file` (ESRI Shapefile identify) | `geo_shp_header(bytes, &file_bytes, &shape_type)` |
 | other WKT types (LINESTRING, POLYGON, MULTI*), WKB, GeoJSON, GeoPackage, KML, GPX (`gpxpy`), LAS and LAZ (`laspy`), NetCDF georeferencing, tile schemes, GeoParquet | stubs (GAPS.md): geometry trees need generics and the json, xml and sqlite modules |
-| coordinate reference systems and transformations (`pyproj.Transformer`, `CRS`), distances (`geopy.distance`, haversine, geodesic), buffers, unions, intersections, spatial indexes (R-tree), reprojection and resampling (`rasterio.warp`), `xarray` labelled grids | stubs: float rung, `std-advmath-geometry-fields-library.md` |
+| coordinate reference systems and transformations (`pyproj.Transformer`, `CRS`), distances (`geopy.distance`, haversine, geodesic), buffers, unions, intersections, spatial indexes (R-tree), reprojection and resampling (`rasterio.warp`), `xarray` labelled grids | stubs: float rung, `std-advanced-math-library.md` |
 ## 3. Error band
 `ERR_GEO_FULL` 1, `ERR_GEO_RANGE` 2, `ERR_GEO_SYNTAX` 3, `ERR_GEO_FORMAT` 4.
 ## 4. Design in Vetra code format

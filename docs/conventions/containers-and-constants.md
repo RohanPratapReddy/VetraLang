@@ -932,16 +932,16 @@ $test: "top_k_words_orders_by_count" {
 | inline-small vector | n/a | `boost::small_vector` | n/a | n/a | `smallvec::SmallVec` | `SmallVec[T, N]` |
 | deque | n/a | `std::deque` | `ArrayDeque` | `collections.deque` | `VecDeque` | `Deque[T]` |
 | hash map | n/a (`uthash`) | `std::unordered_map` | `HashMap` | `dict` | `HashMap` | `$dict` / `HashMap[K,V]` |
-| insertion-ordered map | n/a | n/a (`tsl::ordered_map`) | `LinkedHashMap` | `dict` (3.7+) / `OrderedDict` | `indexmap::IndexMap` | `OrderedDict[K,V]` ([`std-collections-abc-library.md`](../std/core/std-collections-abc-library.md)) |
+| insertion-ordered map | n/a | n/a (`tsl::ordered_map`) | `LinkedHashMap` | `dict` (3.7+) / `OrderedDict` | `indexmap::IndexMap` | `OrderedDict[K,V]` ([`std-collections-library.md`](../std/core/std-collections-library.md)) |
 | sorted map / set | n/a | `std::map` / `std::set` | `TreeMap` / `TreeSet` | `sortedcontainers` | `BTreeMap` / `BTreeSet` | `BTreeMap` / `BTreeSet` |
 | priority queue | n/a | `std::priority_queue` | `PriorityQueue` | `heapq` | `BinaryHeap` | `BinaryHeap[T]` |
 | bitset | bit ops | `std::bitset` / `vector<bool>` | `BitSet` | `int` bit ops | `bitvec`, `fixedbitset` | `$set` dense / `BitSet[N]` |
-| counter / multiset | n/a | `std::multiset`, `unordered_multiset` | `Collectors.counting` | `collections.Counter` | `HashMap<T, usize>` | `Counter[K]` (std-collections-abc) |
+| counter / multiset | n/a | `std::multiset`, `unordered_multiset` | `Collectors.counting` | `collections.Counter` | `HashMap<T, usize>` | `Counter[K]` (std-collections) |
 | default-valued map | n/a | `operator[]` inserts | `computeIfAbsent` | `defaultdict` | `.entry().or_default()` | `defaultdict[K,V]` / `.get_or_default(k, def)` |
 | immutable collections | `const` arrays | `const` / `std::array` | `List.of`, `Map.of` | `tuple`, `frozenset`, `MappingProxyType` | `Box<[T]>`, `Arc<[T]>` | `$const:` containers (Section 1.4) |
 | concurrent map | n/a | `tbb::concurrent_hash_map` | `ConcurrentHashMap` | `dict` + lock | `dashmap` | `ConcurrentHashMap[K,V]` |
 | lock-free queue | n/a | `boost::lockfree::queue` | `ConcurrentLinkedQueue` | `queue.SimpleQueue` | `crossbeam::queue::SegQueue` | `LockFreeQueue[T]` |
-| ChainMap / layered maps | n/a | n/a | n/a | `collections.ChainMap` | n/a | `ChainMap[K,V]` (std-collections-abc) |
+| ChainMap / layered maps | n/a | n/a | n/a | `collections.ChainMap` | n/a | `ChainMap[K,V]` (std-collections) |
 | weak-key maps | n/a | n/a | `WeakHashMap` | `weakref.WeakKeyDictionary` | n/a | not provided (no GC; use `Weak[T]` values) |
 | identity maps | n/a | pointer-keyed map | `IdentityHashMap` | `id()`-keyed dict | pointer-keyed map | key on `$ptr` value |
 

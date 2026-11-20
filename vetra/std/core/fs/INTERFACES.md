@@ -35,3 +35,17 @@ Facade `../fs.vtra`, parts in this folder. Import `$import: $stdlib::fs;` (compi
 * `Path_lexically_relative` normalises both operands first and answers an empty result (`*n == 0`) when none exists.
 * `fs_remove_dir_all` refuses `""`, `/`, `.`, `..` and paths that normalise to them; it never follows links.
 * `fs_atomic_write` cannot `fsync` (no intrinsic): `fsync_file` and `fsync_dir` are accepted and ignored; the temp file is created `O_CREAT|O_EXCL|O_NOFOLLOW` with mode 0600 and the rename is the only publication step.
+
+## Utilities
+
+Parts `stat`, `cmp`, `input`, `lines`, `utility_errors` of this module (import `$import: $sc::fs;`). Modes are `uint64`; statuses are `int64` (0 success, negative = minus an `ERR_FS_UTILITY_*` value).
+
+| Part | Exports |
+| :--- | :--- |
+| `stat` | all `ST_*`, `S_*`, `UF_*`, `SF_*`, `FILE_ATTRIBUTE_*`, `IO_REPARSE_TAG_*` constants; `s_imode`, `s_ifmt`, `s_is*`, `filemode(mode, out)` |
+| `cmp` | `cmp_names_*` (newline separated name lists), `cmp_default_ignored`, `cmp_membership`, `cmp_bytes`, `cmp_signature_equal`, `cmp_shallow_decision`, `cmp_memo_get/put`, `cmp_clear_cache`; stubs `cmp_files`, `cmp_cmpfiles`, `cmp_dircmp_report` |
+| `input` | fileinput state machine `inp_input/close/nextfile/line_read/get_lineno/get_filelineno/fileno/isfirstline/isstdin`; stub hooks |
+| `lines` | linecache over in-memory text: `lines_span/count/getline`, cache bookkeeping `lines_cache_*`, `lines_clearcache`; stubs `lines_updatecache`, `lines_lazycache` |
+| `utility_errors` | `ERR_FS_UTILITY_*` local values (band pending) |
+
+Octal literals are not accepted by the bootstrap compiler, so mode constants are written in hex.

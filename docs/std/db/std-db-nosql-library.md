@@ -827,7 +827,7 @@ Cypher result consumption: `Neo4jResult` is a lazy cursor; the driver keeps the 
 | Store | Decision | Reason |
 | :-- | :-- | :-- |
 | Memcached, Valkey, KeyDB, Dragonfly | Valkey/KeyDB/Dragonfly: COVERED by `Redis` (RESP); Memcached: N-A | Memcached text/binary protocol is a different package concern; a `$std::memcached` adapter is trivial and left out of this file |
-| DynamoDB, Couchbase, CouchDB, Elasticsearch/OpenSearch, InfluxDB, FoundationDB | N-A here | HTTP/gRPC-based services covered generically by [`std-http-client-library.md`](../net/std-http-client-library.md) and cloud SDK packages; no embedded engine in `database-engine.md` |
+| DynamoDB, Couchbase, CouchDB, Elasticsearch/OpenSearch, InfluxDB, FoundationDB | N-A here | HTTP/gRPC-based services covered generically by [`std-net-library.md`](../net/std-net-library.md) and cloud SDK packages; no embedded engine in `database-engine.md` |
 | ArangoDB, JanusGraph/TinkerPop Gremlin | N-A | Gremlin Server/WebSocket protocol is a separate graph-driver concern |
 | RocksDB, LMDB, LevelDB (embedded KV) | N-A here | embedded stores are provided by the engine (`LsmRibbonStore`, `AdaptiveRadixTree`) and `$std::db` file-based stores, not network drivers |
 

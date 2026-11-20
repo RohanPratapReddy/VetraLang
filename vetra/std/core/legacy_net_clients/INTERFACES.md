@@ -8,4 +8,4 @@ Facade `../legacy_net_clients.vtra`, parts `errors`, `ftp`, `telnet`, `nntp`. Im
 | `FtpClient`, `TelnetClient`, `NntpClient` | parsers and builders over byte ranges; connect and session verbs return `ERR_LEGACY_UNSUPPORTED` | sockets, TLS, classes |
 | `parse150/227/229/257` | `ftp_parse_transfer_size`, `ftp_parse_passive_v4`, `ftp_parse_passive_ext`, `ftp_parse_pwd` | none |
 
-Reused: `$sc::mail_protocols` (`mp_smtp_reply` for multi line replies, `mp_ew_decode` for RFC 2047, `mp_pop_body` for dot unstuffing), `$sn::http_client::date`.
+Reused: `$sc::mail_protocols` (`mp_smtp_reply` for multi line replies, `mp_ew_decode` for RFC 2047, `mp_pop_body` for dot unstuffing), `$sn::net::http_client_date`.

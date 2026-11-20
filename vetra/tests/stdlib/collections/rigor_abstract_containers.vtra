@@ -1,0 +1,88 @@
+$lang: 9;
+# rigor_abstract_containers : OrdTable (OrderedDict) and Counter differential against oracle_abstract.awk, abstract interface table properties after the marker.
+$import: $tk::testkit;
+$import: $sc::collections;
+$buf[uint64:16] ka;
+$buf[uint64:16] va;
+$buf[uint64:16] pa;
+$buf[uint64:16] na;
+$buf[uint64:32] ia;
+$buf[uint64:16] kc;
+$buf[uint64:16] vc;
+$buf[uint64:16] pc;
+$buf[uint64:16] nc;
+$buf[uint64:32] ic;
+$buf[uint64:16] used;
+$buf[uint64:16] ok;
+$buf[int64:16] oc;
+$buf[uint64:512] big;
+$fn:"nx"(&uint64 seed) -> uint64 {
+    *seed <- (*seed * 16807) % 2147483647;
+    $ret *seed;
+}
+$fn:"dump"(&OrdTable t) {
+    $var: uint64 id <- ord_first_id(t); $var: bool first <- true;
+    $if (id == 0xFFFFFFFFFFFFFFFF) { tk_str("-"); $ret; }
+    $while (id != 0xFFFFFFFFFFFFFFFF) {
+        $if (first == false) { tk_str(","); }
+        first <- false;
+        tk_u64(ord_key_at(t, id)); tk_str(":"); tk_u64(ord_val_at(t, id));
+        id <- ord_next_id(t, id);
+    }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: uint64 seed <- 99; $var: uint64 t <- 0; $var: uint64 s <- 0; $var: OrdTable d; $var: uint64 op <- 0; $var: uint64 k <- 0; $var: uint64 v <- 0; $var: uint64 last <- 0;
+    $var: int64 r <- 0; $var: uint64 rk <- 0; $var: uint64 rv <- 0;
+    $while (t < 8) {
+        ord_init(&d, ka[0:16], va[0:16], pa[0:16], na[0:16], ia[0:32]); s <- 0;
+        $while (s < 60) {
+            op <- nx(&seed) % 4; k <- nx(&seed) % 24; v <- nx(&seed) % 1000; last <- nx(&seed) % 2;
+            tk_u64(op);
+            $if (op == 0) { r <- ord_put(&d, k, v); $if (r < 0 || r > 1) { tk_str("E"); } $else { tk_i64(r); } }
+            $if (op == 1) { r <- ord_remove(&d, k, &rv); $if (r != 0) { tk_str("E"); } $else { tk_i64(r); } }
+            $if (op == 2) { r <- ord_move_to_end(&d, k, last != 0); $if (r != 0) { tk_str("E"); } $else { tk_i64(r); } }
+            $if (op == 3) {
+                r <- ord_popitem(&d, last != 0, &rk, &rv);
+                $if (r != 0) { tk_str("E"); } $else { tk_u64(rk); tk_str(":"); tk_u64(rv); }
+            }
+            tk_str(" ");
+            $if (s % 12 == 11) { tk_str("| "); dump(&d); tk_nl(); }
+            s += 1;
+        }
+        tk_str("end "); tk_u64(ord_len(&d)); tk_str(" "); dump(&d); tk_nl();
+        t += 1;
+    }
+    $var: Counter c; $var: int64 d2 <- 0; $var: int64 tot <- 0; $var: int64 pos <- 0; $var: uint64 got <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0;
+    t <- 0;
+    $while (t < 8) {
+        ord_init(&c.t, kc[0:16], vc[0:16], pc[0:16], nc[0:16], ic[0:32]); s <- 0;
+        $while (s < 40) {
+            k <- nx(&seed) % 10; d2 <- (nx(&seed) % 9) as int64 - 3;
+            counter_add(&c, k, d2);
+            s += 1;
+        }
+        counter_elements(&c, big[0:512], &n);
+        counter_most_common(&c, 3, ok[0:16], oc[0:16], used[0:16], &got);
+        tk_str("counter "); tk_u64(counter_len(&c)); tk_str(" "); tk_i64(counter_total(&c)); tk_str(" ");
+        tk_u64(n);
+        i <- 0;
+        $while (i < got) { tk_str(" "); tk_u64(ok[i]); tk_str(":"); tk_i64(oc[i]); i += 1; }
+        tk_nl();
+        t += 1;
+    }
+    tk_str("marker"); tk_nl();
+    $var: uint64 abstract_kind <- 0;
+    tk_check("abstract_count_names", abstract_name(25).len > 0 && abstract_name(26).len == 0);
+    $while (abstract_kind < 26) {
+        tk_check("abstract_reflexive", abstract_is_a(abstract_kind, abstract_kind));
+        tk_check("abstract_conforms_with_required", abstract_conforms(abstract_kind, abstract_required(abstract_kind)) && abstract_missing(abstract_kind, abstract_required(abstract_kind)) == 0);
+        tk_check("abstract_nothing_missing_means_all", abstract_missing(abstract_kind, 0) == abstract_required(abstract_kind));
+        abstract_kind += 1;
+    }
+    tk_check("counter_sat_high", counter_sat_add(9223372036854775807, 1) == 9223372036854775807);
+    tk_check("counter_sat_low", counter_sat_add(0 - 9223372036854775807 - 1, 0 - 1) == 0 - 9223372036854775807 - 1);
+    tk_check("counter_sat_mixed", counter_sat_add(5, 0 - 9) == 0 - 4);
+    $ret tk_finish();
+}

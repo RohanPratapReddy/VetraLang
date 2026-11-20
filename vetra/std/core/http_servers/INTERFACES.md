@@ -10,4 +10,4 @@ Facade `../http_servers.vtra`, parts `errors`, `status`, `request`, `cookies`, `
 | `WSGIServer`, `Headers`, `RpcValue` | pull parser events and value writers on `NetOut`; headers are `HcHeaders` of http_client | enums, classes |
 | `socketserver` servers and mixins | `HsServer` configuration; bind, serve, shutdown return `ERR_HSRV_NOT_BUILT` (E7865, added to the doc list as the not-implemented error) | sockets |
 
-Reused: `$sn::http_client` (`hc_status_reason`, `hc_hdr_*`, `hc_http_date_format`, `hc_http_date_parse`), `$sc::url_tools` (`ut_quote`, `ut_unquote`, `ut_guess_type`), `$sc::encoding::baseenc`.
+Reused: `$sn::net` (`hc_status_reason`, `hc_hdr_*`, `hc_http_date_format`, `hc_http_date_parse`), `$sc::url_tools` (`ut_quote`, `ut_unquote`, `ut_guess_type`), `$sc::encoding::baseenc`.

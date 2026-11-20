@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : the gate of the std/core modules algo, iterators_algorithms, stl_containers, collections_abc, routines and the stub modules: a few known answer cases per module.
+# run.sh : the gate of the std/core modules algo, iterators_algorithms, stl_containers, routines and the stub modules: a few known answer cases per module.
 # Builds the bootstrap compiler unless BOOT_COMPILER is set, then runs tests/tools/vtest.sh on this folder with the build script beside it.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)

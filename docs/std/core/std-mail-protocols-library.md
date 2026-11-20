@@ -11,7 +11,7 @@
 | `ssl_tls` | `SMTP_SSL`, STARTTLS, `IMAP4_SSL`, `POP3_SSL`, `SslContext` |
 | `encoding` | base64, quoted-printable, uuencode, charset codecs (`email.base64mime`, `email.quoprimime`, `email.charset`) |
 | `std-time-library.md` | `parsedate_to_datetime`, `format_datetime`, `Date:` headers |
-| `std-fs-library.md`, `std-fs-utils-library.md` | mailbox files, locking, atomic rename |
+| `std-fs-library.md` | mailbox files, locking, atomic rename |
 | `std-hash-library.md` | `make_msgid` randomness helper, CRAM-MD5/HMAC for SMTP/IMAP/POP authentication |
 | `std-regex-library.md` | header and address token scanning |
 

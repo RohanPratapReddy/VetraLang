@@ -2,7 +2,7 @@
 
 Facade `../collections.vtra`, parts in this folder; generated parts are produced from `<name>.stamp` by `tests/tools/stamp.awk` with `stamp.list` (checked by `tests/tools/stamp_check.sh`). Import `$import: $stdlib::collections;` with `--root stdlib=<vetra>/std/core` (the same root as `mem`, `errors`, `sync`; the spelling `$std::` is rejected by the bootstrap compiler, see `tests/tools/compiler_requests.table`). Every part also imports on its own, for example `$import: $stdlib::collections::btree;`. Language level 1c (`$lang: 1;`). The module sits on `$stdlib::mem` (the `Allocator` function table) and `$stdlib::hash::murmur` and `::simple` (hashing).
 
-Documents: `std-collections-library.md` (the hardware containers), `std-collections-abc-library.md` (`BoundedDeque` and the error enumeration), `std-stl-containers-library.md` (the STL names). The three share one set of concrete types, so the surfaces below are listed once.
+Documents: `std-collections-library.md` (the hardware containers), `std-collections-library.md` sections 11 to 23 (ordered containers, abstract interfaces, `BoundedDeque` and the error enumeration), `std-stl-containers-library.md` (the STL names). The three share one set of concrete types, so the surfaces below are listed once.
 
 ## Spelling of the doc surface
 
@@ -30,7 +30,7 @@ Documents: `std-collections-library.md` (the hardware containers), `std-collecti
 
 ## Names of the exported functions (per suffix `<s>`)
 
-`errors`: `CollectionError`, `StdCollectionError`, `CollectionAbcError`, `StlError`, `COL_E_*`, `STL_E_*`, `CollectionError_name` (the name of any registered code of the four enumerations).
+`errors`: `CollectionError`, `StdCollectionError`, `CollectionInterfaceError`, `StlError`, `COL_E_*`, `STL_E_*`, `CollectionError_name` (the name of any registered code of the four enumerations).
 `store`: `CollStore`, `CollStore_over/new/empty/reserve/reserve_exact/shrink/release/ptr/is_fixed`, helpers `col_move/zero/fill/mul/ceil_pow2/is_pow2`.
 `vec`: `Vec_<s>`, `ArrayVec_<s>` (capacity 32), `SmallVec_<s>` (8 inline elements, spill to twice that).
 `deque`: `Deque_<s>`, `BoundedDeque_<s>` (the ABC `BoundedDeque`, `maxlen` through `bounded` and `maxlen`).
@@ -50,3 +50,9 @@ Documents: `std-collections-library.md` (the hardware containers), `std-collecti
 * Everything is single threaded: plain loads and stores (see `sync/GAPS.md` for the atomic rung). The `RingBuffer` keeps the Vyukov cell layout so its bodies become atomic operations without a layout change.
 
 `generic` (level 8): `GVec[T]` (`gvec_over/push/pop/get/insert/remove/find_by/retain/sort_by/for_each`), `GRing[T]` (`gring_over/push_back/push_front/pop_front/pop_back/get`); statuses 0, 1 empty or range, 2 full.
+
+## Ordered containers and abstract interfaces
+
+Facade `../collections.vtra`; import `$import: $sc::collections;` with `--root sc` and `--root stdlib` both set to `std/core`. Level 1. `OrdTable` (insertion ordered hash table: keys, values, links and an index in caller slices; index length a power of two of at least 2 * capacity) is the base of the OrderedDict operations, `DefaultDict`, `Counter` (counts are `int64` words, saturating) and `ChainMap` (up to four borrowed layers). Keys and values are 64 bit words. `abstract_table` holds the 26 abstract base traits as masks over 55 method names. Errors are the `COL_E_*` constants of `collections/errors` (CollectionInterfaceError 13371 .. 13376, CollectionError 13260 ..). BoundedDeque is in `collections`.
+`abstract_traits` (level 8): traits Sized (`abstract_len`, `abstract_is_empty`), Container (`abstract_has`), Mapping (`abstract_lookup`); `abstract_count_present[T: Container]`, `abstract_sum_lookup[T: Mapping]`.
+

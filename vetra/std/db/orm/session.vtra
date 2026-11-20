@@ -16,7 +16,14 @@ $lang: 1;
 #   orm_sess_rollback(&OrmSession s), orm_sess_close(&OrmSession s), orm_sess_access(&OrmSession s, uint64 h) -> int64 (ERR_ORM_SESSION_OVER for evicted or detached)
 #   orm_nplus_one(uint64 iterations, uint64 threshold) -> bool
 
-$import: $sd::sqlalchemy;
+$import: ./sql_errors;
+$import: ./sql_ast;
+$import: ./sql_render;
+$import: ./sql_statements;
+$import: ./sql_compile;
+$import: ./sql_schema;
+$import: ./sql_ddl;
+$import: ./sql_engine;
 $import: ./errors;
 $import: ./meta;
 
@@ -183,7 +190,7 @@ $fn:"orm_order_into"(&OrmReg r, &[uint64] out) -> int64 {
             $if (placed == 0) {
                 ready <- 1; u <- 0;
                 $while (u < r.nmodels) {
-                    $if (u != t && sa_meta_refs(&r.meta, t, u)) {
+                    $if (u != t && sql_meta_refs(&r.meta, t, u)) {
                         has <- 0; k <- 0;
                         $while (k < done) { $if (out[k] == u) { has <- 1; } k += 1; }
                         $if (has == 0) { ready <- 0; }

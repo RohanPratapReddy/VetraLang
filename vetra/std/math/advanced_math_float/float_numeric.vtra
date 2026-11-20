@@ -1,0 +1,106 @@
+$lang: 6;
+# advanced_math_float/float_numeric.vtra : finite differences, interpolation and extrapolation on float64 slices.
+$import: ../advanced_math_common/gate;
+$import: ../numerics_float;
+# forward, backward and central differences of samples f with step h; out has f.len entries, undefined ends are left 0
+$fn:"dcalc_diff_forward"(&[float64] f, float64 h, &[float64] out) -> int64 {
+    $if (out.len < f.len || f.len < 2 || h == 0.0) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0; $while (i < f.len - 1) { out[i] <- (f[i + 1] - f[i]) / h; i <- i + 1; } out[f.len - 1] <- 0.0; $ret ADV_OK;
+}
+$fn:"dcalc_diff_backward"(&[float64] f, float64 h, &[float64] out) -> int64 {
+    $if (out.len < f.len || f.len < 2 || h == 0.0) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 1; out[0] <- 0.0; $while (i < f.len) { out[i] <- (f[i] - f[i - 1]) / h; i <- i + 1; } $ret ADV_OK;
+}
+$fn:"dcalc_diff_central"(&[float64] f, float64 h, &[float64] out) -> int64 {
+    $if (out.len < f.len || f.len < 3 || h == 0.0) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 1; out[0] <- 0.0; out[f.len - 1] <- 0.0;
+    $while (i < f.len - 1) { out[i] <- (f[i + 1] - f[i - 1]) / (2.0 * h); i <- i + 1; } $ret ADV_OK;
+}
+$fn:"dcalc_von_neumann_stable"(float64 r) -> bool { $ret r >= 0.0 && r <= 0.5; }
+# one explicit step of u_t = a u_xx with fixed ends: r = a dt / dx^2
+$fn:"dcalc_lattice_pde_step"(&[float64] u, float64 r, &[float64] out) -> int64 {
+    $if (out.len < u.len || u.len < 3) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 1; out[0] <- u[0]; out[u.len - 1] <- u[u.len - 1];
+    $while (i < u.len - 1) { out[i] <- u[i] + r * (u[i + 1] - 2.0 * u[i] + u[i - 1]); i <- i + 1; } $ret ADV_OK;
+}
+# q-derivative of a polynomial given by coefficients c (c[i] x^i) at x, q != 1
+$fn:"dcalc_q_derivative"(&[float64] c, float64 q, float64 x, &float64 out) -> int64 {
+    $if (q == 1.0 || x == 0.0 || c.len < 1) { $ret ADV_E_ARGUMENT; }
+    $var: float64 a <- 0.0; $var: float64 b <- 0.0; $var: float64 xp <- 1.0; $var: float64 qp <- 1.0; $var: int64 i <- 0;
+    $while (i < c.len) { a <- a + c[i] * xp; b <- b + c[i] * xp * qp; xp <- xp * x; qp <- qp * q; i <- i + 1; }
+    *out <- (a - b) / ((1.0 - q) * x); $ret ADV_OK;
+}
+$fn:"ser_barycentric_interpolate"(&[float64] xs, &[float64] ys, float64 x, &float64 out) -> int64 {
+    $var: int64 n <- xs.len;
+    $if (n < 1 || ys.len != n) { $ret ADV_E_LENGTH; }
+    $var: float64 num <- 0.0; $var: float64 den <- 0.0; $var: int64 i <- 0; $var: int64 j <- 0;
+    $while (i < n) {
+        $if (x == xs[i]) { *out <- ys[i]; $ret ADV_OK; }
+        $var: float64 w <- 1.0; j <- 0;
+        $while (j < n) { $if (j != i) { w <- w / (xs[i] - xs[j]); } j <- j + 1; }
+        num <- num + w * ys[i] / (x - xs[i]); den <- den + w / (x - xs[i]); i <- i + 1;
+    }
+    *out <- num / den; $ret ADV_OK;
+}
+# Richardson extrapolation of A(h), A(h/2), ... in place: p is the order of the leading error term; the result is the last table entry
+$fn:"ser_richardson_extrapolate"(&[float64] a, float64 p, &float64 out) -> int64 {
+    $var: int64 n <- a.len;
+    $if (n < 1) { $ret ADV_E_LENGTH; }
+    $var: int64 k <- 1;
+    $while (k < n) {
+        $var: float64 f <- num_pow(2.0, p * (k as float64)); $var: int64 i <- n - 1;
+        $while (i >= k) { a[i] <- (f * a[i] - a[i - 1]) / (f - 1.0); i <- i - 1; }
+        k <- k + 1;
+    }
+    *out <- a[n - 1]; $ret ADV_OK;
+}
+$buf[float64:64] ser_we0; $buf[float64:64] ser_we1; $buf[float64:64] ser_we2;
+# Wynn epsilon algorithm on partial sums (at most 64): the last even column entry is the estimate of the limit
+$fn:"ser_wynn_epsilon"(&[float64] s, &float64 out) -> int64 {
+    $var: int64 n <- s.len;
+    $if (n < 1 || n > 64) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0; $var: float64 best <- s[n - 1];
+    $while (i < n) { ser_we0[i] <- s[i]; ser_we2[i] <- 0.0; i <- i + 1; }
+    $var: int64 m <- n; $var: int64 col <- 0;
+    $while (m > 1) {
+        i <- 0;
+        $while (i < m - 1) {
+            $var: float64 d <- ser_we0[i + 1] - ser_we0[i];
+            $if (d == 0.0) { *out <- best; $ret ADV_OK; }
+            ser_we1[i] <- ser_we2[i + 1] + 1.0 / d; i <- i + 1;
+        }
+        i <- 0; $while (i < m) { ser_we2[i] <- ser_we0[i]; i <- i + 1; }
+        i <- 0; $while (i < m - 1) { ser_we0[i] <- ser_we1[i]; i <- i + 1; }
+        m <- m - 1; col <- col + 1;
+        $if (col % 2 == 0) { best <- ser_we0[m - 1]; }
+    }
+    *out <- best; $ret ADV_OK;
+}
+$fn:"dtr_fwht_sequency"(&[float64] x, int64 n) -> int64 {
+    $if (n < 1 || n > 64 || x.len < n || (n & (n - 1)) != 0) { $ret ADV_E_LENGTH; }
+    $var: int64 h <- 1;
+    $while (h < n) {
+        $var: int64 i <- 0;
+        $while (i < n) { $var: int64 j <- i; $while (j < i + h) { $var: float64 a <- x[j]; $var: float64 b <- x[j + h]; x[j] <- a + b; x[j + h] <- a - b; j <- j + 1; } i <- i + 2 * h; }
+        h <- h * 2;
+    }
+    $var: int64 bits <- 0; $var: int64 t <- n; $while (t > 1) { t <- t // 2; bits <- bits + 1; }
+    $var: int64 k <- 0;
+    $while (k < n) { ser_we0[k] <- x[k]; k <- k + 1; }
+    k <- 0;
+    $while (k < n) {
+        $var: int64 g <- k ^ (k // 2); $var: int64 r <- 0; $var: int64 b <- 0;
+        $var: int64 pw <- 1; $var: int64 pr <- n; $while (b < bits) { pr <- pr // 2; $if ((g // pw) % 2 == 1) { r <- r + pr; } pw <- pw * 2; b <- b + 1; }
+        x[k] <- ser_we0[r];
+        k <- k + 1;
+    }
+    $ret ADV_OK;
+}
+# full linear convolution (the block structure of overlap add changes no value): out has a.len + b.len - 1 entries
+$fn:"dtr_conv_overlap_add"(&[float64] a, &[float64] b, &[float64] out) -> int64 {
+    $if (a.len < 1 || b.len < 1 || out.len < a.len + b.len - 1) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0; $var: int64 j <- 0;
+    $while (i < a.len + b.len - 1) { out[i] <- 0.0; i <- i + 1; }
+    i <- 0; $while (i < a.len) { j <- 0; $while (j < b.len) { out[i + j] <- out[i + j] + a[i] * b[j]; j <- j + 1; } i <- i + 1; }
+    $ret ADV_OK;
+}

@@ -2,7 +2,7 @@
 # gen_stack_fsm_expect.sh [--check] : writes stack_fsm_doc.expect from the transitions of SysDesignStackOrchestratorFSM in the sysdesign document
 # (phase list of the state struct and event list give the numbers; a pair without a transition is -1). --check compares instead of writing.
 HERE=$(cd "$(dirname "$0")" && pwd)
-DOC=${SD_DOC:-$HERE/../../../../docs/std/sysdesign/std-sysdesign-library.md}
+DOC=${SD_DOC:-$HERE/../../../../docs/std/loom/std-loom-sysdgn-library.md}
 T=$(mktemp "${TMPDIR:-/tmp}/sdfsm.XXXXXX") || exit 99
 trap 'rm -f "$T"' EXIT
 awk '

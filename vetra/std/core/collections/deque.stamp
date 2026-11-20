@@ -1,4 +1,4 @@
-# deque.stamp : Deque (std-collections-library 2.2, 2.3) and BoundedDeque (std-collections-abc-library 2.6, 6.5) for every element type of stamp.list.
+# deque.stamp : Deque (std-collections-library 2.2, 2.3) and BoundedDeque (std-collections-library 2.6, 6.5) for every element type of stamp.list.
 # A power of two ring over a CollStore: logical index i lives at physical (head + i) & (cap - 1); growth doubles the capacity and re-linearises the
 # ring (head becomes 0). In over mode the usable capacity is the largest power of two that fits the region; a full ring answers ERR_COLL_FULL.
 $import: ./errors;
@@ -351,7 +351,7 @@ $fn:"Deque_@S@_release"(&Deque_@S@ d) {
 }
 
 # ---- BoundedDeque: a Deque with an optional maximum length (bounded = false: unbounded). An append at a full deque evicts the opposite end;
-# maxlen 0 discards every append; a negative maxlen is ERR_COLABC_INVALID_ARGUMENT.
+# maxlen 0 discards every append; a negative maxlen is ERR_COLLECTION_INTERFACE_INVALID_ARGUMENT.
 $struct:BoundedDeque_@S@ {
     Deque_@S@ d;
     uint64 maxlen;
@@ -462,7 +462,7 @@ $fn:"BoundedDeque_@S@_rotate"(&BoundedDeque_@S@ b, int64 n) {
     $ret;
 }
 
-# remove(b, x): removes the first occurrence, ERR_COLABC_VALUE_NOT_FOUND when absent
+# remove(b, x): removes the first occurrence, ERR_COLLECTION_INTERFACE_VALUE_NOT_FOUND when absent
 $fn:"BoundedDeque_@S@_remove"(&BoundedDeque_@S@ b, @T@ x) -> int64 {
     $var: uint64 ix <- 0;
     $var: uint64 old <- 0;
@@ -472,7 +472,7 @@ $fn:"BoundedDeque_@S@_remove"(&BoundedDeque_@S@ b, @T@ x) -> int64 {
     $ret Deque_@S@_remove(&b.d, ix, &old);
 }
 
-# index(b, x, start, stop, out): first index in [start, stop) (stop clamps to len); start > stop or start >= len is ERR_COLABC_VALUE_NOT_FOUND
+# index(b, x, start, stop, out): first index in [start, stop) (stop clamps to len); start > stop or start >= len is ERR_COLLECTION_INTERFACE_VALUE_NOT_FOUND
 $fn:"BoundedDeque_@S@_index"(&BoundedDeque_@S@ b, @T@ x, uint64 start, uint64 stop, &uint64 out) -> int64 {
     $var: uint64 i <- start;
     $var: uint64 end <- stop;

@@ -197,7 +197,7 @@ vetra/
 │   └── testing_bench/                       # `$test`, `$bench`, fuzzing, property testing & coverage runner
 │
 ├── std/                                         # All 136 Pure-Vetra Standard Library implementations (13 domains); README.md BUILT; each module = facade <module>.vtra + parts folder <module>/ (Section 2.1)
-│   ├── core/                                    # 39 modules: algo, clib, collections, collections_abc, compress,
+│   ├── core/                                    # 39 modules: algo, clib, collections, compress,
 │   │                                            #+ concepts_traits, concurrency, debug, decorators, encoding, errors,
 │   │                                            #+ exceptions, flowchart, fs, functional_dataclasses, future_typing_annotations,
 │   │                                            #+ generics_templates, hash, hooks, io, iterators_algorithms, lint_analysis, mem,
@@ -208,11 +208,9 @@ vetra/
 │   │                                            #+ parquet_arrow, pdf_docx, sqlite_hdf5_binary, text_markdown, xml_html, yaml_toml_ini
 │   ├── crypto/                                  # 9 modules: core, dh_ecc, hash_kdf, math_rng, pq_protocols,
 │   │                                            #+ symmetric, x509_pki, zk_mpc_fhe, ssl_tls
-│   ├── net/                                     # 4 modules: net, automation, http_client, browser_scraping
-│   ├── db/                                      # 5 modules: core, sqlalchemy, orm, nosql, dataframe
-│   ├── math/                                    # 17 modules (+3 catalog modules, below): math, numerics, advanced_math, advmath_calculus_limits, advmath_combinatorics_prob,
-│   │   │                                        #+ advmath_diffeq, advmath_geometry_fields, advmath_roots_optimize, advmath_series_approx,
-│   │   │                                        #+ catalog modules (add-only): advmath_discrete_math, advmath_discrete_calculus, advmath_discrete_transforms
+│   ├── net/                                     # 1 module: net (parts incl. http_client_*, automation_*, browser_scraping_*)
+│   ├── db/                                      # 4 modules: core, orm (incl. sql_* parts), nosql, dataframe
+│   ├── math/                                    # 11 modules: math, numerics, advanced_math (all areas), advanced_math_float,
 │   │   │                                        #+ linalg_decompositions_solvers, linalg_polynomials, linalg_tensors, linalg_vectors_matrices,
 │   │   │                                        #+ matrix_tensor, signals, transforms, control
 │   │   └── lookup/                              # PROVISIONAL (structure only, not built): 2^n geometric-progression lookup tables, O(1) index + 1-FMA interpolation
@@ -455,7 +453,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`strings-and-encoding.md`](../conventions/strings-and-encoding.md) | `compiler/lexer/src/scanner.vtra`, `std/core/strings_format.vtra` |
 | [`struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md) | `compiler/ast/src/decls.vtra`, `compiler/sema/src/anti_dunder_audit.vtra` |
 | [`byte-dtype-and-operations.md`](../conventions/byte-dtype-and-operations.md) | `compiler/lexer/src/scalars.vtra`, `compiler/sema/src/type_resolver.vtra` |
-| [`caching-and-model-state-cache-conventions.md`](../conventions/caching-and-model-state-cache-conventions.md) | `engines/cache/*.vtra`, `std/cache/model_state_and_prompt.vtra` |
+| [`caching-and-model-state-cache-conventions.md`](../conventions/caching-and-model-state-cache-conventions.md) | `engines/cache/*.vtra`, `std/cache/cache/` (parts schema, state, presets, prompt) |
 | [`complex-dtype-and-operations.md`](../conventions/complex-dtype-and-operations.md) | `compiler/lexer/src/scalars.vtra`, `compiler/sema/src/type_resolver.vtra` |
 | [`dsa-containers-and-algorithms-conventions.md`](../conventions/dsa-containers-and-algorithms-conventions.md) | `engines/dsa/*.vtra`, `std/dsa/containers.vtra`, `std/dsa/algorithms.vtra` |
 | [`fraction-and-decimal-dtypes-and-operations.md`](../conventions/fraction-and-decimal-dtypes-and-operations.md) | `compiler/lexer/src/scalars.vtra`, `compiler/sema/src/type_resolver.vtra` |
@@ -467,8 +465,8 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | Specification Document | `vetra/` Implementation Target |
 | :--- | :--- |
 | [`compilation-engine.md`](../engines/compilation-engine.md) | `compiler/{diagnostics,lexer,ast,parser,sema,vir,backends,obj,driver}/src/*.vtra`, `platform/vdk/compilation.vtra` (the engine facade built beside `compiler/`), `compiler/vir/src/async_lowering.vtra` (asynchronous compilation passes, non-blocking pipeline lowering & deterministic codegen) |
-| [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | `engines/advmath/{common,calculus,series_algebra,transforms,discrete}/src/*.vtra` (advanced math engine modules built from the catalogs; an engine folder per family) |
-| [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | `engines/advmath/float_methods/` (float method helper package of the advmath engine) |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `engines/advmath/{common,calculus,series_algebra,transforms,discrete}/src/*.vtra` (advanced math engine modules built from the catalogs; an engine folder per family) |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `engines/advmath/float_methods/` (float method helper package of the advmath engine) |
 | [`database-engine.md`](../engines/database-engine.md) | `engines/database/*.vtra` (non-blocking async I/O, zero-wait B+Tree/LSM writes over free `$vmem`, async MVCC transaction commit) |
 | [`debug-engine.md`](../engines/debug-engine.md) | `platform/vvm/debugger/*.vtra` (asynchronous TTD tracing, Ring-0 `__pipeline__` state inspector, hardware watchpoint non-blocking monitors) |
 | [`execution-engine.md`](../engines/execution-engine.md) | `platform/vvm/executor/*.vtra` (host singleton `$vmem`, Ring-0 `__pipeline__` PB-FCFE waitlist, self-sustaining kernel rate limiter, elastic worker pools, OS giveaway, catastrophic synchronous fallback) |
@@ -498,15 +496,14 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 ### `std/core/` (39 Specs + 2 rule-book index modules -> `vetra/std/core/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
-| [`complex-dtype-and-operations.md`](../conventions/complex-dtype-and-operations.md) | `std/core/complex/vpi.vtra` (resolved: lives in `std/core`, built as the directory package `std/core/complex/` with vpi.vtra; the lexer and sema entries of Section 3.1 are compiler support only) |
-| [`byte-dtype-and-operations.md`](../conventions/byte-dtype-and-operations.md) | `std/core/byte_dtype/vpi.vtra` (resolved: lives in `std/core`, directory package `std/core/byte_dtype/`; same split as complex) |
-| [`fraction-and-decimal-dtypes-and-operations.md`](../conventions/fraction-and-decimal-dtypes-and-operations.md) | `std/core/fraction/vpi.vtra`, `std/core/decimal/vpi.vtra` (resolved: one spec, two directory packages in `std/core/`; same split as complex; tag blocks 0xB_ fraction and 0xC_ decimal) |
+| [`complex-dtype-and-operations.md`](../conventions/complex-dtype-and-operations.md) | `std/core/scalar_dtypes/vpi.vtra` (resolved: lives in `std/core`, built as the part group `complex_*` of the directory package `std/core/scalar_dtypes/`; the lexer and sema entries of Section 3.1 are compiler support only) |
+| [`byte-dtype-and-operations.md`](../conventions/byte-dtype-and-operations.md) | `std/core/scalar_dtypes/vpi.vtra` (resolved: lives in `std/core`, part group `byte_*` of the directory package `std/core/scalar_dtypes/`) |
+| [`fraction-and-decimal-dtypes-and-operations.md`](../conventions/fraction-and-decimal-dtypes-and-operations.md) | `std/core/scalar_dtypes/vpi.vtra` (resolved: one spec, part groups `fraction_*` and `decimal_*` of the directory package `std/core/scalar_dtypes/`; tag blocks 0xB_ fraction and 0xC_ decimal) |
 | [`string-dtype-and-operations.md`](../conventions/string-dtype-and-operations.md) | `std/core/string_dtype/vpi.vtra` (resolved 2026-11-19: lives in `std/core`; `strings_format` keeps the formatting library) |
 | [`stack-container-and-operations.md`](../conventions/stack-container-and-operations.md) | `std/core/stack/vpi.vtra` (resolved 2026-11-19: lives in `std/core`; `std/dsa` re-exports it) |
 | [`std-algo-library.md`](../std/core/std-algo-library.md) | `algo.vtra` |
 | [`std-algo-library.md`](../std/core/std-algo-library.md) | `std/core/sync_lazy/` (lazy initialisation helper package of the sync module) |
 | [`std-clib-library.md`](../std/core/std-clib-library.md) | `clib.vtra` |
-| [`std-collections-abc-library.md`](../std/core/std-collections-abc-library.md) | `collections_abc.vtra` |
 | [`std-collections-library.md`](../std/core/std-collections-library.md) | `collections.vtra` |
 | [`std-compress-library.md`](../std/core/std-compress-library.md) | `compress.vtra` |
 | [`std-concepts-and-traits-library.md`](../std/core/std-concepts-and-traits-library.md) | `concepts_traits.vtra` |
@@ -557,7 +554,6 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-stats-basic-library.md`](../std/core/std-stats-basic-library.md) | `stats_basic.vtra` |
 | [`std-user-credentials-library.md`](../std/core/std-user-credentials-library.md) | `user_credentials.vtra` |
 | [`std-os-services-library.md`](../std/core/std-os-services-library.md) | `os_services.vtra` |
-| [`std-fs-utils-library.md`](../std/core/std-fs-utils-library.md) | `fs_utils.vtra` |
 | [`std-unix-services-library.md`](../std/core/std-unix-services-library.md) | `unix_services.vtra` |
 | [`std-logging-lib-library.md`](../std/core/std-logging-lib-library.md) | `logging_lib.vtra` |
 | [`std-diagnostics-library.md`](../std/core/std-diagnostics-library.md) | `diagnostics.vtra` |
@@ -602,9 +598,6 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 ### `std/net/` (4 Specs -> `vetra/std/net/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
-| [`std-browser-scraping-library.md`](../std/net/std-browser-scraping-library.md) | `browser_scraping.vtra` |
-| [`std-http-client-library.md`](../std/net/std-http-client-library.md) | `http_client.vtra` |
-| [`std-net-automation-library.md`](../std/net/std-net-automation-library.md) | `automation.vtra` |
 | [`std-net-library.md`](../std/net/std-net-library.md) | `net.vtra` |
 
 ### `std/db/` (5 Specs -> `vetra/std/db/`)
@@ -614,18 +607,12 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-db-library.md`](../std/db/std-db-library.md) | `core.vtra` |
 | [`std-db-nosql-library.md`](../std/db/std-db-nosql-library.md) | `nosql.vtra` |
 | [`std-db-orm-library.md`](../std/db/std-db-orm-library.md) | `orm.vtra` |
-| [`std-db-sqlalchemy-library.md`](../std/db/std-db-sqlalchemy-library.md) | `sqlalchemy.vtra` |
 
 ### `std/math/` (17 Specs -> `vetra/std/math/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
 | [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `advanced_math.vtra` |
-| [`std-advmath-calculus-limits-library.md`](../std/math/std-advmath-calculus-limits-library.md) | `advmath_calculus_limits.vtra` |
-| [`std-advmath-combinatorics-prob-library.md`](../std/math/std-advmath-combinatorics-prob-library.md) | `advmath_combinatorics_prob.vtra` |
-| [`std-advmath-diffeq-library.md`](../std/math/std-advmath-diffeq-library.md) | `advmath_diffeq.vtra` |
-| [`std-advmath-geometry-fields-library.md`](../std/math/std-advmath-geometry-fields-library.md) | `advmath_geometry_fields.vtra` |
-| [`std-advmath-roots-optimize-library.md`](../std/math/std-advmath-roots-optimize-library.md) | `advmath_roots_optimize.vtra` |
-| [`std-advmath-series-approx-library.md`](../std/math/std-advmath-series-approx-library.md) | `advmath_series_approx.vtra` |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `advanced_math_float.vtra` |
 | [`std-control-library.md`](../std/math/std-control-library.md) | `control.vtra` |
 | [`std-linalg-decompositions-solvers-library.md`](../std/math/std-linalg-decompositions-solvers-library.md) | `linalg_decompositions_solvers.vtra` |
 | [`std-linalg-polynomials-library.md`](../std/math/std-linalg-polynomials-library.md) | `linalg_polynomials.vtra` |
@@ -636,12 +623,9 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-numerics-library.md`](../std/math/std-numerics-library.md) | `numerics.vtra` |
 | [`std-signals-library.md`](../std/math/std-signals-library.md) | `signals.vtra` |
 | [`std-transforms-library.md`](../std/math/std-transforms-library.md) | `transforms.vtra` |
-| [`std-advmath-discrete-math-library.md`](../std/math/std-advmath-discrete-math-library.md) | `advmath_discrete_math.vtra` |
-| [`std-advmath-discrete-calculus-library.md`](../std/math/std-advmath-discrete-calculus-library.md) | `advmath_discrete_calculus.vtra` |
-| [`std-advmath-discrete-transforms-library.md`](../std/math/std-advmath-discrete-transforms-library.md) | `advmath_discrete_transforms.vtra` |
-| [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | index only, no module |
-| [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | `std/math/advmath_catalog.vtra` (data module holding the index rows and method names), `std/math/advmath_common/*.vtra` (shared scalar slot parts: fixed point, rational, gate) |
-| [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | `std/math/advmath_float/`, `std/math/advmath_symbolic/`, `std/math/numerics_float/` (float and symbolic helper packages of the math modules; each a directory package) |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | index only, no module |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `std/math/advanced_math/` part `catalog_rows` (data module holding the index rows and method names), `std/math/advanced_math_common/*.vtra` (shared scalar slot parts: fixed point, rational, gate; a plain folder, not a package, so the other math modules can import it without an import cycle) |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `std/math/advanced_math_float/` (parts `float_*`, `symbolic_*`), `std/math/numerics_float/` (float and symbolic helper packages of the math modules; each a directory package) |
 
 ### `std/ml-dl/` (15 Specs -> `vetra/std/ml_dl/`)
 | Specification | Target `.vtra` module |
@@ -727,12 +711,10 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-trees-containers-library.md`](../std/graphs/std-trees-containers-library.md) | `trees_containers.vtra` |
 | [`std-graphs-vgr-format.md`](../std/graphs/std-graphs-vgr-format.md) | `vgr.vtra` |
 
-### `std/cache/` (3 Specs -> `vetra/std/cache/`)
+### `std/cache/` (1 Spec -> `vetra/std/cache/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
 | [`std-cache-library.md`](../std/cache/std-cache-library.md) | `cache.vtra` |
-| [`std-cache-general-and-distributed-library.md`](../std/cache/std-cache-general-and-distributed-library.md) | `general_and_distributed.vtra` |
-| [`std-cache-model-state-and-prompt-library.md`](../std/cache/std-cache-model-state-and-prompt-library.md) | `model_state_and_prompt.vtra` |
 
 ### `std/dsa/` (3 Specs -> `vetra/std/dsa/`)
 | Specification | Target `.vtra` module |
@@ -744,9 +726,9 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 ### `std/loom/` (3 sysdgn Specs -> `vetra/std/loom/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
-| [`std-sysdesign-library.md`](../std/sysdesign/std-sysdesign-library.md) | `sysdgn.vtra` |
-| [`std-sysdesign-components-and-builders-library.md`](../std/sysdesign/std-sysdesign-components-and-builders-library.md) | `sysdgn.vtra` |
-| [`std-sysdesign-nodes-daemons-and-dcompute-library.md`](../std/sysdesign/std-sysdesign-nodes-daemons-and-dcompute-library.md) | `sysdgn.vtra` |
+| [`std-loom-sysdgn-library.md`](../std/loom/std-loom-sysdgn-library.md) | `sysdgn.vtra` |
+| [`std-loom-sysdgn-components-and-builders-library.md`](../std/loom/std-loom-sysdgn-components-and-builders-library.md) | `sysdgn.vtra` |
+| [`std-loom-sysdgn-nodes-daemons-and-dcompute-library.md`](../std/loom/std-loom-sysdgn-nodes-daemons-and-dcompute-library.md) | `sysdgn.vtra` |
 
 ### `std/loom/` (20 Specs -> `vetra/std/loom/`)
 | Specification | Target `.vtra` module |

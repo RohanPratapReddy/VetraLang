@@ -1,0 +1,132 @@
+# advanced_math/roots_optimize_solve.vtra : root finding and one dimensional optimisation on polynomials, integers and Q32.32 samples. The function slot is a polynomial (coefficients low to high, Q32.32).
+#   root_bisect_fx(p, n, lo, hi, iters, &out)  sign change required (ADV_E_DOMAIN otherwise)   root_newton_fx(p, n, x0, iters, &out)  (derivative zero is ADV_E_SINGULAR)
+#   root_secant_fx(p, n, x0, x1, iters, &out)  root_isqrt_newton(n, &out) integer Newton square root   root_rational(p, n, &Rat out) -> first rational root of an integer polynomial or ADV_E_DOMAIN
+#   root_golden_fx(p, n, lo, hi, iters, &out)  minimum of a polynomial on an interval   root_ternary_int(p, n, lo, hi, &out) exact integer minimiser of a convex integer polynomial
+#   root_fixed_point_fx(p, n, x0, iters, &out)  iteration x <- p(x)   root_count_sign_changes(p, n)
+$import: ../advanced_math_common/gate;
+$import: ../advanced_math_common/fixed;
+$import: ../advanced_math_common/rational;
+$import: ../linalg_polynomials/intpoly;
+$import: ./calculus_limits_dual;
+$import: ../math/numtheory;
+$import: ../math/int_wide;
+
+$fn:"root_bisect_fx"(&[int64] p, int64 n, int64 lo, int64 hi, int64 iters, &int64 out) -> int64 {
+    $var: int64 a <- lo; $var: int64 b <- hi; $var: int64 fa <- poly_eval_fx(p, n, lo); $var: int64 fb <- poly_eval_fx(p, n, hi); $var: int64 m <- 0; $var: int64 fm <- 0; $var: int64 i <- 0;
+    $if (fa == 0) { *out <- lo; $ret ADV_OK; }
+    $if (fb == 0) { *out <- hi; $ret ADV_OK; }
+    $if ((fa < 0) == (fb < 0)) { $ret ADV_E_DOMAIN; }
+    $while (i < iters) {
+        m <- a + (b - a) // 2; fm <- poly_eval_fx(p, n, m);
+        $if (fm == 0) { *out <- m; $ret ADV_OK; }
+        $if ((fm < 0) == (fa < 0)) { a <- m; fa <- fm; } $else { b <- m; }
+        i <- i + 1;
+    }
+    *out <- a + (b - a) // 2;
+    $ret ADV_OK;
+}
+
+$fn:"root_newton_fx"(&[int64] p, int64 n, int64 x0, int64 iters, &int64 out) -> int64 {
+    $var: int64 x <- x0; $var: int64 v <- 0; $var: int64 s <- 0; $var: int64 q <- 0; $var: int64 i <- 0;
+    $while (i < iters) {
+        calc_poly_derivative_at_fx(p, n, x, &v, &s);
+        $if (v == 0) { *out <- x; $ret ADV_OK; }
+        $if (s == 0) { $ret ADV_E_SINGULAR; }
+        $if (fx_div(v, s, &q) != 0) { $ret ADV_E_OVERFLOW; }
+        $if (q == 0) { *out <- x; $ret ADV_OK; }
+        x <- x - q; i <- i + 1;
+    }
+    *out <- x;
+    $ret ADV_OK;
+}
+
+$fn:"root_secant_fx"(&[int64] p, int64 n, int64 x0, int64 x1, int64 iters, &int64 out) -> int64 {
+    $var: int64 a <- x0; $var: int64 b <- x1; $var: int64 fa <- poly_eval_fx(p, n, x0); $var: int64 fb <- poly_eval_fx(p, n, x1); $var: int64 q <- 0; $var: int64 c <- 0; $var: int64 i <- 0;
+    $while (i < iters && fb != fa) {
+        $if (fx_div(fx_mul(fb, b - a), fb - fa, &q) != 0) { $ret ADV_E_OVERFLOW; }
+        c <- b - q; a <- b; fa <- fb; b <- c; fb <- poly_eval_fx(p, n, b);
+        $if (fb == 0) { *out <- b; $ret ADV_OK; }
+        i <- i + 1;
+    }
+    *out <- b;
+    $ret ADV_OK;
+}
+
+$fn:"root_isqrt_newton"(uint64 n, &uint64 out) -> int64 { *out <- math_isqrt_u64(n); $ret ADV_OK; }
+
+$fn:"root_ipow"(int64 b, int64 e) -> int64 { $var: int64 r <- 1; $var: int64 i <- 0; $while (i < e) { r <- r * b; i <- i + 1; } $ret r; }
+$fn:"root_abs"(int64 v) -> int64 { $if (v < 0) { $ret 0 - v; } $ret v; }
+
+# rational root theorem: candidates +-a/b with a | p[0] and b | p[n-1]; the polynomial is evaluated exactly (coefficients up to 1000000 in magnitude, degree up to 6)
+$fn:"root_rational"(&[int64] p, int64 n, &Rat out) -> int64 {
+    $var: int64 lo <- 0; $var: int64 hi <- n - 1; $var: int64 a <- 0; $var: int64 b <- 0; $var: Rat r; $var: int64 k <- 0; $var: int64 acc <- 0; $var: int64 sg <- 0; $var: int64 num <- 0;
+    $while (lo < n && p[lo] == 0) { lo <- lo + 1; }
+    $if (lo == n) { $ret ADV_E_DOMAIN; }
+    $if (lo > 0) { *out <- rat_from_int(0); $ret ADV_OK; }
+    $while (hi > 0 && p[hi] == 0) { hi <- hi - 1; }
+    $if (root_abs(p[0]) > 1000000 || root_abs(p[hi]) > 1000000 || hi > 6) { $ret ADV_E_OVERFLOW; }
+    a <- 1;
+    $while (a <= root_abs(p[0])) {
+        $if (p[0] % a == 0) {
+            b <- 1;
+            $while (b <= root_abs(p[hi])) {
+                $if (p[hi] % b == 0 && math_gcd_i64(a, b) == 1) {
+                    sg <- 0;
+                    $while (sg < 2) {
+                        num <- a; $if (sg == 1) { num <- 0 - a; }
+                        acc <- 0; k <- 0;
+                        $while (k <= hi) { acc <- acc + p[k] * root_ipow(num, k) * root_ipow(b, hi - k); k <- k + 1; }
+                        $if (acc == 0) { rat_make(num, b, &r); *out <- r; $ret ADV_OK; }
+                        sg <- sg + 1;
+                    }
+                }
+                b <- b + 1;
+            }
+        }
+        a <- a + 1;
+    }
+    $ret ADV_E_DOMAIN;
+}
+
+$fn:"root_golden_fx"(&[int64] p, int64 n, int64 lo, int64 hi, int64 iters, &int64 out) -> int64 {
+    $var: int64 a <- lo; $var: int64 b <- hi; $var: int64 c <- 0; $var: int64 d <- 0; $var: int64 i <- 0; $var: int64 invphi <- 2654435769;
+    $if (hi <= lo) { $ret ADV_E_ARGUMENT; }
+    $while (i < iters) {
+        c <- b - fx_mul(b - a, invphi); d <- a + fx_mul(b - a, invphi);
+        $if (poly_eval_fx(p, n, c) < poly_eval_fx(p, n, d)) { b <- d; } $else { a <- c; }
+        i <- i + 1;
+    }
+    *out <- a + (b - a) // 2;
+    $ret ADV_OK;
+}
+
+# integer ternary search for the minimiser of a convex integer polynomial on [lo, hi]
+$fn:"root_ternary_int"(&[int64] p, int64 n, int64 lo, int64 hi, &int64 out) -> int64 {
+    $var: int64 a <- lo; $var: int64 b <- hi; $var: int64 m1 <- 0; $var: int64 m2 <- 0; $var: int64 f1 <- 0; $var: int64 f2 <- 0;
+    $if (hi < lo) { $ret ADV_E_ARGUMENT; }
+    $while (b - a > 2) {
+        m1 <- a + (b - a) // 3; m2 <- b - (b - a) // 3;
+        $if (poly_eval(p, n, m1, &f1) != 0 || poly_eval(p, n, m2, &f2) != 0) { $ret ADV_E_OVERFLOW; }
+        $if (f1 < f2) { b <- m2 - 1; } $else { $if (f1 > f2) { a <- m1 + 1; } $else { a <- m1; b <- m2; } }
+    }
+    m1 <- a; poly_eval(p, n, a, &f1);
+    $while (a <= b) { poly_eval(p, n, a, &f2); $if (f2 < f1) { f1 <- f2; m1 <- a; } a <- a + 1; }
+    *out <- m1;
+    $ret ADV_OK;
+}
+
+$fn:"root_fixed_point_fx"(&[int64] p, int64 n, int64 x0, int64 iters, &int64 out) -> int64 {
+    $var: int64 x <- x0; $var: int64 i <- 0; $var: int64 nx <- 0;
+    $while (i < iters) { nx <- poly_eval_fx(p, n, x); $if (nx == x) { i <- iters; } x <- nx; i <- i + 1; }
+    *out <- x;
+    $ret ADV_OK;
+}
+
+$fn:"root_count_sign_changes"(&[int64] p, int64 n) -> int64 {
+    $var: int64 i <- 0; $var: int64 last <- 0; $var: int64 c <- 0;
+    $while (i < n) {
+        $if (p[i] != 0) { $if (last != 0 && ((p[i] < 0) != (last < 0))) { c <- c + 1; } last <- p[i]; }
+        i <- i + 1;
+    }
+    $ret c;
+}

@@ -1,7 +1,7 @@
 # Vetra Standard Library: `$std::sysdesign::components` & `$std::sysdesign::hash` — All 21 Classic System-Design Components
 
 > **Package:** `$std::sysdesign::components` & `$std::sysdesign::hash`  
-> **Parent Umbrella:** [std-sysdesign-library.md](file:///root/projects/Vetra/docs/std/sysdesign/std-sysdesign-library.md)  
+> **Parent Umbrella:** [std-loom-sysdgn-library.md](file:///root/projects/Vetra/docs/std/loom/std-loom-sysdgn-library.md)  
 > **Backing Engine:** `SystemDesignMeshEngine` (`0xFB02`), `swarm-hash`, `swarm-node-runtime`  
 > **Conventions Enforced:** `$struct` + `$impl` + `$cls` composition (`Rule R3-1`: implicit `$cslf` receiver, zero explicit `self` parameters), square-bracket arrays (`Arr[dtype:size]`) and generics (`Type[T]`), 6-tier `$vmem`, and Hyper-Async (`COMPUTE` / `ASYNC` / `SYNC-GATE`).
 

@@ -1,0 +1,261 @@
+$lang: 6;
+# advanced_math_float/symbolic_calc.vtra : catalog methods of the calculus and series rows (derivative, gradient, jacobian, hessian, integrate, limit, residue, curl, divergence, series).
+# Text interfaces: expr is source text, results are printed into out with length *n; several expressions are separated by ';' and entries of a row by ','.
+$import: ../advanced_math_common/gate;
+$import: ../numerics_float;
+$import: ../advanced_math_float;
+$import: ./symbolic_expr;
+$fn:"acat_derivative_text"(str expr, int64 var, &[uint8] out, &int64 n) -> int64 {
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 d <- sy_diff(e, var); $if (sy_cnt[1] != 0) { $ret ADV_E_OVERFLOW; }
+    $ret sy_print(d, out, n);
+}
+$fn:"acat_gradient_text"(str expr, str vars, &[uint8] out, &int64 n) -> int64 {
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 i <- 0; *n <- 0;
+    $while (i < vars.len) {
+        $if (i > 0) { sy_put(out, n, ';'); }
+        $var: int64 d <- sy_diff(e, (vars[i] as int64) - 97); sy_print_at(d, 0, out, n); i <- i + 1;
+    }
+    $ret ADV_OK;
+}
+# exprs: f1;f2;...  -> rows ';' and entries ','
+$fn:"acat_jacobian_text"(str exprs, str vars, &[uint8] out, &int64 n) -> int64 {
+    sy_reset(); $var: int64 pos <- 0; $var: int64 e <- 0; $var: int64 st <- 0; $var: int64 i <- 0; *n <- 0; $var: bool first <- true;
+    $while (true) {
+        st <- sy_parse_at(exprs, &pos, &e); $if (st != ADV_OK) { $ret st; }
+        $if (!first) { sy_put(out, n, ';'); } first <- false;
+        i <- 0; $while (i < vars.len) { $if (i > 0) { sy_put(out, n, ','); } sy_print_at(sy_diff(e, (vars[i] as int64) - 97), 0, out, n); i <- i + 1; }
+        $if (pos >= exprs.len) { $break; }
+        pos <- pos + 1;
+    }
+    $ret ADV_OK;
+}
+$fn:"acat_hessian_text"(str expr, str vars, &[uint8] out, &int64 n) -> int64 {
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 i <- 0; $var: int64 j <- 0; *n <- 0;
+    $while (i < vars.len) {
+        $if (i > 0) { sy_put(out, n, ';'); }
+        $var: int64 di <- sy_diff(e, (vars[i] as int64) - 97); j <- 0;
+        $while (j < vars.len) { $if (j > 0) { sy_put(out, n, ','); } sy_print_at(sy_diff(di, (vars[j] as int64) - 97), 0, out, n); j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret ADV_OK;
+}
+# divergence of (f1;f2;f3) over the variables x, y, z
+$fn:"acat_divergence_text"(str comps, &[uint8] out, &int64 n) -> int64 {
+    sy_reset(); $var: int64 pos <- 0; $var: int64 e <- 0; $var: int64 st <- 0; $var: int64 k <- 0; $var: int64 sum <- sy_const(0.0);
+    $while (true) {
+        st <- sy_parse_at(comps, &pos, &e); $if (st != ADV_OK) { $ret st; }
+        sum <- sy_add(sum, sy_diff(e, 23 + k)); k <- k + 1;
+        $if (pos >= comps.len || k >= 3) { $break; }
+        pos <- pos + 1;
+    }
+    $ret sy_print(sum, out, n);
+}
+$buf[int64:4] ac_comp;
+$fn:"acat_curl_text"(str comps, &[uint8] out, &int64 n) -> int64 {
+    sy_reset(); $var: int64 pos <- 0; $var: int64 st <- 0; $var: int64 k <- 0; $var: int64 e <- 0;
+    $while (k < 3) {
+        st <- sy_parse_at(comps, &pos, &e); $if (st != ADV_OK) { $ret st; }
+        ac_comp[k] <- e; k <- k + 1;
+        $if (k < 3) { $if (pos >= comps.len) { $ret ADV_E_ARGUMENT; } pos <- pos + 1; }
+    }
+    $var: int64 cx <- sy_sub(sy_diff(ac_comp[2], 24), sy_diff(ac_comp[1], 25));
+    $var: int64 cy <- sy_sub(sy_diff(ac_comp[0], 25), sy_diff(ac_comp[2], 23));
+    $var: int64 cz <- sy_sub(sy_diff(ac_comp[1], 23), sy_diff(ac_comp[0], 24));
+    *n <- 0; sy_print_at(cx, 0, out, n); sy_put(out, n, ';'); sy_print_at(cy, 0, out, n); sy_put(out, n, ';'); sy_print_at(cz, 0, out, n);
+    $ret ADV_OK;
+}
+# antiderivative by rules (sums, constants, powers, linear substitutions, sin cos exp, 1/x, log); -1 when no rule applies
+$fn:"sy_integrate"(int64 e, int64 v) -> int64 {
+    $var: int64 op <- sy_op[e]; $var: int64 a <- sy_a[e]; $var: int64 b <- sy_b[e]; $var: float64 k <- 0.0;
+    $var: int64 x <- sy_var(v);
+    $if (!sy_has(e, v)) { $ret sy_mul(e, x); }
+    $if (op == 1) { $ret sy_div(sy_pow(x, sy_const(2.0)), sy_const(2.0)); }
+    $if (op == 2 || op == 3) {
+        $var: int64 l <- sy_integrate(a, v); $var: int64 r <- sy_integrate(b, v);
+        $if (l < 0 || r < 0) { $ret 0 - 1; }
+        $if (op == 2) { $ret sy_add(l, r); } $ret sy_sub(l, r);
+    }
+    $if (op == 7) { $var: int64 l <- sy_integrate(a, v); $if (l < 0) { $ret 0 - 1; } $ret sy_neg(l); }
+    $if (op == 4) {
+        $if (!sy_has(a, v)) { $var: int64 r <- sy_integrate(b, v); $if (r < 0) { $ret 0 - 1; } $ret sy_mul(a, r); }
+        $if (!sy_has(b, v)) { $var: int64 l <- sy_integrate(a, v); $if (l < 0) { $ret 0 - 1; } $ret sy_mul(b, l); }
+        $ret 0 - 1;
+    }
+    $if (op == 5) {
+        $if (!sy_has(b, v)) { $var: int64 l <- sy_integrate(a, v); $if (l < 0) { $ret 0 - 1; } $ret sy_div(l, b); }
+        $if (!sy_has(a, v) && sy_slope(b, v, &k) == ADV_OK && k != 0.0) { $ret sy_mul(sy_div(a, sy_const(k)), sy_fn(11, b)); }
+        $ret 0 - 1;
+    }
+    $if (op == 6) {
+        $if (sy_is_const(b) && sy_slope(a, v, &k) == ADV_OK && k != 0.0) {
+            $if (sy_v[b] == 0.0 - 1.0) { $ret sy_div(sy_fn(11, a), sy_const(k)); }
+            $ret sy_div(sy_pow(a, sy_const(sy_v[b] + 1.0)), sy_const(k * (sy_v[b] + 1.0)));
+        }
+        $ret 0 - 1;
+    }
+    $if (op == 11 && a == x) { $ret sy_sub(sy_mul(x, e), x); }
+    $if (sy_slope(a, v, &k) == ADV_OK && k != 0.0) {
+        $if (op == 8) { $ret sy_div(sy_neg(sy_fn(9, a)), sy_const(k)); }
+        $if (op == 9) { $ret sy_div(sy_fn(8, a), sy_const(k)); }
+        $if (op == 10) { $ret sy_div(e, sy_const(k)); }
+    }
+    $ret 0 - 1;
+}
+$fn:"acat_integrate_text"(str expr, int64 var, &[uint8] out, &int64 n) -> int64 {
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 r <- sy_integrate(e, var); $if (sy_cnt[1] != 0) { $ret ADV_E_OVERFLOW; }
+    $if (r < 0) { $ret ADV_E_GATE; }
+    $ret sy_print(r, out, n);
+}
+$buf[float64:26] ac_vars;
+$fn:"acat_integrate_numeric_text"(str expr, int64 var, float64 lo, float64 hi, int64 panels, &float64 out) -> int64 {
+    $if (panels < 2 || panels % 2 != 0) { $ret ADV_E_ARGUMENT; }
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 i <- 0; $while (i < 26) { ac_vars[i] <- 0.0; i <- i + 1; }
+    $var: float64 h <- (hi - lo) / (panels as float64); $var: float64 s <- 0.0; i <- 0;
+    $while (i <= panels) {
+        $var: float64 fv <- 0.0; ac_vars[var] <- lo + h * (i as float64); st <- sy_eval(e, ac_vars[0:26], &fv); $if (st != ADV_OK) { $ret st; }
+        $var: float64 wg <- 2.0; $if (i == 0 || i == panels) { wg <- 1.0; } $else { $if (i % 2 == 1) { wg <- 4.0; } }
+        s <- s + wg * fv; i <- i + 1;
+    }
+    *out <- s * h / 3.0; $ret ADV_OK;
+}
+$fn:"acat_integrate_definite_text"(str expr, int64 var, float64 lo, float64 hi, &float64 out) -> int64 {
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 f <- sy_integrate(e, var);
+    $if (f < 0) { $ret acat_integrate_numeric_text(expr, var, lo, hi, 2000, out); }
+    $var: int64 i <- 0; $while (i < 26) { ac_vars[i] <- 0.0; i <- i + 1; }
+    $var: float64 a <- 0.0; $var: float64 b <- 0.0;
+    ac_vars[var] <- hi; st <- sy_eval(f, ac_vars[0:26], &b); $if (st != ADV_OK) { $ret st; }
+    ac_vars[var] <- lo; st <- sy_eval(f, ac_vars[0:26], &a); $if (st != ADV_OK) { $ret st; }
+    *out <- b - a; $ret ADV_OK;
+}
+$buf[float64:24] ac_seq;
+# limit of expr as var approaches point (finite, or +-infinity); dir 0 both sides, 1 right, -1 left; Wynn epsilon on a geometric sequence of approach distances
+$fn:"acat_limit_text"(str expr, int64 var, float64 point, int64 dir, &float64 out) -> int64 {
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 i <- 0; $var: int64 side <- 0; $var: float64 r1 <- 0.0; $var: float64 r2 <- 0.0; $var: int64 sides <- 1;
+    $if (dir == 0 && !num_isinf(point)) { sides <- 2; }
+    $while (side < sides) {
+        $var: float64 sg <- 1.0; $if (dir < 0 || (dir == 0 && side == 1)) { sg <- 0.0 - 1.0; }
+        i <- 0; $while (i < 26) { ac_vars[i] <- 0.0; i <- i + 1; }
+        i <- 0;
+        $while (i < 20) {
+            $var: float64 xv <- 0.0;
+            $if (num_isinf(point)) { xv <- num_copysign(10.0 * num_pow(2.0, i as float64), point); }
+            $else { xv <- point + sg * 0.1 / num_pow(2.0, i as float64); }
+            ac_vars[var] <- xv; st <- sy_eval(e, ac_vars[0:26], &ac_seq[i]); $if (st != ADV_OK) { $ret st; }
+            i <- i + 1;
+        }
+        $var: float64 lim <- 0.0; st <- ser_wynn_epsilon(ac_seq[0:20], &lim); $if (st != ADV_OK) { $ret st; }
+        $if (side == 0) { r1 <- lim; } $else { r2 <- lim; }
+        side <- side + 1;
+    }
+    $if (sides == 2 && fabs(r1 - r2) > 1.0e-6 * (1.0 + fabs(r1))) { $ret ADV_E_DOMAIN; }
+    *out <- r1; $ret ADV_OK;
+}
+$fn:"acat_sequence_limit_text"(str expr, int64 var, &float64 out) -> int64 { $ret acat_limit_text(expr, var, num_f_inf(), 1, out); }
+# residue of N/D at a simple pole z0: N(z0) / D'(z0)
+$fn:"acat_residue_text"(str expr, int64 var, float64 z0, &float64 out) -> int64 {
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    $if (sy_op[e] != 5) { $ret ADV_E_GATE; }
+    $var: int64 i <- 0; $while (i < 26) { ac_vars[i] <- 0.0; i <- i + 1; }
+    ac_vars[var] <- z0; $var: float64 dv <- 0.0; $var: float64 nv <- 0.0; $var: float64 dd <- 0.0;
+    st <- sy_eval(sy_b[e], ac_vars[0:26], &dv); $if (st != ADV_OK) { $ret st; }
+    $if (fabs(dv) > 1.0e-9) { *out <- 0.0; $ret ADV_OK; }
+    st <- sy_eval(sy_a[e], ac_vars[0:26], &nv); $if (st != ADV_OK) { $ret st; }
+    st <- sy_eval(sy_diff(sy_b[e], var), ac_vars[0:26], &dd); $if (st != ADV_OK) { $ret st; }
+    $if (fabs(dd) < 1.0e-12) { $ret ADV_E_GATE; }
+    *out <- nv / dd; $ret ADV_OK;
+}
+# contour integral over a closed curve enclosing the listed simple poles: the value is i * out (out = 2 pi * sum of residues)
+$fn:"acat_contour_integral_text"(str expr, int64 var, &[float64] poles, &float64 out) -> int64 {
+    $var: float64 s <- 0.0; $var: int64 i <- 0;
+    $while (i < poles.len) { $var: float64 r <- 0.0; $var: int64 st <- acat_residue_text(expr, var, poles[i], &r); $if (st != ADV_OK) { $ret st; } s <- s + r; i <- i + 1; }
+    *out <- 6.283185307179586 * s; $ret ADV_OK;
+}
+# Taylor coefficients c[k] = f^(k)(a) / k!, k < c.len
+$fn:"acat_series_expand_text"(str expr, int64 var, float64 a, &[float64] c) -> int64 {
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 i <- 0; $while (i < 26) { ac_vars[i] <- 0.0; i <- i + 1; }
+    ac_vars[var] <- a; $var: int64 k <- 0; $var: float64 fact <- 1.0; $var: int64 d <- e;
+    $while (k < c.len) {
+        $var: float64 v <- 0.0; st <- sy_eval(d, ac_vars[0:26], &v); $if (st != ADV_OK) { $ret st; }
+        c[k] <- v / fact; d <- sy_diff(d, var); $if (sy_cnt[1] != 0) { $ret ADV_E_OVERFLOW; }
+        k <- k + 1; fact <- fact * (k as float64);
+    }
+    $ret ADV_OK;
+}
+# sum of expr(var) for var = lo .. hi (hi < lo means to infinity, accelerated by Wynn epsilon on the first 24 partial sums)
+$fn:"acat_series_sum_text"(str expr, int64 var, int64 lo, int64 hi, &float64 out) -> int64 {
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 i <- 0; $while (i < 26) { ac_vars[i] <- 0.0; i <- i + 1; }
+    $var: float64 s <- 0.0; $var: int64 k <- lo; $var: int64 top <- hi; $var: int64 mark <- 1; $var: int64 idx <- 0;
+    $if (hi < lo) { top <- lo + 2047; }
+    $while (k <= top) {
+        $var: float64 v <- 0.0; ac_vars[var] <- k as float64; st <- sy_eval(e, ac_vars[0:26], &v); $if (st != ADV_OK) { $ret st; }
+        s <- s + v;
+        $if (hi < lo && k - lo + 1 == mark) { ac_seq[idx] <- s; idx <- idx + 1; mark <- mark * 2; }
+        k <- k + 1;
+    }
+    $if (hi < lo) { st <- ser_richardson_extrapolate(ac_seq[0:idx], 1.0, out); $ret st; }
+    *out <- s; $ret ADV_OK;
+}
+# Chebyshev coefficients of expr on [lo, hi] (degree c.len - 1, interpolation at Chebyshev nodes)
+$fn:"acat_approximate_function_text"(str expr, int64 var, float64 lo, float64 hi, &[float64] c) -> int64 {
+    $var: int64 n <- c.len;
+    $if (n < 1 || n > 24 || hi <= lo) { $ret ADV_E_ARGUMENT; }
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 i <- 0; $while (i < 26) { ac_vars[i] <- 0.0; i <- i + 1; }
+    $var: int64 j <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: float64 th <- 3.141592653589793 * ((i as float64) + 0.5) / (n as float64); $var: float64 fv <- 0.0;
+        ac_vars[var] <- 0.5 * (hi + lo) + 0.5 * (hi - lo) * num_cos(th); st <- sy_eval(e, ac_vars[0:26], &fv); $if (st != ADV_OK) { $ret st; }
+        ac_seq[i] <- fv; i <- i + 1;
+    }
+    j <- 0;
+    $while (j < n) {
+        $var: float64 s <- 0.0; i <- 0;
+        $while (i < n) { s <- s + ac_seq[i] * num_cos(3.141592653589793 * (j as float64) * ((i as float64) + 0.5) / (n as float64)); i <- i + 1; }
+        c[j] <- s * 2.0 / (n as float64); j <- j + 1;
+    }
+    c[0] <- c[0] * 0.5; $ret ADV_OK;
+}
+# Taylor polynomial coefficients of an expression text around a
+$fn:"ser_approximate_taylor_polynomial"(str expr, int64 var, float64 a, &[float64] c) -> int64 { $ret acat_series_expand_text(expr, var, a, c); }
+# saddle point estimate of [z^n] f(z) for a power series f with positive coefficients: f(r) / (r^n sqrt(2 pi b)), r f'(r) / f(r) = n, b = r d/dr (r f' / f)
+$fn:"dcalc_saddle_point_coeff"(str expr, int64 var, int64 n, &float64 out) -> int64 {
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK || n < 1) { $ret ADV_E_ARGUMENT; }
+    $var: int64 d <- sy_diff(e, var); $var: int64 i <- 0; $while (i < 26) { ac_vars[i] <- 0.0; i <- i + 1; }
+    $var: float64 lo <- 1.0e-6; $var: float64 hi <- 1.0e6; $var: int64 it <- 0; $var: float64 fv <- 0.0; $var: float64 dv <- 0.0;
+    $while (it < 200) {
+        $var: float64 mid <- num_sqrt_geo(lo, hi); ac_vars[var] <- mid;
+        st <- sy_eval(e, ac_vars[0:26], &fv); $if (st != ADV_OK) { hi <- mid; it <- it + 1; $continue; }
+        st <- sy_eval(d, ac_vars[0:26], &dv); $if (st != ADV_OK) { hi <- mid; it <- it + 1; $continue; }
+        $if (mid * dv / fv < (n as float64)) { lo <- mid; } $else { hi <- mid; }
+        it <- it + 1;
+    }
+    $var: float64 r <- num_sqrt_geo(lo, hi); $var: float64 h <- r * 1.0e-4; $var: float64 g1 <- 0.0; $var: float64 g2 <- 0.0;
+    ac_vars[var] <- r + h; sy_eval(e, ac_vars[0:26], &fv); sy_eval(d, ac_vars[0:26], &dv); g1 <- (r + h) * dv / fv;
+    ac_vars[var] <- r - h; sy_eval(e, ac_vars[0:26], &fv); sy_eval(d, ac_vars[0:26], &dv); g2 <- (r - h) * dv / fv;
+    $var: float64 b <- r * (g1 - g2) / (2.0 * h);
+    ac_vars[var] <- r; sy_eval(e, ac_vars[0:26], &fv);
+    *out <- fv / (num_pow(r, n as float64) * sqrt(6.283185307179586 * b)); $ret ADV_OK;
+}
+$fn:"num_sqrt_geo"(float64 a, float64 b) -> float64 { $ret sqrt(a) * sqrt(b); }

@@ -1,0 +1,177 @@
+$lang: 1;
+# extract.vtra : reading text, attributes and links from an xml_html tree; Selenium By mapping; Scrapy style field extraction.
+#   bs_attr_value(&XDoc d, uint64 node, &[uint8] name) -> &[uint8]      empty when the attribute is absent; bs_has_attr(d, node, name) -> bool
+#   bs_text(&XDoc d, uint64 node, &[uint8] out) -> int64                text of the subtree (xml_text_content): length or ERR_XML_HTML_SIZE_LIMIT
+#   bs_text_normalized(&XDoc d, uint64 node, &[uint8] out, &uint64 len) -> int64      runs of white space become one space, trimmed (Scrapy normalize-space)
+#   bs_extract_links(&XDoc d, &[uint8] base, &[uint8] out, &[uint64] ends, &uint64 n) -> int64
+#         every a[href] and area[href] resolved against base (RFC 3986) into out, back to back, ends[i] is the end offset of link i; fragment only, javascript:, mailto: and tel: links are skipped;
+#         BS_OK or ERR_BROWSER_STORAGE_IO when out or ends is too small
+#   bs_link_get(&[uint8] out, &[uint64] ends, uint64 i) -> &[uint8]
+#   Selenium By kinds: BS_BY_ID 0, CLASS_NAME 1, TAG_NAME 2, NAME 3, CSS_SELECTOR 4, LINK_TEXT 5, XPATH 6
+#   bs_by_to_css(uint64 kind, &[uint8] value, &[uint8] out, &uint64 len) -> int64     CSS text of a By locator; LINK_TEXT and XPATH, or a value that is not an identifier for ID, CLASS_NAME, TAG_NAME: ERR_BROWSER_SELECTOR_INVALID
+#   Scrapy field kinds: BS_FIELD_NODE 0 (outer text), BS_FIELD_TEXT 1 (::text), BS_FIELD_ATTR 2 (::attr(name))
+#   bs_scrapy_split(&[uint8] text, &uint64 css_len, &uint64 kind, &uint64 name_off, &uint64 name_len) -> int64     "a.x::attr(href)" -> css_len covers "a.x", kind 2, the name range; plain text: kind 0
+#   bs_extract_field(&XDoc d, &CssSel s, uint64 kind, &[uint8] attr, &[uint8] out, &[uint64] ends, &uint64 n) -> int64     one value per match (text normalised, or attribute value; nodes without the attribute are skipped)
+
+$import: $sf::xml_html;
+$import: ./browser_scraping_common;
+$import: ./browser_scraping_selector;
+$import: ./bytes;
+$import: ./http_client_url;
+
+$const: uint64 BS_BY_ID <- 0;
+$const: uint64 BS_BY_CLASS_NAME <- 1;
+$const: uint64 BS_BY_TAG_NAME <- 2;
+$const: uint64 BS_BY_NAME <- 3;
+$const: uint64 BS_BY_CSS_SELECTOR <- 4;
+$const: uint64 BS_BY_LINK_TEXT <- 5;
+$const: uint64 BS_BY_XPATH <- 6;
+$const: uint64 BS_FIELD_NODE <- 0;
+$const: uint64 BS_FIELD_TEXT <- 1;
+$const: uint64 BS_FIELD_ATTR <- 2;
+
+$fn:"bs_has_attr"(&XDoc d, uint64 node, &[uint8] name) -> bool { $ret xml_attr(d, node, name) != 0; }
+
+$fn:"bs_attr_value"(&XDoc d, uint64 node, &[uint8] name) -> &[uint8] {
+    $var: uint64 a <- xml_attr(d, node, name);
+    $if (a == 0) { $ret name[0:0]; }
+    $ret xml_attr_value(d, a);
+}
+
+$fn:"bs_text"(&XDoc d, uint64 node, &[uint8] out) -> int64 {
+    $ret xml_text_content(d, node, out);
+}
+
+$fn:"bs_text_normalized"(&XDoc d, uint64 node, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:4096] raw;
+    $var: int64 n <- xml_text_content(d, node, raw[0:4096]);
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 pending <- 0;
+    $var: uint64 c <- 0;
+    $if (n < 0) { $ret n; }
+    $while (i < (n as uint64)) {
+        c <- raw[i] as uint64;
+        $if (c == 32 || (c >= 9 && c <= 13) || c == 160) { $if (w > 0) { pending <- 1; } }
+        $else {
+            $if (pending == 1) { $if (w >= out.len) { $ret ERR_XML_HTML_SIZE_LIMIT; } out[w] <- 32; w += 1; pending <- 0; }
+            $if (w >= out.len) { $ret ERR_XML_HTML_SIZE_LIMIT; }
+            out[w] <- c as uint8; w += 1;
+        }
+        i += 1;
+    }
+    *len <- w;
+    $ret BS_OK;
+}
+
+$fn:"bs_link_skip"(&[uint8] href) -> bool {
+    $var: &[uint8] h <- net_trim(href);
+    $ret h.len == 0 || h[0] == '#' || net_istarts(h, "javascript:") || net_istarts(h, "mailto:") || net_istarts(h, "tel:") || net_istarts(h, "data:");
+}
+
+$fn:"bs_extract_links"(&XDoc d, &[uint8] base, &[uint8] out, &[uint64] ends, &uint64 n) -> int64 {
+    $var: uint64 cur <- d.nodes[d.root].first;
+    $var: uint64 up <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 l <- 0;
+    $var: int64 st <- 0;
+    $var: &[uint8] href <- base;
+    $while (cur != 0) {
+        $if (d.nodes[cur].kind == XML_ELEMENT && (net_ieq(xml_name(d, cur), "a") || net_ieq(xml_name(d, cur), "area")) && bs_has_attr(d, cur, "href")) {
+            href <- net_trim(bs_attr_value(d, cur, "href"));
+            $if (!bs_link_skip(href)) {
+                st <- hc_url_resolve(base, href, out[pos:out.len], &l);
+                $if (st == 0) {
+                    $if (cnt >= ends.len) { $ret ERR_BROWSER_STORAGE_IO; }
+                    pos += l; ends[cnt] <- pos; cnt += 1;
+                } $else $if (st == NET_ERR_SHORT_BUFFER) { $ret ERR_BROWSER_STORAGE_IO; }
+            }
+        }
+        $if (d.nodes[cur].first != 0) { cur <- d.nodes[cur].first; }
+        $else {
+            up <- cur;
+            $while (up != 0 && d.nodes[up].next == 0) { up <- d.nodes[up].parent; $if (up == d.root) { up <- 0; } }
+            $if (up == 0) { cur <- 0; } $else { cur <- d.nodes[up].next; }
+        }
+    }
+    *n <- cnt;
+    $ret BS_OK;
+}
+
+$fn:"bs_link_get"(&[uint8] out, &[uint64] ends, uint64 i) -> &[uint8] {
+    $var: uint64 s <- 0;
+    $if (i > 0) { s <- ends[i - 1]; }
+    $ret out[s:ends[i]];
+}
+
+$fn:"bs_ident_ok"(&[uint8] v) -> bool {
+    $var: uint64 i <- 0;
+    $if (v.len == 0) { $ret false; }
+    $while (i < v.len) { $if (!css_ident_char(v[i] as uint64)) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"bs_by_to_css"(uint64 kind, &[uint8] value, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    net_out_init(&w, out);
+    $if (kind == BS_BY_ID || kind == BS_BY_CLASS_NAME || kind == BS_BY_TAG_NAME) {
+        $if (!bs_ident_ok(value)) { $ret ERR_BROWSER_SELECTOR_INVALID; }
+        $if (kind == BS_BY_ID) { net_out_byte(&w, '#'); }
+        $if (kind == BS_BY_CLASS_NAME) { net_out_byte(&w, '.'); }
+        net_out_str(&w, value);
+    } $else $if (kind == BS_BY_NAME) {
+        net_out_str(&w, "[name=\""); net_out_str(&w, value); net_out_str(&w, "\"]");
+    } $else $if (kind == BS_BY_CSS_SELECTOR) {
+        net_out_str(&w, value);
+    } $else { $ret ERR_BROWSER_SELECTOR_INVALID; }
+    *len <- w.pos;
+    $if (w.failed != 0) { $ret ERR_BROWSER_STORAGE_IO; }
+    $ret BS_OK;
+}
+
+$fn:"bs_scrapy_split"(&[uint8] text, &uint64 css_len, &uint64 kind, &uint64 name_off, &uint64 name_len) -> int64 {
+    $var: int64 p <- net_find(text, "::", 0);
+    $var: uint64 pe <- 0;
+    *css_len <- text.len; *kind <- BS_FIELD_NODE; *name_off <- 0; *name_len <- 0;
+    $if (p < 0) { $ret BS_OK; }
+    pe <- p as uint64;
+    *css_len <- pe;
+    $if (net_eq(text[pe + 2:text.len], "text")) { *kind <- BS_FIELD_TEXT; $ret BS_OK; }
+    $if (net_starts(text[pe + 2:text.len], "attr(") && text[text.len - 1] == ')') {
+        *kind <- BS_FIELD_ATTR; *name_off <- pe + 7; *name_len <- text.len - pe - 8;
+        $if (*name_len == 0) { $ret ERR_BROWSER_SELECTOR_INVALID; }
+        $ret BS_OK;
+    }
+    $ret ERR_BROWSER_SELECTOR_INVALID;
+}
+
+$fn:"bs_extract_field"(&XDoc d, &CssSel s, uint64 kind, &[uint8] attr, &[uint8] out, &[uint64] ends, &uint64 n) -> int64 {
+    $var: Arr[uint64:64] hits;
+    $var: uint64 total <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 k <- 0;
+    $var: &[uint8] v <- attr;
+    css_select_all(d, s, hits[0:64], &total);
+    $if (total > 64) { total <- 64; }
+    $while (i < total) {
+        $if (kind == BS_FIELD_ATTR) {
+            $if (bs_has_attr(d, hits[i], attr)) {
+                v <- bs_attr_value(d, hits[i], attr);
+                $if (pos + v.len > out.len || cnt >= ends.len) { $ret ERR_BROWSER_STORAGE_IO; }
+                k <- 0;
+                $while (k < v.len) { out[pos + k] <- v[k]; k += 1; }
+                pos += v.len; ends[cnt] <- pos; cnt += 1;
+            }
+        } $else {
+            $if (bs_text_normalized(d, hits[i], out[pos:out.len], &l) != 0 || cnt >= ends.len) { $ret ERR_BROWSER_STORAGE_IO; }
+            pos += l; ends[cnt] <- pos; cnt += 1;
+        }
+        i += 1;
+    }
+    *n <- cnt;
+    $ret BS_OK;
+}

@@ -1,4 +1,0 @@
-# collections_abc module: interfaces and conventions
-
-Facade `../collections_abc.vtra`; import `$import: $sc::collections_abc;` with `--root sc` and `--root stdlib` both set to `std/core`. Level 1. `OrdTable` (insertion ordered hash table: keys, values, links and an index in caller slices; index length a power of two of at least 2 * capacity) is the base of the OrderedDict operations, `DefaultDict`, `Counter` (counts are `int64` words, saturating) and `ChainMap` (up to four borrowed layers). Keys and values are 64 bit words. `abc_table` holds the 26 abstract base traits as masks over 55 method names. Errors are the `COL_E_*` constants of `collections/errors` (CollectionAbcError 13371 .. 13376, CollectionError 13260 ..). BoundedDeque is in `collections`.
-`abc_traits` (level 8): traits Sized (`abc_len`, `abc_is_empty`), Container (`abc_has`), Mapping (`abc_lookup`); `abc_count_present[T: Container]`, `abc_sum_lookup[T: Mapping]`.

@@ -1,0 +1,307 @@
+$lang: 1;
+# policy.vtra : client policies as pure functions (doc sections 7.1, 7.2, 7.5, 7.6, 7.7, 12, 13, 14).
+#   hc_redirect_decide(uint64 method, uint64 status, &[uint8] from_url, &[uint8] location, bool allow_downgrade, &RedirectDecision d, &[uint8] out_url, &uint64 len) -> int64
+#         1 when status is not a redirect (301 302 303 307 308); else 0 with d.method, d.keep_body (307 and 308 keep method and body), d.strip_auth (cross-origin: drop Authorization, Cookie, Proxy-Authorization)
+#         and out_url the resolved Location; ERR_HTTP_REDIRECT_BLOCKED for a scheme other than http or https or for an https to http downgrade (unless allow_downgrade);
+#         301 and 302 turn POST into GET, 303 turns every method but HEAD into GET
+#   hc_redirect_hops_ok(uint64 hops, uint64 max) -> int64     0 or ERR_HTTP_TOO_MANY_REDIRECTS (max 0 selects 10)
+#   hc_retry_status_default(uint64 status) -> bool            502 503 504
+#   hc_retry_allowed(uint64 method, uint64 status, uint64 attempt, uint64 max_attempts, bool non_idempotent_ok) -> bool
+#   hc_backoff_millis(uint64 factor_millis, uint64 consecutive_errors, uint64 cap_millis) -> uint64     urllib3 schedule: 0 for the first error, then factor * 2^(n - 1) capped
+#   hc_retry_after_seconds(&[uint8] value, int64 now, uint64 cap, &uint64 seconds) -> bool     delta seconds or HTTP date (past: 0), capped
+#   hc_basic_auth(&[uint8] user, &[uint8] password, &[uint8] out, &uint64 len) -> int64      "Basic <base64 of user:password>"
+#   hc_ws_accept_key(&[uint8] key, &[uint8] out, &uint64 len) -> int64                        RFC 6455 Sec-WebSocket-Accept
+#   hc_hsts_parse(&[uint8] value, &uint64 max_age, &uint64 include_subdomains, &uint64 preload) -> int64     0 or ERR_HTTP_PROTOCOL (max-age missing or not a number)
+#   $struct:HcCache { max_age s_maxage no_store no_cache is_public is_private must_revalidate immutable }    -1 stored in the two ages when absent (as uint64 max value)
+#   hc_cache_control_parse(&[uint8] value, &HcCache c)
+#   hc_cache_current_age(int64 date, int64 age, int64 request_time, int64 response_time, int64 now) -> int64    RFC 9111 section 4.2.3
+#   hc_cache_freshness(&HcCache c, bool shared, int64 date, int64 expires, int64 last_modified, bool heuristic, &int64 lifetime) -> bool    false when not cacheable
+#   hc_status_heuristically_cacheable(uint64 status) -> bool    200 203 204 206 300 301 308 404 405 410 414 501
+#   hc_param_get(&[uint8] value, &[uint8] name, &[uint8] out, &uint64 len) -> bool    a parameter of "text/html; charset=utf-8" (quotes removed), name case insensitive
+#   hc_media_type(&[uint8] value) -> &[uint8]                    the part before the first ';', trimmed
+#   hc_no_proxy_match(&[uint8] host, &[uint8] list) -> bool     "*" matches all; "example.com" and ".example.com" match the host and its subdomains
+#   hc_host_blocked(&[uint8] host) -> bool                      private, loopback, link-local, unspecified, multicast or CGNAT literal addresses (the SSRF guard on literals; names need the resolver)
+
+$import: ./bytes;
+$import: ./ip;
+$import: ./http_client_common;
+$import: ./http_client_headers;
+$import: ./http_client_url;
+$import: ./http_client_date;
+$import: $sc::encoding;
+$import: $cr::hash_kdf::sha1;
+
+$struct:RedirectDecision {
+    uint64 method;
+    uint64 keep_body;
+    uint64 strip_auth;
+}
+
+$fn:"hc_redirect_decide"(uint64 method, uint64 status, &[uint8] from_url, &[uint8] location, bool allow_downgrade, &RedirectDecision d, &[uint8] out_url, &uint64 len) -> int64 {
+    $var: HcUrl a;
+    $var: HcUrl b;
+    $var: int64 st <- 0;
+    $if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) { $ret 1; }
+    st <- hc_url_resolve(from_url, location, out_url, len);
+    $if (st != 0) { $ret ERR_HTTP_REDIRECT_BLOCKED; }
+    $if (hc_url_parse(from_url, &a) != 0 || hc_url_parse(out_url[0:*len], &b) != 0) { $ret ERR_HTTP_REDIRECT_BLOCKED; }
+    $if (!net_ieq(hc_url_scheme(&b), "http") && !net_ieq(hc_url_scheme(&b), "https")) { $ret ERR_HTTP_REDIRECT_BLOCKED; }
+    $if (hc_url_is_secure(&a) && !hc_url_is_secure(&b) && !allow_downgrade) { $ret ERR_HTTP_REDIRECT_BLOCKED; }
+    d.method <- method; d.keep_body <- 1;
+    $if (status == 303 && method != HC_HEAD) { d.method <- HC_GET; d.keep_body <- 0; }
+    $if ((status == 301 || status == 302) && method == HC_POST) { d.method <- HC_GET; d.keep_body <- 0; }
+    d.strip_auth <- 0;
+    $if (!hc_url_same_origin(&a, &b)) { d.strip_auth <- 1; }
+    $ret HC_OK;
+}
+
+$fn:"hc_redirect_hops_ok"(uint64 hops, uint64 max) -> int64 {
+    $var: uint64 m <- max;
+    $if (m == 0) { m <- 10; }
+    $if (hops > m) { $ret ERR_HTTP_TOO_MANY_REDIRECTS; }
+    $ret HC_OK;
+}
+
+$fn:"hc_retry_status_default"(uint64 s) -> bool { $ret s == 502 || s == 503 || s == 504; }
+
+$fn:"hc_retry_allowed"(uint64 method, uint64 status, uint64 attempt, uint64 max_attempts, bool non_idempotent_ok) -> bool {
+    $if (attempt >= max_attempts) { $ret false; }
+    $if (!hc_method_idempotent(method) && !non_idempotent_ok) { $ret false; }
+    $ret hc_retry_status_default(status);
+}
+
+$fn:"hc_backoff_millis"(uint64 factor, uint64 n, uint64 cap) -> uint64 {
+    $var: uint64 v <- factor;
+    $var: uint64 k <- 1;
+    $if (n < 2) { $ret 0; }
+    $while (k < n) { v <- v * 2; $if (cap != 0 && v >= cap) { $ret cap; } k += 1; }
+    $ret v;
+}
+
+$fn:"hc_retry_after_seconds"(&[uint8] value, int64 now, uint64 cap, &uint64 seconds) -> bool {
+    $var: uint64 v <- 0;
+    $var: int64 t <- 0;
+    $var: &[uint8] x <- net_trim(value);
+    $if (net_parse_dec(x, &v)) {
+        $if (cap != 0 && v > cap) { v <- cap; }
+        *seconds <- v; $ret true;
+    }
+    $if (hc_http_date_parse(x, &t)) {
+        $if (t <= now) { *seconds <- 0; $ret true; }
+        v <- (t - now) as uint64;
+        $if (cap != 0 && v > cap) { v <- cap; }
+        *seconds <- v; $ret true;
+    }
+    $ret false;
+}
+
+$fn:"hc_basic_auth"(&[uint8] user, &[uint8] password, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:256] raw;
+    $var: EncError e;
+    $var: uint64 n <- 0;
+    $var: int64 b <- 0;
+    $if (user.len + password.len + 1 > 256) { $ret ERR_HTTP_AUTH_FAILED; }
+    $while (n < user.len) { raw[n] <- user[n]; n += 1; }
+    raw[n] <- ':'; n += 1;
+    $var: uint64 k <- 0;
+    $while (k < password.len) { raw[n + k] <- password[k]; k += 1; }
+    n += password.len;
+    $if (out.len < 6) { $ret NET_ERR_SHORT_BUFFER; }
+    net_hc_copy(out, "Basic ");
+    b <- enc_b64_encode(raw[0:n], false, out[6:out.len], &e);
+    $if (b < 0) { $ret NET_ERR_SHORT_BUFFER; }
+    *len <- 6 + (b as uint64);
+    $ret HC_OK;
+}
+
+$fn:"net_hc_copy"(&[uint8] out, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len && i < out.len) { out[i] <- s[i]; i += 1; }
+    $ret;
+}
+
+$fn:"hc_ws_accept_key"(&[uint8] key, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:128] raw;
+    $var: Arr[uint8:20] dig;
+    $var: EncError e;
+    $var: &[uint8] guid <- "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 b <- 0;
+    $if (key.len == 0 || key.len + guid.len > 128) { $ret ERR_HTTP_PROTOCOL; }
+    $while (n < key.len) { raw[n] <- key[n]; n += 1; }
+    $while (k < guid.len) { raw[n + k] <- guid[k]; k += 1; }
+    sha1_digest(raw[0:n + guid.len], dig[0:20]);
+    b <- enc_b64_encode(dig[0:20], false, out, &e);
+    $if (b < 0) { $ret NET_ERR_SHORT_BUFFER; }
+    *len <- b as uint64;
+    $ret HC_OK;
+}
+
+$fn:"hc_hsts_parse"(&[uint8] value, &uint64 max_age, &uint64 include_sub, &uint64 preload) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 have <- 0;
+    $var: uint64 k <- 0;
+    $var: &[uint8] d <- value;
+    $var: &[uint8] v <- value;
+    $var: uint64 n <- 0;
+    *max_age <- 0; *include_sub <- 0; *preload <- 0;
+    $while (i <= value.len) {
+        $if (i == value.len || value[i] == ';') {
+            d <- net_trim(value[start:i]);
+            $if (net_ieq(d, "includesubdomains")) { *include_sub <- 1; }
+            $else $if (net_ieq(d, "preload")) { *preload <- 1; }
+            $else $if (net_istarts(d, "max-age")) {
+                k <- 7;
+                $while (k < d.len && (d[k] == ' ' || d[k] == 9)) { k += 1; }
+                $if (k >= d.len || d[k] != '=') { $ret ERR_HTTP_PROTOCOL; }
+                v <- net_trim(d[k + 1:d.len]);
+                $if (v.len >= 2 && v[0] == '"' && v[v.len - 1] == '"') { v <- v[1:v.len - 1]; }
+                $if (!net_parse_dec(v, &n)) { $ret ERR_HTTP_PROTOCOL; }
+                *max_age <- n; have <- 1;
+            }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $if (have == 0) { $ret ERR_HTTP_PROTOCOL; }
+    $ret HC_OK;
+}
+
+$struct:HcCache {
+    uint64 max_age;
+    uint64 s_maxage;
+    uint64 no_store;
+    uint64 no_cache;
+    uint64 is_public;
+    uint64 is_private;
+    uint64 must_revalidate;
+    uint64 immutable;
+}
+
+$const: uint64 HC_ABSENT <- 18446744073709551615;
+
+$fn:"hc_cache_control_parse"(&[uint8] value, &HcCache c) {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $var: &[uint8] d <- value;
+    $var: &[uint8] nm <- value;
+    $var: &[uint8] vv <- value;
+    c.max_age <- HC_ABSENT; c.s_maxage <- HC_ABSENT; c.no_store <- 0; c.no_cache <- 0; c.is_public <- 0; c.is_private <- 0; c.must_revalidate <- 0; c.immutable <- 0;
+    $while (i <= value.len) {
+        $if (i == value.len || value[i] == ',') {
+            d <- net_trim(value[start:i]);
+            k <- 0;
+            $while (k < d.len && d[k] != '=') { k += 1; }
+            nm <- net_trim(d[0:k]);
+            vv <- d[0:0];
+            $if (k < d.len) { vv <- net_trim(d[k + 1:d.len]); $if (vv.len >= 2 && vv[0] == '"') { vv <- vv[1:vv.len - 1]; } }
+            $if (net_ieq(nm, "max-age")) { $if (net_parse_dec(vv, &n)) { c.max_age <- n; } }
+            $else $if (net_ieq(nm, "s-maxage")) { $if (net_parse_dec(vv, &n)) { c.s_maxage <- n; } }
+            $else $if (net_ieq(nm, "no-store")) { c.no_store <- 1; }
+            $else $if (net_ieq(nm, "no-cache")) { c.no_cache <- 1; }
+            $else $if (net_ieq(nm, "public")) { c.is_public <- 1; }
+            $else $if (net_ieq(nm, "private")) { c.is_private <- 1; }
+            $else $if (net_ieq(nm, "must-revalidate")) { c.must_revalidate <- 1; }
+            $else $if (net_ieq(nm, "immutable")) { c.immutable <- 1; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"hc_cache_current_age"(int64 date, int64 age, int64 request_time, int64 response_time, int64 now) -> int64 {
+    $var: int64 apparent <- response_time - date;
+    $var: int64 corrected <- age + (response_time - request_time);
+    $var: int64 initial <- corrected;
+    $if (apparent < 0) { apparent <- 0; }
+    $if (apparent > initial) { initial <- apparent; }
+    $ret initial + (now - response_time);
+}
+
+$fn:"hc_status_heuristically_cacheable"(uint64 s) -> bool {
+    $ret s == 200 || s == 203 || s == 204 || s == 206 || s == 300 || s == 301 || s == 308 || s == 404 || s == 405 || s == 410 || s == 414 || s == 501;
+}
+
+# expires and last_modified are 0 when absent; heuristic freshness is one tenth of the age at Last-Modified
+$fn:"hc_cache_freshness"(&HcCache c, bool shared, int64 date, int64 expires, int64 last_modified, bool heuristic, &int64 lifetime) -> bool {
+    $if (c.no_store == 1) { $ret false; }
+    $if (shared && c.is_private == 1) { $ret false; }
+    $if (shared && c.s_maxage != HC_ABSENT) { *lifetime <- c.s_maxage as int64; $ret true; }
+    $if (c.max_age != HC_ABSENT) { *lifetime <- c.max_age as int64; $ret true; }
+    $if (expires != 0) {
+        *lifetime <- expires - date;
+        $if (*lifetime < 0) { *lifetime <- 0; }
+        $ret true;
+    }
+    $if (heuristic && last_modified != 0 && date > last_modified) { *lifetime <- (date - last_modified) // 10; $ret true; }
+    $ret false;
+}
+
+$fn:"hc_media_type"(&[uint8] value) -> &[uint8] {
+    $var: uint64 i <- 0;
+    $while (i < value.len && value[i] != ';') { i += 1; }
+    $ret net_trim(value[0:i]);
+}
+
+$fn:"hc_param_get"(&[uint8] value, &[uint8] name, &[uint8] out, &uint64 len) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 k <- 0;
+    $var: &[uint8] d <- value;
+    $var: &[uint8] v <- value;
+    $var: uint64 j <- 0;
+    $while (i < value.len && value[i] != ';') { i += 1; }
+    start <- i + 1;
+    i <- start;
+    $while (start <= value.len) {
+        i <- start;
+        $while (i < value.len && value[i] != ';') { i += 1; }
+        d <- net_trim(value[start:i]);
+        k <- 0;
+        $while (k < d.len && d[k] != '=') { k += 1; }
+        $if (k < d.len && net_ieq(net_trim(d[0:k]), name)) {
+            v <- net_trim(d[k + 1:d.len]);
+            $if (v.len >= 2 && v[0] == '"' && v[v.len - 1] == '"') { v <- v[1:v.len - 1]; }
+            $if (v.len > out.len) { $ret false; }
+            j <- 0;
+            $while (j < v.len) { out[j] <- v[j]; j += 1; }
+            *len <- v.len;
+            $ret true;
+        }
+        start <- i + 1;
+    }
+    $ret false;
+}
+
+$fn:"hc_no_proxy_match"(&[uint8] host, &[uint8] list) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: &[uint8] d <- list;
+    $while (i <= list.len) {
+        $if (i == list.len || list[i] == ',' || list[i] == ' ') {
+            d <- net_trim(list[start:i]);
+            $if (d.len > 0) {
+                $if (net_eq(d, "*")) { $ret true; }
+                $if (d[0] == '.') { d <- d[1:d.len]; }
+                $if (net_ieq(host, d)) { $ret true; }
+                $if (host.len > d.len && host[host.len - d.len - 1] == '.' && net_ieq(host[host.len - d.len:host.len], d)) { $ret true; }
+            }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"hc_host_blocked"(&[uint8] host) -> bool {
+    $var: Arr[uint8:16] a;
+    $var: uint64 fam <- 0;
+    $if (net_ip_parse(host, a[0:16], &fam) != 0) { $ret false; }
+    $ret net_ip_is_private(fam, a[0:16]) || net_ip_is_loopback(fam, a[0:16]) || net_ip_is_link_local(fam, a[0:16]) || net_ip_is_unspecified(fam, a[0:16])
+        || net_ip_is_multicast(fam, a[0:16]) || (fam == 4 && a[0] == 100 && (a[1] & 192) == 64);
+}

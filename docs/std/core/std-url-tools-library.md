@@ -10,9 +10,9 @@ URL splitting, quoting and query handling; an opener/handler chain for fetching 
 
 | Depends on | Used for |
 | :--- | :--- |
-| `std-http-client-library.md` | transport behind `HTTPHandler`/`HTTPSHandler`, `CookieJar` for `HTTPCookieProcessor`, `HttpResponse`/header types, redirect and auth rules |
+| `std-net-library.md` | transport behind `HTTPHandler`/`HTTPSHandler`, `CookieJar` for `HTTPCookieProcessor`, `HttpResponse`/header types, redirect and auth rules |
 | `std-net-library.md` | `SocketAddr`, DNS, proxy connect, `IpAddr` host validation |
-| `std-fs-library.md`, `std-fs-utils-library.md` | `file:` handler, `urlretrieve` targets, `mimetypes` file reads |
+| `std-fs-library.md` | `file:` handler, `urlretrieve` targets, `mimetypes` file reads |
 | `std-io-library.md`, `std-streams-library.md` | `BytesIO`-style response bodies, `TextIO` |
 | `std-encoding-library.md` | percent and IDNA codecs, `data:` URL base64 |
 | `std-os-services-library.md`, `std-process-library.md` | `webbrowser` spawn, environment (`BROWSER`, `*_proxy`) |
@@ -95,7 +95,7 @@ All result classes are immutable `$struct` values (tuple compatible: fixed field
 | `OpenerDirector` | `new()` | `add_handler(Handler)`, `open(UrlTarget, data, timeout) -> $handle[...]`, `error(proto, ...)` | handler chain ordered by `handler_order` |
 | `BaseHandler` (`$trait Handler`) | | `add_parent`, `close`, `handler_order: uint16` (default 500), `parent` | `default_open`, `unknown_open`, `<proto>_open`, `<proto>_request`, `<proto>_response`, `<proto>_error_<code>` are registered by `HandlerHooks` table (name dispatch is by trait method set, not string reflection) |
 | `HTTPDefaultErrorHandler` | | `http_error_default` | raises `HttpStatusFailure` |
-| `HTTPRedirectHandler` | | `redirect_request`, `http_error_301/302/303/307/308`, `max_repeats` (4), `max_redirections` (10) | cross-origin credential stripping follows `std-http-client-library.md` |
+| `HTTPRedirectHandler` | | `redirect_request`, `http_error_301/302/303/307/308`, `max_repeats` (4), `max_redirections` (10) | cross-origin credential stripping follows `std-net-library.md` |
 | `HTTPCookieProcessor` | `new(Option[CookieJar] jar)` | `cookiejar`, `http_request`, `http_response`, `https_request`, `https_response` | |
 | `ProxyHandler` | `new(Option[$map[str, str]] proxies)` | `<proto>_open` for each key | `no_proxy` honored |
 | `HTTPPasswordMgr` | | `add_password(realm, uri, user, passwd)`, `find_user_password(realm, authuri)`, `is_suburi`, `reduce_uri` | |
@@ -198,7 +198,7 @@ All result classes are immutable `$struct` values (tuple compatible: fixed field
 | Scheme restriction | `urlopen` of `file:` and `ftp:` from untrusted URL text requires `allow_local_schemes` on the opener (SSRF/LFI screening by `network-engine.md`) |
 | Splitting helpers (`splittype` family) | provided as deprecated snake_case names |
 | `webbrowser` on headless hosts | `get` fails with `ERR_URL_BROWSER_NOT_FOUND`; `open` returns `Ok(false)` |
-| `http.cookiejar` | owned by `std-http-client-library.md` (section 18 there lists remaining names) |
+| `http.cookiejar` | owned by `std-net-library.md` (section 18 there lists remaining names) |
 | Handler method name dispatch | replaced by a typed hook table; custom protocols register through `add_protocol(&str proto, ProtocolHooks)` |
 
 ## 13. Examples

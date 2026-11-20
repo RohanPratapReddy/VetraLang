@@ -1,0 +1,36 @@
+$lang: 8;
+# serial.vtra : serializers of section 5 for int64 values: JsonSerializer (decimal text), a MsgPack style fixed int (tag 211 plus eight big endian bytes) and a DCVBF style little endian eight bytes. Pickle is blocked. Each encode returns the byte count or a negative CacheError.
+$import: ./errors;
+$import: ./lifecycle;
+$const: uint64 SER_JSON <- 0;
+$const: uint64 SER_MSGPACK <- 1;
+$const: uint64 SER_DCVBF <- 2;
+$const: uint64 SER_PICKLE <- 3;
+$fn:"ser_encode"(uint64 kind, int64 v, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 u <- v as uint64; $var: uint64 n <- 0; $var: uint64 t <- 0; $var: Arr[uint8:24] tmp;
+    $if (kind == SER_JSON) {
+        $if (out.len < 24) { $ret 0 - ERR_CACHE_SERIALIZATION_FAILED; }
+        $if (v < 0) { out[0] <- 45; n <- 1; u <- (0 - v) as uint64; }
+        t <- 0; $if (u == 0) { tmp[0] <- 48; t <- 1; }
+        $while (u > 0) { tmp[t] <- (48 + u % 10) as uint8; t += 1; u <- u // 10; }
+        $while (t > 0) { t -= 1; out[n] <- tmp[t]; n += 1; }
+        $ret n as int64;
+    }
+    $if (kind == SER_MSGPACK) { $if (out.len < 9) { $ret 0 - ERR_CACHE_SERIALIZATION_FAILED; } out[0] <- 211; i <- 0; $while (i < 8) { out[1 + i] <- ((u // pow_byte(7 - i)) % 256) as uint8; i += 1; } $ret 9; }
+    $if (kind == SER_DCVBF) { $if (out.len < 8) { $ret 0 - ERR_CACHE_SERIALIZATION_FAILED; } i <- 0; $while (i < 8) { out[i] <- ((u // pow_byte(i)) % 256) as uint8; i += 1; } $ret 8; }
+    $ret 0 - ERR_CACHE_NOT_IMPLEMENTED;
+}
+$fn:"pow_byte"(uint64 e) -> uint64 { $var: uint64 r <- 1; $var: uint64 i <- 0; $while (i < e) { r <- r * 256; i += 1; } $ret r; }
+$fn:"ser_decode"(uint64 kind, &[uint8] src, &int64 out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 u <- 0; $var: bool neg <- false; $var: uint64 d <- 0;
+    $if (kind == SER_JSON) {
+        $if (src.len == 0) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+        $if (src[0] == 45) { neg <- true; i <- 1; }
+        $if (i >= src.len) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+        $while (i < src.len) { $if (src[i] < 48 || src[i] > 57) { $ret ERR_CACHE_SERIALIZATION_FAILED; } u <- u * 10 + ((src[i] - 48) as uint64); i += 1; }
+        *out <- u as int64; $if (neg) { *out <- 0 - (u as int64); } $ret 0;
+    }
+    $if (kind == SER_MSGPACK) { $if (src.len != 9 || src[0] != 211) { $ret ERR_CACHE_SERIALIZATION_FAILED; } i <- 0; $while (i < 8) { u <- u * 256 + (src[1 + i] as uint64); i += 1; } *out <- u as int64; $ret 0; }
+    $if (kind == SER_DCVBF) { $if (src.len != 8) { $ret ERR_CACHE_SERIALIZATION_FAILED; } i <- 8; $while (i > 0) { i -= 1; u <- u * 256 + (src[i] as uint64); } *out <- u as int64; $ret 0; }
+    $ret ERR_CACHE_NOT_IMPLEMENTED;
+}

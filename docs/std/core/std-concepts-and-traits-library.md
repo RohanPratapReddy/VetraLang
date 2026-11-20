@@ -359,7 +359,7 @@ Semantic requirements (equality-preserving invocation, strict weak ordering axio
 
 ## 4.2 Iterator and range concepts (pointer only)
 
-The iterator/range concept family (`InputIterator`, `ForwardIterator`, `BidirectionalIterator`, `RandomAccessIterator`, `ContiguousIterator`, `Sentinel`, `Range`, `SizedRange`, `ViewConcept`, `BorrowedRange`) is *owned* by [`std-iterators-and-algorithms-library.md`](std-iterators-and-algorithms-library.md); this library only supplies the vocabulary they are built from (`Movable`, `Semiregular`, `WeaklyIncrementable`). The collection protocol traits (`Sequence`, `Mapping`, `Set`) are in [`std-collections-abc-library.md`](std-collections-abc-library.md).
+The iterator/range concept family (`InputIterator`, `ForwardIterator`, `BidirectionalIterator`, `RandomAccessIterator`, `ContiguousIterator`, `Sentinel`, `Range`, `SizedRange`, `ViewConcept`, `BorrowedRange`) is *owned* by [`std-iterators-and-algorithms-library.md`](std-iterators-and-algorithms-library.md); this library only supplies the vocabulary they are built from (`Movable`, `Semiregular`, `WeaklyIncrementable`). The collection protocol traits (`Sequence`, `Mapping`, `Set`) are in [`std-collections-library.md`](std-collections-library.md).
 
 ## 4.3 Defining a concept
 

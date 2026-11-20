@@ -1232,7 +1232,7 @@ $bench: "upols_block_128_ir_240k"(iterations: 100_000, warmup: 1_000) {
 
 # CATALOG METHODS (`adv-math-calc`, add-only)
 
-- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advanced-math-library.md`](std-advanced-math-library.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
 
 | method | inputs | outputs | errors | fallback | catalog |
 | :--- | :--- | :--- | :--- | :--- | :--- |

@@ -36,3 +36,15 @@ Status words: `done` (the section is implemented and tested), `subset` (part bui
 | std-fs-library#12.6 | test guidance | subset | contract, unit, scripted backend, differential layer against host tools, oracle tables (`realpath`, `dirname`, `basename`, bash patterns, `stat`) |
 
 Doc example census: 20 blocks, 16 gated, 2 module, 2 decl-only (`tests/stdlib/fs/doc_census.census`).
+
+## Utilities (parts `stat`, `cmp`, `input`, `lines`, `utility_errors`; sections 13 to 22 of std-fs-library.md)
+
+| Item | Status |
+| :--- | :--- |
+| stat constants, predicates, filemode | done |
+| filecmp pure logic (ignores, membership, shallow decision, memo) | done |
+| filecmp cmp/cmpfiles/dircmp over real files, report text | blocked: file access and `$list`/`$map` |
+| fileinput state and counters | subset: no file reads, caller feeds lines; open hooks and inplace need closures and fs |
+| linecache splitter and bookkeeping | subset: file loading, lazy loaders stubbed |
+
+Rigorous tests needed later: every constant value, filemode matrix, dircmp report text, fileinput over real files, linecache invalidation.

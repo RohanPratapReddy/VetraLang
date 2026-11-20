@@ -1,0 +1,25 @@
+$lang: 8;
+# http.vtra : requests-cache semantics (section 4) as pure logic: expiry of a cached response, per call expire_after override, only_if_cached, cache_disabled bypass and the response flags. Sessions and backends are stubs.
+$import: ./errors;
+$import: ./lifecycle;
+$struct: CachedResponse { bool from_cache; bool is_expired; float64 created_at; float64 expires; bool has_expiry; int64 status; }
+# expire_after < 0 means never expires
+$fn:"cr_make"(&CachedResponse r, int64 status, float64 now, float64 expire_after) {
+    r.from_cache <- false; r.is_expired <- false; r.created_at <- now; r.status <- status; r.has_expiry <- expire_after >= 0.0; r.expires <- now + expire_after;
+}
+$fn:"cr_refresh"(&CachedResponse r, float64 now) { r.is_expired <- r.has_expiry && now >= r.expires; }
+# decision for one request: 0 live fetch needed, 1 serve from cache; ERR_CACHE_MISS_NETWORK_DISABLED when only_if_cached misses
+$fn:"session_decide"(&CachedResponse r, bool have, float64 now, bool only_if_cached, bool disabled, &bool serve) -> int64 {
+    *serve <- false;
+    $if (disabled) { $ret 0; }
+    $if (have) { cr_refresh(r, now); $if (!r.is_expired) { r.from_cache <- true; *serve <- true; $ret 0; } }
+    $if (only_if_cached) { $ret ERR_CACHE_MISS_NETWORK_DISABLED; }
+    $ret 0;
+}
+$const: uint64 BK_SQLITE <- 0;
+$const: uint64 BK_REDIS <- 1;
+$const: uint64 BK_MONGODB <- 2;
+$const: uint64 BK_FILESYSTEM <- 3;
+$const: uint64 BK_MEMORY <- 4;
+# backend support: only memory is built; the others return the not implemented error
+$fn:"backend_open"(uint64 kind) -> int64 { $if (kind == BK_MEMORY) { $ret 0; } $ret ERR_CACHE_NOT_IMPLEMENTED; }

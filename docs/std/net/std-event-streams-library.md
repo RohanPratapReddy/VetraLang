@@ -1,6 +1,6 @@
 # EVENT STREAMS LIBRARY ($std::net::event_streams)
 
-- **NOTE**: One function module for the `text/event-stream` (server-sent events) wire format. Source libraries merged: browser `EventSource` (`onmessage`, `event`, `data`, `lastEventId`, `retry`, `readyState`), Python `sseclient`, `httpx-sse`, `sse-starlette`, Go and Rust SSE crates, Java `SseEmitter`, Node `eventsource`, and the streaming response parsers of HTTP clients. Pure `COMPUTE`; transport is `std-http-client-library.md`.
+- **NOTE**: One function module for the `text/event-stream` (server-sent events) wire format. Source libraries merged: browser `EventSource` (`onmessage`, `event`, `data`, `lastEventId`, `retry`, `readyState`), Python `sseclient`, `httpx-sse`, `sse-starlette`, Go and Rust SSE crates, Java `SseEmitter`, Node `eventsource`, and the streaming response parsers of HTTP clients. Pure `COMPUTE`; transport is `std-net-library.md`.
 - **NOTE**: Snake_case, no brand names in identifiers.
 
 ## 1. Purpose and internals

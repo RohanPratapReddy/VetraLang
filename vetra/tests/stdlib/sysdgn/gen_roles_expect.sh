@@ -2,7 +2,7 @@
 # gen_roles_expect.sh [--check] : writes roles_doc.expect from the HubNodeRole enum of the sysdesign nodes document: the comment groups give the
 # domain (1 control, 2 compute, 3 edge, 4 security, 5 state, 6 platform), resolve_default_port gives the ports (default 7443); roles 1 to 40 are valid.
 HERE=$(cd "$(dirname "$0")" && pwd)
-DOC=${SD_NODES_DOC:-$HERE/../../../../docs/std/sysdesign/std-sysdesign-nodes-daemons-and-dcompute-library.md}
+DOC=${SD_NODES_DOC:-$HERE/../../../../docs/std/loom/std-loom-sysdgn-nodes-daemons-and-dcompute-library.md}
 T=$(mktemp "${TMPDIR:-/tmp}/sdroles.XXXXXX") || exit 99
 trap 'rm -f "$T"' EXIT
 awk '

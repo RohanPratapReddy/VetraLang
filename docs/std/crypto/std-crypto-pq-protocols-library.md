@@ -58,7 +58,7 @@
 
 Security categories (FIPS 203 Table 2): category 1 = at least as hard to break as AES-128 key search, 3 = AES-192, 5 = AES-256; ML-DSA category 2 means collision search on SHA-256. The default profile selects `MlKem768`, `MlDsa65`, `SlhDsa::Sha2_128s` (tiny keys, cheap verify) / `Sha2_128f` (fast sign), and the hybrid `X25519MlKem768`. Levels below category 3 are allowed but audited (section 17).
 
-**Not provided** (no Vetra surface by design): CRYSTALS-Kyber round-3 / Dilithium round-3 (incompatible with the final FIPS encodings), liboqs experimental KEMs (BIKE, HQC, Classic McEliece, FrodoKEM, NTRU-Prime beyond the sntrup761 used by SSH in [`std-net-automation`](../net/std-net-automation-library.md)), Rainbow/SIKE (broken), XMSS/LMS stateful hash signatures (state management belongs to a dedicated `$std::crypto::hbs` post-pass, see gap R2-B-03), the legacy `X25519Kyber768Draft00` TLS group `0x6399` (never offered; ignored if a peer selects it).
+**Not provided** (no Vetra surface by design): CRYSTALS-Kyber round-3 / Dilithium round-3 (incompatible with the final FIPS encodings), liboqs experimental KEMs (BIKE, HQC, Classic McEliece, FrodoKEM, NTRU-Prime beyond the sntrup761 used by SSH in [`std-net-automation`](../net/std-net-library.md)), Rainbow/SIKE (broken), XMSS/LMS stateful hash signatures (state management belongs to a dedicated `$std::crypto::hbs` post-pass, see gap R2-B-03), the legacy `X25519Kyber768Draft00` TLS group `0x6399` (never offered; ignored if a peer selects it).
 
 ---
 

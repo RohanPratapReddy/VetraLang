@@ -1,0 +1,109 @@
+$lang: 6;
+# advanced_math_float/float_special.vtra : special functions and quadrature of the series and approximation, calculus and limits documents (float64, status int64 with the result in an out parameter).
+$import: ../advanced_math_common/gate;
+$import: ../numerics_float;
+$fn:"ser_gamma"(float64 x) -> float64 { $ret num_tgamma(x); }
+$fn:"ser_gammaln"(float64 x) -> float64 { $ret num_lgamma(x); }
+$fn:"ser_loggamma"(float64 x) -> float64 { $ret num_lgamma(x); }
+$fn:"ser_rgamma"(float64 x) -> float64 { $if (x <= 0.0 && x == num_floor(x)) { $ret 0.0; } $ret 1.0 / num_tgamma(x); }
+$fn:"ser_betaln"(float64 a, float64 b) -> float64 { $ret num_lgamma(a) + num_lgamma(b) - num_lgamma(a + b); }
+$fn:"ser_beta"(float64 a, float64 b) -> float64 { $ret num_exp(ser_betaln(a, b)); }
+$fn:"ser_xlogy"(float64 x, float64 y) -> float64 { $if (x == 0.0) { $ret 0.0; } $ret x * num_log(y); }
+$fn:"ser_exprel"(float64 x) -> float64 {
+    $if (fabs(x) < 0.5) {
+        $var: float64 t <- 1.0; $var: float64 s <- 1.0; $var: int64 n <- 1;
+        $while (n < 20) { t <- t * x / ((n + 1) as float64); s <- s + t; n <- n + 1; }
+        $ret s;
+    }
+    $ret (num_exp(x) - 1.0) / x;
+}
+$fn:"ser_erfcx"(float64 x) -> float64 {
+    $if (x >= 2.0) { $ret num_erfcx_cf(x); }
+    $if (x < 5.0) { $ret num_exp(x * x) * num_erfc(x); }
+    $var: float64 x2 <- x * x;
+    $ret (1.0 - 0.5 / x2 + 0.75 / (x2 * x2) - 1.875 / (x2 * x2 * x2)) / (x * 1.772453850905516);
+}
+$fn:"ser_ndtr_f"(float64 x) -> float64 { $ret 0.5 * num_erfc(0.0 - x * 0.7071067811865476); }
+$fn:"ser_log_ndtr"(float64 x) -> float64 {
+    $if (x >= 0.0 - 5.0) { $ret num_log(ser_ndtr_f(x)); }
+    $if (x < 0.0 - 5.0) { $ret 0.0 - 0.5 * x * x + num_log(0.5 * num_erfcx_cf(0.0 - x * 0.7071067811865476)); }
+    $var: float64 x2 <- x * x;
+    $ret 0.0 - 0.5 * x2 - num_log(0.0 - x) - 0.918938533204673 + num_log(1.0 - 1.0 / x2 + 3.0 / (x2 * x2) - 15.0 / (x2 * x2 * x2));
+}
+# inverse normal cdf: rational start then Newton steps on the cdf
+$fn:"ser_ndtri"(float64 p) -> float64 {
+    $if (p <= 0.0 || p >= 1.0 || p != p) { $if (p == 0.0) { $ret 0.0 - num_f_inf(); } $if (p == 1.0) { $ret num_f_inf(); } $ret num_f_nan(); }
+    $var: float64 t <- 0.0; $var: float64 q <- p;
+    $if (p > 0.5) { q <- 1.0 - p; }
+    t <- sqrt(0.0 - 2.0 * num_log(q));
+    $var: float64 x <- t - (2.515517 + 0.802853 * t + 0.010328 * t * t) / (1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t);
+    x <- 0.0 - x;
+    $var: int64 i <- 0;
+    $while (i < 6) {
+        $var: float64 e <- ser_ndtr_f(x) - q;
+        $var: float64 d <- 0.3989422804014327 * num_exp(0.0 - 0.5 * x * x);
+        x <- x - e / d; i <- i + 1;
+    }
+    $if (p > 0.5) { $ret 0.0 - x; }
+    $ret x;
+}
+$fn:"ser_comb_exact"(int64 n, int64 k, &int64 out) -> int64 {
+    $if (n < 0 || k < 0 || k > n) { $ret ADV_E_ARGUMENT; }
+    $var: int64 kk <- k; $if (kk > n - kk) { kk <- n - kk; }
+    $var: int64 r <- 1; $var: int64 i <- 1;
+    $while (i <= kk) {
+        $var: int64 m <- n - kk + i;
+        # r * m / i exactly: divide the common factor of r and i out first, so only a result beyond the range overflows
+        $var: int64 ga <- r; $var: int64 gb <- i;
+        $while (gb != 0) { $var: int64 tg <- ga % gb; ga <- gb; gb <- tg; }
+        $var: int64 r1 <- r // ga; $var: int64 m1 <- m // (i // ga);
+        $if (r1 > 9223372036854775807 // m1) { $ret ADV_E_OVERFLOW; }
+        r <- r1 * m1; i <- i + 1;
+    }
+    *out <- r; $ret ADV_OK;
+}
+# sum of i^p for i = 1..n by exact integer summation with an overflow check
+$fn:"ser_sum_powers_faulhaber_exact"(int64 n, int64 p, &int64 out) -> int64 {
+    $if (n < 0 || p < 0) { $ret ADV_E_ARGUMENT; }
+    $var: int64 s <- 0; $var: int64 i <- 1;
+    $while (i <= n) {
+        $var: int64 t <- 1; $var: int64 j <- 0;
+        $while (j < p) { $if (t > 9223372036854775807 // i) { $ret ADV_E_OVERFLOW; } t <- t * i; j <- j + 1; }
+        $if (s > 9223372036854775807 - t) { $ret ADV_E_OVERFLOW; }
+        s <- s + t; i <- i + 1;
+    }
+    *out <- s; $ret ADV_OK;
+}
+# Bernoulli numbers: B_n = 0 for odd n > 1; even n from zeta(n) = sum 1 / j^n (Euler-Maclaurin tail beyond 40 terms): B_n = (-1)^(n / 2 + 1) 2 n! zeta(n) / (2 pi)^n; B_1 = 1 / 2 (the plus convention)
+$fn:"ser_bernoulli_number"(int64 n, &float64 out) -> int64 {
+    $if (n < 0 || n > 40) { $ret ADV_E_ARGUMENT; }
+    $if (n == 0) { *out <- 1.0; $ret ADV_OK; }
+    $if (n == 1) { *out <- 0.5; $ret ADV_OK; }
+    $if (n % 2 == 1) { *out <- 0.0; $ret ADV_OK; }
+    $var: float64 s <- 0.0; $var: int64 j <- 40; $var: float64 nf <- n as float64; $var: float64 big <- 40.0;
+    $while (j >= 1) { s <- s + num_pown(1.0 / (j as float64), n); j <- j - 1; }
+    s <- s + num_pown(1.0 / big, n - 1) / (nf - 1.0) - 0.5 * num_pown(1.0 / big, n) + nf * num_pown(1.0 / big, n + 1) / 12.0 - nf * (nf + 1.0) * (nf + 2.0) * num_pown(1.0 / big, n + 3) / 720.0;
+    $var: float64 t <- 2.0 * num_factorial(n) * s / num_pown(6.283185307179586, n);
+    $if ((n // 2) % 2 == 0) { t <- 0.0 - t; }
+    *out <- t; $ret ADV_OK;
+}
+# Legendre nodes and weights on [-1, 1] by Newton on P_n
+$fn:"ser_roots_legendre"(int64 n, &[float64] x, &[float64] w) -> int64 {
+    $if (n < 1 || x.len < n || w.len < n) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: float64 z <- num_cos(3.141592653589793 * ((i as float64) + 0.75) / ((n as float64) + 0.5)); $var: float64 pp <- 1.0; $var: int64 it <- 0;
+        $while (it < 100) {
+            $var: float64 p1 <- 1.0; $var: float64 p2 <- 0.0; $var: int64 j <- 0;
+            $while (j < n) { $var: float64 p3 <- p2; p2 <- p1; p1 <- ((2.0 * (j as float64) + 1.0) * z * p2 - (j as float64) * p3) / ((j + 1) as float64); j <- j + 1; }
+            pp <- (n as float64) * (z * p1 - p2) / (z * z - 1.0);
+            $var: float64 dz <- p1 / pp; z <- z - dz;
+            $if (fabs(dz) < 1.0e-16) { $break; }
+            it <- it + 1;
+        }
+        x[n - 1 - i] <- z; w[n - 1 - i] <- 2.0 / ((1.0 - z * z) * pp * pp);
+        i <- i + 1;
+    }
+    $ret ADV_OK;
+}
+$fn:"calc_gl_weights"(int64 n, &[float64] x, &[float64] w) -> int64 { $ret ser_roots_legendre(n, x, w); }

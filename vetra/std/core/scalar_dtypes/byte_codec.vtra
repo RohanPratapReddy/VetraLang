@@ -1,0 +1,134 @@
+$lang: 1;
+# codec.vtra : hex and base64 (RFC 4648, padded) codecs, crc32c, xxhash64 (xxh3 64 bit), and libc style memory routines over &[uint8].
+# Encoders write into out and return the length, or 0 when out is too short; decoders return a status and write the length through &uint64.
+$import: ./byte_errors;
+$import: ../hash/xxhash;
+$fn:"byt_hex_digit"(uint64 v, bool upper) -> uint8 {
+    $if (v < 10) { $ret (48 + v) as uint8; }
+    $if (upper) { $ret (55 + v) as uint8; }
+    $ret (87 + v) as uint8;
+}
+$fn:"byt_to_hex"(&[uint8] b, bool upper, &[uint8] out) -> uint64 {
+    $if (out.len < b.len * 2) { $ret 0; }
+    $var: uint64 i <- 0;
+    $while (i < b.len) { out[2 * i] <- byt_hex_digit((b[i] as uint64) >&s 4, upper); out[2 * i + 1] <- byt_hex_digit((b[i] as uint64) & 15, upper); i += 1; }
+    $ret b.len * 2;
+}
+$fn:"byt_hex_val"(uint8 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret (c as int64) - 48; }
+    $if (c >= 97 && c <= 102) { $ret (c as int64) - 87; }
+    $if (c >= 65 && c <= 70) { $ret (c as int64) - 55; }
+    $ret -1;
+}
+$fn:"byt_from_hex"(&[uint8] s, &[uint8] out, &uint64 n) -> int64 {
+    $if (s.len % 2 != 0) { $ret ERR_BYTE_BAD_HEX; }
+    $if (out.len < s.len // 2) { $ret ERR_BYTE_BUFFER; }
+    $var: uint64 i <- 0; $var: int64 h <- 0; $var: int64 l <- 0;
+    $while (i < s.len // 2) {
+        h <- byt_hex_val(s[2 * i]); l <- byt_hex_val(s[2 * i + 1]);
+        $if (h < 0 || l < 0) { $ret ERR_BYTE_BAD_HEX; }
+        out[i] <- (h * 16 + l) as uint8; i += 1;
+    }
+    *n <- s.len // 2; $ret BYTE_OK;
+}
+$fn:"byt_b64_char"(uint64 v) -> uint8 {
+    $if (v < 26) { $ret (65 + v) as uint8; }
+    $if (v < 52) { $ret (71 + v) as uint8; }
+    $if (v < 62) { $ret (v - 4) as uint8; }
+    $if (v == 62) { $ret 43; }
+    $ret 47;
+}
+$fn:"byt_to_base64"(&[uint8] b, &[uint8] out) -> uint64 {
+    $var: uint64 need <- ((b.len + 2) // 3) * 4;
+    $if (out.len < need) { $ret 0; }
+    $var: uint64 i <- 0; $var: uint64 o <- 0; $var: uint64 v <- 0; $var: uint64 rem <- 0;
+    $while (i + 3 <= b.len) {
+        v <- ((b[i] as uint64) <&s 16) | ((b[i + 1] as uint64) <&s 8) | (b[i + 2] as uint64);
+        out[o] <- byt_b64_char(v >&s 18); out[o + 1] <- byt_b64_char((v >&s 12) & 63); out[o + 2] <- byt_b64_char((v >&s 6) & 63); out[o + 3] <- byt_b64_char(v & 63);
+        i += 3; o += 4;
+    }
+    rem <- b.len - i;
+    $if (rem == 1) {
+        v <- (b[i] as uint64) <&s 16;
+        out[o] <- byt_b64_char(v >&s 18); out[o + 1] <- byt_b64_char((v >&s 12) & 63); out[o + 2] <- 61; out[o + 3] <- 61; o += 4;
+    }
+    $if (rem == 2) {
+        v <- ((b[i] as uint64) <&s 16) | ((b[i + 1] as uint64) <&s 8);
+        out[o] <- byt_b64_char(v >&s 18); out[o + 1] <- byt_b64_char((v >&s 12) & 63); out[o + 2] <- byt_b64_char((v >&s 6) & 63); out[o + 3] <- 61; o += 4;
+    }
+    $ret o;
+}
+$fn:"byt_b64_val"(uint8 c) -> int64 {
+    $if (c >= 65 && c <= 90) { $ret (c as int64) - 65; }
+    $if (c >= 97 && c <= 122) { $ret (c as int64) - 71; }
+    $if (c >= 48 && c <= 57) { $ret (c as int64) + 4; }
+    $if (c == 43) { $ret 62; }
+    $if (c == 47) { $ret 63; }
+    $ret -1;
+}
+$fn:"byt_from_base64"(&[uint8] s, &[uint8] out, &uint64 n) -> int64 {
+    $if (s.len % 4 != 0) { $ret ERR_BYTE_BAD_BASE64; }
+    $var: uint64 i <- 0; $var: uint64 o <- 0; $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 c <- 0; $var: int64 d <- 0; $var: uint64 v <- 0;
+    $var: uint64 pad <- 0;
+    $while (i < s.len) {
+        a <- byt_b64_val(s[i]); b <- byt_b64_val(s[i + 1]); c <- byt_b64_val(s[i + 2]); d <- byt_b64_val(s[i + 3]);
+        pad <- 0;
+        $if (s[i + 3] == 61) { $if (i + 4 != s.len) { $ret ERR_BYTE_BAD_BASE64; } pad <- 1; d <- 0; }
+        $if (s[i + 2] == 61) { $if (pad != 1 || i + 4 != s.len) { $ret ERR_BYTE_BAD_BASE64; } pad <- 2; c <- 0; }
+        $if (a < 0 || b < 0 || c < 0 || d < 0) { $ret ERR_BYTE_BAD_BASE64; }
+        $if (out.len < o + 3 - pad) { $ret ERR_BYTE_BUFFER; }
+        v <- ((a as uint64) <&s 18) | ((b as uint64) <&s 12) | ((c as uint64) <&s 6) | (d as uint64);
+        out[o] <- ((v >&s 16) & 255) as uint8; o += 1;
+        $if (pad < 2) { out[o] <- ((v >&s 8) & 255) as uint8; o += 1; }
+        $if (pad < 1) { out[o] <- (v & 255) as uint8; o += 1; }
+        i += 4;
+    }
+    *n <- o; $ret BYTE_OK;
+}
+# CRC-32C (Castagnoli), reflected, init and final xor 0xFFFFFFFF
+$fn:"byt_crc32c"(&[uint8] b) -> uint64 {
+    $var: uint64 crc <- 4294967295; $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $while (i < b.len) {
+        crc <- crc ^ (b[i] as uint64); k <- 0;
+        $while (k < 8) { $if ((crc & 1) == 1) { crc <- (crc >&s 1) ^ 2197175160; } $else { crc <- crc >&s 1; } k += 1; }
+        i += 1;
+    }
+    $ret crc ^ 4294967295;
+}
+$fn:"byt_xxhash64"(&[uint8] b) -> uint64 { $ret hash_xxh3_hash64(b); }
+# libc style routines; positions are indices, not found is the length (memchr) or -1 style via the bool of the memmem form
+$fn:"byt_memchr"(&[uint8] b, uint8 c) -> uint64 { $var: uint64 i <- 0; $while (i < b.len) { $if (b[i] == c) { $ret i; } i += 1; } $ret b.len; }
+$fn:"byt_memrchr"(&[uint8] b, uint8 c) -> uint64 { $var: uint64 i <- b.len; $while (i > 0) { i -= 1; $if (b[i] == c) { $ret i; } } $ret b.len; }
+$fn:"byt_memcmp"(&[uint8] a, &[uint8] b) -> int64 {
+    $var: uint64 n <- a.len; $if (b.len < n) { n <- b.len; } $var: uint64 i <- 0;
+    $while (i < n) { $if (a[i] < b[i]) { $ret -1; } $if (a[i] > b[i]) { $ret 1; } i += 1; }
+    $if (a.len < b.len) { $ret -1; } $if (a.len > b.len) { $ret 1; }
+    $ret 0;
+}
+$fn:"byt_bcmp"(&[uint8] a, &[uint8] b) -> bool { $ret byt_memcmp(a, b) == 0; }
+$fn:"byt_memcpy"(&[uint8] dst, &[uint8] src) -> uint64 {
+    $var: uint64 n <- src.len; $if (dst.len < n) { n <- dst.len; } $var: uint64 i <- 0;
+    $while (i < n) { dst[i] <- src[i]; i += 1; } $ret n;
+}
+# memmove inside one buffer: moves n bytes from src_at to dst_at, correct for overlap
+$fn:"byt_memmove"(&[uint8] b, uint64 dst_at, uint64 src_at, uint64 n) -> int64 {
+    $if (dst_at + n > b.len || src_at + n > b.len) { $ret ERR_BYTE_BUFFER; }
+    $var: uint64 i <- 0;
+    $if (dst_at <= src_at) { $while (i < n) { b[dst_at + i] <- b[src_at + i]; i += 1; } }
+    $else { i <- n; $while (i > 0) { i -= 1; b[dst_at + i] <- b[src_at + i]; } }
+    $ret BYTE_OK;
+}
+$fn:"byt_memset"(&[uint8] b, uint8 c) { $var: uint64 i <- 0; $while (i < b.len) { b[i] <- c; i += 1; } $ret; }
+# first index of needle in hay, hay.len when absent (an empty needle is found at 0)
+$fn:"byt_memmem"(&[uint8] hay, &[uint8] nd) -> uint64 {
+    $if (nd.len == 0) { $ret 0; }
+    $if (nd.len > hay.len) { $ret hay.len; }
+    $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $while (i + nd.len <= hay.len) {
+        j <- 0;
+        $while (j < nd.len && hay[i + j] == nd[j]) { j += 1; }
+        $if (j == nd.len) { $ret i; }
+        i += 1;
+    }
+    $ret hay.len;
+}

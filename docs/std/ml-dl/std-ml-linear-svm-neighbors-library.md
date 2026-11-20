@@ -1,6 +1,6 @@
 # ML PACKAGE MEMBER: LINEAR MODELS, SVM, KERNELS, NEIGHBORS, NB, LDA & GAUSSIAN PROCESSES ($std::ml::linear_model, svm, neighbors, nb, discriminant, gp, cross_decomp)
 
-- **NOTE**: Member #3 of the **`std-ml`** (`$std::ml` / `$std::sklearn`) Standard Library Package ([`std-ml-library.md`](std-ml-library.md), `$default` scope). Powered natively by [`CoordinateDescentMl`](../math/std-advmath-roots-optimize-library.md), [`StochasticGradientSolver`](../math/std-advmath-roots-optimize-library.md), [`LiblinearDualCd`](../math/std-advmath-roots-optimize-library.md), [`SmoQuadraticSolver`](../math/std-advmath-roots-optimize-library.md), [`LinearPathSolvers`](../math/std-linalg-decompositions-solvers-library.md), [`BallTree`](../math/std-advmath-geometry-fields-library.md), and [`PairwiseKernelOps`](../math/std-advmath-geometry-fields-library.md).
+- **NOTE**: Member #3 of the **`std-ml`** (`$std::ml` / `$std::sklearn`) Standard Library Package ([`std-ml-library.md`](std-ml-library.md), `$default` scope). Powered natively by [`CoordinateDescentMl`](../math/std-advanced-math-library.md), [`StochasticGradientSolver`](../math/std-advanced-math-library.md), [`LiblinearDualCd`](../math/std-advanced-math-library.md), [`SmoQuadraticSolver`](../math/std-advanced-math-library.md), [`LinearPathSolvers`](../math/std-linalg-decompositions-solvers-library.md), [`BallTree`](../math/std-advanced-math-library.md), and [`PairwiseKernelOps`](../math/std-advanced-math-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 
 - **NOTE (round 2)**: every class below follows the estimator protocol of [`std-ml-library.md`](std-ml-library.md) (`BaseEstimator`, `ClassifierMixin`, `RegressorMixin`, `TransformerMixin`, `check_is_fitted`). Methods carry no explicit receiver parameter. Printed return types are the scikit-learn-style shorthand: the *effective* return type of every `fit`/`partial_fit`/`predict*`/`transform`/`score*` is `Result[R, MlError]` (or `Result[R, LinearNeighborsError]` where Section 0.4 says so), consumed with `?` (see the `PENDING CONVENTION` below).
@@ -359,7 +359,7 @@ $struct: KernelSpec {
 | `precomputed` | caller supplies Gram matrix | `fit` takes `[n, n]`, `predict` takes `[m, n]` | caller's responsibility |
 | callable | user function | - | caller's responsibility |
 
-`gamma <- "scale"` evaluates `1 / (d · X.var())` (global variance over all entries, computed once in `fit` and stored in `gamma_`); `"auto"` evaluates `1 / d`. `gamma_` is the resolved value and is what `predict` uses. Laplacian, chi-squared, cosine and additive-chi2 kernels are available as functions (`PairwiseKernelOps::laplacian_kernel`, `chi2_kernel`, `cosine_similarity`, ...) in [`std-advmath-geometry-fields-library.md`](../math/std-advmath-geometry-fields-library.md) (`PairwiseKernelOps`) and plug into `SVC` through `precomputed` or `callable`. Sparse inputs use a sparse dot product inside the kernel row computation; dense and sparse `X` give identical `float64` results up to summation order.
+`gamma <- "scale"` evaluates `1 / (d · X.var())` (global variance over all entries, computed once in `fit` and stored in `gamma_`); `"auto"` evaluates `1 / d`. `gamma_` is the resolved value and is what `predict` uses. Laplacian, chi-squared, cosine and additive-chi2 kernels are available as functions (`PairwiseKernelOps::laplacian_kernel`, `chi2_kernel`, `cosine_similarity`, ...) in [`std-advanced-math-library.md`](../math/std-advanced-math-library.md) (`PairwiseKernelOps`) and plug into `SVC` through `precomputed` or `callable`. Sparse inputs use a sparse dot product inside the kernel row computation; dense and sparse `X` give identical `float64` results up to summation order.
 
 ## 2.3 Probability, class weights and decision shapes
 
@@ -551,7 +551,7 @@ $export: {
 
 ## 3.1 Spatial indexes, metrics and the `algorithm` selector
 
-`NearestNeighbors` and every estimator built on it (`KNeighbors*`, `RadiusNeighbors*`, `*Transformer`, `LocalOutlierFactor`, `KernelDensity`, `NeighborhoodComponentsAnalysis`) delegate to the index classes `KDTree` and `BallTree` of [`std-advmath-geometry-fields-library.md`](../math/std-advmath-geometry-fields-library.md) (`query`, `query_radius`, `kernel_density`) or to the chunked brute-force path of `PairwiseKernelOps`. `algorithm <- "auto"` resolves **once, at `fit`**, and the choice is stored in `effective_algorithm_`:
+`NearestNeighbors` and every estimator built on it (`KNeighbors*`, `RadiusNeighbors*`, `*Transformer`, `LocalOutlierFactor`, `KernelDensity`, `NeighborhoodComponentsAnalysis`) delegate to the index classes `KDTree` and `BallTree` of [`std-advanced-math-library.md`](../math/std-advanced-math-library.md) (`query`, `query_radius`, `kernel_density`) or to the chunked brute-force path of `PairwiseKernelOps`. `algorithm <- "auto"` resolves **once, at `fit`**, and the choice is stored in `effective_algorithm_`:
 
 | Condition | Chosen | Why |
 | :--- | :--- | :--- |

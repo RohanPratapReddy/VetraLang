@@ -39,28 +39,28 @@ Generic spellings (`Vector[T]`, `HashMap[K, V, H]`, `OrderedMap[K, V, Cmp, A]`, 
 | std-collections-library#10.5 | parity table | informative | |
 | std-collections-library#10.6 | tests and benchmarks | subset | the differential tests against awk reference models run 700 to 1500 random operations per container and type including a hasher that sends every key into 4 chains (tombstone recycling); the 8 producer 8 consumer stress needs threads; benchmarks need `$bench` (rung 6) |
 
-## std-collections-abc-library.md
+## std-collections-library.md
 
 | Section id | Topic | Status | Notes |
 | :--- | :--- | :--- | :--- |
-| std-collections-abc-library#1 | architecture, execution classes | informative | |
-| std-collections-abc-library#2.1 | `Counter` | not-built | needs an insertion ordered table (`most_common` ties keep first insertion order); writable on `HashCore` plus a key `Vec`; deferred |
-| std-collections-abc-library#2.2 | `OrderedDict` | not-built | an index table plus a linked arena; deferred (`DoublyList` and `HashMap` exist as the parts) |
-| std-collections-abc-library#2.3 | `defaultdict` | not-built | `entry_or_insert` is the building block; the factory is a function pointer |
-| std-collections-abc-library#2.4 | `ChainMap` | not-built | layers of maps; deferred |
-| std-collections-abc-library#2.5 | `namedtuple` | blocked-by-rung | `$comptime` type factory (rung 4b) |
-| std-collections-abc-library#2.6 | `BoundedDeque` | done | `BoundedDeque_<s>`: append, appendleft, pop, popleft, extend, extendleft, insert, rotate, remove, index, count, reverse, maxlen 0 and negative maxlen; `as_slices`/`make_contiguous` through the `Deque` functions; `copy` is not built |
-| std-collections-abc-library#2.7 | `UserDict`, `UserList`, `UserString` | blocked-by-rung | inheritance and overriding (rung 5) |
-| std-collections-abc-library#3 | the 26 abstract base traits | blocked-by-rung | traits and `$dyn` (rung 5a); the concrete containers of this module have the methods the ABCs name (`len`, `contains`, `get`, `iter_next`) under suffixed names |
-| std-collections-abc-library#4 | generator and coroutine state machines | blocked-by-rung | rung 7 and 8 |
-| std-collections-abc-library#5 | `$export` and usage example | blocked-by-rung | rung 4a |
-| std-collections-abc-library#6 | signature reference (heading) | subset | see 6.5 for `BoundedDeque`; the others are not built (2.1 to 2.4, 2.7) |
-| std-collections-abc-library#7 | worked examples | blocked-by-rung | generics, classes |
-| std-collections-abc-library#8 to #12 | mapping tables, rules, migration | informative | |
-| std-collections-abc-library#13 | extended reference (heading) | subset | |
-| std-collections-abc-library#13.2 | edge cases | subset | `BoundedDeque` edge cases built (maxlen 0, negative maxlen, full insert); the `Counter`, `ChainMap` rules wait for those types |
-| std-collections-abc-library#13.4 | `CollectionAbcError` | done | 13371..13376 numbers and names tested; the codes produced: `ERR_COLABC_EMPTY_CONTAINER`, `_INVALID_ARGUMENT`, `_VALUE_NOT_FOUND` |
-| std-collections-abc-library#13.5 to #13.7 | thread safety, parity, performance | informative | |
+| std-collections-library#1 | architecture, execution classes | informative | |
+| std-collections-library#2.1 | `Counter` | not-built | needs an insertion ordered table (`most_common` ties keep first insertion order); writable on `HashCore` plus a key `Vec`; deferred |
+| std-collections-library#2.2 | `OrderedDict` | not-built | an index table plus a linked arena; deferred (`DoublyList` and `HashMap` exist as the parts) |
+| std-collections-library#2.3 | `defaultdict` | not-built | `entry_or_insert` is the building block; the factory is a function pointer |
+| std-collections-library#2.4 | `ChainMap` | not-built | layers of maps; deferred |
+| std-collections-library#2.5 | `namedtuple` | blocked-by-rung | `$comptime` type factory (rung 4b) |
+| std-collections-library#2.6 | `BoundedDeque` | done | `BoundedDeque_<s>`: append, appendleft, pop, popleft, extend, extendleft, insert, rotate, remove, index, count, reverse, maxlen 0 and negative maxlen; `as_slices`/`make_contiguous` through the `Deque` functions; `copy` is not built |
+| std-collections-library#2.7 | `UserDict`, `UserList`, `UserString` | blocked-by-rung | inheritance and overriding (rung 5) |
+| std-collections-library#3 | the 26 abstract base traits | blocked-by-rung | traits and `$dyn` (rung 5a); the concrete containers of this module have the methods the ABCs name (`len`, `contains`, `get`, `iter_next`) under suffixed names |
+| std-collections-library#4 | generator and coroutine state machines | blocked-by-rung | rung 7 and 8 |
+| std-collections-library#5 | `$export` and usage example | blocked-by-rung | rung 4a |
+| std-collections-library#6 | signature reference (heading) | subset | see 6.5 for `BoundedDeque`; the others are not built (2.1 to 2.4, 2.7) |
+| std-collections-library#7 | worked examples | blocked-by-rung | generics, classes |
+| std-collections-library#8 to #12 | mapping tables, rules, migration | informative | |
+| std-collections-library#13 | extended reference (heading) | subset | |
+| std-collections-library#13.2 | edge cases | subset | `BoundedDeque` edge cases built (maxlen 0, negative maxlen, full insert); the `Counter`, `ChainMap` rules wait for those types |
+| std-collections-library#13.4 | `CollectionInterfaceError` | done | 13371..13376 numbers and names tested; the codes produced: `ERR_COLLECTION_INTERFACE_EMPTY_CONTAINER`, `_INVALID_ARGUMENT`, `_VALUE_NOT_FOUND` |
+| std-collections-library#13.5 to #13.7 | thread safety, parity, performance | informative | |
 
 ## std-stl-containers-library.md
 
@@ -93,3 +93,23 @@ Beyond the documents: `Heap_<s>_is_heap`, `BTreeMap_<s>_validate`, `HashMap` `hm
 State machine struct names of the documents (all blocked-by-rung 7, not built): $state_map_idle, $state_map_probing, $state_map_load_exceeded, $state_map_allocating_table, $state_map_migrating_keys, $state_map_complete, $state_stl_empty, $state_stl_populated, $state_stl_reallocating, $state_stl_it_invalidated, $state_stl_moved_from, $state_stl_span_borrowed.
 
 Filled with the ladder (level 8): generic containers `GVec[T]` and `GRing[T]` over caller buffers with closure find, retain and sort_by are in `collections/generic.vtra`; the growable and hashed containers keep the stamped instances (allocation and traits on generic instances are not built).
+
+## Ordered containers and abstract interfaces (parts `ordered`, `containers`, `abstract_table`, `abstract_traits`)
+
+This section is the status list formerly kept for the separate ordered and abstract interface module, now parts of this module; it supersedes the `not-built` rows of std-collections-library for the same sections (2.1 to 2.4 and 3 of the former abstract collections document, now sections 12 to 15 of std-collections-library.md).
+
+Rigorous tests still to write: differential tests of OrdTable against an awk model under random operations, saturation edges of Counter, Python parity vectors for Counter operators and ChainMap iteration order.
+
+| Section | Status | Notes |
+| :--- | :--- | :--- |
+| 2.1 Counter | subset | update, subtract, total, elements, most and least common (quadratic selection, stable), unary plus and minus, intersect, union, sub, subset, fromkeys error; operators and iterables are function forms |
+| 2.2 OrderedDict | subset | put, put_first, remove, move_to_end, popitem, first/last ids, equality, merge; `reversed` is the id walk backwards |
+| 2.3 defaultdict | subset | factory function pointer over uint64 |
+| 2.4 ChainMap | subset | four layers, new_child, parents, flatten |
+| 2.5 namedtuple, 2.7 User* | blocked | `$comptime` type factory, inheritance |
+| 2.6 BoundedDeque | done | in `collections` |
+| 3 abstract interface traits | subset | `$trait` Sized, Container, Mapping with impls for OrdTable, Counter, DefaultDict and bounded helpers (`abstract_traits`, level 8); data tables, conformance, inference, registration; traits and `$dyn` dispatch blocked |
+| 4 generator and coroutine machines | blocked | `$stmac`, async |
+| `str` keys | not-built | OrdTable keys are words (collections has `StrMap`) |
+| 13.4 errors | done | in `collections/errors` |
+

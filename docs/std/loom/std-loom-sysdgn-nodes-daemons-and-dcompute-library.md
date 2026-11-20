@@ -1,7 +1,7 @@
 # Vetra Standard Library: `$std::sysdesign::nodes`, `::fabric`, `::dcompute`, `::process`, & `::sim_pipeline`
 
 > **Package:** `$std::sysdesign::{nodes, fabric, dcompute, process, sim_pipeline}`  
-> **Parent Umbrella:** [std-sysdesign-library.md](file:///root/projects/Vetra/docs/std/sysdesign/std-sysdesign-library.md)  
+> **Parent Umbrella:** [std-loom-sysdgn-library.md](file:///root/projects/Vetra/docs/std/loom/std-loom-sysdgn-library.md)  
 > **Backing Engines:** `SwarmFabricEngine` (`0xFB00`), `DComputeEngine` (`0xFB01`), `SystemDesignMeshEngine` (`0xFB02`), `SwarmProcessControlEngine` (`0xFB03`)  
 > **Conventions Enforced:** `$struct` + `$impl` + `$cls` composition (`Rule R3-1`: implicit `$cslf` receiver, zero explicit `self` parameters), square-bracket arrays (`Arr[dtype:size]`) and generics (`Type[T]`), 6-tier `$vmem`, Hyper-Async (`COMPUTE` / `ASYNC` / `SYNC-GATE`), and 12-component `$stmac` v2.
 

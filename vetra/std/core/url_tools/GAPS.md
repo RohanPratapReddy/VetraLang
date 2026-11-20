@@ -17,6 +17,6 @@ Rigorous tests still to write: RFC 3986 section 5.4 vectors for `urljoin`, `urls
 
 ## Known divergences found by the differential run (tests/stdlib/network_protocols/rigor_url)
 
-* `ut_urljoin` resolves through `hc_url_resolve` (RFC 3986 section 5.2, std/net/http_client): it answers `ERR_URL_INVALID` for a base that is not a plain absolute URL (control bytes, spaces, empty host with port), for a same-scheme reference such as `http:g`, and does not apply Python's rules for non hierarchical schemes (`tel:`, `urn:`), empty path segments, or scheme case. Python 3.14 `urljoin` accepts all of these.
+* `ut_urljoin` resolves through `hc_url_resolve` (RFC 3986 section 5.2, std/net): it answers `ERR_URL_INVALID` for a base that is not a plain absolute URL (control bytes, spaces, empty host with port), for a same-scheme reference such as `http:g`, and does not apply Python's rules for non hierarchical schemes (`tel:`, `urn:`), empty path segments, or scheme case. Python 3.14 `urljoin` accepts all of these.
 * `ut_urlsplit` checks only that brackets are balanced; Python 3.11.4 and later also rejects a bracketed host that is not an IP literal and text after the closing bracket (`ftp://[::1]a/b`, `x://[a]/`).
 * `ut_urlunsplit` follows Python before 3.12.4: `////x` unsplits to `//x`, and `HTTP:` to `HTTP://`.

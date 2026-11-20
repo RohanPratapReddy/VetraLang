@@ -9,4 +9,4 @@ Facade `../mail_protocols.vtra`, parts `errors`, `addr`, `codec`, `message`, `sm
 | `Address`, dates | ranges and integers (`unix`, `tz` minutes) | `OffsetDateTime` |
 | `SmtpClient`, `ImapClient`, `PopClient`, `Mailbox` | pure protocol logic (replies, command lines, quoting, tables); connect and session verbs return `ERR_MAIL_UNSUPPORTED` | sockets, TLS, files |
 
-Reused: `$sn::http_client` (`hc_hdr_*`, `hc_param_get`, `hc_http_date_format`, `hc_days_from_civil`, `hc_month_index`), `$sc::url_tools::quote` (RFC 2231), `$sc::encoding::baseenc` (base64).
+Reused: `$sn::net` (`hc_hdr_*`, `hc_param_get`, `hc_http_date_format`, `hc_days_from_civil`, `hc_month_index`), `$sc::url_tools::quote` (RFC 2231), `$sc::encoding::baseenc` (base64).

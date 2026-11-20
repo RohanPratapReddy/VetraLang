@@ -1,0 +1,58 @@
+$lang: 8;
+# kv.vtra : the shared key value model of DiskCache (section 3) and the aiocache memory backend (section 5): 16 slots with expiry, tags, atomic counters, bulk tag eviction and stats. The sqlite and redis transports are stubs in stubs.vtra; the clock is passed by the caller. expire < 0 means no expiry.
+$import: ./errors;
+$import: ./lifecycle;
+$const: uint64 KV_CAP <- 16;
+$struct: Kv { Arr[uint64:16] key; Arr[int64:16] val; Arr[float64:16] expire; Arr[uint64:16] tag; Arr[uint64:16] used; uint64 hits; uint64 misses; bool stats_on; uint64 limit; }
+$fn:"kv_init"(&Kv s, uint64 limit) { $var: uint64 i <- 0; s.hits <- 0; s.misses <- 0; s.stats_on <- true; s.limit <- limit; $while (i < KV_CAP) { s.used[i] <- 0; i += 1; } }
+$fn:"kv_slot"(&Kv s, uint64 k, float64 now) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < KV_CAP) {
+        $if (s.used[i] == 1 && s.key[i] == k) { $if (s.expire[i] >= 0.0 && s.expire[i] <= now) { s.used[i] <- 0; $ret KV_CAP; } $ret i; }
+        i += 1;
+    }
+    $ret KV_CAP;
+}
+$fn:"kv_len"(&Kv s) -> uint64 { $var: uint64 i <- 0; $var: uint64 n <- 0; $while (i < KV_CAP) { n += s.used[i]; i += 1; } $ret n; }
+# set: false when the store is full (the document's cull would run first)
+$fn:"kv_set"(&Kv s, uint64 k, int64 v, float64 ttl, uint64 tag, float64 now) -> bool {
+    $var: uint64 i <- kv_slot(s, k, now); $var: uint64 j <- 0;
+    $if (i == KV_CAP) { $while (j < KV_CAP) { $if (s.used[j] == 0) { i <- j; $break; } j += 1; } }
+    $if (i == KV_CAP) { $ret false; }
+    s.used[i] <- 1; s.key[i] <- k; s.val[i] <- v; s.tag[i] <- tag; s.expire[i] <- 0.0 - 1.0;
+    $if (ttl >= 0.0) { s.expire[i] <- now + ttl; }
+    $ret true;
+}
+$fn:"kv_get"(&Kv s, uint64 k, float64 now, &int64 out) -> int64 {
+    $var: uint64 i <- kv_slot(s, k, now);
+    $if (i == KV_CAP) { s.misses += 1; $ret ERR_CACHE_MISS; }
+    s.hits += 1; *out <- s.val[i]; $ret 0;
+}
+$fn:"kv_add"(&Kv s, uint64 k, int64 v, float64 ttl, float64 now) -> bool { $if (kv_slot(s, k, now) != KV_CAP) { $ret false; } $ret kv_set(s, k, v, ttl, 0, now); }
+$fn:"kv_exists"(&Kv s, uint64 k, float64 now) -> bool { $ret kv_slot(s, k, now) != KV_CAP; }
+$fn:"kv_delete"(&Kv s, uint64 k, float64 now) -> bool { $var: uint64 i <- kv_slot(s, k, now); $if (i == KV_CAP) { $ret false; } s.used[i] <- 0; $ret true; }
+$fn:"kv_expire"(&Kv s, uint64 k, float64 ttl, float64 now) -> bool { $var: uint64 i <- kv_slot(s, k, now); $if (i == KV_CAP) { $ret false; } s.expire[i] <- now + ttl; $ret true; }
+$fn:"kv_incr"(&Kv s, uint64 k, int64 delta, float64 now) -> int64 {
+    $var: uint64 i <- kv_slot(s, k, now);
+    $if (i == KV_CAP) { kv_set(s, k, delta, 0.0 - 1.0, 0, now); $ret delta; }
+    s.val[i] <- s.val[i] + delta; $ret s.val[i];
+}
+$fn:"kv_decr"(&Kv s, uint64 k, int64 delta, float64 now) -> int64 { $ret kv_incr(s, k, 0 - delta, now); }
+$fn:"kv_evict_tag"(&Kv s, uint64 tag) -> uint64 { $var: uint64 i <- 0; $var: uint64 n <- 0; $while (i < KV_CAP) { $if (s.used[i] == 1 && s.tag[i] == tag) { s.used[i] <- 0; n += 1; } i += 1; } $ret n; }
+$fn:"kv_clear"(&Kv s) { $var: uint64 i <- 0; $while (i < KV_CAP) { s.used[i] <- 0; i += 1; } }
+# volume: bytes the model would occupy (sixteen per live entry)
+$fn:"kv_volume"(&Kv s) -> uint64 { $ret kv_len(s) * 16; }
+# cull: drop entries until the volume is within the size limit; returns the number removed
+$fn:"kv_cull"(&Kv s) -> uint64 { $var: uint64 i <- 0; $var: uint64 n <- 0; $while (kv_volume(s) > s.limit && i < KV_CAP) { $if (s.used[i] == 1) { s.used[i] <- 0; n += 1; } i += 1; } $ret n; }
+$fn:"kv_check"(&Kv s) -> int64 { $var: uint64 i <- 0; $while (i < KV_CAP) { $if (s.used[i] > 1) { $ret ERR_CACHE_DISK_INTEGRITY; } i += 1; } $ret 0; }
+# multi operations (single round trip in the document): out has one slot per key and found one flag per key
+$fn:"kv_multi_get"(&Kv s, &[uint64] keys, float64 now, &[int64] out, &[uint8] found) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: int64 v <- 0;
+    $while (i < keys.len) { $if (kv_get(s, keys[i], now, &v) == 0) { out[i] <- v; found[i] <- 1; n += 1; } $else { found[i] <- 0; } i += 1; }
+    $ret n;
+}
+$fn:"kv_multi_set"(&Kv s, &[uint64] keys, &[int64] vals, float64 ttl, float64 now) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < keys.len) { $if (kv_set(s, keys[i], vals[i], ttl, 0, now)) { n += 1; } i += 1; }
+    $ret n;
+}

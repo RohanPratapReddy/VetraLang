@@ -15,7 +15,7 @@ fi
 export BOOT_COMPILER
 export VTEST_PATH_A="sh $HERE/build_unit.sh"
 unset VTEST_PATH_B
-CASES=${MUTATION_CASES:-"dataframe_fuzz nosql_fuzz sa_precedence dsn_corpus"}
+CASES=${MUTATION_CASES:-"dataframe_fuzz nosql_fuzz sql_precedence dsn_corpus"}
 rc=0
 for c in $CASES; do
     S=$RUN/suite_$c; mkdir -p "$S"

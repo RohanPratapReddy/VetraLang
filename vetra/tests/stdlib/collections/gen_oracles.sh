@@ -131,7 +131,7 @@ printf 'ok set_algebra %s\n' "$((320 * 2 + 8))" > "$OUT/set_algebra.expect"
     printf '$fn:"main"() -> int64 {\n    chk_begin();\n    chk_group("error_codes");\n'
     { awk '/^    ERR_COLL_[A-Z_]+ += [0-9]+,?$/ { print "CollectionError", $1, $3 }' "$DOCS/conventions/collections-and-data-structures.md"
       awk '/^    ERR_(STDCOL)_[A-Z_0-9]+ += [0-9]+,?/ { print "StdCollectionError", $1, $3 }' "$DOCS/std/core/std-collections-library.md"
-      awk '/^    ERR_COLABC_[A-Z_]+ += [0-9]+,?$/ { print "CollectionAbcError", $1, $3 }' "$DOCS/std/core/std-collections-abc-library.md"
+      awk '/^    ERR_COLLECTION_INTERFACE_[A-Z_]+ += [0-9]+,?$/ { print "CollectionInterfaceError", $1, $3 }' "$DOCS/std/core/std-collections-library.md"
       awk '/^    ERR_STL_[A-Z_]+ += [0-9]+,?/ { print "StlError", $1, $3 }' "$DOCS/std/core/std-stl-containers-library.md"; } | sed 's/,$//' | awk '{
         printf "    chk_i(\"%s_number\", %s::%s as int64, %s);\n    chk_str(\"%s_name\", CollectionError_name(%s), \"%s\");\n", $2, $1, $2, $3, $2, $3, $2 }'
     printf '    chk_str("unregistered", CollectionError_name(1), "");\n    $ret chk_end();\n}\n'

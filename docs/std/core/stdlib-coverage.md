@@ -15,7 +15,7 @@
 | `tomllib` | `std-tomllib-library.md` | `vetra/std/core/tomllib` | `decision_stubs` | stub (registered not-implemented) |
 | `zoneinfo` | `std-zoneinfo-library.md` | `vetra/std/core/zoneinfo` | `decision_stubs` | stub (time zone database pending) |
 | `annotationlib` | `std-annotationlib-library.md` | `vetra/std/core/annotationlib` | `decision_stubs` | stub (decision) |
-| `cmath` | `std-cmath-library.md` | existing `vetra/std/core/complex` | existing complex tests | name map only, no duplicate module |
+| `cmath` | `std-cmath-library.md` | existing `vetra/std/core/scalar_dtypes` | existing complex tests | name map only, no duplicate module |
 
 Gate: `sh vetra/tests/stdlib/misc_modules/run.sh` (6 cases pass, path B skipped as in the other suites).
 
@@ -60,8 +60,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `datetime` | core/std-time-library.md | core/time | time | 2/9 | doc+code (names listed) |
 | `zoneinfo` | core/std-zoneinfo-library.md | core/zoneinfo | misc_modules | 0 (new this pass) | stub |
 | `calendar` | core/std-time-library.md | core/time | time | 15/45 | doc+code (names listed) |
-| `collections` | core/std-collections-abc-library.md | core/collections_abc | collections | 0/9 | doc+code (names listed) |
-| `collections.abc` | core/std-collections-abc-library.md | core/collections_abc | collections | 0/26 | doc+code (names listed) |
+| `collections` | core/std-collections-library.md | core/collections | collections | 0/9 | doc+code (names listed) |
 | `heapq` | graphs/std-trees-containers-library.md | graphs/trees_containers | - | 0/13 | doc+code (names listed) |
 | `bisect` | core/std-heap-bisect-library.md | core/heap_bisect | - | 0/6 | doc+code (names listed) |
 | `array` | dsa/std-dsa-library.md | dsa/dsa | dsa | 0/3 | doc+code (names listed) |
@@ -92,12 +91,12 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `os` | core/std-os-services-library.md | core/os_services | - | 204/393 | doc+code (names listed) |
 | `os.path` | core/std-os-services-library.md | core/os_services | - | 14/42 | doc+code (names listed) |
 | `fileinput` | file/std-file-text-markdown-library.md | file/text_markdown | - | 3/12 | doc+code (names listed) |
-| `stat` | core/std-fs-utils-library.md | core/fs_utils | - | 84/88 | doc+code (names listed) |
-| `filecmp` | core/std-fs-utils-library.md | core/fs_utils | - | 1/5 | doc+code (names listed) |
+| `stat` | core/std-fs-library.md | core/fs | - | 84/88 | doc+code (names listed) |
+| `filecmp` | core/std-fs-library.md | core/fs | - | 1/5 | doc+code (names listed) |
 | `tempfile` | core/std-fs-library.md | core/fs | fs | 5/13 | doc+code (names listed) |
 | `glob` | core/std-fs-library.md | core/fs | fs | 0/4 | doc+code (names listed) |
 | `fnmatch` | core/std-string-methods-library.md | core/string_methods | string_methods | 0/5 | doc+code (names listed) |
-| `linecache` | core/std-fs-utils-library.md | core/fs_utils | - | 0/4 | doc+code (names listed) |
+| `linecache` | core/std-fs-library.md | core/fs | - | 0/4 | doc+code (names listed) |
 | `shutil` | core/std-fs-library.md | core/fs | fs | 7/25 | doc+code (names listed) |
 | `mmap` | core/std-clib-library.md | core/clib | clib | 32/37 | doc+code (names listed) |
 | `sqlite3` | file/std-file-sqlite-hdf5-binary-library.md | - | - | 155/210 | doc only, code remaining |
@@ -122,10 +121,10 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `select` | db/std-db-orm-library.md | db/orm | - | 26/33 | doc+code (names listed) |
 | `selectors` | core/std-io-library.md | core/io | io | 6/15 | doc+code (names listed) |
 | `ipaddress` | net/std-net-library.md | net/net | net | 0/19 | doc+code (names listed) |
-| `http.client` | net/std-http-client-library.md | net/http_client | - | 0/19 | doc+code (names listed) |
+| `http.client` | net/std-net-library.md | net/http_client | - | 0/19 | doc+code (names listed) |
 | `http.server` | core/std-http-servers-library.md | core/http_servers | - | 0/7 | doc+code (names listed) |
 | `http.cookies` | core/std-http-servers-library.md | core/http_servers | - | 0/3 | doc+code (names listed) |
-| `http.cookiejar` | net/std-http-client-library.md | net/http_client | - | 0/8 | doc+code (names listed) |
+| `http.cookiejar` | net/std-net-library.md | net/http_client | - | 0/8 | doc+code (names listed) |
 | `urllib.request` | core/std-url-tools-library.md | core/url_tools | - | 0/32 | doc+code (names listed) |
 | `urllib.parse` | core/std-url-tools-library.md | core/url_tools | - | 0/21 | doc+code (names listed) |
 | `urllib.error` | core/std-url-tools-library.md | core/url_tools | - | 0/3 | doc+code (names listed) |
@@ -192,7 +191,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `code` | core/std-errors-and-exceptions-library.md | - | - | 0/4 | doc only, code remaining |
 | `codeop` | core/std-interactive-shell-library.md | core/interactive_shell | interactive_shell | 0/3 | doc+code (names listed) |
 | `symtable` | core/std-lang-services-library.md | core/lang_services | - | 0/6 | doc+code (names listed) |
-| `token` | net/std-http-client-library.md | net/http_client | - | 62/76 | doc+code (names listed) |
+| `token` | net/std-net-library.md | net/http_client | - | 62/76 | doc+code (names listed) |
 | `keyword` | core/std-syntax-highlighting-library.md | core/syntax_highlighting | syntax_highlighting | 0/4 | doc+code (names listed) |
 | `tokenize` | ml-dl/std-dl-training-library.md | - | - | 62/83 | doc only, code remaining |
 | `ast` | devtools/std-ast-library.md | - | - | 93/153 | doc only, code remaining |
@@ -234,13 +233,13 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 
 | Function module (area) | Doc (docs/std) | Code (vetra/std) | Status | Brand names in docs |
 | :--- | :--- | :--- | :--- | :--- |
-| `http_client` | net/std-http-client-library.md | net/http_client | covered | 19/19 |
+| `http_client` | net/std-net-library.md | net/http_client | covered | 19/19 |
 | `web_server` | backend/std-backend-api-library.md | backend/api | covered (servers in core/std-http-servers-library.md) | 41/41 |
 | `schema_validation` | core/std-schema-rules-library.md | core/schema_rules | NEW this pass: rule engine; regex, formats, nested shapes stubs | 16/16 |
 | `data_arrays` | math/std-linalg-tensors-library.md | math/linalg_tensors | covered | 7/7 |
 | `dataframes` | db/std-dataframe-library.md | db/dataframe | covered | 12/12 |
 | `distributed_compute` | backend/std-backend-workers-library.md | backend/workers | covered (workflow orchestrators partial) | 13/13 |
-| `symbolic_math` | math/std-advmath-calculus-limits-library.md | math/advmath_symbolic | covered (arbitrary precision: core/decimal, fraction) | 5/5 |
+| `symbolic_math` | math/std-advanced-math-library.md | math/advanced_math_float | covered (arbitrary precision: core/scalar_dtypes, fraction) | 5/5 |
 | `gpu_arrays` | ml-dl/std-dl-library.md | ml_dl/dl_core | covered (device arrays) | 2/2 |
 | `plotting` | graphics-flow/std-charts-library.md | graphics_flow/charts | NEW this pass: scale, histogram, bar, line, scatter, heat map; rest stubs | 13/13 |
 | `dashboards` | file/std-notebook-cells-library.md | file/notebook_cells | NEW this pass for notebooks (cells, execution order); app frameworks mapped to backend fullstack | 12/12 |
@@ -266,7 +265,7 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 | `document_stores` | db/std-db-nosql-library.md | db/nosql | covered | 7/7 |
 | `timeseries_stores` | db/std-time-series-library.md | db/time_series | NEW this pass: buckets, resampling, line protocol | 2/2 |
 | `html_xml_parsing` | file/std-file-xml-html-library.md | file/xml_html | covered | 12/12 |
-| `browser_automation` | net/std-browser-scraping-library.md | net/browser_scraping | covered | 4/4 |
+| `browser_automation` | net/std-net-library.md | net/browser_scraping | covered | 4/4 |
 | `pdf_office` | file/std-file-pdf-docx-library.md | file/pdf_docx | covered | 15/15 |
 | `markup_templates` | file/std-file-text-markdown-library.md | file/text_markdown | covered | 7/7 |
 | `config_formats` | file/std-file-json-jsonl-library.md | file/json_jsonl | covered (yaml toml in file/yaml_toml_ini) | 24/24 |
@@ -298,13 +297,13 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 | Collections and containers: C++ `<vector> <deque> <list> <map> <set> <queue> <stack> <array> <span> <mdspan> <hive> <inplace_vector>`, Rust `Vec HashMap BTreeMap VecDeque BinaryHeap LinkedList`, Go `container/heap list ring`, `slices maps`, Java `java.util` collections, JS `Array Map Set WeakMap WeakSet`, Python builtins | `core/collections`, `core/stl_containers`, `dsa/containers` | covered |
 | Algorithms and ranges: `<algorithm> <ranges> <numeric>`, Rust `Iterator`, Go `sort slices`, Java `java.util.stream`, JS iterator helpers | `core/algo`, `core/iterators_algorithms` | covered |
 | Strings, text, formatting: `<string> <string_view> <format> <charconv> <regex> <text_encoding>`, Rust `String str char fmt`, Go `strings strconv unicode regexp text/template`, Java `java.text java.util.regex`, JS `String RegExp Intl` | `core/string_methods`, `core/strings_format`, `core/regex`, `core/text_locale` | covered |
-| Numbers and math: `<cmath> <complex> <numbers> <random> <valarray> <linalg> <simd>`, Rust `num`, Go `math math/big math/cmplx math/rand`, Java `java.math`, JS `Math BigInt Number`, Fortran numeric and math intrinsics | `math/math`, `core/complex`, `core/decimal`, `core/fraction`, `math/numerics`, `math/linalg_*`, `math/advmath_*` | covered; Fortran bit intrinsics NEW as `core/bit_fields` |
+| Numbers and math: `<cmath> <complex> <numbers> <random> <valarray> <linalg> <simd>`, Rust `num`, Go `math math/big math/cmplx math/rand`, Java `java.math`, JS `Math BigInt Number`, Fortran numeric and math intrinsics | `math/math`, `core/complex`, `core/scalar_dtypes`, `core/scalar_dtypes`, `math/numerics`, `math/linalg_*`, `math/advmath_*` | covered; Fortran bit intrinsics NEW as `core/bit_fields` |
 | Time and dates: `<chrono> <ctime>`, Rust `std::time`, Go `time`, Java `java.time`, JS `Date Temporal`, Fortran `date_and_time system_clock cpu_time` | `core/time` | covered (zone database pending) |
 | Memory, pointers, smart pointers, allocators: `<memory> <memory_resource> <scoped_allocator>`, Rust `Box Rc Arc Cow ptr mem`, Go `unsafe runtime weak unique`, Java `java.lang.ref java.lang.foreign`, JS `WeakRef FinalizationRegistry ArrayBuffer` | `core/mem`, `core/memory_resources`, `core/memory_ops_casting` | covered (finalization registry mapped to hooks) |
 | Concurrency and atomics: `<thread> <mutex> <atomic> <future> <latch> <barrier> <semaphore> <stop_token>`, Rust `thread sync mpsc atomic`, Go `sync sync/atomic context`, Java `java.util.concurrent`, JS `Promise Atomics Worker`, Fortran coarrays and atomics | `core/concurrency`, `core/sync`, `core/sync_lazy` | covered |
 | Errors and diagnostics: `<exception> <system_error> <expected> <stacktrace> <source_location> <contracts>`, Rust `Result Option Error panic backtrace`, Go `errors`, Java exceptions, JS `Error` family, `assert.h` | `core/errors`, `core/exceptions`, `core/diagnostics` | covered |
 | Type traits, concepts, generics, reflection: `<type_traits> <concepts> <meta>`, Rust traits, Go `reflect`, Java `java.lang.reflect java.lang.invoke`, JS `Proxy Reflect`, TypeScript utility types (`Partial Required Readonly Record Pick Omit Exclude Extract NonNullable Parameters ReturnType InstanceType Awaited Uppercase`), `lib.*.d.ts` declaration sets | `core/concepts_traits`, `core/generics_templates`, `core/lang_services`, `core/future_typing_annotations` | covered (declaration libraries are compile time metadata) |
-| I/O, files, paths, streams: `<iostream> <fstream> <filesystem> <print> <syncstream>`, Rust `std::io std::fs std::path`, Go `io os bufio path embed`, Java `java.io java.nio`, Node `fs path stream buffer readline`, Fortran units | `core/io`, `core/streams`, `core/fs`, `core/fs_utils` | covered |
+| I/O, files, paths, streams: `<iostream> <fstream> <filesystem> <print> <syncstream>`, Rust `std::io std::fs std::path`, Go `io os bufio path embed`, Java `java.io java.nio`, Node `fs path stream buffer readline`, Fortran units | `core/io`, `core/streams`, `core/fs`, `core/fs` | covered |
 | Processes, OS, environment: C `<stdlib.h> <signal.h> <setjmp.h>`, Rust `process env`, Go `os/exec os/signal os/user runtime/debug`, Node `process child_process os worker_threads cluster`, Fortran `execute_command_line get_command_argument` | `core/os_services`, `core/process` (systems), `core/sys_runtime`, `core/unix_services`, `core/user_credentials` | covered (os and sys stay separate) |
 | Networking and HTTP: `Asio`, Rust `std::net`, Go `net net/http net/rpc net/mail net/smtp net/textproto net/url`, Java `java.net java.net.http`, Node `http https http2 net dgram dns tls url querystring`, browser `fetch Headers Request Response AbortController URL URLSearchParams WebSocket EventSource` | `net/net`, `net/http_client`, `core/http_servers`, `core/url_tools`, `core/mail_protocols`, `core/legacy_net_clients` | covered; `AbortController` and `EventSource` rows remaining |
 | Serialization and encodings: Go `encoding/*`, Rust `serde` family, Java `javax.xml org.w3c.dom org.xml.sax`, JS `JSON structuredClone TextEncoder`, C++ `nlohmann` family, protobuf, flatbuffers | `core/encoding`, `core/serialization_marshal`, `file/json_jsonl`, `file/xml_html`, `file/yaml_toml_ini` | covered; `structuredClone`, `TextEncoder` rows remaining |

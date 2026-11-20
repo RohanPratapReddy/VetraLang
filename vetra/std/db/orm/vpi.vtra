@@ -1,14 +1,30 @@
 $lang: 1;
-# db_orm.vtra : facade of the db_orm module (docs/std/db/std-db-orm-library.md). Parts in the folder `orm/`:
+# orm.vtra : facade of the db orm module (docs/std/db/std-db-orm-library.md, which also holds the SQL expression and schema builder sections). Parts in the folder `orm/`:
 #   errors    OrmErrorKind band 8500 .. 8519
-#   meta      model registry over the db_sqlalchemy schema metadata, relations, mapping checks
+#   meta      model registry over the SQL schema metadata, relations, mapping checks
 #   query     lookups, filters, ordering, pagination, CRUD and upsert statements
 #   session   identity map, unit of work, flush order, optimistic locking
 #   migrate   schema diff and migration SQL, drift check
+#   sql_errors      SqlBuilderError band 8050 .. 8069
+#   sql_ast         expression and statement tree with its builders
+#   sql_render      expressions, identifiers, bound parameters, dialect rules
+#   sql_statements  SELECT, set operations, INSERT, UPDATE, DELETE
+#   sql_compile     sql_render entry point
+#   sql_schema      MetaData, Table, Column, constraints, dependency order
+#   sql_ddl         CREATE/DROP/ALTER text per dialect
+#   sql_engine      engine description over db core (no connection)
 # Status of every section: orm/GAPS.md; names and conventions: orm/INTERFACES.md.
 # Import: $import: $sd::orm;   (compile with --root sd=<this directory>)
 
 $module: errors;
+$module: sql_errors;
+$module: sql_ast;
+$module: sql_render;
+$module: sql_statements;
+$module: sql_compile;
+$module: sql_schema;
+$module: sql_ddl;
+$module: sql_engine;
 $module: meta;
 $module: query;
 $module: session;
@@ -19,5 +35,13 @@ $export: { OrmModel, OrmReg, OrmQuery, OrmObj, OrmSession, OrmOp, OrmMig, ERR_OR
     ERR_ORM_STALE_CONNECTION, ERR_ORM_MODEL_NOT_REGISTERED, ERR_ORM_MAPPING_INVALID, ERR_ORM_LOOKUP_INVALID,
     ERR_ORM_RAW_SQL_REJECTED, ERR_ORM_POOL_EXHAUSTED, ERR_ORM_DEFERRED_FK_UNRESOLVED, ERR_ORM_SESSION_OVER,
     ERR_ORM_UNREPEATABLE_READ, ERR_ORM_VALIDATION, ERR_ORM_SCHEMA_DRIFT, ERR_ORM_UNSUPPORTED_BACKEND_FEATURE,
-    ERR_ORM_BULK_PARTIAL_FAILURE, ERR_ORM_SAVEPOINT_INVALID, orm_cond, orm_where, orm_filter, orm_exclude, orm_sess_applied };
+    ERR_ORM_BULK_PARTIAL_FAILURE, ERR_ORM_SAVEPOINT_INVALID, orm_cond, orm_where, orm_filter, orm_exclude,
+    orm_sess_applied, SqlNode, SqlAst, SqlCtx, SqlColumn, SqlTable, SqlConstraint, SqlMeta, SqlEngine,
+    ERR_SQL_BUILDER_NO_RESULT_FOUND, ERR_SQL_BUILDER_MULTIPLE_RESULTS_FOUND, ERR_SQL_BUILDER_DETACHED_INSTANCE,
+    ERR_SQL_BUILDER_STALE_DATA, ERR_SQL_BUILDER_CIRCULAR_DEPENDENCY, ERR_SQL_BUILDER_MISSING_COROUTINE_CONTEXT,
+    ERR_SQL_BUILDER_MIGRATION_REVISION, ERR_SQL_BUILDER_INVALID_REQUEST, ERR_SQL_BUILDER_ARGUMENT, ERR_SQL_BUILDER_COMPILE,
+    ERR_SQL_BUILDER_UNMAPPED_INSTANCE, ERR_SQL_BUILDER_FLUSH, ERR_SQL_BUILDER_OBJECT_DELETED,
+    ERR_SQL_BUILDER_INACTIVE_TRANSACTION, ERR_SQL_BUILDER_NO_REFERENCED_TABLE, ERR_SQL_BUILDER_REFLECTION,
+    ERR_SQL_BUILDER_POOL_EXHAUSTED, ERR_SQL_BUILDER_ASYNC_MISUSE, ERR_SQL_BUILDER_DIALECT_UNSUPPORTED,
+    ERR_SQL_BUILDER_MIGRATION_FAILED, sql_render };
 # exports: end

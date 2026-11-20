@@ -20,7 +20,7 @@
 | # | Package File | Primary Module(s) | Core Capabilities |
 | :- | :--- | :--- | :--- |
 | **1** | [`std-db-library.md`](std-db-library.md) | `$std::db`, `$std::dbapi`, `$std::psycopg`, `$std::asyncpg`, `$std::pymysql`, `$std::mysqlclient`, `$std::mysql_connector`, `$std::oracledb`, `$std::pyodbc` | PEP 249 DB-API 2.0 sync/async contracts, PostgreSQL (`psycopg` 2/3 + `asyncpg`), MySQL/MariaDB (`PyMySQL`, `mysqlclient`, `mysql-connector-python`), Oracle (`python-oracledb`), ODBC/MSSQL (`pyodbc`), `$std::sqlite`/`$std::shelve`/`$std::dbm` re-exports |
-| **2** | [`std-db-sqlalchemy-library.md`](std-db-sqlalchemy-library.md) | `$std::sqlalchemy` (`core`, `orm`, `asyncio`, `alembic`) | SQLAlchemy 2.x Core (`Engine`/`AsyncEngine`/`MetaData`/`Table`/`select`/`insert`/`update`/`delete`/Types/Pools) + Declarative ORM (`DeclarativeBase`/`Mapped`/`Session`/`AsyncSession`/Eager Loaders/Hybrid/Alembic) |
+| **2** | [`std-db-orm-library.md`](std-db-orm-library.md) | `$std::sqlalchemy` (`core`, `orm`, `asyncio`, `alembic`) | SQLAlchemy 2.x Core (`Engine`/`AsyncEngine`/`MetaData`/`Table`/`select`/`insert`/`update`/`delete`/Types/Pools) + Declarative ORM (`DeclarativeBase`/`Mapped`/`Session`/`AsyncSession`/Eager Loaders/Hybrid/Alembic) |
 | **3** | [`std-db-orm-library.md`](std-db-orm-library.md) | `$std::orm`, `$std::peewee`, `$std::tortoise`, `$std::pony`, `$std::sqlobject` | Lightweight & async ORMs (`Peewee`, async-first `Tortoise ORM`, generator-AST SQL compiler `Pony ORM`, `SQLObject`) + Django ORM bridge (`$std::backend::orm`) |
 | **4** | [`std-db-nosql-library.md`](std-db-nosql-library.md) | `$std::nosql`, `$std::pymongo`, `$std::mongoengine`, `$std::redis`, `$std::cassandra`, `$std::neo4j` | MongoDB (`PyMongo` + `MongoEngine` ODM + `GridFS` + `ChangeStream`), Redis (`redis-py` + `redis.asyncio` + `Pipeline`/`PubSub`/`Streams`/`Sentinel`/`Cluster`), Cassandra (`Cluster`/`Session`/`Batch`/`ConsistencyLevel`/`cqlengine`), Neo4j (`GraphDatabase`/`Driver`/`Session`/`Cypher`/`Graph`/`Node`/`Relationship`/`Path`) |
 
@@ -30,7 +30,7 @@ $pkg: "std-db" {
     $scope:   $default;
     $members: [
         "std-db-library.md",
-        "std-db-sqlalchemy-library.md",
+        "std-db-orm-library.md",
         "std-db-orm-library.md",
         "std-db-nosql-library.md"
     ];
@@ -39,7 +39,7 @@ $pkg: "std-db" {
         "std-file-sqlite-hdf5-binary-library.md"
     ];
     $errors:  "E8001..E8022";
-    $error_enums: ["DbErrorKind"];   # E8030..E8049; SqlAlchemyError E8050..E8069 lives in std-db-sqlalchemy-library.md
+    $error_enums: ["DbErrorKind"];   # E8030..E8049; SqlAlchemyError E8050..E8069 lives in std-db-orm-library.md
 }
 ```
 
@@ -1112,4 +1112,4 @@ Fuzz targets: PG backend-message parser, MySQL packet/auth-switch parser, TNS pa
 
 ## 8.9 Cross-links
 
-- Runtime: [`database-engine.md`](../../engines/database-engine.md); error structs: [`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md) section 13; TLS: [`std-ssl-tls-library.md`](../crypto/std-ssl-tls-library.md); sockets/ring: [`std-net-library.md`](../net/std-net-library.md); embedded stores: [`std-file-sqlite-hdf5-binary-library.md`](../file/std-file-sqlite-hdf5-binary-library.md); ORM layers: [`std-db-sqlalchemy-library.md`](std-db-sqlalchemy-library.md), [`std-db-orm-library.md`](std-db-orm-library.md); NoSQL: [`std-db-nosql-library.md`](std-db-nosql-library.md); frames: [`std-dataframe-library.md`](std-dataframe-library.md).
+- Runtime: [`database-engine.md`](../../engines/database-engine.md); error structs: [`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md) section 13; TLS: [`std-ssl-tls-library.md`](../crypto/std-ssl-tls-library.md); sockets/ring: [`std-net-library.md`](../net/std-net-library.md); embedded stores: [`std-file-sqlite-hdf5-binary-library.md`](../file/std-file-sqlite-hdf5-binary-library.md); ORM layers: [`std-db-orm-library.md`](std-db-orm-library.md); NoSQL: [`std-db-nosql-library.md`](std-db-nosql-library.md); frames: [`std-dataframe-library.md`](std-dataframe-library.md).

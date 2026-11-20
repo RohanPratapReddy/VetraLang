@@ -15,3 +15,61 @@ Rigorous tests still to write: IPv4 and IPv6 parse corpora (Python `ipaddress` a
 | 8.1 error taxonomy | subset | NetError band complete; QuicError and DpdkError bands not defined |
 
 | constant tables (socket_constants:socket) | vars | built | data tables added by the constants pass |
+
+## http_client (parts `http_client_common`, `http_client_cookie`, `http_client_date`, `http_client_entry`, `http_client_headers`, `http_client_message`, `http_client_policy`, `http_client_status`, `http_client_transport`, `http_client_url`)
+
+Rigorous tests still to write: RFC 3986 section 5.4 full vector table plus the abnormal examples, URL parser corpus (WHATWG and RFC 3986 differences, IPv6 literals, percent edge cases), header block and chunked decoder fuzz corpus including request smuggling cases, Set-Cookie corpus (curl and Public Suffix List test files), HTTP date round trip over the whole range, redirect and retry tables from httpwg, cache age arithmetic, `status` table against the IANA registry.
+
+| Section | Status | Notes |
+| :--- | :--- | :--- |
+| 2.1 methods | done | table of safe, idempotent, cacheable, body |
+| 2.2 and 4.1 status codes | done | reason phrases and every alias of the table; generated once from the document |
+| 2.3 framing | subset | status line, header block (obs-fold, bare LF, space before colon), Content-Length rules, Transfer-Encoding, chunked decode and encode; trailers are skipped, not returned; request parsing for servers is not built |
+| 2.4 connection management | subset | reuse decision only |
+| 3 native `$std::http`, 5 httpx, 6 urllib3 and curl_cffi | subset | `client`: transport trait, mock, retrying execute with sleep closure; real sockets, sessions, multipart, fingerprints blocked |
+| 4 requests parity | blocked | names only through the status table |
+| 7.1 redirects, 7.2 retries | subset | decisions and backoff schedule (integer milliseconds); no execution |
+| 7.3 proxies | subset | `hc_no_proxy_match`; CONNECT and SOCKS blocked |
+| 7.4 cookies | subset | parse, jar, ordering, prefixes, caps; short built in public suffix list; SameSite not enforced (as the document); Netscape file format blocked |
+| 7.5 HSTS | subset | header parse and a four host store with subdomain lookup |
+| 7.6 caching | subset | Cache-Control parse, current age, freshness lifetime; no store, no Vary, no revalidation |
+| 7.7 authentication | subset | Basic; Digest, Bearer flows and NTLM blocked (MD5 not imported here) |
+| 7.8 compression, charset, multipart, URLs | subset | URL parts, `hc_param_get` for charset and boundary; compression and multipart blocked; percent coding is `$sc::encoding` |
+| 7.9 to 7.11 HTTP/2, HTTP/3, Happy Eyeballs | blocked | stubs |
+| 7.12 WebSocket | subset | accept key, frame write and read with masking (`client`) |
+| 8 pool | done | `client`: four slot pool, async fetch future; fingerprint machine blocked |
+| 10 error taxonomy | done | all 30 codes and names |
+| 12 edge cases | subset | CL and TE conflicts, duplicate lengths, redirect method rewrite, credential stripping, header injection, retry-after, HEAD framing, IPv6 brackets; HTTP/2 and 100-continue rows blocked |
+| 13 security | subset | SSRF guard for literal addresses (`hc_host_blocked`); name resolution checks need the resolver |
+
+## automation (parts `automation_common`, `automation_entry`, `automation_ipnet`, `automation_platform`, `automation_session`, `automation_ssh`)
+
+Rigorous tests still to write: `ipaddress` comparison on generated networks (collapse, exclude, summarize, supernet), IPv6 range summaries, algorithm negotiation corpus from OpenSSH, prompt and paging corpora per platform from captured sessions, secret redaction corpus, NETCONF framing round trips and RFC 6242 examples, rpc-error corpus of RFC 6241.
+
+| Section | Status | Notes |
+| :--- | :--- | :--- |
+| 2 paramiko SSH2 and SFTP | blocked | stubs |
+| 3A Netmiko | subset | platform table (12 detailed platforms, 47 extended names), prompt and paging handling, error line detection, redaction; connection and file transfer blocked |
+| mock device, runner, Nornir style runner, NETCONF session machine, async session, table cells | done | `automation` (trait, closures, async, float64 retry schedule); real transports stay stubs |
+| 3B NAPALM | subset | driver name map and the transaction state machine; getters, compare, commit blocked |
+| 4 Nornir, scrapli, TextFSM | subset | Nornir style runner with closures done; TextFSM engine and scrapli blocked (cell split only) |
+| 4 NETCONF | subset | both framings, framing choice, rpc text for lock, unlock, get-config, commit, discard-changes, close-session, rpc-error classification; capabilities, notifications, sessions blocked |
+| 4B SSH algorithm policy | subset | default and legacy lists, FIPS profile, filtering, negotiation, strict kex marker, host key decisions, RSA size; certificates, forwarding, SFTP extensions blocked |
+| 4C ipaddress depth | done | IpAddress and IpNetwork operations, collapse, exclude, summarize range, reverse pointer, mapped, reserved; `hosts_iter`, `subnets` iterators and `IpInterface` not built |
+| 5 transaction FSM | done | four transitions, commit failure rollback |
+| 7.1 error taxonomy | done | all 20 codes and names |
+| 7.4 edge cases | subset | strict network parse, prompt and error handling rows; timeouts, keepalive, Nornir rows blocked |
+
+## browser_scraping (parts `browser_scraping_common`, `browser_scraping_crawl`, `browser_scraping_driver`, `browser_scraping_extract`, `browser_scraping_robots`, `browser_scraping_selector`)
+
+Rigorous tests still to write: selector conformance corpus (web-platform-tests selectors subset, comparison with an HTML5 engine on generated documents), robots.txt corpus of RFC 9309 and the Google parser tests, canonical URL comparison with `w3lib` on generated URLs, frontier ordering and duplicate filtering under load, Scrapy `request_fingerprint` known answers.
+
+| Section | Status | Notes |
+| :--- | :--- | :--- |
+| 2 Playwright | subset | `browser`: page over fetcher trait, strict locators, click, fill; screenshots, tracing, network blocked |
+| 3 Selenium | subset | `By` to CSS mapping and element reads; link text and XPath blocked; sessions blocked |
+| 4A Scrapy | subset | `::text` and `::attr()` field extraction, link extraction against a base, canonical URL, fingerprint, frontier with priority, depth and duplicate filter, robots.txt; spiders, pipelines, middlewares, feeds, XPath blocked |
+| 4B Crawlee | subset | request queue behaviour of the frontier; sessions, proxies, autoscaling blocked |
+| 5 scheduler state machine | done | `bs_sched_next`, `bs_crawl_run` with pipeline closure |
+| 7.1 error taxonomy | subset | 9 codes plus 7269 for an invalid selector |
+| CSS features | subset | type, universal, id, class, attribute operators, first-child, last-child, only-child, empty, nth-child with a number, odd or even; `:not`, `:has`, `:is`, `an+b`, pseudo elements, escapes, namespaces not built |

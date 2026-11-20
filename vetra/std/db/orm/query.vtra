@@ -1,25 +1,32 @@
 $lang: 1;
 # query.vtra : model queries and statements built on the db_sqlalchemy tree (doc sections 3.4, 4.2, 7.5: lookups, filter, order, pagination, CRUD statements).
 #   $struct:OrmQuery { reg ast model sel from jfk jal njoin scratch spos err }
-#   orm_query_init(&OrmQuery q, &OrmReg r, &SaAst x, uint64 model, &[uint8] scratch) -> int64      builds SELECT <all fields> FROM <table>; q.sel is the select node
+#   orm_query_init(&OrmQuery q, &OrmReg r, &SqlAst x, uint64 model, &[uint8] scratch) -> int64      builds SELECT <all fields> FROM <table>; q.sel is the select node
 #       scratch holds join aliases (j0, j1, ..) and LIKE patterns of the lookups; it must outlive the rendering
 #   lookups: key is `field` or `field__lookup` or `fk__field` or `fk__field__lookup`; lookup is one of exact not gt gte lt lte in not_in isnull not_isnull contains icontains
 #       startswith istartswith endswith iendswith iexact range. One foreign key hop adds an INNER (not null key) or LEFT OUTER join on the alias j0, j1, ..
-#       exact/not with a NULL node give IS NULL / IS NOT NULL; in/not_in need a SA_LIST node; range a SA_LIST of two; isnull and not_isnull ignore the value (pass 0);
-#       the text lookups need a SA_TEXT node, escape % _ ! with ! and write ESCAPE '!'
+#       exact/not with a NULL node give IS NULL / IS NOT NULL; in/not_in need a SQL_LIST node; range a SQL_LIST of two; isnull and not_isnull ignore the value (pass 0);
+#       the text lookups need a SQL_TEXT node, escape % _ ! with ! and write ESCAPE '!'
 #   orm_cond(&OrmQuery q, &[uint8] key, uint64 value) -> uint64     the condition node, 0 and q.err = ERR_ORM_LOOKUP_INVALID / ERR_ORM_VALIDATION on failure
 #   orm_where(&OrmQuery q, uint64 cond) -> int64, orm_filter(&OrmQuery q, &[uint8] key, uint64 value) -> int64, orm_exclude(.. same ..) -> int64     status 0 or the error
 #   orm_order(&OrmQuery q, &[uint8] key) -> int64                   "-key" is descending
 #   orm_limit(&OrmQuery q, uint64 n), orm_offset(&OrmQuery q, uint64 n), orm_paginate(&OrmQuery q, uint64 page, uint64 size) -> int64   page is 1 based; 0 is ERR_ORM_LOOKUP_INVALID
 #   orm_count(&OrmQuery q) -> int64             replaces the columns by count(*) (call before order and pagination)
 #   orm_get_pk(&OrmQuery q, uint64 value) -> int64    WHERE <pk> = value (one primary key column only)
-#   orm_insert_stmt(&OrmReg r, &SaAst x, uint64 model, uint64 returning) -> uint64      INSERT of every field but an autoincrement key; values are named parameters (column names); returning 1: RETURNING the key
-#   orm_update_stmt(&OrmReg r, &SaAst x, uint64 model, uint64 mask) -> uint64           SET the non key fields whose bit (column index - first column) is set; WHERE the key; with a version column SET v = v + 1 and WHERE v = :v; 0 when nothing is set
-#   orm_delete_stmt(&OrmReg r, &SaAst x, uint64 model) -> uint64                        WHERE the key (and the version)
-#   orm_upsert_stmt(&OrmReg r, &SaAst x, uint64 model) -> uint64                        INSERT all fields ON CONFLICT (key) DO UPDATE SET each non key field = excluded.field
+#   orm_insert_stmt(&OrmReg r, &SqlAst x, uint64 model, uint64 returning) -> uint64      INSERT of every field but an autoincrement key; values are named parameters (column names); returning 1: RETURNING the key
+#   orm_update_stmt(&OrmReg r, &SqlAst x, uint64 model, uint64 mask) -> uint64           SET the non key fields whose bit (column index - first column) is set; WHERE the key; with a version column SET v = v + 1 and WHERE v = :v; 0 when nothing is set
+#   orm_delete_stmt(&OrmReg r, &SqlAst x, uint64 model) -> uint64                        WHERE the key (and the version)
+#   orm_upsert_stmt(&OrmReg r, &SqlAst x, uint64 model) -> uint64                        INSERT all fields ON CONFLICT (key) DO UPDATE SET each non key field = excluded.field
 #   orm_bulk_rows(uint64 ncols, uint64 max_params) -> uint64      rows per statement under a bound-parameter cap (0 when one row does not fit)
 
-$import: $sd::sqlalchemy;
+$import: ./sql_errors;
+$import: ./sql_ast;
+$import: ./sql_render;
+$import: ./sql_statements;
+$import: ./sql_compile;
+$import: ./sql_schema;
+$import: ./sql_ddl;
+$import: ./sql_engine;
 $import: ./errors;
 $import: ./meta;
 
@@ -44,7 +51,7 @@ $const: uint64 OL_RANGE <- 18;
 
 $struct:OrmQuery {
     &OrmReg reg;
-    &SaAst ast;
+    &SqlAst ast;
     uint64 model;
     uint64 sel;
     uint64 from;
@@ -78,16 +85,16 @@ $fn:"orm_lookup_code"(&[uint8] n) -> uint64 {
     $ret 0;
 }
 
-$fn:"orm_query_init"(&OrmQuery q, &OrmReg r, &SaAst x, uint64 model, &[uint8] scratch) -> int64 {
+$fn:"orm_query_init"(&OrmQuery q, &OrmReg r, &SqlAst x, uint64 model, &[uint8] scratch) -> int64 {
     $var: uint64 i <- 0;
     $var: uint64 e <- 0;
     q.reg <- r; q.ast <- x; q.model <- model; q.njoin <- 0; q.scratch <- scratch; q.spos <- 0; q.err <- 0;
-    q.sel <- sa_select(x);
-    q.from <- sa_table(x, r.meta.tables[model].name, "");
-    sa_sel_from(x, q.sel, q.from);
+    q.sel <- sql_select(x);
+    q.from <- sql_table(x, r.meta.tables[model].name, "");
+    sql_sel_from(x, q.sel, q.from);
     i <- r.meta.tables[model].first; e <- i + r.meta.tables[model].ncols;
-    $while (i < e) { sa_sel_col(x, q.sel, sa_col(x, r.meta.tables[model].name, r.meta.cols[i].name)); i += 1; }
-    $if (x.full != 0) { $ret ERR_SQL_ALCHEMY_ARGUMENT; }
+    $while (i < e) { sql_sel_col(x, q.sel, sql_col(x, r.meta.tables[model].name, r.meta.cols[i].name)); i += 1; }
+    $if (x.full != 0) { $ret ERR_SQL_BUILDER_ARGUMENT; }
     $ret 0;
 }
 
@@ -108,7 +115,7 @@ $fn:"orm_join_alias"(&OrmQuery q, uint64 fkcol) -> &[uint8] {
     $var: uint64 at <- 0;
     $var: uint64 pk <- 0;
     $var: uint64 on <- 0;
-    $var: uint64 kind <- SA_INNER;
+    $var: uint64 kind <- SQL_INNER;
     $var: &[uint8] alias <- "";
     $while (i < q.njoin) {
         $if (q.jfk[i] == fkcol) { $ret q.scratch[q.jal[i]:q.jal[i] + 2]; }
@@ -121,10 +128,10 @@ $fn:"orm_join_alias"(&OrmQuery q, uint64 fkcol) -> &[uint8] {
     q.jfk[q.njoin] <- fkcol; q.jal[q.njoin] <- at; q.njoin += 1;
     alias <- q.scratch[at:at + 2];
     tm <- orm_fk_target(q.reg, fkcol as int64) as uint64;
-    pk <- sa_meta_col(&q.reg.meta, tm, q.reg.meta.cols[fkcol].fk_col) as uint64;
-    on <- sa_bin(q.ast, SA_EQ, sa_col(q.ast, q.reg.meta.tables[q.model].name, q.reg.meta.cols[fkcol].name), sa_col(q.ast, alias, q.reg.meta.cols[pk].name));
-    $if ((q.reg.meta.cols[fkcol].flags & (SA_F_NOT_NULL | SA_F_PK)) == 0) { kind <- SA_LEFT; }
-    q.from <- sa_join(q.ast, kind, q.from, sa_table(q.ast, q.reg.meta.tables[tm].name, alias), on);
+    pk <- sql_meta_col(&q.reg.meta, tm, q.reg.meta.cols[fkcol].fk_col) as uint64;
+    on <- sql_bin(q.ast, SQL_EQ, sql_col(q.ast, q.reg.meta.tables[q.model].name, q.reg.meta.cols[fkcol].name), sql_col(q.ast, alias, q.reg.meta.cols[pk].name));
+    $if ((q.reg.meta.cols[fkcol].flags & (SQL_F_NOT_NULL | SQL_F_PK)) == 0) { kind <- SQL_LEFT; }
+    q.from <- sql_join(q.ast, kind, q.from, sql_table(q.ast, q.reg.meta.tables[tm].name, alias), on);
     q.ast.nodes[q.sel].b <- q.from;
     $ret alias;
 }
@@ -196,46 +203,46 @@ $fn:"orm_cond"(&OrmQuery q, &[uint8] key, uint64 val) -> uint64 {
     $var: uint64 vk <- q.ast.nodes[val].kind;
     $var: uint64 lead <- 0;
     $var: uint64 trail <- 0;
-    $var: uint64 op <- SA_LIKE;
+    $var: uint64 op <- SQL_LIKE;
     $var: &[uint8] pat <- "";
     $var: int64 st <- 0;
     $var: uint64 second <- 0;
     st <- orm_resolve(q, key, &col, &qj, &lk);
     $if (st != 0) { $if (q.err == 0) { q.err <- st as uint64; } $ret 0; }
-    cn <- sa_col(q.ast, orm_qual(q, qj), q.reg.meta.cols[col].name);
-    $if (lk == OL_ISNULL) { $ret sa_un(q.ast, SA_ISNULL, cn); }
-    $if (lk == OL_NOT_ISNULL) { $ret sa_un(q.ast, SA_NOTNULL, cn); }
+    cn <- sql_col(q.ast, orm_qual(q, qj), q.reg.meta.cols[col].name);
+    $if (lk == OL_ISNULL) { $ret sql_un(q.ast, SQL_ISNULL, cn); }
+    $if (lk == OL_NOT_ISNULL) { $ret sql_un(q.ast, SQL_NOTNULL, cn); }
     $if (val == 0) { q.err <- ERR_ORM_LOOKUP_INVALID; $ret 0; }
-    $if (lk == OL_EXACT) { $if (vk == SA_NULL) { $ret sa_un(q.ast, SA_ISNULL, cn); } $ret sa_bin(q.ast, SA_EQ, cn, val); }
-    $if (lk == OL_NOT) { $if (vk == SA_NULL) { $ret sa_un(q.ast, SA_NOTNULL, cn); } $ret sa_bin(q.ast, SA_NE, cn, val); }
-    $if (lk == OL_GT) { $ret sa_bin(q.ast, SA_GT, cn, val); }
-    $if (lk == OL_GTE) { $ret sa_bin(q.ast, SA_GE, cn, val); }
-    $if (lk == OL_LT) { $ret sa_bin(q.ast, SA_LT, cn, val); }
-    $if (lk == OL_LTE) { $ret sa_bin(q.ast, SA_LE, cn, val); }
+    $if (lk == OL_EXACT) { $if (vk == SQL_NULL) { $ret sql_un(q.ast, SQL_ISNULL, cn); } $ret sql_bin(q.ast, SQL_EQ, cn, val); }
+    $if (lk == OL_NOT) { $if (vk == SQL_NULL) { $ret sql_un(q.ast, SQL_NOTNULL, cn); } $ret sql_bin(q.ast, SQL_NE, cn, val); }
+    $if (lk == OL_GT) { $ret sql_bin(q.ast, SQL_GT, cn, val); }
+    $if (lk == OL_GTE) { $ret sql_bin(q.ast, SQL_GE, cn, val); }
+    $if (lk == OL_LT) { $ret sql_bin(q.ast, SQL_LT, cn, val); }
+    $if (lk == OL_LTE) { $ret sql_bin(q.ast, SQL_LE, cn, val); }
     $if (lk == OL_IN || lk == OL_NOT_IN) {
-        $if (vk != SA_LIST) { q.err <- ERR_ORM_LOOKUP_INVALID; $ret 0; }
-        $ret sa_in(q.ast, cn, val, lk == OL_NOT_IN);
+        $if (vk != SQL_LIST) { q.err <- ERR_ORM_LOOKUP_INVALID; $ret 0; }
+        $ret sql_in(q.ast, cn, val, lk == OL_NOT_IN);
     }
     $if (lk == OL_RANGE) {
-        $if (vk != SA_LIST || q.ast.nodes[val].n != 2) { q.err <- ERR_ORM_LOOKUP_INVALID; $ret 0; }
+        $if (vk != SQL_LIST || q.ast.nodes[val].n != 2) { q.err <- ERR_ORM_LOOKUP_INVALID; $ret 0; }
         second <- q.ast.nodes[q.ast.nodes[val].a].next;
-        $ret sa_between(q.ast, cn, q.ast.nodes[val].a, second, 0);
+        $ret sql_between(q.ast, cn, q.ast.nodes[val].a, second, 0);
     }
-    $if (vk != SA_TEXT) { q.err <- ERR_ORM_VALIDATION; $ret 0; }
+    $if (vk != SQL_TEXT) { q.err <- ERR_ORM_VALIDATION; $ret 0; }
     $if (lk == OL_CONTAINS || lk == OL_ICONTAINS) { lead <- 1; trail <- 1; }
     $else $if (lk == OL_STARTSWITH || lk == OL_ISTARTSWITH) { trail <- 1; }
     $else $if (lk == OL_ENDSWITH || lk == OL_IENDSWITH) { lead <- 1; }
-    $if (lk == OL_ICONTAINS || lk == OL_ISTARTSWITH || lk == OL_IENDSWITH || lk == OL_IEXACT) { op <- SA_ILIKE; }
+    $if (lk == OL_ICONTAINS || lk == OL_ISTARTSWITH || lk == OL_IENDSWITH || lk == OL_IEXACT) { op <- SQL_ILIKE; }
     pat <- orm_pattern(q, q.ast.nodes[val].s, lead, trail);
     $if (q.err != 0) { $ret 0; }
-    node <- sa_bin(q.ast, op, cn, sa_text(q.ast, pat));
+    node <- sql_bin(q.ast, op, cn, sql_text(q.ast, pat));
     q.ast.nodes[node].flags <- 1;
     $ret node;
 }
 
 $fn:"orm_where"(&OrmQuery q, uint64 cond) -> int64 {
     $if (cond == 0) { $if (q.err != 0) { $ret q.err as int64; } $ret ERR_ORM_LOOKUP_INVALID; }
-    sa_sel_where(q.ast, q.sel, cond);
+    sql_sel_where(q.ast, q.sel, cond);
     $ret 0;
 }
 
@@ -246,7 +253,7 @@ $fn:"orm_filter"(&OrmQuery q, &[uint8] key, uint64 val) -> int64 {
 $fn:"orm_exclude"(&OrmQuery q, &[uint8] key, uint64 val) -> int64 {
     $var: uint64 c <- orm_cond(q, key, val);
     $if (c == 0) { $ret orm_where(q, 0); }
-    $ret orm_where(q, sa_un(q.ast, SA_NOT, c));
+    $ret orm_where(q, sql_un(q.ast, SQL_NOT, c));
 }
 
 $fn:"orm_order"(&OrmQuery q, &[uint8] key) -> int64 {
@@ -256,28 +263,28 @@ $fn:"orm_order"(&OrmQuery q, &[uint8] key) -> int64 {
     $var: uint64 desc <- 0;
     $var: &[uint8] k <- key;
     $var: int64 st <- 0;
-    $if (k.len > 0 && k[0] == '-') { desc <- SA_ORD_DESC; k <- key[1:key.len]; }
+    $if (k.len > 0 && k[0] == '-') { desc <- SQL_ORD_DESC; k <- key[1:key.len]; }
     st <- orm_resolve(q, k, &col, &qj, &lk);
     $if (st != 0) { $if (q.err != 0) { $ret q.err as int64; } $ret st; }
     $if (lk != OL_EXACT) { $ret ERR_ORM_LOOKUP_INVALID; }
-    sa_sel_order(q.ast, q.sel, sa_col(q.ast, orm_qual(q, qj), q.reg.meta.cols[col].name), desc);
+    sql_sel_order(q.ast, q.sel, sql_col(q.ast, orm_qual(q, qj), q.reg.meta.cols[col].name), desc);
     $ret 0;
 }
 
-$fn:"orm_limit"(&OrmQuery q, uint64 n) { sa_sel_limit(q.ast, q.sel, n); $ret; }
-$fn:"orm_offset"(&OrmQuery q, uint64 n) { sa_sel_offset(q.ast, q.sel, n); $ret; }
+$fn:"orm_limit"(&OrmQuery q, uint64 n) { sql_sel_limit(q.ast, q.sel, n); $ret; }
+$fn:"orm_offset"(&OrmQuery q, uint64 n) { sql_sel_offset(q.ast, q.sel, n); $ret; }
 
 $fn:"orm_paginate"(&OrmQuery q, uint64 page, uint64 size) -> int64 {
     $if (page == 0 || size == 0) { $ret ERR_ORM_LOOKUP_INVALID; }
-    sa_sel_limit(q.ast, q.sel, size);
-    $if (page > 1) { sa_sel_offset(q.ast, q.sel, (page - 1) * size); }
+    sql_sel_limit(q.ast, q.sel, size);
+    $if (page > 1) { sql_sel_offset(q.ast, q.sel, (page - 1) * size); }
     $ret 0;
 }
 
 $fn:"orm_count"(&OrmQuery q) -> int64 {
     $var: uint64 cols <- q.ast.nodes[q.sel].a;
     q.ast.nodes[cols].a <- 0; q.ast.nodes[cols].b <- 0; q.ast.nodes[cols].n <- 0;
-    sa_sel_col(q.ast, q.sel, sa_alias(q.ast, sa_func_one(q.ast, "count", sa_star(q.ast, "")), "n"));
+    sql_sel_col(q.ast, q.sel, sql_alias(q.ast, sql_func_one(q.ast, "count", sql_star(q.ast, "")), "n"));
     $ret 0;
 }
 
@@ -285,44 +292,44 @@ $fn:"orm_get_pk"(&OrmQuery q, uint64 val) -> int64 {
     $var: int64 pk <- 0;
     $if (orm_pk_count(q.reg, q.model) != 1) { $ret ERR_ORM_LOOKUP_INVALID; }
     pk <- orm_pk_field(q.reg, q.model);
-    sa_sel_where(q.ast, q.sel, sa_bin(q.ast, SA_EQ, sa_col(q.ast, q.reg.meta.tables[q.model].name, q.reg.meta.cols[pk as uint64].name), val));
+    sql_sel_where(q.ast, q.sel, sql_bin(q.ast, SQL_EQ, sql_col(q.ast, q.reg.meta.tables[q.model].name, q.reg.meta.cols[pk as uint64].name), val));
     $ret 0;
 }
 
-$fn:"orm_where_keys"(&OrmReg r, &SaAst x, uint64 model) -> uint64 {
+$fn:"orm_where_keys"(&OrmReg r, &SqlAst x, uint64 model) -> uint64 {
     $var: uint64 i <- r.meta.tables[model].first;
     $var: uint64 e <- i + r.meta.tables[model].ncols;
     $var: uint64 w <- 0;
     $while (i < e) {
-        $if ((r.meta.cols[i].flags & SA_F_PK) != 0) { w <- sa_and(x, w, sa_bin(x, SA_EQ, sa_col(x, "", r.meta.cols[i].name), sa_param(x, r.meta.cols[i].name))); }
+        $if ((r.meta.cols[i].flags & SQL_F_PK) != 0) { w <- sql_and(x, w, sql_bin(x, SQL_EQ, sql_col(x, "", r.meta.cols[i].name), sql_param(x, r.meta.cols[i].name))); }
         i += 1;
     }
     $if (r.models[model].version != 0) {
         i <- r.models[model].version - 1;
-        w <- sa_and(x, w, sa_bin(x, SA_EQ, sa_col(x, "", r.meta.cols[i].name), sa_param(x, r.meta.cols[i].name)));
+        w <- sql_and(x, w, sql_bin(x, SQL_EQ, sql_col(x, "", r.meta.cols[i].name), sql_param(x, r.meta.cols[i].name)));
     }
     $ret w;
 }
 
-$fn:"orm_insert_stmt"(&OrmReg r, &SaAst x, uint64 model, uint64 returning) -> uint64 {
-    $var: uint64 ins <- sa_insert(x, r.meta.tables[model].name);
-    $var: uint64 row <- sa_ins_row(x, ins);
+$fn:"orm_insert_stmt"(&OrmReg r, &SqlAst x, uint64 model, uint64 returning) -> uint64 {
+    $var: uint64 ins <- sql_insert(x, r.meta.tables[model].name);
+    $var: uint64 row <- sql_ins_row(x, ins);
     $var: uint64 i <- r.meta.tables[model].first;
     $var: uint64 e <- i + r.meta.tables[model].ncols;
     $var: int64 pk <- orm_pk_field(r, model);
     $while (i < e) {
-        $if ((r.meta.cols[i].flags & SA_F_AUTOINC) == 0) {
-            sa_ins_col(x, ins, r.meta.cols[i].name);
-            sa_push(x, row, sa_param(x, r.meta.cols[i].name));
+        $if ((r.meta.cols[i].flags & SQL_F_AUTOINC) == 0) {
+            sql_ins_col(x, ins, r.meta.cols[i].name);
+            sql_push(x, row, sql_param(x, r.meta.cols[i].name));
         }
         i += 1;
     }
-    $if (returning != 0 && pk >= 0) { sa_ins_returning(x, ins, sa_col(x, "", r.meta.cols[pk as uint64].name)); }
+    $if (returning != 0 && pk >= 0) { sql_ins_returning(x, ins, sql_col(x, "", r.meta.cols[pk as uint64].name)); }
     $ret ins;
 }
 
-$fn:"orm_update_stmt"(&OrmReg r, &SaAst x, uint64 model, uint64 mask) -> uint64 {
-    $var: uint64 upd <- sa_update(x, r.meta.tables[model].name);
+$fn:"orm_update_stmt"(&OrmReg r, &SqlAst x, uint64 model, uint64 mask) -> uint64 {
+    $var: uint64 upd <- sql_update(x, r.meta.tables[model].name);
     $var: uint64 first <- r.meta.tables[model].first;
     $var: uint64 i <- first;
     $var: uint64 e <- i + r.meta.tables[model].ncols;
@@ -333,41 +340,41 @@ $fn:"orm_update_stmt"(&OrmReg r, &SaAst x, uint64 model, uint64 mask) -> uint64 
     $while (i < e) {
         isver <- 0;
         $if (vi != 0 && i == vi - 1) { isver <- 1; }
-        $if (((mask >&s (i - first)) & 1) != 0 && (r.meta.cols[i].flags & SA_F_PK) == 0 && isver == 0) {
-            sa_upd_set(x, upd, r.meta.cols[i].name, sa_param(x, r.meta.cols[i].name)); nset += 1;
+        $if (((mask >&s (i - first)) & 1) != 0 && (r.meta.cols[i].flags & SQL_F_PK) == 0 && isver == 0) {
+            sql_upd_set(x, upd, r.meta.cols[i].name, sql_param(x, r.meta.cols[i].name)); nset += 1;
         }
         i += 1;
     }
     $if (nset == 0) { $ret 0; }
-    $if (vi != 0) { sa_upd_set(x, upd, r.meta.cols[vi - 1].name, sa_bin(x, SA_ADD, sa_col(x, "", r.meta.cols[vi - 1].name), sa_int(x, 1))); }
-    sa_upd_where(x, upd, orm_where_keys(r, x, model));
+    $if (vi != 0) { sql_upd_set(x, upd, r.meta.cols[vi - 1].name, sql_bin(x, SQL_ADD, sql_col(x, "", r.meta.cols[vi - 1].name), sql_int(x, 1))); }
+    sql_upd_where(x, upd, orm_where_keys(r, x, model));
     $ret upd;
 }
 
-$fn:"orm_delete_stmt"(&OrmReg r, &SaAst x, uint64 model) -> uint64 {
-    $var: uint64 del <- sa_delete(x, r.meta.tables[model].name);
-    sa_del_where(x, del, orm_where_keys(r, x, model));
+$fn:"orm_delete_stmt"(&OrmReg r, &SqlAst x, uint64 model) -> uint64 {
+    $var: uint64 del <- sql_delete(x, r.meta.tables[model].name);
+    sql_del_where(x, del, orm_where_keys(r, x, model));
     $ret del;
 }
 
-$fn:"orm_upsert_stmt"(&OrmReg r, &SaAst x, uint64 model) -> uint64 {
-    $var: uint64 ins <- sa_insert(x, r.meta.tables[model].name);
-    $var: uint64 row <- sa_ins_row(x, ins);
+$fn:"orm_upsert_stmt"(&OrmReg r, &SqlAst x, uint64 model) -> uint64 {
+    $var: uint64 ins <- sql_insert(x, r.meta.tables[model].name);
+    $var: uint64 row <- sql_ins_row(x, ins);
     $var: uint64 i <- r.meta.tables[model].first;
     $var: uint64 e <- i + r.meta.tables[model].ncols;
     $var: uint64 nupd <- 0;
     $while (i < e) {
-        sa_ins_col(x, ins, r.meta.cols[i].name);
-        sa_push(x, row, sa_param(x, r.meta.cols[i].name));
-        $if ((r.meta.cols[i].flags & SA_F_PK) != 0) { sa_ins_target(x, ins, r.meta.cols[i].name); }
+        sql_ins_col(x, ins, r.meta.cols[i].name);
+        sql_push(x, row, sql_param(x, r.meta.cols[i].name));
+        $if ((r.meta.cols[i].flags & SQL_F_PK) != 0) { sql_ins_target(x, ins, r.meta.cols[i].name); }
         i += 1;
     }
     i <- r.meta.tables[model].first;
     $while (i < e) {
-        $if ((r.meta.cols[i].flags & SA_F_PK) == 0) { sa_ins_conflict_update(x, ins, r.meta.cols[i].name, sa_col(x, "excluded", r.meta.cols[i].name)); nupd += 1; }
+        $if ((r.meta.cols[i].flags & SQL_F_PK) == 0) { sql_ins_conflict_update(x, ins, r.meta.cols[i].name, sql_col(x, "excluded", r.meta.cols[i].name)); nupd += 1; }
         i += 1;
     }
-    $if (nupd == 0) { sa_ins_conflict_do_nothing(x, ins); }
+    $if (nupd == 0) { sql_ins_conflict_do_nothing(x, ins); }
     $ret ins;
 }
 

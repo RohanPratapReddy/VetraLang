@@ -737,7 +737,7 @@ Conformance gates: W3C XML Conformance Test Suite (valid/invalid/not-wf/error cl
 
 ## 6.8 Cross-links
 
-[`std-http-client-library.md`](../net/std-http-client-library.md) (fetch policy), [`std-browser-scraping-library.md`](../net/std-browser-scraping-library.md) (crawling on top of this parser), [`std-encoding-library.md`](../core/std-encoding-library.md) (charset codecs), [`regex-parser-engine.md`](../../engines/regex-parser-engine.md), [`network-engine.md`](../../engines/network-engine.md) (arena DOM), [`std-file-json-jsonl-library.md`](std-file-json-jsonl-library.md).
+[`std-net-library.md`](../net/std-net-library.md) (fetch policy), [`std-net-library.md`](../net/std-net-library.md) (crawling on top of this parser), [`std-encoding-library.md`](../core/std-encoding-library.md) (charset codecs), [`regex-parser-engine.md`](../../engines/regex-parser-engine.md), [`network-engine.md`](../../engines/network-engine.md) (arena DOM), [`std-file-json-jsonl-library.md`](std-file-json-jsonl-library.md).
 
 ---
 
