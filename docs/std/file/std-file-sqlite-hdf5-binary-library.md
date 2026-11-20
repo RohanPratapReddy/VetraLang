@@ -847,3 +847,21 @@ Decisions: `sqlite3.dump`/`sqlite3.dbapi2` module aliases not exposed; `sqlite3.
 Tests added: adapter/converter lookup with `PARSE_DECLTYPES` and `PARSE_COLNAMES`; authorizer deny paths; limit get/set; `serialize`/`deserialize` round trip; each exception kind raised by a crafted statement.
 
 - **See also `.vgr`**: the graph and tree storage format [`std-graphs-vgr-format.md`](../graphs/std-graphs-vgr-format.md) is a binary file (header, section table, typed schema) listed beside the binary and database formats of this library.
+
+
+## Additional source libraries: scientific storage (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `zarr` | chunked n dimensional arrays | sqlite hdf binary module chunked array store |
+
+
+## Added constant tables (add-only)
+
+Integer constants that were listed as missing names, added as data tables in the module (`$pub $module`, Linux values taken from a CPython 3.14 run on Linux, names as in the source module; names already defined elsewhere in the library tree were skipped).
+
+| Table file | Source module | Constants added |
+| :--- | :--- | :--- |
+| `file/sqlite_hdf_five_binary/sqlite_result_codes.vtra` | sqlite3 | 171 |

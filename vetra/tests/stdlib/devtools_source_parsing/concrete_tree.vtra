@@ -1,0 +1,17 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::source_parsing;
+$fn:"main"() -> int64 {
+    $var: uint64 w <- 0; $var: int64 k <- 9; $var: uint64 p <- 0;
+    tk_init();
+    tk_i64(concrete_tree_indent_width("  \t x", &w)); tk_str(" "); tk_u64(w); tk_str(" ");
+    tk_i64(concrete_tree_indent_width("\x01x", &w)); tk_nl();
+    tk_i64(concrete_tree_detect_newline("a\r\nb", &k)); tk_i64(k); tk_i64(concrete_tree_detect_newline("a\rb", &k)); tk_i64(k);
+    tk_i64(concrete_tree_detect_newline("ab", &k)); tk_i64(k); tk_nl();
+    tk_u64(concrete_tree_is_blank_line(" \t\n")); tk_u64(concrete_tree_is_blank_line(" #\n")); tk_u64(concrete_tree_count_lines("a\r\nb\nc\rd")); tk_nl();
+    tk_i64(concrete_tree_parse_module("x", &p)); tk_str(" "); tk_i64(concrete_tree_parse_expression("x", &p)); tk_str(" "); tk_i64(concrete_tree_parse_statement("x", &p)); tk_str(" ");
+    tk_i64(concrete_tree_module_code(0, "", &p)); tk_nl();
+    tk_i64(concrete_tree_visit(0, 0, &p)); tk_str(" "); tk_i64(concrete_tree_matches(0, 0, &p)); tk_str(" "); tk_i64(concrete_tree_resolve_metadata(0, 0, &p)); tk_str(" ");
+    tk_i64(concrete_tree_run_codemod(0, "", "", &p)); tk_nl();
+    $ret tk_finish();
+}

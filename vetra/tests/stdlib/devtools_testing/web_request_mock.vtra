@@ -1,0 +1,25 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::testing;
+$fn:"b"(bool v) -> uint64 { $if (v) { $ret 1; } $ret 0; }
+$fn:"qg"(str q, str k) {
+    $var: uint64 s <- 0; $var: uint64 l <- 0; $var: int64 st <- 0;
+    st <- web_request_mock_query_get(q, k, &s, &l);
+    tk_i64(st); tk_str(" "); tk_u64(s); tk_str(" "); tk_u64(l); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    tk_init();
+    tk_u64(b(web_request_mock_method_match("GET", "get"))); tk_u64(b(web_request_mock_method_match("post", "GET"))); tk_u64(b(web_request_mock_method_match("*", "PATCH"))); tk_u64(b(web_request_mock_method_match("", "X"))); tk_u64(b(web_request_mock_method_match("GE", "GET"))); tk_nl();
+    tk_u64(b(web_request_mock_path_match(WEB_REQUEST_MOCK_OP_EQ, "/a", "/a"))); tk_u64(b(web_request_mock_path_match(WEB_REQUEST_MOCK_OP_EQ, "/a", "/ab"))); tk_u64(b(web_request_mock_path_match(WEB_REQUEST_MOCK_OP_STARTSWITH, "/a", "/ab")));
+    tk_u64(b(web_request_mock_path_match(WEB_REQUEST_MOCK_OP_STARTSWITH, "/abc", "/ab"))); tk_u64(b(web_request_mock_path_match(WEB_REQUEST_MOCK_OP_ENDSWITH, ".json", "/x/y.json"))); tk_u64(b(web_request_mock_path_match(WEB_REQUEST_MOCK_OP_ENDSWITH, "x.json", ".json")));
+    tk_u64(b(web_request_mock_path_match(WEB_REQUEST_MOCK_OP_CONTAINS, "/y/", "/x/y/z"))); tk_u64(b(web_request_mock_path_match(WEB_REQUEST_MOCK_OP_CONTAINS, "q", "/x"))); tk_u64(b(web_request_mock_path_match(9, "", ""))); tk_nl();
+    qg("a=1&b=22&c", "b"); qg("a=1&b=22&c", "c"); qg("a=1&b=22&c", "a"); qg("a=1&b=22&c", "d"); qg("", "a"); qg("ab=1", "a");
+    tk_i64(web_request_mock_first_match(0, &n)); tk_str(" "); tk_i64(web_request_mock_first_match(0x28, &n)); tk_str(" "); tk_u64(n); tk_str(" "); tk_i64(web_request_mock_first_match(0x8000000000000000, &n)); tk_str(" "); tk_u64(n); tk_nl();
+    tk_i64(web_request_mock_assert_all_called(7, 3)); tk_str(" "); tk_i64(web_request_mock_assert_all_called(5, 3)); tk_str(" "); tk_i64(web_request_mock_assert_all_called(0, 0)); tk_str(" ");
+    tk_i64(web_request_mock_assert_all_called(0xFFFFFFFFFFFFFFFF, 64)); tk_str(" "); tk_i64(web_request_mock_assert_all_called(0, 65)); tk_nl();
+    tk_i64(web_request_mock_mock("", &n)); tk_str(" "); tk_i64(web_request_mock_route(0, "", &n)); tk_str(" "); tk_i64(web_request_mock_route_respond(0, 200)); tk_str(" ");
+    tk_i64(web_request_mock_side_effect(0, 0)); tk_str(" "); tk_i64(web_request_mock_pass_through(0)); tk_str(" "); tk_i64(web_request_mock_regex_match("", "", &n)); tk_nl();
+    $ret tk_finish();
+}

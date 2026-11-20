@@ -1,0 +1,70 @@
+$lang: 1;
+# storage.vtra : Web Storage (localStorage, sessionStorage) semantics: string keys and values, insertion ordered keys, a quota counted in bytes of keys plus values.
+# Statuses: 0 ok, 1 = ERR_WSTORE_QUOTA (QuotaExceededError: the change would exceed the quota, nothing changes), 2 = ERR_WSTORE_FULL (entry or byte buffer too small),
+# 3 = ERR_WSTORE_NONE (getItem of an absent key: null).
+$const: int64 WSTORE_OK <- 0;
+$const: int64 WSTORE_ERR_QUOTA <- 1;
+$const: int64 WSTORE_ERR_FULL <- 2;
+$const: int64 WSTORE_ERR_NONE <- 3;
+$struct:WebStorage {
+    &[uint8] bytes;
+    &[uint64] ent;
+    uint64 used;
+    uint64 count;
+    uint64 quota;
+}
+$fn:"wstore_init"(&WebStorage s, &[uint8] bytes, &[uint64] ent, uint64 quota) { s.bytes <- bytes; s.ent <- ent; s.used <- 0; s.count <- 0; s.quota <- quota; $ret; }
+$fn:"wstore_length"(&WebStorage s) -> uint64 { $ret s.count; }
+$fn:"wstore_used"(&WebStorage s) -> uint64 { $var: uint64 i <- 0; $var: uint64 n <- 0; $while (i < s.count) { n += s.ent[4 * i + 1] + s.ent[4 * i + 3]; i += 1; } $ret n; }
+$fn:"wstore_find"(&WebStorage s, &[uint8] key) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: bool eq <- true;
+    $while (i < s.count) {
+        $if (s.ent[4 * i + 1] == key.len) {
+            j <- 0; eq <- true;
+            $while (j < key.len) { $if (s.bytes[s.ent[4 * i] + j] != key[j]) { eq <- false; } j += 1; }
+            $if (eq) { $ret i; }
+        }
+        i += 1;
+    }
+    $ret s.count;
+}
+$fn:"wstore_copy"(&[uint8] dst, uint64 at, &[uint8] src) { $var: uint64 i <- 0; $while (i < src.len) { dst[at + i] <- src[i]; i += 1; } $ret; }
+# key(n): the n-th key into out; returns its length (0 and ERR via return value of wstore_length bounds: n beyond the length gives 0)
+$fn:"wstore_key"(&WebStorage s, uint64 n, &[uint8] out) -> uint64 {
+    $var: uint64 j <- 0;
+    $if (n >= s.count || s.ent[4 * n + 1] > out.len) { $ret 0; }
+    $while (j < s.ent[4 * n + 1]) { out[j] <- s.bytes[s.ent[4 * n] + j]; j += 1; }
+    $ret s.ent[4 * n + 1];
+}
+$fn:"wstore_get"(&WebStorage s, &[uint8] key, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- wstore_find(s, key); $var: uint64 j <- 0;
+    $if (i >= s.count) { $ret WSTORE_ERR_NONE; }
+    $if (s.ent[4 * i + 3] > out.len) { $ret WSTORE_ERR_FULL; }
+    $while (j < s.ent[4 * i + 3]) { out[j] <- s.bytes[s.ent[4 * i + 2] + j]; j += 1; }
+    *len <- s.ent[4 * i + 3];
+    $ret WSTORE_OK;
+}
+# setItem: replaces the value of an existing key (old bytes stay until clear) or appends; quota counts live keys and values
+$fn:"wstore_set"(&WebStorage s, &[uint8] key, &[uint8] value) -> int64 {
+    $var: uint64 i <- wstore_find(s, key); $var: uint64 live <- wstore_used(s); $var: uint64 add <- 0;
+    $if (i < s.count) { add <- value.len; $if (live - s.ent[4 * i + 3] + add > s.quota) { $ret WSTORE_ERR_QUOTA; } }
+    $if (i >= s.count) { add <- key.len + value.len; $if (live + add > s.quota) { $ret WSTORE_ERR_QUOTA; } }
+    $if (s.used + add > s.bytes.len) { $ret WSTORE_ERR_FULL; }
+    $if (i >= s.count) {
+        $if (4 * (s.count + 1) > s.ent.len) { $ret WSTORE_ERR_FULL; }
+        wstore_copy(s.bytes, s.used, key); s.ent[4 * s.count] <- s.used; s.ent[4 * s.count + 1] <- key.len; s.used += key.len;
+        wstore_copy(s.bytes, s.used, value); s.ent[4 * s.count + 2] <- s.used; s.ent[4 * s.count + 3] <- value.len; s.used += value.len;
+        s.count += 1;
+        $ret WSTORE_OK;
+    }
+    wstore_copy(s.bytes, s.used, value); s.ent[4 * i + 2] <- s.used; s.ent[4 * i + 3] <- value.len; s.used += value.len;
+    $ret WSTORE_OK;
+}
+$fn:"wstore_remove"(&WebStorage s, &[uint8] key) -> int64 {
+    $var: uint64 i <- wstore_find(s, key); $var: uint64 f <- 0;
+    $if (i >= s.count) { $ret WSTORE_OK; }
+    $while (i + 1 < s.count) { f <- 0; $while (f < 4) { s.ent[4 * i + f] <- s.ent[4 * (i + 1) + f]; f += 1; } i += 1; }
+    s.count -= 1;
+    $ret WSTORE_OK;
+}
+$fn:"wstore_clear"(&WebStorage s) { s.count <- 0; s.used <- 0; $ret; }

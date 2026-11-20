@@ -893,3 +893,13 @@ $export: {
 | `eigen_catalog_lookup` | structured matrix | spectrum | `NotStructured` | numeric eigensolver | [eigen](../../adv-math-calc/math/linear-algebra/eigen/eigen.md) |
 | `matrix_identity` | expr | simplified | `ShapeError` | none | [matrix](../../adv-math-calc/math/linear-algebra/matrix/matrix.md) |
 | `smith_normal_form`, `gf_solve` | int/GF matrix | form | `NotRing` | none | [discrete-linear-algebra](../../adv-math-calc/discrete/math/discrete-linear-algebra/) |
+
+
+## Additional source libraries: linear algebra native (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `DBCSR` | distributed block compressed sparse matrices | sparse matrices of the linalg tensors module |
+| `librsb` | recursive sparse blocks | sparse matrices of the linalg tensors module |

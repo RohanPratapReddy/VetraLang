@@ -762,3 +762,12 @@ $bench: "mp4_demux_1080p_packets_per_second" {
 | C `png_read_info` + `png_get_image_width` | `ImageBuffer::probe_header_only` |
 | C `avformat_open_input` + `av_read_frame` | `MediaContainerReader::open` + `next_encoded_packet` |
 | Java `ImageIO.read(File)` | `ImageBuffer::decode_file` |
+
+
+## Additional source libraries: image audio 3d (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `rawpy` | reads camera raw files | media formats module (raw image headers stubs) |

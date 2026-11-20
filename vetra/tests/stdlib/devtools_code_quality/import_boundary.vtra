@@ -1,0 +1,27 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::code_quality;
+$fn:"pm"(&[uint8] p, &[uint8] m) -> int64 {
+    $var: uint64 ok <- 0;
+    $var: int64 st <- import_boundary_pattern_match(p, m, &ok);
+    $if (st != 0) { $ret st; }
+    $ret ok as int64;
+}
+$fn:"ig"(&[uint8] spec, &[uint8] a, &[uint8] b) -> int64 {
+    $var: uint64 ok <- 0;
+    $var: int64 st <- import_boundary_ignore_match(spec, a, b, &ok);
+    $if (st != 0) { $ret st; }
+    $ret ok as int64;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: uint64 n <- 0;
+    tk_u64(import_boundary_is_descendant("pkg.a.x", "pkg.a")); tk_u64(import_boundary_is_descendant("pkg.a", "pkg.a")); tk_u64(import_boundary_is_descendant("pkg.ab", "pkg.a")); tk_u64(import_boundary_is_descendant("pkg", "pkg.a")); tk_nl();
+    tk_i64(pm("pkg.a", "pkg.a")); tk_i64(pm("pkg.*", "pkg.a")); tk_i64(pm("pkg.*", "pkg.a.b")); tk_i64(pm("pkg.**", "pkg.a.b")); tk_i64(pm("pkg.**", "pkg")); tk_i64(pm("pkg.**.c", "pkg.a.b.c")); tk_i64(pm("pkg.**.c", "pkg.c")); tk_i64(pm("pkg.*.c", "pkg.a.c")); tk_i64(pm("a..b", "a.b")); tk_nl();
+    tk_i64(ig("pkg.a.* -> pkg.b.**", "pkg.a.x", "pkg.b.y.z")); tk_i64(ig("pkg.a.* -> pkg.b.**", "pkg.a.x", "pkg.c.y")); tk_i64(ig("pkg.a -> pkg.b", "pkg.a", "pkg.b")); tk_i64(ig("pkg.a pkg.b", "pkg.a", "pkg.b")); tk_nl();
+    tk_u64(import_boundary_layer_violation(2, 0, 0, 0)); tk_u64(import_boundary_layer_violation(0, 2, 0, 0)); tk_u64(import_boundary_layer_violation(1, 1, 1, 0)); tk_u64(import_boundary_layer_violation(1, 1, 0, 0)); tk_u64(import_boundary_layer_violation(1, 1, 1, 1)); tk_nl();
+    tk_i64(import_boundary_contract_type("layers", &n)); tk_u64(n); tk_i64(import_boundary_contract_type("independence", &n)); tk_u64(n); tk_i64(import_boundary_contract_type("protected", &n)); tk_nl();
+    tk_u64(import_boundary_exit_code(0)); tk_u64(import_boundary_exit_code(2)); tk_nl();
+    tk_i64(import_boundary_build_graph("x", &n)); tk_str(" "); tk_i64(import_boundary_check_contract(1, 1, &n)); tk_str(" "); tk_i64(import_boundary_find_shortest_chain(1, "a", "b", &n)); tk_str(" "); tk_i64(import_boundary_load_config("x")); tk_str(" "); tk_i64(import_boundary_main("x", &n)); tk_nl();
+    $ret tk_finish();
+}

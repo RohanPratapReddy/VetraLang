@@ -1904,3 +1904,20 @@ $ppl: (
 );
 ```
 
+
+
+## Additional source libraries: packaging build (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `pip-tools` | pins dependency sets | package manager module (lock files) |
+| `setuptools` | builds and installs distributions | package manager and build deploy modules |
+| `twine` | uploads distributions | package manager publish step |
+| `vcpkg` | c library package manager | package manager module (registries) |
+| `Conan` | c library package manager | package manager module |
+| `Meson` | build system | build deploy module (build graph) |
+| `webpack` | bundler | build deploy module bundling step |
+| `turborepo` | task runner for monorepos | build deploy module task graph (`graphlib`) |
+| `unbuild` | bundler for libraries | build deploy module bundling step |

@@ -751,3 +751,15 @@ $export: {
     $fn: { workers_error_message, workers_error_is_retryable, retry_delay_ms, cron_next_after }
 }
 ```
+
+
+## Additional source libraries: distributed compute (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `pyspark` | cluster dataframe and sql engine | workers module (jobs, stages) plus dataframe module |
+| `dagster` | asset based orchestration | workflow part of the workers module (dependency graphs with `graphlib`) |
+| `apache-airflow` | scheduled dag orchestration | workers module scheduling with `sched` and `graphlib` |
+| `luigi` | dependency resolution for batch jobs | `graphlib` ordering plus workers |

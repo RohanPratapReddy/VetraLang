@@ -1,0 +1,25 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::terminal_ui;
+$buf[uint8:80] ob;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: Arr[uint64:2] at;
+    tk_init();
+    tk_i64(escape_text_color_code("red")); tk_str(" "); tk_i64(escape_text_color_code("light_cyan")); tk_str(" "); tk_i64(escape_text_color_code("white")); tk_str(" "); tk_i64(escape_text_color_code("pink")); tk_nl();
+    tk_i64(escape_text_highlight_code("on_blue")); tk_str(" "); tk_i64(escape_text_highlight_code("on_dark_grey")); tk_str(" "); tk_i64(escape_text_highlight_code("blue")); tk_str(" "); tk_i64(escape_text_highlight_code("on_x")); tk_nl();
+    tk_i64(escape_text_attribute_code("underline")); tk_str(" "); tk_i64(escape_text_attribute_code("strike")); tk_str(" "); tk_i64(escape_text_attribute_code("nope")); tk_nl();
+    tk_check("c1", !escape_text_can_do_colour(1, 1, 0, 0, 0, 0, 1));
+    tk_check("c2", escape_text_can_do_colour(0, 1, 1, 1, 0, 1, 0));
+    tk_check("c3", !escape_text_can_do_colour(0, 0, 1, 0, 1, 0, 1));
+    tk_check("c4", escape_text_can_do_colour(0, 0, 0, 0, 1, 1, 0));
+    tk_check("c5", !escape_text_can_do_colour(0, 0, 0, 0, 0, 1, 1));
+    tk_check("c6", escape_text_can_do_colour(0, 0, 0, 0, 0, 0, 1));
+    at[0] <- 1; at[1] <- 4;
+    tk_i64(escape_text_colored("Hi", 31, 44, at[0:2], 2, 1, ob[0:80], &n)); tk_str(" "); tk_hexbytes(ob[0:n]); tk_nl();
+    tk_i64(escape_text_colored("Hi", 31, 0, at[0:2], 0, 0, ob[0:80], &n)); tk_str(" "); tk_bytes(ob[0:n]); tk_nl();
+    tk_i64(escape_text_colored("Hi", 0, 0, at[0:2], 0, 1, ob[0:80], &n)); tk_str(" "); tk_hexbytes(ob[0:n]); tk_nl();
+    tk_i64(escape_text_colored("Hi", 31, 0, at[0:2], 0, 1, ob[0:8], &n)); tk_nl();
+    tk_i64(escape_text_cprint("x", 0, 0)); tk_str(" "); tk_i64(escape_text_probe_environment(&n)); tk_str(" "); tk_i64(escape_text_colored_rgb("x", 0, ob[0:8], &n)); tk_nl();
+    $ret tk_finish();
+}

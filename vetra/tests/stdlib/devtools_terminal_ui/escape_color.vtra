@@ -1,0 +1,35 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::terminal_ui;
+$buf[uint8:64] ob;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 cmd <- 0;
+    $var: uint64 ps <- 0;
+    $var: uint64 pe <- 0;
+    $var: Arr[uint64:4] pr;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    tk_init();
+    tk_i64(escape_color_code_to_chars(ESCAPE_COLOR_FORE_RED, ob[0:64], &n)); tk_str(" "); tk_hexbytes(ob[0:n]); tk_nl();
+    tk_i64(escape_color_cursor_move(1, 3, ob[0:64], &n)); tk_str(" "); tk_hexbytes(ob[0:n]); tk_str(" "); tk_i64(escape_color_cursor_move(4, 1, ob[0:64], &n)); tk_nl();
+    tk_i64(escape_color_cursor_pos(5, 7, ob[0:64], &n)); tk_str(" "); tk_hexbytes(ob[0:n]); tk_nl();
+    tk_i64(escape_color_clear(0, 2, ob[0:64], &n)); tk_str(" "); tk_hexbytes(ob[0:n]); tk_str(" "); tk_i64(escape_color_clear(1, 1, ob[0:64], &n)); tk_str(" "); tk_hexbytes(ob[0:n]); tk_nl();
+    tk_i64(escape_color_set_title("ab", ob[0:64], &n)); tk_str(" "); tk_hexbytes(ob[0:n]); tk_nl();
+    tk_i64(escape_color_code_to_chars(31, ob[0:3], &n)); tk_nl();
+    tk_i64(escape_color_match_control_sequence("\x1b[31;1mX", 0, &e, &cmd, &ps, &pe)); tk_str(" "); tk_u64(e); tk_str(" "); tk_u64(cmd); tk_str(" "); tk_u64(ps); tk_str(" "); tk_u64(pe); tk_nl();
+    tk_i64(escape_color_match_control_sequence("\x1b[31", 0, &e, &cmd, &ps, &pe)); tk_str(" "); tk_i64(escape_color_match_title_sequence("\x1b]0;t\x07z", 0, &e)); tk_str(" "); tk_u64(e); tk_nl();
+    tk_i64(escape_color_strip_escape("a\x1b[1;32mb\x1b]2;x\x07\x1b[Kc\x1b[9", ob[0:64], &n)); tk_str(" "); tk_hexbytes(ob[0:n]); tk_nl();
+    tk_i64(escape_color_extract_params('H', ";5", pr[0:4], &n)); tk_str(" "); tk_u64(n); tk_u64(pr[0]); tk_u64(pr[1]); tk_str(" ");
+    tk_i64(escape_color_extract_params('m', "", pr[0:4], &n)); tk_u64(n); tk_u64(pr[0]); tk_str(" ");
+    tk_i64(escape_color_extract_params('A', "", pr[0:4], &n)); tk_u64(pr[0]); tk_str(" ");
+    tk_i64(escape_color_extract_params('m', "1;;31", pr[0:4], &n)); tk_u64(n); tk_u64(pr[0]); tk_u64(pr[1]); tk_nl();
+    tk_i64(escape_color_wrap_policy(0, 0, 0, 0, 0, &a, &b)); tk_u64(a); tk_u64(b); tk_str(" ");
+    tk_i64(escape_color_wrap_policy(1, 1, 0, 0, 0, &a, &b)); tk_u64(a); tk_u64(b); tk_str(" ");
+    tk_i64(escape_color_wrap_policy(1, 1, 0, 2, 1, &a, &b)); tk_u64(a); tk_u64(b); tk_nl();
+    tk_u64(escape_color_win_color(1)); tk_u64(escape_color_win_color(4)); tk_u64(escape_color_win_color(3)); tk_str(" ");
+    tk_i64(escape_color_win_attr(44, &a)); tk_u64(a); tk_str(" "); tk_i64(escape_color_win_attr(91, &a)); tk_u64(a); tk_str(" "); tk_i64(escape_color_win_attr(103, &a)); tk_u64(a); tk_str(" "); tk_i64(escape_color_win_attr(38, &a)); tk_nl();
+    tk_i64(escape_color_init(0, 0, 0, 1)); tk_str(" "); tk_i64(escape_color_deinit()); tk_str(" "); tk_i64(escape_color_just_fix_windows_console()); tk_str(" "); tk_i64(escape_color_win32_set_attrs(1, 1)); tk_str(" "); tk_i64(escape_color_stream_write("x", &a)); tk_nl();
+    $ret tk_finish();
+}

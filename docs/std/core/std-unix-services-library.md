@@ -230,3 +230,13 @@ openlog($some("vetra"), LOG_PID, LOG_DAEMON).unwrap(); syslog(LOG_NOTICE, "start
 - `pty`: `openpty` pair read/write, `pty::spawn` of `echo` collects output and exit status, window-size propagation.
 - `syslog`: `setlogmask` returns prior mask, `log_mask`/`log_upto` arithmetic, message reaches a test socket sink; `closelog` idempotent.
 - Platform: Windows target returns `ERR_UNIX_UNSUPPORTED_PLATFORM`; `spwd`/`nis` stubs return `ERR_UNIX_REMOVED_MODULE`.
+
+
+## Added constant tables (add-only)
+
+Integer constants that were listed as missing names, added as data tables in the module (`$pub $module`, Linux values taken from a CPython 3.14 run on Linux, names as in the source module; names already defined elsewhere in the library tree were skipped).
+
+| Table file | Source module | Constants added |
+| :--- | :--- | :--- |
+| `core/unix_services/fcntl_constants.vtra` | fcntl | 71 |
+| `core/unix_services/termios_constants.vtra` | termios | 63 |

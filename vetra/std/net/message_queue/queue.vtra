@@ -1,0 +1,79 @@
+$lang: 1;
+# queue.vtra : at least once queue semantics over caller buffers (the model shared by SQS style queues, RabbitMQ acknowledgements, NATS JetStream pull consumers and
+# the commit side of Kafka consumers). publish appends; receive hands out the oldest ready message and hides it for `visibility` ticks; ack completes it; nack or
+# an expired visibility makes it ready again; after max_attempts deliveries a message becomes dead (dead letter).
+# Statuses: 0 ok, 1 = ERR_MQ_FULL, 2 = ERR_MQ_EMPTY (nothing ready), 3 = ERR_MQ_NOT_FOUND (unknown or not in flight).
+$const: int64 MQ_OK <- 0;
+$const: int64 MQ_ERR_FULL <- 1;
+$const: int64 MQ_ERR_EMPTY <- 2;
+$const: int64 MQ_ERR_NOT_FOUND <- 3;
+$const: uint64 MQ_READY <- 0;
+$const: uint64 MQ_INFLIGHT <- 1;
+$const: uint64 MQ_DEAD <- 2;
+$const: uint64 MQ_DONE <- 3;
+$struct:MqMessage {
+    uint64 off;
+    uint64 len;
+    uint64 state;
+    uint64 attempts;
+    int64 visible_at;
+}
+$struct:MessageQueue {
+    &[MqMessage] msgs;
+    &[uint8] store;
+    uint64 count;
+    uint64 used;
+    uint64 max_attempts;
+    int64 visibility;
+}
+$fn:"mq_init"(&MessageQueue q, &[MqMessage] msgs, &[uint8] store, uint64 max_attempts, int64 visibility) {
+    q.msgs <- msgs; q.store <- store; q.count <- 0; q.used <- 0; q.max_attempts <- max_attempts; q.visibility <- visibility;
+    $ret;
+}
+# publish: id receives the message id (its position, ids are never reused)
+$fn:"mq_publish"(&MessageQueue q, &[uint8] payload, &uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $if (q.count >= q.msgs.len || q.used + payload.len > q.store.len) { $ret MQ_ERR_FULL; }
+    $while (i < payload.len) { q.store[q.used + i] <- payload[i]; i += 1; }
+    q.msgs[q.count].off <- q.used; q.msgs[q.count].len <- payload.len; q.msgs[q.count].state <- MQ_READY; q.msgs[q.count].attempts <- 0; q.msgs[q.count].visible_at <- 0;
+    q.used += payload.len; *id <- q.count; q.count += 1;
+    $ret MQ_OK;
+}
+# receive(now): the oldest ready message (or one whose visibility expired) is delivered into out; attempts count deliveries
+$fn:"mq_receive"(&MessageQueue q, int64 now, &uint64 id, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $while (i < q.count) {
+        $if (q.msgs[i].state == MQ_INFLIGHT && now >= q.msgs[i].visible_at) { q.msgs[i].state <- MQ_READY; }
+        $if (q.msgs[i].state == MQ_READY && q.msgs[i].attempts >= q.max_attempts) { q.msgs[i].state <- MQ_DEAD; }
+        $if (q.msgs[i].state == MQ_READY) {
+            $if (q.msgs[i].len > out.len) { $ret MQ_ERR_FULL; }
+            $while (j < q.msgs[i].len) { out[j] <- q.store[q.msgs[i].off + j]; j += 1; }
+            q.msgs[i].state <- MQ_INFLIGHT; q.msgs[i].attempts += 1; q.msgs[i].visible_at <- now + q.visibility;
+            *id <- i; *len <- q.msgs[i].len;
+            $ret MQ_OK;
+        }
+        i += 1;
+    }
+    $ret MQ_ERR_EMPTY;
+}
+$fn:"mq_ack"(&MessageQueue q, uint64 id) -> int64 {
+    $if (id >= q.count || q.msgs[id].state != MQ_INFLIGHT) { $ret MQ_ERR_NOT_FOUND; }
+    q.msgs[id].state <- MQ_DONE;
+    $ret MQ_OK;
+}
+$fn:"mq_nack"(&MessageQueue q, uint64 id) -> int64 {
+    $if (id >= q.count || q.msgs[id].state != MQ_INFLIGHT) { $ret MQ_ERR_NOT_FOUND; }
+    q.msgs[id].state <- MQ_READY;
+    $ret MQ_OK;
+}
+# number of messages in a state (dead letters become visible as dead after a receive scan: call mq_receive or mq_count with now)
+$fn:"mq_count"(&MessageQueue q, uint64 state) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < q.count) {
+        $if (q.msgs[i].state == state || (state == MQ_DEAD && q.msgs[i].state == MQ_READY && q.msgs[i].attempts >= q.max_attempts)) { n += 1; }
+        $if (state == MQ_READY && q.msgs[i].state == MQ_READY && q.msgs[i].attempts >= q.max_attempts) { n -= 1; }
+        i += 1;
+    }
+    $ret n;
+}
+$fn:"mq_attempts"(&MessageQueue q, uint64 id) -> uint64 { $if (id >= q.count) { $ret 0; } $ret q.msgs[id].attempts; }

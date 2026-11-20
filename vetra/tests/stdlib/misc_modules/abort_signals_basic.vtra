@@ -1,0 +1,26 @@
+$lang: 1;
+# abort_signals_basic : cancellation tree semantics (AbortController, context cancellation, stop tokens).
+$import: $tk::testkit;
+$import: $nt::abort_signals;
+$buf[AbortSlot:8] slots;
+$static: int64 seen <- 0;
+$fn:"cb"(int64 arg, int64 reason) -> int64 { seen += arg * 100 + reason; $ret 0; }
+$fn:"main"() -> int64 {
+    $var: AbortTable t; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 c <- 0; $var: uint64 d <- 0; $var: uint64 e <- 0;
+    tk_init();
+    abort_init(&t, slots[0:8]);
+    abort_new(&t, ABORT_NONE, &a); abort_new(&t, a, &b); abort_new(&t, b, &c); abort_new(&t, ABORT_NONE, &d);
+    tk_check("fresh", !abort_is_aborted(&t, a) && !abort_is_aborted(&t, c) && abort_throw_if_aborted(&t, c) == ABORT_OK);
+    abort_on_cancel(&t, c, &cb, 1);
+    tk_check("cancel_child_only", abort_cancel(&t, b, 7) == ABORT_OK && abort_is_aborted(&t, b) && abort_is_aborted(&t, c) && !abort_is_aborted(&t, a) && !abort_is_aborted(&t, d));
+    tk_check("reason_inherited", abort_reason(&t, c) == 7 && abort_reason(&t, a) == 0 && seen == 107);
+    tk_check("first_reason_kept", abort_cancel(&t, a, 9) == ABORT_OK && abort_reason(&t, b) == 7 && abort_reason(&t, a) == 9 && seen == 107);
+    tk_check("throw", abort_throw_if_aborted(&t, c) == ABORT_ERR_ABORTED);
+    abort_set_deadline(&t, d, 50);
+    tk_check("deadline", abort_tick(&t, 49, 4) == 0 && !abort_is_aborted(&t, d) && abort_tick(&t, 50, 4) == 1 && abort_is_aborted(&t, d) && abort_reason(&t, d) == 4);
+    abort_new(&t, ABORT_NONE, &e);
+    tk_check("late_callback_runs_now", abort_on_cancel(&t, d, &cb, 2) == ABORT_OK && seen == 107 + 204);
+    tk_check("any", abort_any(&t, e, d, &c) == ABORT_OK && abort_is_aborted(&t, c) && abort_reason(&t, c) == 4);
+    tk_check("bad_id", abort_cancel(&t, 99, 1) == ABORT_ERR_BAD_ID && abort_new(&t, 99, &e) == ABORT_ERR_BAD_ID);
+    $ret tk_finish();
+}

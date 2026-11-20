@@ -1178,3 +1178,15 @@ Names missing from the sections above. Timeouts are `Duration`; errors are `Conc
 5. `BoundedSemaphore` over-release; `current_thread`, `main_thread`, `enumerate_threads` counts.
 6. `as_completed_futures`, `wait_futures` modes, `IsolatePoolExecutor` copy semantics and non-sendable rejection.
 7. `copy_context` isolation, `Context.run` reentry error, `ContextVar` token reset rules.
+
+
+## Additional source libraries: concurrency runtime (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `async-std` | async runtime with std like api | async rung of the concurrency module (tasks, channels, timers) |
+| `async-trait` | macro for async methods in traits | trait and async rung; no macro needed (traits support async methods) |
+| `oneTBB` | task parallelism and concurrent containers | thread pool, parallel for and concurrent containers of the concurrency and sync modules |
+| `socket.io` | event based bidirectional web channel | channels of `std-loom-channels-library.md` over the websocket support of net |

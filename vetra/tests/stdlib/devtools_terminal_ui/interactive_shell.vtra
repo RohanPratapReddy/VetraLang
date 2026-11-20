@@ -1,0 +1,30 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::terminal_ui;
+$buf[uint8:32] ob;
+$fn:"cplt"(str src) -> uint64 {
+    $var: uint64 ind <- 0;
+    $var: uint64 st <- interactive_shell_check_complete(src, &ind);
+    $ret st * 100 + ind;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 n <- 0;
+    tk_init();
+    tk_u64(interactive_shell_classify_line("x = 1")); tk_u64(interactive_shell_classify_line("  %timeit f()")); tk_u64(interactive_shell_classify_line("%%bash")); tk_u64(interactive_shell_classify_line("!ls")); tk_u64(interactive_shell_classify_line("!!ls"));
+    tk_u64(interactive_shell_classify_line("len?")); tk_u64(interactive_shell_classify_line("len??")); tk_u64(interactive_shell_classify_line("?len")); tk_u64(interactive_shell_classify_line(",f 1")); tk_u64(interactive_shell_classify_line("# c")); tk_u64(interactive_shell_classify_line("  ")); tk_nl();
+    tk_i64(interactive_shell_magic_name("%%timeit -n 3", &a, &b)); tk_u64(a); tk_str(" "); tk_u64(b); tk_str(" "); tk_i64(interactive_shell_magic_name("x%y", &a, &b)); tk_nl();
+    tk_u64(interactive_shell_strip_prompt(">>> x")); tk_u64(interactive_shell_strip_prompt("... y")); tk_u64(interactive_shell_strip_prompt("In [12]: z")); tk_u64(interactive_shell_strip_prompt("   ...: w")); tk_u64(interactive_shell_strip_prompt("plain")); tk_u64(interactive_shell_strip_prompt("...x")); tk_nl();
+    tk_u64(cplt("x = 1")); tk_str(" "); tk_u64(cplt("f(1,")); tk_str(" "); tk_u64(cplt("if x:")); tk_str(" "); tk_u64(cplt("if x:\n    y")); tk_str(" "); tk_u64(cplt("if x:\n    y\n\n")); tk_nl();
+    tk_u64(cplt("s = '''a")); tk_str(" "); tk_u64(cplt("a = (1))")); tk_str(" "); tk_u64(cplt("a = [1)")); tk_str(" "); tk_u64(cplt("x = 1 \\")); tk_str(" "); tk_u64(cplt("# (")); tk_str(" "); tk_u64(cplt("s = 'a(b'")); tk_nl();
+    tk_i64(interactive_shell_parse_range("5", &a, &b, &c)); tk_u64(a); tk_u64(b); tk_u64(c); tk_str(" "); tk_i64(interactive_shell_parse_range("2-4", &a, &b, &c)); tk_u64(b); tk_u64(c); tk_str(" ");
+    tk_i64(interactive_shell_parse_range("3-", &a, &b, &c)); tk_u64(b); tk_u64(c); tk_str(" "); tk_i64(interactive_shell_parse_range("~2/3-5", &a, &b, &c)); tk_u64(a); tk_u64(b); tk_u64(c); tk_str(" ");
+    tk_i64(interactive_shell_parse_range("5-2", &a, &b, &c)); tk_str(" "); tk_i64(interactive_shell_parse_range("x", &a, &b, &c)); tk_str(" "); tk_i64(interactive_shell_parse_range("~a/1", &a, &b, &c)); tk_nl();
+    tk_i64(interactive_shell_prompt(7, 0, ob[0:32], &n)); tk_str("["); tk_bytes(ob[0:n]); tk_str("]"); tk_i64(interactive_shell_prompt(7, 1, ob[0:32], &n)); tk_str("["); tk_bytes(ob[0:n]); tk_str("]");
+    tk_i64(interactive_shell_prompt(123, 1, ob[0:32], &n)); tk_str("["); tk_bytes(ob[0:n]); tk_str("] "); tk_i64(interactive_shell_prompt(1, 0, ob[0:4], &n)); tk_nl();
+    tk_u64(interactive_shell_completion_start("print(os.pa", 11)); tk_str(" "); tk_u64(interactive_shell_completion_start("x = %tim", 8)); tk_str(" "); tk_u64(interactive_shell_completion_start("abc", 3)); tk_nl();
+    tk_i64(interactive_shell_run_cell("1", &a)); tk_str(" "); tk_i64(interactive_shell_run_magic("%ls")); tk_str(" "); tk_i64(interactive_shell_system("ls", &a)); tk_str(" "); tk_i64(interactive_shell_complete("a", 1, &a)); tk_nl();
+    $ret tk_finish();
+}

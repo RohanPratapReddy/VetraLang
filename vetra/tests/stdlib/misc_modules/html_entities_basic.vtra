@@ -1,0 +1,21 @@
+$lang: 1;
+# html_entities_basic : known answers for html_entities (Python html.entities.name2codepoint / codepoint2name).
+$import: $tk::testkit;
+$import: $sc::html_entities;
+$buf[uint8:32] o;
+$fn:"main"() -> int64 {
+    $var: uint64 cp <- 0; $var: uint64 n <- 0; $var: uint64 u <- 0;
+    tk_init();
+    tk_check("count", html_entity_count() == 252);
+    tk_check("by_name", html_entity_codepoint("amp", &cp) == HTML_ENTITY_OK && cp == 38 && html_entity_codepoint("AElig", &cp) == HTML_ENTITY_OK && cp == 198 && html_entity_codepoint("zwj", &cp) == HTML_ENTITY_OK && cp == 8205);
+    tk_check("case_sensitive", html_entity_codepoint("Amp", &cp) == HTML_ENTITY_ERR_UNKNOWN && html_entity_codepoint("alpha", &cp) == HTML_ENTITY_OK && cp == 945 && html_entity_codepoint("Alpha", &cp) == HTML_ENTITY_OK && cp == 913);
+    tk_check("unknown", html_entity_codepoint("nosuch", &cp) == HTML_ENTITY_ERR_UNKNOWN && html_entity_codepoint("", &cp) == HTML_ENTITY_ERR_UNKNOWN);
+    tk_check("by_code", html_entity_name(8364, o[0:32], &n) == HTML_ENTITY_OK && n == 4); tk_label("euro"); tk_bytes(o[0:n]); tk_nl();
+    tk_check("by_code_unknown", html_entity_name(0x41, o[0:32], &n) == HTML_ENTITY_ERR_UNKNOWN);
+    tk_check("name_at", html_entity_name_at(0, o[0:32]) == 5 && html_entity_name_at(251, o[0:32]) > 0 && html_entity_name_at(252, o[0:32]) == 0);
+    tk_check("one_named", html_entity_unescape_one("&lt;rest", &cp, &u) == HTML_ENTITY_OK && cp == 60 && u == 4);
+    tk_check("one_dec", html_entity_unescape_one("&#65;", &cp, &u) == HTML_ENTITY_OK && cp == 65 && u == 5);
+    tk_check("one_hex", html_entity_unescape_one("&#x1F600;x", &cp, &u) == HTML_ENTITY_OK && cp == 0x1F600 && u == 9);
+    tk_check("one_bad", html_entity_unescape_one("&bogus;", &cp, &u) == HTML_ENTITY_ERR_UNKNOWN && u == 0 && html_entity_unescape_one("&#xZ;", &cp, &u) == HTML_ENTITY_ERR_UNKNOWN && html_entity_unescape_one("&amp", &cp, &u) == HTML_ENTITY_ERR_UNKNOWN);
+    $ret tk_finish();
+}

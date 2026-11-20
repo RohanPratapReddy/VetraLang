@@ -1,0 +1,20 @@
+$lang: 1;
+# remote_shell_basic : target forms, host patterns, quoting (oracle for quoting: shlex.quote).
+$import: $tk::testkit;
+$import: $nt::remote_shell;
+$buf[uint8:64] o;
+$fn:"main"() -> int64 {
+    $var: SshTarget t; $var: uint64 n <- 0;
+    tk_init();
+    tk_check("full", shell_target_parse("alice@example.org:2222", &t) == SHELL_OK && t.user_len == 5 && t.host_len == 11 && t.port == 2222);
+    tk_check("host_only", shell_target_parse("example.org", &t) == SHELL_OK && t.user_len == 0 && t.host_len == 11 && t.port == 22);
+    tk_check("url_ipv6", shell_target_parse("ssh://bob@[::1]:22", &t) == SHELL_OK && t.user_len == 3 && t.host_len == 3 && t.port == 22);
+    tk_check("errors", shell_target_parse("host:", &t) == SHELL_ERR_SYNTAX && shell_target_parse("host:0", &t) == SHELL_ERR_PORT && shell_target_parse("host:70000", &t) == SHELL_ERR_PORT && shell_target_parse("", &t) == SHELL_ERR_SYNTAX && shell_target_parse("h:1x", &t) == SHELL_ERR_SYNTAX);
+    tk_check("match", shell_host_match("*.example.org", "web.example.org") && shell_host_match("web?", "web1") && !shell_host_match("web?", "web12") && shell_host_match("*", "anything") && shell_host_match("A*B", "axxb") && !shell_host_match("*.org", "example.com"));
+    tk_check("match_backtrack", shell_host_match("*a*b", "xaab") && shell_host_match("a*", "a") && !shell_host_match("a?c", "ac"));
+    tk_check("quote_safe", shell_quote("file-1.txt", o[0:64], &n) == SHELL_OK && n == 10 && o[0] == 102);
+    tk_check("quote_space", shell_quote("a b", o[0:64], &n) == SHELL_OK && n == 5 && o[0] == 39 && o[4] == 39);
+    tk_check("quote_apostrophe", shell_quote("it's", o[0:64], &n) == SHELL_OK); tk_label("quote"); tk_bytes(o[0:n]); tk_nl();
+    tk_check("quote_empty", shell_quote("", o[0:64], &n) == SHELL_OK && n == 2 && shell_quote("a b", o[0:3], &n) == SHELL_ERR_FULL);
+    $ret tk_finish();
+}

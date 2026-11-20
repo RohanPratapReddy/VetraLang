@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::profiler;
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:16] buf; $var: uint64 pos <- 0; $var: uint64 v <- 0; $var: uint64 p2 <- 0; $var: uint64 peak <- 0; $var: uint64 pi <- 0;
+    $var: Arr[uint64:5] sz; $var: Arr[uint64:5] fr;
+    tk_init();
+    tk_u64(allocation_profile_zigzag_encode(0)); tk_str(" "); tk_u64(allocation_profile_zigzag_encode(0 - 1)); tk_str(" "); tk_u64(allocation_profile_zigzag_encode(1)); tk_str(" "); tk_u64(allocation_profile_zigzag_encode(0 - 64)); tk_nl();
+    tk_i64(allocation_profile_zigzag_decode(0)); tk_str(" "); tk_i64(allocation_profile_zigzag_decode(1)); tk_str(" "); tk_i64(allocation_profile_zigzag_decode(2)); tk_str(" "); tk_i64(allocation_profile_zigzag_decode(127)); tk_nl();
+    tk_i64(allocation_profile_varint_put(300, buf[0:16], &pos)); tk_str(" "); tk_i64(allocation_profile_varint_put(1, buf[0:16], &pos)); tk_str(" "); tk_u64(pos); tk_str(" "); tk_hexbytes(buf[0:3]); tk_nl();
+    tk_i64(allocation_profile_varint_get(buf[0:3], &p2, &v)); tk_str(" "); tk_u64(v); tk_str(" "); tk_u64(p2); tk_str(" "); tk_i64(allocation_profile_varint_get(buf[0:3], &p2, &v)); tk_str(" "); tk_u64(v); tk_str(" ");
+    tk_i64(allocation_profile_varint_get(buf[0:3], &p2, &v)); tk_nl();
+    sz[0] <- 100; fr[0] <- 0; sz[1] <- 50; fr[1] <- 0; sz[2] <- 120; fr[2] <- 1; sz[3] <- 10; fr[3] <- 0; sz[4] <- 500; fr[4] <- 1;
+    tk_i64(allocation_profile_high_water(sz[0:4], fr[0:4], &peak, &pi)); tk_str(" "); tk_u64(peak); tk_str(" "); tk_u64(pi); tk_str(" ");
+    tk_i64(allocation_profile_high_water(sz[0:5], fr[0:5], &peak, &pi)); tk_str(" "); tk_i64(allocation_profile_high_water(sz[0:4], fr[0:3], &peak, &pi)); tk_nl();
+    tk_u64(allocation_profile_size_bucket(0)); tk_str(" "); tk_u64(allocation_profile_size_bucket(1)); tk_str(" "); tk_u64(allocation_profile_size_bucket(4096)); tk_str(" "); tk_u64(allocation_profile_size_bucket(4095)); tk_nl();
+    tk_i64(allocation_profile_tracker_start("x")); tk_str(" "); tk_i64(allocation_profile_tracker_stop()); tk_str(" "); tk_i64(allocation_profile_run_script("x")); tk_str(" "); tk_i64(allocation_profile_read_allocations("x", &v)); tk_str(" ");
+    tk_i64(allocation_profile_flamegraph("x", "")); tk_str(" "); tk_i64(allocation_profile_table("x", "")); tk_str(" "); tk_i64(allocation_profile_tree("x", "")); tk_str(" "); tk_i64(allocation_profile_summary("x", "")); tk_str(" ");
+    tk_i64(allocation_profile_stats("x", "")); tk_str(" "); tk_i64(allocation_profile_transform("x", "")); tk_str(" "); tk_i64(allocation_profile_live_serve(1)); tk_str(" "); tk_i64(allocation_profile_attach(1)); tk_nl();
+    $ret tk_finish();
+}

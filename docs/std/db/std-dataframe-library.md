@@ -2443,3 +2443,18 @@ $bench: "dataframe_lazy_parquet_pushdown" {
 - **Round-trip tests** (`$test`): every connector pair (`to_csv`/`read_csv`, `to_parquet`/`read_parquet`, `to_excel`/`read_excel`, `to_json`/`read_json`, `to_hdf`/`read_hdf`, `to_sql`/`read_sql`) must reproduce an index, a nullable-int column with `NA`, a `DatetimeTZ` column (both a Global and a Local zone) and a `Categorical` column bit-for-bit; the `WALL-CLOCK-STAMP` word and the `sub_ms_ns` companion survive each round-trip.
 - **Property tests**: `merge(a, b, how=Inner)` row multiset equals the nested-loop reference; `groupby(...).sum()` equals a sequential fold with the fixed reduction tree; `rolling(w).mean()` equals the naive `O(N w)` mean within `1 ulp` per window.
 - **Fuzzing** (`$fuzz`): readers (`read_csv`, `read_json`, `read_excel`, `read_parquet`) are fuzzed with structure-aware mutations; they must return `ERR_DFIO_*` and never abort the process.
+
+
+## Additional source libraries: dataframes (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `vaex` | out of core dataframes with lazy expressions | dataframe module lazy frame and memory mapped columns |
+| `modin` | pandas api on parallel engines | dataframe module with the parallel executor |
+| `ibis` | portable dataframe expressions compiled to engines | dataframe expression layer; engines through the db modules |
+| `narwhals` | compatibility layer over dataframe libraries | one dataframe trait in the dataframe module covers it |
+| `fugue` | runs the same code on several engines | dataframe module with the distributed workers module |
+| `koalas` | pandas api on a cluster engine (now merged elsewhere) | dataframe module with the workers module |
+| `awkward` | jagged arrays | ragged array containers of the tensor and container docs |

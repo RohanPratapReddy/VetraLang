@@ -247,3 +247,22 @@ get_logger(Option::None).add_handler(rh);
 | adapter | `process` merge_extra both ways |
 | errors | each `ERR_LOGGING_*` triggered once; `raise_exceptions` both values |
 | concurrency | 8 routines logging to one `RotatingFileHandler`, no torn lines |
+
+
+## Additional source libraries: logging observability (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `loguru` | simple logging with sinks | logging module handlers and formatters |
+| `structlog` | structured key value logging | logging module structured records |
+| `zerolog` | zero allocation json logger for Go | logging module json handler |
+| `logrus` | structured logger for Go | logging module |
+| `tracing-subscriber` | collects spans and events in Rust | loom observability spans plus logging handlers |
+| `env_logger` | log level from environment | logging module configuration from environment |
+| `slf4j` | logging facade for Java | logging module facade (loggers, levels) |
+| `SLF4J` | logging facade for Java | logging module facade |
+| `winston` | transport based logger for Node | logging module handlers |
+| `client_golang` | metrics client for Prometheus | loom observability metrics (counter, gauge, histogram) |
+| `logfire` | observability client over traces | loom observability traces |

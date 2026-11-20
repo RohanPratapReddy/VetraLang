@@ -1052,3 +1052,13 @@ $bench: "once_hit_path"(iterations: 100, warmup: 10) {
     black_box(acc);
 }
 ```
+
+
+## Additional source libraries: rust macros (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `proc-macro2` | token stream types for macros | decorators module token streams |
+| `derive_more` | derive macros for common traits | decorators module derive attributes |

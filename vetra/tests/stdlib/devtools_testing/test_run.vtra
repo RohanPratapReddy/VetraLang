@@ -1,0 +1,18 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::testing;
+$fn:"main"() -> int64 {
+    $var: uint64 parts <- 0; $var: uint64 pa <- 0; $var: uint64 st <- 0;
+    tk_init();
+    tk_i64(test_run_exit_code(0, 0, 3, false)); tk_str(" "); tk_i64(test_run_exit_code(1, 0, 3, false)); tk_str(" "); tk_i64(test_run_exit_code(0, 0, 0, false));
+    tk_str(" "); tk_i64(test_run_exit_code(2, 0, 3, true)); tk_nl();
+    st <- test_run_nodeid_split("tests/a.py::Cls::test_x[1-a::b]", &parts, &pa); tk_i64(st); tk_str(" "); tk_u64(parts); tk_str(" "); tk_u64(pa); tk_nl();
+    st <- test_run_nodeid_split("a.py", &parts, &pa); tk_i64(st); tk_str(" "); tk_u64(parts); tk_str(" "); tk_u64(pa); tk_nl();
+    tk_i64(test_run_nodeid_split("", &parts, &pa)); tk_str(" "); tk_i64(test_run_nodeid_split("a.py::", &parts, &pa)); tk_str(" ");
+    tk_i64(test_run_nodeid_split("a.py::t[x", &parts, &pa)); tk_str(" "); tk_i64(test_run_nodeid_split("::t", &parts, &pa)); tk_nl();
+    tk_u64(test_run_name_matches("test_Login_ok", "login") as uint64); tk_u64(test_run_name_matches("test_a", "zz") as uint64); tk_u64(test_run_name_matches("x", "") as uint64); tk_nl();
+    tk_u64(test_run_outcome_letter(TEST_RUN_OUT_PASSED)); tk_str(" "); tk_u64(test_run_outcome_letter(TEST_RUN_OUT_XPASS)); tk_str(" "); tk_u64(test_run_outcome_letter(9)); tk_nl();
+    tk_i64(test_run_main("", &parts)); tk_str(" "); tk_i64(test_run_collect("", &parts)); tk_str(" "); tk_i64(test_run_fixture_request("", &parts)); tk_str(" ");
+    tk_i64(test_run_parametrize("", &parts)); tk_str(" "); tk_i64(test_run_raises("", &parts)); tk_str(" "); tk_i64(test_run_approx("", &parts)); tk_nl();
+    $ret tk_finish();
+}

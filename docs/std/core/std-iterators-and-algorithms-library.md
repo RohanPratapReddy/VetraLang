@@ -637,3 +637,16 @@ $bench: "sort_u64_1m_random"(iterations: 50, warmup: 5) {
 
 `await_blocking_in_test()` is the `$test`-only adaptor that drives the `$handle` to completion on the test scheduler (tests are the one place a blocking wait is allowed; production code uses `.await`). Property tests additionally check: `sort` output is a permutation of the input and non-decreasing; `stable_sort` equals `sort_by_key` with the original index as tie-break; `partition_point` agrees with a linear scan; `reduce(par)` equals `accumulate` for associative integer ops; comparator-violation detection only triggers in debug.
 
+
+
+## Additional source libraries: iteration utils (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `more-itertools` | extra iterator recipes (chunked, windowed, partition) | iterators and algorithms module recipes |
+| `toolz` | functional helpers (pipe, compose, groupby) | functional dataclasses and iterators modules |
+| `lodash-es` | utility functions for collections | iterators and algorithms module (map, filter, groupBy, chunk, uniq) |
+| `es-toolkit` | modern utility functions | same |
+| `samber/lo` | generic helpers over slices for Go | same |

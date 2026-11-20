@@ -1043,3 +1043,13 @@ $bench: "read_at_4k_random"(iterations: 100, warmup: 10) {
 | `glob.translate` | `glob_translate` | `(str pat, bool recursive <- false, bool include_hidden <- false, Option[&$list[str]] seps <- $none) -> string` | C | path-aware translation to regex source (unlike `GlobMatcher::translate`, which is the `fnmatch.translate` form); `**` spans separators only when `recursive` |
 
 Error mapping: all return `FsError`; no new codes. Tests: `iterdir` vs `read_dir` set equality; `copymode/copystat` round trip on a temp file (mode, mtime_ns equal); `ignore_patterns` filter on `copytree_with`; `iglob` laziness (first result before the walk ends); `has_magic` truth table; `glob_translate` golden strings for `*.txt`, `**/a?`, hidden rules; `get_terminal_size` fallback when no tty.
+
+
+## Additional source libraries: filesystem abstraction (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `watchfiles` | file change notification | watch api of the fs module (inotify and equivalents) |
+| `camino` | utf-8 path types for Rust | path types of the fs module (always valid text paths) |

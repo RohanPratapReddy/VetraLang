@@ -7,5 +7,5 @@
 | 4 types | blocked-by-rung | classes and method sets belong to the collections and string modules |
 | 5 exception checklist | done as data | table of Child>Parent lines, `builtins_is_subclass`; the classes themselves live in the exceptions module |
 | 6 error band | subset | local statuses 1 to 7 until the registry assigns numbers |
-| 8, 9 | subset | smoke test in `tests/stdlib/os_sys/builtins_ref`; needed later: chr/ord round trip over all code points, checklist count 71 and 70 assertions, divmod and pow edge matrix |
+| 8, 9 | subset | smoke test in `tests/stdlib/builtins_ref/builtins_ref`; needed later: chr/ord round trip over all code points, checklist count 71 and 70 assertions, divmod and pow edge matrix |
 | 3 map, filter, zip, enumerate, iter, next, min\/max\/sum\/sorted with closures, abs, round, divmod, pow over float64 | done (`generic`, level 8) | `builtins_map`, `builtins_filter`, `builtins_zip`, `builtins_enumerate`, `builtins_iter`, `builtins_next`, `builtins_min_by`, `builtins_max_by`, `builtins_sum_by`, `builtins_sorted_by`, `builtins_abs_f`, `builtins_round_f`, `builtins_divmod_f`, `builtins_pow_f` |

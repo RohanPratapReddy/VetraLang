@@ -1,0 +1,24 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::profiler;
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 c <- 0; $var: Arr[uint8:6] tab;
+    tk_init();
+    tk_i64(stack_sampler_parse_maps_line("7f0000001000-7f0000003000 r-xp 00000000 08:01 1234 /usr/bin/python3", &a, &b, &c)); tk_str(" "); tk_hex(a, 12); tk_str(" "); tk_hex(b, 12); tk_str(" "); tk_u64(c); tk_nl();
+    tk_i64(stack_sampler_parse_maps_line("1000-2000 rw-s 0 0 0", &a, &b, &c)); tk_str(" "); tk_u64(a); tk_str(" "); tk_u64(b); tk_str(" "); tk_u64(c); tk_str(" ");
+    tk_i64(stack_sampler_parse_maps_line("xyz-2000 r-xp", &a, &b, &c)); tk_str(" "); tk_i64(stack_sampler_parse_maps_line("2000-1000 r-xp", &a, &b, &c)); tk_str(" "); tk_i64(stack_sampler_parse_maps_line("1000-2000 r", &a, &b, &c)); tk_nl();
+    tk_i64(stack_sampler_parse_version("3.11.4 (main, Jun 1 2023)", &a, &b, &c)); tk_str(" "); tk_u64(a); tk_str(" "); tk_u64(b); tk_str(" "); tk_u64(c); tk_str(" ");
+    tk_i64(stack_sampler_parse_version("python3.9", &a, &b, &c)); tk_str(" "); tk_u64(a); tk_str(" "); tk_u64(b); tk_str(" "); tk_u64(c); tk_str(" ");
+    tk_i64(stack_sampler_parse_version("2.7.18+", &a, &b, &c)); tk_str(" "); tk_u64(a); tk_str(" "); tk_u64(b); tk_str(" "); tk_u64(c); tk_str(" ");
+    tk_i64(stack_sampler_parse_version("3.", &a, &b, &c)); tk_str(" "); tk_i64(stack_sampler_parse_version("abc", &a, &b, &c)); tk_nl();
+    tk_u64(stack_sampler_version_supported(3, 13)); tk_u64(stack_sampler_version_supported(3, 14)); tk_u64(stack_sampler_version_supported(2, 7)); tk_u64(stack_sampler_version_supported(2, 2)); tk_u64(stack_sampler_version_supported(3, 2)); tk_nl();
+    tab[0] <- 0; tab[1] <- 1; tab[2] <- 6; tab[3] <- 2; tab[4] <- 4; tab[5] <- 255;
+    tk_i64(stack_sampler_line_table_line(tab[0:6], 10, 0, &a)); tk_str(" "); tk_u64(a); tk_str(" "); tk_i64(stack_sampler_line_table_line(tab[0:6], 10, 5, &a)); tk_str(" "); tk_u64(a); tk_str(" ");
+    tk_i64(stack_sampler_line_table_line(tab[0:6], 10, 6, &a)); tk_str(" "); tk_u64(a); tk_str(" "); tk_i64(stack_sampler_line_table_line(tab[0:6], 10, 12, &a)); tk_str(" "); tk_u64(a); tk_str(" ");
+    tk_i64(stack_sampler_line_table_line(tab[0:5], 10, 0, &a)); tk_nl();
+    tk_i64(stack_sampler_interval_ns(STACK_SAMPLER_DEFAULT_RATE_HZ, &a)); tk_str(" "); tk_u64(a); tk_str(" "); tk_i64(stack_sampler_interval_ns(0, &a)); tk_nl();
+    tk_i64(stack_sampler_record(1, "")); tk_str(" "); tk_i64(stack_sampler_top(1)); tk_str(" "); tk_i64(stack_sampler_dump(1, "")); tk_str(" "); tk_i64(stack_sampler_read_process_memory(1, 0, ""));
+    tk_str(" "); tk_i64(stack_sampler_find_interpreter_state(1, &a)); tk_str(" "); tk_i64(stack_sampler_native_unwind(1, 1, "")); tk_str(" "); tk_i64(stack_sampler_render_flamegraph("")); tk_str(" ");
+    tk_i64(stack_sampler_render_viewer_json("")); tk_nl();
+    $ret tk_finish();
+}

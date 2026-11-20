@@ -1,0 +1,19 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::testing;
+$fn:"b"(bool v) -> uint64 { $if (v) { $ret 1; } $ret 0; }
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    tk_init();
+    tk_u64(b(unit_test_fnmatch("test*.py", "test_a.py"))); tk_u64(b(unit_test_fnmatch("test*.py", "tes.py"))); tk_u64(b(unit_test_fnmatch("t?st*", "tAst"))); tk_u64(b(unit_test_fnmatch("*a*b", "xxaxxb")));
+    tk_u64(b(unit_test_fnmatch("*a*b", "xxaxxbc"))); tk_u64(b(unit_test_fnmatch("", ""))); tk_u64(b(unit_test_fnmatch("*", ""))); tk_u64(b(unit_test_fnmatch("a", ""))); tk_nl();
+    tk_u64(b(unit_test_is_test_method("test_x", "test"))); tk_u64(b(unit_test_is_test_method("tes", "test"))); tk_u64(b(unit_test_is_test_method("setUp", "test"))); tk_nl();
+    tk_i64(unit_test_test_id_parts("pkg.mod.Cls.test_a", &n)); tk_str(" "); tk_u64(n); tk_str(" "); tk_i64(unit_test_test_id_parts("a..b", &n)); tk_str(" ");
+    tk_i64(unit_test_test_id_parts(".a", &n)); tk_str(" "); tk_i64(unit_test_test_id_parts("a.", &n)); tk_str(" "); tk_i64(unit_test_test_id_parts("", &n)); tk_nl();
+    tk_u64(b(unit_test_almost_equal(1000000, 1000004, 7, 5))); tk_u64(b(unit_test_almost_equal(1000000, 1000006, 7, 6))); tk_u64(b(unit_test_almost_equal(5, 0, 1, 0)));
+    tk_u64(b(unit_test_almost_equal(6, 0, 1, 0))); tk_u64(b(unit_test_almost_equal(3, 3, 2, 2))); tk_u64(b(unit_test_almost_equal(3, 4, 2, 2))); tk_nl();
+    tk_i64(unit_test_exit_code(0, 0, 0)); tk_str(" "); tk_i64(unit_test_exit_code(1, 0, 0)); tk_str(" "); tk_i64(unit_test_exit_code(0, 0, 1)); tk_nl();
+    tk_i64(unit_test_main("", &n)); tk_str(" "); tk_i64(unit_test_discover("", &n)); tk_str(" "); tk_i64(unit_test_run_suite("", &n)); tk_str(" ");
+    tk_i64(unit_test_assert_raises("", &n)); tk_str(" "); tk_i64(unit_test_sub_test("", &n)); tk_str(" "); tk_i64(unit_test_mock_patch("", &n)); tk_nl();
+    $ret tk_finish();
+}

@@ -723,3 +723,31 @@ $bench: "check_array_1e6_x_64"(iterations: 50, warmup: 5) {
 - **Cross-links**: [`std-ml-eval-pipelines-datasets-library.md`](std-ml-eval-pipelines-datasets-library.md), [`std-ml-preprocessing-features-library.md`](std-ml-preprocessing-features-library.md), [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md).
 
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `MlError` -> `@error_band("E9600..E9619")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
+
+
+## Additional source libraries: classical ml (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `optuna` | hyperparameter search with samplers and pruners | search loops of the training pipeline docs (random, grid, successive halving); no sampler classes yet |
+| `imbalanced-learn` | resampling for skewed classes | preprocessing and feature module resamplers (over and under sampling) |
+| `mlxtend` | extra estimators, plotting and feature selection helpers | feature selection of the preprocessing module; plotting via charts |
+| `yellowbrick` | visual diagnostics of models | evaluation metrics plus charts marks |
+| `eli5` | explains model predictions | permutation importance of the evaluation module |
+| `hyperopt` | sequential model based hyperparameter search | same search loops as optuna rows |
+| `pycaret` | low code wrapper over many estimators | pipeline composition of the eval pipelines module |
+| `flaml` | automated machine learning with cost control | same search loops and the pipeline module |
+| `autosklearn` | automated model selection and ensembling | ensembles module plus search loops |
+| `pingouin` | statistical tests and effect sizes | statistics of `std-stats-basic-library.md` and the numerics module (t tests, anova, correlation) |
+| `lifelines` | survival analysis (Kaplan Meier, Cox) | statistics module; survival estimators are stubs |
+| `linearmodels` | panel and instrumental variable regression | linear models of the ml linear module (ordinary least squares); panel estimators stubs |
+| `numpyro` | probabilistic programming over jax | distributions of the data and distributions doc; inference engines stubs |
+| `tensorflow-probability` | distributions and bayesian layers | distributions of `std-dl-data-amp-distributions-library.md` |
+| `category_encoders` | encodings of categorical features | encoders of the preprocessing features module (one hot, ordinal, target) |
+| `feature-engine` | transformers for feature creation and imputation | imputers and transformers of the preprocessing module |
+| `tsfresh` | extracts features from time series | statistics plus the time_series module aggregates |
+| `neuralforecast` | neural time series forecasting | dl training with time_series input shaping |
+| `darts` | forecasting library with many models | ml models over time_series input shaping |
+| `pmdarima` | automatic ARIMA | time series models of the numerics and science docs; model selection loops stubs |

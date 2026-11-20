@@ -14,3 +14,5 @@
 | 4 errors | done | |
 
 Rigorous tests needed later: tokenizer matrix over every operator and string form, keyword lists against the compiler dictionary, BOM and tab matrices.
+
+| constant tables (token_kinds:token (prefix TOKEN_) inspect_constants:inspect ast_node_kinds:ast node kinds (prefix AST_KIND_, numbered by sorted name)) | vars | built | data tables added by the constants pass |

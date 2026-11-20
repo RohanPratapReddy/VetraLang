@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::code_quality;
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 n <- 0; $var: uint64 a <- 0; $var: uint64 f <- 0; $var: uint64 r <- 0; $var: Arr[uint8:16] ob;
+    tk_u64(word_spell_next_word("  teh, quick-fox", 0, &s, &e)); tk_str(" "); tk_u64(s); tk_str(" "); tk_u64(e); tk_str(" ");
+    tk_u64(word_spell_next_word("  teh, quick-fox", e, &s, &e)); tk_str(" "); tk_u64(s); tk_str(" "); tk_u64(e); tk_str(" "); tk_u64(word_spell_next_word("  teh, quick-fox", 16, &s, &e)); tk_nl();
+    tk_u64(word_spell_case_kind("teh")); tk_u64(word_spell_case_kind("Teh")); tk_u64(word_spell_case_kind("TEH")); tk_u64(word_spell_case_kind("tEh")); tk_u64(word_spell_case_kind("A")); tk_u64(word_spell_case_kind("b2b")); tk_nl();
+    tk_i64(word_spell_apply_case(1, "the", ob[0:16], &n)); tk_str(" "); tk_bytes(ob[0:3]); tk_str(" ");
+    tk_i64(word_spell_apply_case(2, "the", ob[0:16], &n)); tk_str(" "); tk_bytes(ob[0:3]); tk_str(" ");
+    tk_i64(word_spell_apply_case(3, "The", ob[0:16], &n)); tk_str(" "); tk_bytes(ob[0:3]); tk_str(" ");
+    tk_i64(word_spell_apply_case(0, "THE", ob[0:16], &n)); tk_str(" "); tk_bytes(ob[0:3]); tk_str(" "); tk_i64(word_spell_apply_case(1, "the", ob[0:2], &n)); tk_nl();
+    tk_u64(word_spell_word_in_list("Teh,abc", "teh")); tk_u64(word_spell_word_in_list("teh,abc", "ABC")); tk_u64(word_spell_word_in_list("teh,abc", "ab")); tk_nl();
+    tk_i64(word_spell_dict_entry("abandonned->abandoned", &a, &f, &r)); tk_str(" "); tk_u64(a); tk_str(" "); tk_u64(f); tk_str(" "); tk_u64(r); tk_str(" ");
+    tk_i64(word_spell_dict_entry("x->a, b,", &a, &f, &r)); tk_str(" "); tk_u64(f); tk_str(" "); tk_u64(r); tk_str(" ");
+    tk_i64(word_spell_dict_entry("a->b, c", &a, &f, &r)); tk_str(" "); tk_u64(f); tk_str(" "); tk_u64(r); tk_str(" "); tk_i64(word_spell_dict_entry("noarrow", &a, &f, &r)); tk_nl();
+    tk_u64(word_spell_exit_code(0)); tk_str(" "); tk_u64(word_spell_exit_code(7)); tk_str(" "); tk_u64(word_spell_exit_code(1000)); tk_nl();
+    tk_i64(word_spell_check_file("x", &n)); tk_str(" "); tk_i64(word_spell_load_dictionary("x")); tk_str(" "); tk_i64(word_spell_write_changes("x", &n)); tk_str(" "); tk_i64(word_spell_main("x", &n)); tk_nl();
+    $ret tk_finish();
+}

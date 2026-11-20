@@ -1,0 +1,186 @@
+$lang: 1;
+# style_lint_rules.vtra : noqa comments, select/ignore decision by longest prefix, default extended ignore list, physical line checks E501/W291/W293, mccabe formula (doc sections 3, 4, 5).
+$import: ./style_lint_errors;
+$const: uint64 STYLE_LINT_DEFAULT_MAX_LINE_LENGTH <- 79;
+$const: uint64 STYLE_LINT_DEFAULT_MAX_COMPLEXITY <- 0;
+$const: uint64 STYLE_LINT_SUPPRESS_NONE <- 0;
+$const: uint64 STYLE_LINT_SUPPRESS_BLANKET <- 1;
+$const: uint64 STYLE_LINT_SUPPRESS_CODED <- 2;
+
+$fn:"style_lint_lower"(uint64 c) -> uint64 {
+    $if (c >= 65 && c <= 90) { $ret c + 32; }
+    $ret c;
+}
+
+$fn:"style_lint_alnum"(uint64 c) -> bool {
+    $if (c >= 48 && c <= 57) { $ret true; }
+    $if (c >= 65 && c <= 90) { $ret true; }
+    $if (c >= 97 && c <= 122) { $ret true; }
+    $ret false;
+}
+
+# case insensitive: h holds n (lower case) at pos
+$fn:"style_lint_starts_ci"(&[uint8] h, uint64 pos, &[uint8] n) -> bool {
+    $var: uint64 j <- 0;
+    $if (pos + n.len > h.len) { $ret false; }
+    $while (j < n.len) { $if (style_lint_lower(h[pos + j] as uint64) != (n[j] as uint64)) { $ret false; } j += 1; }
+    $ret true;
+}
+
+# finds `#`, spaces, `noqa` (any case); kind none/blanket/coded (a colon follows); after = index after the keyword (after the colon when coded)
+$fn:"style_lint_suppress_scan"(&[uint8] line, &uint64 kind, &uint64 after) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    *kind <- 0;
+    *after <- 0;
+    $while (i < line.len) {
+        $if (line[i] == 35) {
+            j <- i + 1;
+            $while (j < line.len && (line[j] == 32 || line[j] == 9)) { j += 1; }
+            $if (style_lint_starts_ci(line, j, "noqa")) {
+                j += 4;
+                *kind <- 1;
+                *after <- j;
+                $if (j < line.len && line[j] == 58) { *kind <- 2; *after <- j + 1; }
+                $ret 0;
+            }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# is the code (for example E501) suppressed by the noqa comment of the line? coded lists match by prefix, case insensitive; a colon with no code is blanket
+$fn:"style_lint_suppress_covers"(&[uint8] line, &[uint8] code, &uint64 covered) -> int64 {
+    $var: uint64 kind <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 any <- 0;
+    $var: bool ok <- true;
+    *covered <- 0;
+    style_lint_suppress_scan(line, &kind, &p);
+    $if (kind == 0) { $ret 0; }
+    $if (kind == 1) { *covered <- 1; $ret 0; }
+    $while (p < line.len && (line[p] == 32 || line[p] == 9)) { p += 1; }
+    $while (p < line.len) {
+        $while (p < line.len && (line[p] == 32 || line[p] == 44)) { p += 1; }
+        s <- p;
+        $while (p < line.len && style_lint_alnum(line[p] as uint64)) { p += 1; }
+        $if (p == s) { p <- line.len; }
+        $else {
+            any <- 1;
+            ok <- (p - s) <= code.len;
+            k <- 0;
+            $while (ok && k < p - s) {
+                $if (style_lint_lower(line[s + k] as uint64) != style_lint_lower(code[k] as uint64)) { ok <- false; }
+                k += 1;
+            }
+            $if (ok) { *covered <- 1; }
+        }
+    }
+    $if (any == 0) { *covered <- 1; }
+    $ret 0;
+}
+
+# length of the longest token of the comma separated list that is a prefix of the code (0 when none)
+$fn:"style_lint_best_prefix"(&[uint8] code, &[uint8] list) -> uint64 {
+    $var: uint64 s <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 k <- 0;
+    $var: bool ok <- true;
+    $while (p <= list.len) {
+        $if (p == list.len || list[p] == 44) {
+            e <- p;
+            $while (s < e && list[s] == 32) { s += 1; }
+            $while (e > s && list[e - 1] == 32) { e -= 1; }
+            $if (e > s && e - s <= code.len && e - s > best) {
+                ok <- true;
+                k <- 0;
+                $while (ok && k < e - s) {
+                    $if (style_lint_lower(list[s + k] as uint64) != style_lint_lower(code[k] as uint64)) { ok <- false; }
+                    k += 1;
+                }
+                $if (ok) { best <- e - s; }
+            }
+            s <- p + 1;
+        }
+        p += 1;
+    }
+    $ret best;
+}
+
+# DecisionEngine: both lists match: the longer prefix wins and a tie is ignored; one list: that one; none: selected only when select is empty. true = report it
+$fn:"style_lint_decide"(&[uint8] code, &[uint8] select, &[uint8] ignore) -> bool {
+    $var: uint64 s <- style_lint_best_prefix(code, select);
+    $var: uint64 i <- style_lint_best_prefix(code, ignore);
+    $if (s > 0 && i > 0) { $ret s > i; }
+    $if (s > 0) { $ret true; }
+    $if (i > 0) { $ret false; }
+    $ret select.len == 0;
+}
+
+# the default extend-ignore list E121,E123,E126,E226,E24,E704,W503,W504
+$fn:"style_lint_default_ignored"(&[uint8] code) -> bool {
+    $ret style_lint_best_prefix(code, "E121,E123,E126,E226,E24,E704,W503,W504") > 0;
+}
+
+# E501: more characters than max (UTF-8 lead bytes); the long URL exemption of pycodestyle (one chunk inside a multiline string, or `# chunk`)
+$fn:"style_lint_line_too_long"(&[uint8] line, uint64 max, bool multiline) -> bool {
+    $var: uint64 n <- line.len;
+    $var: uint64 i <- 0;
+    $var: uint64 width <- 0;
+    $var: uint64 chunks <- 0;
+    $var: uint64 lastlen <- 0;
+    $var: uint64 firstlen <- 0;
+    $var: uint64 firsthash <- 0;
+    $var: bool inchunk <- false;
+    $while (n > 0 && (line[n - 1] == 10 || line[n - 1] == 13)) { n -= 1; }
+    $while (i < n) {
+        $if ((line[i] & 192) != 128) { width += 1; }
+        $if (line[i] == 32 || line[i] == 9) { inchunk <- false; }
+        $else {
+            $if (inchunk == false) {
+                chunks += 1;
+                lastlen <- 0;
+                inchunk <- true;
+                $if (chunks == 1 && line[i] == 35) { firsthash <- 1; }
+            }
+            $if ((line[i] & 192) != 128) { lastlen += 1; }
+            $if (chunks == 1) { firstlen <- lastlen; }
+        }
+        i += 1;
+    }
+    $if (width <= max) { $ret false; }
+    $if ((chunks == 1 && multiline) || (chunks == 2 && firsthash == 1 && firstlen == 1)) {
+        $if (width - lastlen + 7 < max) { $ret false; }
+    }
+    $ret true;
+}
+
+# 291 for trailing whitespace (W291), 293 for a whitespace only line (W293), else 0
+$fn:"style_lint_trailing_ws"(&[uint8] line) -> uint64 {
+    $var: uint64 n <- line.len;
+    $var: uint64 i <- 0;
+    $var: bool blank <- true;
+    $while (n > 0 && (line[n - 1] == 10 || line[n - 1] == 13)) { n -= 1; }
+    $if (n == 0) { $ret 0; }
+    $while (i < n) { $if (line[i] != 32 && line[i] != 9) { blank <- false; } i += 1; }
+    $if (blank) { $ret 293; }
+    $if (line[n - 1] == 32 || line[n - 1] == 9) { $ret 291; }
+    $ret 0;
+}
+
+# mccabe: edges - nodes + 2 of the control flow graph of one function
+$fn:"style_lint_cyclomatic_complexity"(uint64 edges, uint64 nodes) -> uint64 {
+    $if (edges + 2 < nodes) { $ret 0; }
+    $ret edges + 2 - nodes;
+}
+
+$fn:"style_lint_exit_code"(uint64 violations, bool exit_zero) -> int64 {
+    $if (exit_zero) { $ret 0; }
+    $if (violations > 0) { $ret 1; }
+    $ret 0;
+}

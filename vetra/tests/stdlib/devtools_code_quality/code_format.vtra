@@ -1,0 +1,19 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::code_quality;
+$buf[uint8:8] ob;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 h <- 0;
+    tk_init();
+    tk_u64(code_format_line_fits("abcde", 5)); tk_u64(code_format_line_fits("abcdef", 5)); tk_u64(code_format_line_fits("caf\xc3\xa9", 4)); tk_nl();
+    tk_u64(code_format_magic_trailing_comma("f(a, b,)")); tk_u64(code_format_magic_trailing_comma("f(a, b , \n)")); tk_u64(code_format_magic_trailing_comma("f(a, b)")); tk_u64(code_format_magic_trailing_comma("x")); tk_nl();
+    tk_u64(code_format_blank_lines(0, 1, 0, 0)); tk_u64(code_format_blank_lines(1, 1, 0, 0)); tk_u64(code_format_blank_lines(0, 1, 1, 3)); tk_u64(code_format_blank_lines(0, 0, 0, 5));
+    tk_u64(code_format_blank_lines(2, 0, 0, 5)); tk_u64(code_format_blank_lines(2, 0, 0, 0)); tk_nl();
+    tk_i64(code_format_normalize_prefix("Rb", ob[0:8], &n)); tk_u64(n); tk_str(" "); tk_u64(ob[0] as uint64); tk_str(" "); tk_u64(ob[1] as uint64); tk_str(" ");
+    tk_i64(code_format_normalize_prefix("uF", ob[0:8], &n)); tk_u64(n); tk_str(" "); tk_u64(ob[0] as uint64); tk_str(" ");
+    tk_i64(code_format_normalize_prefix("x", ob[0:8], &n)); tk_nl();
+    tk_i64(code_format_format_str("x", 0, ob[0:8], &h)); tk_str(" "); tk_i64(code_format_format_file_contents("x", 0, ob[0:8], &h)); tk_str(" ");
+    tk_i64(code_format_format_file_in_place("a.py", 0, &h)); tk_nl();
+    tk_i64(code_format_assert_equivalent("a", "a")); tk_str(" "); tk_i64(code_format_assert_stable("a", "a", 0)); tk_str(" "); tk_i64(code_format_main("", &h)); tk_nl();
+    $ret tk_finish();
+}

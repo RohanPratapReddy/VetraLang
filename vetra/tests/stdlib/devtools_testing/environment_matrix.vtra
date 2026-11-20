@@ -1,0 +1,22 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::testing;
+$fn:"b"(bool v) -> uint64 { $if (v) { $ret 1; } $ret 0; }
+$fn:"ec"(str s) {
+    $var: uint64 n <- 0; $var: int64 st <- 0;
+    st <- environment_matrix_envlist_count(s, &n);
+    tk_i64(st); tk_str(" "); tk_u64(n); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    tk_init();
+    ec("py{38,39}-django{3,4},lint"); ec("py39"); ec("a,,b,"); ec("{a,b,c}"); ec("py{38,39"); ec("py38}"); ec("p{a,{b,c}}"); ec(""); ec(",");
+    tk_u64(b(environment_matrix_has_factor("py39-django4", "django4"))); tk_u64(b(environment_matrix_has_factor("py39-django4", "py39"))); tk_u64(b(environment_matrix_has_factor("py39-django4", "django"))); tk_u64(b(environment_matrix_has_factor("py39-django4", "")));
+    tk_u64(b(environment_matrix_has_factor("lint", "lint"))); tk_u64(b(environment_matrix_has_factor("py39", "py3"))); tk_nl();
+    tk_u64(b(environment_matrix_condition_match("py39-django4", "py39"))); tk_u64(b(environment_matrix_condition_match("py39-django4", "py38,django4"))); tk_u64(b(environment_matrix_condition_match("py39-django4", "py39-django3")));
+    tk_u64(b(environment_matrix_condition_match("py39-django4", "py39-!win"))); tk_u64(b(environment_matrix_condition_match("py39-win", "py39-!win"))); tk_u64(b(environment_matrix_condition_match("py39", ""))); tk_u64(b(environment_matrix_condition_match("py39", "py39-"))); tk_nl();
+    tk_i64(environment_matrix_load_config("", &n)); tk_str(" "); tk_i64(environment_matrix_provision("", &n)); tk_str(" "); tk_i64(environment_matrix_create_env("", &n)); tk_str(" ");
+    tk_i64(environment_matrix_run_commands(0, &n)); tk_str(" "); tk_i64(environment_matrix_run_parallel("", &n)); tk_str(" "); tk_i64(environment_matrix_main("", &n)); tk_nl();
+    $ret tk_finish();
+}

@@ -1370,3 +1370,12 @@ $test: "conv_one_shot_and_equivalence" {
 ```
 
 Router and learning: `J_s = w_setup * S / n + w_work * U + w_memory * M`, `route_margin * g_s * J_s <= g_CDA * J_CDA` with learned gains `g` (bounded exploration `1/32`, overhead cap 3 %, updates at learner epochs); the strategy and the gains change **speed only** (RGX-CONV-13, 14, RGX-TST-41). `Pattern.match(p, s)`-style one-shot calls classify first and compile only what the chosen strategy needs (RGX-CONV-15).
+
+
+## Additional source libraries: random text utils (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `jmespath` | query language for json documents | json module path queries (stub) |

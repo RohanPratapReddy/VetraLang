@@ -1,0 +1,22 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::testing;
+$buf[uint8:32] ob;
+$fn:"rng"(str csv) {
+    $var: uint64 n <- 0; $var: int64 st <- 0;
+    st <- coverage_plugin_cov_missing_ranges(csv, ob[0:32], &n);
+    tk_i64(st); tk_str(" "); tk_u64(n); tk_str(" "); tk_bytes(ob[0:n]); tk_str("|"); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 p <- 0; $var: uint64 n <- 0;
+    tk_init();
+    coverage_plugin_cov_percent_scaled(1, 3, 2, &p); tk_u64(p); tk_str(" "); coverage_plugin_cov_percent_scaled(2, 3, 0, &p); tk_u64(p); tk_str(" "); coverage_plugin_cov_percent_scaled(1, 1000, 0, &p); tk_u64(p); tk_str(" ");
+    coverage_plugin_cov_percent_scaled(999, 1000, 0, &p); tk_u64(p); tk_str(" "); coverage_plugin_cov_percent_scaled(0, 0, 1, &p); tk_u64(p); tk_str(" "); coverage_plugin_cov_percent_scaled(5, 5, 0, &p); tk_u64(p); tk_str(" ");
+    coverage_plugin_cov_percent_scaled(0, 9, 0, &p); tk_u64(p); tk_str(" "); tk_i64(coverage_plugin_cov_percent_scaled(5, 4, 0, &p)); tk_str(" "); tk_i64(coverage_plugin_cov_percent_scaled(1, 2, 5, &p)); tk_nl();
+    tk_i64(coverage_plugin_cov_fail_under(8000, 8000)); tk_str(" "); tk_i64(coverage_plugin_cov_fail_under(7999, 8000)); tk_nl();
+    rng("1,2,3,7,9,10"); rng("5"); rng("4,5"); rng("1,3,5"); rng(""); rng("3,2"); rng("1,,2"); rng("1,a"); rng("1,2,"); rng("2,2");
+    tk_i64(coverage_plugin_cov_start("", &n)); tk_str(" "); tk_i64(coverage_plugin_cov_stop(0)); tk_str(" "); tk_i64(coverage_plugin_cov_combine("", &n)); tk_str(" ");
+    tk_i64(coverage_plugin_cov_report("", &n)); tk_str(" "); tk_i64(coverage_plugin_cov_parse_options("", &n)); tk_nl();
+    $ret tk_finish();
+}

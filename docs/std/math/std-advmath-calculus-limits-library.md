@@ -803,3 +803,12 @@ $async $fn:"integrate_with_deadline"(Fn[float64(float64)] f) -> Result[float64, 
 | `integrate`, `integrate_definite` | expr, var, bounds | expr + domain + C | `NonElementary`, `Diverges` | adaptive quadrature | [integral](../../adv-math-calc/calculus/integral/integrals.md) |
 | `limit` | expr, point, side | value/Inf | `Undetermined` | series hand-off | [limits](../../adv-math-calc/calculus/limits/limits.md) |
 | `residue`, `contour_integral` | f, pole/contour | complex | `EssentialSingularity` | numeric contour | [residues](../../adv-math-calc/calculus/residues/residues.md) |
+
+
+## Additional source libraries: symbolic math (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `gmpy2` | arbitrary precision numbers | decimal and fraction modules (big integers) |

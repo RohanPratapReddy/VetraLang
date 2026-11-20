@@ -1,0 +1,31 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::code_quality;
+$fn:"rk"(uint64 cc) -> uint64 {
+    $var: uint64 r <- 0;
+    $if (complexity_metric_cyclomatic_rank(cc, &r) != 0) { $ret 9; }
+    $ret r;
+}
+$fn:"rkx"(uint64 cc) -> uint64 {
+    $var: uint64 r <- 0;
+    $if (complexity_metric_cyclomatic_rank_x100(cc, &r) != 0) { $ret 9; }
+    $ret r;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: Arr[uint64:11] cn; $var: Arr[uint64:5] ob; $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $while (i < 11) { cn[i] <- 0; i += 1; }
+    cn[0] <- 2; cn[1] <- 1; cn[3] <- 1; cn[5] <- 1; cn[7] <- 2;
+    tk_i64(complexity_metric_cyclomatic_total(cn[0:11], &n)); tk_str(" "); tk_u64(n); tk_str(" "); tk_i64(complexity_metric_cyclomatic_total(cn[0:10], &n)); tk_nl();
+    tk_u64(rk(0)); tk_u64(rk(1)); tk_u64(rk(5)); tk_u64(rk(6)); tk_u64(rk(10)); tk_u64(rk(11)); tk_u64(rk(20)); tk_u64(rk(21)); tk_u64(rk(30)); tk_u64(rk(31)); tk_u64(rk(40)); tk_u64(rk(41)); tk_nl();
+    tk_u64(rkx(99)); tk_u64(rkx(500)); tk_u64(rkx(501)); tk_u64(rkx(1000)); tk_u64(rkx(1001)); tk_u64(rkx(4001)); tk_nl();
+    tk_u64(complexity_metric_maintainability_rank(100)); tk_u64(complexity_metric_maintainability_rank(20)); tk_u64(complexity_metric_maintainability_rank(19)); tk_u64(complexity_metric_maintainability_rank(10)); tk_u64(complexity_metric_maintainability_rank(9)); tk_u64(complexity_metric_maintainability_rank(0)); tk_nl();
+    tk_i64(complexity_metric_raw_counts("# header\n\ndef f(a):\n    '''Doc\n    more\n    '''\n    return a  # c\n\n", ob[0:5]));
+    i <- 0; $while (i < 5) { tk_str(" "); tk_u64(ob[i]); i += 1; } tk_nl();
+    tk_i64(complexity_metric_raw_counts("x = 1\n'''x'''\ny = 2", ob[0:5]));
+    i <- 0; $while (i < 5) { tk_str(" "); tk_u64(ob[i]); i += 1; } tk_nl();
+    tk_i64(complexity_metric_raw_counts("x", ob[0:4])); tk_nl();
+    tk_i64(complexity_metric_cyclomatic_visit("x", &n)); tk_str(" "); tk_i64(complexity_metric_halstead("x", ob[0:5])); tk_str(" "); tk_i64(complexity_metric_maintainability_compute(1, 1, 1, 1, &n)); tk_str(" ");
+    tk_i64(complexity_metric_average("x", &n)); tk_str(" "); tk_i64(complexity_metric_harvest("x", 1)); tk_str(" "); tk_i64(complexity_metric_main("x", &n)); tk_nl();
+    $ret tk_finish();
+}

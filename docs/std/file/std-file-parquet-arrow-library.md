@@ -701,3 +701,12 @@ $bench: "parquet_bitunpack_w12_1m"(iterations: 500, warmup: 20) {
 | C `ArrowArrayStream` consumer | `ArrowCStreamInterface::export_reader` |
 
 - **See also `.vgr`**: the graph and tree storage format [`std-graphs-vgr-format.md`](../graphs/std-graphs-vgr-format.md) uses the same column codec idea (frame of reference, delta, run length, dictionary per column) for struct node and edge payloads.
+
+
+## Additional source libraries: columnar lakehouse (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `fastparquet` | reads and writes parquet | parquet module readers and writers |

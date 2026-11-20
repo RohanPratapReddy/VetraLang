@@ -1195,3 +1195,24 @@ Names missing from the sections above; module surface also reachable as `$std::n
 4. `ip_network` strict and non-strict, `address_exclude`, `subnet_of`, `summarize_address_range`, mixed version errors.
 5. `IpInterface` properties and ordering; `get_mixed_type_key` sort of mixed lists.
 6. `send_fds`/`recv_fds` round trip over a Unix socket pair (Unix only).
+
+
+## Additional source libraries: network packets (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `pyasn1` | ASN.1 types and codecs | encoding module der and ber codecs of the x509 module |
+| `libevent` | event loop library | net module event loop and selectors |
+| `grpc-go` | rpc framework for Go | net module rpc layer over http two |
+| `connect-go` | rpc protocol compatible with several transports | net module rpc layer |
+
+
+## Added constant tables (add-only)
+
+Integer constants that were listed as missing names, added as data tables in the module (`$pub $module`, Linux values taken from a CPython 3.14 run on Linux, names as in the source module; names already defined elsewhere in the library tree were skipped).
+
+| Table file | Source module | Constants added |
+| :--- | :--- | :--- |
+| `net/net/socket_constants.vtra` | socket | 447 |

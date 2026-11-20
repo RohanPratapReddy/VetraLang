@@ -13,3 +13,5 @@ Status words: `done`, `subset`, `blocked`. Rigorous tests still to write: every 
 | 8 GPUDirect | blocked | stub |
 | 9 errors | done | band E8720..E8739 constants |
 | models (added) | subset | sqlite open, record cursor, wal, hdf5 superblock, npy load and save, safetensors table, tfrecord, struct pack and unpack; fixed capacity tables, status codes; rigorous corpora still to write |
+
+| constant tables (sqlite_result_codes:sqlite3) | vars | built | data tables added by the constants pass |

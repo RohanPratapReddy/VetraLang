@@ -1,0 +1,114 @@
+$lang: 1;
+# strict_check_modes.vtra : typeCheckingMode names, per mode severity of a subset of rules, ignore comment scanner (doc sections 3, 5).
+$import: ./strict_check_errors;
+$const: uint64 STRICT_CHECK_MODE_OFF <- 0;
+$const: uint64 STRICT_CHECK_MODE_BASIC <- 1;
+$const: uint64 STRICT_CHECK_MODE_STANDARD <- 2;
+$const: uint64 STRICT_CHECK_MODE_STRICT <- 3;
+$const: uint64 STRICT_CHECK_MODE_RECOMMENDED <- 4;
+$const: uint64 STRICT_CHECK_MODE_ALL <- 5;
+$const: uint64 STRICT_CHECK_SEV_NONE <- 0;
+$const: uint64 STRICT_CHECK_SEV_INFO <- 1;
+$const: uint64 STRICT_CHECK_SEV_WARNING <- 2;
+$const: uint64 STRICT_CHECK_SEV_ERROR <- 3;
+$const: uint64 STRICT_CHECK_RULE_MISSING_IMPORTS <- 0;
+$const: uint64 STRICT_CHECK_RULE_UNUSED_IMPORT <- 1;
+$const: uint64 STRICT_CHECK_RULE_OPTIONAL_MEMBER_ACCESS <- 2;
+$const: uint64 STRICT_CHECK_RULE_ANY <- 3;
+$const: uint64 STRICT_CHECK_RULE_UNUSED_CALL_RESULT <- 4;
+$const: uint64 STRICT_CHECK_RULE_IMPLICIT_OVERRIDE <- 5;
+$const: uint64 STRICT_CHECK_RULE_COUNT <- 6;
+
+$fn:"strict_check_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# mode name -> mode number; ERR_STRICT_CHECK_UNKNOWN_MODE otherwise
+$fn:"strict_check_mode_parse"(&[uint8] name, &uint64 mode) -> int64 {
+    $if (strict_check_eq(name, "off")) { *mode <- 0; $ret 0; }
+    $if (strict_check_eq(name, "basic")) { *mode <- 1; $ret 0; }
+    $if (strict_check_eq(name, "standard")) { *mode <- 2; $ret 0; }
+    $if (strict_check_eq(name, "strict")) { *mode <- 3; $ret 0; }
+    $if (strict_check_eq(name, "recommended")) { *mode <- 4; $ret 0; }
+    $if (strict_check_eq(name, "all")) { *mode <- 5; $ret 0; }
+    $ret ERR_STRICT_CHECK_UNKNOWN_MODE;
+}
+
+$fn:"strict_check_rule_find"(&[uint8] name, &uint64 rule) -> int64 {
+    $if (strict_check_eq(name, "reportMissingImports")) { *rule <- 0; $ret 0; }
+    $if (strict_check_eq(name, "reportUnusedImport")) { *rule <- 1; $ret 0; }
+    $if (strict_check_eq(name, "reportOptionalMemberAccess")) { *rule <- 2; $ret 0; }
+    $if (strict_check_eq(name, "reportAny")) { *rule <- 3; $ret 0; }
+    $if (strict_check_eq(name, "reportUnusedCallResult")) { *rule <- 4; $ret 0; }
+    $if (strict_check_eq(name, "reportImplicitOverride")) { *rule <- 5; $ret 0; }
+    $ret ERR_STRICT_CHECK_UNKNOWN_RULE;
+}
+
+# default severity of a rule under a mode (subset table); unknown pairs give NONE
+$fn:"strict_check_rule_severity"(uint64 mode, uint64 rule) -> uint64 {
+    $if (mode > 5 || rule > 5) { $ret 0; }
+    $if (mode == 0) { $ret 0; }
+    $if (rule == 0) { $ret 3; }
+    $if (rule == 2) { $ret 3; }
+    $if (rule == 1) {
+        $if (mode == 3 || mode == 5) { $ret 3; }
+        $if (mode == 4) { $ret 2; }
+        $ret 0;
+    }
+    $if (mode == 5) { $ret 3; }
+    $if (mode == 4) { $ret 2; }
+    $ret 0;
+}
+
+$fn:"strict_check_find"(&[uint8] h, &[uint8] n, uint64 from, &uint64 at) -> bool {
+    $var: uint64 i <- from;
+    $var: uint64 j <- 0;
+    $if (n.len == 0 || h.len < n.len) { $ret false; }
+    $while (i + n.len <= h.len) {
+        j <- 0;
+        $while (j < n.len && h[i + j] == n[j]) { j += 1; }
+        $if (j == n.len) { *at <- i; $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"strict_check_try"(&[uint8] line, &[uint8] needle, &uint64 found, &uint64 nrules) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 n <- 0;
+    *found <- 0;
+    *nrules <- 0;
+    $if (strict_check_find(line, needle, 0, &at) == false) { $ret 0; }
+    *found <- 1;
+    p <- at + needle.len;
+    $if (p < line.len && line[p] == 91) {
+        n <- 1;
+        p += 1;
+        $while (p < line.len && line[p] != 93) {
+            $if (line[p] == 44) { n += 1; }
+            p += 1;
+        }
+        $if (p >= line.len) { $ret ERR_STRICT_CHECK_BAD_IGNORE; }
+        *nrules <- n;
+    }
+    $ret 0;
+}
+
+# scan a source line for an ignore comment: kind 0 none, 1 "# pyright: ignore", 2 "# strict_check: ignore", 3 "# type: ignore"; nrules = number of bracketed rules (0 = blanket)
+$fn:"strict_check_ignore_scan"(&[uint8] line, &uint64 kind, &uint64 nrules) -> int64 {
+    $var: uint64 found <- 0;
+    $var: int64 st <- 0;
+    *kind <- 0;
+    *nrules <- 0;
+    st <- strict_check_try(line, "# basedpyright: ignore", &found, nrules);
+    $if (found == 1) { *kind <- 2; $ret st; }
+    st <- strict_check_try(line, "# pyright: ignore", &found, nrules);
+    $if (found == 1) { *kind <- 1; $ret st; }
+    st <- strict_check_try(line, "# type: ignore", &found, nrules);
+    $if (found == 1) { *kind <- 3; $ret st; }
+    $ret 0;
+}

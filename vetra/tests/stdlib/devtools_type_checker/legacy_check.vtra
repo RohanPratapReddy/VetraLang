@@ -1,0 +1,28 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::type_checker;
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 9;
+    $var: uint64 b <- 9;
+    $var: int64 st <- 0;
+    tk_init();
+    tk_i64(legacy_check_code_find("union-attr", &a)); tk_str(" "); tk_u64(a); tk_str(" "); tk_i64(legacy_check_code_find("nope", &a)); tk_nl();
+    st <- legacy_check_ignore_covers("x = f()  # type: ignore[arg-type, misc]", "misc", &a);
+    tk_i64(st); tk_str(" "); tk_u64(a); tk_nl();
+    st <- legacy_check_ignore_covers("x = f()  # type: ignore[arg-type, misc]", "import", &a);
+    tk_i64(st); tk_str(" "); tk_u64(a); tk_nl();
+    st <- legacy_check_ignore_covers("x = f()  # type: ignore", "import", &a);
+    tk_i64(st); tk_str(" "); tk_u64(a); tk_nl();
+    st <- legacy_check_ignore_covers("x = f()", "import", &a);
+    tk_i64(st); tk_str(" "); tk_u64(a); tk_nl();
+    tk_i64(legacy_check_ignore_covers("x  # type: ignore[misc", "misc", &a)); tk_nl();
+    st <- legacy_check_parse_report_line("pkg/m.py:42: error: Incompatible types [assignment]", &a, &b);
+    tk_i64(st); tk_str(" "); tk_u64(a); tk_str(" "); tk_u64(b); tk_nl();
+    st <- legacy_check_parse_report_line("pkg/m.py:7: note: See docs", &a, &b);
+    tk_i64(st); tk_str(" "); tk_u64(a); tk_str(" "); tk_u64(b); tk_nl();
+    tk_i64(legacy_check_parse_report_line("Success: no issues", &a, &b)); tk_nl();
+    tk_i64(legacy_check_exit_code(0, false)); tk_str(" "); tk_i64(legacy_check_exit_code(3, false)); tk_str(" "); tk_i64(legacy_check_exit_code(0, true)); tk_nl();
+    tk_i64(legacy_check_check_source("s", &a)); tk_str(" "); tk_i64(legacy_check_check_project("p", &a)); tk_str(" "); tk_i64(legacy_check_daemon_start(&a)); tk_str(" ");
+    tk_i64(legacy_check_daemon_check(&a)); tk_str(" "); tk_i64(legacy_check_stub_generation("m", "o")); tk_str(" "); tk_i64(legacy_check_load_config("c")); tk_nl();
+    $ret tk_finish();
+}

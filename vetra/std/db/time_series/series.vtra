@@ -1,0 +1,81 @@
+$lang: 1;
+# series.vtra : the core of time series stores: aligned time buckets and per bucket aggregation (pandas resample, InfluxDB GROUP BY time, QuestDB SAMPLE BY, TimescaleDB
+# time_bucket), and the line protocol text of one point. Times and values are int64; input must be sorted by time.
+# Statuses: 0 ok, 1 = ERR_TSDB_FULL, 2 = ERR_TSDB_ORDER (times not sorted), 3 = ERR_TSDB_ARG (zero step or unknown aggregate).
+$const: int64 TSDB_OK <- 0;
+$const: int64 TSDB_ERR_FULL <- 1;
+$const: int64 TSDB_ERR_ORDER <- 2;
+$const: int64 TSDB_ERR_ARG <- 3;
+$const: uint64 TSDB_SUM <- 0;
+$const: uint64 TSDB_MIN <- 1;
+$const: uint64 TSDB_MAX <- 2;
+$const: uint64 TSDB_COUNT <- 3;
+$const: uint64 TSDB_FIRST <- 4;
+$const: uint64 TSDB_LAST <- 5;
+$const: uint64 TSDB_MEAN <- 6;
+# start of the bucket of ts for buckets of `step` aligned to `origin` (floor, also for times before the origin)
+$fn:"tsdb_bucket_start"(int64 ts, int64 step, int64 origin) -> int64 {
+    $var: int64 d <- ts - origin; $var: int64 q <- d // step;
+    $if (q * step > d) { q -= 1; }
+    $ret origin + q * step;
+}
+# resample: one output row (bucket start, aggregate) per non empty bucket; *n receives the rows written. Mean is the integer quotient (rounded toward zero).
+$fn:"tsdb_resample"(&[int64] ts, &[int64] val, int64 step, int64 origin, uint64 agg, &[int64] out_ts, &[int64] out_val, &uint64 n) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 rows <- 0; $var: int64 cur <- 0; $var: int64 b <- 0; $var: int64 acc <- 0; $var: int64 cnt <- 0; $var: bool open <- false; $var: bool fresh <- false;
+    *n <- 0;
+    $if (step <= 0 || agg > TSDB_MEAN || ts.len != val.len) { $ret TSDB_ERR_ARG; }
+    $while (i < ts.len) {
+        $if (i > 0 && ts[i] < ts[i - 1]) { $ret TSDB_ERR_ORDER; }
+        b <- tsdb_bucket_start(ts[i], step, origin);
+        $if (open && b != cur) {
+            $if (rows >= out_ts.len || rows >= out_val.len) { $ret TSDB_ERR_FULL; }
+            out_ts[rows] <- cur; out_val[rows] <- acc; $if (agg == TSDB_MEAN) { out_val[rows] <- acc // cnt; }
+            rows += 1; open <- false;
+        }
+        fresh <- !open;
+        $if (fresh) { open <- true; cur <- b; cnt <- 1; acc <- val[i]; $if (agg == TSDB_COUNT) { acc <- 1; } }
+        $if (!fresh) {
+            cnt += 1;
+            $if (agg == TSDB_SUM || agg == TSDB_MEAN) { acc += val[i]; }
+            $if (agg == TSDB_MIN && val[i] < acc) { acc <- val[i]; }
+            $if (agg == TSDB_MAX && val[i] > acc) { acc <- val[i]; }
+            $if (agg == TSDB_COUNT) { acc += 1; }
+            $if (agg == TSDB_LAST) { acc <- val[i]; }
+        }
+        i += 1;
+    }
+    $if (open) {
+        $if (rows >= out_ts.len || rows >= out_val.len) { $ret TSDB_ERR_FULL; }
+        out_ts[rows] <- cur; out_val[rows] <- acc; $if (agg == TSDB_MEAN) { out_val[rows] <- acc // cnt; }
+        rows += 1;
+    }
+    *n <- rows;
+    $ret TSDB_OK;
+}
+$fn:"tsdb_put"(&[uint8] out, &uint64 n, &[uint8] t, bool escape_measurement) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len) {
+        $if (escape_measurement && (t[i] == 44 || t[i] == 32)) { $if (*n + 2 > out.len) { $ret false; } out[*n] <- 92; *n <- *n + 1; }
+        $if (*n + 1 > out.len) { $ret false; }
+        out[*n] <- t[i]; *n <- *n + 1; i += 1;
+    }
+    $ret true;
+}
+$fn:"tsdb_put_int"(&[uint8] out, &uint64 n, int64 v) -> bool {
+    $var: Arr[uint8:24] d; $var: uint64 k <- 24; $var: uint64 u <- 0; $var: bool ok <- true;
+    $if (v < 0) { ok <- tsdb_put(out, n, "-", false); u <- (0 - v) as uint64; }
+    $if (v >= 0) { u <- v as uint64; }
+    $if (u == 0) { k -= 1; d[k] <- 48; }
+    $while (u > 0) { k -= 1; d[k] <- (48 + u % 10) as uint8; u <- u // 10; }
+    $ret ok && tsdb_put(out, n, d[k:24], false);
+}
+# one line protocol point: measurement[,tags] field=<integer>i timestamp ; tags is the preformatted "k=v,k2=v2" text (may be empty); the measurement escapes comma and space
+$fn:"tsdb_line_point"(&[uint8] measurement, &[uint8] tags, &[uint8] field, int64 value, int64 ts, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 n <- 0; $var: bool ok <- true;
+    ok <- tsdb_put(out, &n, measurement, true);
+    $if (tags.len > 0) { ok <- ok && tsdb_put(out, &n, ",", false) && tsdb_put(out, &n, tags, false); }
+    ok <- ok && tsdb_put(out, &n, " ", false) && tsdb_put(out, &n, field, false) && tsdb_put(out, &n, "=", false) && tsdb_put_int(out, &n, value) && tsdb_put(out, &n, "i ", false) && tsdb_put_int(out, &n, ts);
+    $if (!ok) { $ret TSDB_ERR_FULL; }
+    *len <- n;
+    $ret TSDB_OK;
+}

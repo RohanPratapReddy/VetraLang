@@ -865,3 +865,14 @@ $bench: "pdf_aes256_encrypt_decrypt_10mb"(iterations: 10, warmup: 1) {
 | Full layout engine for DOCX -> PDF (pagination, widow/orphan, font shaping parity with Word) | `PptxPresentationExt::export_pdf_async` and `render_slide_async` provide an approximate renderer only, and no Word-compatible DOCX layout engine is offered; documented fidelity limits |
 | `python-docx` low-level `docx.oxml` API / `python-pptx` `pptx.oxml` lxml access | replaced by the typed DOM plus `OpcPackage::part_bytes` for raw parts; no lxml objects |
 | PDF 2.0 features: black point compensation, associated files semantics (read as attachments), page-level output intents (read only), unicode passwords beyond R6 | partially read; not authored |
+
+
+## Additional source libraries: pdf office (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `moviepy` | video editing scripts | media formats module (container and clip editing stubs) |
+| `weasyprint` | html to pdf renderer | pdf docx module writer plus html module |
+| `pdfminer.six` | pdf text extraction | pdf docx module reader |

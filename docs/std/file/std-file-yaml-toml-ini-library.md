@@ -974,3 +974,17 @@ Migration notes: `yaml.load(f)` without a `Loader` must become `YamlCodec::safe_
 - [`std-file-text-markdown-library.md`](std-file-text-markdown-library.md) - frontmatter splitting feeds `YamlCodec`/`Tomllib`; text charset and newline handling.
 - [`std-regex-library.md`](../core/std-regex-library.md) - linear-time regex for resolvers and schema `pattern`; [`std-process-library.md`](../systems/std-process-library.md) - environment gate; [`std-crypto-hash-kdf-library.md`](../crypto/std-crypto-hash-kdf-library.md) - BLAKE3 for `expected_hash`.
 - [`std-decorators-library.md`](../core/std-decorators-library.md) - `$derive` for `ConfigDeserialize`; [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) section 8.
+
+
+## Additional source libraries: config loading (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `dynaconf` | layered settings from files and environment | layering rules over the yaml toml ini module and the environment (os services); `core/configparser` for ini files |
+| `omegaconf` | hierarchical configuration with interpolation | same layering plus interpolation (stub) |
+| `hydra-core` | composable configuration for applications | same layering and command line overrides of the cli args module |
+| `configobj` | nested ini like configuration | `core/configparser` (sections, options) plus nesting by dotted section names |
+| `envconfig` | struct fields from environment variables | environment access of os services mapped through a field table; not built |
+| `godotenv` | reads `.env` files into the environment | key value file reader (`core/configparser` default section style); setting the environment is os services |

@@ -9,4 +9,4 @@
 | 7 `__main__` | subset | entry module name check |
 | 8 gc | subset | state, thresholds, counts, freeze, collect generation check; real collection and referrers need the memory module (stub) |
 | 10 errors | done | statuses 0 to 13 |
-| tests | subset | smoke in `tests/stdlib/os_sys/sys_runtime`; needed later: threshold promotion matrix, template expansion for every scheme and name, pth fuzz |
+| tests | subset | smoke in `tests/stdlib/sys_runtime/sys_runtime`; needed later: threshold promotion matrix, template expansion for every scheme and name, pth fuzz |

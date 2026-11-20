@@ -1,0 +1,41 @@
+$lang: 1;
+# graphlib_basic : known answers for graphlib (Python graphlib reference values).
+$import: $tk::testkit;
+$import: $sc::graphlib;
+$buf[int64:16] nodes;
+$buf[int64:32] en;
+$buf[int64:32] ep;
+$buf[int64:16] indeg;
+$buf[uint8:16] state;
+$buf[uint64:16] ready;
+$buf[uint64:64] work;
+$buf[int64:17] cyc;
+$buf[int64:16] out;
+$fn:"setup"(&TopoSorter s) -> int64 {
+    $ret topo_init(s, nodes[0:16], en[0:32], ep[0:32], indeg[0:16], state[0:16], ready[0:16], work[0:64], cyc[0:17]);
+}
+$fn:"main"() -> int64 {
+    $var: TopoSorter s; $var: uint64 n <- 0; $var: bool act <- false; $var: uint64 i <- 0;
+    tk_init();
+    tk_check("init", setup(&s) == GRAPHLIB_OK);
+    topo_add_edge(&s, 3, 2); topo_add_edge(&s, 3, 1); topo_add_edge(&s, 2, 1); topo_add_edge(&s, 4, 3); topo_add_node(&s, 5);
+    topo_add_edge(&s, 6, 5); topo_add_edge(&s, 6, 4);
+    tk_check("static_order", topo_static_order(&s, out[0:16], &n) == GRAPHLIB_OK && n == 6);
+    tk_label("order"); i <- 0; $while (i < n) { tk_i64(out[i]); tk_str(" "); i += 1; } tk_nl();
+    tk_check("add_after_prepare", topo_add_node(&s, 9) == GRAPHLIB_ERR_PREPARED && topo_prepare(&s) == GRAPHLIB_ERR_PREPARED);
+    setup(&s); topo_add_edge(&s, 1, 2); topo_add_edge(&s, 2, 3); topo_add_edge(&s, 3, 1);
+    tk_check("cycle", topo_prepare(&s) == GRAPHLIB_ERR_CYCLE);
+    tk_label("cycle"); i <- 0; $while (i < topo_cycle_len(&s)) { tk_i64(topo_cycle_at(&s, i)); tk_str(" "); i += 1; } tk_nl();
+    setup(&s); topo_add_edge(&s, 1, 1); topo_prepare(&s);
+    tk_label("self"); i <- 0; $while (i < topo_cycle_len(&s)) { tk_i64(topo_cycle_at(&s, i)); tk_str(" "); i += 1; } tk_nl();
+    setup(&s); topo_add_edge(&s, 1, 2);
+    tk_check("not_prepared", topo_get_ready(&s, out[0:16], &n) == GRAPHLIB_ERR_NOT_PREPARED && topo_is_active(&s, &act) == GRAPHLIB_ERR_NOT_PREPARED);
+    tk_check("prepare", topo_prepare(&s) == GRAPHLIB_OK);
+    tk_check("ready_one", topo_get_ready(&s, out[0:16], &n) == GRAPHLIB_OK && n == 1 && out[0] == 2);
+    tk_check("done_not_out", topo_done(&s, 1) == GRAPHLIB_ERR_NOT_READY && topo_done(&s, 7) == GRAPHLIB_ERR_UNKNOWN_NODE);
+    tk_check("done_out", topo_done(&s, 2) == GRAPHLIB_OK && topo_done(&s, 2) == GRAPHLIB_ERR_NOT_READY);
+    tk_check("ready_two", topo_get_ready(&s, out[0:16], &n) == GRAPHLIB_OK && n == 1 && out[0] == 1);
+    topo_is_active(&s, &act); tk_check("active", act);
+    topo_done(&s, 1); topo_is_active(&s, &act); tk_check("inactive", !act);
+    $ret tk_finish();
+}

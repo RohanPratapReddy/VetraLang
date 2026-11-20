@@ -1,0 +1,32 @@
+$lang: 1;
+# sched_basic : known answers for sched (Python sched.scheduler with a scripted clock).
+$import: $tk::testkit;
+$import: $sc::sched;
+$static: int64 clk <- 0;
+$buf[SchedEvent:8] evs;
+$buf[SchedEvent:8] snap;
+$static: uint64 nlog <- 0;
+$buf[int64:16] log;
+$fn:"now"() -> int64 { $ret clk; }
+$fn:"nap"(int64 d) -> int64 { clk += d; $ret 0; }
+$fn:"act"(int64 a) -> int64 { log[nlog] <- a; log[nlog + 1] <- clk; nlog += 2; $ret 0; }
+$fn:"bad"(int64 a) -> int64 { $ret 7; }
+$fn:"main"() -> int64 {
+    $var: Scheduler s; $var: uint64 e1 <- 0; $var: uint64 e5 <- 0; $var: uint64 id <- 0; $var: int64 d <- 0; $var: bool has <- false; $var: uint64 i <- 0; $var: uint64 n <- 0;
+    tk_init();
+    sched_init(&s, evs[0:8], &now, &nap);
+    sched_enterabs(&s, 10, 1, &act, 1, &e1); sched_enterabs(&s, 5, 2, &act, 2, &id); sched_enterabs(&s, 5, 1, &act, 3, &id); sched_enter(&s, 3, 0, &act, 4, &id);
+    sched_enterabs(&s, 7, 0, &act, 5, &e5);
+    tk_check("cancel", sched_cancel(&s, e5) == SCHED_OK && sched_cancel(&s, e5) == SCHED_ERR_NOT_FOUND);
+    tk_check("len_empty", sched_len(&s) == 4 && !sched_empty(&s));
+    n <- sched_queue(&s, snap[0:8]);
+    tk_check("queue_order", n == 4 && snap[0].arg == 4 && snap[1].arg == 3 && snap[2].arg == 2 && snap[3].arg == 1 && sched_len(&s) == 4);
+    tk_check("run_not_due", sched_run(&s, false, &d, &has) == SCHED_OK && has && d == 3 && nlog == 0);
+    clk <- 4;
+    tk_check("run_partial", sched_run(&s, false, &d, &has) == SCHED_OK && has && d == 1 && nlog == 2 && log[0] == 4 && log[1] == 4);
+    tk_check("run_blocking", sched_run(&s, true, &d, &has) == SCHED_OK && !has && sched_empty(&s) && clk == 10);
+    tk_label("log"); i <- 0; $while (i < nlog) { tk_i64(log[i]); tk_str(" "); i += 1; } tk_nl();
+    sched_enterabs(&s, 11, 0, &bad, 0, &id);
+    tk_check("action_error", sched_run(&s, true, &d, &has) == SCHED_ERR_ACTION && s.action_status == 7 && sched_empty(&s));
+    $ret tk_finish();
+}

@@ -819,3 +819,29 @@ $enum: "ExpatHandlerKind" { XmlDecl, StartElement, EndElement, ProcessingInstruc
 | `default_bufsize` | `$const PULLDOM_DEFAULT_BUFSIZE: uint64 = 16384` | |
 
 Tests added: SAX handler order and namespace events; `XmlSaxWriter` round trip; `XmlSaxFilter` forwarding; expat error codes and positions; external-entity refusal under every `ExpatParamEntityParsing`; billion-laughs refusal; pulldom `expand_node` on a nested subtree.
+
+
+## Additional source libraries: html xml parsing (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `xmltodict` | xml to dictionary conversion | xml html module tree to map conversion |
+| `tinyxml2` | small xml parser for C++ | xml html module dom parser |
+
+
+## Python `xml.dom.minidom` name checklist (add-only)
+
+Reference: CPython `Lib/xml/dom/minidom.py` (a small, fully in-memory implementation of the W3C DOM Level 2 core: every node is an object with `childNodes`, `parentNode`, siblings and `ownerDocument`; the parser is `xml.dom.expatbuilder`/`pulldom`; `toxml` and `writexml` serialize with escaping). Every public name maps to the DOM node family of this module (`XmlDocument` and the node kinds of the tree API); decisions in the last column.
+
+| Python name | Vetra | Decision |
+| :--- | :--- | :--- |
+| `parse(file)`, `parseString(text)` | tree parse functions of the xml parser (`parse_file`, `parse_string`) with the security policy | built by the parser; entity expansion off by default |
+| `getDOMImplementation`, `DOMImplementation`, `DOMImplementationLS`, `domreg`, `createDocument`, `createDocumentType`, `hasFeature` | `XmlDocument::new`, `DocumentType` constructor | subset (feature registry out of scope) |
+| `Node` (constants `ELEMENT_NODE .. NOTATION_NODE`, `appendChild`, `insertBefore`, `removeChild`, `replaceChild`, `cloneNode`, `normalize`, `hasChildNodes`, `isSameNode`, `firstChild`, `lastChild`, `nextSibling`, `previousSibling`) | node kind enum and tree edit methods | built (tree API) |
+| `Document`, `DocumentFragment`, `DocumentType`, `Element`, `Attr`, `Text`, `CDATASection`, `Comment`, `ProcessingInstruction`, `CharacterData`, `Entity`, `Notation` | node kinds of the tree API | built for element, text, comment, processing instruction, cdata, attribute; entity and notation stubs |
+| `Element.getAttribute`, `setAttribute`, `removeAttribute`, `hasAttribute`, `getElementsByTagName`, `getElementsByTagNameNS`, `getAttributeNS` | attribute and query methods of `XmlElement` | built (namespace forms subset) |
+| `Document.createElement`, `createTextNode`, `createComment`, `createCDATASection`, `createProcessingInstruction`, `createAttribute`, `documentElement`, `getElementById`, `importNode`, `renameNode` | factory methods of `XmlDocument` | built except `renameNode` and `getElementById` DTD ids (stubs) |
+| `toxml`, `toprettyxml`, `writexml`, `unlink` | serializer functions (`to_string`, `to_pretty_string`); `unlink` is a no-op (no reference cycles to break) | built |
+| `NodeList`, `EmptyNodeList`, `NamedNodeMap`, `AttributeList`, `ReadOnlySequentialNamedNodeMap`, `ElementInfo`, `TypeInfo`, `Childless`, `Identified`, `defproperty`, `EMPTY_NAMESPACE`, `EMPTY_PREFIX`, `XMLNS_NAMESPACE`, `StringTypes` | collection views and constants of the tree API | `EMPTY_NAMESPACE`, `XMLNS_NAMESPACE` constants built; others interpreter plumbing, out of scope |

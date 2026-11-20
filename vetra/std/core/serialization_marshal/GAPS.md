@@ -15,3 +15,5 @@ Status words: done, subset, blocked-by-rung, not built. Rungs: payload enums and
 | 7 | error codes | subset | 8 of the `ERR_SER` numbers used (see RENAMES.md) |
 
 Rigorous tests needed later: oracle cross-checks of MessagePack and CBOR against reference encoders on a generated corpus, JSON round trips against a reference parser, depth and size limit boundaries for every form, marshal corruption sweeps (bit flips caught by CRC, truncation at every offset), non-minimal varint rejection, float bit patterns through all three wire forms.
+
+| constant tables (pickle_opcodes:pickle opcodes (prefix PICKLE_, byte values)) | vars | built | data tables added by the constants pass |

@@ -1126,3 +1126,8 @@ Other variables: `MAX_PREC`, `MAX_EMAX`, `MIN_EMIN`, `MIN_ETINY` (`int64` limits
 ## A.5 Tests
 
 Rounding table for each mode on `1.5, 2.5, -1.5, 2.51`; trap versus flag behavior for each signal; `local_decimal_context` restores previous precision after scope; `quantize`, `divmod`, `sqrt`, `ln`, `exp` known answers at precision 28; limits constants.
+
+
+## Python `math.integer` (3.15) name checklist (add-only)
+
+`math.integer` groups the exact integer functions that also exist in `math`: `isqrt`, `gcd`, `lcm`, `comb`, `perm`, `factorial`, with the same semantics (non-negative arguments for `isqrt`, `comb`, `perm`, `factorial`; `gcd`/`lcm` accept several arguments). Vetra maps all of them to the integer families already specified above: `isqrt`, `isqrt_exact`, `gcd`, `lcm`, `comb`, `perm`, `factorial`; the module path `math.integer` is the same facade (no second module is created). Errors: `ERR_MATH_DOMAIN` for negative arguments, `ERR_MATH_RANGE_OVERFLOW` when the result does not fit; arbitrary size results use the big integer rung (the `decimal` and `fraction` modules cover the exact arithmetic meanwhile).

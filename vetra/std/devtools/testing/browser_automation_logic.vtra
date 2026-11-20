@@ -1,0 +1,67 @@
+$lang: 1;
+# browser_automation_logic.vtra : selector engine prefix classification, action retry delays, pipe transport framing (4 byte little endian length), timeout rule.
+$import: ./browser_automation_errors;
+
+$fn:"browser_automation_has_prefix"(&[uint8] s, str p) -> bool {
+    $var: uint64 i <- 0;
+    $if (s.len < p.len) { $ret false; }
+    $while (i < p.len) { $if (s[i] != p[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# browser_automation_selector_kind(sel, &kind, &prefix_len) -> status : the engine chosen by the selector text and the number of bytes of the "engine=" prefix to skip.
+# "//" and ".." start XPath, a quote starts text, "text= xpath= css= id= data-testid= role= internal:" name their engine, anything else is CSS.
+# An empty selector, or a prefix with an empty body, is ERR_BROWSER_AUTOMATION_BAD_SELECTOR.
+$fn:"browser_automation_selector_kind"(&[uint8] sel, &uint64 kind, &uint64 prefix_len) -> int64 {
+    $var: uint64 k <- 0; $var: uint64 pl <- 0;
+    $if (sel.len == 0) { $ret ERR_BROWSER_AUTOMATION_BAD_SELECTOR; }
+    $if (browser_automation_has_prefix(sel, "//") || browser_automation_has_prefix(sel, "..")) { k <- BROWSER_AUTOMATION_SEL_XPATH; }
+    $else { $if (sel[0] == '"' || sel[0] == 39) { k <- BROWSER_AUTOMATION_SEL_TEXT; }
+    $else { $if (browser_automation_has_prefix(sel, "text=")) { k <- BROWSER_AUTOMATION_SEL_TEXT; pl <- 5; }
+    $else { $if (browser_automation_has_prefix(sel, "xpath=")) { k <- BROWSER_AUTOMATION_SEL_XPATH; pl <- 6; }
+    $else { $if (browser_automation_has_prefix(sel, "css=")) { k <- BROWSER_AUTOMATION_SEL_CSS; pl <- 4; }
+    $else { $if (browser_automation_has_prefix(sel, "id=")) { k <- BROWSER_AUTOMATION_SEL_ID; pl <- 3; }
+    $else { $if (browser_automation_has_prefix(sel, "data-testid=")) { k <- BROWSER_AUTOMATION_SEL_TEST_ID; pl <- 12; }
+    $else { $if (browser_automation_has_prefix(sel, "role=")) { k <- BROWSER_AUTOMATION_SEL_ROLE; pl <- 5; }
+    $else { $if (browser_automation_has_prefix(sel, "internal:")) { k <- BROWSER_AUTOMATION_SEL_INTERNAL; pl <- 9; }
+    }}}}}}}}
+    $if (pl >= sel.len) { $ret ERR_BROWSER_AUTOMATION_BAD_SELECTOR; }
+    *kind <- k; *prefix_len <- pl;
+    $ret 0;
+}
+
+# browser_automation_poll_delay_ms(attempt) -> wait before retry number `attempt` of an action or assertion: 0, 20, 100, 100, then 500 forever
+$fn:"browser_automation_poll_delay_ms"(uint64 attempt) -> uint64 {
+    $switch (attempt) {
+        $case 0: { $ret 0; }
+        $case 1: { $ret 20; }
+        $case 2: { $ret 100; }
+        $case 3: { $ret 100; }
+        else: { $ret 500; }
+    }
+    $ret 500;
+}
+
+# browser_automation_timeout_check(elapsed_ms, timeout_ms) -> 0 or ERR_BROWSER_AUTOMATION_TIMEOUT; a timeout of 0 means no limit
+$fn:"browser_automation_timeout_check"(uint64 elapsed_ms, uint64 timeout_ms) -> int64 {
+    $if (timeout_ms == 0) { $ret 0; }
+    $if (elapsed_ms > timeout_ms) { $ret ERR_BROWSER_AUTOMATION_TIMEOUT; }
+    $ret 0;
+}
+
+# browser_automation_frame_encode(len, out) -> status : the 4 byte little endian length that precedes each JSON message on the driver pipe; len above 256 MiB or out.len < 4 is ERR_BROWSER_AUTOMATION_BAD_FRAME
+$fn:"browser_automation_frame_encode"(uint64 len, &[uint8] out) -> int64 {
+    $if (out.len < 4 || len > 0x10000000) { $ret ERR_BROWSER_AUTOMATION_BAD_FRAME; }
+    out[0] <- (len & 255) as uint8; out[1] <- ((len >&s 8) & 255) as uint8; out[2] <- ((len >&s 16) & 255) as uint8; out[3] <- ((len >&s 24) & 255) as uint8;
+    $ret 0;
+}
+
+# browser_automation_frame_decode(hdr, &len) -> status : reads the length of the next message from the first 4 bytes of hdr (same limits)
+$fn:"browser_automation_frame_decode"(&[uint8] hdr, &uint64 len) -> int64 {
+    $var: uint64 v <- 0;
+    $if (hdr.len < 4) { $ret ERR_BROWSER_AUTOMATION_BAD_FRAME; }
+    v <- (hdr[0] as uint64) | ((hdr[1] as uint64) <&s 8) | ((hdr[2] as uint64) <&s 16) | ((hdr[3] as uint64) <&s 24);
+    $if (v > 0x10000000) { $ret ERR_BROWSER_AUTOMATION_BAD_FRAME; }
+    *len <- v;
+    $ret 0;
+}

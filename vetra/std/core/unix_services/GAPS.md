@@ -12,3 +12,5 @@
 | spwd, nis | stubs returning `ERR_UNIX_REMOVED_MODULE` |
 
 Rigorous tests needed later: all constants against the headers, passwd/group edge lines, mask arithmetic, raw-mode matrix.
+
+| constant tables (fcntl_constants:fcntl termios_constants:termios) | vars | built | data tables added by the constants pass |

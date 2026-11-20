@@ -1,0 +1,22 @@
+$lang: 1;
+# message_queue_basic : at least once delivery semantics.
+$import: $tk::testkit;
+$import: $nt::message_queue;
+$buf[MqMessage:4] ms;
+$buf[uint8:64] st;
+$buf[uint8:16] o;
+$fn:"main"() -> int64 {
+    $var: MessageQueue q; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 id <- 0; $var: uint64 n <- 0;
+    tk_init();
+    mq_init(&q, ms[0:4], st[0:64], 2, 10);
+    mq_publish(&q, "one", &a); mq_publish(&q, "two", &b);
+    tk_check("order", mq_receive(&q, 0, &id, o[0:16], &n) == MQ_OK && id == a && n == 3 && o[0] == 111 && mq_count(&q, MQ_INFLIGHT) == 1);
+    tk_check("next", mq_receive(&q, 1, &id, o[0:16], &n) == MQ_OK && id == b);
+    tk_check("empty", mq_receive(&q, 2, &id, o[0:16], &n) == MQ_ERR_EMPTY);
+    tk_check("ack", mq_ack(&q, b) == MQ_OK && mq_ack(&q, b) == MQ_ERR_NOT_FOUND && mq_count(&q, MQ_DONE) == 1);
+    tk_check("visibility_expiry", mq_receive(&q, 10, &id, o[0:16], &n) == MQ_OK && id == a && mq_attempts(&q, a) == 2);
+    tk_check("nack_redelivers_then_dead", mq_nack(&q, a) == MQ_OK && mq_receive(&q, 11, &id, o[0:16], &n) == MQ_ERR_EMPTY && mq_count(&q, MQ_DEAD) == 1 && mq_count(&q, MQ_READY) == 0);
+    tk_check("full", mq_publish(&q, "x", &id) == MQ_OK && mq_publish(&q, "y", &id) == MQ_OK && mq_publish(&q, "z", &id) == MQ_ERR_FULL);
+    tk_check("bad_ack", mq_ack(&q, 9) == MQ_ERR_NOT_FOUND);
+    $ret tk_finish();
+}

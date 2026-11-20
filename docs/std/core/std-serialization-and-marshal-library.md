@@ -667,3 +667,23 @@ Vetra never executes code on load; these names map to the closed-registry model 
 | `copyreg` registry | existing | |
 
 Tests: round trip with `reducer_override` for a custom type; `persistent_id`/`persistent_load` pair; allowlist rejection raises `ERR_SER_UNPICKLING`; `ObjectBuffer` zero-copy; format version constants.
+
+
+## Additional source libraries: binary formats (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `pyorc` | reads and writes ORC columnar files | columnar file readers of the parquet and arrow module (row group and stripe model) |
+| `bitstruct` | bit level packing of fields to bytes | field packing with `bit_fields` (`bf_ibits`, `bf_mvbits`) over the byte buffer functions |
+| `kaitaistruct` | runtime of declarative binary format descriptions | struct pack and unpack descriptions of the serialization module; descriptions as data tables |
+
+
+## Added constant tables (add-only)
+
+Integer constants that were listed as missing names, added as data tables in the module (`$pub $module`, Linux values taken from a CPython 3.14 run on Linux, names as in the source module; names already defined elsewhere in the library tree were skipped).
+
+| Table file | Source module | Constants added |
+| :--- | :--- | :--- |
+| `core/serialization_marshal/pickle_opcodes.vtra` | pickle opcodes (prefix PICKLE_, byte values) | 68 |

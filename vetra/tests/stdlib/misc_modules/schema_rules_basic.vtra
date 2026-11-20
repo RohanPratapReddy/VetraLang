@@ -1,0 +1,28 @@
+$lang: 1;
+# schema_rules_basic : validation semantics of the common rule kinds.
+$import: $tk::testkit;
+$import: $sc::schema_rules;
+$buf[SchemaRule:12] rl;
+$buf[SchemaValue:4] vals;
+$buf[uint64:12] bf;
+$buf[uint64:12] br;
+$fn:"rule"(uint64 i, uint64 field, uint64 kind, int64 a, int64 b, str t) { rl[i].field <- field; rl[i].kind <- kind; rl[i].a <- a; rl[i].b <- b; rl[i].text <- t; $ret; }
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: int64 v <- 0;
+    tk_init();
+    rule(0, 0, SCHEMA_REQUIRED, 0, 0, ""); rule(1, 0, SCHEMA_MIN_LEN, 3, 0, ""); rule(2, 0, SCHEMA_ALPHANUM, 0, 0, ""); rule(3, 1, SCHEMA_MIN, 18, 0, "");
+    rule(4, 1, SCHEMA_MAX, 120, 0, ""); rule(5, 2, SCHEMA_SUFFIX, 0, 0, ".org"); rule(6, 2, SCHEMA_CONTAINS, 0, 0, "@"); rule(7, 3, SCHEMA_ONE_OF, 0, 0, "red,green");
+    vals[0] <- schema_value_text("bob7"); vals[1] <- schema_value_int(30); vals[2] <- schema_value_text("a@x.org"); vals[3] <- schema_value_text("green");
+    tk_check("valid", schema_validate(rl[0:8], vals[0:4], bf[0:12], br[0:12], &n) == SCHEMA_OK && n == 0);
+    vals[0] <- schema_value_text("b!"); vals[1] <- schema_value_int(17); vals[3] <- schema_value_text("blue");
+    tk_check("invalid", schema_validate(rl[0:8], vals[0:4], bf[0:12], br[0:12], &n) == SCHEMA_ERR_INVALID && n == 4);
+    tk_check("which", bf[0] == 0 && br[0] == 1 && bf[1] == 0 && br[1] == 2 && bf[2] == 1 && br[2] == 3 && bf[3] == 3 && br[3] == 7);
+    vals[0] <- schema_value_missing();
+    tk_check("required_missing", schema_validate(rl[0:3], vals[0:4], bf[0:12], br[0:12], &n) == SCHEMA_ERR_INVALID && n == 1 && br[0] == 0);
+    tk_check("full", schema_validate(rl[0:8], vals[0:4], bf[0:1], br[0:1], &n) == SCHEMA_ERR_FULL);
+    rule(8, 9, SCHEMA_REQUIRED, 0, 0, "");
+    tk_check("bad_rule", schema_validate(rl[8:9], vals[0:4], bf[0:12], br[0:12], &n) == SCHEMA_ERR_BAD_RULE);
+    tk_check("type_mismatch", schema_check(&rl[3], &vals[3]) == false);
+    tk_check("coerce", schema_coerce_int(" -42 ", &v) && v == 0 - 42 && schema_coerce_int("+7", &v) && v == 7 && !schema_coerce_int("4x", &v) && !schema_coerce_int("", &v) && !schema_coerce_int("-", &v));
+    $ret tk_finish();
+}

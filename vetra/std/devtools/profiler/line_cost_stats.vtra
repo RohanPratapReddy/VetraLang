@@ -1,0 +1,54 @@
+$lang: 1;
+# line_cost_stats.vtra : per line statistics arithmetic (doc sections 3 and 4): timer unit, percent, time per hit, merge, hottest line, total.
+$import: ./line_cost_errors;
+
+$const: uint64 LINE_COST_DEFAULT_UNIT_NS <- 1000;
+$const: uint64 LINE_COST_MAX_U64 <- 18446744073709551615;
+
+# raw timer ticks to nanoseconds (the timer unit is the tick length in nanoseconds; default 1000 for microseconds)
+$fn:"line_cost_ticks_to_ns"(uint64 ticks, uint64 unit_ns, &uint64 out) -> int64 {
+    $if (unit_ns == 0) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+    $if (ticks > LINE_COST_MAX_U64 // unit_ns) { $ret ERR_LINE_COST_OVERFLOW; }
+    *out <- ticks * unit_ns;
+    $ret 0;
+}
+
+# share of the function total in permille (the "% Time" column); total 0 or time above total is invalid
+$fn:"line_cost_percent_permille"(uint64 time, uint64 total, &uint64 out) -> int64 {
+    $if (total == 0 || time > total) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+    *out <- time * 1000 // total;
+    $ret 0;
+}
+
+# the "Per Hit" column; a line with no hits has time per hit 0
+$fn:"line_cost_per_hit"(uint64 time, uint64 hits, &uint64 out) -> int64 {
+    $if (hits == 0) { *out <- 0; $ret 0; }
+    *out <- time // hits;
+    $ret 0;
+}
+
+# LineStats addition: times and hits of the same line from two runs
+$fn:"line_cost_merge"(uint64 time_a, uint64 hits_a, uint64 time_b, uint64 hits_b, &uint64 time, &uint64 hits) -> int64 {
+    $if (time_a > LINE_COST_MAX_U64 - time_b || hits_a > LINE_COST_MAX_U64 - hits_b) { $ret ERR_LINE_COST_OVERFLOW; }
+    *time <- time_a + time_b; *hits <- hits_a + hits_b;
+    $ret 0;
+}
+
+# index of the line with the largest time (first on ties)
+$fn:"line_cost_hottest_line"(&[uint64] times, &uint64 index) -> int64 {
+    $var: uint64 i <- 1; $var: uint64 best <- 0;
+    $if (times.len == 0) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+    $while (i < times.len) { $if (times[i] > times[best]) { best <- i; } i += 1; }
+    *index <- best;
+    $ret 0;
+}
+
+$fn:"line_cost_total_time"(&[uint64] times, &uint64 out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 sum <- 0;
+    $while (i < times.len) {
+        $if (times[i] > LINE_COST_MAX_U64 - sum) { $ret ERR_LINE_COST_OVERFLOW; }
+        sum += times[i]; i += 1;
+    }
+    *out <- sum;
+    $ret 0;
+}

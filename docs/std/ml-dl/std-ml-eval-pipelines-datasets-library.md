@@ -770,3 +770,19 @@ $bench: "grid_search_cv_12_candidates_5_folds"(iterations: 5, warmup: 1) {
 ```
 
 - **Cross-links**: [`std-ml-library.md`](std-ml-library.md), [`std-ml-preprocessing-features-library.md`](std-ml-preprocessing-features-library.md), [`std-ml-linear-svm-neighbors-library.md`](std-ml-linear-svm-neighbors-library.md).
+
+
+## Additional source libraries: experiment tracking (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `dvc` | data and model version control | file versioning of lakehouse snapshots plus content hashes |
+| `comet-ml` | experiment tracking service client | tracking calls of the eval pipelines module (log metric, param, artifact) |
+| `evidently` | data and model monitoring reports | evaluation metrics plus charts |
+| `deepeval` | evaluation of language model outputs | evaluation harness of the eval pipelines module |
+| `ragas` | evaluation of retrieval augmented generation | same evaluation harness (retrieval metrics over `vector_index` results) |
+| `lm-eval` | benchmark harness for language models | evaluation harness |
+| `promptfoo` | prompt regression tests | test runner plus evaluation harness |
+| `inspect-ai` | evaluation framework for language models | evaluation harness |

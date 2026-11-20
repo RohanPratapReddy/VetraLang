@@ -1,0 +1,26 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::terminal_ui;
+$buf[uint8:16] ob;
+$fn:"main"() -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 c <- 0;
+    tk_init();
+    tk_i64(terminal_app_color_parse_hex("#1e90ff", &v)); tk_str(" "); tk_hex(v, 6); tk_str(" ");
+    tk_i64(terminal_app_color_parse_hex("#f80", &v)); tk_str(" "); tk_hex(v, 6); tk_str(" ");
+    tk_i64(terminal_app_color_parse_hex("#12", &v)); tk_str(" "); tk_i64(terminal_app_color_parse_hex("#12345g", &v)); tk_nl();
+    tk_hex(terminal_app_color_blend(0x000000, 0xFFFFFF, 50), 6); tk_str(" "); tk_hex(terminal_app_color_blend(0xFF8000, 0x000000, 25), 6); tk_nl();
+    tk_u64(terminal_app_color_brightness_milli(0xFFFFFF)); tk_str(" "); tk_u64(terminal_app_color_brightness_milli(0x336699)); tk_nl();
+    tk_hex(terminal_app_color_contrast_text(0x101010, 100), 6); tk_str(" "); tk_hex(terminal_app_color_contrast_text(0xF0F0F0, 100), 6); tk_nl();
+    tk_i64(terminal_app_color_hex(0x0a1B2c, ob[0:16])); tk_str(" "); tk_bytes(ob[0:7]); tk_nl();
+    tk_u64(terminal_app_document_line_count("a\nbb\n")); tk_str(" ");
+    tk_i64(terminal_app_location_to_index("ab\ncaf\xc3\xa9\nz", 1, 4, &v)); tk_str(" "); tk_u64(v); tk_str(" ");
+    tk_i64(terminal_app_location_to_index("ab\nc", 1, 2, &v)); tk_str(" "); tk_i64(terminal_app_location_to_index("ab\nc", 2, 0, &v)); tk_nl();
+    tk_i64(terminal_app_index_to_location("ab\ncaf\xc3\xa9\nz", 9, &r, &c)); tk_str(" "); tk_u64(r); tk_str(" "); tk_u64(c); tk_nl();
+    tk_u64(terminal_app_indent_spaces(5, 4)); tk_str(" "); tk_u64(terminal_app_indent_spaces(8, 4)); tk_nl();
+    tk_i64(terminal_app_theme_index("nord")); tk_str(" "); tk_i64(terminal_app_theme_index("nope")); tk_str(" "); tk_i64(terminal_app_textarea_theme_index("vscode_dark")); tk_str(" ");
+    tk_check("lang", terminal_app_language_supported("rust") && !terminal_app_language_supported("cobol"));
+    tk_i64(terminal_app_app_run("x")); tk_str(" "); tk_i64(terminal_app_css_parse("a{}", &v)); tk_str(" "); tk_i64(terminal_app_color_lighten(0, 10, &v)); tk_nl();
+    $ret tk_finish();
+}

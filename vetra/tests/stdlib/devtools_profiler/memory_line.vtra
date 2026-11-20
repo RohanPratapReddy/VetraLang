@@ -1,0 +1,17 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::profiler;
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 n <- 0; $var: Arr[uint8:16] buf; $var: Arr[uint64:4] s;
+    tk_init();
+    tk_i64(memory_line_increment(100, 160)); tk_str(" "); tk_i64(memory_line_increment(160, 100)); tk_nl();
+    tk_i64(memory_line_format_mib(39424, buf[0:16], &n)); tk_str(" "); tk_bytes(buf[0:n]); tk_str(" "); tk_i64(memory_line_format_mib(0, buf[0:16], &n)); tk_str(" "); tk_bytes(buf[0:n]); tk_str(" ");
+    tk_i64(memory_line_format_mib(1024000, buf[0:16], &n)); tk_str(" "); tk_bytes(buf[0:n]); tk_str(" "); tk_i64(memory_line_format_mib(1024000, buf[0:8], &n)); tk_nl();
+    s[0] <- 5; s[1] <- 9; s[2] <- 9; s[3] <- 2;
+    tk_i64(memory_line_peak(s[0:4], &a, &b)); tk_str(" "); tk_u64(a); tk_str(" "); tk_u64(b); tk_str(" "); tk_i64(memory_line_peak(s[0:0], &a, &b)); tk_nl();
+    tk_i64(memory_line_parse_vmrss("VmRSS:\t   12345 kB", &a)); tk_str(" "); tk_u64(a); tk_str(" "); tk_i64(memory_line_parse_vmrss("VmSize:   1 kB", &a)); tk_str(" "); tk_i64(memory_line_parse_vmrss("VmRSS:", &a)); tk_nl();
+    tk_i64(memory_line_pages_to_kib(10, 4096, &a)); tk_str(" "); tk_u64(a); tk_str(" "); tk_i64(memory_line_pages_to_kib(1, 0, &a)); tk_nl();
+    tk_i64(memory_line_memory_usage(1, &a)); tk_str(" "); tk_i64(memory_line_profile_function(1)); tk_str(" "); tk_i64(memory_line_show_results("")); tk_str(" "); tk_i64(memory_line_run("")); tk_str(" ");
+    tk_i64(memory_line_plot("")); tk_str(" "); tk_i64(memory_line_list()); tk_str(" "); tk_i64(memory_line_clean()); tk_str(" "); tk_i64(memory_line_choose_backend("")); tk_nl();
+    $ret tk_finish();
+}

@@ -1767,3 +1767,29 @@ Names not already mapped in Section 23.2 and Section 9.4. They live in the compa
 ## 28.6 Tests for 28
 
 Loader discover and name resolution, suite iteration and counting, result counters for every outcome, text runner output shape and durations, `TestProgram` options, cleanup order (instance, class, module), `subTest`, each mock assertion and `reset_mock` options, `patch` forms and `stopall`, `PropertyMock` get/set, `seal`, `mock_open` reads, `ThreadingMock` waits, doctest parser edge cases (blank-line marker, ellipsis, directives, exception messages), runner counters and `FAIL_FAST`, `DebugRunner` exceptions, `DocTestSuite` integration.
+
+
+## Additional source libraries: test runner (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `factory-boy` | test data factories | testing module fixtures and factories |
+| `testify` | assertions and suites for Go | testing module asserts |
+| `mockery` | generates mocks for Go | testing module doubles |
+| `gomock` | mock framework for Go | testing module doubles |
+| `go-cmp` | deep comparison with diffs | testing module structural equality with diffs |
+| `ginkgo` | behavior style test framework | testing module describe and it blocks |
+| `gomega` | matcher library | testing module matchers |
+| `mockall` | mock objects for Rust traits | testing module doubles |
+| `divan` | benchmark framework for Rust | testing module bench |
+| `wiremock` | http mock server | testing module http doubles |
+| `RestAssured` | http api test dsl for Java | testing module http assertions |
+| `WireMock` | http mock server for Java | testing module http doubles |
+| `vitest` | test runner for TypeScript | testing module runner |
+| `cypress` | browser end to end testing | testing module browser driver over the scraping module |
+| `GoogleTest` | unit test framework for C++ | testing module runner |
+| `Catch2` | test framework for C++ | testing module runner |
+| `test-drive` | test framework for Fortran | testing module runner |
+| `pFUnit` | unit tests for Fortran | testing module runner |

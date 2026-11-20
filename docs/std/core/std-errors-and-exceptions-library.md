@@ -2265,3 +2265,13 @@ $bench: "any_error_wrap_without_backtrace"(iterations: 5_000_000, warmup: 100_00
 - **Fuzzing**: `$fuzz: "from_errno"` over all `i32`; `$fuzz: "diagnostic_json"` ensures `to_json` always parses back (balanced escaping).
 - **Verification**: `vetra test --panic=unwind` and `--panic=abort` must agree on every `?`-only test; panic tests run only under unwind.
 
+
+
+## Additional source libraries: error handling (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `snafu` | error enums with context selectors | errors module (context chaining) |
+| `pkg/errors` | errors with stack traces in Go | errors module (wrap, cause, stack capture) |

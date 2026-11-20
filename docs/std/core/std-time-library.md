@@ -1133,3 +1133,15 @@ Only names missing from the sections above are listed. Error names below are PEN
 | `Event` | `SchedEvent { Instant time; int32 priority; uint64 sequence; Fn action }` | ordered by time, priority, sequence |
 
 Tests: `month_range` known answers (including leap February), `is_leap` century rules, `month_calendar` shape, `available_timezones` includes `UTC`, `ZoneInfo` cache identity vs `no_cache`, `get_clock_info` fields, `enter_abs` ordering with priorities, `cancel` of a missing event.
+
+
+## Additional source libraries: date time libs (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `python-dateutil` | relative deltas, recurrence rules, parsing | `time` module `Period`, `add_months`, parsing functions; recurrence rules stub |
+| `luxon` | immutable date time with zones for JavaScript | `time` module `ZonedDateTime` (zone database pending) |
+| `dayjs` | small date library with plugins | `time` module formatting and arithmetic |
+| `date-fns` | pure functions over dates | `time` module functions (`add_days`, `format`, differences) |

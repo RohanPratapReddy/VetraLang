@@ -1,0 +1,26 @@
+$lang: 1;
+# time_series_basic : bucketing, resampling and line protocol (oracle: an independent model of the same definitions).
+$import: $tk::testkit;
+$import: $db::time_series;
+$buf[int64:8] ts;
+$buf[int64:8] vs;
+$buf[int64:8] ot;
+$buf[int64:8] ov;
+$buf[uint8:96] o;
+$fn:"show"(uint64 n) { $var: uint64 i <- 0; $while (i < n) { tk_i64(ot[i]); tk_str(":"); tk_i64(ov[i]); tk_str(" "); i += 1; } tk_nl(); $ret; }
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    tk_init();
+    tk_check("bucket", tsdb_bucket_start(125, 60, 0) == 120 && tsdb_bucket_start(0 - 5, 60, 0) == 0 - 60 && tsdb_bucket_start(130, 60, 10) == 130 && tsdb_bucket_start(129, 60, 10) == 70);
+    ts[0] <- 5; ts[1] <- 20; ts[2] <- 65; ts[3] <- 70; ts[4] <- 190; vs[0] <- 4; vs[1] <- 10; vs[2] <- 7; vs[3] <- 1; vs[4] <- 9;
+    tk_check("sum", tsdb_resample(ts[0:5], vs[0:5], 60, 0, TSDB_SUM, ot[0:8], ov[0:8], &n) == TSDB_OK && n == 3); tk_label("sum"); show(n);
+    tk_check("mean", tsdb_resample(ts[0:5], vs[0:5], 60, 0, TSDB_MEAN, ot[0:8], ov[0:8], &n) == TSDB_OK); tk_label("mean"); show(n);
+    tk_check("min_max", tsdb_resample(ts[0:5], vs[0:5], 60, 0, TSDB_MIN, ot[0:8], ov[0:8], &n) == TSDB_OK && ov[0] == 4 && ov[1] == 1 && tsdb_resample(ts[0:5], vs[0:5], 60, 0, TSDB_MAX, ot[0:8], ov[0:8], &n) == TSDB_OK && ov[0] == 10);
+    tk_check("count_first_last", tsdb_resample(ts[0:5], vs[0:5], 60, 0, TSDB_COUNT, ot[0:8], ov[0:8], &n) == TSDB_OK && ov[0] == 2 && ov[2] == 1 && tsdb_resample(ts[0:5], vs[0:5], 60, 0, TSDB_FIRST, ot[0:8], ov[0:8], &n) == TSDB_OK && ov[0] == 4 && tsdb_resample(ts[0:5], vs[0:5], 60, 0, TSDB_LAST, ot[0:8], ov[0:8], &n) == TSDB_OK && ov[0] == 10 && ov[1] == 1);
+    tk_check("errors", tsdb_resample(ts[0:5], vs[0:5], 0, 0, TSDB_SUM, ot[0:8], ov[0:8], &n) == TSDB_ERR_ARG && tsdb_resample(ts[0:5], vs[0:5], 60, 0, TSDB_SUM, ot[0:2], ov[0:8], &n) == TSDB_ERR_FULL);
+    ts[1] <- 1;
+    tk_check("order", tsdb_resample(ts[0:5], vs[0:5], 60, 0, TSDB_SUM, ot[0:8], ov[0:8], &n) == TSDB_ERR_ORDER);
+    tk_check("line", tsdb_line_point("cpu load", "host=a,dc=x", "usage", 0 - 3, 1700000000, o[0:96], &n) == TSDB_OK); tk_label("line"); tk_bytes(o[0:n]); tk_nl();
+    tk_check("line_notags_full", tsdb_line_point("m", "", "f", 7, 1, o[0:96], &n) == TSDB_OK && n == 8 && tsdb_line_point("m", "", "f", 7, 1, o[0:5], &n) == TSDB_ERR_FULL);
+    $ret tk_finish();
+}

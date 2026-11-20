@@ -1162,3 +1162,21 @@ $export: {
 - [`std-backend-orm-auth-library.md`](../backend/std-backend-orm-auth-library.md) - Django-parity ORM, auth.
 - [`std-db-nosql-library.md`](std-db-nosql-library.md) - document/KV stores; [`std-dataframe-library.md`](std-dataframe-library.md) - dataframe SQL interop.
 - [`database-engine.md`](../../engines/database-engine.md) - engine-level unit-of-work and execution; [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) section 8.
+
+
+## Additional source libraries: orm sql (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `sqlmodel` | models that are both orm and validation classes | orm module with `schema_rules` |
+| `tortoise-orm` | async orm | orm module async sessions |
+| `pgx` | postgres driver for Go | db driver layer |
+| `goose` | sql migrations for Go | orm module migrations |
+| `golang-migrate` | database migrations | orm module migrations |
+| `MyBatis` | sql mapper for Java | orm module query mapping |
+| `drizzle-orm` | typed query builder for TypeScript | orm module query builder |
+| `typeorm` | decorator based orm for TypeScript | orm module entities |
+| `sequelize` | orm for Node | orm module entities |
+| `kysely` | typed sql builder | orm module query builder |

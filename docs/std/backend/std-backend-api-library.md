@@ -775,3 +775,24 @@ $export: {
 > **PENDING CONVENTION (R2-G1-02)**: `$@Schema`/`$@Field` constraint vocabulary (`multiple_of`, `format` names, `one_of`, `deny_unknown`, `discriminator`, `alias`, `example`) and the route decorator parameter set (Section 2.1) are only partly defined in the existing std-backend docs; Pydantic `Field(...)`, Bean Validation annotations, Rust `validator` derive and C++ none. Proposed form is the one in Sections 1.2 and 2.1.
 >
 > **PENDING CONVENTION (R2-G1-03)**: `$stream[T]` as the async-stream type used by `GrpcRouter::register_stream_service`. Rust `futures::Stream`, Java `Flow.Publisher`/reactive streams, Python `AsyncIterator`, C++ none (`std::generator` is synchronous). `std-streams-library.md` covers iostream-style byte streams only. Proposed: `$stream[T]` = an async sequence whose `next()` returns `$handle[Option[T]]` (the async twin of `$iter[T]`).
+
+
+## Additional source libraries: web server (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `gunicorn` | process manager for python web servers | http servers module worker processes |
+| `litestar` | asgi framework | backend api module routing |
+| `tornado` | async web framework | http servers module plus async rung |
+| `sanic` | async web framework | backend api module routing |
+| `werkzeug` | wsgi utilities (routing, request objects) | http servers module request and routing helpers |
+| `poem` | web framework for Rust | backend api module routing |
+| `Vert.x` | reactive toolkit for Java | http servers module with async rung |
+| `fastify` | web framework for Node | backend api module routing and schemas |
+| `nestjs` | modular server framework | backend api module controllers and modules |
+| `trpc` | typed remote procedure calls | backend api module typed routes |
+| `elysia` | web framework for Bun | backend api module routing |
+| `nuxt` | full stack vue framework | backend fullstack module |
+| `sveltekit` | full stack svelte framework | backend fullstack module |

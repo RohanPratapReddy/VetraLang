@@ -615,3 +615,8 @@ $export: {
     $stmac: { desktop_updater_fsm }
 }
 ```
+
+
+## Python `tkinter.ttk`, `tkinter.scrolledtext`, `tkinter.messagebox` decisions (add-only)
+
+Decision for all three: the desktop toolkit surface is the native widget set of this document, not a Tk binding. `tkinter.ttk` themed widgets (`Button`, `Label`, `Entry`, `Combobox`, `Notebook`, `Treeview`, `Progressbar`, `Scale`, `Scrollbar`, `Separator`, `Sizegrip`, `Spinbox`, `PanedWindow`, `Checkbutton`, `Radiobutton`, `Menubutton`, `LabelFrame`, `Frame`, `Style`, `Widget`) map to the native widgets of the same role; `Style` maps to the theme tokens. `tkinter.scrolledtext.ScrolledText` maps to a text view with an attached vertical scrollbar. `tkinter.messagebox` (`showinfo`, `showwarning`, `showerror`, `askquestion`, `askokcancel`, `askyesno`, `askyesnocancel`, `askretrycancel` and the constants `ERROR INFO QUESTION WARNING ABORTRETRYIGNORE OK OKCANCEL RETRYCANCEL YESNO YESNOCANCEL ABORT RETRY IGNORE CANCEL YES NO`) maps to the modal dialog helpers and their result enum. The Tk event loop and string path option syntax are not reproduced; a stub with a registered not-implemented error answers any direct Tk call.

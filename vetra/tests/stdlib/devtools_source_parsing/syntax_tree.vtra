@@ -1,0 +1,16 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::source_parsing;
+$fn:"main"() -> int64 {
+    $var: uint64 p <- 0; $var: uint64 c <- 0;
+    tk_init();
+    tk_i64(syntax_tree_precedence(SYNTAX_TREE_OP_ADD, &p)); tk_str(" "); tk_u64(p); tk_str(" ");
+    tk_i64(syntax_tree_precedence(SYNTAX_TREE_OP_POW, &p)); tk_str(" "); tk_u64(p); tk_str(" ");
+    tk_i64(syntax_tree_precedence(99, &p)); tk_nl();
+    tk_u64(syntax_tree_needs_parens(13, 12)); tk_u64(syntax_tree_needs_parens(12, 13)); tk_nl();
+    tk_i64(syntax_tree_byte_to_char_col("caf\xc3\xa9x", 5, &c)); tk_str(" "); tk_u64(c); tk_str(" ");
+    tk_i64(syntax_tree_byte_to_char_col("caf\xc3\xa9x", 4, &c)); tk_nl();
+    tk_i64(syntax_tree_parse("x", 0, &p)); tk_str(" "); tk_i64(syntax_tree_dump(0, "", &p)); tk_str(" "); tk_i64(syntax_tree_unparse(0, "", &p)); tk_nl();
+    tk_i64(syntax_tree_literal_eval("1", &p)); tk_str(" "); tk_i64(syntax_tree_walk(0, 0, &p)); tk_str(" "); tk_i64(syntax_tree_get_docstring(0, "", &p)); tk_nl();
+    $ret tk_finish();
+}

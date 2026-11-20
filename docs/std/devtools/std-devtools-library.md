@@ -52,6 +52,21 @@
 | **6** | [`std-devtools-sysdev-library.md`](std-devtools-sysdev-library.md) | `sysdev`, `sysdev::daemon`, `sysdev::kernel`, `sysdev::engine`, `sysdev::driver` | Daemon (`systemd`/`launchd`/SCM/`seccomp`, Control Socket Inspector, Config Linter, Watchdog Chaos), Kernel (UKI/Multiboot ISO, QEMU+GDB Test Harness, `PML4`/`PML5`/`Sv48` Auditor, Cap-Tree Verifier, Lockdep & IRQ Latency, `ftrace`/eBPF, kdump DWARF), Engine (Disasm, SSA CFG, JIT IC/OSR Trace, Record-Replay, Tick/ECS Budgeter), Driver (MMIO Trace/Diff, DMA/IOMMU Verifier, `VirtPci`/`MockNvme`/`MockUsb`, IOCTL Fuzzer, Hot-Unplug) |
 | **7** | [`std-devtools-gui-library.md`](std-devtools-gui-library.md) | `gui` | Retained Scene Tree, Immediate-Mode `UiFrame`, MVU/Signal UI over `$std::disp`/`$std::graphics`, Box-Model Layout Debugger, HiDPI & `sRGB`/`Display-P3`/`Rec.2020`/HDR Token Studio, MSDF Font/BiDi & Spring/Bezier Scrubber, Native Menus/Tray/Dialogs/DnD/Clipboard/IME/App Bundler, Live Widget Inspector & Overdraw HUD, UIA/AT-SPI2/NSAccessibility Auditor, Synthetic Input + GPU SSIM Snapshot Runner |
 
+## 1.1.1 Merged Function Modules of the Developer Tool Libraries
+
+The former stand alone tool modules are merged by function into one module per area; each module has one facade `vpi.vtra`, one expanded specification, one status checklist per part and one small test suite (`vetra/tests/stdlib/devtools_<module>`). Names follow the function, never the reference tool (reference tools appear only in the specifications as prose and mapping tables).
+
+| # | Member Spec File | Module | Parts (function based) |
+| :-: | :--- | :--- | :--- |
+| **8** | [`std-devtools-profiler-library.md`](std-devtools-profiler-library.md) | `profiler` | `allocation_profile`, `allocation_timing`, `call_count`, `call_tree`, `line_cost`, `line_resource`, `memory_line`, `stack_sampler` |
+| **9** | [`std-devtools-debugger-library.md`](std-devtools-debugger-library.md) | `debugger` | `step_debug`, `step_debug_enhanced`, `console_debug`, `debug_adapter`, `line_trace`, `print_inspect` |
+| **10** | [`std-devtools-type-checker-library.md`](std-devtools-type-checker-library.md) | `type_checker` | `incremental_check`, `scale_check`, `standard_check`, `strict_check`, `legacy_check` |
+| **11** | [`std-devtools-code-quality-library.md`](std-devtools-code-quality-library.md) | `code_quality` | `fast_lint`, `style_lint`, `semantic_lint`, `security_lint`, `code_format`, `identifier_spell`, `word_spell`, `complexity_gate`, `complexity_metric`, `import_boundary`, `dead_prune`, `dead_remove`, `unused_find`, `dependency_check` |
+| **12** | [`std-devtools-testing-library.md`](std-devtools-testing-library.md) | `testing` | `test_run`, `unit_test`, `property_test`, `coverage_plugin`, `test_mock`, `parallel_test`, `async_test`, `benchmark`, `line_coverage`, `session_run`, `environment_matrix`, `disposable_container`, `web_request_mock`, `web_response_mock`, `browser_automation` |
+| **13** | [`std-devtools-source-parsing-library.md`](std-devtools-source-parsing-library.md) | `source_parsing` | `syntax_tree`, `concrete_tree`, `incremental_parse` |
+| **14** | [`std-devtools-terminal-ui-library.md`](std-devtools-terminal-ui-library.md) | `terminal_ui` | `terminal_render`, `escape_color`, `escape_text`, `terminal_app`, `file_view`, `interactive_shell`, `prompt_repl`, `line_editor` |
+| **15** | [`std-devtools-editor-support-library.md`](std-devtools-editor-support-library.md) | `editor_support` | `language_server`, `semantic_token`, `syntax_highlight`, `editor_widget` |
+
 ## 1.2 Declarative `$pkg` Manifest & Prelude Registration
 
 ```vetra

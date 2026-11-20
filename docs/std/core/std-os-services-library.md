@@ -335,3 +335,16 @@ $var: Result[StatResult, OsError] st <- stat("/etc/hosts").await()
 ## Real system calls (Linux x86_64)
 
 `os_services/sys_linux.vtra` implements through `$sys_call` real Linux x86_64 calls: files (open, close, read, write, lseek, unlink, mkdir, rename, symlink, link, readlink, chmod, fsync, flock, pipe), memory (mmap, munmap, mprotect), processes (getpid, getppid, fork, execve, wait4, exit_group, kill), sockets (socket, bind, listen, connect, accept, sendto, recvfrom, shutdown, socketpair), time (`clock_gettime`, nanosleep), signals (rt_sigaction with default or ignore, rt_sigprocmask, raise) and `getrandom`. Results are a count or handle, or the negated errno. Every other target answers `ERR_OS_UNSUPPORTED_PLATFORM` through `os_sys_gate`. `fs` uses them for `fs_symlink`, `fs_hard_link`, `fs_read_link`, `fs_set_permissions`, `fs_sync_all` and `fs_lock`.
+
+
+## Added constant tables (add-only)
+
+Integer constants that were listed as missing names, added as data tables in the module (`$pub $module`, Linux values taken from a CPython 3.14 run on Linux, names as in the source module; names already defined elsewhere in the library tree were skipped).
+
+| Table file | Source module | Constants added |
+| :--- | :--- | :--- |
+| `core/os_services/errno_codes.vtra` | errno | 131 |
+| `core/os_services/os_flag_constants.vtra` | os | 43 |
+| `core/os_services/signal_constants.vtra` | signal | 45 |
+| `core/os_services/poll_constants.vtra` | select | 29 |
+| `core/os_services/mmap_constants.vtra` | mmap | 35 |

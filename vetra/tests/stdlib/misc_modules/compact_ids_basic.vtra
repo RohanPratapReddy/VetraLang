@@ -1,0 +1,23 @@
+$lang: 1;
+# compact_ids_basic : known answers (oracle: an independent big integer model of the same published algorithms).
+$import: $tk::testkit;
+$import: $sc::compact_ids;
+$buf[uint8:160] o;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 ms <- 0; $var: uint64 rh <- 0; $var: uint64 rl <- 0; $var: uint64 hi <- 0; $var: uint64 lo <- 0; $var: uint64 u <- 0;
+    tk_init();
+    tk_check("ulid_encode", ulid_encode(0x01875D5E3A00, 0xBEEF, 0x0123456789ABCDEF, o[0:26]) == CID_OK); tk_label("ulid"); tk_bytes(o[0:26]); tk_nl();
+    tk_check("ulid_zero", ulid_encode(0, 0, 0, o[0:26]) == CID_OK && o[0] == 48 && o[25] == 48);
+    tk_check("ulid_round", ulid_decode("01GXENWEG0QVQG28T5CY4TQKFF", &ms, &rh, &rl) == CID_OK && ms == 0x01875D5E3A00 && rh == 0xBEEF && rl == 0x0123456789ABCDEF);
+    tk_check("ulid_lenient", ulid_decode("o1gxenweg0qvqg28t5cy4tqkff", &ms, &rh, &rl) == CID_OK && ms == 0x01875D5E3A00);
+    tk_check("ulid_errors", ulid_decode("01GXENWEG0QVQG28T5CY4TQKF", &ms, &rh, &rl) == CID_ERR_BAD_LENGTH && ulid_decode("01GXENWEG0QVQG28T5CY4TQKFU", &ms, &rh, &rl) == CID_ERR_BAD_CHAR && ulid_decode("81GXENWEG0QVQG28T5CY4TQKFF", &ms, &rh, &rl) == CID_ERR_OVERFLOW);
+    tk_check("ulid_range", ulid_encode(0x1000000000000, 0, 0, o[0:26]) == CID_ERR_OVERFLOW && ulid_encode(0, 0, 0, o[0:25]) == CID_ERR_FULL);
+    tk_check("short", cid_encode128(0x886313e13b8a5372, 0x9b900c9aee199e5d, "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz", 22, o[0:160], &n) == CID_OK && n == 22); tk_label("short"); tk_bytes(o[0:n]); tk_nl();
+    tk_check("short_zero", cid_encode128(0, 0, "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz", 22, o[0:160], &n) == CID_OK && n == 22 && o[0] == 50);
+    tk_check("short_round", cid_decode128("SHBfoktcqTYVFkYJK8Va4M", "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz", &hi, &lo) == CID_OK && hi == 0x886313e13b8a5372 && lo == 0x9b900c9aee199e5d);
+    tk_check("binary", cid_encode128(0x886313e13b8a5372, 0x9b900c9aee199e5d, "01", 1, o[0:160], &n) == CID_OK && n == 128 && o[0] == 49 && o[1] == 48 && o[2] == 48 && o[3] == 48 && o[4] == 49);
+    tk_check("decode_errors", cid_decode128("S!", "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz", &hi, &lo) == CID_ERR_BAD_CHAR && cid_encode128(1, 1, "a", 1, o[0:160], &n) == CID_ERR_ALPHABET);
+    tk_check("pool", cid_pool_id("\x00\xc8\x05\x3f\x40\x07\x1f\x20\x64\x09\xff\x01", "abcdefghij", 6, o[0:160], &u) == CID_OK && u == 8); tk_label("pool"); tk_bytes(o[0:6]); tk_nl();
+    tk_check("pool_entropy", cid_pool_id("\x00\x01", "abcdefghij", 6, o[0:160], &u) == CID_ERR_ENTROPY);
+    $ret tk_finish();
+}

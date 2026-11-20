@@ -1,0 +1,23 @@
+$lang: 1;
+# browser_storage_basic : Web Storage semantics with a quota.
+$import: $tk::testkit;
+$import: $nt::browser_storage;
+$buf[uint8:256] bytes;
+$buf[uint64:16] ent;
+$buf[uint8:32] o;
+$fn:"main"() -> int64 {
+    $var: WebStorage s; $var: uint64 n <- 0;
+    tk_init();
+    wstore_init(&s, bytes[0:256], ent[0:16], 20);
+    tk_check("set_get", wstore_set(&s, "a", "one") == WSTORE_OK && wstore_get(&s, "a", o[0:32], &n) == WSTORE_OK && n == 3 && o[0] == 111);
+    tk_check("missing", wstore_get(&s, "zz", o[0:32], &n) == WSTORE_ERR_NONE);
+    wstore_set(&s, "b", "two");
+    tk_check("order_length", wstore_length(&s) == 2 && wstore_key(&s, 1, o[0:32]) == 1 && o[0] == 98 && wstore_key(&s, 2, o[0:32]) == 0);
+    tk_check("replace", wstore_set(&s, "a", "ONE!") == WSTORE_OK && wstore_get(&s, "a", o[0:32], &n) == WSTORE_OK && n == 4 && wstore_length(&s) == 2 && wstore_used(&s) == 9);
+    tk_check("quota", wstore_set(&s, "cc", "1234567890") == WSTORE_ERR_QUOTA && wstore_length(&s) == 2 && wstore_set(&s, "c", "1234567") == WSTORE_OK && wstore_used(&s) == 17);
+    tk_check("quota_replace_larger", wstore_set(&s, "c", "12345678901") == WSTORE_ERR_QUOTA);
+    tk_check("remove", wstore_remove(&s, "b") == WSTORE_OK && wstore_length(&s) == 2 && wstore_get(&s, "b", o[0:32], &n) == WSTORE_ERR_NONE && wstore_remove(&s, "b") == WSTORE_OK);
+    wstore_clear(&s);
+    tk_check("clear", wstore_length(&s) == 0 && wstore_used(&s) == 0);
+    $ret tk_finish();
+}

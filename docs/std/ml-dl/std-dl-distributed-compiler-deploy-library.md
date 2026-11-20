@@ -791,3 +791,14 @@ Not verified (documentation-level only): NCCL's protocol thresholds, double-bina
 Multi-device sharding and collectives are scheduled by the unified scheduler (doc 32 Section 5): shards by relative peak and load, peer copies preferred, all-reduce inserted after gradient accumulation (doc 32 Section 10); deploy images carry `required_caps`/`preferred_caps` and fat binaries (doc 30 Section 7).
 
 Set: [`30`](../../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.
+
+
+## Additional source libraries: model serving (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `bentoml` | packages models as services | dl deploy module (service wrapper) with the backend api module |
+| `tritonclient` | client of a model inference server | http client module with tensor serialization |
+| `ctransformers` | runs quantized language models on cpu | quantization compression module runtimes |

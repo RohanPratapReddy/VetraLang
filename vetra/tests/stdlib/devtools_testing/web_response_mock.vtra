@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::testing;
+$fn:"b"(bool v) -> uint64 { $if (v) { $ret 1; } $ret 0; }
+$fn:"ue"(str x, str y) {
+    tk_u64(b(web_response_mock_url_equal(x, y, WEB_RESPONSE_MOCK_URL_IGNORE_QUERY))); tk_u64(b(web_response_mock_url_equal(x, y, WEB_RESPONSE_MOCK_URL_EXACT))); tk_u64(b(web_response_mock_url_equal(x, y, WEB_RESPONSE_MOCK_URL_QUERY_SET))); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    tk_init();
+    ue("http://h/p", "http://h/p"); ue("http://h/p", "http://h/p?a=1"); ue("http://h/p?a=1&b=2", "http://h/p?b=2&a=1"); ue("http://h/p?a=1&a=2", "http://h/p?a=2&a=1");
+    ue("http://h/p?a=1&a=1", "http://h/p?a=1&a=2"); ue("http://h/p?a=1", "http://h/p?a=1#frag"); ue("http://h/p#x", "http://h/p"); ue("http://h/p?a=1", "http://h/q?a=1"); ue("http://h/p?a=1&b", "http://h/p?a=1");
+    tk_u64(b(web_response_mock_url_equal("x", "x", 7))); tk_nl();
+    tk_i64(web_response_mock_assert_all_fired(3, 2)); tk_str(" "); tk_i64(web_response_mock_assert_all_fired(1, 2)); tk_str(" "); tk_i64(web_response_mock_assert_all_fired(0, 0)); tk_str(" "); tk_i64(web_response_mock_assert_all_fired(0, 65)); tk_nl();
+    tk_u64(b(web_response_mock_is_redirect(301))); tk_u64(b(web_response_mock_is_redirect(304))); tk_u64(b(web_response_mock_is_redirect(308))); tk_str(" ");
+    tk_u64(web_response_mock_status_class(204)); tk_u64(web_response_mock_status_class(99)); tk_u64(web_response_mock_status_class(503)); tk_u64(web_response_mock_status_class(600)); tk_nl();
+    tk_i64(web_response_mock_activate(&n)); tk_str(" "); tk_i64(web_response_mock_add(0, "", "", &n)); tk_str(" "); tk_i64(web_response_mock_add_callback(0, "", 0)); tk_str(" ");
+    tk_i64(web_response_mock_add_passthru(0, "")); tk_str(" "); tk_i64(web_response_mock_calls(0, &n)); tk_str(" "); tk_i64(web_response_mock_registry("", &n)); tk_nl();
+    $ret tk_finish();
+}

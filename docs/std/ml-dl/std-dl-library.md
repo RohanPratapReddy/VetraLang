@@ -1036,3 +1036,29 @@ $test: "custom_fn_gradcheck" {
   - **Guardrail tests**: verify `ERR_NON_PARAMETRIC_GRAD_CONTAINER`, `ERR_PPL_NON_STATIC_CONTAINER`, `E6004`, `E6005`, and `E6006` trigger deterministically.
   - **Benchmarks** (`$bench: "dl_step" { $sweep: { mode: ["ReverseAutodiffVJP", "CheckpointedVJP", "ReversibleO1"] }; }`): measure forward+backward step latency, peak `$vmem` `$preg` allocation, and `GradientFlowAuditor::mean_gradient_snr` across `ReverseAutodiffVJP`, `CheckpointedVJP`, and `ReversibleO1`.
 - **Cross-links**: [`std-dl-layers-functional-library.md`](std-dl-layers-functional-library.md), [`std-dl-optimizers-schedules-library.md`](std-dl-optimizers-schedules-library.md), [`std-dl-data-amp-distributions-library.md`](std-dl-data-amp-distributions-library.md), [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md), [`std-dl-domains-vision-text-audio-library.md`](std-dl-domains-vision-text-audio-library.md).
+
+
+## Additional source libraries: deep learning (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `equinox` | neural networks as pytrees on jax | layers of the dl layers module (modules as values) |
+| `haiku` | neural network modules for jax | layers module |
+| `fastai` | high level training api | training module (learner, callbacks) |
+| `torch-geometric` | graph neural networks | graph layers of the dl layers module with the graphs modules |
+| `monai` | medical imaging pipelines | vision domain module (transforms, networks) |
+| `timm` | collection of vision backbones | vision domain module (model zoo entries) |
+| `ultralytics` | object detection models | vision domain module (detection heads) |
+| `kornia` | differentiable image operations | vision domain module (augmentation and geometry ops) |
+| `captum` | attribution methods for models | interpretability hooks of the training module (gradients, integrated gradients) |
+
+
+## Additional source libraries: gpu arrays (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `jaxlib` | compiled backend of jax | device array and compile paths of the dl distributed compiler deploy module |

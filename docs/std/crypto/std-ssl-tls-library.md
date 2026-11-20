@@ -1199,3 +1199,23 @@ $bench: "tls13_full_handshake_p256"(iterations: 2000, warmup: 100) {
 | Java `SSLContext.getInstance("TLSv1.3")` | `TlsClientConfig::builder(TlsProfile::MODERN)` |
 | Go `tls.Dial("tcp", addr, &tls.Config{MinVersion: tls.VersionTLS13})` | `TlsConnector::connect_addr` with `.with_versions([TLSv1_3])` |
 | C `SSL_read`/`SSL_write` loops with `SSL_ERROR_WANT_*` | `$await tls.read(..)` / sans-I/O `SSLObject` |
+
+
+## Additional source libraries: crypto tls (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `BoringSSL` | fork of OpenSSL with a smaller surface | ssl tls module (same operations) |
+| `mbedTLS` | small footprint tls library | ssl tls module for embedded profile |
+| `itsdangerous` | signed and timed tokens | hmac of the hash module plus time; token signing in the auth backend module |
+
+
+## Added constant tables (add-only)
+
+Integer constants that were listed as missing names, added as data tables in the module (`$pub $module`, Linux values taken from a CPython 3.14 run on Linux, names as in the source module; names already defined elsewhere in the library tree were skipped).
+
+| Table file | Source module | Constants added |
+| :--- | :--- | :--- |
+| `crypto/ssl_tls/ssl_constants.vtra` | ssl | 61 |

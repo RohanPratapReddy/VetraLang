@@ -1,0 +1,25 @@
+$lang: 1;
+# directory_services_basic : DN components and filter escapes (RFC 4514 and 4515 examples).
+$import: $tk::testkit;
+$import: $nt::directory_services;
+$buf[uint8:32] at;
+$buf[uint8:64] va;
+$buf[uint8:64] o;
+$fn:"main"() -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 al <- 0; $var: uint64 vl <- 0; $var: uint64 n <- 0; $var: str dn <- "CN=Steve Kille,O=Isode Limited,C=GB";
+    tk_init();
+    tk_check("first", dir_rdn_next(dn, &pos, at[0:32], &al, va[0:64], &vl) == DIR_OK && al == 2 && at[0] == 67 && vl == 11 && va[0] == 83);
+    tk_check("second", dir_rdn_next(dn, &pos, at[0:32], &al, va[0:64], &vl) == DIR_OK && vl == 13 && at[0] == 79);
+    tk_check("third_then_end", dir_rdn_next(dn, &pos, at[0:32], &al, va[0:64], &vl) == DIR_OK && vl == 2 && dir_rdn_next(dn, &pos, at[0:32], &al, va[0:64], &vl) == DIR_ERR_END);
+    pos <- 0; dir_rdn_next("cn=Smith\\, John+uid=5", &pos, at[0:32], &al, va[0:64], &vl);
+    tk_check("escaped_comma", vl == 11 && va[5] == 44 && at[0] == 99);
+    tk_check("plus_next", dir_rdn_next("cn=Smith\\, John+uid=5", &pos, at[0:32], &al, va[0:64], &vl) == DIR_OK && al == 3 && vl == 1 && va[0] == 53);
+    pos <- 0;
+    tk_check("hex_pair", dir_rdn_next("cn=\\41\\42", &pos, at[0:32], &al, va[0:64], &vl) == DIR_OK && vl == 2 && va[0] == 65 && va[1] == 66);
+    pos <- 0;
+    tk_check("errors", dir_rdn_next("novalue", &pos, at[0:32], &al, va[0:64], &vl) == DIR_ERR_SYNTAX && dir_rdn_next("=x", &pos, at[0:32], &al, va[0:64], &vl) == DIR_ERR_SYNTAX);
+    tk_check("filter_escape", dir_filter_escape("a*(b)\\", o[0:64], &n) == DIR_OK && n == 14); tk_label("filter"); tk_bytes(o[0:n]); tk_nl();
+    tk_check("dn_escape", dir_dn_escape("#Doe, J+x ", o[0:64], &n) == DIR_OK); tk_label("dn"); tk_bytes(o[0:n]); tk_nl();
+    tk_check("full", dir_filter_escape("***", o[0:5], &n) == DIR_ERR_FULL);
+    $ret tk_finish();
+}

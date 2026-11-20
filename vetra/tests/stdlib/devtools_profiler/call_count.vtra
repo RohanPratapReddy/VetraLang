@@ -1,0 +1,26 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::profiler;
+$fn:"main"() -> int64 {
+    $var: uint64 k <- 0; $var: uint64 n <- 0; $var: uint64 t <- 0; $var: uint64 p <- 0; $var: Arr[uint8:16] buf; $var: Arr[uint64:6] ev;
+    tk_init();
+    tk_i64(call_count_sort_key("cum", &k)); tk_u64(k); tk_str(" "); tk_i64(call_count_sort_key("calls", &k)); tk_u64(k); tk_str(" "); tk_i64(call_count_sort_key("t", &k)); tk_u64(k); tk_str(" ");
+    tk_i64(call_count_sort_key("ti", &k)); tk_u64(k); tk_str(" "); tk_i64(call_count_sort_key("na", &k)); tk_u64(k); tk_str(" "); tk_i64(call_count_sort_key("f", &k)); tk_u64(k); tk_str(" ");
+    tk_i64(call_count_sort_key("m", &k)); tk_u64(k); tk_str(" "); tk_i64(call_count_sort_key("s", &k)); tk_u64(k); tk_str(" "); tk_i64(call_count_sort_key("p", &k)); tk_u64(k); tk_str(" ");
+    tk_i64(call_count_sort_key("l", &k)); tk_u64(k); tk_nl();
+    tk_i64(call_count_sort_key("c", &k)); tk_str(" "); tk_i64(call_count_sort_key("n", &k)); tk_str(" "); tk_i64(call_count_sort_key("", &k)); tk_str(" "); tk_i64(call_count_sort_key("x", &k)); tk_str(" ");
+    tk_i64(call_count_sort_key("callsx", &k)); tk_nl();
+    tk_i64(call_count_format_ncalls(5, 5, buf[0:16], &n)); tk_str(" "); tk_bytes(buf[0:n]); tk_str(" "); tk_i64(call_count_format_ncalls(120, 3, buf[0:16], &n)); tk_str(" "); tk_bytes(buf[0:n]); tk_str(" ");
+    tk_i64(call_count_format_ncalls(3, 5, buf[0:16], &n)); tk_str(" "); tk_i64(call_count_format_ncalls(120, 3, buf[0:2], &n)); tk_str(" "); tk_i64(call_count_format_ncalls(120, 3, buf[0:4], &n)); tk_nl();
+    ev[0] <- 1; ev[1] <- 1; ev[2] <- 2; ev[3] <- 2; ev[4] <- 1; ev[5] <- 2;
+    tk_i64(call_count_recursion_counts(ev[0:6], &t, &p)); tk_str(" "); tk_u64(t); tk_str(" "); tk_u64(p); tk_str(" ");
+    ev[0] <- 1; ev[1] <- 2; ev[2] <- 2;
+    tk_i64(call_count_recursion_counts(ev[0:3], &t, &p)); tk_str(" "); tk_i64(call_count_recursion_counts(ev[0:1], &t, &p)); tk_str(" ");
+    ev[0] <- 3;
+    tk_i64(call_count_recursion_counts(ev[0:1], &t, &p)); tk_nl();
+    tk_u64(call_count_percall(1000, 4)); tk_str(" "); tk_u64(call_count_percall(1, 0)); tk_nl();
+    tk_i64(call_count_enable()); tk_str(" "); tk_i64(call_count_disable()); tk_str(" "); tk_i64(call_count_run("")); tk_str(" "); tk_i64(call_count_runcall(1)); tk_str(" "); tk_i64(call_count_create_stats()); tk_str(" ");
+    tk_i64(call_count_dump_stats("")); tk_str(" "); tk_i64(call_count_load_stats("")); tk_str(" "); tk_i64(call_count_print_stats("")); tk_str(" "); tk_i64(call_count_print_callers("")); tk_str(" ");
+    tk_i64(call_count_print_callees("")); tk_str(" "); tk_i64(call_count_stats_add(1)); tk_str(" "); tk_i64(call_count_strip_dirs()); tk_str(" "); tk_i64(call_count_calibrate(1, &k)); tk_str(" "); tk_i64(call_count_main("")); tk_nl();
+    $ret tk_finish();
+}

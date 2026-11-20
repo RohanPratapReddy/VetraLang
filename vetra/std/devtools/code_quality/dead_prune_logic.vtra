@@ -1,0 +1,75 @@
+$lang: 1;
+# dead_prune_logic.vtra : dead_prune confidence penalties, grade, default excludes, quality limits, gate status (doc sections 2.3, 3.2, 3.3, 3.4).
+$import: ./dead_prune_errors;
+
+# flags: 1 private, 2 dunder, 4 test file, 8 decorated, 16 in __all__, 32 dynamic module, 64 init file, 128 framework magic
+$fn:"dead_prune_confidence"(uint64 flags, &uint64 conf) -> int64 {
+    $var: uint64 pen <- 0;
+    $if (flags >= 256) { *conf <- 0; $ret ERR_DEAD_PRUNE_BAD_FLAGS; }
+    $if ((flags & 2) != 0 || (flags & 4) != 0 || (flags & 16) != 0 || (flags & 128) != 0) { *conf <- 0; $ret 0; }
+    $if ((flags & 1) != 0) { pen += 30; }
+    $if ((flags & 8) != 0) { pen += 40; }
+    $if ((flags & 32) != 0) { pen += 20; }
+    $if ((flags & 64) != 0) { pen += 15; }
+    $if (pen >= 100) { *conf <- 0; $ret 0; }
+    *conf <- 100 - pen;
+    $ret 0;
+}
+
+$fn:"dead_prune_reported"(uint64 conf, uint64 threshold) -> uint64 {
+    $if (conf >= threshold) { $ret 1; }
+    $ret 0;
+}
+
+# 0 A (90+), 1 B (80+), 2 C (70+), 3 D (60+), 4 F
+$fn:"dead_prune_grade"(uint64 score) -> uint64 {
+    $if (score >= 90) { $ret 0; }
+    $if (score >= 80) { $ret 1; }
+    $if (score >= 70) { $ret 2; }
+    $if (score >= 60) { $ret 3; }
+    $ret 4;
+}
+
+$fn:"dead_prune_same"(&[uint8] a, &[uint8] b) -> uint64 {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret 0; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret 0; } i += 1; }
+    $ret 1;
+}
+
+$fn:"dead_prune_is_default_excluded"(&[uint8] f) -> uint64 {
+    $if (dead_prune_same(f, "__pycache__") == 1 || dead_prune_same(f, ".git") == 1 || dead_prune_same(f, ".venv") == 1) { $ret 1; }
+    $if (dead_prune_same(f, "venv") == 1 || dead_prune_same(f, "env") == 1 || dead_prune_same(f, "node_modules") == 1) { $ret 1; }
+    $if (dead_prune_same(f, "build") == 1 || dead_prune_same(f, "dist") == 1 || dead_prune_same(f, ".tox") == 1) { $ret 1; }
+    $if (dead_prune_same(f, ".mypy_cache") == 1 || dead_prune_same(f, ".pytest_cache") == 1 || dead_prune_same(f, ".ruff_cache") == 1) { $ret 1; }
+    $if (dead_prune_same(f, "htmlcov") == 1 || dead_prune_same(f, ".idea") == 1 || dead_prune_same(f, ".vscode") == 1) { $ret 1; }
+    $if (dead_prune_same(f, "site-packages") == 1 || dead_prune_same(f, ".eggs") == 1) { $ret 1; }
+    $ret 0;
+}
+
+# metrics: 0 complexity 10, 1 nesting 3, 2 arguments 5, 3 lines 50
+$fn:"dead_prune_quality_limit"(uint64 metric, &uint64 limit) -> int64 {
+    $switch (metric) {
+        $case 0: { *limit <- 10; $ret 0; }
+        $case 1: { *limit <- 3; $ret 0; }
+        $case 2: { *limit <- 5; $ret 0; }
+        $case 3: { *limit <- 50; $ret 0; }
+        else: { $ret ERR_DEAD_PRUNE_BAD_METRIC; }
+    }
+    $ret ERR_DEAD_PRUNE_BAD_METRIC;
+}
+
+$fn:"dead_prune_quality_fired"(uint64 metric, uint64 value, &uint64 fired) -> int64 {
+    $var: uint64 lim <- 0;
+    $var: int64 st <- dead_prune_quality_limit(metric, &lim);
+    $if (st != 0) { $ret st; }
+    *fired <- 0;
+    $if (value > lim) { *fired <- 1; }
+    $ret 0;
+}
+
+# --gate: exit 1 when findings remain and strict; without strict findings only warn
+$fn:"dead_prune_gate_exit"(uint64 findings, uint64 strict) -> uint64 {
+    $if (findings > 0 && strict == 1) { $ret 1; }
+    $ret 0;
+}

@@ -1118,3 +1118,24 @@ $const: "DBM_DUMB_DEFAULT_MODE": uint32 = 0o666;    # dbm.dumb._DEFAULT_MODE
 | values in `DbmHandle` | bytes only; text keys encoded as UTF-8 by the caller |
 
 Tests added: backend detection by `dbm_whichdb` for each backend file shape; flag semantics (`Read` on missing file, `New` truncation, `Create`); `reorganize` shrinks the dumb data file; iteration while mutating returns an error rather than skipping.
+
+
+## Additional source libraries: document stores (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `mongoose` | object modelling for document databases (JavaScript) | nosql module document api plus schema rules |
+
+
+## Additional source libraries: key value stores (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `pymemcache` | memcached client | cache module (get, set, cas, incr, expire) over the net module |
+| `zodb` | object database for persistent objects | nosql module object persistence |
+| `go-redis` | redis client for Go | nosql module key value commands |
+| `ioredis` | redis client for Node | nosql module key value commands |

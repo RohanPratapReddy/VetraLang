@@ -1,0 +1,79 @@
+$lang: 1;
+# snapshots.vtra : the commit model of open table formats (Apache Iceberg via pyiceberg, Delta Lake via deltalake, Apache Hudi): a table is a log of snapshots; each commit
+# adds data files (append), replaces every file (overwrite) or removes named files (delete); a reader picks one snapshot (time travel); rollback makes an older snapshot current.
+# File and snapshot ids are uint64. Statuses: 0 ok, 1 = ERR_LAKE_FULL, 2 = ERR_LAKE_NO_SNAPSHOT.
+$const: int64 LAKE_OK <- 0;
+$const: int64 LAKE_ERR_FULL <- 1;
+$const: int64 LAKE_ERR_NO_SNAPSHOT <- 2;
+$const: uint64 LAKE_APPEND <- 0;
+$const: uint64 LAKE_OVERWRITE <- 1;
+$const: uint64 LAKE_DELETE <- 2;
+$struct:Snapshot {
+    uint64 id;
+    uint64 parent;
+    uint64 op;
+    uint64 first;
+    uint64 count;
+}
+$struct:TableLog {
+    &[Snapshot] snaps;
+    &[uint64] files;
+    uint64 nsnaps;
+    uint64 nfiles;
+    uint64 current;
+    uint64 next_id;
+}
+$fn:"lake_init"(&TableLog t, &[Snapshot] snaps, &[uint64] files) { t.snaps <- snaps; t.files <- files; t.nsnaps <- 0; t.nfiles <- 0; t.current <- 0; t.next_id <- 1; $ret; }
+$fn:"lake_snapshot_count"(&TableLog t) -> uint64 { $ret t.nsnaps; }
+$fn:"lake_current"(&TableLog t) -> uint64 { $ret t.current; }
+# the position of snapshot `id`, or nsnaps
+$fn:"lake_find"(&TableLog t, uint64 id) -> uint64 { $var: uint64 i <- 0; $while (i < t.nsnaps) { $if (t.snaps[i].id == id) { $ret i; } i += 1; } $ret t.nsnaps; }
+# commit(op, file ids): a new snapshot whose parent is the current one; its id is returned and becomes current
+$fn:"lake_commit"(&TableLog t, uint64 op, &[uint64] ids, &uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $if (t.nsnaps >= t.snaps.len || t.nfiles + ids.len > t.files.len) { $ret LAKE_ERR_FULL; }
+    $while (i < ids.len) { t.files[t.nfiles + i] <- ids[i]; i += 1; }
+    t.snaps[t.nsnaps].id <- t.next_id; t.snaps[t.nsnaps].parent <- t.current; t.snaps[t.nsnaps].op <- op; t.snaps[t.nsnaps].first <- t.nfiles; t.snaps[t.nsnaps].count <- ids.len;
+    t.nfiles += ids.len; *id <- t.next_id; t.current <- t.next_id; t.next_id += 1; t.nsnaps += 1;
+    $ret LAKE_OK;
+}
+$fn:"lake_has"(&[uint64] live, uint64 n, uint64 f) -> uint64 { $var: uint64 i <- 0; $while (i < n) { $if (live[i] == f) { $ret i; } i += 1; } $ret n; }
+# files visible at snapshot `id` (0 means the current one), replaying the chain from the oldest ancestor; the count goes to *n
+$fn:"lake_files_at"(&TableLog t, uint64 id, &[uint64] out, &uint64 n) -> int64 {
+    $var: uint64 target <- id; $var: uint64 chain <- 0; $var: uint64 c <- 0; $var: uint64 k <- 0; $var: uint64 live <- 0; $var: uint64 s <- 0; $var: uint64 j <- 0; $var: uint64 at <- 0;
+    $var: Arr[uint64:64] path;
+    *n <- 0;
+    $if (target == 0) { target <- t.current; }
+    $if (target == 0) { $ret LAKE_OK; }
+    c <- target;
+    $while (c != 0) {
+        s <- lake_find(t, c);
+        $if (s >= t.nsnaps) { $ret LAKE_ERR_NO_SNAPSHOT; }
+        $if (chain >= 64) { $ret LAKE_ERR_FULL; }
+        path[chain] <- s; chain += 1; c <- t.snaps[s].parent;
+    }
+    k <- chain;
+    $while (k > 0) {
+        k -= 1; s <- path[k]; j <- 0;
+        $if (t.snaps[s].op == LAKE_OVERWRITE) { live <- 0; }
+        $while (j < t.snaps[s].count) {
+            at <- lake_has(out, live, t.files[t.snaps[s].first + j]);
+            $if (t.snaps[s].op == LAKE_DELETE) {
+                $if (at < live) { out[at] <- out[live - 1]; live -= 1; }
+            }
+            $if (t.snaps[s].op != LAKE_DELETE) {
+                $if (live >= out.len) { $ret LAKE_ERR_FULL; }
+                $if (at >= live) { out[live] <- t.files[t.snaps[s].first + j]; live += 1; }
+            }
+            j += 1;
+        }
+    }
+    *n <- live;
+    $ret LAKE_OK;
+}
+# rollback(id): the snapshot becomes current again (later snapshots stay in the log)
+$fn:"lake_rollback"(&TableLog t, uint64 id) -> int64 {
+    $if (lake_find(t, id) >= t.nsnaps) { $ret LAKE_ERR_NO_SNAPSHOT; }
+    t.current <- id;
+    $ret LAKE_OK;
+}

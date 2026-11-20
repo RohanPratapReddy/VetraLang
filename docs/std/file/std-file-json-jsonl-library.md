@@ -591,3 +591,17 @@ Fuzz targets: strict parser (differential against the JSONTestSuite verdicts), J
 
 [`std-encoding-library.md`](../core/std-encoding-library.md) (SIMD codecs, `JsonValue`), [`std-serialization-and-marshal-library.md`](../core/std-serialization-and-marshal-library.md) (`$@ser`), [`std-dataframe-library.md`](../db/std-dataframe-library.md) (`read_json`), [`std-io-library.md`](../core/std-io-library.md), [`regex-parser-engine.md`](../../engines/regex-parser-engine.md), [`std-file-yaml-toml-ini-library.md`](std-file-yaml-toml-ini-library.md) (other config formats).
 
+
+
+## Additional source libraries: config formats (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `ujson` | fast json encoder and decoder | json module (same api shape: dumps, loads) |
+| `msgspec` | typed fast encoding of json and message formats | json module plus serialization module with typed structs |
+| `go-toml` | toml reader and writer for Go | yaml toml ini module (toml part); `tomllib` stub tracks the reader |
+| `yaml.v3` | yaml reader and writer for Go | yaml toml ini module (yaml part) |
+| `nlohmann/json` | json value type for C++ | json module value tree |
+| `Moshi` | json adapters for Java and Kotlin | json module typed adapters (struct to json mapping) |

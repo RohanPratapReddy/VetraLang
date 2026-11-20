@@ -238,3 +238,14 @@ $var: $list[TokenInfo] toks <- tokenize_str("x = 1").collect().unwrap();
 9. `compile_source` writes cache; `compile_dir` with `workers` of 4 equals serial result.
 10. `get_instructions`, `find_line_starts`, `stack_effect` match a golden listing; `OP_MAP` and `OP_NAME` agree.
 11. `stream_dis`/`stream_optimize` on a known stream; malformed input gives `ERR_LANG_BAD_STREAM`.
+
+
+## Added constant tables (add-only)
+
+Integer constants that were listed as missing names, added as data tables in the module (`$pub $module`, Linux values taken from a CPython 3.14 run on Linux, names as in the source module; names already defined elsewhere in the library tree were skipped).
+
+| Table file | Source module | Constants added |
+| :--- | :--- | :--- |
+| `core/lang_services/token_kinds.vtra` | token (prefix TOKEN_) | 71 |
+| `core/lang_services/inspect_constants.vtra` | inspect | 13 |
+| `core/lang_services/ast_node_kinds.vtra` | ast node kinds (prefix AST_KIND_, numbered by sorted name) | 129 |

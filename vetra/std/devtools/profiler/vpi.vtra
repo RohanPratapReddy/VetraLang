@@ -1,0 +1,79 @@
+$lang: 1;
+# vpi.vtra : facade of the devtools module `profiler` (docs/std/devtools/std-devtools-profiler-library.md). One part group per merged function area:
+#   allocation_profile: parts `allocation_profile_*` (names with the prefix `allocation_profile_`)
+#   allocation_timing: parts `allocation_timing_*` (names with the prefix `allocation_timing_`)
+#   call_count: parts `call_count_*` (names with the prefix `call_count_`)
+#   call_tree: parts `call_tree_*` (names with the prefix `call_tree_`)
+#   line_cost: parts `line_cost_*` (names with the prefix `line_cost_`)
+#   line_resource: parts `line_resource_*` (names with the prefix `line_resource_`)
+#   memory_line: parts `memory_line_*` (names with the prefix `memory_line_`)
+#   stack_sampler: parts `stack_sampler_*` (names with the prefix `stack_sampler_`)
+# Status per part: profiler/GAPS.md; names: profiler/INTERFACES.md. Import: $import: $sd::profiler;  (--root sd=<this directory>)
+
+$module: allocation_profile_errors;
+$module: allocation_profile_records;
+$module: allocation_profile_stubs;
+$module: allocation_timing_errors;
+$module: allocation_timing_measure;
+$module: allocation_timing_stubs;
+$module: call_count_errors;
+$module: call_count_statistics;
+$module: call_count_stubs;
+$module: call_tree_errors;
+$module: call_tree_frames;
+$module: call_tree_stubs;
+$module: line_cost_errors;
+$module: line_cost_stats;
+$module: line_cost_stubs;
+$module: line_resource_errors;
+$module: line_resource_core;
+$module: line_resource_stubs;
+$module: memory_line_errors;
+$module: memory_line_usage;
+$module: memory_line_stubs;
+$module: stack_sampler_errors;
+$module: stack_sampler_target;
+$module: stack_sampler_stubs;
+# exports: begin
+$export: { ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT, ERR_ALLOCATION_PROFILE_INCONSISTENT_STREAM, ERR_ALLOCATION_PROFILE_BUFFER_TOO_SMALL,
+    ERR_ALLOCATION_PROFILE_NOT_IMPLEMENTED, ERR_ALLOCATION_PROFILE_VARINT_OVERFLOW, allocation_profile_zigzag_encode, allocation_profile_zigzag_decode,
+    allocation_profile_varint_put, allocation_profile_varint_get, allocation_profile_high_water, allocation_profile_size_bucket,
+    allocation_profile_tracker_start, allocation_profile_tracker_stop, allocation_profile_run_script, allocation_profile_read_allocations,
+    allocation_profile_flamegraph, allocation_profile_table, allocation_profile_tree, allocation_profile_summary, allocation_profile_stats,
+    allocation_profile_transform, allocation_profile_live_serve, allocation_profile_attach, ERR_MEMORY_TRACE_TIMER_BUFFER_TOO_SMALL,
+    ERR_MEMORY_TRACE_TIMER_BAD_ARGUMENT, ERR_MEMORY_TRACE_TIMER_NOT_TRACING, ERR_MEMORY_TRACE_TIMER_BAD_PATTERN, ERR_MEMORY_TRACE_TIMER_NO_CLOCK,
+    ERR_MEMORY_TRACE_TIMER_NO_SNAPSHOT, ERR_MEMORY_TRACE_TIMER_BAD_STATE, ERR_MEMORY_TRACE_TIMER_NOT_IMPLEMENTED, TIMED_RUN_AUTORANGE_LIMIT_NS,
+    TIMING_TEXT_UNIT_NSEC, TIMING_TEXT_UNIT_USEC, TIMING_TEXT_UNIT_MSEC, TIMING_TEXT_UNIT_SEC, timing_text_put, timing_text_put_dec,
+    timing_text_div_round_even, timing_text_format_size_signed, timing_text_format_size, timing_text_format_size_diff, timed_run_autorange_number,
+    timed_run_autorange_done, timed_run_pick_unit, timed_run_format_time, timing_text_glob_match, memory_trace_start, memory_trace_stop,
+    memory_trace_is_tracing, memory_trace_get_traceback_limit, memory_trace_get_traced_memory, memory_trace_reset_peak, memory_trace_get_overhead_memory,
+    memory_trace_clear_traces, memory_trace_take_snapshot, memory_trace_snapshot_statistics, memory_trace_snapshot_compare_to,
+    memory_trace_snapshot_dump, memory_trace_snapshot_load, memory_trace_get_object_traceback, timed_run_timer, timed_run_repeat, timed_run_autorange,
+    timed_run_default_timer, timed_run_main, ERR_CALL_COUNT_INVALID_ARGUMENT, ERR_CALL_COUNT_UNKNOWN_SORT_KEY, ERR_CALL_COUNT_AMBIGUOUS_SORT_KEY,
+    ERR_CALL_COUNT_UNBALANCED_EVENTS, ERR_CALL_COUNT_BUFFER_TOO_SMALL, ERR_CALL_COUNT_NOT_IMPLEMENTED, CALL_COUNT_SORT_CALLS, CALL_COUNT_SORT_CUMULATIVE,
+    CALL_COUNT_SORT_FILENAME, CALL_COUNT_SORT_LINE, CALL_COUNT_SORT_NAME, CALL_COUNT_SORT_NFL, CALL_COUNT_SORT_PCALLS, CALL_COUNT_SORT_STDNAME,
+    CALL_COUNT_SORT_TIME, call_count_sort_try, call_count_sort_key, call_count_put_u64, call_count_format_ncalls, call_count_recursion_counts,
+    call_count_percall, call_count_enable, call_count_disable, call_count_run, call_count_runcall, call_count_create_stats, call_count_dump_stats,
+    call_count_load_stats, call_count_print_stats, call_count_print_callers, call_count_print_callees, call_count_stats_add, call_count_strip_dirs,
+    call_count_calibrate, call_count_main, ERR_CALL_TREE_INVALID_ARGUMENT, ERR_CALL_TREE_INCONSISTENT_TREE, ERR_CALL_TREE_NOT_IMPLEMENTED,
+    ERR_CALL_TREE_BUFFER_TOO_SMALL, CALL_TREE_DEFAULT_INTERVAL_NS, CALL_TREE_DEFAULT_FILTER_PERMILLE, call_tree_percent_x100, call_tree_should_hide,
+    call_tree_sample_count, call_tree_self_time, call_tree_start, call_tree_stop, call_tree_output_text, call_tree_output_html,
+    call_tree_output_viewer_json, call_tree_output_statistics, call_tree_open_in_browser, call_tree_run_script, ERR_LINE_COST_INVALID_ARGUMENT,
+    ERR_LINE_COST_OVERFLOW, ERR_LINE_COST_NOT_IMPLEMENTED, ERR_LINE_COST_BUFFER_TOO_SMALL, LINE_COST_DEFAULT_UNIT_NS, LINE_COST_MAX_U64,
+    line_cost_ticks_to_ns, line_cost_percent_permille, line_cost_per_hit, line_cost_merge, line_cost_hottest_line, line_cost_total_time,
+    line_cost_add_function, line_cost_enable, line_cost_disable, line_cost_run, line_cost_print_stats, line_cost_dump_stats, line_cost_load_stats,
+    line_cost_runner_main, ERR_LINE_RESOURCE_INVALID_ARGUMENT, ERR_LINE_RESOURCE_BAD_SAMPLE, ERR_LINE_RESOURCE_BUFFER_TOO_SMALL,
+    ERR_LINE_RESOURCE_NOT_IMPLEMENTED, ERR_LINE_RESOURCE_PARSE_FAILED, LINE_RESOURCE_DEFAULT_WINDOW, LINE_RESOURCE_LEAK_THRESHOLD_PERMILLE,
+    LINE_RESOURCE_DIR_NONE, LINE_RESOURCE_DIR_GROWTH, LINE_RESOURCE_DIR_SHRINK, line_resource_time_split, line_resource_growth_trigger,
+    line_resource_interpreter_fraction, line_resource_leak_probability, line_resource_is_leak, line_resource_copy_rate, line_resource_start,
+    line_resource_stop, line_resource_run_script, line_resource_sample_cpu_signal, line_resource_gpu_sample, line_resource_render_html,
+    line_resource_render_json, line_resource_optimize_with_llm, ERR_MEMORY_LINE_PROFILER_INVALID_ARGUMENT, ERR_MEMORY_LINE_PROFILER_PARSE_FAILED,
+    ERR_MEMORY_LINE_PROFILER_BUFFER_TOO_SMALL, ERR_MEMORY_LINE_PROFILER_NOT_IMPLEMENTED, memory_line_increment, memory_line_format_mib, memory_line_peak,
+    memory_line_parse_vmrss, memory_line_pages_to_kib, memory_line_memory_usage, memory_line_profile_function, memory_line_show_results, memory_line_run,
+    memory_line_plot, memory_line_list, memory_line_clean, memory_line_choose_backend, ERR_STACK_SAMPLER_INVALID_ARGUMENT,
+    ERR_STACK_SAMPLER_PARSE_FAILED, ERR_STACK_SAMPLER_UNSUPPORTED_VERSION, ERR_STACK_SAMPLER_NOT_IMPLEMENTED, ERR_STACK_SAMPLER_BUFFER_TOO_SMALL,
+    STACK_SAMPLER_PERM_R, STACK_SAMPLER_PERM_W, STACK_SAMPLER_PERM_X, STACK_SAMPLER_PERM_SHARED, STACK_SAMPLER_DEFAULT_RATE_HZ, stack_sampler_hexval,
+    stack_sampler_parse_maps_line, stack_sampler_digits, stack_sampler_parse_version, stack_sampler_version_supported, stack_sampler_line_table_line,
+    stack_sampler_interval_ns, stack_sampler_record, stack_sampler_top, stack_sampler_dump, stack_sampler_read_process_memory,
+    stack_sampler_find_interpreter_state, stack_sampler_native_unwind, stack_sampler_render_flamegraph, stack_sampler_render_viewer_json };
+# exports: end

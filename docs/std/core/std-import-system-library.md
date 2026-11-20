@@ -237,3 +237,15 @@ $var: Traversable t <- files("tools").unwrap().joinpath("data.json");
 9. `ModuleFinder.run_script` reports found and missing imports.
 10. `create_env` makes layout with config; `EnvBuilder` hooks called in order.
 11. Sealed unit with bad signature is refused.
+
+
+## Python `importlib.resources`, `importlib.machinery`, `importlib.util` name checklist (add-only)
+
+| Python name | Vetra | Decision |
+| :--- | :--- | :--- |
+| `resources.files`, `as_file`, `contents`, `is_resource`, `open_text`, `open_binary`, `read_text`, `read_binary`, `path`, `Package`, `Anchor`, `ResourceReader` | package resource access of the resource tables of this document (resources are named entries of the module's bundle; `as_file` extracts to a temporary path) | `files`, `read_text`, `read_binary`, `is_resource`, `contents` built; `as_file` subset; deprecated forms (`open_text`, `open_binary`, `path`) aliases; `ResourceReader` is a trait |
+| `machinery.ModuleSpec` | `ModuleSpec` record | built |
+| `machinery.PathFinder`, `FileFinder`, `BuiltinImporter`, `FrozenImporter`, `WindowsRegistryFinder`, `NamespaceLoader` | finder and loader kinds of the finder chain | path and file finders built; builtin and frozen map to the embedded module table; registry finder out of scope (platform entry) |
+| `machinery.SourceFileLoader`, `SourcelessFileLoader`, `ExtensionFileLoader`, `AppleFrameworkLoader` | loader kinds | source loader built; sourceless maps to compiled module files; extension loader maps to the native ffi loader; Apple framework loader out of scope |
+| `machinery.SOURCE_SUFFIXES`, `BYTECODE_SUFFIXES`, `DEBUG_BYTECODE_SUFFIXES`, `OPTIMIZED_BYTECODE_SUFFIXES`, `EXTENSION_SUFFIXES`, `all_suffixes()` | suffix tables (`.vtra`, compiled module suffix, native library suffix) | built as constants and `all_suffixes` |
+| `util.find_spec`, `spec_from_file_location`, `spec_from_loader`, `module_from_spec`, `resolve_name`, `cache_from_source`, `source_from_cache`, `source_hash`, `decode_source`, `MAGIC_NUMBER`, `LazyLoader`, `Loader` | rows of the table above (section on `importlib.util`) | `MAGIC_NUMBER` is the compiled module magic; `LazyLoader` subset (deferred execution on first attribute access is a stub) |

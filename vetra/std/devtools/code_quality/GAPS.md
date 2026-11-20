@@ -1,0 +1,286 @@
+# code_quality: status of the public names per part
+
+The module merges the parts below; each part keeps its own checklist.
+
+## Part `fast_lint` (converted from ruff)
+
+Built: the rule engine pieces that are plain bytes and integers: code shape, selector specificity, `noqa`, E501 width, exit status. Everything that needs a parsed tree, files or a terminal is a stub returning `ERR_FAST_LINT_NOT_IMPLEMENTED`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| rule code shape (letters + digits), prefix selectors, `ALL` | built | `fast_lint_code_valid`, `fast_lint_selector_match` |
+| `select`, `extend-select`, `ignore`, `extend-ignore` resolution | built | `fast_lint_rule_enabled`, `fast_lint_list_best` |
+| `per-file-ignores`, `extend-per-file-ignores` | out-of-scope | needs glob matching of paths |
+| `# noqa`, `# noqa: CODE` (exact, no prefix) | built | `fast_lint_suppress_scan`, `fast_lint_suppress_covers` |
+| `# ruff: noqa`, `# ruff: isort: skip_file`, `RUF100` unused noqa | out-of-scope | needs the whole file and the violation set |
+| E501 `line-length`, `tab-size`, URL exemption | built | `fast_lint_line_width`, `fast_lint_line_too_long` |
+| `ruff check` exit status, `--exit-zero`, `--exit-non-zero-on-fix` | built | `fast_lint_exit_code` |
+| the 800+ lint rules (E, W, F, I, N, UP, B, C4, SIM, PL, RUF, ...) | out-of-scope | each needs the AST and semantic model |
+| `--fix`, `--unsafe-fixes`, `--fix-only`, `--diff`, fix applicability | stub | `fast_lint_apply_fixes`; needs edits on source text |
+| `ruff format`, `--check`, `--line-length`, magic trailing comma, quote style | stub | `fast_lint_format_source`; needs the formatter IR |
+| isort (`I001`), `known-first-party`, `section-order` | stub | `fast_lint_import_order_sort_imports`; needs parsed imports |
+| `pyproject.toml`, `ruff.toml`, `.ruff.toml`, `extend`, `--config`, `--isolated` | stub | `fast_lint_load_config`; needs TOML and files |
+| `ruff server`, `ruff analyze graph`, `ruff clean`, `ruff rule`, `ruff linter`, `ruff config`, `ruff version`, `ruff generate-shell-completion` | stub | `fast_lint_server_run`; I/O, protocol, terminal |
+| `--output-format` (concise, full, json, junit, grouped, github, gitlab, pylint, rdjson, azure, sarif), `--statistics`, `--watch`, `--show-fixes` | out-of-scope | formatting of diagnostic lists and terminals |
+| cache (`.ruff_cache`), `--no-cache`, `--cache-dir`, `--respect-gitignore`, `--force-exclude`, `--preview` | out-of-scope | file system state |
+
+## Part `style_lint` (converted from flake8)
+
+Built: the algorithmic core that does not need a tree: noqa comments, select/ignore decision, default ignore list, three physical line checks, mccabe formula, exit code. Plugin execution, config and reporting are stubs returning `ERR_STYLE_LINT_NOT_IMPLEMENTED`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| `# noqa`, `# noqa: E501,W291` (case insensitive, prefix codes) | built | `style_lint_suppress_scan`, `style_lint_suppress_covers` |
+| `# flake8: noqa` file level | stub | needs whole file scan; not tabled |
+| --select, --ignore, --extend-select, --extend-ignore, --per-file-ignores | subset | `style_lint_decide` covers select/ignore longest prefix; per-file globbing is a stub |
+| default extend-ignore E121 E123 E126 E226 E24 E704 W503 W504 | built | `style_lint_default_ignored` |
+| --max-line-length, E501 | built | `style_lint_line_too_long` with the URL exemption |
+| W291, W293 | built | `style_lint_trailing_ws` |
+| other pycodestyle codes (E1xx indentation, E2xx whitespace, E3xx blank lines, E4xx imports, E7xx statements, W6xx) | out-of-scope | logical lines need the tokenizer output |
+| pyflakes codes F401 F811 F841 and the rest | out-of-scope | needs the AST and scopes |
+| mccabe C901, --max-complexity | subset | `style_lint_cyclomatic_complexity` formula only; graph building out-of-scope |
+| --exit-zero, --count, exit status | built | `style_lint_exit_code` |
+| --format, --show-source, --statistics, --output-file, --color, --tee, --benchmark | stub | `style_lint_format_report` |
+| --jobs, multiprocessing | stub | `style_lint_run_parallel` |
+| --config, --append-config, --isolated, setup.cfg, tox.ini, .flake8 | stub | `style_lint_load_config` |
+| plugin entry points (flake8.extension, flake8.report), --enable-extensions, --require-plugins | stub | `style_lint_plugin_load` |
+| E902 tokenize error, E999 syntax error | stub | codes `ERR_STYLE_LINT_TOKENIZE_FAILED`, `ERR_STYLE_LINT_SYNTAX_ERROR` only |
+| --version, --help, --bug-report | out-of-scope | needs strings and terminal |
+
+## Part `semantic_lint` (converted from pylint)
+
+Built: message id categories and exit bits, a ten symbol table, eleven option defaults, the evaluation formula, the pragma scanner. Checkers, astroid, plugins, rcfile, parallel runs, pyreverse and symilar are stubs returning `ERR_SEMANTIC_LINT_NOT_IMPLEMENTED`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| message categories F E W R C I and exit bits 1 2 4 8 16 32 | built | `semantic_lint_msg_bit`, `PYLINT_EXIT_*` |
+| symbols invalid-name, missing-*-docstring, line-too-long, unused-import, unused-variable, broad-exception-caught, undefined-variable, too-many-arguments | subset | `semantic_lint_symbol_find`; about 400 other messages are not tabled |
+| options max-args max-locals max-returns max-branches max-statements max-attributes max-parents max-bool-expr min-public-methods max-line-length max-module-lines | built | `semantic_lint_option_default` |
+| other options (good-names, ignore-patterns, disable, enable, load-plugins, jobs, fail-under, output-format, init-hook, ...) | stub | `semantic_lint_load_rcfile` |
+| score = 10 - (5E+W+R+C)/statements*10 | built | `semantic_lint_score_centi`, hundredths |
+| --fail-under, --fail-on, exit status folding | subset | bits and score built; folding of message lists needs lists |
+| `# pylint: disable=`, `enable=`, `disable-next=`, `skip-file` | built | `semantic_lint_pragma_scan` |
+| `disable-all`, `disable=all`, scoped pragmas, useless-suppression, bad-inline-option | out-of-scope | needs scope tracking over the tree |
+| checkers: basic, classes, design, exceptions, format, imports, logging, refactoring, similarities, spelling, stdlib, strings, typecheck, variables | out-of-scope | needs astroid trees |
+| astroid inference (`infer()`, `nodes`, `manager`, brain plugins) | stub | `semantic_lint_tree_parse` |
+| reporters text, colorized, json, json2, parseable, msvs, github | out-of-scope | needs strings and terminal |
+| plugins (`register(linter)`, `load-plugins`), `--init-hook` | stub | `semantic_lint_load_plugin` |
+| --jobs multiprocessing | stub | `semantic_lint_run_parallel` |
+| pyreverse (UML, dot, puml, mmd), symilar (duplicate-code) | stub | `semantic_lint_package_diagram`, `semantic_lint_duplicate_scan` |
+| --generate-rcfile, --list-msgs, --help-msg, --long-help | out-of-scope | needs strings and terminal |
+
+## Part `security_lint` (converted from bandit)
+
+Ids, levels, filtering, nosec and exit status are built; scanning, plugins, formatters and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| test ids `B1xx`..`B7xx` | built | `security_lint_parse_id` (syntax and family; the catalogue itself is out of scope) |
+| `-l`, `-ll`, `-lll`, `-i`, `-ii`, `-iii` | built | `security_lint_level_from_flags` |
+| severity and confidence filter, `constants.RANKING` | built | `security_lint_issue_reported` |
+| `-t/--tests`, `-s/--skip` | built | `security_lint_id_in_list` |
+| `# nosec`, `--ignore-nosec` | subset | ids matched; plugin names after nosec not matched; ignore flag is the caller's |
+| `--exit-zero`, exit status | built | `security_lint_exit_code` |
+| `BanditManager.run_tests`, discovery, `-r`, `-x` | stub | needs Python front end and files |
+| formatters `csv custom html json sarif screen txt xml yaml`, `--msg-template` | stub | needs text building |
+| `-b/--baseline`, `--ini`, `-c`, `-p` | stub | files, YAML/TOML |
+| `main` | stub | argv |
+| `BanditNodeVisitor`, `Context`, `BanditTestSet`, `BanditMetaAst` | out-of-scope | `ast` machinery |
+| plugin catalogue (`assert_used` .. `django_mark_safe`), `blacklists.calls`, `blacklists.imports` | out-of-scope | each plugin is a Python AST pattern |
+| `Issue`, `Cwe`, `utils.*`, config tables | out-of-scope | records and helpers over `ast` |
+
+## Part `code_format` (converted from black)
+
+Built: four decision rules. Black appears in the source note only in passing (ruff format replaces it), so the surface is the stable API plus the command line.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| format_str | stub | needs the parser and the recursive line splitter |
+| format_file_contents | stub | same; raises NothingChanged as a status |
+| format_file_in_place | stub | file system |
+| assert_equivalent / assert_stable | stub | need two trees |
+| main (CLI: --check, --diff, --line-length, --target-version, --skip-string-normalization, --skip-magic-trailing-comma, --preview, --fast/--safe, --include/--exclude, --quiet/--verbose, --config, --stdin-filename) | stub | needs argv strings and files |
+| default line length 88 | built | `CODE_FORMAT_DEFAULT_LINE_LENGTH`, `code_format_line_fits` |
+| magic trailing comma | subset | `code_format_magic_trailing_comma`, strings and comments not skipped |
+| empty line rules (EmptyLineTracker) | subset | `code_format_blank_lines`, no overload or comment rules |
+| string prefix normalisation | built | `code_format_normalize_prefix` |
+| Mode, TargetVersion, Feature, WriteBack | out-of-scope | enums and dataclasses of the Python API |
+| black.cache | out-of-scope | file cache in the user directory |
+| blackd (HTTP server), black-primer | out-of-scope | network service |
+
+## Part `identifier_spell` (converted from typos)
+
+Identifier splitting, token rules, locale and format names and the exit status are built; dictionaries, walking, fixing and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| `Identifier::split`, `Word`, `Case` | subset | ASCII letters only; digits and underscores are boundaries |
+| ignored tokens (hex, UUID, base64, URL, email) | subset | only the hex rule is built (`identifier_spell_looks_like_hex`) |
+| `--locale` | built | `identifier_spell_locale_parse` (the variant tables are out of scope) |
+| `--format` | built | `identifier_spell_format_parse` |
+| exit status | built | `identifier_spell_exit_code` |
+| `Dictionary::correct_ident`, `correct_word`, `Status` | stub | needs word tables and maps |
+| `check_str`, `check_bytes`, `check_path`, `check_file`, `check_filename`, `check_reader` | stub | needs files and strings |
+| `-w`, `--diff` | stub | needs files and text building |
+| `_typos.toml`, `[files]`, `[default]`, `[type.*]`, `--write-config`, `--dump-config` | stub | needs a TOML reader |
+| `main`, `--type-list`, `--identifiers`, `--words` | stub | argv and files |
+| `typos-dict`, `typos-vars`, `varcon` generated data | out-of-scope | data crates |
+| walker (`ignore` crate), `--hidden`, `--no-ignore*`, `--threads` | out-of-scope | file system traversal and threads |
+| `extend-ignore-re` family | out-of-scope | regex engine |
+| reporters `silent brief long json`, `--color` | out-of-scope | rendering |
+| `Typo`, `Message`, `PathContext`, `BrokenFile` records | out-of-scope | records over strings |
+
+## Part `word_spell` (converted from codespell)
+
+Word scanner, case rule, ignore list, dictionary line parser and exit status are built; dictionaries, file work and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| `word_regex_def`, `extract_words` | subset | ASCII word bytes only, no ignore regex blanking |
+| `fix_case` | built | `word_spell_case_kind`, `word_spell_apply_case` |
+| `-I`, `-L` ignore lists | built | `word_spell_word_in_list` |
+| dictionary line format | subset | arrow, candidate count, trailing comma flag; reason text not extracted |
+| exit status | built | `word_spell_exit_code` |
+| `build_dict`, `--builtin`, `-D` | stub | needs files and hash maps |
+| `parse_file`, `parse_lines`, `-S`, `-H`, `-f` | stub | needs files |
+| `-w` write changes | stub | needs files |
+| `main`, `parse_options` | stub | argv |
+| built-in dictionaries (`clear rare informal usage code names en-GB_to_en-US`) | out-of-scope | data files |
+| `--ignore-regex`, `--regex`, `--uri-ignore-words-list`, `--ignore-multiline-regex` | out-of-scope | regex engine |
+| `-e` encoding detection, `FileOpener` | out-of-scope | chardet |
+| `-i` interactive, `ask_for_word_fix`, `TermColors`, `Summary`, `QuietLevels` | out-of-scope | terminal |
+| `[codespell]` / `[tool.codespell]` keys | out-of-scope | INI and TOML readers |
+
+## Part `complexity_gate` (converted from xenon)
+
+The threshold policy is built on top of the radon rank tables; analysis, messages and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| rank option values (`-a`, `-m`, `-b`) | built | `complexity_gate_rank_parse` |
+| average complexity | built | `complexity_gate_average_x100` (scaled, rounded up) |
+| `find_infringements` policy (absolute, modules, average) | built | `complexity_gate_check` computes the mask from aggregates |
+| exit status | built | `complexity_gate_exit_code` |
+| `xenon.core.analyze` | stub | needs radon analysis, files |
+| `find_infringements` message list | stub | needs strings and lists (`complexity_gate_find_infringements`, `complexity_gate_messages`) |
+| `main`, `--exclude`, `--ignore`, `--no-assert`, `--version` | stub | argv, files |
+| `argparse` layer, logging | out-of-scope | host library behaviour |
+| legacy repository source (`xenon.repository`) | out-of-scope | remote protocol of an old release, not used by the policy |
+
+## Part `complexity_metric` (converted from radon)
+
+Complexity arithmetic, ranks and a line based raw counter are built; the AST visitors, floating point metrics and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| `GET_COMPLEXITY`, per construct rules | built | `complexity_metric_cyclomatic_total` over construct counts |
+| `cc_rank`, `MI_RANKS`-style tables | built | `complexity_metric_cyclomatic_rank`, `complexity_metric_cyclomatic_rank_x100` |
+| `mi_rank` | built | `complexity_metric_maintainability_rank` |
+| `raw.analyze`, `Module` | subset | loc, sloc, comments, multi, blank counted by lines; LLOC and multi line strings that are not docstrings missing |
+| `average_complexity` | stub | needs the block list (`complexity_metric_average`) |
+| `ComplexityVisitor`, `cc_visit`, `cc_visit_ast`, `sorted_results`, `add_inner_blocks` | stub | needs Python front end (`complexity_metric_cyclomatic_visit`) |
+| `h_visit`, `HalsteadVisitor`, `HalsteadReport` | stub | needs AST and `log2` (`complexity_metric_halstead`) |
+| `mi_visit`, `mi_compute` | stub | needs `ln`, `sin` (`complexity_metric_maintainability_compute`) |
+| `Harvester`, `CCHarvester`, `RawHarvester`, `MIHarvester`, `HCHarvester`, `cc`, `raw`, `mi`, `hal` commands | stub | files and text building (`complexity_metric_harvest`, `complexity_metric_main`) |
+| `Function`, `Class`, `code2ast`, `dfs` | out-of-scope | `ast` records |
+| `tokenize` based `_generate`, `_split` | out-of-scope | Python tokenizer |
+| `iter_filenames`, `explore_directories`, `strip_ipython`, `get_content` | out-of-scope | file system and notebooks |
+| `cc_to_dict`, `raw_to_dict`, `dict_to_xml`, `dict_to_codeclimate_issues`, `get_remediation_points` | out-of-scope | output formats |
+| `radon.cfg`, `setup.cfg`, `tox.ini` `[radon]` keys | out-of-scope | INI reader |
+
+## Part `import_boundary` (converted from import-linter)
+
+Name arithmetic, expressions, the layer rule, contract names and exit status are built; graph building, contract checks, configuration and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| descendant rule (`find_descendants` semantics on names) | built | `import_boundary_is_descendant` |
+| `ModuleExpression.matches`, `*`, `**` | subset | at most 16 parts; no partial wildcards inside a part |
+| `ImportExpression`, `ignore_imports` lines | built | `import_boundary_ignore_match` |
+| layer ordering, `a \| b` independent siblings | built | `import_boundary_layer_violation` (the sweep over the graph is a stub) |
+| contract `type` names `forbidden layers independence` | subset | custom dotted classes out of scope |
+| exit status | built | `import_boundary_exit_code` |
+| `grimp.build_graph`, `ImportGraph` methods (`find_shortest_chain`, `find_upstream_modules`, ...) | stub | needs Python front end, maps and graph search over strings |
+| `Contract.check`, `ContractCheck`, `find_illegal_dependencies_for_layers` | stub | needs the graph |
+| `.importlinter`, `[tool.importlinter]`, session keys | stub | INI and TOML readers |
+| `lint-imports` options, `main` | stub | argv and files |
+| Rust scanner `_rustgrimp`, cache | out-of-scope | scanner and file cache |
+| `fields.*`, `output`, `render_broken_contract` | out-of-scope | rendering and field classes |
+| `unmatched_ignore_imports_alerting`, `exhaustive`, `containers`, `allow_indirect_imports`, `as_packages` | out-of-scope | operate on the graph |
+
+## Part `dead_prune` (converted from skylos)
+
+Scoring model, quality limits, default excludes, grade and gate are built; analysis, the pruning menu and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| confidence scoring | subset | weights follow the document model, not every release of the tool |
+| `--confidence` threshold | built | `dead_prune_reported` |
+| grade | built | `dead_prune_grade` |
+| default excluded folders, `--list-default-excludes` | built | `dead_prune_is_default_excluded` |
+| quality limits `complexity`, `nesting`, `max_args`, `max_lines` | built | `dead_prune_quality_limit`, `dead_prune_quality_fired` |
+| `duplicate_strings` | stub | needs string tables |
+| `--gate`, `--strict` | built | `dead_prune_gate_exit` |
+| `Skylos.analyze`, `Analyzer` | stub | needs Python front end and files |
+| `--interactive`, `Pruner`, `--dry-run`, `--comment-out` | stub | needs terminal and file rewrite |
+| `main`, `--init`, `[tool.skylos]` | stub | argv, TOML, files |
+| `Visitor`, tree-sitter grammars | out-of-scope | parser technology |
+| `--secrets`, `--danger` scanners | out-of-scope | pattern catalogues of the original |
+| `--table`, `--tree`, `--tui`, `--json` | out-of-scope | rendering |
+
+## Part `dead_remove` (converted from deadcode)
+
+Rule table, selection, globs, exit status and span merging are built; the project scan, the fixer and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| rule codes `DC01`..`DC12` | subset | numbers recognised; message texts not stored; codes above `DC08` follow the document model |
+| `--only`, `--ignore` code lists | built | `dead_remove_code_selected` (prefix match) |
+| `--ignore-names` globs | subset | `*` and `?`, no `[seq]` |
+| exit status | built | `dead_remove_exit_code` |
+| fixer span merge | built | `dead_remove_merge_span` |
+| `Project.scan`, discovery, resolve | stub | needs Python front end and files |
+| `Fixer.apply`, `--fix`, `--dry`, diff | stub | needs files and text building |
+| `main`, `parse_args` | stub | needs argv |
+| `--ignore-names-in-files`, `--ignore-names-if-inherits-from`, `--ignore-names-if-decorated` | out-of-scope | operate on scan records (stubbed layer) |
+| `Visitor`, `Definition`, `Usage` | out-of-scope | `ast` records |
+| `Config`, `[tool.deadcode]` | out-of-scope | TOML reader and files |
+| `--no-color`, `--count`, `--quiet`, `--verbose` | out-of-scope | output rendering |
+
+## Part `unused_find` (converted from vulture)
+
+Algorithms are built; the Python parser based scan, file access and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| confidence table (`DEFAULT_CONFIDENCE`, kinds) | built | `unused_find_confidence` |
+| `_is_special_name`, `_ignore_variable` | built | `unused_find_is_special_name` |
+| `_match`, `--ignore-names`, `--exclude` globs | subset | `*` and `?` only, no `[seq]` |
+| `min_confidence` filter | built | `unused_find_reported` |
+| `Item.size`, `--sort-by-size` | subset | size built, sorting needs lists of records |
+| noqa codes `V101`..`V107`, `V201` | built | `unused_find_suppress_kind` |
+| `Vulture.scan`, `scavenge`, `get_unused_code`, `report` | stub | needs Python front end, strings, lists |
+| `--make-whitelist`, `Item.get_whitelist_string` | stub | needs string building |
+| `main`, `ExitCode` | stub | needs argv and files |
+| `LoggingNodeVisitor`, `visit_*`, `_ignore_class/function/import/method/attribute/property` | out-of-scope | `ast` visitor of Python source |
+| `get_modules`, `read_file`, `format_path`, `is_ast_string`, `condition_is_always_false/true` | out-of-scope | file system and `ast` helpers |
+| pyproject `[tool.vulture]` keys | out-of-scope | needs a TOML reader and files |
+
+## Part `dependency_check` (converted from deptry)
+
+Name normalisation, specifier arithmetic, rule numbers and exit status are built; manifests, import extraction, reports and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+
+| Name | Status | Reason |
+| :--- | :--- | :--- |
+| PEP 503 name normalisation | built | `dependency_check_normalize`, `dependency_check_names_equal` (64 byte limit for equality) |
+| specifier operators `==` `!=` `>=` `>` `<=` `<` `~=` | built | `dependency_check_op_parse`, `dependency_check_spec_satisfied` |
+| operator `===` | subset | not parsed (arbitrary equality) |
+| dotted version compare | subset | numeric components; PEP 440 pre/post/dev/local segments ignored |
+| rules `DEP001`..`DEP005` numbers | built | `dependency_check_rule_number` |
+| exit status | built | `dependency_check_exit_code` |
+| `DependencyGetter` (poetry, pdm, PEP 621, uv, requirements) | out-of-scope | TOML and file readers |
+| Rust import extractor, notebook reader | out-of-scope | needs Python source scanner and JSON |
+| `ModuleBuilder`, `importlib.metadata` mapping | out-of-scope | installed metadata |
+| `--per-rule-ignores`, `--package-module-name-map`, `noqa` handling | stub | covered by `dependency_check_check` (needs strings as values) |
+| `dependency_check_check`, `dependency_check_report`, `dependency_check_main` | stub | files, text building, argv |
+| `TextReporter`, `JSONReporter`, `--no-ansi` | out-of-scope | rendering |

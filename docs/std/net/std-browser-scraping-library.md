@@ -676,3 +676,13 @@ $bench: "parsel_css_extract_100_nodes" {
     assert_eq(out.len(), 100usize);
 }
 ```
+
+
+## Additional source libraries: browser automation (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `pyautogui` | screen, mouse and keyboard automation | desktop input injection is a platform bridge, not built; page level automation is the browser module |
+| `puppeteer` | drives a browser over its debugging protocol | browser automation sessions of the scraping module (page, element, navigation, evaluate) |

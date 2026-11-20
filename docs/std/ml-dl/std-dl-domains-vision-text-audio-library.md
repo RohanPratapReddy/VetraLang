@@ -592,3 +592,42 @@ $bench: "mel_spectrogram_10s_16k"(iterations: 100, warmup: 10) {
 | OpenCV `dnn::NMSBoxes`, `resize`, Kaldi feature pipelines (C++) | `VisionOps::nms`, `resize`, `MelSpectrogram`/`MFCC` | |
 | DJL `ImageFactory`/`Translator`, DL4J `ImagePreProcessingScaler` (Java) | `ImageTransformsV2` | |
 | Rust `image`/`imageproc`, `rustfft`, `candle-transformers` | transforms, `$std::transforms`, `DecoderOnlyLLM` | |
+
+
+## Additional source libraries: nlp llm (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `diffusers` | diffusion model pipelines | dl domain module generative pipelines |
+| `spacy` | nlp pipelines | dl domain text module (tokenize, tag, parse) |
+| `gensim` | topic and embedding models | unsupervised module plus text embeddings |
+| `llama-index` | retrieval and agent framework | langchain and langgraph doc (chains, retrievers) with `vector_index` |
+| `litellm` | one api for many model providers | model gateway of the agent orchestrators doc |
+| `sentence-transformers` | sentence embedding models | dl domain text module encoders |
+| `textblob` | simple text processing | text module helpers |
+| `fasttext` | word vectors and text classifiers | text embeddings plus linear models |
+| `flair` | sequence tagging models | dl domain text module taggers |
+| `bertopic` | topic modelling on embeddings | unsupervised module clustering over embeddings |
+| `keybert` | keyword extraction with embeddings | text embeddings plus `vector_index` |
+| `unsloth` | fast fine tuning of language models | training module fine tuning and quantization |
+| `google-genai` | client of a hosted model api | http client plus model gateway |
+| `dspy` | programs of prompts with optimizers | langchain and langgraph doc (programs of calls) |
+| `pydantic-ai` | typed agents | agent orchestrators doc with `schema_rules` |
+| `google-adk` | agent development kit | agent orchestrators doc |
+| `langfuse` | tracing of model calls | loom observability traces |
+
+
+## Additional source libraries: vision audio (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `opencv-python` | image processing and computer vision | vision domain module (filters, geometry, features) |
+| `albumentations` | image augmentation pipelines | vision domain module augmentations |
+| `pytesseract` | text recognition | vision domain module (ocr stub) |
+| `pydub` | audio editing | audio part of media formats and signals modules |
+| `webrtcvad` | voice activity detection | signals module detectors |
+| `faster-whisper` | speech recognition runtime | audio domain module (speech models) |

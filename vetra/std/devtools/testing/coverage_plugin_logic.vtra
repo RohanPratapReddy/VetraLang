@@ -1,0 +1,77 @@
+$lang: 1;
+# coverage_plugin_logic.vtra : coverage percentage with the never-0-never-100 clamps, --cov-fail-under check, missing line range compaction ("1-3, 7, 9-10").
+$import: ./coverage_plugin_errors;
+
+# coverage_plugin_cov_percent_scaled(hit, total, precision, &out) -> status : out = round(100 * hit / total) at `precision` decimals, stored as an integer scaled by 10^precision
+# (precision 0..4). total == 0 gives 100. A non-zero ratio never shows as 0 and a ratio below 100 never shows as 100 (coverage.py Numbers.pc_covered_str). Rounding is half up.
+$fn:"coverage_plugin_cov_percent_scaled"(uint64 hit, uint64 total, uint64 precision, &uint64 out) -> int64 {
+    $var: uint64 scale <- 1; $var: uint64 k <- 0; $var: uint64 v <- 0;
+    $if (precision > 4 || hit > total) { $ret ERR_COVERAGE_PLUGIN_COV_BAD_PERCENT; }
+    $while (k < precision) { scale *= 10; k += 1; }
+    $if (total == 0) { *out <- 100 * scale; $ret 0; }
+    v <- (hit * 100 * scale * 2 + total) // (total * 2);
+    $if (v == 0 && hit > 0) { v <- 1; }
+    $if (v == 100 * scale && hit < total) { v <- 100 * scale - 1; }
+    *out <- v;
+    $ret 0;
+}
+
+# coverage_plugin_cov_fail_under(percent_scaled, threshold_scaled) -> 0 or ERR_COVERAGE_PLUGIN_COV_BELOW_THRESHOLD (both at the same precision)
+$fn:"coverage_plugin_cov_fail_under"(uint64 percent_scaled, uint64 threshold_scaled) -> int64 {
+    $if (percent_scaled < threshold_scaled) { $ret ERR_COVERAGE_PLUGIN_COV_BELOW_THRESHOLD; }
+    $ret 0;
+}
+
+$fn:"coverage_plugin_put_byte"(&[uint8] out, &uint64 pos, uint8 c) -> bool {
+    $if (*pos >= out.len) { $ret false; }
+    out[*pos] <- c;
+    *pos <- *pos + 1;
+    $ret true;
+}
+
+$fn:"coverage_plugin_put_num"(&[uint8] out, &uint64 pos, uint64 v) -> bool {
+    $var: uint64 d <- 1; $var: uint64 t <- v; $var: uint64 k <- 0;
+    $while (t >= 10) { t <- t // 10; d += 1; }
+    $if (*pos + d > out.len) { $ret false; }
+    k <- d;
+    $while (k > 0) { out[*pos + k - 1] <- (48 + v % 10) as uint8; v <- v // 10; k -= 1; }
+    *pos <- *pos + d;
+    $ret true;
+}
+
+$fn:"coverage_plugin_put_run"(&[uint8] out, &uint64 pos, uint64 a, uint64 b, bool first) -> bool {
+    $if (!first) { $if (!coverage_plugin_put_byte(out, pos, ',') || !coverage_plugin_put_byte(out, pos, ' ')) { $ret false; } }
+    $if (!coverage_plugin_put_num(out, pos, a)) { $ret false; }
+    $if (b > a) { $if (!coverage_plugin_put_byte(out, pos, '-') || !coverage_plugin_put_num(out, pos, b)) { $ret false; } }
+    $ret true;
+}
+
+# coverage_plugin_cov_missing_ranges(csv, out, &outlen) -> status : csv is a strictly ascending comma separated list of line numbers ("1,2,3,7,9,10"); out receives "1-3, 7, 9-10".
+# Empty input gives an empty output. Non digits, empty tokens, a descending or repeated number, or a too small out buffer are ERR_COVERAGE_PLUGIN_COV_BAD_LINES.
+$fn:"coverage_plugin_cov_missing_ranges"(&[uint8] csv, &[uint8] out, &uint64 outlen) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 cur <- 0; $var: uint64 digits <- 0; $var: uint64 pos <- 0; $var: uint64 ra <- 0; $var: uint64 rb <- 0;
+    $var: bool have <- false; $var: bool any <- false;
+    $if (csv.len == 0) { *outlen <- 0; $ret 0; }
+    $while (i <= csv.len) {
+        $if (i < csv.len && csv[i] >= 48 && csv[i] <= 57) {
+            cur <- cur * 10 + (csv[i] - 48) as uint64; digits += 1;
+        } $else {
+            $if (i < csv.len && csv[i] != ',') { $ret ERR_COVERAGE_PLUGIN_COV_BAD_LINES; }
+            $if (digits == 0) { $ret ERR_COVERAGE_PLUGIN_COV_BAD_LINES; }
+            $if (!have) { ra <- cur; rb <- cur; have <- true; }
+            $else {
+                $if (cur <= rb) { $ret ERR_COVERAGE_PLUGIN_COV_BAD_LINES; }
+                $if (cur == rb + 1) { rb <- cur; }
+                $else {
+                    $if (!coverage_plugin_put_run(out, &pos, ra, rb, !any)) { $ret ERR_COVERAGE_PLUGIN_COV_BAD_LINES; }
+                    any <- true; ra <- cur; rb <- cur;
+                }
+            }
+            cur <- 0; digits <- 0;
+        }
+        i += 1;
+    }
+    $if (!coverage_plugin_put_run(out, &pos, ra, rb, !any)) { $ret ERR_COVERAGE_PLUGIN_COV_BAD_LINES; }
+    *outlen <- pos;
+    $ret 0;
+}

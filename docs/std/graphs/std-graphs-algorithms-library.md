@@ -1062,3 +1062,12 @@ Names ERR_GRAPH_* are added to the existing graph error enum; numbers PENDING. D
 Tests: diamond graph order, cycle reports a closed path, `done` before `get_ready` fails, adding after `prepare` fails, parallel-worker simulation completes all nodes once.
 
 - **Storage format `.vgr`**: graphs and trees are stored by the binary format of [`std-graphs-vgr-format.md`](std-graphs-vgr-format.md) (struct nodes and edges, search-order levels, inode form in memory, LOUDS/BP/delta-CSR only as storage and transport encoding); module `vetra/std/graphs/vgr`.
+
+
+## Additional source libraries: graph analysis (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `rustworkx` | fast graph algorithms | graphs algorithms module |

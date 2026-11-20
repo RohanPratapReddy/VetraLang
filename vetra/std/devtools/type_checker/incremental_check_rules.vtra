@@ -1,0 +1,150 @@
+$lang: 1;
+# incremental_check_rules.vtra : rule default levels, suppression comments (`# ty: ignore`, `# type: ignore`), source version strings, exit status (doc sections 4, 5, 6, 7).
+$import: ./incremental_check_errors;
+$const: uint64 INCREMENTAL_CHECK_LEVEL_IGNORE <- 0;
+$const: uint64 INCREMENTAL_CHECK_LEVEL_WARN <- 1;
+$const: uint64 INCREMENTAL_CHECK_LEVEL_ERROR <- 2;
+$const: uint64 INCREMENTAL_CHECK_TOOL_NONE <- 0;
+$const: uint64 INCREMENTAL_CHECK_TOOL_INCREMENTAL <- 1;
+$const: uint64 INCREMENTAL_CHECK_TOOL_TYPE <- 2;
+$const: uint64 INCREMENTAL_CHECK_IGNORE_NONE <- 0;
+$const: uint64 INCREMENTAL_CHECK_IGNORE_BLANKET <- 1;
+$const: uint64 INCREMENTAL_CHECK_IGNORE_CODED <- 2;
+
+$fn:"incremental_check_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"incremental_check_at"(&[uint8] h, uint64 pos, &[uint8] n) -> bool {
+    $var: uint64 j <- 0;
+    $if (pos + n.len > h.len) { $ret false; }
+    $while (j < n.len) { $if (h[pos + j] != n[j]) { $ret false; } j += 1; }
+    $ret true;
+}
+
+# default level of a rule (kebab-case name); unknown names return 3
+$fn:"incremental_check_rule_level"(&[uint8] r) -> uint64 {
+    $if (incremental_check_same(r, "unresolved-reference")) { $ret 2; }
+    $if (incremental_check_same(r, "unresolved-import")) { $ret 2; }
+    $if (incremental_check_same(r, "unresolved-attribute")) { $ret 2; }
+    $if (incremental_check_same(r, "invalid-assignment")) { $ret 2; }
+    $if (incremental_check_same(r, "invalid-argument-type")) { $ret 2; }
+    $if (incremental_check_same(r, "invalid-return-type")) { $ret 2; }
+    $if (incremental_check_same(r, "invalid-type-form")) { $ret 2; }
+    $if (incremental_check_same(r, "invalid-method-override")) { $ret 2; }
+    $if (incremental_check_same(r, "missing-argument")) { $ret 2; }
+    $if (incremental_check_same(r, "too-many-positional-arguments")) { $ret 2; }
+    $if (incremental_check_same(r, "unknown-argument")) { $ret 2; }
+    $if (incremental_check_same(r, "unsupported-operator")) { $ret 2; }
+    $if (incremental_check_same(r, "not-subscriptable")) { $ret 2; }
+    $if (incremental_check_same(r, "not-iterable")) { $ret 2; }
+    $if (incremental_check_same(r, "call-non-callable")) { $ret 2; }
+    $if (incremental_check_same(r, "index-out-of-bounds")) { $ret 2; }
+    $if (incremental_check_same(r, "no-matching-overload")) { $ret 2; }
+    $if (incremental_check_same(r, "possibly-unresolved-reference")) { $ret 1; }
+    $if (incremental_check_same(r, "possibly-missing-attribute")) { $ret 1; }
+    $if (incremental_check_same(r, "redundant-cast")) { $ret 1; }
+    $if (incremental_check_same(r, "undefined-reveal")) { $ret 1; }
+    $if (incremental_check_same(r, "deprecated")) { $ret 1; }
+    $if (incremental_check_same(r, "division-by-zero")) { $ret 0; }
+    $if (incremental_check_same(r, "unused-ignore-comment")) { $ret 0; }
+    $if (incremental_check_same(r, "possibly-unbound-implicit-call")) { $ret 0; }
+    $ret 3;
+}
+
+# `#`, blanks, `ty:` or `type:`, blanks, `ignore`; kind blanket or coded (`[` follows; after = index after it)
+$fn:"incremental_check_ignore_scan"(&[uint8] line, &uint64 tool, &uint64 kind, &uint64 after) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 t <- 0;
+    *tool <- 0;
+    *kind <- 0;
+    *after <- 0;
+    $while (i < line.len) {
+        $if (line[i] == 35) {
+            j <- i + 1;
+            $while (j < line.len && line[j] == 32) { j += 1; }
+            t <- 0;
+            $if (incremental_check_at(line, j, "ty:")) { t <- 1; j += 3; }
+            $else $if (incremental_check_at(line, j, "type:")) { t <- 2; j += 5; }
+            $if (t != 0) {
+                $while (j < line.len && line[j] == 32) { j += 1; }
+                $if (incremental_check_at(line, j, "ignore")) {
+                    j += 6;
+                    *tool <- t;
+                    *kind <- 1;
+                    *after <- j;
+                    $if (j < line.len && line[j] == 91) { *kind <- 2; *after <- j + 1; }
+                    $ret 0;
+                }
+            }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# suppressed? `type: ignore` (respect-type-ignore-comments) and a blanket `ty: ignore` cover all rules; `ty: ignore[a, b]` needs the exact rule
+$fn:"incremental_check_ignore_covers"(&[uint8] line, &[uint8] rule, bool respect_type_ignore, &uint64 covered) -> int64 {
+    $var: uint64 tool <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 s <- 0;
+    *covered <- 0;
+    incremental_check_ignore_scan(line, &tool, &kind, &p);
+    $if (tool == 0) { $ret 0; }
+    $if (tool == 2) { $if (respect_type_ignore) { *covered <- 1; } $ret 0; }
+    $if (kind == 1) { *covered <- 1; $ret 0; }
+    s <- p;
+    $while (p < line.len && line[p] != 93) {
+        $if (line[p] == 44) {
+            $if (incremental_check_same(line[s:p], rule)) { *covered <- 1; }
+            p += 1;
+            $while (p < line.len && line[p] == 32) { p += 1; }
+            s <- p;
+        }
+        $else { p += 1; }
+    }
+    $if (p == line.len) { $ret ERR_INCREMENTAL_CHECK_BAD_IGNORE; }
+    $if (incremental_check_same(line[s:p], rule)) { *covered <- 1; }
+    $ret 0;
+}
+
+# "3.13" -> 313 (major * 100 + minor); a micro part is accepted and dropped ("3.12.4" -> 312); anything else is ERR_INCREMENTAL_CHECK_BAD_VERSION
+$fn:"incremental_check_parse_version"(&[uint8] v, &uint64 packed) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 major <- 0;
+    $var: uint64 minor <- 0;
+    $var: uint64 nd <- 0;
+    *packed <- 0;
+    $while (i < v.len && v[i] >= 48 && v[i] <= 57) { major <- major * 10 + (v[i] - 48); i += 1; nd += 1; }
+    $if (nd == 0 || nd > 2 || i >= v.len || v[i] != 46) { $ret ERR_INCREMENTAL_CHECK_BAD_VERSION; }
+    i += 1;
+    nd <- 0;
+    $while (i < v.len && v[i] >= 48 && v[i] <= 57) { minor <- minor * 10 + (v[i] - 48); i += 1; nd += 1; }
+    $if (nd == 0 || nd > 2) { $ret ERR_INCREMENTAL_CHECK_BAD_VERSION; }
+    $if (i < v.len) {
+        $if (v[i] != 46 || i + 1 >= v.len) { $ret ERR_INCREMENTAL_CHECK_BAD_VERSION; }
+        i += 1;
+        $while (i < v.len) { $if (v[i] < 48 || v[i] > 57) { $ret ERR_INCREMENTAL_CHECK_BAD_VERSION; } i += 1; }
+    }
+    *packed <- major * 100 + minor;
+    $ret 0;
+}
+
+# supported range of the `python-version` setting: 3.7 .. 3.14
+$fn:"incremental_check_version_supported"(uint64 packed) -> bool {
+    $ret packed >= 307 && packed <= 314;
+}
+
+# `ty check`: 0 clean (or --exit-zero), 1 errors (warnings count with --error-on-warning), 2 abnormal failure
+$fn:"incremental_check_exit_code"(uint64 errors, uint64 warnings, bool error_on_warning, bool exit_zero, bool failed) -> int64 {
+    $if (failed) { $ret 2; }
+    $if (exit_zero) { $ret 0; }
+    $if (errors > 0) { $ret 1; }
+    $if (error_on_warning && warnings > 0) { $ret 1; }
+    $ret 0;
+}

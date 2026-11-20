@@ -1223,3 +1223,13 @@ Integer-only conversions are provided as the primary API (fixed-point channels i
 
 Decisions: the integer form rounds to nearest, ties away from zero; known-answer tests tolerate one unit; no `colorsys`-specific struct is added (tuples map to existing `LinearRgb`/`SrgbColor8` via explicit conversion helpers `color_from_srgb8`, `color_to_srgb8`).
 Tests added: Python reference vectors for the six pairs on the eight corner colors and grays; round trip within one unit over a stride sweep of the 16-bit cube; hue wrap and clamp behaviour; float gate compile-out check.
+
+
+## Additional source libraries: gui graphics (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `wxWidgets` | native widget toolkit | gui toolkits are decision entries (native gui module of devtools owned elsewhere) |
+| `Assimp` | loads many 3d model formats | `model_formats` headers plus mesh loaders (stubs) |

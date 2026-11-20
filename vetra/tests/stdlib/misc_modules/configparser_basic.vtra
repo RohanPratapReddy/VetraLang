@@ -1,0 +1,34 @@
+$lang: 1;
+# configparser_basic : known answers for configparser (Python RawConfigParser reference values).
+$import: $tk::testkit;
+$import: $sc::configparser;
+$buf[uint8:1024] store;
+$buf[uint64:140] ent;
+$buf[uint8:64] o;
+$fn:"main"() -> int64 {
+    $var: ConfigParser c; $var: uint64 n <- 0; $var: uint64 el <- 0; $var: int64 v <- 0; $var: bool bl <- false; $var: uint64 i <- 0;
+    tk_init();
+    cfg_init(&c, store[0:1024], ent[0:140]);
+    tk_check("read", cfg_read_string(&c, "# c\n[DEFAULT]\nColor = red\n[Main]\nName: Foo Bar\ncount = 42\nflag=Yes\nmulti = line1\n   line2\n; skip\n[Empty]\n", &el) == CFG_OK);
+    tk_check("sections", cfg_section_count(&c) == 2 && cfg_section_at(&c, 0, o[0:64]) == 4 && cfg_section_at(&c, 1, o[0:64]) == 5);
+    tk_check("has", cfg_has_section(&c, "Main") && !cfg_has_section(&c, "Nope") && cfg_has_option(&c, "Empty", "color") && cfg_has_option(&c, "Main", "NAME"));
+    tk_check("get_space", cfg_get(&c, "Main", "name", o[0:64], &n) == CFG_OK); tk_label("name"); tk_bytes(o[0:n]); tk_nl();
+    tk_check("get_multi", cfg_get(&c, "Main", "multi", o[0:64], &n) == CFG_OK && n == 11); tk_label("multi"); i <- 0; $while (i < n) { $if (o[i] == 10) { tk_str("|"); } $if (o[i] != 10) { tk_bytes(o[i:i + 1]); } i += 1; } tk_nl();
+    tk_check("default", cfg_get(&c, "Main", "color", o[0:64], &n) == CFG_OK && n == 3);
+    tk_check("getint", cfg_getint(&c, "Main", "count", &v) == CFG_OK && v == 42);
+    tk_check("getboolean", cfg_getboolean(&c, "Main", "flag", &bl) == CFG_OK && bl);
+    tk_check("bad_value", cfg_getint(&c, "Main", "name", &v) == CFG_ERR_VALUE && cfg_getboolean(&c, "Main", "name", &bl) == CFG_ERR_VALUE);
+    tk_check("lookup_errors", cfg_get(&c, "Zip", "x", o[0:64], &n) == CFG_ERR_NO_SECTION && cfg_get(&c, "Main", "x", o[0:64], &n) == CFG_ERR_NO_OPTION);
+    tk_check("option_count", cfg_option_count(&c, "Main") == 4 && cfg_option_at(&c, "Main", 0, o[0:64]) == 4);
+    tk_check("set_remove", cfg_set(&c, "Empty", "K", "v") == CFG_OK && cfg_get(&c, "Empty", "k", o[0:64], &n) == CFG_OK && n == 1 && cfg_remove_option(&c, "Empty", "k") == CFG_OK && cfg_option_count(&c, "Empty") == 0);
+    tk_check("remove_section", cfg_remove_section(&c, "Main") == CFG_OK && !cfg_has_section(&c, "Main") && cfg_section_count(&c) == 1);
+    cfg_init(&c, store[0:1024], ent[0:140]);
+    tk_check("missing_header", cfg_read_string(&c, "a=1\n", &el) == CFG_ERR_MISSING_SECTION_HEADER && el == 1);
+    cfg_init(&c, store[0:1024], ent[0:140]);
+    tk_check("dup_option", cfg_read_string(&c, "[s]\nx=1\nx=2\n", &el) == CFG_ERR_DUPLICATE_OPTION && el == 3);
+    cfg_init(&c, store[0:1024], ent[0:140]);
+    tk_check("dup_section", cfg_read_string(&c, "[s]\n[s]\n", &el) == CFG_ERR_DUPLICATE_SECTION);
+    cfg_init(&c, store[0:1024], ent[0:140]);
+    tk_check("no_value", cfg_read_string(&c, "[s]\nnovalue\n", &el) == CFG_ERR_PARSING);
+    $ret tk_finish();
+}

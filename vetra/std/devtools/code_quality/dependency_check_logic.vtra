@@ -1,0 +1,125 @@
+$lang: 1;
+# dependency_check_logic.vtra : dependency_check PEP 503 names, specifier operators, dotted version compare, rule numbers (doc sections 3.1, 3.2, 3.3).
+$import: ./dependency_check_errors;
+
+# lower case, runs of - _ . become one -, edges trimmed
+$fn:"dependency_check_normalize"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 w <- 0; $var: uint64 sep <- 0;
+    $while (i < s.len) {
+        $var: uint8 c <- s[i];
+        $if (c == 45 || c == 95 || c == 46) { sep <- 1; }
+        $else {
+            $if (sep == 1 && w > 0) {
+                $if (w >= out.len) { $ret ERR_DEPENDENCY_CHECK_BUFFER_TOO_SMALL; }
+                out[w] <- 45; w += 1;
+            }
+            sep <- 0;
+            $if (c >= 65 && c <= 90) { c <- c + 32; }
+            $if (w >= out.len) { $ret ERR_DEPENDENCY_CHECK_BUFFER_TOO_SMALL; }
+            out[w] <- c; w += 1;
+        }
+        i += 1;
+    }
+    *len <- w;
+    $ret 0;
+}
+
+# names longer than 64 bytes after normalisation compare as different
+$fn:"dependency_check_names_equal"(&[uint8] a, &[uint8] b) -> uint64 {
+    $var: Arr[uint8:64] na; $var: Arr[uint8:64] nb;
+    $var: uint64 la <- 0; $var: uint64 lb <- 0; $var: uint64 i <- 0;
+    $if (dependency_check_normalize(a, na[0:64], &la) != 0) { $ret 0; }
+    $if (dependency_check_normalize(b, nb[0:64], &lb) != 0) { $ret 0; }
+    $if (la != lb) { $ret 0; }
+    $while (i < la) { $if (na[i] != nb[i]) { $ret 0; } i += 1; }
+    $ret 1;
+}
+
+# operators: 0 == 1 != 2 >= 3 > 4 <= 5 < 6 ~=
+$fn:"dependency_check_op_parse"(&[uint8] t, &uint64 op) -> int64 {
+    $if (t.len == 2 && t[1] == 61) {
+        $if (t[0] == 61) { *op <- 0; $ret 0; }
+        $if (t[0] == 33) { *op <- 1; $ret 0; }
+        $if (t[0] == 62) { *op <- 2; $ret 0; }
+        $if (t[0] == 60) { *op <- 4; $ret 0; }
+        $if (t[0] == 126) { *op <- 6; $ret 0; }
+    }
+    $if (t.len == 1 && t[0] == 62) { *op <- 3; $ret 0; }
+    $if (t.len == 1 && t[0] == 60) { *op <- 5; $ret 0; }
+    $ret ERR_DEPENDENCY_CHECK_BAD_OPERATOR;
+}
+
+# number of dotted components (0 for empty text)
+$fn:"dependency_check_component_count"(&[uint8] v) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 1;
+    $if (v.len == 0) { $ret 0; }
+    $while (i < v.len) { $if (v[i] == 46) { n += 1; } i += 1; }
+    $ret n;
+}
+
+# idx-th dotted component; digits after the first non digit of a component are ignored; missing component is 0
+$fn:"dependency_check_component"(&[uint8] v, uint64 idx) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 seg <- 0; $var: uint64 acc <- 0; $var: uint64 stop <- 0;
+    $while (i <= v.len) {
+        $if (i == v.len || v[i] == 46) {
+            $if (seg == idx) { $ret acc; }
+            seg += 1; acc <- 0; stop <- 0;
+        }
+        $else {
+            $if (v[i] >= 48 && v[i] <= 57 && stop == 0) { acc <- acc * 10 + ((v[i]) as uint64 - 48); }
+            $else { stop <- 1; }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# order: 0 a < b, 1 equal, 2 a > b
+$fn:"dependency_check_version_cmp"(&[uint8] a, &[uint8] b, &uint64 order) -> int64 {
+    $var: uint64 na <- dependency_check_component_count(a); $var: uint64 nb <- dependency_check_component_count(b);
+    $var: uint64 n <- na; $var: uint64 k <- 0;
+    $if (na == 0 || nb == 0) { $ret ERR_DEPENDENCY_CHECK_BAD_VERSION; }
+    $if (nb > n) { n <- nb; }
+    $while (k < n) {
+        $var: uint64 x <- dependency_check_component(a, k); $var: uint64 y <- dependency_check_component(b, k);
+        $if (x < y) { *order <- 0; $ret 0; }
+        $if (x > y) { *order <- 2; $ret 0; }
+        k += 1;
+    }
+    *order <- 1;
+    $ret 0;
+}
+
+# does version satisfy `op bound`; ~= keeps every component but the last of bound fixed
+$fn:"dependency_check_spec_satisfied"(uint64 op, &[uint8] version, &[uint8] bound, &uint64 ok) -> int64 {
+    $var: uint64 ord <- 1;
+    $if (op > 6) { $ret ERR_DEPENDENCY_CHECK_BAD_OPERATOR; }
+    $if (dependency_check_version_cmp(version, bound, &ord) != 0) { $ret ERR_DEPENDENCY_CHECK_BAD_VERSION; }
+    *ok <- 0;
+    $if (op == 0 && ord == 1) { *ok <- 1; }
+    $if (op == 1 && ord != 1) { *ok <- 1; }
+    $if (op == 2 && ord != 0) { *ok <- 1; }
+    $if (op == 3 && ord == 2) { *ok <- 1; }
+    $if (op == 4 && ord != 2) { *ok <- 1; }
+    $if (op == 5 && ord == 0) { *ok <- 1; }
+    $if (op == 6) {
+        $var: uint64 nb <- dependency_check_component_count(bound); $var: uint64 k <- 0; $var: uint64 same <- 1;
+        $if (ord == 0 || nb < 2) { $ret 0; }
+        $while (k + 1 < nb) { $if (dependency_check_component(version, k) != dependency_check_component(bound, k)) { same <- 0; } k += 1; }
+        *ok <- same;
+    }
+    $ret 0;
+}
+
+# "DEP003" -> 3 ; valid 1..5
+$fn:"dependency_check_rule_number"(&[uint8] s, &uint64 num) -> int64 {
+    $if (s.len != 6 || s[0] != 68 || s[1] != 69 || s[2] != 80 || s[3] != 48 || s[4] != 48) { $ret ERR_DEPENDENCY_CHECK_BAD_RULE; }
+    $if (s[5] < 49 || s[5] > 53) { $ret ERR_DEPENDENCY_CHECK_BAD_RULE; }
+    *num <- (s[5]) as uint64 - 48;
+    $ret 0;
+}
+
+$fn:"dependency_check_exit_code"(uint64 violations) -> uint64 {
+    $if (violations == 0) { $ret 0; }
+    $ret 1;
+}

@@ -1,0 +1,139 @@
+$lang: 1;
+# svg.vtra : integer geometry charts written as SVG text into a caller buffer. Values are int64 (scale them first for fractions).
+# Statuses: 0 ok, 1 = ERR_CHART_FULL (output too small), 2 = ERR_CHART_EMPTY (no data), 3 = ERR_CHART_RANGE (bad size, bin count or negative bar), 4 = ERR_CHART_LENGTH
+# (x and y lengths differ, or cells do not fill rows * cols).
+$const: int64 CHART_OK <- 0;
+$const: int64 CHART_ERR_FULL <- 1;
+$const: int64 CHART_ERR_EMPTY <- 2;
+$const: int64 CHART_ERR_RANGE <- 3;
+$const: int64 CHART_ERR_LENGTH <- 4;
+$const: int64 CHART_MARGIN <- 20;
+$struct:SvgWriter {
+    &[uint8] buf;
+    uint64 n;
+    bool ok;
+}
+$fn:"sw_init"(&SvgWriter w, &[uint8] buf) { w.buf <- buf; w.n <- 0; w.ok <- true; $ret; }
+$fn:"sw_str"(&SvgWriter w, &[uint8] t) {
+    $var: uint64 i <- 0;
+    $if (w.n + t.len > w.buf.len) { w.ok <- false; $ret; }
+    $while (i < t.len) { w.buf[w.n + i] <- t[i]; i += 1; }
+    w.n += t.len;
+    $ret;
+}
+$fn:"sw_i64"(&SvgWriter w, int64 v) {
+    $var: Arr[uint8:24] d; $var: uint64 k <- 24; $var: uint64 u <- 0;
+    $if (v < 0) { sw_str(w, "-"); u <- (0 - v) as uint64; }
+    $if (v >= 0) { u <- v as uint64; }
+    $if (u == 0) { k -= 1; d[k] <- 48; }
+    $while (u > 0) { k -= 1; d[k] <- (48 + u % 10) as uint8; u <- u // 10; }
+    sw_str(w, d[k:24]);
+    $ret;
+}
+# attribute name="value" with an integer value
+$fn:"sw_attr"(&SvgWriter w, &[uint8] name, int64 v) { sw_str(w, " "); sw_str(w, name); sw_str(w, "=\""); sw_i64(w, v); sw_str(w, "\""); $ret; }
+$fn:"sw_open"(&SvgWriter w, int64 width, int64 height) {
+    sw_str(w, "<svg xmlns=\"http://www.w3.org/2000/svg\""); sw_attr(w, "width", width); sw_attr(w, "height", height); sw_str(w, ">");
+    sw_str(w, "<line"); sw_attr(w, "x1", CHART_MARGIN); sw_attr(w, "y1", height - CHART_MARGIN); sw_attr(w, "x2", width - CHART_MARGIN); sw_attr(w, "y2", height - CHART_MARGIN); sw_str(w, " stroke=\"black\"/>");
+    sw_str(w, "<line"); sw_attr(w, "x1", CHART_MARGIN); sw_attr(w, "y1", CHART_MARGIN); sw_attr(w, "x2", CHART_MARGIN); sw_attr(w, "y2", height - CHART_MARGIN); sw_str(w, " stroke=\"black\"/>");
+    $ret;
+}
+$fn:"sw_finish"(&SvgWriter w, &uint64 len) -> int64 {
+    sw_str(w, "</svg>");
+    $if (!w.ok) { $ret CHART_ERR_FULL; }
+    *len <- w.n;
+    $ret CHART_OK;
+}
+# chart_scale(v, dmin, dmax, pmin, pmax): linear map of the domain onto the pixel range, rounded toward zero; a degenerate domain maps to pmin
+$fn:"chart_scale"(int64 v, int64 dmin, int64 dmax, int64 pmin, int64 pmax) -> int64 {
+    $if (dmax == dmin) { $ret pmin; }
+    $ret pmin + ((v - dmin) * (pmax - pmin)) // (dmax - dmin);
+}
+$fn:"chart_min"(&[int64] a) -> int64 { $var: int64 m <- a[0]; $var: uint64 i <- 1; $while (i < a.len) { $if (a[i] < m) { m <- a[i]; } i += 1; } $ret m; }
+$fn:"chart_max"(&[int64] a) -> int64 { $var: int64 m <- a[0]; $var: uint64 i <- 1; $while (i < a.len) { $if (a[i] > m) { m <- a[i]; } i += 1; } $ret m; }
+# histogram: equal width bins over [min, max], the last bin includes max (the usual convention); counts has one slot per bin; lo and hi report the range
+$fn:"chart_histogram"(&[int64] values, uint64 nbins, &[uint64] counts, &int64 lo, &int64 hi) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 b <- 0; $var: int64 mn <- 0; $var: int64 mx <- 0;
+    $if (values.len == 0) { $ret CHART_ERR_EMPTY; }
+    $if (nbins == 0 || counts.len < nbins) { $ret CHART_ERR_RANGE; }
+    mn <- chart_min(values); mx <- chart_max(values); *lo <- mn; *hi <- mx;
+    $while (i < nbins) { counts[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < values.len) {
+        $if (mx == mn) { b <- 0; }
+        $if (mx != mn) { b <- (((values[i] - mn) as uint64) * nbins) // ((mx - mn) as uint64); $if (b >= nbins) { b <- nbins - 1; } }
+        counts[b] += 1; i += 1;
+    }
+    $ret CHART_OK;
+}
+# bar chart of non negative values; bars are evenly spaced inside the margins
+$fn:"chart_bar_svg"(&[int64] values, int64 width, int64 height, &[uint8] out, &uint64 len) -> int64 {
+    $var: SvgWriter w; $var: uint64 i <- 0; $var: int64 slot <- 0; $var: int64 h <- 0; $var: int64 mx <- 0; $var: int64 x <- 0;
+    $if (values.len == 0) { $ret CHART_ERR_EMPTY; }
+    $if (width <= 2 * CHART_MARGIN + values.len as int64 || height <= 2 * CHART_MARGIN) { $ret CHART_ERR_RANGE; }
+    $while (i < values.len) { $if (values[i] < 0) { $ret CHART_ERR_RANGE; } i += 1; }
+    mx <- chart_max(values); $if (mx == 0) { mx <- 1; }
+    sw_init(&w, out); sw_open(&w, width, height);
+    slot <- (width - 2 * CHART_MARGIN) // values.len as int64; i <- 0;
+    $while (i < values.len) {
+        h <- chart_scale(values[i], 0, mx, 0, height - 2 * CHART_MARGIN); x <- CHART_MARGIN + (i as int64) * slot;
+        sw_str(&w, "<rect"); sw_attr(&w, "x", x + 1); sw_attr(&w, "y", height - CHART_MARGIN - h); sw_attr(&w, "width", slot - 2); sw_attr(&w, "height", h); sw_str(&w, " fill=\"steelblue\"/>");
+        i += 1;
+    }
+    $ret sw_finish(&w, len);
+}
+# the pixel position of point i of a series scaled to the plot area (y grows upward)
+$fn:"chart_px"(int64 v, int64 dmin, int64 dmax, int64 size, bool vertical) -> int64 {
+    $if (vertical) { $ret chart_scale(v, dmin, dmax, size - CHART_MARGIN, CHART_MARGIN); }
+    $ret chart_scale(v, dmin, dmax, CHART_MARGIN, size - CHART_MARGIN);
+}
+$fn:"chart_line_svg"(&[int64] xs, &[int64] ys, int64 width, int64 height, &[uint8] out, &uint64 len) -> int64 {
+    $var: SvgWriter w; $var: uint64 i <- 0; $var: int64 x0 <- 0; $var: int64 x1 <- 0; $var: int64 y0 <- 0; $var: int64 y1 <- 0;
+    $if (xs.len == 0) { $ret CHART_ERR_EMPTY; }
+    $if (xs.len != ys.len) { $ret CHART_ERR_LENGTH; }
+    $if (width <= 2 * CHART_MARGIN || height <= 2 * CHART_MARGIN) { $ret CHART_ERR_RANGE; }
+    x0 <- chart_min(xs); x1 <- chart_max(xs); y0 <- chart_min(ys); y1 <- chart_max(ys);
+    sw_init(&w, out); sw_open(&w, width, height);
+    sw_str(&w, "<polyline fill=\"none\" stroke=\"steelblue\" points=\"");
+    $while (i < xs.len) {
+        $if (i > 0) { sw_str(&w, " "); }
+        sw_i64(&w, chart_px(xs[i], x0, x1, width, false)); sw_str(&w, ","); sw_i64(&w, chart_px(ys[i], y0, y1, height, true));
+        i += 1;
+    }
+    sw_str(&w, "\"/>");
+    $ret sw_finish(&w, len);
+}
+$fn:"chart_scatter_svg"(&[int64] xs, &[int64] ys, int64 width, int64 height, int64 radius, &[uint8] out, &uint64 len) -> int64 {
+    $var: SvgWriter w; $var: uint64 i <- 0; $var: int64 x0 <- 0; $var: int64 x1 <- 0; $var: int64 y0 <- 0; $var: int64 y1 <- 0;
+    $if (xs.len == 0) { $ret CHART_ERR_EMPTY; }
+    $if (xs.len != ys.len) { $ret CHART_ERR_LENGTH; }
+    $if (width <= 2 * CHART_MARGIN || height <= 2 * CHART_MARGIN || radius <= 0) { $ret CHART_ERR_RANGE; }
+    x0 <- chart_min(xs); x1 <- chart_max(xs); y0 <- chart_min(ys); y1 <- chart_max(ys);
+    sw_init(&w, out); sw_open(&w, width, height);
+    $while (i < xs.len) {
+        sw_str(&w, "<circle"); sw_attr(&w, "cx", chart_px(xs[i], x0, x1, width, false)); sw_attr(&w, "cy", chart_px(ys[i], y0, y1, height, true)); sw_attr(&w, "r", radius); sw_str(&w, " fill=\"steelblue\"/>");
+        i += 1;
+    }
+    $ret sw_finish(&w, len);
+}
+# heat map: rows * cols cells, gray level 255 (minimum) to 0 (maximum)
+$fn:"chart_heatmap_svg"(&[int64] cells, uint64 rows, uint64 cols, int64 cell, &[uint8] out, &uint64 len) -> int64 {
+    $var: SvgWriter w; $var: uint64 r <- 0; $var: uint64 c <- 0; $var: int64 mn <- 0; $var: int64 mx <- 0; $var: int64 g <- 0;
+    $if (cells.len == 0 || rows == 0 || cols == 0) { $ret CHART_ERR_EMPTY; }
+    $if (cells.len != rows * cols) { $ret CHART_ERR_LENGTH; }
+    $if (cell <= 0) { $ret CHART_ERR_RANGE; }
+    mn <- chart_min(cells); mx <- chart_max(cells);
+    sw_init(&w, out);
+    sw_str(&w, "<svg xmlns=\"http://www.w3.org/2000/svg\""); sw_attr(&w, "width", (cols as int64) * cell); sw_attr(&w, "height", (rows as int64) * cell); sw_str(&w, ">");
+    $while (r < rows) {
+        c <- 0;
+        $while (c < cols) {
+            g <- 255 - chart_scale(cells[r * cols + c], mn, mx, 0, 255);
+            sw_str(&w, "<rect"); sw_attr(&w, "x", (c as int64) * cell); sw_attr(&w, "y", (r as int64) * cell); sw_attr(&w, "width", cell); sw_attr(&w, "height", cell);
+            sw_str(&w, " fill=\"rgb("); sw_i64(&w, g); sw_str(&w, ","); sw_i64(&w, g); sw_str(&w, ","); sw_i64(&w, g); sw_str(&w, ")\"/>");
+            c += 1;
+        }
+        r += 1;
+    }
+    $ret sw_finish(&w, len);
+}

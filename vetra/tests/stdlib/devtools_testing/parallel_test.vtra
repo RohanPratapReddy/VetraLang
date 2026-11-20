@@ -1,0 +1,30 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::testing;
+$fn:"np"(str s) {
+    $var: uint64 n <- 0; $var: int64 st <- 0;
+    st <- parallel_test_parse_numprocesses(s, 4, 8, &n);
+    tk_i64(st); tk_str(" "); tk_u64(n); tk_nl();
+    $ret;
+}
+$fn:"sk"(str id, uint64 mode) {
+    $var: uint64 s <- 0; $var: uint64 l <- 0; $var: int64 st <- 0;
+    st <- parallel_test_scope_key(id, mode, &s, &l);
+    tk_i64(st); tk_str(" "); tk_u64(s); tk_str(" "); tk_u64(l); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[uint64:4] ld; $var: uint64 n <- 0; $var: uint64 m <- 0;
+    tk_init();
+    np("auto"); np("logical"); np("3"); np("0"); np("x"); np(""); np("12a"); np("1234567890");
+    tk_i64(parallel_test_parse_dist("loadscope", &m)); tk_str(" "); tk_u64(m); tk_str(" "); tk_i64(parallel_test_parse_dist("worksteal", &m)); tk_str(" "); tk_u64(m); tk_str(" ");
+    tk_i64(parallel_test_parse_dist("no", &m)); tk_str(" "); tk_u64(m); tk_str(" "); tk_i64(parallel_test_parse_dist("fast", &m)); tk_nl();
+    tk_u64(parallel_test_initial_batch(100, 4)); tk_str(" "); tk_u64(parallel_test_initial_batch(10, 4)); tk_str(" "); tk_u64(parallel_test_initial_batch(1000, 2)); tk_str(" "); tk_u64(parallel_test_initial_batch(5, 0)); tk_str(" "); tk_u64(parallel_test_each_total(7, 3)); tk_nl();
+    sk("t/a.py::Cls::test_x[1]", PARALLEL_TEST_DIST_LOADFILE); sk("t/a.py::Cls::test_x", PARALLEL_TEST_DIST_LOADSCOPE); sk("t/a.py::test_x", PARALLEL_TEST_DIST_LOADSCOPE); sk("t/a.py::test_x@grp", PARALLEL_TEST_DIST_LOADGROUP);
+    sk("t/a.py::test_x", PARALLEL_TEST_DIST_LOADGROUP); sk("t/a.py::test_x", PARALLEL_TEST_DIST_LOAD);
+    ld[0] <- 5; ld[1] <- 2; ld[2] <- 2; ld[3] <- 9;
+    tk_i64(parallel_test_least_loaded(ld[0:4], &n)); tk_str(" "); tk_u64(n); tk_str(" "); tk_i64(parallel_test_least_loaded(ld[0:0], &n)); tk_nl();
+    tk_i64(parallel_test_spawn_workers(1, &n)); tk_str(" "); tk_i64(parallel_test_schedule(0, &n)); tk_str(" "); tk_i64(parallel_test_worker_restart(0)); tk_str(" ");
+    tk_i64(parallel_test_worker_input(0, "", &n)); tk_str(" "); tk_i64(parallel_test_steal(0, 1, &n)); tk_nl();
+    $ret tk_finish();
+}

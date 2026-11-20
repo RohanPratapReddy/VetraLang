@@ -1,0 +1,26 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::editor_support;
+$buf[uint8:64] ob;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    tk_init();
+    tk_u64(syntax_highlight_token_parent(SYNTAX_HIGHLIGHT_T_STRING_DOUBLE)); tk_str(" "); tk_u64(syntax_highlight_token_parent(SYNTAX_HIGHLIGHT_T_NUMBER_INTEGER)); tk_str(" ");
+    tk_u64(syntax_highlight_token_parent(SYNTAX_HIGHLIGHT_T_COMMENT_SINGLE)); tk_str(" "); tk_u64(syntax_highlight_token_parent(SYNTAX_HIGHLIGHT_T_NAME)); tk_nl();
+    tk_check("sub1", syntax_highlight_token_is_subtype(SYNTAX_HIGHLIGHT_T_STRING_DOUBLE, SYNTAX_HIGHLIGHT_T_LITERAL));
+    tk_check("sub2", !syntax_highlight_token_is_subtype(SYNTAX_HIGHLIGHT_T_KEYWORD_CONSTANT, SYNTAX_HIGHLIGHT_T_TEXT));
+    tk_check("sub3", syntax_highlight_token_is_subtype(SYNTAX_HIGHLIGHT_T_NAME_FUNCTION, SYNTAX_HIGHLIGHT_T_TOKEN));
+    st <- syntax_highlight_token_short(SYNTAX_HIGHLIGHT_T_NAME_FUNCTION, ob[0:64], &n); tk_i64(st); tk_str(" "); tk_bytes(ob[0:n]); tk_nl();
+    st <- syntax_highlight_token_short(SYNTAX_HIGHLIGHT_T_COMMENT_SINGLE, ob[0:64], &n); tk_bytes(ob[0:n]); tk_nl();
+    st <- syntax_highlight_token_short(SYNTAX_HIGHLIGHT_T_GENERIC_TRACEBACK, ob[0:64], &n); tk_bytes(ob[0:n]); tk_nl();
+    tk_i64(syntax_highlight_token_short(99, ob[0:64], &n)); tk_nl();
+    st <- syntax_highlight_html_escape("a<b & \"c\" 'd'>", ob[0:64], &n); tk_bytes(ob[0:n]); tk_nl();
+    tk_i64(syntax_highlight_html_escape("<<<<<<<<<<", ob[0:20], &n)); tk_nl();
+    tk_u64(syntax_highlight_closest_256(255, 0, 0)); tk_str(" "); tk_u64(syntax_highlight_closest_256(128, 128, 128)); tk_str(" "); tk_u64(syntax_highlight_closest_256(0, 0, 0)); tk_nl();
+    st <- syntax_highlight_attribute_256(196, 0, ob[0:64], &n); tk_hexbytes(ob[0:n]); tk_nl();
+    st <- syntax_highlight_attribute_truecolor(1, 22, 255, ob[0:64], &n); tk_bytes(ob[1:n]); tk_nl();
+    tk_u64(syntax_highlight_line_count("a\nb\n")); tk_str(" "); tk_u64(syntax_highlight_line_count("a\nb")); tk_nl();
+    tk_i64(syntax_highlight_highlight("x", "python", "html", ob[0:64], &n)); tk_str(" "); tk_i64(syntax_highlight_get_lexer_by_name("py", &n)); tk_nl();
+    $ret tk_finish();
+}

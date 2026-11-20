@@ -779,3 +779,24 @@ $async $fn:"read_member"(string zip_path, string member) -> Result[$buf[u8], Any
 4. **Users do not drive levels**: `$vmem` placement, `cl_scan`, `cl_packed` and `cl_swapped` are controlled by the allocator policy; user code calling a codec on a buffer it owns is the supported use.
 5. **Determinism** (Section 8.2) extends to frames: the same input and policy give the same bytes within one `encoder_rule_version`.
 6. **Model data** (quantization, KV, weight images, the neural codec) is in the engine; the user library for it stays `std/ml_dl/quantization_compression` and shares the engine's formulas ([`../../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md`](../../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md)).
+
+
+## Additional source libraries: archive compression (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `rarfile` | reads RAR archives (read only, proprietary format) | archive reader of the bundle module; extraction through the same entry iteration; writing is not offered |
+| `patool` | front end that picks an archiver by extension | format detection by magic bytes in the archive bundle module, then the format reader |
+| `archivebox` | self hosted web page archiver (application) | out of scope (application); its snapshot formats are html and warc files |
+| `libarchive-c` | binding to a multi format archive reader and writer | archive bundle reader and writer entry points (tar, zip, 7z, cpio families) |
+
+
+## Added constant tables (add-only)
+
+Integer constants that were listed as missing names, added as data tables in the module (`$pub $module`, Linux values taken from a CPython 3.14 run on Linux, names as in the source module; names already defined elsewhere in the library tree were skipped).
+
+| Table file | Source module | Constants added |
+| :--- | :--- | :--- |
+| `core/compress/compression_constants.vtra` | zlib and lzma | 48 |

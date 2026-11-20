@@ -240,3 +240,13 @@ $fn:"main"() -> Result[$void, CliArgsError] {
 | optparse | option attrs table, groups, callbacks, `Values` update modes, `parse_int` prefixes, formatters, `version` |
 | getopt | `getopt`, `gnu_getopt`, `+` prefix, `POSIXLY_CORRECT`, long option abbreviations and `=` |
 | errors | every `ERR_CLI_ARGS_*`; exit status 2 and message text |
+
+
+## Additional source libraries: cli framework (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `prompt-toolkit` | interactive prompts, completion, key bindings | interactive shell module (line editing, completion) |
+| `cobra` | command tree and flag framework for Go | subcommand trees of the cli args module |

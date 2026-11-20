@@ -1,0 +1,97 @@
+$lang: 1;
+# escape_color_codes.vtra : escape_color.ansi: Fore, Back, Style code constants, CSI/OSC builders (Cursor, clear_screen, clear_line, set_title).
+$import: ./escape_color_errors;
+
+$const: uint64 ESCAPE_COLOR_FORE_BLACK <- 30;
+$const: uint64 ESCAPE_COLOR_FORE_RED <- 31;
+$const: uint64 ESCAPE_COLOR_FORE_GREEN <- 32;
+$const: uint64 ESCAPE_COLOR_FORE_YELLOW <- 33;
+$const: uint64 ESCAPE_COLOR_FORE_BLUE <- 34;
+$const: uint64 ESCAPE_COLOR_FORE_MAGENTA <- 35;
+$const: uint64 ESCAPE_COLOR_FORE_CYAN <- 36;
+$const: uint64 ESCAPE_COLOR_FORE_WHITE <- 37;
+$const: uint64 ESCAPE_COLOR_FORE_RESET <- 39;
+$const: uint64 ESCAPE_COLOR_FORE_LIGHTBLACK_EX <- 90;
+$const: uint64 ESCAPE_COLOR_FORE_LIGHTWHITE_EX <- 97;
+$const: uint64 ESCAPE_COLOR_BACK_BLACK <- 40;
+$const: uint64 ESCAPE_COLOR_BACK_WHITE <- 47;
+$const: uint64 ESCAPE_COLOR_BACK_RESET <- 49;
+$const: uint64 ESCAPE_COLOR_BACK_LIGHTBLACK_EX <- 100;
+$const: uint64 ESCAPE_COLOR_BACK_LIGHTWHITE_EX <- 107;
+$const: uint64 ESCAPE_COLOR_STYLE_BRIGHT <- 1;
+$const: uint64 ESCAPE_COLOR_STYLE_DIM <- 2;
+$const: uint64 ESCAPE_COLOR_STYLE_NORMAL <- 22;
+$const: uint64 ESCAPE_COLOR_STYLE_RESET_ALL <- 0;
+
+$struct:EscapeColorOut {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+}
+
+$fn:"escape_color_put"(&EscapeColorOut w, uint64 b) {
+    $if (w.pos < w.out.len) { w.out[w.pos] <- b as uint8; w.pos += 1; } $else { w.failed <- 1; }
+    $ret;
+}
+
+$fn:"escape_color_dec"(&EscapeColorOut w, uint64 v) {
+    $var: Arr[uint8:24] t;
+    $var: uint64 n <- 0;
+    $var: uint64 u <- v;
+    $if (u == 0) { escape_color_put(w, '0'); $ret; }
+    $while (u > 0) { t[n] <- ('0' + u % 10) as uint8; u <- u // 10; n += 1; }
+    $while (n > 0) { n -= 1; escape_color_put(w, t[n] as uint64); }
+    $ret;
+}
+
+$fn:"escape_color_finish"(&EscapeColorOut w, &uint64 wrote) -> int64 {
+    *wrote <- w.pos;
+    $if (w.failed != 0) { $ret ERR_ESCAPE_COLOR_BUFFER_TOO_SMALL; }
+    $ret 0;
+}
+
+# code_to_chars(code): ESC [ code m
+$fn:"escape_color_code_to_chars"(uint64 code, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: EscapeColorOut w;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    escape_color_put(&w, 27); escape_color_put(&w, '['); escape_color_dec(&w, code); escape_color_put(&w, 'm');
+    $ret escape_color_finish(&w, wrote);
+}
+
+# Cursor.UP/DOWN/FORWARD/BACK(n): ESC [ n A|B|C|D ; dir is 0 up, 1 down, 2 forward, 3 back
+$fn:"escape_color_cursor_move"(uint64 dir, uint64 n, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: EscapeColorOut w;
+    $if (dir > 3) { *wrote <- 0; $ret ERR_ESCAPE_COLOR_BAD_CODE; }
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    escape_color_put(&w, 27); escape_color_put(&w, '['); escape_color_dec(&w, n); escape_color_put(&w, 'A' + dir);
+    $ret escape_color_finish(&w, wrote);
+}
+
+# Cursor.POS(x, y): ESC [ y ; x H
+$fn:"escape_color_cursor_pos"(uint64 x, uint64 y, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: EscapeColorOut w;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    escape_color_put(&w, 27); escape_color_put(&w, '['); escape_color_dec(&w, y); escape_color_put(&w, ';'); escape_color_dec(&w, x); escape_color_put(&w, 'H');
+    $ret escape_color_finish(&w, wrote);
+}
+
+# clear_screen(mode) with final J, clear_line(mode) with final K: ESC [ mode J|K
+$fn:"escape_color_clear"(uint64 line_not_screen, uint64 mode, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: EscapeColorOut w;
+    $if (mode > 2) { *wrote <- 0; $ret ERR_ESCAPE_COLOR_BAD_CODE; }
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    escape_color_put(&w, 27); escape_color_put(&w, '['); escape_color_dec(&w, mode);
+    $if (line_not_screen != 0) { escape_color_put(&w, 'K'); } $else { escape_color_put(&w, 'J'); }
+    $ret escape_color_finish(&w, wrote);
+}
+
+# set_title(title): OSC 2 ; title BEL
+$fn:"escape_color_set_title"(&[uint8] title, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: EscapeColorOut w;
+    $var: uint64 i <- 0;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    escape_color_put(&w, 27); escape_color_put(&w, ']'); escape_color_put(&w, '2'); escape_color_put(&w, ';');
+    $while (i < title.len) { escape_color_put(&w, title[i] as uint64); i += 1; }
+    escape_color_put(&w, 7);
+    $ret escape_color_finish(&w, wrote);
+}

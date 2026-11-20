@@ -1,0 +1,15 @@
+# sched: status (vars | functions | classes)
+
+| Name | Kind | Status | Note |
+| :--- | :--- | :--- | :--- |
+| `Event` | class | subset | `SchedEvent`, one `int64` argument instead of `argument` and `kwargs` |
+| `scheduler` | class | subset | fixed buffer; int64 ticks (floats need the float rung); closures replace by function value plus argument |
+| `.enterabs`, `.enter` | method | built | |
+| `.cancel` | method | built | by sequence id |
+| `.empty` | method | built | |
+| `.run` | method | built | delay returned through out parameters |
+| `.queue` | method | built | `sched_queue` |
+| default clocks `time.monotonic`, `time.sleep` | vars | stub | the caller passes `time_*` functions of the time module; no default |
+| `__all__` | var | out-of-scope | interpreter plumbing |
+
+Rigorous tests later: random events, reentrancy, buffer-full.

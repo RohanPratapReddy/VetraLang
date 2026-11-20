@@ -13,3 +13,5 @@ Rigorous tests still to write: IPv4 and IPv6 parse corpora (Python `ipaddress` a
 | 2B TLS, 2C to 2E socket, Twisted, Scapy | blocked | `net_tls_wrap` stub only |
 | 3 DPDK and AF_XDP, 4 QUIC, 5 netpoller | blocked | `net_quic_connect` stub; no state machines |
 | 8.1 error taxonomy | subset | NetError band complete; QuicError and DpdkError bands not defined |
+
+| constant tables (socket_constants:socket) | vars | built | data tables added by the constants pass |

@@ -1575,3 +1575,16 @@ Existing `CookieStore`/`CookiePolicy` map onto the Python names; the Python-name
 3. `parse_headers` caps, folded headers.
 4. `CookieJar` add/extract with `DefaultCookiePolicy` flags; each `DOMAIN_*` mode.
 5. Mozilla and LWP save/load round trip, `ignore_discard`, `ignore_expires`, bad file.
+
+
+## Additional source libraries: http client (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `cpp-httplib` | single header http client and server | http client module and the http servers module |
+| `ureq` | blocking http client for Rust | http client module (blocking calls) |
+| `Retrofit` | typed http client from interfaces for Java | http client module typed endpoints (trait per api) |
+| `axios` | promise based http client for JavaScript | http client module requests with interceptors (middleware list) |
+| `undici` | fast http client for Node | http client module connection pool |

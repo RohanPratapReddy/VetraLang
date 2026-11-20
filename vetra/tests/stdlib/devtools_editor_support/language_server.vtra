@@ -1,0 +1,31 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::editor_support;
+$buf[uint8:64] ob;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 kd <- 0;
+    tk_init();
+    tk_i64(language_server_frame_header(123, ob[0:64], &n)); tk_str(" "); tk_hexbytes(ob[0:n]); tk_str(" "); tk_i64(language_server_frame_header(0, ob[0:10], &n)); tk_nl();
+    tk_i64(language_server_frame_next("Content-Length: 5\r\n\r\nhello", &a, &b)); tk_u64(a); tk_str(" "); tk_u64(b); tk_str(" ");
+    tk_i64(language_server_frame_next("content-length: 2\r\nContent-Type: x; charset=utf-8\r\n\r\n{}tail", &a, &b)); tk_u64(a); tk_str(" "); tk_u64(b); tk_nl();
+    tk_i64(language_server_frame_next("Content-Length: 5\r\n\r\nhel", &a, &b)); tk_str(" "); tk_i64(language_server_frame_next("Content-Len", &a, &b)); tk_str(" ");
+    tk_i64(language_server_frame_next("Content-Length: x\r\n\r\n", &a, &b)); tk_str(" "); tk_i64(language_server_frame_next("Foo: 1\r\n\r\nab", &a, &b)); tk_str(" "); tk_i64(language_server_frame_next("Bad line\r\n\r\n", &a, &b)); tk_str(" ");
+    tk_i64(language_server_frame_next("Content-Length: 99999999999\r\n\r\n", &a, &b)); tk_nl();
+    tk_i64(language_server_classify("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"method\":1}}", &kd)); tk_u64(kd); tk_str(" ");
+    tk_i64(language_server_classify("{\"method\":\"exit\"}", &kd)); tk_u64(kd); tk_str(" "); tk_i64(language_server_classify("{\"id\":3,\"result\":null}", &kd)); tk_u64(kd); tk_str(" ");
+    tk_i64(language_server_classify("{\"id\":3,\"error\":{\"code\":-32601}}", &kd)); tk_u64(kd); tk_str(" "); tk_i64(language_server_classify("{\"params\":{\"id\":1,\"method\":\"x\"}}", &kd)); tk_str(" ");
+    tk_i64(language_server_classify("[1]", &kd)); tk_str(" "); tk_i64(language_server_classify("{\"a\":\"}\"", &kd)); tk_nl();
+    tk_i64(language_server_error_code(0)); tk_str(" "); tk_i64(language_server_error_code(2)); tk_str(" "); tk_i64(language_server_error_code(7)); tk_str(" "); tk_i64(language_server_error_code(10)); tk_str(" "); tk_i64(language_server_error_code(99)); tk_str(" ");
+    tk_check("res1", language_server_is_reserved_code(-32601)); tk_check("res2", !language_server_is_reserved_code(-1)); tk_check("res3", !language_server_is_reserved_code(-31999));
+    tk_i64(language_server_uri_to_path("file:///home/a%20b/c%C3%A9.py", ob[0:64], &n)); tk_str(" "); tk_hexbytes(ob[0:n]); tk_str(" "); tk_i64(language_server_uri_to_path("http://x", ob[0:64], &n)); tk_str(" ");
+    tk_i64(language_server_uri_to_path("file:///a%2", ob[0:64], &n)); tk_str(" "); tk_i64(language_server_uri_to_path("file:///a%zz", ob[0:64], &n)); tk_str(" "); tk_i64(language_server_uri_to_path("file:///abcdef", ob[0:4], &n)); tk_nl();
+    tk_i64(language_server_path_to_uri("/home/a b/c\xc3\xa9.py", ob[0:64], &n)); tk_str(" "); tk_bytes(ob[0:n]); tk_str(" "); tk_i64(language_server_path_to_uri("/x", ob[0:8], &n)); tk_nl();
+    tk_i64(language_server_utf16_col_to_byte("a\xc3\xa9\xf0\x9f\x98\x80z", 2, &a)); tk_u64(a); tk_str(" "); tk_i64(language_server_utf16_col_to_byte("a\xc3\xa9\xf0\x9f\x98\x80z", 4, &a)); tk_u64(a); tk_str(" ");
+    tk_i64(language_server_utf16_col_to_byte("a\xc3\xa9\xf0\x9f\x98\x80z", 5, &a)); tk_u64(a); tk_str(" "); tk_i64(language_server_utf16_col_to_byte("a\xc3\xa9\xf0\x9f\x98\x80z", 3, &a)); tk_str(" "); tk_i64(language_server_utf16_col_to_byte("ab", 3, &a)); tk_str(" ");
+    tk_i64(language_server_byte_to_utf16_col("a\xc3\xa9\xf0\x9f\x98\x80z", 7, &a)); tk_u64(a); tk_str(" "); tk_i64(language_server_byte_to_utf16_col("a\xc3\xa9", 2, &a)); tk_nl();
+    tk_i64(language_server_server_start_io(1)); tk_str(" "); tk_i64(language_server_server_start_tcp("h", 1)); tk_str(" "); tk_i64(language_server_feature_register("x", 1)); tk_str(" "); tk_i64(language_server_send_request("m", "{}", &a)); tk_nl();
+    $ret tk_finish();
+}

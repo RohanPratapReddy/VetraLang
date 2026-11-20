@@ -1,0 +1,63 @@
+$lang: 1;
+# code_format_rules.vtra : decision rules of the formatter: fit test, magic trailing comma, blank line count, string prefix normalisation.
+$import: ./code_format_errors;
+$const: uint64 CODE_FORMAT_DEFAULT_LINE_LENGTH <- 88;
+
+# 1 when the line (without its line break) is at most limit columns wide; columns counted as UTF-8 lead bytes (wide East Asian not modelled)
+$fn:"code_format_line_fits"(&[uint8] line, uint64 limit) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 w <- 0;
+    $while (i < line.len) {
+        $if (line[i] == 10 || line[i] == 13) { $ret 1; }
+        $if ((line[i] & 192) != 128) { w += 1; }
+        $if (w > limit) { $ret 0; }
+        i += 1;
+    }
+    $ret 1;
+}
+
+# 1 when the last closing bracket of the text is preceded (blanks skipped) by a comma: the magic trailing comma that forces one item per line.
+# Subset: brackets inside strings and comments are not skipped.
+$fn:"code_format_magic_trailing_comma"(&[uint8] text) -> uint64 {
+    $var: uint64 i <- text.len;
+    $while (i > 0) {
+        $var: uint64 b <- text[i - 1] as uint64;
+        $if (b == 41 || b == 93 || b == 125) {
+            $var: uint64 j <- i - 1;
+            $while (j > 0) {
+                $var: uint64 c <- text[j - 1] as uint64;
+                $if (c == 32 || c == 9 || c == 10 || c == 13) { j -= 1; }
+                $else { $if (c == 44) { $ret 1; } $ret 0; }
+            }
+            $ret 0;
+        }
+        i -= 1;
+    }
+    $ret 0;
+}
+
+# blank lines to emit before a line: 0 after a decorator; a def gets 2 at depth 0 and 1 inside; other lines keep the user's count capped at 2 (depth 0) or 1
+$fn:"code_format_blank_lines"(uint64 depth, uint64 is_def, uint64 prev_is_decorator, uint64 user_blank) -> uint64 {
+    $var: uint64 cap <- 1;
+    $if (depth == 0) { cap <- 2; }
+    $if (prev_is_decorator == 1) { $ret 0; }
+    $if (is_def == 1) { $ret cap; }
+    $if (user_blank > cap) { $ret cap; }
+    $ret user_blank;
+}
+
+# string prefix normalisation: u and U dropped, r kept, R kept, every other letter lower case; out must hold prefix.len bytes
+$fn:"code_format_normalize_prefix"(&[uint8] prefix, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $if (out.len < prefix.len) { $ret ERR_CODE_FORMAT_BUFFER_TOO_SMALL; }
+    $while (i < prefix.len) {
+        $var: uint64 b <- prefix[i] as uint64;
+        $var: uint64 lower <- b;
+        $if (b >= 65 && b <= 90) { lower <- b + 32; }
+        $if (lower != 114 && lower != 117 && lower != 98 && lower != 102) { $ret ERR_CODE_FORMAT_INVALID_PREFIX; }
+        $if (b == 82) { out[n] <- 82; n += 1; }
+        $else $if (lower != 117) { out[n] <- lower as uint8; n += 1; }
+        i += 1;
+    }
+    *len <- n;
+    $ret 0;
+}

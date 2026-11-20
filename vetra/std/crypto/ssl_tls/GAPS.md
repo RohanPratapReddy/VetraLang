@@ -11,3 +11,5 @@ Status words: `done`, `subset`, `blocked`. Rigorous tests still to write: every 
 | 6 handshake machines | subset | ssl_fsm_next for the client machine; DTLS machine not built |
 | 8 error taxonomy | done | ERR_SSL_ and ERR_TLS_ codes from the doc band |
 | 8.3 edge cases | subset | key update flood, check_hostname rule, minimum version rule |
+
+| constant tables (ssl_constants:ssl) | vars | built | data tables added by the constants pass |

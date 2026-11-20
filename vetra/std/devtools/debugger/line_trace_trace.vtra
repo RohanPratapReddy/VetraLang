@@ -1,0 +1,106 @@
+$lang: 1;
+# line_trace_trace.vtra : event names, variable table diff, output line assembly of PySnooper (doc sections 3, 4).
+$import: ./line_trace_errors;
+$const: uint64 LINE_TRACE_TEXT_EVENT_CALL <- 1;
+$const: uint64 LINE_TRACE_TEXT_EVENT_LINE <- 2;
+$const: uint64 LINE_TRACE_TEXT_EVENT_RETURN <- 3;
+$const: uint64 LINE_TRACE_TEXT_EVENT_EXCEPTION <- 4;
+$const: uint64 LINE_TRACE_TEXT_EVENT_OPCODE <- 5;
+$const: uint64 LINE_TRACE_TEXT_CHANGE_NONE <- 0;
+$const: uint64 LINE_TRACE_TEXT_CHANGE_NEW <- 1;
+$const: uint64 LINE_TRACE_TEXT_CHANGE_MODIFIED <- 2;
+
+$fn:"line_trace_text_eq"(&[uint8] a, &[uint8] b) -> uint64 {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret 0; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret 0; } i += 1; }
+    $ret 1;
+}
+
+# event name of sys.settrace -> id; 0 for an unknown name
+$fn:"line_trace_text_event_id"(&[uint8] name) -> uint64 {
+    $if (line_trace_text_eq(name, "call") == 1) { $ret LINE_TRACE_TEXT_EVENT_CALL; }
+    $if (line_trace_text_eq(name, "line") == 1) { $ret LINE_TRACE_TEXT_EVENT_LINE; }
+    $if (line_trace_text_eq(name, "return") == 1) { $ret LINE_TRACE_TEXT_EVENT_RETURN; }
+    $if (line_trace_text_eq(name, "exception") == 1) { $ret LINE_TRACE_TEXT_EVENT_EXCEPTION; }
+    $if (line_trace_text_eq(name, "opcode") == 1) { $ret LINE_TRACE_TEXT_EVENT_OPCODE; }
+    $ret 0;
+}
+
+# variable tables are parallel arrays: names[k] and values[k] hold hashes of the name and of the value text. kind[i] (one per current entry) is LINE_TRACE_TEXT_CHANGE_NONE for an unchanged entry, LINE_TRACE_TEXT_CHANGE_NEW when the name is not in the previous table, LINE_TRACE_TEXT_CHANGE_MODIFIED when the value hash differs. Returns the number of changed entries, or ERR_LINE_TRACE_BAD_ARGUMENT when a table is shorter than its count or kind is too short.
+$fn:"line_trace_text_diff"(&[uint64] prev_names, &[uint64] prev_values, uint64 prev_count, &[uint64] cur_names, &[uint64] cur_values, uint64 cur_count, &[uint64] kind) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 changed <- 0; $var: uint64 found <- 0;
+    $if (prev_names.len < prev_count || prev_values.len < prev_count || cur_names.len < cur_count || cur_values.len < cur_count || kind.len < cur_count) { $ret ERR_LINE_TRACE_BAD_ARGUMENT; }
+    $while (i < cur_count) {
+        found <- 0; kind[i] <- LINE_TRACE_TEXT_CHANGE_NEW; j <- 0;
+        $while (j < prev_count) {
+            $if (prev_names[j] == cur_names[i]) {
+                found <- 1;
+                $if (prev_values[j] == cur_values[i]) { kind[i] <- LINE_TRACE_TEXT_CHANGE_NONE; } $else { kind[i] <- LINE_TRACE_TEXT_CHANGE_MODIFIED; }
+                $break;
+            }
+            j += 1;
+        }
+        $if (kind[i] != LINE_TRACE_TEXT_CHANGE_NONE) { changed += 1; }
+        i += 1;
+    }
+    $ret changed as int64;
+}
+
+$fn:"line_trace_text_put"(&[uint8] out, &uint64 n, uint64 v, uint64 width, uint64 pad) -> int64 {
+    $var: Arr[uint8:20] d; $var: uint64 k <- 0; $var: uint64 x <- v; $var: uint64 z <- 0;
+    $if (x == 0) { d[0] <- 48; k <- 1; }
+    $while (x > 0) { d[k] <- (48 + x % 10) as uint8; x <- x // 10; k += 1; }
+    z <- k;
+    $if (width > z) { z <- width; }
+    $if (*n + z > out.len) { $ret ERR_LINE_TRACE_BUFFER_TOO_SMALL; }
+    $while (z > k) { out[*n] <- pad as uint8; *n <- *n + 1; z -= 1; }
+    $while (k > 0) { k -= 1; out[*n] <- d[k]; *n <- *n + 1; }
+    $ret 0;
+}
+
+# time of day in microseconds (0 .. 86399999999) -> "HH:MM:SS.ffffff" (15 bytes) at out[0..]
+$fn:"line_trace_text_format_time"(uint64 us, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 s <- 0; $var: int64 r <- 0;
+    $if (us >= 86400000000) { $ret ERR_LINE_TRACE_BAD_TIME; }
+    s <- us // 1000000;
+    r <- line_trace_text_put(out, &at, s // 3600, 2, 48); $if (r != 0) { $ret r; }
+    $if (at >= out.len) { $ret ERR_LINE_TRACE_BUFFER_TOO_SMALL; }
+    out[at] <- 58; at += 1;
+    r <- line_trace_text_put(out, &at, (s // 60) % 60, 2, 48); $if (r != 0) { $ret r; }
+    $if (at >= out.len) { $ret ERR_LINE_TRACE_BUFFER_TOO_SMALL; }
+    out[at] <- 58; at += 1;
+    r <- line_trace_text_put(out, &at, s % 60, 2, 48); $if (r != 0) { $ret r; }
+    $if (at >= out.len) { $ret ERR_LINE_TRACE_BUFFER_TOO_SMALL; }
+    out[at] <- 46; at += 1;
+    r <- line_trace_text_put(out, &at, us % 1000000, 6, 48); $if (r != 0) { $ret r; }
+    *n <- at;
+    $ret 0;
+}
+
+# event line: depth * 4 blanks, time, blank, event name left aligned in 9 columns, blank, line number right aligned in 4 columns, blank, source text
+$fn:"line_trace_text_format_event"(uint64 depth, uint64 us, &[uint8] event, uint64 lineno, &[uint8] source, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 i <- 0; $var: uint64 t <- 0; $var: int64 r <- 0;
+    $if (line_trace_text_event_id(event) == 0) { $ret ERR_LINE_TRACE_BAD_EVENT; }
+    $while (i < depth * 4) {
+        $if (at >= out.len) { $ret ERR_LINE_TRACE_BUFFER_TOO_SMALL; }
+        out[at] <- 32; at += 1; i += 1;
+    }
+    r <- line_trace_text_format_time(us, out[at:out.len], &t); $if (r != 0) { $ret r; }
+    at += t;
+    $if (at + 1 + 9 + 1 > out.len) { $ret ERR_LINE_TRACE_BUFFER_TOO_SMALL; }
+    out[at] <- 32; at += 1;
+    i <- 0;
+    $while (i < 9) {
+        $if (i < event.len) { out[at] <- event[i]; } $else { out[at] <- 32; }
+        at += 1; i += 1;
+    }
+    out[at] <- 32; at += 1;
+    r <- line_trace_text_put(out, &at, lineno, 4, 32); $if (r != 0) { $ret r; }
+    $if (at + 1 + source.len > out.len) { $ret ERR_LINE_TRACE_BUFFER_TOO_SMALL; }
+    out[at] <- 32; at += 1;
+    i <- 0;
+    $while (i < source.len) { out[at] <- source[i]; at += 1; i += 1; }
+    *n <- at;
+    $ret 0;
+}

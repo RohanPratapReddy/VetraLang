@@ -1247,3 +1247,14 @@ The survey this library was modelled on is a saved assistant conversation about 
 | `R13-LINT-14` | whether `vetra lint --package-deps` is a separate subcommand or part of `vetra pkg` | to be decided with the CLI owner |
 
 Cross-links: [`../../conventions/error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) · [`../../conventions/naming-and-identifiers.md`](../../conventions/naming-and-identifiers.md) · [`../../conventions/directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md) · [`../../conventions/modules-and-package-manager.md`](../../conventions/modules-and-package-manager.md) · [`../../cli/vetra-cli-architecture-and-commands.md`](../../cli/vetra-cli-architecture-and-commands.md) · [`../../platform/vdk/9-documentation-formatting-and-lint-tools.md`](../../platform/vdk/9-documentation-formatting-and-lint-tools.md) · [`../../platform/vdk/3-compiler-pipeline-and-bytecode-generation.md`](../../platform/vdk/3-compiler-pipeline-and-bytecode-generation.md) · [`../../platform/dcvbf/4-round-trip-fidelity-levels.md`](../../platform/dcvbf/4-round-trip-fidelity-levels.md) · [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) · [`../devtools/std-devtools-library.md`](../devtools/std-devtools-library.md) · [`std-regex-library.md`](std-regex-library.md) · [`std-hooks-library.md`](std-hooks-library.md) · [`std-decorators-library.md`](std-decorators-library.md) · [`std-future-typing-annotations-library.md`](std-future-typing-annotations-library.md).
+
+
+## Additional source libraries: code quality (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `prettier` | source formatter for web languages | formatting entry of the lint and analysis module (formatter interface); language specific rules not built |
+| `biome` | formatter and linter for web languages | lint rules interface of the lint and analysis module |
+| `typescript-eslint` | lint rules for typed JavaScript | same lint rules interface; type aware rules need the compiler services |

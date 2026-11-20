@@ -1,0 +1,131 @@
+$lang: 1;
+# encode.vtra : compact identifier encodings over 128 bit values (high and low uint64 halves).
+# Statuses: 0 ok, 1 = ERR_CID_FULL (output too small), 2 = ERR_CID_BAD_CHAR, 3 = ERR_CID_BAD_LENGTH, 4 = ERR_CID_OVERFLOW (value above 128 bits),
+# 5 = ERR_CID_ENTROPY (random pool exhausted), 6 = ERR_CID_ALPHABET (alphabet shorter than 2 or longer than 256).
+$const: int64 CID_OK <- 0;
+$const: int64 CID_ERR_FULL <- 1;
+$const: int64 CID_ERR_BAD_CHAR <- 2;
+$const: int64 CID_ERR_BAD_LENGTH <- 3;
+$const: int64 CID_ERR_OVERFLOW <- 4;
+$const: int64 CID_ERR_ENTROPY <- 5;
+$const: int64 CID_ERR_ALPHABET <- 6;
+$const: uint64 CID_ULID_LEN <- 26;
+# bits [pos, pos + 5) counted from the least significant end of the 128 bit value hi:lo
+$fn:"cid_bits5"(uint64 hi, uint64 lo, uint64 pos) -> uint64 {
+    $var: uint64 v <- 0;
+    $if (pos >= 64) { $ret (hi >&s (pos - 64)) & 31; }
+    v <- lo >&s pos;
+    $if (pos > 59) { v <- v | (hi <&s (64 - pos)); }
+    $ret v & 31;
+}
+# ulid_encode(ms, rand_hi, rand_lo): 48 bit time in milliseconds and 80 random bits (16 and 64) -> 26 Crockford base 32 characters
+$fn:"ulid_encode"(uint64 ms, uint64 rand_hi, uint64 rand_lo, &[uint8] out) -> int64 {
+    $var: uint64 hi <- 0; $var: uint64 i <- 0; $var: uint64 d <- 0;
+    $if (out.len < 26) { $ret CID_ERR_FULL; }
+    $if (ms >= (1 <&s 48) || rand_hi >= 65536) { $ret CID_ERR_OVERFLOW; }
+    hi <- (ms <&s 16) | rand_hi;
+    $while (i < 26) {
+        d <- cid_bits5(hi, rand_lo, 125 - 5 * i);
+        $if (i == 0) { d <- (hi >&s 61) & 7; }
+        out[i] <- ulid_char(d);
+        i += 1;
+    }
+    $ret CID_OK;
+}
+$fn:"ulid_char"(uint64 d) -> uint8 {
+    $var: str a <- "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    $ret a[d];
+}
+# value of a Crockford character (case insensitive; I and L read as 1, O as 0), or 255
+$fn:"ulid_value"(uint8 c) -> uint64 {
+    $var: str a <- "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; $var: uint8 u <- c; $var: uint64 i <- 0;
+    $if (u >= 97 && u <= 122) { u <- u - 32; }
+    $if (u == 73 || u == 76) { u <- 49; }
+    $if (u == 79) { u <- 48; }
+    $while (i < 32) { $if (a[i] == u) { $ret i; } i += 1; }
+    $ret 255;
+}
+$fn:"ulid_decode"(&[uint8] s, &uint64 ms, &uint64 rand_hi, &uint64 rand_lo) -> int64 {
+    $var: uint64 hi <- 0; $var: uint64 lo <- 0; $var: uint64 i <- 0; $var: uint64 d <- 0; $var: uint64 carry <- 0;
+    $if (s.len != 26) { $ret CID_ERR_BAD_LENGTH; }
+    $while (i < 26) {
+        d <- ulid_value(s[i]);
+        $if (d == 255) { $ret CID_ERR_BAD_CHAR; }
+        $if (i == 0 && d > 7) { $ret CID_ERR_OVERFLOW; }
+        carry <- lo >&s 59;
+        lo <- (lo <&s 5) | d;
+        hi <- (hi <&s 5) | carry;
+        i += 1;
+    }
+    *ms <- hi >&s 16; *rand_hi <- hi & 65535; *rand_lo <- lo;
+    $ret CID_OK;
+}
+# value mod base and quotient in place on four 32 bit limbs (most significant first); base 2..256
+$fn:"cid_divmod"(&[uint64] limbs, uint64 base) -> uint64 {
+    $var: uint64 rem <- 0; $var: uint64 i <- 0; $var: uint64 cur <- 0;
+    $while (i < 4) {
+        cur <- (rem <&s 32) | limbs[i];
+        limbs[i] <- cur // base;
+        rem <- cur % base;
+        i += 1;
+    }
+    $ret rem;
+}
+# cid_encode128(hi, lo, alphabet, min_len, out, &len): the value in base alphabet.len, most significant digit first, left padded with alphabet[0] to min_len
+# (shortuuid uses a 57 character alphabet and min_len 22)
+$fn:"cid_encode128"(uint64 hi, uint64 lo, &[uint8] alphabet, uint64 min_len, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint64:4] limbs; $var: Arr[uint8:130] rev; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: bool zero <- false;
+    $if (alphabet.len < 2 || alphabet.len > 256) { $ret CID_ERR_ALPHABET; }
+    limbs[0] <- hi >&s 32; limbs[1] <- hi & 0xFFFFFFFF; limbs[2] <- lo >&s 32; limbs[3] <- lo & 0xFFFFFFFF;
+    zero <- (hi | lo) == 0;
+    $while (!zero) {
+        rev[n] <- alphabet[cid_divmod(limbs[0:4], alphabet.len)]; n += 1;
+        zero <- (limbs[0] | limbs[1] | limbs[2] | limbs[3]) == 0;
+    }
+    $while (n < min_len && n < 130) { rev[n] <- alphabet[0]; n += 1; }
+    $if (n > out.len) { $ret CID_ERR_FULL; }
+    $while (i < n) { out[i] <- rev[n - 1 - i]; i += 1; }
+    *len <- n;
+    $ret CID_OK;
+}
+$fn:"cid_index"(&[uint8] alphabet, uint8 c) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < alphabet.len) { $if (alphabet[i] == c) { $ret i; } i += 1; }
+    $ret 256;
+}
+# cid_decode128: the inverse; ERR_CID_OVERFLOW above 128 bits
+$fn:"cid_decode128"(&[uint8] s, &[uint8] alphabet, &uint64 hi, &uint64 lo) -> int64 {
+    $var: Arr[uint64:4] limbs; $var: uint64 i <- 0; $var: uint64 d <- 0; $var: uint64 j <- 0; $var: uint64 carry <- 0; $var: uint64 cur <- 0;
+    $if (alphabet.len < 2 || alphabet.len > 256) { $ret CID_ERR_ALPHABET; }
+    limbs[0] <- 0; limbs[1] <- 0; limbs[2] <- 0; limbs[3] <- 0;
+    $while (i < s.len) {
+        d <- cid_index(alphabet, s[i]);
+        $if (d == 256) { $ret CID_ERR_BAD_CHAR; }
+        carry <- d; j <- 4;
+        $while (j > 0) {
+            j -= 1;
+            cur <- limbs[j] * alphabet.len + carry;
+            limbs[j] <- cur & 0xFFFFFFFF; carry <- cur >&s 32;
+        }
+        $if (carry != 0) { $ret CID_ERR_OVERFLOW; }
+        i += 1;
+    }
+    *hi <- (limbs[0] <&s 32) | limbs[1]; *lo <- (limbs[2] <&s 32) | limbs[3];
+    $ret CID_OK;
+}
+# cid_pool_id(pool, alphabet, size, out, &used): the random pool id algorithm (nanoid): a byte selects alphabet[byte & mask] and is skipped when that index is
+# outside the alphabet; mask = the smallest 2^k - 1 not below alphabet.len - 1. `used` is the number of pool bytes consumed.
+$fn:"cid_pool_id"(&[uint8] pool, &[uint8] alphabet, uint64 size, &[uint8] out, &uint64 used) -> int64 {
+    $var: uint64 mask <- 1; $var: uint64 k <- 0; $var: uint64 n <- 0; $var: uint64 idx <- 0;
+    $if (alphabet.len < 2 || alphabet.len > 256) { $ret CID_ERR_ALPHABET; }
+    $if (size > out.len) { $ret CID_ERR_FULL; }
+    $while (mask < alphabet.len - 1) { mask <- mask * 2 + 1; }
+    *used <- 0;
+    $while (n < size) {
+        $if (k >= pool.len) { $ret CID_ERR_ENTROPY; }
+        idx <- (pool[k] as uint64) & mask; k += 1;
+        $if (idx < alphabet.len) { out[n] <- alphabet[idx]; n += 1; }
+    }
+    *used <- k;
+    $ret CID_OK;
+}

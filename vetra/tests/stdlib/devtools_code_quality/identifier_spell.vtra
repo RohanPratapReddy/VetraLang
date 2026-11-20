@@ -1,0 +1,19 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sd::code_quality;
+$fn:"words"(&[uint8] id) -> uint64 {
+    $var: uint64 from <- 0; $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 k <- 0; $var: uint64 acc <- 0;
+    $while (identifier_spell_next_word(id, from, &s, &e, &k) == 1) { acc <- acc * 100 + (e - s) * 10 + k; from <- e; }
+    $ret acc;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: uint64 n <- 0;
+    tk_u64(words("fooBar")); tk_str(" "); tk_u64(words("HTTPServer")); tk_str(" "); tk_u64(words("foo2bar_baz")); tk_str(" "); tk_u64(words("XMLHttp")); tk_str(" "); tk_u64(words("_ 12")); tk_str(" "); tk_u64(words("Teh")); tk_nl();
+    tk_u64(identifier_spell_word_count("parseHTTPResponseCode")); tk_str(" "); tk_u64(identifier_spell_word_count("snake_case_id")); tk_str(" "); tk_u64(identifier_spell_word_count("")); tk_nl();
+    tk_u64(identifier_spell_looks_like_hex("deadbeef")); tk_u64(identifier_spell_looks_like_hex("0xCAFEBABE")); tk_u64(identifier_spell_looks_like_hex("dead")); tk_u64(identifier_spell_looks_like_hex("deadbeeg")); tk_nl();
+    tk_i64(identifier_spell_locale_parse("EN-GB", &n)); tk_u64(n); tk_i64(identifier_spell_locale_parse("fr", &n)); tk_i64(identifier_spell_format_parse("json", &n)); tk_u64(n); tk_i64(identifier_spell_format_parse("xml", &n)); tk_nl();
+    tk_u64(identifier_spell_exit_code(0)); tk_u64(identifier_spell_exit_code(3)); tk_nl();
+    tk_i64(identifier_spell_check_path("x", &n)); tk_str(" "); tk_i64(identifier_spell_correct_word("x", "o", &n)); tk_str(" "); tk_i64(identifier_spell_write_fixes("x", &n)); tk_str(" "); tk_i64(identifier_spell_load_config("x")); tk_str(" "); tk_i64(identifier_spell_main("x", &n)); tk_nl();
+    $ret tk_finish();
+}

@@ -1,0 +1,83 @@
+$lang: 1;
+# keys.vtra : the object store key model shared by S3 compatible stores, Google Cloud Storage, Azure Blob Storage and the abstraction layers over them: flat keys in
+# buckets, a "directory" is only a shared prefix, listings are lexicographic and group keys by the first delimiter after the prefix, large objects upload in parts.
+# Statuses: 0 ok, 1 = ERR_OBJ_URI, 2 = ERR_OBJ_FULL (output too small), 3 = ERR_OBJ_RANGE (bad size or part index), 4 = ERR_OBJ_KEY (key rejected).
+$const: int64 OBJ_OK <- 0;
+$const: int64 OBJ_ERR_URI <- 1;
+$const: int64 OBJ_ERR_FULL <- 2;
+$const: int64 OBJ_ERR_RANGE <- 3;
+$const: int64 OBJ_ERR_KEY <- 4;
+# ranges into the parsed text
+$struct:ObjectUri {
+    uint64 scheme_len;
+    uint64 bucket_off;
+    uint64 bucket_len;
+    uint64 key_off;
+    uint64 key_len;
+}
+# scheme://bucket/key (s3, gs, gcs, az, abfs, wasbs, minio, file all share the form); the key may be empty and may contain further slashes
+$fn:"obj_uri_parse"(&[uint8] u, &ObjectUri out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 b <- 0;
+    $while (i + 2 < u.len && !(u[i] == 58 && u[i + 1] == 47 && u[i + 2] == 47)) { i += 1; }
+    $if (i == 0 || i + 2 >= u.len) { $ret OBJ_ERR_URI; }
+    out.scheme_len <- i; b <- i + 3; out.bucket_off <- b;
+    $while (b < u.len && u[b] != 47) { b += 1; }
+    $if (b == out.bucket_off) { $ret OBJ_ERR_URI; }
+    out.bucket_len <- b - out.bucket_off;
+    $if (b < u.len) { out.key_off <- b + 1; out.key_len <- u.len - b - 1; }
+    $if (b >= u.len) { out.key_off <- u.len; out.key_len <- 0; }
+    $ret OBJ_OK;
+}
+# key rules shared by the stores: 1 to 1024 bytes, no NUL, no control characters
+$fn:"obj_key_valid"(&[uint8] k) -> bool {
+    $var: uint64 i <- 0;
+    $if (k.len == 0 || k.len > 1024) { $ret false; }
+    $while (i < k.len) { $if (k[i] < 32 || k[i] == 127) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"obj_starts"(&[uint8] s, uint64 at, &[uint8] p) -> bool {
+    $var: uint64 i <- 0;
+    $if (at + p.len > s.len) { $ret false; }
+    $while (i < p.len) { $if (s[at + i] != p[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# obj_list: keys is a text of keys separated by LF in lexicographic order. For each key that starts with prefix, with delimiter != 0, a key containing the delimiter after the
+# prefix contributes its common prefix (through the delimiter) once; others are objects. Entries are (offset, length, is_prefix) triples written to out_off, out_len, out_pre.
+$fn:"obj_list"(&[uint8] keys, &[uint8] prefix, uint8 delimiter, &[uint64] out_off, &[uint64] out_len, &[uint8] out_pre, &uint64 count) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 e <- 0; $var: uint64 n <- 0; $var: uint64 d <- 0; $var: bool found <- false; $var: uint64 elen <- 0; $var: bool dup <- false;
+    *count <- 0;
+    $while (p < keys.len) {
+        e <- p; $while (e < keys.len && keys[e] != 10) { e += 1; }
+        $if (obj_starts(keys, p, prefix) && p + prefix.len <= e) {
+            found <- false; d <- p + prefix.len;
+            $if (delimiter != 0) { $while (d < e && !found) { $if (keys[d] == delimiter) { found <- true; } $if (!found) { d += 1; } } }
+            elen <- e - p; dup <- false;
+            $if (found) {
+                elen <- d + 1 - p;
+                $if (n > 0 && out_pre[n - 1] == 1 && out_len[n - 1] == elen && obj_starts(keys, out_off[n - 1], keys[p:p + elen])) { dup <- true; }
+            }
+            $if (!dup) {
+                $if (n >= out_off.len || n >= out_len.len || n >= out_pre.len) { $ret OBJ_ERR_FULL; }
+                out_off[n] <- p; out_len[n] <- elen; out_pre[n] <- 0; $if (found) { out_pre[n] <- 1; }
+                n += 1;
+            }
+        }
+        p <- e + 1;
+    }
+    *count <- n;
+    $ret OBJ_OK;
+}
+# multipart planning: number of parts of an object of `total` bytes with `part` bytes per part (the last part is shorter); limit 10000 parts
+$fn:"obj_part_count"(uint64 total, uint64 part, &uint64 count) -> int64 {
+    $if (part == 0 || total == 0) { $ret OBJ_ERR_RANGE; }
+    *count <- (total + part - 1) // part;
+    $if (*count > 10000) { $ret OBJ_ERR_RANGE; }
+    $ret OBJ_OK;
+}
+$fn:"obj_part_range"(uint64 total, uint64 part, uint64 idx, &uint64 off, &uint64 len) -> int64 {
+    $var: uint64 n <- 0; $var: int64 st <- obj_part_count(total, part, &n);
+    $if (st != 0 || idx >= n) { $ret OBJ_ERR_RANGE; }
+    *off <- idx * part; *len <- part;
+    $if (*off + part > total) { *len <- total - *off; }
+    $ret OBJ_OK;
+}

@@ -1,0 +1,92 @@
+$lang: 1;
+# table.vtra : name2codepoint of Python html.entities (252 HTML 4 entities, names are case sensitive) as one table "name:code name:code ...".
+# Statuses: 0 ok, 1 = ERR_HTML_ENTITY_UNKNOWN, 2 = ERR_HTML_ENTITY_FULL (output buffer too small).
+$const: int64 HTML_ENTITY_OK <- 0;
+$const: int64 HTML_ENTITY_ERR_UNKNOWN <- 1;
+$const: int64 HTML_ENTITY_ERR_FULL <- 2;
+$fn:"html_entity_table"() -> str {
+    $ret "AElig:198 Aacute:193 Acirc:194 Agrave:192 Alpha:913 Aring:197 Atilde:195 Auml:196 Beta:914 Ccedil:199 Chi:935 Dagger:8225 Delta:916 ETH:208 Eacute:201 Ecirc:202 Egrave:200 Epsilon:917 Eta:919 Euml:203 Gamma:915 Iacute:205 Icirc:206 Igrave:204 Iota:921 Iuml:207 Kappa:922 Lambda:923 Mu:924 Ntilde:209 Nu:925 OElig:338 Oacute:211 Ocirc:212 Ograve:210 Omega:937 Omicron:927 Oslash:216 Otilde:213 Ouml:214 Phi:934 Pi:928 Prime:8243 Psi:936 Rho:929 Scaron:352 Sigma:931 THORN:222 Tau:932 Theta:920 Uacute:218 Ucirc:219 Ugrave:217 Upsilon:933 Uuml:220 Xi:926 Yacute:221 Yuml:376 Zeta:918 aacute:225 acirc:226 acute:180 aelig:230 agrave:224 alefsym:8501 alpha:945 amp:38 and:8743 ang:8736 aring:229 asymp:8776 atilde:227 auml:228 bdquo:8222 beta:946 brvbar:166 bull:8226 cap:8745 ccedil:231 cedil:184 cent:162 chi:967 circ:710 clubs:9827 cong:8773 copy:169 crarr:8629 cup:8746 curren:164 dArr:8659 dagger:8224 darr:8595 deg:176 delta:948 diams:9830 divide:247 eacute:233 ecirc:234 egrave:232 empty:8709 emsp:8195 ensp:8194 epsilon:949 equiv:8801 eta:951 eth:240 euml:235 euro:8364 exist:8707 fnof:402 forall:8704 frac12:189 frac14:188 frac34:190 frasl:8260 gamma:947 ge:8805 gt:62 hArr:8660 harr:8596 hearts:9829 hellip:8230 iacute:237 icirc:238 iexcl:161 igrave:236 image:8465 infin:8734 int:8747 iota:953 iquest:191 isin:8712 iuml:239 kappa:954 lArr:8656 lambda:955 lang:9001 laquo:171 larr:8592 lceil:8968 ldquo:8220 le:8804 lfloor:8970 lowast:8727 loz:9674 lrm:8206 lsaquo:8249 lsquo:8216 lt:60 macr:175 mdash:8212 micro:181 middot:183 minus:8722 mu:956 nabla:8711 nbsp:160 ndash:8211 ne:8800 ni:8715 not:172 notin:8713 nsub:8836 ntilde:241 nu:957 oacute:243 ocirc:244 oelig:339 ograve:242 oline:8254 omega:969 omicron:959 oplus:8853 or:8744 ordf:170 ordm:186 oslash:248 otilde:245 otimes:8855 ouml:246 para:182 part:8706 permil:8240 perp:8869 phi:966 pi:960 piv:982 plusmn:177 pound:163 prime:8242 prod:8719 prop:8733 psi:968 quot:34 rArr:8658 radic:8730 rang:9002 raquo:187 rarr:8594 rceil:8969 rdquo:8221 real:8476 reg:174 rfloor:8971 rho:961 rlm:8207 rsaquo:8250 rsquo:8217 sbquo:8218 scaron:353 sdot:8901 sect:167 shy:173 sigma:963 sigmaf:962 sim:8764 spades:9824 sub:8834 sube:8838 sum:8721 sup:8835 sup1:185 sup2:178 sup3:179 supe:8839 szlig:223 tau:964 there4:8756 theta:952 thetasym:977 thinsp:8201 thorn:254 tilde:732 times:215 trade:8482 uArr:8657 uacute:250 uarr:8593 ucirc:251 ugrave:249 uml:168 upsih:978 upsilon:965 uuml:252 weierp:8472 xi:958 yacute:253 yen:165 yuml:255 zeta:950 zwj:8205 zwnj:8204";
+}
+# number of entries
+$fn:"html_entity_count"() -> uint64 {
+    $var: str t <- html_entity_table(); $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < t.len) { $if (t[i] == 32) { n += 1; } i += 1; }
+    $ret n + 1;
+}
+# start of the k-th entry, or t.len
+$fn:"html_entity_start"(&[uint8] t, uint64 k) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $if (k == 0) { $ret 0; }
+    $while (i < t.len) { $if (t[i] == 32) { n += 1; $if (n == k) { $ret i + 1; } } i += 1; }
+    $ret t.len;
+}
+# the name of the k-th entry (table order) into out; returns its length or 0
+$fn:"html_entity_name_at"(uint64 k, &[uint8] out) -> uint64 {
+    $var: str t <- html_entity_table(); $var: uint64 i <- html_entity_start(t, k); $var: uint64 j <- 0;
+    $if (i >= t.len) { $ret 0; }
+    $while (i < t.len && t[i] != 58) { $if (j >= out.len) { $ret 0; } out[j] <- t[i]; i += 1; j += 1; }
+    $ret j;
+}
+# name2codepoint[name]
+$fn:"html_entity_codepoint"(&[uint8] name, &uint64 cp) -> int64 {
+    $var: str t <- html_entity_table(); $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 v <- 0; $var: bool eq <- true;
+    $while (i < t.len) {
+        j <- 0; eq <- true;
+        $while (i < t.len && t[i] != 58) { $if (j >= name.len || name[j] != t[i]) { eq <- false; } j += 1; i += 1; }
+        $if (j != name.len) { eq <- false; }
+        i += 1; v <- 0;
+        $while (i < t.len && t[i] != 32) { v <- v * 10 + (t[i] as uint64 - 48); i += 1; }
+        $if (eq) { *cp <- v; $ret HTML_ENTITY_OK; }
+        i += 1;
+    }
+    $ret HTML_ENTITY_ERR_UNKNOWN;
+}
+# codepoint2name[cp]: the name into out, length into out_len
+$fn:"html_entity_name"(uint64 cp, &[uint8] out, &uint64 out_len) -> int64 {
+    $var: str t <- html_entity_table(); $var: uint64 i <- 0; $var: uint64 s <- 0; $var: uint64 v <- 0; $var: uint64 j <- 0;
+    $while (i < t.len) {
+        s <- i;
+        $while (i < t.len && t[i] != 58) { i += 1; }
+        i += 1; v <- 0;
+        $while (i < t.len && t[i] != 32) { v <- v * 10 + (t[i] as uint64 - 48); i += 1; }
+        $if (v == cp) {
+            j <- 0;
+            $while (s + j < t.len && t[s + j] != 58) { $if (j >= out.len) { $ret HTML_ENTITY_ERR_FULL; } out[j] <- t[s + j]; j += 1; }
+            *out_len <- j; $ret HTML_ENTITY_OK;
+        }
+        i += 1;
+    }
+    $ret HTML_ENTITY_ERR_UNKNOWN;
+}
+# one reference `&name;` or `&#N;` / `&#xH;` at the start of text: the code point and the number of bytes consumed (0 when text is not a known reference)
+$fn:"html_entity_unescape_one"(&[uint8] text, &uint64 cp, &uint64 used) -> int64 {
+    $var: uint64 i <- 1; $var: uint64 v <- 0; $var: bool hex <- false; $var: uint64 d <- 0; $var: int64 st <- 0;
+    *used <- 0;
+    $if (text.len < 3 || text[0] != 38) { $ret HTML_ENTITY_ERR_UNKNOWN; }
+    $if (text[1] == 35) {
+        i <- 2;
+        $if (i < text.len && (text[i] == 120 || text[i] == 88)) { hex <- true; i += 1; }
+        d <- i;
+        $while (i < text.len && text[i] != 59) {
+            $if (hex) {
+                $if (text[i] >= 48 && text[i] <= 57) { v <- v * 16 + (text[i] as uint64 - 48); }
+                $if (text[i] >= 97 && text[i] <= 102) { v <- v * 16 + (text[i] as uint64 - 87); }
+                $if (text[i] >= 65 && text[i] <= 70) { v <- v * 16 + (text[i] as uint64 - 55); }
+                $if (!((text[i] >= 48 && text[i] <= 57) || (text[i] >= 97 && text[i] <= 102) || (text[i] >= 65 && text[i] <= 70))) { $ret HTML_ENTITY_ERR_UNKNOWN; }
+            }
+            $if (!hex) {
+                $if (text[i] < 48 || text[i] > 57) { $ret HTML_ENTITY_ERR_UNKNOWN; }
+                v <- v * 10 + (text[i] as uint64 - 48);
+            }
+            $if (v > 0x10FFFF) { $ret HTML_ENTITY_ERR_UNKNOWN; }
+            i += 1;
+        }
+        $if (i >= text.len || i == d) { $ret HTML_ENTITY_ERR_UNKNOWN; }
+        *cp <- v; *used <- i + 1; $ret HTML_ENTITY_OK;
+    }
+    $while (i < text.len && text[i] != 59 && i < 33) { i += 1; }
+    $if (i >= text.len || text[i] != 59) { $ret HTML_ENTITY_ERR_UNKNOWN; }
+    st <- html_entity_codepoint(text[1:i], cp);
+    $if (st == 0) { *used <- i + 1; }
+    $ret st;
+}

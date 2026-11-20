@@ -120,3 +120,16 @@ assert_eq(r.repr(&[1, 2, 3, 4, 5]), "[1, 2, 3, ...]");
 4. `Repr` limits per attribute (`maxstring` middle-ellipsis, `maxlist`, `maxdict`, `maxlong`).
 5. `recursive_repr` returns `fillvalue` on re-entry.
 6. Errors: zero width/depth.
+
+
+## Additional source libraries: terminal output (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `prettytable` | ascii tables | pretty print module table printer |
+| `chalk` | terminal colors | pretty print module ansi styles |
+| `bubbletea` | terminal ui framework | tui kit of the devtools modules (owned elsewhere) |
+| `lipgloss` | terminal styling | pretty print module styles |
+| `glamour` | markdown rendering in terminals | text markdown module renderer |

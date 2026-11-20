@@ -1315,3 +1315,17 @@ Missing Python `random` functions, mapped onto the engines and distribution clas
 | `binomialvariate(n, p)` | `binomial_variate[Gen](uint64 n, f64 p, &mut Gen g) -> Result[uint64, NumericsError]` | `p` outside [0,1]: `ERR_NUMERICS_BAD_PARAM`; BTRS for `n*p >= 10`, inversion below |
 
 Tests: fixed-seed known first values per engine; sample mean/variance within 4 sigma over 100000 draws; parameter errors.
+
+
+## Additional source libraries: fortran ecosystem (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `FLIBS` | utility modules for Fortran | strings, containers and file helpers of the core modules |
+| `M_strings` | string manipulation module | string methods module |
+| `datetime-fortran` | date and time types | time module |
+| `regex-fortran` | regular expressions | regex module |
+| `diffstruc` | automatic differentiation of derived types | autodiff of the dl core and numerics modules |
+| `FTorch` | bindings to a deep learning library | native ffi module over the dl runtime |

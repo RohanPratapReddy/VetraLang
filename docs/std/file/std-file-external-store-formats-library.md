@@ -743,3 +743,12 @@ $bench: "pickle_scan_1gib_checkpoint_header_only"(iterations: 20, warmup: 2) {
 | RocksDB `MANIFEST`/WAL/`CURRENT`, live LMDB environments | opening live databases is the database engine's job (`database-engine.md`), not a file-format reader |
 
 - **See also `.vgr`**: the Vetra graph and tree store [`std-graphs-vgr-format.md`](../graphs/std-graphs-vgr-format.md) is a binary format listed with the store formats of `std-graph-tree-library.md` Section 5.1.
+
+
+## Additional source libraries: cloud storage sdk (add-only mapping rows)
+
+Libraries of the same function that were not yet named in this document. Each maps to the existing public names of this module family; no new module is created.
+
+| Source library | What it does | Vetra equivalent |
+| :--- | :--- | :--- |
+| `azure-sdk-for-go` | Azure client modules for Go | object_store (blob parts) plus the http client; service management out of scope |
