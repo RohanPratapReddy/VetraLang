@@ -1,5 +1,5 @@
 #!/bin/sh
-# Generates the data of the stage 0 instruction encoder and of its construct emitter classes:
+# Generates the data of the seed instruction encoder and of its construct emitter classes:
 #   seed/src/encoder_tables.inc       from encoder_forms_*.table
 #   seed/src/emitter_forms_data.inc   from encoder_classes.table (needs the forms)
 # Usage: sh gen_encoder_tables.sh [seed-src-dir]

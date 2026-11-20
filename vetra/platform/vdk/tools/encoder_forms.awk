@@ -1,4 +1,4 @@
-# encoder_forms.awk : expands the encoder form tables (encoder_forms_*.table) into the stage 0 data and its test cases.
+# encoder_forms.awk : expands the encoder form tables (encoder_forms_*.table) into the seed data and its test cases.
 #   awk -v mode=table    -f encoder_forms.awk spec...   > seed/src/encoder_tables.inc   (data rows for seed/src/encoder.inc)
 #   awk -v mode=cases -v asmout=F -v inpout=G -f encoder_forms.awk spec...   (GNU as source F, encoder driver input G)
 #   awk -v mode=coverage -f encoder_forms.awk spec...   > markdown coverage table

@@ -1726,13 +1726,13 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 <!-- err.vrg table: begin -->
 | Band (namespace 0) | Domain | Rows | Status |
 | :-- | :-- | --: | :-- |
-| `E1`-`E299` | Lexical scanning, literals, tokens | 50 | assigned |
-| `E300`-`E599` | Memory-safety parity (Rust-style): E0382 use-after-move, E0401 index bounds, E0502 aliasing-xor-mutability | 0 | assigned |
-| `E600`-`E800` | Syntax / declaration / parse (E0800 reserved) | 0 | assigned |
-| `E801`-`E810` | Dunder rules (E_DUNDER_, E_FORBIDDEN_) | 4 | assigned |
-| `E811`-`E815` | Lexical/bootstrap codes: E0811 legacy ret/yld/yield/$return:, E0812 unterminated /? ?/, E0813 unterminated t | 1 | assigned |
-| `E816`-`E818` | Identifier lexical codes: E0816 non-ASCII identifier, E0817 identifier over 255 symbols, E0818 reserved iden | 0 | assigned |
-| `E819`-`E999` | - | 1 | reserved |
+| `E0001`-`E0299` | Lexical scanning, literals, tokens | 50 | assigned |
+| `E0300`-`E0599` | Memory-safety parity (Rust-style): E0382 use-after-move, E0401 index bounds, E0502 aliasing-xor-mutability | 0 | assigned |
+| `E0600`-`E0800` | Syntax / declaration / parse (E0800 reserved) | 0 | assigned |
+| `E0801`-`E0810` | Dunder rules (E_DUNDER_, E_FORBIDDEN_) | 4 | assigned |
+| `E0811`-`E0815` | Lexical/bootstrap codes: E0811 legacy ret/yld/yield/$return:, E0812 unterminated /? ?/, E0813 unterminated t | 1 | assigned |
+| `E0816`-`E0818` | Identifier lexical codes: E0816 non-ASCII identifier, E0817 identifier over 255 symbols, E0818 reserved iden | 0 | assigned |
+| `E0819`-`E0999` | - | 1 | reserved |
 | `E1000`-`E1999` | Type system: mismatches, widths, conversions | 4 | assigned |
 | `E2000`-`E2999` | Borrow checker, lifetimes, aliasing | 0 | assigned |
 | `E3000`-`E3799` | Concurrency, thread binding, pipeline stalls | 0 | assigned |
