@@ -1895,3 +1895,91 @@ The compression engine (`platform/vvm/compression`, [`../platform/vvm/16-compres
 8. **Cross-tenant**: compressed frames are never deduplicated across tenants and never carry `Origin +- Delta` deltas; segments belong to one tenant.
 9. **No faults**: a corrupt or hostile frame yields a status, never a process fault (Section 10.3 law).
 10. **Errors**: new codes in the proposed band `E8380..E8399` (`VmemCompressError`, **PENDING owner confirmation**; the umbrella `VmemFailure` would gain `Compress(VmemCompressError)`); the existing `E8315`, `E8344`, `E8345`, `E8346`, `E8347` apply unchanged.
+
+
+---
+
+## 18.11 Exploit-Class Prevention for `$vmem` and Memory Safety (add-only, 2026-11-20)
+
+This section maps five public vulnerability classes onto the rules of this document. For each: the mechanism, the exposure of `$vmem` and the memory-safety rules (including the compressed levels of Section 18.10), the rule that closes it, and the verification obligation. Rule ids `MSX-n` are local to this section. Tests are **requirements**; none is claimed to exist unless a repository path is named. Gaps are listed as open items (Section 18.11.7).
+
+### 18.11.1 Trusted length field: buffer over-read (Heartbleed class)
+
+- **Mechanism**: a peer states a length (a payload size, count, offset) and the implementation copies that many bytes from a buffer that holds fewer; the surplus is adjacent memory (keys, other tenants' data) returned to the peer.
+- **Exposure here**: every `$vmem` consumer that decodes a stored structure: compression frames (`raw_len`, `elem_count`, `params_len`, `payload_len`, table lengths, LZ back-reference distance and length, run lengths), value containers (count `K`, element width `N`, chunk lengths), VBF and DCVBF records, translation and reference table records (Section 8.4), checkpoint images (Section 10.5), views and `$pslice` windows (`start`, `len`), rank/select directories and offsets of succinct structures.
+- **Already protected**: bounds checks on every slice and array access are never removed by a profile (`directives-and-build-profiles.md`: bounds checks are not controlled by `$overflow_checks`); fat pointers carry length; `$unsafe` is checked, not `Unsafe`; freed scratch is zeroed (Section 18.10 rule 4) so a stale-buffer over-read leaks nothing; the value container decoder checks the payload against the remaining buffer before any allocation (`unified-value-container-format.md` Section 9, with checked `K * N`); the compression frame decode order of `../platform/vvm/17-compression-codec-catalog-and-frame-formats.md` Section 2 validates sizes before the first output byte; every window is `start <= n && len <= n - start` (Section 18.10 rule 2).
+- **Rules**:
+  - **MSX-1**: no length, count or offset read from bytes is used to allocate, copy, index or loop before it has been compared with the real size of the buffer that must contain what it describes; the comparison is written in the subtraction form (`len <= n - pos`), never `pos + len <= n`.
+  - **MSX-2**: all arithmetic on decoded quantities (`K * N`, `base + count * stride`, `pos + len`, shifts by decoded amounts) is overflow-checked or proven in range; an overflow is a status, not a wrap.
+  - **MSX-3**: a copy whose source is a view never exceeds the view's own length, whatever the descriptor says; the length of a reply is derived from bytes actually read, never echoed from the request.
+  - **MSX-4**: a decoder consumes exactly the bytes it was given: trailing bytes after the last element, non-zero padding and reserved bits set are errors (`ERR_CMP_BAD_FRAME`, `ERR_VALUE_CONTAINER_RESERVED_BITS_SET`), because a parser that tolerates surplus bytes lets two parsers disagree.
+  - **MSX-5**: a hostile length costs one comparison: limits (Section 18.10 rule 3; value container Section 9.1 untrusted column) are checked before work proportional to the length.
+- **Verification obligations**: for every decoder of stored or transferred structures: hostile length (`0`, `1`, `n`, `n + 1`, `2^32 - 1`, `2^63`, `2^64 - 1`), truncation at every byte offset, one trailing byte, each reserved bit set, an offset pointing before the start and past the end, and a length that makes `pos + len` wrap; each must return a registered status (`ERR_CMP_BAD_FRAME`, `ERR_CMP_OUTPUT_LIMIT`, `ERR_VALUE_CONTAINER_TRUNCATED_INPUT`, `ERR_VALUE_CONTAINER_SIZE_OVERFLOW`) with no write outside the destination and no read outside the source. Native lowering tests must show that an out-of-range index and a lying length trap with the registered bounds error and not read memory (requirement; the existing lowering case `tests/platform/vdk/lowering/cases/bounds_trap.vbfs` covers the single trap, the length-lie sweep is open).
+
+### 18.11.2 Evaluation of data as code (Log4Shell and Shellshock classes)
+
+- **Mechanism**: Log4Shell: logged text is re-scanned at runtime for `${...}` lookups, one of which (JNDI) loads remote code. Shellshock: an environment variable value is parsed by the shell as program text, so data becomes commands; shell-string command construction has the same failure.
+- **Exposure here**: low by construction, but three places need a rule. (1) Diagnostics, trap messages and `$vmem` fault records interpolate addresses, tier names, tenant ids and error ids into text. (2) The controller keys and environment-style configuration of Section 2.4 and 17 (`$vmem` controller parameters, `$tier_hint`) are read from the top-of-file environment declarations and, in the launcher, from process environment. (3) Helper processes (a CXL or storage agent, a `page_migrate` helper) could be started from a command string.
+- **Already protected**: `f"..."` interpolation is resolved at compile time and checked (`../conventions/strings-and-encoding.md`, compile-time checked interpolation; injection note); runtime formatting is by typed arguments; `$comptime`/`$const` evaluation runs in a sandbox without I/O (`../platform/vdk/3-compiler-pipeline-and-bytecode-generation.md`).
+- **Rules**:
+  - **MSX-6**: no `$vmem` diagnostic, log or fault record text is ever scanned for lookup, expansion or format directives after it is produced; stored strings (tenant names, labels, filenames inside a store image) are inert bytes when printed, and control characters in them are escaped on output.
+  - **MSX-7**: an environment variable or a configuration value is an inert string. It is never parsed as code, never expanded recursively, never used to select a type, a function or a library by name; a value that is parsed (a size, a tier number) goes through the strict integer parser and a bad value is an error, not a default.
+  - **MSX-8**: a helper process is started from an argument vector (program path plus an array of arguments), never from a single command string, and with an explicit environment; the authority to start it is a capability held by the controller (Section 9), not ambient.
+  - **MSX-9**: the engine performs no network or file lookup as a side effect of formatting, logging or decoding a store.
+- **Verification obligations**: a fault record and a log call with the payloads `${jndi:ldap://x}`, `$(id)`, `%n%s%s`, `{0}`, and `\x1b]0;` in a tenant label must print literally; environment values containing `() { :;}; cmd`, newlines, `=` and NUL must be rejected or carried as inert text; a static check that the engine sources contain no API taking a single command string (open item OI-2).
+
+### 18.11.3 Insecure deserialization and implicit execution (React2Shell class)
+
+- **Mechanism**: a wire payload is deserialized by instantiating types or calling constructors named in the data, walking prototype chains (`__proto__`, `constructor`), or yielding an object that a runtime treats as awaitable (a `then` member), so attacker data selects code that runs.
+- **Exposure here**: stored structures that name something: codec ids in frames, `dtype_tag`, container domain and subtype, extension domains 8 to 63 and user domains 32 to 63 of the value container, `chained` frames (a chain of codecs), checkpoint images that restore objects, dictionaries and grammar rules (`repair_grammar`) that reference other rules, and `$stmac` state tables (Section 12) restored from a store.
+- **Already protected**: the value container is data-only: domains, subtypes and widths are closed tables, user domains are refused in the untrusted profile, secret key domains, absolute addresses and OS handles are refused (`unified-value-container-format.md` Section 9.1); the compression frame names a codec by a closed numeric id and an unknown id is `ERR_CMP_UNKNOWN_CODEC`; `chain` depth is bounded; decoders depend only on the frame and a named dictionary or model (`../platform/vvm/22-compression-determinism-errors-performance-and-tests.md` Section 1 rule 7).
+- **Rules**:
+  - **MSX-10**: decoding a stored structure is data-only and schema-driven: the schema (a closed table known to the decoder at build time) decides which field has which type; no decoder instantiates a type, calls a constructor, loads a library, or resolves a function or class from a name or address found in the data.
+  - **MSX-11**: a dictionary or table found in the data is an index space, not a namespace: keys of a decoded map are looked up in the map and never in the object or method table of the runtime; a key spelled `__proto__`, `constructor`, `then`, `__init__` or similar is an ordinary key with no effect on dispatch.
+  - **MSX-12**: no member name has implicit meaning to the runtime on a data value: awaiting, iterating, formatting, comparing, hashing and dropping are dispatched by the static type, never by the presence of a member of that name in data; there is no duck-typed thenable.
+  - **MSX-13**: decoded rule graphs (grammar rules, codec chains, LOUDS or CSR indexes, translation tables) are checked acyclic and of bounded depth and total expansion before use; a reference to a rule or entry number outside the table is an error.
+  - **MSX-14**: a checkpoint or store image restores only inert data of closed types; code pointers, function ids and handles are re-created by the loader from its own tables, never read from the image.
+- **Verification obligations**: frames with unknown, reserved and out-of-range `codec_id`, `dtype_tag`, domain and subtype; a chain deeper than the cap; a grammar with a self-referencing rule and with a rule number beyond the table; a map with keys `__proto__`, `constructor`, `then`; an image containing a function id: each rejected with a registered status and no effect.
+
+### 18.11.4 Decompression and expansion amplification
+
+- **Mechanism**: a small input declares or produces a very large output (zip bomb, back-reference loop, grammar that doubles per level), exhausting memory or time; a declared output size smaller than the real one overflows the destination.
+- **Exposure here**: all codecs of the compression engine (LZ back-references in `lz_four`, `zstd`, `vlz`; `rle` runs; `repair_grammar`; `token_rank`; `rank_pack` widths), the compressed wrapper of the value container (Section 4.1.1), `$tier4_zram` promotion.
+- **Already protected**: per-frame cap `2^26` bytes, per-codec ratio cap and expansion checks before output, tenant quota of live decoded scratch (Section 18.10 rule 3); every write bounded by `raw_len` (rule 2); `ERR_CMP_OUTPUT_LIMIT`, `ERR_CMP_QUOTA_EXCEEDED`.
+- **Rules**:
+  - **MSX-15**: the output limit is enforced as output is produced, not only from the declared `raw_len`; a back-reference is valid only if its distance is at least 1 and not beyond the bytes already produced, and its length does not pass the declared end; the decoder ends with exactly `raw_len` bytes produced and the whole payload consumed (MSX-4).
+  - **MSX-16**: decoder work is bounded by a function of the input size and the declared output size (no unbounded loop on a rule or chain); the bound is recorded per codec next to its ratio cap.
+- **Verification obligations**: the `bombs` group of the compression test strategy (document 22 Section 4) with maximal-ratio inputs per codec, zero distance, distance beyond the produced bytes, overlapping copies, declared `raw_len` one smaller and one larger than the produced size.
+
+### 18.11.5 Authority boundaries and untrusted storage
+
+- **Mechanism**: ambient authority (any code may open files, sockets or map memory) turns any parser bug into full compromise; unauthenticated frames let an adversary choose what the decoder sees.
+- **Exposure here**: `$tier5_storage` demand paging (`mmap`, `io_uring`, GPUDirect), `$tier3_cxl` shared pools, cross-tenant frames, the sealed `__vetragot__` and translation tables (Section 8, 9).
+- **Already protected**: `$vmem`-only addressing and no physical addresses in user code (Section 1.2); tenants' segments are never shared (Section 18.10 rule 8); AEAD is verified before decode for sealed swapped frames and `crc32c` is checked at promotion and mount (rule 5, and `crc32c` is documented as corruption detection only); secrets are never compressed (rule 6); a corrupt frame yields a status, never a fault (rule 9).
+- **Rules**:
+  - **MSX-17**: a frame or image that crosses a trust boundary (storage, CXL pool, network, another tenant's page) is authenticated before it is decoded; `crc32c` alone is never accepted as authentication for such input.
+  - **MSX-18**: access to storage, mappings and helper processes is by capability: an object held by the controller or passed to the function, naming the exact region, file or process and the allowed rights (read, write, map, execute); decoding code receives bytes and a destination, never a path or a handle it could open on its own.
+  - **MSX-19**: a store image mounted read-only stays read-only for all views; a mapping is never writable and executable at once.
+- **Verification obligations**: a swapped frame with one flipped ciphertext bit, a replayed older frame, a frame from another tenant: `ERR_CMP_TAMPER` or `ERR_VMEM_*` before any output; a decoder compiled with no I/O import, checked by the import list of its unit.
+
+### 18.11.6 Trusting trust: reproducible builds and diverse double-compiling
+
+- **Mechanism**: a compromised compiler inserts a defect into the programs it compiles, including later compilers, so source review of the engine proves nothing; the defense is a build whose output is a pure function of its inputs and a second, independently derived compiler whose output can be compared (diverse double-compiling).
+- **Exposure here**: the `$vmem` engine, the borrow checker, the bounds-check lowering and the compression engine are produced by the Vetra toolchain; a tampered toolchain could drop a bounds check or a limit.
+- **Already protected**: the bootstrap chain from an assembly seed with byte-identical second and third generations, and the DDC analysis, are specified in [`../platform/vdk/12-bootstrap-and-reproducible-builds.md`](../platform/vdk/12-bootstrap-and-reproducible-builds.md) (Sections 3, 8, 10) with the second chain state in [`../platform/vdk/17-bootstrap-chain-state.md`](../platform/vdk/17-bootstrap-chain-state.md); compression frames are produced by pure encoders (document 22 Section 1).
+- **Rules**:
+  - **MSX-20**: the build of the `$vmem` engine and of the compression engine is reproducible: no timestamps, absolute paths, random seeds, environment or locale dependence, iteration over unordered containers, or thread-count dependence reaches an output; two builds in different directories, at different times and with different `umask` and environment produce identical bytes.
+  - **MSX-21**: the release of the engine records the hashes of its inputs and outputs, and a release is accepted only if the output was reproduced by an independent path (the seed-built bootstrap compiler and the front end, VBF and lowering chain are two such paths; a C reference build of a small subset is a third); the fraction of the engine that is verified by the second path is stated in the release record and is not rounded up.
+  - **MSX-22**: bounds checks, overflow-checked arithmetic and the limits of Section 18.11.1 are present in the compiled engine as an auditable property: a conformance program set (index past the end, lying length, overflowing sum) is compiled by each independent path and each compiled program must trap with the registered status.
+- **Verification obligations**: a build-twice comparison of the engine units; a scan of the outputs for embedded timestamps, absolute paths and seeds; the conformance programs of MSX-22 on each compiler path.
+
+### 18.11.7 Open items
+
+| Id | Item |
+| :-: | :--- |
+| OI-1 | The rule texts above are not yet enforced by a lint over the engine sources (no API that re-parses lookups, no single-string process start, no raw pointer intrinsic outside an unsafe-marked unit); the unit-level `$unsafe` marker is not defined in the bootstrap compiler (it rejects `$unsafe` as an unknown keyword). |
+| OI-2 | No fuzz or mutation harness exists for the compression frame, value container and VBF decoders; the requirements of 18.11.1 and 18.11.4 are not yet tests. |
+| OI-3 | The ratio cap per codec (MSX-16) and the work bound per codec are not tabulated in the codec catalog. |
+| OI-4 | The release record of MSX-21 (hashes, verified fraction) has no format; `../platform/vvm/22-compression-determinism-errors-performance-and-tests.md` Section 1 rule 9 lists the manifest place as PENDING. |
+| OI-5 | The authentication boundary of MSX-17 for `$tier3_cxl` pools shared between nodes has no specified key hierarchy. |
+| OI-6 | Capability objects for storage and mapping (MSX-18) are specified here in principle only; the standard library I/O layer still uses free functions over raw descriptors. |
