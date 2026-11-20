@@ -1,0 +1,59 @@
+$lang: 8;
+# build_main.vtra : command line driver of the chain. Standard input: header line "PB cat tab bind stream" (four byte counts), catalog.table, dictionary.table, bindings text, unit stream.
+# Standard output: the ELF image. Failure: nothing on standard output, one line "err CODE LINE MESSAGE" on standard error, status 1. Wrapper: vdk_pipeline_build.sh.
+$import: ./chain;
+
+$buf[uint8:16777216] pm_stream;
+$buf[uint8:2097152] pm_cat;
+$buf[uint8:33554432] pm_tab;
+$buf[uint8:65536] pm_bind;
+$buf[uint8:64] pm_num;
+$buf[uint64:4] pm_h;
+
+$fn:"pm_byte"() -> int64 {
+    $var: int64 got <- $sys_read(0, &pm_num[0], 1);
+    $if (got <= 0) { $ret 0 - 1; }
+    $ret pm_num[0] as int64;
+}
+$fn:"pm_number"() -> uint64 {
+    $var: uint64 v <- 0;
+    $var: int64 c <- pm_byte();
+    $while (c == 32) { c <- pm_byte(); }
+    $while (c >= 48 && c <= 57) { v <- v * 10 + (c as uint64 - 48); c <- pm_byte(); }
+    $ret v;
+}
+$fn:"pm_read"(&uint8 dst, uint64 n) -> bool {
+    $var: uint64 got <- 0;
+    $var: int64 r <- 0;
+    $while (got < n) { r <- $sys_read(0, dst + got, n - got); $if (r <= 0) { $ret false; } got += r as uint64; }
+    $ret true;
+}
+$fn:"pm_put"(uint64 v) {
+    $var: uint64 d <- 1;
+    $var: uint64 n <- 0;
+    $while (v // d >= 10) { d *= 10; }
+    $while (d > 0) { pm_num[n] <- (48 + (v // d) % 10) as uint8; n += 1; d //= 10; }
+    $sys_write(2, &pm_num[0], n);
+    $ret;
+}
+$fn:"pm_fail"(int64 code, uint64 line, &uint8 msg, uint64 len) -> int64 {
+    $sys_write(2, "err ", 4); pm_put(code as uint64); $sys_write(2, " ", 1); pm_put(line); $sys_write(2, " ", 1);
+    $sys_write(2, msg, len); $sys_write(2, "\n", 1);
+    $ret 1;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0;
+    $if (pm_byte() != 80) { $ret pm_fail(ERR_PIPE_INPUT_MALFORMED, 0, "header", 6); }
+    pm_byte();
+    pm_h[0] <- pm_number(); pm_h[1] <- pm_number(); pm_h[2] <- pm_number(); pm_h[3] <- pm_number();
+    $if (pm_h[0] > 2097152 || pm_h[1] > 33554432 || pm_h[2] > 65536 || pm_h[3] > 16777216) { $ret pm_fail(ERR_PIPE_INPUT_MALFORMED, 0, "input too large", 15); }
+    $if (!pm_read(&pm_cat[0], pm_h[0]) || !pm_read(&pm_tab[0], pm_h[1]) || !pm_read(&pm_bind[0], pm_h[2]) || !pm_read(&pm_stream[0], pm_h[3])) { $ret pm_fail(ERR_PIPE_INPUT_MALFORMED, 0, "short input", 11); }
+    st <- vdk_pipeline_build(pm_stream[0:pm_h[3]], pm_cat[0:pm_h[0]], pm_tab[0:pm_h[1]], pm_bind[0:pm_h[2]]);
+    $if (st == ERR_PIPE_FRONT_END_REFUSED) { $ret pm_fail(st, vdk_pipe_st[1], &vdk_pipe_msg[0], vdk_pipe_st[2]); }
+    $if (st != 0) { $ret pm_fail(st, 0, &lw_emsg[0], lw_st[9]); }
+    $sys_write(1, vdk_pipeline_image_part(0).ptr, 176);
+    $if (vdk_pipeline_image_part(1).len > 0) { $sys_write(1, vdk_pipeline_image_part(1).ptr, vdk_pipeline_image_part(1).len); }
+    $sys_write(1, vdk_pipeline_image_part(2).ptr, vdk_pipeline_image_part(2).len);
+    $ret 0;
+}

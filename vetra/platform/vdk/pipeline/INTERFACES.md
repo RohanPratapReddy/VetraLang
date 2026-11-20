@@ -20,3 +20,15 @@ Facade `../pipeline.vtra`, parts in this folder. Import: `$import: $vdk::pipelin
 ## `cachekey`
 
 Hash inputs of directory packages as data, no digest computed (modules document section 10.7). Tree hash: `vdk_tree_path_ok vdk_tree_check vdk_tree_count vdk_tree_facades vdk_tree_input_len vdk_bytes_cmp` over `path|file_hash` lines (bytewise sorted, unique, relative `/` paths; `vpi.vtra` is an ordinary entry). Interface hash: `vdk_iface_inputs vdk_iface_input_child` (re-exported children in `$module` declaration order). Build-rule cache key: `vdk_cachekey_pk_count vdk_cachekey_pk_inputs` (every `vpi.vtra` of the import closure, bytewise order). Test: `tests/platform/vdk/package_facades_vectors`.
+
+## `chain` (the compiler chain driver, package `chain/`, root program `build_main.vtra`)
+
+`.vtra` units -> front end convert -> VBF listing -> lowering through the dictionary rows -> x86_64 ELF, in one process. `chain/` is a directory package that the facade does not re-export (it carries the front end and lowering state; roots `vdk fe vbf sc bt`); import it from a unit in this folder as `$import: ./chain;`.
+
+| Item | Contents |
+| :-- | :-- |
+| `errors` | `ERR_PIPE_FRONT_END_REFUSED` 9350 (message `vdk_pipe_msg[0..vdk_pipe_st[2])`, line `vdk_pipe_st[1]`), `ERR_PIPE_INPUT_MALFORMED` 9351; lowering failures keep E9344 to E9349 (text in `lw_emsg`) |
+| `build` | `vdk_pipeline_build(stream, cat, tab, bind) -> int64` (stream: units for `cv_convert_stream`, the program last; cat `catalog.table`; tab `dictionary.table`; bind the bindings text of `bind.awk`), `vdk_pipeline_image_size`, `vdk_pipeline_image_part(k)` (0 header, 1 padded data, 2 code) |
+| `build_main.vtra` | command line driver: stdin `PB cat tab bind stream` header and bytes, stdout the ELF, stderr `err CODE LINE MESSAGE`, status 1 |
+
+Scripts: `vdk_pipeline_build.sh [-t TARGET] SOURCE OUTPUT` (flat import closure by `frontend/units/resolve.sh`, bindings by `bind.awk`, exit 0, 1 front end refusal, 2 lowering or driver failure); `vdk_pipeline_census.sh` (which files of the compiler, front end and VBF sources the chain compiles; run and compare with the bootstrap compiler where a file has a `main`); `vdk_pipeline_blockers.sh SOURCE` (every refused function, by stubbing the refused ones one by one). Tests: `tests/platform/vdk/pipeline/run.sh`.

@@ -24,3 +24,14 @@ Rigorous tests needed later: option matrix of the compile command, target alias 
 | digest, file hash byte layout (raw bytes or hex text), NFC normalisation of paths | pending; `vdk_tree_input_len` takes the hash length as a parameter |
 | export surface part of the interface hash (the signatures themselves) | not modelled; compiler work |
 | the compiler's import closure, the build rule engine, `pkg.lock` `$checksum` | not built here |
+
+## `chain` (needed changes outside this folder; chain state: `docs/platform/vdk/17-bootstrap-chain-state.md`)
+
+| Item | Needed from |
+| :-- | :-- |
+| Function table of the converter holds 1000 functions (`units/declare.vtra`, buffers `cv_f*` of `diagnostics/state.vtra`, `cv_fpt` and `cv_fpa` at 16 entries per function); the committed compiler unit has 1785 | front end: raise to at least 2048 (and `cv_ents`) |
+| The listing carries no function names and no system call identities; `bind.awk` derives them from the source text | front end: emit the entity name and the import binding into the listing; lowering: read them |
+| Only whole programs (one flat source) are lowered; imported units are not linked as modules | lowering and front end: module linking (`import module` lines) |
+| Targets: the driver passes `-t` to the dictionary kit; only x86_64 Linux executes | lowering GAPS |
+| The facade `vpi.vtra` does not declare `chain` and `build_main.vtra` (orphan warnings of the name lint): a facade import would pull the front end into every importer | decision: keep the chain separate, or accept the dependency |
+| Rigorous tests (option matrix, many programs against the bootstrap compiler, the chain compiling the bootstrap compiler and running it on the conformance corpus) | later pass |
