@@ -139,7 +139,7 @@ The rules are the tables of [`4-pools-types-and-symbol-tables.md`](4-pools-types
 | V12.05 | invalid memory order for the operation (for example `release` on a load); failure order of `cmpxchg` stronger than the success order |
 | V12.06 | `gep.field` on a non-struct type or field index out of range |
 | V12.07 | `fptoui` and relatives with a non-float operand; `trunc` to a wider type and `zext`/`sext` to a narrower type (**rewritten**: a conversion between `iN` and `intptr` is allowed in both directions; the width relation is resolved at lowering); `bitcast` between types of different size |
-| V12.08 | `vec.shuffle` mask length or index out of range; vector element type not an integer or float |
+| V12.08 | `vec.shuffle` mask length or index out of range; a `vec.extract`, `vec.insert` or `vec.lane_splat` lane immediate not below the lane count |
 | V12.09 | `async.await` operand not a `handle`; `tc.route` on a non-handle |
 | V12.10 | a `trap` or `trap.if` reason outside the defined names (1 to 7 and 8 to 11 of the VVM table; [`6-operation-set.md`](6-operation-set.md) Section 13.1) |
 | V12.11 | a compact memory form (`load.n`, `store.n`, `store.i`, `gep.field.p`, `gep.elem.ps`, `gep.elem.pu`) whose pointer operand has no sized pointee, or `store.n` whose value type differs from the pointee |
@@ -153,6 +153,10 @@ The rules are the tables of [`4-pools-types-and-symbol-tables.md`](4-pools-types
 | V12.19 | a floating point operation, `fcmp` or conversion whose operands are not of the float, integer (width at most 64) or equal-size types the operation names; `fconst` with a non-float type |
 | V12.20 | `fcmp` predicate byte above 15 |
 | V12.21 | reserved bits (2 to 7) set in the floating-point flags byte `f` |
+| V12.22 | a vector operation whose operand is not a vector or has the wrong lane class (integer or float) for the operation |
+| V12.23 | vector operands of different types, a result or conversion type of the wrong shape, an index vector whose lanes or lane count do not match |
+| V12.24 | a mask operand that is not the mask type (integer vector of the lane count and width) of the data vector |
+| V12.25 | a `vec.reduce` byte above 13 or a reduction class that differs from the lane class |
 
 **`consts` (check 6), rules `V6.01` to `V6.10`** (implemented by the reader; the `GLOBAL` rows of `ENTY` use `V6.05` and `V6.06`):
 

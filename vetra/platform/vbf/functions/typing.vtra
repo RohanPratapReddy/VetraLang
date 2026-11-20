@@ -11,6 +11,7 @@ $lang: 1;
 $import: ../pools;
 $import: ../operations;
 $import: ./shape;
+$import: ./typing_extra;
 
 $fn:"vbf_tf"(&VbfDiag d, &VbfBody b, str check, str rule, str detail) -> int64 {
     $ret vbf_fail_at(d, check, rule, detail, b.uid as int64, b.cur_bb as int64, b.cur_ii as int64);
@@ -349,6 +350,8 @@ $fn:"vbf_infer"(&VbfModule m, &VbfBody b, uint64 ii, uint64 canonical, &uint64 r
     $if (op == 0x00 || op == 0x01 || op == 0x02 || op == 0x04 || op == 0x09 || op == 0x0B || op == 0x0C || (op >= 0xE8 && op <= 0xFB)) {
         $ret vbf_infer_control(m, b, op, ia, rt, d);
     }
+    $if (op >= 0x98 && op <= 0xA9) { $ret vbf_infer_atomic(m, b, op, ia, rt, d); }
+    $if ((op >= 0xB0 && op <= 0xB9) || (op >= 0x100 && op <= 0x1FF)) { $ret vbf_infer_vec(m, b, op, ia, rt, d); }
     $if (op == 0x78 || op == 0x79 || op == 0x7A) { $ret vbf_infer_conv(m, b, op, ia, rt, d); }
     $if (op == 0x88 || op == 0x89 || op == 0x8A || op == 0x8B || op == 0x90 || (op >= 0xAA && op <= 0xAF) || (op >= 0xBA && op <= 0xBF)) {
         $ret vbf_infer_mem(m, b, op, ia, canonical, rt, d);

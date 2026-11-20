@@ -48,6 +48,14 @@ $fn:"vbf_in_copy"(&VbfBody src, uint64 i, &VbfBody dst, &[uint32] map, uint64 re
             $while (j < n) { dst.lpool[dst.nlist + j] <- map[src.lpool[(src.a_x[sa] as uint64) + j] as uint64]; j += 1; }
             dst.nlist += n;
         }
+        $if (tpl[k] == 'U') {
+            n <- src.a_y[sa] as uint64;
+            $if (dst.nlist + n > VBF_BODY_EARGS) { $ret 1; }
+            dst.a_x[at] <- dst.nlist as int64;
+            j <- 0;
+            $while (j < n) { dst.lpool[dst.nlist + j] <- src.lpool[(src.a_x[sa] as uint64) + j]; j += 1; }
+            dst.nlist += n;
+        }
         $if (tpl[k] == 'E') {
             e <- src.a_x[sa] as uint64;
             e2 <- dst.nedges;
@@ -63,7 +71,7 @@ $fn:"vbf_in_copy"(&VbfBody src, uint64 i, &VbfBody dst, &[uint32] map, uint64 re
         dst.nargs += 1;
         k += 1;
     }
-    dst.i_op[dst.ninsns] <- op as uint8; dst.i_arg[dst.ninsns] <- (dst.nargs - tpl.len) as uint32; dst.i_na[dst.ninsns] <- tpl.len as uint32;
+    dst.i_op[dst.ninsns] <- op as uint16; dst.i_arg[dst.ninsns] <- (dst.nargs - tpl.len) as uint32; dst.i_na[dst.ninsns] <- tpl.len as uint32;
     dst.i_blk[dst.ninsns] <- blk as uint32; dst.i_res[dst.ninsns] <- res as uint32;
     dst.ninsns += 1;
     $ret 0;

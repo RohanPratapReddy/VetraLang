@@ -101,6 +101,22 @@ $fn:"vbf_body_operands"(&VbfModule m, &VbfRd r, &VbfBody b, uint64 bi, uint64 op
             b.a_kind[at] <- 'b'; b.a_x[at] <- vbf_rd_u8(r) as int64;
         } $else $if (tpl[k] == 'm') {
             b.a_kind[at] <- 'm'; b.a_x[at] <- vbf_rd_u8(r) as int64;
+        } $else $if (tpl[k] == 'o') {
+            b.a_kind[at] <- 'o'; b.a_x[at] <- vbf_rd_u8(r) as int64;
+        } $else $if (tpl[k] == 'U') {
+            n <- vbf_rd_uleb(r);
+            $if (r.err != 0) { $ret vbf_rd_fail(d, r); }
+            $if (n > 64) { $ret vbf_tf(d, b, "limits", "V16.07", "immediate list longer than 64"); }
+            $if (b.nlist + n > VBF_BODY_EARGS) { $ret vbf_tf(d, b, "limits", "V16.02", "list entries above the capacity of this library"); }
+            b.a_kind[at] <- 'U'; b.a_x[at] <- b.nlist as int64; b.a_y[at] <- n as int64;
+            j <- 0;
+            $while (j < n) {
+                v <- vbf_rd_uleb(r);
+                b.lpool[b.nlist + j] <- v as uint32;
+                j += 1;
+            }
+            $if (r.err != 0) { $ret vbf_rd_fail(d, r); }
+            b.nlist += n;
         } $else $if (tpl[k] == 'X') {
             b.a_kind[at] <- 'X'; b.a_x[at] <- vbf_rd_uleb(r) as int64;
         } $else $if (tpl[k] == 'f') {
@@ -200,6 +216,11 @@ $fn:"vbf_body_decode"(&VbfModule m, uint64 fuid, &[uint8] flow, uint64 at, uint6
             b.cur_ii <- ii;
             $if (r.i >= endat) { $ret vbf_tf(d, b, "cfg", "V10.02", "block does not end in a terminator"); }
             opb <- vbf_rd_u8(&r);
+            $if (opb == 0xFE) {
+                opb <- vbf_rd_uleb(&r);
+                $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+                $if (opb < 0x100 || opb > 0x1FF) { $ret vbf_tf(d, b, "opcode", "V9.02", "extension opcode outside the assigned range"); }
+            }
             cls <- vbf_op_class(opb);
             $if (cls == 0) {
                 $if (vbf_op_assigned(opb)) { $ret vbf_tf(d, b, "opcode", "V9.05", "opcode assigned by the contract but not implemented by this library"); }
@@ -208,7 +229,7 @@ $fn:"vbf_body_decode"(&VbfModule m, uint64 fuid, &[uint8] flow, uint64 at, uint6
             $if (b.ninsns >= VBF_BODY_INSNS) { $ret vbf_tf(d, b, "limits", "V16.02", "instructions above the capacity of this library"); }
             ia <- b.nargs;
             $if (vbf_body_operands(m, &r, b, bi, opb, d) != 0) { $ret 1; }
-            b.i_op[b.ninsns] <- opb as uint8; b.i_arg[b.ninsns] <- ia as uint32; b.i_na[b.ninsns] <- (b.nargs - ia) as uint32;
+            b.i_op[b.ninsns] <- opb as uint16; b.i_arg[b.ninsns] <- ia as uint32; b.i_na[b.ninsns] <- (b.nargs - ia) as uint32;
             b.i_blk[b.ninsns] <- bi as uint32; b.i_res[b.ninsns] <- VBF_NONE as uint32;
             $if (vbf_infer(m, b, b.ninsns, canonical, &rt, d) != 0) { $ret 1; }
             $if (cls == 1 && rt == VBF_NO_TYPE && opb != 0xC0) { $ret vbf_tf(d, b, "typing", "V12.02", "value operation without a result"); }

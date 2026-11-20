@@ -135,9 +135,10 @@ $fn:"vbf_pools_decode_typs"(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64 {
             m.ty_a[i] <- vbf_rd_uleb(&r);
             m.ty_b[i] <- vbf_rd_u8(&r);
             $if (r.err == 0 && m.ty_b[i] > 5) { $ret vbf_fail(d, "types", "V5.02", "ptr tier"); }
-        } $else $if (tag == 6) {
+        } $else $if (tag == 6 || tag == 4) {
             m.ty_a[i] <- vbf_rd_uleb(&r);
             m.ty_b[i] <- vbf_rd_uleb(&r);
+            $if (tag == 4 && (m.req & 1024) == 0) { $ret vbf_fail(d, "features", "V2.01", "vec type without the VECTOR feature"); }
         } $else $if (tag == 7) {
             m.ty_a[i] <- vbf_rd_u8(&r);
             m.ty_b[i] <- vbf_rd_uleb(&r);
@@ -169,10 +170,11 @@ $fn:"vbf_pools_decode_typs"(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64 {
     i <- 0;
     $while (i < n) {
         tag <- m.ty_tag[i] as uint64;
-        $if (tag == 3 || tag == 6) {
+        $if (tag == 3 || tag == 6 || tag == 4) {
             $if (m.ty_a[i] >= n) { $ret vbf_fail(d, "types", "V5.05", "type reference out of range"); }
             $if (m.ty_a[i] >= i) { $ret vbf_fail(d, "types", "V5.06", "type refers to a later type (recursive types are not supported)"); }
         }
+        $if (tag == 4 && !vbf_vec_shape_ok(m, m.ty_a[i], m.ty_b[i])) { $ret vbf_fail(d, "types", "V5.10", "vector element or lane count outside the portable shapes (i8 to i64 and f32 f64 lanes, power of two lane count, 8 to 64 bytes)"); }
         $if (tag == 7) {
             j <- 0;
             $while (j < m.ty_c[i]) {
@@ -226,7 +228,7 @@ $fn:"vbf_pools_decode_enty"(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64 {
     vbf_rd_init(&r, p, 0, p.len);
     cnt <- vbf_rd_uleb(&r);
     $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
-    $if (cnt > 1024) { $ret vbf_fail(d, "limits", "V16.06", "entity rows above the capacity of this library"); }
+    $if (cnt > 4096) { $ret vbf_fail(d, "limits", "V16.06", "entity rows above the capacity of this library"); }
     $if (cnt < nimp) { $ret vbf_fail(d, "decl", "V7.01", "entity count below the imported rows"); }
     $while (u < cnt && r.err == 0) {
         b0 <- vbf_rd_u8(&r);
@@ -308,12 +310,12 @@ $fn:"vbf_pools_decode_expt"(&VbfModule m, &[uint8] p, &VbfDiag d, uint64 canonic
 }
 
 $fn:"vbf_pools_check_decl"(&VbfModule m, &VbfDiag d) -> int64 {
-    $var: Arr[uint8:1024] mark;
+    $var: Arr[uint8:4096] mark;
     $var: uint64 k <- 0;
     $var: uint64 u <- 0;
     $var: uint64 nroots <- 0;
     $var: uint64 nimp <- m.nused;
-    $while (k < 1024) { mark[k] <- 0; k += 1; }
+    $while (k < 4096) { mark[k] <- 0; k += 1; }
     k <- 0;
     $while (k < m.nexp) {
         u <- m.exports[k];
@@ -393,7 +395,7 @@ $fn:"vbf_pools_encode_typs"(&VbfModule m, &[uint8] o) -> uint64 {
         $if (tag == 1) { p <- vbf_wr_uleb(o, p, m.ty_a[i]); }
         $if (tag == 2) { o[p] <- m.ty_a[i] as uint8; p += 1; }
         $if (tag == 3) { p <- vbf_wr_uleb(o, p, m.ty_a[i]); o[p] <- m.ty_b[i] as uint8; p += 1; }
-        $if (tag == 6) { p <- vbf_wr_uleb(o, p, m.ty_a[i]); p <- vbf_wr_uleb(o, p, m.ty_b[i]); }
+        $if (tag == 6 || tag == 4) { p <- vbf_wr_uleb(o, p, m.ty_a[i]); p <- vbf_wr_uleb(o, p, m.ty_b[i]); }
         $if (tag == 7) {
             o[p] <- m.ty_a[i] as uint8; p += 1;
             p <- vbf_wr_uleb(o, p, m.ty_b[i]);

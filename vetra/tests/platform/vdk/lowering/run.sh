@@ -92,5 +92,33 @@ for tk in aarch64_linux:EM_AARCH64:80:+v8a riscv64_linux:EM_RISCV:88:+c,+m,+a,+f
     done
     rm -f "$RUN/t.elf"
 done
+# 7 vector operations (vec.*): vec_oracle.c writes, for every operation, a listing and the expected standard output computed by an independent scalar implementation of the specification; each listing
+#   is lowered twice (dictionary rows where they match, and with the line `vecscalar`, which forces the per lane expansion), executed, and both outputs must equal the expectation; the rows must change the code.
+#   The integer only listing xtarget_int is lowered for aarch64 and riscv64 (expansion only, checked with llvm-objdump).
+if command -v cc > /dev/null 2>&1 && cc -O0 -ffp-contract=off -o "$RUN/vec_oracle" "$HERE/vec_oracle.c" -lm 2> "$RUN/cc.err"; then
+    mkdir "$RUN/vec" && "$RUN/vec_oracle" "$RUN/vec" || bad "vec_oracle failed"
+    nv=0
+    for v in "$RUN"/vec/*.vbfs; do
+        n=$(basename "$v" .vbfs); b=${v%.vbfs}
+        [ "$n" = xtarget_int ] && continue
+        sed '1a vecscalar' "$v" > "$RUN/vec/scalar.vbfs"
+        for mode in rows scalar; do
+            src=$v; [ "$mode" = scalar ] && src=$RUN/vec/scalar.vbfs
+            if ! sh "$HERE/lower_listing.sh" "$src" "$b.bind" "$RUN/vec/$mode.elf" 2> "$RUN/lerr"; then bad "vec $n ($mode): lowering refused: $(cat "$RUN/lerr")"; continue; fi
+            runout "$RUN/vec/$mode.elf" "$RUN/vec/$mode.out" "$RUN/vec/$mode.err"
+            if [ "$(cat "$RUN/rc")" = 0 ] && cmp -s "$RUN/vec/$mode.out" "$b.out"; then nv=$((nv+1)); else bad "vec $n ($mode): output differs from the oracle"; fi
+        done
+        case $n in bin_add|bin_eq|bin_fgt|un_neg) cmp -s "$RUN/vec/rows.elf" "$RUN/vec/scalar.elf" && bad "vec $n: the dictionary rows were not used" ;; esac
+    done
+    [ "$nv" -ge 130 ] && ok "vector layer: $nv listing runs equal the oracle (rows and expansion)" || bad "vector layer: only $nv runs equal the oracle"
+    for tk in aarch64_linux:EM_AARCH64:80:+v8a riscv64_linux:EM_RISCV:88:+c,+m,+a,+f,+d,+zbb,+zba,+zicond,+zcb,+zbs,+zbc,+zbkb; do
+        t=${tk%%:*}; rest=${tk#*:}; mach=${rest%%:*}; rest=${rest#*:}; skip=${rest%%:*}; attr=${rest#*:}
+        if [ ! -f "$DD/$t/dictionary.table" ] || [ ! -x "$LLVM/llvm-objdump" ]; then skips=$((skips+1)); echo "skip vec $t: no dictionary.table or no llvm-objdump"; continue; fi
+        if ! TARGET=$t sh "$HERE/lower_listing.sh" "$RUN/vec/xtarget_int.vbfs" "$RUN/vec/xtarget_int.bind" "$RUN/t.elf" 2> "$RUN/lerr"; then bad "vec $t: lowering refused: $(cat "$RUN/lerr")"; continue; fi
+        entry=$("$LLVM/llvm-readobj" --file-headers "$RUN/t.elf" | awk '/Entry:/{print $2}')
+        nbad=$("$LLVM/llvm-objdump" -d --mattr="$attr" --start-address="$(printf '0x%x' $((entry + skip)))" "$RUN/t.elf" 2>&1 | grep -c "unknown\|udf")
+        [ "$nbad" -eq 0 ] && ok "vec $t integer lanes decode" || bad "vec $t: $nbad lines do not decode"
+    done
+else skips=$((skips+1)); echo "skip vector layer: no C compiler for vec_oracle.c"; fi
 echo "lowering: $passes passed, $fails failed, $skips skipped"
 [ "$fails" -eq 0 ]

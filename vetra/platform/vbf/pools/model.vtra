@@ -34,6 +34,7 @@ $const: uint64 VBF_MAX_CELEM <- 2048;
 $const: uint64 VBF_TAG_INT <- 1;
 $const: uint64 VBF_TAG_FLOAT <- 2;
 $const: uint64 VBF_TAG_PTR <- 3;
+$const: uint64 VBF_TAG_VEC <- 4;
 $const: uint64 VBF_TAG_ARRAY <- 6;
 $const: uint64 VBF_TAG_STRUCT <- 7;
 $const: uint64 VBF_TAG_VOID <- 9;
@@ -72,16 +73,16 @@ $struct:VbfModule {
     uint64 nent;
     uint64 nimprows;
     uint64 nroots;
-    Arr[uint8:1024] ent_kind;
-    Arr[uint8:1024] ent_keep;
-    Arr[uint64:1024] ent_type;
-    Arr[uint64:1024] ent_ext;
+    Arr[uint8:4096] ent_kind;
+    Arr[uint8:4096] ent_keep;
+    Arr[uint64:4096] ent_type;
+    Arr[uint64:4096] ent_ext;
     uint64 nexp;
-    Arr[uint64:1024] exports;
+    Arr[uint64:4096] exports;
     uint64 nfn;
-    Arr[uint64:1024] fn_uid;
-    Arr[uint64:1024] fn_at;
-    Arr[uint64:1024] fn_len;
+    Arr[uint64:4096] fn_uid;
+    Arr[uint64:4096] fn_at;
+    Arr[uint64:4096] fn_len;
     uint64 flowlen;
     Arr[uint8:262144] flow;
     uint64 nblob;
@@ -98,8 +99,8 @@ $struct:VbfModule {
     Arr[uint64:4096] cn_b;
     uint64 nelem;
     Arr[uint64:2048] cn_elem;
-    Arr[uint64:1024] ent_align;
-    Arr[uint64:1024] ent_init;
+    Arr[uint64:4096] ent_align;
+    Arr[uint64:4096] ent_init;
 }
 
 $fn:"vbf_mod_clear"(&VbfModule m) {
@@ -128,7 +129,36 @@ $fn:"vbf_ty_is_fn"(&VbfModule m, uint64 t) -> bool { $ret m.ty_tag[t] == 11; }
 $fn:"vbf_ty_is_float"(&VbfModule m, uint64 t) -> bool { $ret m.ty_tag[t] == 2; }
 $fn:"vbf_ty_is_sized"(&VbfModule m, uint64 t) -> bool {
     $var: uint64 g <- m.ty_tag[t] as uint64;
-    $ret g == 1 || g == 2 || g == 3 || g == 6 || g == 7 || g == 14;
+    $ret g == 1 || g == 2 || g == 3 || g == 4 || g == 6 || g == 7 || g == 14;
+}
+
+# vector types (tag 4: a element id, b lane count): element i8 i16 i32 i64 f32 f64, lanes a power of two of at least 2, total size 8 to 64 bytes
+$fn:"vbf_vec_shape_ok"(&VbfModule m, uint64 elem, uint64 lanes) -> bool {
+    $var: uint64 bytes <- 0;
+    $if (elem >= m.ntypes) { $ret false; }
+    $if (m.ty_tag[elem] == 1) {
+        $if (m.ty_a[elem] != 8 && m.ty_a[elem] != 16 && m.ty_a[elem] != 32 && m.ty_a[elem] != 64) { $ret false; }
+        bytes <- m.ty_a[elem] // 8;
+    } $else $if (m.ty_tag[elem] == 2) {
+        $if (m.ty_a[elem] != 2 && m.ty_a[elem] != 3) { $ret false; }
+        bytes <- vbf_float_bytes(m.ty_a[elem]);
+    } $else { $ret false; }
+    $if (lanes < 2 || lanes > 64 || (lanes & (lanes - 1)) != 0) { $ret false; }
+    bytes <- bytes * lanes;
+    $ret bytes >= 8 && bytes <= 64;
+}
+
+$fn:"vbf_ty_intern_vec"(&VbfModule m, uint64 elem, uint64 lanes) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < m.ntypes) {
+        $if (m.ty_tag[k] == 4 && m.ty_a[k] == elem && m.ty_b[k] == lanes) { $ret k; }
+        k += 1;
+    }
+    $if (m.ntypes >= 2048) { $ret VBF_NO_TYPE; }
+    k <- m.ntypes;
+    m.ty_tag[k] <- 4; m.ty_a[k] <- elem; m.ty_b[k] <- lanes; m.ty_c[k] <- 0; m.ty_d[k] <- 0;
+    m.ntypes <- k + 1;
+    $ret k;
 }
 
 # byte width of a float kind (0 f16, 1 bf16, 2 f32, 3 f64); 0 for a kind this library does not hold

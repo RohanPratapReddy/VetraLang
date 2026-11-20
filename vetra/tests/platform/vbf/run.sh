@@ -35,6 +35,12 @@ BUILD "$HERE/check_data_floats.vtra" "$RUN/check_data_floats" || { echo "run.sh:
 grep -v '^ok ' "$RUN/df.out"
 [ "$ST" -eq 0 ] || { echo "run.sh: check_data_floats failed"; exit 1; }
 echo "check_data_floats ok: $(grep -c '^ok ' "$RUN/df.out") checks"
+# atomic operations, fences and vector operations
+BUILD "$HERE/check_atomic_vector.vtra" "$RUN/check_atomic_vector" || { echo "run.sh: atomic vector build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_atomic_vector" < /dev/null) > "$RUN/av.out"; ST=$?
+grep -v '^ok ' "$RUN/av.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: check_atomic_vector failed"; exit 1; }
+echo "check_atomic_vector ok: $(grep -c '^ok ' "$RUN/av.out") checks"
 # revision 2.1 and 2.2: stream form, merge, async pipeline, optional sections, inode structure
 for U in check_stream check_records check_passes; do
     BUILD "$HERE/$U.vtra" "$RUN/$U" || { echo "run.sh: $U build failed"; exit 1; }

@@ -1,0 +1,23 @@
+vbf 2.0
+flags library
+features atomic vector
+module version 0.0.0 profile release opt 1 ptr-width erased endian erased lang 0
+
+type %t0 = i32
+type %t1 = vec(%t0, 4)
+type %t2 = ptr(%t0, tier 0)
+type %t3 = fn(%t1, %t1, %t2) -> %t1
+
+entity @e0 : fn %t3
+export @e0
+
+fn @e0 {
+bb0(%v0: %t1, %v1: %t1, %v2: %t2):
+  (%t0, %v2, seqcst) -> %v3 : atomic.load
+  (%t1, %v3) -> %v4 : vec.splat
+  (%v0, %v4) -> %v5 : vec.add
+  (%v5, %v1) -> %v6 : vec.mul
+  (%v2, %v3, seqcst) -> %v7 : atomic.rmw.add
+  (seqcst) -> - : fence
+  (%v6) -> ctl : ret
+}

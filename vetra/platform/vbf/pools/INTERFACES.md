@@ -19,3 +19,5 @@ Facade `../pools.vtra`, parts in this folder. Import: `$import: $vbf::vbf_<modul
 ## Behaviour contracts
 
 Decoders validate while decoding (rows V3.04, V4.01 to V4.04, V5.01 to V5.08, V7.01 to V7.08, V7.11, V7.12, V2-05, V16.03 to V16.06) and fill the tables; encoders write exactly what the tables hold. Import identities are kept as the raw bytes of the file (32 bytes for a module, 4 for a native); the textual form prints a native identity byte reversed. The entity count, export list and roots are validated by `vbf_pools_check_decl` (roots are the entry, the exports and the KEEP rows and must be the first local uids).
+
+Vector types: `ty_tag` 4 (a element id, b lane count; `VBF_TAG_VEC`), `vbf_vec_shape_ok(m, elem, lanes)` (i8 to i64, f32, f64; power of two lanes; 8 to 64 bytes; V5.10), `vbf_ty_intern_vec(m, elem, lanes)`; the type needs the feature VECTOR (V2.01).

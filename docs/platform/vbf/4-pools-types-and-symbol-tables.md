@@ -92,7 +92,7 @@ Payload: `count` (`ULEB`), then `count` entries. An entry is a one-byte tag foll
 | `01` | `int` | `width` `ULEB` (1 to 16384) | integer of `width` bits; no signedness (operations carry it); width above 128 needs `WIDEINT`; `i1` is width 1 |
 | `02` | `float` | `kind` `u8`: `0` f16, `1` bf16, `2` f32, `3` f64, `4` f80, `5` f128 | IEEE binary formats (and bf16); `4`, `5` need `FLOATX`; values 6 and above are reserved (micro-floats and floats above 128 bits are lowered by the front end) |
 | `03` | `ptr` | `pointee` `ULEB` type id, `tier` `u8` (0 to 5) | pointer to `pointee` in `$vmem` tier `tier`; tiers 1 to 5 need `VMEM`; the width of a pointer is **not** stated |
-| `04` | `vec` | `elem` `ULEB`, `lanes` `ULEB` (at least 1) | fixed-length vector; `elem` is an integer or float type; needs `VECTOR` |
+| `04` | `vec` | `elem` `ULEB`, `lanes` `ULEB` | fixed-length vector; `elem` is `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, `lanes` a power of two of at least 2, total size 8 to 64 bytes (rule `V5.10`); needs `VECTOR`; see [`27-atomic-and-vector-operations.md`](27-atomic-and-vector-operations.md) |
 | `05` | `svec` | `elem` `ULEB`, `min_lanes` `ULEB` (at least 1) | scalable vector: a multiple of `min_lanes` lanes chosen by the target; needs `SVEC` |
 | `06` | `array` | `elem` `ULEB`, `count` `ULEB` | array of `count` elements |
 | `07` | `struct` | `layout` `u8`, `align` `ULEB`, `nfields` `ULEB`, `nfields` field type ids | record **without a name**; see Section 4.1 |

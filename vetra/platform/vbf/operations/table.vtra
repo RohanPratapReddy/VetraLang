@@ -5,7 +5,8 @@ $lang: 1;
 #   Template letters: v value (ULEB distance), t type (ULEB type id), s signed immediate (SLEB), u ULEB immediate, b byte, m memory flags byte,
 #                     X entity (ULEB uid), L list (ULEB count then values), E edge (ULEB target and argument flag, then arguments),
 #                     f floating point flags byte (text: trailing words contract, fast), F float bit pattern (bytes of the preceding float type, a_x the bits, a_y the byte count),
-#                     C constant pool index (ULEB).
+#                     C constant pool index (ULEB), o memory order byte (relaxed 0, acquire 1, release 2, acqrel 3, seqcst 4), U list of lane immediates (ULEB count then ULEB values; text [#a, #b]).
+#   Opcodes 0x100 to 0x1FF are the extension space: the body encodes the byte 0xFE then the ULEB opcode.
 #   Destination class: VBF_CLASS_VALUE (one result), VBF_CLASS_EFFECT (no result), VBF_CLASS_CONTROL (terminator), VBF_CLASS_NONE (not implemented).
 #
 #   vbf_ops_init()                       builds the table once (every other function calls it)
@@ -79,10 +80,10 @@ $const: uint64 VBF_OP_ADD_IMM <- 0xC3;
 $const: uint64 VBF_OP_BRCMP_EQ <- 0xE8;
 $const: uint64 VBF_OP_BRCMP_EQ_IMM <- 0xF2;
 
-$static: Arr[str:256] vbf_op_names;
-$static: Arr[str:256] vbf_op_tpls;
-$static: Arr[uint8:256] vbf_op_classes;
-$static: Arr[uint8:256] vbf_op_pures;
+$static: Arr[str:512] vbf_op_names;
+$static: Arr[str:512] vbf_op_tpls;
+$static: Arr[uint8:512] vbf_op_classes;
+$static: Arr[uint8:512] vbf_op_pures;
 $static: uint64 vbf_ops_ready <- 0;
 
 $fn:"vbf_op_def"(uint64 code, str name, str tpl, uint64 cls, uint64 pure) {
@@ -170,6 +171,24 @@ $fn:"vbf_ops_init"() {
     vbf_op_def(0x8A, "gep.field", "vtu", 1, 1);
     vbf_op_def(0x8B, "gep.elem", "vtv", 1, 1);
     vbf_op_def(0x90, "alloca", "tb", 1, 1);
+    vbf_op_def(0x98, "atomic.load", "tvo", 1, 0);
+    vbf_op_def(0x99, "atomic.store", "vvo", 2, 0);
+    vbf_op_def(0x9A, "atomic.xchg", "vvo", 1, 0);
+    vbf_op_def(0x9B, "atomic.cmpxchg", "vvvoo", 1, 0);
+    vbf_op_def(0x9C, "atomic.rmw.add", "vvo", 1, 0);
+    vbf_op_def(0x9D, "atomic.rmw.sub", "vvo", 1, 0);
+    vbf_op_def(0x9E, "atomic.rmw.and", "vvo", 1, 0);
+    vbf_op_def(0x9F, "atomic.rmw.or", "vvo", 1, 0);
+    vbf_op_def(0xA0, "atomic.rmw.xor", "vvo", 1, 0);
+    vbf_op_def(0xA1, "atomic.rmw.nand", "vvo", 1, 0);
+    vbf_op_def(0xA2, "atomic.rmw.smin", "vvo", 1, 0);
+    vbf_op_def(0xA3, "atomic.rmw.smax", "vvo", 1, 0);
+    vbf_op_def(0xA4, "atomic.rmw.umin", "vvo", 1, 0);
+    vbf_op_def(0xA5, "atomic.rmw.umax", "vvo", 1, 0);
+    vbf_op_def(0xA6, "fence", "o", 2, 0);
+    vbf_op_def(0xA7, "fence.load", "", 2, 0);
+    vbf_op_def(0xA8, "fence.store", "", 2, 0);
+    vbf_op_def(0xA9, "fence.full", "", 2, 0);
     vbf_op_def(0xAA, "load.n", "v", 1, 0);
     vbf_op_def(0xAB, "store.n", "vv", 2, 0);
     vbf_op_def(0xAC, "store.i", "vs", 2, 0);
@@ -206,6 +225,94 @@ $fn:"vbf_ops_init"() {
     vbf_op_def(0xEF, "brcmp.sle", "vvEE", 3, 0);
     vbf_op_def(0xF0, "brcmp.sgt", "vvEE", 3, 0);
     vbf_op_def(0xF1, "brcmp.sge", "vvEE", 3, 0);
+    vbf_op_def(0xB0, "vec.splat", "tv", 1, 1);
+    vbf_op_def(0xB1, "vec.extract", "vu", 1, 1);
+    vbf_op_def(0xB2, "vec.insert", "vvu", 1, 1);
+    vbf_op_def(0xB3, "vec.shuffle", "vvtU", 1, 1);
+    vbf_op_def(0xB4, "vec.reduce", "bv", 1, 1);
+    vbf_op_def(0xB5, "vec.gather", "tvvvv", 1, 0);
+    vbf_op_def(0xB6, "vec.scatter", "vvvv", 2, 0);
+    vbf_op_def(0xB7, "vec.maskedload", "tvvvm", 1, 0);
+    vbf_op_def(0xB8, "vec.maskedstore", "vvvm", 2, 0);
+    vbf_op_def(0xB9, "vec.select", "vvv", 1, 1);
+    vbf_op_def(0x100, "vec.add", "vv", 1, 1);
+    vbf_op_def(0x101, "vec.sub", "vv", 1, 1);
+    vbf_op_def(0x102, "vec.mul", "vv", 1, 1);
+    vbf_op_def(0x103, "vec.div", "vv", 1, 1);
+    vbf_op_def(0x104, "vec.smin", "vv", 1, 1);
+    vbf_op_def(0x105, "vec.smax", "vv", 1, 1);
+    vbf_op_def(0x106, "vec.umin", "vv", 1, 1);
+    vbf_op_def(0x107, "vec.umax", "vv", 1, 1);
+    vbf_op_def(0x108, "vec.fmin", "vv", 1, 1);
+    vbf_op_def(0x109, "vec.fmax", "vv", 1, 1);
+    vbf_op_def(0x10A, "vec.and", "vv", 1, 1);
+    vbf_op_def(0x10B, "vec.or", "vv", 1, 1);
+    vbf_op_def(0x10C, "vec.xor", "vv", 1, 1);
+    vbf_op_def(0x10D, "vec.shl", "vv", 1, 1);
+    vbf_op_def(0x10E, "vec.lshr", "vv", 1, 1);
+    vbf_op_def(0x10F, "vec.ashr", "vv", 1, 1);
+    vbf_op_def(0x110, "vec.sadd_sat", "vv", 1, 1);
+    vbf_op_def(0x111, "vec.uadd_sat", "vv", 1, 1);
+    vbf_op_def(0x112, "vec.ssub_sat", "vv", 1, 1);
+    vbf_op_def(0x113, "vec.usub_sat", "vv", 1, 1);
+    vbf_op_def(0x114, "vec.smulhi", "vv", 1, 1);
+    vbf_op_def(0x115, "vec.umulhi", "vv", 1, 1);
+    vbf_op_def(0x116, "vec.addc_sum", "vvv", 1, 1);
+    vbf_op_def(0x117, "vec.addc_carry", "vvv", 1, 1);
+    vbf_op_def(0x118, "vec.neg", "v", 1, 1);
+    vbf_op_def(0x119, "vec.abs", "v", 1, 1);
+    vbf_op_def(0x11A, "vec.not", "v", 1, 1);
+    vbf_op_def(0x11B, "vec.sqrt", "v", 1, 1);
+    vbf_op_def(0x11C, "vec.popcnt", "v", 1, 1);
+    vbf_op_def(0x11D, "vec.fma", "vvv", 1, 1);
+    vbf_op_def(0x120, "vec.eq", "vv", 1, 1);
+    vbf_op_def(0x121, "vec.ne", "vv", 1, 1);
+    vbf_op_def(0x122, "vec.slt", "vv", 1, 1);
+    vbf_op_def(0x123, "vec.sle", "vv", 1, 1);
+    vbf_op_def(0x124, "vec.sgt", "vv", 1, 1);
+    vbf_op_def(0x125, "vec.sge", "vv", 1, 1);
+    vbf_op_def(0x126, "vec.ult", "vv", 1, 1);
+    vbf_op_def(0x127, "vec.ule", "vv", 1, 1);
+    vbf_op_def(0x128, "vec.ugt", "vv", 1, 1);
+    vbf_op_def(0x129, "vec.uge", "vv", 1, 1);
+    vbf_op_def(0x12A, "vec.feq", "vv", 1, 1);
+    vbf_op_def(0x12B, "vec.fne", "vv", 1, 1);
+    vbf_op_def(0x12C, "vec.flt", "vv", 1, 1);
+    vbf_op_def(0x12D, "vec.fle", "vv", 1, 1);
+    vbf_op_def(0x12E, "vec.fgt", "vv", 1, 1);
+    vbf_op_def(0x12F, "vec.fge", "vv", 1, 1);
+    vbf_op_def(0x130, "vec.movemask", "v", 1, 1);
+    vbf_op_def(0x131, "vec.widen_lo_s", "v", 1, 1);
+    vbf_op_def(0x132, "vec.widen_hi_s", "v", 1, 1);
+    vbf_op_def(0x133, "vec.widen_lo_u", "v", 1, 1);
+    vbf_op_def(0x134, "vec.widen_hi_u", "v", 1, 1);
+    vbf_op_def(0x138, "vec.sitofp", "tv", 1, 1);
+    vbf_op_def(0x139, "vec.uitofp", "tv", 1, 1);
+    vbf_op_def(0x13A, "vec.fptosi", "tv", 1, 1);
+    vbf_op_def(0x13B, "vec.fptoui", "tv", 1, 1);
+    vbf_op_def(0x13C, "vec.fcvt", "tv", 1, 1);
+    vbf_op_def(0x13D, "vec.trunc", "tv", 1, 1);
+    vbf_op_def(0x13E, "vec.zext", "tv", 1, 1);
+    vbf_op_def(0x13F, "vec.sext", "tv", 1, 1);
+    vbf_op_def(0x140, "vec.bitcast", "tv", 1, 1);
+    vbf_op_def(0x141, "vec.smul_wide_lo", "vv", 1, 1);
+    vbf_op_def(0x142, "vec.smul_wide_hi", "vv", 1, 1);
+    vbf_op_def(0x143, "vec.umul_wide_lo", "vv", 1, 1);
+    vbf_op_def(0x144, "vec.umul_wide_hi", "vv", 1, 1);
+    vbf_op_def(0x145, "vec.dot4_s", "vv", 1, 1);
+    vbf_op_def(0x146, "vec.dot4_u", "vv", 1, 1);
+    vbf_op_def(0x147, "vec.dot2_s", "vv", 1, 1);
+    vbf_op_def(0x148, "vec.dot2_u", "vv", 1, 1);
+    vbf_op_def(0x149, "vec.fdot", "vv", 1, 1);
+    vbf_op_def(0x14A, "vec.hadd", "vv", 1, 1);
+    vbf_op_def(0x150, "vec.zip_lo", "vv", 1, 1);
+    vbf_op_def(0x151, "vec.zip_hi", "vv", 1, 1);
+    vbf_op_def(0x152, "vec.unzip_even", "vv", 1, 1);
+    vbf_op_def(0x153, "vec.unzip_odd", "vv", 1, 1);
+    vbf_op_def(0x154, "vec.trn_even", "vv", 1, 1);
+    vbf_op_def(0x155, "vec.trn_odd", "vv", 1, 1);
+    vbf_op_def(0x156, "vec.reverse", "v", 1, 1);
+    vbf_op_def(0x157, "vec.lane_splat", "vu", 1, 1);
     vbf_op_def(0xF2, "brcmp.eq.i", "vsEE", 3, 0);
     vbf_op_def(0xF3, "brcmp.ne.i", "vsEE", 3, 0);
     vbf_op_def(0xF4, "brcmp.ult.i", "vsEE", 3, 0);
@@ -221,28 +328,28 @@ $fn:"vbf_ops_init"() {
 
 $fn:"vbf_op_class"(uint64 op) -> uint64 {
     vbf_ops_init();
-    $ret vbf_op_classes[op & 255] as uint64;
+    $ret vbf_op_classes[op & 511] as uint64;
 }
 
 $fn:"vbf_op_name"(uint64 op) -> str {
     vbf_ops_init();
-    $ret vbf_op_names[op & 255];
+    $ret vbf_op_names[op & 511];
 }
 
 $fn:"vbf_op_tpl"(uint64 op) -> str {
     vbf_ops_init();
-    $ret vbf_op_tpls[op & 255];
+    $ret vbf_op_tpls[op & 511];
 }
 
 $fn:"vbf_op_pure"(uint64 op) -> bool {
     vbf_ops_init();
-    $ret vbf_op_pures[op & 255] != 0;
+    $ret vbf_op_pures[op & 511] != 0;
 }
 
 $fn:"vbf_op_by_name"(str name) -> int64 {
     $var: uint64 k <- 0;
     vbf_ops_init();
-    $while (k < 256) {
+    $while (k < 512) {
         $if (vbf_op_classes[k] != 0 && vbf_op_names[k] == name) { $ret k as int64; }
         k += 1;
     }
@@ -257,7 +364,7 @@ $fn:"vbf_op_assigned"(uint64 op) -> bool {
     $ret vbf_op_range(op, 0x00, 0x0C) || vbf_op_range(op, 0x10, 0x16) || vbf_op_range(op, 0x18, 0x1C) || vbf_op_range(op, 0x20, 0x3D) || vbf_op_range(op, 0x40, 0x52)
         || vbf_op_range(op, 0x58, 0x63) || vbf_op_range(op, 0x68, 0x71) || vbf_op_range(op, 0x78, 0x83) || vbf_op_range(op, 0x88, 0x97) || vbf_op_range(op, 0x98, 0xA9)
         || vbf_op_range(op, 0xAA, 0xAF) || vbf_op_range(op, 0xB0, 0xB9) || vbf_op_range(op, 0xBA, 0xBF) || vbf_op_range(op, 0xC0, 0xC1) || vbf_op_range(op, 0xC3, 0xCF)
-        || vbf_op_range(op, 0xD0, 0xE7) || vbf_op_range(op, 0xE8, 0xFB);
+        || vbf_op_range(op, 0xD0, 0xE7) || vbf_op_range(op, 0xE8, 0xFB) || vbf_op_range(op, 0x100, 0x1FF);
 }
 
 $fn:"vbf_op_imm_of"(uint64 op) -> int64 {

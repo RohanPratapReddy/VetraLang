@@ -23,6 +23,7 @@ $const: uint64 LK_VOID <- 7;
 
 $buf[uint8:65536] lw_tk;
 $buf[uint8:65536] lw_td;
+$buf[uint8:65536] lw_tv;
 $buf[uint32:65536] lw_ta;
 $buf[uint64:65536] lw_tb;
 $buf[uint64:65536] lw_tsz;
@@ -226,6 +227,10 @@ $fn:"lw_parse_type"() {
         lw_tb[t] <- base * 256 + n;
         $ret;
     }
+    $if (lw_word("vec")) {
+        lw_eat(40); a <- lw_ref(); lw_eat(44); b <- lw_num();
+        lw_ty_set(t, LK_ARRAY, a, b, 0, 1); lw_tv[t] <- 1; $ret;
+    }
     $if (lw_word("void")) { lw_ty_set(t, LK_VOID, 0, 0, 0, 1); $ret; }
     $if (lw_ch() == 102) {
         lw_adv(); a <- lw_num();
@@ -236,7 +241,6 @@ $fn:"lw_parse_type"() {
         $if (a > 64) { lw_fail(9348, "integer wider than 64 bits"); $ret; }
         lw_ty_set(t, LK_INT, a, 0, lw_int_size(a), lw_int_size(a)); $ret;
     }
-    $if (lw_ch() == 118) { lw_fail(9348, "vector type not lowered (vec operations are not applicable without vector slots)"); $ret; }
     lw_fail(9348, "type form not lowered");
     $ret;
 }
@@ -254,6 +258,7 @@ $fn:"lw_layout"(uint64 t) {
     $if (lw_tk[t] == 4) {
         f <- lw_ta[t] as uint64; lw_layout(f);
         lw_tsz[t] <- lw_tsz[f] * lw_tb[t]; lw_tal[t] <- lw_tal[f];
+        $if (lw_tv[t] != 0) { lw_tal[t] <- lw_tsz[t]; $if (lw_tal[t] > 64) { lw_tal[t] <- 64; } }
         $ret;
     }
     $if (lw_tk[t] == 5) {
@@ -413,6 +418,7 @@ $fn:"lw_read_module"() -> int64 {
         $else $if (lw_line_starts("sys")) { lw_word("sys"); lw_parse_name(true); lw_eol(); }
         $else $if (lw_word("entry")) { lw_st[8] <- lw_num(); lw_eol(); }
         $else $if (lw_word("imp")) { lw_parse_imp(); lw_eol(); }
+        $else $if (lw_word("vecscalar")) { lw_st[37] <- 1; lw_eol(); }
         $else $if (lw_word("fn")) {
             e <- lw_ref();
             lw_eol();

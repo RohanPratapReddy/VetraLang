@@ -84,6 +84,12 @@ $fn:"vbf_layout_of"(&VbfModule m, uint64 t, uint64 ptrbits, &uint64 size, &uint6
         *size <- s * m.ty_b[t]; *align <- a;
         $ret 0;
     }
+    $if (tag == 4) {
+        $if (vbf_layout_of(m, m.ty_a[t], ptrbits, &s, &a) != 0) { $ret 1; }
+        *size <- s * m.ty_b[t]; *align <- *size;
+        $if (*align > 64) { *align <- 64; }
+        $ret 0;
+    }
     $if (tag == 7) { $ret vbf_layout_struct(m, t, ptrbits, VBF_NO_TYPE, size, align, &unused); }
     $ret 1;
 }

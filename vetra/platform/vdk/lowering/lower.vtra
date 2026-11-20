@@ -6,6 +6,7 @@ $import: $vdk::lowering::table;
 $import: $vdk::lowering::encode;
 $import: $vdk::lowering::ops;
 $import: $vdk::lowering::atomic;
+$import: $vdk::lowering::vector;
 
 # ---------------------------------------------------------------- constants
 $fn:"lw_iconst"(uint64 bits, uint64 v, uint64 t) {
@@ -408,13 +409,7 @@ $fn:"lw_lower_ins"() {
     $if (lw_mn("memcpy")) { lw_arg(0, 7, 64); lw_arg(1, 6, 64); lw_arg(2, 1, 64); lw_rep_movsb(); $ret; }
     $if (lw_mn("memset")) { lw_arg(0, 7, 64); lw_arg(1, lw_stos_reg(), 8); lw_arg(2, 1, 64); lw_rep_stosb(); $ret; }
     $if (lw_mn("memmove")) { lw_arg(0, 7, 64); lw_arg(1, 6, 64); lw_arg(2, 1, 64); lw_memmove(); $ret; }
-    $if (lw_str_eq_at(lw_st[27], 4, "vec.")) {
-        lw_fail(9345, "not applicable: vector operations need vector typed slots and registers, which the listing reader does not create: ");
-        i <- 0;
-        $while (i < lw_st[28] && lw_st[9] + i < 127) { lw_emsg[lw_st[9] + i] <- lw_src[lw_st[27] + i]; i += 1; }
-        lw_st[9] <- lw_st[9] + i;
-        $ret;
-    }
+    $if (lw_vec_dispatch()) { $ret; }
     lw_fail(9345, "operation not lowered: ");
     i <- 0;
     $while (i < lw_st[28] && lw_st[9] + i < 127) { lw_emsg[lw_st[9] + i] <- lw_src[lw_st[27] + i]; i += 1; }

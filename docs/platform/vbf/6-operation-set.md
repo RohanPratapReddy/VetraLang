@@ -337,6 +337,8 @@ A canonical writer uses exactly one form of every construct; the verifier rows a
 
 # 10. Atomics and Fences
 
+Implemented; exact typing and text in [`27-atomic-and-vector-operations.md`](27-atomic-and-vector-operations.md) Section 1.
+
 The orders are those of the compilation engine: `relaxed`, `acquire`, `release`, `acqrel`, `seqcst`; `consume` is an alias of `acquire` and is **canonicalized to `acquire`** by the writer. Lowering to x86-64 TSO and to AArch64's weak, multi-copy-atomic model is in [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Sections 5.7 and 6.7.
 
 ## 10.1 Order byte `o`
@@ -379,15 +381,17 @@ Fixed vector types (`vec`, feature `VECTOR`) and scalable vectors (`svec`, featu
 | Opcode | Mnemonic | Template | Result | `dest_class` | Semantics |
 | :-: | :--- | :--- | :--- | :-: | :--- |
 | `B0` | `vec.splat` | `t v` | `t` | value | broadcast a scalar to every lane of vector type `t` |
-| `B1` | `vec.extract` | `v v` | element type | value | lane at the `intptr` index; index at least the lane count traps `oob` (6) |
-| `B2` | `vec.insert` | `v v v` | vector type | value | vector, element, index; out-of-range traps `oob` |
-| `B3` | `vec.shuffle` | `v v t u (u)*` | `t` (vector) | value | two vectors of one type, result type, mask length `n`, `n` lane indices each below `2 * lanes` |
+| `B1` | `vec.extract` | `v u` | element type | value | lane at the immediate index (below the lane count, rule V12.08) |
+| `B2` | `vec.insert` | `v v u` | vector type | value | vector, element, immediate lane index |
+| `B3` | `vec.shuffle` | `v v t U` | `t` (vector) | value | two vectors of one type, result type, list `U` of `n` lane immediates each below `2 * lanes` |
 | `B4` | `vec.reduce` | `b v` | element type | value | reduction of all lanes; operation byte of Section 11.1 |
-| `B5` | `vec.gather` | `t v v v m` | `t` | value | result type, vector of pointers, `i1` mask, pass-through vector |
-| `B6` | `vec.scatter` | `v v v m` | `void` | effect | value vector, vector of pointers, mask |
-| `B7` | `vec.maskedload` | `t v v v m` | `t` | value | result type, base pointer, mask, pass-through |
-| `B8` | `vec.maskedstore` | `v v v m` | `void` | effect | value, base pointer, mask |
-| `B9` | `vec.select` | `v v v` | vector type | value | lane-wise select with a mask vector |
+| `B5` | `vec.gather` | `t v v v v` | `t` | value | result type, base pointer, index vector, mask vector, pass-through vector |
+| `B6` | `vec.scatter` | `v v v v` | `void` | effect | value vector, base pointer, index vector, mask vector |
+| `B7` | `vec.maskedload` | `t v v v m` | `t` | value | result type, base pointer, mask vector, pass-through |
+| `B8` | `vec.maskedstore` | `v v v m` | `void` | effect | value, base pointer, mask vector |
+| `B9` | `vec.select` | `v v v` | vector type | value | lane-wise select: mask vector, a, b |
+
+Masks are integer vectors (all ones for true), the further vector operations (arithmetic, compare, widening, dot products, conversions, shuffles) use extension opcodes `100` to `157` (byte `FE` then the ULEB), and the exact rules are in [`27-atomic-and-vector-operations.md`](27-atomic-and-vector-operations.md).
 
 `vec.extract` and `vec.insert` address lanes of a **vector**; `extract` and `insert` of Section 9.3 address fields and elements of a struct or array **value**.
 

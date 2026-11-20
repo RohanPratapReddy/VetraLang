@@ -1,0 +1,136 @@
+$lang: 8;
+# check_atomic_vector.vtra : atomic operations, fences and the vector operations of the VBF library. The listing atomic_vector.vbfs is assembled,
+# written, verified (safe level), read and printed again (text to bytes to text is the identity); mutated listings must be rejected by the rule that names them.
+$import: $tk::testkit;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::reader;
+$import: $vbf::verifier;
+$import: $vbf::link_passes;
+
+$buf[uint8:65536] av_text;
+$buf[uint8:65536] av_mut;
+$buf[uint8:65536] av_out;
+$buf[uint8:65536] av_back;
+$static: VbfModule av_mod;
+$static: VbfCont av_cont;
+$static: VbfDiag av_diag;
+$static: VbfPassStats av_st;
+
+$fn:"av_load"(&[uint8] path, &[uint8] buf) -> uint64 {
+    $var: int64 fd <- $sys_open(path.ptr, 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 n <- 0;
+    $if (fd < 0) { $ret 0; }
+    $loop {
+        got <- $sys_read(fd, &buf[n], buf.len - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $sys_close(fd);
+    $ret n;
+}
+
+$fn:"av_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (k < a.len) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"av_find"(&[uint8] b, str s) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $while (k + s.len <= b.len) {
+        j <- 0;
+        $while (j < s.len && b[k + j] == s[j]) { j += 1; }
+        $if (j == s.len) { $ret k; }
+        k += 1;
+    }
+    $ret b.len;
+}
+
+$fn:"av_rule_is"(str want) -> bool {
+    $ret av_diag.rule == want;
+}
+
+# a copy of the listing with the bytes at the first occurrence of `at` (plus off) replaced by `with`; assemble, write and verify it; returns 0 when the verifier accepts it,
+# 1 when the assembler refused it, 2 when the verifier refused it (the diagnostic is in av_diag)
+$fn:"av_mutant"(uint64 tn, str at, uint64 off, str with) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 j <- 0;
+    $while (j < tn) { av_mut[j] <- av_text[j]; j += 1; }
+    k <- av_find(av_mut[0:tn], at);
+    $if (k == tn) { $ret 9; }
+    j <- 0;
+    $while (j < with.len) { av_mut[k + off + j] <- with[j]; j += 1; }
+    $if (vbf_text_parse(&av_mod, av_mut[0:tn], &av_diag) != 0) { $ret 1; }
+    $if (vbf_write(&av_mod, av_out[0:65536], &on, &av_diag) != 0) { $ret 1; }
+    $if (vbf_verify(&av_mod, &av_cont, av_out[0:on], 0, &av_diag) != 0) { $ret 2; }
+    $ret 0;
+}
+
+$fn:"av_why"(str what) {
+    tk_str(what); tk_str(": "); tk_str(av_diag.check); tk_str(" "); tk_str(av_diag.rule); tk_str(" "); tk_str(av_diag.detail); tk_nl();
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 tn <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 bn <- 0;
+    $var: uint64 b2 <- 0;
+    $var: int64 st <- 0;
+    tk_init();
+    tn <- av_load("atomic_vector.vbfs", av_text[0:65536]);
+    tk_check("a.fixture loaded", tn > 0);
+    st <- vbf_text_parse(&av_mod, av_text[0:tn], &av_diag);
+    tk_check("a.assemble", st == 0 && av_mod.ty_tag[1] == 4 && av_mod.ty_b[1] == 16);
+    st <- vbf_write(&av_mod, av_out[0:65536], &on, &av_diag);
+    tk_check("a.write", st == 0 && on > 0);
+    st <- vbf_verify(&av_mod, &av_cont, av_out[0:on], 0, &av_diag);
+    $if (st != 0) { av_why("a.verify"); }
+    tk_check("a.verifies", st == 0);
+    st <- vbf_text_print(&av_mod, av_back[0:65536], &bn, &av_diag);
+    tk_check("a.read back prints the listing", st == 0 && av_same(av_back[0:bn], av_text[0:tn]));
+    st <- vbf_text_parse(&av_mod, av_back[0:bn], &av_diag);
+    st <- vbf_write(&av_mod, av_back[0:65536], &b2, &av_diag);
+    tk_check("a.text to bytes to text to bytes is stable", st == 0 && b2 == on && av_same(av_back[0:b2], av_out[0:on]));
+    # the link passes keep the extension opcodes valid (dead code elimination removes the unused pure vector results)
+    st <- vbf_text_parse(&av_mod, av_text[0:tn], &av_diag);
+    st <- vbf_pass_run(&av_mod, 7, 64, &av_st, &av_diag);
+    tk_check("b.passes run", st == 0);
+    st <- vbf_write(&av_mod, av_out[0:65536], &on, &av_diag);
+    st <- vbf_verify(&av_mod, &av_cont, av_out[0:on], 0, &av_diag);
+    $if (st != 0) { av_why("b.verify"); }
+    tk_check("b.pass result verifies", st == 0);
+    # a small module verifies at the canonical level
+    tn <- av_load("atomic_vector_small.vbfs", av_text[0:65536]);
+    st <- vbf_text_parse(&av_mod, av_text[0:tn], &av_diag);
+    st <- vbf_write(&av_mod, av_out[0:65536], &on, &av_diag);
+    st <- vbf_verify(&av_mod, &av_cont, av_out[0:on], 1, &av_diag);
+    $if (st != 0) { av_why("d.verify"); }
+    tk_check("d.small module verifies canonical", st == 0);
+    st <- vbf_text_print(&av_mod, av_back[0:65536], &bn, &av_diag);
+    tk_check("d.small module prints the listing", st == 0 && av_same(av_back[0:bn], av_text[0:tn]));
+    tn <- av_load("atomic_vector.vbfs", av_text[0:65536]);
+    # rejections: the rule that names the defect
+    tk_check("c.vec.div on integer lanes V12.22", av_mutant(tn, "vec.add", 4, "div") == 2 && av_rule_is("V12.22"));
+    tk_check("c.lane index beyond the lane count V12.08", av_mutant(tn, "#3)", 1, "9") == 2 && av_rule_is("V12.08"));
+    tk_check("c.shuffle index beyond twice the lanes V12.08", av_mutant(tn, "#31, #0", 2, "2") == 2 && av_rule_is("V12.08"));
+    tk_check("c.select mask of the wrong type V12.24", av_mutant(tn, "(%v199, %v4", 1, "%v200") == 2 && av_rule_is("V12.24"));
+    tk_check("c.reduce class V12.25", av_mutant(tn, "fadd, ", 0, "umax") == 2 && av_rule_is("V12.25"));
+    tk_check("c.reduce word unknown is refused by the assembler", av_mutant(tn, "(add, ", 1, "xyz") == 1);
+    tk_check("c.vector shape V5.10", av_mutant(tn, ", 16)", 3, "7") == 2 && av_rule_is("V5.10"));
+    tk_check("c.vec type without VECTOR V2.01", av_mutant(tn, "features atomic vector", 16, "atomic") == 2 && av_rule_is("V2.01"));
+    tk_check("c.atomic without ATOMIC V2.01", av_mutant(tn, "features atomic vector", 9, "vector") == 2 && av_rule_is("V2.01"));
+    tk_check("c.atomic.store acquire V12.05", av_mutant(tn, "%v13, release", 6, "acquire") == 2 && av_rule_is("V12.05"));
+    tk_check("c.atomic.load release V12.05", av_mutant(tn, "%v12, acquire)", 6, "release") == 2 && av_rule_is("V12.05"));
+    tk_check("c.cmpxchg failure stronger V12.05", av_mutant(tn, "acquire, acquire", 0, "relaxed") == 2 && av_rule_is("V12.05"));
+    tk_check("c.fence relaxed V12.05", av_mutant(tn, "(acquire) -> - : fence", 1, "relaxed") == 2 && av_rule_is("V12.05"));
+    tk_check("c.consume is acquire", av_mutant(tn, "(acquire) -> - : fence", 1, "consume") == 0);
+    $ret tk_finish();
+}

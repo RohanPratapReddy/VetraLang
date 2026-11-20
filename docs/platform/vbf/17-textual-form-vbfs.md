@@ -111,7 +111,7 @@ The `dest` of an instruction follows the `dest_class` of its opcode: a `value` o
 | `v` | `%vN` | `%v3` |
 | `t` | `%tN` | `%t0` |
 | `s`, `u` | `#` and an integer (an immediate source) | `#-5`, `#0x20` |
-| `b` | `#` and an integer, or a word where a byte table defines names | `fcmp`: `olt`; `vec.reduce`: `add`; `target.query`: `cache_line_bytes`; `trap`: `oob` |
+| `b` | `#` and an integer, or a word where a byte table defines names | `fcmp`: `olt`; `vec.reduce`: `add` (words `add mul and or xor smin smax umax fadd fadd.fast fmul fmin fmax umin`); `target.query`: `cache_line_bytes`; `trap`: `oob` |
 | `E` | `bbN(%v..)` | `bb1(%v5, %v7)` |
 | `X` | `@eN` | `@e19` |
 | `C` | `%cN` | `%c3` |
@@ -119,6 +119,7 @@ The `dest` of an instruction follows the `dest_class` of its opcode: a `value` o
 | `m` | trailing flag words and `align N` (**bytes**) or `align natural` (flag value 15): `align 4`, `align natural`, `volatile`, `nontemporal`, `nonnull`, `noalias` | `(%t0, %v3) -> %v4 : load align 4 volatile` |
 | `f` | trailing flag words `contract`, `fast` | `(%v1, %v2) -> %v3 : fadd contract` |
 | `o` | one of `relaxed`, `acquire`, `release`, `acqrel`, `seqcst` as a source word | `(%t0, %v3, acquire) -> %v4 : atomic.load` |
+| `U` | `[` and lane immediates `#N` separated by commas `]` (a list of immediates, not values) | `(%v0, %v1, %t4, [#0, #4, #1, #5]) -> %v9 : vec.shuffle` |
 
 Removed letters: `B`, `F`, `G`, `I`. Mnemonics are those of [`6-operation-set.md`](6-operation-set.md); an `fcmp` prints as `(olt, %v1, %v2) -> %v3 : fcmp`.
 

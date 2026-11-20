@@ -113,6 +113,22 @@ $fn:"lw_parse_edge"(uint64 k) {
     $ret;
 }
 
+# a list of immediates [#0, #5]: stored in the edge argument area, start in lw_oe0 and count in lw_oen
+$fn:"lw_parse_list"(uint64 k) {
+    $var: uint64 n <- 0;
+    $var: uint64 base <- lw_st[25];
+    lw_adv();
+    $while (lw_ch() != 93 && lw_ch() != 0 && lw_ch() != 10) {
+        lw_ws();
+        $if (lw_ch() == 35) { lw_adv(); lw_ea[base + n] <- lw_snum() as uint32; n += 1; }
+        $else { lw_adv(); }
+    }
+    lw_eat(93);
+    lw_oe0[k] <- base as uint32; lw_oen[k] <- n as uint32;
+    lw_st[25] <- base + n;
+    $ret;
+}
+
 # the instruction line: ( operands ) -> dest : mnemonic [ @entity | flags ]
 $fn:"lw_parse_ins"() {
     $var: uint64 k <- 0;
@@ -127,6 +143,7 @@ $fn:"lw_parse_ins"() {
             $if (d == 118) { lw_ok[k] <- 1; } $else $if (d == 116) { lw_ok[k] <- 2; } $else { lw_ok[k] <- 4; }
             lw_ov[k] <- lw_num();
         } $else $if (c == 35) { lw_adv(); lw_ok[k] <- 3; lw_ov[k] <- lw_snum(); }
+        $else $if (c == 91) { lw_ok[k] <- 8; lw_parse_list(k); }
         $else $if (c == 98 && lw_src[lw_st[13] + 1] == 98) { lw_ok[k] <- 5; lw_parse_edge(k); }
         $else $if (c == 48 && lw_src[lw_st[13] + 1] == 120) { lw_ok[k] <- 6; lw_ov[k] <- lw_num(); }
         $else { lw_ok[k] <- 7; lw_ows[k] <- lw_st[13] as uint32; $while (lw_is_word(lw_ch())) { lw_adv(); } lw_owl[k] <- (lw_st[13] - lw_ows[k] as uint64) as uint32; }

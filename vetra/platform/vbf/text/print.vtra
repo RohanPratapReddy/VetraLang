@@ -130,6 +130,7 @@ $fn:"vbf_text_type"(&VbfOut o, &VbfModule m, uint64 t) {
     $if (tag == 9) { vbf_o_str(o, "void"); $ret; }
     $if (tag == 10) { vbf_o_str(o, "never"); $ret; }
     $if (tag == 3) { vbf_o_ref(o, "ptr(%t", m.ty_a[t]); vbf_o_ref(o, ", tier ", m.ty_b[t]); vbf_o_str(o, ")"); $ret; }
+    $if (tag == 4) { vbf_o_ref(o, "vec(%t", m.ty_a[t]); vbf_o_ref(o, ", ", m.ty_b[t]); vbf_o_str(o, ")"); $ret; }
     $if (tag == 6) { vbf_o_ref(o, "array(%t", m.ty_a[t]); vbf_o_ref(o, ", ", m.ty_b[t]); vbf_o_str(o, ")"); $ret; }
     $if (tag == 7) {
         vbf_o_str(o, "struct {layout ");
@@ -170,6 +171,13 @@ $fn:"vbf_text_type_ref"(&VbfOut o, &VbfModule m, uint64 t) {
     $if (tag == 2) { vbf_o_str(o, vbf_text_fname(m.ty_a[t])); $ret; }
     $if (tag == 9) { vbf_o_str(o, "void"); $ret; }
     $if (tag == 10) { vbf_o_str(o, "never"); $ret; }
+    $if (tag == 4) {
+        vbf_o_str(o, "vec(");
+        vbf_text_type_ref(o, m, m.ty_a[t]);
+        vbf_o_ref(o, ", ", m.ty_b[t]);
+        vbf_o_str(o, ")");
+        $ret;
+    }
     $if (tag == 3) {
         vbf_o_str(o, "ptr(");
         vbf_text_type_ref(o, m, m.ty_a[t]);
@@ -179,6 +187,40 @@ $fn:"vbf_text_type_ref"(&VbfOut o, &VbfModule m, uint64 t) {
     }
     vbf_o_str(o, "?");
     $ret;
+}
+
+$fn:"vbf_text_order"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "relaxed"; }
+        $case 1: { $ret "acquire"; }
+        $case 2: { $ret "release"; }
+        $case 3: { $ret "acqrel"; }
+        $case 4: { $ret "seqcst"; }
+        else: { $ret "invalid_order"; }
+    }
+    $ret "";
+}
+
+# the vec.reduce operation names of doc 27 by byte
+$fn:"vbf_text_reduce"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "add"; }
+        $case 1: { $ret "mul"; }
+        $case 2: { $ret "and"; }
+        $case 3: { $ret "or"; }
+        $case 4: { $ret "xor"; }
+        $case 5: { $ret "smin"; }
+        $case 6: { $ret "smax"; }
+        $case 7: { $ret "umax"; }
+        $case 8: { $ret "fadd"; }
+        $case 9: { $ret "fadd.fast"; }
+        $case 10: { $ret "fmul"; }
+        $case 11: { $ret "fmin"; }
+        $case 12: { $ret "fmax"; }
+        $case 13: { $ret "umin"; }
+        else: { $ret "invalid_reduce"; }
+    }
+    $ret "";
 }
 
 $fn:"vbf_text_memflags"(&VbfOut o, uint64 f) {
@@ -225,7 +267,19 @@ $fn:"vbf_text_insn"(&VbfOut o, &VbfModule m, &VbfBody b, uint64 ii) {
                 $if (b.a_kind[ia + j] == 'v') { vbf_o_ref(o, "%v", b.a_x[ia + j] as uint64); }
                 $if (b.a_kind[ia + j] == 't') { vbf_o_ref(o, "%t", b.a_x[ia + j] as uint64); }
                 $if (b.a_kind[ia + j] == 'b' && op == 0x62) { vbf_o_str(o, vbf_text_fpred(b.a_x[ia + j] as uint64)); }
-                $if (b.a_kind[ia + j] == 's' || b.a_kind[ia + j] == 'u' || (b.a_kind[ia + j] == 'b' && op != 0x62)) { vbf_o_str(o, "#"); vbf_o_num(o, b.a_x[ia + j]); }
+                $if (b.a_kind[ia + j] == 'b' && op == 0xB4) { vbf_o_str(o, vbf_text_reduce(b.a_x[ia + j] as uint64)); }
+                $if (b.a_kind[ia + j] == 'o') { vbf_o_str(o, vbf_text_order(b.a_x[ia + j] as uint64)); }
+                $if (b.a_kind[ia + j] == 'U') {
+                    vbf_o_str(o, "[");
+                    k <- 0;
+                    $while (k < b.a_y[ia + j] as uint64) {
+                        $if (k != 0) { vbf_o_str(o, ", "); }
+                        vbf_o_str(o, "#"); vbf_o_num(o, b.lpool[b.a_x[ia + j] as uint64 + k] as int64);
+                        k += 1;
+                    }
+                    vbf_o_str(o, "]");
+                }
+                $if (b.a_kind[ia + j] == 's' || b.a_kind[ia + j] == 'u' || (b.a_kind[ia + j] == 'b' && op != 0x62 && op != 0xB4)) { vbf_o_str(o, "#"); vbf_o_num(o, b.a_x[ia + j]); }
                 $if (b.a_kind[ia + j] == 'C') { vbf_o_ref(o, "%c", b.a_x[ia + j] as uint64); }
                 $if (b.a_kind[ia + j] == 'F') { vbf_text_hexn(o, b.a_x[ia + j] as uint64, 2 * (b.a_y[ia + j] as uint64)); }
                 $if (b.a_kind[ia + j] == 'E') {

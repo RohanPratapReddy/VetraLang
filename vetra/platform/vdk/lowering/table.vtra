@@ -57,7 +57,7 @@ $fn:"lw_tab_num"(uint64 p, uint64 k) -> uint64 {
     $ret v;
 }
 
-$fn:"lw_cat_id"(str name) -> int64 {
+$fn:"lw_cat_idk"(str kind, str name) -> int64 {
     $var: uint64 p <- 0;
     $var: uint64 len <- lw_st[4];
     $var: uint64 q <- 0;
@@ -69,10 +69,11 @@ $fn:"lw_cat_id"(str name) -> int64 {
             q <- p; id <- 0;
             $while (lw_cat[q] != 124) { id <- id * 10 + (lw_cat[q] as uint64 - 48); q += 1; }
             q += 1;
-            # kind must be vbf_op
-            ok <- lw_cat[q] == 118 && lw_cat[q + 1] == 98 && lw_cat[q + 2] == 102 && lw_cat[q + 3] == 95 && lw_cat[q + 4] == 111 && lw_cat[q + 5] == 112 && lw_cat[q + 6] == 124;
+            i <- 0;
+            $while (i < kind.len && lw_cat[q + i] == kind[i]) { i += 1; }
+            ok <- i == kind.len && lw_cat[q + i] == 124;
             $if (ok) {
-                q += 7; i <- 0;
+                q += kind.len + 1; i <- 0;
                 $while (i < name.len && lw_cat[q + i] == name[i]) { i += 1; }
                 $if (i == name.len && lw_cat[q + i] == 124) { $ret id as int64; }
             }
@@ -82,6 +83,8 @@ $fn:"lw_cat_id"(str name) -> int64 {
     }
     $ret 0 - 1;
 }
+
+$fn:"lw_cat_id"(str name) -> int64 { $ret lw_cat_idk("vbf_op", name); }
 
 $fn:"lw_vn_start"(str s) { $var: uint64 i <- 0; $while (i < s.len) { lw_vbuf[i] <- s[i]; i += 1; } lw_st[18] <- s.len; $ret; }
 $fn:"lw_vn_str"(str s) { $var: uint64 i <- 0; $var: uint64 n <- lw_st[18]; $while (i < s.len) { lw_vbuf[n + i] <- s[i]; i += 1; } lw_st[18] <- n + s.len; $ret; }

@@ -36,5 +36,17 @@ DICT_DIR=$T/dict sh "$HERE/lower_listing.sh" "$V" "$B" "$T/row.elf" || { echo "F
 sed 's/: add.wrap/: not_an_operation/' "$V" > "$T/bad.vbfs"
 sh "$HERE/lower_listing.sh" "$T/bad.vbfs" "$B" "$T/bad.elf" 2> "$T/err" && { echo "FAIL unknown operation accepted"; rc=1; }
 grep -q '^err 9345 ' "$T/err" && echo "ok unknown operation is refused with E9345" || { echo "FAIL refusal text: $(cat "$T/err")"; rc=1; }
+# 5 a vector listing: the oracle output must differ when vec.add is replaced by vec.sub, and a changed simd row (paddd to psubd) changes the rows path
+if command -v cc > /dev/null 2>&1 && cc -O0 -o "$T/vec_oracle" "$HERE/vec_oracle.c" -lm 2> /dev/null; then
+    mkdir "$T/vec" && "$T/vec_oracle" "$T/vec"
+    sh "$HERE/lower_listing.sh" "$T/vec/bin_add.vbfs" "$T/vec/bin_add.bind" "$T/vbase.elf" && "$T/vbase.elf" > "$T/vbase.out" 2> /dev/null
+    cmp -s "$T/vbase.out" "$T/vec/bin_add.out" && echo "ok vector baseline equals the oracle" || { echo "FAIL vector baseline"; rc=1; }
+    sed 's/: vec.add/: vec.sub/' "$T/vec/bin_add.vbfs" > "$T/vmut.vbfs"
+    sh "$HERE/lower_listing.sh" "$T/vmut.vbfs" "$T/vec/bin_add.bind" "$T/vmut.elf" && "$T/vmut.elf" > "$T/vmut.out" 2> /dev/null
+    cmp -s "$T/vmut.out" "$T/vec/bin_add.out" && { echo "FAIL mutated vector listing equals the oracle"; rc=1; } || echo "ok mutated vector listing differs from the oracle"
+    awk -F'|' 'BEGIN { OFS = "|" } ($1 == 3971 && $2 == "x.c_two") { $6 = "660ffac1c3" } { print }' "$DD/x86_64_linux_gnu/dictionary.table" > "$T/dict/x86_64_linux_gnu/dictionary.table"
+    DICT_DIR=$T/dict sh "$HERE/lower_listing.sh" "$T/vec/bin_add.vbfs" "$T/vec/bin_add.bind" "$T/vrow.elf" && "$T/vrow.elf" > "$T/vrow.out" 2> /dev/null
+    cmp -s "$T/vrow.out" "$T/vec/bin_add.out" && { echo "FAIL changed simd row gave the oracle output"; rc=1; } || echo "ok a changed simd row changes the vector result"
+fi
 [ "$rc" -eq 0 ] && echo "mutation_check: ok"
 exit $rc
