@@ -504,6 +504,18 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-algo-library.md`](../std/core/std-algo-library.md) | `algo.vtra` |
 | [`std-algo-library.md`](../std/core/std-algo-library.md) | `std/core/sync_lazy/` (lazy initialisation helper package of the sync module) |
 | [`std-clib-library.md`](../std/core/std-clib-library.md) | `clib.vtra` |
+| [`std-annotationlib-library.md`](../std/core/std-annotationlib-library.md) | `annotationlib.vtra` |
+| [`std-application-dirs-library.md`](../std/core/std-application-dirs-library.md) | `application_dirs.vtra` |
+| [`std-bit-fields-library.md`](../std/core/std-bit-fields-library.md) | `bit_fields.vtra` |
+| [`std-compact-ids-library.md`](../std/core/std-compact-ids-library.md) | `compact_ids.vtra` |
+| [`std-configparser-library.md`](../std/core/std-configparser-library.md) | `configparser.vtra` |
+| [`std-contextvars-library.md`](../std/core/std-contextvars-library.md) | `contextvars.vtra` |
+| [`std-graphlib-library.md`](../std/core/std-graphlib-library.md) | `graphlib.vtra` |
+| [`std-html-entities-library.md`](../std/core/std-html-entities-library.md) | `html_entities.vtra` |
+| [`std-sched-library.md`](../std/core/std-sched-library.md) | `sched.vtra` |
+| [`std-schema-rules-library.md`](../std/core/std-schema-rules-library.md) | `schema_rules.vtra` |
+| [`std-tomllib-library.md`](../std/core/std-tomllib-library.md) | `tomllib.vtra` |
+| [`std-zoneinfo-library.md`](../std/core/std-zoneinfo-library.md) | `zoneinfo.vtra` |
 | [`std-collections-library.md`](../std/core/std-collections-library.md) | `collections.vtra` |
 | [`std-compress-library.md`](../std/core/std-compress-library.md) | `compress.vtra` |
 | [`std-concepts-and-traits-library.md`](../std/core/std-concepts-and-traits-library.md) | `concepts_traits.vtra` |
