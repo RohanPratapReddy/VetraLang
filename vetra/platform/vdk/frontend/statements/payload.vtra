@@ -1,0 +1,81 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ../emit;
+$import: ../intrinsics;
+$import: ../expressions;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+# payload.vtra : payload enum values (layout in types/payload.vtra): construction in a memory slot and `$match` patterns that bind payload fields.
+
+# pattern bindings of the arm being parsed: name token, field type, byte offset
+$buf[uint64:32] cv_pb_nm;
+$buf[uint64:32] cv_pb_ty;
+$buf[uint64:32] cv_pb_off;
+$buf[uint64:4] cv_pb_n;
+
+$fn:"cv_pe_bind"(uint64 nm, uint64 fi) {
+    $var: uint64 n <- cv_pb_n[0];
+    $if (cv_teq_at(nm, "_")) { $ret; }
+    $if (n >= 32 || !cv_fr_scalar(cv_pf_ty[fi]) || cv_fr_slice(cv_pf_ty[fi])) { cv_fail("match binding of this type not in the converted subset"); $ret; }
+    cv_pb_nm[n] <- nm; cv_pb_ty[n] <- cv_pf_ty[fi]; cv_pb_off[n] <- cv_pf_off[fi]; cv_pb_n[0] <- n + 1;
+    $ret;
+}
+
+# one pattern of a `$match` over the payload enum e: `_`, `E::V`, `E::V(a, b)`, `E::V { f, g: h }`; the branch on the tag is written like the constant patterns; true for `_`
+$fn:"cv_pe_pat"(uint64 e, uint64 sel, uint64 bsym, uint64 nsym) -> bool {
+    $var: int64 vi <- 0; $var: uint64 v <- 0; $var: uint64 k <- 0; $var: int64 fi <- 0; $var: uint64 nm <- 0;
+    cv_pb_n[0] <- 0;
+    $if (cv_tk() == FL_T_IDENT && cv_is("_")) { cv_adv(); $ret true; }
+    $if (cv_tk() != FL_T_IDENT || !cv_same(cv_c[0], cv_stn[cv_pe_s[e]]) || cv_tkn(1) != FL_T_PUNCT || !cv_isn(1, "::")) { cv_fail("match pattern not in the converted subset"); $ret false; }
+    cv_adv(); cv_adv();
+    vi <- cv_pe_var(e, cv_c[0]);
+    $if (vi < 0) { cv_fail("unknown enum variant"); $ret false; }
+    v <- vi as uint64; cv_adv();
+    cv_put("  ("); cv_putv(sel); cv_put(", #"); cv_puts((v - cv_pe_v0[e]) as int64); cv_put(", "); cv_putb(bsym); cv_put("(), "); cv_putb(nsym); cv_put("()) -> ctl : brcmp.eq.i\n");
+    $if (cv_pv_kind[v] == 1 && cv_is("(")) {
+        cv_adv();
+        $while (!cv_is(")") && cv_tk() != FL_T_EOF && cv_c[11] == 0) {
+            $if (cv_tk() != FL_T_IDENT || k >= cv_pv_fc[v]) { cv_fail("match pattern not in the converted subset"); $ret false; }
+            cv_pe_bind(cv_c[0], cv_pv_f0[v] + k); cv_adv(); k += 1;
+            $if (cv_is(",")) { cv_adv(); }
+        }
+        cv_expect(")");
+        $if (cv_c[11] == 0 && k != cv_pv_fc[v]) { cv_fail("match pattern not in the converted subset"); }
+        $ret false;
+    }
+    $if (cv_pv_kind[v] == 2 && cv_is("{")) {
+        cv_adv();
+        $while (!cv_is("}") && cv_tk() != FL_T_EOF && cv_c[11] == 0) {
+            fi <- cv_pe_field(v, cv_c[0]);
+            $if (fi < 0) { cv_fail("unknown field"); $ret false; }
+            nm <- cv_c[0]; cv_adv();
+            $if (cv_is(":")) { cv_adv(); nm <- cv_c[0]; cv_adv(); }
+            cv_pe_bind(nm, fi as uint64);
+            $if (cv_is(",")) { cv_adv(); }
+        }
+        cv_expect("}");
+        $ret false;
+    }
+    $if (cv_pv_kind[v] != 0) { cv_fail("match pattern not in the converted subset"); }
+    $ret false;
+}
+
+# at the start of an arm: define the bindings of the pattern as variables holding the loaded payload fields of the enum at addr
+$fn:"cv_pe_bind_arm"(uint64 addr) {
+    $var: uint64 k <- 0; $var: uint64 v <- 0; $var: uint64 fp <- 0; $var: uint64 id <- 0;
+    $while (k < cv_pb_n[0] && cv_c[11] == 0) {
+        $if (cv_c[4] >= 498) { cv_fail("too many variables"); $ret; }
+        fp <- cv_pe_ptr(addr, cv_pb_off[k], cv_pb_ty[k]);
+        id <- cv_op1(fp, cv_pb_ty[k], "load.n");
+        v <- cv_c[4]; cv_va[v] <- cv_pb_nm[k]; cv_vt[v] <- cv_pb_ty[k]; cv_vcur[v] <- id; cv_vm[v] <- 0; cv_c[4] <- v + 1;
+        k += 1;
+    }
+    $ret;
+}

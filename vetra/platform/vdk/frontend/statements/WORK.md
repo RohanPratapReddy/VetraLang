@@ -7,3 +7,5 @@ Corpus histogram groups (tests/platform/vdk/frontend/convert.sh, 12245 files, 12
 - Loop nesting limit (8 files), block limit 250 (9 files).
 - Done: `$switch` over integer selectors with constant labels (`cv_switch`, equality chain, join block with assigned variables). Block symbol 9 is skipped (its listing byte is a newline). Open: `$match`, labelled break, `$defer`, `$for`.
 - Done: conditions with `&&`, `||`, `!` as control flow (cv_cj_run), assignment to `$buf` globals, skipping of dead statements after a terminator, pair `$ret`. Open: labelled break, `$for`, `$defer`, struct literals.
+
+- Done: `$for` over arrays, slices and strings (`cv_forseq`, element copy or `&x` pointer), `$match` over payload enums (`cv_pe_pat`, bindings of scalar fields, selector a name or field chain). Open: nested patterns, labelled break, `$defer`, tuples.

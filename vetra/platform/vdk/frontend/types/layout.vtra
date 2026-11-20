@@ -175,13 +175,12 @@ $fn:"cv_ty_front"(uint64 i) -> int64 {
 # declaration scan of struct items: $struct:Name { type field; ... } (non generic); registers the struct and its listing entry
 $fn:"cv_struct_scan_a"() {
     $var: uint64 j <- 0; $var: uint64 p <- 0; $var: uint64 s <- 0; $var: uint64 lt <- 0; $var: uint64 n <- 0; $var: int64 f <- 0; $var: bool ok <- true;
-    cv_stz[0] <- 0;
     $if (cv_c[12] != 0) { $ret; }
     $while (j < fl_stat[0]) {
         $if (fl_tk_kind[j] == FL_T_DOLLAR && cv_teq_at(j, "$struct") && cv_stz[0] < 60) {
             p <- j + 1;
             $if (cv_teq_at(p, ":")) { p += 1; }
-            $if (fl_tk_kind[p] == FL_T_IDENT && cv_teq_at(p + 1, "{")) {
+            $if (fl_tk_kind[p] == FL_T_IDENT && cv_teq_at(p + 1, "{") && cv_st_find(p) < 0) {
                 s <- cv_stz[0]; cv_stn[s] <- p; cv_stc[s] <- 0; cv_stz[0] <- s + 1;
                 lt <- cv_lt[0]; $if (lt >= 1000) { $ret; }
                 cv_lk[lt] <- 5; cv_lb[lt] <- s; cv_lr[lt] <- 0; cv_ln[lt] <- 0; cv_lt[0] <- lt + 1;
@@ -195,7 +194,7 @@ $fn:"cv_struct_scan_a"() {
                         $if (cv_teq_at(p, ";") || cv_teq_at(p, ",")) { p += 1; }
                     }
                 }
-                $if (ok) { cv_stc[s] <- n; cv_ln[lt] <- n; } $else { cv_stz[0] <- s; cv_stc[s] <- 0; }
+                $if (ok) { cv_stc[s] <- n; cv_ln[lt] <- n; } $else { cv_stz[0] <- s; cv_stc[s] <- 0; cv_lb[lt] <- 65000; }
             }
         }
         j += 1;
@@ -283,7 +282,10 @@ $fn:"cv_gl_scan"() {
     $ret;
 }
 
-$fn:"cv_struct_scan"() { cv_en_n[1] <- 0; cv_enum_scan(); cv_struct_scan_a(); cv_gl_scan(); $ret; }
+$fn:"cv_struct_scan"() {
+    cv_en_n[1] <- 0; cv_enum_scan(); cv_stz[0] <- 0; cv_pe_n[0] <- 0; cv_pe_n[1] <- 0; cv_pe_n[2] <- 0;
+    cv_struct_scan_a(); cv_penum_scan(); cv_struct_scan_a(); cv_penum_scan(); cv_gl_scan(); $ret;
+}
 
 # a type that may be a result (scalar or struct)
 $fn:"cv_fr_result"(uint64 f) -> bool { $ret cv_fr_scalar(f) || cv_lk[f & 0xFFFFFFFF] == 5; }

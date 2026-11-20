@@ -90,3 +90,19 @@ $fn:"cv_intr_mem"(uint64 parent) -> bool {
     cv_expect(")");
     $ret true;
 }
+
+# sqrt(x) and fabs(x) on a float value (fsqrt, fabs); false when the call is not one of them
+$fn:"cv_intr_float"(uint64 parent) -> bool {
+    $var: bool sq <- cv_teq_at(cv_c[0], "sqrt"); $var: uint64 ty <- 0; $var: uint64 id <- 0;
+    $if (!sq && !cv_teq_at(cv_c[0], "fabs")) { $ret false; }
+    cv_nd(50, parent);
+    cv_adv(); cv_adv();
+    cv_expr(1, 0, parent);
+    $if (cv_c[11] != 0) { $ret true; }
+    ty <- cv_c[10];
+    $if (cv_c[8] != 0 || !cv_is_float(ty)) { cv_fail("float intrinsic operand not in the converted subset"); $ret true; }
+    $if (sq) { id <- cv_op1(cv_c[9], ty, "fsqrt"); } $else { id <- cv_op1(cv_c[9], ty, "fabs"); }
+    cv_set(0, id, ty);
+    cv_expect(")");
+    $ret true;
+}

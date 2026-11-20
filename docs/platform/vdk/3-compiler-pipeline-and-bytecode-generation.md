@@ -121,6 +121,20 @@ Before parsing a unit the driver resolves its import closure; a directory import
 
 The bootstrap compiler implements the front end for levels 0, 1a, 1b (and the parts of 1c) as part files: lexer and token parts (`tokens`, `token_extensions`, `lexer`, `lexer_extensions`), the import loader (`units_loader`), node and symbol tables (`nodes`, `symbols`), types (`types`, `sized_integers`, `memory_types`, `aggregate_types`), attribution, parsers (`expression_parser`, `statement_parser`, `declaration_parser` and their extension parts), and the level and feature selector (`levels`). Its contract is `vetra/platform/vdk/compiler/spec/bootstrap_compiler_contract.md`: for every program the primitive compiler accepts, the bootstrap compiler produces the identical bytes, diagnostics and exit status, with six listed waivers (output mode, capacity messages, symbol dump order, error races, arena option, input source). The single-error rule holds at every level: the first error ends the run with one line `[ERR_BOOT_0nn] <message> (<source>:<line>)`.
 
+## 3.3a Aggregate layout of payload enums in the converter
+
+The converter in `vetra/platform/vdk/frontend` (the `.vtra` to VBF listing front end) represents a payload enum (`$enum` with at least one variant that carries a payload) as an ordinary listing struct, so size, alignment, by-value copies, parameters, results, struct fields and memory slots follow the struct rules:
+
+| Part | Rule |
+| :-- | :-- |
+| tag | `uint32` at byte offset 0; the value is the ordinal of the variant in declaration order (explicit values on payload enum variants are not converted) |
+| padding | `uint32` at offset 4 (zero filled by the constructor) |
+| payload | starts at byte offset 8; the fields of a variant follow in declaration order, each at its natural alignment counted from the payload start; unused bytes of a smaller variant are zero |
+| listing type | struct of `uint32`, `uint32` and `k` words of `uint64`, with `k` = the largest payload size rounded up to a multiple of eight divided by eight (at most 14 words) |
+| size and alignment | size `8 + 8k`, alignment 8, no niche packing |
+
+Construction (`E::V`, `E::V(a, b)`, `E::V { f: a }`) zeroes the slot, stores the tag and then each field through a byte pointer (`ptrcast`, `gep.elem.pu`, `ptrcast` to the field type). A constructor that initializes a `$var` is built in the variable; a constructor used as an expression is built in a temporary slot allocated in the entry block and the expression is the place of the slot. `$match` over a variable or a field chain loads the tag, compares it with the tag of each pattern (`brcmp.eq.i`) and binds the fields of scalar type named in the pattern (`E::V(x, _)`, `E::V { f, g: h }`) as variables holding loaded copies; nested patterns, bindings of aggregate fields and tag values chosen by the program are outside the converted subset. This is the layout of the bootstrap compiler decision on payload enums (tag word at offset 0, payload at offset 8, size rounded to 8).
+
 ## 3.4 Retained Information for DCVBF Emission (DESIGN)
 
 When recoverable emission is requested (`vetrac emit-dcvbf`, `vetra dcvbf emit`, `vetrac compile --emit=vbf` with a DCVBF recovery policy; [`../dcvbf/8-emission-and-back-conversion-procedures.md`](../dcvbf/8-emission-and-back-conversion-procedures.md)), the front end must **retain** what it normally discards after phase 7, so that the writer can fill the recovery sections ([`../dcvbf/3-inventory-of-recovered-information.md`](../dcvbf/3-inventory-of-recovered-information.md)):

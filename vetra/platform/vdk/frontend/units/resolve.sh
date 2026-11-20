@@ -8,18 +8,20 @@
 # VETRA_FLAT=1: the closure as ONE source (link unit: declarations of $import, $module, $export, $reexport, $lang removed, units in post-order); the converter then holds one global namespace.
 FILE=$1
 V=$(cd "$(dirname "$0")/../../../.." && pwd)
-DEF="fe=$V/platform/vdk/frontend vbf=$V/platform/vbf sc=$V/std/core bt=$V/platform/vdk/lib tk=$V/tests/stdlib/support_text vk=$V/platform/vdk vm=$V/platform/vvm vvm=$V/platform/vvm en=$V/engines cr=$V/std/crypto sf=$V/std/file sn=$V/std/net sm=$V/std/math sd=$V/std/devtools sb=$V/std/backend sl=$V/std/loom stdlib=$V/std/core"
+DEF="fe=$V/platform/vdk/frontend vbf=$V/platform/vbf sc=$V/std/core bt=$V/platform/vdk/lib tk=$V/tests/stdlib/support_text vk=$V/platform/vdk vm=$V/platform/vvm vvm=$V/platform/vvm en=$V/engines cr=$V/std/crypto sf=$V/std/file sn=$V/std/net sm=$V/std/math sd=$V/std/devtools sb=$V/std/backend sl=$V/std/loom stdlib=$V/std/core sup=$V/tests/stdlib/support_runtime ck=$V/tests/stdlib/support_crypto ec=$V/engine_controls vr=$V/platform/vre be=$V/platform/vdk/backends vc=$V/platform/vc vdk=$V/platform/vdk sg=$V/std/graphs sk=$V/std/cache dcv=$V/platform/dcvbf ed=$V/engines/database"
 roots_of_script() {
     d=$(cd "$(dirname "$1")" && pwd)
     while [ "$d" != "/" ] && [ "$d" != "$V/.." ]; do
-        if [ -f "$d/build_unit.sh" ]; then
-            grep -o -- '--root [a-z_]*=[^ ]*' "$d/build_unit.sh" | sed 's/^--root //; s/=/ /' | while read -r n v; do
+        for sc in "$d"/build_unit.sh "$d"/*.sh; do
+            [ -f "$sc" ] && grep -q -- '--root [a-z_]*=' "$sc" || continue
+            case $sc in */build_unit.sh) ;; *) grep -q boot_vpi "$sc" || continue;; esac
+            grep -o -- '--root [a-z_]*=[^ ]*' "$sc" | sed 's/^--root //; s/=/ /; s/\${[A-Za-z_]*:-\([^}]*\)}/\1/' | while read -r n v; do
                 v=$(printf '%s' "$v" | tr -d '"')
                 case $v in '$VETRA'*) v=$V${v#\$VETRA};; '$HERE'*) v=$d${v#\$HERE};; '$'*|'<'*) continue;; /*) ;; *) v=$d/$v;; esac
                 [ -d "$v" ] && printf '%s=%s ' "$n" "$(cd "$v" && pwd)"
             done
-            return
-        fi
+        done
+        [ -f "$d/build_unit.sh" ] && return
         d=$(dirname "$d")
     done
 }

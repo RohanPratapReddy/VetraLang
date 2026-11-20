@@ -238,12 +238,94 @@ $fn:"cv_for_range_ahead"() -> bool {
     $ret false;
 }
 
+# $for (x in seq) and $for (&x in seq) over an array, a slice or a str of scalar elements: an index loop; x is the element (a copy, or a pointer to the element with the ampersand form)
+$fn:"cv_for_chain_ahead"() -> bool {
+    $var: uint64 i <- cv_c[0];
+    $while (i < fl_stat[0] && !cv_teq_at(i, ")")) {
+        $if (!(fl_tk_kind[i] == FL_T_IDENT || cv_teq_at(i, "."))) { $ret false; }
+        i += 1;
+    }
+    $ret i > cv_c[0];
+}
+$fn:"cv_forseq"(uint64 parent) {
+    $var: uint64 nm <- 0; $var: bool amp <- false; $var: uint64 node <- 0; $var: uint64 ptr <- 0; $var: uint64 len <- 0; $var: uint64 el <- 0; $var: uint64 pty <- 0; $var: uint64 lov <- 0;
+    $var: uint64 v <- 0; $var: uint64 saved <- 0; $var: uint64 b <- 0; $var: uint64 e <- 0; $var: uint64 base <- 0; $var: uint64 n <- 0; $var: uint64 k <- 0; $var: bool seen <- false;
+    $var: uint64 hsym <- 0; $var: uint64 bsym <- 0; $var: uint64 xsym <- 0; $var: uint64 csym <- 0; $var: uint64 hb <- 0; $var: uint64 brk <- 0; $var: uint64 d <- 0; $var: uint64 xn <- 0; $var: uint64 id <- 0; $var: uint64 ep <- 0;
+    $var: uint64 u64t <- cv_ty_u64(); $var: uint64 dummy <- cv_fa[cv_fn[1]]; $var: bool lim <- false; $var: uint64 limm <- 0; $var: uint64 ci <- 0;
+    $if (cv_is("&")) { amp <- true; cv_adv(); }
+    nm <- cv_c[0]; cv_adv(); cv_adv();
+    node <- cv_nd(47, parent);
+    $if (cv_for_chain_ahead()) { cv_place(0, node); } $else { cv_expr(1, 0, node); }
+    $if (cv_c[11] != 0) { $ret; }
+    $if (cv_c[8] == 3) {
+        ptr <- cv_c[9]; len <- cv_c[13]; pty <- cv_c[10] - (1 <&s 62);
+        $if (!cv_is(")")) { cv_fail("for statement over this value not in the converted subset"); $ret; }
+        el <- cv_fr_elem(pty);
+    } $else {
+        $if (cv_c[8] != 4 || cv_lk[cv_ty_lt(cv_c[10])] != 4) { cv_fail("for statement over this value not in the converted subset"); $ret; }
+        el <- cv_fr_elem(cv_c[10]); pty <- cv_fr_ptrto(el);
+        len <- cv_const(u64t, cv_lb[cv_ty_lt(cv_c[10])] as int64);
+        ptr <- cv_arr_ptr(cv_c[9], cv_c[10]);
+    }
+    $if (!cv_fr_scalar(el) || cv_fr_slice(el)) { cv_fail("for element type not in the converted subset"); $ret; }
+    cv_expect(")");
+    $if (cv_c[11] != 0) { $ret; }
+    lov <- cv_const(u64t, 0);
+    $while (ci < cv_c[7]) { $if (cv_cid[ci] == len) { lim <- true; limm <- cv_cval[ci]; } ci += 1; }
+    saved <- cv_c[4];
+    $if (saved >= 494) { cv_fail("too many variables"); $ret; }
+    v <- saved;
+    cv_va[v] <- dummy; cv_vt[v] <- u64t; cv_vcur[v] <- lov; cv_vm[v] <- 0;
+    cv_va[v + 1] <- dummy; cv_vt[v + 1] <- u64t; cv_vcur[v + 1] <- len; cv_vm[v + 1] <- 0;
+    cv_va[v + 2] <- dummy; cv_vt[v + 2] <- pty; cv_vcur[v + 2] <- ptr; cv_vm[v + 2] <- 0;
+    cv_c[4] <- v + 3;
+    b <- cv_c[0];
+    $if (!cv_teq_at(b, "{")) { cv_fail("expected a block"); $ret; }
+    e <- cv_skip_braces(b);
+    base <- cv_prescan(b, e); n <- cv_stk[base];
+    k <- 0; seen <- false;
+    $while (k < n) { $if (cv_stk[base + 1 + k] == v) { seen <- true; } k += 1; }
+    $if (!seen) { cv_stk[cv_sp[0]] <- v; cv_sp[0] += 1; n += 1; cv_stk[base] <- n; }
+    $if (cv_has_word(b, e, "$break")) { brk <- 1; }
+    $if (cv_ld[0] >= 60) { cv_fail("loops nested too deeply"); $ret; }
+    hsym <- cv_newsym(); bsym <- cv_newsym(); xsym <- cv_newsym(); csym <- cv_newsym();
+    cv_branch_to(hsym, n, base);
+    cv_block_begin(hsym, n, base);
+    hb <- cv_pre_save(base);
+    d <- cv_ld[0]; cv_lh[d] <- csym; cv_lx[d] <- xsym; cv_lbase[d] <- base; cv_lnp[d] <- n; cv_lbrk[d] <- brk; cv_ld[0] <- d + 1;
+    xn <- 0; $if (brk == 1) { xn <- n; }
+    cv_put("  ("); cv_putv(cv_vcur[v]); cv_put(", ");
+    $if (lim) { cv_putc('#'); cv_puts(limm as int64); } $else { cv_putv(cv_vcur[v + 1]); }
+    cv_put(", "); cv_edge(bsym, 0, base); cv_put(", "); cv_edge(xsym, xn, base); cv_put(") -> ctl : brcmp.ult");
+    $if (lim) { cv_put(".i"); }
+    cv_putc(10);
+    cv_block_begin(bsym, 0, base);
+    ep <- cv_op2(cv_vcur[v + 2], cv_vcur[v], pty, "gep.elem.pu");
+    $if (amp) { id <- ep; } $else { id <- cv_op1(ep, el, "load.n"); }
+    cv_va[v + 3] <- nm; cv_vm[v + 3] <- 0; cv_vcur[v + 3] <- id;
+    $if (amp) { cv_vt[v + 3] <- pty; } $else { cv_vt[v + 3] <- el; }
+    cv_c[4] <- v + 4;
+    cv_block(node);
+    $if (cv_c[6] == 0) { cv_branch_to(csym, n, base); }
+    cv_block_begin(csym, n, base);
+    id <- cv_op2i(cv_vcur[v], 1, u64t, "add.i");
+    cv_vcur[v] <- id;
+    cv_branch_to(hsym, n, base);
+    cv_ld[0] <- d;
+    cv_block_begin(xsym, xn, base);
+    $if (brk == 0) { cv_pre_restore(base, hb); }
+    cv_sp[0] <- base;
+    cv_c[4] <- saved;
+    $ret;
+}
+
 $fn:"cv_forgen"(uint64 parent) {
     $var: uint64 nm <- 0; $var: uint64 ty <- 0; $var: uint64 lov <- 0; $var: uint64 hiv <- 0; $var: uint64 lk <- 0; $var: uint64 lv <- 0; $var: uint64 lt <- 0; $var: bool incl <- false;
     $var: uint64 v <- 0; $var: uint64 saved <- 0; $var: uint64 b <- 0; $var: uint64 e <- 0; $var: uint64 base <- 0; $var: uint64 n <- 0; $var: uint64 node <- 0; $var: uint64 k <- 0; $var: bool seen <- false;
     $var: uint64 hsym <- 0; $var: uint64 bsym <- 0; $var: uint64 xsym <- 0; $var: uint64 csym <- 0; $var: uint64 hb <- 0; $var: uint64 brk <- 0; $var: uint64 d <- 0; $var: uint64 xn <- 0; $var: uint64 id <- 0; $var: uint64 sg <- 0; $var: bool hiimm <- false; $var: uint64 himm <- 0;
     $if (cv_c[6] != 0) { cv_fail("unreachable code"); $ret; }
     cv_adv(); cv_expect("(");
+    $if (!cv_for_range_ahead() && ((cv_tk() == FL_T_IDENT && cv_isn(1, "in")) || (cv_is("&") && cv_tkn(1) == FL_T_IDENT && cv_isn(2, "in")))) { cv_forseq(parent); $ret; }
     $if (cv_tk() != FL_T_IDENT || !cv_isn(1, "in") || !cv_for_range_ahead()) { cv_fail("for statement over a range only in the converted subset"); $ret; }
     nm <- cv_c[0]; cv_adv(); cv_adv();
     node <- cv_nd(47, parent);
@@ -378,30 +460,52 @@ $fn:"cv_match_pat"(uint64 sel, uint64 bsym, uint64 nsym) -> bool {
     $ret false;
 }
 
+# the selector is a chain of names and dots up to the opening brace (a place without calls or indexes)
+$fn:"cv_match_is_place"() -> bool {
+    $var: uint64 i <- cv_c[0];
+    $while (i < fl_stat[0] && !cv_teq_at(i, "{")) {
+        $if (!(fl_tk_kind[i] == FL_T_IDENT || cv_teq_at(i, "."))) { $ret false; }
+        i += 1;
+    }
+    $ret i > cv_c[0] && i < fl_stat[0];
+}
+
 $fn:"cv_matchgen"(uint64 parent) {
     $var: uint64 node <- 0; $var: uint64 sel <- 0; $var: uint64 b <- 0; $var: uint64 e <- 0; $var: uint64 base <- 0; $var: uint64 n <- 0; $var: uint64 pb <- 0;
     $var: uint64 jsym <- 0; $var: uint64 bsym <- 0; $var: uint64 nsym <- 0; $var: uint64 live <- 0; $var: bool wild <- false; $var: bool done <- false; $var: uint64 more <- 1;
+    $var: int64 pe <- 0 - 1; $var: uint64 paddr <- 0; $var: uint64 saved <- 0;
     $if (cv_c[6] != 0) { cv_fail("unreachable code"); $ret; }
     cv_adv(); cv_expect(":");
     node <- cv_nd(45, parent);
-    cv_expr(1, 0, node); sel <- cv_mat();
+    $if (cv_match_is_place()) { cv_place(0, node); } $else { cv_expr(1, 0, node); }
+    $if (cv_c[11] != 0) { $ret; }
+    $if (cv_c[8] == 4 && cv_lk[cv_ty_lt(cv_c[10])] == 5 && cv_pe_of_st(cv_lb[cv_ty_lt(cv_c[10])]) >= 0) {
+        pe <- cv_pe_of_st(cv_lb[cv_ty_lt(cv_c[10])]); paddr <- cv_c[9];
+        sel <- cv_op1(cv_op2i(paddr, 0, cv_fr_ptrto(cv_ty_int(32, 0)), "gep.field.p"), cv_ty_int(32, 0), "load.n");
+    } $else { $if (cv_c[8] == 4) { cv_decay_or_load(); } sel <- cv_mat(); }
     b <- cv_c[0];
     $if (!cv_is("{")) { cv_fail("expected a block"); $ret; }
     e <- cv_skip_braces(b);
     base <- cv_prescan(b, e); n <- cv_stk[base];
     jsym <- cv_newsym();
     pb <- cv_pre_save(base);
+    saved <- cv_c[4];
     cv_expect("{");
     $while (!cv_is("}") && cv_tk() != FL_T_EOF && cv_c[11] == 0 && !done) {
-        bsym <- cv_newsym(); nsym <- cv_newsym(); more <- 1;
+        bsym <- cv_newsym(); nsym <- cv_newsym(); more <- 1; cv_pb_n[0] <- 0;
         $while (more == 1 && cv_c[11] == 0) {
-            wild <- cv_match_pat(sel, bsym, nsym);
+            $if (pe >= 0) { wild <- cv_pe_pat(pe as uint64, sel, bsym, nsym); } $else { wild <- cv_match_pat(sel, bsym, nsym); }
             $if (wild) { more <- 0; }
-            $else { $if (cv_is("|")) { cv_adv(); cv_block_begin(nsym, 0, base); nsym <- cv_newsym(); } $else { more <- 0; } }
+            $else { $if (cv_is("|")) {
+                $if (cv_pb_n[0] != 0) { cv_fail("match pattern not in the converted subset"); $ret; }
+                cv_adv(); cv_block_begin(nsym, 0, base); nsym <- cv_newsym();
+            } $else { more <- 0; } }
         }
         cv_expect("=>");
         $if (wild) { done <- true; } $else { cv_block_begin(bsym, 0, base); }
+        $if (pe >= 0) { cv_pe_bind_arm(paddr); }
         cv_block(node);
+        cv_c[4] <- saved;
         $if (cv_c[6] == 0) { cv_branch_to(jsym, n, base); live += 1; }
         $if (cv_is(",")) { cv_adv(); }
         $if (!wild) { cv_pre_restore(base, pb); cv_block_begin(nsym, 0, base); }
