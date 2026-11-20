@@ -1,0 +1,377 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ./text;
+$import: ./blocks;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# ---- dead pure instruction elimination (canonical rule: an unused pure value is not stored; unused locals are legal source)
+$buf[uint8:1048576] cv_tb;
+$buf[uint64:4096] cv_use;
+$buf[uint8:4096] cv_dead;
+$buf[uint64:4096] cv_nid;
+
+# parse "%v<digits>" at i (the percent sign); returns the number, the index after the digits in cv_c[8]
+$fn:"cv_vnum"(uint64 i) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 k <- i + 2;
+    $while (k < cv_c[1] && cv_fb[k] >= '0' && cv_fb[k] <= '9') { v <- v * 10 + (cv_fb[k] as uint64 - '0'); k += 1; }
+    cv_c[8] <- k;
+    $ret v;
+}
+
+$fn:"cv_is_def"(uint64 i, uint64 after) -> bool {
+    $if (after < cv_c[1] && cv_fb[after] == ':') { $ret true; }
+    $if (i >= 3 && cv_fb[i - 1] == ' ' && cv_fb[i - 2] == '>' && cv_fb[i - 3] == '-') { $ret true; }
+    $ret false;
+}
+
+# the operation of the instruction line starting at ls is pure and its result is the value id; returns 4096 when not such a line
+$fn:"cv_line_def"(uint64 ls) -> uint64 {
+    $var: uint64 i <- ls; $var: uint64 id <- 0; $var: uint64 e <- 0;
+    $if (ls + 2 >= cv_c[1] || cv_fb[ls] != ' ' || cv_fb[ls + 1] != ' ' || cv_fb[ls + 2] != '(') { $ret 4096; }
+    $while (i < cv_c[1] && cv_fb[i] != '\n') {
+        $if (cv_fb[i] == '-' && i + 4 < cv_c[1] && cv_fb[i + 1] == '>' && cv_fb[i + 2] == ' ' && cv_fb[i + 3] == '%' && cv_fb[i + 4] == 'v') {
+            id <- cv_vnum(i + 3);
+            e <- cv_c[8];
+            # " : op"
+            $if (e + 3 > cv_c[1] || cv_fb[e] != ' ' || cv_fb[e + 1] != ':') { $ret 4096; }
+            e += 3;
+            $if (cv_pure_at(e)) { $ret id; }
+            $ret 4096;
+        }
+        i += 1;
+    }
+    $ret 4096;
+}
+
+$fn:"cv_op_is"(uint64 p, str t) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < t.len) { $if (p + k >= cv_c[1] || cv_fb[p + k] != t[k]) { $ret false; } k += 1; }
+    $if (p + k < cv_c[1] && cv_fb[p + k] != '.' && cv_fb[p + k] != '\n') { $ret false; }
+    $ret true;
+}
+
+$fn:"cv_pure_at"(uint64 p) -> bool {
+    $if (cv_op_is(p, "iconst") || cv_op_is(p, "add") || cv_op_is(p, "sub") || cv_op_is(p, "mul") || cv_op_is(p, "neg") || cv_op_is(p, "and") || cv_op_is(p, "or")
+        || cv_op_is(p, "xor") || cv_op_is(p, "not") || cv_op_is(p, "shl") || cv_op_is(p, "lshr") || cv_op_is(p, "ashr") || cv_op_is(p, "udiv") || cv_op_is(p, "urem")) { $ret true; }
+    $ret false;
+}
+
+$fn:"cv_dce"() {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 id <- 0; $var: uint64 ls <- 0; $var: uint64 j <- 0; $var: uint64 q <- 0; $var: uint64 cnt <- 0; $var: bool changed <- true;
+    $var: bool any <- false;
+    n <- cv_c[3];
+    i <- 0; $while (i < n) { cv_use[i] <- 0; cv_dead[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i + 2 < cv_c[1]) {
+        $if (cv_fb[i] == '%' && cv_fb[i + 1] == 'v' && cv_fb[i + 2] >= '0' && cv_fb[i + 2] <= '9') {
+            id <- cv_vnum(i);
+            $if (!cv_is_def(i, cv_c[8]) && id < n) { cv_use[id] += 1; }
+            i <- cv_c[8];
+        } $else { i += 1; }
+    }
+    $while (changed) {
+        changed <- false; ls <- 0;
+        $while (ls < cv_c[1]) {
+            id <- cv_line_def(ls);
+            $if (id < 4096 && cv_dead[id] == 0 && cv_use[id] == 0) {
+                cv_dead[id] <- 1; changed <- true; any <- true;
+                # release the operands of this line
+                j <- ls;
+                $while (j < cv_c[1] && !(cv_fb[j] == '-' && cv_fb[j + 1] == '>')) {
+                    $if (cv_fb[j] == '%' && cv_fb[j + 1] == 'v') { id <- cv_vnum(j); $if (id < n && cv_use[id] > 0) { cv_use[id] -= 1; } j <- cv_c[8]; } $else { j += 1; }
+                }
+            }
+            $while (ls < cv_c[1] && cv_fb[ls] != '\n') { ls += 1; }
+            ls += 1;
+        }
+    }
+    $if (!any) { $ret; }
+    i <- 0; cnt <- 0;
+    $while (i < n) { cv_nid[i] <- cnt; $if (cv_dead[i] == 0) { cnt += 1; } i += 1; }
+    # rewrite: drop dead lines, renumber the survivors
+    i <- 0; q <- 0; ls <- 0;
+    $while (ls < cv_c[1]) {
+        id <- cv_line_def(ls);
+        $var: bool drop <- false;
+        $if (id < 4096 && cv_dead[id] == 1) { drop <- true; }
+        j <- ls;
+        $while (j < cv_c[1] && cv_fb[j] != '\n') { j += 1; }
+        $if (j < cv_c[1]) { j += 1; }
+        $if (!drop) {
+            i <- ls;
+            $while (i < j) {
+                $if (cv_fb[i] == '%' && cv_fb[i + 1] == 'v' && cv_fb[i + 2] >= '0' && cv_fb[i + 2] <= '9') {
+                    id <- cv_vnum(i);
+                    cv_tb[q] <- '%'; cv_tb[q + 1] <- 'v'; q += 2;
+                    $var: uint64 nv <- cv_nid[id]; $var: uint64 d <- 1;
+                    $while (nv // d >= 10) { d *= 10; }
+                    $while (d > 0) { cv_tb[q] <- ('0' + (nv // d) % 10) as uint8; q += 1; d //= 10; }
+                    i <- cv_c[8];
+                } $else { cv_tb[q] <- cv_fb[i]; q += 1; i += 1; }
+            }
+        }
+        ls <- j;
+    }
+    i <- 0; $while (i < q) { cv_fb[i] <- cv_tb[i]; i += 1; }
+    cv_c[1] <- q;
+    $ret;
+}
+
+# ---- canonical layout: blocks in reverse postorder (successors visited last first), values renumbered in the new text order
+$buf[uint64:256] cv_ss;
+$buf[uint64:256] cv_se;
+$buf[uint64:256] cv_ssym;
+$buf[uint64:256] cv_sgi;
+$buf[uint8:256] cv_svis;
+$buf[uint64:256] cv_post;
+$buf[uint64:4] cv_lay;
+
+$fn:"cv_dfs"(uint64 s) {
+    $var: Arr[uint64:16] succ;
+    $var: uint64 n <- 0; $var: uint64 ls <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0;
+    cv_svis[s] <- 1;
+    i <- cv_se[s] - 1;
+    $while (i > cv_ss[s] && cv_fb[i - 1] != '\n') { i -= 1; }
+    ls <- i;
+    i <- ls;
+    $while (i < cv_se[s]) {
+        $if (cv_fb[i] == 1 && n < 16) { succ[n] <- cv_sgi[cv_fb[i + 1] as uint64 - 1]; n += 1; i += 2; } $else { i += 1; }
+    }
+    k <- n;
+    $while (k > 0) { k -= 1; $if (cv_svis[succ[k]] == 0) { cv_dfs(succ[k]); } }
+    cv_post[cv_lay[1]] <- s; cv_lay[1] += 1;
+    $ret;
+}
+
+$fn:"cv_layout"() {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 q <- 0; $var: uint64 j <- 0; $var: uint64 cnt <- 0; $var: uint64 id <- 0;
+    i <- 0;
+    $while (i < cv_c[1]) {
+        $if (cv_fb[i] == 1 && (i == 0 || cv_fb[i - 1] == '\n')) {
+            $if (n > 0) { cv_se[n - 1] <- i; }
+            cv_ss[n] <- i; cv_ssym[n] <- cv_fb[i + 1] as uint64 - 1; cv_sgi[cv_ssym[n]] <- n; cv_svis[n] <- 0; n += 1;
+        }
+        i += 1;
+    }
+    $if (n == 0) { $ret; }
+    cv_se[n - 1] <- cv_c[1];
+    cv_lay[1] <- 0;
+    cv_dfs(0);
+    # emit blocks in reverse postorder
+    q <- 0; j <- cv_lay[1];
+    $while (j > 0) {
+        j -= 1;
+        i <- cv_ss[cv_post[j]];
+        $while (i < cv_se[cv_post[j]]) { cv_tb[q] <- cv_fb[i]; q += 1; i += 1; }
+    }
+    i <- 0; $while (i < q) { cv_fb[i] <- cv_tb[i]; i += 1; }
+    cv_c[1] <- q;
+    # renumber values by order of definition
+    i <- 0; cnt <- 0;
+    $while (i + 2 < cv_c[1]) {
+        $if (cv_fb[i] == '%' && cv_fb[i + 1] == 'v' && cv_fb[i + 2] >= '0' && cv_fb[i + 2] <= '9') {
+            id <- cv_vnum(i);
+            $if (cv_is_def(i, cv_c[8]) && id < 4096) { cv_nid[id] <- cnt; cnt += 1; }
+            i <- cv_c[8];
+        } $else { i += 1; }
+    }
+    i <- 0; q <- 0;
+    $while (i < cv_c[1]) {
+        $if (cv_fb[i] == '%' && cv_fb[i + 1] == 'v' && cv_fb[i + 2] >= '0' && cv_fb[i + 2] <= '9') {
+            id <- cv_vnum(i);
+            cv_tb[q] <- '%'; cv_tb[q + 1] <- 'v'; q += 2;
+            $var: uint64 nv <- cv_nid[id]; $var: uint64 d <- 1;
+            $while (nv // d >= 10) { d *= 10; }
+            $while (d > 0) { cv_tb[q] <- ('0' + (nv // d) % 10) as uint8; q += 1; d //= 10; }
+            i <- cv_c[8];
+        } $else { cv_tb[q] <- cv_fb[i]; q += 1; i += 1; }
+    }
+    i <- 0; $while (i < q) { cv_fb[i] <- cv_tb[i]; i += 1; }
+    cv_c[1] <- q;
+    $ret;
+}
+
+# ---- minimal SSA: remove block parameters that receive one value on every incoming edge (rule V10.09)
+$buf[uint64:256] cv_pstart;
+$buf[uint64:256] cv_pn;
+$buf[uint64:4096] cv_pid;
+$buf[uint64:4096] cv_ptt;
+$buf[uint64:4096] cv_rep;
+$buf[uint8:4096] cv_pdead;
+$buf[uint64:4096] cv_efrom;
+$buf[uint64:4096] cv_eto;
+$buf[uint64:4096] cv_estart;
+$buf[uint64:4096] cv_ean;
+$buf[uint64:32768] cv_earg;
+$buf[uint64:4] cv_sa;
+
+$fn:"cv_resolve"(uint64 id) -> uint64 {
+    $var: uint64 g <- 0;
+    $while (cv_rep[id] != 4294967295 && g < 5000) { id <- cv_rep[id]; g += 1; }
+    $ret id;
+}
+
+# parse "%v<digits>" at i: value in the result, end index in cv_c[8]
+$fn:"cv_ssa_parse"() -> bool {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 k <- 0; $var: uint64 id <- 0; $var: uint64 ls <- 0;
+    $var: uint64 np <- 0;
+    i <- 0; n <- 0;
+    $while (i < cv_c[1]) {
+        $if (cv_fb[i] == 1 && (i == 0 || cv_fb[i - 1] == '\n')) {
+            $if (n > 0) { cv_se[n - 1] <- i; }
+            cv_ss[n] <- i; cv_ssym[n] <- cv_fb[i + 1] as uint64 - 1; cv_sgi[cv_ssym[n]] <- n; n += 1;
+        }
+        i += 1;
+    }
+    $if (n == 0) { $ret false; }
+    cv_se[n - 1] <- cv_c[1];
+    cv_sa[0] <- n; cv_sa[1] <- 0; cv_sa[2] <- 0;
+    # block parameters from the header lines
+    s <- 0;
+    $while (s < n) {
+        i <- cv_ss[s] + 3;
+        cv_pstart[s] <- cv_sa[1]; k <- 0;
+        $while (i < cv_c[1] && cv_fb[i] != ')') {
+            $if (cv_fb[i] == '%' && cv_fb[i + 1] == 'v') {
+                id <- cv_vnum(i); i <- cv_c[8];
+                $if (cv_fb[i] != ':') { $ret false; }
+                i += 2;
+                $if (cv_fb[i] != '%' || cv_fb[i + 1] != 't') { $ret false; }
+                $var: uint64 tv <- 0; i += 2;
+                $while (cv_fb[i] >= '0' && cv_fb[i] <= '9') { tv <- tv * 10 + (cv_fb[i] as uint64 - '0'); i += 1; }
+                $if (cv_sa[1] >= 4096) { $ret false; }
+                cv_pid[cv_sa[1]] <- id; cv_ptt[cv_sa[1]] <- tv; cv_sa[1] += 1; k += 1;
+            } $else { i += 1; }
+        }
+        cv_pn[s] <- k;
+        s += 1;
+    }
+    # edges from the terminator lines
+    s <- 0;
+    $while (s < n) {
+        e <- cv_se[s] - 1;
+        $while (e > cv_ss[s] && cv_fb[e - 1] != '\n') { e -= 1; }
+        i <- e;
+        $while (i < cv_se[s]) {
+            $if (cv_fb[i] == 1) {
+                $if (cv_sa[2] >= 4096) { $ret false; }
+                k <- cv_sa[2];
+                cv_efrom[k] <- s; cv_eto[k] <- cv_sgi[cv_fb[i + 1] as uint64 - 1]; cv_estart[k] <- cv_sa[3]; np <- 0;
+                i += 3;
+                $while (i < cv_se[s] && cv_fb[i] != ')') {
+                    $if (cv_fb[i] == '%' && cv_fb[i + 1] == 'v') {
+                        id <- cv_vnum(i); i <- cv_c[8];
+                        $if (cv_sa[3] >= 32768) { $ret false; }
+                        cv_earg[cv_sa[3]] <- id; cv_sa[3] += 1; np += 1;
+                    } $else { i += 1; }
+                }
+                cv_ean[k] <- np; cv_sa[2] += 1;
+            } $else { i += 1; }
+        }
+        s += 1;
+    }
+    $ret true;
+}
+$buf[uint64:4] cv_sb;
+
+$fn:"cv_ssa_min"() {
+    $var: uint64 s <- 0; $var: uint64 p <- 0; $var: uint64 e <- 0; $var: uint64 id <- 0; $var: uint64 v <- 0; $var: uint64 a <- 0; $var: bool changed <- true; $var: bool triv <- true;
+    $var: bool have <- false; $var: bool seen <- false; $var: uint64 i <- 0;
+    cv_sa[3] <- 0;
+    $if (!cv_ssa_parse()) { $ret; }
+    i <- 0; $while (i < cv_c[3] && i < 4096) { cv_rep[i] <- 4294967295; cv_pdead[i] <- 0; i += 1; }
+    $while (changed) {
+        changed <- false;
+        s <- 1;
+        $while (s < cv_sa[0]) {
+            p <- 0;
+            $while (p < cv_pn[s]) {
+                id <- cv_pid[cv_pstart[s] + p];
+                $if (cv_pdead[id] == 0) {
+                    triv <- true; have <- false; seen <- false; v <- 0;
+                    e <- 0;
+                    $while (e < cv_sa[2]) {
+                        $if (cv_eto[e] == s) {
+                            seen <- true;
+                            a <- cv_resolve(cv_earg[cv_estart[e] + p]);
+                            $if (a != id) {
+                                $if (!have) { have <- true; v <- a; }
+                                $else { $if (v != a) { triv <- false; } }
+                            }
+                        }
+                        e += 1;
+                    }
+                    $if (seen && triv && have) { cv_rep[id] <- v; cv_pdead[id] <- 1; changed <- true; }
+                }
+                p += 1;
+            }
+            s += 1;
+        }
+    }
+    # rewrite
+    $var: uint64 q <- 0; $var: uint64 t <- 0; $var: uint64 d <- 0; $var: uint64 nv <- 0; $var: uint64 k <- 0; $var: bool first <- true; $var: uint64 to <- 0;
+    i <- 0;
+    $while (i < cv_c[1]) {
+        $if (cv_fb[i] == 1 && (i == 0 || cv_fb[i - 1] == '\n')) {
+            # header
+            s <- cv_sgi[cv_fb[i + 1] as uint64 - 1];
+            cv_tb[q] <- 1; cv_tb[q + 1] <- cv_fb[i + 1]; cv_tb[q + 2] <- '('; q += 3;
+            first <- true; p <- 0;
+            $while (p < cv_pn[s]) {
+                id <- cv_pid[cv_pstart[s] + p];
+                $if (cv_pdead[id] == 0) {
+                    $if (!first) { cv_tb[q] <- ','; cv_tb[q + 1] <- ' '; q += 2; }
+                    first <- false;
+                    cv_tb[q] <- '%'; cv_tb[q + 1] <- 'v'; q += 2;
+                    nv <- id; d <- 1; $while (nv // d >= 10) { d *= 10; }
+                    $while (d > 0) { cv_tb[q] <- ('0' + (nv // d) % 10) as uint8; q += 1; d //= 10; }
+                    cv_tb[q] <- ':'; cv_tb[q + 1] <- ' '; cv_tb[q + 2] <- '%'; cv_tb[q + 3] <- 't'; q += 4;
+                    nv <- cv_ptt[cv_pstart[s] + p]; d <- 1; $while (nv // d >= 10) { d *= 10; }
+                    $while (d > 0) { cv_tb[q] <- ('0' + (nv // d) % 10) as uint8; q += 1; d //= 10; }
+                }
+                p += 1;
+            }
+            $while (i < cv_c[1] && cv_fb[i] != '\n') { i += 1; }
+            cv_tb[q] <- ')'; cv_tb[q + 1] <- ':'; cv_tb[q + 2] <- '\n'; q += 3;
+            i += 1;
+        } $else { $if (cv_fb[i] == 1) {
+            # an edge: marker, symbol, "(", arguments, ")"
+            to <- cv_sgi[cv_fb[i + 1] as uint64 - 1];
+            cv_tb[q] <- 1; cv_tb[q + 1] <- cv_fb[i + 1]; cv_tb[q + 2] <- '('; q += 3;
+            i += 3; k <- 0; first <- true;
+            $while (i < cv_c[1] && cv_fb[i] != ')') {
+                $if (cv_fb[i] == '%' && cv_fb[i + 1] == 'v') {
+                    id <- cv_vnum(i); i <- cv_c[8];
+                    $if (cv_pdead[cv_pid[cv_pstart[to] + k]] == 0) {
+                        $if (!first) { cv_tb[q] <- ','; cv_tb[q + 1] <- ' '; q += 2; }
+                        first <- false;
+                        nv <- cv_resolve(id);
+                        cv_tb[q] <- '%'; cv_tb[q + 1] <- 'v'; q += 2;
+                        d <- 1; $while (nv // d >= 10) { d *= 10; }
+                        $while (d > 0) { cv_tb[q] <- ('0' + (nv // d) % 10) as uint8; q += 1; d //= 10; }
+                    }
+                    k += 1;
+                } $else { i += 1; }
+            }
+            cv_tb[q] <- ')'; q += 1; i += 1;
+        } $else { $if (cv_fb[i] == '%' && cv_fb[i + 1] == 'v' && cv_fb[i + 2] >= '0' && cv_fb[i + 2] <= '9') {
+            id <- cv_vnum(i); i <- cv_c[8];
+            nv <- cv_resolve(id);
+            cv_tb[q] <- '%'; cv_tb[q + 1] <- 'v'; q += 2;
+            d <- 1; $while (nv // d >= 10) { d *= 10; }
+            $while (d > 0) { cv_tb[q] <- ('0' + (nv // d) % 10) as uint8; q += 1; d //= 10; }
+        } $else { cv_tb[q] <- cv_fb[i]; q += 1; i += 1; } } }
+        $if (q > 1040000) { cv_fail("function listing too large"); $ret; }
+    }
+    i <- 0; $while (i < q) { cv_fb[i] <- cv_tb[i]; i += 1; }
+    cv_c[1] <- q;
+    $ret;
+}

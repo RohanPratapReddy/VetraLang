@@ -1,0 +1,47 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# ---- listing types: front type = listing id | signed << 32
+$buf[uint64:8] cv_tmpp;
+$fn:"cv_lt_intern"(uint64 kind, uint64 bits, uint64 ret, uint64 np) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: bool eq <- true;
+    $while (i < cv_lt[0]) {
+        $if (cv_lk[i] == kind && cv_lb[i] == bits && cv_lr[i] == ret && cv_ln[i] == np) {
+            eq <- true; k <- 0;
+            $while (k < np) { $if (cv_lp[i * 8 + k] != cv_tmpp[k]) { eq <- false; } k += 1; }
+            $if (eq) { $ret i; }
+        }
+        i += 1;
+    }
+    $if (cv_lt[0] >= 1000) { cv_fail("type table full"); $ret 0; }
+    i <- cv_lt[0]; cv_lk[i] <- kind; cv_lb[i] <- bits; cv_lr[i] <- ret; cv_ln[i] <- np; k <- 0;
+    $while (k < np) { cv_lp[i * 8 + k] <- cv_tmpp[k]; k += 1; }
+    cv_lt[0] += 1;
+    $ret i;
+}
+$fn:"cv_ty_int"(uint64 bits, uint64 sg) -> uint64 { $ret cv_lt_intern(0, bits, 0, 0) | (sg <&s 32); }
+$fn:"cv_ty_void"() -> uint64 { $ret cv_lt_intern(1, 0, 0, 0); }
+$fn:"cv_ty_lt"(uint64 t) -> uint64 { $ret t & 0xFFFFFFFF; }
+$fn:"cv_ty_sg"(uint64 t) -> uint64 { $ret (t >&s 32) & 1; }
+$fn:"cv_ty_bits"(uint64 t) -> uint64 { $ret cv_lb[cv_ty_lt(t)]; }
+
+# the front type of the type word at the cursor (one identifier); 0 - 1 when unknown
+$fn:"cv_type_word"(uint64 i) -> int64 {
+    $if (cv_teq_at(i, "int8")) { $ret cv_ty_int(8, 1) as int64; }
+    $if (cv_teq_at(i, "int16")) { $ret cv_ty_int(16, 1) as int64; }
+    $if (cv_teq_at(i, "int32")) { $ret cv_ty_int(32, 1) as int64; }
+    $if (cv_teq_at(i, "int64") || cv_teq_at(i, "isize")) { $ret cv_ty_int(64, 1) as int64; }
+    $if (cv_teq_at(i, "uint8") || cv_teq_at(i, "bool")) { $ret cv_ty_int(8, 0) as int64; }
+    $if (cv_teq_at(i, "uint16")) { $ret cv_ty_int(16, 0) as int64; }
+    $if (cv_teq_at(i, "uint32")) { $ret cv_ty_int(32, 0) as int64; }
+    $if (cv_teq_at(i, "uint64") || cv_teq_at(i, "usize")) { $ret cv_ty_int(64, 0) as int64; }
+    $ret 0 - 1;
+}
+

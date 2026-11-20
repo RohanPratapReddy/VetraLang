@@ -1,0 +1,21 @@
+$lang: 8;
+# inode_flags.vtra : closing an inode clears only the OPEN bit; the flags above bit seven (body node, generated) survive.
+$import: $tk::testkit;
+$import: $vbf::container;
+$import: $vbf::inode;
+
+$static: VbfInodes ifl_t;
+
+$fn:"main"() -> int64 {
+    $var: int64 a <- 0;
+    tk_init();
+    vbf_ino_init(&ifl_t);
+    a <- vbf_ino_add(&ifl_t, 1, 4294967295, 0, 0, 0, 256 | 512 | 64);
+    tk_check("open bit set after add", (ifl_t.flags[a as uint64] & 1) == 1);
+    vbf_ino_close(&ifl_t, a as uint64);
+    tk_check("open bit cleared by close", (ifl_t.flags[a as uint64] & 1) == 0);
+    tk_check("body node flag kept", (ifl_t.flags[a as uint64] & 256) == 256);
+    tk_check("generated flag kept", (ifl_t.flags[a as uint64] & 512) == 512);
+    tk_check("exported flag kept", (ifl_t.flags[a as uint64] & 64) == 64);
+    $ret tk_finish();
+}

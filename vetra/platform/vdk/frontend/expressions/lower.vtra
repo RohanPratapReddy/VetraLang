@@ -1,0 +1,258 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ../emit;
+$import: ../intrinsics;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# ---- expressions: the result is in cv_c[8] kind (0 value, 1 immediate, 2 void), cv_c[9] value or immediate, cv_c[10] front type
+$fn:"cv_const"(uint64 ty, int64 imm) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 bits <- cv_ty_bits(ty);
+    $while (i < cv_c[7]) { $if (cv_cty[i] == cv_ty_lt(ty) && cv_cval[i] == imm as uint64) { $ret cv_cid[i]; } i += 1; }
+    v <- cv_newv(ty);
+    cv_put("  (#"); cv_puts(imm); cv_put(") -> "); cv_putv(v); cv_put(" : iconst.");
+    cv_putn(bits); cv_putc('\n');
+    $if (cv_c[7] < 256) { cv_cty[cv_c[7]] <- cv_ty_lt(ty); cv_cval[cv_c[7]] <- imm as uint64; cv_cid[cv_c[7]] <- v; cv_c[7] += 1; }
+    $ret v;
+}
+
+$fn:"cv_mat"() -> uint64 {
+    $if (cv_c[8] == 2) { cv_fail("a void value is used"); $ret 0; }
+    $if (cv_c[8] == 0) { $ret cv_c[9]; }
+    $ret cv_const(cv_c[10], cv_c[9] as int64);
+}
+
+$fn:"cv_parse_int"(uint64 i) -> uint64 {
+    $var: uint64 a <- fl_tk_a[i] as uint64; $var: uint64 b <- fl_tk_b[i] as uint64; $var: uint64 base <- 10; $var: uint64 v <- 0; $var: uint64 c <- 0; $var: uint64 d <- 0;
+    $if (b - a > 2 && cv_src[a] == '0' && (cv_src[a + 1] == 'x' || cv_src[a + 1] == 'X')) { base <- 16; a += 2; }
+    $else { $if (b - a > 2 && cv_src[a] == '0' && (cv_src[a + 1] == 'b' || cv_src[a + 1] == 'B')) { base <- 2; a += 2; } }
+    $while (a < b) {
+        c <- cv_src[a] as uint64;
+        $if (c != '_') {
+            $if (c >= '0' && c <= '9') { d <- c - '0'; }
+            $else { $if (base == 16 && c >= 'a' && c <= 'f') { d <- c - 'a' + 10; }
+            $else { $if (base == 16 && c >= 'A' && c <= 'F') { d <- c - 'A' + 10; }
+            $else { $ret v; } } }
+            $if (d >= base) { $ret v; }
+            v <- v * base + d;
+        }
+        a += 1;
+    }
+    $ret v;
+}
+
+$fn:"cv_set"(uint64 kind, uint64 val, uint64 ty) { cv_c[8] <- kind; cv_c[9] <- val; cv_c[10] <- ty; $ret; }
+
+$fn:"cv_binprec"() -> uint64 {
+    $if (cv_tk() != FL_T_PUNCT) { $ret 0; }
+    $if (cv_is("|")) { $ret 4; }
+    $if (cv_is("^")) { $ret 5; }
+    $if (cv_is("&")) { $ret 6; }
+    $if (cv_is("<&s") || cv_is(">&s")) { $ret 7; }
+    $if (cv_is("+") || cv_is("-")) { $ret 8; }
+    $if (cv_is("*") || cv_is("//") || cv_is("%")) { $ret 9; }
+    $ret 0;
+}
+$fn:"cv_binop_id"() -> uint64 {
+    $if (cv_is("+")) { $ret 1; } $if (cv_is("-")) { $ret 2; } $if (cv_is("*")) { $ret 3; } $if (cv_is("&")) { $ret 4; } $if (cv_is("|")) { $ret 5; }
+    $if (cv_is("^")) { $ret 6; } $if (cv_is("<&s")) { $ret 7; } $if (cv_is(">&s")) { $ret 8; } $if (cv_is("//")) { $ret 9; } $ret 10;
+}
+
+# apply the operator op (an id) to the left operand (kind lk, value lv, type lt) and the current result as the right operand
+$fn:"cv_apply"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
+    $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10]; $var: uint64 ty <- lt; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 id <- 0;
+    $var: uint64 sg <- 0;
+    $if (lk == 1) { ty <- rt; }
+    $if (lk == 2 || rk == 2) { cv_fail("a void value is used"); $ret; }
+    sg <- cv_ty_sg(ty);
+    $if (lk == 1) { cv_set(1, lv, lt); a <- cv_mat(); } $else { a <- lv; }
+    $if (rk == 1) {
+        id <- cv_newv(ty);
+        cv_put("  ("); cv_putv(a); cv_put(", #"); cv_puts(rv as int64); cv_put(") -> "); cv_putv(id); cv_put(" : ");
+    } $else {
+        b <- rv;
+        id <- cv_newv(ty);
+        cv_put("  ("); cv_putv(a); cv_put(", "); cv_putv(b); cv_put(") -> "); cv_putv(id); cv_put(" : ");
+    }
+    $switch (op) {
+        $case 1: { cv_put("add"); } $case 2: { cv_put("sub"); } $case 3: { cv_put("mul"); } $case 4: { cv_put("and"); } $case 5: { cv_put("or"); } $case 6: { cv_put("xor"); }
+        $case 7: { cv_put("shl"); }
+        $case 8: { $if (sg == 1) { cv_put("ashr"); } $else { cv_put("lshr"); } }
+        $case 9: { $if (sg == 1) { cv_put("sdiv"); } $else { cv_put("udiv"); } }
+        else: { $if (sg == 1) { cv_put("srem"); } $else { cv_put("urem"); } }
+    }
+    $if (rk == 1) { cv_put(".i"); }
+    $else {
+        $if (op <= 3) { cv_put(".wrap"); }
+        $if (op >= 7 && op <= 8) { cv_put(".def"); }
+    }
+    cv_putc('\n');
+    cv_nd(51, parent);
+    cv_set(0, id, ty);
+    $ret;
+}
+
+$fn:"cv_expr"(uint64 minp, uint64 want, uint64 parent) {
+    $var: uint64 p <- 0; $var: uint64 op <- 0; $var: uint64 lk <- 0; $var: uint64 lv <- 0; $var: uint64 lt <- 0;
+    cv_unary(want, parent);
+    $loop {
+        p <- cv_binprec();
+        $if (p == 0 || p < minp || cv_c[11] != 0) { $break; }
+        op <- cv_binop_id();
+        lk <- cv_c[8]; lv <- cv_c[9]; lt <- cv_c[10];
+        cv_adv();
+        $if (lk == 0) { cv_expr(p + 1, lt, parent); } $else { cv_expr(p + 1, want, parent); }
+        cv_apply(op, lk, lv, lt, parent);
+    }
+    $ret;
+}
+
+$fn:"cv_unary"(uint64 want, uint64 parent) {
+    $var: uint64 id <- 0; $var: uint64 a <- 0; $var: int64 f <- 0; $var: uint64 ty <- want; $var: uint64 np <- 0; $var: uint64 k <- 0; $var: uint64 call <- 0;
+    $var: uint64 base <- 0; $var: uint64 t0 <- 0;
+
+    $if (cv_is("-") && cv_tk() == FL_T_PUNCT) {
+        cv_adv(); cv_unary(want, parent);
+        $if (cv_c[8] == 1) { cv_c[9] <- 0 - cv_c[9]; $ret; }
+        a <- cv_mat(); ty <- cv_c[10]; id <- cv_newv(ty);
+        cv_put("  ("); cv_putv(a); cv_put(") -> "); cv_putv(id); cv_put(" : neg.wrap\n");
+        cv_set(0, id, ty); $ret;
+    }
+    $if (cv_is("~") && cv_tk() == FL_T_PUNCT) {
+        cv_adv(); cv_unary(want, parent);
+        a <- cv_mat(); ty <- cv_c[10]; id <- cv_newv(ty);
+        cv_put("  ("); cv_putv(a); cv_put(") -> "); cv_putv(id); cv_put(" : not\n");
+        cv_set(0, id, ty); $ret;
+    }
+    $if (cv_is("(") && cv_tk() == FL_T_PUNCT) {
+        cv_adv(); cv_expr(1, want, parent);
+        cv_expect(")"); $ret;
+    }
+    $if (cv_tk() == FL_T_INT) {
+        cv_nd(54, parent);
+        $if (ty == 0) { ty <- cv_ty_int(64, 1); }
+        cv_set(1, cv_parse_int(cv_c[0]), ty); cv_adv(); $ret;
+    }
+    $if (cv_tk() == FL_T_IDENT) {
+        $if (cv_is("true")) { cv_set(1, 1, cv_ty_int(8, 0)); cv_adv(); $ret; }
+        $if (cv_is("false")) { cv_set(1, 0, cv_ty_int(8, 0)); cv_adv(); $ret; }
+        $if (cv_tkn(1) == FL_T_PUNCT && cv_isn(1, "(")) {
+            f <- cv_find_fn(cv_c[0]);
+            $if (f < 0) {
+                f <- cv_ext_find(cv_c[0]);
+                $if (f < 0 && cv_intr_find(cv_c[0]) >= 0) { cv_fail("intrinsic not in the converted subset"); $ret; }
+                $if (f < 0) { cv_fail("call of an unknown function"); $ret; }
+                cv_ext_call(f as uint64, parent); $ret;
+            }
+            cv_nd(50, parent);
+            cv_adv(); cv_adv();
+            np <- cv_fnp[f as uint64];
+            base <- cv_sp[0]; k <- 0;
+            $while (!cv_is(")") && cv_tk() != FL_T_EOF && cv_c[11] == 0) {
+                $if (k >= np) { cv_fail("too many arguments"); $ret; }
+                cv_expr(1, cv_fpt[(f as uint64) * 8 + k], parent);
+                cv_stk[base + k] <- cv_mat(); k += 1;
+                $if (cv_is(",")) { cv_adv(); }
+            }
+            cv_expect(")");
+            $if (k != np) { cv_fail("wrong number of arguments"); $ret; }
+            cv_put("  (");
+            t0 <- 0;
+            $while (t0 < np) { $if (t0 > 0) { cv_put(", "); } cv_putv(cv_stk[base + t0]); t0 += 1; }
+            cv_put(") -> ");
+            $if (cv_lk[cv_ty_lt(cv_fret[f as uint64])] == 1) {
+                cv_put("- : call @e"); cv_putn(f as uint64); cv_putc('\n'); cv_set(2, 0, 0);
+            } $else {
+                id <- cv_newv(cv_fret[f as uint64]);
+                cv_putv(id); cv_put(" : call @e"); cv_putn(f as uint64); cv_putc('\n');
+                cv_set(0, id, cv_fret[f as uint64]);
+            }
+            $ret;
+        }
+        f <- cv_var_find(cv_c[0]);
+        $if (f < 0) {
+            f <- cv_const_find(cv_c[0]);
+            $if (f >= 0) { $if (ty == 0) { ty <- cv_type_word(cv_kty[f as uint64]) as uint64; } cv_set(1, cv_kv[f as uint64], ty); cv_adv(); $ret; }
+            f <- cv_xconst_find(cv_c[0]);
+            $if (f >= 0) { $if (ty == 0) { ty <- cv_unpack_ty(cv_xct[f as uint64]); } cv_set(1, cv_xcv[f as uint64], ty); cv_adv(); $ret; }
+            cv_fail("name not in the converted subset"); $ret;
+        }
+        cv_nd(57, parent);
+        cv_set(0, cv_vcur[f as uint64], cv_vt[f as uint64]); cv_adv(); $ret;
+    }
+    cv_fail("expression form not in the converted subset");
+    $ret;
+}
+
+# ---- conditions: writes the operand part "  (a, b, " and records the comparison in cv_cc: 0 code, 1 immediate, 2 signed
+$fn:"cv_cond"(uint64 parent) {
+    $var: uint64 lk <- 0; $var: uint64 lv <- 0; $var: uint64 lt <- 0; $var: uint64 code <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 sg <- 0; $var: bool cmp <- false;
+    cv_expr(4, 0, parent);
+    lk <- cv_c[8]; lv <- cv_c[9]; lt <- cv_c[10];
+    $if (cv_tk() == FL_T_PUNCT && (cv_is("==") || cv_is("!=") || cv_is("<") || cv_is("<=") || cv_is(">") || cv_is(">="))) {
+        $if (cv_is("==")) { code <- 0; } $if (cv_is("!=")) { code <- 1; } $if (cv_is("<")) { code <- 2; } $if (cv_is("<=")) { code <- 3; }
+        $if (cv_is(">")) { code <- 4; } $if (cv_is(">=")) { code <- 5; }
+        cmp <- true; cv_adv();
+        $if (lk == 0) { cv_expr(4, lt, parent); } $else { cv_expr(4, 0, parent); }
+    } $else { code <- 1; cv_set(1, 0, lt); }
+    $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10];
+    $if (rk == 2) { cv_fail("a void value is used"); $ret; }
+    $if (lk == 0) { sg <- cv_ty_sg(lt); } $else { sg <- cv_ty_sg(rt); }
+    $if (lk == 1) { cv_set(1, lv, rt); a <- cv_mat(); } $else { a <- lv; }
+    cv_cc[0] <- code; cv_cc[2] <- sg;
+    cv_put("  ("); cv_putv(a); cv_put(", ");
+    $if (rk == 1) { cv_cc[1] <- 1; cv_putc('#'); cv_puts(rv as int64); }
+    $else { cv_cc[1] <- 0; cv_putv(rv); }
+    cv_put(", ");
+    $ret;
+}
+
+$fn:"cv_cond_name"() {
+    cv_put(") -> ctl : brcmp.");
+    $switch (cv_cc[0]) {
+        $case 0: { cv_put("eq"); } $case 1: { cv_put("ne"); }
+        $case 2: { $if (cv_cc[2] == 1) { cv_put("slt"); } $else { cv_put("ult"); } }
+        $case 3: { $if (cv_cc[2] == 1) { cv_put("sle"); } $else { cv_put("ule"); } }
+        $case 4: { $if (cv_cc[2] == 1) { cv_put("sgt"); } $else { cv_put("ugt"); } }
+        else: { $if (cv_cc[2] == 1) { cv_put("sge"); } $else { cv_put("uge"); } }
+    }
+    $if (cv_cc[1] == 1) { cv_put(".i"); }
+    cv_putc('\n');
+    $ret;
+}
+
+
+# call of a function of an imported unit: the callee is written as @xN and receives its entity number at assembly (driver)
+$fn:"cv_ext_call"(uint64 x, uint64 parent) {
+    $var: uint64 id <- 0; $var: uint64 np <- cv_xnp[x]; $var: uint64 k <- 0; $var: uint64 base <- 0; $var: uint64 t0 <- 0; $var: uint64 rt <- cv_unpack_ty(cv_xrt[x]);
+    cv_nd(50, parent);
+    cv_adv(); cv_adv();
+    base <- cv_sp[0];
+    $while (!cv_is(")") && cv_tk() != FL_T_EOF && cv_c[11] == 0) {
+        $if (k >= np) { cv_fail("too many arguments"); $ret; }
+        cv_expr(1, cv_unpack_ty(cv_xpt[x * 8 + k]), parent);
+        cv_stk[base + k] <- cv_mat(); k += 1;
+        $if (cv_is(",")) { cv_adv(); }
+    }
+    cv_expect(")");
+    $if (k != np) { cv_fail("wrong number of arguments"); $ret; }
+    cv_ext_use(x);
+    cv_put("  (");
+    $while (t0 < np) { $if (t0 > 0) { cv_put(", "); } cv_putv(cv_stk[base + t0]); t0 += 1; }
+    cv_put(") -> ");
+    $if (cv_lk[cv_ty_lt(rt)] == 1) {
+        cv_put("- : call @x"); cv_putn(x); cv_putc('\n'); cv_set(2, 0, 0);
+    } $else {
+        id <- cv_newv(rt);
+        cv_putv(id); cv_put(" : call @x"); cv_putn(x); cv_putc('\n');
+        cv_set(0, id, rt);
+    }
+    $ret;
+}

@@ -1,0 +1,129 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ../emit;
+$import: ../intrinsics;
+$import: ../expressions;
+$import: ../statements;
+$import: ../items;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+$fn:"cv_skip_item"() {
+    $var: uint64 d <- 0;
+    $while (cv_tk() != FL_T_EOF) {
+        $if (cv_tk() == FL_T_PUNCT) {
+            $if (cv_is("(") || cv_is("[") || cv_is("{")) { d += 1; }
+            $if (cv_is(")") || cv_is("]")) { $if (d > 0) { d -= 1; } }
+            $if (cv_is("}")) { $if (d > 0) { d -= 1; } $if (d == 0) { cv_adv(); $if (cv_is(";")) { cv_adv(); } $ret; } }
+            $if (cv_is(";") && d == 0) { cv_adv(); $ret; }
+        }
+        cv_adv();
+    }
+    $ret;
+}
+
+$fn:"cv_is_type_name"(uint64 i) -> bool {
+    $ret cv_teq_at(i, "int8") || cv_teq_at(i, "int16") || cv_teq_at(i, "int32") || cv_teq_at(i, "int64") || cv_teq_at(i, "isize") || cv_teq_at(i, "uint8") || cv_teq_at(i, "bool")
+        || cv_teq_at(i, "uint16") || cv_teq_at(i, "uint32") || cv_teq_at(i, "uint64") || cv_teq_at(i, "usize");
+}
+
+$fn:"cv_decl_const"() {
+    $var: int64 t <- 0; $var: uint64 name <- 0; $var: int64 v <- 0; $var: uint64 k <- 0;
+    cv_adv();
+    $if (!cv_is(":")) { cv_skip_item(); $ret; }
+    cv_adv();
+    t <- 0 - 1;
+    $if (cv_tk() == FL_T_IDENT && cv_tkn(1) == FL_T_IDENT) { t <- 0 - 1; $if (cv_is_type_name(cv_c[0])) { t <- cv_c[0] as int64; } cv_adv(); }
+    $else { $if (cv_tk() == FL_T_IDENT && cv_tkn(1) == FL_T_PUNCT && cv_isn(1, ":") && cv_tkn(2) == FL_T_IDENT) { t <- 0 - 1; $if (cv_is_type_name(cv_c[0])) { t <- cv_c[0] as int64; } cv_adv(); cv_adv(); } }
+    $if (t < 0 || cv_tk() != FL_T_IDENT || !(cv_tkn(1) == FL_T_PUNCT && cv_isn(1, "<-"))) { cv_skip_item(); $ret; }
+    name <- cv_c[0]; cv_adv(); cv_adv();
+    cv_ce[0] <- 0;
+    v <- cv_ce_expr(1);
+    $if (cv_ce[0] == 0 && cv_is(";") && cv_kn[0] < 4000) {
+        k <- cv_kn[0]; cv_kt[k] <- name; cv_kv[k] <- v as uint64; cv_kty[k] <- t as uint64; cv_kn[0] <- k + 1;
+    }
+    cv_skip_item();
+    $ret;
+}
+
+$fn:"cv_top_other"() {
+    $if (cv_tk() == FL_T_DOLLAR && cv_is("$pub")) { cv_adv(); $ret; }
+    $if (cv_tk() == FL_T_DOLLAR && cv_is("$const")) { cv_decl_const(); $ret; }
+    $if (cv_tk() == FL_T_DOLLAR && (cv_is("$buf") || cv_is("$struct") || cv_is("$enum") || cv_is("$static") || cv_is("$trait") || cv_is("$impl") || cv_is("$reexport") || cv_is("$pkg"))) { cv_skip_item(); $ret; }
+    cv_fail("top level construct not in the converted subset");
+    $ret;
+}
+
+# one function header at the cursor (the $fn word): true when declared (cursor after the body); false with the failure latched
+$fn:"cv_decl_fn"() -> bool {
+    $var: int64 t <- 0; $var: uint64 np <- 0; $var: uint64 ret <- 0; $var: uint64 k <- 0; $var: uint64 fi <- 0; $var: uint64 e <- 0;
+    cv_adv(); cv_expect(":");
+    $if (cv_tk() != FL_T_STRING) { cv_fail("expected the function name string"); $ret false; }
+    fi <- cv_fn[0];
+    $if (fi >= 1000) { cv_fail("function table full"); $ret false; }
+    cv_fa[fi] <- cv_c[0]; cv_adv(); cv_expect("(");
+    $while (!cv_is(")") && cv_tk() != FL_T_EOF) {
+        e <- cv_ty_parse(cv_c[0]);
+        $if (e == 0 || e >= fl_stat[0] || fl_tk_kind[e] != FL_T_IDENT) { cv_fail("parameter shape not in the converted subset"); $ret false; }
+        $if (cv_tp[0] != 1) { cv_fail_ty("parameter", cv_tp[0]); $ret false; }
+        t <- cv_type_word(cv_c[0]);
+        $if (t < 0) { cv_fail("parameter type not in the converted subset"); $ret false; }
+        $if (np >= 8) { cv_fail("more than eight parameters"); $ret false; }
+        cv_fpt[fi * 8 + np] <- t as uint64; cv_fpa[fi * 8 + np] <- cv_c[0] + 1; np += 1;
+        cv_adv(); cv_adv();
+        $if (cv_is(",")) { cv_adv(); }
+    }
+    cv_expect(")");
+    ret <- 0;
+    $if (!cv_is("->")) { ret <- cv_ty_void(); }
+    $if (cv_is("->")) {
+        cv_adv();
+        t <- cv_type_word(cv_c[0]);
+        e <- cv_ty_parse(cv_c[0]);
+        $if (e != 0 && cv_tp[0] != 1) { cv_fail_ty("result", cv_tp[0]); $ret false; }
+        $if (t < 0) { cv_fail("result type not in the converted subset"); $ret false; }
+        ret <- t as uint64; cv_adv();
+    }
+    # intern parameter types, then result, then the function type (components first)
+    $while (k < np) { cv_tmpp[k] <- cv_ty_lt(cv_fpt[fi * 8 + k]); k += 1; }
+    cv_fty[fi] <- cv_lt_intern(2, 0, cv_ty_lt(ret), np);
+    cv_fret[fi] <- ret; cv_fnp[fi] <- np;
+    $if (!cv_is("{")) { cv_fail("expected a function body"); $ret false; }
+    cv_fbody[fi] <- cv_c[0];
+    cv_fn[0] += 1;
+    cv_c[0] <- cv_skip_braces(cv_c[0]);
+    $ret true;
+}
+
+# declaration scan of the whole unit. Tolerant mode (cv_c[12] = 1, used for imported units): an item outside the subset is skipped, not a failure
+$fn:"cv_declare"() {
+    $var: uint64 start <- 0;
+    cv_c[0] <- 0;
+    $while (cv_tk() != FL_T_EOF) {
+        $if (cv_tk() == FL_T_DOLLAR && cv_is("$fn")) {
+            start <- cv_c[0];
+            $if (!cv_decl_fn()) {
+                $if (cv_c[12] == 0) { $ret; }
+                cv_c[11] <- 0; cv_stat[2] <- 0;
+                cv_c[0] <- start + 1; cv_skip_item();
+            }
+        } $else {
+            $if (cv_tk() == FL_T_DOLLAR && (cv_is("$lang") || cv_is("$import") || cv_is("$module") || cv_is("$export"))) {
+                $if (cv_is("$lang") && cv_tkn(2) == FL_T_INT) { cv_stat[9] <- cv_src[fl_tk_a[cv_c[0] + 2]] as uint64 - '0'; }
+                $while (!cv_is(";") && cv_tk() != FL_T_EOF) { cv_adv(); }
+                cv_adv();
+            } $else {
+                $if (cv_c[12] != 0 && !(cv_tk() == FL_T_DOLLAR && (cv_is("$pub") || cv_is("$const") || cv_is("$buf") || cv_is("$struct") || cv_is("$enum") || cv_is("$static") || cv_is("$trait") || cv_is("$impl") || cv_is("$reexport") || cv_is("$pkg")))) { cv_skip_item(); }
+                $else { cv_top_other(); $if (cv_c[11] != 0) { $ret; } }
+            }
+        }
+    }
+    $ret;
+}

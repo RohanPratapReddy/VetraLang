@@ -1,0 +1,65 @@
+$lang: 1;
+$import: ../lexer;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+$buf[uint8:4194304] cv_src;
+$buf[uint8:1048576] cv_fb;
+$buf[uint8:1048576] cv_body;
+$buf[uint8:1048576] cv_list;
+$buf[uint8:1048576] cv_out;
+$buf[uint8:65536] cv_types;
+$buf[uint8:65536] cv_ents;
+$buf[uint8:256] cv_msg;
+# stat: 0 output bytes, 1 functions converted, 2 diagnostics, 3 inode records, 4 inode overflow, 5 peak working cells, 6 verified (1 yes), 7 message length, 8 diagnostic line
+$buf[uint64:16] cv_stat;
+$buf[uint64:16] cv_c;
+# cv_c: 0 cursor, 1 fb length, 2 body length, 3 nvalues, 4 nvars, 5 nblocks, 6 terminated, 7 nconst, 8 result kind, 9 result value, 10 result type, 11 failed
+$static: VbfModule cv_mod;
+$static: VbfCont cv_cont;
+$static: VbfDiag cv_diag;
+$static: VbfInodes cv_ino;
+
+# listing types: kind 0 int (bits), 1 void, 2 fn
+$buf[uint64:1024] cv_lk;
+$buf[uint64:1024] cv_lb;
+$buf[uint64:1024] cv_lr;
+$buf[uint64:1024] cv_ln;
+$buf[uint64:8192] cv_lp;
+$buf[uint64:4] cv_lt;
+# function table
+$buf[uint64:1024] cv_fa;
+$buf[uint64:1024] cv_fb_len;
+$buf[uint64:1024] cv_fty;
+$buf[uint64:1024] cv_fret;
+$buf[uint64:1024] cv_fnp;
+$buf[uint64:8192] cv_fpt;
+$buf[uint64:8192] cv_fpa;
+$buf[uint64:1024] cv_fbody;
+$buf[uint64:4] cv_fn;
+# per function
+$buf[uint64:4096] cv_vty;
+$buf[uint64:512] cv_va;
+$buf[uint64:512] cv_vb;
+$buf[uint64:512] cv_vt;
+$buf[uint64:512] cv_vcur;
+$buf[uint64:512] cv_vsnap;
+$buf[uint64:256] cv_cty;
+$buf[uint64:256] cv_cval;
+$buf[uint64:256] cv_cid;
+$buf[uint64:256] cv_bdef;
+$buf[uint64:256] cv_asg;
+
+$fn:"cv_fail"(str m) {
+    $var: uint64 k <- 0;
+    $if (cv_c[11] != 0) { $ret; }
+    cv_c[11] <- 1; cv_stat[2] += 1;
+    $while (k < m.len && k < 250) { cv_msg[k] <- m[k]; k += 1; }
+    cv_stat[7] <- k;
+    cv_stat[8] <- fl_tk_line[cv_c[0]] as uint64;
+    $ret;
+}
+

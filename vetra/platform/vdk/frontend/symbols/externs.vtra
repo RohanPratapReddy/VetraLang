@@ -1,0 +1,58 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+# externs.vtra : signatures of functions and integer constants of imported units (units package fills them, expressions package reads them). Types are packed
+# bits | signed << 8 (bits 0 is void) so that they survive the reset of the listing type table between units.
+$buf[uint8:262144] cv_xnm;
+$buf[uint64:4096] cv_xo;
+$buf[uint64:4096] cv_xl;
+$buf[uint64:4096] cv_xu;
+$buf[uint64:4096] cv_xk;
+$buf[uint64:4096] cv_xnp;
+$buf[uint64:4096] cv_xrt;
+$buf[uint64:4096] cv_xty;
+$buf[uint64:4096] cv_xuse;
+$buf[uint64:4096] cv_xrank;
+$buf[uint64:4096] cv_xord;
+$buf[uint64:32768] cv_xpt;
+$buf[uint64:4096] cv_xco;
+$buf[uint64:4096] cv_xcl;
+$buf[uint64:4096] cv_xcv;
+$buf[uint64:4096] cv_xct;
+$buf[uint8:4096] cv_xdig;
+# cv_xn: 0 function count, 1 name bytes used, 2 unit count, 3 used function count, 4 constant count
+$buf[uint64:8] cv_xn;
+
+$fn:"cv_pack_ty"(uint64 t) -> uint64 { $ret cv_ty_bits(t) | (cv_ty_sg(t) <&s 8); }
+$fn:"cv_unpack_ty"(uint64 p) -> uint64 {
+    $if ((p & 255) == 0) { $ret cv_ty_void(); }
+    $ret cv_ty_int(p & 255, (p >&s 8) & 1);
+}
+$fn:"cv_ext_eq"(uint64 off, uint64 len, uint64 tok) -> bool {
+    $var: uint64 b <- fl_tk_a[tok] as uint64; $var: uint64 k <- 0;
+    $if ((fl_tk_b[tok] as uint64) - b != len) { $ret false; }
+    $while (k < len) { $if (cv_xnm[off + k] != cv_src[b + k]) { $ret false; } k += 1; }
+    $ret true;
+}
+$fn:"cv_ext_find"(uint64 tok) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < cv_xn[0]) { $if (cv_ext_eq(cv_xo[i], cv_xl[i], tok)) { $ret i as int64; } i += 1; }
+    $ret 0 - 1;
+}
+$fn:"cv_xconst_find"(uint64 tok) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < cv_xn[4]) { $if (cv_ext_eq(cv_xco[i], cv_xcl[i], tok)) { $ret i as int64; } i += 1; }
+    $ret 0 - 1;
+}
+# the function type of an imported function is interned on first use; entity numbers are decided at assembly (driver)
+$fn:"cv_ext_use"(uint64 x) {
+    $var: uint64 k <- 0; $var: uint64 np <- cv_xnp[x]; $var: uint64 r <- 0;
+    $if (cv_xuse[x] != 0) { $ret; }
+    cv_xuse[x] <- 1; cv_xn[3] += 1;
+    $while (k < np) { cv_tmpp[k] <- cv_ty_lt(cv_unpack_ty(cv_xpt[x * 8 + k])); k += 1; }
+    r <- cv_unpack_ty(cv_xrt[x]);
+    cv_xty[x] <- cv_lt_intern(2, 0, cv_ty_lt(r), np);
+    $ret;
+}

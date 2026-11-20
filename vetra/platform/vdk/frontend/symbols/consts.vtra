@@ -1,0 +1,82 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ./functions;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# ---- integer constants and skipped declarations
+$buf[uint64:4096] cv_kt;
+$buf[uint64:4096] cv_kv;
+$buf[uint64:4096] cv_kty;
+$buf[uint64:4] cv_kn;
+$buf[uint64:4] cv_ce;
+
+$fn:"cv_const_find"(uint64 tok) -> int64 {
+    $var: uint64 i <- cv_kn[0];
+    $while (i > 0) { i -= 1; $if (cv_same(cv_kt[i], tok)) { $ret i as int64; } }
+    $ret 0 - 1;
+}
+
+$fn:"cv_ce_bad"() { cv_ce[0] <- 1; $ret; }
+
+$fn:"cv_ce_char"(uint64 i) -> int64 {
+    $var: uint64 a <- fl_tk_a[i] as uint64 + 1;
+    $if (cv_src[a] != '\\') { $ret cv_src[a] as int64; }
+    $if (cv_src[a + 1] == 'n') { $ret 10; } $if (cv_src[a + 1] == 't') { $ret 9; } $if (cv_src[a + 1] == 'r') { $ret 13; } $if (cv_src[a + 1] == '0') { $ret 0; }
+    $if (cv_src[a + 1] == '\\' || cv_src[a + 1] == '\'' || cv_src[a + 1] == '"') { $ret cv_src[a + 1] as int64; }
+    cv_ce_bad(); $ret 0;
+}
+
+$fn:"cv_ce_prec"() -> uint64 {
+    $if (cv_tk() != FL_T_PUNCT) { $ret 0; }
+    $if (cv_is("||")) { $ret 1; } $if (cv_is("&&")) { $ret 2; }
+    $if (cv_is("==") || cv_is("!=") || cv_is("<") || cv_is("<=") || cv_is(">") || cv_is(">=")) { $ret 3; }
+    $if (cv_is("|")) { $ret 4; } $if (cv_is("^")) { $ret 5; } $if (cv_is("&")) { $ret 6; }
+    $if (cv_is("<&s") || cv_is(">&s")) { $ret 7; } $if (cv_is("+") || cv_is("-")) { $ret 8; } $if (cv_is("*") || cv_is("//") || cv_is("%")) { $ret 9; }
+    $ret 0;
+}
+
+$fn:"cv_ce_expr"(uint64 minp) -> int64 {
+    $var: int64 l <- 0; $var: int64 r <- 0; $var: uint64 p <- 0; $var: int64 k <- 0;
+    $if (cv_tk() == FL_T_PUNCT && cv_is("-")) { cv_adv(); l <- 0 - cv_ce_expr(10); }
+    $else { $if (cv_tk() == FL_T_PUNCT && cv_is("~")) { cv_adv(); l <- 0 - cv_ce_expr(10) - 1; }
+    $else { $if (cv_tk() == FL_T_PUNCT && cv_is("!")) { cv_adv(); r <- cv_ce_expr(10); l <- 0; $if (r == 0) { l <- 1; } }
+    $else { $if (cv_tk() == FL_T_PUNCT && cv_is("(")) { cv_adv(); l <- cv_ce_expr(1); cv_expect(")"); }
+    $else { $if (cv_tk() == FL_T_INT) { l <- cv_parse_int(cv_c[0]) as int64; cv_adv(); }
+    $else { $if (cv_tk() == FL_T_CHAR) { l <- cv_ce_char(cv_c[0]); cv_adv(); }
+    $else { $if (cv_tk() == FL_T_IDENT && cv_is("true")) { l <- 1; cv_adv(); }
+    $else { $if (cv_tk() == FL_T_IDENT && cv_is("false")) { l <- 0; cv_adv(); }
+    $else { $if (cv_tk() == FL_T_IDENT) {
+        k <- cv_const_find(cv_c[0]);
+        $if (k < 0) { cv_ce_bad(); } $else { l <- cv_kv[k as uint64] as int64; }
+        cv_adv();
+    } $else { cv_ce_bad(); $if (cv_tk() != FL_T_EOF && !cv_is(";")) { cv_adv(); } } } } } } } } }
+    $loop {
+        $if (cv_tk() == FL_T_IDENT && cv_is("as")) { cv_adv(); cv_adv(); }
+        $else { $break; }
+    }
+    $loop {
+        p <- cv_ce_prec();
+        $if (p == 0 || p < minp || cv_ce[0] != 0) { $break; }
+        $var: uint64 opi <- cv_c[0];
+        cv_adv();
+        r <- cv_ce_expr(p + 1);
+        $if (cv_teq_at(opi, "+")) { l <- l + r; } $else { $if (cv_teq_at(opi, "-")) { l <- l - r; } $else { $if (cv_teq_at(opi, "*")) { l <- l * r; }
+        $else { $if (cv_teq_at(opi, "//")) { $if (r == 0) { cv_ce_bad(); } $else { l <- l // r; } }
+        $else { $if (cv_teq_at(opi, "%")) { $if (r == 0) { cv_ce_bad(); } $else { l <- l % r; } }
+        $else { $if (cv_teq_at(opi, "&")) { l <- l & r; } $else { $if (cv_teq_at(opi, "|")) { l <- l | r; } $else { $if (cv_teq_at(opi, "^")) { l <- l ^ r; } 
+        $else { $if (cv_teq_at(opi, "<&s")) { l <- l <&s r; } $else { $if (cv_teq_at(opi, ">&s")) { l <- l >&s r; }
+        $else { $if (cv_teq_at(opi, "==")) { l <- (l == r) as int64; } $else { $if (cv_teq_at(opi, "!=")) { l <- (l != r) as int64; } $else { $if (cv_teq_at(opi, "<")) { l <- (l < r) as int64; }
+        $else { $if (cv_teq_at(opi, "<=")) { l <- (l <= r) as int64; } $else { $if (cv_teq_at(opi, ">")) { l <- (l > r) as int64; } $else { $if (cv_teq_at(opi, ">=")) { l <- (l >= r) as int64; }
+        $else { $if (cv_teq_at(opi, "&&")) { l <- ((l != 0) && (r != 0)) as int64; } $else { l <- ((l != 0) || (r != 0)) as int64; } } } } } } } } } } } } } } } } } }
+    }
+    $ret l;
+}
+
+# skip to the end of the declaration: a semicolon at depth zero, or the brace group that closes at depth zero

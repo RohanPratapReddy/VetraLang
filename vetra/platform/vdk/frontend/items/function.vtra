@@ -1,0 +1,92 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ../emit;
+$import: ../intrinsics;
+$import: ../expressions;
+$import: ../statements;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# ---- one function and the module
+$fn:"cv_gen_fn"(uint64 fi) {
+    $var: uint64 k <- 0; $var: uint64 root <- 0; $var: uint64 base <- 0; $var: uint64 np <- cv_fnp[fi]; $var: uint64 i <- 0; $var: uint64 cnt <- 0; $var: uint64 cells <- 0;
+    $var: uint64 q <- 0; $var: uint64 n <- 0; $var: int64 st <- 0;
+    cv_c[1] <- 0; cv_c[3] <- 0; cv_c[4] <- 0; cv_c[5] <- 0; cv_c[6] <- 0; cv_c[7] <- 0; cv_sp[0] <- 0; cv_fn[1] <- fi; cv_ld[0] <- 0;
+    vbf_ino_init(&cv_ino);
+    root <- vbf_ino_add(&cv_ino, 1, 4294967295, 0, 0, 0, 0) as uint64; cv_na_reset();
+    base <- cv_sp[0]; cv_stk[base] <- np; cv_sp[0] <- base + 1 + np;
+    $while (k < np) {
+        cv_va[k] <- cv_fpa[fi * 8 + k]; cv_vt[k] <- cv_fpt[fi * 8 + k]; cv_vcur[k] <- 0; cv_stk[base + 1 + k] <- k;
+        cv_nd(10, root);
+        k += 1;
+    }
+    cv_c[4] <- np;
+    cv_block_begin(cv_newsym(), np, base);
+    cv_c[0] <- cv_fbody[fi];
+    cv_block(root);
+    $if (cv_c[11] == 0 && cv_c[6] == 0) {
+        $if (cv_lk[cv_ty_lt(cv_fret[fi])] == 1) { cv_put("  () -> ctl : ret.void\n"); } $else { cv_fail("missing return at the end of the function"); }
+    }
+    $if (cv_c[11] == 0) { cv_ssa_min(); cv_layout(); cv_dce(); }
+    vbf_ino_close_all(&cv_ino);
+    $if (cv_c[11] != 0) { $ret; }
+    st <- vbf_ino_encode(&cv_ino, cv_inobuf[0:65536], &n, &cv_diag);
+    $if (st == 0) { st <- vbf_ino_decode(cv_inobuf[0:n], &cv_ino2, &cv_diag); }
+    $if (st != 0) { cv_fail("inode records do not round trip"); $ret; }
+    cv_stat[3] += cv_ino.n;
+    cells <- cv_c[3] + cv_c[5] + cv_c[4] + cv_ino.n + cv_c[7];
+    $if (cells > cv_stat[5]) { cv_stat[5] <- cells; }
+    # renumber blocks in order of definition, append to the module body
+    i <- 0; cnt <- 0;
+    $while (i < cv_c[1]) {
+        $if (cv_fb[i] == 1 && (i == 0 || cv_fb[i - 1] == '\n')) { cv_bdef[cv_fb[i + 1] as uint64 - 1] <- cnt; cnt += 1; }
+        i += 1;
+    }
+    q <- cv_c[2];
+    $if (fi > 0) { cv_body[q] <- '\n'; q += 1; }
+    $var: str hdr <- "fn @e";
+    k <- 0; $while (k < hdr.len) { cv_body[q] <- hdr[k]; q += 1; k += 1; }
+    $var: uint64 d <- 1;
+    $while (fi // d >= 10) { d *= 10; }
+    $while (d > 0) { cv_body[q] <- ('0' + (fi // d) % 10) as uint8; q += 1; d //= 10; }
+    cv_body[q] <- ' '; cv_body[q + 1] <- '{'; cv_body[q + 2] <- '\n'; q += 3;
+    i <- 0;
+    $while (i < cv_c[1]) {
+        $if (cv_fb[i] == 1) {
+            cv_body[q] <- 'b'; cv_body[q + 1] <- 'b'; q += 2;
+            $var: uint64 num <- cv_bdef[cv_fb[i + 1] as uint64 - 1]; $var: uint64 dd <- 1;
+            $while (num // dd >= 10) { dd *= 10; }
+            $while (dd > 0) { cv_body[q] <- ('0' + (num // dd) % 10) as uint8; q += 1; dd //= 10; }
+            i += 2;
+        } $else { cv_body[q] <- cv_fb[i]; q += 1; i += 1; }
+        $if (q > 1040000) { cv_fail("module listing too large"); $ret; }
+    }
+    cv_body[q] <- '}'; cv_body[q + 1] <- '\n'; q += 2;
+    cv_c[2] <- q;
+    cv_stat[1] += 1;
+    $ret;
+}
+
+$fn:"cv_put_type_lines"() {
+    $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $while (i < cv_lt[0]) {
+        cv_put("type "); cv_putt(i); cv_put(" = ");
+        $if (cv_lk[i] == 0) { cv_putc('i'); cv_putn(cv_lb[i]); }
+        $if (cv_lk[i] == 1) { cv_put("void"); }
+        $if (cv_lk[i] == 2) {
+            cv_put("fn("); k <- 0;
+            $while (k < cv_ln[i]) { $if (k > 0) { cv_put(", "); } cv_putt(cv_lp[i * 8 + k]); k += 1; }
+            cv_put(") -> "); cv_putt(cv_lr[i]);
+        }
+        cv_putc('\n'); i += 1;
+    }
+    $ret;
+}
+

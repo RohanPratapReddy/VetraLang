@@ -1,0 +1,28 @@
+$fn:"clamp"(int64 x, int64 lo, int64 hi) -> int64 {
+    $if (x < lo) { $ret lo; }
+    $if (x > hi) { $ret hi; } $else { $ret x; }
+}
+$fn:"collatz"(uint64 n) -> uint64 {
+    $var: uint64 steps <- 0;
+    $while (n != 1) {
+        $if (n % 2 == 0) { n <- n // 2; } $else { n <- n * 3 + 1; }
+        steps += 1;
+    }
+    $ret steps;
+}
+$fn:"nested"(int32 n) -> int32 {
+    $var: int32 t <- 0;
+    $var: int32 i <- 0;
+    $while (i < n) {
+        $var: int32 j <- 0;
+        $while (j < i) { t += j & 3; j += 1; }
+        i += 1;
+    }
+    $ret t;
+}
+$fn:"caller"(int64 a) -> int64 {
+    $var: int64 r <- clamp(a, 0 - 5, 100);
+    $ret r + later(r);
+}
+$fn:"later"(int64 v) -> int64 { $ret v * 2; }
+$fn:"sink"(int64 v) { $ret; }

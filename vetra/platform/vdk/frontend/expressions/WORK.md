@@ -1,0 +1,9 @@
+# expressions: work items
+
+Corpus histogram groups (tests/platform/vdk/frontend/convert.sh, 12245 files, 1296 convert): counts are files whose first failure is the reason. Interfaces: ../INTERFACES.md. Add handlers through ../handlers.table.
+
+- Expression form group: 779 files (casts, member access, index, unary not, logical && and ||, float arithmetic, strings, closures, ranges, tuple, struct literal).
+- Constant folding beyond immediates.
+- Imported calls with non scalar signatures (after types).
+- 'too many arguments': 68 files (variadic or default parameters).
+- 'call of an unknown function': 2491 files; the rest after imports are calls to methods, generics, std functions with non-integer signatures: re-measure after types.

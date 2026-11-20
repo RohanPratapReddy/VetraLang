@@ -1,0 +1,50 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: $sc::hash::digest_sha256;
+# deps.vtra : imported units. cv_dep_load(src) scans the declarations of one imported unit (tolerant: functions or items outside the subset are skipped) and appends the
+# function signatures and integer constants to the extern tables of the symbols package. The identity of the unit is the SHA-256 of its source (placeholder until the
+# unit has its own VBF module; its core hash then replaces it). Returns 0 loaded, 1 skipped (lexical error or table full).
+$fn:"cv_dep_load"(&[uint8] src) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 u <- 0; $var: uint64 fi <- 0; $var: uint64 k <- 0; $var: uint64 a <- 0; $var: uint64 len <- 0; $var: uint64 x <- 0; $var: uint64 n <- 0;
+    $var: Sha256 s;
+    $if (src.len > 4194303 || cv_xn[2] >= 128) { $ret 1; }
+    $while (i < src.len) { cv_src[i] <- src[i]; i += 1; }
+    n <- fl_lex(cv_src[0:src.len]);
+    $if (fl_stat[2] != 0 || fl_stat[3] != 0) { $ret 1; }
+    cv_c[11] <- 0; cv_stat[2] <- 0; cv_fn[0] <- 0; cv_kn[0] <- 0; cv_lt[0] <- 0; cv_c[12] <- 1;
+    cv_declare();
+    cv_c[12] <- 0;
+    $if (cv_c[11] != 0) { cv_c[11] <- 0; cv_stat[2] <- 0; $ret 1; }
+    u <- cv_xn[2]; cv_xn[2] <- u + 1;
+    hash_sha256_init(&s); hash_sha256_update(&s, src); hash_sha256_finish(&s, cv_xdig[u * 32:u * 32 + 32]);
+    fi <- 0;
+    $while (fi < cv_fn[0] && cv_xn[0] < 4096) {
+        a <- (fl_tk_a[cv_fa[fi]] as uint64) + 1; len <- (fl_tk_b[cv_fa[fi]] as uint64) - a - 1;
+        $if (cv_xn[1] + len < 262144) {
+            x <- cv_xn[0];
+            k <- 0; $while (k < len) { cv_xnm[cv_xn[1] + k] <- cv_src[a + k]; k += 1; }
+            cv_xo[x] <- cv_xn[1]; cv_xl[x] <- len; cv_xn[1] += len;
+            cv_xu[x] <- u; cv_xk[x] <- fi; cv_xnp[x] <- cv_fnp[fi]; cv_xrt[x] <- cv_pack_ty(cv_fret[fi]); cv_xuse[x] <- 0;
+            k <- 0; $while (k < cv_fnp[fi]) { cv_xpt[x * 8 + k] <- cv_pack_ty(cv_fpt[fi * 8 + k]); k += 1; }
+            cv_xn[0] += 1;
+        }
+        fi += 1;
+    }
+    fi <- 0;
+    $while (fi < cv_kn[0] && cv_xn[4] < 4096) {
+        a <- fl_tk_a[cv_kt[fi]] as uint64; len <- (fl_tk_b[cv_kt[fi]] as uint64) - a;
+        $if (cv_xn[1] + len < 262144) {
+            x <- cv_xn[4];
+            k <- 0; $while (k < len) { cv_xnm[cv_xn[1] + k] <- cv_src[a + k]; k += 1; }
+            cv_xco[x] <- cv_xn[1]; cv_xcl[x] <- len; cv_xn[1] += len;
+            cv_xcv[x] <- cv_kv[fi]; cv_xct[x] <- cv_pack_ty(cv_type_word(cv_kty[fi]) as uint64);
+            cv_xn[4] += 1;
+        }
+        fi += 1;
+    }
+    $ret 0;
+}
