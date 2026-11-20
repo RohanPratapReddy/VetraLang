@@ -26,6 +26,7 @@ function rname(t, n) {
   if (t == "y") return "ymm" n
   if (t == "z") return "zmm" n
   if (t == "k") return "k" n
+  if (t == "n") return "bnd" n
   if (t == "p") return "mm" n
   if (t == "s") return "st(" n ")"
   if (t == "t") return "tmm" n
@@ -39,6 +40,7 @@ function rrange(t, enc) {
   if (enc == "A" && (t == "b" || t == "w" || t == "d" || t == "q")) return 32
   if (t == "k" || t == "p" || t == "s" || t == "t") return 8
   if (t == "c") return 5
+  if (t == "n") return 4
   if (t == "e") return 8
   if (t == "g") return 5
   return 16
@@ -144,8 +146,9 @@ function rowbytes(n,   scc, r2, sz32, k, p, m, md, ex, im, fl, f, tp, nt, tk, i,
   else if (tm == "o") md = 3
   else if (tm ~ /^[0-7]$/) { md = 2; ex = tm + 0 }
   else if (tm ~ /^f[0-9a-fA-F][0-9a-fA-F]$/) { md = 4; ex = hex(substr(tm, 2)) }
+  else if (tm ~ /^r[0-9a-fA-F][0-9a-fA-F]$/) { md = 1; ex = hex(substr(tm, 2)) }
   im = R_imm[n]
-  im = im == "-" ? 0 : im == "b" ? 1 : im == "w" ? 2 : im == "d" ? 3 : im == "q" ? 4 : im == "z" ? 5 : im == "j8" ? 6 : im == "j32" ? 7 : im == "is4" ? 8 : im == "wb" ? 9 : im == "far" ? 10 : -1
+  im = im == "-" ? 0 : im == "b" ? 1 : im == "w" ? 2 : im == "d" ? 3 : im == "q" ? 4 : im == "z" ? 5 : im == "j8" ? 6 : im == "j32" ? 7 : im == "is4" ? 8 : im == "wb" ? 9 : im == "far" ? 10 : im == "sfx" ? 11 : -1
   fl = R_fl[n]; f = 0
   if (index(fl, "W")) f += 1
   if (index(fl, "6")) f += 2
@@ -222,11 +225,12 @@ function memtext(base, idx, scale, disp, bt, it,   s, d) {
   if (s == "") s = "0"
   return "[" s "]"
 }
-function gencases1(n, md,   dix, nfv, asn2, eb, isn, mdo, out, inp, npm, bt, mpl, cl, p, txt, cf, id, nc2, anyhigh, bcapp, rdone, rg0, rR, rV, ar2, ers, sae, sv, nt, tk, i, c, nc, enc, fl, nm, t, sl, ty, bits, rg, text, opn, mp, bs, ix, sc, dp, usemem, memok, regok, line, f_reg, f_rm, f_vv, f_mode, f_base, f_idx, f_scale, f_flags, f_seg, f_aaa, f_rnd, f_disp, f_imm, f_imm2, ar, vs, dest_mem, pre, post, kvar, pfx, immv, mtxt, vsib, hasR, hasV, hasM, hasO, ij, lenj, jt, kmask, rr, vi, bc, nopt) {
+function gencases1(n, md,   ntx, dix, nfv, asn2, eb, isn, mdo, out, inp, npm, bt, mpl, cl, p, txt, cf, id, nc2, anyhigh, bcapp, rdone, rg0, rR, rV, ar2, ers, sae, sv, nt, tk, i, c, nc, enc, fl, nm, t, sl, ty, bits, rg, text, opn, mp, bs, ix, sc, dp, usemem, memok, regok, line, f_reg, f_rm, f_vv, f_mode, f_base, f_idx, f_scale, f_flags, f_seg, f_aaa, f_rnd, f_disp, f_imm, f_imm2, ar, vs, dest_mem, pre, post, kvar, pfx, immv, mtxt, vsib, hasR, hasV, hasM, hasO, ij, lenj, jt, kmask, rr, vi, bc, nopt) {
   fl = R_fl[n]; enc = R_enc[n]
   if (md == 1 || md == 2) { mdo = md } else mdo = 0
   out = (md == 1) ? asmout32 : (md == 2) ? asmout16 : asmout; inp = (md == 1) ? inpout32 : (md == 2) ? inpout16 : inpout
   if (index(fl, "D")) { out = decodeasm; inp = decodeinp }
+  if (index(fl, "M")) { out = "/dev/null"; inp = decodeinp2 }
   nt = split(R_shape[n], tk, ",")
   if (R_shape[n] == "-") nt = 0
   nc = enc == "L" ? 48 : enc == "V" ? 56 : 70
@@ -276,10 +280,11 @@ function gencases1(n, md,   dix, nfv, asn2, eb, isn, mdo, out, inp, npm, bt, mpl
         else if (sl == "M") { ar = (c * 7 + 3 + 5 + 2 * c) % rg; if (index(fl, "j") && ar >= 8) ar -= 8 }
         else ar = (c * 7 + 3 + 1 + c) % rg
         if (ty == "t") { if (sl == "R") ar = c % 8; else if (sl == "V") ar = (c + 3) % 8; else ar = (c + 5) % 8 }
-        if (enc == "E" && (ty == "x" || ty == "y" || ty == "z") && !(kmask > 0 || bc || rr || index(fl, "Z"))) { if (sl == "R" || (sl == "V" && !(R_shape[n] ~ /(^|,)R[xyz]/)) || (sl == "M" && !(R_shape[n] ~ /(^|,)[RV][xyz]/))) ar = 16 + ar % 16 }
-        if ((ty == "x" || ty == "y" || ty == "z") && ar >= 16) anyhigh = 1
+        if (enc == "E" && md != 1 && (ty == "x" || ty == "y" || ty == "z") && !(kmask > 0 || bc || rr || index(fl, "Z"))) { if (sl == "R" || (sl == "V" && !(R_shape[n] ~ /(^|,)R[xyz]/)) || (sl == "M" && !(R_shape[n] ~ /(^|,)[RV][xyz]/))) ar = 16 + ar % 16 }
+        if ((ty == "x" || ty == "y" || ty == "z") && ar >= 16 && md != 1) anyhigh = 1
         if (md == 1 || md == 2) ar = (ty == "b") ? ar % 4 : ar % 8
         if (md == 3 && (ty == "b" || ty == "w" || ty == "d" || ty == "q")) ar = 16 + (ar * 3 + c) % 16
+        if (index(fl, "e") && ty == "k") ar = 2 * (ar % 3)
         if (index(fl, "u")) { rg0 = (c * 7 + 3) % rg; if (sl == "V") ar = (rg0 + 1) % rg; if (sl == "M") ar = (rg0 + 9) % rg; if (ar == 4 && (ty == "q" || ty == "d")) ar = 6 }
         if (sl == "O" && (R_shape[n] ~ /X[bwdq]0/) && ar == 0) ar = 1
         if ((ty == "b" || ty == "w" || ty == "d" || ty == "q") && ar == 0 && (index(fl, "0") || (sl == "M" && (R_shape[n] ~ /(^|,)I/)))) ar = 1
@@ -297,11 +302,12 @@ function gencases1(n, md,   dix, nfv, asn2, eb, isn, mdo, out, inp, npm, bt, mpl
           bits = substr(t, index(t, ".") + 1) + 0
           rg = rrange(it, enc)
           f_base = (c * 5 + 1) % 16; f_idx = (c * 3 + 5) % rg; f_scale = c % 4
+          if (md == 1) { f_base = f_base % 8; f_idx = f_idx % 8 }
           rg0 = (enc == "E") ? 32 : 16; rR = (c * 7 + 3) % rg0; rV = (c * 7 + 6 + c) % rg0
           while (f_idx == rR || f_idx == rV) f_idx = (f_idx + 1) % rg
           f_disp = (c % 3 == 0) ? 0 : (c % 3 == 1) ? 8 : -16
           if (R_enc[n] == "E") f_disp = (c % 3 == 0) ? 0 : (c % 3 == 1) ? 32 : -64
-          mtxt = memtext(f_base, f_idx, f_scale, f_disp, "q", it)
+          mtxt = memtext(f_base, f_idx, f_scale, f_disp, bt, it)
           text = (bits > 0 ? sz(bits) " ptr " : "") mtxt
         } else {
           f_base = mpa[1] + 0; f_idx = mpa[2] + 0; f_scale = mpa[3] + 0; f_disp = mpa[4] + 0
@@ -309,6 +315,7 @@ function gencases1(n, md,   dix, nfv, asn2, eb, isn, mdo, out, inp, npm, bt, mpl
           if (f_idx == -1) f_idx = 255
           if (f_base == 255 && f_idx == 255 && kmask > 0) f_base = 0
           if (index(fl, "s") && f_base == 254) f_base = 3
+          if (index(fl, "M")) { if (f_base == 254 || (f_base == 255 && f_idx == 255)) f_base = 3; if ((f_base == 5 || f_base == 13) && f_disp == 0) f_disp = 8 }
           mtxt = memtext(f_base == 255 ? -1 : f_base == 254 ? -2 : f_base, f_idx == 255 ? -1 : f_idx, f_scale, f_disp, bt, bt)
           if (md == 0 && index(fl, "P") && (c % 5) == 3 && f_base != 254 && f_base != 255) {
             mtxt = memtext(f_base, f_idx == 255 ? -1 : f_idx, f_scale, f_disp, "d", "d"); f_flags += 16
@@ -323,7 +330,7 @@ function gencases1(n, md,   dix, nfv, asn2, eb, isn, mdo, out, inp, npm, bt, mpl
         if (i == 1) dest_mem = 1
         if (i == 1 && kmask > 0 && R_enc[n] == "E") { text = text "{k" ((c % 7) + 1) "}"; f_aaa = (c % 7) + 1 }
       } else if (sl == "S") {
-        ar = (c * 7 + 9) % 16
+        ar = (c * 7 + 9) % (md == 1 ? 8 : 16)
         text = rname(ty, ar); f_imm = xs(ar * 16)
       } else if (sl == "I") {
         ty = substr(t, 2)
@@ -362,10 +369,12 @@ function gencases1(n, md,   dix, nfv, asn2, eb, isn, mdo, out, inp, npm, bt, mpl
     asn2 = R_as[n]; gsub(/_/, " ", asn2)
     if (index(fl, "c")) { dix = c % 6; asn2 = asn2 " {dfv=" DFVT[dix + 1] "}"; f_aaa = R_cc[n]; f_rnd = DFVN[dix + 1] }
     if (nfv) { pre = pre "{nf} "; f_rnd += 16 }
+    if (index(fl, "g")) f_rnd += 16
     print "    " pre asn2 opn > out
     line = sprintf("%x %x %x %x %x %x %x %x %x %x %x %x %s %s %s %x", n, f_reg, f_rm, f_vv, f_mode, f_base, f_idx, f_scale, f_flags, f_seg, f_aaa, f_rnd, (f_disp < 0 ? "-" xs(-f_disp) : xs(f_disp)), f_imm, f_imm2, (md == 1 ? 1 : md == 2 ? 2 : 0))
     gsub(/( 0)+$/, "", line)
     print line > inp
+    if (index(fl, "M")) { ntx = asn2 opn; gsub(/, /, ",", ntx); print ntx > decodeexp2 }
   }
 }
 function gencases(n,   fl, enc, sh, q64) {
@@ -373,8 +382,9 @@ function gencases(n,   fl, enc, sh, q64) {
   if (index(fl, "X")) return
   if (index(fl, "Y")) { gencases1(n, 1); return }
   gencases1(n, 0)
-  q64 = (index(fl, "W") || index(fl, "q") || (sh ~ /(^|,)[RMVOX]q/)) ? 1 : 0
+  q64 = (index(fl, "W") || index(fl, "q") || (sh ~ /(^|,)[RMVOX]q/) || R_feat[n] ~ /^(prefetchi|raoint|cmpccxadd|wrmsrns|msrlist|lkgs|tsxldtrk|invlpgb|sevsnp|fred|ptwrite|hreset|pconfig|sgx|movrs)$/) ? 1 : 0
   if (enc == "L" && !q64 && !index(fl, "n")) { gencases1(n, 1); gencases1(n, 2) }
+  if ((enc == "V" || enc == "E" || enc == "X") && !(sh ~ /(^|,)[RMVOX]q/) && R_feat[n] !~ /^(amx|cmpccxadd|avx10_2_movrs)/ && !index(fl, "n") && !index(fl, "M")) gencases1(n, 1)
   if (enc == "L" && (R_map[n] == "-" || R_map[n] == "0f") && (sh ~ /(^|,)[RMO][bwdq]/) && !(sh ~ /(^|,)[RMVOX][xyzkpstceg]/) && !index(fl, "n")) gencases1(n, 3)
 }
 BEGIN { gpool_init(); nrows = 0; nnames = 0; nfeat = 0; nameoff = 0; bad = 0 }

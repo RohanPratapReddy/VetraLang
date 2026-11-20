@@ -1,11 +1,12 @@
 # VETRA STAGE 0 x86-64 ENCODER: COVERAGE TABLE
 
 - **NOTE**: this file lists every mnemonic the stage 0 assembly encoder (`vetra/platform/vdk/seed/src/encoder.inc`, data `encoder_tables.inc`) can encode, with the number of forms and the encoding class. It is generated from `vetra/platform/vdk/tools/encoder_forms_*.table` by `awk -v mode=coverage -f vetra/platform/vdk/tools/encoder_forms.awk` and is add-only next to the other files of this folder (conversion tables 1-6).
-- **NOTE (what is verified)**: all 4,333 forms are checked against GNU as + objdump by 279,600 known answers (`vetra/tests/platform/vdk/seed/encoder/cases.table`; 64-bit, 32-bit and 16-bit mode, REX2 register variants) plus a decode check (`decode.table`). Forms whose preferred GNU encoding differs are tested through the alternate GNU spelling: `mov` with moffs through `movabs` (the 8 `a0..a3` forms), `enter` and the x87 `st(i)` destination forms (`fsub st(i),st` is `dc e8+i`, `fsubr` is `dc e0+i`, as GNU as assembles them), and EVEX `vmovq` store `d6` by disassembly text (GNU as prefers `66 W1 7e`). Memory-only tests (flag `N`) cover forms GNU as never selects for register operands (preferred encodings: `r/m,r` over `r,r/m` for ALU, `mov` and `xchg`; the load form over the store form for `movaps/movups/vmov*`; REX2 over EVEX for APX register operands without a new destination).
-- **Encoding classes**: `legacy` = optional prefixes, REX or REX2 (D5, registers r16..r31), 0F/0F38/0F3A escape, opcode, ModRM, SIB, displacement, immediate; `vex` = C5/C4 prefix; `evex` = 62 prefix with opmask, zeroing, broadcast, rounding/sae and disp8*N compression (maps 0F, 0F38, 0F3A, 5, 6); `xop` = 8F prefix (AMD, maps 8, 9); `apx-evex` = promoted EVEX map 4 (new data destination, no-flags, ccmp/ctest conditions, push2/pop2). The encoder has a mode field (64-bit, 32-bit, 16-bit: operand-size prefix toggling, 16-bit ModRM addressing, rel16 and far pointer immediates) tested on all legacy forms that exist in those modes.
-- **Operand shape letters**: `R` ModRM.reg, `V` VEX/EVEX.vvvv, `M` ModRM.rm or memory, `O` opcode+register, `S` is4 register, `I` immediate, `J` relative; types `b w d q` general register, `x y z` xmm ymm zmm, `k` opmask, `p` mmx, `s` st(i), `t` tile, `m` memory only; `.n` after a type is the memory operand size in bits. Feature = the CPUID gate (`base` = baseline x86-64).
-- **Seed use**: the integer, SSE2 scalar, atomic, fence and system forms are what the self-hosted compiler needs from the seed (construct classes `EF_*` in `emitter_forms.inc`); the SIMD, AVX-512, AMX and APX forms are the instruction set for the Vetra-level assembler and the Stage-2+ lowerings of files 3-6.
-- **Not encoded**: AVX10, AMX-FP8 and AMX-TRANSPOSE, AVX512 4FMAPS/4VNNIW/VP2INTERSECT, APX `cfcmov`/`setzu`/`pushp`/`popp` and the EVEX-promoted forms of `bsf bsr tzcnt lzcnt popcnt movbe crc32 adcx adox` (REX2 forms exist), 3DNow, MPX and 32-bit/16-bit mode forms of vector instructions (EVEX/VEX/XOP encodings exist only in 64-bit mode in the tables).
+- **NOTE (what is verified)**: all 4,915 forms are checked by 338,948 known answers computed with GNU as 2.46 + objdump (`vetra/tests/platform/vdk/seed/encoder/cases.table`; 64-bit, 32-bit and 16-bit mode for the legacy forms, 32-bit mode for the VEX/EVEX/XOP forms that exist there, REX2 register variants) plus a decode check (`decode.table`). Forms whose preferred GNU encoding differs are tested through the alternate GNU spelling: `mov` with moffs through `movabs`, `enter`, the x87 `st(i)` destination forms (GNU as assembles `fsub st(i),st` as `dc e8+i`, `fsubr` as `dc e0+i`), and EVEX `vmovq` store `d6` by disassembly text (GNU as prefers `66 W1 7e`). Memory-only tests (flag `N`) cover forms GNU as never selects for register operands (preferred encodings: `r/m,r` over `r,r/m` for ALU, `mov` and `xchg`; load over store form for `movaps/movups/vmov*`; REX2 over EVEX for APX register operands without a new destination).
+- **MPX (reference only)**: GNU as 2.46 and llvm-mc 21 cannot assemble MPX (removed from both). The forms `bndmk bndcl bndcu bndcn bndmov bndldx bndstx` are encoded from the Intel opcode map (`0F 1A`/`0F 1B` with F3/F2/66/none prefix) and verified by decoding: the test disassembles the encoder bytes with `objdump -d` (which still decodes MPX) and compares the text with the expected Intel text (`decode.table`, flag `M`).
+- **Not assemblable and not encoded**: AMX-TRANSPOSE (`t2rpntlvwz0..`, `ttdpbf16ps`, `tconjtfp16`, `ttransposed`, `tcmmimfp16ps` transposed forms), AMX-FP8 `tdpfp8ps` spellings other than `tdpbf8ps tdphf8ps tdphbf8ps tdpbhf8ps`, the pre-final AVX10.2 spellings (`vaddnepbf16`, `vcvtne2ph2bf8`, `vcvtnebf162ibs`): GNU as 2.46 rejects them, they are superseded by the final spellings listed here, and there is no second assembler on the host to serve as oracle.
+- **Encoding classes**: `legacy` = optional prefixes, REX or REX2 (D5, registers r16..r31), 0F/0F38/0F3A escape, opcode, ModRM, SIB, displacement, immediate (3DNow: `0F 0F /r` plus the suffix opcode byte); `vex` = C5/C4 prefix (maps 0F, 0F38, 0F3A, 5); `evex` = 62 prefix with opmask, zeroing, broadcast, rounding/sae and disp8*N compression (maps 0F, 0F38, 0F3A, 5, 6); `xop` = 8F prefix (AMD, maps 8, 9); `apx-evex` = promoted EVEX map 4 (new data destination, no-flags, ccmp/ctest conditions, cfcmov, setzu, push2/pop2). The encoder has a mode field (64-bit, 32-bit, 16-bit: operand-size prefix toggling, 16-bit ModRM addressing, rel16 and far pointer immediates).
+- **Operand shape letters**: `R` ModRM.reg, `V` VEX/EVEX.vvvv, `M` ModRM.rm or memory, `O` opcode+register, `S` is4 register, `I` immediate, `J` relative; types `b w d q` general register, `x y z` xmm ymm zmm, `k` opmask, `p` mmx, `s` st(i), `t` tile, `n` bound register, `m` memory only; `.n` after a type is the memory operand size in bits. Feature = the CPUID gate (`base` = baseline x86-64).
+- **Seed use**: the integer, SSE2 scalar, atomic, fence and system forms are what the self-hosted compiler needs from the seed (construct classes `EF_*` in `emitter_forms.inc`); the SIMD, AVX-512, AVX10, AMX and APX forms are the instruction set for the Vetra-level assembler and the Stage-2+ lowerings of files 3-6.
 
 ## Counts
 
@@ -20,6 +21,7 @@
 | AVX-512 VBMI VBMI2 IFMA, AVX512-FP16, vector GFNI/VAES/VPCLMULQDQ, AVX-VNNI (INT8, INT16), AVX-IFMA, AVX-NE-CONVERT, SHA512, SM3, SM4 | `encoder_forms_evexmore.table` | 306 |
 | XOP, FMA4 | `encoder_forms_amd.table` | 139 |
 | APX (push2/pop2, jmpabs, new data destination, no-flags, ccmp/ctest) | `encoder_forms_apx.table` | 619 |
+| AVX10.1/10.2 (BF16, FP8 conversions, saturating conversions, minmax, IBS, VNNI INT8/INT16, comx), AMX-FP8/TF32/MOVRS/AVX512, MOVRS, VP2INTERSECT, 4FMAPS, 4VNNIW, AVX512PF/ER, 3DNow/3DNow+, MPX, APX cfcmov/setzu/imulzu/pushp/popp, HRESET, PCONFIG, SGX, PREFETCHI, RAO-INT, CMPccXADD, MSRLIST, WRMSRNS, LKGS, SEV-SNP, FRED, PTWRITE | `encoder_forms_newest.table` | 582 |
 
 ## Mnemonics
 
@@ -367,7 +369,7 @@
 | `vroundsd` | 1 | vex  | avx | `Rx,Vx,Mx.64,Ib` |
 | `vdpps` | 2 | vex  | avx | `Rx,Vx,Mx.128,Ib; Ry,Vy,My.256,Ib` |
 | `vdppd` | 1 | vex  | avx | `Rx,Vx,Mx.128,Ib` |
-| `vmpsadbw` | 2 | vex  | avx2 | `Rx,Vx,Mx.128,Ib; Ry,Vy,My.256,Ib` |
+| `vmpsadbw` | 5 | vex evex  | avx2 avx10_2 | `Rx,Vx,Mx.128,Ib; Ry,Vy,My.256,Ib; Rx,Vx,Mx.128,Ib` |
 | `vpclmulqdq` | 5 | vex evex  | pclmul vpclmulqdq | `Rx,Vx,Mx.128,Ib; Ry,Vy,My.256,Ib; Rx,Vx,Mx.128,Ib` |
 | `vpextrb` | 1 | vex  | avx | `Md.8,Rx,Ib` |
 | `vpextrd` | 1 | vex  | avx | `Md.32,Rx,Ib` |
@@ -611,7 +613,7 @@
 | `vcomish` | 1 | evex  | avx512fp16 | `Rx,Mx.16` |
 | `vucomish` | 1 | evex  | avx512fp16 | `Rx,Mx.16` |
 | `vmovsh` | 2 | evex  | avx512fp16 | `Rx,Mm.16; Mm.16,Rx` |
-| `vmovw` | 2 | evex  | avx512fp16 | `Rx,Md.16; Md.16,Rx` |
+| `vmovw` | 3 | evex  | avx512fp16 avx10_2 | `Rx,Md.16; Md.16,Rx; Rx,Mx` |
 | `vrcpph` | 3 | evex  | avx512fp16 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
 | `vrsqrtph` | 3 | evex  | avx512fp16 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
 | `vscalefph` | 3 | evex  | avx512fp16 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
@@ -660,18 +662,18 @@
 | `vpdpbusds` | 5 | vex evex  | avxvnni avx512vnni | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
 | `vpdpwssd` | 5 | vex evex  | avxvnni avx512vnni | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
 | `vpdpwssds` | 5 | vex evex  | avxvnni avx512vnni | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
-| `vpdpbssd` | 2 | vex  | avxvnniint8 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
-| `vpdpbssds` | 2 | vex  | avxvnniint8 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
-| `vpdpbsud` | 2 | vex  | avxvnniint8 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
-| `vpdpbsuds` | 2 | vex  | avxvnniint8 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
-| `vpdpbuud` | 2 | vex  | avxvnniint8 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
-| `vpdpbuuds` | 2 | vex  | avxvnniint8 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
-| `vpdpwsud` | 2 | vex  | avxvnniint16 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
-| `vpdpwsuds` | 2 | vex  | avxvnniint16 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
-| `vpdpwusd` | 2 | vex  | avxvnniint16 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
-| `vpdpwusds` | 2 | vex  | avxvnniint16 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
-| `vpdpwuud` | 2 | vex  | avxvnniint16 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
-| `vpdpwuuds` | 2 | vex  | avxvnniint16 | `Rx,Vx,Mx.128; Ry,Vy,My.256` |
+| `vpdpbssd` | 5 | vex evex  | avxvnniint8 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
+| `vpdpbssds` | 5 | vex evex  | avxvnniint8 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
+| `vpdpbsud` | 5 | vex evex  | avxvnniint8 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
+| `vpdpbsuds` | 5 | vex evex  | avxvnniint8 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
+| `vpdpbuud` | 5 | vex evex  | avxvnniint8 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
+| `vpdpbuuds` | 5 | vex evex  | avxvnniint8 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
+| `vpdpwsud` | 5 | vex evex  | avxvnniint16 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
+| `vpdpwsuds` | 5 | vex evex  | avxvnniint16 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
+| `vpdpwusd` | 5 | vex evex  | avxvnniint16 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
+| `vpdpwusds` | 5 | vex evex  | avxvnniint16 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
+| `vpdpwuud` | 5 | vex evex  | avxvnniint16 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
+| `vpdpwuuds` | 5 | vex evex  | avxvnniint16 avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rx,Vx,Mx.128` |
 | `vbcstnebf162ps` | 2 | vex  | avxneconvert | `Rx,Mm.16; Ry,Mm.16` |
 | `vbcstnesh2ps` | 2 | vex  | avxneconvert | `Rx,Mm.16; Ry,Mm.16` |
 | `vcvtneebf162ps` | 2 | vex  | avxneconvert | `Rx,Mm.128; Ry,Mm.256` |
@@ -1090,6 +1092,247 @@
 | `rdpkru` | 1 | legacy  | pku | `-` |
 | `wrpkru` | 1 | legacy  | pku | `-` |
 | `xlatb` | 1 | legacy  | base | `-` |
+| `vaddbf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vsubbf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vmulbf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vdivbf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vmaxbf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vminbf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vsqrtbf16` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vscalefbf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vrcpbf16` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vrsqrtbf16` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vgetexpbf16` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vfmadd132bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vfmadd213bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vfmadd231bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vfmsub132bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vfmsub213bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vfmsub231bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vfnmadd132bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vfnmadd213bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vfnmadd231bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vfnmsub132bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vfnmsub213bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vfnmsub231bf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vgetmantbf16` | 3 | evex  | avx10_2 | `Rx,Mx.128,Ib; Ry,My.256,Ib; Rz,Mz.512,Ib` |
+| `vrndscalebf16` | 3 | evex  | avx10_2 | `Rx,Mx.128,Ib; Ry,My.256,Ib; Rz,Mz.512,Ib` |
+| `vreducebf16` | 3 | evex  | avx10_2 | `Rx,Mx.128,Ib; Ry,My.256,Ib; Rz,Mz.512,Ib` |
+| `vfpclassbf16` | 3 | evex  | avx10_2 | `Rk,Mx.128,Ib; Rk,My.256,Ib; Rk,Mz.512,Ib` |
+| `vcmpbf16` | 3 | evex  | avx10_2 | `Rk,Vx,Mx.128,Ib; Rk,Vy,My.256,Ib; Rk,Vz,Mz.512,Ib` |
+| `vcomisbf16` | 1 | evex  | avx10_2 | `Rx,Mx.16` |
+| `vcvtbf162ibs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvtbf162iubs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvttbf162ibs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvttbf162iubs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvtph2ibs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvtph2iubs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvttph2ibs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvttph2iubs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvtps2ibs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvtps2iubs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvttps2ibs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvttps2iubs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvttpd2dqs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Rx,My.256; Ry,Mz.512` |
+| `vcvttpd2udqs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Rx,My.256; Ry,Mz.512` |
+| `vcvttpd2qqs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvttpd2uqqs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvttps2dqs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvttps2udqs` | 3 | evex  | avx10_2 | `Rx,Mx.128; Ry,My.256; Rz,Mz.512` |
+| `vcvttps2qqs` | 3 | evex  | avx10_2 | `Rx,Mx.64; Ry,Mx.128; Rz,My.256` |
+| `vcvttps2uqqs` | 3 | evex  | avx10_2 | `Rx,Mx.64; Ry,Mx.128; Rz,My.256` |
+| `vcvttsd2sis` | 1 | evex  | avx10_2 | `Rd,Mx.64` |
+| `vcvttsd2usis` | 1 | evex  | avx10_2 | `Rd,Mx.64` |
+| `vcvttss2sis` | 1 | evex  | avx10_2 | `Rd,Mx.32` |
+| `vcvttss2usis` | 1 | evex  | avx10_2 | `Rd,Mx.32` |
+| `vminmaxps` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128,Ib; Ry,Vy,My.256,Ib; Rz,Vz,Mz.512,Ib` |
+| `vminmaxpd` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128,Ib; Ry,Vy,My.256,Ib; Rz,Vz,Mz.512,Ib` |
+| `vminmaxph` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128,Ib; Ry,Vy,My.256,Ib; Rz,Vz,Mz.512,Ib` |
+| `vminmaxbf16` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128,Ib; Ry,Vy,My.256,Ib; Rz,Vz,Mz.512,Ib` |
+| `vminmaxss` | 1 | evex  | avx10_2 | `Rx,Vx,Mx.32,Ib` |
+| `vminmaxsd` | 1 | evex  | avx10_2 | `Rx,Vx,Mx.64,Ib` |
+| `vminmaxsh` | 1 | evex  | avx10_2 | `Rx,Vx,Mx.16,Ib` |
+| `vcvt2ps2phx` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vcvtbiasph2bf8` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Rx,Vy,My.256; Ry,Vz,Mz.512` |
+| `vcvtbiasph2bf8s` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Rx,Vy,My.256; Ry,Vz,Mz.512` |
+| `vcvtbiasph2hf8` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Rx,Vy,My.256; Ry,Vz,Mz.512` |
+| `vcvtbiasph2hf8s` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Rx,Vy,My.256; Ry,Vz,Mz.512` |
+| `vcvt2ph2bf8` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vcvt2ph2bf8s` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vcvt2ph2hf8` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vcvt2ph2hf8s` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vcvtph2bf8` | 3 | evex  | avx10_2 | `Rx,Mx.128; Rx,My.256; Ry,Mz.512` |
+| `vcvtph2bf8s` | 3 | evex  | avx10_2 | `Rx,Mx.128; Rx,My.256; Ry,Mz.512` |
+| `vcvtph2hf8` | 3 | evex  | avx10_2 | `Rx,Mx.128; Rx,My.256; Ry,Mz.512` |
+| `vcvtph2hf8s` | 3 | evex  | avx10_2 | `Rx,Mx.128; Rx,My.256; Ry,Mz.512` |
+| `vcvthf82ph` | 3 | evex  | avx10_2 | `Rx,Mx.64; Ry,Mx.128; Rz,My.256` |
+| `vdpphps` | 3 | evex  | avx10_2 | `Rx,Vx,Mx.128; Ry,Vy,My.256; Rz,Vz,Mz.512` |
+| `vucomxss` | 1 | evex  | avx10_2 | `Rx,Mx.32` |
+| `vucomxsd` | 1 | evex  | avx10_2 | `Rx,Mx.64` |
+| `vucomxsh` | 1 | evex  | avx10_2 | `Rx,Mx.16` |
+| `vcomxss` | 1 | evex  | avx10_2 | `Rx,Mx.32` |
+| `vcomxsd` | 1 | evex  | avx10_2 | `Rx,Mx.64` |
+| `vcomxsh` | 1 | evex  | avx10_2 | `Rx,Mx.16` |
+| `vmovrsb` | 3 | evex  | avx10_2_movrs | `Rx,Mm.128; Ry,Mm.256; Rz,Mm.512` |
+| `vmovrsw` | 3 | evex  | avx10_2_movrs | `Rx,Mm.128; Ry,Mm.256; Rz,Mm.512` |
+| `vmovrsd` | 3 | evex  | avx10_2_movrs | `Rx,Mm.128; Ry,Mm.256; Rz,Mm.512` |
+| `vmovrsq` | 3 | evex  | avx10_2_movrs | `Rx,Mm.128; Ry,Mm.256; Rz,Mm.512` |
+| `movrs` | 4 | legacy  | movrs | `Rb,Mm.8; Rw,Mm.16; Rd,Mm.32` |
+| `prefetchrst2` | 1 | legacy  | movrs | `Mm.0` |
+| `vp2intersectd` | 3 | evex  | avx512vp2intersect | `Rk,Vx,Mx.128; Rk,Vy,My.256; Rk,Vz,Mz.512` |
+| `vp2intersectq` | 3 | evex  | avx512vp2intersect | `Rk,Vx,Mx.128; Rk,Vy,My.256; Rk,Vz,Mz.512` |
+| `v4fmaddps` | 1 | evex  | avx5124fmaps | `Rz,Vz,Mm.128` |
+| `v4fnmaddps` | 1 | evex  | avx5124fmaps | `Rz,Vz,Mm.128` |
+| `v4fmaddss` | 1 | evex  | avx5124fmaps | `Rx,Vx,Mm.128` |
+| `v4fnmaddss` | 1 | evex  | avx5124fmaps | `Rx,Vx,Mm.128` |
+| `vp4dpwssd` | 1 | evex  | avx5124vnniw | `Rz,Vz,Mm.128` |
+| `vp4dpwssds` | 1 | evex  | avx5124vnniw | `Rz,Vz,Mm.128` |
+| `vgatherpf0dps` | 1 | evex  | avx512pf | `Mvz.32` |
+| `vgatherpf1dps` | 1 | evex  | avx512pf | `Mvz.32` |
+| `vscatterpf0dps` | 1 | evex  | avx512pf | `Mvz.32` |
+| `vscatterpf1dps` | 1 | evex  | avx512pf | `Mvz.32` |
+| `vgatherpf0qps` | 1 | evex  | avx512pf | `Mvz.32` |
+| `vgatherpf1qps` | 1 | evex  | avx512pf | `Mvz.32` |
+| `vscatterpf0qps` | 1 | evex  | avx512pf | `Mvz.32` |
+| `vscatterpf1qps` | 1 | evex  | avx512pf | `Mvz.32` |
+| `vgatherpf0dpd` | 1 | evex  | avx512pf | `Mvy.64` |
+| `vgatherpf1dpd` | 1 | evex  | avx512pf | `Mvy.64` |
+| `vscatterpf0dpd` | 1 | evex  | avx512pf | `Mvy.64` |
+| `vscatterpf1dpd` | 1 | evex  | avx512pf | `Mvy.64` |
+| `vgatherpf0qpd` | 1 | evex  | avx512pf | `Mvz.64` |
+| `vgatherpf1qpd` | 1 | evex  | avx512pf | `Mvz.64` |
+| `vscatterpf0qpd` | 1 | evex  | avx512pf | `Mvz.64` |
+| `vscatterpf1qpd` | 1 | evex  | avx512pf | `Mvz.64` |
+| `vexp2ps` | 1 | evex  | avx512er | `Rz,Mz.512` |
+| `vexp2pd` | 1 | evex  | avx512er | `Rz,Mz.512` |
+| `vrcp28ps` | 1 | evex  | avx512er | `Rz,Mz.512` |
+| `vrcp28pd` | 1 | evex  | avx512er | `Rz,Mz.512` |
+| `vrsqrt28ps` | 1 | evex  | avx512er | `Rz,Mz.512` |
+| `vrsqrt28pd` | 1 | evex  | avx512er | `Rz,Mz.512` |
+| `vrcp28ss` | 1 | evex  | avx512er | `Rx,Vx,Mx.32` |
+| `vrcp28sd` | 1 | evex  | avx512er | `Rx,Vx,Mx.64` |
+| `vrsqrt28ss` | 1 | evex  | avx512er | `Rx,Vx,Mx.32` |
+| `vrsqrt28sd` | 1 | evex  | avx512er | `Rx,Vx,Mx.64` |
+| `tmmultf32ps` | 1 | vex  | amx_tf32 | `Rt,Mt,Vt` |
+| `tdpbf8ps` | 1 | vex  | amx_fp8 | `Rt,Mt,Vt` |
+| `tdphf8ps` | 1 | vex  | amx_fp8 | `Rt,Mt,Vt` |
+| `tdphbf8ps` | 1 | vex  | amx_fp8 | `Rt,Mt,Vt` |
+| `tdpbhf8ps` | 1 | vex  | amx_fp8 | `Rt,Mt,Vt` |
+| `tileloaddrs` | 1 | vex  | amx_movrs | `Rt,Mm.0` |
+| `tilemovrow` | 2 | evex  | amx_avx512 | `Rz,Mt,Ib; Rz,Mt,Vd` |
+| `tcvtrowd2ps` | 1 | evex  | amx_avx512 | `Rz,Mt,Ib` |
+| `tcvtrowps2bf16h` | 1 | evex  | amx_avx512 | `Rz,Mt,Ib` |
+| `pf2id` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pf2iw` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfacc` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfadd` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfcmpeq` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfcmpge` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfcmpgt` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfmax` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfmin` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfmul` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfnacc` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfpnacc` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfrcp` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfrcpit1` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfrcpit2` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfrsqit1` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfrsqrt` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfsub` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pfsubr` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pi2fd` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pi2fw` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pswapd` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pavgusb` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `pmulhrw` | 1 | legacy  | 3dnow | `Rp,Mp.64` |
+| `femms` | 1 | legacy  | 3dnow | `-` |
+| `prefetch` | 1 | legacy  | 3dnow | `Mm.0` |
+| `bndmk` | 1 | legacy  | mpx | `Rn,Mm.0` |
+| `bndcl` | 1 | legacy  | mpx | `Rn,Mq.0` |
+| `bndcu` | 1 | legacy  | mpx | `Rn,Mq.0` |
+| `bndcn` | 1 | legacy  | mpx | `Rn,Mq.0` |
+| `bndmov` | 2 | legacy  | mpx | `Rn,Mn.0; Mn.0,Rn` |
+| `bndldx` | 1 | legacy  | mpx | `Rn,Mm.0` |
+| `bndstx` | 1 | legacy  | mpx | `Mm.0,Rn` |
+| `cfcmovo` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovno` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovb` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovae` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmove` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovne` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovbe` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmova` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovs` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovns` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovp` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovnp` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovl` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovge` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovle` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `cfcmovg` | 9 | apx-evex  | apx | `Rw,Mw.16; Rd,Md.32; Rq,Mq.64` |
+| `setzuo` | 1 | apx-evex  | apx | `Mb` |
+| `setzuno` | 1 | apx-evex  | apx | `Mb` |
+| `setzub` | 1 | apx-evex  | apx | `Mb` |
+| `setzuae` | 1 | apx-evex  | apx | `Mb` |
+| `setzue` | 1 | apx-evex  | apx | `Mb` |
+| `setzune` | 1 | apx-evex  | apx | `Mb` |
+| `setzube` | 1 | apx-evex  | apx | `Mb` |
+| `setzua` | 1 | apx-evex  | apx | `Mb` |
+| `setzus` | 1 | apx-evex  | apx | `Mb` |
+| `setzuns` | 1 | apx-evex  | apx | `Mb` |
+| `setzup` | 1 | apx-evex  | apx | `Mb` |
+| `setzunp` | 1 | apx-evex  | apx | `Mb` |
+| `setzul` | 1 | apx-evex  | apx | `Mb` |
+| `setzuge` | 1 | apx-evex  | apx | `Mb` |
+| `setzule` | 1 | apx-evex  | apx | `Mb` |
+| `setzug` | 1 | apx-evex  | apx | `Mb` |
+| `imulzu` | 2 | apx-evex  | apx | `Rw,Mw.16,Is; Rw,Mw.16,Izw` |
+| `pushp` | 1 | legacy  | apx | `Oq` |
+| `popp` | 1 | legacy  | apx | `Oq` |
+| `hreset` | 1 | legacy  | hreset | `Ib` |
+| `pconfig` | 1 | legacy  | pconfig | `-` |
+| `encls` | 1 | legacy  | sgx | `-` |
+| `enclu` | 1 | legacy  | sgx | `-` |
+| `enclv` | 1 | legacy  | sgx | `-` |
+| `prefetchit0` | 1 | legacy  | prefetchi | `Mm.0` |
+| `prefetchit1` | 1 | legacy  | prefetchi | `Mm.0` |
+| `aadd` | 2 | legacy  | raoint | `Mm.32,Rd; Mm.64,Rq` |
+| `aand` | 2 | legacy  | raoint | `Mm.32,Rd; Mm.64,Rq` |
+| `aor` | 2 | legacy  | raoint | `Mm.32,Rd; Mm.64,Rq` |
+| `axor` | 2 | legacy  | raoint | `Mm.32,Rd; Mm.64,Rq` |
+| `cmpoxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpnoxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpbxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpnbxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpzxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpnzxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpbexadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpnbexadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpsxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpnsxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmppxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpnpxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmplxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpnlxadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmplexadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `cmpnlexadd` | 2 | vex  | cmpccxadd | `Mm.32,Rd,Vd; Mm.64,Rq,Vq` |
+| `wrmsrns` | 1 | legacy  | wrmsrns | `-` |
+| `rdmsrlist` | 1 | legacy  | msrlist | `-` |
+| `wrmsrlist` | 1 | legacy  | msrlist | `-` |
+| `lkgs` | 1 | legacy  | lkgs | `Mw.16` |
+| `xresldtrk` | 1 | legacy  | tsxldtrk | `-` |
+| `xsusldtrk` | 1 | legacy  | tsxldtrk | `-` |
+| `invlpgb` | 1 | legacy  | invlpgb | `-` |
+| `tlbsync` | 1 | legacy  | invlpgb | `-` |
+| `rmpadjust` | 1 | legacy  | sevsnp | `-` |
+| `rmpupdate` | 1 | legacy  | sevsnp | `-` |
+| `psmash` | 1 | legacy  | sevsnp | `-` |
+| `pvalidate` | 1 | legacy  | sevsnp | `-` |
+| `rmpquery` | 1 | legacy  | sevsnp | `-` |
+| `eretu` | 1 | legacy  | fred | `-` |
+| `erets` | 1 | legacy  | fred | `-` |
+| `ptwrite` | 2 | legacy  | ptwrite | `Md; Mq` |
 | `addps` | 1 | legacy  | sse | `Rx,Mx.128` |
 | `addpd` | 1 | legacy  | sse2 | `Rx,Mx.128` |
 | `addss` | 1 | legacy  | sse | `Rx,Mx.32` |

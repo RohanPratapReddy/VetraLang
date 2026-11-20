@@ -50,7 +50,7 @@ if [ -s "$HERE/decode.table" ]; then
     cut -d'|' -f1 "$HERE/decode.table" > "$T/din"
     "$DRV" < "$T/din" | awk '{ s = ".byte "; for (i = 1; i <= length($0); i += 2) s = s (i > 1 ? ", " : "") "0x" substr($0, i, 2); print s }' > "$T/dec.s"
     as --64 -o "$T/dec.o" "$T/dec.s" 2> "$T/dec.err" || bad "decode check: as failed"
-    objdump -d -M x86-64,intel --insn-width=16 "$T/dec.o" | awk -F'\t' '/^ +[0-9a-f]+:\t/ { t = $3; gsub(/ +/, " ", t); sub(/ +$/, "", t); print t }' > "$T/dgot"
+    objdump -d -M x86-64,intel --insn-width=16 "$T/dec.o" | awk -F'\t' '/^ +[0-9a-f]+:\t/ { t = $3; sub(/ *#.*/, "", t); gsub(/ +/, " ", t); sub(/ +$/, "", t); print t }' > "$T/dgot"
     cut -d'|' -f2 "$HERE/decode.table" > "$T/dexp"
     paste -d'|' "$T/dexp" "$T/dgot" | awk -F'|' '$1 != $2 { n++; if (n <= 20) print "FAIL decode " NR ": expected [" $1 "] got [" $2 "]" } END { if (n > 0) print "FAIL decode: " n " mismatches" }' > "$T/dcmp"
     if [ -s "$T/dcmp" ]; then cat "$T/dcmp"; fail=$((fail+1)); fi

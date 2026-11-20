@@ -1,0 +1,236 @@
+; encoder_forms_newest.table : AVX10.1/10.2, AMX-FP8/TF32/MOVRS/COMPLEX, VP2INTERSECT, 4FMAPS/4VNNIW, AVX512PF/ER, 3DNow, MPX (reference only:
+; GNU as 2.46 and llvm-mc cannot assemble it; decoded by objdump, flag M), APX cfcmov/setzu/zu/pushp/popp, newer system and RAO/CMPccXADD instructions
+.macro bf16arith name opc
+v@1bf16 E 66 m5 @2 r - KC 15 avx10_2|avx10_2 R^,V^,M^.^
+.end
+.use bf16arith add 58
+.use bf16arith sub 5c
+.use bf16arith mul 59
+.use bf16arith div 5e
+.use bf16arith max 5f
+.use bf16arith min 5d
+vsqrtbf16 E 66 m5 51 r - KC 15 avx10_2|avx10_2 R^,M^.^
+vscalefbf16 E - m6 2c r - KC 15 avx10_2|avx10_2 R^,V^,M^.^
+vrcpbf16 E - m6 4c r - KC 15 avx10_2|avx10_2 R^,M^.^
+vrsqrtbf16 E - m6 4e r - KC 15 avx10_2|avx10_2 R^,M^.^
+vgetexpbf16 E - m6 42 r - KC 15 avx10_2|avx10_2 R^,M^.^
+.macro bf16fma name o132 o213 o231
+v@1132bf16 E - m6 @2 r - KC 15 avx10_2|avx10_2 R^,V^,M^.^
+v@1213bf16 E - m6 @3 r - KC 15 avx10_2|avx10_2 R^,V^,M^.^
+v@1231bf16 E - m6 @4 r - KC 15 avx10_2|avx10_2 R^,V^,M^.^
+.end
+.use bf16fma fmadd 98 a8 b8
+.use bf16fma fmsub 9a aa ba
+.use bf16fma fnmadd 9c ac bc
+.use bf16fma fnmsub 9e ae be
+vgetmantbf16 E f2 3a 26 r b KC 15 avx10_2|avx10_2 R^,M^.^,Ib
+vrndscalebf16 E f2 3a 08 r b KC 15 avx10_2|avx10_2 R^,M^.^,Ib
+vreducebf16 E f2 3a 56 r b KC 15 avx10_2|avx10_2 R^,M^.^,Ib
+vfpclassbf16 E f2 3a 66 r b KC 15 avx10_2|avx10_2 Rk,M^.^,Ib
+vcmpbf16 E f2 3a c2 r b KC 15 avx10_2|avx10_2 Rk,V^,M^.^,Ib
+vcomisbf16 E 66 m5 2f r - - 1 avx10_2 Rx,Mx.16
+vcvtbf162ibs E f2 m5 69 r - KC 15 avx10_2|avx10_2 R^,M^.^
+vcvtbf162iubs E f2 m5 6b r - KC 15 avx10_2|avx10_2 R^,M^.^
+vcvttbf162ibs E f2 m5 68 r - KC 15 avx10_2|avx10_2 R^,M^.^
+vcvttbf162iubs E f2 m5 6a r - KC 15 avx10_2|avx10_2 R^,M^.^
+vcvtph2ibs E - m5 69 r - KC 15 avx10_2|avx10_2 R^,M^.^
+vcvtph2iubs E - m5 6b r - KC 15 avx10_2|avx10_2 R^,M^.^
+vcvttph2ibs E - m5 68 r - KC 15 avx10_2|avx10_2 R^,M^.^
+vcvttph2iubs E - m5 6a r - KC 15 avx10_2|avx10_2 R^,M^.^
+vcvtps2ibs E 66 m5 69 r - KC 12 avx10_2|avx10_2 R^,M^.^
+vcvtps2iubs E 66 m5 6b r - KC 12 avx10_2|avx10_2 R^,M^.^
+vcvttps2ibs E 66 m5 68 r - KC 12 avx10_2|avx10_2 R^,M^.^
+vcvttps2iubs E 66 m5 6a r - KC 12 avx10_2|avx10_2 R^,M^.^
+vcvttpd2dqs E - m5 6d r - WKC 12 avx10_2|avx10_2 R~,M^.^
+vcvttpd2udqs E - m5 6c r - WKC 12 avx10_2|avx10_2 R~,M^.^
+vcvttpd2qqs E 66 m5 6d r - WKC 12 avx10_2|avx10_2 R^,M^.^
+vcvttpd2uqqs E 66 m5 6c r - WKC 12 avx10_2|avx10_2 R^,M^.^
+vcvttps2dqs E - m5 6d r - KC 12 avx10_2|avx10_2 R^,M^.^
+vcvttps2udqs E - m5 6c r - KC 12 avx10_2|avx10_2 R^,M^.^
+vcvttps2qqs E 66 m5 6d r - KC 13 avx10_2|avx10_2 R^,M~.~
+vcvttps2uqqs E 66 m5 6c r - KC 13 avx10_2|avx10_2 R^,M~.~
+vcvttsd2sis E f2 m5 6d r - - 3 avx10_2 Rd,Mx.64
+vcvttsd2usis E f2 m5 6c r - - 3 avx10_2 Rd,Mx.64
+vcvttss2sis E f3 m5 6d r - - 2 avx10_2 Rd,Mx.32
+vcvttss2usis E f3 m5 6c r - - 2 avx10_2 Rd,Mx.32
+vminmaxps E 66 3a 52 r b KC 12 avx10_2|avx10_2 R^,V^,M^.^,Ib
+vminmaxpd E 66 3a 52 r b WKC 12 avx10_2|avx10_2 R^,V^,M^.^,Ib
+vminmaxph E - 3a 52 r b KC 15 avx10_2|avx10_2 R^,V^,M^.^,Ib
+vminmaxbf16 E f2 3a 52 r b KC 15 avx10_2|avx10_2 R^,V^,M^.^,Ib
+vminmaxss E 66 3a 53 r b K 2 avx10_2 Rx,Vx,Mx.32,Ib
+vminmaxsd E 66 3a 53 r b WK 3 avx10_2 Rx,Vx,Mx.64,Ib
+vminmaxsh E - 3a 53 r b K 1 avx10_2 Rx,Vx,Mx.16,Ib
+vcvt2ps2phx E 66 38 67 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vcvtbiasph2bf8 E - 38 74 r - KC 15 avx10_2|avx10_2 R~,V^,M^.^
+vcvtbiasph2bf8s E - m5 74 r - KC 15 avx10_2|avx10_2 R~,V^,M^.^
+vcvtbiasph2hf8 E - m5 18 r - KC 15 avx10_2|avx10_2 R~,V^,M^.^
+vcvtbiasph2hf8s E - m5 1b r - KC 15 avx10_2|avx10_2 R~,V^,M^.^
+vcvt2ph2bf8 E f2 38 74 r - KC 15 avx10_2|avx10_2 R^,V^,M^.^
+vcvt2ph2bf8s E f2 m5 74 r - KC 15 avx10_2|avx10_2 R^,V^,M^.^
+vcvt2ph2hf8 E f2 m5 18 r - KC 15 avx10_2|avx10_2 R^,V^,M^.^
+vcvt2ph2hf8s E f2 m5 1b r - KC 15 avx10_2|avx10_2 R^,V^,M^.^
+vcvtph2bf8 E f3 38 74 r - KC 15 avx10_2|avx10_2 R~,M^.^
+vcvtph2bf8s E f3 m5 74 r - KC 15 avx10_2|avx10_2 R~,M^.^
+vcvtph2hf8 E f3 m5 18 r - KC 15 avx10_2|avx10_2 R~,M^.^
+vcvtph2hf8s E f3 m5 1b r - KC 15 avx10_2|avx10_2 R~,M^.^
+vcvthf82ph E f2 m5 1e r - K 9 avx10_2|avx10_2 R^,M~.~
+vmpsadbw E f3 3a 42 r b K 8 avx10_2|avx10_2 R^,V^,M^.^,Ib
+vdpphps E - 38 52 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpbssd E f2 38 50 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpbssds E f2 38 51 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpbsud E f3 38 50 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpbsuds E f3 38 51 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpbuud E - 38 50 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpbuuds E - 38 51 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpwsud E f3 38 d2 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpwsuds E f3 38 d3 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpwusd E 66 38 d2 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpwusds E 66 38 d3 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpwuud E - 38 d2 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vpdpwuuds E - 38 d3 r - KC 12 avx10_2|avx10_2 R^,V^,M^.^
+vmovw E f3 m5 6e r - - 1 avx10_2 Rx,Mx
+vucomxss E f3 0f 2e r - U 2 avx10_2 Rx,Mx.32
+vucomxsd E f2 0f 2e r - WU 3 avx10_2 Rx,Mx.64
+vucomxsh E f3 m5 2e r - U 1 avx10_2 Rx,Mx.16
+vcomxss E f3 0f 2f r - U 2 avx10_2 Rx,Mx.32
+vcomxsd E f2 0f 2f r - WU 3 avx10_2 Rx,Mx.64
+vcomxsh E f3 m5 2f r - U 1 avx10_2 Rx,Mx.16
+vmovrsb E f2 m5 6f r - Kn 8 avx10_2_movrs|avx10_2_movrs R^,Mm.^
+vmovrsw E f2 m5 6f r - WKn 8 avx10_2_movrs|avx10_2_movrs R^,Mm.^
+vmovrsd E f3 m5 6f r - Kn 8 avx10_2_movrs|avx10_2_movrs R^,Mm.^
+vmovrsq E f3 m5 6f r - WKn 8 avx10_2_movrs|avx10_2_movrs R^,Mm.^
+movrs L - 38 8a r - q - movrs Rb,Mm.8
+movrs L - 38 8b r - q - movrs R$,Mm.$
+prefetchrst2 L - 0f 18 4 - q - movrs Mm.0
+vp2intersectd E f2 38 68 r - e 12 avx512vp2intersect|avx512vp2intersect Rk,V^,M^.^
+vp2intersectq E f2 38 68 r - We 12 avx512vp2intersect|avx512vp2intersect Rk,V^,M^.^
+v4fmaddps E f2 38 9a r - KZ 4 avx5124fmaps Rz,Vz,Mm.128
+v4fnmaddps E f2 38 aa r - KZ 4 avx5124fmaps Rz,Vz,Mm.128
+v4fmaddss E f2 38 9b r - K 4 avx5124fmaps Rx,Vx,Mm.128
+v4fnmaddss E f2 38 ab r - K 4 avx5124fmaps Rx,Vx,Mm.128
+vp4dpwssd E f2 38 52 r - KZ 4 avx5124vnniw Rz,Vz,Mm.128
+vp4dpwssds E f2 38 53 r - KZ 4 avx5124vnniw Rz,Vz,Mm.128
+vgatherpf0dps E 66 38 c6 1 - QZ 14 avx512pf Mvz.32
+vgatherpf1dps E 66 38 c6 2 - QZ 14 avx512pf Mvz.32
+vscatterpf0dps E 66 38 c6 5 - QZ 14 avx512pf Mvz.32
+vscatterpf1dps E 66 38 c6 6 - QZ 14 avx512pf Mvz.32
+vgatherpf0qps E 66 38 c7 1 - QZ 14 avx512pf Mvz.32
+vgatherpf1qps E 66 38 c7 2 - QZ 14 avx512pf Mvz.32
+vscatterpf0qps E 66 38 c7 5 - QZ 14 avx512pf Mvz.32
+vscatterpf1qps E 66 38 c7 6 - QZ 14 avx512pf Mvz.32
+vgatherpf0dpd E 66 38 c6 1 - WQZ 14 avx512pf Mvy.64
+vgatherpf1dpd E 66 38 c6 2 - WQZ 14 avx512pf Mvy.64
+vscatterpf0dpd E 66 38 c6 5 - WQZ 14 avx512pf Mvy.64
+vscatterpf1dpd E 66 38 c6 6 - WQZ 14 avx512pf Mvy.64
+vgatherpf0qpd E 66 38 c7 1 - WQZ 14 avx512pf Mvz.64
+vgatherpf1qpd E 66 38 c7 2 - WQZ 14 avx512pf Mvz.64
+vscatterpf0qpd E 66 38 c7 5 - WQZ 14 avx512pf Mvz.64
+vscatterpf1qpd E 66 38 c7 6 - WQZ 14 avx512pf Mvz.64
+vexp2ps E 66 38 c8 r - KCAZ 12 avx512er Rz,Mz.512
+vexp2pd E 66 38 c8 r - WKCAZ 12 avx512er Rz,Mz.512
+vrcp28ps E 66 38 ca r - KCAZ 12 avx512er Rz,Mz.512
+vrcp28pd E 66 38 ca r - WKCAZ 12 avx512er Rz,Mz.512
+vrsqrt28ps E 66 38 cc r - KCAZ 12 avx512er Rz,Mz.512
+vrsqrt28pd E 66 38 cc r - WKCAZ 12 avx512er Rz,Mz.512
+vrcp28ss E 66 38 cb r - KU 2 avx512er Rx,Vx,Mx.32
+vrcp28sd E 66 38 cb r - WKU 3 avx512er Rx,Vx,Mx.64
+vrsqrt28ss E 66 38 cd r - KU 2 avx512er Rx,Vx,Mx.32
+vrsqrt28sd E 66 38 cd r - WKU 3 avx512er Rx,Vx,Mx.64
+tmmultf32ps V 66 38 48 r - - - amx_tf32 Rt,Mt,Vt
+tdpbf8ps V - m5 fd r - - - amx_fp8 Rt,Mt,Vt
+tdphf8ps V 66 m5 fd r - - - amx_fp8 Rt,Mt,Vt
+tdphbf8ps V f3 m5 fd r - - - amx_fp8 Rt,Mt,Vt
+tdpbhf8ps V f2 m5 fd r - - - amx_fp8 Rt,Mt,Vt
+tileloaddrs V f2 38 4a r - s - amx_movrs Rt,Mm.0
+tilemovrow E 66 3a 07 r b Z - amx_avx512 Rz,Mt,Ib
+tcvtrowd2ps E f3 3a 07 r b Z - amx_avx512 Rz,Mt,Ib
+tcvtrowps2bf16h E f2 3a 07 r b Z - amx_avx512 Rz,Mt,Ib
+tilemovrow E 66 38 4a r - Z - amx_avx512 Rz,Mt,Vd
+.macro tdnow name sfx
+@1 L - 0f 0f r@2 sfx - - 3dnow Rp,Mp.64
+.end
+.use tdnow pf2id 1d
+.use tdnow pf2iw 1c
+.use tdnow pfacc ae
+.use tdnow pfadd 9e
+.use tdnow pfcmpeq b0
+.use tdnow pfcmpge 90
+.use tdnow pfcmpgt a0
+.use tdnow pfmax a4
+.use tdnow pfmin 94
+.use tdnow pfmul b4
+.use tdnow pfnacc 8a
+.use tdnow pfpnacc 8e
+.use tdnow pfrcp 96
+.use tdnow pfrcpit1 a6
+.use tdnow pfrcpit2 b6
+.use tdnow pfrsqit1 a7
+.use tdnow pfrsqrt 97
+.use tdnow pfsub 9a
+.use tdnow pfsubr aa
+.use tdnow pi2fd 0d
+.use tdnow pi2fw 0c
+.use tdnow pswapd bb
+.use tdnow pavgusb bf
+.use tdnow pmulhrw b7
+femms L - 0f 0e - - - - 3dnow -
+prefetch L - 0f 0d 0 - - - 3dnow Mm.0
+bndmk L f3 0f 1b r - Mnq - mpx Rn,Mm.0
+bndcl L f3 0f 1a r - Mnq - mpx Rn,Mq.0
+bndcu L f2 0f 1a r - Mnq - mpx Rn,Mq.0
+bndcn L f2 0f 1b r - Mnq - mpx Rn,Mq.0
+bndmov L 66 0f 1a r - Mnq - mpx Rn,Mn.0
+bndmov L 66 0f 1b r - MnqN - mpx Mn.0,Rn
+bndldx L - 0f 1a r - Mnq - mpx Rn,Mm.0
+bndstx L - 0f 1b r - Mnq - mpx Mm.0,Rn
+cfcmov%c A - m4 40+c r - - - apx R$,M$.$
+cfcmov%c A - m4 40+c r - gN - apx M$.$,R$
+cfcmov%c A - m4 40+c r - vg - apx V$,R$,M$.$
+setzu%c A f2 m4 40+c 0 - v - apx Mb
+imulzu A - m4 6b r b v6 - apx Rw,Mw.16,Is
+imulzu A - m4 69 r z v6 - apx Rw,Mw.16,Izw
+pushp L - - 50 o - W2q - apx Oq
+popp L - - 58 o - W2q - apx Oq
+hreset L f3 3a f0 fC0 b - - hreset Ib
+pconfig L - 0f 01 fC5 - - - pconfig -
+encls L - 0f 01 fCF - - - sgx -
+enclu L - 0f 01 fD7 - - - sgx -
+enclv L - 0f 01 fC0 - - - sgx -
+prefetchit0 L - 0f 18 7 - - - prefetchi Mm.0
+prefetchit1 L - 0f 18 6 - - - prefetchi Mm.0
+aadd L - 38 fc r - - - raoint Mm.%,R%
+aand L 66 38 fc r - - - raoint Mm.%,R%
+aor L f2 38 fc r - - - raoint Mm.%,R%
+axor L f3 38 fc r - - - raoint Mm.%,R%
+cmpoxadd V 66 38 e0 r - - - cmpccxadd Mm.%,R%,V%
+cmpnoxadd V 66 38 e1 r - - - cmpccxadd Mm.%,R%,V%
+cmpbxadd V 66 38 e2 r - - - cmpccxadd Mm.%,R%,V%
+cmpnbxadd V 66 38 e3 r - - - cmpccxadd Mm.%,R%,V%
+cmpzxadd V 66 38 e4 r - - - cmpccxadd Mm.%,R%,V%
+cmpnzxadd V 66 38 e5 r - - - cmpccxadd Mm.%,R%,V%
+cmpbexadd V 66 38 e6 r - - - cmpccxadd Mm.%,R%,V%
+cmpnbexadd V 66 38 e7 r - - - cmpccxadd Mm.%,R%,V%
+cmpsxadd V 66 38 e8 r - - - cmpccxadd Mm.%,R%,V%
+cmpnsxadd V 66 38 e9 r - - - cmpccxadd Mm.%,R%,V%
+cmppxadd V 66 38 ea r - - - cmpccxadd Mm.%,R%,V%
+cmpnpxadd V 66 38 eb r - - - cmpccxadd Mm.%,R%,V%
+cmplxadd V 66 38 ec r - - - cmpccxadd Mm.%,R%,V%
+cmpnlxadd V 66 38 ed r - - - cmpccxadd Mm.%,R%,V%
+cmplexadd V 66 38 ee r - - - cmpccxadd Mm.%,R%,V%
+cmpnlexadd V 66 38 ef r - - - cmpccxadd Mm.%,R%,V%
+wrmsrns L - 0f 01 fC6 - - - wrmsrns -
+rdmsrlist L f2 0f 01 fC6 - - - msrlist -
+wrmsrlist L f3 0f 01 fC6 - - - msrlist -
+lkgs L f2 0f 00 6 - - - lkgs Mw.16
+xresldtrk L f2 0f 01 fE9 - - - tsxldtrk -
+xsusldtrk L f2 0f 01 fE8 - - - tsxldtrk -
+invlpgb L - 0f 01 fFE - - - invlpgb -
+tlbsync L - 0f 01 fFF - - - invlpgb -
+rmpadjust L f3 0f 01 fFE - - - sevsnp -
+rmpupdate L f2 0f 01 fFE - - - sevsnp -
+psmash L f3 0f 01 fFF - - - sevsnp -
+pvalidate L f2 0f 01 fFF - - - sevsnp -
+rmpquery L f3 0f 01 fFD - - - sevsnp -
+eretu L f3 0f 01 fCA - - - fred -
+erets L f2 0f 01 fCA - - - fred -
+ptwrite L f3 0f ae 4 - - - ptwrite M%

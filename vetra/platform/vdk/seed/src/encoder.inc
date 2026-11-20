@@ -171,13 +171,11 @@ prim_enc_encode:
     jnz   .Lenc_l_norex
     # REX2 (D5 payload) when a register number is 16..31: payload M0 R4 X4 B4 W R3 X3 B3
     xor   r15d, r15d
-    test  byte ptr [rbx + 9], 8
-    jnz   .Lenc_l_r2_forced
     movzx eax, byte ptr [rbx + 4]
     test  eax, eax
-    jz    .Lenc_l_rexpath
+    jz    .Lenc_l_r2_nomod
     cmp   eax, 4
-    je    .Lenc_l_rexpath
+    je    .Lenc_l_r2_nomod
     cmp   eax, 1
     jne   .Lenc_l_r2_rm
     movzx eax, byte ptr [r12]
@@ -230,9 +228,10 @@ prim_enc_encode:
     or    r15d, eax
 .Lenc_l_r2_done:
     test  byte ptr [rbx + 9], 8
-    jnz   .Lenc_l_r2_forced
+    jnz   .Lenc_l_r2_w
     test  r15d, 0x70
     jz    .Lenc_l_rexpath
+.Lenc_l_r2_w:
     mov   eax, ecx
     and   eax, 1
     shl   eax, 3
@@ -247,6 +246,9 @@ prim_enc_encode:
     inc   rdi
     xor   r15d, r15d
     jmp   .Lenc_l_nomap
+.Lenc_l_r2_nomod:
+    test  byte ptr [rbx + 9], 8
+    jnz   .Lenc_l_r2_done
 .Lenc_l_rexpath:
     xor   r15d, r15d
     mov   eax, ecx
@@ -927,9 +929,16 @@ prim_enc_encode:
     je    .Lenc_i_8
     cmp   eax, 5
     je    .Lenc_i_z
+    cmp   eax, 11
+    je    .Lenc_i_sfx
     cmp   eax, 9
     je    .Lenc_i_2
     jmp   .Lenc_i_emit
+.Lenc_i_sfx:
+    mov   al, byte ptr [rbx + 5]
+    mov   byte ptr [rdi], al
+    inc   rdi
+    jmp   .Lenc_done
 .Lenc_i_rel:
     mov   ecx, 4
     cmp   byte ptr [r12 + 11], 2

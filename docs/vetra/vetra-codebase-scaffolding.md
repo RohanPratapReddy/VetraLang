@@ -295,7 +295,7 @@ vetra/
 │   ├── vdk/seed/                                # BUILT: the assembly seed compiler for the primitive language (no C/Rust/Python/LLVM)
 │   │   ├── primitive_x86_64.asm                 # BUILT (Linux): x86-64 primitive compiler, GNU as Intel syntax, one unit of .include parts (Win64/macOS output: not built)
 │   │   ├── src/                                 # BUILT: 18 parts (.inc): definitions entry syscalls diagnostics arena strings hash lexer symbols emitter expressions statements declarations intrinsics elf_writer output debug_dump selftest
-│   │   │                                        # BUILT: + encoder.inc (data-driven x86-64 encoder core: legacy REX VEX EVEX), encoder_tables.inc (GENERATED, 4333 forms), emitter_forms.inc + emitter_forms_data.inc (GENERATED, 93 construct classes), encoder_driver.inc (enctest variant)
+│   │   │                                        # BUILT: + encoder.inc (data-driven x86-64 encoder core: legacy REX VEX EVEX), encoder_tables.inc (GENERATED, 4915 forms), emitter_forms.inc + emitter_forms_data.inc (GENERATED, 93 construct classes), encoder_driver.inc (enctest variant)
 │   │   ├── INTERFACES.md                        # BUILT: module contract
 │   │   ├── README.md                            # BUILT: decisions and deviations
 │   │   ├── VERSION                              # BUILT: release version
