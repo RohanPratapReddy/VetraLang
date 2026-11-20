@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : the small tests of platform/vdk/src (layout, catalog, pipeline, linktools, workflow and status vectors). Builds the bootstrap compiler from the committed unit unless BOOT_COMPILER names a ready one. Path A only.
+# run.sh : the small tests of platform/vdk (layout, catalog, pipeline, linktools, workflow and status vectors). Builds the bootstrap compiler from the committed unit unless BOOT_COMPILER names a ready one. Path A only.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 export LC_ALL=C

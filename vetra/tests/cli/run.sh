@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : small checks of the `vetra` executable (cli/src): version, help, vbf verify and inspect, usage errors (exit 2), JSON shape, make subset.
+# run.sh : small checks of the `vetra` executable (cli): version, help, vbf verify and inspect, usage errors (exit 2), JSON shape, make subset.
 # Added: bindings of build, run, test, pkg (incl. facades), debug, checkpoint and vvm (usage rules, stubs).
 # Environment: BOOT_COMPILER (a ready compiler, skips the build), ARENA_MB. Exit 0 when every case passes.
 HERE=$(cd "$(dirname "$0")" && pwd)

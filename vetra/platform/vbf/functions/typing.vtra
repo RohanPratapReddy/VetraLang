@@ -1,0 +1,274 @@
+$lang: 1;
+# typing.vtra : the result type of every instruction and the typing rules of check 12 (doc 6, doc 13 V12.xx, V9.03, V9.04) over a decoded
+# body. Types are row ids of the module pool (structural equality is id equality: the table has no duplicates and derived types are
+# interned by vbf_ty_intern_*).
+#
+#   vbf_infer(&VbfModule m, &VbfBody b, uint64 ii, uint64 canonical, &uint64 rt, &VbfDiag d) -> int64
+#         instruction ii of the body (operands already stored); status 0, *rt the result type id or VBF_NO_TYPE for no result;
+#         status 1 with the failure in d (b.cur_bb and b.cur_ii give the position)
+
+$import: ../pools;
+$import: ../operations;
+$import: ./shape;
+
+$fn:"vbf_tf"(&VbfDiag d, &VbfBody b, str check, str rule, str detail) -> int64 {
+    $ret vbf_fail_at(d, check, rule, detail, b.uid as int64, b.cur_bb as int64, b.cur_ii as int64);
+}
+
+# operand k of the instruction starting at operand index ia
+$fn:"vbf_ox"(&VbfBody b, uint64 ia, uint64 k) -> int64 { $ret b.a_x[ia + k]; }
+$fn:"vbf_ovt"(&VbfBody b, uint64 ia, uint64 k) -> uint64 { $ret b.vt[b.a_x[ia + k] as uint64] as uint64; }
+
+$fn:"vbf_int_or_ptr"(&VbfModule m, uint64 t) -> bool {
+    $ret m.ty_tag[t] == 1 || m.ty_tag[t] == 3 || m.ty_tag[t] == 14;
+}
+
+# index operand of a gep: an integer of width at most 64 or intptr
+$fn:"vbf_index_ok"(&VbfModule m, uint64 t) -> bool {
+    $ret (m.ty_tag[t] == 1 && m.ty_a[t] <= 64) || m.ty_tag[t] == 14;
+}
+
+$fn:"vbf_imm_bad"(&VbfModule m, &VbfBody b, uint64 t, int64 v, str rule, &VbfDiag d) -> int64 {
+    $if (!vbf_op_imm_fits(vbf_ty_width(m, t), v)) { $ret vbf_tf(d, b, "typing", rule, "immediate is not representable in the operand type"); }
+    $ret 0;
+}
+
+$fn:"vbf_infer_arith"(&VbfModule m, &VbfBody b, uint64 op, uint64 ia, &uint64 rt, &VbfDiag d) -> int64 {
+    $var: uint64 v0 <- 0;
+    $var: uint64 v1 <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 s <- 0;
+    v0 <- vbf_ovt(b, ia, 0);
+    $if (op == 0x2F || op == 0x43) {
+        $if (m.ty_tag[v0] != 1) { $ret vbf_tf(d, b, "typing", "V12.02", "integer operand required"); }
+        *rt <- v0; $ret 0;
+    }
+    $if (op >= 0xC3 && op <= 0xCF) {
+        $if (m.ty_tag[v0] != 1) { $ret vbf_tf(d, b, "typing", "V12.02", "integer operand required"); }
+        $if (vbf_imm_bad(m, b, v0, b.a_x[ia + 1], "V9.03", d) != 0) { $ret 1; }
+        *rt <- v0; $ret 0;
+    }
+    v1 <- vbf_ovt(b, ia, 1);
+    $if (op >= 0x58 && op <= 0x61) {
+        $if (v0 != v1 || !vbf_int_or_ptr(m, v0)) { $ret vbf_tf(d, b, "typing", "V12.01", "icmp operands must be equal integer or pointer types"); }
+        *rt <- vbf_ty_intern_int(m, 1); $ret 0;
+    }
+    $if (op == 0x63) {
+        $if (v0 != vbf_ty_intern_int(m, 1)) { $ret vbf_tf(d, b, "typing", "V12.02", "select condition must be i1"); }
+        $if (v1 != vbf_ovt(b, ia, 2)) { $ret vbf_tf(d, b, "typing", "V12.01", "select arms differ"); }
+        *rt <- v1; $ret 0;
+    }
+    $if (v0 != v1 || m.ty_tag[v0] != 1) { $ret vbf_tf(d, b, "typing", "V12.01", "operands must be equal integer types"); }
+    *rt <- v0;
+    $ret 0;
+}
+
+$fn:"vbf_infer_conv"(&VbfModule m, &VbfBody b, uint64 op, uint64 ia, &uint64 rt, &VbfDiag d) -> int64 {
+    $var: uint64 t <- b.a_x[ia] as uint64;
+    $var: uint64 s <- vbf_ovt(b, ia, 1);
+    $var: uint64 st <- m.ty_tag[s] as uint64;
+    $var: uint64 tt <- m.ty_tag[t] as uint64;
+    $if ((st != 1 && st != 14) || (tt != 1 && tt != 14)) { $ret vbf_tf(d, b, "typing", "V12.07", "conversion between integer types (or intptr) only"); }
+    $if (tt == 14 || st == 14) {
+        $if (op == 0x78 && tt == 14) { $ret vbf_tf(d, b, "typing", "V12.07", "trunc to intptr"); }
+        *rt <- t; $ret 0;
+    }
+    $if (op == 0x78 && !(m.ty_a[t] < m.ty_a[s])) { $ret vbf_tf(d, b, "typing", "V12.07", "trunc to a wider or equal type"); }
+    $if (op != 0x78 && !(m.ty_a[t] > m.ty_a[s])) { $ret vbf_tf(d, b, "typing", "V12.07", "extension to a narrower or equal type"); }
+    *rt <- t;
+    $ret 0;
+}
+
+$fn:"vbf_infer_mem"(&VbfModule m, &VbfBody b, uint64 op, uint64 ia, uint64 canonical, &uint64 rt, &VbfDiag d) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 pe <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 ix <- 0;
+    *rt <- VBF_NO_TYPE;
+    $if (op == 0x88 || op == 0xAA) {
+        $if (op == 0xAA) { p <- vbf_ovt(b, ia, 0); } $else { p <- vbf_ovt(b, ia, 1); }
+        $if (m.ty_tag[p] != 3) { $ret vbf_tf(d, b, "typing", "V12.11", "load through a non-pointer"); }
+        pe <- m.ty_a[p];
+        $if (!vbf_ty_is_sized(m, pe)) { $ret vbf_tf(d, b, "typing", "V12.11", "load of an unsized pointee"); }
+        $if (op == 0xAA) { *rt <- pe; $ret 0; }
+        t <- b.a_x[ia] as uint64;
+        $if (canonical != 0 && t == pe && b.a_x[ia + 2] == 0x0F) { $ret vbf_tf(d, b, "opcode", "V2-02", "load with t equal to the pointee and m 0x0F must be load.n"); }
+        *rt <- t; $ret 0;
+    }
+    $if (op == 0x89 || op == 0xAB) {
+        p <- vbf_ovt(b, ia, 1);
+        $if (m.ty_tag[p] != 3) { $ret vbf_tf(d, b, "typing", "V12.11", "store through a non-pointer"); }
+        pe <- m.ty_a[p];
+        $if (op == 0xAB && (!vbf_ty_is_sized(m, pe) || pe != vbf_ovt(b, ia, 0))) { $ret vbf_tf(d, b, "typing", "V12.11", "store.n value type differs from the pointee"); }
+        $if (m.ty_tag[vbf_ovt(b, ia, 0)] == 9 || m.ty_tag[vbf_ovt(b, ia, 0)] == 10) { $ret vbf_tf(d, b, "typing", "V12.02", "store of void"); }
+        $if (op == 0x89 && canonical != 0 && pe == vbf_ovt(b, ia, 0) && b.a_x[ia + 2] == 0x0F) { $ret vbf_tf(d, b, "opcode", "V2-02", "store with m 0x0F must be store.n"); }
+        $ret 0;
+    }
+    $if (op == 0xAC) {
+        p <- vbf_ovt(b, ia, 0);
+        $if (m.ty_tag[p] != 3) { $ret vbf_tf(d, b, "typing", "V12.16", "store.i needs a pointer to an integer of width at most 64"); }
+        pe <- m.ty_a[p];
+        $if (m.ty_tag[pe] != 1 || m.ty_a[pe] > 64) { $ret vbf_tf(d, b, "typing", "V12.16", "store.i needs a pointer to an integer of width at most 64"); }
+        $ret vbf_imm_bad(m, b, pe, b.a_x[ia + 1], "V9.03", d);
+    }
+    $if (op == 0x8A || op == 0xAD) {
+        p <- vbf_ovt(b, ia, 0);
+        $if (m.ty_tag[p] != 3) { $ret vbf_tf(d, b, "typing", "V12.12", "gep.field on a non-pointer"); }
+        $if (op == 0xAD) { s <- m.ty_a[p]; u <- b.a_x[ia + 1] as uint64; }
+        $else { s <- b.a_x[ia + 1] as uint64; u <- b.a_x[ia + 2] as uint64; }
+        $if (m.ty_tag[s] != 7) { $ret vbf_tf(d, b, "typing", "V12.12", "gep.field needs a struct pointee"); }
+        $if (u >= m.ty_c[s]) { $ret vbf_tf(d, b, "typing", "V12.12", "field index out of range"); }
+        $if (op == 0x8A && canonical != 0 && s == m.ty_a[p]) { $ret vbf_tf(d, b, "opcode", "V2-02", "gep.field with t equal to the pointee must be gep.field.p"); }
+        *rt <- vbf_ty_intern_ptr(m, m.pool[m.ty_d[s] + u], m.ty_b[p]); $ret 0;
+    }
+    $if (op == 0xAE || op == 0xAF) {
+        p <- vbf_ovt(b, ia, 0);
+        $if (m.ty_tag[p] != 3 || !vbf_ty_is_sized(m, m.ty_a[p])) { $ret vbf_tf(d, b, "typing", "V12.11", "gep.elem.p needs a pointer to a sized pointee"); }
+        $if (!vbf_index_ok(m, vbf_ovt(b, ia, 1))) { $ret vbf_tf(d, b, "typing", "V12.02", "index must be an integer of width at most 64 or intptr"); }
+        *rt <- p; $ret 0;
+    }
+    $if (op == 0x8B || op == 0xBA) {
+        p <- vbf_ovt(b, ia, 0);
+        $if (m.ty_tag[p] != 3) { $ret vbf_tf(d, b, "typing", "V12.02", "gep.elem on a non-pointer"); }
+        $if (!vbf_index_ok(m, vbf_ovt(b, ia, 2))) { $ret vbf_tf(d, b, "typing", "V12.02", "index must be an integer of width at most 64 or intptr"); }
+        t <- b.a_x[ia + 1] as uint64;
+        $if (op == 0x8B && canonical != 0 && t == m.ty_a[p]) { $ret vbf_tf(d, b, "opcode", "V2-02", "gep.elem with t equal to the pointee must be a compact form"); }
+        *rt <- vbf_ty_intern_ptr(m, t, m.ty_b[p]); $ret 0;
+    }
+    $if (op == 0xBB) {
+        s <- vbf_ovt(b, ia, 0); u <- b.a_x[ia + 1] as uint64;
+        $if (m.ty_tag[s] == 7) {
+            $if (u >= m.ty_c[s]) { $ret vbf_tf(d, b, "typing", "V12.15", "extract index out of range"); }
+            *rt <- m.pool[m.ty_d[s] + u]; $ret 0;
+        }
+        $if (m.ty_tag[s] == 6) {
+            $if (u >= m.ty_b[s]) { $ret vbf_tf(d, b, "typing", "V12.15", "extract index out of range"); }
+            *rt <- m.ty_a[s]; $ret 0;
+        }
+        $ret vbf_tf(d, b, "typing", "V12.15", "extract of a non-aggregate");
+    }
+    $if (op == 0xBC) {
+        s <- vbf_ovt(b, ia, 0); u <- b.a_x[ia + 2] as uint64;
+        $if (m.ty_tag[s] == 7) {
+            $if (u >= m.ty_c[s] || vbf_ovt(b, ia, 1) != m.pool[m.ty_d[s] + u]) { $ret vbf_tf(d, b, "typing", "V12.15", "insert index or value type mismatch"); }
+        } $else $if (m.ty_tag[s] == 6) {
+            $if (u >= m.ty_b[s] || vbf_ovt(b, ia, 1) != m.ty_a[s]) { $ret vbf_tf(d, b, "typing", "V12.15", "insert index or value type mismatch"); }
+        } $else {
+            $ret vbf_tf(d, b, "typing", "V12.15", "insert into a non-aggregate");
+        }
+        *rt <- s; $ret 0;
+    }
+    $if (op == 0xBD) {
+        $if (vbf_ovt(b, ia, 0) != vbf_ovt(b, ia, 1) || m.ty_tag[vbf_ovt(b, ia, 0)] != 1) { $ret vbf_tf(d, b, "typing", "V12.13", "bounds operands must be integers of one type"); }
+        $ret 0;
+    }
+    $if (op == 0xBE) {
+        $if (vbf_ovt(b, ia, 0) != vbf_ty_intern_int(m, 1)) { $ret vbf_tf(d, b, "typing", "V12.14", "trap.if operand must be i1"); }
+        $if (b.a_x[ia + 1] < 1 || b.a_x[ia + 1] > 11) { $ret vbf_tf(d, b, "typing", "V12.10", "trap reason outside 1..11"); }
+        $ret 0;
+    }
+    $if (op == 0xBF) {
+        p <- vbf_ovt(b, ia, 1);
+        $if (m.ty_tag[p] != 3) { $ret vbf_tf(d, b, "typing", "V12.18", "ptrcast of a non-pointer"); }
+        *rt <- vbf_ty_intern_ptr(m, b.a_x[ia] as uint64, m.ty_b[p]); $ret 0;
+    }
+    $if (op == 0x90) {
+        t <- b.a_x[ia] as uint64;
+        $if (!vbf_ty_is_sized(m, t)) { $ret vbf_tf(d, b, "typing", "V12.02", "alloca of an unsized type"); }
+        *rt <- vbf_ty_intern_ptr(m, t, 0); $ret 0;
+    }
+    $ret vbf_tf(d, b, "opcode", "V9.05", "operation not handled by this library");
+}
+
+$fn:"vbf_infer_control"(&VbfModule m, &VbfBody b, uint64 op, uint64 ia, &uint64 rt, &VbfDiag d) -> int64 {
+    $var: uint64 rty <- m.ty_b[m.ent_type[b.uid]];
+    *rt <- VBF_NO_TYPE;
+    $if (op == 0x00) {
+        $if (m.ty_tag[rty] == 9) { $ret vbf_tf(d, b, "opcode", "V9.04", "ret with an operand in a void function"); }
+        $if (vbf_ovt(b, ia, 0) != rty) { $ret vbf_tf(d, b, "opcode", "V9.04", "ret type differs from the function result"); }
+        $ret 0;
+    }
+    $if (op == 0x0B) {
+        $if (m.ty_tag[rty] != 9) { $ret vbf_tf(d, b, "opcode", "V9.04", "ret.void in a non-void function"); }
+        $ret 0;
+    }
+    $if (op == 0x0C) {
+        $if (m.ty_tag[rty] != 1 || m.ty_a[rty] > 64) { $ret vbf_tf(d, b, "opcode", "V9.04", "ret.i needs an integer result type of width at most 64"); }
+        $ret vbf_imm_bad(m, b, rty, b.a_x[ia], "V9.03", d);
+    }
+    $if (op == 0x02) {
+        $if (vbf_ovt(b, ia, 0) != vbf_ty_intern_int(m, 1)) { $ret vbf_tf(d, b, "typing", "V12.01", "brif condition must be i1"); }
+        $ret 0;
+    }
+    $if (op >= 0xF2 && op <= 0xFB) {
+        $if (m.ty_tag[vbf_ovt(b, ia, 0)] != 1) { $ret vbf_tf(d, b, "typing", "V12.01", "brcmp immediate form needs an integer operand"); }
+        $ret vbf_imm_bad(m, b, vbf_ovt(b, ia, 0), b.a_x[ia + 1], "V9.03", d);
+    }
+    $if (op >= 0xE8 && op <= 0xF1) {
+        $if (vbf_ovt(b, ia, 0) != vbf_ovt(b, ia, 1) || !vbf_int_or_ptr(m, vbf_ovt(b, ia, 0))) { $ret vbf_tf(d, b, "typing", "V12.01", "brcmp operands must be equal integer or pointer types"); }
+        $ret 0;
+    }
+    $if (op == 0x09) {
+        $if (b.a_x[ia] < 1 || b.a_x[ia] > 11) { $ret vbf_tf(d, b, "typing", "V12.10", "trap reason outside 1..11"); }
+        $ret 0;
+    }
+    $ret 0;
+}
+
+$fn:"vbf_infer"(&VbfModule m, &VbfBody b, uint64 ii, uint64 canonical, &uint64 rt, &VbfDiag d) -> int64 {
+    $var: uint64 op <- b.i_op[ii] as uint64;
+    $var: uint64 ia <- b.i_arg[ii] as uint64;
+    $var: uint64 t <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 ft <- 0;
+    $var: uint64 st <- 0;
+    *rt <- VBF_NO_TYPE;
+    $if (op == 0x10) {
+        t <- b.a_x[ia] as uint64;
+        $if (m.ty_tag[t] != 1 || m.ty_a[t] > 64) { $ret vbf_tf(d, b, "typing", "V12.17", "iconst type must be an integer of width at most 64"); }
+        $if (vbf_imm_bad(m, b, t, b.a_x[ia + 1], "V12.17", d) != 0) { $ret 1; }
+        $if (canonical != 0 && (m.ty_a[t] == 8 || m.ty_a[t] == 16 || m.ty_a[t] == 32 || m.ty_a[t] == 64)) { $ret vbf_tf(d, b, "opcode", "V2-02", "iconst of a compact width must use the compact form"); }
+        *rt <- t; $ret 0;
+    }
+    $if (op >= 0x18 && op <= 0x1B) {
+        t <- vbf_ty_intern_int(m, 8 <&s (op - 0x18));
+        $if (vbf_imm_bad(m, b, t, b.a_x[ia], "V12.17", d) != 0) { $ret 1; }
+        *rt <- t; $ret 0;
+    }
+    $if (op == 0x1C) { *rt <- vbf_ty_intern_simple(m, 14); $ret 0; }
+    $if (op == 0x13) {
+        t <- b.a_x[ia] as uint64;
+        $if (!vbf_ty_is_sized(m, t)) { $ret vbf_tf(d, b, "typing", "V12.02", "zero of an unsized type"); }
+        *rt <- t; $ret 0;
+    }
+    $if (op == 0x15) { $ret vbf_tf(d, b, "opcode", "V9.05", "gaddr is not handled by this library"); }
+    $if (op == 0x16) {
+        x <- b.a_x[ia] as uint64;
+        $if (x >= m.nent || (m.ent_kind[x] != 0 && m.ent_kind[x] != 8)) { $ret vbf_tf(d, b, "typing", "V12.02", "faddr of a non-function entity"); }
+        *rt <- vbf_ty_intern_ptr(m, m.ent_type[x], 2); $ret 0;
+    }
+    $if (op == 0xC0) {
+        x <- b.a_x[ia] as uint64;
+        $if (x >= m.nent || (m.ent_kind[x] != 0 && m.ent_kind[x] != 8 && m.ent_kind[x] != 10)) { $ret vbf_tf(d, b, "decl", "V7.02", "call of a non-function entity"); }
+        ft <- m.ent_type[x];
+        $if (b.a_y[ia + 1] != m.ty_a[ft] as int64) { $ret vbf_tf(d, b, "typing", "V12.04", "call argument count differs from the callee"); }
+        k <- 0;
+        $while (k < m.ty_a[ft]) {
+            $if (b.vt[b.lpool[b.a_x[ia + 1] as uint64 + k] as uint64] as uint64 != m.pool[m.ty_d[ft] + k]) { $ret vbf_tf(d, b, "typing", "V12.04", "call argument type differs from the parameter"); }
+            k += 1;
+        }
+        $if (m.ty_tag[m.ty_b[ft]] != 9) { *rt <- m.ty_b[ft]; }
+        $ret 0;
+    }
+    $if (op == 0x00 || op == 0x01 || op == 0x02 || op == 0x04 || op == 0x09 || op == 0x0B || op == 0x0C || (op >= 0xE8 && op <= 0xFB)) {
+        $ret vbf_infer_control(m, b, op, ia, rt, d);
+    }
+    $if (op == 0x78 || op == 0x79 || op == 0x7A) { $ret vbf_infer_conv(m, b, op, ia, rt, d); }
+    $if (op == 0x88 || op == 0x89 || op == 0x8A || op == 0x8B || op == 0x90 || (op >= 0xAA && op <= 0xAF) || (op >= 0xBA && op <= 0xBF)) {
+        $ret vbf_infer_mem(m, b, op, ia, canonical, rt, d);
+    }
+    $ret vbf_infer_arith(m, b, op, ia, rt, d);
+}

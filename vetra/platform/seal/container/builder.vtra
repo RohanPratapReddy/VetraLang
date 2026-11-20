@@ -1,0 +1,83 @@
+$lang: 4;
+# builder.vtra : seal_build, the container of docs/platform/seal/3 from a SealSpec and a VBF payload held in memory (one encrypted section,
+# one signature record, one key wrap record). Randomness (container id, content key, ephemeral secret, nonce prefix) is supplied by the caller in the spec.
+# scratch holds 23 bytes of signature tag and the manifest (at least 2048 bytes); out must hold the container.
+$import: $cr::core;
+$import: $cr::hash_kdf;
+$import: $cr::dh_ecc;
+$import: $sl::design;
+$import: ./layout;
+$import: ./records;
+$import: ./manifest;
+
+$fn:"seal_container_size"(uint64 meta_len, uint64 stored) -> uint64 {
+    $ret seal_align(meta_len + stored, 16) + 32;
+}
+
+$fn:"seal_build"(&SealSpec s, &[uint8] payload, &[uint8] out, &[uint8] scratch, &uint64 out_len) -> int64 {
+    $var: Arr[uint8:32] skey;
+    $var: Arr[uint8:32] kc;
+    $var: Arr[uint8:32] zero;
+    $var: Arr[uint8:32] pts;
+    $var: Arr[uint8:32] cts;
+    $var: Arr[uint8:32] msha;
+    $var: Arr[uint8:64] sig;
+    $var: Arr[uint8:32] eph;
+    $var: Arr[uint8:48] wrapped;
+    $var: Arr[uint8:16] kid;
+    $var: SealHeader h;
+    $var: uint64 stored <- 0;
+    $var: uint64 ml <- 0;
+    $var: uint64 meta <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 tr <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (payload.len < 96 || scratch.len < 2048) { $ret ERR_SEAL_INTERNAL; }
+    $if (s.seg_log < 12 || s.seg_log > 24 || s.product_id_len > 64 || s.version_len > 32 || s.toolchain_len > 64 || s.triple_len > 64) { $ret ERR_SEAL_INTERNAL; }
+    $while (i < 32) { zero[i] <- 0; i += 1; }
+    stored <- seal_stored_len(payload.len, s.seg_log);
+    st <- seal_section_key(s.container_id[0:16], s.content_key[0:32], s.section_id, 1, skey[0:32]);
+    $if (st != 0) { $ret ERR_SEAL_INTERNAL; }
+    seal_key_commit(s.container_id[0:16], s.content_key[0:32], kc[0:32]);
+    # the manifest length does not depend on the hash values: write it once with zero hashes, fix the layout, write it again
+    ml <- seal_manifest_write(s, payload, zero[0:32], zero[0:32], kc[0:32], stored, scratch, 23) - 23;
+    h.major <- 1; h.minor <- 0; h.suite <- 1; h.flags <- 1;
+    h.manifest_off <- 64;
+    h.manifest_len <- ml;
+    h.sig_off <- seal_align(64 + ml, 64);
+    h.sig_len <- 112;
+    h.wrap_off <- seal_align(h.sig_off + 112, 64);
+    h.wrap_len <- 104;
+    h.sect_off <- seal_align(h.wrap_off + 104, 64);
+    h.sect_len <- 32;
+    meta <- seal_align(h.sect_off + 32, 64);
+    h.meta_len <- meta;
+    h.sig_count <- 1; h.wrap_count <- 1; h.section_count <- 1; h.rwrap_count <- 0;
+    total <- seal_container_size(meta, stored);
+    $if (out.len < total) { secure_zero_u8(skey[0:32]); $ret ERR_SEAL_INTERNAL; }
+    i <- 0;
+    $while (i < total) { out[i] <- 0; i += 1; }
+    st <- seal_section_seal(skey[0:32], s.nonce_prefix[0:16], s.container_id[0:16], s.section_id, s.seg_log, payload, out[meta:meta + stored]);
+    secure_zero_u8(skey[0:32]);
+    $if (st != 0) { $ret st; }
+    hash_oneshot(HashAlg::Sha256, payload, pts[0:32]);
+    hash_oneshot(HashAlg::Sha256, out[meta:meta + stored], cts[0:32]);
+    seal_manifest_write(s, payload, pts[0:32], cts[0:32], kc[0:32], stored, scratch, 23);
+    seal_tag_manifest(scratch, 0);
+    hash_oneshot(HashAlg::Sha256, scratch[23:23 + ml], msha[0:32]);
+    st <- ed25519_sign(s.signer_sk[0:64], scratch[0:23 + ml], sig[0:64]);
+    $if (st != 0) { $ret ERR_SEAL_KEYSTORE_UNAVAILABLE; }
+    st <- seal_wrap_make(s.eph_secret[0:32], s.recipient_pk[0:32], s.container_id[0:16], msha[0:32], s.content_key[0:32], eph[0:32], wrapped[0:48]);
+    $if (st != 0) { $ret st; }
+    seal_key_id(s.recipient_pk[0:32], kid[0:16]);
+    seal_copy(out, 64, scratch[23:23 + ml]);
+    seal_sig_record_put(out, h.sig_off, 1, s.signer_sk[32:64], sig[0:64]);
+    seal_wrap_record_put(out, h.wrap_off, kid[0:16], eph[0:32], wrapped[0:48]);
+    seal_sect_entry_put(out, h.sect_off, s.section_id, 1, 65535, 0, meta, stored, seal_seg_count(payload.len, s.seg_log));
+    seal_header_put(out[0:64], &h);
+    tr <- seal_align(meta + stored, 16);
+    seal_trailer_put(out, tr, 0, tr);
+    *out_len <- total;
+    $ret 0;
+}

@@ -1,0 +1,67 @@
+$lang: 1;
+# approval.vtra : the dual control approval object and the audit hash chain step (docs/platform/seal/18 section 5, 20 section 9).
+#   file (186 bytes): magic 56444150520d0a1a, version(u16, 1), rec_id(16), plain_core_hash(32), requester_key_id(16), approver_key(32), approved_at(u64), expires_at(u64), signature(64)
+#   signature: Ed25519 over "vetra-dcvbf/v1/approval\0" || the 114 body bytes (version through expires_at) by approver_key
+#   vc_approval_encode_body(out, rec_id16, hash32, requester_kid16, approver_key32, approved_at, expires_at, &n) -> status   (n is 114)
+#   vc_approval_sign(body, approver_sk64, out, &n) -> status
+#   vc_approval_verify(f, now) -> status       structure (VC_E_MALFORMED), signature (VC_E_SIGNATURE_INVALID), VC_E_NOT_YET_VALID, VC_E_EXPIRED (the object lives while approved_at <= now < expires_at)
+#   vc_approval_matches(f, rec_id16, hash32, requester_kid16) -> bool
+#   vc_audit_link(prev32, record, out32)       hash chain step: SHA-256(prev || record)
+$import: $vc::errors::codes;
+$import: $vc::format::bytes;
+$import: $vc::format::signing;
+$import: $vc::format::cert;
+
+$fn:"vc_approval_encode_body"(&[uint8] out, &[uint8] rec, &[uint8] hash, &[uint8] rkid, &[uint8] akey, uint64 at, uint64 exp, &uint64 n) -> int64 {
+    $var: uint64 p <- 0;
+    $if (out.len < 114 || exp <= at) { $ret VC_E_MALFORMED; }
+    vc_put16(out, 0, 1);
+    p <- vc_copy(out, 2, rec, 0, 16);
+    p <- vc_copy(out, p, hash, 0, 32);
+    p <- vc_copy(out, p, rkid, 0, 16);
+    p <- vc_copy(out, p, akey, 0, 32);
+    vc_put64(out, p, at);
+    vc_put64(out, p + 8, exp);
+    *n <- 114;
+    $ret VC_OK;
+}
+
+$fn:"vc_approval_sign"(&[uint8] body, &[uint8] sk, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:64] sig;
+    $var: uint64 p <- 0;
+    $var: int64 st <- 0;
+    $if (body.len != 114 || out.len < 186) { $ret VC_E_MALFORMED; }
+    st <- vc_sign_body(4, sk, body, sig[0:64]);
+    $if (st != 0) { $ret st; }
+    vc_unhex("56444150520d0a1a", out, 0);
+    p <- vc_copy(out, 8, body, 0, 114);
+    vc_copy(out, p, sig[0:64], 0, 64);
+    *n <- 186;
+    $ret VC_OK;
+}
+
+$fn:"vc_approval_verify"(&[uint8] f, uint64 now) -> int64 {
+    $var: Arr[uint8:8] m;
+    $var: int64 st <- 0;
+    $if (f.len != 186) { $ret VC_E_MALFORMED; }
+    vc_unhex("56444150520d0a1a", m[0:8], 0);
+    $if (vc_eq(f, 0, m[0:8], 0, 8) == false || vc_get16(f, 8) != 1) { $ret VC_E_MALFORMED; }
+    st <- vc_verify_body(4, f[74:106], f[8:122], f[122:186]);
+    $if (st != 0) { $ret st; }
+    $if (now < vc_get64(f, 106)) { $ret VC_E_NOT_YET_VALID; }
+    $if (now >= vc_get64(f, 114)) { $ret VC_E_EXPIRED; }
+    $ret VC_OK;
+}
+
+$fn:"vc_approval_matches"(&[uint8] f, &[uint8] rec, &[uint8] hash, &[uint8] rkid) -> bool {
+    $ret vc_eq(f, 10, rec, 0, 16) && vc_eq(f, 26, hash, 0, 32) && vc_eq(f, 58, rkid, 0, 16);
+}
+
+$fn:"vc_audit_link"(&[uint8] prev, &[uint8] record, &[uint8] out) {
+    $var: Arr[uint8:2048] m;
+    $var: uint64 p <- vc_copy(m[0:2048], 0, prev, 0, 32);
+    $if (record.len > 2000) { $ret; }
+    p <- vc_copy(m[0:2048], p, record, 0, record.len);
+    vc_sha256(m[0:p], out);
+    $ret;
+}

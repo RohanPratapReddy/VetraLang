@@ -21,7 +21,7 @@ Status words as in `std/core/hash/GAPS.md`.
 * The X25519 ladder runs all 255 iterations with `fe25519_cswap` (masks); the field is `fe25519_*` of math_rng (fixed loops over limbs, carries through `ct_lt_u64`). Inversion and the square root exponent are public constants.
 * Ed25519 signing: the base point multiplication is a fixed 256 step double-and-add with the complete unified addition law and a masked select (`ct_select_limbs_u64`); the nonce `r`, the scalar `a` and `k * a` never select a branch or an address. Reduction uses `bn_reduce_ct` (shift and subtract, fixed iterations).
 * Verification, decompression and the small order test handle public data and branch freely.
-* The language has no volatile access or taint checker: constant time is by construction and review only (see `crypto_core/GAPS.md`); wipes are plain stores.
+* The language has no volatile access or taint checker: constant time is by construction and review only (see `core/GAPS.md`); wipes are plain stores.
 
 ## Rigorous tests still to write (separate pass)
 

@@ -1,0 +1,35 @@
+$lang: 8;
+# lookup.vtra : subcommand lookup and exit status of `vetra dcvbf` (docs/platform/dcvbf/13 sections 1 and 10).
+#   dcv_cli_find(&[uint8] name) -> Option[uint64]            index in the command table
+#   dcv_cli_run_class(uint64 i) -> str                       "ASYNC" or "SYNC" (inspect and strip-recovery are SYNC)
+#   dcv_cli_exit(int64 code, bool signature_class) -> int64  DcvbfError exits 1; a signature, trust or revocation cause exits 65; zero is zero
+
+$import: ./commands;
+$import: $vbf::version;
+
+$fn:"dcv_cli_same"(&[uint8] a, str b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (k < a.len) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"dcv_cli_find"(&[uint8] name) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < dcv_cli_command_count()) {
+        $if (dcv_cli_same(name, dcv_cli_command_name(i))) { $ret Option[uint64]::Some(i); }
+        i += 1;
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn:"dcv_cli_run_class"(uint64 i) -> str {
+    $if (i == 1 || i == 6) { $ret "SYNC"; }
+    $ret "ASYNC";
+}
+
+$fn:"dcv_cli_exit"(int64 code, bool signature_class) -> int64 {
+    $if (code == 0) { $ret 0; }
+    $if (signature_class) { $ret 65; }
+    $ret 1;
+}

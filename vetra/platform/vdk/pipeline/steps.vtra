@@ -1,0 +1,67 @@
+$lang: 1;
+# steps.vtra : the compilation step map (docs/platform/vdk/3 section 2) and the compilation modes (section 8).
+#   vdk_step_count() -> uint64, vdk_step_row(uint64 i) -> str     rows `id|name|granularity|status`; ids run 0 to 12 with 8b (write of the portable module) after 8
+#       status is IMPLEMENTED, PARTIAL, DOCUMENTED or DESIGN
+#   vdk_step_find(str id) -> int64
+#   vdk_steps_for(str command) -> uint64                          how many rows of the map a command runs: check stops after step 5 (type, borrow and audit), emit-ir after 8,
+#                                                                 emit-asm after 9, the compile and build family runs all, others zero
+#   vdk_mode_count() -> uint64, vdk_mode_row(uint64 i) -> str      rows `mode|output|object writer`: AOT, bytecode, JIT, REPL
+$import: $vdk::layout::text;
+
+$fn:"vdk_step_count"() -> uint64 {
+    $ret 14;
+}
+
+$fn:"vdk_step_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "0|engine controls|whole unit, first|DOCUMENTED"; }
+        $case 1: { $ret "1|lex and parse|per file|IMPLEMENTED"; }
+        $case 2: { $ret "2|module graph and cycle check|per module closure|IMPLEMENTED"; }
+        $case 3: { $ret "3|name resolution and export surface|per module|PARTIAL"; }
+        $case 4: { $ret "4|type inference, trait resolution, constant evaluation|per function|IMPLEMENTED"; }
+        $case 5: { $ret "5|borrow, lifetime, constant-time, send and sync checking|per function|DOCUMENTED"; }
+        $case 6: { $ret "6|decorator and macro expansion, monomorphization|per instantiation|DOCUMENTED"; }
+        $case 7: { $ret "7|IR construction|per function|DOCUMENTED"; }
+        $case 8: { $ret "8|optimization|per function, module passes ordered|DOCUMENTED"; }
+        $case 9: { $ret "8b|portable module write (on request)|per module|DESIGN"; }
+        $case 10: { $ret "9|instruction selection, scheduling, register allocation|per function|DOCUMENTED"; }
+        $case 11: { $ret "10|emission and relocation|per codegen unit|DOCUMENTED"; }
+        $case 12: { $ret "11|link edit|only the final publish is whole-output|DOCUMENTED"; }
+        $case 13: { $ret "12|cache write-back|per artifact|DOCUMENTED"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_step_find"(str id) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 14) {
+        $if (vdk_field_is(vdk_step_row(i), 0, id)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+# rows run, counted from the start of the map
+$fn:"vdk_steps_for"(str command) -> uint64 {
+    $if (vdk_str_eq(command, "check")) { $ret 6; }
+    $if (vdk_str_eq(command, "emit-ir")) { $ret 9; }
+    $if (vdk_str_eq(command, "emit-asm")) { $ret 11; }
+    $if (vdk_item_in("compile,build,link,make", command)) { $ret 14; }
+    $ret 0;
+}
+
+$fn:"vdk_mode_count"() -> uint64 {
+    $ret 4;
+}
+
+$fn:"vdk_mode_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "AOT|native executable or library|file writers (ELF64, PE32+, Mach-O, device containers)"; }
+        $case 1: { $ret "bytecode|image for the machine|image writer"; }
+        $case 2: { $ret "JIT|machine code in write-xor-execute pages|in-memory writer"; }
+        $case 3: { $ret "REPL|tier-zero evaluation, then tier-up|in memory"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}

@@ -1,0 +1,65 @@
+$lang: 1;
+# tools.vtra : the implemented tools of the tree (docs/platform/vdk/2 section 10) with their statuses, and the closest-tool mapping of the portable families (section 3.5).
+#   vdk_tool_count() -> uint64, vdk_tool_row(uint64 i) -> str     rows `tool|location|role|exit statuses (comma list)`
+#   vdk_tool_find(str name) -> int64
+#   vdk_tool_exit_ok(str name, uint64 code) -> bool               the code is in the tool's list (the guest status of the image runner is any 0 to 255)
+#   vdk_jdk_count() -> uint64, vdk_jdk_row(uint64 i) -> str       rows `vetra tool|closest analogue|role`
+$import: $vdk::layout::text;
+$import: ./exits;
+
+$fn:"vdk_tool_count"() -> uint64 {
+    $ret 11;
+}
+
+$fn:"vdk_tool_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "primitive_x86_64|bootstrap/primitive|single-pass seed compiler to a static Linux executable|0,1,2"; }
+        $case 1: { $ret "bootstrap_compiler|bootstrap/src|the levelled compiler written in Vetra|0,1,2"; }
+        $case 2: { $ret "amalgam.sh|bootstrap/tools|joins part files into the committed unit, checks names and budget|0,1"; }
+        $case 3: { $ret "lint_names.sh|bootstrap/tools|naming law lint|0,1,2"; }
+        $case 4: { $ret "build_chain.sh|bootstrap|reproducible chain with byte comparison|0,1,2,7"; }
+        $case 5: { $ret "vmtool|engines/interpreter/unit|image toolbox and the integer-profile machine|0,1,65,66,67"; }
+        $case 6: { $ret "assemble.sh|engines/interpreter/tools|text form to image (awk plus sha256sum)|0,1"; }
+        $case 7: { $ret "check_layout.sh|tests/tools|layout check against the scaffolding tables|0,1,2"; }
+        $case 8: { $ret "cover.sh|tests/tools|coverage gate of the documents|0,1,2"; }
+        $case 9: { $ret "vtest.sh|tests/tools|generic module test harness|0,1,2"; }
+        $case 10: { $ret "stamp.awk|tests/tools|template expansion for concrete instances|0,1"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_tool_find"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 11) {
+        $if (vdk_field_is(vdk_tool_row(i), 0, name)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_tool_exit_ok"(str name, uint64 code) -> bool {
+    $var: int64 i <- vdk_tool_find(name);
+    $if (i < 0) { $ret false; }
+    $if (vdk_str_eq(name, "vmtool") && code <= 255) { $ret true; }
+    $ret vdk_list_has_num(vdk_field(vdk_tool_row(i as uint64), 3), code);
+}
+
+$fn:"vdk_jdk_count"() -> uint64 {
+    $ret 8;
+}
+
+$fn:"vdk_jdk_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "vetrac compile|javac|compile"; }
+        $case 1: { $ret "vetra run|java|launch"; }
+        $case 2: { $ret "vetra doc|javadoc|API documentation"; }
+        $case 3: { $ret "vetra seal|jarsigner|sign and verify build outputs"; }
+        $case 4: { $ret "vmtool dis|javap|disassemble an image"; }
+        $case 5: { $ret "vetra debug|jdb|command-line debugger"; }
+        $case 6: { $ret "vetra pkg tree|jdeps|dependency analysis"; }
+        $case 7: { $ret "vetra keys|keytool|key and trust management"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}

@@ -1,0 +1,78 @@
+$lang: 1;
+# signing.vtra : signature domain tags, Ed25519 over tag plus body, key ids, fingerprints and certificate ids (docs/platform/seal/12 sections 1 and 6, 15 section 2, 16 section 2).
+#   domain kinds: VC_DOMAIN_CERT (vetra-seal/v1/keycert) VC_DOMAIN_KEYID (vetra-seal/v1/keyid) VC_DOMAIN_REVOKE (vetra-seal/v1/revoke) VC_DOMAIN_CSR (vetra-vc/v1/csr) VC_DOMAIN_APPROVAL (vetra-dcvbf/v1/approval)
+#   vc_domain_put(out, kind) -> length written (the tag text and one NUL byte)
+#   vc_sign_body(kind, sk64, body, sig64) -> status     Ed25519(sk, tag || body); VC_E_KEY_UNAVAILABLE when the key fails, VC_E_MALFORMED when the body exceeds VC_MSG_MAX
+#   vc_verify_body(kind, pk32, body, sig64) -> status   VC_E_SIGNATURE_INVALID on any failure (strict verification of dh_ecc)
+#   vc_key_id(pk32, out16)   vc_fingerprint(pk32, out32)   vc_fingerprint_hex(pk32, out64)   vc_cert_id(file, out32)   vc_sha256(data, out32)
+$import: $vc::errors::codes;
+$import: $vc::format::bytes;
+$import: $cr::dh_ecc::edwards;
+$import: $cr::hash_kdf::alg;
+
+$const: uint64 VC_DOMAIN_CERT <- 0;
+$const: uint64 VC_DOMAIN_KEYID <- 1;
+$const: uint64 VC_DOMAIN_REVOKE <- 2;
+$const: uint64 VC_DOMAIN_CSR <- 3;
+$const: uint64 VC_DOMAIN_APPROVAL <- 4;
+$const: uint64 VC_MSG_MAX <- 8192;
+
+$fn:"vc_domain_put"(&[uint8] out, uint64 kind) -> uint64 {
+    $if (kind == 0) { $ret vc_unhex("76657472612d7365616c2f76312f6b65796365727400", out, 0); }
+    $if (kind == 1) { $ret vc_unhex("76657472612d7365616c2f76312f6b6579696400", out, 0); }
+    $if (kind == 2) { $ret vc_unhex("76657472612d7365616c2f76312f7265766f6b6500", out, 0); }
+    $if (kind == 3) { $ret vc_unhex("76657472612d76632f76312f63737200", out, 0); }
+    $ret vc_unhex("76657472612d64637662662f76312f617070726f76616c00", out, 0);
+}
+
+$fn:"vc_sha256"(&[uint8] data, &[uint8] out32) {
+    hash_oneshot(HashAlg::Sha256, data, out32);
+    $ret;
+}
+
+$fn:"vc_sign_body"(uint64 kind, &[uint8] sk, &[uint8] body, &[uint8] sig) -> int64 {
+    $var: Arr[uint8:8192] m;
+    $var: uint64 n <- 0;
+    $if (body.len + 40 > 8192) { $ret VC_E_MALFORMED; }
+    n <- vc_domain_put(m[0:8192], kind);
+    n <- vc_copy(m[0:8192], n, body, 0, body.len);
+    $if (ed25519_sign(sk, m[0:n], sig) != 0) { $ret VC_E_KEY_UNAVAILABLE; }
+    $ret VC_OK;
+}
+
+$fn:"vc_verify_body"(uint64 kind, &[uint8] pk, &[uint8] body, &[uint8] sig) -> int64 {
+    $var: Arr[uint8:8192] m;
+    $var: uint64 n <- 0;
+    $if (body.len + 40 > 8192) { $ret VC_E_MALFORMED; }
+    n <- vc_domain_put(m[0:8192], kind);
+    n <- vc_copy(m[0:8192], n, body, 0, body.len);
+    $if (ed25519_verify(pk, m[0:n], sig) != 0) { $ret VC_E_SIGNATURE_INVALID; }
+    $ret VC_OK;
+}
+
+$fn:"vc_fingerprint"(&[uint8] pk, &[uint8] out32) {
+    $var: Arr[uint8:64] m;
+    $var: uint64 n <- vc_domain_put(m[0:64], 1);
+    n <- vc_copy(m[0:64], n, pk, 0, 32);
+    hash_oneshot(HashAlg::Sha256, m[0:n], out32);
+    $ret;
+}
+
+$fn:"vc_key_id"(&[uint8] pk, &[uint8] out16) {
+    $var: Arr[uint8:32] h;
+    vc_fingerprint(pk, h[0:32]);
+    vc_copy(out16, 0, h[0:32], 0, 16);
+    $ret;
+}
+
+$fn:"vc_fingerprint_hex"(&[uint8] pk, &[uint8] out64) {
+    $var: Arr[uint8:32] h;
+    vc_fingerprint(pk, h[0:32]);
+    vc_to_hex(h[0:32], out64);
+    $ret;
+}
+
+$fn:"vc_cert_id"(&[uint8] file, &[uint8] out32) {
+    hash_oneshot(HashAlg::Sha256, file, out32);
+    $ret;
+}

@@ -1,5 +1,5 @@
 #!/bin/sh
-# gen_shipped.sh : writes the generated data part vre_layout/shipped.vtra (the shipped library table with the profile membership columns).
+# gen_shipped.sh : writes the generated data part layout/shipped.vtra (the shipped library table with the profile membership columns).
 # Usage: sh gen_shipped.sh LIBRARY_TABLE_FILE PROFILE_MATRIX_FILE [--check OUTPUT]
 #   LIBRARY_TABLE_FILE  markdown file holding the table of shipped modules (columns: number, family, module, namespace, layer, ships as, loading, capabilities, dependencies)
 #   PROFILE_MATRIX_FILE markdown file holding the membership matrix (columns: number, module, full, server, container, slim, embedded)

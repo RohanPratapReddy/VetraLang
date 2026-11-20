@@ -1,0 +1,120 @@
+$lang: 1;
+# emit.vtra : the canonical container writer (doc 3 sections 5 to 7, doc 4, doc 10): sections from the module tables, optional VLZ
+# compression (a section is stored compressed only when that is smaller), leaf, core and full hashes, header and section table.
+#
+#   vbf_write(&VbfModule m, &[uint8] out, &uint64 n, &VbfDiag d) -> int64
+#         writes the file to out[0 .. *n]; status 0, or 1 with V16.01 when out is too small. The module must already be in canonical form (the
+#         writer encodes what the tables and bodies hold; vbf_verify decides canonicity). The sections written: META, IMPI, TYPS, ENTY,
+#         EXPT, FLOW (kinds 1, 2, 3, 6, 7, 10); a section with m.comp[kind] == 2 is stored with VLZ when smaller than the raw bytes.
+# Header: version 2.0, library flag when META.entry is 0, required features m.req with the VLZ bit set exactly when a section is stored with VLZ.
+
+$import: $sc::hash::bytes;
+$import: $sc::compress::vlz_decoder;
+$import: $sc::compress::vlz_reference_encoder;
+$import: ../pools;
+$import: ../hashes;
+
+$buf[uint8:524288] vbf_wsec;
+$buf[uint8:262144] vbf_wwork;
+$buf[uint8:262144] vbf_wdst;
+$buf[uint8:262144] vbf_wstore;
+$buf[uint8:16] vbf_wnodict;
+$static: CompLzma vbf_wlzma;
+$static: CompVlzEnc vbf_wenc;
+
+$fn:"vbf_write"(&VbfModule m, &[uint8] out, &uint64 n, &VbfDiag d) -> int64 {
+    $var: Arr[uint64:8] kinds;
+    $var: Arr[uint64:8] soff;
+    $var: Arr[uint64:8] slen;
+    $var: Arr[uint64:8] comp;
+    $var: Arr[uint64:8] stlen;
+    $var: Arr[uint64:8] stat;
+    $var: Arr[uint8:512] leaves;
+    $var: Arr[uint8:32] core;
+    $var: Arr[uint8:32] full;
+    $var: uint64 cnt <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 tp <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 olen <- 0;
+    $var: uint64 req <- 0;
+    $var: uint64 flags <- 0;
+    $var: uint64 fsize <- 0;
+    $var: uint64 wuse <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 anyvlz <- 0;
+    $var: Arr[uint8:512] table;
+    # section payloads, in ascending kind order
+    kinds[cnt] <- 1; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_meta(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1;
+    $if (m.nimp > 0) { kinds[cnt] <- 2; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_impi(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1; }
+    $if (m.ntable > 0) { kinds[cnt] <- 3; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_typs(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1; }
+    $if (m.nent > 0) { kinds[cnt] <- 6; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_enty(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1; }
+    $if (m.nexp > 0) { kinds[cnt] <- 7; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_expt(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1; }
+    $if (m.nfn > 0) {
+        kinds[cnt] <- 10; soff[cnt] <- pos; slen[cnt] <- m.flowlen;
+        j <- 0;
+        $while (j < m.flowlen) { vbf_wsec[pos + j] <- m.flow[j]; j += 1; }
+        pos += slen[cnt]; cnt += 1;
+    }
+    k <- 0;
+    $while (k < cnt) {
+        comp[k] <- 0; stlen[k] <- slen[k]; stat[k] <- soff[k];
+        $if (kinds[k] < 16 && m.comp[kinds[k]] == 2) {
+            $if (compress_vlz_encode(&vbf_wlzma, &vbf_wenc, vbf_wsec[soff[k]:soff[k] + slen[k]], vbf_wnodict[0:0], 0, 0, 0, 0, vbf_wwork[0:slen[k]], vbf_wdst[0:262144], &olen) == 0 && olen < slen[k]) {
+                comp[k] <- 2; stlen[k] <- olen; stat[k] <- wuse;
+                j <- 0;
+                $while (j < olen) { vbf_wstore[wuse + j] <- vbf_wdst[j]; j += 1; }
+                wuse += olen;
+                anyvlz <- 1;
+            }
+        }
+        k += 1;
+    }
+    # table
+    k <- 0;
+    $while (k < cnt) {
+        tp <- vbf_wr_uleb(table[0:512], tp, kinds[k]);
+        table[tp] <- (comp[k] <&s 1) as uint8; tp += 1;
+        tp <- vbf_wr_uleb(table[0:512], tp, stlen[k]);
+        $if (comp[k] != 0) { tp <- vbf_wr_uleb(table[0:512], tp, slen[k]); }
+        sum += stlen[k];
+        k += 1;
+    }
+    $if (96 + tp + sum > out.len) { $ret vbf_fail(d, "container", "V16.01", "output buffer too small"); }
+    # hashes of the raw payloads
+    k <- 0;
+    $while (k < cnt) { vbf_hash_leaf(kinds[k], 0, vbf_wsec[soff[k]:soff[k] + slen[k]], leaves[k * 32:k * 32 + 32]); k += 1; }
+    flags <- 0;
+    $if (m.entry == 0) { flags <- 2; }
+    req <- m.req & 0xFFFFBFFF;
+    $if (anyvlz != 0) { req <- req | 16384; }
+    vbf_hash_header(2, 0, flags, req, 0, kinds[0:8], cnt, leaves[0:512], core[0:32], full[0:32]);
+    fsize <- 96 + tp + sum;
+    k <- 0;
+    $while (k < 96) { out[k] <- 0; k += 1; }
+    out[0] <- 0x89; out[1] <- 0x56; out[2] <- 0x42; out[3] <- 0x46; out[4] <- 0x0D; out[5] <- 0x0A; out[6] <- 0x1A; out[7] <- 0x0A;
+    out[8] <- 2; out[12] <- 96; out[14] <- flags as uint8;
+    hash_store_le32(out, 16, req);
+    hash_store_le32(out, 20, 0);
+    hash_store_le32(out, 24, fsize);
+    out[28] <- cnt as uint8;
+    k <- 0;
+    $while (k < 32) { out[32 + k] <- core[k]; out[64 + k] <- full[k]; k += 1; }
+    k <- 0;
+    $while (k < tp) { out[96 + k] <- table[k]; k += 1; }
+    pos <- 96 + tp;
+    k <- 0;
+    $while (k < cnt) {
+        j <- 0;
+        $if (comp[k] == 2) {
+            $while (j < stlen[k]) { out[pos + j] <- vbf_wstore[stat[k] + j]; j += 1; }
+        } $else {
+            $while (j < stlen[k]) { out[pos + j] <- vbf_wsec[soff[k] + j]; j += 1; }
+        }
+        pos += stlen[k];
+        k += 1;
+    }
+    *n <- fsize;
+    $ret 0;
+}

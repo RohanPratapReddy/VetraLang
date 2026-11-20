@@ -1,0 +1,515 @@
+$lang: 1;
+# parse.vtra : the assembler of the textual form .vbfs (doc 17): text to the module tables and the encoded bodies. The listing is taken as
+# canonical (layout, derived block parameters, immediate forms are what the text says); canonicity is the verifier's decision.
+#
+#   vbf_text_parse(&VbfModule m, &[uint8] text, &VbfDiag d) -> int64
+#         status 0: m is ready for vbf_write; status 1: the first malformed line is in d (check text, rule T1.01, the line number in insn)
+# Grammar of the lines: doc 17 and the prototype listing: vbf 2.0, flags [library], features, compress KIND vlz, module version A.B.C profile
+# P opt O ptr-width W endian E lang L [entry @eN], import module|native 0xHEX { dep-only | used N .. }, type %tN = .., entity @eN : fn|import-fn %tT
+# [{ flags }], export @eN [.. @eM], fn @eN { bbN(%vK: T, ..): (sources) -> dest : mnemonic [@eN] [align ..] }.
+
+$import: ../pools;
+$import: ../operations;
+$import: ../container;
+$import: ./lex;
+$import: ./print;
+
+$buf[uint8:131072] vbf_ab_rec;
+$static: uint64 vbf_ab_n <- 0;
+$static: uint64 vbf_ab_cur <- 0;
+$static: uint64 vbf_ab_np <- 0;
+$static: int64 vbf_ab_bi <- 0 - 1;
+$static: uint64 vbf_ab_uid <- 0;
+$static: Arr[uint8:1024] vbf_ab_seen;
+$static: Arr[uint64:1024] vbf_ab_fa;
+$static: Arr[uint8:512] vbf_ab_tk;
+$static: Arr[int64:512] vbf_ab_tv;
+$static: Arr[uint64:512] vbf_ab_ta;
+$static: Arr[uint64:512] vbf_ab_tn;
+$static: Arr[uint64:4096] vbf_ab_ea;
+
+$fn:"vbf_tp_fail"(&VbfDiag d, &VbfTx t, str detail) -> int64 {
+    $ret vbf_fail_at(d, "text", "T1.01", detail, 0 - 1, 0 - 1, t.line as int64);
+}
+
+# %tN
+$fn:"vbf_tp_tref"(&VbfTx t, &uint64 v) -> bool {
+    $if (!vbf_tx_lit(t, "%t")) { $ret false; }
+    $ret vbf_tx_num(t, v);
+}
+
+$fn:"vbf_tp_type"(&VbfModule m, &VbfTx t, &VbfDiag d) -> int64 {
+    $var: uint64 k <- m.ntypes;
+    $var: uint64 a <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 al <- 0;
+    $var: uint64 lay <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 ln <- 0;
+    $if (k >= 1800 || m.npool + 512 > 8192) { $ret vbf_tp_fail(d, t, "type table above the capacity of this library"); }
+    m.ty_a[k] <- 0; m.ty_b[k] <- 0; m.ty_c[k] <- 0; m.ty_d[k] <- 0;
+    $if (vbf_tx_lit(t, "intptr")) { m.ty_tag[k] <- 14; }
+    $else $if (vbf_tx_lit(t, "void")) { m.ty_tag[k] <- 9; }
+    $else $if (vbf_tx_lit(t, "never")) { m.ty_tag[k] <- 10; }
+    $else $if (vbf_tx_lit(t, "ptr(")) {
+        m.ty_tag[k] <- 3;
+        $if (!vbf_tp_tref(t, &a) || !vbf_tx_lit(t, ", tier ") || !vbf_tx_num(t, &w) || !vbf_tx_lit(t, ")")) { $ret vbf_tp_fail(d, t, "malformed ptr type"); }
+        m.ty_a[k] <- a; m.ty_b[k] <- w;
+    } $else $if (vbf_tx_lit(t, "array(")) {
+        m.ty_tag[k] <- 6;
+        $if (!vbf_tp_tref(t, &a) || !vbf_tx_lit(t, ", ") || !vbf_tx_num(t, &w) || !vbf_tx_lit(t, ")")) { $ret vbf_tp_fail(d, t, "malformed array type"); }
+        m.ty_a[k] <- a; m.ty_b[k] <- w;
+    } $else $if (vbf_tx_lit(t, "struct {layout ")) {
+        m.ty_tag[k] <- 7;
+        vbf_tx_word(t, &at, &ln);
+        $if (vbf_tx_is(t, at, ln, "auto")) { lay <- 0; } $else $if (vbf_tx_is(t, at, ln, "c")) { lay <- 1; }
+        $else $if (vbf_tx_is(t, at, ln, "packed")) { lay <- 2; } $else $if (vbf_tx_is(t, at, ln, "transparent")) { lay <- 3; }
+        $else { $ret vbf_tp_fail(d, t, "unknown struct layout"); }
+        $if (vbf_tx_lit(t, " nominal")) { lay |= 128; }
+        $if (vbf_tx_lit(t, " align ")) { vbf_tx_num(t, &al); }
+        $if (!vbf_tx_lit(t, "}(")) { $ret vbf_tp_fail(d, t, "malformed struct type"); }
+        m.ty_a[k] <- lay; m.ty_b[k] <- al; m.ty_d[k] <- m.npool;
+        $while (!vbf_tx_lit(t, ")")) {
+            $if (n != 0 && !vbf_tx_lit(t, ", ")) { $ret vbf_tp_fail(d, t, "malformed struct field list"); }
+            $if (!vbf_tp_tref(t, &a)) { $ret vbf_tp_fail(d, t, "malformed struct field"); }
+            m.pool[m.npool] <- a; m.npool += 1; n += 1;
+        }
+        m.ty_c[k] <- n;
+    } $else $if (vbf_tx_lit(t, "fn(")) {
+        m.ty_tag[k] <- 11;
+        m.ty_d[k] <- m.npool;
+        $while (!vbf_tx_lit(t, ")")) {
+            $if (n != 0 && !vbf_tx_lit(t, ", ")) { $ret vbf_tp_fail(d, t, "malformed fn parameter list"); }
+            $if (!vbf_tp_tref(t, &a)) { $ret vbf_tp_fail(d, t, "malformed fn parameter"); }
+            m.pool[m.npool] <- a; m.npool += 1; n += 1;
+        }
+        $if (!vbf_tx_lit(t, " -> ") || !vbf_tp_tref(t, &a)) { $ret vbf_tp_fail(d, t, "malformed fn result"); }
+        m.ty_a[k] <- n; m.ty_b[k] <- a;
+    } $else $if (vbf_tx_lit(t, "i")) {
+        m.ty_tag[k] <- 1;
+        $if (!vbf_tx_num(t, &w)) { $ret vbf_tp_fail(d, t, "malformed int type"); }
+        m.ty_a[k] <- w;
+    } $else { $ret vbf_tp_fail(d, t, "unknown type spelling"); }
+    m.ntypes <- k + 1;
+    $ret 0;
+}
+
+$fn:"vbf_tp_import"(&VbfModule m, &VbfTx t, &VbfDiag d) -> int64 {
+    $var: uint64 k <- m.nimp;
+    $var: uint64 native <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 idl <- 32;
+    $var: uint64 v <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 ln <- 0;
+    $if (k >= 128) { $ret vbf_tp_fail(d, t, "imports above the capacity of this library"); }
+    $if (vbf_tx_lit(t, "native 0x")) { native <- 1; idl <- 4; }
+    $else $if (!vbf_tx_lit(t, "module 0x")) { $ret vbf_tp_fail(d, t, "import needs module or native"); }
+    n <- 0;
+    $while (n < idl) {
+        $if (!vbf_tx_hex(t, &hi) || !vbf_tx_hex(t, &lo)) { $ret vbf_tp_fail(d, t, "identity hex digits"); }
+        $if (native != 0) { m.imp_ident[k * 32 + idl - 1 - n] <- (hi * 16 + lo) as uint8; } $else { m.imp_ident[k * 32 + n] <- (hi * 16 + lo) as uint8; }
+        n += 1;
+    }
+    $if (!vbf_tx_lit(t, " { ")) { $ret vbf_tp_fail(d, t, "import body"); }
+    m.imp_flags[k] <- native; m.imp_used_at[k] <- m.nused; m.imp_nused[k] <- 0;
+    $if (vbf_tx_lit(t, "dep-only")) { m.imp_flags[k] <- native | 2; }
+    $else $if (vbf_tx_lit(t, "used")) {
+        $while (vbf_tx_lit(t, " ")) {
+            $if (!vbf_tx_num(t, &v) || m.nused >= 2048) { $ret vbf_tp_fail(d, t, "used ordinal"); }
+            m.used[m.nused] <- v; m.nused += 1; m.imp_nused[k] <- m.imp_nused[k] + 1;
+        }
+    } $else { $ret vbf_tp_fail(d, t, "import needs dep-only or used"); }
+    m.nimp <- k + 1;
+    $ret 0;
+}
+
+$fn:"vbf_tp_entity"(&VbfModule m, &VbfTx t, &VbfDiag d) -> int64 {
+    $var: uint64 u <- 0;
+    $var: uint64 ty <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 ln <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 ext <- 0;
+    $var: uint64 keep <- 0;
+    $var: uint64 kind <- 0;
+    $if (!vbf_tx_num(t, &u) || u != m.nent || u >= 1024) { $ret vbf_tp_fail(d, t, "entity numbers must be consecutive from zero"); }
+    $if (vbf_tx_lit(t, " : import-fn %t")) { kind <- 8; }
+    $else $if (vbf_tx_lit(t, " : fn %t")) { kind <- 0; }
+    $else { $ret vbf_tp_fail(d, t, "entity needs fn or import-fn"); }
+    $if (!vbf_tx_num(t, &ty)) { $ret vbf_tp_fail(d, t, "entity type"); }
+    $if (vbf_tx_lit(t, " {")) {
+        $while (vbf_tx_lit(t, " ")) {
+            $if (vbf_tx_lit(t, "}")) { $break; }
+            vbf_tx_word(t, &at, &ln);
+            $if (vbf_tx_is(t, at, ln, "keep")) { keep <- 1; }
+            $else $if (vbf_tx_is(t, at, ln, "weak")) { ext |= 1; }
+            $else $if (vbf_tx_is(t, at, ln, "c")) { ext |= 2; }
+            $else $if (vbf_tx_is(t, at, ln, "cold")) { ext |= 4; }
+            $else $if (vbf_tx_is(t, at, ln, "noreturn")) { ext |= 8; }
+            $else $if (vbf_tx_is(t, at, ln, "pure")) { ext |= 16; }
+            $else $if (vbf_tx_is(t, at, ln, "inline-always")) { ext |= 32; }
+            $else $if (vbf_tx_is(t, at, ln, "inline-never")) { ext |= 64; }
+            $else $if (vbf_tx_is(t, at, ln, "kernel")) { ext |= 128; }
+            $else { $ret vbf_tp_fail(d, t, "unknown entity flag"); }
+        }
+    }
+    m.ent_kind[u] <- kind as uint8; m.ent_keep[u] <- keep as uint8; m.ent_type[u] <- ty; m.ent_ext[u] <- ext;
+    m.nent <- u + 1;
+    $ret 0;
+}
+
+# the distance operand of a value reference
+$fn:"vbf_tp_dist"(&VbfDiag d, &VbfTx t, uint64 id, uint64 at) -> int64 {
+    $var: uint64 np <- 0;
+    $if (id >= vbf_ab_cur) { $ret vbf_tp_fail(d, t, "value used before its definition"); }
+    vbf_ab_n <- vbf_wr_uleb(vbf_ab_rec[0:131072], vbf_ab_n, vbf_ab_cur - id);
+    $ret 0;
+}
+
+$fn:"vbf_tp_edge"(&VbfDiag d, &VbfTx t, uint64 tk, uint64 bi) -> int64 {
+    $var: uint64 tg <- vbf_ab_tv[tk] as uint64;
+    $var: int64 dd <- tg as int64 - (bi as int64 + 1);
+    $var: uint64 z <- 0;
+    $var: uint64 first <- (vbf_ab_seen[tg] == 0) as uint64;
+    $var: uint64 n <- vbf_ab_tn[tk];
+    $var: uint64 a <- 0;
+    $var: uint64 j <- 0;
+    $if (tg >= 1024) { $ret vbf_tp_fail(d, t, "block number above the capacity of this library"); }
+    $if (first != 0) { vbf_ab_seen[tg] <- 1; vbf_ab_fa[tg] <- n; }
+    $else $if (vbf_ab_fa[tg] != n) { $ret vbf_tp_fail(d, t, "edge argument count differs from the first edge"); }
+    $if (dd >= 0) { z <- (dd as uint64) * 2; } $else { z <- ((0 - dd) as uint64) * 2 - 1; }
+    a <- (first != 0 && n >= 1) as uint64;
+    vbf_ab_n <- vbf_wr_uleb(vbf_ab_rec[0:131072], vbf_ab_n, (z <&s 1) | a);
+    $if (a != 0) { vbf_ab_n <- vbf_wr_uleb(vbf_ab_rec[0:131072], vbf_ab_n, n); }
+    j <- 0;
+    $while (j < n) {
+        $if (vbf_tp_dist(d, t, vbf_ab_ea[vbf_ab_ta[tk] + j], 0) != 0) { $ret 1; }
+        j += 1;
+    }
+    $ret 0;
+}
+
+# `align natural | N [volatile] [nontemporal] [nonnull] [noalias]` after the mnemonic
+$fn:"vbf_tp_memflags"(&VbfTx t, &uint64 f) -> bool {
+    $var: uint64 al <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 ln <- 0;
+    $var: uint64 v <- 0;
+    $if (!vbf_tx_lit(t, " align ")) { $ret false; }
+    $if (vbf_tx_lit(t, "natural")) { al <- 15; }
+    $else {
+        $if (!vbf_tx_num(t, &v) || v == 0) { $ret false; }
+        $while (v > 1) { v <- v >&s 1; al += 1; }
+    }
+    $while (vbf_tx_lit(t, " ")) {
+        vbf_tx_word(t, &at, &ln);
+        $if (vbf_tx_is(t, at, ln, "volatile")) { al |= 16; }
+        $else $if (vbf_tx_is(t, at, ln, "nontemporal")) { al |= 32; }
+        $else $if (vbf_tx_is(t, at, ln, "nonnull")) { al |= 64; }
+        $else $if (vbf_tx_is(t, at, ln, "noreturn_unused")) { al |= 0; }
+        $else $if (vbf_tx_is(t, at, ln, "noalias")) { al |= 128; }
+        $else { $ret false; }
+    }
+    *f <- al;
+    $ret true;
+}
+
+# one instruction line: "  (sources) -> dest : mnemonic [@eN] [align ..]"
+$fn:"vbf_tp_insn"(&VbfModule m, &VbfTx t, &VbfDiag d) -> int64 {
+    $var: uint64 nt <- 0;
+    $var: uint64 v <- 0;
+    $var: int64 sv <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 ln <- 0;
+    $var: uint64 na <- 0;
+    $var: uint64 ne <- 0;
+    $var: int64 op <- 0;
+    $var: uint64 cls <- 0;
+    $var: uint64 destid <- VBF_NONE;
+    $var: uint64 hasdest <- 0;
+    $var: uint64 ent <- 0;
+    $var: uint64 mf <- 15;
+    $var: uint64 ti <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: str tpl <- "";
+    $if (vbf_ab_bi < 0) { $ret vbf_tp_fail(d, t, "instruction before the first block"); }
+    $if (!vbf_tx_lit(t, "  (")) { $ret vbf_tp_fail(d, t, "instruction line must start with two spaces and ("); }
+    $while (!vbf_tx_lit(t, ")")) {
+        $if (nt != 0 && !vbf_tx_lit(t, ", ")) { $ret vbf_tp_fail(d, t, "sources must be separated by a comma"); }
+        $if (nt >= 500) { $ret vbf_tp_fail(d, t, "sources above the capacity of this library"); }
+        $if (vbf_tx_lit(t, "%v")) {
+            $if (!vbf_tx_num(t, &v)) { $ret vbf_tp_fail(d, t, "value number"); }
+            vbf_ab_tk[nt] <- 'v'; vbf_ab_tv[nt] <- v as int64;
+        } $else $if (vbf_tx_lit(t, "%t")) {
+            $if (!vbf_tx_num(t, &v)) { $ret vbf_tp_fail(d, t, "type number"); }
+            vbf_ab_tk[nt] <- 't'; vbf_ab_tv[nt] <- v as int64;
+        } $else $if (vbf_tx_lit(t, "#")) {
+            $if (!vbf_tx_int(t, &sv)) { $ret vbf_tp_fail(d, t, "immediate"); }
+            vbf_ab_tk[nt] <- '#'; vbf_ab_tv[nt] <- sv;
+        } $else $if (vbf_tx_lit(t, "bb")) {
+            $if (!vbf_tx_num(t, &v) || !vbf_tx_lit(t, "(")) { $ret vbf_tp_fail(d, t, "edge"); }
+            vbf_ab_tk[nt] <- 'E'; vbf_ab_tv[nt] <- v as int64; vbf_ab_ta[nt] <- ne; vbf_ab_tn[nt] <- 0;
+            $while (!vbf_tx_lit(t, ")")) {
+                $if (vbf_ab_tn[nt] != 0 && !vbf_tx_lit(t, ", ")) { $ret vbf_tp_fail(d, t, "edge arguments must be separated by a comma"); }
+                $if (!vbf_tx_lit(t, "%v") || !vbf_tx_num(t, &v) || ne >= 4096) { $ret vbf_tp_fail(d, t, "edge argument"); }
+                vbf_ab_ea[ne] <- v; ne += 1; vbf_ab_tn[nt] <- vbf_ab_tn[nt] + 1;
+            }
+        } $else { $ret vbf_tp_fail(d, t, "unknown source"); }
+        nt += 1;
+    }
+    $if (!vbf_tx_lit(t, " -> ")) { $ret vbf_tp_fail(d, t, "expected -> after the sources"); }
+    $if (vbf_tx_lit(t, "%v")) { $if (!vbf_tx_num(t, &destid)) { $ret vbf_tp_fail(d, t, "destination number"); } hasdest <- 1; }
+    $else $if (!vbf_tx_lit(t, "ctl") && !vbf_tx_lit(t, "-")) { $ret vbf_tp_fail(d, t, "destination"); }
+    $if (!vbf_tx_lit(t, " : ")) { $ret vbf_tp_fail(d, t, "expected : before the mnemonic"); }
+    vbf_tx_word(t, &at, &ln);
+    op <- 0 - 1;
+    k <- 0;
+    $while (k < 256) {
+        $if (vbf_op_class(k) != 0 && vbf_tx_is(t, at, ln, vbf_op_name(k))) { op <- k as int64; }
+        k += 1;
+    }
+    $if (op < 0) { $ret vbf_tp_fail(d, t, "unknown mnemonic"); }
+    tpl <- vbf_op_tpl(op as uint64);
+    cls <- vbf_op_class(op as uint64);
+    $if (vbf_tx_lit(t, " @e")) { $if (!vbf_tx_num(t, &ent)) { $ret vbf_tp_fail(d, t, "entity number"); } }
+    $if (tpl.len > 0 && tpl[tpl.len - 1] == 'm') { $if (!vbf_tp_memflags(t, &mf)) { $ret vbf_tp_fail(d, t, "memory flags"); } }
+    vbf_ab_rec[vbf_ab_n] <- op as uint8; vbf_ab_n += 1;
+    k <- 0;
+    ti <- 0;
+    $while (k < tpl.len) {
+        $if (tpl[k] == 'v') {
+            $if (ti >= nt || vbf_ab_tk[ti] != 'v' || vbf_tp_dist(d, t, vbf_ab_tv[ti] as uint64, 0) != 0) { $ret vbf_tp_fail(d, t, "value operand expected"); }
+            ti += 1;
+        } $else $if (tpl[k] == 't') {
+            $if (ti >= nt || vbf_ab_tk[ti] != 't') { $ret vbf_tp_fail(d, t, "type operand expected"); }
+            vbf_ab_n <- vbf_wr_uleb(vbf_ab_rec[0:131072], vbf_ab_n, vbf_ab_tv[ti] as uint64);
+            ti += 1;
+        } $else $if (tpl[k] == 's') {
+            $if (ti >= nt || vbf_ab_tk[ti] != '#') { $ret vbf_tp_fail(d, t, "immediate operand expected"); }
+            vbf_ab_n <- vbf_wr_sleb(vbf_ab_rec[0:131072], vbf_ab_n, vbf_ab_tv[ti]);
+            ti += 1;
+        } $else $if (tpl[k] == 'u') {
+            $if (ti >= nt || vbf_ab_tk[ti] != '#' || vbf_ab_tv[ti] < 0) { $ret vbf_tp_fail(d, t, "unsigned immediate expected"); }
+            vbf_ab_n <- vbf_wr_uleb(vbf_ab_rec[0:131072], vbf_ab_n, vbf_ab_tv[ti] as uint64);
+            ti += 1;
+        } $else $if (tpl[k] == 'b') {
+            $if (ti >= nt || vbf_ab_tk[ti] != '#' || vbf_ab_tv[ti] < 0 || vbf_ab_tv[ti] > 255) { $ret vbf_tp_fail(d, t, "byte immediate expected"); }
+            vbf_ab_rec[vbf_ab_n] <- vbf_ab_tv[ti] as uint8; vbf_ab_n += 1;
+            ti += 1;
+        } $else $if (tpl[k] == 'E') {
+            $if (ti >= nt || vbf_ab_tk[ti] != 'E' || vbf_tp_edge(d, t, ti, vbf_ab_bi as uint64) != 0) { $ret vbf_tp_fail(d, t, "edge operand expected"); }
+            ti += 1;
+        } $else $if (tpl[k] == 'X') {
+            vbf_ab_n <- vbf_wr_uleb(vbf_ab_rec[0:131072], vbf_ab_n, ent);
+        } $else $if (tpl[k] == 'm') {
+            vbf_ab_rec[vbf_ab_n] <- mf as uint8; vbf_ab_n += 1;
+        } $else {
+            vbf_ab_n <- vbf_wr_uleb(vbf_ab_rec[0:131072], vbf_ab_n, nt - ti);
+            $while (ti < nt) {
+                $if (vbf_ab_tk[ti] != 'v' || vbf_tp_dist(d, t, vbf_ab_tv[ti] as uint64, 0) != 0) { $ret vbf_tp_fail(d, t, "value list operand expected"); }
+                ti += 1;
+            }
+        }
+        k += 1;
+    }
+    $if (ti != nt) { $ret vbf_tp_fail(d, t, "more sources than the operation takes"); }
+    $if (hasdest != 0) {
+        $if (destid != vbf_ab_cur) { $ret vbf_tp_fail(d, t, "result number is not the next value number"); }
+        vbf_ab_cur += 1;
+    }
+    $if (vbf_ab_n + 4096 > 131072) { $ret vbf_tp_fail(d, t, "function body above the capacity of this library"); }
+    $ret 0;
+}
+
+# block header "bbN(%vK: T, ..):"
+$fn:"vbf_tp_block"(&VbfTx t, &VbfDiag d) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 np <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint64 c <- 0;
+    $if (!vbf_tx_num(t, &n) || !vbf_tx_lit(t, "(")) { $ret vbf_tp_fail(d, t, "block header"); }
+    $if (n != (vbf_ab_bi + 1) as uint64) { $ret vbf_tp_fail(d, t, "blocks must be numbered consecutively"); }
+    vbf_ab_bi <- n as int64;
+    $while (!vbf_tx_lit(t, ")")) {
+        $if (np != 0 && !vbf_tx_lit(t, ", ")) { $ret vbf_tp_fail(d, t, "block parameters must be separated by a comma"); }
+        $if (!vbf_tx_lit(t, "%v") || !vbf_tx_num(t, &v) || !vbf_tx_lit(t, ": ")) { $ret vbf_tp_fail(d, t, "block parameter"); }
+        $if (n != 0) {
+            $if (v != vbf_ab_cur) { $ret vbf_tp_fail(d, t, "block parameter number is not the next value number"); }
+            vbf_ab_cur += 1;
+        }
+        depth <- 0;
+        $loop {
+            c <- vbf_tx_peek(t);
+            $if (c == 0) { $ret vbf_tp_fail(d, t, "unterminated block parameter type"); }
+            $if (depth == 0 && (c == ',' || c == ')')) { $break; }
+            $if (c == '(') { depth += 1; }
+            $if (c == ')') { depth -= 1; }
+            t.i += 1;
+        }
+        np += 1;
+    }
+    $if (!vbf_tx_lit(t, ":")) { $ret vbf_tp_fail(d, t, "block header must end with a colon"); }
+    $ret 0;
+}
+
+$fn:"vbf_tp_fn_end"(&VbfModule m, &VbfDiag d, &VbfTx t) -> int64 {
+    $var: uint64 j <- 0;
+    $var: uint64 at <- m.flowlen;
+    $if (m.flowlen + vbf_ab_n + 16 > 262144 || m.nfn >= 1024) { $ret vbf_tp_fail(d, t, "FLOW above the capacity of this library"); }
+    m.flowlen <- vbf_wr_uleb(m.flow[0:262144], m.flowlen, vbf_ab_n);
+    j <- 0;
+    $while (j < vbf_ab_n) { m.flow[m.flowlen + j] <- vbf_ab_rec[j]; j += 1; }
+    m.flowlen += vbf_ab_n;
+    m.fn_uid[m.nfn] <- vbf_ab_uid; m.fn_at[m.nfn] <- at; m.fn_len[m.nfn] <- m.flowlen - at;
+    m.nfn += 1;
+    $ret 0;
+}
+
+$fn:"vbf_tp_fn_start"(&VbfModule m, &VbfTx t, &VbfDiag d) -> int64 {
+    $var: uint64 u <- 0;
+    $var: uint64 k <- 0;
+    $if (!vbf_tx_num(t, &u) || !vbf_tx_lit(t, " {") || u >= m.nent || m.ent_kind[u] != 0) { $ret vbf_tp_fail(d, t, "fn header must name a local entity"); }
+    $if (m.nfn != 0 && m.fn_uid[m.nfn - 1] >= u) { $ret vbf_tp_fail(d, t, "functions must be listed in entity order"); }
+    vbf_ab_uid <- u;
+    vbf_ab_n <- 0;
+    vbf_ab_cur <- m.ty_a[m.ent_type[u]];
+    vbf_ab_bi <- 0 - 1;
+    k <- 0;
+    $while (k < 1024) { vbf_ab_seen[k] <- 0; k += 1; }
+    $ret 0;
+}
+
+$fn:"vbf_tp_module"(&VbfModule m, &VbfTx t, &VbfDiag d) -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 ln <- 0;
+    $var: uint64 prof <- 0;
+    $var: uint64 optl <- 0;
+    $var: uint64 en <- 2;
+    $if (!vbf_tx_lit(t, "version ") || !vbf_tx_num(t, &v)) { $ret vbf_tp_fail(d, t, "module version"); }
+    m.ver[0] <- v;
+    $if (!vbf_tx_lit(t, ".") || !vbf_tx_num(t, &v)) { $ret vbf_tp_fail(d, t, "module version"); }
+    m.ver[1] <- v;
+    $if (!vbf_tx_lit(t, ".") || !vbf_tx_num(t, &v)) { $ret vbf_tp_fail(d, t, "module version"); }
+    m.ver[2] <- v;
+    $if (!vbf_tx_lit(t, " profile ")) { $ret vbf_tp_fail(d, t, "module profile"); }
+    vbf_tx_word(t, &at, &ln);
+    $if (vbf_tx_is(t, at, ln, "dev")) { prof <- 0; } $else $if (vbf_tx_is(t, at, ln, "release")) { prof <- 1; }
+    $else $if (vbf_tx_is(t, at, ln, "bootstrap")) { prof <- 2; } $else $if (vbf_tx_is(t, at, ln, "baremetal")) { prof <- 3; }
+    $else { $ret vbf_tp_fail(d, t, "unknown profile"); }
+    $if (!vbf_tx_lit(t, " opt ")) { $ret vbf_tp_fail(d, t, "module opt"); }
+    $if (vbf_tx_lit(t, "s")) { optl <- 4; } $else $if (vbf_tx_lit(t, "z")) { optl <- 5; } $else $if (!vbf_tx_num(t, &optl)) { $ret vbf_tp_fail(d, t, "module opt"); }
+    $if (!vbf_tx_lit(t, " ptr-width ")) { $ret vbf_tp_fail(d, t, "module ptr-width"); }
+    $if (vbf_tx_lit(t, "erased")) { m.ptrw <- 0; } $else $if (!vbf_tx_num(t, &m.ptrw)) { $ret vbf_tp_fail(d, t, "module ptr-width"); }
+    $if (!vbf_tx_lit(t, " endian ")) { $ret vbf_tp_fail(d, t, "module endian"); }
+    $if (vbf_tx_lit(t, "little")) { en <- 0; } $else $if (vbf_tx_lit(t, "big")) { en <- 1; } $else $if (!vbf_tx_lit(t, "erased")) { $ret vbf_tp_fail(d, t, "module endian"); }
+    $if (!vbf_tx_lit(t, " lang ") || !vbf_tx_num(t, &m.lang)) { $ret vbf_tp_fail(d, t, "module lang"); }
+    m.entry <- 0;
+    $if (vbf_tx_lit(t, " entry @e")) { $if (!vbf_tx_num(t, &v)) { $ret vbf_tp_fail(d, t, "module entry"); } m.entry <- v + 1; }
+    m.pof <- prof | (optl <&s 2) | (en <&s 5);
+    $ret 0;
+}
+
+$fn:"vbf_tp_header"(&VbfModule m, &VbfTx t, &VbfDiag d) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 ln <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 hit <- 0;
+    $if (vbf_tx_lit(t, "flags")) {
+        $if (vbf_tx_lit(t, " library")) { m.flags <- 2; } $else { m.flags <- 0; }
+        $ret 0;
+    }
+    $if (vbf_tx_lit(t, "features")) {
+        m.req <- 0;
+        $while (vbf_tx_lit(t, " ")) {
+            vbf_tx_word(t, &at, &ln);
+            hit <- 0;
+            k <- 0;
+            $while (k < 16) {
+                $if (vbf_tx_is(t, at, ln, vbf_text_feature(k))) { m.req |= 1 <&s k; hit <- 1; }
+                k += 1;
+            }
+            $if (hit == 0) { $ret vbf_tp_fail(d, t, "unknown feature"); }
+        }
+        m.req <- m.req & 0xFFFFBFFF;
+        $ret 0;
+    }
+    $if (vbf_tx_lit(t, "compress ")) {
+        vbf_tx_word(t, &at, &ln);
+        k <- 0;
+        hit <- 0;
+        $while (k < 16) {
+            $if (vbf_cont_kind_name(k).len != 0 && vbf_tx_is(t, at, ln, vbf_cont_kind_name(k))) { m.comp[k] <- 2; hit <- 1; }
+            k += 1;
+        }
+        $if (hit == 0 || !vbf_tx_lit(t, " vlz")) { $ret vbf_tp_fail(d, t, "compress needs a section name and vlz"); }
+        $ret 0;
+    }
+    $ret vbf_tp_fail(d, t, "unrecognized line");
+}
+
+$fn:"vbf_text_parse"(&VbfModule m, &[uint8] text, &VbfDiag d) -> int64 {
+    $var: VbfTx t;
+    $var: uint64 p <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 inbody <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 j <- 0;
+    vbf_mod_clear(m);
+    t.b <- text;
+    t.line <- 0;
+    $while (p < text.len) {
+        e <- p;
+        $while (e < text.len && text[e] != 10) { e += 1; }
+        t.i <- p; t.end <- e; t.line += 1;
+        p <- e + 1;
+        $if (e == t.i) { $continue; }
+        $if (inbody != 0) {
+            $if (vbf_tx_lit(&t, "}")) {
+                $if (vbf_tp_fn_end(m, d, &t) != 0) { $ret 1; }
+                inbody <- 0;
+            } $else $if (vbf_tx_lit(&t, "bb")) {
+                $if (vbf_tp_block(&t, d) != 0) { $ret 1; }
+            } $else {
+                $if (vbf_tp_insn(m, &t, d) != 0) { $ret 1; }
+            }
+            $continue;
+        }
+        $if (vbf_tx_lit(&t, "vbf ")) {
+            $if (!vbf_tx_lit(&t, "2.0")) { $ret vbf_tp_fail(d, &t, "only vbf 2.0 is supported"); }
+        } $else $if (vbf_tx_lit(&t, "module ")) {
+            $if (vbf_tp_module(m, &t, d) != 0) { $ret 1; }
+        } $else $if (vbf_tx_lit(&t, "import ")) {
+            $if (vbf_tp_import(m, &t, d) != 0) { $ret 1; }
+        } $else $if (vbf_tx_lit(&t, "type %t")) {
+            $if (!vbf_tx_num(&t, &v) || v != m.ntypes || !vbf_tx_lit(&t, " = ")) { $ret vbf_tp_fail(d, &t, "type numbers must be consecutive from zero"); }
+            $if (vbf_tp_type(m, &t, d) != 0) { $ret 1; }
+        } $else $if (vbf_tx_lit(&t, "entity @e")) {
+            $if (vbf_tp_entity(m, &t, d) != 0) { $ret 1; }
+        } $else $if (vbf_tx_lit(&t, "export @e")) {
+            $if (!vbf_tx_num(&t, &v)) { $ret vbf_tp_fail(d, &t, "export entity"); }
+            w <- v;
+            $if (vbf_tx_lit(&t, " .. @e")) { $if (!vbf_tx_num(&t, &w) || w < v) { $ret vbf_tp_fail(d, &t, "export range"); } }
+            $if (m.nexp + (w - v + 1) > 1024) { $ret vbf_tp_fail(d, &t, "exports above the capacity of this library"); }
+            j <- v;
+            $while (j <= w) { m.exports[m.nexp] <- j; m.nexp += 1; j += 1; }
+        } $else $if (vbf_tx_lit(&t, "fn @e")) {
+            $if (vbf_tp_fn_start(m, &t, d) != 0) { $ret 1; }
+            inbody <- 1;
+        } $else {
+            $if (vbf_tp_header(m, &t, d) != 0) { $ret 1; }
+        }
+    }
+    $if (inbody != 0) { $ret vbf_tp_fail(d, &t, "function body not closed"); }
+    m.ntable <- m.ntypes;
+    m.nimprows <- m.nused;
+    $ret 0;
+}

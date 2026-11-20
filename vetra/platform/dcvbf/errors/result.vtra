@@ -1,0 +1,23 @@
+$lang: 8;
+# result.vtra : the Result form of the DCVBF error band (docs/platform/dcvbf/12).
+#   dcv_in_band(int64 code) -> bool                 true for 7680 to 7699
+#   dcv_from_status(int64 st, uint64 value) -> Result[uint64, int64]     Ok(value) for status zero, else Err(st); a status outside the band that is not zero is Err(ERR_DCV_INTERNAL)
+#   dcv_exit_code(int64 code) -> int64              exit status of the CLI table (doc 13 section 10): every DcvbfError exits one
+
+$import: ./codes;
+$import: $vbf::version;
+
+$fn:"dcv_in_band"(int64 code) -> bool {
+    $ret code >= 7680 && code <= 7699;
+}
+
+$fn:"dcv_from_status"(int64 st, uint64 value) -> Result[uint64, int64] {
+    $if (st == 0) { $ret Result[uint64, int64]::Ok(value); }
+    $if (!dcv_in_band(st)) { $ret Result[uint64, int64]::Err(ERR_DCV_INTERNAL); }
+    $ret Result[uint64, int64]::Err(st);
+}
+
+$fn:"dcv_exit_code"(int64 code) -> int64 {
+    $if (code == 0) { $ret 0; }
+    $ret 1;
+}

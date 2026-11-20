@@ -110,7 +110,7 @@ BEGIN {
     # six: reverse check
     for (i = 1; i <= nf; i++) {
         p = fl[i]
-        if (p !~ /\.vtra$/ || p !~ /^(std\/[^\/]+\/src\/|cli\/src\/|engines\/[^\/]+\/(src|rules)\/)/) continue
+        if (p !~ /\.vtra$/ || p !~ /^((std|platform|non_std|engines)\/[^\/]+\/|cli\/)/) continue
         hit = 0
         for (m in allmod) if (under(p, m)) { hit = 1; break }
         if (!hit) viol("ORPHANMODULE", p, "")

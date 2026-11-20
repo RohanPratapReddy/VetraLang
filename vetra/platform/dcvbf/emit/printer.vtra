@@ -1,0 +1,376 @@
+$lang: 1;
+# printer.vtra : the canonical printer of the recovered source tree (docs/platform/dcvbf/8 section 4, fidelity level one): the text a formatter of the
+# recorded identity prints from the tree, the names (by uid), the literal spellings, the trivia and the imports of the model. The formatter implemented
+# is the subset the example modules need: module, import, language level, constants, structs, functions with variable bindings, assignments, calls,
+# if with else, while, return, break, casts, index, field access, unary and binary operators, parentheses, one line blocks.
+#
+#   dcv_print(&DcvModel m, &[uint8] out, &uint64 n) -> int64         the whole file text (every line ends with a line feed)
+#   dcv_print_item(&DcvModel m, uint64 item, &[uint8] out, &uint64 n) -> int64        one top level item without trivia
+#   dcv_find_fn(&DcvModel m, &[uint8] name) -> uint64                node of the function of that name, or DCV_NONE
+#   status: 0, ERR_DCV_SOURCE_INVALID (unknown construct code or a name without a row), ERR_DCV_RESOURCE_LIMIT (out too small)
+
+$import: ../errors;
+$import: ../sections;
+
+$struct:DcvOut {
+    &[uint8] buf;
+    uint64 n;
+    int64 err;
+}
+
+$fn:"dcv_out_bytes"(&DcvOut o, &[uint8] s) {
+    $var: uint64 k <- 0;
+    $if (o.n + s.len > o.buf.len) { o.err <- ERR_DCV_RESOURCE_LIMIT; $ret; }
+    $while (k < s.len) { o.buf[o.n + k] <- s[k]; k += 1; }
+    o.n += s.len;
+    $ret;
+}
+
+$fn:"dcv_out_ind"(&DcvOut o, uint64 depth) {
+    $var: uint64 k <- 0;
+    $while (k < depth) { dcv_out_bytes(o, "    "); k += 1; }
+    $ret;
+}
+
+$fn:"dcv_dtype_name"(uint64 tag) -> str {
+    $switch (tag) {
+        $case 0x30: { $ret "bool"; }
+        $case 0x40: { $ret "int8"; }
+        $case 0x41: { $ret "int16"; }
+        $case 0x42: { $ret "int32"; }
+        $case 0x43: { $ret "int64"; }
+        $case 0x50: { $ret "uint8"; }
+        $case 0x51: { $ret "uint16"; }
+        $case 0x52: { $ret "uint32"; }
+        $case 0x53: { $ret "uint64"; }
+        $case 0x90: { $ret "str"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"dcv_op_name"(uint64 code) -> str {
+    $switch (code) {
+        $case 0x7000: { $ret "<-"; }
+        $case 0x7100: { $ret "&"; }
+        $case 0x7101: { $ret "*"; }
+        $case 0x7200: { $ret "=="; }
+        $case 0x7202: { $ret "!="; }
+        $case 0x7204: { $ret ">"; }
+        $case 0x7207: { $ret "<"; }
+        $case 0x720A: { $ret ">="; }
+        $case 0x720C: { $ret "<="; }
+        $case 0x7300: { $ret "+"; }
+        $case 0x7301: { $ret "-"; }
+        $case 0x7303: { $ret "//"; }
+        $case 0x7304: { $ret "%"; }
+        $case 0x730A: { $ret "|"; }
+        $case 0x730B: { $ret "^"; }
+        $case 0x7317: { $ret "&&"; }
+        $case 0x7318: { $ret "||"; }
+        $case 0x7319: { $ret "!"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"dcv_pr_name"(&DcvModel m, &DcvOut o, uint64 node) {
+    $var: uint64 k <- 0;
+    $while (k < m.nrows) {
+        $if (m.ruid[k] == m.nuid[node]) { dcv_out_bytes(o, dcv_pool_str(m, m.rname[k])); $ret; }
+        k += 1;
+    }
+    o.err <- ERR_DCV_SOURCE_INVALID;
+    $ret;
+}
+
+$fn:"dcv_pr_type"(&DcvModel m, &DcvOut o, uint64 t) {
+    $var: uint64 kind <- m.nkind[t];
+    $if (kind == DCV_C_DTYPE) {
+        $if (dcv_dtype_name(m.ntag[t]).len == 0) { o.err <- ERR_DCV_SOURCE_INVALID; $ret; }
+        dcv_out_bytes(o, dcv_dtype_name(m.ntag[t]));
+        $ret;
+    }
+    $if (kind == DCV_C_REFTYPE) { dcv_out_bytes(o, "&"); dcv_pr_type(m, o, m.fc[t]); $ret; }
+    $if (kind == DCV_C_NAMEDTYPE) { dcv_pr_name(m, o, m.fc[t]); $ret; }
+    o.err <- ERR_DCV_SOURCE_INVALID;
+    $ret;
+}
+
+$fn:"dcv_pr_expr"(&DcvModel m, &DcvOut o, uint64 e) {
+    $var: uint64 kind <- m.nkind[e];
+    $var: uint64 c0 <- m.fc[e];
+    $var: uint64 c1 <- DCV_NONE;
+    $var: uint64 a <- 0;
+    $if (c0 != DCV_NONE) { c1 <- m.ns[c0]; }
+    $if (kind == DCV_C_LIT) {
+        $if (m.nlit[e] >= m.nlits) { o.err <- ERR_DCV_SOURCE_INVALID; $ret; }
+        dcv_out_bytes(o, dcv_pool_str(m, m.lsp[m.nlit[e]]));
+        $ret;
+    }
+    $if (kind == DCV_C_VALNAME || kind == DCV_C_GLOBALNAME || kind == DCV_C_FNNAME) { dcv_pr_name(m, o, e); $ret; }
+    $if (kind == DCV_C_CALL) {
+        dcv_pr_name(m, o, c0);
+        dcv_out_bytes(o, "(");
+        a <- m.fc[c1];
+        $while (a != DCV_NONE) {
+            dcv_pr_expr(m, o, a);
+            a <- m.ns[a];
+            $if (a != DCV_NONE) { dcv_out_bytes(o, ", "); }
+        }
+        dcv_out_bytes(o, ")");
+        $ret;
+    }
+    $if (kind == DCV_C_INDEX) { dcv_pr_expr(m, o, c0); dcv_out_bytes(o, "["); dcv_pr_expr(m, o, c1); dcv_out_bytes(o, "]"); $ret; }
+    $if (kind == DCV_C_FIELD) { dcv_pr_expr(m, o, c0); dcv_out_bytes(o, "."); dcv_pr_name(m, o, c1); $ret; }
+    $if (kind == DCV_C_CAST) { dcv_pr_expr(m, o, c0); dcv_out_bytes(o, " as "); dcv_pr_type(m, o, c1); $ret; }
+    $if (kind == DCV_C_UNARY) {
+        $if (dcv_op_name(m.nop[e]).len == 0) { o.err <- ERR_DCV_SOURCE_INVALID; $ret; }
+        dcv_out_bytes(o, dcv_op_name(m.nop[e]));
+        dcv_pr_expr(m, o, c0);
+        $ret;
+    }
+    $if (kind == DCV_C_BINARY) {
+        $if (dcv_op_name(m.nop[e]).len == 0) { o.err <- ERR_DCV_SOURCE_INVALID; $ret; }
+        dcv_pr_expr(m, o, c0);
+        dcv_out_bytes(o, " ");
+        dcv_out_bytes(o, dcv_op_name(m.nop[e]));
+        dcv_out_bytes(o, " ");
+        dcv_pr_expr(m, o, c1);
+        $ret;
+    }
+    $if (kind == DCV_C_PAREN) { dcv_out_bytes(o, "("); dcv_pr_expr(m, o, c0); dcv_out_bytes(o, ")"); $ret; }
+    o.err <- ERR_DCV_SOURCE_INVALID;
+    $ret;
+}
+
+$fn:"dcv_is_type_kind"(uint64 kind) -> bool {
+    $ret kind == DCV_C_DTYPE || kind == DCV_C_NAMEDTYPE || kind == DCV_C_REFTYPE;
+}
+
+# the rest of a block after its opening brace: one line form " stmt }" or the indented statements and the closing brace at depth
+$fn:"dcv_pr_block"(&DcvModel m, &DcvOut o, uint64 b, uint64 depth) {
+    $var: uint64 s <- m.fc[b];
+    $if (m.ninl[b] != 0 && s != DCV_NONE) {
+        dcv_out_bytes(o, " ");
+        dcv_pr_stmt_body(m, o, s, 0);
+        dcv_out_bytes(o, " }");
+        $ret;
+    }
+    dcv_out_bytes(o, "\n");
+    $while (s != DCV_NONE) {
+        dcv_out_ind(o, depth + 1);
+        dcv_pr_stmt_body(m, o, s, depth + 1);
+        dcv_out_bytes(o, "\n");
+        s <- m.ns[s];
+    }
+    dcv_out_ind(o, depth);
+    dcv_out_bytes(o, "}");
+    $ret;
+}
+
+# one statement without its indentation and without the final line feed
+$fn:"dcv_pr_stmt_body"(&DcvModel m, &DcvOut o, uint64 s, uint64 depth) {
+    $var: uint64 kind <- m.nkind[s];
+    $var: uint64 c <- m.fc[s];
+    $var: uint64 t <- DCV_NONE;
+    $var: uint64 nm <- DCV_NONE;
+    $var: uint64 c1 <- DCV_NONE;
+    $if (c != DCV_NONE) { c1 <- m.ns[c]; }
+    $if (kind == DCV_C_BINDSTMT) {
+        $if (m.nkind[c] != DCV_C_KW_VAR) { o.err <- ERR_DCV_SOURCE_INVALID; $ret; }
+        c <- m.ns[c];
+        $if (dcv_is_type_kind(m.nkind[c])) { t <- c; c <- m.ns[c]; }
+        nm <- c;
+        dcv_out_bytes(o, "$var: ");
+        $if (t != DCV_NONE) { dcv_pr_type(m, o, t); dcv_out_bytes(o, " "); }
+        dcv_pr_name(m, o, nm);
+        $if (m.ns[nm] != DCV_NONE) { dcv_out_bytes(o, " <- "); dcv_pr_expr(m, o, m.ns[nm]); }
+        dcv_out_bytes(o, ";");
+        $ret;
+    }
+    $if (kind == DCV_C_ASSIGN) {
+        $if (dcv_op_name(m.nop[s]).len == 0) { o.err <- ERR_DCV_SOURCE_INVALID; $ret; }
+        dcv_pr_expr(m, o, c);
+        $if (m.nop[s] == 0x7000) { dcv_out_bytes(o, " <- "); }
+        $else { dcv_out_bytes(o, " "); dcv_out_bytes(o, dcv_op_name(m.nop[s])); dcv_out_bytes(o, "= "); }
+        dcv_pr_expr(m, o, c1);
+        dcv_out_bytes(o, ";");
+        $ret;
+    }
+    $if (kind == DCV_C_EXPRSTMT) { dcv_pr_expr(m, o, c); dcv_out_bytes(o, ";"); $ret; }
+    $if (kind == DCV_C_KW_RET) {
+        dcv_out_bytes(o, "$ret");
+        $if (c != DCV_NONE) { dcv_out_bytes(o, " "); dcv_pr_expr(m, o, c); }
+        dcv_out_bytes(o, ";");
+        $ret;
+    }
+    $if (kind == DCV_C_KW_BREAK) { dcv_out_bytes(o, "$break;"); $ret; }
+    $if (kind == DCV_C_KW_IF || kind == DCV_C_KW_WHILE) {
+        $if (kind == DCV_C_KW_IF) { dcv_out_bytes(o, "$if ("); } $else { dcv_out_bytes(o, "$while ("); }
+        dcv_pr_expr(m, o, c);
+        dcv_out_bytes(o, ") {");
+        dcv_pr_block(m, o, c1, depth);
+        $if (kind == DCV_C_KW_IF && m.ns[c1] != DCV_NONE) {
+            dcv_out_bytes(o, " $else {");
+            dcv_pr_block(m, o, m.ns[c1], depth);
+        }
+        $ret;
+    }
+    o.err <- ERR_DCV_SOURCE_INVALID;
+    $ret;
+}
+
+$fn:"dcv_pr_item"(&DcvModel m, &DcvOut o, uint64 it) {
+    $var: uint64 kind <- m.nkind[it];
+    $var: uint64 c0 <- m.fc[it];
+    $var: uint64 c1 <- DCV_NONE;
+    $var: uint64 c2 <- DCV_NONE;
+    $var: uint64 c3 <- DCV_NONE;
+    $var: uint64 p <- 0;
+    $var: uint64 s <- 0;
+    $if (c0 != DCV_NONE) { c1 <- m.ns[c0]; }
+    $if (c1 != DCV_NONE) { c2 <- m.ns[c1]; }
+    $if (c2 != DCV_NONE) { c3 <- m.ns[c2]; }
+    $if (kind == DCV_C_LANG) {
+        dcv_out_bytes(o, "$lang: ");
+        $if (m.nlit[c0] >= m.nlits) { o.err <- ERR_DCV_SOURCE_INVALID; $ret; }
+        dcv_out_bytes(o, dcv_pool_str(m, m.lsp[m.nlit[c0]]));
+        dcv_out_bytes(o, ";\n");
+        $ret;
+    }
+    $if (kind == DCV_C_IMPORT) {
+        p <- 0;
+        $if (m.nimp[it] != DCV_NONE) { p <- m.nimp[it]; }
+        $if (p >= m.nimps) { o.err <- ERR_DCV_SOURCE_INVALID; $ret; }
+        dcv_out_bytes(o, "$import: ");
+        dcv_out_bytes(o, dcv_pool_str(m, m.isp[p]));
+        dcv_out_bytes(o, ";\n");
+        $ret;
+    }
+    $if (kind == DCV_C_KW_MODULE) { dcv_out_bytes(o, "$module: "); dcv_pr_name(m, o, c0); dcv_out_bytes(o, ";\n"); $ret; }
+    $if (kind == DCV_C_EXPORTSTMT) { dcv_out_bytes(o, "$export: { $fn: { "); dcv_pr_name(m, o, c0); dcv_out_bytes(o, " } }\n"); $ret; }
+    $if (kind == DCV_C_BINDSTMT) {
+        dcv_out_bytes(o, "$const: ");
+        dcv_pr_type(m, o, c1);
+        dcv_out_bytes(o, " ");
+        dcv_pr_name(m, o, c2);
+        dcv_out_bytes(o, " <- ");
+        dcv_pr_expr(m, o, c3);
+        dcv_out_bytes(o, ";\n");
+        $ret;
+    }
+    $if (kind == DCV_C_KW_STRUCT) {
+        dcv_out_bytes(o, "$struct:");
+        dcv_pr_name(m, o, c0);
+        dcv_out_bytes(o, " {\n");
+        s <- m.fc[c1];
+        $while (s != DCV_NONE) {
+            dcv_out_bytes(o, "    ");
+            dcv_pr_type(m, o, m.fc[s]);
+            dcv_out_bytes(o, " ");
+            dcv_pr_name(m, o, m.ns[m.fc[s]]);
+            dcv_out_bytes(o, ";\n");
+            s <- m.ns[s];
+        }
+        dcv_out_bytes(o, "}\n");
+        $ret;
+    }
+    $if (kind == DCV_C_KW_FN) {
+        dcv_out_bytes(o, "$fn:\"");
+        dcv_pr_name(m, o, c0);
+        dcv_out_bytes(o, "\"(");
+        s <- m.fc[c1];
+        $while (s != DCV_NONE) {
+            dcv_pr_type(m, o, m.fc[s]);
+            dcv_out_bytes(o, " ");
+            dcv_pr_name(m, o, m.ns[m.fc[s]]);
+            s <- m.ns[s];
+            $if (s != DCV_NONE) { dcv_out_bytes(o, ", "); }
+        }
+        dcv_out_bytes(o, ")");
+        $if (m.nch[it] == 4) { dcv_out_bytes(o, " -> "); dcv_pr_type(m, o, c2); dcv_pr_block_fn(m, o, c3); }
+        $else { dcv_pr_block_fn(m, o, c2); }
+        $ret;
+    }
+    o.err <- ERR_DCV_SOURCE_INVALID;
+    $ret;
+}
+
+# a function body: the opening brace, the statements at depth one, the closing brace and a line feed
+$fn:"dcv_pr_block_fn"(&DcvModel m, &DcvOut o, uint64 b) {
+    $var: uint64 s <- m.fc[b];
+    dcv_out_bytes(o, " {\n");
+    $while (s != DCV_NONE) {
+        dcv_out_ind(o, 1);
+        dcv_pr_stmt_body(m, o, s, 1);
+        dcv_out_bytes(o, "\n");
+        s <- m.ns[s];
+    }
+    dcv_out_bytes(o, "}\n");
+    $ret;
+}
+
+$fn:"dcv_print_item"(&DcvModel m, uint64 item, &[uint8] out, &uint64 n) -> int64 {
+    $var: DcvOut o;
+    o.buf <- out; o.n <- 0; o.err <- 0;
+    dcv_pr_item(m, &o, item);
+    *n <- o.n;
+    $ret o.err;
+}
+
+$fn:"dcv_print"(&DcvModel m, &[uint8] out, &uint64 n) -> int64 {
+    $var: DcvOut o;
+    $var: uint64 it <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    o.buf <- out; o.n <- 0; o.err <- 0;
+    $if (m.nnodes == 0 || m.nkind[0] != DCV_C_FILE) { *n <- 0; $ret ERR_DCV_SOURCE_INVALID; }
+    it <- m.fc[0];
+    $while (it != DCV_NONE) {
+        k <- 0;
+        $while (k < m.ntriv) {
+            $if (m.tnode[k] == it) {
+                $if (((m.tpk[k] >&s 3) & 7) == 3) {
+                    j <- 0;
+                    $while (j < m.tval[k]) { dcv_out_bytes(&o, "\n"); j += 1; }
+                } $else {
+                    dcv_out_bytes(&o, dcv_pool_str(m, m.tval[k]));
+                    dcv_out_bytes(&o, "\n");
+                }
+            }
+            k += 1;
+        }
+        dcv_pr_item(m, &o, it);
+        it <- m.ns[it];
+    }
+    *n <- o.n;
+    $ret o.err;
+}
+
+$fn:"dcv_find_fn"(&DcvModel m, &[uint8] name) -> uint64 {
+    $var: uint64 it <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 row <- 0;
+    $var: &[uint8] s;
+    $if (m.nnodes == 0) { $ret DCV_NONE; }
+    it <- m.fc[0];
+    $while (it != DCV_NONE) {
+        $if (m.nkind[it] == DCV_C_KW_FN) {
+            row <- 0;
+            $while (row < m.nrows) {
+                $if (m.ruid[row] == m.nuid[m.fc[it]]) {
+                    s <- dcv_pool_str(m, m.rname[row]);
+                    $if (s.len == name.len) {
+                        k <- 0;
+                        $while (k < s.len && s[k] == name[k]) { k += 1; }
+                        $if (k == s.len) { $ret it; }
+                    }
+                }
+                row += 1;
+            }
+        }
+        it <- m.ns[it];
+    }
+    $ret DCV_NONE;
+}

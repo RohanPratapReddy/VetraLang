@@ -1,0 +1,58 @@
+$lang: 1;
+# pending.vtra : the consolidated pending conventions R6-VDK-01 to R6-VDK-21 (docs/platform/vdk/15 section 9).
+#   vdk_pending_count() -> uint64, vdk_pending_row(uint64 i) -> str    rows `id|subject|raised in`; i runs 0 to 20 and row i is R6-VDK-(i+1)
+#   vdk_pending_find(str id) -> int64                                   by id spelling `R6-VDK-07`
+#   vdk_pending_subject(str id) -> str
+#   vdk_pending_open(str id) -> bool                                    every row is open: the conventions are proposals
+$import: $vdk::layout::text;
+
+$fn:"vdk_pending_count"() -> uint64 {
+    $ret 21;
+}
+
+$fn:"vdk_pending_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "R6-VDK-01|installed layout, release, vdk.yml, release.sums|1, 5"; }
+        $case 1: { $ret "R6-VDK-02|toolchain-side runtime manager command|1, 2"; }
+        $case 2: { $ret "R6-VDK-03|headers and interfaces for foreign bindings|1, 4"; }
+        $case 3: { $ret "R6-VDK-04|optional toolchain source archive|1, 14"; }
+        $case 4: { $ret "R6-VDK-05|library container: metadata plus objects versus a set of images|1, 4"; }
+        $case 5: { $ret "R6-VDK-06|image emit kind and a machine target in the compiler driver|2, 3, 10"; }
+        $case 6: { $ret "R6-VDK-07|assembler and image tools as subcommands of the driver|2, 4"; }
+        $case 7: { $ret "R6-VDK-08|linker selection: built-in versus external linkers|1, 4, 10"; }
+        $case 8: { $ret "R6-VDK-09|profile names: dollar spellings versus plain names|2, 5"; }
+        $case 9: { $ret "R6-VDK-10|exit status unification for audit advisories and registry failures|2, 6"; }
+        $case 10: { $ret "R6-VDK-11|versioning, bump rules, release train, support window|13, 15"; }
+        $case 11: { $ret "R6-VDK-12|conformance levels and certification suite|8, 15"; }
+        $case 12: { $ret "R6-VDK-13|language server command and editor integration|9, 11"; }
+        $case 13: { $ret "R6-VDK-14|signing of toolchain releases and images|1, 4, 11"; }
+        $case 14: { $ret "R6-VDK-15|one debug and profile front end for native and machine images|2, 7, 11"; }
+        $case 15: { $ret "R6-VDK-16|packaging beyond one module: bundle, application image, trimmed runtime|3, 4, 6, 11"; }
+        $case 16: { $ret "R6-VDK-17|one formatter specification and generated API documentation layout|9"; }
+        $case 17: { $ret "R6-VDK-18|sysroot policy for cross-compilation|1, 10"; }
+        $case 18: { $ret "R6-VDK-19|mapping of bootstrap language levels to editions|3, 6, 12"; }
+        $case 19: { $ret "R6-VDK-20|engine selector for the run command|2, 11"; }
+        $case 20: { $ret "R6-VDK-21|deterministic emission of recovery sections and core hash as attestation input|12"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_pending_find"(str id) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 21) {
+        $if (vdk_field_is(vdk_pending_row(i), 0, id)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_pending_subject"(str id) -> str {
+    $var: int64 i <- vdk_pending_find(id);
+    $if (i < 0) { $ret id[0:0]; }
+    $ret vdk_field(vdk_pending_row(i as uint64), 1);
+}
+
+$fn:"vdk_pending_open"(str id) -> bool {
+    $ret vdk_pending_find(id) >= 0;
+}

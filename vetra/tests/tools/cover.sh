@@ -59,7 +59,7 @@ done
 if [ -f "$MAPD/expected_paths.table" ]; then cp "$MAPD/expected_paths.table" "$TMP/planned"; else : > "$TMP/planned"; fi
 ( cd "$VETRA" && find . -path ./.git -prune -o -type f -print | sed 's|^\./||' | sort ) > "$TMP/files"
 # declared symbols and codes of module files and tests
-( cd "$VETRA" && grep -E '^(std/[^/]+/src/|cli/src/|engines/[^/]+/(src|rules)/)' "$TMP/files" | grep '\.vtra$' ) > "$TMP/modfiles"
+( cd "$VETRA" && grep -E '^((std|platform|non_std|engines)/[^/]+/|cli/)' "$TMP/files" | grep '\.vtra$' ) > "$TMP/modfiles"
 : > "$TMP/decls"
 while read -r f; do
     $AWK -v f="$f" '{ s = $0

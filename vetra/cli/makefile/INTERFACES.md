@@ -1,0 +1,3 @@
+# cmd_makefile: interfaces and conventions
+
+Facade `../makefile.vtra`, part `commands.vtra` in this folder. Level `$lang: 3;`. Export: `cmd_makefile_register()`, called by `command_registry/dispatch`. Argument tables follow docs/cli/vetra-makefile-and-build-system.md sections 2.1 and 2.5 (subset: `-f`, `-n`, `-B`, `--dump-dag`). Also exports `mk_scan(text) -> int64` (target count, -1 malformed), `mk_order` data in `mk_order_list`. Discovery: `build.vtramk`, `VetraMakefile.vtramk`, else `-f`; the file name must end in `.vtramk` (exit 3). Exit map 0,1,2,3,7; every row carries its exit map (`CliCmd.exits`). Handlers have the type `$fn(&CliCtx) -> int64`.

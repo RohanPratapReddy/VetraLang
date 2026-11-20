@@ -8,4 +8,4 @@ BTC=$(sh "$SR/toolchain.sh") || { echo "build_unit: no compiler" >&2; exit 1; }
 T=${1%.vtra}.pkroot.vtra
 trap 'rm -f "$T"' EXIT
 sed '1,3s/^\$lang:[ 	]*[0-9]*;[ 	]*$/#/' "$1" > "$T" || exit 2
-"$BTC" "$T" -o "$2" --root en="$VETRA/engines/testing_bench/src" --root ec="$VETRA/engine_controls/src" --root tk="$VETRA/tests/stdlib/support_text" --root bt="$VETRA/bootstrap/lib" --arena-mb "${VT_ARENA_MB:-56}" --lang 9
+"$BTC" "$T" -o "$2" --root en="$VETRA/engines" --root ec="$VETRA/engine_controls/src" --root tk="$VETRA/tests/stdlib/support_text" --root bt="$VETRA/bootstrap/lib" --arena-mb "${VT_ARENA_MB:-56}" --lang 9

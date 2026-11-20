@@ -1,0 +1,79 @@
+$lang: 1;
+# back.vtra : back conversion of the recoverable subset to source text (docs/platform/dcvbf/4 and 8): print the canonical text from the tree (fidelity one,
+# checked against canon_sha256) and apply the layout script to it (fidelity two, byte identical to the original, checked against size and sha256).
+#
+#   dcv_sha(&[uint8] data, &[uint8] out)                                     SHA-256 into out[0 .. 32]
+#   dcv_apply_ops(&DcvModel m, &[uint8] canon, &[uint8] out, &uint64 n) -> int64      the original text from the canonical one; ERR_DCV_SOURCE_INVALID on a
+#         script that overruns the text or an insert whose length differs from its count, ERR_DCV_RESOURCE_LIMIT when out is too small
+#   dcv_back(&DcvModel m, &[uint8] canon, &uint64 cn, &[uint8] orig, &uint64 on) -> int64
+#         canonical text in canon, original text in orig; ERR_DCV_FIDELITY_UNMET when a recorded hash differs, else the printer or script status
+
+$import: $sc::hash::digest_sha256;
+$import: ../errors;
+$import: ../sections;
+$import: ./printer;
+
+$fn:"dcv_sha"(&[uint8] data, &[uint8] out) {
+    $var: Sha256 s;
+    hash_sha256_init(&s);
+    hash_sha256_update(&s, data);
+    hash_sha256_finish(&s, out);
+    $ret;
+}
+
+$fn:"dcv_same32"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < 32) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"dcv_apply_ops"(&DcvModel m, &[uint8] canon, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 cur <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 cnt <- 0;
+    *n <- 0;
+    $while (k < m.nops) {
+        cnt <- m.opn[k];
+        $if (m.opk[k] == 0) {
+            $if (cur + cnt > canon.len) { $ret ERR_DCV_SOURCE_INVALID; }
+            $if (len + cnt > out.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+            j <- 0;
+            $while (j < cnt) { out[len + j] <- canon[cur + j]; j += 1; }
+            cur += cnt; len += cnt;
+        }
+        $if (m.opk[k] == 2) {
+            $if (cur + cnt > canon.len) { $ret ERR_DCV_SOURCE_INVALID; }
+            cur += cnt;
+        }
+        $if (m.opk[k] == 1) {
+            $if (m.opsp[k] == DCV_NONE || dcv_pool_len(m, m.opsp[k]) != cnt) { $ret ERR_DCV_SOURCE_INVALID; }
+            $if (len + cnt > out.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+            j <- 0;
+            $while (j < cnt) { out[len + j] <- m.pool[m.opsp[k] + j]; j += 1; }
+            len += cnt;
+        }
+        k += 1;
+    }
+    $if (cur != canon.len) { $ret ERR_DCV_SOURCE_INVALID; }
+    *n <- len;
+    $ret 0;
+}
+
+$fn:"dcv_back"(&DcvModel m, &[uint8] canon, &uint64 cn, &[uint8] orig, &uint64 on) -> int64 {
+    $var: Arr[uint8:32] h;
+    $var: int64 st <- 0;
+    *cn <- 0;
+    *on <- 0;
+    st <- dcv_print(m, canon, cn);
+    $if (st != 0) { $ret st; }
+    dcv_sha(canon[0:*cn], h[0:32]);
+    $if (!dcv_same32(h[0:32], m.csha[0:32])) { $ret ERR_DCV_FIDELITY_UNMET; }
+    st <- dcv_apply_ops(m, canon[0:*cn], orig, on);
+    $if (st != 0) { $ret st; }
+    $if (*on != m.fsize) { $ret ERR_DCV_FIDELITY_UNMET; }
+    dcv_sha(orig[0:*on], h[0:32]);
+    $if (!dcv_same32(h[0:32], m.fsha[0:32])) { $ret ERR_DCV_FIDELITY_UNMET; }
+    $ret 0;
+}

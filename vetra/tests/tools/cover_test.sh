@@ -35,7 +35,7 @@ sample_library|sample_library#table-of-contents|auto|-|*|-|informative|A
 sample_library|sample_library#1|auto|-|*|-|informative|A
 sample_library|sample_library#1.*|auto|std/core/sample.vtra|*|stdlib/core/sample|gated:G9|A
 sample_library|sample_library#*|auto|std/core/sample.vtra|*|stdlib/core/sample|done|A
-sample_cli|sample_cli#*|auto|cli/src/cli_main.vtra|*|cli/sample|done|B
+sample_cli|sample_cli#*|auto|cli/cli_main.vtra|*|cli/sample|done|B
 EOT
 }
 cover() {   # cover <args...>: output in $T_DIR/out, status in T_RC
@@ -99,8 +99,8 @@ t_assert_rc wave_scope_passes 0
 t_assert_out_re wave_scope_docs '^summary docs 1 uncovered 0$'
 build; rm "$V/cli/src/cli_main.vtra"; cover -w 1; t_assert_rc wave_scope_ignores_other_wave 0
 # planned table: external and gated rows may name paths that do not exist yet
-build; echo 'sample_cli|sample_cli#none|auto|cli/src/later.vtra|*|cli/later|external:other|B' >> "$MAPD/ok.map"
-sed -i '/sample_cli#\*/d' "$MAPD/ok.map"; printf 'sample_cli|sample_cli#*|auto|cli/src/later.vtra|*|cli/later|external:other|B\n' >> "$MAPD/ok.map"
+build; echo 'sample_cli|sample_cli#none|auto|cli/later.vtra|*|cli/later|external:other|B' >> "$MAPD/ok.map"
+sed -i '/sample_cli#\*/d' "$MAPD/ok.map"; printf 'sample_cli|sample_cli#*|auto|cli/later.vtra|*|cli/later|external:other|B\n' >> "$MAPD/ok.map"
 expect_code unplanned_external NOMODULE
 printf 'cli/src/later.vtra|built elsewhere\ncli/later|suite elsewhere\n' > "$MAPD/expected_paths.table"
 cover; t_assert_out_no planned_external_no_nomodule '^NOMODULE'

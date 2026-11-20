@@ -1,0 +1,166 @@
+$lang: 1;
+# arguments.vtra : parsing of the global flags and the command name of one argument line (docs/platform/vdk/2 sections 1.1 to 1.3).
+# Convention: the argument vector is one line of space separated tokens (no quoting; an empty argument cannot be represented); the record holds offsets into that line.
+#   $struct:VdkArgs { voff vlen seen (per flag row) threads tier config_count verbosity cmd_off cmd_len sub_off sub_len rest_off errtok_off errtok_len }
+#   vdk_args_init(&VdkArgs a), vdk_args_parse(str line, &VdkArgs a) -> int64
+#       global flags come first; `--name=value` and `--name value` both work; a flag given twice is ERR_CLI_BAD_FLAG except -v, -vv and --config; an unknown flag, a missing or bad value is
+#       ERR_CLI_BAD_FLAG (bad target ERR_CLI_BAD_TARGET_TRIPLE, bad message format ERR_CLI_BAD_MESSAGE_FORMAT); the first non-flag token is the command and must be in the matrix
+#       (ERR_CLI_UNKNOWN_COMMAND, E9231); a family command takes one subcommand that must be listed (ERR_CLI_UNKNOWN_COMMAND); --help and --version need no command; a lone `--` ends the flags
+#       and rest_off is the offset after it
+#   vdk_args_value(str line, &VdkArgs a, str flag) -> str   the value text of a flag given on the line, empty when absent
+#   vdk_args_has(&VdkArgs a, str flag) -> bool
+#   vdk_args_command(str line, &VdkArgs a) -> str, vdk_args_sub(str line, &VdkArgs a) -> str
+$import: $vdk::layout::text;
+$import: $vdk::layout::errors;
+$import: $vdk::pipeline::targets;
+$import: ./flags;
+$import: ./commands;
+$import: ./subcommands;
+
+$struct: VdkArgs {
+    Arr[uint64:24] voff;
+    Arr[uint64:24] vlen;
+    Arr[uint64:24] seen;
+    uint64 threads;
+    uint64 tier;
+    uint64 config_count;
+    uint64 verbosity;
+    uint64 cmd_off;
+    uint64 cmd_len;
+    uint64 sub_off;
+    uint64 sub_len;
+    uint64 rest_off;
+    uint64 errtok_off;
+    uint64 errtok_len;
+}
+
+$fn:"vdk_args_init"(&VdkArgs a) {
+    $var: uint64 k <- 0;
+    $while (k < 24) { a.voff[k] <- 0; a.vlen[k] <- 0; a.seen[k] <- 0; k += 1; }
+    a.threads <- 0;
+    a.tier <- 255;
+    a.config_count <- 0;
+    a.verbosity <- 0;
+    a.cmd_off <- 0;
+    a.cmd_len <- 0;
+    a.sub_off <- 0;
+    a.sub_len <- 0;
+    a.rest_off <- 0;
+    a.errtok_off <- 0;
+    a.errtok_len <- 0;
+    $ret;
+}
+
+# validate a value by the kind of its flag row; the status of a bad value
+$fn:"vdk_args_check_value"(str kind, str flag, str v) -> int64 {
+    $var: uint64 n <- 0;
+    $if (vdk_str_eq(kind, "text")) {
+        $if (v.len == 0) { $ret ERR_CLI_BAD_FLAG; }
+        $if (vdk_str_eq(flag, "--target") && vdk_target_known(v) == false) { $ret ERR_CLI_BAD_TARGET_TRIPLE; }
+        $ret 0;
+    }
+    $if (vdk_str_eq(kind, "profile")) { $if (vdk_profile_known(v)) { $ret 0; } $ret ERR_CLI_BAD_FLAG; }
+    $if (vdk_str_eq(kind, "color")) { $if (vdk_color_mode_known(v)) { $ret 0; } $ret ERR_CLI_BAD_FLAG; }
+    $if (vdk_str_eq(kind, "format")) { $if (vdk_message_format_known(v)) { $ret 0; } $ret ERR_CLI_BAD_MESSAGE_FORMAT; }
+    $if (vdk_str_eq(kind, "tier")) { $if (vdk_vmem_tier_parse(v, &n)) { $ret 0; } $ret ERR_CLI_BAD_FLAG; }
+    $if (vdk_str_eq(kind, "threads")) { $if (vdk_threads_parse(v, &n)) { $ret 0; } $ret ERR_CLI_BAD_FLAG; }
+    $if (vdk_str_eq(kind, "keyval")) {
+        $var: uint64 i <- 0;
+        $while (i < v.len && v[i] != 61) { i += 1; }
+        $if (i == 0 || i >= v.len) { $ret ERR_CLI_BAD_FLAG; }
+        $ret 0;
+    }
+    $ret 0;
+}
+
+$fn:"vdk_args_parse"(str line, &VdkArgs a) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 len <- 0;
+    $var: str tok <- line[0:0];
+    $var: str name <- line[0:0];
+    $var: str val <- line[0:0];
+    $var: str row <- line[0:0];
+    $var: uint64 eq <- 0;
+    $var: int64 fi <- 0;
+    $var: int64 st <- 0;
+    $var: bool haseq <- false;
+    $var: uint64 voff <- 0;
+    vdk_args_init(a);
+    $while (vdk_next_token(line, &pos, &off, &len)) {
+        tok <- line[off:off + len];
+        a.errtok_off <- off;
+        a.errtok_len <- len;
+        $if (vdk_str_eq(tok, "--")) { a.rest_off <- pos; $ret 0; }
+        $if (tok[0] != 45) { $break; }
+        eq <- 0;
+        haseq <- false;
+        $while (eq < tok.len && tok[eq] != 61) { eq += 1; }
+        $if (eq < tok.len && tok[0] == 45 && tok.len > 1 && tok[1] == 45) { haseq <- true; }
+        name <- tok;
+        $if (haseq) { name <- tok[0:eq]; }
+        fi <- vdk_flag_find(name);
+        $if (fi < 0) { $ret ERR_CLI_BAD_FLAG; }
+        row <- vdk_flag_row(fi as uint64);
+        $if (a.seen[fi as uint64] != 0 && vdk_field_is(row, 4, "no")) { $ret ERR_CLI_BAD_FLAG; }
+        a.seen[fi as uint64] <- 1;
+        $if (vdk_field_is(row, 2, "none")) {
+            $if (haseq) { $ret ERR_CLI_BAD_FLAG; }
+            $if (vdk_str_eq(name, "-v") || vdk_str_eq(name, "--verbose")) { a.verbosity += 1; }
+            $if (vdk_str_eq(name, "-vv") || vdk_str_eq(name, "--very-verbose")) { a.verbosity <- 2; }
+            $continue;
+        }
+        $if (haseq) {
+            val <- tok[eq + 1:tok.len];
+            voff <- off + eq + 1;
+        } $else {
+            $if (vdk_next_token(line, &pos, &off, &len) == false) { $ret ERR_CLI_BAD_FLAG; }
+            val <- line[off:off + len];
+            voff <- off;
+        }
+        st <- vdk_args_check_value(vdk_field(row, 2), vdk_field(row, 0), val);
+        $if (st != 0) { $ret st; }
+        a.voff[fi as uint64] <- voff;
+        a.vlen[fi as uint64] <- val.len;
+        $if (vdk_str_eq(vdk_field(row, 2), "tier")) { vdk_vmem_tier_parse(val, &a.tier); }
+        $if (vdk_str_eq(vdk_field(row, 2), "threads")) { vdk_threads_parse(val, &a.threads); }
+        $if (vdk_str_eq(vdk_field(row, 2), "keyval")) { a.config_count += 1; }
+    }
+    $if (vdk_str_eq(tok, "--") == false && tok.len > 0 && tok[0] != 45) {
+        a.cmd_off <- off;
+        a.cmd_len <- len;
+        $if (vdk_cmd_find(tok) < 0) { $ret ERR_CLI_UNKNOWN_COMMAND; }
+        $if (vdk_family_find(tok) >= 0) {
+            $if (vdk_next_token(line, &pos, &off, &len) && line[off] != 45) {
+                $if (vdk_sub_valid(tok, line[off:off + len]) == false) { $ret ERR_CLI_UNKNOWN_COMMAND; }
+                a.sub_off <- off;
+                a.sub_len <- len;
+            }
+        }
+        a.rest_off <- pos;
+        $ret 0;
+    }
+    $if (a.seen[19] != 0 || a.seen[20] != 0) { $ret 0; }
+    a.errtok_len <- 0;
+    $ret ERR_CLI_UNKNOWN_COMMAND;
+}
+
+$fn:"vdk_args_value"(str line, &VdkArgs a, str flag) -> str {
+    $var: int64 fi <- vdk_flag_find(flag);
+    $if (fi < 0 || a.seen[fi as uint64] == 0) { $ret line[0:0]; }
+    $ret line[a.voff[fi as uint64]:a.voff[fi as uint64] + a.vlen[fi as uint64]];
+}
+
+$fn:"vdk_args_has"(&VdkArgs a, str flag) -> bool {
+    $var: int64 fi <- vdk_flag_find(flag);
+    $if (fi < 0) { $ret false; }
+    $ret a.seen[fi as uint64] != 0;
+}
+
+$fn:"vdk_args_command"(str line, &VdkArgs a) -> str {
+    $ret line[a.cmd_off:a.cmd_off + a.cmd_len];
+}
+
+$fn:"vdk_args_sub"(str line, &VdkArgs a) -> str {
+    $ret line[a.sub_off:a.sub_off + a.sub_len];
+}

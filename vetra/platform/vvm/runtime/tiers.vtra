@@ -1,0 +1,34 @@
+$lang: 7;
+# tiers.vtra : budget accounting of the memory tiers (docs/platform/vvm/6 `$vmem`, 12 section 4); pure counters, no memory is mapped here.
+#   VvmBudget { limit, used }   vvm_budget_new(limit) -> VvmBudget   vvm_budget_reserve(&VvmBudget, n) -> Result[uint64, int64] (new used, or VVM_E_MEMORY_LIMIT)
+#   vvm_budget_release(&VvmBudget, n) -> Result[uint64, int64]   (release beyond used is VVM_E_MEMORY_LIMIT)   vvm_budget_free(&VvmBudget) -> uint64
+$import: $vvm::traps::codes;
+$import: $vvm::runtime::result;
+
+$struct: VvmBudget {
+    uint64 limit;
+    uint64 used;
+}
+
+$fn:"vvm_budget_new"(uint64 limit) -> VvmBudget {
+    $var: VvmBudget b;
+    b.limit <- limit;
+    b.used <- 0;
+    $ret b;
+}
+
+$fn:"vvm_budget_reserve"(&VvmBudget b, uint64 n) -> Result[uint64, int64] {
+    $if (n > b.limit - b.used) { $ret Result[uint64, int64]::Err(VVM_E_MEMORY_LIMIT); }
+    b.used <- b.used + n;
+    $ret Result[uint64, int64]::Ok(b.used);
+}
+
+$fn:"vvm_budget_release"(&VvmBudget b, uint64 n) -> Result[uint64, int64] {
+    $if (n > b.used) { $ret Result[uint64, int64]::Err(VVM_E_MEMORY_LIMIT); }
+    b.used <- b.used - n;
+    $ret Result[uint64, int64]::Ok(b.used);
+}
+
+$fn:"vvm_budget_free"(&VvmBudget b) -> uint64 {
+    $ret b.limit - b.used;
+}

@@ -1,0 +1,215 @@
+$lang: 1;
+# validate.vtra : chain building and the validation algorithm (docs/platform/seal/14 sections 4 to 6, 8); steps one to ten.
+#   vc_validate(leaf, candidates, anchors, revoked, &VcPolicy, now, purpose, chain_out, &VcResult) -> status
+#     leaf: one VC file; candidates: concatenated VC files (intermediates, any order); anchors: trust store records (trust.vtra); revoked: concatenated 42 byte entries (VRL entries, trust.yml revoked);
+#     purpose: one scope bit or zero for none; chain_out receives the validated chain (leaf first, concatenated files, at least the size of leaf plus candidates).
+#   Build: by keys only, candidates tried in order (no backtracking), at most 8 certificates before the anchor, cycle is VC_E_CHAIN_INVALID, no anchor is VC_E_ISSUER_UNKNOWN.
+#   Order of the checks: parse, signatures (every certificate under its issuer_key), validity with skew and nesting, CA properties (path_len, anchor path_len and may_certify), scope narrowing, constraint narrowing and
+#   name permit, revocation, purpose. The first failure stops with its VcError.
+$import: $vc::errors::codes;
+$import: $vc::format::bytes;
+$import: $vc::format::envelope;
+$import: $vc::format::signing;
+$import: $vc::format::cert;
+$import: $vc::scopes::constraints;
+$import: $vc::revoke::vrl;
+$import: ./trust;
+
+$fn:"vc_chain_nth"(&[uint8] chain, uint64 idx, &uint64 off, &uint64 len) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $var: int64 st <- 0;
+    $while (p < chain.len) {
+        st <- vc_env_total(chain, p, 0, &t);
+        $if (st != 0) { $ret st; }
+        $if (i == idx) { *off <- p; *len <- t; $ret VC_OK; }
+        p += t;
+        i += 1;
+    }
+    $ret VC_E_MALFORMED;
+}
+
+# the chain: leaf first, issuer of each next, copied into chain; co and cl receive offset and length of each certificate
+$fn:"vc_chain_build"(&[uint8] leaf, &[uint8] cands, &[uint8] anchors, &[uint8] chain, &[uint64] co, &[uint64] cl, &uint64 count, &int64 anchor_idx) -> int64 {
+    $var: VcCert a;
+    $var: VcCert d;
+    $var: uint64 p <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 tries <- 0;
+    $var: uint64 ik <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 n <- 1;
+    $var: bool found <- false;
+    $var: int64 st <- 0;
+    $if (chain.len < leaf.len + cands.len) { $ret VC_E_MALFORMED; }
+    st <- vc_parse(leaf, &a);
+    $if (st != 0) { $ret st; }
+    pos <- vc_copy(chain, 0, leaf, 0, leaf.len);
+    co[0] <- 0;
+    cl[0] <- leaf.len;
+    $while (true) {
+        st <- vc_parse(chain[co[n - 1]:co[n - 1] + cl[n - 1]], &a);
+        $if (st != 0) { $ret st; }
+        ik <- co[n - 1] + a.issuer_key_off;
+        *anchor_idx <- vc_anchor_find(anchors, chain[ik:ik + 32]);
+        $if (*anchor_idx >= 0) { *count <- n; $ret VC_OK; }
+        $if (n >= 8) { $ret VC_E_CHAIN_INVALID; }
+        found <- false;
+        p <- 0;
+        $while (p < cands.len && found == false) {
+            st <- vc_env_total(cands, p, 0, &t);
+            $if (st != 0) { $ret st; }
+            $if (vc_parse(cands[p:p + t], &d) == 0) {
+                $if ((d.scopes & 128) != 0 && vc_eq(cands, p + d.subject_key_off, chain, ik, 32)) {
+                    tries += 1;
+                    $if (tries > 16) { $ret VC_E_ISSUER_UNKNOWN; }
+                    j <- 0;
+                    $while (j < n) {
+                        vc_parse(chain[co[j]:co[j] + cl[j]], &a);
+                        $if (vc_eq(chain, co[j] + a.subject_key_off, cands, p + d.subject_key_off, 32)) { $ret VC_E_CHAIN_INVALID; }
+                        j += 1;
+                    }
+                    found <- true;
+                    co[n] <- pos;
+                    cl[n] <- t;
+                    pos <- vc_copy(chain, pos, cands, p, t);
+                    n += 1;
+                }
+            }
+            p += t;
+        }
+        $if (found == false) { $ret VC_E_ISSUER_UNKNOWN; }
+    }
+    $ret VC_E_INTERNAL;
+}
+
+# steps four and five: signatures, validity with skew, nesting
+$fn:"vc_chain_time"(&[uint8] chain, &[uint64] co, &[uint64] cl, uint64 m, &[uint8] anchors, int64 ai, uint64 now, uint64 skew, &uint64 valid_until) -> int64 {
+    $var: VcCert a;
+    $var: VcCert b;
+    $var: uint64 i <- 0;
+    $var: uint64 an <- 0;
+    $var: int64 st <- 0;
+    $while (i < m) {
+        st <- vc_parse(chain[co[i]:co[i] + cl[i]], &a);
+        $if (st != 0) { $ret st; }
+        st <- vc_cert_verify(chain[co[i]:co[i] + cl[i]], &a, chain[co[i] + a.issuer_key_off:co[i] + a.issuer_key_off + 32]);
+        $if (st != 0) { $ret st; }
+        i += 1;
+    }
+    *valid_until <- 0xFFFFFFFFFFFFFFFF;
+    i <- 0;
+    $while (i < m) {
+        vc_parse(chain[co[i]:co[i] + cl[i]], &a);
+        $if (now + skew < a.not_before) { $ret VC_E_NOT_YET_VALID; }
+        $if (now >= a.not_after + skew) { $ret VC_E_EXPIRED; }
+        $if (a.not_after < *valid_until) { *valid_until <- a.not_after; }
+        i += 1;
+    }
+    an <- ai as uint64;
+    $if (now + skew < vc_anchor_not_before(anchors, an)) { $ret VC_E_NOT_YET_VALID; }
+    $if (vc_anchor_not_after(anchors, an) != 0 && now >= vc_anchor_not_after(anchors, an) + skew) { $ret VC_E_EXPIRED; }
+    i <- 0;
+    $while (i + 1 < m) {
+        vc_parse(chain[co[i]:co[i] + cl[i]], &a);
+        vc_parse(chain[co[i + 1]:co[i + 1] + cl[i + 1]], &b);
+        $if (a.not_before < b.not_before || a.not_after > b.not_after) { $ret VC_E_CHAIN_INVALID; }
+        i += 1;
+    }
+    $ret VC_OK;
+}
+
+# steps six to eight: CA properties, scope narrowing (effective scopes), constraint narrowing and name permit
+$fn:"vc_chain_policy"(&[uint8] chain, &[uint64] co, &[uint64] cl, uint64 m, &[uint8] anchors, int64 ai, &uint64 eff) -> int64 {
+    $var: VcCert a;
+    $var: VcCert b;
+    $var: uint64 i <- 1;
+    $var: uint64 an <- ai as uint64;
+    $var: uint64 may <- vc_anchor_may_certify(anchors, an);
+    $var: uint64 apl <- vc_anchor_path_len(anchors, an);
+    $var: int64 st <- 0;
+    $while (i < m) {
+        vc_parse(chain[co[i]:co[i] + cl[i]], &b);
+        $if ((b.scopes & 128) == 0 || b.has_path == 0) { $ret VC_E_CHAIN_INVALID; }
+        $if (b.path_len != 255 && b.path_len < i - 1) { $ret VC_E_CHAIN_INVALID; }
+        $if (i >= 2) {
+            vc_parse(chain[co[i - 1]:co[i - 1] + cl[i - 1]], &a);
+            $if (a.path_len >= b.path_len && (a.path_len != 255 || b.path_len != 255)) { $ret VC_E_CHAIN_INVALID; }
+        }
+        i += 1;
+    }
+    $if (apl != 255 && m - 1 > apl) { $ret VC_E_CHAIN_INVALID; }
+    vc_parse(chain[co[m - 1]:co[m - 1] + cl[m - 1]], &a);
+    $if (((a.scopes & 127) & may) != (a.scopes & 127)) { $ret VC_E_ISSUANCE_DENIED; }
+    *eff <- (may | 128);
+    i <- 0;
+    $while (i < m) {
+        vc_parse(chain[co[i]:co[i] + cl[i]], &a);
+        $if (i == 0) { *eff <- *eff & a.scopes; } $else { *eff <- *eff & (a.scopes | 128); }
+        $if (i + 1 < m) {
+            vc_parse(chain[co[i + 1]:co[i + 1] + cl[i + 1]], &b);
+            $if (((a.scopes & 127) & b.scopes) != (a.scopes & 127)) { $ret VC_E_CHAIN_INVALID; }
+            st <- vc_cons_narrow(chain[co[i + 1] + b.cons_off:co[i + 1] + b.cons_off + b.cons_len], chain[co[i] + a.cons_off:co[i] + a.cons_off + a.cons_len]);
+            $if (st != 0) { $ret st; }
+            st <- vc_cons_name_permit(chain[co[i + 1] + b.cons_off:co[i + 1] + b.cons_off + b.cons_len],
+                chain[co[i] + a.subject_name_off:co[i] + a.subject_name_off + a.subject_name_len]);
+            $if (st != 0) { $ret st; }
+        }
+        i += 1;
+    }
+    $ret VC_OK;
+}
+
+# step nine: revocation of every certificate and of the anchor key, then freshness
+$fn:"vc_chain_revocation"(&[uint8] chain, &[uint64] co, &[uint64] cl, uint64 m, &[uint8] anchors, int64 ai, &[uint8] revoked, &VcPolicy pol, uint64 now, &uint64 age) -> int64 {
+    $var: VcCert a;
+    $var: Arr[uint8:16] kid;
+    $var: uint64 i <- 0;
+    $var: uint64 o <- 0;
+    $var: bool hit <- false;
+    $var: int64 st <- 0;
+    $while (i < m) {
+        vc_parse(chain[co[i]:co[i] + cl[i]], &a);
+        o <- co[i];
+        vc_key_id(chain[o + a.issuer_key_off:o + a.issuer_key_off + 32], kid[0:16]);
+        $if (vc_rev_serial(revoked, kid[0:16], chain[o + a.serial_off:o + a.serial_off + 16])) { $ret VC_E_REVOKED; }
+        $if (vc_rev_key(revoked, chain[o + a.subject_key_off:o + a.subject_key_off + 32])) { $ret VC_E_REVOKED; }
+        $if (a.has_enc == 1 && vc_rev_key(revoked, chain[o + a.enc_off:o + a.enc_off + 32])) { $ret VC_E_REVOKED; }
+        i += 1;
+    }
+    $if (vc_rev_key(revoked, anchors[(ai as uint64) * 64:(ai as uint64) * 64 + 32])) { $ret VC_E_REVOKED; }
+    st <- vc_rev_fresh(pol.strict != 0, pol.rev_issued_at, pol.rev_next_update, now, pol.rev_grace);
+    $if (st != 0) { $ret st; }
+    *age <- 0;
+    $if (pol.rev_issued_at != 0 && now >= pol.rev_issued_at) { *age <- now - pol.rev_issued_at; }
+    $ret VC_OK;
+}
+
+$fn:"vc_validate"(&[uint8] leaf, &[uint8] cands, &[uint8] anchors, &[uint8] revoked, &VcPolicy pol, uint64 now, uint64 purpose, &[uint8] chain_out, &VcResult res) -> int64 {
+    $var: Arr[uint64:9] co;
+    $var: Arr[uint64:9] cl;
+    $var: uint64 m <- 0;
+    $var: int64 ai <- 0;
+    $var: uint64 vu <- 0;
+    $var: uint64 eff <- 0;
+    $var: uint64 age <- 0;
+    $var: int64 st <- 0;
+    st <- vc_chain_build(leaf, cands, anchors, chain_out, co[0:9], cl[0:9], &m, &ai);
+    $if (st != 0) { $ret st; }
+    st <- vc_chain_time(chain_out, co[0:9], cl[0:9], m, anchors, ai, now, pol.skew, &vu);
+    $if (st != 0) { $ret st; }
+    st <- vc_chain_policy(chain_out, co[0:9], cl[0:9], m, anchors, ai, &eff);
+    $if (st != 0) { $ret st; }
+    st <- vc_chain_revocation(chain_out, co[0:9], cl[0:9], m, anchors, ai, revoked, pol, now, &age);
+    $if (st != 0) { $ret st; }
+    $if (purpose != 0 && (eff & purpose) == 0) { $ret VC_E_USAGE_DENIED; }
+    res.valid_until <- vu;
+    res.eff_scopes <- eff;
+    res.rev_age <- age;
+    res.chain_len <- m;
+    res.chain_bytes <- co[m - 1] + cl[m - 1];
+    res.anchor_index <- ai as uint64;
+    $ret VC_OK;
+}

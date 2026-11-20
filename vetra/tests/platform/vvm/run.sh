@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : the small tests of platform/vvm/src (launcher_vectors, status_vectors, image_vectors) and the verifier rejection through the interpreter engine (reject_via_engine.sh, run when RUN_ENGINE=1). Builds the bootstrap compiler from the committed unit unless BOOT_COMPILER names a ready one.
+# run.sh : the small tests of platform/vvm (launcher_vectors, status_vectors, image_vectors) and the verifier rejection through the interpreter engine (reject_via_engine.sh, run when RUN_ENGINE=1). Builds the bootstrap compiler from the committed unit unless BOOT_COMPILER names a ready one.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 export LC_ALL=C

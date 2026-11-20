@@ -46,8 +46,8 @@ vetra/
 EOT
 build() {
     rm -rf "$V"
-    for d in cli/src compiler/ast/src engines/alpha/src engines/beta/src engines/regex_parser/rules std/core/mem tests/stdlib/mem; do mkdir -p "$V/$d"; done
-    for f in cli/src/cli_main cli/src/cmd_pkg compiler/ast/src/exprs engines/alpha/src/one engines/beta/src/other engines/regex_parser/rules/table std/core/mem std/core/mem/part; do printf '$fn:"f"() -> int32 { <- 0; }\n' > "$V/$f.vtra"; done
+    for d in cli compiler/ast/src engines/alpha engines/beta engines/regex_parser/rules std/core/mem tests/stdlib/mem; do mkdir -p "$V/$d"; done
+    for f in cli/cli_main cli/pkg compiler/ast/src/exprs engines/alpha/one engines/beta/other engines/regex_parser/rules/table std/core/mem std/core/mem/part; do printf '$fn:"f"() -> int32 { <- 0; }\n' > "$V/$f.vtra"; done
     : > "$V/tests/stdlib/mem/case.expect"
 }
 chk() { t_exec sh "$TOOLS/check_layout.sh" -r "$V" -s "$SC" "$@"; }
@@ -65,8 +65,8 @@ build; rm "$V/std/core/mem.vtra"; want missing_complete MISSING -c
 t_assert_out_re missing_names_file '^MISSING std/core/mem.vtra$'
 build; rm "$V/std/core/mem.vtra"; chk; t_assert_rc missing_counted_not_failed 0
 t_assert_out_re missing_count '1 expected files missing'
-build; rm "$V/engines/alpha/src/one.vtra"; want missing_tree_file MISSING -c
-build; rm "$V/engines/beta/src/other.vtra"; want missing_glob MISSING -c
+build; rm "$V/engines/alpha/one.vtra"; want missing_tree_file MISSING -c
+build; rm "$V/engines/beta/other.vtra"; want missing_glob MISSING -c
 build; mkdir "$V/weird"; want extra_folder EXTRADIR
 build; touch "$V/std/core/Mem.vtra"; want case_collision CASE
 build; touch "$V/std/core/mem/part2.vtra"; want digit_in_name DIGITS

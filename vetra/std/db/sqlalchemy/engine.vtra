@@ -1,0 +1,33 @@
+$lang: 1;
+# engine.vtra : engine description and transaction state over db_core; no connection is opened (doc section 1).
+#   $struct:SaEngine { dialect dsn pool txn style }
+#   sa_create_engine(&[uint8] url, &SaEngine e, uint64 pool_max) -> int64   0; ERR_SQL_ALCHEMY_ARGUMENT (bad url); ERR_SQL_ALCHEMY_DIALECT_UNSUPPORTED (scheme names no dialect)
+#   sa_engine_connect(&SaEngine e) -> int64                                 ERR_DB_DRIVER_UNAVAILABLE after taking and returning a pool slot check; the pool is never grown by a failed connect
+#   sa_engine_begin / sa_engine_commit / sa_engine_rollback (&SaEngine e) -> int64   transaction state machine of db_core
+
+$import: $sd::core;
+$import: ./errors;
+
+$struct:SaEngine {
+    uint64 dialect;
+    DbDsn dsn;
+    DbPool pool;
+    DbTxn txn;
+    uint64 style;
+}
+
+$fn:"sa_create_engine"(&[uint8] url, &SaEngine e, uint64 pool_max) -> int64 {
+    $if (db_dsn_parse(url, &e.dsn) != 0) { $ret ERR_SQL_ALCHEMY_ARGUMENT; }
+    $if (!db_dsn_known(&e.dsn)) { $ret ERR_SQL_ALCHEMY_DIALECT_UNSUPPORTED; }
+    e.dialect <- e.dsn.dialect; e.style <- db_default_style(e.dialect);
+    db_pool_init(&e.pool, pool_max); db_txn_init(&e.txn);
+    $ret 0;
+}
+
+$fn:"sa_engine_connect"(&SaEngine e) -> int64 {
+    $ret db_connect(&e.dsn);
+}
+
+$fn:"sa_engine_begin"(&SaEngine e) -> int64 { $ret db_txn_begin(&e.txn); }
+$fn:"sa_engine_commit"(&SaEngine e) -> int64 { $ret db_txn_commit(&e.txn); }
+$fn:"sa_engine_rollback"(&SaEngine e) -> int64 { $ret db_txn_rollback(&e.txn); }

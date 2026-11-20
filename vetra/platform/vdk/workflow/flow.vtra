@@ -1,0 +1,94 @@
+$lang: 1;
+# flow.vtra : the development workflow of docs/platform/vdk/11: the ten workflow steps, the VM path and the bootstrap tasks that run today.
+#   vdk_flow_count() -> uint64, vdk_flow_row(uint64 i) -> str          rows `step|command|status`: create, edit, depend, build, run, test, debug_profile, document, package, release
+#   vdk_flow_find(str step) -> int64
+#   vdk_vmpath_count() -> uint64, vdk_vmpath_row(uint64 i) -> str      rows `step|today|designed` of the machine path
+#   vdk_boot_count() -> uint64, vdk_boot_row(uint64 i) -> str          rows `task|command|result` of the bootstrap workflow that runs on a Linux x86-64 host
+#   vdk_boot_find(str task) -> int64
+#   vdk_flow_next(str step) -> str                                      the step after the given one in the order above, empty after the last
+$import: $vdk::layout::text;
+
+$fn:"vdk_flow_count"() -> uint64 {
+    $ret 10;
+}
+
+$fn:"vdk_flow_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "create|vetra new, vetra init|DOCUMENTED"; }
+        $case 1: { $ret "edit|editor plus vetra fmt, check, lint|DOCUMENTED"; }
+        $case 2: { $ret "depend|vetra pkg add, sync, update|DOCUMENTED"; }
+        $case 3: { $ret "build|vetra build, vetra make, vetrac compile|DOCUMENTED"; }
+        $case 4: { $ret "run|vetra run, vetra exec|DOCUMENTED"; }
+        $case 5: { $ret "test|vetra test, bench, fuzz|DOCUMENTED"; }
+        $case 6: { $ret "debug_profile|vetra debug, vetra profile|DOCUMENTED"; }
+        $case 7: { $ret "document|vetra doc|DOCUMENTED"; }
+        $case 8: { $ret "package|vetra pkg publish --dry-run, vetra pkg vendor|DOCUMENTED"; }
+        $case 9: { $ret "release|profile release, --deterministic, vetra pkg publish|DOCUMENTED"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_flow_find"(str step) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 10) {
+        $if (vdk_field_is(vdk_flow_row(i), 0, step)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_flow_next"(str step) -> str {
+    $var: int64 i <- vdk_flow_find(step);
+    $if (i < 0 || i >= 9) { $ret step[0:0]; }
+    $ret vdk_field(vdk_flow_row((i + 1) as uint64), 0);
+}
+
+$fn:"vdk_vmpath_count"() -> uint64 {
+    $ret 6;
+}
+
+$fn:"vdk_vmpath_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "write|a level-zero source file|the full language"; }
+        $case 1: { $ret "compile|vmtool compile|compile with an image emit kind"; }
+        $case 2: { $ret "verify|vmtool verify|vvm verify"; }
+        $case 3: { $ret "run|vmtool run, vmtool exec|vvm run, run with an engine selector"; }
+        $case 4: { $ret "debug|vmtool debug|debug over the agent interface"; }
+        $case 5: { $ret "deploy|copy the image and a machine|application image with a trimmed runtime"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_boot_count"() -> uint64 {
+    $ret 12;
+}
+
+$fn:"vdk_boot_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "build_primitive|sh bootstrap/primitive/build.sh release [outdir]|static primitive compiler"; }
+        $case 1: { $ret "compile_level_zero|primitive_x86_64 prog.vtra -o prog|static ELF64"; }
+        $case 2: { $ret "rebuild_unit|sh bootstrap/tools/amalgam.sh|committed bootstrap compiler unit"; }
+        $case 3: { $ret "build_chain|sh bootstrap/build_chain.sh [--out DIR]|three generations, byte comparison, exit 0 or 7"; }
+        $case 4: { $ret "compile_levels|bootstrap_compiler prog.vtra -o prog --lang 1|ELF64"; }
+        $case 5: { $ret "compile_image|vmtool compile prog.vtra -o prog.vmar|image"; }
+        $case 6: { $ret "run_image|vmtool run prog.vmar|verified run"; }
+        $case 7: { $ret "debug_image|vmtool debug prog.vtra|monitor with reverse execution"; }
+        $case 8: { $ret "list_image|vmtool dis prog.vmar|listing"; }
+        $case 9: { $ret "assemble_image|sh engines/interpreter/tools/assemble.sh in.vasm out.vmar|image"; }
+        $case 10: { $ret "verify_names|sh bootstrap/tools/lint_names.sh|clean or violations"; }
+        $case 11: { $ret "check_layout|sh tests/tools/check_layout.sh [-c]|violation list"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_boot_find"(str task) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 12) {
+        $if (vdk_field_is(vdk_boot_row(i), 0, task)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}

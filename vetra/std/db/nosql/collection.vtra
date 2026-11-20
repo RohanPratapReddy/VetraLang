@@ -1,0 +1,506 @@
+$lang: 1;
+# collection.vtra : in memory document collection over JSON text (doc sections 1.0, 1.2, 1.4, 6.3: insert, find, count, update, delete, projection, sort, duplicate keys).
+# Documents are stored as compact-ish JSON text in one byte arena and parsed on demand into two scratch trees (halves of the scratch nodes and bytes handed to ns_coll_init).
+#   $struct:NsDoc { off len live }      $struct:NsColl { arena apos docs ndocs live next_id nodes sarena }
+#   ns_coll_init(&NsColl c, &[uint8] arena, &[NsDoc] docs, &[SerNode] nodes, &[uint8] sarena)
+#   ns_insert(&NsColl c, &[uint8] json, &uint64 id) -> int64
+#       the text must be a JSON object; a missing _id is generated (1, 2, ..) and written first, *id is the generated id or 0; a live document with an equal _id is ERR_NOSQL_DUPLICATE_KEY;
+#       a parse error, a non-object, a full arena or a full table is ERR_NOSQL_INVALID_DOCUMENT
+#   ns_find(&NsColl c, &[uint8] query, &[uint64] out, &uint64 n) -> int64     document indexes in insertion order; a query that is not a valid object or uses an unknown operator is ERR_NOSQL_INVALID_QUERY; out full: ERR_NOSQL_INVALID_QUERY
+#   ns_sort(&NsColl c, &[uint64] hits, uint64 n, &[uint8] path, uint64 desc) -> int64     stable; a missing value sorts first; values that do not order sort by type rank (null, bool, number, text, array, object)
+#   ns_count(&NsColl c, &[uint8] query, &uint64 n) -> int64
+#   ns_delete(&NsColl c, &[uint8] query, uint64 many, &uint64 deleted) -> int64          many 0 deletes the first match only
+#   ns_update(&NsColl c, &[uint8] query, &[uint8] update, uint64 many, &uint64 modified) -> int64
+#       update is an operator document ($set $unset $inc $push on top level fields, other operators and dotted keys are ERR_NOSQL_INVALID_QUERY, changes of _id and mixed documents are
+#       ERR_NOSQL_INVALID_DOCUMENT; a field named by two operators is ERR_NOSQL_INVALID_DOCUMENT too) or a replacement document (the _id is kept); the new text is appended and the old one is released by ns_compact
+#   ns_doc(&NsColl c, uint64 i) -> &[uint8], ns_live(&NsColl c, uint64 i) -> bool
+#   ns_project(&NsColl c, uint64 i, &[uint8] fields, &DbSink out) -> int64      {"_id":..,"a":..}: _id and the listed top level fields (comma separated) that exist, in list order
+#   ns_compact(&NsColl c)         drops dead documents from the table and the arena (indexes of live documents change)
+
+$import: $sd::core;
+$import: $sc::serialization_marshal;
+$import: ./errors;
+$import: ./match;
+
+$struct:NsDoc {
+    uint64 off;
+    uint64 len;
+    uint64 live;
+}
+
+$struct:NsColl {
+    &[uint8] arena;
+    uint64 apos;
+    &[NsDoc] docs;
+    uint64 ndocs;
+    uint64 live;
+    uint64 next_id;
+    &[SerNode] nodes;
+    &[uint8] sarena;
+}
+
+$struct:NsBuf {
+    &[uint8] b;
+    uint64 pos;
+    uint64 fail;
+}
+
+$fn:"ns_coll_init"(&NsColl c, &[uint8] arena, &[NsDoc] docs, &[SerNode] nodes, &[uint8] sarena) {
+    c.arena <- arena; c.apos <- 0; c.docs <- docs; c.ndocs <- 0; c.live <- 0; c.next_id <- 1; c.nodes <- nodes; c.sarena <- sarena;
+    $ret;
+}
+
+$fn:"ns_doc"(&NsColl c, uint64 i) -> &[uint8] { $ret c.arena[c.docs[i].off:c.docs[i].off + c.docs[i].len]; }
+$fn:"ns_live"(&NsColl c, uint64 i) -> bool { $ret i < c.ndocs && c.docs[i].live != 0; }
+
+# region 0 is the first half of the scratch, region 1 the second half
+$fn:"ns_parse"(&NsColl c, &SerDoc d, uint64 region, &[uint8] text) -> int64 {
+    $var: SerError e;
+    $var: uint64 hn <- c.nodes.len // 2;
+    $var: uint64 hb <- c.sarena.len // 2;
+    $if (region == 0) { ser_doc_init(d, c.nodes[0:hn], c.sarena[0:hb], 0); }
+    $else { ser_doc_init(d, c.nodes[hn:c.nodes.len], c.sarena[hb:c.sarena.len], 0); }
+    $if (ser_json_parse(d, text, &e) != 0) { $ret -1; }
+    $ret 0;
+}
+
+$fn:"nb_byte"(&NsBuf w, uint64 b) {
+    $if (w.pos < w.b.len) { w.b[w.pos] <- b as uint8; w.pos += 1; } $else { w.fail <- 1; }
+    $ret;
+}
+
+$fn:"nb_str"(&NsBuf w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { nb_byte(w, s[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"nb_node"(&NsBuf w, &SerDoc d, uint64 node) {
+    $var: SerError e;
+    $var: uint64 root <- d.root;
+    $var: int64 n <- 0;
+    $if (w.fail != 0) { $ret; }
+    d.root <- node;
+    n <- ser_json_write(d, w.b[w.pos:w.b.len], &e);
+    d.root <- root;
+    $if (n < 0) { w.fail <- 1; $ret; }
+    w.pos += n as uint64;
+    $ret;
+}
+
+$fn:"ns_next_pair"(&SerDoc d, uint64 key) -> uint64 { $ret d.nodes[d.nodes[key].next].next; }
+
+$fn:"ns_insert"(&NsColl c, &[uint8] json, &uint64 id) -> int64 {
+    $var: SerDoc nd;
+    $var: SerDoc od;
+    $var: NsBuf w;
+    $var: uint64 idn <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 empty <- 1;
+    $var: uint64 start <- 0;
+    *id <- 0;
+    $if (ns_parse(c, &nd, 0, json) != 0) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+    $if (nd.nodes[nd.root].kind != SER_MAP) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+    $if (c.ndocs >= c.docs.len) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+    idn <- ns_map_get(&nd, nd.root, "_id");
+    $if (idn != 0) {
+        i <- 0;
+        $while (i < c.ndocs) {
+            $if (c.docs[i].live != 0) {
+                $if (ns_parse(c, &od, 1, ns_doc(c, i)) != 0) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+                $if (ns_eq(&od, ns_map_get(&od, od.root, "_id"), &nd, idn)) { $ret ERR_NOSQL_DUPLICATE_KEY; }
+            }
+            i += 1;
+        }
+    }
+    w.b <- c.arena[c.apos:c.arena.len]; w.pos <- 0; w.fail <- 0;
+    $if (idn != 0) { nb_str(&w, json); }
+    $else {
+        # splice the generated key after the opening brace
+        p <- 0;
+        $while (p < json.len && json[p] != '{') { p += 1; }
+        start <- p + 1;
+        i <- start;
+        $while (i < json.len) {
+            $if (json[i] == '}') { $break; }
+            $if (json[i] != ' ' && json[i] != 9 && json[i] != 10 && json[i] != 13) { empty <- 0; $break; }
+            i += 1;
+        }
+        nb_str(&w, "{\"_id\":");
+        *id <- c.next_id;
+        i <- c.next_id; c.next_id += 1;
+        $var: Arr[uint8:24] tmp;
+        $var: uint64 n <- 0;
+        $while (i > 0) { tmp[n] <- ('0' + i % 10) as uint8; i //= 10; n += 1; }
+        $while (n > 0) { n -= 1; nb_byte(&w, tmp[n] as uint64); }
+        $if (empty == 0) { nb_byte(&w, ','); }
+        nb_str(&w, json[start:json.len]);
+    }
+    $if (w.fail != 0) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+    c.docs[c.ndocs].off <- c.apos; c.docs[c.ndocs].len <- w.pos; c.docs[c.ndocs].live <- 1;
+    c.apos += w.pos; c.ndocs += 1; c.live += 1;
+    $if (idn != 0 && nd.nodes[idn].kind == SER_INT && nd.nodes[idn].a >= c.next_id) { c.next_id <- nd.nodes[idn].a + 1; }
+    $ret 0;
+}
+
+# next free document id counter is advanced when a numeric _id above it is inserted explicitly
+$fn:"ns_matches"(&NsColl c, &SerDoc qd, uint64 i, &uint64 err) -> bool {
+    $var: SerDoc dd;
+    $var: NsQ m;
+    $var: bool hit <- false;
+    $if (ns_parse(c, &dd, 1, ns_doc(c, i)) != 0) { *err <- ERR_NOSQL_INVALID_DOCUMENT; $ret false; }
+    m.d <- &dd; m.q <- qd; m.err <- 0;
+    hit <- ns_match(&m, dd.root, qd.root);
+    $if (m.err != 0) { *err <- m.err; $ret false; }
+    $ret hit;
+}
+
+$fn:"ns_find"(&NsColl c, &[uint8] query, &[uint64] out, &uint64 n) -> int64 {
+    $var: SerDoc qd;
+    $var: uint64 i <- 0;
+    $var: uint64 err <- 0;
+    *n <- 0;
+    $if (ns_parse(c, &qd, 0, query) != 0 || qd.nodes[qd.root].kind != SER_MAP) { $ret ERR_NOSQL_INVALID_QUERY; }
+    $while (i < c.ndocs) {
+        $if (c.docs[i].live != 0 && ns_matches(c, &qd, i, &err)) {
+            $if (*n >= out.len) { $ret ERR_NOSQL_INVALID_QUERY; }
+            out[*n] <- i; *n += 1;
+        }
+        $if (err != 0) { $ret err as int64; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"ns_count"(&NsColl c, &[uint8] query, &uint64 n) -> int64 {
+    $var: SerDoc qd;
+    $var: uint64 i <- 0;
+    $var: uint64 err <- 0;
+    *n <- 0;
+    $if (ns_parse(c, &qd, 0, query) != 0 || qd.nodes[qd.root].kind != SER_MAP) { $ret ERR_NOSQL_INVALID_QUERY; }
+    $while (i < c.ndocs) {
+        $if (c.docs[i].live != 0 && ns_matches(c, &qd, i, &err)) { *n += 1; }
+        $if (err != 0) { $ret err as int64; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"ns_delete"(&NsColl c, &[uint8] query, uint64 many, &uint64 deleted) -> int64 {
+    $var: SerDoc qd;
+    $var: uint64 i <- 0;
+    $var: uint64 err <- 0;
+    *deleted <- 0;
+    $if (ns_parse(c, &qd, 0, query) != 0 || qd.nodes[qd.root].kind != SER_MAP) { $ret ERR_NOSQL_INVALID_QUERY; }
+    $while (i < c.ndocs) {
+        $if (c.docs[i].live != 0 && ns_matches(c, &qd, i, &err)) {
+            c.docs[i].live <- 0; c.live -= 1; *deleted += 1;
+            $if (many == 0) { $break; }
+        }
+        $if (err != 0) { $ret err as int64; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# rank of a node for sorting values that do not order: missing 0, null 1, bool 2, number 3, text 4, array 5, object 6
+$fn:"ns_rank"(&SerDoc d, uint64 n) -> uint64 {
+    $var: uint64 k <- 0;
+    $if (n == 0) { $ret 0; }
+    k <- d.nodes[n].kind;
+    $if (k == SER_NULL) { $ret 1; }
+    $if (k == SER_TRUE || k == SER_FALSE) { $ret 2; }
+    $if (k == SER_INT || k == SER_UINT || k == SER_NUMTEXT) { $ret 3; }
+    $if (k == SER_STR) { $ret 4; }
+    $if (k == SER_ARRAY) { $ret 5; }
+    $ret 6;
+}
+
+# order of two stored documents by one path: -1, 0, 1
+$fn:"ns_doc_cmp"(&NsColl c, uint64 a, uint64 b, &[uint8] path) -> int64 {
+    $var: SerDoc da;
+    $var: SerDoc db;
+    $var: uint64 va <- 0;
+    $var: uint64 vb <- 0;
+    $var: uint64 ra <- 0;
+    $var: uint64 rb <- 0;
+    $var: int64 o <- 0;
+    ns_parse(c, &da, 0, ns_doc(c, a)); ns_parse(c, &db, 1, ns_doc(c, b));
+    va <- ns_path_get(&da, da.root, path); vb <- ns_path_get(&db, db.root, path);
+    ra <- ns_rank(&da, va); rb <- ns_rank(&db, vb);
+    $if (ra < rb) { $ret -1; }
+    $if (ra > rb) { $ret 1; }
+    $if (ns_cmp(&da, va, &db, vb, &o)) { $ret o; }
+    $ret 0;
+}
+
+$fn:"ns_sort"(&NsColl c, &[uint64] hits, uint64 n, &[uint8] path, uint64 desc) -> int64 {
+    $var: uint64 i <- 1;
+    $var: uint64 j <- 0;
+    $var: uint64 cur <- 0;
+    $var: int64 o <- 0;
+    $while (i < n) {
+        cur <- hits[i]; j <- i;
+        $while (j > 0) {
+            o <- ns_doc_cmp(c, hits[j - 1], cur, path);
+            $if (desc != 0) { o <- 0 - o; }
+            $if (o <= 0) { $break; }
+            hits[j] <- hits[j - 1]; j -= 1;
+        }
+        hits[j] <- cur;
+        i += 1;
+    }
+    $ret 0;
+}
+
+# operator document check: 0 replacement, 1 operators, -1 mixed or empty
+$fn:"ns_update_mode"(&SerDoc ud) -> int64 {
+    $var: uint64 k <- ud.nodes[ud.root].first;
+    $var: uint64 ops <- 0;
+    $var: uint64 plain <- 0;
+    $if (ud.nodes[ud.root].kind != SER_MAP || k == 0) { $ret -1; }
+    $while (k != 0) {
+        $if (ser_text(ud, k).len > 0 && ser_text(ud, k)[0] == '$') { ops += 1; } $else { plain += 1; }
+        k <- ns_next_pair(ud, k);
+    }
+    $if (ops > 0 && plain > 0) { $ret -1; }
+    $if (ops > 0) { $ret 1; }
+    $ret 0;
+}
+
+# the value node under operator `op` for field `key`, 0 when absent
+$fn:"ns_op_value"(&SerDoc ud, &[uint8] op, &[uint8] key) -> uint64 {
+    $var: uint64 m <- ns_map_get(ud, ud.root, op);
+    $if (m == 0) { $ret 0; }
+    $ret ns_map_get(ud, m, key);
+}
+
+$fn:"ns_op_count"(&SerDoc ud, &[uint8] key) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (ns_op_value(ud, "$set", key) != 0) { n += 1; }
+    $if (ns_op_value(ud, "$unset", key) != 0) { n += 1; }
+    $if (ns_op_value(ud, "$inc", key) != 0) { n += 1; }
+    $if (ns_op_value(ud, "$push", key) != 0) { n += 1; }
+    $ret n;
+}
+
+# every field named by an operator must be a top level name other than _id; ERR_NOSQL_INVALID_QUERY (dotted, unknown operator) or ERR_NOSQL_INVALID_DOCUMENT (_id)
+$fn:"ns_check_ops"(&SerDoc ud) -> int64 {
+    $var: uint64 k <- ud.nodes[ud.root].first;
+    $var: uint64 f <- 0;
+    $var: &[uint8] op <- "";
+    $while (k != 0) {
+        op <- ser_text(ud, k);
+        $if (!(op == "$set" || op == "$unset" || op == "$inc" || op == "$push")) { $ret ERR_NOSQL_INVALID_QUERY; }
+        $if (ud.nodes[ud.nodes[k].next].kind != SER_MAP) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+        f <- ud.nodes[ud.nodes[k].next].first;
+        $while (f != 0) {
+            $if (dbs_find(ser_text(ud, f), '.') >= 0) { $ret ERR_NOSQL_INVALID_QUERY; }
+            $if (ser_text(ud, f) == "_id") { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+            $if (ns_op_count(ud, ser_text(ud, f)) > 1) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+            f <- ns_next_pair(ud, f);
+        }
+        k <- ns_next_pair(ud, k);
+    }
+    $ret 0;
+}
+
+$fn:"nb_pair_head"(&NsBuf w, &SerDoc d, uint64 key, uint64 first) {
+    $if (first == 0) { nb_byte(w, ','); }
+    nb_node(w, d, key);
+    nb_byte(w, ':');
+    $ret;
+}
+
+$fn:"nb_dec"(&NsBuf w, int64 v) {
+    $var: Arr[uint8:24] tmp;
+    $var: uint64 n <- 0;
+    $var: uint64 r <- 0;
+    $if (v < 0) { nb_byte(w, '-'); r <- (0 - v) as uint64; } $else { r <- v as uint64; }
+    $if (r == 0) { nb_byte(w, '0'); $ret; }
+    $while (r > 0) { tmp[n] <- ('0' + r % 10) as uint8; r //= 10; n += 1; }
+    $while (n > 0) { n -= 1; nb_byte(w, tmp[n] as uint64); }
+    $ret;
+}
+
+# writes the updated document into w; 0 or an error code
+$fn:"ns_build_update"(&SerDoc dd, &SerDoc ud, uint64 mode, &NsBuf w) -> int64 {
+    $var: uint64 k <- dd.nodes[dd.root].first;
+    $var: uint64 v <- 0;
+    $var: uint64 first <- 1;
+    $var: uint64 nv <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 idv <- ns_map_get(dd, dd.root, "_id");
+    $var: &[uint8] key <- "";
+    $var: uint64 u <- 0;
+    $var: uint64 op <- 0;
+    $var: uint64 opv <- 0;
+    nb_byte(w, '{');
+    $if (mode == 0) {
+        $if (idv != 0) { nb_str(w, "\"_id\":"); nb_node(w, dd, idv); first <- 0; }
+        k <- ud.nodes[ud.root].first;
+        $while (k != 0) {
+            $if (ser_text(ud, k) != "_id") { nb_pair_head(w, ud, k, first); nb_node(w, ud, ud.nodes[k].next); first <- 0; }
+            k <- ns_next_pair(ud, k);
+        }
+        nb_byte(w, '}');
+        $ret 0;
+    }
+    $while (k != 0) {
+        v <- dd.nodes[k].next; key <- ser_text(dd, k);
+        $if (ns_op_value(ud, "$unset", key) != 0) { }
+        $else {
+            nb_pair_head(w, dd, k, first); first <- 0;
+            nv <- ns_op_value(ud, "$set", key);
+            $if (nv != 0) { nb_node(w, ud, nv); }
+            $else {
+                nv <- ns_op_value(ud, "$inc", key);
+                $if (nv != 0) {
+                    $if (ud.nodes[nv].kind != SER_INT || dd.nodes[v].kind != SER_INT) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+                    nb_dec(w, (dd.nodes[v].a as int64) + (ud.nodes[nv].a as int64));
+                } $else {
+                    nv <- ns_op_value(ud, "$push", key);
+                    $if (nv != 0) {
+                        $if (dd.nodes[v].kind != SER_ARRAY) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+                        nb_byte(w, '[');
+                        e <- dd.nodes[v].first;
+                        $while (e != 0) { nb_node(w, dd, e); nb_byte(w, ','); e <- dd.nodes[e].next; }
+                        nb_node(w, ud, nv);
+                        nb_byte(w, ']');
+                    } $else { nb_node(w, dd, v); }
+                }
+            }
+        }
+        k <- ns_next_pair(dd, k);
+    }
+    # fields that the document does not have yet
+    op <- ns_map_get(ud, ud.root, "$set");
+    $if (op != 0) {
+        u <- ud.nodes[op].first;
+        $while (u != 0) {
+            $if (ns_map_get(dd, dd.root, ser_text(ud, u)) == 0) { nb_pair_head(w, ud, u, first); first <- 0; nb_node(w, ud, ud.nodes[u].next); }
+            u <- ns_next_pair(ud, u);
+        }
+    }
+    op <- ns_map_get(ud, ud.root, "$inc");
+    $if (op != 0) {
+        u <- ud.nodes[op].first;
+        $while (u != 0) {
+            $if (ns_map_get(dd, dd.root, ser_text(ud, u)) == 0) {
+                $if (ud.nodes[ud.nodes[u].next].kind != SER_INT) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+                nb_pair_head(w, ud, u, first); first <- 0; nb_node(w, ud, ud.nodes[u].next);
+            }
+            u <- ns_next_pair(ud, u);
+        }
+    }
+    op <- ns_map_get(ud, ud.root, "$push");
+    $if (op != 0) {
+        u <- ud.nodes[op].first;
+        $while (u != 0) {
+            $if (ns_map_get(dd, dd.root, ser_text(ud, u)) == 0) {
+                nb_pair_head(w, ud, u, first); first <- 0; nb_byte(w, '['); nb_node(w, ud, ud.nodes[u].next); nb_byte(w, ']');
+            }
+            u <- ns_next_pair(ud, u);
+        }
+    }
+    nb_byte(w, '}');
+    $ret 0;
+}
+
+$fn:"ns_update"(&NsColl c, &[uint8] query, &[uint8] update, uint64 many, &uint64 modified) -> int64 {
+    $var: SerDoc qd;
+    $var: SerDoc dd;
+    $var: SerDoc ud;
+    $var: NsBuf w;
+    $var: uint64 i <- 0;
+    $var: uint64 err <- 0;
+    $var: int64 mode <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 hn <- c.nodes.len // 2;
+    $var: uint64 hb <- c.sarena.len // 2;
+    $var: SerError e;
+    *modified <- 0;
+    $if (ns_parse(c, &qd, 0, query) != 0 || qd.nodes[qd.root].kind != SER_MAP) { $ret ERR_NOSQL_INVALID_QUERY; }
+    # the update document needs its own tree: parse it into the document region, the documents are then parsed into a third region carved from the end of the arena
+    $if (ns_parse(c, &ud, 1, update) != 0) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+    mode <- ns_update_mode(&ud);
+    $if (mode < 0) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+    $if (mode == 1) { st <- ns_check_ops(&ud); $if (st != 0) { $ret st; } }
+    $while (i < c.ndocs) {
+        $if (c.docs[i].live != 0) {
+            # match with a tree built in the upper quarter of the document region: reuse region 1 after the update tree
+            ser_doc_init(&dd, c.nodes[hn + ud.count:c.nodes.len], c.sarena[hb + ud.apos:c.sarena.len], 0);
+            $if (ser_json_parse(&dd, ns_doc(c, i), &e) != 0) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+            $var: NsQ m;
+            m.d <- &dd; m.q <- &qd; m.err <- 0;
+            $if (ns_match(&m, dd.root, qd.root)) {
+                w.b <- c.arena[c.apos:c.arena.len]; w.pos <- 0; w.fail <- 0;
+                st <- ns_build_update(&dd, &ud, mode as uint64, &w);
+                $if (st != 0) { $ret st; }
+                $if (w.fail != 0 || c.ndocs == 0) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+                c.docs[i].off <- c.apos; c.docs[i].len <- w.pos; c.apos += w.pos;
+                *modified += 1;
+                $if (many == 0) { $break; }
+            }
+            $if (m.err != 0) { $ret m.err as int64; }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"ns_project"(&NsColl c, uint64 i, &[uint8] fields, &DbSink out) -> int64 {
+    $var: SerDoc dd;
+    $var: NsBuf w;
+    $var: uint64 p <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 first <- 1;
+    $var: uint64 v <- 0;
+    $var: &[uint8] name <- "";
+    $var: uint64 j <- 0;
+    $if (ns_parse(c, &dd, 1, ns_doc(c, i)) != 0) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
+    w.b <- out.buf[out.len:out.buf.len]; w.pos <- 0; w.fail <- 0;
+    nb_byte(&w, '{');
+    v <- ns_map_get(&dd, dd.root, "_id");
+    $if (v != 0) { nb_str(&w, "\"_id\":"); nb_node(&w, &dd, v); first <- 0; }
+    p <- 0; start <- 0;
+    $while (p <= fields.len) {
+        $if (p == fields.len || fields[p] == ',') {
+            name <- fields[start:p];
+            v <- ns_map_get(&dd, dd.root, name);
+            $if (v != 0 && name != "_id") {
+                $if (first == 0) { nb_byte(&w, ','); }
+                first <- 0;
+                nb_byte(&w, '"'); nb_str(&w, name); nb_str(&w, "\":");
+                nb_node(&w, &dd, v);
+            }
+            start <- p + 1;
+        }
+        p += 1;
+    }
+    nb_byte(&w, '}');
+    $if (w.fail != 0) { out.over <- 1; $ret ERR_NOSQL_INVALID_DOCUMENT; }
+    out.len += w.pos;
+    $ret 0;
+}
+
+$fn:"ns_compact"(&NsColl c) {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 len <- 0;
+    $while (i < c.ndocs) {
+        $if (c.docs[i].live != 0) {
+            off <- c.docs[i].off; len <- c.docs[i].len;
+            $if (off != pos) { j <- 0; $while (j < len) { c.arena[pos + j] <- c.arena[off + j]; j += 1; } }
+            c.docs[k].off <- pos; c.docs[k].len <- len; c.docs[k].live <- 1;
+            pos += len; k += 1;
+        }
+        i += 1;
+    }
+    c.ndocs <- k; c.apos <- pos; c.live <- k;
+    $ret;
+}

@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : the small tests of platform/vc/src (format_vectors: three certificates, armor, tampering; chain_vectors: CSR, issuance, VRL, approval, validation walk-through and negative vectors of
+# run.sh : the small tests of platform/vc (format_vectors: three certificates, armor, tampering; chain_vectors: CSR, issuance, VRL, approval, validation walk-through and negative vectors of
 # docs/platform/seal/20). Builds the bootstrap compiler from the committed unit unless BOOT_COMPILER names a ready one. Path A only (the interpreter engine handles the primitive level).
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)

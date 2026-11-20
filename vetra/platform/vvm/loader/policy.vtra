@@ -1,0 +1,75 @@
+$lang: 1;
+# policy.vtra : loading policy and the fixed order of the loading steps (docs/platform/vvm/4 sections 1 and 2).
+# Steps: read (1), header (2: vvm_image_header), policy (3: signature and capability gates), verify (4: the interpreter verifier), link (5), initialize (6).
+#   VVM_STEP_* step numbers   vvm_step_name(i) -> str
+#   $struct:VvmLoadPolicy { require_signed, caps }       $struct:VvmLoadResult { step (the step that decided), status, outcome (VVM_OUT_*) }
+#   vvm_load_prepare(&[uint8] image, &VvmLoadPolicy p, &VvmLoadResult r) -> status   runs steps 2 and 3; VVM_OK means the caller continues with the verify step
+#   vvm_load_finish(int64 verify_exit, &VvmLoadResult r) -> status                    step 4 result from the verifier; VVM_OK means link and initialize may follow (stubs)
+# Rejections: header and policy failures and verifier rejection map to the verifier-rejection outcome (exit 65); an unreadable image is decided by the caller (outcome VVM_OUT_UNREADABLE).
+$import: $vvm::traps::codes;
+$import: $vvm::image::header;
+$import: $vvm::verifier::checks;
+
+$const: uint64 VVM_STEP_READ <- 1;
+$const: uint64 VVM_STEP_HEADER <- 2;
+$const: uint64 VVM_STEP_POLICY <- 3;
+$const: uint64 VVM_STEP_VERIFY <- 4;
+$const: uint64 VVM_STEP_LINK <- 5;
+$const: uint64 VVM_STEP_INIT <- 6;
+
+$struct: VvmLoadPolicy {
+    uint64 require_signed;
+    uint64 caps;
+}
+
+$struct: VvmLoadResult {
+    uint64 step;
+    int64 status;
+    int64 outcome;
+    uint64 reason;
+}
+
+$fn:"vvm_step_name"(uint64 i) -> str {
+    $if (i == 1) { $ret "read"; }
+    $if (i == 2) { $ret "header"; }
+    $if (i == 3) { $ret "policy"; }
+    $if (i == 4) { $ret "verify"; }
+    $if (i == 5) { $ret "link"; }
+    $if (i == 6) { $ret "initialize"; }
+    $ret "";
+}
+
+$fn:"vvm_load_prepare"(&[uint8] image, &VvmLoadPolicy p, &VvmLoadResult r) -> int64 {
+    $var: VvmHeader h;
+    $var: int64 st <- 0;
+    r.step <- 2;
+    r.status <- 0;
+    r.outcome <- 0;
+    r.reason <- 0;
+    st <- vvm_image_header(image, &h);
+    $if (st != VVM_OK) {
+        r.status <- st;
+        r.outcome <- VVM_OUT_VERIFY_REJECT;
+        r.reason <- h.reason;
+        $ret st;
+    }
+    r.step <- 3;
+    $if (p.require_signed != 0 && (h.flags & VVM_FLAG_SIGNED) == 0) {
+        r.status <- VVM_E_SANDBOX_VIOLATION;
+        r.outcome <- VVM_OUT_VERIFY_REJECT;
+        $ret VVM_E_SANDBOX_VIOLATION;
+    }
+    r.step <- 4;
+    $ret VVM_OK;
+}
+
+$fn:"vvm_load_finish"(int64 verify_exit, &VvmLoadResult r) -> int64 {
+    r.step <- 4;
+    r.status <- vvm_verify_status(verify_exit);
+    $if (r.status != VVM_OK) {
+        r.outcome <- VVM_OUT_VERIFY_REJECT;
+        $ret r.status;
+    }
+    r.step <- 5;
+    $ret VVM_OK;
+}

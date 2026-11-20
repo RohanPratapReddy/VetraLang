@@ -1,0 +1,82 @@
+$lang: 2;
+# resolve.vtra : the run time resolution order (docs/platform/vre/3 section 2.2) over explicit search facts.
+# roots text, one search root per line: rank|label|name@hash,name@hash   (rank 1 container, 3 lock root, 4 module path, 5 package root, 6 foreign bridge)
+# lock text, flat: name=hash.   A std name is "$std::<stem>"; it lands at rank 2 and a miss is final (never searched on).
+# Rules: std is never shadowed; a name in the lock is taken only from ranks 1, 3, 5 and only with the locked hash; a rank 4 copy of a locked or std name
+# is ignored with a warning (a failure under strict); an unlocked name may come from ranks 1, 4, 6.
+$import: $vr::layout::status;
+$import: $vr::layout::text;
+$import: ./table;
+
+$struct: VreResolved {
+    uint64 rank;
+    uint64 warnings;
+    uint64 hash_mismatch;
+    str hash;
+}
+$fn:"vre_root_entry_hash"(str entries, str name, &uint64 found) -> str {
+    $var: uint64 k <- 0;
+    $var: str e <- "";
+    $while (k < vre_count_fields(entries, 44)) {
+        e <- vre_field(entries, k, 44);
+        $if (vre_field(e, 0, 64) == name) { *found <- 1; $ret vre_field(e, 1, 64); }
+        k += 1;
+    }
+    *found <- 0;
+    $ret entries[0:0];
+}
+$fn:"vre_resolve"(str name, str roots, str lock, bool strict, &[uint8] profile, &VreResolved out) -> int64 {
+    $var: bool locked <- false;
+    $var: str want <- "";
+    $var: uint64 ri <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 nx <- 0;
+    $var: uint64 rank <- 0;
+    $var: str ln <- "";
+    $var: str got <- "";
+    $var: uint64 lr <- 0;
+    $var: uint64 found <- 0;
+    $var: int64 j <- 0;
+    out.rank <- 0; out.warnings <- 0; out.hash_mismatch <- 0; out.hash <- name[0:0];
+    $if (name.len > 6 && name[0:6] == "$std::") {
+        j <- vre_mod_index(name[6:name.len]);
+        $if (j >= 0 && profile[j as uint64] != 0) { out.rank <- 2; $ret VRE_OK; }
+        $ret VRE_E_MODULE_NOT_FOUND;
+    }
+    locked <- vre_kv_has(lock, name);
+    want <- vre_kv(lock, name);
+    $while (ri < 5) {
+        rank <- 1;
+        $if (ri == 1) { rank <- 3; }
+        $if (ri == 2) { rank <- 4; }
+        $if (ri == 3) { rank <- 5; }
+        $if (ri == 4) { rank <- 6; }
+        pos <- 0;
+        $while (pos < roots.len) {
+            ln <- vre_line(roots, pos, &nx);
+            pos <- nx;
+            vre_u64(vre_field(ln, 0, 124), &lr);
+            $if (lr == rank) {
+                got <- vre_root_entry_hash(vre_field(ln, 2, 124), name, &found);
+                $if (found != 0) {
+                    $if (rank == 4 && locked) {
+                        out.warnings += 1;
+                        $if (strict) { $ret VRE_E_MODULE_NOT_FOUND; }
+                    } $else {
+                        $if (locked && got != want) {
+                            out.hash_mismatch += 1;
+                        } $else {
+                            $if (locked == false || rank == 1 || rank == 3 || rank == 5) {
+                                out.rank <- rank;
+                                out.hash <- got;
+                                $ret VRE_OK;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ri += 1;
+    }
+    $ret VRE_E_MODULE_NOT_FOUND;
+}

@@ -1,0 +1,100 @@
+$lang: 1;
+# gates.vtra : the language-feature gates and the waves of docs/platform/vdk/13 sections 7 and 9.
+#   vdk_gate_count() -> uint64, vdk_gate_row(uint64 i) -> str     rows `rung|adds|provider|first cuts|full gate modules`
+#   vdk_gate_find(str rung) -> int64
+#   vdk_gate_available(str rung) -> bool                           only the rungs up to 1c are available (the rung table of the tests says the same)
+#   vdk_gate_cumulative(uint64 i) -> uint64                        modules fully writable at gate i: the running sum of the full gate column from the second row on (the 1c row holds none)
+#   vdk_wave_count() -> uint64, vdk_wave_row(uint64 i) -> str     rows `wave|content|documents|entry`; vdk_wave_docs_total() -> uint64 sums the documents (167)
+#   vdk_wave_find(str wave) -> int64
+$import: $vdk::layout::text;
+
+$fn:"vdk_gate_count"() -> uint64 {
+    $ret 16;
+}
+
+$fn:"vdk_gate_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "1c|by-value structs, function pointers, fieldless enums, static|bootstrap compiler (done)|93|0"; }
+        $case 1: { $ret "G2a|payload enums, match, exhaustiveness, hand-written option and result|bootstrap compiler level two|25|4"; }
+        $case 2: { $ret "G2b|method call sugar and inherent methods|bootstrap compiler|0|0"; }
+        $case 3: { $ret "G2f|floating point types, SSE2 code generation, bit-cast intrinsics|bootstrap compiler with the SSE2 encoder|23|4"; }
+        $case 4: { $ret "G3a|template-style generics for functions, structs, enums|bootstrap compiler level three|26|29"; }
+        $case 5: { $ret "G3b|option, result, question mark, specs|bootstrap compiler|0|21"; }
+        $case 6: { $ret "G4a|module resolution, export lists, manifest reader|full front end|0|2"; }
+        $case 7: { $ret "G4b|const and comptime tables, cfg pruning|full compiler|0|2"; }
+        $case 8: { $ret "G5a|traits, impl blocks, dyn|full compiler|0|8"; }
+        $case 9: { $ret "G5b|classes with anti-dunder rules, inheritance|full compiler|0|5"; }
+        $case 10: { $ret "G6|closures, defer, recover, attributes, test items, decorators|full compiler|0|11"; }
+        $case 11: { $ret "G7|state machines with one struct per state|full compiler|0|2"; }
+        $case 12: { $ret "G8|atomics, threads, futex, routines, async, channels, pipelines|runtime plus full compiler|0|31"; }
+        $case 13: { $ret "G9|memory tiers, engine controls, task controllers, tier attributes|runtime engines|0|17"; }
+        $case 14: { $ret "G10|SIMD vector types, einsum, GPU and TPU intrinsics|back ends|0|21"; }
+        $case 15: { $ret "G11|arbitrary-width integers and floats, complex|full lexer and scalars|0|10"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_gate_find"(str rung) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 16) {
+        $if (vdk_field_is(vdk_gate_row(i), 0, rung)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_gate_available"(str rung) -> bool {
+    $ret vdk_str_eq(rung, "1c");
+}
+
+$fn:"vdk_gate_cumulative"(uint64 i) -> uint64 {
+    $var: uint64 k <- 1;
+    $var: uint64 sum <- 0;
+    $var: uint64 v <- 0;
+    $while (k <= i && k < 16) {
+        $if (vdk_parse_dec(vdk_field(vdk_gate_row(k), 4), &v)) { sum += v; }
+        k += 1;
+    }
+    $ret sum;
+}
+
+$fn:"vdk_wave_count"() -> uint64 {
+    $ret 9;
+}
+
+$fn:"vdk_wave_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "W0|documentation tooling and gates|0|none"; }
+        $case 1: { $ret "W1|standard library foundation|16|W0, level one-c"; }
+        $case 2: { $ret "W2|convention libraries and command line skeleton|19|W1 lanes C and D"; }
+        $case 3: { $ret "W3|engines on the foundation|7|W1, W2"; }
+        $case 4: { $ret "W4|rule books, regex and flowchart engines|6|W1"; }
+        $case 5: { $ret "W5|standard library core rest and file formats|28|G2a, W1"; }
+        $case 6: { $ret "W6|math, graphs, tensor, backprop|22|G2f"; }
+        $case 7: { $ret "W7|crypto, net, db and their engines|23|W5, minimal G8"; }
+        $case 8: { $ret "W8|ml-dl, science, graphics-flow, systems, backend, devtools|46|W6 for ml-dl, W3 for systems"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_wave_find"(str wave) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 9) {
+        $if (vdk_field_is(vdk_wave_row(i), 0, wave)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_wave_docs_total"() -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 v <- 0;
+    $while (i < 9) {
+        $if (vdk_parse_dec(vdk_field(vdk_wave_row(i), 2), &v)) { sum += v; }
+        i += 1;
+    }
+    $ret sum;
+}

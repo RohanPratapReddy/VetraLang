@@ -1,0 +1,112 @@
+$lang: 1;
+# rules.vtra : the canonical level checks over a decoded body (doc 9, doc 13 rows V9.06 and V2-01 to V2-04; V2-02 is checked while the
+# instruction is typed, V2-05 and V2-07 by the decoders of EXPT and of the container).
+#
+#   vbf_canon_check_body(&VbfModule m, &VbfBody b, &VbfDiag d) -> int64
+#         V9.06 alloca placement; V2-01 dead pure instruction; V2-03 immediate forms required (constant second operand, constant first operand of a
+#         commutative operation, comparison with a constant, sub from zero, constant store and ret values); V2-04 fusable icmp and brif
+# Not provided (GAPS.md): the canonicalizer itself (SSA construction, dead code removal, parameter merge); this module only checks.
+
+$import: ../pools;
+$import: ../operations;
+$import: ../functions;
+
+$fn:"vbf_canon_is_const"(&VbfBody b, &[uint32] defi, &[uint16] uses, uint64 v) -> bool {
+    $var: uint64 di <- defi[v] as uint64;
+    $var: uint64 op <- 0;
+    $if (di == VBF_NONE) { $ret false; }
+    op <- b.i_op[di] as uint64;
+    $ret (op == 0x10 || (op >= 0x18 && op <= 0x1C)) && uses[v] == 1;
+}
+
+$fn:"vbf_canon_check_body"(&VbfModule m, &VbfBody b, &VbfDiag d) -> int64 {
+    $var: Arr[uint32:4096] defi;
+    $var: Arr[uint16:4096] uses;
+    $var: uint64 k <- 0;
+    $var: uint64 bi <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 ia <- 0;
+    $var: uint64 op <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 other <- 0;
+    $var: uint64 first <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 a0 <- 0;
+    $var: uint64 a1 <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 di <- 0;
+    k <- 0;
+    $while (k < 4096) { defi[k] <- VBF_NONE as uint32; uses[k] <- 0; k += 1; }
+    i <- 0;
+    $while (i < b.ninsns) {
+        $if (b.i_res[i] as uint64 != VBF_NONE) { defi[b.i_res[i]] <- i as uint32; }
+        ia <- b.i_arg[i] as uint64;
+        j <- 0;
+        $while (j < b.i_na[i] as uint64) {
+            $if (b.a_kind[ia + j] == 'v') { v <- b.a_x[ia + j] as uint64; uses[v] <- uses[v] + 1; }
+            $if (b.a_kind[ia + j] == 'L') {
+                k <- 0;
+                $while (k < b.a_y[ia + j] as uint64) { v <- b.lpool[b.a_x[ia + j] as uint64 + k] as uint64; uses[v] <- uses[v] + 1; k += 1; }
+            }
+            $if (b.a_kind[ia + j] == 'E') {
+                k <- 0;
+                $while (k < b.e_n[b.a_x[ia + j] as uint64] as uint64) {
+                    v <- b.eargs[b.e_arg[b.a_x[ia + j] as uint64] as uint64 + k] as uint64; uses[v] <- uses[v] + 1; k += 1;
+                }
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    bi <- 0;
+    $while (bi < b.nblocks) {
+        first <- b.b_ins[bi] as uint64;
+        last <- first + b.b_ni[bi] as uint64 - 1;
+        other <- 0;
+        i <- first;
+        $while (i <= last) {
+            op <- b.i_op[i] as uint64;
+            ia <- b.i_arg[i] as uint64;
+            b.cur_bb <- bi; b.cur_ii <- i - first;
+            $if (op == 0x90) {
+                $if (bi != 0 || other != 0) { $ret vbf_tf(d, b, "canonical", "V9.06", "alloca not at the top of the entry block"); }
+            } $else { other <- 1; }
+            $if (b.i_res[i] as uint64 != VBF_NONE && vbf_op_pure(op) && uses[b.i_res[i]] == 0) {
+                $ret vbf_tf(d, b, "canonical", "V2-01", "dead pure instruction");
+            }
+            $if (vbf_op_imm_of(op) >= 0) {
+                a0 <- b.a_x[ia] as uint64; a1 <- b.a_x[ia + 1] as uint64;
+                $if (vbf_canon_is_const(b, defi[0:4096], uses[0:4096], a1)) { $ret vbf_tf(d, b, "canonical", "V2-03", "single-use constant second operand must use the immediate form"); }
+                $if (vbf_op_commutes(op) && vbf_canon_is_const(b, defi[0:4096], uses[0:4096], a0)) { $ret vbf_tf(d, b, "canonical", "V2-03", "commutative operation with a constant first operand must swap into the immediate form"); }
+                $if (op == 0x25 && vbf_canon_is_const(b, defi[0:4096], uses[0:4096], a0)) {
+                    di <- defi[a0] as uint64;
+                    $if (b.a_x[b.i_arg[di] as uint64 + b.i_na[di] as uint64 - 1] == 0) { $ret vbf_tf(d, b, "canonical", "V2-03", "sub.wrap from constant zero must be neg.wrap"); }
+                }
+            }
+            $if (op >= 0xE8 && op <= 0xF1) {
+                $if (vbf_canon_is_const(b, defi[0:4096], uses[0:4096], b.a_x[ia] as uint64) || vbf_canon_is_const(b, defi[0:4096], uses[0:4096], b.a_x[ia + 1] as uint64)) {
+                    $ret vbf_tf(d, b, "canonical", "V2-03", "brcmp with a single-use constant operand must use the immediate form");
+                }
+            }
+            $if (op == 0xAB || op == 0x00) {
+                v <- b.a_x[ia] as uint64;
+                t <- b.vt[v] as uint64;
+                $if (vbf_canon_is_const(b, defi[0:4096], uses[0:4096], v) && m.ty_tag[t] == 1 && m.ty_a[t] <= 64) {
+                    $ret vbf_tf(d, b, "canonical", "V2-03", "single-use constant store or ret value must use the immediate form");
+                }
+            }
+            $if (op == 0x02) {
+                v <- b.a_x[ia] as uint64;
+                di <- defi[v] as uint64;
+                $if (di != VBF_NONE && b.i_op[di] >= 0x58 && b.i_op[di] <= 0x61 && b.i_blk[di] as uint64 == bi && di + 1 == last && uses[v] == 1) {
+                    $ret vbf_tf(d, b, "canonical", "V2-04", "icmp used only by the brif that ends the block must be fused into brcmp");
+                }
+            }
+            i += 1;
+        }
+        bi += 1;
+    }
+    $ret 0;
+}

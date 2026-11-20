@@ -1,0 +1,13 @@
+$lang: 8;
+# strip_result.vtra : the Result form of strip-recovery.
+#   dcv_strip_result(&[uint8] data, &[uint8] out, &VbfDiag d) -> Result[uint64, int64]     Ok(bytes written) or Err(the dcv status); dcv_strip stays as the status form
+
+$import: ./strip;
+$import: $vbf::version;
+
+$fn:"dcv_strip_result"(&[uint8] data, &[uint8] out, &VbfDiag d) -> Result[uint64, int64] {
+    $var: uint64 n <- 0;
+    $var: int64 st <- dcv_strip(data, out, &n, d);
+    $if (st != 0) { $ret Result[uint64, int64]::Err(st); }
+    $ret Result[uint64, int64]::Ok(n);
+}

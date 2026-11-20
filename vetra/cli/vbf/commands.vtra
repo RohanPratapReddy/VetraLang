@@ -1,0 +1,130 @@
+$lang: 3;
+# commands.vtra : `vetra vbf` (docs/cli seal-keys-and-vbf section 6): the argument tables of the twelve subcommands and their handler.
+# `vbf verify` is bound to platform/vbf (vbf_read, vbf_verify). The other subcommands wait for vbf_tools (a stub): the handler checks the input (readable, VBF magic) and then answers ERR_CLI_NOT_IMPLEMENTED.
+#   cmd_vbf_register()
+$import: $stdlib::io::raw;
+$import: $vbf::reader;
+$import: $vbf::verifier;
+$import: ../arg_parser;
+
+$buf[uint8:1048576] cmd_vbf_data;
+$buf[uint8:4096] cmd_vbf_line;
+$static: VbfModule cmd_vbf_mod;
+$static: VbfCont cmd_vbf_cont;
+$static: VbfDiag cmd_vbf_diag;
+
+# vbf verify: the reader (level hash) or the verifier (levels safe and canonical) of platform/vbf over the whole file
+$fn:"cmd_vbf_verify"(str path) -> int64 {
+    $var: int64 fd <- io_open(path, IO_O_RDONLY, 0);
+    $var: uint64 got <- 0;
+    $var: int64 rc <- 0;
+    $var: uint64 level <- 1;
+    $var: uint64 n <- 0;
+    $if (fd < 0) { $ret cli_fail(CLI_ERR_INPUT_UNREADABLE, "vbf verify: cannot read the input"); }
+    rc <- io_read_to_end(fd, cmd_vbf_data[0:1048576], &got);
+    io_close(fd);
+    $if (rc < 0) { $ret cli_fail(CLI_ERR_INPUT_UNREADABLE, "vbf verify: input unreadable or larger than one mebibyte"); }
+    $if (cli_seen("level")) { level <- cli_num("level"); }
+    $if (level == 0) { rc <- vbf_read(&cmd_vbf_mod, &cmd_vbf_cont, cmd_vbf_data[0:got], 0, &cmd_vbf_diag); }
+    $else { rc <- vbf_verify(&cmd_vbf_mod, &cmd_vbf_cont, cmd_vbf_data[0:got], level - 1, &cmd_vbf_diag); }
+    $if (rc != 0) {
+        n <- vbf_diag_format(&cmd_vbf_diag, cmd_vbf_line[0:4096]);
+        $ret cli_fail(CLI_ERR_VERIFY_REJECTED, cmd_vbf_line[0:n]);
+    }
+    cli_res_begin("vbf verify");
+    cli_res_str("file", path);
+    cli_res_str("level", cli_enum_text("hash|safe|canonical", level));
+    cli_res_u64("bytes", got);
+    cli_res_bool("ok", true);
+    cli_res_end();
+    $ret 0;
+}
+
+$fn:"cmd_vbf_run"(&CliCtx c) -> int64 {
+    $var: str name <- cli_cmds[c.cmd].name;
+    $var: int64 rc <- 0;
+    $var: uint64 kind <- INPUT_VBF;
+    $var: uint64 i <- 0;
+    $if (name == "vbf asm") { kind <- INPUT_ANY; }
+    $var: uint64 last <- 1;
+    $if (name == "vbf diff" || name == "vbf link") { last <- cli_pos_count(); }
+    $while (i < last && i < cli_pos_count()) {
+        rc <- cli_input_gate(name, cli_pos_at(i), kind);
+        $if (rc != 0) { $ret rc; }
+        i += 1;
+    }
+    $if (name == "vbf verify") { $ret cmd_vbf_verify(cli_pos_at(0)); }
+    $ret cli_not_implemented(name, "no command-level entry point in vbf_tools yet (only verify is bound)");
+}
+
+$fn:"cmd_vbf_sub"(str name, str summary, str tail, uint64 pmin, uint64 pmax) -> uint64 {
+    $var: uint64 id <- cli_cmd_add(name, summary, &cmd_vbf_run, "0,1,2,4,130", GRP_LEAF, pmin, pmax);
+    cli_cmd_tail(id, tail);
+    $ret id;
+}
+$fn:"cmd_vbf_register"() {
+    $var: uint64 id <- cli_cmd_add("vbf", "VBF modules: inspect, verify, text form, canonical form, link, diff, lower", &cmd_vbf_run, "0,1,2,4,130", GRP_PURE, 0, 0);
+    id <- cmd_vbf_sub("vbf inspect", "print structure, sections, tables, hashes", "<file.vbf>", 1, 1);
+    cli_opt_add(id, "sections", 0, OPT_FLAG, 0, "", "kind, name, flags, offset, sizes, compression");
+    cli_opt_add(id, "types", 0, OPT_FLAG, 0, "", "type table");
+    cli_opt_add(id, "entities", 0, OPT_FLAG, 0, "", "entity rows by uid");
+    cli_opt_add(id, "imports", 0, OPT_FLAG, 0, "", "import table");
+    cli_opt_add(id, "exports", 0, OPT_FLAG, 0, "", "export table");
+    cli_opt_add(id, "target-reqs", 0, OPT_FLAG, 0, "", "target requirements");
+    cli_opt_add(id, "hashes", 0, OPT_FLAG, 0, "", "leaf, core, full and interface hashes");
+    cli_opt_add(id, "stats", 0, OPT_FLAG, 0, "", "size statistics");
+    id <- cmd_vbf_sub("vbf verify", "run the verifier (hash-only, safe, canonical)", "<file.vbf>", 1, 1);
+    cli_opt_add(id, "level", 0, OPT_ENUM, 0, "hash|safe|canonical", "verification level");
+    cli_opt_add(id, "limits", 0, OPT_STR, 0, "<policy.yml>", "limits policy");
+    cli_opt_add(id, "features-allowed", 0, OPT_STR, 0, "<list>", "allowed required features");
+    cli_opt_add(id, "skip-debug", 0, OPT_FLAG, 0, "", "ignore debug sections");
+    id <- cmd_vbf_sub("vbf dis", "module to text form (.vbfs)", "<file.vbf>", 1, 1);
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, 0, "<out.vbfs>", "output file");
+    cli_opt_add(id, "no-debug", 0, OPT_FLAG, 0, "", "leave out debug information");
+    cli_opt_add(id, "vir", 0, OPT_FLAG, 0, "", "print the VIR form");
+    id <- cmd_vbf_sub("vbf asm", "text form to module", "<file.vbfs>", 1, 1);
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, 0, "<out.vbf>", "output file");
+    cli_opt_add(id, "strict", 0, OPT_FLAG, 0, "", "reject anything not canonical text");
+    cli_opt_add(id, "no-verify", 0, OPT_FLAG, 0, "", "skip the verifier");
+    cli_opt_add(id, "canonicalize", 0, OPT_FLAG, 0, "", "write the canonical form");
+    id <- cmd_vbf_sub("vbf canon", "rewrite in canonical form", "<in.vbf>", 1, 1);
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, 0, "<out.vbf>", "output file");
+    cli_opt_add(id, "check", 0, OPT_FLAG, 0, "", "only report whether the input is canonical (exit 4 when not)");
+    cli_opt_add(id, "compress", 0, OPT_ENUM, 0, "none|zstd|vlz", "section compression");
+    id <- cmd_vbf_sub("vbf strip", "remove debug (and optionally profile and vendor) sections", "<in.vbf>", 1, 1);
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, OPTF_REQUIRED, "<out.vbf>", "output file");
+    cli_opt_add(id, "keep-prof", 0, OPT_FLAG, 0, "", "keep profile sections");
+    cli_opt_add(id, "drop-vendor", 0, OPT_FLAG, 0, "", "drop vendor sections");
+    id <- cmd_vbf_sub("vbf hash", "print leaf, core, full, interface hashes", "<file.vbf>", 1, 1);
+    cli_opt_add(id, "core", 0, OPT_FLAG, 0, "", "core hash");
+    cli_opt_add(id, "full", 0, OPT_FLAG, 0, "", "full hash");
+    cli_opt_add(id, "interface", 0, OPT_FLAG, 0, "", "interface hash");
+    cli_opt_add(id, "leaves", 0, OPT_FLAG, 0, "", "leaf hashes");
+    id <- cmd_vbf_sub("vbf link", "merge modules", "<a.vbf> <b.vbf>...", 2, CLI_UNBOUNDED);
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, OPTF_REQUIRED, "<out.vbf>", "output file");
+    cli_opt_add(id, "version", 0, OPT_STR, 0, "<X.Y.Z>", "version of the result");
+    cli_opt_add(id, "export", 0, OPT_STR, OPTF_REPEAT, "<ordinal>", "export ordinal");
+    cli_opt_add(id, "entry", 0, OPT_STR, 0, "<ordinal>", "entry ordinal");
+    cli_opt_add(id, "keep-debug", 0, OPT_FLAG, 0, "", "keep debug sections");
+    cli_opt_add(id, "icf", 0, OPT_ENUM, 0, "safe", "identical code folding");
+    cli_opt_add(id, "compress", 0, OPT_ENUM, 0, "none|zstd|vlz", "section compression");
+    id <- cmd_vbf_sub("vbf diff", "compare two modules", "<a.vbf> <b.vbf>", 2, 2);
+    cli_opt_add(id, "level", 0, OPT_ENUM, 0, "bytes|sections|logical", "comparison level");
+    cli_opt_add(id, "function", 0, OPT_STR, 0, "<uid>", "one function");
+    cli_opt_add(id, "exit-code", 0, OPT_FLAG, 0, "", "exit 4 when the modules differ");
+    id <- cmd_vbf_sub("vbf patch", "mutate bytes for negative tests", "<in.vbf>", 1, 1);
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, OPTF_REQUIRED, "<out.vbf>", "output file");
+    cli_opt_add(id, "set", 0, OPT_STR, OPTF_REPEAT, "<where>=<value>", "mutation");
+    cli_opt_add(id, "rehash", 0, OPT_FLAG, 0, "", "recompute hashes after the mutation");
+    id <- cmd_vbf_sub("vbf lower", "lower to object, executable, .vmar or text for a target", "<file.vbf>", 1, 1);
+    cli_opt_add(id, "emit", 0, OPT_ENUM, 0, "obj|bin|asm|vmar|ir", "kind of output");
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, 0, "<out>", "output file");
+    cli_opt_add(id, "lib", 0, OPT_STR, OPTF_REPEAT, "<dir-or-.vbf>", "library to bind imports against");
+    cli_opt_add(id, "pgo-use", 0, OPT_STR, 0, "<file>", "profile data");
+    cli_opt_add(id, "deterministic", 0, OPT_FLAG, 0, "", "byte-reproducible output");
+    cli_opt_add(id, "verify-reproducible", 0, OPT_FLAG, 0, "", "lower twice and compare");
+    cli_opt_add(id, "print-provenance", 0, OPT_FLAG, 0, "", "print the provenance record");
+    id <- cmd_vbf_sub("vbf upgrade", "rewrite an old major version into the current one", "<in.vbf>", 1, 1);
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, OPTF_REQUIRED, "<out.vbf>", "output file");
+    $ret;
+}

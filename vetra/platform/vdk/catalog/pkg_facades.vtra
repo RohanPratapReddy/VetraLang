@@ -1,0 +1,91 @@
+$lang: 1;
+# pkg_facades.vtra : the command `vetra pkg facades [--to-vpi] [--check] [--path=<dir>]` of the directory-package facade file vpi.vtra
+# (docs/cli/vetra-cli-architecture-and-commands.md section 3.2, docs/conventions/modules-and-package-manager.md section 10.10; the spelling is PENDING owner confirmation).
+# Meaning of the modes: no flag lists the directory packages and the findings; --to-vpi rewrites mod.vtra, index.vtra and <m>.vtra facades to <m>/vpi.vtra;
+# --check never writes and ends with a failure status when a rewrite is needed; --to-vpi --check is the dry run of the rewrite.
+#   $struct:VdkPkgFacades { to_pk check path_off path_len }
+#   vdk_pkgfac_flag_count() -> uint64, vdk_pkgfac_flag_row(uint64 i) -> str     rows `flag|takes value (none or text)|effect`
+#   vdk_pkgfac_parse(str line, &VdkArgs a, &VdkPkgFacades out) -> int64          reads the tokens behind the subcommand (a.rest_off); 0 or ERR_CLI_BAD_FLAG
+#       an unknown flag, a repeated flag, a missing or empty --path value and a bare word are ERR_CLI_BAD_FLAG; both `--path=dir` and `--path dir` work
+#   vdk_pkgfac_mode(&VdkPkgFacades p) -> str                                      list, rewrite, verify or dry_run
+#   vdk_pkgfac_writes(&VdkPkgFacades p) -> bool                                   true only for the rewrite mode
+#   vdk_pkgfac_exit(&VdkPkgFacades p, uint64 findings, uint64 rewrites_needed) -> uint64   the exit status: 0 clean, 1 findings under --check or a needed rewrite under --check
+$import: $vdk::layout::text;
+$import: $vdk::layout::errors;
+$import: ./arguments;
+
+$struct: VdkPkgFacades {
+    uint64 to_pk;
+    uint64 check;
+    uint64 path_off;
+    uint64 path_len;
+}
+
+$fn:"vdk_pkgfac_flag_count"() -> uint64 {
+    $ret 3;
+}
+
+$fn:"vdk_pkgfac_flag_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "--to-vpi|none|rewrite mod.vtra, index.vtra and <m>.vtra facades to <m>/vpi.vtra"; }
+        $case 1: { $ret "--check|none|report only; a needed rewrite is a failure status"; }
+        $case 2: { $ret "--path|text|directory to scan (default the manifest source root)"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_pkgfac_parse"(str line, &VdkArgs a, &VdkPkgFacades out) -> int64 {
+    $var: uint64 pos <- a.rest_off;
+    $var: uint64 off <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 eq <- 0;
+    $var: uint64 seen <- 0;
+    $var: str tok <- line[0:0];
+    $var: str name <- line[0:0];
+    out.to_pk <- 0; out.check <- 0; out.path_off <- 0; out.path_len <- 0;
+    $while (vdk_next_token(line, &pos, &off, &len)) {
+        tok <- line[off:off + len];
+        eq <- 0;
+        $while (eq < tok.len && tok[eq] != 61) { eq += 1; }
+        name <- tok[0:eq];
+        $if (vdk_str_eq(name, "--to-vpi") && eq == tok.len) {
+            $if ((seen & 1) != 0) { $ret ERR_CLI_BAD_FLAG; }
+            seen <- seen | 1; out.to_pk <- 1;
+        } $else $if (vdk_str_eq(name, "--check") && eq == tok.len) {
+            $if ((seen & 2) != 0) { $ret ERR_CLI_BAD_FLAG; }
+            seen <- seen | 2; out.check <- 1;
+        } $else $if (vdk_str_eq(name, "--path")) {
+            $if ((seen & 4) != 0) { $ret ERR_CLI_BAD_FLAG; }
+            seen <- seen | 4;
+            $if (eq < tok.len) {
+                out.path_off <- off + eq + 1;
+                out.path_len <- tok.len - eq - 1;
+            } $else {
+                $if (vdk_next_token(line, &pos, &off, &len) == false) { $ret ERR_CLI_BAD_FLAG; }
+                out.path_off <- off;
+                out.path_len <- len;
+            }
+            $if (out.path_len == 0 || line[out.path_off] == 45) { $ret ERR_CLI_BAD_FLAG; }
+        } $else {
+            $ret ERR_CLI_BAD_FLAG;
+        }
+    }
+    $ret 0;
+}
+
+$fn:"vdk_pkgfac_mode"(&VdkPkgFacades p) -> str {
+    $if (p.to_pk != 0 && p.check != 0) { $ret "dry_run"; }
+    $if (p.to_pk != 0) { $ret "rewrite"; }
+    $if (p.check != 0) { $ret "verify"; }
+    $ret "list";
+}
+
+$fn:"vdk_pkgfac_writes"(&VdkPkgFacades p) -> bool {
+    $ret p.to_pk != 0 && p.check == 0;
+}
+
+$fn:"vdk_pkgfac_exit"(&VdkPkgFacades p, uint64 findings, uint64 rewrites_needed) -> uint64 {
+    $if (p.check != 0 && (findings != 0 || rewrites_needed != 0)) { $ret 1; }
+    $ret 0;
+}

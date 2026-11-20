@@ -1,0 +1,241 @@
+$lang: 1;
+# linker.vtra : the linker driver contract (docs/platform/vdk/4 section 7): command line, section layout order, relocation numbers, responsibilities.
+# The linker itself (object reading, symbol resolution, layout, relocation, image writing) is not built; vdk_link_run validates the job and answers VDK_ERR_NOT_IMPLEMENTED.
+#   $struct:VdkLink { emit unit_count unit_off (up to eight) unit_len output_off output_len linker strip lto sysroot_off sysroot_len lib_count remap_off remap_len errtok_off errtok_len }
+#   vdk_link_parse(str args, &VdkLink l) -> int64       args: one line `<unit.vobj>... [-o out] [--emit=bin|elf64|pe32+|macho|so|dll|dylib] [-C linker=vlink|ld.lld|ld|link.exe] [-C strip=none|debuginfo|symbols]
+#                                                       [--sysroot dir] [-L dir] [-l name[:kind]] [--lto=off|thin|full] [--remap-path-prefix FROM=TO]`; bad emit kind ERR_CLI_BAD_EMIT_KIND, bad -C value
+#                                                       ERR_CLI_BAD_CODEGEN_OPTION, missing sysroot value ERR_CLI_SYSROOT_INVALID, anything else wrong ERR_CLI_BAD_FLAG
+#   vdk_link_check(str args, &VdkLink l) -> int64                at least one unit and an output; a unit not ending in the object extension is ERR_CLI_BAD_FLAG
+#   vdk_link_run(str args, &VdkLink l) -> int64                  check then VDK_ERR_NOT_IMPLEMENTED
+#   vdk_link_section_rank(str name) -> int64            output order of the ELF layout: text 0, rodata 1, eh_frame 2, data.rel.ro 3, data 4, bss 5; -1 for another section
+#   vdk_link_section_perm(str name) -> str              RX, R, R, R (read-only after relocation), RW, RW
+#   vdk_link_page_align(str arch) -> uint64             0x1000 for x86_64, 0x10000 for aarch64, zero for another architecture
+#   vdk_reloc_count() -> uint64, vdk_reloc_row(uint64 i) -> str, vdk_reloc_number(str arch, str name) -> int64   rows `arch|name|number`; -1 when unknown
+#   vdk_link_duty_count() -> uint64, vdk_link_duty_row(uint64 i) -> str     the ten responsibilities `name|rule`
+$import: $vdk::layout::text;
+$import: $vdk::layout::errors;
+
+$struct: VdkLink {
+    uint64 emit;
+    uint64 unit_count;
+    Arr[uint64:8] unit_off;
+    Arr[uint64:8] unit_len;
+    uint64 output_off;
+    uint64 output_len;
+    uint64 linker;
+    uint64 strip;
+    uint64 lto;
+    uint64 sysroot_off;
+    uint64 sysroot_len;
+    uint64 lib_count;
+    uint64 remap_off;
+    uint64 remap_len;
+    uint64 errtok_off;
+    uint64 errtok_len;
+}
+
+# emit kinds 0 bin 1 elf64 2 pe32+ 3 macho 4 so 5 dll 6 dylib; linker 0 vlink 1 ld.lld 2 ld 3 link.exe; strip 0 none 1 debuginfo 2 symbols
+$fn:"vdk_link_init"(&VdkLink l) {
+    $var: uint64 k <- 0;
+    l.emit <- 0;
+    l.unit_count <- 0;
+    $while (k < 8) { l.unit_off[k] <- 0; l.unit_len[k] <- 0; k += 1; }
+    l.output_off <- 0;
+    l.output_len <- 0;
+    l.linker <- 0;
+    l.strip <- 0;
+    l.lto <- 0;
+    l.sysroot_off <- 0;
+    l.sysroot_len <- 0;
+    l.lib_count <- 0;
+    l.remap_off <- 0;
+    l.remap_len <- 0;
+    l.errtok_off <- 0;
+    l.errtok_len <- 0;
+    $ret;
+}
+
+$fn:"vdk_link_emit_index"(str kind) -> int64 {
+    $if (vdk_str_eq(kind, "bin")) { $ret 0; }
+    $if (vdk_str_eq(kind, "elf64")) { $ret 1; }
+    $if (vdk_str_eq(kind, "pe32+")) { $ret 2; }
+    $if (vdk_str_eq(kind, "macho")) { $ret 3; }
+    $if (vdk_str_eq(kind, "so")) { $ret 4; }
+    $if (vdk_str_eq(kind, "dll")) { $ret 5; }
+    $if (vdk_str_eq(kind, "dylib")) { $ret 6; }
+    $ret -1;
+}
+
+# -C key=value of the link command: linker and strip
+$fn:"vdk_link_codegen"(&VdkLink l, str kv) -> int64 {
+    $if (vdk_str_eq(kv, "linker=vlink")) { l.linker <- 0; $ret 0; }
+    $if (vdk_str_eq(kv, "linker=ld.lld")) { l.linker <- 1; $ret 0; }
+    $if (vdk_str_eq(kv, "linker=ld")) { l.linker <- 2; $ret 0; }
+    $if (vdk_str_eq(kv, "linker=link.exe")) { l.linker <- 3; $ret 0; }
+    $if (vdk_str_eq(kv, "strip=none")) { l.strip <- 0; $ret 0; }
+    $if (vdk_str_eq(kv, "strip=debuginfo")) { l.strip <- 1; $ret 0; }
+    $if (vdk_str_eq(kv, "strip=symbols")) { l.strip <- 2; $ret 0; }
+    $if (vdk_starts_with(kv, "link-arg=") && kv.len > 9) { $ret 0; }
+    $ret ERR_CLI_BAD_CODEGEN_OPTION;
+}
+
+$fn:"vdk_link_parse"(str args, &VdkLink l) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 len <- 0;
+    $var: str tok <- args[0:0];
+    $var: int64 k <- 0;
+    $var: int64 st <- 0;
+    vdk_link_init(l);
+    $while (vdk_next_token(args, &pos, &off, &len)) {
+        tok <- args[off:off + len];
+        l.errtok_off <- off;
+        l.errtok_len <- len;
+        $if (vdk_starts_with(tok, "--emit=")) {
+            k <- vdk_link_emit_index(tok[7:tok.len]);
+            $if (k < 0) { $ret ERR_CLI_BAD_EMIT_KIND; }
+            l.emit <- k as uint64;
+            $continue;
+        }
+        $if (vdk_starts_with(tok, "--lto=")) {
+            $if (vdk_str_eq(tok, "--lto=off")) { l.lto <- 0; $continue; }
+            $if (vdk_str_eq(tok, "--lto=thin")) { l.lto <- 1; $continue; }
+            $if (vdk_str_eq(tok, "--lto=full")) { l.lto <- 2; $continue; }
+            $ret ERR_CLI_BAD_CODEGEN_OPTION;
+        }
+        $if (vdk_str_eq(tok, "-C")) {
+            $if (vdk_next_token(args, &pos, &off, &len) == false) { $ret ERR_CLI_BAD_CODEGEN_OPTION; }
+            st <- vdk_link_codegen(l, args[off:off + len]);
+            $if (st != 0) { $ret st; }
+            $continue;
+        }
+        $if (vdk_str_eq(tok, "-o")) {
+            $if (l.output_len != 0 || vdk_next_token(args, &pos, &off, &len) == false) { $ret ERR_CLI_BAD_FLAG; }
+            l.output_off <- off;
+            l.output_len <- len;
+            $continue;
+        }
+        $if (vdk_str_eq(tok, "--sysroot")) {
+            $if (vdk_next_token(args, &pos, &off, &len) == false) { $ret ERR_CLI_SYSROOT_INVALID; }
+            l.sysroot_off <- off;
+            l.sysroot_len <- len;
+            $continue;
+        }
+        $if (vdk_str_eq(tok, "-L") || vdk_str_eq(tok, "-l")) {
+            $if (vdk_next_token(args, &pos, &off, &len) == false) { $ret ERR_CLI_BAD_FLAG; }
+            $if (vdk_str_eq(tok, "-l")) { l.lib_count += 1; }
+            $continue;
+        }
+        $if (vdk_str_eq(tok, "--remap-path-prefix")) {
+            $if (vdk_next_token(args, &pos, &off, &len) == false) { $ret ERR_CLI_BAD_FLAG; }
+            l.remap_off <- off;
+            l.remap_len <- len;
+            $continue;
+        }
+        $if (tok[0] == 45) { $ret ERR_CLI_BAD_FLAG; }
+        $if (l.unit_count >= 8) { $ret ERR_CLI_BAD_FLAG; }
+        l.unit_off[l.unit_count] <- off;
+        l.unit_len[l.unit_count] <- len;
+        l.unit_count += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vdk_link_check"(str args, &VdkLink l) -> int64 {
+    $var: uint64 k <- 0;
+    $var: str u <- args[0:0];
+    $if (l.unit_count == 0) { $ret ERR_CLI_BAD_FLAG; }
+    $while (k < l.unit_count) {
+        $if (l.unit_off[k] + l.unit_len[k] > args.len) { $ret ERR_CLI_BAD_FLAG; }
+        u <- args[l.unit_off[k]:l.unit_off[k] + l.unit_len[k]];
+        $if (u.len < 6 || vdk_str_eq(u[u.len - 5:u.len], ".vobj") == false) { $ret ERR_CLI_BAD_FLAG; }
+        k += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vdk_link_run"(str args, &VdkLink l) -> int64 {
+    $var: int64 st <- vdk_link_check(args, l);
+    $if (st != 0) { $ret st; }
+    $ret VDK_ERR_NOT_IMPLEMENTED;
+}
+
+$fn:"vdk_link_section_rank"(str name) -> int64 {
+    $if (vdk_str_eq(name, ".text")) { $ret 0; }
+    $if (vdk_str_eq(name, ".rodata")) { $ret 1; }
+    $if (vdk_str_eq(name, ".eh_frame")) { $ret 2; }
+    $if (vdk_str_eq(name, ".data.rel.ro")) { $ret 3; }
+    $if (vdk_str_eq(name, ".data")) { $ret 4; }
+    $if (vdk_str_eq(name, ".bss")) { $ret 5; }
+    $ret -1;
+}
+
+$fn:"vdk_link_section_perm"(str name) -> str {
+    $if (vdk_str_eq(name, ".text")) { $ret "RX"; }
+    $if (vdk_str_eq(name, ".data") || vdk_str_eq(name, ".bss")) { $ret "RW"; }
+    $if (vdk_link_section_rank(name) >= 0) { $ret "R"; }
+    $ret "";
+}
+
+$fn:"vdk_link_page_align"(str arch) -> uint64 {
+    $if (vdk_str_eq(arch, "x86_64")) { $ret 4096; }
+    $if (vdk_str_eq(arch, "aarch64")) { $ret 65536; }
+    $ret 0;
+}
+
+$fn:"vdk_reloc_count"() -> uint64 {
+    $ret 11;
+}
+
+$fn:"vdk_reloc_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "x86_64|R_X86_64_PC32|2"; }
+        $case 1: { $ret "x86_64|R_X86_64_PLT32|4"; }
+        $case 2: { $ret "x86_64|R_X86_64_64|1"; }
+        $case 3: { $ret "x86_64|R_X86_64_32S|11"; }
+        $case 4: { $ret "x86_64|R_X86_64_GOTPCRELX|41"; }
+        $case 5: { $ret "x86_64|R_X86_64_TPOFF32|23"; }
+        $case 6: { $ret "aarch64|R_AARCH64_CALL26|283"; }
+        $case 7: { $ret "aarch64|R_AARCH64_ADR_PREL_PG_HI21|275"; }
+        $case 8: { $ret "aarch64|R_AARCH64_ADD_ABS_LO12_NC|277"; }
+        $case 9: { $ret "aarch64|R_AARCH64_LDST64_ABS_LO12_NC|286"; }
+        $case 10: { $ret "aarch64|R_AARCH64_ABS64|257"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_reloc_number"(str arch, str name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: str row <- name;
+    $while (i < 11) {
+        row <- vdk_reloc_row(i);
+        $if (vdk_field_is(row, 0, arch) && vdk_field_is(row, 1, name)) {
+            $if (vdk_parse_dec(vdk_field(row, 2), &v)) { $ret v as int64; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_link_duty_count"() -> uint64 {
+    $ret 10;
+}
+
+$fn:"vdk_link_duty_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "symbol resolution|strong, weak and COMDAT rules, archive pull-in in command-line order, duplicates and undefined symbols reported"; }
+        $case 1: { $ret "section layout|stable key of output section, alignment descending, input order"; }
+        $case 2: { $ret "section garbage collection|reachability from exports, entry and keep roots, on in release, off in dev"; }
+        $case 3: { $ret "identical code folding|safe mode: identical bytes and relocation targets, smallest mangled name kept"; }
+        $case 4: { $ret "relocation processing|range checks, veneers and thunks, relaxations, overflow reported"; }
+        $case 5: { $ret "PLT and GOT synthesis|lazy or immediate binding"; }
+        $case 6: { $ret "hardening notes|RELRO, PIE, non-executable stack, CET and BTI notes merged with AND semantics"; }
+        $case 7: { $ret "deterministic output|order and padding depend only on inputs, build id is a SHA-256 of the content"; }
+        $case 8: { $ret "map file|printed on request"; }
+        $case 9: { $ret "stripping|the strip option of the linker driver"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}

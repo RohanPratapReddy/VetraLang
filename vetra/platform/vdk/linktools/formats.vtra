@@ -1,0 +1,82 @@
+$lang: 1;
+# formats.vtra : the catalog of file formats the VDK tools produce or consume (docs/platform/vdk/4 section 5).
+#   vdk_format_count() -> uint64, vdk_format_row(uint64 i) -> str     rows `extension|content|producer|consumer|status`; status is IMPLEMENTED, DOCUMENTED or DESIGN
+#   vdk_format_find(str ext) -> int64                                  by extension spelling (`.vmar`), -1 when no tool may create it
+#   vdk_format_status(str ext) -> str
+#   vdk_format_creatable(str ext) -> bool                              the extensions above are the only ones tools may create
+#   vdk_format_implemented_count() -> uint64                           rows with status IMPLEMENTED
+$import: $vdk::layout::text;
+
+$fn:"vdk_format_count"() -> uint64 {
+    $ret 34;
+}
+
+$fn:"vdk_format_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret ".vtra|Vetra source|author|compiler|IMPLEMENTED"; }
+        $case 1: { $ret ".vtramk|build file|author|make command|DOCUMENTED"; }
+        $case 2: { $ret "registrar.pkg.yml|package or workspace manifest|author, package commands|build and package tools|DOCUMENTED"; }
+        $case 3: { $ret "pkg.lock|deterministic lock file|package commands|build command|DOCUMENTED"; }
+        $case 4: { $ret ".vpkg|package archive|publish|registry|DOCUMENTED"; }
+        $case 5: { $ret ".vir|textual IR|emit-ir|tools|DOCUMENTED"; }
+        $case 6: { $ret ".virb|binary IR|compiler|cache, LTO|DOCUMENTED"; }
+        $case 7: { $ret ".vobj|relocatable object container|compile --emit=obj|linker|DOCUMENTED"; }
+        $case 8: { $ret ".vlib|library: metadata plus objects|compile --emit=lib|compiler|DOCUMENTED"; }
+        $case 9: { $ret ".vdep|import closure record|compile --emit=deps|build driver|DOCUMENTED"; }
+        $case 10: { $ret ".vprof|profile counters and reports|profile and coverage options|PGO and tools|DOCUMENTED"; }
+        $case 11: { $ret ".vdag|build DAG snapshot|make|make|DOCUMENTED"; }
+        $case 12: { $ret ".vjrn|append-only rule journal|make|make|DOCUMENTED"; }
+        $case 13: { $ret ".vdyn|dynamic dependency file|rules|build driver|DOCUMENTED"; }
+        $case 14: { $ret ".vttd|time-travel recording|debug --record-to|debug --replay|DOCUMENTED"; }
+        $case 15: { $ret ".vcore|core file on abort|runtime|debug --core|DOCUMENTED"; }
+        $case 16: { $ret ".vckpt|checkpoint bundle for transport|checkpoint export|checkpoint import|DOCUMENTED"; }
+        $case 17: { $ret ".vdbg|debugger command script|author|debug --init|DOCUMENTED"; }
+        $case 18: { $ret ".proof|proof certificate|verify|cache|DOCUMENTED"; }
+        $case 19: { $ret ".vmar|machine image|bytecode generator, assembler|machine|IMPLEMENTED"; }
+        $case 20: { $ret ".vasm|text form of an image|disassembler, author|assembler|IMPLEMENTED"; }
+        $case 21: { $ret ".vbf|portable module|emit-vbf, vbf asm, link, strip|vbf lower, verify, rematerialization|DESIGN"; }
+        $case 22: { $ret ".vbfs|text form of a portable module|vbf dis, author|vbf asm|DESIGN"; }
+        $case 23: { $ret ".vseal|sealed container|seal, build with a seal scope|run, seal verify, rematerialize|DESIGN"; }
+        $case 24: { $ret ".vsig|detached signature container|seal --seal-mode=sign|loader side check|DESIGN"; }
+        $case 25: { $ret ".vkey|public key bundle|keys export-public|keys trust|DESIGN"; }
+        $case 26: { $ret ".vc|Vetra certificate|vc issue|vc verify, import|DESIGN"; }
+        $case 27: { $ret ".vcsr|certificate request|vc csr|vc issue|DESIGN"; }
+        $case 28: { $ret ".vrl|revocation list|vc vrl|vc verify|DESIGN"; }
+        $case 29: { $ret ".sha256|digest of an artifact|sealer|verifiers|DOCUMENTED"; }
+        $case 30: { $ret ".seal|attestation seal|bootstrap --attest|attestation check|DOCUMENTED"; }
+        $case 31: { $ret ".dwo|split debug information|linker|debugger|DOCUMENTED"; }
+        $case 32: { $ret ".dwp|split debug information package|linker|debugger|DOCUMENTED"; }
+        $case 33: { $ret ".pdb|program database|linker|debugger|DOCUMENTED"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_format_find"(str ext) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 34) {
+        $if (vdk_field_is(vdk_format_row(i), 0, ext)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"vdk_format_status"(str ext) -> str {
+    $var: int64 i <- vdk_format_find(ext);
+    $if (i < 0) { $ret ext[0:0]; }
+    $ret vdk_field(vdk_format_row(i as uint64), 4);
+}
+
+$fn:"vdk_format_creatable"(str ext) -> bool {
+    $ret vdk_format_find(ext) >= 0;
+}
+
+$fn:"vdk_format_implemented_count"() -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < 34) {
+        $if (vdk_field_is(vdk_format_row(i), 4, "IMPLEMENTED")) { n += 1; }
+        i += 1;
+    }
+    $ret n;
+}

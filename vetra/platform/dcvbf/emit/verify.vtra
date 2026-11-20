@@ -1,0 +1,126 @@
+$lang: 1;
+# verify.vtra : the DCVBF reader and verifier (docs/platform/dcvbf/8 section 3, check 18 recovery consistency; contract section 6.3): read the module with the
+# VBF reader, load the recovery sections into the model, and run the static checks and the two fidelity levels.
+#
+#   dcv_load(&DcvModel m, &[uint8] data, &VbfDiag d) -> int64
+#         VBF read (hashes, feature bit against the recovery kinds), required sections present (RTX2 needs RTX1), VLZ text streams (dict_id one and two),
+#         the seven table decoders, the text segment counts, and the checks: one (core_uid_count equals the enumeration of the decoded core), two (every uid_ref
+#         has a name row, every lit_ref and imp_ref in range), three (names), five (source map functions are local functions, entity rows below the entity
+#         count). Status 0, ERR_DCV_NOT_RECOVERABLE (no recovery sections), ERR_DCV_MANIFEST_INVALID, ERR_DCV_UNSUPPORTED_FEATURE (DCVM or DCVW present:
+#         the encryption layer is not built), ERR_DCV_SOURCE_INVALID, ERR_DCV_RESOURCE_LIMIT.
+#   dcv_verify(&DcvModel m, &[uint8] data, &VbfDiag d) -> int64       dcv_load followed by the back conversion: fidelity one (canon_sha256) and two (sha256)
+#   dcv_convert(&DcvModel m, &[uint8] data, &[uint8] canon, &uint64 cn, &[uint8] orig, &uint64 on, &VbfDiag d) -> int64      load and dcv_back
+
+$import: $vbf::reader;
+$import: ../errors;
+$import: ../manifest;
+$import: ../sections;
+$import: ./core;
+$import: ./printer;
+$import: ./back;
+
+$static: VbfModule dcv_vf_vm;
+$static: VbfCont dcv_vf_vc;
+$buf[uint8:32768] dcv_vf_one;
+$buf[uint8:32768] dcv_vf_two;
+$buf[uint8:65536] dcv_vf_canon;
+$buf[uint8:65536] dcv_vf_orig;
+
+$fn:"dcv_vf_section"(uint64 kind) -> int64 {
+    $ret vbf_cont_find(&dcv_vf_vc, kind);
+}
+
+$fn:"dcv_vf_has_row"(&DcvModel m, uint64 uid) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < m.nrows) { $if (m.ruid[k] == uid) { $ret true; } k += 1; }
+    $ret false;
+}
+
+$fn:"dcv_vf_checks"(&DcvModel m) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: bool found <- false;
+    k <- 0;
+    $while (k < m.nrows) { $if (!dcv_name_ok(dcv_pool_str(m, m.rname[k]))) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
+    k <- 0;
+    $while (k < m.nnodes) {
+        $if (m.nuid[k] != DCV_NONE && !dcv_vf_has_row(m, m.nuid[k])) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (m.nlit[k] != DCV_NONE && m.nlit[k] >= m.nlits) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (m.nimp[k] != DCV_NONE && m.nimp[k] >= m.nimps) { $ret ERR_DCV_SOURCE_INVALID; }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < m.nmf) {
+        found <- false;
+        j <- 0;
+        $while (j < dcv_vf_vm.nfn) { $if (dcv_vf_vm.fn_uid[j] == m.mfuid[k]) { found <- true; } j += 1; }
+        $if (!found) { $ret ERR_DCV_SOURCE_INVALID; }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < m.nme) {
+        $if (m.meuid[k] >= dcv_vf_vm.nent || m.menode[k] >= m.nnodes) { $ret ERR_DCV_SOURCE_INVALID; }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < m.nmr) { $if (m.mrnode[k] >= m.nnodes) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
+    $ret 0;
+}
+
+$fn:"dcv_load"(&DcvModel m, &[uint8] data, &VbfDiag d) -> int64 {
+    $var: uint64 n1 <- 0;
+    $var: uint64 n2 <- 0;
+    $var: uint64 core <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 i <- 0;
+    $var: int64 st <- 0;
+    $if (vbf_read(&dcv_vf_vm, &dcv_vf_vc, data, 1, d) != 0) { $ret ERR_DCV_MANIFEST_INVALID; }
+    k <- 0;
+    $while (k < dcv_vf_vc.nsec) {
+        $if (dcv_vf_vc.kind[k] >= 48 && dcv_vf_vc.kind[k] <= 49) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+        k += 1;
+    }
+    $if (dcv_vf_section(DCV_KIND_RSRC) < 0 && dcv_vf_section(DCV_KIND_RAST) < 0 && dcv_vf_section(DCV_KIND_RNAM) < 0) { $ret ERR_DCV_NOT_RECOVERABLE; }
+    k <- 50;
+    $while (k <= 59) { $if (k != 57 && dcv_vf_section(k) < 0) { $ret ERR_DCV_MANIFEST_INVALID; } k += 1; }
+    dcv_model_clear(m);
+    i <- dcv_vf_section(DCV_KIND_RNAM); st <- dcv_dec_rnam(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64));
+    $if (st != 0) { $ret st; }
+    i <- dcv_vf_section(DCV_KIND_RLIT); st <- dcv_dec_rlit(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64));
+    $if (st != 0) { $ret st; }
+    i <- dcv_vf_section(DCV_KIND_RIMP); st <- dcv_dec_rimp(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64));
+    $if (st != 0) { $ret st; }
+    i <- dcv_vf_section(DCV_KIND_RTRV); st <- dcv_dec_rtrv(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64));
+    $if (st != 0) { $ret st; }
+    i <- dcv_vf_section(DCV_KIND_RAST); st <- dcv_dec_rast(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64));
+    $if (st != 0) { $ret st; }
+    i <- dcv_vf_section(DCV_KIND_RMAP); st <- dcv_dec_rmap(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64));
+    $if (st != 0) { $ret st; }
+    i <- dcv_vf_section(DCV_KIND_RSRC); st <- dcv_dec_rsrc(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64));
+    $if (st != 0) { $ret st; }
+    i <- dcv_vf_section(DCV_KIND_RTX_ONE);
+    st <- dcv_vlz_unpack(vbf_cont_payload(&dcv_vf_vc, data, i as uint64), 1, dcv_vf_one[0:0], dcv_vf_one[0:32768], &n1);
+    $if (st != 0) { $ret st; }
+    i <- dcv_vf_section(DCV_KIND_RTX_TWO);
+    st <- dcv_vlz_unpack(vbf_cont_payload(&dcv_vf_vc, data, i as uint64), 2, dcv_vf_one[0:n1], dcv_vf_two[0:32768], &n2);
+    $if (st != 0) { $ret st; }
+    st <- dcv_dec_texts(m, dcv_vf_one[0:n1], dcv_vf_two[0:n2]);
+    $if (st != 0) { $ret st; }
+    $if (dcv_core_count(&dcv_vf_vm, d, &core) != 0) { $ret ERR_DCV_MANIFEST_INVALID; }
+    $if (core != m.core) { $ret ERR_DCV_SOURCE_INVALID; }
+    $ret dcv_vf_checks(m);
+}
+
+$fn:"dcv_convert"(&DcvModel m, &[uint8] data, &[uint8] canon, &uint64 cn, &[uint8] orig, &uint64 on, &VbfDiag d) -> int64 {
+    $var: int64 st <- dcv_load(m, data, d);
+    *cn <- 0;
+    *on <- 0;
+    $if (st != 0) { $ret st; }
+    $ret dcv_back(m, canon, cn, orig, on);
+}
+
+$fn:"dcv_verify"(&DcvModel m, &[uint8] data, &VbfDiag d) -> int64 {
+    $var: uint64 cn <- 0;
+    $var: uint64 on <- 0;
+    $ret dcv_convert(m, data, dcv_vf_canon[0:65536], &cn, dcv_vf_orig[0:65536], &on, d);
+}

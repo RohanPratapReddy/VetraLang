@@ -1,0 +1,106 @@
+$lang: 2;
+# limits.vtra : the limits record, profile defaults (docs/platform/vre/6 section 3.2), loading from the configuration layers, restrict-only clipping and the
+# exit status of a violated limit. Zero means unlimited for vmem_total, steps, wall_ms, output.
+$import: $vr::layout::status;
+$import: $vr::layout::text;
+$import: $vr::config::units;
+$import: $vr::config::layers;
+
+$struct: VreLimits {
+    uint64 arena;
+    uint64 stack;
+    uint64 frames;
+    uint64 vmem_total;
+    uint64 steps;
+    uint64 wall_ms;
+    uint64 timeout_eval_ms;
+    uint64 session_memory_mb;
+    uint64 threads;
+    uint64 fds;
+    uint64 output;
+    uint64 ckpt_quota;
+    uint64 crash_memory;
+}
+$const: uint64 VRE_LIMIT_ARENA <- 0;
+$const: uint64 VRE_LIMIT_STACK <- 1;
+$const: uint64 VRE_LIMIT_FRAMES <- 2;
+$const: uint64 VRE_LIMIT_VMEM_TOTAL <- 3;
+$const: uint64 VRE_LIMIT_STEPS <- 4;
+$const: uint64 VRE_LIMIT_WALL <- 5;
+$const: uint64 VRE_LIMIT_OUTPUT <- 6;
+$const: uint64 VRE_LIMIT_CKPT_QUOTA <- 7;
+
+# defaults by profile id (0 full, 1 server, 2 container, 3 slim, 4 embedded); cgroup is the memory limit of the container in bytes (0 when none)
+$fn:"vre_limits_defaults"(uint64 pid, uint64 cgroup, &VreLimits l) {
+    l.arena <- 134217728; l.stack <- 33554432; l.frames <- 1000000;
+    l.vmem_total <- 0; l.steps <- 0; l.wall_ms <- 0; l.timeout_eval_ms <- 1000; l.session_memory_mb <- 512;
+    l.threads <- 0; l.fds <- 0; l.output <- 0; l.ckpt_quota <- 0; l.crash_memory <- 1;
+    $if (pid == 1) { l.arena <- 2147483648; l.stack <- 67108864; l.output <- 1073741824; l.crash_memory <- 0; }
+    $if (pid == 2) {
+        l.crash_memory <- 0;
+        $if (cgroup > 0) { l.arena <- cgroup // 4 * 3; }
+    }
+    $if (pid == 3) { l.arena <- 67108864; l.stack <- 8388608; l.frames <- 100000; }
+    $if (pid == 4) { l.arena <- 4194304; l.stack <- 262144; l.frames <- 4096; l.crash_memory <- 0; }
+    $ret;
+}
+$fn:"vre_limit_from"(&VreCfg cfg, str key, &uint64 slot, bool is_size) {
+    $var: VreCfgHit h;
+    $var: uint64 v <- 0;
+    $if (vre_cfg_get(cfg, key, false, &h) != 0 || h.layer == 0) { $ret; }
+    $if (is_size) {
+        $if (vre_size_parse(h.value, &v)) { *slot <- v; }
+    } $else {
+        $if (vre_u64(h.value, &v)) { *slot <- v; }
+    }
+    $ret;
+}
+# defaults of the profile, then every limits.* key given by a layer above the defaults
+$fn:"vre_limits_load"(&VreCfg cfg, uint64 pid, uint64 cgroup, &VreLimits l) {
+    $var: VreCfgHit h;
+    $var: uint64 ms <- 0;
+    vre_limits_defaults(pid, cgroup, l);
+    vre_limit_from(cfg, "limits.arena", &l.arena, true);
+    vre_limit_from(cfg, "limits.stack", &l.stack, true);
+    vre_limit_from(cfg, "limits.frames", &l.frames, false);
+    vre_limit_from(cfg, "limits.vmem_total", &l.vmem_total, true);
+    vre_limit_from(cfg, "limits.steps", &l.steps, false);
+    vre_limit_from(cfg, "limits.session_memory_mb", &l.session_memory_mb, false);
+    vre_limit_from(cfg, "limits.fds", &l.fds, false);
+    vre_limit_from(cfg, "limits.output", &l.output, true);
+    vre_limit_from(cfg, "limits.ckpt_quota", &l.ckpt_quota, true);
+    $if (vre_cfg_get(cfg, "limits.wall", false, &h) == 0 && h.layer > 0 && vre_dur_parse(h.value, &ms)) { l.wall_ms <- ms; }
+    $if (vre_cfg_get(cfg, "crash.include_memory", false, &h) == 0 && h.layer > 0) {
+        $if (h.value == "none") { l.crash_memory <- 0; }
+        $if (h.value == "stack") { l.crash_memory <- 1; }
+        $if (h.value == "arena") { l.crash_memory <- 2; }
+    }
+    $ret;
+}
+# the smaller of two limits where zero means unlimited
+$fn:"vre_limit_min"(uint64 a, uint64 b) -> uint64 {
+    $if (a == 0) { $ret b; }
+    $if (b == 0) { $ret a; }
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+# restrict only: every field of base becomes the smaller of base and ask (crash memory: the lower level)
+$fn:"vre_limits_clip"(&VreLimits base, &VreLimits ask) {
+    base.arena <- vre_limit_min(base.arena, ask.arena);
+    base.stack <- vre_limit_min(base.stack, ask.stack);
+    base.frames <- vre_limit_min(base.frames, ask.frames);
+    base.vmem_total <- vre_limit_min(base.vmem_total, ask.vmem_total);
+    base.steps <- vre_limit_min(base.steps, ask.steps);
+    base.wall_ms <- vre_limit_min(base.wall_ms, ask.wall_ms);
+    base.output <- vre_limit_min(base.output, ask.output);
+    base.ckpt_quota <- vre_limit_min(base.ckpt_quota, ask.ckpt_quota);
+    $if (ask.crash_memory < base.crash_memory) { base.crash_memory <- ask.crash_memory; }
+    $ret;
+}
+# the launcher exit of a violated limit (the limit table of the policy document): 5 vmem class, 124 wall clock, 1 traps, 0 when the task receives an error result
+$fn:"vre_limit_exit"(uint64 id) -> uint64 {
+    $if (id == 0 || id == 7) { $ret 5; }
+    $if (id == 3) { $ret 0; }
+    $if (id == 5) { $ret 124; }
+    $ret 1;
+}

@@ -1,0 +1,68 @@
+$lang: 4;
+# parser.vtra : check V1 of docs/platform/seal/6 section 2: locate and frame. Magic, header CRC, trailer, bounds of every table, 64 byte alignment,
+# zero padding. The container is the whole buffer (offset 0); every violation is ERR_SEAL_CONTAINER_INVALID.
+$import: $sl::design::errors;
+$import: $sl::design::bytes;
+$import: ./layout;
+
+$fn:"seal_pad_zero"(&[uint8] c, uint64 from, uint64 to) -> bool {
+    $var: uint64 i <- from;
+    $while (i < to) {
+        $if (c[i] != 0) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# signature records: rec_len = 112 + cert_len rounded up to 8, reserved bytes zero, records fill sig_len exactly; wrap records: rec_len 104, reserved bytes zero, flags bit 0 only
+$fn:"seal_frame_records"(&[uint8] c, &SealHeader h) -> int64 {
+    $var: uint64 pos <- h.sig_off;
+    $var: uint64 i <- 0;
+    $var: uint64 rl <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 at <- 0;
+    $while (i < h.sig_count) {
+        $if (pos + 112 > h.sig_off + h.sig_len) { $ret ERR_SEAL_CONTAINER_INVALID; }
+        rl <- seal_get16(c, pos);
+        cl <- seal_get16(c, pos + 104);
+        $if (rl != 112 + ((cl + 7) & 65528) || pos + rl > h.sig_off + h.sig_len) { $ret ERR_SEAL_CONTAINER_INVALID; }
+        $if (seal_pad_zero(c, pos + 4, pos + 8) == false || seal_pad_zero(c, pos + 106, pos + 112) == false) { $ret ERR_SEAL_CONTAINER_INVALID; }
+        pos <- pos + rl;
+        i += 1;
+    }
+    $if (pos != h.sig_off + h.sig_len) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    i <- 0;
+    $while (i < h.wrap_count) {
+        at <- h.wrap_off + i * 104;
+        $if (seal_get16(c, at) != 104 || (c[at + 3] & 254) != 0) { $ret ERR_SEAL_CONTAINER_INVALID; }
+        $if (seal_pad_zero(c, at + 4, at + 8) == false) { $ret ERR_SEAL_CONTAINER_INVALID; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"seal_frame"(&[uint8] c, &SealHeader h) -> int64 {
+    $var: uint64 tr <- 0;
+    $var: uint64 rw <- 0;
+    $if (c.len < 96) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (seal_header_get(c, h) != 0) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    tr <- c.len - 32;
+    $if (seal_trailer_check(c, tr) == false) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (seal_get64(c, tr + 8) != 0 || seal_get64(c, tr + 16) != tr) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if ((h.flags >&s 7) != 0) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (h.meta_len % 64 != 0 || h.meta_len > 1048576 || h.meta_len < 64 || h.meta_len > tr) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (h.manifest_off != 64 || h.manifest_off + h.manifest_len > h.sig_off) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (h.sig_off % 64 != 0 || h.wrap_off % 64 != 0 || h.sect_off % 64 != 0) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (h.sig_off + h.sig_len > h.wrap_off) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    rw <- h.wrap_off + h.wrap_len + h.rwrap_count * 128;
+    $if (rw > h.sect_off || h.sect_off + h.sect_len > h.meta_len) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (h.sig_count < 1 || h.section_count > 64 || h.rwrap_count > 1024) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (h.rwrap_count != 0 && (h.flags & 64) == 0) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (h.sig_len < h.sig_count * 112 || h.wrap_len != h.wrap_count * 104 || h.sect_len != h.section_count * 32) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (seal_frame_records(c, h) != 0) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (seal_pad_zero(c, h.manifest_off + h.manifest_len, h.sig_off) == false) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (seal_pad_zero(c, h.sig_off + h.sig_len, h.wrap_off) == false) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (seal_pad_zero(c, rw, h.sect_off) == false) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (seal_pad_zero(c, h.sect_off + h.sect_len, h.meta_len) == false) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $ret 0;
+}

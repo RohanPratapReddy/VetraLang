@@ -1,0 +1,427 @@
+$lang: 1;
+# sections.vtra : decoding and encoding of the module level sections META, IMPI, TYPS, ENTY and EXPT (doc 4 and doc 3) and the
+# declaration checks that need only those tables (doc 13 checks decl and ident, rows V4.xx, V5.xx, V7.xx).
+#
+#   vbf_pools_decode_meta(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64       status 0 ok, 1 failure recorded in d
+#   vbf_pools_decode_impi / _typs / _enty / _expt(m, p, d [, uint64 canonical])
+#   vbf_pools_check_decl(&VbfModule m, &VbfDiag d) -> int64                    exports, KEEP, entry and the root block (V7.04 .. V7.08, V2-05 is in _expt)
+#   vbf_pools_encode_meta / _impi / _typs / _enty / _expt(&VbfModule m, &[uint8] o) -> uint64     payload length written to o[0 ..]
+# Entities: only local and imported functions (kinds 0 and 8) are supported; other kinds are refused with V7.11.
+
+$import: ./model;
+$import: ../container;
+
+$fn:"vbf_pools_decode_meta"(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 endian <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    m.ver[0] <- vbf_rd_uleb(&r);
+    m.ver[1] <- vbf_rd_uleb(&r);
+    m.ver[2] <- vbf_rd_uleb(&r);
+    m.pof <- vbf_rd_u8(&r);
+    m.ptrw <- vbf_rd_uleb(&r);
+    m.lang <- vbf_rd_uleb(&r);
+    m.entry <- vbf_rd_uleb(&r);
+    $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+    $if (r.i != r.end) { $ret vbf_fail(d, "encoding", "V3.04", "trailing bytes in META"); }
+    endian <- (m.pof >&s 5) & 3;
+    $if ((m.pof >&s 7) != 0 || endian == 3 || ((m.pof >&s 2) & 7) > 5) { $ret vbf_fail(d, "decl", "V7.12", "META.pof field range"); }
+    $if ((m.ptrw != 0 || endian != 2) && ((m.req >&s 11) & 1) == 0) { $ret vbf_fail(d, "features", "V2.02", "SPEC not declared"); }
+    $if (m.ptrw != 0 && m.ptrw != 32 && m.ptrw != 64 && m.ptrw != 128 && m.ptrw != 256) { $ret vbf_fail(d, "decl", "V7.12", "ptr_width value"); }
+    $if ((m.entry == 0) != ((m.flags & 2) != 0)) { $ret vbf_fail(d, "decl", "V7.08", "LIBRARY flag differs from META.entry == 0"); }
+    $ret 0;
+}
+
+# order of two import keys: (native flag, identity bytes); returns true when key a sorts strictly before key b
+$fn:"vbf_pools_key_less"(uint64 fa, &[uint8] ia, uint64 oa, uint64 fb, &[uint8] ib, uint64 ob) -> bool {
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 32;
+    $if ((fa & 1) != (fb & 1)) { $ret (fa & 1) < (fb & 1); }
+    $if ((fa & 1) != 0) { n <- 4; }
+    $while (k < n) {
+        $if (ia[oa + k] != ib[ob + k]) { $ret ia[oa + k] < ib[ob + k]; }
+        k += 1;
+    }
+    $ret false;
+}
+
+$fn:"vbf_pools_decode_impi"(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 mf <- 0;
+    $var: uint64 idl <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 nu <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 dd <- 0;
+    $var: uint64 o <- 0;
+    m.nimp <- 0; m.nused <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    n <- vbf_rd_uleb(&r);
+    $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+    $if (n > 128) { $ret vbf_fail(d, "limits", "V16.03", "IMPI entries above the capacity of this library"); }
+    $while (k < n && r.err == 0) {
+        mf <- vbf_rd_u8(&r);
+        $if (r.err != 0) { $break; }
+        $if ((mf & 0xFC) != 0) { $ret vbf_fail(d, "ident", "V4.04", "IMPI mflags reserved bits"); }
+        idl <- 32;
+        $if ((mf & 1) != 0) { idl <- 4; }
+        at <- vbf_rd_raw(&r, idl);
+        nu <- vbf_rd_uleb(&r);
+        $if (r.err != 0) { $break; }
+        $if (nu == 0 && (mf & 2) == 0) { $ret vbf_fail(d, "ident", "V4.02", "nused is zero without DEP_ONLY"); }
+        $if (nu != 0 && (mf & 2) != 0) { $ret vbf_fail(d, "ident", "V4.02", "DEP_ONLY entry with used entities"); }
+        $if (nu > 2048 || m.nused + nu > 2048) { $ret vbf_fail(d, "limits", "V16.04", "used entities above the capacity of this library"); }
+        j <- 0;
+        $while (j < 32 && j < idl) { m.imp_ident[k * 32 + j] <- p[at + j]; j += 1; }
+        m.imp_flags[k] <- mf;
+        m.imp_nused[k] <- nu;
+        m.imp_used_at[k] <- m.nused;
+        j <- 0;
+        $while (j < nu && r.err == 0) {
+            dd <- vbf_rd_uleb(&r);
+            o <- dd;
+            $if (j != 0) { o <- prev + 1 + dd; }
+            $if (o >= 4194304) { $ret vbf_fail(d, "ident", "V4.03", "ordinal out of range"); }
+            m.used[m.nused] <- o;
+            m.nused += 1;
+            prev <- o;
+            j += 1;
+        }
+        $if (r.err != 0) { $break; }
+        $if (k != 0 && !vbf_pools_key_less(m.imp_flags[k - 1], m.imp_ident[0:4096], (k - 1) * 32, mf, m.imp_ident[0:4096], k * 32)) {
+            $ret vbf_fail(d, "ident", "V4.01", "IMPI entries not sorted or not unique");
+        }
+        k += 1;
+    }
+    $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+    $if (r.i != r.end) { $ret vbf_fail(d, "encoding", "V3.04", "trailing bytes in IMPI"); }
+    m.nimp <- n;
+    $ret 0;
+}
+
+# children of row i (type ids) are returned one at a time: kind 0 none, the callers walk the row fields directly
+$fn:"vbf_pools_decode_typs"(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 tag <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 nf <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 j <- 0;
+    m.ntypes <- 0; m.ntable <- 0; m.npool <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    n <- vbf_rd_uleb(&r);
+    $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+    $if (n > 1800) { $ret vbf_fail(d, "limits", "V16.05", "type count above the capacity of this library"); }
+    $while (i < n && r.err == 0) {
+        tag <- vbf_rd_u8(&r);
+        $if (r.err != 0) { $break; }
+        m.ty_tag[i] <- tag as uint8; m.ty_a[i] <- 0; m.ty_b[i] <- 0; m.ty_c[i] <- 0; m.ty_d[i] <- 0;
+        $if (tag == 1) {
+            w <- vbf_rd_uleb(&r);
+            $if (r.err == 0 && (w < 1 || w > 16384)) { $ret vbf_fail(d, "types", "V5.01", "int width"); }
+            m.ty_a[i] <- w;
+        } $else $if (tag == 3) {
+            m.ty_a[i] <- vbf_rd_uleb(&r);
+            m.ty_b[i] <- vbf_rd_u8(&r);
+            $if (r.err == 0 && m.ty_b[i] > 5) { $ret vbf_fail(d, "types", "V5.02", "ptr tier"); }
+        } $else $if (tag == 6) {
+            m.ty_a[i] <- vbf_rd_uleb(&r);
+            m.ty_b[i] <- vbf_rd_uleb(&r);
+        } $else $if (tag == 7) {
+            m.ty_a[i] <- vbf_rd_u8(&r);
+            m.ty_b[i] <- vbf_rd_uleb(&r);
+            nf <- vbf_rd_uleb(&r);
+            $if (r.err == 0 && (m.ty_a[i] & 0x7F) > 3) { $ret vbf_fail(d, "types", "V5.03", "struct layout kind"); }
+            $if (r.err == 0 && (nf > 4096 || m.npool + nf > 8192)) { $ret vbf_fail(d, "limits", "V16.05", "type pool above the capacity of this library"); }
+            m.ty_c[i] <- nf;
+            m.ty_d[i] <- m.npool;
+            j <- 0;
+            $while (j < nf && r.err == 0) { m.pool[m.npool] <- vbf_rd_uleb(&r); m.npool += 1; j += 1; }
+        } $else $if (tag == 9 || tag == 10 || tag == 14) {
+            w <- 0;
+        } $else $if (tag == 11) {
+            nf <- vbf_rd_uleb(&r);
+            $if (r.err == 0 && (nf > 4096 || m.npool + nf > 8192)) { $ret vbf_fail(d, "limits", "V16.05", "type pool above the capacity of this library"); }
+            m.ty_a[i] <- nf;
+            m.ty_d[i] <- m.npool;
+            j <- 0;
+            $while (j < nf && r.err == 0) { m.pool[m.npool] <- vbf_rd_uleb(&r); m.npool += 1; j += 1; }
+            m.ty_b[i] <- vbf_rd_uleb(&r);
+        } $else {
+            $ret vbf_fail(d, "types", "V5.04", "unassigned or feature-gated type tag");
+        }
+        i += 1;
+    }
+    $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+    $if (r.i != r.end) { $ret vbf_fail(d, "encoding", "V3.04", "trailing bytes in TYPS"); }
+    m.ntypes <- n; m.ntable <- n;
+    i <- 0;
+    $while (i < n) {
+        tag <- m.ty_tag[i] as uint64;
+        $if (tag == 3 || tag == 6) {
+            $if (m.ty_a[i] >= n) { $ret vbf_fail(d, "types", "V5.05", "type reference out of range"); }
+            $if (m.ty_a[i] >= i) { $ret vbf_fail(d, "types", "V5.06", "type refers to a later type (recursive types are not supported)"); }
+        }
+        $if (tag == 7) {
+            j <- 0;
+            $while (j < m.ty_c[i]) {
+                c <- m.pool[m.ty_d[i] + j];
+                $if (c >= n) { $ret vbf_fail(d, "types", "V5.05", "type reference out of range"); }
+                $if (c >= i) { $ret vbf_fail(d, "types", "V5.06", "type refers to a later type (recursive types are not supported)"); }
+                j += 1;
+            }
+        }
+        $if (tag == 11) {
+            j <- 0;
+            $while (j < m.ty_a[i]) {
+                c <- m.pool[m.ty_d[i] + j];
+                $if (c >= n) { $ret vbf_fail(d, "types", "V5.05", "type reference out of range"); }
+                $if (c >= i) { $ret vbf_fail(d, "types", "V5.06", "type refers to a later type (recursive types are not supported)"); }
+                $if (m.ty_tag[c] == 9 || m.ty_tag[c] == 10) { $ret vbf_fail(d, "types", "V5.07", "fn parameter void or never"); }
+                j += 1;
+            }
+            c <- m.ty_b[i];
+            $if (c >= n) { $ret vbf_fail(d, "types", "V5.05", "type reference out of range"); }
+            $if (c >= i) { $ret vbf_fail(d, "types", "V5.06", "type refers to a later type (recursive types are not supported)"); }
+        }
+        i += 1;
+    }
+    i <- 1;
+    $while (i < n) {
+        k <- 0;
+        $while (k < i) {
+            $if (vbf_ty_same(m, i, k)) { $ret vbf_fail(d, "types", "V5.08", "duplicate type entries"); }
+            k += 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vbf_pools_decode_enty"(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 cnt <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 b0 <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 keep <- 0;
+    $var: uint64 extf <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 ext <- 0;
+    $var: uint64 nimp <- m.nused;
+    m.nent <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    cnt <- vbf_rd_uleb(&r);
+    $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+    $if (cnt > 1024) { $ret vbf_fail(d, "limits", "V16.06", "entity rows above the capacity of this library"); }
+    $if (cnt < nimp) { $ret vbf_fail(d, "decl", "V7.01", "entity count below the imported rows"); }
+    $while (u < cnt && r.err == 0) {
+        b0 <- vbf_rd_u8(&r);
+        $if (r.err != 0) { $break; }
+        $if ((b0 & 0xC0) != 0) { $ret vbf_fail(d, "decl", "V7.02", "ENTY b0 reserved bits"); }
+        kind <- b0 & 15; keep <- (b0 >&s 4) & 1; extf <- (b0 >&s 5) & 1;
+        $if ((u < nimp && (kind < 8 || kind > 10)) || (u >= nimp && kind != 0 && kind != 1 && kind != 2)) { $ret vbf_fail(d, "decl", "V7.02", "entity kind at this row (imports first)"); }
+        t <- vbf_rd_uleb(&r);
+        $if (r.err != 0) { $break; }
+        $if (t >= m.ntable) { $ret vbf_fail(d, "decl", "V7.02", "entity type out of range"); }
+        ext <- 0;
+        $if (kind == 10) { vbf_rd_u8(&r); }
+        $if (extf != 0) { ext <- vbf_rd_uleb(&r); }
+        $if (r.err != 0) { $break; }
+        $if (extf != 0 && ext == 0) { $ret vbf_fail(d, "decl", "V7.03", "EXT set with ext word zero (not canonical)"); }
+        $if (kind == 0 || kind == 8 || kind == 10) {
+            $if (m.ty_tag[t] != 11) { $ret vbf_fail(d, "decl", "V7.02", "function entity with a non-fn type"); }
+            $if ((ext >&s 8) != 0) { $ret vbf_fail(d, "decl", "V7.03", "ext bits above seven on a function"); }
+        }
+        $if (keep != 0 && u < nimp) { $ret vbf_fail(d, "decl", "V7.04", "KEEP on an imported row"); }
+        $if (kind != 0 && kind != 8) { $ret vbf_fail(d, "decl", "V7.11", "entity kind not handled by this library"); }
+        m.ent_kind[u] <- kind as uint8; m.ent_keep[u] <- keep as uint8; m.ent_type[u] <- t; m.ent_ext[u] <- ext;
+        u += 1;
+    }
+    $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+    $if (r.i != r.end) { $ret vbf_fail(d, "encoding", "V3.04", "trailing bytes in ENTY"); }
+    m.nent <- cnt;
+    m.nimprows <- nimp;
+    $ret 0;
+}
+
+$fn:"vbf_pools_decode_expt"(&VbfModule m, &[uint8] p, &VbfDiag d, uint64 canonical) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 nr <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 gap <- 0;
+    $var: uint64 ln <- 0;
+    $var: uint64 pos <- m.nused;
+    $var: uint64 st <- 0;
+    $var: uint64 j <- 0;
+    m.nexp <- 0;
+    vbf_rd_init(&r, p, 0, p.len);
+    nr <- vbf_rd_uleb(&r);
+    $while (k < nr && r.err == 0) {
+        gap <- vbf_rd_uleb(&r);
+        ln <- vbf_rd_uleb(&r);
+        $if (r.err != 0) { $break; }
+        $if (ln < 1) { $ret vbf_fail(d, "decl", "V7.06", "run of length zero"); }
+        $if (k != 0 && gap < 1 && canonical != 0) { $ret vbf_fail(d, "canonical", "V2-05", "EXPT runs are not maximal"); }
+        st <- pos + gap;
+        $if (st + ln > m.nent) { $ret vbf_fail(d, "decl", "V7.06", "export run beyond the entity table"); }
+        j <- 0;
+        $while (j < ln) { m.exports[m.nexp] <- st + j; m.nexp += 1; j += 1; }
+        pos <- st + ln;
+        k += 1;
+    }
+    $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+    $if (r.i != r.end) { $ret vbf_fail(d, "encoding", "V3.04", "trailing bytes in EXPT"); }
+    $ret 0;
+}
+
+$fn:"vbf_pools_check_decl"(&VbfModule m, &VbfDiag d) -> int64 {
+    $var: Arr[uint8:1024] mark;
+    $var: uint64 k <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 nroots <- 0;
+    $var: uint64 nimp <- m.nused;
+    $while (k < 1024) { mark[k] <- 0; k += 1; }
+    k <- 0;
+    $while (k < m.nexp) {
+        u <- m.exports[k];
+        $if (u < nimp || m.ent_kind[u] != 0) { $ret vbf_fail(d, "decl", "V7.06", "exported uid is not a local function"); }
+        $if (m.ent_keep[u] != 0) { $ret vbf_fail(d, "decl", "V7.04", "KEEP on an exported entity"); }
+        mark[u] <- 1;
+        k += 1;
+    }
+    $if (m.entry != 0) {
+        u <- m.entry - 1;
+        $if (u < nimp || u >= m.nent || m.ent_kind[u] != 0) { $ret vbf_fail(d, "decl", "V7.07", "META.entry is not a local function"); }
+        $if (m.ent_keep[u] != 0) { $ret vbf_fail(d, "decl", "V7.04", "KEEP on the entry"); }
+        mark[u] <- 1;
+    }
+    k <- 0;
+    $while (k < m.nent) { $if (m.ent_keep[k] != 0) { mark[k] <- 1; } k += 1; }
+    k <- 0;
+    $while (k < m.nent) { $if (mark[k] != 0) { nroots += 1; } k += 1; }
+    m.nroots <- nroots;
+    k <- 0;
+    $while (k < m.nent) {
+        $if ((mark[k] != 0) != (k >= nimp && k < nimp + nroots)) { $ret vbf_fail(d, "decl", "V7.05", "roots (entry, exports, KEEP) are not exactly the first local uids"); }
+        k += 1;
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- encoding
+
+$fn:"vbf_pools_encode_meta"(&VbfModule m, &[uint8] o) -> uint64 {
+    $var: uint64 p <- 0;
+    p <- vbf_wr_uleb(o, p, m.ver[0]);
+    p <- vbf_wr_uleb(o, p, m.ver[1]);
+    p <- vbf_wr_uleb(o, p, m.ver[2]);
+    o[p] <- m.pof as uint8; p += 1;
+    p <- vbf_wr_uleb(o, p, m.ptrw);
+    p <- vbf_wr_uleb(o, p, m.lang);
+    p <- vbf_wr_uleb(o, p, m.entry);
+    $ret p;
+}
+
+$fn:"vbf_pools_encode_impi"(&VbfModule m, &[uint8] o) -> uint64 {
+    $var: uint64 p <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 idl <- 0;
+    $var: uint64 prev <- 0;
+    p <- vbf_wr_uleb(o, p, m.nimp);
+    $while (k < m.nimp) {
+        o[p] <- m.imp_flags[k] as uint8; p += 1;
+        idl <- 32;
+        $if ((m.imp_flags[k] & 1) != 0) { idl <- 4; }
+        j <- 0;
+        $while (j < idl) { o[p] <- m.imp_ident[k * 32 + j]; p += 1; j += 1; }
+        p <- vbf_wr_uleb(o, p, m.imp_nused[k]);
+        j <- 0;
+        $while (j < m.imp_nused[k]) {
+            $if (j == 0) { p <- vbf_wr_uleb(o, p, m.used[m.imp_used_at[k]]); }
+            $else { p <- vbf_wr_uleb(o, p, m.used[m.imp_used_at[k] + j] - prev - 1); }
+            prev <- m.used[m.imp_used_at[k] + j];
+            j += 1;
+        }
+        k += 1;
+    }
+    $ret p;
+}
+
+$fn:"vbf_pools_encode_typs"(&VbfModule m, &[uint8] o) -> uint64 {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 tag <- 0;
+    p <- vbf_wr_uleb(o, p, m.ntable);
+    $while (i < m.ntable) {
+        tag <- m.ty_tag[i] as uint64;
+        o[p] <- tag as uint8; p += 1;
+        $if (tag == 1) { p <- vbf_wr_uleb(o, p, m.ty_a[i]); }
+        $if (tag == 3) { p <- vbf_wr_uleb(o, p, m.ty_a[i]); o[p] <- m.ty_b[i] as uint8; p += 1; }
+        $if (tag == 6) { p <- vbf_wr_uleb(o, p, m.ty_a[i]); p <- vbf_wr_uleb(o, p, m.ty_b[i]); }
+        $if (tag == 7) {
+            o[p] <- m.ty_a[i] as uint8; p += 1;
+            p <- vbf_wr_uleb(o, p, m.ty_b[i]);
+            p <- vbf_wr_uleb(o, p, m.ty_c[i]);
+            j <- 0;
+            $while (j < m.ty_c[i]) { p <- vbf_wr_uleb(o, p, m.pool[m.ty_d[i] + j]); j += 1; }
+        }
+        $if (tag == 11) {
+            p <- vbf_wr_uleb(o, p, m.ty_a[i]);
+            j <- 0;
+            $while (j < m.ty_a[i]) { p <- vbf_wr_uleb(o, p, m.pool[m.ty_d[i] + j]); j += 1; }
+            p <- vbf_wr_uleb(o, p, m.ty_b[i]);
+        }
+        i += 1;
+    }
+    $ret p;
+}
+
+$fn:"vbf_pools_encode_enty"(&VbfModule m, &[uint8] o) -> uint64 {
+    $var: uint64 p <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 b0 <- 0;
+    p <- vbf_wr_uleb(o, p, m.nent);
+    $while (u < m.nent) {
+        b0 <- m.ent_kind[u] as uint64;
+        $if (m.ent_keep[u] != 0) { b0 |= 16; }
+        $if (m.ent_ext[u] != 0) { b0 |= 32; }
+        o[p] <- b0 as uint8; p += 1;
+        p <- vbf_wr_uleb(o, p, m.ent_type[u]);
+        $if (m.ent_ext[u] != 0) { p <- vbf_wr_uleb(o, p, m.ent_ext[u]); }
+        u += 1;
+    }
+    $ret p;
+}
+
+$fn:"vbf_pools_encode_expt"(&VbfModule m, &[uint8] o) -> uint64 {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 runs <- 0;
+    $var: uint64 pos <- m.nused;
+    # count the maximal runs first
+    $while (i < m.nexp) {
+        $if (i == 0 || m.exports[i] != m.exports[i - 1] + 1) { runs += 1; }
+        i += 1;
+    }
+    p <- vbf_wr_uleb(o, p, runs);
+    i <- 0;
+    $while (i < m.nexp) {
+        j <- i;
+        $while (j + 1 < m.nexp && m.exports[j + 1] == m.exports[j] + 1) { j += 1; }
+        p <- vbf_wr_uleb(o, p, m.exports[i] - pos);
+        p <- vbf_wr_uleb(o, p, j - i + 1);
+        pos <- m.exports[j] + 1;
+        i <- j + 1;
+    }
+    $ret p;
+}
