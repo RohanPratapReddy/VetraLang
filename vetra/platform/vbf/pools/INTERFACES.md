@@ -8,6 +8,7 @@ Facade `../pools.vtra`, parts in this folder. Import: `$import: $vbf::vbf_<modul
 | :--- | :--- | :--- |
 | `Module { types: Vec, entities: Vec, ... }` | `VbfModule`, one record with fixed capacity arrays (types 2048 rows, entities 1024, imports 128, used ordinals 2048, type pool 8192, exports 1024, FLOW 256 KiB, local functions 1024) | growable collections |
 | sum typed type rows | `ty_tag` plus four fields `ty_a .. ty_d` (see model.vtra) | payload enums |
+| CNST, DATA and global rows | `cn_*`, `blob_*`, `ent_align`, `ent_init` of `VbfModule` (model.vtra), decoded and encoded by consts.vtra (capacities 512 constants, 2048 aggregate elements, 256 blobs, 16384 blob bytes) | growable collections |
 | derived types (block parameters, results) | interned as extra rows after `ntable` by `vbf_ty_intern_*` | none |
 
 ## Exports

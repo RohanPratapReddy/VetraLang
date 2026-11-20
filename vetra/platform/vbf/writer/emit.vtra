@@ -5,7 +5,7 @@ $lang: 1;
 #   vbf_write(&VbfModule m, &[uint8] out, &uint64 n, &VbfDiag d) -> int64
 #         writes the file to out[0 .. *n]; status 0, or 1 with V16.01 when out is too small. The module must already be in canonical form (the
 #         writer encodes what the tables and bodies hold; vbf_verify decides canonicity). The sections written: META, IMPI, TYPS, ENTY,
-#         EXPT, FLOW (kinds 1, 2, 3, 6, 7, 10); a section with m.comp[kind] == 2 is stored with VLZ when smaller than the raw bytes.
+#         CNST, DATA, EXPT, FLOW (kinds 1, 2, 3, 4, 5, 6, 7, 10); a section with m.comp[kind] == 2 is stored with VLZ when smaller than the raw bytes.
 # vbf_write_rev(m, out, n, d, minor): the same with header minor 0 or 1 (revision 2.1 only when asked; vbf_write keeps 2.0, so existing fixtures stay byte identical).
 # Header: version 2.0 (minor argument), library flag when META.entry is 0, required features m.req with the VLZ bit set exactly when a section is stored with VLZ.
 
@@ -54,6 +54,8 @@ $fn:"vbf_write_rev"(&VbfModule m, &[uint8] out, &uint64 n, &VbfDiag d, uint64 mi
     kinds[cnt] <- 1; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_meta(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1;
     $if (m.nimp > 0) { kinds[cnt] <- 2; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_impi(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1; }
     $if (m.ntable > 0) { kinds[cnt] <- 3; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_typs(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1; }
+    $if (m.ncnst > 0) { kinds[cnt] <- 4; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_cnst(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1; }
+    $if (m.nblob > 0) { kinds[cnt] <- 5; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_data(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1; }
     $if (m.nent > 0) { kinds[cnt] <- 6; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_enty(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1; }
     $if (m.nexp > 0) { kinds[cnt] <- 7; soff[cnt] <- pos; slen[cnt] <- vbf_pools_encode_expt(m, vbf_wsec[pos:524288]); pos += slen[cnt]; cnt += 1; }
     $if (m.nfn > 0) {

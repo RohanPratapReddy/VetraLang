@@ -5,6 +5,8 @@ The document was consulted through the prototype oracle and the format contract 
 | Part of the document | Status |
 | :--- | :--- |
 | checks container, features, encoding, decl, ident, types, cfg, ssa, typing, opcode, canonical for the implemented sections and operations | done |
+| consts and data (V6.01 to V6.10), global rows (V7.02, V7.03), float, pointer and conversion typing (V12.17 to V12.21), cref and gaddr | done |
+| first-use order of constants and data blobs (canonical, doc 9 section 3.2) | open: types named by constants are ordered, the constant and blob order itself is not checked |
 | V4.05 (resolution of imported entities against the imported module) | skipped offline, as the document allows |
 | check 18 recovery (DCVBF) | blocked: belongs to platform/dcvbf |
 | the safe level and canonical level split | done (the canonical argument) |

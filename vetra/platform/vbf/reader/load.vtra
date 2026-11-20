@@ -5,7 +5,7 @@ $lang: 1;
 #   vbf_read(&VbfModule m, &VbfCont c, &[uint8] data, uint64 canonical, &VbfDiag d) -> int64
 #         status 0: m holds the module (tables, the FLOW bytes in m.flow, m.fn_uid, m.fn_at, m.fn_len for every local function in uid order) and
 #         c the section table; status 1: the first failed rule is in d. The bodies themselves are decoded by vbf_body_decode (verifier, text).
-#         Sections of kinds 4, 5, 8, 11, 12 and the debug kinds from 32 are refused with V7.11 (not handled), the recovery kinds 48 to 59 are
+#         DATA (5) and CNST (4) are decoded before ENTY (global initializers name constants). Sections of kinds 8, 11, 12 and the debug kinds from 32 are refused with V7.11 (not handled), the recovery kinds 48 to 59 are
 #         accepted opaquely (hashed, not interpreted).
 
 $import: ../pools;
@@ -39,7 +39,7 @@ $fn:"vbf_read_kinds"(&VbfCont c, &VbfDiag d) -> int64 {
     $while (k < c.nsec) {
         kd <- c.kind[k];
         $if (vbf_cont_kind_name(kd).len == 0 && !(kd >= 48 && kd <= 64) && c.sopt[k] == 0) { $ret vbf_fail(d, "container", "V1.08", "unknown section kind without OPTIONAL"); }
-        $if (kd == 4 || kd == 5 || kd == 8 || kd == 11 || kd == 12 || (kd >= 32 && !(kd >= 48 && kd <= 64))) {
+        $if (kd == 8 || kd == 11 || kd == 12 || (kd >= 32 && !(kd >= 48 && kd <= 64))) {
             $ret vbf_fail(d, "decl", "V7.11", "section kind not handled by this library");
         }
         $if (kd >= 48 && kd <= 64) { dcv <- 1; }
@@ -109,6 +109,10 @@ $fn:"vbf_read"(&VbfModule m, &VbfCont c, &[uint8] data, uint64 canonical, &VbfDi
     $if (i >= 0 && vbf_pools_decode_impi(m, vbf_cont_payload(c, data, i as uint64), d) != 0) { $ret 1; }
     i <- vbf_cont_find(c, 3);
     $if (i >= 0 && vbf_pools_decode_typs(m, vbf_cont_payload(c, data, i as uint64), d) != 0) { $ret 1; }
+    i <- vbf_cont_find(c, 5);
+    $if (i >= 0 && vbf_pools_decode_data(m, vbf_cont_payload(c, data, i as uint64), d, canonical) != 0) { $ret 1; }
+    i <- vbf_cont_find(c, 4);
+    $if (i >= 0 && vbf_pools_decode_cnst(m, vbf_cont_payload(c, data, i as uint64), d, canonical) != 0) { $ret 1; }
     i <- vbf_cont_find(c, 6);
     $if (i >= 0) {
         $if (vbf_pools_decode_enty(m, vbf_cont_payload(c, data, i as uint64), d) != 0) { $ret 1; }

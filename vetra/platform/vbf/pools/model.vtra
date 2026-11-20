@@ -11,7 +11,11 @@ $lang: 1;
 #   vbf_ty_same(&VbfModule m, uint64 i, uint64 j) -> bool        structural equality of two rows (children compared by id)
 #   vbf_ty_is_int(m, t) -> bool, vbf_ty_is_intptr, vbf_ty_is_ptr, vbf_ty_is_fn, vbf_ty_is_sized(m, t) -> bool
 #   vbf_ty_width(m, t) -> uint64                       integer width (intptr counts as 64)
-# Type rows: ty_tag is the format tag (1 int, 3 ptr, 6 array, 7 struct, 9 void, 10 never, 11 fn, 14 intptr); the fields are
+# Floats: ty_tag 2, a the kind (0 f16, 1 bf16, 2 f32, 3 f64; f80 and f128 are refused). vbf_ty_intern_float(m, kind), vbf_ty_is_float, vbf_float_bytes(kind).
+# Data blobs: blob_flags (bit 0 text), blob_align (log2), blob_at/blob_len into blob_bytes. Constants (CNST): cn_kind 0 int, 1 float, 2 dataaddr, 3 zero, 4 aggregate;
+#   cn_ty the type id (VBF_NO_TYPE for dataaddr: ptr to i8 in tier 2, derived), cn_a the value, bits, blob id or first element at cn_elem, cn_b the offset, byte width or element count.
+# Entities of kind 1 (global) and 9 (imported data): ent_ext holds the flag bits, ent_align the explicit alignment (bytes, 0 natural), ent_init the CNST index.
+# Type rows: ty_tag is the format tag (1 int, 2 float, 3 ptr, 6 array, 7 struct, 9 void, 10 never, 11 fn, 14 intptr); the fields are
 #   int: a width. ptr: a pointee id, b tier. array: a element id, b count. struct: a layout byte, b align, c field count, d pool offset.
 #   fn: a parameter count, b result id, d pool offset (parameter ids in the pool).
 
@@ -22,8 +26,13 @@ $const: uint64 VBF_MAX_USED <- 2048;
 $const: uint64 VBF_MAX_POOL <- 8192;
 $const: uint64 VBF_MAX_FLOW <- 262144;
 $const: uint64 VBF_NO_TYPE <- 0xFFFFFFFF;
+$const: uint64 VBF_MAX_BLOBS <- 256;
+$const: uint64 VBF_MAX_BLOB_BYTES <- 16384;
+$const: uint64 VBF_MAX_CNST <- 512;
+$const: uint64 VBF_MAX_CELEM <- 2048;
 
 $const: uint64 VBF_TAG_INT <- 1;
+$const: uint64 VBF_TAG_FLOAT <- 2;
 $const: uint64 VBF_TAG_PTR <- 3;
 $const: uint64 VBF_TAG_ARRAY <- 6;
 $const: uint64 VBF_TAG_STRUCT <- 7;
@@ -75,6 +84,22 @@ $struct:VbfModule {
     Arr[uint64:1024] fn_len;
     uint64 flowlen;
     Arr[uint8:262144] flow;
+    uint64 nblob;
+    Arr[uint8:256] blob_flags;
+    Arr[uint8:256] blob_align;
+    Arr[uint64:256] blob_at;
+    Arr[uint64:256] blob_len;
+    uint64 nbytes;
+    Arr[uint8:16384] blob_bytes;
+    uint64 ncnst;
+    Arr[uint8:512] cn_kind;
+    Arr[uint64:512] cn_ty;
+    Arr[uint64:512] cn_a;
+    Arr[uint64:512] cn_b;
+    uint64 nelem;
+    Arr[uint64:2048] cn_elem;
+    Arr[uint64:1024] ent_align;
+    Arr[uint64:1024] ent_init;
 }
 
 $fn:"vbf_mod_clear"(&VbfModule m) {
@@ -92,6 +117,7 @@ $fn:"vbf_mod_clear"(&VbfModule m) {
     $while (k < 16) { m.comp[k] <- 0; k += 1; }
     m.nimp <- 0; m.nused <- 0; m.ntypes <- 0; m.ntable <- 0; m.npool <- 0;
     m.nent <- 0; m.nimprows <- 0; m.nroots <- 0; m.nexp <- 0; m.nfn <- 0; m.flowlen <- 0;
+    m.nblob <- 0; m.nbytes <- 0; m.ncnst <- 0; m.nelem <- 0;
     $ret;
 }
 
@@ -99,9 +125,35 @@ $fn:"vbf_ty_is_int"(&VbfModule m, uint64 t) -> bool { $ret m.ty_tag[t] == 1; }
 $fn:"vbf_ty_is_intptr"(&VbfModule m, uint64 t) -> bool { $ret m.ty_tag[t] == 14; }
 $fn:"vbf_ty_is_ptr"(&VbfModule m, uint64 t) -> bool { $ret m.ty_tag[t] == 3; }
 $fn:"vbf_ty_is_fn"(&VbfModule m, uint64 t) -> bool { $ret m.ty_tag[t] == 11; }
+$fn:"vbf_ty_is_float"(&VbfModule m, uint64 t) -> bool { $ret m.ty_tag[t] == 2; }
 $fn:"vbf_ty_is_sized"(&VbfModule m, uint64 t) -> bool {
     $var: uint64 g <- m.ty_tag[t] as uint64;
-    $ret g == 1 || g == 3 || g == 6 || g == 7 || g == 14;
+    $ret g == 1 || g == 2 || g == 3 || g == 6 || g == 7 || g == 14;
+}
+
+# byte width of a float kind (0 f16, 1 bf16, 2 f32, 3 f64); 0 for a kind this library does not hold
+$fn:"vbf_float_bytes"(uint64 kind) -> uint64 {
+    $switch (kind) {
+        $case 0: { $ret 2; }
+        $case 1: { $ret 2; }
+        $case 2: { $ret 4; }
+        $case 3: { $ret 8; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"vbf_ty_intern_float"(&VbfModule m, uint64 kind) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < m.ntypes) {
+        $if (m.ty_tag[k] == 2 && m.ty_a[k] == kind) { $ret k; }
+        k += 1;
+    }
+    $if (m.ntypes >= 2048) { $ret VBF_NO_TYPE; }
+    k <- m.ntypes;
+    m.ty_tag[k] <- 2; m.ty_a[k] <- kind; m.ty_b[k] <- 0; m.ty_c[k] <- 0; m.ty_d[k] <- 0;
+    m.ntypes <- k + 1;
+    $ret k;
 }
 
 $fn:"vbf_ty_width"(&VbfModule m, uint64 t) -> uint64 {

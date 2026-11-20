@@ -167,6 +167,8 @@ The pool holds constants that are **not** cheap to repeat inline: aggregates and
 
 Floating-point NaN payloads are preserved bit for bit; a back end that cannot preserve a payload must refuse, not alter ([`14-lowering-to-backends.md`](14-lowering-to-backends.md) Section 6).
 
+**Implemented subset (`vetra/platform/vbf/pools`).** `CNST` kinds `int`, `float` (kinds `f16`, `bf16`, `f32`, `f64`), `dataaddr`, `zero` and `aggregate` (struct and array); the type of a `dataaddr` is derived (`ptr` to `i8`, tier 2) and is not a pool row. `wideint`, vectors and unions are refused (`V6.01`). The capacities are 512 constants, 2048 aggregate elements, 256 blobs and 16384 blob bytes. `gaddr` has the type `ptr<T, tier 0>` of the global value type `T`. Rules `V6.01` to `V6.10`: [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md). Types named only by constants follow the bodies in the canonical type order (constant types in pool order after the last function body).
+
 # 6. DATA: Data Blobs
 
 Unchanged by version 2. Payload: `count` then entries:

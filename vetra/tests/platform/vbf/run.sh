@@ -29,6 +29,12 @@ grep -c '^ok ' "$RUN/rig.out" | sed 's/^/rigorous ok: /'
 sed 's/^\(\$fn:"main"() -> int64 {\)$/\1/; s/var: uint64 want <- [0-9]*;/var: uint64 want <- 1;/' "$HERE/check_rigorous.vtra" > "$RUN/mut.vtra"
 BUILD "$RUN/mut.vtra" "$RUN/mut" || { echo "run.sh: mutant build failed"; exit 1; }
 if (cd "$HERE" && "$RUN/mut" < /dev/null > /dev/null); then echo "FAIL mutant passed"; exit 1; else echo "ok mutant rejected"; fi
+# globals, constants, data blobs, pointer and float operations
+BUILD "$HERE/check_data_floats.vtra" "$RUN/check_data_floats" || { echo "run.sh: data floats build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_data_floats" < /dev/null) > "$RUN/df.out"; ST=$?
+grep -v '^ok ' "$RUN/df.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: check_data_floats failed"; exit 1; }
+echo "check_data_floats ok: $(grep -c '^ok ' "$RUN/df.out") checks"
 # revision 2.1 and 2.2: stream form, merge, async pipeline, optional sections, inode structure
 for U in check_stream check_records check_passes; do
     BUILD "$HERE/$U.vtra" "$RUN/$U" || { echo "run.sh: $U build failed"; exit 1; }

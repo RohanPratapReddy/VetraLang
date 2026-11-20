@@ -6,9 +6,11 @@ $lang: 1;
 #   vbf_pools_decode_impi / _typs / _enty / _expt(m, p, d [, uint64 canonical])
 #   vbf_pools_check_decl(&VbfModule m, &VbfDiag d) -> int64                    exports, KEEP, entry and the root block (V7.04 .. V7.08, V2-05 is in _expt)
 #   vbf_pools_encode_meta / _impi / _typs / _enty / _expt(&VbfModule m, &[uint8] o) -> uint64     payload length written to o[0 ..]
-# Entities: only local and imported functions (kinds 0 and 8) are supported; other kinds are refused with V7.11.
+# Entities: local and imported functions (kinds 0 and 8), globals and imported data (kinds 1 and 9); variant sets and natives are refused with V7.11.
+# Types: floats f16, bf16, f32, f64 (tag 2); f80 and f128 are refused with V5.04. CNST and DATA: consts.vtra.
 
 $import: ./model;
+$import: ./consts;
 $import: ../container;
 
 $fn:"vbf_pools_decode_meta"(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64 {
@@ -126,6 +128,9 @@ $fn:"vbf_pools_decode_typs"(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64 {
             w <- vbf_rd_uleb(&r);
             $if (r.err == 0 && (w < 1 || w > 16384)) { $ret vbf_fail(d, "types", "V5.01", "int width"); }
             m.ty_a[i] <- w;
+        } $else $if (tag == 2) {
+            m.ty_a[i] <- vbf_rd_u8(&r);
+            $if (r.err == 0 && vbf_float_bytes(m.ty_a[i]) == 0) { $ret vbf_fail(d, "types", "V5.04", "float kind not handled by this library (f80 and f128 need FLOATX, kinds above 5 are reserved)"); }
         } $else $if (tag == 3) {
             m.ty_a[i] <- vbf_rd_uleb(&r);
             m.ty_b[i] <- vbf_rd_u8(&r);
@@ -215,6 +220,8 @@ $fn:"vbf_pools_decode_enty"(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64 {
     $var: uint64 t <- 0;
     $var: uint64 ext <- 0;
     $var: uint64 nimp <- m.nused;
+    $var: uint64 al <- 0;
+    $var: uint64 ini <- 0;
     m.nent <- 0;
     vbf_rd_init(&r, p, 0, p.len);
     cnt <- vbf_rd_uleb(&r);
@@ -240,8 +247,27 @@ $fn:"vbf_pools_decode_enty"(&VbfModule m, &[uint8] p, &VbfDiag d) -> int64 {
             $if ((ext >&s 8) != 0) { $ret vbf_fail(d, "decl", "V7.03", "ext bits above seven on a function"); }
         }
         $if (keep != 0 && u < nimp) { $ret vbf_fail(d, "decl", "V7.04", "KEEP on an imported row"); }
-        $if (kind != 0 && kind != 8) { $ret vbf_fail(d, "decl", "V7.11", "entity kind not handled by this library"); }
-        m.ent_kind[u] <- kind as uint8; m.ent_keep[u] <- keep as uint8; m.ent_type[u] <- t; m.ent_ext[u] <- ext;
+        $if (kind != 0 && kind != 8 && kind != 1 && kind != 9) { $ret vbf_fail(d, "decl", "V7.11", "entity kind not handled by this library"); }
+        al <- 0; ini <- 0;
+        $if (kind == 1 || kind == 9) {
+            $if (m.ty_tag[t] == 9 || m.ty_tag[t] == 10 || m.ty_tag[t] == 11) { $ret vbf_fail(d, "decl", "V7.02", "global type must not be void, never or fn"); }
+            $if ((ext >&s 7) != 0) { $ret vbf_fail(d, "decl", "V7.03", "ext bits above six on a global"); }
+            $if ((ext & 1) != 0 && (ext & 8) != 0) { $ret vbf_fail(d, "decl", "V7.03", "MUTABLE and READONLY together"); }
+            $if (kind == 9 && (ext & 96) != 0) { $ret vbf_fail(d, "decl", "V7.03", "HAS_ALIGN or HAS_INIT on an imported data row"); }
+            $if ((ext & 16) != 0 && (ext & 64) != 0) { $ret vbf_fail(d, "decl", "V7.03", "ZEROINIT with an initializer"); }
+            $if (kind == 1 && (ext & 80) == 0 && (ext & 1) == 0) { $ret vbf_fail(d, "decl", "V7.03", "global without initializer that is neither ZEROINIT nor MUTABLE"); }
+            $if (kind == 1 && (ext & 32) != 0) {
+                al <- vbf_rd_uleb(&r);
+                $if (r.err == 0 && (al == 0 || (al & (al - 1)) != 0)) { $ret vbf_fail(d, "decl", "V7.03", "global alignment is not a power of two"); }
+            }
+            $if (kind == 1 && (ext & 64) != 0) {
+                ini <- vbf_rd_uleb(&r);
+                $if (r.err == 0 && ini >= m.ncnst) { $ret vbf_fail(d, "consts", "V6.05", "global initializer is not a constant of the pool"); }
+                $if (r.err == 0 && !vbf_cn_type_is(m, ini, t)) { $ret vbf_fail(d, "consts", "V6.06", "initializer type differs from the global type"); }
+            }
+            $if (r.err != 0) { $break; }
+        }
+        m.ent_kind[u] <- kind as uint8; m.ent_keep[u] <- keep as uint8; m.ent_type[u] <- t; m.ent_ext[u] <- ext; m.ent_align[u] <- al; m.ent_init[u] <- ini;
         u += 1;
     }
     $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
@@ -291,7 +317,7 @@ $fn:"vbf_pools_check_decl"(&VbfModule m, &VbfDiag d) -> int64 {
     k <- 0;
     $while (k < m.nexp) {
         u <- m.exports[k];
-        $if (u < nimp || m.ent_kind[u] != 0) { $ret vbf_fail(d, "decl", "V7.06", "exported uid is not a local function"); }
+        $if (u < nimp || (m.ent_kind[u] != 0 && m.ent_kind[u] != 1)) { $ret vbf_fail(d, "decl", "V7.06", "exported uid is not a local function or global"); }
         $if (m.ent_keep[u] != 0) { $ret vbf_fail(d, "decl", "V7.04", "KEEP on an exported entity"); }
         mark[u] <- 1;
         k += 1;
@@ -365,6 +391,7 @@ $fn:"vbf_pools_encode_typs"(&VbfModule m, &[uint8] o) -> uint64 {
         tag <- m.ty_tag[i] as uint64;
         o[p] <- tag as uint8; p += 1;
         $if (tag == 1) { p <- vbf_wr_uleb(o, p, m.ty_a[i]); }
+        $if (tag == 2) { o[p] <- m.ty_a[i] as uint8; p += 1; }
         $if (tag == 3) { p <- vbf_wr_uleb(o, p, m.ty_a[i]); o[p] <- m.ty_b[i] as uint8; p += 1; }
         $if (tag == 6) { p <- vbf_wr_uleb(o, p, m.ty_a[i]); p <- vbf_wr_uleb(o, p, m.ty_b[i]); }
         $if (tag == 7) {
@@ -397,6 +424,8 @@ $fn:"vbf_pools_encode_enty"(&VbfModule m, &[uint8] o) -> uint64 {
         o[p] <- b0 as uint8; p += 1;
         p <- vbf_wr_uleb(o, p, m.ent_type[u]);
         $if (m.ent_ext[u] != 0) { p <- vbf_wr_uleb(o, p, m.ent_ext[u]); }
+        $if (m.ent_kind[u] == 1 && (m.ent_ext[u] & 32) != 0) { p <- vbf_wr_uleb(o, p, m.ent_align[u]); }
+        $if (m.ent_kind[u] == 1 && (m.ent_ext[u] & 64) != 0) { p <- vbf_wr_uleb(o, p, m.ent_init[u]); }
         u += 1;
     }
     $ret p;

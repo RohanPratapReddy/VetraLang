@@ -10,4 +10,5 @@
 | import def slots of inodes | open: inode ids and uids are independent here, so the def slot is not set at merge |
 | tests | check_stream.vtra (merge, associativity, imports, refusals) and check_records.vtra (inode merge)
 | canonical finish (canon part: stream to module, canonical numbering by the link passes, canonical writer, verifier) | done for local function entities (imports, instances, other kinds: V25.40); golden: demo_sum byte for byte, merged two module result |
+| modules with CNST, DATA or global entities | refused (V25.40 for the declaration, the module to stream conversion returns failure when constants or blobs exist); merging pools of constants and data is open |
 | META of the first module is kept, META of later modules is dropped | decision of the merge; module identity of the result is the new core hash |

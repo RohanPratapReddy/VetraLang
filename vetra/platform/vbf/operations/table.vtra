@@ -3,7 +3,9 @@ $lang: 1;
 # operand template, destination class and purity of every operation this library encodes, decodes and verifies.
 #
 #   Template letters: v value (ULEB distance), t type (ULEB type id), s signed immediate (SLEB), u ULEB immediate, b byte, m memory flags byte,
-#                     X entity (ULEB uid), L list (ULEB count then values), E edge (ULEB target and argument flag, then arguments).
+#                     X entity (ULEB uid), L list (ULEB count then values), E edge (ULEB target and argument flag, then arguments),
+#                     f floating point flags byte (text: trailing words contract, fast), F float bit pattern (bytes of the preceding float type, a_x the bits, a_y the byte count),
+#                     C constant pool index (ULEB).
 #   Destination class: VBF_CLASS_VALUE (one result), VBF_CLASS_EFFECT (no result), VBF_CLASS_CONTROL (terminator), VBF_CLASS_NONE (not implemented).
 #
 #   vbf_ops_init()                       builds the table once (every other function calls it)
@@ -27,7 +29,9 @@ $const: uint64 VBF_OP_TRAP <- 0x09;
 $const: uint64 VBF_OP_RET_VOID <- 0x0B;
 $const: uint64 VBF_OP_RET_IMM <- 0x0C;
 $const: uint64 VBF_OP_ICONST <- 0x10;
+$const: uint64 VBF_OP_FCONST <- 0x12;
 $const: uint64 VBF_OP_ZERO <- 0x13;
+$const: uint64 VBF_OP_CREF <- 0x14;
 $const: uint64 VBF_OP_GADDR <- 0x15;
 $const: uint64 VBF_OP_FADDR <- 0x16;
 $const: uint64 VBF_OP_ICONST_EIGHT <- 0x18;
@@ -41,7 +45,15 @@ $const: uint64 VBF_OP_OR <- 0x41;
 $const: uint64 VBF_OP_XOR <- 0x42;
 $const: uint64 VBF_OP_NOT <- 0x43;
 $const: uint64 VBF_OP_ICMP_EQ <- 0x58;
+$const: uint64 VBF_OP_FCMP <- 0x62;
 $const: uint64 VBF_OP_SELECT <- 0x63;
+$const: uint64 VBF_OP_FADD <- 0x68;
+$const: uint64 VBF_OP_FCVT <- 0x71;
+$const: uint64 VBF_OP_FPTOUI <- 0x7B;
+$const: uint64 VBF_OP_SITOFP <- 0x80;
+$const: uint64 VBF_OP_BITCAST <- 0x81;
+$const: uint64 VBF_OP_PTRTOINT <- 0x82;
+$const: uint64 VBF_OP_INTTOPTR <- 0x83;
 $const: uint64 VBF_OP_TRUNC <- 0x78;
 $const: uint64 VBF_OP_ZEXT <- 0x79;
 $const: uint64 VBF_OP_SEXT <- 0x7A;
@@ -92,7 +104,9 @@ $fn:"vbf_ops_init"() {
     vbf_op_def(0x0B, "ret.void", "", 3, 0);
     vbf_op_def(0x0C, "ret.i", "s", 3, 0);
     vbf_op_def(0x10, "iconst", "ts", 1, 1);
+    vbf_op_def(0x12, "fconst", "tF", 1, 1);
     vbf_op_def(0x13, "zero", "t", 1, 1);
+    vbf_op_def(0x14, "cref", "C", 1, 1);
     vbf_op_def(0x15, "gaddr", "X", 1, 1);
     vbf_op_def(0x16, "faddr", "X", 1, 1);
     vbf_op_def(0x18, "iconst.8", "s", 1, 1);
@@ -127,10 +141,30 @@ $fn:"vbf_ops_init"() {
     vbf_op_def(0x5F, "icmp.sle", "vv", 1, 1);
     vbf_op_def(0x60, "icmp.sgt", "vv", 1, 1);
     vbf_op_def(0x61, "icmp.sge", "vv", 1, 1);
+    vbf_op_def(0x62, "fcmp", "bvv", 1, 1);
     vbf_op_def(0x63, "select", "vvv", 1, 1);
+    vbf_op_def(0x68, "fadd", "fvv", 1, 1);
+    vbf_op_def(0x69, "fsub", "fvv", 1, 1);
+    vbf_op_def(0x6A, "fmul", "fvv", 1, 1);
+    vbf_op_def(0x6B, "fdiv", "fvv", 1, 1);
+    vbf_op_def(0x6C, "frem", "fvv", 1, 1);
+    vbf_op_def(0x6D, "fma", "fvvv", 1, 1);
+    vbf_op_def(0x6E, "fneg", "v", 1, 1);
+    vbf_op_def(0x6F, "fabs", "v", 1, 1);
+    vbf_op_def(0x70, "fsqrt", "fv", 1, 1);
+    vbf_op_def(0x71, "fcvt", "tv", 1, 1);
     vbf_op_def(0x78, "trunc", "tv", 1, 1);
     vbf_op_def(0x79, "zext", "tv", 1, 1);
     vbf_op_def(0x7A, "sext", "tv", 1, 1);
+    vbf_op_def(0x7B, "fptoui", "tv", 1, 0);
+    vbf_op_def(0x7C, "fptosi", "tv", 1, 0);
+    vbf_op_def(0x7D, "fptoui.sat", "tv", 1, 1);
+    vbf_op_def(0x7E, "fptosi.sat", "tv", 1, 1);
+    vbf_op_def(0x7F, "uitofp", "tv", 1, 1);
+    vbf_op_def(0x80, "sitofp", "tv", 1, 1);
+    vbf_op_def(0x81, "bitcast", "tv", 1, 1);
+    vbf_op_def(0x82, "ptrtoint", "v", 1, 1);
+    vbf_op_def(0x83, "inttoptr", "tv", 1, 1);
     vbf_op_def(0x88, "load", "tvm", 1, 0);
     vbf_op_def(0x89, "store", "vvm", 2, 0);
     vbf_op_def(0x8A, "gep.field", "vtu", 1, 1);

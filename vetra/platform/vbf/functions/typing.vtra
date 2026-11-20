@@ -5,6 +5,7 @@ $lang: 1;
 #
 #   vbf_infer(&VbfModule m, &VbfBody b, uint64 ii, uint64 canonical, &uint64 rt, &VbfDiag d) -> int64
 #         instruction ii of the body (operands already stored); status 0, *rt the result type id or VBF_NO_TYPE for no result;
+#         floats (fconst, fcmp, fadd to fcvt), conversions between integers, floats and pointers, cref and gaddr are typed in vbf_infer_float and the 0x15 case
 #         status 1 with the failure in d (b.cur_bb and b.cur_ii give the position)
 
 $import: ../pools;
@@ -182,6 +183,83 @@ $fn:"vbf_infer_mem"(&VbfModule m, &VbfBody b, uint64 op, uint64 ia, uint64 canon
     $ret vbf_tf(d, b, "opcode", "V9.05", "operation not handled by this library");
 }
 
+# floating point, constants of the pool, pointer and integer conversions (doc 6 sections 6.1, 7 and 8): V12.17 to V12.21
+$fn:"vbf_float_ops_ok"(&VbfModule m, &VbfBody b, uint64 ia, uint64 first, uint64 n, &VbfDiag d) -> int64 {
+    $var: uint64 t0 <- vbf_ovt(b, ia, first);
+    $var: uint64 k <- 1;
+    $if (m.ty_tag[t0] != 2) { $ret vbf_tf(d, b, "typing", "V12.19", "floating point operand required"); }
+    $while (k < n) {
+        $if (vbf_ovt(b, ia, first + k) != t0) { $ret vbf_tf(d, b, "typing", "V12.01", "floating point operands must have one type"); }
+        k += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vbf_bits_of"(&VbfModule m, uint64 t) -> uint64 {
+    $if (m.ty_tag[t] == 2) { $ret vbf_float_bytes(m.ty_a[t]) * 8; }
+    $if (m.ty_tag[t] == 1) { $ret m.ty_a[t]; }
+    $ret 0;
+}
+
+$fn:"vbf_infer_float"(&VbfModule m, &VbfBody b, uint64 op, uint64 ia, &uint64 rt, &VbfDiag d) -> int64 {
+    $var: uint64 t <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 first <- 0;
+    *rt <- VBF_NO_TYPE;
+    $if (op == 0x12) {
+        t <- b.a_x[ia] as uint64;
+        *rt <- t; $ret 0;
+    }
+    $if (op == 0x14) {
+        *rt <- vbf_cn_type(m, b.a_x[ia] as uint64);
+        $if (*rt == VBF_NO_TYPE) { $ret vbf_tf(d, b, "limits", "V16.03", "type table full"); }
+        $ret 0;
+    }
+    $if (op == 0x62) {
+        $if (b.a_x[ia] > 15) { $ret vbf_tf(d, b, "typing", "V12.20", "fcmp predicate above 15"); }
+        $if (vbf_float_ops_ok(m, b, ia, 1, 2, d) != 0) { $ret 1; }
+        *rt <- vbf_ty_intern_int(m, 1); $ret 0;
+    }
+    $if (op >= 0x68 && op <= 0x70) {
+        first <- 0; n <- 1;
+        $if (op == 0x6E || op == 0x6F) { first <- 0; n <- 1; }
+        $else {
+            $if ((b.a_x[ia] & 0xFC) != 0) { $ret vbf_tf(d, b, "typing", "V12.21", "reserved float flag bits"); }
+            first <- 1; n <- 2;
+            $if (op == 0x6D) { n <- 3; }
+            $if (op == 0x70) { n <- 1; }
+        }
+        $if (vbf_float_ops_ok(m, b, ia, first, n, d) != 0) { $ret 1; }
+        *rt <- vbf_ovt(b, ia, first); $ret 0;
+    }
+    $if (op == 0x82) {
+        s <- vbf_ovt(b, ia, 0);
+        $if (m.ty_tag[s] != 3) { $ret vbf_tf(d, b, "typing", "V12.18", "ptrtoint of a non-pointer"); }
+        *rt <- vbf_ty_intern_simple(m, 14); $ret 0;
+    }
+    t <- b.a_x[ia] as uint64;
+    s <- vbf_ovt(b, ia, 1);
+    $if (op == 0x83) {
+        $if (m.ty_tag[t] != 3 || m.ty_tag[s] != 14) { $ret vbf_tf(d, b, "typing", "V12.18", "inttoptr needs a pointer type and an intptr operand"); }
+        *rt <- t; $ret 0;
+    }
+    $if (op == 0x71) {
+        $if (m.ty_tag[t] != 2 || m.ty_tag[s] != 2) { $ret vbf_tf(d, b, "typing", "V12.19", "fcvt between float types only"); }
+    }
+    $if (op >= 0x7B && op <= 0x7E) {
+        $if (m.ty_tag[s] != 2 || m.ty_tag[t] != 1 || m.ty_a[t] > 64) { $ret vbf_tf(d, b, "typing", "V12.19", "float to integer conversion needs a float operand and an integer of width at most 64"); }
+    }
+    $if (op == 0x7F || op == 0x80) {
+        $if (m.ty_tag[t] != 2 || m.ty_tag[s] != 1 || m.ty_a[s] > 64) { $ret vbf_tf(d, b, "typing", "V12.19", "integer to float conversion needs an integer operand of width at most 64 and a float type"); }
+    }
+    $if (op == 0x81) {
+        $if ((m.ty_tag[t] != 1 && m.ty_tag[t] != 2) || (m.ty_tag[s] != 1 && m.ty_tag[s] != 2) || vbf_bits_of(m, t) != vbf_bits_of(m, s)) { $ret vbf_tf(d, b, "typing", "V12.19", "bitcast needs integer or float types of equal size"); }
+    }
+    *rt <- t;
+    $ret 0;
+}
+
 $fn:"vbf_infer_control"(&VbfModule m, &VbfBody b, uint64 op, uint64 ia, &uint64 rt, &VbfDiag d) -> int64 {
     $var: uint64 rty <- m.ty_b[m.ent_type[b.uid]];
     *rt <- VBF_NO_TYPE;
@@ -244,7 +322,12 @@ $fn:"vbf_infer"(&VbfModule m, &VbfBody b, uint64 ii, uint64 canonical, &uint64 r
         $if (!vbf_ty_is_sized(m, t)) { $ret vbf_tf(d, b, "typing", "V12.02", "zero of an unsized type"); }
         *rt <- t; $ret 0;
     }
-    $if (op == 0x15) { $ret vbf_tf(d, b, "opcode", "V9.05", "gaddr is not handled by this library"); }
+    $if (op == 0x15) {
+        x <- b.a_x[ia] as uint64;
+        $if (x >= m.nent || (m.ent_kind[x] != 1 && m.ent_kind[x] != 9)) { $ret vbf_tf(d, b, "typing", "V12.02", "gaddr of a non-global entity"); }
+        *rt <- vbf_ty_intern_ptr(m, m.ent_type[x], 0); $ret 0;
+    }
+    $if (op == 0x12 || op == 0x14 || op == 0x62 || (op >= 0x68 && op <= 0x71) || (op >= 0x7B && op <= 0x83)) { $ret vbf_infer_float(m, b, op, ia, rt, d); }
     $if (op == 0x16) {
         x <- b.a_x[ia] as uint64;
         $if (x >= m.nent || (m.ent_kind[x] != 0 && m.ent_kind[x] != 8)) { $ret vbf_tf(d, b, "typing", "V12.02", "faddr of a non-function entity"); }

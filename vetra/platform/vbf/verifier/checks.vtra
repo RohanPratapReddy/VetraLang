@@ -6,8 +6,9 @@ $lang: 1;
 #         status 0 when every implemented check passes; canonical nonzero adds the canonical rows (V2-nn, V9.06). On failure d holds
 #         check, rule, function, block, instruction and detail; vbf_diag_format renders the line of doc 13 section 6.
 #   vbf_diag_format(&VbfDiag d, &[uint8] out) -> uint64          "vbf.verify: check=.. rule=.. fn=.. bb=.. insn=.. detail=\"..\"", returns the length
-# Not implemented (GAPS.md): V4.05 (imported module resolution), the checks of CNST, DATA, GRPH, TREQ, PROF and debug sections, atomics, switch,
-# invoke, vector and floating point operations, recursive types, 64 bit uids.
+# CNST and DATA are checked by the reader (V6.01 to V6.10, V7.03 and V6.05 for global rows); types named only by constants follow the bodies in the type order.
+# Not implemented (GAPS.md): V4.05 (imported module resolution), the checks of GRPH, TREQ, PROF and debug sections, atomics, switch,
+# invoke, vector operations, f80 and f128, wide integers, recursive types, 64 bit uids, the first-use order of constants and data.
 
 $import: ../pools;
 $import: ../operations;
@@ -72,6 +73,10 @@ $fn:"vbf_verify"(&VbfModule m, &VbfCont c, &[uint8] data, uint64 canonical, &Vbf
                 $if (vbf_vbody.a_kind[ia + j] == 't') {
                     $if (vbf_ord_visit(m, vbf_vbody.a_x[ia + j] as uint64, &next) != 0) { bad <- 1; }
                 }
+                $if (vbf_vbody.a_kind[ia + j] == 'C') {
+                    x <- m.cn_ty[vbf_vbody.a_x[ia + j] as uint64];
+                    $if (x != VBF_NO_TYPE && vbf_ord_visit(m, x, &next) != 0) { bad <- 1; }
+                }
                 $if (vbf_vbody.a_kind[ia + j] == 'X') {
                     x <- vbf_vbody.a_x[ia + j] as uint64;
                     $if (x >= m.nent) { $ret vbf_fail_at(d, "decl", "V7.02", "entity reference out of range", u as int64, 0 - 1, 0 - 1); }
@@ -85,6 +90,11 @@ $fn:"vbf_verify"(&VbfModule m, &VbfCont c, &[uint8] data, uint64 canonical, &Vbf
             }
             i += 1;
         }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < m.ncnst) {
+        $if (m.cn_ty[k] != VBF_NO_TYPE && vbf_ord_visit(m, m.cn_ty[k], &next) != 0) { bad <- 1; }
         k += 1;
     }
     $if (nxt != m.nent) { $ret vbf_fail(d, "ident", "V4.07", "entity rows differ from the canonical discovery count (dead entity present)"); }

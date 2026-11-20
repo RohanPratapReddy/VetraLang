@@ -136,7 +136,7 @@ $fn:"vbf_mg_to_module"(&VbfStreamView v, &[uint8] data, &VbfModule m, &VbfDiag d
 
 $fn:"vbf_strm_from_module"(&VbfModule m, &VbfStream s, uint64 flags) -> int64 {
     $var: uint64 n <- 0; $var: uint64 u <- 0; $var: uint64 i <- 0; $var: uint64 at <- 0; $var: uint64 sz <- 0; $var: VbfRd r; $var: Arr[uint8:16] lh; $var: int64 id <- 0;
-    $if (m.nused != 0) { $ret 1; }
+    $if (m.nused != 0 || m.ncnst != 0 || m.nblob != 0) { $ret 1; }
     n <- vbf_pools_encode_typs(m, vbf_cf_ty[0:65536]);
     $if (n == 0) { $ret 1; }
     $if (m.ntable > 0 && vbf_strm_pool(s, 3, m.ntable, vbf_cf_ty[vbf_uleb_len(m.ntable):n]) != 0) { $ret 1; }

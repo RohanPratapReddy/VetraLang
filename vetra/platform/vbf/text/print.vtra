@@ -50,12 +50,83 @@ $fn:"vbf_text_extflag"(uint64 i) -> str {
     $ret "";
 }
 
+$fn:"vbf_text_gflag"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "mutable"; }
+        $case 1: { $ret "threadlocal"; }
+        $case 2: { $ret "weak"; }
+        $case 3: { $ret "readonly"; }
+        else: { $ret "zeroinit"; }
+    }
+    $ret "";
+}
+
+$fn:"vbf_text_fname"(uint64 kind) -> str {
+    $switch (kind) {
+        $case 0: { $ret "f16"; }
+        $case 1: { $ret "bf16"; }
+        $case 2: { $ret "f32"; }
+        else: { $ret "f64"; }
+    }
+    $ret "";
+}
+
+# the fcmp predicate names of doc 6 section 6.1 by byte
+$fn:"vbf_text_fpred"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "false"; }
+        $case 1: { $ret "oeq"; }
+        $case 2: { $ret "ogt"; }
+        $case 3: { $ret "oge"; }
+        $case 4: { $ret "olt"; }
+        $case 5: { $ret "ole"; }
+        $case 6: { $ret "one"; }
+        $case 7: { $ret "ord"; }
+        $case 8: { $ret "uno"; }
+        $case 9: { $ret "ueq"; }
+        $case 10: { $ret "ugt"; }
+        $case 11: { $ret "uge"; }
+        $case 12: { $ret "ult"; }
+        $case 13: { $ret "ule"; }
+        $case 14: { $ret "une"; }
+        else: { $ret "true"; }
+    }
+    $ret "";
+}
+
+# 0x and n hexadecimal digits of v, most significant first
+$fn:"vbf_text_hexn"(&VbfOut o, uint64 v, uint64 n) {
+    $var: uint64 k <- n;
+    vbf_o_str(o, "0x");
+    $while (k > 0) { k -= 1; vbf_o_hex(o, (v >&s (4 * k)) & 15); }
+    $ret;
+}
+
+# a blob as the quoted text of doc 17 section 2 (escapes for the quote, the backslash, the line feed and the other control bytes)
+$fn:"vbf_text_quoted"(&VbfOut o, &VbfModule m, uint64 at, uint64 n) {
+    $var: uint64 k <- 0;
+    $var: uint64 c <- 0;
+    vbf_o_str(o, "\"");
+    $while (k < n) {
+        c <- m.blob_bytes[at + k] as uint64;
+        $if (c == 34) { vbf_o_str(o, "\\\""); }
+        $else $if (c == 92) { vbf_o_str(o, "\\\\"); }
+        $else $if (c == 10) { vbf_o_str(o, "\\n"); }
+        $else $if (c < 32 || c == 127) { vbf_o_str(o, "\\x"); vbf_o_hex(o, c >&s 4); vbf_o_hex(o, c & 15); }
+        $else { vbf_o_byte(o, c); }
+        k += 1;
+    }
+    vbf_o_str(o, "\"");
+    $ret;
+}
+
 # the type row as the contract spells it, children by %t id
 $fn:"vbf_text_type"(&VbfOut o, &VbfModule m, uint64 t) {
     $var: uint64 tag <- m.ty_tag[t] as uint64;
     $var: uint64 k <- 0;
     $if (tag == 1) { vbf_o_ref(o, "i", m.ty_a[t]); $ret; }
     $if (tag == 14) { vbf_o_str(o, "intptr"); $ret; }
+    $if (tag == 2) { vbf_o_str(o, vbf_text_fname(m.ty_a[t])); $ret; }
     $if (tag == 9) { vbf_o_str(o, "void"); $ret; }
     $if (tag == 10) { vbf_o_str(o, "never"); $ret; }
     $if (tag == 3) { vbf_o_ref(o, "ptr(%t", m.ty_a[t]); vbf_o_ref(o, ", tier ", m.ty_b[t]); vbf_o_str(o, ")"); $ret; }
@@ -96,6 +167,7 @@ $fn:"vbf_text_type_ref"(&VbfOut o, &VbfModule m, uint64 t) {
     $if (t < m.ntable) { vbf_o_ref(o, "%t", t); $ret; }
     $if (tag == 1) { vbf_o_ref(o, "i", m.ty_a[t]); $ret; }
     $if (tag == 14) { vbf_o_str(o, "intptr"); $ret; }
+    $if (tag == 2) { vbf_o_str(o, vbf_text_fname(m.ty_a[t])); $ret; }
     $if (tag == 9) { vbf_o_str(o, "void"); $ret; }
     $if (tag == 10) { vbf_o_str(o, "never"); $ret; }
     $if (tag == 3) {
@@ -131,10 +203,13 @@ $fn:"vbf_text_insn"(&VbfOut o, &VbfModule m, &VbfBody b, uint64 ii) {
     $var: uint64 hasent <- 0;
     $var: uint64 hasm <- 0;
     $var: uint64 mf <- 0;
+    $var: uint64 hasf <- 0;
+    $var: uint64 ff <- 0;
     vbf_o_str(o, "  (");
     $while (j < na) {
         $if (b.a_kind[ia + j] == 'X') { hasent <- 1; ent <- b.a_x[ia + j] as uint64; }
         $else $if (b.a_kind[ia + j] == 'm') { hasm <- 1; mf <- b.a_x[ia + j] as uint64; }
+        $else $if (b.a_kind[ia + j] == 'f') { hasf <- 1; ff <- b.a_x[ia + j] as uint64; }
         $else {
             $if (b.a_kind[ia + j] == 'L') {
                 k <- 0;
@@ -149,7 +224,10 @@ $fn:"vbf_text_insn"(&VbfOut o, &VbfModule m, &VbfBody b, uint64 ii) {
                 first <- 0;
                 $if (b.a_kind[ia + j] == 'v') { vbf_o_ref(o, "%v", b.a_x[ia + j] as uint64); }
                 $if (b.a_kind[ia + j] == 't') { vbf_o_ref(o, "%t", b.a_x[ia + j] as uint64); }
-                $if (b.a_kind[ia + j] == 's' || b.a_kind[ia + j] == 'u' || b.a_kind[ia + j] == 'b') { vbf_o_str(o, "#"); vbf_o_num(o, b.a_x[ia + j]); }
+                $if (b.a_kind[ia + j] == 'b' && op == 0x62) { vbf_o_str(o, vbf_text_fpred(b.a_x[ia + j] as uint64)); }
+                $if (b.a_kind[ia + j] == 's' || b.a_kind[ia + j] == 'u' || (b.a_kind[ia + j] == 'b' && op != 0x62)) { vbf_o_str(o, "#"); vbf_o_num(o, b.a_x[ia + j]); }
+                $if (b.a_kind[ia + j] == 'C') { vbf_o_ref(o, "%c", b.a_x[ia + j] as uint64); }
+                $if (b.a_kind[ia + j] == 'F') { vbf_text_hexn(o, b.a_x[ia + j] as uint64, 2 * (b.a_y[ia + j] as uint64)); }
                 $if (b.a_kind[ia + j] == 'E') {
                     e <- b.a_x[ia + j] as uint64;
                     vbf_o_ref(o, "bb", b.e_dst[e] as uint64);
@@ -174,6 +252,8 @@ $fn:"vbf_text_insn"(&VbfOut o, &VbfModule m, &VbfBody b, uint64 ii) {
     vbf_o_str(o, vbf_op_name(op));
     $if (hasent != 0) { vbf_o_ref(o, " @e", ent); }
     $if (hasm != 0) { vbf_o_str(o, " "); vbf_text_memflags(o, mf); }
+    $if (hasf != 0 && (ff & 1) != 0) { vbf_o_str(o, " contract"); }
+    $if (hasf != 0 && (ff & 2) != 0) { vbf_o_str(o, " fast"); }
     vbf_o_nl(o);
     $ret;
 }
@@ -292,12 +372,66 @@ $fn:"vbf_text_print"(&VbfModule m, &[uint8] out, &uint64 n, &VbfDiag d) -> int64
     }
     $if (m.ntable > 0) { vbf_o_nl(&o); }
     k <- 0;
+    $while (k < m.ncnst) {
+        vbf_o_ref(&o, "const %c", k);
+        vbf_o_str(&o, " = ");
+        $switch (m.cn_kind[k] as uint64) {
+            $case 0: { vbf_o_ref(&o, "int %t", m.cn_ty[k]); vbf_o_str(&o, " "); vbf_o_num(&o, m.cn_a[k] as int64); }
+            $case 1: { vbf_o_ref(&o, "float %t", m.cn_ty[k]); vbf_o_str(&o, " "); vbf_text_hexn(&o, m.cn_a[k], 2 * m.cn_b[k]); }
+            $case 2: { vbf_o_ref(&o, "dataaddr %d", m.cn_a[k]); vbf_o_ref(&o, " ", m.cn_b[k]); }
+            $case 3: { vbf_o_ref(&o, "zero %t", m.cn_ty[k]); }
+            else: {
+                vbf_o_ref(&o, "aggregate %t", m.cn_ty[k]);
+                vbf_o_str(&o, " (");
+                j <- 0;
+                $while (j < m.cn_b[k]) {
+                    $if (j != 0) { vbf_o_str(&o, ", "); }
+                    vbf_o_ref(&o, "%c", m.cn_elem[m.cn_a[k] + j]);
+                    j += 1;
+                }
+                vbf_o_str(&o, ")");
+            }
+        }
+        vbf_o_nl(&o);
+        k += 1;
+    }
+    $if (m.ncnst > 0) { vbf_o_nl(&o); }
+    k <- 0;
+    $while (k < m.nblob) {
+        vbf_o_ref(&o, "data %d", k);
+        $if (m.blob_flags[k] == 1) { vbf_o_str(&o, " = text "); vbf_text_quoted(&o, m, m.blob_at[k], m.blob_len[k]); }
+        $else {
+            vbf_o_str(&o, " = bytes 0x");
+            j <- 0;
+            $while (j < m.blob_len[k]) { u <- m.blob_bytes[m.blob_at[k] + j] as uint64; vbf_o_hex(&o, u >&s 4); vbf_o_hex(&o, u & 15); j += 1; }
+        }
+        vbf_o_ref(&o, " align ", 1 <&s (m.blob_align[k] as uint64));
+        vbf_o_nl(&o);
+        k += 1;
+    }
+    $if (m.nblob > 0) { vbf_o_nl(&o); }
+    k <- 0;
     $while (k < m.nent) {
         vbf_o_ref(&o, "entity @e", k);
-        $if (m.ent_kind[k] == 8) { vbf_o_str(&o, " : import-fn %t"); } $else { vbf_o_str(&o, " : fn %t"); }
+        $switch (m.ent_kind[k] as uint64) {
+            $case 8: { vbf_o_str(&o, " : import-fn %t"); }
+            $case 1: { vbf_o_str(&o, " : global %t"); }
+            $case 9: { vbf_o_str(&o, " : import-data %t"); }
+            else: { vbf_o_str(&o, " : fn %t"); }
+        }
         vbf_o_num(&o, m.ent_type[k] as int64);
         ext <- m.ent_ext[k];
-        $if (m.ent_keep[k] != 0 || ext != 0) {
+        $if (m.ent_kind[k] == 1 || m.ent_kind[k] == 9) {
+            $if (m.ent_keep[k] != 0 || ext != 0) {
+                vbf_o_str(&o, " {");
+                $if (m.ent_keep[k] != 0) { vbf_o_str(&o, " keep"); }
+                j <- 0;
+                $while (j < 5) { $if (((ext >&s j) & 1) != 0) { vbf_o_str(&o, " "); vbf_o_str(&o, vbf_text_gflag(j)); } j += 1; }
+                $if ((ext & 32) != 0) { vbf_o_ref(&o, " align ", m.ent_align[k]); }
+                $if ((ext & 64) != 0) { vbf_o_ref(&o, " init %c", m.ent_init[k]); }
+                vbf_o_str(&o, " }");
+            }
+        } $else $if (m.ent_keep[k] != 0 || ext != 0) {
             vbf_o_str(&o, " {");
             $if (m.ent_keep[k] != 0) { vbf_o_str(&o, " keep"); }
             j <- 0;

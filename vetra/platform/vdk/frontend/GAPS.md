@@ -8,6 +8,6 @@ Open:
 - Imported units: identity is the SHA-256 of the source (placeholder), ordinals count successfully scanned functions, every function of a package is visible (no export filter), one level of imports.
 - VBF library limits we do not own: `VBF_INO_MAX` bounds inode records per function (extra nodes live in the arena only); the text reader rejects ` }` after a used list, so the import line omits the closing brace.
 - Type table order: 52 files fail V5.09 when a type is used only by a dead variable (no import involved).
-- Float, pointer, slice, str, struct, enum, tuple, array lowering: not built (types package).
+- Float, pointer, slice, str, struct, enum, tuple, array lowering: not built (types package). The VBF library now holds globals (`global`, `import-data`), `const` and `data` declarations, `fconst`, `cref`, `gaddr`, float operations and conversions, `ptrtoint` and `inttoptr` (f16, bf16, f32, f64), so these gaps are no longer library limits (docs/platform/vbf/17 section 5.1).
 - Stream form output (DIDX, FREC, TRLR), DBGI and MACX records, execution oracle: not built.
 - lint_names: the catalog dunder `__dbe_jit_plan_cache__` carries a banned word; grammar.table copies catalog names.

@@ -155,6 +155,16 @@ A call prints its callee as an entity source followed by the argument list, in t
 | ids | declarations are printed in id order; type, constant and data ids are consecutive from 0 and entity uids are consecutive from 0 |
 | debug blocks | Section 9 |
 
+## 5.1 Implemented subset of the declarations (`vetra/platform/vbf/text`)
+
+| Form | Text printed and accepted |
+| :--- | :--- |
+| float types | `f16`, `bf16`, `f32`, `f64` (`f80` and `f128` are refused: they need `FLOATX`) |
+| constants | `const %c0 = int %t1 -5`, `const %c1 = float %t0 0x3ff8000000000000` (the bit pattern as a numeral with two digits per byte of the type), `const %c2 = dataaddr %d0 0`, `const %c3 = zero %t4`, `const %c4 = aggregate %t5 (%c0, %c1)`; `wideint` is not accepted. The types come before the constants |
+| data | `data %d0 = text "hi\n" align 1`, `data %d1 = bytes 0x00ff align 4`; `align` counts **bytes** (a power of two up to 4096), the escapes are `\"`, `\\`, `\n`, `\xNN`; control bytes print as `\xNN`, bytes from 0x80 print raw |
+| global entities | `entity @e2 : global %t4 { mutable align 8 init %c2 }`, `entity @e1 : global %t3 { readonly zeroinit }`, `entity @e5 : import-data %t3 { weak }`; the flag words are `mutable threadlocal weak readonly zeroinit` (ext bits 0 to 4), `align N` (bytes, ext bit 5) and `init %cN` (ext bit 6); `keep` as for functions |
+| operands | `fconst` prints `(%t0, 0x4000000000000000) -> %v5 : fconst`; `cref` prints `(%c1) -> %v6 : cref`; `fcmp` prints the predicate word first (`(olt, %v1, %v2) -> %v3 : fcmp`); the float operations print the flag words `contract` and `fast` after the mnemonic; `gaddr` prints `() -> %v2 : gaddr @e2` like the other entity operations |
+
 # 6. Canonical Printing
 
 The disassembler prints a canonical module in a fixed order: header, types, constants, data, imports, entities, exports, variants, requirements, graph rows, functions (in uid order), debug blocks. Block parameters print as `%vN: %tM`; the entry block lists the function parameters (they must match the function type); every other block prints the parameters **derived** from its first incoming edge, with the type as `%tM` when it exists in the type table and as a structural type body (`i1`, `ptr(%t0, tier 0)`) when it does not, because derived types need not occur in `TYPS` ([`6-operation-set.md`](6-operation-set.md) Section 1). Instructions with a result print `%vN` as the destination with `N` the value number; the numbers print in layout order and are consecutive; effect forms print `-` and do not advance the number. Operand values print by **absolute** number; the encoding's distance form is an implementation detail of the binary encoding. Block targets print as layout indices (`bbN`), not as the zigzag offsets of the encoding. Flag words print in the order of the tables of [`6-operation-set.md`](6-operation-set.md). Hexadecimal constants print in lowercase with the minimal number of bytes.

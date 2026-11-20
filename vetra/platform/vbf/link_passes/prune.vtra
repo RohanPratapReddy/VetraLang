@@ -12,6 +12,7 @@ $lang: 1;
 #   vbf_pass_devirtualize(&VbfModule m, &VbfPassStats st, &VbfDiag d) -> int64   0: the operation table has no indirect call, so no call can name a function by value (GAPS.md)
 #   vbf_pass_run(&VbfModule m, uint64 flags, uint64 maxinsns, &VbfPassStats st, &VbfDiag d) -> int64    flags 1 inline, 2 icf, 4 dce, 8 devirtualize, in that order
 #   vbf_pass_recheck(&VbfModule m, &VbfDiag d) -> int64                       decode of every body
+# Globals are numbered by the same discovery (a gaddr names them) and kept when exported or KEEP; constants and data are not pruned (their types are renumbered).
 # Limits: at most 128 entities in the call graph, 1024 local functions, bodies of 65536 bytes (V16.01 otherwise).
 
 $import: ../pools;
@@ -26,7 +27,7 @@ $struct:VbfPassStats { uint64 inlined; uint64 folded; uint64 dead; uint64 devirt
 $struct:VbfPrSt {
     Arr[uint64:1024] at; Arr[uint64:1024] len; Arr[uint64:1024] fidx; Arr[uint64:1024] live; Arr[uint64:1024] canin; Arr[uint64:1024] need;
     Arr[uint64:1024] emap; Arr[uint64:1024] tmap; Arr[uint64:1024] stack; Arr[uint64:1024] cl; Arr[uint64:1024] eold; Arr[uint64:1024] tnew; Arr[uint64:1024] wuid;
-    Arr[uint64:1024] t_kind; Arr[uint64:1024] t_keep; Arr[uint64:1024] t_type; Arr[uint64:1024] t_ext;
+    Arr[uint64:1024] t_kind; Arr[uint64:1024] t_keep; Arr[uint64:1024] t_type; Arr[uint64:1024] t_ext; Arr[uint64:1024] t_align; Arr[uint64:1024] t_init;
     Arr[uint64:1024] nt_tag; Arr[uint64:1024] nt_a; Arr[uint64:1024] nt_b; Arr[uint64:1024] nt_c; Arr[uint64:1024] nt_d; Arr[uint64:8192] npool; uint64 nrow; uint64 npl;
 }
 $static: VbfPrSt vbf_pr;
@@ -232,6 +233,7 @@ $fn:"vbf_pr_visit"(&VbfModule m, uint64 t) {
 $fn:"vbf_pass_dce"(&VbfModule m, &VbfPassStats st, &VbfDiag d) -> int64 {
     $var: uint64 nimp <- m.nused; $var: uint64 base <- 0; $var: uint64 k <- 0; $var: uint64 qn <- 0; $var: uint64 qi <- 0; $var: uint64 next <- 0; $var: uint64 c <- 0; $var: uint64 x <- 0;
     $var: uint64 u <- 0; $var: uint64 w <- 0; $var: uint64 total <- 0; $var: uint64 ln <- 0; $var: uint64 newn <- 0; $var: uint64 j <- 0; $var: uint64 oldn <- m.nent;
+    $var: uint64 ct <- 0;
     $if (m.nent > 1024 || m.nfn > 1024 || m.ntable > 1024 || m.npool > 8192) { $ret vbf_pr_lim(d, "module above the limits of the passes"); }
     vbf_pr_index(m);
     k <- 0;
@@ -246,7 +248,7 @@ $fn:"vbf_pass_dce"(&VbfModule m, &VbfPassStats st, &VbfDiag d) -> int64 {
     next <- nimp;
     k <- nimp;
     $while (k < m.nent) {
-        $if (vbf_pr.live[k] != 0 && m.ent_kind[k] == 0) { vbf_pr.emap[k] <- next; vbf_pr.eold[next] <- k; vbf_pr.stack[qn] <- k; qn += 1; next += 1; }
+        $if (vbf_pr.live[k] != 0 && (m.ent_kind[k] == 0 || m.ent_kind[k] == 1)) { vbf_pr.emap[k] <- next; vbf_pr.eold[next] <- k; vbf_pr.stack[qn] <- k; qn += 1; next += 1; }
         k += 1;
     }
     base <- next;
@@ -278,10 +280,16 @@ $fn:"vbf_pass_dce"(&VbfModule m, &VbfPassStats st, &VbfDiag d) -> int64 {
         $if (m.ent_kind[u] == 0) {
             $if (vbf_pr_decode(m, vbf_pr.fidx[u], &vbf_pr_c, d) != 0) { $ret 1; }
             j <- 0;
-            $while (j < vbf_pr_c.nargs) { $if (vbf_pr_c.a_kind[j] == 't') { vbf_pr_visit(m, vbf_pr_c.a_x[j] as uint64); } j += 1; }
+            $while (j < vbf_pr_c.nargs) {
+                $if (vbf_pr_c.a_kind[j] == 't') { vbf_pr_visit(m, vbf_pr_c.a_x[j] as uint64); }
+                $if (vbf_pr_c.a_kind[j] == 'C' && m.cn_ty[vbf_pr_c.a_x[j] as uint64] != VBF_NO_TYPE) { vbf_pr_visit(m, m.cn_ty[vbf_pr_c.a_x[j] as uint64]); }
+                j += 1;
+            }
         }
         k += 1;
     }
+    ct <- 0;
+    $while (ct < m.ncnst) { $if (m.cn_ty[ct] != VBF_NO_TYPE) { vbf_pr_visit(m, m.cn_ty[ct]); } ct += 1; }
     # bodies of the surviving functions in new id order
     k <- 0;
     $while (k < newn) {
@@ -304,10 +312,13 @@ $fn:"vbf_pass_dce"(&VbfModule m, &VbfPassStats st, &VbfDiag d) -> int64 {
     $while (k < newn) {
         u <- vbf_pr.eold[k];
         vbf_pr.t_kind[k] <- m.ent_kind[u]; vbf_pr.t_keep[k] <- m.ent_keep[u]; vbf_pr.t_type[k] <- vbf_pr.tnew[m.ent_type[u]]; vbf_pr.t_ext[k] <- m.ent_ext[u];
+        vbf_pr.t_align[k] <- m.ent_align[u]; vbf_pr.t_init[k] <- m.ent_init[u];
         k += 1;
     }
     k <- 0;
-    $while (k < newn) { m.ent_kind[k] <- vbf_pr.t_kind[k] as uint8; m.ent_keep[k] <- vbf_pr.t_keep[k] as uint8; m.ent_type[k] <- vbf_pr.t_type[k]; m.ent_ext[k] <- vbf_pr.t_ext[k]; k += 1; }
+    $while (k < newn) { m.ent_kind[k] <- vbf_pr.t_kind[k] as uint8; m.ent_keep[k] <- vbf_pr.t_keep[k] as uint8; m.ent_type[k] <- vbf_pr.t_type[k]; m.ent_ext[k] <- vbf_pr.t_ext[k]; m.ent_align[k] <- vbf_pr.t_align[k]; m.ent_init[k] <- vbf_pr.t_init[k]; k += 1; }
+    k <- 0;
+    $while (k < m.ncnst) { $if (m.cn_ty[k] != VBF_NO_TYPE) { m.cn_ty[k] <- vbf_pr.tnew[m.cn_ty[k]]; } k += 1; }
     k <- 0;
     $while (k < m.nexp) { m.exports[k] <- vbf_pr.emap[m.exports[k]]; k += 1; }
     $if (m.entry != 0) { m.entry <- vbf_pr.emap[m.entry - 1] + 1; }

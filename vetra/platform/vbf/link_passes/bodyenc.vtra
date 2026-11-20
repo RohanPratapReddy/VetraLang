@@ -42,7 +42,11 @@ $fn:"vbf_pb_encode"(&VbfBody b, &[uint8] out, &uint64 n) -> int64 {
                 $if (p + 64 > 65536) { $ret 1; }
                 $if (tpl[k] == 'v') { p <- vbf_wr_uleb(vbf_pe_tmp[0:65536], p, nv - (b.a_x[at] as uint64)); }
                 $else $if (tpl[k] == 's') { p <- vbf_wr_sleb(vbf_pe_tmp[0:65536], p, b.a_x[at]); }
-                $else $if (tpl[k] == 'b' || tpl[k] == 'm') { vbf_pe_tmp[p] <- (b.a_x[at] as uint64) as uint8; p += 1; }
+                $else $if (tpl[k] == 'F') {
+                    j <- 0;
+                    $while (j < b.a_y[at] as uint64) { vbf_pe_tmp[p] <- (((b.a_x[at] as uint64) >&s (8 * j)) & 255) as uint8; p += 1; j += 1; }
+                }
+                $else $if (tpl[k] == 'b' || tpl[k] == 'm' || tpl[k] == 'f') { vbf_pe_tmp[p] <- (b.a_x[at] as uint64) as uint8; p += 1; }
                 $else $if (tpl[k] == 'L') {
                     cnt <- b.a_y[at] as uint64;
                     p <- vbf_wr_uleb(vbf_pe_tmp[0:65536], p, cnt);

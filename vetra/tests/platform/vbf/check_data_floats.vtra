@@ -1,0 +1,116 @@
+$lang: 8;
+# check_data_floats.vtra : global entities, the constant pool, data blobs, pointer and float operations of the VBF library. The listing data_floats.vbfs is assembled,
+# written, verified at the canonical level, read and printed again (text to bytes to text is the identity); mutated listings must be rejected by the rule that names them.
+$import: $tk::testkit;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::reader;
+$import: $vbf::verifier;
+$import: $vbf::link_passes;
+
+$buf[uint8:65536] cd_text;
+$buf[uint8:65536] cd_mut;
+$buf[uint8:65536] cd_out;
+$buf[uint8:65536] cd_back;
+$static: VbfModule cd_mod;
+$static: VbfCont cd_cont;
+$static: VbfDiag cd_diag;
+$static: VbfPassStats cd_st;
+
+$fn:"cd_load"(&[uint8] path, &[uint8] buf) -> uint64 {
+    $var: int64 fd <- $sys_open(path.ptr, 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 n <- 0;
+    $if (fd < 0) { $ret 0; }
+    $loop {
+        got <- $sys_read(fd, &buf[n], buf.len - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $sys_close(fd);
+    $ret n;
+}
+
+$fn:"cd_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (k < a.len) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"cd_find"(&[uint8] b, str s) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $while (k + s.len <= b.len) {
+        j <- 0;
+        $while (j < s.len && b[k + j] == s[j]) { j += 1; }
+        $if (j == s.len) { $ret k; }
+        k += 1;
+    }
+    $ret b.len;
+}
+
+$fn:"cd_rule_is"(str want) -> bool {
+    $ret cd_diag.rule == want;
+}
+
+# a copy of the listing with the bytes at the first occurrence of `at` (plus off) replaced by `with`; assemble, write and verify it; returns 0 when the verifier accepts it,
+# 1 when the assembler refused it, 2 when the verifier refused it (the diagnostic is in cd_diag)
+$fn:"cd_mutant"(uint64 tn, str at, uint64 off, str with) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 j <- 0;
+    $while (j < tn) { cd_mut[j] <- cd_text[j]; j += 1; }
+    k <- cd_find(cd_mut[0:tn], at);
+    $if (k == tn) { $ret 9; }
+    j <- 0;
+    $while (j < with.len) { cd_mut[k + off + j] <- with[j]; j += 1; }
+    $if (vbf_text_parse(&cd_mod, cd_mut[0:tn], &cd_diag) != 0) { $ret 1; }
+    $if (vbf_write(&cd_mod, cd_out[0:65536], &on, &cd_diag) != 0) { $ret 1; }
+    $if (vbf_verify(&cd_mod, &cd_cont, cd_out[0:on], 1, &cd_diag) != 0) { $ret 2; }
+    $ret 0;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 tn <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 bn <- 0;
+    $var: uint64 b2 <- 0;
+    $var: int64 st <- 0;
+    tk_init();
+    tn <- cd_load("data_floats.vbfs", cd_text[0:65536]);
+    tk_check("a.fixture loaded", tn > 0);
+    st <- vbf_text_parse(&cd_mod, cd_text[0:tn], &cd_diag);
+    tk_check("a.assemble", st == 0 && cd_mod.ncnst == 4 && cd_mod.nblob == 2 && cd_mod.nent == 3);
+    st <- vbf_write(&cd_mod, cd_out[0:65536], &on, &cd_diag);
+    tk_check("a.write", st == 0 && on > 0);
+    st <- vbf_verify(&cd_mod, &cd_cont, cd_out[0:on], 1, &cd_diag);
+    tk_check("a.verifies canonical", st == 0);
+    tk_check("a.sections CNST and DATA present", vbf_cont_find(&cd_cont, 4) >= 0 && vbf_cont_find(&cd_cont, 5) >= 0);
+    tk_check("a.global rows", cd_mod.ent_kind[1] == 1 && cd_mod.ent_kind[2] == 1 && cd_mod.ent_ext[2] == 97 && cd_mod.ent_align[2] == 8 && cd_mod.ent_init[2] == 2);
+    tk_check("a.float type", cd_mod.ty_tag[0] == 2 && cd_mod.ty_a[0] == 3 && vbf_float_bytes(cd_mod.ty_a[5]) == 4);
+    st <- vbf_text_print(&cd_mod, cd_back[0:65536], &bn, &cd_diag);
+    tk_check("a.read back prints the listing", st == 0 && cd_same(cd_back[0:bn], cd_text[0:tn]));
+    st <- vbf_text_parse(&cd_mod, cd_back[0:bn], &cd_diag);
+    st <- vbf_write(&cd_mod, cd_back[0:65536], &b2, &cd_diag);
+    tk_check("a.text to bytes to text to bytes is stable", st == 0 && b2 == on && cd_same(cd_back[0:b2], cd_out[0:on]));
+    # the passes keep the globals, the constants and the data (the global is discovered, so dead code elimination renumbers nothing)
+    st <- vbf_text_parse(&cd_mod, cd_text[0:tn], &cd_diag);
+    st <- vbf_pass_run(&cd_mod, 7, 64, &cd_st, &cd_diag);
+    tk_check("b.passes run", st == 0 && cd_st.dead == 0 && cd_mod.nent == 3 && cd_mod.ncnst == 4);
+    st <- vbf_write(&cd_mod, cd_out[0:65536], &on, &cd_diag);
+    st <- vbf_verify(&cd_mod, &cd_cont, cd_out[0:on], 1, &cd_diag);
+    tk_check("b.result verifies", st == 0);
+    # rejections: the rule that names the defect
+    tk_check("c.initializer of another type V6.06", cd_mutant(tn, "init %c2", 7, "1") == 2 && cd_rule_is("V6.06"));
+    tk_check("c.dataaddr beyond the blob V6.04", cd_mutant(tn, "dataaddr %d0 0", 13, "9") == 2 && cd_rule_is("V6.04"));
+    tk_check("c.text blob that is not UTF-8 V6.09", cd_mutant(tn, "text \"hi", 6, "\\xff") == 2 && cd_rule_is("V6.09"));
+    tk_check("c.global without initializer V7.03", cd_mutant(tn, "readonly zeroinit", 9, "readonly") == 2 && cd_rule_is("V7.03"));
+    tk_check("c.gaddr of a function V12.02", cd_mutant(tn, "gaddr @e2", 7, "0") == 2 && cd_rule_is("V12.02"));
+    tk_check("c.fadd of integers V12.19", cd_mutant(tn, "(%v6, %v0) -> %v7 : fmul", 0, "(%v1, %v1) -> %v7 : fmul") == 2 && cd_rule_is("V12.19"));
+    tk_check("c.float bit pattern of the wrong length is not assembled", cd_mutant(tn, "0x4000000000000000", 4, " ") == 1);
+    tk_check("c.unknown fcmp predicate is not assembled", cd_mutant(tn, "(olt,", 1, "zz") == 1);
+    $ret tk_finish();
+}

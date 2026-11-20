@@ -149,7 +149,25 @@ The rules are the tables of [`4-pools-types-and-symbol-tables.md`](4-pools-types
 | V12.15 | `extract` or `insert` on a value that is not an aggregate, an index out of range, or an `insert` value of the wrong type |
 | V12.16 | `store.i` or `ret.i` whose pointee or result type is not an integer of width at most 64 |
 | V12.17 | `iconst` or `iconst.<w>` value outside the signed range of the type width; `iconst.ptr` value not representable on any target width |
-| V12.18 | `ptrcast` that changes the tier of the pointer |
+| V12.18 | `ptrcast` that changes the tier of the pointer; `ptrtoint` of a non-pointer; `inttoptr` without a pointer type and an `intptr` operand |
+| V12.19 | a floating point operation, `fcmp` or conversion whose operands are not of the float, integer (width at most 64) or equal-size types the operation names; `fconst` with a non-float type |
+| V12.20 | `fcmp` predicate byte above 15 |
+| V12.21 | reserved bits (2 to 7) set in the floating-point flags byte `f` |
+
+**`consts` (check 6), rules `V6.01` to `V6.10`** (implemented by the reader; the `GLOBAL` rows of `ENTY` use `V6.05` and `V6.06`):
+
+| Rule | Defect |
+| :--- | :--- |
+| V6.01 | a `CNST` kind this library does not hold (`wideint`, kind above 5) |
+| V6.02 | a constant whose type does not fit its kind: `int` not an integer of width at most 64 or value outside the signed range, `float` not a float type, `zero` not sized, `aggregate` not a struct or array |
+| V6.03 | `dataaddr` names a blob that does not exist |
+| V6.04 | `dataaddr` offset beyond the blob size |
+| V6.05 | an aggregate element that is not an earlier constant; a global initializer that is not a constant of the pool |
+| V6.06 | an aggregate with an element count different from its type, an element whose type differs from the field or array element type, an initializer whose type differs from the global type |
+| V6.07 | a `cref` operand beyond the pool |
+| V6.08 | `DATA` flags with reserved bits, or `align_log2` above 12 |
+| V6.09 | a `TEXT` blob that is not valid UTF-8 or holds a NUL byte |
+| V6.10 | duplicate blobs or duplicate constants (canonical level) |
 
 Rule `V9.03` (check 9 `opcode`): an immediate `s` of `.i`, `brcmp.*.i`, `store.i` or `ret.i` not representable in the operand type as signed. Rule `V9.04`: `ret` in a function whose result is `void`, `ret.void` in a function whose result is not `void`, `ret.i` in a function whose result is not an integer type of width at most 64 (the type of a `ret` operand is `V10.07`).
 

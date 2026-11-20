@@ -103,6 +103,19 @@ $fn:"vbf_body_operands"(&VbfModule m, &VbfRd r, &VbfBody b, uint64 bi, uint64 op
             b.a_kind[at] <- 'm'; b.a_x[at] <- vbf_rd_u8(r) as int64;
         } $else $if (tpl[k] == 'X') {
             b.a_kind[at] <- 'X'; b.a_x[at] <- vbf_rd_uleb(r) as int64;
+        } $else $if (tpl[k] == 'f') {
+            b.a_kind[at] <- 'f'; b.a_x[at] <- vbf_rd_u8(r) as int64;
+        } $else $if (tpl[k] == 'C') {
+            v <- vbf_rd_uleb(r);
+            $if (r.err != 0) { $ret vbf_rd_fail(d, r); }
+            $if (v >= m.ncnst) { $ret vbf_tf(d, b, "consts", "V6.07", "constant operand out of range"); }
+            b.a_kind[at] <- 'C'; b.a_x[at] <- v as int64;
+        } $else $if (tpl[k] == 'F') {
+            $if (at == 0 || b.a_kind[at - 1] != 't' || m.ty_tag[b.a_x[at - 1] as uint64] != 2) { $ret vbf_tf(d, b, "typing", "V12.17", "float constant needs a float type operand"); }
+            n <- vbf_float_bytes(m.ty_a[b.a_x[at - 1] as uint64]);
+            v <- 0; j <- 0;
+            $while (j < n) { v <- v | ((vbf_rd_u8(r) as uint64) <&s (8 * j)); j += 1; }
+            b.a_kind[at] <- 'F'; b.a_x[at] <- v as int64; b.a_y[at] <- n as int64;
         } $else $if (tpl[k] == 'L') {
             n <- vbf_rd_uleb(r);
             $if (r.err != 0) { $ret vbf_rd_fail(d, r); }

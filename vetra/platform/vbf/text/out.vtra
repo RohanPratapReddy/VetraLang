@@ -2,7 +2,7 @@ $lang: 1;
 # out.vtra : the output cursor of the textual form: bytes appended to a caller slice, the first overflow is sticky.
 #
 #   $struct:VbfOut   b (the slice), n (bytes written), err (1 after an overflow)
-#   vbf_o_init(&VbfOut o, &[uint8] b), vbf_o_str(o, str s), vbf_o_num(o, int64 v), vbf_o_ref(o, str prefix, uint64 n)   prefix then decimal, vbf_o_nl(o), vbf_o_hex(o, uint64 v)   one lowercase hexadecimal digit
+#   vbf_o_init(&VbfOut o, &[uint8] b), vbf_o_str(o, str s), vbf_o_num(o, int64 v), vbf_o_ref(o, str prefix, uint64 n)   prefix then decimal, vbf_o_nl(o), vbf_o_hex(o, uint64 v)   one lowercase hexadecimal digit, vbf_o_byte(o, uint64 v)   one raw byte
 
 $struct:VbfOut {
     &[uint8] b;
@@ -51,6 +51,13 @@ $fn:"vbf_o_nl"(&VbfOut o) {
 $fn:"vbf_o_hex"(&VbfOut o, uint64 v) {
     $if (o.err != 0 || o.n + 1 > o.b.len) { o.err <- 1; $ret; }
     $if (v < 10) { o.b[o.n] <- (48 + v) as uint8; } $else { o.b[o.n] <- (87 + v) as uint8; }
+    o.n += 1;
+    $ret;
+}
+
+$fn:"vbf_o_byte"(&VbfOut o, uint64 v) {
+    $if (o.err != 0 || o.n + 1 > o.b.len) { o.err <- 1; $ret; }
+    o.b[o.n] <- v as uint8;
     o.n += 1;
     $ret;
 }

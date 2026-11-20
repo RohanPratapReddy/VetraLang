@@ -26,6 +26,7 @@
 | VIR (MIR level) | DESIGN (DOCUMENTED) | [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 3 |
 | `.virb` | DESIGN (DOCUMENTED) | same, Section 3.7 |
 | x86-64 and AArch64 back ends as specified | DESIGN; the bootstrap primitive x86-64 and AArch64 compilers are implemented as separate assembly-rooted programs | [`../../vetra/vetra-asm-self-hosting-bootstrap.md`](../../vetra/vetra-asm-self-hosting-bootstrap.md) |
+| VBF library: `GLOBAL` and `IMP_DATA` entities, `CNST`, `DATA`, `fconst`, `cref`, float operations (`fadd` to `fcvt`, `fcmp`), `fptoui` to `bitcast`, `ptrtoint`, `inttoptr` (f16, bf16, f32, f64 only) | **IMPLEMENTED** | `vetra/platform/vbf/{pools,operations,functions,text,verifier,link_passes}`, test `vetra/tests/platform/vbf/check_data_floats.vtra`; open: first-use order of constants and data (canonical), `f80` and `f128`, `wideint`, vectors, merge of modules with globals (V25.40) |
 | `.vmar` format and the P0 integer ISA (the VM lowering target) | **IMPLEMENTED** | `vetra/platform/vvm/interpreter` (container, verifier, 55 P0 opcodes) |
 | `.vmar` P1, P2, PF profiles | DESIGN | [`../vvm/3-instruction-set-reference.md`](../vvm/3-instruction-set-reference.md) |
 | seal (signing, encryption, rematerialization) | DESIGN | [`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md) |
