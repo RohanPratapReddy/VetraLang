@@ -1,0 +1,65 @@
+$lang: 8;
+# check_gradient_rules.vtra : the derivative rule table of the VBF operations (platform/vbf/gradient_rules): lookups, validation of every template against the operation table,
+# coverage of every float math, number theory and complex operation, rejection of malformed templates.
+$import: $tk::testkit;
+$import: $vbf::operations;
+$import: $vbf::gradient_rules;
+
+$fn:"gr_covered_range"(uint64 lo, uint64 hi) -> bool {
+    $var: uint64 c <- lo;
+    $while (c <= hi) {
+        $if (vbf_op_class(c) != 0 && !vbf_gr_covers(c)) { tk_str("no rule row for "); tk_str(vbf_op_name(c)); tk_nl(); $ret false; }
+        c += 1;
+    }
+    $ret true;
+}
+
+$fn:"gr_count_family"(str fam) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < vbf_gr_count()) { $if (vbf_gr_family(i) == fam) { n += 1; } i += 1; }
+    $ret n;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 st <- 0;
+    tk_init();
+    tk_check("a.rows present", vbf_gr_count() > 150);
+    r <- vbf_gr_find("fexp");
+    tk_check("a.fexp is exact with the partial r", r >= 0 && vbf_gr_class(r as uint64) == "exact" && vbf_gr_partial(r as uint64, 0) == "r" && vbf_gr_arity_of(r as uint64) == 1);
+    r <- vbf_gr_find("fpow");
+    tk_check("a.fpow has two partials", r >= 0 && vbf_gr_arity_of(r as uint64) == 2 && vbf_gr_partial(r as uint64, 1) == "(fmul r (flog a0))");
+    r <- vbf_gr_find("flogistic");
+    tk_check("a.flogistic partial", r >= 0 && vbf_gr_partial(r as uint64, 0) == "(fmul r (fsub 1 r))");
+    r <- vbf_gr_find("gcd");
+    tk_check("a.gcd is not differentiable", r >= 0 && !vbf_gr_is_diff(r as uint64));
+    r <- vbf_gr_find("ffloor");
+    tk_check("a.ffloor has the zero class", r >= 0 && vbf_gr_class(r as uint64) == "zero" && vbf_gr_is_diff(r as uint64));
+    r <- vbf_gr_find("fmin");
+    tk_check("a.fmin is piecewise with the tie convention", r >= 0 && vbf_gr_class(r as uint64) == "piecewise");
+    r <- vbf_gr_find("cexp");
+    tk_check("a.cexp is holomorphic", r >= 0 && vbf_gr_class(r as uint64) == "holomorphic");
+    r <- vbf_gr_find("cabs");
+    tk_check("a.cabs is real valued", r >= 0 && vbf_gr_class(r as uint64) == "real_valued");
+    r <- vbf_gr_find("dft");
+    tk_check("a.dft adjoint is n times the inverse", r >= 0 && vbf_gr_partial(r as uint64, 0) == "(fmul n (idft ct))");
+    tk_check("a.unknown name is absent", vbf_gr_find("fnosuch") < 0);
+    st <- vbf_gr_validate_all();
+    $if (st != 0) { tk_str("validate_all: "); tk_i64(st); tk_nl(); }
+    tk_check("b.every template validates against the operation table", st == 0);
+    tk_check("b.float math operations covered", gr_covered_range(0x160, 0x1B7));
+    tk_check("b.number theory operations covered", gr_covered_range(0x1B8, 0x1C4));
+    tk_check("b.complex operations covered", gr_covered_range(0x1D0, 0x1E8));
+    tk_check("b.float arithmetic operations covered", gr_covered_range(0x68, 0x70));
+    tk_check("b.vector rows", gr_count_family("vector") >= 15);
+    tk_check("b.transform rows", gr_count_family("transform") >= 25);
+    tk_check("b.loop rows", gr_count_family("loop") >= 7);
+    tk_check("c.extra argument refused", vbf_gr_check_text("(fexp a0 a0)", 1) == 2);
+    tk_check("c.missing argument refused", vbf_gr_check_text("(fpow a0)", 2) == 2);
+    tk_check("c.argument beyond the arity refused", vbf_gr_check_text("(fexp a1)", 1) == 3);
+    tk_check("c.unknown operation refused", vbf_gr_check_text("(fnosuch a0)", 1) == 1);
+    tk_check("c.unbalanced text refused", vbf_gr_check_text("(fexp a0", 1) == 4 && vbf_gr_check_text("fexp a0)", 1) == 4);
+    tk_check("c.nested template accepted", vbf_gr_check_text("(fdiv 1 (fsqrt (fsub 1 (fmul a0 a0))))", 1) == 0);
+    $ret tk_finish();
+}

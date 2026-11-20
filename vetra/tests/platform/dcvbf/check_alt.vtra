@@ -1,0 +1,144 @@
+$lang: 8;
+# check_alt.vtra : RALT (65) and RDER (66): alternative source forms of one function entity, the derivative segment link, round trips, rejections, recovery of a chosen form, the recompile check of every
+# alternative against the recorded semantic hash, attachment to a module and removal again.
+$import: $tk::testkit;
+$import: $fe::convert;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::reader;
+$import: $dcv::errors;
+$import: $dcv::sections;
+$import: $dcv::manifest;
+$import: $dcv::recompile;
+
+$static: DcvAlt ca_a;
+$static: DcvAlt ca_b;
+$static: DcvExtra ca_x;
+$static: VbfModule ca_m;
+$static: VbfCont ca_c;
+$static: VbfDiag ca_d;
+$buf[uint8:4096] ca_pa;
+$buf[uint8:4096] ca_pb;
+$buf[uint8:8192] ca_src;
+$buf[uint8:16384] ca_pay;
+$buf[uint8:16384] ca_file;
+$buf[uint8:16384] ca_back;
+$buf[uint8:4096] ca_plain;
+
+$fn:"ca_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (k < a.len) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"ca_add"(uint64 uid, uint64 form, str text) -> int64 {
+    $var: Arr[uint8:32] sem;
+    $var: Arr[uint8:32] sh;
+    $var: int64 st <- dcv_alt_hashes(text, 7, sem[0:32], sh[0:32]);
+    $if (st != 0) { $ret st; }
+    $ret dcv_alt_add(&ca_a, uid, form, sem[0:32], sh[0:32], text);
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 plen <- 0;
+    $var: Arr[uint8:32] zero;
+    $var: Arr[uint8:32] dsh;
+    tk_init();
+    dcv_alt_clear(&ca_a);
+    ca_a.flags <- 7;
+    st <- ca_add(0, 0, "$module: m;\n\n$fn:\"f\"(float64 x) -> float64 {\n    $ret sigmoid(x);\n}\n\n$export: { $fn: { f } }\n");
+    tk_check("a.library call form lowers", st == 0);
+    st <- ca_add(0, 1, "$module: m;\n\n$fn:\"f\"(float64 x) -> float64 {\n    $ret 1.0 / (1.0 + exp(0.0 - x));\n}\n\n$export: { $fn: { f } }\n");
+    tk_check("a.inline expression form lowers", st == 0);
+    st <- ca_add(0, 2, "$module: m;\n\n$fn:\"f\"(float64 x) -> float64 {\n    $var: float64 n <- 0.0 - x;\n    $var: float64 e <- exp(n);\n    $var: float64 d <- 1.0 + e;\n    $ret 1.0 / d;\n}\n\n$export: { $fn: { f } }\n");
+    tk_check("a.temporaries form lowers", st == 0);
+    st <- ca_add(0, 3, "$module: m;\n\n$fn:\"helper\"(float64 z) -> float64 {\n    $ret 1.0 / (1.0 + exp(0.0 - z));\n}\n\n$fn:\"f\"(float64 x) -> float64 {\n    $ret helper(x);\n}\n\n$export: { $fn: { f } }\n");
+    tk_check("a.definition and call form lowers (the exported function is the first export)", st == 0 && ca_a.n == 4);
+    tk_check("b.the four forms are unified to one semantic hash", dcv_alt_unified(&ca_a) == 0 && dcv_alt_count(&ca_a, 0) == 4);
+    k <- 0;
+    $while (k < 32 && ca_a.strh[k] == ca_a.strh[32 + k]) { k += 1; }
+    tk_check("b.the structure hashes of the forms differ (they were different before unification)", k < 32);
+    st <- dcv_alt_encode(&ca_a, ca_pa[0:4096], &n);
+    tk_check("c.RALT encodes", st == 0 && n > 128);
+    st <- dcv_alt_decode(ca_pa[0:n], &ca_b);
+    tk_check("c.RALT decodes to the same rows", st == 0 && ca_b.n == 4 && ca_b.flags == 7 && dcv_alt_find(&ca_b, 0, 2) == 2);
+    st <- dcv_alt_encode(&ca_b, ca_pb[0:4096], &m);
+    tk_check("c.one encoding per value", st == 0 && m == n && ca_same(ca_pa[0:n], ca_pb[0:m]));
+    st <- dcv_alt_source(&ca_b, 1, ca_src[0:8192], &m);
+    tk_check("d.the source of a chosen form is recovered", st == 0 && m > 20 && ca_src[0] == '$');
+    tk_check("d.recompile of every alternative reaches the recorded semantic hash", dcv_alt_recompile_all(&ca_b) == 0);
+    # a changed alternative no longer unifies
+    dcv_alt_clear(&ca_b);
+    st <- dcv_alt_decode(ca_pa[0:n], &ca_b);
+    k <- 0;
+    $while (k + 4 < ca_b.tlen[1] && !(ca_b.pool[ca_b.tat[1] + k] == 'e' && ca_b.pool[ca_b.tat[1] + k + 1] == 'x' && ca_b.pool[ca_b.tat[1] + k + 2] == 'p')) { k += 1; }
+    ca_b.pool[ca_b.tat[1] + k] <- 's'; ca_b.pool[ca_b.tat[1] + k + 1] <- 'i'; ca_b.pool[ca_b.tat[1] + k + 2] <- 'n';
+    tk_check("d.a form changed from exp to sin recompiles to another hash", dcv_alt_recompile(&ca_b, 1) == ERR_DCV_CORE_MISMATCH && dcv_alt_recompile(&ca_b, 0) == 0);
+    # rejections of the decoder
+    ca_pa[n] <- 0;
+    tk_check("e.trailing byte refused", dcv_alt_decode(ca_pa[0:n + 1], &ca_b) == ERR_DCV_SOURCE_INVALID);
+    tk_check("e.truncated payload refused", dcv_alt_decode(ca_pa[0:n - 1], &ca_b) == ERR_DCV_SOURCE_INVALID);
+    ca_pa[3] <- 9;
+    tk_check("e.form byte above seven refused", dcv_alt_decode(ca_pa[0:n], &ca_b) == ERR_DCV_SOURCE_INVALID);
+    tk_check("e.empty payload refused", dcv_alt_decode(ca_pa[0:0], &ca_b) == ERR_DCV_SOURCE_INVALID);
+    dcv_alt_clear(&ca_b);
+    tk_check("e.empty text refused", dcv_alt_add(&ca_b, 0, 0, ca_a.sem[0:32], ca_a.strh[0:32], ca_src[0:0]) == ERR_DCV_SOURCE_INVALID);
+    ca_src[0] <- 'a'; ca_src[1] <- 0; ca_src[2] <- 'b';
+    tk_check("e.text with a zero byte refused", dcv_alt_add(&ca_b, 0, 0, ca_a.sem[0:32], ca_a.strh[0:32], ca_src[0:3]) == ERR_DCV_SOURCE_INVALID);
+    tk_check("e.form above seven refused", dcv_alt_add(&ca_b, 0, 8, ca_a.sem[0:32], ca_a.strh[0:32], ca_src[0:1]) == ERR_DCV_SOURCE_INVALID);
+    st <- dcv_alt_add(&ca_b, 0, 0, ca_a.sem[0:32], ca_a.strh[0:32], ca_src[0:1]);
+    st <- dcv_alt_add(&ca_b, 0, 0, ca_a.sem[0:32], ca_a.strh[0:32], ca_src[0:1]);
+    tk_check("e.duplicate row is not encoded", dcv_alt_encode(&ca_b, ca_pb[0:4096], &m) == ERR_DCV_SOURCE_INVALID);
+    dcv_alt_clear(&ca_b);
+    st <- dcv_alt_add(&ca_b, 0, 0, ca_a.sem[0:32], ca_a.strh[0:32], ca_src[0:1]);
+    st <- dcv_alt_add(&ca_b, 0, 1, ca_a.strh[0:32], ca_a.strh[32:64], ca_src[0:1]);
+    tk_check("e.alternatives of one entity with different semantic hashes are not unified", dcv_alt_unified(&ca_b) == ERR_DCV_SOURCE_INVALID);
+    tk_check("e.output too small", dcv_alt_encode(&ca_a, ca_pb[0:16], &m) == ERR_DCV_RESOURCE_LIMIT);
+    # RDER
+    k <- 0;
+    $while (k < 32) { dsh[k] <- (k * 7) as uint8; zero[k] <- 0; k += 1; }
+    dcv_alt_clear(&ca_b);
+    st <- dcv_der_add(&ca_b, 0, 0, 2, dsh[0:32], "$module: m;\n\n$fn:\"d\"(float64 x) -> float64 {\n    $var: float64 s <- sigmoid(x);\n    $ret s * (1.0 - s);\n}\n\n$export: { $fn: { d } }\n");
+    st <- dcv_der_add(&ca_b, 0, 3, 3, dsh[0:32], "$module: m;\n\n$fn:\"d\"(float64 x) -> float64 {\n    $ret (sigmoid(x + 0.001) - sigmoid(x - 0.001)) / 0.002;\n}\n\n$export: { $fn: { d } }\n");
+    st <- dcv_der_encode(&ca_b, ca_pa[0:4096], &n);
+    tk_check("f.RDER encodes", st == 0 && n > 64);
+    st <- dcv_der_decode(ca_pa[0:n], &ca_a);
+    tk_check("f.RDER decodes with the method tags and the derivative entity", st == 0 && ca_a.nder == 2 && dcv_der_find(&ca_a, 0, 3) == 1 && ca_a.dent[0] == 2);
+    st <- dcv_der_encode(&ca_a, ca_pb[0:4096], &m);
+    tk_check("f.RDER one encoding per value", st == 0 && m == n && ca_same(ca_pa[0:n], ca_pb[0:m]));
+    st <- dcv_der_source(&ca_a, 1, ca_src[0:8192], &m);
+    tk_check("f.derivative source recovered", st == 0 && m > 40);
+    tk_check("f.RDER trailing byte refused", dcv_der_decode(ca_pa[0:n + 1], &ca_a) == ERR_DCV_SOURCE_INVALID);
+    tk_check("f.RDER method above three refused", dcv_der_add(&ca_b, 1, 4, 0, dsh[0:32], ca_src[0:4]) == ERR_DCV_SOURCE_INVALID);
+    dcv_alt_clear(&ca_b);
+    st <- dcv_der_add(&ca_b, 5, 1, 0, dsh[0:32], "abc");
+    st <- dcv_der_add(&ca_b, 5, 1, 0, dsh[0:32], "abc");
+    tk_check("f.RDER duplicate method is not encoded", dcv_der_encode(&ca_b, ca_pb[0:4096], &m) == ERR_DCV_SOURCE_INVALID);
+    # attach to a plain module, read, remove again
+    st <- cv_convert("$module: m;\n\n$fn:\"f\"(float64 x) -> float64 {\n    $ret sigmoid(x);\n}\n\n$export: { $fn: { f } }\n");
+    plen <- cv_stat[0];
+    k <- 0;
+    $while (k < plen) { ca_plain[k] <- cv_out[k]; k += 1; }
+    dcv_alt_clear(&ca_a);
+    ca_a.flags <- 7;
+    st <- ca_add(0, 0, "$module: m;\n\n$fn:\"f\"(float64 x) -> float64 {\n    $ret sigmoid(x);\n}\n\n$export: { $fn: { f } }\n");
+    st <- dcv_alt_encode(&ca_a, ca_pay[0:8192], &n);
+    ca_x.n <- 2;
+    ca_x.kind[0] <- DCV_KIND_RALT; ca_x.off[0] <- 0; ca_x.len[0] <- n;
+    st <- dcv_der_add(&ca_a, 0, 0, 0, dsh[0:32], "abc");
+    st <- dcv_der_encode(&ca_a, ca_pay[n:8192], &m);
+    ca_x.kind[1] <- DCV_KIND_RDER; ca_x.off[1] <- n; ca_x.len[1] <- m;
+    st <- dcv_rebuild(ca_plain[0:plen], 0, &ca_x, ca_pay[0:n + m], ca_file[0:16384], &k, &ca_d);
+    tk_check("g.RALT and RDER attach to a module", st == 0 && k > plen);
+    st <- vbf_read(&ca_m, &ca_c, ca_file[0:k], 0, &ca_d);
+    $if (st != 0) { tk_str(ca_d.rule); tk_str(" "); tk_str(ca_d.detail); tk_nl(); }
+    tk_check("g.the module with the sections reads", st == 0 && ca_c.nsec >= 3 && vbf_cont_find(&ca_c, DCV_KIND_RALT) >= 0 && vbf_cont_find(&ca_c, DCV_KIND_RDER) >= 0);
+    st <- dcv_rebuild(ca_file[0:k], 1, &ca_x, ca_pay[0:0], ca_back[0:16384], &m, &ca_d);
+    tk_check("g.removing the recovery kinds restores the plain module bytes", st == 0 && m == plen && ca_same(ca_back[0:m], ca_plain[0:plen]));
+    $ret tk_finish();
+}

@@ -5,7 +5,7 @@ $lang: 1;
 #   vbf_read(&VbfModule m, &VbfCont c, &[uint8] data, uint64 canonical, &VbfDiag d) -> int64
 #         status 0: m holds the module (tables, the FLOW bytes in m.flow, m.fn_uid, m.fn_at, m.fn_len for every local function in uid order) and
 #         c the section table; status 1: the first failed rule is in d. The bodies themselves are decoded by vbf_body_decode (verifier, text).
-#         DATA (5) and CNST (4) are decoded before ENTY (global initializers name constants). Sections of kinds 8, 11, 12 and the debug kinds from 32 are refused with V7.11 (not handled), the recovery kinds 48 to 59 are
+#         DATA (5) and CNST (4) are decoded before ENTY (global initializers name constants). Sections of kinds 8, 11, 12 and the debug kinds from 32 (except GRAD 42 and SEMH 43, optional sections read by grad_link) are refused with V7.11 (not handled), the recovery kinds 48 to 59 are
 #         accepted opaquely (hashed, not interpreted).
 
 $import: ../pools;
@@ -38,11 +38,11 @@ $fn:"vbf_read_kinds"(&VbfCont c, &VbfDiag d) -> int64 {
     $var: uint64 dbg <- 0;
     $while (k < c.nsec) {
         kd <- c.kind[k];
-        $if (vbf_cont_kind_name(kd).len == 0 && !(kd >= 48 && kd <= 64) && c.sopt[k] == 0) { $ret vbf_fail(d, "container", "V1.08", "unknown section kind without OPTIONAL"); }
-        $if (kd == 8 || kd == 11 || kd == 12 || (kd >= 32 && !(kd >= 48 && kd <= 64))) {
+        $if (vbf_cont_kind_name(kd).len == 0 && !(kd >= 48 && kd <= 66) && c.sopt[k] == 0) { $ret vbf_fail(d, "container", "V1.08", "unknown section kind without OPTIONAL"); }
+        $if (kd == 8 || kd == 11 || kd == 12 || (kd >= 32 && !(kd >= 48 && kd <= 66) && kd != 42 && kd != 43)) {
             $ret vbf_fail(d, "decl", "V7.11", "section kind not handled by this library");
         }
-        $if (kd >= 48 && kd <= 64) { dcv <- 1; }
+        $if (kd >= 48 && kd <= 66) { dcv <- 1; }
         $if (kd >= 32) { dbg <- 1; }
         k += 1;
     }

@@ -1,0 +1,266 @@
+$lang: 1;
+# alt.vtra : the recovery sections of the unified form design (docs/platform/dcvbf/22): RALT (65) attaches a set of alternative source segments (equivalent code forms) to one VBF function
+# entity, RDER (66) links the entity to the source of its derivative segment. Rows are keyed by the function entity uid (the inode id of the entity). In memory tables, canonical encode, decode
+# with the checks; every function returns 0 or ERR_DCV_SOURCE_INVALID (7695), encoders return ERR_DCV_RESOURCE_LIMIT (7697) when out is too small.
+# Layouts (ULEB; one encoding per value):
+#   RALT  n, byte flags (the canonical_dataflow flags the hashes were taken with), rows sorted by strictly ascending (uid, form, structure hash):
+#         uid delta (first absolute, then uid minus the previous uid, zero for another form of the same entity), form byte (0 to 7), 32 bytes semantic hash, 32 bytes structure hash,
+#         ULEB text length (at least 1), the source text (UTF-8, no zero byte)
+#   RDER  n, rows sorted by strictly ascending (uid, method): uid delta (first absolute, then the difference, zero for another method), method byte (0 exact, 1 approx, 2 lookup, 3 numeric),
+#         ULEB derivative entity uid plus one (0 for none), 32 bytes structure hash of the derivative segment, ULEB text length (at least 1), the text
+# Form tags: 0 library call, 1 inline expression, 2 temporaries, 3 definition and call, 4 operator variant, 5 lookup or approximation, 6 other, 7 reserved for the producer.
+# The semantic hash of every alternative of one entity is the same value (check dcv_alt_unified); the structure hash is the SHA-256 of the alternative's own function body bytes before unification.
+#   dcv_alt_clear(&DcvAlt a), dcv_alt_add(a, uid, form, &[uint8] sem, &[uint8] strh, &[uint8] text) -> int64, dcv_der_add(a, uid, method, dent_plus_one, &[uint8] strh, &[uint8] text) -> int64
+#   dcv_alt_encode(a, out, &n), dcv_alt_decode(p, a), dcv_der_encode(a, out, &n), dcv_der_decode(p, a)
+#   dcv_alt_count(a, uid) -> uint64, dcv_alt_find(a, uid, form) -> int64 row, dcv_alt_source(a, row, &[uint8] out, &uint64 n) -> int64
+#   dcv_alt_unified(a) -> int64   0 when every entity's alternatives share one semantic hash, ERR_DCV_SOURCE_INVALID otherwise
+#   dcv_der_find(a, uid, method) -> int64 row, dcv_der_source(a, row, out, &n) -> int64
+
+$import: $vbf::container;
+$import: ../errors;
+
+$const: uint64 DCV_ALT_MAX <- 64;
+$const: uint64 DCV_ALT_POOL <- 32768;
+$struct:DcvAlt {
+    uint64 n; uint64 flags; uint64 nder; uint64 npool;
+    Arr[uint64:64] uid; Arr[uint64:64] form; Arr[uint8:2048] sem; Arr[uint8:2048] strh; Arr[uint64:64] tat; Arr[uint64:64] tlen;
+    Arr[uint64:64] duid; Arr[uint64:64] dmeth; Arr[uint64:64] dent; Arr[uint8:2048] dstr; Arr[uint64:64] dtat; Arr[uint64:64] dtlen;
+    Arr[uint8:32768] pool;
+}
+
+$fn:"dcv_alt_clear"(&DcvAlt a) { a.n <- 0; a.nder <- 0; a.npool <- 0; a.flags <- 0; $ret; }
+
+$fn:"dcv_alt_text_ok"(&[uint8] t) -> bool {
+    $var: uint64 k <- 0;
+    $if (t.len == 0) { $ret false; }
+    $while (k < t.len) { $if (t[k] == 0) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"dcv_alt_pool_put"(&DcvAlt a, &[uint8] t) -> uint64 {
+    $var: uint64 at <- a.npool;
+    $var: uint64 k <- 0;
+    $if (at + t.len > DCV_ALT_POOL) { $ret 0xFFFFFFFF; }
+    $while (k < t.len) { a.pool[at + k] <- t[k]; k += 1; }
+    a.npool <- at + t.len;
+    $ret at;
+}
+
+# order of (uid, form, structure hash) of the rows i and j of RALT: negative, zero, positive as int64
+$fn:"dcv_alt_cmp"(&DcvAlt a, uint64 i, uint64 j) -> int64 {
+    $var: uint64 k <- 0;
+    $if (a.uid[i] != a.uid[j]) { $if (a.uid[i] < a.uid[j]) { $ret 0 - 1; } $ret 1; }
+    $if (a.form[i] != a.form[j]) { $if (a.form[i] < a.form[j]) { $ret 0 - 1; } $ret 1; }
+    $while (k < 32) {
+        $if (a.strh[i * 32 + k] != a.strh[j * 32 + k]) { $if (a.strh[i * 32 + k] < a.strh[j * 32 + k]) { $ret 0 - 1; } $ret 1; }
+        k += 1;
+    }
+    $ret 0;
+}
+
+$fn:"dcv_alt_add"(&DcvAlt a, uint64 uid, uint64 form, &[uint8] sem, &[uint8] strh, &[uint8] text) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 at <- 0;
+    $if (a.n >= DCV_ALT_MAX || form > 7 || sem.len < 32 || strh.len < 32 || !dcv_alt_text_ok(text)) { $ret ERR_DCV_SOURCE_INVALID; }
+    at <- dcv_alt_pool_put(a, text);
+    $if (at == 0xFFFFFFFF) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    a.uid[a.n] <- uid; a.form[a.n] <- form; a.tat[a.n] <- at; a.tlen[a.n] <- text.len;
+    $while (k < 32) { a.sem[a.n * 32 + k] <- sem[k]; a.strh[a.n * 32 + k] <- strh[k]; k += 1; }
+    a.n += 1;
+    $ret 0;
+}
+
+$fn:"dcv_der_add"(&DcvAlt a, uint64 uid, uint64 method, uint64 dent1, &[uint8] strh, &[uint8] text) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 at <- 0;
+    $if (a.nder >= DCV_ALT_MAX || method > 3 || strh.len < 32 || !dcv_alt_text_ok(text)) { $ret ERR_DCV_SOURCE_INVALID; }
+    at <- dcv_alt_pool_put(a, text);
+    $if (at == 0xFFFFFFFF) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    a.duid[a.nder] <- uid; a.dmeth[a.nder] <- method; a.dent[a.nder] <- dent1; a.dtat[a.nder] <- at; a.dtlen[a.nder] <- text.len;
+    $while (k < 32) { a.dstr[a.nder * 32 + k] <- strh[k]; k += 1; }
+    a.nder += 1;
+    $ret 0;
+}
+
+$fn:"dcv_alt_encode"(&DcvAlt a, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 prev <- 0;
+    $var: Arr[uint8:40000] tmp;
+    p <- vbf_wr_uleb(tmp[0:40000], p, a.n);
+    tmp[p] <- a.flags as uint8; p += 1;
+    $while (i < a.n) {
+        $if (i > 0 && dcv_alt_cmp(a, i - 1, i) >= 0) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (p + a.tlen[i] + 96 > 40000) { $ret ERR_DCV_RESOURCE_LIMIT; }
+        p <- vbf_wr_uleb(tmp[0:40000], p, a.uid[i] - prev);
+        prev <- a.uid[i];
+        tmp[p] <- a.form[i] as uint8; p += 1;
+        k <- 0;
+        $while (k < 32) { tmp[p + k] <- a.sem[i * 32 + k]; tmp[p + 32 + k] <- a.strh[i * 32 + k]; k += 1; }
+        p += 64;
+        p <- vbf_wr_uleb(tmp[0:40000], p, a.tlen[i]);
+        k <- 0;
+        $while (k < a.tlen[i]) { tmp[p + k] <- a.pool[a.tat[i] + k]; k += 1; }
+        p += a.tlen[i];
+        i += 1;
+    }
+    $if (p > out.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    i <- 0;
+    $while (i < p) { out[i] <- tmp[i]; i += 1; }
+    *n <- p;
+    $ret 0;
+}
+
+$fn:"dcv_alt_decode"(&[uint8] pl, &DcvAlt a) -> int64 {
+    $var: VbfDiag d;
+    $var: VbfRd r;
+    $var: uint64 cnt <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 len <- 0;
+    vbf_rd_init(&r, pl, 0, pl.len);
+    cnt <- vbf_rd_uleb(&r);
+    a.flags <- vbf_rd_u8(&r) as uint64;
+    $if (r.err != 0 || cnt == 0 || cnt > DCV_ALT_MAX || a.flags > 7) { $ret ERR_DCV_SOURCE_INVALID; }
+    a.n <- 0; a.npool <- 0;
+    $while (i < cnt) {
+        a.uid[i] <- prev + vbf_rd_uleb(&r);
+        prev <- a.uid[i];
+        a.form[i] <- vbf_rd_u8(&r) as uint64;
+        $if (r.err != 0 || a.form[i] > 7 || r.i + 64 > r.end) { $ret ERR_DCV_SOURCE_INVALID; }
+        k <- 0;
+        $while (k < 32) { a.sem[i * 32 + k] <- vbf_rd_u8(&r) as uint8; k += 1; }
+        k <- 0;
+        $while (k < 32) { a.strh[i * 32 + k] <- vbf_rd_u8(&r) as uint8; k += 1; }
+        len <- vbf_rd_uleb(&r);
+        $if (r.err != 0 || len == 0 || r.i + len > r.end || a.npool + len > DCV_ALT_POOL) { $ret ERR_DCV_SOURCE_INVALID; }
+        at <- a.npool;
+        k <- 0;
+        $while (k < len) { a.pool[at + k] <- vbf_rd_u8(&r) as uint8; $if (a.pool[at + k] == 0) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
+        a.npool <- at + len;
+        a.tat[i] <- at; a.tlen[i] <- len;
+        $if (i > 0 && dcv_alt_cmp(a, i - 1, i) >= 0) { $ret ERR_DCV_SOURCE_INVALID; }
+        i += 1;
+    }
+    a.n <- cnt;
+    $if (r.i != r.end) { $ret ERR_DCV_SOURCE_INVALID; }
+    $ret 0;
+}
+
+$fn:"dcv_der_encode"(&DcvAlt a, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 prev <- 0;
+    $var: Arr[uint8:40000] tmp;
+    p <- vbf_wr_uleb(tmp[0:40000], p, a.nder);
+    $while (i < a.nder) {
+        $if (i > 0 && (a.duid[i] < a.duid[i - 1] || (a.duid[i] == a.duid[i - 1] && a.dmeth[i] <= a.dmeth[i - 1]))) { $ret ERR_DCV_SOURCE_INVALID; }
+        $if (p + a.dtlen[i] + 80 > 40000) { $ret ERR_DCV_RESOURCE_LIMIT; }
+        p <- vbf_wr_uleb(tmp[0:40000], p, a.duid[i] - prev);
+        prev <- a.duid[i];
+        tmp[p] <- a.dmeth[i] as uint8; p += 1;
+        p <- vbf_wr_uleb(tmp[0:40000], p, a.dent[i]);
+        k <- 0;
+        $while (k < 32) { tmp[p + k] <- a.dstr[i * 32 + k]; k += 1; }
+        p += 32;
+        p <- vbf_wr_uleb(tmp[0:40000], p, a.dtlen[i]);
+        k <- 0;
+        $while (k < a.dtlen[i]) { tmp[p + k] <- a.pool[a.dtat[i] + k]; k += 1; }
+        p += a.dtlen[i];
+        i += 1;
+    }
+    $if (p > out.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    i <- 0;
+    $while (i < p) { out[i] <- tmp[i]; i += 1; }
+    *n <- p;
+    $ret 0;
+}
+
+$fn:"dcv_der_decode"(&[uint8] pl, &DcvAlt a) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 cnt <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 len <- 0;
+    vbf_rd_init(&r, pl, 0, pl.len);
+    cnt <- vbf_rd_uleb(&r);
+    $if (r.err != 0 || cnt == 0 || cnt > DCV_ALT_MAX) { $ret ERR_DCV_SOURCE_INVALID; }
+    a.nder <- 0;
+    $while (i < cnt) {
+        a.duid[i] <- prev + vbf_rd_uleb(&r);
+        prev <- a.duid[i];
+        a.dmeth[i] <- vbf_rd_u8(&r) as uint64;
+        a.dent[i] <- vbf_rd_uleb(&r);
+        $if (r.err != 0 || a.dmeth[i] > 3 || r.i + 32 > r.end) { $ret ERR_DCV_SOURCE_INVALID; }
+        k <- 0;
+        $while (k < 32) { a.dstr[i * 32 + k] <- vbf_rd_u8(&r) as uint8; k += 1; }
+        len <- vbf_rd_uleb(&r);
+        $if (r.err != 0 || len == 0 || r.i + len > r.end || a.npool + len > DCV_ALT_POOL) { $ret ERR_DCV_SOURCE_INVALID; }
+        at <- a.npool;
+        k <- 0;
+        $while (k < len) { a.pool[at + k] <- vbf_rd_u8(&r) as uint8; $if (a.pool[at + k] == 0) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
+        a.npool <- at + len;
+        a.dtat[i] <- at; a.dtlen[i] <- len;
+        $if (i > 0 && (a.duid[i] < a.duid[i - 1] || (a.duid[i] == a.duid[i - 1] && a.dmeth[i] <= a.dmeth[i - 1]))) { $ret ERR_DCV_SOURCE_INVALID; }
+        i += 1;
+    }
+    a.nder <- cnt;
+    $if (r.i != r.end) { $ret ERR_DCV_SOURCE_INVALID; }
+    $ret 0;
+}
+
+$fn:"dcv_alt_count"(&DcvAlt a, uint64 uid) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < a.n) { $if (a.uid[i] == uid) { c += 1; } i += 1; }
+    $ret c;
+}
+
+$fn:"dcv_alt_find"(&DcvAlt a, uint64 uid, uint64 form) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.n) { $if (a.uid[i] == uid && a.form[i] == form) { $ret i as int64; } i += 1; }
+    $ret 0 - 1;
+}
+
+$fn:"dcv_alt_source"(&DcvAlt a, uint64 row, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 k <- 0;
+    $if (row >= a.n) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (a.tlen[row] > out.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (k < a.tlen[row]) { out[k] <- a.pool[a.tat[row] + k]; k += 1; }
+    *n <- a.tlen[row];
+    $ret 0;
+}
+
+$fn:"dcv_alt_unified"(&DcvAlt a) -> int64 {
+    $var: uint64 i <- 1;
+    $var: uint64 k <- 0;
+    $while (i < a.n) {
+        $if (a.uid[i] == a.uid[i - 1]) {
+            k <- 0;
+            $while (k < 32) { $if (a.sem[i * 32 + k] != a.sem[(i - 1) * 32 + k]) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"dcv_der_find"(&DcvAlt a, uint64 uid, uint64 method) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.nder) { $if (a.duid[i] == uid && a.dmeth[i] == method) { $ret i as int64; } i += 1; }
+    $ret 0 - 1;
+}
+
+$fn:"dcv_der_source"(&DcvAlt a, uint64 row, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 k <- 0;
+    $if (row >= a.nder) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (a.dtlen[row] > out.len) { $ret ERR_DCV_RESOURCE_LIMIT; }
+    $while (k < a.dtlen[row]) { out[k] <- a.pool[a.dtat[row] + k]; k += 1; }
+    *n <- a.dtlen[row];
+    $ret 0;
+}

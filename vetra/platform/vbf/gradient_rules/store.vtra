@@ -1,0 +1,27 @@
+$lang: 1;
+# store.vtra : the storage of the derivative rule table (gradient_rules): parallel arrays filled by vbf_gr_def from the generated rules_data.vtra.
+#
+# Row fields: op (VBF mnemonic or the name of a transform or loop pattern), family (arith elem special complex integer control convert vector transform loop), arity (value operands),
+# class (exact, piecewise, zero, numeric, nondiff, holomorphic, antiholomorphic, real_valued, structural, linear_operator, loop_rule), the partials d0 d1 d2 (one per argument;
+# prefix expressions over VBF mnemonics: a0 a1 a2 the arguments, r the primal result, ct the cotangent, a literal is a constant of the result type; the text "numeric" selects the numeric
+# central difference rule, "-" is no rule) and the note (domain and convention text).
+
+$const: uint64 VBF_GR_MAX <- 256;
+$static: Arr[str:256] vbf_gr_ops;
+$static: Arr[str:256] vbf_gr_fams;
+$static: Arr[uint64:256] vbf_gr_arity;
+$static: Arr[str:256] vbf_gr_cls;
+$static: Arr[str:256] vbf_gr_d0;
+$static: Arr[str:256] vbf_gr_d1;
+$static: Arr[str:256] vbf_gr_d2;
+$static: Arr[str:256] vbf_gr_notes;
+$static: uint64 vbf_gr_n <- 0;
+$static: uint64 vbf_gr_ready <- 0;
+
+$fn:"vbf_gr_def"(str op, str fam, uint64 arity, str cls, str d0, str d1, str d2, str note) {
+    $if (vbf_gr_n >= VBF_GR_MAX) { $ret; }
+    vbf_gr_ops[vbf_gr_n] <- op; vbf_gr_fams[vbf_gr_n] <- fam; vbf_gr_arity[vbf_gr_n] <- arity; vbf_gr_cls[vbf_gr_n] <- cls;
+    vbf_gr_d0[vbf_gr_n] <- d0; vbf_gr_d1[vbf_gr_n] <- d1; vbf_gr_d2[vbf_gr_n] <- d2; vbf_gr_notes[vbf_gr_n] <- note;
+    vbf_gr_n += 1;
+    $ret;
+}

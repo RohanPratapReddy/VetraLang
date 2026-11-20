@@ -1,0 +1,163 @@
+$lang: 1;
+# text.vtra : the text form of the GRAD section (docs/platform/vbf/29 section 11.4), one line per row in ascending function order:
+#   grad @e<N> -> @e<M> <same|forward|reverse|numeric> <exact|approx|lookup|numeric> wrt <K>[ h 0x<16 hex digits>]
+# vbf_grad_text prints, vbf_grad_parse reads it back (both give identical rows; text to rows to text is the identity).
+#
+#   vbf_grad_text(&VbfGrad g, &[uint8] out, &uint64 n) -> int64      0, 1 when out is too small
+#   vbf_grad_parse(&[uint8] t, &VbfGrad g, &VbfDiag d) -> int64      0, or 1 with V18.15 and the line number in detail position
+
+$import: ../container;
+$import: ./grad;
+
+$fn:"vbf_gt_put"(&[uint8] o, uint64 at, str s) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < s.len) { o[at + k] <- s[k]; k += 1; }
+    $ret at + s.len;
+}
+
+$fn:"vbf_gt_num"(&[uint8] o, uint64 at, uint64 v) -> uint64 {
+    $var: Arr[uint8:24] tmp;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $if (v == 0) { o[at] <- '0'; $ret at + 1; }
+    $while (v > 0) { tmp[n] <- ('0' + (v % 10)) as uint8; v <- v // 10; n += 1; }
+    $while (k < n) { o[at + k] <- tmp[n - 1 - k]; k += 1; }
+    $ret at + n;
+}
+
+$fn:"vbf_gt_hex"(&[uint8] o, uint64 at, uint64 v) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 dg <- 0;
+    $while (k < 16) {
+        dg <- (v >&s (60 - 4 * k)) & 15;
+        $if (dg < 10) { o[at + k] <- ('0' + dg) as uint8; } $else { o[at + k] <- ('a' + (dg - 10)) as uint8; }
+        k += 1;
+    }
+    $ret at + 16;
+}
+
+$fn:"vbf_gt_mode"(uint64 i) -> str {
+    $if (i == 0) { $ret "same"; }
+    $if (i == 1) { $ret "forward"; }
+    $if (i == 2) { $ret "reverse"; }
+    $ret "numeric";
+}
+
+$fn:"vbf_gt_method"(uint64 i) -> str {
+    $if (i == 0) { $ret "exact"; }
+    $if (i == 1) { $ret "approx"; }
+    $if (i == 2) { $ret "lookup"; }
+    $ret "numeric";
+}
+
+$fn:"vbf_grad_text"(&VbfGrad g, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $while (i < g.n) {
+        $if (p + 160 > out.len) { $ret 1; }
+        p <- vbf_gt_put(out, p, "grad @e"); p <- vbf_gt_num(out, p, g.fn[i]);
+        p <- vbf_gt_put(out, p, " -> @e"); p <- vbf_gt_num(out, p, g.dr[i]);
+        p <- vbf_gt_put(out, p, " "); p <- vbf_gt_put(out, p, vbf_gt_mode(g.mode[i]));
+        p <- vbf_gt_put(out, p, " "); p <- vbf_gt_put(out, p, vbf_gt_method(g.method[i]));
+        p <- vbf_gt_put(out, p, " wrt "); p <- vbf_gt_num(out, p, g.wrt[i]);
+        $if (g.mode[i] == 3) { p <- vbf_gt_put(out, p, " h 0x"); p <- vbf_gt_hex(out, p, g.h[i]); }
+        out[p] <- 10; p += 1;
+        i += 1;
+    }
+    *n <- p;
+    $ret 0;
+}
+
+# the token at position at (spaces skipped): start in *s, end returned
+$fn:"vbf_gt_tok"(&[uint8] t, uint64 at, &uint64 s) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < t.len && t[i] == ' ') { i += 1; }
+    *s <- i;
+    $while (i < t.len && t[i] != ' ' && t[i] != 10) { i += 1; }
+    $ret i;
+}
+
+$fn:"vbf_gt_is"(&[uint8] t, uint64 a, uint64 e, str w) -> bool {
+    $var: uint64 k <- 0;
+    $if (e - a != w.len) { $ret false; }
+    $while (k < w.len) { $if (t[a + k] != w[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+# decimal value of the digits of t[a..e] after skipping `skip` characters; 0xFFFFFFFFFFFFFFFF when malformed
+$fn:"vbf_gt_val"(&[uint8] t, uint64 a, uint64 e, uint64 skip) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- a + skip;
+    $if (i >= e) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $while (i < e) {
+        $if (t[i] < '0' || t[i] > '9' || v > 1000000000000) { $ret 0xFFFFFFFFFFFFFFFF; }
+        v <- v * 10 + ((t[i] - '0') as uint64);
+        i += 1;
+    }
+    $ret v;
+}
+
+$fn:"vbf_gt_hexval"(&[uint8] t, uint64 a, uint64 e) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- a;
+    $var: uint64 c <- 0;
+    $if (e - a != 18 || t[a] != '0' || t[a + 1] != 'x') { $ret 0; }
+    i <- a + 2;
+    $while (i < e) {
+        c <- t[i] as uint64;
+        $if (c >= 48 && c <= 57) { v <- (v <&s 4) | (c - 48); }
+        $else $if (c >= 97 && c <= 102) { v <- (v <&s 4) | (c - 87); }
+        $else { $ret 0; }
+        i += 1;
+    }
+    $ret v;
+}
+
+$fn:"vbf_gt_word"(&[uint8] t, uint64 a, uint64 e, uint64 which) -> uint64 {
+    $if (which == 0) {
+        $if (vbf_gt_is(t, a, e, "same")) { $ret 0; } $if (vbf_gt_is(t, a, e, "forward")) { $ret 1; }
+        $if (vbf_gt_is(t, a, e, "reverse")) { $ret 2; } $if (vbf_gt_is(t, a, e, "numeric")) { $ret 3; }
+    } $else {
+        $if (vbf_gt_is(t, a, e, "exact")) { $ret 0; } $if (vbf_gt_is(t, a, e, "approx")) { $ret 1; }
+        $if (vbf_gt_is(t, a, e, "lookup")) { $ret 2; } $if (vbf_gt_is(t, a, e, "numeric")) { $ret 3; }
+    }
+    $ret 9;
+}
+
+$fn:"vbf_grad_parse"(&[uint8] t, &VbfGrad g, &VbfDiag d) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 mo <- 0;
+    $var: uint64 me <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 h <- 0;
+    g.n <- 0;
+    $while (at < t.len) {
+        e <- vbf_gt_tok(t, at, &s);
+        $if (!vbf_gt_is(t, s, e, "grad")) { $ret vbf_fail(d, "text", "V18.15", "line does not start with grad"); }
+        e <- vbf_gt_tok(t, e, &s); $if (e - s < 3 || t[s] != '@' || t[s + 1] != 'e') { $ret vbf_fail(d, "text", "V18.15", "function entity expected"); }
+        f <- vbf_gt_val(t, s, e, 2);
+        e <- vbf_gt_tok(t, e, &s); $if (!vbf_gt_is(t, s, e, "->")) { $ret vbf_fail(d, "text", "V18.15", "arrow expected"); }
+        e <- vbf_gt_tok(t, e, &s); $if (e - s < 3 || t[s] != '@' || t[s + 1] != 'e') { $ret vbf_fail(d, "text", "V18.15", "derivative entity expected"); }
+        x <- vbf_gt_val(t, s, e, 2);
+        e <- vbf_gt_tok(t, e, &s); mo <- vbf_gt_word(t, s, e, 0);
+        e <- vbf_gt_tok(t, e, &s); me <- vbf_gt_word(t, s, e, 1);
+        $if (mo == 9 || me == 9 || f == 0xFFFFFFFFFFFFFFFF || x == 0xFFFFFFFFFFFFFFFF) { $ret vbf_fail(d, "text", "V18.15", "bad mode, method or entity number"); }
+        e <- vbf_gt_tok(t, e, &s); $if (!vbf_gt_is(t, s, e, "wrt")) { $ret vbf_fail(d, "text", "V18.15", "wrt expected"); }
+        e <- vbf_gt_tok(t, e, &s); w <- vbf_gt_val(t, s, e, 0);
+        $if (w == 0xFFFFFFFFFFFFFFFF) { $ret vbf_fail(d, "text", "V18.15", "bad wrt"); }
+        h <- 0;
+        $if (mo == 3) {
+            e <- vbf_gt_tok(t, e, &s); $if (!vbf_gt_is(t, s, e, "h")) { $ret vbf_fail(d, "text", "V18.15", "h expected"); }
+            e <- vbf_gt_tok(t, e, &s); h <- vbf_gt_hexval(t, s, e);
+        }
+        $if (vbf_grad_add(g, f, x, mo, me, w, h) != 0) { $ret vbf_fail(d, "text", "V18.15", "more than 256 rows"); }
+        $while (e < t.len && t[e] == ' ') { e += 1; }
+        $if (e < t.len && t[e] != 10) { $ret vbf_fail(d, "text", "V18.15", "trailing words"); }
+        at <- e + 1;
+    }
+    $ret 0;
+}

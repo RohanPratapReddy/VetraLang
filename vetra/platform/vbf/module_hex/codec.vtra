@@ -1,0 +1,67 @@
+$lang: 1;
+# codec.vtra : hex text of canonical VBF bytes (the cells vbf_hex_segments and vbf_hex_derivative of docs/adv-math-calc/calculus/grad/derivatives-unified.csv).
+#
+#   vbf_hex_decode(&[uint8] hex, &[uint8] out, &uint64 n) -> int64   hex digits of either case, optional leading 0x, whitespace ignored; 0, 1 a character that is not a hex digit, 2 an odd number of digits,
+#                                                                  3 out too small, 4 no digits
+#   vbf_hex_encode(&[uint8] bytes, &[uint8] out, &uint64 n) -> int64 lower case digits; 0, 3 out too small
+#   vbf_hex_next(&[uint8] cell, &uint64 pos, &uint64 from, &uint64 to) -> bool   the next segment of a cell: segments are separated by | or ;, from and to bound it, false at the end
+
+$fn:"vbf_hex_val"(uint64 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret (c - 48) as int64; }
+    $if (c >= 97 && c <= 102) { $ret (c - 87) as int64; }
+    $if (c >= 65 && c <= 70) { $ret (c - 55) as int64; }
+    $ret 0 - 1;
+}
+
+$fn:"vbf_hex_decode"(&[uint8] hex, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 digits <- 0;
+    $var: int64 v <- 0;
+    $var: uint64 cur <- 0;
+    *n <- 0;
+    $if (hex.len >= 2 && hex[0] == '0' && (hex[1] == 'x' || hex[1] == 'X')) { i <- 2; }
+    $while (i < hex.len) {
+        $if (hex[i] == ' ' || hex[i] == 10 || hex[i] == 13 || hex[i] == 9) { i += 1; }
+        $else {
+            v <- vbf_hex_val(hex[i] as uint64);
+            $if (v < 0) { $ret 1; }
+            $if ((digits & 1) == 0) { cur <- (v as uint64) <&s 4; }
+            $else {
+                $if ((digits // 2) >= out.len) { $ret 3; }
+                out[digits // 2] <- (cur | (v as uint64)) as uint8;
+            }
+            digits += 1;
+            i += 1;
+        }
+    }
+    $if (digits == 0) { $ret 4; }
+    $if ((digits & 1) != 0) { $ret 2; }
+    *n <- digits // 2;
+    $ret 0;
+}
+
+$fn:"vbf_hex_encode"(&[uint8] bytes, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $if (bytes.len * 2 > out.len) { $ret 3; }
+    $while (i < bytes.len) {
+        hi <- (bytes[i] as uint64) >&s 4; lo <- (bytes[i] as uint64) & 15;
+        $if (hi < 10) { out[2 * i] <- (48 + hi) as uint8; } $else { out[2 * i] <- (87 + hi) as uint8; }
+        $if (lo < 10) { out[2 * i + 1] <- (48 + lo) as uint8; } $else { out[2 * i + 1] <- (87 + lo) as uint8; }
+        i += 1;
+    }
+    *n <- bytes.len * 2;
+    $ret 0;
+}
+
+$fn:"vbf_hex_next"(&[uint8] cell, &uint64 pos, &uint64 from, &uint64 to) -> bool {
+    $var: uint64 i <- *pos;
+    $if (i >= cell.len) { $ret false; }
+    *from <- i;
+    $while (i < cell.len && cell[i] != '|' && cell[i] != ';') { i += 1; }
+    *to <- i;
+    $if (i < cell.len) { i += 1; }
+    *pos <- i;
+    $ret true;
+}

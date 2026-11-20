@@ -1,0 +1,3 @@
+# vbf_gradient_rules: interfaces and conventions
+
+Facade `../gradient_rules/vpi.vtra` (import `$vbf::gradient_rules`), parts store, rules_data (generated), lookup; level one; docs/platform/vbf/29 section 7. Data: `rules.table` (tab separated: op, family, arity, class, d0, d1, d2, note); `gen_rules.sh` writes `rules_data.vtra`, `check_rules.sh` fails on a stale file. Accessors: `vbf_gr_count`, `vbf_gr_find`, `vbf_gr_op`, `vbf_gr_family`, `vbf_gr_class`, `vbf_gr_arity_of`, `vbf_gr_partial`, `vbf_gr_note`, `vbf_gr_is_diff`, `vbf_gr_covers`, `vbf_gr_validate`, `vbf_gr_validate_all`. Capacity 256 rows (177 used). To add a rule: add a row to `rules.table`, run `sh gen_rules.sh`, run the vbf test suite (validation and coverage run there).

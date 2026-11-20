@@ -16,3 +16,4 @@ The document was consulted through the prototype oracle and the format contract 
 | rigorous tests (every operation with accepted and rejected operand types) | open |
 
 Done in `vbf_logic::ops` (level eight): checked, saturating, rotate, bit count and float64 evaluators (the refused rows of the table are still refused by the typing in `table.vtra`); domain operations stay blocked.
+Done in `functions/typing_math.vtra` and the table (docs/platform/vbf/29): 108 extension opcodes 160 to 1E8 (float math, number theory, complex); no lowering.

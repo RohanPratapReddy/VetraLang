@@ -1,0 +1,118 @@
+$lang: 1;
+# attach.vtra : add, replace or read one optional non-core section of a canonical VBF file without touching the core sections (docs/platform/vbf/29 section 11). The core hash is
+# unchanged (kinds from 32 are in the full hash only), the HAS_DEBUG flag is set, the section is stored raw with the OPTIONAL flag, the full hash is recomputed.
+#
+#   vbf_ext_attach(&[uint8] data, uint64 kind, &[uint8] payload, &[uint8] out, &uint64 n, &VbfDiag d) -> int64   kind 32 to 47; an existing section of that kind is replaced
+#   vbf_ext_get(&[uint8] data, uint64 kind, &[uint8] out, &uint64 n, &VbfDiag d) -> int64    0 found (payload copied to out), 1 absent, 2 malformed container or out too small
+# Section kinds of this library: GRAD (42) links a function to its derivative function, SEMH (43) records semantic hashes of functions.
+
+$import: $sc::hash::bytes;
+$import: ../container;
+$import: ../hashes;
+
+$const: uint64 VBF_KIND_GRAD <- 42;
+$const: uint64 VBF_KIND_SEMH <- 43;
+
+$static: VbfCont vbf_ea_cont;
+$buf[uint8:2048] vbf_ea_leaves;
+$buf[uint8:1024] vbf_ea_table;
+
+$fn:"vbf_ext_get"(&[uint8] data, uint64 kind, &[uint8] out, &uint64 n, &VbfDiag d) -> int64 {
+    $var: int64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: &[uint8] pl;
+    $if (vbf_cont_parse(&vbf_ea_cont, data, d) != 0) { $ret 2; }
+    i <- vbf_cont_find(&vbf_ea_cont, kind);
+    $if (i < 0) { $ret 1; }
+    pl <- vbf_cont_payload(&vbf_ea_cont, data, i as uint64);
+    $if (pl.len > out.len) { $ret 2; }
+    $while (k < pl.len) { out[k] <- pl[k]; k += 1; }
+    *n <- pl.len;
+    $ret 0;
+}
+
+$fn:"vbf_ext_attach"(&[uint8] data, uint64 kind, &[uint8] payload, &[uint8] out, &uint64 n, &VbfDiag d) -> int64 {
+    $var: Arr[uint64:64] lk;
+    $var: Arr[uint64:64] lfl;
+    $var: Arr[uint64:64] lsrc;
+    $var: Arr[uint64:64] lidx;
+    $var: Arr[uint64:64] lraw;
+    $var: Arr[uint64:64] lst;
+    $var: Arr[uint8:32] core;
+    $var: Arr[uint8:32] full;
+    $var: uint64 cnt <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 tp <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 flags <- 0;
+    $var: uint64 pos <- 0;
+    $var: &[uint8] pl;
+    $if (kind < 32 || kind > 47 || payload.len == 0) { $ret vbf_fail(d, "container", "V1.08", "optional section kind outside 32 to 47 or empty payload"); }
+    $if (vbf_cont_parse(&vbf_ea_cont, data, d) != 0) { $ret 1; }
+    k <- 0;
+    $while (k < vbf_ea_cont.nsec) {
+        $if (vbf_ea_cont.kind[k] != kind) {
+            lk[cnt] <- vbf_ea_cont.kind[k]; lfl[cnt] <- vbf_ea_cont.sopt[k] | (vbf_ea_cont.comp[k] <&s 1); lsrc[cnt] <- 0; lidx[cnt] <- k;
+            lraw[cnt] <- vbf_ea_cont.raw[k]; lst[cnt] <- vbf_ea_cont.stored[k];
+            cnt += 1;
+        }
+        k += 1;
+    }
+    $if (cnt >= 63) { $ret vbf_fail(d, "limits", "V16.01", "section table full"); }
+    lk[cnt] <- kind; lfl[cnt] <- 1; lsrc[cnt] <- 1; lidx[cnt] <- 0; lraw[cnt] <- payload.len; lst[cnt] <- payload.len;
+    cnt += 1;
+    k <- 1;
+    $while (k < cnt) {
+        j <- k;
+        $while (j > 0 && lk[j - 1] > lk[j]) {
+            t <- lk[j]; lk[j] <- lk[j - 1]; lk[j - 1] <- t;
+            t <- lfl[j]; lfl[j] <- lfl[j - 1]; lfl[j - 1] <- t;
+            t <- lsrc[j]; lsrc[j] <- lsrc[j - 1]; lsrc[j - 1] <- t;
+            t <- lidx[j]; lidx[j] <- lidx[j - 1]; lidx[j - 1] <- t;
+            t <- lraw[j]; lraw[j] <- lraw[j - 1]; lraw[j - 1] <- t;
+            t <- lst[j]; lst[j] <- lst[j - 1]; lst[j - 1] <- t;
+            j -= 1;
+        }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < cnt) {
+        $if (lsrc[k] == 0) { pl <- vbf_cont_payload(&vbf_ea_cont, data, lidx[k]); } $else { pl <- payload; }
+        vbf_hash_leaf(lk[k], lfl[k] & 1, pl, vbf_ea_leaves[k * 32:k * 32 + 32]);
+        k += 1;
+    }
+    flags <- vbf_ea_cont.flags | 1;
+    k <- 0;
+    $while (k < cnt) {
+        tp <- vbf_wr_uleb(vbf_ea_table[0:1024], tp, lk[k]);
+        vbf_ea_table[tp] <- lfl[k] as uint8; tp += 1;
+        tp <- vbf_wr_uleb(vbf_ea_table[0:1024], tp, lst[k]);
+        $if ((lfl[k] >&s 1) != 0) { tp <- vbf_wr_uleb(vbf_ea_table[0:1024], tp, lraw[k]); }
+        sum += lst[k];
+        k += 1;
+    }
+    $if (96 + tp + sum > out.len) { $ret vbf_fail(d, "limits", "V16.01", "output buffer too small"); }
+    vbf_hash_header(vbf_ea_cont.major, vbf_ea_cont.minor, flags, vbf_ea_cont.req, vbf_ea_cont.opt, lk[0:64], cnt, vbf_ea_leaves[0:2048], core[0:32], full[0:32]);
+    k <- 0;
+    $while (k < 96) { out[k] <- data[k]; k += 1; }
+    out[14] <- (flags & 255) as uint8; out[15] <- (flags >&s 8) as uint8;
+    hash_store_le32(out, 24, 96 + tp + sum);
+    out[28] <- (cnt & 255) as uint8; out[29] <- 0;
+    k <- 0;
+    $while (k < 32) { out[32 + k] <- core[k]; out[64 + k] <- full[k]; k += 1; }
+    k <- 0;
+    $while (k < tp) { out[96 + k] <- vbf_ea_table[k]; k += 1; }
+    pos <- 96 + tp;
+    k <- 0;
+    $while (k < cnt) {
+        j <- 0;
+        $if (lsrc[k] == 0) { $while (j < lst[k]) { out[pos + j] <- data[vbf_ea_cont.off[lidx[k]] + j]; j += 1; } }
+        $else { $while (j < lst[k]) { out[pos + j] <- payload[j]; j += 1; } }
+        pos += lst[k];
+        k += 1;
+    }
+    *n <- 96 + tp + sum;
+    $ret 0;
+}

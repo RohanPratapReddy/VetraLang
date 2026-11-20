@@ -41,6 +41,37 @@ BUILD "$HERE/check_atomic_vector.vtra" "$RUN/check_atomic_vector" || { echo "run
 grep -v '^ok ' "$RUN/av.out"
 [ "$ST" -eq 0 ] || { echo "run.sh: check_atomic_vector failed"; exit 1; }
 echo "check_atomic_vector ok: $(grep -c '^ok ' "$RUN/av.out") checks"
+# float math, number theory and complex operations (doc 29)
+BUILD "$HERE/check_fmath.vtra" "$RUN/check_fmath" || { echo "run.sh: fmath build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_fmath" < /dev/null) > "$RUN/fm.out"; ST=$?
+grep -v '^ok ' "$RUN/fm.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: check_fmath failed"; exit 1; }
+echo "check_fmath ok: $(grep -c '^ok ' "$RUN/fm.out") checks"
+# derivative rule table (gradient_rules): validation against the operation table, coverage
+sh "$VETRA/platform/vbf/gradient_rules/check_rules.sh" || exit 1
+BUILD "$HERE/check_gradient_rules.vtra" "$RUN/check_gradient_rules" || { echo "run.sh: gradient rules build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_gradient_rules" < /dev/null) > "$RUN/gr.out"; ST=$?
+grep -v '^ok ' "$RUN/gr.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: check_gradient_rules failed"; exit 1; }
+echo "check_gradient_rules ok: $(grep -c '^ok ' "$RUN/gr.out") checks"
+# canonical_dataflow and the semantic hash
+BUILD "$HERE/check_dataflow.vtra" "$RUN/check_dataflow" || { echo "run.sh: dataflow build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_dataflow" < /dev/null) > "$RUN/df.out"; ST=$?
+grep -v '^ok ' "$RUN/df.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: check_dataflow failed"; exit 1; }
+echo "check_dataflow ok: $(grep -c '^ok ' "$RUN/df.out") checks"
+# GRAD and SEMH optional sections
+BUILD "$HERE/check_grad_link.vtra" "$RUN/check_grad_link" || { echo "run.sh: grad link build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_grad_link" < /dev/null) > "$RUN/gl.out"; ST=$?
+grep -v '^ok ' "$RUN/gl.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: check_grad_link failed"; exit 1; }
+echo "check_grad_link ok: $(grep -c '^ok ' "$RUN/gl.out") checks"
+# hex cells (module_hex)
+BUILD "$HERE/check_module_hex.vtra" "$RUN/check_module_hex" || { echo "run.sh: module_hex build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_module_hex" < /dev/null) > "$RUN/mh.out"; ST=$?
+grep -v '^ok ' "$RUN/mh.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: check_module_hex failed"; exit 1; }
+echo "check_module_hex ok: $(grep -c '^ok ' "$RUN/mh.out") checks"
 # revision 2.1 and 2.2: stream form, merge, async pipeline, optional sections, inode structure
 for U in check_stream check_records check_passes; do
     BUILD "$HERE/$U.vtra" "$RUN/$U" || { echo "run.sh: $U build failed"; exit 1; }

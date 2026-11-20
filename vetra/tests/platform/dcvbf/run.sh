@@ -47,3 +47,9 @@ BUILD_RIGOR "$HERE/check_ext.vtra" "$RUN/check_ext" || { echo "run.sh: ext build
 grep -v '^ok ' "$RUN/ext.out"
 [ "$ST" -eq 0 ] || { echo "run.sh: ext checks failed"; exit 1; }
 echo "check_ext ok: $(grep -c '^ok ' "$RUN/ext.out") checks"
+# alternative source forms (RALT, RDER) and the recompile check of every alternative
+BUILD_RIGOR "$HERE/check_alt.vtra" "$RUN/check_alt" || { echo "run.sh: alt build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_alt" < /dev/null) > "$RUN/alt.out"; ST=$?
+grep -v '^ok ' "$RUN/alt.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: alt checks failed"; exit 1; }
+echo "check_alt ok: $(grep -c '^ok ' "$RUN/alt.out") checks"

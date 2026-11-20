@@ -1,0 +1,74 @@
+$lang: 1;
+# alt.vtra : the recompile check for alternative source forms (docs/platform/dcvbf/22 section 5). Every alternative of a function entity is lowered by the front end converter (platform/vdk/frontend,
+# cv_convert); the module is read, calls of small pure functions are inlined, and the semantic hash of the first exported function (platform/vbf/link_passes, canonical_dataflow) must equal the
+# semantic hash recorded in the RALT row.
+#
+#   dcv_alt_hashes(&[uint8] text, uint64 flags, &[uint8] out32, &[uint8] str32) -> int64   the semantic hash and the structure hash of the first exported function
+#   dcv_alt_semantic(&[uint8] text, uint64 flags, &[uint8] out32) -> int64   0 with the hash in out32; ERR_DCV_UNSUPPORTED_FEATURE when the converter refuses the text, the module does not
+#         read, or the function is outside the pure dataflow subset; ERR_DCV_SOURCE_INVALID for an empty text
+#   dcv_alt_recompile(&DcvAlt a, uint64 row) -> int64         0 equal, ERR_DCV_CORE_MISMATCH when the hash differs, the errors of dcv_alt_semantic otherwise
+#   dcv_alt_recompile_all(&DcvAlt a) -> int64                 the first nonzero status of dcv_alt_recompile over every row, 0 when all rows recompile to their recorded hash
+# Not part of the facade of the other packages: a unit that imports it needs --root fe=<vetra>/platform/vdk/frontend.
+
+$import: $sc::hash::digest_sha256;
+$import: $fe::convert;
+$import: $vbf::reader;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::link_passes;
+$import: ../errors;
+$import: ../sections;
+
+$static: VbfModule dcv_ra_mod;
+$static: VbfCont dcv_ra_cont;
+$static: VbfDiag dcv_ra_diag;
+$buf[uint8:8192] dcv_ra_text;
+
+# the structure hash (SHA-256 of the function body bytes as the converter emitted them, before inlining) in str32 and the semantic hash in out32
+$fn:"dcv_alt_hashes"(&[uint8] text, uint64 flags, &[uint8] out32, &[uint8] str32) -> int64 {
+    $var: uint64 fi <- 0;
+    $var: Sha256 sh;
+    $if (text.len == 0 || out32.len < 32 || str32.len < 32) { $ret ERR_DCV_SOURCE_INVALID; }
+    $if (cv_convert(text) != 0 || cv_stat[0] < 64) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+    $if (vbf_read(&dcv_ra_mod, &dcv_ra_cont, cv_out[0:cv_stat[0]], 0, &dcv_ra_diag) != 0) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+    $if (dcv_ra_mod.nexp == 0) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+    $while (fi < dcv_ra_mod.nfn && dcv_ra_mod.fn_uid[fi] != dcv_ra_mod.exports[0]) { fi += 1; }
+    $if (fi >= dcv_ra_mod.nfn) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+    hash_sha256_init(&sh);
+    hash_sha256_update(&sh, "DCValt");
+    hash_sha256_update(&sh, dcv_ra_mod.flow[dcv_ra_mod.fn_at[fi]:dcv_ra_mod.fn_at[fi] + dcv_ra_mod.fn_len[fi]]);
+    hash_sha256_finish(&sh, str32);
+    $if (vbf_cd_prepare(&dcv_ra_mod, &dcv_ra_diag) != 0) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+    $if (vbf_semantic_hash(&dcv_ra_mod, fi, flags, out32, &dcv_ra_diag) != 0) { $ret ERR_DCV_UNSUPPORTED_FEATURE; }
+    $ret 0;
+}
+
+$buf[uint8:32] dcv_ra_unused;
+
+$fn:"dcv_alt_semantic"(&[uint8] text, uint64 flags, &[uint8] out32) -> int64 {
+    $ret dcv_alt_hashes(text, flags, out32, dcv_ra_unused[0:32]);
+}
+
+$fn:"dcv_alt_recompile"(&DcvAlt a, uint64 row) -> int64 {
+    $var: Arr[uint8:32] h;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    st <- dcv_alt_source(a, row, dcv_ra_text[0:8192], &n);
+    $if (st != 0) { $ret st; }
+    st <- dcv_alt_semantic(dcv_ra_text[0:n], a.flags, h[0:32]);
+    $if (st != 0) { $ret st; }
+    $while (k < 32) { $if (h[k] != a.sem[row * 32 + k]) { $ret ERR_DCV_CORE_MISMATCH; } k += 1; }
+    $ret 0;
+}
+
+$fn:"dcv_alt_recompile_all"(&DcvAlt a) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $while (i < a.n) {
+        st <- dcv_alt_recompile(a, i);
+        $if (st != 0) { $ret st; }
+        i += 1;
+    }
+    $ret 0;
+}

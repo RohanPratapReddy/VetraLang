@@ -201,7 +201,9 @@ Kinds below `32` are **core** (they determine generated code); kinds `32` and ab
 | 39 | `DBGI` | inlined frames and variable ranges | no | no | same |
 | 40 | `MACX` | macro expansion records | no | no | same |
 | 41 | `ELNK` | derived edge arrays (call, type, def-use, scope, import graphs; rebuildable, strippable) | no | no | [`26-inode-linked-structure.md`](26-inode-linked-structure.md) Section 3 |
-| 42 to 47 | reserved non-core | assigned by later minors | no | no | |
+| 42 | `GRAD` | function to derivative function links (mode, method, step) | no | no | [`29-float-math-number-theory-and-complex-operations.md`](29-float-math-number-theory-and-complex-operations.md) Section 11 |
+| 43 | `SEMH` | semantic hashes per function (canonical_dataflow) | no | no | same |
+| 44 to 47 | reserved non-core | assigned by later minors | no | no | |
 | 48 to 63 | **DCVBF** (the recoverable variant, [`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md)) | 48 `DCVM`, 49 `DCVW`, 50 `RSRC`, 51 `RMAP`, 52 `RNAM`, 53 `RTRV`, 54 `RLIT`, 55 `RAST`, 56 `RIMP`, 57 `RRES`, 58 `RTX1`, 59 `RTX2`, 60 `RSYM`, 61 `RRNG`, 62 `RTOK`, 63 `RPAR`; defined by the DCVBF set, never by this one ([`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md) Section 3); a plain VBF reader refuses them unless `OPTIONAL` (and a module that carries them declares `DCV`) | no | no | [`2-relation-to-vir-vmar-and-conversions.md`](2-relation-to-vir-vmar-and-conversions.md) Section 10 |
 | 64 to 32767 | reserved | rejected unless `OPTIONAL` | no | no | |
 | 32768 to 65535 | vendor | always `OPTIONAL`; the first 4 payload bytes are a `u32` vendor id (registry **PENDING CONVENTION (R14-VBF2-12)**); ignored by readers that do not know the vendor; hashed in the full hash | no | no | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) Section 5 |
@@ -212,7 +214,7 @@ A module must contain `META`. The canonical writer omits every empty optional se
 
 | Range | Rule |
 | :--- | :--- |
-| kinds 17 to 30, 38, 42 to 47 | reserved; skipped only with `OPTIONAL` |
+| kinds 17 to 30, 38, 44 to 47 | reserved; skipped only with `OPTIONAL` |
 | kinds 48 to 63 | DCVBF only |
 | kinds 64 to 32767 | reserved; skipped only with `OPTIONAL` |
 | kinds 32768 to 65535 | vendor |

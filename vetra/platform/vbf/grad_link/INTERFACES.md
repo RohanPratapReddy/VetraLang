@@ -1,0 +1,3 @@
+# vbf_grad_link: interfaces and conventions
+
+Facade `../grad_link/vpi.vtra` (import `$vbf::grad_link`), parts attach, grad, text, semh; level one; docs/platform/vbf/29 section 11. attach: `vbf_ext_attach(data, kind, payload, out, &n, d)`, `vbf_ext_get(data, kind, out, &n, d)`, `VBF_KIND_GRAD` 42, `VBF_KIND_SEMH` 43. grad: `VbfGrad`, `vbf_grad_clear/add/encode/decode/verify/mark_keep/renumber`, rules V18.10 to V18.14. text: `vbf_grad_text`, `vbf_grad_parse` (V18.15). semh: `VbfSemh`, `vbf_semh_build/encode/decode/check`, rules V18.20, V18.21. Capacity: 256 GRAD rows, 64 SEMH rows. The reader accepts kinds 42 and 43 (`reader/load.vtra`) and skips their content.

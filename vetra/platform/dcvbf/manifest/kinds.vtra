@@ -30,12 +30,16 @@ $const: uint64 DCV_KIND_RRNG <- 61;
 $const: uint64 DCV_KIND_RTOK <- 62;
 $const: uint64 DCV_KIND_RPAR <- 63;
 $const: uint64 DCV_KIND_RLNK <- 64;
+$const: uint64 DCV_KIND_RALT <- 65;
+$const: uint64 DCV_KIND_RDER <- 66;
 $const: uint64 DCV_MINOR_STREAM <- 1;
 $const: uint64 DCV_RF_RSYM <- 16;
 $const: uint64 DCV_RF_RRNG <- 32;
 $const: uint64 DCV_RF_RTOK <- 64;
 $const: uint64 DCV_RF_RPAR <- 128;
 $const: uint64 DCV_RF_RLNK <- 256;
+$const: uint64 DCV_RF_RALT <- 512;
+$const: uint64 DCV_RF_RDER <- 1024;
 $const: uint64 DCV_FEATURE_BIT <- 4096;
 $const: uint64 DCV_MAJOR <- 2;
 $const: uint64 DCV_MINOR <- 0;
@@ -43,7 +47,7 @@ $const: uint64 DCV_DICT_ONE <- 1;
 $const: uint64 DCV_DICT_TWO <- 2;
 
 $fn:"dcv_kind_is_recovery"(uint64 kind) -> bool {
-    $ret kind >= 48 && kind <= 64;
+    $ret kind >= 48 && kind <= 66;
 }
 
 $fn:"dcv_kind_name"(uint64 kind) -> str {
@@ -65,6 +69,8 @@ $fn:"dcv_kind_name"(uint64 kind) -> str {
         $case 62: { $ret "RTOK"; }
         $case 63: { $ret "RPAR"; }
         $case 64: { $ret "RLNK"; }
+        $case 65: { $ret "RALT"; }
+        $case 66: { $ret "RDER"; }
         else: { $ret ""; }
     }
     $ret "";
@@ -80,7 +86,7 @@ $fn:"dcv_extra_hash"(&VbfCont c, &[uint8] data, &[uint8] out) {
     hash_sha256_update(&s, "DCVxtra");
     hash_sha256_update(&s, zero[0:1]);
     $while (k < c.nsec) {
-        $if (c.kind[k] >= 48 && c.kind[k] <= 64 && c.kind[k] != 49) {
+        $if (c.kind[k] >= 48 && c.kind[k] <= 66 && c.kind[k] != 49) {
             vbf_hash_leaf(c.kind[k], c.sopt[k], vbf_cont_payload(c, data, k), leaf[0:32]);
             hash_sha256_update(&s, leaf[0:32]);
         }

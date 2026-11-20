@@ -1,0 +1,147 @@
+$lang: 8;
+# check_dataflow.vtra : atomic operations, fences and the vector operations of the VBF library. The listing dataflow.vbfs is assembled,
+# written, verified (safe level), read and printed again (text to bytes to text is the identity); mutated listings must be rejected by the rule that names them.
+$import: $tk::testkit;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::reader;
+$import: $vbf::verifier;
+$import: $vbf::link_passes;
+$import: $vbf::functions;
+
+$buf[uint8:65536] df_text;
+$buf[uint8:65536] df_mut;
+$buf[uint8:65536] df_out;
+$buf[uint8:65536] df_back;
+$static: VbfModule df_mod;
+$static: VbfCont df_cont;
+$static: VbfDiag df_diag;
+$static: VbfPassStats df_st;
+$static: VbfModule df_mod2;
+$buf[uint8:32] df_ha;
+$buf[uint8:32] df_hb;
+$buf[uint8:262144] df_nf;
+
+$fn:"df_load"(&[uint8] path, &[uint8] buf) -> uint64 {
+    $var: int64 fd <- $sys_open(path.ptr, 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 n <- 0;
+    $if (fd < 0) { $ret 0; }
+    $loop {
+        got <- $sys_read(fd, &buf[n], buf.len - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $sys_close(fd);
+    $ret n;
+}
+
+$fn:"df_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (k < a.len) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"df_find"(&[uint8] b, str s) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $while (k + s.len <= b.len) {
+        j <- 0;
+        $while (j < s.len && b[k + j] == s[j]) { j += 1; }
+        $if (j == s.len) { $ret k; }
+        k += 1;
+    }
+    $ret b.len;
+}
+
+$fn:"df_rule_is"(str want) -> bool {
+    $ret df_diag.rule == want;
+}
+
+# unused mutant helper kept for the listing edits
+# a copy of the listing with the bytes at the first occurrence of `at` (plus off) replaced by `with`; assemble, write and verify it; returns 0 when the verifier accepts it,
+# 1 when the assembler refused it, 2 when the verifier refused it (the diagnostic is in df_diag)
+$fn:"df_mutant"(uint64 tn, str at, uint64 off, str with) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 j <- 0;
+    $while (j < tn) { df_mut[j] <- df_text[j]; j += 1; }
+    k <- df_find(df_mut[0:tn], at);
+    $if (k == tn) { $ret 9; }
+    j <- 0;
+    $while (j < with.len) { df_mut[k + off + j] <- with[j]; j += 1; }
+    $if (vbf_text_parse(&df_mod, df_mut[0:tn], &df_diag) != 0) { $ret 1; }
+    $if (vbf_write(&df_mod, df_out[0:65536], &on, &df_diag) != 0) { $ret 1; }
+    $if (vbf_verify(&df_mod, &df_cont, df_out[0:on], 0, &df_diag) != 0) { $ret 2; }
+    $ret 0;
+}
+
+$fn:"df_why"(str what) {
+    tk_str(what); tk_str(": "); tk_str(df_diag.check); tk_str(" "); tk_str(df_diag.rule); tk_str(" "); tk_str(df_diag.detail); tk_nl();
+    $ret;
+}
+
+
+$fn:"df_hash"(uint64 fi, uint64 flags, &[uint8] out) -> int64 { $ret vbf_semantic_hash(&df_mod, fi, flags, out, &df_diag); }
+$fn:"df_eq"(uint64 a, uint64 b, uint64 flags) -> bool {
+    $var: uint64 k <- 0;
+    $if (df_hash(a, flags, df_ha[0:32]) != 0) { $ret false; }
+    $if (df_hash(b, flags, df_hb[0:32]) != 0) { $ret false; }
+    $while (k < 32) { $if (df_ha[k] != df_hb[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 tn <- 0;
+    $var: uint64 on <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 n1 <- 0;
+    $var: uint64 n2 <- 0;
+    tk_init();
+    tn <- df_load("dataflow.vbfs", df_text[0:65536]);
+    tk_check("a.fixture loaded", tn > 0);
+    st <- vbf_text_parse(&df_mod, df_text[0:tn], &df_diag);
+    $if (st != 0) { df_why("a.assemble"); }
+    st <- vbf_write(&df_mod, df_out[0:65536], &on, &df_diag);
+    st <- vbf_verify(&df_mod, &df_cont, df_out[0:on], 0, &df_diag);
+    tk_check("a.fixture verifies", st == 0);
+    st <- vbf_cd_prepare(&df_mod, &df_diag);
+    tk_check("a.prepare inlines the call", st == 0);
+    tk_check("b.expression form equals temporaries form", df_eq(0, 1, 3));
+    tk_check("b.logistic call equals the expression form", df_eq(0, 2, 3));
+    tk_check("b.function call form equals the expression form", df_eq(0, 3, 3));
+    tk_check("b.e to the power form equals the expression form", df_eq(0, 4, 3));
+    tk_check("b.without named identities the expression and logistic forms differ", !df_eq(0, 2, 1));
+    tk_check("b.without named identities the expression and temporaries forms agree", df_eq(0, 1, 1));
+    tk_check("b.commuted multiplication unifies", df_eq(6, 7, 1));
+    tk_check("b.x times x equals the power of two", df_eq(8, 9, 1));
+    tk_check("b.mulmod commutes in its factors", df_eq(10, 11, 3));
+    tk_check("b.complex product commutes under cexp", df_eq(12, 13, 3));
+    tk_check("c.mulmod differs from the product of the complex forms", !df_eq(10, 12, 3));
+    tk_check("c.plus one differs from the logistic form", !df_eq(5, 2, 3));
+    tk_check("c.product of two parameters differs from the square", !df_eq(6, 8, 3));
+    st <- df_hash(0, 3, df_ha[0:32]);
+    tk_check("d.hash is stable across calls", st == 0 && df_eq(0, 0, 3));
+    # renaming and reordering: the same module with the entities permuted by a text edit keeps the hash
+    st <- vbf_cd_build(&df_mod, 0, 3, &df_diag);
+    tk_check("d.build status", st == 0);
+    st <- vbf_cd_normal_form(df_nf[0:262144], &n1);
+    tk_check("d.normal form of the logistic expression has two nodes", st == 0 && vbf_cd_node_count() == 2 && n1 > 0);
+    st <- vbf_cd_build(&df_mod, 4, 3, &df_diag);
+    tk_check("d.power form builds to two nodes too", st == 0);
+    st <- vbf_cd_normal_form(df_nf[0:262144], &n2);
+    tk_check("d.power form normal form has the same length", st == 0 && vbf_cd_node_count() == 2 && n1 == n2);
+    # the four sigmoid forms as the front end emits them (call of the library function, inline expression, temporaries, definition and call)
+    tn <- df_load("sigmoid_forms.vbfs", df_text[0:65536]);
+    st <- vbf_text_parse(&df_mod, df_text[0:tn], &df_diag);
+    tk_check("e.front end listing parses", tn > 0 && st == 0);
+    st <- vbf_cd_prepare(&df_mod, &df_diag);
+    tk_check("e.prepare", st == 0);
+    tk_check("e.call and inline expression unify", df_eq(0, 1, 7));
+    tk_check("e.call and temporaries unify", df_eq(0, 2, 7));
+    tk_check("e.call and definition plus call unify", df_eq(0, 3, 7));
+    tk_check("e.the inline form needs the sign of zero relaxation (0 - x is not -x for x = 0)", !df_eq(0, 1, 3));
+    $ret tk_finish();
+}

@@ -30,7 +30,7 @@ $fn:"dcv_strip"(&[uint8] data, &[uint8] out, &uint64 n, &VbfDiag d) -> int64 {
     $if (st != 0) { $ret st; }
     $if (vbf_read(&dcv_st_vm, &dcv_st_vc, out[0:*n], 1, &dcv_st_diag) != 0) { $ret ERR_DCV_STRIP_REFUSED; }
     k <- 0;
-    $while (k < dcv_st_vc.nsec) { $if (dcv_st_vc.kind[k] >= 48 && dcv_st_vc.kind[k] <= 64) { $ret ERR_DCV_STRIP_REFUSED; } k += 1; }
+    $while (k < dcv_st_vc.nsec) { $if (dcv_st_vc.kind[k] >= 48 && dcv_st_vc.kind[k] <= 66) { $ret ERR_DCV_STRIP_REFUSED; } k += 1; }
     $if ((dcv_st_vc.req & DCV_FEATURE_BIT) != 0) { $ret ERR_DCV_STRIP_REFUSED; }
     $ret 0;
 }
@@ -39,6 +39,6 @@ $fn:"dcv_is_stripped"(&[uint8] data) -> bool {
     $var: uint64 k <- 0;
     $if (vbf_cont_parse(&dcv_st_vc, data, &dcv_st_diag) != 0) { $ret false; }
     $if ((dcv_st_vc.req & DCV_FEATURE_BIT) != 0) { $ret false; }
-    $while (k < dcv_st_vc.nsec) { $if (dcv_st_vc.kind[k] >= 48 && dcv_st_vc.kind[k] <= 64) { $ret false; } k += 1; }
+    $while (k < dcv_st_vc.nsec) { $if (dcv_st_vc.kind[k] >= 48 && dcv_st_vc.kind[k] <= 66) { $ret false; } k += 1; }
     $ret true;
 }

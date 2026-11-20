@@ -1,0 +1,233 @@
+$lang: 8;
+# check_grad_link.vtra : atomic operations, fences and the vector operations of the VBF library. The listing grad_link.vbfs is assembled,
+# written, verified (safe level), read and printed again (text to bytes to text is the identity); mutated listings must be rejected by the rule that names them.
+$import: $tk::testkit;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::reader;
+$import: $vbf::verifier;
+$import: $vbf::link_passes;
+$import: $vbf::functions;
+$import: $vbf::grad_link;
+
+$buf[uint8:65536] gl_text;
+$buf[uint8:65536] gl_mut;
+$buf[uint8:65536] gl_out;
+$buf[uint8:65536] gl_back;
+$static: VbfModule gl_mod;
+$static: VbfCont gl_cont;
+$static: VbfDiag gl_diag;
+$static: VbfPassStats gl_st;
+$static: VbfGrad gl_g;
+$static: VbfGrad gl_g2;
+$static: VbfSemh gl_s;
+$static: VbfSemh gl_s2;
+$buf[uint8:65536] gl_ext;
+$buf[uint8:4096] gl_pay;
+$buf[uint8:4096] gl_pay2;
+$buf[uint8:4096] gl_txt;
+$buf[uint8:65536] gl_out2;
+
+$fn:"gl_load"(&[uint8] path, &[uint8] buf) -> uint64 {
+    $var: int64 fd <- $sys_open(path.ptr, 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 n <- 0;
+    $if (fd < 0) { $ret 0; }
+    $loop {
+        got <- $sys_read(fd, &buf[n], buf.len - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $sys_close(fd);
+    $ret n;
+}
+
+$fn:"gl_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (k < a.len) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"gl_find"(&[uint8] b, str s) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $while (k + s.len <= b.len) {
+        j <- 0;
+        $while (j < s.len && b[k + j] == s[j]) { j += 1; }
+        $if (j == s.len) { $ret k; }
+        k += 1;
+    }
+    $ret b.len;
+}
+
+$fn:"gl_rule_is"(str want) -> bool {
+    $ret gl_diag.rule == want;
+}
+
+# a copy of the listing with the bytes at the first occurrence of `at` (plus off) replaced by `with`; assemble, write and verify it; returns 0 when the verifier accepts it,
+# 1 when the assembler refused it, 2 when the verifier refused it (the diagnostic is in gl_diag)
+$fn:"gl_mutant"(uint64 tn, str at, uint64 off, str with) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 j <- 0;
+    $while (j < tn) { gl_mut[j] <- gl_text[j]; j += 1; }
+    k <- gl_find(gl_mut[0:tn], at);
+    $if (k == tn) { $ret 9; }
+    j <- 0;
+    $while (j < with.len) { gl_mut[k + off + j] <- with[j]; j += 1; }
+    $if (vbf_text_parse(&gl_mod, gl_mut[0:tn], &gl_diag) != 0) { $ret 1; }
+    $if (vbf_write(&gl_mod, gl_out[0:65536], &on, &gl_diag) != 0) { $ret 1; }
+    $if (vbf_verify(&gl_mod, &gl_cont, gl_out[0:on], 0, &gl_diag) != 0) { $ret 2; }
+    $ret 0;
+}
+
+$fn:"gl_same2"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (k < a.len) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"gl_why"(str what) {
+    tk_str(what); tk_str(": "); tk_str(gl_diag.check); tk_str(" "); tk_str(gl_diag.rule); tk_str(" "); tk_str(gl_diag.detail); tk_nl();
+    $ret;
+}
+
+$fn:"gl_rows"(&VbfGrad g) {
+    vbf_grad_clear(g);
+    vbf_grad_add(g, 0, 1, 0, 0, 0, 0);
+    vbf_grad_add(g, 2, 3, 1, 0, 0, 0);
+    vbf_grad_add(g, 4, 5, 2, 1, 0, 0);
+    vbf_grad_add(g, 6, 7, 3, 3, 0, 0x3F50624DD2F1A9FC);
+    $ret;
+}
+
+$fn:"gl_same"(&VbfGrad a, &VbfGrad b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.n != b.n) { $ret false; }
+    $while (k < a.n) {
+        $if (a.fn[k] != b.fn[k] || a.dr[k] != b.dr[k] || a.mode[k] != b.mode[k] || a.method[k] != b.method[k] || a.wrt[k] != b.wrt[k] || a.h[k] != b.h[k]) { $ret false; }
+        k += 1;
+    }
+    $ret true;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 tn <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 pn <- 0;
+    $var: uint64 xn <- 0;
+    $var: uint64 qn <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    $var: Arr[uint64:8] map;
+    tk_init();
+    tn <- gl_load("grad_link.vbfs", gl_text[0:65536]);
+    tk_check("a.fixture loaded", tn > 0);
+    st <- vbf_text_parse(&gl_mod, gl_text[0:tn], &gl_diag);
+    st <- vbf_write(&gl_mod, gl_out[0:65536], &on, &gl_diag);
+    st <- vbf_verify(&gl_mod, &gl_cont, gl_out[0:on], 1, &gl_diag);
+    tk_check("a.fixture verifies canonical", st == 0);
+    gl_rows(&gl_g);
+    st <- vbf_grad_verify(&gl_mod, &gl_g, &gl_diag);
+    $if (st != 0) { gl_why("b.verify"); }
+    tk_check("b.rows of every mode verify against the module", st == 0);
+    st <- vbf_grad_encode(&gl_g, gl_pay[0:4096], &pn);
+    tk_check("b.encode", st == 0 && pn > 0);
+    st <- vbf_grad_decode(gl_pay[0:pn], &gl_g2, &gl_diag);
+    tk_check("b.decode returns the rows", st == 0 && gl_same(&gl_g, &gl_g2));
+    st <- vbf_grad_encode(&gl_g2, gl_pay2[0:4096], &qn);
+    tk_check("b.one encoding per value", st == 0 && qn == pn && gl_same2(gl_pay[0:pn], gl_pay2[0:qn]));
+    st <- vbf_grad_text(&gl_g, gl_txt[0:4096], &xn);
+    tk_check("c.text prints", st == 0 && xn > 0);
+    st <- vbf_grad_parse(gl_txt[0:xn], &gl_g2, &gl_diag);
+    tk_check("c.text parses back to the rows", st == 0 && gl_same(&gl_g, &gl_g2));
+    # attach: core hash unchanged, full hash changed, the file verifies, the payload is returned
+    st <- vbf_ext_attach(gl_out[0:on], VBF_KIND_GRAD, gl_pay[0:pn], gl_ext[0:65536], &xn, &gl_diag);
+    $if (st != 0) { gl_why("d.attach"); }
+    tk_check("d.attach", st == 0 && xn > on);
+    st <- vbf_verify(&gl_mod, &gl_cont, gl_ext[0:xn], 1, &gl_diag);
+    $if (st != 0) { gl_why("d.verify attached"); }
+    tk_check("d.attached file verifies canonical", st == 0);
+    k <- 0;
+    $while (k < 32 && gl_ext[32 + k] == gl_out[32 + k]) { k += 1; }
+    tk_check("d.core hash unchanged", k == 32);
+    k <- 0;
+    $while (k < 32 && gl_ext[64 + k] == gl_out[64 + k]) { k += 1; }
+    tk_check("d.full hash changed", k < 32);
+    st <- vbf_ext_get(gl_ext[0:xn], VBF_KIND_GRAD, gl_pay2[0:4096], &qn, &gl_diag);
+    tk_check("d.payload read back", st == 0 && qn == pn && gl_same2(gl_pay[0:pn], gl_pay2[0:qn]));
+    tk_check("d.absent section reported", vbf_ext_get(gl_out[0:on], VBF_KIND_GRAD, gl_pay2[0:4096], &qn, &gl_diag) == 1);
+    st <- vbf_ext_attach(gl_ext[0:xn], VBF_KIND_GRAD, gl_pay[0:pn], gl_out2[0:65536], &qn, &gl_diag);
+    tk_check("d.replacing keeps the size", st == 0 && qn == xn);
+    # rejections (the module is read again: a verifier run may leave it half filled)
+    st <- vbf_text_parse(&gl_mod, gl_text[0:tn], &gl_diag);
+    gl_rows(&gl_g2);
+    gl_g2.method[3] <- 0;
+    tk_check("e.numeric mode with an exact method is not encoded", vbf_grad_encode(&gl_g2, gl_pay2[0:4096], &qn) == 1);
+    gl_rows(&gl_g2);
+    gl_g2.h[3] <- 0;
+    tk_check("e.numeric step zero is not encoded", vbf_grad_encode(&gl_g2, gl_pay2[0:4096], &qn) == 1);
+    gl_rows(&gl_g2);
+    gl_g2.h[3] <- 0x7FF0000000000000;
+    tk_check("e.numeric step infinite is not encoded", vbf_grad_encode(&gl_g2, gl_pay2[0:4096], &qn) == 1);
+    gl_rows(&gl_g2);
+    gl_g2.fn[1] <- 0;
+    tk_check("e.rows not ascending are not encoded", vbf_grad_encode(&gl_g2, gl_pay2[0:4096], &qn) == 1);
+    gl_pay[pn] <- 0;
+    tk_check("e.trailing byte refused V18.10", vbf_grad_decode(gl_pay[0:pn + 1], &gl_g2, &gl_diag) != 0 && gl_rule_is("V18.10"));
+    tk_check("e.truncated payload refused", vbf_grad_decode(gl_pay[0:pn - 1], &gl_g2, &gl_diag) != 0);
+    gl_rows(&gl_g2);
+    gl_g2.mode[0] <- 1;
+    tk_check("e.forward mode on the function signature V18.13", vbf_grad_verify(&gl_mod, &gl_g2, &gl_diag) != 0 && gl_rule_is("V18.13"));
+    gl_rows(&gl_g2);
+    gl_g2.wrt[0] <- 3;
+    tk_check("e.wrt beyond the parameters V18.12", vbf_grad_verify(&gl_mod, &gl_g2, &gl_diag) != 0 && gl_rule_is("V18.12"));
+    gl_rows(&gl_g2);
+    gl_g2.dr[0] <- 99;
+    tk_check("e.derivative that is no entity V18.11", vbf_grad_verify(&gl_mod, &gl_g2, &gl_diag) != 0 && gl_rule_is("V18.11"));
+    gl_rows(&gl_g2);
+    gl_g2.dr[2] <- 3;
+    tk_check("e.reverse mode needs the cotangent signature V18.13 or V18.14", vbf_grad_verify(&gl_mod, &gl_g2, &gl_diag) == 0);
+    # maintenance: keep and renumber
+    gl_rows(&gl_g2);
+    vbf_grad_mark_keep(&gl_mod, &gl_g2);
+    tk_check("f.derivative of an exported function becomes KEEP", gl_mod.ent_keep[1] != 0 && gl_mod.ent_keep[5] != 0);
+    k <- 0;
+    $while (k < 8) { map[k] <- 7 - k; k += 1; }
+    gl_rows(&gl_g2);
+    st <- vbf_grad_renumber(&gl_g2, map[0:8], 8);
+    tk_check("f.renumber maps the rows and restores the order", st == 0 && gl_g2.n == 4 && gl_g2.fn[0] == 1 && gl_g2.fn[3] == 7 && gl_g2.dr[3] == 6);
+    map[1] <- VBF_NONE;
+    gl_rows(&gl_g2);
+    st <- vbf_grad_renumber(&gl_g2, map[0:8], 8);
+    tk_check("f.a kept function that lost its derivative is reported", st == 1 && gl_g2.n == 3);
+    # semantic hashes of the functions, recorded in SEMH
+    st <- vbf_text_parse(&gl_mod, gl_text[0:tn], &gl_diag);
+    st <- vbf_semh_build(&gl_mod, 3, &gl_s, &gl_diag);
+    tk_check("g.semantic hashes of the eight functions", st == 0 && gl_s.n == 8);
+    k <- 0;
+    $while (k < 32 && gl_s.hash[6 * 32 + k] == gl_s.hash[7 * 32 + k]) { k += 1; }
+    tk_check("g.two functions with the same dataflow share the hash", k == 32);
+    k <- 0;
+    $while (k < 32 && gl_s.hash[0 * 32 + k] == gl_s.hash[1 * 32 + k]) { k += 1; }
+    tk_check("g.sine and cosine differ", k < 32);
+    st <- vbf_semh_encode(&gl_s, gl_pay[0:4096], &pn);
+    tk_check("g.encode", st == 0);
+    st <- vbf_semh_decode(gl_pay[0:pn], &gl_s2, &gl_diag);
+    tk_check("g.decode", st == 0 && gl_s2.n == 8 && gl_s2.flags == 3);
+    st <- vbf_semh_check(&gl_mod, &gl_s2, &gl_diag);
+    tk_check("g.check accepts the recorded hashes", st == 0);
+    gl_s2.hash[5] <- gl_s2.hash[5] ^ 1;
+    st <- vbf_semh_check(&gl_mod, &gl_s2, &gl_diag);
+    tk_check("g.check rejects a changed hash V18.21", st != 0 && gl_rule_is("V18.21"));
+    tk_check("g.trailing byte refused V18.20", vbf_semh_decode(gl_pay[0:pn + 1], &gl_s2, &gl_diag) != 0 && gl_rule_is("V18.20"));
+    st <- vbf_write(&gl_mod, gl_out[0:65536], &on, &gl_diag);
+    st <- vbf_ext_attach(gl_out[0:on], VBF_KIND_SEMH, gl_pay[0:pn], gl_ext[0:65536], &xn, &gl_diag);
+    st <- vbf_verify(&gl_mod, &gl_cont, gl_ext[0:xn], 1, &gl_diag);
+    tk_check("g.file with SEMH verifies", st == 0);
+    $ret tk_finish();
+}

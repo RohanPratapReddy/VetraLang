@@ -157,6 +157,12 @@ The rules are the tables of [`4-pools-types-and-symbol-tables.md`](4-pools-types
 | V12.23 | vector operands of different types, a result or conversion type of the wrong shape, an index vector whose lanes or lane count do not match |
 | V12.24 | a mask operand that is not the mask type (integer vector of the lane count and width) of the data vector |
 | V12.25 | a `vec.reduce` byte above 13 or a reduction class that differs from the lane class |
+| V12.30 | a float math operation (extension opcodes `160` to `1B7`) whose operand is not a float ([`29`](29-float-math-number-theory-and-complex-operations.md)) |
+| V12.31 | operands of one float math, number theory or complex operation of different types |
+| V12.32 | a number theory operation (`1B8` to `1C4`) whose operand is not an integer |
+| V12.33 | a complex operation whose operand is not `vec(f32, 2)` or `vec(f64, 2)`, or `cmake` operands that are not two equal `f32` or `f64` |
+| V18.10 to V18.15 | `GRAD` section: malformed payload, entity not a function, bad `wrt` or non float type, derivative parameters or result that do not match the mode, text form (document 29 Section 11) |
+| V18.20, V18.21 | `SEMH` section: malformed payload, recorded hash differs from the recomputed one |
 
 **`consts` (check 6), rules `V6.01` to `V6.10`** (implemented by the reader; the `GLOBAL` rows of `ENTY` use `V6.05` and `V6.06`):
 
