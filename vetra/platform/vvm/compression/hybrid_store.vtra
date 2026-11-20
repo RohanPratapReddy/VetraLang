@@ -1,0 +1,122 @@
+$lang: 1;
+# hybrid_store.vtra : the ranked byte store of docs/platform/vvm/18 section 2 over a rank_pack frame (or a raw frame for an empty-alphabet-free corner): build, open, translate, get, decode_slice, count, find.
+#   $struct:CmpStore { &[uint8] image; codec, n, bits, alen, params_off, payload_off }
+#   cmp_hybrid_build(&[uint8] src, &[uint8] dst, mode, &CmpRes r) -> int64      empty src gives a raw frame, else rank_pack (mode 0 tight, 1 aligned)
+#   cmp_hybrid_open(&[uint8] image, &CmpStore s) -> int64                       validates the frame (all of frame.vtra and the codec decoder rules via a full decode into scratch is the caller's choice); codecs other than raw and rank_pack: ERR_CMP_NOT_SCAN_CAPABLE
+#   cmp_hybrid_get(&CmpStore s, i, &CmpRes r) -> int64                          byte at element i in r.n; ERR_CMP_OUT_OF_RANGE
+#   cmp_hybrid_decode_slice(&CmpStore s, start, len, &[uint8] out) -> int64     ERR_CMP_OUT_OF_RANGE when start + len > n, ERR_CMP_DST_TOO_SMALL
+#   cmp_hybrid_translate(&CmpStore s, &[uint8] pat, &[uint8] ids) -> int64      pattern bytes to ids; ERR_CMP_NOT_FOUND when a byte is not in the alphabet (zero matches, no scan)
+#   cmp_hybrid_count(&CmpStore s, &[uint8] pat, &CmpRes r) -> int64             overlapping matches; cmp_hybrid_find(&CmpStore s, &[uint8] pat, &[uint64] out, &CmpRes r) -> int64   offsets (r.n = total matches, out holds at most out.len of them)
+#   cmp_hybrid_save, cmp_hybrid_mount, cmp_hybrid_import_legacy, cmp_hybrid_view: stubs answering ERR_CMP_NOT_IMPLEMENTED
+$import: ./errors;
+$import: ./registry;
+$import: ./frame;
+$import: ./codecs;
+
+$struct:CmpStore { &[uint8] image; uint64 codec; uint64 n; uint64 bits; uint64 alen; uint64 params_off; uint64 payload_off; }
+
+$fn:"cmp_hybrid_build"(&[uint8] src, &[uint8] dst, uint64 mode, &CmpRes r) -> int64 {
+    $if (src.len == 0) { $ret cmp_encode(CMP_C_RAW, 255, 0, src, dst, r); }
+    $ret cmp_encode(CMP_C_RANK_PACK, 255, mode, src, dst, r);
+}
+$fn:"cmp_hybrid_open"(&[uint8] image, &CmpStore s) -> int64 {
+    $var: CmpFrame fr; $var: int64 st <- 0; $var: uint64 a <- 0;
+    st <- cmp_frame_read(image, CMP_MAX_RAW, &fr);
+    $if (st != 0) { $ret st; }
+    s.image <- image; s.codec <- fr.codec; s.n <- fr.raw_len; s.bits <- 0; s.alen <- 0; s.params_off <- fr.params_off; s.payload_off <- fr.payload_off;
+    $if (fr.codec == CMP_C_RAW) { $if (fr.params_len != 0 || fr.payload_len != fr.raw_len) { $ret ERR_CMP_BAD_FRAME; } $ret 0; }
+    $if (fr.codec != CMP_C_RANK_PACK) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
+    $if (fr.params_len < 8) { $ret ERR_CMP_BAD_FRAME; }
+    a <- fr.params_off;
+    $if (cmp_get8(image, a) != 1 || cmp_get8(image, a + 3) != 0) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
+    s.bits <- cmp_get8(image, a + 1); s.alen <- cmp_get32(image, a + 4);
+    $if (s.alen == 0 || s.alen > 65536 || s.bits == 0 || s.bits > 16 || ((s.alen - 1) >&s s.bits) != 0) { $ret ERR_CMP_BAD_FRAME; }
+    $if (fr.params_len != 8 + s.alen || fr.elem_count != fr.raw_len || fr.payload_len != (fr.raw_len * s.bits + 7) >&s 3) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}
+$fn:"cmp_hybrid_id"(&CmpStore s, uint64 i) -> uint64 { $ret cmp_bits_get(s.image, s.payload_off, i * s.bits, s.bits); }
+$fn:"cmp_hybrid_byte"(&CmpStore s, uint64 i) -> uint64 {
+    $var: uint64 id <- 0;
+    $if (s.codec == CMP_C_RAW) { $ret s.image[s.payload_off + i] as uint64; }
+    id <- cmp_hybrid_id(s, i);
+    $if (id >= s.alen) { $ret 256; }
+    $ret s.image[s.params_off + 8 + id] as uint64;
+}
+$fn:"cmp_hybrid_get"(&CmpStore s, uint64 i, &CmpRes r) -> int64 {
+    $var: uint64 b <- 0;
+    $if (i >= s.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    b <- cmp_hybrid_byte(s, i);
+    $if (b > 255) { $ret ERR_CMP_BAD_FRAME; }
+    r.n <- b;
+    $ret 0;
+}
+$fn:"cmp_hybrid_decode_slice"(&CmpStore s, uint64 start, uint64 len, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 b <- 0;
+    $if (start > s.n || len > s.n - start) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (out.len < len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $while (i < len) {
+        b <- cmp_hybrid_byte(s, start + i);
+        $if (b > 255) { $ret ERR_CMP_BAD_FRAME; }
+        out[i] <- b as uint8; i += 1;
+    }
+    $ret 0;
+}
+# raw frames translate to the byte itself; ids is a caller slab of at least pat.len bytes
+$fn:"cmp_hybrid_translate"(&CmpStore s, &[uint8] pat, &[uint8] ids) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 found <- 0;
+    $if (ids.len < pat.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $while (i < pat.len) {
+        $if (s.codec == CMP_C_RAW) { ids[i] <- pat[i]; }
+        $else {
+            k <- 0; found <- 0;
+            $while (k < s.alen) { $if (s.image[s.params_off + 8 + k] == pat[i]) { ids[i] <- k as uint8; found <- 1; k <- s.alen; } k += 1; }
+            $if (found == 0) { $ret ERR_CMP_NOT_FOUND; }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_hybrid_match_at"(&CmpStore s, &[uint8] pat, uint64 at) -> bool {
+    $var: uint64 j <- 0;
+    $while (j < pat.len) { $if (cmp_hybrid_byte(s, at + j) != (pat[j] as uint64)) { $ret false; } j += 1; }
+    $ret true;
+}
+$fn:"cmp_hybrid_find"(&CmpStore s, &[uint8] pat, &[uint64] out, &CmpRes r) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 total <- 0; $var: uint64 j <- 0; $var: uint64 present <- 1; $var: uint64 k <- 0; $var: uint64 hit <- 0;
+    r.n <- 0;
+    $if (pat.len == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (s.codec == CMP_C_RANK_PACK) {
+        # translate once: a byte outside the alphabet means zero matches and no scan
+        j <- 0;
+        $while (j < pat.len && present == 1) {
+            k <- 0; hit <- 0;
+            $while (k < s.alen) { $if (s.image[s.params_off + 8 + k] == pat[j]) { hit <- 1; k <- s.alen; } k += 1; }
+            present <- hit; j += 1;
+        }
+    }
+    $if (present == 0 || pat.len > s.n) { $ret 0; }
+    $while (at + pat.len <= s.n) {
+        $if (cmp_hybrid_match_at(s, pat, at)) {
+            $if (total < out.len) { out[total] <- at; }
+            total += 1;
+        }
+        at += 1;
+    }
+    r.n <- total;
+    $ret 0;
+}
+$fn:"cmp_hybrid_count"(&CmpStore s, &[uint8] pat, &CmpRes r) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 total <- 0;
+    r.n <- 0;
+    $if (pat.len == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $while (at + pat.len <= s.n) {
+        $if (cmp_hybrid_match_at(s, pat, at)) { total += 1; }
+        at += 1;
+    }
+    r.n <- total;
+    $ret 0;
+}
+$fn:"cmp_hybrid_save"(&[uint8] dst) -> int64 { $ret ERR_CMP_NOT_IMPLEMENTED; }
+$fn:"cmp_hybrid_mount"(&[uint8] image) -> int64 { $ret ERR_CMP_NOT_IMPLEMENTED; }
+$fn:"cmp_hybrid_import_legacy"(&[uint8] image) -> int64 { $ret ERR_CMP_NOT_IMPLEMENTED; }
+$fn:"cmp_hybrid_view"(&CmpStore s) -> int64 { $ret ERR_CMP_NOT_IMPLEMENTED; }

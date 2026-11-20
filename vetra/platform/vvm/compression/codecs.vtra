@@ -1,0 +1,286 @@
+$lang: 1;
+# codecs.vtra : the built codecs of docs/platform/vvm/17 section 4: raw, zero, rle, rank_pack (unit one byte on encode, units 1/2/4 on decode, tight and aligned), for_pack (units 1/2/4/8, signed or not), plus bit io.
+#   cmp_encode(codec, dtype, opt, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64     whole frame with checksum into dst, r.n = frame size
+#       opt: rank_pack pack_mode (0 tight, 1 aligned); for_pack unit_bytes | (signed << 8); others ignored
+#   cmp_decode(&[uint8] frame, &[uint8] out, &CmpRes r) -> int64                     validates (frame.vtra order) then decodes; r.n = raw_len; every write is bounded by raw_len
+#   cmp_rle_size(&[uint8] src) -> uint64        payload size of the rle encoder (dry run)
+#   cmp_rank_pack_size(&[uint8] src, mode) -> uint64    frame size of the rank_pack encoder, 0 when src is empty
+#   cmp_bits_get(&[uint8] b, base, pos, n) -> uint64      cmp_bits_put(&[uint8] b, base, pos, n, v)    LSB first bit packing at byte offset base
+$import: ./errors;
+$import: ./registry;
+$import: ./frame;
+
+$buf[uint64:256] cmp_cnt;
+$buf[uint64:256] cmp_rank;
+$buf[uint64:256] cmp_sym;
+
+$fn:"cmp_bits_get"(&[uint8] b, uint64 base, uint64 pos, uint64 n) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 i <- 0; $var: uint64 p <- 0;
+    $while (i < n) {
+        p <- pos + i;
+        v |= ((((b[base + (p >&s 3)] as uint64) >&s (p & 7)) & 1) <&s i);
+        i += 1;
+    }
+    $ret v;
+}
+$fn:"cmp_bits_put"(&[uint8] b, uint64 base, uint64 pos, uint64 n, uint64 v) {
+    $var: uint64 i <- 0; $var: uint64 p <- 0; $var: uint64 at <- 0;
+    $while (i < n) {
+        p <- pos + i; at <- base + (p >&s 3);
+        $if (((v >&s i) & 1) != 0) { b[at] <- ((b[at] as uint64) | (1 <&s (p & 7))) as uint8; }
+        i += 1;
+    }
+    $ret;
+}
+$fn:"cmp_bitlen"(uint64 v) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 x <- v;
+    $while (x != 0) { n += 1; x <- x >&s 1; }
+    $ret n;
+}
+$fn:"cmp_pad_zero"(&[uint8] f, uint64 base, uint64 used_bits, uint64 bytes) -> bool {
+    $var: uint64 p <- used_bits;
+    $while (p < bytes * 8) {
+        $if ((((f[base + (p >&s 3)] as uint64) >&s (p & 7)) & 1) != 0) { $ret false; }
+        p += 1;
+    }
+    $ret true;
+}
+$fn:"cmp_unit_mask"(uint64 unit) -> uint64 {
+    $if (unit >= 8) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret (1 <&s (unit * 8)) - 1;
+}
+$fn:"cmp_unit_get"(&[uint8] b, uint64 off, uint64 unit) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 i <- 0;
+    $while (i < unit) { v |= (b[off + i] as uint64) <&s (i * 8); i += 1; }
+    $ret v;
+}
+$fn:"cmp_unit_put"(&[uint8] b, uint64 off, uint64 unit, uint64 v) {
+    $var: uint64 i <- 0;
+    $while (i < unit) { b[off + i] <- ((v >&s (i * 8)) & 255) as uint8; i += 1; }
+    $ret;
+}
+
+# ---- rle
+$fn:"cmp_rle_run"(&[uint8] s, uint64 i) -> uint64 {
+    $var: uint64 r <- 1;
+    $while (i + r < s.len && r < 130 && s[i + r] == s[i]) { r += 1; }
+    $ret r;
+}
+$fn:"cmp_rle_lit"(&[uint8] s, uint64 i) -> uint64 {
+    $var: uint64 c <- 0;
+    $while (i + c < s.len && c < 128) {
+        $if (i + c + 2 < s.len && s[i + c] == s[i + c + 1] && s[i + c + 1] == s[i + c + 2]) { $ret c; }
+        c += 1;
+    }
+    $ret c;
+}
+$fn:"cmp_rle_size"(&[uint8] s) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 c <- 0;
+    $while (i < s.len) {
+        c <- 0;
+        $if (i + 2 < s.len && s[i] == s[i + 1] && s[i + 1] == s[i + 2]) { c <- cmp_rle_run(s, i); n += 2; }
+        $else { c <- cmp_rle_lit(s, i); n += 1 + c; }
+        i += c;
+    }
+    $ret n;
+}
+$fn:"cmp_rle_encode"(&[uint8] s, &[uint8] d, uint64 at) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 o <- at; $var: uint64 c <- 0; $var: uint64 k <- 0;
+    $while (i < s.len) {
+        $if (i + 2 < s.len && s[i] == s[i + 1] && s[i + 1] == s[i + 2]) {
+            c <- cmp_rle_run(s, i);
+            d[o] <- (128 + c - 3) as uint8; d[o + 1] <- s[i]; o += 2;
+        } $else {
+            c <- cmp_rle_lit(s, i);
+            d[o] <- (c - 1) as uint8; o += 1; k <- 0;
+            $while (k < c) { d[o] <- s[i + k]; o += 1; k += 1; }
+        }
+        i += c;
+    }
+    $ret o - at;
+}
+$fn:"cmp_rle_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
+    $var: uint64 i <- fr.payload_off; $var: uint64 end <- fr.payload_off + fr.payload_len; $var: uint64 o <- 0;
+    $var: uint64 c <- 0; $var: uint64 k <- 0; $var: uint64 cnt <- 0;
+    $if (fr.params_len != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $while (i < end) {
+        c <- f[i] as uint64; i += 1;
+        $if (c < 128) {
+            cnt <- c + 1;
+            $if (i + cnt > end || o + cnt > fr.raw_len) { $ret ERR_CMP_BAD_FRAME; }
+            k <- 0;
+            $while (k < cnt) { out[o + k] <- f[i + k]; k += 1; }
+            i += cnt; o += cnt;
+        } $else {
+            cnt <- c - 128 + 3;
+            $if (i >= end || o + cnt > fr.raw_len) { $ret ERR_CMP_BAD_FRAME; }
+            k <- 0;
+            $while (k < cnt) { out[o + k] <- f[i]; k += 1; }
+            i += 1; o += cnt;
+        }
+    }
+    $if (o != fr.raw_len) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}
+
+# ---- rank_pack
+$fn:"cmp_rank_alphabet"(&[uint8] s) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 best <- 0; $var: uint64 sym <- 0; $var: uint64 alen <- 0;
+    $while (i < 256) { cmp_cnt[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < s.len) { cmp_cnt[s[i] as uint64] += 1; i += 1; }
+    i <- 0;
+    $while (i < 256) { $if (cmp_cnt[i] != 0) { alen += 1; } i += 1; }
+    k <- 0;
+    $while (k < alen) {
+        best <- 256; sym <- 0;
+        $while (sym < 256) {
+            $if (cmp_cnt[sym] != 0 && (best == 256 || cmp_cnt[sym] > cmp_cnt[best])) { best <- sym; }
+            sym += 1;
+        }
+        cmp_rank[best] <- k; cmp_sym[k] <- best; cmp_cnt[best] <- 0;
+        k += 1;
+    }
+    $ret alen;
+}
+$fn:"cmp_rank_bits"(uint64 alen, uint64 mode) -> uint64 {
+    $var: uint64 b <- 1;
+    $if (mode == 1) { $if (alen <= 16) { $ret 4; } $ret 8; }
+    $while ((1 <&s b) < alen) { b += 1; }
+    $ret b;
+}
+$fn:"cmp_rank_pack_size"(&[uint8] s, uint64 mode) -> uint64 {
+    $var: uint64 alen <- 0; $var: uint64 bits <- 0;
+    $if (s.len == 0) { $ret 0; }
+    alen <- cmp_rank_alphabet(s); bits <- cmp_rank_bits(alen, mode);
+    $ret 24 + 8 + alen + ((s.len * bits + 7) >&s 3) + 4;
+}
+$fn:"cmp_rank_pack_encode"(&[uint8] s, &[uint8] d, uint64 mode, &CmpRes r) -> int64 {
+    $var: uint64 alen <- 0; $var: uint64 bits <- 0; $var: uint64 sym <- 0; $var: uint64 pl <- 0; $var: uint64 po <- 0; $var: uint64 i <- 0;
+    $if (s.len == 0 || mode > 1) { $ret ERR_CMP_BAD_PARAMS; }
+    alen <- cmp_rank_alphabet(s); bits <- cmp_rank_bits(alen, mode);
+    pl <- (s.len * bits + 7) >&s 3; po <- 24 + 8 + alen;
+    $if (d.len < po + pl + 4) { $ret ERR_CMP_DST_TOO_SMALL; }
+    cmp_put8(d, 24, 1); cmp_put8(d, 25, bits); cmp_put8(d, 26, mode); cmp_put8(d, 27, 0); cmp_put32(d, 28, alen);
+    sym <- 0;
+    $while (sym < alen) { d[32 + sym] <- cmp_sym[sym] as uint8; sym += 1; }
+    i <- 0;
+    $while (i < pl) { d[po + i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < s.len) { cmp_bits_put(d, po, i * bits, bits, cmp_rank[s[i] as uint64]); i += 1; }
+    $ret cmp_frame_seal(d, CMP_C_RANK_PACK, 255, 1, s.len, s.len, 8 + alen, pl, r);
+}
+$fn:"cmp_rank_pack_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
+    $var: uint64 unit <- 0; $var: uint64 bits <- 0; $var: uint64 mode <- 0; $var: uint64 alen <- 0; $var: uint64 i <- 0; $var: uint64 id <- 0;
+    $var: uint64 a <- fr.params_off; $var: uint64 po <- fr.payload_off;
+    $if (fr.params_len < 8) { $ret ERR_CMP_BAD_FRAME; }
+    unit <- cmp_get8(f, a); bits <- cmp_get8(f, a + 1); mode <- cmp_get8(f, a + 2); alen <- cmp_get32(f, a + 4);
+    $if (cmp_get8(f, a + 3) != 0 || mode > 1 || (unit != 1 && unit != 2 && unit != 4)) { $ret ERR_CMP_BAD_FRAME; }
+    $if (alen == 0 || alen > 65536 || bits == 0 || bits > 16 || ((alen - 1) >&s bits) != 0) { $ret ERR_CMP_BAD_FRAME; }
+    $if (mode == 1 && bits != 4 && bits != 8 && bits != 16) { $ret ERR_CMP_BAD_FRAME; }
+    $if (fr.params_len != 8 + alen * unit || fr.raw_len != fr.elem_count * unit) { $ret ERR_CMP_BAD_FRAME; }
+    $if (fr.payload_len != (fr.elem_count * bits + 7) >&s 3) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cmp_pad_zero(f, po, fr.elem_count * bits, fr.payload_len) == false) { $ret ERR_CMP_BAD_FRAME; }
+    $while (i < fr.elem_count) {
+        id <- cmp_bits_get(f, po, i * bits, bits);
+        $if (id >= alen) { $ret ERR_CMP_BAD_FRAME; }
+        cmp_unit_put(out, i * unit, unit, cmp_unit_get(f, a + 8 + id * unit, unit));
+        i += 1;
+    }
+    $ret 0;
+}
+
+# ---- for_pack
+$fn:"cmp_for_pack_encode"(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
+    $var: uint64 unit <- opt & 255; $var: uint64 sg <- (opt >&s 8) & 1; $var: uint64 sb <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $var: uint64 k <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 bits <- 0; $var: uint64 pl <- 0;
+    $if (unit != 1 && unit != 2 && unit != 4 && unit != 8) { $ret ERR_CMP_UNSUPPORTED_DTYPE; }
+    $if (s.len == 0 || s.len % unit != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (sg != 0) { sb <- 1 <&s (unit * 8 - 1); }
+    n <- s.len // unit; lo <- 0xFFFFFFFFFFFFFFFF; hi <- 0;
+    $while (i < n) {
+        k <- cmp_unit_get(s, i * unit, unit) ^ sb;
+        $if (k < lo) { lo <- k; }
+        $if (k > hi) { hi <- k; }
+        i += 1;
+    }
+    bits <- cmp_bitlen(hi - lo);
+    $if (bits == 0) { bits <- 1; }
+    pl <- (n * bits + 7) >&s 3;
+    $if (d.len < 24 + 12 + pl + 4) { $ret ERR_CMP_DST_TOO_SMALL; }
+    cmp_put8(d, 24, unit); cmp_put8(d, 25, sg); cmp_put8(d, 26, bits); cmp_put8(d, 27, 0);
+    cmp_put32(d, 28, (lo ^ sb) & 0xFFFFFFFF); cmp_put32(d, 32, (lo ^ sb) >&s 32);
+    i <- 0;
+    $while (i < pl) { d[36 + i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) { cmp_bits_put(d, 36, i * bits, bits, (cmp_unit_get(s, i * unit, unit) ^ sb) - lo); i += 1; }
+    $ret cmp_frame_seal(d, CMP_C_FOR_PACK, 255, 1, s.len, n, 12, pl, r);
+}
+$fn:"cmp_for_pack_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
+    $var: uint64 a <- fr.params_off; $var: uint64 po <- fr.payload_off;
+    $var: uint64 unit <- 0; $var: uint64 sg <- 0; $var: uint64 bits <- 0; $var: uint64 base <- 0; $var: uint64 sb <- 0; $var: uint64 mk <- 0;
+    $var: uint64 i <- 0; $var: uint64 key <- 0; $var: uint64 lo <- 0;
+    $if (fr.params_len != 12) { $ret ERR_CMP_BAD_FRAME; }
+    unit <- cmp_get8(f, a); sg <- cmp_get8(f, a + 1); bits <- cmp_get8(f, a + 2);
+    base <- cmp_get32(f, a + 4) | (cmp_get32(f, a + 8) <&s 32);
+    $if ((unit != 1 && unit != 2 && unit != 4 && unit != 8) || sg > 1 || cmp_get8(f, a + 3) != 0 || bits == 0 || bits > 64) { $ret ERR_CMP_BAD_FRAME; }
+    mk <- cmp_unit_mask(unit);
+    $if ((base & mk) != base || fr.raw_len != fr.elem_count * unit) { $ret ERR_CMP_BAD_FRAME; }
+    $if (fr.payload_len != (fr.elem_count * bits + 7) >&s 3 || cmp_pad_zero(f, po, fr.elem_count * bits, fr.payload_len) == false) { $ret ERR_CMP_BAD_FRAME; }
+    $if (sg != 0) { sb <- 1 <&s (unit * 8 - 1); }
+    lo <- base ^ sb;
+    $while (i < fr.elem_count) {
+        key <- lo + cmp_bits_get(f, po, i * bits, bits);
+        $if (key < lo || (key & mk) != key) { $ret ERR_CMP_BAD_FRAME; }
+        cmp_unit_put(out, i * unit, unit, key ^ sb);
+        i += 1;
+    }
+    $ret 0;
+}
+
+# ---- entry points
+$fn:"cmp_encode"(uint64 codec, uint64 dtype, uint64 opt, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 pl <- 0; $var: int64 st <- 0;
+    $if (cmp_codec_known(codec) == false) { $ret ERR_CMP_UNKNOWN_CODEC; }
+    $if (src.len > CMP_MAX_RAW) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    $if (codec == CMP_C_RAW) {
+        $if (dst.len < 28 + src.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+        $while (i < src.len) { dst[24 + i] <- src[i]; i += 1; }
+        $ret cmp_frame_seal(dst, codec, dtype, 1, src.len, src.len, 0, src.len, r);
+    }
+    $if (codec == CMP_C_ZERO) {
+        $while (i < src.len) { $if (src[i] != 0) { $ret ERR_CMP_BAD_PARAMS; } i += 1; }
+        $ret cmp_frame_seal(dst, codec, dtype, 1, src.len, src.len, 0, 0, r);
+    }
+    $if (codec == CMP_C_RLE) {
+        $if (src.len == 0) { $ret ERR_CMP_BAD_PARAMS; }
+        pl <- cmp_rle_size(src);
+        $if (dst.len < 28 + pl) { $ret ERR_CMP_DST_TOO_SMALL; }
+        pl <- cmp_rle_encode(src, dst, 24);
+        $ret cmp_frame_seal(dst, codec, dtype, 1, src.len, src.len, 0, pl, r);
+    }
+    $if (codec == CMP_C_RANK_PACK) { $ret cmp_rank_pack_encode(src, dst, opt, r); }
+    $if (codec == CMP_C_FOR_PACK) { $ret cmp_for_pack_encode(src, dst, opt, r); }
+    $ret ERR_CMP_NOT_IMPLEMENTED;
+}
+$fn:"cmp_decode"(&[uint8] f, &[uint8] out, &CmpRes r) -> int64 {
+    $var: CmpFrame fr; $var: int64 st <- 0; $var: uint64 i <- 0;
+    st <- cmp_frame_read(f, CMP_MAX_RAW, &fr);
+    $if (st != 0) { $ret st; }
+    $if (out.len < fr.raw_len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    r.n <- fr.raw_len;
+    $if (fr.codec == CMP_C_RAW) {
+        $if (fr.params_len != 0 || fr.payload_len != fr.raw_len) { $ret ERR_CMP_BAD_FRAME; }
+        $while (i < fr.raw_len) { out[i] <- f[fr.payload_off + i]; i += 1; }
+        $ret 0;
+    }
+    $if (fr.codec == CMP_C_ZERO) {
+        $if (fr.params_len != 0 || fr.payload_len != 0) { $ret ERR_CMP_BAD_FRAME; }
+        $while (i < fr.raw_len) { out[i] <- 0; i += 1; }
+        $ret 0;
+    }
+    $if (fr.codec == CMP_C_RLE) { $ret cmp_rle_decode(f, &fr, out); }
+    $if (fr.codec == CMP_C_RANK_PACK) { $ret cmp_rank_pack_decode(f, &fr, out); }
+    $if (fr.codec == CMP_C_FOR_PACK) { $ret cmp_for_pack_decode(f, &fr, out); }
+    $ret ERR_CMP_NOT_IMPLEMENTED;
+}

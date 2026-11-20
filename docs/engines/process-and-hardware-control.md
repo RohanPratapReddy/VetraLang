@@ -1,6 +1,7 @@
 # END-TO-END PROCESS LIFECYCLE, HARDWARE TIMERS & CONTROL SIGNALS SPECIFICATION
 
 - **NOTE**: This specification defines the complete process control lifecycle, hardware clock and counter synchronization, peripheral enabling/disabling, interrupt vectors, and embedded tiny-pointer conventions of **Vetra**.
+- **NOTE (controller)**: placement of process and thread work on CPU, GPU or memory tier is decided by the Ring-0 dunder `__vctrl__` (distinct from `__pipeline__`, which only orders and queues, and `__vetragot__`); `$vmem`, user code and engines never name it (`E0801`..`E0808`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden in user-facing code and converted to the `$xxx` form; engine dunders (`__pipeline__`, `__stackpointer__`, ...) appear only in prose here, never in examples.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`); see [`state-machines.md`](../conventions/state-machines.md).
 - **NOTE (execution model)**: Hyper-Async with minimal internal/backend synchronous gates. Every operation in this document is classified `ASYNC` (returns `$handle[T]`, completes through `$intr` / `$intr_cycle`), `SYNC-GATE` (one of: top-half ISR ack, atomic `__pipeline__` slot commit, TLB/page-table commit, capability/ECC trap, constant-time zeroization, strict durability fence), or `COMPUTE` (pure, non-blocking). The classification column appears in every table; the gate inventory is in Section 7.7.

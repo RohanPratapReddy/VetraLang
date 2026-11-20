@@ -1,6 +1,7 @@
 # UNIFIED COMPUTE AND MEMORY: THE UNIFIED MEMORY MODEL
 
 - **NOTE**: Part two of six ([`30-...`](30-unified-compute-and-memory-backend-targets.md) targets). Software-level unified memory: **one virtual address plane (`$vmem`)** over host RAM, device memory, pinned/staging memory and compressed tiers, whatever the hardware (discrete, unified or managed). Builds on [`6-memory-model-vmem-heap-stacks-and-safety.md`](6-memory-model-vmem-heap-stacks-and-safety.md), the compression set ([`16-...`](16-compression-engine-scope-and-layering.md), [`17-...`](17-compression-codec-catalog-and-frame-formats.md), [`18-...`](18-compression-stores-and-selection-policy.md)) and `__vetragot__` ([`../../conventions/dunder-variables-and-special-identifiers.md`](../../conventions/dunder-variables-and-special-identifiers.md) registry row).
+- **NOTE (controller)**: placement and tier choice come from `__vctrl__`; `__vetragot__` executes the residency orders and keeps the directory (doc 32).
 - **NOTE (status)**: DESIGN.
 
 ## Table of Contents

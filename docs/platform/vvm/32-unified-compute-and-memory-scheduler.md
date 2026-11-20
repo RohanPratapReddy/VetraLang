@@ -1,6 +1,6 @@
 # UNIFIED COMPUTE AND MEMORY: THE UNIFIED SCHEDULER
 
-- **NOTE**: Part three of six. The decision layer: which work runs on which processor, what is stored where, what moves when. Decides in `__vetragot__` (policy), executes through `__pipeline__` (mechanism); both Ring-0, engine-private, no user API (registry Sections 4.D and the `__vetragot__` row of [`../../conventions/dunder-variables-and-special-identifiers.md`](../../conventions/dunder-variables-and-special-identifiers.md)). Extends the scheduler of [`7-threading-async-pipelines-and-scheduling.md`](7-threading-async-pipelines-and-scheduling.md) Section 8 from CPU routines to a device set. Targets: [`30-...`](30-unified-compute-and-memory-backend-targets.md); memory: [`31-...`](31-unified-compute-and-memory-model.md); packets: [`33-...`](33-unified-compute-and-memory-command-routing.md).
+- **NOTE**: Part three of six. The decision layer: which work runs on which processor, what is stored where, what moves when. Decides in `__vctrl__` (the controller: every placement and orchestration decision), executes through `__pipeline__` (mechanism) and `__vetragot__` (residency execution and coordination); `__vctrl__` is trigger target bit `2` of `err.vrg`; both Ring-0, engine-private, no user API (registry Sections 4.D and the `__vetragot__` row of [`../../conventions/dunder-variables-and-special-identifiers.md`](../../conventions/dunder-variables-and-special-identifiers.md)). Extends the scheduler of [`7-threading-async-pipelines-and-scheduling.md`](7-threading-async-pipelines-and-scheduling.md) Section 8 from CPU routines to a device set. Targets: [`30-...`](30-unified-compute-and-memory-backend-targets.md); memory: [`31-...`](31-unified-compute-and-memory-model.md); packets: [`33-...`](33-unified-compute-and-memory-command-routing.md).
 - **NOTE (status)**: DESIGN.
 
 ## Table of Contents
@@ -87,7 +87,7 @@ Order of decision (first match wins, all steps async and cacheable by `(fn_hash,
 5. **locality bias** (Section 7).
 6. **tie break**: lowest `thermal` load, then lowest device ordinal.
 
-Output: `PlacementDecision {work_id, device, queue, lanes, prefetch: [extent...], residency: [(extent, state, device)], fused_with}`, signed by `__vetragot__` as accepted (the executor rejects unsigned decisions: `E9924`). Placement caches by key; invalidated by thermal events, device loss, memory pressure or a changed profile.
+Output: `PlacementDecision {work_id, device, queue, lanes, prefetch: [extent...], residency: [(extent, state, device)], fused_with}`, signed by `__vctrl__` as accepted (the executor rejects unsigned decisions: `E9924`). Placement caches by key; invalidated by thermal events, device loss, memory pressure or a changed profile.
 
 # 5. Load Balancing
 
@@ -151,7 +151,7 @@ vllm-class serving ([`../../std/ml-dl/std-dl-vllm-library.md`](../../std/ml-dl/s
 
 # 13. Decision Flow
 
-`submit_graph` (user or loader) -> `__pipeline__` assigns `work_id`s and parks nodes in the waitlist (PB-FCFE, Tarjan dependency check) -> asks `__vetragot__` `decide(batch)` -> receives signed `PlacementDecision`s plus residency commands -> emits `MAP`/`COPY`/`HINT` and `LAUNCH` packets to per-device queues ([`33-...`](33-unified-compute-and-memory-command-routing.md)) -> completion events return to `__pipeline__` -> futures resolve, versions bump, successor nodes become ready. No step blocks.
+`submit_graph` (user or loader) -> `__pipeline__` assigns `work_id`s and parks nodes in the waitlist (PB-FCFE, Tarjan dependency check) -> asks `__vctrl__` `decide(batch)` -> receives signed `PlacementDecision`s plus residency commands -> emits `MAP`/`COPY`/`HINT` and `LAUNCH` packets to per-device queues ([`33-...`](33-unified-compute-and-memory-command-routing.md)) -> completion events return to `__pipeline__` -> futures resolve, versions bump, successor nodes become ready. No step blocks.
 
 ---
 

@@ -23,7 +23,7 @@
 | Layer | Owner | Decides | Executes |
 | :--- | :--- | :--- | :--- |
 | intent | ring-3 `.vtra` code, loader | what work and data exist (task graph, `@place` hints) | nothing |
-| policy | `__vetragot__` | device, queue, residency, prefetch, eviction, fusion, determinism choice | nothing; it only writes **decisions** and the residency directory |
+| policy | `__vctrl__` | device, queue, residency, prefetch, eviction, fusion, determinism choice | nothing; it only writes **decisions** and the residency directory |
 | mechanism | `__pipeline__` | ordering (PB-FCFE), dependency, rate limiting, backpressure, cancellation | builds packets from decisions, owns queues and completions |
 | worker | CPU workers, submitter workers, copy/compile pools | nothing | performs a packet |
 | driver | per-target API ([`30-...`](30-unified-compute-and-memory-backend-targets.md) launch API class) | | device work |
@@ -35,7 +35,7 @@ Invariant: no layer calls a lower layer synchronously across Ring-0; every edge 
 | Queue | Per | Direction | Capacity | Discipline |
 | :--- | :--- | :--- | :-: | :--- |
 | `q_submit` | `__pipeline__` | user/loader to ring0 | 4096 slots | MPSC, atomic slot commit |
-| `q_decide` | `__vetragot__` | pipeline to vetragot | 1024 | batch (up to 64 nodes) |
+| `q_decide` | `__vctrl__` | pipeline to vctrl | 1024 | batch (up to 64 nodes) |
 | `q_cpu.<node>` | NUMA node | to CPU workers | 8192 | per-worker deques plus steal |
 | `q_compute.<dev>.<n>` | device stream | to submitter worker | `max_inflight` x 4 | in-order per stream |
 | `q_copy.<dev>.<n>` | device copy engine | | 256 | in-order |

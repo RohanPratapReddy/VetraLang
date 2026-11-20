@@ -1,0 +1,133 @@
+$lang: 9;
+# cmp_vectors : conformance vectors V1 to V3, V5 to V7 and the negative cases V11 of docs/platform/vvm/22 section 6, round trips of every built codec, the hybrid store queries, the not-implemented stubs, and the corruption sweep (every byte of a frame flipped must be rejected).
+$import: $tk::testkit;
+$import: $vvm::compression::errors;
+$import: $vvm::compression::registry;
+$import: $vvm::compression::frame;
+$import: $vvm::compression::codecs;
+$import: $vvm::compression::select;
+$import: $vvm::compression::hybrid_store;
+$import: $vvm::compression::succinct_store;
+$import: $vvm::compression::stubs;
+$buf[uint8:8192] src;
+$buf[uint8:8192] enc;
+$buf[uint8:8192] dec;
+$buf[uint8:64] bits;
+$buf[uint8:64] pat;
+$buf[uint64:16] offs;
+$static: CmpRes r;
+$static: CmpStore st;
+
+$fn:"fill"(&[uint8] b, str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { b[i] <- s[i]; i += 1; }
+    $ret s.len;
+}
+$fn:"same"(&[uint8] a, &[uint8] b, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"round_trip"(uint64 codec, uint64 opt, uint64 n) -> bool {
+    $var: uint64 flen <- 0;
+    $if (cmp_encode(codec, 255, opt, src[0:n], enc[0:8192], &r) != 0) { $ret false; }
+    flen <- r.n;
+    $if (cmp_decode(enc[0:flen], dec[0:8192], &r) != 0) { $ret false; }
+    $ret r.n == n && same(src[0:8192], dec[0:8192], n);
+}
+$fn:"sweep"(uint64 flen) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 ok <- 0; $var: uint64 save <- 0;
+    $while (i < flen) {
+        save <- enc[i] as uint64; enc[i] <- (save ^ 1) as uint8;
+        $if (cmp_decode(enc[0:flen], dec[0:8192], &r) != 0) { ok += 1; }
+        enc[i] <- save as uint8; i += 1;
+    }
+    $ret ok;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 flen <- 0; $var: uint64 save <- 0;
+    tk_init();
+    # V1 raw
+    n <- fill(src[0:8192], "abc");
+    tk_check("raw_encode", cmp_encode(CMP_C_RAW, 255, 0, src[0:n], enc[0:8192], &r) == 0 && r.n == 31);
+    tk_hexbytes(enc[0:31]); tk_nl();
+    tk_check("raw_decode", cmp_decode(enc[0:31], dec[0:8192], &r) == 0 && r.n == 3 && same(src[0:8192], dec[0:8192], 3));
+    tk_check("raw_sweep", sweep(31) == 31);
+    tk_check("raw_dst_too_small", cmp_decode(enc[0:31], dec[0:2], &r) == ERR_CMP_DST_TOO_SMALL);
+    # V11 on V1
+    save <- enc[0] as uint64; enc[0] <- 0;
+    tk_check("bad_magic", cmp_decode(enc[0:31], dec[0:8192], &r) == ERR_CMP_BAD_FRAME);
+    enc[0] <- save as uint8;
+    enc[24] <- 0x62;
+    tk_check("payload_flip_checksum", cmp_decode(enc[0:31], dec[0:8192], &r) == ERR_CMP_CHECKSUM_MISMATCH);
+    enc[24] <- 0x61;
+    enc[5] <- 22; cmp_put32(enc[0:31], 27, cmp_crc(enc[0:27]));
+    tk_check("unknown_codec", cmp_decode(enc[0:31], dec[0:8192], &r) == ERR_CMP_UNKNOWN_CODEC);
+    enc[5] <- 0;
+    cmp_put32(enc[0:31], 8, 67108865); cmp_put32(enc[0:31], 27, cmp_crc(enc[0:27]));
+    tk_check("output_limit", cmp_decode(enc[0:31], dec[0:8192], &r) == ERR_CMP_OUTPUT_LIMIT);
+    tk_check("truncated", cmp_decode(enc[0:20], dec[0:8192], &r) == ERR_CMP_BAD_FRAME && cmp_decode(enc[0:30], dec[0:8192], &r) == ERR_CMP_BAD_FRAME);
+    # V2 zero
+    i <- 0; $while (i < 4096) { src[i] <- 0; i += 1; }
+    tk_check("zero_encode", cmp_encode(CMP_C_ZERO, 255, 0, src[0:4096], enc[0:8192], &r) == 0 && r.n == 28);
+    tk_hexbytes(enc[0:28]); tk_nl();
+    tk_check("zero_round_trip", round_trip(CMP_C_ZERO, 0, 4096));
+    src[7] <- 1;
+    tk_check("zero_rejects_nonzero", cmp_encode(CMP_C_ZERO, 255, 0, src[0:4096], enc[0:8192], &r) == ERR_CMP_BAD_PARAMS);
+    # V3 rank_pack
+    n <- fill(src[0:8192], "abracadabra");
+    tk_check("rank_pack_encode", cmp_encode(CMP_C_RANK_PACK, 255, 0, src[0:n], enc[0:8192], &r) == 0 && r.n == 46);
+    tk_hexbytes(enc[0:46]); tk_nl();
+    tk_check("rank_pack_round_trip", round_trip(CMP_C_RANK_PACK, 0, 11) && round_trip(CMP_C_RANK_PACK, 1, 11));
+    tk_check("rank_pack_aligned_nibble", cmp_encode(CMP_C_RANK_PACK, 255, 1, src[0:n], enc[0:8192], &r) == 0);
+    tk_hexbytes(enc[37:43]); tk_nl();
+    cmp_encode(CMP_C_RANK_PACK, 255, 0, src[0:n], enc[0:8192], &r);
+    tk_check("rank_pack_sweep", sweep(46) == 46);
+    cmp_put32(enc[0:46], 28, 6); cmp_put32(enc[0:46], 42, cmp_crc(enc[0:42]));
+    tk_check("alphabet_len_mismatch", cmp_decode(enc[0:46], dec[0:8192], &r) == ERR_CMP_BAD_FRAME);
+    cmp_encode(CMP_C_RANK_PACK, 255, 0, src[0:n], enc[0:8192], &r);
+    enc[37] <- 0x8d; enc[38] <- 0x2b; cmp_put32(enc[0:46], 42, cmp_crc(enc[0:42]));
+    tk_check("id_beyond_alphabet", cmp_decode(enc[0:46], dec[0:8192], &r) == ERR_CMP_BAD_FRAME);
+    # V5 rle
+    src[0] <- 0x61; src[1] <- 0x61; src[2] <- 0x61; src[3] <- 0x61; src[4] <- 0x61; src[5] <- 0x62; src[6] <- 0x63;
+    tk_check("rle_encode", cmp_encode(CMP_C_RLE, 255, 0, src[0:7], enc[0:8192], &r) == 0 && r.n == 33);
+    tk_hexbytes(enc[24:29]); tk_nl();
+    tk_check("rle_round_trip", round_trip(CMP_C_RLE, 0, 7));
+    i <- 0; $while (i < 300) { src[i] <- (i // 7) as uint8; i += 1; }
+    i <- 100; $while (i < 260) { src[i] <- 9; i += 1; }
+    tk_check("rle_long_runs", round_trip(CMP_C_RLE, 0, 300));
+    # V6 for_pack
+    src[0] <- 100; src[1] <- 101; src[2] <- 103; src[3] <- 106; src[4] <- 110;
+    tk_check("for_pack_encode", cmp_encode(CMP_C_FOR_PACK, 255, 1, src[0:5], enc[0:8192], &r) == 0 && r.n == 43);
+    tk_hexbytes(enc[24:39]); tk_nl();
+    tk_check("for_pack_round_trip", round_trip(CMP_C_FOR_PACK, 1, 5));
+    i <- 0; $while (i < 64) { src[i] <- (i * 37 + 5) as uint8; i += 1; }
+    tk_check("for_pack_wide_and_signed", round_trip(CMP_C_FOR_PACK, 2, 64) && round_trip(CMP_C_FOR_PACK, 4, 64) && round_trip(CMP_C_FOR_PACK, 8, 64) && round_trip(CMP_C_FOR_PACK, 258, 64) && round_trip(CMP_C_FOR_PACK, 264, 64));
+    tk_check("for_pack_bad_unit", cmp_encode(CMP_C_FOR_PACK, 255, 3, src[0:6], enc[0:8192], &r) == ERR_CMP_UNSUPPORTED_DTYPE);
+    # V7 bitvector bits
+    bits[0] <- 0x8d; bits[1] <- 1;
+    tk_check("succinct_rank_select", cmp_succinct_rank(bits[0:2], 9, 9) == 5 && cmp_succinct_rank(bits[0:2], 9, 5) == 3 && cmp_succinct_select(bits[0:2], 9, 2, &r) == 0 && r.n == 3 && cmp_succinct_select(bits[0:2], 9, 5, &r) == ERR_CMP_NOT_FOUND);
+    # selection
+    n <- fill(src[0:8192], "abracadabra");
+    tk_check("select_small_is_raw", cmp_select(src[0:n], &r) == 0 && r.n == CMP_C_RAW);
+    i <- 0; $while (i < 4000) { src[i] <- 0x61 + ((i // 50) % 5) as uint8; i += 1; }
+    tk_check("select_runs", cmp_select(src[0:4000], &r) == 0 && r.n == CMP_C_RLE);
+    # hybrid store
+    n <- fill(src[0:8192], "abracadabra");
+    tk_check("hybrid_build_open", cmp_hybrid_build(src[0:n], enc[0:8192], 0, &r) == 0 && r.n == 46 && cmp_hybrid_open(enc[0:46], &st) == 0 && st.bits == 3 && st.alen == 5);
+    n <- fill(pat[0:64], "abra");
+    tk_check("hybrid_count_find", cmp_hybrid_count(&st, pat[0:n], &r) == 0 && r.n == 2 && cmp_hybrid_find(&st, pat[0:n], offs[0:16], &r) == 0 && r.n == 2 && offs[0] == 0 && offs[1] == 7);
+    n <- fill(pat[0:64], "aa");
+    tk_check("hybrid_no_overlap_match", cmp_hybrid_count(&st, pat[0:n], &r) == 0 && r.n == 0);
+    n <- fill(pat[0:64], "abz");
+    tk_check("hybrid_untranslatable", cmp_hybrid_find(&st, pat[0:n], offs[0:16], &r) == 0 && r.n == 0 && cmp_hybrid_translate(&st, pat[0:n], bits[0:64]) == ERR_CMP_NOT_FOUND);
+    tk_check("hybrid_slice", cmp_hybrid_decode_slice(&st, 4, 4, dec[0:8192]) == 0 && dec[0] == 0x63 && dec[1] == 0x61 && dec[2] == 0x64 && dec[3] == 0x61);
+    tk_check("hybrid_bounds", cmp_hybrid_decode_slice(&st, 8, 4, dec[0:8192]) == ERR_CMP_OUT_OF_RANGE && cmp_hybrid_get(&st, 11, &r) == ERR_CMP_OUT_OF_RANGE && cmp_hybrid_get(&st, 4, &r) == 0 && r.n == 0x63);
+    n <- fill(pat[0:64], "a");
+    tk_check("hybrid_overlap_count", cmp_hybrid_count(&st, pat[0:n], &r) == 0 && r.n == 5);
+    # registry, errors, stubs
+    tk_check("error_names_and_band", cmp_error_name(ERR_CMP_NOT_IMPLEMENTED).len == 23 && ERR_CMP_UNKNOWN_CODEC == 8380 && ERR_CMP_NOT_IMPLEMENTED == 8399 && cmp_error_to_library(ERR_CMP_BAD_FRAME) == 8862 && cmp_error_to_library(ERR_CMP_TAMPER) == ERR_CMP_TAMPER);
+    tk_check("stubs_not_implemented", cmp_rans_encode(src[0:4], enc[0:64], &r) == ERR_CMP_NOT_IMPLEMENTED && cmp_encode(14, 255, 0, src[0:4], enc[0:64], &r) == ERR_CMP_NOT_IMPLEMENTED && cmp_encode(22, 255, 0, src[0:4], enc[0:64], &r) == ERR_CMP_UNKNOWN_CODEC);
+    $ret tk_finish();
+}

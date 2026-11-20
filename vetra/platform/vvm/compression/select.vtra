@@ -1,0 +1,21 @@
+$lang: 1;
+# select.vtra : selection policy over the built byte codecs (docs/platform/vvm/18 section 5, subset): smallest frame among zero, raw, rle and rank_pack; ties go to the lower codec id.
+#   cmp_select(&[uint8] src, &CmpRes r) -> int64     r.n = codec id, r.aux = codec option (rank_pack mode); empty input selects raw
+$import: ./errors;
+$import: ./registry;
+$import: ./frame;
+$import: ./codecs;
+
+$fn:"cmp_select"(&[uint8] src, &CmpRes r) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 zero <- 1; $var: uint64 best <- 28 + src.len; $var: uint64 sz <- 0;
+    r.n <- CMP_C_RAW; r.aux <- 0;
+    $if (src.len == 0) { $ret 0; }
+    $if (src.len > CMP_MAX_RAW) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    $while (i < src.len && zero == 1) { $if (src[i] != 0) { zero <- 0; } i += 1; }
+    $if (zero == 1) { r.n <- CMP_C_ZERO; $ret 0; }
+    sz <- 28 + cmp_rle_size(src);
+    $if (sz < best) { best <- sz; r.n <- CMP_C_RLE; }
+    sz <- cmp_rank_pack_size(src, 0);
+    $if (sz < best) { best <- sz; r.n <- CMP_C_RANK_PACK; r.aux <- 0; }
+    $ret 0;
+}

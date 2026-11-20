@@ -1,0 +1,93 @@
+$lang: 1;
+# registry.vtra : codec catalog of docs/platform/vvm/17 section 3 as a table function set (id, name, class, scan, lossy, ratio, built) and the limits of section 9.
+#   cmp_codec_known(id) -> bool        id in the catalog (reserved ids are unknown)
+#   cmp_codec_name(id) -> str          "" when unknown
+#   cmp_codec_scan(id) -> bool         cmp_codec_lossy(id) -> bool      cmp_codec_ratio(id) -> uint64 (0 = exempt)
+#   cmp_codec_built(id) -> bool        true for the codecs this module implements (raw zero rle rank_pack for_pack); the others answer ERR_CMP_NOT_IMPLEMENTED
+#   cmp_codec_provider_register(id) -> int64     provider hook for extension codecs: ERR_CMP_NOT_IMPLEMENTED
+$import: ./errors;
+
+$const: uint64 CMP_C_RAW <- 0;
+$const: uint64 CMP_C_ZERO <- 1;
+$const: uint64 CMP_C_RLE <- 2;
+$const: uint64 CMP_C_RANK_PACK <- 3;
+$const: uint64 CMP_C_FOR_PACK <- 4;
+$const: uint64 CMP_C_BITVECTOR <- 7;
+$const: uint64 CMP_MAX_RAW <- 67108864;
+
+$fn:"cmp_codec_name"(uint64 id) -> str {
+    $switch (id) {
+        $case 0: { $ret "raw"; }
+        $case 1: { $ret "zero"; }
+        $case 2: { $ret "rle"; }
+        $case 3: { $ret "rank_pack"; }
+        $case 4: { $ret "for_pack"; }
+        $case 5: { $ret "delta_pack"; }
+        $case 6: { $ret "codebook"; }
+        $case 7: { $ret "bitvector"; }
+        $case 8: { $ret "sparse_bitmask"; }
+        $case 9: { $ret "byte_shuffle"; }
+        $case 10: { $ret "xor_stride"; }
+        $case 11: { $ret "soa_split"; }
+        $case 12: { $ret "token_rank"; }
+        $case 13: { $ret "repair_grammar"; }
+        $case 14: { $ret "rans"; }
+        $case 15: { $ret "chain"; }
+        $case 16: { $ret "lz_four"; }
+        $case 17: { $ret "zstd"; }
+        $case 18: { $ret "deflate"; }
+        $case 19: { $ret "snappy"; }
+        $case 20: { $ret "lzma"; }
+        $case 21: { $ret "bzip_two"; }
+        $case 24: { $ret "vlz"; }
+        $case 32: { $ret "wavelet_matrix"; }
+        $case 33: { $ret "fm_index"; }
+        $case 34: { $ret "louds"; }
+        $case 35: { $ret "csr_delta"; }
+        $case 48: { $ret "quant_block"; }
+        $case 49: { $ret "quant_outlier"; }
+        $case 50: { $ret "quant_codebook"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+$fn:"cmp_codec_known"(uint64 id) -> bool { $ret cmp_codec_name(id).len != 0; }
+$fn:"cmp_codec_scan"(uint64 id) -> bool {
+    $if (id <= 4 && id != 2) { $ret true; }
+    $if (id == 7 || id == 8 || id == 12) { $ret true; }
+    $if (id >= 32 && id <= 35) { $ret true; }
+    $if (id >= 48 && id <= 50) { $ret true; }
+    $ret false;
+}
+$fn:"cmp_codec_lossy"(uint64 id) -> bool { $ret id >= 48 && id <= 50; }
+$fn:"cmp_codec_ratio"(uint64 id) -> uint64 {
+    $switch (id) {
+        $case 0: { $ret 1; }
+        $case 1: { $ret 0; }
+        $case 2: { $ret 65; }
+        $case 3: { $ret 8; }
+        $case 4: { $ret 64; }
+        $case 5: { $ret 64; }
+        $case 6: { $ret 64; }
+        $case 7: { $ret 8; }
+        $case 8: { $ret 64; }
+        $case 12: { $ret 16; }
+        $case 13: { $ret 256; }
+        $case 14: { $ret 64; }
+        $case 16: { $ret 255; }
+        $case 17: { $ret 1024; }
+        $case 18: { $ret 1032; }
+        $case 19: { $ret 64; }
+        $case 20: { $ret 1024; }
+        $case 21: { $ret 1024; }
+        $case 24: { $ret 1024; }
+        $case 32: { $ret 8; }
+        $case 48: { $ret 16; }
+        $case 49: { $ret 16; }
+        $case 50: { $ret 32; }
+        else: { $ret 1048576; }
+    }
+    $ret 1048576;
+}
+$fn:"cmp_codec_built"(uint64 id) -> bool { $ret id <= 4; }
+$fn:"cmp_codec_provider_register"(uint64 id) -> int64 { $ret ERR_CMP_NOT_IMPLEMENTED; }

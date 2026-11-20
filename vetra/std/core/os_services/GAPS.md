@@ -12,3 +12,4 @@
 | 9 error model | done | statuses 0 to 6 |
 | 10 decisions | informative | |
 | 12 tests | subset | smoke in `tests/stdlib/os_sys/os_services`; needed later: golden tables on both path styles, commonpath with many paths, url round trips with UNC, constants census |
+| real system calls | subset (Linux x86_64) | `sys_linux`: files, mmap/munmap/mprotect, fork/exec/wait/kill, sockets, clock_gettime, signals (default or ignore), getrandom; other targets answer ERR_OS_UNSUPPORTED_PLATFORM; a user signal handler needs a restorer stub, not built; stat, getdents, chown, utime, statfs not wired |

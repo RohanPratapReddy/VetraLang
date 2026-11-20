@@ -18,12 +18,14 @@ $lang: 1;
 #   fs_dirent_next(&[uint8] buf, uint64 total, &uint64 at, &uint64 kind, &str name) -> bool     iterate the entry records
 #   fs_environ_get(&[uint8] blob, uint64 len, str name, &str value) -> bool, fs_getenv(str name, &[uint8] out, &uint64 n) -> int64 (reads /proc/self/environ)
 #   fs_random_fill(&[uint8] dst) -> int64                  bytes from /dev/urandom
-#   stubs (IO_E_NOSYS): fs_symlink, fs_hard_link, fs_read_link, fs_canonicalize_native, fs_set_permissions, fs_set_times, fs_set_owner, fs_space, fs_sync_all, fs_sync_dir, fs_lock
+#   real Linux x86_64 calls (through os_services sys_linux): fs_symlink, fs_hard_link, fs_read_link, fs_set_permissions, fs_sync_all (fsync), fs_lock (flock operation in mode)
+#   stubs (IO_E_NOSYS): fs_canonicalize_native, fs_set_times, fs_set_owner, fs_space, fs_sync_dir
 
 $import: $stdlib::io::errors;
 $import: $stdlib::io::raw;
 $import: $stdlib::io::stream;
 $import: ./errors;
+$import: $stdlib::os_services;
 
 $const: uint64 FS_CAP_MKDIR <- 1;
 $const: uint64 FS_CAP_RMDIR <- 2;
@@ -273,14 +275,43 @@ $fn:"fs_random_fill"(&[uint8] dst) -> int64 {
     $ret 0;
 }
 
-$fn:"fs_symlink"(str target, str link) -> int64 { $ret IO_E_NOSYS; }
-$fn:"fs_hard_link"(str original, str link) -> int64 { $ret IO_E_NOSYS; }
-$fn:"fs_read_link"(str link, &[uint8] out, &uint64 n) -> int64 { *n <- 0; $ret IO_E_NOSYS; }
+$fn:"fs_two_paths"(str a, str b, &[uint8] fa, &[uint8] fb) -> int64 {
+    $var: int64 r <- io_cstr(fa, a);
+    $if (r != 0) { $ret r; }
+    $ret io_cstr(fb, b);
+}
+$fn:"fs_symlink"(str target, str link) -> int64 {
+    $var: Arr[uint8:4096] fa; $var: Arr[uint8:4096] fb;
+    $var: int64 r <- fs_two_paths(target, link, fa[0:4096], fb[0:4096]);
+    $if (r != 0) { $ret r; }
+    $ret os_sys_symlink(fa[0:4096], fb[0:4096]);
+}
+$fn:"fs_hard_link"(str original, str link) -> int64 {
+    $var: Arr[uint8:4096] fa; $var: Arr[uint8:4096] fb;
+    $var: int64 r <- fs_two_paths(original, link, fa[0:4096], fb[0:4096]);
+    $if (r != 0) { $ret r; }
+    $ret os_sys_link(fa[0:4096], fb[0:4096]);
+}
+$fn:"fs_read_link"(str link, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], link);
+    *n <- 0;
+    $if (r != 0) { $ret r; }
+    r <- os_sys_readlink(fa[0:4096], out);
+    $if (r < 0) { $ret r; }
+    *n <- r as uint64;
+    $ret 0;
+}
 $fn:"fs_canonicalize_native"(str path, &[uint8] out, &uint64 n) -> int64 { *n <- 0; $ret IO_E_NOSYS; }
-$fn:"fs_set_permissions"(str path, uint64 mode) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_set_permissions"(str path, uint64 mode) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $ret os_sys_chmod(fa[0:4096], mode);
+}
 $fn:"fs_set_times"(str path, uint64 atime_ns, uint64 mtime_ns) -> int64 { $ret IO_E_NOSYS; }
 $fn:"fs_set_owner"(str path, uint64 uid, uint64 gid) -> int64 { $ret IO_E_NOSYS; }
 $fn:"fs_space"(str path, &uint64 capacity, &uint64 free) -> int64 { *capacity <- 0; *free <- 0; $ret IO_E_NOSYS; }
-$fn:"fs_sync_all"(&IoFile f) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_sync_all"(&IoFile f) -> int64 { $ret os_sys_fsync(f.fd); }
 $fn:"fs_sync_dir"(str path) -> int64 { $ret IO_E_NOSYS; }
-$fn:"fs_lock"(&IoFile f, uint64 mode) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_lock"(&IoFile f, uint64 mode) -> int64 { $ret os_sys_flock(f.fd, mode); }

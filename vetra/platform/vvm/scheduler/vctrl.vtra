@@ -9,6 +9,7 @@ $lang: 1;
 #   vctrl_node_clear(&WorkNode n), vctrl_node_in(&WorkNode n, uint64 i, ext, bytes)
 #   vctrl_sign(&Vctrl v, &Decision d), vctrl_signed_ok(&Vctrl v, &Decision d) -> bool
 #   vctrl_dev_* accessors of the per device words, vctrl_note_launch / vctrl_note_done keep inflight
+#   vctrl_dunder_name, vctrl_listens(targets), vctrl_on_trigger(&Vctrl v, targets, action, device) -> int64, vctrl_trigger_before(pa, pb): `__vctrl__` as trigger target bit 2 of err.vrg
 $import: $vvm::routing::ids;
 $import: $vvm::routing::ring0;
 $import: $sc::hash;
@@ -241,3 +242,22 @@ $fn:"vctrl_place"(&Vctrl v, &WorkNode n, &Decision d) -> int64 {
 # the decision signature binds (work_id, device, queue, epoch) under the controller key (routing/ring0 r0_sign); the executor rejects a missing or stale one (E9924)
 $fn:"vctrl_sign"(&Vctrl v, &Decision d) { d.sig <- r0_sign(d.work_id, d.device, d.queue, d.epoch, v.key); $ret; }
 $fn:"vctrl_signed_ok"(&Vctrl v, &Decision d) -> bool { $ret r0_executor_accept(d.sig, d.work_id, d.device, d.queue, d.epoch, v.key, v.epoch) == UC_OK; }
+
+# the dunder face of the controller: `__vctrl__` is trigger target bit 2 of err.vrg (docs/platform/vre/10, trigger_targets: 8 pipeline, 4 vetragot, 2 vctrl).
+#   vctrl_dunder_name() -> &[uint8]; vctrl_listens(targets) -> bool (bit 2 set); vctrl_on_trigger(&Vctrl v, targets, action, device) -> int64
+#   action values of default_action/trigger_action: 1 recover (the device may be used again), 2 abort_routine and 6 escalate (the device is taken out of placement),
+#   others leave the state alone; the result is 0 when this controller ignores the error (bit clear) and 1 when it reacted. Reactions of several queued errors are
+#   ordered by trigger_priority, highest first, by the caller (vctrl_trigger_before).
+$const: uint64 VC_TRIG_PIPELINE <- 8;
+$const: uint64 VC_TRIG_VETRAGOT <- 4;
+$const: uint64 VC_TRIG_VCTRL <- 2;
+$fn:"vctrl_dunder_name"() -> &[uint8] { $ret "__vctrl__"; }
+$fn:"vctrl_listens"(uint64 targets) -> bool { $ret (targets & VC_TRIG_VCTRL) != 0; }
+$fn:"vctrl_trigger_before"(uint64 priority_a, uint64 priority_b) -> bool { $ret priority_a > priority_b; }
+$fn:"vctrl_on_trigger"(&Vctrl v, uint64 targets, uint64 action, uint64 device) -> int64 {
+    $if (!vctrl_listens(targets)) { $ret 0; }
+    $if (device >= v.ndev) { $ret 1; }
+    $if (action == 1) { v.state[device * VC_WORDS + 3] <- 0; }
+    $if (action == 2 || action == 6) { vctrl_dev_set_lost(v, device); }
+    $ret 1;
+}
