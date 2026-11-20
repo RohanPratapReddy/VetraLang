@@ -1,0 +1,15 @@
+#!/bin/sh
+# lower_listing.sh LISTING BINDINGS OUTPUT_ELF : lower a VBF text listing (with its bindings text) to an executable of the target. Environment: LOWER (lower_file binary), TARGET (kit directory name,
+# default x86_64_linux_gnu). Exit status: 0, 2 on a lowering refusal (the line "err CODE MESSAGE" on standard error).
+# DICT_DIR overrides the dictionary folder (catalog.table and the target folders).
+HERE=$(cd "$(dirname "$0")" && pwd)
+VETRA=$(cd "$HERE/../../../.." && pwd)
+DD=${DICT_DIR:-$VETRA/platform/vdk/dictionary}
+TARGET=${TARGET:-x86_64_linux_gnu}
+[ "$#" -eq 3 ] || { echo "usage: lower_listing.sh LISTING BINDINGS OUTPUT" >&2; exit 64; }
+[ -f "$DD/$TARGET/dictionary.table" ] || { echo "err 9344 no dictionary.table for $TARGET (tools/dictionary/build_all.sh regenerates it)" >&2; exit 2; }
+T=$(mktemp -d "${TMPDIR:-/tmp}/lowerlist.XXXXXX") || exit 99
+trap 'rm -rf "$T"' EXIT
+{ printf 'LW %s %s %s %s\n' "$(wc -c < "$DD/catalog.table")" "$(wc -c < "$DD/$TARGET/dictionary.table")" "$(wc -c < "$2")" "$(wc -c < "$1")"
+  cat "$DD/catalog.table" "$DD/$TARGET/dictionary.table" "$2" "$1"; } | "$LOWER" > "$3" 2> "$T/err" || { cat "$T/err" >&2; rm -f "$3"; exit 2; }
+chmod +x "$3"

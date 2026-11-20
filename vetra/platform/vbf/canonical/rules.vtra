@@ -20,8 +20,8 @@ $fn:"vbf_canon_is_const"(&VbfBody b, &[uint32] defi, &[uint16] uses, uint64 v) -
 }
 
 $fn:"vbf_canon_check_body"(&VbfModule m, &VbfBody b, &VbfDiag d) -> int64 {
-    $var: Arr[uint32:4096] defi;
-    $var: Arr[uint16:4096] uses;
+    $var: Arr[uint32:16384] defi;
+    $var: Arr[uint16:16384] uses;
     $var: uint64 k <- 0;
     $var: uint64 bi <- 0;
     $var: uint64 i <- 0;
@@ -38,7 +38,7 @@ $fn:"vbf_canon_check_body"(&VbfModule m, &VbfBody b, &VbfDiag d) -> int64 {
     $var: uint64 n <- 0;
     $var: uint64 di <- 0;
     k <- 0;
-    $while (k < 4096) { defi[k] <- VBF_NONE as uint32; uses[k] <- 0; k += 1; }
+    $while (k < 16384) { defi[k] <- VBF_NONE as uint32; uses[k] <- 0; k += 1; }
     i <- 0;
     $while (i < b.ninsns) {
         $if (b.i_res[i] as uint64 != VBF_NONE) { defi[b.i_res[i]] <- i as uint32; }
@@ -78,22 +78,22 @@ $fn:"vbf_canon_check_body"(&VbfModule m, &VbfBody b, &VbfDiag d) -> int64 {
             }
             $if (vbf_op_imm_of(op) >= 0) {
                 a0 <- b.a_x[ia] as uint64; a1 <- b.a_x[ia + 1] as uint64;
-                $if (vbf_canon_is_const(b, defi[0:4096], uses[0:4096], a1)) { $ret vbf_tf(d, b, "canonical", "V2-03", "single-use constant second operand must use the immediate form"); }
-                $if (vbf_op_commutes(op) && vbf_canon_is_const(b, defi[0:4096], uses[0:4096], a0)) { $ret vbf_tf(d, b, "canonical", "V2-03", "commutative operation with a constant first operand must swap into the immediate form"); }
-                $if (op == 0x25 && vbf_canon_is_const(b, defi[0:4096], uses[0:4096], a0)) {
+                $if (vbf_canon_is_const(b, defi[0:16384], uses[0:16384], a1)) { $ret vbf_tf(d, b, "canonical", "V2-03", "single-use constant second operand must use the immediate form"); }
+                $if (vbf_op_commutes(op) && vbf_canon_is_const(b, defi[0:16384], uses[0:16384], a0)) { $ret vbf_tf(d, b, "canonical", "V2-03", "commutative operation with a constant first operand must swap into the immediate form"); }
+                $if (op == 0x25 && vbf_canon_is_const(b, defi[0:16384], uses[0:16384], a0)) {
                     di <- defi[a0] as uint64;
                     $if (b.a_x[b.i_arg[di] as uint64 + b.i_na[di] as uint64 - 1] == 0) { $ret vbf_tf(d, b, "canonical", "V2-03", "sub.wrap from constant zero must be neg.wrap"); }
                 }
             }
             $if (op >= 0xE8 && op <= 0xF1) {
-                $if (vbf_canon_is_const(b, defi[0:4096], uses[0:4096], b.a_x[ia] as uint64) || vbf_canon_is_const(b, defi[0:4096], uses[0:4096], b.a_x[ia + 1] as uint64)) {
+                $if (vbf_canon_is_const(b, defi[0:16384], uses[0:16384], b.a_x[ia] as uint64) || vbf_canon_is_const(b, defi[0:16384], uses[0:16384], b.a_x[ia + 1] as uint64)) {
                     $ret vbf_tf(d, b, "canonical", "V2-03", "brcmp with a single-use constant operand must use the immediate form");
                 }
             }
             $if (op == 0xAB || op == 0x00) {
                 v <- b.a_x[ia] as uint64;
                 t <- b.vt[v] as uint64;
-                $if (vbf_canon_is_const(b, defi[0:4096], uses[0:4096], v) && m.ty_tag[t] == 1 && m.ty_a[t] <= 64) {
+                $if (vbf_canon_is_const(b, defi[0:16384], uses[0:16384], v) && m.ty_tag[t] == 1 && m.ty_a[t] <= 64) {
                     $ret vbf_tf(d, b, "canonical", "V2-03", "single-use constant store or ret value must use the immediate form");
                 }
             }

@@ -68,7 +68,7 @@ $fn:"vbf_pools_decode_data"(&VbfModule m, &[uint8] p, &VbfDiag d, uint64 canonic
     vbf_rd_init(&r, p, 0, p.len);
     n <- vbf_rd_uleb(&r);
     $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
-    $if (n > 256) { $ret vbf_fail(d, "limits", "V16.08", "data blobs above the capacity of this library"); }
+    $if (n > 2048) { $ret vbf_fail(d, "limits", "V16.08", "data blobs above the capacity of this library"); }
     $while (i < n && r.err == 0) {
         fl <- vbf_rd_u8(&r);
         al <- vbf_rd_u8(&r);
@@ -76,7 +76,7 @@ $fn:"vbf_pools_decode_data"(&VbfModule m, &[uint8] p, &VbfDiag d, uint64 canonic
         $if (r.err != 0) { $break; }
         $if ((fl & 0xFE) != 0 || al > 12) { $ret vbf_fail(d, "data", "V6.08", "blob flags reserved bits or align_log2 above 12"); }
         $if (sz > r.end - r.i) { $ret vbf_fail(d, "encoding", "V3.01", "blob bytes beyond the section"); }
-        $if (m.nbytes + sz > 16384) { $ret vbf_fail(d, "limits", "V16.08", "blob bytes above the capacity of this library"); }
+        $if (m.nbytes + sz > 262144) { $ret vbf_fail(d, "limits", "V16.08", "blob bytes above the capacity of this library"); }
         at <- vbf_rd_raw(&r, sz);
         $if (r.err != 0) { $break; }
         m.blob_flags[i] <- fl as uint8; m.blob_align[i] <- al as uint8; m.blob_at[i] <- m.nbytes; m.blob_len[i] <- sz;
@@ -138,7 +138,7 @@ $fn:"vbf_pools_decode_cnst"(&VbfModule m, &[uint8] p, &VbfDiag d, uint64 canonic
     vbf_rd_init(&r, p, 0, p.len);
     n <- vbf_rd_uleb(&r);
     $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
-    $if (n > 512) { $ret vbf_fail(d, "limits", "V16.08", "constants above the capacity of this library"); }
+    $if (n > 4096) { $ret vbf_fail(d, "limits", "V16.08", "constants above the capacity of this library"); }
     $while (i < n && r.err == 0) {
         kind <- vbf_rd_u8(&r);
         $if (r.err != 0) { $break; }

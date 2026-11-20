@@ -1,0 +1,315 @@
+$lang: 1;
+# ops.vtra : instruction parser and the lowering of every VBF operation the module covers to x86_64 code through dictionary rows. Values live in frame slots (spill everything): an operation
+# loads its operands into the registers its row names (rdi, rsi, rdx, rcx, r8, r9 or xmm0 to xmm2), calls the helper holding the row, normalises the result (zero extension to the width of its type)
+# and stores it. Integers are kept zero extended to 64 bits in their slot; floats keep their bit pattern.
+$import: $vdk::lowering::state;
+$import: $vdk::lowering::module;
+$import: $vdk::lowering::table;
+$import: $vdk::lowering::encode;
+
+$buf[uint64:65536] lw_vs;
+$buf[uint32:65536] lw_vt;
+$buf[uint64:4096] lw_bpos;
+$buf[uint32:4096] lw_bp0;
+$buf[uint32:4096] lw_bpn;
+$buf[uint32:65536] lw_bpv;
+$buf[uint8:64] lw_ok;
+$buf[uint64:64] lw_ov;
+$buf[uint32:64] lw_oe0;
+$buf[uint32:64] lw_oen;
+$buf[uint32:64] lw_ows;
+$buf[uint32:64] lw_owl;
+$buf[uint32:8192] lw_ea;
+$buf[uint64:8] lw_regs;
+
+$fn:"lw_new_slot"(uint64 size, uint64 al) -> uint64 {
+    $var: uint64 n <- lw_align_up(lw_st[30] + size, 8);
+    $if (al > 8) { n <- lw_align_up(n, al); }
+    lw_st[30] <- n;
+    $if (n > 1073741824) { lw_fail(9349, "frame too large"); }
+    $ret 0 - n;
+}
+
+$fn:"lw_define"(uint64 t) -> uint64 {
+    $var: uint64 d <- lw_st[26];
+    $var: uint64 sz <- lw_tsz[t];
+    $var: uint64 s <- 0;
+    $if (sz < 8) { sz <- 8; }
+    s <- lw_new_slot(sz, 8);
+    $if (d >= 65536) { $ret s; }
+    lw_vs[d] <- s; lw_vt[d] <- t as uint32;
+    $ret s;
+}
+
+# the result in rax of type t: canonical form, then stored in the destination slot
+$fn:"lw_result"(uint64 t) {
+    lw_norm(lw_bits(t));
+    lw_stm(lw_define(t), 0);
+    $ret;
+}
+
+# movq rax, xmm0
+$fn:"lw_rax_from_xmm0"() { lw_b(0x66); lw_b(0x48); lw_b(0x0F); lw_b(0x7E); lw_b(0xC0); $ret; }
+
+$fn:"lw_mn"(str s) -> bool { $ret lw_str_eq_at(lw_st[27], lw_st[28], s); $ret false; }
+
+$fn:"lw_reg_of"(uint64 k) -> uint64 {
+    $if (k == 0) { $ret 7; } $if (k == 1) { $ret 6; } $if (k == 2) { $ret 2; } $if (k == 3) { $ret 1; }
+    $if (k == 4) { $ret 8; }
+    $ret 9;
+}
+
+$fn:"lw_tov"(uint64 i) -> uint64 { $ret lw_vt[lw_ov[i]] as uint64; }
+
+# operand i into a register; an immediate is masked to bits
+$fn:"lw_arg"(uint64 i, uint64 reg, uint64 bits) {
+    $if (lw_ok[i] == 1) { lw_ld(reg, lw_vs[lw_ov[i]]); $ret; }
+    $if (lw_ok[i] == 3 || lw_ok[i] == 6) { lw_movi(reg, lw_ov[i] & lw_mask(bits)); $ret; }
+    lw_fail(9347, "operand form not lowered");
+    $ret;
+}
+
+$fn:"lw_wvar"(uint64 bits) -> uint64 {
+    $if (bits <= 8) { $ret 8; } $if (bits <= 16) { $ret 16; } $if (bits <= 32) { $ret 32; }
+    $ret 64;
+}
+
+# call the row of the operation named cat with the variant in lw_vbuf; false when the row does not exist
+$fn:"lw_row_call"(str cat, bool allow_rel, uint64 patch) -> bool {
+    $var: int64 id <- lw_cat_id(cat);
+    $var: int64 li <- 0;
+    $if (id < 0) { lw_fail(9346, "catalog id of the operation not found"); $ret false; }
+    li <- lw_row_find(id as uint64, allow_rel);
+    $if (li < 0) { $ret false; }
+    lw_call_fx(2, lw_helper(li as uint64, patch));
+    $ret true;
+}
+
+$fn:"lw_need_row"(str cat, bool allow_rel, uint64 patch) {
+    $if (!lw_row_call(cat, allow_rel, patch)) { lw_fail(9346, "no dictionary row for the operation and variant"); }
+    $ret;
+}
+
+# integer row with the width variant
+$fn:"lw_wrow"(str cat, uint64 bits) { lw_vn_start("v_w"); lw_vn_num(lw_wvar(bits)); lw_need_row(cat, false, 0); $ret; }
+
+# ---------------------------------------------------------------- operand parser
+$fn:"lw_parse_edge"(uint64 k) {
+    $var: uint64 n <- 0;
+    $var: uint64 base <- lw_st[25];
+    lw_ws(); lw_adv(); lw_adv();
+    lw_ov[k] <- lw_num();
+    lw_eat(40);
+    $while (lw_ch() != 41 && lw_ch() != 0 && lw_ch() != 10) {
+        lw_ws();
+        $if (lw_ch() == 37) { lw_adv(); lw_adv(); lw_ea[base + n] <- lw_num() as uint32; n += 1; }
+        $else { lw_fail(9347, "edge argument form not lowered"); $ret; }
+        lw_ws(); $if (lw_ch() == 44) { lw_adv(); }
+    }
+    lw_eat(41);
+    lw_oe0[k] <- base as uint32; lw_oen[k] <- n as uint32;
+    lw_st[25] <- base + n;
+    $ret;
+}
+
+# the instruction line: ( operands ) -> dest : mnemonic [ @entity | flags ]
+$fn:"lw_parse_ins"() {
+    $var: uint64 k <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 d <- 0;
+    lw_st[25] <- 0; lw_st[29] <- 65535;
+    lw_eat(40);
+    $while (lw_ch() != 41 && lw_ch() != 0 && lw_ch() != 10 && k < 62) {
+        lw_ws(); c <- lw_ch();
+        $if (c == 37) {
+            lw_adv(); d <- lw_ch(); lw_adv();
+            $if (d == 118) { lw_ok[k] <- 1; } $else $if (d == 116) { lw_ok[k] <- 2; } $else { lw_ok[k] <- 4; }
+            lw_ov[k] <- lw_num();
+        } $else $if (c == 35) { lw_adv(); lw_ok[k] <- 3; lw_ov[k] <- lw_snum(); }
+        $else $if (c == 98 && lw_src[lw_st[13] + 1] == 98) { lw_ok[k] <- 5; lw_parse_edge(k); }
+        $else $if (c == 48 && lw_src[lw_st[13] + 1] == 120) { lw_ok[k] <- 6; lw_ov[k] <- lw_num(); }
+        $else { lw_ok[k] <- 7; lw_ows[k] <- lw_st[13] as uint32; $while (lw_is_word(lw_ch())) { lw_adv(); } lw_owl[k] <- (lw_st[13] - lw_ows[k] as uint64) as uint32; }
+        k += 1;
+        lw_ws(); $if (lw_ch() == 44) { lw_adv(); }
+    }
+    lw_eat(41);
+    lw_st[24] <- k;
+    lw_ws(); lw_adv(); lw_adv(); lw_ws();
+    $if (lw_ch() == 37) { lw_adv(); lw_adv(); lw_st[26] <- lw_num(); }
+    $else { lw_st[26] <- 4294967295; $while (lw_is_word(lw_ch()) || lw_ch() == 45) { lw_adv(); } }
+    lw_ws(); lw_eat(58); lw_ws();
+    lw_st[27] <- lw_st[13];
+    $while (lw_is_word(lw_ch())) { lw_adv(); }
+    lw_st[28] <- lw_st[13] - lw_st[27];
+    lw_ws();
+    $if (lw_ch() == 64) { lw_adv(); lw_adv(); lw_st[29] <- lw_num(); }
+    lw_eol();
+    $ret;
+}
+
+# ---------------------------------------------------------------- control flow
+# copy the arguments of an edge into the parameter slots of its block (all loads before any store), then jump
+$fn:"lw_edge"(uint64 oi) {
+    $var: uint64 b <- lw_ov[oi];
+    $var: uint64 n <- lw_oen[oi] as uint64;
+    $var: uint64 i <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 p <- 0;
+    $if (b >= 4096) { lw_fail(9349, "block id out of range"); $ret; }
+    $if (lw_bpn[b] as uint64 != n) { lw_fail(9347, "edge argument count differs from the block parameters"); $ret; }
+    $if (b >= 4096) { lw_fail(9349, "block id out of range"); $ret; }
+    i <- 0;
+    $while (i < n) { a <- lw_ea[lw_oe0[oi] as uint64 + i] as uint64; lw_ld(0, lw_vs[a]); lw_push_rax(); i += 1; }
+    i <- n;
+    $while (i > 0) {
+        i -= 1;
+        p <- lw_bpv[lw_bp0[b] as uint64 + i] as uint64;
+        lw_pop_rax(); lw_stm(lw_vs[p], 0);
+    }
+    lw_jmp_block(b);
+    $ret;
+}
+
+# icmp row of a condition word suffix on the operands already in rdi and rsi
+$fn:"lw_icmp_row"(uint64 s, uint64 n, uint64 bits) {
+    $var: bool ok <- false;
+    lw_vn_start("v_w"); lw_vn_num(lw_wvar(bits));
+    $if (lw_str_eq_at(s, n, "eq")) { ok <- lw_row_call("icmp.eq", false, 0); }
+    $else $if (lw_str_eq_at(s, n, "ne")) { ok <- lw_row_call("icmp.ne", false, 0); }
+    $else $if (lw_str_eq_at(s, n, "slt")) { ok <- lw_row_call("icmp.slt", false, 0); }
+    $else $if (lw_str_eq_at(s, n, "sle")) { ok <- lw_row_call("icmp.sle", false, 0); }
+    $else $if (lw_str_eq_at(s, n, "sgt")) { ok <- lw_row_call("icmp.sgt", false, 0); }
+    $else $if (lw_str_eq_at(s, n, "sge")) { ok <- lw_row_call("icmp.sge", false, 0); }
+    $else $if (lw_str_eq_at(s, n, "ult")) { ok <- lw_row_call("icmp.ult", false, 0); }
+    $else $if (lw_str_eq_at(s, n, "ule")) { ok <- lw_row_call("icmp.ule", false, 0); }
+    $else $if (lw_str_eq_at(s, n, "ugt")) { ok <- lw_row_call("icmp.ugt", false, 0); }
+    $else $if (lw_str_eq_at(s, n, "uge")) { ok <- lw_row_call("icmp.uge", false, 0); }
+    $else { lw_fail(9345, "comparison condition not lowered"); $ret; }
+    $if (!ok) { lw_fail(9346, "no dictionary row for the comparison"); }
+    $ret;
+}
+
+$fn:"lw_brcmp"() {
+    $var: uint64 bits <- lw_bits(lw_tov(0));
+    $var: uint64 s <- lw_st[27] + 6;
+    $var: uint64 n <- lw_st[28] - 6;
+    $var: uint64 hole <- 0;
+    $if (n > 2 && lw_src[s + n - 2] == 46 && lw_src[s + n - 1] == 105) { n -= 2; }
+    lw_arg(0, 7, bits); lw_arg(1, 6, bits);
+    lw_icmp_row(s, n, bits);
+    lw_test_eax();
+    hole <- lw_jcc_hole(4);
+    lw_edge(2);
+    lw_hole_here(hole);
+    lw_edge(3);
+    $ret;
+}
+
+$fn:"lw_call_op"() {
+    $var: uint64 e <- lw_st[29];
+    $var: uint64 n <- lw_st[24];
+    $var: uint64 i <- 0;
+    $var: uint64 ft <- 0;
+    $var: uint64 rt <- 0;
+    $var: uint64 ord <- 0;
+    $var: uint64 j <- 0;
+    $if (e >= 4096) { lw_fail(9347, "call without a callee"); $ret; }
+    $if (lw_ek[e] == 1) {
+        ft <- lw_et[e] as uint64;
+        $if (lw_fn_nparams(ft) != n) { lw_fail(9347, "call argument count differs from the callee type"); $ret; }
+        i <- n;
+        $while (i > 0) { i -= 1; lw_arg(i, 0, 64); lw_push_rax(); }
+        lw_call_fx(1, e);
+        $if (n > 0) { lw_b(0x48); lw_b(0x81); lw_b(0xC4); lw_d32(8 * n); }
+        rt <- lw_fn_ret(ft);
+        $if (rt != LW_TNONE && lw_st[26] != 4294967295) { lw_result(rt); }
+        $ret;
+    }
+    $if (lw_ek[e] == 2) {
+        j <- 0; ord <- 0;
+        $while (j < e) { $if (lw_ek[j] == 2) { ord += 1; } j += 1; }
+        $if (lw_imp_raw[ord] != 0) {
+            $if (n < 1 || n > 7) { lw_fail(9347, "raw system call argument count"); $ret; }
+            lw_arg(0, 0, 64);
+            i <- 1;
+            $while (i < n) { lw_arg(i, lw_regs_of(i - 1), 64); i += 1; }
+        } $else {
+            $if (n > 6) { lw_fail(9347, "system call argument count"); $ret; }
+            lw_movi(0, lw_imp_nr[ord]);
+            i <- 0;
+            $while (i < n) { lw_arg(i, lw_regs_of(i), 64); i += 1; }
+        }
+        lw_syscall();
+        $if (lw_st[26] != 4294967295) { lw_stm(lw_define(LW_T64), 0); }
+        $ret;
+    }
+    lw_fail(9345, "call of an entity that is not a function");
+    $ret;
+}
+
+# system call argument registers: rdi rsi rdx r10 r8 r9
+$fn:"lw_regs_of"(uint64 k) -> uint64 {
+    $if (k == 0) { $ret 7; } $if (k == 1) { $ret 6; } $if (k == 2) { $ret 2; } $if (k == 3) { $ret 10; }
+    $if (k == 4) { $ret 8; }
+    $ret 9;
+}
+
+# ---------------------------------------------------------------- generic value operations (rows with register operands)
+# the catalog name of a mnemonic handled by the generic path (empty when not), the immediate forms map to the register operation
+$fn:"lw_catname"() -> str {
+    $if (lw_mn("add.wrap") || lw_mn("add.i")) { $ret "add.wrap"; }
+    $if (lw_mn("sub.wrap") || lw_mn("sub.i")) { $ret "sub.wrap"; }
+    $if (lw_mn("mul.wrap") || lw_mn("mul.i")) { $ret "mul.wrap"; }
+    $if (lw_mn("neg.wrap")) { $ret "neg.wrap"; }
+    $if (lw_mn("udiv") || lw_mn("udiv.i")) { $ret "udiv"; }
+    $if (lw_mn("sdiv") || lw_mn("sdiv.i")) { $ret "sdiv"; }
+    $if (lw_mn("urem") || lw_mn("urem.i")) { $ret "urem"; }
+    $if (lw_mn("srem") || lw_mn("srem.i")) { $ret "srem"; }
+    $if (lw_mn("sdiv.fl")) { $ret "sdiv.fl"; }
+    $if (lw_mn("srem.fl")) { $ret "srem.fl"; }
+    $if (lw_mn("and") || lw_mn("and.i")) { $ret "and"; }
+    $if (lw_mn("or") || lw_mn("or.i")) { $ret "or"; }
+    $if (lw_mn("xor") || lw_mn("xor.i")) { $ret "xor"; }
+    $if (lw_mn("not")) { $ret "not"; }
+    $if (lw_mn("shl.def") || lw_mn("shl.i")) { $ret "shl.def"; }
+    $if (lw_mn("lshr.def") || lw_mn("lshr.i")) { $ret "lshr.def"; }
+    $if (lw_mn("ashr.def") || lw_mn("ashr.i")) { $ret "ashr.def"; }
+    $if (lw_mn("shl.trap")) { $ret "shl.trap"; }
+    $if (lw_mn("lshr.trap")) { $ret "lshr.trap"; }
+    $if (lw_mn("ashr.trap")) { $ret "ashr.trap"; }
+    $if (lw_mn("rotl")) { $ret "rotl"; }
+    $if (lw_mn("rotr")) { $ret "rotr"; }
+    $if (lw_mn("popcnt")) { $ret "popcnt"; }
+    $if (lw_mn("clz")) { $ret "clz"; }
+    $if (lw_mn("ctz")) { $ret "ctz"; }
+    $if (lw_mn("bswap")) { $ret "bswap"; }
+    $if (lw_mn("bitrev")) { $ret "bitrev"; }
+    $if (lw_mn("mulhi.s")) { $ret "mulhi.s"; }
+    $if (lw_mn("mulhi.u")) { $ret "mulhi.u"; }
+    $if (lw_mn("icmp.eq")) { $ret "icmp.eq"; } $if (lw_mn("icmp.ne")) { $ret "icmp.ne"; }
+    $if (lw_mn("icmp.ult")) { $ret "icmp.ult"; } $if (lw_mn("icmp.ule")) { $ret "icmp.ule"; }
+    $if (lw_mn("icmp.ugt")) { $ret "icmp.ugt"; } $if (lw_mn("icmp.uge")) { $ret "icmp.uge"; }
+    $if (lw_mn("icmp.slt")) { $ret "icmp.slt"; } $if (lw_mn("icmp.sle")) { $ret "icmp.sle"; }
+    $if (lw_mn("icmp.sgt")) { $ret "icmp.sgt"; } $if (lw_mn("icmp.sge")) { $ret "icmp.sge"; }
+    $if (lw_mn("select")) { $ret "select"; }
+    $ret "";
+}
+
+$fn:"lw_generic"(str cat) {
+    $var: uint64 n <- lw_st[24];
+    $var: uint64 k <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 vi <- 0;
+    $if (lw_mn("select")) { vi <- 1; } $else { vi <- 0; }
+    t <- lw_tov(vi);
+    bits <- lw_bits(t);
+    $while (k < n) {
+        $if (vi == 1 && k == 0) { lw_arg(k, lw_reg_of(k), 1); } $else { lw_arg(k, lw_reg_of(k), bits); }
+        k += 1;
+    }
+    lw_wrow(cat, bits);
+    $if (lw_mn("icmp.eq") || lw_mn("icmp.ne") || lw_mn("icmp.ult") || lw_mn("icmp.ule") || lw_mn("icmp.ugt") || lw_mn("icmp.uge") || lw_mn("icmp.slt") || lw_mn("icmp.sle") || lw_mn("icmp.sgt") || lw_mn("icmp.sge")) { lw_result(LW_T1); $ret; }
+    lw_result(t);
+    $ret;
+}

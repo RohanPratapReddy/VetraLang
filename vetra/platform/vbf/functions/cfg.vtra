@@ -44,14 +44,14 @@ $fn:"vbf_key_of"(&VbfBody b, uint64 blk, uint64 e, uint64 k) -> uint64 {
 
 $fn:"vbf_body_check_cfg"(&VbfModule m, &VbfBody b, &VbfDiag d) -> int64 {
     $var: uint64 nb <- b.nblocks;
-    $var: Arr[uint32:1024] idom;
-    $var: Arr[uint32:1024] post;
-    $var: Arr[uint32:1024] stk;
-    $var: Arr[uint32:1024] pos;
-    $var: Arr[uint8:1024] seen;
-    $var: Arr[uint32:1024] inc;
-    $var: Arr[uint16:4096] uses;
-    $var: Arr[uint8:4096] live;
+    $var: Arr[uint32:8192] idom;
+    $var: Arr[uint32:8192] post;
+    $var: Arr[uint32:8192] stk;
+    $var: Arr[uint32:8192] pos;
+    $var: Arr[uint8:8192] seen;
+    $var: Arr[uint32:8192] inc;
+    $var: Arr[uint16:16384] uses;
+    $var: Arr[uint8:16384] live;
     $var: uint64 sp <- 0;
     $var: uint64 npost <- 0;
     $var: uint64 k <- 0;
@@ -76,9 +76,9 @@ $fn:"vbf_body_check_cfg"(&VbfModule m, &VbfBody b, &VbfDiag d) -> int64 {
     $var: uint64 e <- 0;
     $var: uint64 ne <- 0;
     k <- 0;
-    $while (k < 1024) { seen[k] <- 0; idom[k] <- VBF_NONE as uint32; k += 1; }
+    $while (k < 8192) { seen[k] <- 0; idom[k] <- VBF_NONE as uint32; k += 1; }
     k <- 0;
-    $while (k < 4096) { uses[k] <- 0; live[k] <- 0; k += 1; }
+    $while (k < 16384) { uses[k] <- 0; live[k] <- 0; k += 1; }
     # reverse postorder, successors visited in reverse operand order
     seen[0] <- 1; stk[0] <- 0; pos[0] <- 2; sp <- 1;
     $while (sp > 0) {
@@ -147,7 +147,7 @@ $fn:"vbf_body_check_cfg"(&VbfModule m, &VbfBody b, &VbfDiag d) -> int64 {
                     $if (b.a_kind[ia + j] == 'L') { u <- b.lpool[b.a_x[ia + j] as uint64 + k] as uint64; }
                     $if (b.a_kind[ia + j] == 'E') { u <- b.eargs[b.e_arg[b.a_x[ia + j] as uint64] as uint64 + k] as uint64; }
                     uses[u] <- uses[u] + 1;
-                    $if (b.vdef[u] as uint64 != bi && !vbf_dom(idom[0:1024], b.vdef[u] as uint64, bi)) {
+                    $if (b.vdef[u] as uint64 != bi && !vbf_dom(idom[0:8192], b.vdef[u] as uint64, bi)) {
                         $ret vbf_fail_at(d, "ssa", "V11.02", "definition does not dominate its use", b.uid as int64, bi as int64, (i - b.b_ins[bi] as uint64) as int64);
                     }
                     $if (b.a_kind[ia + j] != 'E') { live[u] <- 1; }

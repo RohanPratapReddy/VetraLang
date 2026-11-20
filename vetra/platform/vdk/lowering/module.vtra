@@ -1,0 +1,427 @@
+$lang: 1;
+# module.vtra : reader of the VBF text listing (docs/platform/vbf/17-textual-form-vbfs.md): types with size and alignment, entities, constants, data blocks, function body positions.
+#   lw_read_module() -> int64 : 0 or the error code. Cursor state in lw_st[13].
+$import: $vdk::lowering::state;
+
+$const: uint64 LW_BASE_VA <- 4194304;
+$const: uint64 LW_DATA_VA <- 4194480;
+$const: uint64 LW_BSS_VA <- 268435456;
+$const: uint64 LW_TNONE <- 65535;
+$const: uint64 LW_T1 <- 60001;
+$const: uint64 LW_T8 <- 60008;
+$const: uint64 LW_T16 <- 60016;
+$const: uint64 LW_T32 <- 60032;
+$const: uint64 LW_T64 <- 60064;
+# type kinds
+$const: uint64 LK_INT <- 1;
+$const: uint64 LK_FLOAT <- 2;
+$const: uint64 LK_PTR <- 3;
+$const: uint64 LK_ARRAY <- 4;
+$const: uint64 LK_STRUCT <- 5;
+$const: uint64 LK_FN <- 6;
+$const: uint64 LK_VOID <- 7;
+
+$buf[uint8:65536] lw_tk;
+$buf[uint8:65536] lw_td;
+$buf[uint32:65536] lw_ta;
+$buf[uint64:65536] lw_tb;
+$buf[uint64:65536] lw_tsz;
+$buf[uint64:65536] lw_tal;
+$buf[uint32:65536] lw_tpool;
+$buf[uint64:65536] lw_tfo;
+$buf[uint8:4096] lw_ek;
+$buf[uint32:4096] lw_et;
+$buf[uint64:4096] lw_eo;
+$buf[uint64:4096] lw_efb;
+$buf[uint64:4096] lw_ecode;
+$buf[uint64:4096] lw_eic;
+$buf[uint8:4096] lw_ck;
+$buf[uint64:4096] lw_cv;
+$buf[uint32:4096] lw_cd;
+$buf[uint32:4096] lw_ct;
+$buf[uint64:4096] lw_do;
+$buf[uint64:4096] lw_dl;
+
+$fn:"lw_ch"() -> uint64 { $var: uint64 p <- lw_st[13]; $if (p >= lw_st[2]) { $ret 0; } $ret lw_src[p] as uint64; }
+$fn:"lw_adv"() { lw_st[13] += 1; $ret; }
+$fn:"lw_ws"() { $while (lw_ch() == 32 || lw_ch() == 9) { lw_adv(); } $ret; }
+$fn:"lw_eat"(uint64 c) -> bool { lw_ws(); $if (lw_ch() == c) { lw_adv(); $ret true; } $ret false; }
+$fn:"lw_eol"() { $while (lw_ch() != 10 && lw_ch() != 0) { lw_adv(); } $if (lw_ch() == 10) { lw_adv(); } $ret; }
+
+$fn:"lw_is_digit"(uint64 c) -> bool { $ret c >= 48 && c <= 57; }
+$fn:"lw_is_word"(uint64 c) -> bool { $ret (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || c == 46; }
+
+$fn:"lw_hexv"(uint64 c) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $if (c >= 97 && c <= 102) { $ret c - 87; }
+    $if (c >= 65 && c <= 70) { $ret c - 55; }
+    $ret 16;
+}
+
+# unsigned decimal or 0x hexadecimal number at the cursor
+$fn:"lw_num"() -> uint64 {
+    $var: uint64 v <- 0;
+    lw_ws();
+    $if (lw_ch() == 48 && lw_src[lw_st[13] + 1] == 120) {
+        lw_adv(); lw_adv();
+        $while (lw_hexv(lw_ch()) < 16) { v <- v * 16 + lw_hexv(lw_ch()); lw_adv(); }
+        $ret v;
+    }
+    $while (lw_is_digit(lw_ch())) { v <- v * 10 + (lw_ch() - 48); lw_adv(); }
+    $ret v;
+}
+
+# signed number as two's complement
+$fn:"lw_snum"() -> uint64 {
+    lw_ws();
+    $if (lw_ch() == 45) { lw_adv(); $ret 0 - lw_num(); }
+    $ret lw_num();
+}
+
+# a reference such as %t12, %v3, %c1, %d0, @e4, bb7: skips the prefix letters, returns the number
+$fn:"lw_ref"() -> uint64 {
+    lw_ws();
+    $while (lw_ch() != 0 && !lw_is_digit(lw_ch()) && lw_ch() != 10) { lw_adv(); }
+    $ret lw_num();
+}
+
+# the word at the cursor equals w (followed by a non word character): consume it
+$fn:"lw_word"(str w) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 p <- 0;
+    lw_ws();
+    p <- lw_st[13];
+    $while (i < w.len) { $if (p + i >= lw_st[2] || lw_src[p + i] != w[i]) { $ret false; } i += 1; }
+    $if (p + i < lw_st[2] && lw_is_word(lw_src[p + i] as uint64)) { $ret false; }
+    lw_st[13] <- p + i;
+    $ret true;
+}
+
+$fn:"lw_peek"(str w) -> bool {
+    $var: uint64 save <- lw_st[13];
+    $var: bool r <- lw_word(w);
+    lw_st[13] <- save;
+    $ret r;
+}
+
+$fn:"lw_line_has"(str w) -> bool {
+    $var: uint64 p <- lw_st[13];
+    $var: uint64 i <- 0;
+    $while (p < lw_st[2] && lw_src[p] != 10) {
+        i <- 0;
+        $while (i < w.len && p + i < lw_st[2] && lw_src[p + i] == w[i]) { i += 1; }
+        $if (i == w.len) { $ret true; }
+        p += 1;
+    }
+    $ret false;
+}
+
+$fn:"lw_size_of"(uint64 t) -> uint64 { $ret lw_tsz[t]; }
+
+$fn:"lw_ty_set"(uint64 t, uint64 kind, uint64 a, uint64 b, uint64 sz, uint64 al) {
+    lw_tk[t] <- kind as uint8; lw_ta[t] <- a as uint32; lw_tb[t] <- b; lw_tsz[t] <- sz; lw_tal[t] <- al;
+    $ret;
+}
+
+$fn:"lw_int_size"(uint64 bits) -> uint64 {
+    $if (bits <= 8) { $ret 1; } $if (bits <= 16) { $ret 2; } $if (bits <= 32) { $ret 4; }
+    $ret 8;
+}
+
+$fn:"lw_init_types"() {
+    $var: uint64 i <- 0;
+    lw_ty_set(LW_T1, LK_INT, 1, 0, 1, 1);
+    lw_ty_set(LW_T8, LK_INT, 8, 0, 1, 1);
+    lw_ty_set(LW_T16, LK_INT, 16, 0, 2, 2);
+    lw_ty_set(LW_T32, LK_INT, 32, 0, 4, 4);
+    lw_ty_set(LW_T64, LK_INT, 64, 0, 8, 8);
+    lw_ty_set(LW_TNONE, LK_VOID, 0, 0, 0, 1);
+    lw_st[12] <- 60100;
+    lw_st[14] <- 0; lw_st[15] <- 0; lw_st[16] <- 0;
+    $ret;
+}
+
+# the pointer type to t (an existing one, else a new synthetic entry)
+$fn:"lw_ty_ptr"(uint64 t) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- lw_st[12];
+    $while (i < 60000) {
+        $if (lw_tk[i] == 3 && lw_ta[i] == t) { $ret i; }
+        i += 1;
+    }
+    i <- 60100;
+    $while (i < n) { $if (lw_tk[i] == 3 && lw_ta[i] == t) { $ret i; } i += 1; }
+    $if (n >= 65000) { lw_fail(9349, "synthetic type table full"); $ret 0; }
+    lw_ty_set(n, LK_PTR, t, 0, 8, 8);
+    lw_st[12] <- n + 1;
+    $ret n;
+}
+
+$fn:"lw_ty_int"(uint64 bits) -> uint64 {
+    $if (bits == 1) { $ret LW_T1; } $if (bits == 8) { $ret LW_T8; } $if (bits == 16) { $ret LW_T16; }
+    $if (bits == 32) { $ret LW_T32; }
+    $ret LW_T64;
+}
+
+$fn:"lw_bits"(uint64 t) -> uint64 {
+    $if (lw_tk[t] == 1 || lw_tk[t] == 2) { $ret lw_ta[t] as uint64; }
+    $if (lw_tk[t] == 3) { $ret 64; }
+    $ret 0;
+}
+
+$fn:"lw_parse_type_list"(uint64 at) -> uint64 {
+    # types separated by commas up to the closing parenthesis; stored in lw_tpool from lw_st[14]; returns the count
+    $var: uint64 n <- 0;
+    $var: uint64 base <- lw_st[14];
+    lw_eat(40);
+    $while (lw_ch() != 41 && lw_ch() != 0 && lw_ch() != 10) {
+        lw_tpool[base + n] <- lw_ref() as uint32; n += 1;
+        lw_ws(); $if (lw_ch() == 44) { lw_adv(); }
+    }
+    lw_eat(41);
+    lw_st[14] <- base + n;
+    $ret n;
+}
+
+$fn:"lw_parse_type"() {
+    $var: uint64 t <- lw_ref();
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 al <- 1;
+    $var: uint64 base <- 0;
+    $var: uint64 fa <- 0;
+    $var: uint64 fs <- 0;
+    $if (t >= 60000) { lw_fail(9349, "type id out of range"); $ret; }
+    lw_eat(61);
+    $if (lw_word("intptr")) { lw_ty_set(t, LK_INT, 64, 0, 8, 8); $ret; }
+    $if (lw_word("ptr")) {
+        lw_eat(40); a <- lw_ref();
+        $while (lw_ch() != 41 && lw_ch() != 0 && lw_ch() != 10) { lw_adv(); }
+        lw_ty_set(t, LK_PTR, a, 0, 8, 8); $ret;
+    }
+    $if (lw_word("array")) {
+        lw_eat(40); a <- lw_ref(); lw_eat(44); b <- lw_num();
+        lw_ty_set(t, LK_ARRAY, a, b, 0, 1); $ret;
+    }
+    $if (lw_word("struct") || lw_word("union")) {
+        $while (lw_ch() != 40 && lw_ch() != 0 && lw_ch() != 10) { lw_adv(); }
+        base <- lw_st[14];
+        n <- lw_parse_type_list(0);
+        lw_ty_set(t, LK_STRUCT, n, base, 0, 1); $ret;
+    }
+    $if (lw_word("fn")) {
+        base <- lw_st[14];
+        n <- lw_parse_type_list(0);
+        lw_ws(); a <- LW_TNONE;
+        $if (lw_ch() == 45) { lw_adv(); lw_eat(62); lw_ws(); $if (lw_ch() == 37) { a <- lw_ref(); } $else { lw_word("void"); } }
+        lw_ty_set(t, LK_FN, a, base, 0, 1);
+        lw_tb[t] <- base * 256 + n;
+        $ret;
+    }
+    $if (lw_word("void")) { lw_ty_set(t, LK_VOID, 0, 0, 0, 1); $ret; }
+    $if (lw_ch() == 102) {
+        lw_adv(); a <- lw_num();
+        lw_ty_set(t, LK_FLOAT, a, 0, a // 8, a // 8); $ret;
+    }
+    $if (lw_ch() == 105) {
+        lw_adv(); a <- lw_num();
+        $if (a > 64) { lw_fail(9348, "integer wider than 64 bits"); $ret; }
+        lw_ty_set(t, LK_INT, a, 0, lw_int_size(a), lw_int_size(a)); $ret;
+    }
+    lw_fail(9348, "type form not lowered");
+    $ret;
+}
+
+# size and alignment of every type, after all type lines are read (types may refer to later types)
+$fn:"lw_layout"(uint64 t) {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 al <- 1;
+    $var: uint64 f <- 0;
+    $if (lw_td[t] != 0) { $ret; }
+    lw_td[t] <- 1;
+    $if (lw_tk[t] == 4) {
+        f <- lw_ta[t] as uint64; lw_layout(f);
+        lw_tsz[t] <- lw_tsz[f] * lw_tb[t]; lw_tal[t] <- lw_tal[f];
+        $ret;
+    }
+    $if (lw_tk[t] == 5) {
+        n <- lw_ta[t] as uint64; base <- lw_tb[t];
+        $while (i < n) {
+            f <- lw_tpool[base + i] as uint64; lw_layout(f);
+            off <- lw_align_up(off, lw_tal[f]);
+            lw_tfo[base + i] <- off;
+            off += lw_tsz[f];
+            $if (lw_tal[f] > al) { al <- lw_tal[f]; }
+            i += 1;
+        }
+        lw_tsz[t] <- lw_align_up(off, al); lw_tal[t] <- al;
+    }
+    $ret;
+}
+
+$fn:"lw_layout_all"() {
+    $var: uint64 t <- 0;
+    $while (t < 60000) { $if (lw_tk[t] != 0) { lw_layout(t); } t += 1; }
+    lw_st[35] <- 1;
+    $ret;
+}
+
+# function type accessors: parameter count and parameter type i
+$fn:"lw_fn_nparams"(uint64 t) -> uint64 { $ret lw_tb[t] % 256; }
+$fn:"lw_fn_param"(uint64 t, uint64 i) -> uint64 { $ret lw_tpool[lw_tb[t] // 256 + i] as uint64; }
+$fn:"lw_fn_ret"(uint64 t) -> uint64 { $ret lw_ta[t] as uint64; }
+
+$fn:"lw_data_append"(uint64 al) -> uint64 {
+    $var: uint64 n <- lw_align_up(lw_st[1], al);
+    $var: uint64 i <- lw_st[1];
+    $while (i < n) { $if (i >= LW_DATA_MAX) { lw_fail(9349, "data region full"); $ret 0; } lw_data[i] <- 0; i += 1; }
+    lw_st[1] <- n;
+    $ret n;
+}
+
+$fn:"lw_data_byte"(uint64 v) {
+    $var: uint64 n <- lw_st[1];
+    $if (n >= LW_DATA_MAX) { lw_fail(9349, "data region full"); $ret; }
+    lw_data[n] <- (v & 255) as uint8; lw_st[1] <- n + 1;
+    $ret;
+}
+
+$fn:"lw_data_le"(uint64 v, uint64 n) { $var: uint64 i <- 0; $while (i < n) { lw_data_byte(v >&s (8 * i)); i += 1; } $ret; }
+
+$fn:"lw_parse_data"() {
+    $var: uint64 d <- lw_ref();
+    $var: uint64 start <- 0;
+    $var: uint64 al <- 1;
+    $var: uint64 c <- 0;
+    $var: uint64 save <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 tmp <- 0;
+    $if (d >= 4096) { lw_fail(9349, "data id out of range"); $ret; }
+    lw_eat(61);
+    # find the alignment first (the word align at the end of the line)
+    pos <- lw_st[13];
+    $while (lw_src[pos] != 10 && pos < lw_st[2]) { pos += 1; }
+    end <- pos;
+    $while (pos > lw_st[13] && !(lw_src[pos] == 97 && lw_src[pos + 1] == 108 && lw_src[pos + 2] == 105 && lw_src[pos + 3] == 103 && lw_src[pos + 4] == 110)) { pos -= 1; }
+    save <- lw_st[13];
+    lw_st[13] <- pos + 5; al <- lw_num();
+    lw_st[13] <- save;
+    start <- lw_data_append(al);
+    lw_do[d] <- start;
+    $if (lw_word("bytes")) {
+        lw_ws();
+        $if (lw_ch() == 48) { lw_adv(); lw_adv(); }
+        $while (lw_hexv(lw_ch()) < 16) {
+            h <- lw_hexv(lw_ch()); lw_adv(); tmp <- lw_hexv(lw_ch()); lw_adv();
+            lw_data_byte(h * 16 + tmp);
+        }
+    } $else $if (lw_word("text")) {
+        lw_eat(34);
+        $while (lw_ch() != 34 && lw_ch() != 0 && lw_ch() != 10) {
+            c <- lw_ch(); lw_adv();
+            $if (c == 92) {
+                c <- lw_ch(); lw_adv();
+                $if (c == 110) { c <- 10; }
+                $else $if (c == 120) { h <- lw_hexv(lw_ch()); lw_adv(); c <- h * 16 + lw_hexv(lw_ch()); lw_adv(); }
+            }
+            lw_data_byte(c);
+        }
+    } $else { lw_fail(9347, "data form not lowered"); $ret; }
+    lw_dl[d] <- lw_st[1] - start;
+    $ret;
+}
+
+$fn:"lw_parse_const"() {
+    $var: uint64 c <- lw_ref();
+    $if (c >= 4096) { lw_fail(9349, "constant id out of range"); $ret; }
+    lw_eat(61);
+    lw_ck[c] <- 5;
+    $if (lw_word("dataaddr")) { lw_ck[c] <- 1; lw_cd[c] <- lw_ref() as uint32; lw_cv[c] <- lw_num(); $ret; }
+    $if (lw_word("int")) { lw_ck[c] <- 2; lw_ct[c] <- lw_ref() as uint32; lw_cv[c] <- lw_snum(); $ret; }
+    $if (lw_word("float")) { lw_ck[c] <- 3; lw_ct[c] <- lw_ref() as uint32; lw_cv[c] <- lw_num(); $ret; }
+    $if (lw_word("zero")) { lw_ck[c] <- 4; lw_ct[c] <- lw_ref() as uint32; $ret; }
+    $ret;
+}
+
+$fn:"lw_parse_entity"() {
+    $var: uint64 e <- lw_ref();
+    $var: uint64 t <- 0;
+    $var: uint64 al <- 0;
+    $var: uint64 ic <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 sz <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 p <- 0;
+    $if (e >= 4096) { lw_fail(9349, "entity id out of range"); $ret; }
+    lw_eat(58);
+    $if (lw_word("fn")) { lw_ek[e] <- 1; lw_et[e] <- lw_ref() as uint32; $ret; }
+    $if (lw_word("import-fn")) { lw_ek[e] <- 2; lw_et[e] <- lw_ref() as uint32; $ret; }
+    $if (lw_word("global")) {
+        lw_ek[e] <- 3; t <- lw_ref(); lw_et[e] <- t as uint32;
+        sz <- lw_tsz[t]; al <- lw_tal[t];
+        $if (al < 16) { al <- 16; }
+        $if (lw_line_has("init %c")) {
+            p <- lw_st[13];
+            $while (!(lw_src[p] == 105 && lw_src[p + 1] == 110 && lw_src[p + 2] == 105 && lw_src[p + 3] == 116) && p < lw_st[2]) { p += 1; }
+            lw_st[13] <- p + 4; ic <- lw_ref();
+            off <- lw_data_append(al);
+            $if (lw_ck[ic] == 2) { lw_data_le(lw_cv[ic], sz); }
+            $else $if (lw_ck[ic] == 4) { k <- 0; $while (k < sz) { lw_data_byte(0); k += 1; } }
+            $else { lw_fail(9347, "global initialiser form not lowered"); $ret; }
+            lw_eo[e] <- LW_DATA_VA + off;
+            $ret;
+        }
+        off <- lw_align_up(lw_st[7], al);
+        lw_eo[e] <- LW_BSS_VA + off;
+        lw_st[7] <- off + sz;
+        $ret;
+    }
+    lw_ek[e] <- 4;
+    $ret;
+}
+
+# body start offsets: the function entity e is followed by "fn @eN {" blocks; ordinal of a local function = running index among kind-1 entities
+$fn:"lw_read_module"() -> int64 {
+    $var: uint64 e <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint64 i <- 0;
+    lw_st[13] <- 0;
+    lw_init_types();
+    lw_st[35] <- 0;
+    $while (lw_st[13] < lw_st[2] && !lw_failed()) {
+        lw_ws();
+        $if (lw_word("type")) { lw_parse_type(); lw_eol(); }
+        $else $if (lw_st[35] == 0 && (lw_peek("const") || lw_peek("data") || lw_peek("entity") || lw_peek("fn"))) { lw_layout_all(); }
+        $else $if (lw_word("const")) { lw_parse_const(); lw_eol(); }
+        $else $if (lw_word("data")) { lw_parse_data(); lw_eol(); }
+        $else $if (lw_word("entity")) { lw_parse_entity(); lw_eol(); }
+        $else $if (lw_word("fn")) {
+            e <- lw_ref();
+            lw_eol();
+            lw_efb[e] <- lw_st[13];
+            $while (lw_st[13] < lw_st[2] && lw_ch() != 125) { lw_eol(); }
+            lw_eol();
+        } $else { lw_eol(); }
+    }
+    $if (lw_st[35] == 0) { lw_layout_all(); }
+    $ret lw_st[5] as int64;
+}
+
+# entity number of the n-th local function (kind 1) or 65535
+$fn:"lw_local_fn"(uint64 n) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < 4096) {
+        $if (lw_ek[i] == 1) { $if (k == n) { $ret i; } k += 1; }
+        i += 1;
+    }
+    $ret 65535;
+}

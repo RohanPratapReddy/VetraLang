@@ -1,0 +1,59 @@
+$lang: 1;
+# state.vtra : buffers, counters and byte emission of the lowering module. State is module level (not reentrant).
+#   lw_st slots: 0 code length, 1 data length, 2 listing length, 3 dictionary table length, 4 catalog length, 5 error code, 6 error line, 7 bss length, 8 entry function ordinal, 9 error message length, 10 import count, 11 highest block, 12 synthetic types, 13 cursor, 14 type pool, 17 row count, 18 variant length, 19 helper count, 20 21 field scratch, 22 fixup count, 23 block fixup count, 24 operand count, 25 edge argument count, 26 destination, 27 28 mnemonic, 29 entity operand, 30 frame bytes, 31 prologue hole, 32 trap routine position, 33 entry position, 34 code start offset
+#   lw_code: machine code of the module; lw_data: data region (data blocks and initialised globals); lw_src: the listing text; lw_tab: dictionary.table of the target; lw_cat: catalog.table
+$const: uint64 LW_CODE_MAX <- 16777216;
+$const: uint64 LW_DATA_MAX <- 8388608;
+$const: uint64 LW_SRC_MAX <- 4194304;
+$const: uint64 LW_TAB_MAX <- 33554432;
+$const: uint64 LW_CAT_MAX <- 2097152;
+$buf[uint8:16777216] lw_code;
+$buf[uint8:8388608] lw_data;
+$buf[uint8:4194304] lw_src;
+$buf[uint8:33554432] lw_tab;
+$buf[uint8:2097152] lw_cat;
+$buf[uint64:64] lw_st;
+$buf[uint8:128] lw_emsg;
+# imports bound by the driver: syscall number of import ordinal i, kind 1 raw system call (first argument is the number)
+$buf[uint64:256] lw_imp_nr;
+$buf[uint64:256] lw_imp_raw;
+
+$fn:"lw_fail"(uint64 code, str msg) {
+    $var: uint64 i <- 0;
+    $if (lw_st[5] != 0) { $ret; }
+    lw_st[5] <- code;
+    $while (i < msg.len && i < 127) { lw_emsg[i] <- msg[i]; i += 1; }
+    lw_st[9] <- i;
+    $ret;
+}
+
+$fn:"lw_failed"() -> bool { $ret lw_st[5] != 0; }
+
+$fn:"lw_b"(uint64 v) {
+    $var: uint64 n <- lw_st[0];
+    $if (n >= LW_CODE_MAX) { lw_fail(9349, "code buffer full"); $ret; }
+    lw_code[n] <- (v & 255) as uint8;
+    lw_st[0] <- n + 1;
+    $ret;
+}
+
+$fn:"lw_d32"(uint64 v) { lw_b(v); lw_b(v >&s 8); lw_b(v >&s 16); lw_b(v >&s 24); $ret; }
+$fn:"lw_d64"(uint64 v) { lw_d32(v & 4294967295); lw_d32(v >&s 32); $ret; }
+
+$fn:"lw_put32"(uint64 at, uint64 v) {
+    lw_code[at] <- (v & 255) as uint8; lw_code[at + 1] <- ((v >&s 8) & 255) as uint8;
+    lw_code[at + 2] <- ((v >&s 16) & 255) as uint8; lw_code[at + 3] <- ((v >&s 24) & 255) as uint8;
+    $ret;
+}
+
+$fn:"lw_str_eq_at"(uint64 a, uint64 n, str t) -> bool {
+    $var: uint64 i <- 0;
+    $if (n != t.len) { $ret false; }
+    $while (i < n) { $if (lw_src[a + i] != t[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"lw_align_up"(uint64 v, uint64 a) -> uint64 {
+    $if (a <= 1) { $ret v; }
+    $ret (v + a - 1) // a * a;
+}

@@ -837,7 +837,7 @@ The platform documents specify the products that sit on top of the language: the
 | Specification | `vetra/` Implementation Target |
 | :--- | :--- |
 | [`1-overview-and-goals.md`](../platform/vbf/1-overview-and-goals.md) | `platform/vbf/container.vtra` |
-| [`2-relation-to-vir-vmar-and-conversions.md`](../platform/vbf/2-relation-to-vir-vmar-and-conversions.md) | `platform/vbf/container.vtra`, `platform/vbf/lowering.vtra` |
+| [`2-relation-to-vir-vmar-and-conversions.md`](../platform/vbf/2-relation-to-vir-vmar-and-conversions.md) | `platform/vbf/container.vtra`, `platform/vdk/lowering.vtra` |
 | [`3-container-header-and-section-table.md`](../platform/vbf/3-container-header-and-section-table.md) | `platform/vbf/container.vtra`, `platform/vbf/writer.vtra`, `platform/vbf/reader.vtra` |
 | [`4-pools-types-and-symbol-tables.md`](../platform/vbf/4-pools-types-and-symbol-tables.md) | `platform/vbf/pools.vtra`, `platform/vbf/writer.vtra`, `platform/vbf/reader.vtra` |
 | [`5-function-bodies-ssa-and-control-flow.md`](../platform/vbf/5-function-bodies-ssa-and-control-flow.md) | `platform/vbf/functions.vtra`, `platform/vbf/writer.vtra`, `platform/vbf/reader.vtra` |
@@ -849,7 +849,7 @@ The platform documents specify the products that sit on top of the language: the
 | [`11-compression-and-size-analysis.md`](../platform/vbf/11-compression-and-size-analysis.md) | `std/core/compress/vlz_decoder.vtra`, `std/core/compress/vlz_reference_encoder.vtra`, `std/core/compress/vlz_dictionary.vtra` |
 | [`12-versioning-and-compatibility.md`](../platform/vbf/12-versioning-and-compatibility.md) | `platform/vbf/version.vtra` |
 | [`13-verifier-rules-and-errors.md`](../platform/vbf/13-verifier-rules-and-errors.md) | `platform/vbf/verifier.vtra` |
-| [`14-lowering-to-backends.md`](../platform/vbf/14-lowering-to-backends.md) | `platform/vbf/lowering.vtra` |
+| [`14-lowering-to-backends.md`](../platform/vbf/14-lowering-to-backends.md) | `platform/vdk/lowering.vtra` |
 | [`15-cross-platform-recompilation-procedure.md`](../platform/vbf/15-cross-platform-recompilation-procedure.md) | `platform/vbf/recompile.vtra` |
 | [`16-libraries-modules-and-linking.md`](../platform/vbf/16-libraries-modules-and-linking.md) | `platform/vbf/link.vtra` |
 | [`17-textual-form-vbfs.md`](../platform/vbf/17-textual-form-vbfs.md) | `platform/vbf/text.vtra` |
