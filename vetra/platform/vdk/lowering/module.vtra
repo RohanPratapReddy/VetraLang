@@ -41,6 +41,11 @@ $buf[uint32:4096] lw_cd;
 $buf[uint32:4096] lw_ct;
 $buf[uint64:4096] lw_do;
 $buf[uint64:4096] lw_dl;
+# names carried by the listing: position and length of the word of a name line, system call identity flags of an import entity
+$buf[uint32:4096] lw_nm0;
+$buf[uint32:4096] lw_nml;
+$buf[uint8:4096] lw_sys_set;
+$buf[uint8:4096] lw_sys_raw;
 
 $fn:"lw_ch"() -> uint64 { $var: uint64 p <- lw_st[13]; $if (p >= lw_st[2]) { $ret 0; } $ret lw_src[p] as uint64; }
 $fn:"lw_adv"() { lw_st[13] += 1; $ret; }
@@ -231,6 +236,7 @@ $fn:"lw_parse_type"() {
         $if (a > 64) { lw_fail(9348, "integer wider than 64 bits"); $ret; }
         lw_ty_set(t, LK_INT, a, 0, lw_int_size(a), lw_int_size(a)); $ret;
     }
+    $if (lw_ch() == 118) { lw_fail(9348, "vector type not lowered (vec operations are not applicable without vector slots)"); $ret; }
     lw_fail(9348, "type form not lowered");
     $ret;
 }
@@ -403,6 +409,10 @@ $fn:"lw_read_module"() -> int64 {
         $else $if (lw_word("const")) { lw_parse_const(); lw_eol(); }
         $else $if (lw_word("data")) { lw_parse_data(); lw_eol(); }
         $else $if (lw_word("entity")) { lw_parse_entity(); lw_eol(); }
+        $else $if (lw_line_starts("name")) { lw_word("name"); lw_parse_name(false); lw_eol(); }
+        $else $if (lw_line_starts("sys")) { lw_word("sys"); lw_parse_name(true); lw_eol(); }
+        $else $if (lw_word("entry")) { lw_st[8] <- lw_num(); lw_eol(); }
+        $else $if (lw_word("imp")) { lw_parse_imp(); lw_eol(); }
         $else $if (lw_word("fn")) {
             e <- lw_ref();
             lw_eol();
@@ -421,6 +431,94 @@ $fn:"lw_local_fn"(uint64 n) -> uint64 {
     $var: uint64 k <- 0;
     $while (i < 4096) {
         $if (lw_ek[i] == 1) { $if (k == n) { $ret i; } k += 1; }
+        i += 1;
+    }
+    $ret 65535;
+}
+
+# ---------------------------------------------------------------- names and bindings carried by the listing
+# lines after the functions (the listing of the front end carries none; a producer that knows the names appends them):
+#   name @eN WORD     the name of an entity (the function called main is the entry)
+#   sys @eN WORD      the identity of an import function: the name of a system call (write, read, ...) or call for the raw form whose first argument is the number
+#   entry N           the ordinal of the entry among the local functions (when no entity is named main)
+#   imp O NR RAW      the system call number NR (x86_64 numbering) and RAW of the import ordinal O (the form of the older side file)
+$fn:"lw_line_starts"(str w) -> bool {
+    $var: uint64 p <- lw_st[13];
+    $var: uint64 i <- 0;
+    $while (p < lw_st[2] && (lw_src[p] == 32 || lw_src[p] == 9)) { p += 1; }
+    $while (i < w.len) { $if (p + i >= lw_st[2] || lw_src[p + i] != w[i]) { $ret false; } i += 1; }
+    $ret p + i < lw_st[2] && (lw_src[p + i] == 32 || lw_src[p + i] == 9);
+}
+
+$fn:"lw_parse_name"(bool sys) {
+    $var: uint64 e <- lw_ref();
+    $var: uint64 s <- 0;
+    $if (e >= 4096) { lw_fail(9349, "entity id out of range"); $ret; }
+    lw_ws(); s <- lw_st[13];
+    $while (lw_is_word(lw_ch())) { lw_adv(); }
+    lw_nm0[e] <- s as uint32; lw_nml[e] <- (lw_st[13] - s) as uint32;
+    $if (sys) {
+        lw_sys_set[e] <- 1;
+        $if (lw_str_eq_at(s, lw_st[13] - s, "call")) { lw_sys_raw[e] <- 1; }
+    }
+    $ret;
+}
+
+$fn:"lw_parse_imp"() {
+    $var: uint64 o <- lw_num();
+    $var: uint64 nr <- lw_num();
+    $var: uint64 raw <- lw_num();
+    $if (o >= 256) { lw_fail(9349, "import ordinal out of range"); $ret; }
+    lw_imp_nr[o] <- nr; lw_imp_raw[o] <- raw;
+    $ret;
+}
+
+$fn:"lw_name_is"(uint64 e, str w) -> bool { $ret lw_nml[e] as uint64 == w.len && lw_str_eq_at(lw_nm0[e] as uint64, w.len, w); }
+
+# system call number of a name on the x86_64 Linux numbering, minus one when unknown
+$fn:"lw_sys_nr_x86"(uint64 e) -> int64 {
+    $if (lw_name_is(e, "read")) { $ret 0; } $if (lw_name_is(e, "write")) { $ret 1; } $if (lw_name_is(e, "open")) { $ret 2; }
+    $if (lw_name_is(e, "close")) { $ret 3; } $if (lw_name_is(e, "lseek")) { $ret 8; } $if (lw_name_is(e, "mmap")) { $ret 9; }
+    $if (lw_name_is(e, "munmap")) { $ret 11; } $if (lw_name_is(e, "brk")) { $ret 12; } $if (lw_name_is(e, "nanosleep")) { $ret 35; }
+    $if (lw_name_is(e, "getpid")) { $ret 39; } $if (lw_name_is(e, "exit")) { $ret 60; } $if (lw_name_is(e, "fsync")) { $ret 74; }
+    $if (lw_name_is(e, "unlink")) { $ret 87; } $if (lw_name_is(e, "clock_gettime")) { $ret 228; } $if (lw_name_is(e, "exit_group")) { $ret 231; }
+    $if (lw_name_is(e, "getrandom")) { $ret 318; }
+    $ret 0 - 1;
+}
+
+# the same on the asm generic numbering of aarch64 and riscv64 Linux (open and unlink have no system call there: openat and unlinkat take other arguments)
+$fn:"lw_sys_nr_generic"(uint64 e) -> int64 {
+    $if (lw_name_is(e, "read")) { $ret 63; } $if (lw_name_is(e, "write")) { $ret 64; } $if (lw_name_is(e, "close")) { $ret 57; }
+    $if (lw_name_is(e, "lseek")) { $ret 62; } $if (lw_name_is(e, "mmap")) { $ret 222; } $if (lw_name_is(e, "munmap")) { $ret 215; }
+    $if (lw_name_is(e, "brk")) { $ret 214; } $if (lw_name_is(e, "nanosleep")) { $ret 101; } $if (lw_name_is(e, "getpid")) { $ret 172; }
+    $if (lw_name_is(e, "exit")) { $ret 93; } $if (lw_name_is(e, "fsync")) { $ret 82; } $if (lw_name_is(e, "clock_gettime")) { $ret 113; }
+    $if (lw_name_is(e, "exit_group")) { $ret 94; } $if (lw_name_is(e, "getrandom")) { $ret 278; }
+    $ret 0 - 1;
+}
+
+# the x86_64 number of the older side file on the generic numbering
+$fn:"lw_sys_map_generic"(uint64 nr) -> int64 {
+    $if (nr == 0) { $ret 63; } $if (nr == 1) { $ret 64; } $if (nr == 3) { $ret 57; } $if (nr == 8) { $ret 62; } $if (nr == 9) { $ret 222; }
+    $if (nr == 11) { $ret 215; } $if (nr == 12) { $ret 214; } $if (nr == 60) { $ret 93; } $if (nr == 39) { $ret 172; }
+    $ret 0 - 1;
+}
+
+# system call number of the import entity e (ordinal ord among the imports) on the target; minus one when not known or raw
+$fn:"lw_sys_number"(uint64 e, uint64 ord) -> int64 {
+    $if (lw_sys_set[e] != 0) {
+        $if (lw_sys_raw[e] != 0) { $ret 0 - 1; }
+        $if (lw_arch() == 0) { $ret lw_sys_nr_x86(e); }
+        $ret lw_sys_nr_generic(e);
+    }
+    $if (lw_arch() == 0) { $ret lw_imp_nr[ord] as int64; }
+    $ret lw_sys_map_generic(lw_imp_nr[ord]);
+}
+
+# entity number of the function named main, or 65535
+$fn:"lw_main_by_name"() -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < 4096) {
+        $if (lw_ek[i] == 1 && lw_nml[i] != 0 && lw_name_is(i, "main")) { $ret i; }
         i += 1;
     }
     $ret 65535;

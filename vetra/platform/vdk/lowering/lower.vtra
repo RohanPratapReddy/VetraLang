@@ -5,13 +5,14 @@ $import: $vdk::lowering::module;
 $import: $vdk::lowering::table;
 $import: $vdk::lowering::encode;
 $import: $vdk::lowering::ops;
+$import: $vdk::lowering::atomic;
 
 # ---------------------------------------------------------------- constants
 $fn:"lw_iconst"(uint64 bits, uint64 v, uint64 t) {
     $var: int64 id <- 0;
     $var: int64 li <- 0;
     v <- v & lw_mask(bits);
-    $if (v < 256 && (bits == 8 || bits == 16 || bits == 32 || bits == 64)) {
+    $if (lw_arch() == 0 && v < 256 && (bits == 8 || bits == 16 || bits == 32 || bits == 64)) {
         lw_vn_start("v_w"); lw_vn_num(bits);
         $if (lw_row_call("iconst.64", false, v)) { lw_result(t); $ret; }
     }
@@ -24,23 +25,24 @@ $fn:"lw_const_ref"() {
     $var: uint64 c <- lw_ov[0];
     $var: uint64 t <- 0;
     $if (c >= 4096) { lw_fail(9347, "constant reference out of range"); $ret; }
+    $if (lw_ck[c] == 1 && lw_arch() != 0) { lw_movi(0, LW_DATA_VA + lw_do[lw_cd[c] as uint64] + lw_cv[c]); lw_result(lw_ty_ptr(LW_T8)); $ret; }
     $if (lw_ck[c] == 1) {
         lw_vn_start("v_o");
         $if (!lw_row_call("cref", true, LW_DATA_VA + lw_do[lw_cd[c] as uint64] + lw_cv[c])) { lw_fail(9346, "no dictionary row for cref"); $ret; }
         lw_result(lw_ty_ptr(LW_T8)); $ret;
     }
     $if (lw_ck[c] == 2 || lw_ck[c] == 3) { t <- lw_ct[c] as uint64; lw_movi(0, lw_cv[c] & lw_mask(lw_bits(t))); lw_result(t); $ret; }
-    $if (lw_ck[c] == 4) { t <- lw_ct[c] as uint64; lw_b(0x31); lw_b(0xC0); lw_result(t); $ret; }
+    $if (lw_ck[c] == 4) { t <- lw_ct[c] as uint64; lw_zero_acc(); lw_result(t); $ret; }
     lw_fail(9347, "constant form not lowered");
     $ret;
 }
 
 $fn:"lw_zero_value"(uint64 t) {
     $var: uint64 s <- 0;
-    $if (lw_tk[t] == 1 || lw_tk[t] == 2 || lw_tk[t] == 3) { lw_b(0x31); lw_b(0xC0); lw_result(t); $ret; }
+    $if (lw_tk[t] == 1 || lw_tk[t] == 2 || lw_tk[t] == 3) { lw_zero_acc(); lw_result(t); $ret; }
     $if (lw_tsz[t] == 0) { lw_fail(9348, "zero of an unsized type"); $ret; }
     s <- lw_define(t);
-    lw_lea(7, s); lw_b(0x31); lw_b(0xC0); lw_movi(1, lw_tsz[t]); lw_rep_stosb();
+    lw_lea(7, s); lw_zero_prep(); lw_movi(1, lw_tsz[t]); lw_fill_zero();
     $ret;
 }
 
@@ -222,14 +224,14 @@ $fn:"lw_gep_elem"(uint64 ix, uint64 sz, bool signed_index, uint64 rt) {
     lw_arg(ix, 0, 64);
     $if (signed_index) { lw_sext_rax(ib); }
     $if (sz == 1 || sz == 2 || sz == 4 || sz == 8) {
-        lw_b(0x48); lw_b(0x89); lw_b(0xC6);
+        lw_mov(6, 0);
         lw_arg(0, 7, 64);
         lw_vn_start("v_w"); lw_vn_num(sz * 8); lw_need_row("gep.elem.ps", false, 0);
     } $else {
-        lw_b(0x48); lw_b(0x89); lw_b(0xC7);
+        lw_mov(7, 0);
         lw_movi(6, sz);
         lw_vn_start("v_w64"); lw_need_row("mul.wrap", false, 0);
-        lw_b(0x48); lw_b(0x89); lw_b(0xC6);
+        lw_mov(6, 0);
         lw_arg(0, 7, 64);
         lw_vn_start("v_o"); lw_need_row("gep.byte", false, 0);
     }
@@ -322,12 +324,14 @@ $fn:"lw_lower_ins"() {
     $if (lw_mn("gaddr")) {
         e <- lw_st[29];
         $if (e >= 4096 || lw_ek[e] != 3) { lw_fail(9347, "gaddr of an entity that is not a global"); $ret; }
+        $if (lw_arch() != 0) { lw_movi(0, lw_eo[e]); lw_result(lw_ty_ptr(lw_et[e] as uint64)); $ret; }
         lw_vn_start("v_o");
         $if (!lw_row_call("gaddr", true, lw_eo[e])) { lw_fail(9346, "no dictionary row for gaddr"); $ret; }
         lw_result(lw_ty_ptr(lw_et[e] as uint64)); $ret;
     }
     $if (lw_mn("faddr")) {
         e <- lw_st[29];
+        lw_xonly("function address");
         lw_b(0xB8); lw_fx_add(5, e); lw_d32(0);
         lw_result(lw_ty_ptr(lw_et[e] as uint64)); $ret;
     }
@@ -374,7 +378,13 @@ $fn:"lw_lower_ins"() {
     $if (lw_mn("call")) { lw_call_op(); $ret; }
     $if (lw_mn("ret.void")) { lw_epilogue(); $ret; }
     $if (lw_mn("ret.i")) { lw_movi(0, lw_ov[0]); lw_epilogue(); $ret; }
-    $if (lw_mn("ret")) { lw_arg(0, 0, 64); lw_epilogue(); $ret; }
+    $if (lw_mn("ret")) {
+        $if (lw_ok[0] == 1 && lw_tsz[lw_tov(0)] > 8) {
+            $if (lw_arch() != 0) { lw_fail(9348, "aggregate result not lowered for this target"); $ret; }
+            lw_ld(7, 16); lw_lea(6, lw_vs[lw_ov[0]]); lw_movi(1, lw_tsz[lw_tov(0)]); lw_rep_movsb(); lw_epilogue(); $ret;
+        }
+        lw_arg(0, 0, 64); lw_epilogue(); $ret;
+    }
     $if (lw_mn("br")) { lw_edge(0); $ret; }
     $if (lw_mn("brif")) {
         lw_arg(0, 0, 1); lw_test_eax();
@@ -393,6 +403,18 @@ $fn:"lw_lower_ins"() {
         }
         lw_edge(1); $ret;
     }
+    $if (lw_atomic_dispatch()) { $ret; }
+    $if (lw_mn("call.ind")) { lw_call_ind(); $ret; }
+    $if (lw_mn("memcpy")) { lw_arg(0, 7, 64); lw_arg(1, 6, 64); lw_arg(2, 1, 64); lw_rep_movsb(); $ret; }
+    $if (lw_mn("memset")) { lw_arg(0, 7, 64); lw_arg(1, lw_stos_reg(), 8); lw_arg(2, 1, 64); lw_rep_stosb(); $ret; }
+    $if (lw_mn("memmove")) { lw_arg(0, 7, 64); lw_arg(1, 6, 64); lw_arg(2, 1, 64); lw_memmove(); $ret; }
+    $if (lw_str_eq_at(lw_st[27], 4, "vec.")) {
+        lw_fail(9345, "not applicable: vector operations need vector typed slots and registers, which the listing reader does not create: ");
+        i <- 0;
+        $while (i < lw_st[28] && lw_st[9] + i < 127) { lw_emsg[lw_st[9] + i] <- lw_src[lw_st[27] + i]; i += 1; }
+        lw_st[9] <- lw_st[9] + i;
+        $ret;
+    }
     lw_fail(9345, "operation not lowered: ");
     i <- 0;
     $while (i < lw_st[28] && lw_st[9] + i < 127) { lw_emsg[lw_st[9] + i] <- lw_src[lw_st[27] + i]; i += 1; }
@@ -408,6 +430,10 @@ $fn:"lw_scan_blocks"(uint64 e) {
     $var: uint64 t <- 0;
     $var: uint64 pool <- 0;
     $var: uint64 s <- 0;
+    $var: uint64 hid <- 0;
+    $var: uint64 poff <- 0;
+    $var: uint64 rt <- lw_fn_ret(lw_et[e] as uint64);
+    $if (rt != LW_TNONE && lw_tsz[rt] > 8) { hid <- lw_push_size(); }
     lw_st[13] <- lw_efb[e];
     $while (lw_st[13] < lw_st[2] && lw_ch() != 125 && !lw_failed()) {
         lw_ws();
@@ -422,8 +448,10 @@ $fn:"lw_scan_blocks"(uint64 e) {
                 lw_ws(); lw_adv(); lw_adv(); v <- lw_num(); lw_eat(58); t <- lw_ref();
                 $if (v >= 65536 || lw_st[16] >= 65536) { lw_fail(9349, "block parameters out of range"); $ret; }
                 lw_bpv[lw_st[16]] <- v as uint32;
-                $if (lw_tsz[t] > 8) { lw_fail(9348, "aggregate block parameter not lowered"); $ret; }
-                $if (b == 0) { s <- 16 + 8 * n; } $else { s <- lw_new_slot(8, 8); }
+                $if (b == 0 && lw_tsz[t] > 8 && lw_arch() != 0) { lw_fail(9348, "aggregate parameter not lowered for this target"); $ret; }
+                $if (b == 0) { s <- 16 + hid + poff; poff += lw_arg_bytes(t); }
+                $else $if (lw_tsz[t] > 8) { s <- lw_new_slot(lw_tsz[t], 8); }
+                $else { s <- lw_new_slot(8, 8); }
                 lw_vs[v] <- s; lw_vt[v] <- t as uint32;
                 lw_st[16] += 1; n += 1;
                 lw_ws(); $if (lw_ch() == 44) { lw_adv(); }
@@ -456,12 +484,12 @@ $fn:"lw_lower_fn"(uint64 e) {
             lw_lower_ins();
         } $else { lw_eol(); }
     }
-    lw_put32(hole, lw_align_up(lw_st[30], 16));
+    lw_patch_frame(hole, lw_align_up(lw_st[30], 16));
     i <- 0;
     $while (i < lw_st[23]) {
         at <- lw_lfp[i];
         $if (lw_bpos[lw_lft[i]] == 18446744073709551615) { lw_fail(9347, "branch to a block without a label"); $ret; }
-        lw_put32(at, lw_bpos[lw_lft[i]] - at - 4);
+        lw_patch_branch(at, lw_bpos[lw_lft[i]]);
         i += 1;
     }
     $ret;
@@ -470,16 +498,18 @@ $fn:"lw_lower_fn"(uint64 e) {
 # trap routine: writes "vetra: runtime trap (bounds)" and a newline to standard error, exits with status one
 $fn:"lw_emit_trap"() {
     $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
     $var: str m <- "vetra: runtime trap (bounds)\n";
     lw_st[32] <- lw_st[0];
-    lw_movi(0, 1); lw_movi(7, 2);
-    # lea rsi, [rip + disp32] to the message behind the routine
-    lw_b(0x48); lw_b(0x8D); lw_b(0x35); lw_d32(21);
+    lw_movi(lw_sysnr_reg(), lw_write_nr()); lw_movi(7, 2);
+    at <- lw_lea_pc(6);
     lw_movi(2, m.len);
     lw_syscall();
-    lw_movi(0, 60); lw_movi(7, 1); lw_syscall();
-    lw_b(0x0F); lw_b(0x0B);
+    lw_movi(lw_sysnr_reg(), lw_exit_nr()); lw_movi(7, 1); lw_syscall();
+    lw_trap_insn();
+    lw_lea_pc_patch(at, lw_st[0]);
     $while (i < m.len) { lw_b(m[i] as uint64); i += 1; }
+    $if (lw_arch() != 0) { $while (lw_st[0] % 4 != 0) { lw_b(0); } }
     $ret;
 }
 
@@ -487,9 +517,8 @@ $fn:"lw_emit_trap"() {
 $fn:"lw_emit_entry"(uint64 e) {
     lw_st[33] <- lw_st[0];
     lw_call_fx(1, e);
-    lw_b(0x89); lw_b(0xC7);
-    lw_movi(0, 60);
-    lw_syscall();
+    $if (lw_arch() == 0) { lw_b(0x89); lw_b(0xC7); }
+    lw_exit_call(7);
     $ret;
 }
 
@@ -511,7 +540,7 @@ $fn:"lw_resolve"() {
             $continue;
         }
         $else { lw_fail(9330, "unknown fixup kind"); $ret; }
-        lw_put32(at, tgt - at - 4);
+        lw_patch_branch(at, tgt);
         i += 1;
     }
     $ret;
@@ -525,7 +554,8 @@ $fn:"lw_lower_module"() -> int64 {
     lw_st[0] <- 0; lw_st[19] <- 0; lw_st[22] <- 0;
     lw_read_module();
     $if (lw_failed()) { $ret lw_st[5] as int64; }
-    ent <- lw_local_fn(lw_st[8]);
+    ent <- lw_main_by_name();
+    $if (ent == 65535) { ent <- lw_local_fn(lw_st[8]); }
     $if (ent == 65535) { lw_fail(9347, "entry function not found"); $ret lw_st[5] as int64; }
     lw_st[0] <- 0;
     lw_emit_entry(ent);

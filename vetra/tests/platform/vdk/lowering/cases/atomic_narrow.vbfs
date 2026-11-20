@@ -1,0 +1,32 @@
+vbf 2.0
+flags library
+features
+module version 0.0.0 profile release opt 1 ptr-width erased endian erased lang 0
+
+type %t0 = i64
+type %t1 = fn() -> %t0
+type %t2 = i32
+type %t3 = i8
+entity @e0 : fn %t1
+export @e0
+
+fn @e0 {
+bb0():
+  (%t2) -> %v0 : alloca
+  (#250) -> %v1 : iconst.32
+  (%v0, %v1, relaxed) -> - : atomic.store
+  (#10) -> %v2 : iconst.32
+  (%v0, %v2, relaxed) -> %v3 : atomic.rmw.add
+  (%t3) -> %v4 : alloca
+  (#250) -> %v5 : iconst.8
+  (%v4, %v5, seqcst) -> - : atomic.store
+  (#10) -> %v6 : iconst.8
+  (%v4, %v6, seqcst) -> %v7 : atomic.rmw.add
+  (%t3, %v4, seqcst) -> %v8 : atomic.load
+  (%t0, %v3) -> %v9 : zext
+  (%t0, %v8) -> %v10 : zext
+  (%v9, %v10) -> %v11 : add.wrap
+  (%t0, %v7) -> %v12 : zext
+  (%v11, %v12) -> %v13 : add.wrap
+  (%v13) -> ctl : ret
+}

@@ -1,6 +1,6 @@
 $lang: 1;
 # state.vtra : buffers, counters and byte emission of the lowering module. State is module level (not reentrant).
-#   lw_st slots: 0 code length, 1 data length, 2 listing length, 3 dictionary table length, 4 catalog length, 5 error code, 6 error line, 7 bss length, 8 entry function ordinal, 9 error message length, 10 import count, 11 highest block, 12 synthetic types, 13 cursor, 14 type pool, 17 row count, 18 variant length, 19 helper count, 20 21 field scratch, 22 fixup count, 23 block fixup count, 24 operand count, 25 edge argument count, 26 destination, 27 28 mnemonic, 29 entity operand, 30 frame bytes, 31 prologue hole, 32 trap routine position, 33 entry position, 34 code start offset
+#   lw_st slots: 0 code length, 1 data length, 2 listing length, 3 dictionary table length, 4 catalog length, 5 error code, 6 error line, 7 bss length, 8 entry function ordinal, 9 error message length, 10 import count, 11 highest block, 12 synthetic types, 13 cursor, 14 type pool, 17 row count, 18 variant length, 19 helper count, 20 21 field scratch, 22 fixup count, 23 block fixup count, 24 operand count, 25 edge argument count, 26 destination, 27 28 mnemonic, 29 entity operand, 30 frame bytes, 31 prologue hole, 32 trap routine position, 33 entry position, 34 code start offset, 35 layout done, 36 target architecture (0 x86_64, 1 aarch64, 2 riscv64)
 #   lw_code: machine code of the module; lw_data: data region (data blocks and initialised globals); lw_src: the listing text; lw_tab: dictionary.table of the target; lw_cat: catalog.table
 $const: uint64 LW_CODE_MAX <- 16777216;
 $const: uint64 LW_DATA_MAX <- 8388608;
@@ -26,6 +26,8 @@ $fn:"lw_fail"(uint64 code, str msg) {
     lw_st[9] <- i;
     $ret;
 }
+
+$fn:"lw_arch"() -> uint64 { $ret lw_st[36]; }
 
 $fn:"lw_failed"() -> bool { $ret lw_st[5] != 0; }
 

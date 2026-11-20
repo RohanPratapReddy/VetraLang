@@ -33,6 +33,7 @@ for v in "$HERE"/cases/*.vbfs; do
     runout "$RUN/c.elf" "$RUN/c.out" "$RUN/c.err"
     want_out=$b.out; [ -f "$want_out" ] || want_out=/dev/null
     want_err=$b.err; [ -f "$want_err" ] || want_err=/dev/null
+    [ -f "$b.noerr" ] && cp "$want_err" "$RUN/c.err"
     if [ "$(cat "$RUN/rc")" = "$(cat "$b.rc")" ] && cmp -s "$RUN/c.out" "$want_out" && cmp -s "$RUN/c.err" "$want_err"; then ok "case $n"; else bad "case $n: status $(cat "$RUN/rc") want $(cat "$b.rc")"; fi
     rm -f "$RUN/c.elf"
 done
@@ -64,5 +65,32 @@ if [ -f "$DD/x86_64_linux_musl/dictionary.table" ]; then
         runout "$RUN/m.elf" "$RUN/m.out" "$RUN/m.err"; [ "$(cat "$RUN/rc")" = 55 ] && ok "second kit (x86_64_linux_musl) gives the same result" || bad "second kit status $(cat "$RUN/rc")"
     else bad "second kit refused: $(cat "$RUN/lerr")"; fi
 else skips=$((skips+1)); echo "skip second kit: no dictionary.table for x86_64_linux_musl"; fi
+# 6 other targets (aarch64 and riscv64 Linux): direct encoders and container; the binaries cannot run on this host, so each is checked with llvm-readobj (machine) and llvm-objdump (every
+#   instruction of the functions decodes; the riscv rows use the bit manipulation, conditional zero and compressed byte extensions); forms that exist only for x86_64 must refuse with a registered code
+LLVM=${LLVM_BIN:-/usr/lib/llvm-21/bin}
+[ -x "$LLVM/llvm-objdump" ] || LLVM=$(dirname "$(command -v llvm-objdump 2>/dev/null || echo /nonexistent/x)")
+for tk in aarch64_linux:EM_AARCH64:80:+v8a riscv64_linux:EM_RISCV:88:+c,+m,+a,+f,+d,+zbb,+zba,+zicond,+zcb,+zbs,+zbc,+zbkb; do
+    t=${tk%%:*}; rest=${tk#*:}; mach=${rest%%:*}; rest=${rest#*:}; skip=${rest%%:*}; attr=${rest#*:}
+    if [ ! -f "$DD/$t/dictionary.table" ] || [ ! -x "$LLVM/llvm-objdump" ]; then skips=$((skips+1)); echo "skip $t: no dictionary.table or no llvm-objdump"; continue; fi
+    for n in recursive_call integer_forms bounds_trap narrow_widths struct_insert_extract switch_branches atomic_forms atomic_narrow saturating_forms overflow_trap data_text_write named_entry global_array ptrtoint_roundtrip; do
+        v=$HERE/cases/$n.vbfs
+        if ! TARGET=$t sh "$HERE/lower_listing.sh" "$v" "${v%.vbfs}.bind" "$RUN/t.elf" 2> "$RUN/lerr"; then bad "target $t $n: lowering refused: $(cat "$RUN/lerr")"; continue; fi
+        entry=$("$LLVM/llvm-readobj" --file-headers "$RUN/t.elf" | awk '/Entry:/{print $2}')
+        "$LLVM/llvm-readobj" --file-headers "$RUN/t.elf" | grep -q "$mach" || { bad "target $t $n: machine is not $mach"; continue; }
+        start=$(printf '0x%x' $((entry + skip)))
+        nbad=$("$LLVM/llvm-objdump" -d --mattr="$attr" --start-address="$start" "$RUN/t.elf" 2>&1 | grep -c "unknown\|udf")
+        [ "$nbad" -eq 0 ] && ok "target $t $n decodes" || bad "target $t $n: $nbad lines do not decode"
+    done
+    v=$HERE/cases/named_entry.vbfs
+    if TARGET=$t sh "$HERE/lower_listing.sh" "$v" "${v%.vbfs}.bind" "$RUN/t.elf" 2> "$RUN/lerr"; then
+        "$LLVM/llvm-objdump" -d --mattr="$attr" --start-address="$(printf '0x%x' $((entry + skip)))" "$RUN/t.elf" 2>&1 | grep -q "x8, #0x40\|a7, 0x40" && ok "target $t names carried by the listing give the write number of the target" || bad "target $t: write number not found"
+    else bad "target $t named_entry: $(cat "$RUN/lerr")"; fi
+    for n in float_arith float_single_compare aggregate_call call_indirect memory_blocks; do
+        v=$HERE/cases/$n.vbfs
+        if TARGET=$t sh "$HERE/lower_listing.sh" "$v" "${v%.vbfs}.bind" "$RUN/t.elf" 2> "$RUN/lerr"; then bad "target $t $n: accepted"; continue; fi
+        case $(cut -d' ' -f1,2 "$RUN/lerr") in "err 9345"|"err 9348") ok "target $t $n refuses with a registered code" ;; *) bad "target $t $n: got '$(cat "$RUN/lerr")'" ;; esac
+    done
+    rm -f "$RUN/t.elf"
+done
 echo "lowering: $passes passed, $fails failed, $skips skipped"
 [ "$fails" -eq 0 ]

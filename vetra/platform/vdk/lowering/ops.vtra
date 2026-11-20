@@ -21,6 +21,7 @@ $buf[uint32:64] lw_ows;
 $buf[uint32:64] lw_owl;
 $buf[uint32:8192] lw_ea;
 $buf[uint64:8] lw_regs;
+$buf[uint64:4096] lw_tmp;
 
 $fn:"lw_new_slot"(uint64 size, uint64 al) -> uint64 {
     $var: uint64 n <- lw_align_up(lw_st[30] + size, 8);
@@ -49,7 +50,7 @@ $fn:"lw_result"(uint64 t) {
 }
 
 # movq rax, xmm0
-$fn:"lw_rax_from_xmm0"() { lw_b(0x66); lw_b(0x48); lw_b(0x0F); lw_b(0x7E); lw_b(0xC0); $ret; }
+$fn:"lw_rax_from_xmm0"() { lw_xonly("floating point"); lw_b(0x66); lw_b(0x48); lw_b(0x0F); lw_b(0x7E); lw_b(0xC0); $ret; }
 
 $fn:"lw_mn"(str s) -> bool { $ret lw_str_eq_at(lw_st[27], lw_st[28], s); $ret false; }
 
@@ -155,18 +156,75 @@ $fn:"lw_edge"(uint64 oi) {
     $var: uint64 i <- 0;
     $var: uint64 a <- 0;
     $var: uint64 p <- 0;
+    $var: uint64 t <- 0;
     $if (b >= 4096) { lw_fail(9349, "block id out of range"); $ret; }
     $if (lw_bpn[b] as uint64 != n) { lw_fail(9347, "edge argument count differs from the block parameters"); $ret; }
-    $if (b >= 4096) { lw_fail(9349, "block id out of range"); $ret; }
+    $if (n > 4096) { lw_fail(9349, "edge argument count out of range"); $ret; }
     i <- 0;
-    $while (i < n) { a <- lw_ea[lw_oe0[oi] as uint64 + i] as uint64; lw_ld(0, lw_vs[a]); lw_push_rax(); i += 1; }
+    $while (i < n) {
+        a <- lw_ea[lw_oe0[oi] as uint64 + i] as uint64;
+        t <- lw_vt[a] as uint64;
+        p <- lw_bpv[lw_bp0[b] as uint64 + i] as uint64;
+        # a parameter the listing types as an integer but which receives a pointer takes the pointer type (the element size of the address arithmetic on it is then known)
+        $if (lw_tk[lw_vt[p] as uint64] == 1 && lw_tk[t] == 3) { lw_vt[p] <- t as uint32; }
+        $if (lw_tsz[t] > 8) {
+            lw_tmp[i] <- lw_new_slot(lw_tsz[t], 8);
+            lw_copy_slots(lw_tmp[i], lw_vs[a], lw_tsz[t]);
+        } $else { lw_ld(0, lw_vs[a]); lw_push_rax(); }
+        i += 1;
+    }
     i <- n;
     $while (i > 0) {
         i -= 1;
         p <- lw_bpv[lw_bp0[b] as uint64 + i] as uint64;
-        lw_pop_rax(); lw_stm(lw_vs[p], 0);
+        t <- lw_vt[p] as uint64;
+        $if (lw_tsz[t] > 8) { lw_copy_slots(lw_vs[p], lw_tmp[i], lw_tsz[t]); }
+        $else { lw_pop_rax(); lw_stm(lw_vs[p], 0); }
     }
     lw_jmp_block(b);
+    $ret;
+}
+
+# copy of size bytes between two frame slots
+$fn:"lw_copy_slots"(uint64 dst, uint64 src, uint64 size) {
+    lw_lea(6, src); lw_lea(7, dst); lw_movi(1, size); lw_rep_movsb();
+    $ret;
+}
+
+# bytes an argument of type t takes in the argument area: aggregates are copied whole (x86_64 only), rounded up to eight
+$fn:"lw_arg_bytes"(uint64 t) -> uint64 {
+    $if (lw_tsz[t] <= 8) { $ret lw_push_size(); }
+    $if (lw_arch() != 0) { lw_fail(9348, "aggregate argument not lowered for this target"); $ret 8; }
+    $ret lw_align_up(lw_tsz[t], 8);
+}
+
+# push the operands first .. first+count-1 right to left; returns the bytes pushed
+$fn:"lw_push_args"(uint64 first, uint64 count) -> uint64 {
+    $var: uint64 i <- count;
+    $var: uint64 total <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 sz <- 0;
+    $while (i > 0) {
+        i -= 1;
+        t <- 0;
+        $if (lw_ok[first + i] == 1) { t <- lw_tov(first + i); }
+        $if (lw_ok[first + i] == 1 && lw_tsz[t] > 8) {
+            sz <- lw_arg_bytes(t);
+            lw_b(0x48); lw_b(0x81); lw_b(0xEC); lw_d32(sz);
+            lw_lea(6, lw_vs[lw_ov[first + i]]); lw_b(0x48); lw_b(0x89); lw_b(0xE7); lw_movi(1, lw_tsz[t]); lw_rep_movsb();
+            total += sz;
+        } $else {
+            lw_arg(first + i, 0, 64); lw_push_rax();
+            total += lw_push_size();
+        }
+    }
+    $ret total;
+}
+
+# after the call: drop the arguments and store the result
+$fn:"lw_call_finish"(uint64 total, uint64 rt, bool agg) {
+    lw_drop_args(total);
+    $if (rt != LW_TNONE && lw_st[26] != 4294967295 && !agg) { lw_result(rt); }
     $ret;
 }
 
@@ -211,31 +269,39 @@ $fn:"lw_call_op"() {
     $var: uint64 i <- 0;
     $var: uint64 ft <- 0;
     $var: uint64 rt <- 0;
-    $var: uint64 ord <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 rs <- 0;
+    $var: bool agg <- false;
+    $var: int64 nr <- 0;
     $var: uint64 j <- 0;
+    $var: uint64 ord <- 0;
     $if (e >= 4096) { lw_fail(9347, "call without a callee"); $ret; }
     $if (lw_ek[e] == 1) {
         ft <- lw_et[e] as uint64;
         $if (lw_fn_nparams(ft) != n) { lw_fail(9347, "call argument count differs from the callee type"); $ret; }
-        i <- n;
-        $while (i > 0) { i -= 1; lw_arg(i, 0, 64); lw_push_rax(); }
-        lw_call_fx(1, e);
-        $if (n > 0) { lw_b(0x48); lw_b(0x81); lw_b(0xC4); lw_d32(8 * n); }
         rt <- lw_fn_ret(ft);
-        $if (rt != LW_TNONE && lw_st[26] != 4294967295) { lw_result(rt); }
+        agg <- rt != LW_TNONE && lw_tsz[rt] > 8;
+        total <- lw_push_args(0, n);
+        $if (agg) {
+            rs <- lw_define(rt); lw_lea(0, rs); lw_push_rax(); total += lw_push_size();
+        }
+        lw_call_fx(1, e);
+        lw_call_finish(total, rt, agg);
         $ret;
     }
     $if (lw_ek[e] == 2) {
         j <- 0; ord <- 0;
         $while (j < e) { $if (lw_ek[j] == 2) { ord += 1; } j += 1; }
-        $if (lw_imp_raw[ord] != 0) {
+        nr <- lw_sys_number(e, ord);
+        $if (nr < 0 && lw_imp_raw[ord] == 0 && lw_sys_raw[e] == 0) { lw_fail(9347, "system call without an identity"); $ret; }
+        $if (lw_sys_raw[e] != 0 || (lw_sys_set[e] == 0 && lw_imp_raw[ord] != 0)) {
             $if (n < 1 || n > 7) { lw_fail(9347, "raw system call argument count"); $ret; }
-            lw_arg(0, 0, 64);
+            lw_arg(0, lw_sysnr_reg(), 64);
             i <- 1;
             $while (i < n) { lw_arg(i, lw_regs_of(i - 1), 64); i += 1; }
         } $else {
             $if (n > 6) { lw_fail(9347, "system call argument count"); $ret; }
-            lw_movi(0, lw_imp_nr[ord]);
+            lw_movi(lw_sysnr_reg(), nr as uint64);
             i <- 0;
             $while (i < n) { lw_arg(i, lw_regs_of(i), 64); i += 1; }
         }
@@ -247,11 +313,24 @@ $fn:"lw_call_op"() {
     $ret;
 }
 
-# system call argument registers: rdi rsi rdx r10 r8 r9
-$fn:"lw_regs_of"(uint64 k) -> uint64 {
-    $if (k == 0) { $ret 7; } $if (k == 1) { $ret 6; } $if (k == 2) { $ret 2; } $if (k == 3) { $ret 10; }
-    $if (k == 4) { $ret 8; }
-    $ret 9;
+# indirect call: operands are the callee pointer, the function type and the arguments
+$fn:"lw_call_ind"() {
+    $var: uint64 n <- lw_st[24];
+    $var: uint64 ft <- lw_ov[1];
+    $var: uint64 rt <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 rs <- 0;
+    $var: bool agg <- false;
+    $if (lw_arch() != 0) { lw_xonly("indirect call"); $ret; }
+    $if (n < 2 || lw_tk[ft] != 6 || lw_fn_nparams(ft) != n - 2) { lw_fail(9347, "indirect call operands differ from the function type"); $ret; }
+    rt <- lw_fn_ret(ft);
+    agg <- rt != LW_TNONE && lw_tsz[rt] > 8;
+    total <- lw_push_args(2, n - 2);
+    $if (agg) { rs <- lw_define(rt); lw_lea(0, rs); lw_push_rax(); total += lw_push_size(); }
+    lw_arg(0, 0, 64);
+    lw_call_rax();
+    lw_call_finish(total, rt, agg);
+    $ret;
 }
 
 # ---------------------------------------------------------------- generic value operations (rows with register operands)
@@ -284,6 +363,14 @@ $fn:"lw_catname"() -> str {
     $if (lw_mn("ctz")) { $ret "ctz"; }
     $if (lw_mn("bswap")) { $ret "bswap"; }
     $if (lw_mn("bitrev")) { $ret "bitrev"; }
+    $if (lw_mn("add.sat.s")) { $ret "add.sat.s"; } $if (lw_mn("add.sat.u")) { $ret "add.sat.u"; }
+    $if (lw_mn("sub.sat.s")) { $ret "sub.sat.s"; } $if (lw_mn("sub.sat.u")) { $ret "sub.sat.u"; }
+    $if (lw_mn("mul.sat.s")) { $ret "mul.sat.s"; } $if (lw_mn("mul.sat.u")) { $ret "mul.sat.u"; }
+    $if (lw_mn("add.ovf.s")) { $ret "add.ovf.s"; } $if (lw_mn("add.ovf.u")) { $ret "add.ovf.u"; }
+    $if (lw_mn("sub.ovf.s")) { $ret "sub.ovf.s"; } $if (lw_mn("sub.ovf.u")) { $ret "sub.ovf.u"; }
+    $if (lw_mn("mul.ovf.s")) { $ret "mul.ovf.s"; } $if (lw_mn("mul.ovf.u")) { $ret "mul.ovf.u"; }
+    $if (lw_mn("mul.wide.s")) { $ret "mul.wide.s"; } $if (lw_mn("mul.wide.u")) { $ret "mul.wide.u"; }
+    $if (lw_mn("add.carry.sum")) { $ret "add.carry.sum"; } $if (lw_mn("add.carry.out")) { $ret "add.carry.out"; }
     $if (lw_mn("mulhi.s")) { $ret "mulhi.s"; }
     $if (lw_mn("mulhi.u")) { $ret "mulhi.u"; }
     $if (lw_mn("icmp.eq")) { $ret "icmp.eq"; } $if (lw_mn("icmp.ne")) { $ret "icmp.ne"; }
@@ -310,6 +397,11 @@ $fn:"lw_generic"(str cat) {
     }
     lw_wrow(cat, bits);
     $if (lw_mn("icmp.eq") || lw_mn("icmp.ne") || lw_mn("icmp.ult") || lw_mn("icmp.ule") || lw_mn("icmp.ugt") || lw_mn("icmp.uge") || lw_mn("icmp.slt") || lw_mn("icmp.sle") || lw_mn("icmp.sgt") || lw_mn("icmp.sge")) { lw_result(LW_T1); $ret; }
+    $if (lw_mn("add.carry.out")) { lw_result(LW_T1); $ret; }
+    $if (lw_mn("mul.wide.s") || lw_mn("mul.wide.u")) {
+        $if (bits >= 64) { lw_fail(9348, "wide product of 64 bit operands needs a 128 bit result"); $ret; }
+        lw_result(lw_ty_int(2 * bits)); $ret;
+    }
     lw_result(t);
     $ret;
 }
