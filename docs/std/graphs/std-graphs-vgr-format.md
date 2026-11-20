@@ -38,12 +38,23 @@ One `.vgr` file holds exactly **one graph or one tree**. The logical model is th
 
 | Item | Rule |
 | :--- | :--- |
-| node | a **struct** (the node struct of `SCHM`); its id is its dense position `0 .. n-1` in storage order; every node is one inode of the generic user kind (Section 18) |
+| node | a **struct** (the node struct of `SCHM`); its `id` is stable and its `pos` is its dense position `0 .. n-1` in storage order (see the record below); every node is one inode of the generic user kind (Section 18) |
 | tree | root first (position 0); the file says breadth first (`bfs`) or depth first preorder (`dfs`); parent, children and subtree are recoverable from the topology (Section 11) |
 | graph | the start node first (position 0); the rest in **levels in the order a Dijkstra or A\* search settles them** (Section 10); the **spanning forest** of that search is the inode topology; every arc is also stored in the CSR link array |
 | edge | a **struct**, a plain **dtype**, or a **conditional union** (one arm per condition tag stored per arc), chosen in `SCHM` |
 | directed | flag; an undirected graph stores both arcs of every edge |
 | weighted | flag set exactly when an edge payload exists; the cost of an arc is its first payload field (Section 6) |
+
+**The logical inode record.** Every node is one record of four fields, `id, value, pos, parent_id`:
+
+| Field | Rule |
+| :--- | :--- |
+| `id` | the stable node id; unique; it survives reordering (the `ORDR` entry of the position; `INDX` holds the inverse) |
+| `value` | **any struct or dtype** (scalar, string, struct, container), described by the node struct of `SCHM`; stored in the `NODE` columns, indexed by `pos` |
+| `pos` | the dense storage position `0 .. n-1` (preorder for depth first, level order otherwise); unique |
+| `parent_id` | the `id` of the parent, the sentinel `NONE` (`0xFFFFFFFF`) for a root; a parent precedes its child (`pos(parent) < pos(child)`) |
+
+`id` may differ from `pos`; when the order is the identity the id to pos map is not needed (`vgr_rec_identity`). For a **graph**, `parent_id` is the parent in the spanning forest of the search; the arcs themselves stay in the CSR links. `parent`, `first_child`, `next_sibling`, `subtree_end` and the CSR rows are **derived accelerators** over `pos` (rebuilt from `parent_id` and `pos` by `vgr_derive_links`); they are not fields of the record. The explicit in memory rule is unchanged: LOUDS and BP are storage compression only. Access: `vgr_rec_id`, `vgr_rec_pos`, `vgr_rec_value`, `vgr_rec_parent_id`.
 
 Navigation API of the loaded explicit form (module `vgr`): `parent`, `first_child`, `next_sibling`, `subtree_end`, `child_count`, `child_at`, `children_of`, `ancestors`, `subtree`, `neighbors`, `level_of`, `node_field`, `arc_cost`.
 
@@ -266,6 +277,7 @@ The writer takes the explicit in memory form and an option set: `COMPRESSED`, `S
 | R9 | `orig` is a permutation; level offsets strictly increasing from 0 to `n`; `tie` equals `orig` of the level start; `h = 0` for Dijkstra; `f` never decreases (A\*), `g` strictly increases (Dijkstra); only the last level may be unreached | `ORDER`, `LEVEL_KEYS` |
 | R10 | topology decodes; parents precede children, one root; breadth first parents ascend and levels equal depth changes; depth first parents lie on the current path (preorder nesting); explicit links equal the derived links | `TOPOLOGY` |
 | R11 | graphs: the parent arc exists with cost `g(child) - g(parent)`; no arc improves a label (`g(v) <= g(u) + cost`) | `TOPOLOGY`, `LEVEL_KEYS` |
+| R13 | records: `id` unique and below `n`, `pos` dense and the inverse of `id`, `parent_id` exists and precedes the child | `ID_DUPLICATE`, `POS_RANGE`, `PARENT_MISSING`, `PARENT_ORDER` |
 | R12 | `INDX` is the inverse of `orig`; `PARN` equals the parents | `INDEX` |
 
 The inode rules of [`../../platform/vbf/26-inode-linked-structure.md`](../../platform/vbf/26-inode-linked-structure.md) Section 7 (parent before child, `subtree_end` nesting, preorder contiguity) apply to R10 unchanged. The loader decodes after R4 and R5, so a damaged compressed section never reaches a decoder; `vgr_load` alone trusts its input.
@@ -280,6 +292,7 @@ Registered in the global registry under the namespace of the module `vgr` (`vetr
 | `ERR_VGR_SECTION_TABLE`, `SECTION_CHECK`, `CORE_HASH`, `FULL_HASH`, `TRAILER`, `TRAILING_BYTES` | container and integrity (R2 to R5) |
 | `ERR_VGR_SCHEMA`, `DTYPE`, `NODE_TABLE`, `EDGE_TABLE`, `CODEC` | tables (R6 to R8) |
 | `ERR_VGR_ORDER`, `LEVEL_KEYS`, `TOPOLOGY`, `INDEX` | order and topology (R9 to R12) |
+| `ERR_VGR_ID_DUPLICATE`, `POS_RANGE`, `PARENT_MISSING`, `PARENT_ORDER` | inode record rules (R13) |
 | `ERR_VGR_CAPACITY`, `ARGUMENT`, `RANGE`, `UNSUPPORTED` | caller errors and reserved features |
 | `ERR_VGR_HEURISTIC`, `NEGATIVE_COST`, `NOT_TREE`, `CYCLE_IN_TREE`, `SHARED_FORM` | builder errors |
 

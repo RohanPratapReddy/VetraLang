@@ -1,0 +1,94 @@
+$lang: 8;
+# vgr_reject : truncation and single bit flip sweeps. Every strict prefix and every file with one flipped bit must be rejected by the verifier, for a plain
+# and a compressed tree, a compressed and a streamed graph; the unmodified files must verify.
+$import: $tk::testkit;
+$import: $sg::vgr;
+$buf[uint64:4096] pa;
+$buf[uint64:4096] pb;
+$buf[uint64:512] cin;
+$buf[uint64:64] coff;
+$buf[uint64:64] ctgt;
+$buf[uint64:64] hh;
+$buf[uint64:512] scr;
+$buf[uint64:512] tmp;
+$buf[int64:64] soff;
+$buf[int64:128] scols;
+$buf[int64:128] sw;
+$buf[uint8:8192] f1;
+$buf[uint8:8192] f2;
+$buf[uint8:8192] f3;
+$buf[uint8:8192] f4;
+
+$fn:"check_ok"(&[uint8] f) -> bool {
+    $var: VgrView w;
+    $var: VgrMem mw;
+    $var: int64 r <- vgr_open_view(f, &w, &mw);
+    $if (r != 0) { $ret false; }
+    $ret vgr_verify(f, &w, &mw, pb[0:4096], scr[0:512]) == 0;
+}
+
+$fn:"sweep"(str name, &[uint8] f, uint64 len) {
+    $var: uint64 i <- 0;
+    $var: uint64 badp <- 0;
+    $var: uint64 badf <- 0;
+    $var: uint64 mask <- 0;
+    tk_check(name, check_ok(f[0:len]));
+    i <- 0;
+    $while (i < len) { $if (check_ok(f[0:i])) { badp += 1; } i += 1; }
+    tk_check("prefixes rejected", badp == 0);
+    i <- 0;
+    $while (i < len) {
+        mask <- 1 <&s (i & 7);
+        f[i] <- ((f[i] as uint64) ^ mask) as uint8;
+        $if (check_ok(f[0:len])) { badf += 1; }
+        f[i] <- ((f[i] as uint64) ^ mask) as uint8;
+        i += 1;
+    }
+    tk_check("bit flips rejected", badf == 0);
+    tk_check("restored", check_ok(f[0:len]));
+    $ret;
+}
+
+$fn:"tree_file"(&[uint8] out, uint64 flags, uint64 codec, uint64 dfs) -> uint64 {
+    $var: VgrView v;
+    $var: VgrMem mm;
+    $var: uint64 len <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 i <- 0;
+    # a small tree: 0 -> 1 2 3; 1 -> 4 5; 3 -> 6; 4 -> 7
+    coff[0] <- 0; coff[1] <- 3; coff[2] <- 5; coff[3] <- 5; coff[4] <- 6; coff[5] <- 7; coff[6] <- 7; coff[7] <- 7; coff[8] <- 7;
+    ctgt[0] <- 1; ctgt[1] <- 2; ctgt[2] <- 3; ctgt[3] <- 4; ctgt[4] <- 5; ctgt[5] <- 6; ctgt[6] <- 7;
+    v.flags <- flags; v.node_fields <- 1; v.ntag[0] <- 0x52; v.edge_mode <- 0; v.edge_fields <- 0; v.arms <- 0;
+    r <- vgr_schema_layout(&v);
+    vgr_mem_layout(&mm, 8, 0, 8, 1, 0);
+    r <- vgr_tree_build(&mm, pa[0:4096], 0, coff[0:9], ctgt[0:7], dfs, scr[0:16]);
+    i <- 0; $while (i < 8) { cin[i] <- 1000 + i * 3; i += 1; }
+    vgr_nodes_apply(&mm, pa[0:4096], cin[0:8]);
+    r <- vgr_write(&v, &mm, pa[0:4096], codec, 0, out, &len, scr[0:512]);
+    $ret len;
+}
+
+$fn:"graph_file"(&[uint8] out, uint64 flags) -> uint64 {
+    $var: VgrView v;
+    $var: VgrMem mm;
+    $var: uint64 len <- 0;
+    $var: int64 r <- 0;
+    # 0 -> 1 (2) 2 (5); 1 -> 2 (1) 3 (7); 2 -> 3 (2); 4 isolated
+    soff[0] <- 0; soff[1] <- 2; soff[2] <- 4; soff[3] <- 5; soff[4] <- 5; soff[5] <- 5;
+    scols[0] <- 1; scols[1] <- 2; scols[2] <- 2; scols[3] <- 3; scols[4] <- 3;
+    sw[0] <- 2; sw[1] <- 5; sw[2] <- 1; sw[3] <- 7; sw[4] <- 2;
+    hh[0] <- 0; hh[1] <- 0; hh[2] <- 0; hh[3] <- 0; hh[4] <- 0;
+    v.flags <- flags;
+    r <- vgr_graph_from_store(&v, &mm, pa[0:4096], 5, soff[0:6], scols[0:5], sw[0:5], 0, hh[0:5], 0, tmp[0:512]);
+    r <- vgr_write(&v, &mm, pa[0:4096], 0, 0, out, &len, scr[0:512]);
+    $ret len;
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    sweep("tree bfs compressed louds parents index", f1[0:8192], tree_file(f1[0:8192], VGR_F_TREE | VGR_F_COMPRESSED | VGR_F_PARENTS | VGR_F_ID_INDEX, 1, 0));
+    sweep("tree dfs plain bp", f2[0:8192], tree_file(f2[0:8192], VGR_F_TREE | VGR_F_DFS, 2, 1));
+    sweep("graph compressed", f3[0:8192], graph_file(f3[0:8192], VGR_F_DIRECTED | VGR_F_COMPRESSED));
+    sweep("graph streamed", f4[0:8192], graph_file(f4[0:8192], VGR_F_DIRECTED | VGR_F_STREAMING));
+    $ret tk_finish();
+}

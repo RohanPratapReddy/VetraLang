@@ -1,0 +1,172 @@
+$lang: 8;
+# vgr_random_graphs : random weighted digraphs (fixed seeds) stored by Dijkstra and A* order in every encoding; the loaded forms must agree, the level order
+# is compared with an independent shortest path oracle, the store round trip must give back the sorted store, the compressed form must be smaller.
+$import: $tk::testkit;
+$import: $sg::vgr;
+$buf[uint64:16384] pa;
+$buf[uint64:16384] pb;
+$buf[uint64:2048] tmp;
+$buf[uint64:512] scr;
+$buf[int64:256] soff;
+$buf[int64:512] scols;
+$buf[int64:512] sw;
+$buf[int64:256] roff;
+$buf[int64:512] rcols;
+$buf[int64:512] rw;
+$buf[uint64:256] au;
+$buf[uint64:512] av;
+$buf[uint64:512] ac;
+$buf[uint64:256] cnt;
+$buf[uint64:256] hh;
+$buf[int64:512] ec;
+$buf[int64:512] ew;
+$buf[uint8:32768] o1;
+$buf[uint8:32768] o2;
+$static: uint64 tot_plain <- 0;
+$static: uint64 tot_comp <- 0;
+
+$fn:"rnd"(&uint64 st) -> uint64 {
+    *st <- *st * 16807 % 2147483647;
+    $ret *st;
+}
+$fn:"cmp"(&[uint64] a, uint64 oa, &[uint64] b, uint64 ob, uint64 c) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < c) { $if (a[oa + i] != b[ob + i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"same"(&VgrMem x, &[uint64] pxa, &VgrMem y, &[uint64] pyb) -> bool {
+    $if (!(x.n == y.n && x.m == y.m && x.levels == y.levels && x.algo == y.algo)) { $ret false; }
+    $ret cmp(pxa, x.o_par, pyb, y.o_par, x.n) && cmp(pxa, x.o_fch, pyb, y.o_fch, x.n) && cmp(pxa, x.o_nsb, pyb, y.o_nsb, x.n)
+        && cmp(pxa, x.o_ord, pyb, y.o_ord, x.n) && cmp(pxa, x.o_pos, pyb, y.o_pos, x.n)
+        && cmp(pxa, x.o_lvl, pyb, y.o_lvl, x.levels + 1) && cmp(pxa, x.o_kg, pyb, y.o_kg, x.levels) && cmp(pxa, x.o_kh, pyb, y.o_kh, x.levels)
+        && cmp(pxa, x.o_kt, pyb, y.o_kt, x.levels) && cmp(pxa, x.o_off, pyb, y.o_off, x.n + 1) && cmp(pxa, x.o_tgt, pyb, y.o_tgt, x.m)
+        && cmp(pxa, x.o_pay, pyb, y.o_pay, x.m);
+}
+
+$fn:"setup"(&VgrView v, uint64 flags) {
+    v.flags <- flags;
+    v.node_fields <- 0; v.edge_mode <- 1; v.edge_fields <- 1; v.etag[0] <- 0x53; v.arms <- 0;
+    vgr_schema_layout(v);
+    $ret;
+}
+
+$fn:"form"(&VgrMem mm, &[uint64] pm, uint64 flags, &[uint8] out, &uint64 len) -> bool {
+    $var: VgrView v;
+    $var: VgrView w;
+    $var: VgrMem mw;
+    $var: int64 r <- 0;
+    setup(&v, flags);
+    r <- vgr_write(&v, mm, pm, 0, 0, out, len, scr[0:512]);
+    $if (r != 0) { $ret false; }
+    r <- vgr_open_view(out[0:*len], &w, &mw);
+    $if (r != 0) { $ret false; }
+    r <- vgr_verify(out[0:*len], &w, &mw, pb[0:16384], scr[0:512]);
+    $if (r != 0) { $ret false; }
+    $ret same(mm, pm, &mw, pb[0:16384]);
+}
+
+$fn:"one"(uint64 seed, uint64 n, uint64 m, uint64 astar) {
+    $var: VgrView v;
+    $var: VgrMem mm;
+    $var: uint64 st <- seed;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 target <- 0;
+    $var: uint64 l1 <- 0;
+    $var: uint64 l2 <- 0;
+    $var: uint64 t <- 0;
+    $var: int64 r <- 0;
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $var: bool ok <- true;
+    $var: bool changed <- true;
+    i <- 0;
+    $while (i < m) { au[i] <- rnd(&st) % n; av[i] <- rnd(&st) % n; ac[i] <- 1 + rnd(&st) % 9; i += 1; }
+    start <- rnd(&st) % n; target <- rnd(&st) % n;
+    # csr store by source, arcs in generation order
+    i <- 0; $while (i <= n) { cnt[i] <- 0; i += 1; }
+    i <- 0; $while (i < m) { cnt[au[i] + 1] += 1; i += 1; }
+    soff[0] <- 0;
+    i <- 0; $while (i < n) { cnt[i + 1] <- cnt[i + 1] + cnt[i]; soff[i + 1] <- cnt[i + 1] as int64; i += 1; }
+    i <- 0;
+    $while (i < m) { k <- cnt[au[i]]; scols[k] <- av[i] as int64; sw[k] <- ac[i] as int64; cnt[au[i]] += 1; i += 1; }
+    # heuristic: exact distance to the target, 1000 where the target is unreachable
+    i <- 0; $while (i < n) { hh[i] <- 1000000; i += 1; }
+    hh[target] <- 0;
+    changed <- true;
+    $while (changed) {
+        changed <- false;
+        i <- 0;
+        $while (i < m) { $if (hh[av[i]] != 1000000 && hh[av[i]] + ac[i] < hh[au[i]]) { hh[au[i]] <- hh[av[i]] + ac[i]; changed <- true; } i += 1; }
+    }
+    i <- 0; $while (i < n) { $if (hh[i] == 1000000) { hh[i] <- 1000; } i += 1; }
+    v.flags <- VGR_F_DIRECTED;
+    r <- vgr_graph_from_store(&v, &mm, pa[0:16384], n, soff[0:n + 1], scols[0:m], sw[0:m], start, hh[0:n], astar, tmp[0:2048]);
+    tk_check("search", r == 0);
+    tk_label("levels"); tk_u64(seed); tk_str(" "); tk_u64(n); tk_str(" "); tk_u64(astar); tk_str(" ");
+    i <- 0;
+    $while (i < mm.levels) {
+        $if (i > 0) { tk_str(" "); }
+        $if (pa[mm.o_kg + i] == VGR_ALL) { tk_str("inf"); } $else { tk_u64(pa[mm.o_kg + i]); }
+        tk_str(":"); tk_u64(pa[mm.o_kh + i]); tk_str(":"); tk_u64(pa[mm.o_lvl + i + 1] - pa[mm.o_lvl + i]);
+        i += 1;
+    }
+    tk_str(" |");
+    i <- 0; $while (i < n) { tk_str(" "); tk_u64(pa[mm.o_ord + i]); i += 1; }
+    tk_nl();
+    tk_check("plain", form(&mm, pa[0:16384], VGR_F_DIRECTED, o1[0:32768], &l1));
+    tk_check("compressed", form(&mm, pa[0:16384], VGR_F_DIRECTED | VGR_F_COMPRESSED, o2[0:32768], &l2));
+    tot_plain += l1; tot_comp += l2;
+    tk_check("streaming parents index", form(&mm, pa[0:16384], VGR_F_DIRECTED | VGR_F_STREAMING | VGR_F_PARENTS | VGR_F_ID_INDEX, o2[0:32768], &l2));
+    # store round trip: rows sorted by target, original ids
+    vgr_graph_to_store(&mm, pa[0:16384], roff[0:n + 1], rcols[0:m], rw[0:m]);
+    ok <- true;
+    u_loop(n, &ok);
+    tk_check("store round trip", ok);
+    $ret;
+}
+
+# expected store: every row stably sorted by target
+$fn:"u_loop"(uint64 n, &bool ok) {
+    $var: uint64 u <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 q <- 0;
+    $var: int64 tc <- 0;
+    $var: int64 tw <- 0;
+    $var: uint64 mmx <- soff[n] as uint64;
+    u <- 0;
+    $while (u < n) {
+        $if (roff[u] != soff[u]) { *ok <- false; }
+        a <- soff[u] as uint64;
+        $while (a < soff[u + 1] as uint64) {
+            ec[a] <- scols[a]; ew[a] <- sw[a];
+            q <- a;
+            $while (q > soff[u] as uint64 && ec[q - 1] > ec[q]) {
+                tc <- ec[q]; ec[q] <- ec[q - 1]; ec[q - 1] <- tc;
+                tw <- ew[q]; ew[q] <- ew[q - 1]; ew[q - 1] <- tw;
+                q -= 1;
+            }
+            a += 1;
+        }
+        u += 1;
+    }
+    $if (roff[n] != soff[n]) { *ok <- false; }
+    a <- 0;
+    $while (a < mmx) { $if (rcols[a] != ec[a] || rw[a] != ew[a]) { *ok <- false; } a += 1; }
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    one(3, 10, 30, 0); one(3, 10, 30, 1);
+    one(11, 25, 75, 0); one(11, 25, 75, 1);
+    one(23, 40, 120, 0); one(23, 40, 120, 1);
+    one(31, 15, 10, 0); one(31, 15, 10, 1);
+    one(2, 1, 0, 0);
+    one(4, 6, 12, 0); one(4, 6, 12, 1);
+    tk_check("compressed below sixty percent of plain", tot_comp * 100 < tot_plain * 60);
+    $ret tk_finish();
+}

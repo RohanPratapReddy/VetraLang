@@ -1,0 +1,525 @@
+$lang: 8;
+# order.vtra : storage order builders and the ORDR and TOPO sections (doc sections 10 and 11).
+#   vgr_tree_build   breadth first or depth first order of a rooted tree given as child lists (original ids): ord, pos, par, levels (bfs), links
+#   vgr_graph_search Dijkstra (heuristic ignored) or A* (consistent heuristic) settle order with level keys (cost g, heuristic h, tie = original id of the first node)
+#   vgr_graph_relabel CSR in storage positions with rows sorted, and the arc permutation for payload
+#   vgr_order_write / vgr_order_read, vgr_topo_write / vgr_topo_read
+# algo ids: 0 dijkstra, 1 astar, 2 bfs, 3 dfs.
+$import: ./header;
+$import: ./columns;
+$import: ./succinct;
+$import: ./model;
+$import: ./errors;
+
+# scratch: 2 n words. coff has n + 1 entries (child list offsets by original id), ctgt the children in order.
+$fn:"vgr_tree_build"(&VgrMem mm, &[uint64] pool, uint64 root, &[uint64] coff, &[uint64] ctgt, uint64 dfs, &[uint64] scratch) -> int64 {
+    $var: uint64 n <- mm.n;
+    $var: uint64 i <- 0;
+    $var: uint64 head <- 0;
+    $var: uint64 tail <- 1;
+    $var: uint64 u <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 top <- 0;
+    $var: uint64 cnt <- 1;
+    $var: uint64 lv <- 0;
+    $if (n == 0 || root >= n || mm.levels < n) { $ret ERR_VGR_ARGUMENT; }
+    i <- 0; $while (i < n) { pool[mm.o_pos + i] <- VGR_NONE; i += 1; }
+    pool[mm.o_pos + root] <- 0; pool[mm.o_ord] <- root; pool[mm.o_par] <- VGR_NONE;
+    $if (dfs == 0) {
+        $while (head < tail) {
+            u <- pool[mm.o_ord + head];
+            i <- coff[u];
+            $while (i < coff[u + 1]) {
+                c <- ctgt[i];
+                $if (c >= n) { $ret ERR_VGR_ARGUMENT; }
+                $if (pool[mm.o_pos + c] != VGR_NONE) { $ret ERR_VGR_CYCLE_IN_TREE; }
+                pool[mm.o_pos + c] <- tail; pool[mm.o_ord + tail] <- c; pool[mm.o_par + tail] <- head; tail += 1;
+                i += 1;
+            }
+            head += 1;
+        }
+        $if (tail != n) { $ret ERR_VGR_NOT_TREE; }
+        # levels: depth by position
+        scratch[0] <- 0; pool[mm.o_lvl] <- 0; lv <- 0;
+        i <- 1;
+        $while (i < n) {
+            scratch[i] <- scratch[pool[mm.o_par + i]] + 1;
+            $if (scratch[i] != scratch[i - 1]) { lv += 1; pool[mm.o_lvl + lv] <- i; }
+            i += 1;
+        }
+        pool[mm.o_lvl + lv + 1] <- n;
+        mm.levels <- lv + 1; mm.algo <- 2;
+    } $else {
+        scratch[0] <- root; scratch[n] <- coff[root]; top <- 1;
+        $while (top > 0) {
+            u <- scratch[top - 1]; i <- scratch[n + top - 1];
+            $if (i < coff[u + 1]) {
+                scratch[n + top - 1] <- i + 1;
+                c <- ctgt[i];
+                $if (c >= n) { $ret ERR_VGR_ARGUMENT; }
+                $if (pool[mm.o_pos + c] != VGR_NONE) { $ret ERR_VGR_CYCLE_IN_TREE; }
+                pool[mm.o_pos + c] <- cnt; pool[mm.o_ord + cnt] <- c; pool[mm.o_par + cnt] <- pool[mm.o_pos + u]; cnt += 1;
+                scratch[top] <- c; scratch[n + top] <- coff[c]; top += 1;
+            } $else { top -= 1; }
+        }
+        $if (cnt != n) { $ret ERR_VGR_NOT_TREE; }
+        mm.levels <- 0; mm.algo <- 3;
+    }
+    mm.starts <- 1;
+    vgr_derive_links(mm, pool, dfs);
+    $ret VGR_OK;
+}
+
+# scratch: 3 n words (g, done, pred). h is by original id (ignored when astar is zero). cost is per arc of off/tgt (original ids).
+$fn:"vgr_graph_search"(&VgrMem mm, &[uint64] pool, &[uint64] off, &[uint64] tgt, &[uint64] cost, uint64 start, &[uint64] h, uint64 astar, &[uint64] scratch) -> int64 {
+    $var: uint64 n <- mm.n;
+    $var: uint64 u <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 best <- 0;
+    $var: bool found <- false;
+    $var: bool running <- true;
+    $var: uint64 bf <- 0;
+    $var: uint64 bh <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 hv <- 0;
+    $var: uint64 lv <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 ng <- 0;
+    $if (n == 0 || start >= n || mm.levels < n) { $ret ERR_VGR_ARGUMENT; }
+    $if (astar != 0) {
+        u <- 0;
+        $while (u < n) {
+            a <- off[u];
+            $while (a < off[u + 1]) { $if (h[u] > cost[a] + h[tgt[a]]) { $ret ERR_VGR_HEURISTIC; } a += 1; }
+            u += 1;
+        }
+    }
+    u <- 0;
+    $while (u < n) { scratch[u] <- VGR_ALL; scratch[n + u] <- 0; scratch[2 * n + u] <- VGR_NONE; pool[mm.o_pos + u] <- VGR_NONE; u += 1; }
+    scratch[start] <- 0;
+    t <- 0;
+    $while (running && t < n) {
+        found <- false; best <- 0; bf <- 0; bh <- 0;
+        v <- 0;
+        $while (v < n) {
+            $if (scratch[n + v] == 0 && scratch[v] != VGR_ALL) {
+                hv <- 0; $if (astar != 0) { hv <- h[v]; }
+                f <- scratch[v] + hv;
+                $if (!found || f < bf || (f == bf && hv < bh)) { found <- true; best <- v; bf <- f; bh <- hv; }
+            }
+            v += 1;
+        }
+        $if (!found) { running <- false; }
+        $else {
+            scratch[n + best] <- 1;
+            pool[mm.o_ord + t] <- best; pool[mm.o_pos + best] <- t;
+            pool[mm.o_send + t] <- scratch[best]; pool[mm.o_nsb + t] <- bh;
+            $if (scratch[2 * n + best] == VGR_NONE) { pool[mm.o_par + t] <- VGR_NONE; }
+            $else { pool[mm.o_par + t] <- pool[mm.o_pos + scratch[2 * n + best]]; }
+            a <- off[best];
+            $while (a < off[best + 1]) {
+                w <- tgt[a];
+                $if (scratch[n + w] == 0) {
+                    ng <- scratch[best] + cost[a];
+                    $if (ng < scratch[w]) { scratch[w] <- ng; scratch[2 * n + w] <- best; }
+                }
+                a += 1;
+            }
+            t += 1;
+        }
+    }
+    v <- 0;
+    $while (v < n) {
+        $if (scratch[n + v] == 0) {
+            pool[mm.o_ord + t] <- v; pool[mm.o_pos + v] <- t;
+            pool[mm.o_send + t] <- VGR_ALL; pool[mm.o_nsb + t] <- 0; pool[mm.o_par + t] <- VGR_NONE;
+            t += 1;
+        }
+        v += 1;
+    }
+    lv <- 0; t <- 0;
+    $while (t < n) {
+        $if (t == 0 || pool[mm.o_send + t] != pool[mm.o_send + t - 1] || pool[mm.o_nsb + t] != pool[mm.o_nsb + t - 1]) {
+            pool[mm.o_lvl + lv] <- t; pool[mm.o_kg + lv] <- pool[mm.o_send + t]; pool[mm.o_kh + lv] <- pool[mm.o_nsb + t]; pool[mm.o_kt + lv] <- pool[mm.o_ord + t];
+            lv += 1;
+        }
+        t += 1;
+    }
+    pool[mm.o_lvl + lv] <- n;
+    mm.levels <- lv; mm.algo <- astar; mm.starts <- 1;
+    vgr_derive_links(mm, pool, 0);
+    $ret VGR_OK;
+}
+
+# CSR in storage positions: rows sorted by (target, old arc); perm[new arc] = old arc. mm.m must equal off[n].
+$fn:"vgr_graph_relabel"(&VgrMem mm, &[uint64] pool, &[uint64] off, &[uint64] tgt, &[uint64] perm) {
+    $var: uint64 n <- mm.n;
+    $var: uint64 u <- 0;
+    $var: uint64 old <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 nt <- 0;
+    $var: uint64 oa <- 0;
+    pool[mm.o_off] <- 0;
+    u <- 0;
+    $while (u < n) {
+        old <- pool[mm.o_ord + u];
+        s <- pool[mm.o_off + u];
+        k <- 0;
+        a <- off[old];
+        $while (a < off[old + 1]) {
+            nt <- pool[mm.o_pos + tgt[a]]; oa <- a;
+            j <- k;
+            $while (j > 0 && (pool[mm.o_tgt + s + j - 1] > nt || (pool[mm.o_tgt + s + j - 1] == nt && perm[s + j - 1] > oa))) {
+                pool[mm.o_tgt + s + j] <- pool[mm.o_tgt + s + j - 1]; perm[s + j] <- perm[s + j - 1]; j -= 1;
+            }
+            pool[mm.o_tgt + s + j] <- nt; perm[s + j] <- oa;
+            k += 1; a += 1;
+        }
+        pool[mm.o_off + u + 1] <- s + k;
+        u += 1;
+    }
+    $ret;
+}
+
+$fn:"vgr_arcs_apply"(&VgrMem mm, &[uint64] pool, &[uint64] perm, &[uint64] tag_in, &[uint64] pay_in) {
+    $var: uint64 a <- 0;
+    $var: uint64 j <- 0;
+    a <- 0;
+    $while (a < mm.m) {
+        pool[mm.o_tag + a] <- tag_in[perm[a]];
+        j <- 0;
+        $while (j < mm.pc) { pool[mm.o_pay + j * mm.m + a] <- pay_in[j * mm.m + perm[a]]; j += 1; }
+        a += 1;
+    }
+    $ret;
+}
+$fn:"vgr_nodes_apply"(&VgrMem mm, &[uint64] pool, &[uint64] cols_in) {
+    $var: uint64 f <- 0;
+    $var: uint64 p <- 0;
+    f <- 0;
+    $while (f < mm.nf) {
+        p <- 0;
+        $while (p < mm.n) { pool[mm.o_col + f * mm.n + p] <- cols_in[f * mm.n + pool[mm.o_ord + p]]; p += 1; }
+        f += 1;
+    }
+    $ret;
+}
+
+# ---- ORDR section. header: starts u32, levels u32, algo u8, 7 zero.
+# raw: graph: level offsets u32[L + 1] (pad 8), keys 24 bytes per level (g u64, h u64, tie u32, zero u32), ord u32[n] (pad 8)
+#      bfs tree: level offsets, ord; dfs tree: ord.
+# compressed: level widths as a ULEB block (u32 bytes, u32 zero, bytes padded to 8; first width, then zigzag width deltas), columns kg kh kt for graphs, column ord.
+$fn:"vgr_put_u32s"(&[uint8] o, uint64 p, &[uint64] a, uint64 from, uint64 cnt) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < cnt) { vgr_put32(o, p + i * 4, a[from + i]); i += 1; }
+    vgr_pad(o, p + cnt * 4);
+    $ret vgr_align8(p + cnt * 4);
+}
+$fn:"vgr_get_u32s"(&[uint8] f, uint64 p, &[uint64] a, uint64 from, uint64 cnt) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < cnt) { a[from + i] <- vgr_get32(f, p + i * 4); i += 1; }
+    $ret vgr_align8(p + cnt * 4);
+}
+
+$fn:"vgr_order_write"(&VgrView v, &VgrMem mm, &[uint64] pool, &[uint8] o, uint64 at, &[uint64] scratch) -> uint64 {
+    $var: uint64 n <- mm.n;
+    $var: uint64 L <- mm.levels;
+    $var: uint64 p <- at + 16;
+    $var: uint64 tree <- v.flags & VGR_F_TREE;
+    $var: uint64 dfs <- v.flags & VGR_F_DFS;
+    $var: uint64 comp <- v.flags & VGR_F_COMPRESSED;
+    $var: uint64 l <- 0;
+    $var: uint64 prevw <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 k <- 0;
+    vgr_zero(o, at, 16);
+    vgr_put32(o, at, mm.starts); vgr_put32(o, at + 4, L); o[at + 8] <- mm.algo as uint8;
+    $if (comp == 0) {
+        $if (tree == 0 || dfs == 0) {
+            p <- vgr_put_u32s(o, p, pool, mm.o_lvl, L + 1);
+        }
+        $if (tree == 0) {
+            l <- 0;
+            $while (l < L) {
+                vgr_put64(o, p + l * 24, pool[mm.o_kg + l]); vgr_put64(o, p + l * 24 + 8, pool[mm.o_kh + l]);
+                vgr_put32(o, p + l * 24 + 16, pool[mm.o_kt + l]); vgr_put32(o, p + l * 24 + 20, 0);
+                l += 1;
+            }
+            p <- p + L * 24;
+        }
+        p <- vgr_put_u32s(o, p, pool, mm.o_ord, n);
+    } $else {
+        $if (tree == 0 || dfs == 0) {
+            q <- p + 8;
+            l <- 0;
+            $while (l < L) {
+                w <- pool[mm.o_lvl + l + 1] - pool[mm.o_lvl + l];
+                $if (l == 0) { q <- vgr_uleb_put(o, q, w); } $else { q <- vgr_uleb_put(o, q, vgr_zig(w - prevw)); }
+                prevw <- w; l += 1;
+            }
+            vgr_zero(o, q, 8);
+            vgr_put32(o, p, q - p - 8); vgr_put32(o, p + 4, 0);
+            p <- vgr_align8(q);
+        }
+        $if (tree == 0) {
+            p <- p + vgr_col_encode(pool[mm.o_kg:mm.o_kg + L], L, 8, 255, scratch, o, p);
+            p <- p + vgr_col_encode(pool[mm.o_kh:mm.o_kh + L], L, 8, 255, scratch, o, p);
+            p <- p + vgr_col_encode(pool[mm.o_kt:mm.o_kt + L], L, 4, 255, scratch, o, p);
+        }
+        p <- p + vgr_col_encode(pool[mm.o_ord:mm.o_ord + n], n, 4, 255, scratch, o, p);
+        p <- vgr_pad(o, p);
+    }
+    $ret p - at;
+}
+
+# sizing helper: levels recorded in the ORDR header
+$fn:"vgr_order_levels"(&[uint8] f, uint64 at, uint64 len) -> uint64 {
+    $if (len < 16) { $ret VGR_ALL; }
+    $ret vgr_get32(f, at + 4);
+}
+
+# scratch: n + 8 words at least
+$fn:"vgr_order_read"(&[uint8] f, uint64 at, uint64 len, &VgrView v, &VgrMem mm, &[uint64] pool, &[uint64] scratch) -> int64 {
+    $var: uint64 n <- mm.n;
+    $var: uint64 L <- 0;
+    $var: uint64 p <- at + 16;
+    $var: uint64 end <- at + len;
+    $var: uint64 tree <- v.flags & VGR_F_TREE;
+    $var: uint64 dfs <- v.flags & VGR_F_DFS;
+    $var: uint64 comp <- v.flags & VGR_F_COMPRESSED;
+    $var: uint64 l <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 acc <- 0;
+    $var: uint64 bl <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 i <- 0;
+    $if (len < 16 || len % 8 != 0) { $ret ERR_VGR_ORDER; }
+    $var: uint64 z <- 0;
+    z <- 9; $while (z < 16) { $if (f[at + z] != 0) { $ret ERR_VGR_RESERVED_NONZERO; } z += 1; }
+    mm.starts <- vgr_get32(f, at); L <- vgr_get32(f, at + 4); mm.algo <- f[at + 8] as uint64;
+    $if (tree == 0 && mm.algo > 1) { $ret ERR_VGR_ORDER; }
+    $if (tree != 0 && dfs == 0 && mm.algo != 2) { $ret ERR_VGR_ORDER; }
+    $if (tree != 0 && dfs != 0 && mm.algo != 3) { $ret ERR_VGR_ORDER; }
+    $if (L > mm.levels) { $ret ERR_VGR_ORDER; }
+    $if (tree != 0 && dfs != 0 && L != 0) { $ret ERR_VGR_ORDER; }
+    $if (mm.starts != 1 && tree != 0) { $ret ERR_VGR_ORDER; }
+    mm.levels <- L;
+    $if (comp == 0) {
+        $if (tree == 0 || dfs == 0) {
+            $if (p + (L + 1) * 4 > end) { $ret ERR_VGR_TRUNCATED; }
+            p <- vgr_get_u32s(f, p, pool, mm.o_lvl, L + 1);
+        }
+        $if (tree == 0) {
+            $if (p + L * 24 > end) { $ret ERR_VGR_TRUNCATED; }
+            l <- 0;
+            $while (l < L) {
+                pool[mm.o_kg + l] <- vgr_get64(f, p + l * 24); pool[mm.o_kh + l] <- vgr_get64(f, p + l * 24 + 8); pool[mm.o_kt + l] <- vgr_get32(f, p + l * 24 + 16);
+                $if (vgr_get32(f, p + l * 24 + 20) != 0) { $ret ERR_VGR_RESERVED_NONZERO; }
+                l += 1;
+            }
+            p <- p + L * 24;
+        }
+        $if (p + n * 4 > end) { $ret ERR_VGR_TRUNCATED; }
+        p <- vgr_get_u32s(f, p, pool, mm.o_ord, n);
+        $if (p != end) { $ret ERR_VGR_ORDER; }
+    } $else {
+        $if (tree == 0 || dfs == 0) {
+            $if (p + 8 > end) { $ret ERR_VGR_TRUNCATED; }
+            bl <- vgr_get32(f, p);
+            $if (vgr_get32(f, p + 4) != 0 || p + 8 + bl > end) { $ret ERR_VGR_ORDER; }
+            q <- p + 8;
+            pool[mm.o_lvl] <- 0; acc <- 0; w <- 0;
+            l <- 0;
+            $while (l < L) {
+                $if (q >= p + 8 + bl) { $ret ERR_VGR_ORDER; }
+                i <- vgr_uleb_get(f, &q);
+                $if (l == 0) { w <- i; } $else { w <- w + vgr_unzig(i); }
+                acc <- acc + w; pool[mm.o_lvl + l + 1] <- acc;
+                l += 1;
+            }
+            $if (q != p + 8 + bl) { $ret ERR_VGR_ORDER; }
+            p <- vgr_align8(p + 8 + bl);
+        }
+        $if (tree == 0) {
+            r <- vgr_col_check(f, p, end, L); $if (r != 0) { $ret r; }
+            l <- 0; $while (l < L) { pool[mm.o_kg + l] <- vgr_col_get(f, p, l); l += 1; }
+            p <- p + vgr_col_total(f, p);
+            r <- vgr_col_check(f, p, end, L); $if (r != 0) { $ret r; }
+            l <- 0; $while (l < L) { pool[mm.o_kh + l] <- vgr_col_get(f, p, l); l += 1; }
+            p <- p + vgr_col_total(f, p);
+            r <- vgr_col_check(f, p, end, L); $if (r != 0) { $ret r; }
+            l <- 0; $while (l < L) { pool[mm.o_kt + l] <- vgr_col_get(f, p, l); l += 1; }
+            p <- p + vgr_col_total(f, p);
+        }
+        r <- vgr_col_check(f, p, end, n); $if (r != 0) { $ret r; }
+        i <- 0; $while (i < n) { pool[mm.o_ord + i] <- vgr_col_get(f, p, i); i += 1; }
+        p <- vgr_align8(p + vgr_col_total(f, p));
+        $if (p != end) { $ret ERR_VGR_ORDER; }
+    }
+    # inverse permutation and range check
+    i <- 0; $while (i < n) { pool[mm.o_pos + i] <- VGR_NONE; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        $if (pool[mm.o_ord + i] >= n || pool[mm.o_pos + pool[mm.o_ord + i]] != VGR_NONE) { $ret ERR_VGR_ORDER; }
+        pool[mm.o_pos + pool[mm.o_ord + i]] <- i;
+        i += 1;
+    }
+    $ret VGR_OK;
+}
+
+# ---- TOPO section. header: codec u8 (0 explicit tree, 1 louds, 2 bp, 3 explicit parent only), 3 zero, chunks u32, chunk_nodes u32, zero u32.
+# codec 0: par, fch, nsb, send as u32[n] (pad 8 at the end); codec 3: par u32[n]; codec 1 and 2: chunk directory (nodes u32, bytes u32 per chunk) then the bit vector blocks.
+# scratch: 3 n words.
+$fn:"vgr_topo_write"(&VgrView v, &VgrMem mm, &[uint64] pool, uint64 codec, uint64 chunk_nodes, &[uint8] o, uint64 at, &[uint64] scratch) -> uint64 {
+    $var: uint64 n <- mm.n;
+    $var: uint64 p <- at + 16;
+    $var: uint64 chunks <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 from <- 0;
+    $var: uint64 to <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 cn <- chunk_nodes;
+    vgr_zero(o, at, 16);
+    o[at] <- codec as uint8;
+    $if (codec == 0) {
+        p <- vgr_put_u32s(o, p, pool, mm.o_par, n);
+        p <- vgr_put_u32s(o, p, pool, mm.o_fch, n);
+        p <- vgr_put_u32s(o, p, pool, mm.o_nsb, n);
+        p <- vgr_put_u32s(o, p, pool, mm.o_send, n);
+        $ret p - at;
+    }
+    $if (codec == 3) { p <- vgr_put_u32s(o, p, pool, mm.o_par, n); $ret p - at; }
+    $var: uint64 fst <- 0;
+    $if (codec == 1) {
+        vgr_cc_from_par(mm, pool, scratch);
+        $if (cn == 0 || cn > n) { cn <- n; }
+        $if (n == 0) { cn <- 1; }
+        chunks <- (n + cn - 1) // cn;
+        $if (n == 0) { chunks <- 1; }
+        vgr_put32(o, at + 4, chunks); vgr_put32(o, at + 8, cn);
+        d <- p; p <- p + chunks * 8;
+        c <- 0;
+        $while (c < chunks) {
+            from <- c * cn; to <- from + cn;
+            $if (to > n) { to <- n; }
+            fst <- 0; $if (c == 0) { fst <- 1; }
+            sl <- vgr_louds_chunk(scratch, from, to, fst, o, p);
+            vgr_put32(o, d + c * 8, to - from); vgr_put32(o, d + c * 8 + 4, sl);
+            p <- p + sl;
+            c += 1;
+        }
+        $ret p - at;
+    }
+    $if (codec == 2) {
+        vgr_sz_from_par(mm, pool, scratch);
+        vgr_put32(o, at + 4, 1); vgr_put32(o, at + 8, n);
+        sl <- vgr_bp_build(scratch[0:n], n, o, p + 8, scratch[n:2 * n]);
+        vgr_put32(o, p, n); vgr_put32(o, p + 4, sl);
+        $ret p + 8 + sl - at;
+    }
+    $ret 0;
+}
+
+# decode into par and derive links; scratch: 3 n words
+$fn:"vgr_topo_read"(&[uint8] f, uint64 at, uint64 len, &VgrView v, &VgrMem mm, &[uint64] pool, &[uint64] scratch) -> int64 {
+    $var: uint64 n <- mm.n;
+    $var: uint64 p <- at + 16;
+    $var: uint64 end <- at + len;
+    $var: uint64 codec <- 0;
+    $var: uint64 chunks <- 0;
+    $var: uint64 cn <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 from <- 0;
+    $var: uint64 to <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 fst <- 0;
+    $var: uint64 nodes <- 0;
+    $var: uint64 bl <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 z <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 dfs <- v.flags & VGR_F_DFS;
+    $var: uint64 tree <- v.flags & VGR_F_TREE;
+    $if (len < 16 || len % 8 != 0) { $ret ERR_VGR_TOPOLOGY; }
+    codec <- f[at] as uint64; chunks <- vgr_get32(f, at + 4); cn <- vgr_get32(f, at + 8);
+    $if (f[at + 1] != 0 || f[at + 2] != 0 || f[at + 3] != 0 || vgr_get32(f, at + 12) != 0) { $ret ERR_VGR_RESERVED_NONZERO; }
+    $if (codec > 3) { $ret ERR_VGR_CODEC; }
+    $if (tree == 0 && codec != 3) { $ret ERR_VGR_TOPOLOGY; }
+    $if (tree != 0 && codec == 3) { $ret ERR_VGR_TOPOLOGY; }
+    $if (codec == 1 && dfs != 0) { $ret ERR_VGR_TOPOLOGY; }
+    $if (codec == 2 && dfs == 0) { $ret ERR_VGR_TOPOLOGY; }
+    $if (codec == 0 || codec == 3) {
+        $if (chunks != 0 || cn != 0) { $ret ERR_VGR_TOPOLOGY; }
+        z <- 1; $if (codec == 0) { z <- 4; }
+        $if (p + z * vgr_align8(n * 4) != end) { $ret ERR_VGR_TOPOLOGY; }
+        p <- vgr_get_u32s(f, p, pool, mm.o_par, n);
+        $if (codec == 0) {
+            p <- vgr_get_u32s(f, p, pool, mm.o_fch, n);
+            p <- vgr_get_u32s(f, p, pool, mm.o_nsb, n);
+            p <- vgr_get_u32s(f, p, pool, mm.o_send, n);
+        }
+        # parents: root first, parent before child, one root
+        i <- 0;
+        $while (i < n) {
+            $if (pool[mm.o_par + i] == VGR_NONE) { $if (tree != 0 && i != 0) { $ret ERR_VGR_TOPOLOGY; } }
+            $else { $if (pool[mm.o_par + i] >= i) { $ret ERR_VGR_TOPOLOGY; } }
+            i += 1;
+        }
+        $if (codec == 0) {
+            # the stored links must equal the links derived from the parents
+            from <- 0;
+            i <- 0;
+            $while (i < n) { scratch[i] <- pool[mm.o_fch + i]; scratch[n + i] <- pool[mm.o_nsb + i]; scratch[2 * n + i] <- pool[mm.o_send + i]; i += 1; }
+            vgr_derive_links(mm, pool, dfs);
+            i <- 0;
+            $while (i < n) {
+                $if (scratch[i] != pool[mm.o_fch + i] || scratch[n + i] != pool[mm.o_nsb + i] || scratch[2 * n + i] != pool[mm.o_send + i]) { $ret ERR_VGR_TOPOLOGY; }
+                i += 1;
+            }
+        } $else { vgr_derive_links(mm, pool, 0); }
+        $ret VGR_OK;
+    }
+    $if (codec == 1) {
+        $if (n == 0) { $if (chunks != 1) { $ret ERR_VGR_TOPOLOGY; } }
+        $else {
+            $if (cn == 0 || chunks != (n + cn - 1) // cn) { $ret ERR_VGR_TOPOLOGY; }
+        }
+        $if (chunks > 65536 || p + chunks * 8 > end) { $ret ERR_VGR_TRUNCATED; }
+        d <- p; p <- p + chunks * 8;
+        c <- 0;
+        $while (c < chunks) {
+            from <- c * cn; to <- from + cn;
+            $if (to > n) { to <- n; }
+            nodes <- vgr_get32(f, d + c * 8); bl <- vgr_get32(f, d + c * 8 + 4);
+            $if (nodes != to - from || p + bl > end || bl < 8) { $ret ERR_VGR_TOPOLOGY; }
+            fst <- 0; $if (c == 0) { fst <- 1; }
+            r <- vgr_louds_chunk_decode(f, p, from, to, fst, scratch);
+            $if (r != 0) { $ret r; }
+            $if (bl != vgr_bv_len(vgr_get32(f, p), 0)) { $ret ERR_VGR_TOPOLOGY; }
+            p <- p + bl;
+            c += 1;
+        }
+        $if (p != end) { $ret ERR_VGR_TOPOLOGY; }
+        r <- vgr_par_from_cc(mm, pool, scratch);
+        $if (r != 0) { $ret r; }
+        vgr_derive_links(mm, pool, 0);
+        $ret VGR_OK;
+    }
+    $if (chunks != 1 || cn != n || p + 8 > end) { $ret ERR_VGR_TOPOLOGY; }
+    bl <- vgr_get32(f, p + 4);
+    $if (vgr_get32(f, p) != n || p + 8 + bl != end || bl != vgr_bv_len(vgr_get32(f, p + 8), 0)) { $ret ERR_VGR_TOPOLOGY; }
+    r <- vgr_bp_decode(f, p + 8, n, scratch, scratch[n:2 * n]);
+    $if (r != 0) { $ret r; }
+    r <- vgr_par_from_sz(mm, pool, scratch, scratch[n:3 * n]);
+    $if (r != 0) { $ret r; }
+    vgr_derive_links(mm, pool, 1);
+    $ret VGR_OK;
+}

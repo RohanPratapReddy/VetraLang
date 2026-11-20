@@ -1926,7 +1926,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 145 | `std/graphs/algorithms` | 29 | 29 | 8130-8158 |
 | 146 | `std/graphs/graph_tree` | 29 | 29 | 8102-8179 |
 | 147 | `std/graphs/trees_containers` | 21 | 20 | 8180-8199 |
-| 148 | `std/graphs/vgr` | 29 | 0 | 1-29 |
+| 148 | `std/graphs/vgr` | 33 | 0 | 1-33 |
 | 149 | `std/loom/errors` | 200 | 0 | 10700-10899 |
 | 150 | `std/loom/sysdgn` | 13 | 0 | 15728641-15728896 |
 | 151 | `std/math/advmath_common/gate` | 15 | 15 | 12000-12364 |

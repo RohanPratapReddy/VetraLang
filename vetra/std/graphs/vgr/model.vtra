@@ -1,0 +1,120 @@
+$lang: 8;
+# model.vtra : the in memory explicit inode form (doc section 13). Every array is a run of uint64 words of one pool slice; hot topology arrays
+# (par, fch, nsb, send, level offsets, CSR) sit apart from the cold payload columns (struct columns, payload words). NONE (0xFFFFFFFF) marks a missing link.
+#   inode record (records.vtra): id = ord, pos, parent_id = ord of par, value = col; fch, nsb, send, CSR are derived accelerators.
+#   par first child fch next sibling nsb subtree end send (depth first only), ord original id per position, pos position per original id,
+#   lvl level offsets (levels + 1), off/tgt CSR links of a graph (positions, rows sorted), tag/pay arc payload (tag per arc for unions, pcols words per arc, word major),
+#   col node struct columns (field major), kg/kh/kt level keys (cost g, heuristic h, tie break = original id of the first node)
+$import: ./header;
+$import: ./errors;
+
+$struct:VgrMem {
+    uint64 n; uint64 m; uint64 levels; uint64 nf; uint64 pc; uint64 algo; uint64 starts; uint64 total;
+    uint64 o_par; uint64 o_fch; uint64 o_nsb; uint64 o_send; uint64 o_ord; uint64 o_pos; uint64 o_lvl; uint64 o_off; uint64 o_tgt;
+    uint64 o_tag; uint64 o_pay; uint64 o_col; uint64 o_kg; uint64 o_kh; uint64 o_kt;
+}
+
+# vgr_mem_layout(mm, n, m, level capacity, node fields, payload columns); then the pool needs mm.total words
+$fn:"vgr_mem_layout"(&VgrMem mm, uint64 n, uint64 m, uint64 lcap, uint64 nf, uint64 pc) {
+    $var: uint64 p <- 0;
+    mm.n <- n; mm.m <- m; mm.levels <- lcap; mm.nf <- nf; mm.pc <- pc; mm.algo <- 0; mm.starts <- 1;
+    mm.o_par <- p; p <- p + n;
+    mm.o_fch <- p; p <- p + n;
+    mm.o_nsb <- p; p <- p + n;
+    mm.o_send <- p; p <- p + n;
+    mm.o_ord <- p; p <- p + n;
+    mm.o_pos <- p; p <- p + n;
+    mm.o_lvl <- p; p <- p + lcap + 1;
+    mm.o_off <- p; p <- p + n + 1;
+    mm.o_tgt <- p; p <- p + m;
+    mm.o_tag <- p; p <- p + m;
+    mm.o_pay <- p; p <- p + pc * m;
+    mm.o_col <- p; p <- p + nf * n;
+    mm.o_kg <- p; p <- p + lcap;
+    mm.o_kh <- p; p <- p + lcap;
+    mm.o_kt <- p; p <- p + lcap;
+    mm.total <- p;
+    $ret;
+}
+
+# children of a node in ascending position order; par must be set. send is filled only when dfs is one.
+$fn:"vgr_derive_links"(&VgrMem mm, &[uint64] pool, uint64 dfs) {
+    $var: uint64 i <- 0;
+    $var: uint64 p <- 0;
+    i <- 0;
+    $while (i < mm.n) { pool[mm.o_fch + i] <- VGR_NONE; pool[mm.o_nsb + i] <- VGR_NONE; pool[mm.o_send + i] <- VGR_NONE; i += 1; }
+    i <- mm.n;
+    $while (i > 0) {
+        i -= 1;
+        p <- pool[mm.o_par + i];
+        $if (p != VGR_NONE) { pool[mm.o_nsb + i] <- pool[mm.o_fch + p]; pool[mm.o_fch + p] <- i; }
+    }
+    $if (dfs != 0) {
+        i <- 0;
+        $while (i < mm.n) { pool[mm.o_send + i] <- i + 1; i += 1; }
+        i <- mm.n;
+        $while (i > 1) {
+            i -= 1;
+            p <- pool[mm.o_par + i];
+            $if (p != VGR_NONE && pool[mm.o_send + i] > pool[mm.o_send + p]) { pool[mm.o_send + p] <- pool[mm.o_send + i]; }
+        }
+    }
+    $ret;
+}
+
+# cc: child counts by position
+$fn:"vgr_cc_from_par"(&VgrMem mm, &[uint64] pool, &[uint64] cc) {
+    $var: uint64 i <- 0;
+    i <- 0; $while (i < mm.n) { cc[i] <- 0; i += 1; }
+    i <- 0; $while (i < mm.n) { $if (pool[mm.o_par + i] != VGR_NONE) { cc[pool[mm.o_par + i]] += 1; } i += 1; }
+    $ret;
+}
+# sz: subtree sizes by position (depth first order)
+$fn:"vgr_sz_from_par"(&VgrMem mm, &[uint64] pool, &[uint64] sz) {
+    $var: uint64 i <- 0;
+    i <- 0; $while (i < mm.n) { sz[i] <- 1; i += 1; }
+    i <- mm.n;
+    $while (i > 1) { i -= 1; $if (pool[mm.o_par + i] != VGR_NONE) { sz[pool[mm.o_par + i]] += sz[i]; } }
+    $ret;
+}
+# level order numbering: children of node i take the next ids
+$fn:"vgr_par_from_cc"(&VgrMem mm, &[uint64] pool, &[uint64] cc) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 nx <- 1;
+    $var: uint64 k <- 0;
+    $if (mm.n == 0) { $ret VGR_OK; }
+    pool[mm.o_par] <- VGR_NONE;
+    i <- 0;
+    $while (i < mm.n) {
+        k <- 0;
+        $while (k < cc[i]) {
+            $if (nx >= mm.n) { $ret ERR_VGR_TOPOLOGY; }
+            pool[mm.o_par + nx] <- i; nx += 1; k += 1;
+        }
+        i += 1;
+    }
+    $if (nx != mm.n) { $ret ERR_VGR_TOPOLOGY; }
+    $ret VGR_OK;
+}
+# preorder numbering from subtree sizes; stack holds 2 n words (ends, then ids)
+$fn:"vgr_par_from_sz"(&VgrMem mm, &[uint64] pool, &[uint64] sz, &[uint64] stack) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 top <- 0;
+    $var: uint64 n <- mm.n;
+    $if (n == 0) { $ret VGR_OK; }
+    i <- 0;
+    $while (i < n) {
+        $while (top > 0 && stack[top - 1] <= i) { top -= 1; }
+        $if (sz[i] == 0 || i + sz[i] > n) { $ret ERR_VGR_TOPOLOGY; }
+        $if (top == 0) {
+            $if (i != 0) { $ret ERR_VGR_TOPOLOGY; }
+            pool[mm.o_par + i] <- VGR_NONE;
+        } $else {
+            $if (i + sz[i] > stack[top - 1]) { $ret ERR_VGR_TOPOLOGY; }
+            pool[mm.o_par + i] <- stack[n + top - 1];
+        }
+        stack[top] <- i + sz[i]; stack[n + top] <- i; top += 1;
+        i += 1;
+    }
+    $ret VGR_OK;
+}
