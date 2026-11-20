@@ -89,3 +89,16 @@ Rows that neither re-assemble to the compiler bytes nor classify as equivalent (
 ## Listed gaps
 
 High-mismatch targets accepted as gaps of this version: bpf, xtensa, wasm (all four), msp_four_thirty, hexagon (instruction encodings that llvm-mc chooses differently from the compiler or that disassemble differently), riscv64 and riscv_thirtytwo (linker-relaxation pairs), x86_64_macos and the Windows targets (position dependent data in text). Accelerator targets nvptx and spirv have no C function granularity (PTX text and SPIR-V modules): every row is NOT_APPLICABLE with the reason accelerator_kernel_form_required. systemz_linux: the harvest hung in the compiler backend and was skipped, every row is NOT_APPLICABLE with the reason harvest_timed_out_listed_gap.
+
+## Sampled re-assembly check
+
+The sampled llvm-mc re-assembly (tests/platform/vdk/dictionary/reassemble.sh) compares function rows outside relocated fields (placeholder addends and constant pool holes depend on the layout of the chunk; relocation offsets and types must still agree) and tolerates an all-zero tail of at most 8 bytes (delay slot or alignment nop attributed to the next symbol). Real mode x86 samples are assembled between .code16 and .code32, mips samples with .set noreorder (llvm-mc otherwise adds a delay slot nop to every branch row), and a system row that does not assemble together with its neighbours is assembled alone.
+
+Rows excluded from the byte comparison, counted by the check on every run:
+
+| rows | count in tables | reason |
+|:---|---:|:---|
+| sparc_vnine_linux system rows with a relative branch target (.+N) | 2 | llvm-mc -show-encoding keeps fixup placeholders for the displacement, no bytes to compare |
+| hexagon system rows that are the closing brace of a packet | 12 | not an instruction on its own (small family, listed gap) |
+
+Generator fixes behind the earlier 1,106 mismatches: rt_gen.awk renames $tmp and Lloh labels per function (mips and Mach-O arm64 chunks failed on duplicate labels), sysrows_enc.awk drops the .set push and .set pop wrapper lines that llvm-mc prints around expanded instructions (one mips_linux rdhwr row carried the wrapper text, removed from the generated table). The remainder was test-side: x86 real mode rows, mips reorder, per-chunk constant pool and jump offsets, thumb VPT block members.

@@ -20,12 +20,12 @@ function out(t,   m) { printf "%s\n", t; m = gsub(/\n/, "\n", t); ln += 1 + m }
   m = split(body, L, "\n"); delete def; delete use
   for (i = 1; i <= m; i++) { t = L[i]
     if (t ~ /^[A-Za-z_.$][A-Za-z0-9_.$]*:/) { x = t; sub(/:.*/, "", x); if (x != sym) def[x] = 1 }
-    while (match(t, /(\.L[A-Za-z0-9_.$]*|\$(CPI|JTI|BB|func)[A-Za-z0-9_]*|L(CPI|JTI|BB|tmp)[A-Za-z0-9_]*)/)) { x = substr(t, RSTART, RLENGTH); use[x] = 1; t = substr(t, RSTART + RLENGTH) } }
+    while (match(t, /(\.L[A-Za-z0-9_.$]*|\$(CPI|JTI|BB|func|tmp)[A-Za-z0-9_]*|L(CPI|JTI|BB|tmp|loh)[A-Za-z0-9_]*)/)) { x = substr(t, RSTART, RLENGTH); use[x] = 1; t = substr(t, RSTART + RLENGTH) } }
   # rename every local label (defined or only used) with the function suffix
   fk++
   nb = ""
   for (i = 1; i <= m; i++) { t = L[i]; r = ""
-    while (match(t, /(\.L[A-Za-z0-9_.$]*|\$(CPI|JTI|BB|func)[A-Za-z0-9_]*|L(CPI|JTI|BB|tmp)[A-Za-z0-9_]*)/)) { x = substr(t, RSTART, RLENGTH); r = r substr(t, 1, RSTART - 1) x "_f" fk; t = substr(t, RSTART + RLENGTH) }
+    while (match(t, /(\.L[A-Za-z0-9_.$]*|\$(CPI|JTI|BB|func|tmp)[A-Za-z0-9_]*|L(CPI|JTI|BB|tmp|loh)[A-Za-z0-9_]*)/)) { x = substr(t, RSTART, RLENGTH); r = r substr(t, 1, RSTART - 1) x "_f" fk; t = substr(t, RSTART + RLENGTH) }
     nb = nb (i > 1 ? "\n" : "") r t }
   if (fmt == "wasm") {
     if (nb ~ /__stack_pointer/ && !gsp) { out("\t.globaltype __stack_pointer, i" bits); gsp = 1 }
