@@ -73,7 +73,7 @@ if [ "$#" -eq 0 ]; then
     mutate check_layout.awk check_layout extra_file_unreported 's/print "EXTRAFILE " p | srt/;/'
     mutate check_layout.awk check_layout digits_not_checked 's/if (s ~ \/\[0-9\]\/ \&\& !allowed/if (0 \&\& !allowed/'
     mutate check_layout.awk check_layout case_not_checked 's/if (lp in lcase \&\& lcase\[lp\] != files\[i\])/if (0)/'
-    mutate check_layout.awk check_layout missing_not_checked 's/for (p in ef) if (!(p in fset))/for (p in ef) if (0)/'
+    mutate check_layout.awk check_layout missing_not_checked 's/for (p in ef) if (!(p in fset) &&/for (p in ef) if (0 &&/'
     mutate check_layout.awk check_layout extra_folder_unreported 's/print "EXTRADIR " p | srt/;/'
     mutate check_layout.awk check_layout python_file_unreported 's/print "PYFILE " p | srt/;/'
     mutate check_layout.awk check_layout c_source_unreported 's/print "CFILE " p | srt/;/'

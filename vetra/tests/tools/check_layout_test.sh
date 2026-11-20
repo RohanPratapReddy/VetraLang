@@ -14,11 +14,10 @@ cat > "$SC" <<'EOT'
 vetra/
 ├── registrar.pkg.yml
 ├── cli/
-│   └── src/
-│       ├── cli_main.vtra
-│       └── cmd_pkg.vtra
+│   ├── cli_main.vtra
+│   └── pkg.vtra
 ├── engines/
-│   └── alpha/src/
+│   └── alpha/
 │       └── one.vtra
 ```
 
@@ -27,7 +26,7 @@ vetra/
 ## 3.1 First family
 | Specification Document | `vetra/` Implementation Target |
 | :--- | :--- |
-| [`a.md`](../a.md) | `compiler/ast/src/exprs.vtra`, `engines/{alpha,beta}/src/*.vtra` (text with `$vmem` words) |
+| [`a.md`](../a.md) | `compiler/ast/src/exprs.vtra`, `engines/{alpha,beta}/*.vtra` (text with `$vmem` words) |
 
 ### `std/core/` (1 Specs -> `vetra/std/core/`)
 | Specification | Target `.vtra` module |
@@ -59,7 +58,7 @@ want() {   # name code [args]
 build; chk -c; t_assert_rc clean_complete 0
 t_assert_out_re clean_line '^check_layout: 0 violations, 0 expected files missing$'
 build; touch "$V/std/core/extra.vtra"; want extra_file EXTRAFILE
-build; touch "$V/cli/src/stray.vtra"; want extra_cli_file EXTRAFILE
+build; touch "$V/cli/stray.vtra"; want extra_cli_file EXTRAFILE
 build; mkdir -p "$V/std/graphs/tree"; echo x > "$V/std/graphs/tree/grad.vtra"; chk; t_assert_rc provisional_not_extra 0
 build; rm "$V/std/core/mem.vtra"; want missing_complete MISSING -c
 t_assert_out_re missing_names_file '^MISSING std/core/mem.vtra$'

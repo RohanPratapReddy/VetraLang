@@ -12,7 +12,7 @@ export COVER_WAVES=$T_DIR/waves.table
 sh "$TOOLS/doc_examples.sh" manifest "$D" "$T_DIR/scratch" 2> /dev/null > "$T_DIR/manifest"
 
 build() {   # build a passing tree and map
-    rm -rf "$V" "$MAPD"; mkdir -p "$V/std/core" "$V/cli/src" "$V/tests/stdlib/core/sample" "$V/tests/cli/sample" "$MAPD"
+    rm -rf "$V" "$MAPD"; mkdir -p "$V/std/core" "$V/cli" "$V/tests/stdlib/core/sample" "$V/tests/cli/sample" "$MAPD"
     cat > "$V/std/core/sample.vtra" <<'EOT'
 $struct: Alpha { int32 a; }
 $struct: Beta { int32 b; }
@@ -26,7 +26,7 @@ $enum: SampleError : u16 {
 }
 # codes: E1001 E10020
 EOT
-    printf '$fn:"main"() -> int32 { <- 0; }\n' > "$V/cli/src/cli_main.vtra"
+    printf '$fn:"main"() -> int32 { <- 0; }\n' > "$V/cli/cli_main.vtra"
     printf 'ok run_it\n' > "$V/tests/stdlib/core/sample/case.expect"
     printf 'ok flag\n' > "$V/tests/cli/sample/case.expect"
     cat > "$MAPD/ok.map" <<'EOT'
@@ -97,12 +97,12 @@ expect_code first_rule_wins NOTEST
 build; cover -w 1
 t_assert_rc wave_scope_passes 0
 t_assert_out_re wave_scope_docs '^summary docs 1 uncovered 0$'
-build; rm "$V/cli/src/cli_main.vtra"; cover -w 1; t_assert_rc wave_scope_ignores_other_wave 0
+build; rm "$V/cli/cli_main.vtra"; cover -w 1; t_assert_rc wave_scope_ignores_other_wave 0
 # planned table: external and gated rows may name paths that do not exist yet
 build; echo 'sample_cli|sample_cli#none|auto|cli/later.vtra|*|cli/later|external:other|B' >> "$MAPD/ok.map"
 sed -i '/sample_cli#\*/d' "$MAPD/ok.map"; printf 'sample_cli|sample_cli#*|auto|cli/later.vtra|*|cli/later|external:other|B\n' >> "$MAPD/ok.map"
 expect_code unplanned_external NOMODULE
-printf 'cli/src/later.vtra|built elsewhere\ncli/later|suite elsewhere\n' > "$MAPD/expected_paths.table"
+printf 'cli/later.vtra|built elsewhere\ncli/later|suite elsewhere\n' > "$MAPD/expected_paths.table"
 cover; t_assert_out_no planned_external_no_nomodule '^NOMODULE'
 t_assert_out_no planned_external_no_notest '^NOTEST'
 # example check is part of the gate
