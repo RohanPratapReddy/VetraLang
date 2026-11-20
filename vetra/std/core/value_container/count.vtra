@@ -1,0 +1,61 @@
+$lang: 1;
+# count.vtra : the count field K, the alignment modes and the canonical width rule (document sections 3.2, 5 and 8).
+#
+#   alignment mode (run_meta bits 15 to 13): 0 packed, 1 byte, 2 word of 4 bytes, 3 word of 8 bytes, 4 cache line of 64 bytes for the payload
+#   value_container_align_payload_bits(mode) -> uint64      1, 8, 32, 64, 512 (0 for a mode above 4)
+#   value_container_align_segment_bits(mode) -> uint64      1, 8, 32, 64, 64 (0 for a mode above 4): where a segment starts and ends
+#   value_container_align_up(x, a) -> uint64                x rounded up to a multiple of the power of two a (x below 2^63)
+#   value_container_count_width(k, mode) -> uint64          the one canonical B for K: packed max(1, bit length of K); aligned the same rounded up to a multiple of 8
+#   value_container_count_read(&[uint8] b, uint64 pos, uint64 width, uint64 little) -> uint64   K from width bits at pos (width 1 to 64; little: width is a multiple of 8)
+#   value_container_count_write(&[uint8] b, uint64 pos, uint64 width, uint64 little, uint64 k)
+# The fast path: for width <= 64 the read is at most eight byte loads and no loop over the width; a width above 64 is rejected before this module is called.
+$import: ./bitstream;
+
+$fn:"value_container_align_payload_bits"(uint64 mode) -> uint64 {
+    $switch (mode) {
+        $case 0: { $ret 1; }
+        $case 1: { $ret 8; }
+        $case 2: { $ret 32; }
+        $case 3: { $ret 64; }
+        $case 4: { $ret 512; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"value_container_align_segment_bits"(uint64 mode) -> uint64 {
+    $switch (mode) {
+        $case 0: { $ret 1; }
+        $case 1: { $ret 8; }
+        $case 2: { $ret 32; }
+        $case 3: { $ret 64; }
+        $case 4: { $ret 64; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"value_container_align_up"(uint64 x, uint64 a) -> uint64 {
+    $ret (x + a - 1) & (VALUE_CONTAINER_ALL_ONES - (a - 1));
+}
+
+$fn:"value_container_count_width"(uint64 k, uint64 mode) -> uint64 {
+    $var: uint64 w <- value_container_bits_length(k);
+    $if (w == 0) { w <- 1; }
+    $if (mode != 0) { w <- (w + 7) & 0xFFF8; }
+    $ret w;
+}
+
+$fn:"value_container_count_read"(&[uint8] b, uint64 pos, uint64 width, uint64 little) -> uint64 {
+    $if (little == 0) { $ret value_container_bits_get(b, pos, width); }
+    $ret value_container_load_le(b, pos >&s 3, width >&s 3);
+}
+
+$fn:"value_container_count_write"(&[uint8] b, uint64 pos, uint64 width, uint64 little, uint64 k) {
+    $if (little == 0) {
+        value_container_bits_put(b, pos, width, k);
+        $ret;
+    }
+    value_container_store_le(b, pos >&s 3, width >&s 3, k);
+    $ret;
+}

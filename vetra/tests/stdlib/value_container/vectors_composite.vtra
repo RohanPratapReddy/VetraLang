@@ -1,0 +1,199 @@
+$lang: 1;
+# vectors_composite : text, struct, tensor, address and chunked values against bit exact bytes of an independent bit level model, then the strict decoder on the same bytes
+$import: $tk::testkit;
+$import: $sc::value_container;
+$buf[uint8:2048] vt_dst;
+$buf[uint8:2048] vt_cb;
+$buf[uint8:2048] vt_in;
+$buf[uint64:32] vt_vals;
+$buf[uint64:8] vt_dims;
+$buf[uint64:8] vt_strides;
+$buf[uint64:8] vt_lens;
+$fn:"vt_emit"(&ValueLimits lim, str label, int64 r, uint64 end_bit) {
+    $var: int64 c <- 0;
+    $var: uint64 nb <- (end_bit + 7) >&s 3;
+    tk_label(label);
+    tk_i64(r);
+    tk_str(" ");
+    $if (r == 0) {
+        tk_hexbytes(vt_dst[0:nb]);
+        c <- value_container_canonical_check(vt_dst[0:nb], lim, 0);
+        tk_str(" ");
+        tk_i64(c);
+    }
+    tk_nl();
+    $ret;
+}
+$fn:"vt_elems"(&ValueLimits lim, str label, uint64 domain, uint64 sub, uint64 flags, uint64 n, uint64 nv, uint64 planar, uint64 dim) {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_encode_elements(lim, domain, sub, flags, n, vt_vals[0:nv], planar, dim, vt_dst[0:2048], 0, &h);
+    vt_emit(lim, label, r, h.end);
+    $ret;
+}
+$fn:"vt_payload"(&ValueLimits lim, str label, uint64 domain, uint64 sub, uint64 flags, uint64 n, uint64 count, uint64 nbytes) {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_encode_payload(lim, domain, sub, flags, n, count, 0, 0, vt_cb[0:nbytes], vt_dst[0:2048], 0, &h);
+    vt_emit(lim, label, r, h.end);
+    $ret;
+}
+$fn:"vt_load"(str hex) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < hex.len) {
+        vt_cb[i] <- ((tk_hexval(hex[i * 2] as uint64) <&s 4) | tk_hexval(hex[i * 2 + 1] as uint64)) as uint8;
+        i += 1;
+    }
+    $ret i;
+}
+$fn:"vt_child"(&ValueLimits lim, uint64 domain, uint64 sub, uint64 flags, uint64 n, uint64 nv, uint64 pos) -> uint64 {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_encode_elements(lim, domain, sub, flags, n, vt_vals[0:nv], 0, 0, vt_cb[0:2048], pos, &h);
+    $ret h.end;
+}
+$fn:"vt_struct"(&ValueLimits lim, str label, uint64 sub, uint64 body_bits) {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_struct_encode(lim, sub, vt_cb[0:2048], body_bits, vt_dst[0:2048], 0, &h);
+    vt_emit(lim, label, r, h.end);
+    $ret;
+}
+$fn:"vt_tensor"(&ValueLimits lim, str label, uint64 sub, uint64 flags, uint64 rank, uint64 edomain, uint64 esub, uint64 eflags, uint64 en, uint64 ecount, uint64 nbytes) {
+    $var: ContainerHeader e;
+    $var: ContainerHeader o;
+    $var: int64 r <- 0;
+    e.domain <- edomain; e.subtype <- esub; e.flags <- eflags; e.elem_bits <- en; e.count <- ecount; e.planar <- 0;
+    r <- value_container_tensor_encode(lim, sub, flags, rank, vt_dims[0:rank], vt_strides[0:rank], &e, vt_cb[0:nbytes], vt_dst[0:2048], 0, &o);
+    vt_emit(lim, label, r, o.end);
+    $ret;
+}
+$fn:"vt_hex"(str hex) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < hex.len) {
+        vt_in[i] <- ((tk_hexval(hex[i * 2] as uint64) <&s 4) | tk_hexval(hex[i * 2 + 1] as uint64)) as uint8;
+        i += 1;
+    }
+    $ret i;
+}
+$fn:"main"() -> int64 {
+    $var: ValueLimits lim;
+    $var: ValueLimits lm;
+    $var: ValueLimits lc;
+    $var: ContainerHeader h;
+    $var: uint64 p1 <- 0;
+    $var: uint64 p2 <- 0;
+    $var: uint64 p3 <- 0;
+    $var: uint64 p4 <- 0;
+    $var: uint64 endbit <- 0;
+    $var: int64 r <- 0;
+    tk_init();
+    value_container_limits_make(1, 1, &lim);
+    value_container_limits_make(2, 1, &lm);
+    value_container_limits_make(1, 1, &lc);
+    lc.chunk_limit_bits <- 32;
+    vt_vals[0] <- 104; vt_vals[1] <- 195; vt_vals[2] <- 169; vt_vals[3] <- 108; vt_vals[4] <- 108; vt_vals[5] <- 111;
+    vt_elems(&lim, "text_utf8_hello", 2, 0, 0, 8, 6, 0, 0);
+    vt_vals[0] <- 104; vt_vals[1] <- 55357; vt_vals[2] <- 56832;
+    vt_elems(&lim, "text_utf16_pair", 2, 1, 0, 16, 3, 0, 0);
+    vt_vals[0] <- 104; vt_vals[1] <- 128512;
+    vt_elems(&lim, "text_utf32_pair", 2, 2, 0, 32, 2, 0, 0);
+    vt_vals[0] <- 104; vt_vals[1] <- 105; vt_vals[2] <- 0;
+    vt_elems(&lim, "text_cstr", 2, 3, 0, 8, 3, 0, 0);
+    vt_vals[0] <- 255; vt_vals[1] <- 254; vt_vals[2] <- 0;
+    vt_elems(&lim, "text_bstr", 2, 4, 0, 8, 3, 0, 0);
+    vt_vals[0] <- 65; vt_vals[1] <- 66;
+    vt_elems(&lim, "text_ascii_seven", 2, 5, 0, 7, 2, 0, 0);
+    
+    vt_elems(&lim, "text_empty", 2, 0, 0, 8, 0, 0, 0);
+    vt_vals[0] <- 104; vt_vals[1] <- 55357; vt_vals[2] <- 56832;
+    vt_elems(&lm, "mapped_text_utf16", 2, 1, 0, 16, 3, 0, 0);
+    vt_vals[0] <- 7;
+    p1 <- vt_child(&lim, 0, 3, 0, 8, 1, 0);
+    vt_vals[0] <- 111; vt_vals[1] <- 107;
+    p2 <- vt_child(&lim, 2, 0, 0, 8, 2, p1);
+    vt_struct(&lim, "struct_sequential", 0, p2);
+    vt_vals[0] <- 97;
+    p1 <- vt_child(&lim, 2, 0, 0, 8, 1, 0);
+    vt_vals[0] <- 1;
+    p2 <- vt_child(&lim, 0, 3, 0, 8, 1, p1);
+    vt_vals[0] <- 98;
+    p3 <- vt_child(&lim, 2, 0, 0, 8, 1, p2);
+    vt_vals[0] <- 2;
+    p4 <- vt_child(&lim, 0, 3, 0, 8, 1, p3);
+    vt_struct(&lim, "struct_map", 2, p4);
+    vt_vals[0] <- 98;
+    p1 <- vt_child(&lim, 2, 0, 0, 8, 1, 0);
+    vt_vals[0] <- 1;
+    p2 <- vt_child(&lim, 0, 3, 0, 8, 1, p1);
+    vt_vals[0] <- 97;
+    p3 <- vt_child(&lim, 2, 0, 0, 8, 1, p2);
+    vt_vals[0] <- 2;
+    p4 <- vt_child(&lim, 0, 3, 0, 8, 1, p3);
+    vt_struct(&lim, "struct_map_unsorted", 2, p4);
+    vt_vals[0] <- 5;
+    p1 <- vt_child(&lim, 0, 3, 0, 8, 1, 0);
+    vt_vals[0] <- 120;
+    p2 <- vt_child(&lim, 2, 0, 0, 8, 1, p1);
+    vt_struct(&lim, "struct_variant", 3, p2);
+    vt_vals[0] <- 7;
+    p1 <- vt_child(&lim, 0, 3, 0, 8, 1, 0);
+    vt_vals[0] <- 111; vt_vals[1] <- 107;
+    p2 <- vt_child(&lim, 2, 0, 0, 8, 2, p1);
+    vt_lens[0] <- p1 >&s 3; vt_lens[1] <- (p2 - p1) >&s 3;
+    r <- value_container_struct_indexed_body(&lim, vt_cb[0:p2 >&s 3], vt_lens[0:2], 2, vt_in[0:2048], &endbit);
+    r <- value_container_struct_encode(&lim, 1, vt_in[0:2048], endbit, vt_dst[0:2048], 0, &h);
+    vt_emit(&lim, "struct_indexed", r, h.end);
+    vt_vals[0] <- 9;
+    p1 <- vt_child(&lim, 0, 3, 0, 8, 1, 0);
+    r <- value_container_struct_encode(&lim, 0, vt_cb[0:2048], p1, vt_in[0:2048], 0, &h);
+    p2 <- h.end;
+    p3 <- 0;
+    $while (p3 < (p2 >&s 3)) { vt_cb[p3] <- vt_in[p3]; p3 += 1; }
+    r <- value_container_struct_encode(&lim, 0, vt_cb[0:2048], p2, vt_dst[0:2048], 0, &h);
+    vt_emit(&lim, "struct_nested", r, h.end);
+    vt_vals[0] <- 7;
+    p1 <- vt_child(&lm, 0, 3, 0, 8, 1, 0);
+    vt_vals[0] <- 111; vt_vals[1] <- 107;
+    p2 <- vt_child(&lm, 2, 0, 0, 8, 2, p1);
+    vt_struct(&lm, "mapped_struct_sequential", 0, p2);
+    vt_load("010203040506");
+    vt_dims[0] <- 2;
+    vt_dims[1] <- 3;
+    vt_tensor(&lim, "tensor_dense_2x3", 0, 0, 2, 0, 3, 0, 8, 6, 6);
+    vt_load("0102030405");
+    vt_dims[0] <- 2;
+    vt_dims[1] <- 2;
+    vt_strides[0] <- 3;
+    vt_strides[1] <- 1;
+    vt_tensor(&lim, "tensor_strided", 1, 0, 2, 0, 3, 0, 8, 5, 5);
+    vt_load("3f8000004000000040400000");
+    vt_dims[0] <- 3;
+    vt_tensor(&lim, "tensor_float_vector", 0, 0, 1, 0, 4, 0, 32, 3, 12);
+    vt_load("0001000200030004");
+    vt_dims[0] <- 2;
+    vt_dims[1] <- 2;
+    vt_tensor(&lim, "tensor_column_major", 0, 1, 2, 0, 3, 0, 16, 4, 8);
+    vt_load("01000000efbeadde");
+    vt_dims[0] <- 2;
+    vt_tensor(&lm, "mapped_tensor_u32", 0, 0, 1, 0, 3, 0, 32, 2, 8);
+    vt_load("0405");
+    vt_dims[0] <- 1;
+    vt_dims[1] <- 1;
+    vt_dims[2] <- 1;
+    vt_dims[3] <- 1;
+    vt_dims[4] <- 2;
+    vt_tensor(&lim, "tensor_rank_five", 0, 0, 5, 0, 3, 0, 8, 2, 2);
+    vt_load("00000000000000000000000000000004");
+    vt_payload(&lim, "address_relative", 7, 1, 0, 128, 1, 16);
+    vt_load("01ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad0000000000000003");
+    vt_payload(&lim, "address_content", 7, 2, 0, 328, 1, 41);
+    vt_load("000000000000000700000000000010000000000000000020");
+    vt_payload(&lim, "address_store", 7, 3, 0, 192, 1, 24);
+    vt_load("01020304");
+    r <- value_container_encode_chunked(&lc, 0, 1, 0, 8, 4, vt_cb[0:4], vt_dst[0:2048], 0, &endbit);
+    vt_emit(&lc, "chunk_exact_four", r, endbit);
+    vt_load("0102030405");
+    r <- value_container_encode_chunked(&lc, 0, 1, 0, 8, 5, vt_cb[0:5], vt_dst[0:2048], 0, &endbit);
+    vt_emit(&lc, "chunk_five", r, endbit);
+    vt_load("0102030405060708090a");
+    r <- value_container_encode_chunked(&lc, 0, 1, 0, 8, 10, vt_cb[0:10], vt_dst[0:2048], 0, &endbit);
+    vt_emit(&lc, "chunk_ten", r, endbit);
+    $ret tk_finish();
+}

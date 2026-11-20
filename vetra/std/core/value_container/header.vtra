@@ -1,0 +1,496 @@
+$lang: 1;
+# header.vtra : the 64 bit fixed part of every segment: the count header and the value header, the domain rules, and the strict header decoder and encoder
+# (document sections 3 to 7 and 10). Bit layouts, most significant bit first, both words big endian:
+#   word 0, count header : run_meta (bits 31..16) | B (bits 15..0)     B = width of the count field K in bits; B = 0 is the end marker
+#   run_meta bits 15..0  : align (15..13), planar (12), little (11), dim hint (10..8), sealed (7), encrypted (6), compressed (5), continued (4), reserved zero (3..0)
+#   word 1, value header : mode (31) | domain low three bits (30..28) | subtype (27..24) then
+#                          mode 0: domain high three bits (23..21) | flags (20..16) | N (15..0)      mode 1: N (23..0), flags 0, domain 0 to 7
+# After the 64 bits: K in B bits, zero padding up to the payload alignment, K * N payload bits, zero padding up to the segment alignment.
+#
+#   $struct:ContainerHeader   every decoded or to be encoded field, all uint64 (kind 0 = a value segment, 1 = the end marker)
+#   value_container_header_decode(&[uint8] buf, uint64 start, &ValueLimits lim, &ContainerHeader h) -> status
+#       strict: rejects every non canonical or out of limit header before any payload byte is read; h.end is the bit where the next segment starts
+#   value_container_header_layout(&ValueLimits lim, &ContainerHeader h) -> status       computes mode, b, data_start, payload_bits, payload_end and end from the logical fields
+#   value_container_header_encode(&ValueLimits lim, &ContainerHeader h, &[uint8] dst) -> status   zeroes [start, end) then writes the headers and K; the payload is written after
+#   value_container_end_encode(&ValueLimits lim, uint64 start, &[uint8] dst, &uint64 end) -> status
+#   value_container_domain_check(&ValueLimits lim, &ContainerHeader h) -> status        domain, subtype, N, flags and K rules of section 4
+#   value_container_float_width_ok(n) -> bool, value_container_float_exp_bits(n) -> uint64
+#   value_container_field_read(&[uint8] b, uint64 pos, uint64 nbytes, uint64 little) -> uint64    an integer field of 1 to 8 bytes at any bit position
+#   value_container_field_write(&[uint8] b, uint64 pos, uint64 nbytes, uint64 little, uint64 v)
+$import: ./errors;
+$import: ./bitstream;
+$import: ./limits;
+$import: ./count;
+
+$const: uint64 VALUE_CONTAINER_DOMAIN_SCALAR <- 0;
+$const: uint64 VALUE_CONTAINER_DOMAIN_COMPLEX <- 1;
+$const: uint64 VALUE_CONTAINER_DOMAIN_TEXT <- 2;
+$const: uint64 VALUE_CONTAINER_DOMAIN_PIXEL <- 3;
+$const: uint64 VALUE_CONTAINER_DOMAIN_AUDIO <- 4;
+$const: uint64 VALUE_CONTAINER_DOMAIN_STRUCT <- 5;
+$const: uint64 VALUE_CONTAINER_DOMAIN_TENSOR <- 6;
+$const: uint64 VALUE_CONTAINER_DOMAIN_ADDRESS <- 7;
+$const: uint64 VALUE_CONTAINER_SCALAR_BOOL <- 0;
+$const: uint64 VALUE_CONTAINER_SCALAR_BYTE <- 1;
+$const: uint64 VALUE_CONTAINER_SCALAR_INT <- 2;
+$const: uint64 VALUE_CONTAINER_SCALAR_UINT <- 3;
+$const: uint64 VALUE_CONTAINER_SCALAR_FLOAT <- 4;
+$const: uint64 VALUE_CONTAINER_SCALAR_BFLOAT <- 5;
+$const: uint64 VALUE_CONTAINER_SCALAR_MICRO_FLOAT <- 6;
+$const: uint64 VALUE_CONTAINER_SCALAR_FRACTION <- 7;
+$const: uint64 VALUE_CONTAINER_SCALAR_DECIMAL <- 8;
+$const: uint64 VALUE_CONTAINER_SCALAR_CHAR <- 9;
+$const: uint64 VALUE_CONTAINER_SCALAR_VOID <- 10;
+$const: uint64 VALUE_CONTAINER_COMPLEX_INT <- 0;
+$const: uint64 VALUE_CONTAINER_COMPLEX_UINT <- 1;
+$const: uint64 VALUE_CONTAINER_COMPLEX_FLOAT <- 2;
+$const: uint64 VALUE_CONTAINER_COMPLEX_BFLOAT <- 3;
+$const: uint64 VALUE_CONTAINER_COMPLEX_MICRO_FLOAT <- 4;
+$const: uint64 VALUE_CONTAINER_TEXT_UTF8 <- 0;
+$const: uint64 VALUE_CONTAINER_TEXT_UTF16 <- 1;
+$const: uint64 VALUE_CONTAINER_TEXT_UTF32 <- 2;
+$const: uint64 VALUE_CONTAINER_TEXT_CSTR <- 3;
+$const: uint64 VALUE_CONTAINER_TEXT_BSTR <- 4;
+$const: uint64 VALUE_CONTAINER_TEXT_ASCII <- 5;
+$const: uint64 VALUE_CONTAINER_STRUCT_SEQUENTIAL <- 0;
+$const: uint64 VALUE_CONTAINER_STRUCT_INDEXED <- 1;
+$const: uint64 VALUE_CONTAINER_STRUCT_MAP <- 2;
+$const: uint64 VALUE_CONTAINER_STRUCT_VARIANT <- 3;
+$const: uint64 VALUE_CONTAINER_TENSOR_DENSE <- 0;
+$const: uint64 VALUE_CONTAINER_TENSOR_STRIDED <- 1;
+$const: uint64 VALUE_CONTAINER_ADDRESS_ABSOLUTE <- 0;
+$const: uint64 VALUE_CONTAINER_ADDRESS_RELATIVE <- 1;
+$const: uint64 VALUE_CONTAINER_ADDRESS_CONTENT <- 2;
+$const: uint64 VALUE_CONTAINER_ADDRESS_STORE <- 3;
+
+$struct:ContainerHeader {
+    uint64 kind;
+    uint64 start;
+    uint64 run_meta;
+    uint64 align;
+    uint64 planar;
+    uint64 little;
+    uint64 dim;
+    uint64 sealed;
+    uint64 encrypted;
+    uint64 compressed;
+    uint64 continued;
+    uint64 b;
+    uint64 count;
+    uint64 mode;
+    uint64 domain;
+    uint64 subtype;
+    uint64 flags;
+    uint64 elem_bits;
+    uint64 payload_bits;
+    uint64 data_start;
+    uint64 payload_end;
+    uint64 end;
+}
+
+$fn:"value_container_float_width_ok"(uint64 n) -> bool {
+    $if (n < 16 || (n & (n - 1)) != 0) { $ret false; }
+    $ret n <= 16384;
+}
+
+$fn:"value_container_float_exp_bits"(uint64 n) -> uint64 {
+    $var: uint64 j <- 0;
+    $if (n == 16) { $ret 5; }
+    $if (n == 32) { $ret 8; }
+    $if (n == 64) { $ret 11; }
+    j <- value_container_bits_length(n) - 1;
+    $ret 15 + 4 * (j - 7);
+}
+
+$fn:"value_container_field_read"(&[uint8] b, uint64 pos, uint64 nbytes, uint64 little) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $if (little == 0) { $ret value_container_bits_get(b, pos, nbytes * 8); }
+    $while (i < nbytes) {
+        v <- v | (value_container_bits_get(b, pos + 8 * i, 8) <&s (8 * i));
+        i += 1;
+    }
+    $ret v;
+}
+
+$fn:"value_container_field_write"(&[uint8] b, uint64 pos, uint64 nbytes, uint64 little, uint64 v) {
+    $var: uint64 i <- 0;
+    $if (little == 0) {
+        value_container_bits_put(b, pos, nbytes * 8, v);
+        $ret;
+    }
+    $while (i < nbytes) {
+        value_container_bits_put(b, pos + 8 * i, 8, (v >&s (8 * i)) & 255);
+        i += 1;
+    }
+    $ret;
+}
+
+# the width N that an extension domain demands for a subtype: 0 when the subtype is not defined (every defined row is exact)
+$fn:"value_container_extension_width"(uint64 domain, uint64 sub) -> uint64 {
+    $switch (domain) {
+        $case 8: { $if (sub <= 1) { $ret 64; } $ret 0; }
+        $case 9: { $if (sub == 0) { $ret 64; } $ret 0; }
+        $case 10: { $if (sub == 0) { $ret 128; } $ret 0; }
+        $case 11: {
+            $if (sub == 0) { $ret 32; }
+            $if (sub == 1) { $ret 128; }
+            $if (sub == 2) { $ret 48; }
+            $ret 0;
+        }
+        $case 12: { $if (sub == 0) { $ret 64; } $ret 0; }
+        $case 13: { $if (sub == 0) { $ret 1; } $ret 0; }
+        $case 16: {
+            $if (sub == 0 || sub == 3) { $ret 256; }
+            $if (sub == 1) { $ret 512; }
+            $if (sub == 2) { $ret 384; }
+            $ret 0;
+        }
+        $case 17: { $if (sub <= 1) { $ret 256; } $ret 0; }
+        $case 18: { $if (sub <= 1) { $ret 256; } $ret 0; }
+        $case 19: {
+            $if (sub == 0) { $ret 264; }
+            $if (sub == 1) { $ret 520; }
+            $if (sub == 2) { $ret 256; }
+            $ret 0;
+        }
+        $case 20: {
+            $if (sub == 0) { $ret 128; }
+            $if (sub == 1) { $ret 256; }
+            $ret 0;
+        }
+        $case 21: { $if (sub <= 2) { $ret 128; } $ret 0; }
+        $case 22: { $if (sub == 0) { $ret 512; } $ret 0; }
+        $case 24: {
+            $if (sub == 0) { $ret 64; }
+            $if (sub == 1) { $ret 128; }
+            $ret 0;
+        }
+        $case 25: { $if (sub == 0) { $ret 32; } $ret 0; }
+        $case 26: {
+            $if (sub == 0) { $ret 8; }
+            $if (sub == 1) { $ret 16; }
+            $if (sub == 2) { $ret 32; }
+            $ret 0;
+        }
+        $case 27: { $if (sub == 0) { $ret 256; } $ret 0; }
+        $case 28: { $if (sub == 0) { $ret 8; } $ret 0; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"value_container_scalar_check"(uint64 sub, uint64 n, uint64 flags, uint64 k) -> int64 {
+    $var: uint64 nibbles <- 0;
+    $if (sub == 6) {
+        $if (n == 4 && flags == 0) { $ret VALUE_CONTAINER_OK; }
+        $if (n == 8 && flags <= 2) { $ret VALUE_CONTAINER_OK; }
+        $if (n != 4 && n != 8) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+        $ret ERR_VALUE_CONTAINER_BAD_FLAGS;
+    }
+    $if (sub == 8) {
+        $if (n < 9 || ((n - 1) & 3) != 0) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+        nibbles <- (n - 1) >&s 2;
+        $if (flags + 2 > nibbles) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+        $ret VALUE_CONTAINER_OK;
+    }
+    $if (flags != 0) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+    $switch (sub) {
+        $case 0: { $if (n != 1) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; } }
+        $case 1: { $if (n < 1) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; } }
+        $case 2: { $if (n < 1) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; } }
+        $case 3: { $if (n < 1) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; } }
+        $case 4: { $if (!value_container_float_width_ok(n)) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; } }
+        $case 5: { $if (n != 16) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; } }
+        $case 7: { $if (n < 3 || (n & 1) == 0) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; } }
+        $case 9: { $if (n != 8 && n != 16 && n != 32) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; } }
+        $case 10: {
+            $if (n != 0) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+            $if (k != 1) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+        }
+        else: { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+    }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"value_container_complex_check"(uint64 sub, uint64 n, uint64 flags) -> int64 {
+    $var: uint64 c <- n >&s 1;
+    $if (n < 2 || (n & 1) != 0) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+    $if (sub == 4) {
+        $if (c == 4 && flags == 0) { $ret VALUE_CONTAINER_OK; }
+        $if (c == 8 && flags <= 2) { $ret VALUE_CONTAINER_OK; }
+        $if (c != 4 && c != 8) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+        $ret ERR_VALUE_CONTAINER_BAD_FLAGS;
+    }
+    $if (flags != 0) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+    $switch (sub) {
+        $case 0: { $ret VALUE_CONTAINER_OK; }
+        $case 1: { $ret VALUE_CONTAINER_OK; }
+        $case 2: { $if (!value_container_float_width_ok(c)) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; } $ret VALUE_CONTAINER_OK; }
+        $case 3: { $if (c != 16) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; } $ret VALUE_CONTAINER_OK; }
+        else: { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+    }
+    $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE;
+}
+
+$fn:"value_container_text_check"(uint64 sub, uint64 n, uint64 flags, uint64 k) -> int64 {
+    $var: uint64 want <- 0;
+    $if (sub > 5) { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+    $if (flags != 0) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+    want <- 8;
+    $if (sub == 1) { want <- 16; }
+    $if (sub == 2) { want <- 32; }
+    $if (sub == 5) { want <- 7; }
+    $if (n != want) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+    $if (sub == 3 && k < 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"value_container_media_check"(uint64 domain, uint64 sub, uint64 n, uint64 flags) -> int64 {
+    $var: uint64 chan <- flags & 7;
+    $if (n < 1) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+    $if ((flags & 16) != 0) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+    $if (domain == 3) {
+        $if (sub > 8) { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+        $if ((flags & 3) != 0 && sub != 7) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+        $if ((flags & 4) != 0 && sub != 4 && sub != 8) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+        $if ((flags & 8) != 0 && (sub == 0 || sub == 1 || sub == 7)) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+        $ret VALUE_CONTAINER_OK;
+    }
+    $if (sub > 7) { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+    $if (chan > 5) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+    $if ((flags & 8) != 0 && sub != 0) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+    $if ((sub == 2 || sub == 3 || sub == 7) && n != 8) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+    $if (sub == 1 && n != 16 && n != 32 && n != 64) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"value_container_address_width"(uint64 sub) -> uint64 {
+    $if (sub == 0 || sub == 1) { $ret 128; }
+    $if (sub == 3) { $ret 192; }
+    $ret 0;
+}
+
+$fn:"value_container_domain_check"(&ValueLimits lim, &ContainerHeader h) -> int64 {
+    $var: uint64 d <- h.domain;
+    $var: uint64 s <- h.subtype;
+    $var: uint64 n <- h.elem_bits;
+    $var: uint64 f <- h.flags;
+    $var: uint64 want <- 0;
+    $var: int64 r <- VALUE_CONTAINER_OK;
+    $if (s > 15 || d > 63) { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+    $switch (d) {
+        $case 0: { r <- value_container_scalar_check(s, n, f, h.count); }
+        $case 1: { r <- value_container_complex_check(s, n, f); }
+        $case 2: { r <- value_container_text_check(s, n, f, h.count); }
+        $case 3: { r <- value_container_media_check(d, s, n, f); }
+        $case 4: { r <- value_container_media_check(d, s, n, f); }
+        $case 5: {
+            $if (s > 3) { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+            $if (f != 0) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+        }
+        $case 6: {
+            $if (s > 1) { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+            $if (f > 1) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+            $if (n < 1) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+            $if (h.count != 1) { $ret ERR_VALUE_CONTAINER_BAD_TENSOR; }
+        }
+        $case 7: {
+            $if (s == 0 && lim.allow_local_addresses == 0) { $ret ERR_VALUE_CONTAINER_BAD_ADDRESS; }
+            $if (s > 3) { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+            $if (f > 1) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+            $if (s == 2) {
+                $if (n != 328 && n != 584) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+            } $else {
+                $if (n != value_container_address_width(s)) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+            }
+        }
+        else: {
+            $if (d >= 32) {
+                $if (lim.allow_user_domains == 0) { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+                $if (n < 1) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+            } $else {
+                want <- value_container_extension_width(d, s);
+                $if (want == 0) { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+                $if (n != want) { $ret ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH; }
+                $if (f != 0) { $ret ERR_VALUE_CONTAINER_BAD_FLAGS; }
+                $if (d == 12 && lim.allow_local_addresses == 0) { $ret ERR_VALUE_CONTAINER_BAD_ADDRESS; }
+                $if (d == 18 && lim.allow_secret_domain == 0) { $ret ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE; }
+            }
+        }
+    }
+    $ret r;
+}
+
+# the transform and chunk flags of run_meta against the domain (document section 3.1)
+$fn:"value_container_run_meta_check"(&ValueLimits lim, &ContainerHeader h) -> int64 {
+    $if (h.align < lim.align_lo || h.align > lim.align_hi) { $ret ERR_VALUE_CONTAINER_BAD_RUN_META; }
+    $if (h.little != lim.little) { $ret ERR_VALUE_CONTAINER_BAD_RUN_META; }
+    $if (h.dim > 4) { $ret ERR_VALUE_CONTAINER_BAD_RUN_META; }
+    $if (h.encrypted != 0 || h.compressed != 0) {
+        $if (h.domain != 0 || h.subtype != 1 || h.elem_bits != 8) { $ret ERR_VALUE_CONTAINER_BAD_RUN_META; }
+    }
+    $if (h.continued != 0) {
+        $if (h.domain >= 5 && h.domain <= 7) { $ret ERR_VALUE_CONTAINER_CHUNK_VIOLATION; }
+    }
+    $if (h.planar != 0 && h.domain != 3 && h.domain != 4) { $ret ERR_VALUE_CONTAINER_BAD_RUN_META; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+# positions and limits from the logical fields (shared by the decoder and the encoder)
+$fn:"value_container_header_layout"(&ValueLimits lim, &ContainerHeader h) -> int64 {
+    $var: uint64 pay_align <- value_container_align_payload_bits(h.align);
+    $var: uint64 seg_align <- value_container_align_segment_bits(h.align);
+    $var: uint64 prefix <- 0;
+    $if (pay_align == 0) { $ret ERR_VALUE_CONTAINER_BAD_RUN_META; }
+    h.mode <- 0;
+    $if (h.elem_bits > 65535) { h.mode <- 1; }
+    $if (h.elem_bits > lim.max_elem_bits) { $ret ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; }
+    $if (h.count > lim.max_count) { $ret ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; }
+    $if (h.elem_bits > 0 && h.count > VALUE_CONTAINER_ALL_ONES // h.elem_bits) { $ret ERR_VALUE_CONTAINER_SIZE_OVERFLOW; }
+    h.payload_bits <- h.count * h.elem_bits;
+    $if (h.payload_bits > lim.max_payload_bits) { $ret ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; }
+    h.b <- value_container_count_width(h.count, h.align);
+    $if (h.b > 64) { $ret ERR_VALUE_CONTAINER_COUNT_TOO_WIDE; }
+    prefix <- h.start + 64 + h.b;
+    h.data_start <- value_container_align_up(prefix, pay_align);
+    h.payload_end <- h.data_start + h.payload_bits;
+    h.end <- value_container_align_up(h.payload_end, seg_align);
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"value_container_header_decode"(&[uint8] buf, uint64 start, &ValueLimits lim, &ContainerHeader h) -> int64 {
+    $var: uint64 total <- buf.len * 8;
+    $var: uint64 w0 <- 0;
+    $var: uint64 w1 <- 0;
+    $var: uint64 rm <- 0;
+    $var: uint64 bw <- 0;
+    $var: uint64 seg_align <- 0;
+    $var: uint64 mode <- 0;
+    $var: uint64 want_b <- 0;
+    $var: int64 r <- VALUE_CONTAINER_OK;
+    h.kind <- 0; h.start <- start; h.run_meta <- 0; h.align <- 0; h.planar <- 0; h.little <- 0; h.dim <- 0;
+    h.sealed <- 0; h.encrypted <- 0; h.compressed <- 0; h.continued <- 0; h.b <- 0; h.count <- 0; h.mode <- 0;
+    h.domain <- 0; h.subtype <- 0; h.flags <- 0; h.elem_bits <- 0; h.payload_bits <- 0; h.data_start <- start;
+    h.payload_end <- start; h.end <- start;
+    $if (start > total || total - start < 32) { $ret ERR_VALUE_CONTAINER_TRUNCATED_INPUT; }
+    w0 <- value_container_bits_get(buf, start, 32);
+    rm <- w0 >&s 16;
+    bw <- w0 & 0xFFFF;
+    h.run_meta <- rm;
+    h.align <- (rm >&s 13) & 7;
+    h.planar <- (rm >&s 12) & 1;
+    h.little <- (rm >&s 11) & 1;
+    h.dim <- (rm >&s 8) & 7;
+    h.sealed <- (rm >&s 7) & 1;
+    h.encrypted <- (rm >&s 6) & 1;
+    h.compressed <- (rm >&s 5) & 1;
+    h.continued <- (rm >&s 4) & 1;
+    $if ((rm & 15) != 0) { $ret ERR_VALUE_CONTAINER_RESERVED_BITS_SET; }
+    $if (bw == 0) {
+        $if (rm != 0) { $ret ERR_VALUE_CONTAINER_RESERVED_BITS_SET; }
+        seg_align <- value_container_align_segment_bits(lim.align_lo);
+        $if (start % seg_align != 0) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+        h.kind <- 1;
+        h.end <- value_container_align_up(start + 32, seg_align);
+        $if (h.end > total) { $ret ERR_VALUE_CONTAINER_TRUNCATED_INPUT; }
+        $if (!value_container_bits_zero(buf, start + 32, h.end - start - 32)) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+        $ret VALUE_CONTAINER_OK;
+    }
+    $if (bw > 64) { $ret ERR_VALUE_CONTAINER_COUNT_TOO_WIDE; }
+    h.b <- bw;
+    seg_align <- value_container_align_segment_bits(h.align);
+    $if (seg_align == 0) { $ret ERR_VALUE_CONTAINER_BAD_RUN_META; }
+    $if (h.align < lim.align_lo || h.align > lim.align_hi) { $ret ERR_VALUE_CONTAINER_BAD_RUN_META; }
+    $if (h.little != lim.little) { $ret ERR_VALUE_CONTAINER_BAD_RUN_META; }
+    $if (start % seg_align != 0) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+    $if (total - start < 64) { $ret ERR_VALUE_CONTAINER_TRUNCATED_INPUT; }
+    w1 <- value_container_bits_get(buf, start + 32, 32);
+    mode <- w1 >&s 31;
+    h.mode <- mode;
+    h.subtype <- (w1 >&s 24) & 15;
+    h.domain <- (w1 >&s 28) & 7;
+    $if (mode == 0) {
+        h.domain <- (((w1 >&s 21) & 7) <&s 3) | h.domain;
+        h.flags <- (w1 >&s 16) & 31;
+        h.elem_bits <- w1 & 0xFFFF;
+    } $else {
+        h.flags <- 0;
+        h.elem_bits <- w1 & 0xFFFFFF;
+        $if (h.elem_bits <= 65535) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+    }
+    $if (h.align != 0 && (bw & 7) != 0) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+    $if (total - start - 64 < bw) { $ret ERR_VALUE_CONTAINER_TRUNCATED_INPUT; }
+    h.count <- value_container_count_read(buf, start + 64, bw, h.little);
+    want_b <- value_container_count_width(h.count, h.align);
+    $if (want_b != bw) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+    r <- value_container_run_meta_check(lim, h);
+    $if (r != 0) { $ret r; }
+    r <- value_container_domain_check(lim, h);
+    $if (r != 0) { $ret r; }
+    r <- value_container_header_layout(lim, h);
+    $if (r != 0) { $ret r; }
+    $if (h.data_start > total || h.payload_bits > total - h.data_start) { $ret ERR_VALUE_CONTAINER_TRUNCATED_INPUT; }
+    $if (h.end > total) { $ret ERR_VALUE_CONTAINER_TRUNCATED_INPUT; }
+    $if (!value_container_bits_zero(buf, start + 64 + bw, h.data_start - start - 64 - bw)) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+    $if (!value_container_bits_zero(buf, h.payload_end, h.end - h.payload_end)) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"value_container_header_encode"(&ValueLimits lim, &ContainerHeader h, &[uint8] dst) -> int64 {
+    $var: uint64 total <- dst.len * 8;
+    $var: uint64 rm <- 0;
+    $var: uint64 w1 <- 0;
+    $var: uint64 clear <- 0;
+    $var: int64 r <- VALUE_CONTAINER_OK;
+    h.align <- lim.align_write;
+    h.little <- lim.little;
+    r <- value_container_run_meta_check(lim, h);
+    $if (r != 0) { $ret r; }
+    r <- value_container_domain_check(lim, h);
+    $if (r != 0) { $ret r; }
+    r <- value_container_header_layout(lim, h);
+    $if (r != 0) { $ret r; }
+    $if (h.start % value_container_align_segment_bits(h.align) != 0) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+    $if (h.start > total || h.end > total) { $ret ERR_VALUE_CONTAINER_DESTINATION_TOO_SMALL; }
+    rm <- (h.align <&s 13) | (h.planar <&s 12) | (h.little <&s 11) | (h.dim <&s 8) | (h.sealed <&s 7) | (h.encrypted <&s 6) | (h.compressed <&s 5) | (h.continued <&s 4);
+    h.run_meta <- rm;
+    clear <- h.end - h.start;
+    $while (clear > 0) {
+        $if (clear >= 32) {
+            value_container_bits_put(dst, h.end - clear, 32, 0);
+            clear -= 32;
+        } $else {
+            value_container_bits_put(dst, h.end - clear, clear, 0);
+            clear <- 0;
+        }
+    }
+    value_container_bits_put(dst, h.start, 32, (rm <&s 16) | h.b);
+    $if (h.mode == 0) {
+        w1 <- ((h.domain & 7) <&s 28) | (h.subtype <&s 24) | ((h.domain >&s 3) <&s 21) | (h.flags <&s 16) | h.elem_bits;
+    } $else {
+        w1 <- (1 <&s 31) | ((h.domain & 7) <&s 28) | (h.subtype <&s 24) | h.elem_bits;
+    }
+    value_container_bits_put(dst, h.start + 32, 32, w1);
+    value_container_count_write(dst, h.start + 64, h.b, h.little, h.count);
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"value_container_end_encode"(&ValueLimits lim, uint64 start, &[uint8] dst, &uint64 end) -> int64 {
+    $var: uint64 seg_align <- value_container_align_segment_bits(lim.align_lo);
+    $var: uint64 e <- value_container_align_up(start + 32, seg_align);
+    $var: uint64 at <- start;
+    $if (start % seg_align != 0) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+    $if (e > dst.len * 8) { $ret ERR_VALUE_CONTAINER_DESTINATION_TOO_SMALL; }
+    $while (at < e) {
+        $if (e - at >= 32) {
+            value_container_bits_put(dst, at, 32, 0);
+            at += 32;
+        } $else {
+            value_container_bits_put(dst, at, e - at, 0);
+            at <- e;
+        }
+    }
+    *end <- e;
+    $ret VALUE_CONTAINER_OK;
+}

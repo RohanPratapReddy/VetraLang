@@ -1,0 +1,167 @@
+$lang: 1;
+# envelope : seal and encryption against HMAC-SHA-256 and ChaCha20-Poly1305 computed by independent implementations, wrong keys, wrong references, and every single bit flip of a sealed and of an encrypted value
+$import: $tk::testkit;
+$import: $sc::value_container;
+$buf[uint8:2048] vt_dst;
+$buf[uint8:2048] vt_cb;
+$buf[uint8:2048] vt_in;
+$buf[uint64:32] vt_vals;
+$buf[uint64:8] vt_dims;
+$buf[uint64:8] vt_strides;
+$buf[uint64:8] vt_lens;
+$fn:"vt_emit"(&ValueLimits lim, str label, int64 r, uint64 end_bit) {
+    $var: int64 c <- 0;
+    $var: uint64 nb <- (end_bit + 7) >&s 3;
+    tk_label(label);
+    tk_i64(r);
+    tk_str(" ");
+    $if (r == 0) {
+        tk_hexbytes(vt_dst[0:nb]);
+        c <- value_container_canonical_check(vt_dst[0:nb], lim, 0);
+        tk_str(" ");
+        tk_i64(c);
+    }
+    tk_nl();
+    $ret;
+}
+$fn:"vt_elems"(&ValueLimits lim, str label, uint64 domain, uint64 sub, uint64 flags, uint64 n, uint64 nv, uint64 planar, uint64 dim) {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_encode_elements(lim, domain, sub, flags, n, vt_vals[0:nv], planar, dim, vt_dst[0:2048], 0, &h);
+    vt_emit(lim, label, r, h.end);
+    $ret;
+}
+$fn:"vt_payload"(&ValueLimits lim, str label, uint64 domain, uint64 sub, uint64 flags, uint64 n, uint64 count, uint64 nbytes) {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_encode_payload(lim, domain, sub, flags, n, count, 0, 0, vt_cb[0:nbytes], vt_dst[0:2048], 0, &h);
+    vt_emit(lim, label, r, h.end);
+    $ret;
+}
+$fn:"vt_load"(str hex) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < hex.len) {
+        vt_cb[i] <- ((tk_hexval(hex[i * 2] as uint64) <&s 4) | tk_hexval(hex[i * 2 + 1] as uint64)) as uint8;
+        i += 1;
+    }
+    $ret i;
+}
+$fn:"vt_child"(&ValueLimits lim, uint64 domain, uint64 sub, uint64 flags, uint64 n, uint64 nv, uint64 pos) -> uint64 {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_encode_elements(lim, domain, sub, flags, n, vt_vals[0:nv], 0, 0, vt_cb[0:2048], pos, &h);
+    $ret h.end;
+}
+$fn:"vt_struct"(&ValueLimits lim, str label, uint64 sub, uint64 body_bits) {
+    $var: ContainerHeader h;
+    $var: int64 r <- value_container_struct_encode(lim, sub, vt_cb[0:2048], body_bits, vt_dst[0:2048], 0, &h);
+    vt_emit(lim, label, r, h.end);
+    $ret;
+}
+$fn:"vt_tensor"(&ValueLimits lim, str label, uint64 sub, uint64 flags, uint64 rank, uint64 edomain, uint64 esub, uint64 eflags, uint64 en, uint64 ecount, uint64 nbytes) {
+    $var: ContainerHeader e;
+    $var: ContainerHeader o;
+    $var: int64 r <- 0;
+    e.domain <- edomain; e.subtype <- esub; e.flags <- eflags; e.elem_bits <- en; e.count <- ecount; e.planar <- 0;
+    r <- value_container_tensor_encode(lim, sub, flags, rank, vt_dims[0:rank], vt_strides[0:rank], &e, vt_cb[0:nbytes], vt_dst[0:2048], 0, &o);
+    vt_emit(lim, label, r, o.end);
+    $ret;
+}
+$fn:"vt_hex"(str hex) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < hex.len) {
+        vt_in[i] <- ((tk_hexval(hex[i * 2] as uint64) <&s 4) | tk_hexval(hex[i * 2 + 1] as uint64)) as uint8;
+        i += 1;
+    }
+    $ret i;
+}
+
+$buf[uint8:32] ev_key;
+$buf[uint8:32] ev_wrong;
+$buf[uint8:16] ev_ref;
+$buf[uint8:12] ev_nonce;
+$buf[uint8:256] ev_out;
+$fn:"ev_init"() {
+    $var: uint64 i <- 0;
+    $while (i < 32) { ev_key[i] <- i as uint8; ev_wrong[i] <- (i + 1) as uint8; i += 1; }
+    i <- 0;
+    $while (i < 16) { ev_ref[i] <- (160 + i) as uint8; i += 1; }
+    i <- 0;
+    $while (i < 12) { ev_nonce[i] <- (192 + i) as uint8; i += 1; }
+    $ret;
+}
+$fn:"ev_flip"(uint64 bit) {
+    vt_in[bit >&s 3] <- ((vt_in[bit >&s 3] as uint64) ^ (128 >&s (bit & 7))) as uint8;
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: ValueLimits lim;
+    $var: ContainerHeader h;
+    $var: uint64 end <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 olen <- 0;
+    $var: uint64 olen2 <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 accepted <- 0;
+    $var: int64 r <- 0;
+    tk_init();
+    ev_init();
+    value_container_limits_make(1, 1, &lim);
+    vt_vals[0] <- 1; vt_vals[1] <- 2; vt_vals[2] <- 3;
+    r <- value_container_encode_elements(&lim, 0, 3, 0, 16, vt_vals[0:3], 0, 0, vt_dst[0:2048], 0, &h);
+    n <- h.end >&s 3;
+    r <- value_container_seal_value(&lim, ev_key[0:32], ev_ref[0:16], vt_dst[0:2048], 0, &end);
+    vt_emit(&lim, "seal_value", r, end);
+    tk_label("seal_check"); tk_i64(value_container_seal_check(&lim, ev_key[0:32], vt_dst[0:end >&s 3], 0, &olen)); tk_str(" "); tk_u64(olen); tk_nl();
+    tk_label("seal_wrong_key"); tk_i64(value_container_seal_check(&lim, ev_wrong[0:32], vt_dst[0:end >&s 3], 0, &olen)); tk_nl();
+    tk_label("seal_key_reference");
+    r <- value_container_seal_key_reference(&lim, vt_dst[0:end >&s 3], 0, ev_out[0:16]);
+    tk_i64(r); tk_str(" "); tk_hexbytes(ev_out[0:16]); tk_nl();
+    tk_label("seal_missing_flag");
+    i <- 0;
+    $while (i < (end >&s 3)) { vt_in[i] <- vt_dst[i]; i += 1; }
+    vt_in[1] <- (vt_in[1] as uint64 & 127) as uint8;
+    tk_i64(value_container_seal_check(&lim, ev_key[0:32], vt_in[0:end >&s 3], 0, &olen)); tk_nl();
+    tk_label("seal_short_key"); tk_i64(value_container_seal_check(&lim, ev_key[0:16], vt_dst[0:end >&s 3], 0, &olen)); tk_nl();
+    tk_label("seal_twice_refused"); tk_i64(value_container_seal_value(&lim, ev_key[0:32], ev_ref[0:16], vt_dst[0:2048], 0, &olen)); tk_nl();
+    tk_label("seal_every_bit_flip");
+    accepted <- 0;
+    i <- 0;
+    $while (i < end) {
+        n <- 0;
+        $while (n < (end >&s 3)) { vt_in[n] <- vt_dst[n]; n += 1; }
+        ev_flip(i);
+        r <- value_container_seal_check(&lim, ev_key[0:32], vt_in[0:end >&s 3], 0, &olen);
+        $if (r == 0) { accepted += 1; }
+        i += 1;
+    }
+    tk_u64(end); tk_str(" "); tk_u64(accepted); tk_nl();
+    # encryption
+    i <- 0;
+    $while (i < 15) { vt_cb[i] <- vt_dst[i]; i += 1; }
+    r <- value_container_encode_elements(&lim, 0, 3, 0, 16, vt_vals[0:3], 0, 0, vt_cb[0:2048], 0, &h);
+    n <- h.end >&s 3;
+    r <- value_container_envelope_encrypt(&lim, ev_key[0:32], ev_ref[0:16], ev_nonce[0:12], vt_cb[0:n], vt_dst[0:2048], 0, &end);
+    vt_emit(&lim, "encrypt", r, end);
+    tk_label("decrypt");
+    r <- value_container_envelope_decrypt(&lim, ev_key[0:32], vt_dst[0:end >&s 3], 0, ev_out[0:256], &olen, &i);
+    tk_i64(r); tk_str(" "); tk_u64(olen); tk_str(" "); tk_hexbytes(ev_out[0:olen]); tk_nl();
+    tk_label("decrypt_wrong_key"); tk_i64(value_container_envelope_decrypt(&lim, ev_wrong[0:32], vt_dst[0:end >&s 3], 0, ev_out[0:256], &olen, &i)); tk_nl();
+    tk_label("decrypt_output_too_small"); tk_i64(value_container_envelope_decrypt(&lim, ev_key[0:32], vt_dst[0:end >&s 3], 0, ev_out[0:3], &olen, &i)); tk_nl();
+    tk_label("decrypt_plain_segment"); 
+    r <- value_container_encode_elements(&lim, 0, 3, 0, 16, vt_vals[0:3], 0, 0, vt_in[0:2048], 0, &h);
+    tk_i64(value_container_envelope_decrypt(&lim, ev_key[0:32], vt_in[0:15], 0, ev_out[0:256], &olen, &i)); tk_nl();
+    tk_label("encrypt_every_bit_flip");
+    accepted <- 0;
+    i <- 0;
+    $while (i < end) {
+        n <- 0;
+        $while (n < (end >&s 3)) { vt_in[n] <- vt_dst[n]; n += 1; }
+        ev_flip(i);
+        r <- value_container_envelope_decrypt(&lim, ev_key[0:32], vt_in[0:end >&s 3], 0, ev_out[0:256], &olen, &olen2);
+        $if (r == 0) { accepted += 1; }
+        i += 1;
+    }
+    tk_u64(end); tk_str(" "); tk_u64(accepted); tk_nl();
+    # layout without byte alignment refuses
+    value_container_limits_make(0, 1, &lim);
+    tk_label("seal_packed_refused"); tk_i64(value_container_seal_value(&lim, ev_key[0:32], ev_ref[0:16], vt_dst[0:2048], 0, &olen)); tk_nl();
+    $ret tk_finish();
+}
