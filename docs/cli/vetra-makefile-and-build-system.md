@@ -15,7 +15,7 @@
 
 # 1. PHASE-0 `.vtramk` TOP-OF-FILE DUNDERS (`__mk_*__` — RUNS FIRST BEFORE ANYTHING)
 
-Just like `.vtra` source files evaluate Phase-0 `__comp_*__` / `__vmem_*__` before AST lowering, **`.vtramk` files execute all top-level `__mk_*__` statements in Phase-0 FIRST — strictly before `$mk_include`, `$mk_var`, `$mk_env`, `$mk_toolchain`, `$mk_target`, or any `$mk_rule` executes.**
+Just like `.vtra` source files evaluate Phase-0 `__comp_*__` / `__vmem_*__` before the streaming front end lowers the first declaration to VBF, **`.vtramk` files execute all top-level `__mk_*__` statements in Phase-0 FIRST — strictly before `$mk_include`, `$mk_var`, `$mk_env`, `$mk_toolchain`, `$mk_target`, or any `$mk_rule` executes.**
 
 ## 1.1 Mandatory Phase-0 `.vtramk` Execution Laws
 1. **Top-of-File First**: Phase-0 `__mk_*__` statements MUST appear before any `$mk_include`, `$mk_var`, `$mk_target`, or `$mk_pattern`. Any `__mk_*__` appearing after a `$mk_*` block raises `ERR_MK_001`.

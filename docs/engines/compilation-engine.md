@@ -1,6 +1,6 @@
 # END-TO-END COMPILATION ENGINE SPECIFICATION (CISC & RISC ARCHITECTURES)
 
-- **NOTE**: This specification defines the complete end-to-end compilation pipeline of Vetra, encompassing lexical analysis, AST parsing, target-independent SSA intermediate representation (`VIR`), domain-specific optimization passes, and native machine code generation across both CISC (x86-64 / AMD64) and RISC (ARM64 / AArch64 / Apple Silicon / Neoverse) hardware architectures, plus accelerator (PTX / AMDGPU / Xe) lowering and object-file emission. For the **6-step x86-64 & ARM64 assembly-rooted self-hosting bootstrap specification** (`Vetra-0` -> Stage-0 ASM -> Stage-1 -> Stage-2 == Stage-3 SHA-256), see [`vetra-asm-self-hosting-bootstrap.md`](../vetra/vetra-asm-self-hosting-bootstrap.md); the machine-level register/ABI primitives of the bootstrap compiler are in [`vetra-bootstrap-arch-x86-64.md`](../vetra/vetra-bootstrap-arch-x86-64.md) and [`vetra-bootstrap-arch-aarch64.md`](../vetra/vetra-bootstrap-arch-aarch64.md).
+- **NOTE**: This specification defines the complete end-to-end compilation pipeline of Vetra, encompassing lexical analysis, streaming per-declaration parsing, target-independent SSA intermediate representation (`VIR`), domain-specific optimization passes, and native machine code generation across both CISC (x86-64 / AMD64) and RISC (ARM64 / AArch64 / Apple Silicon / Neoverse) hardware architectures, plus accelerator (PTX / AMDGPU / Xe) lowering and object-file emission. For the **6-step x86-64 & ARM64 assembly-rooted self-hosting bootstrap specification** (`Vetra-0` -> Stage-0 ASM -> Stage-1 -> Stage-2 == Stage-3 SHA-256), see [`vetra-asm-self-hosting-bootstrap.md`](../vetra/vetra-asm-self-hosting-bootstrap.md); the machine-level register/ABI primitives of the bootstrap compiler are in [`vetra-bootstrap-arch-x86-64.md`](../vetra/vetra-bootstrap-arch-x86-64.md) and [`vetra-bootstrap-arch-aarch64.md`](../vetra/vetra-bootstrap-arch-aarch64.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 engine-only `__xxx__` controls (`12`/`28`/`60` inner char limit, closed registry, zero function/class exceptions) and class anti-dunder visibility markers (`$_` prefix / `_$` suffix) are specified in [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md); compiler-internal functions in this document therefore have **plain names** (`comp_verify_dag_acyclic`, never `__comp_..._sync__`).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 - **NOTE (round 2)**: Wave-A conventions are authoritative for everything the compiler consumes: function/struct syntax ([`struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md)), the error-code registry and `@error_band` ([`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) Section 8), the six-tier `$vmem` model and its alias table ([`containers-and-constants.md`](../conventions/containers-and-constants.md)), directives and build profiles ([`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md)), and the CLI/driver flag set ([`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md), [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) Section 3). Where the older text of this document disagreed (4-stage C-seeded bootstrap, `--diag-format`, `--lto=fat`, exit status `70`, LLVM-IR emission for AMD GPUs, assembly listings in `vetra` fences), the conventions win and the change is recorded in the section it affects.
@@ -132,6 +132,7 @@ Targets (see `testing-and-benchmarking.md`): front end plus per-function passes 
 
 ## Table of Contents
 
+0. [STREAMING ARCHITECTURE: `.vtra source -> VBF/DCVBF -> machine code -> execution` (SUPERSEDES THE BOUNDED-AST PIPELINE)](#0-streaming-architecture-vtra-source---vbfdcvbf---machine-code---execution-supersedes-the-bounded-ast-pipeline)
 1. Compilation engine architectural overview (1.1 separation, 1.2 modes, 1.3 SSA principles, 1.4 pass pipeline map, 1.5 determinism contract)
 2. Front-end: lexing, parsing & type checking (2.1 token stream, 2.2 AST, 2.3 semantic analysis, 2.4 type inference, 2.5 constant evaluation, 2.6 decorators/macros, 2.7 borrow checking, 2.8 error recovery)
 3. High- and mid-level intermediate representation (3.1 SSA form, 3.2 domain operations, 3.3 state-machine lowering, 3.4 VIR instruction catalog, 3.5 types, 3.6 verifier, 3.7 IR levels & file formats)
@@ -161,8 +162,8 @@ Targets (see `testing-and-benchmarking.md`): front end plus per-function passes 
 
 ## 1.1 Front-End, Mid-End, and Target Back-End Separation
 The compilation engine is engineered as a three-tier modular pipeline:
-1. **Front-End**: Ingests UTF-8 source code files (`.vtra`, plus `.mmd` / `$flowchart` blocks parsed via [flowchart-parser-engine.md](flowchart-parser-engine.md)), performs lexical scanning, constructs the Abstract Syntax Tree (AST), conducts semantic analysis, resolves namespaces, and validates type safety.
-2. **Mid-End (Optimizer)**: Translates the AST into a target-independent Single Static Assignment (SSA) Intermediate Representation (VIR). Executes machine-independent optimizations, auto-vectorization, cache-line scheduling, Phase-0 `__nete_*__` / `__dbe_*__` JIT table lowering ([network-engine.md](network-engine.md), [database-engine.md](database-engine.md)), and domain-specific graph transformations (e.g. state machine reductions and traffic controller arbitration optimization).
+1. **Front-End**: Ingests UTF-8 source code files (`.vtra`, plus `.mmd` / `$flowchart` blocks parsed via [flowchart-parser-engine.md](flowchart-parser-engine.md)), performs lexical scanning, parses one declaration at a time into per-function working data (no program-wide tree), conducts semantic analysis, resolves namespaces, and validates type safety.
+2. **Mid-End (Optimizer)**: Translates each function's working data into a target-independent Single Static Assignment (SSA) Intermediate Representation (VIR) and writes the result as a VBF function record. Executes machine-independent optimizations, auto-vectorization, cache-line scheduling, Phase-0 `__nete_*__` / `__dbe_*__` JIT table lowering ([network-engine.md](network-engine.md), [database-engine.md](database-engine.md)), and domain-specific graph transformations (e.g. state machine reductions and traffic controller arbitration optimization).
 3. **Back-End (Code Generator & Emitter)**: Lowers the optimized SSA VIR into target-specific machine instructions, performs register allocation, stack frame synthesis, and emits binary object files or machine code for CISC (x86-64), RISC (ARM64), or accelerator targets (GPU PTX / AMDGPU / Xe). The back-end is **LLVM-free**: Vetra does not link LLVM; LLVM IR / bitcode appears only as an optional *interchange* format for foreign code (translational engine) and as `--emit=llvm-ir` export for tooling parity.
 
 ## 1.2 Compilation Modes
@@ -184,13 +185,13 @@ The same front-end, VIR and optimizer serve all three modes; the modes differ on
 | # | Phase | Input -> Output | Parallel granularity | Execution class | Sync gate? |
 | :-: | :--- | :--- | :--- | :--- | :--- |
 | 0 | Phase-0 (`__xxx__` engine controls) | token stream -> engine configuration | whole TU, first | COMPUTE | no |
-| 1 | Lex + parse | bytes -> tokens -> AST | per file | ASYNC | no |
+| 1 | Lex + parse | bytes -> token window -> declaration parse | per declaration | ASYNC | no |
 | 2 | Module graph + cycle check (incremental, frontier dispatch, Section 15.9.1) | `$import` edges -> DAG verdict per module | per import-edge batch / per module closure | ASYNC | verdict publish only (O(1) CAS, Section 15.7) |
-| 3 | Name resolution + `$export` surface | AST -> symbol tables | per module (sharded) | ASYNC | per-shard epoch CAS (O(1), Section 15.9.2) |
-| 4 | Type inference + trait resolution + const-eval | AST -> typed AST | per function (SCC order for recursion) | ASYNC | no |
-| 5 | Borrow / lifetime / `$const_time` / `Send`+`Sync` checking | typed AST -> checked AST | per function | ASYNC | no |
-| 6 | Decorator/macro expansion and monomorphization | checked AST -> instantiated AST | per instantiation | ASYNC | no |
-| 7 | VIR construction (HIR -> MIR) | AST -> VIR (SSA CFG) | per function | ASYNC | no |
+| 3 | Name resolution + `$export` surface | declaration signatures -> symbol tables | per module (sharded) | ASYNC | per-shard epoch CAS (O(1), Section 15.9.2) |
+| 4 | Type inference + trait resolution + const-eval | function working data -> typed function data | per function (SCC order for recursion) | ASYNC | no |
+| 5 | Borrow / lifetime / `$const_time` / `Send`+`Sync` checking | typed function data -> checked function data | per function | ASYNC | no |
+| 6 | Decorator/macro expansion and monomorphization | checked function data -> instantiated function data | per instantiation | ASYNC | no |
+| 7 | VIR construction (HIR -> MIR) | function working data -> VIR (SSA CFG) -> VBF function record | per function | ASYNC | no |
 | 8 | Optimization (Section 4) | VIR -> VIR | per function; module passes ordered by dependency edges (continuation-chained, never a blocking wait) | ASYNC | no |
 | 9 | Instruction selection + scheduling + regalloc | VIR (LIR) -> machine IR | per function | ASYNC | no |
 | 10 | Emission + relocation | machine IR -> object bytes | per CGU | ASYNC | no |
@@ -209,10 +210,10 @@ Given identical inputs, flags (`-C` keys, `--target`, `--mcpu`), pass bitvector 
 ## 2.1 Token Stream & Sigil Lexical Rules
 The lexer scans source streams into strongly typed tokens governed by sigil semantics and optional-semicolon EOL segmentation:
 - **Optional Semicolon & EOL Segmentation (Best-Practice `;`)**: Semicolons (`;`) are optional at line endings—when `\n`/`\r\n` is encountered at balanced `( ) / [ ] / { }` depth without a trailing binary/continuation operator (`+`, `-`, `<-`, `->`, `|>`, `||>`, `&&`, `||`, `.`, `::`, `,`, `\`), the lexer emits a virtual `$TOK_SEMI` and begins the next statement cleanly (while explicit `;` remains required for multi-statement single-line packing and is **strongly recommended as Vetra Best Practice**; see [`constants,notations-and-operators.md`](../conventions/constants,notations-and-operators.md)).
-- **Conditional Symbol-Existence Directives (`$iffn`, `$ifcls`, `$ifstruct`, ... `$endif`)**: Pre-AST lexer/parser directive evaluator strips disabled branches after matching kind-aware symbols against Worker 1's `ConcurrentFwdSymTable` (see [`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md)).
+- **Conditional Symbol-Existence Directives (`$iffn`, `$ifcls`, `$ifstruct`, ... `$endif`)**: Lexer/parser directive evaluator (runs before any declaration is lowered) strips disabled branches after matching kind-aware symbols against Worker 1's `ConcurrentFwdSymTable` (see [`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md)).
 - **Declaration Sigil (`$`)**: Tokens prefixed with `$` identify first-time definitions, module metadata, and architectural declarations (`$struct`, `$cls`, `$fn`, `$var`, `$arr`, `$buf`, `$reg`, `$pl`, `$cl`, `$stmac`, `$tc`, `$cache`, `$pu`, `$mem`, `$store`, `$main`, `$name`, `$file`, `$init`, `$repr`, `$drop`).
 - **Anti-Dunder Class Visibility Sigils (`$_` Prefix & `_$` Suffix)**: In `$cls` members, leading **`$_`** (`$_member`) replaces legacy `__` to mark strictly non-inheritable members, while trailing **`_$`** (`member_$`) replaces trailing `__` to mark internal non-object-callable/non-copyable members; combining both produces **`$_member_$`** rather than `__member__` (see [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) and [`struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md#44-member-visibility-matrix--object-lifecycle)).
-- **Phase-0 Engine-Only Dunder Token (`__xxx__`)**: Executed **first** by `vetrac` in Phase-0 prior to AST lowering, closed-registry validated (registry of 70 entries including the required Ring-0 `__pipeline__`; a missing required dunder is `E0814`), SIMD width-bounded (`<=12` chars for 128-bit, `<=28` chars for 256-bit, `<=60` chars for 512-bit), 1-to-1 unique, and **100% forbidden inside `$fn`, `$routine*`, `$cls`, `$struct`, `$trait`, or `$export`** (`E0801`–`E0808`).
+- **Phase-0 Engine-Only Dunder Token (`__xxx__`)**: Executed **first** by `vetrac` in Phase-0 prior to lowering of the first declaration to VBF, closed-registry validated (registry of 70 entries including the required Ring-0 `__pipeline__`; a missing required dunder is `E0814`), SIMD width-bounded (`<=12` chars for 128-bit, `<=28` chars for 256-bit, `<=60` chars for 512-bit), 1-to-1 unique, and **100% forbidden inside `$fn`, `$routine*`, `$cls`, `$struct`, `$trait`, or `$export`** (`E0801`–`E0808`).
 - **Modification Sigil (`@`)**: Tokens prefixed with `@` identify in-place modifications, structural mutations, overload versions, or namespace scopes (`@stmac.add`, `@cl.chg`, `@buf.rm`, `@namespace`, `@traffic_controller`); `@name(args)` is also the attribute syntax (`@inline`, `@error_band(...)`, `@repr(C)`, `@abi("c")`).
 - **Scope Resolution (`::`)**: Used for explicit namespace traversal (`"{Namespace}"::"{Symbol}"`).
 - **Directional Assignment Tokens**: `<-`, `->`, `<--`, `-->`, `<---`, `--->`.
@@ -234,7 +235,7 @@ The lexer scans source streams into strongly typed tokens governed by sigil sema
 Lexer implementation notes: a hand-written DFA over bytes with a 256-entry class table, UTF-8 validated in 16-byte SIMD blocks (`PSHUFB`/`TBL`-style validation, Lemire-Keiser algorithm) so the front end sustains the throughput target of Section 16.6; tokens are `(kind: u16, start: u32, len: u32)` records in a structure-of-arrays token buffer in `$tier2_dram`; source text is a read-only `mmap` (`$tier5_storage` backed, `MAP_PRIVATE`).
 
 ## 2.2 Abstract Syntax Tree (AST) Generation
-The parser is a **hand-written recursive-descent parser with a Pratt (precedence-climbing) expression parser** (binding powers from the operator table of [`operations.md`](../conventions/operations.md)); statements are LL(1) after the leading `$` keyword. It generates strongly typed AST nodes preserving semantic hierarchy:
+The parser is a **hand-written recursive-descent parser with a Pratt (precedence-climbing) expression parser** (binding powers from the operator table of [`operations.md`](../conventions/operations.md)); statements are LL(1) after the leading `$` keyword. It generates strongly typed nodes of the **per-function working data** (one declaration at a time, in the function arena; not a program-wide tree) preserving semantic hierarchy. Tools that need a tree later obtain it from DCVBF recovery (`RAST`, [`../platform/dcvbf/20-recovery-instead-of-syntax-tree.md`](../platform/dcvbf/20-recovery-instead-of-syntax-tree.md)), not from the compiler:
 - StructNode: Encapsulates ordered member types, explicit field offsets, and bit-packing directives.
 - FunctionNode / RoutineNode: Encapsulates parameter signatures, return types, and execution blocks.
 - PipelineNode (`$pl` / `$pipeline`): Encapsulates threading models (`SISE`, `SIME`, `MISE`, `MIME`), stage sequences, `$std::flowchart` executable graph lowering (inbuilt `$if`/`$for`/`$switch`/`$jump`/`$try` + passed-in constructs), resource bindings (`$pu`, `$tc`), and asynchronous acknowledgements (`ack`).
@@ -242,7 +243,7 @@ The parser is a **hand-written recursive-descent parser with a Pratt (precedence
 - StateMachineNode (`$stmac`): Encapsulates model typology (all 11 models), transition lists (Form E edge-list or Form G guarded-block, never mixed: `ERR_STMAC_MIXED_SYNTAX`), and explicit state `$struct` registrations.
 - Further nodes: `EnumNode` (with `@error_band` attribute node), `TraitNode`/`ImplNode`, `ClsNode`, `ImportNode` (`at $env:$path::$lang:$properties`), `ExportBlockNode` (one authoritative block per module, additive blocks merged), `TestNode` (`$test`/`$bench`/`$fuzz`/`$kat`/`$verify`, compiled only in `test` profiles), `AttrNode`, `DocNode` (docstring, retained under `$keep_docs`).
 
-**Node storage**: arena-allocated, index-addressed (`u32` node ids, no pointers) so the AST is trivially serializable into the query cache and shareable between the two front-end workers (Section 14) without synchronization of node lifetimes.
+**Node storage**: arena-allocated, index-addressed (`u32` node ids, no pointers) so one declaration's working data is trivially serializable into the query cache and shareable between the two front-end workers (Section 14) without synchronization of node lifetimes. The arena is freed when the function's VBF and DCVBF records are emitted (Section 0.7).
 
 ## 2.3 Semantic Analysis & Namespace Scoping (@namespace)
 - Validates variable initialization, mutability guarantees, pointer lifetimes, and memory bounds.
@@ -287,7 +288,7 @@ After type inference the checker runs on the **MIR control-flow graph** (non-lex
 # 3. HIGH-LEVEL & MID-LEVEL INTERMEDIATE REPRESENTATION (IR)
 
 ## 3.1 Target-Independent SSA IR Representation
-The compiler lowers AST structures into an explicit SSA instruction format (**VIR**):
+The compiler lowers each function's working data into an explicit SSA instruction format (**VIR**, per function, then serialized as the VBF function record):
 - Instructions operate on infinite virtual registers (`%0`, `%1`, `%2`, ... or named `%count`).
 - Control flow is represented via basic blocks terminating with explicit conditional branches or jumps.
 - **No phi nodes**: merge values are *block parameters* (MLIR/Swift-SIL/Cranelift style): `bb_join(%v: i32)`; predecessors pass arguments in their terminators. This keeps SSA construction and dominance-frontier bookkeeping out of the optimizer and makes phi-elimination a simple parallel-copy insertion.
@@ -358,7 +359,7 @@ Run after every pass in `--verify-ir` (default in `$dev` and in `$bootstrap`): (
 ## 3.7 IR Levels & File Formats
 | Level | Name | Properties | Typical passes |
 | :--- | :--- | :--- | :--- |
-| HIR | high-level IR | typed AST desugared (loops, `?`, `$match`, `$await`), generics instantiated | monomorphization, decorator expansion, `$stmac` lowering |
+| HIR | high-level IR | typed per-function working data desugared (loops, `?`, `$match`, `$await`), generics instantiated | monomorphization, decorator expansion, `$stmac` lowering |
 | MIR | mid-level SSA CFG | VIR with borrow-checker facts, drop elaboration (`$drop` calls explicit), unwind edges | borrow-check, drop elaboration, inlining |
 | LIR | low-level target-aware VIR | `vec` widths and `ptr` tiers resolved for the target, calling convention lowered, `gep` folded into addressing-mode candidates | instruction selection input |
 | MC | machine IR | virtual-register machine instructions | scheduling, regalloc, emission |
@@ -903,7 +904,7 @@ To prevent circular dependency locks during early bootstrapping, the compiler de
 - Excludes complex runtime dependencies: No JIT dynamic linking, no distributed traffic controller schedulers, and no runtime garbage collection.
 - Enforces strict linear memory allocations via pre-sized arena buffers (`$buf`) and deterministic stack allocation.
 - Uses basic scalar types (`int32`, `int64`, `uint8`, `float64`) and plain structs (`$struct`).
-- The lexer, parser, AST builder, and SSA code generator are written strictly within this dialect, guaranteeing they can be compiled by the assembly Stage-0 seed. Using a `Language-1` construct (`$cls`, `$stmac`, any `__xxx__`) inside `Vetra-0` source is `ERR_BOOT_001`.
+- The lexer, parser, per-function structure builder, and SSA code generator are written strictly within this dialect, guaranteeing they can be compiled by the assembly Stage-0 seed. Using a `Language-1` construct (`$cls`, `$stmac`, any `__xxx__`) inside `Vetra-0` source is `ERR_BOOT_001`.
 - **Synchronous seed vs. Hyper-Async compiler**: Stage 0/1 are single-threaded and synchronous (no `$async`, no `$tc`); Stage 2+ runs the Hyper-Async pipeline of Section 15. Determinism makes the two schedules produce identical bytes.
 
 ## 11.4 Diverse Double-Compiling (DDC) & Trust Verification
@@ -1062,7 +1063,7 @@ The compiler lowers all four software/hardware routine scales (`$routine`, `$mic
 # 13. `$@` DECORATOR DESUGARING, MONOMORPHIZATION & THE `$pl` VIR-TO-MIR PIPELINE
 
 ## 13.1 Python-style `$@` Decorator Desugaring
-1. **Bottom-Up AST Desugaring**: Stacked `$@ D_outer` / `$@ D_inner(args)` decorators desugar identically to Python (`target = D_outer.$wrap(D_inner(args).$wrap(target))`), resolving unqualified symbols against `$std::routines` (`$default`) automatically.
+1. **Bottom-Up Decorator Desugaring (on the declaration's working data)**: Stacked `$@ D_outer` / `$@ D_inner(args)` decorators desugar identically to Python (`target = D_outer.$wrap(D_inner(args).$wrap(target))`), resolving unqualified symbols against `$std::routines` (`$default`) automatically.
 2. **Release/Realtime Monomorphization**: Constant-parameter `$@` decorator chains are folded and inlined directly into SSA VIR prior to modulo pipelining and `$borrow_checker` `Send`/`Sync` verification—incurring zero dynamic wrapper closure overhead.
 3. **Monomorphization of generics**: each distinct instantiation `f[T1, T2]` is compiled once per `(symbol, type-args-hash)`; identical machine code is merged by ICF in the linker; `dyn Trait` and `@no_mono` keep one shared body with dictionary passing to bound code size. Instantiation is demand-driven from `$export` roots; a recursion depth beyond `--recursion-limit` (default `128`) is `E_MONO_RECURSION`.
 
@@ -1148,7 +1149,7 @@ $stmac: ($name <- "compiler_dual_delta_fsm"; $model <- "finite-state-machines") 
 The Vetra Compilation Engine operates as a **Hyper-Async multi-stage compilation pipeline with Minimal Internal/Backend Synchronous Gates** ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)). Only required, necessary, and important compiler-internal and backend-necessary tasks—module-DAG cycle detection, global symbol-table lock commits, and final ELF/PE/Mach-O link-edit emission—execute synchronously so dependency order and binary integrity never break. **Everything else**—lexing, parsing, per-module type/borrow checking, VIR/MIR optimization passes, and incremental cache writes—executes **asynchronously via `$intr` / `$intr_cycle` interrupts and non-blocking `$async` / `$handle[T]` calls**.
 
 ## 15.1 Asynchronous Multi-Stage Compilation
-- **Non-Blocking AST-to-VIR Pipeline**: Lexing, parsing, semantic type-checking, optimization, and machine-code emission execute concurrently across elastic compiler worker pools (`-j, --threads`, default `auto`; the pool grows to a jobserver-bounded limit and shrinks by idle timeout).
+- **Non-Blocking Source-to-VBF Pipeline**: Lexing, parsing, semantic type-checking, optimization, and machine-code emission execute concurrently across elastic compiler worker pools (`-j, --threads`, default `auto`; the pool grows to a jobserver-bounded limit and shrinks by idle timeout).
 - **Asynchronous Module Linking**: Symbol tables, relocation records, and GOT entries resolve asynchronously without sequential file blocking; objects are ingested into the link as each one finishes (11a), and only the O(1) epoch CAS and the O(1) final publish are gates (Sections 15.7, 15.9).
 - **Backpressure**: the module scheduler bounds in-flight units by memory (each unit's arena size estimate vs. `$vmem` budget) so a large workspace cannot exhaust RAM; units above the budget wait asynchronously.
 
@@ -1483,7 +1484,7 @@ Every phase of Section 1.4 is a **memoized pure query** `Q(inputs) -> output` ke
 ## 17.2 Caches
 | Cache | Key | Value | Store |
 | :--- | :--- | :--- | :--- |
-| Query results (typed AST fragments, VIR) | content hash (SHA-256 of inputs + compiler version) | binary VIR / signatures (`.virb`) | local CAS under `target/.cache/` with ECC (build DB, [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) Section 2.10) |
+| Query results (typed per-function data, VIR) | content hash (SHA-256 of inputs + compiler version) | binary VIR / signatures (`.virb`) | local CAS under `target/.cache/` with ECC (build DB, [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) Section 2.10) |
 | Object code per codegen unit | unit hash + flags | `.vobj` | local and optional remote CAS |
 | Foreign translations | `.cache/$translate/{hash}/` | `bridge.so`, `symbols.map` | [`translational-engine.md`](translational-engine.md) Section 1.3 |
 | PGO profiles | profile file hash | `.vprof` | part of key |

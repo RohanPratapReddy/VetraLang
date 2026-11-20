@@ -12,6 +12,7 @@
 
 ## Table of Contents
 
+0. [STREAMING AND ASYNC BUILDS](#0-streaming-and-async-builds)
 1. [Role and Position](#1-role-and-position)
 2. [Inputs: Manifest, Profiles and Build File](#2-inputs-manifest-profiles-and-build-file)
 3. [Phase-0 Controls of a `.vtramk`](#3-phase-0-controls-of-a-vtramk)
@@ -322,7 +323,7 @@ The scaffolding defines the workspace DAG layers (Section 4.1 there), realized a
 
 | Layer | Content |
 | :-: | :--- |
-| 0 | `engine_controls/`: evaluate `__comp_opt__`, `__vmem_tiers__`, `__vmem_addrs__`, `__tc_rings__` before AST lowering |
+| 0 | `engine_controls/`: evaluate `__comp_opt__`, `__vmem_tiers__`, `__vmem_addrs__`, `__tc_rings__` before the front end lowers the first declaration to VBF |
 | 1 | `compiler/{diagnostics,lexer,ast,parser}` |
 | 2 | `compiler/{sema,vir}` |
 | 3 | `compiler/{backends,obj,driver}` (emit and link `vetrac`) |

@@ -21,6 +21,7 @@ The benchmarks run with `vetra bench --suite compile`, compare against the store
 
 ## Table of Contents
 
+0. [COMPILE-SPEED BENCHMARK TARGETS (STREAMING PIPELINE)](#0-compile-speed-benchmark-targets-streaming-pipeline)
 1. Unit & integration testing harness (`$test`): 1.1 declarations, 1.2 attributes, 1.3 assertion catalog, 1.4 async/pipeline tests, 1.5 fixtures & lifecycle, 1.6 test discovery & naming, 1.7 test isolation
 2. Hardware micro-benchmarking (`$bench`): 2.1 cycle-accurate benchmarking, 2.2 histograms & PMU, 2.3 benchmark statistics, 2.4 regression gate
 3. Coverage-guided fuzz testing (`$fuzz`): 3.1 targets, 3.2 corpus, dictionaries & minimization, 3.3 structure-aware fuzzing, 3.4 sanitizers

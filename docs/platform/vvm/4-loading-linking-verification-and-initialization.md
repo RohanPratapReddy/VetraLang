@@ -11,6 +11,7 @@
 
 ## Table of Contents
 
+0. [VBF-BASED TIERS (ASYNC, LAZY)](#0-vbf-based-tiers-async-lazy)
 1. [Phases at a Glance](#1-phases-at-a-glance)
 2. [Loading](#2-loading)
 3. [The Verifier: 13 Checks](#3-the-verifier-13-checks)

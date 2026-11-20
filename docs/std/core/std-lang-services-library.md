@@ -13,6 +13,8 @@ Status column: B built, S subset, T stub (registered `ERR_LANG_NOT_IMPLEMENTED`)
 
 ### 2.1 ast
 
+> **Note (architecture)**: the `ast` module is a user-level library for tools (linters, formatters, highlighters, refactoring helpers). The compiler itself does not build a program-wide syntax tree: its front end streams one declaration at a time into VBF function records plus DCVBF side records ([`../../platform/vbf/24-replacing-the-syntax-tree.md`](../../platform/vbf/24-replacing-the-syntax-tree.md), [`../../platform/dcvbf/20-recovery-instead-of-syntax-tree.md`](../../platform/dcvbf/20-recovery-instead-of-syntax-tree.md)). A tool that needs a tree obtains it either by `parse` (an independent parse of source text) or from DCVBF recovery (`RAST`, the recovered source tree), never from compiler internals. `AstNode` stays the public node type in both cases.
+
 | Python | Vetra | St | Notes |
 | :--- | :--- | :-: | :--- |
 | `parse(source, filename, mode, ...)` | `parse(str source, str filename, ParseMode mode) -> Result[AstNode, LangServicesError]` | B | `ParseMode`: `MODULE EXPRESSION STATEMENT`; syntax error is `ERR_LANG_SYNTAX` with position |

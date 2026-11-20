@@ -12,6 +12,7 @@
 
 ## Table of Contents
 
+0. [VBF-BASED TIERS (ASYNC, LAZY)](#0-vbf-based-tiers-async-lazy)
 1. [Synopsis and Subcommands](#1-synopsis-and-subcommands)
 2. [Image Selection and Argument Passing](#2-image-selection-and-argument-passing)
 3. [Execution Options](#3-execution-options)
@@ -116,7 +117,7 @@ All DESIGN; no tiers other than Tier 1 are built.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
-| `--mode=ast|bytecode|baseline|tiered` | `tiered` | maximum tier (`EvalMode`); `bytecode` equals Java `-Xint` |
+| `--mode=ast|bytecode|baseline|tiered` | `tiered` | maximum tier (`EvalMode`); `ast` is the historical name of tier zero, now the VBF interpreter on single declarations (no tree is built); `bytecode` equals Java `-Xint` |
 | `--tier=N` | auto | start tier and `Session::pin_tier` for the entry |
 | `--jit=on|off` | on | enable Tier 2 and Tier 3 |
 | `--osr=on|off` | on | enable on-stack replacement |

@@ -11,7 +11,7 @@
 
 # 0. DEBUGGER OVER VBF AND DCVBF (ASYNC)
 
-**Decision (default).** The debugger works on `VBF` (code) and `DCVBF` (debug data), never on an AST; module `vbf_debug` (engines/debug). Pipeline context: [`compilation-engine.md`](compilation-engine.md) section 0.1. Any older text that says "AST node", "tree position" or "AST breakpoint" is read as the DCVBF record below.
+**Decision (default).** The debugger works on `VBF` (code) and `DCVBF` (debug data), never on a syntax tree; module `vbf_debug` (engines/debug). Pipeline context: [`compilation-engine.md`](compilation-engine.md) section 0.1. Source positions, breakpoints and stepping are VBF anchors (function hash, instruction offset) resolved through the DCVBF line map, variable table and inline table; there is no syntax-tree node, tree position or tree breakpoint at run time. A tree view for tools is recovered from DCVBF on request (`RAST`).
 
 | Facility | Mechanism |
 | :--- | :--- |
@@ -29,6 +29,7 @@ Flags (add-only): `--debug-stop={task,all}` [`task`]; debug builds keep DCVBF al
 
 ## Table of Contents
 
+- [0. DEBUGGER OVER VBF AND DCVBF (ASYNC)](#0-debugger-over-vbf-and-dcvbf-async)
 - [1. DEBUG ENGINE ARCHITECTURAL OVERVIEW & DEBUGGING PROTOCOL](#1-debug-engine-architectural-overview--debugging-protocol)
 - [2. BREAKPOINTS, WATCHPOINTS & HARDWARE TRAPS](#2-breakpoints-watchpoints--hardware-traps)
 - [3. EXECUTION CONTROL, STEPPING & TIME-TRAVEL DEBUGGING (TTD)](#3-execution-control-stepping--time-travel-debugging-ttd)
@@ -672,14 +673,14 @@ The debug engine abstracts architectural differences through a unified diagnosti
 ## 12.1 Debugging the Unbootstrapped Compiler (Early-Stage Diagnostic Pipeline)
 During the early phases of bootstrapping (Stage 0 $\rightarrow$ Stage 1 $\rightarrow$ Stage 2), the compiler is compiling itself, but full DWARF v5 or CodeView debug symbols, runtime stack unwinding tables, and address sanitizers might not yet be functional.
 The **Code Debug Engine** provides a dedicated bootstrap introspection mode (`$std::debug::bootstrap`):
-- **Raw AST Node Inspection**: Dumps pre-lowered AST node structures with source code coordinates directly to console streams.
+- **Raw Function Data Inspection**: Dumps the per-function working data of a declaration (before lowering to VBF) with source code coordinates directly to console streams; the dump covers one function at a time, never a program-wide tree.
 - **SSA Virtual Register Tracing**: Captures value flow across virtual registers (`%0`, `%1`, ...) before register allocation to detect incorrect constant folding or dead-code elimination.
 - **Control Flow Graph (CFG) Verifier**: Runs graph reachability and dominator tree validation after every optimization pass to identify broken basic block branches.
 
 ```
        Stage 1 Compiler Source (.vtra)
                       |
-           [Front-End Parser] ------> [Debug Hook: AST Structure Dump]
+           [Front-End Parser] ------> [Debug Hook: Function Data Dump]
                       |
            [Mid-End SSA Lowering] --> [Debug Hook: SSA Value Flow Trace]
                       |

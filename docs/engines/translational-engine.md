@@ -13,6 +13,7 @@
 
 ## Table of Contents
 
+0. [VBF AS THE TRANSLATION PIVOT (STREAMING, NO AST)](#0-vbf-as-the-translation-pivot-streaming-no-ast)
 1. Core architecture & the translational engine (1.1 philosophy, 1.2 `$translate` flag, 1.3 cache, 1.4 pipeline stages, 1.5 trust model)
 2. Import syntax & translation descriptors (2.1 full form, 2.2 compact, 2.3 whole library, 2.4 resolution rules, 2.5 property reference)
 3. Translation modes & compilation backends (A-D, per-language backend matrix, mode-selection guide)
@@ -51,7 +52,7 @@
 - The `$translate` property explicitly governs whether the translation compiler is engaged:
   - `$translate: true` (default for foreign imports): Activates the translational compilation pipeline.
   - `$translate: false`: Bypasses translation. Used strictly for Vetra-to-Vetra imports where foreign bridging is unnecessary.
-- **First-Time Overhead**: During the initial execution of an import with `$translate: true`, a one-time compilation/transpilation step occurs. Depending on the target language, this involves header parsing, Clang/LLVM JIT compilation, or CPython AST inspection.
+- **First-Time Overhead**: During the initial execution of an import with `$translate: true`, a one-time compilation/transpilation step occurs. Depending on the target language, this involves header parsing, Clang/LLVM JIT compilation, or CPython `ast` inspection of the foreign module (the foreign tool's own tree, consumed one declaration at a time).
 - Once compiled, the resulting binary objects, symbols, and type-marshaling trampolines are serialized into native cache artifacts. Subsequent program runs load the cached artifacts directly, achieving near-zero-latency native execution speed.
 - `$translate: false` combined with an `$extern` declaration ([`imports-and-exports.md`](../conventions/imports-and-exports.md) Section 3.5) loads the library as an opaque native library with no header parsing: the signatures are exactly the hand-written `$extern` ones and every call needs an `$unsafe` boundary.
 
@@ -87,7 +88,7 @@
 | 1 | Descriptor validation | `$lang:$properties{...}` | validated property set | COMPUTE | unknown key for the language -> `ERR_MOD_004` (conventions) |
 | 2 | Cache probe | key (Section 1.3) | hit -> stage 9; miss -> stage 3 | COMPUTE (file stat) | - |
 | 3 | Toolchain discovery | `$lang`, `$env:$path`, `PATH`, `CC`/`CXX` env (sandbox allow-list) | resolved compiler/runtime + version | ASYNC (process spawn) | `ERR_TRN_TOOLCHAIN_MISSING` |
-| 4 | Front-end / introspection | foreign source/headers/module | foreign AST + symbol table (clang LibTooling for C/C++; `rustc` metadata + `syn`-class parse for Rust; CPython `ast` + `inspect` for Python; Zig `std.zig.Ast`; Julia `Meta.parse`; wasm module imports/exports) | ASYNC (worker pool) | `ERR_TRN_HEADER_PARSE`, `ERR_TRN_BLOCK_TYPE_ERROR` |
+| 4 | Front-end / introspection | foreign source/headers/module | foreign declaration records + symbol table (the foreign tool's own parse output, consumed one declaration at a time; clang LibTooling for C/C++; `rustc` metadata + `syn`-class parse for Rust; CPython `ast` + `inspect` for Python; Zig `std.zig.Ast`; Julia `Meta.parse`; wasm module imports/exports) | ASYNC (worker pool) | `ERR_TRN_HEADER_PARSE`, `ERR_TRN_BLOCK_TYPE_ERROR` |
 | 5 | Type mapping | foreign types | Vetra types + ABI descriptors (Section 4) | COMPUTE | `ERR_TRN_UNREPRESENTABLE`, `ERR_TRN_ABI_LAYOUT_MISMATCH` |
 | 6 | Code generation | per `$mode` (Section 3) | `native_transpile`: VIR; `jit_compile`/`ffi_direct`: object/shared object + stubs | ASYNC | foreign compiler diagnostics are forwarded as `E`-coded notes with the foreign span |
 | 7 | Stub synthesis | symbol table | marshaling trampolines (ABI stubs, GIL gates, error converters) emitted as VIR | COMPUTE | - |
@@ -195,8 +196,8 @@ The authoritative table is the conventions' Section 3.5; this table adds the eng
 
 The Translational Engine provides 4 execution and compilation modes configured via `$mode`:
 
-## 3.1 Mode A: native_transpile (Source-to-Source AST Transpilation)
-- **Mechanism**: The engine parses the foreign source code into an intermediate AST, performs type-inference and semantic validation, and directly synthesizes native `$fn`, `$struct`, and `$cls` code, compiled together with the importing module into VIR (cross-language inlining, constant propagation and vectorization apply).
+## 3.1 Mode A: native_transpile (Source-to-Source Transpilation, Declaration at a Time)
+- **Mechanism**: The engine reads the foreign source one declaration at a time, performs type-inference and semantic validation on that declaration's working data, and directly synthesizes native `$fn`, `$struct`, and `$cls` code, compiled together with the importing module into VIR and then VBF function records (cross-language inlining, constant propagation and vectorization apply).
 - **Ideal For**: Pure algorithmic functions, math kernels, and data structures in Python, C, Zig, or Julia numerics.
 - **Advantage**: Zero foreign runtime dependency after translation. The generated code runs natively on the native virtual machine / compiler.
 - **Limits (normative)**: the subset translated must be *statically typeable*. Python: annotated functions (PEP 484/526) and locals whose types are inferable (numeric loops, list/dict/tuple of known element types); `eval`/`exec`, metaclasses, `__getattr__`/`__setattr__` hooks, monkeypatching, dynamic imports, `*args/**kwargs` forwarding of unknown arity and operator overloading on unknown types are **not translatable** -> compile error `ERR_TRN_UNREPRESENTABLE` naming the construct and the foreign span, with the hint "use `$mode: vm_bridge`". C: all of C23 except `setjmp/longjmp`, `va_arg` over unknown types, inline asm (the engine maps GNU inline-asm only for the target ISA under `$unsafe`), and VLAs in struct members. There is **never** a silent fallback to a different mode (a silent mode change would change performance, isolation and numerics).
@@ -908,14 +909,14 @@ $fn:"process_signal_and_weights"(&mut Arr[float32:1024] buf, &str model_path) ->
 
 | `$lang` | Registry status | Backend / Compiler | Modes Supported | Zero-Copy `$vmem` / `DLPack` | Sandbox / Isolation |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `"python"` | conventions | AST Transpiler + CPython 3.12+ / PEP 684 Subinterpreters | `native_transpile`, `vm_bridge` | `DLPack` + `Py_buffer` | `StoreSandboxPolicy` + `PEP 684` |
+| `"python"` | conventions | Declaration Transpiler + CPython 3.12+ / PEP 684 Subinterpreters | `native_transpile`, `vm_bridge` | `DLPack` + `Py_buffer` | `StoreSandboxPolicy` + `PEP 684` |
 | `"c"` | conventions | Clang/LLVM-IR + `libffi` | `native_transpile`, `jit_compile`, `ffi_direct` | Direct `$vmem` ptr | `W^X` + `MPK`/`MTE` slab guard |
 | `"cpp"` | conventions | Clang++ C++20/23 | `jit_compile`, `ffi_direct` | Direct `$vmem` ptr + `std::span` | `W^X` + CFI unwind bridge |
 | `"rust"` | conventions | `rustc` | `native_transpile`, `jit_compile` | `&[T]` / `&mut [T]` zero-copy | Safe borrow bridge |
 | `"zig"` | conventions (C ABI) | Zig comptime + `zig cc` | `native_transpile`, `jit_compile` | `[]T` zero-copy slice | `W^X` + bounds-checked slice |
 | `"julia"` | conventions | `libjulia` JIT | `vm_bridge`, `jit_compile` | `UnsafeArray` / `DLPack` | Sub-runtime task lock |
 | `"wasm"` | conventions | Wasmtime / Cranelift AOT | `vm_bridge` | Linear memory `$vmem` view | Capability-gated enclave |
-| `"go"` | **proposed** | Go AST -> `$routine`/`$chan` + `cgo` | `native_transpile`, `ffi_direct` | Slice header pin (`$vmem`) | `$routine` stack isolation |
+| `"go"` | **proposed** | Go declarations -> `$routine`/`$chan` + `cgo` | `native_transpile`, `ffi_direct` | Slice header pin (`$vmem`) | `$routine` stack isolation |
 | `"cuda"` | **proposed** | `nvcc`/NVPTX + CUDA Driver | `jit_compile` | `$tier1_vram` device ptr + `DLPack` | GPU context/stream isolation |
 | `"triton"` | **proposed** | Triton MLIR -> PTX/AMDGPU | `jit_compile` | `$tier1_vram` tile tensor | Warp-predicated `@lane_predicated` |
 | `"asm"` | **proposed** | Native `x86_64` / `aarch64` assembler | `jit_compile` | Register / `$vmem` operand binding | Privilege / `W^X` audit |
@@ -1038,7 +1039,7 @@ $enum: TranslateError : uint16 {
 | Legacy id (symbolic) | Variant | Condition |
 | :--- | :--- | :--- |
 | `ERR_TRN_001` | `ERR_TRN_UNSUPPORTED_LANG` / `ERR_TRN_TOOLCHAIN_MISSING` | Unsupported `$lang` identifier or missing foreign toolchain (`clang`, `rustc`, `nvcc`, `python3`) |
-| `ERR_TRN_003` | `ERR_TRN_BLOCK_TYPE_ERROR` | Foreign syntax or type-checking error during AST introspection |
+| `ERR_TRN_003` | `ERR_TRN_BLOCK_TYPE_ERROR` | Foreign syntax or type-checking error during foreign declaration introspection |
 | `ERR_TRN_005` | `ERR_TRN_BORROW_VIOLATION` | Borrow-checker violation across `$capture` / `$out` / argument boundary (`&mut` aliasing) |
 | `ERR_TRN_008` | `ERR_TRN_DLPACK_MISMATCH` | `DLPack` / `$vmem` device or stride mismatch across language boundary |
 | `ERR_TRN_011` | `ERR_TRN_FOREIGN_EXCEPTION` | Foreign runtime exception (`PyErr`, `std::exception`, Rust `Err`) bridged to a Vetra `Err` |
@@ -1061,7 +1062,7 @@ $export: {
 
 # 17. HYPER-ASYNC POLYGLOT FFI WITH MINIMAL SYNC GATES, RING-0 `__pipeline__`, PREDICTIVE MARSHALING & FOREIGN FAULT HANDLING
 
-The Vetra Translational Engine bridges foreign languages (C, C++, Rust, Python, CUDA) under the **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)). Only required, necessary, and important Vetra-internal and backend-necessary boundary tasks—C-ABI/FFI borrow & `PinGuard` fences, `$gil` acquire/release state gates, and foreign fault-signal interception—execute synchronously so foreign runtimes never corrupt `$vmem` or race GIL ownership. **Everything else**—polyglot AST/IR translation, `.cache/$translate/` binary persistence, `$spec_predict` marshaling, and non-blocking foreign calls—executes **asynchronously via `$intr` / `$intr_cycle` interrupts and non-blocking `$async` / `$handle[T]` calls**.
+The Vetra Translational Engine bridges foreign languages (C, C++, Rust, Python, CUDA) under the **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)). Only required, necessary, and important Vetra-internal and backend-necessary boundary tasks—C-ABI/FFI borrow & `PinGuard` fences, `$gil` acquire/release state gates, and foreign fault-signal interception—execute synchronously so foreign runtimes never corrupt `$vmem` or race GIL ownership. **Everything else**—polyglot declaration/VBF translation, `.cache/$translate/` binary persistence, `$spec_predict` marshaling, and non-blocking foreign calls—executes **asynchronously via `$intr` / `$intr_cycle` interrupts and non-blocking `$async` / `$handle[T]` calls**.
 
 ## 17.1 Zero-Wait Asynchronous Polyglot Invocations
 - **Non-Blocking Foreign Dispatches**: Calls across C/C++, Rust, and Python bindings execute asynchronously on the `$tc` foreign-call ring through lightweight fiber trampolines without stalling the Vetra execution scheduler.
@@ -1163,7 +1164,7 @@ $stmac: ($name <- "AsyncTranslationalEngineFSM"; $model <- "finite-state-machine
 | Python `$gil` acquire / release state transition | **SYNC-GATE (Vetra-internal)** | CPython GIL atomic gate | Prevents borrowed `PyObject` access while the GIL is released (compile + runtime check); bounded, never held across an `await` |
 | Foreign fault-signal interception | **SYNC-GATE (capability/ECC trap class)** | top-half signal handler on alternate stack | Records the fault and the foreign symbol; terminates or isolates per Section 7.4 |
 | Call-site pointer publication after first bind | **SYNC-GATE (atomic slot commit)** | single atomic pointer store (`__pipeline__` commit class) | no call executes through a torn pointer |
-| Polyglot AST/IR transpilation & foreign compiler/JIT | **ASYNC** (`$async`, `$handle[T]`) | Compiler worker pool | Translates C/C++/Rust/Python/CUDA modules concurrently without blocking caller |
+| Polyglot declaration-to-VBF transpilation & foreign compiler/JIT | **ASYNC** (`$async`, `$handle[T]`) | Compiler worker pool | Translates C/C++/Rust/Python/CUDA modules concurrently without blocking caller |
 | Foreign C/Rust/Python/CUDA call execution & DLPack DMA | **ASYNC** + interrupt | `$async` + `$intr_cycle` | Dispatches foreign calls on offload workers and wakes Vetra fibers via `$intr_cycle` |
 | `.cache/$translate/` persistence & `$spec_predict` staging | **ASYNC** background | `$nano_routine` + NVMe IRQ | Writes compiled `.so`/IR caches and pre-stages ABI buffers asynchronously |
 
@@ -1214,8 +1215,8 @@ $async $fn:"ffi_cblas_gemm_hyper_async"($ref Slice[float32] a, $ref Slice[float3
 
 | Symbol | Signature | Exec class | Complexity | Thread-Safety | Memory Ownership |
 | :--- | :--- | :---: | :---: | :--- | :--- |
-| `translate_source` | `$fn:"translate_source"(str code, $ref CrossConvertOptions opts) -> Result[str, TranslateError]` | ASYNC (`translate_source_async`) | `O(AST)` | Pure stateless | Returns owned Vetra/target source string |
-| `transpile_file` | `$fn:"transpile_file"(str src_path, str out_dir, $ref CrossConvertOptions opts) -> Result[Vec[str], TranslateError]` | ASYNC | `O(AST)` | File-level parallel | Writes to `out_dir`; returns emitted paths |
+| `translate_source` | `$fn:"translate_source"(str code, $ref CrossConvertOptions opts) -> Result[str, TranslateError]` | ASYNC (`translate_source_async`) | `O(source size)` | Pure stateless | Returns owned Vetra/target source string |
+| `transpile_file` | `$fn:"transpile_file"(str src_path, str out_dir, $ref CrossConvertOptions opts) -> Result[Vec[str], TranslateError]` | ASYNC | `O(source size)` | File-level parallel | Writes to `out_dir`; returns emitted paths |
 | `verify_translation_equivalence` | `$fn:"verify_translation_equivalence"(str src, str dst, str src_lang, str dst_lang) -> Result[bool, TranslateError]` | ASYNC | `O(cases * VIR)` | Isolated worker per run | No persistent state; cleans temp `.vmar` |
 | `dlpack_borrow_vmem` | `$fn:"dlpack_borrow_vmem"[T]($ref Tensor[T] t) -> Result[$own DLManagedTensor, TranslateError]` | COMPUTE (pin = SYNC-GATE) | `O(1)` | Pins the address-reference table entry | Foreign consumer borrows `$vmem` until `deleter` fires |
 | `dlpack_from_capsule` | `$fn:"dlpack_from_capsule"[T](PyCapsule c) -> Result[Tensor[T], TranslateError]` | COMPUTE | `O(1)` | GIL held for the capsule rename only | Takes the producer's `deleter`; capsule renamed `used_dltensor` |

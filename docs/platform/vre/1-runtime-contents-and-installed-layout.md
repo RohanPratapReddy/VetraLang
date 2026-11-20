@@ -15,6 +15,7 @@
 
 ## Table of Contents
 
+0. [COMPILATION ON THE TARGET](#0-compilation-on-the-target)
 1. [Definition and Boundaries](#1-definition-and-boundaries)
 2. [What the VRE Contains](#2-what-the-vre-contains)
 3. [Reference Layout of an Installed Runtime](#3-reference-layout-of-an-installed-runtime)

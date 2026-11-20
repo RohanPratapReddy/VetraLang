@@ -15,6 +15,7 @@
 
 ## Table of Contents
 
+0. [STREAMING, ASYNC AND DEBUG BEHAVIOR](#0-streaming-async-and-debug-behavior)
 1. [`vetra run` / `vetra exec` — Execution & `$vmem` Runtime CLI](#1-vetra-run--vetra-exec--execution--vmem-runtime-cli)
 2. [`vetra debug` — TTD, DWARF, Watchpoints & DAP](#2-vetra-debug--ttd-dwarf-watchpoints--dap)
 3. [`vetra profile` — Sampling, Big-O, Heatmaps & Leaks](#3-vetra-profile--sampling-big-o-heatmaps--leaks)

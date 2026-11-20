@@ -11,6 +11,7 @@
 
 ## Table of Contents
 
+0. [VBF-BASED TIERS (ASYNC, LAZY)](#0-vbf-based-tiers-async-lazy)
 1. [Execution Model Overview](#1-execution-model-overview)
 2. [Tier 1: The Bytecode Machine (Implemented)](#2-tier-1-the-bytecode-machine-implemented)
 3. [Dispatch Techniques](#3-dispatch-techniques)
@@ -38,7 +39,7 @@
 ```mermaid
 graph TD
     A["Verified code object"] --> B{"Execution heat"}
-    B -->|"0: single step / REPL"| C["Tier 0: AST / VIR evaluator"]
+    B -->|"0: single step / REPL"| C["Tier 0: VBF interpreter / VIR evaluator"]
     B -->|"heat > 10"| D["Tier 1: bytecode machine"]
     D -->|"heat >= 1000"| E["Tier 2: copy-and-patch"]
     E -->|"heat >= 10000"| F["Tier 3: sea-of-nodes"]
@@ -181,7 +182,7 @@ The pending bits of the design are listed in [`1-architecture-and-goals.md`](1-a
 | deopt storm | more than 20 deopts of one function in 10 s: pin to Tier 2, `ERR_INTERP_DEOPT_STORM` (degrade) | 3 deopts: pin to Tier 1 for 60 s |
 | `__wube_jit__` bypass | pre-compile listed kernels at Tier 3 before step 0 | same |
 
-The two presets change numbers, not structure: interpreter {Tier 0 AST, Tier 1 bytecode, Tier 2 copy-and-patch, Tier 3 sea-of-nodes} corresponds to compiler {tier 0 constant-evaluation VIR interpreter, no bytecode tier, tier 1 `-O0` template codegen, tiers 2 and 3 `-O2/-O3`}. `deterministic_tiering` (tier-up by invocation count only, compile awaited synchronously) exists for tests.
+The two presets change numbers, not structure: interpreter {Tier 0 VBF-record evaluation (the title of Section 7 keeps the historical name), Tier 1 bytecode, Tier 2 copy-and-patch, Tier 3 sea-of-nodes} corresponds to compiler {tier 0 constant-evaluation VIR interpreter, no bytecode tier, tier 1 `-O0` template codegen, tiers 2 and 3 `-O2/-O3`}. `deterministic_tiering` (tier-up by invocation count only, compile awaited synchronously) exists for tests.
 
 Pinning: `Session::pin_tier(fn, t)`, the REPL command `:tier fn N` and `$inptreval(..., tier: N)` disable automatic tier-up for the function. Pinning to a tier never compiled enqueues the compile and the call continues in the lower tier until the cell flips.
 
@@ -189,7 +190,7 @@ Pinning: `Session::pin_tier(fn, t)`, the REPL command `:tier fn N` and `$inptrev
 
 # 7. Tier 0: AST and VIR Evaluation
 
-Tier 0 gives zero start-up latency (`$inptreval("40 + 2")` cold start below 50 microseconds, REPL definitions below 1 ms). The plan shares one VIR evaluator between Tier 0 and the compile-time constant evaluator so that `$cmplreval` and run-time evaluation cannot disagree. Runtime evaluation spellings (`$inptreval`, `$inptrexec`, `$probe`) are owner decisions of 2026-11-13; their destination-type coercion is PENDING CONVENTION R2-B5-04 in the engine document. Tier 0 is DESIGN.
+Tier 0 evaluates the VBF function record (or, for a REPL line, the one declaration just streamed into VBF) directly; it never walks a program-wide tree and builds none. Where the historical design said AST evaluation, the VBF interpreter `vbf_exec` and the per-function VIR evaluator now apply. Tier 0 gives zero start-up latency (`$inptreval("40 + 2")` cold start below 50 microseconds, REPL definitions below 1 ms). The plan shares one VIR evaluator between Tier 0 and the compile-time constant evaluator so that `$cmplreval` and run-time evaluation cannot disagree. Runtime evaluation spellings (`$inptreval`, `$inptrexec`, `$probe`) are owner decisions of 2026-11-13; their destination-type coercion is PENDING CONVENTION R2-B5-04 in the engine document. Tier 0 is DESIGN.
 
 ---
 
@@ -230,7 +231,7 @@ A generic opcode may rewrite itself in place (single-writer word store) to a spe
 | Emission | copy bytes, patch holes, fall through when the successor is the next opcode; branches patched after layout in `O(code size)` |
 | Registers | `v` registers stay in the VM frame (memory) except 4-6 hot loop-carried values pinned to callee-saved machine registers by a linear scan over the loop; keeps OSR transitions cheap |
 | Performance | `1.5x`-`4x` over Tier 1; about `2x`-`3x` slower than Tier 3 on numeric loops |
-| Zero IR | emits machine code directly from bytecode with no AST or SSA |
+| Zero IR | emits machine code directly from bytecode with no tree or SSA stage (input is the VBF function record) |
 
 ---
 

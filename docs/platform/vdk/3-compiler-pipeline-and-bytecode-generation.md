@@ -7,11 +7,12 @@
 
 # 0. STREAMING PIPELINE (SUPERSEDES THE AST AND WHOLE-PROGRAM VIR STAGES)
 
-**Decision (default).** The VDK compiler is `.vtra source -> VBF/DCVBF -> machine code -> execution`: the front end streams one declaration at a time into VBF function records plus DCVBF side records, passes run on the single function's working data, back ends read VBF, and nothing keeps a whole-program AST. Full pipeline diagram, AST caveat answers, AST-removal table and async scheduling by function hash: [compilation-engine](../../engines/compilation-engine.md) section 0. Where this document says AST, VIR program, or sequential phase map, read: per-function working data, emitted as VBF; the phase map rows are async tasks (`async_pipeline`). The `.vmar` generator packs VBF function records (lazy-loadable, hash-indexed) and DCVBF. Compiler modules: `stream`, `async_pipeline`. New `vetrac` flags (add-only): `--async-compile` [`on`], `--compile-threads` [cores minus one], `--fn-arena-limit` [`16 MiB`].
+**Decision (default).** The VDK compiler is `.vtra source -> VBF/DCVBF -> machine code -> execution`: the front end streams one declaration at a time into VBF function records plus DCVBF side records, passes run on the single function's working data, back ends read VBF, and nothing keeps a whole-program AST. Full pipeline diagram, caveat answers, replaced-structure table and async scheduling by function hash: [compilation-engine](../../engines/compilation-engine.md) section 0. The Section 2 map lists the steps one function passes through, not program-wide stages: each row runs as an async task (`async_pipeline`) on one function's working data and ends in its VBF record; VIR is per function. The `.vmar` generator packs VBF function records (lazy-loadable, hash-indexed) and DCVBF. Compiler modules: `stream`, `async_pipeline`. New `vetrac` flags (add-only): `--async-compile` [`on`], `--compile-threads` [cores minus one], `--fn-arena-limit` [`16 MiB`].
 
 
 ## Table of Contents
 
+0. [STREAMING PIPELINE (SUPERSEDES THE AST AND WHOLE-PROGRAM VIR STAGES)](#0-streaming-pipeline-supersedes-the-ast-and-whole-program-vir-stages)
 1. [Position in the Platform](#1-position-in-the-platform)
 2. [Phase Map](#2-phase-map)
 3. [Front End](#3-front-end)
@@ -55,7 +56,7 @@ graph LR
 | `.vir`, `.virb` | optimizer front | tools, cache, LTO | DOCUMENTED |
 | `.vobj`, `.vlib`, `.vdep`, `.vprof` | object writer, deps, PGO | build system, `$import`, profiler | DOCUMENTED |
 
-The bytecode generator "reuses the front end and VIR" ([`../1-platform-overview-and-layering.md`](../1-platform-overview-and-layering.md) Section 5). In the implemented slice it reuses the bootstrap compiler's front end and a tree walker; VIR does not exist yet.
+The bytecode generator "reuses the front end and VIR" ([`../1-platform-overview-and-layering.md`](../1-platform-overview-and-layering.md) Section 5). In the implemented slice it reuses the bootstrap compiler's front end and its per-function emitter (the streaming flow writes the VBF function record from the same function data); VIR does not exist yet.
 
 ---
 
@@ -66,13 +67,13 @@ From the compilation engine document Section 1.4 (every phase is a dependency ed
 | # | Phase | Input to output | Granularity | Status |
 | :-: | :--- | :--- | :--- | :-: |
 | 0 | Phase-0 `__xxx__` engine controls | token stream to engine configuration | whole unit, first | DOCUMENTED |
-| 1 | lex and parse | bytes to tokens to AST | per file | IMPLEMENTED (levels 0 to 1b) |
+| 1 | lex and parse | bytes to a token window feeding the declaration parser | per declaration | IMPLEMENTED (levels 0 to 1b) |
 | 2 | module graph and cycle check | `$import` edges to a DAG verdict | per module closure | IMPLEMENTED (`units_loader`: once only, post-order, relative paths, roots, depth and unit limits, cycles) |
-| 3 | name resolution and `$export` surface | AST to symbol tables | per module | IMPLEMENTED in part (`symbols`, pre-scan) |
-| 4 | type inference, trait resolution, const evaluation | AST to typed AST | per function | IMPLEMENTED for the level types (`types`, `attribution`, `constants_evaluator`) |
-| 5 | borrow, lifetime, `$const_time`, `Send`/`Sync` checking | typed AST to checked AST | per function | DOCUMENTED |
-| 6 | decorator and macro expansion, monomorphization | checked AST to instantiated AST | per instantiation | DOCUMENTED |
-| 7 | VIR construction (HIR to MIR) | AST to SSA CFG | per function | DOCUMENTED |
+| 3 | name resolution and `$export` surface | declaration signatures to symbol tables (published at once) | per module | IMPLEMENTED in part (`symbols`, pre-scan) |
+| 4 | type inference, trait resolution, const evaluation | function working data to typed function working data | per function | IMPLEMENTED for the level types (`types`, `attribution`, `constants_evaluator`) |
+| 5 | borrow, lifetime, `$const_time`, `Send`/`Sync` checking | typed function data to checked function data | per function | DOCUMENTED |
+| 6 | decorator and macro expansion, monomorphization | checked function data to instantiated function data | per instantiation | DOCUMENTED |
+| 7 | VIR construction (HIR to MIR) | function working data to SSA CFG, then VBF function record | per function | DOCUMENTED |
 | 8 | optimization | VIR to VIR | per function; module passes ordered | DOCUMENTED |
 | 8b | VBF write (on request; Section 5.4) | MIR-level VIR to a canonical `.vbf` module | per module | DESIGN |
 | 9 | instruction selection, scheduling, register allocation | LIR to machine IR | per function | DOCUMENTED; the implemented compiler emits byte templates directly |
@@ -126,7 +127,7 @@ When recoverable emission is requested (`vetrac emit-dcvbf`, `vetra dcvbf emit`,
 
 | Retained item | Phase of origin | Feeds recovery section |
 | :--- | :-: | :--- |
-| the **source tree** (the parsed AST before decorator, macro and monomorphization expansion, with node kinds per the pending registry R10-DCV-01) | 1 | `RAST` |
+| the **source tree** (the parse structure before decorator, macro and monomorphization expansion, recovered on demand from DCVBF as `RAST` for tools; the compiler itself keeps no program-wide tree, with node kinds per the pending registry R10-DCV-01) | 1 | `RAST` |
 | **trivia** (comments, documentation strings, blank-line and layout facts) | 1 | `RTRV`, `RSRC` layout delta |
 | **literal tokens** (original spelling of numbers, strings, radix, separators) | 1 | `RLIT` |
 | **import statements** in original order and form | 2 | `RIMP` |
@@ -155,7 +156,7 @@ Rules: the retention is **off** unless requested, so ordinary compilation keeps 
 
 | Level | Name | Properties |
 | :--- | :--- | :--- |
-| HIR | high-level IR | typed AST desugared (loops, `?`, `$match`, `$await`), generics instantiated |
+| HIR | high-level IR | typed per-function working data desugared (loops, `?`, `$match`, `$await`), generics instantiated |
 | MIR | mid-level SSA CFG | borrow-checker facts, drop elaboration, unwind edges |
 | LIR | low-level target-aware | vector widths and pointer tiers resolved, calling convention lowered |
 | MC | machine IR | virtual-register machine instructions |
@@ -180,7 +181,7 @@ VIR types: `i1`, `i8`..`i128` (wider as multi-limb), `f16 bf16 f32 f64 f80 f128`
 
 ## 4.4 Status
 
-VIR is DOCUMENTED. The implemented compiler has a typed tree and no VIR; its "level" analogue is the checked function tree walked by `tree_emitter`. The interpreter engine's bytecode (`isa.tbl`, 133 rows) is a *separate* target representation, produced from the same tree by `tree_to_bytecode`.
+VIR is DOCUMENTED. The implemented compiler has typed per-function working data and no VIR; its "level" analogue is the checked function data consumed by `tree_emitter`, which becomes the VBF function record in the streaming flow. The interpreter engine's bytecode (`isa.tbl`, 133 rows) is a *separate* target representation, produced from the same per-function data by `tree_to_bytecode` (in the streaming flow, from the VBF function record).
 
 ---
 
@@ -214,7 +215,7 @@ VIR is DOCUMENTED. The implemented compiler has a typed tree and no VIR; its "le
 
 ## 5.3 Status
 
-DOCUMENTED, not built. The bootstrap compiler performs no optimization: expressions are never folded (`lad.nofold`), only `$const` initializers, `$case` labels and `$buf` sizes are evaluated, and every program compiles to template bytes (the "no AST, no IR" primitive path extended by a typed tree).
+DOCUMENTED, not built. The bootstrap compiler performs no optimization: expressions are never folded (`lad.nofold`), only `$const` initializers, `$case` labels and `$buf` sizes are evaluated, and every program compiles to template bytes (the "no AST, no IR" primitive path extended by typed per-function working data).
 
 ## 5.4 The VBF Writer (Between the Optimizer and the Back End; DESIGN)
 
@@ -445,7 +446,7 @@ The bootstrap compiler is built in **parts** and **levels** (`vetra/bootstrap/sp
 | conversions | `memory_conversions mv_`, `aggregate_conversions`, `sum_conversions sc_` |
 | parsing | `prescan ps_`, `expression_parser pe_`, `statement_parser pt_`, `declaration_parser pd_` and the `*_extensions`, `memory_*`, `aggregate_*`, `sum_*` parts |
 | code generation | `emitter em_`, `templates tp_`, `template_extensions xt_`, `memory_templates xv_`, `aggregate_templates`, `image im_`, `codegen cg_`, `codegen_extensions xg_`, `runtime_stubs rs_`, `memory_codegen xm_`, `aggregate_codegen`, `static_data`, `sum_codegen xu_` |
-| tree walk | `tree_emitter te_`, `tree_extensions xw_`, `memory_walker xy_`, `aggregate_walker`, `sum_walker xj_` |
+| per-function emission | `tree_emitter te_`, `tree_extensions xw_`, `memory_walker xy_`, `aggregate_walker`, `sum_walker xj_` |
 | driver | `driver dr_` (`dr_run(argc, argv)`), `driver_check dc_` (outside `order.txt`) |
 
 Naming rules (checked by `lint_names.sh`): every function, struct and buffer has a module prefix and underscore matching the part's `PROVIDES` list; every parameter and local is one lowercase word without underscore (the primitive compiler never reclaims a local, so a local named like a global would collide); at most 6 parameters per function, identifiers at most 60 characters, no dunder identifiers, no function above 120 lines; state lives in `$buf` blocks of 8-byte slots reached through accessors.

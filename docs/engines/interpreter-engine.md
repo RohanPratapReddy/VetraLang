@@ -1,6 +1,6 @@
 # END-TO-END CODE INTERPRETER & JUST-IN-TIME (JIT) ENGINE SPECIFICATION
 
-- **NOTE**: This specification defines the complete end-to-end architecture, multi-tier execution models, single-step compilation-to-execution pipeline, and JIT compiler runtime of the native **Code Interpreter & JIT Engine**. For deterministic `.vmar` VM bytecode, AST, and constant-pool cache persistence, see [`std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md) (`$std::marshal`).
+- **NOTE**: This specification defines the complete end-to-end architecture, multi-tier execution models, single-step compilation-to-execution pipeline, and JIT compiler runtime of the native **Code Interpreter & JIT Engine**. For deterministic `.vmar` VM bytecode, VBF function records, and constant-pool cache persistence, see [`std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md) (`$std::marshal`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 interpreter/JIT `__xxx__` controls (`__vm_*__`, `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__`, plus startup weights-update JIT controls `__wube_jit__` & `__wube_jit_kernel_table__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) and [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE (execution classes)**: all evaluation, tier-up, JIT compilation and REPL operations are `ASYNC` (they return a `$handle[T]` or complete through `$intr` / `$intr_cycle`) unless labelled `SYNC-GATE`. The only synchronous gates of this engine are: the trap/safepoint top half (ISR acknowledge and the atomic `__pipeline__` slot commit), the page-table/TLB commit that makes JIT code executable (W^X `RW` -> `RX` plus I-cache coherence), the OSR/deoptimization frame commit, the capability/ECC trap, and constant-time zeroization of freed secret-bearing frames. Every gate is a bounded O(1)-class commit under the Non-Blocking Contract of Section 18.8; Section 18.7, Section 18.9 (stage table) and Section 24.3 tabulate them.
@@ -47,6 +47,7 @@ Compile and tier-up requests are jobs keyed by function hash, deduplicated; the 
 
 ## Table of Contents
 
+- [0. VBF-DIRECT TIERED EXECUTION (SUPERSEDES THE AST-WALKING INTERPRETER)](#0-vbf-direct-tiered-execution-supersedes-the-ast-walking-interpreter)
 - [1. ARCHITECTURAL OVERVIEW & SINGLE-STEP COMPILATION-EXECUTION PIPELINE](#1-architectural-overview--single-step-compilation-execution-pipeline)
 - [2. INTERACTIVE REPL & SINGLE-STEP DYNAMIC EVALUATORS ($inptreval, $inptrexec)](#2-interactive-repl--single-step-dynamic-evaluators-inptreval-inptrexec)
 - [3. BYTECODE VIRTUAL MACHINE & INSTRUCTION SET ARCHITECTURE (ISA)](#3-bytecode-virtual-machine--instruction-set-architecture-isa)
@@ -82,10 +83,10 @@ Compile and tier-up requests are jobs keyed by function hash, deduplicated; the 
 The **Code Interpreter & Just-In-Time (JIT) Engine** is the native interactive execution subsystem that provides single-step **Source Compilation $\rightarrow$ Machine Execution** with zero intermediate disk artifacts. It enables immediate interactive evaluation, high-throughput scripting, dynamic code evaluation, and seamless escalation to bare-metal native execution via multi-tiered runtime compilation across x86-64 CISC, ARM64 RISC, GPUs, and virtualized vCPU/vGPU environments.
 
 Its core responsibilities include:
-1. **Single-Step In-Memory Compilation & Execution**: Ingesting raw source code strings or AST nodes, performing instant semantic checking, lowering to executable memory blocks (`mmap` / `VirtualAlloc`), and executing directly via hardware function pointers in a single uninterrupted operation.
+1. **Single-Step In-Memory Compilation & Execution**: Ingesting raw source code strings (one declaration or expression at a time, streamed into VBF function records), performing instant semantic checking, lowering to executable memory blocks (`mmap` / `VirtualAlloc`), and executing directly via hardware function pointers in a single uninterrupted operation.
 2. **Multi-Tiered Execution Orchestration**: Dynamically promoting code across 4 distinct execution tiers based on runtime execution heat:
-   - **Tier 0 (Direct AST Tree-Walk Interpreter)**: Zero-startup latency ($0\text{ ms}$ compilation time) for interactive REPL commands, configuration evaluation, and one-off scripts.
-   - **Tier 1 (Bytecode Virtual Machine)**: Register-based bytecode engine providing 5-10x faster execution than AST tree-walking with near-zero compilation cost (full ISA in Section 19).
+   - **Tier 0 (VBF Interpreter, `vbf_exec`)**: Zero-startup latency ($0\text{ ms}$ compilation time) for interactive REPL commands, configuration evaluation, and one-off scripts.
+   - **Tier 1 (Bytecode Virtual Machine)**: Register-based bytecode engine providing 5-10x faster execution than the unoptimized tier-zero evaluation with near-zero compilation cost (full ISA in Section 19).
    - **Tier 2 (Baseline JIT Compiler)**: Copy-and-Patch / Template JIT emitting native machine code directly from bytecode without intermediate optimization passes.
    - **Tier 3 (Optimizing JIT Compiler)**: Sea-of-Nodes SSA IR optimizer performing aggressive inlining, loop vectorization (AVX-512 / SVE2), escape analysis, and profile-guided optimization (PGO).
 3. **On-Stack Replacement (OSR)**: Seamlessly migrating actively executing loops from Tier 1 interpreted bytecode into Tier 2/3 compiled machine code mid-loop without resetting variable state.
@@ -95,8 +96,8 @@ Its core responsibilities include:
 
 ```mermaid
 graph TD
-    A[Source String / AST Expression] --> B{Execution Heat Profile}
-    B -->|Heat = 0: Single-Step / REPL| C[Tier 0: AST Tree-Walk Interpreter]
+    A[Source String / Declaration Stream] --> B{Execution Heat Profile}
+    B -->|Heat = 0: Single-Step / REPL| C[Tier 0: VBF Interpreter]
     B -->|Heat > 10: Loop / Frequent Call| D[Tier 1: Bytecode Virtual Machine]
     D -->|Heat > 1000: Hot Function| E[Tier 2: Baseline Template JIT]
     E -->|Heat > 10000: Ultra-Hot Loop| F[Tier 3: Optimizing Sea-of-Nodes JIT]
@@ -247,7 +248,7 @@ The JIT compiler dynamically compiles hot code paths into machine code in execut
 ## 4.2 Baseline JIT (Tier 2 - Copy-and-Patch / Stencil JIT)
 - **Compilation Latency**: $<0.1\text{ ms}$ per function.
 - **Mechanism**: The baseline compiler uses pre-compiled native machine code templates ("stencils") for each bytecode opcode. It concatenates the stencils in memory and patches the virtual register offsets and immediate values directly into the binary stream.
-- **Zero IR Overhead**: Emits valid x86-64 or ARM64 machine code directly from bytecode without intermediate AST or SSA representations.
+- **Zero IR Overhead**: Emits valid x86-64 or ARM64 machine code directly from bytecode without an intermediate tree or SSA representation (input is the VBF function record).
 
 ## 4.3 Optimizing JIT (Tier 3 - Sea-of-Nodes SSA Compiler)
 - **Compilation Latency**: 1–10 ms per function (background compilation).
@@ -598,7 +599,7 @@ Upstream parity: GraalVM Truffle polyglot (`Context.eval("python", src)`, `allow
 
 ## 13.1 The Interpreter as Universal Stage 0 Seed Engine
 When porting Vetra to a brand new hardware architecture (e.g. RISC-V, WebAssembly, bare-metal microcontroller, or novel accelerator) where no native compiler binary exists, the **Interpreter & JIT Engine** serves as the universal Stage 0 seed evaluator.
-Because the Tier 0 AST tree-walk interpreter and Tier 1 bytecode VM are highly portable and require only a simple runtime environment, they execute Vetra's native compiler source files directly in memory.
+Because the Tier 0 VBF interpreter and Tier 1 bytecode VM are highly portable and require only a simple runtime environment, they execute Vetra's native compiler source files directly in memory.
 
 ```
        +-------------------------------------------------------+
@@ -609,7 +610,7 @@ Because the Tier 0 AST tree-walk interpreter and Tier 1 bytecode VM are highly p
                                    v
        +---------------------------+---------------------------+
        | Metacircular Interpreter ($std::interpreter)          |
-       | - Tier 0: Direct AST Tree-Walk Evaluation             |
+       | - Tier 0: VBF Function Evaluation                  |
        | - Tier 1: Bytecode Virtual Machine                    |
        | - Stage 0 Seed Evaluator                              |
        +---------------------------+---------------------------+
@@ -625,14 +626,14 @@ Because the Tier 0 AST tree-walk interpreter and Tier 1 bytecode VM are highly p
 ## 13.2 Metacircular Evaluation of the Native Compiler
 The compiler is written in Vetra itself. In metacircular mode, the interpreter's `$inptreval` and `$inptrexec` primitives load compiler source modules sequentially:
 1. `lexer.vtra`: Evaluated to create the runtime Tokenizer instance.
-2. `parser.vtra`: Evaluated to construct AST parsing routines.
+2. `parser.vtra`: Evaluated to construct the declaration-parsing routines.
 3. `ssa_ir.vtra`: Evaluated to build intermediate representation transformation graphs.
 4. `codegen_target.vtra`: Evaluated to emit target-specific binary instructions.
 
 Once all compiler modules are loaded into the interpreter's environment, the interpreter executes `CompilerMain::build(manifest)` to produce the target's standalone native Stage 1 binary.
 
 ## 13.3 Interpreter-to-JIT Self-Escalation Pipeline During Bootstrapping
-During early seed compilation, compiling large codebases via Tier 0 AST tree-walking can be CPU-intensive. The engine leverages its tiered architecture to self-accelerate:
+During early seed compilation, compiling large codebases via the Tier 0 VBF interpreter can be CPU-intensive. The engine leverages its tiered architecture to self-accelerate:
 - **Tier 0 $\rightarrow$ Tier 1 Escalation**: High-frequency compiler functions (such as token character scanning, string interning, and identifier lookups) quickly exceed call heat thresholds (`call_count > 10`) and are promoted to Tier 1 register bytecode.
 - **Tier 1 $\rightarrow$ Tier 2 Copy-and-Patch JIT**: Core parser loops and basic-block lowering routines hit the hot threshold (`heat > 1000`) and are compiled directly into native machine code blocks via the baseline JIT compiler.
 - **Self-JIT Compilation**: The JIT compiler compiles the remaining parts of the compiler, cutting the total bootstrapping cycle time by over 80%.
@@ -658,7 +659,7 @@ $struct: $state_seed_source_ingested {
 $struct: $state_seed_ast_evaluating {
     u32 active_module_index;
     u64 ast_nodes_processed;
-    u8  evaluation_tier;                 # 0 = AST tree walk
+    u8  evaluation_tier;                 # 0 = VBF interpreter
 }
 
 $struct: $state_seed_bytecode_escalated {
@@ -832,7 +833,7 @@ Upstream parity: PyTorch `torch.compile` (Inductor/Triton AOT warm-up and `mode=
 ## 16.2 Two Pseudo-Parallel-Concurrent Interpreter Workers with Slight Delta ($\Delta$) (`__par_dep__` / `__dep_delta__`)
 To prevent script and dynamic execution errors when callers or dependent classes/functions precede their dependencies in source text:
 1. **Worker 1 (`VM Lead Forward Scanner`, cursor $t + \Delta$)**: Runs ahead of active evaluation by $\Delta$ tokens/blocks (`__dep_delta__`, expanding across the loaded buffer on forward reference) to populate **`ConcurrentFwdSymTable`** with stub signatures and type layouts for `$fn`, `$cls`, `$struct`, `$trait`, `$enum`, `$stmac`, and containers (`$var`, `$buf`, `$arr`, `$list`, `$dict`, `$tree`, `$graph`, `$pl`, `$ppl`).
-2. **Worker 2 (`VM Trailing Evaluator & JIT Emitter`, cursor $t$)**: Executes AST nodes (`Tier 0`), lowers bytecode (`Tier 1`), or triggers template/optimizing JIT (`Tier 2/3`) slightly behind Worker 1. Calling a function or instantiating a class/struct declared *later* in the `.vtra` script or `$inptrexec` chunk seamlessly compiles/lazily materializes Worker 1's forward entry and executes cleanly without throwing `UndeclaredSymbol`.
+2. **Worker 2 (`VM Trailing Evaluator & JIT Emitter`, cursor $t$)**: Executes VBF function records (`Tier 0`), lowers bytecode (`Tier 1`), or triggers template/optimizing JIT (`Tier 2/3`) slightly behind Worker 1. Calling a function or instantiating a class/struct declared *later* in the `.vtra` script or `$inptrexec` chunk seamlessly compiles/lazily materializes Worker 1's forward entry and executes cleanly without throwing `UndeclaredSymbol`.
 3. **Phase-0 Toggle & Canonical Best Practice**: Controlled globally at Phase-0 via **`__par_dep__ <- "on"`** (default; `"off"` enforces strict single-pass top-down script evaluation) and **`__dep_delta__ <- 64u`** (`dunder-variables-and-special-identifiers.md`). **Best Practice**: Keep independent declarations (`$const`, `$enum`, `$struct`, helper `$fn`, base `$cls`) at the top and dependent entry/caller blocks below so Worker 2 incurs zero lookahead wait stalls and remains portable to strict `__par_dep__ <- "off"` environments.
 
 ## 16.3 Edge Cases of the Forward Scanner
@@ -875,7 +876,7 @@ Upstream parity: CPython and Ruby evaluate top-down (forward reference to a late
 In long-running interactive REPL sessions, heavy-parameter DL model inference/training scripts, high-traffic concurrent `$inptreval`/`$inptrexec` workers, and multi-tier JIT execution, dead temporaries and short-lived containers accumulate rapidly while GPU/CPU/RAM capacity fluctuates. The Interpreter & JIT Engine keeps logical **`$vmem` global array coordinates 100% invariant** while eliminating `OOM`, `cpufull`, and `gpufull` halts:
 
 1. **Per-Frame Temporary Flush & Contiguous Slide (`__stackpointer__`)**:
-   - After each `$inptreval`, `$inptrexec`, loop epoch, model forward/backward micro-step, or Tier 1 Bytecode VM frame return, completed temporaries in the AST evaluation arena and virtual register window (`v0`–`v255`) are flushed and zeroed.
+   - After each `$inptreval`, `$inptrexec`, loop epoch, model forward/backward micro-step, or Tier 1 Bytecode VM frame return, completed temporaries in the per-function evaluation arena and virtual register window (`v0`–`v255`) are flushed and zeroed.
    - Surviving REPL bindings, model weights/KV blocks, and active containers are compacted contiguously via `__stackpointer__` + `$dfrag`, freeing tail arenas before `$sandbox.$max_memory_mb` or physical RAM/VRAM saturates.
 2. **Combined `CPU + GPU + MPU` JIT Co-Execution & Barrier-Free Cross-Fetch (`$vmem`)**:
    - Unlike legacy interpreters that silo Python/C code onto CPU-only (`RAM`) vs. GPU-only (`VRAM`), Tier 1 Bytecode VM and Tier 2/3 JIT simultaneously dispatch mixed kernels across **CPU cores + GPU SMs + NPU/MPU tiles** on one live `$vmem` graph—letting GPU kernels cross-fetch CPU DDR5/CXL directly and CPU cores cross-fetch GPU HBM3 VRAM directly without `cudaMemcpy` stalls.
@@ -1015,10 +1016,10 @@ The interpreter obeys the same rules NB-01..NB-10 as the compiler ([`compilation
 | # | Stage | Input -> Output | Granularity | Execution class | Gate? |
 | :-: | :--- | :--- | :--- | :--- | :--- |
 | I0 | Session admit + limit check | request -> admitted request | per request | COMPUTE (O(1)) | no |
-| I1 | Lex + parse (dual-worker $\Delta$-offset, Section 16) | bytes -> tokens -> AST | per buffer / per line | ASYNC | no |
-| I2 | Name resolution + `ConcurrentFwdSymTable` | AST -> bound AST | per definition | ASYNC (a forward reference parks the fiber) | no |
-| I3 | Type inference + feedback seeding | bound AST -> typed AST | per function | ASYNC | no |
-| I4 | Bytecode emission (Tier 0/1) | typed AST -> `.vmar` code object | per function | ASYNC | no |
+| I1 | Lex + parse (dual-worker $\Delta$-offset, Section 16) | bytes -> token window -> declaration parse | per buffer / per line | ASYNC | no |
+| I2 | Name resolution + `ConcurrentFwdSymTable` | declaration signature -> bound function data | per definition | ASYNC (a forward reference parks the fiber) | no |
+| I3 | Type inference + feedback seeding | bound function data -> typed function data | per function | ASYNC | no |
+| I4 | Bytecode emission (Tier 0/1) | typed function data -> VBF function record / `.vmar` code object | per function | ASYNC | no |
 | I5 | Bytecode verification (Section 20) | code object -> verified code object | per code object | ASYNC | no |
 | I6 | Dispatch (Tier 0/1) | verified code -> effects | per fiber, between safepoints | COMPUTE (slice = safepoint interval, default `1 ms` of work, NB-04), ASYNC across fibers | no |
 | I7 | Profiling + tier-up request | counters -> compile request | per function / loop | ASYNC (`$intr` handler: enqueue only, O(1)) | no |
@@ -1350,7 +1351,7 @@ The meta-command prefix is `:` at the start of a line (never valid Vetra at stat
 | :--- | :--- | :--- |
 | `:help [cmd]` | list commands | COMPUTE |
 | `:type <expr>` | print static type without evaluating | COMPUTE |
-| `:ast <expr>` / `:bc <fn>` / `:ir <fn>` | dump AST / bytecode / Tier-3 IR (after the last compile) | COMPUTE |
+| `:ast <expr>` / `:bc <fn>` / `:ir <fn>` | dump per-function working data (or the recovered `RAST` of the unit) / bytecode / Tier-3 IR (after the last compile) | COMPUTE |
 | `:tier <fn>` / `:tier <fn> 0..3` | show / pin a function's tier (pinning disables auto tier-up for it) | ASYNC for 2/3 |
 | `:jit on\|off`, `:osr on\|off`, `:specialize on\|off` | session toggles of tiers/features | COMPUTE |
 | `:time <expr>` | evaluate and print wall/CPU time, tier mix, GC/alloc counters | ASYNC |
@@ -1508,7 +1509,7 @@ Compiled code never embeds physical addresses. Loads/stores take *logical `$vmem
 
 | Capability | C | C++ | Python (CPython 3.13) | Rust | Java (HotSpot) | JavaScript (V8) | Vetra interpreter engine |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Execution model | native | native | adaptive bytecode interpreter (+ experimental copy-and-patch JIT, PEP 744) | native (+ Miri interpreter) | bytecode + tiered JIT | Ignition -> Sparkplug -> Maglev -> TurboFan | Tier 0 AST, Tier 1 bytecode, Tier 2 copy-and-patch, Tier 3 sea-of-nodes, OSR |
+| Execution model | native | native | adaptive bytecode interpreter (+ experimental copy-and-patch JIT, PEP 744) | native (+ Miri interpreter) | bytecode + tiered JIT | Ignition -> Sparkplug -> Maglev -> TurboFan | Tier 0 VBF interpreter, Tier 1 bytecode, Tier 2 copy-and-patch, Tier 3 sea-of-nodes, OSR |
 | Dispatch | n/a | n/a | computed goto | n/a | template interpreter | bytecode handlers (CSA/Torque) | direct-threaded with inline caches (`__vm_icache__`) |
 | Tier-up trigger | n/a | n/a | specialization warm-up counters (a few executions per site) | n/a | `Tier3InvocationThreshold=200`, `Tier4InvocationThreshold=5000`, back-edge `Tier4BackEdgeThreshold=40000` | budget-based interrupt | `__vm_tierup__` (`1000` / `10000`) + `ExecutionHeat` |
 | Deoptimization | n/a | n/a | specialization miss (de-quicken) | n/a | uncommon traps | deopt (bailout) | OSR safepoint deopt table (`__vm_osr_map__`), scope descriptors |

@@ -987,7 +987,7 @@ $pl: ($name <- "hetero_work_steal_pipeline"; $threading <- MIME; $pipelining <- 
 
 | Tier / profile | Binding time | Mechanism | Cost when no hook is attached | Class of the binding step |
 | :--- | :--- | :--- | :--- | :--- |
-| Tier 0 (AST walk) / Tier 1 (bytecode) | first evaluation of the usage site | inline-cache slot holds `HookChain*` (null = none) | one load + not-taken branch | COMPUTE |
+| Tier 0 (VBF interpreter) / Tier 1 (baseline JIT) | first evaluation of the usage site | inline-cache slot holds `HookChain*` (null = none) | one load + not-taken branch | COMPUTE |
 | Tier 2 (template JIT) | at site compilation | patchable 5-byte nop (x86-64) / `nop` (AArch64), rewritten to a call on attach | 0 instructions retired (nop) | COMPUTE; the patch itself is a W^X flip, see [`interpreter-engine.md`](interpreter-engine.md) Section 12 |
 | Tier 3 (`$release` AOT/optimizing JIT) | compile time, only for symbols marked hookable | direct call to a generated wrapper; unmarked symbols are never instrumented | none (symbol has no probe) | COMPUTE |
 | Runtime attach/detach | `register_*` / `RemovableHandle.remove()` | publishes a new immutable `HookChain` with one release store; the old chain is retired through EBR | n/a | COMPUTE; no gate, readers never block |

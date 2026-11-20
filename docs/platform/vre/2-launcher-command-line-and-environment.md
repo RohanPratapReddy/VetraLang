@@ -14,6 +14,7 @@
 
 ## Table of Contents
 
+0. [COMPILATION ON THE TARGET](#0-compilation-on-the-target)
 1. [Launcher Identity](#1-launcher-identity)
 2. [Synopsis and Launch Modes](#2-synopsis-and-launch-modes)
 3. [Options](#3-options)
@@ -111,7 +112,7 @@ These have no counterpart in the CLI documents and are therefore **PENDING CONVE
 | `--sandbox <profile>` | `$default` | selects a profile of `sandbox-profiles.yml` | `-Djava.security.manager` (historical) |
 | `--grant <capability>` / `--deny <capability>` | none | add or remove one capability for this run, subject to policy ceiling | `--add-opens`, `--add-exports` |
 | `--policy <file>` | `conf/policy/capabilities.yml` | alternate capability policy file; cannot exceed the system ceiling unless `policy.allow_override` is true | `-Djava.security.policy` |
-| `--mode=ast\|bytecode\|baseline\|tiered` and `--jit=on\|off` | `tiered`, `on` where JIT is built, else `bytecode` | the VVM launcher options (the VVM set owns them: `--mode` selects the `EvalMode` maximum tier, `bytecode` equals Java `-Xint`; `--jit=off` disables Tier 2 and Tier 3); `vre` accepts them unchanged | `-Xint`, `-XX:TieredStopAtLevel` |
+| `--mode=ast\|bytecode\|baseline\|tiered` and `--jit=on\|off` | `tiered`, `on` where JIT is built, else `bytecode` | the VVM launcher options (the VVM set owns them: `--mode` selects the `EvalMode` maximum tier, `ast` is the historical name of tier zero (the VBF interpreter; no tree is built), `bytecode` equals Java `-Xint`; `--jit=off` disables Tier 2 and Tier 3); `vre` accepts them unchanged | `-Xint`, `-XX:TieredStopAtLevel` |
 | `--no-boot-image` | off | ignore `lib/boot/boot.vimg` (debugging of the boot set) | `-Xshare:off` |
 | `--verify <always\|cached\|off>` | `cached` | verifier mode; `off` is **refused** unless policy `verify.allow_off` is true and the image is signed or locally built | `-Xverify:all` (historical) |
 | `--log <spec>` | `logging.yml` | log filter, same grammar as `VETRA_LOG` | `-Xlog:` |

@@ -25,6 +25,7 @@ Exit classes unchanged. `vetra fmt` and `vetra lint` run on the token stream plu
 
 
 ## Table of Contents
+0. [STREAMING AND ASYNC COMMAND BEHAVIOR](#0-streaming-and-async-command-behavior)
 1. [Unified CLI Grammar, Global Flags & Exit Codes](#1-unified-cli-grammar-global-flags--exit-codes)
 2. [Complete CLI Command Matrix](#2-complete-cli-command-matrix)
 3. [Project, Package, Static Audit, Test, Translate, Bootstrap & Utility Commands](#3-project-static-audit-test-translate--bootstrap-commands)

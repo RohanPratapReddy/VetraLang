@@ -6,7 +6,7 @@
 
 # 0. DEBUGGER OVER VBF AND DCVBF (ASYNC)
 
-**Decision (default).** The debugger works on `VBF` (code) and `DCVBF` (debug data), never on an AST; module `vbf_debug` (engines/debug). Pipeline context: [`compilation-engine.md`](../../engines/compilation-engine.md) section 0.1. Any older text that says "AST node", "tree position" or "AST breakpoint" is read as the DCVBF record below.
+**Decision (default).** The debugger works on `VBF` (code) and `DCVBF` (debug data), never on a syntax tree; module `vbf_debug` (engines/debug). Pipeline context: [`compilation-engine.md`](../../engines/compilation-engine.md) section 0.1. Positions, breakpoints and stepping are expressed as VBF anchors (function hash, instruction offset) plus the DCVBF line map and variable table described below; no syntax-tree node or tree position exists at run time.
 
 | Facility | Mechanism |
 | :--- | :--- |
@@ -24,6 +24,7 @@ Flags (add-only): `--debug-stop={task,all}` [`task`]; debug builds keep DCVBF al
 
 ## Table of Contents
 
+0. [DEBUGGER OVER VBF AND DCVBF (ASYNC)](#0-debugger-over-vbf-and-dcvbf-async)
 1. [Overview](#1-overview)
 2. [Machine Support (Implemented)](#2-machine-support-implemented)
 3. [The Agent Interface (Platform Requirements)](#3-the-agent-interface-platform-requirements)
