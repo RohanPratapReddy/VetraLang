@@ -1,5 +1,5 @@
 #!/bin/sh
-# build_unit.sh UNIT OUTPUT : compile one test unit of the algo suite (path A of vtest.sh); BOOT_COMPILER and ARENA_MB as in support_text/build_unit.sh.
+# build_unit.sh UNIT OUTPUT : compile one test unit of the algo suite (iterators, standard container, routine and stub modules) (path A of vtest.sh); BOOT_COMPILER and ARENA_MB as in support_text/build_unit.sh.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 [ "$#" -eq 2 ] || { echo "usage: build_unit.sh UNIT OUTPUT" >&2; exit 2; }

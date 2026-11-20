@@ -1,6 +1,6 @@
 # Language level 7: generics (features `F7.01` generics, `F7.02` genericinfer, `F7.03` constgenerics)
 
-Source: `docs/std/core/std-generics-and-templates-library.md` sections 1 to 3 (parameter syntax, creation), `docs/conventions/oop-and-meta-programming.md` section 10.4 (square brackets), `docs/conventions/constants,notations-and-operators.md` section 13.5. This file states only what the bootstrap compiler implements; everything else is in the follow-up list at the end.
+Source: `docs/std/core/std-generic-programming-library.md` sections 11 to 3 (parameter syntax, creation), `docs/conventions/oop-and-meta-programming.md` section 10.4 (square brackets), `docs/conventions/constants,notations-and-operators.md` section 13.5. This file states only what the bootstrap compiler implements; everything else is in the follow-up list at the end.
 
 Level and features: `--lang 7` or `$lang: 7;`; `--feat F7.01,F7.02,F7.03` (names `generics genericinfer constgenerics`, bits 47 to 49). `genericinfer` and `constgenerics` act only together with `generics`. Below level 7 and with `generics` off nothing changes: the bracket after a function name is the old parse error.
 

@@ -1,6 +1,6 @@
 # Language level 8: traits, methods and closures (features `F8.01` traits, `F8.02` traitbounds, `F8.03` closures)
 
-Source: `docs/conventions/oop-and-meta-programming.md` section 10.3 (traits and impls), `docs/conventions/struct,classes-and-functions.md` (functions, `$lambda`), `docs/std/core/std-concepts-and-traits-library.md`, `std-functional-dataclasses-library.md`. This file states only what the bootstrap compiler implements; everything else is in the follow-up list at the end.
+Source: `docs/conventions/oop-and-meta-programming.md` section 10.3 (traits and impls), `docs/conventions/struct,classes-and-functions.md` (functions, `$lambda`), `docs/std/core/std-generic-programming-library.md`, `std-higher-order-functions-library.md`. This file states only what the bootstrap compiler implements; everything else is in the follow-up list at the end.
 
 Level and features: `--lang 8` or `$lang: 8;`; `--feat F8.01,F8.02,F8.03` (names `traits traitbounds closures`, bits 50 to 52). `traitbounds` acts together with `generics`; method calls need the overload feature of level 2. Below level 8 and with a feature off nothing changes (`$trait` and `$impl` are then unknown `$`-keywords, `[T: Trait]` is `generic.constraint`, `|` is the binary operator).
 

@@ -1260,7 +1260,7 @@ $stmac: ($name <- "sst_request_lifecycle_fsm"; $model <- "finite-state-machines"
 
 Reused: container errors `E8213..E8220` ([`series-tree-container.md`](./series-tree-container.md) section 13: `SeriesRuleNotFound` E8213, `SeriesOutsideRadius` E8214, `SeriesCatalogCorruptError` E8220) are *tree-lookup* errors and are carried unchanged inside `SstErrorDetail`; regex `E9290..E9299` (carried inside `SstMatchError`); derivative-engine `E6130..E6159` when a derivative hand-off fails. The SST's own errors use the assigned block **`E16031..E16038`** (the integral engine owns `E16001..E16008`, the limits engine `E16011..E16018`; no overlap); the range `E16039..E16099` is **left unused** for later SST extensions.
 
-> **PENDING CONVENTION**: `SstError` -> `E16031..E16038` has no registry row yet; it must be added to `std-errors-and-exceptions-library.md` when this engine is adopted.
+> **PENDING CONVENTION**: `SstError` -> `E16031..E16038` has no registry row yet; it must be added to `std-errors-library.md` when this engine is adopted.
 
 ```vetra
 @error_band("E16031..E16038")

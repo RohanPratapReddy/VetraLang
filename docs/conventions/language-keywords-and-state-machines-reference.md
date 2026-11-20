@@ -225,8 +225,8 @@ The core language grammar is driven by an authoritative set of native keywords (
 | **`$attr`** / **`attr`**                 | Native Keyword      | to define class variables or constants can be defined inside class or outside of class for a given class instance.                                                                                                                                                                                                                                                 |
 | **`$cslf`** / **`cslf`** | Native Keyword | class self (R3-1): the implicit instance reference inside a non-static method body (the role of Python `self`); the single spelling of the instance reference (the former `$ins` was removed and is rejected by the lexer with `E0815`); never written as a parameter; in a return-type position `-> $cslf` returns the instance by value and `-> &$cslf` returns a reference to the same instance (in-place chaining), see Section 4.5.1 (R3-RECV-03); defined in `struct,classes-and-functions.md` Section 4.5 |
 | **`$fslf`** / **`fslf`** | Native Keyword | function self (R3-1): the original function's value inside an `@fn` modification body (`struct,classes-and-functions.md` Section 3.2) |
-| **`$fw`** / **`fw`** | Native Keyword | forward-pass special method of machine-learning / deep-learning model classes and `$pl`/`$ppl` pipelines (`$mtd: $fw(args) -> R`); instantiating the class passes class args to `$init`, calling the object `obj(x)` triggers `$fw` with no dot operator (the role of PyTorch `forward`/`__call__`); normative definition in [`std-dl-library.md`](../std/ml-dl/std-dl-library.md) Section 3.2 |
-| **`$eval`** / **`.eval()`** | Native Keyword (std ml-dl) | evaluation/inference mode switch of classes, functions, `$pl`/`$ppl` pipelines, containers and types of the ml-dl library (freezes `$param`/`$pbuf`/... state for evaluation, like PyTorch `.eval()`; counterpart `train()`); unrelated to compile-time `$cmplreval` and interpreter `$inptreval`; see [`std-dl-library.md`](../std/ml-dl/std-dl-library.md) Section 3.3 |
+| **`$fw`** / **`fw`** | Native Keyword | forward-pass special method of machine-learning / deep-learning model classes and `$pl`/`$ppl` pipelines (`$mtd: $fw(args) -> R`); instantiating the class passes class args to `$init`, calling the object `obj(x)` triggers `$fw` with no dot operator (the role of PyTorch `forward`/`__call__`); normative definition in [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) Section 3.2 |
+| **`$eval`** / **`.eval()`** | Native Keyword (std ml-dl) | evaluation/inference mode switch of classes, functions, `$pl`/`$ppl` pipelines, containers and types of the ml-dl library (freezes `$param`/`$pbuf`/... state for evaluation, like PyTorch `.eval()`; counterpart `train()`); unrelated to compile-time `$cmplreval` and interpreter `$inptreval`; see [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) Section 3.3 |
 | **`$lambda`** / **`lambda`** | Native Keyword | anonymous function literal `$lambda{$name}(*args, **kwargs)?: body` (R3-4): optional name, optional parameter list, single-line body without braces (statements separated by `;`); if it needs braces define a `$fn` and bind it; `struct,classes-and-functions.md` Section 30.1 |
 | **`$async`** / **`async`**               | Native Keyword      | to define for asynchronous callbacks and returns and communication for any given function or class                                                                                                                                                                                                                                                                 |
 | **`$static`** / **`static`**             | Native Keyword      | depends on context a static method inside class means it doesnot depend on class and can be called directly without instantiating class object and same goes for static attribute. if static is defined before a variable then it is immutable.                                                                                                                    |
@@ -679,7 +679,7 @@ $pl: ($name <- "bulk_pkt_superscalar"; $threading <- MIME; $pipelining <- parall
 
 # 14. UNIVERSAL `$@` DECORATOR ATTACHMENT & CUSTOM DECORATOR KEYWORDS (`$std::decorators` / `$std::routines`)
 
-The **`$@`** operator acts identically to Python `@` stacking ergonomics (`outer(inner(target))` bottom-up wrap order), while extending decoration universally across **every** construct in Vetra—and eliminating nested closure boilerplate through [`std-decorators-library.md`](../std/core/std-decorators-library.md) (`$std::decorators`, built into **`$default`**).
+The **`$@`** operator acts identically to Python `@` stacking ergonomics (`outer(inner(target))` bottom-up wrap order), while extending decoration universally across **every** construct in Vetra—and eliminating nested closure boilerplate through [`std-higher-order-functions-library.md`](../std/core/std-higher-order-functions-library.md) (`$std::decorators`, built into **`$default`**).
 
 ## 14.1 Universal `$@` Target Attachment Matrix
 
@@ -784,7 +784,7 @@ $fn:"entry"(Arr[PacketItem:1024] batch) {
 | :--- | :--- | :--- | :--- |
 | `$before` | before the wrapped call/usage | arguments (read), shared decorator state | same as the wrapped callable (pure-local, or `ASYNC` if the target is `$async`) |
 | `$after($result)` | after a normal return | the return value (read, or replaced via `$proceed` result rewriting) | same |
-| `$around` | wraps the call; must call the single-shot `$proceed(...)` zero or one times; the re-entrant `$proceed_result()` (legal only when every argument is re-readable: borrowed or `Clone`, else `E0382`) may re-invoke the target several times, as `Retry` does ([`std-decorators-library.md`](../std/core/std-decorators-library.md) §13.2) | arguments (modifiable), result | same |
+| `$around` | wraps the call; must call the single-shot `$proceed(...)` zero or one times; the re-entrant `$proceed_result()` (legal only when every argument is re-readable: borrowed or `Clone`, else `E0382`) may re-invoke the target several times, as `Retry` does ([`std-higher-order-functions-library.md`](../std/core/std-higher-order-functions-library.md) §27.2) | arguments (modifiable), result | same |
 | `$on_error` | on `Err` return, `$throw` or `$panic` caught by the decorator | the error value | same |
 | `$finally` | always, last | nothing beyond decorator state | same |
 | `$on_push` / `$on_pop` | container element insertion/removal | element reference | pure-local, must be `O(1)` for lock-free containers |
@@ -913,7 +913,7 @@ All blocking or asynchronous I/O, network, database, and file operations in `$st
 - **Canonical Signature**:
   `$fn: "op"(..., deadline: Option[$std::time::Deadline] <- Option::None, cancel: Option[$std::sync::CancelToken] <- Option::None) -> Result[T, E]`
 - **Semantics**:
-  1. `Deadline` (`Deadline::after(Duration)`, `Deadline::at(Instant)`) bounds absolute wall-clock completion; expiry completes the operation with `TimeoutError` (`$std::errors`, [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) §3; concurrency primitives report `ERR_CONC_010` `OPERATION_TIMED_OUT`; sockets map to the `E7300` net band).
+  1. `Deadline` (`Deadline::after(Duration)`, `Deadline::at(Instant)`) bounds absolute wall-clock completion; expiry completes the operation with `TimeoutError` (`$std::errors`, [`std-errors-library.md`](../std/core/std-errors-library.md) §3; concurrency primitives report `ERR_CONC_010` `OPERATION_TIMED_OUT`; sockets map to the `E7300` net band).
   2. `CancelToken` (created via `CancelSource::new()`, cancelled via `source.cancel()`, derivable via `token.child()`) enables structured cooperative cancellation; cancellation completes the operation with `CancelledError` (`$std::errors`).
   3. Passing `Option::None` for either parameter incurs **zero allocation** and zero timer registration overhead. Raw `f64 timeout_s` parameters are deprecated for new `$std` APIs.
   4. Both are `ASYNC` conventions: the operation returns `$handle[Result[T, E]]`; a deadline is a timer-wheel entry owned by `$tc`, a cancellation is a wake-up of the waiting `$routine`, never a thread interrupt.
@@ -1008,11 +1008,11 @@ $bench: "cancel_token_check"(iterations: 10_000_000, warmup: 100_000) {
 
 ## 16.2 `$@` Decorator Composition & Keyword Edge Cases
 1. **Bottom-Up `$@` Evaluation**: When multiple `$@` decorators are stacked, the nearest decorator wraps the target first (`$@ A \n $@ B \n target` evaluates as `A(B(target))`), matching Python `@` semantics.
-2. **Target Kind Check**: Applying a `$dec: "..." for [Struct]` decorator to a `$fn` or `$stmac` fails at compile time with `E_DEC_TARGET_MISMATCH` (`ERR_DEC_001`, [`std-decorators-library.md`](../std/core/std-decorators-library.md) §13.3).
+2. **Target Kind Check**: Applying a `$dec: "..." for [Struct]` decorator to a `$fn` or `$stmac` fails at compile time with `E_DEC_TARGET_MISMATCH` (`ERR_DEC_001`, [`std-higher-order-functions-library.md`](../std/core/std-higher-order-functions-library.md) §27.3).
 3. **Unshadowable `$xxx` Keywords**: User variables cannot shadow `$`-prefixed keywords (`$if`, `$for`, `$main`, `$var`); bare aliases (`if`, `for`, `while`) are also reserved in statement position (§18).
 4. **H-T-W-R Tier Safety**: `$pico_routine` and `$nano_routine` bodies must be non-blocking and stack-free (no heap allocation or blocking I/O); violating this triggers a `E3000`-range concurrency diagnostic.
 5. **Decorator hook order**: for one call, hooks run `$before` (outermost decorator first) -> body (via `$proceed`) -> `$after` / `$on_error` / `$finally` (innermost first), i.e. the usual onion; `$finally` always runs, including on `$panic` unwinding.
-6. **Zero-cost expansion**: `$@` is expanded at AST level before type-checking of the target (4-stage lowering, [`std-decorators-library.md`](../std/core/std-decorators-library.md) §11); a decorator that adds no hook generates no code.
+6. **Zero-cost expansion**: `$@` is expanded at AST level before type-checking of the target (4-stage lowering, [`std-higher-order-functions-library.md`](../std/core/std-higher-order-functions-library.md) §25); a decorator that adds no hook generates no code.
 7. **Dual `$kw` / `kw` forms**: `$loop` and `loop` are the same token after lexing; mixing within one construct (`$while (...) { } do { }`) is legal; style rule: library code uses `$kw` when the bare name could be mistaken for an identifier (`$fn:"..."`, `$var`, `$ret`), bare names in control-flow bodies.
 8. **Sigil-only keywords**: `$ret`, `$yld`, `$yield` have no bare spelling; bare `ret`/`yld`/`yield` statements are `E0811` with a fix-it (`vetra check --fix`).
 9. **Reserved numeric/type words** (`int4`...`int8k`, `float8-3e4m`, `cmplx-*`, `str`, `pu`, `mem`, `store`) are type keywords in type position and ordinary identifiers elsewhere only if not followed by `:`/`<`/`[` forms that would parse as a type (the lexer is context-free; the parser disambiguates in declaration position).
@@ -1026,7 +1026,7 @@ $bench: "cancel_token_check"(iterations: 10_000_000, warmup: 100_000) {
   - Operators & precedence: [`constants,notations-and-operators.md`](constants,notations-and-operators.md)
   - Control flow and loops: [`conditional,control-and-loops.md`](conditional,control-and-loops.md)
   - Concurrency & atomics stdlib: [`std-concurrency-library.md`](../std/core/std-concurrency-library.md)
-  - Decorators stdlib: [`std-decorators-library.md`](../std/core/std-decorators-library.md)
+  - Decorators stdlib: [`std-higher-order-functions-library.md`](../std/core/std-higher-order-functions-library.md)
   - Dunders & anti-dunder markers: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)
 
 ---

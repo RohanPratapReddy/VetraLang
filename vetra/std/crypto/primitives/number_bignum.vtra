@@ -1,0 +1,416 @@
+$lang: 4;
+# bignum.vtra : fixed width big integers on little endian 64 bit limbs, for elliptic curve code (docs/std/crypto/std-crypto-primitives-library.md 1.1, 1.2).
+# The document's CtBigUint[LIMBS] is a limb slice here: every function takes `&[uint64]` operands whose length is the width (LIMBS); no allocation.
+#
+#   construction  bn_zero(a) bn_copy(dst, src) bn_set_u64(a, v) bn_from_be(limbs, &[uint8]) -> status  bn_to_be(&[uint8] out, limbs)  bn_from_le bn_to_le
+#   constant time bn_adc(out, a, b) -> carry   bn_sbb(out, a, b) -> borrow   bn_ct_lt(a, b) bn_ct_eq(a, b) bn_ct_is_zero(a) -> choice (0 or 1)
+#                 bn_ct_select(flag, out, a, b)   bn_cswap(flag, a, b)   bn_mul_wide(out2n, a, b)   bn_reduce_ct(out, wide, modulus)
+#                 bn_mod_add(out, a, b, m) bn_mod_sub bn_mod_mul bn_mod_neg(out, a, m) bn_mod_pow(out, base, exp, m) bn_mod_inv_prime(out, a, m)
+#   variable time (public inputs only) bn_bits_vartime(a) bn_cmp_vartime(a, b) -> -1/0/1   bn_div_rem_vartime(q, r, a, b) -> status
+# Operands of the modular functions are reduced (below the modulus); the modulus is odd for bn_mod_inv_prime (a prime in practice). Scratch of
+# the modular functions is on the stack (at most 16 limbs per operand). Widths are public.
+$import: $sc::hash::bytes;
+$import: $cr::core::ct;
+$import: $cr::core::secret;
+$import: ./number_errors;
+
+$const: uint64 BN_MAX_LIMBS <- 16;
+
+$fn:"bn_zero"(&[uint64] a) {
+    $var: uint64 i <- 0;
+    $while (i < a.len) { a[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"bn_copy"(&[uint64] dst, &[uint64] src) {
+    $var: uint64 i <- 0;
+    $while (i < dst.len) {
+        $if (i < src.len) { dst[i] <- src[i]; } $else { dst[i] <- 0; }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"bn_set_u64"(&[uint64] a, uint64 v) {
+    bn_zero(a);
+    $if (a.len > 0) { a[0] <- v; }
+    $ret;
+}
+
+# bn_from_be(limbs, bytes) : bytes may be shorter than 8 * limbs (leading zeros implied); longer is MR_E_INVALID_LENGTH unless the excess is zero
+$fn:"bn_from_be"(&[uint64] a, &[uint8] b) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- b.len;
+    $var: uint64 pos <- 0;
+    $var: uint64 bad <- 0;
+    bn_zero(a);
+    $while (i < n) {
+        pos <- n - 1 - i;
+        $if (i < a.len * 8) {
+            a[i // 8] <- a[i // 8] | ((b[pos] as uint64) <&s ((i % 8) * 8));
+        } $else {
+            bad |= b[pos] as uint64;
+        }
+        i += 1;
+    }
+    $if (bad != 0) { $ret MR_E_INVALID_LENGTH; }
+    $ret MR_OK;
+}
+
+$fn:"bn_from_le"(&[uint64] a, &[uint8] b) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    bn_zero(a);
+    $while (i < b.len) {
+        $if (i < a.len * 8) {
+            a[i // 8] <- a[i // 8] | ((b[i] as uint64) <&s ((i % 8) * 8));
+        } $else {
+            bad |= b[i] as uint64;
+        }
+        i += 1;
+    }
+    $if (bad != 0) { $ret MR_E_INVALID_LENGTH; }
+    $ret MR_OK;
+}
+
+# bn_to_be(out, a) : out.len bytes, the low out.len bytes of the value, big endian (fixed width: no length leak)
+$fn:"bn_to_be"(&[uint8] out, &[uint64] a) {
+    $var: uint64 i <- 0;
+    $while (i < out.len) {
+        $if (i // 8 < a.len) {
+            out[out.len - 1 - i] <- ((a[i // 8] >&s ((i % 8) * 8)) & 255) as uint8;
+        } $else {
+            out[out.len - 1 - i] <- 0;
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"bn_to_le"(&[uint8] out, &[uint64] a) {
+    $var: uint64 i <- 0;
+    $while (i < out.len) {
+        $if (i // 8 < a.len) {
+            out[i] <- ((a[i // 8] >&s ((i % 8) * 8)) & 255) as uint8;
+        } $else {
+            out[i] <- 0;
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"bn_adc"(&[uint64] out, &[uint64] a, &[uint64] b) -> uint64 {
+    $var: uint64 carry <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 c1 <- 0;
+    $var: uint64 c2 <- 0;
+    $while (i < out.len) {
+        x <- a[i];
+        s <- x + b[i];
+        c1 <- ct_lt_u64(s, x);
+        out[i] <- s + carry;
+        c2 <- ct_lt_u64(out[i], s);
+        carry <- c1 | c2;
+        i += 1;
+    }
+    $ret carry;
+}
+
+$fn:"bn_sbb"(&[uint64] out, &[uint64] a, &[uint64] b) -> uint64 {
+    $var: uint64 borrow <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 b1 <- 0;
+    $var: uint64 b2 <- 0;
+    $while (i < out.len) {
+        x <- a[i];
+        y <- b[i];
+        d <- x - y;
+        b1 <- ct_lt_u64(x, y);
+        out[i] <- d - borrow;
+        b2 <- ct_lt_u64(d, borrow);
+        borrow <- b1 | b2;
+        i += 1;
+    }
+    $ret borrow;
+}
+
+# a < b as a choice: the borrow of a - b
+$fn:"bn_ct_lt"(&[uint64] a, &[uint64] b) -> uint64 {
+    $var: uint64 borrow <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 d <- 0;
+    $while (i < a.len) {
+        d <- a[i] - b[i];
+        borrow <- ct_lt_u64(a[i], b[i]) | ct_lt_u64(d, borrow);
+        i += 1;
+    }
+    $ret borrow;
+}
+
+$fn:"bn_ct_is_zero"(&[uint64] a) -> uint64 {
+    $var: uint64 acc <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len) { acc |= a[i]; i += 1; }
+    $ret ct_is_zero_u64(acc);
+}
+
+$fn:"bn_ct_eq"(&[uint64] a, &[uint64] b) -> uint64 {
+    $var: uint64 acc <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len) { acc |= a[i] ^ b[i]; i += 1; }
+    $ret ct_is_zero_u64(acc);
+}
+
+$const_time $fn:"bn_ct_select"($secret uint64 flag, &[uint64] out, &[uint64] a, &[uint64] b) {
+    ct_select_limbs_u64(flag, out, a, b);
+    $ret;
+}
+
+$const_time $fn:"bn_cswap"($secret uint64 flag, &[uint64] a, &[uint64] b) {
+    ct_cswap_u64(flag, a, b);
+    $ret;
+}
+
+# bn_mul_wide(out, a, b) : out has a.len + b.len limbs (schoolbook, fixed iteration count)
+$fn:"bn_mul_wide"(&[uint64] out, &[uint64] a, &[uint64] b) {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 carry <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 c <- 0;
+    bn_zero(out);
+    $while (i < a.len) {
+        carry <- 0;
+        j <- 0;
+        $while (j < b.len) {
+            lo <- hash_mul128(a[i], b[j], &hi);
+            t <- out[i + j] + lo;
+            c <- ct_lt_u64(t, lo);
+            hi += c;
+            lo <- t + carry;
+            c <- ct_lt_u64(lo, t);
+            hi += c;
+            out[i + j] <- lo;
+            carry <- hi;
+            j += 1;
+        }
+        out[i + b.len] <- carry;
+        i += 1;
+    }
+    $ret;
+}
+
+# bn_reduce_ct(out, wide, m) : out <- wide mod m for any wide width, m odd or even but nonzero; shift and subtract over every bit of wide
+# (fixed iteration count), out has m.len limbs
+$fn:"bn_reduce_ct"(&[uint64] out, &[uint64] wide, &[uint64] m) {
+    $var: Arr[uint64:17] r;
+    $var: Arr[uint64:17] t;
+    $var: uint64 n <- m.len;
+    $var: uint64 bit <- wide.len * 64;
+    $var: uint64 i <- 0;
+    $var: uint64 top <- 0;
+    $var: uint64 carry <- 0;
+    $var: uint64 ge <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 bw <- 0;
+    i <- 0;
+    $while (i < 17) { r[i] <- 0; i += 1; }
+    $while (bit > 0) {
+        bit -= 1;
+        b <- (wide[bit // 64] >&s (bit % 64)) & 1;
+        top <- 0;
+        i <- 0;
+        $while (i < n) {
+            carry <- r[i] >&s 63;
+            r[i] <- (r[i] <&s 1) | top;
+            top <- carry;
+            i += 1;
+        }
+        r[0] <- r[0] | b;
+        r[n] <- top;
+        # t = r - m (n + 1 limbs, m extended with a zero limb)
+        bw <- 0;
+        i <- 0;
+        $while (i <= n) {
+            $if (i < n) {
+                t[i] <- r[i] - m[i] - bw;
+                bw <- ct_lt_u64(r[i], m[i]) | ct_lt_u64(r[i] - m[i], bw);
+            } $else {
+                t[i] <- r[i] - bw;
+                bw <- ct_lt_u64(r[i], bw);
+            }
+            i += 1;
+        }
+        ge <- ct_choice_not(bw);
+        ct_select_limbs_u64(ge, r[0:n + 1], t[0:n + 1], r[0:n + 1]);
+    }
+    i <- 0;
+    $while (i < n) { out[i] <- r[i]; i += 1; }
+    secure_zero_u64(r[0:17]);
+    secure_zero_u64(t[0:17]);
+    $ret;
+}
+
+$fn:"bn_mod_add"(&[uint64] out, &[uint64] a, &[uint64] b, &[uint64] m) {
+    $var: Arr[uint64:16] s;
+    $var: Arr[uint64:16] d;
+    $var: uint64 n <- m.len;
+    $var: uint64 carry <- bn_adc(s[0:n], a, b);
+    $var: uint64 borrow <- bn_sbb(d[0:n], s[0:n], m);
+    # keep the difference when the sum overflowed or the subtraction did not borrow
+    ct_select_limbs_u64(carry | ct_choice_not(borrow), out, d[0:n], s[0:n]);
+    $ret;
+}
+
+$fn:"bn_mod_sub"(&[uint64] out, &[uint64] a, &[uint64] b, &[uint64] m) {
+    $var: Arr[uint64:16] d;
+    $var: Arr[uint64:16] e;
+    $var: uint64 n <- m.len;
+    $var: uint64 borrow <- bn_sbb(d[0:n], a, b);
+    bn_adc(e[0:n], d[0:n], m);
+    ct_select_limbs_u64(borrow, out, e[0:n], d[0:n]);
+    $ret;
+}
+
+$fn:"bn_mod_neg"(&[uint64] out, &[uint64] a, &[uint64] m) {
+    $var: Arr[uint64:16] z;
+    bn_zero(z[0:m.len]);
+    bn_mod_sub(out, z[0:m.len], a, m);
+    $ret;
+}
+
+$fn:"bn_mod_mul"(&[uint64] out, &[uint64] a, &[uint64] b, &[uint64] m) {
+    $var: Arr[uint64:32] w;
+    bn_mul_wide(w[0:m.len * 2], a, b);
+    bn_reduce_ct(out, w[0:m.len * 2], m);
+    secure_zero_u64(w[0:32]);
+    $ret;
+}
+
+# bn_mod_pow(out, base, exp, m) : fixed iteration square and multiply over every bit of exp (the exponent may be secret)
+$fn:"bn_mod_pow"(&[uint64] out, &[uint64] base, &[uint64] exp, &[uint64] m) {
+    $var: Arr[uint64:16] r;
+    $var: Arr[uint64:16] t;
+    $var: Arr[uint64:16] one;
+    $var: uint64 n <- m.len;
+    $var: uint64 bit <- exp.len * 64;
+    $var: uint64 b <- 0;
+    bn_zero(one[0:n]);
+    one[0] <- 1;
+    bn_reduce_ct(r[0:n], one[0:n], m);
+    $while (bit > 0) {
+        bit -= 1;
+        bn_mod_mul(r[0:n], r[0:n], r[0:n], m);
+        bn_mod_mul(t[0:n], r[0:n], base, m);
+        b <- (exp[bit // 64] >&s (bit % 64)) & 1;
+        ct_select_limbs_u64(b, r[0:n], t[0:n], r[0:n]);
+    }
+    bn_copy(out, r[0:n]);
+    secure_zero_u64(r[0:16]);
+    secure_zero_u64(t[0:16]);
+    $ret;
+}
+
+# bn_mod_inv_prime(out, a, m) : a^(m - 2) mod m for a prime modulus m (public contract); a = 0 gives 0
+$fn:"bn_mod_inv_prime"(&[uint64] out, &[uint64] a, &[uint64] m) {
+    $var: Arr[uint64:16] e;
+    $var: Arr[uint64:16] two;
+    $var: uint64 n <- m.len;
+    bn_zero(two[0:n]);
+    two[0] <- 2;
+    bn_sbb(e[0:n], m, two[0:n]);
+    bn_mod_pow(out, a, e[0:n], m);
+    $ret;
+}
+
+# ---- variable time helpers (public inputs)
+
+$fn:"bn_bits_vartime"(&[uint64] a) -> uint64 {
+    $var: uint64 i <- a.len;
+    $var: uint64 b <- 0;
+    $while (i > 0) {
+        i -= 1;
+        $if (a[i] != 0) {
+            b <- 64;
+            $while (((a[i] >&s (b - 1)) & 1) == 0) { b -= 1; }
+            $ret i * 64 + b;
+        }
+    }
+    $ret 0;
+}
+
+$fn:"bn_cmp_vartime"(&[uint64] a, &[uint64] b) -> int64 {
+    $var: uint64 i <- a.len;
+    $while (i > 0) {
+        i -= 1;
+        $if (a[i] < b[i]) { $ret 0 - 1; }
+        $if (a[i] > b[i]) { $ret 1; }
+    }
+    $ret 0;
+}
+
+# bn_div_rem_vartime(q, r, a, b) : q has a.len limbs, r has b.len limbs; MR_E_DIVIDE_BY_ZERO for b = 0
+$fn:"bn_div_rem_vartime"(&[uint64] q, &[uint64] r, &[uint64] a, &[uint64] b) -> int64 {
+    $var: Arr[uint64:17] rem;
+    $var: uint64 n <- b.len;
+    $var: uint64 bit <- a.len * 64;
+    $var: uint64 i <- 0;
+    $var: uint64 top <- 0;
+    $var: uint64 carry <- 0;
+    $var: uint64 ge <- 0;
+    $var: uint64 bw <- 0;
+    $var: uint64 bb <- 0;
+    $if (bn_ct_is_zero(b) == 1) { $ret MR_E_DIVIDE_BY_ZERO; }
+    bn_zero(q);
+    i <- 0;
+    $while (i < 17) { rem[i] <- 0; i += 1; }
+    $while (bit > 0) {
+        bit -= 1;
+        top <- 0;
+        i <- 0;
+        $while (i < n) {
+            carry <- rem[i] >&s 63;
+            rem[i] <- (rem[i] <&s 1) | top;
+            top <- carry;
+            i += 1;
+        }
+        rem[0] <- rem[0] | ((a[bit // 64] >&s (bit % 64)) & 1);
+        rem[n] <- top;
+        ge <- 1;
+        $if (top == 0) {
+            i <- n;
+            ge <- 1;
+            $while (i > 0) {
+                i -= 1;
+                $if (rem[i] < b[i]) { ge <- 0; i <- 0; }
+                $else {
+                    $if (rem[i] > b[i]) { i <- 0; }
+                }
+            }
+        }
+        $if (ge == 1) {
+            bw <- 0;
+            i <- 0;
+            $while (i < n) {
+                bb <- bw;
+                bw <- 0;
+                $if (rem[i] < b[i] || (rem[i] == b[i] && bb == 1) || (rem[i] - b[i] < bb)) { bw <- 1; }
+                rem[i] <- rem[i] - b[i] - bb;
+                i += 1;
+            }
+            rem[n] <- rem[n] - bw;
+            q[bit // 64] <- q[bit // 64] | (1 <&s (bit % 64));
+        }
+    }
+    i <- 0;
+    $while (i < n) { r[i] <- rem[i]; i += 1; }
+    $ret MR_OK;
+}

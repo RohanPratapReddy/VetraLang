@@ -1606,7 +1606,7 @@ $stmac: ($name <- "fst_request_lifecycle_fsm"; $model <- "finite-state-machines"
 
 Reused: container errors `E8141..E8152` ([`fourier-tree-container.md`](./fourier-tree-container.md) section 13: `FourierRuleNotFound` E8141, `FourierDomainViolation` E8142, `FourierNonIntegrable` E8146, `FourierNoClosedForm` E8151, `FourierDuplicateRuleKey` E8152, ...) and `E8153..E8164` ([`inv-fourier-tree-container.md`](../inv-fourier/inv-fourier-tree-container.md) section 13: `InvFourierRuleNotFound` E8153, `InvFourierDirichletViolation` E8154, `InvFourierGibbsWarning` E8155, `InvFourierCatalogCorruptError` E8160, ...) are *tree-lookup* errors and are carried unchanged inside `FstError` details; regex `E9290..E9299` (carried inside `FstMatchError`); derivative-engine `E6130..E6159` when a derivative hand-off fails; the IST's `E16001..E16008`, the residue engine's `E16021..E16028` and the other peers' blocks when a peer reply fails. The FST's own errors use the assigned block **`E16061..E16068`**; `E16069..E16070` are **left unused** for later FST extensions (`E16071` and above belong to the Laplace engine).
 
-> **PENDING CONVENTION**: `FstError` -> `E16061..E16068` has no registry row yet; it must be added to `std-errors-and-exceptions-library.md` when this engine is adopted.
+> **PENDING CONVENTION**: `FstError` -> `E16061..E16068` has no registry row yet; it must be added to `std-errors-library.md` when this engine is adopted.
 
 ```vetra
 @error_band("E16061..E16068")

@@ -1,0 +1,72 @@
+$lang: 1;
+# otp.vtra : HOTP (RFC 4226) and TOTP (RFC 6238) over HMAC of any HashAlg (doc section 5.E).
+#   hotp_generate(HashAlg, &[uint8] key, uint64 counter, uint64 digits, &uint64 out) -> status     dynamic truncation, out = value mod 10^digits; digits 1..10
+#   totp_generate(HashAlg, &[uint8] key, uint64 time, uint64 step, uint64 digits, &uint64 out) -> status    counter = time // step; step 0: HK_E_INVALID_PARAMS
+#   hotp_verify(HashAlg, key, counter, digits, uint64 candidate) -> status      0 or CRYPTO_LEGACY_INVALID_TOKEN, compared in constant time
+#   totp_verify(HashAlg, key, time, step, digits, candidate) -> status
+# The key length rule of the document (enforce_key_length) is a caller policy. The provisioning URI helpers are not built (GAPS.md).
+$import: ./hash_errors;
+$import: ./hash_alg;
+$import: ./hash_hmac;
+$import: $cr::core::errors;
+$import: $cr::core::ct;
+$import: $cr::core::secret;
+
+$fn:"hotp_generate"(HashAlg a, &[uint8] key, uint64 counter, uint64 digits, &uint64 out) -> int64 {
+    $var: Arr[uint8:8] c;
+    $var: Arr[uint8:64] t;
+    $var: uint64 i <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 bin <- 0;
+    $var: uint64 m <- 1;
+    $var: int64 st <- 0;
+    *out <- 0;
+    $if (digits == 0 || digits > 10) {
+        $ret HK_E_INVALID_PARAMS;
+    }
+    $while (i < 8) {
+        c[i] <- ((counter >&s ((7 - i) * 8)) & 255) as uint8;
+        i += 1;
+    }
+    st <- hmac(a, key, c[0:8], t[0:64]);
+    $if (st != 0) {
+        $ret st;
+    }
+    o <- (t[hash_alg_digest_len(a) - 1] & 15) as uint64;
+    bin <- ((t[o] as uint64 & 0x7f) <&s 24) | ((t[o + 1] as uint64) <&s 16) | ((t[o + 2] as uint64) <&s 8) | (t[o + 3] as uint64);
+    i <- 0;
+    $while (i < digits) {
+        m *= 10;
+        i += 1;
+    }
+    *out <- bin % m;
+    secure_zero_u8(t[0:64]);
+    $ret HK_OK;
+}
+
+$fn:"totp_generate"(HashAlg a, &[uint8] key, uint64 time, uint64 step, uint64 digits, &uint64 out) -> int64 {
+    $if (step == 0) {
+        *out <- 0;
+        $ret HK_E_INVALID_PARAMS;
+    }
+    $ret hotp_generate(a, key, time // step, digits, out);
+}
+
+$fn:"hotp_verify"(HashAlg a, &[uint8] key, uint64 counter, uint64 digits, uint64 candidate) -> int64 {
+    $var: uint64 v <- 0;
+    $var: int64 st <- hotp_generate(a, key, counter, digits, &v);
+    $if (st != 0) {
+        $ret st;
+    }
+    $if (ct_eq_u64(v, candidate) == 1) {
+        $ret HK_OK;
+    }
+    $ret CRYPTO_LEGACY_INVALID_TOKEN;
+}
+
+$fn:"totp_verify"(HashAlg a, &[uint8] key, uint64 time, uint64 step, uint64 digits, uint64 candidate) -> int64 {
+    $if (step == 0) {
+        $ret HK_E_INVALID_PARAMS;
+    }
+    $ret hotp_verify(a, key, time // step, digits, candidate);
+}

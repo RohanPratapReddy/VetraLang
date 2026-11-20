@@ -27,7 +27,7 @@
 | **`$std:$file:columnar::orc`** | `.orc` Stripe/RowIndex columnar bridge | `pyarrow.orc` (`OrcFile`, `read`, `write`) |
 | **`$std:$file:columnar::dataset`** | Partitioned Parquet/IPC/CSV datasets (`HivePartitioning`) | `pyarrow.dataset` (`DatasetScanner`, `PartitioningSpec`, `write_dataset`) + Min/Max & Split-Block Bloom filters |
 
-Related documents: dataframe analytics in [`../db/std-dataframe-library.md`](../db/std-dataframe-library.md); byte compression codecs in [`../core/std-compress-library.md`](../core/std-compress-library.md); other file formats in this folder ([`std-file-json-jsonl-library.md`](std-file-json-jsonl-library.md), [`std-file-csv-tsv-library.md`](std-file-csv-tsv-library.md), [`std-file-sqlite-hdf5-binary-library.md`](std-file-sqlite-hdf5-binary-library.md)); GPU tensors in the ML/DL data-loader library ([`../ml-dl/std-dataloader-and-tensordata-library.md`](../ml-dl/std-dataloader-and-tensordata-library.md)).
+Related documents: dataframe analytics in [`../db/std-dataframe-library.md`](../db/std-dataframe-library.md); byte compression codecs in [`../core/std-compress-library.md`](../core/std-compress-library.md); other file formats in this folder ([`std-file-json-jsonl-library.md`](std-file-json-jsonl-library.md), [`std-file-csv-tsv-library.md`](std-file-csv-tsv-library.md), [`std-file-sqlite-hdf5-binary-library.md`](std-file-sqlite-hdf5-binary-library.md)); GPU tensors in the ML/DL data-loader library ([`../ml-dl/std-deep-learning-library.md`](../ml-dl/std-deep-learning-library.md)).
 
 ---
 

@@ -2118,4 +2118,4 @@ Fuzz/property tests: statement-AST round trip (`compile` of random well-typed AS
 
 ## 24.7 Cross-links
 
-[`std-db-library.md`](std-db-library.md) (drivers, PEP 249 errors, pool FSM), [`std-db-orm-library.md`](std-db-orm-library.md) (lightweight ORMs), [`std-dataframe-library.md`](std-dataframe-library.md) (`read_sql`), [`database-engine.md`](../../engines/database-engine.md), [`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md) section 13.
+[`std-db-library.md`](std-db-library.md) (drivers, PEP 249 errors, pool FSM), [`std-db-orm-library.md`](std-db-orm-library.md) (lightweight ORMs), [`std-dataframe-library.md`](std-dataframe-library.md) (`read_sql`), [`database-engine.md`](../../engines/database-engine.md), [`std-errors-library.md`](../core/std-errors-library.md) section 13.

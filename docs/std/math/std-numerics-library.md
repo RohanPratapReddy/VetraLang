@@ -1,6 +1,6 @@
 # NUMERICS, RANDOM, COMPLEX, VALARRAY, RATIO & NUMBERS LIBRARY ($std::numerics)
 
-- **NOTE**: This specification defines the complete Numerics & Special Math Standard Library (`$std::numerics`), covering `<cmath>` elementary/special math and FP classification, `<complex>` complex arithmetic, `<random>` PRNG engines and probability distributions, `<valarray>` vectorized value arrays and slices, `<ratio>` compile-time rational arithmetic, and `<numbers>` mathematical constants — complementing [`std-math-library.md`](std-math-library.md), [`containers-and-constants.md`](../../conventions/containers-and-constants.md), the 7-file [`$std::advmath`](std-advanced-math-library.md) package, and NIST SP 800-90A/B CSPRNGs + constant-time `CtBigUint` / finite-field math in [`$std::crypto::rng`](../crypto/std-crypto-math-rng-library.md).
+- **NOTE**: This specification defines the complete Numerics & Special Math Standard Library (`$std::numerics`), covering `<cmath>` elementary/special math and FP classification, `<complex>` complex arithmetic, `<random>` PRNG engines and probability distributions, `<valarray>` vectorized value arrays and slices, `<ratio>` compile-time rational arithmetic, and `<numbers>` mathematical constants — complementing [`std-math-library.md`](std-math-library.md), [`containers-and-constants.md`](../../conventions/containers-and-constants.md), the 7-file [`$std::advmath`](std-advanced-math-library.md) package, and NIST SP 800-90A/B CSPRNGs + constant-time `CtBigUint` / finite-field math in [`$std::crypto::rng`](../crypto/std-crypto-primitives-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 - **NOTE (round 2)**: every error is the typed `$enum` [`NumericsError`](#14-error-model-numericserror-band-e12040e12059) (`@error_band("E12040..E12059")`, variants `ERR_NUMERICS_*`); the earlier bare variant names are retired. The receiver and `$class`/`$field` forms of this file are the dominant existing ones (owner has not chosen the final notation; gaps `R2-D4-01`, `R2-D4-02`). Execution classes are stated in section 10.
@@ -433,7 +433,7 @@ $fn:"$comptime ratio_div"[N1: i64, D1: i64, N2: i64, D2: i64]() -> (i64, i64);
   - `Xoshiro256StarStar::next()`: `O(1)`, ~1.1 ns/op (unrolled SIMD batches reach < 0.3 ns/u64).
   - `NormalDist::sample()`: Ziggurat method (`O(1)` average, about 98.8% of draws on the fast path with 256 layers).
   - `ValArray` element-wise ops fuse into single-pass AVX-512 / NEON loops with zero temporary allocations when chained.
-- **Warning**: `$std::numerics::random` PRNGs (`Mt19937`, `Xoshiro256StarStar`, `Pcg64`, `Philox4x32_10`) are **NOT cryptographically secure**. Use [`$std::crypto::rng`](../crypto/std-crypto-math-rng-library.md) for keys, nonces, or tokens.
+- **Warning**: `$std::numerics::random` PRNGs (`Mt19937`, `Xoshiro256StarStar`, `Pcg64`, `Philox4x32_10`) are **NOT cryptographically secure**. Use [`$std::crypto::rng`](../crypto/std-crypto-primitives-library.md) for keys, nonces, or tokens.
 
 ```vetra
 $test: "numerics_special_complex_and_rng_smoke" {
@@ -735,7 +735,7 @@ $struct: Rational[I <- i64] {                           # always in lowest terms
 
 `Rational` addition uses Knuth's gcd-based algorithm (`g = gcd(d1, d2)`, one reduction) to delay overflow. Exactness check: `Rational::new(1, 3)? + Rational::new(1, 6)? == Rational::new(1, 2)?` and `Rational::from_f64_exact(0.1)` is `3602879701896397 / 36028797018963968`. `limit_denominator` of `3.141592653589793` with `max_den = 1000` is `355/113`.
 
-Arbitrary-precision `Decimal`/`BigInt`/`BigFloat` (Python `decimal`, Java `BigDecimal`) are out of scope here: integers wider than `128` bit are in [`std-crypto-math-rng-library.md`](../crypto/std-crypto-math-rng-library.md) (`CtBigUint`) and the big-number types of [`std-advanced-math-library.md`](std-advanced-math-library.md).
+Arbitrary-precision `Decimal`/`BigInt`/`BigFloat` (Python `decimal`, Java `BigDecimal`) are out of scope here: integers wider than `128` bit are in [`std-crypto-primitives-library.md`](../crypto/std-crypto-primitives-library.md) (`CtBigUint`) and the big-number types of [`std-advanced-math-library.md`](std-advanced-math-library.md).
 
 ---
 
@@ -772,7 +772,7 @@ The enum of section 9.1 is the single error type of this file. `E12040`-`E12047`
 | Java `Math`/`StrictMath` (`floorDiv`, `fma`, `ulp`, `IEEEremainder`, `scalb`, `nextUp`, `rint`, `cbrt`, `hypot`, `expm1`, `log1p`, `toIntExact`, `multiplyHigh`), `java.util.Random`, `SplittableRandom`, `ThreadLocalRandom` | sections 2, 9 and [`std-math-library.md`](std-math-library.md) (integer exact ops); `JavaRandom`; `SplittableRandom` = `SeedSeq::spawn`/`SplitMix64`; `ThreadLocalRandom` N-A |
 | Python `math` (`fsum`, `isqrt`, `ulp`, `nextafter`, `frexp`, `ldexp`, `modf`, `remainder`, `fma`, `cbrt`, `exp2`, `sumprod`, `isclose`), `cmath` (`polar`, `rect`, `phase`, `isclose`, `cis`-like), `random`, `fractions`, `statistics.NormalDist` | [`std-math-library.md`](std-math-library.md), sections 2, 3, 12, 13 (`random.gauss` = `NormalDist`, `betavariate` = `BetaDist`, `vonmisesvariate` = `VonMisesDist`, `triangular` = `TriangularDist`, `paretovariate` = `ParetoDist`, `getrandbits` = `get_random_bits`, `randbytes` = `random_bytes`, `SystemRandom` = `RandomDevice`) |
 | NumPy `random.Generator`, `SeedSequence`, `PCG64`, `Philox`, `SFC64`, `MT19937`; `numpy.random.default_rng().spawn` | `Pcg64`, `Philox4x32_10` (NumPy's `Philox` is the 4x64-10 variant: N-A, only 4x32-10 is specified), `Mt19937`, `SeedSeq::spawn`; `SFC64` N-A |
-| Rust `num` (`Complex`, `Ratio`, `Float`), `rand`, `rand_distr`, `rand_pcg`, `rand_xoshiro`, `rand_chacha` | `Complex`, `Rational`/`Ratio`, section 2, 4, 12; ChaCha CSPRNG: [`std-crypto-math-rng-library.md`](../crypto/std-crypto-math-rng-library.md) |
+| Rust `num` (`Complex`, `Ratio`, `Float`), `rand`, `rand_distr`, `rand_pcg`, `rand_xoshiro`, `rand_chacha` | `Complex`, `Rational`/`Ratio`, section 2, 4, 12; ChaCha CSPRNG: [`std-crypto-primitives-library.md`](../crypto/std-crypto-primitives-library.md) |
 | Boost.Math special functions (`tgamma`, `beta`, `erf_inv`, `ellint_*`, `zeta`, ...) / `boost::multiprecision` | section 9.2 and [`std-advanced-math-library.md`](std-advanced-math-library.md) section 3 (special functions); multiprecision N-A (see above) |
 
 ---
@@ -875,7 +875,7 @@ $bench: "normal_ziggurat_100m"(iterations: 5, warmup: 1) {
 # 17. CROSS-REFERENCES
 
 - Base math and integer math: [`std-math-library.md`](std-math-library.md) (elementary functions, `gcd`/`isqrt`/`ulp`/`fsum`); special functions of the `scipy.special` surface: [`std-advanced-math-library.md`](std-advanced-math-library.md); package parent [`std-advanced-math-library.md`](std-advanced-math-library.md); probability objects: [`std-advanced-math-library.md`](std-advanced-math-library.md).
-- Cryptographic randomness: [`std-crypto-math-rng-library.md`](../crypto/std-crypto-math-rng-library.md); statistical/ML sampling users: [`std-ml-library.md`](../ml-dl/std-ml-library.md).
+- Cryptographic randomness: [`std-crypto-primitives-library.md`](../crypto/std-crypto-primitives-library.md); statistical/ML sampling users: [`std-machine-learning-library.md`](../ml-dl/std-machine-learning-library.md).
 - Conventions: [`containers-and-constants.md`](../../conventions/containers-and-constants.md) (section 3.8-3.9 constants and `$fenv`), [`directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md) (`$fenv` directive), [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8, [`state-machines.md`](../../conventions/state-machines.md).
 
 ---

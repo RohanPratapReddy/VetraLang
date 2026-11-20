@@ -1,0 +1,40 @@
+$lang: 6;
+# autograd.vtra : forward mode dual numbers, numeric gradient check, eval mode flag (doc sections 2.1, 3.2, 3.3).
+#   dlc_dual_add(a, da, b, db, &[float64] out), dlc_dual_sub, dlc_dual_mul, dlc_dual_div   out[0] value, out[1] tangent
+#   dlc_dual_exp(a, da, &[float64] out), dlc_dual_sin(a, da, out), dlc_dual_cos(a, da, out)
+#   dlc_central_diff(f_plus, f_minus, h) -> float64
+#   dlc_gradcheck(analytic, numeric, atol, rtol) -> int64      0 when |a-n| <= atol + rtol |n|, else ERR_DLC_GRADCHECK_FAILED
+#   dlc_eval_set(&[uint64] mode, on), dlc_eval_active(&[uint64] mode) -> uint64   $eval switch as a flag word
+#   dlc_fw_guard(&[uint64] mode, training_only) -> int64       ERR_DLC_EVAL_MODE when a training only call runs in eval mode
+
+$import: ./tensors_core;
+$import: ./tensors_float_ops;
+$import: ./layers;
+$const: int64 ERR_DLC_GRADCHECK_FAILED <- 6004;
+$const: int64 ERR_DLC_EVAL_MODE <- 6005;
+
+$fn:"dlc_dual_add"(float64 a, float64 da, float64 b, float64 db, &[float64] out) { out[0] <- a + b; out[1] <- da + db; $ret; }
+$fn:"dlc_dual_sub"(float64 a, float64 da, float64 b, float64 db, &[float64] out) { out[0] <- a - b; out[1] <- da - db; $ret; }
+$fn:"dlc_dual_mul"(float64 a, float64 da, float64 b, float64 db, &[float64] out) { out[0] <- a * b; out[1] <- a * db + da * b; $ret; }
+$fn:"dlc_dual_div"(float64 a, float64 da, float64 b, float64 db, &[float64] out) { out[0] <- a / b; out[1] <- (da * b - a * db) / (b * b); $ret; }
+$fn:"dlc_dual_exp"(float64 a, float64 da, &[float64] out) { out[0] <- lay_exp(a); out[1] <- da * out[0]; $ret; }
+$fn:"dlc_dual_sin"(float64 a, float64 da, &[float64] out) { out[0] <- dlc_sin(a); out[1] <- da * dlc_cos(a); $ret; }
+$fn:"dlc_dual_cos"(float64 a, float64 da, &[float64] out) { out[0] <- dlc_cos(a); out[1] <- -da * dlc_sin(a); $ret; }
+
+$fn:"dlc_central_diff"(float64 fp, float64 fm, float64 h) -> float64 { $ret (fp - fm) / (2.0 * h); }
+
+$fn:"dlc_gradcheck"(float64 analytic, float64 numeric, float64 atol, float64 rtol) -> int64 {
+    $var: float64 d <- analytic - numeric;
+    $var: float64 n <- numeric;
+    $if (d < 0.0) { d <- -d; }
+    $if (n < 0.0) { n <- -n; }
+    $if (d <= atol + rtol * n) { $ret 0; }
+    $ret ERR_DLC_GRADCHECK_FAILED;
+}
+
+$fn:"dlc_eval_set"(&[uint64] mode, uint64 on) { $if (mode.len > 0) { $if (on != 0) { mode[0] <- 1; } $else { mode[0] <- 0; } } $ret; }
+$fn:"dlc_eval_active"(&[uint64] mode) -> uint64 { $if (mode.len == 0) { $ret 0; } $ret mode[0]; }
+$fn:"dlc_fw_guard"(&[uint64] mode, uint64 training_only) -> int64 {
+    $if (training_only != 0 && dlc_eval_active(mode) != 0) { $ret ERR_DLC_EVAL_MODE; }
+    $ret 0;
+}

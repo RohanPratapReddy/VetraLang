@@ -1,0 +1,121 @@
+$lang: 8;
+# closure_misc.vtra : string algorithms, dynamic programming, number theory, geometry and the numeric STL algorithms (doc sections 18 to 22).
+# KMP: first match index or text.len; fail is a scratch slice with the length of the pattern
+$fn:"kmp_search"(&[uint8] text, &[uint8] pat, &[uint64] fail) -> uint64 {
+    $var: uint64 i <- 1; $var: uint64 k <- 0; $var: uint64 j <- 0;
+    $if (pat.len == 0) { $ret 0; }
+    fail[0] <- 0;
+    $while (i < pat.len) {
+        $while (k > 0 && pat[i] != pat[k]) { k <- fail[k - 1]; }
+        $if (pat[i] == pat[k]) { k += 1; }
+        fail[i] <- k; i += 1;
+    }
+    i <- 0; k <- 0;
+    $while (i < text.len) {
+        $while (k > 0 && text[i] != pat[k]) { k <- fail[k - 1]; }
+        $if (text[i] == pat[k]) { k += 1; }
+        $if (k == pat.len) { $ret i + 1 - pat.len; }
+        i += 1;
+    }
+    $ret text.len;
+}
+$fn:"is_palindrome"(&[uint8] s) -> bool { $var: uint64 i <- 0; $while (i < s.len // 2) { $if (s[i] != s[s.len - 1 - i]) { $ret false; } i += 1; } $ret true; }
+# edit distance with two scratch rows of b.len + 1 slots
+$fn:"edit_distance"(&[uint8] a, &[uint8] b, &[uint64] r0, &[uint64] r1) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 c <- 0; $var: uint64 m <- 0;
+    $while (j <= b.len) { r0[j] <- j; j += 1; }
+    $while (i < a.len) {
+        r1[0] <- i + 1; j <- 0;
+        $while (j < b.len) {
+            c <- 1; $if (a[i] == b[j]) { c <- 0; }
+            m <- r0[j] + c;
+            $if (r0[j + 1] + 1 < m) { m <- r0[j + 1] + 1; }
+            $if (r1[j] + 1 < m) { m <- r1[j] + 1; }
+            r1[j + 1] <- m; j += 1;
+        }
+        j <- 0; $while (j <= b.len) { r0[j] <- r1[j]; j += 1; }
+        i += 1;
+    }
+    $ret r0[b.len];
+}
+# longest common subsequence length, scratch rows as above
+$fn:"lcs_length"(&[uint8] a, &[uint8] b, &[uint64] r0, &[uint64] r1) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $while (j <= b.len) { r0[j] <- 0; j += 1; }
+    $while (i < a.len) {
+        r1[0] <- 0; j <- 0;
+        $while (j < b.len) {
+            $if (a[i] == b[j]) { r1[j + 1] <- r0[j] + 1; } $else { $if (r0[j + 1] > r1[j]) { r1[j + 1] <- r0[j + 1]; } $else { r1[j + 1] <- r1[j]; } }
+            j += 1;
+        }
+        j <- 0; $while (j <= b.len) { r0[j] <- r1[j]; j += 1; }
+        i += 1;
+    }
+    $ret r0[b.len];
+}
+# maximum subarray (Kadane)
+$fn:"max_subarray"(&[int64] s) -> int64 {
+    $var: int64 best <- s[0]; $var: int64 cur <- s[0]; $var: uint64 i <- 1;
+    $while (i < s.len) { $if (cur < 0) { cur <- s[i]; } $else { cur <- cur + s[i]; } $if (cur > best) { best <- cur; } i += 1; }
+    $ret best;
+}
+$fn:"gcd"(uint64 a, uint64 b) -> uint64 { $var: uint64 x <- a; $var: uint64 y <- b; $var: uint64 t <- 0; $while (y != 0) { t <- x % y; x <- y; y <- t; } $ret x; }
+$fn:"lcm"(uint64 a, uint64 b) -> uint64 { $if (a == 0 || b == 0) { $ret 0; } $ret a // gcd(a, b) * b; }
+$fn:"mod_pow"(uint64 b, uint64 e, uint64 m) -> uint64 {
+    $var: uint64 r <- 1 % m; $var: uint64 x <- b % m; $var: uint64 k <- e;
+    $while (k > 0) { $if (k % 2 == 1) { r <- r * x % m; } x <- x * x % m; k <- k // 2; }
+    $ret r;
+}
+# sieve of Eratosthenes: flags[i] = 1 when i is prime; returns the prime count
+$fn:"sieve"(&[uint8] flags) -> uint64 {
+    $var: uint64 i <- 2; $var: uint64 j <- 0; $var: uint64 c <- 0;
+    $while (i < flags.len) { flags[i] <- 1; i += 1; }
+    $if (flags.len > 0) { flags[0] <- 0; }
+    $if (flags.len > 1) { flags[1] <- 0; }
+    i <- 2;
+    $while (i * i < flags.len) { $if (flags[i] == 1) { j <- i * i; $while (j < flags.len) { flags[j] <- 0; j += i; } } i += 1; }
+    i <- 0; $while (i < flags.len) { $if (flags[i] == 1) { c += 1; } i += 1; }
+    $ret c;
+}
+$fn:"isqrt"(uint64 n) -> uint64 { $var: uint64 x <- 0; $var: uint64 b <- 4294967296; $while (b > 0) { $if ((x + b) * (x + b) <= n && x + b < 4294967296) { x <- x + b; } b <- b // 2; } $ret x; }
+$fn:"newton_sqrt"(float64 v, uint64 iters) -> float64 { $var: float64 x <- v; $var: uint64 i <- 0; $if (v <= 0.0) { $ret 0.0; } $if (x < 1.0) { x <- 1.0; } $while (i < iters) { x <- (x + v / x) / 2.0; i += 1; } $ret x; }
+# geometry
+$fn:"orient_ccw"(int64 ax, int64 ay, int64 bx, int64 by, int64 cx, int64 cy) -> int64 {
+    $var: int64 d <- (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    $if (d > 0) { $ret 1; } $if (d < 0) { $ret -1; } $ret 0;
+}
+# shoelace twice-area of a polygon given as xs and ys (signed)
+$fn:"polygon_area_twice"(&[int64] xs, &[int64] ys) -> int64 {
+    $var: int64 a <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $while (i < xs.len) { j <- (i + 1) % xs.len; a <- a + xs[i] * ys[j] - xs[j] * ys[i]; i += 1; }
+    $ret a;
+}
+$fn:"dist_euclid"(float64 ax, float64 ay, float64 bx, float64 by) -> float64 { $ret newton_sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by), 40); }
+# numeric <numeric>: accumulate, partial_sum, iota, inner_product, adjacent_difference
+$fn:"accumulate"[T](&[T] s, T init, fn(T, T) -> T op) -> T { $var: T a <- init; $var: uint64 i <- 0; $while (i < s.len) { a <- op(a, s[i]); i += 1; } $ret a; }
+$fn:"partial_sum"(&[int64] s, &[int64] out) { $var: int64 a <- 0; $var: uint64 i <- 0; $while (i < s.len) { a <- a + s[i]; out[i] <- a; i += 1; } }
+$fn:"adjacent_difference"(&[int64] s, &[int64] out) { $var: uint64 i <- 1; $if (s.len > 0) { out[0] <- s[0]; } $while (i < s.len) { out[i] <- s[i] - s[i - 1]; i += 1; } }
+$fn:"iota"(&[int64] s, int64 start) { $var: uint64 i <- 0; $while (i < s.len) { s[i] <- start + (i as int64); i += 1; } }
+$fn:"inner_product"(&[int64] a, &[int64] b) -> int64 { $var: int64 r <- 0; $var: uint64 i <- 0; $while (i < a.len) { r <- r + a[i] * b[i]; i += 1; } $ret r; }
+# stl modifying: reverse, rotate_left, unique (sorted), count_if, all_of, any_of, none_of
+$fn:"reverse_in_place"[T](&[T] s) { $var: uint64 i <- 0; $var: uint64 j <- s.len; $var: T t <- s[0]; $while (i + 1 < j) { j -= 1; t <- s[i]; s[i] <- s[j]; s[j] <- t; i += 1; } }
+$fn:"rotate_left_by"[T](&[T] s, uint64 k) { $if (s.len < 2) { $ret; } reverse_in_place[T](s[0:k % s.len]); reverse_in_place[T](s[k % s.len:s.len]); reverse_in_place[T](s); }
+$fn:"unique_sorted"(&[int64] s) -> uint64 { $var: uint64 w <- 1; $var: uint64 i <- 1; $if (s.len == 0) { $ret 0; } $while (i < s.len) { $if (s[i] != s[w - 1]) { s[w] <- s[i]; w += 1; } i += 1; } $ret w; }
+$fn:"count_if"[T](&[T] s, fn(T) -> bool p) -> uint64 { $var: uint64 c <- 0; $var: uint64 i <- 0; $while (i < s.len) { $if (p(s[i])) { c += 1; } i += 1; } $ret c; }
+$fn:"all_of"[T](&[T] s, fn(T) -> bool p) -> bool { $ret count_if[T](s, p) == s.len; }
+$fn:"any_of"[T](&[T] s, fn(T) -> bool p) -> bool { $ret count_if[T](s, p) > 0; }
+$fn:"none_of"[T](&[T] s, fn(T) -> bool p) -> bool { $ret count_if[T](s, p) == 0; }
+$fn:"next_permutation"(&[int64] s) -> bool {
+    $var: uint64 i <- s.len; $var: uint64 j <- 0; $var: int64 t <- 0;
+    $if (i < 2) { $ret false; }
+    i -= 1;
+    $while (i > 0 && s[i - 1] >= s[i]) { i -= 1; }
+    $if (i == 0) { reverse_in_place[int64](s); $ret false; }
+    j <- s.len - 1;
+    $while (s[j] <= s[i - 1]) { j -= 1; }
+    t <- s[i - 1]; s[i - 1] <- s[j]; s[j] <- t;
+    reverse_in_place[int64](s[i:s.len]);
+    $ret true;
+}
+# registered stub for the heavy algorithms of the document (flows, matching, Voronoi, external and parallel sorts, suffix structures)
+$fn:"closure_algorithm_stub"() -> int64 { $ret 14599; }

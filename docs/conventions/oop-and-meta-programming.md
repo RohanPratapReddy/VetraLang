@@ -1,7 +1,7 @@
 # END-TO-END OOP, META-PROGRAMMING & LIFECYCLE CONVENTIONS SPECIFICATION
 
 - **NOTE**: This specification defines the complete object-oriented programming (OOP) conventions, instance mechanics, member attributes, methods, generalized meta-programming builders, declarative initialization, scoped enumerations, and static/void typing.
-- **NOTE**: For exhaustive generics and templates creation (`[T, N: usize, Container[_]]`), specialization, variadics, `$template` AST blueprints, CRTP, `dyn Trait` dispatch, and `TypeList` metaprogramming, see [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md) (`$std::generics` / `$std::templates`).
+- **NOTE**: For exhaustive generics and templates creation (`[T, N: usize, Container[_]]`), specialization, variadics, `$template` AST blueprints, CRTP, `dyn Trait` dispatch, and `TypeList` metaprogramming, see [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md) (`$std::generics` / `$std::templates`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. `__xxx__` variables are strictly banned inside classes and functions (engine-only Phase-0), while non-inheritable class members start with **`$_`** and internal non-object-callable/non-copyable members end with **`_$`** (combining as **`$_name_$`** to prevent accidental `__` dunders) per [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -172,7 +172,7 @@ An object is a value; **where it lives** is a property of how it is allocated:
 - Local variable: stack of the owning routine (`$routine` frame / `$micro_frame` slab slot).
 - `$own` box: heap in the tier chosen by `allocate($vmem.$tierN_*)` (default `$tier2_dram`); an object that must be fast and small may be placed in `$vmem.$tier0_cache`-backed arenas; large model-state objects in `$tier1_vram`/`$tier5_storage` per the policy in the memory docs. The tier is part of the allocation, not of the class: `$drop` returns the memory to the tier it came from.
 - Static attributes: `.rodata`/`.data` (immutable) or `$vmem.$tier2_dram` (mutable), see Section 5.1.
-- **Cycles**: reference-counted ownership (`$shared_ptr`) leaks cycles; break them with `WeakRef` ([`std-functional-dataclasses`](../std/core/std-decorators-library.md) family) or restructure with arena indices. There is no tracing GC and no finalizer resurrection.
+- **Cycles**: reference-counted ownership (`$shared_ptr`) leaks cycles; break them with `WeakRef` ([`std-functional-dataclasses`](../std/core/std-higher-order-functions-library.md) family) or restructure with arena indices. There is no tracing GC and no finalizer resurrection.
 - Cleanup of non-memory resources (files, sockets, handles) is in `$drop`; Java's `finalize` and Python's `__del__` timing uncertainty do not exist: drop is deterministic at scope exit/last owner release.
 
 
@@ -468,7 +468,7 @@ $cls: ($name <- "StreamProcessor") {
 Any `$cls` implementing `$method: "$wrap"[Target](Target target) -> Target` acts as a first-class `$@` decorator just like a callable Python decorator class, preserving original class/method metadata via `@preserve_meta` and enabling zero-boilerplate attachment of `$std::routines` worker pools, channels, and pipelines onto `$cls` definitions or instantiations.
 ## 8.2 `$@` Decorators on Classes and Methods (Semantics)
 
-1. A decorator is a `$cls` implementing `$method: "$wrap"[Target](Target target) -> Target`, a `$dec` block (see [`std-decorators-library.md`](../std/core/std-decorators-library.md)), or a `$fn` of type `Target -> Target`.
+1. A decorator is a `$cls` implementing `$method: "$wrap"[Target](Target target) -> Target`, a `$dec` block (see [`std-higher-order-functions-library.md`](../std/core/std-higher-order-functions-library.md)), or a `$fn` of type `Target -> Target`.
 2. **Application order**: decorators listed top to bottom are applied **bottom to top** (the nearest one wraps first), exactly as Python; so `$@ A $@ B $cls: X` yields `A(B(X))`.
 3. **Phase**: class and method decorators run at **compile time** (Phase 1 macro expansion, before type checking) unless declared `$@ runtime`; runtime wrappers that add behaviour per call are generated code, not interpreted closures, so a decorated call costs one extra direct call that the optimiser inlines.
 4. `@preserve_meta` copies name, docstring (`'''...'''` first statement; kept in `$release` only with `$keep_docs`), parameter names, attributes (`@deprecated` etc.) and `$typeid` of the target to the wrapper; without it the wrapper is a distinct type.
@@ -985,9 +985,9 @@ Test matrix: run under `--sanitize=undefined,address`; verify no vptr is emitted
 
 ## 12.11 Cross-Links
 - Classes, structs & functions syntax: [`struct,classes-and-functions.md`](struct,classes-and-functions.md)
-- Generics & templates: [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md)
+- Generics & templates: [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md)
 - Dunder & anti-dunder rules: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)
-- Std traits and derive macros: [`std-utilities-library.md`](../std/core/std-utilities-library.md), [`std-concepts-and-traits-library.md`](../std/core/std-concepts-and-traits-library.md), [`std-decorators-library.md`](../std/core/std-decorators-library.md)
+- Std traits and derive macros: [`std-utilities-library.md`](../std/core/std-utilities-library.md), [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md), [`std-higher-order-functions-library.md`](../std/core/std-higher-order-functions-library.md)
 - Error model used by fallible constructors: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Section 1.5
 - Concurrency types (`Atomic`, locks): [`std-concurrency-library.md`](../std/core/std-concurrency-library.md)
 - Tensor-engine operators: [`tensor-engine.md`](../engines/tensor-engine.md)

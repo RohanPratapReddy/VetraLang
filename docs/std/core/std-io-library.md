@@ -56,7 +56,7 @@ The `$std::io` library provides ultra-low latency, non-blocking asynchronous I/O
 | compression/archive streams layered on `Reader`/`Writer` | [`std-compress-library.md`](std-compress-library.md) |
 | sockets, TLS streams | `std/net`, `std/crypto` libraries |
 | text encodings (`TextIOWrapper` codecs) | [`std-encoding-library.md`](std-encoding-library.md) |
-| `Errc`, `ErrorCode`, `Exception` | [`std-exceptions-library.md`](std-exceptions-library.md) |
+| `Errc`, `ErrorCode`, `Exception` | [`std-errors-library.md`](std-errors-library.md) |
 
 ---
 
@@ -726,7 +726,7 @@ $class: "BufferedRandom"[RW: Reader + Writer + Seeker] {
 
 ## 8.3 Error model: `IoError` = `Errc` + `IoCause`
 
-I/O does not add a new registry band. The *registry code* of an I/O failure is the `Errc` condition it carries (`E13000 + errno`, band `E13000..E13199`, [`std-exceptions-library.md`](std-exceptions-library.md) section 4.1); `ScanErrorKind` (`E13220..E13239`) remains the only I/O-specific registered enum (formatted-input parse failures). `IoCause` (section 3) is a non-error classification (variants are not `ERR_*` and carry no registry code) used for the failures that have no errno or that callers want to match on without a platform-specific errno. Mapping of the 12 legacy ordinals:
+I/O does not add a new registry band. The *registry code* of an I/O failure is the `Errc` condition it carries (`E13000 + errno`, band `E13000..E13199`, [`std-errors-library.md`](std-errors-library.md) section 20.1); `ScanErrorKind` (`E13220..E13239`) remains the only I/O-specific registered enum (formatted-input parse failures). `IoCause` (section 3) is a non-error classification (variants are not `ERR_*` and carry no registry code) used for the failures that have no errno or that callers want to match on without a platform-specific errno. Mapping of the 12 legacy ordinals:
 
 | Legacy ordinal | `IoCause` | `Errc` carried | Trigger |
 | :--- | :--- | :--- | :--- |
@@ -869,7 +869,7 @@ Other Linux ports (MIPS, Alpha, SPARC, PA-RISC) use different numeric values for
 # 9. FREESTANDING (NO-LIBC) I/O OVER RAW SYSTEM CALLS (`$std::io` BOTTOM LAYER)
 
 - **NOTE**: this section specifies how the stream layer of this library bottoms out with **no C library**: the `$bootstrap` profile (Stage 0/1, where `vetra check` forbids libc symbols), static executables and any program that links no `$extern` C runtime. The same API (`Writer`, `Reader`, `BufWriter`, `printf`, `println`) sits on top; only the transport differs. The formatted-output engine that feeds it is specified in [`std-strings-and-format-library.md`](std-strings-and-format-library.md) section 9; the C-ABI bridge for the opposite case (calling a real `printf`) is [`std-clib-library.md`](std-clib-library.md) (sections 7.5 and 9) and is summarised in 9.5.
-- **NOTE**: no new error code is introduced. A raw failure is the `Errc` carried by `IoError` (section 8.3); the seed carrier is a negative `int64` (`-errno`, `Errc` band `E13000 + errno`); every code named here (`Errc::Interrupted` 4, `IoError` 5, `BadFileDescriptor` 9, `IsADirectory` 21, `InvalidArgument` 22, `FileTooLarge` 27, `NoSpaceOnDevice` 28, `BrokenPipe` 32, `ValueTooLarge` 75) already exists in [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) section 4.1.
+- **NOTE**: no new error code is introduced. A raw failure is the `Errc` carried by `IoError` (section 8.3); the seed carrier is a negative `int64` (`-errno`, `Errc` band `E13000 + errno`); every code named here (`Errc::Interrupted` 4, `IoError` 5, `BadFileDescriptor` 9, `IsADirectory` 21, `InvalidArgument` 22, `FileTooLarge` 27, `NoSpaceOnDevice` 28, `BrokenPipe` 32, `ValueTooLarge` 75) already exists in [`std-errors-library.md`](std-errors-library.md) section 4.1.
 - **NOTE (verification status)**: the Linux x86-64, x86-32 and `asm-generic` numbers below were compared with the kernel UAPI headers on the build host (`asm/unistd_64.h`, `asm/unistd_32.h`, `asm-generic/unistd.h`); the x86-64 sequences and the x86-32 `int 0x80` write-and-exit sequence were assembled and executed there (tested snippets: [`../../vetra/x86_64/4-std-core-file-others.md`](../../vetra/x86_64/4-std-core-file-others.md) sections 5.4, 5.5, 5.12, 5.13). AArch64, RISC-V 64, macOS and Windows rows were **not assembled on the host** (no cross assembler, no such OS): they are taken from the kernel/ABI documents and cross-checked against each other, and the AArch64/RISC-V encodings are in [`../../vetra/vetra-bootstrap-arch-aarch64.md`](../../vetra/vetra-bootstrap-arch-aarch64.md) section 2.5. RISC-V 64 is an extra target of the manifest, **not in `targets.md`**; its lowering stays under `PENDING CONVENTION (R2-I1-03)` of the scaffolding document.
 
 ## 9.1 Layering of the freestanding stack
@@ -992,7 +992,7 @@ $var:   $map[i32, str] errorcode;                       # errno.errorcode: errno
 $fn:"errno_name"(i32 code) -> Option[str];              # COMPUTE: lookup in errorcode
 $fn:"errno_code"(str name) -> Option[i32];              # COMPUTE: inverse ("EAGAIN" -> 11 on Linux)
 ```
-Every `errno.E<NAME>` constant maps to the same-named `Errc` member (`ENOENT` -> `Errc::NoSuchFileOrDirectory`, registry code `E13000 + errno`, see [`std-exceptions-library.md`](std-exceptions-library.md) Section 4.1); constants the target lacks are absent from `errorcode`. Aliases with equal numbers (`EAGAIN`/`EWOULDBLOCK`, `EDEADLK`/`EDEADLOCK`, `ENOTSUP`/`EOPNOTSUPP` on Linux) resolve in `errorcode` to the canonical first name. `errno.errorcode` is read-only. Windows adds the `WSA*` aliases through the same table.
+Every `errno.E<NAME>` constant maps to the same-named `Errc` member (`ENOENT` -> `Errc::NoSuchFileOrDirectory`, registry code `E13000 + errno`, see [`std-errors-library.md`](std-errors-library.md) Section 20.1); constants the target lacks are absent from `errorcode`. Aliases with equal numbers (`EAGAIN`/`EWOULDBLOCK`, `EDEADLK`/`EDEADLOCK`, `ENOTSUP`/`EOPNOTSUPP` on Linux) resolve in `errorcode` to the canonical first name. `errno.errorcode` is read-only. Windows adds the `WSA*` aliases through the same table.
 
 ### 8.6.2 `selectors`
 

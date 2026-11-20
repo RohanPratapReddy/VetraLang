@@ -5,7 +5,7 @@
 
 ## 1. Purpose and dependencies
 
-Operators as first-class function values for use with `map`, `sort` keys, `reduce`, `fold`. Depends on `std-utilities-library.md` (`Fn`, `Option`), `std-routines-library.md` (callable adapters), `std-concepts-and-traits-library.md` (`Add`, `Sub`, `Ord`, `Eq`, `Index`, `Contains`), `std-iterators-and-algorithms-library.md` (`Iterator`). Float-dependent members (`truediv` on floats) follow the float gate of `std-numerics-library.md`.
+Operators as first-class function values for use with `map`, `sort` keys, `reduce`, `fold`. Depends on `std-utilities-library.md` (`Fn`, `Option`), `std-routines-library.md` (callable adapters), `std-generic-programming-library.md` (`Add`, `Sub`, `Ord`, `Eq`, `Index`, `Contains`), `std-iterators-and-algorithms-library.md` (`Iterator`). Float-dependent members (`truediv` on floats) follow the float gate of `std-numerics-library.md`.
 
 ## 2. Python-to-Vetra mapping
 

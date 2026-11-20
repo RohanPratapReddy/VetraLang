@@ -1,0 +1,285 @@
+$lang: 1;
+# curve25519.vtra : X25519 (RFC 7748 section 5), the Montgomery ladder over Fp25519, and the birational map between Ed25519 and X25519.
+#   x25519(&[uint8] out32, &[uint8] scalar32, &[uint8] u32) -> status      raw function; clamps a private copy of the scalar, accepts any u (reduced mod p, bit 255 cleared)
+#   x25519_base(&[uint8] out32, &[uint8] scalar32) -> status               scalar times u = 9
+#   x25519_agree(&[uint8] sk32, &[uint8] peer32, &[uint8] shared_out32) -> status        CRYPTO_LEGACY_INVALID_KEY (shared output wiped) for an all zero result (low order point)
+#   x25519_keypair(&[uint8] seed32, &[uint8] sk_out32, &[uint8] pk_out32) -> status      sk = seed (clamping happens inside x25519), pk = x25519_base(seed)
+#   x25519_dh_suite(&DhSuite)     sk_len 32, pk_len 32, shared_len 32
+#   fe_pow_p58(out, a)            a^((p - 5) / 8) = a^(2^252 - 3), public exponent (used by point decompression)
+#   x25519_clamp(&[uint8] k32)    decodeScalar25519
+#   ed25519_pk_to_x25519(&[uint8] ed_pk32, &[uint8] u_out32) -> status     u = (1 + y) / (1 - y); CRYPTO_LEGACY_INVALID_KEY for y >= p (non canonical), y = 1, y = -1 (u = 0) or a y that is not on the curve
+#   ed25519_seed_to_x25519(&[uint8] seed32, &[uint8] sk_out32)             clamp(SHA-512(seed)[0..32])
+#   x25519_to_ed25519_pk(&[uint8] u32, uint64 sign, &[uint8] ed_pk_out32) -> status     y = (u - 1) / (u + 1), sign bit as given; INVALID_KEY for u = -1 or non canonical u
+# Constant time: the ladder runs 255 iterations with a conditional swap by mask; the inversion exponent is the public p - 2. The scalar, the swap flag
+# and all ladder state are wiped on return.
+$import: $sc::hash::bytes;
+$import: $sc::hash::digest_sha512;
+$import: $cr::core::errors;
+$import: $cr::core::ct;
+$import: $cr::core::secret;
+$import: $cr::core::suites;
+$import: ./number_bignum;
+$import: ./number_field;
+
+$static: Arr[uint8:32] X25519_BASE_U <- [9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+$fn:"x25519_clamp"(&[uint8] k) {
+    k[0] <- k[0] & 248;
+    k[31] <- (k[31] & 127) | 64;
+    $ret;
+}
+
+# a^(2^252 - 3)
+$fn:"fe_pow_p58"(&[uint64] out, &[uint64] a) {
+    $var: Arr[uint64:4] r;
+    $var: uint64 i <- 252;
+    bn_zero(r[0:4]);
+    r[0] <- 1;
+    $while (i > 0) {
+        i -= 1;
+        fe25519_sqr(r[0:4], r[0:4]);
+        $if (i != 1) {
+            fe25519_mul(r[0:4], r[0:4], a);
+        }
+    }
+    bn_copy(out, r[0:4]);
+    $ret;
+}
+
+$fn:"x25519"(&[uint8] out, &[uint8] scalar, &[uint8] u) -> int64 {
+    $var: Arr[uint8:32] k;
+    $var: Arr[uint64:4] x1;
+    $var: Arr[uint64:4] x2;
+    $var: Arr[uint64:4] z2;
+    $var: Arr[uint64:4] x3;
+    $var: Arr[uint64:4] z3;
+    $var: Arr[uint64:4] a;
+    $var: Arr[uint64:4] aa;
+    $var: Arr[uint64:4] b;
+    $var: Arr[uint64:4] bb;
+    $var: Arr[uint64:4] e;
+    $var: Arr[uint64:4] c;
+    $var: Arr[uint64:4] d;
+    $var: Arr[uint64:4] da;
+    $var: Arr[uint64:4] cb;
+    $var: Arr[uint64:4] a24;
+    $var: uint64 swap <- 0;
+    $var: uint64 bit <- 0;
+    $var: uint64 t <- 255;
+    $var: uint64 i <- 0;
+    $if (out.len != 32 || scalar.len != 32 || u.len != 32) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $while (i < 32) { k[i] <- scalar[i]; i += 1; }
+    x25519_clamp(k[0:32]);
+    fe25519_from_le(x1[0:4], u);
+    bn_zero(a24[0:4]);
+    a24[0] <- 121665;
+    bn_zero(x2[0:4]); x2[0] <- 1;
+    bn_zero(z2[0:4]);
+    bn_copy(x3[0:4], x1[0:4]);
+    bn_zero(z3[0:4]); z3[0] <- 1;
+    $while (t > 0) {
+        t -= 1;
+        bit <- ((k[t // 8] as uint64) >&s (t % 8)) & 1;
+        swap <- swap ^ bit;
+        fe25519_cswap(swap, x2[0:4], x3[0:4]);
+        fe25519_cswap(swap, z2[0:4], z3[0:4]);
+        swap <- bit;
+        fe25519_add(a[0:4], x2[0:4], z2[0:4]);
+        fe25519_sqr(aa[0:4], a[0:4]);
+        fe25519_sub(b[0:4], x2[0:4], z2[0:4]);
+        fe25519_sqr(bb[0:4], b[0:4]);
+        fe25519_sub(e[0:4], aa[0:4], bb[0:4]);
+        fe25519_add(c[0:4], x3[0:4], z3[0:4]);
+        fe25519_sub(d[0:4], x3[0:4], z3[0:4]);
+        fe25519_mul(da[0:4], d[0:4], a[0:4]);
+        fe25519_mul(cb[0:4], c[0:4], b[0:4]);
+        fe25519_add(x3[0:4], da[0:4], cb[0:4]);
+        fe25519_sqr(x3[0:4], x3[0:4]);
+        fe25519_sub(z3[0:4], da[0:4], cb[0:4]);
+        fe25519_sqr(z3[0:4], z3[0:4]);
+        fe25519_mul(z3[0:4], z3[0:4], x1[0:4]);
+        fe25519_mul(x2[0:4], aa[0:4], bb[0:4]);
+        fe25519_mul(z2[0:4], e[0:4], a24[0:4]);
+        fe25519_add(z2[0:4], z2[0:4], aa[0:4]);
+        fe25519_mul(z2[0:4], z2[0:4], e[0:4]);
+    }
+    fe25519_cswap(swap, x2[0:4], x3[0:4]);
+    fe25519_cswap(swap, z2[0:4], z3[0:4]);
+    fe25519_inv(z2[0:4], z2[0:4]);
+    fe25519_mul(x2[0:4], x2[0:4], z2[0:4]);
+    fe25519_to_le(out, x2[0:4]);
+    secure_zero_u8(k[0:32]);
+    secure_zero_u64(x1[0:4]); secure_zero_u64(x2[0:4]); secure_zero_u64(z2[0:4]); secure_zero_u64(x3[0:4]); secure_zero_u64(z3[0:4]);
+    secure_zero_u64(a[0:4]); secure_zero_u64(aa[0:4]); secure_zero_u64(b[0:4]); secure_zero_u64(bb[0:4]); secure_zero_u64(e[0:4]);
+    secure_zero_u64(c[0:4]); secure_zero_u64(d[0:4]); secure_zero_u64(da[0:4]); secure_zero_u64(cb[0:4]);
+    $ret 0;
+}
+
+$fn:"x25519_base"(&[uint8] out, &[uint8] scalar) -> int64 {
+    $ret x25519(out, scalar, X25519_BASE_U[0:32]);
+}
+
+$fn:"x25519_agree"(&[uint8] sk, &[uint8] peer, &[uint8] shared) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- 0;
+    st <- x25519(shared, sk, peer);
+    $if (st != 0) {
+        secure_zero_u8(shared);
+        $ret st;
+    }
+    $while (i < 32) { acc |= shared[i] as uint64; i += 1; }
+    $if (ct_declassify(ct_is_zero_u64(acc)) == 1) {
+        secure_zero_u8(shared);
+        $ret CRYPTO_LEGACY_INVALID_KEY;
+    }
+    $ret 0;
+}
+
+$fn:"x25519_keypair"(&[uint8] seed, &[uint8] sk_out, &[uint8] pk_out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (seed.len != 32 || sk_out.len != 32 || pk_out.len != 32) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $while (i < 32) { sk_out[i] <- seed[i]; i += 1; }
+    $ret x25519_base(pk_out, seed);
+}
+
+$fn:"x25519_dh_suite"(&DhSuite d) {
+    d.sk_len <- 32;
+    d.pk_len <- 32;
+    d.shared_len <- 32;
+    d.keypair <- &x25519_keypair;
+    d.agree <- &x25519_agree;
+    $ret;
+}
+
+# canonical check of a 255 bit little endian field encoding: the value below p (public data)
+$fn:"fe_encoding_is_canonical"(&[uint8] b) -> bool {
+    $var: Arr[uint8:32] t;
+    $var: Arr[uint64:4] f;
+    $var: uint64 i <- 0;
+    $var: uint64 diff <- 0;
+    $while (i < 32) { t[i] <- b[i]; i += 1; }
+    t[31] <- t[31] & 0x7F;
+    fe25519_from_le(f[0:4], t[0:32]);
+    fe25519_to_le(t[0:32], f[0:4]);
+    i <- 0;
+    $while (i < 31) { diff |= (t[i] ^ b[i]) as uint64; i += 1; }
+    diff |= ((t[31] ^ b[31]) & 0x7F) as uint64;
+    $ret diff == 0;
+}
+
+# is y^2 - 1 over d y^2 + 1 a square (point with this y exists)? public data only
+$fn:"ed_y_on_curve"(&[uint64] y) -> bool {
+    $var: Arr[uint64:4] y2;
+    $var: Arr[uint64:4] u;
+    $var: Arr[uint64:4] v;
+    $var: Arr[uint64:4] one;
+    $var: Arr[uint64:4] dd;
+    $var: Arr[uint64:4] r;
+    $var: Arr[uint64:4] chk;
+    bn_zero(one[0:4]); one[0] <- 1;
+    bn_set_u64(dd[0:4], 0);
+    dd[0] <- 0x75EB4DCA135978A3; dd[1] <- 0x00700A4D4141D8AB; dd[2] <- 0x8CC740797779E898; dd[3] <- 0x52036CEE2B6FFE73;
+    fe25519_sqr(y2[0:4], y);
+    fe25519_sub(u[0:4], y2[0:4], one[0:4]);
+    fe25519_mul(v[0:4], y2[0:4], dd[0:4]);
+    fe25519_add(v[0:4], v[0:4], one[0:4]);
+    # u/v is a square iff (u v)^((p-1)/2) is 1 or u = 0; test with Euler: w = u * v^(p-2), w^((p-1)/2) = w^(2^254 - 10)
+    fe25519_inv(v[0:4], v[0:4]);
+    fe25519_mul(u[0:4], u[0:4], v[0:4]);
+    $if (bn_ct_is_zero(u[0:4]) == 1) { $ret true; }
+    # Euler criterion by repeated squaring: u^((p-1)/2); (p-1)/2 = 2^254 - 10
+    bn_zero(r[0:4]); r[0] <- 1;
+    $var: uint64 bit <- 254;
+    $while (bit > 0) {
+        bit -= 1;
+        fe25519_sqr(r[0:4], r[0:4]);
+        # exponent 2^254 - 10 = binary 1...1 0110 : bits 253..4 are 1, bit 3 = 0, bit 2 = 1, bit 1 = 1, bit 0 = 0
+        $if (bit >= 4 || bit == 2 || bit == 1) {
+            fe25519_mul(r[0:4], r[0:4], u[0:4]);
+        }
+    }
+    bn_zero(chk[0:4]); chk[0] <- 1;
+    $ret bn_ct_eq(r[0:4], chk[0:4]) == 1;
+}
+
+$fn:"ed25519_pk_to_x25519"(&[uint8] pk, &[uint8] out) -> int64 {
+    $var: Arr[uint64:4] y;
+    $var: Arr[uint64:4] one;
+    $var: Arr[uint64:4] num;
+    $var: Arr[uint64:4] den;
+    $var: Arr[uint64:4] m1;
+    $var: Arr[uint8:32] t;
+    $var: uint64 i <- 0;
+    $if (pk.len != 32 || out.len != 32) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $while (i < 32) { t[i] <- pk[i]; i += 1; }
+    t[31] <- t[31] & 0x7F;
+    $if (fe_encoding_is_canonical(t[0:32]) == false) {
+        $ret CRYPTO_LEGACY_INVALID_KEY;
+    }
+    fe25519_from_le(y[0:4], t[0:32]);
+    bn_zero(one[0:4]); one[0] <- 1;
+    fe25519_neg(m1[0:4], one[0:4]);
+    $if (bn_ct_eq(y[0:4], one[0:4]) == 1 || bn_ct_eq(y[0:4], m1[0:4]) == 1) {
+        $ret CRYPTO_LEGACY_INVALID_KEY;
+    }
+    $if (ed_y_on_curve(y[0:4]) == false) {
+        $ret CRYPTO_LEGACY_INVALID_KEY;
+    }
+    fe25519_add(num[0:4], one[0:4], y[0:4]);
+    fe25519_sub(den[0:4], one[0:4], y[0:4]);
+    fe25519_inv(den[0:4], den[0:4]);
+    fe25519_mul(num[0:4], num[0:4], den[0:4]);
+    fe25519_to_le(out, num[0:4]);
+    $ret 0;
+}
+
+$fn:"ed25519_seed_to_x25519"(&[uint8] seed, &[uint8] sk_out) -> int64 {
+    $var: Arr[uint8:64] h;
+    $var: uint64 i <- 0;
+    $if (seed.len != 32 || sk_out.len != 32) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    hash_sha512_digest(seed, h[0:64]);
+    $while (i < 32) { sk_out[i] <- h[i]; i += 1; }
+    x25519_clamp(sk_out);
+    secure_zero_u8(h[0:64]);
+    $ret 0;
+}
+
+$fn:"x25519_to_ed25519_pk"(&[uint8] u, uint64 sign, &[uint8] out) -> int64 {
+    $var: Arr[uint64:4] uu;
+    $var: Arr[uint64:4] one;
+    $var: Arr[uint64:4] num;
+    $var: Arr[uint64:4] den;
+    $var: Arr[uint64:4] m1;
+    $var: Arr[uint8:32] t;
+    $var: uint64 i <- 0;
+    $if (u.len != 32 || out.len != 32) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $while (i < 32) { t[i] <- u[i]; i += 1; }
+    t[31] <- t[31] & 0x7F;
+    $if (fe_encoding_is_canonical(t[0:32]) == false) {
+        $ret CRYPTO_LEGACY_INVALID_KEY;
+    }
+    fe25519_from_le(uu[0:4], t[0:32]);
+    bn_zero(one[0:4]); one[0] <- 1;
+    fe25519_neg(m1[0:4], one[0:4]);
+    $if (bn_ct_eq(uu[0:4], m1[0:4]) == 1) {
+        $ret CRYPTO_LEGACY_INVALID_KEY;
+    }
+    fe25519_sub(num[0:4], uu[0:4], one[0:4]);
+    fe25519_add(den[0:4], uu[0:4], one[0:4]);
+    fe25519_inv(den[0:4], den[0:4]);
+    fe25519_mul(num[0:4], num[0:4], den[0:4]);
+    fe25519_to_le(out, num[0:4]);
+    out[31] <- (out[31] & 0x7F) | (((sign & 1) <&s 7) as uint8);
+    $ret 0;
+}

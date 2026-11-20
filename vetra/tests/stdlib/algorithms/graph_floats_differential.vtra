@@ -1,0 +1,144 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$import: $sc::algorithms;
+$static: uint64 rs <- 12345;
+$static: uint64 hh <- 0;
+$buf[int64:64] src; $buf[int64:64] dst; $buf[int64:64] wt; $buf[int64:64] wn;
+$buf[int64:16] off; $buf[int64:128] cols; $buf[float64:128] wf; $buf[float64:128] wnf; $buf[float64:128] wr;
+$buf[int64:16] parent; $buf[int64:16] hv; $buf[int64:16] hp; $buf[int64:4] sz; $buf[int64:16] outp; $buf[int64:16] srcs;
+$buf[float64:16] dist; $buf[float64:16] g; $buf[float64:16] key; $buf[float64:16] hpot; $buf[float64:100] mat; $buf[float64:16] hval;
+$buf[int64:128] am; $buf[int64:16] cur;
+$buf[int64:64] ap; $buf[int64:8] alen; $buf[float64:8] acost; $buf[int64:128] bp; $buf[int64:16] blen; $buf[float64:16] bcost; $buf[int64:16] bn; $buf[int64:128] be; $buf[int64:16] tmp;
+$fn:"nx"(uint64 m) -> uint64 { rs <- rs * 6364136223846793005 + 1442695040888963407; $ret (rs >&s 33) % m; }
+$fn:"fold"(int64 v) { hh <- hh * 1099511628211 + (v as uint64); $ret; }
+$fn:"r6"(float64 v) -> int64 {
+    $if (v - v != 0.0) { $ret -7777777; }
+    $if (v >= 0.0) { $ret (v * 1000000.0 + 0.5) as int64; }
+    $ret (v * 1000000.0 - 0.5) as int64;
+}
+$fn:"fv"(&[float64] a, int64 n) { $var: int64 i <- 0; $while (i < n) { fold(r6(a[i as uint64])); i += 1; } $ret; }
+$fn:"mkgraph"(int64 n, int64 tries, bool directed) -> int64 {
+    $var: int64 m <- 0; $var: int64 t <- 0; $var: int64 u <- 0; $var: int64 v <- 0; $var: int64 i <- 0;
+    $while (i < n * n) { am[i as uint64] <- 0; i += 1; }
+    $while (t < tries) {
+        u <- nx(n as uint64) as int64; v <- nx(n as uint64) as int64;
+        $if (u != v && am[(u * n + v) as uint64] == 0 && (directed || am[(v * n + u) as uint64] == 0)) {
+            am[(u * n + v) as uint64] <- 1; src[m as uint64] <- u; dst[m as uint64] <- v;
+            wt[m as uint64] <- 1 + (nx(90) as int64); wn[m as uint64] <- (nx(130) as int64) - 30;
+            m += 1;
+        }
+        t += 1;
+    }
+    $ret m;
+}
+$fn:"build_case"(int64 n, int64 m, bool dr) -> int64 {
+    $var: int64 i <- 0; $var: int64 u <- 0; $var: int64 v <- 0; $var: int64 pu <- 0; $var: int64 pv <- 0;
+    $if (csr_build(n, m, src[0:64], dst[0:64], dr, off[0:16], cols[0:128]) != 0) { $ret 1; }
+    i <- 0; $while (i < n) { cur[i as uint64] <- off[i as uint64]; i += 1; }
+    i <- 0;
+    $while (i < m) {
+        u <- src[i as uint64]; v <- dst[i as uint64];
+        pu <- cur[u as uint64]; cur[u as uint64] += 1;
+        wf[pu as uint64] <- (wt[i as uint64] as float64) / 10.0; wnf[pu as uint64] <- (wn[i as uint64] as float64) / 10.0;
+        $if (!dr) { pv <- cur[v as uint64]; cur[v as uint64] += 1; wf[pv as uint64] <- (wt[i as uint64] as float64) / 10.0; wnf[pv as uint64] <- (wn[i as uint64] as float64) / 10.0; }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"pathcost"(&[int64] p, int64 len, &[float64] w) -> float64 {
+    $var: int64 e <- 0; $var: int64 s <- 0; $var: float64 x <- 0.0; $var: float64 best <- 1.0 / 0.0;
+    $while (e + 1 < len) {
+        s <- off[p[e as uint64] as uint64]; best <- 1.0 / 0.0;
+        $while (s < off[(p[e as uint64] + 1) as uint64]) { $if (cols[s as uint64] == p[(e + 1) as uint64] && w[s as uint64] < best) { best <- w[s as uint64]; } s += 1; }
+        x <- x + best; e += 1;
+    }
+    $ret x;
+}
+$fn:"c_floats"() {
+    $var: uint64 it <- 0; $var: int64 n <- 0; $var: int64 m <- 0; $var: bool dr <- false; $var: int64 i <- 0; $var: int64 c <- 0; $var: int64 s <- 0; $var: bool good <- true; $var: float64 d <- 0.0; $var: float64 fac <- 1.0; $var: int64 k <- 0;
+    hh <- 0; rs <- 500;
+    $while (it < 80) {
+        n <- 2 + (nx(7) as int64); dr <- (it % 2 == 1);
+        m <- mkgraph(n, n + (nx((2 * n) as uint64) as int64), dr);
+        $if (build_case(n, m, dr) != 0) { good <- false; }
+        fold(dijkstra_float(n, off[0:16], cols[0:128], wf[0:128], 0, dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4]));
+        fv(dist[0:16], n);
+        srcs[0] <- 0; srcs[1] <- n - 1;
+        fold(multi_source_dijkstra(n, off[0:16], cols[0:128], wf[0:128], srcs[0:2], dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4]));
+        fv(dist[0:16], n);
+        c <- dijkstra_path(n, off[0:16], cols[0:128], wf[0:128], 0, n - 1, dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4], outp[0:16]);
+        fold(c);
+        $if (c > 0) {
+            fold(r6(dist[(n - 1) as uint64]));
+            d <- pathcost(outp[0:16], c, wf[0:128]); $if (fabs(d - dist[(n - 1) as uint64]) > 0.000001) { good <- false; }
+            $var: float64 dj <- dist[(n - 1) as uint64];
+            fac <- 1.0; $if (it % 3 == 0) { fac <- 0.0; } $if (it % 3 == 1) { fac <- 0.5; }
+            i <- 0; $while (i < n) { hval[i as uint64] <- 0.0; i += 1; }
+            $if (fac > 0.0) { dijkstra_float(n, off[0:16], cols[0:128], wf[0:128], 0, dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4]); }
+            $var: fn(int64) -> float64 heur <- |int64 v| -> float64 0.0;
+            s <- a_star_path(n, off[0:16], cols[0:128], wf[0:128], 0, n - 1, heur, g[0:16], parent[0:16], key[0:16], hv[0:16], hp[0:16], sz[0:4], outp[0:16]);
+            fold(s > 0);
+            $if (s <= 0 || fabs(g[(n - 1) as uint64] - dj) > 0.000001 || fabs(pathcost(outp[0:16], s, wf[0:128]) - dj) > 0.000001) { good <- false; }
+        } $else {
+            s <- a_star_path(n, off[0:16], cols[0:128], wf[0:128], 0, n - 1, |int64 v| -> float64 0.0, g[0:16], parent[0:16], key[0:16], hv[0:16], hp[0:16], sz[0:4], outp[0:16]);
+            fold(s);
+        }
+        $if (dr) {
+            fold(bellman_ford_float(n, off[0:16], cols[0:128], wnf[0:128], 0, dist[0:16], parent[0:16]));
+            fv(dist[0:16], n);
+            c <- bellman_ford_path(n, off[0:16], cols[0:128], wnf[0:128], 0, n - 1, dist[0:16], parent[0:16], outp[0:16]);
+            fold(c);
+            $if (c > 0) { fold(r6(dist[(n - 1) as uint64])); d <- pathcost(outp[0:16], c, wnf[0:128]); $if (fabs(d - dist[(n - 1) as uint64]) > 0.000001) { good <- false; } }
+            s <- johnson_apsp(n, off[0:16], cols[0:128], wnf[0:128], hpot[0:16], wr[0:128], mat[0:100], parent[0:16], hv[0:16], hp[0:16], sz[0:4]);
+            fold(s);
+            $if (s == 0) { fv(mat[0:100], n * n); }
+        }
+        $if (n <= 8) {
+            k <- 1 + (nx(4) as int64);
+            c <- yen_k_shortest_paths(n, off[0:16], cols[0:128], wf[0:128], 0, n - 1, k, ap[0:64], alen[0:8], acost[0:8], bp[0:(n * 16) as uint64], blen[0:16], bcost[0:16], bn[0:16], be[0:128], dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4], tmp[0:16]);
+            fold(c); i <- 0; $while (i < c) { fold(r6(acost[i as uint64])); i += 1; }
+            i <- 0;
+            $while (i < c) {
+                $if (fabs(pathcost(ap[(i * n) as uint64 : (i * n + n) as uint64], alen[i as uint64], wf[0:128]) - acost[i as uint64]) > 0.000001) { good <- false; }
+                i += 1;
+            }
+        }
+        it += 1;
+    }
+    tk_check("float_graph_results_consistent", good);
+    tk_str("floatgraphs "); tk_u64(hh); tk_nl();
+    $ret;
+}
+$fn:"c_errors"() {
+    $var: float64 nan <- 0.0 / 0.0;
+    src[0] <- 0; dst[0] <- 1; src[1] <- 1; dst[1] <- 2;
+    csr_build(3, 2, src[0:64], dst[0:64], true, off[0:16], cols[0:128]);
+    wf[0] <- 1.0; wf[1] <- 2.0;
+    tk_check("dijkstra_bad_source", dijkstra_float(3, off[0:16], cols[0:128], wf[0:128], 3, dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4]) == E_GRAPH_NODE_NOT_FOUND && dijkstra_float(3, off[0:16], cols[0:128], wf[0:128], 0 - 1, dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4]) == E_GRAPH_NODE_NOT_FOUND);
+    wf[1] <- 0.0 - 2.0;
+    tk_check("dijkstra_negative", dijkstra_float(3, off[0:16], cols[0:128], wf[0:128], 0, dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4]) == ERR_GALGO_NEGATIVE_WEIGHT_EDGE);
+    wf[1] <- nan;
+    tk_check("dijkstra_nan", dijkstra_float(3, off[0:16], cols[0:128], wf[0:128], 0, dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4]) == ERR_GALGO_WEIGHT_NAN);
+    wf[1] <- 2.0;
+    tk_check("multi_source_bad_source", multi_source_dijkstra(3, off[0:16], cols[0:128], wf[0:128], srcs[0:0], dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4]) == 0);
+    srcs[0] <- 5;
+    tk_check("multi_source_range", multi_source_dijkstra(3, off[0:16], cols[0:128], wf[0:128], srcs[0:1], dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4]) == E_GRAPH_NODE_NOT_FOUND);
+    tk_check("path_errors", dijkstra_path(3, off[0:16], cols[0:128], wf[0:128], 0, 5, dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4], outp[0:16]) == E_GRAPH_NODE_NOT_FOUND && dijkstra_path(3, off[0:16], cols[0:128], wf[0:128], 2, 0, dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4], outp[0:16]) == E_GRAPH_NO_PATH);
+    tk_check("path_capacity", dijkstra_path(3, off[0:16], cols[0:128], wf[0:128], 0, 2, dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4], outp[0:2]) == ERR_GALGO_CAPACITY && dijkstra_path(3, off[0:16], cols[0:128], wf[0:128], 0, 2, dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4], outp[0:3]) == 3 && outp[0] == 0 && outp[2] == 2);
+    tk_check("astar_errors", a_star_path(3, off[0:16], cols[0:128], wf[0:128], 0, 5, |int64 v| -> float64 0.0, g[0:16], parent[0:16], key[0:16], hv[0:16], hp[0:16], sz[0:4], outp[0:16]) == E_GRAPH_NODE_NOT_FOUND && a_star_path(3, off[0:16], cols[0:128], wf[0:128], 2, 0, |int64 v| -> float64 0.0, g[0:16], parent[0:16], key[0:16], hv[0:16], hp[0:16], sz[0:4], outp[0:16]) == E_GRAPH_NO_PATH);
+    wf[0] <- 1.0; wf[1] <- 0.0 - 5.0;
+    tk_check("bellman_ford_float_negative_ok", bellman_ford_float(3, off[0:16], cols[0:128], wf[0:128], 0, dist[0:16], parent[0:16]) == 0 && dist[2] == 0.0 - 4.0 && bellman_ford_path(3, off[0:16], cols[0:128], wf[0:128], 0, 2, dist[0:16], parent[0:16], outp[0:16]) == 3);
+    tk_check("bellman_ford_float_bad_nodes", bellman_ford_float(3, off[0:16], cols[0:128], wf[0:128], 3, dist[0:16], parent[0:16]) == E_GRAPH_NODE_NOT_FOUND && bellman_ford_path(3, off[0:16], cols[0:128], wf[0:128], 0, 9, dist[0:16], parent[0:16], outp[0:16]) == E_GRAPH_NODE_NOT_FOUND && bellman_ford_path(3, off[0:16], cols[0:128], wf[0:128], 2, 0, dist[0:16], parent[0:16], outp[0:16]) == E_GRAPH_NO_PATH);
+    src[2] <- 2; dst[2] <- 0; wf[2] <- 1.0;
+    csr_build(3, 3, src[0:64], dst[0:64], true, off[0:16], cols[0:128]);
+    tk_check("negative_cycle_detected", bellman_ford_float(3, off[0:16], cols[0:128], wf[0:128], 0, dist[0:16], parent[0:16]) == E_GRAPH_NEGATIVE_CYCLE && johnson_apsp(3, off[0:16], cols[0:128], wf[0:128], hpot[0:16], wr[0:128], mat[0:100], parent[0:16], hv[0:16], hp[0:16], sz[0:4]) == E_GRAPH_NEGATIVE_CYCLE);
+    tk_check("johnson_capacity", johnson_apsp(3, off[0:16], cols[0:128], wf[0:128], hpot[0:16], wr[0:128], mat[0:8], parent[0:16], hv[0:16], hp[0:16], sz[0:4]) == ERR_GALGO_CAPACITY);
+    tk_check("yen_edge_cases", yen_k_shortest_paths(3, off[0:16], cols[0:128], wf[0:128], 0, 2, 0, ap[0:64], alen[0:8], acost[0:8], bp[0:48], blen[0:16], bcost[0:16], bn[0:16], be[0:128], dist[0:16], parent[0:16], hv[0:16], hp[0:16], sz[0:4], tmp[0:16]) == 0);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    c_floats(); c_errors();
+    $ret tk_finish();
+}

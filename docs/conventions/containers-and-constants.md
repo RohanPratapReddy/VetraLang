@@ -750,7 +750,7 @@ Pins physical frames in `$vmem.$tier2_dram` (4 KB or 2 MB hugepages) and exposes
 
 # 6A. PARAMETRIC DIFFERENTIABLE TRAINING CONTAINERS (`$param`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray`, `$ppl` / `$parampipeline`)
 
-Every deep-learning model, Transformer/LLM/MoE topology, autograd tape, distributed parameter shard, and optimizer in [`$std::dl`](../std/ml-dl/std-dl-library.md) uses Vetra's **9-member Parametric Container Family** modeled after Python's **PyTorch** and **TensorFlow / Keras** training containers:
+Every deep-learning model, Transformer/LLM/MoE topology, autograd tape, distributed parameter shard, and optimizer in [`$std::dl`](../std/ml-dl/std-deep-learning-library.md) uses Vetra's **9-member Parametric Container Family** modeled after Python's **PyTorch** and **TensorFlow / Keras** training containers:
 
 | Container | Typed Bracket Form | PyTorch / TensorFlow Counterpart | Memory Placement & Gradient / Updation Role |
 | :--- | :--- | :--- | :--- |

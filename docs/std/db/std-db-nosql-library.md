@@ -245,7 +245,7 @@ Limits: a document is at most 16 MiB (`maxBsonObjectSize`); a write batch at mos
 | `maxPoolSize`, `minPoolSize`, `maxIdleTimeMS`, `waitQueueTimeoutMS`, `maxConnecting` | 100 / 0 / none / none / 2 | pool |
 | `heartbeatFrequencyMS` | 10 000 (streaming protocol: continuous) | SDAM monitor |
 | `compressors` (`zstd`,`zlib`,`snappy`), `zlibCompressionLevel` | none | wire compression |
-| `tls`, `tlsCAFile`, `tlsCertificateKeyFile`, `tlsAllowInvalidCertificates`, `tlsInsecure` | off | TLS via [`std-ssl-tls-library.md`](../crypto/std-ssl-tls-library.md); the two `Allow/Insecure` options require `$cap_tls_insecure` and `$warn` |
+| `tls`, `tlsCAFile`, `tlsCertificateKeyFile`, `tlsAllowInvalidCertificates`, `tlsInsecure` | off | TLS via [`std-crypto-secure-transport-library.md`](../crypto/std-crypto-secure-transport-library.md); the two `Allow/Insecure` options require `$cap_tls_insecure` and `$warn` |
 | `authMechanism` (`SCRAM-SHA-256` default, `SCRAM-SHA-1`, `MONGODB-X509`, `GSSAPI`, `PLAIN`, `MONGODB-AWS`, `MONGODB-OIDC`), `authSource` | SCRAM-SHA-256 | auth |
 | `appName`, `loadBalanced`, `directConnection`, `replicaSet`, `uuidRepresentation` | none | |
 
@@ -495,7 +495,7 @@ $fn:"redis_from_url"(str url, Option[&RedisConnectionPool] connection_pool <- No
 ## 2.1 Redis: protocol, connection URL, client options
 
 - Protocols: RESP2 and RESP3 (`HELLO 3`; typed maps, sets, doubles, push messages, attributes). `protocol <- 3` enables client-side caching push (`invalidate`) and typed replies; `decode_responses` selects UTF-8 `str` vs `$buf[u8]`.
-- URL schemes: `redis://[user:pass@]host:port/db`, `rediss://` (TLS, see [`std-ssl-tls-library.md`](../crypto/std-ssl-tls-library.md)), `unix:///path/to.sock?db=0`. Valkey, KeyDB and Dragonfly speak RESP and are supported as-is (feature detection through `HELLO`/`INFO`).
+- URL schemes: `redis://[user:pass@]host:port/db`, `rediss://` (TLS, see [`std-crypto-secure-transport-library.md`](../crypto/std-crypto-secure-transport-library.md)), `unix:///path/to.sock?db=0`. Valkey, KeyDB and Dragonfly speak RESP and are supported as-is (feature detection through `HELLO`/`INFO`).
 - Auth: `AUTH password` (legacy) or `AUTH user password` (ACL, Redis 6+); `CLIENT SETNAME`/`SETINFO lib-name lib-ver` sent on connect; `socket_timeout`, `socket_connect_timeout`, `socket_keepalive`, `health_check_interval` (default 0 = off; when set, a `PING` runs if the connection idled), `retry` policy (`ExponentialBackoff(cap, base)`, retries on `ConnectionError`/`TimeoutError`), `max_connections` (default 64 here), pool exhaustion => `PoolExhausted` (8529) after `BlockingConnectionPool.timeout_secs`.
 
 ```vetra
@@ -743,7 +743,7 @@ $fn:"neo4j_custom_auth"(str principal, str credentials, str realm, str scheme) -
 
 ## 3.1 Cassandra: native protocol, consistency, LWT, paging, timestamps
 
-- Native protocol v4/v5 (default 5, falls back down to v3 on negotiation); frame compression `lz4`/`snappy`; request tracing (`trace=True` -> `ExecutionInfo.trace_id`); TLS (client + mTLS) via [`std-ssl-tls-library.md`](../crypto/std-ssl-tls-library.md). Shard-aware routing for ScyllaDB is used automatically when the server advertises `SCYLLA_SHARD_INFO` (connection per shard, `SCYLLA_NR_SHARDS`).
+- Native protocol v4/v5 (default 5, falls back down to v3 on negotiation); frame compression `lz4`/`snappy`; request tracing (`trace=True` -> `ExecutionInfo.trace_id`); TLS (client + mTLS) via [`std-crypto-secure-transport-library.md`](../crypto/std-crypto-secure-transport-library.md). Shard-aware routing for ScyllaDB is used automatically when the server advertises `SCYLLA_SHARD_INFO` (connection per shard, `SCYLLA_NR_SHARDS`).
 - **Consistency levels** (`ConsistencyLevel`): `ANY` (writes only), `ONE`, `TWO`, `THREE`, `QUORUM = floor(RF/2)+1`, `ALL`, `LOCAL_ONE`, `LOCAL_QUORUM`, `EACH_QUORUM` (writes only), `SERIAL`/`LOCAL_SERIAL` (Paxos read of LWT state). Requesting a level that cannot be met raises `Unavailable` -> `ReadConsistencyFail`/`WriteConcernError`. Read-your-writes needs `R + W > RF`.
 - **Lightweight transactions**: statements with `IF NOT EXISTS` / `IF col = value` use Paxos; result `[applied]` boolean is exposed by `CassandraResultSet::was_applied() -> bool`; `serial_consistency_level` selects `SERIAL` or `LOCAL_SERIAL`; contention => `WriteTimeout` with `write_type = CAS`.
 - **Paging**: `fetch_size` (default 5000); `paging_state` is an opaque `$buf[u8]` the caller may persist to resume (valid for the same query and keyspace only); `has_more_pages`/`fetch_next_page` are ASYNC when the next page is not buffered (`fetch_next_page_async`).

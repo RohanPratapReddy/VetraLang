@@ -1155,7 +1155,7 @@ An `Undetermined` result is a normal `planned` outcome (a stamped result of kind
 
 Reused: container errors `E8221..E8228` ([`limit-tree-container.md`](./limit-tree-container.md) section 13: `LimitRuleNotFound` E8221, `LimitDoesNotExist` E8222, `LimitCatalogCorruptError` E8228) are *tree-lookup* errors and are carried unchanged inside `LimErrorDetail`; regex `E9290..E9299` (carried inside `LstMatchError`); derivative-engine `E6130..E6159` when a derivative hand-off fails. The LST's own errors use the assigned block **`E16011..E16018`** (the integral engine owns `E16001..E16008`; no overlap).
 
-> **PENDING CONVENTION**: `LimError` -> `E16011..E16018` has no registry row yet; it must be added to `std-errors-and-exceptions-library.md` when this engine is adopted.
+> **PENDING CONVENTION**: `LimError` -> `E16011..E16018` has no registry row yet; it must be added to `std-errors-library.md` when this engine is adopted.
 
 ```vetra
 @error_band("E16011..E16018")

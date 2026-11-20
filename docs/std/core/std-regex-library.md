@@ -357,7 +357,7 @@ $class: "PatternSet" {
     $fn:"len"() -> u64;
 }
 ```
-Implemented as one multi-pattern DFA (shared prefix literals through Aho-Corasick, [`std-algo-library.md`](std-algo-library.md) section 5): cost is `O(n)` independent of the number of patterns for the literal-prefix part, `O(n * k_active)` for the rest. It reports *which* patterns matched, not where; use `Pattern.search` on the selected patterns for spans (the `RegexSet` + re-match idiom of Rust).
+Implemented as one multi-pattern DFA (shared prefix literals through Aho-Corasick, [`std-algorithms-library.md`](std-algorithms-library.md) section 5): cost is `O(n)` independent of the number of patterns for the literal-prefix part, `O(n * k_active)` for the rest. It reports *which* patterns matched, not where; use `Pattern.search` on the selected patterns for spans (the `RegexSet` + re-match idiom of Rust).
 
 ## 5.3 Replacement templates
 

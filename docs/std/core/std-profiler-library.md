@@ -5,7 +5,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_...`.
 - **NOTE (see also)**: assertions on performance inside tests (instruction/allocation budgets, `perf` tag, `bench::measure`) are in [`std-testing-library.md`](std-testing-library.md) Section 12; the tracer that shares this library's span ring and `ChromeTrace` exporter (`$@ Snoop`, `TraceSession`) is [`std-debug-library.md`](std-debug-library.md) Section 6.
-- **NOTE (round 2)**: struct fields now use the conventions form `type name;` (the earlier `$name: type;` spelling made field names look like keywords) and enum members are qualified with `::`. Errors are the typed `$enum` [`ProfilerError`](#151-error-enum-profilererror-e11000e11005) (`E11000..E11005`); the legacy ordinals `ERR_PROF_001`..`ERR_PROF_006` (still quoted by the CLI document) survive as the mapping table of 15.1. The `$dec` decorator form and `$@` application form are those of [`std-decorators-library.md`](std-decorators-library.md) (gap `R2-C5-07`).
+- **NOTE (round 2)**: struct fields now use the conventions form `type name;` (the earlier `$name: type;` spelling made field names look like keywords) and enum members are qualified with `::`. Errors are the typed `$enum` [`ProfilerError`](#151-error-enum-profilererror-e11000e11005) (`E11000..E11005`); the legacy ordinals `ERR_PROF_001`..`ERR_PROF_006` (still quoted by the CLI document) survive as the mapping table of 15.1. The `$dec` decorator form and `$@` application form are those of [`std-higher-order-functions-library.md`](std-higher-order-functions-library.md) (gap `R2-C5-07`).
 - **NOTE (see also, round 13)**: the sibling [`std-profiling-and-inspection-library.md`](std-profiling-and-inspection-library.md) extends this library without redefining it: sampling versus deterministic tracing with measured evidence, wall-clock and async-aware attribution, **line-level** CPU/memory/copy-volume attribution, the native-code and GPU split, **attach** to a running PID, allocation **tracebacks** and peak attribution, the byte-level export formats (speedscope, pprof, Chrome trace, callgrind) and the quick in-code helpers (`time_it`, `traced_memory`). Its errors are `ProfInspectError` (`E14530..E14549`); this library's `ProfilerError` (`E11000..E11005`) is reused there.
 
 ## Table of contents
@@ -512,7 +512,7 @@ $fn:"export_report"(FullProfileBundle bundle, ReportFormat fmt, string path) -> 
 
 # 10. BUILT-IN `$@` PROFILER DECORATORS (`$dec` FROM `$std::decorators`)
 
-Built directly using the flat `$dec` convention from [`std-decorators-library.md`](std-decorators-library.md), every profiler capability attaches effortlessly via `$@` above **any** function, routine, class, struct, container, pipeline, state machine, or usage block:
+Built directly using the flat `$dec` convention from [`std-higher-order-functions-library.md`](std-higher-order-functions-library.md), every profiler capability attaches effortlessly via `$@` above **any** function, routine, class, struct, container, pipeline, state machine, or usage block:
 
 ```vetra
 $dec: "Profile"(bool cpu <- true, bool gpu <- true, bool mem <- true) for [Function, Routine, Class, Pipeline, StateMachine, UsageBlock] {
@@ -615,7 +615,7 @@ $fn:"hybrid_matrix_kernel"(Arr[float32:65536] a, Arr[float32:65536] b) -> float3
 
 # 11A. DEEP LEARNING TRACE PROFILER, FLOP COUNTER & TENSORBOARD SUMMARY WRITER (`$std::profiler::dl`)
 
-Provides complete **`torch.profiler` (`ProfilerActivity`, `schedule`, `record_function`, `FlopCounterMode`)** and **`tf.summary` / `torch.utils.tensorboard.SummaryWriter`** parity integrated cleanly with [`$std::dl`](../ml-dl/std-dl-library.md):
+Provides complete **`torch.profiler` (`ProfilerActivity`, `schedule`, `record_function`, `FlopCounterMode`)** and **`tf.summary` / `torch.utils.tensorboard.SummaryWriter`** parity integrated cleanly with [`$std::dl`](../ml-dl/std-deep-learning-library.md):
 
 ```vetra
 $enum: ProfilerActivity { CPU, CUDA, XPU, MTIA }

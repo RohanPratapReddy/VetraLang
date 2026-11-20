@@ -1,6 +1,6 @@
 # VECTOR INDEX LIBRARY ($std::db::vector_index)
 
-- **NOTE**: One function module for vector similarity search. Source libraries merged: faiss-cpu and faiss-gpu (`IndexFlatL2`, `IndexFlatIP`), hnswlib, usearch, chromadb, qdrant-client, pymilvus, weaviate-client, pinecone, lancedb, pgvector, elasticsearch and opensearch-py `knn`, Rust and Go vector crates. Embedding models are `std-ml-library.md` and `std-dl-library.md`; remote service clients are `std-net-library.md`.
+- **NOTE**: One function module for vector similarity search. Source libraries merged: faiss-cpu and faiss-gpu (`IndexFlatL2`, `IndexFlatIP`), hnswlib, usearch, chromadb, qdrant-client, pymilvus, weaviate-client, pinecone, lancedb, pgvector, elasticsearch and opensearch-py `knn`, Rust and Go vector crates. Embedding models are `std-machine-learning-library.md` and `std-deep-learning-library.md`; remote service clients are `std-net-library.md`.
 - **NOTE**: Snake_case, no brand names in identifiers. Pure `COMPUTE`. Vectors are int64 here (scale floating point embeddings first; quantized embeddings are integers anyway).
 
 ## 1. Purpose and internals

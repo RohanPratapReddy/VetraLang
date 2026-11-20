@@ -1,0 +1,165 @@
+$lang: 1;
+# range_tree.vtra : range query structures of std-algorithms-library 4.2 and 4.3 over caller slices (nothing allocates). Indices are zero based, ranges half open [l, r).
+#   Fenwick tree over words (sums wrap modulo 2^64, so signed deltas given as two's complement work): algo_fenwick_init(&[uint64] t), algo_fenwick_add(&[uint64] t, uint64 i, uint64 delta) -> int64,
+#     algo_fenwick_prefix(&[uint64] t, uint64 i) -> uint64 (sum of [0, i)), algo_fenwick_range(&[uint64] t, uint64 l, uint64 r) -> uint64,
+#     algo_fenwick_find(&[uint64] t, uint64 target) -> uint64 (the smallest i with prefix(i + 1) >= target, t.len when none; non negative deltas)
+#   Sparse table for minima: algo_sparse_levels(uint64 n) -> uint64, algo_sparse_build_min(&[uint64] s, &[uint64] table) -> int64 (table holds levels * n words), algo_sparse_query_min(&[uint64] table, uint64 n, uint64 l, uint64 r, &uint64 out) -> int64
+#   Segment tree, iterative bottom up, point update and range query, operation op: 0 sum, 1 minimum, 2 maximum (tree holds 2 * n words):
+#     algo_segtree_build(&[uint64] s, &[uint64] tree, uint64 op) -> int64, algo_segtree_update(&[uint64] tree, uint64 n, uint64 i, uint64 v, uint64 op) -> int64,
+#     algo_segtree_query(&[uint64] tree, uint64 n, uint64 l, uint64 r, uint64 op, &uint64 out) -> int64
+$import: ./errors;
+
+$fn:"algo_fenwick_init"(&[uint64] t) {
+    $var: uint64 i <- 0;
+    $while (i < t.len) { t[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"algo_fenwick_add"(&[uint64] t, uint64 i, uint64 delta) -> int64 {
+    $var: uint64 k <- i + 1;
+    $if (i >= t.len) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    $while (k <= t.len) {
+        t[k - 1] += delta;
+        k += k & (0 - k);
+    }
+    $ret ALGO_OK;
+}
+
+$fn:"algo_fenwick_prefix"(&[uint64] t, uint64 i) -> uint64 {
+    $var: uint64 k <- i;
+    $var: uint64 sum <- 0;
+    $if (k > t.len) { k <- t.len; }
+    $while (k > 0) {
+        sum += t[k - 1];
+        k -= k & (0 - k);
+    }
+    $ret sum;
+}
+
+$fn:"algo_fenwick_range"(&[uint64] t, uint64 l, uint64 r) -> uint64 {
+    $if (r <= l) { $ret 0; }
+    $ret algo_fenwick_prefix(t, r) - algo_fenwick_prefix(t, l);
+}
+
+$fn:"algo_fenwick_find"(&[uint64] t, uint64 target) -> uint64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 step <- 1;
+    $var: uint64 rem <- target;
+    $if (target == 0) { $ret 0; }
+    $while (step * 2 <= t.len) { step *= 2; }
+    $while (step > 0) {
+        $if (pos + step <= t.len) {
+            $if (t[pos + step - 1] < rem) {
+                pos += step;
+                rem -= t[pos - 1];
+            }
+        }
+        step <- step >&s 1;
+    }
+    $ret pos;
+}
+
+$fn:"algo_sparse_levels"(uint64 n) -> uint64 {
+    $var: uint64 l <- 1;
+    $var: uint64 w <- 1;
+    $if (n == 0) { $ret 0; }
+    $while (w * 2 <= n) { w *= 2; l += 1; }
+    $ret l;
+}
+
+$fn:"algo_sparse_build_min"(&[uint64] s, &[uint64] table) -> int64 {
+    $var: uint64 n <- s.len;
+    $var: uint64 levels <- algo_sparse_levels(n);
+    $var: uint64 k <- 1;
+    $var: uint64 i <- 0;
+    $var: uint64 half <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $if (n == 0) { $ret ALGO_E_EMPTY_INPUT; }
+    $if (table.len < levels * n) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    i <- 0;
+    $while (i < n) { table[i] <- s[i]; i += 1; }
+    $while (k < levels) {
+        half <- 1 <&s (k - 1);
+        i <- 0;
+        $while (i + half * 2 <= n) {
+            x <- table[(k - 1) * n + i];
+            y <- table[(k - 1) * n + i + half];
+            $if (y < x) { x <- y; }
+            table[k * n + i] <- x;
+            i += 1;
+        }
+        k += 1;
+    }
+    $ret ALGO_OK;
+}
+
+$fn:"algo_sparse_query_min"(&[uint64] table, uint64 n, uint64 l, uint64 r, &uint64 out) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 w <- 1;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $if (l >= r || r > n) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    $while (w * 2 <= r - l) { w *= 2; k += 1; }
+    $if (table.len < (k + 1) * n) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    x <- table[k * n + l];
+    y <- table[k * n + r - w];
+    $if (y < x) { x <- y; }
+    *out <- x;
+    $ret ALGO_OK;
+}
+
+$fn:"algo_segtree_id"(uint64 op) -> uint64 {
+    $if (op == 1) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret 0;
+}
+
+$fn:"algo_segtree_join"(uint64 a, uint64 b, uint64 op) -> uint64 {
+    $if (op == 0) { $ret a + b; }
+    $if (op == 1) { $if (b < a) { $ret b; } $ret a; }
+    $if (b > a) { $ret b; }
+    $ret a;
+}
+
+$fn:"algo_segtree_build"(&[uint64] s, &[uint64] tree, uint64 op) -> int64 {
+    $var: uint64 n <- s.len;
+    $var: uint64 i <- 0;
+    $if (op > 2) { $ret ALGO_E_INVALID_ARGUMENT; }
+    $if (tree.len < n * 2) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    $while (i < n) { tree[n + i] <- s[i]; i += 1; }
+    i <- n;
+    $while (i > 1) {
+        i -= 1;
+        tree[i] <- algo_segtree_join(tree[i * 2], tree[i * 2 + 1], op);
+    }
+    $ret ALGO_OK;
+}
+
+$fn:"algo_segtree_update"(&[uint64] tree, uint64 n, uint64 i, uint64 v, uint64 op) -> int64 {
+    $var: uint64 p <- 0;
+    $if (op > 2) { $ret ALGO_E_INVALID_ARGUMENT; }
+    $if (i >= n || tree.len < n * 2) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    p <- n + i;
+    tree[p] <- v;
+    $while (p > 1) {
+        p <- p >&s 1;
+        tree[p] <- algo_segtree_join(tree[p * 2], tree[p * 2 + 1], op);
+    }
+    $ret ALGO_OK;
+}
+
+$fn:"algo_segtree_query"(&[uint64] tree, uint64 n, uint64 l, uint64 r, uint64 op, &uint64 out) -> int64 {
+    $var: uint64 lo <- l + n;
+    $var: uint64 hi <- r + n;
+    $var: uint64 acc <- algo_segtree_id(op);
+    $if (op > 2) { $ret ALGO_E_INVALID_ARGUMENT; }
+    $if (l > r || r > n || tree.len < n * 2) { $ret ALGO_E_RANGE_OUT_OF_BOUNDS; }
+    $while (lo < hi) {
+        $if ((lo & 1) == 1) { acc <- algo_segtree_join(acc, tree[lo], op); lo += 1; }
+        $if ((hi & 1) == 1) { hi -= 1; acc <- algo_segtree_join(acc, tree[hi], op); }
+        lo <- lo >&s 1;
+        hi <- hi >&s 1;
+    }
+    *out <- acc;
+    $ret ALGO_OK;
+}

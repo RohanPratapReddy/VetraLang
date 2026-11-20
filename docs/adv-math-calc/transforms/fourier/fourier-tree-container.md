@@ -1,6 +1,6 @@
 # FOURIER TREE CONTAINER — `FourierTree` (`$std::tree::fourier`) : A FROZEN, ASYNC-ACCESSIBLE FOURIER-RULE TREE OVER THE ENTIRE `fourier-transforms.md` CATALOG
 
-- **NOTE**: New **sub-namespace member** `$std::tree::fourier` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::grad` and `$std::tree::integral`, adding an **11th tree family: Fourier-transform rule trees**.
+- **NOTE**: New **sub-namespace member** `$std::tree::fourier` of the **`std-graph-tree`** package ([`std-data-structures-library.md`](../graphs/std-data-structures-library.md), `$default` scope). It follows the same container conventions as `$std::tree::grad` and `$std::tree::integral`, adding an **11th tree family: Fourier-transform rule trees**.
 - **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of Fourier transform rules and spectral pairs**. Its leaves are **exactly the 1693 entries** of [`fourier-transforms.md`](./fourier-transforms.md) (1350 table rows + 343 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the symbolic Fourier/spectral solver, `$std::signals`, `$std::advmath`, spectral PDE solvers, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`).

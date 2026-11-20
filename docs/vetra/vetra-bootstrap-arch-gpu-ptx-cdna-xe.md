@@ -293,7 +293,7 @@ Shared memory has **32 banks, 4-byte wide** (bank = `(byte_address / 4) % 32`); 
 
 ## 1.8 Multi-GPU Transport Facts: NVLink, NVLS `multimem`, GPUDirect RDMA and NCCL Wire Protocols
 
-Status: **not run on the host** (no GPU, no NIC); facts are those of the PTX ISA, the CUDA driver API and the NCCL documentation, re-stated and corrected from an informal source. Design-level use (cost formulas, algorithm choice, FSDP/MoE pipelines): [`../engines/tensor-engine.md`](../engines/tensor-engine.md) Sections 9.6-9.8; collective API: [`../std/ml-dl/std-dl-distributed-compiler-deploy-library.md`](../std/ml-dl/std-dl-distributed-compiler-deploy-library.md) Section 1.1.
+Status: **not run on the host** (no GPU, no NIC); facts are those of the PTX ISA, the CUDA driver API and the NCCL documentation, re-stated and corrected from an informal source. Design-level use (cost formulas, algorithm choice, FSDP/MoE pipelines): [`../engines/tensor-engine.md`](../engines/tensor-engine.md) Sections 9.6-9.8; collective API: [`../std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) Section 1.1.
 
 | Path | Mechanism | Fact / correction |
 | :--- | :--- | :--- |

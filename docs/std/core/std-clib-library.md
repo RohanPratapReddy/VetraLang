@@ -559,7 +559,7 @@ $enum: ClibErrorKind : u16 {
 | `ERR_CLIB_012` | `ERR_CLIB_SIGNAL_INVALID` | `c_raise` with unsupported signal number |
 | (new) | `ERR_CLIB_INVALID_MODE` ... `ERR_CLIB_BAD_COMPARATOR` | see enum comments |
 
-Slots are exhausted at `E14439`; further variants require a registry extension. The `ERR_CLIB_NNN` ordinals are names only (error document Section 8.9). Domain faults that C leaves undefined (`c_div` by zero, `c_abs(INT32_MIN)`, `c_memcpy` overlap, `<ctype>` out-of-domain arguments, unterminated strings, `c_free` of a foreign pointer) carry **no registry code**: they are `$panic`s in the debug profile (division by zero follows the language integer-division trap, gap `R2-A6-09`) and have defined wrapping/clamped results in `$release`. `Errc::EDOM`/`ERANGE` of [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) remain the errno-mirroring codes for `c_errno()` values.
+Slots are exhausted at `E14439`; further variants require a registry extension. The `ERR_CLIB_NNN` ordinals are names only (error document Section 8.9). Domain faults that C leaves undefined (`c_div` by zero, `c_abs(INT32_MIN)`, `c_memcpy` overlap, `<ctype>` out-of-domain arguments, unterminated strings, `c_free` of a foreign pointer) carry **no registry code**: they are `$panic`s in the debug profile (division by zero follows the language integer-division trap, gap `R2-A6-09`) and have defined wrapping/clamped results in `$release`. `Errc::EDOM`/`ERANGE` of [`std-errors-library.md`](std-errors-library.md) remain the errno-mirroring codes for `c_errno()` values.
 
 ## 7.3 Deliberately Omitted C APIs
 
@@ -962,7 +962,7 @@ The Linux numbers of the rows above are those of Section 9.2 of `std-io-library.
 | `<stdarg.h>` | BRIDGED (types) | `VaList`, `*args` | `*args` packs | `va_copy` on a foreign `va_list` |
 | `<stdbit.h>`, `<stdckdint.h>` | BRIDGED (8) | `stdc_*` generic forms, `ckd_*` | `checked_add` of `$std::num` | on glibc the exported symbols are type-suffixed (`stdc_leading_zeros_uc/us/ui/ul/ull`, verified, `GLIBC_2.39`) and the generic name is a header macro, so the generic `[T]` form lowers to the suffixed call or, better, the inline `lzcnt`/`tzcnt`/`popcnt` of the target |
 | `<inttypes.h>` | BRIDGED (types) | `imaxabs`, `strtoimax` | typed format engine | `PRI*`/`SCN*` macros, `imaxdiv` (use `c_lldiv`) |
-| `<errno.h>`, `<assert.h>` | BRIDGED (3.4) | `c_errno`, `c_set_errno`, `c_assert` | `ErrorCode`, `Errc`, `last_os_error()` ([`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) 5.3) | the global `errno` lvalue; per-OS capture in 13.6 |
+| `<errno.h>`, `<assert.h>` | BRIDGED (3.4) | `c_errno`, `c_set_errno`, `c_assert` | `ErrorCode`, `Errc`, `last_os_error()` ([`std-errors-library.md`](std-errors-library.md) 5.3) | the global `errno` lvalue; per-OS capture in 13.6 |
 | `<unistd.h>`, `<fcntl.h>`, `<sys/stat.h>`, `<dirent.h>` | MAPPED | none | [`std-fs-library.md`](std-fs-library.md), [`std-io-library.md`](std-io-library.md) | `fork`/`vfork` (use `Command::spawn`) |
 | `<sys/mman.h>` | MAPPED | none | `MmapRegion`, `vmem_protect` | `brk`, `sbrk` (legacy, absent from POSIX.1-2008; heap growth is the allocator's business, 13.3) |
 | `<sys/socket.h>`, `<netdb.h>`, `<poll.h>`, `<sys/epoll.h>` | MAPPED | none | `$std::net`; `DefaultSelector` (`epoll` on Linux, `kqueue` on BSD and macOS, IOCP on Windows) | `epoll_*` is Linux-only, not POSIX |
@@ -1018,7 +1018,7 @@ The raw system-call forms of heap growth (`brk` returns the new break and **neve
 
 ## 13.4 `setjmp` / `longjmp`: decision
 
-**Decision (normative)**: `<setjmp.h>` is **not supported** by `$std::clib`: no `c_setjmp`, `c_longjmp`, `c_sigsetjmp`, `jmp_buf` type, and no `$extern: "C"` declaration of them may be bound to Vetra code. This matches [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) (its "not provided" list names `setjmp`/`longjmp`; error handling is zero-`setjmp`: DWARF `.eh_frame` / Windows SEH), [`std-exceptions-library.md`](std-exceptions-library.md) and [`translational-engine.md`](../../engines/translational-engine.md) (`longjmp` out of a callback is `ERR-FFI-001`). Reasons, each checked:
+**Decision (normative)**: `<setjmp.h>` is **not supported** by `$std::clib`: no `c_setjmp`, `c_longjmp`, `c_sigsetjmp`, `jmp_buf` type, and no `$extern: "C"` declaration of them may be bound to Vetra code. This matches [`std-errors-library.md`](std-errors-library.md) (its "not provided" list names `setjmp`/`longjmp`; error handling is zero-`setjmp`: DWARF `.eh_frame` / Windows SEH), [`std-errors-library.md`](std-errors-library.md) and [`translational-engine.md`](../../engines/translational-engine.md) (`longjmp` out of a callback is `ERR-FFI-001`). Reasons, each checked:
 
 | Reason | Detail |
 | :--- | :--- |
@@ -1058,7 +1058,7 @@ Kernel side on Linux (verified): an uncontended lock is one `lock cmpxchg` of th
 
 ## 13.6 `errno` per OS
 
-Vetra code never reads a global `errno`: the foreign-call shim captures the failure channel of each foreign function **at the call edge**, inside the same OS thread, before the routine can migrate (section 3.4, [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) 5.3). The shim must therefore know *where* each OS keeps the value:
+Vetra code never reads a global `errno`: the foreign-call shim captures the failure channel of each foreign function **at the call edge**, inside the same OS thread, before the routine can migrate (section 3.4, [`std-errors-library.md`](std-errors-library.md) 5.3). The shim must therefore know *where* each OS keeps the value:
 
 | OS / libc | Per-thread error location | Access | Numbering |
 | :--- | :--- | :--- | :--- |

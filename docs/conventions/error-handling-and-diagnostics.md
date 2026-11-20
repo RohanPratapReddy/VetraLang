@@ -1,7 +1,7 @@
 # END-TO-END ERROR HANDLING, DIAGNOSTICS & PANICS SPECIFICATION
 
 - **NOTE**: This specification defines the complete error handling conventions, algebraic result/option types, panic/recover subsystems, diagnostic compiler formatting, and zero-cost stack unwinding mechanics of **Vetra**.
-- **NOTE**: For the full Standard Library API surface covering `Result`/`Option`/`Expected`, standard exceptions, POSIX/`Errc`, hardware traps, resilience combinators, `$@` error decorators, and custom error/exception authoring, see [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) (`$std::errors`), and for CPU hardware/software/customizable interrupts (`#DE`, `#PF`, `#GP`, `#UD`, `#AC`, `IsrErrorBridge`, `InterruptError` `E8201..E8218`), see [`std-interrupts-library.md`](../std/systems/std-interrupts-library.md) (`$std::interrupts`).
+- **NOTE**: For the full Standard Library API surface covering `Result`/`Option`/`Expected`, standard exceptions, POSIX/`Errc`, hardware traps, resilience combinators, `$@` error decorators, and custom error/exception authoring, see [`std-errors-library.md`](../std/core/std-errors-library.md) (`$std::errors`), and for CPU hardware/software/customizable interrupts (`#DE`, `#PF`, `#GP`, `#UD`, `#AC`, `IsrErrorBridge`, `InterruptError` `E8201..E8218`), see [`std-interrupts-library.md`](../std/systems/std-interrupts-library.md) (`$std::interrupts`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 dunder diagnostics (`E0801`–`E0810`, including `E_DUNDER_LENGTH_EXCEEDED`, `E_UNREGISTERED_DUNDER`, `E_FORBIDDEN_DOLLAR_UNDER_INHERIT`, and `E_FORBIDDEN_UNDER_DOLLAR_OBJECT_CALL`) are detailed in [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -68,7 +68,7 @@ match (opt_sensor){
 ```
 ## 1.4 Combinator Contract (Language-Level; Signatures Are Normative in `$std::errors`)
 
-The complete method set of `Result[T, E]` and `Option[T]` is declared in [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) Section 3; this table fixes the **semantics every implementation must satisfy** and maps it to the upstream vocabularies. All of these are pure value operations: execution class **inline / non-blocking** (no gate, no allocation, no `$handle`); closures passed in are ordinary `$fn` values and may themselves be `ASYNC` only when the method is called inside an `$async` context.
+The complete method set of `Result[T, E]` and `Option[T]` is declared in [`std-errors-library.md`](../std/core/std-errors-library.md) Section 3; this table fixes the **semantics every implementation must satisfy** and maps it to the upstream vocabularies. All of these are pure value operations: execution class **inline / non-blocking** (no gate, no allocation, no `$handle`); closures passed in are ordinary `$fn` values and may themselves be `ASYNC` only when the method is called inside an `$async` context.
 
 | Vetra | Semantics (invariants) | Rust | C++23 `std::expected` / `optional` | Java | Python |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -292,7 +292,7 @@ $handle: "h_worker" <- $async $fn:"worker_job"(){
 5. Panics never cross an `$async` boundary silently: the `$handle[T]` of a panicked async routine reports `Err(PanicPayload)` to its awaiter (Section 6.3).
 6. FFI boundaries abort (`ERR-FFI-001`, Section 7.2 rule 6) unless the import is declared `unwind`.
 
-> **PENDING CONVENTION (R2-A3-13)**: `$panic_with`, `resume_unwind`, `AssertUnwindSafe`, `@unwind_safe`, `PoisonError`/`ParkingMutex` and `$std::except::panicking()` are proposed names; `set_panic_hook`, `catch_unwind` and `PanicPayload` already exist in [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) Section 6.
+> **PENDING CONVENTION (R2-A3-13)**: `$panic_with`, `resume_unwind`, `AssertUnwindSafe`, `@unwind_safe`, `PoisonError`/`ParkingMutex` and `$std::except::panicking()` are proposed names; `set_panic_hook`, `catch_unwind` and `PanicPayload` already exist in [`std-errors-library.md`](../std/core/std-errors-library.md) Section 6.
 
 ```vetra
 $fn:"run_plugin"(&Plugin p, &Request req) -> Result[Response, PluginFailure] {
@@ -388,7 +388,7 @@ The complete numeric registry (master bands, owners, per-library blocks, the `@e
 - **`E0819`–`E0999`**: Reserved (lexical/dunder growth). `E0999` is a range end only.
 - **`E1000`–`E1999`**: Type mismatches, invalid scalar widths, and conversion errors (`E1042` implicit narrowing, `E1043` `E_ARRAY_REPEAT_NOT_COPY` non-Copy `[value; N]` repeat value that is not a callable, `E1044` `E_ARRAY_TOO_LARGE` `N * sizeof(T)` over the target maximum object size, `E1488` RTTI disabled). **`E1100`–`E1119`** are the error-band diagnostics `ERR_BAND_*` (Section 8.5).
 - **`E2000`–`E2999`**: Borrow-checker violations, lifetime misalignments, and aliasing conflicts (`E2104` use after channel handoff, `E2105` `E_LAMBDA_ESCAPE_WITHOUT_MOVE` escaping lambda without `$move`, `E2106` `E_CSLF_REF_OUTLIVES_INSTANCE` a `&$cslf` return that would outlive its instance).
-- **`E3000`–`E3999`**: Concurrency errors, thread binding faults, and pipeline stage stalls (`E3000`–`E3799`; proposed `E3001` `InvalidMemoryOrder`, `E3002` `DataRaceViolation`, see the pending convention `R2-A1-19`); **`E3800`–`E3839`** is the generics/template diagnostics slot (`GenericsError`, the `ERR_GEN_*` family of [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md) Section 14.2, Section 8.4); `E3840`–`E3999` are free compile-time growth.
+- **`E3000`–`E3999`**: Concurrency errors, thread binding faults, and pipeline stage stalls (`E3000`–`E3799`; proposed `E3001` `InvalidMemoryOrder`, `E3002` `DataRaceViolation`, see the pending convention `R2-A1-19`); **`E3800`–`E3839`** is the generics/template diagnostics slot (`GenericsError`, the `ERR_GEN_*` family of [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md) Section 24.2, Section 8.4); `E3840`–`E3999` are free compile-time growth.
 - **`E4000`–`E4999`**: State machine invalid transition guards and missing state `$struct` registrations.
 - **`E5000`–`E5999`**: Hardware architecture unsupported opcodes and memory tier violations.
 - **`E6000`–`E6499`**: Parametric Training Container (`$std::dl`) & `$ppl` / `$parampipeline` differentiable graph violations (`E6001` `ERR_NON_PARAMETRIC_GRAD_CONTAINER` / `NonParametricContainerError` on non-parametric grad targets; `E6002` `ERR_PPL_NON_STATIC_CONTAINER` / `PplStaticViolationError` on mutable non-parametric capture inside `$ppl`; `E6003` `ERR_PPL_GRADIENT_PATH_CUT` / `GradientPathCutError` when a severed VJP/tape path is detected in `$ppl`; `E6004` `ERR_PPL_ML_DL_LANE_COLLISION` / `PplMlDlCollisionError` when `ml::*` and `dl::*` expert slots, `$pdict` keys, or `$pl`/`$ppl` schedulers collide inside `$ppl`; `E6005` `ERR_PPL_UNFROZEN_ML_ESTIMATOR` / `UnfrozenMlInPplError` when an unfitted or unfrozen mutable `$std::ml` estimator enters a `$ppl` stage; `E6006` `ERR_GRAD_OVERFLOW_NAN` / `GradientOverflowNanError` when exploding/FP16-overflow `NaN`/`Inf` gradients trigger `WeightsUpdateEngine` quarantine; `E6007` `ERR_SYNTHETIC_GRAD_DIVERGENCE` / `SyntheticGradDivergenceError` when a `DNI` critic's bootstrap MSE exceeds safety bounds — see [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md)). The `DlError` enum (`@error_band("E6001..E6099")`) numbers its twelve variants sequentially `E6001`–`E6012`; `E6008`–`E6012` are the five legacy PascalCase variants after `ERR_SYNTHETIC_GRAD_DIVERGENCE` (`E6007`).
@@ -402,8 +402,8 @@ The complete numeric registry (master bands, owners, per-library blocks, the `@e
 - **`E8000`–`E8099`**: Database, PEP 249 DB-API 2.0, ORM/ODM & NoSQL/KV/Graph Driver Violations (`$std::db` / `$std::sqlalchemy` / `$std::orm` / `$std::nosql` — PEP 249 `E8001`–`E8010`: `DbWarning`, `DbError`, `DbInterfaceError`, `DbDatabaseError`, `DbDataError`, `DbOperationalError`, `DbIntegrityError`, `DbInternalError`, `DbProgrammingError`, `DbNotSupportedError`; ORM `E8011`–`E8014`: `StaleDataError`, `NoResultFound`, `MultipleResultsFound`, `ObjectDeletedError`; NoSQL/KV/Graph `E8015`–`E8022`: `PyMongoError`, `BulkWriteError`, `DuplicateKeyError`, `RedisError`, `WatchError`, `RedisLockError`, `CassandraNoHostAvailable`, `Neo4jError`). Enum slots `E8030`–`E8069` (`DbErrorKind`, `SqlAlchemyError`).
 - **`E8100`–`E8199`**: Graphs, trees, constraints, and store formats (`$std::graph` / `$std::tree`) — `E8101`–`E8116`: `GraphError`, `NetworkXNoPath`, `NetworkXUnfeasible`, `NetworkXNoCycle`, `NodeNotFound`, `EdgeNotFound`, `AmbiguousSolution`, `CycleDetectedError`, `NegativeCycleError`, `TreeBalanceViolation`, `HeapUnderflowError`, `DisjointSetOutOfBounds`, `MerkleProofVerificationError`, `NonPlanarGraphError`, `GraphFormatParseError`, `TreeSerializationError`.
 - **`E8200`–`E8299`**: Interrupts, traps, and hardware faults — `InterruptError` `E8201`–`E8218` ([`std-interrupts-library.md`](../std/systems/std-interrupts-library.md)); `E8230`–`E8239` reserved for async-plan names.
-- **`E8300`–`E8399`**: `$vmem` safety, `__vetragot__`, ECC and checkpoint faults `E8301`–`E8317` (Section 8.6) and the `VmemErrc` slot `E8320`–`E8339` ([`memory-safety.md`](../engines/memory-safety.md), [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) Section 14).
-- **`E8400`–`E8499`**: DataLoader, TensorData, and sharding errors `E8401`–`E8408` ([`std-dataloader-and-tensordata-library.md`](../std/ml-dl/std-dataloader-and-tensordata-library.md)).
+- **`E8300`–`E8399`**: `$vmem` safety, `__vetragot__`, ECC and checkpoint faults `E8301`–`E8317` (Section 8.6) and the `VmemErrc` slot `E8320`–`E8339` ([`memory-safety.md`](../engines/memory-safety.md), [`std-errors-library.md`](../std/core/std-errors-library.md) Section 14).
+- **`E8400`–`E8499`**: DataLoader, TensorData, and sharding errors `E8401`–`E8408` ([`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md)).
 - **`E8500`–`E8599`**: ORM, NoSQL, and dataframe enums (DB family overflow).
 - **`E8600`–`E8899`**: File formats, serialization, archives, and codecs (`$std::file`) — enum slots only.
 - **`E8900`–`E8999`**: Reserved. `E8999` is a range end only.
@@ -736,7 +736,7 @@ Worker pools use supervision trees (Erlang/OTP, Akka vocabulary) expressed with 
 | `rest_for_one` | restart failed worker and all started after it | same | ordered dependencies |
 | `escalate` | propagate failure to the parent supervisor | n/a | unrecoverable subsystem fault |
 
-If a worker exceeds `max_restarts` within `period` (default `5` per `10 s`) the supervisor itself fails with `escalate`; at the root this ends the process with exit `101`. Failed task descriptors always go to `$tc.dead_letter_ch` with the diagnostic snapshot, so no job is lost silently. The FSM that implements this is `supervisor_worker_recovery_fsm` in [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) Section 10.3; resilience combinators (`Retry` with backoff + jitter, `CircuitBreaker`, `Bulkhead`) are in its Section 8.2.
+If a worker exceeds `max_restarts` within `period` (default `5` per `10 s`) the supervisor itself fails with `escalate`; at the root this ends the process with exit `101`. Failed task descriptors always go to `$tc.dead_letter_ch` with the diagnostic snapshot, so no job is lost silently. The FSM that implements this is `supervisor_worker_recovery_fsm` in [`std-errors-library.md`](../std/core/std-errors-library.md) Section 10.3; resilience combinators (`Retry` with backoff + jitter, `CircuitBreaker`, `Bulkhead`) are in its Section 8.2.
 
 > **PENDING CONVENTION (R2-A3-18)**: the strategy names and `max_restarts`/`period` keys are proposed spellings of the existing supervisor FSM configuration.
 
@@ -828,7 +828,7 @@ $fn:"read_port"(str config_path) -> Result[uint16, ConfigError] {
 | `setjmp` / `longjmp` (C) | `<setjmp.h>` | not provided; `Result` + `$recover`; `longjmp` across Vetra frames is `ERR-FFI-001` abort | N-A |
 | `assert`, `static_assert` (C23) | `<assert.h>` | `$assert` / `$debug_assert` (Section 2.6); `static_assert` -> `$comptime` assertion | mapped |
 | `<stdckdint.h>` `ckd_add` (C23) | | `checked_*` family (Section 1.10) | mapped |
-| `signal`, `sigaction`, `raise` | `<signal.h>` | trap bridge in [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) Section 7 | mapped |
+| `signal`, `sigaction`, `raise` | `<signal.h>` | trap bridge in [`std-errors-library.md`](../std/core/std-errors-library.md) Section 7 | mapped |
 | `std::exception` hierarchy, `what()` | `<exception>`, `<stdexcept>` | `Exception` `$cls` hierarchy (std-errors Section 4); `message()` replaces `what()` | mapped |
 | `std::error_code` / `error_condition` / `error_category` | `<system_error>` | `ErrorCode`, `ErrorCondition`, `ErrorCategory` (std-errors Section 5.2) | mapped |
 | `std::expected`, `std::unexpected` | `<expected>` | `Expected[T, E]` alias + `Result` | mapped |
@@ -918,7 +918,7 @@ Matrix test guidance: run the entire suite twice (unwind/abort); run under `--sa
 ## 7.11 Cross-Links
 - Diagnostics emitted by the CLI: [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) (§5.2 output contract).
 - Dunder diagnostics `E0801`–`E0810`: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
-- Std API of every item above: [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md), [`std-exceptions-library.md`](../std/core/std-exceptions-library.md); interrupts/traps: [`std-interrupts-library.md`](../std/systems/std-interrupts-library.md).
+- Std API of every item above: [`std-errors-library.md`](../std/core/std-errors-library.md), [`std-errors-library.md`](../std/core/std-errors-library.md); interrupts/traps: [`std-interrupts-library.md`](../std/systems/std-interrupts-library.md).
 - Compiler pipeline that emits diagnostics: [`compilation-engine.md`](../engines/compilation-engine.md); memory-safety diagnostics: [`memory-safety.md`](../engines/memory-safety.md).
 - Build-profile keys used here (`panic`, `overflow-checks`, `debug-assertions`, `contracts`): [`directives-and-build-profiles.md`](directives-and-build-profiles.md) and [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) Section 3.3.2.
 - Package-band manifest key (`$error_band`): [`modules-and-package-manager.md`](modules-and-package-manager.md).
@@ -955,14 +955,14 @@ The following table is normative; the compiler, the registrar, and the documenta
 | `E1000`–`E1999` | Type system: mismatches, widths, conversions | type checker | `E1042` implicit narrowing, `E1043` non-Copy array repeat value, `E1044` array over maximum object size, `E1488` RTTI disabled; `E1100`–`E1119` = error-band diagnostics (Section 8.5) |
 | `E2000`–`E2999` | Borrow checker, lifetimes, aliasing | borrow checker | `E2104` use after channel handoff, `E2105` escaping lambda without `$move`, `E2106` `&$cslf` return outliving its instance (struct doc 4.5.1) |
 | `E3000`–`E3799` | Concurrency, thread binding, pipeline stalls | - | compile-time; proposed `E3001` `InvalidMemoryOrder`, `E3002` `DataRaceViolation` (`R2-A1-19`) |
-| `E3800`–`E3839` | Generics / templates compile-time diagnostics (`GenericsError`, `ERR_GEN_*`) | std-generics-and-templates-library | compile-time; `GenericsError` `E3800..E3839` (owner decision R3: moved here from `E14440..E14459`, Section 8.4) |
+| `E3800`–`E3839` | Generics / templates compile-time diagnostics (`GenericsError`, `ERR_GEN_*`) | std-generic-programming-library | compile-time; `GenericsError` `E3800..E3839` (owner decision R3: moved here from `E14440..E14459`, Section 8.4) |
 | `E3840`–`E3999` | reserved (compile-time growth) | - |  |
 | `E4000`–`E4999` | `$stmac` state/transition rules | state-machines.md | `E4001` (`$state_*` struct rule) |
 | `E5000`–`E5999` | Hardware arch, unsupported opcodes, memory-tier violations | - | compile-time |
-| `E6000`–`E6499` | `$std::dl` / `$ppl` / WUBE diagnostics and deep-learning runtime enums | std-dl-library, WUBE, compilation-engine, std/ml-dl/std-dl-* | compile-time `E6001`-`E6007` (legacy set); enum sub-bands: `DlError` `E6001..E6099`, `WubeError` `E6100..E6129`, `E6130`–`E6199` free, `DlDistError` `E6200..E6239`, `DlDomainError` `E6240..E6269`, `DlLayerError` `E6270..E6329`, `DlOptimError` `E6330..E6369`, `DlDataError` `E6370..E6399`; `E6400`–`E6499` free |
+| `E6000`–`E6499` | `$std::dl` / `$ppl` / WUBE diagnostics and deep-learning runtime enums | std-deep-learning-library, WUBE, compilation-engine, std/ml-dl/std-dl-* | compile-time `E6001`-`E6007` (legacy set); enum sub-bands: `DlError` `E6001..E6099`, `WubeError` `E6100..E6129`, `E6130`–`E6199` free, `DlDistError` `E6200..E6239`, `DlDomainError` `E6240..E6269`, `DlLayerError` `E6270..E6329`, `DlOptimError` `E6330..E6369`, `DlDataError` `E6370..E6399`; `E6400`–`E6499` free |
 | `E6500`–`E6999` | reserved | - | headroom for compile-time growth |
 | `E7000`–`E7099` | Crypto core (PyCA parity set `E7001`-`E7011` + `CryptoError`, `_Reasons`) | std-crypto-library | block |
-| `E7100`–`E7199` | SSL/TLS, pyOpenSSL, X.509 extensions (`E7101`-`E7115`) | std-ssl-tls-library | block |
+| `E7100`–`E7199` | SSL/TLS, pyOpenSSL, X.509 extensions (`E7101`-`E7115`) | std-crypto-secure-transport-library | block |
 | `E7200`–`E7299` | HTTP, scraping, browser automation (`E7201`-`E7220`) | std-http-client, std-browser-scraping | block |
 | `E7300`–`E7399` | Sockets, core net, net-automation, QUIC, DPDK enums | std-net-library, std-crypto-quic/dpdk libraries | block; `NetError` `E7300..E7329`, `NetAutoError` `E7330..E7349`, `QuicError` `E7350..E7379`, `DpdkError` `E7380..E7399` |
 | `E7400`–`E7799` | Crypto libraries (PKI, cipher, hash/KDF, DH/ECC, PQ, ZK/MPC/FHE, math-RNG, ZK proof, MPC, FHE) | std/crypto/* | packed slots; `E7400`–`E7699` allocated (`ZkProofError` `E7550..E7579`, `MpcError` `E7580..E7609`, `FheError` `E7610..E7639`, `SealError` `E7640..E7659`, `VcError` `E7660..E7679`, `DcvbfError` `E7680..E7699`), `E7700`–`E7799` free |
@@ -971,7 +971,7 @@ The following table is normative; the compiler, the registrar, and the documenta
 | `E8100`–`E8199` | Graphs, trees, constraints, store formats (`E8101`-`E8116` legacy set) + graph enums | std/graphs/* | `GraphAlgoError` `E8130..E8159`, `GraphStoreError` `E8160..E8179`, `TreeContainerError` `E8180..E8199` |
 | `E8200`–`E8299` | Interrupts, traps, hardware faults (`E8201`-`E8218`); `E8230`-`E8239` reserved for async-plan names | std-interrupts-library | block; `InterruptExtError` `E8240..E8269` |
 | `E8300`–`E8399` | `$vmem` safety, ECC, checkpoint (`E8301`-`E8317`) + `VmemErrc` + `VmemEngineError` | memory-safety.md, std-errors sec.14 | VMEM codes: Section 8.6; `VmemErrc` `E8320..E8339`, `VmemEngineError` `E8340..E8379` (umbrella `VmemFailure`) |
-| `E8400`–`E8499` | DataLoader / TensorData / sharding (`E8401`-`E8408`) + `DataLoaderError` | std-dataloader-and-tensordata-library | block; `DataLoaderError` `E8410..E8449` |
+| `E8400`–`E8499` | DataLoader / TensorData / sharding (`E8401`-`E8408`) + `DataLoaderError` | std-deep-learning-library | block; `DataLoaderError` `E8410..E8449` |
 | `E8500`–`E8599` | ORM, NoSQL, dataframe, DB-engine enums (DB family overflow) | std-db-orm/nosql, std-dataframe, DB engine | `E8500..E8579` ORM/NoSQL/DataFrame/`DbEngineError` `E8560..E8579`, `DataFrameIoError` `E8580..E8599` |
 | `E8600`–`E8899` | File formats, serialization, archives, codecs, models, external stores | std/file/* | packed slots; `SerializeErrorKind` `E8820..E8859`, `CompressError` `E8860..E8869`, `MdlError` `E8870..E8889`, `ExternalStoreError` `E8890..E8899` |
 | `E8900`–`E8999` | reserved | - |  |
@@ -980,7 +980,7 @@ The following table is normative; the compiler, the registrar, and the documenta
 | `E9300`–`E9399` | Bootstrap targets & backend gates (`E9301`, `E9302`) | docs/vetra/targets.md, bootstrap docs | bootstrap targets |
 | `E9400`–`E9499` | Debug, execution and interpreter engine enums | debug-engine, execution-engine, interpreter engine | `DebugError` `E9400..E9439`, `ExecEngineError` `E9440..E9459`, `InterpError` `E9460..E9499` (formerly reserved for toolchain growth) |
 | `E9500`–`E9599` | Accelerator target gates (`E9501` NEFF partition bounds) + ML dispatch / preprocessing / cluster-manifold overflow | targets, tensor-engine, std/ml-dl/* | `E9501` legacy; `DispError` `E9510..E9539`, `PreprocError` `E9540..E9569`, `ClusterManifoldError` `E9570..E9599`; **`E9570..E9599` is the ratified ML overflow slice** (ML runtime block `E9600`-`E9699` is exhausted) |
-| `E9600`–`E9699` | ML/DL runtime (`MlError` `E9600..E9619`; `E9600` NotFitted, `E9601` ConvergenceWarning) | std-ml-library and ml-dl docs | `TreeEnsembleError` `E9620..E9639`, `QuantError` `E9640..E9659`, `MlEvalError` `E9660..E9669`, `FlowchartLibError` `E9670..E9689`, `LinearNeighborsError` `E9690..E9699`; block full |
+| `E9600`–`E9699` | ML/DL runtime (`MlError` `E9600..E9619`; `E9600` NotFitted, `E9601` ConvergenceWarning) | std-machine-learning-library and ml-dl docs | `TreeEnsembleError` `E9620..E9639`, `QuantError` `E9640..E9659`, `MlEvalError` `E9660..E9669`, `FlowchartLibError` `E9670..E9689`, `LinearNeighborsError` `E9690..E9699`; block full |
 | `E9700`–`E9899` | Network / process / security / distribution engines (`E9701` TinyPtrOutOfRange) | network-engine, process-and-hardware-control, security-and-cryptography | `ProcError` `E9710..E9739` (umbrella `ProcFailure`), `DistError` `E9740..E9769`, `NetEngineError` `E9800..E9849`, `SecurityEngineError` `E9860..E9879`, `TranslateError` `E9880..E9899` |
 | `E9900`–`E9979` | Unified compute and memory: backend targets, scheduling, residency, command routing, device and kernel security | std-backends, platform/vvm unified compute and memory | band registered here (the addendum at the end of this document lists the owner document) |
 | `E9980`–`E9999` | reserved | - | `E9999` is a range end only |
@@ -1017,9 +1017,9 @@ The classic third-party range `E20000`–`E59999` and the classic example range 
 
 | Block | Range | Domain | Owner | Reserved legacy sets | Enum slots | First free | Free |
 | :-- | :-- | :-- | :-- | :-- | --: | :-- | --: |
-| DL | `E6000`–`E6499` | $std::dl / $ppl compile-time diagnostics + DlError | std-dl-library, weights-update-and-backpropagation-engine, compilation-engine | E6001-E6007 | 7 | `E6130` | 171 |
-| CRYPTO_CORE | `E7000`–`E7099` | Crypto core (PyCA parity) | std-crypto-library, std-errors-and-exceptions-library | E7001-E7011 | 3 | - | 9 |
-| TLS | `E7100`–`E7199` | SSL/TLS, pyOpenSSL & X.509 extensions | std-ssl-tls-library | E7101-E7115 | 2 | `E7170` | 35 |
+| DL | `E6000`–`E6499` | $std::dl / $ppl compile-time diagnostics + DlError | std-deep-learning-library, weights-update-and-backpropagation-engine, compilation-engine | E6001-E6007 | 7 | `E6130` | 171 |
+| CRYPTO_CORE | `E7000`–`E7099` | Crypto core (PyCA parity) | std-crypto-library, std-errors-library | E7001-E7011 | 3 | - | 9 |
+| TLS | `E7100`–`E7199` | SSL/TLS, pyOpenSSL & X.509 extensions | std-crypto-secure-transport-library | E7101-E7115 | 2 | `E7170` | 35 |
 | NETCLIENT | `E7200`–`E7299` | HTTP clients, browser automation, crawling & net-automation | std-net-library | E7201-E7220 | 2 | `E7280` | 30 |
 | NETCORE | `E7300`–`E7399` | Sockets, core networking & net-automation | std-net-library | - | 4 | - | 0 |
 | CRYPTO_LIBS | `E7400`–`E7799` | Crypto libraries (PKI, symmetric, hash/KDF, DH/ECC, PQ, ZK/MPC/FHE, RNG) | std/crypto/*, platform/seal, platform/dcvbf | - | 13 | `E7700` | 100 |
@@ -1027,7 +1027,7 @@ The classic third-party range `E20000`–`E59999` and the classic example range 
 | GRAPH | `E8100`–`E8199` | Graphs, trees, constraints & store formats | std/graphs/* | E8101-E8116 | 3 | - | 14 |
 | INTR | `E8200`–`E8299` | Interrupts, traps & hardware faults | std-interrupts-library | E8201-E8218; E8230-E8239 | 1 | `E8270` | 42 |
 | VMEM | `E8300`–`E8399` | $vmem memory-safety, ECC, checkpoint | memory-safety, std-errors (VMEM structs), std-memory-ops | E8301-E8317 | 2 | `E8380` | 23 |
-| DATA | `E8400`–`E8499` | DataLoader, TensorData, sharding | std-dataloader-and-tensordata-library | E8401-E8408 | 1 | `E8450` | 52 |
+| DATA | `E8400`–`E8499` | DataLoader, TensorData, sharding | std-deep-learning-library | E8401-E8408 | 1 | `E8450` | 52 |
 | DBX | `E8500`–`E8599` | ORM, NoSQL drivers & dataframes (DB family overflow) | std-db-orm-library, std-db-nosql-library, std-dataframe-library | - | 5 | - | 0 |
 | FILE | `E8600`–`E8899` | File formats, serialization, archives, codecs | std/file/* | - | 15 | - | 0 |
 | TENSOR | `E9000`–`E9199` | Tensor engine, vectors, matrices, polynomials | tensor-engine, containers-vector,matrix,tensor-and-polynomials | E9001-E9007; E9101-E9109 | 2 | `E9060` | 44 |
@@ -1035,11 +1035,11 @@ The classic third-party range `E20000`–`E59999` and the classic example range 
 | TARGETS | `E9300`–`E9399` | Bootstrap targets & backend gates | docs/vetra/targets.md, bootstrap docs | E9301-E9302 | 0 | `E9310` | 98 |
 | TOOLENG | `E9400`–`E9499` | Debug, execution and interpreter engines | debug-engine, execution-engine, interpreter engine | - | 3 | - | 0 |
 | ACCEL | `E9500`–`E9599` | Accelerator target gates (NEFF/TPU/NPU) | targets, tensor-engine | E9501 | 3 | - | 9 |
-| ML | `E9600`–`E9699` | ML/DL runtime ($std::ml); block full | std-ml-library and ml-dl docs | - | 6 | - | 0 |
+| ML | `E9600`–`E9699` | ML/DL runtime ($std::ml); block full | std-machine-learning-library and ml-dl docs | - | 6 | - | 0 |
 | ENGSEC | `E9700`–`E9899` | Network, process & security engines | network-engine, process-and-hardware-control, security-and-cryptography | E9701 | 5 | `E9770` | 49 |
 | SYS | `E10000`–`E11999` | Systems, backend, devtools & non-std | std/systems, std/backend, std/devtools, non-std/* | - | 40 | `E10000` | 1124 |
 | MATHSCI | `E12000`–`E12999` | Math, numerics, linear algebra, signals & science | std/math/*, std/science/* (`E12600`–`E12979` reserved for adv-math-calc tree containers) | - | 28 | `E12560` | 60 |
-| CORE | `E13000`–`E13999` | Core std runtime ($std::errors, io, mem) | std-errors-and-exceptions-library, std-exceptions-library, std-io-library, std-memory-ops-and-casting-library | - | 18 | `E13400` | 501 |
+| CORE | `E13000`–`E13999` | Core std runtime ($std::errors, io, mem) | std-errors-library, std-errors-library, std-io-library, std-memory-ops-and-casting-library | - | 18 | `E13400` | 501 |
 | COREOVF | `E14000`–`E14999` | Core-std overflow (encoding, functools, typing, util, errors-lib, resilience, join, regex, stream, hash, concurrency, C-lib, hooks, mem-res, lint, profiling-inspection, testing-lib, debug-lib, highlight); `E14440`–`E14459` retired (ex-`GenericsError`) | std/core/* | - | 21 | `E14180` | 550 |
 | DOC | `E60000`–`E60999` | Documentation examples & test fixtures (never used by real libraries) | conventions/*, std-errors custom-error examples | - | 8 | `E60140` | 840 |
 
@@ -1259,13 +1259,13 @@ $fn:"safe_sqrt"(float64 x) -> Result[float64, MathError] {
 
 Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/tools/gen_registry_rows.py` (every declaration sits on the line directly before its `$enum` header; absolute mode unless the Mode column says otherwise). 194 declarations / 192 distinct bands after the owner decisions R3 (the 21 provisional `external` annotations are removed: those enums are exempt, Section 8.13; `CliToolError` is added; `GenericsError` moved to `E3800..E3839`). Bands in this appendix are written in classic spelling; an `overflow:` band, when declared, is listed in the Mode column. *First..last code* is the first and last code actually assigned by the declared variants; *Width* is the band size; free codes in a band are `last+1..hi`. `Errc`, `ProcessError`, and `MathError` are declared in two documents (a stub in the conventions plus the library) and share one band; the library document's variant count is authoritative. The suggested symbolic prefix of an enum is `ERR_<UPPER_SNAKE(enum name without Error/ErrorKind)>_` (for example `ERR_X509_PKI_`, `ERR_DATA_FRAME_`).
 
-**Umbrella types (`*Failure`).** A function that can fail with errors of several registry enums returns an *umbrella* `$enum` whose name ends in `Failure` and whose variants wrap the member error enums (`Result[T, XxxFailure]`). Umbrella enums carry **no** `@error_band` and own no codes: each wrapped error keeps its own registry code. Existing umbrellas: `VmemFailure` ([`engines/memory-safety.md`](../engines/memory-safety.md)), `TensorFailure` ([`engines/tensor-engine.md`](../engines/tensor-engine.md)), `ProcFailure` ([`engines/process-and-hardware-control.md`](../engines/process-and-hardware-control.md)), `AlgebraFailure` ([`conventions/containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)). `SendFailure`/`RecvFailure`/`TryLockFailure` in `std-routines-library`/`std-errors-and-exceptions-library` are value-carrying outcome types, not umbrellas and not error enums.
+**Umbrella types (`*Failure`).** A function that can fail with errors of several registry enums returns an *umbrella* `$enum` whose name ends in `Failure` and whose variants wrap the member error enums (`Result[T, XxxFailure]`). Umbrella enums carry **no** `@error_band` and own no codes: each wrapped error keeps its own registry code. Existing umbrellas: `VmemFailure` ([`engines/memory-safety.md`](../engines/memory-safety.md)), `TensorFailure` ([`engines/tensor-engine.md`](../engines/tensor-engine.md)), `ProcFailure` ([`engines/process-and-hardware-control.md`](../engines/process-and-hardware-control.md)), `AlgebraFailure` ([`conventions/containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)). `SendFailure`/`RecvFailure`/`TryLockFailure` in `std-routines-library`/`std-errors-library` are value-carrying outcome types, not umbrellas and not error enums.
 
 ### E3800-E3839 generics (compile-time)
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `GenericsError` | `E3800..E3839` | absolute | 20 | `E3800`..`E3819` | 40 | [`std/core/std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md) |
+| `GenericsError` | `E3800..E3839` | absolute | 20 | `E3800`..`E3819` | 40 | [`std/core/std-generic-programming-library.md`](../std/core/std-generic-programming-library.md) |
 
 ### E4000-E4999 `$stmac` state machines
 
@@ -1277,13 +1277,13 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `DlError` | `E6001..E6099` | absolute | 29 | `E6001`..`E6029` | 99 | [`std/ml-dl/std-dl-library.md`](../std/ml-dl/std-dl-library.md) |
+| `DlError` | `E6001..E6099` | absolute | 29 | `E6001`..`E6029` | 99 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
 | `WubeError` | `E6100..E6129` | absolute | 15 | `E6100`..`E6114` | 30 | [`engines/weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) |
-| `DlDistError` | `E6200..E6239` | absolute | 27 | `E6200`..`E6226` | 40 | [`std/ml-dl/std-dl-distributed-compiler-deploy-library.md`](../std/ml-dl/std-dl-distributed-compiler-deploy-library.md) |
-| `DlDomainError` | `E6240..E6269` | absolute | 18 | `E6240`..`E6257` | 30 | [`std/ml-dl/std-dl-domains-vision-text-audio-library.md`](../std/ml-dl/std-dl-domains-vision-text-audio-library.md) |
-| `DlLayerError` | `E6270..E6329` | absolute | 25 | `E6270`..`E6294` | 60 | [`std/ml-dl/std-dl-layers-functional-library.md`](../std/ml-dl/std-dl-layers-functional-library.md) |
-| `DlOptimError` | `E6330..E6369` | absolute | 34 | `E6330`..`E6363` | 40 | [`std/ml-dl/std-dl-optimizers-schedules-library.md`](../std/ml-dl/std-dl-optimizers-schedules-library.md) |
-| `DlDataError` | `E6370..E6399` | absolute | 30 | `E6370`..`E6399` | 30 | [`std/ml-dl/std-dl-data-amp-distributions-library.md`](../std/ml-dl/std-dl-data-amp-distributions-library.md) |
+| `DlDistError` | `E6200..E6239` | absolute | 27 | `E6200`..`E6226` | 40 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
+| `DlDomainError` | `E6240..E6269` | absolute | 18 | `E6240`..`E6257` | 30 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
+| `DlLayerError` | `E6270..E6329` | absolute | 25 | `E6270`..`E6294` | 60 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
+| `DlOptimError` | `E6330..E6369` | absolute | 34 | `E6330`..`E6363` | 40 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
+| `DlDataError` | `E6370..E6399` | absolute | 30 | `E6370`..`E6399` | 30 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
 
 ### E7000-E7099 crypto core
 
@@ -1297,8 +1297,8 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `SslErrorKind` | `E7120..E7139` | absolute | 20 | `E7120`..`E7139` | 20 | [`std/crypto/std-ssl-tls-library.md`](../std/crypto/std-ssl-tls-library.md) |
-| `TlsError` | `E7140..E7169` | absolute | 30 | `E7140`..`E7169` | 30 | [`std/crypto/std-ssl-tls-library.md`](../std/crypto/std-ssl-tls-library.md) |
+| `SslErrorKind` | `E7120..E7139` | absolute | 20 | `E7120`..`E7139` | 20 | [`std/crypto/std-crypto-secure-transport-library.md`](../std/crypto/std-crypto-secure-transport-library.md) |
+| `TlsError` | `E7140..E7169` | absolute | 30 | `E7140`..`E7169` | 30 | [`std/crypto/std-crypto-secure-transport-library.md`](../std/crypto/std-crypto-secure-transport-library.md) |
 
 ### E7200-E7299 HTTP, scraping, browser
 
@@ -1320,16 +1320,16 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `X509PkiError` | `E7400..E7419` | absolute | 20 | `E7400`..`E7419` | 20 | [`std/crypto/std-crypto-x509-pki-library.md`](../std/crypto/std-crypto-x509-pki-library.md) |
-| `CipherError` | `E7420..E7449` | absolute | 21 | `E7420`..`E7440` | 30 | [`std/crypto/std-crypto-symmetric-library.md`](../std/crypto/std-crypto-symmetric-library.md) |
-| `HashKdfError` | `E7450..E7469` | absolute | 20 | `E7450`..`E7469` | 20 | [`std/crypto/std-crypto-hash-kdf-library.md`](../std/crypto/std-crypto-hash-kdf-library.md) |
-| `DhEccError` | `E7470..E7489` | absolute | 20 | `E7470`..`E7489` | 20 | [`std/crypto/std-crypto-dh-ecc-library.md`](../std/crypto/std-crypto-dh-ecc-library.md) |
-| `PqProtoError` | `E7490..E7509` | absolute | 20 | `E7490`..`E7509` | 20 | [`std/crypto/std-crypto-pq-protocols-library.md`](../std/crypto/std-crypto-pq-protocols-library.md) |
-| `ZkMpcFheError` | `E7510..E7529` | absolute | 17 | `E7510`..`E7526` | 20 | [`std/crypto/std-crypto-zk-mpc-fhe-library.md`](../std/crypto/std-crypto-zk-mpc-fhe-library.md) |
-| `MathRngError` | `E7530..E7549` | absolute | 20 | `E7530`..`E7549` | 20 | [`std/crypto/std-crypto-math-rng-library.md`](../std/crypto/std-crypto-math-rng-library.md) |
-| `ZkProofError` | `E7550..E7579` | absolute | 25 | `E7550`..`E7574` | 30 | [`std/crypto/std-crypto-zk-mpc-fhe-library.md`](../std/crypto/std-crypto-zk-mpc-fhe-library.md) |
-| `MpcError` | `E7580..E7609` | absolute | 25 | `E7580`..`E7604` | 30 | [`std/crypto/std-crypto-zk-mpc-fhe-library.md`](../std/crypto/std-crypto-zk-mpc-fhe-library.md) |
-| `FheError` | `E7610..E7639` | absolute | 25 | `E7610`..`E7634` | 30 | [`std/crypto/std-crypto-zk-mpc-fhe-library.md`](../std/crypto/std-crypto-zk-mpc-fhe-library.md) |
+| `X509PkiError` | `E7400..E7419` | absolute | 20 | `E7400`..`E7419` | 20 | [`std/crypto/std-crypto-secure-transport-library.md`](../std/crypto/std-crypto-secure-transport-library.md) |
+| `CipherError` | `E7420..E7449` | absolute | 21 | `E7420`..`E7440` | 30 | [`std/crypto/std-crypto-primitives-library.md`](../std/crypto/std-crypto-primitives-library.md) |
+| `HashKdfError` | `E7450..E7469` | absolute | 20 | `E7450`..`E7469` | 20 | [`std/crypto/std-crypto-primitives-library.md`](../std/crypto/std-crypto-primitives-library.md) |
+| `DhEccError` | `E7470..E7489` | absolute | 20 | `E7470`..`E7489` | 20 | [`std/crypto/std-crypto-primitives-library.md`](../std/crypto/std-crypto-primitives-library.md) |
+| `PqProtoError` | `E7490..E7509` | absolute | 20 | `E7490`..`E7509` | 20 | [`std/crypto/std-crypto-advanced-schemes-library.md`](../std/crypto/std-crypto-advanced-schemes-library.md) |
+| `ZkMpcFheError` | `E7510..E7529` | absolute | 17 | `E7510`..`E7526` | 20 | [`std/crypto/std-crypto-advanced-schemes-library.md`](../std/crypto/std-crypto-advanced-schemes-library.md) |
+| `MathRngError` | `E7530..E7549` | absolute | 20 | `E7530`..`E7549` | 20 | [`std/crypto/std-crypto-primitives-library.md`](../std/crypto/std-crypto-primitives-library.md) |
+| `ZkProofError` | `E7550..E7579` | absolute | 25 | `E7550`..`E7574` | 30 | [`std/crypto/std-crypto-advanced-schemes-library.md`](../std/crypto/std-crypto-advanced-schemes-library.md) |
+| `MpcError` | `E7580..E7609` | absolute | 25 | `E7580`..`E7604` | 30 | [`std/crypto/std-crypto-advanced-schemes-library.md`](../std/crypto/std-crypto-advanced-schemes-library.md) |
+| `FheError` | `E7610..E7639` | absolute | 25 | `E7610`..`E7634` | 30 | [`std/crypto/std-crypto-advanced-schemes-library.md`](../std/crypto/std-crypto-advanced-schemes-library.md) |
 | `SealError` | `E7640..E7659` | absolute | 20 | `E7640`..`E7659` | 20 | [`platform/seal/6-verification-pipeline-and-error-codes.md`](../platform/seal/6-verification-pipeline-and-error-codes.md) |
 | `VcError` | `E7660..E7679` | absolute | 20 | `E7660`..`E7679` | 20 | [`platform/seal/19-vc-error-enum.md`](../platform/seal/19-vc-error-enum.md) |
 | `DcvbfError` | `E7680..E7699` | absolute | 20 | `E7680`..`E7699` | 20 | [`platform/dcvbf/12-dcvbf-error-enum.md`](../platform/dcvbf/12-dcvbf-error-enum.md) |
@@ -1345,9 +1345,9 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `GraphAlgoError` | `E8130..E8159` | absolute | 27 | `E8130`..`E8156` | 30 | [`std/graphs/std-graphs-algorithms-library.md`](../std/graphs/std-graphs-algorithms-library.md) |
-| `GraphStoreError` | `E8160..E8179` | absolute | 18 | `E8160`..`E8177` | 20 | [`std/graphs/std-graph-tree-library.md`](../std/graphs/std-graph-tree-library.md) |
-| `TreeContainerError` | `E8180..E8199` | absolute | 20 | `E8180`..`E8199` | 20 | [`std/graphs/std-trees-containers-library.md`](../std/graphs/std-trees-containers-library.md) |
+| `GraphAlgoError` | `E8130..E8159` | absolute | 27 | `E8130`..`E8156` | 30 | [`std/core/std-algorithms-library.md`](../std/core/std-algorithms-library.md) |
+| `GraphStoreError` | `E8160..E8179` | absolute | 18 | `E8160`..`E8177` | 20 | [`std/core/std-data-structures-library.md`](../std/core/std-data-structures-library.md) |
+| `TreeContainerError` | `E8180..E8199` | absolute | 20 | `E8180`..`E8199` | 20 | [`std/core/std-data-structures-library.md`](../std/core/std-data-structures-library.md) |
 
 ### E8200-E8299 interrupts
 
@@ -1359,14 +1359,14 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `VmemErrc` | `E8320..E8339` | absolute | 10 | `E8320`..`E8329` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
+| `VmemErrc` | `E8320..E8339` | absolute | 10 | `E8320`..`E8329` | 20 | [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) |
 | `VmemEngineError` | `E8340..E8379` | absolute | 16 | `E8340`..`E8355` | 40 | [`engines/memory-safety.md`](../engines/memory-safety.md) |
 
 ### E8400-E8499 data loading
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `DataLoaderError` | `E8410..E8449` | absolute | 23 | `E8410`..`E8432` | 40 | [`std/ml-dl/std-dataloader-and-tensordata-library.md`](../std/ml-dl/std-dataloader-and-tensordata-library.md) |
+| `DataLoaderError` | `E8410..E8449` | absolute | 23 | `E8410`..`E8432` | 40 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
 
 ### E8500-E8599 ORM / NoSQL / dataframe
 
@@ -1395,7 +1395,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `MediaError` | `E8800..E8819` | absolute | 20 | `E8800`..`E8819` | 20 | [`std/file/std-file-media-formats-library.md`](../std/file/std-file-media-formats-library.md) |
 | `SerializeErrorKind` | `E8820..E8859` | absolute | 30 | `E8821`..`E8850` | 40 | [`std/core/std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md) |
 | `CompressError` | `E8860..E8869` | absolute | 10 | `E8860`..`E8869` | 10 | [`std/core/std-compress-library.md`](../std/core/std-compress-library.md) |
-| `MdlError` | `E8870..E8889` | absolute | 20 | `E8870`..`E8889` | 20 | [`std/ml-dl/std-model-format-and-serialization-library.md`](../std/ml-dl/std-model-format-and-serialization-library.md) |
+| `MdlError` | `E8870..E8889` | absolute | 20 | `E8870`..`E8889` | 20 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
 | `ExternalStoreError` | `E8890..E8899` | absolute | 10 | `E8890`..`E8899` | 10 | [`std/file/std-file-external-store-formats-library.md`](../std/file/std-file-external-store-formats-library.md) |
 
 ### E9000-E9199 tensor engine
@@ -1423,19 +1423,19 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
 | `DispError` | `E9510..E9539` | absolute | 30 | `E9510`..`E9539` | 30 | [`std/graphics-flow/std-disp-library.md`](../std/graphics-flow/std-disp-library.md) |
-| `PreprocError` | `E9540..E9569` | absolute | 25 | `E9540`..`E9564` | 30 | [`std/ml-dl/std-ml-preprocessing-features-library.md`](../std/ml-dl/std-ml-preprocessing-features-library.md) |
-| `ClusterManifoldError` | `E9570..E9599` | absolute | 22 | `E9570`..`E9591` | 30 | [`std/ml-dl/std-ml-unsupervised-manifold-library.md`](../std/ml-dl/std-ml-unsupervised-manifold-library.md) |
+| `PreprocError` | `E9540..E9569` | absolute | 25 | `E9540`..`E9564` | 30 | [`std/ml-dl/std-machine-learning-library.md`](../std/ml-dl/std-machine-learning-library.md) |
+| `ClusterManifoldError` | `E9570..E9599` | absolute | 22 | `E9570`..`E9591` | 30 | [`std/ml-dl/std-machine-learning-library.md`](../std/ml-dl/std-machine-learning-library.md) |
 
 ### E9600-E9699 ML/DL runtime
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `MlError` | `E9600..E9619` | absolute | 20 | `E9600`..`E9619` | 20 | [`std/ml-dl/std-ml-library.md`](../std/ml-dl/std-ml-library.md) |
-| `TreeEnsembleError` | `E9620..E9639` | absolute | 20 | `E9620`..`E9639` | 20 | [`std/ml-dl/std-ml-trees-ensembles-library.md`](../std/ml-dl/std-ml-trees-ensembles-library.md) |
-| `QuantError` | `E9640..E9659` | absolute | 20 | `E9640`..`E9659` | 20 | [`std/ml-dl/std-quantization-compression-library.md`](../std/ml-dl/std-quantization-compression-library.md) |
-| `MlEvalError` | `E9660..E9669` | absolute | 10 | `E9660`..`E9669` | 10 | [`std/ml-dl/std-ml-eval-pipelines-datasets-library.md`](../std/ml-dl/std-ml-eval-pipelines-datasets-library.md) |
+| `MlError` | `E9600..E9619` | absolute | 20 | `E9600`..`E9619` | 20 | [`std/ml-dl/std-machine-learning-library.md`](../std/ml-dl/std-machine-learning-library.md) |
+| `TreeEnsembleError` | `E9620..E9639` | absolute | 20 | `E9620`..`E9639` | 20 | [`std/ml-dl/std-machine-learning-library.md`](../std/ml-dl/std-machine-learning-library.md) |
+| `QuantError` | `E9640..E9659` | absolute | 20 | `E9640`..`E9659` | 20 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
+| `MlEvalError` | `E9660..E9669` | absolute | 10 | `E9660`..`E9669` | 10 | [`std/ml-dl/std-machine-learning-library.md`](../std/ml-dl/std-machine-learning-library.md) |
 | `FlowchartLibError` | `E9670..E9689` | absolute, `overflow: E1-967000000..E1-967000039` | 28 | `E9670`..`E1-967000007` | 20 + 40 | [`std/core/std-flowchart-library.md`](../std/core/std-flowchart-library.md) |
-| `LinearNeighborsError` | `E9690..E9699` | absolute | 10 | `E9690`..`E9699` | 10 | [`std/ml-dl/std-ml-linear-svm-neighbors-library.md`](../std/ml-dl/std-ml-linear-svm-neighbors-library.md) |
+| `LinearNeighborsError` | `E9690..E9699` | absolute | 10 | `E9690`..`E9699` | 10 | [`std/ml-dl/std-machine-learning-library.md`](../std/ml-dl/std-machine-learning-library.md) |
 
 > `FlowchartError` and `FlowchartLibError` are full classic bands and use the overflow rule of Section 8.5.6: `FlowchartError` `E9270..E9289` + `overflow: E1-927000000..E1-927000039` (17 overflow variants: the four former PENDING R3-FLW-02 members, the code-node variants and the self-cloning variants), `FlowchartLibError` `E9670..E9689` + `overflow: E1-967000000..E1-967000039` (8 overflow variants incl. `ERR_FCL_CHECKPOINT_MISMATCH`, former PENDING R3-FLW-04); both enums are `u64`-backed.
 
@@ -1523,20 +1523,20 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `LinalgPackageError` | `E12360..E12379` | absolute | 20 | `E12360`..`E12379` | 20 | [`std/math/std-matrix-tensor-library.md`](../std/math/std-matrix-tensor-library.md) |
 | `SignalsError` | `E12380..E12399` | absolute | 17 | `E12380`..`E12396` | 20 | [`std/math/std-signals-library.md`](../std/math/std-signals-library.md) |
 | `TransformError` | `E12400..E12419` | absolute | 16 | `E12400`..`E12415` | 20 | [`std/math/std-transforms-library.md`](../std/math/std-transforms-library.md) |
-| `ScienceSimError` | `E12420..E12439` | absolute | 16 | `E12420`..`E12435` | 20 | [`std/science/std-science-library.md`](../std/science/std-science-library.md) |
-| `PowerSystemsError` | `E12440..E12459` | absolute | 15 | `E12440`..`E12454` | 20 | [`std/science/std-science-electrical-powersystems-library.md`](../std/science/std-science-electrical-powersystems-library.md) |
-| `ElectrodynamicsError` | `E12460..E12479` | absolute | 14 | `E12460`..`E12473` | 20 | [`std/science/std-science-electrodynamics-library.md`](../std/science/std-science-electrodynamics-library.md) |
-| `MechanicsError` | `E12480..E12499` | absolute | 11 | `E12480`..`E12490` | 20 | [`std/science/std-science-mechanics-kinematics-library.md`](../std/science/std-science-mechanics-kinematics-library.md) |
-| `OpticsError` | `E12500..E12519` | absolute | 16 | `E12500`..`E12515` | 20 | [`std/science/std-science-optics-library.md`](../std/science/std-science-optics-library.md) |
-| `QuantumPhysicsError` | `E12520..E12539` | absolute | 17 | `E12520`..`E12536` | 20 | [`std/science/std-science-quantum-library.md`](../std/science/std-science-quantum-library.md) |
-| `ThermodynamicsError` | `E12540..E12559` | absolute | 14 | `E12540`..`E12553` | 20 | [`std/science/std-science-thermodynamics-library.md`](../std/science/std-science-thermodynamics-library.md) |
+| `ScienceSimError` | `E12420..E12439` | absolute | 16 | `E12420`..`E12435` | 20 | [`std/science/std-physics-library.md`](../std/science/std-physics-library.md) |
+| `PowerSystemsError` | `E12440..E12459` | absolute | 15 | `E12440`..`E12454` | 20 | [`std/science/std-physics-library.md`](../std/science/std-physics-library.md) |
+| `ElectrodynamicsError` | `E12460..E12479` | absolute | 14 | `E12460`..`E12473` | 20 | [`std/science/std-physics-library.md`](../std/science/std-physics-library.md) |
+| `MechanicsError` | `E12480..E12499` | absolute | 11 | `E12480`..`E12490` | 20 | [`std/science/std-physics-library.md`](../std/science/std-physics-library.md) |
+| `OpticsError` | `E12500..E12519` | absolute | 16 | `E12500`..`E12515` | 20 | [`std/science/std-physics-library.md`](../std/science/std-physics-library.md) |
+| `QuantumPhysicsError` | `E12520..E12539` | absolute | 17 | `E12520`..`E12536` | 20 | [`std/science/std-physics-library.md`](../std/science/std-physics-library.md) |
+| `ThermodynamicsError` | `E12540..E12559` | absolute | 14 | `E12540`..`E12553` | 20 | [`std/science/std-physics-library.md`](../std/science/std-physics-library.md) |
 
 ### E13000-E13999 core std
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `Errc` | `E13000..E13199` | offset | 88 | `E13000`..`E13133` | 200 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
-| `ChannelError` | `E13200..E13219` | absolute | 5 | `E13201`..`E13205` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
+| `Errc` | `E13000..E13199` | offset | 88 | `E13000`..`E13133` | 200 | [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) |
+| `ChannelError` | `E13200..E13219` | absolute | 5 | `E13201`..`E13205` | 20 | [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) |
 | `ScanErrorKind` | `E13220..E13239` | absolute | 5 | `E13220`..`E13224` | 20 | [`std/core/std-io-library.md`](../std/core/std-io-library.md) |
 | `CastErrorKind` | `E13240..E13259` | absolute | 9 | `E13241`..`E13249` | 20 | [`std/core/std-memory-ops-and-casting-library.md`](../std/core/std-memory-ops-and-casting-library.md) |
 | `CollectionError` | `E13260..E13279` | absolute | 8 | `E13260`..`E13267` | 20 | [`conventions/collections-and-data-structures.md`](collections-and-data-structures.md) |
@@ -1544,10 +1544,10 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `IterError` | `E13300..E13319` | absolute | 11 | `E13300`..`E13310` | 20 | [`std/core/std-iterators-and-algorithms-library.md`](../std/core/std-iterators-and-algorithms-library.md) |
 | `StrError` | `E13320..E13349` | absolute | 12 | `E13321`..`E13332` | 30 | [`std/core/std-strings-and-format-library.md`](../std/core/std-strings-and-format-library.md) |
 | `MemOpErrorKind` | `E13350..E13364` | absolute | 15 | `E13350`..`E13364` | 15 | [`std/core/std-memory-ops-and-casting-library.md`](../std/core/std-memory-ops-and-casting-library.md) |
-| `ExceptionError` | `E13365..E13370` | absolute | 6 | `E13365`..`E13370` | 6 | [`std/core/std-exceptions-library.md`](../std/core/std-exceptions-library.md) |
+| `ExceptionError` | `E13365..E13370` | absolute | 6 | `E13365`..`E13370` | 6 | [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) |
 | `CollectionInterfaceError` | `E13371..E13376` | absolute | 6 | `E13371`..`E13376` | 6 | [`std/core/std-collections-library.md`](../std/core/std-collections-library.md) |
-| `RttiError` | `E13377..E13378` | absolute | 2 | `E13377`..`E13378` | 2 | [`std/core/std-concepts-and-traits-library.md`](../std/core/std-concepts-and-traits-library.md) |
-| `AlgoError` | `E13380..E13399` | absolute | 15 | `E13380`..`E13394` | 20 | [`std/core/std-algo-library.md`](../std/core/std-algo-library.md) |
+| `RttiError` | `E13377..E13378` | absolute | 2 | `E13377`..`E13378` | 2 | [`std/core/std-generic-programming-library.md`](../std/core/std-generic-programming-library.md) |
+| `AlgoError` | `E13380..E13399` | absolute | 15 | `E13380`..`E13394` | 20 | [`std/core/std-algorithms-library.md`](../std/core/std-algorithms-library.md) |
 | `SyncError` | `E13900..E13919` | absolute | 19 | `E13900`..`E13918` | 20 | [`std/core/std-sync-library.md`](../std/core/std-sync-library.md) |
 | `TimeError` | `E13920..E13939` | absolute | 19 | `E13920`..`E13938` | 20 | [`std/core/std-time-library.md`](../std/core/std-time-library.md) |
 | `FsErrorKind` | `E13940..E13959` | absolute | 20 | `E13940`..`E13959` | 20 | [`std/core/std-fs-library.md`](../std/core/std-fs-library.md) |
@@ -1559,14 +1559,14 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
 | `EncodingErrorKind` | `E14000..E14019` | absolute | 14 | `E14000`..`E14013` | 20 | [`std/core/std-encoding-library.md`](../std/core/std-encoding-library.md) |
-| `FunctoolsError` | `E14020..E14039` | absolute | 19 | `E14020`..`E14038` | 20 | [`std/core/std-functional-dataclasses-library.md`](../std/core/std-functional-dataclasses-library.md) |
+| `FunctoolsError` | `E14020..E14039` | absolute | 19 | `E14020`..`E14038` | 20 | [`std/core/std-higher-order-functions-library.md`](../std/core/std-higher-order-functions-library.md) |
 | `TypingError` | `E14040..E14059` | absolute | 10 | `E14040`..`E14049` | 20 | [`std/core/std-future-typing-annotations-library.md`](../std/core/std-future-typing-annotations-library.md) |
-| `DecoratorError` | `E14060..E14079` | absolute | 6 | `E14060`..`E14065` | 20 | [`std/core/std-decorators-library.md`](../std/core/std-decorators-library.md) |
+| `DecoratorError` | `E14060..E14079` | absolute | 6 | `E14060`..`E14065` | 20 | [`std/core/std-higher-order-functions-library.md`](../std/core/std-higher-order-functions-library.md) |
 | `StlError` | `E14080..E14099` | absolute | 7 | `E14080`..`E14086` | 20 | [`std/core/std-stl-containers-library.md`](../std/core/std-stl-containers-library.md) |
 | `UtilError` | `E14100..E14119` | absolute | 10 | `E14100`..`E14109` | 20 | [`std/core/std-utilities-library.md`](../std/core/std-utilities-library.md) |
-| `ErrorsLibError` | `E14120..E14139` | absolute | 13 | `E14120`..`E14132` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
-| `ResilienceError` | `E14140..E14159` | absolute | 10 | `E14140`..`E14149` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
-| `JoinError` | `E14160..E14179` | absolute | 3 | `E14160`..`E14162` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
+| `ErrorsLibError` | `E14120..E14139` | absolute | 13 | `E14120`..`E14132` | 20 | [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) |
+| `ResilienceError` | `E14140..E14159` | absolute | 10 | `E14140`..`E14149` | 20 | [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) |
+| `JoinError` | `E14160..E14179` | absolute | 3 | `E14160`..`E14162` | 20 | [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) |
 | `RegexError` | `E14200..E14219` | absolute | 20 | `E14200`..`E14219` | 20 | [`std/core/std-regex-library.md`](../std/core/std-regex-library.md) |
 | `StreamError` | `E14220..E14239` | absolute | 10 | `E14220`..`E14229` | 20 | [`std/core/std-streams-library.md`](../std/core/std-streams-library.md) |
 | `HashError` | `E14240..E14259` | absolute | 8 | `E14240`..`E14247` | 20 | [`std/core/std-hash-library.md`](../std/core/std-hash-library.md) |
@@ -1588,10 +1588,10 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `ConfigError` | `E60020..E60039` | absolute | 3 | `E60021`..`E60023` | 20 | [`conventions/error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) |
 | `TransportError` | `E60040..E60059` | absolute | 3 | `E60040`..`E60042` | 20 | [`conventions/datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) |
 | `StorageErrorKind` | `E60060..E60079` | absolute | 3 | `E60061`..`E60063` | 20 | [`conventions/datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) |
-| `AuthError` | `E60080..E60099` | absolute | 4 | `E60080`..`E60083` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
+| `AuthError` | `E60080..E60099` | absolute | 4 | `E60080`..`E60083` | 20 | [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) |
 | `LoadError` | `E60100..E60119` | absolute | 3 | `E60100`..`E60102` | 20 | [`conventions/error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) |
 | `PoolError` | `E60120..E60139` | absolute | 2 | `E60120`..`E60121` | 20 | [`conventions/oop-and-meta-programming.md`](oop-and-meta-programming.md) |
-| `ConfigLoadError` | `E60500..E60519` | absolute | 3 | `E60500`..`E60502` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
+| `ConfigLoadError` | `E60500..E60519` | absolute | 3 | `E60500`..`E60502` | 20 | [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) |
 
 ## 8.13 Exempt Classification Enums (No `@error_band`)
 
@@ -1609,18 +1609,18 @@ Owner decision R3: enums that are **not errors but classifications** — protoco
 | [`non-std/sys/lib-sys-observability-security-library.md`](../non-std/sys/lib-sys-observability-security-library.md) | `FaultCategory` | 4 | error classification (retry policy), not an error type |
 | [`std/backend/std-backend-api-library.md`](../std/backend/std-backend-api-library.md) | `GrpcStatusCode` | 17 | protocol status numbers |
 | [`std/core/std-encoding-library.md`](../std/core/std-encoding-library.md) | `CodecErrorPolicy` | 5 | codec error-handling policy (Strict/Ignore/Replace) |
-| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `DiagnosticSeverity` | 6 | severity level, not an error |
-| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `BacktraceStatus` | 4 | backtrace capture status |
-| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `Result` | 2 | generic Result[T,E] |
-| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `SignalKind` | 10 | POSIX signal numbers |
-| [`std/crypto/std-crypto-x509-pki-library.md`](../std/crypto/std-crypto-x509-pki-library.md) | `ReasonFlags` | 10 | X.509 CRL revocation reason flags |
-| [`std/crypto/std-crypto-x509-pki-library.md`](../std/crypto/std-crypto-x509-pki-library.md) | `OCSPResponseStatus` | 6 | OCSP wire status |
+| [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) | `DiagnosticSeverity` | 6 | severity level, not an error |
+| [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) | `BacktraceStatus` | 4 | backtrace capture status |
+| [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) | `Result` | 2 | generic Result[T,E] |
+| [`std/core/std-errors-library.md`](../std/core/std-errors-library.md) | `SignalKind` | 10 | POSIX signal numbers |
+| [`std/crypto/std-crypto-secure-transport-library.md`](../std/crypto/std-crypto-secure-transport-library.md) | `ReasonFlags` | 10 | X.509 CRL revocation reason flags |
+| [`std/crypto/std-crypto-secure-transport-library.md`](../std/crypto/std-crypto-secure-transport-library.md) | `OCSPResponseStatus` | 6 | OCSP wire status |
 | [`std/devtools/std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) | `ExitCode` | 20 | process exit codes (sysexits) |
 | [`std/file/std-file-excel-library.md`](../std/file/std-file-excel-library.md) | `CellErrorKind` | 14 | spreadsheet cell error VALUES (#DIV/0!) |
 | [`std/math/std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `ConvergenceStatus` | 10 | solver status incl. failure variants |
 | [`std/math/std-linalg-vectors-matrices-library.md`](../std/math/std-linalg-vectors-matrices-library.md) | `SparseWarning` | 2 | warning enum holding a NegativeCycleError variant (diagnostic) |
 | [`std/math/std-matrix-tensor-library.md`](../std/math/std-matrix-tensor-library.md) | `ErrMode` | 6 | error-handling MODE (Ignore/Warn/Raise), not an error type |
-| [`std/science/std-science-electrical-powersystems-library.md`](../std/science/std-science-electrical-powersystems-library.md) | `FaultType` | 4 | power-system fault physics (balanced 3-phase, SLG...), not an error |
+| [`std/science/std-physics-library.md`](../std/science/std-physics-library.md) | `FaultType` | 4 | power-system fault physics (balanced 3-phase, SLG...), not an error |
 | [`std/systems/std-bus-library.md`](../std/systems/std-bus-library.md) | `CanErrorState` | 3 | CAN controller state machine (ErrorActive/Passive/BusOff) |
 | [`std/systems/std-engine-library.md`](../std/systems/std-engine-library.md) | `TrapKind` | 6 | VM trap taxonomy (VM-internal) |
 | [`std/systems/std-interrupts-library.md`](../std/systems/std-interrupts-library.md) | `X86Vector` | 31 | CPU vector numbers (0..255) with ERR-ish names; hardware ABI, not registry codes |
@@ -1848,158 +1848,125 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 67 | `std/backend/orm_auth` | 31 | 30 | 10430-10460 |
 | 68 | `std/backend/workers` | 21 | 19 | 10460-10480 |
 | 69 | `std/cache/cache` | 13 | 13 | 14600-14699 |
-| 70 | `std/core/algo` | 15 | 15 | 13380-13394 |
+| 70 | `std/core/algorithms` | 44 | 44 | 8130-13394 |
 | 71 | `std/core/annotationlib` | 1 | 0 | 1-1 |
 | 72 | `std/core/application_dirs` | 3 | 0 | 1-3 |
 | 73 | `std/core/bit_fields` | 1 | 0 | 1-1 |
 | 74 | `std/core/builtins_ref` | 7 | 0 | 1-7 |
-| 75 | `std/core/compact_ids` | 6 | 0 | 1-6 |
-| 76 | `std/core/compress` | 10 | 10 | 8860-8869 |
-| 77 | `std/core/concepts_traits` | 2 | 2 | 13377-13378 |
-| 78 | `std/core/concurrency` | 20 | 15 | 14400-14419 |
-| 79 | `std/core/configparser` | 8 | 0 | 1-8 |
-| 80 | `std/core/contextvars` | 4 | 0 | 1-4 |
-| 81 | `std/core/debug` | 1 | 0 | 14599-14599 |
-| 82 | `std/core/decorators` | 6 | 6 | 14060-14065 |
-| 83 | `std/core/encoding` | 14 | 14 | 14000-14013 |
-| 84 | `std/core/fs` | 8 | 2 | 1-1003 |
-| 85 | `std/core/functional_dataclasses` | 19 | 19 | 14020-14038 |
-| 86 | `std/core/future_typing_annotations` | 10 | 10 | 14040-14049 |
-| 87 | `std/core/generics_templates` | 20 | 20 | 3800-3819 |
-| 88 | `std/core/graphlib` | 6 | 0 | 1-6 |
-| 89 | `std/core/heap_bisect` | 4 | 0 | 1-4 |
-| 90 | `std/core/hooks` | 16 | 16 | 14460-14475 |
-| 91 | `std/core/html_entities` | 2 | 0 | 1-2 |
-| 92 | `std/core/http_servers` | 36 | 0 | 7830-7865 |
-| 93 | `std/core/io` | 1 | 1 | 1001-1001 |
-| 94 | `std/core/iterators_algorithms` | 12 | 12 | 13300-13311 |
-| 95 | `std/core/legacy_net_clients` | 13 | 0 | 7910-7922 |
-| 96 | `std/core/mail_protocols` | 24 | 0 | 7870-7893 |
-| 97 | `std/core/mem` | 1 | 1 | 13972-13972 |
-| 98 | `std/core/operator_funcs` | 8 | 0 | 1-8 |
-| 99 | `std/core/os_services` | 6 | 0 | 1-6 |
-| 100 | `std/core/platform_info` | 5 | 0 | 1-5 |
-| 101 | `std/core/pretty_print` | 3 | 0 | 1-3 |
-| 102 | `std/core/regex` | 20 | 20 | 14200-14219 |
-| 103 | `std/core/routines` | 20 | 18 | 22-13997 |
-| 104 | `std/core/scalar_dtypes` | 28 | 0 | 1-28 |
-| 105 | `std/core/sched` | 3 | 0 | 1-3 |
-| 106 | `std/core/schema_rules` | 3 | 0 | 1-3 |
-| 107 | `std/core/serialization_marshal` | 8 | 8 | 8821-8846 |
-| 108 | `std/core/stack` | 7 | 7 | 13260-13269 |
-| 109 | `std/core/stats_basic` | 8 | 0 | 1-8 |
-| 110 | `std/core/streams` | 10 | 10 | 14220-14229 |
-| 111 | `std/core/string_methods` | 1 | 1 | 13332-13332 |
-| 112 | `std/core/strings_format` | 12 | 11 | 13321-13332 |
-| 113 | `std/core/sys_runtime` | 13 | 0 | 1-13 |
-| 114 | `std/core/testing` | 2 | 0 | 9203-9211 |
-| 115 | `std/core/text_locale` | 9 | 0 | 1-9 |
-| 116 | `std/core/time` | 19 | 19 | 13920-13938 |
-| 117 | `std/core/tomllib` | 1 | 0 | 1-1 |
-| 118 | `std/core/unix_services` | 7 | 0 | 1-7 |
-| 119 | `std/core/url_tools` | 27 | 0 | 7800-7826 |
-| 120 | `std/core/uuid_ids` | 6 | 0 | 1-6 |
-| 121 | `std/core/zoneinfo` | 1 | 0 | 1-1 |
-| 122 | `std/crypto/core` | 16 | 16 | 7020-7035 |
-| 123 | `std/crypto/hash_kdf` | 20 | 20 | 7450-7469 |
-| 124 | `std/crypto/math_rng` | 20 | 20 | 7530-7549 |
-| 125 | `std/crypto/pq_protocols` | 21 | 21 | 7490-7510 |
-| 126 | `std/crypto/ssl_tls` | 51 | 51 | 7120-7170 |
-| 127 | `std/crypto/x509_pki` | 16 | 16 | 7400-7421 |
-| 128 | `std/crypto/zk_mpc_fhe` | 93 | 92 | 7510-7635 |
-| 129 | `std/db/core` | 28 | 28 | 8001-8047 |
-| 130 | `std/db/dataframe` | 20 | 20 | 8540-8559 |
-| 131 | `std/db/nosql` | 20 | 20 | 8520-8539 |
-| 132 | `std/db/orm` | 40 | 40 | 8050-8519 |
-| 133 | `std/db/time_series` | 3 | 0 | 1-3 |
-| 134 | `std/db/vector_index` | 3 | 0 | 1-3 |
-| 135 | `std/devtools/cli` | 20 | 20 | 10540-10559 |
-| 136 | `std/devtools/code_quality` | 110 | 110 | 11580-11767 |
-| 137 | `std/devtools/debugger` | 48 | 48 | 11400-11447 |
-| 138 | `std/devtools/devtools` | 20 | 19 | 10520-10539 |
-| 139 | `std/devtools/editor_support` | 22 | 22 | 11870-11955 |
-| 140 | `std/devtools/firmware` | 20 | 20 | 10580-10599 |
-| 141 | `std/devtools/gui` | 20 | 20 | 10600-10619 |
-| 142 | `std/devtools/profiler` | 41 | 41 | 11456-11831 |
-| 143 | `std/devtools/source_parsing` | 18 | 18 | 11644-11665 |
-| 144 | `std/devtools/sysdev` | 20 | 20 | 10560-10579 |
-| 145 | `std/devtools/terminal_ui` | 40 | 40 | 11448-11931 |
-| 146 | `std/devtools/testing` | 76 | 76 | 11470-11775 |
-| 147 | `std/devtools/tui` | 15 | 15 | 10620-10634 |
-| 148 | `std/devtools/type_checker` | 40 | 40 | 11588-11627 |
-| 149 | `std/devtools/webui` | 20 | 20 | 10640-10659 |
-| 150 | `std/dsa/dsa` | 13 | 13 | 14500-14599 |
-| 151 | `std/file/archive_bundle` | 15 | 15 | 8740-8757 |
-| 152 | `std/file/csv_tsv` | 10 | 10 | 8620-8638 |
-| 153 | `std/file/excel` | 21 | 21 | 8760-8780 |
-| 154 | `std/file/external_store_formats` | 11 | 10 | 8890-8900 |
-| 155 | `std/file/geospatial_formats` | 4 | 0 | 1-4 |
-| 156 | `std/file/json_jsonl` | 9 | 9 | 8600-8614 |
-| 157 | `std/file/lakehouse_tables` | 2 | 0 | 1-2 |
-| 158 | `std/file/media_formats` | 21 | 21 | 8800-8820 |
-| 159 | `std/file/model_formats` | 3 | 0 | 1-3 |
-| 160 | `std/file/notebook_cells` | 2 | 0 | 1-2 |
-| 161 | `std/file/object_store` | 4 | 0 | 1-4 |
-| 162 | `std/file/parquet_arrow` | 21 | 21 | 8700-8720 |
-| 163 | `std/file/pdf_docx` | 21 | 19 | 8780-8800 |
-| 164 | `std/file/sqlite_hdf_five_binary` | 21 | 19 | 8720-8740 |
-| 165 | `std/file/text_markdown` | 4 | 4 | 8680-8691 |
-| 166 | `std/file/xml_html` | 7 | 7 | 8640-8656 |
-| 167 | `std/file/yaml_toml_ini` | 12 | 12 | 8660-8679 |
-| 168 | `std/graphics_flow/charts` | 4 | 0 | 1-4 |
-| 169 | `std/graphics_flow/disp` | 31 | 31 | 9510-9540 |
-| 170 | `std/graphics_flow/graphics` | 20 | 20 | 11040-11059 |
-| 171 | `std/graphs/algorithms` | 29 | 29 | 8130-8158 |
-| 172 | `std/graphs/graph_tree` | 29 | 29 | 8102-8179 |
-| 173 | `std/graphs/trees_containers` | 21 | 20 | 8180-8199 |
-| 174 | `std/graphs/vgr` | 33 | 0 | 1-33 |
-| 175 | `std/loom/errors` | 200 | 0 | 10700-10899 |
-| 176 | `std/loom/sysdgn` | 13 | 0 | 15728641-15728896 |
-| 177 | `std/math/advanced_math` | 15 | 15 | 12000-12364 |
-| 178 | `std/ml_dl/airllm` | 19 | 19 | 6160-6199 |
-| 179 | `std/ml_dl/dataloader_tensordata` | 3 | 3 | 8410-8449 |
-| 180 | `std/ml_dl/dl_core` | 6 | 1 | 6001-6099 |
-| 181 | `std/ml_dl/dl_data_amp_distributions` | 3 | 3 | 6370-6399 |
-| 182 | `std/ml_dl/dl_distributed_compiler_deploy` | 3 | 3 | 6200-6239 |
-| 183 | `std/ml_dl/dl_domains_vision_text_audio` | 2 | 2 | 6240-6269 |
-| 184 | `std/ml_dl/dl_layers_functional` | 2 | 2 | 6270-6329 |
-| 185 | `std/ml_dl/dl_optimizers_schedules` | 2 | 2 | 6330-6369 |
-| 186 | `std/ml_dl/ml_core` | 4 | 4 | 9600-9619 |
-| 187 | `std/ml_dl/ml_eval_pipelines_datasets` | 3 | 3 | 9660-9669 |
-| 188 | `std/ml_dl/ml_linear_svm_neighbors` | 3 | 3 | 9690-9699 |
-| 189 | `std/ml_dl/ml_preprocessing_features` | 3 | 2 | 9540-9569 |
-| 190 | `std/ml_dl/ml_trees_ensembles` | 3 | 3 | 9620-9639 |
-| 191 | `std/ml_dl/ml_unsupervised_manifold` | 2 | 2 | 9570-9599 |
-| 192 | `std/ml_dl/model_format` | 8 | 8 | 8870-8889 |
-| 193 | `std/ml_dl/pipeline_utils` | 25 | 24 | 6130-6199 |
-| 194 | `std/ml_dl/quantization_compression` | 3 | 3 | 9640-9659 |
-| 195 | `std/ml_dl/training` | 64 | 64 | 6400-6499 |
-| 196 | `std/ml_dl/vllm` | 13 | 9 | 9660-9699 |
-| 197 | `std/net/abort_signals` | 3 | 0 | 1-3 |
-| 198 | `std/net/browser_storage` | 3 | 0 | 1-3 |
-| 199 | `std/net/directory_services` | 3 | 0 | 1-3 |
-| 200 | `std/net/event_streams` | 2 | 0 | 1-2 |
-| 201 | `std/net/message_queue` | 3 | 0 | 1-3 |
-| 202 | `std/net/net` | 95 | 90 | 2-536870912 |
-| 203 | `std/net/remote_shell` | 3 | 0 | 1-3 |
-| 204 | `std/science/electrical_powersystems` | 2 | 2 | 12440-12459 |
-| 205 | `std/science/electrodynamics` | 3 | 3 | 12460-12479 |
-| 206 | `std/science/mechanics` | 2 | 2 | 12480-12499 |
-| 207 | `std/science/optics` | 3 | 3 | 12500-12519 |
-| 208 | `std/science/quantum` | 2 | 2 | 12520-12539 |
-| 209 | `std/science/science` | 3 | 3 | 12420-12439 |
-| 210 | `std/science/science_float` | 2 | 1 | 12480-12481 |
-| 211 | `std/science/thermodynamics` | 2 | 2 | 12540-12559 |
-| 212 | `std/systems/bus` | 34 | 34 | 10280-10313 |
-| 213 | `std/systems/container_images` | 3 | 0 | 1-3 |
-| 214 | `std/systems/daemon` | 30 | 30 | 10330-10359 |
-| 215 | `std/systems/driver` | 30 | 30 | 10230-10259 |
-| 216 | `std/systems/engine` | 20 | 20 | 10360-10379 |
-| 217 | `std/systems/firmware` | 20 | 20 | 10260-10279 |
-| 218 | `std/systems/interrupts` | 20 | 20 | 8240-8259 |
-| 219 | `std/systems/kernel` | 30 | 30 | 10200-10229 |
-| 220 | `std/systems/process` | 30 | 30 | 10101-10130 |
-| 221 | `std/systems/simd` | 16 | 16 | 10980-10995 |
+| 75 | `std/core/compress` | 10 | 10 | 8860-8869 |
+| 76 | `std/core/concurrency` | 20 | 15 | 14400-14419 |
+| 77 | `std/core/config_readers` | 9 | 0 | 1-9 |
+| 78 | `std/core/contextvars` | 4 | 0 | 1-4 |
+| 79 | `std/core/data_structures` | 63 | 62 | 8102-14599 |
+| 80 | `std/core/debug` | 1 | 0 | 14599-14599 |
+| 81 | `std/core/encoding` | 14 | 14 | 14000-14013 |
+| 82 | `std/core/fs` | 8 | 2 | 1-1003 |
+| 83 | `std/core/future_typing_annotations` | 10 | 10 | 14040-14049 |
+| 84 | `std/core/generic_programming` | 22 | 22 | 3800-13378 |
+| 85 | `std/core/graphlib` | 6 | 0 | 1-6 |
+| 86 | `std/core/heap_bisect` | 4 | 0 | 1-4 |
+| 87 | `std/core/higher_order_functions` | 25 | 25 | 14020-14065 |
+| 88 | `std/core/hooks` | 16 | 16 | 14460-14475 |
+| 89 | `std/core/html_entities` | 2 | 0 | 1-2 |
+| 90 | `std/core/http_servers` | 36 | 0 | 7830-7865 |
+| 91 | `std/core/identifiers` | 12 | 0 | 1-12 |
+| 92 | `std/core/io` | 1 | 1 | 1001-1001 |
+| 93 | `std/core/iterators_algorithms` | 12 | 12 | 13300-13311 |
+| 94 | `std/core/legacy_net_clients` | 13 | 0 | 7910-7922 |
+| 95 | `std/core/mail_protocols` | 24 | 0 | 7870-7893 |
+| 96 | `std/core/mem` | 1 | 1 | 13972-13972 |
+| 97 | `std/core/operator_funcs` | 8 | 0 | 1-8 |
+| 98 | `std/core/os_services` | 6 | 0 | 1-6 |
+| 99 | `std/core/platform_info` | 5 | 0 | 1-5 |
+| 100 | `std/core/pretty_print` | 3 | 0 | 1-3 |
+| 101 | `std/core/regex` | 20 | 20 | 14200-14219 |
+| 102 | `std/core/routines` | 20 | 18 | 22-13997 |
+| 103 | `std/core/scalar_dtypes` | 28 | 0 | 1-28 |
+| 104 | `std/core/sched` | 3 | 0 | 1-3 |
+| 105 | `std/core/schema_rules` | 3 | 0 | 1-3 |
+| 106 | `std/core/serialization_marshal` | 8 | 8 | 8821-8846 |
+| 107 | `std/core/stack` | 7 | 7 | 13260-13269 |
+| 108 | `std/core/stats_basic` | 8 | 0 | 1-8 |
+| 109 | `std/core/streams` | 10 | 10 | 14220-14229 |
+| 110 | `std/core/string_methods` | 1 | 1 | 13332-13332 |
+| 111 | `std/core/strings_format` | 12 | 11 | 13321-13332 |
+| 112 | `std/core/sys_runtime` | 13 | 0 | 1-13 |
+| 113 | `std/core/testing` | 2 | 0 | 9203-9211 |
+| 114 | `std/core/text_locale` | 9 | 0 | 1-9 |
+| 115 | `std/core/time` | 19 | 19 | 13920-13938 |
+| 116 | `std/core/unix_services` | 7 | 0 | 1-7 |
+| 117 | `std/core/url_tools` | 27 | 0 | 7800-7826 |
+| 118 | `std/core/zoneinfo` | 1 | 0 | 1-1 |
+| 119 | `std/crypto/advanced_schemes` | 114 | 113 | 7490-7635 |
+| 120 | `std/crypto/core` | 16 | 16 | 7020-7035 |
+| 121 | `std/crypto/primitives` | 40 | 40 | 7450-7549 |
+| 122 | `std/crypto/secure_transport` | 67 | 67 | 7120-7421 |
+| 123 | `std/db/core` | 28 | 28 | 8001-8047 |
+| 124 | `std/db/dataframe` | 20 | 20 | 8540-8559 |
+| 125 | `std/db/nosql` | 20 | 20 | 8520-8539 |
+| 126 | `std/db/orm` | 40 | 40 | 8050-8519 |
+| 127 | `std/db/time_series` | 3 | 0 | 1-3 |
+| 128 | `std/db/vector_index` | 3 | 0 | 1-3 |
+| 129 | `std/devtools/cli` | 20 | 20 | 10540-10559 |
+| 130 | `std/devtools/code_quality` | 110 | 110 | 11580-11767 |
+| 131 | `std/devtools/debugger` | 48 | 48 | 11400-11447 |
+| 132 | `std/devtools/devtools` | 20 | 19 | 10520-10539 |
+| 133 | `std/devtools/editor_support` | 22 | 22 | 11870-11955 |
+| 134 | `std/devtools/firmware` | 20 | 20 | 10580-10599 |
+| 135 | `std/devtools/gui` | 20 | 20 | 10600-10619 |
+| 136 | `std/devtools/profiler` | 41 | 41 | 11456-11831 |
+| 137 | `std/devtools/source_parsing` | 18 | 18 | 11644-11665 |
+| 138 | `std/devtools/sysdev` | 20 | 20 | 10560-10579 |
+| 139 | `std/devtools/terminal_ui` | 40 | 40 | 11448-11931 |
+| 140 | `std/devtools/testing` | 76 | 76 | 11470-11775 |
+| 141 | `std/devtools/tui` | 15 | 15 | 10620-10634 |
+| 142 | `std/devtools/type_checker` | 40 | 40 | 11588-11627 |
+| 143 | `std/devtools/webui` | 20 | 20 | 10640-10659 |
+| 144 | `std/file/archive_bundle` | 15 | 15 | 8740-8757 |
+| 145 | `std/file/csv_tsv` | 10 | 10 | 8620-8638 |
+| 146 | `std/file/excel` | 21 | 21 | 8760-8780 |
+| 147 | `std/file/external_store_formats` | 11 | 10 | 8890-8900 |
+| 148 | `std/file/geospatial_formats` | 4 | 0 | 1-4 |
+| 149 | `std/file/json_jsonl` | 9 | 9 | 8600-8614 |
+| 150 | `std/file/lakehouse_tables` | 2 | 0 | 1-2 |
+| 151 | `std/file/media_formats` | 21 | 21 | 8800-8820 |
+| 152 | `std/file/model_formats` | 3 | 0 | 1-3 |
+| 153 | `std/file/notebook_cells` | 2 | 0 | 1-2 |
+| 154 | `std/file/object_store` | 4 | 0 | 1-4 |
+| 155 | `std/file/parquet_arrow` | 21 | 21 | 8700-8720 |
+| 156 | `std/file/pdf_docx` | 21 | 19 | 8780-8800 |
+| 157 | `std/file/sqlite_hdf_five_binary` | 21 | 19 | 8720-8740 |
+| 158 | `std/file/text_markdown` | 4 | 4 | 8680-8691 |
+| 159 | `std/file/xml_html` | 7 | 7 | 8640-8656 |
+| 160 | `std/file/yaml_toml_ini` | 12 | 12 | 8660-8679 |
+| 161 | `std/graphics_flow/charts` | 4 | 0 | 1-4 |
+| 162 | `std/graphics_flow/disp` | 31 | 31 | 9510-9540 |
+| 163 | `std/graphics_flow/graphics` | 20 | 20 | 11040-11059 |
+| 164 | `std/graphs/vgr` | 33 | 0 | 1-33 |
+| 165 | `std/loom/errors` | 200 | 0 | 10700-10899 |
+| 166 | `std/loom/sysdgn` | 13 | 0 | 15728641-15728896 |
+| 167 | `std/math/advanced_math_common/gate` | 15 | 15 | 12000-12364 |
+| 168 | `std/ml_dl/deep_learning` | 150 | 144 | 6001-9699 |
+| 169 | `std/ml_dl/deep_learning_data_loading` | 3 | 3 | 8410-8449 |
+| 170 | `std/ml_dl/machine_learning` | 14 | 9 | 9540-9699 |
+| 171 | `std/ml_dl/machine_learning_estimator` | 4 | 4 | 9600-9619 |
+| 172 | `std/net/directory_services` | 3 | 0 | 1-3 |
+| 173 | `std/net/message_queue` | 3 | 0 | 1-3 |
+| 174 | `std/net/net` | 95 | 90 | 2-536870912 |
+| 175 | `std/net/remote_shell` | 3 | 0 | 1-3 |
+| 176 | `std/net/web_platform` | 8 | 0 | 1-8 |
+| 177 | `std/science/physics` | 17 | 17 | 12420-12559 |
+| 178 | `std/science/physics_float` | 2 | 1 | 12480-12481 |
+| 179 | `std/systems/bus` | 34 | 34 | 10280-10313 |
+| 180 | `std/systems/container_images` | 3 | 0 | 1-3 |
+| 181 | `std/systems/daemon` | 30 | 30 | 10330-10359 |
+| 182 | `std/systems/driver` | 30 | 30 | 10230-10259 |
+| 183 | `std/systems/engine` | 20 | 20 | 10360-10379 |
+| 184 | `std/systems/firmware` | 20 | 20 | 10260-10279 |
+| 185 | `std/systems/interrupts` | 20 | 20 | 8240-8259 |
+| 186 | `std/systems/kernel` | 30 | 30 | 10200-10229 |
+| 187 | `std/systems/process` | 30 | 30 | 10101-10130 |
+| 188 | `std/systems/simd` | 16 | 16 | 10980-10995 |
 <!-- err.vrg table: end -->
 
 ---

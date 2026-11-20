@@ -16,7 +16,7 @@ Hierarchical named loggers, levels, records, filters, formatters, handlers, adap
 | `std-concurrency-library.md`, `std-sync-library.md` | `QueueListener`, handler locks, `Logger` registry lock |
 | `std-strings-and-format-library.md` | `%`-style, `{}`-style and `$`-template formatting |
 | `std-serialization-and-marshal-library.md` | socket handler pickle-equivalent framing, `dictConfig` data, `fileConfig` ini parse |
-| `std-diagnostics-library.md` | `captureWarnings`, `exc_info` text, stack info |
+| `std-errors-library.md` | `captureWarnings`, `exc_info` text, stack info |
 | network/mail library (`url_tools`, `mail_protocols`, planned) | `HTTPHandler`, `SMTPHandler` transports |
 
 ## 2. Module variables and constants
@@ -204,7 +204,7 @@ Handler failures during `emit` never propagate to the caller when `raise_excepti
 | `multiprocessing` process name | from `concurrency` process API |
 | pickle socket framing | `$serialize` length-prefixed frame (4 byte big-endian length), receiver `make_log_record` |
 | global `logging._lock` | `RwLock` over the registry; hot path takes no lock thanks to the per-logger level cache |
-| `warnings` capture | via `capture_warnings`, see `std-diagnostics-library.md` |
+| `warnings` capture | via `capture_warnings`, see `std-errors-library.md` |
 
 ## 9. Decisions
 

@@ -258,7 +258,7 @@ Configuration files, all YAML with the layer-merge semantics of the CLI `config.
 
 | File | Content |
 | :--- | :--- |
-| `ca-bundle.pem` | PEM bundle of root CAs consumed by `$std::ssl`, `$std::certifi`, `$std::net::tls` ([`../std/crypto/std-ssl-tls-library.md`](../../std/crypto/std-ssl-tls-library.md)) |
+| `ca-bundle.pem` | PEM bundle of root CAs consumed by `$std::ssl`, `$std::certifi`, `$std::net::tls` ([`../std/crypto/std-crypto-secure-transport-library.md`](../../std/crypto/std-crypto-secure-transport-library.md)) |
 | `revoked.txt` | distrust list (hash of SubjectPublicKeyInfo per line) applied on top of the bundle |
 
 The bundle is **data owned by the distribution**, replaceable by the operator (`ssl.ca_bundle` key). The source of the shipped bundle and its update cadence are **PENDING CONVENTION (R6-VRE-13)**.

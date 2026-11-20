@@ -4,6 +4,6 @@
 
 | Section | Status | Notes |
 | :--- | :--- | :--- |
-| 3 containers | subset | slab pool with generation handles; container kernels belong to std/dsa (its vpi.vtra was absent when built) |
+| 3 containers | subset | slab pool with generation handles; container kernels belong to std/core/data_structures (its vpi.vtra was absent when built) |
 | 4 algorithms | subset | bounds, heap sort, union find, KMP, gcd, modpow, edit distance; no SIMD, GPU, external sort, graph or geometry kernels |
 | 5 FSM | done | transition function |

@@ -61,7 +61,7 @@ In this document **`CLI`** means [`../../cli/vetra-debug-execute-and-checkpoint-
 | Breakpoints, watchpoints, catchpoints, stepping, `rstep`, TTD, REPL command set | engine Sections 2-3; CLI Section 2.2 (full REPL table) | the in-source `breakpoint()` hook with environment control (3.1) and the **pdb / ipdb / pudb to REPL command map** (3.3) |
 | `DebugSession` API, `StopEvent`, `DebugValue`, `$formatter` | engine Sections 19, 24 | nothing redefined; library helpers call it |
 | Value rendering rules (`19.1`) and `dbg.eval` | engine Section 19 | the **`show` expression printer**, the width-aware pretty printer and `inspect` (Section 4) |
-| Backtrace capture, `ErrorChain`, `DiagnosticReport` | [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) | rendering with locals, frame filtering, sinks (Section 5) |
+| Backtrace capture, `ErrorChain`, `DiagnosticReport` | [`std-errors-library.md`](std-errors-library.md) | rendering with locals, frame filtering, sinks (Section 5) |
 | Trace/monitoring hook points (`TraceEventKind`, `register_trace_hook`) | [`std-hooks-library.md`](std-hooks-library.md) 6.3 | the user-level tracer built on them: filters, variable-change reporting, sinks, decorator (Section 6) |
 | Tracing and profiling interface (collectors, folded stacks) | engine Section 23; profiler 11C (spans) | not duplicated; Section 6.6 links the two |
 | Attach modes incl. the **in-process agent**, threat model | engine Section 21 (one table row for the agent) | the agent API: `listen`, `wait_for_client`, credentials, breakpoints pre-registration, DAP extension hooks (Section 7) |
@@ -293,7 +293,7 @@ $struct: MethodInfo { str name; str signature; Option[str] doc; }
 
 # 5. RICH TRACEBACKS WITH LOCALS
 
-`$std::errors` provides `Backtrace`, `ErrorChain` and `DiagnosticReport` ([`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md)); the engine unwinds and pauses at the first chance (engine 4, 16.6, 20.1). This section renders a captured failure for a human or a log pipeline.
+`$std::errors` provides `Backtrace`, `ErrorChain` and `DiagnosticReport` ([`std-errors-library.md`](std-errors-library.md)); the engine unwinds and pauses at the first chance (engine 4, 16.6, 20.1). This section renders a captured failure for a human or a log pipeline.
 
 ```vetra
 $struct: TracebackConfig {
@@ -618,7 +618,7 @@ $fn: "dprint_every"(str key, u64 n, str text) -> $void;        # prints every n-
 $fn: "dlog"(Level level, str message, Slice[(str, str)] fields = []) -> $void;     # structured record into the logging ring of $std::errors (not a new logging system)
 ```
 
-`dlog` writes to the logging ring that `DiagnosticReport::emit` already uses ([`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md)); this library defines **no second logging framework**. `$secret` field values are redacted. The testing library captures these records with `assert_logs` ([`std-testing-library.md`](std-testing-library.md) 4.3).
+`dlog` writes to the logging ring that `DiagnosticReport::emit` already uses ([`std-errors-library.md`](std-errors-library.md)); this library defines **no second logging framework**. `$secret` field values are redacted. The testing library captures these records with `assert_logs` ([`std-testing-library.md`](std-testing-library.md) 4.3).
 
 ## 10.3 Build-profile control
 
@@ -1015,7 +1015,7 @@ Required matrix: every sink (stderr, file, ring, JSON Lines, Chrome trace, TTD a
 
 # 20. CROSS-LINKS & `$export`
 
-[`../../engines/debug-engine.md`](../../engines/debug-engine.md) · [`../../engines/testing-and-benchmarking.md`](../../engines/testing-and-benchmarking.md) · [`../../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) · [`../../cli/vetra-debug-execute-and-checkpoint-cli.md`](../../cli/vetra-debug-execute-and-checkpoint-cli.md) · [`../../cli/vetra-cli-architecture-and-commands.md`](../../cli/vetra-cli-architecture-and-commands.md) · [`../../conventions/error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) · [`../../conventions/dunder-variables-and-special-identifiers.md`](../../conventions/dunder-variables-and-special-identifiers.md) · [`../../conventions/directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md) · [`../../platform/vdk/7-debugger-profiler-and-checkpoint-tools.md`](../../platform/vdk/7-debugger-profiler-and-checkpoint-tools.md) · [`std-testing-library.md`](std-testing-library.md) · [`std-profiler-library.md`](std-profiler-library.md) · [`std-hooks-library.md`](std-hooks-library.md) · [`std-decorators-library.md`](std-decorators-library.md) · [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) · [`../devtools/std-devtools-library.md`](../devtools/std-devtools-library.md) · [`../devtools/std-devtools-tui-library.md`](../devtools/std-devtools-tui-library.md)
+[`../../engines/debug-engine.md`](../../engines/debug-engine.md) · [`../../engines/testing-and-benchmarking.md`](../../engines/testing-and-benchmarking.md) · [`../../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) · [`../../cli/vetra-debug-execute-and-checkpoint-cli.md`](../../cli/vetra-debug-execute-and-checkpoint-cli.md) · [`../../cli/vetra-cli-architecture-and-commands.md`](../../cli/vetra-cli-architecture-and-commands.md) · [`../../conventions/error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) · [`../../conventions/dunder-variables-and-special-identifiers.md`](../../conventions/dunder-variables-and-special-identifiers.md) · [`../../conventions/directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md) · [`../../platform/vdk/7-debugger-profiler-and-checkpoint-tools.md`](../../platform/vdk/7-debugger-profiler-and-checkpoint-tools.md) · [`std-testing-library.md`](std-testing-library.md) · [`std-profiler-library.md`](std-profiler-library.md) · [`std-hooks-library.md`](std-hooks-library.md) · [`std-higher-order-functions-library.md`](std-higher-order-functions-library.md) · [`std-errors-library.md`](std-errors-library.md) · [`../devtools/std-devtools-library.md`](../devtools/std-devtools-library.md) · [`../devtools/std-devtools-tui-library.md`](../devtools/std-devtools-tui-library.md)
 
 ```vetra
 $export: {

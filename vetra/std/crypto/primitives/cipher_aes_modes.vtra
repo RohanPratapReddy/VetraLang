@@ -1,0 +1,427 @@
+$lang: 1;
+# aes_modes.vtra : block cipher modes over aes.vtra (SP 800-38A, IEEE 1619 / SP 800-38E, RFC 3394, RFC 5649). Every function builds its own AesKey from the raw key,
+# and wipes it before returning. Statuses: 0, CRYPTO_E_INVALID_LENGTH (key, iv or data length, checked before any output), CRYPTO_E_INVALID_PADDING,
+# CRYPTO_E_VERIFICATION_FAILED (key unwrap integrity), CRYPTO_LEGACY_INVALID_KEY (XTS halves equal).
+#   aes_ecb_encrypt(key, src, out)  aes_ecb_decrypt(key, src, out)                         data a multiple of 16; ECB is for known answers and key wrap internals only
+#   aes_cbc_encrypt(key, iv16, src, out)  aes_cbc_decrypt(key, iv16, src, out)             no padding
+#   aes_cbc_encrypt_pkcs7(key, iv16, src, out)    out.len = (src.len / 16 + 1) * 16
+#   aes_cbc_decrypt_pkcs7(key, iv16, src, out, &uint64 plain_len)   padding checked without a secret dependent branch, any failure is CRYPTO_E_INVALID_PADDING and out is wiped
+#   aes_ctr_xor(key, iv16, src, out)        the 128 bit big endian counter block increments per block (SP 800-38A F.5); out may be src
+#   aes_xts_encrypt(key, tweak16, src, out) aes_xts_decrypt(...)    key 32 (AES-128) or 64 (AES-256) bytes, src at least 16 bytes, ciphertext stealing for partial blocks
+#   aes_kw_wrap(kek, plain, out) aes_kw_unwrap(kek, wrapped, out)   RFC 3394; plain a multiple of 8 and at least 16 bytes; out.len = plain.len + 8 (unwrap: wrapped.len - 8)
+#   aes_kwp_wrap(kek, plain, out) aes_kwp_unwrap(kek, wrapped, out, &uint64 plain_len)   RFC 5649 with the length in the alternative initial value
+$import: $sc::hash::bytes;
+$import: $cr::core::errors;
+$import: $cr::core::ct;
+$import: $cr::core::secret;
+$import: ./cipher_aes;
+
+$fn:"aes_ecb_encrypt"(&[uint8] key, &[uint8] src, &[uint8] out) -> int64 {
+    $var: AesKey k;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $if (src.len % 16 != 0 || out.len != src.len) { $ret CRYPTO_E_INVALID_LENGTH; }
+    st <- aes_key_init(&k, key);
+    $if (st != 0) { $ret st; }
+    $while (i < src.len) { aes_encrypt_block(&k, src[i:i + 16], out[i:i + 16]); i += 16; }
+    aes_key_wipe(&k);
+    $ret 0;
+}
+
+$fn:"aes_ecb_decrypt"(&[uint8] key, &[uint8] src, &[uint8] out) -> int64 {
+    $var: AesKey k;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $if (src.len % 16 != 0 || out.len != src.len) { $ret CRYPTO_E_INVALID_LENGTH; }
+    st <- aes_key_init(&k, key);
+    $if (st != 0) { $ret st; }
+    $while (i < src.len) { aes_decrypt_block(&k, src[i:i + 16], out[i:i + 16]); i += 16; }
+    aes_key_wipe(&k);
+    $ret 0;
+}
+
+$fn:"aes_cbc_encrypt"(&[uint8] key, &[uint8] iv, &[uint8] src, &[uint8] out) -> int64 {
+    $var: AesKey k;
+    $var: Arr[uint8:16] x;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $if (iv.len != 16 || src.len % 16 != 0 || out.len != src.len) { $ret CRYPTO_E_INVALID_LENGTH; }
+    st <- aes_key_init(&k, key);
+    $if (st != 0) { $ret st; }
+    j <- 0;
+    $while (j < 16) { x[j] <- iv[j]; j += 1; }
+    $while (i < src.len) {
+        j <- 0;
+        $while (j < 16) { x[j] <- x[j] ^ src[i + j]; j += 1; }
+        aes_encrypt_block(&k, x[0:16], x[0:16]);
+        j <- 0;
+        $while (j < 16) { out[i + j] <- x[j]; j += 1; }
+        i += 16;
+    }
+    aes_key_wipe(&k);
+    $ret 0;
+}
+
+$fn:"aes_cbc_decrypt"(&[uint8] key, &[uint8] iv, &[uint8] src, &[uint8] out) -> int64 {
+    $var: AesKey k;
+    $var: Arr[uint8:16] prev;
+    $var: Arr[uint8:16] cur;
+    $var: Arr[uint8:16] x;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $if (iv.len != 16 || src.len % 16 != 0 || out.len != src.len) { $ret CRYPTO_E_INVALID_LENGTH; }
+    st <- aes_key_init(&k, key);
+    $if (st != 0) { $ret st; }
+    $while (j < 16) { prev[j] <- iv[j]; j += 1; }
+    $while (i < src.len) {
+        j <- 0;
+        $while (j < 16) { cur[j] <- src[i + j]; j += 1; }
+        aes_decrypt_block(&k, cur[0:16], x[0:16]);
+        j <- 0;
+        $while (j < 16) { out[i + j] <- x[j] ^ prev[j]; prev[j] <- cur[j]; j += 1; }
+        i += 16;
+    }
+    aes_key_wipe(&k);
+    $ret 0;
+}
+
+$fn:"aes_cbc_encrypt_pkcs7"(&[uint8] key, &[uint8] iv, &[uint8] src, &[uint8] out) -> int64 {
+    $var: Arr[uint8:16] last;
+    $var: uint64 full <- (src.len // 16) * 16;
+    $var: uint64 rem <- src.len - full;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $var: Arr[uint8:16] ivn;
+    $if (iv.len != 16 || out.len != full + 16) { $ret CRYPTO_E_INVALID_LENGTH; }
+    st <- aes_cbc_encrypt(key, iv, src[0:full], out[0:full]);
+    $if (st != 0) { $ret st; }
+    $while (i < 16) {
+        $if (i < rem) { last[i] <- src[full + i]; } $else { last[i] <- (16 - rem) as uint8; }
+        i += 1;
+    }
+    $if (full == 0) {
+        $ret aes_cbc_encrypt(key, iv, last[0:16], out[0:16]);
+    }
+    i <- 0;
+    $while (i < 16) { ivn[i] <- out[full - 16 + i]; i += 1; }
+    st <- aes_cbc_encrypt(key, ivn[0:16], last[0:16], out[full:full + 16]);
+    $ret st;
+}
+
+$fn:"aes_cbc_decrypt_pkcs7"(&[uint8] key, &[uint8] iv, &[uint8] src, &[uint8] out, &uint64 plain_len) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 pad <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 inpad <- 0;
+    *plain_len <- 0;
+    $if (src.len == 0 || out.len != src.len) { $ret CRYPTO_E_INVALID_LENGTH; }
+    st <- aes_cbc_decrypt(key, iv, src, out);
+    $if (st != 0) { $ret st; }
+    pad <- out[src.len - 1] as uint64;
+    bad <- ct_is_zero_u64(pad) | ct_gt_u64(pad, 16);
+    i <- 0;
+    $while (i < 16) {
+        # byte (len - 1 - i) belongs to the padding when i < pad; it must equal pad
+        inpad <- ct_lt_u64(i, pad);
+        bad <- bad | (inpad & ct_ne_u64(out[src.len - 1 - i] as uint64, pad));
+        i += 1;
+    }
+    $if (ct_declassify(bad) == 1) {
+        secure_zero_u8(out);
+        $ret CRYPTO_E_INVALID_PADDING;
+    }
+    *plain_len <- src.len - pad;
+    $ret 0;
+}
+
+$fn:"aes_ctr_xor"(&[uint8] key, &[uint8] iv, &[uint8] src, &[uint8] out) -> int64 {
+    $var: AesKey k;
+    $var: Arr[uint8:16] ctr;
+    $var: Arr[uint8:16] ks;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $if (iv.len != 16 || out.len != src.len) { $ret CRYPTO_E_INVALID_LENGTH; }
+    st <- aes_key_init(&k, key);
+    $if (st != 0) { $ret st; }
+    $while (j < 16) { ctr[j] <- iv[j]; j += 1; }
+    $while (i < src.len) {
+        aes_encrypt_block(&k, ctr[0:16], ks[0:16]);
+        n <- src.len - i;
+        $if (n > 16) { n <- 16; }
+        j <- 0;
+        $while (j < n) { out[i + j] <- src[i + j] ^ ks[j]; j += 1; }
+        j <- 16;
+        c <- 1;
+        $while (j > 0) {
+            j -= 1;
+            c <- (ctr[j] as uint64) + c;
+            ctr[j] <- (c & 255) as uint8;
+            c <- c >&s 8;
+        }
+        i += 16;
+    }
+    aes_key_wipe(&k);
+    secure_zero_u8(ks[0:16]);
+    secure_zero_u8(ctr[0:16]);
+    $ret 0;
+}
+
+# multiply the tweak by alpha in GF(2^128), little endian bytes
+$fn:"xts_mul_alpha"(&[uint8] t) {
+    $var: uint64 carry <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 top <- (t[15] as uint64) >&s 7;
+    $while (i < 16) {
+        v <- (t[i] as uint64);
+        t[i] <- (((v <&s 1) & 255) | carry) as uint8;
+        carry <- v >&s 7;
+        i += 1;
+    }
+    t[0] <- t[0] ^ ((0x87 & (0 - top)) as uint8);
+    $ret;
+}
+
+$fn:"xts_block"(&AesKey k1, &[uint8] t, &[uint8] src, &[uint8] out, uint64 enc) {
+    $var: Arr[uint8:16] x;
+    $var: uint64 i <- 0;
+    $while (i < 16) { x[i] <- src[i] ^ t[i]; i += 1; }
+    $if (enc == 1) { aes_encrypt_block(k1, x[0:16], x[0:16]); } $else { aes_decrypt_block(k1, x[0:16], x[0:16]); }
+    i <- 0;
+    $while (i < 16) { out[i] <- x[i] ^ t[i]; i += 1; }
+    $ret;
+}
+
+$fn:"aes_xts_core"(&[uint8] key, &[uint8] tweak, &[uint8] src, &[uint8] out, uint64 enc) -> int64 {
+    $var: AesKey k1;
+    $var: AesKey k2;
+    $var: Arr[uint8:16] t;
+    $var: Arr[uint8:16] t2;
+    $var: Arr[uint8:16] cc;
+    $var: Arr[uint8:16] pp;
+    $var: Arr[uint8:32] cache;
+    $var: int64 st <- 0;
+    $var: uint64 half <- key.len // 2;
+    $var: uint64 m <- src.len // 16;
+    $var: uint64 b <- src.len % 16;
+    $var: uint64 j <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 diff <- 0;
+    $var: uint64 plain_blocks <- m;
+    $if ((key.len != 32 && key.len != 64) || tweak.len != 16 || src.len < 16 || out.len != src.len) { $ret CRYPTO_E_INVALID_LENGTH; }
+    $while (i < half) { diff |= (key[i] ^ key[half + i]) as uint64; i += 1; }
+    $if (ct_declassify(ct_is_zero_u64(diff)) == 1) { $ret CRYPTO_LEGACY_INVALID_KEY; }
+    st <- aes_key_init(&k1, key[0:half]);
+    st <- aes_key_init(&k2, key[half:key.len]);
+    aes_encrypt_block(&k2, tweak, t[0:16]);
+    aes_key_wipe(&k2);
+    $if (b != 0) { plain_blocks <- m - 1; }
+    j <- 0;
+    $while (j < plain_blocks) {
+        xts_block(&k1, t[0:16], src[16 * j:16 * j + 16], out[16 * j:16 * j + 16], enc);
+        xts_mul_alpha(t[0:16]);
+        j += 1;
+    }
+    $if (b != 0) {
+        i <- 0;
+        $while (i < 16) { t2[i] <- t[i]; i += 1; }
+        xts_mul_alpha(t2[0:16]);
+        $if (enc == 1) {
+            # t is T(m-1), t2 is T(m)
+            xts_block(&k1, t[0:16], src[16 * (m - 1):16 * m], cc[0:16], 1);
+            i <- 0;
+            $while (i < 16) {
+                $if (i < b) { pp[i] <- src[16 * m + i]; } $else { pp[i] <- cc[i]; }
+                i += 1;
+            }
+            xts_block(&k1, t2[0:16], pp[0:16], out[16 * (m - 1):16 * m], 1);
+            i <- 0;
+            $while (i < b) { out[16 * m + i] <- cc[i]; i += 1; }
+        } $else {
+            xts_block(&k1, t2[0:16], src[16 * (m - 1):16 * m], pp[0:16], 0);
+            i <- 0;
+            $while (i < 16) {
+                $if (i < b) { cc[i] <- src[16 * m + i]; } $else { cc[i] <- pp[i]; }
+                i += 1;
+            }
+            xts_block(&k1, t[0:16], cc[0:16], out[16 * (m - 1):16 * m], 0);
+            i <- 0;
+            $while (i < b) { out[16 * m + i] <- pp[i]; i += 1; }
+        }
+    }
+    aes_key_wipe(&k1);
+    secure_zero_u8(t[0:16]); secure_zero_u8(t2[0:16]); secure_zero_u8(cc[0:16]); secure_zero_u8(pp[0:16]);
+    $ret 0;
+}
+
+$fn:"aes_xts_encrypt"(&[uint8] key, &[uint8] tweak, &[uint8] src, &[uint8] out) -> int64 {
+    $ret aes_xts_core(key, tweak, src, out, 1);
+}
+
+$fn:"aes_xts_decrypt"(&[uint8] key, &[uint8] tweak, &[uint8] src, &[uint8] out) -> int64 {
+    $ret aes_xts_core(key, tweak, src, out, 0);
+}
+
+# ---- key wrap. work buffer layout: out[0..8] = A, out[8..] = R
+
+$fn:"kw_core_wrap"(&AesKey k, &[uint8] w) {
+    $var: uint64 n <- (w.len // 8) - 1;
+    $var: Arr[uint8:16] b;
+    $var: uint64 j <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 x <- 0;
+    $while (j < 6) {
+        i <- 1;
+        $while (i <= n) {
+            x <- 0;
+            $while (x < 8) { b[x] <- w[x]; b[8 + x] <- w[8 * i + x]; x += 1; }
+            aes_encrypt_block(k, b[0:16], b[0:16]);
+            t <- n * j + i;
+            x <- 0;
+            $while (x < 8) { w[x] <- b[x] ^ ((t >&s (8 * (7 - x))) & 255) as uint8; w[8 * i + x] <- b[8 + x]; x += 1; }
+            i += 1;
+        }
+        j += 1;
+    }
+    secure_zero_u8(b[0:16]);
+    $ret;
+}
+
+$fn:"kw_core_unwrap"(&AesKey k, &[uint8] w) {
+    $var: uint64 n <- (w.len // 8) - 1;
+    $var: Arr[uint8:16] b;
+    $var: uint64 j <- 6;
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 x <- 0;
+    $while (j > 0) {
+        j -= 1;
+        i <- n;
+        $while (i > 0) {
+            t <- n * j + i;
+            x <- 0;
+            $while (x < 8) { b[x] <- w[x] ^ ((t >&s (8 * (7 - x))) & 255) as uint8; b[8 + x] <- w[8 * i + x]; x += 1; }
+            aes_decrypt_block(k, b[0:16], b[0:16]);
+            x <- 0;
+            $while (x < 8) { w[x] <- b[x]; w[8 * i + x] <- b[8 + x]; x += 1; }
+            i -= 1;
+        }
+    }
+    secure_zero_u8(b[0:16]);
+    $ret;
+}
+
+$fn:"aes_kw_wrap"(&[uint8] kek, &[uint8] plain, &[uint8] out) -> int64 {
+    $var: AesKey k;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $if (plain.len < 16 || plain.len % 8 != 0 || out.len != plain.len + 8) { $ret CRYPTO_E_INVALID_LENGTH; }
+    st <- aes_key_init(&k, kek);
+    $if (st != 0) { $ret st; }
+    $while (i < 8) { out[i] <- 0xA6; i += 1; }
+    i <- 0;
+    $while (i < plain.len) { out[8 + i] <- plain[i]; i += 1; }
+    kw_core_wrap(&k, out);
+    aes_key_wipe(&k);
+    $ret 0;
+}
+
+$fn:"aes_kw_unwrap"(&[uint8] kek, &[uint8] wrapped, &[uint8] out) -> int64 {
+    $var: AesKey k;
+    $var: Arr[uint8:8] icv;
+    $var: Arr[uint8:2048] w;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 diff <- 0;
+    $if (wrapped.len < 24 || wrapped.len % 8 != 0 || out.len != wrapped.len - 8 || wrapped.len > 2048) { $ret CRYPTO_E_INVALID_LENGTH; }
+    st <- aes_key_init(&k, kek);
+    $if (st != 0) { $ret st; }
+    $while (i < wrapped.len) { w[i] <- wrapped[i]; i += 1; }
+    kw_core_unwrap(&k, w[0:wrapped.len]);
+    aes_key_wipe(&k);
+    i <- 0;
+    $while (i < 8) { diff |= (w[i] ^ 0xA6) as uint64; i += 1; }
+    $if (ct_declassify(ct_is_zero_u64(diff)) == 0) {
+        secure_zero_u8(w[0:wrapped.len]);
+        secure_zero_u8(out);
+        $ret CRYPTO_E_VERIFICATION_FAILED;
+    }
+    i <- 0;
+    $while (i < out.len) { out[i] <- w[8 + i]; i += 1; }
+    secure_zero_u8(w[0:wrapped.len]);
+    $ret 0;
+}
+
+$fn:"aes_kwp_wrap"(&[uint8] kek, &[uint8] plain, &[uint8] out) -> int64 {
+    $var: AesKey k;
+    $var: Arr[uint8:16] b;
+    $var: int64 st <- 0;
+    $var: uint64 padded <- ((plain.len + 7) // 8) * 8;
+    $var: uint64 i <- 0;
+    $if (plain.len == 0 || plain.len > 2000 || out.len != padded + 8) { $ret CRYPTO_E_INVALID_LENGTH; }
+    st <- aes_key_init(&k, kek);
+    $if (st != 0) { $ret st; }
+    out[0] <- 0xA6; out[1] <- 0x59; out[2] <- 0x59; out[3] <- 0xA6;
+    hash_store_be32(out, 4, plain.len);
+    $while (i < padded) {
+        $if (i < plain.len) { out[8 + i] <- plain[i]; } $else { out[8 + i] <- 0; }
+        i += 1;
+    }
+    $if (padded == 8) {
+        i <- 0;
+        $while (i < 16) { b[i] <- out[i]; i += 1; }
+        aes_encrypt_block(&k, b[0:16], out[0:16]);
+    } $else {
+        kw_core_wrap(&k, out);
+    }
+    aes_key_wipe(&k);
+    $ret 0;
+}
+
+$fn:"aes_kwp_unwrap"(&[uint8] kek, &[uint8] wrapped, &[uint8] out, &uint64 plain_len) -> int64 {
+    $var: AesKey k;
+    $var: Arr[uint8:2048] w;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 mli <- 0;
+    $var: uint64 padded <- 0;
+    $var: uint64 maxp <- 0;
+    *plain_len <- 0;
+    $if (wrapped.len < 16 || wrapped.len % 8 != 0 || wrapped.len > 2048 || out.len + 8 < wrapped.len) { $ret CRYPTO_E_INVALID_LENGTH; }
+    st <- aes_key_init(&k, kek);
+    $if (st != 0) { $ret st; }
+    $while (i < wrapped.len) { w[i] <- wrapped[i]; i += 1; }
+    $if (wrapped.len == 16) {
+        aes_decrypt_block(&k, w[0:16], w[0:16]);
+    } $else {
+        kw_core_unwrap(&k, w[0:wrapped.len]);
+    }
+    aes_key_wipe(&k);
+    padded <- wrapped.len - 8;
+    mli <- hash_load_be32(w[0:8], 4);
+    bad <- ct_ne_u64(w[0] as uint64, 0xA6) | ct_ne_u64(w[1] as uint64, 0x59) | ct_ne_u64(w[2] as uint64, 0x59) | ct_ne_u64(w[3] as uint64, 0xA6);
+    bad <- bad | ct_le_u64(mli, padded - 8) | ct_gt_u64(mli, padded);
+    i <- 0;
+    $while (i < padded) {
+        bad <- bad | (ct_ge_u64(i, mli) & ct_ne_u64(w[8 + i] as uint64, 0));
+        i += 1;
+    }
+    $if (ct_declassify(bad) == 1) {
+        secure_zero_u8(w[0:wrapped.len]);
+        secure_zero_u8(out);
+        $ret CRYPTO_E_VERIFICATION_FAILED;
+    }
+    i <- 0;
+    $while (i < mli) { out[i] <- w[8 + i]; i += 1; }
+    *plain_len <- mli;
+    secure_zero_u8(w[0:wrapped.len]);
+    $ret 0;
+}

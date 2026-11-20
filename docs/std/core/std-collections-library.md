@@ -1,6 +1,6 @@
 # STANDARD ADVANCED COLLECTIONS & DATA STRUCTURES LIBRARY ($std::collections)
 
-- **NOTE**: This specification defines the complete Standard Collections Library (`$std::collections`, aliased as `$std::container`). It provides high-performance, cache-conscious data structures including SwissTable `HashMap` (open addressing with SIMD control-byte group probing), `BTreeMap`, inline `SmallVec`, `Deque`, `BinaryHeap`, and concurrent lock-free channels. For full **graph containers, balanced/spatial/persistent/cryptographic trees, graph algorithms, and graph/tree store formats** (`.vgr`, `GraphML`, `DOT`, `Newick`, `LinkCutTree`, `SuffixTree`, `MerkleTree`), see the [`std-graph-tree`](../graphs/std-graph-tree-library.md) package ([`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md), [`std-graphs-algorithms-library.md`](../graphs/std-graphs-algorithms-library.md)). For **high-level containers & `$std::collections::abc` abstract collection traits** (`Counter`, `OrderedDict`, `defaultdict`, `ChainMap`, `namedtuple`, `BoundedDeque`, `UserDict`, `UserList`, `UserString`, and all 26 ABC traits), see [`std-collections-library.md`](std-collections-library.md).
+- **NOTE**: This specification defines the complete Standard Collections Library (`$std::collections`, aliased as `$std::container`). It provides high-performance, cache-conscious data structures including SwissTable `HashMap` (open addressing with SIMD control-byte group probing), `BTreeMap`, inline `SmallVec`, `Deque`, `BinaryHeap`, and concurrent lock-free channels. For full **graph containers, balanced/spatial/persistent/cryptographic trees, graph algorithms, and graph/tree store formats** (`.vgr`, `GraphML`, `DOT`, `Newick`, `LinkCutTree`, `SuffixTree`, `MerkleTree`), see the [`std-graph-tree`](std-data-structures-library.md) package ([`std-data-structures-library.md`](std-data-structures-library.md), [`std-algorithms-library.md`](std-algorithms-library.md)). For **high-level containers & `$std::collections::abc` abstract collection traits** (`Counter`, `OrderedDict`, `defaultdict`, `ChainMap`, `namedtuple`, `BoundedDeque`, `UserDict`, `UserList`, `UserString`, and all 26 ABC traits), see [`std-collections-library.md`](std-collections-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 - **NOTE (execution model)**: container operations are pure-local `COMPUTE` (no blocking, no SYNC-GATE). The only `ASYNC` operations are tier migration / reservation on far tiers (`reserve_async`, `place_async`, `bulk_load_async`) and the `BoundedQueue` wait forms (`push_wait`, `pop_wait`), which return `$handle[...]` and complete via `$intr`. Lock-free containers never park a thread. `$vmem` has six canonical tiers (`$tier0_cache` .. `$tier5_storage`); aliases resolve per [`containers-and-constants.md`](../../conventions/containers-and-constants.md).
@@ -927,7 +927,7 @@ $fn:"ordered_top_k"() -> void {
 | Python | `queue.Queue/LifoQueue/PriorityQueue/SimpleQueue` | `BoundedQueue`, `Vector` as stack, `BinaryHeap` | covered |
 | Rust | `Vec`, `VecDeque`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet`, `BinaryHeap`, `LinkedList` | as table above | covered |
 | Rust | `smallvec`, `arrayvec`, `slab`, `slotmap`, `indexmap`, `hashbrown`, `dashmap`, `crossbeam::{ArrayQueue, SegQueue, deque, skiplist}` | `SmallVec`, `ArrayVec`, `Slab`, `$dict`, `HashMap`, `ConcurrentHashMap`, `RingBuffer`/`LockFreeQueue`/`ChaseLevWorkStealingDeque`/`ConcurrentSkipListMap` | covered / added |
-| Rust | `im`/`rpds` persistent collections | graph/persistent trees: [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md) | cross-link |
+| Rust | `im`/`rpds` persistent collections | graph/persistent trees: [`std-data-structures-library.md`](std-data-structures-library.md) | cross-link |
 
 ## 10.8 Tests and benchmarks (`$test:` / `$bench:`)
 
@@ -1252,7 +1252,7 @@ $trait: Generator[Y, S, R]: Iterator[Y] {
 | `Set.le/lt/ge/gt/eq` | cardinality check then subset scan | O(n) | n/a |
 
 ## 14.3 Virtual subclassing: `register`
-> **PENDING CONVENTION (R2-C5-04)**: `$dyn_register`, `is_random_access[T]()` and `is_mapping[T]()` are proposed library names (compile-time predicates in the style of `std-concepts-and-traits-library.md`); the `$dyn` registry itself is defined in the conventions only by `$dyn` dispatch, not by a registration API.
+> **PENDING CONVENTION (R2-C5-04)**: `$dyn_register`, `is_random_access[T]()` and `is_mapping[T]()` are proposed library names (compile-time predicates in the style of `std-generic-programming-library.md`); the `$dyn` registry itself is defined in the conventions only by `$dyn` dispatch, not by a registration API.
 
 `Trait.register[ImplT]() -> void` records that `ImplT` structurally satisfies the abstract interface without inheriting from it (Python `ABCMeta.register`, C++ concept satisfaction, Rust blanket `impl`). Registration is **compile-time**: the compiler checks that every required abstract method exists with a compatible signature; a missing one is the compile diagnostic `E_INTERFACE_ABSTRACT_MISSING` (symbolic; legacy `ERR_COL_011`, see gap `R2-C5-03`). Registration only populates the static `$dyn` vtable registry (`.rodata`); it does **not** import mixin methods (unlike inheritance), so a registered type that wants `Sequence.index` must implement it. Dynamic registration at run time (plugin load) is performed through `$dyn_register` of the `$dyn` registry and fails with `ERR_COLLECTION_INTERFACE_INVALID_ARGUMENT` if the vtable is already frozen (`$release` seals the registry after `$init`).
 
@@ -1593,7 +1593,7 @@ $cls: $name <- "SortedPairs" impl Mapping[string, i64] {
 | `AsyncIterable`/`AsyncIterator`/`AsyncGenerator` | `std::generator` over awaitables (library) | `Flow.Publisher` (partial) | `Stream` (futures crate) | the three abstract interfaces |
 | `Buffer`/`ByteString` | `std::span<std::byte>` | `ByteBuffer`/`CharSequence` | `AsRef<[u8]>` | `Buffer`/`ByteString` |
 
-Java `AbstractList`/`AbstractMap` correspond to inheriting the mixins; `RandomAccess` is the marker `$trait: RandomAccess {}` implied by `Sequence` whose `get_item` is O(1) (a compile-time property `is_random_access[T]()` of `std-concepts-and-traits-library.md`). Not provided: Python `ABCMeta` metaclass machinery (registration is compile-time), `__subclasshook__` (structural satisfaction replaces it), Java `Collections.synchronizedX` wrappers (use `$std::sync`), C++ allocator-aware container requirements (the allocator is the `$vmem` tier of the container).
+Java `AbstractList`/`AbstractMap` correspond to inheriting the mixins; `RandomAccess` is the marker `$trait: RandomAccess {}` implied by `Sequence` whose `get_item` is O(1) (a compile-time property `is_random_access[T]()` of `std-generic-programming-library.md`). Not provided: Python `ABCMeta` metaclass machinery (registration is compile-time), `__subclasshook__` (structural satisfaction replaces it), Java `Collections.synchronizedX` wrappers (use `$std::sync`), C++ allocator-aware container requirements (the allocator is the `$vmem` tier of the container).
 
 ---
 
@@ -1691,7 +1691,7 @@ Java `AbstractList`/`AbstractMap` correspond to inheriting the mixins; `RandomAc
 
 ## 24.3 Partial-order and total-order guarantees
 
-`Set.le/lt/ge/gt` implement the **subset partial order** (two incomparable sets give `false` for all four), so `Set` is not `Ord`; `Counter` inclusion is also a partial order. `Sequence` comparison (`<`) is lexicographic when `T: Ord`. `sort`-style APIs on `UserList` use the stable `Sorter.timsort` of `std-algo-library.md` and are COMPUTE.
+`Set.le/lt/ge/gt` implement the **subset partial order** (two incomparable sets give `false` for all four), so `Set` is not `Ord`; `Counter` inclusion is also a partial order. `Sequence` comparison (`<`) is lexicographic when `T: Ord`. `sort`-style APIs on `UserList` use the stable `Sorter.timsort` of `std-algorithms-library.md` and are COMPUTE.
 
 ## 24.4 Error enum `CollectionInterfaceError` (`E13371..E13376`)
 

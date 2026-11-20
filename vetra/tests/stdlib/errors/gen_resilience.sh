@@ -2,7 +2,7 @@
 # gen_resilience.sh [--check] : write resilience_table.vtra and its expectation (POSIX sh + gawk -M).
 #   delay table  RetryPolicy_delay_for for every backoff kind, every jitter kind and many attempt numbers, with fixed generator seeds
 #   limiter      RateLimiter_try_acquire over request sequences, expected by a token bucket in nanosecond credits
-# gawk computes both with arbitrary precision integers from the formulas of docs/std/core/std-errors-and-exceptions-library.md section 8.3
+# gawk computes both with arbitrary precision integers from the formulas of docs/std/core/std-errors-library.md section 8.3
 # (backoff and jitter tables) and from the token bucket definition (credit = min(burst * T, credit + elapsed), a request of p permits needs
 # p * T credit, the wait is the missing credit), which is a different formulation than the GCRA arrival time of the implementation.
 HERE=$(cd "$(dirname "$0")" && pwd)

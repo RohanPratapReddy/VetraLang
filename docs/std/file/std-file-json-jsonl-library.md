@@ -332,7 +332,7 @@ The value type is `JsonValue` of [`std-encoding-library.md`](../core/std-encodin
 | RFC 7946 GeoJSON | `GeoJsonFeatureCollection` + validators |
 | RFC 7159 historic top-level scalars | allowed (RFC 8259 rule) |
 | BSON / CBOR / MessagePack / UBJSON / Smile | N-A here: binary JSON codecs live in [`std-serialization-and-marshal-library.md`](../core/std-serialization-and-marshal-library.md); `JsonValue` converts losslessly to their data models |
-| JWT / JWS / JWE | N-A here: see [`std-crypto-x509-pki-library.md`](../crypto/std-crypto-x509-pki-library.md) / [`std-crypto-library.md`](../crypto/std-crypto-library.md) |
+| JWT / JWS / JWE | N-A here: see [`std-crypto-secure-transport-library.md`](../crypto/std-crypto-secure-transport-library.md) / [`std-crypto-library.md`](../crypto/std-crypto-library.md) |
 
 ## 7B.3 Canonicalisation (RFC 8785), pull reader/writer, typed derives, JSONPath, schema options, config editor
 

@@ -1213,7 +1213,7 @@ $stmac: ($name <- "ist_request_lifecycle_fsm"; $model <- "finite-state-machines"
 
 Reused: container errors `E8129..E8140` ([`integral-tree-container.md`](./integral-tree-container.md) section 13.2: `IntegRuleNotFound` E8129, `IntegDomainViolation` E8130, `IntegDivergentIntegral` E8134, `IntegNoElementaryForm` E8139, ...) are *tree-lookup* errors and are carried unchanged inside `IstError` details; regex `E9290..E9299` (carried inside `IstMatchError`); derivative-engine `E6130..E6159` when a derivative hand-off fails. The IST's own errors use the assigned block **`E16001..E16008`**; the range `E16009..E16099` is **left unused** for later IST extensions.
 
-> **PENDING CONVENTION**: `IstError` -> `E16001..E16008` has no registry row yet; it must be added to `std-errors-and-exceptions-library.md` when this engine is adopted.
+> **PENDING CONVENTION**: `IstError` -> `E16001..E16008` has no registry row yet; it must be added to `std-errors-library.md` when this engine is adopted.
 
 ```vetra
 @error_band("E16001..E16008")

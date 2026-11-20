@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete Iterator & Algorithm Standard Library covering `<iterator>` categories/adaptors/sentinels, `<algorithm>` (non-modifying, modifying, partitioning, sorting, binary search, merge, set, heap, min/max, permutations), `<numeric>` (`accumulate`, `reduce`, `inclusive_scan`/`+++`, `exclusive_scan`, `transform_reduce`, `adjacent_difference`/`---`, `iota`, `gcd`/`/*`, `lcm`/`*/`, `midpoint`), and `<execution>` (`seq`, `unseq`, `par`, `par_unseq` mapped natively to `SISE`, `SIME`, `MIME`, `$par_for`, and `$tc`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE**: Complements domain graph/spatial algorithms in [`std-algo-library.md`](std-algo-library.md).
+- **NOTE**: Complements domain graph/spatial algorithms in [`std-algorithms-library.md`](std-algorithms-library.md).
 - **NOTE (execution model)**: iterators, adaptors and `seq`/`unseq` algorithms are pure-local `COMPUTE`; `par`/`par_unseq` algorithms and `par_*` adaptors are `ASYNC` (return `$handle[R]`, join via `$intr_cycle`); stream iterators are `AsyncIterator`. No algorithm in this file is a SYNC-GATE. Errors: `IterError` (`E13300..E13319`), Section 8.2.
 - **NOTE (hosts)**: Vetra's native iterator protocol is `Iterator[T]`/`$iter[T]` of the conventions; the C++ category tags remain as capability markers (Section 2.2).
 

@@ -2,7 +2,7 @@
 
 Facade `../backprop_wube.vtra`, parts catalog errors stubs update in this folder. Import `$import: $eb::backprop_wube;` (compile with `--root eb=<vetra>/engines/backprop_wube`, plus the roots named in the facade header). Nothing allocates and nothing calls the operating system: every buffer is the caller's. Status is an `int64` (0 success, else the registered band number of `errors.vtra`); `Result[T, E]`, enums with payloads, classes, floats, async handles and `$stmac` of the doc become status codes, out parameters, `uint64` or Q16 `int64` forms and functions with the engine prefix.
 
-Reused libraries: std/ml_dl dl_core (container exclusivity), dl_optimizers_schedules (Q16 learning rate schedules).
+Reused libraries: std/ml_dl deep_learning (tensors parts) (container exclusivity), deep_learning (Q16 learning rate schedules).
 
 Functions (catalog): wube_optimizer_integer wube_mode_check wube_mode_needs_backward wube_mode_mem_percent wube_exec_class 
 

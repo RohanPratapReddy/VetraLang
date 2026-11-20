@@ -8,12 +8,12 @@
 
 | Dependency | Use |
 | :--- | :--- |
-| `std-exceptions-library.md` | exception classes, `ExceptionGroup`, `ExceptionPtr` |
+| `std-errors-library.md` | exception classes, `ExceptionGroup`, `ExceptionPtr` |
 | `std-string-methods-library.md` | `str`/`bytes` methods and the formatting builtins |
 | `std-strings-and-format-library.md` | `format`, `repr`, `ascii` |
 | `std-collections-library.md`, `std-stl-containers-library.md` | `list dict set frozenset tuple bytearray memoryview` equivalents |
 | `std-iterators-and-algorithms-library.md` | `iter next map filter zip enumerate reversed sorted sum min max all any` |
-| `std-functional-dataclasses-library.md`, `std-future-typing-annotations-library.md` | `property classmethod staticmethod super type object` |
+| `std-higher-order-functions-library.md`, `std-future-typing-annotations-library.md` | `property classmethod staticmethod super type object` |
 | `std-io-library.md`, `std-fs-library.md` | `open input print` |
 
 Status codes used below: B built, S subset, T stub, O oos.
@@ -112,7 +112,7 @@ Status codes used below: B built, S subset, T stub, O oos.
 
 ## 5. Exception hierarchy checklist (complete)
 
-Vetra mapping rule: every Python exception is a class of `std-exceptions-library.md`; an exact-name class exists where listed, otherwise the Vetra name in the second column is the subclass added by this checklist (add-only). Indentation shows the parent. All classes carry `message: str`, `what()`, `code()`.
+Vetra mapping rule: every Python exception is a class of `std-errors-library.md`; an exact-name class exists where listed, otherwise the Vetra name in the second column is the subclass added by this checklist (add-only). Indentation shows the parent. All classes carry `message: str`, `what()`, `code()`.
 
 ```
 BaseException

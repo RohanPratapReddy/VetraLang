@@ -382,7 +382,7 @@ $fn: "entry_xml_html_worked_example"() -> i32 {
 | XPath 2.0 | core subset: `for`, `some`/`every`, `if`, sequences, `fn:` string/number/date functions of F&O 2.0; selectable with `XPathVersion::V2_0Core`; XPath 3.1/XQuery are not provided |
 | XSLT 1.0 | provided (`apply_xslt`, `LxmlXSLT`); XSLT 2.0/3.0 not provided |
 | Canonical XML 1.0/1.1, Exclusive C14N 1.0 | `canonicalize`, `XmlDocument.write_canonical_c14n` (modes below) |
-| XML Signature / Encryption | N-A here (see [`std-crypto-x509-pki-library.md`](../crypto/std-crypto-x509-pki-library.md)); C14N is provided so signing libraries can build on it |
+| XML Signature / Encryption | N-A here (see [`std-crypto-secure-transport-library.md`](../crypto/std-crypto-secure-transport-library.md)); C14N is provided so signing libraries can build on it |
 | WHATWG HTML Living Standard (tokenizer, tree construction, fragment parsing, serialization, encoding sniffing, `html5lib` test corpus) | full; the `html5lib-tests` tokenizer and tree-construction fixtures are the CI gate |
 | CSS Selectors Level 4 (static-DOM subset) | see 5B.4 |
 | RSS 0.9x/1.0/2.0, Atom 1.0 (RFC 4287), JSON Feed 1.1, sitemaps.org protocol | `FeedParser`, `SitemapParser` below |

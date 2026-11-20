@@ -5,10 +5,10 @@ $sys_munmap(addr, len) system call form|std-mem-library#3.2|slabs and chunks are
 $sys_mprotect / mlock / getrlimit system call forms|std-mem-library#5|PageLockedBuffer_alloc reports ERR_MEM_DMA_PAGE_LOCK_FAILED; guard pages are canaries only|resolved: F3.01
 atomic read-modify-write intrinsics (xadd, cmpxchg, xchg) and fence and pause intrinsics|std-sync-library#2.2|plain loads and stores, correct for one thread|resolved: F3.02, F3.03
 futex wait and wake and thread creation intrinsics|std-sync-library#6|non-blocking status forms only|resolved: F3.01 (futex and clone through $sys_call), F3.02
-rt_sigaction and sigaltstack system call forms|std-errors-and-exceptions-library#7.2|signal rules and classification only|resolved: F3.01 (the calls; a handler that returns needs a restorer stub, open)
+rt_sigaction and sigaltstack system call forms|std-errors-library#7.2|signal rules and classification only|resolved: F3.01 (the calls; a handler that returns needs a restorer stub, open)
 a clock_gettime system call form|std-mem-library#7|age_ms of LeakRecord is 0; time is a parameter in the resilience types|resolved: F3.01
 the identifier addr_of is a level 0 intrinsic name and cannot be defined|std-memory-ops-and-casting-library#2.1|addr_of is not provided
-casting an integer to an enum type|std-errors-and-exceptions-library#5.4|Enum_from_int helper functions with a switch
+casting an integer to an enum type|std-errors-library#5.4|Enum_from_int helper functions with a switch
 address of a variable narrower than 64 bits|std-memory-ops-and-casting-library#2|out parameters of narrow types are 64 bit slots|resolved: F3.05
 a type alias declaration so that u64 and usize spellings of the docs compile|std-mem-library#2|uint64 spellings
 address of a variable narrower than 64 bits (out parameters of int8..uint32)|std-math-library#8.2|out parameters of the checked operations are 64 bit slots (int64 or uint64)|resolved: F3.05
@@ -29,14 +29,14 @@ kill, tgkill and sigprocmask system call forms|std-clib-library#3.4|software sig
 lseek, unlink and rename system call forms|std-clib-library#3.1|fseek, remove and rename are owned by the io module|resolved: F3.01
 an allocator with free over the six intrinsics (munmap)|std-clib-library#3.2|c_malloc, c_free and c_strdup are not provided|resolved: F3.01
 floating point types and constants|std-clib-library#2|FLT_* and DBL_* constants, c_strtod family and c_difftime are not provided (the integer forms exist)
-raw system call form with up to six arguments (getrandom, mlock, madvise, mprotect, munmap)|std-crypto-math-rng-library#4.2|rng_os_fill reads the random device through the open and read forms until getrandom(2) can be called; mlock and guard pages of crypto_core secure memory need the same form|resolved: F3.01
+raw system call form with up to six arguments (getrandom, mlock, madvise, mprotect, munmap)|std-crypto-primitives-library#11.2|rng_os_fill reads the random device through the open and read forms until getrandom(2) can be called; mlock and guard pages of crypto_core secure memory need the same form|resolved: F3.01
 a volatile store or compiler barrier form (secure zero that no optimiser may remove)|std-crypto-library#2.2|secure_zero_u8, secure_zero_u32, secure_zero_u64 are plain store loops kept only because the bootstrap compiler has no dead store elimination
 a destructor or drop hook for scoped values|std-crypto-library#2.2|Zeroizing and SecretBox wipe on drop in the document; the concrete modules wipe on every return path by hand
 a constant time function attribute and secret taint checking|std-crypto-library#2.3|[$const_time] and the lint $lint_secret_eq do not exist; constant time discipline is by construction and review (crypto_core GAPS.md)
 a conditional move guarantee (no branch generated for a masked select)|std-crypto-library#2.3|ct_select_* are written as mask arithmetic; a future branch generating optimiser must keep them straight line
 a CPU feature probe (cpuid, getauxval) and hardware crypto instruction intrinsics (aes, sha, rdseed, mulx, adx)|std-crypto-library#2.1|hardware capability probing and the RDSEED mixing of OsCsprng are not built
-an unsigned 64 by 64 to 128 bit multiply and add with carry intrinsic|std-crypto-math-rng-library#1.1|hash_mul128 splits into four 32 bit products; bn_mul_wide and fe25519_mul would be three to ten times faster with mul, adc and sbb
-generic structs and functions over a compile time limb count|std-crypto-math-rng-library#1.1|CtBigUint[LIMBS] is a limb slice here; widen, narrow and the ModCtx[LIMBS] class need generics
+an unsigned 64 by 64 to 128 bit multiply and add with carry intrinsic|std-crypto-primitives-library#8.1|hash_mul128 splits into four 32 bit products; bn_mul_wide and fe25519_mul would be three to ten times faster with mul, adc and sbb
+generic structs and functions over a compile time limb count|std-crypto-primitives-library#8.1|CtBigUint[LIMBS] is a limb slice here; widen, narrow and the ModCtx[LIMBS] class need generics
 struct values as struct fields (a CompLzma inside CompLzmaEnc)|std-compress-library#3.7|the model and the match finder are separate structs passed side by side
 a $static declaration inside a function body (read only tables)|std-compress-library#3.3|module level $static tables
 local arrays above the 65536 byte frame limit for workspaces|std-compress-library#2.1|workspace structs declared $static by the caller
@@ -97,12 +97,12 @@ generics over column dtypes and Result[T, E]|std-dataframe-library#4|three dtype
 f64 columns and float aggregation|std-dataframe-library#2|int64 only; mean is floor division
 pointer to fixed array parameter (&Arr[T:N]) indexing|std-db-orm-library#7.3|callers pass a slice of the array (a[0:N])
 conditional expression (a ? b : c)|std-operator-funcs-library#2.2|written with $if branches
-$elif chain|std-uuid-ids-library#2.2|nested $else { $if } used
+$elif chain|std-identifiers-library#2.2|nested $else { $if } used
 function-local $buf scratch declarations|std-pretty-print-library#2.1|module level scratch buffers used (not reentrant)
 generics over T: Ord/Debug/Eq with Option and Result|std-heap-bisect-library#2.1|int64 concrete with status codes
 closures / Fn key parameters|std-heap-bisect-library#2.3|no key support
-128 bit integer type (uint128)|std-uuid-ids-library#2.3|hi/lo uint64 halves
-string constants and struct constants|std-uuid-ids-library#2.1|constants as functions
+128 bit integer type (uint128)|std-identifiers-library#2.3|hi/lo uint64 halves
+string constants and struct constants|std-identifiers-library#2.1|constants as functions
 string constants ($const: str) for path separators and encodings|std-os-services-library#2|functions returning slices
 char literal '$' in expressions (lexed as keyword start)|std-os-services-library#7|numeric literal 36
 multi-line string literal concatenation|std-builtins-ref-library#5.1|one long single-line literal
@@ -134,10 +134,10 @@ $elif and a left shift operator at language level one|std-devtools-tui-library#3
 f64 for OKLCH, WCAG contrast, SSIM, WCET|std-devtools-webui-library#4.1|integer subsets and stubs
 Result[T, E] with payload enums, $list, $map, closures|std-devtools-cli-library#1.2|status codes and caller buffers
 async, sockets, termios, USB probes, file watchers|std-devtools-library#2|stubs returning registered statuses
-generic containers $cls Foo[K, V] with trait bounds|std-trees-containers-library#2|int64 keys over caller slices
-floating point f64 weights, heuristics and centrality|std-graphs-algorithms-library#6|int64 weights; float algorithms are stubs
-closures $fn(...) callback arguments (heuristics, visitors)|std-graphs-algorithms-library#3|not offered; A* and beam stubs
-$enum with @error_band attribute for GraphAlgoError|std-graphs-algorithms-library#2.4|plain int64 constants
+generic containers $cls Foo[K, V] with trait bounds|std-data-structures-library#33|int64 keys over caller slices
+floating point f64 weights, heuristics and centrality|std-algorithms-library#29|int64 weights; float algorithms are stubs
+closures $fn(...) callback arguments (heuristics, visitors)|std-algorithms-library#26|not offered; A* and beam stubs
+$enum with @error_band attribute for GraphAlgoError|std-algorithms-library#25.4|plain int64 constants
 f32 and f64 values and vector register types for the lane math of simd, engine and firmware power policy|std-simd-library#2|integer lanes, fixed point permille and basis points
 $stmac with guards, struct per state and trigger events|std-bus-library#9, std-daemon-library#5, std-driver-library#9, std-kernel-library#6, std-process-library#6|state and event id constants plus a transition function
 classes with methods and $handle async results|std-driver-library#2, std-process-library#2|stub functions named class_method
@@ -151,11 +151,11 @@ Result[T, E] payload enums and Option[T] for url, mail, server and client errors
 float64 for XML-RPC Double values and timeouts|std-http-servers-library#8|ERR_HSRV_FLOAT_GATE and integer seconds
 sockets, TLS and listeners for servers, SMTP, IMAP, POP, FTP, Telnet, NNTP clients|std-http-servers-library#6|stubs returning the registered not-implemented errors
 process, fork, environment and file access for webbrowser, getproxies, file serving and mailbox folders|std-url-tools-library#11|stubs returning the registered not-implemented errors
-f32 and f64 types and math functions (exp, log, sqrt, trig) for tensors, losses, optimizers, solvers|std-ml-library, std-dl-library, std-science-library#2|Q16 fixed point uint64 and int64 forms plus stubs answering the not-implemented status
-complex number type for phasors, quantum amplitudes, FDTD fields|std-science-quantum-library#2, std-science-electrical-powersystems-library#1|real only Q16 amplitudes and integer pairs
-generics, traits and classes for Dataset[T], estimators, nn.Module|std-dataloader-and-tensordata-library#2, std-ml-library#2|flat tables and prefixed functions
-closures, threads and async for DataLoader workers, collectives, parallel CV|std-dataloader-and-tensordata-library#4, std-dl-distributed-compiler-deploy-library#1|stubs answering the not-implemented status
-state machine, pipeline and package directives ($stmac, $pl, $pkg, $export)|std-dl-library#4, std-science-library#3|status codes and plain records
+f32 and f64 types and math functions (exp, log, sqrt, trig) for tensors, losses, optimizers, solvers|std-machine-learning-library, std-deep-learning-library, std-physics-library#2|Q16 fixed point uint64 and int64 forms plus stubs answering the not-implemented status
+complex number type for phasors, quantum amplitudes, FDTD fields|std-physics-library#63, std-physics-library#47|real only Q16 amplitudes and integer pairs
+generics, traits and classes for Dataset[T], estimators, nn.Module|std-deep-learning-library#36, std-machine-learning-library#2|flat tables and prefixed functions
+closures, threads and async for DataLoader workers, collectives, parallel CV|std-deep-learning-library#38, std-deep-learning-library#25|stubs answering the not-implemented status
+state machine, pipeline and package directives ($stmac, $pl, $pkg, $export)|std-deep-learning-library#4, std-physics-library#3|status codes and plain records
 floating point scalar type f64 for the advanced math libraries|std-advanced-math-library#2|Q32.32 fixed point int64 (advanced_math_common/fixed) and exact Rat; float routines answer the gate code
 generic Vec[T], Mat[T], Poly[T] over a scalar slot|std-linalg-vectors-matrices-library#2|int64 slices with explicit dimensions
 array of records as a local variable ($var: Rat a[24])|std-advanced-math-library#49|module level scratch buffers of int64 pairs (not reentrant)
@@ -163,12 +163,12 @@ conditional expression (a ? b : c) and signed shift right|std-advanced-math-libr
 function values as arguments (callbacks for f(x))|std-advanced-math-library#41|the function slot is a polynomial coefficient slice
 Result[T, E] payload enum|std-advanced-math-library#1|int64 status and out parameters
 state machine directive $stmac for package solvers|std-advanced-math-library#3|none; the pipelines are gated stubs
-floating point types and math for vectors, easings, curves, BM25 and CKKS|std-graphics-library#2, std-backend-workers-library#8.2, std-crypto-zk-mpc-fhe-library#5.5|Q16 fixed point uint64 and integer forms; float entries are stubs
-sockets, TLS records, HTTP/2 and QUIC transport for servers and clients|std-backend-library#2.1, std-ssl-tls-library#4|stubs answering the module not-implemented status
+floating point types and math for vectors, easings, curves, BM25 and CKKS|std-graphics-library#2, std-backend-workers-library#8.2, std-crypto-advanced-schemes-library#29.5|Q16 fixed point uint64 and integer forms; float entries are stubs
+sockets, TLS records, HTTP/2 and QUIC transport for servers and clients|std-backend-library#2.1, std-crypto-secure-transport-library#4|stubs answering the module not-implemented status
 closures and generic handlers ($fn values, DiContainer, QuerySet[M], Middleware)|std-backend-library#2.2, std-backend-orm-auth-library#3.2, std-backend-api-library#2|status codes and pure tables only
-$stmac state machines with guards and struct per state|std-backend-library#3, std-backend-desktop-library#4.1, std-disp-library#9, std-ssl-tls-library#6|transition functions over integer state and event ids
+$stmac state machines with guards and struct per state|std-backend-library#3, std-backend-desktop-library#4.1, std-disp-library#9, std-crypto-secure-transport-library#6|transition functions over integer state and event ids
 operating system windowing, DRM, keyring and GPU device calls|std-disp-library#2, std-backend-desktop-library#2, std-graphics-library#8|stubs answering the module not-implemented status
-256 bit and wider field arithmetic (Ristretto255, BLS12-381, Goldilocks multiply) and big integer type|std-crypto-zk-mpc-fhe-library#3, std-crypto-pq-protocols-library#9|fields over p = 2^31 - 1 for the sharing logic; curve entries are stubs
+256 bit and wider field arithmetic (Ristretto255, BLS12-381, Goldilocks multiply) and big integer type|std-crypto-advanced-schemes-library#27, std-crypto-advanced-schemes-library#9|fields over p = 2^31 - 1 for the sharing logic; curve entries are stubs
 enum payload variants, Result generics and classes for the sys library error models|non-std-sys-observability-security#8, non-std-sys-proc-sandbox#9, non-std-sys-storage-distrib#8|int64 status constants and free functions
 floats, sockets, threads and OS sandbox, cgroup, seccomp calls|non-std-sys-proc-sandbox#4, non-std-sys-storage-distrib#2, non-std-sys-observability-security#2|stubs answering the module not-supported or unavailable status
 engine error band last slot used for not-implemented (compilation has none free: ICE reused)|docs/conventions/error-handling-and-diagnostics.md#8|engines answer a local last-slot code (9439 debug, 9459 exec, 9219 test, 9739 proc, 9879 security, 9899 translate, 8379 vmem)
@@ -201,8 +201,8 @@ Result[T, E] with the ? operator and $handle payloads|std/loom parts|int64 statu
 $test and $bench blocks with assert macros|std/loom testing|oracle functions and tables
 array literals and slices of function locals for caller buffers|sysdesign and engine smoke tests|module scope $buf globals with explicit slices x[0:n]
 boolean to integer conversion in arithmetic|engines/swarm_fabric_and_dcompute HLC merge|explicit if branches
-generic struct types (DynamicArray[T], LRUCache[K, V]) usable as library types|std-dsa-library#4, std-cache-library#8.1|containers use fixed int64 or uint64 slots and generic free functions over slices
-bit shift spelled << and >> as in the documents|std-dsa-containers-library#5|operators <&s and >&s
+generic struct types (DynamicArray[T], LRUCache[K, V]) usable as library types|std-data-structures-library#4, std-cache-library#8.1|containers use fixed int64 or uint64 slots and generic free functions over slices
+bit shift spelled << and >> as in the documents|std-data-structures-library#12|operators <&s and >&s
 decorators $@cache, $@lru_cache, $@cached, $@async_cached|std-cache-library#7|explicit memo_call with a closure
 async handles and coroutine surface for cache backends|std-cache-library#11|synchronous kv_ functions
 user operator declarations (`$operator`) and `$impl`/`$cls` composition for dtypes|complex-dtype-and-operations#1.4|cx_op_, fr_op_, dc_op_ functions

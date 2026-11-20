@@ -113,23 +113,23 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 4 | `backend` | [`std-backend-fullstack`](../../std/backend/std-backend-fullstack-library.md) | `$std::backend::fullstack` | std | `.vlib` | lazy | net, fs, thr | backend, sync, process, devtools-webui |
 | 5 | `backend` | [`std-backend-orm-auth`](../../std/backend/std-backend-orm-auth-library.md) | `$std::backend::orm, auth, admin` | std | `.vlib` | lazy | net, fs, rng | db-sqlalchemy, crypto, backend |
 | 6 | `backend` | [`std-backend-workers`](../../std/backend/std-backend-workers-library.md) | `$std::backend::workers` | std | `.vlib` | lazy | net, thr, clock, rng | concurrency, time, backend |
-| 7 | `core` | [`std-algo`](../../std/core/std-algo-library.md) | `$std::algo` | alloc | `.vlib` | lazy | none | collections, numerics |
+| 7 | `core` | [`std-algo`](../../std/core/std-algorithms-library.md) | `$std::algo` | alloc | `.vlib` | lazy | none | collections, numerics |
 | 8 | `core` | [`std-clib`](../../std/core/std-clib-library.md) | `$std::clib` | std | `.vlib` | lazy | ffi, fs, clock | strings-and-format, time, process |
 | 9 | `core` | [`std-collections`](../../std/core/std-collections-library.md) | `$std::collections::abc` | alloc | `.vlib` | eager | none | collections, sync |
 | 10 | `core` | [`std-collections`](../../std/core/std-collections-library.md) | `$std::collections` | alloc | `.vlib` | eager | none | collections-abc, stl-containers |
 | 11 | `core` | [`std-compress`](../../std/core/std-compress-library.md) | `$std::compress` | std | `.vlib` + native | native | fs | io, streams |
-| 12 | `core` | [`std-concepts-and-traits`](../../std/core/std-concepts-and-traits-library.md) | `$std::traits, $std::concepts` | core | `.vlib` | eager | none | generics-and-templates |
+| 12 | `core` | [`std-concepts-and-traits`](../../std/core/std-generic-programming-library.md) | `$std::traits, $std::concepts` | core | `.vlib` | eager | none | generics-and-templates |
 | 13 | `core` | [`std-concurrency`](../../std/core/std-concurrency-library.md) | `$std::concurrency` | std | `.vlib` | eager | thr, clock | sync, routines |
 | 14 | `core` | [`std-debug`](../../std/core/std-debug-library.md) | `$std::debug` | std | `.vlib` | lazy | tty, fs, clock | hooks, errors-and-exceptions, io, profiler |
-| 15 | `core` | [`std-decorators`](../../std/core/std-decorators-library.md) | `$std::decorators` | alloc | `.vlib` | lazy | none | hooks, routines |
+| 15 | `core` | [`std-decorators`](../../std/core/std-higher-order-functions-library.md) | `$std::decorators` | alloc | `.vlib` | lazy | none | hooks, routines |
 | 16 | `core` | [`std-encoding`](../../std/core/std-encoding-library.md) | `$std::encoding` | alloc | `.vlib` | eager | none | hash, strings-and-format |
-| 17 | `core` | [`std-errors-and-exceptions`](../../std/core/std-errors-and-exceptions-library.md) | `$std::errors` | core | `.vlib` | eager | none | interrupts |
-| 18 | `core` | [`std-exceptions`](../../std/core/std-exceptions-library.md) | `$std::except` | alloc | `.vlib` | eager | none | errors-and-exceptions, interrupts |
+| 17 | `core` | [`std-errors-and-exceptions`](../../std/core/std-errors-library.md) | `$std::errors` | core | `.vlib` | eager | none | interrupts |
+| 18 | `core` | [`std-exceptions`](../../std/core/std-errors-library.md) | `$std::except` | alloc | `.vlib` | eager | none | errors-and-exceptions, interrupts |
 | 19 | `core` | [`std-flowchart`](../../std/core/std-flowchart-library.md) | `$std::flowchart` | alloc | `.vlib` | lazy | thr | hooks, ml, dl |
 | 20 | `core` | [`std-fs`](../../std/core/std-fs-library.md) | `$std::fs` | std | `.vlib` | eager | fs, dev | io, errors-and-exceptions |
-| 21 | `core` | [`std-functional-dataclasses`](../../std/core/std-functional-dataclasses-library.md) | `$std::dataclasses, enum, functools, itertools, contextlib` | alloc | `.vlib` | eager | none | iterators-and-algorithms |
+| 21 | `core` | [`std-functional-dataclasses`](../../std/core/std-higher-order-functions-library.md) | `$std::dataclasses, enum, functools, itertools, contextlib` | alloc | `.vlib` | eager | none | iterators-and-algorithms |
 | 22 | `core` | [`std-future-typing-annotations`](../../std/core/std-future-typing-annotations-library.md) | `$std::future, annotations, typing, types` | core | `.vlib` | eager | none | concepts-and-traits |
-| 23 | `core` | [`std-generics-and-templates`](../../std/core/std-generics-and-templates-library.md) | `$std::generics` | core | `.vlib` | eager | none | concepts-and-traits |
+| 23 | `core` | [`std-generics-and-templates`](../../std/core/std-generic-programming-library.md) | `$std::generics` | core | `.vlib` | eager | none | concepts-and-traits |
 | 24 | `core` | [`std-hash`](../../std/core/std-hash-library.md) | `$std::hash` | alloc | `.vlib` | eager | none | crypto-hash-kdf |
 | 25 | `core` | [`std-hooks`](../../std/core/std-hooks-library.md) | `$std::hooks` | alloc | `.vlib` | lazy | none | routines |
 | 26 | `core` | [`std-io`](../../std/core/std-io-library.md) | `$std::io` | std | `.vlib` | eager | fs, tty, thr | errors-and-exceptions, sync |
@@ -151,15 +151,15 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 42 | `core` | [`std-testing`](../../std/core/std-testing-library.md) | `$std::testing` | std | `.vlib` | lazy | clock, fs, thr | errors-and-exceptions, hooks, io, fs, time, routines |
 | 43 | `core` | [`std-time`](../../std/core/std-time-library.md) | `$std::time` | core | `.vlib` | eager | clock | none |
 | 44 | `core` | [`std-utilities`](../../std/core/std-utilities-library.md) | `$std::util` | alloc | `.vlib` | eager | clock | time, errors-and-exceptions |
-| 45 | `crypto` | [`std-crypto-dh-ecc`](../../std/crypto/std-crypto-dh-ecc-library.md) | `$std::crypto::dh, ecc` | alloc | `.vlib` + native | native | rng | crypto-math-rng, crypto-hash-kdf |
-| 46 | `crypto` | [`std-crypto-hash-kdf`](../../std/crypto/std-crypto-hash-kdf-library.md) | `$std::crypto::hash, mac, kdf` | alloc | `.vlib` + native | native | none | hash |
+| 45 | `crypto` | [`std-crypto-dh-ecc`](../../std/crypto/std-crypto-primitives-library.md) | `$std::crypto::dh, ecc` | alloc | `.vlib` + native | native | rng | crypto-math-rng, crypto-hash-kdf |
+| 46 | `crypto` | [`std-crypto-hash-kdf`](../../std/crypto/std-crypto-primitives-library.md) | `$std::crypto::hash, mac, kdf` | alloc | `.vlib` + native | native | none | hash |
 | 47 | `crypto` | [`std-crypto`](../../std/crypto/std-crypto-library.md) | `$std::crypto` | alloc | `.vlib` + native | native | rng, dev | crypto-hash-kdf, crypto-symmetric, crypto-dh-ecc |
-| 48 | `crypto` | [`std-crypto-math-rng`](../../std/crypto/std-crypto-math-rng-library.md) | `$std::crypto::math, rng` | alloc | `.vlib` + native | native | rng | numerics |
-| 49 | `crypto` | [`std-crypto-pq-protocols`](../../std/crypto/std-crypto-pq-protocols-library.md) | `$std::crypto::pq, pki, protocols` | alloc | `.vlib` + native | native | rng, net | crypto-dh-ecc, crypto-x509-pki |
-| 50 | `crypto` | [`std-crypto-symmetric`](../../std/crypto/std-crypto-symmetric-library.md) | `$std::crypto::cipher` | alloc | `.vlib` + native | native | rng | crypto-hash-kdf |
-| 51 | `crypto` | [`std-crypto-x509-pki`](../../std/crypto/std-crypto-x509-pki-library.md) | `$std::crypto::x509, serialization` | std | `.vlib` | lazy | fs, net, clock | crypto-dh-ecc, crypto-hash-kdf |
-| 52 | `crypto` | [`std-crypto-zk-mpc-fhe`](../../std/crypto/std-crypto-zk-mpc-fhe-library.md) | `$std::crypto::zk, mpc, fhe` | alloc | `.vlib` + native | native | rng, thr | crypto-math-rng, crypto-hash-kdf |
-| 53 | `crypto` | [`std-ssl-tls`](../../std/crypto/std-ssl-tls-library.md) | `$std::ssl, $std::net::tls, $std::openssl, $std::certifi` | std | `.vlib` + native | native | net, fs, rng, clock | net, crypto-x509-pki |
+| 48 | `crypto` | [`std-crypto-math-rng`](../../std/crypto/std-crypto-primitives-library.md) | `$std::crypto::math, rng` | alloc | `.vlib` + native | native | rng | numerics |
+| 49 | `crypto` | [`std-crypto-pq-protocols`](../../std/crypto/std-crypto-advanced-schemes-library.md) | `$std::crypto::pq, pki, protocols` | alloc | `.vlib` + native | native | rng, net | crypto-dh-ecc, crypto-x509-pki |
+| 50 | `crypto` | [`std-crypto-symmetric`](../../std/crypto/std-crypto-primitives-library.md) | `$std::crypto::cipher` | alloc | `.vlib` + native | native | rng | crypto-hash-kdf |
+| 51 | `crypto` | [`std-crypto-x509-pki`](../../std/crypto/std-crypto-secure-transport-library.md) | `$std::crypto::x509, serialization` | std | `.vlib` | lazy | fs, net, clock | crypto-dh-ecc, crypto-hash-kdf |
+| 52 | `crypto` | [`std-crypto-zk-mpc-fhe`](../../std/crypto/std-crypto-advanced-schemes-library.md) | `$std::crypto::zk, mpc, fhe` | alloc | `.vlib` + native | native | rng, thr | crypto-math-rng, crypto-hash-kdf |
+| 53 | `crypto` | [`std-ssl-tls`](../../std/crypto/std-crypto-secure-transport-library.md) | `$std::ssl, $std::net::tls, $std::openssl, $std::certifi` | std | `.vlib` + native | native | net, fs, rng, clock | net, crypto-x509-pki |
 | 54 | `db` | [`std-dataframe`](../../std/db/std-dataframe-library.md) | `$std::dataframe` | std | `.vlib` | lazy | fs, thr | linalg-vectors-matrices, regex |
 | 55 | `db` | [`std-db`](../../std/db/std-db-library.md) | `$std::db` | std | `.vlib` | lazy | net, fs | time, net, ssl-tls |
 | 56 | `db` | [`std-db-nosql`](../../std/db/std-db-nosql-library.md) | `$std::nosql` | std | `.vlib` | lazy | net | db, net |
@@ -186,9 +186,9 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 77 | `file` | [`std-file-yaml-toml-ini`](../../std/file/std-file-yaml-toml-ini-library.md) | `$std:$file:config` | std | `.vlib` | lazy | fs, env | fs |
 | 78 | `graphics-flow` | [`std-disp`](../../std/graphics-flow/std-disp-library.md) | `$std::disp` | std | `.vlib` + native | native | gpu, tty, dev | graphics |
 | 79 | `graphics-flow` | [`std-graphics`](../../std/graphics-flow/std-graphics-library.md) | `$std::graphics` | std | `.vlib` + native | native | gpu | disp |
-| 80 | `graphs` | [`std-graphs-algorithms`](../../std/graphs/std-graphs-algorithms-library.md) | `$std::graph::algo, gen` | alloc | `.vlib` | lazy | none | graph-tree |
-| 81 | `graphs` | [`std-graph-tree`](../../std/graphs/std-graph-tree-library.md) | `$std::graph` | alloc | `.vlib` | lazy | fs | trees-containers |
-| 82 | `graphs` | [`std-trees-containers`](../../std/graphs/std-trees-containers-library.md) | `$std::tree` | alloc | `.vlib` | lazy | none | collections |
+| 80 | `graphs` | [`std-graphs-algorithms`](../../std/core/std-algorithms-library.md) | `$std::graph::algo, gen` | alloc | `.vlib` | lazy | none | graph-tree |
+| 81 | `graphs` | [`std-graph-tree`](../../std/core/std-data-structures-library.md) | `$std::graph` | alloc | `.vlib` | lazy | fs | trees-containers |
+| 82 | `graphs` | [`std-trees-containers`](../../std/core/std-data-structures-library.md) | `$std::tree` | alloc | `.vlib` | lazy | none | collections |
 | 83 | `math` | [`std-advanced-math`](../../std/math/std-advanced-math-library.md) | `$std::advmath` | alloc | `.vlib` | lazy | none | math |
 | 84 | `math` | [`std-advmath-calculus-limits`](../../std/math/std-advanced-math-library.md) | `$std::advmath::limits, diff, integrate` | alloc | `.vlib` | lazy | none | advanced-math |
 | 85 | `math` | [`std-advmath-combinatorics-prob`](../../std/math/std-advanced-math-library.md) | `$std::advmath::combinatorics_prob` | alloc | `.vlib` | lazy | rng | advanced-math |
@@ -206,32 +206,32 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 97 | `math` | [`std-numerics`](../../std/math/std-numerics-library.md) | `$std::numerics` | core | `.vlib` | eager | rng | simd |
 | 98 | `math` | [`std-signals`](../../std/math/std-signals-library.md) | `$std::signals` | alloc | `.vlib` | lazy | none | transforms |
 | 99 | `math` | [`std-transforms`](../../std/math/std-transforms-library.md) | `$std::transforms` | alloc | `.vlib` + native | native | thr | numerics |
-| 100 | `ml-dl` | [`std-dataloader-and-tensordata`](../../std/ml-dl/std-dataloader-and-tensordata-library.md) | `$std::data, $std::tensordata` | std | `.vlib` | lazy | fs, thr | matrix-tensor, io |
-| 101 | `ml-dl` | [`std-dl-data-amp-distributions`](../../std/ml-dl/std-dl-data-amp-distributions-library.md) | `$std::dl::data, amp` | std | `.vlib` | lazy | fs, thr, gpu | dl, dataloader-and-tensordata |
-| 102 | `ml-dl` | [`std-dl-distributed-compiler-deploy`](../../std/ml-dl/std-dl-distributed-compiler-deploy-library.md) | `$std::dl::distributed` | std | `.vlib` | lazy | net, gpu, thr | dl, hooks |
-| 103 | `ml-dl` | [`std-dl-domains-vision-text-audio`](../../std/ml-dl/std-dl-domains-vision-text-audio-library.md) | `$std::dl::vision, audio, text` | std | `.vlib` | lazy | fs, gpu | dl, transforms |
-| 104 | `ml-dl` | [`std-dl-layers-functional`](../../std/ml-dl/std-dl-layers-functional-library.md) | `$std::dl::nn, functional` | alloc | `.vlib` | lazy | gpu, thr | dl, linalg-tensors |
-| 105 | `ml-dl` | [`std-dl`](../../std/ml-dl/std-dl-library.md) | `$std::dl, $std::tf, $std::keras` | std | `.vlib` | lazy | gpu, thr | ml, matrix-tensor |
-| 106 | `ml-dl` | [`std-dl-optimizers-schedules`](../../std/ml-dl/std-dl-optimizers-schedules-library.md) | `$std::dl::optim, lr_scheduler` | alloc | `.vlib` | lazy | gpu | dl |
-| 107 | `ml-dl` | [`std-ml-eval-pipelines-datasets`](../../std/ml-dl/std-ml-eval-pipelines-datasets-library.md) | `$std::ml::pipeline, model_selection, metrics` | std | `.vlib` | lazy | fs | ml |
-| 108 | `ml-dl` | [`std-ml`](../../std/ml-dl/std-ml-library.md) | `$std::ml, $std::sklearn` | alloc | `.vlib` | lazy | thr | matrix-tensor, dataframe |
-| 109 | `ml-dl` | [`std-ml-linear-svm-neighbors`](../../std/ml-dl/std-ml-linear-svm-neighbors-library.md) | `$std::ml::linear_model, svm, neighbors` | alloc | `.vlib` | lazy | thr | ml |
-| 110 | `ml-dl` | [`std-ml-preprocessing-features`](../../std/ml-dl/std-ml-preprocessing-features-library.md) | `$std::ml::preprocessing, feature_extraction` | alloc | `.vlib` | lazy | none | ml, simd |
-| 111 | `ml-dl` | [`std-ml-trees-ensembles`](../../std/ml-dl/std-ml-trees-ensembles-library.md) | `$std::ml::tree, ensemble` | alloc | `.vlib` | lazy | thr | ml |
-| 112 | `ml-dl` | [`std-ml-unsupervised-manifold`](../../std/ml-dl/std-ml-unsupervised-manifold-library.md) | `$std::ml::cluster, manifold` | alloc | `.vlib` | lazy | thr | ml |
-| 113 | `ml-dl` | [`std-model-format-and-serialization`](../../std/ml-dl/std-model-format-and-serialization-library.md) | `$std::model` | std | `.vlib` | lazy | fs | ml, serialization-and-marshal |
-| 114 | `ml-dl` | [`std-quantization-compression`](../../std/ml-dl/std-quantization-compression-library.md) | `$std::quant` | std | `.vlib` | lazy | gpu, fs | dl |
+| 100 | `ml-dl` | [`std-dataloader-and-tensordata`](../../std/ml-dl/std-deep-learning-library.md) | `$std::data, $std::tensordata` | std | `.vlib` | lazy | fs, thr | matrix-tensor, io |
+| 101 | `ml-dl` | [`std-dl-data-amp-distributions`](../../std/ml-dl/std-deep-learning-library.md) | `$std::dl::data, amp` | std | `.vlib` | lazy | fs, thr, gpu | dl, dataloader-and-tensordata |
+| 102 | `ml-dl` | [`std-dl-distributed-compiler-deploy`](../../std/ml-dl/std-deep-learning-library.md) | `$std::dl::distributed` | std | `.vlib` | lazy | net, gpu, thr | dl, hooks |
+| 103 | `ml-dl` | [`std-dl-domains-vision-text-audio`](../../std/ml-dl/std-deep-learning-library.md) | `$std::dl::vision, audio, text` | std | `.vlib` | lazy | fs, gpu | dl, transforms |
+| 104 | `ml-dl` | [`std-dl-layers-functional`](../../std/ml-dl/std-deep-learning-library.md) | `$std::dl::nn, functional` | alloc | `.vlib` | lazy | gpu, thr | dl, linalg-tensors |
+| 105 | `ml-dl` | [`std-dl`](../../std/ml-dl/std-deep-learning-library.md) | `$std::dl, $std::tf, $std::keras` | std | `.vlib` | lazy | gpu, thr | ml, matrix-tensor |
+| 106 | `ml-dl` | [`std-dl-optimizers-schedules`](../../std/ml-dl/std-deep-learning-library.md) | `$std::dl::optim, lr_scheduler` | alloc | `.vlib` | lazy | gpu | dl |
+| 107 | `ml-dl` | [`std-ml-eval-pipelines-datasets`](../../std/ml-dl/std-machine-learning-library.md) | `$std::ml::pipeline, model_selection, metrics` | std | `.vlib` | lazy | fs | ml |
+| 108 | `ml-dl` | [`std-ml`](../../std/ml-dl/std-machine-learning-library.md) | `$std::ml, $std::sklearn` | alloc | `.vlib` | lazy | thr | matrix-tensor, dataframe |
+| 109 | `ml-dl` | [`std-ml-linear-svm-neighbors`](../../std/ml-dl/std-machine-learning-library.md) | `$std::ml::linear_model, svm, neighbors` | alloc | `.vlib` | lazy | thr | ml |
+| 110 | `ml-dl` | [`std-ml-preprocessing-features`](../../std/ml-dl/std-machine-learning-library.md) | `$std::ml::preprocessing, feature_extraction` | alloc | `.vlib` | lazy | none | ml, simd |
+| 111 | `ml-dl` | [`std-ml-trees-ensembles`](../../std/ml-dl/std-machine-learning-library.md) | `$std::ml::tree, ensemble` | alloc | `.vlib` | lazy | thr | ml |
+| 112 | `ml-dl` | [`std-ml-unsupervised-manifold`](../../std/ml-dl/std-machine-learning-library.md) | `$std::ml::cluster, manifold` | alloc | `.vlib` | lazy | thr | ml |
+| 113 | `ml-dl` | [`std-model-format-and-serialization`](../../std/ml-dl/std-deep-learning-library.md) | `$std::model` | std | `.vlib` | lazy | fs | ml, serialization-and-marshal |
+| 114 | `ml-dl` | [`std-quantization-compression`](../../std/ml-dl/std-deep-learning-library.md) | `$std::quant` | std | `.vlib` | lazy | gpu, fs | dl |
 | 115 | `net` | [`std-browser-scraping`](../../std/net/std-net-library.md) | `$std::browser, $std::playwright, $std::selenium` | std | `.vlib` | lazy | net, proc, gpu | http-client, process |
 | 116 | `net` | [`std-http-client`](../../std/net/std-net-library.md) | `$std::http, $std::requests, $std::httpx` | std | `.vlib` | lazy | net | net, ssl-tls |
 | 117 | `net` | [`std-net-automation`](../../std/net/std-net-library.md) | `$std::net::automation, $std::ssh` | std | `.vlib` | lazy | net | net, crypto |
 | 118 | `net` | [`std-net`](../../std/net/std-net-library.md) | `$std::net` | std | `.vlib` + native | native | net, dev | io, ssl-tls |
-| 119 | `science` | [`std-science-electrical-powersystems`](../../std/science/std-science-electrical-powersystems-library.md) | `$std::science::circuits, powersystems` | alloc | `.vlib` | lazy | none | science |
-| 120 | `science` | [`std-science-electrodynamics`](../../std/science/std-science-electrodynamics-library.md) | `$std::science::electrodynamics` | alloc | `.vlib` | lazy | none | science |
-| 121 | `science` | [`std-science`](../../std/science/std-science-library.md) | `$std::science` | alloc | `.vlib` | lazy | none | math, matrix-tensor |
-| 122 | `science` | [`std-science-mechanics-kinematics`](../../std/science/std-science-mechanics-kinematics-library.md) | `$std::science::kinematics, mechanics` | alloc | `.vlib` | lazy | none | science |
-| 123 | `science` | [`std-science-optics`](../../std/science/std-science-optics-library.md) | `$std::science::optics` | alloc | `.vlib` | lazy | none | science |
-| 124 | `science` | [`std-science-quantum`](../../std/science/std-science-quantum-library.md) | `$std::science::quantum` | alloc | `.vlib` | lazy | none | science |
-| 125 | `science` | [`std-science-thermodynamics`](../../std/science/std-science-thermodynamics-library.md) | `$std::science::thermodynamics, statmech` | alloc | `.vlib` | lazy | none | science |
+| 119 | `science` | [`std-science-electrical-powersystems`](../../std/science/std-physics-library.md) | `$std::science::circuits, powersystems` | alloc | `.vlib` | lazy | none | science |
+| 120 | `science` | [`std-science-electrodynamics`](../../std/science/std-physics-library.md) | `$std::science::electrodynamics` | alloc | `.vlib` | lazy | none | science |
+| 121 | `science` | [`std-science`](../../std/science/std-physics-library.md) | `$std::science` | alloc | `.vlib` | lazy | none | math, matrix-tensor |
+| 122 | `science` | [`std-science-mechanics-kinematics`](../../std/science/std-physics-library.md) | `$std::science::kinematics, mechanics` | alloc | `.vlib` | lazy | none | science |
+| 123 | `science` | [`std-science-optics`](../../std/science/std-physics-library.md) | `$std::science::optics` | alloc | `.vlib` | lazy | none | science |
+| 124 | `science` | [`std-science-quantum`](../../std/science/std-physics-library.md) | `$std::science::quantum` | alloc | `.vlib` | lazy | none | science |
+| 125 | `science` | [`std-science-thermodynamics`](../../std/science/std-physics-library.md) | `$std::science::thermodynamics, statmech` | alloc | `.vlib` | lazy | none | science |
 | 126 | `systems` | [`std-bus`](../../std/systems/std-bus-library.md) | `$std::bus` | std | `.vlib` + native | native | dev | driver, signals |
 | 127 | `systems` | [`std-daemon`](../../std/systems/std-daemon-library.md) | `$std::daemon` | std | `.vlib` | lazy | proc, dev, fs | process, io |
 | 128 | `systems` | [`std-driver`](../../std/systems/std-driver-library.md) | `$std::driver` | std | `.vlib` + native | native | dev | mem, interrupts |

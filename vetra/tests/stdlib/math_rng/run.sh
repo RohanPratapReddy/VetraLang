@@ -4,7 +4,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 GATE=$HERE/../support_crypto
 rc=0
 if [ "${1:-}" != "--selftest" ]; then
-    sh "$GATE/contract.sh" math_rng std-crypto-math-rng-library "$HERE/contract.table" || rc=1
+    sh "$GATE/contract.sh" primitives std-crypto-primitives-library "$HERE/contract.table" || rc=1
 fi
 sh "$HERE/doc_census.sh" || rc=1
 sh "$GATE/run_suites.sh" "$@" math_rng || rc=1

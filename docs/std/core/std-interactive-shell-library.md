@@ -15,7 +15,7 @@ Line-oriented command interpreters, a read-eval-print console and the line-editi
 | `std-debug-library.md` | REPL command map (`Cmd` is the base of the debug REPL) |
 | `std-fs-library.md` | history files |
 | `lang_services` (planned) | `compile_command` front end for `code`/`codeop`; the Vetra expression compiler is the engine |
-| `std-diagnostics-library.md` | traceback display in consoles |
+| `std-errors-library.md` | traceback display in consoles |
 | `std-strings-and-format-library.md` | prompts, text layout |
 
 ## 2. `cmd`

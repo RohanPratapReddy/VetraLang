@@ -1394,7 +1394,7 @@ $stmac: ($name <- "fast_request_lifecycle_fsm"; $model <- "finite-state-machines
 
 Reused: container errors `E8341..E8348` ([`functional-approx-tree-container.md`](./functional-approx-tree-container.md) section 13: `ApproxRuleNotFound` E8341, `ApproxOutsideValidity` E8342, `ApproxCatalogCorruptError` E8348) are *tree-lookup* errors and are carried unchanged inside `FaError` details; regex `E9290..E9299` (carried inside `FastMatchError`); derivative-engine `E6130..E6159` when a derivative hand-off fails. The FAST's own errors use the assigned block **`E16111..E16118`**; the range `E16119..E16199` is **left unused** for later FAST extensions.
 
-> **PENDING CONVENTION**: `FaError` -> `E16111..E16118` has no registry row yet; it must be added to `std-errors-and-exceptions-library.md` when this engine is adopted.
+> **PENDING CONVENTION**: `FaError` -> `E16111..E16118` has no registry row yet; it must be added to `std-errors-library.md` when this engine is adopted.
 
 ```vetra
 @error_band("E16111..E16118")

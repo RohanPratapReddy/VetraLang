@@ -1137,7 +1137,7 @@ The Standard Multi-Scale Routines, Pipelines & Traffic-Controller Library (`std.
   ```
 - **Implicit `$@` Prelude Resolution**: Any identifier placed after the `$@` Python-style decorator operator (e.g., `$@ TrafficControllerGovernor(...)`, `$@ pl_parallel_superscalar_rob_8w`, `$@ async_routine(...)`) resolves in local scope first and then automatically against `$default` (`$std::routines::*`).
 ### `$std::decorators` in `$default` Standard Library
-- [`std-decorators-library.md`](../std/core/std-decorators-library.md) (`std.decorators` / `$std::decorators`) is also embedded directly inside Vetra's **`$default`** standard library prelude:
+- [`std-higher-order-functions-library.md`](../std/core/std-higher-order-functions-library.md) (`std.decorators` / `$std::decorators`) is also embedded directly inside Vetra's **`$default`** standard library prelude:
   ```vetra
   at $env:$path::$default <- "std.decorators" get .
   at $env:$path::$default <- "std.decorators.builders" get { "dec_from_fn", "dec_from_struct", "dec_from_stmac", "dec_from_pipeline" }

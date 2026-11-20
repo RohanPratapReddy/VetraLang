@@ -1,0 +1,216 @@
+$lang: 1;
+# chacha.vtra : ChaCha20 and XChaCha20 stream ciphers, HChaCha20 (RFC 8439, draft-irtf-cfrg-xchacha), and Salsa20 with XSalsa20 (Bernstein).
+#   chacha20_xor(&[uint8] key32, uint64 counter, &[uint8] nonce12, &[uint8] src, &[uint8] out) -> status       32 bit block counter (RFC 8439); out may be in
+#   hchacha20(&[uint8] key32, &[uint8] nonce16, &[uint8] out32)                                                subkey function
+#   xchacha20_xor(&[uint8] key32, uint64 counter, &[uint8] nonce24, &[uint8] src, &[uint8] out) -> status
+#   salsa20_xor(&[uint8] key32, &[uint8] nonce8, uint64 counter, in, out)   hsalsa20(key32, nonce16, out32)   xsalsa20_xor(key32, nonce24, in, out)
+# Every status is 0 or CRYPTO_E_INVALID_LENGTH (key, nonce or data length) or CRYPTO_E_NONCE_EXHAUSTED (the 32 bit counter would wrap, 2^38 - 64 bytes).
+# All operations are additions, rotations and xors on words: no secret dependent branch or address. Key and state temporaries are wiped on return.
+$import: $sc::hash::bytes;
+$import: $cr::core::errors;
+$import: $cr::core::secret;
+$import: ./number_chacha_rng;
+
+$fn:"chacha20_xor"(&[uint8] key, uint64 counter, &[uint8] nonce, &[uint8] src, &[uint8] out) -> int64 {
+    $var: Arr[uint32:16] st;
+    $var: Arr[uint8:64] blk;
+    $var: uint64 pos <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 blocks <- 0;
+    $if (key.len != 32 || nonce.len != 12 || out.len != src.len || counter > 0xFFFFFFFF) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    blocks <- (src.len + 63) // 64;
+    $if (counter + blocks > 0x100000000) {
+        $ret CRYPTO_E_NONCE_EXHAUSTED;
+    }
+    chacha_setup(st[0:16], key);
+    st[13] <- hash_load_le32(nonce, 0) as uint32;
+    st[14] <- hash_load_le32(nonce, 4) as uint32;
+    st[15] <- hash_load_le32(nonce, 8) as uint32;
+    $while (pos < src.len) {
+        st[12] <- (counter & 0xFFFFFFFF) as uint32;
+        chacha_core(st[0:16], blk[0:64], 20);
+        n <- src.len - pos;
+        $if (n > 64) { n <- 64; }
+        i <- 0;
+        $while (i < n) {
+            out[pos + i] <- src[pos + i] ^ blk[i];
+            i += 1;
+        }
+        pos += n;
+        counter += 1;
+    }
+    secure_zero_u32(st[0:16]);
+    secure_zero_u8(blk[0:64]);
+    $ret 0;
+}
+
+$fn:"hchacha20"(&[uint8] key, &[uint8] nonce, &[uint8] out) -> int64 {
+    $var: Arr[uint32:16] x;
+    $var: uint64 i <- 0;
+    $if (key.len != 32 || nonce.len != 16 || out.len != 32) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    chacha_setup(x[0:16], key);
+    i <- 0;
+    $while (i < 4) {
+        x[12 + i] <- hash_load_le32(nonce, i * 4) as uint32;
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 20) {
+        chacha_qr(x[0:16], 0, 4, 8, 12);
+        chacha_qr(x[0:16], 1, 5, 9, 13);
+        chacha_qr(x[0:16], 2, 6, 10, 14);
+        chacha_qr(x[0:16], 3, 7, 11, 15);
+        chacha_qr(x[0:16], 0, 5, 10, 15);
+        chacha_qr(x[0:16], 1, 6, 11, 12);
+        chacha_qr(x[0:16], 2, 7, 8, 13);
+        chacha_qr(x[0:16], 3, 4, 9, 14);
+        i += 2;
+    }
+    i <- 0;
+    $while (i < 4) {
+        hash_store_le32(out, i * 4, x[i] as uint64);
+        hash_store_le32(out, 16 + i * 4, x[12 + i] as uint64);
+        i += 1;
+    }
+    secure_zero_u32(x[0:16]);
+    $ret 0;
+}
+
+$fn:"xchacha20_xor"(&[uint8] key, uint64 counter, &[uint8] nonce, &[uint8] src, &[uint8] out) -> int64 {
+    $var: Arr[uint8:32] sub;
+    $var: Arr[uint8:12] n12;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $if (key.len != 32 || nonce.len != 24) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    st <- hchacha20(key, nonce[0:16], sub[0:32]);
+    i <- 0;
+    $while (i < 12) { n12[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 8) { n12[4 + i] <- nonce[16 + i]; i += 1; }
+    st <- chacha20_xor(sub[0:32], counter, n12[0:12], src, out);
+    secure_zero_u8(sub[0:32]);
+    $ret st;
+}
+
+# ---- Salsa20 (core: 20 rounds, little endian words, sigma constants "expand 32-byte k")
+
+$fn:"salsa_qr"(&[uint32] x, uint64 a, uint64 b, uint64 c, uint64 d) {
+    $var: uint64 t <- 0;
+    t <- ((x[a] as uint64) + (x[d] as uint64)) & 0xFFFFFFFF; x[b] <- ((x[b] as uint64) ^ hash_rotl32(t, 7)) as uint32;
+    t <- ((x[b] as uint64) + (x[a] as uint64)) & 0xFFFFFFFF; x[c] <- ((x[c] as uint64) ^ hash_rotl32(t, 9)) as uint32;
+    t <- ((x[c] as uint64) + (x[b] as uint64)) & 0xFFFFFFFF; x[d] <- ((x[d] as uint64) ^ hash_rotl32(t, 13)) as uint32;
+    t <- ((x[d] as uint64) + (x[c] as uint64)) & 0xFFFFFFFF; x[a] <- ((x[a] as uint64) ^ hash_rotl32(t, 18)) as uint32;
+    $ret;
+}
+
+$fn:"salsa_rounds"(&[uint32] x) {
+    $var: uint64 i <- 0;
+    $while (i < 20) {
+        salsa_qr(x, 0, 4, 8, 12);
+        salsa_qr(x, 5, 9, 13, 1);
+        salsa_qr(x, 10, 14, 2, 6);
+        salsa_qr(x, 15, 3, 7, 11);
+        salsa_qr(x, 0, 1, 2, 3);
+        salsa_qr(x, 5, 6, 7, 4);
+        salsa_qr(x, 10, 11, 8, 9);
+        salsa_qr(x, 15, 12, 13, 14);
+        i += 2;
+    }
+    $ret;
+}
+
+# state layout: 0 sigma0, 1..4 key[0..16], 5 sigma1, 6..9 nonce/input, 10 sigma2, 11..14 key[16..32], 15 sigma3
+$fn:"salsa_setup"(&[uint32] st, &[uint8] key) {
+    $var: uint64 i <- 0;
+    st[0] <- 0x61707865; st[5] <- 0x3320646e; st[10] <- 0x79622d32; st[15] <- 0x6b206574;
+    $while (i < 4) {
+        st[1 + i] <- hash_load_le32(key, i * 4) as uint32;
+        st[11 + i] <- hash_load_le32(key, 16 + i * 4) as uint32;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"hsalsa20"(&[uint8] key, &[uint8] nonce, &[uint8] out) -> int64 {
+    $var: Arr[uint32:16] x;
+    $var: uint64 i <- 0;
+    $if (key.len != 32 || nonce.len != 16 || out.len != 32) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    salsa_setup(x[0:16], key);
+    i <- 0;
+    $while (i < 4) {
+        x[6 + i] <- hash_load_le32(nonce, i * 4) as uint32;
+        i += 1;
+    }
+    salsa_rounds(x[0:16]);
+    hash_store_le32(out, 0, x[0] as uint64);
+    hash_store_le32(out, 4, x[5] as uint64);
+    hash_store_le32(out, 8, x[10] as uint64);
+    hash_store_le32(out, 12, x[15] as uint64);
+    hash_store_le32(out, 16, x[6] as uint64);
+    hash_store_le32(out, 20, x[7] as uint64);
+    hash_store_le32(out, 24, x[8] as uint64);
+    hash_store_le32(out, 28, x[9] as uint64);
+    secure_zero_u32(x[0:16]);
+    $ret 0;
+}
+
+$fn:"salsa20_xor"(&[uint8] key, &[uint8] nonce, uint64 counter, &[uint8] src, &[uint8] out) -> int64 {
+    $var: Arr[uint32:16] st;
+    $var: Arr[uint32:16] x;
+    $var: Arr[uint8:64] blk;
+    $var: uint64 pos <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (key.len != 32 || nonce.len != 8 || out.len != src.len) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    salsa_setup(st[0:16], key);
+    st[6] <- hash_load_le32(nonce, 0) as uint32;
+    st[7] <- hash_load_le32(nonce, 4) as uint32;
+    $while (pos < src.len) {
+        st[8] <- (counter & 0xFFFFFFFF) as uint32;
+        st[9] <- (counter >&s 32) as uint32;
+        i <- 0;
+        $while (i < 16) { x[i] <- st[i]; i += 1; }
+        salsa_rounds(x[0:16]);
+        i <- 0;
+        $while (i < 16) {
+            hash_store_le32(blk[0:64], i * 4, ((x[i] as uint64) + (st[i] as uint64)) & 0xFFFFFFFF);
+            i += 1;
+        }
+        n <- src.len - pos;
+        $if (n > 64) { n <- 64; }
+        i <- 0;
+        $while (i < n) {
+            out[pos + i] <- src[pos + i] ^ blk[i];
+            i += 1;
+        }
+        pos += n;
+        counter += 1;
+    }
+    secure_zero_u32(st[0:16]);
+    secure_zero_u32(x[0:16]);
+    secure_zero_u8(blk[0:64]);
+    $ret 0;
+}
+
+$fn:"xsalsa20_xor"(&[uint8] key, &[uint8] nonce, uint64 counter, &[uint8] src, &[uint8] out) -> int64 {
+    $var: Arr[uint8:32] sub;
+    $var: int64 st <- 0;
+    $if (key.len != 32 || nonce.len != 24) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    hsalsa20(key, nonce[0:16], sub[0:32]);
+    st <- salsa20_xor(sub[0:32], nonce[16:24], counter, src, out);
+    secure_zero_u8(sub[0:32]);
+    $ret st;
+}

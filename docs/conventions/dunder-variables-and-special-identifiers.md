@@ -643,7 +643,7 @@ Tier names appearing in any of these values may be written canonically (`$tier0_
 
 | Source | Meaning | Vetra |
 | :--- | :--- | :--- |
-| C `__FILE__`, `__LINE__`, `__func__` | location / function name | `$file`, `$line`; the enclosing function name is obtained from backtrace/diagnostic APIs ([`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md)) |
+| C `__FILE__`, `__LINE__`, `__func__` | location / function name | `$file`, `$line`; the enclosing function name is obtained from backtrace/diagnostic APIs ([`std-errors-library.md`](../std/core/std-errors-library.md)) |
 | C `__DATE__`, `__TIME__` | build timestamp | not provided (non-reproducible); use `$const BUILD_ID` from `vetra make` |
 | C `__STDC_VERSION__`, C++ `__cplusplus` | language version | `$version` and `@cfg` compile-time constants ([`directives-and-build-profiles.md`](directives-and-build-profiles.md) Section 3.6) |
 | C `__VA_ARGS__`, `__VA_OPT__` | variadic macro | `...any args` / typed packs ([`struct,classes-and-functions.md`](struct,classes-and-functions.md) Section 3.4) |

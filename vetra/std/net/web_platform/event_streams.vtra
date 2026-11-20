@@ -1,0 +1,94 @@
+$lang: 1;
+# sse.vtra : the server-sent events wire format (WHATWG). Lines end with LF, CRLF or CR; `:` starts a comment; a field is `name:value` with one leading space of the value
+# removed; data lines join with LF; a blank line dispatches. Statuses: 0 ok, 1 = ERR_SSE_FULL (out buffer too small), 2 = ERR_SSE_NONE (no complete event in the rest of the text).
+$const: int64 SSE_OK <- 0;
+$const: int64 SSE_ERR_FULL <- 4;
+$const: int64 SSE_ERR_NONE <- 5;
+$const: int64 SSE_NO_RETRY <- -1;
+# ranges are into `out`: event type, data, last event id; type length 0 means "message"
+$struct:SseEvent {
+    uint64 type_off;
+    uint64 type_len;
+    uint64 data_off;
+    uint64 data_len;
+    uint64 id_off;
+    uint64 id_len;
+    int64 retry;
+    bool has_id;
+}
+$fn:"sse_is_name"(&[uint8] l, uint64 nlen, &[uint8] name) -> bool {
+    $var: uint64 i <- 0;
+    $if (nlen != name.len) { $ret false; }
+    $while (i < nlen) { $if (l[i] != name[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# sse_next(text, &pos, out, &ev): parses the next event starting at *pos and advances *pos past its blank line. Data, type and id are copied into out.
+$fn:"sse_next"(&[uint8] text, &uint64 pos, &[uint8] out, &SseEvent ev) -> int64 {
+    $var: uint64 p <- *pos; $var: uint64 ls <- 0; $var: uint64 le <- 0; $var: uint64 nx <- 0; $var: uint64 colon <- 0; $var: uint64 vs <- 0; $var: uint64 k <- 0; $var: uint64 j <- 0;
+    $var: bool any_data <- false; $var: uint64 dlen <- 0; $var: uint64 tlen <- 0; $var: uint64 ilen <- 0; $var: int64 retry <- SSE_NO_RETRY; $var: bool has_id <- false; $var: bool done <- false;
+    $var: uint64 tstart <- 0; $var: uint64 istart <- 0; $var: uint64 dstart <- 0; $var: int64 r <- 0; $var: bool digits <- true; $var: uint64 vlen <- 0;
+    $while (!done) {
+        $if (p >= text.len) { $ret SSE_ERR_NONE; }
+        ls <- p; le <- p;
+        $while (le < text.len && text[le] != 10 && text[le] != 13) { le += 1; }
+        $if (le >= text.len) { $ret SSE_ERR_NONE; }
+        nx <- le + 1;
+        $if (text[le] == 13 && nx < text.len && text[nx] == 10) { nx += 1; }
+        p <- nx;
+        $if (le == ls) {
+            $if (any_data || tlen > 0 || has_id) { done <- true; }
+        }
+        $if (le > ls && text[ls] != 58) {
+            colon <- ls; $while (colon < le && text[colon] != 58) { colon += 1; }
+            vs <- colon + 1; $if (colon >= le) { vs <- le; }
+            $if (vs < le && text[vs] == 32) { vs += 1; }
+            vlen <- le - vs;
+            $if (sse_is_name(text[ls:le], colon - ls, "data")) {
+                $if (dlen + vlen + 1 > out.len) { $ret SSE_ERR_FULL; }
+                $if (!any_data) { dstart <- 0; }
+                k <- 0; $while (k < vlen) { out[dlen + k] <- text[vs + k]; k += 1; }
+                dlen += vlen; out[dlen] <- 10; dlen += 1; any_data <- true;
+            }
+            $if (sse_is_name(text[ls:le], colon - ls, "event")) { tstart <- 0; tlen <- vlen; k <- 0; ev.type_off <- vs; ev.type_len <- vlen; }
+            $if (sse_is_name(text[ls:le], colon - ls, "id")) { has_id <- true; ev.id_off <- vs; ev.id_len <- vlen; ilen <- vlen; }
+            $if (sse_is_name(text[ls:le], colon - ls, "retry")) {
+                digits <- vlen > 0; k <- 0; r <- 0;
+                $while (k < vlen) { $if (text[vs + k] < 48 || text[vs + k] > 57) { digits <- false; } $if (digits) { r <- r * 10 + (text[vs + k] as int64 - 48); } k += 1; }
+                $if (digits) { retry <- r; }
+            }
+        }
+    }
+    $if (any_data) { dlen -= 1; }
+    $if (dlen + tlen + ilen > out.len) { $ret SSE_ERR_FULL; }
+    j <- dlen; k <- 0;
+    $while (k < tlen) { out[j + k] <- text[ev.type_off + k]; k += 1; }
+    ev.type_off <- j; j += tlen; k <- 0;
+    $while (k < ilen) { out[j + k] <- text[ev.id_off + k]; k += 1; }
+    ev.id_off <- j; ev.id_len <- ilen; ev.type_len <- tlen; ev.data_off <- 0; ev.data_len <- dlen; ev.retry <- retry; ev.has_id <- has_id;
+    *pos <- p;
+    $ret SSE_OK;
+}
+# sse_write(type, data, id, out, &len): one event as text; type and id may be empty; every LF in data starts a new data line
+$fn:"sse_put"(&[uint8] out, &uint64 n, &[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $if (*n + t.len > out.len) { $ret false; }
+    $while (i < t.len) { out[*n + i] <- t[i]; i += 1; }
+    *n <- *n + t.len;
+    $ret true;
+}
+$fn:"sse_write"(&[uint8] type, &[uint8] data, &[uint8] id, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 n <- 0; $var: bool ok <- true; $var: uint64 i <- 0; $var: uint64 st <- 0;
+    $if (type.len > 0) { ok <- sse_put(out, &n, "event: ") && sse_put(out, &n, type) && sse_put(out, &n, "\n"); }
+    $if (id.len > 0) { ok <- ok && sse_put(out, &n, "id: ") && sse_put(out, &n, id) && sse_put(out, &n, "\n"); }
+    $while (i <= data.len) {
+        $if (i == data.len || data[i] == 10) {
+            ok <- ok && sse_put(out, &n, "data: ") && sse_put(out, &n, data[st:i]) && sse_put(out, &n, "\n");
+            st <- i + 1;
+        }
+        i += 1;
+    }
+    ok <- ok && sse_put(out, &n, "\n");
+    $if (!ok) { $ret SSE_ERR_FULL; }
+    *len <- n;
+    $ret SSE_OK;
+}

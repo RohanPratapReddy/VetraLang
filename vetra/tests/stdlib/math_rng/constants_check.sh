@@ -4,7 +4,7 @@
 #   2^256 - 2^224 + 2^192 + 2^96 - 1 and the group order of P-256 (FIPS 186-5 D.1.2.3), the orders as decimal numbers of the standards.
 # Exit 0 when every constant matches, 1 otherwise, SKIP(bc) (exit 0) when bc is missing.
 HERE=$(cd "$(dirname "$0")" && pwd)
-SRC=$HERE/../../../std/crypto/math_rng/field.vtra
+SRC=$HERE/../../../std/crypto/primitives/number_field.vtra
 command -v bc > /dev/null || { echo "SKIP(bc)"; exit 0; }
 export LC_ALL=C BC_LINE_LENGTH=0
 rc=0

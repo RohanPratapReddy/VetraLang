@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : the gate of std/graphs (graph_tree, graphs_algorithms, trees_containers): a few known answer cases per module.
+# run.sh : the gate of std/graphs (the vgr graph and tree storage format): known answer, random and reject cases.
 # Builds the bootstrap compiler unless BOOT_COMPILER is set, then runs tests/tools/vtest.sh on this folder with the build script beside it.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)

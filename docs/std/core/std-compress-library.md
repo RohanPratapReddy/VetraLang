@@ -778,7 +778,7 @@ $async $fn:"read_member"(string zip_path, string member) -> Result[$buf[u8], Any
 3. **New user-visible operations** (the library spelling of engine features, added when the engine part exists): `frame_compress` and `frame_decompress` (the self-describing checksummed frame of [`../../platform/vvm/17-compression-codec-catalog-and-frame-formats.md`](../../platform/vvm/17-compression-codec-catalog-and-frame-formats.md)), `rans`, store building and queries for text and lanes (`HybridStore`, lane stores: [`../../platform/vvm/18-compression-stores-and-selection-policy.md`](../../platform/vvm/18-compression-stores-and-selection-policy.md)).
 4. **Users do not drive levels**: `$vmem` placement, `cl_scan`, `cl_packed` and `cl_swapped` are controlled by the allocator policy; user code calling a codec on a buffer it owns is the supported use.
 5. **Determinism** (Section 8.2) extends to frames: the same input and policy give the same bytes within one `encoder_rule_version`.
-6. **Model data** (quantization, KV, weight images, the neural codec) is in the engine; the user library for it stays `std/ml_dl/quantization_compression` and shares the engine's formulas ([`../../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md`](../../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md)).
+6. **Model data** (quantization, KV, weight images, the neural codec) is in the engine; the user library for it stays `std/ml_dl/deep_learning` and shares the engine's formulas ([`../../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md`](../../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md)).
 
 
 ## Additional source libraries: archive compression (add-only mapping rows)

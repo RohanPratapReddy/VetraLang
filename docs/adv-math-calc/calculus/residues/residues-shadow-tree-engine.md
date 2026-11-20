@@ -1180,7 +1180,7 @@ $stmac: ($name <- "rst_request_lifecycle_fsm"; $model <- "finite-state-machines"
 
 Reused: container errors `E8331..E8338` ([`residue-tree-container.md`](./residue-tree-container.md) section 13: `ResidueRuleNotFound` E8331, `ResidueDomainViolation` E8332, `ResidueCatalogCorruptError` E8338) are *tree-lookup* errors and are carried unchanged inside `RstError` details; regex `E9290..E9299` (carried inside `RstMatchError`); derivative-engine `E6130..E6159` when a derivative hand-off fails. The RST's own errors use the assigned block **`E16021..E16028`**; the range `E16029..E16030` is **left unused** for later RST extensions (the next engine block starts at `E16031`).
 
-> **PENDING CONVENTION**: `RstError` -> `E16021..E16028` has no registry row yet; it must be added to `std-errors-and-exceptions-library.md` when this engine is adopted.
+> **PENDING CONVENTION**: `RstError` -> `E16021..E16028` has no registry row yet; it must be added to `std-errors-library.md` when this engine is adopted.
 
 ```vetra
 @error_band("E16021..E16028")

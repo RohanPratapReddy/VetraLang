@@ -1321,7 +1321,7 @@ $fn:"dispatch_zero_copy"($own $buf[PIPO:4096] tx_buf, $chan[$buf[PIPO:4096]] pip
 
 # 15. BACKPROPAGATION & WEIGHTS-UPDATE `$vmem` OPTIMIZATION SCENARIOS
 
-For complete integration between `$vmem`, differentiable deep learning training, and low-bit quantization, see [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) and [`std-quantization-compression-library.md`](../std/ml-dl/std-quantization-compression-library.md) (`$std::quant`):
+For complete integration between `$vmem`, differentiable deep learning training, and low-bit quantization, see [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) and [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) (`$std::quant`):
 
 - **Tiered `Checkpointing`, Combined `CPU + GPU + MPU` Co-Execution & Anti-`gpufull`/`cpufull`/`OOM` Routing**: Boundary activations stream asynchronously via `page_migrate` (`$tier1_vram` HBM3 <-> `$tier2_dram` HugePages / `$tier3_cxl` / `$tier4_zram` LZ4 / `$tier5_storage` NVMe), while recomputable elementwise ops die immediately in scope-bound `$own` RAII or `$tier0_cache` SRAM; FP32 `$preg` optimizer states ($m_t, v_t, h_t$) partition across tiers via Phase-0 `__wube_preg_slot_map__` and `__vmem_numa__`. Because `$vmem` is globally unified with barrier-free cross-fetch, heavy-parameter model training, inference, and concurrent tasks run **simultaneously across CPU cores + GPU SMs + NPU/MPU accelerators** (zero idle silicon and zero manual `cudaMemcpy` bottlenecks), while `__stackpointer__` + `$tc` transparently spill cold slabs to storage and rebalance compute so `OOM`, `cpufull`, or `gpufull` never terminate a job.
 - **Zero-Copy `$move`, Epoch `ArenaAllocator`, `$dfrag`, `$tc` & MPK Isolation**: Activation handoffs across async offload handles use zero-copy `$move`; per-step VJP tapes allocate in monotonic `ArenaAllocator` blocks compacted by `$dfrag` and `__stackpointer__`; `$tc` isolates backward GEMMs (`$p0`) from NVMe checkpoint dumps (`$p2`); `ForwardForwardEngine` reuses a double-buffered `$tier0_cache`/`$tier1_vram` ping-pong slab; and Intel MPK / ARM PKEY + guard pages isolate frozen `$std::ml` (`ml::*`) experts from trainable `$dl::*` `$param`/`$preg` arenas.
@@ -1792,7 +1792,7 @@ $enum: VmemEngineError : uint16 {
 # Umbrella error of every fallible $vmem operation (cf. AlgebraFailure in the tensor/container docs).
 $enum: VmemFailure {
     Fault(VmemFaultCode),                   # E8301..E8317
-    Errc(VmemErrc),                         # E8320..E8339  (std-errors-and-exceptions-library.md Section 14)
+    Errc(VmemErrc),                         # E8320..E8339  (std-errors-library.md Section 14)
     Engine(VmemEngineError)                 # E8340..E8355
 }
 ```

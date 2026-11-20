@@ -558,7 +558,7 @@ $cls: "ConfigLoader" {
 }
 ```
 
-`ConfigDeserialize` is derived for structs by the `$derive` mechanism of [`std-decorators-library.md`](../core/std-decorators-library.md); field attributes `$rename("x")`, `$default`, `$deny_unknown`, `$flatten`, `$secret` control mapping. Errors carry the dotted path (`server.listen[1].port: expected u16, found string`).
+`ConfigDeserialize` is derived for structs by the `$derive` mechanism of [`std-higher-order-functions-library.md`](../core/std-higher-order-functions-library.md); field attributes `$rename("x")`, `$default`, `$deny_unknown`, `$flatten`, `$secret` control mapping. Errors carry the dotted path (`server.listen[1].port: expected u16, found string`).
 
 ## 7.3 Layered Configuration and Merge
 
@@ -972,8 +972,8 @@ Migration notes: `yaml.load(f)` without a `Loader` must become `YamlCodec::safe_
 
 - [`std-file-json-jsonl-library.md`](std-file-json-jsonl-library.md) - JSON (YAML 1.2 superset check, schema interchange); [`std-file-xml-html-library.md`](std-file-xml-html-library.md) - XML configs.
 - [`std-file-text-markdown-library.md`](std-file-text-markdown-library.md) - frontmatter splitting feeds `YamlCodec`/`Tomllib`; text charset and newline handling.
-- [`std-regex-library.md`](../core/std-regex-library.md) - linear-time regex for resolvers and schema `pattern`; [`std-process-library.md`](../systems/std-process-library.md) - environment gate; [`std-crypto-hash-kdf-library.md`](../crypto/std-crypto-hash-kdf-library.md) - BLAKE3 for `expected_hash`.
-- [`std-decorators-library.md`](../core/std-decorators-library.md) - `$derive` for `ConfigDeserialize`; [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) section 8.
+- [`std-regex-library.md`](../core/std-regex-library.md) - linear-time regex for resolvers and schema `pattern`; [`std-process-library.md`](../systems/std-process-library.md) - environment gate; [`std-crypto-primitives-library.md`](../crypto/std-crypto-primitives-library.md) - BLAKE3 for `expected_hash`.
+- [`std-higher-order-functions-library.md`](../core/std-higher-order-functions-library.md) - `$derive` for `ConfigDeserialize`; [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) section 8.
 
 
 ## Additional source libraries: config loading (add-only mapping rows)

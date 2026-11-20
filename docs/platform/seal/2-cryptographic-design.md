@@ -1,6 +1,6 @@
 # VETRA CODE SEALING: CRYPTOGRAPHIC DESIGN
 
-- **NOTE**: This file fixes the cryptography of suite 1 (`VS1`): which primitive does what, why sign-then-encrypt was not chosen, the exact derivations, nonce and domain-separation rules, versioning and algorithm agility. Names of primitives, classes and error enums are **those of the std crypto documents** ([`../../std/crypto/std-crypto-library.md`](../../std/crypto/std-crypto-library.md), [`../../std/crypto/std-crypto-symmetric-library.md`](../../std/crypto/std-crypto-symmetric-library.md), [`../../std/crypto/std-crypto-dh-ecc-library.md`](../../std/crypto/std-crypto-dh-ecc-library.md), [`../../std/crypto/std-crypto-hash-kdf-library.md`](../../std/crypto/std-crypto-hash-kdf-library.md)); nothing here invents a primitive.
+- **NOTE**: This file fixes the cryptography of suite 1 (`VS1`): which primitive does what, why sign-then-encrypt was not chosen, the exact derivations, nonce and domain-separation rules, versioning and algorithm agility. Names of primitives, classes and error enums are **those of the std crypto documents** ([`../../std/crypto/std-crypto-library.md`](../../std/crypto/std-crypto-library.md), [`../../std/crypto/std-crypto-primitives-library.md`](../../std/crypto/std-crypto-primitives-library.md), [`../../std/crypto/std-crypto-primitives-library.md`](../../std/crypto/std-crypto-primitives-library.md), [`../../std/crypto/std-crypto-primitives-library.md`](../../std/crypto/std-crypto-primitives-library.md)); nothing here invents a primitive.
 - **NOTE (status)**: DESIGN. The test vectors of [`9-test-vectors-and-worked-example.md`](9-test-vectors-and-worked-example.md) were computed with independent implementations; none of the Vetra code exists.
 - **NOTE (honesty)**: the design uses one Ed25519 identity for both signing and (through a birational map) key agreement, as the owner requires. This is allowed and analyzed in the literature when domain separation is applied, but it is **dual use of a key**; Section 4.4 states the conditions and the optional separate-key profile (**R7-SEAL-11**).
 
@@ -112,7 +112,7 @@ Consistency (checked in [`9-test-vectors-and-worked-example.md`](9-test-vectors-
 
 ## 4.3 Small-subgroup and zero-output checks
 
-The ephemeral public key `E` received by a recipient must be rejected if `X25519(sk, E)` is all zero (`DhEccError::SmallSubgroup`, `E7472`), which covers all small-order inputs; the check is a constant-time OR fold over the 32 output bytes ([`../../std/crypto/std-crypto-dh-ecc-library.md`](../../std/crypto/std-crypto-dh-ecc-library.md) Section 1.4).
+The ephemeral public key `E` received by a recipient must be rejected if `X25519(sk, E)` is all zero (`DhEccError::SmallSubgroup`, `E7472`), which covers all small-order inputs; the check is a constant-time OR fold over the 32 output bytes ([`../../std/crypto/std-crypto-primitives-library.md`](../../std/crypto/std-crypto-primitives-library.md) Section 1.4).
 
 ## 4.4 Dual-use conditions
 
@@ -376,4 +376,4 @@ Error reuse: `DhEccError` (`E7470..E7489`: `InvalidKey`, `SmallSubgroup`, `LowOr
 
 # 12. Cross-Links
 
-[`1-overview-goals-and-threat-model.md`](1-overview-goals-and-threat-model.md) · [`3-container-format.md`](3-container-format.md) · [`4-keys-trust-and-distribution.md`](4-keys-trust-and-distribution.md) · [`9-test-vectors-and-worked-example.md`](9-test-vectors-and-worked-example.md) · [`../../std/crypto/std-crypto-library.md`](../../std/crypto/std-crypto-library.md) · [`../../std/crypto/std-crypto-dh-ecc-library.md`](../../std/crypto/std-crypto-dh-ecc-library.md) · [`../../std/crypto/std-crypto-symmetric-library.md`](../../std/crypto/std-crypto-symmetric-library.md) · [`../../std/crypto/std-crypto-hash-kdf-library.md`](../../std/crypto/std-crypto-hash-kdf-library.md)
+[`1-overview-goals-and-threat-model.md`](1-overview-goals-and-threat-model.md) · [`3-container-format.md`](3-container-format.md) · [`4-keys-trust-and-distribution.md`](4-keys-trust-and-distribution.md) · [`9-test-vectors-and-worked-example.md`](9-test-vectors-and-worked-example.md) · [`../../std/crypto/std-crypto-library.md`](../../std/crypto/std-crypto-library.md) · [`../../std/crypto/std-crypto-primitives-library.md`](../../std/crypto/std-crypto-primitives-library.md) · [`../../std/crypto/std-crypto-primitives-library.md`](../../std/crypto/std-crypto-primitives-library.md) · [`../../std/crypto/std-crypto-primitives-library.md`](../../std/crypto/std-crypto-primitives-library.md)

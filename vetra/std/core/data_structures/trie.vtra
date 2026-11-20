@@ -1,0 +1,61 @@
+$lang: 8;
+# trie.vtra : prefix trie over the alphabet a .. z in caller tables. child has 26 entries per node (0 means none, node 0 is the root), cnt[node] counts words through the node, term[node] 1 ends a word.
+#   trie_init(child, cnt, term, nn)                   nn = 1 node (the root), tables zeroed
+#   trie_insert(child, cnt, term, nn, word) -> int64  0, ERR_TREE_SYMBOL_OUT_OF_ALPHABET or ERR_TREE_CAPACITY_EXCEEDED
+#   trie_contains(child, term, word) -> bool          trie_prefix_count(child, cnt, prefix) -> int64 words with the prefix
+$import: ./tree_errors;
+
+$fn:"trie_init"(&[int64] child, &[int64] cnt, &[int64] term, &int64 nn) {
+    $var: uint64 i <- 0;
+    $while (i < child.len) { child[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < cnt.len && i < term.len) { cnt[i] <- 0; term[i] <- 0; i += 1; }
+    *nn <- 1;
+    $ret;
+}
+
+$fn:"trie_insert"(&[int64] child, &[int64] cnt, &[int64] term, &int64 nn, &[uint8] word) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 node <- 0;
+    $while (i < word.len) {
+        $if (word[i] < 'a' || word[i] > 'z') { $ret ERR_TREE_SYMBOL_OUT_OF_ALPHABET; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < word.len) {
+        $var: uint64 slot <- (node * 26) as uint64 + (word[i] as uint64 - 97);
+        $if (child[slot] == 0) {
+            $if (((*nn + 1) * 26) as uint64 > child.len || (*nn as uint64) >= cnt.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+            child[slot] <- *nn; *nn <- *nn + 1;
+        }
+        node <- child[slot];
+        cnt[node as uint64] += 1;
+        i += 1;
+    }
+    term[node as uint64] <- 1;
+    $ret TREE_OK;
+}
+
+$fn:"trie_walk"(&[int64] child, &[uint8] word) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 node <- 0;
+    $while (i < word.len) {
+        $if (word[i] < 'a' || word[i] > 'z') { $ret 0 - 1; }
+        node <- child[(node * 26) as uint64 + (word[i] as uint64 - 97)];
+        $if (node == 0) { $ret 0 - 1; }
+        i += 1;
+    }
+    $ret node;
+}
+
+$fn:"trie_contains"(&[int64] child, &[int64] term, &[uint8] word) -> bool {
+    $var: int64 node <- trie_walk(child, word);
+    $if (node < 0) { $ret false; }
+    $ret term[node as uint64] == 1;
+}
+
+$fn:"trie_prefix_count"(&[int64] child, &[int64] cnt, &[uint8] prefix) -> int64 {
+    $var: int64 node <- trie_walk(child, prefix);
+    $if (node < 0) { $ret 0; }
+    $ret cnt[node as uint64];
+}

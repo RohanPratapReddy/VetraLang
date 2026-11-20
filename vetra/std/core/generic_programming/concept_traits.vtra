@@ -1,0 +1,34 @@
+$lang: 8;
+# traits.vtra : the core concepts of std-generic-programming-library section 4 as traits with impls for the scalar types, and bounded generic functions over them. Static dispatch only (no dyn).
+$trait: Eq { $fn:"eq"(Self a, Self b) -> bool; $fn:"ne"(Self a, Self b) -> bool { $ret !eq(a, b); } }
+$trait: Ord { $fn:"lt"(Self a, Self b) -> bool; $fn:"le"(Self a, Self b) -> bool { $ret !lt(b, a); } }
+$trait: Default { $fn:"default_value"(Self a) -> Self; }
+$trait: Numeric { $fn:"zero"(Self a) -> Self; $fn:"add"(Self a, Self b) -> Self; $fn:"mul"(Self a, Self b) -> Self; }
+$impl: Eq for int64 { $fn:"eq"(int64 a, int64 b) -> bool { $ret a == b; } }
+$impl: Ord for int64 { $fn:"lt"(int64 a, int64 b) -> bool { $ret a < b; } }
+$impl: Default for int64 { $fn:"default_value"(int64 a) -> int64 { $ret 0; } }
+$impl: Numeric for int64 { $fn:"zero"(int64 a) -> int64 { $ret 0; } $fn:"add"(int64 a, int64 b) -> int64 { $ret a + b; } $fn:"mul"(int64 a, int64 b) -> int64 { $ret a * b; } }
+$impl: Eq for uint64 { $fn:"eq"(uint64 a, uint64 b) -> bool { $ret a == b; } }
+$impl: Ord for uint64 { $fn:"lt"(uint64 a, uint64 b) -> bool { $ret a < b; } }
+$impl: Numeric for uint64 { $fn:"zero"(uint64 a) -> uint64 { $ret 0; } $fn:"add"(uint64 a, uint64 b) -> uint64 { $ret a + b; } $fn:"mul"(uint64 a, uint64 b) -> uint64 { $ret a * b; } }
+$impl: Eq for float64 { $fn:"eq"(float64 a, float64 b) -> bool { $ret a == b; } }
+$impl: Ord for float64 { $fn:"lt"(float64 a, float64 b) -> bool { $ret a < b; } }
+$impl: Default for float64 { $fn:"default_value"(float64 a) -> float64 { $ret 0.0; } }
+$impl: Numeric for float64 { $fn:"zero"(float64 a) -> float64 { $ret 0.0; } $fn:"add"(float64 a, float64 b) -> float64 { $ret a + b; } $fn:"mul"(float64 a, float64 b) -> float64 { $ret a * b; } }
+$fn:"concept_max"[T: Ord](T a, T b) -> T { $if (lt(a, b)) { $ret b; } $ret a; }
+$fn:"concept_min"[T: Ord](T a, T b) -> T { $if (lt(b, a)) { $ret b; } $ret a; }
+$fn:"concept_contains"[T: Eq](&[T] s, T x) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (eq(s[i], x)) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"concept_sum"[T: Numeric](&[T] s) -> T {
+    $var: T acc <- zero(s[0]); $var: uint64 i <- 0;
+    $while (i < s.len) { acc <- add(acc, s[i]); i += 1; }
+    $ret acc;
+}
+$fn:"concept_dot"[T: Numeric](&[T] a, &[T] b) -> T {
+    $var: T acc <- zero(a[0]); $var: uint64 i <- 0;
+    $while (i < a.len && i < b.len) { acc <- add(acc, mul(a[i], b[i])); i += 1; }
+    $ret acc;
+}

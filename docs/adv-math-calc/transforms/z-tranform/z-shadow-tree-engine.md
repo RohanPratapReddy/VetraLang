@@ -1628,7 +1628,7 @@ $stmac: ($name <- "zst_request_lifecycle_fsm"; $model <- "finite-state-machines"
 
 Reused: container errors of [`z-tree-container.md`](./z-tree-container.md) section 13 (`ZRuleNotFound` E8181, `ZROCViolation` E8182, `ZCatalogCorruptError` E8188) and [`inv-z-tree-container.md`](../inv-z-transform/inv-z-tree-container.md) section 13 (`InvZRuleNotFound` E8189, `InvZROCMissing` E8190, `InvZCatalogCorruptError` E8196) are *tree-lookup* errors and are carried unchanged inside `ZstError` details; regex `E9290..E9299` (carried inside `ZstMatchError`); derivative-engine `E6130..E6159` when a derivative hand-off fails; the IST's `E16001..E16008`, the residue engine's `E16021..E16028`, the Fourier engine's `E16061..E16068`, the Laplace engine's `E16071..E16078` and the other peers' blocks when a peer reply fails. The ZST's own errors use the assigned block **`E16081..E16088`**; no code of the block is left unused (all eight are defined); `E16089..E16090` are **left unused** for later ZST extensions (`E16091` and above belong to the Mellin engine).
 
-> **PENDING CONVENTION**: `ZstError` -> `E16081..E16088` has no registry row yet; it must be added to `std-errors-and-exceptions-library.md` when this engine is adopted.
+> **PENDING CONVENTION**: `ZstError` -> `E16081..E16088` has no registry row yet; it must be added to `std-errors-library.md` when this engine is adopted.
 
 ```vetra
 @error_band("E16081..E16088")

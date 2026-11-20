@@ -10,7 +10,7 @@
 
 # 1. ARCHITECTURE, `$default` REGISTRATION & SUB-NAMESPACE LAYOUT
 
-`$std::graphics` sits cleanly atop `$std::math` (`Mat4x4`, trig), the [`$std::linalg`](../math/std-matrix-tensor-library.md) package (vectors, $SE(3)$ rigid/projective transforms, Bernstein polynomials, SVD/QR), the [`$std::advmath`](../math/std-advanced-math-library.md) package (`geometry_measure` mesh volume/area, `fields` curl/divergence/streamlines, `Sobol` QMC), [`$std::science`](../science/std-science-library.md) (`kinematics`/`rotational` rigid bodies, `optics` Snell/Fresnel/dispersion/ray-matrices), [`$std::transforms`](../math/std-transforms-library.md) (`FFT`/`DCT`/`MDCT`/`DWT`/Hilbert/Radon), `$std::simd` (`f32x4`..`f32x16`), and `$vmem` (`$tier0_cache` / `$tier1_vram` / `$tier2_dram`), driving tiled `$pl` / `$pipeline` render graphs and outputting directly to `$std::disp` surfaces, [`$std::devtools::gui`](../devtools/std-devtools-gui-library.md) live inspectors/SSIM snapshots, or `$std::$file:media` image/video codecs:
+`$std::graphics` sits cleanly atop `$std::math` (`Mat4x4`, trig), the [`$std::linalg`](../math/std-matrix-tensor-library.md) package (vectors, $SE(3)$ rigid/projective transforms, Bernstein polynomials, SVD/QR), the [`$std::advmath`](../math/std-advanced-math-library.md) package (`geometry_measure` mesh volume/area, `fields` curl/divergence/streamlines, `Sobol` QMC), [`$std::science`](../science/std-physics-library.md) (`kinematics`/`rotational` rigid bodies, `optics` Snell/Fresnel/dispersion/ray-matrices), [`$std::transforms`](../math/std-transforms-library.md) (`FFT`/`DCT`/`MDCT`/`DWT`/Hilbert/Radon), `$std::simd` (`f32x4`..`f32x16`), and `$vmem` (`$tier0_cache` / `$tier1_vram` / `$tier2_dram`), driving tiled `$pl` / `$pipeline` render graphs and outputting directly to `$std::disp` surfaces, [`$std::devtools::gui`](../devtools/std-devtools-gui-library.md) live inspectors/SSIM snapshots, or `$std::$file:media` image/video codecs:
 
 ```text
 +---------------------------------------------------------------------------------------------------+
@@ -1060,7 +1060,7 @@ $bench: "bvh_sah_build_1m_triangles"(iterations: 3, warmup: 1) {
 - **Cross-backend conformance**: render the same scene on `Software` (reference) and each GPU backend; compare with SSIM `>= 0.995` and mean absolute error `<= 1/255` on `Rgba8`; the `Software` result is the golden image.
 - **Not provided**: OpenGL immediate mode (`glBegin/glEnd`), fixed-function pipeline, Vulkan raw `VkStructureType` chains (hidden behind descriptors), CUDA/OptiX-specific APIs (vendor paths are inside `PathTracerPipeline`/upscalers), matplotlib's stateful `pyplot` interface, Pillow's `ImageFont`/text layout (text shaping is the text layer; `Canvas::draw_glyph_run` consumes shaped glyphs), FBX/Collada, USD.
 
-- **Cross-links**: [`std-disp-library.md`](std-disp-library.md), [`std-flowchart-library.md`](../core/std-flowchart-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md).
+- **Cross-links**: [`std-disp-library.md`](std-disp-library.md), [`std-flowchart-library.md`](../core/std-flowchart-library.md), [`std-data-structures-library.md`](../core/std-data-structures-library.md).
 
 
 ---

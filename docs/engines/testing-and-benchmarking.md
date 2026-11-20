@@ -318,7 +318,7 @@ $fuzz: "packet_parser_slice_target"(max_len: 4096) { |Slice[uint8] data|
 - **Limits**: `--max-len` (default `4096` bytes), `--max-time`, `--runs`, `--jobs`.
 
 ## 3.3 Structure-Aware Fuzzing
-- A target may take a typed value instead of bytes when its type implements `Arbitrary` ([`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md) trait conventions): the engine decodes the byte stream with the `ArbitraryReader` (consumes bytes to choose enum variants, lengths, and scalar values) so mutations stay structurally valid (Rust `arbitrary`/`cargo-fuzz`, libprotobuf-mutator).
+- A target may take a typed value instead of bytes when its type implements `Arbitrary` ([`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md) trait conventions): the engine decodes the byte stream with the `ArbitraryReader` (consumes bytes to choose enum variants, lengths, and scalar values) so mutations stay structurally valid (Rust `arbitrary`/`cargo-fuzz`, libprotobuf-mutator).
 
 ```vetra
 @derive(Arbitrary, Debug, PartialEq)

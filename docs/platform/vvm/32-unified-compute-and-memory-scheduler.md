@@ -96,7 +96,7 @@ Output: `PlacementDecision {work_id, device, queue, lanes, prefetch: [extent...]
 | CPU work stealing | classic randomized stealing, NUMA-near first, steal-half, victim chosen by deque length |
 | GPU queue depth | per device target depth `d_target = ceil(link_latency / avg_kernel_time) + 1`; below target the placer prefers that device, above it adds backpressure `E9911` to producers |
 | CPU/GPU balance | the placer keeps a rolling throughput ratio; when the GPU queue exceeds `d_target` and a CPU worker is idle, eligible `data_parallel` items spill to the CPU SIMD path |
-| multi-device | data-parallel items are split into shards by relative `peak x (1 - load)`; collectives per [`../../std/ml-dl/std-dl-distributed-compiler-deploy-library.md`](../../std/ml-dl/std-dl-distributed-compiler-deploy-library.md); peer copies preferred over host bounce when `peer_access` |
+| multi-device | data-parallel items are split into shards by relative `peak x (1 - load)`; collectives per [`../../std/ml-dl/std-deep-learning-library.md`](../../std/ml-dl/std-deep-learning-library.md); peer copies preferred over host bounce when `peer_access` |
 | device loss | `E9903`: in-flight items are re-placed (data survives on host replicas by the move-on-completion rule), the device is quarantined |
 
 # 6. Profile-Guided Tuning
@@ -147,7 +147,7 @@ Mode set per process through `__pipeline__` engine config and per call scope (`$
 
 # 12. Inference Serving Integration
 
-vllm-class serving ([`../../std/ml-dl/std-dl-vllm-library.md`](../../std/ml-dl/std-dl-vllm-library.md)): the paged KV cache block table lives as `$vmem` extents; blocks are the migration unit (Section 4 of the memory doc). The scheduler keeps hot blocks on the device that runs the sequence, cold blocks compressed in `$tier2_dram`/`$tier4_zram` ([`19-compression-llm-weights-kv-and-neural-codec.md`](19-compression-llm-weights-kv-and-neural-codec.md)), and prefetches blocks of the next decode batch. Continuous batching forms one `kernel` item per iteration (variable shape, grid sized from the batch). Prefill (compute-bound, large matmul) goes to the accelerator; tokenizer, sampling control logic, request routing run on CPU workers; disaggregated prefill-decode moves KV slabs with peer or network `COPY` items. On Apple Silicon the KV cache is one zero-copy extent.
+vllm-class serving ([`../../std/ml-dl/std-deep-learning-library.md`](../../std/ml-dl/std-deep-learning-library.md)): the paged KV cache block table lives as `$vmem` extents; blocks are the migration unit (Section 4 of the memory doc). The scheduler keeps hot blocks on the device that runs the sequence, cold blocks compressed in `$tier2_dram`/`$tier4_zram` ([`19-compression-llm-weights-kv-and-neural-codec.md`](19-compression-llm-weights-kv-and-neural-codec.md)), and prefetches blocks of the next decode batch. Continuous batching forms one `kernel` item per iteration (variable shape, grid sized from the batch). Prefill (compute-bound, large matmul) goes to the accelerator; tokenizer, sampling control logic, request routing run on CPU workers; disaggregated prefill-decode moves KV slabs with peer or network `COPY` items. On Apple Silicon the KV cache is one zero-copy extent.
 
 # 13. Decision Flow
 

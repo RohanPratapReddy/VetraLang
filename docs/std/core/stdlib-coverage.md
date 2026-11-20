@@ -10,9 +10,9 @@
 | `graphlib` | `std-graphlib-library.md` | `vetra/std/core/graphlib` | `graphlib_basic` (oracle CPython: order, cycle lists) | built, int64 nodes |
 | `sched` | `std-sched-library.md` | `vetra/std/core/sched` | `sched_basic` (oracle CPython, scripted clock) | built, int64 ticks and argument |
 | `contextvars` | `std-contextvars-library.md` | `vetra/std/core/contextvars` | `contextvars_basic` | built; `Context.run` stub |
-| `configparser` | `std-configparser-library.md` | `vetra/std/core/configparser` | `configparser_basic` (oracle CPython) | subset; interpolation, proxies, write stubs |
+| `configparser` | `std-config-readers-library.md` | `vetra/std/core/config_readers` | `config_readers_basic` (oracle CPython) | subset; interpolation, proxies, write stubs |
 | `html.entities` | `std-html-entities-library.md` | `vetra/std/core/html_entities` | `html_entities_basic` (252 names checked) | built; `html5` table stub |
-| `tomllib` | `std-tomllib-library.md` | `vetra/std/core/tomllib` | `decision_stubs` | stub (registered not-implemented) |
+| `tomllib` | `std-config-readers-library.md` | `vetra/std/core/config_readers` | `decision_stubs` | stub (registered not-implemented) |
 | `zoneinfo` | `std-zoneinfo-library.md` | `vetra/std/core/zoneinfo` | `decision_stubs` | stub (time zone database pending) |
 | `annotationlib` | `std-annotationlib-library.md` | `vetra/std/core/annotationlib` | `decision_stubs` | stub (decision) |
 | `cmath` | `std-cmath-library.md` | existing `vetra/std/core/scalar_dtypes` | existing complex tests | name map only, no duplicate module |
@@ -35,8 +35,8 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `rlcompleter` | core/std-interactive-shell-library.md | core/interactive_shell | interactive_shell | 0/1 | doc+code (names listed) |
 | `json` | file/std-file-json-jsonl-library.md | file/json_jsonl | - | 0/7 | doc+code (names listed) |
 | `csv` | file/std-file-csv-tsv-library.md | file/csv_tsv | - | 4/21 | doc+code (names listed) |
-| `configparser` | core/std-configparser-library.md | core/configparser | misc_modules | 0 (new this pass) | subset built |
-| `tomllib` | core/std-tomllib-library.md | core/tomllib | misc_modules | 0 (new this pass) | stub |
+| `configparser` | core/std-config-readers-library.md | core/config_readers | misc_modules | 0 (new this pass) | subset built |
+| `tomllib` | core/std-config-readers-library.md | core/config_readers | misc_modules | 0 (new this pass) | stub |
 | `xml.etree.ElementTree` | file/std-file-xml-html-library.md | file/xml_html | - | 7/26 | doc+code (names listed) |
 | `xml.dom.minidom` | none | - | - | 24/36 | no doc: remaining |
 | `xml.dom.pulldom` | file/std-file-xml-html-library.md | file/xml_html | - | 0/16 | doc+code (names listed) |
@@ -61,10 +61,10 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `zoneinfo` | core/std-zoneinfo-library.md | core/zoneinfo | misc_modules | 0 (new this pass) | stub |
 | `calendar` | core/std-time-library.md | core/time | time | 15/45 | doc+code (names listed) |
 | `collections` | core/std-collections-library.md | core/collections | collections | 0/9 | doc+code (names listed) |
-| `heapq` | graphs/std-trees-containers-library.md | graphs/trees_containers | - | 0/13 | doc+code (names listed) |
+| `heapq` | graphs/std-data-structures-library.md | graphs/trees_containers | - | 0/13 | doc+code (names listed) |
 | `bisect` | core/std-heap-bisect-library.md | core/heap_bisect | - | 0/6 | doc+code (names listed) |
-| `array` | dsa/std-dsa-library.md | dsa/dsa | dsa | 0/3 | doc+code (names listed) |
-| `weakref` | core/std-functional-dataclasses-library.md | core/functional_dataclasses | - | 2/13 | doc+code (names listed) |
+| `array` | dsa/std-data-structures-library.md | dsa/dsa | dsa | 0/3 | doc+code (names listed) |
+| `weakref` | core/std-higher-order-functions-library.md | core/higher_order_functions | - | 2/13 | doc+code (names listed) |
 | `types` | core/std-future-typing-annotations-library.md | core/future_typing_annotations | - | 6/33 | doc+code (names listed) |
 | `copy` | core/std-io-library.md | core/io | io | 0/4 | doc+code (names listed) |
 | `pprint` | core/std-pretty-print-library.md | core/pretty_print | - | 0/7 | doc+code (names listed) |
@@ -84,7 +84,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `itertools` | core/std-iterators-and-algorithms-library.md | - | - | 0/20 | doc only, code remaining |
 | `functools` | cache/std-cache-library.md | cache/cache | cache | 0/15 | doc+code (names listed) |
 | `operator` | core/std-utilities-library.md | core/utilities | utilities | 0/57 | doc+code (names listed) |
-| `contextlib` | core/std-functional-dataclasses-library.md | core/functional_dataclasses | - | 0/14 | doc+code (names listed) |
+| `contextlib` | core/std-higher-order-functions-library.md | core/higher_order_functions | - | 0/14 | doc+code (names listed) |
 | `contextvars` | core/std-contextvars-library.md | core/contextvars | misc_modules | 0 (new this pass) | built (run stub) |
 | `io` | core/std-io-library.md | core/io | io | 5/24 | doc+code (names listed) |
 | `pathlib` | core/std-fs-library.md | core/fs | fs | 5/7 | doc+code (names listed) |
@@ -117,7 +117,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `asyncio` | core/std-routines-library.md | core/routines | - | 38/95 | doc+code (names listed) |
 | `signal` | core/std-clib-library.md | core/clib | clib | 39/69 | doc+code (names listed) |
 | `socket` | net/std-net-library.md | net/net | net | 420/503 | doc+code (names listed) |
-| `ssl` | crypto/std-ssl-tls-library.md | crypto/ssl_tls | - | 94/132 | doc+code (names listed) |
+| `ssl` | crypto/std-crypto-secure-transport-library.md | crypto/secure_transport | - | 94/132 | doc+code (names listed) |
 | `select` | db/std-db-orm-library.md | db/orm | - | 26/33 | doc+code (names listed) |
 | `selectors` | core/std-io-library.md | core/io | io | 6/15 | doc+code (names listed) |
 | `ipaddress` | net/std-net-library.md | net/net | net | 0/19 | doc+code (names listed) |
@@ -133,23 +133,23 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `poplib` | core/std-mail-protocols-library.md | core/mail_protocols | - | 0/3 | doc+code (names listed) |
 | `imaplib` | core/std-mail-protocols-library.md | core/mail_protocols | - | 0/7 | doc+code (names listed) |
 | `smtplib` | core/std-mail-protocols-library.md | core/mail_protocols | - | 9/14 | doc+code (names listed) |
-| `uuid` | core/std-uuid-ids-library.md | core/uuid_ids | - | 2/27 | doc+code (names listed) |
+| `uuid` | core/std-identifiers-library.md | core/identifiers | - | 2/27 | doc+code (names listed) |
 | `socketserver` | net/std-net-library.md | net/net | net | 0/18 | doc+code (names listed) |
 | `xmlrpc` | core/std-http-servers-library.md | core/http_servers | - | n/a/? | doc+code (names listed) |
 | `xmlrpc.client` | core/std-http-servers-library.md | core/http_servers | - | 2/53 | doc+code (names listed) |
 | `xmlrpc.server` | core/std-http-servers-library.md | core/http_servers | - | 1/29 | doc+code (names listed) |
 | `webbrowser` | core/std-url-tools-library.md | core/url_tools | - | 0/6 | doc+code (names listed) |
 | `wsgiref` | core/std-http-servers-library.md | core/http_servers | - | n/a/? | doc+code (names listed) |
-| `hashlib` | crypto/std-crypto-hash-kdf-library.md | crypto/hash_kdf | - | 14/19 | doc+code (names listed) |
+| `hashlib` | crypto/std-crypto-primitives-library.md | crypto/primitives | - | 14/19 | doc+code (names listed) |
 | `hmac` | crypto/std-crypto-library.md | - | - | 3/7 | doc only, code remaining |
 | `secrets` | crypto/std-crypto-library.md | - | - | 3/8 | doc only, code remaining |
 | `sys` | core/std-hooks-library.md | core/hooks | - | 1/79 | doc+code (names listed) |
 | `sysconfig` | core/std-sys-runtime-library.md | core/sys_runtime | - | 0/11 | doc+code (names listed) |
 | `builtins` | devtools/std-icecream-library.md | devtools/icecream | icecream | 1/150 | doc+code (names listed) |
 | `__main__` | core/std-sys-runtime-library.md | core/sys_runtime | - | n/a/? | doc+code (names listed) |
-| `warnings` | ml-dl/std-dl-training-library.md | - | - | 0/9 | doc only, code remaining |
+| `warnings` | ml-dl/std-deep-learning-library.md | - | - | 0/9 | doc only, code remaining |
 | `atexit` | core/std-hooks-library.md | core/hooks | - | 0/2 | doc+code (names listed) |
-| `traceback` | core/std-diagnostics-library.md | core/diagnostics | - | 0/20 | doc+code (names listed) |
+| `traceback` | core/std-errors-library.md | core/errors | - | 0/20 | doc+code (names listed) |
 | `gc` | core/std-hooks-library.md | core/hooks | - | 0/25 | doc+code (names listed) |
 | `inspect` | core/std-debug-library.md | core/debug | debug | 44/107 | doc+code (names listed) |
 | `site` | core/std-sys-runtime-library.md | core/sys_runtime | - | 3/31 | doc+code (names listed) |
@@ -170,7 +170,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `logging` | core/std-logging-lib-library.md | core/logging_lib | - | 0/45 | doc+code (names listed) |
 | `logging.config` | core/std-logging-lib-library.md | core/logging_lib | - | 1/27 | doc+code (names listed) |
 | `logging.handlers` | core/std-logging-lib-library.md | core/logging_lib | - | 0/31 | doc+code (names listed) |
-| `faulthandler` | core/std-diagnostics-library.md | core/diagnostics | - | 0/9 | doc+code (names listed) |
+| `faulthandler` | core/std-errors-library.md | core/errors | - | 0/9 | doc+code (names listed) |
 | `pdb` | core/std-debug-library.md | core/debug | debug | 2/11 | doc+code (names listed) |
 | `bdb` | devtools/std-pdb-library.md | devtools/pdb | pdb | 0/3 | doc+code (names listed) |
 | `profile` | core/std-profiler-library.md | core/profiler | profiler | 0/3 | doc+code (names listed) |
@@ -188,12 +188,12 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `py_compile` | core/std-lang-services-library.md | core/lang_services | - | 0/4 | doc+code (names listed) |
 | `compileall` | core/std-lang-services-library.md | core/lang_services | - | 0/3 | doc+code (names listed) |
 | `dis` | core/std-lang-services-library.md | core/lang_services | - | 0/27 | doc+code (names listed) |
-| `code` | core/std-errors-and-exceptions-library.md | - | - | 0/4 | doc only, code remaining |
+| `code` | core/std-errors-library.md | - | - | 0/4 | doc only, code remaining |
 | `codeop` | core/std-interactive-shell-library.md | core/interactive_shell | interactive_shell | 0/3 | doc+code (names listed) |
 | `symtable` | core/std-lang-services-library.md | core/lang_services | - | 0/6 | doc+code (names listed) |
 | `token` | net/std-net-library.md | net/http_client | - | 62/76 | doc+code (names listed) |
 | `keyword` | core/std-syntax-highlighting-library.md | core/syntax_highlighting | syntax_highlighting | 0/4 | doc+code (names listed) |
-| `tokenize` | ml-dl/std-dl-training-library.md | - | - | 62/83 | doc only, code remaining |
+| `tokenize` | ml-dl/std-deep-learning-library.md | - | - | 62/83 | doc only, code remaining |
 | `ast` | devtools/std-ast-library.md | - | - | 93/153 | doc only, code remaining |
 | `importlib` | devtools/std-deptry-library.md | devtools/deptry | deptry | 0/4 | doc+code (names listed) |
 | `importlib.metadata` | devtools/std-deptry-library.md | devtools/deptry | deptry | 0/12 | doc+code (names listed) |
@@ -240,19 +240,19 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 | `dataframes` | db/std-dataframe-library.md | db/dataframe | covered | 12/12 |
 | `distributed_compute` | backend/std-backend-workers-library.md | backend/workers | covered (workflow orchestrators partial) | 13/13 |
 | `symbolic_math` | math/std-advanced-math-library.md | math/advanced_math_float | covered (arbitrary precision: core/scalar_dtypes, fraction) | 5/5 |
-| `gpu_arrays` | ml-dl/std-dl-library.md | ml_dl/dl_core | covered (device arrays) | 2/2 |
+| `gpu_arrays` | ml-dl/std-deep-learning-library.md | ml_dl/deep_learning | covered (device arrays) | 2/2 |
 | `plotting` | graphics-flow/std-charts-library.md | graphics_flow/charts | NEW this pass: scale, histogram, bar, line, scatter, heat map; rest stubs | 13/13 |
 | `dashboards` | file/std-notebook-cells-library.md | file/notebook_cells | NEW this pass for notebooks (cells, execution order); app frameworks mapped to backend fullstack | 12/12 |
-| `classical_ml` | ml-dl/std-ml-library.md | ml_dl/ml_core | covered by family docs (trees, linear, unsupervised, preprocessing, eval) | 35/35 |
-| `deep_learning` | ml-dl/std-dl-library.md | ml_dl/dl_core | covered | 20/20 |
-| `nlp_llm` | ml-dl/std-dl-domains-vision-text-audio-library.md | ml_dl/dl_domains_vision_text_audio | covered (llm serving, agents, langchain docs) | 37/37 |
+| `classical_ml` | ml-dl/std-machine-learning-library.md | ml_dl/machine_learning_estimator | covered by family docs (trees, linear, unsupervised, preprocessing, eval) | 35/35 |
+| `deep_learning` | ml-dl/std-deep-learning-library.md | ml_dl/deep_learning | covered | 20/20 |
+| `nlp_llm` | ml-dl/std-deep-learning-library.md | ml_dl/deep_learning | covered (llm serving, agents, langchain docs) | 37/37 |
 | `vector_search` | db/std-vector-index-library.md | db/vector_index | NEW this pass: exact index; approximate indexes and service clients stubs | 14/14 |
-| `vision_audio` | ml-dl/std-dl-domains-vision-text-audio-library.md | ml_dl/dl_domains_vision_text_audio | covered at domain level, library rows remaining | 13/13 |
-| `experiment_tracking` | ml-dl/std-ml-eval-pipelines-datasets-library.md | ml_dl/ml_eval_pipelines_datasets | partial: tracking and evaluation harness rows remaining | 11/11 |
-| `model_serving` | ml-dl/std-dl-distributed-compiler-deploy-library.md | ml_dl/dl_core | covered | 11/11 |
+| `vision_audio` | ml-dl/std-deep-learning-library.md | ml_dl/deep_learning | covered at domain level, library rows remaining | 13/13 |
+| `experiment_tracking` | ml-dl/std-machine-learning-library.md | ml_dl/machine_learning | partial: tracking and evaluation harness rows remaining | 11/11 |
+| `model_serving` | ml-dl/std-deep-learning-library.md | ml_dl/deep_learning | covered | 11/11 |
 | `cli_framework` | core/std-cli-args-library.md | core/cli_args | covered | 13/13 |
 | `terminal_output` | core/std-pretty-print-library.md | core/pretty_print | covered (progress bars and tables in devtools tui) | 13/13 |
-| `config_loading` | file/std-file-yaml-toml-ini-library.md | file/yaml_toml_ini | partial: dotenv and layered config rows remaining; INI reader built in core/configparser | 9/9 |
+| `config_loading` | file/std-file-yaml-toml-ini-library.md | file/yaml_toml_ini | partial: dotenv and layered config rows remaining; INI reader built in core/config_readers | 9/9 |
 | `date_time_libs` | core/std-time-library.md | core/time | covered by civil time, zones pending | 9/9 |
 | `retry_resilience` | backend/std-backend-workers-library.md | backend/workers | covered (retry and backoff in the workers and sync docs) | 2/2 |
 | `iteration_utils` | core/std-iterators-and-algorithms-library.md | core/iterators_algorithms | covered (sorted containers: dsa containers) | 9/9 |
@@ -273,19 +273,19 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 | `columnar_lakehouse` | file/std-lakehouse-tables-library.md | file/lakehouse_tables | NEW this pass for table formats (snapshots); parquet files in file/parquet_arrow | 4/4 |
 | `scientific_storage` | file/std-file-sqlite-hdf5-binary-library.md | file/sqlite_hdf_five_binary | covered | 7/7 |
 | `geospatial` | file/std-geospatial-formats-library.md | file/geospatial_formats | NEW this pass: geohash, text points, tiff and shapefile headers; projections stubs | 9/9 |
-| `graph_analysis` | graphs/std-graphs-algorithms-library.md | graphs/algorithms | covered | 4/4 |
+| `graph_analysis` | graphs/std-algorithms-library.md | graphs/algorithms | covered | 4/4 |
 | `archive_compression` | core/std-compress-library.md | core/compress | covered (archive bundle in file/archive_bundle) | 11/11 |
 | `image_audio_3d` | file/std-model-formats-library.md | file/model_formats | NEW this pass: mesh and drawing headers; image and audio in file/media_formats | 9/9 |
 | `filesystem_abstraction` | file/std-object-store-library.md | file/object_store | NEW this pass (object stores); local files core/fs; user directories core/application_dirs | 13/13 |
 | `cloud_storage_sdk` | file/std-object-store-library.md | file/object_store | NEW this pass: uris, listing, multipart plans; sdk calls stubs | 10/10 |
 | `container_orchestration` | systems/std-container-images-library.md | systems/container_images | NEW this pass: image references, digests, quantities; engine calls stubs | 6/6 |
 | `remote_execution` | net/std-remote-shell-library.md | net/remote_shell | NEW this pass: targets, host patterns, quoting; protocol stubs | 7/7 |
-| `crypto_tls` | crypto/std-ssl-tls-library.md | crypto/ssl_tls | covered | 19/19 |
+| `crypto_tls` | crypto/std-crypto-secure-transport-library.md | crypto/secure_transport | covered | 19/19 |
 | `network_packets` | net/std-message-queue-library.md | net/message_queue | NEW this pass: queue delivery semantics; packet crafting and rpc stubs | 17/17 |
 | `concurrency_runtime` | core/std-concurrency-library.md | core/concurrency | covered | 16/16 |
-| `error_handling` | core/std-errors-and-exceptions-library.md | core/errors | covered | 6/6 |
-| `rust_macros` | core/std-decorators-library.md | core/decorators | covered (derive and attribute macros); compiler plugin API out of scope | 8/8 |
-| `random_text_utils` | core/std-regex-library.md | core/regex | covered; short ids built as core/compact_ids | 12/12 |
+| `error_handling` | core/std-errors-library.md | core/errors | covered | 6/6 |
+| `rust_macros` | core/std-higher-order-functions-library.md | core/higher_order_functions | covered (derive and attribute macros); compiler plugin API out of scope | 8/8 |
+| `random_text_utils` | core/std-regex-library.md | core/regex | covered; short ids built as core/identifiers | 12/12 |
 | `gui_graphics` | graphics-flow/std-graphics-library.md | graphics_flow/graphics | covered | 11/11 |
 | `linear_algebra_native` | math/std-linalg-decompositions-solvers-library.md | math/linalg_decompositions_solvers | covered | 13/13 |
 | `fortran_ecosystem` | math/std-numerics-library.md | math/numerics | partial: Fortran bit intrinsics built as core/bit_fields; module-level libraries mapped to numerics, strings, testing | 8/8 |
@@ -322,12 +322,12 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 | :--- | :--- | :--- | :--- |
 | `bit_fields` | `core/std-bit-fields-library.md` | `core/bit_fields` | Fortran bit intrinsics with C++, Rust, Java, Go, Python bit functions |
 | `application_dirs` | `core/std-application-dirs-library.md` | `core/application_dirs` | platformdirs, Rust dirs and directories, Go os user directories, XDG |
-| `compact_ids` | `core/std-compact-ids-library.md` | `core/compact_ids` | ULID libraries, shortuuid, nanoid, base-n helpers |
+| `compact_ids` | `core/std-identifiers-library.md` | `core/identifiers` | ULID libraries, shortuuid, nanoid, base-n helpers |
 | `charts` | `graphics-flow/std-charts-library.md` | `graphics_flow/charts` | matplotlib, seaborn, plotly, altair, bokeh and the other plotting libraries |
 | `schema_rules` | `core/std-schema-rules-library.md` | `core/schema_rules` | pydantic, marshmallow, cerberus, pandera, zod, ajv and the other validators |
-| `abort_signals` | `net/std-abort-signals-library.md` | `net/abort_signals` | AbortController, Go context, stop tokens, cancellation tokens |
-| `event_streams` | `net/std-event-streams-library.md` | `net/event_streams` | EventSource and server-sent event libraries |
-| `browser_storage` | `net/std-browser-storage-library.md` | `net/browser_storage` | localStorage and sessionStorage |
+| `abort_signals` | `net/std-web-platform-library.md` | `net/web_platform` | AbortController, Go context, stop tokens, cancellation tokens |
+| `event_streams` | `net/std-web-platform-library.md` | `net/web_platform` | EventSource and server-sent event libraries |
+| `browser_storage` | `net/std-web-platform-library.md` | `net/web_platform` | localStorage and sessionStorage |
 | `message_queue` | `net/std-message-queue-library.md` | `net/message_queue` | Kafka, NATS, AMQP, SQS, Redis queue clients (delivery semantics) |
 | `object_store` | `file/std-object-store-library.md` | `file/object_store` | S3, GCS, Azure Blob SDKs, fsspec, obstore |
 | `time_series` | `db/std-time-series-library.md` | `db/time_series` | InfluxDB, QuestDB, TimescaleDB, pandas resample |
@@ -340,7 +340,7 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 | `lakehouse_tables` | `file/std-lakehouse-tables-library.md` | `file/lakehouse_tables` | pyiceberg, deltalake, hudi |
 | `notebook_cells` | `file/std-notebook-cells-library.md` | `file/notebook_cells` | jupytext, nbconvert, papermill, marimo |
 
-Constant tables added as data in the existing modules: errno, os flags, signal, select poll, mmap (`core/os_services`), fcntl, termios (`core/unix_services`), zlib and lzma (`core/compress`), token kinds, inspect flags, ast node kinds (`core/lang_services`), pickle opcodes (`core/serialization_marshal`), socket (`net/net`), sqlite3 result codes (`file/sqlite_hdf_five_binary`), ssl (`crypto/ssl_tls`); about 1450 constants (`stat`, `syslog` and `resource` were already complete in code). Name checklists added to the docs for `xml.dom.minidom`, `math.integer`, `importlib.resources`, `importlib.machinery`, `importlib.util` and the three `tkinter` submodules.
+Constant tables added as data in the existing modules: errno, os flags, signal, select poll, mmap (`core/os_services`), fcntl, termios (`core/unix_services`), zlib and lzma (`core/compress`), token kinds, inspect flags, ast node kinds (`core/lang_services`), pickle opcodes (`core/serialization_marshal`), socket (`net/net`), sqlite3 result codes (`file/sqlite_hdf_five_binary`), ssl (`crypto/secure_transport`); about 1450 constants (`stat`, `syslog` and `resource` were already complete in code). Name checklists added to the docs for `xml.dom.minidom`, `math.integer`, `importlib.resources`, `importlib.machinery`, `importlib.util` and the three `tkinter` submodules.
 
 ## 7. Remaining
 

@@ -214,7 +214,7 @@ $class: "RegisterBlock" {
 }
 ```
 
-Generated code: the `$@RegisterMap` decorator form (defined by the conventions' decorator mechanism, [`std-decorators-library.md`](../core/std-decorators-library.md)) may generate typed accessors from a `$struct` of `RegDef`s -- **PENDING CONVENTION (R2-G1-07)**: no register-bank decorator is defined yet; Rust `tock-registers` `register_bitfields!`, Linux `FIELD_PREP/FIELD_GET` macros, C bitfield structs (implementation-defined layout, unusable for MMIO), C++ none, Java none, Python `ctypes.Structure`. Proposed: `$@RegisterMap` on a `$struct`; until then `RegisterBlock` is the runtime form.
+Generated code: the `$@RegisterMap` decorator form (defined by the conventions' decorator mechanism, [`std-higher-order-functions-library.md`](../core/std-higher-order-functions-library.md)) may generate typed accessors from a `$struct` of `RegDef`s -- **PENDING CONVENTION (R2-G1-07)**: no register-bank decorator is defined yet; Rust `tock-registers` `register_bitfields!`, Linux `FIELD_PREP/FIELD_GET` macros, C bitfield structs (implementation-defined layout, unusable for MMIO), C++ none, Java none, Python `ctypes.Structure`. Proposed: `$@RegisterMap` on a `$struct`; until then `RegisterBlock` is the runtime form.
 
 `W1C` fields (write-1-to-clear interrupt status) are the main foot-gun: `modify` on a `W1C` field writes `1` to the named bit and `0` to all other `W1C` bits of that register so unrelated pending bits are not acknowledged by accident.
 

@@ -1439,7 +1439,7 @@ $stmac: ($name <- "hst_request_lifecycle_fsm"; $model <- "finite-state-machines"
 
 Reused: container errors `E8321..E8328` ([`hankel-tree-container.md`](./hankel-tree-container.md) section 13: `HankelRuleNotFound` E8321, `HankelDomainViolation` E8322, `HankelCatalogCorruptError` E8328) are *tree-lookup* errors carried unchanged inside `HstError` details; regex `E9290..E9299` (carried inside `HstMatchError`); derivative-engine `E6130..E6159` when a derivative hand-off fails; the IST's `E16001..E16008`, limits `E16011..E16018`, residues `E16021..E16028`, series `E16031..E16038`, sequences `E16041..E16048`, partial fractions `E16051..E16058`, the FST's `E16061..E16068`, Laplace `E16071..E16078`, Z `E16081..E16088`, Mellin `E16091..E16098` and functional-approximation `E16111..E16118`.
 
-> **PENDING CONVENTION**: `HstError` -> `E16101..E16108` has no registry row yet; it must be added to `std-errors-and-exceptions-library.md` when this engine is adopted.
+> **PENDING CONVENTION**: `HstError` -> `E16101..E16108` has no registry row yet; it must be added to `std-errors-library.md` when this engine is adopted.
 
 ```vetra
 @error_band("E16101..E16108")

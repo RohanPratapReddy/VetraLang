@@ -1345,7 +1345,7 @@ $stmac: ($name <- "sqt_request_lifecycle_fsm"; $model <- "finite-state-machines"
 
 Reused: container errors `E8205..E8212` ([`sequence-tree-container.md`](./sequence-tree-container.md) section 13: `SeqRuleNotFound` E8205, `SeqDivergentSeries` E8206, `SeqCatalogCorruptError` E8212) are *tree-lookup* errors and are carried unchanged inside `SqtErrorDetail`; regex `E9290..E9299` (carried inside `SqtMatchError`); derivative-engine `E6130..E6159` when a derivative hand-off fails. The SQT's own errors use the assigned block **`E16041..E16048`** (the integral engine owns `E16001..E16008`, the limits engine `E16011..E16018`, the residue engine `E16021..E16028`, the series engine `E16031..E16038`; no overlap); the range `E16049..E16050` is **left unused** for later SQT extensions.
 
-> **PENDING CONVENTION**: `SqtError` -> `E16041..E16048` has no registry row yet; it must be added to `std-errors-and-exceptions-library.md` when this engine is adopted.
+> **PENDING CONVENTION**: `SqtError` -> `E16041..E16048` has no registry row yet; it must be added to `std-errors-library.md` when this engine is adopted.
 
 ```vetra
 @error_band("E16041..E16048")

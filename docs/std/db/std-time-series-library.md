@@ -1,6 +1,6 @@
 # TIME SERIES LIBRARY ($std::db::time_series)
 
-- **NOTE**: One function module for time series storage and query primitives. Source libraries merged: influxdb-client (line protocol, `GROUP BY time`), questdb (`SAMPLE BY`, ILP), TimescaleDB `time_bucket`, pandas `resample`, Prometheus range aggregation, statsforecast and prophet input shaping (regular grids). Forecasting models are `std-ml-library.md`; storage engines (TSM, partitions, compression) are `std-db-nosql-library.md`. Pure `COMPUTE`.
+- **NOTE**: One function module for time series storage and query primitives. Source libraries merged: influxdb-client (line protocol, `GROUP BY time`), questdb (`SAMPLE BY`, ILP), TimescaleDB `time_bucket`, pandas `resample`, Prometheus range aggregation, statsforecast and prophet input shaping (regular grids). Forecasting models are `std-machine-learning-library.md`; storage engines (TSM, partitions, compression) are `std-db-nosql-library.md`. Pure `COMPUTE`.
 - **NOTE**: Snake_case, no brand names in identifiers. Times and values are int64 (timestamps in the unit chosen by the caller).
 
 ## 1. Purpose and internals

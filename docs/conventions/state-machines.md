@@ -1,6 +1,6 @@
 # STATE MACHINES AND CONTINUOUS DYNAMIC SYSTEMS SPECIFICATION
 
-- **NOTE**: This specification defines the syntax, operational semantics, transition matrices, continuous integration methods, and concurrency models for all 11 state machine models supported by Vetra. For saving, loading, and transferring live `$stmac` FSMs (`.vsm`), see [`std-model-format-and-serialization-library.md`](../std/ml-dl/std-model-format-and-serialization-library.md).
+- **NOTE**: This specification defines the syntax, operational semantics, transition matrices, continuous integration methods, and concurrency models for all 11 state machine models supported by Vetra. For saving, loading, and transferring live `$stmac` FSMs (`.vsm`), see [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md).
 - **CRITICAL INVARIANT**: Across ALL 11 models, **every individual state MUST strictly be defined as an individual `$struct`**. There are no untyped or anonymous states.
 - **NOTE (round 2)**: the eleven `$model` identifiers and the two equivalent transition syntaxes are tabulated in Section 1.6; run-to-completion semantics, thread safety and determinism in Section 1.7; every diagnostic is an `ERR_STMAC_*` member of the `StmacError` enum (`E4001`..`E4017`, Section 14); statechart features that the conventions do not yet define (hierarchy, regions, history, deferral, timers) are documented as pending conventions in Section 13. Every control (`start`, `clock`, `trigger`, ...) has an explicit execution class (ASYNC unless stated; the active-state commit is the single SYNC-GATE).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
@@ -1522,7 +1522,7 @@ $enum: StmacError : uint16 {
 | Hierarchical / regions / history | composition (Section 13), proposed first-class | manual | SML/MSM sub-machines, orthogonal regions | `HierarchicalMachine` | `statig` superstates | Spring regions / `History` |
 | Compile-time transition-table check | yes (`E4001`, `E4005`, `E4014`) | none | SML/MSM (templates) | none (runtime) | typestate = compile-time | none (runtime) |
 | Stochastic / Continuous | Built-in `markov-chain`, 5 continuous/chaotic models | manual ODE/RNG | Boost.Odeint, `<random>` | SciPy `solve_ivp`, `numpy.random` | `ode_solvers`, `rand` | Apache Commons Math |
-| Serialization / checkpoint | `.vsm` ([model-format library](../std/ml-dl/std-model-format-and-serialization-library.md)) | manual | Boost.Serialization | `pickle` | `serde` | `Serializable` / Jackson |
+| Serialization / checkpoint | `.vsm` ([model-format library](../std/ml-dl/std-deep-learning-library.md)) | manual | Boost.Serialization | `pickle` | `serde` | `Serializable` / Jackson |
 | Live trace / dump | `vetra debug --stmac-trace`, `--dump-state-machine` | manual logging | manual / Graphviz | `Machine.get_graph()` (Graphviz) | `tracing` | JMX / Graphviz |
 | Formal export | DOT/Mermaid | n/a | Graphviz | `GraphMachine` | `smlang` diagrams | PlantUML (Spring) |
 | Execution model | ASYNC actor, RTC steps, atomic active-state CAS | blocking | blocking / `std::jthread` | GIL-bound, `AsyncMachine` | `async` / threads | threads, Akka actors |
@@ -1592,4 +1592,4 @@ $bench: "stmac_step_throughput"(iterations: 10_000_000, warmup: 100_000) {
 - Random engines for stochastic models: [`std-numerics-library.md`](../std/math/std-numerics-library.md)
 - ODE/PDE solvers for continuous models: [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md)
 - Linear algebra containers used by Markov / spectral machines: [`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)
-- `.vsm` serialization: [`std-model-format-and-serialization-library.md`](../std/ml-dl/std-model-format-and-serialization-library.md)
+- `.vsm` serialization: [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md)

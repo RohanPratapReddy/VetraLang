@@ -17,30 +17,30 @@
 |                                                                                                             |
 |  [std-crypto-library.md]                      Umbrella $pkg: "std-crypto", HardwareCryptoCaps, Zeroizing[T],|
 |   │                                           PyCA exceptions, ConstantTime, Fernet, crypto_cipher_session  |
-|   ├── std-crypto-math-rng-library.md          ::math & ::rng (CtBigUint, F_p, NTT, DRBGs, Secrets)          |
-|   ├── std-crypto-hash-kdf-library.md          ::hash/::mac/::kdf/::twofactor (PyCA Hash/XOF, HMAC/CMAC, TOTP)|
-|   ├── std-crypto-symmetric-library.md         ::cipher/::fernet (Cipher/Modes/AEADs, Padding, KeyWrap, FPE) |
-|   ├── std-crypto-dh-ecc-library.md            ::dh & ::ecc (DH/ECDH/Curves/Ed25519/448/X25519/448/BLS/FROST)|
-|   ├── std-crypto-pq-protocols-library.md      ::pq/::rsa/::dsa/::protocols (RSA/DSA/Padding, ML-KEM/DSA,TLS)|
-|   ├── std-crypto-x509-pki-library.md          ::x509/::pki/::serialization (PEM/DER/SSH/PKCS12/PKCS7/OCSP)  |
-|   └── std-crypto-zk-mpc-fhe-library.md        ::zk/::mpc/::fhe (Bulletproofs/KZG/Groth16/STARK, OT, BFV/TFHE)|
+|   ├── std-crypto-primitives-library.md          ::math & ::rng (CtBigUint, F_p, NTT, DRBGs, Secrets)          |
+|   ├── std-crypto-primitives-library.md          ::hash/::mac/::kdf/::twofactor (PyCA Hash/XOF, HMAC/CMAC, TOTP)|
+|   ├── std-crypto-primitives-library.md         ::cipher/::fernet (Cipher/Modes/AEADs, Padding, KeyWrap, FPE) |
+|   ├── std-crypto-primitives-library.md            ::dh & ::ecc (DH/ECDH/Curves/Ed25519/448/X25519/448/BLS/FROST)|
+|   ├── std-crypto-advanced-schemes-library.md      ::pq/::rsa/::dsa/::protocols (RSA/DSA/Padding, ML-KEM/DSA,TLS)|
+|   ├── std-crypto-secure-transport-library.md          ::x509/::pki/::serialization (PEM/DER/SSH/PKCS12/PKCS7/OCSP)  |
+|   └── std-crypto-advanced-schemes-library.md        ::zk/::mpc/::fhe (Bulletproofs/KZG/Groth16/STARK, OT, BFV/TFHE)|
 +-------------------------------------------------------------------------------------------------------------+
 ```
 
-Related documents outside the package: socket TLS/DTLS in [`std-ssl-tls-library.md`](std-ssl-tls-library.md); sockets and addresses in [`../net/std-net-library.md`](../net/std-net-library.md); the security engine (capabilities, sandboxing, memory-safety) in [`../../engines/security-and-cryptography.md`](../../engines/security-and-cryptography.md); the generic (non-secret) hashers in [`../core/std-hash-library.md`](../core/std-hash-library.md); the error registry in [`../../conventions/error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
+Related documents outside the package: socket TLS/DTLS in [`std-crypto-secure-transport-library.md`](std-crypto-secure-transport-library.md); sockets and addresses in [`../net/std-net-library.md`](../net/std-net-library.md); the security engine (capabilities, sandboxing, memory-safety) in [`../../engines/security-and-cryptography.md`](../../engines/security-and-cryptography.md); the generic (non-secret) hashers in [`../core/std-hash-library.md`](../core/std-hash-library.md); the error registry in [`../../conventions/error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ## 1.1 Package File Collection Layout (`std-crypto`)
 
 | # | Member Spec File | Sub-Namespaces Exported | Primary Domain Coverage |
 | :-: | :--- | :--- | :--- |
 | **1** | [`std-crypto-library.md`](std-crypto-library.md) | Umbrella (`$std::crypto`), `hw`, `secure_mem`, `ct`, `exceptions`, `enclave` | `$pkg: "std-crypto"`, `HardwareCryptoCaps`, `Zeroizing[T]` / `SecretKey[N]` / `SecretBox` / `mlock`, `SecureAlloc` (guard pages), PyCA `UnsupportedAlgorithm` / `_Reasons` / `InvalidTag` / `InvalidSignature` / `InvalidToken` (`E7001..E7010`), `ConstantTime` (`bytes_eq`) + `Choice`/`CtOption`, `Fernet` / `MultiFernet`, FIPS 140-3 `KAT`, HSM `PKCS#11`, TPM `2.0`, OS key stores, `$stmac: crypto_cipher_session_fsm` |
-| **2** | [`std-crypto-math-rng-library.md`](std-crypto-math-rng-library.md) | `math`, `rng`, `secrets` | `CtBigUint[LIMBS]` (Montgomery CIOS, Barrett, `pow_mod` ladder, Bernstein–Yang `divstep`), `PrimeField<P>`, `Fp2`/`Fp6`/`Fp12`, `Gf2mPoly`, `NttPlan`, `PrimeGen` (`generate_safe_prime`/`next_prime`/`gcd_ct`/`mod_exp_crt`); `OsCsprng`, NIST SP 800-90A `CtrDrbgAes256` / `HmacDrbgSha512`, `ChaCha20Rng`, SP 800-90B `EntropyHealthMonitor`, Python `Secrets` parity |
-| **3** | [`std-crypto-hash-kdf-library.md`](std-crypto-hash-kdf-library.md) | `hash`, `mac`, `kdf`, `twofactor` | Complete PyCA `Hash` / `XOFHash` / `HashAlgorithm` (`SHA1`..`SHA512_256`, `SHA3_*`, `SHAKE128/256`, `BLAKE2b/s`, `SM3`, `MD5`), `Hashlib` (`file_digest`/`pbkdf2_hmac`), **`BLAKE3`**, `Poseidon2Hash`, `MerkleTree`; `HMAC`, `CMAC`, `Poly1305`, `Kmac128/256`, `GHASH`, `SipHash24`; `PBKDF2HMAC`, `Scrypt`, `Argon2id`, `HKDF`, `HKDFExpand`, `ConcatKDFHash`/`HMAC`, `KBKDFHMAC`/`CMAC`, `X963KDF`, `BcryptKdf`, `BalloonHash`, `ShamirSecretShare`; **`HOTP` & `TOTP`** |
-| **4** | [`std-crypto-symmetric-library.md`](std-crypto-symmetric-library.md) | `cipher`, `fernet`, `padding`, `keywrap` | `Fernet`/`MultiFernet`, streaming PyCA `Cipher` / `CipherContext` / `AEADCipherContext`, algorithms (`AES`, `AES128`, `AES256`, `Camellia`, `ChaCha20`, `SM4`, `TripleDES`, decrepit `CAST5`/`SEED`/`Blowfish`/`ARC4`/`IDEA`), modes (`CBC`/`CTR`/`OFB`/`CFB`/`CFB8`/`GCM`/`XTS`/`ECB`), one-shot AEADs (`AESGCM`, `AESGCMSIV`, `AESOCB3`, `AESSIV`, `AESCCM`, `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Ascon128a`), `PKCS7`/`ANSIX923`, `aes_key_wrap*`, `AesXts`, `FpeFf1`, `NonceGuard`, `CiphertextEnvelope` |
-| **5** | [`std-crypto-dh-ecc-library.md`](std-crypto-dh-ecc-library.md) | `dh`, `ecc`, `asymmetric::utils` | PyCA `dh` (`generate_parameters`/`DHParameters`/`DHPrivateKey`/`DHPublicKey`/Numbers), `FfdheGroup`, `HpkeContext`; PyCA `ec` (all 18 named curves `SECP192R1..521R1`, `SECP256K1`, `SECT*`, `BrainpoolP*`, `ECDSA`, `ECDH`, `EllipticCurvePrivateKey`/`PublicKey`), `Prehashed`, `encode_dss_signature`/`decode_dss_signature`; `Ed25519PrivateKey`/`448`, `X25519PrivateKey`/`448`; `Ristretto255`, `Bls12_381`, `Bn254`, `MuSig2`, `FrostThreshold`, `EcVrf` |
-| **6** | [`std-crypto-pq-protocols-library.md`](std-crypto-pq-protocols-library.md) | `pq`, `rsa`, `dsa`, `padding`, `protocols` | PyCA `RSAPrivateKey`/`RSAPublicKey`/`RSAPrivateNumbers`/`RSAPublicNumbers`/`rsa_crt_*`/`rsa_recover_prime_factors`, `DSAParameters`/`DSAPrivateKey`/`DSAPublicKey`, `AsymmetricPadding` (`PKCS1v15`/`PSS`/`OAEP`/`MGF1`); NIST PQ `MlKem` (`512/768/1024`), `MlDsa` (`44/65/87`), `SlhDsa`, `FnDsa`, `X25519MlKem768`; Noise Protocol (`XX`/`IK`/`NK`), Signal Double Ratchet, TLS 1.3 (`Tls13Session`), `AgeFileVault` |
-| **7** | [`std-crypto-x509-pki-library.md`](std-crypto-x509-pki-library.md) | `x509`, `pki`, `serialization`, `pkcs12`, `pkcs7` | Complete PyCA `serialization` (`PEM`/`DER`/`OpenSSH`/`Raw`/`X962`/`SMIME`, `SSHCertificate*`, `pkcs12`, `pkcs7`), full `x509` (`Certificate*`, `CSR*`, `CRL*`, OID catalogs, `Name*`, 8 `GeneralName`s, 25+ extensions), CT SCTs, `x509.ocsp`, `x509.verification` (`Store`/`PolicyBuilder`/`ServerVerifier`/`ClientVerifier`), `X509PathValidationStateMachine` |
-| **8** | [`std-crypto-zk-mpc-fhe-library.md`](std-crypto-zk-mpc-fhe-library.md) | `zk`, `mpc`, `fhe` | `PedersenCommitment`, `FiatShamirTranscript`, `SchnorrSigmaProof`, `BulletproofRangeProof`, `KzgCommitment`, `Groth16Verifier`, `PlonkCircuitBuilder`, `FriStarkProver`; `YaoGarbledCircuit`, `BaseObliviousTransfer`, `MpcThresholdSigner` (`mpc_threshold_sign_fsm`); `PaillierCipher`, `BfvContext`, `CkksContext`, `TfheBoolGate` |
+| **2** | [`std-crypto-primitives-library.md`](std-crypto-primitives-library.md) | `math`, `rng`, `secrets` | `CtBigUint[LIMBS]` (Montgomery CIOS, Barrett, `pow_mod` ladder, Bernstein–Yang `divstep`), `PrimeField<P>`, `Fp2`/`Fp6`/`Fp12`, `Gf2mPoly`, `NttPlan`, `PrimeGen` (`generate_safe_prime`/`next_prime`/`gcd_ct`/`mod_exp_crt`); `OsCsprng`, NIST SP 800-90A `CtrDrbgAes256` / `HmacDrbgSha512`, `ChaCha20Rng`, SP 800-90B `EntropyHealthMonitor`, Python `Secrets` parity |
+| **3** | [`std-crypto-primitives-library.md`](std-crypto-primitives-library.md) | `hash`, `mac`, `kdf`, `twofactor` | Complete PyCA `Hash` / `XOFHash` / `HashAlgorithm` (`SHA1`..`SHA512_256`, `SHA3_*`, `SHAKE128/256`, `BLAKE2b/s`, `SM3`, `MD5`), `Hashlib` (`file_digest`/`pbkdf2_hmac`), **`BLAKE3`**, `Poseidon2Hash`, `MerkleTree`; `HMAC`, `CMAC`, `Poly1305`, `Kmac128/256`, `GHASH`, `SipHash24`; `PBKDF2HMAC`, `Scrypt`, `Argon2id`, `HKDF`, `HKDFExpand`, `ConcatKDFHash`/`HMAC`, `KBKDFHMAC`/`CMAC`, `X963KDF`, `BcryptKdf`, `BalloonHash`, `ShamirSecretShare`; **`HOTP` & `TOTP`** |
+| **4** | [`std-crypto-primitives-library.md`](std-crypto-primitives-library.md) | `cipher`, `fernet`, `padding`, `keywrap` | `Fernet`/`MultiFernet`, streaming PyCA `Cipher` / `CipherContext` / `AEADCipherContext`, algorithms (`AES`, `AES128`, `AES256`, `Camellia`, `ChaCha20`, `SM4`, `TripleDES`, decrepit `CAST5`/`SEED`/`Blowfish`/`ARC4`/`IDEA`), modes (`CBC`/`CTR`/`OFB`/`CFB`/`CFB8`/`GCM`/`XTS`/`ECB`), one-shot AEADs (`AESGCM`, `AESGCMSIV`, `AESOCB3`, `AESSIV`, `AESCCM`, `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Ascon128a`), `PKCS7`/`ANSIX923`, `aes_key_wrap*`, `AesXts`, `FpeFf1`, `NonceGuard`, `CiphertextEnvelope` |
+| **5** | [`std-crypto-primitives-library.md`](std-crypto-primitives-library.md) | `dh`, `ecc`, `asymmetric::utils` | PyCA `dh` (`generate_parameters`/`DHParameters`/`DHPrivateKey`/`DHPublicKey`/Numbers), `FfdheGroup`, `HpkeContext`; PyCA `ec` (all 18 named curves `SECP192R1..521R1`, `SECP256K1`, `SECT*`, `BrainpoolP*`, `ECDSA`, `ECDH`, `EllipticCurvePrivateKey`/`PublicKey`), `Prehashed`, `encode_dss_signature`/`decode_dss_signature`; `Ed25519PrivateKey`/`448`, `X25519PrivateKey`/`448`; `Ristretto255`, `Bls12_381`, `Bn254`, `MuSig2`, `FrostThreshold`, `EcVrf` |
+| **6** | [`std-crypto-advanced-schemes-library.md`](std-crypto-advanced-schemes-library.md) | `pq`, `rsa`, `dsa`, `padding`, `protocols` | PyCA `RSAPrivateKey`/`RSAPublicKey`/`RSAPrivateNumbers`/`RSAPublicNumbers`/`rsa_crt_*`/`rsa_recover_prime_factors`, `DSAParameters`/`DSAPrivateKey`/`DSAPublicKey`, `AsymmetricPadding` (`PKCS1v15`/`PSS`/`OAEP`/`MGF1`); NIST PQ `MlKem` (`512/768/1024`), `MlDsa` (`44/65/87`), `SlhDsa`, `FnDsa`, `X25519MlKem768`; Noise Protocol (`XX`/`IK`/`NK`), Signal Double Ratchet, TLS 1.3 (`Tls13Session`), `AgeFileVault` |
+| **7** | [`std-crypto-secure-transport-library.md`](std-crypto-secure-transport-library.md) | `x509`, `pki`, `serialization`, `pkcs12`, `pkcs7` | Complete PyCA `serialization` (`PEM`/`DER`/`OpenSSH`/`Raw`/`X962`/`SMIME`, `SSHCertificate*`, `pkcs12`, `pkcs7`), full `x509` (`Certificate*`, `CSR*`, `CRL*`, OID catalogs, `Name*`, 8 `GeneralName`s, 25+ extensions), CT SCTs, `x509.ocsp`, `x509.verification` (`Store`/`PolicyBuilder`/`ServerVerifier`/`ClientVerifier`), `X509PathValidationStateMachine` |
+| **8** | [`std-crypto-advanced-schemes-library.md`](std-crypto-advanced-schemes-library.md) | `zk`, `mpc`, `fhe` | `PedersenCommitment`, `FiatShamirTranscript`, `SchnorrSigmaProof`, `BulletproofRangeProof`, `KzgCommitment`, `Groth16Verifier`, `PlonkCircuitBuilder`, `FriStarkProver`; `YaoGarbledCircuit`, `BaseObliviousTransfer`, `MpcThresholdSigner` (`mpc_threshold_sign_fsm`); `PaillierCipher`, `BfvContext`, `CkksContext`, `TfheBoolGate` |
 
 ## 1.2 Declarative `$pkg` Manifest & Prelude Registration
 
@@ -55,13 +55,13 @@ $pkg: {
 
     $workspace: {
         $members: [
-            "std-crypto-math-rng-library.md",
-            "std-crypto-hash-kdf-library.md",
-            "std-crypto-symmetric-library.md",
-            "std-crypto-dh-ecc-library.md",
-            "std-crypto-pq-protocols-library.md",
-            "std-crypto-x509-pki-library.md",
-            "std-crypto-zk-mpc-fhe-library.md"
+            "std-crypto-primitives-library.md",
+            "std-crypto-primitives-library.md",
+            "std-crypto-primitives-library.md",
+            "std-crypto-primitives-library.md",
+            "std-crypto-advanced-schemes-library.md",
+            "std-crypto-secure-transport-library.md",
+            "std-crypto-advanced-schemes-library.md"
         ]
     },
 

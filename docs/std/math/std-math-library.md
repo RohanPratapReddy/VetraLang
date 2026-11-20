@@ -337,7 +337,7 @@ $fn:"bit_reverse"[I](I x) -> I;
 | Function | Complexity | Notes |
 | :--- | :-: | :--- |
 | `gcd` / `extended_gcd` | `O(log min(a,b))` | Stein binary gcd uses `trailing_zeros` (single `TZCNT`/`CTZ` instruction) |
-| `mod_pow` | `O(log exp)` multiplications | Not constant-time. Use [`$std::crypto`](../crypto/std-crypto-math-rng-library.md) `CtBigUint` for secrets |
+| `mod_pow` | `O(log exp)` multiplications | Not constant-time. Use [`$std::crypto`](../crypto/std-crypto-primitives-library.md) `CtBigUint` for secrets |
 | `isqrt` | `O(1)` for `<= 64` bit (hardware `sqrtsd` seed, then one integer correction step), `O(log n)` Newton for `128` bit | The `f64` value is only a seed (relative error `<= 2^-53`, so absolute error `< 1` for `n < 2^64`); the final answer is fixed up and verified in integer arithmetic (`r*r <= n < (r+1)*(r+1)`), so there is no rounding error above `2^53` |
 | `comb` / `perm` | `O(min(k, n-k))` | Multiplicative formula with interleaved division, intermediate stays exact |
 | `is_prime` | `O(log^3 n)` | Deterministic for all `u64` |

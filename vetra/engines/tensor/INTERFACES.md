@@ -2,7 +2,7 @@
 
 Facade `../tensor.vtra`, parts einsum errors floats kernel shape stubs in this folder. Import `$import: $et::tensor;` (compile with `--root et=<vetra>/engines/tensor`, plus the roots named in the facade header). Nothing allocates and nothing calls the operating system: every buffer is the caller's. Status is an `int64` (0 success, else the registered band number of `errors.vtra`); `Result[T, E]`, enums with payloads, classes, floats, async handles and `$stmac` of the doc become status codes, out parameters, `uint64` or Q16 `int64` forms and functions with the engine prefix.
 
-Reused libraries: std/ml_dl dl_core (numel, strides, broadcast, dtype size, float ops, casts, sin and cos) and dl_layers_functional (exp, log); importers compile at language level six.
+Reused libraries: std/ml_dl deep_learning (tensors parts) (numel, strides, broadcast, dtype size, float ops, casts, sin and cos) and deep_learning (exp, log); importers compile at language level six.
 
 Functions (einsum): ten_is_label ten_einsum_parse ten_label_size ten_pair_cost ten_chain3_order 
 

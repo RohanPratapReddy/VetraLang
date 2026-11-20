@@ -15,7 +15,7 @@ Part `loopback` (language level 9): generics, traits, closures, async and float6
 
 ## http_client (parts `http_client_common`, `http_client_cookie`, `http_client_date`, `http_client_entry`, `http_client_headers`, `http_client_message`, `http_client_policy`, `http_client_status`, `http_client_transport`, `http_client_url`)
 
-Facade `../http_client.vtra`, parts `common`, `status`, `url`, `headers`, `message`, `cookie`, `date`, `policy`, `transport`. Import `$import: $sn::net;` (compile with `--root sn=<vetra>/std/net --root sc=<vetra>/std/core --root cr=<vetra>/std/crypto`). Language level 1. Names are `hc_*`, `ERR_HTTP_*`, `HC_*`. `policy` uses `$sc::encoding` (Base64) and the `sha1` part of `$cr::hash_kdf`.
+Facade `../http_client.vtra`, parts `common`, `status`, `url`, `headers`, `message`, `cookie`, `date`, `policy`, `transport`. Import `$import: $sn::net;` (compile with `--root sn=<vetra>/std/net --root sc=<vetra>/std/core --root cr=<vetra>/std/crypto`). Language level 1. Names are `hc_*`, `ERR_HTTP_*`, `HC_*`. `policy` uses `$sc::encoding` (Base64) and the `sha1` part of `$cr::primitives`.
 
 | Final spelling in the document | Spelling here | Removal condition |
 | :--- | :--- | :--- |

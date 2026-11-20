@@ -965,7 +965,7 @@ $class: "LeapSecondTable" {
 }
 ```
 
-`Locale` (formatting) is the `$std::fmt::locale::Locale` handle of [`std-strings-and-format-library.md`](std-strings-and-format-library.md); `ErrorCode`/`AnyError` bridges to `TimeError` are in [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) (`TimeError` implements `Error`, `is_transient() == false` except `ERR_TIME_TIMER_CAPACITY` and `ERR_TIME_CLOCK_UNAVAILABLE`).
+`Locale` (formatting) is the `$std::fmt::locale::Locale` handle of [`std-strings-and-format-library.md`](std-strings-and-format-library.md); `ErrorCode`/`AnyError` bridges to `TimeError` are in [`std-errors-library.md`](std-errors-library.md) (`TimeError` implements `Error`, `is_transient() == false` except `ERR_TIME_TIMER_CAPACITY` and `ERR_TIME_CLOCK_UNAVAILABLE`).
 
 ---
 

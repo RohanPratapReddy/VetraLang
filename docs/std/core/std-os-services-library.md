@@ -30,7 +30,7 @@
 | `$std::os::path` | `os.path`, `posixpath`, `ntpath`, `genericpath` | `$std::fs::path` (`PathBuf`, `PathStyle`) |
 | `$std::os::urlpath` | `nturl2path` | `PathBuf::as_uri` / `from_uri` |
 
-Dependencies: [`std-fs-library.md`](std-fs-library.md) Sections 3-7 (metadata, dir, copy, links), [`std-io-library.md`](std-io-library.md) (fd streams, pipes), [`std-process-library.md`](../systems/std-process-library.md) (spawn, signals, identity, rlimit), [`std-exceptions-library.md`](std-exceptions-library.md) (`Errc`).
+Dependencies: [`std-fs-library.md`](std-fs-library.md) Sections 3-7 (metadata, dir, copy, links), [`std-io-library.md`](std-io-library.md) (fd streams, pipes), [`std-process-library.md`](../systems/std-process-library.md) (spawn, signals, identity, rlimit), [`std-errors-library.md`](std-errors-library.md) (`Errc`).
 
 **Path module selection.** `posixpath` and `ntpath` are the same function set taking a trailing `PathStyle style <- native()` argument (`PathStyle::Posix` / `PathStyle::Windows`); `os.path` is the binding with `style = native()`. `genericpath` functions are the style-independent subset (those with no `style` parameter below). Functions are therefore documented once.
 
@@ -278,7 +278,7 @@ $enum:   SpawnFileAction : u8 { Open = 0, Close = 1, Dup2 = 2 }
 
 # 9. ERROR MODEL
 
-`OsError` wraps `Errc` (`E13000 + errno`, [`std-exceptions-library.md`](std-exceptions-library.md) Section 4.1) plus the filename(s) and a cause tag; Python `OSError` subclasses map to `Errc` predicates (`is_not_found()`, `is_exists()`, `is_permission()`, `is_would_block()`, ...). Python `os.error`, `posix.error` = `OsError`. Only conditions with no `Errc` get a library code:
+`OsError` wraps `Errc` (`E13000 + errno`, [`std-errors-library.md`](std-errors-library.md) Section 20.1) plus the filename(s) and a cause tag; Python `OSError` subclasses map to `Errc` predicates (`is_not_found()`, `is_exists()`, `is_permission()`, `is_would_block()`, ...). Python `os.error`, `posix.error` = `OsError`. Only conditions with no `Errc` get a library code:
 
 ```vetra
 @error_band("E?????..E?????")   # PENDING: band not yet assigned in the registry

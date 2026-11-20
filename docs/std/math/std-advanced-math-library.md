@@ -50,7 +50,7 @@
 | **6** | [`std-advanced-math-library.md`](std-advanced-math-library.md) | `series_expansions`, `sequences_series`, `approx`, `special` | `taylor_series`/`maclaurin_series`/`laurent_series`; Faulhaber summations; Full `scipy.interpolate` (`interp1d`, `CubicSpline`, `BSpline`, `RegularGridInterpolator`, `RBFInterpolator`, `PCHIP`/`Akima`/`AAA`) & full `scipy.special` |
 | **7** | [`std-advanced-math-library.md`](std-advanced-math-library.md) | `combinatorics_prob`, `cluster` | Factorials, `P(n,k)`, `C(n,k)`, `Stirling`/`Catalan`, `BayesUpdater`, full `scipy.stats` (`rv_continuous`/`discrete`/`histogram`, `qmc`, hypothesis tests, KDE/bootstrap), and full `scipy.cluster` (`vq`/`kmeans`, `hierarchy`/`linkage`/`dendrogram`) |
 
-Sibling packages the collection builds on (not part of it): [`std-math-library.md`](std-math-library.md) (scalar elementary/special functions, `MathError`), [`std-numerics-library.md`](std-numerics-library.md) (float/decimal/fraction/rounding primitives), [`std-matrix-tensor-library.md`](std-matrix-tensor-library.md) and the `std-linalg-*` members (matrices, decompositions, sparse), [`std-transforms-library.md`](std-transforms-library.md) (FFT, Laplace, Z), [`std-signals-library.md`](std-signals-library.md), [`std-science-library.md`](../science/std-science-library.md) and the consumer [`std-control-library.md`](std-control-library.md).
+Sibling packages the collection builds on (not part of it): [`std-math-library.md`](std-math-library.md) (scalar elementary/special functions, `MathError`), [`std-numerics-library.md`](std-numerics-library.md) (float/decimal/fraction/rounding primitives), [`std-matrix-tensor-library.md`](std-matrix-tensor-library.md) and the `std-linalg-*` members (matrices, decompositions, sparse), [`std-transforms-library.md`](std-transforms-library.md) (FFT, Laplace, Z), [`std-signals-library.md`](std-signals-library.md), [`std-physics-library.md`](../science/std-physics-library.md) and the consumer [`std-control-library.md`](std-control-library.md).
 
 ## 1.2 Declarative `$pkg` Manifest & Prelude Registration
 ```vetra
@@ -5607,7 +5607,7 @@ $bench: "chebyshev_fit_adaptive_runge"(iterations: 50, warmup: 5) {
 
 # 63. ADV-MATH-CALC CATALOG COVERAGE INDEX (`docs/adv-math-calc` -> `docs/std/math`)
 
-- **NOTE**: read-only catalog (`docs/adv-math-calc`, owner-locked); this map is add-only. Each continuous catalog = `<name>.md` (rule catalog) + `<name>-tree-container.md` (`$std::tree::<name>`, [`../graphs/std-trees-containers-library.md`](../graphs/std-trees-containers-library.md)) + `*-shadow-tree-engine.md` where present (AST-aligned rule matcher/technique ladder). Numeric leaves go to the host docs below. Tree errors: `E12600`..`E12979` (PENDING per-container slots). Discrete tree: `DISCRETE-INDEX.md`, 14 transform + 8 calculus + 14 math catalogs.
+- **NOTE**: read-only catalog (`docs/adv-math-calc`, owner-locked); this map is add-only. Each continuous catalog = `<name>.md` (rule catalog) + `<name>-tree-container.md` (`$std::tree::<name>`, [`../core/std-data-structures-library.md`](../core/std-data-structures-library.md)) + `*-shadow-tree-engine.md` where present (AST-aligned rule matcher/technique ladder). Numeric leaves go to the host docs below. Tree errors: `E12600`..`E12979` (PENDING per-container slots). Discrete tree: `DISCRETE-INDEX.md`, 14 transform + 8 calculus + 14 math catalogs.
 - Status: HOSTED = host doc has "Catalog methods" section; NEW = new doc created here; GAP = no numeric host beyond tree.
 
 ## 64. Continuous catalogs
@@ -5641,7 +5641,7 @@ $bench: "chebyshev_fit_adaptive_runge"(iterations: 50, warmup: 5) {
 | `transformations/ntt`, `walsh-hadamard`, `dwt`, `graph-signal`, `hilbert-radon`, `hankel-mellin-kl` | NTT, WHT, wavelets, graph FT, Radon, KLT | discrete-transforms (+ transforms) | NEW |
 | `calculus/*` (8 dirs) | finite diff, sums, difference eq, PDE lattice, DEC, q/time-scale, variational, asymptotics | [`std-advanced-math-library.md`](std-advanced-math-library.md) | NEW |
 | `math/combinatorics`, `discrete-probability`, `recurrences-genfuncs` | counting, genfuncs | [`std-advanced-math-library.md`](std-advanced-math-library.md) | HOSTED |
-| `math/graph-theory`, `discrete-optimization` | graphs, matroid/flow | [`../graphs/std-graphs-algorithms-library.md`](../graphs/std-graphs-algorithms-library.md) | HOSTED |
+| `math/graph-theory`, `discrete-optimization` | graphs, matroid/flow | [`../core/std-algorithms-library.md`](../core/std-algorithms-library.md) | HOSTED |
 | `math/discrete-linear-algebra`, `algebraic-structures` | GF/lattice/Smith | [`std-linalg-decompositions-solvers-library.md`](std-linalg-decompositions-solvers-library.md) | HOSTED |
 | `math/discrete-geometry` | polytopes, matroids | [`std-advanced-math-library.md`](std-advanced-math-library.md) | HOSTED |
 | `math/number-theory`, `boolean-algebra`, `logic-proofs`, `sets-relations-functions`, `automata-languages`, `coding-crypto`, `algorithm-complexity` | number theory, logic, automata, coding | [`std-advanced-math-library.md`](std-advanced-math-library.md) | NEW |

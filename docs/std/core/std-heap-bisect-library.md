@@ -5,7 +5,7 @@
 
 ## 1. Purpose and dependencies
 
-Binary min-heap operations over a mutable slice and binary search/insertion into sorted slices. Depends on `std-algo-library.md` (`make_heap`, `push_heap`, `pop_heap`, `lower_bound`, `upper_bound`) and `std-iterators-and-algorithms-library.md` (`Iterator`). `heapq` is a min-heap (algo heaps are max-heaps); every function here is defined on the min order and implemented with the inverted comparator.
+Binary min-heap operations over a mutable slice and binary search/insertion into sorted slices. Depends on `std-algorithms-library.md` (`make_heap`, `push_heap`, `pop_heap`, `lower_bound`, `upper_bound`) and `std-iterators-and-algorithms-library.md` (`Iterator`). `heapq` is a min-heap (algo heaps are max-heaps); every function here is defined on the min order and implemented with the inverted comparator.
 
 ## 2. Python-to-Vetra mapping
 

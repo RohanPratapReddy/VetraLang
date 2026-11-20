@@ -506,7 +506,7 @@ dis-en timer_irq_4;
 ---
 
 ## 6.4 Mapping of the Short-Form `try` / `catch` / `except` / `error` to the Typed Error Model
-The short statement forms of §6.1 are the surface of the full model in [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) and [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md):
+The short statement forms of §6.1 are the surface of the full model in [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) and [`std-errors-library.md`](../std/core/std-errors-library.md):
 
 | Short form (this file) | Typed form | Notes |
 | :--- | :--- | :--- |
@@ -1168,10 +1168,10 @@ Runtime conditionals (`if`, `switch`, `$match`) evaluate every execution; compil
 
 | Mechanism | Condition domain | Pruned branch is... | Defined in | Closest upstream |
 | :--- | :--- | :--- | :--- | :--- |
-| `if $comptime (cond) { } else { }` | constant expression over types / `$const` / `$std::compiler` target queries | parsed and name-resolved, **not** type-checked against the types that would fail, **never lowered** | [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md) §5.2 | C++ `if constexpr`, Rust `const { }` + `cfg!`, Zig `comptime if` |
+| `if $comptime (cond) { } else { }` | constant expression over types / `$const` / `$std::compiler` target queries | parsed and name-resolved, **not** type-checked against the types that would fail, **never lowered** | [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md) §15.2 | C++ `if constexpr`, Rust `const { }` + `cfg!`, Zig `comptime if` |
 | `@cfg(target_arch = "x86_64")`, `@cfg(feature = "gpu")` | target/profile/feature predicates | removed at the AST level (not even parsed for semantics) | [`directives-and-build-profiles.md`](directives-and-build-profiles.md) §1 | C `#if`, Rust `#[cfg]`, Java none (constant folding of `static final boolean`) |
 | `$iffn`, `$ifcls`, `$ifstruct`, ... `$elif`, `$else`, `$endif` | symbol-existence | removed | `directives-and-build-profiles.md` | C `#ifdef` (kind-aware) |
-| `$static_assert(cond, msg)` | constant expression | n/a: compile error if false | [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md) (`$std::generics::meta`) | C `_Static_assert`, C++ `static_assert`, Rust `const _: () = assert!(..)` |
+| `$static_assert(cond, msg)` | constant expression | n/a: compile error if false | [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md) (`$std::generics::meta`) | C `_Static_assert`, C++ `static_assert`, Rust `const _: () = assert!(..)` |
 
 Rules:
 1. A condition inside `if $comptime (...)` must be a constant expression; a non-constant one is a type error (`E1000`-range). `if $comptime` may appear wherever `if` may, and as an expression (§14.2); both branches must unify to the same type when used as an expression, **after** pruning only the selected branch participates in type unification (so each branch may have a different "natural" type if the untaken one is erased).
@@ -1463,7 +1463,7 @@ Lint-level (never errors by default): `L_UNREACHABLE_ARM`, `L_UNREACHABLE_CODE`,
   - Multi-scale routines & `$select`: [`language-keywords-and-state-machines-reference.md`](language-keywords-and-state-machines-reference.md)
   - Exception unwinding & `$recover`: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)
   - Operators & precedence: [`constants,notations-and-operators.md`](constants,notations-and-operators.md)
-  - Compile-time conditionals: [`directives-and-build-profiles.md`](directives-and-build-profiles.md), [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md)
+  - Compile-time conditionals: [`directives-and-build-profiles.md`](directives-and-build-profiles.md), [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md)
   - Iterator adaptors & views: [`collections-and-data-structures.md`](collections-and-data-structures.md) §12
   - State machines driving control flow: [`state-machines.md`](state-machines.md)
   - Testing harness: [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md)

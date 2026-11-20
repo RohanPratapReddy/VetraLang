@@ -350,7 +350,7 @@ $struct: FormatError { $field: u64 byte_offset; $field: u32 argument_index; $fie
 | `printf`, `fprintf`, `sprintf`, `snprintf`, `vprintf`, `vsnprintf`, `dprintf` | `printf(str fmt, *args)`, `fprintf(&mut Writer, ...)`, `snprintf(&mut [u8], str fmt, *args) -> Result[u64, StrError]` (returns the would-be length), `vsnprintf`; `sprintf` is **not provided** (no bounded form) | `fmt` is parsed by `parse_printf_spec`: flags `-+ #0`, width/`*`, precision/`.*`, length modifiers `hh h l ll j z t L` (accepted and checked against the argument type), conversions `d i u o x X f F e E g G a A c s p %`; `%n` is rejected (`ERR_STR_006`) |
 | `scanf`, `fscanf`, `sscanf`, `vsscanf` | `sscan(StringView, str fmt, ...&mut any targets) -> Result[u32, StrError]`, `scan` (stdin, ASYNC), `fscan(&mut Reader, ...)` (ASYNC) | `%*d` suppression (`ScanSpec.suppress_assign`), mandatory max width for `%s`/`%[`, scansets, `%n` (chars consumed) allowed in scan only; returns the number of assigned targets, or the `Err` before any assignment |
 | `strtol/strtoul/strtod/atoi/atof` | `stoi_prefix`, `stoul`, `stod`; `atoi`/`atof` not provided (no error reporting) | 4.1.1 |
-| `strerror`, `perror` | `Errc::message()` ([`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md)) | |
+| `strerror`, `perror` | `Errc::message()` ([`std-errors-library.md`](std-errors-library.md)) | |
 
 ```vetra
 # Worked example: bounded-width scan and formatted echo of a "host:port" pair.
@@ -580,7 +580,7 @@ Additional guidance: fuzz `from_utf8`, `from_chars_*`, `vformat` and `sscan` wit
 # 9. FREESTANDING FORMATTED-OUTPUT ENGINE (`printf` WITHOUT LIBC)
 
 - **NOTE**: this section fixes the design of the engine that renders the `printf` family (5.1.1) when no C library exists: it is the engine under `printf`/`fprintf`/`dprintf`/`snprintf` in the `$bootstrap` profile and the reference behaviour that the full engine (`{}` mini-language, floats, `%a`) must reproduce for the C `%` subset. Its transport (raw `write`, buffering, per-architecture system calls) is [`std-io-library.md`](std-io-library.md) section 9. The x86-64 realisation is a tested routine, `vt_dprintf`, in [`../../vetra/x86_64/4-std-core-file-others.md`](../../vetra/x86_64/4-std-core-file-others.md) section 5.12 (assembled, run, and compared byte for byte and by returned count with the coreutils `printf` command and the C library `snprintf`: results in its section 6). The AArch64 and RISC-V 64 variadic-spill rules are tables in [`../../vetra/vetra-bootstrap-arch-aarch64.md`](../../vetra/vetra-bootstrap-arch-aarch64.md) section 2.5 and were **not assembled on the host**.
-- **NOTE**: no new error code: every outcome below reuses `StrError` (section 8.2), the `Errc` values of `std-errors-and-exceptions-library.md` section 4.1 and `IoError`/`IoCause` (io section 8.3).
+- **NOTE**: no new error code: every outcome below reuses `StrError` (section 8.2), the `Errc` values of `std-errors-library.md` section 4.1 and `IoError`/`IoCause` (io section 8.3).
 
 ## 9.1 Pipeline
 

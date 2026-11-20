@@ -1,6 +1,6 @@
 # STANDARD HASHING & PROBABILISTIC DATA STRUCTURES LIBRARY ($std::hash)
 
-- **NOTE**: This specification defines the complete Standard Hashing & Probabilistic Data Structures Library (`$std::hash`, aliased as `$std::digest`). It provides the hashing *traits* (`Hasher`, `BuildHasher`, `HashStable`), high-speed non-cryptographic hashers (xxHash3, MurmurHash3, CityHash, FNV-1a, wyhash, SipHash-1-3/2-4, FoldHasher), checksums (CRC-8/16/32/32C/64 families, Adler-32), hash combination, consistent hashing (jump hash, rendezvous, Maglev, hash ring), and probabilistic structures (Bloom, blocked Bloom, counting Bloom, Cuckoo, XOR filter, HyperLogLog, Count-Min Sketch, Space-Saving top-k, MinHash, SimHash). For cryptographic collision/preimage-resistant hashes (`SHA-2`, `SHA-3`/`SHAKE`, `BLAKE3`, `Poseidon2`), MACs, Merkle proofs, and `HKDF`/`Argon2id`, see [`$std::crypto::hash`](../crypto/std-crypto-hash-kdf-library.md).
+- **NOTE**: This specification defines the complete Standard Hashing & Probabilistic Data Structures Library (`$std::hash`, aliased as `$std::digest`). It provides the hashing *traits* (`Hasher`, `BuildHasher`, `HashStable`), high-speed non-cryptographic hashers (xxHash3, MurmurHash3, CityHash, FNV-1a, wyhash, SipHash-1-3/2-4, FoldHasher), checksums (CRC-8/16/32/32C/64 families, Adler-32), hash combination, consistent hashing (jump hash, rendezvous, Maglev, hash ring), and probabilistic structures (Bloom, blocked Bloom, counting Bloom, Cuckoo, XOR filter, HyperLogLog, Count-Min Sketch, Space-Saving top-k, MinHash, SimHash). For cryptographic collision/preimage-resistant hashes (`SHA-2`, `SHA-3`/`SHAKE`, `BLAKE3`, `Poseidon2`), MACs, Merkle proofs, and `HKDF`/`Argon2id`, see [`$std::crypto::hash`](../crypto/std-crypto-primitives-library.md).
 - **NOTE (execution model)**: every function in this document is pure-local `COMPUTE` (no blocking, no SYNC-GATE; the hardware `CRC32`/`PCLMULQDQ`/`PMULL` instructions are ordinary arithmetic, not gates). The only `ASYNC` operations are the `*_async` bulk forms that read from a `$tier3_cxl` / `$tier4_zram` / `$tier5_storage` backed buffer or file (`hash_file_async`, `bulk_build_async`, `reserve_async`): they return `$handle[...]` and complete via `$intr` / `$intr_cycle`. Errors use `HashError` (band `E14240..E14259`, Section 9.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden in user-facing code (engine-only dunders are in the closed registry of [`dunder-variables-and-special-identifiers.md`](../../conventions/dunder-variables-and-special-identifiers.md)).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
@@ -54,7 +54,7 @@
 | Hash table key, trusted keys | `FoldHasher` or `XxHash3` | 1-2 cycles/byte short keys | `Crc32c` (poor avalanche) |
 | Bulk integrity of data in flight | `Crc32c`, `Crc64Nvme` | hardware assisted, detects burst errors | any hash that is not CRC-class (CRCs give burst-error guarantees) |
 | Fingerprint for dedup (non-adversarial) | `XxHash3.hash128` | 128-bit, `2^-64` birthday threshold at `2^64` items | `Crc32c` |
-| Anything adversarial or security relevant | [`$std::crypto::hash`](../crypto/std-crypto-hash-kdf-library.md) | collision/preimage resistance | everything in this file |
+| Anything adversarial or security relevant | [`$std::crypto::hash`](../crypto/std-crypto-primitives-library.md) | collision/preimage resistance | everything in this file |
 | Stable on-disk / wire format ids | any hasher with the `HashStable` marker (Section 2.3) | output frozen across versions | `DefaultBuildHasher` (randomized) |
 
 ---
@@ -318,7 +318,7 @@ $class: "HashRing"[N: Hashable] {
 }
 ```
 
-All four hash keys with `XxHash3.hash64_with_seed`; the seed is part of the routing contract (two services routing the same keys must agree on it). These structures are the placement primitives used by the sharding code in [`std-dataloader-and-tensordata-library.md`](../ml-dl/std-dataloader-and-tensordata-library.md) and the swarm/hub docs.
+All four hash keys with `XxHash3.hash64_with_seed`; the seed is part of the routing contract (two services routing the same keys must agree on it). These structures are the placement primitives used by the sharding code in [`std-deep-learning-library.md`](../ml-dl/std-deep-learning-library.md) and the swarm/hub docs.
 
 ---
 
@@ -503,7 +503,7 @@ $class: "SimHash64" {                                        # Charikar fingerpr
 
 The allocation, population, and saturation lifecycle of a Bloom filter is modeled by **`bloom_filter_lifecycle_fsm`**.
 - **Strict Invariant**: In all state machine models, **every individual state MUST strictly be defined as an individual `$struct`**.
-- The FSM is advisory/diagnostic (it drives `W_HASH_BLOOM_SATURATED` telemetry through the `$decorators` hooks of [`std-decorators-library.md`](std-decorators-library.md)); the data path does not branch on it.
+- The FSM is advisory/diagnostic (it drives `W_HASH_BLOOM_SATURATED` telemetry through the `$decorators` hooks of [`std-higher-order-functions-library.md`](std-higher-order-functions-library.md)); the data path does not branch on it.
 
 ```vetra
 # Definition of individual state structs
@@ -573,7 +573,7 @@ $stmac: ($name <- "bloom_filter_lifecycle_fsm"; $model <- "probabilistic-filter"
 }
 ```
 
-> **Cryptographic Hashing & `hashlib` Parity**: `std-hash-library.md` provides fast non-cryptographic hashes (`XxHash3`, `MurmurHash3`, `CityHash`, `Crc32c`) and probabilistic sketches. For cryptographic digests (`SHA-2`, `SHA-3`, `BLAKE2`, `BLAKE3`, `SM3`), XOFs (`SHAKE128`/`256`), Python `hashlib` parity (`Hashlib`), streaming PyCA `Hash` / `XOFHash`, MACs, KDFs, and `HOTP`/`TOTP`, see [`std-crypto-hash-kdf-library.md`](../crypto/std-crypto-hash-kdf-library.md) (`$std::crypto::hash`).
+> **Cryptographic Hashing & `hashlib` Parity**: `std-hash-library.md` provides fast non-cryptographic hashes (`XxHash3`, `MurmurHash3`, `CityHash`, `Crc32c`) and probabilistic sketches. For cryptographic digests (`SHA-2`, `SHA-3`, `BLAKE2`, `BLAKE3`, `SM3`), XOFs (`SHAKE128`/`256`), Python `hashlib` parity (`Hashlib`), streaming PyCA `Hash` / `XOFHash`, MACs, KDFs, and `HOTP`/`TOTP`, see [`std-crypto-primitives-library.md`](../crypto/std-crypto-primitives-library.md) (`$std::crypto::hash`).
 
 ---
 
@@ -786,7 +786,7 @@ $fn:"top_talkers"(&$list[string] flows) -> Result[$list[TopKEntry[string]], Hash
 | Bloom / Cuckoo | `-` | `pybloom` (3rd-party) | `bloomfilter`, `cuckoofilter` | Guava `BloomFilter` | `BloomFilter`, `BlockedBloomFilter`, `CountingBloomFilter`, `CuckooFilter`, `BinaryFuseFilter` |
 | Cardinality / Sketch | `-` | `datasketch` | `hyperloglog`, `streaming_algorithms` | Apache DataSketches, stream-lib | `HyperLogLog`, `CountMinSketch`, `TopK`, `MinHash`, `SimHash64` |
 | Consistent hashing | `-` | `uhashring` | `hashring`, `jump-consistent-hash` | Guava `Hashing.consistentHash` | `jump_hash`, `HashRing`, `RendezvousHasher`, `MaglevTable` |
-| Crypto hashes | OpenSSL `EVP_Digest*` | `hashlib` | `sha2`, `blake3` | `MessageDigest` | [`$std::crypto::hash`](../crypto/std-crypto-hash-kdf-library.md) |
+| Crypto hashes | OpenSSL `EVP_Digest*` | `hashlib` | `sha2`, `blake3` | `MessageDigest` | [`$std::crypto::hash`](../crypto/std-crypto-primitives-library.md) |
 
 Not provided (by design): Python's `hash()` identity semantics for `int`/`str` (replaced by `Hashable`), Java's `hashCode()` contract of 32-bit values (hashes are 64-bit), C++ `std::hash` implementation-defined output (output is specified), a GIL-style global hash seed (seeds are per instance).
 

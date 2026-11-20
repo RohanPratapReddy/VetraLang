@@ -1,0 +1,154 @@
+$lang: 8;
+# spatial_tree.vtra : two dimensional kd tree over float64 points px, py (implicit balanced tree in an index order array idx; the median of idx[lo..hi) is the node).
+#   kd_build(px, py, idx, n) -> int64                    0 or ERR_TREE_DIMENSION_MISMATCH
+#   kd_nearest(px, py, idx, n, qx, qy, bd, bi) -> int64  index of the nearest point (squared distance in bd[0]) or ERR_TREE_EMPTY; bd and bi have 1 entry
+#   kd_knn(px, py, idx, n, qx, qy, k, outi, outd, cnt) -> int64   found count (<= k), nearest first; outi and outd hold k entries, cnt one
+#   kd_query_rect(px, py, idx, n, x0, y0, x1, y1, out, cnt) -> int64   points inside the closed box; kd_query_radius(..., qx, qy, r, out, cnt)
+$import: ./tree_errors;
+
+$fn:"kd_coord"(&[float64] px, &[float64] py, int64 i, int64 axis) -> float64 {
+    $if (axis == 0) { $ret px[i as uint64]; }
+    $ret py[i as uint64];
+}
+
+$fn:"kd_sort"(&[float64] px, &[float64] py, &[int64] idx, int64 lo, int64 hi, int64 axis) {
+    $var: int64 i <- lo + 1;
+    $var: int64 j <- 0;
+    $var: int64 t <- 0;
+    $while (i < hi) {
+        t <- idx[i as uint64]; j <- i - 1;
+        $while (j >= lo && kd_coord(px, py, idx[j as uint64], axis) > kd_coord(px, py, t, axis)) { idx[(j + 1) as uint64] <- idx[j as uint64]; j -= 1; }
+        idx[(j + 1) as uint64] <- t;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"kd_rec_build"(&[float64] px, &[float64] py, &[int64] idx, int64 lo, int64 hi, int64 axis) {
+    $var: int64 mid <- 0;
+    $if (hi - lo < 2) { $ret; }
+    kd_sort(px, py, idx, lo, hi, axis);
+    mid <- (lo + hi) // 2;
+    kd_rec_build(px, py, idx, lo, mid, 1 - axis);
+    kd_rec_build(px, py, idx, mid + 1, hi, 1 - axis);
+    $ret;
+}
+
+$fn:"kd_build"(&[float64] px, &[float64] py, &[int64] idx, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $if (px.len != py.len || (px.len as int64) < n || (idx.len as int64) < n) { $ret ERR_TREE_DIMENSION_MISMATCH; }
+    $while (i < n) { idx[i as uint64] <- i; i += 1; }
+    kd_rec_build(px, py, idx, 0, n, 0);
+    $ret TREE_OK;
+}
+
+$fn:"kd_d2"(&[float64] px, &[float64] py, int64 i, float64 qx, float64 qy) -> float64 {
+    $var: float64 dx <- px[i as uint64] - qx;
+    $var: float64 dy <- py[i as uint64] - qy;
+    $ret dx * dx + dy * dy;
+}
+
+$fn:"kd_nn"(&[float64] px, &[float64] py, &[int64] idx, int64 lo, int64 hi, int64 axis, float64 qx, float64 qy, &[float64] bd, &[int64] bi) {
+    $var: int64 mid <- 0;
+    $var: int64 p <- 0;
+    $var: float64 d <- 0.0;
+    $var: float64 diff <- 0.0;
+    $if (hi <= lo) { $ret; }
+    mid <- (lo + hi) // 2; p <- idx[mid as uint64];
+    d <- kd_d2(px, py, p, qx, qy);
+    $if (bi[0] < 0 || d < bd[0]) { bd[0] <- d; bi[0] <- p; }
+    $if (axis == 0) { diff <- qx - px[p as uint64]; } $else { diff <- qy - py[p as uint64]; }
+    $if (diff < 0.0) {
+        kd_nn(px, py, idx, lo, mid, 1 - axis, qx, qy, bd, bi);
+        $if (diff * diff < bd[0]) { kd_nn(px, py, idx, mid + 1, hi, 1 - axis, qx, qy, bd, bi); }
+    } $else {
+        kd_nn(px, py, idx, mid + 1, hi, 1 - axis, qx, qy, bd, bi);
+        $if (diff * diff < bd[0]) { kd_nn(px, py, idx, lo, mid, 1 - axis, qx, qy, bd, bi); }
+    }
+    $ret;
+}
+
+$fn:"kd_nearest"(&[float64] px, &[float64] py, &[int64] idx, int64 n, float64 qx, float64 qy, &[float64] bd, &[int64] bi) -> int64 {
+    $if (n < 1) { $ret ERR_TREE_EMPTY; }
+    bi[0] <- 0 - 1; bd[0] <- 0.0;
+    kd_nn(px, py, idx, 0, n, 0, qx, qy, bd, bi);
+    $ret bi[0];
+}
+
+$fn:"kd_knn_rec"(&[float64] px, &[float64] py, &[int64] idx, int64 lo, int64 hi, int64 axis, float64 qx, float64 qy, int64 k, &[int64] outi, &[float64] outd, &[int64] cnt) {
+    $var: int64 mid <- 0;
+    $var: int64 p <- 0;
+    $var: int64 j <- 0;
+    $var: float64 d <- 0.0;
+    $var: float64 diff <- 0.0;
+    $if (hi <= lo) { $ret; }
+    mid <- (lo + hi) // 2; p <- idx[mid as uint64];
+    d <- kd_d2(px, py, p, qx, qy);
+    $if (cnt[0] < k || d < outd[(k - 1) as uint64]) {
+        $if (cnt[0] < k) { cnt[0] += 1; }
+        j <- cnt[0] - 1;
+        $while (j > 0 && outd[(j - 1) as uint64] > d) { outd[j as uint64] <- outd[(j - 1) as uint64]; outi[j as uint64] <- outi[(j - 1) as uint64]; j -= 1; }
+        outd[j as uint64] <- d; outi[j as uint64] <- p;
+    }
+    $if (axis == 0) { diff <- qx - px[p as uint64]; } $else { diff <- qy - py[p as uint64]; }
+    $if (diff < 0.0) {
+        kd_knn_rec(px, py, idx, lo, mid, 1 - axis, qx, qy, k, outi, outd, cnt);
+        $if (cnt[0] < k || diff * diff < outd[(k - 1) as uint64]) { kd_knn_rec(px, py, idx, mid + 1, hi, 1 - axis, qx, qy, k, outi, outd, cnt); }
+    } $else {
+        kd_knn_rec(px, py, idx, mid + 1, hi, 1 - axis, qx, qy, k, outi, outd, cnt);
+        $if (cnt[0] < k || diff * diff < outd[(k - 1) as uint64]) { kd_knn_rec(px, py, idx, lo, mid, 1 - axis, qx, qy, k, outi, outd, cnt); }
+    }
+    $ret;
+}
+
+$fn:"kd_knn"(&[float64] px, &[float64] py, &[int64] idx, int64 n, float64 qx, float64 qy, int64 k, &[int64] outi, &[float64] outd, &[int64] cnt) -> int64 {
+    $if (k < 1 || (outi.len as int64) < k || (outd.len as int64) < k) { $ret ERR_TREE_INVALID_PARAM; }
+    cnt[0] <- 0;
+    kd_knn_rec(px, py, idx, 0, n, 0, qx, qy, k, outi, outd, cnt);
+    $ret cnt[0];
+}
+
+$fn:"kd_box_rec"(&[float64] px, &[float64] py, &[int64] idx, int64 lo, int64 hi, int64 axis, float64 x0, float64 y0, float64 x1, float64 y1, &[int64] out, &[int64] cnt) {
+    $var: int64 mid <- 0;
+    $var: int64 p <- 0;
+    $var: float64 c <- 0.0;
+    $var: float64 a <- 0.0;
+    $var: float64 b <- 0.0;
+    $if (hi <= lo) { $ret; }
+    mid <- (lo + hi) // 2; p <- idx[mid as uint64];
+    $if (px[p as uint64] >= x0 && px[p as uint64] <= x1 && py[p as uint64] >= y0 && py[p as uint64] <= y1) {
+        $if ((cnt[0] as uint64) < out.len) { out[cnt[0] as uint64] <- p; }
+        cnt[0] += 1;
+    }
+    $if (axis == 0) { c <- px[p as uint64]; a <- x0; b <- x1; } $else { c <- py[p as uint64]; a <- y0; b <- y1; }
+    $if (a <= c) { kd_box_rec(px, py, idx, lo, mid, 1 - axis, x0, y0, x1, y1, out, cnt); }
+    $if (b >= c) { kd_box_rec(px, py, idx, mid + 1, hi, 1 - axis, x0, y0, x1, y1, out, cnt); }
+    $ret;
+}
+
+# count of matches; out receives up to out.len indices, ERR_TREE_CAPACITY_EXCEEDED when more matched
+$fn:"kd_query_rect"(&[float64] px, &[float64] py, &[int64] idx, int64 n, float64 x0, float64 y0, float64 x1, float64 y1, &[int64] out, &[int64] cnt) -> int64 {
+    $if (x0 > x1 || y0 > y1) { $ret ERR_TREE_BOUNDS_INVALID; }
+    cnt[0] <- 0;
+    kd_box_rec(px, py, idx, 0, n, 0, x0, y0, x1, y1, out, cnt);
+    $if (cnt[0] > (out.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $ret cnt[0];
+}
+
+$fn:"kd_query_radius"(&[float64] px, &[float64] py, &[int64] idx, int64 n, float64 qx, float64 qy, float64 r, &[int64] out, &[int64] cnt) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 m <- 0;
+    $var: int64 c <- 0;
+    $if (r < 0.0) { $ret ERR_TREE_BOUNDS_INVALID; }
+    cnt[0] <- 0;
+    kd_box_rec(px, py, idx, 0, n, 0, qx - r, qy - r, qx + r, qy + r, out, cnt);
+    m <- cnt[0];
+    $if (m > (out.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    i <- 0;
+    $while (i < m) {
+        $if (kd_d2(px, py, out[i as uint64], qx, qy) <= r * r) { out[c as uint64] <- out[i as uint64]; c += 1; }
+        i += 1;
+    }
+    cnt[0] <- c;
+    $ret c;
+}

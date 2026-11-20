@@ -915,7 +915,7 @@ $struct: FsError {
 | `ERR_FS_012` | `ERR_FS_NVME_IO_TIMEOUT` | NVMe completion queue poll timed out or controller reported media error |
 | (new) | `ERR_FS_NOT_EMPTY` ... `ERR_FS_IO` | see enum comments |
 
-The band is **full** (20 of 20). `EROFS`/`ERROR_WRITE_PROTECT` map to `ERR_FS_PERMISSION_DENIED` (with `os_code` = `EROFS`); errno values without a dedicated kind (`EFBIG`, `EMLINK`, `ESTALE`, `ETIMEDOUT` from network file systems; `EINTR` is retried) map to `ERR_FS_IO` with `os_code` carrying the raw value; `EINVAL` on a *capability probe* maps to `ERR_FS_UNSUPPORTED`; `Errc` of [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) is the portable errno mirror (`FsError::as_errc()`). The `ERR_FS_NNN` ordinals are names only (error document Section 8.9).
+The band is **full** (20 of 20). `EROFS`/`ERROR_WRITE_PROTECT` map to `ERR_FS_PERMISSION_DENIED` (with `os_code` = `EROFS`); errno values without a dedicated kind (`EFBIG`, `EMLINK`, `ESTALE`, `ETIMEDOUT` from network file systems; `EINTR` is retried) map to `ERR_FS_IO` with `os_code` carrying the raw value; `EINVAL` on a *capability probe* maps to `ERR_FS_UNSUPPORTED`; `Errc` of [`std-errors-library.md`](std-errors-library.md) is the portable errno mirror (`FsError::as_errc()`). The `ERR_FS_NNN` ordinals are names only (error document Section 8.9).
 
 ## 12.3 Edge cases & crash-consistency guarantees
 

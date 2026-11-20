@@ -1,0 +1,71 @@
+$lang: 1;
+# core.vtra : integer kinematics and rigid body helpers of the mechanics and kinematics library (doc sections 1-2, 4, 6-8).
+#   Quantities are int64 in a caller chosen fixed unit; time is a whole number of ticks.
+#   mec_velocity(u, a, t) -> int64                         v = u + a t
+#   mec_displacement(u, a, t) -> int64                     s = u t + a t^2 / 2 (exact when a t^2 is even, else floor)
+#   mec_speed_from_distance(u, a, s) -> uint64             isqrt(u^2 + 2 a s), zero when negative
+#   mec_leapfrog(&MecState st, a, dt)                      kick-drift-kick step with a constant acceleration
+#   mec_inertia_q16(kind, mass, r) -> uint64               kind MEC_ROD_CENTER m r^2 / 12 (r is the length), MEC_DISC m r^2 / 2, MEC_RING m r^2, MEC_SPHERE two fifths m r^2
+#   mec_kinetic_x2(m, v) -> uint64                         twice the kinetic energy, m v^2
+#   mec_quat_mul(&[int64] a, &[int64] b, &[int64] out)     Hamilton product of Q16 quaternions (w, x, y, z)
+#   mec_orbit_step() -> int64                              stub: ERR_MEC_NOT_IMPLEMENTED (float64 form: mec_orbit_step_float in physics_float)
+
+$const: int64 ERR_MEC_INVALID_ARGUMENT <- 12480;
+$const: int64 ERR_MEC_NOT_IMPLEMENTED <- 12499;
+$const: uint64 MEC_ROD_CENTER <- 0;
+$const: uint64 MEC_DISC <- 1;
+$const: uint64 MEC_RING <- 2;
+$const: uint64 MEC_SPHERE <- 3;
+
+$struct:MecState {
+    int64 x;
+    int64 v;
+}
+
+$fn:"mec_velocity"(int64 u, int64 a, int64 t) -> int64 { $ret u + a * t; }
+$fn:"mec_displacement"(int64 u, int64 a, int64 t) -> int64 { $ret u * t + (a * t * t) // 2; }
+
+$fn:"mec_isqrt"(uint64 n) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 4294967296;
+    $var: uint64 mid <- 0;
+    $while (lo + 1 < hi) {
+        mid <- (lo + hi) // 2;
+        $if (mid * mid <= n) { lo <- mid; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn:"mec_speed_from_distance"(int64 u, int64 a, int64 s) -> uint64 {
+    $var: int64 v2 <- u * u + 2 * a * s;
+    $if (v2 < 0) { $ret 0; }
+    $ret mec_isqrt(v2 as uint64);
+}
+
+$fn:"mec_leapfrog"(&MecState st, int64 a, int64 dt) {
+    st.v <- st.v + (a * dt) // 2;
+    st.x <- st.x + st.v * dt;
+    st.v <- st.v + (a * dt) // 2;
+    $ret;
+}
+
+$fn:"mec_inertia_q16"(uint64 kind, uint64 m, uint64 r) -> uint64 {
+    $var: uint64 b <- m * r * r;
+    $if (kind == MEC_ROD_CENTER) { $ret (b <&s 16) // 12; }
+    $if (kind == MEC_DISC) { $ret (b <&s 16) // 2; }
+    $if (kind == MEC_RING) { $ret b <&s 16; }
+    $if (kind == MEC_SPHERE) { $ret ((b * 2) <&s 16) // 5; }
+    $ret 0;
+}
+
+$fn:"mec_kinetic_x2"(uint64 m, uint64 v) -> uint64 { $ret m * v * v; }
+
+$fn:"mec_quat_mul"(&[int64] a, &[int64] b, &[int64] out) {
+    out[0] <- (a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3]) // 65536;
+    out[1] <- (a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2]) // 65536;
+    out[2] <- (a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1]) // 65536;
+    out[3] <- (a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]) // 65536;
+    $ret;
+}
+
+$fn:"mec_orbit_step"() -> int64 { $ret ERR_MEC_NOT_IMPLEMENTED; }

@@ -554,7 +554,7 @@ $fn:"pyodbc_set_pooling"(bool enabled) -> void;
 
 # 5B. DB-API 2.0 (PEP 249) MODULE GLOBALS, TYPE CONSTRUCTORS, EXCEPTION HIERARCHY & SQLSTATE MAP (`$std::dbapi`)
 
-PEP 249 requires each driver module to export `apilevel`, `threadsafety`, `paramstyle`, the type constructors (`Date`, `Time`, `Timestamp`, `DateFromTicks`, `TimeFromTicks`, `TimestampFromTicks`, `Binary`), the type singletons (`STRING`, `BINARY`, `NUMBER`, `DATETIME`, `ROWID`) and the exception tree. Vetra exports them as typed constants and `$struct` error types (the struct form is the reserved legacy set `E8001..E8010` of the registry, [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) section 8.3; definitions of record live in [`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md) section 13).
+PEP 249 requires each driver module to export `apilevel`, `threadsafety`, `paramstyle`, the type constructors (`Date`, `Time`, `Timestamp`, `DateFromTicks`, `TimeFromTicks`, `TimestampFromTicks`, `Binary`), the type singletons (`STRING`, `BINARY`, `NUMBER`, `DATETIME`, `ROWID`) and the exception tree. Vetra exports them as typed constants and `$struct` error types (the struct form is the reserved legacy set `E8001..E8010` of the registry, [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) section 8.3; definitions of record live in [`std-errors-library.md`](../core/std-errors-library.md) section 13).
 
 ```vetra
 $struct: DbApiModuleInfo {
@@ -1112,4 +1112,4 @@ Fuzz targets: PG backend-message parser, MySQL packet/auth-switch parser, TNS pa
 
 ## 8.9 Cross-links
 
-- Runtime: [`database-engine.md`](../../engines/database-engine.md); error structs: [`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md) section 13; TLS: [`std-ssl-tls-library.md`](../crypto/std-ssl-tls-library.md); sockets/ring: [`std-net-library.md`](../net/std-net-library.md); embedded stores: [`std-file-sqlite-hdf5-binary-library.md`](../file/std-file-sqlite-hdf5-binary-library.md); ORM layers: [`std-db-orm-library.md`](std-db-orm-library.md); NoSQL: [`std-db-nosql-library.md`](std-db-nosql-library.md); frames: [`std-dataframe-library.md`](std-dataframe-library.md).
+- Runtime: [`database-engine.md`](../../engines/database-engine.md); error structs: [`std-errors-library.md`](../core/std-errors-library.md) section 13; TLS: [`std-crypto-secure-transport-library.md`](../crypto/std-crypto-secure-transport-library.md); sockets/ring: [`std-net-library.md`](../net/std-net-library.md); embedded stores: [`std-file-sqlite-hdf5-binary-library.md`](../file/std-file-sqlite-hdf5-binary-library.md); ORM layers: [`std-db-orm-library.md`](std-db-orm-library.md); NoSQL: [`std-db-nosql-library.md`](std-db-nosql-library.md); frames: [`std-dataframe-library.md`](std-dataframe-library.md).

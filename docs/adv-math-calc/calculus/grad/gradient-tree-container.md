@@ -1,6 +1,6 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
-- **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
+- **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-data-structures-library.md`](../../../std/core/std-data-structures-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
 - **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 48961 entries** of [`derivatives.md`](./derivatives.md) (47624 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
@@ -908,13 +908,13 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 ## 15.5 Cross-links
 
-- Tree family index: [`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), [`std-graph-tree-library.md`](../../../std/graphs/std-graph-tree-library.md)
+- Tree family index: [`std-data-structures-library.md`](../../../std/core/std-data-structures-library.md), [`std-data-structures-library.md`](../../../std/core/std-data-structures-library.md)
 - Backprop engine: [`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)
 - Tensor engine: [`tensor-engine.md`](../../../engines/tensor-engine.md)
 - Memory subsystem: [`memory-safety.md`](../../../engines/memory-safety.md)
-- Errors: [`std-errors-and-exceptions-library.md`](../../../std/core/std-errors-and-exceptions-library.md)
+- Errors: [`std-errors-library.md`](../../../std/core/std-errors-library.md)
 - Source catalog: [`derivatives.md`](./derivatives.md)
-- Graph/tree neighbours: [`std-graphs-algorithms-library.md`](../../../std/graphs/std-graphs-algorithms-library.md); error registry: [`error-handling-and-diagnostics.md`](../../../conventions/error-handling-and-diagnostics.md) §8; sibling tree-containers in this folder tree (`../../`): integral, limits, transforms.
+- Graph/tree neighbours: [`std-algorithms-library.md`](../../../std/core/std-algorithms-library.md); error registry: [`error-handling-and-diagnostics.md`](../../../conventions/error-handling-and-diagnostics.md) §8; sibling tree-containers in this folder tree (`../../`): integral, limits, transforms.
 
 ## 15.6 Further tests and benchmarks (`$test:` / `$bench:`)
 

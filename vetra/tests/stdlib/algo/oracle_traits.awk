@@ -1,4 +1,4 @@
-# oracle_traits.awk : scalar type trait matrix (codes bool 0, i8 1, i16 2, i32 3, i64 4, u8 5, u16 6, u32 7, u64 8, f32 9, f64 10) written from the rules of std-concepts-and-traits-library 2.2 to 2.6.
+# oracle_traits.awk : scalar type trait matrix (codes bool 0, i8 1, i16 2, i32 3, i64 4, u8 5, u16 6, u32 7, u64 8, f32 9, f64 10) written from the rules of std-generic-programming-library 2.2 to 2.6.
 function w(t) { return (t == 0 || t == 1 || t == 5) ? 8 : (t == 2 || t == 6) ? 16 : (t == 3 || t == 7 || t == 9) ? 32 : 64 }
 function isint(t) { return t <= 8 }
 function issigned_int(t) { return t >= 1 && t <= 4 }

@@ -1498,7 +1498,7 @@ $stmac: ($name <- "mst_request_lifecycle_fsm"; $model <- "finite-state-machines"
 
 Reused: container errors `E8311..E8318` ([`mellin-tree-container.md`](./mellin-tree-container.md) section 13: `MellinRuleNotFound` E8311, `MellinDomainViolation` E8312, `MellinCatalogCorruptError` E8318) are *tree-lookup* errors carried unchanged inside `MstError` details; regex `E9290..E9299` (carried inside `MstMatchError`); derivative-engine `E6130..E6159` when a derivative hand-off fails; the IST's `E16001..E16008`, limits `E16011..E16018`, residues `E16021..E16028`, series `E16031..E16038`, sequences `E16041..E16048`, partial fractions `E16051..E16058`, the FST's `E16061..E16068`, Laplace `E16071..E16078`, Z `E16081..E16088`, Hankel `E16101..E16108` and functional-approximation `E16111..E16118` when a peer reply fails. The MST's own errors use the assigned block **`E16091..E16098`**; `E16099..E16100` are **left unused** for later MST extensions (`E16101` and above belong to the Hankel engine).
 
-> **PENDING CONVENTION**: `MstError` -> `E16091..E16098` has no registry row yet; it must be added to `std-errors-and-exceptions-library.md` when this engine is adopted.
+> **PENDING CONVENTION**: `MstError` -> `E16091..E16098` has no registry row yet; it must be added to `std-errors-library.md` when this engine is adopted.
 
 ```vetra
 @error_band("E16091..E16098")

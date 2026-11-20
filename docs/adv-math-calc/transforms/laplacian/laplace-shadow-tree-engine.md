@@ -1568,7 +1568,7 @@ $stmac: ($name <- "lst_request_lifecycle_fsm"; $model <- "finite-state-machines"
 
 Reused: container errors `E8165` `LaplaceRuleNotFound`, `E8166` `LaplaceROCViolation`, `E8170` `LaplaceNotExpOrder`, `E8172` `LaplaceCatalogCorruptError` ([`laplace-tree-container.md`](./laplace-tree-container.md) section 13) and `E8173` `InvLaplaceRuleNotFound`, `E8174` `InvLaplaceROCMissing`, `E8180` `InvLaplaceCatalogCorruptError` ([`inv-laplace-tree-container.md`](../inv-laplacian/inv-laplace-tree-container.md) section 13) are *tree-lookup* errors and are carried unchanged inside `LstError` details; regex `E9290..E9299` (carried inside `LstMatchError`); derivative-engine `E6130..E6159` when a derivative hand-off fails; the IST's `E16001..E16008`, the residue engine's `E16021..E16028`, the Fourier engine's `E16061..E16068` and the other peers' blocks when a peer reply fails. The LST's own errors use the assigned block **`E16071..E16078`**; `E16079..E16080` are **left unused** for later LST extensions (`E16081` and above belong to the Z engine).
 
-> **PENDING CONVENTION**: `LstError` -> `E16071..E16078` has no registry row yet; it must be added to `std-errors-and-exceptions-library.md` when this engine is adopted. **Catalog note**: the forward container states its error band as `E8165..E8176`, which already contains the inverse container's `E8173` and `E8174`; the two bands overlap (18.6).
+> **PENDING CONVENTION**: `LstError` -> `E16071..E16078` has no registry row yet; it must be added to `std-errors-library.md` when this engine is adopted. **Catalog note**: the forward container states its error band as `E8165..E8176`, which already contains the inverse container's `E8173` and `E8174`; the two bands overlap (18.6).
 
 ```vetra
 @error_band("E16071..E16078")

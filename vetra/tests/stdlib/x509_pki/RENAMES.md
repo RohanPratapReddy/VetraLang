@@ -1,10 +1,10 @@
-# Renames in tests/stdlib/x509_pki and std/crypto/x509_pki
+# Renames in tests/stdlib/x509_pki and std/crypto/secure_transport
 
 File and folder names carry no digits or hyphens. Code identifiers keep the standard spelling.
 
 | Document name | File name | Code names |
 | :--- | :--- | :--- |
-| `std-crypto-x509-pki-library.md` module | `x509_pki.vtra`, parts in `x509_pki/` | |
+| `std-crypto-secure-transport-library.md` module | `x509_pki.vtra`, parts in `x509_pki/` | |
 | `X509PkiError` | `errors.vtra` | `X509_E_*` |
 | ASN.1 DER | `der_codec.vtra` | `der_*` |
 | PEM | `pem.vtra` | `pem_*` |

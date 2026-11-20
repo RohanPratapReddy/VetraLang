@@ -662,7 +662,7 @@ $struct: EncodingError {
 | Percent-encoding | `curl_easy_escape` | Boost.URL | `urllib.parse.quote` | `percent-encoding` | `URLEncoder` | `PercentCodec` |
 | Unicode / charsets | `iconv`, `libicu` | `<codecvt>` (deprecated), ICU | `codecs` | `encoding_rs` | `Charset`, `CharsetDecoder` | `UnicodeTranscoder`, `Incremental*` |
 
-Not provided: UTF-7, Python `idna`/`punycode` codecs (networking docs), `pickle`/`marshal` (see the serialization doc), `xdrlib` (removed in Python 3.13), BER/DER ASN.1 (see [`std-crypto-x509-pki-library.md`](../crypto/std-crypto-x509-pki-library.md)), YAML/TOML/XML (file docs).
+Not provided: UTF-7, Python `idna`/`punycode` codecs (networking docs), `pickle`/`marshal` (see the serialization doc), `xdrlib` (removed in Python 3.13), BER/DER ASN.1 (see [`std-crypto-secure-transport-library.md`](../crypto/std-crypto-secure-transport-library.md)), YAML/TOML/XML (file docs).
 
 ---
 

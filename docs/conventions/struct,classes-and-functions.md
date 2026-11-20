@@ -2464,7 +2464,7 @@ $bench: "call_overhead_direct_vs_lambda"(iterations: 1000, warmup: 50) {
 - **Cross-Links**:
   - OOP & RTTI (`$typeid`, `vtable[-1]`): [`oop-and-meta-programming.md`](oop-and-meta-programming.md)
   - Dunder & anti-dunder rules: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)
-  - Generics & templates: [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md)
+  - Generics & templates: [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md)
   - Collections (list/dict/set/queue/hash-table full APIs): [`collections-and-data-structures.md`](collections-and-data-structures.md)
   - State machine rules: [`state-machines.md`](state-machines.md)
   - Error codes and bands: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)

@@ -18,7 +18,7 @@
 | `$std::sys_runtime::main` | `__main__` | entry-module record and the entry guard |
 | `$std::sys_runtime::gc` | `gc` | memory-reclamation control over `$std::memory_resources` |
 
-Dependencies: [`std-hooks-library.md`](std-hooks-library.md) (exit/exception hooks), [`std-memory-resources-library.md`](std-memory-resources-library.md) (arenas, stats), [`std-io-library.md`](std-io-library.md) (`stdin`/`stdout`/`stderr`), [`std-fs-library.md`](std-fs-library.md) (paths), [`std-concurrency-library.md`](std-concurrency-library.md) (switch interval, thread info), [`std-exceptions-library.md`](std-exceptions-library.md).
+Dependencies: [`std-hooks-library.md`](std-hooks-library.md) (exit/exception hooks), [`std-memory-resources-library.md`](std-memory-resources-library.md) (arenas, stats), [`std-io-library.md`](std-io-library.md) (`stdin`/`stdout`/`stderr`), [`std-fs-library.md`](std-fs-library.md) (paths), [`std-concurrency-library.md`](std-concurrency-library.md) (switch interval, thread info), [`std-errors-library.md`](std-errors-library.md).
 
 ## 2. Types
 

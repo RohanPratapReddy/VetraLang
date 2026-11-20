@@ -1,0 +1,45 @@
+$lang: 8;
+# functools.vtra : reduce, partial, compose, lru cache and the itertools index generators of std-higher-order-functions-library section 4 and 5 over closures and generics.
+$import: ./function_errors;
+$fn:"ft_reduce"[T](&[T] s, fn(T, T) -> T f, &T out) -> int64 {
+    $if (s.len == 0) { $ret 14022; }
+    $var: T acc <- s[0]; $var: uint64 i <- 1;
+    $while (i < s.len) { acc <- f(acc, s[i]); i += 1; }
+    *out <- acc;
+    $ret 0;
+}
+# partial application of the first argument
+$fn:"ft_partial_call"[A, B, R](fn(A, B) -> R f, A first, B second) -> R { $ret f(first, second); }
+$fn:"ft_compose_call"[A, B, C](fn(A) -> B f, fn(B) -> C g, A x) -> C { $ret g(f(x)); }
+# lru cache of 8 int64 entries; ages count calls, the least recently used entry is replaced
+$struct: LruCache { Arr[int64:8] key; Arr[int64:8] val; Arr[int64:8] stamp; int64 used; int64 clock; int64 hits; int64 misses; }
+$fn:"ft_lru_init"(&LruCache c) { c.used <- 0; c.clock <- 0; c.hits <- 0; c.misses <- 0; $ret; }
+$fn:"ft_lru_call"(&LruCache c, int64 k, fn(int64) -> int64 f) -> int64 {
+    $var: int64 i <- 0; $var: int64 victim <- 0; $var: int64 v <- 0;
+    c.clock += 1;
+    $while (i < c.used) {
+        $if (c.key[i as uint64] == k) { c.stamp[i as uint64] <- c.clock; c.hits += 1; $ret c.val[i as uint64]; }
+        $if (c.stamp[i as uint64] < c.stamp[victim as uint64]) { victim <- i; }
+        i += 1;
+    }
+    c.misses += 1;
+    v <- f(k);
+    $if (c.used < 8) { victim <- c.used; c.used += 1; }
+    c.key[victim as uint64] <- k; c.val[victim as uint64] <- v; c.stamp[victim as uint64] <- c.clock;
+    $ret v;
+}
+# itertools.combinations: next index combination of k out of n in lexicographic order; returns 0 when idx was the last
+$fn:"ft_next_combination"(&[uint64] idx, uint64 n) -> int64 {
+    $var: uint64 k <- idx.len; $var: uint64 i <- k;
+    $if (k > n) { $ret 0; }
+    $while (i > 0) {
+        i -= 1;
+        $if (idx[i] < n - k + i) {
+            idx[i] += 1;
+            $var: uint64 j <- i + 1;
+            $while (j < k) { idx[j] <- idx[j - 1] + 1; j += 1; }
+            $ret 1;
+        }
+    }
+    $ret 0;
+}

@@ -288,4 +288,4 @@ Each row starts from the file of Section 8 and applies one change; the **first f
 
 # 11. Cross-Links
 
-[`2-cryptographic-design.md`](2-cryptographic-design.md) · [`3-container-format.md`](3-container-format.md) · [`10-conformance-failure-modes-and-pending.md`](10-conformance-failure-modes-and-pending.md) · [`../../std/crypto/std-crypto-dh-ecc-library.md`](../../std/crypto/std-crypto-dh-ecc-library.md) · [`../../std/crypto/std-crypto-symmetric-library.md`](../../std/crypto/std-crypto-symmetric-library.md)
+[`2-cryptographic-design.md`](2-cryptographic-design.md) · [`3-container-format.md`](3-container-format.md) · [`10-conformance-failure-modes-and-pending.md`](10-conformance-failure-modes-and-pending.md) · [`../../std/crypto/std-crypto-primitives-library.md`](../../std/crypto/std-crypto-primitives-library.md) · [`../../std/crypto/std-crypto-primitives-library.md`](../../std/crypto/std-crypto-primitives-library.md)

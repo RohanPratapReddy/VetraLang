@@ -5,7 +5,7 @@
 
 ## 1. Purpose and dependencies
 
-Averages, spread, quantiles, correlation, regression, kernel density and a normal distribution class. Depends on `std-numerics-library.md` (`Rational`, `Complex`, random engines for `kde_random` and `samples`), `std-math-library.md` (`sqrt`, `exp`, `erf`, integer helpers), `std-algo-library.md` (sort, select), `std-iterators-and-algorithms-library.md`, `std-collections-library.md` (`Counter`-style tally for `mode`).
+Averages, spread, quantiles, correlation, regression, kernel density and a normal distribution class. Depends on `std-numerics-library.md` (`Rational`, `Complex`, random engines for `kde_random` and `samples`), `std-math-library.md` (`sqrt`, `exp`, `erf`, integer helpers), `std-algorithms-library.md` (sort, select), `std-iterators-and-algorithms-library.md`, `std-collections-library.md` (`Counter`-style tally for `mode`).
 
 ## 2. Python-to-Vetra mapping
 

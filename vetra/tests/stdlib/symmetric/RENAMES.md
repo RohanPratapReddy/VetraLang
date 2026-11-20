@@ -1,10 +1,10 @@
-# Renames in tests/stdlib/symmetric and std/crypto/symmetric
+# Renames in tests/stdlib/symmetric and std/crypto/primitives
 
 File and folder names carry no digits or hyphens. Code identifiers keep the algorithm spelling.
 
 | Document name | File name | Code names |
 | :--- | :--- | :--- |
-| `std-crypto-symmetric-library.md` module | `symmetric.vtra`, parts in `symmetric/` | |
+| `std-crypto-primitives-library.md` module | `symmetric.vtra`, parts in `symmetric/` | |
 | ChaCha20, XChaCha20, HChaCha20, Salsa20, XSalsa20 | `chacha.vtra` | `chacha20_xor`, `hchacha20`, `xchacha20_xor`, `salsa20_xor`, `hsalsa20`, `xsalsa20_xor` |
 | Poly1305 | `poly_mac.vtra` | `poly1305_*`, `Poly1305` |
 | AES block cipher | `aes.vtra` | `aes_*`, `AesKey` |

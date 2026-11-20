@@ -45,7 +45,7 @@
 
 Lane-type naming: `{i|u|f}{bits}x{lanes}` and `bf16xN`/`f16xN` for half precision. Supported lane element types: `i8 i16 i32 i64 u8 u16 u32 u64 f16 bf16 f32 f64` (and `i128`/`u128` only via the scalable/`$std::arch` path). Lane count always equals `register_bits / element_bits`; there is no implicit padding.
 
-Memory tiers: vector registers live in `$vmem.$tier0_cache`-class storage (architectural registers/L1); loads/stores address `$tier2_dram` buffers; GPU-resident data is not vector-register accessible from CPU code (GPU kernels use the accelerator docs, [`std-ml-library`](../ml-dl/std-ml-library.md)).
+Memory tiers: vector registers live in `$vmem.$tier0_cache`-class storage (architectural registers/L1); loads/stores address `$tier2_dram` buffers; GPU-resident data is not vector-register accessible from CPU code (GPU kernels use the accelerator docs, [`std-machine-learning-library`](../ml-dl/std-machine-learning-library.md)).
 
 ---
 

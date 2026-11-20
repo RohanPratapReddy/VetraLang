@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : gate of the data_utilities modules (operator_funcs, heap_bisect, pretty_print, uuid_ids): a few known answer cases each.
+# run.sh : gate of the data_utilities modules (operator_funcs, heap_bisect, pretty_print, identifiers): a few known answer cases each.
 # Builds the bootstrap compiler unless BOOT_COMPILER is set, then runs tests/tools/vtest.sh on this folder with the build script beside it.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)

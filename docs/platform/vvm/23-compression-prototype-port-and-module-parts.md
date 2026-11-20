@@ -57,7 +57,7 @@ Existing code that becomes part of the module (folders as of this specification;
 | `.../vpi.vtra`, `INTERFACES.md`, `GAPS.md` | `vpi.vtra`, `INTERFACES.md`, `GAPS.md` of the compression module | |
 | `vetra/std/core/compress/` `checksum`, `bitio`, `range_coder`, `huffman`, `lz_four`, `zstd_decoder`, `zstd_encoder`, `vlz_decoder`, `vlz_reference_encoder`, `vlz_dictionary`, `errors` | `codecs` core set (rule 2 of document 16); `std/core/compress` re-exports | `rans` and the frame are new |
 | `vetra/std/core/mem/tiers.vtra` (`CompressedStoreHook`, `MemCompress_check`, `MemCompress_register`) | the registration hook of the allocator side; `MemCompress_register` begins to answer success when the engine registers a backend; hook `kind` values `1 .. 9` map to codec ids by a table in `registry` | `MEM_E_POLICY_VIOLATION` (`13972`) stays an alias of `E8345` |
-| `vetra/std/ml_dl/quantization_compression/` (int8 and int4 codes, nibble packing, fp8, fp4, nf4 code books) | stays the user-level library; shares the formulas of [19](19-compression-llm-weights-kv-and-neural-codec.md) Sections 3 and 4 through the engine's `llm_weights` part | one implementation per formula |
+| `vetra/std/ml_dl/deep_learning/` (int8 and int4 codes, nibble packing, fp8, fp4, nf4 code books) | stays the user-level library; shares the formulas of [19](19-compression-llm-weights-kv-and-neural-codec.md) Sections 3 and 4 through the engine's `llm_weights` part | one implementation per formula |
 
 # 4. Parts of `platform/vvm/compression`
 

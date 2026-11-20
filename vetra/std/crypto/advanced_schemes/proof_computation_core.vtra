@@ -1,0 +1,76 @@
+$lang: 1;
+# core.vtra : pure logic and tables of the zk_mpc_fhe module (doc: prime field, Shamir, additive shares, Beaver, parameter checks); see INTERFACES.md.
+$import: ./proof_computation_errors;
+
+# prime field arithmetic over p = 2^31 - 1 (products fit in 64 bits), Shamir sharing, additive sharing, Beaver multiplication, parameter checks (doc 3.4, 4.4, 4.5, 5).
+# The curve and lattice schemes need 256 bit and wider arithmetic and are stubs.
+$const: uint64 ZK_P31 <- 2147483647;
+$fn:"zk_mulmod"(uint64 a, uint64 b) -> uint64 { $ret ((a % ZK_P31) * (b % ZK_P31)) % ZK_P31; }
+$fn:"zk_powmod"(uint64 b, uint64 e) -> uint64 {
+    $var: uint64 r <- 1; $var: uint64 x <- b % ZK_P31; $var: uint64 k <- e;
+    $while (k > 0) { $if (k % 2 == 1) { r <- zk_mulmod(r, x); } x <- zk_mulmod(x, x); k <- k // 2; }
+    $ret r;
+}
+# inverse by Fermat; 0 has no inverse and answers 0
+$fn:"zk_invmod"(uint64 a) -> uint64 { $ret zk_powmod(a, ZK_P31 - 2); }
+# Bulletproof range width must be in {8, 16, 32, 64}
+$fn:"zk_bits_check"(uint64 n) -> int64 {
+    $if (n == 8 || n == 16 || n == 32 || n == 64) { $ret 0; }
+    $ret ERR_ZK_MPC_FHE_INVALID_BIT_WIDTH;
+}
+# range proof statement: value must fit in n bits
+$fn:"zk_range_fits"(uint64 v, uint64 n) -> bool { $if (n >= 64) { $ret true; } $var: uint64 lim <- 1; $var: uint64 i <- 0; $while (i < n) { lim *= 2; i += 1; } $ret v < lim; }
+# threshold t of n parties: 2 <= n <= 65535, 1 <= t <= n
+$fn:"zk_threshold_check"(uint64 t, uint64 n) -> int64 {
+    $if (n < 2 || n > 65535) { $ret ERR_MPC_PARTY_COUNT_INVALID; }
+    $if (t < 1 || t > n) { $ret ERR_MPC_THRESHOLD_INVALID; }
+    $ret 0;
+}
+# polynomial with coefficients c[0] = secret, c[1..t-1] caller random, evaluated at x (Horner)
+$fn:"zk_shamir_eval"(&[uint64] c, uint64 x) -> uint64 {
+    $var: uint64 r <- 0; $var: uint64 i <- c.len;
+    $while (i > 0) { i -= 1; r <- (zk_mulmod(r, x) + (c[i] % ZK_P31)) % ZK_P31; }
+    $ret r;
+}
+# Lagrange interpolation at zero over k points (xs distinct and nonzero); returns the secret
+$fn:"zk_shamir_reconstruct"(&[uint64] xs, &[uint64] ys) -> uint64 {
+    $var: uint64 acc <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 num <- 0; $var: uint64 den <- 0;
+    $while (i < xs.len) {
+        num <- 1; den <- 1; j <- 0;
+        $while (j < xs.len) {
+            $if (j != i) { num <- zk_mulmod(num, xs[j]); den <- zk_mulmod(den, (xs[j] + ZK_P31 - xs[i]) % ZK_P31); }
+            j += 1;
+        }
+        acc <- (acc + zk_mulmod(ys[i], zk_mulmod(num, zk_invmod(den)))) % ZK_P31;
+        i += 1;
+    }
+    $ret acc;
+}
+# additive sharing over Z_2^64 (wrapping): the last share is secret minus the others, so the sum of all shares is the secret
+$fn:"zk_additive_last"(uint64 secret, &[uint64] others) -> uint64 {
+    $var: uint64 s <- 0; $var: uint64 i <- 0;
+    $while (i < others.len) { s <- s + others[i]; i += 1; }
+    $ret secret - s;
+}
+$fn:"zk_additive_sum"(&[uint64] shares) -> uint64 {
+    $var: uint64 s <- 0; $var: uint64 i <- 0;
+    $while (i < shares.len) { s <- s + shares[i]; i += 1; }
+    $ret s;
+}
+# Beaver multiplication share of party p: z_p = c_p + d*b_p + e*a_p (+ d*e for party 0), with d = x - a and e = y - b opened
+$fn:"zk_beaver_share"(uint64 party, uint64 d, uint64 e, uint64 a_p, uint64 b_p, uint64 c_p) -> uint64 {
+    $var: uint64 z <- c_p + d * b_p + e * a_p;
+    $if (party == 0) { z <- z + d * e; }
+    $ret z;
+}
+# Paillier and RLWE parameter floors: modulus at least 2048 bits, ring dimension a power of two from 1024 to 32768
+$fn:"zk_paillier_check"(uint64 modulus_bits) -> int64 { $if (modulus_bits < 2048) { $ret ERR_FHE_PARAMS_INSECURE; } $ret 0; }
+$fn:"zk_ring_dim_check"(uint64 n) -> int64 {
+    $var: uint64 k <- 1024;
+    $while (k <= 32768) { $if (k == n) { $ret 0; } k *= 2; }
+    $ret ERR_FHE_PARAMS_INSECURE;
+}
+# CKKS: slot count is half the ring dimension; request must fit
+$fn:"zk_ckks_slots_check"(uint64 n, uint64 wanted) -> int64 { $if (wanted > n // 2) { $ret ERR_FHE_SLOT_COUNT_EXCEEDED; } $ret 0; }
+# multiplicative depth left: each multiplication consumes one level
+$fn:"zk_level_after_mul"(uint64 level, &int64 err) -> uint64 { *err <- 0; $if (level == 0) { *err <- ERR_FHE_LEVEL_EXHAUSTED; $ret 0; } $ret level - 1; }

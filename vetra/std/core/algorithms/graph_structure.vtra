@@ -1,0 +1,114 @@
+$lang: 8;
+# graph_structure.vtra : coloring, bipartite test, triangles and degree metrics, euler degree test (undirected csr stores).
+#   greedy_coloring(n, off, cols, color, used) -> int64       number of colors (smallest id first order); used is a scratch slice of n + 1 entries
+#   bipartite_color(n, off, cols, color, queue) -> int64      0 (color 0/1) or ERR_GALGO_NOT_BIPARTITE
+#   triangle_count(n, off, cols) -> int64                     triangles of a simple undirected store
+#   max_degree(n, off) -> int64    min_degree(n, off) -> int64    degree_sum(n, off) -> int64
+#   density_permille(n, off) -> int64                         1000 * arcs / (n (n-1)) with integer division
+#   euler_odd_count(n, off) -> int64                          vertices of odd degree (0 or 2 allows an euler trail when connected)
+$import: $sc::data_structures;
+$import: ./graph_errors;
+
+$fn:"greedy_coloring"(int64 n, &[int64] off, &[int64] cols, &[int64] color, &[int64] used) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 c <- 0;
+    $var: int64 top <- 0;
+    $while (v < n) { color[v as uint64] <- 0 - 1; v += 1; }
+    v <- 0;
+    $while (v < n) {
+        c <- 0;
+        $while (c <= n) { used[c as uint64] <- 0; c += 1; }
+        k <- off[v as uint64];
+        $while (k < off[(v + 1) as uint64]) {
+            $var: int64 w <- cols[k as uint64];
+            $if (color[w as uint64] >= 0) { used[color[w as uint64] as uint64] <- 1; }
+            k += 1;
+        }
+        c <- 0;
+        $while (used[c as uint64] != 0) { c += 1; }
+        color[v as uint64] <- c;
+        $if (c + 1 > top) { top <- c + 1; }
+        v += 1;
+    }
+    $ret top;
+}
+
+$fn:"bipartite_color"(int64 n, &[int64] off, &[int64] cols, &[int64] color, &[int64] queue) -> int64 {
+    $var: int64 s <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $while (s < n) { color[s as uint64] <- 0 - 1; s += 1; }
+    s <- 0;
+    $while (s < n) {
+        $if (color[s as uint64] < 0) {
+            color[s as uint64] <- 0; queue[0] <- s; head <- 0; tail <- 1;
+            $while (head < tail) {
+                u <- queue[head as uint64]; head += 1;
+                k <- off[u as uint64];
+                $while (k < off[(u + 1) as uint64]) {
+                    $var: int64 w <- cols[k as uint64];
+                    $if (color[w as uint64] < 0) { color[w as uint64] <- 1 - color[u as uint64]; queue[tail as uint64] <- w; tail += 1; }
+                    $else $if (color[w as uint64] == color[u as uint64]) { $ret ERR_GALGO_NOT_BIPARTITE; }
+                    k += 1;
+                }
+            }
+        }
+        s += 1;
+    }
+    $ret GRAPH_OK;
+}
+
+$fn:"triangle_count"(int64 n, &[int64] off, &[int64] cols) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 t <- 0;
+    $while (u < n) {
+        $var: int64 i <- off[u as uint64];
+        $while (i < off[(u + 1) as uint64]) {
+            $var: int64 v <- cols[i as uint64];
+            $if (v > u) {
+                $var: int64 j <- off[v as uint64];
+                $while (j < off[(v + 1) as uint64]) {
+                    $var: int64 x <- cols[j as uint64];
+                    $if (x > v && csr_has_edge(off, cols, u, x)) { t += 1; }
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+        u += 1;
+    }
+    $ret t;
+}
+
+$fn:"max_degree"(int64 n, &[int64] off) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 b <- 0;
+    $while (v < n) { $if (csr_degree(off, v) > b) { b <- csr_degree(off, v); } v += 1; }
+    $ret b;
+}
+
+$fn:"min_degree"(int64 n, &[int64] off) -> int64 {
+    $var: int64 v <- 1;
+    $var: int64 b <- 0;
+    $if (n == 0) { $ret 0; }
+    b <- csr_degree(off, 0);
+    $while (v < n) { $if (csr_degree(off, v) < b) { b <- csr_degree(off, v); } v += 1; }
+    $ret b;
+}
+
+$fn:"degree_sum"(int64 n, &[int64] off) -> int64 { $ret off[n as uint64]; }
+
+$fn:"density_permille"(int64 n, &[int64] off) -> int64 {
+    $if (n < 2) { $ret 0; }
+    $ret off[n as uint64] * 1000 // (n * (n - 1));
+}
+
+$fn:"euler_odd_count"(int64 n, &[int64] off) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 c <- 0;
+    $while (v < n) { $if (csr_degree(off, v) % 2 == 1) { c += 1; } v += 1; }
+    $ret c;
+}

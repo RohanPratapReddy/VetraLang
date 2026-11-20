@@ -1,0 +1,75 @@
+$lang: 1;
+# core.vtra : pure logic and tables of the ssl_tls module (doc: code points, hostname match, config rules); see INTERFACES.md.
+$import: ./transport_errors;
+
+# code point tables (doc 5), hostname matching (RFC 6125), configuration and flood rules (doc 8.3). Floats and sockets are stubs.
+$const: uint64 SSL_TLS_ONE_TWO <- 771;
+$const: uint64 SSL_TLS_ONE_THREE <- 772;
+# cipher suite: 1 known, 0 unknown
+$fn:"ssl_suite_known"(uint64 c) -> bool {
+    $ret (c >= 4865 && c <= 4869) || c == 49195 || c == 49199 || c == 49196 || c == 49200 || c == 52393 || c == 52392 || c == 255 || c == 22016;
+}
+$fn:"ssl_suite_tls13"(uint64 c) -> bool { $ret c >= 4865 && c <= 4869; }
+# key bytes: 16 for 0x1301 0x1304 0x1305 0xc02b 0xc02f, 32 for 0x1302 0x1303 0xc02c 0xc030 chacha, 0 otherwise
+$fn:"ssl_suite_key_len"(uint64 c) -> uint64 {
+    $if (c == 4865 || c == 4868 || c == 4869 || c == 49195 || c == 49199) { $ret 16; }
+    $if (c == 4866 || c == 4867 || c == 49196 || c == 49200 || c == 52393 || c == 52392) { $ret 32; }
+    $ret 0;
+}
+$fn:"ssl_suite_tag_len"(uint64 c) -> uint64 { $if (c == 4869) { $ret 8; } $if (ssl_suite_key_len(c) != 0) { $ret 16; } $ret 0; }
+# default enabled: everything except CCM_8 and the signalling suites are offered by default
+$fn:"ssl_suite_default"(uint64 c) -> bool { $ret ssl_suite_key_len(c) != 0 && c != 4869; }
+# named groups: 23 24 25 29 30 256..260 4588 4587 4589
+$fn:"ssl_group_known"(uint64 g) -> bool { $ret g == 23 || g == 24 || g == 25 || g == 29 || g == 30 || (g >= 256 && g <= 260) || g == 4588 || g == 4587 || g == 4589; }
+$fn:"ssl_group_hybrid"(uint64 g) -> bool { $ret g == 4588 || g == 4587 || g == 4589; }
+$fn:"ssl_sigalg_known"(uint64 s) -> bool { $ret s == 1027 || s == 1283 || s == 1539 || s == 2052 || s == 2053 || s == 2057 || s == 2055 || s == 2056 || s == 1025; }
+# alerts: 1 when the description number is registered
+$fn:"ssl_alert_known"(uint64 a) -> bool {
+    $ret a == 0 || a == 10 || a == 20 || a == 22 || (a >= 40 && a <= 51 && a != 41) || a == 70 || a == 71 || a == 80 || a == 86 || a == 90 || a == 109 || a == 110 || a == 112 || a == 113 || a == 115 || a == 116 || a == 120;
+}
+# close_notify and user_canceled are warnings, every other alert is fatal
+$fn:"ssl_alert_fatal"(uint64 a) -> bool { $ret a != 0 && a != 90; }
+# configuration: check_hostname needs CERT_REQUIRED (verify_mode 2); minimum version must be at least TLS 1.2 unless legacy is granted
+$fn:"ssl_context_check"(uint64 check_hostname, uint64 verify_mode, uint64 min_version, uint64 legacy) -> int64 {
+    $if (check_hostname == 1 && verify_mode != 2) { $ret ERR_SSL_INVALID_CONTEXT; }
+    $if (min_version < SSL_TLS_ONE_TWO && legacy == 0) { $ret ERR_SSL_INVALID_CONTEXT; }
+    $ret 0;
+}
+# more than 8 KeyUpdates inside 60 seconds is a flood
+$fn:"ssl_keyupdate_flood"(uint64 count_in_window) -> bool { $ret count_in_window > 8; }
+$fn:"ssl_lower"(uint64 c) -> uint64 { $if (c >= 'A' && c <= 'Z') { $ret c + 32; } $ret c; }
+# presented identity vs reference: case-insensitive; a wildcard is allowed only as the whole left-most label and covers exactly one label
+$fn:"ssl_hostname_match"(&[uint8] pat, &[uint8] host) -> bool {
+    $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $if (pat.len >= 3 && pat[0] == '*' && pat[1] == '.') {
+        $while (j < host.len && host[j] != '.') { j += 1; }
+        $if (j == 0 || j >= host.len) { $ret false; }
+        $var: &[uint8] rest <- pat[1:pat.len];
+        $var: &[uint8] hr <- host[j:host.len];
+        $if (rest.len != hr.len) { $ret false; }
+        $while (i < rest.len) { $if (ssl_lower(rest[i] as uint64) != ssl_lower(hr[i] as uint64)) { $ret false; } i += 1; }
+        $ret true;
+    }
+    $if (pat.len != host.len) { $ret false; }
+    $while (i < pat.len) { $if (ssl_lower(pat[i] as uint64) != ssl_lower(host[i] as uint64)) { $ret false; } i += 1; }
+    $ret true;
+}
+# TLS record header: type 20..23, legacy version 0x0301..0x0304, length at most 16384 + 256 (ciphertext); returns 0 or ERR_SSL_PROTOCOL_VIOLATION or ERR_TLS_RECORD_OVERFLOW
+$fn:"ssl_record_header_check"(&[uint8] h) -> int64 {
+    $var: uint64 len <- 0;
+    $if (h.len < 5) { $ret ERR_SSL_WANT_READ; }
+    $if (h[0] < 20 || h[0] > 23 || h[1] != 3 || h[2] > 4) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+    len <- (h[3] as uint64) * 256 + (h[4] as uint64);
+    $if (len > 16640) { $ret ERR_TLS_RECORD_OVERFLOW; }
+    $ret 0;
+}
+# client handshake machine (doc 6): 0 start 1 sni_alpn 2 cert_verify 3 established 4 post_hs_auth 5 shutdown; events 0 hello 1 select_done 2 verified 3 reauth 4 reauth_done 5 close
+$fn:"ssl_fsm_next"(uint64 st, uint64 ev) -> uint64 {
+    $if (st == 0 && ev == 0) { $ret 1; }
+    $if (st == 1 && ev == 1) { $ret 2; }
+    $if (st == 2 && ev == 2) { $ret 3; }
+    $if (st == 3 && ev == 3) { $ret 4; }
+    $if (st == 4 && ev == 4) { $ret 3; }
+    $if ((st == 3 || st == 4) && ev == 5) { $ret 5; }
+    $ret 99;
+}

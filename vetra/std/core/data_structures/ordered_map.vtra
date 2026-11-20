@@ -1,0 +1,70 @@
+$lang: 8;
+# ordered_map.vtra : ordered map as two parallel sorted slices (keys, vals) with *n entries; O(log n) search, O(n) update.
+#   om_lower_bound(keys, n, k) -> int64          first index with keys[i] >= k (n when none); also the rank of k
+#   om_find(keys, n, k) -> int64                 index or ERR_TREE_KEY_NOT_FOUND
+#   om_insert(keys, vals, n, k, v) -> int64      0 (inserted or value replaced) or ERR_TREE_CAPACITY_EXCEEDED
+#   om_erase(keys, vals, n, k) -> int64          0 or ERR_TREE_KEY_NOT_FOUND
+#   om_select(n, i) -> int64                     i when i is in range else ERR_TREE_INDEX_OUT_OF_RANGE (the i-th smallest sits at index i)
+#   om_floor(keys, n, k) -> int64                index of the largest key <= k or ERR_TREE_KEY_NOT_FOUND
+#   om_ceiling(keys, n, k) -> int64              index of the smallest key >= k or ERR_TREE_KEY_NOT_FOUND
+#   om_check_sorted(keys, n) -> int64            0 or ERR_TREE_NOT_SORTED
+$import: ./tree_errors;
+
+$fn:"om_lower_bound"(&[int64] keys, int64 n, int64 k) -> int64 {
+    $var: int64 lo <- 0;
+    $var: int64 hi <- n;
+    $while (lo < hi) {
+        $var: int64 mid <- (lo + hi) // 2;
+        $if (keys[mid as uint64] < k) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn:"om_find"(&[int64] keys, int64 n, int64 k) -> int64 {
+    $var: int64 i <- om_lower_bound(keys, n, k);
+    $if (i < n && keys[i as uint64] == k) { $ret i; }
+    $ret ERR_TREE_KEY_NOT_FOUND;
+}
+
+$fn:"om_insert"(&[int64] keys, &[int64] vals, &int64 n, int64 k, int64 v) -> int64 {
+    $var: int64 i <- om_lower_bound(keys, *n, k);
+    $var: int64 j <- 0;
+    $if (i < *n && keys[i as uint64] == k) { vals[i as uint64] <- v; $ret TREE_OK; }
+    $if ((*n as uint64) >= keys.len || (*n as uint64) >= vals.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    j <- *n;
+    $while (j > i) { keys[j as uint64] <- keys[(j - 1) as uint64]; vals[j as uint64] <- vals[(j - 1) as uint64]; j -= 1; }
+    keys[i as uint64] <- k; vals[i as uint64] <- v; *n <- *n + 1;
+    $ret TREE_OK;
+}
+
+$fn:"om_erase"(&[int64] keys, &[int64] vals, &int64 n, int64 k) -> int64 {
+    $var: int64 i <- om_lower_bound(keys, *n, k);
+    $if (i >= *n || keys[i as uint64] != k) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    $while (i + 1 < *n) { keys[i as uint64] <- keys[(i + 1) as uint64]; vals[i as uint64] <- vals[(i + 1) as uint64]; i += 1; }
+    *n <- *n - 1;
+    $ret TREE_OK;
+}
+
+$fn:"om_select"(int64 n, int64 i) -> int64 {
+    $if (i < 0 || i >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $ret i;
+}
+
+$fn:"om_floor"(&[int64] keys, int64 n, int64 k) -> int64 {
+    $var: int64 i <- om_lower_bound(keys, n, k);
+    $if (i < n && keys[i as uint64] == k) { $ret i; }
+    $if (i == 0) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    $ret i - 1;
+}
+
+$fn:"om_ceiling"(&[int64] keys, int64 n, int64 k) -> int64 {
+    $var: int64 i <- om_lower_bound(keys, n, k);
+    $if (i >= n) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    $ret i;
+}
+
+$fn:"om_check_sorted"(&[int64] keys, int64 n) -> int64 {
+    $var: int64 i <- 1;
+    $while (i < n) { $if (keys[i as uint64] < keys[(i - 1) as uint64]) { $ret ERR_TREE_NOT_SORTED; } i += 1; }
+    $ret TREE_OK;
+}

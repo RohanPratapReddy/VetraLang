@@ -1,6 +1,6 @@
 # INTEGRAL TREE CONTAINER — `IntegralTree` (`$std::tree::integral`) : A FROZEN, ASYNC-ACCESSIBLE INTEGRAL-RULE TREE OVER THE ENTIRE `integrals.md` CATALOG
 
-- **NOTE**: New **sub-namespace member** `$std::tree::integral` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo / grad` and adds a **10th tree family: integral-rule trees**.
+- **NOTE**: New **sub-namespace member** `$std::tree::integral` of the **`std-graph-tree`** package ([`std-data-structures-library.md`](../graphs/std-data-structures-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo / grad` and adds a **10th tree family: integral-rule trees**.
 - **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of integration rules and antiderivatives**. Its leaves are **exactly the 3034 entries** of [`integrals.md`](./integrals.md) (2969 table rows + 65 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the symbolic integrator, the quadrature fallback engine, the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../engines/weights-update-and-backpropagation-engine.md)) for potential/energy/action recovery, the `$std::advmath` integration solvers, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
@@ -367,7 +367,7 @@ $stmac: ($name <- "integral_tree_lifecycle_fsm"; $model <- "finite-state-machine
 
 ## 13.2 Error definitions (`E8129..E8140`, extending `E8117..E8128` "Gradient Trees")
 
-> These codes are **proposed**: `E8129..E8140` extend the `E8101..E8128` tree/format range and must be added to `std-errors-and-exceptions-library.md` when this container is adopted.
+> These codes are **proposed**: `E8129..E8140` extend the `E8101..E8128` tree/format range and must be added to `std-errors-library.md` when this container is adopted.
 
 ```vetra
 $struct: IntegRuleNotFound        { u32 code <- 8129u; str error_id <- "E8129"; str head; u8 shape; str message; }

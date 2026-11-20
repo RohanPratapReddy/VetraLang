@@ -1,8 +1,8 @@
 $lang: 6;
 # update.vtra : integer forms of the update subsystem. Reals are Q16 fixed point in int64 (65536 is 1.0); gradients and weights are int64 slices.
 $import: ./errors;
-$import: $sm::dl_core;
-$import: $sm::dl_optimizers_schedules;
+$import: $sm::deep_learning;
+$import: $sm::deep_learning;
 $const: int64 WUBE_Q16_ONE <- 65536;
 $const: int64 WUBE_GRAD_LIMIT <- 140737488355328;
 # floor square root of a uint64
@@ -11,7 +11,7 @@ $fn:"wube_isqrt"(uint64 v) -> uint64 {
     $while (lo < hi) { mid <- (lo + hi + 1) // 2; $if (mid * mid <= v) { lo <- mid; } $else { hi <- mid - 1; } }
     $ret lo;
 }
-# parameter containers exclusive (E6001): only roles accepted by dl_core may carry gradients
+# parameter containers exclusive (E6001): only roles accepted by deep_learning may carry gradients
 $fn:"wube_param_exclusive"(uint64 role_a, uint64 role_b) -> int64 { $if (dlc_grad_exclusive(role_a, role_b) != 0) { $ret ERR_NON_PARAMETRIC_GRAD_CONTAINER; } $ret WUBE_OK; }
 # overflow guard standing in for NaN or Inf in the integer profile: any |g| beyond 2^47 is E6006
 $fn:"wube_grad_check"(&[int64] g) -> int64 {
@@ -55,7 +55,7 @@ $fn:"wube_scaler_update"(&uint64 scale, &uint64 good, uint64 overflow, uint64 gr
 # checkpoint segments for O(sqrt(L)) memory (doc 5.1): segment length and whether a layer is a boundary
 $fn:"wube_ckpt_segment"(uint64 layers) -> uint64 { $var: uint64 s <- wube_isqrt(layers); $if (s == 0) { $ret 1; } $ret s; }
 $fn:"wube_ckpt_boundary"(uint64 layer, uint64 layers) -> bool { $var: uint64 s <- wube_ckpt_segment(layers); $ret layer - (layer // s) * s == 0; }
-# learning rate schedules, Q16: kind 0 constant 1 step 2 linear warmup 3 polynomial 4 one cycle; cosine and others need floats (stub in dl_optimizers_schedules)
+# learning rate schedules, Q16: kind 0 constant 1 step 2 linear warmup 3 polynomial 4 one cycle; cosine and others need floats (stub in deep_learning)
 $fn:"wube_lr"(uint64 kind, uint64 base, uint64 step, uint64 total, uint64 p1, uint64 p2) -> uint64 {
     $if (kind == 0) { $ret base; }
     $if (kind == 1) { $ret opt_step_lr(base, step, p1, p2); }

@@ -1,0 +1,73 @@
+$lang: 1;
+# uuid_generate.vtra : the uuid generators (doc 2.2). Versions one, six, seven and eight take the clock reading and random parts from the caller, so results are deterministic; the *_now forms need the wall clock and the OS entropy source and return the registered errors (GAPS.md).
+# Version five uses sha1 of hash_kdf (import root cr).
+$import: ./uuid_model;
+$import: ./uuid_md5;
+$import: $cr::primitives::hash_sha1;
+$buf[uint8:1024] uuid_name_buf;
+# version three: md5 of the namespace bytes followed by the name (names up to 1008 bytes)
+$fn:"uuid_v_md"(&Uuid ns, &[uint8] name, &Uuid out) -> int64 {
+    $if (name.len > 1008) { $ret UUID_ERR_BAD_LENGTH; }
+    $var: Md5Ctx c;
+    $var: Arr[uint8:16] nb;
+    $var: Arr[uint8:16] dg;
+    uuid_to_bytes(ns, nb[0:16]);
+    md5_init(&c);
+    md5_update(&c, nb[0:16]);
+    md5_update(&c, name);
+    md5_finish(&c, dg[0:16]);
+    $var: Uuid raw <- uuid_nil();
+    uuid_from_bytes(dg[0:16], &raw);
+    $ret uuid_with_version(&raw, 3, out);
+}
+# version five: the first sixteen bytes of sha1 of the namespace bytes and the name
+$fn:"uuid_v_sha"(&Uuid ns, &[uint8] name, &Uuid out) -> int64 {
+    $if (name.len > 1008) { $ret UUID_ERR_BAD_LENGTH; }
+    $var: Arr[uint8:20] dg;
+    $var: Uuid raw <- uuid_nil();
+    $var: uint64 i <- 0;
+    uuid_to_bytes(ns, uuid_name_buf[0:16]);
+    $while (i < name.len) { uuid_name_buf[16 + i] <- name[i]; i += 1; }
+    sha1_digest(uuid_name_buf[0:16 + name.len], dg[0:20]);
+    uuid_from_bytes(dg[0:16], &raw);
+    $ret uuid_with_version(&raw, 5, out);
+}
+# version four from sixteen random bytes supplied by the caller
+$fn:"uuid_v_random_from"(&[uint8] rnd, &Uuid out) -> int64 {
+    $var: Uuid raw <- uuid_nil();
+    $var: int64 s <- uuid_from_bytes(rnd, &raw);
+    $if (s != 0) { $ret s; }
+    $ret uuid_with_version(&raw, 4, out);
+}
+# version one: ts is the count of 100 ns intervals since 1582-10-15 (60 bits), clock_seq 14 bits, node 48 bits
+$fn:"uuid_v_time_from"(uint64 ts, uint64 clock_seq, uint64 node, &Uuid out) -> int64 {
+    $if (ts >= (1 <&s 60) || clock_seq >= (1 <&s 14) || node > 0xFFFFFFFFFFFF) { $ret UUID_ERR_FIELD_RANGE; }
+    out.hi <- ((ts & 0xFFFFFFFF) <&s 32) | (((ts >&s 32) & 0xFFFF) <&s 16) | 0x1000 | ((ts >&s 48) & 0xFFF);
+    out.lo <- 0x8000000000000000 | (clock_seq <&s 48) | node;
+    $ret UUID_OK;
+}
+# version six: the same fields with the time most significant first
+$fn:"uuid_v_time_ordered_from"(uint64 ts, uint64 clock_seq, uint64 node, &Uuid out) -> int64 {
+    $if (ts >= (1 <&s 60) || clock_seq >= (1 <&s 14) || node > 0xFFFFFFFFFFFF) { $ret UUID_ERR_FIELD_RANGE; }
+    out.hi <- ((ts >&s 12) <&s 16) | 0x6000 | (ts & 0xFFF);
+    out.lo <- 0x8000000000000000 | (clock_seq <&s 48) | node;
+    $ret UUID_OK;
+}
+# version seven: 48 bit unix milliseconds, 12 bit rand_a, 62 bit rand_b
+$fn:"uuid_v_unix_ordered_from"(uint64 unix_ms, uint64 rand_a, uint64 rand_b, &Uuid out) -> int64 {
+    $if (unix_ms >= (1 <&s 48)) { $ret UUID_ERR_FIELD_RANGE; }
+    out.hi <- (unix_ms <&s 16) | 0x7000 | (rand_a & 0xFFF);
+    out.lo <- 0x8000000000000000 | (rand_b & 0x3FFFFFFFFFFFFFFF);
+    $ret UUID_OK;
+}
+# version eight: custom fields of 48, 12 and 62 bits (higher bits are dropped)
+$fn:"uuid_v_custom"(uint64 a, uint64 b, uint64 c) -> Uuid {
+    $ret Uuid { hi: ((a & 0xFFFFFFFFFFFF) <&s 16) | 0x8000 | (b & 0xFFF), lo: 0x8000000000000000 | (c & 0x3FFFFFFFFFFFFFFF) };
+}
+# registered not-implemented forms: no clock, no OS entropy, no hardware address here
+$fn:"uuid_v_random"(&Uuid out) -> int64 { $ret UUID_ERR_ENTROPY_UNAVAILABLE; }
+$fn:"uuid_v_time"(&Uuid out) -> int64 { $ret UUID_ERR_CLOCK_UNAVAILABLE; }
+$fn:"uuid_v_time_ordered"(&Uuid out) -> int64 { $ret UUID_ERR_CLOCK_UNAVAILABLE; }
+$fn:"uuid_v_unix_ordered"(&Uuid out) -> int64 { $ret UUID_ERR_CLOCK_UNAVAILABLE; }
+# a fixed node with the multicast bit set (the document's fallback when no hardware address exists)
+$fn:"uuid_get_node"() -> uint64 { $ret 0x010000000000; }

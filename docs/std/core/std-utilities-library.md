@@ -1,10 +1,10 @@
 # GENERAL UTILITIES, VOCABULARY SUM TYPES, CHRONO, FUNCTIONAL & SOURCE LOCATION ($std::util)
 
-- **NOTE**: This specification defines the complete General Utilities Standard Library (`$std::util`), covering `<utility>` (`Pair`, `exchange`, `swap`, `move`, `forward`, `IntegerSequence`, integer comparisons), `<tuple>` (`Tuple`, `tie`, `apply`, `tuple_cat`), vocabulary sum/type-erased types (`<optional>`, `<variant>`, `<any>`, `<expected>`, plus `Either`, `ControlFlow`, `Cow`), `<functional>` (`Function`, `MoveOnlyFunction`, `FunctionRef`, `ReferenceWrapper`, `invoke`, `bind`, `Hash`, functors), `<compare>` / `std::cmp` (`Ordering`, `Reverse`, `min`/`max`/`clamp`), `<typeinfo>` (`TypeInfo`, `TypeId`), `<chrono>` (clocks, durations, time points, calendars, timezones bridging [`std-time-library.md`](std-time-library.md)), and `<source_location>` (`SourceLocation` replacing legacy C file/line macros with safe `$comptime` metadata). For **`$std::dataclasses`, `$std::enum`, `$std::functools`, `$std::itertools`, `$std::contextlib`, `$std::abc`, `$std::copy`, `$std::weakref`, and `$std::inspect`**, see [`std-functional-dataclasses-library.md`](std-functional-dataclasses-library.md).
+- **NOTE**: This specification defines the complete General Utilities Standard Library (`$std::util`), covering `<utility>` (`Pair`, `exchange`, `swap`, `move`, `forward`, `IntegerSequence`, integer comparisons), `<tuple>` (`Tuple`, `tie`, `apply`, `tuple_cat`), vocabulary sum/type-erased types (`<optional>`, `<variant>`, `<any>`, `<expected>`, plus `Either`, `ControlFlow`, `Cow`), `<functional>` (`Function`, `MoveOnlyFunction`, `FunctionRef`, `ReferenceWrapper`, `invoke`, `bind`, `Hash`, functors), `<compare>` / `std::cmp` (`Ordering`, `Reverse`, `min`/`max`/`clamp`), `<typeinfo>` (`TypeInfo`, `TypeId`), `<chrono>` (clocks, durations, time points, calendars, timezones bridging [`std-time-library.md`](std-time-library.md)), and `<source_location>` (`SourceLocation` replacing legacy C file/line macros with safe `$comptime` metadata). For **`$std::dataclasses`, `$std::enum`, `$std::functools`, `$std::itertools`, `$std::contextlib`, `$std::abc`, `$std::copy`, `$std::weakref`, and `$std::inspect`**, see [`std-higher-order-functions-library.md`](std-higher-order-functions-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 - **NOTE (execution classes)**: Every API in this library is `COMPUTE` (pure-local, inline, non-blocking, no scheduler involvement) unless it is explicitly marked otherwise. There is no `SYNC-GATE` and no blocking-looking operation here. Calling a wrapped `$async` function through `Function[Sig]`/`invoke` returns the callee's `$handle[R]` unchanged (the wrapper itself never awaits). Clock reads in Section 4.2 are wait-free `COMPUTE`.
-- **NOTE (ownership of shared vocabulary)**: `Result`, `Option`, `Expected`, `Unexpected`, `SourceLocation`, `BadOptionalAccess`, `BadVariantAccess`, `BadAnyCast`, `BadFunctionCall` and `AnyError` are **defined** in [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md); this library defines the *vocabulary-class* types (`Optional`, `Variant`, `Any`, `Function`, ...) and re-exports/aliases the shared names so that each symbol has exactly one definition site. `Optional[T]` is the C++-flavoured sibling of the language `Option[T]` (lossless conversions both ways, Section 3.1).
+- **NOTE (ownership of shared vocabulary)**: `Result`, `Option`, `Expected`, `Unexpected`, `SourceLocation`, `BadOptionalAccess`, `BadVariantAccess`, `BadAnyCast`, `BadFunctionCall` and `AnyError` are **defined** in [`std-errors-library.md`](std-errors-library.md); this library defines the *vocabulary-class* types (`Optional`, `Variant`, `Any`, `Function`, ...) and re-exports/aliases the shared names so that each symbol has exactly one definition site. `Optional[T]` is the C++-flavoured sibling of the language `Option[T]` (lossless conversions both ways, Section 3.1).
 
 ---
 
@@ -253,7 +253,7 @@ $fn:"make_any"[T](*args) -> Any;
 
 ```vetra
 # 4. Expected[T, E] (<expected> - C++23, interops natively with Result[T, E])
-# Definition site: std-errors-and-exceptions-library.md Section 3 (`$enum: Expected[T, E] { Value(T), Unexpected(E) }`, `$struct: Unexpected[E]`).
+# Definition site: std-errors-library.md Section 3 (`$enum: Expected[T, E] { Value(T), Unexpected(E) }`, `$struct: Unexpected[E]`).
 $use: $std::errors::{Expected, Unexpected};
 $type: Expected <- $std::errors::Expected;                          # re-export, one definition site
 $struct: UnexpectTag   {}
@@ -454,7 +454,7 @@ $fn:"zoned_time_now"(str tz_name) -> Result[$std::time::ZonedDateTime, TimeError
 
 ## 4.3 Compile-Time Source Location (`<source_location>`)
 
-Replaces legacy C preprocessor macros cleanly under `$xxx` rules (`$source_location`). The `SourceLocation` struct is **defined** in [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) Section 2 (fields `file_path`, `line_no`, `col_no`, `function_name`); this library adds the C++-flavoured accessors as a re-export:
+Replaces legacy C preprocessor macros cleanly under `$xxx` rules (`$source_location`). The `SourceLocation` struct is **defined** in [`std-errors-library.md`](std-errors-library.md) Section 2 (fields `file_path`, `line_no`, `col_no`, `function_name`); this library adds the C++-flavoured accessors as a re-export:
 
 ```vetra
 $use: $std::errors::SourceLocation;
@@ -620,7 +620,7 @@ $const: Placeholder[4] _4 <- Placeholder[4] {};
 
 ## 8.2 Error Codes & Edge-Case Semantics
 
-All errors of `$std::util` are the band-mapped enum `UtilError` (band `E14100..E14119`, overflow block `E14100..E14119` of the core-std overflow band `E14000..E14999` (registry Section 8.2) because `E13000..E13999` is exhausted; registry request `R2-C1-01`). The former ordinal ids `ERR_UTIL_001`..`ERR_UTIL_005` are documented aliases (registry Section 8.9). The C++-style exception classes (`BadOptionalAccess`, `BadVariantAccess`, `BadAnyCast`, `BadFunctionCall`) are defined in [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) Section 4 and are what `$throw`-style accessors (`unwrap`, `Optional::value_unchecked_or_throw`) raise; `UtilError` is the `Result`-style form of the same conditions.
+All errors of `$std::util` are the band-mapped enum `UtilError` (band `E14100..E14119`, overflow block `E14100..E14119` of the core-std overflow band `E14000..E14999` (registry Section 8.2) because `E13000..E13999` is exhausted; registry request `R2-C1-01`). The former ordinal ids `ERR_UTIL_001`..`ERR_UTIL_005` are documented aliases (registry Section 8.9). The C++-style exception classes (`BadOptionalAccess`, `BadVariantAccess`, `BadAnyCast`, `BadFunctionCall`) are defined in [`std-errors-library.md`](std-errors-library.md) Section 4 and are what `$throw`-style accessors (`unwrap`, `Optional::value_unchecked_or_throw`) raise; `UtilError` is the `Result`-style form of the same conditions.
 
 ```vetra
 @error_band("E14100..E14119")

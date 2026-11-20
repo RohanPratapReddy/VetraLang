@@ -1,0 +1,42 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:16] h;
+$buf[int64:16] keys;
+$buf[int64:16] vals;
+$buf[int64:32] t;
+$buf[int64:16] p;
+$buf[int64:16] sz;
+$buf[int64:16] hist;
+$buf[int64:16] dep;
+$buf[int64:16] siz;
+$buf[int64:64] tab;
+$buf[int64:260] child;
+$buf[int64:10] cnt;
+$buf[int64:10] term;
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0; $var: int64 out <- 0; $var: int64 hn <- 0; $var: int64 nn <- 0; $var: int64 i <- 0;
+    tk_init();
+    heap_push(h[0:16], &n, 3, 5); heap_push(h[0:16], &n, 3, 2); heap_push(h[0:16], &n, 3, 9); heap_push(h[0:16], &n, 3, 1);
+    heap_pop(h[0:16], &n, 3, &out); tk_i64(out); tk_str(" "); heap_pop(h[0:16], &n, 3, &out); tk_i64(out); tk_str(" ");
+    heap_pop(h[0:16], &n, 3, &out); heap_pop(h[0:16], &n, 3, &out); tk_i64(out); tk_str(" "); tk_i64(heap_pop(h[0:16], &n, 3, &out)); tk_nl();
+    n <- 0; om_insert(keys[0:16], vals[0:16], &n, 30, 3); om_insert(keys[0:16], vals[0:16], &n, 10, 1); om_insert(keys[0:16], vals[0:16], &n, 20, 2); om_insert(keys[0:16], vals[0:16], &n, 20, 7);
+    tk_i64(n); tk_str(" "); tk_i64(om_find(keys[0:16], n, 20)); tk_str(" "); tk_i64(vals[1]); tk_str(" "); tk_i64(om_floor(keys[0:16], n, 25)); tk_str(" "); tk_i64(om_ceiling(keys[0:16], n, 31));
+    tk_str(" "); tk_i64(om_erase(keys[0:16], vals[0:16], &n, 10)); tk_str(" "); tk_i64(n); tk_str(" "); tk_i64(om_lower_bound(keys[0:16], n, 30)); tk_nl();
+    i <- 0; $while (i < 8) { keys[i as uint64] <- (i * 7) % 5 + i; fenwick_add(t[0:32], 8, i, keys[i as uint64]); i += 1; }
+    tk_i64(fenwick_range(t[0:32], 2, 5)); tk_str(" "); tk_i64(fenwick_prefix(t[0:32], 7)); tk_str(" ");
+    i <- 0; $while (i < 32) { t[i as uint64] <- 0; i += 1; }
+    seg_build(t[0:32], 8, keys[0:16]); tk_i64(seg_sum(t[0:32], 8, 2, 5)); tk_str(" "); seg_update(t[0:32], 8, 3, 100); tk_i64(seg_sum(t[0:32], 8, 2, 5)); tk_str(" ");
+    segmin_build(t[0:32], 8, keys[0:16]); tk_i64(seg_min(t[0:32], 8, 2, 7)); tk_str(" ");
+    sparse_build(tab[0:64], 8, keys[0:16]); tk_i64(sparse_min(tab[0:64], 8, 1, 6)); tk_nl();
+    dsu_make(p[0:16], sz[0:16], 6);
+    tk_i64(dsu_union(p[0:16], sz[0:16], hist[0:16], &hn, 0, 1)); tk_i64(dsu_union(p[0:16], sz[0:16], hist[0:16], &hn, 1, 2)); tk_i64(dsu_union(p[0:16], sz[0:16], hist[0:16], &hn, 0, 2));
+    tk_str(" "); tk_i64(dsu_root(p[0:16], 2) == dsu_root(p[0:16], 0)); dsu_rollback(p[0:16], sz[0:16], hist[0:16], &hn); tk_i64(dsu_root(p[0:16], 2) == dsu_root(p[0:16], 0)); tk_nl();
+    trie_init(child[0:260], cnt[0:10], term[0:10], &nn);
+    trie_insert(child[0:260], cnt[0:10], term[0:10], &nn, "cat"); trie_insert(child[0:260], cnt[0:10], term[0:10], &nn, "car"); trie_insert(child[0:260], cnt[0:10], term[0:10], &nn, "dog");
+    tk_i64(nn); tk_str(" "); tk_i64(trie_prefix_count(child[0:260], cnt[0:10], "ca")); tk_check("cat", trie_contains(child[0:260], term[0:10], "cat")); tk_check("ca", !trie_contains(child[0:260], term[0:10], "ca"));
+    tk_i64(trie_insert(child[0:260], cnt[0:10], term[0:10], &nn, "A")); tk_nl();
+    p[0] <- 0 - 1; p[1] <- 0; p[2] <- 0; p[3] <- 1; p[4] <- 1;
+    tk_i64(tree_depths(5, p[0:16], dep[0:16])); subtree_sizes(5, p[0:16], dep[0:16], siz[0:16]); tk_str(" "); tk_i64(siz[0]); tk_i64(siz[1]); tk_str(" "); tk_i64(tree_lca(p[0:16], dep[0:16], 3, 4)); tk_i64(tree_lca(p[0:16], dep[0:16], 3, 2)); tk_i64(tree_height(5, dep[0:16])); tk_nl();
+    $ret tk_finish();
+}
