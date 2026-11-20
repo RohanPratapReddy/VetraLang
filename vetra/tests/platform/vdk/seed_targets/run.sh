@@ -219,7 +219,7 @@ check "sysall counts (linux x86_64 >= 300, freebsd >= 300, macos >= 300, windows
 
 # ---- 10. optional: dictionary rows (reference tables) assembled and compared byte for byte
 if [ -n "$SYSINS" ] && [ -f "$SYSINS/syscalls.csv" ]; then
-    dict() { # os-regex triple arch-regex
+    dict() { # os-regex triple arch-regex [assembler preamble]
         awk -v os="$1" -v arch="$3" '
             function csv(line, out,  i, c, q, f, n) { n = 0; f = ""; q = 0
                 for (i = 1; i <= length(line); i++) { c = substr(line, i, 1)
@@ -233,7 +233,7 @@ if [ -n "$SYSINS" ] && [ -f "$SYSINS/syscalls.csv" ]; then
         total=0; badn=0
         while IFS="$(printf '\t')" read -r hex text; do
             total=$((total + 1))
-            printf '.intel_syntax noprefix\n.text\n' > "$W/d.s"; printf '%s\n' "$text" | tr ';' '\n' >> "$W/d.s"
+            printf '%s\n.text\n' "${4:-.intel_syntax noprefix}" > "$W/d.s"; printf '%s\n' "$text" | tr ';' '\n' >> "$W/d.s"
             clang --target="$2" -c -x assembler "$W/d.s" -o "$W/d.o" 2>/dev/null || { badn=$((badn + 1)); continue; }
             dump_text "$W/d.o" "$W/d.bin" || { badn=$((badn + 1)); continue; }
             got=$(od -An -v -tx1 "$W/d.bin" | tr -d ' \n')
@@ -246,9 +246,193 @@ if [ -n "$SYSINS" ] && [ -f "$SYSINS/syscalls.csv" ]; then
     check "dictionary rows linux x86_64 (<= 10% not assembleable standalone)"  dict '^Linux$' x86_64-unknown-linux-gnu '^x86_64$'
     check "dictionary rows macOS x86_64" dict '^macOS$' x86_64-apple-macos '^x86_64$'
     check "dictionary rows windows x86_64" dict '^Windows$' x86_64-pc-windows-msvc '^x86_64$'
+    check "dictionary rows linux aarch64" dict '^Linux$' aarch64-unknown-linux-gnu '^ARM_64$' '.arch armv8-a'
+    check "dictionary rows macOS arm64" dict '^macOS$' arm64-apple-macos '^ARM_64$' '.arch armv8-a'
+    check "dictionary rows FreeBSD arm64" dict '^FreeBSD$' aarch64-unknown-freebsd '^ARM_64$' '.arch armv8-a'
+    check "dictionary rows linux arm32" dict '^Linux$' armv7-unknown-linux-gnueabihf '^ARM_32$' '.syntax unified'
 else
     echo "NOTE: no reference tables given (SYSINS_DIR or VT_SYSINS_DIR): byte-for-byte dictionary check skipped"
 fi
+
+# ---- 11. ARM family (aarch64: 8 kits, arm32: 3 kits, thumb windows): assembled for their triples, structure, golden bytes and container templates; nothing executes here
+ARMKITS="aarch64/linux aarch64/android aarch64/freebsd aarch64/netbsd aarch64/openbsd aarch64/macos aarch64/ios aarch64/windows arm32/linux arm32/android arm32/freebsd thumb/windows"
+atriple() {
+    case "$1" in
+        aarch64/linux) echo aarch64-unknown-linux-gnu ;; aarch64/android) echo aarch64-unknown-linux-android ;;
+        aarch64/freebsd) echo aarch64-unknown-freebsd ;; aarch64/netbsd) echo aarch64-unknown-netbsd ;;
+        aarch64/openbsd) echo aarch64-unknown-openbsd ;; aarch64/macos) echo arm64-apple-macos ;;
+        aarch64/ios) echo arm64-apple-ios ;; aarch64/windows) echo aarch64-pc-windows-msvc ;;
+        arm32/linux) echo armv7-unknown-linux-gnueabihf ;; arm32/android) echo armv7-unknown-linux-androideabi ;;
+        arm32/freebsd) echo armv7-unknown-freebsd ;; thumb/windows) echo thumbv7-pc-windows-msvc ;;
+    esac
+}
+aasm() { # kit unit outfile
+    clang --target="$(atriple "$1")" -c -x assembler -I"$T" -I"$T/$1" "$T/$1/$2.s" -o "$3"
+}
+for k in $ARMKITS; do
+    mkdir -p "$W/$k"
+    [ -f "$T/$k/README.md" ] || bad "missing $k/README.md"
+    [ -f "$T/$k/sysall.inc" ] || bad "missing $k/sysall.inc"
+    for u in $UNITS; do
+        [ -f "$T/$k/$u.s" ] || { bad "missing $k/$u.s"; continue; }
+        check "assemble $k/$u" aasm "$k" "$u" "$W/$k/$u.o"
+    done
+    check "symbol closure $k" closure "$k"
+done
+
+# machine types and object formats
+machine() { llvm-readobj --file-headers "$1" 2>/dev/null | grep -q "$2"; }
+for k in aarch64/linux aarch64/android aarch64/freebsd aarch64/netbsd aarch64/openbsd; do check "$k object is ELF64 AArch64" machine "$W/$k/start.o" EM_AARCH64; done
+for k in arm32/linux arm32/android arm32/freebsd; do check "$k object is ELF32 ARM" machine "$W/$k/start.o" EM_ARM; done
+check "aarch64/windows object is COFF ARM64" machine "$W/aarch64/windows/start.o" IMAGE_FILE_MACHINE_ARM64
+check "thumb/windows object is COFF ARMNT" machine "$W/thumb/windows/start.o" IMAGE_FILE_MACHINE_ARMNT
+check "aarch64 macos and ios objects are Mach-O arm64" sh -c "llvm-readobj --file-headers '$W/aarch64/macos/start.o' '$W/aarch64/ios/start.o' | grep -c 'Format: Mach-O arm64' | grep -q 2"
+check "aarch64/windows has .text .pdata .xdata .vtwapi and unwind data for the API frames" sh -c "
+    for s in .text .pdata .xdata .vtwapi; do llvm-readobj --sections '$W/aarch64/windows/start.o' '$W/aarch64/windows/syscalls.o' | grep -q \"Name: \$s \" || { echo missing \$s; exit 1; }; done
+    [ \$(llvm-readobj --unwind '$W/aarch64/windows/syscalls.o' 2>/dev/null | grep -c 'Function:') -ge 20 ]"
+check "thumb/windows code is Thumb-2 (32-bit encodings in vt_sys_write)" sh -c "llvm-objdump -d --disassemble-symbols=vt_sys_write '$W/thumb/windows/syscalls.o' | grep -q 'push\\|movw\\|ldr'"
+check "openbsd aarch64 records pinned syscall sites and bti landing pads" sh -c "llvm-readobj --sections '$W/aarch64/openbsd/syscalls.o' | grep -q '.openbsd.syscalls' && llvm-objdump -d '$W/aarch64/openbsd/syscalls.o' | grep -q 'bti'"
+check "bsd and android kits carry their ABI notes" sh -c "
+    llvm-readobj --sections '$W/aarch64/freebsd/start.o' | grep -q '.note.tag' &&
+    llvm-readobj --sections '$W/aarch64/netbsd/start.o' | grep -q '.note.netbsd.ident' &&
+    llvm-readobj --sections '$W/aarch64/openbsd/start.o' | grep -q '.note.openbsd.ident' &&
+    llvm-readobj --sections '$W/aarch64/android/start.o' | grep -q '.note.android.ident' &&
+    llvm-readobj --sections '$W/arm32/freebsd/start.o' | grep -q '.note.tag' &&
+    llvm-readobj --sections '$W/arm32/android/start.o' | grep -q '.note.android.ident'"
+check "syscall gates: svc #0 (linux, bsd), svc #0x80 and x16 (apple), x17 (netbsd), r7 (arm32)" sh -c "
+    llvm-objdump -d '$W/aarch64/linux/syscalls.o' | grep -q 'svc.*#0$' &&
+    llvm-objdump -d '$W/aarch64/macos/syscalls.o' | grep -q 'svc.*#0x80' &&
+    llvm-objdump -d '$W/aarch64/ios/syscalls.o' | grep -q 'mov.*x16' &&
+    llvm-objdump -d '$W/aarch64/netbsd/syscalls.o' | grep -q 'mov.*x17' &&
+    llvm-objdump -d '$W/aarch64/freebsd/syscalls.o' | grep -q 'mov.*x8,' &&
+    llvm-objdump -d '$W/arm32/linux/syscalls.o' | grep -q 'movw.*r7' &&
+    llvm-objdump -d '$W/arm32/freebsd/syscalls.o' | grep -q 'svc'"
+check "the platform register x18 is untouched outside the Windows kit" sh -c "
+    for k in linux android freebsd netbsd openbsd macos ios; do for o in '$W/aarch64/'\$k/*.o; do llvm-objdump -d \$o | grep -E '[^a-z0-9]x18[^0-9]|[^a-z0-9]w18[^0-9]' && exit 1; done; done; exit 0"
+check "aarch64 atomics use exclusive pairs and barriers" sh -c "llvm-objdump -d '$W/aarch64/linux/atomics.o' | grep -q ldaxp && llvm-objdump -d '$W/aarch64/linux/atomics.o' | grep -q 'dmb'"
+check "arm32 atomics use ldrex / ldrexd and dmb" sh -c "llvm-objdump -d '$W/arm32/linux/atomics.o' | grep -q ldrexd && llvm-objdump -d '$W/arm32/linux/atomics.o' | grep -q 'dmb'"
+check "thumb atomics assemble to Thumb-2 exclusives" sh -c "llvm-objdump -d '$W/thumb/windows/atomics.o' | grep -q 'ldrexd'"
+check "jit units flush the instruction cache (dc cvau / ic ivau, cacheflush, sysarch, FlushInstructionCache)" sh -c "
+    llvm-objdump -d '$W/aarch64/linux/jit.o' | grep -q 'ic.*ivau' && llvm-objdump -d '$W/aarch64/linux/jit.o' | grep -q 'dc.*cvau' &&
+    llvm-objdump -d '$W/arm32/linux/jit.o' | grep -q 'movt.*r7' && llvm-objdump -d '$W/arm32/freebsd/jit.o' | grep -q 'movw.*r7' &&
+    llvm-objdump -d '$W/aarch64/windows/jit.o' | grep -q 'blr' && llvm-objdump -d '$W/thumb/windows/jit.o' | grep -q 'blx'"
+
+# golden instruction bytes (llvm-mc assembly of the expected text, compared with known encodings and with the first bytes of the kit objects)
+asyntax() { case "$1" in armv7*|thumb*) echo .syntax unified ;; *) echo .text ;; esac; }
+agolden() { # triple "asm text" expected-hex
+    printf '%s\n.text\n%s\n' "$(asyntax "$1")" "$2" > "$W/g.s"
+    clang --target="$1" -c -x assembler "$W/g.s" -o "$W/g.o" || return 1
+    dump_text "$W/g.o" "$W/g.bin" || return 1
+    got=$(od -An -v -tx1 "$W/g.bin" | tr -d ' \n')
+    [ "$got" = "$3" ] || { echo "$1: '$2' -> $got, expected $3"; return 1; }
+}
+prefix_is() { # kit unit "asm text" : the first bytes of the unit's code equal the assembly of text
+    tr=$(atriple "$1")
+    printf '%s\n.text\n%s\n' "$(asyntax "$tr")" "$3" > "$W/g.s"
+    clang --target="$tr" -c -x assembler "$W/g.s" -o "$W/g.o" || return 1
+    dump_text "$W/g.o" "$W/g.bin" || return 1
+    dump_text "$W/$1/$2.o" "$W/g2.bin" || return 1
+    n=$(wc -c < "$W/g.bin")
+    [ "$(od -An -v -tx1 "$W/g.bin" | tr -d ' \n')" = "$(head -c "$n" "$W/g2.bin" | od -An -v -tx1 | tr -d ' \n')" ] || { echo "$1/$2 does not start with: $3"; return 1; }
+}
+A64T=aarch64-unknown-linux-gnu; A32T=armv7-unknown-linux-gnueabihf
+check "gold aarch64 write sequence (svc #0)"       agolden $A64T "mov x8, #4
+mov x0, #1
+mov x2, #5
+svc #0" 880080d2200080d2a20080d2010000d4
+check "gold aarch64 apple gate (svc #0x80)"        agolden arm64-apple-macos "svc #0x80" 011000d4
+check "gold aarch64 BSD carry fold"                agolden aarch64-unknown-freebsd "b.cc 1f
+neg x0, x0
+1: ret" 43000054e00300cbc0035fd6
+check "gold aarch64 ret / dmb ish / isb / yield"   agolden $A64T "ret
+dmb ish
+isb
+yield" c0035fd6bf3b03d5df3f03d53f2003d5
+check "gold aarch64 tpidr_el0 read and write"      agolden $A64T "mrs x0, tpidr_el0
+msr tpidr_el0, x0" 40d03bd540d01bd5
+check "gold aarch64 cache maintenance (ic ivau, dc cvau, ldaxp)" agolden $A64T "ic ivau, x7
+dc cvau, x7
+ldaxp x6, x7, [x0]" 27750bd5277b0bd5069c7fc8
+check "gold windows aarch64 NT stub svc #0xf"      agolden aarch64-pc-windows-msvc "svc #0xf
+ret" e10100d4c0035fd6
+check "gold arm32 linux write sequence (svc #0)"   agolden $A32T "mov r7, #4
+mov r0, #1
+mov r2, #5
+svc #0" 0470a0e30100a0e30520a0e3000000ef
+check "gold arm32 bx lr / dmb ish / movw"          agolden $A32T "bx lr
+dmb ish
+movw r7, #4" 1eff2fe15bf07ff5047000e3
+check "gold arm32 TPIDRURW read and write"         agolden $A32T "mcr p15, 0, r0, c13, c0, 2
+mrc p15, 0, r0, c13, c0, 2" 500f0dee500f1dee
+check "gold thumb movs / bx / dmb / svc"           agolden thumbv7-pc-windows-msvc "movs r0, #42
+bx lr
+dmb ish
+svc #0" 2a207047bff35b8f00df
+check "kit aarch64/linux read = mov x8, #63; svc #0; ret"   prefix_is aarch64/linux syscalls "mov x8, #63
+svc #0
+ret"
+check "kit aarch64/macos read = mov x16, #3; svc #0x80; carry fold" prefix_is aarch64/macos syscalls "mov x16, #3
+svc #0x80
+b.cc 1f
+neg x0, x0
+1: ret"
+check "kit aarch64/netbsd read = mov x17, #3; svc #0; carry fold"   prefix_is aarch64/netbsd syscalls "mov x17, #3
+svc #0
+b.cc 1f
+neg x0, x0
+1: ret"
+check "kit aarch64/freebsd read = mov x8, #3; svc #0; carry fold"   prefix_is aarch64/freebsd syscalls "mov x8, #3
+svc #0
+b.cc 1f
+neg x0, x0
+1: ret"
+check "kit arm32/linux read = mov ip, r7; movw r7, #3; svc #0; mov r7, ip; bx lr" prefix_is arm32/linux syscalls "mov ip, r7
+movw r7, #3
+svc #0
+mov r7, ip
+bx lr"
+check "kit arm32/freebsd read = ... svc #0 ... rsbcs r0, r0, #0; bx lr" prefix_is arm32/freebsd syscalls "mov ip, r7
+movw r7, #3
+svc #0
+mov r7, ip
+rsbcs r0, r0, #0
+bx lr"
+
+# system call tables of the ARM kits
+check "linux aarch64 core syscalls mapped"   nrcheck aarch64/linux sysmap_linux_aarch64.inc
+check "freebsd aarch64 core syscalls mapped" nrcheck aarch64/freebsd sysmap_freebsd_aarch64.inc
+check "netbsd aarch64 core syscalls mapped"  nrcheck aarch64/netbsd sysmap_netbsd_aarch64.inc
+check "openbsd aarch64 core syscalls mapped" nrcheck aarch64/openbsd sysmap_openbsd_aarch64.inc
+check "macos aarch64 core syscalls mapped"   nrcheck aarch64/macos sysmap_macos_aarch64.inc
+check "linux arm32 core syscalls mapped"     nrcheck arm32/linux sysmap_linux_arm32.inc
+check "freebsd arm32 core syscalls mapped"   nrcheck arm32/freebsd sysmap_freebsd_arm32.inc
+check "sysall counts (aarch64 linux >= 250, freebsd >= 300, macos >= 300; arm32 linux >= 300, freebsd >= 300)" sh -c "
+    [ \$(grep -c '^.set SYS_' '$T/aarch64/linux/sysall.inc') -ge 250 ] && [ \$(grep -c '^.set SYS_' '$T/aarch64/freebsd/sysall.inc') -ge 300 ] &&
+    [ \$(grep -c '^.set SYS_' '$T/aarch64/macos/sysall.inc') -ge 300 ] && [ \$(grep -c '^.set SYS_' '$T/arm32/linux/sysall.inc') -ge 300 ] &&
+    [ \$(grep -c '^.set SYS_' '$T/arm32/freebsd/sysall.inc') -ge 300 ]"
+
+# container templates: the bytes of every template in the ARM header objects, parsed with the LLVM object tools
+tmpl() { # kit section symbol size out : extract one template from the kit's header object
+    obj=$W/$1/header.o
+    llvm-objcopy --dump-section="$2=$5.sec" "$obj" "$W/ignore.o" || return 1
+    base=$(llvm-nm "$obj" | awk '$3=="vt_tmpl_elf64" {print $1}')
+    v=$(llvm-nm "$obj" | awk -v s="$3" '$3==s {print $1}')
+    [ -n "$base" ] && [ -n "$v" ] || return 1
+    tail -c +$(( 0x$v - 0x$base + 1 )) "$5.sec" | head -c "$4" > "$5"
+}
+tmpl aarch64/linux .rodata vt_tmpl_elf64 4096 "$W/t_elf64" && tmpl arm32/linux .rodata vt_tmpl_elf32 4096 "$W/t_elf32" &&
+tmpl aarch64/windows .rdata vt_tmpl_pe64 512 "$W/t_pe64" && tmpl thumb/windows .rdata vt_tmpl_pe32 512 "$W/t_pe32" &&
+tmpl aarch64/macos __TEXT,__const vt_tmpl_macho64 16384 "$W/t_macho" && ok || bad "extract the container templates from the ARM header objects"
+check "ELF64 template is AArch64, 64-bit, executable, two program headers" sh -c "llvm-readobj --file-headers '$W/t_elf64' | grep -q 'Machine: EM_AARCH64' && llvm-readobj --file-headers '$W/t_elf64' | grep -q 'Class: 64-bit' && llvm-readobj --file-headers '$W/t_elf64' | grep -q 'ProgramHeaderCount: 2'"
+check "ELF32 template is ARM EABI5, 32-bit" sh -c "llvm-readobj --file-headers '$W/t_elf32' | grep -q 'Machine: EM_ARM' && llvm-readobj --file-headers '$W/t_elf32' | grep -q 'Class: 32-bit' && llvm-readobj --file-headers '$W/t_elf32' | grep -q '0x5000000'"
+check "PE32+ template is ARM64, subsystem console, three sections" sh -c "llvm-readobj --file-headers '$W/t_pe64' | grep -q 'IMAGE_FILE_MACHINE_ARM64' && llvm-readobj --file-headers '$W/t_pe64' | grep -q 'Magic: 0x20B' && llvm-readobj --file-headers '$W/t_pe64' | grep -q 'SectionCount: 3'"
+check "PE32 template is ARMNT (Thumb-2), PE32 magic" sh -c "llvm-readobj --file-headers '$W/t_pe32' | grep -q 'IMAGE_FILE_MACHINE_ARMNT' && llvm-readobj --file-headers '$W/t_pe32' | grep -q 'Magic: 0x10B'"
+check "Mach-O template is arm64 with three segments and LC_UNIXTHREAD ARM_THREAD_STATE64" sh -c "
+    llvm-objdump --macho --private-headers '$W/t_macho' | grep -q 'ARM64' && [ \$(llvm-objdump --macho --private-headers '$W/t_macho' | grep -c 'LC_SEGMENT_64') = 3 ] &&
+    llvm-objdump --macho --private-headers '$W/t_macho' | grep -q 'LC_UNIXTHREAD' && llvm-objdump --macho --private-headers '$W/t_macho' | grep -q 'ARM_THREAD_STATE64'"
+check "container writers export layout, build and import routines on every ARM kit" sh -c "
+    for k in $ARMKITS; do llvm-nm -g --defined-only '$W/'\$k/header.o | grep -q ' T vt_hdr_build\$' || { echo \$k; exit 1; }; done
+    llvm-nm -g --defined-only '$W/aarch64/linux/header.o' | grep -q vt_hdr_layout_macho64 && llvm-nm -g --defined-only '$W/arm32/linux/header.o' | grep -q vt_pe_imports_build32"
 
 echo "seed_targets: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
