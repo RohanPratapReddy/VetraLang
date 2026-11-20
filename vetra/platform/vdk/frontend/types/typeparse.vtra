@@ -31,6 +31,14 @@ $fn:"cv_ty_parse"(uint64 i) -> uint64 {
     $if (i >= fl_stat[0]) { $ret 0; }
     cv_tp[2] <- i; cv_tp[1] <- 0;
     $if (fl_tk_kind[i] == FL_T_PUNCT) {
+        $if (cv_teq_at(i, "&&")) {
+            e <- cv_ty_parse(i + 1); $if (e == 0) { $ret 0; }
+            cv_tp[1] <- 3; cv_tp[0] <- 3; cv_tp[2] <- first; cv_tp[3] <- e - first; $ret e;
+        }
+        $if ((cv_teq_at(i, "&") || cv_teq_at(i, "*")) && cv_teq_at(i + 1, "mut")) {
+            e <- cv_ty_parse(i + 2); $if (e == 0) { $ret 0; }
+            cv_tp[1] <- cv_tp[0]; cv_tp[0] <- 3; cv_tp[2] <- first; cv_tp[3] <- e - first; $ret e;
+        }
         $if (cv_teq_at(i, "&") || cv_teq_at(i, "*")) {
             $if (cv_teq_at(i + 1, "[")) {
                 e <- cv_ty_parse(i + 2); $if (e == 0) { $ret 0; }

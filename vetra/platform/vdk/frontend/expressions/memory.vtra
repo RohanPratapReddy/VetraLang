@@ -1,0 +1,385 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ../emit;
+$import: ../intrinsics;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# memory.vtra : places, pointers, fields, elements, slices and casts.
+# Result kinds of cv_c[8]: 0 value, 1 immediate, 2 void, 3 slice pair (pointer cv_c[9], length cv_c[13], flagged front type), 4 place (address cv_c[9], type of the stored value cv_c[10]).
+$buf[uint64:16] cv_pair;
+
+$fn:"cv_op1"(uint64 a, uint64 ty, str op) -> uint64 {
+    $var: uint64 id <- cv_newv(ty);
+    cv_put("  ("); cv_putv(a); cv_put(") -> "); cv_putv(id); cv_put(" : "); cv_put(op); cv_putc('\n');
+    $ret id;
+}
+$fn:"cv_op2"(uint64 a, uint64 b, uint64 ty, str op) -> uint64 {
+    $var: uint64 id <- cv_newv(ty);
+    cv_put("  ("); cv_putv(a); cv_put(", "); cv_putv(b); cv_put(") -> "); cv_putv(id); cv_put(" : "); cv_put(op); cv_putc('\n');
+    $ret id;
+}
+$fn:"cv_op2i"(uint64 a, int64 imm, uint64 ty, str op) -> uint64 {
+    $var: uint64 id <- cv_newv(ty);
+    cv_put("  ("); cv_putv(a); cv_put(", #"); cv_puts(imm); cv_put(") -> "); cv_putv(id); cv_put(" : "); cv_put(op); cv_putc('\n');
+    $ret id;
+}
+$fn:"cv_opt"(uint64 tyop, uint64 a, uint64 ty, str op) -> uint64 {
+    $var: uint64 id <- cv_newv(ty);
+    cv_put("  ("); cv_putt(cv_ty_lt(tyop)); cv_put(", "); cv_putv(a); cv_put(") -> "); cv_putv(id); cv_put(" : "); cv_put(op); cv_putc('\n');
+    $ret id;
+}
+$fn:"cv_store"(uint64 val, uint64 addr) {
+    cv_put("  ("); cv_putv(val); cv_put(", "); cv_putv(addr); cv_put(") -> - : store.n\n");
+    $ret;
+}
+$fn:"cv_store_imm"(uint64 addr, int64 imm) {
+    cv_put("  ("); cv_putv(addr); cv_put(", #"); cv_puts(imm); cv_put(") -> - : store.i\n");
+    $ret;
+}
+$fn:"cv_ty_u64"() -> uint64 { $ret cv_ty_int(64, 0); }
+$fn:"cv_ty_i64"() -> uint64 { $ret cv_ty_int(64, 1); }
+
+# a variable reference: place of a memory slot variable, pair of a slice variable, else the current value
+$fn:"cv_var_ref"(uint64 f) {
+    $if (cv_vm[f] == 1) { cv_set(4, cv_vcur[f], cv_vt[f]); $ret; }
+    $if (cv_fr_slice(cv_vt[f])) { cv_set(3, cv_vcur[f], cv_vt[f]); cv_c[13] <- cv_vcur[f + 1]; $ret; }
+    cv_set(0, cv_vcur[f], cv_vt[f]);
+    $ret;
+}
+
+# load through the place in the result
+$fn:"cv_load_place"() {
+    $var: uint64 ty <- cv_c[10]; $var: uint64 id <- cv_op1(cv_c[9], ty, "load.n");
+    cv_set(0, id, ty);
+    $ret;
+}
+
+# the materialized value of an operand kind above 2
+$fn:"cv_mat_ext"() -> uint64 {
+    $if (cv_c[8] == 4) { cv_load_place(); $ret cv_c[9]; }
+    cv_fail("slice or str value used as a scalar");
+    $ret 0;
+}
+
+# an integer operand (the current result) as an i64 value
+$fn:"cv_idx64"() -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 t <- cv_c[10]; $var: uint64 b <- 0;
+    $if (cv_c[8] == 1) { $ret cv_const(cv_ty_int(64, 0), cv_c[9] as int64); }
+    $if (cv_c[8] == 4) { cv_load_place(); }
+    $if (cv_c[8] != 0 || cv_lk[cv_ty_lt(cv_c[10])] != 0) { cv_fail("index is not an integer"); $ret 0; }
+    v <- cv_c[9]; t <- cv_c[10]; b <- cv_ty_bits(t);
+    $if (b == 64) { $ret v; }
+    $if (cv_ty_sg(t) == 1) { $ret cv_opt(cv_ty_int(64, 0), v, cv_ty_int(64, 0), "sext"); }
+    $ret cv_opt(cv_ty_int(64, 0), v, cv_ty_int(64, 0), "zext");
+}
+
+# element pointer of an array place (pointer to the first element)
+$fn:"cv_arr_ptr"(uint64 addr, uint64 aty) -> uint64 {
+    $var: uint64 el <- cv_fr_elem(aty);
+    $ret cv_opt(el, addr, cv_fr_ptrto(el), "ptrcast");
+}
+
+# the value of the current pointer result (a place holding a pointer is loaded)
+$fn:"cv_ptr_value"() {
+    $if (cv_c[8] == 4 && cv_lk[cv_ty_lt(cv_c[10])] == 3 && !cv_fr_slice(cv_c[10])) { cv_load_place(); }
+    $ret;
+}
+
+# member access after a dot; the cursor is on the member name
+$fn:"cv_dot"(uint64 parent) {
+    $var: uint64 tok <- cv_c[0]; $var: uint64 k <- 0; $var: uint64 ty <- 0; $var: uint64 s <- 0; $var: int64 fi <- 0; $var: uint64 id <- 0; $var: uint64 addr <- 0;
+    $if (cv_tk() != FL_T_IDENT) { cv_fail("member name expected"); $ret; }
+    cv_adv(); cv_nd(52, parent);
+    $if (cv_c[8] == 3) {
+        $if (cv_teq_at(tok, "len")) { cv_set(0, cv_c[13], cv_ty_u64()); $ret; }
+        $if (cv_teq_at(tok, "ptr")) { cv_set(0, cv_c[9], cv_c[10] - (1 <&s 62)); $ret; }
+        cv_fail("member of a slice not in the converted subset"); $ret;
+    }
+    cv_ptr_value();
+    ty <- cv_c[10];
+    $if (cv_c[8] == 0 && cv_lk[cv_ty_lt(ty)] == 3) {
+        # pointer to an aggregate: the pointee place
+        cv_set(4, cv_c[9], cv_fr_elem(ty)); ty <- cv_c[10];
+    }
+    $if (cv_c[8] != 4) { cv_fail("member of a value not in the converted subset"); $ret; }
+    addr <- cv_c[9];
+    k <- cv_lk[cv_ty_lt(ty)];
+    $if (k == 5) {
+        s <- cv_lb[cv_ty_lt(ty)];
+        fi <- cv_st_field(s, tok);
+        $if (fi < 0) { cv_fail("unknown field"); $ret; }
+        id <- cv_op2i(addr, fi, cv_fr_ptrto(cv_stt[s * 32 + (fi as uint64)]), "gep.field.p");
+        cv_set(4, id, cv_stt[s * 32 + (fi as uint64)]); $ret;
+    }
+    $if (k == 4) {
+        $if (cv_teq_at(tok, "len")) { cv_set(1, cv_lb[cv_ty_lt(ty)], cv_ty_u64()); $ret; }
+        $if (cv_teq_at(tok, "ptr")) { cv_set(0, cv_arr_ptr(addr, ty), cv_fr_ptrto(cv_fr_elem(ty))); $ret; }
+    }
+    cv_fail("member not in the converted subset");
+    $ret;
+}
+
+# bounds check of the i64 value idx against the i64 value len
+$fn:"cv_bounds"(uint64 idx, uint64 len) {
+    cv_put("  ("); cv_putv(idx); cv_put(", "); cv_putv(len); cv_put(") -> - : bounds\n");
+    $ret;
+}
+
+# index or range after the opening bracket
+$fn:"cv_index"(uint64 parent) {
+    $var: uint64 bk <- 0; $var: uint64 bv <- 0; $var: uint64 bt <- 0; $var: uint64 bl <- 0; $var: uint64 ptr <- 0; $var: uint64 len <- 0; $var: uint64 el <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0;
+    $var: uint64 id <- 0; $var: bool haslo <- false; $var: bool hashi <- false; $var: bool range <- false; $var: bool fixed <- false; $var: uint64 l1 <- 0; $var: uint64 h1 <- 0;
+    cv_nd(52, parent);
+    cv_ptr_value();
+    bk <- cv_c[8]; bv <- cv_c[9]; bt <- cv_c[10]; bl <- cv_c[13];
+    $if (bk == 3) { ptr <- bv; len <- bl; el <- cv_fr_elem(bt); fixed <- true; }
+    $else { $if (bk == 4 && cv_lk[cv_ty_lt(bt)] == 4) {
+        el <- cv_fr_elem(bt); ptr <- cv_arr_ptr(bv, bt); len <- cv_const(cv_ty_u64(), cv_lb[cv_ty_lt(bt)] as int64); fixed <- true;
+    } $else { $if (bk == 0 && cv_lk[cv_ty_lt(bt)] == 3) { el <- cv_fr_elem(bt); ptr <- bv; } $else { cv_fail("index of a value not in the converted subset"); $ret; } } }
+    $if (!cv_is(":")) {
+        cv_expr(1, 0, parent);
+        $if (cv_c[11] != 0) { $ret; }
+        lo <- cv_idx64(); haslo <- true;
+    }
+    $if (cv_is(":")) {
+        range <- true; cv_adv();
+        $if (!cv_is("]")) { cv_expr(1, 0, parent); hi <- cv_idx64(); hashi <- true; }
+    }
+    cv_expect("]");
+    $if (cv_c[11] != 0) { $ret; }
+    $if (!range) {
+        $if (fixed) { cv_bounds(lo, len); }
+        id <- cv_op2(ptr, lo, cv_fr_ptrto(el), "gep.elem.pu");
+        cv_set(4, id, el); $ret;
+    }
+    $if (!fixed) { cv_fail("range of a pointer"); $ret; }
+    $if (!hashi) { hi <- len; }
+    $else {
+        h1 <- cv_op2i(len, 1, cv_ty_u64(), "add.i");
+        cv_bounds(hi, h1);
+    }
+    $if (haslo) {
+        l1 <- cv_op2i(hi, 1, cv_ty_u64(), "add.i");
+        cv_bounds(lo, l1);
+        ptr <- cv_op2(ptr, lo, cv_fr_ptrto(el), "gep.elem.pu");
+        len <- cv_op2(hi, lo, cv_ty_u64(), "sub.wrap");
+    } $else { len <- hi; }
+    cv_set(3, ptr, cv_fr_setslice(cv_fr_ptrto(el)));
+    cv_c[13] <- len;
+    $ret;
+}
+
+# wrap an immediate to a width and sign
+$fn:"cv_wrap_imm"(uint64 v, uint64 bits, uint64 sg) -> uint64 {
+    $var: uint64 m <- 0;
+    $if (bits >= 64) { $ret v; }
+    m <- (1 <&s bits) - 1;
+    v <- v & m;
+    $if (sg == 1 && (v >&s (bits - 1)) == 1) { v <- v | (0 - 1 - m); }
+    $ret v;
+}
+
+# cast of the current result to the type at the cursor
+$fn:"cv_cast"(uint64 parent) {
+    $var: int64 t <- cv_ty_front(cv_c[0]); $var: uint64 tt <- 0; $var: uint64 k <- 0; $var: uint64 sk <- 0; $var: uint64 st <- 0; $var: uint64 v <- 0; $var: uint64 sb <- 0; $var: uint64 db <- 0; $var: uint64 id <- 0;
+    $if (t < 0) { cv_fail("cast target type not in the converted subset"); $ret; }
+    tt <- t as uint64;
+    cv_c[0] <- cv_tq[0];
+    cv_nd(51, parent);
+    k <- cv_lk[cv_ty_lt(tt)];
+    $if (cv_c[8] == 1 && k == 0) { cv_set(1, cv_wrap_imm(cv_c[9], cv_ty_bits(tt), cv_ty_sg(tt)), tt); $ret; }
+    $if (cv_c[8] == 1) { v <- cv_mat(); cv_set(0, v, cv_c[10]); }
+    $if (cv_c[8] == 4) { cv_load_place(); }
+    $if (cv_c[8] != 0) { cv_fail("cast of this value not in the converted subset"); $ret; }
+    v <- cv_c[9]; st <- cv_c[10]; sk <- cv_lk[cv_ty_lt(st)];
+    $if (sk == 0 && k == 0) {
+        sb <- cv_ty_bits(st); db <- cv_ty_bits(tt);
+        $if (db == sb) { cv_set(0, v, tt); $ret; }
+        $if (db < sb) { id <- cv_opt(tt, v, tt, "trunc"); cv_set(0, id, tt); $ret; }
+        $if (cv_ty_sg(st) == 1) { id <- cv_opt(tt, v, tt, "sext"); } $else { id <- cv_opt(tt, v, tt, "zext"); }
+        cv_set(0, id, tt); $ret;
+    }
+    $if (sk == 3 && k == 3) { id <- cv_opt(cv_fr_elem(tt), v, tt, "ptrcast"); cv_set(0, id, tt); $ret; }
+    $if (sk == 3 && k == 0) {
+        id <- cv_op1(v, cv_ty_int(64, 0), "ptrtoint");
+        db <- cv_ty_bits(tt);
+        $if (db != 64) { id <- cv_opt(tt, id, tt, "trunc"); } $else { id <- cv_opt(tt, id, tt, "trunc"); }
+        cv_set(0, id, tt); $ret;
+    }
+    $if (sk == 0 && k == 3) {
+        sb <- cv_ty_bits(st);
+        $if (sb != 64) { $if (cv_ty_sg(st) == 1) { v <- cv_opt(cv_ty_int(64, 0), v, cv_ty_int(64, 0), "sext"); } $else { v <- cv_opt(cv_ty_int(64, 0), v, cv_ty_int(64, 0), "zext"); } }
+        id <- cv_opt(tt, v, tt, "inttoptr"); cv_set(0, id, tt); $ret;
+    }
+    cv_fail("cast between these types not in the converted subset");
+    $ret;
+}
+
+# primary expression and postfix chain; the result may be a place (kind 4)
+$fn:"cv_place"(uint64 want, uint64 parent) {
+    $var: uint64 t <- 0; $var: bool twice <- false;
+    $if (cv_tk() == FL_T_PUNCT && (cv_is("*") || cv_is("**"))) {
+        twice <- cv_is("**");
+        cv_adv(); cv_unary(0, parent);
+        $if (cv_c[11] != 0) { $ret; }
+        t <- cv_c[10];
+        $if (cv_c[8] != 0 || cv_lk[cv_ty_lt(t)] != 3 || cv_fr_slice(t)) { cv_fail("dereference of a value that is not a pointer"); $ret; }
+        cv_nd(52, parent);
+        cv_set(4, cv_c[9], cv_fr_elem(t));
+        $if (twice) {
+            cv_load_place(); t <- cv_c[10];
+            $if (cv_lk[cv_ty_lt(t)] != 3 || cv_fr_slice(t)) { cv_fail("dereference of a value that is not a pointer"); $ret; }
+            cv_set(4, cv_c[9], cv_fr_elem(t));
+        }
+    } $else { $if (cv_tk() == FL_T_IDENT && !(cv_tkn(1) == FL_T_PUNCT && cv_isn(1, "(")) && cv_gl_find(cv_c[0]) >= 0 && cv_var_find(cv_c[0]) < 0) { cv_global_ref(parent); } $else { $if (cv_tk() == FL_T_IDENT && cv_tkn(1) == FL_T_PUNCT && cv_isn(1, "(") && cv_mem_call(parent)) { } $else { cv_unary_base(want, parent); } } }
+    $loop {
+        $if (cv_c[11] != 0) { $break; }
+        $if (cv_tk() == FL_T_PUNCT && cv_is(".")) { cv_adv(); cv_dot(parent); }
+        $else { $if (cv_tk() == FL_T_PUNCT && cv_is("[")) { cv_adv(); cv_index(parent); }
+        $else { $break; } }
+    }
+    $ret;
+}
+
+$fn:"cv_unary"(uint64 want, uint64 parent) {
+    $if (cv_tk() == FL_T_PUNCT && cv_is("&")) {
+        cv_adv(); cv_place(0, parent);
+        $if (cv_c[11] != 0) { $ret; }
+        $if (cv_c[8] != 4) { cv_fail("address of a value"); $ret; }
+        cv_set(0, cv_c[9], cv_fr_ptrto(cv_c[10]));
+        cv_as_loop(parent);
+        $ret;
+    }
+    cv_place(want, parent);
+    $if (cv_c[11] == 0 && cv_c[8] == 4) { cv_decay_or_load(); }
+    cv_as_loop(parent);
+    $ret;
+}
+
+# pointer arithmetic: the left operand is a pointer value (lv, lt), the current result the integer operand; true when handled
+$fn:"cv_apply_ptr"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) -> bool {
+    $var: uint64 idx <- 0; $var: uint64 id <- 0; $var: uint64 rk <- cv_c[8];
+    $if (lk == 0 && cv_c[8] == 0 && cv_lk[cv_ty_lt(lt)] == 0 && cv_lk[cv_ty_lt(cv_c[10])] == 0 && cv_ty_bits(lt) != cv_ty_bits(cv_c[10])) {
+        $if (cv_ty_bits(lt) < cv_ty_bits(cv_c[10])) {
+            $var: uint64 rt <- cv_c[10]; $var: uint64 rv <- cv_c[9]; $var: uint64 nl <- 0;
+            $if (cv_ty_sg(lt) == 1) { nl <- cv_opt(rt, lv, rt, "sext"); } $else { nl <- cv_opt(rt, lv, rt, "zext"); }
+            cv_apply(op, 0, nl, rt, parent); $ret true;
+        }
+        cv_coerce(lt); cv_apply(op, 0, lv, lt, parent); $ret true;
+    }
+    $if (lk != 0 || cv_lk[cv_ty_lt(lt)] != 3 || cv_fr_slice(lt)) { $ret false; }
+    $if (op != 1 && op != 2) { $ret false; }
+    $if (rk == 4) { cv_load_place(); rk <- 0; }
+    $if (cv_c[8] == 0 && cv_lk[cv_ty_lt(cv_c[10])] == 3) { cv_fail("pointer difference not in the converted subset"); $ret true; }
+    $if (cv_c[8] == 1) {
+        $if (op == 2) { idx <- cv_const(cv_ty_int(64, 1), 0 - (cv_c[9] as int64)); } $else { idx <- cv_const(cv_ty_int(64, 1), cv_c[9] as int64); }
+        id <- cv_op2(lv, idx, lt, "gep.elem.ps");
+    } $else {
+        idx <- cv_c[9];
+        $if (op == 2) { idx <- cv_op1(idx, cv_c[10], "neg.wrap"); }
+        $if (cv_ty_sg(cv_c[10]) == 1 || op == 2) { id <- cv_op2(lv, idx, lt, "gep.elem.ps"); } $else { id <- cv_op2(lv, idx, lt, "gep.elem.pu"); }
+    }
+    cv_nd(51, parent);
+    cv_set(0, id, lt);
+    $ret true;
+}
+
+# push the current result as call argument k (a pair pushes two values); returns the next index and reserves the stack above the arguments
+$fn:"cv_arg_push"(uint64 base, uint64 k) -> uint64 {
+    $if (cv_c[8] == 3) {
+        cv_stk[base + k] <- cv_c[9]; cv_stk[base + k + 1] <- cv_c[13]; cv_sp[0] <- base + k + 2;
+        $ret k + 2;
+    }
+    cv_stk[base + k] <- cv_mat(); cv_sp[0] <- base + k + 1;
+    $ret k + 1;
+}
+
+# implicit widening of an integer value to the wider integer type want
+$fn:"cv_coerce"(uint64 want) {
+    $var: uint64 sb <- 0; $var: uint64 db <- 0; $var: uint64 id <- 0; $var: uint64 st <- cv_c[10];
+    $if (cv_c[11] != 0 || cv_c[8] != 0) { $ret; }
+    $if (cv_lk[cv_ty_lt(want)] != 0 || cv_lk[cv_ty_lt(st)] != 0) { $ret; }
+    sb <- cv_ty_bits(st); db <- cv_ty_bits(want);
+    $if (sb >= db) { $ret; }
+    $if (cv_ty_sg(st) == 1) { id <- cv_opt(want, cv_c[9], want, "sext"); } $else { id <- cv_opt(want, cv_c[9], want, "zext"); }
+    cv_set(0, id, want);
+    $ret;
+}
+
+# cast loop after a unary expression
+$fn:"cv_as_loop"(uint64 parent) {
+    $while (cv_c[11] == 0 && cv_tk() == FL_T_IDENT && cv_is("as")) { cv_adv(); cv_cast(parent); }
+    $ret;
+}
+
+# a module level buffer name: the place of the global array
+$fn:"cv_global_ref"(uint64 parent) {
+    $var: uint64 g <- cv_gl_find(cv_c[0]) as uint64; $var: uint64 id <- cv_newv(cv_fr_ptrto(cv_glt[g]));
+    cv_nd(57, parent);
+    cv_put("  (@g"); cv_putn(g); cv_put(") -> "); cv_putv(id); cv_put(" : gaddr\n");
+    cv_adv(); cv_set(4, id, cv_glt[g]);
+    $ret;
+}
+
+# an array place used as a value decays to the pointer to its first element; any other place is loaded
+$fn:"cv_decay_or_load"() {
+    $var: uint64 ty <- cv_c[10]; $var: uint64 id <- 0;
+    $if (cv_lk[cv_ty_lt(ty)] == 4) {
+        id <- cv_arr_ptr(cv_c[9], ty);
+        cv_set(0, id, cv_fr_ptrto(cv_fr_elem(ty))); $ret;
+    }
+    cv_load_place();
+    $ret;
+}
+
+$fn:"cv_pfx"(uint64 tok, str p) -> bool {
+    $var: uint64 a <- fl_tk_a[tok] as uint64; $var: uint64 k <- 0;
+    $if ((fl_tk_b[tok] as uint64) - a < p.len + 1) { $ret false; }
+    $while (k < p.len) { $if (cv_src[a + k] != p[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+# load_u8 .. load_i64 and store_u8 .. store_i64 on a pointer; false when the call is not one of them
+$fn:"cv_mem_call"(uint64 parent) -> bool {
+    $var: uint64 name <- cv_c[0]; $var: bool isl <- false; $var: uint64 a <- fl_tk_a[name] as uint64; $var: uint64 b <- fl_tk_b[name] as uint64; $var: uint64 bits <- 0; $var: uint64 sg <- 0;
+    $var: uint64 el <- 0; $var: uint64 p <- 0; $var: uint64 id <- 0; $var: uint64 v <- 0; $var: uint64 pe <- 0;
+    $if (cv_pfx(name, "load_")) { isl <- true; a += 5; } $else { $if (cv_pfx(name, "store_")) { a += 6; } $else { $ret false; } }
+    $if (cv_src[a] == 'i') { sg <- 1; } $else { $if (cv_src[a] != 'u') { $ret false; } }
+    a += 1;
+    $while (a < b && cv_src[a] >= '0' && cv_src[a] <= '9') { bits <- bits * 10 + (cv_src[a] as uint64 - '0'); a += 1; }
+    $if (a != b || (bits != 8 && bits != 16 && bits != 32 && bits != 64)) { $ret false; }
+    el <- cv_ty_int(bits, sg);
+    cv_nd(50, parent);
+    cv_adv(); cv_adv();
+    cv_expr(1, 0, parent);
+    $if (cv_c[11] != 0) { $ret true; }
+    $if (cv_c[8] != 0 || cv_lk[cv_ty_lt(cv_c[10])] != 3) { cv_fail("memory access needs a pointer"); $ret true; }
+    p <- cv_c[9]; pe <- cv_ty_lt(cv_fr_elem(cv_c[10]));
+    $if (pe != cv_ty_lt(el) || cv_ty_sg(cv_fr_elem(cv_c[10])) != sg) { $if (pe != cv_ty_lt(el)) { p <- cv_opt(el, p, cv_fr_ptrto(el), "ptrcast"); } }
+    $if (isl) {
+        cv_expect(")");
+        id <- cv_op1(p, el, "load.n");
+        cv_set(0, id, el); $ret true;
+    }
+    cv_expect(",");
+    cv_expr(1, el, parent);
+    $if (cv_c[11] != 0) { $ret true; }
+    $if (cv_c[8] == 1) { cv_store_imm(p, cv_wrap_imm(cv_c[9], bits, 1) as int64); }
+    $else {
+        v <- cv_mat();
+        $if (cv_ty_bits(cv_c[10]) > bits) { v <- cv_opt(el, v, el, "trunc"); }
+        $if (cv_ty_bits(cv_c[10]) < bits) { v <- cv_opt(el, v, el, "zext"); }
+        cv_store(v, p);
+    }
+    cv_expect(")");
+    cv_set(2, 0, 0);
+    $ret true;
+}

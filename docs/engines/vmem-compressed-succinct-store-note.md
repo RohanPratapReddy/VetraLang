@@ -141,3 +141,7 @@ The `HybridStore` pattern (`char_to_id` / `id_to_char` + contiguous `uint8`/`uin
 | the prototype's bugs (uninitialised `char_to_id` for absent bytes, wrapping bounds test, `NUL` terminated results, unvalidated mapped ids) | corrected in the contract; list in [`../platform/vvm/23-compression-prototype-port-and-module-parts.md`](../platform/vvm/23-compression-prototype-port-and-module-parts.md) Section 2 |
 
 Error codes: the built engine's local values `14400 .. 14404` and `14499` collide with a registered band and are replaced by the proposed band `E8380..E8399` (**PENDING owner confirmation**, [`../platform/vvm/22-compression-determinism-errors-performance-and-tests.md`](../platform/vvm/22-compression-determinism-errors-performance-and-tests.md) Section 3).
+
+## 10. LOUDS, balanced parentheses and CSR forms for graphs and trees (`.vgr`)
+
+The succinct tree and graph forms of [`../std/graphs/std-graphs-vgr-format.md`](../std/graphs/std-graphs-vgr-format.md) (LOUDS of 2 bits per node, balanced parentheses, delta coded CSR with Elias-Fano offsets, column codecs for node and edge structs) are **storage and transport encodings**: they are decoded into explicit inode arrays when loaded; queries, caches and the `$vmem` tiers use the explicit form, never rank and select navigation on LOUDS.

@@ -128,7 +128,6 @@ $fn:"cv_convert"(&[uint8] src) -> int64 {
     $if (fl_stat[2] != 0 || fl_stat[3] != 0) { cv_c[0] <- 0; cv_fail("lexical error"); $ret 1; }
     cv_declare();
     $if (cv_c[11] != 0) { $ret 1; }
-    $if (cv_fn[0] == 0) { cv_c[0] <- 0; cv_fail("no function in the unit"); $ret 1; }
     i <- 0;
     $while (i < cv_fn[0] && cv_c[11] == 0) { cv_gen_fn(i); i += 1; }
     $if (cv_c[11] != 0) { $ret 1; }
@@ -147,7 +146,7 @@ $fn:"cv_convert"(&[uint8] src) -> int64 {
     i <- 0;
     $while (i < cv_fn[0]) { cv_put("entity @e"); cv_putn(imp + i); cv_put(" : fn "); cv_putt(cv_tmap(cv_fty[i])); cv_putc('\n'); i += 1; }
 
-    $if (cv_fn[0] == 1) { cv_put("export @e"); cv_putn(imp); cv_putc('\n'); } $else { cv_put("export @e"); cv_putn(imp); cv_put(" .. @e"); cv_putn(imp + cv_fn[0] - 1); cv_putc('\n'); }
+    $if (cv_fn[0] == 0) { cv_putc('\n'); } $else $if (cv_fn[0] == 1) { cv_put("export @e"); cv_putn(imp); cv_putc('\n'); } $else { cv_put("export @e"); cv_putn(imp); cv_put(" .. @e"); cv_putn(imp + cv_fn[0] - 1); cv_putc('\n'); }
     cv_putc('\n');
     q <- cv_copy_body(cv_c[1]);
     $if (cv_c[11] != 0) { $ret 1; }

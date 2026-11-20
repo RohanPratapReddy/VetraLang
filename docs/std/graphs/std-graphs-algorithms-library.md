@@ -1060,3 +1060,5 @@ $struct: "CycleError" { $list[N] cycle; }     # payload of ERR_GRAPH_CYCLE; subc
 Names ERR_GRAPH_* are added to the existing graph error enum; numbers PENDING. Decisions: the sorter is single-owner; for parallel use wrap in `Mutex` (std-sync); `get_ready`/`done` model a worker loop. The existing Kahn-style functions of this library are the algorithmic core.
 
 Tests: diamond graph order, cycle reports a closed path, `done` before `get_ready` fails, adding after `prepare` fails, parallel-worker simulation completes all nodes once.
+
+- **Storage format `.vgr`**: graphs and trees are stored by the binary format of [`std-graphs-vgr-format.md`](std-graphs-vgr-format.md) (struct nodes and edges, search-order levels, inode form in memory, LOUDS/BP/delta-CSR only as storage and transport encoding); module `vetra/std/graphs/vgr`.

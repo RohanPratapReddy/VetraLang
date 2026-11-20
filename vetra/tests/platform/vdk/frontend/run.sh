@@ -18,3 +18,4 @@ sh "$HERE/corpus.sh" "$RUN/parse_file" "$VETRA" "$DOCS" "${RESIDUE_LIST:-$RUN/re
 sh "$HERE/build_unit.sh" "$HERE/convert_file.vtra" "$RUN/convert_file" || { echo "run.sh: converter build failed"; exit 1; }
 sh "$HERE/build_unit.sh" "$HERE/inode_flags.vtra" "$RUN/inode_flags" || { echo "run.sh: inode flags build failed"; exit 1; }
 sh "$HERE/convert.sh" "$RUN/convert_file" "$RUN/inode_flags" "$VETRA" || exit 1
+sh "$HERE/memory.sh" "$RUN/convert_file" "$VETRA" || exit 1

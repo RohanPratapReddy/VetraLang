@@ -25,6 +25,7 @@ $fn:"cv_const"(uint64 ty, int64 imm) -> uint64 {
 
 $fn:"cv_mat"() -> uint64 {
     $if (cv_c[8] == 2) { cv_fail("a void value is used"); $ret 0; }
+    $if (cv_c[8] >= 3) { $ret cv_mat_ext(); }
     $if (cv_c[8] == 0) { $ret cv_c[9]; }
     $ret cv_const(cv_c[10], cv_c[9] as int64);
 }
@@ -69,6 +70,7 @@ $fn:"cv_binop_id"() -> uint64 {
 $fn:"cv_apply"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
     $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10]; $var: uint64 ty <- lt; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 id <- 0;
     $var: uint64 sg <- 0;
+    $if (cv_apply_ptr(op, lk, lv, lt, parent)) { $ret; }
     $if (lk == 1) { ty <- rt; }
     $if (lk == 2 || rk == 2) { cv_fail("a void value is used"); $ret; }
     sg <- cv_ty_sg(ty);
@@ -114,7 +116,7 @@ $fn:"cv_expr"(uint64 minp, uint64 want, uint64 parent) {
     $ret;
 }
 
-$fn:"cv_unary"(uint64 want, uint64 parent) {
+$fn:"cv_unary_base"(uint64 want, uint64 parent) {
     $var: uint64 id <- 0; $var: uint64 a <- 0; $var: int64 f <- 0; $var: uint64 ty <- want; $var: uint64 np <- 0; $var: uint64 k <- 0; $var: uint64 call <- 0;
     $var: uint64 base <- 0; $var: uint64 t0 <- 0;
 
@@ -137,7 +139,7 @@ $fn:"cv_unary"(uint64 want, uint64 parent) {
     }
     $if (cv_tk() == FL_T_INT) {
         cv_nd(54, parent);
-        $if (ty == 0) { ty <- cv_ty_int(64, 1); }
+        $if (ty == 0 || cv_lk[cv_ty_lt(ty)] != 0) { ty <- cv_ty_int(64, 1); }
         cv_set(1, cv_parse_int(cv_c[0]), ty); cv_adv(); $ret;
     }
     $if (cv_tk() == FL_T_IDENT) {
@@ -158,11 +160,12 @@ $fn:"cv_unary"(uint64 want, uint64 parent) {
             $while (!cv_is(")") && cv_tk() != FL_T_EOF && cv_c[11] == 0) {
                 $if (k >= np) { cv_fail("too many arguments"); $ret; }
                 cv_expr(1, cv_fpt[(f as uint64) * 8 + k], parent);
-                cv_stk[base + k] <- cv_mat(); k += 1;
+                cv_coerce(cv_fpt[(f as uint64) * 8 + k]);
+                k <- cv_arg_push(base, k);
                 $if (cv_is(",")) { cv_adv(); }
             }
             cv_expect(")");
-            $if (k != np) { cv_fail("wrong number of arguments"); $ret; }
+            cv_sp[0] <- base; $if (k != np) { cv_fail("wrong number of arguments"); $ret; }
             cv_put("  (");
             t0 <- 0;
             $while (t0 < np) { $if (t0 > 0) { cv_put(", "); } cv_putv(cv_stk[base + t0]); t0 += 1; }
@@ -185,7 +188,7 @@ $fn:"cv_unary"(uint64 want, uint64 parent) {
             cv_fail("name not in the converted subset"); $ret;
         }
         cv_nd(57, parent);
-        cv_set(0, cv_vcur[f as uint64], cv_vt[f as uint64]); cv_adv(); $ret;
+        cv_var_ref(f as uint64); cv_adv(); $ret;
     }
     cv_fail("expression form not in the converted subset");
     $ret;
@@ -238,11 +241,11 @@ $fn:"cv_ext_call"(uint64 x, uint64 parent) {
     $while (!cv_is(")") && cv_tk() != FL_T_EOF && cv_c[11] == 0) {
         $if (k >= np) { cv_fail("too many arguments"); $ret; }
         cv_expr(1, cv_unpack_ty(cv_xpt[x * 8 + k]), parent);
-        cv_stk[base + k] <- cv_mat(); k += 1;
+        k <- cv_arg_push(base, k);
         $if (cv_is(",")) { cv_adv(); }
     }
     cv_expect(")");
-    $if (k != np) { cv_fail("wrong number of arguments"); $ret; }
+    cv_sp[0] <- base; $if (k != np) { cv_fail("wrong number of arguments"); $ret; }
     cv_ext_use(x);
     cv_put("  (");
     $while (t0 < np) { $if (t0 > 0) { cv_put(", "); } cv_putv(cv_stk[base + t0]); t0 += 1; }

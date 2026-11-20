@@ -482,3 +482,5 @@ Vetra's `$std::dsa` covers **every algorithmic domain, paradigm, and STL `<algor
 ## Compressed `$vmem` Containers and Succinct Structures (add-only, 2026-11-20)
 
 `WaveletTree` is the `wavelet_matrix` frame (with rank directories and `select`), the FM index and compressed suffix array the `fm_index` frame, `$tree` the `louds` frame, `$graph` the `csr_delta` frame; maps and sets are key columns plus an uncompressed id index; heaps stay uncompressed ([`../platform/vvm/17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md) Section 6, [`../platform/vvm/18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) Sections 3, 4 and 7).
+
+- **Storage format `.vgr`**: graphs and trees are stored by the binary format of [`std-graphs-vgr-format.md`](std-graphs-vgr-format.md) (struct nodes and edges, search-order levels, inode form in memory, LOUDS/BP/delta-CSR only as storage and transport encoding); module `vetra/std/graphs/vgr`.

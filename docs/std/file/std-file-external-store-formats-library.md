@@ -741,3 +741,5 @@ $bench: "pickle_scan_1gib_checkpoint_header_only"(iterations: 20, warmup: 2) {
 | `h5py` object-reference arbitrary callbacks, HDF5 filters implemented as plugins | HDF5 reading is delegated and plugin-free (`$std:$file:binaryfmt`) |
 | SAS7BDAT/SPSS writers, MATLAB writers (`savemat`) | read-only legacy ingestion; use native or Parquet export |
 | RocksDB `MANIFEST`/WAL/`CURRENT`, live LMDB environments | opening live databases is the database engine's job (`database-engine.md`), not a file-format reader |
+
+- **See also `.vgr`**: the Vetra graph and tree store [`std-graphs-vgr-format.md`](../graphs/std-graphs-vgr-format.md) is a binary format listed with the store formats of `std-graph-tree-library.md` Section 5.1.

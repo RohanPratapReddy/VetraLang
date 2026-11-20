@@ -845,3 +845,5 @@ Section 3 already lists `connect`, `Connection`, `Cursor`, `SqliteRow`, `SqliteB
 
 Decisions: `sqlite3.dump`/`sqlite3.dbapi2` module aliases not exposed; `sqlite3.main` shell out of scope (see `interactive_shell`); deprecated default adapters (date, datetime) are not registered by default (3.12 behaviour), registered via explicit `sqlite_register_adapter`.
 Tests added: adapter/converter lookup with `PARSE_DECLTYPES` and `PARSE_COLNAMES`; authorizer deny paths; limit get/set; `serialize`/`deserialize` round trip; each exception kind raised by a crafted statement.
+
+- **See also `.vgr`**: the graph and tree storage format [`std-graphs-vgr-format.md`](../graphs/std-graphs-vgr-format.md) is a binary file (header, section table, typed schema) listed beside the binary and database formats of this library.

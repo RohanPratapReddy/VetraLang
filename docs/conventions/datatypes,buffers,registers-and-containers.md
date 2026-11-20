@@ -922,6 +922,8 @@ $tree: $name <- "routing_decision_tree"{
 }
 ```
 
+- Storage: a `$tree` (and a `$graph`) is stored as a binary `.vgr` file, see [`../std/graphs/std-graphs-vgr-format.md`](../std/graphs/std-graphs-vgr-format.md); the tree is processed in inode form (parent, first child, next sibling, subtree end), LOUDS or balanced parentheses are only the compressed storage encoding.
+
 ## 7.9. Hash Tables ($ht / hash_table)
 
 - High-performance key-value mapping with customizable bucket counts:

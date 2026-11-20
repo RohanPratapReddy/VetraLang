@@ -864,6 +864,8 @@ The language core directly defines four algebraic containers detailed in [`conta
 | **`$ht` / `$hash_table`** | Open-addressed Robin Hood + SIMD 1B tags | Configurable `$buckets`, custom `$hash_fn` (e.g., `"murmur3"`), zero pointers | $O(1)$ average |
 | **`$counter`** | Hardware/virtual synchronization counter | `$init`, `$step`, `clock`, `trigger`, `.count` | $O(1)$ single cycle |
 
+- **`$tree` / `$graph` storage**: both containers are stored in the binary `.vgr` format ([`../std/graphs/std-graphs-vgr-format.md`](../std/graphs/std-graphs-vgr-format.md)): struct nodes, struct or dtype edges, root first then breadth first, depth first or search-order levels; in memory they stay in explicit inode form.
+
 ## 8.2 Standard Library Container Classes (`$std::collections` / `$std::hash`)
 - **`Vector[T]`** & **`SmallVec[T, N]`**: Dynamic heap vector vs. inline stack-first vector.
 - **`Deque[T]`**: Circular ring double-ended queue (`push_front`, `push_back`, `pop_front`, `pop_back`, `peek_front`, `peek_back`).

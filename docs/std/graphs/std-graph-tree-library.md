@@ -283,7 +283,7 @@ Every format includes streaming parsers (zero unbounded memory spikes) and stric
 
 | Format | Extensions | Schema / Features | Backing Codec | Complexity |
 | :--- | :--- | :--- | :--- | :--- |
-| **Vetra `.vgr` Binary Mmap** | `.vgr` | 64-byte aligned CSR/CSC + Parquet-like SoA cols + CRC32C header | Native `$vmem` mmap | **$O(1)$ zero-copy mount** |
+| **Vetra `.vgr` graph and tree storage** ([`std-graphs-vgr-format.md`](std-graphs-vgr-format.md)) | `.vgr` | binary only; struct nodes, struct/dtype/union edges; search-order levels (Dijkstra, A\*) or bfs/dfs; inode form in memory; louds/bp/delta-CSR/column codecs as transport coding; SHA-256 core and full hash | Native `$vmem` mmap (plain) or loader decode (compressed) | **$O(1)$ mount of plain files**, $O(N)$ decode of compressed |
 | **Arrow / Parquet Graph** | `.parquet`, `.feather` | Separate vertex/edge tables + partition pruning | `$std::$file::columnar` | $O(N)$ vectorized |
 | **GraphML (+ Zlib)** | `.graphml`, `.graphmlz` | Arbitrary typed `<key>`/`<data>`, nested `<graph>` ports, XXE locked | `$std::$file::markup` + `$std::compress` | $O(V+E)$ StAX pull |
 | **GEXF** | `.gexf` | Dynamic temporal `<spells>`, `<viz:position>`, Gephi attributes | `$std::$file::markup` | $O(V+E)$ |

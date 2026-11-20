@@ -5,3 +5,4 @@ Corpus histogram groups (tests/platform/vdk/frontend/convert.sh, 12245 files, 12
 - Statement group: 612 files: $for, $loop with $break/$continue, $switch, $match, $defer, labels, Result flow, assignment forms (48), $buf declarations.
 - 'unreachable code after a return' 19, 'break or continue outside a loop' 11.
 - Loop nesting limit (8 files), block limit 250 (9 files).
+- Done: `$switch` over integer selectors with constant labels (`cv_switch`, equality chain, join block with assigned variables). Block symbol 9 is skipped (its listing byte is a newline). Open: `$match`, labelled break, `$defer`, `$for`.

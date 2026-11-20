@@ -1,0 +1,211 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+# layout.vtra : front type words for the whole type space, the struct table and the memory-slot flags of variables.
+# Front type word: bits 0..31 listing type id, bit 32 signed (integers), bits 33..61 the sign path of the element (pointer, array, slice, str), bit 62 slice pair.
+# Listing kinds (cv_lk): 0 integer, 1 void, 2 function, 3 pointer (lr pointee), 4 array (lb length, lr element), 5 struct (lb struct index, fields in lp), 6 float (lb bits).
+# A slice or str value is a pair (pointer, length): its front type is the pointer type with bit 62 set; a variable of that type owns two consecutive variable slots.
+$buf[uint64:8] cv_tq;
+$buf[uint64:64] cv_stn;
+$buf[uint64:4] cv_stz;
+$buf[uint64:2048] cv_stf;
+$buf[uint64:2048] cv_stt;
+$buf[uint64:64] cv_stc;
+$buf[uint64:512] cv_vm;
+
+$fn:"cv_fr_path"(uint64 f) -> uint64 { $ret (f >&s 32) & 0x3FFFFFFF; }
+$fn:"cv_fr_mk"(uint64 lt, uint64 path) -> uint64 { $ret lt | (path <&s 32); }
+$fn:"cv_fr_slice"(uint64 f) -> bool { $ret ((f >&s 62) & 1) == 1; }
+$fn:"cv_fr_setslice"(uint64 f) -> uint64 { $ret f | (1 <&s 62); }
+$fn:"cv_fr_kind"(uint64 f) -> uint64 { $ret cv_lk[f & 0xFFFFFFFF]; }
+$fn:"cv_fr_elem"(uint64 f) -> uint64 { $ret cv_fr_mk(cv_lr[f & 0xFFFFFFFF], cv_fr_path(f) >&s 1); }
+$fn:"cv_fr_ptrto"(uint64 elem) -> uint64 {
+    $var: uint64 lt <- cv_lt_intern(3, 0, elem & 0xFFFFFFFF, 0);
+    $ret cv_fr_mk(lt, cv_fr_path(elem) <&s 1);
+}
+$fn:"cv_fr_arrof"(uint64 elem, uint64 n) -> uint64 {
+    $var: uint64 lt <- cv_lt_intern(4, n, elem & 0xFFFFFFFF, 0);
+    $ret cv_fr_mk(lt, cv_fr_path(elem) <&s 1);
+}
+$fn:"cv_fr_float"(uint64 bits) -> uint64 { $ret cv_lt_intern(6, bits, 0, 0); }
+# scalar front types: integer, float or pointer (a value of one SSA register)
+$fn:"cv_fr_scalar"(uint64 f) -> bool {
+    $var: uint64 k <- cv_lk[f & 0xFFFFFFFF];
+    $ret k == 0 || k == 3 || k == 6;
+}
+# a type kept in a memory slot (aggregate)
+$fn:"cv_fr_aggr"(uint64 f) -> bool {
+    $var: uint64 k <- cv_lk[f & 0xFFFFFFFF];
+    $ret k == 4 || k == 5;
+}
+
+$fn:"cv_st_find"(uint64 tok) -> int64 {
+    $var: uint64 i <- cv_stz[0];
+    $while (i > 0) { i -= 1; $if (cv_same(cv_stn[i], tok)) { $ret i as int64; } }
+    $ret 0 - 1;
+}
+# listing type of struct s: the id stored as lr of the entry whose lb is s
+$fn:"cv_st_lt"(uint64 s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < cv_lt[0]) { $if (cv_lk[i] == 5 && cv_lb[i] == s) { $ret i; } i += 1; }
+    $ret 0;
+}
+$fn:"cv_st_field"(uint64 s, uint64 tok) -> int64 {
+    $var: uint64 k <- 0;
+    $while (k < cv_stc[s]) { $if (cv_same(cv_stf[s * 32 + k], tok)) { $ret k as int64; } k += 1; }
+    $ret 0 - 1;
+}
+
+# the front type of the type at token i (0 - 1 when outside the supported space); the index after the type is left in cv_tq[0]
+$fn:"cv_ty_front"(uint64 i) -> int64 {
+    $var: uint64 e <- cv_ty_parse(i); $var: uint64 k <- cv_tp[0]; $var: uint64 cnt <- cv_tp[3]; $var: int64 el <- 0; $var: int64 s <- 0; $var: uint64 f <- 0; $var: uint64 p <- 0; $var: uint64 n <- 0;
+    $if (e == 0) { $ret 0 - 1; }
+    $if (k == 1) { cv_tq[0] <- e; $ret cv_type_word(i); }
+    $if (k == 2) {
+        $if (cv_teq_at(i, "float32")) { f <- cv_fr_float(32); }
+        $else { $if (cv_teq_at(i, "float64")) { f <- cv_fr_float(64); } $else { $ret 0 - 1; } }
+        cv_tq[0] <- e; $ret f as int64;
+    }
+    $if (k == 6) { f <- cv_fr_setslice(cv_fr_ptrto(cv_ty_int(8, 0))); cv_tq[0] <- e; $ret f as int64; }
+    $if (k == 3) {
+        $if (cv_teq_at(i, "&&")) {
+            el <- cv_ty_front(i + 1); $if (el < 0) { $ret 0 - 1; }
+            cv_tq[0] <- e; $ret cv_fr_ptrto(cv_fr_ptrto(el as uint64)) as int64;
+        }
+        $if (cv_teq_at(i + 1, "mut")) { el <- cv_ty_front(i + 2); $if (el < 0) { $ret 0 - 1; } cv_tq[0] <- e; $ret cv_fr_ptrto(el as uint64) as int64; }
+        $if (cv_teq_at(i, "ptr")) { el <- cv_ty_int(8, 0) as int64; }
+        $else { el <- cv_ty_front(i + 1); $if (el < 0) { $ret 0 - 1; } }
+        cv_tq[0] <- e; $ret cv_fr_ptrto(el as uint64) as int64;
+    }
+    $if (k == 4) {
+        $if (!cv_teq_at(i + 1, "[")) { $ret 0 - 1; }
+        el <- cv_ty_front(i + 2); $if (el < 0) { $ret 0 - 1; }
+        $if (cv_tq[0] + 1 != e) { $ret 0 - 1; }
+        cv_tq[0] <- e; $ret cv_fr_setslice(cv_fr_ptrto(el as uint64)) as int64;
+    }
+    $if (k == 5) {
+        p <- i;
+        $if (cv_teq_at(p, "Arr")) { p += 1; }
+        $if (!cv_teq_at(p, "[")) { $ret 0 - 1; }
+        el <- cv_ty_front(p + 1); $if (el < 0) { $ret 0 - 1; }
+        p <- cv_tq[0];
+        $if (!cv_teq_at(p, ":") || fl_tk_kind[p + 1] != FL_T_INT || !cv_teq_at(p + 2, "]") || p + 3 != e) { $ret 0 - 1; }
+        n <- cv_ty_num(p + 1);
+        cv_tq[0] <- e; $ret cv_fr_arrof(el as uint64, n) as int64;
+    }
+    $if (k == 7 && cnt == 1) {
+        s <- cv_st_find(i); $if (s < 0) { $ret 0 - 1; }
+        cv_tq[0] <- e; $ret cv_st_lt(s as uint64) as int64;
+    }
+    $ret 0 - 1;
+}
+
+# declaration scan of struct items: $struct:Name { type field; ... } (non generic); registers the struct and its listing entry
+$fn:"cv_struct_scan_a"() {
+    $var: uint64 j <- 0; $var: uint64 p <- 0; $var: uint64 s <- 0; $var: uint64 lt <- 0; $var: uint64 n <- 0; $var: int64 f <- 0; $var: bool ok <- true;
+    cv_stz[0] <- 0;
+    $if (cv_c[12] != 0) { $ret; }
+    $while (j < fl_stat[0]) {
+        $if (fl_tk_kind[j] == FL_T_DOLLAR && cv_teq_at(j, "$struct") && cv_stz[0] < 60) {
+            p <- j + 1;
+            $if (cv_teq_at(p, ":")) { p += 1; }
+            $if (fl_tk_kind[p] == FL_T_IDENT && cv_teq_at(p + 1, "{")) {
+                s <- cv_stz[0]; cv_stn[s] <- p; cv_stc[s] <- 0; cv_stz[0] <- s + 1;
+                lt <- cv_lt[0]; $if (lt >= 1000) { $ret; }
+                cv_lk[lt] <- 5; cv_lb[lt] <- s; cv_lr[lt] <- 0; cv_ln[lt] <- 0; cv_lt[0] <- lt + 1;
+                p <- p + 2; n <- 0; ok <- true;
+                $while (ok && p < fl_stat[0] && !cv_teq_at(p, "}")) {
+                    f <- cv_ty_front(p);
+                    $if (f < 0 || n >= 8 || fl_tk_kind[cv_tq[0]] != FL_T_IDENT) { ok <- false; }
+                    $else {
+                        cv_stf[s * 32 + n] <- cv_tq[0]; cv_stt[s * 32 + n] <- f as uint64; cv_lp[lt * 8 + n] <- (f as uint64) & 0xFFFFFFFF; n += 1;
+                        p <- cv_tq[0] + 1;
+                        $if (cv_teq_at(p, ";") || cv_teq_at(p, ",")) { p += 1; }
+                    }
+                }
+                $if (ok) { cv_stc[s] <- n; cv_ln[lt] <- n; } $else { cv_stz[0] <- s; cv_stc[s] <- 0; }
+            }
+        }
+        j += 1;
+    }
+    $ret;
+}
+
+# structure of a listing type for the assembly: number of components and component k (pointer: pointee; array: element; struct: fields; function: parameters then result)
+$fn:"cv_ty_ncomp"(uint64 t) -> uint64 {
+    $var: uint64 k <- cv_lk[t];
+    $if (k == 2) { $ret cv_ln[t] + 1; }
+    $if (k == 3 || k == 4) { $ret 1; }
+    $if (k == 5) { $ret cv_ln[t]; }
+    $ret 0;
+}
+$fn:"cv_ty_comp"(uint64 t, uint64 j) -> uint64 {
+    $var: uint64 k <- cv_lk[t];
+    $if (k == 2) { $if (j < cv_ln[t]) { $ret cv_lp[t * 8 + j]; } $ret cv_lr[t]; }
+    $if (k == 5) { $ret cv_lp[t * 8 + j]; }
+    $ret cv_lr[t];
+}
+
+# decimal value of the integer token at i
+$fn:"cv_ty_num"(uint64 i) -> uint64 {
+    $var: uint64 a <- fl_tk_a[i] as uint64; $var: uint64 b <- fl_tk_b[i] as uint64; $var: uint64 v <- 0;
+    $while (a < b && cv_src[a] >= '0' && cv_src[a] <= '9') { v <- v * 10 + (cv_src[a] as uint64 - '0'); a += 1; }
+    $ret v;
+}
+
+# one parameter of function fi at the cursor (type, then name); returns the new parameter count, 99 when refused (failure latched). A slice or str parameter is two parameters (pointer, length).
+# Imported units (tolerant mode) keep integer parameters only.
+$fn:"cv_decl_param"(uint64 fi, uint64 np) -> uint64 {
+    $var: int64 t <- cv_ty_front(cv_c[0]); $var: uint64 e <- 0; $var: uint64 ft <- 0;
+    $if (t < 0) {
+        e <- cv_ty_parse(cv_c[0]);
+        $if (e != 0) { cv_fail_ty("parameter", cv_tp[0]); } $else { cv_fail("parameter shape not in the converted subset"); }
+        $ret 99;
+    }
+    ft <- t as uint64; e <- cv_tq[0];
+    $if (e >= fl_stat[0] || fl_tk_kind[e] != FL_T_IDENT) { cv_fail("parameter shape not in the converted subset"); $ret 99; }
+    $if (cv_c[12] != 0 && (cv_lk[ft & 0xFFFFFFFF] != 0 || cv_fr_slice(ft))) { cv_fail("parameter type not in the converted subset"); $ret 99; }
+    $if (cv_lk[ft & 0xFFFFFFFF] == 4) { cv_fail("array parameter not in the converted subset"); $ret 99; }
+    $if (np >= 8 || (cv_fr_slice(ft) && np >= 7)) { cv_fail("more than eight parameters"); $ret 99; }
+    cv_fpt[fi * 8 + np] <- ft; cv_fpa[fi * 8 + np] <- e; np += 1;
+    $if (cv_fr_slice(ft)) { cv_fpt[fi * 8 + np] <- cv_ty_int(64, 0); cv_fpa[fi * 8 + np] <- cv_fa[fi]; np += 1; }
+    cv_c[0] <- e + 1;
+    $ret np;
+}
+
+# module level buffers: $buf[type:count] name; (a global array); the table is rebuilt by cv_gl_scan with the struct scan
+$buf[uint64:128] cv_gln;
+$buf[uint64:128] cv_glt;
+$buf[uint64:128] cv_glr;
+$buf[uint64:4] cv_glz;
+
+$fn:"cv_gl_find"(uint64 tok) -> int64 {
+    $var: uint64 i <- cv_glz[0];
+    $while (i > 0) { i -= 1; $if (cv_same(cv_gln[i], tok)) { $ret i as int64; } }
+    $ret 0 - 1;
+}
+
+$fn:"cv_gl_scan"() {
+    $var: uint64 j <- 0; $var: int64 f <- 0; $var: uint64 p <- 0; $var: uint64 n <- 0;
+    cv_glz[0] <- 0;
+    $if (cv_c[12] != 0) { $ret; }
+    $while (j + 2 < fl_stat[0]) {
+        $if (fl_tk_kind[j] == FL_T_DOLLAR && cv_teq_at(j, "$buf") && cv_teq_at(j + 1, "[") && cv_glz[0] < 120) {
+            f <- cv_ty_front(j + 2);
+            $if (f >= 0) {
+                p <- cv_tq[0];
+                $if (cv_teq_at(p, ":") && fl_tk_kind[p + 1] == FL_T_INT && cv_teq_at(p + 2, "]") && fl_tk_kind[p + 3] == FL_T_IDENT && cv_teq_at(p + 4, ";")) {
+                    n <- cv_glz[0]; cv_gln[n] <- p + 3; cv_glt[n] <- cv_fr_arrof(f as uint64, cv_ty_num(p + 1)); cv_glz[0] <- n + 1;
+                }
+            }
+        }
+        j += 1;
+    }
+    $ret;
+}
+
+$fn:"cv_struct_scan"() { cv_struct_scan_a(); cv_gl_scan(); $ret; }
+
+# a type that may be a result (scalar or struct)
+$fn:"cv_fr_result"(uint64 f) -> bool { $ret cv_fr_scalar(f) || cv_lk[f & 0xFFFFFFFF] == 5; }

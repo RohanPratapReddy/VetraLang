@@ -1,0 +1,108 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ../emit;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# typeorder.vtra : canonical type table of the module: post order over the types of the entities (imports first), then the type operands of the bodies in layout order.
+# Types used only as block parameter types or by dead values are not in the table; block parameter types are not stored by the text reader.
+$buf[uint64:1024] cv_to_perm;
+$buf[uint64:1024] cv_to_inv;
+$buf[uint64:4] cv_to_n;
+
+$fn:"cv_to_place"(uint64 t) {
+    $var: uint64 k <- 0; $var: uint64 n <- 0;
+    $if (cv_to_perm[t] != 0) { $ret; }
+    cv_to_perm[t] <- 4294967295;
+    n <- cv_ty_ncomp(t);
+    $while (k < n) { cv_to_place(cv_ty_comp(t, k)); k += 1; }
+    cv_to_inv[cv_to_n[0]] <- t; cv_to_n[0] += 1; cv_to_perm[t] <- cv_to_n[0];
+    $ret;
+}
+
+$buf[uint64:128] cv_to_grank;
+$buf[uint64:128] cv_to_gseq;
+$buf[uint64:4] cv_to_gn;
+
+# globals in order of first reference in the bodies (their entity numbers follow the functions)
+$fn:"cv_to_globals"() {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 v <- 0; $var: uint64 k <- 0; $var: bool seen <- false;
+    cv_to_gn[0] <- 0;
+    $while (i + 2 < cv_c[2]) {
+        $if (cv_body[i] == 64 && cv_body[i + 1] == 103 && cv_body[i + 2] >= 48 && cv_body[i + 2] <= 57) {
+            j <- i + 2; v <- 0;
+            $while (j < cv_c[2] && cv_body[j] >= 48 && cv_body[j] <= 57) { v <- v * 10 + (cv_body[j] as uint64 - 48); j += 1; }
+            seen <- false; k <- 0;
+            $while (k < cv_to_gn[0]) { $if (cv_to_gseq[k] == v) { seen <- true; } k += 1; }
+            $if (!seen && cv_to_gn[0] < 120) { cv_to_gseq[cv_to_gn[0]] <- v; cv_to_grank[v] <- cv_to_gn[0]; cv_to_gn[0] += 1; }
+            i <- j;
+        } $else { i += 1; }
+    }
+    $ret;
+}
+$fn:"cv_to_gent"(uint64 g) -> uint64 { $ret cv_xn[3] + cv_fn[0] + cv_to_grank[g]; }
+$fn:"cv_to_put_ents"() {
+    $var: uint64 r <- 0;
+    $while (r < cv_to_gn[0]) {
+        cv_put("entity @e"); cv_putn(cv_xn[3] + cv_fn[0] + r); cv_put(" : global "); cv_putt(cv_to_map(cv_ty_lt(cv_glt[cv_to_gseq[r]]))); cv_put(" mutable zeroinit\n");
+        r += 1;
+    }
+    $ret;
+}
+
+$fn:"cv_to_order"() {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 v <- 0;
+    cv_to_n[0] <- 0;
+    $while (i < cv_lt[0]) { cv_to_perm[i] <- 0; i += 1; }
+    i <- 0; $while (i < cv_xn[3]) { cv_to_place(cv_xty[cv_xord[i]]); i += 1; }
+    i <- 0; $while (i < cv_fn[0]) { cv_to_place(cv_fty[i]); i += 1; }
+    cv_to_globals();
+    i <- 0; $while (i < cv_to_gn[0]) { cv_to_place(cv_ty_lt(cv_glt[cv_to_gseq[i]])); i += 1; }
+    i <- 0;
+    $while (i + 2 < cv_c[2]) {
+        $if (cv_body[i] == '%' && cv_body[i + 1] == 't' && cv_body[i + 2] >= '0' && cv_body[i + 2] <= '9') {
+            j <- i + 2; v <- 0;
+            $while (j < cv_c[2] && cv_body[j] >= '0' && cv_body[j] <= '9') { v <- v * 10 + (cv_body[j] as uint64 - '0'); j += 1; }
+            $if (!(i >= 2 && cv_body[i - 2] == ':' && cv_body[i - 1] == ' ') && v < cv_lt[0]) { cv_to_place(v); }
+            i <- j;
+        } $else { i += 1; }
+    }
+    $ret;
+}
+$fn:"cv_to_map"(uint64 t) -> uint64 {
+    $if (t >= cv_lt[0] || cv_to_perm[t] == 0 || cv_to_perm[t] == 4294967295) { $ret 0; }
+    $ret cv_to_perm[t] - 1;
+}
+$fn:"cv_to_put"() {
+    $var: uint64 i <- 0; $var: uint64 t <- 0; $var: uint64 k <- 0;
+    $while (i < cv_to_n[0]) {
+        t <- cv_to_inv[i];
+        cv_put("type "); cv_putt(i); cv_put(" = ");
+        $switch (cv_lk[t]) {
+            $case 0: { cv_putc('i'); cv_putn(cv_lb[t]); }
+            $case 1: { cv_put("void"); }
+            $case 2: {
+                cv_put("fn("); k <- 0;
+                $while (k < cv_ln[t]) { $if (k > 0) { cv_put(", "); } cv_putt(cv_to_map(cv_lp[t * 8 + k])); k += 1; }
+                cv_put(") -> "); cv_putt(cv_to_map(cv_lr[t]));
+            }
+            $case 3: { cv_put("ptr("); cv_putt(cv_to_map(cv_lr[t])); cv_put(", tier 0)"); }
+            $case 4: { cv_put("array("); cv_putt(cv_to_map(cv_lr[t])); cv_put(", "); cv_putn(cv_lb[t]); cv_putc(')'); }
+            $case 5: {
+                cv_put("struct {layout auto}("); k <- 0;
+                $while (k < cv_ln[t]) { $if (k > 0) { cv_put(", "); } cv_putt(cv_to_map(cv_lp[t * 8 + k])); k += 1; }
+                cv_putc(')');
+            }
+            else: { $if (cv_lb[t] == 32) { cv_put("f32"); } $else { cv_put("f64"); } }
+        }
+        cv_putc('\n'); i += 1;
+    }
+    $ret;
+}

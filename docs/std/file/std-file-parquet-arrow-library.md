@@ -699,3 +699,5 @@ $bench: "parquet_bitunpack_w12_1m"(iterations: 500, warmup: 20) {
 | Java `ParquetFileReader.open(...)` | `ParquetReader::open` |
 | C++ `parquet::arrow::OpenFile(...)` | `ParquetReader::open` |
 | C `ArrowArrayStream` consumer | `ArrowCStreamInterface::export_reader` |
+
+- **See also `.vgr`**: the graph and tree storage format [`std-graphs-vgr-format.md`](../graphs/std-graphs-vgr-format.md) uses the same column codec idea (frame of reference, delta, run length, dictionary per column) for struct node and edge payloads.

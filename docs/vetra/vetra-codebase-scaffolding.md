@@ -232,7 +232,7 @@ vetra/
 │   ├── backend/                                 # 6 modules: backend, api, fullstack, orm_auth, workers, desktop
 │   ├── devtools/                                # 7 modules: devtools, cli, tui, gui, webui, sysdev, firmware
 │   ├── graphics_flow/                           # 2 modules: graphics, disp
-│   └── graphs/                                  # 3 modules: graph_tree, trees_containers, algorithms
+│   └── graphs/                                  # 4 modules: graph_tree, trees_containers, algorithms, vgr (vgr: the .vgr graph and tree storage format; facade vgr/vpi.vtra)
 │       ├── tree/                                # 23 frozen rule-tree containers $std::tree::* (docs/adv-math-calc); each owns one perfect-hash HeadIndex (O(1), <= 2 probes) over its rule leaves
 │       │   ├── tree_rule_arena.vtra             #   shared arena + file-format helpers (header with CRC32C + SHA-256 of the source catalog)
 │       │   ├── tree_phf.vtra                    #   shared perfect-hash builder + O(1) probe used by every HeadIndex (PROVISIONAL name)
@@ -719,12 +719,13 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-disp-library.md`](../std/graphics-flow/std-disp-library.md) | `disp.vtra` |
 | [`std-graphics-library.md`](../std/graphics-flow/std-graphics-library.md) | `graphics.vtra` |
 
-### `std/graphs/` (3 Specs -> `vetra/std/graphs/`)
+### `std/graphs/` (4 Specs -> `vetra/std/graphs/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
 | [`std-graph-tree-library.md`](../std/graphs/std-graph-tree-library.md) | `graph_tree.vtra` |
 | [`std-graphs-algorithms-library.md`](../std/graphs/std-graphs-algorithms-library.md) | `algorithms.vtra` |
 | [`std-trees-containers-library.md`](../std/graphs/std-trees-containers-library.md) | `trees_containers.vtra` |
+| [`std-graphs-vgr-format.md`](../std/graphs/std-graphs-vgr-format.md) | `vgr.vtra` |
 
 ### `std/cache/` (3 Specs -> `vetra/std/cache/`)
 | Specification | Target `.vtra` module |

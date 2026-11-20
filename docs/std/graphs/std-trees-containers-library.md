@@ -949,3 +949,5 @@ $bench: "interval_tree_stab_1e6"(iterations: 50, warmup: 5) {
 | method | inputs | outputs | errors | fallback | catalog |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `$std::tree::<name>` lookup/hot-patch for all catalog containers | key | rule program | `MissingRule` | linear scan | [index](../math/std-advmath-catalog-index.md); errors `E12600`..`E12979` PENDING |
+
+- **Storage format `.vgr`**: graphs and trees are stored by the binary format of [`std-graphs-vgr-format.md`](std-graphs-vgr-format.md) (struct nodes and edges, search-order levels, inode form in memory, LOUDS/BP/delta-CSR only as storage and transport encoding); module `vetra/std/graphs/vgr`.

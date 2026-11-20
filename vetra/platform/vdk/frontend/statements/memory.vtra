@@ -1,0 +1,205 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ../emit;
+$import: ../intrinsics;
+$import: ../expressions;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# memory.vtra : memory slot variables (aggregates and address-taken scalars), declarations of pointer, slice and aggregate types, stores through places.
+$buf[uint64:256] cv_ms_tok;
+$buf[uint64:256] cv_ms_val;
+$buf[uint64:4] cv_ms_n;
+
+$fn:"cv_ms_find"(uint64 tok) -> int64 {
+    $var: uint64 i <- cv_ms_n[0];
+    $while (i > 0) { i -= 1; $if (cv_ms_tok[i] == tok) { $ret i as int64; } }
+    $ret 0 - 1;
+}
+
+# true when the unary address-of is applied to the name token nm somewhere in tokens [from, to)
+$fn:"cv_addr_taken"(uint64 from, uint64 to, uint64 nm) -> bool {
+    $var: uint64 j <- from;
+    $while (j + 1 < to) {
+        $if (fl_tk_kind[j] == FL_T_PUNCT && cv_teq_at(j, "&") && fl_tk_kind[j + 1] == FL_T_IDENT && cv_same(j + 1, nm)) {
+            $if (j == 0) { $ret true; }
+            $if (fl_tk_kind[j - 1] == FL_T_PUNCT && !cv_teq_at(j - 1, ")") && !cv_teq_at(j - 1, "]")) { $ret true; }
+            $if (fl_tk_kind[j - 1] == FL_T_DOLLAR || (fl_tk_kind[j - 1] == FL_T_IDENT && cv_teq_at(j - 1, "as"))) { $ret true; }
+        }
+        j += 1;
+    }
+    $ret false;
+}
+
+$fn:"cv_alloca"(uint64 vty) -> uint64 {
+    $var: uint64 id <- cv_newv(cv_fr_ptrto(vty));
+    cv_put("  ("); cv_putt(cv_ty_lt(vty)); cv_put(", #0) -> "); cv_putv(id); cv_put(" : alloca\n");
+    $ret id;
+}
+
+# entry block prologue of function fi: one alloca per aggregate local, per address-taken scalar local and per address-taken parameter; then the parameter spills
+$fn:"cv_mem_prologue"(uint64 fi) {
+    $var: uint64 start <- cv_fbody[fi]; $var: uint64 end <- cv_skip_braces(start); $var: uint64 j <- 0; $var: uint64 k <- 0; $var: int64 f <- 0; $var: uint64 nm <- 0; $var: uint64 np <- cv_fnp[fi];
+    $var: uint64 n <- 0; $var: bool take <- false;
+    cv_ms_n[0] <- 0;
+    k <- 0; $while (k < np) { cv_vm[k] <- 0; k += 1; }
+    $while (k < 8) { cv_vm[k] <- 0; k += 1; }
+    # parameters whose address is taken
+    k <- 0;
+    $while (k < np) {
+        $if ((cv_fr_scalar(cv_fpt[fi * 8 + k]) && !cv_fr_slice(cv_fpt[fi * 8 + k]) && cv_addr_taken(start, end, cv_fpa[fi * 8 + k])) || cv_lk[cv_fpt[fi * 8 + k] & 0xFFFFFFFF] == 5) {
+            n <- cv_ms_n[0]; cv_ms_tok[n] <- cv_fpa[fi * 8 + k]; cv_ms_val[n] <- cv_alloca(cv_fpt[fi * 8 + k]); cv_ms_n[0] <- n + 1;
+        }
+        k += 1;
+    }
+    j <- start;
+    $while (j < end) {
+        $if (fl_tk_kind[j] == FL_T_DOLLAR && cv_teq_at(j, "$var") && cv_teq_at(j + 1, ":") && cv_ms_n[0] < 250) {
+            f <- cv_ty_front(j + 2);
+            $if (f >= 0 && fl_tk_kind[cv_tq[0]] == FL_T_IDENT && !cv_fr_slice(f as uint64)) {
+                nm <- cv_tq[0]; take <- false;
+                $if (cv_fr_aggr(f as uint64)) { take <- true; }
+                $else { $if (cv_addr_taken(nm, end, nm)) { take <- true; } }
+                $if (take) { n <- cv_ms_n[0]; cv_ms_tok[n] <- nm; cv_ms_val[n] <- cv_alloca(f as uint64); cv_ms_n[0] <- n + 1; }
+            }
+        }
+        j += 1;
+    }
+    # spill the address-taken parameters
+    k <- 0;
+    $while (k < np) {
+        f <- cv_ms_find(cv_fpa[fi * 8 + k]);
+        $if (f >= 0 && !cv_fr_slice(cv_fpt[fi * 8 + k])) {
+            cv_store(cv_vcur[k], cv_ms_val[f as uint64]);
+            cv_vm[k] <- 1; cv_vcur[k] <- cv_ms_val[f as uint64];
+        }
+        k += 1;
+    }
+    $ret;
+}
+
+# store the current result (immediate or value) through the address addr; vt is the type of the stored value
+$fn:"cv_store_result"(uint64 addr, uint64 vt) {
+    $var: uint64 v <- 0;
+    $if (cv_c[8] == 3) { cv_fail("slice or str stored in memory not in the converted subset"); $ret; }
+    $if (cv_c[8] == 1 && cv_lk[cv_ty_lt(vt)] == 0 && cv_ty_bits(vt) <= 64) {
+        cv_store_imm(addr, cv_wrap_imm(cv_c[9], cv_ty_bits(vt), 1) as int64); $ret;
+    }
+    cv_coerce(vt);
+    v <- cv_mat();
+    $if (cv_c[11] != 0) { $ret; }
+    cv_store(v, addr);
+    $ret;
+}
+
+$fn:"cv_zero_value"(uint64 ty) -> uint64 {
+    $var: uint64 id <- 0;
+    $if (cv_lk[cv_ty_lt(ty)] == 0) { $ret cv_const(ty, 0); }
+    id <- cv_newv(ty);
+    cv_put("  ("); cv_putt(cv_ty_lt(ty)); cv_put(") -> "); cv_putv(id); cv_put(" : zero\n");
+    $ret id;
+}
+
+# declarations the integer path does not cover; false leaves the statement to it
+$fn:"cv_mem_var"(uint64 parent) -> bool {
+    $var: int64 f <- 0; $var: uint64 ft <- 0; $var: uint64 e <- 0; $var: int64 slot <- 0; $var: uint64 node <- 0; $var: uint64 v <- 0; $var: uint64 id <- 0;
+    $if (cv_c[4] < 498) { cv_vm[cv_c[4]] <- 0; cv_vm[cv_c[4] + 1] <- 0; }
+    $if (!cv_isn(1, ":")) { $ret false; }
+    f <- cv_ty_front(cv_c[0] + 2);
+    $if (f < 0) { $ret false; }
+    ft <- f as uint64; e <- cv_tq[0];
+    $if (fl_tk_kind[e] != FL_T_IDENT) { $ret false; }
+    slot <- cv_ms_find(e);
+    $if (slot < 0 && cv_lk[cv_ty_lt(ft)] == 0 && cv_teq_at(e + 1, "<-")) { $ret false; }
+    $if (cv_c[4] >= 498) { cv_fail("too many variables"); $ret true; }
+    node <- cv_nd(44, parent);
+    cv_c[0] <- e + 1;
+    v <- cv_c[4];
+    $if (slot >= 0) {
+        cv_va[v] <- e; cv_vt[v] <- ft; cv_vcur[v] <- cv_ms_val[slot as uint64]; cv_vm[v] <- 1; cv_c[4] <- v + 1;
+        $if (cv_is("<-")) { cv_adv(); cv_expr(1, ft, node); cv_store_result(cv_ms_val[slot as uint64], ft); }
+        $else { id <- cv_zero_value(ft); cv_store(id, cv_ms_val[slot as uint64]); }
+        cv_expect(";"); cv_nd(11, node); $ret true;
+    }
+    $if (cv_fr_aggr(ft)) { cv_fail("aggregate variable without a memory slot"); $ret true; }
+    $if (cv_fr_slice(ft)) {
+        $if (!cv_is("<-")) { cv_fail("slice variable needs an initializer"); $ret true; }
+        cv_adv(); cv_expr(1, ft, node);
+        $if (cv_c[8] != 3) { cv_fail("slice initializer is not a slice"); $ret true; }
+        cv_va[v] <- e; cv_vt[v] <- cv_c[10]; cv_vcur[v] <- cv_c[9];
+        cv_va[v + 1] <- cv_fa[cv_fn[1]]; cv_vt[v + 1] <- cv_ty_u64(); cv_vcur[v + 1] <- cv_c[13];
+        cv_c[4] <- v + 2;
+        cv_expect(";"); cv_nd(11, node); $ret true;
+    }
+    $if (cv_is("<-")) { cv_adv(); cv_expr(1, ft, node); cv_coerce(ft); id <- cv_mat(); } $else { id <- cv_zero_value(ft); }
+    cv_expect(";");
+    cv_va[v] <- e; cv_vt[v] <- ft; cv_vcur[v] <- id; cv_c[4] <- v + 1;
+    cv_nd(11, node);
+    $ret true;
+}
+
+# position of the assignment operator of the statement at the cursor (top level before the semicolon); 0 - 1 when none
+$fn:"cv_asg_pos"() -> int64 {
+    $var: uint64 j <- cv_c[0]; $var: uint64 d <- 0; $var: uint64 old <- cv_c[0]; $var: uint64 op <- 0;
+    $while (j < fl_stat[0]) {
+        $if (fl_tk_kind[j] == FL_T_PUNCT) {
+            $if (cv_teq_at(j, "(") || cv_teq_at(j, "[") || cv_teq_at(j, "{")) { d += 1; }
+            $else { $if (cv_teq_at(j, ")") || cv_teq_at(j, "]") || cv_teq_at(j, "}")) { $if (d == 0) { $ret 0 - 1; } d -= 1; }
+            $else { $if (d == 0) {
+                $if (cv_teq_at(j, ";")) { $ret 0 - 1; }
+                $if (cv_teq_at(j, "<-")) { $ret j as int64; }
+                cv_c[0] <- j; op <- cv_assign_op(); cv_c[0] <- old;
+                $if (op != 0) { $ret j as int64; }
+            } } }
+        }
+        j += 1;
+    }
+    $ret 0 - 1;
+}
+
+# assignment through a place or to a slice or memory variable; false leaves the statement to the scalar path
+$fn:"cv_mem_assign"(uint64 parent) -> bool {
+    $var: bool mem <- false; $var: int64 f <- 0 - 1; $var: uint64 node <- 0; $var: uint64 addr <- 0; $var: uint64 vt <- 0; $var: uint64 op <- 0; $var: uint64 old <- 0;
+    $if (cv_c[11] != 0) { $ret false; }
+    $if (cv_tk() == FL_T_PUNCT && cv_is("*")) { mem <- true; }
+    $else { $if (cv_tk() == FL_T_IDENT) {
+        $if (cv_asg_pos() < 0) { $ret false; }
+        f <- cv_var_find(cv_c[0]);
+        $if (f < 0) { $ret false; }
+        $if (cv_vm[f as uint64] == 1 || cv_fr_slice(cv_vt[f as uint64]) || (cv_tkn(1) == FL_T_PUNCT && (cv_isn(1, ".") || cv_isn(1, "[")))) { mem <- true; }
+    } }
+    $if (!mem) { $ret false; }
+    $if (cv_asg_pos() < 0) { $ret false; }
+    node <- cv_nd(44, parent);
+    $if (f >= 0 && cv_tkn(1) == FL_T_PUNCT && cv_isn(1, "<-") && cv_fr_slice(cv_vt[f as uint64])) {
+        cv_adv(); cv_adv(); cv_expr(1, cv_vt[f as uint64], node);
+        $if (cv_c[8] != 3) { cv_fail("slice assignment of a non slice"); $ret true; }
+        cv_vcur[f as uint64] <- cv_c[9]; cv_vcur[(f as uint64) + 1] <- cv_c[13];
+        cv_expect(";"); $ret true;
+    }
+    cv_place(0, node);
+    $if (cv_c[11] != 0) { $ret true; }
+    $if (cv_c[8] != 4) { cv_fail("assignment target is not a place"); $ret true; }
+    addr <- cv_c[9]; vt <- cv_c[10];
+    $if (cv_is("<-")) {
+        cv_adv(); cv_expr(1, vt, node);
+        cv_store_result(addr, vt);
+    } $else {
+        op <- cv_assign_op();
+        $if (op == 0) { cv_fail("assignment form not in the converted subset"); $ret true; }
+        cv_adv();
+        old <- cv_op1(addr, vt, "load.n");
+        cv_expr(1, vt, node);
+        cv_apply(op, 0, old, vt, node);
+        cv_store_result(addr, vt);
+    }
+    cv_expect(";");
+    $ret true;
+}
