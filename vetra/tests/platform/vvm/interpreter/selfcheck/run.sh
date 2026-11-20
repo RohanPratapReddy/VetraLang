@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/interpreter/selfcheck/run.sh : layer "selfcheck" = the harness must fail when an expectation is wrong. Copies one case of each case-driven layer into a
+# tests/platform/vvm/interpreter/selfcheck/run.sh : layer "selfcheck" = the harness must fail when an expectation is wrong. Copies one case of each case-driven layer into a
 # scratch tree, corrupts its expectation, runs the layer's own run.sh there and requires a non-zero exit status and a FAIL line.
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"
@@ -50,7 +50,7 @@ mkbc; printf '0000000000000000000000000000000000000000000000000000000000000000 r
 mkdiff() {
     rm -rf "$D/tree" "$D/corpus"; mkdir -p "$D/tree/differential" "$D/corpus/end_to_end"
     cp "$SRC/lib.sh" "$SRC/compare.sh" "$D/tree/"; cp "$SRC/differential/run.sh" "$SRC/differential/skip.txt" "$D/tree/differential/"
-    cp "$SRC/../primitive/end_to_end/hello".* "$D/corpus/end_to_end/"
+    cp "$SRC/../../vdk/seed/end_to_end/hello".* "$D/corpus/end_to_end/"
 }
 mkdiff
 PRIMITIVE_CORPUS=$D/corpus DIFF_ONLY=end_to_end VETRA_ROOT=$T_ROOT sh "$D/tree/differential/run.sh" > "$D/lo" 2>&1; rc=$?

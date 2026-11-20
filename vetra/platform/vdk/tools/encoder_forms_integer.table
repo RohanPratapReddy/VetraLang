@@ -1,0 +1,272 @@
+; encoder_forms_integer.table : integer, bit, string, stack, control, system and atomic forms (see encoder_forms.awk for the format)
+; mnem enc pp map opc modrm imm flags tuple feat shape
+.macro alu name opmr oprm opai digit lockflag
+@1 L - - @2/1 r - @6 - base M#.#,R#
+@1 L - - @3/1 r - N - base R#,M#.#
+@1 L - - 80/1 @5 i# @6 - base M#.#,I#
+@1 L - - 83 @5 b @6 - base M$.$,Is
+@1 L - - @4/1 - i# - - base X#0,I#
+.end
+.use alu add 00 02 04 0 k
+.use alu or 08 0a 0c 1 k
+.use alu adc 10 12 14 2 k
+.use alu sbb 18 1a 1c 3 k
+.use alu and 20 22 24 4 k
+.use alu sub 28 2a 2c 5 k
+.use alu xor 30 32 34 6 k
+.use alu cmp 38 3a 3c 7 -
+mov L - - 88/1 r - P0 - base M#.#,R#
+mov L - - 8a/1 r - NP0 - base R#,M#.#
+mov L - - 8c r - N - base Md.16,Rg
+mov L - - 8e r - N - base Rg,Md.16
+mov L - - b0 o b - - base Ob,Ib
+mov L - - b8 o z 6 - base Ow,Izw
+mov L - - b8 o z - - base Od,Izd
+mov:movabs L - - b8 o q W - base Oq,Iq
+mov L - - c6/1 0 i# N - base M#.#,I#
+mov:movabs L - - a0/1 - q q - base X#0,=moffs
+mov:movabs L - - a2/1 - q q - base =moffs,X#0
+mov L - 0f 20 r - - - sys Mq,Rc
+mov L - 0f 22 r - - - sys Rc,Mq
+mov L - 0f 21 r - - - sys Mq,Re
+mov L - 0f 23 r - - - sys Re,Mq
+movzx L - 0f b6 r - - - base R$,Mb.8
+movzx L - 0f b7 r - - - base R%,Mw.16
+movsx L - 0f be r - - - base R$,Mb.8
+movsx L - 0f bf r - - - base R%,Mw.16
+movsxd L - - 63 r - W - base Rq,Md.32
+lea L - - 8d r - - - base R$,Mm.0
+xchg L - - 86/1 r - 0k - base M#.#,R#
+xchg L - - 90 o - - - base O$,X$0
+test L - - 84/1 r - 0 - base M#.#,R#
+test L - - f6/1 0 i# 0 - base M#.#,I#
+test L - - a8/1 - i# - - base X#0,I#
+not L - - f6/1 2 - k - base M#.#
+neg L - - f6/1 3 - k - base M#.#
+mul L - - f6/1 4 - - - base M#.#
+imul L - - f6/1 5 - - - base M#.#
+div L - - f6/1 6 - - - base M#.#
+idiv L - - f6/1 7 - - - base M#.#
+inc L - - fe/1 0 - k1 - base M#.#
+dec L - - fe/1 1 - k1 - base M#.#
+imul L - 0f af r - - - base R$,M$.$
+imul L - - 6b r b 0 - base R$,M$.$,Is
+imul L - - 69 r z 0 - base R$,M$.$,I$
+.macro shf name digit
+@1 L - - c0/1 @2 b - - base M#.#,Ib
+@1 L - - d0/1 @2 - - - base M#.#,=1
+@1 L - - d2/1 @2 - - - base M#.#,Xb1
+.end
+.use shf rol 0
+.use shf ror 1
+.use shf rcl 2
+.use shf rcr 3
+.use shf shl 4
+.use shf shr 5
+.use shf sar 7
+.macro dshf name opi opc
+@1 L - 0f @2 r b - - base M$.$,R$,Ib
+@1 L - 0f @3 r - - - base M$.$,R$,Xb1
+.end
+.use dshf shld a4 a5
+.use dshf shrd ac ad
+.macro btx name opr digit lk
+@1 L - 0f @2 r - @4 - base M$.$,R$
+@1 L - 0f ba @3 b @4 - base M$.$,Ib
+.end
+.use btx bt a3 4 -
+.use btx bts ab 5 k
+.use btx btr b3 6 k
+.use btx btc bb 7 k
+bsf L - 0f bc r - - - base R$,M$.$
+bsr L - 0f bd r - - - base R$,M$.$
+popcnt L f3 0f b8 r - - - popcnt R$,M$.$
+lzcnt L f3 0f bd r - - - abm R$,M$.$
+tzcnt L f3 0f bc r - - - bmi1 R$,M$.$
+bswap L - 0f c8 o - - - base O%
+cmov%c L - 0f 40+c r - - - base R$,M$.$
+set%c L - 0f 90+c 0 - - - base Mb.8
+j%c L - - 70+c - j8 - - base J8
+j%c L - 0f 80+c - j32 - - base J32
+jmp L - - eb - j8 - - base J8
+jmp L - - e9 - j32 - - base J32
+call L - - e8 - j32 - - base J32
+jmp L - - ff 4 - - - base Mq.64
+call L - - ff 2 - - - base Mq.64
+push L - - 50 o - - - base O&
+pop L - - 58 o - - - base O&
+push L - - ff 6 - N - base M&.&
+pop L - - 8f 0 - N - base M&.&
+push L - - 6a - b - - base Is
+push L - - 68 - z - - base Izq
+push L - 0f a0 - - - - base =fs
+push L - 0f a8 - - - - base =gs
+pop L - 0f a1 - - - - base =fs
+pop L - 0f a9 - - - - base =gs
+ret L - - c3 - - - - base -
+ret L - - c2 - w - - base Iw
+retf L - - cb - - - - base -
+leave L - - c9 - - - - base -
+nop L - - 90 - - - - base -
+nop L - 0f 1f 0 - - - base M$.$
+pause L f3 - 90 - - - - base -
+hlt L - - f4 - - - - base -
+int3 L - - cc - - - - base -
+int L - - cd - b - - base Ib
+ud2 L - 0f 0b - - - - base -
+iretq L - - cf - - W - base -
+enter L - - c8 - wb - - base Iw,Ib
+loop L - - e2 - j8 - - base J8
+loope L - - e1 - j8 - - base J8
+loopne L - - e0 - j8 - - base J8
+jrcxz L - - e3 - j8 q - base J8
+.macro strop name opb opw
+@1b L - - @2 - - r - base -
+@1w L - - @3 - - 6r - base -
+@1d L - - @3 - - 3r - base -
+@1q L - - @3 - - Wr - base -
+.end
+.use strop movs a4 a5
+.use strop cmps a6 a7
+.use strop stos aa ab
+.use strop lods ac ad
+.use strop scas ae af
+insb L - - 6c - - r - base -
+insw L - - 6d - - 6r - base -
+insd L - - 6d - - 3r - base -
+outsb L - - 6e - - r - base -
+outsw L - - 6f - - 6r - base -
+outsd L - - 6f - - 3r - base -
+cbw L - - 98 - - 6 - base -
+cwde L - - 98 - - 3 - base -
+cdqe L - - 98 - - W - base -
+cwd L - - 99 - - 6 - base -
+cdq L - - 99 - - 3 - base -
+cqo L - - 99 - - W - base -
+lahf L - - 9f - - - - base -
+sahf L - - 9e - - - - base -
+cmc L - - f5 - - - - base -
+clc L - - f8 - - - - base -
+stc L - - f9 - - - - base -
+cli L - - fa - - - - base -
+sti L - - fb - - - - base -
+cld L - - fc - - - - base -
+std L - - fd - - - - base -
+pushfq L - - 9c - - q - base -
+popfq L - - 9d - - q - base -
+xlat L - - d7 - - - - base -
+fwait L - - 9b - - - - base -
+in L - - e4 - b - - base Xb0,Ib
+in L - - e5 - b - - base Xd0,Ib
+in L - - e5 - b 6 - base Xw0,Ib
+in L - - ec - - - - base Xb0,Xw2
+in L - - ed - - - - base Xd0,Xw2
+in L - - ed - - 6 - base Xw0,Xw2
+out L - - e6 - b - - base Ib,Xb0
+out L - - e7 - b - - base Ib,Xd0
+out L - - e7 - b 6 - base Ib,Xw0
+out L - - ee - - - - base Xw2,Xb0
+out L - - ef - - - - base Xw2,Xd0
+out L - - ef - - 6 - base Xw2,Xw0
+cmpxchg L - 0f b0/1 r - k - base M#.#,R#
+xadd L - 0f c0/1 r - k - base M#.#,R#
+cmpxchg8b L - 0f c7 1 - k - cx8 Mm.64
+cmpxchg16b L - 0f c7 1 - Wk - cx16 Mm.128
+rdrand L - 0f c7 6 - - - rdrand M$
+rdseed L - 0f c7 7 - - - rdseed M$
+rdpid L f3 0f c7 7 - - - rdpid Mq
+movbe L - 38 f0 r - - - movbe R$,Mm.$
+movbe L - 38 f1 r - - - movbe Mm.$,R$
+crc32 L f2 38 f0 r - - - sse42 Rd,Mb.8
+crc32 L f2 38 f1 r - 6 - sse42 Rd,Mw.16
+crc32 L f2 38 f1 r - 3 - sse42 Rd,Md.32
+crc32 L f2 38 f0 r - W - sse42 Rq,Mb.8
+crc32 L f2 38 f1 r - W - sse42 Rq,Mq.64
+adcx L 66 38 f6 r - - - adx R%,M%.%
+adox L f3 38 f6 r - - - adx R%,M%.%
+movnti L - 0f c3 r - - - sse2 Mm.%,R%
+andn V - 38 f2 r - - - bmi1 R%,V%,M%.%
+bextr V - 38 f7 r - - - bmi1 R%,M%.%,V%
+blsi V - 38 f3 3 - - - bmi1 V%,M%.%
+blsmsk V - 38 f3 2 - - - bmi1 V%,M%.%
+blsr V - 38 f3 1 - - - bmi1 V%,M%.%
+bzhi V - 38 f5 r - - - bmi2 R%,M%.%,V%
+mulx V f2 38 f6 r - - - bmi2 R%,V%,M%.%
+pdep V f2 38 f5 r - - - bmi2 R%,V%,M%.%
+pext V f3 38 f5 r - - - bmi2 R%,V%,M%.%
+rorx V f2 3a f0 r b - - bmi2 R%,M%.%,Ib
+sarx V f3 38 f7 r - - - bmi2 R%,M%.%,V%
+shlx V 66 38 f7 r - - - bmi2 R%,M%.%,V%
+shrx V f2 38 f7 r - - - bmi2 R%,M%.%,V%
+prefetchnta L - 0f 18 0 - - - sse Mm.0
+prefetcht0 L - 0f 18 1 - - - sse Mm.0
+prefetcht1 L - 0f 18 2 - - - sse Mm.0
+prefetcht2 L - 0f 18 3 - - - sse Mm.0
+prefetchw L - 0f 0d 1 - - - prefetchw Mm.0
+clflush L - 0f ae 7 - - - clflush Mm.8
+clflushopt L 66 0f ae 7 - - - clflushopt Mm.8
+clwb L 66 0f ae 6 - - - clwb Mm.8
+lfence L - 0f ae fE8 - - - sse2 -
+mfence L - 0f ae fF0 - - - sse2 -
+sfence L - 0f ae fF8 - - - sse -
+syscall L - 0f 05 - - q - base -
+sysret:sysretd L - 0f 07 - - q - sys -
+sysenter L - 0f 34 - - - - sys -
+sysexit:sysexitd L - 0f 35 - - q - sys -
+cpuid L - 0f a2 - - - - base -
+rdtsc L - 0f 31 - - - - base -
+rdtscp L - 0f 01 fF9 - - - base -
+rdpmc L - 0f 33 - - - - sys -
+rdmsr L - 0f 32 - - - - sys -
+wrmsr L - 0f 30 - - - - sys -
+xgetbv L - 0f 01 fD0 - - - xsave -
+xsetbv L - 0f 01 fD1 - - - xsave -
+xend L - 0f 01 fD5 - - - rtm -
+xtest L - 0f 01 fD6 - - - rtm -
+swapgs L - 0f 01 fF8 - q - sys -
+monitor L - 0f 01 fC8 - - - sys -
+mwait L - 0f 01 fC9 - - - sys -
+clac L - 0f 01 fCA - - - sys -
+stac L - 0f 01 fCB - - - sys -
+serialize L - 0f 01 fE8 - - - base -
+invd L - 0f 08 - - - - sys -
+wbinvd L - 0f 09 - - - - sys -
+clts L - 0f 06 - - - - sys -
+emms L - 0f 77 - - - - mmx -
+lgdt L - 0f 01 2 - - - sys Mm.0
+lidt L - 0f 01 3 - - - sys Mm.0
+sgdt L - 0f 01 0 - - - sys Mm.0
+sidt L - 0f 01 1 - - - sys Mm.0
+lldt L - 0f 00 2 - - - sys Mw.16
+ltr L - 0f 00 3 - - - sys Mw.16
+invlpg L - 0f 01 7 - - - sys Mm.8
+fxsave L - 0f ae 0 - - - fxsr Mm.0
+fxrstor L - 0f ae 1 - - - fxsr Mm.0
+ldmxcsr L - 0f ae 2 - - - sse Mm.32
+stmxcsr L - 0f ae 3 - - - sse Mm.32
+xsave L - 0f ae 4 - - - xsave Mm.0
+xrstor L - 0f ae 5 - - - xsave Mm.0
+xsaveopt L - 0f ae 6 - - - xsave Mm.0
+xsavec L - 0f c7 4 - - - xsave Mm.0
+rdfsbase L f3 0f ae 0 - q - fsgsbase M%
+rdgsbase L f3 0f ae 1 - q - fsgsbase M%
+wrfsbase L f3 0f ae 2 - q - fsgsbase M%
+wrgsbase L f3 0f ae 3 - q - fsgsbase M%
+fxsave64 L - 0f ae 0 - W - fxsr Mm.0
+fxrstor64 L - 0f ae 1 - W - fxsr Mm.0
+xsave64 L - 0f ae 4 - W - xsave Mm.0
+xrstor64 L - 0f ae 5 - W - xsave Mm.0
+xsaveopt64 L - 0f ae 6 - W - xsave Mm.0
+xsavec64 L - 0f c7 4 - W - xsave Mm.0
+xsaves L - 0f c7 5 - - - xsave Mm.0
+xrstors L - 0f c7 3 - - - xsave Mm.0
+sysretq L - 0f 07 - - W - sys -
+verr L - 0f 00 4 - - - sys Mw.16
+verw L - 0f 00 5 - - - sys Mw.16
+sldt L - 0f 00 0 - N - sys Mw.16
+str L - 0f 00 1 - N - sys Mw.16
+smsw L - 0f 01 4 - N - sys Mw.16
+lmsw L - 0f 01 6 - - - sys Mw.16
+rdpkru L - 0f 01 fEE - - - pku -
+wrpkru L - 0f 01 fEF - - - pku -
+xlatb L - - d7 - - - - base -

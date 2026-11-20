@@ -1,0 +1,20 @@
+$lang: 1;
+# abi.vtra : AAPCS64 and its Apple and Windows variants (docs/vetra/vetra-bootstrap-arch-aarch64.md).
+#   ae_arg_reg(cc, i) -> x0..x7 or -1     ae_arg_count(cc)     ae_farg_reg(cc, i) -> d0..d7 or -1
+#   ae_reserved_mask(cc) -> bit mask of registers the code must not use (x18 on Apple and Windows rows)
+#   ae_callee_saved(cc) -> bit mask (x19..x28, x29, x30)     ae_variadic_on_stack(cc) -> true for the Apple variant
+#   ae_frame_bytes(nvregs) -> 16 aligned frame     ae_page(id) -> 4096 or 16384     ae_jit_allowed(id) -> false on iOS (ahead of time lowering only)
+$import: $be::targets;
+
+$fn:"ae_arg_count"(uint64 cc) -> uint64 {
+    $if (cc == CC_AAPCS || cc == CC_AAPCS_APPLE || cc == CC_AAPCS_WIN) { $ret 8; }
+    $ret 0;
+}
+$fn:"ae_arg_reg"(uint64 cc, uint64 i) -> int64 { $if (i < ae_arg_count(cc)) { $ret i as int64; } $ret -1; }
+$fn:"ae_farg_reg"(uint64 cc, uint64 i) -> int64 { $if (i < ae_arg_count(cc)) { $ret i as int64; } $ret -1; }
+$fn:"ae_reserved_mask"(uint64 cc) -> uint64 { $if (cc == CC_AAPCS_APPLE || cc == CC_AAPCS_WIN) { $ret 1 <&s 18; } $ret 0; }
+$fn:"ae_callee_saved"(uint64 cc) -> uint64 { $ret (0x3ff <&s 19) | (1 <&s 29) | (1 <&s 30); }
+$fn:"ae_variadic_on_stack"(uint64 cc) -> bool { $ret cc == CC_AAPCS_APPLE; }
+$fn:"ae_frame_bytes"(uint64 nvregs) -> uint64 { $ret (nvregs * 8 + 15) & 0xfffffffffffffff0; }
+$fn:"ae_page"(uint64 id) -> uint64 { $ret tg_page(id); }
+$fn:"ae_jit_allowed"(uint64 id) -> bool { $ret id != TID_AIOS && id != TID_SILICON_IOS; }

@@ -1,16 +1,16 @@
 #!/bin/sh
-# lib.sh : assert helpers for the tools layer tests (POSIX sh). Same output contract as tests/primitive/lib.sh:
+# lib.sh : assert helpers for the tools layer tests (POSIX sh). Same output contract as tests/platform/vdk/seed/lib.sh:
 # one "FAIL <layer>/<name>: <detail>" line per failure, SKIP lines, PASS lines only with T_VERBOSE=1.
 # Usage: HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/lib.sh"; t_init <name>; ...; t_summary
-# Variables after t_init: T_DIR (private scratch directory), ROOT (the vetra directory), TOOLS (bootstrap/tools).
+# Variables after t_init: T_DIR (private scratch directory), ROOT (the vetra directory), TOOLS (platform/vdk/tools).
 T_PASS=0
 T_FAIL=0
 T_SKIP=0
 
 t_init() {
     T_LAYER=$1
-    ROOT=$(cd "$HERE/../../.." && pwd)
-    TOOLS=${BOOTSTRAP_TOOLS:-$ROOT/bootstrap/tools}   # override: run the tests against a mutated copy of the tools
+    ROOT=$(cd "$HERE/../../../../.." && pwd)
+    TOOLS=${BOOTSTRAP_TOOLS:-$ROOT/platform/vdk/tools}   # override: run the tests against a mutated copy of the tools
     case ${TMPDIR:-} in "") TMPDIR=/tmp ;; esac
     mkdir -p "$TMPDIR" || exit 99
     T_DIR=$(mktemp -d "$TMPDIR/bc-$T_LAYER.XXXXXX") || exit 99
@@ -44,7 +44,7 @@ t_assert_absent() { if [ ! -e "$2" ]; then t_pass "$1"; else t_fail "$1" "unexpe
 # t_primitive: sets PRIMITIVE (release binary), building it into $T_DIR/build when the environment does not provide one
 t_primitive() {
     [ -n "${PRIMITIVE:-}" ] && [ -x "$PRIMITIVE" ] && return 0
-    PRIMITIVE=$(sh "$ROOT/bootstrap/primitive/build.sh" release "$T_DIR/build" 2>/dev/null) || return 1
+    PRIMITIVE=$(sh "$ROOT/platform/vdk/seed/build.sh" release "$T_DIR/build" 2>/dev/null) || return 1
     export PRIMITIVE
 }
 t_summary() { echo "$T_LAYER: $T_PASS passed, $T_FAIL failed, $T_SKIP skipped"; [ "$T_FAIL" -eq 0 ]; }

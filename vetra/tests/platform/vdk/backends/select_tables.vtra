@@ -1,0 +1,36 @@
+$lang: 8;
+# select_tables : instruction selection rows per family, the data parallel group rows, vector width rules and tile shapes (docs/platform/vvm/30 section 6).
+$import: $tk::testkit;
+$import: $be::targets;
+$import: $be::select;
+$buf[uint64:16] ops;
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 g <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 d <- 0;
+    $var: Tile t;
+    tk_init();
+    ops[0] <- VOP_ADD; ops[1] <- VOP_MUL; ops[2] <- VOP_SDIV; ops[3] <- VOP_XOR; ops[4] <- VOP_ASHR; ops[5] <- VOP_SLT; ops[6] <- VOP_SELECT; ops[7] <- VOP_FMA;
+    ops[8] <- VOP_FSQRT; ops[9] <- VOP_LOAD; ops[10] <- VOP_BRIF; ops[11] <- VOP_RET; ops[12] <- 0x99;
+    $while (i < 13) {
+        tk_hex(ops[i], 2); f <- 0;
+        $while (f < 7) { tk_str(" "); tk_str(sel_mnemonic(f, ops[i])); f += 1; }
+        tk_nl(); i += 1;
+    }
+    tk_u64(sel_family(0x100)); tk_u64(sel_family(0x115)); tk_u64(sel_family(0x120)); tk_u64(sel_family(0x201)); tk_u64(sel_family(0x204)); tk_u64(sel_family(0x205)); tk_u64(sel_family(0x206)); tk_u64(sel_family(0x207)); tk_nl();
+    tk_check("native", sel_native(FAM_X, VOP_ADD) && !sel_native(FAM_X, 0x99) && !sel_native(FAM_OTHER, VOP_ADD));
+    g <- 0;
+    $while (g < 8) { f <- 0; tk_u64(g); $while (f < 7) { tk_str(" "); tk_str(sel_group_text(f, g)); f += 1; } tk_nl(); g += 1; }
+    tk_u64(sel_vec_bits(512, 256, 128)); tk_u64(sel_vec_bits(512, 0, 256)); tk_u64(sel_vec_bits(128, 512, 0)); tk_u64(sel_vec_bits(0, 0, 0)); tk_u64(sel_vec_max(0x105)); tk_u64(sel_vec_max(0x100)); tk_u64(sel_vec_max(0x110)); tk_u64(sel_vec_max(0x200)); tk_nl();
+    tk_u64(sel_shape_row(0x100, 1)); tk_u64(sel_shape_row(0x100, 3)); tk_u64(sel_shape_row(0x100, 4)); tk_u64(sel_shape_row(0x100, 5)); tk_u64(sel_shape_row(0x110, 1)); tk_u64(sel_shape_row(0x110, 2));
+    tk_u64(sel_shape_row(0x20b, 1)); tk_u64(sel_shape_row(0x200, 1)); tk_u64(sel_shape_row(0x204, 1)); tk_u64(sel_shape_row(0x203, 1)); tk_u64(sel_shape_row(0x205, 1)); tk_u64(sel_shape_row(0x206, 1)); tk_u64(sel_shape_row(0x300, 1)); tk_nl();
+    r <- 0;
+    $while (r < 11) {
+        d <- 0; tk_u64(r);
+        $while (d < 3) { sel_tile(r, d, &t); tk_str(" "); tk_u64(t.ok); tk_str(":"); tk_u64(t.m); tk_str("x"); tk_u64(t.n); tk_str("x"); tk_u64(t.k); tk_str("/"); tk_u64(t.agnostic); d += 1; }
+        tk_nl(); r += 1;
+    }
+    $ret tk_finish();
+}

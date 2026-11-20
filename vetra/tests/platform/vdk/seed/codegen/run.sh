@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/primitive/codegen/run.sh : layer "codegen" = byte-level goldens of the emitted code (debug flag --dump-code).
+# tests/platform/vdk/seed/codegen/run.sh : layer "codegen" = byte-level goldens of the emitted code (debug flag --dump-code).
 # NAME.vtra is compiled with $PRIMITIVE_DEBUG ... --dump-code; stdout is the code buffer as hex.  NAME.hex holds the expected
 # bytes of everything AFTER the 93-byte runtime prelude (annotated `HEX # instruction` lines, see gen_cases.awk; the
 # annotations are stripped here).  The prelude itself (_start stub + rt_trap) is checked once (test "prelude").

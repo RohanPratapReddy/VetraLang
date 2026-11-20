@@ -1,0 +1,171 @@
+$lang: 1;
+# protocol.vtra : ownership and coherence protocol of doc 31 section 3 over the replica directory (software MSI per extent). Every transition is requested here, executed by a COPY/MAP/UNMAP/HINT work item
+# and committed by a completion; the source stays authoritative until the completion (move on completion), so an aborted transfer never loses data.
+#   UmAct { kind, from_dev, to_dev, bytes, fence_needed }       kinds UM_ACT_NONE, UM_ACT_VIEW, UM_ACT_COPY, UM_ACT_INVALIDATE, UM_ACT_WAIT, UM_ACT_TOKEN
+#   um_map_host(&UmDir d, ext, bytes, ver, owner) -> int64     absent -> host_owned (ev_map_done)
+#   um_map_dev(&UmDir d, ext, dev, tier, bytes) -> int64       creates the mapped, empty device replica (state absent, bounds recorded)
+#   um_owner(&UmDir d, ext) -> row index of the authoritative replica (host_owned, device_owned or the first shared_readonly) or UMD_NONE
+#   um_read(&UmDir d, ext, dev, zero_copy_ok, unified, &UmAct a) -> int64      read by an agent
+#   um_write(&UmDir d, ext, dev, zero_copy_ok, unified, force, &UmAct a) -> int64   write by an agent: E9916 when force and a transfer is in flight; two writers wait (UM_ACT_WAIT)
+#   um_copy_done(&UmDir d, ext, dst_dev) -> int64, um_copy_fault(&UmDir d, ext, dst_dev) -> int64      completion and rollback of a transfer
+#   um_commit_write(&UmDir d, ext, dev) -> int64     bump the version of the owner replica after a completed write
+#   um_evict(&UmDir d, ext, dev) -> int64 (host_owned -> compressed, other states -> evicting), um_compress_done, um_zeroized (evicting -> absent, row removed), um_zeroize_failed -> E9925
+#   um_check_access(&UmDir d, ext, dev, is_write) -> int64   E9916 for a forbidden access in the state of the replica of that agent
+$import: $vvm::routing::ids;
+$import: ./dir;
+
+$const: uint64 UM_ACT_NONE <- 0;
+$const: uint64 UM_ACT_VIEW <- 1;
+$const: uint64 UM_ACT_COPY <- 2;
+$const: uint64 UM_ACT_INVALIDATE <- 3;
+$const: uint64 UM_ACT_WAIT <- 4;
+$const: uint64 UM_ACT_TOKEN <- 5;
+
+$struct:UmAct { uint64 kind; uint64 from_dev; uint64 to_dev; uint64 bytes; uint64 fence_needed; }
+
+$fn:"um_act_clear"(&UmAct a) { a.kind <- UM_ACT_NONE; a.from_dev <- 0; a.to_dev <- 0; a.bytes <- 0; a.fence_needed <- 0; $ret; }
+
+$fn:"um_map_host"(&UmDir d, uint64 ext, uint64 bytes, uint64 ver, uint64 owner) -> int64 {
+    $if (umd_find(d, ext, UC_HOST_DEVICE) != UMD_NONE) { $ret UC_E_RESIDENCY_CONFLICT; }
+    $if (umd_add(d, ext, UC_HOST_DEVICE, UC_TIER_DRAM, UC_RS_HOST_OWNED, ver, owner, bytes) == UMD_NONE) { $ret UC_E_DEVICE_OOM; }
+    $ret UC_OK;
+}
+$fn:"um_map_dev"(&UmDir d, uint64 ext, uint64 dev, uint64 tier, uint64 bytes) -> int64 {
+    $if (umd_find(d, ext, dev) != UMD_NONE) { $ret UC_E_RESIDENCY_CONFLICT; }
+    $if (umd_add(d, ext, dev, tier, UC_RS_ABSENT, 0, 0, bytes) == UMD_NONE) { $ret UC_E_DEVICE_OOM; }
+    $ret UC_OK;
+}
+$fn:"um_owner"(&UmDir d, uint64 ext) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 shared <- UMD_NONE;
+    $while (i < d.n) {
+        $if (umd_get(d, i, UMD_F_EXT) == ext) {
+            $var: uint64 s <- umd_get(d, i, UMD_F_STATE);
+            $if (s == UC_RS_HOST_OWNED || s == UC_RS_DEVICE_OWNED) { $ret i; }
+            $if (s == UC_RS_SHARED_READONLY && shared == UMD_NONE) { shared <- i; }
+        }
+        i += 1;
+    }
+    $ret shared;
+}
+$fn:"um_in_flight"(&UmDir d, uint64 ext) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < d.n) { $if (umd_get(d, i, UMD_F_EXT) == ext && umd_get(d, i, UMD_F_STATE) == UC_RS_MIGRATING) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"um_ensure_row"(&UmDir d, uint64 ext, uint64 dev, uint64 bytes) -> uint64 {
+    $var: uint64 i <- umd_find(d, ext, dev);
+    $if (i == UMD_NONE) { i <- umd_add(d, ext, dev, UC_TIER_VRAM, UC_RS_ABSENT, 0, 0, bytes); }
+    $ret i;
+}
+
+$fn:"um_read"(&UmDir d, uint64 ext, uint64 dev, bool zero_copy_ok, bool unified, &UmAct a) -> int64 {
+    $var: uint64 o <- um_owner(d, ext); $var: uint64 mine <- umd_find(d, ext, dev); $var: uint64 ms <- UC_RS_ABSENT;
+    um_act_clear(a);
+    $if (o == UMD_NONE) { $ret UC_E_RESIDENCY_CONFLICT; }
+    $if (mine != UMD_NONE) { ms <- umd_get(d, mine, UMD_F_STATE); }
+    $if (ms == UC_RS_HOST_OWNED || ms == UC_RS_DEVICE_OWNED || ms == UC_RS_SHARED_READONLY) { $ret UC_OK; }
+    $if (ms == UC_RS_COMPRESSED || ms == UC_RS_EVICTING || ms == UC_RS_ZEROIZING) { $ret UC_E_RESIDENCY_CONFLICT; }
+    $if (ms == UC_RS_MIGRATING) { a.kind <- UM_ACT_WAIT; $ret UC_OK; }
+    a.from_dev <- umd_get(d, o, UMD_F_DEV); a.to_dev <- dev; a.bytes <- umd_get(d, o, UMD_F_BYTES);
+    $if (unified) { a.kind <- UM_ACT_TOKEN; $ret UC_OK; }
+    $if (zero_copy_ok) {
+        a.kind <- UM_ACT_VIEW;
+        $var: uint64 r <- um_ensure_row(d, ext, dev, a.bytes);
+        $if (r == UMD_NONE) { $ret UC_E_DEVICE_OOM; }
+        umd_set(d, r, UMD_F_FLAGS, umd_get(d, r, UMD_F_FLAGS) | UMD_FL_VIEW);
+        $ret UC_OK;
+    }
+    $var: uint64 r2 <- um_ensure_row(d, ext, dev, a.bytes);
+    $if (r2 == UMD_NONE) { $ret UC_E_DEVICE_OOM; }
+    umd_set(d, r2, UMD_F_STATE, UC_RS_MIGRATING); umd_set(d, r2, UMD_F_FLAGS, 0); umd_set(d, r2, UMD_F_VER, umd_get(d, o, UMD_F_VER));
+    a.kind <- UM_ACT_COPY; a.fence_needed <- 1;
+    $ret UC_OK;
+}
+
+$fn:"um_write"(&UmDir d, uint64 ext, uint64 dev, bool zero_copy_ok, bool unified, bool force, &UmAct a) -> int64 {
+    $var: uint64 o <- um_owner(d, ext); $var: uint64 mine <- umd_find(d, ext, dev); $var: uint64 os <- 0; $var: uint64 od <- 0;
+    um_act_clear(a);
+    $if (o == UMD_NONE) { $ret UC_E_RESIDENCY_CONFLICT; }
+    $if (um_in_flight(d, ext)) { $if (force) { $ret UC_E_RESIDENCY_CONFLICT; } a.kind <- UM_ACT_WAIT; a.fence_needed <- 1; $ret UC_OK; }
+    os <- umd_get(d, o, UMD_F_STATE); od <- umd_get(d, o, UMD_F_DEV);
+    a.from_dev <- od; a.to_dev <- dev; a.bytes <- umd_get(d, o, UMD_F_BYTES);
+    $if (os == UC_RS_SHARED_READONLY) {
+        # write while shared: invalidate every other replica, the writer becomes the owner (copy first when it holds none)
+        $if (mine != UMD_NONE && umd_get(d, mine, UMD_F_STATE) == UC_RS_SHARED_READONLY) {
+            $var: uint64 i <- 0;
+            $while (i < d.n) {
+                $if (umd_get(d, i, UMD_F_EXT) == ext && i != mine) { umd_set(d, i, UMD_F_STATE, UC_RS_ABSENT); umd_set(d, i, UMD_F_FLAGS, UMD_FL_STALE); }
+                i += 1;
+            }
+            $if (dev == UC_HOST_DEVICE) { umd_set(d, mine, UMD_F_STATE, UC_RS_HOST_OWNED); } $else { umd_set(d, mine, UMD_F_STATE, UC_RS_DEVICE_OWNED); }
+            a.kind <- UM_ACT_INVALIDATE; $ret UC_OK;
+        }
+    }
+    $if (od == dev && (os == UC_RS_HOST_OWNED || os == UC_RS_DEVICE_OWNED)) { $ret UC_OK; }
+    $if (unified) { a.kind <- UM_ACT_TOKEN; umd_set(d, o, UMD_F_OWNER, umd_get(d, o, UMD_F_OWNER)); $ret UC_OK; }
+    $var: uint64 r <- um_ensure_row(d, ext, dev, a.bytes);
+    $if (r == UMD_NONE) { $ret UC_E_DEVICE_OOM; }
+    umd_set(d, r, UMD_F_STATE, UC_RS_MIGRATING); umd_set(d, r, UMD_F_FLAGS, UMD_FL_WRITE_TARGET); umd_set(d, r, UMD_F_VER, umd_get(d, o, UMD_F_VER));
+    a.kind <- UM_ACT_COPY; a.fence_needed <- 1;
+    $ret UC_OK;
+}
+
+$fn:"um_copy_done"(&UmDir d, uint64 ext, uint64 dst) -> int64 {
+    $var: uint64 r <- umd_find(d, ext, dst); $var: uint64 o <- um_owner(d, ext); $var: uint64 i <- 0;
+    $if (r == UMD_NONE || umd_get(d, r, UMD_F_STATE) != UC_RS_MIGRATING || o == UMD_NONE) { $ret UC_E_COHERENCE_VIOLATION; }
+    $if ((umd_get(d, r, UMD_F_FLAGS) & UMD_FL_WRITE_TARGET) != 0) {
+        # write target: the destination becomes the owner, every other replica is dropped to absent
+        $while (i < d.n) {
+            $if (umd_get(d, i, UMD_F_EXT) == ext && i != r) { umd_set(d, i, UMD_F_STATE, UC_RS_ABSENT); umd_set(d, i, UMD_F_FLAGS, UMD_FL_STALE); }
+            i += 1;
+        }
+        $if (dst == UC_HOST_DEVICE) { umd_set(d, r, UMD_F_STATE, UC_RS_HOST_OWNED); } $else { umd_set(d, r, UMD_F_STATE, UC_RS_DEVICE_OWNED); }
+        umd_set(d, r, UMD_F_FLAGS, 0);
+        $ret UC_OK;
+    }
+    umd_set(d, o, UMD_F_STATE, UC_RS_SHARED_READONLY); umd_set(d, r, UMD_F_STATE, UC_RS_SHARED_READONLY); umd_set(d, r, UMD_F_FLAGS, 0);
+    $ret UC_OK;
+}
+$fn:"um_copy_fault"(&UmDir d, uint64 ext, uint64 dst) -> int64 {
+    $var: uint64 r <- umd_find(d, ext, dst);
+    $if (r == UMD_NONE || umd_get(d, r, UMD_F_STATE) != UC_RS_MIGRATING) { $ret UC_E_COHERENCE_VIOLATION; }
+    umd_set(d, r, UMD_F_STATE, UC_RS_ABSENT); umd_set(d, r, UMD_F_FLAGS, 0);
+    $ret UC_E_COPY_FAILED;
+}
+$fn:"um_commit_write"(&UmDir d, uint64 ext, uint64 dev) -> int64 {
+    $var: uint64 r <- umd_find(d, ext, dev);
+    $if (r == UMD_NONE) { $ret UC_E_RESIDENCY_CONFLICT; }
+    $var: uint64 s <- umd_get(d, r, UMD_F_STATE);
+    $if (s != UC_RS_HOST_OWNED && s != UC_RS_DEVICE_OWNED) { $ret UC_E_COHERENCE_VIOLATION; }
+    umd_set(d, r, UMD_F_VER, (umd_get(d, r, UMD_F_VER) + 1) % 4294967296);
+    $ret UC_OK;
+}
+$fn:"um_evict"(&UmDir d, uint64 ext, uint64 dev) -> int64 {
+    $var: uint64 r <- umd_find(d, ext, dev); $var: uint64 s <- 0;
+    $if (r == UMD_NONE) { $ret UC_E_RESIDENCY_CONFLICT; }
+    s <- umd_get(d, r, UMD_F_STATE);
+    $if (s == UC_RS_MIGRATING || (umd_get(d, r, UMD_F_FLAGS) & UMD_FL_PINNED_LAUNCH) != 0) { $ret UC_E_RESIDENCY_CONFLICT; }
+    $if (s == UC_RS_HOST_OWNED) { umd_set(d, r, UMD_F_STATE, UC_RS_COMPRESSED); $ret UC_OK; }
+    umd_set(d, r, UMD_F_STATE, UC_RS_EVICTING);
+    $ret UC_OK;
+}
+$fn:"um_compress_done"(&UmDir d, uint64 ext, uint64 dev) -> int64 {
+    $var: uint64 r <- umd_find(d, ext, dev);
+    $if (r == UMD_NONE || umd_get(d, r, UMD_F_STATE) != UC_RS_COMPRESSED) { $ret UC_E_COHERENCE_VIOLATION; }
+    umd_set(d, r, UMD_F_STATE, UC_RS_HOST_OWNED);
+    $ret UC_OK;
+}
+$fn:"um_zeroized"(&UmDir d, uint64 ext, uint64 dev) -> int64 {
+    $var: uint64 r <- umd_find(d, ext, dev);
+    $if (r == UMD_NONE || umd_get(d, r, UMD_F_STATE) != UC_RS_EVICTING) { $ret UC_E_COHERENCE_VIOLATION; }
+    umd_remove(d, r);
+    $ret UC_OK;
+}
+$fn:"um_zeroize_failed"(&UmDir d, uint64 ext, uint64 dev) -> int64 { $ret UC_E_ZEROIZE_FAILED; }
+
+$fn:"um_check_access"(&UmDir d, uint64 ext, uint64 dev, bool is_write) -> int64 {
+    $var: uint64 s <- umd_state(d, ext, dev);
+    $if (s == UC_RS_HOST_OWNED || s == UC_RS_DEVICE_OWNED) { $ret UC_OK; }
+    $if (s == UC_RS_SHARED_READONLY) { $if (is_write) { $ret UC_E_RESIDENCY_CONFLICT; } $ret UC_OK; }
+    $ret UC_E_RESIDENCY_CONFLICT;
+}

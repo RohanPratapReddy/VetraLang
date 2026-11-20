@@ -8,7 +8,7 @@ Contract of the change that adds language level 5 (`../../spec/level_five_packag
 | :--- | :--- |
 | `lad.g.guard` | Every behaviour is guarded: path resolution by `lv_on_five(FT_DIRPACKAGES)` (the loader's `un_key_of` is the old code when it is off), keywords, children, the export surface and the order by `lv_on_five(FT_MODULESURFACE)` or by the presence of a record of kind `UK_MODULE`. |
 | `lad.g.oneunit` | All new code is in `units_loader` (the test layers that compile the loader alone name their parts, so no new part file); no new part. |
-| `lad.g.pin` | Proof: `tests/bootstrap_compiler/ladder_packages/unchanged_five.sh` (every case of the categories below level 5 compiles to the same bytes at its own level and at `--lang 5`, allowed differences `allow_five.list`) and the fixed point of `build_chain.sh`. |
+| `lad.g.pin` | Proof: `tests/platform/vdk/compiler/ladder_packages/unchanged_five.sh` (every case of the categories below level 5 compiles to the same bytes at its own level and at `--lang 5`, allowed differences `allow_five.list`) and the fixed point of `build_chain.sh`. |
 
 ## 2. Constants (`constants.tbl`, section `packages`)
 
@@ -25,4 +25,4 @@ Token kinds `TK_KW_MODULE 152`, `TK_KW_PUB 153`, `TK_KW_REEXPORT 154`, `TK_KW_PK
 
 ## 4. Test files of earlier levels that this level makes stale
 
-Raising `LV_MAX` to 5 invalidates the expectations that name 5 as the first unavailable level: listed in `tests/bootstrap_compiler/ladder_packages/FOLLOW_UP.md` (not edited in this change).
+Raising `LV_MAX` to 5 invalidates the expectations that name 5 as the first unavailable level: listed in `tests/platform/vdk/compiler/ladder_packages/FOLLOW_UP.md` (not edited in this change).

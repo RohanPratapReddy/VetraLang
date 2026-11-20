@@ -1,6 +1,6 @@
 # translational engine: interfaces
 
-Import `$import: $en::translational;` with roots `en` (`engines/translational`), `bt` (`bootstrap/lib`), `tk` (test kit) for tests. Status values are `int64`: 0 success, else an error code of the `errors` part.
+Import `$import: $vk::translational;` with roots `en` (`platform/vdk/translational`), `bt` (`platform/vdk/lib`), `tk` (test kit) for tests. Status values are `int64`: 0 success, else an error code of the `errors` part.
 
 | Part | Functions and records |
 | :-- | :-- |

@@ -1,14 +1,14 @@
 # The language accepted by the primitive compiler
 
-This document defines, exactly, the source language that the primitive compiler (`bootstrap/primitive`, the x86-64 assembly compiler for `Vetra-0`) accepts, how it types and runs programs, and every diagnostic it can produce. It is a description of observed and tested behaviour: where the source of the compiler and its tests agree, the rule is stated once; where they disagree the case is listed under "Discrepancies". A compiler that replaces the primitive compiler (see `bootstrap_compiler_contract.md`) must accept and reject exactly this language.
+This document defines, exactly, the source language that the primitive compiler (`platform/vdk/seed`, the x86-64 assembly compiler for `Vetra-0`) accepts, how it types and runs programs, and every diagnostic it can produce. It is a description of observed and tested behaviour: where the source of the compiler and its tests agree, the rule is stated once; where they disagree the case is listed under "Discrepancies". A compiler that replaces the primitive compiler (see `bootstrap_compiler_contract.md`) must accept and reject exactly this language.
 
 Companion documents: `primitive_code_layout.md` (the bytes the compiler emits) and `bootstrap_compiler_contract.md` (what a replacement must copy and what it may change).
 
 ## 0. How to read this document
 
 * Every rule has a dotted identifier (`lex.ident.length`, `typ.cmp.signedness`, ...). Identifiers are stable names, not numbers.
-* "Evidence" names a test as `layer/name`, which is the file `vetra/tests/primitive/<layer>/<name>.*` (for the generated layers `limits`, `determinism`, `arith`, `fuzz`, `selfhost` the name is a group of the layer's `run.sh`). The routine that implements the rule is given as `file.inc:label` under `vetra/bootstrap/primitive/src/`.
-* A rule marked **(probe)** was additionally confirmed while writing this document by compiling and running a small program on a release build (`sh bootstrap/primitive/build.sh release <outdir>`); the probes are listed in section 11 with their exact result so that anybody can repeat them. The complete test suite (`sh tests/primitive/run.sh`, 14 layers) was green on the tree this document describes.
+* "Evidence" names a test as `layer/name`, which is the file `vetra/tests/platform/vdk/seed/<layer>/<name>.*` (for the generated layers `limits`, `determinism`, `arith`, `fuzz`, `selfhost` the name is a group of the layer's `run.sh`). The routine that implements the rule is given as `file.inc:label` under `vetra/platform/vdk/seed/src/`.
+* A rule marked **(probe)** was additionally confirmed while writing this document by compiling and running a small program on a release build (`sh platform/vdk/seed/build.sh release <outdir>`); the probes are listed in section 11 with their exact result so that anybody can repeat them. The complete test suite (`sh tests/platform/vdk/seed/run.sh`, 14 layers) was green on the tree this document describes.
 * "Exit status" always means the status of the compiler process unless the text says "program".
 * Token names: `IDENT`, `INT`, `STR`, keyword tokens are written as their spelling (`$fn`), operators as their spelling.
 
@@ -102,7 +102,7 @@ The source is a byte string. The lexer reads it left to right; one token of look
 
 ### 2.8 Token stream dump
 
-`--dump-tokens` (debug build) prints one line per token and a final `EOF` line: `IDENT <line> 0x<fnv1a64 as 16 lowercase hex> <name>`, `INT <line> <decimal>`, `STR <line> <decoded length> "<escaped text>"`, `<KIND> <line>` for keywords and operators (`KW_FN`, `OP_SHL`, `KW_TRUE`, ...). The full format is `tests/primitive/lex/FORMAT.md`. The FNV-1a 64-bit hash uses offset basis `0xcbf29ce484222325` and prime `0x100000001b3`.
+`--dump-tokens` (debug build) prints one line per token and a final `EOF` line: `IDENT <line> 0x<fnv1a64 as 16 lowercase hex> <name>`, `INT <line> <decimal>`, `STR <line> <decoded length> "<escaped text>"`, `<KIND> <line>` for keywords and operators (`KW_FN`, `OP_SHL`, `KW_TRUE`, ...). The full format is `tests/platform/vdk/seed/lex/FORMAT.md`. The FNV-1a 64-bit hash uses offset basis `0xcbf29ce484222325` and prime `0x100000001b3`.
 
 ### 2.9 End-of-line terminators (`--eol-semicolons`)
 
@@ -386,7 +386,7 @@ The capacity limits (symbols, fix-ups, source, code, data, names, frame) and the
 
 ### 10.1 Format
 
-A compiler diagnostic is one line on standard error: `[ERR_BOOT_0nn] <message> (<source name>:<line>)` followed by LF, exit status 1. Host errors add the errno to the message: `<message>: errno <n>`. Messages are fixed strings; where text from the source appears, it is an identifier cut at 60 bytes (`function <name> is not defined`) or a token spelling. Control bytes (below 0x20 and 0x7F) in names are shown as `?` and a message longer than 300 bytes is cut and ends in `...`. Only four tags are used: `ERR_BOOT_001` (lexical, grammar, name, type-form, arity, redefinition and unsupported-construct errors), `ERR_BOOT_002` (capacity, nesting and arena errors), `ERR_BOOT_004` (an unresolved function, `main` missing, rel32 out of range), `ERR_BOOT_006` (host input/output errors). The complete table of messages generated from the compiler source is `bootstrap/spec/primitive_messages.table`; the tests compare every message of the `diag` fixtures against the files of `diag/golden`.
+A compiler diagnostic is one line on standard error: `[ERR_BOOT_0nn] <message> (<source name>:<line>)` followed by LF, exit status 1. Host errors add the errno to the message: `<message>: errno <n>`. Messages are fixed strings; where text from the source appears, it is an identifier cut at 60 bytes (`function <name> is not defined`) or a token spelling. Control bytes (below 0x20 and 0x7F) in names are shown as `?` and a message longer than 300 bytes is cut and ends in `...`. Only four tags are used: `ERR_BOOT_001` (lexical, grammar, name, type-form, arity, redefinition and unsupported-construct errors), `ERR_BOOT_002` (capacity, nesting and arena errors), `ERR_BOOT_004` (an unresolved function, `main` missing, rel32 out of range), `ERR_BOOT_006` (host input/output errors). The complete table of messages generated from the compiler source is `platform/vdk/compiler/spec/primitive_messages.table`; the tests compare every message of the `diag` fixtures against the files of `diag/golden`.
 
 ### 10.2 Which line is reported
 
@@ -439,7 +439,7 @@ Each row lists the message(s), the tag, what triggers them and evidence. `<k>` i
 | capacity | `cannot map arena: errno 12` | 002 | `mmap` of the arena fails with ENOMEM | `limits/ulimit` |
 | host | `cannot open source file: errno <n>`, `cannot read source file: errno <n>`, `cannot create output file: errno <n>`, `cannot write output file: errno <n>`, `cannot stat output file: errno <n>`, `cannot set output file mode: errno <n>`, `cannot close output file: errno <n>`, `cannot map arena: errno <n>` (other than 12), `cannot write the token dump to stdout` (debug build) | 006 | host input/output failure | `diag/run`, `limits/ulimit` |
 
-The statements in the table that name a family without a single fixture are covered by the fixtures listed in the Evidence column; every message of the first three tags except the two "internal" lines, the two "resolution" defensive lines and the capacity lines that need multi-megabyte inputs appear in `tests/primitive/diag/golden`.
+The statements in the table that name a family without a single fixture are covered by the fixtures listed in the Evidence column; every message of the first three tags except the two "internal" lines, the two "resolution" defensive lines and the capacity lines that need multi-megabyte inputs appear in `tests/platform/vdk/seed/diag/golden`.
 
 ## 11. Probes
 
@@ -612,12 +612,12 @@ These are places where a document, a comment or a test description of the reposi
 
 | Id | Where | What it says | What the compiler does |
 | :--- | :--- | :--- | :--- |
-| `disc.readme.undefined-line` | `bootstrap/primitive/README.md`, deviation 5 | The diagnostic line for an undefined function is the end of the file. | A call of an undefined function is reported at the line of the call (first call), by the expression parser (`expressions.inc:.Lexpr_ic_unknown`); the test `diag/n_undefined_function_first_call` expects line 3. Only a missing `main` (and the defensive end-of-compilation check) uses the end-of-file line. |
-| `disc.interfaces.keywords` | `bootstrap/primitive/INTERFACES.md`, lexer section | The keyword table is built from 17 strings. | `lexer.inc` builds 18 entries (16 `$` keywords plus `true` and `false`; constant `LEX_NKW`). |
-| `disc.diag.format.status` | `tests/primitive/diag/FORMAT.md`, "Status" paragraph | Parser messages expose internal token-kind names (`expected OP_SEMI`, `expected IDENT`) and the same fault is worded two ways. | Messages use source spellings (`expected ';'`, `expected identifier`); `wrong number of arguments for an intrinsic` is the only intrinsic arity wording; the goldens in `diag/golden` agree with the source. The paragraph is out of date. |
-| `disc.readme.fixups` | `bootstrap/primitive/README.md`, deviation 3 | The fix-up table holds 65,535 forward calls. | True only when the program has no string-literal or `$buf` uses: every such use also takes one record until the end of compilation, and the entry stub's call to `main` holds one record until `main` ends (`limit.fixups`). |
-| `disc.definitions.typeword` | `bootstrap/primitive/src/definitions.inc`, comment at `SYM_TYPE` | The struct symbol id is stored in the high 32 bits. | The high 32 bits hold the symbol id plus one (`expressions.inc:prim_pack_type`); zero means no struct. Not observable. |
-| `disc.messages.table` | `bootstrap/spec/primitive_messages.table` | Lists `cannot chmod output file: errno <n>` among the output errors. | The output writer used by the pipeline (`elf_writer.inc:prim_elf_write`) reports `cannot stat output file` and `cannot set output file mode`; `cannot chmod output file` belongs to `output.inc:prim_out_file`, which only the debug option `--write-source` calls. |
+| `disc.readme.undefined-line` | `platform/vdk/seed/README.md`, deviation 5 | The diagnostic line for an undefined function is the end of the file. | A call of an undefined function is reported at the line of the call (first call), by the expression parser (`expressions.inc:.Lexpr_ic_unknown`); the test `diag/n_undefined_function_first_call` expects line 3. Only a missing `main` (and the defensive end-of-compilation check) uses the end-of-file line. |
+| `disc.interfaces.keywords` | `platform/vdk/seed/INTERFACES.md`, lexer section | The keyword table is built from 17 strings. | `lexer.inc` builds 18 entries (16 `$` keywords plus `true` and `false`; constant `LEX_NKW`). |
+| `disc.diag.format.status` | `tests/platform/vdk/seed/diag/FORMAT.md`, "Status" paragraph | Parser messages expose internal token-kind names (`expected OP_SEMI`, `expected IDENT`) and the same fault is worded two ways. | Messages use source spellings (`expected ';'`, `expected identifier`); `wrong number of arguments for an intrinsic` is the only intrinsic arity wording; the goldens in `diag/golden` agree with the source. The paragraph is out of date. |
+| `disc.readme.fixups` | `platform/vdk/seed/README.md`, deviation 3 | The fix-up table holds 65,535 forward calls. | True only when the program has no string-literal or `$buf` uses: every such use also takes one record until the end of compilation, and the entry stub's call to `main` holds one record until `main` ends (`limit.fixups`). |
+| `disc.definitions.typeword` | `platform/vdk/seed/src/definitions.inc`, comment at `SYM_TYPE` | The struct symbol id is stored in the high 32 bits. | The high 32 bits hold the symbol id plus one (`expressions.inc:prim_pack_type`); zero means no struct. Not observable. |
+| `disc.messages.table` | `platform/vdk/compiler/spec/primitive_messages.table` | Lists `cannot chmod output file: errno <n>` among the output errors. | The output writer used by the pipeline (`elf_writer.inc:prim_elf_write`) reports `cannot stat output file` and `cannot set output file mode`; `cannot chmod output file` belongs to `output.inc:prim_out_file`, which only the debug option `--write-source` calls. |
 
 ## 13. Quirks found
 

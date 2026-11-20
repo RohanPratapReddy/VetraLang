@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/interpreter/determinism/run.sh : layer "determinism" = identical bytes and outputs regardless of directory, umask, environment and address
+# tests/platform/vvm/interpreter/determinism/run.sh : layer "determinism" = identical bytes and outputs regardless of directory, umask, environment and address
 # space layout: the assembler output, the canonical rewrite, the verifier payload, program output and the fuzz counters.
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"

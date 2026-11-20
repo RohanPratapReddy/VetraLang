@@ -1,6 +1,6 @@
 # execution engine: status
 
-Rigorous tests: written (tests/engines/execution/rigorous_*: known answers, tables, seeded differential runs, mutation.sh); remaining gaps are the blocked rows below.
+Rigorous tests: written (tests/platform/vvm/executor/rigorous_*: known answers, tables, seeded differential runs, mutation.sh); remaining gaps are the blocked rows below.
 
 | Section | Status | Notes |
 | :-- | :-- | :-- |

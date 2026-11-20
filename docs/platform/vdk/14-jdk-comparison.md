@@ -338,3 +338,12 @@ An honest list of what the JDK has that the VDK does not have yet (specified or 
 # 15. Cross-Links
 
 [`1-contents-and-installed-layout.md`](1-contents-and-installed-layout.md) · [`2-tool-catalog-and-command-line-reference.md`](2-tool-catalog-and-command-line-reference.md) · [`11-development-workflow-and-editor-integration.md`](11-development-workflow-and-editor-integration.md) · [`15-versioning-compatibility-and-conformance.md`](15-versioning-compatibility-and-conformance.md) · [`../1-platform-overview-and-layering.md`](../1-platform-overview-and-layering.md) · [`../vvm/15-jvm-comparison.md`](../vvm/15-jvm-comparison.md) · [`../vre/9-conformance-testing-and-jre-comparison.md`](../vre/9-conformance-testing-and-jre-comparison.md)
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Unlike the JDK, which hides devices behind libraries, the platform schedules CPU and accelerator work and data placement in the runtime itself (docs 32, 31).
+
+Set: [`30`](../vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

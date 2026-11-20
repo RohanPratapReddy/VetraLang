@@ -251,7 +251,7 @@ vetra_alloc_arenas_aarch64:
     svc #0
 ```
 
-The earlier revision mapped the arena `PROT_EXEC`; that is **not required** (Stage-0 never executes the buffer; it writes a finished ELF/Mach-O image with `$sys_write`) and is rejected on hardened kernels and on Darwin without `MAP_JIT`. Only the Stage-2+ tier-up JIT (`engines/interpreter`) maps executable memory, and only through the W^X protocol of Section 5.5.
+The earlier revision mapped the arena `PROT_EXEC`; that is **not required** (Stage-0 never executes the buffer; it writes a finished ELF/Mach-O image with `$sys_write`) and is rejected on hardened kernels and on Darwin without `MAP_JIT`. Only the Stage-2+ tier-up JIT (`platform/vvm/interpreter`) maps executable memory, and only through the W^X protocol of Section 5.5.
 
 Darwin variant (selected by `.ifdef DARWIN` at assemble time); differences only in the trap instruction, number register and error convention:
 
@@ -1297,7 +1297,7 @@ Execution class: `ASYNC` at the Vetra API level (`$std::linalg_vm` GEMM returns 
 
 ## 4.3 SHA-256 and CRC32C for the Stage-2 == Stage-3 Gate
 
-The self-hosting verification hashes two multi-megabyte binaries; on A64 with `FEAT_SHA256` (`AT_HWCAP` bit 6, all Apple silicon) the compression function runs on the crypto extension, otherwise on a scalar path in `bootstrap_compiler.vtra`. Both produce identical digests (the digest is part of the attestation seal, `ERR_BOOT_016`).
+The self-hosting verification hashes two multi-megabyte binaries; on A64 with `FEAT_SHA256` (`AT_HWCAP` bit 6, all Apple silicon) the compression function runs on the crypto extension, otherwise on a scalar path in `compiler.vtra`. Both produce identical digests (the digest is part of the attestation seal, `ERR_BOOT_016`).
 
 ```gas
 // One 4-round group of SHA-256 with message-schedule extension. State: v0 = ABCD, v1 = EFGH.
@@ -1724,7 +1724,7 @@ Darwin uses compact unwind (`__TEXT,__unwind_info`, encoding `UNWIND_ARM64_MODE_
 
 ## 5.5 Instruction/Data Cache Coherency (JIT and `$vmem` code tier)
 
-AArch64 instruction and data caches are not coherent for self-written code; any code produced at run time (interpreter tier-up in `engines/interpreter`, the Stage-2 `vetra run` JIT, `$std::translational` stubs) must publish it with the sequence below (the equivalent of `__clear_cache`), using the line sizes in `CTR_EL0` (`DminLine = bits[19:16]`, `IminLine = bits[3:0]`, both log2 of words; `IDC = bit 28`, `DIC = bit 29` allow skipping the clean/invalidate when set):
+AArch64 instruction and data caches are not coherent for self-written code; any code produced at run time (interpreter tier-up in `platform/vvm/interpreter`, the Stage-2 `vetra run` JIT, `$std::translational` stubs) must publish it with the sequence below (the equivalent of `__clear_cache`), using the line sizes in `CTR_EL0` (`DminLine = bits[19:16]`, `IminLine = bits[3:0]`, both log2 of words; `IDC = bit 28`, `DIC = bit 29` allow skipping the clean/invalidate when set):
 
 ```gas
 // x0 = start, x1 = end (exclusive). SYNC-GATE (code-publication fence); clobbers x2-x5.

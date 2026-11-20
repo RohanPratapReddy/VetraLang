@@ -1,0 +1,113 @@
+; encoder_forms_amd.table : XOP (8F prefix, enc X, maps x8 x9 xa) and FMA4 (VEX with is4)
+.macro fma4 name opc
+v@1ps V 66 3a @2 r is4 N - fma4 R^,V^,M^.^,S^
+v@1ps V 66 3a @2 r is4 W - fma4 R^,V^,S^,M^.^
+.end
+.macro fma4s name opc
+v@1ss V 66 3a @2 r is4 N - fma4 Rx,Vx,Mx.32,Sx
+v@1ss V 66 3a @2 r is4 W - fma4 Rx,Vx,Sx,Mx.32
+.end
+.macro fma4d name opc
+v@1pd V 66 3a @2 r is4 N - fma4 R^,V^,M^.^,S^
+v@1pd V 66 3a @2 r is4 W - fma4 R^,V^,S^,M^.^
+.end
+.macro fma4sd name opc
+v@1sd V 66 3a @2 r is4 N - fma4 Rx,Vx,Mx.64,Sx
+v@1sd V 66 3a @2 r is4 W - fma4 Rx,Vx,Sx,Mx.64
+.end
+.use fma4 fmadd 68
+.use fma4d fmadd 69
+.use fma4s fmadd 6a
+.use fma4sd fmadd 6b
+.use fma4 fmsub 6c
+.use fma4d fmsub 6d
+.use fma4s fmsub 6e
+.use fma4sd fmsub 6f
+.use fma4 fnmadd 78
+.use fma4d fnmadd 79
+.use fma4s fnmadd 7a
+.use fma4sd fnmadd 7b
+.use fma4 fnmsub 7c
+.use fma4d fnmsub 7d
+.use fma4s fnmsub 7e
+.use fma4sd fnmsub 7f
+vfmaddsubps V 66 3a 5c r is4 N - fma4 R^,V^,M^.^,S^
+vfmaddsubps V 66 3a 5c r is4 W - fma4 R^,V^,S^,M^.^
+vfmaddsubpd V 66 3a 5d r is4 N - fma4 R^,V^,M^.^,S^
+vfmaddsubpd V 66 3a 5d r is4 W - fma4 R^,V^,S^,M^.^
+vfmsubaddps V 66 3a 5e r is4 N - fma4 R^,V^,M^.^,S^
+vfmsubaddps V 66 3a 5e r is4 W - fma4 R^,V^,S^,M^.^
+vfmsubaddpd V 66 3a 5f r is4 N - fma4 R^,V^,M^.^,S^
+vfmsubaddpd V 66 3a 5f r is4 W - fma4 R^,V^,S^,M^.^
+vfrczps X - x9 80 r - - - xop R^,M^.^
+vfrczpd X - x9 81 r - - - xop R^,M^.^
+vfrczss X - x9 82 r - - - xop Rx,Mx.32
+vfrczsd X - x9 83 r - - - xop Rx,Mx.64
+vpcmov X - x8 a2 r is4 - - xop R^,V^,M^.^,S^
+vpcmov X - x8 a2 r is4 WN - xop R^,V^,S^,M^.^
+vpperm X - x8 a3 r is4 - - xop Rx,Vx,Mx.128,Sx
+vpperm X - x8 a3 r is4 WN - xop Rx,Vx,Sx,Mx.128
+.macro xopcom name opc
+@1 X - x8 @2 r b - - xop Rx,Vx,Mx.128,Ib
+.end
+.use xopcom vpcomb cc
+.use xopcom vpcomw cd
+.use xopcom vpcomd ce
+.use xopcom vpcomq cf
+.use xopcom vpcomub ec
+.use xopcom vpcomuw ed
+.use xopcom vpcomud ee
+.use xopcom vpcomuq ef
+.macro xop2 name opc
+@1 X - x9 @2 r - - - xop Rx,Mx.128
+.end
+.use xop2 vphaddbw c1
+.use xop2 vphaddbd c2
+.use xop2 vphaddbq c3
+.use xop2 vphaddwd c6
+.use xop2 vphaddwq c7
+.use xop2 vphadddq cb
+.use xop2 vphaddubw d1
+.use xop2 vphaddubd d2
+.use xop2 vphaddubq d3
+.use xop2 vphadduwd d6
+.use xop2 vphadduwq d7
+.use xop2 vphaddudq db
+.use xop2 vphsubbw e1
+.use xop2 vphsubwd e2
+.use xop2 vphsubdq e3
+.macro xopshift name opc
+@1 X - x9 @2 r - - - xop Rx,Mx.128,Vx
+@1 X - x9 @2 r - WN - xop Rx,Vx,Mx.128
+.end
+.use xopshift vpshlb 94
+.use xopshift vpshlw 95
+.use xopshift vpshld 96
+.use xopshift vpshlq 97
+.use xopshift vpshab 98
+.use xopshift vpshaw 99
+.use xopshift vpshad 9a
+.use xopshift vpshaq 9b
+.use xopshift vprotb 90
+.use xopshift vprotw 91
+.use xopshift vprotd 92
+.use xopshift vprotq 93
+vprotb X - x8 c0 r b - - xop Rx,Mx.128,Ib
+vprotw X - x8 c1 r b - - xop Rx,Mx.128,Ib
+vprotd X - x8 c2 r b - - xop Rx,Mx.128,Ib
+vprotq X - x8 c3 r b - - xop Rx,Mx.128,Ib
+.macro xopmac name opc
+@1 X - x8 @2 r is4 - - xop Rx,Vx,Mx.128,Sx
+.end
+.use xopmac vpmacssww 85
+.use xopmac vpmacsswd 86
+.use xopmac vpmacssdql 87
+.use xopmac vpmacssdd 8e
+.use xopmac vpmacssdqh 8f
+.use xopmac vpmacsww 95
+.use xopmac vpmacswd 96
+.use xopmac vpmacsdql 97
+.use xopmac vpmacsdd 9e
+.use xopmac vpmacsdqh 9f
+.use xopmac vpmadcsswd a6
+.use xopmac vpmadcswd b6

@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/interpreter/fuzz/run.sh : layer "fuzz" = mutation fuzzing of the verifier (and of the machine on accepted mutants) over native-free containers of the
+# tests/platform/vvm/interpreter/fuzz/run.sh : layer "fuzz" = mutation fuzzing of the verifier (and of the machine on accepted mutants) over native-free containers of the
 # accept corpus. Each run must exit 0 (no crash, no hang under timeout), print its counters, and repeat exactly for the same seed. Total mutants:
 # FUZZ_COUNT (default 12000) per file and seed, 8 files, 2 seeds = 192000 by default.
 HERE=$(cd "$(dirname "$0")" && pwd)

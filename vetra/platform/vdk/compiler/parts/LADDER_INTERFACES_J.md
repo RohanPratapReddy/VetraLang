@@ -9,7 +9,7 @@ Contract of the change that adds language level 8 (`../../spec/level_eight_trait
 | `lad.j.guard` | The passes start through `lv_on_eight(FT_TRAITS)` (`tx_run`, before `gx_run`) and `lv_on_eight(FT_CLOSURES)` (`cx_run`, after it) in the driver; bounds test `FT_TRAITBOUNDS`. With the features off the token stream is parsed exactly as before. |
 | `lad.j.prefix` | New parts: `trait_table` (`tt_`: traits and impls), `trait_expander` (`tx_`: trait and impl lowering) and `closure_expander` (`cx_`: closure types, closures, calls). `generic_table` (`gt_bounds`, `gt_check_bounds`) and `generic_expander` (`gx_extent` knows `fn(...) -> R`, `gx_next_arg` knows a closure's `\|...\|`) get small hooks guarded by `lv_on_eight`. |
 | `lad.j.stream` | Each pass reads the token region of the unit (`SL_LX_UFIRST`, `SL_LX_UCOUNT`) and, only when its construct exists, appends a new run and points the two slots at it (as `gx_run`). `cx_run` hoists the declarations of a closure in front of the current statement by moving the already emitted records of the statement (scratch regions `RG_TMP`, `RG_SPARE_C`; the generated declarations collect in `RG_SPARE_D`). Synthesized tokens carry the line and unit of the token that asked. |
-| `lad.j.pin` | Proof: `tests/bootstrap_compiler/ladder_traits/unchanged_eight.sh` (every case below level 8, the corpora of levels 6 and 7 compile to the same bytes at their own level and at `--lang 8`, allowed differences `allow_eight.list`) and the fixed point of `build_chain.sh`. |
+| `lad.j.pin` | Proof: `tests/platform/vdk/compiler/ladder_traits/unchanged_eight.sh` (every case below level 8, the corpora of levels 6 and 7 compile to the same bytes at their own level and at `--lang 8`, allowed differences `allow_eight.list`) and the fixed point of `build_chain.sh`. |
 
 ## 2. Constants (`constants.tbl`, section `traits`)
 
@@ -28,8 +28,8 @@ Features `FT_TRAITS 50`, `FT_TRAITBOUNDS 51`, `FT_CLOSURES 52`; keywords `TK_KW_
 
 ## 4. Tests
 
-Layer `ladder_traits` (`tests/bootstrap_compiler/ladder_traits/`, `FORMAT.md`): corpus `cases/` (exit statuses, exact diagnostics, feature off cases), two twin programs and the baseline `unchanged_eight.sh`.
+Layer `ladder_traits` (`tests/platform/vdk/compiler/ladder_traits/`, `FORMAT.md`): corpus `cases/` (exit statuses, exact diagnostics, feature off cases), two twin programs and the baseline `unchanged_eight.sh`.
 
 ## 5. Test files of earlier levels that this level makes stale
 
-`LV_MAX` 8 moves the first unavailable level to 9: `ladder_options/run.sh`, `ladder_options/selftest.sh` and four `reject_pragma_*` cases of `ladder_levels` now say 9. The list is in `tests/bootstrap_compiler/ladder_traits/FOLLOW_UP.md`.
+`LV_MAX` 8 moves the first unavailable level to 9: `ladder_options/run.sh`, `ladder_options/selftest.sh` and four `reject_pragma_*` cases of `ladder_levels` now say 9. The list is in `tests/platform/vdk/compiler/ladder_traits/FOLLOW_UP.md`.

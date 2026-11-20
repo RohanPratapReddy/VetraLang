@@ -1,12 +1,12 @@
 #!/bin/sh
-# tests/bootstrap_compiler/driver/run.sh : the command line and the pipeline of the finished bootstrap compiler. Format: FORMAT.md.
+# tests/platform/vdk/compiler/driver/run.sh : the command line and the pipeline of the finished bootstrap compiler. Format: FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler),
 #   PRIMITIVE (reference, release), PRIMITIVE_DEBUG (reference with the dump options; dump checks are skipped without it), QUICK=1 (fewer dump
 #   programs), TMPDIR. POSIX sh + coreutils + awk only. One line FAIL driver/<name>: <detail> per failure and a last line with the counts.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}"
 export PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"
@@ -16,7 +16,7 @@ DBG=${PRIMITIVE_DEBUG:-unused}
 [ -x "$REF" ] || { echo "FAIL driver: no executable reference compiler: $REF"; exit 99; }
 
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi

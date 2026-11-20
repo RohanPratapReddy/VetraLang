@@ -1,6 +1,6 @@
 # arg_parser: interfaces and conventions
 
-Facade `../arg_parser.vtra`, parts in this folder. Level `$lang: 3;`. Compile with `--root bt=<vetra>/bootstrap/lib --root stdlib=<vetra>/std/core` (`tests/cli/build_cli.sh` adds `sc` and `vbf` for the vbf command). Every part also imports on its own.
+Facade `../arg_parser.vtra`, parts in this folder. Level `$lang: 3;`. Compile with `--root bt=<vetra>/platform/vdk/lib --root stdlib=<vetra>/std/core` (`tests/cli/build_cli.sh` adds `sc` and `vbf` for the vbf command). Every part also imports on its own.
 
 ## Parts
 

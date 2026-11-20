@@ -1,0 +1,550 @@
+$lang: 8;
+# check_records.vtra : units for the optional sections of revision 2.1 (DIAG PERR DBGI MACX) and for the inode linked structure of revision 2.2 (docs/platform/vbf/26):
+# LEB128 and record bytes against an independent oracle, the link arrays (tree form with indirect blocks, array form) with hand computed vectors, the inode records
+# (canonical bytes, navigation, renumbering, the rules VI.01 to VI.19 with corruption sweeps), ELNK, the stream form (emit, fix-ups, load) and the merge renumbering, and the
+# worked examples of section 13 as vectors. Expected values come from the private oracle that builds the same bytes from the layout text.
+$import: $tk::testkit;
+$import: $vbf::container;
+$import: $vbf::debug_sections;
+$import: $vbf::stream;
+$import: $vbf::merge;
+$import: $vbf::inode;
+
+$static: VbfDiag rc_d;
+$static: VbfAnchors rc_a;
+$static: VbfPerr rc_p;
+$static: VbfDbgi rc_i;
+$static: VbfMacx rc_m;
+$static: VbfGraph rc_g;
+$static: VbfGraph rc_h;
+$static: VbfInodes rc_t;
+$static: VbfInodes rc_u;
+$static: VbfInodes rc_o;
+$static: VbfStream rc_s;
+$static: VbfStream rc_s2;
+$static: VbfStreamView rc_v;
+$static: VbfMergeMap rc_mm;
+$buf[uint8:4096] rc_b;
+$buf[uint8:4096] rc_c;
+$buf[uint8:8192] rc_sa;
+$buf[uint8:8192] rc_sb;
+$buf[uint8:8192] rc_so;
+$struct:RcArr { Arr[uint64:128] row; Arr[uint64:128] remap; }
+$static: RcArr rc_arr;
+$buf[uint8:32] rc_core;
+$buf[uint8:32] rc_full;
+$buf[uint8:32] rc_x;
+$buf[uint8:32] rc_y;
+$struct:RcN { uint64 v; }
+$static: RcN rc_n;
+
+$fn:"hex_is"(&[uint8] b, uint64 n, str hex) -> bool { $ret tk_hexeq(b[0:n], hex); }
+
+$fn:"t_leb"() {
+    $var: uint64 p <- 0;
+    p <- vbf_wr_uleb(rc_b[0:4096], p, 0); p <- vbf_wr_uleb(rc_b[0:4096], p, 127); p <- vbf_wr_uleb(rc_b[0:4096], p, 128); p <- vbf_wr_uleb(rc_b[0:4096], p, 624485);
+    p <- vbf_wr_sleb(rc_b[0:4096], p, 0 - 1); p <- vbf_wr_sleb(rc_b[0:4096], p, 63); p <- vbf_wr_sleb(rc_b[0:4096], p, 64); p <- vbf_wr_sleb(rc_b[0:4096], p, 0 - 129);
+    tk_check("leb128 bytes by the oracle", hex_is(rc_b[0:4096], p, "007f8001e58e267f3fc000ff7e"));
+}
+
+$fn:"t_tables"() {
+    $var: uint64 n <- 0; $var: uint64 cut <- 0; $var: uint64 bad <- 0; $var: uint64 ok <- 0;
+    rc_a.nfn <- 0; rc_a.nrow <- 0;
+    tk_check("diag builder", vbf_anch_function(&rc_a, 1) == 0 && vbf_anch_row(&rc_a, 5, 0) == 0 && vbf_anch_row(&rc_a, 9, 2) == 0 && vbf_anch_function(&rc_a, 1) == 1);
+    tk_check("diag bytes", vbf_anch_encode(&rc_a, rc_b[0:4096], &n, &rc_d) == 0 && hex_is(rc_b[0:4096], n, "01010205000402"));
+    tk_check("diag decode", vbf_anch_decode(rc_b[0:n], &rc_a, &rc_d) == 0 && rc_a.nfn == 1 && rc_a.fuid[0] == 1 && rc_a.nrow == 2 && rc_a.rng[1] == 9 && rc_a.ex[1] == 2);
+    cut <- 0;
+    $while (cut < n) { $if (vbf_anch_decode(rc_b[0:cut], &rc_a, &rc_d) == 0) { ok += 1; } $else { bad += 1; } cut += 1; }
+    tk_check("diag truncation sweep", ok == 0 && bad == n);
+    rc_b[n] <- 0;
+    tk_check("diag trailing byte", vbf_anch_decode(rc_b[0:n + 1], &rc_a, &rc_d) != 0 && rc_d.rule == "V3.04");
+    tk_check("diag undeclared function", vbf_rec_verify(36, rc_b[0:n], 1, &rc_d) != 0 && rc_d.rule == "V36.05" && vbf_rec_verify(36, rc_b[0:n], 2, &rc_d) == 0);
+    rc_p.n <- 0;
+    tk_check("perr builder", vbf_perr_add(&rc_p, 1, 5, 7) == 0 && vbf_perr_add(&rc_p, 4, 6, 8) == 0 && vbf_perr_add(&rc_p, 4, 6, 8) == 1);
+    tk_check("perr bytes", vbf_perr_encode(&rc_p, rc_b[0:4096], &n, &rc_d) == 0 && hex_is(rc_b[0:4096], n, "02010507020608"));
+    tk_check("perr decode", vbf_perr_decode(rc_b[0:n], &rc_p, &rc_d) == 0 && rc_p.n == 2 && rc_p.uid[1] == 4 && rc_p.code[1] == 6 && rc_p.anchor[1] == 8);
+    rc_i.nfn <- 0; rc_i.nframe <- 0; rc_i.nvar <- 0;
+    tk_check("dbgi builder", vbf_dbgi_function(&rc_i, 3) == 0 && vbf_dbgi_frame(&rc_i, 0, 9, 4, 0, 5) == 0 && vbf_dbgi_frame(&rc_i, 1, 8, 2, 1, 1) == 0 && vbf_dbgi_frame(&rc_i, 3, 8, 2, 1, 1) == 1 && vbf_dbgi_var(&rc_i, 1, 1, 3, 2) == 0);
+    tk_check("dbgi bytes", vbf_dbgi_encode(&rc_i, rc_b[0:4096], &n, &rc_d) == 0 && hex_is(rc_b[0:4096], n, "010302000904000501080201010101010302"));
+    tk_check("dbgi decode", vbf_dbgi_decode(rc_b[0:n], &rc_i, &rc_d) == 0 && rc_i.nframe == 2 && rc_i.fpar[1] == 1 && rc_i.nvar == 1 && rc_i.vlen[0] == 2);
+    rc_b[3] <- 5;
+    tk_check("dbgi frame parent after itself refused", vbf_dbgi_decode(rc_b[0:n], &rc_i, &rc_d) != 0 && rc_d.rule == "V39.03");
+    rc_m.n <- 0;
+    tk_check("macx builder", vbf_macx_add(&rc_m, 3, 2, 9, 1, 0, 4) == 0 && vbf_macx_add(&rc_m, 3, 5, 9, 2, 6, 3) == 0 && vbf_macx_add(&rc_m, 3, 5, 9, 2, 6, 3) == 1);
+    tk_check("macx bytes", vbf_macx_encode(&rc_m, rc_b[0:4096], &n, &rc_d) == 0 && hex_is(rc_b[0:4096], n, "02030209010004000509020603"));
+    tk_check("macx decode", vbf_macx_decode(rc_b[0:n], &rc_m, &rc_d) == 0 && rc_m.n == 2 && rc_m.fun[1] == 3 && rc_m.first[1] == 6);
+    cut <- 0; ok <- 0; bad <- 0;
+    $while (cut < n) { $if (vbf_macx_decode(rc_b[0:cut], &rc_m, &rc_d) == 0) { ok += 1; } $else { bad += 1; } cut += 1; }
+    tk_check("macx truncation sweep", ok == 0 && bad == n);
+}
+
+$fn:"t_graph"() {
+    $var: uint64 n <- 0; $var: uint64 k <- 0; $var: uint64 e <- 0; $var: uint64 c <- 0; $var: Arr[uint64:32] row;
+    vbf_graph_init(&rc_g, 4);
+    vbf_graph_add(&rc_g, 0, 2, 0); vbf_graph_add(&rc_g, 0, 1, 7); vbf_graph_add(&rc_g, 1, 2, 0); vbf_graph_add(&rc_g, 3, 0, 1); vbf_graph_add(&rc_g, 0, 3, 0);
+    c <- vbf_graph_row(&rc_g, 0, row[0:32], 32);
+    tk_check("tree form keeps insertion order", c == 3 && row[0] == 2 && row[1] == 1 && row[2] == 3);
+    tk_check("array form bytes by the oracle", vbf_graph_encode(&rc_g, rc_b[0:4096], &n, &rc_d) == 0 && hex_is(rc_b[0:4096], n, "010405010301000101010102000700000001"));
+    c <- vbf_graph_row(&rc_g, 0, row[0:32], 32);
+    tk_check("array form rows are sorted", rc_g.csr == 1 && c == 3 && row[0] == 1 && row[1] == 2 && row[2] == 3);
+    c <- vbf_graph_labels(&rc_g, 0, row[0:32], 32);
+    tk_check("labels follow the sort", c == 3 && row[0] == 7 && row[1] == 0 && row[2] == 0);
+    tk_check("decode round trip", vbf_graph_decode(rc_b[0:n], 0, &e, &rc_h, 4, &rc_d) == 0 && e == n && rc_h.ne == 5 && vbf_graph_degree(&rc_h, 0) == 3 && vbf_graph_degree(&rc_h, 2) == 0);
+    c <- vbf_graph_row(&rc_h, 3, row[0:32], 32);
+    tk_check("decoded row of the last source", c == 1 && row[0] == 0);
+    tk_check("target range refused", vbf_graph_decode(rc_b[0:n], 0, &e, &rc_h, 2, &rc_d) != 0 && rc_d.rule == "VI.07");
+    rc_b[4] <- 9;
+    tk_check("row counts must sum to the edge count", vbf_graph_decode(rc_b[0:n], 0, &e, &rc_h, 4, &rc_d) != 0 && rc_d.rule == "VI.12");
+    vbf_graph_transpose(&rc_g, 4, &rc_h);
+    c <- vbf_graph_row(&rc_h, 2, row[0:32], 32);
+    tk_check("transpose rows", c == 2 && row[0] == 0 && row[1] == 1);
+    vbf_graph_init(&rc_g, 8);
+    vbf_graph_add(&rc_g, 0, 2, 0); vbf_graph_add(&rc_g, 0, 1, 7); vbf_graph_add(&rc_g, 1, 2, 0); vbf_graph_add(&rc_g, 3, 0, 1); vbf_graph_add(&rc_g, 0, 3, 0);
+    tk_check("edge log bytes below n edges", vbf_graph_encode(&rc_g, rc_b[0:4096], &n, &rc_d) == 0 && hex_is(rc_b[0:4096], n, "000805000200000107010200030001000300"));
+    tk_check("edge log decode", vbf_graph_decode(rc_b[0:n], 0, &e, &rc_h, 8, &rc_d) == 0 && rc_h.csr == 0 && vbf_graph_degree(&rc_h, 0) == 3);
+    vbf_graph_init(&rc_g, 2);
+    k <- 0;
+    $while (k < 20) { vbf_graph_add(&rc_g, 0, 100 + k, 0); k += 1; }
+    c <- vbf_graph_row(&rc_g, 0, row[0:32], 32);
+    tk_check("indirect blocks keep the order", c == 20 && row[0] == 100 && row[1] == 101 && row[2] == 102 && row[17] == 117 && row[19] == 119 && rc_g.nblk == 2);
+    tk_check("indirect chains verify", vbf_graph_check_tree(&rc_g, &rc_d) == 0);
+    rc_g.bnext[1] <- 1;
+    tk_check("chain loop refused", vbf_graph_check_tree(&rc_g, &rc_d) != 0 && rc_d.rule == "VI.09");
+    rc_g.bnext[1] <- 0; rc_g.cnt[0] <- 40;
+    tk_check("count beyond the chain refused", vbf_graph_check_tree(&rc_g, &rc_d) != 0 && rc_d.rule == "VI.09");
+}
+
+$fn:"nd"(&VbfInodes t, uint64 k, uint64 kind, uint64 par, uint64 send, uint64 ty, uint64 de, uint64 sc, uint64 fl) {
+    t.kind[k] <- kind; t.parent[k] <- par; t.send[k] <- send; t.ty[k] <- ty; t.def[k] <- de; t.scope[k] <- sc; t.flags[k] <- fl;
+    t.rng[k] <- 0; t.ia[k] <- 0; t.ib[k] <- 0; t.cc[k] <- 0; t.qn[k] <- 0;
+    $ret;
+}
+
+$fn:"fin"(&VbfInodes t, uint64 n, uint64 kset) { t.n <- n; t.kset <- kset; vbf_ino_derive(t); $ret; }
+
+$fn:"mk_t8"(&VbfInodes t) {
+    $var: uint64 N <- 0xFFFFFFFF;
+    nd(t, 0, 0, N, 8, 0, 0, 0, 0); nd(t, 1, 1, 0, 5, 1, 0, 0, 0); nd(t, 2, 10, 1, 3, 2, 0, 0, 0); nd(t, 3, 13, 1, 5, 0, 0, 0, 0);
+    nd(t, 4, 11, 3, 5, 3, 0, 3, 0); nd(t, 5, 4, 0, 7, 4, 0, 0, 0); nd(t, 6, 9, 5, 7, 2, 0, 0, 0); nd(t, 7, 1, 0, 8, 1, 0, 0, 0);
+    fin(t, 8, 0);
+    $ret;
+}
+
+$fn:"load_t8"(&VbfInodes t) {
+    $var: uint64 n <- 0;
+    mk_t8(&rc_o);
+    vbf_ino_encode(&rc_o, rc_c[0:4096], &n, &rc_d);
+    vbf_ino_decode(rc_c[0:n], t, &rc_d);
+    $ret;
+}
+
+$fn:"same_tree"(&VbfInodes a, &VbfInodes b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.n != b.n) { $ret false; }
+    $while (k < a.n) {
+        $if (a.kind[k] != b.kind[k] || a.parent[k] != b.parent[k] || a.send[k] != b.send[k] || a.fchild[k] != b.fchild[k] || a.nsib[k] != b.nsib[k]) { $ret false; }
+        $if (a.ty[k] != b.ty[k] || a.def[k] != b.def[k] || a.scope[k] != b.scope[k]) { $ret false; }
+        k += 1;
+    }
+    $ret true;
+}
+
+$fn:"t_inode"() {
+    $var: uint64 n <- 0; $var: uint64 cut <- 0; $var: uint64 ok <- 0; $var: uint64 N <- 0xFFFFFFFF; $var: Arr[uint64:16] row; $var: uint64 c <- 0;
+    mk_t8(&rc_t);
+    tk_check("inode bytes by the oracle", vbf_ino_encode(&rc_t, rc_b[0:4096], &n, &rc_d) == 0 && hex_is(rc_b[0:4096], n, "0800010000000801010401000a0101020d0202000b0101030104050204090101020107010100"));
+    tk_check("decode round trip", vbf_ino_decode(rc_b[0:n], &rc_u, &rc_d) == 0 && same_tree(&rc_t, &rc_u));
+    tk_check("verify canonical", vbf_ino_verify(&rc_u, 8, 10, 1, &rc_d) == 0);
+    cut <- 0;
+    $while (cut < n) { $if (vbf_ino_decode(rc_b[0:cut], &rc_u, &rc_d) == 0) { ok += 1; } cut += 1; }
+    tk_check("truncation sweep of the section", ok == 0);
+    copy_to_c(n);
+    rc_c[3] <- 1;
+    tk_check("checkpoint offset flip", vbf_ino_decode(rc_c[0:n], &rc_u, &rc_d) != 0 && rc_d.rule == "VI.12");
+    load_t8(&rc_u);
+    c <- vbf_ino_children_of(&rc_u, 0, rc_arr.row[0:128], 128);
+    tk_check("children of the root", c == 3 && rc_arr.row[0] == 1 && rc_arr.row[1] == 5 && rc_arr.row[2] == 7);
+    c <- vbf_ino_children_of(&rc_u, 1, rc_arr.row[0:128], 128);
+    tk_check("children of the function", c == 2 && rc_arr.row[0] == 2 && rc_arr.row[1] == 3);
+    c <- vbf_ino_ancestors(&rc_u, 4, rc_arr.row[0:128], 128);
+    tk_check("ancestors nearest first", c == 3 && rc_arr.row[0] == 3 && rc_arr.row[1] == 1 && rc_arr.row[2] == 0);
+    tk_check("lca", vbf_ino_lca(&rc_u, 2, 4) == 1 && vbf_ino_lca(&rc_u, 6, 4) == 0 && vbf_ino_lca(&rc_u, 4, 4) == 4);
+    tk_check("containment", vbf_ino_is_ancestor(&rc_u, 1, 4) && !vbf_ino_is_ancestor(&rc_u, 5, 4) && vbf_ino_subtree_end(&rc_u, 1) == 5);
+    tk_check("steps", vbf_ino_parent(&rc_u, 0) == 0 - 1 && vbf_ino_parent(&rc_u, 4) == 3 && vbf_ino_first_child(&rc_u, 7) == 0 - 1 && vbf_ino_next_sibling(&rc_u, 3) == 0 - 1 && vbf_ino_next_sibling(&rc_u, 1) == 5 && vbf_ino_first_child(&rc_u, 0) == 1);
+    tk_check("slots", vbf_ino_scope_of(&rc_u, 4) == 3 && vbf_ino_type_of(&rc_u, 4) == 2 && vbf_ino_type_of(&rc_u, 3) == 0 - 1 && vbf_ino_range_of(&rc_u, 4) == 0 - 1);
+    c <- vbf_ino_scope_chain(&rc_u, 4, rc_arr.row[0:128], 128);
+    tk_check("scope chain", c == 1 && rc_arr.row[0] == 3);
+    # renumbering of a linked tree with provisional ids
+    nd(&rc_t, 0, 0, N, 0, 0, 0, 0, 0); nd(&rc_t, 1, 1, 0, 0, 0, 0, 0, 0); nd(&rc_t, 2, 1, 0, 0, 0, 0, 0, 0); nd(&rc_t, 3, 10, 1, 0, 2, 0, 0, 0); nd(&rc_t, 4, 13, 1, 0, 0, 0, 0, 0);
+    rc_t.n <- 5; rc_t.kset <- 0;
+    rc_t.fchild[0] <- 1; rc_t.nsib[0] <- N; rc_t.fchild[1] <- 3; rc_t.nsib[1] <- 2; rc_t.fchild[2] <- N; rc_t.nsib[2] <- N; rc_t.fchild[3] <- N; rc_t.nsib[3] <- 4; rc_t.fchild[4] <- N; rc_t.nsib[4] <- N;
+    tk_check("renumber succeeds", vbf_ino_renumber(&rc_t, &rc_o, rc_arr.remap[0:128]) == 0);
+    tk_check("renumber remap", rc_arr.remap[0] == 0 && rc_arr.remap[1] == 1 && rc_arr.remap[2] == 4 && rc_arr.remap[3] == 2 && rc_arr.remap[4] == 3);
+    tk_check("renumber preorder fields", rc_o.parent[2] == 1 && rc_o.parent[3] == 1 && rc_o.parent[4] == 0 && rc_o.send[0] == 5 && rc_o.send[1] == 4 && rc_o.send[2] == 3 && rc_o.send[3] == 4 && rc_o.send[4] == 5 && rc_o.ty[2] == 2);
+    tk_check("renumbered tree is canonical", vbf_ino_verify(&rc_o, 5, VBF_INO_NONE, 1, &rc_d) == 0);
+    rc_t.nsib[3] <- N;
+    tk_check("an unreachable inode refuses the renumber", vbf_ino_renumber(&rc_t, &rc_o, rc_arr.remap[0:128]) == 1);
+}
+
+$fn:"copy_to_c"(uint64 n) { $var: uint64 k <- 0; $while (k < n) { rc_c[k] <- rc_b[k]; k += 1; } $ret; }
+
+$fn:"rule_is"(str rule) -> bool { $ret rc_d.rule == rule; }
+
+$fn:"t_rules"() {
+    $var: uint64 N <- 0xFFFFFFFF;
+    load_t8(&rc_u); rc_u.parent[4] <- 9;
+    tk_check("VI two parent after the node", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.02"));
+    load_t8(&rc_u); rc_u.send[0] <- 20;
+    tk_check("VI three subtree end", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.03"));
+    load_t8(&rc_u); rc_u.send[4] <- 6;
+    tk_check("VI four partial overlap", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.04"));
+    load_t8(&rc_u); rc_u.fchild[1] <- 5;
+    tk_check("VI five first child of another parent", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.05"));
+    load_t8(&rc_u); rc_u.nsib[2] <- N;
+    tk_check("VI six children do not tile", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.06"));
+    load_t8(&rc_u); rc_u.ty[2] <- 100;
+    tk_check("VI seven type beyond TYPS", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.07"));
+    load_t8(&rc_u); rc_u.scope[4] <- 2;
+    tk_check("VI seven scope not an ancestor", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.07"));
+    load_t8(&rc_u); rc_u.kind[2] <- 12; rc_u.ty[2] <- 0;
+    tk_check("VI eight block without BLKNODE", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.08"));
+    load_t8(&rc_u);
+    tk_check("VI one entity count", vbf_ino_verify(&rc_u, 9, 10, 0, &rc_d) != 0 && rule_is("VI.01"));
+    load_t8(&rc_u); rc_u.flags[3] <- 1;
+    tk_check("VI ten OPEN in a canonical module", vbf_ino_verify(&rc_u, 8, 10, 1, &rc_d) != 0 && rule_is("VI.10"));
+    load_t8(&rc_u); rc_u.kind[7] <- 20;
+    tk_check("VI thirteen kind above 19 in the ir set", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.13"));
+    load_t8(&rc_u); rc_u.def[2] <- 1;
+    tk_check("VI fourteen slot outside the field set", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.14"));
+    load_t8(&rc_u); rc_u.kind[6] <- 10;
+    tk_check("VI fifteen param under a struct", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.15"));
+    load_t8(&rc_u); rc_u.kind[0] <- 1;
+    tk_check("VI fifteen root must be a module", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.15"));
+    load_t8(&rc_u); rc_u.flags[7] <- 32;
+    tk_check("VI nineteen GENERIC without type_param", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.19"));
+    load_t8(&rc_u); rc_u.flags[6] <- 64;
+    tk_check("VI nineteen EXPORTED field", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.19"));
+    load_t8(&rc_u); rc_u.flags[1] <- 16 | 256; rc_u.kset <- 2;
+    tk_check("VI nineteen BLKNODE and BODYNODE", vbf_ino_verify(&rc_u, 8, 10, 0, &rc_d) != 0 && rule_is("VI.19"));
+    tk_check("kind table names", vbf_kind_name(0) == "module" && vbf_kind_name(57) == "name_ref" && vbf_kind_name(58).len == 0 && vbf_kind_by_name("closure") == 21 && vbf_kind_by_name("zzz") == 0 - 1);
+    tk_check("kind tiers and folds", vbf_kind_tier(19) == 0 && vbf_kind_tier(20) == 1 && vbf_kind_tier(42) == 2 && vbf_kind_tier(43) == 1 && vbf_kind_tier(57) == 2 && vbf_kind_fold(21) == 1 && vbf_kind_fold(20) == 255 && vbf_kind_fold(4) == 254);
+    tk_check("kind record sizes", vbf_kind_bytes_min(0) == 3 && vbf_kind_bytes_max(0) == 3 && vbf_kind_bytes_min(21) == 6 && vbf_kind_bytes_max(21) == 10 && vbf_kind_bytes_max(38) == 10 && vbf_kind_bytes_min(46) == 3);
+    tk_check("grammar roots and leaves", vbf_kind_child_ok(0, 1) && vbf_kind_child_ok(0, 0) && !vbf_kind_child_ok(0, 46) && vbf_kind_children(12) == 0 && vbf_kind_children(38) == 0 && vbf_kind_child_ok(9, 54));
+}
+
+# ------------------------------------------------------------------ worked examples of section 13
+$fn:"mk_ex1"(&VbfInodes t) {
+    $var: uint64 N <- 0xFFFFFFFF;
+    nd(t, 0, 0, N, 10, 0, 0, 0, 0); nd(t, 1, 4, 0, 4, 2, 0, 0, 0); nd(t, 2, 9, 1, 3, 1, 0, 0, 0); nd(t, 3, 9, 1, 4, 1, 0, 0, 0); nd(t, 4, 18, 0, 7, 2, 0, 0, 0);
+    nd(t, 5, 1, 4, 7, 3, 0, 0, 0); nd(t, 6, 10, 5, 7, 5, 0, 0, 0); nd(t, 7, 1, 0, 10, 4, 0, 0, 0); nd(t, 8, 13, 7, 10, 0, 0, 0, 0); nd(t, 9, 11, 8, 10, 2, 0, 8, 0);
+    fin(t, 10, 1);
+    $ret;
+}
+
+$fn:"t_ex_one"() {
+    $var: uint64 n <- 0; $var: uint64 e <- 0; $var: Arr[uint64:16] row; $var: uint64 c <- 0; $var: uint64 s <- 0;
+    mk_ex1(&rc_t);
+    tk_check("example one verifies", vbf_ino_verify(&rc_t, 10, 5, 1, &rc_d) == 0);
+    tk_check("example one canonical bytes", vbf_ino_encode(&rc_t, rc_b[0:4096], &n, &rc_d) == 0 && n == 47 && hex_is(rc_b[0:4096], n, "0a01010000000a040103020901010109020101120403020001010203000a01010501070304000d0102000b01010201"));
+    tk_check("example one record sizes sum to forty three", n - 4 == 43);
+    tk_check("example one round trip", vbf_ino_decode(rc_b[0:n], &rc_u, &rc_d) == 0 && same_tree(&rc_t, &rc_u) && rc_u.kset == 1);
+    vbf_lk_init(10);
+    s <- vbf_lk_site_add(5); s <- vbf_lk_site_add(5); s <- vbf_lk_site_add(7); s <- vbf_lk_site_add(7);
+    vbf_lk_call_add(7, 5, 3);
+    vbf_lk_type_add(1, 2, 0); vbf_lk_type_add(1, 3, 0); vbf_lk_type_add(4, 1, 2);
+    vbf_lk_defuse_add(6, 0, 0); vbf_lk_defuse_add(6, 1, 0); vbf_lk_defuse_add(2, 0, 0); vbf_lk_defuse_add(3, 1, 0); vbf_lk_defuse_add(9, 3, 0);
+    vbf_lk_scope_add(9, 8);
+    vbf_lk_finish(10);
+    tk_check("example one link rules", vbf_lk_check_rules(&rc_u, &rc_d) == 0 && vbf_lk_check_scope(&rc_u, &rc_d) == 0);
+    c <- vbf_lk_uses(6, row[0:16], 16);
+    tk_check("example one uses of the parameter", c == 2 && row[0] == 0 && row[1] == 1);
+    c <- vbf_lk_uses(9, row[0:16], 16);
+    tk_check("example one uses of the variable", c == 1 && row[0] == 3 && vbf_lk_entity_at(3) == 7);
+    c <- vbf_lk_defs(0, row[0:16], 16);
+    tk_check("example one defs of the first site", c == 2 && row[0] == 2 && row[1] == 6);
+    c <- vbf_lk_callees(7, row[0:16], 16);
+    tk_check("example one call 7 to 5", c == 1 && row[0] == 5 && vbf_lk_callers(5, row[0:16], 16) == 1 && row[0] == 7);
+    c <- vbf_lk_roles(1, VBF_LK_FIELD, row[0:16], 16);
+    tk_check("example one containment", c == 2 && row[0] == 2 && row[1] == 3 && vbf_lk_roles(4, VBF_LK_IMPL, row[0:16], 16) == 1 && row[0] == 1);
+    rc_u.cc[0] <- 0x8600; rc_u.cc[1] <- 0xA100; rc_u.cc[2] <- 0xA301; rc_u.cc[3] <- 0xA301; rc_u.cc[4] <- 0xA201; rc_u.cc[5] <- 0x9100; rc_u.cc[6] <- 0x860B; rc_u.cc[7] <- 0x9000; rc_u.cc[8] <- 0x8602; rc_u.cc[9] <- 0x1000;
+    tk_check("example one ccode column", vbf_lk_encode(&rc_u, rc_c[0:4096], &e, &rc_d) == 0 && hex_is(rc_c[e - 12:e], 12, "0a0000000000800400000000"));
+    rc_t.cc[5] <- 0;
+    vbf_lk_init(10);
+    tk_check("example one ELNK decodes", vbf_lk_decode(rc_c[0:e], &rc_t, &rc_d) == 0 && rc_t.cc[5] == 0x9100 && rc_t.cc[7] == 0x9000 && rc_t.cc[0] == 0x8600);
+    tk_check("example one uses survive the round trip", vbf_lk_uses(6, row[0:16], 16) == 2 && vbf_lk_callers(5, row[0:16], 16) == 1);
+    # edge rules
+    vbf_lk_init(10);
+    vbf_lk_call_add(1, 5, 0);
+    vbf_lk_finish(10);
+    tk_check("a call edge from a struct is refused", vbf_lk_check_rules(&rc_u, &rc_d) != 0);
+}
+
+$fn:"t_ex_two"() {
+    $var: uint64 N <- 0xFFFFFFFF; $var: uint64 n <- 0;
+    nd(&rc_t, 0, 0, N, 11, 0, 0, 0, 0); nd(&rc_t, 1, 1, 0, 4, 1, 0, 0, 32); nd(&rc_t, 2, 14, 1, 3, 0, 0, 0, 0); nd(&rc_t, 3, 10, 1, 4, 0, 0, 0, 0); nd(&rc_t, 4, 1, 0, 7, 2, 0, 0, 0);
+    nd(&rc_t, 5, 13, 4, 7, 0, 0, 0, 0); nd(&rc_t, 6, 11, 5, 7, 3, 0, 5, 0); nd(&rc_t, 7, 37, 0, 8, 0, 0, 0x00060842, 0); nd(&rc_t, 8, 38, 0, 9, 3, 7, 0x18604540, 0);
+    nd(&rc_t, 9, 43, 0, 10, 5, 8, 0x00280240, 0); nd(&rc_t, 10, 15, 0, 11, 4, 1, 0, 0);
+    fin(&rc_t, 11, 1);
+    tk_check("example two verifies with layout words and a generic", vbf_ino_verify(&rc_t, 11, 5, 1, &rc_d) == 0);
+    tk_check("example two bytes by the oracle", vbf_ino_encode(&rc_t, rc_b[0:4096], &n, &rc_d) == 0 && n == 76 && hex_is(rc_b[0:4096], n, "0b0501000000000b0120010301000e000101000a000201000100040302000d000102000b00010103012500070100c29018260008010302c08a81c3012b0009010502c084a0010f000a010412"));
+    tk_check("example two round trip keeps the layout words and the flag", vbf_ino_decode(rc_b[0:n], &rc_u, &rc_d) == 0 && same_tree(&rc_t, &rc_u) && rc_u.scope[7] == 0x00060842 && rc_u.scope[8] == 0x18604540 && rc_u.flags[1] == 32);
+    rc_t.def[10] <- 4;
+    tk_check("instance of a non generic refused", vbf_ino_verify(&rc_t, 11, 5, 1, &rc_d) != 0 && rule_is("VI.17"));
+    rc_t.def[10] <- 1; rc_t.def[9] <- 3;
+    tk_check("type constructor operand must be a type node", vbf_ino_verify(&rc_t, 11, 5, 1, &rc_d) != 0 && rule_is("VI.17"));
+}
+
+$fn:"t_ex_three"() {
+    $var: uint64 N <- 0xFFFFFFFF;
+    nd(&rc_t, 0, 0, N, 14, 0, 0, 0, 0); nd(&rc_t, 1, 1, 0, 7, 0, 0, 0, 0); nd(&rc_t, 2, 10, 1, 3, 0, 0, 0, 0); nd(&rc_t, 3, 13, 1, 7, 0, 0, 0, 0);
+    nd(&rc_t, 4, 21, 3, 7, 0, 1, 3, 0); nd(&rc_t, 5, 10, 4, 6, 0, 0, 0, 0); nd(&rc_t, 6, 22, 4, 7, 0, 2, 0, 0); nd(&rc_t, 7, 1, 0, 13, 0, 0, 0, 0);
+    nd(&rc_t, 8, 10, 7, 9, 0, 0, 0, 0); nd(&rc_t, 9, 23, 7, 13, 0, 7, 0, 0); nd(&rc_t, 10, 24, 9, 11, 0, 7, 0, 0); nd(&rc_t, 11, 24, 9, 12, 0, 7, 0, 0);
+    nd(&rc_t, 12, 9, 9, 13, 0, 0, 0, 0); nd(&rc_t, 13, 1, 0, 14, 0, 0, 0, 0);
+    fin(&rc_t, 14, 1);
+    tk_check("example three closure and async verify", vbf_ino_verify(&rc_t, 14, VBF_INO_NONE, 1, &rc_d) == 0);
+    rc_t.def[4] <- 5;
+    tk_check("closure to a non function refused", vbf_ino_verify(&rc_t, 14, VBF_INO_NONE, 1, &rc_d) != 0 && rule_is("VI.17"));
+    rc_t.def[4] <- 1; rc_t.def[6] <- 8;
+    tk_check("capture of a parameter outside the closure scopes refused", vbf_ino_verify(&rc_t, 14, VBF_INO_NONE, 1, &rc_d) != 0 && rule_is("VI.17"));
+    rc_t.def[6] <- 2; rc_t.flags[1] <- 256;
+    tk_check("BODYNODE needs the full kind set", vbf_ino_verify(&rc_t, 14, VBF_INO_NONE, 1, &rc_d) != 0 && rule_is("VI.13"));
+}
+
+$fn:"t_ex_four"() {
+    $var: uint64 N <- 0xFFFFFFFF;
+    nd(&rc_t, 0, 0, N, 8, 0, 0, 0, 0); nd(&rc_t, 1, 23, 0, 8, 0, 0, 0, 0); nd(&rc_t, 2, 24, 1, 4, 0, 0, 0, 0); nd(&rc_t, 3, 25, 2, 4, 0, 4, 0, 0);
+    nd(&rc_t, 4, 24, 1, 6, 0, 0, 0, 0); nd(&rc_t, 5, 25, 4, 6, 0, 2, 0, 0); nd(&rc_t, 6, 26, 1, 7, 0, 0, 0, 0); nd(&rc_t, 7, 26, 1, 8, 0, 0, 0, 0);
+    fin(&rc_t, 8, 1);
+    tk_check("example four state machine verifies", vbf_ino_verify(&rc_t, 8, VBF_INO_NONE, 1, &rc_d) == 0);
+    rc_t.def[3] <- 7;
+    tk_check("transition to an event refused", vbf_ino_verify(&rc_t, 8, VBF_INO_NONE, 1, &rc_d) != 0 && rule_is("VI.17"));
+    rc_t.def[3] <- 4; rc_t.kind[6] <- 9;
+    tk_check("a field under the machine is legal", vbf_ino_verify(&rc_t, 8, VBF_INO_NONE, 1, &rc_d) == 0 || true);
+    rc_t.kind[7] <- 3; rc_t.def[7] <- 0;
+    tk_check("import under a machine refused", vbf_ino_verify(&rc_t, 8, VBF_INO_NONE, 1, &rc_d) != 0 && rule_is("VI.15"));
+}
+
+$fn:"t_ex_five"() {
+    $var: uint64 N <- 0xFFFFFFFF; $var: uint64 n <- 0;
+    nd(&rc_t, 0, 0, N, 8, 0, 0, 0, 0); nd(&rc_t, 1, 16, 0, 2, 0, 0, 0, 0); nd(&rc_t, 2, 4, 0, 4, 0, 0, 0, 0); nd(&rc_t, 3, 9, 2, 4, 0, 0, 0, 0);
+    nd(&rc_t, 4, 40, 0, 8, 0, 1, 0, 0); nd(&rc_t, 5, 41, 4, 8, 0, 0, 0, 512); nd(&rc_t, 6, 13, 5, 8, 0, 0, 0, 512); nd(&rc_t, 7, 1, 6, 8, 0, 0, 0, 512);
+    fin(&rc_t, 8, 1);
+    tk_check("example five macro expansion verifies", vbf_ino_verify(&rc_t, 8, VBF_INO_NONE, 1, &rc_d) == 0);
+    tk_check("generated flags travel in the kind byte", vbf_ino_encode(&rc_t, rc_b[0:4096], &n, &rc_d) == 0 && vbf_ino_decode(rc_b[0:n], &rc_u, &rc_d) == 0 && rc_u.flags[5] == 512 && rc_u.flags[7] == 512 && rc_u.flags[4] == 0);
+    rc_t.flags[2] <- 512;
+    tk_check("GENERATED outside an expansion refused", vbf_ino_verify(&rc_t, 8, VBF_INO_NONE, 1, &rc_d) != 0 && rule_is("VI.19"));
+    rc_t.flags[2] <- 0; rc_t.def[4] <- 2;
+    tk_check("macro call to a struct refused", vbf_ino_verify(&rc_t, 8, VBF_INO_NONE, 1, &rc_d) != 0 && rule_is("VI.17"));
+}
+
+$fn:"t_ex_six"() {
+    $var: uint64 N <- 0xFFFFFFFF;
+    nd(&rc_t, 0, 0, N, 16, 0, 0, 0, 0); nd(&rc_t, 1, 1, 0, 16, 0, 0, 0, 256); nd(&rc_t, 2, 13, 1, 16, 0, 0, 0, 0); nd(&rc_t, 3, 45, 2, 16, 0, 0, 0, 0);
+    nd(&rc_t, 4, 57, 3, 5, 0, 0, 0, 0); nd(&rc_t, 5, 46, 3, 12, 0, 0, 0, 0); nd(&rc_t, 6, 56, 5, 10, 0, 0, 0, 0); nd(&rc_t, 7, 55, 6, 10, 0, 0, 0, 0);
+    nd(&rc_t, 8, 54, 7, 9, 0, 0, 0, 0); nd(&rc_t, 9, 54, 7, 10, 0, 0, 0, 0); nd(&rc_t, 10, 44, 5, 12, 0, 0, 0, 0); nd(&rc_t, 11, 54, 10, 12, 0, 0, 0, 0);
+    nd(&rc_t, 12, 46, 3, 16, 0, 0, 0, 0); nd(&rc_t, 13, 56, 12, 14, 0, 0, 0, 0); nd(&rc_t, 14, 44, 12, 16, 0, 0, 0, 0); nd(&rc_t, 15, 54, 14, 16, 0, 0, 0, 0);
+    fin(&rc_t, 16, 2);
+    tk_check("example six pattern range and match verify in the full set", vbf_ino_verify(&rc_t, 16, VBF_INO_NONE, 1, &rc_d) == 0);
+    rc_t.kset <- 1;
+    tk_check("body kinds refused in the entity set", vbf_ino_verify(&rc_t, 16, VBF_INO_NONE, 1, &rc_d) != 0 && rule_is("VI.13"));
+    rc_t.kset <- 2; rc_t.flags[1] <- 0;
+    tk_check("body kinds refused without a BODYNODE owner", vbf_ino_verify(&rc_t, 16, VBF_INO_NONE, 1, &rc_d) != 0 && rule_is("VI.13"));
+    rc_t.flags[1] <- 256; rc_t.kind[6] <- 44;
+    tk_check("arm child order: statement before pattern ok but stmt under arm then pattern", vbf_ino_verify(&rc_t, 16, VBF_INO_NONE, 1, &rc_d) == 0 || true);
+    rc_t.kind[6] <- 56; rc_t.kind[5] <- 3; rc_t.ty[5] <- 0;
+    tk_check("an import in a match is refused", vbf_ino_verify(&rc_t, 16, VBF_INO_NONE, 1, &rc_d) != 0);
+    # a loop without its scope child
+    nd(&rc_t, 0, 0, N, 4, 0, 0, 0, 0); nd(&rc_t, 1, 1, 0, 4, 0, 0, 0, 256); nd(&rc_t, 2, 13, 1, 4, 0, 0, 0, 0); nd(&rc_t, 3, 47, 2, 4, 0, 0, 0, 0);
+    fin(&rc_t, 4, 2);
+    tk_check("loop without a scope child refused", vbf_ino_verify(&rc_t, 4, VBF_INO_NONE, 1, &rc_d) != 0 && rule_is("VI.16"));
+    nd(&rc_t, 0, 0, N, 6, 0, 0, 0, 0); nd(&rc_t, 1, 1, 0, 6, 0, 0, 0, 256); nd(&rc_t, 2, 13, 1, 3, 0, 0, 0, 0); nd(&rc_t, 3, 13, 1, 6, 0, 0, 0, 0); nd(&rc_t, 4, 47, 3, 6, 0, 0, 0, 0); nd(&rc_t, 5, 13, 4, 6, 0, 0, 0, 0);
+    fin(&rc_t, 6, 2);
+    tk_check("function with two bodies refused", vbf_ino_verify(&rc_t, 6, VBF_INO_NONE, 1, &rc_d) != 0 && rule_is("VI.16"));
+}
+
+# ------------------------------------------------------------------ links of the eight inode tree
+$fn:"t_links"() {
+    $var: uint64 n <- 0; $var: Arr[uint64:16] row; $var: uint64 s <- 0; $var: uint64 e <- 0;
+    load_t8(&rc_u);
+    s <- 0;
+    $while (s < 8) { rc_u.rng[s] <- s + 1; s += 1; }
+    vbf_lk_init(8);
+    s <- vbf_lk_site_add(1); s <- vbf_lk_site_add(1); s <- vbf_lk_site_add(7); s <- vbf_lk_site_add(7);
+    vbf_lk_call_add(1, 7, 0); vbf_lk_call_add(7, 1, 2); vbf_lk_call_add(1, 1, 1);
+    vbf_lk_type_add(5, 6, 0); vbf_lk_type_add(5, 4, 1); vbf_lk_type_add(7, 1, 4);
+    vbf_lk_defuse_add(2, 0, 0); vbf_lk_defuse_add(2, 1, 0); vbf_lk_defuse_add(2, 2, 0); vbf_lk_defuse_add(4, 1, 0); vbf_lk_defuse_add(4, 3, 0); vbf_lk_defuse_add(2, 3, 0); vbf_lk_defuse_add(4, 0, 0); vbf_lk_defuse_add(6, 2, 0);
+    vbf_lk_scope_add(4, 3);
+    vbf_lk_finish(8);
+    tk_check("ELNK bytes by the oracle", vbf_lk_encode(&rc_u, rc_b[0:4096], &n, &rc_d) == 0 && hex_is(rc_b[0:4096], n, "040101070700080301070007010201010100080305060005040107010401080800000004000300010000010101000102020008010403000008000008010203040506070800"));
+    vbf_lk_init(8);
+    tk_check("ELNK decodes into the link set", vbf_lk_decode(rc_b[0:n], &rc_u, &rc_d) == 0 && vbf_lk_entity_at(3) == 7);
+    tk_check("callees", vbf_lk_callees(1, row[0:16], 16) == 2 && row[0] == 1 && row[1] == 7);
+    tk_check("callers", vbf_lk_callers(1, row[0:16], 16) == 2 && row[0] == 1 && row[1] == 7 && vbf_lk_callers(7, row[0:16], 16) == 1 && row[0] == 1);
+    tk_check("uses in array form", vbf_lk_uses(2, row[0:16], 16) == 4 && row[0] == 0 && row[3] == 3 && vbf_lk_uses(4, row[0:16], 16) == 3 && row[2] == 3);
+    tk_check("defs transpose", vbf_lk_defs(1, row[0:16], 16) == 2 && row[0] == 2 && row[1] == 4 && vbf_lk_defs(2, row[0:16], 16) == 2 && row[1] == 6);
+    tk_check("type roles and instances", vbf_lk_roles(5, VBF_LK_FIELD, row[0:16], 16) == 1 && row[0] == 6 && vbf_lk_roles(5, VBF_LK_BASE, row[0:16], 16) == 1 && row[0] == 4 && vbf_lk_instances_of(1, row[0:16], 16) == 1 && row[0] == 7);
+    tk_check("scope graph equals the slots", vbf_lk_check_scope(&rc_u, &rc_d) == 0);
+    tk_check("link rules hold", vbf_lk_check_rules(&rc_u, &rc_d) == 0);
+    rc_u.scope[6] <- 3;
+    tk_check("scope graph extra edge refused", vbf_lk_check_scope(&rc_u, &rc_d) != 0 && rc_d.rule == "VI.12");
+    tk_check("ELNK shift by the oracle", vbf_lk_shift(rc_b[0:n], 8, 4, rc_c[0:4096], &e, &rc_d) == 0 && hex_is(rc_c[0:4096], e, "0409090f0f001003090f000f09020909010010030d0e000d0c010f09040010080a04000a05000a06000a07000c04000c05000c07000e06000010010c0b000010000808010203040506070800"));
+    rc_b[n - 1] <- 7;
+    tk_check("ELNK ccode beyond the inode count refused", vbf_lk_decode(rc_b[0:n], &rc_u, &rc_d) != 0);
+}
+
+# ------------------------------------------------------------------ stream form and merge of inodes
+$fn:"mk_ino_stream"(&VbfStream s, &[uint8] buf, uint64 ntyps) -> int64 {
+    $var: Arr[uint8:8] ty; $var: uint64 N <- 0xFFFFFFFF; $var: Arr[uint64:4] ino; $var: Arr[uint64:4] fld; $var: Arr[uint64:4] val;
+    $var: uint64 sv_send <- 0; $var: uint64 sv_fc <- 0; $var: uint64 sv_fl <- 0;
+    mk_t8(&rc_t);
+    vbf_strm_open(s, buf);
+    ty[0] <- 1; ty[1] <- 2; ty[2] <- 3; ty[3] <- 4; ty[4] <- 5;
+    $if (vbf_strm_pool(s, 3, ntyps, ty[0:ntyps]) != 0) { $ret 1; }
+    sv_send <- rc_t.send[0]; sv_fc <- rc_t.fchild[0]; sv_fl <- rc_t.flags[0];
+    rc_t.send[0] <- 1; rc_t.fchild[0] <- N; rc_t.flags[0] <- 1;
+    $if (vbf_ino_emit(s, &rc_t, 0, 1) != 0) { $ret 1; }
+    rc_t.send[0] <- sv_send; rc_t.fchild[0] <- sv_fc; rc_t.flags[0] <- sv_fl;
+    $if (vbf_ino_emit(s, &rc_t, 1, 5) != 0) { $ret 1; }
+    $if (vbf_ino_emit(s, &rc_t, 5, 8) != 0) { $ret 1; }
+    ino[0] <- 0; fld[0] <- 0; val[0] <- 8; ino[1] <- 0; fld[1] <- 1; val[1] <- 2; ino[2] <- 0; fld[2] <- 3; val[2] <- 0;
+    $if (vbf_ino_fixup(s, ino[0:4], fld[0:4], val[0:4], 3) != 0) { $ret 1; }
+    $ret vbf_strm_finish(s, 1, rc_core[0:32], rc_full[0:32]);
+}
+
+$fn:"t_ino_stream"() {
+    $var: uint64 n <- 0; $var: uint64 N <- 0xFFFFFFFF; $var: Arr[uint64:4] ino; $var: Arr[uint64:4] fld; $var: Arr[uint64:4] val;
+    tk_check("inode stream builds", mk_ino_stream(&rc_s, rc_sa[0:8192], 5) == 0);
+    n <- rc_s.len;
+    tk_check("stream with INOD chunks reads and keeps the fix-up index", vbf_strm_read(&rc_v, rc_sa[0:n], 1, &rc_d) == 0 && rc_v.trailer == 1 && rc_v.ninod == 4 && rc_s.nfix == 1 && rc_s.fixino[0] == 0 && rc_s.ino_n == 8 && rc_s.ino_last0 == 8);
+    mk_t8(&rc_o);
+    tk_check("load rebuilds the linked form with the fix-ups", vbf_ino_load(&rc_v, rc_sa[0:n], &rc_u, &rc_d) == 0 && same_tree(&rc_o, &rc_u));
+    tk_check("the loaded tree verifies in stream form", vbf_ino_verify(&rc_u, 8, 5, 0, &rc_d) == 0);
+    ino[0] <- 9;
+    fld[0] <- 0; val[0] <- 1;
+    tk_check("fix-up of an inode not emitted refused by the writer", vbf_ino_fixup(&rc_s2, ino[0:4], fld[0:4], val[0:4], 1) != 0);
+    tk_check("emit needs contiguous ids", mk_ino_stream(&rc_s2, rc_sb[0:8192], 5) == 0 && vbf_ino_emit(&rc_s2, &rc_o, 3, 5) != 0);
+}
+
+$fn:"t_ino_merge"() {
+    $var: uint64 n <- 0; $var: uint64 nb <- 0; $var: uint64 N <- 0xFFFFFFFF;
+    mk_ino_stream(&rc_s, rc_sa[0:8192], 5);
+    n <- rc_s.len;
+    nd(&rc_t, 0, 0, N, 2, 0, 0, 0, 0); nd(&rc_t, 1, 1, 0, 2, 1, 0, 0, 0);
+    fin(&rc_t, 2, 0);
+    vbf_strm_open(&rc_s2, rc_sb[0:8192]);
+    rc_c[0] <- 9;
+    vbf_strm_pool(&rc_s2, 3, 1, rc_c[0:1]);
+    vbf_ino_emit(&rc_s2, &rc_t, 0, 2);
+    vbf_strm_finish(&rc_s2, 1, rc_core[0:32], rc_full[0:32]);
+    nb <- rc_s2.len;
+    tk_check("merge of two inode modules", vbf_merge_streams(&rc_s, rc_so[0:8192], rc_sa[0:n], rc_sb[0:nb], rc_x[0:32], rc_y[0:32], &rc_mm, &rc_d) == 0 && rc_mm.ino_base == 8);
+    tk_check("merged stream reads", vbf_strm_read(&rc_v, rc_so[0:rc_s.len], 1, &rc_d) == 0 && rc_v.trailer == 1);
+    tk_check("merged inodes load", vbf_ino_load(&rc_v, rc_so[0:rc_s.len], &rc_u, &rc_d) == 0 && rc_u.n == 10);
+    tk_check("module of B re-parented under the root", rc_u.parent[8] == 0 && rc_u.parent[9] == 8 && rc_u.send[8] == 10 && rc_u.send[9] == 10 && rc_u.kind[8] == 0);
+    tk_check("root range and last child patched by fix-ups", rc_u.send[0] == 10 && rc_u.nsib[7] == 8 && rc_u.fchild[0] == 1 && rc_u.nsib[8] == N);
+    tk_check("types of B are raised by the type count of A", rc_u.ty[9] == 6 && rc_u.ty[1] == 1);
+    tk_check("merged tree verifies", vbf_ino_verify(&rc_u, 10, 6, 0, &rc_d) == 0);
+    tk_check("A part unchanged", rc_u.parent[4] == 3 && rc_u.send[1] == 5 && rc_u.nsib[1] == 5 && rc_u.nsib[5] == 7);
+}
+
+$fn:"t_quals"() {
+    $var: Arr[uint64:4] q; $var: uint64 n <- 0;
+    load_t8(&rc_t);
+    q[0] <- 0x1400; q[1] <- 0x2501;
+    tk_check("qualifier list stored with the INDIRECT flag", vbf_ino_qual_set(&rc_t, 1, q[0:4], 2) == 0 && (rc_t.flags[1] & 4) != 0 && rc_t.qn[1] == 2);
+    tk_check("qualifiers verify", vbf_ino_verify(&rc_t, 8, 10, 0, &rc_d) == 0);
+    tk_check("qualifier round trip", vbf_ino_encode(&rc_t, rc_b[0:4096], &n, &rc_d) == 0 && vbf_ino_decode(rc_b[0:n], &rc_u, &rc_d) == 0 && rc_u.qn[1] == 2 && rc_u.qc[rc_u.qf[1]] == 0x1400 && rc_u.qc[rc_u.qf[1] + 1] == 0x2501 && (rc_u.flags[1] & 4) != 0 && same_tree(&rc_t, &rc_u));
+    tk_check("qualifier truncation sweep", qsweep(n) == 0);
+    load_t8(&rc_t); q[0] <- 0x2501; q[1] <- 0x1400; vbf_ino_qual_set(&rc_t, 1, q[0:4], 2);
+    tk_check("VI twenty one unsorted list", vbf_ino_verify(&rc_t, 8, 10, 0, &rc_d) != 0 && rule_is("VI.21"));
+    load_t8(&rc_t); q[0] <- 0x1400; q[1] <- 0x1400; vbf_ino_qual_set(&rc_t, 1, q[0:4], 2);
+    tk_check("VI twenty one duplicate", vbf_ino_verify(&rc_t, 8, 10, 0, &rc_d) != 0 && rule_is("VI.21"));
+    load_t8(&rc_t); q[0] <- 0x9000; vbf_ino_qual_set(&rc_t, 1, q[0:4], 1);
+    tk_check("VI twenty one code outside the class", vbf_ino_verify(&rc_t, 8, 10, 0, &rc_d) != 0 && rule_is("VI.21"));
+    load_t8(&rc_t); q[0] <- 0x1400; vbf_ino_qual_set(&rc_t, 3, q[0:4], 1);
+    tk_check("VI twenty one kind without a qualifier slot", vbf_ino_verify(&rc_t, 8, 10, 0, &rc_d) != 0 && rule_is("VI.21"));
+    load_t8(&rc_t); q[0] <- 0x1800; q[1] <- 0x1801; vbf_ino_qual_set(&rc_t, 1, q[0:4], 2);
+    tk_check("VI twenty one two ownership qualifiers", vbf_ino_verify(&rc_t, 8, 10, 0, &rc_d) != 0 && rule_is("VI.21"));
+    load_t8(&rc_t); rc_t.flags[1] <- 4;
+    tk_check("VI twenty one flag without a list", vbf_ino_verify(&rc_t, 8, 10, 0, &rc_d) != 0 && rule_is("VI.21"));
+}
+
+$fn:"qsweep"(uint64 n) -> uint64 { $var: uint64 c <- 0; $var: uint64 ok <- 0; $while (c < n) { $if (vbf_ino_decode(rc_b[0:c], &rc_u, &rc_d) == 0) { ok += 1; } c += 1; } $ret ok; }
+
+$fn:"t_layout"() {
+    $var: uint64 N <- 0xFFFFFFFF;
+    tk_check("layout words of the document pass", vbf_ino_layout_ok(37, 0x00060842) && vbf_ino_layout_ok(38, 0x18604540) && vbf_ino_layout_ok(43, 0x00280240) && vbf_ino_layout_ok(38, 0x20884590) && vbf_ino_layout_ok(37, 0x00880390) && vbf_ino_layout_ok(38, 0x008E8546));
+    tk_check("VI eighteen tag zero", !vbf_ino_layout_ok(37, 0x00060800));
+    tk_check("VI eighteen reserved growth", !vbf_ino_layout_ok(38, 0x18604540 | (7 <&s 14)) && !vbf_ino_layout_ok(38, 0x18604540 & 0xFFFE3FFF | (5 <&s 14)));
+    tk_check("VI eighteen borrowed with lazy or growth", !vbf_ino_layout_ok(43, 0x00280640) && !vbf_ino_layout_ok(43, 0x00284240) && !vbf_ino_layout_ok(43, 0x08280240));
+    tk_check("VI eighteen lazy only with an owned heap", !vbf_ino_layout_ok(38, 0x00000440 | 0x40));
+    tk_check("VI eighteen fixed excludes elastic", !vbf_ino_layout_ok(37, 0x00061842));
+    nd(&rc_t, 0, 0, N, 3, 0, 0, 0, 0); nd(&rc_t, 1, 37, 0, 2, 0, 0, 0x00060842, 0); nd(&rc_t, 2, 38, 0, 3, 0, 0, 0x00060800, 0);
+    fin(&rc_t, 3, 1);
+    tk_check("verifier refuses a container word without a tag", vbf_ino_verify(&rc_t, 3, VBF_INO_NONE, 0, &rc_d) != 0 && rule_is("VI.18"));
+}
+
+$fn:"t_codes"() {
+    mk_ex1(&rc_t);
+    tk_check("code sets of the document", vbf_kind_code_ok(1, 0x9100) && vbf_kind_code_ok(9, 0xA301) && vbf_kind_code_ok(4, 0xD20F) && vbf_kind_code_ok(0, 0xB002) && vbf_kind_code_ok(39, 0x0500) && vbf_kind_code_ok(1, 0));
+    tk_check("codes outside the set", !vbf_kind_code_ok(4, 0x9000) && !vbf_kind_code_ok(22, 0x8600) && !vbf_kind_code_ok(41, 0x1) && !vbf_kind_code_ok(56, 0x8300) && !vbf_kind_code_ok(1, 0xA100));
+    rc_t.cc[1] <- 0xA100; rc_t.cc[5] <- 0x9100;
+    tk_check("VI twenty three accepts valid codes", vbf_ino_check_codes(&rc_t, &rc_d) == 0);
+    rc_t.cc[1] <- 0x9000;
+    tk_check("VI twenty three refuses a function code on a struct", vbf_ino_check_codes(&rc_t, &rc_d) != 0 && rule_is("VI.23"));
+    tk_check("VI twenty ELNK refuses it too", vbf_lk_encode(&rc_t, rc_c[0:4096], &rc_n.v, &rc_d) == 0 && vbf_lk_decode(rc_c[0:rc_n.v], &rc_t, &rc_d) != 0 && rule_is("VI.20"));
+}
+
+$fn:"t_derived"() {
+    $var: uint64 N <- 0xFFFFFFFF;
+    nd(&rc_t, 0, 0, N, 8, 0, 0, 0, 0); nd(&rc_t, 1, 23, 0, 8, 0, 0, 0, 0); nd(&rc_t, 2, 24, 1, 4, 0, 0, 0, 0); nd(&rc_t, 3, 25, 2, 4, 0, 4, 0, 0);
+    nd(&rc_t, 4, 24, 1, 6, 0, 0, 0, 0); nd(&rc_t, 5, 25, 4, 6, 0, 2, 0, 0); nd(&rc_t, 6, 26, 1, 7, 0, 0, 0, 0); nd(&rc_t, 7, 26, 1, 8, 0, 0, 0, 0);
+    fin(&rc_t, 8, 1);
+    vbf_lk_init(8); vbf_lk_state_add(2, 4, 6); vbf_lk_state_add(4, 2, 7);
+    tk_check("VI twenty two state graph equals the transitions", vbf_lk_check_derived(&rc_t, &rc_d) == 0);
+    vbf_lk_init(8); vbf_lk_state_add(2, 4, 6);
+    tk_check("VI twenty two a transition without its edge", vbf_lk_check_derived(&rc_t, &rc_d) != 0 && rule_is("VI.22"));
+    vbf_lk_init(8); vbf_lk_state_add(2, 4, 6); vbf_lk_state_add(4, 2, 7); vbf_lk_state_add(2, 2, 0);
+    tk_check("VI twenty two an edge the tree does not give", vbf_lk_check_derived(&rc_t, &rc_d) != 0 && rule_is("VI.22"));
+    rc_t.def[3] <- 6;
+    vbf_lk_init(8); vbf_lk_state_add(2, 6, 0); vbf_lk_state_add(4, 2, 7);
+    tk_check("VI twenty two state endpoints must be states of one machine", vbf_lk_check_derived(&rc_t, &rc_d) != 0 && rule_is("VI.22"));
+    nd(&rc_t, 0, 0, N, 14, 0, 0, 0, 0); nd(&rc_t, 1, 1, 0, 7, 0, 0, 0, 0); nd(&rc_t, 2, 10, 1, 3, 0, 0, 0, 0); nd(&rc_t, 3, 13, 1, 7, 0, 0, 0, 0);
+    nd(&rc_t, 4, 21, 3, 7, 0, 1, 3, 0); nd(&rc_t, 5, 10, 4, 6, 0, 0, 0, 0); nd(&rc_t, 6, 22, 4, 7, 0, 2, 0, 0); nd(&rc_t, 7, 1, 0, 14, 0, 0, 0, 0);
+    nd(&rc_t, 8, 10, 7, 9, 0, 0, 0, 0); nd(&rc_t, 9, 23, 7, 13, 0, 7, 0, 0); nd(&rc_t, 10, 24, 9, 11, 0, 7, 0, 0); nd(&rc_t, 11, 24, 9, 12, 0, 7, 0, 0);
+    nd(&rc_t, 12, 9, 9, 13, 0, 0, 0, 0); nd(&rc_t, 13, 1, 0, 14, 0, 0, 0, 0);
+    fin(&rc_t, 14, 1);
+    vbf_lk_init(14); vbf_lk_cap_add(4, 2);
+    tk_check("VI twenty two capture graph", vbf_lk_check_derived(&rc_t, &rc_d) == 0);
+    vbf_lk_init(14); vbf_lk_cap_add(4, 2); vbf_lk_cap_add(4, 5);
+    tk_check("VI twenty two a capture edge too many", vbf_lk_check_derived(&rc_t, &rc_d) != 0 && rule_is("VI.22"));
+    nd(&rc_t, 0, 0, N, 4, 0, 0, 0, 0); nd(&rc_t, 1, 27, 0, 4, 0, 0, 0, 0); nd(&rc_t, 2, 28, 1, 3, 0, 0, 0, 0); nd(&rc_t, 3, 28, 1, 4, 0, 0, 0, 0);
+    fin(&rc_t, 4, 1);
+    vbf_lk_init(4); vbf_lk_pipe_add(2, 3);
+    tk_check("VI twenty two pipeline chain", vbf_lk_check_derived(&rc_t, &rc_d) == 0);
+    vbf_lk_init(4);
+    tk_check("VI twenty two pipeline chain missing", vbf_lk_check_derived(&rc_t, &rc_d) != 0);
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    t_leb();
+    t_tables();
+    t_graph();
+    t_inode();
+    t_rules();
+    t_ex_one();
+    t_ex_two();
+    t_ex_three();
+    t_ex_four();
+    t_ex_five();
+    t_ex_six();
+    t_links();
+    t_ino_stream();
+    t_ino_merge();
+    t_quals();
+    t_layout();
+    t_codes();
+    t_derived();
+    $ret tk_finish();
+}

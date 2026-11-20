@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_generics/unchanged_seven.sh : the baseline the baseline of bootstrap/src/compiler/LADDER_INTERFACES_I.md. Every case of the categories below level 7 of
+# tests/platform/vdk/compiler/ladder_generics/unchanged_seven.sh : the baseline the baseline of platform/vdk/compiler/parts/LADDER_INTERFACES_I.md. Every case of the categories below level 7 of
 # ../ladder_levels/cases (read only) is compiled twice with its own options, once at the level of its category (1 when the CATEGORY file has no lang= key) and once at
 #   --lang 7 (a --lang in the case .flags is replaced; a case that asks for --lang 0 is skipped): an accepted case must give identical bytes (and an identical token dump
 #   when it has a .tok), a rejected case an identical exit status and diagnostic, unless the case is listed in allow_seven.list (case name, TAB, the exact first
@@ -7,8 +7,8 @@
 # Usage: sh unchanged_seven.sh [category ...]     Environment: CANDIDATE, PRIMITIVE, QUICK=1 (every QSTEP-th case, default 8), TMPDIR.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
@@ -16,7 +16,7 @@ t_init unchanged_seven
 REF=$PRIMITIVE
 [ -x "$REF" ] || { echo "FAIL unchanged_seven: no executable reference compiler: $REF"; exit 99; }
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi

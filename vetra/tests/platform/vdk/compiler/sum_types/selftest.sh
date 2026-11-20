@@ -1,11 +1,11 @@
 #!/bin/sh
-# tests/bootstrap_compiler/sum_types/selftest.sh : proves that the layer can fail. A deliberately wrong expectation and broken copies of the parts
+# tests/platform/vdk/compiler/sum_types/selftest.sh : proves that the layer can fail. A deliberately wrong expectation and broken copies of the parts
 # (mutants) must each make run.sh fail; the unmodified parts must pass. Uses the hand cases and a small generated set.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
 t_init sum_types_selftest
-PARTS=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
+PARTS=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
 t_primitive || { echo "FAIL sum_types_selftest/primitive: the primitive compiler is not available"; exit 1; }
 export PRIMITIVE SUM_TYPES_COUNT=3 SUM_TYPES_STEP=6
 

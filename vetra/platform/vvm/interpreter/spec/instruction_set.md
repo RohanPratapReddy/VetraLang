@@ -1,6 +1,6 @@
 # Instruction set, revision 1
 
-The single source is `isa.tbl` in this folder (columns documented in its header). Everything else (`src/isa_tables.vtra`, `src/dispatch_tree.vtra`, `src/opcodes.tbl`, the doc-drift test) is generated from or checked against it. Rows marked `D` keep the opcode byte and mnemonic assigned by `docs/engines/interpreter-engine.md` section 19.2 (87 byte/mnemonic pairs are checked mechanically by `tests/interpreter/tables`); rows marked `P` fill slots the document leaves open and are pending ratification as revision 1.
+The single source is `isa.tbl` in this folder (columns documented in its header). Everything else (`isa_tables.vtra`, `dispatch_tree.vtra`, `opcodes.tbl`, the doc-drift test) is generated from or checked against it. Rows marked `D` keep the opcode byte and mnemonic assigned by `docs/engines/interpreter-engine.md` section 19.2 (87 byte/mnemonic pairs are checked mechanically by `tests/platform/vvm/interpreter/tables`); rows marked `P` fill slots the document leaves open and are pending ratification as revision 1.
 
 ## Words and formats
 

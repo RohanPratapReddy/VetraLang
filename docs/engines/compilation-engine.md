@@ -863,10 +863,10 @@ The Vetra compiler (`vetrac`) is self-hosting: the compiler front-end, mid-end S
 [Step 2] Stage-0 host compiler in base assembly: primitive_x86_64.asm / primitive_aarch64.s
     |        (compiles Vetra-0 -> native ELF64 / PE32+ / Mach-O machine code directly; no optimizer)
     v
-[Step 3] Stage-1 bootstrap compiler written in Vetra-0: bootstrap_compiler.vtra
+[Step 3] Stage-1 bootstrap compiler written in Vetra-0: compiler.vtra
     |        (Phase-0, lexer, parser, $stmac, VIR, x86-64 + AArch64 back ends)
     v
-[Step 4] Stage-0 compiles bootstrap_compiler.vtra  ->  stage1_vetrac  (native, unoptimized)
+[Step 4] Stage-0 compiles compiler.vtra  ->  stage1_vetrac  (native, unoptimized)
     |
     v
 [Step 5] Final compiler in full Vetra (Language-1): compiler/ + engines/ + std/ + non_std/
@@ -891,7 +891,7 @@ Bootstrapping transformations are formally described by Tombstone Diagrams (T-Di
  Pass A (Step 4):                          Pass B (Step 6, twice):
    Vetra-0 --> x86-64                          Vetra --> x86-64            Vetra --> x86-64
         \  Stage-0 @ x86-64 asm  /                \  Stage-1 @ x86-64 /       \  Stage-2 @ x86-64 /
-   input: bootstrap_compiler.vtra (Vetra-0)          input: Final Compiler (Vetra)  input: Final Compiler (Vetra)
+   input: compiler.vtra (Vetra-0)          input: Final Compiler (Vetra)  input: Final Compiler (Vetra)
    output: Stage-1 = C[Vetra -> x86-64]@x86-64  output: Stage-2              output: Stage-3
    ---------------------------------------------------------------------------------------------
    Fixed point:  Stage-2 == Stage-3  (byte-identical)  =>  C[Vetra -> x86-64]@x86-64 reproduces itself
@@ -1016,7 +1016,7 @@ $impl: CompilerBootstrapper {
 
     # ASYNC: each stage is a build subprocess; `await` parks only the caller.
     $async $fn:"run_full_bootstrap_cycle"() -> Result[bool, CompileError] {
-        await $cslf.compile_stage(0, 1)?;     # Stage 0 (asm seed) compiles bootstrap_compiler.vtra
+        await $cslf.compile_stage(0, 1)?;     # Stage 0 (asm seed) compiles compiler.vtra
         await $cslf.compile_stage(1, 2)?;     # Stage 1 compiles the Final Compiler (optimizing)
         await $cslf.compile_stage(2, 3)?;     # Stage 2 compiles the same sources (validation)
         $ret Ok($cslf.verify_reproducibility());
@@ -1640,3 +1640,12 @@ $export: {
     $state_acomp_completed
 }
 ```
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+After VBF/DCVBF conversion (Section 0, AST-free pipeline) the compiler writes **placement annotations** into VBF function records: class bits (`data_parallel`, `sequential`, `memory_bound`, `compute_bound`, `control_heavy`, `matmul`, `reduction`, `elementwise`), shape hints, `last_use`/`saved_for_backward` liveness, tile outcomes (`tile_m`, `tile_n`, `tile_k`) and idempotence flags (doc 32 Section 1). Back ends are table-driven (`<target>.sel.tbl`, `<target>.shape.tbl`, doc 30 Section 6). Compilation requests at run time are async `COMPILE` work items; the engine is at `platform/vdk/compilation`.
+
+Set: [`30`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

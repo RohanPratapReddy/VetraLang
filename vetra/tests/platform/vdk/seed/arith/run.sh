@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/primitive/arith/run.sh : layer "arith" = differential arithmetic corpus .
+# tests/platform/vdk/seed/arith/run.sh : layer "arith" = differential arithmetic corpus .
 # gen.sh emits ~30 programs (>= 60,000 operator cases: + - * // % & | ^ ~ -x <&s >&s == != < <= > >= && || !, signed and unsigned),
 # each compiled with $PRIMITIVE, run, and compared with `cmp` against the exact expected output computed by u_sixty_four.awk.
 # Env: ARITH_SEED (default 1), ARITH_NRAND (random pairs per operator, default 120), ARITH_ONLY=<category glob>.

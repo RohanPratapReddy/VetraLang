@@ -1,11 +1,11 @@
 #!/bin/sh
-# tests/bootstrap_compiler/aggregate_types/selftest.sh : proves that the layer can fail. A deliberately wrong expectation and broken copies of the
+# tests/platform/vdk/compiler/aggregate_types/selftest.sh : proves that the layer can fail. A deliberately wrong expectation and broken copies of the
 # parts (mutants) must each make run.sh fail; the unmodified parts must pass. Uses the hand cases and a small generated set (AGGREGATE_TYPES_COUNT=3).
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
 t_init aggregate_types_selftest
-PARTS=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
+PARTS=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
 t_primitive || { echo "FAIL aggregate_types_selftest/primitive: the primitive compiler is not available"; exit 1; }
 export PRIMITIVE AGGREGATE_TYPES_COUNT=3
 

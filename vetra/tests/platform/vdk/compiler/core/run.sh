@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/core/run.sh : layer "core" = unit tests of the core parts of the bootstrap compiler (state, strings,
+# tests/platform/vdk/compiler/core/run.sh : layer "core" = unit tests of the core parts of the bootstrap compiler (state, strings,
 # syscalls, hashing, messages, diagnostics, regions). Format and oracles: FORMAT.md.
 # Environment: PRIMITIVE (release primitive compiler, built when unset), TMPDIR, PARTS_DIR (part directory under test, default the
 # repository's), CORE_STRACE=0 (skip the EINTR injection checks), CORE_MIN (minimum number of checks, default 300).
@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
 t_init core
-PARTS=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
+PARTS=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
 CORE_PARTS=state,strings,syscalls,hashing,messages,diagnostics,regions
 MIN=${CORE_MIN:-300}
 t_primitive || { echo "FAIL core/primitive: the primitive compiler is not available"; exit 1; }

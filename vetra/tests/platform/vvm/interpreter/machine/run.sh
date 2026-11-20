@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/interpreter/machine/run.sh : layer "machine" = assemble every hand-written *.vasm, verify it, run it under vmtool and compare stdout,
+# tests/platform/vvm/interpreter/machine/run.sh : layer "machine" = assemble every hand-written *.vasm, verify it, run it under vmtool and compare stdout,
 # exit status and (when present) stderr with the expectation files. Format: see ../FORMAT.md.
 # MACHINE_ONLY=<glob> restricts the cases (e.g. MACHINE_ONLY='fib*').
 HERE=$(cd "$(dirname "$0")" && pwd)

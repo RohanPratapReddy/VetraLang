@@ -1,6 +1,6 @@
 # VVM MEMORY MODEL: `$vmem` TIERS, HEAP, REGIONS, ARENAS, STACKS, FRAMES & THE MEMORY-SAFETY ENGINE
 
-- **NOTE**: This file states the memory model of the VVM exactly as the documents define it and as the implemented machine realises it. Normative sources: [`../engines/memory-safety.md`](../../engines/memory-safety.md) (`$vmem`, ownership, `$gc`, relocation, ECC, checkpoint), [`../engines/execution-engine.md`](../../engines/execution-engine.md) Sections 2, 5, [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) Sections 17, 19.3, 25.3 and `vetra/engines/interpreter/spec/instruction_set.md` (implemented machine).
+- **NOTE**: This file states the memory model of the VVM exactly as the documents define it and as the implemented machine realises it. Normative sources: [`../engines/memory-safety.md`](../../engines/memory-safety.md) (`$vmem`, ownership, `$gc`, relocation, ECC, checkpoint), [`../engines/execution-engine.md`](../../engines/execution-engine.md) Sections 2, 5, [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) Sections 17, 19.3, 25.3 and `vetra/platform/vvm/interpreter/spec/instruction_set.md` (implemented machine).
 - **NOTE (policy in one sentence)**: Vetra is ownership-first and arena-oriented: values are reclaimed deterministically by compile-time ownership (more than 90 percent of frees); a precise generational collector exists **only** for designated `$shared` cyclic graphs; there is no conservative scanning and no global heap collector. The implemented machine has one bump arena and frees nothing. Details and the cross-document conflict note in Section 7.
 - **NOTE (status marks)**: **IMPLEMENTED** (integer-profile machine: one arena, bounds-checked access, register stack) / **DESIGN** (`$vmem` tiers, relocation, collector, ECC, checkpoint) / **PLATFORM**.
 - **NOTE (error codes)**: all codes quoted are registry entries of `VmemFaultCode` (`E8301..E8317`) and `VmemEngineError` (`E8340..E8355`).
@@ -500,3 +500,19 @@ A program calling `mmap(4096)` receives a page-aligned guest block; writing past
 > **RESOLVED (owner decision 2026-11-19): non-atomic dtype and container memory rules.** Per [`vmem-compressed-succinct-store-note.md`](../../engines/vmem-compressed-succinct-store-note.md) (§5 and §6, with the added rows for `$frac`, `$decimal`, `str16`/`str32` and `$stack`) and `.dmp/.fmt/vetra-dtypes.md` §7 and `.dmp/.fmt/vetra-containers.md` §9: empty values never allocate (`capacity == 0`); owned growth is geometric (`str` from `16` bytes, `$list` from `8`, `$stack` `max(capacity * 2, top + additional)`); borrowed views and slices are zero-allocation `$vmem` descriptors; `$cmplx`, `$frac`, record collections store as SoA columns; `$secret` data is never compressed or deduplicated (`ERR_VMEM_POLICY_VIOLATION`).
 
 > **Decision (owner, 2026-11-19)**: small strings follow `string-dtype-and-operations.md` (no 23-byte small-string optimisation; empty never allocates); minimum capacity `str` 16, `$list` 8, `$stack` 8; `$stack` header 32 bytes (`top`, `limit` and the buffer fields), `$list` header 24 bytes, each per its own spec; scalar dtypes (`$cmplx`, `$byte`, `$frac`, `$decimal`), `$stack` and `$str` live in `std/core` (`std/dsa` re-exports `$stack`); VBF and DCVBF tags `0xB_` for `$frac` and `0xC_` for `$decimal` (`$decimal` moves to the next free block if it clashes with the `float256` .. `float16k` family); `byte` alignment 1, owned buffers 8-aligned at allocation.
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+`$tier1_vram` is per device ordinal and aliases `$tier2_dram` on unified-memory hardware; replica states `absent`, `host_owned`, `device_owned`, `shared_readonly`, `migrating`, `compressed`, `evicting`; version-based hazard fences (doc 31).
+
+Set: [`30`](30-unified-compute-and-memory-backend-targets.md) targets · [`31`](31-unified-compute-and-memory-model.md) memory · [`32`](32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](34-unified-compute-and-memory-worked-example.md) example · [`35`](35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.
+
+
+---
+
+# 19. Compression Backend (add-only, 2026-11-20)
+
+The compression engine `platform/vvm/compression` is the backend of the `$vmem` controller for compressed memory ([`16-compression-engine-scope-and-layering.md`](16-compression-engine-scope-and-layering.md) to [`24-compression-gap-list.md`](24-compression-gap-list.md)). Memory-model consequences: (1) compressed allocations are **stores of segments** with a resident directory; the six tiers are unchanged and a segment has one of four **levels** (`cl_raw`, `cl_scan`, `cl_packed` = the `$tier4_zram` contract, `cl_swapped` = the demand-paged `$tier5_storage` image) ([`21-compression-vmem-integration.md`](21-compression-vmem-integration.md) Section 2); (2) level transitions are planned by `page_migrate` and committed by the epoch protocol of Section 9 above; (3) views over compressed data are borrows with an epoch and never expose a pointer into a frame; (4) pinning promotes compressed segments to `cl_raw` first; (5) secrets are never compressed; (6) new codes in the proposed band `E8380..E8399` (**PENDING owner confirmation**); the quoted `VmemFaultCode` and `VmemEngineError` values are unchanged. Compression safety rules: [`../../engines/memory-safety.md`](../../engines/memory-safety.md) Section 18.10.

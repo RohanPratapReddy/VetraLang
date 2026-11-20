@@ -7,13 +7,13 @@
 #   --check      verify that the generated tables and the committed unit are current, build nothing
 #   --budget     print the symbol budget of the unit and stop
 #   outdir       where the compiled tool is written (default: a fresh temporary directory that is not removed)
-# The compiler is $PRIMITIVE when set, else bootstrap/primitive/build.sh release is run into the output directory.
-# The unit joins two part directories: the parts of the bootstrap compiler's front end named in src/frontend_order.txt (read from
-# bootstrap/src/compiler, with its constants table) and the parts of src/order.txt. build.sh copies both into a scratch directory and runs the
-# shared tool bootstrap/tools/amalgam.sh over the combined order; the constants are the compiler's table, src/constants.tbl and the generated
-# src/opcodes.tbl and src/messages.tbl, concatenated into a scratch file (see README.md).
+# The compiler is $PRIMITIVE when set, else platform/vdk/seed/build.sh release is run into the output directory.
+# The unit joins two part directories: the parts of the bootstrap compiler's front end named in frontend_order.txt (read from
+# platform/vdk/compiler/parts, with its constants table) and the parts of order.txt. build.sh copies both into a scratch directory and runs the
+# shared tool platform/vdk/tools/amalgam.sh over the combined order; the constants are the compiler's table, constants.tbl and the generated
+# opcodes.tbl and messages.tbl, concatenated into a scratch file (see README.md).
 HERE=$(cd "$(dirname "$0")" && pwd)
-VETRA=$(cd "$HERE/../.." && pwd)
+VETRA=$(cd "$HERE/../../.." && pwd)
 MODE=build
 OUT=
 for a in "$@"; do
@@ -35,22 +35,22 @@ else
     sh "$HERE/tools/gen_isa.sh" || exit 1
     sh "$HERE/tools/gen_messages.sh" || exit 1
 fi
-FRONT=$VETRA/bootstrap/src/compiler
+FRONT=$VETRA/platform/vdk/compiler/parts
 mkdir -p "$SCR/parts"
 : > "$SCR/order.txt"
-awk -v dir="$FRONT" -f "$HERE/tools/front_closure.awk" "$HERE/src/frontend_order.txt" > "$SCR/front_parts.txt" || { echo "build.sh: cannot resolve the front end parts" >&2; exit 1; }
+awk -v dir="$FRONT" -f "$HERE/tools/front_closure.awk" "$HERE/frontend_order.txt" > "$SCR/front_parts.txt" || { echo "build.sh: cannot resolve the front end parts" >&2; exit 1; }
 for p in $(cat "$SCR/front_parts.txt"); do
     [ -f "$FRONT/$p.vtra" ] || { echo "build.sh: front end part not found: $p" >&2; exit 1; }
     cp "$FRONT/$p.vtra" "$SCR/parts/$p.vtra"
     echo "$p" >> "$SCR/order.txt"
 done
-for p in $(awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, ""); if ($0 != "") print }' "$HERE/src/order.txt"); do
-    [ -f "$HERE/src/$p.vtra" ] || { echo "build.sh: part not found: $p" >&2; exit 1; }
-    cp "$HERE/src/$p.vtra" "$SCR/parts/$p.vtra"
+for p in $(awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, ""); if ($0 != "") print }' "$HERE/order.txt"); do
+    [ -f "$HERE/$p.vtra" ] || { echo "build.sh: part not found: $p" >&2; exit 1; }
+    cp "$HERE/$p.vtra" "$SCR/parts/$p.vtra"
     echo "$p" >> "$SCR/order.txt"
 done
-cat "$FRONT/constants.tbl" "$HERE/src/constants.tbl" "$HERE/src/opcodes.tbl" "$HERE/src/messages.tbl" > "$SCR/all_constants.tbl"
-AM="sh $VETRA/bootstrap/tools/amalgam.sh --dir $SCR/parts --order $SCR/order.txt --consts $SCR/all_constants.tbl --out $HERE/unit/vmtool.vtra --arena-mb 48"
+cat "$FRONT/constants.tbl" "$HERE/constants.tbl" "$HERE/opcodes.tbl" "$HERE/messages.tbl" > "$SCR/all_constants.tbl"
+AM="sh $VETRA/platform/vdk/tools/amalgam.sh --dir $SCR/parts --order $SCR/order.txt --consts $SCR/all_constants.tbl --out $HERE/unit/vmtool.vtra --arena-mb 48"
 case $MODE in
     check) $AM --check || exit 1; exit 0 ;;
     budget) $AM --budget; exit $? ;;
@@ -59,7 +59,7 @@ $AM > "$SCR/amalgam.log" 2>&1 || { cat "$SCR/amalgam.log" >&2; exit 1; }
 [ -n "$OUT" ] || OUT=$(mktemp -d "${TMPDIR:-/tmp}/vmtool.XXXXXX") || exit 2
 mkdir -p "$OUT"
 if [ -z "${PRIMITIVE:-}" ]; then
-    PRIMITIVE=$(sh "$VETRA/bootstrap/primitive/build.sh" release "$OUT/compiler") || { echo "build.sh: cannot build the primitive compiler" >&2; exit 1; }
+    PRIMITIVE=$(sh "$VETRA/platform/vdk/seed/build.sh" release "$OUT/compiler") || { echo "build.sh: cannot build the primitive compiler" >&2; exit 1; }
 fi
 cat "$HERE/unit/vmtool.vtra" "$HERE/unit/entry.vtra" > "$SCR/vmtool_full.vtra"
 "$PRIMITIVE" "$SCR/vmtool_full.vtra" -o "$OUT/vmtool" --arena-mb 48 || exit 1

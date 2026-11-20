@@ -1,8 +1,8 @@
 #!/bin/sh
-# gen_registry.sh [--check] : writes engine_controls/src/engine_controls/registry_data.vtra from registry.table (POSIX sh + awk).
+# gen_registry.sh [--check] : writes engine_controls/engine_controls/registry_data.vtra from registry.table (POSIX sh + awk).
 # With --check the output is compared with the committed file and a difference fails.
 HERE=$(cd "$(dirname "$0")" && pwd)
-OUT=$HERE/../../engine_controls/src/engine_controls/registry_data.vtra
+OUT=$HERE/../../engine_controls/engine_controls/registry_data.vtra
 gen() {
 awk -F'|' '
 function fn(name, ret, col,   i) {

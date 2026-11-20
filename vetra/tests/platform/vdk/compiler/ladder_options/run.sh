@@ -1,13 +1,13 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_options/run.sh : the command-line options and the limits of the language levels (--lang, --feat, --root,
+# tests/platform/vdk/compiler/ladder_options/run.sh : the command-line options and the limits of the language levels (--lang, --feat, --root,
 # the pragma without an option, the unit count limit). Format: FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE
 #   (reference, release), TMPDIR. POSIX sh + coreutils + awk only. One line FAIL ladder_options/<name>: <detail> per failure and a last line
 #   with the counts.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
@@ -15,7 +15,7 @@ t_init ladder_options
 REF=$PRIMITIVE
 [ -x "$REF" ] || { echo "FAIL ladder_options: no executable reference compiler: $REF"; exit 99; }
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi

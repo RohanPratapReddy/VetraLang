@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/primitive/selfhost/run.sh : layer "selfhost" = seed workloads for self-hosting bring-up . See FORMAT.md.
+# tests/platform/vdk/seed/selfhost/run.sh : layer "selfhost" = seed workloads for self-hosting bring-up . See FORMAT.md.
 # Each workload is a Vetra-0 program compiled by $PRIMITIVE and run on several inputs; stdout is compared with the expectation
 # computed independently by gen.sh (awk lexer / exact 64-bit awk arithmetic / hand-written header bytes).
 HERE=$(cd "$(dirname "$0")" && pwd)

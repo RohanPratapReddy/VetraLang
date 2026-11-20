@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/primitive/determinism/run.sh : layer "determinism" = the output file is a pure function of the source text .
+# tests/platform/vdk/seed/determinism/run.sh : layer "determinism" = the output file is a pure function of the source text .
 # 25 programs from ../end_to_end are compiled once as the reference; every scenario below must produce byte-identical output (cmp)
 # and a file mode of exactly 0755. See FORMAT.md for the scenario list.
 HERE=$(cd "$(dirname "$0")" && pwd)

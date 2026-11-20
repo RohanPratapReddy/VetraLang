@@ -1,6 +1,6 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_levels/unchanged_three.sh : the baseline of the category level_two_unchanged_at_level_three (FORMAT.md section 11; the rule
-# lad.e.pin of bootstrap/src/compiler/LADDER_INTERFACES_E.md). Every case of the categories below level 3 (every category whose CATEGORY file has no lang=
+# tests/platform/vdk/compiler/ladder_levels/unchanged_three.sh : the baseline of the category level_two_unchanged_at_level_three (FORMAT.md section 11; the rule
+# lad.e.pin of platform/vdk/compiler/parts/LADDER_INTERFACES_E.md). Every case of the categories below level 3 (every category whose CATEGORY file has no lang=
 # key, which means level 1, or the key lang=1 or lang=2) is compiled twice with its own options, once at the level of its category and once at --lang 3 (a
 # --lang in the case's .flags is replaced; a case that asks for --lang 0 is skipped):
 #   accepted at its level  the --lang 3 build must be accepted and byte-identical; with a .tok file the token dump must be identical too;
@@ -11,8 +11,8 @@
 # Usage: sh unchanged_three.sh [category ...]     Environment: CANDIDATE, PRIMITIVE (as run.sh), QUICK=1 (every eighth case), TMPDIR.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
@@ -20,7 +20,7 @@ t_init unchanged_three
 REF=$PRIMITIVE
 [ -x "$REF" ] || { echo "FAIL unchanged_three: no executable reference compiler: $REF"; exit 99; }
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi

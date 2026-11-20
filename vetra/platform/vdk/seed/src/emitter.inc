@@ -6,7 +6,7 @@
 # nothing written, ST_code_cur unchanged.  Every emitter returns RAX = address of the FIRST byte it emitted, except
 # the rel32 emitters (call/jmp/jcc) which return the address of the 4-byte rel32 field (placeholder 0), and
 # prim_e_prologue which returns the address of the imm32 field.  All emitters clobber RAX RCX RDX RSI RDI R8-R11 only.
-# Byte sequences are those of docs/vetra/x86_64/1-seed-contract.md sections A and B (see tests/primitive/bytes/).
+# Byte sequences are those of docs/vetra/x86_64/1-seed-contract.md sections A and B (see tests/platform/vdk/seed/bytes/).
 #
 # Fix-up table: ST_patch_base[ST_patch_count], 16-byte records {u64 site_ptr, u64 label_id}, capacity ST_patch_cap.
 #   label id: function label = symbol id of the function (prim_sym_index_of); FIX_RODATA / FIX_BSS flag bits (63/62)
@@ -598,10 +598,10 @@ prim_fix_resolve_all:
 # prim_st_emit : in-binary self-test of 08/09 (SELFTEST only). EAX = number of failed tests; prints one line per test
 #   ("emit:<name>" byte goldens, "fix:<name>", "sym:<name>").  Saves and restores the whole STATE block; uses a private
 #   scratch code buffer, patch table and the symbol scratch of symbols.inc.  Fatal paths (buffer full, table full,
-#   rel32 overflow through prim_patch_rel32, unresolved functions) are run by tests/primitive/symtab/run.sh (driver).
+#   rel32 overflow through prim_patch_rel32, unresolved functions) are run by tests/platform/vdk/seed/symtab/run.sh (driver).
 # =============================================================================
 .ifdef SELFTEST
-.include "../../../tests/primitive/bytes/expect.inc"
+.include "../../../../tests/platform/vdk/seed/bytes/expect.inc"
 .set EMT_CODE,  (1 << 20)               # scratch code buffer bytes
 .set EMT_PATCH, 65536                   # fix-up records
 
@@ -650,7 +650,7 @@ prim_fix_resolve_all:
     STS   ST_code_cur, rax
     ret
 
-# CMPX name : compare what was emitted so far with the golden .Lbx_<name> (see tests/primitive/bytes/expect.inc)
+# CMPX name : compare what was emitted so far with the golden .Lbx_<name> (see tests/platform/vdk/seed/bytes/expect.inc)
 .macro CMPX name
     lea   rdi, [rip + .Lemt_n_\name]
     lea   rsi, [rip + .Lbx_\name]
@@ -823,7 +823,7 @@ prim_st_emit:
     FX    prologue_fix_addr_is_base_plus_7
     call  .Lemt_rewind
 
-    # ================= byte goldens: boundary and extra forms (tests/primitive/bytes/extra.spec) =============
+    # ================= byte goldens: boundary and extra forms (tests/platform/vdk/seed/bytes/extra.spec) =============
     BXC   mov_rbx_rax, prim_e_mov_rbx_rax
     BXC   push_rax, prim_e_push_rax
     BXC   pop_rax, prim_e_pop_rax

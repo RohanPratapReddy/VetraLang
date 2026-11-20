@@ -1,7 +1,7 @@
 # VDK: DEBUGGER, PROFILER, TRACING & CHECKPOINT TOOLS (`vetra debug`, `vetra profile`, `vetra checkpoint`, `vmtool debug`)
 
 - **NOTE**: This file describes the observation tools of the VDK: the debugger front ends (command line and Debug Adapter Protocol), time-travel debugging, the profiler, tracing, sanitizer front ends, post-mortem tools and the checkpoint tools. The normative documents are [`../../cli/vetra-debug-execute-and-checkpoint-cli.md`](../../cli/vetra-debug-execute-and-checkpoint-cli.md) ("the debug CLI document": flags, REPL commands, DAP, profile, checkpoint) and [`../../engines/debug-engine.md`](../../engines/debug-engine.md) ("the debug engine document": engine architecture, `DebugSession`, `DebugError`). The VVM side of the same tools, the **agent interface**, is [`../vvm/11-debugging-profiling-and-checkpoint-interfaces.md`](../vvm/11-debugging-profiling-and-checkpoint-interfaces.md) and is not restated here. This file **cross-references and does not redefine**.
-- **NOTE (status marks)**: **IMPLEMENTED** = built under `vetra/` and tested; **DOCUMENTED** = specified in the CLI or engine documents, not built (`vetra/cli/src/cmd_debug.vtra`, `cmd_checkpoint_load.vtra` and `vetra/engines/debug/` do not exist); **PLATFORM** = defined by this set; **PENDING CONVENTION (R6-VDK-nn)** = see [`15-versioning-compatibility-and-conformance.md`](15-versioning-compatibility-and-conformance.md) Section 9.
+- **NOTE (status marks)**: **IMPLEMENTED** = built under `vetra/` and tested; **DOCUMENTED** = specified in the CLI or engine documents, not built (`vetra/cli/src/cmd_debug.vtra`, `cmd_checkpoint_load.vtra` and `vetra/platform/vvm/debugger/` do not exist); **PLATFORM** = defined by this set; **PENDING CONVENTION (R6-VDK-nn)** = see [`15-versioning-compatibility-and-conformance.md`](15-versioning-compatibility-and-conformance.md) Section 9.
 - **NOTE (two targets)**: Vetra programs run in two ways, native binaries and VVM images, and the debugger documents describe **native** debugging (hardware registers, DWARF, `ptrace`). The only debugger that exists today is the **VM monitor** `vmtool debug`, which debugs a `.vmar` image with reverse execution. The relation between the two is Section 3 and **PENDING CONVENTION R6-VDK-15**.
 - **NOTE (JDK mapping)**: `vetra debug` to `jdb` and a JDWP/DAP adapter; `vetra profile` to JFR plus a profiler UI; sanitizers to none (the JDK has none); `vetra checkpoint` to CRaC.
 
@@ -202,7 +202,7 @@ Custom requests advertised under `capabilities.vetra`: `vetra/stmacHistory`, `ve
 
 # 9. The Implemented VM Monitor
 
-Source: `vetra/engines/interpreter/src/monitor.vtra`; specification `vetra/engines/interpreter/spec/debugger.md`. Described from the VVM side in [`../vvm/11-debugging-profiling-and-checkpoint-interfaces.md`](../vvm/11-debugging-profiling-and-checkpoint-interfaces.md) Section 4; the summary here is the VDK tool view.
+Source: `vetra/platform/vvm/interpreter/monitor.vtra`; specification `vetra/platform/vvm/interpreter/spec/debugger.md`. Described from the VVM side in [`../vvm/11-debugging-profiling-and-checkpoint-interfaces.md`](../vvm/11-debugging-profiling-and-checkpoint-interfaces.md) Section 4; the summary here is the VDK tool view.
 
 ```text
 vmtool debug [run options] [--stdin FILE] [--replay-steps N] file.vmar|src.vtra [args...]
@@ -426,7 +426,7 @@ Not provided (debug CLI document Section 8.2): attach by raw PID to non-Vetra bi
 | DAP | a session under `--dap` emits only DAP JSON-RPC on `stdout` |
 | goldens | `checkpoint list --json` and `load_from checkpoint --json` against their schemas; REPL `help`; the DAP capability response |
 | fuzz targets | bundle header parser, `.vttd` reader, `--tier-budget` grammar, duration grammar (`30m`, `7d`, `250ms`) |
-| implemented | `tests/interpreter/debugger` layer: transcripts of `vmtool debug` sessions compared with expected output; determinism and reverse-execution cases |
+| implemented | `tests/platform/vvm/interpreter/debugger` layer: transcripts of `vmtool debug` sessions compared with expected output; determinism and reverse-execution cases |
 
 ---
 

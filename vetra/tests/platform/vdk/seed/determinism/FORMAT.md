@@ -1,4 +1,4 @@
-# tests/primitive/determinism : the output is a pure function of the source text (master 15.4)
+# tests/platform/vdk/seed/determinism : the output is a pure function of the source text (master 15.4)
 
 25 programs from `../end_to_end` (listed in `run.sh`: `PROGS`) are compiled once as the reference image. Every scenario below
 must give a file that is `cmp`-identical to the reference and has mode exactly 0755:

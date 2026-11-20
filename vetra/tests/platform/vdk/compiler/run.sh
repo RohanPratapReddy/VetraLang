@@ -1,13 +1,13 @@
 #!/bin/sh
-# tests/bootstrap_compiler/run.sh : the single bootstrap-compiler test runner (POSIX sh + coreutils + binutils + awk).
-# Usage: sh tests/bootstrap_compiler/run.sh [layer ...]     (default: every tests/bootstrap_compiler/*/run.sh, in name order)
-# Same protocol as tests/primitive/run.sh: builds the release/debug/selftest primitive compiler into a private temp dir unless
+# tests/platform/vdk/compiler/run.sh : the single bootstrap-compiler test runner (POSIX sh + coreutils + binutils + awk).
+# Usage: sh tests/platform/vdk/compiler/run.sh [layer ...]     (default: every tests/platform/vdk/compiler/*/run.sh, in name order)
+# Same protocol as tests/platform/vdk/seed/run.sh: builds the release/debug/selftest primitive compiler into a private temp dir unless
 # PRIMITIVE, PRIMITIVE_DEBUG and PRIMITIVE_SELFTEST are preset (a preset one is kept, the others are built), exports them and TMPDIR
 # (a private scratch dir removed on exit), runs each layer's run.sh and prints one summary line.
 # Exit 0 only if every layer exited 0 and at least one layer ran.
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
-BUILD=$ROOT/bootstrap/primitive/build.sh
+ROOT=$(cd "$HERE/../../../.." && pwd)
+BUILD=$ROOT/platform/vdk/seed/build.sh
 
 base_tmp=${TMPDIR:-/tmp}
 mkdir -p "$base_tmp" || exit 99

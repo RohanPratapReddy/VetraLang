@@ -125,3 +125,10 @@ $cls: $byte(*args, **kwargs) {
 | `transmute_to[T]()` (`$unsafe`) | `COMPUTE` | Explicitly reinterprets fixed-width byte block into target POD type `T` |
 | `as_slice()` / `copy_from_slice_(&[byte])` / `fill_(val: byte)` | `COMPUTE` / `ASYNC` | Zero-copy `$vmem` byte slicing (`b"..."` literals in `$rodata`), fast SIMD `memcpy` / `memset` |
 
+
+
+---
+
+## Compressed `$vmem` Bytes (add-only, 2026-11-20)
+
+`byte` arrays use `rank_pack` (aligned 8 or 4 bit, tight), `rle`, `zero` and `chain(rle, rans)`; `byte4` packs two per byte; wide `byte16`..`byte1k` blocks are `codebook` units (up to 64 bytes) or byte-plane chains; `byte` stays non-arithmetic, so no range or sum operation is offered on its compressed forms ([`../platform/vvm/18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) Section 6, frames: [`../platform/vvm/17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md)).

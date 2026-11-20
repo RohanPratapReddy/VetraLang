@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_generics/run.sh : layer "ladder_generics" = language level 7 (generics, rung A3 of the compiler ladder). Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_generics/run.sh : layer "ladder_generics" = language level 7 (generics, rung A3 of the compiler ladder). Format: FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, TMPDIR, QUICK=1 (fewer baseline cases).
 # Groups (every expectation is a hand value, an exact diagnostic text or a hand written twin program, never an output of the compiler under test):
 #   case/<name>        the corpus below cases/: a .rej file is the exact diagnostic, an .rc file the exit status of the program, no file only compiles
@@ -8,15 +8,15 @@
 #   unchanged/<case>   the baseline lad.i.pin: sampled cases of levels 1 to 6 compile to the same bytes at their level and at --lang 7 (unchanged_seven.sh)
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
 t_init ladder_generics
 REF=$PRIMITIVE
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi

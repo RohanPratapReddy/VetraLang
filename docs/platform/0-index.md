@@ -72,7 +72,7 @@
 | versioning | each product has its own version; a platform version names a tested triple (PENDING CONVENTION R6-VVM-05) |
 | contracts | image contract (ISA revision and profiles), native contract, library contract, configuration contract, agent contract; details in [`1-platform-overview-and-layering.md`](1-platform-overview-and-layering.md) Section 4 |
 | documents | the sets describe products; the normative engine specifications under `docs/engines` stay authoritative for design intent |
-| implementation | today only a slice of the VVM exists (`vetra/engines/interpreter`, integer profile); everything else is design |
+| implementation | today only a slice of the VVM exists (`vetra/platform/vvm/interpreter`, integer profile); everything else is design |
 
 ---
 
@@ -104,6 +104,15 @@
 | 13 | `vvm/13-conformance-and-testing.md` | conformance levels, test layers |
 | 14 | `vvm/14-versioning-and-compatibility.md` | versioning, compatibility, pending ids |
 | 15 | `vvm/15-jvm-comparison.md` | JVM mapping |
+| 16 | `vvm/16-compression-engine-scope-and-layering.md` | compression engine scope, layering, parts |
+| 17 | `vvm/17-compression-codec-catalog-and-frame-formats.md` | frame, codec catalog, exact formats |
+| 18 | `vvm/18-compression-stores-and-selection-policy.md` | stores, selection by dtype and container |
+| 19 | `vvm/19-compression-llm-weights-kv-and-neural-codec.md` | quantization, KV, activations, neural codec |
+| 20 | `vvm/20-compression-text-code-vlz-and-sealed-interplay.md` | text, code, VLZ, sealing order |
+| 21 | `vvm/21-compression-vmem-integration.md` | `$vmem` levels, thresholds, views, writes, safety |
+| 22 | `vvm/22-compression-determinism-errors-performance-and-tests.md` | determinism, error band, targets, tests, vectors |
+| 23 | `vvm/23-compression-prototype-port-and-module-parts.md` | prototype mapping, parts |
+| 24 | `vvm/24-compression-gap-list.md` | compression gap list |
 
 ## 3.2.1 Reading the design sets
 
@@ -338,7 +347,7 @@ DCVBF (Dual Conversion Vetra Bytecode Format): a VBF module plus encrypted recov
 | link to a platform document | relative markdown link with the file name in backticks | [`1-platform-overview-and-layering.md`](1-platform-overview-and-layering.md) |
 | link to an engine, CLI, convention or std document | relative link from `docs/platform/` | [`../engines/interpreter-engine.md`](../engines/interpreter-engine.md) |
 | link to a section | file link followed by `Section N` or `Section N.M` in prose | `vvm/1-architecture-and-goals.md` Section 10 |
-| file outside `docs/` (implementation) | path in backticks, never a link | `vetra/engines/interpreter/spec/isa.tbl` |
+| file outside `docs/` (implementation) | path in backticks, never a link | `vetra/platform/vvm/interpreter/spec/isa.tbl` |
 | files of another set not yet present | file name in backticks, no link | `4-vdk-command-line-reference.md` |
 | status | `IMPLEMENTED`, `DESIGN`, `PLATFORM` marks in tables or notes | see Section 7 |
 | pending convention | `PENDING CONVENTION (R6-VVM-nn)` in bold; a consolidated list exists in the versioning file | Section 9 |
@@ -357,7 +366,7 @@ Language fences: `vetra` (pure Vetra, `$xxx` syntax, `#` comments), `text` (comm
 
 | Mark | Meaning | Evidence |
 | :--- | :--- | :--- |
-| IMPLEMENTED | exists and is tested in the repository | `vetra/engines/interpreter` sources, specs and test layers |
+| IMPLEMENTED | exists and is tested in the repository | `vetra/platform/vvm/interpreter` sources, specs and test layers |
 | DESIGN | specified in `docs/` but not built | engine documents, plans |
 | PLATFORM | defined for the first time by `docs/platform` | the platform set |
 | internal | exists only inside an implementation and is not part of a contract | quickened opcodes |
@@ -371,7 +380,7 @@ When a statement mixes marks, each sentence or table row carries its own.
 
 | Source | Used for |
 | :--- | :--- |
-| `vetra/engines/interpreter/spec/` (`isa.tbl`, `instruction_set.md`, `container_format.md`, `verifier.md`, `verifier_messages.tbl`, `machine.md`, `debugger.md`, `bytecode_compiler.md`, `assembler.md`) | everything IMPLEMENTED about the VVM |
+| `vetra/platform/vvm/interpreter/spec/` (`isa.tbl`, `instruction_set.md`, `container_format.md`, `verifier.md`, `verifier_messages.tbl`, `machine.md`, `debugger.md`, `bytecode_compiler.md`, `assembler.md`) | everything IMPLEMENTED about the VVM |
 | `docs/engines/interpreter-engine.md` | ISA design text, tiers, JIT, sessions, sandbox, `InterpError` |
 | `docs/engines/memory-safety.md` | `$vmem`, ownership, `$gc`, relocation, ECC, checkpoint |
 | `docs/engines/execution-engine.md` | scheduler, `$tc`, interrupts, foreign bridge |
@@ -458,3 +467,10 @@ Summarized here; the full table is in [`vvm/1-architecture-and-goals.md`](vvm/1-
 | other sets | the VRE and VDK authors append their files to Section 4 and may not edit the VVM files; the VVM author does not edit theirs |
 | existing documents | the platform set never edits `docs/engines` or `docs/vetra/targets.md`; conflicts are reported, not patched. The reconciliation of 2026-11-15 (one editor for `docs/platform`, `docs/cli` and `docs/conventions`) transcribed the `vetra vc`, `vetra dcvbf` and `vetra seal rewrap --recovery` commands into `docs/cli`, registered `SealError`, `VcError` and `DcvbfError` in the CRYPTO_LIBS table of the conventions, and aligned all platform sets; later changes to those folders follow the normal ownership of each folder |
 | design sets | `seal/`, `vbf/` and `dcvbf/` keep their own `Cross-Links` and pending lists; a new id is added to the register of Section 9.1 in the same change; folder links point at the set entry file (`vbf/1-overview-and-goals.md`, `dcvbf/1-overview-and-goals.md`, `seal/1-overview-goals-and-threat-model.md`) |
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY SET
+
+[`vvm/30-unified-compute-and-memory-backend-targets.md`](vvm/30-unified-compute-and-memory-backend-targets.md) (target matrix, lowering, formats) · [`vvm/31-unified-compute-and-memory-model.md`](vvm/31-unified-compute-and-memory-model.md) (one `$vmem` plane) · [`vvm/32-unified-compute-and-memory-scheduler.md`](vvm/32-unified-compute-and-memory-scheduler.md) (`__vetragot__` policy, `__pipeline__` mechanism) · [`vvm/33-unified-compute-and-memory-command-routing.md`](vvm/33-unified-compute-and-memory-command-routing.md) (packets, queues, state machines, security, errors `E9900..E9979`, PENDING) · [`vvm/34-unified-compute-and-memory-worked-example.md`](vvm/34-unified-compute-and-memory-worked-example.md) · [`vvm/35-unified-compute-and-memory-gaps.md`](vvm/35-unified-compute-and-memory-gaps.md).

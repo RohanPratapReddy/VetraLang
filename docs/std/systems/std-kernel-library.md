@@ -661,3 +661,12 @@ $export: {
     $fn: { kernel_error_message, kernel_error_is_retryable }
 }
 ```
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Kernel and device-queue wrappers (launch, stream, event, graph) are the user-visible shape of the `LAUNCH`/`EVENT`/`FENCE` command set; user code never sees device pointers, only extent handles and `$handle[T]` futures (doc 33 Sections 4 and 7). Kernel objects are accepted only as sealed `vdev` modules (doc 33 Section 8).
+
+Set: [`30`](../../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

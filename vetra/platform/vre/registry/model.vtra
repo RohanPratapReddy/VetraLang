@@ -1,0 +1,368 @@
+$lang: 2;
+# model.vtra : layout constants, big endian word access, the row field table, the six bit name alphabet, the name hash, the row check and the text
+# output buffer of the registry file err.vrg (docs/platform/vre/10-error-registry-vrg-format.md). Every multi byte value is big endian, so a reader that
+# loads two, four or eight bytes of a row from its start gets the hot fields at the top of the word.
+#
+#   vrg_get(&[uint8] b, uint64 at, uint64 n) -> uint64         big endian load of n bytes (one to eight)
+#   vrg_put(&[uint8] b, uint64 at, uint64 n, uint64 v)         big endian store
+#   vrg_row_get(&[uint8] f, uint64 at, uint64 field) -> uint64 / vrg_row_set(f, at, field, v)   row fields by id (VRG_F_*)
+#   vrg_name_pack(&[uint8] out, uint64 at, &[uint8] name) -> uint64   bytes written (0 when a character is outside the alphabet)
+#   vrg_name_unpack(&[uint8] b, uint64 at, uint64 limit, &[uint8] dst) -> int64   length, or minus one
+#   vrg_fnv(&[uint8] name) -> uint64                             name hash (FNV one a, sixty four bit)
+#   vrg_row_seal(f, at) / vrg_row_sum_ok(f, at) -> bool          row_check: the sixteen bit words of a row add up to 0xFFFF
+#   vrg_out_*                                                    text output buffer (vrg_out_slice() is the text so far)
+
+$const: uint64 VRG_HEADER_SIZE <- 256;
+$const: uint64 VRG_ROW_SIZE <- 64;
+$const: uint64 VRG_MODULE_SIZE <- 16;
+$const: uint64 VRG_BAND_SIZE <- 32;
+$const: uint64 VRG_INDEX_SIZE <- 16;
+$const: uint64 VRG_SCHEMA_SIZE <- 8;
+$const: uint64 VRG_REVISION <- 1;
+$const: uint64 VRG_NAME_MAX <- 255;
+
+# header words (byte offsets)
+$const: uint64 VRG_H_REVISION <- 8;
+$const: uint64 VRG_H_FLAGS <- 12;
+$const: uint64 VRG_H_MODULES <- 16;
+$const: uint64 VRG_H_BANDS <- 20;
+$const: uint64 VRG_H_ROWS <- 24;
+$const: uint64 VRG_H_INDEX <- 28;
+$const: uint64 VRG_H_MODULE_OFF <- 32;
+$const: uint64 VRG_H_BAND_OFF <- 40;
+$const: uint64 VRG_H_ROW_OFF <- 48;
+$const: uint64 VRG_H_INDEX_OFF <- 56;
+$const: uint64 VRG_H_POOL_OFF <- 64;
+$const: uint64 VRG_H_LINKS_OFF <- 72;
+$const: uint64 VRG_H_SCHEMA_OFF <- 80;
+$const: uint64 VRG_H_SIG_OFF <- 88;
+$const: uint64 VRG_H_POOL_LEN <- 96;
+$const: uint64 VRG_H_LINKS_LEN <- 104;
+$const: uint64 VRG_H_SCHEMA_LEN <- 112;
+$const: uint64 VRG_H_SIG_LEN <- 120;
+$const: uint64 VRG_H_CORE_HASH <- 128;
+$const: uint64 VRG_H_FULL_HASH <- 160;
+
+# row field ids
+$const: uint64 VRG_F_TRIG_TARGETS <- 0;
+$const: uint64 VRG_F_TRIG_ACTION <- 1;
+$const: uint64 VRG_F_TRIG_PRIORITY <- 2;
+$const: uint64 VRG_F_SEVERITY <- 3;
+$const: uint64 VRG_F_DEFAULT_ACTION <- 4;
+$const: uint64 VRG_F_RETRY_CLASS <- 5;
+$const: uint64 VRG_F_RAISING_RING <- 6;
+$const: uint64 VRG_F_STATUS <- 7;
+$const: uint64 VRG_F_HOT_FLAGS <- 8;
+$const: uint64 VRG_F_OWNER_MODULE <- 9;
+$const: uint64 VRG_F_EXIT_STATUS <- 10;
+$const: uint64 VRG_F_CATEGORY <- 11;
+$const: uint64 VRG_F_COLD_FLAGS <- 12;
+$const: uint64 VRG_F_CODE <- 13;
+$const: uint64 VRG_F_PARENT_CODE <- 14;
+$const: uint64 VRG_F_LINKS_OFFSET <- 15;
+$const: uint64 VRG_F_LINKS_COUNT <- 16;
+$const: uint64 VRG_F_COLD_FLAGS_B <- 17;
+$const: uint64 VRG_F_BAND <- 18;
+$const: uint64 VRG_F_ANCHOR_KIND <- 19;
+$const: uint64 VRG_F_NAME_REF <- 20;
+$const: uint64 VRG_F_MESSAGE_REF <- 21;
+$const: uint64 VRG_F_SCHEMA_REF <- 22;
+$const: uint64 VRG_F_HINT_REF <- 23;
+$const: uint64 VRG_F_REDACTION_MASK <- 24;
+$const: uint64 VRG_F_ROW_CHECK <- 25;
+$const: uint64 VRG_F_REPLACED_BY <- 26;
+$const: uint64 VRG_F_DOC_ID <- 27;
+$const: uint64 VRG_F_DOC_SECTION <- 28;
+$const: uint64 VRG_F_INTRODUCED_IN <- 29;
+$const: uint64 VRG_F_DEPRECATED_IN <- 30;
+
+# status values and hot flag bits
+$const: uint64 VRG_STATUS_ASSIGNED <- 0;
+$const: uint64 VRG_STATUS_RESERVED <- 1;
+$const: uint64 VRG_STATUS_DEPRECATED <- 2;
+$const: uint64 VRG_STATUS_REMOVED <- 3;
+$const: uint64 VRG_HOT_RING_ZERO_ONLY <- 8;
+$const: uint64 VRG_HOT_USER_VISIBLE <- 4;
+$const: uint64 VRG_HOT_SEAL_FATAL <- 2;
+$const: uint64 VRG_HOT_TRANSLATION_REQUIRED <- 1;
+
+# status values of the registry tools
+$const: int64 VRG_E_SEED <- 1;
+$const: int64 VRG_E_ORDER <- 2;
+$const: int64 VRG_E_CAPACITY <- 3;
+$const: int64 VRG_E_MAGIC <- 4;
+$const: int64 VRG_E_TRUNCATED <- 5;
+$const: int64 VRG_E_COUNTS <- 6;
+$const: int64 VRG_E_OFFSETS <- 7;
+$const: int64 VRG_E_CORE_HASH <- 8;
+$const: int64 VRG_E_FULL_HASH <- 9;
+$const: int64 VRG_E_ROW_CHECK <- 10;
+$const: int64 VRG_E_ROW_ORDER <- 11;
+$const: int64 VRG_E_BAND_OVERLAP <- 12;
+$const: int64 VRG_E_BAND_REF <- 13;
+$const: int64 VRG_E_NAME_REF <- 14;
+$const: int64 VRG_E_NAME_INDEX <- 15;
+$const: int64 VRG_E_MODULE_REF <- 16;
+$const: int64 VRG_E_NOT_FOUND <- 17;
+$const: int64 VRG_E_USAGE <- 18;
+$const: int64 VRG_E_IO <- 19;
+$const: int64 VRG_E_LINKS <- 20;
+$const: int64 VRG_E_SCHEMA <- 21;
+$const: int64 VRG_E_BAND_RANGE <- 22;
+$const: int64 VRG_E_DUPLICATE_NAME <- 23;
+$const: int64 VRG_E_REVISION <- 24;
+
+$fn:"vrg_get"(&[uint8] b, uint64 at, uint64 n) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        v <- (v <&s 8) | (b[at + i] as uint64);
+        i += 1;
+    }
+    $ret v;
+}
+
+$fn:"vrg_put"(&[uint8] b, uint64 at, uint64 n, uint64 v) {
+    $var: uint64 w <- v;
+    $var: uint64 i <- n;
+    $while (i > 0) {
+        i -= 1;
+        b[at + i] <- (w & 255) as uint8;
+        w <- w >&s 8;
+    }
+    $ret;
+}
+
+$fn:"vrg_ones"() -> uint64 {
+    $var: uint64 z <- 0;
+    $ret z - 1;
+}
+
+# location of a row field packed as offset | size << 8 | shift << 16 | bits << 24
+$fn:"vrg_loc"(uint64 f) -> uint64 {
+    $if (f == 0) { $ret 0 | (2 <&s 8) | (12 <&s 16) | (4 <&s 24); }
+    $if (f == 1) { $ret 0 | (2 <&s 8) | (4 <&s 16) | (8 <&s 24); }
+    $if (f == 2) { $ret 0 | (2 <&s 8) | (0 <&s 16) | (4 <&s 24); }
+    $if (f == 3) { $ret 2 | (2 <&s 8) | (13 <&s 16) | (3 <&s 24); }
+    $if (f == 4) { $ret 2 | (2 <&s 8) | (10 <&s 16) | (3 <&s 24); }
+    $if (f == 5) { $ret 2 | (2 <&s 8) | (8 <&s 16) | (2 <&s 24); }
+    $if (f == 6) { $ret 2 | (2 <&s 8) | (6 <&s 16) | (2 <&s 24); }
+    $if (f == 7) { $ret 2 | (2 <&s 8) | (4 <&s 16) | (2 <&s 24); }
+    $if (f == 8) { $ret 2 | (2 <&s 8) | (0 <&s 16) | (4 <&s 24); }
+    $if (f == 9) { $ret 4 | (4 <&s 8) | (16 <&s 16) | (16 <&s 24); }
+    $if (f == 10) { $ret 4 | (4 <&s 8) | (8 <&s 16) | (8 <&s 24); }
+    $if (f == 11) { $ret 4 | (4 <&s 8) | (2 <&s 16) | (6 <&s 24); }
+    $if (f == 12) { $ret 4 | (4 <&s 8) | (0 <&s 16) | (2 <&s 24); }
+    $if (f == 13) { $ret 8 | (8 <&s 8) | (0 <&s 16) | (64 <&s 24); }
+    $if (f == 14) { $ret 16 | (8 <&s 8) | (0 <&s 16) | (64 <&s 24); }
+    $if (f == 15) { $ret 24 | (4 <&s 8) | (8 <&s 16) | (24 <&s 24); }
+    $if (f == 16) { $ret 24 | (4 <&s 8) | (2 <&s 16) | (6 <&s 24); }
+    $if (f == 17) { $ret 24 | (4 <&s 8) | (0 <&s 16) | (2 <&s 24); }
+    $if (f == 18) { $ret 28 | (4 <&s 8) | (16 <&s 16) | (16 <&s 24); }
+    $if (f == 19) { $ret 28 | (4 <&s 8) | (10 <&s 16) | (6 <&s 24); }
+    $if (f == 20) { $ret 32 | (3 <&s 8) | (0 <&s 16) | (24 <&s 24); }
+    $if (f == 21) { $ret 35 | (3 <&s 8) | (0 <&s 16) | (24 <&s 24); }
+    $if (f == 22) { $ret 38 | (3 <&s 8) | (0 <&s 16) | (24 <&s 24); }
+    $if (f == 23) { $ret 41 | (3 <&s 8) | (0 <&s 16) | (24 <&s 24); }
+    $if (f == 24) { $ret 44 | (2 <&s 8) | (0 <&s 16) | (16 <&s 24); }
+    $if (f == 25) { $ret 46 | (2 <&s 8) | (0 <&s 16) | (16 <&s 24); }
+    $if (f == 26) { $ret 48 | (8 <&s 8) | (0 <&s 16) | (64 <&s 24); }
+    $if (f == 27) { $ret 56 | (2 <&s 8) | (0 <&s 16) | (16 <&s 24); }
+    $if (f == 28) { $ret 58 | (2 <&s 8) | (0 <&s 16) | (16 <&s 24); }
+    $if (f == 29) { $ret 60 | (2 <&s 8) | (0 <&s 16) | (16 <&s 24); }
+    $if (f == 30) { $ret 62 | (2 <&s 8) | (0 <&s 16) | (16 <&s 24); }
+    $ret 0;
+}
+
+$fn:"vrg_mask"(uint64 bits) -> uint64 {
+    $if (bits >= 64) { $ret vrg_ones(); }
+    $ret (1 <&s bits) - 1;
+}
+
+$fn:"vrg_row_get"(&[uint8] f, uint64 at, uint64 fld) -> uint64 {
+    $var: uint64 loc <- vrg_loc(fld);
+    $var: uint64 v <- vrg_get(f, at + (loc & 255), (loc >&s 8) & 255);
+    $ret (v >&s ((loc >&s 16) & 255)) & vrg_mask((loc >&s 24) & 255);
+}
+
+$fn:"vrg_row_set"(&[uint8] f, uint64 at, uint64 fld, uint64 value) {
+    $var: uint64 loc <- vrg_loc(fld);
+    $var: uint64 size <- (loc >&s 8) & 255;
+    $var: uint64 shift <- (loc >&s 16) & 255;
+    $var: uint64 mask <- vrg_mask((loc >&s 24) & 255) <&s shift;
+    $var: uint64 w <- vrg_get(f, at + (loc & 255), size);
+    w <- (w & (mask ^ vrg_ones())) | ((value <&s shift) & mask);
+    vrg_put(f, at + (loc & 255), size, w);
+    $ret;
+}
+
+# the six bit alphabet: 0 ends a name, 1 is the underscore, 2 to 27 a to z, 28 to 53 A to Z, 54 to 63 the digits
+$fn:"vrg_sym"(uint64 c) -> uint64 {
+    $if (c == 95) { $ret 1; }
+    $if (c >= 97 && c <= 122) { $ret c - 97 + 2; }
+    $if (c >= 65 && c <= 90) { $ret c - 65 + 28; }
+    $if (c >= 48 && c <= 57) { $ret c - 48 + 54; }
+    $ret 0;
+}
+
+$fn:"vrg_sym_char"(uint64 s) -> uint64 {
+    $if (s == 1) { $ret 95; }
+    $if (s >= 2 && s <= 27) { $ret s - 2 + 97; }
+    $if (s >= 28 && s <= 53) { $ret s - 28 + 65; }
+    $if (s >= 54 && s <= 63) { $ret s - 54 + 48; }
+    $ret 0;
+}
+
+$fn:"vrg_name_pack"(&[uint8] out, uint64 at, &[uint8] name) -> uint64 {
+    $var: uint64 acc <- 0;
+    $var: uint64 nbits <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $if (name.len == 0 || name.len > VRG_NAME_MAX) { $ret 0; }
+    $while (i <= name.len) {
+        s <- 0;
+        $if (i < name.len) {
+            s <- vrg_sym(name[i] as uint64);
+            $if (s == 0) { $ret 0; }
+        }
+        acc <- (acc <&s 6) | s;
+        nbits += 6;
+        $while (nbits >= 8) {
+            out[at + n] <- ((acc >&s (nbits - 8)) & 255) as uint8;
+            n += 1;
+            nbits -= 8;
+            acc <- acc & ((1 <&s nbits) - 1);
+        }
+        i += 1;
+    }
+    $if (nbits > 0) {
+        out[at + n] <- ((acc <&s (8 - nbits)) & 255) as uint8;
+        n += 1;
+    }
+    $ret n;
+}
+
+$fn:"vrg_name_unpack"(&[uint8] b, uint64 at, uint64 limit, &[uint8] dst) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 n <- 0;
+    $loop {
+        idx <- at + (pos >&s 3);
+        $if (idx >= limit) { $ret 0 - 1; }
+        v <- (b[idx] as uint64) <&s 8;
+        $if (idx + 1 < limit) { v <- v | (b[idx + 1] as uint64); }
+        s <- (v >&s (10 - (pos & 7))) & 63;
+        pos += 6;
+        $if (s == 0) { $break; }
+        $if (n >= dst.len) { $ret 0 - 1; }
+        dst[n] <- vrg_sym_char(s) as uint8;
+        n += 1;
+    }
+    $ret n as int64;
+}
+
+$fn:"vrg_fnv"(&[uint8] s) -> uint64 {
+    $var: uint64 h <- (0xCBF29CE4 <&s 32) | 0x84222325;
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        h <- (h ^ (s[i] as uint64)) * 0x100000001B3;
+        i += 1;
+    }
+    $ret h;
+}
+
+# sum of the sixteen bit words of a row without the row_check word
+$fn:"vrg_row_sum"(&[uint8] f, uint64 at) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 sum <- 0;
+    $while (i < 32) {
+        $if (i != 23) { sum += vrg_get(f, at + i * 2, 2); }
+        i += 1;
+    }
+    $ret sum & 65535;
+}
+
+$fn:"vrg_row_seal"(&[uint8] f, uint64 at) {
+    vrg_row_set(f, at, VRG_F_ROW_CHECK, (65535 - vrg_row_sum(f, at)) & 65535);
+    $ret;
+}
+
+$fn:"vrg_row_sum_ok"(&[uint8] f, uint64 at) -> bool {
+    $ret ((vrg_row_sum(f, at) + vrg_row_get(f, at, VRG_F_ROW_CHECK)) & 65535) == 65535;
+}
+
+# decimal value of the bytes s[a .. e] (digits only; any other byte ends the number)
+$fn:"vrg_parse_dec"(&[uint8] t, uint64 a, uint64 e) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- a;
+    $while (i < e && t[i] >= 48 && t[i] <= 57) {
+        v <- v * 10 + ((t[i] as uint64) - 48);
+        i += 1;
+    }
+    $ret v;
+}
+
+# the text output buffer
+$buf[uint8:4194304] vrg_obuf;
+$static: uint64 vrg_olen <- 0;
+$static: uint64 vrg_oover <- 0;
+
+$fn:"vrg_out_reset"() {
+    vrg_olen <- 0;
+    vrg_oover <- 0;
+    $ret;
+}
+
+$fn:"vrg_out_byte"(uint64 c) {
+    $if (vrg_olen >= 4194304) { vrg_oover <- 1; $ret; }
+    vrg_obuf[vrg_olen] <- c as uint8;
+    vrg_olen += 1;
+    $ret;
+}
+
+$fn:"vrg_out_str"(&[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { vrg_out_byte(s[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"vrg_out_dec"(uint64 v) {
+    $var: Arr[uint8:24] t;
+    $var: uint64 n <- 0;
+    $var: uint64 w <- v;
+    $if (w == 0) { vrg_out_byte(48); $ret; }
+    $while (w > 0) { t[n] <- (48 + w % 10) as uint8; w <- w // 10; n += 1; }
+    $while (n > 0) { n -= 1; vrg_out_byte(t[n] as uint64); }
+    $ret;
+}
+
+$fn:"vrg_out_hex"(uint64 v, uint64 digits) {
+    $var: uint64 i <- digits;
+    $var: uint64 nib <- 0;
+    $while (i > 0) {
+        i -= 1;
+        nib <- (v >&s (i * 4)) & 15;
+        $if (nib < 10) { vrg_out_byte(48 + nib); } $else { vrg_out_byte(87 + nib); }
+    }
+    $ret;
+}
+
+$fn:"vrg_out_tab"() { vrg_out_byte(9); $ret; }
+$fn:"vrg_out_nl"() { vrg_out_byte(10); $ret; }
+
+$fn:"vrg_out_slice"() -> &[uint8] {
+    $ret vrg_obuf[0:vrg_olen];
+}
+
+# decimal with at least `width` digits (zero padded)
+$fn:"vrg_out_pad"(uint64 v, uint64 width) {
+    $var: uint64 d <- 1;
+    $var: uint64 w <- v;
+    $while (w >= 10) { w <- w // 10; d += 1; }
+    $while (d < width) { vrg_out_byte(48); d += 1; }
+    vrg_out_dec(v);
+    $ret;
+}

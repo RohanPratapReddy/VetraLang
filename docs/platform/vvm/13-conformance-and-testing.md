@@ -1,6 +1,6 @@
 # VVM CONFORMANCE & TESTING
 
-- **NOTE**: This file defines what it means for an implementation to *be* a VVM (conformance), the test layers that exist for the implemented machine, the layers designed for the tiers, the differential strategy against native code, the performance gates and the certification model (the analogue of the Java TCK). Sources: `vetra/engines/interpreter/README.md` and `spec/*.md` (implemented), the plan for the interpreter, JIT, debugger and testing ([`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) Section 26.5, [`../engines/testing-and-benchmarking.md`](../../engines/testing-and-benchmarking.md)).
+- **NOTE**: This file defines what it means for an implementation to *be* a VVM (conformance), the test layers that exist for the implemented machine, the layers designed for the tiers, the differential strategy against native code, the performance gates and the certification model (the analogue of the Java TCK). Sources: `vetra/platform/vvm/interpreter/README.md` and `spec/*.md` (implemented), the plan for the interpreter, JIT, debugger and testing ([`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) Section 26.5, [`../engines/testing-and-benchmarking.md`](../../engines/testing-and-benchmarking.md)).
 - **NOTE (status marks)**: **IMPLEMENTED** (layers that run today), **DESIGN** (layers for JIT, sessions, concurrency), **PLATFORM** (the conformance levels and the certification suite name, **PENDING CONVENTION R6-VVM-05**).
 - **NOTE**: tests are driven by POSIX `sh` plus coreutils and binutils; programs of the tests run in private scratch directories and the runner fails if a run leaves new untracked files in the repository.
 
@@ -27,7 +27,7 @@
 
 # 1. Conformance Model
 
-A VVM implementation conforms when, for every image that the reference verifier accepts, it produces the same observable behaviour as the reference machine (exit status, standard streams, traps and their reasons), and rejects every image the reference verifier rejects with the same check name. The reference is the Tier 1 machine of `vetra/engines/interpreter` for the profiles it builds, and the engine document for the others.
+A VVM implementation conforms when, for every image that the reference verifier accepts, it produces the same observable behaviour as the reference machine (exit status, standard streams, traps and their reasons), and rejects every image the reference verifier rejects with the same check name. The reference is the Tier 1 machine of `vetra/platform/vvm/interpreter` for the profiles it builds, and the engine document for the others.
 
 Observable behaviour excludes timing, tier placement, and guest pointer values (which are arena-relative by definition and must be identical for the same arena layout).
 
@@ -66,7 +66,7 @@ Levels are cumulative. A product statement must name the level (for example "VVM
 
 # 4. Implemented Test Layers
 
-`sh tests/interpreter/run.sh [layer]` with the layers:
+`sh tests/platform/vvm/interpreter/run.sh [layer]` with the layers:
 
 | Layer | Purpose |
 | :--- | :--- |
@@ -83,7 +83,7 @@ Levels are cumulative. A product statement must name the level (for example "VVM
 | `bytecode_compiler` | compiler output: containers, diagnostics identical to the primitive compiler |
 | `debugger` | scripted monitor sessions including reverse execution |
 
-Format of test cases and expected files: `tests/interpreter/FORMAT.md`.
+Format of test cases and expected files: `tests/platform/vvm/interpreter/FORMAT.md`.
 
 ---
 
@@ -106,7 +106,7 @@ The Vetra container writer and the independent awk assembler must produce identi
 
 ## 5.4 `differential`
 
-For every program of the corpora, the exit status of `vmtool exec` equals the exit status of the natively compiled program. Corpora exclude 22 snippets whose result is a host address (`tests/interpreter/differential/skip.txt`). A performance script measures the machine against native (the table in the architecture file).
+For every program of the corpora, the exit status of `vmtool exec` equals the exit status of the natively compiled program. Corpora exclude 22 snippets whose result is a host address (`tests/platform/vvm/interpreter/differential/skip.txt`). A performance script measures the machine against native (the table in the architecture file).
 
 ## 5.5 `debugger`
 
@@ -228,11 +228,11 @@ Java's TCK is a separately licensed product; the Vetra suite is proposed as part
 
 | Command | Effect |
 | :--- | :--- |
-| `sh tests/interpreter/run.sh` | all layers |
-| `sh tests/interpreter/run.sh verifier` | one layer |
+| `sh tests/platform/vvm/interpreter/run.sh` | all layers |
+| `sh tests/platform/vvm/interpreter/run.sh verifier` | one layer |
 | `sh build.sh --check` (in the engine folder) | generated sources are current |
 | `sh build.sh --budget` | symbol budget (about 3,100 of 32,768 for the combined unit) |
-| `sh tests/interpreter/differential/perf.sh` | performance table |
+| `sh tests/platform/vvm/interpreter/differential/perf.sh` | performance table |
 
 ---
 

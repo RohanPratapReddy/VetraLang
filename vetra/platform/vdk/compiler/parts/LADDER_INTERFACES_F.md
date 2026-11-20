@@ -12,7 +12,7 @@ The rules `lad.noop`, `lad.forward`, `lad.style`, `lad.owner`, `lad.test`, `lad.
 | `lad.f.level` | Every hook tests its feature through `lv_on_four(id)` (or `xi_secret_any()`, the same test for the union of the three features) as its first statement; the lexer produces the three keywords only through `xk_lookup` at level 4 with `secrets` on. With `--lang 3` and below, and with a feature absent from `--feat`, no hook ever acts. |
 | `lad.f.templates` | No row of an earlier table is edited. `spec/ladder_templates_f.table` is generated into `secret_templates` (8 rows, no hole); every sequence of the level is a composition of those rows and of rows of the primitive table; every row is straight line code (no jump, call, return or conditional move). |
 | `lad.f.noemit` | The check (`sk_function`) reads the tree and emits nothing; it runs only when the program used a construct of this level. A program of levels 0 to 3 is compiled byte for byte as before. |
-| `lad.f.pin` | The proof is the baseline `tests/bootstrap_compiler/ladder_secrets/unchanged_four.sh` (every case of the categories below level 4 of `ladder_levels/cases` compiles to the same bytes at its own level and at `--lang 4`, list of allowed differences `allow_four.list`) and the fixed point of `build_chain.sh`. |
+| `lad.f.pin` | The proof is the baseline `tests/platform/vdk/compiler/ladder_secrets/unchanged_four.sh` (every case of the categories below level 4 of `ladder_levels/cases` compiles to the same bytes at its own level and at `--lang 4`, list of allowed differences `allow_four.list`) and the fixed point of `build_chain.sh`. |
 
 ## 2. Roles and who edits what
 
@@ -66,8 +66,8 @@ The front end of the level (the qualifier, the attribute, `$declassify`, the int
 
 ## 9. Tests
 
-Layer `ladder_secrets` (`tests/bootstrap_compiler/ladder_secrets/`, `FORMAT.md`): rows against GNU as and objdump (branch free), rows used, generator tamper tests, the corpus `cases/` (positive programs with exit status, exact diagnostics `.rej`, feature off cases), an informational timing report and the baseline `unchanged_four.sh`. The crypto gates (`tests/stdlib/{crypto_core,math_rng,hash_kdf,symmetric,dh_ecc,x509_pki}`) run at `$lang: 4;`.
+Layer `ladder_secrets` (`tests/platform/vdk/compiler/ladder_secrets/`, `FORMAT.md`): rows against GNU as and objdump (branch free), rows used, generator tamper tests, the corpus `cases/` (positive programs with exit status, exact diagnostics `.rej`, feature off cases), an informational timing report and the baseline `unchanged_four.sh`. The crypto gates (`tests/stdlib/{crypto_core,math_rng,hash_kdf,symmetric,dh_ecc,x509_pki}`) run at `$lang: 4;`.
 
 ## 10. Test files of earlier levels that this level makes stale
 
-Raising `LV_MAX` to 4 and adding the series `F4.nn` invalidates a few expectations of the layers below. They were not edited in this rung (the owner order for it was to add category directories only); the edit list, to be applied by the next agent that may touch those paths, is in `tests/bootstrap_compiler/ladder_secrets/FOLLOW_UP.md`.
+Raising `LV_MAX` to 4 and adding the series `F4.nn` invalidates a few expectations of the layers below. They were not edited in this rung (the owner order for it was to add category directories only); the edit list, to be applied by the next agent that may touch those paths, is in `tests/platform/vdk/compiler/ladder_secrets/FOLLOW_UP.md`.

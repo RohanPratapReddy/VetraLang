@@ -1,0 +1,112 @@
+$lang: 9;
+# um_vectors : hand derived vectors of docs/platform/vvm/31: directory record bytes (awk oracle), corruption sweep, TMR vote, bounds, the coherence protocol transitions, versions and hazards, cycles, eviction, views.
+$import: $tk::testkit;
+$import: $vvm::routing::ids;
+$import: $vvm::unified_memory::dir;
+$import: $vvm::unified_memory::protocol;
+$import: $vvm::unified_memory::versions;
+$import: $vvm::unified_memory::evict;
+$import: $vvm::unified_memory::views;
+$buf[uint64:288] rows;
+$buf[uint64:64] vrows;
+$buf[uint64:16] masks;
+$buf[uint64:32] lastuse;
+$buf[uint8:32] rec;
+$buf[uint8:32] rec2;
+$buf[uint8:32] rec3;
+$buf[uint8:32] vote;
+$buf[uint64:8] fields;
+$static: UmDir d;
+$static: UmAct a;
+$static: VerTable t;
+$static: View vw;
+
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: uint64 ok <- 0; $var: uint64 save <- 0; $var: uint64 fence <- 0; $var: uint64 ver <- 0; $var: uint64 cow <- 0; $var: uint64 r <- 0;
+    tk_init();
+    umd_init(&d, rows[0:288], 32);
+    r <- umd_add(&d, 5, 2, UC_TIER_VRAM, UC_RS_DEVICE_OWNED, 8, 3, 4096); umd_set(&d, r, UMD_F_FLAGS, 4); umd_set(&d, r, UMD_F_TILE, 1);
+    umd_encode(&d, r, rec[0:32]);
+    tk_hexbytes(rec[0:32]); tk_nl();
+    tk_check("record_decode", umd_decode(rec[0:32], fields[0:8]) == 0 && fields[0] == 5 && fields[1] == 1 && fields[2] == 2 && fields[3] == 1 && fields[4] == 2 && fields[5] == 8 && fields[6] == 3 && fields[7] == 4);
+    i <- 0; ok <- 0;
+    $while (i < 32) { save <- rec[i] as uint64; rec[i] <- (save ^ 1) as uint8; $if (umd_decode(rec[0:32], fields[0:8]) == UC_E_COHERENCE_VIOLATION) { ok += 1; } rec[i] <- save as uint8; i += 1; }
+    tk_check("record_corruption_sweep", ok == 32 && umd_decode(rec[0:16], fields[0:8]) == UC_E_COHERENCE_VIOLATION);
+    i <- 0; $while (i < 32) { rec2[i] <- rec[i]; rec3[i] <- rec[i]; i += 1; }
+    rec2[9] <- 0x77;
+    tk_check("tmr_repairs_one_copy", umd_tmr_vote(rec[0:32], rec2[0:32], rec3[0:32], vote[0:32]) == 1 && umd_decode(vote[0:32], fields[0:8]) == 0 && fields[4] == 2 && umd_tmr_vote(rec2[0:32], rec[0:32], rec3[0:32], vote[0:32]) == 1 && umd_decode(vote[0:32], fields[0:8]) == 0);
+    # directory and bounds
+    umd_init(&d, rows[0:288], 32);
+    um_map_host(&d, 2, 100, 7, 1);
+    tk_check("bounds", umd_bounds(&d, 2, UC_HOST_DEVICE, 0, 100) == 0 && umd_bounds(&d, 2, UC_HOST_DEVICE, 99, 1) == 0 && umd_bounds(&d, 2, UC_HOST_DEVICE, 99, 2) == 9918 && umd_bounds(&d, 2, UC_HOST_DEVICE, 101, 0) == 9918 && umd_bounds(&d, 2, 4, 0, 1) == 9918 && umd_bounds(&d, 2, UC_HOST_DEVICE, 1, 0xFFFFFFFFFFFFFFFF) == 9918);
+    tk_check("map_twice_conflicts", um_map_host(&d, 2, 100, 7, 1) == 9916 && umd_state(&d, 2, UC_HOST_DEVICE) == UC_RS_HOST_OWNED && umd_state(&d, 2, 1) == UC_RS_ABSENT);
+    # device read of a host extent: copy, source authoritative until completion, then shared on both
+    tk_check("read_requests_copy", um_read(&d, 2, 1, false, false, &a) == 0 && a.kind == UM_ACT_COPY && a.from_dev == UC_HOST_DEVICE && a.to_dev == 1 && a.bytes == 100 && a.fence_needed == 1);
+    tk_check("source_authoritative_while_migrating", umd_state(&d, 2, UC_HOST_DEVICE) == UC_RS_HOST_OWNED && umd_state(&d, 2, 1) == UC_RS_MIGRATING);
+    tk_check("read_during_copy_waits", um_read(&d, 2, 1, false, false, &a) == 0 && a.kind == UM_ACT_WAIT);
+    tk_check("copy_fault_rolls_back", um_copy_fault(&d, 2, 1) == 9919 && umd_state(&d, 2, 1) == UC_RS_ABSENT && umd_state(&d, 2, UC_HOST_DEVICE) == UC_RS_HOST_OWNED);
+    um_read(&d, 2, 1, false, false, &a);
+    tk_check("copy_done_shares", um_copy_done(&d, 2, 1) == 0 && umd_state(&d, 2, 1) == UC_RS_SHARED_READONLY && umd_state(&d, 2, UC_HOST_DEVICE) == UC_RS_SHARED_READONLY && um_copy_done(&d, 2, 1) == 9917);
+    tk_check("second_reader", um_read(&d, 2, 3, false, false, &a) == 0 && a.kind == UM_ACT_COPY && um_copy_done(&d, 2, 3) == 0 && umd_state(&d, 2, 3) == UC_RS_SHARED_READONLY && um_read(&d, 2, 3, false, false, &a) == 0 && a.kind == UM_ACT_NONE);
+    tk_check("shared_write_denied_by_check", um_check_access(&d, 2, 1, true) == 9916 && um_check_access(&d, 2, 1, false) == 0 && um_check_access(&d, 2, 7, false) == 9916);
+    tk_check("host_write_invalidates_devices", um_write(&d, 2, UC_HOST_DEVICE, false, false, false, &a) == 0 && a.kind == UM_ACT_INVALIDATE && umd_state(&d, 2, UC_HOST_DEVICE) == UC_RS_HOST_OWNED && umd_state(&d, 2, 1) == UC_RS_ABSENT && umd_state(&d, 2, 3) == UC_RS_ABSENT);
+    # device write of a host extent: copy plus invalidate, the device becomes the owner, the version bumps at commit
+    tk_check("device_write_requests_copy", um_write(&d, 2, 1, false, false, false, &a) == 0 && a.kind == UM_ACT_COPY && umd_state(&d, 2, 1) == UC_RS_MIGRATING && umd_state(&d, 2, UC_HOST_DEVICE) == UC_RS_HOST_OWNED);
+    tk_check("writer_waits_or_conflicts", um_write(&d, 2, 3, false, false, false, &a) == 0 && a.kind == UM_ACT_WAIT && um_write(&d, 2, 3, false, false, true, &a) == 9916);
+    tk_check("write_done_moves_ownership", um_copy_done(&d, 2, 1) == 0 && umd_state(&d, 2, 1) == UC_RS_DEVICE_OWNED && umd_state(&d, 2, UC_HOST_DEVICE) == UC_RS_ABSENT && um_commit_write(&d, 2, 1) == 0 && umd_get(&d, umd_find(&d, 2, 1), UMD_F_VER) == 8);
+    tk_check("commit_by_non_owner", um_commit_write(&d, 2, UC_HOST_DEVICE) == 9917 && um_commit_write(&d, 2, 9) == 9916);
+    tk_check("host_read_of_device_owned", um_read(&d, 2, UC_HOST_DEVICE, false, false, &a) == 0 && a.kind == UM_ACT_COPY && a.from_dev == 1 && um_copy_done(&d, 2, UC_HOST_DEVICE) == 0 && umd_state(&d, 2, UC_HOST_DEVICE) == UC_RS_SHARED_READONLY && umd_state(&d, 2, 1) == UC_RS_SHARED_READONLY);
+    tk_check("owner_write_is_noop_for_owner", um_write(&d, 2, UC_HOST_DEVICE, false, false, false, &a) == 0 && a.kind == UM_ACT_INVALIDATE);
+    # unified hardware: ownership token, no rows, no copy; zero copy view on pinned memory
+    um_map_host(&d, 20, 64, 1, 1);
+    r <- d.n;
+    tk_check("unified_token", um_read(&d, 20, 5, false, true, &a) == 0 && a.kind == UM_ACT_TOKEN && d.n == r && um_write(&d, 20, 5, false, true, false, &a) == 0 && a.kind == UM_ACT_TOKEN && umd_state(&d, 20, UC_HOST_DEVICE) == UC_RS_HOST_OWNED);
+    um_map_host(&d, 21, 64, 1, 1);
+    tk_check("zero_copy_view", um_read(&d, 21, 6, true, false, &a) == 0 && a.kind == UM_ACT_VIEW && (umd_get(&d, umd_find(&d, 21, 6), UMD_F_FLAGS) & UMD_FL_VIEW) != 0 && umd_state(&d, 21, 6) == UC_RS_ABSENT);
+    tk_check("map_dev_bounds", um_map_dev(&d, 22, 1, UC_TIER_VRAM, 4096) == 0 && umd_bounds(&d, 22, 1, 0, 4096) == 0 && um_map_dev(&d, 22, 1, UC_TIER_VRAM, 4096) == 9916 && um_read(&d, 22, 1, false, false, &a) == 9916);
+    # eviction states
+    um_map_host(&d, 30, 64, 1, 1);
+    tk_check("compress_cycle", um_evict(&d, 30, UC_HOST_DEVICE) == 0 && umd_state(&d, 30, UC_HOST_DEVICE) == UC_RS_COMPRESSED && um_read(&d, 30, 1, false, false, &a) == 9916 && um_compress_done(&d, 30, UC_HOST_DEVICE) == 0 && umd_state(&d, 30, UC_HOST_DEVICE) == UC_RS_HOST_OWNED && um_compress_done(&d, 30, UC_HOST_DEVICE) == 9917);
+    r <- umd_add(&d, 31, 1, UC_TIER_VRAM, UC_RS_DEVICE_OWNED, 1, 1, 64);
+    tk_check("evict_zeroizes", um_evict(&d, 31, 1) == 0 && umd_state(&d, 31, 1) == UC_RS_EVICTING && um_zeroize_failed(&d, 31, 1) == 9925 && um_zeroized(&d, 31, 1) == 0 && umd_find(&d, 31, 1) == UMD_NONE);
+    r <- umd_add(&d, 32, 1, UC_TIER_VRAM, UC_RS_DEVICE_OWNED, 1, 1, 64); umd_set(&d, r, UMD_F_FLAGS, UMD_FL_PINNED_LAUNCH);
+    tk_check("pinned_not_evicted", um_evict(&d, 32, 1) == 9916);
+    r <- umd_add(&d, 33, 1, UC_TIER_VRAM, UC_RS_MIGRATING, 1, 1, 64);
+    tk_check("migrating_not_evicted", um_evict(&d, 33, 1) == 9916);
+    # versions and hazards
+    tk_check("version_compare", ver_lt(0xFFFFFFFF, 0) && !ver_lt(5, 5) && ver_lt(5, 6) && !ver_lt(6, 5) && !ver_lt(0, 0x80000000) && ver_lt(0, 0x7FFFFFFF) && ver_next(0xFFFFFFFF) == 0);
+    vt_init(&t, vrows[0:64], 16); vt_ensure(&t, 2, 7);
+    tk_check("raw_war_cow", vt_read(&t, 2, 10, &fence, &ver) == 0 && fence == 0 && ver == 7 && vt_write(&t, 2, 11, &fence, &r, &cow) == 0 && fence == 0 && r == 8 && cow == 1);
+    tk_check("commit_bumps", vt_commit(&t, 2, 11) == 0 && vt_version(&t, 2) == 8 && vt_read(&t, 2, 12, &fence, &ver) == 0 && fence == 11 && ver == 8);
+    vt_reader_done(&t, 2);
+    tk_check("waw_serial", vt_write(&t, 2, 13, &fence, &r, &cow) == 0 && fence == 11 && r == 9 && cow == 0 && vt_stale(&t, 2, 7) == 9920 && vt_stale(&t, 2, 8) == 0);
+    masks[0] <- 2; masks[1] <- 1;
+    tk_check("cycle_two", ver_cycle_check(masks[0:16], 2) == 9915);
+    masks[0] <- 0; masks[1] <- 1; masks[2] <- 2; masks[3] <- 6;
+    tk_check("chain_has_no_cycle", ver_cycle_check(masks[0:16], 3) == 0 && ver_cycle_check(masks[0:16], 4) == 0);
+    masks[0] <- 1;
+    tk_check("self_dependency", ver_cycle_check(masks[0:16], 1) == 9915);
+    # eviction policy
+    tk_check("pressure", ev_pressure(74, 100) == 0 && ev_pressure(75, 100) == 1 && ev_pressure(89, 100) == 1 && ev_pressure(90, 100) == 2 && ev_pressure(1, 0) == 2);
+    tk_check("score_and_tiers", ev_score(1000, 1000, 10) == 100000 && ev_score(1000, 1000, 0) == 1000000 && ev_demote_tier(UC_TIER_VRAM) == UC_TIER_DRAM && ev_demote_tier(UC_TIER_DRAM) == UC_TIER_ZRAM && ev_demote_tier(UC_TIER_ZRAM) == UC_TIER_STORAGE && ev_prefetch_k(0) == 1 && ev_prefetch_k(3) == 3 && ev_prefetch_k(20) == 8 && ev_throttle(2, 0) == 1 && ev_throttle(1, 100) == 0);
+    umd_init(&d, rows[0:288], 32);
+    umd_add(&d, 40, 1, UC_TIER_VRAM, UC_RS_DEVICE_OWNED, 1, 1, 100);
+    umd_add(&d, 41, 1, UC_TIER_VRAM, UC_RS_DEVICE_OWNED, 1, 1, 1000);
+    umd_add(&d, 42, 1, UC_TIER_VRAM, UC_RS_DEVICE_OWNED, 1, 1, 10);
+    umd_add(&d, 43, 2, UC_TIER_VRAM, UC_RS_DEVICE_OWNED, 1, 1, 1);
+    lastuse[0] <- 90; lastuse[1] <- 90; lastuse[2] <- 90; lastuse[3] <- 90;
+    tk_check("victim_lowest_score", ev_pick_victim(&d, 1, 100, lastuse[0:32]) == 2 && ev_pick_victim(&d, 2, 100, lastuse[0:32]) == 3 && ev_pick_victim(&d, 5, 100, lastuse[0:32]) == UMD_NONE);
+    umd_set(&d, 2, UMD_F_FLAGS, UMD_FL_PINNED_LAUNCH);
+    tk_check("victim_skips_pinned", ev_pick_victim(&d, 1, 100, lastuse[0:32]) == 0);
+    umd_set(&d, 0, UMD_F_FLAGS, UMD_FL_SAVED_BACKWARD);
+    tk_check("victim_saved_for_backward_last", ev_pick_victim(&d, 1, 100, lastuse[0:32]) == 1);
+    umd_set(&d, 1, UMD_F_STATE, UC_RS_MIGRATING);
+    tk_check("victim_skips_migrating", ev_pick_victim(&d, 1, 100, lastuse[0:32]) == 0);
+    # views
+    tk_check("view_rules", vw_decide(UC_MEM_UNIFIED, UC_CLS_GPU_KERNEL, 0, 1000, 0) == 2 && vw_decide(UC_MEM_HOST, UC_CLS_CPU_POOL, 0, 1000, 0) == 2 && vw_decide(UC_MEM_DISCRETE, UC_CLS_GRAPH_ACCEL, 1, 1, 1000) == 0 && vw_decide(UC_MEM_MANAGED, UC_CLS_GPU_KERNEL, 1, 1, 1000) == 0
+        && vw_decide(UC_MEM_DISCRETE, UC_CLS_GPU_KERNEL, 1, 1000, 0) == 1 && vw_decide(UC_MEM_DISCRETE, UC_CLS_GPU_KERNEL, 0, 99, 400) == 1 && vw_decide(UC_MEM_DISCRETE, UC_CLS_GPU_KERNEL, 0, 100, 400) == 0);
+    vw_new(&vw, 2, 1, UC_ACCESS_READ, 8, 3);
+    tk_check("view_invalidated_by_ownership_change", vw_check(&vw, 8, 3) == 0 && vw_check(&vw, 9, 3) == 9920 && vw_check(&vw, 8, 4) == 9920 && vw_ptr_forbidden() == 9916);
+    tk_check("cache_maintenance", vw_cache_action(UC_HOST_DEVICE, 1) == 1 && vw_cache_action(1, UC_HOST_DEVICE) == 2 && vw_cache_action(1, 2) == 3 && vw_cache_action(1, 1) == 0);
+    $ret tk_finish();
+}

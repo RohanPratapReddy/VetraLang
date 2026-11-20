@@ -1,10 +1,10 @@
 # frontend: the check-only bootstrap compiler against the primitive compiler
 
-`run.sh` builds the CHECK-ONLY compiler (the front-end parts of `bootstrap/src/compiler` up to `driver_check`, plus a one-line `main` that calls `dc_run`; compiled by the primitive compiler with `--arena-mb 48`) and compares it with the primitive compiler (`REFERENCE`, default: the release build) in four sections. The candidate is run as `CANDIDATE <source> --no-emit [flags]`: it must not need `-o`, writes nothing, and decides only whether the program is accepted.
+`run.sh` builds the CHECK-ONLY compiler (the front-end parts of `platform/vdk/compiler/parts` up to `driver_check`, plus a one-line `main` that calls `dc_run`; compiled by the primitive compiler with `--arena-mb 48`) and compares it with the primitive compiler (`REFERENCE`, default: the release build) in four sections. The candidate is run as `CANDIDATE <source> --no-emit [flags]`: it must not need `-o`, writes nothing, and decides only whether the program is accepted.
 
 ## 1. The primitive corpus (`corpus/...`)
 
-The programs of `tests/primitive/{codegen,diag,disasm,end_to_end,lex,parse,selfhost}` (reused in place) and the arithmetic programs `tests/primitive/arith/gen.sh` generates (seed 1, 120 pairs; `ARITH_SEED`, `ARITH_NRAND`). `NAME.flags` holds extra options. Each program is compiled by the reference as `REFERENCE NAME.vtra -o <scratch> [flags]` and by the candidate as `CANDIDATE NAME.vtra --no-emit [flags]`, both from the directory of the file under `env -i` with a 30 second timeout.
+The programs of `tests/platform/vdk/seed/{codegen,diag,disasm,end_to_end,lex,parse,selfhost}` (reused in place) and the arithmetic programs `tests/platform/vdk/seed/arith/gen.sh` generates (seed 1, 120 pairs; `ARITH_SEED`, `ARITH_NRAND`). `NAME.flags` holds extra options. Each program is compiled by the reference as `REFERENCE NAME.vtra -o <scratch> [flags]` and by the candidate as `CANDIDATE NAME.vtra --no-emit [flags]`, both from the directory of the file under `env -i` with a 30 second timeout.
 
 | Reference outcome | Candidate must |
 | :--- | :--- |
@@ -25,7 +25,7 @@ This is stricter than the differential layer, which compares messages only where
 
 ## 4. Fuzz differential
 
-`FUZZ_ITER` iterations (default 300, `0` skips) of the generators of `tests/primitive/fuzz` (mutated corpus programs, generated programs, random bytes, token soup; `FUZZ_SEED`, default 1) compare both compilers as in section 1. `FUZZ_KEEP_DIR` keeps the input of a divergence. `QUICK=1` runs every eighth corpus file and no arithmetic programs.
+`FUZZ_ITER` iterations (default 300, `0` skips) of the generators of `tests/platform/vdk/seed/fuzz` (mutated corpus programs, generated programs, random bytes, token soup; `FUZZ_SEED`, default 1) compare both compilers as in section 1. `FUZZ_KEEP_DIR` keeps the input of a divergence. `QUICK=1` runs every eighth corpus file and no arithmetic programs.
 
 ## Output
 

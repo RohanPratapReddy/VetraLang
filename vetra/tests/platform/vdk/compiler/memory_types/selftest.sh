@@ -1,11 +1,11 @@
 #!/bin/sh
-# tests/bootstrap_compiler/memory_types/selftest.sh : proves that the layer can fail. A deliberately wrong expectation and broken copies of the
+# tests/platform/vdk/compiler/memory_types/selftest.sh : proves that the layer can fail. A deliberately wrong expectation and broken copies of the
 # parts (mutants) must each make run.sh fail; the unmodified parts must pass. Uses the hand cases only (MEMORY_TYPES_NO_GENERATED=1).
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
 t_init memory_types_selftest
-PARTS=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
+PARTS=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
 t_primitive || { echo "FAIL memory_types_selftest/primitive: the primitive compiler is not available"; exit 1; }
 export PRIMITIVE MEMORY_TYPES_NO_GENERATED=1
 

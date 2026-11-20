@@ -253,3 +253,10 @@ A naive Treiber linked stack suffers severe cache-line ping-pong on a single glo
 | **`ERR_COLL_CLOSED`** | Operation invoked after `close()` (including suspended `push_async` / `pop_async` waiters woken on shutdown). | All mutating / async / checked methods post-`close()` |
 | **`ERR_COLL_TIER_PIN`** | Dynamic host reallocation requested on a tier-pinned buffer (e.g., `$tier1_vram` device kernel attempting dynamic `reserve`), or tier incompatible with `mpmc` atomics. | `with_tier`, `reserve`, `push`, `shrink_to_fit` |
 | **`ERR_COLL_INVALID_MARK`** | `rollback_to(saved_mark)`, `pop_frame(frame_mark)`, or `frame_slice(frame_mark)` called with `mark > current top`. | `rollback_to`, `pop_frame`, `frame_slice` |
+
+
+---
+
+## Compressed `$vmem` Stacks (add-only, 2026-11-20)
+
+The top segment of a `$stack` and its 32-byte header are pinned uncompressed; segments below the cold watermark may become `cl_scan`, `cl_packed` or `cl_swapped` and are promoted on a deep `pop` (a fault, `ASYNC`); `rollback_to` and `pop_frame` of a mark inside a compressed segment promote that segment first ([`../platform/vvm/18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) Section 4, [`../platform/vvm/21-compression-vmem-integration.md`](../platform/vvm/21-compression-vmem-integration.md) Sections 2 and 4).

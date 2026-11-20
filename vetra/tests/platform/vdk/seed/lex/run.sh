@@ -1,17 +1,17 @@
 #!/bin/sh
-# tests/primitive/lex/run.sh : lexer layer (L2 token goldens + diagnostics + generated big inputs).
-# Environment (set by tests/primitive/run.sh): PRIMITIVE_DEBUG = debug binary (has --dump-tokens), PRIMITIVE_SELFTEST
+# tests/platform/vdk/seed/lex/run.sh : lexer layer (L2 token goldens + diagnostics + generated big inputs).
+# Environment (set by tests/platform/vdk/seed/run.sh): PRIMITIVE_DEBUG = debug binary (has --dump-tokens), PRIMITIVE_SELFTEST
 # (optional) = selftest binary, TMPDIR.  Without PRIMITIVE_DEBUG the debug binary is built from this tree.
 # One line per failure on stdout, a summary line at the end, exit 0 iff everything passed.
 # POSIX sh + coreutils + binutils + awk only.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)                 # .../vetra
+ROOT=$(cd "$HERE/../../../../.." && pwd)                 # .../vetra
 T=$(mktemp -d "${TMPDIR:-/tmp}/lexrun.XXXXXX")
 trap 'rm -rf "$T"' EXIT INT TERM
 BIN=${PRIMITIVE_DEBUG:-}
 if [ -z "$BIN" ]; then
-    BIN=$("$ROOT/bootstrap/primitive/build.sh" debug "$T/build") || { echo "FAIL build of the debug binary"; exit 1; }
+    BIN=$("$ROOT/platform/vdk/seed/build.sh" debug "$T/build") || { echo "FAIL build of the debug binary"; exit 1; }
 fi
 [ -x "$BIN" ] || { echo "FAIL no executable debug binary: $BIN"; exit 1; }
 

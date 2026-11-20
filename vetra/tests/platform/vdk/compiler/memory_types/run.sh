@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/memory_types/run.sh : unit tests of the parts memory_types and memory_conversions (language level 1b) and of their
+# tests/platform/vdk/compiler/memory_types/run.sh : unit tests of the parts memory_types and memory_conversions (language level 1b) and of their
 # hooks in the type parser, the pre-scan and the constants evaluator, with a test main assembled by mkunit.sh (a subset of the parts plus the main).
 # Format and oracles: FORMAT.md. Output: one "FAIL memory_types/<name>: <detail>" line per failed check; last line the counts.
 # Environment: PRIMITIVE (release primitive compiler, built when unset), TMPDIR, PARTS_DIR (part directory under test), CASES_DIR (hand cases
@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
 t_init memory_types
-PARTS=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
+PARTS=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
 t_primitive || { echo "FAIL memory_types/primitive: the primitive compiler is not available"; exit 1; }
 B=$T_DIR/bin; W=$T_DIR/work
 mkdir -p "$B" "$W"

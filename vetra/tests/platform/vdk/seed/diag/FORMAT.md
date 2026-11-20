@@ -1,4 +1,4 @@
-# tests/primitive/diag : exact diagnostics 
+# tests/platform/vdk/seed/diag : exact diagnostics 
 
 * `gen.sh` regenerates every fixture `<name>.vtra` and the table `diag.tbl`. Fixtures carry a `#@ERR` comment on the line the
   diagnostic must name (the generator extracts the number, so hand counting cannot drift); fixtures whose offending text cannot

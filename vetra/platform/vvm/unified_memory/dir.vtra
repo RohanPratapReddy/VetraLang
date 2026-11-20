@@ -1,0 +1,92 @@
+$lang: 1;
+# dir.vtra : the replica directory of __vetragot__ (doc 31 sections 2, 8, 10). One row per replica (extent, device): 9 words
+#   [extent, tile, device, tier, state, version, owner_task, flags, bytes]; device UC_HOST_DEVICE is the host agent. A mapped device replica that holds no data has state absent (the row carries the mapping and its bounds).
+#   umd_init(&UmDir d, &[uint64] rows, cap), umd_find(&UmDir d, ext, dev) -> index or UMD_NONE, umd_add(&UmDir d, ext, dev, tier, state, ver, owner, bytes) -> index or UMD_NONE when full
+#   umd_get(&UmDir d, i, field), umd_set(&UmDir d, i, field, v), umd_state(&UmDir d, ext, dev) -> state (absent when no row), umd_remove(&UmDir d, i)
+#   umd_bounds(&UmDir d, ext, dev, off, len) -> int64   E9918 outside the mapping [0, bytes)
+#   directory record bytes (32): extent u64, tile u32, device u16, tier u8, state u8, version u32, owner_task u32, flags u32, crc32c u32 over the first 28 bytes
+#   umd_encode(&UmDir d, i, &[uint8] out), umd_decode(&[uint8] rec, &[uint64] fields) -> int64 (E9917 on a bad CRC), umd_tmr_vote(a, b, c, out) -> disagreeing byte count
+$import: $sc::hash;
+$import: $vvm::routing::ids;
+$import: $vvm::routing::packet;
+
+$const: uint64 UMD_NONE <- 0xFFFFFFFF;
+$const: uint64 UMD_STRIDE <- 9;
+$const: uint64 UMD_F_EXT <- 0;
+$const: uint64 UMD_F_TILE <- 1;
+$const: uint64 UMD_F_DEV <- 2;
+$const: uint64 UMD_F_TIER <- 3;
+$const: uint64 UMD_F_STATE <- 4;
+$const: uint64 UMD_F_VER <- 5;
+$const: uint64 UMD_F_OWNER <- 6;
+$const: uint64 UMD_F_FLAGS <- 7;
+$const: uint64 UMD_F_BYTES <- 8;
+$const: uint64 UMD_FL_WRITE_TARGET <- 1;
+$const: uint64 UMD_FL_PINNED_LAUNCH <- 2;
+$const: uint64 UMD_FL_SAVED_BACKWARD <- 4;
+$const: uint64 UMD_FL_STALE <- 8;
+$const: uint64 UMD_FL_VIEW <- 16;
+
+$struct:UmDir { &[uint64] rows; uint64 n; uint64 cap; }
+
+$fn:"umd_init"(&UmDir d, &[uint64] rows, uint64 cap) { d.rows <- rows; d.n <- 0; d.cap <- cap; $ret; }
+$fn:"umd_get"(&UmDir d, uint64 i, uint64 f) -> uint64 { $ret d.rows[i * UMD_STRIDE + f]; }
+$fn:"umd_set"(&UmDir d, uint64 i, uint64 f, uint64 v) { d.rows[i * UMD_STRIDE + f] <- v; $ret; }
+$fn:"umd_find"(&UmDir d, uint64 ext, uint64 dev) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < d.n) { $if (umd_get(d, i, UMD_F_EXT) == ext && umd_get(d, i, UMD_F_DEV) == dev) { $ret i; } i += 1; }
+    $ret UMD_NONE;
+}
+$fn:"umd_add"(&UmDir d, uint64 ext, uint64 dev, uint64 tier, uint64 state, uint64 ver, uint64 owner, uint64 bytes) -> uint64 {
+    $var: uint64 i <- d.n;
+    $if (i >= d.cap) { $ret UMD_NONE; }
+    d.n += 1;
+    umd_set(d, i, UMD_F_EXT, ext); umd_set(d, i, UMD_F_TILE, 0); umd_set(d, i, UMD_F_DEV, dev); umd_set(d, i, UMD_F_TIER, tier);
+    umd_set(d, i, UMD_F_STATE, state); umd_set(d, i, UMD_F_VER, ver); umd_set(d, i, UMD_F_OWNER, owner); umd_set(d, i, UMD_F_FLAGS, 0); umd_set(d, i, UMD_F_BYTES, bytes);
+    $ret i;
+}
+$fn:"umd_state"(&UmDir d, uint64 ext, uint64 dev) -> uint64 {
+    $var: uint64 i <- umd_find(d, ext, dev);
+    $if (i == UMD_NONE) { $ret UC_RS_ABSENT; }
+    $ret umd_get(d, i, UMD_F_STATE);
+}
+$fn:"umd_remove"(&UmDir d, uint64 i) {
+    $var: uint64 j <- i; $var: uint64 f <- 0;
+    $while (j + 1 < d.n) {
+        f <- 0;
+        $while (f < UMD_STRIDE) { d.rows[j * UMD_STRIDE + f] <- d.rows[(j + 1) * UMD_STRIDE + f]; f += 1; }
+        j += 1;
+    }
+    $if (d.n > 0) { d.n -= 1; }
+    $ret;
+}
+$fn:"umd_bounds"(&UmDir d, uint64 ext, uint64 dev, uint64 off, uint64 len) -> int64 {
+    $var: uint64 i <- umd_find(d, ext, dev);
+    $if (i == UMD_NONE) { $ret UC_E_MAP_OUT_OF_BOUNDS; }
+    $if (off > umd_get(d, i, UMD_F_BYTES) || len > umd_get(d, i, UMD_F_BYTES) - off) { $ret UC_E_MAP_OUT_OF_BOUNDS; }
+    $ret UC_OK;
+}
+$fn:"umd_encode"(&UmDir d, uint64 i, &[uint8] out) {
+    pk_put64(out, 0, umd_get(d, i, UMD_F_EXT)); pk_put32(out, 8, umd_get(d, i, UMD_F_TILE)); pk_put16(out, 12, umd_get(d, i, UMD_F_DEV));
+    pk_put8(out, 14, umd_get(d, i, UMD_F_TIER)); pk_put8(out, 15, umd_get(d, i, UMD_F_STATE)); pk_put32(out, 16, umd_get(d, i, UMD_F_VER));
+    pk_put32(out, 20, umd_get(d, i, UMD_F_OWNER)); pk_put32(out, 24, umd_get(d, i, UMD_F_FLAGS));
+    pk_put32(out, 28, hash_crc_crc32c(out[0:28]));
+    $ret;
+}
+# fields: extent tile device tier state version owner flags
+$fn:"umd_decode"(&[uint8] rec, &[uint64] fields) -> int64 {
+    $if (rec.len < 32) { $ret UC_E_COHERENCE_VIOLATION; }
+    $if (pk_get32(rec, 28) != hash_crc_crc32c(rec[0:28])) { $ret UC_E_COHERENCE_VIOLATION; }
+    fields[0] <- pk_get64(rec, 0); fields[1] <- pk_get32(rec, 8); fields[2] <- pk_get16(rec, 12); fields[3] <- pk_get8(rec, 14);
+    fields[4] <- pk_get8(rec, 15); fields[5] <- pk_get32(rec, 16); fields[6] <- pk_get32(rec, 20); fields[7] <- pk_get32(rec, 24);
+    $ret UC_OK;
+}
+$fn:"umd_tmr_vote"(&[uint8] a, &[uint8] b, &[uint8] c, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 bad <- 0;
+    $while (i < 32) {
+        $if (a[i] == b[i] || a[i] == c[i]) { out[i] <- a[i]; } $else { out[i] <- b[i]; }
+        $if (a[i] != b[i] || b[i] != c[i]) { bad += 1; }
+        i += 1;
+    }
+    $ret bad;
+}

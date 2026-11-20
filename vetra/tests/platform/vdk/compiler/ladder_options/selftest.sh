@@ -1,11 +1,11 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_options/selftest.sh : proves the layer can fail. Usage: sh selftest.sh   (needs PRIMITIVE; builds it when unset)
+# tests/platform/vdk/compiler/ladder_options/selftest.sh : proves the layer can fail. Usage: sh selftest.sh   (needs PRIMITIVE; builds it when unset)
 # The faithful candidate (CANDIDATE, default: the committed unit built by the primitive compiler) must pass run.sh. Wrapper candidates that
 # change the usage status, drop the --root option, accept a bad --lang value or change a byte of the output must each make it fail.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
@@ -13,7 +13,7 @@ t_init ladder_options_selftest
 W=$T_DIR/wrap
 mkdir -p "$W"
 if [ -z "${CANDIDATE:-}" ]; then
-    "$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$W/real" --arena-mb 64 > "$W/build.out" 2>&1 \
+    "$PRIMITIVE" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$W/real" --arena-mb 64 > "$W/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit"; t_summary; exit 1; }
     CANDIDATE=$W/real
 fi

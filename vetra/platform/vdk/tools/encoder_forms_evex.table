@@ -1,0 +1,499 @@
+; encoder_forms_evex.table : AVX-512 F VL BW DQ CD VNNI BF16 and friends (EVEX encodings; ^ = x y z, ~ half, ' quarter)
+; flags: K mask  C broadcast  S/T rounding (packed on 512 / scalar)  A/U sae (packed on 512 / scalar)  Q mask required
+; tuple: 8 full vector, 9 half, 10 quarter, 11 eighth, 12 full or broadcast, 13 half or broadcast, 14 gather element, 0..6 fixed 1<<n
+.macro evfp name opc
+v@1ps E - 0f @2 r - KCS 12 avx512f|avx512vl R^,V^,M^.^
+v@1pd E 66 0f @2 r - WKCS 12 avx512f|avx512vl R^,V^,M^.^
+v@1ss E f3 0f @2 r - KT 2 avx512f Rx,Vx,Mx.32
+v@1sd E f2 0f @2 r - WKT 3 avx512f Rx,Vx,Mx.64
+.end
+.macro evfpa name opc
+v@1ps E - 0f @2 r - KCA 12 avx512f|avx512vl R^,V^,M^.^
+v@1pd E 66 0f @2 r - WKCA 12 avx512f|avx512vl R^,V^,M^.^
+v@1ss E f3 0f @2 r - KU 2 avx512f Rx,Vx,Mx.32
+v@1sd E f2 0f @2 r - WKU 3 avx512f Rx,Vx,Mx.64
+.end
+.use evfp add 58
+.use evfp mul 59
+.use evfp sub 5c
+.use evfp div 5e
+.use evfpa min 5d
+.use evfpa max 5f
+vsqrtps E - 0f 51 r - KCS 12 avx512f|avx512vl R^,M^.^
+vsqrtpd E 66 0f 51 r - WKCS 12 avx512f|avx512vl R^,M^.^
+vsqrtss E f3 0f 51 r - KT 2 avx512f Rx,Vx,Mx.32
+vsqrtsd E f2 0f 51 r - WKT 3 avx512f Rx,Vx,Mx.64
+.macro evlog name opc
+v@1ps E - 0f @2 r - KC 12 avx512dq|avx512dq R^,V^,M^.^
+v@1pd E 66 0f @2 r - WKC 12 avx512dq|avx512dq R^,V^,M^.^
+.end
+.use evlog and 54
+.use evlog andn 55
+.use evlog or 56
+.use evlog xor 57
+vunpcklps E - 0f 14 r - KC 12 avx512f|avx512vl R^,V^,M^.^
+vunpcklpd E 66 0f 14 r - WKC 12 avx512f|avx512vl R^,V^,M^.^
+vunpckhps E - 0f 15 r - KC 12 avx512f|avx512vl R^,V^,M^.^
+vunpckhpd E 66 0f 15 r - WKC 12 avx512f|avx512vl R^,V^,M^.^
+vshufps E - 0f c6 r b KC 12 avx512f|avx512vl R^,V^,M^.^,Ib
+vshufpd E 66 0f c6 r b WKC 12 avx512f|avx512vl R^,V^,M^.^,Ib
+vcmpps E - 0f c2 r b KCA 12 avx512f|avx512vl Rk,V^,M^.^,Ib
+vcmppd E 66 0f c2 r b WKCA 12 avx512f|avx512vl Rk,V^,M^.^,Ib
+vcmpss E f3 0f c2 r b KU 2 avx512f Rk,Vx,Mx.32,Ib
+vcmpsd E f2 0f c2 r b WKU 3 avx512f Rk,Vx,Mx.64,Ib
+vcomiss E - 0f 2f r - U 2 avx512f Rx,Mx.32
+vcomisd E 66 0f 2f r - WU 3 avx512f Rx,Mx.64
+vucomiss E - 0f 2e r - U 2 avx512f Rx,Mx.32
+vucomisd E 66 0f 2e r - WU 3 avx512f Rx,Mx.64
+vmovups E - 0f 10 r - K 8 avx512f|avx512vl R^,M^.^
+vmovups E - 0f 11 r - KN 8 avx512f|avx512vl M^.^,R^
+vmovupd E 66 0f 10 r - WK 8 avx512f|avx512vl R^,M^.^
+vmovupd E 66 0f 11 r - WKN 8 avx512f|avx512vl M^.^,R^
+vmovaps E - 0f 28 r - K 8 avx512f|avx512vl R^,M^.^
+vmovaps E - 0f 29 r - KN 8 avx512f|avx512vl M^.^,R^
+vmovapd E 66 0f 28 r - WK 8 avx512f|avx512vl R^,M^.^
+vmovapd E 66 0f 29 r - WKN 8 avx512f|avx512vl M^.^,R^
+vmovdqa32 E 66 0f 6f r - K 8 avx512f|avx512vl R^,M^.^
+vmovdqa32 E 66 0f 7f r - KN 8 avx512f|avx512vl M^.^,R^
+vmovdqa64 E 66 0f 6f r - WK 8 avx512f|avx512vl R^,M^.^
+vmovdqa64 E 66 0f 7f r - WKN 8 avx512f|avx512vl M^.^,R^
+vmovdqu32 E f3 0f 6f r - K 8 avx512f|avx512vl R^,M^.^
+vmovdqu32 E f3 0f 7f r - KN 8 avx512f|avx512vl M^.^,R^
+vmovdqu64 E f3 0f 6f r - WK 8 avx512f|avx512vl R^,M^.^
+vmovdqu64 E f3 0f 7f r - WKN 8 avx512f|avx512vl M^.^,R^
+vmovdqu8 E f2 0f 6f r - K 8 avx512bw|avx512bw R^,M^.^
+vmovdqu8 E f2 0f 7f r - KN 8 avx512bw|avx512bw M^.^,R^
+vmovdqu16 E f2 0f 6f r - WK 8 avx512bw|avx512bw R^,M^.^
+vmovdqu16 E f2 0f 7f r - WKN 8 avx512bw|avx512bw M^.^,R^
+vmovss E f3 0f 10 r - K 2 avx512f Rx,Vx,Mx
+vmovss E f3 0f 10 r - K 2 avx512f Rx,Mm.32
+vmovss E f3 0f 11 r - K 2 avx512f Mm.32,Rx
+vmovsd E f2 0f 10 r - WK 3 avx512f Rx,Vx,Mx
+vmovsd E f2 0f 10 r - WK 3 avx512f Rx,Mm.64
+vmovsd E f2 0f 11 r - WK 3 avx512f Mm.64,Rx
+vmovd E 66 0f 6e r - - 2 avx512f Rx,Md.32
+vmovd E 66 0f 7e r - - 2 avx512f Md.32,Rx
+vmovq E 66 0f 6e r - W 3 avx512f Rx,Mq
+vmovq E 66 0f 7e r - W 3 avx512f Mq,Rx
+vmovq E f3 0f 7e r - W 3 avx512f Rx,Mx
+vmovq E 66 0f 6e r - W 3 avx512f Rx,Mm.64
+vmovq E 66 0f 7e r - W 3 avx512f Mm.64,Rx
+vmovq E 66 0f d6 r - WD 3 avx512f Mx.64,Rx
+vmovntdq E 66 0f e7 r - - 8 avx512f|avx512vl Mm.^,R^
+vmovntps E - 0f 2b r - - 8 avx512f|avx512vl Mm.^,R^
+vmovntpd E 66 0f 2b r - W 8 avx512f|avx512vl Mm.^,R^
+vmovntdqa E 66 38 2a r - - 8 avx512f|avx512vl R^,Mm.^
+vmovddup E f2 0f 12 r - WK 3 avx512f|avx512vl Rx,Mx.64
+vmovddup E f2 0f 12 r - WKL 8 avx512f|avx512vl Ry,My.256
+vmovddup E f2 0f 12 r - WKZ 8 avx512f Rz,Mz.512
+vmovshdup E f3 0f 16 r - K 8 avx512f|avx512vl R^,M^.^
+vmovsldup E f3 0f 12 r - K 8 avx512f|avx512vl R^,M^.^
+vcvtsi2ss E f3 0f 2a r - T 14 avx512f Rx,Vx,M%.%
+vcvtsi2sd E f2 0f 2a r - - 2 avx512f Rx,Vx,Md.32
+vcvtsi2sd E f2 0f 2a r - WT 3 avx512f Rx,Vx,Mq.64
+vcvtusi2ss E f3 0f 7b r - T 14 avx512f Rx,Vx,M%.%
+vcvtusi2sd E f2 0f 7b r - - 2 avx512f Rx,Vx,Md.32
+vcvtusi2sd E f2 0f 7b r - WT 3 avx512f Rx,Vx,Mq.64
+vcvttss2si E f3 0f 2c r - U 2 avx512f R%,Mx.32
+vcvttsd2si E f2 0f 2c r - U 3 avx512f R%,Mx.64
+vcvtss2si E f3 0f 2d r - T 2 avx512f R%,Mx.32
+vcvtsd2si E f2 0f 2d r - T 3 avx512f R%,Mx.64
+vcvttss2usi E f3 0f 78 r - U 2 avx512f R%,Mx.32
+vcvttsd2usi E f2 0f 78 r - U 3 avx512f R%,Mx.64
+vcvtss2usi E f3 0f 79 r - T 2 avx512f R%,Mx.32
+vcvtsd2usi E f2 0f 79 r - T 3 avx512f R%,Mx.64
+vcvtss2sd E f3 0f 5a r - KU 2 avx512f Rx,Vx,Mx.32
+vcvtsd2ss E f2 0f 5a r - WKT 3 avx512f Rx,Vx,Mx.64
+vcvtps2pd E - 0f 5a r - KCA 13 avx512f|avx512vl R^,M~.~
+vcvtpd2ps E 66 0f 5a r - WKCS 12 avx512f|avx512vl R~,M^.^
+vcvtdq2ps E - 0f 5b r - KCS 12 avx512f|avx512vl R^,M^.^
+vcvtps2dq E 66 0f 5b r - KCS 12 avx512f|avx512vl R^,M^.^
+vcvttps2dq E f3 0f 5b r - KCA 12 avx512f|avx512vl R^,M^.^
+vcvtudq2ps E f2 0f 7a r - KCS 12 avx512f|avx512vl R^,M^.^
+vcvtps2udq E - 0f 79 r - KCS 12 avx512f|avx512vl R^,M^.^
+vcvttps2udq E - 0f 78 r - KCA 12 avx512f|avx512vl R^,M^.^
+vcvtdq2pd E f3 0f e6 r - KC 13 avx512f|avx512vl R^,M~.~
+vcvtudq2pd E f3 0f 7a r - KC 13 avx512f|avx512vl R^,M~.~
+vcvttpd2dq E 66 0f e6 r - WKCA 12 avx512f|avx512vl R~,M^.^
+vcvtpd2dq E f2 0f e6 r - WKCS 12 avx512f|avx512vl R~,M^.^
+vcvtpd2udq E - 0f 79 r - WKCS 12 avx512f|avx512vl R~,M^.^
+vcvttpd2udq E - 0f 78 r - WKCA 12 avx512f|avx512vl R~,M^.^
+vcvtqq2pd E f3 0f e6 r - WKCS 12 avx512dq|avx512dq R^,M^.^
+vcvtuqq2pd E f3 0f 7a r - WKCS 12 avx512dq|avx512dq R^,M^.^
+vcvtpd2qq E 66 0f 7b r - WKCS 12 avx512dq|avx512dq R^,M^.^
+vcvtpd2uqq E 66 0f 79 r - WKCS 12 avx512dq|avx512dq R^,M^.^
+vcvttpd2qq E 66 0f 7a r - WKCA 12 avx512dq|avx512dq R^,M^.^
+vcvttpd2uqq E 66 0f 78 r - WKCA 12 avx512dq|avx512dq R^,M^.^
+vcvtps2qq E 66 0f 7b r - KC 13 avx512dq|avx512dq R^,M~.~
+vcvtps2uqq E 66 0f 79 r - KC 13 avx512dq|avx512dq R^,M~.~
+vcvttps2qq E 66 0f 7a r - KC 13 avx512dq|avx512dq R^,M~.~
+vcvttps2uqq E 66 0f 78 r - KC 13 avx512dq|avx512dq R^,M~.~
+vcvtph2ps E 66 38 13 r - KA 9 avx512f|avx512vl R^,M~.~
+vcvtps2ph E 66 3a 1d r b K 9 avx512f|avx512vl M~.~,R^,Ib
+.macro evbw name opc
+v@1 E 66 0f @2 r - K 8 avx512bw|avx512bw R^,V^,M^.^
+.end
+.use evbw paddb fc
+.use evbw paddw fd
+.use evbw psubb f8
+.use evbw psubw f9
+.use evbw paddsb ec
+.use evbw paddsw ed
+.use evbw paddusb dc
+.use evbw paddusw dd
+.use evbw psubsb e8
+.use evbw psubsw e9
+.use evbw psubusb d8
+.use evbw psubusw d9
+.use evbw pmullw d5
+.use evbw pmulhw e5
+.use evbw pmulhuw e4
+.use evbw pmaddwd f5
+.use evbw pavgb e0
+.use evbw pavgw e3
+.use evbw pminub da
+.use evbw pminsw ea
+.use evbw pmaxub de
+.use evbw pmaxsw ee
+.use evbw punpcklbw 60
+.use evbw punpcklwd 61
+.use evbw punpckhbw 68
+.use evbw punpckhwd 69
+.use evbw packsswb 63
+.use evbw packuswb 67
+.macro evbw38 name opc
+v@1 E 66 38 @2 r - K 8 avx512bw|avx512bw R^,V^,M^.^
+.end
+.use evbw38 pshufb 00
+.use evbw38 pmaddubsw 04
+.use evbw38 pmulhrsw 0b
+.use evbw38 pminsb 38
+.use evbw38 pminuw 3a
+.use evbw38 pmaxsb 3c
+.use evbw38 pmaxuw 3e
+vpabsb E 66 38 1c r - K 8 avx512bw|avx512bw R^,M^.^
+vpabsw E 66 38 1d r - K 8 avx512bw|avx512bw R^,M^.^
+vpermw E 66 38 8d r - WK 8 avx512bw|avx512bw R^,V^,M^.^
+vpblendmb E 66 38 66 r - K 8 avx512bw|avx512bw R^,V^,M^.^
+vpblendmw E 66 38 66 r - WK 8 avx512bw|avx512bw R^,V^,M^.^
+vpalignr E 66 3a 0f r b K 8 avx512bw|avx512bw R^,V^,M^.^,Ib
+vpshufhw E f3 0f 70 r b K 8 avx512bw|avx512bw R^,M^.^,Ib
+vpshuflw E f2 0f 70 r b K 8 avx512bw|avx512bw R^,M^.^,Ib
+vpcmpeqb E 66 0f 74 r - K 8 avx512bw|avx512bw Rk,V^,M^.^
+vpcmpeqw E 66 0f 75 r - K 8 avx512bw|avx512bw Rk,V^,M^.^
+vpcmpgtb E 66 0f 64 r - K 8 avx512bw|avx512bw Rk,V^,M^.^
+vpcmpgtw E 66 0f 65 r - K 8 avx512bw|avx512bw Rk,V^,M^.^
+vpcmpb E 66 3a 3f r b K 8 avx512bw|avx512bw Rk,V^,M^.^,Ib
+vpcmpub E 66 3a 3e r b K 8 avx512bw|avx512bw Rk,V^,M^.^,Ib
+vpcmpw E 66 3a 3f r b WK 8 avx512bw|avx512bw Rk,V^,M^.^,Ib
+vpcmpuw E 66 3a 3e r b WK 8 avx512bw|avx512bw Rk,V^,M^.^,Ib
+vptestmb E 66 38 26 r - K 8 avx512bw|avx512bw Rk,V^,M^.^
+vptestmw E 66 38 26 r - WK 8 avx512bw|avx512bw Rk,V^,M^.^
+vptestnmb E f3 38 26 r - K 8 avx512bw|avx512bw Rk,V^,M^.^
+vptestnmw E f3 38 26 r - WK 8 avx512bw|avx512bw Rk,V^,M^.^
+vpbroadcastb E 66 38 78 r - K 0 avx512bw|avx512bw R^,Mx.8
+vpbroadcastw E 66 38 79 r - K 1 avx512bw|avx512bw R^,Mx.16
+vpbroadcastb E 66 38 7a r - K 0 avx512bw|avx512bw R^,Md
+vpbroadcastw E 66 38 7b r - K 1 avx512bw|avx512bw R^,Md
+vpbroadcastd E 66 38 58 r - K 2 avx512f|avx512vl R^,Mx.32
+vpbroadcastq E 66 38 59 r - WK 3 avx512f|avx512vl R^,Mx.64
+vpbroadcastd E 66 38 7c r - K 0 avx512f|avx512vl R^,Md
+vpbroadcastq E 66 38 7c r - WK 0 avx512f|avx512vl R^,Mq
+vbroadcastss E 66 38 18 r - K 2 avx512f|avx512vl R^,Mx.32
+vbroadcastsd E 66 38 19 r - WKL 3 avx512f Ry,Mx.64
+vbroadcastsd E 66 38 19 r - WKZ 3 avx512f Rz,Mx.64
+vbroadcastf32x4 E 66 38 1a r - KL 4 avx512f Ry,Mm.128
+vbroadcastf32x4 E 66 38 1a r - KZ 4 avx512f Rz,Mm.128
+vbroadcasti32x4 E 66 38 5a r - KL 4 avx512f Ry,Mm.128
+vbroadcasti32x4 E 66 38 5a r - KZ 4 avx512f Rz,Mm.128
+vbroadcastf64x2 E 66 38 1a r - WKL 4 avx512dq Ry,Mm.128
+vbroadcastf64x2 E 66 38 1a r - WKZ 4 avx512dq Rz,Mm.128
+vbroadcastf32x8 E 66 38 1b r - KZ 5 avx512dq Rz,Mm.256
+vbroadcastf64x4 E 66 38 1b r - WKZ 5 avx512f Rz,Mm.256
+vbroadcasti32x8 E 66 38 5b r - KZ 5 avx512dq Rz,Mm.256
+vbroadcasti64x4 E 66 38 5b r - WKZ 5 avx512f Rz,Mm.256
+.macro evdq name pp map opc w
+v@1d E @2 @3 @4 r - K 12 avx512f|avx512vl R^,V^,M^.^
+v@1q E @2 @3 @4 r - WK 12 avx512f|avx512vl R^,V^,M^.^
+.end
+.use evdq pand 66 0f db
+.use evdq pandn 66 0f df
+.use evdq por 66 0f eb
+.use evdq pxor 66 0f ef
+.macro evd name pp map opc
+v@1 E @2 @3 @4 r - KC 12 avx512f|avx512vl R^,V^,M^.^
+.end
+.macro evq name pp map opc
+v@1 E @2 @3 @4 r - WKC 12 avx512f|avx512vl R^,V^,M^.^
+.end
+.use evd paddd 66 0f fe
+.use evq paddq 66 0f d4
+.use evd psubd 66 0f fa
+.use evq psubq 66 0f fb
+.use evd pmulld 66 38 40
+.use evq pmullq 66 38 40
+.use evq pmuludq 66 0f f4
+.use evq pmuldq 66 38 28
+.use evd pmaxsd 66 38 3d
+.use evq pmaxsq 66 38 3d
+.use evd pmaxud 66 38 3f
+.use evq pmaxuq 66 38 3f
+.use evd pminsd 66 38 39
+.use evq pminsq 66 38 39
+.use evd pminud 66 38 3b
+.use evq pminuq 66 38 3b
+.use evd punpckldq 66 0f 62
+.use evd punpckhdq 66 0f 6a
+.use evq punpcklqdq 66 0f 6c
+.use evq punpckhqdq 66 0f 6d
+.use evd packssdw 66 0f 6b
+.use evd packusdw 66 38 2b
+.use evd psllvd 66 38 47
+.use evq psllvq 66 38 47
+.use evd psrlvd 66 38 45
+.use evq psrlvq 66 38 45
+.use evd psravd 66 38 46
+.use evq psravq 66 38 46
+.use evd prolvd 66 38 15
+.use evq prolvq 66 38 15
+.use evd prorvd 66 38 14
+.use evq prorvq 66 38 14
+.use evd permi2d 66 38 76
+.use evq permi2q 66 38 76
+.use evd permi2ps 66 38 77
+.use evq permi2pd 66 38 77
+.use evd permt2d 66 38 7e
+.use evq permt2q 66 38 7e
+.use evd permt2ps 66 38 7f
+.use evq permt2pd 66 38 7f
+.use evd blendmps 66 38 65
+.use evq blendmpd 66 38 65
+.use evd pblendmd 66 38 64
+.use evq pblendmq 66 38 64
+.use evd scalefps 66 38 2c
+.use evq scalefpd 66 38 2c
+vpabsd E 66 38 1e r - KC 12 avx512f|avx512vl R^,M^.^
+vpabsq E 66 38 1f r - WKC 12 avx512f|avx512vl R^,M^.^
+vpcmpeqd E 66 0f 76 r - KC 12 avx512f|avx512vl Rk,V^,M^.^
+vpcmpeqq E 66 38 29 r - WKC 12 avx512f|avx512vl Rk,V^,M^.^
+vpcmpgtd E 66 0f 66 r - KC 12 avx512f|avx512vl Rk,V^,M^.^
+vpcmpgtq E 66 38 37 r - WKC 12 avx512f|avx512vl Rk,V^,M^.^
+vpcmpd E 66 3a 1f r b KC 12 avx512f|avx512vl Rk,V^,M^.^,Ib
+vpcmpud E 66 3a 1e r b KC 12 avx512f|avx512vl Rk,V^,M^.^,Ib
+vpcmpq E 66 3a 1f r b WKC 12 avx512f|avx512vl Rk,V^,M^.^,Ib
+vpcmpuq E 66 3a 1e r b WKC 12 avx512f|avx512vl Rk,V^,M^.^,Ib
+vptestmd E 66 38 27 r - KC 12 avx512f|avx512vl Rk,V^,M^.^
+vptestmq E 66 38 27 r - WKC 12 avx512f|avx512vl Rk,V^,M^.^
+vptestnmd E f3 38 27 r - KC 12 avx512f|avx512vl Rk,V^,M^.^
+vptestnmq E f3 38 27 r - WKC 12 avx512f|avx512vl Rk,V^,M^.^
+vpshufd E 66 0f 70 r b KC 12 avx512f|avx512vl R^,M^.^,Ib
+vpermilps E 66 38 0c r - KC 12 avx512f|avx512vl R^,V^,M^.^
+vpermilps E 66 3a 04 r b KC 12 avx512f|avx512vl R^,M^.^,Ib
+vpermilpd E 66 38 0d r - WKC 12 avx512f|avx512vl R^,V^,M^.^
+vpermilpd E 66 3a 05 r b WKC 12 avx512f|avx512vl R^,M^.^,Ib
+vpermq E 66 3a 00 r b WKCL 12 avx512f Ry,My.256,Ib
+vpermq E 66 3a 00 r b WKCZ 12 avx512f Rz,Mz.512,Ib
+vpermpd E 66 3a 01 r b WKCL 12 avx512f Ry,My.256,Ib
+vpermpd E 66 3a 01 r b WKCZ 12 avx512f Rz,Mz.512,Ib
+vpternlogd E 66 3a 25 r b KC 12 avx512f|avx512vl R^,V^,M^.^,Ib
+vpternlogq E 66 3a 25 r b WKC 12 avx512f|avx512vl R^,V^,M^.^,Ib
+valignd E 66 3a 03 r b KC 12 avx512f|avx512vl R^,V^,M^.^,Ib
+valignq E 66 3a 03 r b WKC 12 avx512f|avx512vl R^,V^,M^.^,Ib
+vshuff32x4 E 66 3a 23 r b KCL 12 avx512f Ry,Vy,My.256,Ib
+vshuff32x4 E 66 3a 23 r b KCZ 12 avx512f Rz,Vz,Mz.512,Ib
+vshuff64x2 E 66 3a 23 r b WKCL 12 avx512f Ry,Vy,My.256,Ib
+vshuff64x2 E 66 3a 23 r b WKCZ 12 avx512f Rz,Vz,Mz.512,Ib
+vshufi32x4 E 66 3a 43 r b KCL 12 avx512f Ry,Vy,My.256,Ib
+vshufi32x4 E 66 3a 43 r b KCZ 12 avx512f Rz,Vz,Mz.512,Ib
+vshufi64x2 E 66 3a 43 r b WKCL 12 avx512f Ry,Vy,My.256,Ib
+vshufi64x2 E 66 3a 43 r b WKCZ 12 avx512f Rz,Vz,Mz.512,Ib
+.macro evshift name op digit w
+v@1d E 66 0f @2 @3 b KC 12 avx512f|avx512vl V^,M^.^,Ib
+v@1q E 66 0f @2 @3 b WKC 12 avx512f|avx512vl V^,M^.^,Ib
+.end
+vpslld E 66 0f 72 6 b KC 12 avx512f|avx512vl V^,M^.^,Ib
+vpsrld E 66 0f 72 2 b KC 12 avx512f|avx512vl V^,M^.^,Ib
+vpsrad E 66 0f 72 4 b KC 12 avx512f|avx512vl V^,M^.^,Ib
+vpsraq E 66 0f 72 4 b WKC 12 avx512f|avx512vl V^,M^.^,Ib
+vpsllq E 66 0f 73 6 b WKC 12 avx512f|avx512vl V^,M^.^,Ib
+vpsrlq E 66 0f 73 2 b WKC 12 avx512f|avx512vl V^,M^.^,Ib
+vprold E 66 0f 72 1 b KC 12 avx512f|avx512vl V^,M^.^,Ib
+vprolq E 66 0f 72 1 b WKC 12 avx512f|avx512vl V^,M^.^,Ib
+vprord E 66 0f 72 0 b KC 12 avx512f|avx512vl V^,M^.^,Ib
+vprorq E 66 0f 72 0 b WKC 12 avx512f|avx512vl V^,M^.^,Ib
+vpsllw E 66 0f 71 6 b K 8 avx512bw|avx512bw V^,M^.^,Ib
+vpsrlw E 66 0f 71 2 b K 8 avx512bw|avx512bw V^,M^.^,Ib
+vpsraw E 66 0f 71 4 b K 8 avx512bw|avx512bw V^,M^.^,Ib
+vpslldq E 66 0f 73 7 b - 8 avx512bw|avx512bw V^,M^.^,Ib
+vpsrldq E 66 0f 73 3 b - 8 avx512bw|avx512bw V^,M^.^,Ib
+vpslld E 66 0f f2 r - K 4 avx512f|avx512vl R^,V^,Mx.128
+vpsllq E 66 0f f3 r - WK 4 avx512f|avx512vl R^,V^,Mx.128
+vpsrld E 66 0f d2 r - K 4 avx512f|avx512vl R^,V^,Mx.128
+vpsrlq E 66 0f d3 r - WK 4 avx512f|avx512vl R^,V^,Mx.128
+vpsrad E 66 0f e2 r - K 4 avx512f|avx512vl R^,V^,Mx.128
+vpsraq E 66 0f e2 r - WK 4 avx512f|avx512vl R^,V^,Mx.128
+vpsllw E 66 0f f1 r - K 4 avx512bw|avx512bw R^,V^,Mx.128
+vpsrlw E 66 0f d1 r - K 4 avx512bw|avx512bw R^,V^,Mx.128
+vpsraw E 66 0f e1 r - K 4 avx512bw|avx512bw R^,V^,Mx.128
+vpmovsxbw E 66 38 20 r - K 9 avx512bw|avx512bw R^,M~.~
+vpmovsxbd E 66 38 21 r - K 10 avx512f|avx512vl R^,M'.'
+vpmovsxbq E 66 38 22 r - K 11 avx512f|avx512vl Rx,Mx.16
+vpmovsxbq E 66 38 22 r - KL 11 avx512f|avx512vl Ry,Mx.32
+vpmovsxbq E 66 38 22 r - KZ 11 avx512f Rz,Mx.64
+vpmovsxwd E 66 38 23 r - K 9 avx512f|avx512vl R^,M~.~
+vpmovsxwq E 66 38 24 r - K 10 avx512f|avx512vl R^,M'.'
+vpmovsxdq E 66 38 25 r - K 9 avx512f|avx512vl R^,M~.~
+vpmovzxbw E 66 38 30 r - K 9 avx512bw|avx512bw R^,M~.~
+vpmovzxbd E 66 38 31 r - K 10 avx512f|avx512vl R^,M'.'
+vpmovzxbq E 66 38 32 r - K 11 avx512f|avx512vl Rx,Mx.16
+vpmovzxbq E 66 38 32 r - KL 11 avx512f|avx512vl Ry,Mx.32
+vpmovzxbq E 66 38 32 r - KZ 11 avx512f Rz,Mx.64
+vpmovzxwd E 66 38 33 r - K 9 avx512f|avx512vl R^,M~.~
+vpmovzxwq E 66 38 34 r - K 10 avx512f|avx512vl R^,M'.'
+vpmovzxdq E 66 38 35 r - K 9 avx512f|avx512vl R^,M~.~
+vpmovdb E f3 38 31 r - K 10 avx512f|avx512vl M'.',R^
+vpmovdw E f3 38 33 r - K 9 avx512f|avx512vl M~.~,R^
+vpmovqd E f3 38 35 r - K 9 avx512f|avx512vl M~.~,R^
+vpmovqw E f3 38 34 r - K 10 avx512f|avx512vl M'.',R^
+vpmovwb E f3 38 30 r - K 9 avx512bw|avx512bw M~.~,R^
+vextractf32x4 E 66 3a 19 r b KL 4 avx512f Mx.128,Ry,Ib
+vextractf32x4 E 66 3a 19 r b KZ 4 avx512f Mx.128,Rz,Ib
+vextracti32x4 E 66 3a 39 r b KL 4 avx512f Mx.128,Ry,Ib
+vextracti32x4 E 66 3a 39 r b KZ 4 avx512f Mx.128,Rz,Ib
+vextractf64x2 E 66 3a 19 r b WKL 4 avx512dq Mx.128,Ry,Ib
+vextractf64x2 E 66 3a 19 r b WKZ 4 avx512dq Mx.128,Rz,Ib
+vextracti64x2 E 66 3a 39 r b WKL 4 avx512dq Mx.128,Ry,Ib
+vextracti64x2 E 66 3a 39 r b WKZ 4 avx512dq Mx.128,Rz,Ib
+vextractf32x8 E 66 3a 1b r b KZ 5 avx512dq My.256,Rz,Ib
+vextractf64x4 E 66 3a 1b r b WKZ 5 avx512f My.256,Rz,Ib
+vextracti32x8 E 66 3a 3b r b KZ 5 avx512dq My.256,Rz,Ib
+vextracti64x4 E 66 3a 3b r b WKZ 5 avx512f My.256,Rz,Ib
+vinsertf32x4 E 66 3a 18 r b KL 4 avx512f Ry,Vy,Mx.128,Ib
+vinsertf32x4 E 66 3a 18 r b KZ 4 avx512f Rz,Vz,Mx.128,Ib
+vinserti32x4 E 66 3a 38 r b KL 4 avx512f Ry,Vy,Mx.128,Ib
+vinserti32x4 E 66 3a 38 r b KZ 4 avx512f Rz,Vz,Mx.128,Ib
+vinsertf64x2 E 66 3a 18 r b WKL 4 avx512dq Ry,Vy,Mx.128,Ib
+vinsertf64x2 E 66 3a 18 r b WKZ 4 avx512dq Rz,Vz,Mx.128,Ib
+vinserti64x2 E 66 3a 38 r b WKL 4 avx512dq Ry,Vy,Mx.128,Ib
+vinserti64x2 E 66 3a 38 r b WKZ 4 avx512dq Rz,Vz,Mx.128,Ib
+vinsertf32x8 E 66 3a 1a r b KZ 5 avx512dq Rz,Vz,My.256,Ib
+vinsertf64x4 E 66 3a 1a r b WKZ 5 avx512f Rz,Vz,My.256,Ib
+vinserti32x8 E 66 3a 3a r b KZ 5 avx512dq Rz,Vz,My.256,Ib
+vinserti64x4 E 66 3a 3a r b WKZ 5 avx512f Rz,Vz,My.256,Ib
+vrcp14ps E 66 38 4c r - KC 12 avx512f|avx512vl R^,M^.^
+vrcp14pd E 66 38 4c r - WKC 12 avx512f|avx512vl R^,M^.^
+vrsqrt14ps E 66 38 4e r - KC 12 avx512f|avx512vl R^,M^.^
+vrsqrt14pd E 66 38 4e r - WKC 12 avx512f|avx512vl R^,M^.^
+vrcp14ss E 66 38 4d r - K 2 avx512f Rx,Vx,Mx.32
+vrcp14sd E 66 38 4d r - WK 3 avx512f Rx,Vx,Mx.64
+vrsqrt14ss E 66 38 4f r - K 2 avx512f Rx,Vx,Mx.32
+vrsqrt14sd E 66 38 4f r - WK 3 avx512f Rx,Vx,Mx.64
+vgetexpps E 66 38 42 r - KCA 12 avx512f|avx512vl R^,M^.^
+vgetexppd E 66 38 42 r - WKCA 12 avx512f|avx512vl R^,M^.^
+vgetmantps E 66 3a 26 r b KCA 12 avx512f|avx512vl R^,M^.^,Ib
+vgetmantpd E 66 3a 26 r b WKCA 12 avx512f|avx512vl R^,M^.^,Ib
+vrndscaleps E 66 3a 08 r b KCA 12 avx512f|avx512vl R^,M^.^,Ib
+vrndscalepd E 66 3a 09 r b WKCA 12 avx512f|avx512vl R^,M^.^,Ib
+vrndscaless E 66 3a 0a r b KU 2 avx512f Rx,Vx,Mx.32,Ib
+vrndscalesd E 66 3a 0b r b WKU 3 avx512f Rx,Vx,Mx.64,Ib
+vfixupimmps E 66 3a 54 r b KCA 12 avx512f|avx512vl R^,V^,M^.^,Ib
+vfixupimmpd E 66 3a 54 r b WKCA 12 avx512f|avx512vl R^,V^,M^.^,Ib
+vreduceps E 66 3a 56 r b KCA 12 avx512dq|avx512dq R^,M^.^,Ib
+vreducepd E 66 3a 56 r b WKCA 12 avx512dq|avx512dq R^,M^.^,Ib
+vrangeps E 66 3a 50 r b KCA 12 avx512dq|avx512dq R^,V^,M^.^,Ib
+vrangepd E 66 3a 50 r b WKCA 12 avx512dq|avx512dq R^,V^,M^.^,Ib
+vpmullw E 66 0f d5 r - K 8 avx512bw|avx512bw R^,V^,M^.^
+.macro evfma3 name o132 o213 o231
+v@1132ps E 66 38 @2 r - KCS 12 avx512f|avx512vl R^,V^,M^.^
+v@1132pd E 66 38 @2 r - WKCS 12 avx512f|avx512vl R^,V^,M^.^
+v@1213ps E 66 38 @3 r - KCS 12 avx512f|avx512vl R^,V^,M^.^
+v@1213pd E 66 38 @3 r - WKCS 12 avx512f|avx512vl R^,V^,M^.^
+v@1231ps E 66 38 @4 r - KCS 12 avx512f|avx512vl R^,V^,M^.^
+v@1231pd E 66 38 @4 r - WKCS 12 avx512f|avx512vl R^,V^,M^.^
+.end
+.use evfma3 fmadd 98 a8 b8
+.use evfma3 fmsub 9a aa ba
+.use evfma3 fnmadd 9c ac bc
+.use evfma3 fnmsub 9e ae be
+.use evfma3 fmaddsub 96 a6 b6
+.use evfma3 fmsubadd 97 a7 b7
+vfmadd132ss E 66 38 99 r - KT 2 avx512f Rx,Vx,Mx.32
+vfmadd132sd E 66 38 99 r - WKT 3 avx512f Rx,Vx,Mx.64
+vfmadd213ss E 66 38 a9 r - KT 2 avx512f Rx,Vx,Mx.32
+vfmadd213sd E 66 38 a9 r - WKT 3 avx512f Rx,Vx,Mx.64
+vfmadd231ss E 66 38 b9 r - KT 2 avx512f Rx,Vx,Mx.32
+vfmadd231sd E 66 38 b9 r - WKT 3 avx512f Rx,Vx,Mx.64
+vpconflictd E 66 38 c4 r - KC 12 avx512cd|avx512cd R^,M^.^
+vpconflictq E 66 38 c4 r - WKC 12 avx512cd|avx512cd R^,M^.^
+vplzcntd E 66 38 44 r - KC 12 avx512cd|avx512cd R^,M^.^
+vplzcntq E 66 38 44 r - WKC 12 avx512cd|avx512cd R^,M^.^
+vpopcntd E 66 38 55 r - KC 12 avx512vpopcntdq|avx512vpopcntdq R^,M^.^
+vpopcntq E 66 38 55 r - WKC 12 avx512vpopcntdq|avx512vpopcntdq R^,M^.^
+vpopcntb E 66 38 54 r - K 8 avx512bitalg|avx512bitalg R^,M^.^
+vpopcntw E 66 38 54 r - WK 8 avx512bitalg|avx512bitalg R^,M^.^
+vpdpbusd E 66 38 50 r - KC 12 avx512vnni|avx512vnni R^,V^,M^.^
+vpdpbusds E 66 38 51 r - KC 12 avx512vnni|avx512vnni R^,V^,M^.^
+vpdpwssd E 66 38 52 r - KC 12 avx512vnni|avx512vnni R^,V^,M^.^
+vpdpwssds E 66 38 53 r - KC 12 avx512vnni|avx512vnni R^,V^,M^.^
+vcvtneps2bf16 E f3 38 72 r - KC 12 avx512bf16|avx512bf16 R~,M^.^
+vcvtne2ps2bf16 E f2 38 72 r - KC 12 avx512bf16|avx512bf16 R^,V^,M^.^
+vdpbf16ps E f3 38 52 r - KC 12 avx512bf16|avx512bf16 R^,V^,M^.^
+vcompressps E 66 38 8a r - K 14 avx512f|avx512vl M^.^,R^
+vcompresspd E 66 38 8a r - WK 14 avx512f|avx512vl M^.^,R^
+vpcompressd E 66 38 8b r - K 14 avx512f|avx512vl M^.^,R^
+vpcompressq E 66 38 8b r - WK 14 avx512f|avx512vl M^.^,R^
+vexpandps E 66 38 88 r - K 14 avx512f|avx512vl R^,M^.^
+vexpandpd E 66 38 88 r - WK 14 avx512f|avx512vl R^,M^.^
+vpexpandd E 66 38 89 r - K 14 avx512f|avx512vl R^,M^.^
+vpexpandq E 66 38 89 r - WK 14 avx512f|avx512vl R^,M^.^
+vgatherdps E 66 38 92 r - Q 14 avx512f Rx,Mvx.32
+vgatherdps E 66 38 92 r - QL 14 avx512f Ry,Mvy.32
+vgatherdps E 66 38 92 r - QZ 14 avx512f Rz,Mvz.32
+vgatherdpd E 66 38 92 r - WQ 14 avx512f Rx,Mvx.64
+vgatherdpd E 66 38 92 r - WQL 14 avx512f Ry,Mvx.64
+vgatherdpd E 66 38 92 r - WQZ 14 avx512f Rz,Mvy.64
+vgatherqps E 66 38 93 r - Q 14 avx512f Rx,Mvx.32
+vgatherqps E 66 38 93 r - QL 14 avx512f Rx,Mvy.32
+vgatherqps E 66 38 93 r - QZ 14 avx512f Ry,Mvz.32
+vgatherqpd E 66 38 93 r - WQ 14 avx512f Rx,Mvx.64
+vgatherqpd E 66 38 93 r - WQL 14 avx512f Ry,Mvy.64
+vgatherqpd E 66 38 93 r - WQZ 14 avx512f Rz,Mvz.64
+vpgatherdd E 66 38 90 r - Q 14 avx512f Rx,Mvx.32
+vpgatherdd E 66 38 90 r - QL 14 avx512f Ry,Mvy.32
+vpgatherdd E 66 38 90 r - QZ 14 avx512f Rz,Mvz.32
+vpgatherdq E 66 38 90 r - WQ 14 avx512f Rx,Mvx.64
+vpgatherdq E 66 38 90 r - WQL 14 avx512f Ry,Mvx.64
+vpgatherdq E 66 38 90 r - WQZ 14 avx512f Rz,Mvy.64
+vpgatherqd E 66 38 91 r - Q 14 avx512f Rx,Mvx.32
+vpgatherqd E 66 38 91 r - QL 14 avx512f Rx,Mvy.32
+vpgatherqd E 66 38 91 r - QZ 14 avx512f Ry,Mvz.32
+vpgatherqq E 66 38 91 r - WQ 14 avx512f Rx,Mvx.64
+vpgatherqq E 66 38 91 r - WQL 14 avx512f Ry,Mvy.64
+vpgatherqq E 66 38 91 r - WQZ 14 avx512f Rz,Mvz.64
+vscatterdps E 66 38 a2 r - Q 14 avx512f Mvx.32,Rx
+vscatterdps E 66 38 a2 r - QL 14 avx512f Mvy.32,Ry
+vscatterdps E 66 38 a2 r - QZ 14 avx512f Mvz.32,Rz
+vscatterdpd E 66 38 a2 r - WQ 14 avx512f Mvx.64,Rx
+vscatterdpd E 66 38 a2 r - WQL 14 avx512f Mvx.64,Ry
+vscatterdpd E 66 38 a2 r - WQZ 14 avx512f Mvy.64,Rz
+vscatterqps E 66 38 a3 r - Q 14 avx512f Mvx.32,Rx
+vscatterqps E 66 38 a3 r - QL 14 avx512f Mvy.32,Rx
+vscatterqps E 66 38 a3 r - QZ 14 avx512f Mvz.32,Ry
+vscatterqpd E 66 38 a3 r - WQ 14 avx512f Mvx.64,Rx
+vscatterqpd E 66 38 a3 r - WQL 14 avx512f Mvy.64,Ry
+vscatterqpd E 66 38 a3 r - WQZ 14 avx512f Mvz.64,Rz
+vpscatterdd E 66 38 a0 r - Q 14 avx512f Mvx.32,Rx
+vpscatterdd E 66 38 a0 r - QL 14 avx512f Mvy.32,Ry
+vpscatterdd E 66 38 a0 r - QZ 14 avx512f Mvz.32,Rz
+vpscatterdq E 66 38 a0 r - WQ 14 avx512f Mvx.64,Rx
+vpscatterqd E 66 38 a1 r - Q 14 avx512f Mvx.32,Rx
+vpscatterqq E 66 38 a1 r - WQ 14 avx512f Mvx.64,Rx
+vpsadbw E 66 0f f6 r - - 8 avx512bw|avx512bw R^,V^,M^.^
+.macro evyz name opc w
+v@1 E 66 38 @2 r - @3KCL 12 avx512f Ry,Vy,My.256
+v@1 E 66 38 @2 r - @3KCZ 12 avx512f Rz,Vz,Mz.512
+.end
+.use evyz permd 36 -
+.use evyz permq 36 W
+.use evyz permps 16 -
+.use evyz permpd 16 W

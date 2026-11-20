@@ -1,9 +1,8 @@
 # engines
 
-The execution engines of the toolchain.
+The engines that live under engines/. The interpreter, execution and debug engines are in platform/vvm/ and the compilation and translational engines in platform/vdk/.
 
 | Folder | Content |
 | :--- | :--- |
-| `interpreter/` | the bytecode interpreter engine written in Vetra: sources, specifications, build and check tools, the generated unit; `interpreter/README.md` |
 
-The tests of an engine are in `tests/<engine>/`, for the interpreter `tests/interpreter/` (started with `sh tests/interpreter/run.sh`).
+The tests of an engine are in `tests/engines/<engine>/`; the interpreter `tests/platform/vvm/interpreter/` (started with `sh tests/platform/vvm/interpreter/run.sh`).

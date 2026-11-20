@@ -489,3 +489,12 @@ Seal failures (design) are values of `SealError` (`E7640..E7659`), exit `65` at 
 # 17. Cross-Links
 
 [`1-runtime-contents-and-installed-layout.md`](1-runtime-contents-and-installed-layout.md) · [`2-launcher-command-line-and-environment.md`](2-launcher-command-line-and-environment.md) · [`5-runtime-configuration-system.md`](5-runtime-configuration-system.md) · [`3-module-discovery-resolution-and-versioning.md`](3-module-discovery-resolution-and-versioning.md) · [`4-standard-library-as-shipped.md`](4-standard-library-as-shipped.md) · [`8-slim-profiles-containers-and-embedding.md`](8-slim-profiles-containers-and-embedding.md) · [`../vvm/1-architecture-and-goals.md`](../vvm/1-architecture-and-goals.md) · [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md) · [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) · [`../engines/memory-safety.md`](../../engines/memory-safety.md) · [`../engines/security-and-cryptography.md`](../../engines/security-and-cryptography.md) · [`../cli/vetra-debug-execute-and-checkpoint-cli.md`](../../cli/vetra-debug-execute-and-checkpoint-cli.md)
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Device memory limits, per-task-group queue and inflight limits, capability tokens, device-module signature verification and zeroization rules: doc 31 Section 8 and doc 33 Section 8.
+
+Set: [`30`](../vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

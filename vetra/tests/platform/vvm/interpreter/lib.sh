@@ -1,8 +1,8 @@
 #!/bin/sh
-# lib.sh : assert helpers shared by every tests/interpreter/<layer>/run.sh   (POSIX sh + coreutils + awk + binutils only)
+# lib.sh : assert helpers shared by every tests/platform/vvm/interpreter/<layer>/run.sh   (POSIX sh + coreutils + awk + binutils only)
 # Usage in a layer script:   HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/../lib.sh"; t_init <layer>; ...; t_summary
-# Environment (set by tests/interpreter/run.sh, or built on demand by t_need_tools):
-#   PRIMITIVE = the primitive compiler (release), VMTOOL = the interpreter tool (engines/interpreter/build.sh), TMPDIR = scratch root.
+# Environment (set by tests/platform/vvm/interpreter/run.sh, or built on demand by t_need_tools):
+#   PRIMITIVE = the primitive compiler (release), VMTOOL = the interpreter tool (platform/vvm/interpreter/build.sh), TMPDIR = scratch root.
 # Output contract: one line per failure ("FAIL <layer>/<case>: <detail>"), skips as "SKIP ...", PASS lines only with T_VERBOSE=1.
 
 T_PASS=0
@@ -13,8 +13,8 @@ T_SKIP=0
 t_init() {
     T_LAYER=$1
     T_LIB_DIR=$(cd "$HERE/.." && pwd)                # layer scripts set HERE=their own directory
-    T_ROOT=${VETRA_ROOT:-$(cd "$T_LIB_DIR/../.." && pwd)}   # the vetra directory (VETRA_ROOT overrides it, used by the selfcheck layer)
-    T_ENGINE=$T_ROOT/engines/interpreter
+    T_ROOT=${VETRA_ROOT:-$(cd "$T_LIB_DIR/../../../.." && pwd)}   # the vetra directory (VETRA_ROOT overrides it, used by the selfcheck layer)
+    T_ENGINE=$T_ROOT/platform/vvm/interpreter
     ASM="sh $T_ENGINE/tools/assemble.sh"
     case ${TMPDIR:-} in "") TMPDIR=/tmp ;; esac
     mkdir -p "$TMPDIR" || exit 99
@@ -34,7 +34,7 @@ t_cleanup() {
 # t_need_tools: ensure PRIMITIVE and VMTOOL exist; build the missing ones into $T_DIR/build.
 t_need_tools() {
     if [ -z "${PRIMITIVE:-}" ]; then
-        PRIMITIVE=$(sh "$T_ROOT/bootstrap/primitive/build.sh" release "$T_DIR/build") || { echo "FAIL $T_LAYER: cannot build the primitive compiler"; exit 99; }
+        PRIMITIVE=$(sh "$T_ROOT/platform/vdk/seed/build.sh" release "$T_DIR/build") || { echo "FAIL $T_LAYER: cannot build the primitive compiler"; exit 99; }
     fi
     if [ -z "${VMTOOL:-}" ]; then
         VMTOOL=$(PRIMITIVE=$PRIMITIVE sh "$T_ENGINE/build.sh" "$T_DIR/build") || { echo "FAIL $T_LAYER: cannot build vmtool"; exit 99; }

@@ -30,7 +30,7 @@
 
 | Tool | Input to output | Producer or owner | Status |
 | :--- | :--- | :--- | :-: |
-| assembler | `.vasm` text to `.vmar` | `vetra/engines/interpreter/tools/assemble.sh` (awk plus `sha256sum`) | IMPLEMENTED |
+| assembler | `.vasm` text to `.vmar` | `vetra/platform/vvm/interpreter/tools/assemble.sh` (awk plus `sha256sum`) | IMPLEMENTED |
 | image writer (library) | in-memory module to `.vmar` | `src/container.vtra` (reader, writer, seal) | IMPLEMENTED |
 | disassembler | `.vmar` to a listing in the `.vasm` form | `vmtool dis`, `src/disasm.vtra` | IMPLEMENTED |
 | `canon` | `.vmar` to canonical `.vmar` | `vmtool canon` | IMPLEMENTED |
@@ -80,7 +80,7 @@ The attribute overrides and the `.corrupt` directive exist so that a test author
 
 ## 2.3 Two independent writers
 
-The image writer exists twice: in Vetra (`src/container.vtra`) and in awk (`tools/assemble.awk`). The test layer `container` of `tests/interpreter` requires both to produce byte-identical files. This is the platform's pattern for "one table per fact, two implementations": an independent oracle guards against a shared misconception.
+The image writer exists twice: in Vetra (`src/container.vtra`) and in awk (`tools/assemble.awk`). The test layer `container` of `tests/platform/vvm/interpreter` requires both to produce byte-identical files. This is the platform's pattern for "one table per fact, two implementations": an independent oracle guards against a shared misconception.
 
 ## 2.4 What the assembler does not do
 
@@ -257,7 +257,7 @@ DOCUMENTED, not built. The implemented compilers need no linker: the primitive a
 
 Every writer must satisfy the reproducibility contract: no timestamps in any format; ELF `NT_GNU_BUILD_ID` = SHA-256 (truncated to 20 bytes) of the output excluding the note; Mach-O `LC_UUID` = first 16 bytes of SHA-256 of `__TEXT`; PE `TimeDateStamp` derived from the hash with the reproducible-debug-directory entry.
 
-Seed level (implemented): the primitive and bootstrap compilers write exactly one container, a static Linux ELF64 with a 176-byte header (program headers included), a 93-byte runtime prelude, and a second `PT_LOAD` for `.bss` that is always present; Windows PE32+ and macOS Mach-O seed output are "planned for later, not implemented" (primitive README). The layout is specified in `vetra/bootstrap/spec/primitive_code_layout.md`.
+Seed level (implemented): the primitive and bootstrap compilers write exactly one container, a static Linux ELF64 with a 176-byte header (program headers included), a 93-byte runtime prelude, and a second `PT_LOAD` for `.bss` that is always present; Windows PE32+ and macOS Mach-O seed output are "planned for later, not implemented" (primitive README). The layout is specified in `vetra/platform/vdk/compiler/spec/primitive_code_layout.md`.
 
 ---
 
@@ -344,16 +344,16 @@ The package manager defines source-level packages; mapping a package to one or m
 
 | Tool | Test layer | Location |
 | :--- | :--- | :--- |
-| assembler and writer | `container` (both writers byte equal), `tables` (generated tables equal their sources) | `vetra/tests/interpreter` |
-| disassembler | `tests/primitive/disasm` for native code listings; interpreter listing tests | |
+| assembler and writer | `container` (both writers byte equal), `tables` (generated tables equal their sources) | `vetra/tests/platform/vvm/interpreter` |
+| disassembler | `tests/platform/vdk/seed/disasm` for native code listings; interpreter listing tests | |
 | `canon`, `rehash` | `container` (canonical file is a fixed point; sealed edited file verifies) | |
 | `verify` and `fuzz` | `verifier` (149 reject cases by the VVM set), `fuzz` | |
 | digests | known-answer tests with `sha256sum` and a CRC-32C oracle | |
 | linker, writers | none yet | `tests/backends` planned per target |
-| sealing (attestation) | `tests/bootstrap_compiler/gate`, `chain` | |
+| sealing (attestation) | `tests/platform/vdk/compiler/gate`, `chain` | |
 | VBF reader, writer, verifier; seal container parser; VC parser | fuzz and reject corpora, known-answer vectors, positive and negative tests | design: [`../vbf/20-conformance-and-test-plan.md`](../vbf/20-conformance-and-test-plan.md), [`../seal/10-conformance-failure-modes-and-pending.md`](../seal/10-conformance-failure-modes-and-pending.md) Section 4, [`../seal/21-vc-conformance-and-pending.md`](../seal/21-vc-conformance-and-pending.md), [`../dcvbf/15-conformance-tests.md`](../dcvbf/15-conformance-tests.md); fuzz targets are listed in file 8 Section 8.1 |
 
-The interpreter suite protocol (`tests/interpreter/FORMAT.md`, `run.sh [layer...]`) is described in the VVM set's conformance file ([`../vvm/13-conformance-and-testing.md`](../vvm/13-conformance-and-testing.md) Section 4).
+The interpreter suite protocol (`tests/platform/vvm/interpreter/FORMAT.md`, `run.sh [layer...]`) is described in the VVM set's conformance file ([`../vvm/13-conformance-and-testing.md`](../vvm/13-conformance-and-testing.md) Section 4).
 
 ---
 

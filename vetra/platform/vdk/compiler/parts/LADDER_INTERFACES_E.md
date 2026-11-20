@@ -65,7 +65,7 @@ The rules `lad.noop`, `lad.forward`, `lad.style`, `lad.owner`, `lad.test`, `lad.
 
 ## 9. Tests
 
-Layer `ladder_intrinsics` (`tests/bootstrap_compiler/ladder_intrinsics/`): rows against GNU as, the generator's tamper tests, a real process test for every system call and atomic claim (`clock_gettime` against `date`, `getrandom`, a futex wake and wait pair, threads made by `clone` hammering every atomic width), and its `selftest.sh`. The corpus `ladder_levels/cases/` gains the categories listed in `ladder_levels/FORMAT.md` section 11 (all `lang=3`); `ladder_levels/unchanged_three.sh` is the baseline of `lad.e.pin`. The layers `frontend`, `ladder_memory_front` and `ladder_sum_front` list `intrinsic_expressions` among their parts; the interpreter's `frontend_order.txt` lists it too (its back end needs no stub: the front end part has no back end call).
+Layer `ladder_intrinsics` (`tests/platform/vdk/compiler/ladder_intrinsics/`): rows against GNU as, the generator's tamper tests, a real process test for every system call and atomic claim (`clock_gettime` against `date`, `getrandom`, a futex wake and wait pair, threads made by `clone` hammering every atomic width), and its `selftest.sh`. The corpus `ladder_levels/cases/` gains the categories listed in `ladder_levels/FORMAT.md` section 11 (all `lang=3`); `ladder_levels/unchanged_three.sh` is the baseline of `lad.e.pin`. The layers `frontend`, `ladder_memory_front` and `ladder_sum_front` list `intrinsic_expressions` among their parts; the interpreter's `frontend_order.txt` lists it too (its back end needs no stub: the front end part has no back end call).
 
 ## 10. Additions made while the rung was built
 
@@ -73,10 +73,10 @@ Edits to the tests of earlier levels that the new top level made necessary (noth
 
 | File | Edit | Reason |
 | :--- | :--- | :--- |
-| `tests/bootstrap_compiler/ladder_options/run.sh`, `selftest.sh` | the "next unavailable level" is 4: `--lang 4`, `$lang: 4;`; `--feat F4.01` is the unknown family; `F3.00` and `F3.08` are usage errors, `F3.01` .. `F3.07` and the seven names are accepted | `LV_MAX` is 3 and the third series exists |
+| `tests/platform/vdk/compiler/ladder_options/run.sh`, `selftest.sh` | the "next unavailable level" is 4: `--lang 4`, `$lang: 4;`; `--feat F4.01` is the unknown family; `F3.00` and `F3.08` are usage errors, `F3.01` .. `F3.07` and the seven names are accepted | `LV_MAX` is 3 and the third series exists |
 | `ladder_levels/cases/level/reject_pragma_level_not_available`, `level_selection_two/reject_pragma_*_is_not_available*` | `$lang: 4;` (the two cases of level_selection_two are renamed `..._four_...`) | the same |
-| `tests/bootstrap_compiler/frontend/run.sh`, `ladder_memory_front/run.sh` | `intrinsic_expressions` is listed after `sum_declarations` in the part lists | the hooks of the expression parser call into it (the part has no back end call, so no stub is needed) |
-| `engines/interpreter/src/frontend_order.txt` | `intrinsic_expressions` is listed | the same; the interpreter compiles level 0 programs, where every hook answers "not mine" |
+| `tests/platform/vdk/compiler/frontend/run.sh`, `ladder_memory_front/run.sh` | `intrinsic_expressions` is listed after `sum_declarations` in the part lists | the hooks of the expression parser call into it (the part has no back end call, so no stub is needed) |
+| `platform/vvm/interpreter/frontend_order.txt` | `intrinsic_expressions` is listed | the same; the interpreter compiles level 0 programs, where every hook answers "not mine" |
 | `tests/tools/compiler_requests.table` | a fourth field `resolved: <feature id>` on the rows this level provides | the queue of requests |
 
 The program of a case that now compiles differently at `--lang 3` (a unit pragma that no longer exceeds the root, `$std` as a root name, `&x` of a narrow local) is listed in `cases/level_two_unchanged_at_level_three/allow.list`.

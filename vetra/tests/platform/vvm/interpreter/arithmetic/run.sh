@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/interpreter/arithmetic/run.sh : layer "arithmetic" = for every generated <op>_<set>.vasm: assemble, verify, run, compare the 8-byte results with the
+# tests/platform/vvm/interpreter/arithmetic/run.sh : layer "arithmetic" = for every generated <op>_<set>.vasm: assemble, verify, run, compare the 8-byte results with the
 # expectation computed by u64.awk (see gen.awk). ARITHMETIC_REGEN_CHECK=1 regenerates the corpus into a temp directory and compares it with the committed files.
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"

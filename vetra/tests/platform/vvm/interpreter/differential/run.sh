@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/interpreter/differential/run.sh : layer "differential" = the bytecode compiler and the machine against the primitive compiler (see FORMAT.md).
+# tests/platform/vvm/interpreter/differential/run.sh : layer "differential" = the bytecode compiler and the machine against the primitive compiler (see FORMAT.md).
 # Every runnable program of the primitive corpora runs natively and on the machine; stdout, stderr, exit status and left-behind files must be
 # identical. Every program of the diagnostic corpora is compiled by both compilers; exit status and diagnostics must be identical.
 # Environment: QUICK=1 runs a deterministic subset (about one fifth); DIFF_VM_TIMEOUT, DIFF_NATIVE_TIMEOUT (seconds).
@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../compare.sh"
 t_init differential
 D=$T_DIR
-P=${PRIMITIVE_CORPUS:-$(cd "$HERE/../../primitive" && pwd)}
+P=${PRIMITIVE_CORPUS:-$(cd "$HERE/../../../vdk/seed" && pwd)}
 QUICK=${QUICK:-}
 # want <section>: 1 when the section is selected (DIFF_ONLY is a blank separated list of end_to_end disasm codegen arith selfhost parity; empty = all)
 want() { [ -z "${DIFF_ONLY:-}" ] || case " $DIFF_ONLY " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }

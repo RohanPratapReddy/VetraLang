@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard and strict snake_case ([`../../conventions/naming-and-identifiers.md`](../../conventions/naming-and-identifiers.md)); the engine-only `__xxx__` tokens never appear in user code ([`../../conventions/dunder-variables-and-special-identifiers.md`](../../conventions/dunder-variables-and-special-identifiers.md)). Foreign-language material (pdb, ipdb, icecream, rich, PySnooper, debugpy, pudb, gdb, lldb) appears only as prose and tables, never as code fences.
 - **NOTE (execution classes)**: every API is `COMPUTE` (inline, never parks) or `ASYNC` (returns `$handle[T]`) as labelled; this library adds **no** `SYNC-GATE`. The only gates reached through it are the engine's (trap top half, patch commit, constant-time zeroisation of redacted values; engine 24.4).
 - **NOTE (errors)**: library failures are values of `DebugLibError` (band `E14570..E14589`, 18 variants, [Section 14](#14-error-enum-debugliberror-e14570e14587)); engine failures keep `DebugError` (`ERR_DEBUG_*`, `E9400..E9418`) and are reused unchanged.
-- **NOTE (what is built)**: no part of `$std::debug` is built. What exists in the repository is the **interpreter debugger monitor** (`vmtool debug`, `vetra/engines/interpreter`): command-driven stepping, breakpoints, a register watch, backtrace, and **reverse execution by restart-and-replay**. Section 17 states precisely what it does and does not implement; everything else here is design.
+- **NOTE (what is built)**: no part of `$std::debug` is built. What exists in the repository is the **interpreter debugger monitor** (`vmtool debug`, `vetra/platform/vvm/interpreter`): command-driven stepping, breakpoints, a register watch, backtrace, and **reverse execution by restart-and-replay**. Section 17 states precisely what it does and does not implement; everything else here is design.
 - **NOTE (survey source)**: the library was designed against a saved LLM survey of Python debugging tools (`.dmp/.oth/pylib.pdf`), checked critically on a host with Python 3.14.4 using only the standard library plus the `rich` package that happened to be present; nothing was installed. Section 1.4 lists the errors and omissions found.
 
 ## Table of Contents
@@ -886,7 +886,7 @@ Execution classes: `COMPUTE` for rendering, filtering, redaction, `debug_assert_
 | :--- | :--- | :--- |
 | `$std::debug` library (`show`, `inspect`, tracer, agent, crash handler, redactor) | none | **design only**; no `debug.vtra`, no CLI front end for it |
 | Debug engine (`vetra debug`, `DebugSession`, DAP, TTD ring, `.vdump`) | none | **design only** (engine document) |
-| **Interpreter debugger monitor** `vmtool debug` | `vetra/engines/interpreter/src/monitor.vtra` (1 217 lines, Vetra), spec `vetra/engines/interpreter/spec/debugger.md`, tests `vetra/tests/interpreter/debugger/` (scripted sessions, `FORMAT.md`) | **implemented** for the VVM interpreter machine |
+| **Interpreter debugger monitor** `vmtool debug` | `vetra/platform/vvm/interpreter/monitor.vtra` (1 217 lines, Vetra), spec `vetra/platform/vvm/interpreter/spec/debugger.md`, tests `vetra/tests/platform/vvm/interpreter/debugger/` (scripted sessions, `FORMAT.md`) | **implemented** for the VVM interpreter machine |
 | Step hook in the machine | `vm_step`; `vm_poll` at every function entry (`SAFEPOINT`) and loop head (`OSR_ENTRY`); a pending flag ends the run loop with `RS_PAUSED` and the machine stays resumable | **implemented** |
 
 ## 17.2 What the interpreter monitor implements (precise)
@@ -990,7 +990,7 @@ $bench: "snoop_line_probe_append"(iterations: 1_000_000, warmup: 10_000) { trace
 $bench: "pformat_1k_field_struct"(samples: 100, iterations: 1) { black_box(pformat(&wide_struct(1000), PrettyConfig::default())); }
 ```
 
-Required matrix: every sink (stderr, file, ring, JSON Lines, Chrome trace, TTD annotation) x every redaction rule kind (type, name, value, region); engine transcript tests for the interpreter monitor stay in `vetra/tests/interpreter/debugger` and are not replaced. Required negative tests: `breakpoint()` without terminal under `VETRA_BREAKPOINT` unset does not block (`E14585` once); a trace filter with a syntax error is `E14571`; two incompatible sessions give `E14572`; a failing `Debug` implementation renders `<debug failed: E14586>` without panicking the program; `wait_for_client` timeout returns `E14582` and the program continues; a `$release` build with `listen` and no feature gives `E14581`.
+Required matrix: every sink (stderr, file, ring, JSON Lines, Chrome trace, TTD annotation) x every redaction rule kind (type, name, value, region); engine transcript tests for the interpreter monitor stay in `vetra/tests/platform/vvm/interpreter/debugger` and are not replaced. Required negative tests: `breakpoint()` without terminal under `VETRA_BREAKPOINT` unset does not block (`E14585` once); a trace filter with a syntax error is `E14571`; two incompatible sessions give `E14572`; a failing `Debug` implementation renders `<debug failed: E14586>` without panicking the program; `wait_for_client` timeout returns `E14582` and the program continues; a `$release` build with `listen` and no feature gives `E14581`.
 
 ---
 

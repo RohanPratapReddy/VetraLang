@@ -1,6 +1,6 @@
 # ladder_generics: the layer of language level 7 (generics)
 
-`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `bootstrap/spec/level_seven_generics.md`, contract `bootstrap/src/compiler/LADDER_INTERFACES_I.md`. There are no byte rows at this level (generics add no instruction): every expectation is a hand value, an exact diagnostic text or a hand written twin program.
+`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_seven_generics.md`, contract `platform/vdk/compiler/parts/LADDER_INTERFACES_I.md`. There are no byte rows at this level (generics add no instruction): every expectation is a hand value, an exact diagnostic text or a hand written twin program.
 
 | Group | What it proves |
 | :--- | :--- |

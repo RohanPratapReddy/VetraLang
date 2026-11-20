@@ -1,11 +1,11 @@
 # =============================================================================
-# drv.asm : private test driver for symbols.inc / emitter.inc (layers tests/primitive/symtab and tests/primitive/bytes).
+# drv.asm : private test driver for symbols.inc / emitter.inc (layers tests/platform/vdk/seed/symtab and tests/platform/vdk/seed/bytes).
 # Independent of the other modules: it supplies stub prim_fatal / prim_fail_region (same output contract as diagnostics.inc:
 # "[ERR_BOOT_00n] <message>\n" on fd 2, exit 1) and its own scratch memory.  Usage:  drv <scenario>
 #   selftest      run prim_selftest_main (the in-binary prim_st_emit; needs -defsym SELFTEST=1)
 #   code-full | code-full-straddle | fix-full | sym-full | sym-exact | patch-overflow | patch-bad-site |
 #   unresolved-fn | unresolved-main | frame-big | field-big | spill-bad | dump
-# Build: as --64 -defsym DEBUG=1 [-defsym SELFTEST=1] -I <primitive>/src -I <this dir> -I <tests/primitive/bytes> drv.asm
+# Build: as --64 -defsym DEBUG=1 [-defsym SELFTEST=1] -I <primitive>/src -I <this dir> -I <tests/platform/vdk/seed/bytes> drv.asm
 # =============================================================================
 .intel_syntax noprefix
 .include "definitions.inc"

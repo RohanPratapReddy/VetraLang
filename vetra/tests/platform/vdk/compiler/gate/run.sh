@@ -1,12 +1,12 @@
 #!/bin/sh
-# tests/bootstrap_compiler/gate/run.sh : layer "gate" = the SHA-256 / comparison / reproducibility-gate programs of
-# bootstrap/gate and bootstrap/src/verify_reproducibility.vtra, built by the primitive compiler only.
+# tests/platform/vdk/compiler/gate/run.sh : layer "gate" = the SHA-256 / comparison / reproducibility-gate programs of
+# platform/vdk/gate and platform/vdk/compiler/unit/verify_reproducibility.vtra, built by the primitive compiler only.
 # Oracles independent of the code under test: NIST FIPS 180-4 known answers (constants below), coreutils sha256sum and cmp.
 # Environment: PRIMITIVE = path of the primitive compiler release binary (built when unset), TMPDIR = scratch root.
 # Output: one "FAIL gate/<name>: <detail>" line per failure; exit 0 only if every check passed.
 # GATE_BIG_MB (default 100) sets the size of the large-file check.
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 PASS=0
 FAIL=0
 pass() { PASS=$((PASS + 1)); [ -n "${T_VERBOSE:-}" ] && echo "PASS gate/$1"; return 0; }
@@ -21,10 +21,10 @@ export TMPDIR
 LC_ALL=C; export LC_ALL
 
 if [ -z "${PRIMITIVE:-}" ]; then
-    PRIMITIVE=$(sh "$ROOT/bootstrap/primitive/build.sh" release "$D/primcc") || { echo "FAIL gate/build: primitive compiler build failed"; exit 1; }
+    PRIMITIVE=$(sh "$ROOT/platform/vdk/seed/build.sh" release "$D/primcc") || { echo "FAIL gate/build: primitive compiler build failed"; exit 1; }
 fi
 mkdir -p "$D/bin"
-if ! sh "$ROOT/bootstrap/gate/build_gate.sh" "$PRIMITIVE" "$D/bin" >"$D/build.log" 2>&1; then
+if ! sh "$ROOT/platform/vdk/gate/build_gate.sh" "$PRIMITIVE" "$D/bin" >"$D/build.log" 2>&1; then
     echo "FAIL gate/build: build_gate.sh failed: $(head -c 300 "$D/build.log" | tr '\n' '|')"
     exit 1
 fi

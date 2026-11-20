@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_secrets/run.sh : layer "ladder_secrets" = language level 4 (constant time and secrets, rung A1b of the compiler ladder). Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_secrets/run.sh : layer "ladder_secrets" = language level 4 (constant time and secrets, rung A1b of the compiler ladder). Format: FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, TMPDIR, QUICK=1 (fewer baseline cases).
 # Groups (every expectation comes from GNU as, objdump, hand values or shell arithmetic, never from the compiler under test):
 #   row/<id>           the row of ladder_templates_f.table == its text assembled by as (the whole text, ; as separator)
@@ -11,17 +11,17 @@
 #   unchanged/<case>   the baseline lad.f.pin: sampled cases of levels 1 to 3 compile to the same bytes at their level and at --lang 4 (unchanged_four.sh)
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
 t_init ladder_secrets
 REF=$PRIMITIVE
-TABLE=${SECRET_TABLE:-$ROOT/bootstrap/spec/ladder_templates_f.table}
-TOOLS=$ROOT/bootstrap/tools
+TABLE=${SECRET_TABLE:-$ROOT/platform/vdk/compiler/spec/ladder_templates_f.table}
+TOOLS=$ROOT/platform/vdk/tools
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi

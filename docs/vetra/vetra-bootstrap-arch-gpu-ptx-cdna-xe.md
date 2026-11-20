@@ -627,7 +627,7 @@ $fn:"launch_async"(GpuQueue q, KernelHandle k, LaunchDims dims) -> $handle[Resul
 }
 ```
 
-> **PENDING CONVENTION (R2-I1-02)**: `GpuQueue`, `KernelHandle`, `LaunchDims`, `LaunchCheck`, `GpuError` and `$handle::ready(...)` are illustrative names for the GPU offload runtime (owned by `engines/execution` and `$std::systems`); no spec defines them yet. Proposed: `$std::gpu` namespace with those types and a `GpuError` enum banded inside the accelerator slice `E9200`–`E9899` (toolchain/accelerator runtime).
+> **PENDING CONVENTION (R2-I1-02)**: `GpuQueue`, `KernelHandle`, `LaunchDims`, `LaunchCheck`, `GpuError` and `$handle::ready(...)` are illustrative names for the GPU offload runtime (owned by `platform/vvm/executor` and `$std::systems`); no spec defines them yet. Proposed: `$std::gpu` namespace with those types and a `GpuError` enum banded inside the accelerator slice `E9200`–`E9899` (toolchain/accelerator runtime).
 
 ## 4.4 Performance-Relevant Hardware Constants
 

@@ -1,6 +1,6 @@
 # The integer-profile machine and vmtool
 
-`src/machine_*.vtra` implement fetch, decode, the opcode decision tree (`src/dispatch_tree.vtra`, generated: a balanced tree of `$if` over the opcode byte in groups of at most eight, because the primitive level has neither `switch` nor function pointers) and one handler function `vh_<mnemonic>` per integer-profile opcode. `vm_step` executes exactly one instruction (the step hook: a monitor can call it repeatedly); `vm_run` loops it; with `trace` set, `vm_trace` writes `trace step=<n> fn=<id> pc=<word> op=<MNEMONIC> a=.. b=.. c=.. x1=.. x2=..` to descriptor 2 before each instruction (`--trace`, `--trace-limit N`). Semantics of opcodes, frames, calls, memory, natives and traps: `instruction_set.md`.
+`machine_*.vtra` implement fetch, decode, the opcode decision tree (`dispatch_tree.vtra`, generated: a balanced tree of `$if` over the opcode byte in groups of at most eight, because the primitive level has neither `switch` nor function pointers) and one handler function `vh_<mnemonic>` per integer-profile opcode. `vm_step` executes exactly one instruction (the step hook: a monitor can call it repeatedly); `vm_run` loops it; with `trace` set, `vm_trace` writes `trace step=<n> fn=<id> pc=<word> op=<MNEMONIC> a=.. b=.. c=.. x1=.. x2=..` to descriptor 2 before each instruction (`--trace`, `--trace-limit N`). Semantics of opcodes, frames, calls, memory, natives and traps: `instruction_set.md`.
 
 ## vmtool
 
@@ -18,4 +18,4 @@ The guest receives `(argc, argv)` in `v0`, `v1` when the entry function takes th
 
 ## Build
 
-`sh build.sh [outdir]` regenerates the tables, amalgamates `src/*.vtra` in `src/order.txt` order with `bootstrap/tools/amalgam.sh` (constants: `src/constants.tbl` plus the generated `opcodes.tbl` and `messages.tbl`) into `unit/vmtool.vtra`, appends `unit/entry.vtra` (the shared amalgam tool only accepts prefixed names in a part, so the one-line `main` lives there) and compiles with the primitive compiler (`--arena-mb 48`). `--check` verifies everything generated is current; `--budget` prints the symbol budget (about 1185 of 32768 live symbols).
+`sh build.sh [outdir]` regenerates the tables, amalgamates `*.vtra` in `order.txt` order with `platform/vdk/tools/amalgam.sh` (constants: `constants.tbl` plus the generated `opcodes.tbl` and `messages.tbl`) into `unit/vmtool.vtra`, appends `unit/entry.vtra` (the shared amalgam tool only accepts prefixed names in a part, so the one-line `main` lives there) and compiles with the primitive compiler (`--arena-mb 48`). `--check` verifies everything generated is current; `--budget` prints the symbol budget (about 1185 of 32768 live symbols).

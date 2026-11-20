@@ -1,10 +1,10 @@
-# tests/primitive/scale : the compiler stress ladder
+# tests/platform/vdk/seed/scale : the compiler stress ladder
 
 Large generated Vetra-0 programs, compiled at every arena size, run, and compared with an independent model of the documented limits.
 Nothing large is committed: `gen_ladder.awk` writes every program into a private temp dir. Only POSIX sh, awk, coreutils and
 `/usr/bin/time` (with a `/proc` sampling fallback) are used. `RESULTS.md` holds one recorded measurement run.
 
-`sh tests/primitive/run.sh scale` (or `sh tests/primitive/scale/run.sh` with `PRIMITIVE`, `PRIMITIVE_DEBUG`, `PRIMITIVE_SELFTEST` set).
+`sh tests/platform/vdk/seed/run.sh scale` (or `sh tests/platform/vdk/seed/scale/run.sh` with `PRIMITIVE`, `PRIMITIVE_DEBUG`, `PRIMITIVE_SELFTEST` set).
 Default runtime is under 2 minutes; `SCALE_FULL=1` adds the 120,000- and 240,000-line programs, more seeds and every boundary at every
 arena size (about 3 minutes). `SCALE_TABLE=file` and `SCALE_BOUNDS=file` write the measurement rows (markdown) that `RESULTS.md` was
 built from. `SCALE_SKIP="group ..."` skips groups.

@@ -1,4 +1,4 @@
-# tests/primitive/end_to_end : end-to-end run tests 
+# tests/platform/vdk/seed/end_to_end : end-to-end run tests 
 
 Each case `<name>` is a self-contained Vetra-0 program plus its expectation:
 

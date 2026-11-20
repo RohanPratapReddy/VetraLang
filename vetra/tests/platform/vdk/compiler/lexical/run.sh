@@ -1,13 +1,13 @@
 #!/bin/sh
-# tests/bootstrap_compiler/lexical/run.sh : the lexical layer. A CANDIDATE compiler's token dump (--dump-tokens) is compared with
-# the lexer goldens of the primitive compiler, which are reused in place (tests/primitive/lex, never copied). Format: FORMAT.md.
+# tests/platform/vdk/compiler/lexical/run.sh : the lexical layer. A CANDIDATE compiler's token dump (--dump-tokens) is compared with
+# the lexer goldens of the primitive compiler, which are reused in place (tests/platform/vdk/seed/lex, never copied). Format: FORMAT.md.
 # Environment: CANDIDATE (default: the debug primitive compiler, built on demand), QUICK=1 (every fourth case), TMPDIR.
 # Per case NAME: NAME.tok (expected stdout, exit 0, empty stderr) or NAME.err (expected stderr line, exit 1); NAME.flags extra
 # options. Every accepted case is run twice and must give identical output. POSIX sh + coreutils + awk only.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-LEX=$(cd "$HERE/../../primitive/lex" && pwd)
-PRIM=$(cd "$HERE/../../primitive" && pwd)
+LEX=$(cd "$HERE/../../seed/lex" && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
 : "${PRIMITIVE:=unused}" "${PRIMITIVE_SELFTEST:=unused}"
 export PRIMITIVE PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"

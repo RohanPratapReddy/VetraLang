@@ -121,3 +121,23 @@ The `HybridStore` pattern (`char_to_id` / `id_to_char` + contiguous `uint8`/`uin
 | `$decimal($_esize, $_msize)` | `sign` bitvector + nibble-packed `exp` and `mantissa` (2 nibbles per byte), trailing zero nibbles elided | Nibble-wise sign/exponent compare without widening | Allocated by active nibble count; stretches up to `$_esize`/`$_msize` |
 | `str16` / `str32` | `char8` tokens until a wider scalar is stored, then `uint16`/`uint32`; Wavelet Tree / FM-Index for large read-mostly data | Same as `str` row of §5 | Empty never allocates; owned growth doubles from `16` bytes |
 | `$stack[T]` | Contiguous slab (`capacity` slots); cold bottom pages may go to `$tier4_zram`/`$tier3_cxl` under `__stackpointer__` | Top-of-stack stays resident; cold pages fault on deep `pop` | `capacity == 0` until first push; `max(capacity * 2, top + additional)` growth |
+
+
+---
+
+## 9. Full Specification and Reconciled Numbers (add-only, 2026-11-20)
+
+> **Decision (owner)**: the compression engine lives in the VVM package as `platform/vvm/compression`; the engine `engines/vmem_succinct_store` becomes a part of it; `std/core/compress` stays the user-level library on top. The complete specification is [`../platform/vvm/16-compression-engine-scope-and-layering.md`](../platform/vvm/16-compression-engine-scope-and-layering.md) to [`24-compression-gap-list.md`](../platform/vvm/24-compression-gap-list.md); this note stays the architectural summary and the source of Sections 5, 6 and 8 (dtype and container rows), which the specification keeps and extends ([`../platform/vvm/18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) Sections 6 and 7).
+
+| Statement of this note | Reconciled value (specification) |
+| :--- | :--- |
+| the prototype "compresses" text by frequency rank | the prototype stores each rank id in **one byte**: `225000` bytes in, `225000` bytes out (`100.0 percent`, MEASURED); the ranked alphabet is a packing and scan property; tight `rank_pack` of the same corpus (`29` distinct bytes, `5` bits) is `140625` bytes (`62.5 percent`, COMPUTED); order-zero entropy is `4.44` bits per byte (`55.5 percent`) |
+| nibble packing for `<= 16` symbols, `uint8` for `<= 256`, `uint16` for `<= 65536` | the aligned modes of `rank_pack` (`4`, `8`, `16` bits) plus a tight mode of any width `1 .. 16`; units of `1`, `2` and `4` bytes; `rank_pack` of [`../platform/vvm/17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md) Section 4.3 |
+| `hybrid_store_search_parallel` (OpenMP) | not present in the prototype file; the chunk-and-overlap contract is normative in [`../platform/vvm/21-compression-vmem-integration.md`](../platform/vvm/21-compression-vmem-integration.md) Section 6 |
+| `$tier4_zram` (Section 2, row 4) holds cold LZ4 or Zstd pages | realised as level `cl_packed`; the scan-capable forms of this note are level `cl_scan`; the swapped form is `cl_swapped` ([`../platform/vvm/21-compression-vmem-integration.md`](../platform/vvm/21-compression-vmem-integration.md) Section 2) |
+| `15 to 30 percent of raw` for token arrays (source comparison table) | ESTIMATE only; needs word tokens or entropy coding; no measurement exists |
+| `Codec[T]` with `encode_val` and `decode_val` (Section 5) | the codec catalog and frame of document 17; the selection policy of document 18 Section 5 |
+| `$secret` exclusion (header note, Section 7 rule 5) | unchanged; enforced by the engine with `ERR_VMEM_POLICY_VIOLATION` (`E8345`) |
+| the prototype's bugs (uninitialised `char_to_id` for absent bytes, wrapping bounds test, `NUL` terminated results, unvalidated mapped ids) | corrected in the contract; list in [`../platform/vvm/23-compression-prototype-port-and-module-parts.md`](../platform/vvm/23-compression-prototype-port-and-module-parts.md) Section 2 |
+
+Error codes: the built engine's local values `14400 .. 14404` and `14499` collide with a registered band and are replaced by the proposed band `E8380..E8399` (**PENDING owner confirmation**, [`../platform/vvm/22-compression-determinism-errors-performance-and-tests.md`](../platform/vvm/22-compression-determinism-errors-performance-and-tests.md) Section 3).

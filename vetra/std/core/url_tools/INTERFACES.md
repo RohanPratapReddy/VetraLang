@@ -1,6 +1,6 @@
 # url_tools module: interfaces and conventions
 
-Facade `../url_tools.vtra`, parts `errors`, `parse`, `quote`, `request`, `robots`, `mime`, `handlers`. Import `$import: $sc::url_tools;` (compile with `--root sc=<vetra>/std/core --root sn=<vetra>/std/net --root cr=<vetra>/std/crypto --root bt=<vetra>/bootstrap/lib`). Language level 1. Names are `ut_*`, `ERR_URL_*`, `UT_*`.
+Facade `../url_tools.vtra`, parts `errors`, `parse`, `quote`, `request`, `robots`, `mime`, `handlers`. Import `$import: $sc::url_tools;` (compile with `--root sc=<vetra>/std/core --root sn=<vetra>/std/net --root cr=<vetra>/std/crypto --root bt=<vetra>/platform/vdk/lib`). Language level 1. Names are `ut_*`, `ERR_URL_*`, `UT_*`.
 
 | Final spelling in the document | Spelling here | Removal condition |
 | :--- | :--- | :--- |

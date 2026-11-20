@@ -1,5 +1,5 @@
 $lang: 7;
-# rules.vtra : the version and compatibility rules of VBF (docs/platform/vbf/12) as pure decisions over the header fields.
+# rules.vtra : (revision 2.2 reader: minor 2, required bits 0 to 17 known, kinds 13 to 16, 31, 36, 37, 39 to 41, 60 to 64 known) the version and compatibility rules of VBF (docs/platform/vbf/12) as pure decisions over the header fields.
 #
 #   VBF_FORMAT_MAJOR, VBF_FORMAT_MINOR, VBF_KNOWN_REQUIRED (bits 0 to 15)
 #   vbf_version_accept(uint64 major, uint64 minor, uint64 req, uint64 opt) -> Result[uint64, int64]
@@ -12,20 +12,21 @@ $lang: 7;
 $import: ./result;
 
 $const: uint64 VBF_FORMAT_MAJOR <- 2;
-$const: uint64 VBF_FORMAT_MINOR <- 0;
-$const: uint64 VBF_KNOWN_REQUIRED <- 65535;
+$const: uint64 VBF_FORMAT_MINOR <- 2;
+$const: uint64 VBF_KNOWN_REQUIRED <- 262143;
 
 $fn:"vbf_version_accept"(uint64 major, uint64 minor, uint64 req, uint64 opt) -> Result[uint64, int64] {
     $if (major != VBF_FORMAT_MAJOR) { $ret Result[uint64, int64]::Err(103); }
-    $if ((req >&s 16) != 0) { $ret Result[uint64, int64]::Err(105); }
+    $if ((req >&s 18) != 0) { $ret Result[uint64, int64]::Err(105); }
     $ret Result[uint64, int64]::Ok(minor);
 }
 
 $fn:"vbf_version_section"(uint64 kind, bool optional) -> Result[bool, int64] {
     $if (kind >= 32768) { $ret Result[bool, int64]::Ok(false); }
     $if (kind == 33) { $ret Result[bool, int64]::Err(108); }
-    $if (kind >= 1 && kind <= 12) { $ret Result[bool, int64]::Ok(true); }
-    $if (kind >= 48 && kind <= 59) { $ret Result[bool, int64]::Ok(true); }
+    $if (kind >= 1 && kind <= 16) { $ret Result[bool, int64]::Ok(true); }
+    $if (kind == 31 || kind == 36 || kind == 37 || kind == 39 || kind == 40 || kind == 41) { $ret Result[bool, int64]::Ok(true); }
+    $if (kind >= 48 && kind <= 64) { $ret Result[bool, int64]::Ok(true); }
     $if (optional) { $ret Result[bool, int64]::Ok(false); }
     $ret Result[bool, int64]::Err(108);
 }

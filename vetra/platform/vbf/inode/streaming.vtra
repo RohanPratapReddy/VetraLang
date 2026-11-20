@@ -1,0 +1,186 @@
+$lang: 1;
+# streaming.vtra : the INOD chunks of the stream form (docs/platform/vbf/26 sections 4 and 6). Chunk kind 16, first payload byte 0 = records, 1 = fix-up rows.
+#   records: ULEB first id, ULEB count, per record: kind u8, flags u8, ULEB parent + 1, ULEB subtree_end, ULEB first_child + 1, ULEB next_sibling + 1, ULEB type, def, scope, range, insn start, insn count
+#   fix-ups: ULEB n, rows (ULEB inode, ULEB field, ULEB value); fields 0 subtree_end, 1 first_child + 1, 2 next_sibling + 1, 3 clear OPEN, 4 def; the last row of a field wins
+#
+#   vbf_ino_emit(&VbfStream s, &VbfInodes t, uint64 from, uint64 to) -> int64          the records [from, to) as one chunk, right after the FREC of their function (from must equal the emitted count)
+#   vbf_ino_fixup(&VbfStream s, &[uint64] inode, &[uint64] field, &[uint64] value, uint64 n) -> int64      append a fix-up chunk and note it for the TRLR index
+#   vbf_ino_load(&VbfStreamView v, &[uint8] data, &VbfInodes t, &VbfDiag d) -> int64   rebuilds the linked form from every kind 16 chunk, applying the fix-ups in order
+#   vbf_ino_merge_chunk(&VbfStream a, &[uint8] payload, uint64 ibase, uint64 tbase, &VbfDiag d) -> int64   re-emits a chunk of the merged module with every id raised by ibase and every type by tbase;
+#       the first record of a kind module with no parent is re-parented under inode 0 of a when a already holds inodes
+#   vbf_ino_merge_close(&VbfStream a, uint64 ibase, uint64 total, uint64 last0_before, &VbfDiag d) -> int64   fix-ups of the root: subtree_end, then first_child (last0_before 0) or next_sibling of the previous last root child (a.ino_last0 read before the merge)
+
+$import: ../container;
+$import: ../stream;
+$import: ./tree;
+
+$fn:"vbf_ino_ref"(uint64 v) -> uint64 { $if (v == VBF_INO_NONE) { $ret 0; } $ret v + 1; }
+$fn:"vbf_ino_unref"(uint64 v) -> uint64 { $if (v == 0) { $ret VBF_INO_NONE; } $ret v - 1; }
+
+$fn:"vbf_ino_emit"(&VbfStream s, &VbfInodes t, uint64 from, uint64 to) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 k <- from;
+    $if (from != s.ino_n || to > t.n || to <= from) { $ret 1; }
+    vbf_strm_tmp[0] <- 0; p <- 1;
+    p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, from);
+    p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, to - from);
+    vbf_strm_tmp[p] <- t.kset as uint8; p += 1;
+    $while (k < to) {
+        vbf_strm_tmp[p] <- t.kind[k] as uint8; p += 1;
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, t.flags[k]);
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, vbf_ino_ref(t.parent[k]));
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, t.send[k]);
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, vbf_ino_ref(t.fchild[k]));
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, vbf_ino_ref(t.nsib[k]));
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, t.ty[k]);
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, t.def[k]);
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, t.scope[k]);
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, t.rng[k]);
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, t.ia[k]);
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, t.ib[k]);
+        $if (t.parent[k] == 0) { s.ino_last0 <- k + 1; }
+        k += 1;
+    }
+    $if (vbf_strm_put(s, 16, 0, vbf_strm_tmp[0:p]) != 0) { $ret 1; }
+    s.ino_n <- to;
+    $ret 0;
+}
+
+$fn:"vbf_ino_fixup"(&VbfStream s, &[uint64] inode, &[uint64] field, &[uint64] value, uint64 n) -> int64 {
+    $var: Arr[uint8:512] p; $var: uint64 q <- 1; $var: uint64 k <- 0;
+    $if (n == 0 || n > 16) { $ret 1; }
+    p[0] <- 1;
+    q <- vbf_wr_uleb(p[0:512], q, n);
+    $while (k < n) {
+        $if (inode[k] >= s.ino_n || field[k] > 4) { $ret 1; }
+        q <- vbf_wr_uleb(p[0:512], q, inode[k]); q <- vbf_wr_uleb(p[0:512], q, field[k]); q <- vbf_wr_uleb(p[0:512], q, value[k]);
+        k += 1;
+    }
+    $if (vbf_strm_put(s, 16, 0, p[0:q]) != 0) { $ret 1; }
+    k <- 0;
+    $while (k < n) { vbf_strm_fixup_note(s, inode[k], s.nchunk - 1); k += 1; }
+    $ret 0;
+}
+
+$fn:"vbf_ino_apply_fix"(&VbfInodes t, uint64 ino, uint64 field, uint64 value) {
+    $if (field == 0) { t.send[ino] <- value; }
+    $if (field == 1) { t.fchild[ino] <- vbf_ino_unref(value); }
+    $if (field == 2) { t.nsib[ino] <- vbf_ino_unref(value); }
+    $if (field == 3) { t.flags[ino] <- t.flags[ino] & 0xFE; }
+    $if (field == 4) { t.def[ino] <- value; }
+    $ret;
+}
+
+$fn:"vbf_ino_load"(&VbfStreamView v, &[uint8] data, &VbfInodes t, &VbfDiag d) -> int64 {
+    $var: VbfRd r; $var: uint64 i <- 0; $var: uint64 op <- 0; $var: uint64 first <- 0; $var: uint64 cnt <- 0; $var: uint64 k <- 0; $var: uint64 id <- 0;
+    $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 c <- 0;
+    t.n <- 0;
+    $while (i < v.nchunk) {
+        $if (v.ckind[i] == 16) {
+            vbf_rd_init(&r, data, v.cat[i], v.cat[i] + v.clen[i]);
+            op <- vbf_rd_u8(&r);
+            $if (op == 0) {
+                first <- vbf_rd_uleb(&r); cnt <- vbf_rd_uleb(&r); t.kset <- vbf_rd_u8(&r);
+                $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+                $if (first != t.n || first + cnt > VBF_INO_MAX) { $ret vbf_fail(d, "decl", "VI.01", "inode chunk ids are not contiguous or above the limit"); }
+                k <- 0;
+                $while (k < cnt) {
+                    id <- first + k;
+                    t.kind[id] <- vbf_rd_u8(&r); t.flags[id] <- vbf_rd_uleb(&r);
+                    t.parent[id] <- vbf_ino_unref(vbf_rd_uleb(&r)); t.send[id] <- vbf_rd_uleb(&r);
+                    t.fchild[id] <- vbf_ino_unref(vbf_rd_uleb(&r)); t.nsib[id] <- vbf_ino_unref(vbf_rd_uleb(&r));
+                    t.ty[id] <- vbf_rd_uleb(&r); t.def[id] <- vbf_rd_uleb(&r); t.scope[id] <- vbf_rd_uleb(&r); t.rng[id] <- vbf_rd_uleb(&r);
+                    t.ia[id] <- vbf_rd_uleb(&r); t.ib[id] <- vbf_rd_uleb(&r);
+                    $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+                    k += 1;
+                }
+                t.n <- first + cnt;
+            } $else $if (op == 1) {
+                cnt <- vbf_rd_uleb(&r);
+                k <- 0;
+                $while (k < cnt && r.err == 0) {
+                    a <- vbf_rd_uleb(&r); b <- vbf_rd_uleb(&r); c <- vbf_rd_uleb(&r);
+                    $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+                    $if (a >= t.n || b > 4) { $ret vbf_fail(d, "decl", "VI.10", "fix-up row names an inode not emitted yet or an unknown field"); }
+                    vbf_ino_apply_fix(t, a, b, c);
+                    k += 1;
+                }
+            } $else { $ret vbf_fail(d, "decl", "VI.10", "unknown INOD chunk op"); }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vbf_ino_merge_chunk"(&VbfStream a, &[uint8] payload, uint64 ibase, uint64 tbase, &VbfDiag d) -> int64 {
+    $var: VbfRd r; $var: uint64 op <- 0; $var: uint64 first <- 0; $var: uint64 cnt <- 0; $var: uint64 k <- 0; $var: uint64 p <- 0; $var: uint64 x <- 0;
+    $var: uint64 kind <- 0; $var: uint64 fl <- 0; $var: uint64 par <- 0; $var: uint64 rowa <- 0; $var: uint64 rowb <- 0; $var: uint64 rowc <- 0;
+    vbf_rd_init(&r, payload, 0, payload.len);
+    op <- vbf_rd_u8(&r);
+    $if (op == 0) {
+        vbf_strm_tmp[0] <- 0; p <- 1;
+        first <- vbf_rd_uleb(&r); cnt <- vbf_rd_uleb(&r); x <- vbf_rd_u8(&r);
+        $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, first + ibase);
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, cnt);
+        vbf_strm_tmp[p] <- x as uint8; p += 1;
+        k <- 0;
+        $while (k < cnt) {
+            kind <- vbf_rd_u8(&r); fl <- vbf_rd_uleb(&r);
+            vbf_strm_tmp[p] <- kind as uint8; p += 1; p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, fl);
+            par <- vbf_rd_uleb(&r);
+            $if (par != 0) { par <- par + ibase; } $else { $if (kind == 0 && ibase > 0) { par <- 1; } }
+            $if (par == 1) { a.ino_last0 <- first + k + ibase + 1; }
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, par);
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, vbf_rd_uleb(&r) + ibase);
+            x <- vbf_rd_uleb(&r); $if (x != 0) { x <- x + ibase; }
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, x);
+            x <- vbf_rd_uleb(&r); $if (x != 0) { x <- x + ibase; }
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, x);
+            x <- vbf_rd_uleb(&r); $if (x != 0) { x <- x + tbase; }
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, x);
+            x <- vbf_rd_uleb(&r); $if (x != 0) { x <- x + ibase; }
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, x);
+            x <- vbf_rd_uleb(&r); $if (x != 0) { x <- x + ibase; }
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, x);
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, vbf_rd_uleb(&r));
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, vbf_rd_uleb(&r));
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, vbf_rd_uleb(&r));
+            $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+            k += 1;
+        }
+        $if (vbf_strm_put(a, 16, 0, vbf_strm_tmp[0:p]) != 0) { $ret 1; }
+        a.ino_n <- first + cnt + ibase;
+        $ret 0;
+    }
+    $if (op == 1) {
+        vbf_strm_tmp[0] <- 1; p <- 1;
+        cnt <- vbf_rd_uleb(&r);
+        p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, cnt);
+        k <- 0;
+        $while (k < cnt && r.err == 0) {
+            rowa <- vbf_rd_uleb(&r); rowb <- vbf_rd_uleb(&r); rowc <- vbf_rd_uleb(&r);
+            $if (r.err != 0) { $ret vbf_rd_fail(d, &r); }
+            $if (rowb == 0 || (rowb == 4 && rowc != 0)) { rowc <- rowc + ibase; }
+            $if ((rowb == 1 || rowb == 2) && rowc != 0) { rowc <- rowc + ibase; }
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, rowa + ibase);
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, rowb);
+            p <- vbf_wr_uleb(vbf_strm_tmp[0:70000], p, rowc);
+            k += 1;
+        }
+        $if (vbf_strm_put(a, 16, 0, vbf_strm_tmp[0:p]) != 0) { $ret 1; }
+        k <- 0;
+        $ret 0;
+    }
+    $ret vbf_fail(d, "decl", "VI.10", "unknown INOD chunk op");
+}
+
+$fn:"vbf_ino_merge_close"(&VbfStream a, uint64 ibase, uint64 total, uint64 last0_before, &VbfDiag d) -> int64 {
+    $var: Arr[uint64:4] ino; $var: Arr[uint64:4] fld; $var: Arr[uint64:4] val;
+    $if (ibase == 0) { $ret 0; }
+    ino[0] <- 0; fld[0] <- 0; val[0] <- total;
+    ino[1] <- 0; fld[1] <- 1; val[1] <- ibase + 1;
+    $if (last0_before != 0) { ino[1] <- last0_before - 1; fld[1] <- 2; }
+    $if (vbf_ino_fixup(a, ino[0:4], fld[0:4], val[0:4], 2) != 0) { $ret 1; }
+    a.ino_last0 <- ibase + 1;
+    $ret 0;
+}

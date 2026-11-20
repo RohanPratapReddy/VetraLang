@@ -8,7 +8,7 @@
 # Environment: PRIMITIVE (the reference compiler; built on demand like the other layers), TMPDIR.
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
@@ -18,7 +18,7 @@ cats=$*
 [ -n "$cats" ] || cats="payload_enums sum_calls"
 W=$T_DIR/w
 mkdir -p "$W"
-"$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$W/old" --arena-mb 64 > "$W/build" 2>&1 \
+"$PRIMITIVE" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$W/old" --arena-mb 64 > "$W/build" 2>&1 \
     || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$W/build")"; t_summary; exit 1; }
 for cat in $cats; do
     for tw in "$HERE/cases/$cat"/*.twin.vtra; do

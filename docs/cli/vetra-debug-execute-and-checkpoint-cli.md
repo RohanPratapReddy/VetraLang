@@ -980,3 +980,10 @@ $test: "sealed_debug_levels" {
     assert_eq(debug_level(true, true, false, false, false), DebugLevel::Full);
 }
 ```
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE FLAGS (PENDING OWNER CONFIRMATION)
+
+Proposed flags for `vetra run` / `vetra exec`: `--devices=<target_id>[,...]` (restrict the device set), `--placement=auto|cpu|<target_id>` (static hint override), `--determinism=fast|reproducible|exact`, `--power-cap=<watts>`, `--decision-log=<path>`. Errors `E9900`..`E9928`. Semantics: [`../platform/vvm/32-unified-compute-and-memory-scheduler.md`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) and [`../platform/vvm/33-unified-compute-and-memory-command-routing.md`](../platform/vvm/33-unified-compute-and-memory-command-routing.md).

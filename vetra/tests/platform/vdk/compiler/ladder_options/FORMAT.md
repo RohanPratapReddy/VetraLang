@@ -1,6 +1,6 @@
 # ladder_options: the options and limits of the language levels
 
-`run.sh` checks the command-line side of `bootstrap/spec/language_ladder.md` (`lev.option`, `lev.feat`, `lev.effective`) and the unit count limit of `level_one_a_semantics.md` through the finished compiler (the committed unit built by the primitive compiler, or `CANDIDATE`). Cases that need program text live in `../ladder_levels/cases`; this layer holds what a case file cannot express: exit status 2, the usage text, options that are absent, options that repeat, and a 4096-unit tree.
+`run.sh` checks the command-line side of `platform/vdk/compiler/spec/language_ladder.md` (`lev.option`, `lev.feat`, `lev.effective`) and the unit count limit of `level_one_a_semantics.md` through the finished compiler (the committed unit built by the primitive compiler, or `CANDIDATE`). Cases that need program text live in `../ladder_levels/cases`; this layer holds what a case file cannot express: exit status 2, the usage text, options that are absent, options that repeat, and a 4096-unit tree.
 
 | Group | Names | Check |
 | :--- | :--- | :--- |

@@ -322,3 +322,12 @@ Owned elsewhere and used in Section 9.1: `R8-VBF-23` (RISC-V lowering), `R8-VBF-
 # 16. Cross-Links
 
 [`3-compiler-pipeline-and-bytecode-generation.md`](3-compiler-pipeline-and-bytecode-generation.md) · [`4-assembler-linker-and-image-tools.md`](4-assembler-linker-and-image-tools.md) · [`12-bootstrap-and-reproducible-builds.md`](12-bootstrap-and-reproducible-builds.md) · [`../vre/1-runtime-contents-and-installed-layout.md`](../vre/1-runtime-contents-and-installed-layout.md) · [`../../vetra/targets.md`](../../vetra/targets.md) · [`../../vetra/vetra-codebase-scaffolding.md`](../../vetra/vetra-codebase-scaffolding.md) · [`../../conventions/directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md)
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+The ten-target matrix is refined into per-OS and per-ISA backend target ids (`x86_64_linux` ... `aarch64_ios`, `apple_silicon_*`, `nvidia_ptx`, `nvidia_sass`, `amd_gcn`, `amd_rdna`, `amd_cdna`, `google_tpu_xla`, `aws_neuron`, `intel_gpu_spirv`) with capability descriptors, lowering tables, object formats (ELF64, PE32+, Mach-O, `vfat`, `vdev`) and the VBF fallback (doc 30). New facades `platform/vdk/backends/{x86_64,aarch64,apple_silicon,nvidia,amd,tpu,aws_neuron,intel_gpu}`.
+
+Set: [`30`](../vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

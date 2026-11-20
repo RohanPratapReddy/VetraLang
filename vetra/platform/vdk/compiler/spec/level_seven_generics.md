@@ -28,7 +28,7 @@ Tag `ERR_BOOT_001`; rows in `ladder_messages_i.table`: `generic.parameters` (mal
 
 ## 3. Option and Result
 
-Both are ordinary generic enums written by the program: `$enum: Option[T] { None, Some(T) }`, `$enum: Result[T, E] { Ok(T), Err(E) }` (the layout of level 2 payload enums). The tests under `tests/bootstrap_compiler/ladder_generics/cases` use them with `$match`.
+Both are ordinary generic enums written by the program: `$enum: Option[T] { None, Some(T) }`, `$enum: Result[T, E] { Ok(T), Err(E) }` (the layout of level 2 payload enums). The tests under `tests/platform/vdk/compiler/ladder_generics/cases` use them with `$match`.
 
 ## 4. Code
 

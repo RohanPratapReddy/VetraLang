@@ -5,7 +5,7 @@
 # fail when the files in OUTDIR differ. No timestamps, paths or unseeded randomness.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-ARITH=$HERE/../../../primitive/arith/u_sixty_four.awk
+ARITH=$HERE/../../../seed/arith/u_sixty_four.awk
 OUT=${1:-$HERE/../cases/constants/generated}
 if [ -n "${REGEN_CHECK:-}" ]; then
     SCR=$(mktemp -d "${TMPDIR:-/tmp}/genconst.XXXXXX") || exit 99

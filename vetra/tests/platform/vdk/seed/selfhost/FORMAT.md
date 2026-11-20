@@ -1,4 +1,4 @@
-# tests/primitive/selfhost : seed workloads for self-hosting bring-up 
+# tests/platform/vdk/seed/selfhost : seed workloads for self-hosting bring-up 
 
 Three Vetra-0 programs that primitive must compile and run correctly; later they are also the first things the self-hosted compiler
 (written in Vetra-0) is checked against.

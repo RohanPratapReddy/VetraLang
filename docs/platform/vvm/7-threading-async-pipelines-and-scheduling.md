@@ -355,3 +355,12 @@ The buffer moves through the channel; the producer cannot touch it after sending
 # 16. Cross-Links
 
 [`1-architecture-and-goals.md`](1-architecture-and-goals.md) · [`5-execution-engine-interpreter-and-tiered-jit.md`](5-execution-engine-interpreter-and-tiered-jit.md) · [`6-memory-model-vmem-heap-stacks-and-safety.md`](6-memory-model-vmem-heap-stacks-and-safety.md) · [`8-native-interface-and-system-call-bridge.md`](8-native-interface-and-system-call-bridge.md) · [`../engines/execution-engine.md`](../../engines/execution-engine.md) · [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) · [`../engines/process-and-hardware-control.md`](../../engines/process-and-hardware-control.md)
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Section 8 (scheduler) extends from CPU routines to a device set: pools, queues, placement, determinism modes in doc 32; Section 11 (`__pipeline__` waitlist) gains the sealed entry points and queues of doc 33 Sections 2 and 9.
+
+Set: [`30`](30-unified-compute-and-memory-backend-targets.md) targets · [`31`](31-unified-compute-and-memory-model.md) memory · [`32`](32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](34-unified-compute-and-memory-worked-example.md) example · [`35`](35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

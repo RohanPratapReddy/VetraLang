@@ -1,6 +1,6 @@
 # The .vmar container
 
-Little endian, deterministic (no clock, path or host data; two builds of the same input are byte identical). Implemented by `src/container.vtra` (reader, writer, rehash) and, independently, by `tools/assemble.awk`; the layer `tests/interpreter/container` requires both to agree byte for byte.
+Little endian, deterministic (no clock, path or host data; two builds of the same input are byte identical). Implemented by `container.vtra` (reader, writer, rehash) and, independently, by `tools/assemble.awk`; the layer `tests/platform/vvm/interpreter/container` requires both to agree byte for byte.
 
 ## Header (128 bytes)
 

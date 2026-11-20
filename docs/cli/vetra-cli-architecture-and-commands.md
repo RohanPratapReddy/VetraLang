@@ -974,7 +974,7 @@ $enum: CliToolError : u64 {
 | `vetra exec` | prebuilt **native** binary only | no | native | `vetra` table | same |
 | `vre run` | `.vmar` image, `.vcnt` container, `--bin NAME`, `--module PATH` | never | VVM through the VRE (policy, module path, configuration) | `vetra` table plus image-launcher statuses | VRE launcher file Section 3 |
 | `vvm run` | one `.vmar` image | never | VVM only (no module path, no `$std` discovery) | image-launcher statuses (Section 1.2.2) | VVM launcher file Sections 3 to 9 |
-| `vmtool run` / `exec` | `.vmar` / `.vtra` | `exec` only | the implemented interpreter slice | `0`, guest status, `1`, `65`, `66`, `67` | `vetra/engines/interpreter` |
+| `vmtool run` / `exec` | `.vmar` / `.vtra` | `exec` only | the implemented interpreter slice | `0`, guest status, `1`, `65`, `66`, `67` | `vetra/platform/vvm/interpreter` |
 
 All front doors end in the same launch sequence (parse, find runtime home, merge configuration, apply policy, load, verify, link, run); `vetra run --engine=vm` is therefore **equivalent** to building the image and calling `vre run` (or `vvm run` when no VRE is installed). Authoring commands (`build`, `check`, `fmt`, `lint`, `doc`, `debug`, `profile`, `bench`, `fuzz`, `pkg publish`) exist only under `vetra`; typing one under `vre` or `vvm` is `ERR_CLI_BAD_FLAG` ("authoring command: install the VDK"). `vetra <external>` and `vre <external>` both fall back to `vetra-<external>` / `vre-<external>` on `PATH`; built-in names always win.
 

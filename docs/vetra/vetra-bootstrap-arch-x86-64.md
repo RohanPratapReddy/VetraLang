@@ -800,7 +800,7 @@ Import directory entry (20 bytes, zero-terminated array): `OriginalFirstThunk` (
 
 # 4. RING-0 `__pipeline__` ATOMIC DISPATCH (STAGE 2+)
 
-In Stage 2+, the full asynchronous engine (`vetra/engines/execution/src/ring0_pipeline.vtra`) lowers the privileged Ring-0 supervisory waitlist using lock-free `cmpxchg16b` primitives on x86-64. "Ring 0" here is Vetra's **logical** supervisor level (`__pipeline__` is a registered required Ring-0 engine dunder, 128-bit class); in a hosted user-mode process it is realized in user space, under `$baremetal` it runs at CPL 0.
+In Stage 2+, the full asynchronous engine (`vetra/platform/vvm/executor/src/ring0_pipeline.vtra`) lowers the privileged Ring-0 supervisory waitlist using lock-free `cmpxchg16b` primitives on x86-64. "Ring 0" here is Vetra's **logical** supervisor level (`__pipeline__` is a registered required Ring-0 engine dunder, 128-bit class); in a hosted user-mode process it is realized in user space, under `$baremetal` it runs at CPL 0.
 
 ```nasm
 ; ------------------------------------------------------------------------------
@@ -1105,7 +1105,7 @@ $test: "x86_gate_requires_xcr0" {
 
 ## 9.4 Performance, Platform & Test Guidance
 
-- **Performance notes**: Use `VMOVDQU64`/`MOVNTDQ` for 64-byte Ring-0 `__pipeline__` transfers; keep hot `__stackpointer__` loops free of `MFENCE` where TSO store-load order suffices. A Stage-0 compile of `bootstrap_compiler.vtra` is dominated by `$sys_read`/`$sys_write` and the symbol-table probe; there is no I/O buffering other than the arenas.
+- **Performance notes**: Use `VMOVDQU64`/`MOVNTDQ` for 64-byte Ring-0 `__pipeline__` transfers; keep hot `__stackpointer__` loops free of `MFENCE` where TSO store-load order suffices. A Stage-0 compile of `compiler.vtra` is dominated by `$sys_read`/`$sys_write` and the symbol-table probe; there is no I/O buffering other than the arenas.
 - **Test & verification**: Verify Stage-0 `primitive_x86_64.asm` -> Stage-1 -> Stage-2 == Stage-3 SHA-256 bit-identity on Linux ELF64 and Windows PE32+, and test AMX/AVX-512 under Intel SDE (`sde64`).
 - **Benchmark example**:
 

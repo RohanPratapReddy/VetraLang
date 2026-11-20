@@ -11,7 +11,7 @@
 
 # 0. VBF-DIRECT TIERED EXECUTION (SUPERSEDES THE AST-WALKING INTERPRETER)
 
-**Decision (default).** The interpreter has no AST and no tree-walking mode. The path is `source -> streaming front end -> VBF -> compiler JIT -> executor`, exactly the pipeline in [`compilation-engine.md`](compilation-engine.md) section 0.1; this engine owns the execution side and **the whole process is async** (compile, verify, tier-up, load, run, debug events are tasks scheduled by function hash on the `$async` runtime). Module names (engines/interpreter): `vbf_exec` (tier zero VBF interpreter), `jit_baseline` (tier one), `jit_opt` (tier two), `executor` (loader, code cache, task model). Wherever older chapters say "AST interpreter" or "bytecode walk" read "`vbf_exec` over VBF records"; top-level statements and `vetra eval` lines are lowered by the streaming front end into a one-shot VBF function, run, and freed (HolyC style).
+**Decision (default).** The interpreter has no AST and no tree-walking mode. The path is `source -> streaming front end -> VBF -> compiler JIT -> executor`, exactly the pipeline in [`compilation-engine.md`](compilation-engine.md) section 0.1; this engine owns the execution side and **the whole process is async** (compile, verify, tier-up, load, run, debug events are tasks scheduled by function hash on the `$async` runtime). Module names (platform/vvm/interpreter): `vbf_exec` (tier zero VBF interpreter), `jit_baseline` (tier one), `jit_opt` (tier two), `executor` (loader, code cache, task model). Wherever older chapters say "AST interpreter" or "bytecode walk" read "`vbf_exec` over VBF records"; top-level statements and `vetra eval` lines are lowered by the streaming front end into a one-shot VBF function, run, and freed (HolyC style).
 
 ## 0.1 Tiers
 
@@ -1638,3 +1638,12 @@ When a sealing scope is on, `Session::load_module` of a sealed `.vmar` or contai
 
 ## 26.7 Cross-Links
 [`compilation-engine.md`](compilation-engine.md) · [`debug-engine.md`](debug-engine.md) · [`execution-engine.md`](execution-engine.md) · [`translational-engine.md`](translational-engine.md) · [`regex-parser-engine.md`](regex-parser-engine.md) · [`memory-safety.md`](memory-safety.md) · [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+The interpreter and baseline JIT are the last two rows of the fallback order (doc 30 Section 8) and the interim path while an accelerator body is compiling; tier-up swaps in a lowered body at a safe point. `await` on a device-backed `$handle[T]` suspends the routine only (doc 33 Section 7); `QUERY`/poll are side-effect free. Interpreter lives at `platform/vvm/interpreter`.
+
+Set: [`30`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

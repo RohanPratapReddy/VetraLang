@@ -1,11 +1,11 @@
 # ladder_sum_front: unit tests of the parsing and attribution parts of language level 2
 
-`run.sh` tests `sum_expressions`, `method_calls`, `match_patterns`, `sum_declarations` and the hooks that the existing parsers call into them (`expression_parser`, `aggregate_expressions`, `memory_expressions`, `statement_extensions`, `aggregate_statements`, `declaration_parser`, `aggregate_declarations`) of `bootstrap/src/compiler/`. The test main `dump/tree_dump.vtra` is appended to the amalgam of every part, compiled by the primitive compiler and run once per case. It lexes the case file, runs the front end declaration by declaration (`pd_init`, `pd_next`, `pd_finish`, with the code generator initialised so that the data pool exists) and prints what was built. Nothing is generated; no code is emitted.
+`run.sh` tests `sum_expressions`, `method_calls`, `match_patterns`, `sum_declarations` and the hooks that the existing parsers call into them (`expression_parser`, `aggregate_expressions`, `memory_expressions`, `statement_extensions`, `aggregate_statements`, `declaration_parser`, `aggregate_declarations`) of `platform/vdk/compiler/parts/`. The test main `dump/tree_dump.vtra` is appended to the amalgam of every part, compiled by the primitive compiler and run once per case. It lexes the case file, runs the front end declaration by declaration (`pd_init`, `pd_next`, `pd_finish`, with the code generator initialised so that the data pool exists) and prints what was built. Nothing is generated; no code is emitted.
 
 ```sh
-sh tests/bootstrap_compiler/ladder_sum_front/run.sh        # about 15 seconds
-sh tests/bootstrap_compiler/ladder_sum_front/selftest.sh   # proves the layer can fail, about 35 seconds
-sh tests/bootstrap_compiler/run.sh ladder_sum_front        # through the single runner
+sh tests/platform/vdk/compiler/ladder_sum_front/run.sh        # about 15 seconds
+sh tests/platform/vdk/compiler/ladder_sum_front/selftest.sh   # proves the layer can fail, about 35 seconds
+sh tests/platform/vdk/compiler/run.sh ladder_sum_front        # through the single runner
 ```
 
 Environment: `PRIMITIVE` (release primitive compiler, built when unset), `TMPDIR`, `PARTS_DIR` (part directory under test), `CASES` (case directory). Output: one `FAIL ladder_sum_front/cases/<name>: <detail>` line per failure and a last line with the counts.

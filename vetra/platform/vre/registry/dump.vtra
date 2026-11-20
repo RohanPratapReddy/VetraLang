@@ -1,0 +1,185 @@
+$lang: 2;
+# dump.vtra : the text view of a registry image and the generated registry table of the conventions document.
+#
+#   vrg_dump(&[uint8] f) -> int64        text into the output buffer (vrg_out_slice()); status 0 or VRG_E_*
+#       H revision modules bands rows core_hash full_hash
+#       M id path rows            (rows is the number of rows whose owner is the module)
+#       N index start end owner status label rows
+#       R ns local name module status severity default_action retry_class ring hot_flags exit_status category trigger_targets trigger_action trigger_priority band
+#   Fields are separated by a tab. The M, N and R lines carry the seed fields of the writer (vrg_build) and then, for M and N, the row count.
+#   vrg_doctable(&[uint8] f) -> int64    the markdown tables of Section 8.16 of docs/conventions/error-handling-and-diagnostics.md (the text between its markers)
+
+$import: ./model;
+$import: ./reader;
+
+$fn:"vrg_out_hash"(&[uint8] f, uint64 at) {
+    $var: uint64 i <- 0;
+    $while (i < 32) { vrg_out_hex(f[at + i] as uint64, 2); i += 1; }
+    $ret;
+}
+
+$fn:"vrg_dump"(&[uint8] f) -> int64 {
+    $var: int64 st <- vrg_check_shape(f);
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 code <- 0;
+    $var: int64 n <- 0;
+    $var: Arr[uint8:512] nb1;
+    $var: uint64 k <- 0;
+    $if (st != 0) { $ret st; }
+    vrg_out_reset();
+    vrg_out_byte(72); vrg_out_tab(); vrg_out_dec(vrg_get(f, VRG_H_REVISION, 4));
+    vrg_out_tab(); vrg_out_dec(vrg_count(f, VRG_H_MODULES));
+    vrg_out_tab(); vrg_out_dec(vrg_count(f, VRG_H_BANDS));
+    vrg_out_tab(); vrg_out_dec(vrg_count(f, VRG_H_ROWS));
+    vrg_out_tab(); vrg_out_hash(f, VRG_H_CORE_HASH);
+    vrg_out_tab(); vrg_out_hash(f, VRG_H_FULL_HASH);
+    vrg_out_nl();
+    i <- 0;
+    $while (i < vrg_count(f, VRG_H_MODULES)) {
+        at <- vrg_get(f, VRG_H_MODULE_OFF, 8) + i * VRG_MODULE_SIZE;
+        n <- vrg_module_path(f, i + 1, nb1[0:512]);
+        $if (n < 0) { $ret VRG_E_MODULE_REF; }
+        vrg_out_byte(77); vrg_out_tab(); vrg_out_dec(i + 1); vrg_out_tab();
+        k <- 0;
+        $while (k < (n as uint64)) { vrg_out_byte(nb1[k] as uint64); k += 1; }
+        vrg_out_tab(); vrg_out_dec(vrg_get(f, at + 8, 4));
+        vrg_out_nl();
+        i += 1;
+    }
+    i <- 0;
+    $while (i < vrg_count(f, VRG_H_BANDS)) {
+        at <- vrg_get(f, VRG_H_BAND_OFF, 8) + i * VRG_BAND_SIZE;
+        n <- vrg_band_label(f, i, nb1[0:512]);
+        $if (n < 0) { $ret VRG_E_BAND_REF; }
+        vrg_out_byte(78); vrg_out_tab(); vrg_out_dec(i);
+        vrg_out_tab(); vrg_out_dec(vrg_get(f, at, 8));
+        vrg_out_tab(); vrg_out_dec(vrg_get(f, at + 8, 8));
+        vrg_out_tab(); vrg_out_dec(vrg_get(f, at + 16, 2));
+        vrg_out_tab(); vrg_out_dec(vrg_get(f, at + 18, 2));
+        vrg_out_tab();
+        k <- 0;
+        $while (k < (n as uint64)) { vrg_out_byte(nb1[k] as uint64); k += 1; }
+        vrg_out_tab(); vrg_out_dec(vrg_get(f, at + 24, 4));
+        vrg_out_nl();
+        i += 1;
+    }
+    i <- 0;
+    $while (i < vrg_count(f, VRG_H_ROWS)) {
+        at <- vrg_row_pos(f, i);
+        code <- vrg_row_get(f, at, VRG_F_CODE);
+        n <- vrg_row_name(f, i, nb1[0:512]);
+        $if (n < 0) { $ret VRG_E_NAME_REF; }
+        vrg_out_byte(82); vrg_out_tab(); vrg_out_dec(code >&s 32);
+        vrg_out_tab(); vrg_out_dec(code & 4294967295);
+        vrg_out_tab();
+        k <- 0;
+        $while (k < (n as uint64)) { vrg_out_byte(nb1[k] as uint64); k += 1; }
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_OWNER_MODULE));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_STATUS));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_SEVERITY));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_DEFAULT_ACTION));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_RETRY_CLASS));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_RAISING_RING));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_HOT_FLAGS));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_EXIT_STATUS));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_CATEGORY));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_TRIG_TARGETS));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_TRIG_ACTION));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_TRIG_PRIORITY));
+        vrg_out_tab(); vrg_out_dec(vrg_row_get(f, at, VRG_F_BAND));
+        vrg_out_nl();
+        i += 1;
+    }
+    $if (vrg_oover != 0) { $ret VRG_E_CAPACITY; }
+    $ret 0;
+}
+
+$fn:"vrg_out_text"(&[uint8] s, uint64 n) {
+    $var: uint64 k <- 0;
+    $while (k < n) { vrg_out_byte(s[k] as uint64); k += 1; }
+    $ret;
+}
+
+# first and last local number and the number of rows that sit in namespace zero, for the rows owned by module id
+$static: uint64 vrg_tmin;
+$static: uint64 vrg_tmax;
+$static: uint64 vrg_tzero;
+$static: uint64 vrg_tall;
+
+$fn:"vrg_module_stats"(&[uint8] f, uint64 id) {
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 code <- 0;
+    vrg_tmin <- 0;
+    vrg_tmax <- 0;
+    vrg_tzero <- 0;
+    vrg_tall <- 0;
+    $while (i < vrg_count(f, VRG_H_ROWS)) {
+        at <- vrg_row_pos(f, i);
+        $if (vrg_row_get(f, at, VRG_F_OWNER_MODULE) == id) {
+            code <- vrg_row_get(f, at, VRG_F_CODE) & 4294967295;
+            $if (vrg_tall == 0 || code < vrg_tmin) { vrg_tmin <- code; }
+            $if (code > vrg_tmax) { vrg_tmax <- code; }
+            $if ((vrg_row_get(f, at, VRG_F_CODE) >&s 32) == 0) { vrg_tzero += 1; }
+            vrg_tall += 1;
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"vrg_doctable"(&[uint8] f) -> int64 {
+    $var: int64 st <- vrg_check_shape(f);
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: int64 n <- 0;
+    $var: Arr[uint8:512] nb1;
+    $if (st != 0) { $ret st; }
+    vrg_out_reset();
+    vrg_out_str("| Band (namespace 0) | Domain | Rows | Status |\n");
+    vrg_out_str("| :-- | :-- | --: | :-- |\n");
+    $while (i < vrg_count(f, VRG_H_BANDS)) {
+        at <- vrg_get(f, VRG_H_BAND_OFF, 8) + i * VRG_BAND_SIZE;
+        $if (vrg_get(f, at, 8) >= 4294967296) { $break; }
+        n <- vrg_band_label(f, i, nb1[0:512]);
+        $if (n < 0) { $ret VRG_E_BAND_REF; }
+        vrg_out_str("| `E");
+        vrg_out_pad(vrg_get(f, at, 8), 4);
+        vrg_out_str("`-`E");
+        vrg_out_pad(vrg_get(f, at + 8, 8), 4);
+        vrg_out_str("` | ");
+        vrg_out_str(nb1[0:n as uint64]);
+        vrg_out_str(" | ");
+        vrg_out_dec(vrg_get(f, at + 24, 4));
+        vrg_out_str(" | ");
+        $if (vrg_get(f, at + 18, 2) == 1) { vrg_out_str("reserved"); } $else { vrg_out_text("assigned", 8); }
+        vrg_out_str(" |\n");
+        i += 1;
+    }
+    vrg_out_nl();
+    vrg_out_str("| Namespace | Module | Rows | Rows in namespace 0 | Local numbers |\n");
+    vrg_out_str("| --: | :-- | --: | --: | :-- |\n");
+    i <- 1;
+    $while (i <= vrg_count(f, VRG_H_MODULES)) {
+        n <- vrg_module_path(f, i, nb1[0:512]);
+        $if (n < 0) { $ret VRG_E_MODULE_REF; }
+        vrg_module_stats(f, i);
+        vrg_out_str("| ");
+        vrg_out_dec(i);
+        vrg_out_str(" | `");
+        vrg_out_str(nb1[0:n as uint64]);
+        vrg_out_str("` | ");
+        vrg_out_dec(vrg_tall);
+        vrg_out_str(" | ");
+        vrg_out_dec(vrg_tzero);
+        vrg_out_str(" | ");
+        vrg_out_dec(vrg_tmin);
+        vrg_out_str("-");
+        vrg_out_dec(vrg_tmax);
+        vrg_out_str(" |\n");
+        i += 1;
+    }
+    $if (vrg_oover != 0) { $ret VRG_E_CAPACITY; }
+    $ret 0;
+}

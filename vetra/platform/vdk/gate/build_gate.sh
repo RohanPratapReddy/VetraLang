@@ -20,7 +20,7 @@ for p in "$@"; do
     case $p in
         sha256sum)              parts="$HERE/sha256.vtra $HERE/gate_common.vtra $HERE/sha256sum.vtra" ;;
         compare_files)          parts="$HERE/gate_common.vtra $HERE/compare_files.vtra" ;;
-        verify_reproducibility) parts="$HERE/sha256.vtra $HERE/gate_common.vtra $HERE/../src/verify_reproducibility.vtra" ;;
+        verify_reproducibility) parts="$HERE/sha256.vtra $HERE/gate_common.vtra $HERE/../compiler/unit/verify_reproducibility.vtra" ;;
         *) echo "build_gate.sh: unknown program $p" >&2; exit 2 ;;
     esac
     cat $parts > "$OUT/$p.vtra"

@@ -1,0 +1,124 @@
+$lang: 1;
+# pipeline.vtra : the producer and consumer protocol of docs/platform/vbf/25 section 5 as poll based futures over a stream (no threads: the caller drives the
+# steps, so a manual executor makes every ordering deterministic). One pipe per process.
+#
+#   $struct:VbfPipe            window, visible length, consumed chunks, closed and stream error state, cancel marks per uid, cancel_all flag
+#   vbf_pipe_init(&VbfPipe p, uint64 window)
+#   vbf_pipe_publish(&VbfPipe p, &VbfStream s)            makes every complete chunk of s visible (the single store of the stream length)
+#   vbf_pipe_can_emit(&VbfPipe p, &VbfStream s) -> bool   backpressure: chunks produced but not yet consumed are below the window
+#   vbf_pipe_pump(&VbfPipe p, &VbfDiag d) -> int64        the verifier consumer: feeds the visible chunks (lenient mode: an invalid body poisons only that function);
+#                                                          a stream error (bad check, truncation, order) closes the pipe: status 1, d holds the rule
+#   $struct:VbfAwait{status, uid, err, seq}               status VBF_AW_PENDING 0 (open or declared), READY 1, POISONED 2, CANCELLED 3, STREAM_ERROR 4, NEVER 5 (stream closed, uid never declared)
+#   vbf_pipe_poll_uid(&VbfPipe p, uint64 uid, &VbfAwait a), vbf_pipe_poll_hash(&VbfPipe p, &[uint8] lh16, &VbfAwait a)       non blocking await
+#   vbf_pipe_cancel(&VbfPipe p, uint64 uid)               a queued (incomplete) uid is cancelled; a complete one is unaffected
+#   vbf_pipe_cancel_all(&VbfPipe p, &VbfStream s, &[uint8] core, &[uint8] full) -> int64      closes the stream with complete 0 and cancels every incomplete await
+#   vbf_pipe_body(&VbfPipe p, uint64 uid) -> &[uint8]     the record body of a ready uid
+#   $struct:VbfSub; vbf_pipe_subscribe(&VbfSub s, uint64 from), vbf_pipe_next(&VbfSub s, &VbfPipe p) -> int64      ordered feed of consumed chunk sequence numbers, -1 when none is new
+# Pipeline outcome of a defined function whose body fails the verifier rule is POISONED with err 9467.
+
+$import: ../container;
+$import: ../stream;
+
+$const: uint64 VBF_AW_PENDING <- 0;
+$const: uint64 VBF_AW_READY <- 1;
+$const: uint64 VBF_AW_POISONED <- 2;
+$const: uint64 VBF_AW_CANCELLED <- 3;
+$const: uint64 VBF_AW_STREAM_ERROR <- 4;
+$const: uint64 VBF_AW_NEVER <- 5;
+
+$struct:VbfPipe {
+    &[uint8] data;
+    uint64 window; uint64 visible; uint64 started; uint64 closed; uint64 serr; uint64 cancel_all; uint64 produced;
+    Arr[uint64:256] cancel;
+}
+$struct:VbfAwait { uint64 status; uint64 uid; uint64 err; uint64 seq; }
+$struct:VbfSub { uint64 next; }
+
+$static: VbfStreamView vbf_pp_v;
+
+$fn:"vbf_pipe_init"(&VbfPipe p, uint64 window) {
+    $var: uint64 k <- 0;
+    p.window <- window; p.visible <- 96; p.started <- 0; p.closed <- 0; p.serr <- 0; p.cancel_all <- 0; p.produced <- 0;
+    $while (k < 256) { p.cancel[k] <- 0; k += 1; }
+    vbf_view_init(&vbf_pp_v, 0);
+    $ret;
+}
+
+$fn:"vbf_pipe_publish"(&VbfPipe p, &VbfStream s) {
+    p.data <- s.buf;
+    p.visible <- s.len;
+    p.produced <- s.nchunk;
+    $ret;
+}
+
+$fn:"vbf_pipe_can_emit"(&VbfPipe p, &VbfStream s) -> bool { $ret s.nchunk - vbf_pp_v.nchunk < p.window; }
+
+$fn:"vbf_pipe_pump"(&VbfPipe p, &VbfDiag d) -> int64 {
+    $if (p.serr != 0) { $ret 1; }
+    $if (p.started == 0) {
+        $if (p.visible < 96) { $ret 0; }
+        $if (vbf_view_header(&vbf_pp_v, p.data[0:p.visible], d) != 0) { p.serr <- 1; p.closed <- 1; $ret 1; }
+        p.started <- 1;
+    }
+    $if (vbf_view_feed(&vbf_pp_v, p.data[0:p.visible], p.visible, d) != 0) { p.serr <- 1; p.closed <- 1; $ret 1; }
+    $if (vbf_pp_v.trailer != 0) { p.closed <- 1; }
+    $ret 0;
+}
+
+$fn:"vbf_pipe_poll_uid"(&VbfPipe p, uint64 uid, &VbfAwait a) {
+    $var: uint64 st <- 0;
+    a.uid <- uid; a.err <- 0; a.seq <- 0; a.status <- VBF_AW_PENDING;
+    st <- vbf_view_state(&vbf_pp_v, uid);
+    $if (uid < 256 && p.cancel[uid] != 0) { a.status <- VBF_AW_CANCELLED; $ret; }
+    $if (st == 2) { a.status <- VBF_AW_READY; a.seq <- vbf_pp_v.dseq[uid]; $ret; }
+    $if (st == 3) { a.status <- VBF_AW_POISONED; a.err <- vbf_pp_v.derr[uid]; a.seq <- vbf_pp_v.dseq[uid]; $ret; }
+    $if (p.serr != 0) { a.status <- VBF_AW_STREAM_ERROR; $ret; }
+    $if (p.cancel_all != 0) { a.status <- VBF_AW_CANCELLED; $ret; }
+    $if (vbf_pp_v.trailer != 0 && st == 0) { a.status <- VBF_AW_NEVER; $ret; }
+    $ret;
+}
+
+$fn:"vbf_pipe_poll_hash"(&VbfPipe p, &[uint8] lh, &VbfAwait a) {
+    $var: uint64 u <- 0; $var: uint64 k <- 0; $var: uint64 same <- 0;
+    $while (u < vbf_pp_v.ndecl) {
+        $if (vbf_pp_v.ddefs[u] != 0) {
+            same <- 1; k <- 0;
+            $while (k < 16) { $if (vbf_pp_v.dlh[u * 16 + k] != lh[k]) { same <- 0; } k += 1; }
+            $if (same == 1) { vbf_pipe_poll_uid(p, u, a); $ret; }
+        }
+        u += 1;
+    }
+    a.uid <- VBF_SNONE; a.err <- 0; a.seq <- 0; a.status <- VBF_AW_PENDING;
+    $if (p.serr != 0) { a.status <- VBF_AW_STREAM_ERROR; $ret; }
+    $if (p.cancel_all != 0) { a.status <- VBF_AW_CANCELLED; $ret; }
+    $if (vbf_pp_v.trailer != 0) { a.status <- VBF_AW_NEVER; $ret; }
+    $ret;
+}
+
+$fn:"vbf_pipe_cancel"(&VbfPipe p, uint64 uid) {
+    $var: uint64 st <- 0;
+    $if (uid >= 256) { $ret; }
+    st <- vbf_view_state(&vbf_pp_v, uid);
+    $if (st != 2 && st != 3) { p.cancel[uid] <- 1; }
+    $ret;
+}
+
+$fn:"vbf_pipe_cancel_all"(&VbfPipe p, &VbfStream s, &[uint8] core, &[uint8] full) -> int64 {
+    $var: VbfDiag d;
+    $if (vbf_strm_finish(s, 0, core, full) != 0) { $ret 1; }
+    p.cancel_all <- 1;
+    vbf_pipe_publish(p, s);
+    $ret vbf_pipe_pump(p, &d);
+}
+
+$fn:"vbf_pipe_body"(&VbfPipe p, uint64 uid) -> &[uint8] { $ret vbf_view_body(&vbf_pp_v, p.data[0:p.visible], uid); }
+
+$fn:"vbf_pipe_subscribe"(&VbfSub s, uint64 from) { s.next <- from; $ret; }
+
+$fn:"vbf_pipe_next"(&VbfSub s, &VbfPipe p) -> int64 {
+    $var: uint64 v <- 0;
+    $if (s.next >= vbf_pp_v.nchunk) { $ret 0 - 1; }
+    v <- s.next;
+    s.next += 1;
+    $ret v as int64;
+}

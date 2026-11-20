@@ -1,6 +1,6 @@
 # debug engine: interfaces
 
-Import `$import: $en::debug;` with roots `en` and `bt`. Status values `int64`: 0 success, else an `ERR_DEBUG_*` code. The breakpoint table is a caller slice of `DbgBp` rows; ids are 1 based row numbers.
+Import `$import: $vm::debugger;` with roots `en` and `bt`. Status values `int64`: 0 success, else an `ERR_DEBUG_*` code. The breakpoint table is a caller slice of `DbgBp` rows; ids are 1 based row numbers.
 
 | Part | Functions |
 | :-- | :-- |

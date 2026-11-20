@@ -13,8 +13,8 @@ RUN=$(mktemp -d "${TMPDIR:-/tmp}/compressrun.XXXXXX") || exit 99
 trap 'rm -rf "$RUN"' EXIT
 trap 'exit 130' INT TERM
 if [ -z "${BOOT_COMPILER:-}" ]; then
-    PRIM=$(sh "$VETRA/bootstrap/primitive/build.sh" release "$RUN/prim") || { echo "compress run.sh: primitive build failed"; exit 1; }
-    "$PRIM" "$VETRA/bootstrap/src/bootstrap_compiler.vtra" -o "$RUN/boot" --arena-mb 64 || { echo "compress run.sh: compiler build failed"; exit 1; }
+    PRIM=$(sh "$VETRA/platform/vdk/seed/build.sh" release "$RUN/prim") || { echo "compress run.sh: primitive build failed"; exit 1; }
+    "$PRIM" "$VETRA/platform/vdk/compiler/unit/compiler.vtra" -o "$RUN/boot" --arena-mb 64 || { echo "compress run.sh: compiler build failed"; exit 1; }
     BOOT_COMPILER=$RUN/boot
 fi
 export BOOT_COMPILER

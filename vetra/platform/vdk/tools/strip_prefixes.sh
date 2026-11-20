@@ -5,7 +5,7 @@
 # Groups scanned: std/*, non_std/*, platform/*, engines/*, cli. Moves use git mv. Writes the mapping to stdout only.
 LC_ALL=C; export LC_ALL
 HERE=$(cd "$(dirname "$0")" && pwd)
-VETRA=$(cd "$HERE/../.." && pwd)
+VETRA=$(cd "$HERE/../../.." && pwd)
 APPLY=0
 [ "${1:-}" = "--apply" ] && APPLY=1
 KW=" fn let if else for while loop return struct enum trait impl match use mod pub true false break continue in as type const static main vpi float int bool str async await unsafe where self super crate mut ref move dyn box "

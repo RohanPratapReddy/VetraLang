@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/interpreter/container/run.sh : layer "container" = hashes against independent oracles (sha256sum, the published CRC-32C check values), and the
+# tests/platform/vvm/interpreter/container/run.sh : layer "container" = hashes against independent oracles (sha256sum, the published CRC-32C check values), and the
 # container writer/reader against the awk assembler: for every assembled case in the other layers, vmtool canon (reader -> writer) must reproduce the
 # file byte for byte, vmtool rehash must leave it unchanged, and the stored section checksums must equal CRC-32C values computed from the section bytes
 # cut out with dd. Header and table fields are cross-checked with od.

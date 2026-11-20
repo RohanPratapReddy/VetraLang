@@ -1,5 +1,5 @@
 $lang: 1;
-# kinds.vtra : the container level facts of DCVBF version two (contract section 6.1, docs/platform/dcvbf/2 and 17): the section kinds 48 to 63, the DCV
+# kinds.vtra : (2.1 adds RSYM 60, RRNG 61, RTOK 62, RPAR 63 and recovery feature bits 4 to 7, DCV_MINOR stays 2.0 by default and DCV_MINOR_STREAM is the 2.1 value; 2.2 adds RLNK 64, bit 8) the container level facts of DCVBF version two (contract section 6.1, docs/platform/dcvbf/2 and 17): the section kinds 48 to 63, the DCV
 # feature bit, the version, the VLZ dictionary identifiers of the two text streams, and the extra hash over the recovery leaves.
 #
 #   DCV_KIND_*                    the section kinds (the two text streams are DCV_KIND_RTX_ONE and DCV_KIND_RTX_TWO)
@@ -25,6 +25,17 @@ $const: uint64 DCV_KIND_RIMP <- 56;
 $const: uint64 DCV_KIND_RRES <- 57;
 $const: uint64 DCV_KIND_RTX_ONE <- 58;
 $const: uint64 DCV_KIND_RTX_TWO <- 59;
+$const: uint64 DCV_KIND_RSYM <- 60;
+$const: uint64 DCV_KIND_RRNG <- 61;
+$const: uint64 DCV_KIND_RTOK <- 62;
+$const: uint64 DCV_KIND_RPAR <- 63;
+$const: uint64 DCV_KIND_RLNK <- 64;
+$const: uint64 DCV_MINOR_STREAM <- 1;
+$const: uint64 DCV_RF_RSYM <- 16;
+$const: uint64 DCV_RF_RRNG <- 32;
+$const: uint64 DCV_RF_RTOK <- 64;
+$const: uint64 DCV_RF_RPAR <- 128;
+$const: uint64 DCV_RF_RLNK <- 256;
 $const: uint64 DCV_FEATURE_BIT <- 4096;
 $const: uint64 DCV_MAJOR <- 2;
 $const: uint64 DCV_MINOR <- 0;
@@ -32,7 +43,7 @@ $const: uint64 DCV_DICT_ONE <- 1;
 $const: uint64 DCV_DICT_TWO <- 2;
 
 $fn:"dcv_kind_is_recovery"(uint64 kind) -> bool {
-    $ret kind >= 48 && kind <= 63;
+    $ret kind >= 48 && kind <= 64;
 }
 
 $fn:"dcv_kind_name"(uint64 kind) -> str {
@@ -49,6 +60,11 @@ $fn:"dcv_kind_name"(uint64 kind) -> str {
         $case 57: { $ret "RRES"; }
         $case 58: { $ret "RTX1"; }
         $case 59: { $ret "RTX2"; }
+        $case 60: { $ret "RSYM"; }
+        $case 61: { $ret "RRNG"; }
+        $case 62: { $ret "RTOK"; }
+        $case 63: { $ret "RPAR"; }
+        $case 64: { $ret "RLNK"; }
         else: { $ret ""; }
     }
     $ret "";
@@ -64,7 +80,7 @@ $fn:"dcv_extra_hash"(&VbfCont c, &[uint8] data, &[uint8] out) {
     hash_sha256_update(&s, "DCVxtra");
     hash_sha256_update(&s, zero[0:1]);
     $while (k < c.nsec) {
-        $if (c.kind[k] >= 48 && c.kind[k] <= 63 && c.kind[k] != 49) {
+        $if (c.kind[k] >= 48 && c.kind[k] <= 64 && c.kind[k] != 49) {
             vbf_hash_leaf(c.kind[k], c.sopt[k], vbf_cont_payload(c, data, k), leaf[0:32]);
             hash_sha256_update(&s, leaf[0:32]);
         }

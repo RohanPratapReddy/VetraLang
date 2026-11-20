@@ -26,7 +26,7 @@
 | VIR (MIR level) | DESIGN (DOCUMENTED) | [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 3 |
 | `.virb` | DESIGN (DOCUMENTED) | same, Section 3.7 |
 | x86-64 and AArch64 back ends as specified | DESIGN; the bootstrap primitive x86-64 and AArch64 compilers are implemented as separate assembly-rooted programs | [`../../vetra/vetra-asm-self-hosting-bootstrap.md`](../../vetra/vetra-asm-self-hosting-bootstrap.md) |
-| `.vmar` format and the P0 integer ISA (the VM lowering target) | **IMPLEMENTED** | `vetra/engines/interpreter` (container, verifier, 55 P0 opcodes) |
+| `.vmar` format and the P0 integer ISA (the VM lowering target) | **IMPLEMENTED** | `vetra/platform/vvm/interpreter` (container, verifier, 55 P0 opcodes) |
 | `.vmar` P1, P2, PF profiles | DESIGN | [`../vvm/3-instruction-set-reference.md`](../vvm/3-instruction-set-reference.md) |
 | seal (signing, encryption, rematerialization) | DESIGN | [`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md) |
 | `vetra` CLI | skeleton only | the scaffolding document |

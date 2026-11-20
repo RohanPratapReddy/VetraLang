@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/interpreter/debugger/run.sh : layer "debugger" = scripted debugger sessions (see FORMAT.md).
+# tests/platform/vvm/interpreter/debugger/run.sh : layer "debugger" = scripted debugger sessions (see FORMAT.md).
 # For every NAME.dbg: its first line is "# program: FILE [vmtool debug options]" (FILE in programs/); the whole file is fed to `vmtool debug` on
 # standard input and standard output is compared byte for byte with NAME.out; the exit status must be 0 and standard error empty. A session is
 # also run twice under different environments and must print the same bytes (determinism).

@@ -474,7 +474,7 @@ prim_dump_symbols:
 # Self-test of the symbol table (SELFTEST only).  prim_st_symtab_part -> EAX = number of failed tests.
 # Uses a private scratch table and scratch source buffer (.bss at the end of this file) and points ST_sym_*,
 # ST_src_base, ST_scope at them; prim_st_emit (emitter.inc) saves/restores the whole STATE block around the call.
-# The fatal cases (table full, 16,385th insert) are exercised by tests/primitive/symtab/run.sh through the driver.
+# The fatal cases (table full, 16,385th insert) are exercised by tests/platform/vdk/seed/symtab/run.sh through the driver.
 # -----------------------------------------------------------------------------
 .ifdef SELFTEST
 .set SYT_CAP, 32768                       # slots (2 MiB) = default symbol region at --arena-mb 17

@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/primitive/limits/run.sh : layer "limits" = region/table/nesting limits and hostile environments . See FORMAT.md.
+# tests/platform/vdk/seed/limits/run.sh : layer "limits" = region/table/nesting limits and hostile environments . See FORMAT.md.
 # Every program is generated here (sh + awk) into the private temp dir; nothing large is committed.
 # Env: LIMITS_QUICK=1 skips the multi-megabyte cases (source 4 MiB, code overflow, 100,000 strings, 64 MiB buffers).
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -127,7 +127,7 @@ mk_fixups() { # <file> <n>   (no string literals, no $buf references: those are 
     } > "$1"
 }
 # the _start stub holds one pending record (the call to main, LABEL_MAIN) until main is complete, so the table of 65,536 records
-# accepts 65,535 forward calls (decision recorded in bootstrap/primitive/README.md)
+# accepts 65,535 forward calls (decision recorded in platform/vdk/seed/README.md)
 for n in 1000 65000 65535; do
     mk_fixups "$G/fix.vtra" $n
     lim_ok "fixups.$n" "$G/fix.vtra" "$D/zero.out" 7

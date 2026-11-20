@@ -1,0 +1,48 @@
+$lang: 1;
+# rules.vtra : the platform neutral fallback (docs/platform/vvm/30 section 8) and the CPU SIMD path rules (section 6).
+#   Stages: FB_PREFERRED 0, FB_SECONDARY 1, FB_CPU_SIMD 2, FB_CPU_JIT 3, FB_INTERP 4 (the fixed device order of fallback)
+#   fb_select(uint64 have_mask) -> first available stage (bit s of the mask = stage s usable) or -1 ; the interpreter is always usable, so a mask of 0 yields FB_INTERP
+#   fb_status(stage) -> 0 for the preferred stage, ERR_BE_FALLBACK_TAKEN (E9926, a warning) for any other
+#   fb_vec_bits(max_bits, hint, runtime) -> CPU vector width (min of the non zero values)     fb_unroll(lanes, native_lanes) -> 4 when no native vector form, else lanes / native
+#   fb_container_ok(&[uint8] raw) -> bool : the VBF magic 89 56 42 46 0D 0A 1A 0A opens the image (the portable body is always present)
+#   fb_key_encode(&Emit e, hash, target_id, isa_level) : the 16 byte lowered body key (function_hash u64, target_id u16, pad u16, isa_level u32)
+#   fb_loader_check(required, preferred, have) -> 0 ok, 1 degraded (a preferred bit missing), E9902 (a required bit missing)
+$import: $be::targets;
+$import: $be::select;
+
+$const: uint64 FB_PREFERRED <- 0;
+$const: uint64 FB_SECONDARY <- 1;
+$const: uint64 FB_CPU_SIMD <- 2;
+$const: uint64 FB_CPU_JIT <- 3;
+$const: uint64 FB_INTERP <- 4;
+$buf[uint8:8] fb_magic;
+$fn:"fb_magic_init"() { fb_magic[0] <- 0x89; fb_magic[1] <- 0x56; fb_magic[2] <- 0x42; fb_magic[3] <- 0x46; fb_magic[4] <- 0x0d; fb_magic[5] <- 0x0a; fb_magic[6] <- 0x1a; fb_magic[7] <- 0x0a; $ret; }
+
+$fn:"fb_select"(uint64 have) -> int64 {
+    $var: uint64 s <- 0;
+    $while (s < FB_INTERP) {
+        $if ((have >&s s) & 1) { $ret s as int64; }
+        s += 1;
+    }
+    $ret FB_INTERP as int64;
+}
+$fn:"fb_status"(uint64 stage) -> int64 { $if (stage == FB_PREFERRED) { $ret 0; } $ret ERR_BE_FALLBACK_TAKEN; }
+$fn:"fb_vec_bits"(uint64 max_bits, uint64 hint, uint64 runtime) -> uint64 { $ret sel_vec_bits(max_bits, hint, runtime); }
+$fn:"fb_unroll"(uint64 lanes, uint64 native) -> uint64 {
+    $if (native == 0) { $ret 4; }
+    $ret (lanes + native - 1) // native;
+}
+$fn:"fb_container_ok"(&[uint8] raw) -> bool {
+    $var: &[uint8] m <- $slice(&fb_magic[0], 8);
+    $var: uint64 i <- 0;
+    fb_magic_init();
+    $if (raw.len < 8) { $ret false; }
+    $while (i < 8) { $if (raw[i] != m[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"fb_key_encode"(&Emit e, uint64 hash, uint64 id, uint64 level) { em_u64(e, hash); em_u16(e, id); em_u16(e, 0); em_u32(e, level); $ret; }
+$fn:"fb_loader_check"(uint64 required, uint64 preferred, uint64 have) -> int64 {
+    $if ((have & required) != required) { $ret ERR_BE_CAPABILITY_MISSING; }
+    $if ((have & preferred) != preferred) { $ret 1; }
+    $ret 0;
+}

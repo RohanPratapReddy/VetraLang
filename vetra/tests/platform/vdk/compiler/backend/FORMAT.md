@@ -1,6 +1,6 @@
 # backend: the code generator of the bootstrap compiler against the primitive compiler
 
-`run.sh` tests the parts `emitter`, `templates`, `image` and `codegen` (contract: `bootstrap/src/compiler/BACKEND_INTERFACES.md`) without a parser. It builds a driver from the compiler parts that the back end needs plus `driver.vtra` (compiled by the release primitive compiler), feeds it hook scripts, and compares what comes out with the primitive compiler's own output. Nothing here is taken from the code under test: expected bytes come from `bootstrap/spec/primitive_templates.table`, from the primitive compiler's files, from `readelf`, and from the primitive test corpus's committed expectations.
+`run.sh` tests the parts `emitter`, `templates`, `image` and `codegen` (contract: `platform/vdk/compiler/parts/BACKEND_INTERFACES.md`) without a parser. It builds a driver from the compiler parts that the back end needs plus `driver.vtra` (compiled by the release primitive compiler), feeds it hook scripts, and compares what comes out with the primitive compiler's own output. Nothing here is taken from the code under test: expected bytes come from `platform/vdk/compiler/spec/primitive_templates.table`, from the primitive compiler's files, from `readelf`, and from the primitive test corpus's committed expectations.
 
 ## Files
 

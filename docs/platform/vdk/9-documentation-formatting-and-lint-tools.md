@@ -267,17 +267,17 @@ All implemented generators are POSIX `sh` and `awk`; all have a `--check` mode t
 
 | Generator | Source of truth | Generated | Check |
 | :--- | :--- | :--- | :--- |
-| `engines/interpreter/tools/gen_isa.sh` | `spec/isa.tbl` | opcode tables and the dispatch decision tree | `build.sh --check` |
-| `engines/interpreter/tools/gen_messages.sh` | `spec/verifier_messages.tbl` | verifier message part | same |
-| `bootstrap/tools/gen_messages.sh` | `spec/primitive_messages.table`, `messages_extra.table` | `messages.vtra` and the message constants of `constants.tbl` | `--check` |
-| `bootstrap/tools/generate_templates.sh` | `spec/primitive_templates.table`, `ladder_templates*.table`, `aggregate` tables | `templates.vtra`, `template_extensions.vtra`, `memory_templates.vtra`, `aggregate_templates.vtra` after verifying each row against the table | `--check` |
-| `bootstrap/tools/extract_messages.sh`, `extract_templates.sh` | the primitive compiler (sources and debug build) | the two `primitive_*.table` files | `--check` |
-| `bootstrap/tools/amalgam.sh` | part files and `order.txt` | `bootstrap_compiler.vtra` | `--check` |
-| `bootstrap/tools/subst_consts.awk` | `constants.tbl` | constants substituted in parts | in `amalgam.sh` |
+| `platform/vvm/interpreter/tools/gen_isa.sh` | `spec/isa.tbl` | opcode tables and the dispatch decision tree | `build.sh --check` |
+| `platform/vvm/interpreter/tools/gen_messages.sh` | `spec/verifier_messages.tbl` | verifier message part | same |
+| `platform/vdk/tools/gen_messages.sh` | `spec/primitive_messages.table`, `messages_extra.table` | `messages.vtra` and the message constants of `constants.tbl` | `--check` |
+| `platform/vdk/tools/generate_templates.sh` | `spec/primitive_templates.table`, `ladder_templates*.table`, `aggregate` tables | `templates.vtra`, `template_extensions.vtra`, `memory_templates.vtra`, `aggregate_templates.vtra` after verifying each row against the table | `--check` |
+| `platform/vdk/tools/extract_messages.sh`, `extract_templates.sh` | the primitive compiler (sources and debug build) | the two `primitive_*.table` files | `--check` |
+| `platform/vdk/tools/amalgam.sh` | part files and `order.txt` | `compiler.vtra` | `--check` |
+| `platform/vdk/tools/subst_consts.awk` | `constants.tbl` | constants substituted in parts | in `amalgam.sh` |
 | `tests/tools/stamp.awk` | `<module>.stamp` templates and `stamp.list` | concrete instances until generics exist | `stamp_check.sh` |
 | `std/graphs/gen/*` (design) | catalogs under `docs/adv-math-calc` | frozen rule containers and lookup images in `data/adv_math_calc` (written in Vetra, no Python) | `verify_gen.vtra` |
 
-Repository naming laws enforced by `bootstrap/tools/lint_names.sh`: no digits or ordinals in file or folder names inside `vetra/` except spec-mandated names (`x86_64`, `elf64`, `uint8`, `sha256`), no `phase`, `plan` or `stage<N>` words in names, comments or docs, no references to the private notes folder; exceptions in `lint_names.allow` and `tests/tools/layout.allow`.
+Repository naming laws enforced by `platform/vdk/tools/lint_names.sh`: no digits or ordinals in file or folder names inside `vetra/` except spec-mandated names (`x86_64`, `elf64`, `uint8`, `sha256`), no `phase`, `plan` or `stage<N>` words in names, comments or docs, no references to the private notes folder; exceptions in `lint_names.allow` and `tests/tools/layout.allow`.
 
 ---
 
@@ -341,7 +341,7 @@ Combination rule: the numerically smallest applicable class wins, except signal 
 | check libraries under `cli/src/check/` (name law, layout, dunder placement, `$stmac` front) | DESIGN, plan 7 W2 lane E |
 | repository generators and their `--check` modes | IMPLEMENTED |
 | repository doc tooling | IMPLEMENTED (`tests/tools`) |
-| the name-law linter | IMPLEMENTED (`bootstrap/tools/lint_names.sh`) |
+| the name-law linter | IMPLEMENTED (`platform/vdk/tools/lint_names.sh`) |
 | rule tables from the two rule books | DESIGN, plan 7 W4 |
 
 ---

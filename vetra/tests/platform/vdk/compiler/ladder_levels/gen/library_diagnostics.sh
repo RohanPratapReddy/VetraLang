@@ -40,7 +40,7 @@ $fn:"t_fill"(uint64 n) {
 mkcase() {
     name=$1; rc=${2:-}
     { printf '%s\n' "$PRE"; cat; } > "$D/$name.vtra"
-    printf '%s\n' '--root bt=../../../../../bootstrap/lib' > "$D/$name.flags"
+    printf '%s\n' '--root bt=../../../../../../../platform/vdk/lib' > "$D/$name.flags"
     [ -f "$T/e" ] && cp "$T/e" "$D/$name.out"
     [ -f "$T/err" ] && cp "$T/err" "$D/$name.err"
     [ -n "$rc" ] && printf '%s\n' "$rc" > "$D/$name.rc"

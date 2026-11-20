@@ -1,0 +1,50 @@
+$lang: 1;
+# cmdlog.vtra : the command stream recorded by the simulator. Row of 8 words [op, work, device, a, b, c, d, t_ns]; meaning of a..d per op:
+#   MAP a=extent b=bytes c=tier d=pinned     COPY a=extent b=bytes c=copy kind d=destination device     HINT a=extent b=hint     UNMAP a=extent b=zeroize
+#   LAUNCH a=grid x b=version written c=dependency mask (node indexes) d=queue      FENCE a=fence id b=wait mask (node indexes)     EVENT a=event kind     COMPILE a=target b=isa
+#   cl_init(&CmdLog l, &[uint64] rows, cap), cl_put(&CmdLog l, op, work, dev, a, b, c, d, t) -> int64 (E9912 full), cl_len(&CmdLog l), cl_get(&CmdLog l, i, field)
+#   cl_count_op(&CmdLog l, op) -> number of rows with that op, cl_nth_of(&CmdLog l, op, n) -> row index of the n-th row with that op or CL_NONE, cl_op_name(op) -> str
+$import: $vvm::routing::ids;
+
+$const: uint64 CL_NONE <- 0xFFFFFFFF;
+$struct:CmdLog { &[uint64] rows; uint64 n; uint64 cap; }
+
+$fn:"cl_init"(&CmdLog l, &[uint64] rows, uint64 cap) { l.rows <- rows; l.n <- 0; l.cap <- cap; $ret; }
+$fn:"cl_put"(&CmdLog l, uint64 op, uint64 work, uint64 dev, uint64 a, uint64 b, uint64 c, uint64 d, uint64 t) -> int64 {
+    $var: uint64 o <- l.n * 8;
+    $if (l.n >= l.cap) { $ret UC_E_QUEUE_FULL; }
+    l.rows[o] <- op; l.rows[o + 1] <- work; l.rows[o + 2] <- dev; l.rows[o + 3] <- a; l.rows[o + 4] <- b; l.rows[o + 5] <- c; l.rows[o + 6] <- d; l.rows[o + 7] <- t;
+    l.n += 1;
+    $ret UC_OK;
+}
+$fn:"cl_len"(&CmdLog l) -> uint64 { $ret l.n; }
+$fn:"cl_get"(&CmdLog l, uint64 i, uint64 f) -> uint64 { $ret l.rows[i * 8 + f]; }
+$fn:"cl_count_op"(&CmdLog l, uint64 op) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 c <- 0;
+    $while (i < l.n) { $if (l.rows[i * 8] == op) { c += 1; } i += 1; }
+    $ret c;
+}
+$fn:"cl_nth_of"(&CmdLog l, uint64 op, uint64 n) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < l.n) { $if (l.rows[i * 8] == op) { $if (n == 0) { $ret i; } n -= 1; } i += 1; }
+    $ret CL_NONE;
+}
+$fn:"cl_op_name"(uint64 op) -> str {
+    $switch (op) {
+        $case 1: { $ret "SUBMIT"; }
+        $case 2: { $ret "LAUNCH"; }
+        $case 3: { $ret "COPY"; }
+        $case 4: { $ret "FENCE"; }
+        $case 5: { $ret "EVENT"; }
+        $case 6: { $ret "QUERY"; }
+        $case 7: { $ret "CANCEL"; }
+        $case 8: { $ret "MAP"; }
+        $case 9: { $ret "UNMAP"; }
+        $case 10: { $ret "HINT"; }
+        $case 11: { $ret "COMPILE"; }
+        $case 12: { $ret "VERIFY"; }
+        $case 13: { $ret "RESIZE_POOL"; }
+        else: { $ret "NOP"; }
+    }
+    $ret "NOP";
+}

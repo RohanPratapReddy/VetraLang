@@ -9,7 +9,7 @@
 # Environment: PRIMITIVE (the reference compiler; built on demand like the other layers), TMPDIR.
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"

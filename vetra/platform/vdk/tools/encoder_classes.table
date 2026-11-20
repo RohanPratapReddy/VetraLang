@@ -1,0 +1,96 @@
+; encoder_classes.table : construct emitter classes of seed/src/emitter_forms.inc (one fixed instruction each, register convention
+; rax/rcx/rdx/rbx, xmm0..xmm2, memory operand [rax]).  Fields: class mnemonic shape reg rm vvvv mode base flags imm | Intel text
+; mode 0 = rm is a register, 1 = memory [base].  flags are encoder operand block flags (0x20 lock).  The text is the GNU as oracle.
+load_u8 movzx Rd,Mb.8 0 0 0 1 0 0 0 | movzx eax, byte ptr [rax]
+load_i8 movsx Rq,Mb.8 0 0 0 1 0 0 0 | movsx rax, byte ptr [rax]
+load_u16 movzx Rd,Mw.16 0 0 0 1 0 0 0 | movzx eax, word ptr [rax]
+load_i16 movsx Rq,Mw.16 0 0 0 1 0 0 0 | movsx rax, word ptr [rax]
+load_u32 mov Rd,Md.32 0 0 0 1 0 0 0 | mov eax, dword ptr [rax]
+load_i32 movsxd Rq,Md.32 0 0 0 1 0 0 0 | movsxd rax, dword ptr [rax]
+load_i64 mov Rq,Mq.64 0 0 0 1 0 0 0 | mov rax, qword ptr [rax]
+store_u8 mov Mb.8,Rb 2 0 0 1 0 0 0 | mov byte ptr [rax], dl
+store_u16 mov Mw.16,Rw 2 0 0 1 0 0 0 | mov word ptr [rax], dx
+store_u32 mov Md.32,Rd 2 0 0 1 0 0 0 | mov dword ptr [rax], edx
+store_u64 mov Mq.64,Rq 2 0 0 1 0 0 0 | mov qword ptr [rax], rdx
+cvt_i64_f32 cvtsi2ss Rx,Mq.64 0 0 0 0 0 0 0 | cvtsi2ss xmm0, rax
+cvt_i64_f64 cvtsi2sd Rx,Mq.64 0 0 0 0 0 0 0 | cvtsi2sd xmm0, rax
+cvt_i32_f32 cvtsi2ss Rx,Md.32 0 0 0 0 0 0 0 | cvtsi2ss xmm0, eax
+cvt_i32_f64 cvtsi2sd Rx,Md.32 0 0 0 0 0 0 0 | cvtsi2sd xmm0, eax
+cvt_f32_i64 cvttss2si Rq,Mx.32 0 0 0 0 0 0 0 | cvttss2si rax, xmm0
+cvt_f64_i64 cvttsd2si Rq,Mx.64 0 0 0 0 0 0 0 | cvttsd2si rax, xmm0
+cvt_f32_i32 cvttss2si Rd,Mx.32 0 0 0 0 0 0 0 | cvttss2si eax, xmm0
+cvt_f64_i32 cvttsd2si Rd,Mx.64 0 0 0 0 0 0 0 | cvttsd2si eax, xmm0
+cvt_f32_f64 cvtss2sd Rx,Mx.32 0 0 0 0 0 0 0 | cvtss2sd xmm0, xmm0
+cvt_f64_f32 cvtsd2ss Rx,Mx.64 0 0 0 0 0 0 0 | cvtsd2ss xmm0, xmm0
+add_f32 addss Rx,Mx.32 0 1 0 0 0 0 0 | addss xmm0, xmm1
+add_f64 addsd Rx,Mx.64 0 1 0 0 0 0 0 | addsd xmm0, xmm1
+sub_f32 subss Rx,Mx.32 0 1 0 0 0 0 0 | subss xmm0, xmm1
+sub_f64 subsd Rx,Mx.64 0 1 0 0 0 0 0 | subsd xmm0, xmm1
+mul_f32 mulss Rx,Mx.32 0 1 0 0 0 0 0 | mulss xmm0, xmm1
+mul_f64 mulsd Rx,Mx.64 0 1 0 0 0 0 0 | mulsd xmm0, xmm1
+div_f32 divss Rx,Mx.32 0 1 0 0 0 0 0 | divss xmm0, xmm1
+div_f64 divsd Rx,Mx.64 0 1 0 0 0 0 0 | divsd xmm0, xmm1
+sqrt_f32 sqrtss Rx,Mx.32 0 0 0 0 0 0 0 | sqrtss xmm0, xmm0
+sqrt_f64 sqrtsd Rx,Mx.64 0 0 0 0 0 0 0 | sqrtsd xmm0, xmm0
+min_f64 minsd Rx,Mx.64 0 1 0 0 0 0 0 | minsd xmm0, xmm1
+max_f64 maxsd Rx,Mx.64 0 1 0 0 0 0 0 | maxsd xmm0, xmm1
+ucomi_f32 ucomiss Rx,Mx.32 0 1 0 0 0 0 0 | ucomiss xmm0, xmm1
+ucomi_f64 ucomisd Rx,Mx.64 0 1 0 0 0 0 0 | ucomisd xmm0, xmm1
+zero_xmm xorps Rx,Mx.128 0 0 0 0 0 0 0 | xorps xmm0, xmm0
+xor_xmm1 xorps Rx,Mx.128 0 1 0 0 0 0 0 | xorps xmm0, xmm1
+and_xmm1 andps Rx,Mx.128 0 1 0 0 0 0 0 | andps xmm0, xmm1
+move_xmm_gpr64 movq Rx,Mq 0 0 0 0 0 0 0 | movq xmm0, rax
+move_gpr64_xmm movq Mq,Rx 0 0 0 0 0 0 0 | movq rax, xmm0
+move_xmm_gpr32 movd Rx,Md.32 0 0 0 0 0 0 0 | movd xmm0, eax
+move_gpr32_xmm movd Md.32,Rx 0 0 0 0 0 0 0 | movd eax, xmm0
+load_f32 movss Rx,Mx.32 0 0 0 1 0 0 0 | movss xmm0, dword ptr [rax]
+store_f32 movss Mx.32,Rx 0 0 0 1 0 0 0 | movss dword ptr [rax], xmm0
+load_f64 movsd Rx,Mx.64 0 0 0 1 0 0 0 | movsd xmm0, qword ptr [rax]
+store_f64 movsd Mx.64,Rx 0 0 0 1 0 0 0 | movsd qword ptr [rax], xmm0
+load_v128 movups Rx,Mx.128 0 0 0 1 0 0 0 | movups xmm0, xmmword ptr [rax]
+store_v128 movups Mx.128,Rx 0 0 0 1 0 0 0 | movups xmmword ptr [rax], xmm0
+load_v256 vmovups Ry,My.256 0 0 0 1 0 0 0 | vmovups ymm0, ymmword ptr [rax]
+store_v256 vmovups My.256,Ry 0 0 0 1 0 0 0 | vmovups ymmword ptr [rax], ymm0
+load_v512 vmovups Rz,Mz.512 0 0 0 1 0 0 0 | vmovups zmm0, zmmword ptr [rax]
+store_v512 vmovups Mz.512,Rz 0 0 0 1 0 0 0 | vmovups zmmword ptr [rax], zmm0
+add_v256 vaddps Ry,Vy,My.256 0 2 1 0 0 0 0 | vaddps ymm0, ymm1, ymm2
+fma_v256 vfmadd231ps Ry,Vy,My.256 0 2 1 0 0 0 0 | vfmadd231ps ymm0, ymm1, ymm2
+add_i32_v512 vpaddd Rz,Vz,Mz.512 0 2 1 0 0 0 0 | vpaddd zmm0, zmm1, zmm2
+vzeroupper vzeroupper - 0 0 0 0 0 0 0 | vzeroupper
+lock_xadd_u8 xadd Mb.8,Rb 2 0 0 1 0 32 0 | lock xadd byte ptr [rax], dl
+lock_xadd_u16 xadd Mw.16,Rw 2 0 0 1 0 32 0 | lock xadd word ptr [rax], dx
+lock_xadd_u32 xadd Md.32,Rd 2 0 0 1 0 32 0 | lock xadd dword ptr [rax], edx
+lock_xadd_u64 xadd Mq.64,Rq 2 0 0 1 0 32 0 | lock xadd qword ptr [rax], rdx
+lock_cmpxchg_u8 cmpxchg Mb.8,Rb 2 0 0 1 0 32 0 | lock cmpxchg byte ptr [rax], dl
+lock_cmpxchg_u16 cmpxchg Mw.16,Rw 2 0 0 1 0 32 0 | lock cmpxchg word ptr [rax], dx
+lock_cmpxchg_u32 cmpxchg Md.32,Rd 2 0 0 1 0 32 0 | lock cmpxchg dword ptr [rax], edx
+lock_cmpxchg_u64 cmpxchg Mq.64,Rq 2 0 0 1 0 32 0 | lock cmpxchg qword ptr [rax], rdx
+lock_cmpxchg16b cmpxchg16b Mm.128 0 0 0 1 0 32 0 | lock cmpxchg16b xmmword ptr [rax]
+xchg_u8 xchg Mb.8,Rb 2 0 0 1 0 0 0 | xchg byte ptr [rax], dl
+xchg_u16 xchg Mw.16,Rw 2 0 0 1 0 0 0 | xchg word ptr [rax], dx
+xchg_u32 xchg Md.32,Rd 2 0 0 1 0 0 0 | xchg dword ptr [rax], edx
+xchg_u64 xchg Mq.64,Rq 2 0 0 1 0 0 0 | xchg qword ptr [rax], rdx
+lock_add_u64 add Mq.64,Rq 2 0 0 1 0 32 0 | lock add qword ptr [rax], rdx
+lock_inc_u64 inc Mq.64 0 0 0 1 0 32 0 | lock inc qword ptr [rax]
+lock_dec_u64 dec Mq.64 0 0 0 1 0 32 0 | lock dec qword ptr [rax]
+mfence mfence - 0 0 0 0 0 0 0 | mfence
+lfence lfence - 0 0 0 0 0 0 0 | lfence
+sfence sfence - 0 0 0 0 0 0 0 | sfence
+pause pause - 0 0 0 0 0 0 0 | pause
+rdtsc rdtsc - 0 0 0 0 0 0 0 | rdtsc
+rdtscp rdtscp - 0 0 0 0 0 0 0 | rdtscp
+cpuid cpuid - 0 0 0 0 0 0 0 | cpuid
+xgetbv xgetbv - 0 0 0 0 0 0 0 | xgetbv
+syscall syscall - 0 0 0 0 0 0 0 | syscall
+popcnt popcnt Rq,Mq.64 0 0 0 0 0 0 0 | popcnt rax, rax
+lzcnt lzcnt Rq,Mq.64 0 0 0 0 0 0 0 | lzcnt rax, rax
+tzcnt tzcnt Rq,Mq.64 0 0 0 0 0 0 0 | tzcnt rax, rax
+bsf bsf Rq,Mq.64 0 0 0 0 0 0 0 | bsf rax, rax
+bsr bsr Rq,Mq.64 0 0 0 0 0 0 0 | bsr rax, rax
+bswap_rax bswap Oq - 0 0 0 0 0 0 0 | bswap rax
+imul_rbx imul Rq,Mq.64 0 3 0 0 0 0 0 | imul rax, rbx
+mul_rbx mul Mq.64 0 3 0 0 0 0 0 | mul rbx
+rdrand_rax rdrand Mq 0 0 0 0 0 0 0 | rdrand rax
+rdseed_rax rdseed Mq 0 0 0 0 0 0 0 | rdseed rax
+aesenc_xmm aesenc Rx,Mx.128 0 1 0 0 0 0 0 | aesenc xmm0, xmm1
+pclmul_xmm pclmulqdq Rx,Mx.128,Ib 0 1 0 0 0 0 17 | pclmulqdq xmm0, xmm1, 0x11

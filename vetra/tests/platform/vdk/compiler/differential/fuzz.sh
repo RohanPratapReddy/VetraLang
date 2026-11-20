@@ -1,6 +1,6 @@
 #!/bin/sh
-# tests/bootstrap_compiler/differential/fuzz.sh : the fuzz differential. Inputs come from the primitive layer's seeded generators
-# (tests/primitive/fuzz: mutated corpus programs, generated programs, random bytes, token soup); every input is compiled by the REFERENCE
+# tests/platform/vdk/compiler/differential/fuzz.sh : the fuzz differential. Inputs come from the primitive layer's seeded generators
+# (tests/platform/vdk/seed/fuzz: mutated corpus programs, generated programs, random bytes, token soup); every input is compiled by the REFERENCE
 # (the primitive compiler) and by the CANDIDATE and the outcomes are compared as in run.sh (same exit status; exit 0: identical output
 # bytes; exit 1: identical diagnostic line, for a capacity diagnostic ERR_BOOT_002 only tag and location; other statuses: identical stderr).
 # Usage: sh fuzz.sh        Environment: CANDIDATE, REFERENCE (as run.sh), FUZZ_ITER (default 300), FUZZ_SEED (default 1),
@@ -8,7 +8,7 @@
 # Output: one line FAIL differential_fuzz/<label>: <detail> per divergence and a last line with the counts. POSIX sh + coreutils + awk only.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
 FZ=$PRIM/fuzz
 : "${PRIMITIVE_DEBUG:=unused}" "${PRIMITIVE_SELFTEST:=unused}"
 export PRIMITIVE_DEBUG PRIMITIVE_SELFTEST

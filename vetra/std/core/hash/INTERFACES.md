@@ -36,4 +36,4 @@ Nothing: the hash module has no dependency on `mem`, `errors` or `strings_format
 
 ## Relation to the seed library
 
-`bootstrap/lib/hash.vtra` (names `hash_fnv1a64`, `hash_fnv1a32`, `hash_sha256`) stays untouched because the compiler tests depend on it. This module uses distinct names (`hash_simple_*`, `hash_sha256_*`) so both can be imported into one program.
+`platform/vdk/lib/hash.vtra` (names `hash_fnv1a64`, `hash_fnv1a32`, `hash_sha256`) stays untouched because the compiler tests depend on it. This module uses distinct names (`hash_simple_*`, `hash_sha256_*`) so both can be imported into one program.

@@ -1,10 +1,10 @@
 #!/bin/sh
-# tests/bootstrap_compiler/frontend/selftest.sh : proves that the front-end layer can fail. It builds the check-only compiler once, then runs
+# tests/platform/vdk/compiler/frontend/selftest.sh : proves that the front-end layer can fail. It builds the check-only compiler once, then runs
 # run.sh (QUICK, no fuzz) with wrapper candidates around it that each break one thing, and with corrupted goldens. Each broken run must exit
 # non-zero and print the matching failure text; the faithful candidate must pass. POSIX sh + coreutils + awk only.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
 : "${PRIMITIVE_DEBUG:=unused}" "${PRIMITIVE_SELFTEST:=unused}"
 export PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"

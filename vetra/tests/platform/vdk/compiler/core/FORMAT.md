@@ -1,11 +1,11 @@
 # core: unit tests of the bootstrap compiler's core parts
 
-`run.sh` tests the parts `state`, `strings`, `syscalls`, `hashing`, `messages`, `diagnostics` and `regions` of `bootstrap/src/compiler/` (contract: `INTERFACES.md` in that folder). Each area is a small primitive-level test program that is assembled from only the parts it needs, compiled by the primitive compiler and run; its output is compared with an oracle that shares no code with the parts.
+`run.sh` tests the parts `state`, `strings`, `syscalls`, `hashing`, `messages`, `diagnostics` and `regions` of `platform/vdk/compiler/parts/` (contract: `INTERFACES.md` in that folder). Each area is a small primitive-level test program that is assembled from only the parts it needs, compiled by the primitive compiler and run; its output is compared with an oracle that shares no code with the parts.
 
 ```sh
-sh tests/bootstrap_compiler/core/run.sh        # about 11 seconds, 2,900 checks
-sh tests/bootstrap_compiler/core/selftest.sh   # proves the layer can fail (mutants and wrong expectations), about 3 minutes
-sh tests/bootstrap_compiler/run.sh core        # through the single runner
+sh tests/platform/vdk/compiler/core/run.sh        # about 11 seconds, 2,900 checks
+sh tests/platform/vdk/compiler/core/selftest.sh   # proves the layer can fail (mutants and wrong expectations), about 3 minutes
+sh tests/platform/vdk/compiler/run.sh core        # through the single runner
 ```
 
 Environment: `PRIMITIVE` (release primitive compiler; built when unset), `TMPDIR`, `PARTS_DIR` (part directory under test; the selftest uses it for mutants), `CORE_STRACE=0` (skip the checks that need `strace` fault injection), `CORE_MIN` (minimum number of checks, default 300; a run with fewer fails). Tools used: POSIX `sh`, `awk` (mawk and gawk both pass), coreutils, `strace` (optional), `setarch` (optional), `mkfifo`, `dd`, `stat`.

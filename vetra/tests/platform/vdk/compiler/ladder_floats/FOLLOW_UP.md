@@ -11,4 +11,4 @@
 
 ## Not built
 
-See `bootstrap/spec/level_six_floats.md` section 6: aliases `float` and `double`, wider and narrower float types, `%` and `//` over floats, `**`, `/=`, float `$const` and `$static` and folding, literals beyond 53 bits of mantissa or a decimal exponent beyond 22, hexadecimal float literals, `inf` and `nan` constants, `fma` and the rounding functions, System V `xmm` argument passing, float conditions, the float32 literal double rounding in rare ties.
+See `platform/vdk/compiler/spec/level_six_floats.md` section 6: aliases `float` and `double`, wider and narrower float types, `%` and `//` over floats, `**`, `/=`, float `$const` and `$static` and folding, literals beyond 53 bits of mantissa or a decimal exponent beyond 22, hexadecimal float literals, `inf` and `nan` constants, `fma` and the rounding functions, System V `xmm` argument passing, float conditions, the float32 literal double rounding in rare ties.

@@ -1,12 +1,12 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_levels/run.sh : the conformance corpus of the language levels above the primitive level. Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_levels/run.sh : the conformance corpus of the language levels above the primitive level. Format: FORMAT.md.
 # Usage: sh run.sh [category ...]     Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler),
 #   PRIMITIVE (reference), CASES (case root, default cases/), ENFORCE_MIN=1 (a category with fewer cases than its CATEGORY min fails),
 #   QUICK=1 (every fourth case), TMPDIR. A CATEGORY key lang=N sets the default --lang of the category (1 when absent); <name>.same is a written-out twin. POSIX sh + coreutils + awk only. One line FAIL ladder_levels/<name>: <detail> per failure.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
@@ -14,7 +14,7 @@ t_init ladder_levels
 REF=$PRIMITIVE
 [ -x "$REF" ] || { echo "FAIL ladder_levels: no executable reference compiler: $REF"; exit 99; }
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi

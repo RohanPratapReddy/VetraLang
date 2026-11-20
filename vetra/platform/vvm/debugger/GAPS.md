@@ -1,6 +1,6 @@
 # debug engine: status
 
-Rigorous tests: written (tests/engines/debug/rigorous_*: known answers, tables, seeded differential runs, mutation.sh); remaining gaps are the blocked rows below.
+Rigorous tests: written (tests/platform/vvm/debugger/rigorous_*: known answers, tables, seeded differential runs, mutation.sh); remaining gaps are the blocked rows below.
 
 | Section | Status | Notes |
 | :-- | :-- | :-- |

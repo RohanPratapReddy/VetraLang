@@ -1,12 +1,12 @@
 # VVM DEBUGGING, PROFILING & CHECKPOINT INTERFACES (THE JVMTI ANALOGUE)
 
-- **NOTE**: This file defines the tooling interface of the VVM: how a debugger, profiler, coverage tool or checkpoint manager observes and controls a running VM. It is the analogue of JVMTI plus the JDWP wire protocol plus JFR. The VVM exposes *one agent interface*; the front ends (the `vetra debug` and `vetra profile` commands, DAP servers) belong to the VDK (`vdk/`). Sources: [`../engines/debug-engine.md`](../../engines/debug-engine.md), `vetra/engines/interpreter/spec/debugger.md`, `spec/machine.md`, [`../cli/vetra-debug-execute-and-checkpoint-cli.md`](../../cli/vetra-debug-execute-and-checkpoint-cli.md), [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) Section 25.2.
+- **NOTE**: This file defines the tooling interface of the VVM: how a debugger, profiler, coverage tool or checkpoint manager observes and controls a running VM. It is the analogue of JVMTI plus the JDWP wire protocol plus JFR. The VVM exposes *one agent interface*; the front ends (the `vetra debug` and `vetra profile` commands, DAP servers) belong to the VDK (`vdk/`). Sources: [`../engines/debug-engine.md`](../../engines/debug-engine.md), `vetra/platform/vvm/interpreter/spec/debugger.md`, `spec/machine.md`, [`../cli/vetra-debug-execute-and-checkpoint-cli.md`](../../cli/vetra-debug-execute-and-checkpoint-cli.md), [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) Section 25.2.
 - **NOTE (status marks)**: **IMPLEMENTED**: machine hooks (step, poll, trace, counters, replay) and the `vmtool debug` monitor with reverse execution; **DESIGN**: `DebugSession`, native engine, DAP, sampling, TTD backends, checkpoint, sanitizer integration; **PLATFORM**: the agent-interface requirements of Section 3.
 - **NOTE**: debug addresses are logical `$vmem` coordinates or code addresses; no interface accepts, returns or logs a physical address.
 
 # 0. DEBUGGER OVER VBF AND DCVBF (ASYNC)
 
-**Decision (default).** The debugger works on `VBF` (code) and `DCVBF` (debug data), never on a syntax tree; module `vbf_debug` (engines/debug). Pipeline context: [`compilation-engine.md`](../../engines/compilation-engine.md) section 0.1. Positions, breakpoints and stepping are expressed as VBF anchors (function hash, instruction offset) plus the DCVBF line map and variable table described below; no syntax-tree node or tree position exists at run time.
+**Decision (default).** The debugger works on `VBF` (code) and `DCVBF` (debug data), never on a syntax tree; module `vbf_debug` (platform/vvm/debugger). Pipeline context: [`compilation-engine.md`](../../engines/compilation-engine.md) section 0.1. Positions, breakpoints and stepping are expressed as VBF anchors (function hash, instruction offset) plus the DCVBF line map and variable table described below; no syntax-tree node or tree position exists at run time.
 
 | Facility | Mechanism |
 | :--- | :--- |

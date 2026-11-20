@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_types/run.sh : unit tests of the parts sized_integers and constants_evaluator (language level 1a) with
+# tests/platform/vdk/compiler/ladder_types/run.sh : unit tests of the parts sized_integers and constants_evaluator (language level 1a) with
 # test mains assembled by mkunit.sh (a subset of the parts plus the main) and expectations from the awk model of the corpus generators.
 # Format and oracles: FORMAT.md. Output: one "FAIL ladder_types/<name>: <detail>" line per failed check; last line the counts.
 # Environment: PRIMITIVE (release primitive compiler, built when unset), TMPDIR, PARTS_DIR (part directory under test).
@@ -7,8 +7,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
 t_init ladder_types
-PARTS=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
-ARITH=$ROOT/tests/primitive/arith/u_sixty_four.awk
+PARTS=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
+ARITH=$ROOT/tests/platform/vdk/seed/arith/u_sixty_four.awk
 GEN=$HERE/../ladder_levels/gen
 MODEL=$GEN/model.awk
 t_primitive || { echo "FAIL ladder_types/primitive: the primitive compiler is not available"; exit 1; }
@@ -76,7 +76,7 @@ fi
 # The candidate compiler is built from the parts (the committed unit may be older than the parts under test) unless CANDIDATE names one.
 if [ -z "${LADDER_TYPES_NO_GENERATED:-}" ]; then
     if [ -z "${CANDIDATE:-}" ]; then
-        if sh "$ROOT/bootstrap/tools/amalgam.sh" --dir "$PARTS" --out "$B/candidate.vtra" --arena-mb 48 --entry dr_run > "$B/candidate.log" 2>&1 \
+        if sh "$ROOT/platform/vdk/tools/amalgam.sh" --dir "$PARTS" --out "$B/candidate.vtra" --arena-mb 48 --entry dr_run > "$B/candidate.log" 2>&1 \
             && "$PRIMITIVE" "$B/candidate.vtra" -o "$B/candidate" --arena-mb 48 >> "$B/candidate.log" 2>&1; then
             CANDIDATE=$B/candidate
         else

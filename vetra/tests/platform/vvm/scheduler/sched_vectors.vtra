@@ -1,0 +1,156 @@
+$lang: 9;
+# sched_vectors : hand computed vectors of docs/platform/vvm/32 (integer ns): cost terms, class defaults, the six placement steps, pools, balance, determinism, fallback, decision signature sweep.
+$import: $tk::testkit;
+$import: $vvm::routing::ids;
+$import: $vvm::scheduler::caps;
+$import: $vvm::scheduler::cost;
+$import: $vvm::scheduler::vctrl;
+$import: $vvm::scheduler::pools;
+$import: $vvm::scheduler::balance;
+$import: $vvm::scheduler::determinism;
+$import: $vvm::scheduler::fallback;
+$buf[Caps:4] dc;
+$buf[uint64:24] ds;
+$buf[uint64:32] dr;
+$buf[uint64:64] pbuf;
+$buf[uint64:4] ptop;
+$buf[uint64:4] pbot;
+$buf[uint64:16] outv;
+$buf[uint64:4] wts;
+$buf[uint64:8] dlog;
+$static: Vctrl v;
+$static: WorkNode n;
+$static: Decision d;
+$static: CpuPool pool;
+$static: GpuQueues gq;
+
+# devices: 0 CPU 16 cores; 1 GPU A (peak and memory by argument); 2 GPU B
+$fn:"setup"(uint64 peak_a, uint64 mem_a, uint64 peak_b, uint64 mem_b) {
+    uc_caps_cpu(&dc[0], UC_T_XARCH_LINUX, 16); uc_caps_gpu(&dc[1], UC_T_NVIDIA_PTX, 1, peak_a, mem_a, 25000); uc_caps_gpu(&dc[2], UC_T_NVIDIA_PTX, 2, peak_b, mem_b, 25000);
+    v.devs <- dc[0:4]; v.ndev <- 3; v.state <- ds[0:24]; v.resident <- dr[0:32]; v.nres <- 0; v.determinism <- UC_DET_FAST; v.gpu_min_elems <- 65536; v.epoch <- 1; v.key <- 5;
+    vctrl_dev_init(&v, 0, 1000); vctrl_dev_init(&v, 1, 20000); vctrl_dev_init(&v, 2, 20000);
+    vctrl_node_clear(&n); n.work_id <- 9;
+    $ret;
+}
+$fn:"resident"(uint64 i, uint64 ext, uint64 dev) { dr[i * 2] <- ext; dr[i * 2 + 1] <- dev; v.nres <- i + 1; $ret; }
+
+$fn:"main"() -> int64 {
+    $var: uint64 t <- 0; $var: uint64 got <- 0; $var: uint64 first <- 0; $var: uint64 ok <- 0; $var: uint64 i <- 0; $var: uint64 save <- 0;
+    tk_init();
+    # cost terms
+    tk_check("derate", uc_derate(1000, 150) == 1000 && uc_derate(1000, 75) == 500 && uc_derate(1000, 49) == 0 && uc_derate(1000, 50) == 333);
+    setup(19500, 24576, 19500, 24576);
+    tk_check("eff_table", uc_eff(UC_ANN_CONTROL_HEAVY, &dc[0]) == 600 && uc_eff(UC_ANN_CONTROL_HEAVY, &dc[1]) == 20 && uc_eff(UC_ANN_SEQUENTIAL, &dc[1]) == 1 && uc_eff(UC_ANN_MATMUL, &dc[1]) == 700 && uc_eff(UC_ANN_DATA_PARALLEL, &dc[1]) == 500);
+    tk_check("compute_term", uc_t_compute(8589, UC_ANN_MATMUL, &dc[1]) == 629230 && uc_t_compute(8589, UC_ANN_MATMUL, &dc[0]) == 16775390 && uc_t_compute(1, UC_ANN_MATMUL, &dc[1]) == 73);
+    tk_check("move_term", uc_t_move(67108864, &dc[1], false) == 2689354 && uc_t_move(0, &dc[1], false) == 0 && uc_t_move(100, &dc[1], true) == 0 && uc_t_launch(&dc[1]) == 5000 && uc_t_launch(&dc[0]) == 200);
+    tk_check("total_term", uc_total(8589, UC_ANN_MATMUL, 67108864, false, 20000, 2, &dc[1]) == 5000 + 629230 + 2689354 + 40000);
+    # capability table
+    tk_check("target_table", uc_target_find("x86_64_linux") == 0x100 && uc_target_find("apple_agx_metal") == 0x209 && uc_target_find("nope") == 0 - 1 && uc_target_check(0x2FF) == 9900 && uc_target_check(0x200) == 0
+        && uc_target_class(UC_T_APPLE_ANE) == UC_CLS_GRAPH_ACCEL && uc_target_class(UC_T_APPLE_AMX) == UC_CLS_IN_CORE && uc_target_class(UC_T_NVIDIA_PTX) == UC_CLS_GPU_KERNEL && uc_target_page(UC_T_ARM_MACOS) == 16384 && uc_target_page(UC_T_XARCH_LINUX) == 4096
+        && uc_target_os_ok(0, 6) == 9901 && uc_target_os_ok(1, 7) == 0 && uc_target_os_ok(0, 7) == 9901 && uc_caps_require(&dc[1], UC_CAP_TENSOR | UC_CAP_BF16) == 0 && uc_caps_require(&dc[0], UC_CAP_TENSOR) == 9902);
+    # placement: strict hints
+    setup(19500, 24576, 19500, 24576); n.strict <- 1; n.place <- UC_PLACE_CPU; n.elems <- 100; n.ann <- UC_ANN_MATMUL;
+    tk_check("strict_cpu", vctrl_place(&v, &n, &d) == 0 && d.device == 0 && d.step == VC_STEP_STRICT);
+    n.place <- UC_PLACE_DEVICE; n.place_dev <- 2;
+    tk_check("strict_device", vctrl_place(&v, &n, &d) == 0 && d.device == 2);
+    vctrl_dev_set_lost(&v, 2);
+    tk_check("strict_lost_no_placement", vctrl_place(&v, &n, &d) == 9921);
+    n.place <- UC_PLACE_GPU; vctrl_dev_set_lost(&v, 1);
+    tk_check("strict_gpu_none", vctrl_place(&v, &n, &d) == 9921);
+    # class defaults
+    setup(19500, 24576, 19500, 24576); n.ann <- UC_ANN_CONTROL_HEAVY | UC_ANN_IO; n.elems <- 1000;
+    tk_check("control_heavy_cpu", vctrl_place(&v, &n, &d) == 0 && d.device == 0);
+    n.ann <- UC_ANN_SEQUENTIAL; n.elems <- 100000000;
+    tk_check("sequential_big_still_considers_all", vctrl_place(&v, &n, &d) == 0 && d.device == 0);
+    n.ann <- UC_ANN_DATA_PARALLEL; n.elems <- 65536; n.mflops <- 10;
+    tk_check("at_threshold_cpu", vctrl_place(&v, &n, &d) == 0 && d.device == 0);
+    n.elems <- 65537;
+    tk_check("above_threshold_accelerator", vctrl_place(&v, &n, &d) == 0 && (d.device == 1 || d.device == 2));
+    n.kind <- UC_KIND_CPU_TASK;
+    tk_check("cpu_task_kind", vctrl_place(&v, &n, &d) == 0 && d.device == 0);
+    n.kind <- UC_KIND_KERNEL; n.ann <- UC_ANN_CONTROL_HEAVY; n.elems <- 10; n.place <- UC_PLACE_GPU;
+    tk_check("soft_gpu_hint", vctrl_place(&v, &n, &d) == 0 && d.device != 0);
+    # cost model: faster device wins; both need the same copy
+    setup(19500, 24576, 9000, 24576); n.ann <- UC_ANN_MATMUL; n.elems <- 1048576; n.mflops <- 8589; vctrl_node_in(&n, 0, 1, 4194304); vctrl_node_in(&n, 1, 2, 67108864);
+    tk_check("cost_picks_faster", vctrl_place(&v, &n, &d) == 0 && d.device == 1 && d.step == VC_STEP_COST);
+    # residency on the slower device makes it cheaper: A = 5000 + 629230 + 2689354 + 167772 + 5000, B = 5000 + 1363333
+    resident(0, 1, 2); resident(1, 2, 2);
+    tk_check("residency_beats_peak", vctrl_place(&v, &n, &d) == 0 && d.device == 2 && vctrl_cost(&v, &n, 1) == 5000 + 629230 + 2857126 && vctrl_cost(&v, &n, 2) == 5000 + 1363333);
+    # locality bias inside 10 percent: A cost 111000, B cost 111501 with more resident bytes
+    setup(20000, 24576, 18779, 24576); n.ann <- UC_ANN_DATA_PARALLEL; n.elems <- 1000000; n.mflops <- 1000; vctrl_node_in(&n, 0, 1, 1048576); vctrl_node_in(&n, 1, 2, 25000);
+    resident(0, 1, 1); resident(1, 1, 2); resident(2, 2, 2);
+    tk_check("locality_within_ten_percent", vctrl_cost(&v, &n, 1) == 111000 && vctrl_cost(&v, &n, 2) == 111501 && vctrl_place(&v, &n, &d) == 0 && d.device == 2 && d.step == VC_STEP_LOCALITY);
+    v.nres <- 2;
+    tk_check("without_residency_cost_wins", vctrl_place(&v, &n, &d) == 0 && d.device == 1);
+    # tie break: equal costs, thermal headroom, then ordinal
+    setup(19500, 24576, 19500, 24576); n.ann <- UC_ANN_DATA_PARALLEL; n.elems <- 1000000; n.mflops <- 1000;
+    tk_check("tie_lowest_ordinal", vctrl_place(&v, &n, &d) == 0 && d.device == 1);
+    dc[1].thermal <- 800; dc[2].thermal <- 900;
+    tk_check("tie_more_headroom", vctrl_place(&v, &n, &d) == 0 && d.device == 2 && d.step == VC_STEP_TIE);
+    dc[2].thermal <- 40;
+    tk_check("thermal_floor_infeasible", vctrl_feasible(&v, &n, 2) == 9923 && vctrl_place(&v, &n, &d) == 0 && d.device == 1);
+    # determinism, memory, compile state
+    setup(19500, 24576, 19500, 24576); n.ann <- UC_ANN_DATA_PARALLEL; n.elems <- 1000000; n.mflops <- 1000; v.determinism <- UC_DET_EXACT;
+    tk_check("exact_keeps_cpu", vctrl_place(&v, &n, &d) == 0 && d.device == 0);
+    v.determinism <- UC_DET_REPRODUCIBLE;
+    tk_check("reproducible_allows_gpu", vctrl_place(&v, &n, &d) == 0 && d.device != 0);
+    setup(19500, 1, 19500, 1); n.ann <- UC_ANN_DATA_PARALLEL; n.elems <- 1000000; n.mflops <- 1000; vctrl_node_in(&n, 0, 1, 4194304);
+    tk_check("oom_widens_to_cpu", vctrl_feasible(&v, &n, 1) == 9904 && vctrl_place(&v, &n, &d) == 0 && d.device == 0 && d.spill == 1);
+    setup(19500, 24576, 19500, 24576); n.ann <- UC_ANN_MATMUL; n.elems <- 1000000; n.mflops <- 1000; vctrl_dev_set_ready(&v, 1, 0); vctrl_dev_set_ready(&v, 2, 0);
+    tk_check("missing_body_needs_compile", vctrl_place(&v, &n, &d) == 0 && d.needs_compile == 1 && d.interim_cpu == 1);
+    # chain rule: tiny reduction whose input lives only on the discrete device stays there
+    setup(19500, 24576, 19500, 24576); n.ann <- UC_ANN_REDUCTION; n.elems <- 4096; n.mflops <- 0; vctrl_node_in(&n, 0, 6, 4194304); resident(0, 6, 1);
+    tk_check("chain_on_device", vctrl_place(&v, &n, &d) == 0 && d.device == 1);
+    resident(1, 6, 0);
+    tk_check("host_copy_keeps_cpu", vctrl_place(&v, &n, &d) == 0 && d.device == 0);
+    # decision signature: every field is bound; a stale epoch is rejected
+    setup(19500, 24576, 19500, 24576); d.work_id <- 5; d.device <- 1; d.queue <- 0; d.epoch <- 1; vctrl_sign(&v, &d);
+    tk_check("signature_ok", d.sig != 0 && vctrl_signed_ok(&v, &d));
+    ok <- 0; save <- d.work_id; d.work_id <- 6; $if (!vctrl_signed_ok(&v, &d)) { ok += 1; } d.work_id <- save;
+    save <- d.device; d.device <- 2; $if (!vctrl_signed_ok(&v, &d)) { ok += 1; } d.device <- save;
+    save <- d.queue; d.queue <- 1; $if (!vctrl_signed_ok(&v, &d)) { ok += 1; } d.queue <- save;
+    save <- d.sig; d.sig <- save + 1; $if (!vctrl_signed_ok(&v, &d)) { ok += 1; } d.sig <- 0; $if (!vctrl_signed_ok(&v, &d)) { ok += 1; } d.sig <- save;
+    v.epoch <- 2; $if (!vctrl_signed_ok(&v, &d)) { ok += 1; } v.epoch <- 1;
+    tk_check("signature_sweep", ok == 6 && vctrl_signed_ok(&v, &d));
+    # worker pool
+    pool_init(&pool, pbuf[0:64], ptop[0:4], pbot[0:4], 4, 8, 2);
+    tk_check("grid_round_robin", pool_spawn_grid(&pool, 6, 10) == 0 && pool_len(&pool, 0) == 2 && pool_len(&pool, 1) == 2 && pool_len(&pool, 2) == 1 && pool_len(&pool, 3) == 1 && pool_pop(&pool, 0, &t) && t == 14 && pool_pop(&pool, 0, &t) && t == 10 && !pool_pop(&pool, 0, &t));
+    pool_init(&pool, pbuf[0:64], ptop[0:4], pbot[0:4], 4, 8, 2);
+    i <- 0; $while (i < 8) { pool_push(&pool, 0, 100 + i); i += 1; }
+    tk_check("pool_full", pool_push(&pool, 0, 1) == 9912);
+    tk_check("steal_half_from_top", pool_victim(&pool, 1) == 0 && pool_steal(&pool, 1, &first) == 4 && first == 100 && pool_len(&pool, 0) == 4 && pool_len(&pool, 1) == 4 && pool_victim(&pool, 3) == 0);
+    pool_init(&pool, pbuf[0:64], ptop[0:4], pbot[0:4], 4, 8, 2);
+    pool_push(&pool, 0, 1); i <- 0; $while (i < 5) { pool_push(&pool, 2, 20 + i); i += 1; }
+    tk_check("numa_near_first", pool_victim(&pool, 1) == 0 && pool_victim(&pool, 3) == 2 && pool_steal(&pool, 1, &first) == 1 && pool_victim(&pool, 1) == 2);
+    pool_init(&pool, pbuf[0:64], ptop[0:4], pbot[0:4], 4, 8, 2);
+    tk_check("nothing_to_steal", pool_victim(&pool, 0) == POOL_NONE && pool_steal(&pool, 0, &first) == 0);
+    # gpu queues
+    gq_init(&gq, 3, 2, 2);
+    tk_check("gpu_stream_pick", gq_pick_stream(&gq) == 0 && gq_push_compute(&gq, 0) == 0 && gq_pick_stream(&gq) == 1 && gq_push_compute(&gq, 1) == 0 && gq_push_compute(&gq, 2) == 0 && gq_pick_stream(&gq) == 0 && gq_total(&gq) == 3);
+    i <- 0; $while (i < 7) { gq_push_compute(&gq, 0); i += 1; }
+    tk_check("compute_queue_cap", gq_push_compute(&gq, 0) == 9912 && gq_pop_compute(&gq, 0) == 0 && gq_push_compute(&gq, 0) == 0);
+    i <- 0; $while (i < 256) { gq_push_copy(&gq, 0); i += 1; }
+    tk_check("copy_queue_cap", gq_push_copy(&gq, 0) == 9912 && gq_push_copy(&gq, 1) == 0);
+    tk_check("grid_sizing", gq_grid_blocks(108, 4, 1000000, 256) == 3907 && gq_grid_blocks(108, 4, 10, 256) == 1);
+    # balance
+    tk_check("d_target", bal_d_target(5000, 2000) == 4 && bal_d_target(6000, 2000) == 4 && bal_d_target(0, 100) == 1 && bal_d_target(10, 0) == 1);
+    tk_check("queue_decision", bal_decide_queue(3, 4, true) == 0 && bal_decide_queue(5, 4, true) == 1 && bal_decide_queue(5, 4, false) == 2);
+    wts[0] <- 3; wts[1] <- 1;
+    tk_check("shards", bal_shard(100, wts[0:4], 2, outv[0:16]) == 0 && outv[0] == 75 && outv[1] == 25);
+    wts[0] <- 1; wts[1] <- 1; wts[2] <- 1;
+    tk_check("shard_remainder", bal_shard(10, wts[0:4], 3, outv[0:16]) == 0 && outv[0] == 4 && outv[1] == 3 && outv[2] == 3);
+    tk_check("recompute_or_spill", bal_recompute_or_spill(1000, 1000000, 1000) == 0 && bal_recompute_or_spill(3000000, 1000000, 1000) == 1 && bal_slices(120000000, 50000000) == 3 && bal_slices(50000000, 50000000) == 1);
+    # determinism modes
+    tk_check("det_modes", det_float_atomics_ok(UC_DET_FAST) && !det_float_atomics_ok(UC_DET_REPRODUCIBLE) && det_tile_fixed(UC_DET_EXACT) && !det_tile_fixed(UC_DET_FAST) && det_variant_ok(UC_DET_FAST, false, false) && !det_variant_ok(UC_DET_REPRODUCIBLE, true, false) && det_variant_ok(UC_DET_EXACT, true, false) && !det_variant_ok(UC_DET_EXACT, false, true));
+    tk_check("tree_order_eight", det_reduction_order(8, outv[0:16]) == 7 && outv[0] == 0 && outv[1] == 2 && outv[2] == 4 && outv[3] == 6 && outv[4] == 0 && outv[5] == 4 && outv[6] == 0);
+    tk_check("tree_order_five", det_reduction_order(5, outv[0:16]) == 4 && outv[0] == 0 && outv[1] == 2 && outv[2] == 0 && outv[3] == 0);
+    outv[0] <- 1; outv[1] <- 2; outv[2] <- 3; outv[3] <- 4; outv[4] <- 5;
+    tk_check("tree_sum", det_reduce_sum(outv[0:16], 5) == 15 && det_reduce_sum(outv[8:16], 0) == 0);
+    dlog[0] <- 1; dlog[1] <- 2;
+    tk_check("replay_check", det_check(UC_DET_REPRODUCIBLE, dlog[0:8], 0, 1) == 0 && det_check(UC_DET_REPRODUCIBLE, dlog[0:8], 1, 1) == 9922 && det_check(UC_DET_FAST, dlog[0:8], 1, 1) == 0);
+    # fallback
+    tk_check("fallback_ladder", fb_next(0) == 1 && fb_next(4) == 5 && fb_next(5) == 5 && fb_report(0) == 0 && fb_report(2) == 9926 && fb_oom_steps(7) == 4);
+    tk_check("error_actions", fb_on_error(9903, true, false) == 5 && fb_on_error(9903, false, false) == 0 && fb_on_error(9904, true, false) == 2 && fb_on_error(9902, true, true) == 0 && fb_on_error(9902, true, false) == 4 && fb_on_error(9907, true, false) == 1 && fb_on_error(9906, true, false) == 1 && fb_on_error(9919, true, false) == 0);
+    tk_check("tile_split", fb_tile_split(10, 3, outv[0:16]) == 3 && outv[0] == 4 && outv[1] == 3 && outv[2] == 3 && fb_tile_split(8, 2, outv[0:16]) == 2 && outv[0] == 4 && outv[1] == 4);
+    $ret tk_finish();
+}

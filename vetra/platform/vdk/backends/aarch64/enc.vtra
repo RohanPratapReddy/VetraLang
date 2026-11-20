@@ -1,0 +1,140 @@
+$lang: 1;
+# enc.vtra : AArch64 instruction encoder (Arm Architecture Reference Manual, A64 base, scalar FP, a few NEON forms, LSE atomics, branch target and PAC hints).
+# One 32 bit little endian word per instruction. Registers x0..x30; 31 is sp or xzr as the instruction defines; d/v registers are plain numbers.
+# Branches with a label return the byte offset of their word; ae_patch_b / ae_patch_c fill the displacement later (26 bit, or 19 bit for b.cond cbz cbnz).
+#   ae_add_r ae_sub_r ae_subs_r ae_and_r ae_orr_r ae_eor_r ae_mov_r ae_add_i ae_sub_i ae_subs_i ae_movz ae_movk ae_movn ae_mov_i
+#   ae_mul ae_sdiv ae_udiv ae_lslv ae_lsrv ae_asrv ae_msub ae_neg ae_mvn ae_csel ae_cset
+#   ae_ldr ae_str (scaled unsigned offset) ae_ldur ae_stur ae_ldr_d ae_str_d ae_stp_pre ae_ldp_post ae_ldaddal ae_casal
+#   ae_b ae_bl ae_br ae_blr ae_ret ae_bcond ae_cbz ae_cbnz ae_nop ae_brk ae_svc ae_bti ae_paciasp ae_autiasp
+#   ae_fadd ae_fsub ae_fmul ae_fdiv ae_fsqrt ae_fneg ae_fmadd ae_fcmp ae_fmov_dx ae_fmov_xd ae_scvtf ae_fcvtzs ae_fadd_v ae_fmul_v ae_fmla_v
+$import: $be::targets;
+
+$const: uint64 AE_XZR <- 31;
+$const: uint64 AE_SP <- 31;
+$const: uint64 AE_FP <- 29;
+$const: uint64 AE_LR <- 30;
+$const: uint64 AE_EQ <- 0;
+$const: uint64 AE_NE <- 1;
+$const: uint64 AE_HS <- 2;
+$const: uint64 AE_LO <- 3;
+$const: uint64 AE_HI <- 8;
+$const: uint64 AE_LS <- 9;
+$const: uint64 AE_GE <- 10;
+$const: uint64 AE_LT <- 11;
+$const: uint64 AE_GT <- 12;
+$const: uint64 AE_LE <- 13;
+
+$fn:"ae_rrr"(&Emit e, uint64 base, uint64 d, uint64 n, uint64 m) { em_u32(e, base | (m <&s 16) | (n <&s 5) | d); $ret; }
+$fn:"ae_add_r"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x8b000000, d, n, m); $ret; }
+$fn:"ae_sub_r"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0xcb000000, d, n, m); $ret; }
+$fn:"ae_subs_r"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0xeb000000, d, n, m); $ret; }
+$fn:"ae_and_r"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x8a000000, d, n, m); $ret; }
+$fn:"ae_orr_r"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0xaa000000, d, n, m); $ret; }
+$fn:"ae_eor_r"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0xca000000, d, n, m); $ret; }
+$fn:"ae_mov_r"(&Emit e, uint64 d, uint64 m) { ae_rrr(e, 0xaa000000, d, AE_XZR, m); $ret; }
+$fn:"ae_mul"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x9b007c00, d, n, m); $ret; }
+$fn:"ae_sdiv"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x9ac00c00, d, n, m); $ret; }
+$fn:"ae_udiv"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x9ac00800, d, n, m); $ret; }
+$fn:"ae_lslv"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x9ac02000, d, n, m); $ret; }
+$fn:"ae_lsrv"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x9ac02400, d, n, m); $ret; }
+$fn:"ae_asrv"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x9ac02800, d, n, m); $ret; }
+$fn:"ae_neg"(&Emit e, uint64 d, uint64 m) { ae_rrr(e, 0xcb000000, d, AE_XZR, m); $ret; }
+$fn:"ae_mvn"(&Emit e, uint64 d, uint64 m) { ae_rrr(e, 0xaa200000, d, AE_XZR, m); $ret; }
+# msub d = a - n * m
+$fn:"ae_msub"(&Emit e, uint64 d, uint64 n, uint64 m, uint64 a) { em_u32(e, 0x9b008000 | (m <&s 16) | (a <&s 10) | (n <&s 5) | d); $ret; }
+$fn:"ae_add_i"(&Emit e, uint64 d, uint64 n, uint64 imm) { em_u32(e, 0x91000000 | ((imm & 4095) <&s 10) | (n <&s 5) | d); $ret; }
+$fn:"ae_sub_i"(&Emit e, uint64 d, uint64 n, uint64 imm) { em_u32(e, 0xd1000000 | ((imm & 4095) <&s 10) | (n <&s 5) | d); $ret; }
+$fn:"ae_subs_i"(&Emit e, uint64 d, uint64 n, uint64 imm) { em_u32(e, 0xf1000000 | ((imm & 4095) <&s 10) | (n <&s 5) | d); $ret; }
+$fn:"ae_movz"(&Emit e, uint64 d, uint64 imm16, uint64 hw) { em_u32(e, 0xd2800000 | (hw <&s 21) | ((imm16 & 65535) <&s 5) | d); $ret; }
+$fn:"ae_movk"(&Emit e, uint64 d, uint64 imm16, uint64 hw) { em_u32(e, 0xf2800000 | (hw <&s 21) | ((imm16 & 65535) <&s 5) | d); $ret; }
+$fn:"ae_movn"(&Emit e, uint64 d, uint64 imm16, uint64 hw) { em_u32(e, 0x92800000 | (hw <&s 21) | ((imm16 & 65535) <&s 5) | d); $ret; }
+
+# mov d, #imm64: movz plus movk of the non zero halfwords, or movn plus movk when more halfwords are all ones than zero
+$fn:"ae_mov_i"(&Emit e, uint64 d, uint64 imm) {
+    $var: uint64 zeros <- 0;
+    $var: uint64 ones <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 skip <- 0;
+    $var: bool first <- true;
+    $while (i < 4) {
+        h <- (imm >&s (i * 16)) & 65535;
+        $if (h == 0) { zeros += 1; }
+        $if (h == 65535) { ones += 1; }
+        i += 1;
+    }
+    $if (ones > zeros) { skip <- 65535; }
+    i <- 0;
+    $while (i < 4) {
+        h <- (imm >&s (i * 16)) & 65535;
+        $if (h != skip) {
+            $if (!first) { ae_movk(e, d, h, i); }
+            $if (first && skip == 0) { ae_movz(e, d, h, i); }
+            $if (first && skip != 0) { ae_movn(e, d, 65535 - h, i); }
+            first <- false;
+        }
+        i += 1;
+    }
+    $if (first && skip == 0) { ae_movz(e, d, 0, 0); }
+    $if (first && skip != 0) { ae_movn(e, d, 0, 0); }
+    $ret;
+}
+
+$fn:"ae_csel"(&Emit e, uint64 d, uint64 n, uint64 m, uint64 cond) { em_u32(e, 0x9a800000 | (m <&s 16) | (cond <&s 12) | (n <&s 5) | d); $ret; }
+$fn:"ae_cset"(&Emit e, uint64 d, uint64 cond) { em_u32(e, 0x9a9f07e0 | ((cond ^ 1) <&s 12) | d); $ret; }
+
+# loads and stores: ae_ldr(t, n, byte offset multiple of 8, at most 32760); ae_ldur(t, n, signed offset -256..255)
+$fn:"ae_ldr"(&Emit e, uint64 t, uint64 n, uint64 off) { em_u32(e, 0xf9400000 | (((off // 8) & 4095) <&s 10) | (n <&s 5) | t); $ret; }
+$fn:"ae_str"(&Emit e, uint64 t, uint64 n, uint64 off) { em_u32(e, 0xf9000000 | (((off // 8) & 4095) <&s 10) | (n <&s 5) | t); $ret; }
+$fn:"ae_ldur"(&Emit e, uint64 t, uint64 n, int64 off) { em_u32(e, 0xf8400000 | (((off as uint64) & 511) <&s 12) | (n <&s 5) | t); $ret; }
+$fn:"ae_stur"(&Emit e, uint64 t, uint64 n, int64 off) { em_u32(e, 0xf8000000 | (((off as uint64) & 511) <&s 12) | (n <&s 5) | t); $ret; }
+$fn:"ae_ldr_d"(&Emit e, uint64 t, uint64 n, uint64 off) { em_u32(e, 0xfd400000 | (((off // 8) & 4095) <&s 10) | (n <&s 5) | t); $ret; }
+$fn:"ae_str_d"(&Emit e, uint64 t, uint64 n, uint64 off) { em_u32(e, 0xfd000000 | (((off // 8) & 4095) <&s 10) | (n <&s 5) | t); $ret; }
+# stp t, t2, [n, #imm]! and ldp t, t2, [n], #imm (imm multiple of 8, signed)
+$fn:"ae_stp_pre"(&Emit e, uint64 t, uint64 t2, uint64 n, int64 imm) { em_u32(e, 0xa9800000 | ((((imm // 8) as uint64) & 127) <&s 15) | (t2 <&s 10) | (n <&s 5) | t); $ret; }
+$fn:"ae_ldp_post"(&Emit e, uint64 t, uint64 t2, uint64 n, int64 imm) { em_u32(e, 0xa8c00000 | ((((imm // 8) as uint64) & 127) <&s 15) | (t2 <&s 10) | (n <&s 5) | t); $ret; }
+# LSE: ldaddal xs, xt, [xn] ; casal xs, xt, [xn]
+$fn:"ae_ldaddal"(&Emit e, uint64 s, uint64 t, uint64 n) { em_u32(e, 0xf8e00000 | (s <&s 16) | (n <&s 5) | t); $ret; }
+$fn:"ae_casal"(&Emit e, uint64 s, uint64 t, uint64 n) { em_u32(e, 0xc8e0fc00 | (s <&s 16) | (n <&s 5) | t); $ret; }
+
+# branches
+$fn:"ae_b"(&Emit e) -> uint64 { $var: uint64 at <- e.len; em_u32(e, 0x14000000); $ret at; }
+$fn:"ae_bl"(&Emit e) -> uint64 { $var: uint64 at <- e.len; em_u32(e, 0x94000000); $ret at; }
+$fn:"ae_br"(&Emit e, uint64 n) { em_u32(e, 0xd61f0000 | (n <&s 5)); $ret; }
+$fn:"ae_blr"(&Emit e, uint64 n) { em_u32(e, 0xd63f0000 | (n <&s 5)); $ret; }
+$fn:"ae_ret"(&Emit e) { em_u32(e, 0xd65f03c0); $ret; }
+$fn:"ae_bcond"(&Emit e, uint64 cond) -> uint64 { $var: uint64 at <- e.len; em_u32(e, 0x54000000 | cond); $ret at; }
+$fn:"ae_cbz"(&Emit e, uint64 t) -> uint64 { $var: uint64 at <- e.len; em_u32(e, 0xb4000000 | t); $ret at; }
+$fn:"ae_cbnz"(&Emit e, uint64 t) -> uint64 { $var: uint64 at <- e.len; em_u32(e, 0xb5000000 | t); $ret at; }
+$fn:"ae_word_at"(&Emit e, uint64 at) -> uint64 {
+    $ret em_get(e, at) | (em_get(e, at + 1) <&s 8) | (em_get(e, at + 2) <&s 16) | (em_get(e, at + 3) <&s 24);
+}
+# displacement in words from the branch at `at` to `target` (byte offsets)
+$fn:"ae_patch_b"(&Emit e, uint64 at, uint64 target) { em_patch32(e, at, ae_word_at(e, at) | (((target - at) >&s 2) & 0x3ffffff)); $ret; }
+$fn:"ae_patch_c"(&Emit e, uint64 at, uint64 target) { em_patch32(e, at, ae_word_at(e, at) | ((((target - at) >&s 2) & 0x7ffff) <&s 5)); $ret; }
+$fn:"ae_nop"(&Emit e) { em_u32(e, 0xd503201f); $ret; }
+$fn:"ae_brk"(&Emit e, uint64 imm) { em_u32(e, 0xd4200000 | ((imm & 65535) <&s 5)); $ret; }
+$fn:"ae_svc"(&Emit e, uint64 imm) { em_u32(e, 0xd4000001 | ((imm & 65535) <&s 5)); $ret; }
+# bti: 0 plain, 1 c, 2 j, 3 jc
+$fn:"ae_bti"(&Emit e, uint64 kind) { em_u32(e, 0xd503241f | (kind <&s 6)); $ret; }
+$fn:"ae_paciasp"(&Emit e) { em_u32(e, 0xd503233f); $ret; }
+$fn:"ae_autiasp"(&Emit e) { em_u32(e, 0xd50323bf); $ret; }
+
+# scalar double precision
+$fn:"ae_fadd"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x1e602800, d, n, m); $ret; }
+$fn:"ae_fsub"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x1e603800, d, n, m); $ret; }
+$fn:"ae_fmul"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x1e600800, d, n, m); $ret; }
+$fn:"ae_fdiv"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x1e601800, d, n, m); $ret; }
+$fn:"ae_fsqrt"(&Emit e, uint64 d, uint64 n) { em_u32(e, 0x1e61c000 | (n <&s 5) | d); $ret; }
+$fn:"ae_fneg"(&Emit e, uint64 d, uint64 n) { em_u32(e, 0x1e614000 | (n <&s 5) | d); $ret; }
+# fmadd d = a + n * m
+$fn:"ae_fmadd"(&Emit e, uint64 d, uint64 n, uint64 m, uint64 a) { em_u32(e, 0x1f400000 | (m <&s 16) | (a <&s 10) | (n <&s 5) | d); $ret; }
+$fn:"ae_fcmp"(&Emit e, uint64 n, uint64 m) { em_u32(e, 0x1e602000 | (m <&s 16) | (n <&s 5)); $ret; }
+$fn:"ae_fmov_dx"(&Emit e, uint64 d, uint64 x) { em_u32(e, 0x9e670000 | (x <&s 5) | d); $ret; }
+$fn:"ae_fmov_xd"(&Emit e, uint64 x, uint64 d) { em_u32(e, 0x9e660000 | (d <&s 5) | x); $ret; }
+$fn:"ae_scvtf"(&Emit e, uint64 d, uint64 x) { em_u32(e, 0x9e620000 | (x <&s 5) | d); $ret; }
+$fn:"ae_fcvtzs"(&Emit e, uint64 x, uint64 d) { em_u32(e, 0x9e780000 | (d <&s 5) | x); $ret; }
+# NEON 4 x f32: fadd fmul fmla
+$fn:"ae_fadd_v"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x4e20d400, d, n, m); $ret; }
+$fn:"ae_fmul_v"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x6e20dc00, d, n, m); $ret; }
+$fn:"ae_fmla_v"(&Emit e, uint64 d, uint64 n, uint64 m) { ae_rrr(e, 0x4e20cc00, d, n, m); $ret; }

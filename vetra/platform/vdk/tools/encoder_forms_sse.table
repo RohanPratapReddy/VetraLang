@@ -1,0 +1,303 @@
+; encoder_forms_sse.table : MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AES-NI, PCLMUL, SHA forms (legacy encodings)
+; mnem enc pp map opc modrm imm flags tuple feat shape
+.macro ssefp name opc
+@1ps L - 0f @2 r - - - sse Rx,Mx.128
+@1pd L 66 0f @2 r - - - sse2 Rx,Mx.128
+@1ss L f3 0f @2 r - - - sse Rx,Mx.32
+@1sd L f2 0f @2 r - - - sse2 Rx,Mx.64
+.end
+.macro ssefp2 name opc
+@1ps L - 0f @2 r - - - sse Rx,Mx.128
+@1pd L 66 0f @2 r - - - sse2 Rx,Mx.128
+.end
+.use ssefp add 58
+.use ssefp mul 59
+.use ssefp sub 5c
+.use ssefp min 5d
+.use ssefp div 5e
+.use ssefp max 5f
+.use ssefp sqrt 51
+rsqrtps L - 0f 52 r - - - sse Rx,Mx.128
+rsqrtss L f3 0f 52 r - - - sse Rx,Mx.32
+rcpps L - 0f 53 r - - - sse Rx,Mx.128
+rcpss L f3 0f 53 r - - - sse Rx,Mx.32
+.use ssefp2 and 54
+.use ssefp2 andn 55
+.use ssefp2 or 56
+.use ssefp2 xor 57
+.use ssefp2 unpckl 14
+.use ssefp2 unpckh 15
+cmpps L - 0f c2 r b - - sse Rx,Mx.128,Ib
+cmppd L 66 0f c2 r b - - sse2 Rx,Mx.128,Ib
+cmpss L f3 0f c2 r b - - sse Rx,Mx.32,Ib
+cmpsd L f2 0f c2 r b - - sse2 Rx,Mx.64,Ib
+shufps L - 0f c6 r b - - sse Rx,Mx.128,Ib
+shufpd L 66 0f c6 r b - - sse2 Rx,Mx.128,Ib
+comiss L - 0f 2f r - - - sse Rx,Mx.32
+comisd L 66 0f 2f r - - - sse2 Rx,Mx.64
+ucomiss L - 0f 2e r - - - sse Rx,Mx.32
+ucomisd L 66 0f 2e r - - - sse2 Rx,Mx.64
+cvtsi2ss L f3 0f 2a r - - - sse Rx,M%.%
+cvtsi2sd L f2 0f 2a r - - - sse2 Rx,M%.%
+cvttss2si L f3 0f 2c r - - - sse R%,Mx.32
+cvtss2si L f3 0f 2d r - - - sse R%,Mx.32
+cvttsd2si L f2 0f 2c r - - - sse2 R%,Mx.64
+cvtsd2si L f2 0f 2d r - - - sse2 R%,Mx.64
+cvtss2sd L f3 0f 5a r - - - sse2 Rx,Mx.32
+cvtsd2ss L f2 0f 5a r - - - sse2 Rx,Mx.64
+cvtps2pd L - 0f 5a r - - - sse2 Rx,Mx.64
+cvtpd2ps L 66 0f 5a r - - - sse2 Rx,Mx.128
+cvtdq2ps L - 0f 5b r - - - sse2 Rx,Mx.128
+cvtps2dq L 66 0f 5b r - - - sse2 Rx,Mx.128
+cvttps2dq L f3 0f 5b r - - - sse2 Rx,Mx.128
+cvtdq2pd L f3 0f e6 r - - - sse2 Rx,Mx.64
+cvttpd2dq L 66 0f e6 r - - - sse2 Rx,Mx.128
+cvtpd2dq L f2 0f e6 r - - - sse2 Rx,Mx.128
+cvtpi2ps L - 0f 2a r - - - sse Rx,Mp.64
+cvtpi2pd L 66 0f 2a r - - - sse2 Rx,Mp.64
+cvtps2pi L - 0f 2d r - - - sse Rp,Mx.64
+cvttps2pi L - 0f 2c r - - - sse Rp,Mx.64
+cvtpd2pi L 66 0f 2d r - - - sse2 Rp,Mx.128
+cvttpd2pi L 66 0f 2c r - - - sse2 Rp,Mx.128
+movups L - 0f 10 r - - - sse Rx,Mx.128
+movups L - 0f 11 r - N - sse Mx.128,Rx
+movupd L 66 0f 10 r - - - sse2 Rx,Mx.128
+movupd L 66 0f 11 r - N - sse2 Mx.128,Rx
+movaps L - 0f 28 r - - - sse Rx,Mx.128
+movaps L - 0f 29 r - N - sse Mx.128,Rx
+movapd L 66 0f 28 r - - - sse2 Rx,Mx.128
+movapd L 66 0f 29 r - N - sse2 Mx.128,Rx
+movdqa L 66 0f 6f r - - - sse2 Rx,Mx.128
+movdqa L 66 0f 7f r - N - sse2 Mx.128,Rx
+movdqu L f3 0f 6f r - - - sse2 Rx,Mx.128
+movdqu L f3 0f 7f r - N - sse2 Mx.128,Rx
+movss L f3 0f 10 r - - - sse Rx,Mx.32
+movss L f3 0f 11 r - N - sse Mx.32,Rx
+movsd L f2 0f 10 r - - - sse2 Rx,Mx.64
+movsd L f2 0f 11 r - N - sse2 Mx.64,Rx
+movlps L - 0f 12 r - - - sse Rx,Mm.64
+movlps L - 0f 13 r - - - sse Mm.64,Rx
+movhps L - 0f 16 r - - - sse Rx,Mm.64
+movhps L - 0f 17 r - - - sse Mm.64,Rx
+movlpd L 66 0f 12 r - - - sse2 Rx,Mm.64
+movlpd L 66 0f 13 r - - - sse2 Mm.64,Rx
+movhpd L 66 0f 16 r - - - sse2 Rx,Mm.64
+movhpd L 66 0f 17 r - - - sse2 Mm.64,Rx
+movhlps L - 0f 12 r - - - sse Rx,Mx
+movlhps L - 0f 16 r - - - sse Rx,Mx
+movddup L f2 0f 12 r - - - sse3 Rx,Mx.64
+movshdup L f3 0f 16 r - - - sse3 Rx,Mx.128
+movsldup L f3 0f 12 r - - - sse3 Rx,Mx.128
+movd L 66 0f 6e r - - - sse2 Rx,Md.32
+movd L 66 0f 7e r - - - sse2 Md.32,Rx
+movd L - 0f 6e r - - - mmx Rp,Md.32
+movd L - 0f 7e r - - - mmx Md.32,Rp
+movq L 66 0f 6e r - W - sse2 Rx,Mq
+movq L 66 0f 7e r - W - sse2 Mq,Rx
+movq L - 0f 6e r - W - mmx Rp,Mq
+movq L - 0f 7e r - W - mmx Mq,Rp
+movq L f3 0f 7e r - - - sse2 Rx,Mx.64
+movq L 66 0f d6 r - N - sse2 Mx.64,Rx
+movq L - 0f 6f r - - - mmx Rp,Mp.64
+movq L - 0f 7f r - N - mmx Mp.64,Rp
+movq2dq L f3 0f d6 r - - - sse2 Rx,Mp
+movdq2q L f2 0f d6 r - - - sse2 Rp,Mx
+movntdq L 66 0f e7 r - - - sse2 Mm.128,Rx
+movntps L - 0f 2b r - - - sse Mm.128,Rx
+movntpd L 66 0f 2b r - - - sse2 Mm.128,Rx
+movntq L - 0f e7 r - - - mmx Mm.64,Rp
+movntdqa L 66 38 2a r - - - sse41 Rx,Mm.128
+lddqu L f2 0f f0 r - - - sse3 Rx,Mm.128
+maskmovdqu L 66 0f f7 r - - - sse2 Rx,Mx
+maskmovq L - 0f f7 r - - - mmx Rp,Mp
+movmskps L - 0f 50 r - - - sse Rd,Mx
+movmskpd L 66 0f 50 r - - - sse2 Rd,Mx
+pmovmskb L 66 0f d7 r - - - sse2 Rd,Mx
+pmovmskb L - 0f d7 r - - - mmx Rd,Mp
+pextrw L 66 0f c5 r b - - sse2 Rd,Mx,Ib
+pextrw L - 0f c5 r b - - mmx Rd,Mp,Ib
+pinsrw L 66 0f c4 r b - - sse2 Rx,Md.16,Ib
+pinsrw L - 0f c4 r b - - mmx Rp,Md.16,Ib
+pshufw L - 0f 70 r b - - mmx Rp,Mp.64,Ib
+pshufd L 66 0f 70 r b - - sse2 Rx,Mx.128,Ib
+pshufhw L f3 0f 70 r b - - sse2 Rx,Mx.128,Ib
+pshuflw L f2 0f 70 r b - - sse2 Rx,Mx.128,Ib
+.macro simdil name opc
+@1 L - 0f @2 r - - - mmx Rp,Mp.32
+@1 L 66 0f @2 r - - - sse2 Rx,Mx.128
+.end
+.macro simdi name opc
+@1 L - 0f @2 r - - - mmx Rp,Mp.64
+@1 L 66 0f @2 r - - - sse2 Rx,Mx.128
+.end
+.use simdil punpcklbw 60
+.use simdil punpcklwd 61
+.use simdil punpckldq 62
+.use simdi packsswb 63
+.use simdi pcmpgtb 64
+.use simdi pcmpgtw 65
+.use simdi pcmpgtd 66
+.use simdi packuswb 67
+.use simdi punpckhbw 68
+.use simdi punpckhwd 69
+.use simdi punpckhdq 6a
+.use simdi packssdw 6b
+.use simdi pcmpeqb 74
+.use simdi pcmpeqw 75
+.use simdi pcmpeqd 76
+.use simdi psrlw d1
+.use simdi psrld d2
+.use simdi psrlq d3
+.use simdi paddq d4
+.use simdi pmullw d5
+.use simdi psubusb d8
+.use simdi psubusw d9
+.use simdi pminub da
+.use simdi pand db
+.use simdi paddusb dc
+.use simdi paddusw dd
+.use simdi pmaxub de
+.use simdi pandn df
+.use simdi pavgb e0
+.use simdi psraw e1
+.use simdi psrad e2
+.use simdi pavgw e3
+.use simdi pmulhuw e4
+.use simdi pmulhw e5
+.use simdi psubsb e8
+.use simdi psubsw e9
+.use simdi pminsw ea
+.use simdi por eb
+.use simdi paddsb ec
+.use simdi paddsw ed
+.use simdi pmaxsw ee
+.use simdi pxor ef
+.use simdi psllw f1
+.use simdi pslld f2
+.use simdi psllq f3
+.use simdi pmuludq f4
+.use simdi pmaddwd f5
+.use simdi psadbw f6
+.use simdi psubb f8
+.use simdi psubw f9
+.use simdi psubd fa
+.use simdi psubq fb
+.use simdi paddb fc
+.use simdi paddw fd
+.use simdi paddd fe
+punpcklqdq L 66 0f 6c r - - - sse2 Rx,Mx.128
+punpckhqdq L 66 0f 6d r - - - sse2 Rx,Mx.128
+.macro simdshift name op digit
+@1 L - 0f @2 @3 b - - mmx Mp,Ib
+@1 L 66 0f @2 @3 b - - sse2 Mx,Ib
+.end
+.use simdshift psrlw 71 2
+.use simdshift psraw 71 4
+.use simdshift psllw 71 6
+.use simdshift psrld 72 2
+.use simdshift psrad 72 4
+.use simdshift pslld 72 6
+.use simdshift psrlq 73 2
+.use simdshift psllq 73 6
+psrldq L 66 0f 73 3 b - - sse2 Mx,Ib
+pslldq L 66 0f 73 7 b - - sse2 Mx,Ib
+addsubps L f2 0f d0 r - - - sse3 Rx,Mx.128
+addsubpd L 66 0f d0 r - - - sse3 Rx,Mx.128
+haddps L f2 0f 7c r - - - sse3 Rx,Mx.128
+haddpd L 66 0f 7c r - - - sse3 Rx,Mx.128
+hsubps L f2 0f 7d r - - - sse3 Rx,Mx.128
+hsubpd L 66 0f 7d r - - - sse3 Rx,Mx.128
+.macro ssse3 name opc
+@1 L - 38 @2 r - - - ssse3 Rp,Mp.64
+@1 L 66 38 @2 r - - - ssse3 Rx,Mx.128
+.end
+.use ssse3 pshufb 00
+.use ssse3 phaddw 01
+.use ssse3 phaddd 02
+.use ssse3 phaddsw 03
+.use ssse3 pmaddubsw 04
+.use ssse3 phsubw 05
+.use ssse3 phsubd 06
+.use ssse3 phsubsw 07
+.use ssse3 psignb 08
+.use ssse3 psignw 09
+.use ssse3 psignd 0a
+.use ssse3 pmulhrsw 0b
+.use ssse3 pabsb 1c
+.use ssse3 pabsw 1d
+.use ssse3 pabsd 1e
+palignr L - 3a 0f r b - - ssse3 Rp,Mp.64,Ib
+palignr L 66 3a 0f r b - - ssse3 Rx,Mx.128,Ib
+.macro sse41 name opc
+@1 L 66 38 @2 r - - - sse41 Rx,Mx.128
+.end
+.use sse41 ptest 17
+.use sse41 pcmpeqq 29
+.use sse41 packusdw 2b
+.use sse41 pminsb 38
+.use sse41 pminsd 39
+.use sse41 pminuw 3a
+.use sse41 pminud 3b
+.use sse41 pmaxsb 3c
+.use sse41 pmaxsd 3d
+.use sse41 pmaxuw 3e
+.use sse41 pmaxud 3f
+.use sse41 pmulld 40
+.use sse41 pmuldq 28
+.use sse41 phminposuw 41
+pcmpgtq L 66 38 37 r - - - sse42 Rx,Mx.128
+pblendvb L 66 38 10 r - - - sse41 Rx,Mx.128,Xx0
+blendvps L 66 38 14 r - - - sse41 Rx,Mx.128,Xx0
+blendvpd L 66 38 15 r - - - sse41 Rx,Mx.128,Xx0
+pmovsxbw L 66 38 20 r - - - sse41 Rx,Mx.64
+pmovsxbd L 66 38 21 r - - - sse41 Rx,Mx.32
+pmovsxbq L 66 38 22 r - - - sse41 Rx,Mx.16
+pmovsxwd L 66 38 23 r - - - sse41 Rx,Mx.64
+pmovsxwq L 66 38 24 r - - - sse41 Rx,Mx.32
+pmovsxdq L 66 38 25 r - - - sse41 Rx,Mx.64
+pmovzxbw L 66 38 30 r - - - sse41 Rx,Mx.64
+pmovzxbd L 66 38 31 r - - - sse41 Rx,Mx.32
+pmovzxbq L 66 38 32 r - - - sse41 Rx,Mx.16
+pmovzxwd L 66 38 33 r - - - sse41 Rx,Mx.64
+pmovzxwq L 66 38 34 r - - - sse41 Rx,Mx.32
+pmovzxdq L 66 38 35 r - - - sse41 Rx,Mx.64
+roundps L 66 3a 08 r b - - sse41 Rx,Mx.128,Ib
+roundpd L 66 3a 09 r b - - sse41 Rx,Mx.128,Ib
+roundss L 66 3a 0a r b - - sse41 Rx,Mx.32,Ib
+roundsd L 66 3a 0b r b - - sse41 Rx,Mx.64,Ib
+blendps L 66 3a 0c r b - - sse41 Rx,Mx.128,Ib
+blendpd L 66 3a 0d r b - - sse41 Rx,Mx.128,Ib
+pblendw L 66 3a 0e r b - - sse41 Rx,Mx.128,Ib
+pextrb L 66 3a 14 r b - - sse41 Md.8,Rx,Ib
+pextrw L 66 3a 15 r b N - sse41 Md.16,Rx,Ib
+pextrd L 66 3a 16 r b - - sse41 Md.32,Rx,Ib
+pextrq L 66 3a 16 r b W - sse41 Mq.64,Rx,Ib
+extractps L 66 3a 17 r b - - sse41 Md.32,Rx,Ib
+pinsrb L 66 3a 20 r b - - sse41 Rx,Md.8,Ib
+insertps L 66 3a 21 r b - - sse41 Rx,Mx.32,Ib
+pinsrd L 66 3a 22 r b - - sse41 Rx,Md.32,Ib
+pinsrq L 66 3a 22 r b W - sse41 Rx,Mq.64,Ib
+dpps L 66 3a 40 r b - - sse41 Rx,Mx.128,Ib
+dppd L 66 3a 41 r b - - sse41 Rx,Mx.128,Ib
+mpsadbw L 66 3a 42 r b - - sse41 Rx,Mx.128,Ib
+pcmpestrm L 66 3a 60 r b - - sse42 Rx,Mx.128,Ib
+pcmpestri L 66 3a 61 r b - - sse42 Rx,Mx.128,Ib
+pcmpistrm L 66 3a 62 r b - - sse42 Rx,Mx.128,Ib
+pcmpistri L 66 3a 63 r b - - sse42 Rx,Mx.128,Ib
+pclmulqdq L 66 3a 44 r b - - pclmul Rx,Mx.128,Ib
+aesenc L 66 38 dc r - - - aes Rx,Mx.128
+aesenclast L 66 38 dd r - - - aes Rx,Mx.128
+aesdec L 66 38 de r - - - aes Rx,Mx.128
+aesdeclast L 66 38 df r - - - aes Rx,Mx.128
+aesimc L 66 38 db r - - - aes Rx,Mx.128
+aeskeygenassist L 66 3a df r b - - aes Rx,Mx.128,Ib
+sha1rnds4 L - 3a cc r b - - sha Rx,Mx.128,Ib
+sha1nexte L - 38 c8 r - - - sha Rx,Mx.128
+sha1msg1 L - 38 c9 r - - - sha Rx,Mx.128
+sha1msg2 L - 38 ca r - - - sha Rx,Mx.128
+sha256rnds2 L - 38 cb r - - - sha Rx,Mx.128,Xx0
+sha256msg1 L - 38 cc r - - - sha Rx,Mx.128
+sha256msg2 L - 38 cd r - - - sha Rx,Mx.128
+gf2p8mulb L 66 38 cf r - - - gfni Rx,Mx.128
+gf2p8affineqb L 66 3a ce r b - - gfni Rx,Mx.128,Ib
+gf2p8affineinvqb L 66 3a cf r b - - gfni Rx,Mx.128,Ib

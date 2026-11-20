@@ -12,6 +12,6 @@ This folder holds the written contracts the bootstrap compiler is built and test
 | `level0_typing.md` | Every typing decision of the primitive level (flexible integer literals, narrowing sites, comparison signedness, pointer arithmetic, scoping), each with the primitive compiler test that evidences it. |
 | `memory_layout.md` | The memory model of the bootstrap compiler: the regions, their element sizes and capacities, the table layouts, and the exhaustion diagnostics. |
 
-The file formats used by the build tools (constants table, part order file, part headers) are documented in the header comments of `../tools/subst_consts.awk` and `../tools/amalgam.sh`, and summarised in `../src/compiler/README.md`.
+The file formats used by the build tools (constants table, part order file, part headers) are documented in the header comments of `../tools/subst_consts.awk` and `../tools/amalgam.sh`, and summarised in `../parts/README.md`.
 
 Tables extracted from the primitive compiler by the extraction tools (`../tools/extract_messages.sh`, `../tools/extract_templates.sh`) are generated files that live here too: `primitive_messages.table` (the primitive compiler's diagnostic texts) and `primitive_templates.table` (its code templates). They are owned by the extraction tools, not written by hand.

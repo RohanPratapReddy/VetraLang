@@ -1,22 +1,22 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_intrinsics/selftest.sh : proves that the corpus of language level 3 and its layer can fail. Usage: sh selftest.sh
+# tests/platform/vdk/compiler/ladder_intrinsics/selftest.sh : proves that the corpus of language level 3 and its layer can fail. Usage: sh selftest.sh
 # (needs PRIMITIVE; builds it when unset; about three minutes). Part one: copies of the compiler parts with one planted defect each are amalgamated, built
 # by the primitive compiler and run over the categories that must notice it; every defect must make ladder_levels/run.sh fail. Part two: copies of the
 # cases with one wrong expectation each (a status, an output, a rejection line, a code dump, a token dump, a constant of a generated check) must fail the
 # harness. The faithful candidate (CANDIDATE, default: the committed unit built by the primitive compiler) must pass the same categories.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 LEVELS=$HERE/../ladder_levels
-SRC=$ROOT/bootstrap/src/compiler
+SRC=$ROOT/platform/vdk/compiler/parts
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
 t_init ladder_intrinsics_selftest
 W=$T_DIR/m; mkdir -p "$W"
 if [ -z "${CANDIDATE:-}" ]; then
-    "$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$W/real" --arena-mb 64 > "$W/build.out" 2>&1 \
+    "$PRIMITIVE" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$W/real" --arena-mb 64 > "$W/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit"; t_summary; exit 1; }
     CANDIDATE=$W/real
 fi
@@ -33,7 +33,7 @@ mutant() { # name file sed-expression categories
     cp "$SRC"/*.vtra "$SRC/order.txt" "$SRC/constants.tbl" "$W/p/"
     sed "$expr" "$W/p/$file" > "$W/p/$file.new" && mv "$W/p/$file.new" "$W/p/$file"
     if cmp -s "$W/p/$file" "$SRC/$file"; then t_fail "mutant/$name" "the defect changed nothing"; return; fi
-    if ! sh "$ROOT/bootstrap/tools/amalgam.sh" --dir "$W/p" --out "$W/p/unit.vtra" --arena-mb 48 --entry dr_run > "$W/p/amalgam.log" 2>&1; then t_fail "mutant/$name" "amalgam: $(tail -n 2 "$W/p/amalgam.log" | tr '\n' '|')"; return; fi
+    if ! sh "$ROOT/platform/vdk/tools/amalgam.sh" --dir "$W/p" --out "$W/p/unit.vtra" --arena-mb 48 --entry dr_run > "$W/p/amalgam.log" 2>&1; then t_fail "mutant/$name" "amalgam: $(tail -n 2 "$W/p/amalgam.log" | tr '\n' '|')"; return; fi
     if ! "$PRIMITIVE" "$W/p/unit.vtra" -o "$W/p/cand" --arena-mb 24 > "$W/p/pc.out" 2>&1; then t_fail "mutant/$name" "the defective unit does not build: $(head -c 200 "$W/p/pc.out")"; return; fi
     if run_levels "$W/p/cand" "$LEVELS/cases" "$@"; then t_fail "mutant/$name" "the corpus accepted the defect"; else t_pass "mutant/$name"; fi
 }

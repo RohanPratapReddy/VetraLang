@@ -1,6 +1,6 @@
 # memory_safety engine: interfaces
 
-Import `$import: $en::memory_safety;` with roots `en` (`engines/memory_safety`), `bt` (`bootstrap/lib`), `ec` (`engine_controls/src`), `tk` (test kit) for tests. Status values are `int64`: 0 success, else an error code of the `errors` part.
+Import `$import: $en::memory_safety;` with roots `en` (`engines/memory_safety`), `bt` (`platform/vdk/lib`), `ec` (`engine_controls`), `tk` (test kit) for tests. Status values are `int64`: 0 success, else an error code of the `errors` part.
 
 | Part | Functions and records |
 | :-- | :-- |

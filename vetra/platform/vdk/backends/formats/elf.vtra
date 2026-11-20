@@ -1,0 +1,52 @@
+$lang: 1;
+# elf.vtra : ELF64 object container writer (little endian): one PT_LOAD (R+X) for the headers, the note and the code, one PT_NOTE with the vetra_caps note, an optional
+# section `.vetra_dev` holding a device module blob (with .shstrtab and three section headers).
+#   elf_machine(id) -> 62 (x86-64) or 183 (AArch64) ; elf_osabi(os) -> 0 System V (Linux, Android), 2 NetBSD, 9 FreeBSD, 12 OpenBSD
+#   elf_write(&Emit e, uint64 target_id, uint64 elf_type, uint64 base, &[uint8] code, &[uint8] dev) -> 0 or an error
+#     elf_type 2 executable or 3 shared / position independent; base = virtual address of the file start; the entry is the first code byte;
+#     the load alignment is the page of the row (0x10000 for aarch64_linux, 16 KiB for the Apple rows is not used here)
+#   Layout: header 64, program headers 2 x 56 at 64, note at 176 (28 bytes: namesz 6 "Vetra", descsz 8 target id and isa level, type 1), code at 208.
+$import: $be::targets;
+
+$fn:"elf_machine"(uint64 id) -> uint64 { $if (tg_isa(id) == ISA_CPU_X) { $ret 62; } $ret 183; }
+$fn:"elf_osabi"(uint64 os) -> uint64 {
+    $switch (os) { $case 2: { $ret 9; } $case 3: { $ret 12; } $case 4: { $ret 2; } else: { $ret 0; } }
+    $ret 0;
+}
+
+$fn:"elf_write"(&Emit e, uint64 id, uint64 etype, uint64 base, &[uint8] code, &[uint8] dev) -> int64 {
+    $var: uint64 end <- 208 + code.len;
+    $var: uint64 dev_off <- 0;
+    $var: uint64 str_off <- 0;
+    $var: uint64 sh_off <- 0;
+    $var: uint64 shnum <- 0;
+    $var: uint64 shstr <- 0;
+    $var: uint64 align <- 4096;
+    $if (!tg_is_cpu(id) || tg_container(id) != CT_ELF) { $ret ERR_BE_UNSUPPORTED_OS; }
+    $if (id == TID_ALINUX) { align <- 65536; }
+    $if (dev.len > 0) {
+        dev_off <- (end + 7) & 0xfffffffffffffff8;
+        str_off <- dev_off + dev.len;
+        sh_off <- (str_off + 22 + 7) & 0xfffffffffffffff8;
+        shnum <- 3;
+        shstr <- 2;
+    }
+    em_b(e, 0x7f); em_b(e, 0x45); em_b(e, 0x4c); em_b(e, 0x46); em_b(e, 2); em_b(e, 1); em_b(e, 1); em_b(e, elf_osabi(tg_os(id))); em_zero(e, 8);
+    em_u16(e, etype); em_u16(e, elf_machine(id)); em_u32(e, 1); em_u64(e, base + 208); em_u64(e, 64); em_u64(e, sh_off); em_u32(e, 0);
+    em_u16(e, 64); em_u16(e, 56); em_u16(e, 2); em_u16(e, 64); em_u16(e, shnum); em_u16(e, shstr);
+    em_u32(e, 1); em_u32(e, 5); em_u64(e, 0); em_u64(e, base); em_u64(e, base); em_u64(e, end); em_u64(e, end); em_u64(e, align);
+    em_u32(e, 4); em_u32(e, 4); em_u64(e, 176); em_u64(e, base + 176); em_u64(e, base + 176); em_u64(e, 28); em_u64(e, 28); em_u64(e, 4);
+    em_u32(e, 6); em_u32(e, 8); em_u32(e, NOTE_VETRA_CAPS); em_str(e, "Vetra"); em_b(e, 0); em_zero(e, 2);
+    em_u16(e, id); em_u16(e, 0); em_u32(e, 0); em_zero(e, 4);
+    em_bytes(e, code, code.len);
+    $if (shnum == 3) {
+        em_zero(e, dev_off - end);
+        em_bytes(e, dev, dev.len);
+        em_b(e, 0); em_str(e, ".vetra_dev"); em_b(e, 0); em_str(e, ".shstrtab"); em_b(e, 0);
+        em_zero(e, sh_off - (str_off + 22));
+        em_zero(e, 64);
+        em_u32(e, 1); em_u32(e, 1); em_u64(e, 0); em_u64(e, 0); em_u64(e, dev_off); em_u64(e, dev.len); em_u32(e, 0); em_u32(e, 0); em_u64(e, 8); em_u64(e, 0);
+        em_u32(e, 12); em_u32(e, 3); em_u64(e, 0); em_u64(e, 0); em_u64(e, str_off); em_u64(e, 22); em_u32(e, 0); em_u32(e, 0); em_u64(e, 1); em_u64(e, 0);
+    }
+    $ret e.err;
+}

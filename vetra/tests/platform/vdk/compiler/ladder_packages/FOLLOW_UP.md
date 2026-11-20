@@ -12,8 +12,8 @@
 | `ladder_levels/cases/level_selection_two/reject_pragma_four_is_not_available.vtra`, `..._even_with_option_two.vtra` | `$lang: 6;` |
 | `ladder_levels/cases/level_selection_three/reject_pragma_four_is_not_available.vtra` | `$lang: 6;` |
 
-`tests/bootstrap_compiler/tools` (`lint_names/real_tree_is_clean`, `real_tree_prints_nothing`) fails only because of four banned-word lines in `std/science/electrical_powersystems/` (another change in flight); the layer ladder_packages adds none.
+`tests/platform/vdk/compiler/tools` (`lint_names/real_tree_is_clean`, `real_tree_prints_nothing`) fails only because of four banned-word lines in `std/science/electrical_powersystems/` (another change in flight); the layer ladder_packages adds none.
 
-## Not built (from `bootstrap/spec/level_five_packages.md` section 4)
+## Not built (from `platform/vdk/compiler/spec/level_five_packages.md` section 4)
 
 orphan and outside-source-root warnings; `ERR_PKG_VPI_ROOT_NESTED_MANIFEST` and the manifest name check of `ERR_PKG_VPI_HEADER_MISMATCH`; `$pkg_init` and `ERR_PKG_VPI_INIT_CYCLE`; `$pub(pkg)`, `$pub(super)` and the `ERR_MOD_501` leak check; `ERR_MOD_001` for facade declarations that need a child; `src/lib.vtra` beside `src/vpi.vtra`; `$lazy`; interface and tree hashes; a warning facility with `--deny warnings`; numeric ids of the `ERR_PKG_VPI_*` family (PENDING in the conventions).

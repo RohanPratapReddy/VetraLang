@@ -1,6 +1,6 @@
 # VDK: BOOTSTRAP, SELF-HOSTING & REPRODUCIBLE BUILDS (PRIMITIVE COMPILER, BOOTSTRAP COMPILER LEVELS 0 TO 1C, THE CHAIN, GATES, TRUST)
 
-- **NOTE**: This file documents the bootstrap and reproducibility story of the VDK: why the toolchain is built from a small assembly seed, what the implemented chain is (primitive compiler, bootstrap compiler, three generations, gate programs), what the language levels are, how the chain is verified, how it relates to the six-step design of the bootstrap document, how determinism is enforced and tested, the trust analysis, and the interpreter track as an independent implementation. The normative design documents are [`../../vetra/vetra-asm-self-hosting-bootstrap.md`](../../vetra/vetra-asm-self-hosting-bootstrap.md) ("the bootstrap document"), [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 11, the x86-64 architecture document and [`../../vetra/targets.md`](../../vetra/targets.md) (read-only). The implementation is `vetra/bootstrap/` and `vetra/engines/interpreter/`. This file is a **product view** and does not restate the architecture or the seed specification.
+- **NOTE**: This file documents the bootstrap and reproducibility story of the VDK: why the toolchain is built from a small assembly seed, what the implemented chain is (primitive compiler, bootstrap compiler, three generations, gate programs), what the language levels are, how the chain is verified, how it relates to the six-step design of the bootstrap document, how determinism is enforced and tested, the trust analysis, and the interpreter track as an independent implementation. The normative design documents are [`../../vetra/vetra-asm-self-hosting-bootstrap.md`](../../vetra/vetra-asm-self-hosting-bootstrap.md) ("the bootstrap document"), [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 11, the x86-64 architecture document and [`../../vetra/targets.md`](../../vetra/targets.md) (read-only). The implementation is `vetra/platform/vdk/` and `vetra/platform/vvm/interpreter/`. This file is a **product view** and does not restate the architecture or the seed specification.
 - **NOTE (status marks)**: **IMPLEMENTED** = built under `vetra/` and tested; **DOCUMENTED** = specified in the bootstrap or compilation documents, not built; **PLATFORM** = defined by this set; **PENDING CONVENTION (R6-VDK-nn)** = see [`15-versioning-compatibility-and-conformance.md`](15-versioning-compatibility-and-conformance.md) Section 9. Each statement about the implementation was checked against the sources, not only the READMEs; where they disagree the source evidence is used and the disagreement is listed (Section 14).
 - **NOTE (no host language)**: the lineage contains no C, Rust, Python or LLVM seed. The only tools in the build path are GNU `as` and `ld` (to build the primitive compiler from its assembly), `sh`, coreutils and `awk`; `sha256sum`, `objdump`, `readelf`, `strace` and `setarch` appear only as **observers** in tests.
 - **NOTE (JDK mapping)**: the JDK is built by a previous JDK ("boot JDK") and `javac` is written in Java. Vetra instead roots trust in a few thousand lines of auditable assembly and requires a byte-identical fixed point.
@@ -49,7 +49,7 @@ A self-hosting compiler needs a first compiler that is not itself. The choices o
 | :-: | :--- | :--- |
 | 1 | define `Vetra-0` (Language-0) | the seed language |
 | 2 | write the Stage-0 host compiler in assembly (`primitive_x86_64.asm`, `primitive_aarch64.s`) | `Vetra-0` to native ELF64, PE32+, Mach-O |
-| 3 | write the Stage-1 bootstrap compiler in `Vetra-0` (`bootstrap_compiler.vtra`) | the compiler with Phase-0, lexer, AST, `$stmac`, anti-dunder, VIR, back ends |
+| 3 | write the Stage-1 bootstrap compiler in `Vetra-0` (`compiler.vtra`) | the compiler with Phase-0, lexer, AST, `$stmac`, anti-dunder, VIR, back ends |
 | 4 | compile it with Stage 0 | `stage1_vetrac` |
 | 5 | write the final compiler in full Vetra (`compiler/`, `engines/`, `std/`, `non_std/`) | source |
 | 6 | self-hosting test: `stage1_vetrac` builds the final compiler to `stage2_vetrac`, which builds it again to `stage3_vetrac`; pass iff the SHA-256 are equal on **both** x86-64 and AArch64, including the cross round trip | retire the assembly host |
@@ -66,7 +66,7 @@ The bootstrap document states: once the check passes on both architectures "Vetr
 primitive_x86_64 (assembly, GNU as + ld)
       |  compiles
       v
-bootstrap_compiler.vtra (committed amalgam of part files, written in Vetra-0 plus language levels)
+compiler.vtra (committed amalgam of part files, written in Vetra-0 plus language levels)
       |  first generation  (built by the primitive compiler)
       v
 first_generation  --compiles the same unit-->  second_generation  --compiles it again-->  third_generation
@@ -77,7 +77,7 @@ first_generation  --compiles the same unit-->  second_generation  --compiles it 
 | :-: | :--- | :--- |
 | 1 | primitive compiler built by `primitive/build.sh` (needs only GNU `as` and `ld`) | `primitive_x86_64` |
 | 2 | gate programs built by the primitive compiler **only** | `sha256sum`, `compare_files`, `verify_reproducibility` |
-| 3 | committed unit equals the parts (`tools/amalgam.sh --check`) | `src/bootstrap_compiler.vtra` is current |
+| 3 | committed unit equals the parts (`tools/amalgam.sh --check`) | `unit/compiler.vtra` is current |
 | 4 | first generation: the primitive compiler builds the unit | `first_generation` |
 | 5 | second generation: the first generation builds the unit | `second_generation` |
 | 6 | third generation: the second generation builds the unit | `third_generation` |
@@ -91,7 +91,7 @@ Properties proved by the chain: the bootstrap compiler can compile itself; compi
 
 # 4. The Primitive Compiler
 
-Source: `vetra/bootstrap/primitive/` (`primitive_x86_64.asm` as one unit of `.include` parts `src/*.inc`; `INTERFACES.md`, `README.md`, `VERSION` `0.1.0`, `build.sh`). It is a single-pass, no-AST, no-IR compiler for `Vetra-0`: one `.vtra` in, one static Linux ELF64 executable out.
+Source: `vetra/platform/vdk/seed/` (`primitive_x86_64.asm` as one unit of `.include` parts `src/*.inc`; `INTERFACES.md`, `README.md`, `VERSION` `0.1.0`, `build.sh`). It is a single-pass, no-AST, no-IR compiler for `Vetra-0`: one `.vtra` in, one static Linux ELF64 executable out.
 
 ## 4.1 Command line
 
@@ -126,17 +126,17 @@ The primitive compiler is **frozen except for bug fixes**; a fix needs a test th
 
 ## 4.4 Specification documents
 
-`bootstrap/spec/primitive_language.md` (the accepted language, typing, limits and diagnostics, with 13 quirks), `primitive_code_layout.md` (the output bytes), `primitive_messages.table` and `primitive_templates.table` (generated by the extraction tools from the compiler). `spec/bootstrap_compiler_contract.md` states what the replacement must reproduce: same acceptance, same bytes, same exit status, one-line diagnostics with the same tag, line and text, no output file on failure, determinism, and six waivers (output mode W1, capacity messages W2, symbol dump order W3, error races W4, arena option W5, input source W6).
+`platform/vdk/compiler/spec/primitive_language.md` (the accepted language, typing, limits and diagnostics, with 13 quirks), `primitive_code_layout.md` (the output bytes), `primitive_messages.table` and `primitive_templates.table` (generated by the extraction tools from the compiler). `spec/bootstrap_compiler_contract.md` states what the replacement must reproduce: same acceptance, same bytes, same exit status, one-line diagnostics with the same tag, line and text, no output file on failure, determinism, and six waivers (output mode W1, capacity messages W2, symbol dump order W3, error races W4, arena option W5, input source W6).
 
 ---
 
 # 5. The Bootstrap Compiler
 
-Source: `vetra/bootstrap/src/compiler/` (68 lines of `order.txt` entries including comments; parts listed in file 3, Section 12), the committed unit `vetra/bootstrap/src/bootstrap_compiler.vtra` and `src/verify_reproducibility.vtra`. It is a compiler for the primitive language level written **in that same level** (so the primitive compiler can build it) and extended by language levels.
+Source: `vetra/platform/vdk/compiler/parts/` (68 lines of `order.txt` entries including comments; parts listed in file 3, Section 12), the committed unit `vetra/platform/vdk/compiler/unit/compiler.vtra` and `src/verify_reproducibility.vtra`. It is a compiler for the primitive language level written **in that same level** (so the primitive compiler can build it) and extended by language levels.
 
 ## 5.1 Why part files
 
-The primitive compiler reads exactly one source file and has no import mechanism. The compiler is therefore written as small part files in dependency order, and `tools/amalgam.sh` joins them into the one generated unit (`../bootstrap_compiler.vtra`), which is committed and never edited by hand; `amalgam.sh --check` proves it equals the parts. Constants (the primitive level has no constant declarations) are substituted textually from `constants.tbl` by `subst_consts.awk`, which rejects unknown constant-like words and skips strings and comments.
+The primitive compiler reads exactly one source file and has no import mechanism. The compiler is therefore written as small part files in dependency order, and `tools/amalgam.sh` joins them into the one generated unit (`../compiler.vtra`), which is committed and never edited by hand; `amalgam.sh --check` proves it equals the parts. Constants (the primitive level has no constant declarations) are substituted textually from `constants.tbl` by `subst_consts.awk`, which rejects unknown constant-like words and skips strings and comments.
 
 ## 5.2 Part conventions
 
@@ -162,13 +162,13 @@ bootstrap_compiler <source> -o <output> [--arena-mb N] [--eol-semicolons] [--dum
 | `lint_names.sh` | naming laws |
 | `decls.awk`, `amalgam_check.awk` | shared helpers |
 
-All tools have `--check` modes (regenerate, compare, fail on drift). The tool tests are `tests/bootstrap_compiler/tools`.
+All tools have `--check` modes (regenerate, compare, fail on drift). The tool tests are `tests/platform/vdk/compiler/tools`.
 
 ---
 
 # 6. The Language Ladder
 
-(Specification: `vetra/bootstrap/spec/language_ladder.md`, `level_one_{a,b,c}_*.md`, `level_two_*.md`, `ladder_owner_decisions*.md`.) A level is a **syntactic superset** of the level below; level 0 never changes (byte-identical output, exit status, diagnostics); a level is delivered in rungs; a feature ships with a specification paragraph, a lowering to the back end templates, conformance cases and an independent oracle.
+(Specification: `vetra/platform/vdk/compiler/spec/language_ladder.md`, `level_one_{a,b,c}_*.md`, `level_two_*.md`, `ladder_owner_decisions*.md`.) A level is a **syntactic superset** of the level below; level 0 never changes (byte-identical output, exit status, diagnostics); a level is delivered in rungs; a feature ships with a specification paragraph, a lowering to the back end templates, conformance cases and an independent oracle.
 
 | Level | Features | Pinned spellings (examples) | State |
 | :--- | :--- | :--- | :--- |
@@ -185,7 +185,7 @@ Deliberate differences from level 0 (the only ones): names `int8 int16 int32 uin
 
 Level-1c value model: by-value structs and arrays with natural layout (declaration order, size rounded to alignment), aggregates passed as the address of a private copy and returned through a hidden first argument. Decisions are rows `OC-01`..`OC-33` of `ladder_owner_decisions_c.md`, each naming a default, an alternative and a source conflict.
 
-Libraries written at the levels (`bootstrap/lib/`): `mem`, `str`, `hash`, `fmt`, `diag` (memory, strings, hashes, formatting, diagnostics).
+Libraries written at the levels (`platform/vdk/lib/`): `mem`, `str`, `hash`, `fmt`, `diag` (memory, strings, hashes, formatting, diagnostics).
 
 ---
 
@@ -258,7 +258,7 @@ Once the compiler can write VBF (file 3 Section 5.4), the reproducibility gate g
 | `vetra bootstrap --stage=N --verify-sha256 --cross-arch --attest` | `sh build_chain.sh`; no seal |
 | attestation seal (`ERR_BOOT_016`) | not implemented |
 | DDC | not implemented (design only) |
-| `rehost_compiler.vtra` (Step 5) | not present (`bootstrap/src` holds `bootstrap_compiler.vtra`, `verify_reproducibility.vtra`, `compiler/`) |
+| `rehost_compiler.vtra` (Step 5) | not present (`platform/vdk/compiler/unit` holds `compiler.vtra`, `verify_reproducibility.vtra`, `compiler/`) |
 
 The bootstrap compiler is, in the design's vocabulary, the **Stage 1** compiler grown through language levels so that it can compile ever larger parts of the final compiler and the standard library: plan 2 defines the ladder, plan 7 the library modules written on it (file 13). The **rehost** step (build the full compiler with the bootstrap compiler) is gated on the ladder reaching the rungs listed in plan 7 Section 4.1.
 
@@ -280,7 +280,7 @@ Implemented evidence: the repository's tests use GNU `as` to assemble each byte-
 
 # 11. The Interpreter Track
 
-`vetra/engines/interpreter` is a **second, independent implementation** of the platform's execution of Vetra-0 programs, and is part of the bootstrap story in three ways:
+`vetra/platform/vvm/interpreter` is a **second, independent implementation** of the platform's execution of Vetra-0 programs, and is part of the bootstrap story in three ways:
 
 | Role | Detail |
 | :--- | :--- |
@@ -288,7 +288,7 @@ Implemented evidence: the repository's tests use GNU `as` to assemble each byte-
 | metacircular check | the VM runs `selfhost`-class programs (a lexer that lexes its own source, a symbol table with FNV-1a, an ELF-header writer) and the front end the generator uses is the bootstrap compiler's own |
 | portable seed | an image is architecture-neutral; the VM could run the bootstrap compiler on a host for which no assembly seed exists (an idea of plan 6, not built) |
 
-Components (file 3, Section 7; VVM set): container reader and writer (`container.vtra`), verifier (13 checks, 149 reject cases), integer-profile machine (`machine_*.vtra` with a generated decision-tree dispatch because the primitive level has neither `switch` nor function pointers), disassembler, assembler (awk), monitor, bytecode compiler. Build: `sh build.sh [outdir]` regenerates the tables, amalgamates the parts with the **same** `bootstrap/tools/amalgam.sh`, appends `unit/entry.vtra` and compiles with the primitive compiler (`--arena-mb 48`); `--check` verifies everything generated is current. The VVM set's conformance file lists the VM layers.
+Components (file 3, Section 7; VVM set): container reader and writer (`container.vtra`), verifier (13 checks, 149 reject cases), integer-profile machine (`machine_*.vtra` with a generated decision-tree dispatch because the primitive level has neither `switch` nor function pointers), disassembler, assembler (awk), monitor, bytecode compiler. Build: `sh build.sh [outdir]` regenerates the tables, amalgamates the parts with the **same** `platform/vdk/tools/amalgam.sh`, appends `unit/entry.vtra` and compiles with the primitive compiler (`--arena-mb 48`); `--check` verifies everything generated is current. The VVM set's conformance file lists the VM layers.
 
 ---
 
@@ -302,7 +302,7 @@ Tool-level string tags printed as `[ERR_BOOT_nnn] message (file:line)`; "no nume
 | `ERR_BOOT_002` | 2 | arena or capacity exhaustion (source above 4 MiB, code above 8 MiB in the design; budgets of the implementation differ, waiver W2); nesting too deep; bytecode table full | yes |
 | `ERR_BOOT_004` | 2 | unresolved forward symbol or branch offset overflow | yes |
 | `ERR_BOOT_006` | 2 | unsupported host OS or ABI target; host I/O failure | yes |
-| `ERR_BOOT_008` | 4 | `bootstrap_compiler.vtra` compilation failed or produced a non-executable Stage 1 | no |
+| `ERR_BOOT_008` | 4 | `compiler.vtra` compilation failed or produced a non-executable Stage 1 | no |
 | `ERR_BOOT_010` | 5 | Stage 1 failed to lower Language-1 in `compiler/` | no |
 | `ERR_BOOT_012` | 6 | `sha256(stage2) != sha256(stage3)` (printed by `verify_reproducibility`); CLI exit `7`; registry-coded companion `ERR_CLI_BOOTSTRAP_STAGE_MISMATCH` (`E9242`) | yes (gate) |
 | `ERR_BOOT_014` | 6 | cross-architecture parity mismatch | no |
@@ -324,7 +324,7 @@ Related: `ERR_CLI_NONDETERMINISTIC_BUILD` (`E9243`, exit `7`), `ERR_MK_027`, `E9
 | `--attest=<out.seal>` | write the attestation seal |
 | `--seed-dir=<dir>` | seed location |
 
-The profile `$bootstrap` fixes `$opt: 2`, `$deterministic_sha256: true`, `$stages: [0, 1, 2, 3]` (scaffolding manifest) and in the packaging view `opt_level: 2, panic: "abort", lto: "off", codegen_units: 1, deterministic: true`. Resource limits: `vetra build --profile=$bootstrap` is restricted to the Stage-0/Stage-1 arena budget (`ERR_BOOT_002`). `--mcpu=native` is forbidden. The bootstrap state machines of the documents (`$BootstrapStageFSM`, `$AsyncBootstrapStageFSM`, `$MultiArchBootstrapFSM`) are DOCUMENTED designs; the implementation is a shell script. Command status: DOCUMENTED; the nearest executable is `sh vetra/bootstrap/build_chain.sh`.
+The profile `$bootstrap` fixes `$opt: 2`, `$deterministic_sha256: true`, `$stages: [0, 1, 2, 3]` (scaffolding manifest) and in the packaging view `opt_level: 2, panic: "abort", lto: "off", codegen_units: 1, deterministic: true`. Resource limits: `vetra build --profile=$bootstrap` is restricted to the Stage-0/Stage-1 arena budget (`ERR_BOOT_002`). `--mcpu=native` is forbidden. The bootstrap state machines of the documents (`$BootstrapStageFSM`, `$AsyncBootstrapStageFSM`, `$MultiArchBootstrapFSM`) are DOCUMENTED designs; the implementation is a shell script. Command status: DOCUMENTED; the nearest executable is `sh vetra/platform/vdk/compiler/build_chain.sh`.
 
 ---
 
@@ -333,13 +333,13 @@ The profile `$bootstrap` fixes `$opt: 2`, `$deterministic_sha256: true`, `$stage
 | Id | Conflict | Evidence | Treatment |
 | :-: | :--- | :--- | :--- |
 | C-10 | the design describes a chain over the **final compiler**; the implementation chains the **bootstrap compiler** | bootstrap document Section 6.1; `build_chain.sh` | Section 9 mapping |
-| C-11 | level 1c: `bootstrap/README.md` says "levels 0, 1a and 1b are implemented and tested; the next rung (aggregates) is not started" and `language_ladder.md` says 1c "later"; but `order.txt` contains the `aggregate_*` parts with 3,000 lines of code, the layers `ladder_aggregate_front` (154 cases), `aggregate_types` and `aggregate_stress` exist, `LADDER_INTERFACES_C.md` and `level_one_c_*.md` are written, plan 7 says "1a, 1b, 1c done", and `tests/tools/rungs.table` says `1c\|available` | those files | this set reports 1c as implemented per source evidence and flags the lagging documents (documents are not edited) |
+| C-11 | level 1c: `platform/vdk/compiler/README.md` says "levels 0, 1a and 1b are implemented and tested; the next rung (aggregates) is not started" and `language_ladder.md` says 1c "later"; but `order.txt` contains the `aggregate_*` parts with 3,000 lines of code, the layers `ladder_aggregate_front` (154 cases), `aggregate_types` and `aggregate_stress` exist, `LADDER_INTERFACES_C.md` and `level_one_c_*.md` are written, plan 7 says "1a, 1b, 1c done", and `tests/tools/rungs.table` says `1c\|available` | those files | this set reports 1c as implemented per source evidence and flags the lagging documents (documents are not edited) |
 | C-12 | `LV_MAX` is `2` while level 2 has only placeholder parts | `constants.tbl`, `sum_*` parts | reported |
 | C-13 | the primitive README says `ERR_BOOT_nnn` exit statuses 0, 1, 2; the gate program exits `7` for a mismatch, matching the CLI `7` | primitive README, `verify_reproducibility.vtra` | no conflict, both quoted |
 | C-14 | the bootstrap document's seed budget (about 2,000 instructions) versus the implemented source size | Section 10 | design budget, not enforced by CI yet |
-| C-15 | the bootstrap document lists `rehost_compiler.vtra` as Step 5 and the scaffolding shows it under `bootstrap/src` | scaffolding Section 2 | not present |
+| C-15 | the bootstrap document lists `rehost_compiler.vtra` as Step 5 and the scaffolding shows it under `platform/vdk/compiler/unit` | scaffolding Section 2 | not present |
 | C-16 | the primitive compiler's windows and macOS flavours are specified but not built | primitive README | Section 4 |
-| C-17 | the scaffolding says `primitive_aarch64.s` is part of the tree; it is not present | `ls vetra/bootstrap/primitive` | not built |
+| C-17 | the scaffolding says `primitive_aarch64.s` is part of the tree; it is not present | `ls vetra/platform/vdk/seed` | not built |
 
 ---
 
@@ -347,9 +347,9 @@ The profile `$bootstrap` fixes `$opt: 2`, `$deterministic_sha256: true`, `$stage
 
 | Suite | Layers | What it proves |
 | :--- | :--- | :--- |
-| `tests/primitive` | `base lex symtab bytes parse codegen disasm end_to_end arith diag limits fuzz determinism selfhost scale` | the seed compiler's behaviour, bytes and limits; 29 determinism scenarios; three self-hosting workloads |
-| `tests/bootstrap_compiler` | `backend chain core differential driver frontend gate lexical tools` and the ladder layers `ladder_levels ladder_memory_front ladder_options ladder_types memory_types ladder_aggregate_front aggregate_types aggregate_stress` | contract conformance against the primitive compiler byte for byte; the three-generation chain; the gate programs including a tampered copy; the conformance corpus of the levels (`ladder_levels/FORMAT.md`, categories such as `pointer_types buffers arrays slices strings bounds_checks sizeof_alignof foreach library_memory library_strings library_hashes byte_templates_memory level_one_a_unchanged memory_interactions`) |
-| `tests/interpreter` | the layers of the VVM conformance file | the independent second implementation |
+| `tests/platform/vdk/seed` | `base lex symtab bytes parse codegen disasm end_to_end arith diag limits fuzz determinism selfhost scale` | the seed compiler's behaviour, bytes and limits; 29 determinism scenarios; three self-hosting workloads |
+| `tests/platform/vdk/compiler` | `backend chain core differential driver frontend gate lexical tools` and the ladder layers `ladder_levels ladder_memory_front ladder_options ladder_types memory_types ladder_aggregate_front aggregate_types aggregate_stress` | contract conformance against the primitive compiler byte for byte; the three-generation chain; the gate programs including a tampered copy; the conformance corpus of the levels (`ladder_levels/FORMAT.md`, categories such as `pointer_types buffers arrays slices strings bounds_checks sizeof_alignof foreach library_memory library_strings library_hashes byte_templates_memory level_one_a_unchanged memory_interactions`) |
+| `tests/platform/vvm/interpreter` | the layers of the VVM conformance file | the independent second implementation |
 | `tests/tools` | doc and layout tooling | the repository rules |
 
 Protocol: each runner builds the primitive compiler (release, debug, selftest) into a private temporary directory unless `PRIMITIVE`, `PRIMITIVE_DEBUG`, `PRIMITIVE_SELFTEST` are preset, exports them and a private `TMPDIR`, runs each layer's `run.sh`, prints one summary line, exits `0` only if every layer exited `0` and at least one ran. Long campaigns: `FUZZ_ITER=20000 FUZZ_SEED=n`. Only POSIX `sh`, coreutils, binutils, `awk`, `strace` and `setarch` are used.

@@ -1,0 +1,145 @@
+$lang: 1;
+# tables.vtra : instruction selection tables (docs/platform/vvm/30 section 6): one row per VBF operation, one word per target family.
+#   Families: FAM_X x86-64, FAM_A AArch64, FAM_SILICON Apple Silicon, FAM_PTX nvidia_ptx, FAM_AMD amd_*, FAM_TPU google_tpu_xla, FAM_NEURON aws_neuron, FAM_OTHER.
+#   sel_family(target id) -> family     sel_mnemonic(family, vbf op) -> machine op text ("" when the family has no 1:1 form)
+#   sel_native(family, op) -> bool      sel_group_text(family, group) -> text of the data parallel rows of the doc table
+$import: $bt::str;
+$import: $be::targets;
+$import: ./ops;
+
+$const: uint64 FAM_X <- 0;
+$const: uint64 FAM_A <- 1;
+$const: uint64 FAM_SILICON <- 2;
+$const: uint64 FAM_PTX <- 3;
+$const: uint64 FAM_AMD <- 4;
+$const: uint64 FAM_TPU <- 5;
+$const: uint64 FAM_NEURON <- 6;
+$const: uint64 FAM_OTHER <- 7;
+$const: uint64 GRP_SCALAR <- 0;
+$const: uint64 GRP_FMA <- 1;
+$const: uint64 GRP_REDUCE <- 2;
+$const: uint64 GRP_MATMUL <- 3;
+$const: uint64 GRP_GATHER <- 4;
+$const: uint64 GRP_ATOMIC <- 5;
+$const: uint64 GRP_BARRIER <- 6;
+$const: uint64 GRP_SPACE <- 7;
+
+$fn:"sel_family"(uint64 id) -> uint64 {
+    $if (id == TID_SILICON_MACOS || id == TID_SILICON_IOS || id == TID_APPLE_AMX || id == TID_APPLE_AGX_METAL || id == TID_APPLE_ANE) { $ret FAM_SILICON; }
+    $switch (tg_isa(id)) {
+        $case 0: { $ret FAM_X; }
+        $case 1: { $ret FAM_A; }
+        $case 2: { $ret FAM_PTX; }
+        $case 3: { $ret FAM_PTX; }
+        $case 4: { $ret FAM_AMD; }
+        $case 5: { $ret FAM_AMD; }
+        $case 6: { $ret FAM_AMD; }
+        $case 7: { $ret FAM_TPU; }
+        $case 8: { $ret FAM_NEURON; }
+        else: { $ret FAM_OTHER; }
+    }
+    $ret FAM_OTHER;
+}
+
+# row text: seven words (x a silicon ptx amd tpu neuron), "-" = no 1:1 form
+$fn:"sel_row"(uint64 op) -> str {
+    $switch (op) {
+        $case 0x20: { $ret "add add add add.s64 v_add_u32 add vadd"; }
+        $case 0x25: { $ret "sub sub sub sub.s64 v_sub_u32 subtract vsub"; }
+        $case 0x2a: { $ret "imul mul mul mul.lo.s64 v_mul_lo_u32 multiply vmul"; }
+        $case 0x2f: { $ret "neg neg neg neg.s64 v_sub_u32 negate vneg"; }
+        $case 0x30: { $ret "div udiv udiv div.u64 v_div_u32 divide vdiv"; }
+        $case 0x31: { $ret "idiv sdiv sdiv div.s64 v_div_i32 divide vdiv"; }
+        $case 0x32: { $ret "div msub msub rem.u64 v_rem_u32 remainder vrem"; }
+        $case 0x33: { $ret "idiv msub msub rem.s64 v_rem_i32 remainder vrem"; }
+        $case 0x40: { $ret "and and and and.b64 v_and_b32 and vand"; }
+        $case 0x41: { $ret "or orr orr or.b64 v_or_b32 or vor"; }
+        $case 0x42: { $ret "xor eor eor xor.b64 v_xor_b32 xor vxor"; }
+        $case 0x43: { $ret "not mvn mvn not.b64 v_not_b32 not vnot"; }
+        $case 0x44: { $ret "shl lslv lslv shl.b64 v_lshlrev_b32 shift_left vshl"; }
+        $case 0x45: { $ret "shr lsrv lsrv shr.u64 v_lshrrev_b32 shift_right_logical vshr"; }
+        $case 0x46: { $ret "sar asrv asrv shr.s64 v_ashrrev_i32 shift_right_arithmetic vasr"; }
+        $case 0x58: { $ret "sete cset cset setp.eq.s64 v_cmp_eq_u32 compare vcmp"; }
+        $case 0x59: { $ret "setne cset cset setp.ne.s64 v_cmp_ne_u32 compare vcmp"; }
+        $case 0x5a: { $ret "setb cset cset setp.lo.u64 v_cmp_lt_u32 compare vcmp"; }
+        $case 0x5b: { $ret "setbe cset cset setp.ls.u64 v_cmp_le_u32 compare vcmp"; }
+        $case 0x5c: { $ret "seta cset cset setp.hi.u64 v_cmp_gt_u32 compare vcmp"; }
+        $case 0x5d: { $ret "setae cset cset setp.hs.u64 v_cmp_ge_u32 compare vcmp"; }
+        $case 0x5e: { $ret "setl cset cset setp.lt.s64 v_cmp_lt_i32 compare vcmp"; }
+        $case 0x5f: { $ret "setle cset cset setp.le.s64 v_cmp_le_i32 compare vcmp"; }
+        $case 0x60: { $ret "setg cset cset setp.gt.s64 v_cmp_gt_i32 compare vcmp"; }
+        $case 0x61: { $ret "setge cset cset setp.ge.s64 v_cmp_ge_i32 compare vcmp"; }
+        $case 0x63: { $ret "cmov csel csel selp.b64 v_cndmask_b32 select vselect"; }
+        $case 0x68: { $ret "addsd fadd fadd add.rn.f64 v_add_f64 add vadd"; }
+        $case 0x69: { $ret "subsd fsub fsub sub.rn.f64 v_add_f64 subtract vsub"; }
+        $case 0x6a: { $ret "mulsd fmul fmul mul.rn.f64 v_mul_f64 multiply vmul"; }
+        $case 0x6b: { $ret "divsd fdiv fdiv div.rn.f64 v_rcp_f64 divide vdiv"; }
+        $case 0x6d: { $ret "vfmadd231sd fmadd fmadd fma.rn.f64 v_fma_f64 fusion vfma"; }
+        $case 0x6e: { $ret "xorpd fneg fneg neg.f64 v_xor_b32 negate vneg"; }
+        $case 0x70: { $ret "sqrtsd fsqrt fsqrt sqrt.rn.f64 v_sqrt_f64 sqrt vsqrt"; }
+        $case 0x88: { $ret "mov ldr ldr ld.global.u64 global_load_dwordx2 gather dma"; }
+        $case 0x89: { $ret "mov str str st.global.u64 global_store_dwordx2 scatter dma"; }
+        $case 0x00: { $ret "ret ret ret ret s_endpgm return end"; }
+        $case 0x01: { $ret "jmp b b bra s_branch call jump"; }
+        $case 0x02: { $ret "jnz cbnz cbnz at_p_bra s_cbranch_scc1 conditional jump"; }
+        $case 0x1b: { $ret "mov movz movz mov.u64 s_mov_b64 constant memset"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+# word k (0 based) of a space separated row; "" when absent
+$fn:"sel_word"(str row, uint64 k) -> str {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 a <- 0;
+    $while (i <= row.len) {
+        $if (i == row.len || row[i] == 32) {
+            $if (w == k) { $ret row[a:i]; }
+            w += 1;
+            a <- i + 1;
+        }
+        i += 1;
+    }
+    $ret "";
+}
+
+$fn:"sel_mnemonic"(uint64 fam, uint64 op) -> str {
+    $var: str w <- "";
+    $if (fam > FAM_NEURON) { $ret ""; }
+    w <- sel_word(sel_row(op), fam);
+    $if (w.len == 1 && w[0] == 45) { $ret ""; }
+    $ret w;
+}
+
+$fn:"sel_native"(uint64 fam, uint64 op) -> bool { $ret sel_mnemonic(fam, op).len > 0; }
+
+# the data parallel rows of the doc table: group x family
+$fn:"sel_group_text"(uint64 fam, uint64 grp) -> str {
+    $switch (grp) {
+        $case 0: { $ret "native"; }
+        $case 1: {
+            $switch (fam) { $case 0: { $ret "vfmadd"; } $case 1: { $ret "fmla"; } $case 2: { $ret "fmla"; } $case 3: { $ret "fma.rn"; } $case 4: { $ret "v_fma"; } $case 5: { $ret "fusion"; } $case 6: { $ret "tensor_vector"; } else: { $ret ""; } }
+        }
+        $case 2: {
+            $switch (fam) { $case 0: { $ret "shuffle_tree"; } $case 1: { $ret "faddp_addv"; } $case 2: { $ret "faddp_addv"; } $case 3: { $ret "shfl_then_shared_tree"; } $case 4: { $ret "dpp_lds_tree"; } $case 5: { $ret "reduce"; } $case 6: { $ret "gpsimd"; } else: { $ret ""; } }
+        }
+        $case 3: {
+            $switch (fam) { $case 0: { $ret "tdpbf16ps_vdpbf16ps_fma_panel"; } $case 1: { $ret "sme_outer_bfmmla_fmla"; } $case 2: { $ret "amx_tile"; } $case 3: { $ret "mma_sync_wgmma"; } $case 4: { $ret "mfma_wmma"; } $case 5: { $ret "dot_mxu"; } $case 6: { $ret "tensor_engine"; } else: { $ret ""; } }
+        }
+        $case 4: {
+            $switch (fam) { $case 0: { $ret "vgather_else_scalar"; } $case 1: { $ret "sve_gather_else_scalar"; } $case 2: { $ret "scalar_loop"; } $case 3: { $ret "ld_global_per_lane"; } $case 4: { $ret "native"; } $case 5: { $ret "gather"; } $case 6: { $ret "dma_descriptor"; } else: { $ret ""; } }
+        }
+        $case 5: {
+            $switch (fam) { $case 0: { $ret "lock_cmpxchg_sixteen_b"; } $case 1: { $ret "ldaxp_stlxp_lse"; } $case 2: { $ret "lse"; } $case 3: { $ret "atom"; } $case 4: { $ret "global_atomic"; } $case 5: { $ret "none"; } $case 6: { $ret "none"; } else: { $ret ""; } }
+        }
+        $case 6: {
+            $switch (fam) { $case 3: { $ret "bar_sync"; } $case 4: { $ret "s_barrier"; } $case 5: { $ret "program_boundary"; } $case 6: { $ret "engine_semaphore"; } else: { $ret "not_applicable"; } }
+        }
+        $case 7: {
+            $switch (fam) { $case 3: { $ret "global_shared_local_const"; } $case 4: { $ret "global_lds_scratch"; } $case 5: { $ret "hbm_vmem"; } $case 6: { $ret "hbm_sbuf_psum"; } else: { $ret "one_space"; } }
+        }
+        else: { $ret ""; }
+    }
+    $ret "";
+}

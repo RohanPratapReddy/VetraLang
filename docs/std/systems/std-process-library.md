@@ -1048,3 +1048,12 @@ $fn:"freeze_support"() -> void;                                                 
 Mapping: `subprocess.CompletedProcess` is the return of the existing `run` family (`Command::run_completed`); `check_output` = `Command::output` + `check_returncode`. The error variants reuse `ProcessError` (`NonZeroExit`, `TimedOut`); the structs above are the payload views. `ERR_PROC_ALREADY_SET` is PENDING in the `ProcessError` band (`E10101..E10130`; number to be assigned within the band).
 
 Tests: `check_call` Err carries return code; `getoutput`/`getstatusoutput` strip rules and combined stderr; `communicate` with large stdin and large stdout (no deadlock) and timeout not killing the child; `getsignal` after `signal_stream` install vs default; `set_wakeup_fd` receives the byte on `SIGUSR1` (non-blocking fd required, blocking fd rejected); `cpu_count` equals `os::cpu_count`; `set_start_method` twice errors unless forced.
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Process CPU pools are the CPU worker pool of the scheduler: one worker per core, NUMA-grouped deques with work stealing; many concurrent workers for control-flow-heavy tasks, GPU submitter workers translate packets to driver calls (doc 32 Section 3).
+
+Set: [`30`](../../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

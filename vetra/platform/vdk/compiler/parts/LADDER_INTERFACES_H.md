@@ -9,7 +9,7 @@ Contract of the change that adds language level 6 (`../../spec/level_six_floats.
 | `lad.h.guard` | Every hook tests its feature through `lv_on_six(FT_FLOATS)` (or `FT_FLOATCONV`, `FT_FLOATMATH`) as its first statement and answers "not mine" (0, -1 or the unchanged node) when it is off; the lexer produces `TK_FLOAT` and `TK_OP_SLASH` only through `xl_float` and `xl_op_kind` with the feature on. |
 | `lad.h.prefix` | New parts: `float_types` (`fl_`, front end), `float_templates` (`fe_`, generated), `float_walker` (`fw_`, code). The lexer function `xl_float` and its helpers are in `lexer_extensions`. |
 | `lad.h.value` | A float value is a bit pattern in `rax`; no part outside `float_walker` and `float_templates` knows about SSE registers. |
-| `lad.h.pin` | Proof: `tests/bootstrap_compiler/ladder_floats/unchanged_six.sh` (every case of the categories below level 6 compiles to the same bytes at its own level and at `--lang 6`, allowed differences `allow_six.list`) and the fixed point of `build_chain.sh`. |
+| `lad.h.pin` | Proof: `tests/platform/vdk/compiler/ladder_floats/unchanged_six.sh` (every case of the categories below level 6 compiles to the same bytes at its own level and at `--lang 6`, allowed differences `allow_six.list`) and the fixed point of `build_chain.sh`. |
 
 ## 2. Constants (`constants.tbl`, section `floats`)
 
@@ -35,8 +35,8 @@ Token kinds `TK_FLOAT 185`, `TK_OP_SLASH 186`; suffix codes `SFX_F32 11`, `SFX_F
 
 ## 5. Tests
 
-Layer `ladder_floats` (`tests/bootstrap_compiler/ladder_floats/`, `FORMAT.md`): rows against GNU as, rows used, generator tamper tests, the corpus `cases/` (exact bytes written by programs, exit statuses, exact diagnostics, feature off cases) and the baseline `unchanged_six.sh`. The expected bytes were computed by a host oracle that is not part of the repository.
+Layer `ladder_floats` (`tests/platform/vdk/compiler/ladder_floats/`, `FORMAT.md`): rows against GNU as, rows used, generator tamper tests, the corpus `cases/` (exact bytes written by programs, exit statuses, exact diagnostics, feature off cases) and the baseline `unchanged_six.sh`. The expected bytes were computed by a host oracle that is not part of the repository.
 
 ## 6. Test files of earlier levels that this level makes stale
 
-`LV_MAX` 6 moves the first unavailable level to 7. Edited in this change (as the earlier rungs did): `ladder_options/run.sh` (lines `usage lang_four`, `feat_other_family`, `p4.vtra`), `ladder_options/selftest.sh` (the wrapper that drops `--lang 7`), `ladder_levels/cases/level/reject_pragma_level_not_available.vtra`, `level_selection_two/reject_pragma_four_is_not_available.vtra` and `..._even_with_option_two.vtra`, `level_selection_three/reject_pragma_four_is_not_available.vtra` (`$lang: 7;`). The list is in `tests/bootstrap_compiler/ladder_floats/FOLLOW_UP.md`.
+`LV_MAX` 6 moves the first unavailable level to 7. Edited in this change (as the earlier rungs did): `ladder_options/run.sh` (lines `usage lang_four`, `feat_other_family`, `p4.vtra`), `ladder_options/selftest.sh` (the wrapper that drops `--lang 7`), `ladder_levels/cases/level/reject_pragma_level_not_available.vtra`, `level_selection_two/reject_pragma_four_is_not_available.vtra` and `..._even_with_option_two.vtra`, `level_selection_three/reject_pragma_four_is_not_available.vtra` (`$lang: 7;`). The list is in `tests/platform/vdk/compiler/ladder_floats/FOLLOW_UP.md`.

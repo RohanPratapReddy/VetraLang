@@ -1,4 +1,4 @@
-# tests/primitive/arith : arithmetic differential corpus 
+# tests/platform/vdk/seed/arith : arithmetic differential corpus 
 
 `sh gen.sh <outdir> [seed] [nrand]` (defaults: seed 1, 120 random pairs per operator; env `ARITH_SEED`, `ARITH_NRAND`) writes,
 for every category X, three files: `X.vtra` (a Vetra-0 program printing one decimal result per line with its own `put_i64`

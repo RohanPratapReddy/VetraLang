@@ -1,6 +1,6 @@
 # compilation engine: interfaces
 
-Import `$import: $en::compilation;` with `--root en=<vetra>/engines/compilation --root bt=<vetra>/bootstrap/lib`. Reused: `$bt::str` (`str_eq`, `str_starts_with`). Status values are `int64`: 0 success, else a CompileError code of `errors.vtra`.
+Import `$import: $vk::compilation;` with `--root en=<vetra>/platform/vdk/compilation --root bt=<vetra>/platform/vdk/lib`. Reused: `$bt::str` (`str_eq`, `str_starts_with`). Status values are `int64`: 0 success, else a CompileError code of `errors.vtra`.
 
 | Part | Functions |
 | :-- | :-- |

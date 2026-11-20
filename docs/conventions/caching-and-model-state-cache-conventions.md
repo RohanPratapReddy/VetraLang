@@ -147,3 +147,10 @@ Modern AI architectures vary widely in what state each layer carries across auto
 2. **Pitfall 2 — Concurrent In-Place Mutation Race:** Because autoregressive step updates mutate state caches in-place, Vetra forbids sharing one `&mut ModelStateCache` / `&mut DynamicCache` across threads concurrently; callers MUST use `prompt_cache.clone()` (`deepcopy`), COW `PagedStateCache`, or strictly serialized `.crop(prefix_len)` (`ERR_CACHE_CONCURRENT_MUTATION`).
 3. **Pitfall 3 — Positional Encoding (RoPE) & Non-Reversible State Integrity:** Never middle-slice sequence tensors with `PosEncodingKind::RoPE` without explicit RoPE re-rotation (`ERR_CACHE_ROPE_SLICE_CORRUPTION`) — always crop strictly from the tail via `.crop(max_length)`; and for non-reversible recurrent models (`DeltaRuleUpdate`, `InPlaceStateTransition` on Kimi Linear / Mamba / RWKV), configure `checkpoint_stride > 0` so `StateCheckpointRing` guarantees exact `.crop()` rollback.
 
+
+
+---
+
+## Compressed Model-State Caches (add-only, 2026-11-20)
+
+KV and recurrent-state caches follow [`../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md`](../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md) Section 8: per-layer, per-head segments; keys quantized per channel across a token group, values per token; a full-precision residual window and sink tokens; live recurrent state is never lossy-compressed; slicing and eviction of rotary-encoded sequences keep the pitfall rules of this document; shared prefixes are read-only `cl_scan` frames.

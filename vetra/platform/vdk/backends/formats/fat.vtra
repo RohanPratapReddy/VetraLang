@@ -1,0 +1,114 @@
+$lang: 1;
+# fat.vtra : the Vetra containers: `vfat` fat binary and `vdev` device module (docs/platform/vvm/30 section 7).
+#   vfat: header 16 bytes (magic "VFAT" 0x54414656, version, count, reserved) ; count entries of 56 bytes (target_id u16, pad u16, isa_level u32, offset u64, size u64,
+#         sha256 32 bytes) ; blobs 16 aligned; equal blobs (same sha256 and size) are stored once and share an offset.
+#   vfat_write(&Emit e, uint64 count, &[uint64] ids, &[uint64] levels, &[uint64] offs, &[uint64] lens, &[uint8] pool) -> 0 or an error
+#     the blobs are pool[offs[i] .. offs[i] + lens[i]) of the caller
+#   vfat_count(&[uint8] raw) -> count or a negative error      vfat_entry_id(&[uint8] raw, i) -> target id
+#   vdev: header 24 bytes (magic "VDEV" 0x56454456, version, target_id u16, pad u16, isa_level u32, kernel_count u32, payload_len u32) ; kernel entries of 32 bytes
+#         (name_hash u64, entry u32, params_bytes u32, shared_bytes u32, regs u32, reserved u64) ; payload ; sealing trailer of 104 bytes (marker "VSEAL\0\0\0",
+#         Ed25519 signature slot 64 bytes, key id 32 bytes: written zero, the seal module fills it)
+#   vdev_write(&Emit e, uint64 id, uint64 level, uint64 nk, &[uint64] hashes, &[uint64] entries, &[uint64] params, &[uint64] shared, &[uint64] regs, &[uint8] payload) -> 0 or error
+#   vdev_check(&[uint8] raw) -> 0 | E9913 (bad magic, length or version) | E9906 (no sealing trailer, or an empty signature slot) | E9900 (unknown target)
+$import: $bt::hash;
+$import: $be::targets;
+
+$const: int64 ERR_BE_PACKET_MALFORMED <- 9913;
+$const: int64 ERR_BE_NOT_SEALED <- 9906;
+
+$buf[uint8:2048] vf_sha;
+$buf[uint64:64] vf_off;
+$buf[uint64:64] vf_new;
+
+$fn:"fat_le32"(&[uint8] r, uint64 at) -> uint64 { $ret (r[at] as uint64) | ((r[at + 1] as uint64) <&s 8) | ((r[at + 2] as uint64) <&s 16) | ((r[at + 3] as uint64) <&s 24); }
+
+$fn:"vfat_write"(&Emit e, uint64 count, &[uint64] ids, &[uint64] levels, &[uint64] offs, &[uint64] lens, &[uint8] pool) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 next <- ((16 + count * 56 + 15) // 16) * 16;
+    $var: bool dup <- false;
+    $var: bool eq <- true;
+    $var: Arr[uint8:32] sha;
+    $if (count == 0 || count > 64 || ids.len < count || levels.len < count || offs.len < count || lens.len < count) { $ret ERR_BE_BAD_OPERAND; }
+    $while (i < count) {
+        $if (offs[i] + lens[i] > pool.len) { $ret ERR_BE_BAD_OPERAND; }
+        hash_sha256(pool[offs[i]:offs[i] + lens[i]], &sha);
+        k <- 0;
+        $while (k < 32) { vf_sha[i * 32 + k] <- sha[k]; k += 1; }
+        dup <- false; j <- 0;
+        $while (j < i && !dup) {
+            eq <- lens[j] == lens[i];
+            k <- 0;
+            $while (eq && k < 32) { $if (vf_sha[j * 32 + k] != vf_sha[i * 32 + k]) { eq <- false; } k += 1; }
+            $if (eq) { dup <- true; vf_off[i] <- vf_off[j]; vf_new[i] <- 0; }
+            j += 1;
+        }
+        $if (!dup) { vf_off[i] <- next; vf_new[i] <- 1; next <- ((next + lens[i] + 15) // 16) * 16; }
+        i += 1;
+    }
+    em_u32(e, MAGIC_VFAT); em_u32(e, VFAT_VERSION); em_u32(e, count); em_u32(e, 0);
+    i <- 0;
+    $while (i < count) {
+        em_u16(e, ids[i]); em_u16(e, 0); em_u32(e, levels[i]); em_u64(e, vf_off[i]); em_u64(e, lens[i]);
+        k <- 0;
+        $while (k < 32) { em_b(e, vf_sha[i * 32 + k] as uint64); k += 1; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < count) {
+        $if (vf_new[i] == 1) {
+            em_zero(e, vf_off[i] - e.len);
+            em_bytes(e, pool[offs[i]:offs[i] + lens[i]], lens[i]);
+        }
+        i += 1;
+    }
+    em_pad(e, 16);
+    $ret e.err;
+}
+
+$fn:"vfat_count"(&[uint8] raw) -> int64 {
+    $var: uint64 n <- 0;
+    $if (raw.len < 16 || fat_le32(raw, 0) != MAGIC_VFAT || fat_le32(raw, 4) != VFAT_VERSION) { $ret ERR_BE_PACKET_MALFORMED; }
+    n <- fat_le32(raw, 8);
+    $if (16 + n * 56 > raw.len) { $ret ERR_BE_PACKET_MALFORMED; }
+    $ret n as int64;
+}
+
+$fn:"vfat_entry_id"(&[uint8] raw, uint64 i) -> uint64 { $ret (raw[16 + i * 56] as uint64) | ((raw[17 + i * 56] as uint64) <&s 8); }
+
+$fn:"vdev_write"(&Emit e, uint64 id, uint64 level, uint64 nk, &[uint64] hashes, &[uint64] entries, &[uint64] params, &[uint64] shared, &[uint64] regs, &[uint8] payload) -> int64 {
+    $var: uint64 i <- 0;
+    $if (!tg_known(id)) { $ret ERR_BE_TARGET_UNKNOWN; }
+    $if (hashes.len < nk || entries.len < nk || params.len < nk || shared.len < nk || regs.len < nk) { $ret ERR_BE_BAD_OPERAND; }
+    em_u32(e, MAGIC_VDEV); em_u32(e, VDEV_VERSION); em_u16(e, id); em_u16(e, 0); em_u32(e, level); em_u32(e, nk); em_u32(e, payload.len);
+    $while (i < nk) {
+        em_u64(e, hashes[i]); em_u32(e, entries[i]); em_u32(e, params[i]); em_u32(e, shared[i]); em_u32(e, regs[i]); em_u64(e, 0);
+        i += 1;
+    }
+    em_bytes(e, payload, payload.len);
+    em_str(e, "VSEAL"); em_zero(e, 3); em_zero(e, 96);
+    $ret e.err;
+}
+
+$fn:"vdev_check"(&[uint8] raw) -> int64 {
+    $var: uint64 nk <- 0;
+    $var: uint64 plen <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 i <- 0;
+    $var: str seal <- "VSEAL";
+    $var: bool empty <- true;
+    $if (raw.len < 24 || fat_le32(raw, 0) != MAGIC_VDEV || fat_le32(raw, 4) != VDEV_VERSION) { $ret ERR_BE_PACKET_MALFORMED; }
+    $if (!tg_known((raw[8] as uint64) | ((raw[9] as uint64) <&s 8))) { $ret ERR_BE_TARGET_UNKNOWN; }
+    nk <- fat_le32(raw, 16); plen <- fat_le32(raw, 20);
+    $if (nk > 65536 || plen > 1073741824) { $ret ERR_BE_PACKET_MALFORMED; }
+    t <- 24 + nk * 32 + plen;
+    $if (raw.len < t) { $ret ERR_BE_PACKET_MALFORMED; }
+    $if (raw.len < t + 104) { $ret ERR_BE_NOT_SEALED; }
+    $while (i < 5) { $if (raw[t + i] != seal[i]) { $ret ERR_BE_NOT_SEALED; } i += 1; }
+    i <- 8;
+    $while (i < 72) { $if (raw[t + i] != 0) { empty <- false; } i += 1; }
+    $if (empty) { $ret ERR_BE_NOT_SEALED; }
+    $ret 0;
+}

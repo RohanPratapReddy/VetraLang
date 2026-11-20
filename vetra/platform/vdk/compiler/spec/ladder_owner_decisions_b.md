@@ -34,7 +34,7 @@ Same policy as `ladder_owner_decisions.md` (level 1a): every row names a default
 | OB-28 | `$sizeof(expr)` | types only | accept an expression's type | semantics 5.7 |
 | OB-29 | Library function names | module stem prefix, `mem_`, `str_`, `hash_` (the style rule of the bootstrap parts: a global needs an underscore prefix); `mem_arena_init` etc. | the shorter names of the Ladder text (`arena_init`, `fnv1a64`, `sha256`), unprefixed | semantics 16 and the interface file section 11 |
 | OB-30 | Interface of `dec_to_u64` | `str_dec_to_u64(str s, &uint64 out) -> int64` with status 0 ok, 1 empty or non-digit, 2 overflow (Ladder text: a struct result, which needs by-value structs) | return a struct by value after the next rung | interface file section 11 |
-| OB-31 | Shape of the library files | one file per module in `bootstrap/lib/` named for the module (`mem`, `str`, `hash`), imported as `$import: $bt::mem;` with the root `bt` (`--root bt=<lib directory>`) | `bt_mem` as file names | interface file section 11 |
+| OB-31 | Shape of the library files | one file per module in `platform/vdk/lib/` named for the module (`mem`, `str`, `hash`), imported as `$import: $bt::mem;` with the root `bt` (`--root bt=<lib directory>`) | `bt_mem` as file names | interface file section 11 |
 | OB-32 | `Arr`/`str` types in `$const` | not provided (a constant is an integer or bool, `const.type`) | constant arrays | level-1a `const.decl` |
 | OB-33 | `sizeof` of a slice local used as a parameter count | none (arguments are counted per argument, 255, slots may reach 510) | limit slots to 255 | grammar section 5 |
 

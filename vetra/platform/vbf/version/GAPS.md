@@ -8,3 +8,4 @@
 | rules for unknown tags in TYPS/CNST/ENTY rows, comp values, reserved flag bits | subset: enforced by the pool and container decoders, not by this module |
 | migration tool from major one (section 7) | none by design |
 | rigorous tests (every row of sections 2 to 4) | open |
+| revision 2.1 and 2.2 (reader minor 2, required bits 0 to 17, kinds 13 to 16, 31, 36, 37, 39 to 41, 60 to 64) | done in rules; the writer emits minor 0 by default and minor 1 only through vbf_write_rev |

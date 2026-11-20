@@ -1,0 +1,27 @@
+$lang: 1;
+# amx.vtra : Apple AMX in-core accelerator instruction words. The encodings are undocumented by the vendor (the system matrix library is the supported route);
+# they follow the community reverse engineered form: three nops, then the word 0x00201000 | (op << 5) | operand (a general register number, or an immediate for set/clr).
+#   amx_op(&Emit e, uint64 op, uint64 operand)     amx_set(&Emit e)     amx_clr(&Emit e)
+#   ops: AMX_LDX 0 AMX_LDY 1 AMX_STX 2 AMX_STY 3 AMX_LDZ 4 AMX_STZ 5 AMX_FMA64 10 AMX_FMS64 11 AMX_FMA32 12 AMX_FMS32 13 AMX_FMA16 15 AMX_SETCLR 17
+$import: $be::targets;
+
+$const: uint64 AMX_LDX <- 0;
+$const: uint64 AMX_LDY <- 1;
+$const: uint64 AMX_STX <- 2;
+$const: uint64 AMX_STY <- 3;
+$const: uint64 AMX_LDZ <- 4;
+$const: uint64 AMX_STZ <- 5;
+$const: uint64 AMX_FMA64 <- 10;
+$const: uint64 AMX_FMS64 <- 11;
+$const: uint64 AMX_FMA32 <- 12;
+$const: uint64 AMX_FMS32 <- 13;
+$const: uint64 AMX_FMA16 <- 15;
+$const: uint64 AMX_SETCLR <- 17;
+
+$fn:"amx_op"(&Emit e, uint64 op, uint64 operand) {
+    em_u32(e, 0xd503201f); em_u32(e, 0xd503201f); em_u32(e, 0xd503201f);
+    em_u32(e, 0x00201000 | (op <&s 5) | (operand & 31));
+    $ret;
+}
+$fn:"amx_set"(&Emit e) { amx_op(e, AMX_SETCLR, 0); $ret; }
+$fn:"amx_clr"(&Emit e) { amx_op(e, AMX_SETCLR, 1); $ret; }

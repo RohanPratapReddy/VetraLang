@@ -1,9 +1,9 @@
 # lexical: a candidate lexer against the primitive lexer goldens
 
 `run.sh` runs the CANDIDATE (`CANDIDATE`; default: the debug primitive compiler, which has `--dump-tokens`) as
-`CANDIDATE NAME.vtra -o <scratch> --dump-tokens [flags]` over every case of `tests/primitive/lex` (300 programs: 185 token
+`CANDIDATE NAME.vtra -o <scratch> --dump-tokens [flags]` over every case of `tests/platform/vdk/seed/lex` (300 programs: 185 token
 goldens, 115 error goldens, 21 with `--eol-semicolons`). The goldens and their format are those of
-`tests/primitive/lex/FORMAT.md` and are reused in place, never copied. Cases run from the directory that holds them under `env -i`.
+`tests/platform/vdk/seed/lex/FORMAT.md` and are reused in place, never copied. Cases run from the directory that holds them under `env -i`.
 
 | Golden | Candidate must |
 | :--- | :--- |

@@ -3,13 +3,13 @@
 # with the matching check name, and the faithful wrapper must pass. Usage: sh selftest.sh (QUICK=1 inside; exit 0 only if every expectation holds).
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}"
 export PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"
 t_init driver-selftest
-"$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/real" --arena-mb 64 || { echo "FAIL driver-selftest: cannot build the candidate"; exit 1; }
+"$PRIMITIVE" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/real" --arena-mb 64 || { echo "FAIL driver-selftest: cannot build the candidate"; exit 1; }
 mk() { { printf '#!/bin/sh\nREAL=%s\n' "$T_DIR/real"; cat; } > "$T_DIR/$1"; chmod +x "$T_DIR/$1"; }
 mk faithful <<'W'
 exec "$REAL" "$@"

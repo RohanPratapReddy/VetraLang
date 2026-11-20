@@ -81,9 +81,9 @@ An item belongs to the VDK if and only if it matters only while *producing* an i
 | :-: | :--- | :--- | :--- | :--- | :-: |
 | 1 | `vetra` | unified command-line driver | one static executable | [`2-tool-catalog-and-command-line-reference.md`](2-tool-catalog-and-command-line-reference.md) | DOCUMENTED |
 | 2 | `vetrac` | compiler driver (alias of the compiler subset of `vetra`) | one static executable | same | DOCUMENTED |
-| 3 | front end | lexer, parser, semantic analysis, borrow checker | library inside `vetrac` | [`3-compiler-pipeline-and-bytecode-generation.md`](3-compiler-pipeline-and-bytecode-generation.md) | DOCUMENTED; first language levels IMPLEMENTED in `vetra/bootstrap/src/compiler` |
+| 3 | front end | lexer, parser, semantic analysis, borrow checker | library inside `vetrac` | [`3-compiler-pipeline-and-bytecode-generation.md`](3-compiler-pipeline-and-bytecode-generation.md) | DOCUMENTED; first language levels IMPLEMENTED in `vetra/platform/vdk/compiler/parts` |
 | 4 | VIR and optimizer | SSA IR, passes, vectorizer, LTO, PGO | library | same | DOCUMENTED |
-| 5 | native back ends | x86-64, AArch64, RISC-V, GPU, TPU, Neuron, SoC emitters | library | same and [`10-cross-compilation-and-target-matrices.md`](10-cross-compilation-and-target-matrices.md) | DOCUMENTED; x86-64 Linux level 0 IMPLEMENTED in `vetra/bootstrap/primitive` |
+| 5 | native back ends | x86-64, AArch64, RISC-V, GPU, TPU, Neuron, SoC emitters | library | same and [`10-cross-compilation-and-target-matrices.md`](10-cross-compilation-and-target-matrices.md) | DOCUMENTED; x86-64 Linux level 0 IMPLEMENTED in `vetra/platform/vdk/seed` |
 | 6 | bytecode generator | tree or VIR to `.vmar` | library | file 3 | IMPLEMENTED for language level 0 (`vmtool compile`); full generator DESIGN |
 | 7 | assembler and disassembler | `.vasm` to `.vmar`, listings | tool | [`4-assembler-linker-and-image-tools.md`](4-assembler-linker-and-image-tools.md) | IMPLEMENTED (`tools/assemble.sh`, `vmtool dis`) |
 | 8 | linker and object writers | `vlink`, ELF64, PE32+, Mach-O, HSACO, PTX, SPIR-V, TPU-Bin, NEFF, Hexagon, metallib | library | file 4 | DOCUMENTED |
@@ -261,7 +261,7 @@ The modules document spells the scaffold flags `--lib|--bin` instead (Section 8 
 
 ## 6.2 Samples
 
-The scaffolding defines four showcase programs in `vetra/examples/`: `hello_x86_aarch64.vtra`, `hybrid_ml_dl_pipeline.vtra`, `vmem_checkpoint_resume.vtra`, `async_clone_server.vtra` (none exists yet). The kit ships these under `share/samples/` once built, plus the runnable examples of `docs` through the doctest tool (`vetra doc --test`). The repository already holds smaller program corpora used as tests, for example `vetra/tests/primitive/selfhost` (three Vetra-0 programs the primitive compiler builds) and the end-to-end programs of the interpreter layers; they are test inputs, not shipped samples.
+The scaffolding defines four showcase programs in `vetra/examples/`: `hello_x86_aarch64.vtra`, `hybrid_ml_dl_pipeline.vtra`, `vmem_checkpoint_resume.vtra`, `async_clone_server.vtra` (none exists yet). The kit ships these under `share/samples/` once built, plus the runnable examples of `docs` through the doctest tool (`vetra doc --test`). The repository already holds smaller program corpora used as tests, for example `vetra/tests/platform/vdk/seed/selfhost` (three Vetra-0 programs the primitive compiler builds) and the end-to-end programs of the interpreter layers; they are test inputs, not shipped samples.
 
 ## 6.3 Source archive
 
@@ -361,10 +361,10 @@ A tampered `bin/vetrac` is detected only if the user verifies; the driver does n
 
 | Area | State | Evidence |
 | :--- | :--- | :--- |
-| `vetra` and `vetrac` binaries | DESIGN: `vetra/cli/` and `vetra/compiler/` do not exist | the tree under `vetra/` holds `bootstrap`, `engines/interpreter`, `tests` |
-| compiler for the first language levels | IMPLEMENTED as `bootstrap_compiler` | `vetra/bootstrap/src/compiler` (levels 0, 1a, 1b; level 1c parts present) |
-| primitive compiler (x86-64 Linux) | IMPLEMENTED | `vetra/bootstrap/primitive` |
-| bytecode generator for level 0 | IMPLEMENTED | `vetra/engines/interpreter/src/bytecode_compiler.vtra` |
+| `vetra` and `vetrac` binaries | DESIGN: `vetra/cli/` and `vetra/compiler/` do not exist | the tree under `vetra/` holds `bootstrap`, `platform/vvm/interpreter`, `tests` |
+| compiler for the first language levels | IMPLEMENTED as `bootstrap_compiler` | `vetra/platform/vdk/compiler/parts` (levels 0, 1a, 1b; level 1c parts present) |
+| primitive compiler (x86-64 Linux) | IMPLEMENTED | `vetra/platform/vdk/seed` |
+| bytecode generator for level 0 | IMPLEMENTED | `vetra/platform/vvm/interpreter/bytecode_compiler.vtra` |
 | assembler, disassembler, image tools | IMPLEMENTED | `tools/assemble.sh`, `vmtool` |
 | VM monitor with reverse execution | IMPLEMENTED | `vmtool debug` |
 | installed layout, release descriptor | PLATFORM | this file |

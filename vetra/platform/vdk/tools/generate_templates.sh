@@ -1,11 +1,11 @@
 #!/bin/sh
-# generate_templates.sh : writes bootstrap/src/compiler/templates.vtra, the fixed byte sequences of the code generator.
+# generate_templates.sh : writes platform/vdk/compiler/parts/templates.vtra, the fixed byte sequences of the code generator.
 #
 # Usage: sh generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE]
 #                                 [--memory-out FILE] [--memory-stdout] [--memory-table FILE]
 #                                 [--aggregate-out FILE] [--aggregate-stdout] [--aggregate-table FILE]
 #                                 [--intrinsic-out FILE] [--intrinsic-stdout] [--intrinsic-table FILE]
-#   (no option)  regenerate src/compiler/templates.vtra and src/compiler/template_extensions.vtra
+#   (no option)  regenerate compiler/parts/templates.vtra and compiler/parts/template_extensions.vtra
 #   --check      regenerate into scratch files and require both to equal the committed parts (exit 1 when stale or missing)
 #   --out FILE / --stdout   write the primitive templates somewhere else
 #   --table FILE            verify against another copy of the template table (the tests use a tampered copy)
@@ -29,23 +29,23 @@
 # code offset of its first byte (the `emitter` part provides em_bytes). POSIX sh + awk only.
 HERE=$(cd "$(dirname "$0")" && pwd)
 BOOT=$(cd "$HERE/.." && pwd)
-TABLE=$BOOT/spec/primitive_templates.table
+TABLE=$BOOT/compiler/spec/primitive_templates.table
 EXTRACT=$HERE/extract_templates.sh
-DEFAULT_OUT=$BOOT/src/compiler/templates.vtra
+DEFAULT_OUT=$BOOT/compiler/parts/templates.vtra
 MODE=write
 OUT=$DEFAULT_OUT
-LADDER_TABLE=$BOOT/spec/ladder_templates.table
-LADDER_OUT=$BOOT/src/compiler/template_extensions.vtra
-MEMORY_TABLE=$BOOT/spec/ladder_templates_b.table
-MEMORY_OUT=$BOOT/src/compiler/memory_templates.vtra
-AGGREGATE_TABLE=$BOOT/spec/ladder_templates_c.table
-AGGREGATE_OUT=$BOOT/src/compiler/aggregate_templates.vtra
-INTRINSIC_TABLE=$BOOT/spec/ladder_templates_e.table
-INTRINSIC_OUT=$BOOT/src/compiler/intrinsic_templates.vtra
-SECRET_TABLE=$BOOT/spec/ladder_templates_f.table
-SECRET_OUT=$BOOT/src/compiler/secret_templates.vtra
-FLOAT_TABLE=$BOOT/spec/ladder_templates_h.table
-FLOAT_OUT=$BOOT/src/compiler/float_templates.vtra
+LADDER_TABLE=$BOOT/compiler/spec/ladder_templates.table
+LADDER_OUT=$BOOT/compiler/parts/template_extensions.vtra
+MEMORY_TABLE=$BOOT/compiler/spec/ladder_templates_b.table
+MEMORY_OUT=$BOOT/compiler/parts/memory_templates.vtra
+AGGREGATE_TABLE=$BOOT/compiler/spec/ladder_templates_c.table
+AGGREGATE_OUT=$BOOT/compiler/parts/aggregate_templates.vtra
+INTRINSIC_TABLE=$BOOT/compiler/spec/ladder_templates_e.table
+INTRINSIC_OUT=$BOOT/compiler/parts/intrinsic_templates.vtra
+SECRET_TABLE=$BOOT/compiler/spec/ladder_templates_f.table
+SECRET_OUT=$BOOT/compiler/parts/secret_templates.vtra
+FLOAT_TABLE=$BOOT/compiler/spec/ladder_templates_h.table
+FLOAT_OUT=$BOOT/compiler/parts/float_templates.vtra
 USAGE="usage: generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE] [--memory-out FILE] [--memory-stdout] [--memory-table FILE] [--aggregate-out FILE] [--aggregate-stdout] [--aggregate-table FILE] [--intrinsic-out FILE] [--intrinsic-stdout] [--intrinsic-table FILE] [--secret-out FILE] [--secret-stdout] [--secret-table FILE] [--float-out FILE] [--float-stdout] [--float-table FILE]"
 LMODE=write
 MMODE=write

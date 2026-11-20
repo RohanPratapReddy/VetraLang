@@ -1,0 +1,202 @@
+$lang: 1;
+# lower.vtra : VBF scalar program (select/ops.vtra record layout) to x86-64 machine code for a function of integer parameters, System V or Windows x64.
+#   xe_lower(&[uint64] prog, uint64 nrec, uint64 nparams, uint64 nvregs, uint64 target_id, &Emit e) -> 0 or an error
+#   Every value lives in a frame slot [rbp - 8 * (v + 1)]; rax rcx rdx xmm0 to xmm2 are scratch; parameters are the integer argument registers of the row.
+#   Errors: ERR_BE_TARGET_UNKNOWN (not an x86-64 row), ERR_BE_BAD_OPERAND (too many parameters / values / records, bad vreg or branch target),
+#   ERR_BE_UNSUPPORTED_OP (an opcode outside the subset), ERR_BE_BUFFER_FULL. Division by zero runs ud2; the minimum / -1 overflow trap is a recorded gap.
+$import: $be::targets;
+$import: $be::select;
+$import: ./enc;
+$import: ./abi;
+
+$const: uint64 XL_MAX_REC <- 1024;
+$buf[uint64:1024] xl_off;
+$buf[uint64:2048] xl_fix;
+
+$fn:"xl_slot"(uint64 v) -> int64 { $ret 0 - ((v as int64) + 1) * 8; }
+
+$fn:"xl_cc_of"(uint64 op) -> uint64 {
+    $switch (op) {
+        $case 0x58: { $ret XE_CC_E; }  $case 0x59: { $ret XE_CC_NE; }  $case 0x5a: { $ret XE_CC_B; }  $case 0x5b: { $ret XE_CC_BE; }
+        $case 0x5c: { $ret XE_CC_A; }  $case 0x5d: { $ret XE_CC_AE; }  $case 0x5e: { $ret XE_CC_L; }  $case 0x5f: { $ret XE_CC_LE; }
+        $case 0x60: { $ret XE_CC_G; }  $case 0x61: { $ret XE_CC_GE; }
+        else: { $ret XE_CC_E; }
+    }
+    $ret XE_CC_E;
+}
+
+$fn:"xl_ld"(&Emit e, uint64 r, uint64 v) { xe_load(e, r, XE_RBP, xl_slot(v)); $ret; }
+$fn:"xl_st"(&Emit e, uint64 v, uint64 r) { xe_store(e, XE_RBP, xl_slot(v), r); $ret; }
+
+$fn:"xl_prologue"(&Emit e, uint64 id, uint64 cc, uint64 nvregs) {
+    $if (xe_entry_marker(id)) { xe_endbr(e); }
+    xe_push(e, XE_RBP);
+    xe_mov_rr(e, XE_RBP, XE_RSP);
+    xe_alu_ri(e, XE_EXT_SUB, XE_RSP, xe_frame_bytes(cc, nvregs) as int64);
+    $ret;
+}
+
+$fn:"xl_alu"(&Emit e, uint64 op, uint64 d, uint64 a, uint64 x) {
+    xl_ld(e, XE_RAX, a); xl_ld(e, XE_RCX, x);
+    $switch (op) {
+        $case 0x20: { xe_alu_rr(e, XE_ADD, XE_RAX, XE_RCX); }
+        $case 0x25: { xe_alu_rr(e, XE_SUB, XE_RAX, XE_RCX); }
+        $case 0x2a: { xe_imul_rr(e, XE_RAX, XE_RCX); }
+        $case 0x40: { xe_alu_rr(e, XE_AND, XE_RAX, XE_RCX); }
+        $case 0x41: { xe_alu_rr(e, XE_OR, XE_RAX, XE_RCX); }
+        else: { xe_alu_rr(e, XE_XOR, XE_RAX, XE_RCX); }
+    }
+    xl_st(e, d, XE_RAX);
+    $ret;
+}
+
+# divide: rax = a, rcx = b ; a zero divisor runs ud2
+$fn:"xl_div"(&Emit e, uint64 op, uint64 d, uint64 a, uint64 x) {
+    xl_ld(e, XE_RAX, a); xl_ld(e, XE_RCX, x);
+    xe_alu_rr(e, XE_TEST, XE_RCX, XE_RCX);
+    em_b(e, 0x75); em_b(e, 2); xe_ud(e);
+    $if (op == VOP_UDIV || op == VOP_UREM) { xe_alu_rr(e, XE_XOR, XE_RDX, XE_RDX); xe_unary(e, XE_EXT_DIV, XE_RCX); }
+    $if (op == VOP_SDIV || op == VOP_SREM) { xe_cqo(e); xe_unary(e, XE_EXT_IDIV, XE_RCX); }
+    $if (op == VOP_UREM || op == VOP_SREM) { xl_st(e, d, XE_RDX); $ret; }
+    xl_st(e, d, XE_RAX);
+    $ret;
+}
+
+# shifts with the defined result for a count of 64 or more (shl.def lshr.def ashr.def)
+$fn:"xl_shift"(&Emit e, uint64 op, uint64 d, uint64 a, uint64 x) {
+    xl_ld(e, XE_RAX, a); xl_ld(e, XE_RCX, x);
+    $if (op == VOP_ASHR) {
+        xe_mov_ri(e, XE_RDX, 63); xe_alu_rr(e, XE_CMP, XE_RCX, XE_RDX); xe_cmov(e, XE_CC_A, XE_RCX, XE_RDX);
+        xe_shift_cl(e, XE_EXT_SAR, XE_RAX);
+    }
+    $if (op != VOP_ASHR) {
+        $if (op == VOP_SHL) { xe_shift_cl(e, XE_EXT_SHL, XE_RAX); }
+        $if (op == VOP_LSHR) { xe_shift_cl(e, XE_EXT_SHR, XE_RAX); }
+        xe_alu_ri(e, XE_EXT_CMP, XE_RCX, 64); xe_alu_rr(e, XE_SBB, XE_RDX, XE_RDX); xe_alu_rr(e, XE_AND, XE_RAX, XE_RDX);
+    }
+    xl_st(e, d, XE_RAX);
+    $ret;
+}
+
+$fn:"xl_float"(&Emit e, uint64 op, uint64 d, uint64 a, uint64 x, uint64 c) {
+    $if (op == VOP_FNEG) {
+        xe_mov_ri(e, XE_RCX, 0x8000000000000000); xl_ld(e, XE_RAX, a); xe_alu_rr(e, XE_XOR, XE_RAX, XE_RCX);
+        xl_st(e, d, XE_RAX); $ret;
+    }
+    $if (op == VOP_FMA) {
+        xl_ld(e, XE_RAX, c); xe_movq_xr(e, 0, XE_RAX);
+        xl_ld(e, XE_RAX, a); xe_movq_xr(e, 1, XE_RAX);
+        xl_ld(e, XE_RAX, x); xe_movq_xr(e, 2, XE_RAX);
+        xe_vfmadd231sd(e, 0, 1, 2);
+    }
+    $if (op != VOP_FMA) {
+        xl_ld(e, XE_RAX, a); xe_movq_xr(e, 0, XE_RAX);
+        $if (op != VOP_FSQRT) { xl_ld(e, XE_RAX, x); xe_movq_xr(e, 1, XE_RAX); }
+        $switch (op) {
+            $case 0x68: { xe_sse_rr(e, 0xf2, 0x58, 0, 1); }
+            $case 0x69: { xe_sse_rr(e, 0xf2, 0x5c, 0, 1); }
+            $case 0x6a: { xe_sse_rr(e, 0xf2, 0x59, 0, 1); }
+            $case 0x6b: { xe_sse_rr(e, 0xf2, 0x5e, 0, 1); }
+            else: { xe_sse_rr(e, 0xf2, 0x51, 0, 0); }
+        }
+    }
+    xe_movq_rx(e, XE_RAX, 0);
+    xl_st(e, d, XE_RAX);
+    $ret;
+}
+
+$fn:"xl_epilogue"(&Emit e) { xe_leave(e); xe_ret(e); $ret; }
+
+$fn:"xe_lower"(&[uint64] prog, uint64 nrec, uint64 nparams, uint64 nvregs, uint64 id, &Emit e) -> int64 {
+    $var: uint64 cc <- tg_cc(id);
+    $var: uint64 i <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 op <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 nfix <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 t <- 0;
+    $var: bool known <- false;
+    $if (tg_isa(id) != ISA_CPU_X || !tg_is_cpu(id)) { $ret ERR_BE_TARGET_UNKNOWN; }
+    $if (nparams > xe_arg_count(cc) || nvregs > 400 || nrec > XL_MAX_REC || nparams > nvregs || prog.len < nrec * REC_WORDS) { $ret ERR_BE_BAD_OPERAND; }
+    xl_prologue(e, id, cc, nvregs);
+    $while (i < nparams) { xl_st(e, i, xe_arg_reg(cc, i) as uint64); i += 1; }
+    i <- 0;
+    $while (i < nrec) {
+        b <- i * REC_WORDS;
+        op <- prog[b]; d <- prog[b + 1]; a <- prog[b + 2]; x <- prog[b + 3]; c <- prog[b + 4];
+        xl_off[i] <- e.len;
+        known <- false;
+        $if (op == VOP_ICONST) {
+            known <- true;
+            $if (d >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            xe_mov_ri(e, XE_RAX, a); xl_st(e, d, XE_RAX);
+        }
+        $if (vop_is_binary_int(op) || vop_is_divrem(op) || vop_is_shift(op) || vop_is_compare(op) || (vop_is_float(op) && op != VOP_FSQRT && op != VOP_FNEG && op != VOP_FMA)) {
+            known <- true;
+            $if (d >= nvregs || a >= nvregs || x >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            $if (vop_is_binary_int(op)) { xl_alu(e, op, d, a, x); }
+            $if (vop_is_divrem(op)) { xl_div(e, op, d, a, x); }
+            $if (vop_is_shift(op)) { xl_shift(e, op, d, a, x); }
+            $if (vop_is_compare(op)) {
+                xl_ld(e, XE_RAX, a); xl_ld(e, XE_RCX, x); xe_alu_rr(e, XE_CMP, XE_RAX, XE_RCX);
+                xe_setcc(e, xl_cc_of(op), XE_RAX); xe_movzx_rb(e, XE_RAX, XE_RAX); xl_st(e, d, XE_RAX);
+            }
+            $if (vop_is_float(op)) { xl_float(e, op, d, a, x, 0); }
+        }
+        $if (op == VOP_NEG || op == VOP_NOT) {
+            known <- true;
+            $if (d >= nvregs || a >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            xl_ld(e, XE_RAX, a);
+            $if (op == VOP_NEG) { xe_unary(e, XE_EXT_NEG, XE_RAX); }
+            $if (op == VOP_NOT) { xe_unary(e, XE_EXT_NOT, XE_RAX); }
+            xl_st(e, d, XE_RAX);
+        }
+        $if (op == VOP_FSQRT || op == VOP_FNEG) {
+            known <- true;
+            $if (d >= nvregs || a >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            xl_float(e, op, d, a, 0, 0);
+        }
+        $if (op == VOP_FMA) {
+            known <- true;
+            $if (d >= nvregs || a >= nvregs || x >= nvregs || c >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            xl_float(e, op, d, a, x, c);
+        }
+        $if (op == VOP_SELECT) {
+            known <- true;
+            $if (d >= nvregs || a >= nvregs || x >= nvregs || c >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            xl_ld(e, XE_RAX, c); xl_ld(e, XE_RCX, x); xl_ld(e, XE_RDX, a);
+            xe_alu_rr(e, XE_TEST, XE_RDX, XE_RDX); xe_cmov(e, XE_CC_NE, XE_RAX, XE_RCX); xl_st(e, d, XE_RAX);
+        }
+        $if (op == VOP_BR) {
+            known <- true;
+            $if (a >= nrec || nfix >= 1024) { $ret ERR_BE_BAD_OPERAND; }
+            at <- xe_jmp(e); xl_fix[nfix * 2] <- at; xl_fix[nfix * 2 + 1] <- a; nfix += 1;
+        }
+        $if (op == VOP_BRIF) {
+            known <- true;
+            $if (a >= nvregs || x >= nrec || nfix >= 1024) { $ret ERR_BE_BAD_OPERAND; }
+            xl_ld(e, XE_RAX, a); xe_alu_rr(e, XE_TEST, XE_RAX, XE_RAX);
+            at <- xe_jcc(e, XE_CC_NE); xl_fix[nfix * 2] <- at; xl_fix[nfix * 2 + 1] <- x; nfix += 1;
+        }
+        $if (op == VOP_RET) {
+            known <- true;
+            $if (a >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            $if (c == 1) { xe_movsd_load(e, 0, XE_RBP, xl_slot(a)); }
+            $if (c != 1) { xl_ld(e, XE_RAX, a); }
+            xl_epilogue(e);
+        }
+        $if (!known) { $ret ERR_BE_UNSUPPORTED_OP; }
+        i += 1;
+    }
+    xe_ud(e);
+    t <- 0;
+    $while (t < nfix) {
+        xe_patch(e, xl_fix[t * 2], xl_off[xl_fix[t * 2 + 1]]);
+        t += 1;
+    }
+    $ret e.err;
+}

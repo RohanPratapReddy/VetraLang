@@ -40,7 +40,7 @@
 | `vre` | VRE `bin/` | the runtime launcher; runs images and libraries; it has no user-invokable compile step (the only compilation is the internal, atomic materializer for sealed foreign-platform inputs, see [`../seal/7-rematerialization-transaction.md`](../seal/7-rematerialization-transaction.md)) |
 | `vetra run` | VDK unified CLI | builds if needed, then calls the same launch sequence as `vre` (the CLI document, Section 1.1: "Implicit `vetra build`"); for an already built image it is equivalent to `vre run` |
 | `vetra exec` | VDK unified CLI | prebuilt *native* binary only (CLI document Section 1.1); **not** a VVM launch; the VRE does not handle it |
-| `vmtool run` / `vmtool exec` | interpreter slice | the implemented developer tool of `vetra/engines/interpreter` |
+| `vmtool run` / `vmtool exec` | interpreter slice | the implemented developer tool of `vetra/platform/vvm/interpreter` |
 | `vvm` | VVM product launcher | named in the VVM set as the PLATFORM-status launcher |
 
 The relation is *one launch sequence, several front doors*: all of them end in the hosting API of the VRE (see [`8-slim-profiles-containers-and-embedding.md`](8-slim-profiles-containers-and-embedding.md)). The spelling `vre` as an executable name and `vetra run --engine=vm` as a selector are both **PENDING CONVENTION (R6-VRE-02)**; the CLI documents define neither `--engine` nor `vre` (the VVM set records the same gap as `R6-VVM-01`).

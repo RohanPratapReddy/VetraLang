@@ -2,7 +2,7 @@
 # gen_isa.sh : generates the table-driven parts of the interpreter from spec/isa.tbl (POSIX sh + awk).
 #
 # Usage: sh gen_isa.sh [--check] [--summary]
-#   (no mode)   write src/isa_tables.vtra, src/dispatch_tree.vtra and src/opcodes.tbl (the OP_* constants substituted by the amalgam tool)
+#   (no mode)   write isa_tables.vtra, dispatch_tree.vtra and opcodes.tbl (the OP_* constants substituted by the amalgam tool)
 #   --check     regenerate into a scratch directory and compare with the committed files (exit 1 when stale); also verifies that
 #               every integer-profile opcode has a handler function vh_<mnemonic> in some part file
 #   --summary   print row counts per profile and source
@@ -17,7 +17,7 @@ case ${1:-} in
     "") ;;
     *) echo "usage: gen_isa.sh [--check|--summary]" >&2; exit 2 ;;
 esac
-OUTDIR=$BASE/src
+OUTDIR=$BASE
 TMPD=
 if [ "$MODE" = check ]; then
     TMPD=$(mktemp -d "${TMPDIR:-/tmp}/genisa.XXXXXX") || exit 2
@@ -151,12 +151,12 @@ function emit_groups(lo, hi, ind, out,   pad, mid) {
 if [ "$MODE" = check ]; then
     rc=0
     for f in isa_tables.vtra dispatch_tree.vtra opcodes.tbl; do
-        if ! cmp -s "$TMPD/$f" "$BASE/src/$f"; then echo "gen_isa.sh: src/$f is stale or missing" >&2; rc=1; fi
+        if ! cmp -s "$TMPD/$f" "$BASE/$f"; then echo "gen_isa.sh: $f is stale or missing" >&2; rc=1; fi
     done
     # every P0 mnemonic needs a handler
     awk '$5 == "P0" && $1 != "FF" { print tolower($2) }' "$TBL" 2>/dev/null | while read -r m; do :; done
     for m in $(awk '{ sub(/#.*/, ""); if (NF >= 10 && $5 == "P0" && $1 != "FF") print tolower($2) }' "$TBL"); do
-        if ! grep -q "\$fn:\"vh_$m\"" "$BASE"/src/*.vtra; then echo "gen_isa.sh: no handler vh_$m" >&2; rc=1; fi
+        if ! grep -q "\$fn:\"vh_$m\"" "$BASE"/*.vtra; then echo "gen_isa.sh: no handler vh_$m" >&2; rc=1; fi
     done
     exit $rc
 fi

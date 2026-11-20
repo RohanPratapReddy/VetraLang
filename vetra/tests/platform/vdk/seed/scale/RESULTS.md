@@ -1,6 +1,6 @@
 # Measurements of the primitive compiler stress ladder
 
-Produced by `SCALE_FULL=1 SCALE_TABLE=... SCALE_BOUNDS=... sh tests/primitive/scale/run.sh` (release binary for every number; the debug
+Produced by `SCALE_FULL=1 SCALE_TABLE=... SCALE_BOUNDS=... sh tests/platform/vdk/seed/scale/run.sh` (release binary for every number; the debug
 binary only for the code length and the symbol count). Every compiled program was run under `timeout 5` and its exit status equals the
 status the generator computed independently; every rejection names a region the documented limits say is exceeded.
 

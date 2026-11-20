@@ -1,6 +1,6 @@
 # testing_bench engine: interfaces
 
-Import `$import: $en::testing_bench;` with roots `en` (`engines/testing_bench`), `bt` (`bootstrap/lib`), `tk` (test kit) for tests. Status values are `int64`: 0 success, else an error code of the `errors` part.
+Import `$import: $en::testing_bench;` with roots `en` (`engines/testing_bench`), `bt` (`platform/vdk/lib`), `tk` (test kit) for tests. Status values are `int64`: 0 success, else an error code of the `errors` part.
 
 | Part | Functions and records |
 | :-- | :-- |

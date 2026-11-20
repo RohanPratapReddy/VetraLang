@@ -1,0 +1,243 @@
+$lang: 1;
+# vctrl.vtra : the controller part (`__vctrl__`, ring0). ALL placement and orchestration decisions of the set live in this one part: it reads the work graph and the device and memory state and writes
+# placement decisions and command orders; `__pipeline__` and `__vetragot__` only consume the orders (routing/ring0). Order of decision (doc 32 section 4), first match wins:
+#   1 strict hint (E9921)  2 feasibility filter  3 class default  4 cost model  5 locality bias (within 10 percent: most resident input bytes)  6 tie break (thermal headroom, then lowest ordinal)
+#   WorkNode   work_id kind ann elems mflops out_ext out_bytes nin e0 b0 e1 b1 e2 b2 e3 b3 place place_dev strict deadline_ms lane
+#   Vctrl      devices (&[Caps]) ndev state (&[uint64] per device words: inflight, per_item_ns, used_bytes, lost, ready_mask) residency rows (extent, device index) determinism gpu_min_elems epoch key
+#   Decision   work_id device queue lane step sig epoch needs_compile interim_cpu spill
+#   vctrl_place(&Vctrl v, &WorkNode n, &Decision d) -> int64       0 or E9921, E9902, E9922
+#   vctrl_node_clear(&WorkNode n), vctrl_node_in(&WorkNode n, uint64 i, ext, bytes)
+#   vctrl_sign(&Vctrl v, &Decision d), vctrl_signed_ok(&Vctrl v, &Decision d) -> bool
+#   vctrl_dev_* accessors of the per device words, vctrl_note_launch / vctrl_note_done keep inflight
+$import: $vvm::routing::ids;
+$import: $vvm::routing::ring0;
+$import: $sc::hash;
+$import: ./caps;
+$import: ./cost;
+
+$const: uint64 VC_STEP_STRICT <- 1;
+$const: uint64 VC_STEP_FEASIBLE <- 2;
+$const: uint64 VC_STEP_CLASS <- 3;
+$const: uint64 VC_STEP_COST <- 4;
+$const: uint64 VC_STEP_LOCALITY <- 5;
+$const: uint64 VC_STEP_TIE <- 6;
+$const: uint64 VC_NONE <- 0xFFFF;
+$const: uint64 VC_WORDS <- 6;
+
+$struct:WorkNode {
+    uint64 work_id; uint64 kind; uint64 ann; uint64 elems; uint64 mflops; uint64 out_ext; uint64 out_bytes; uint64 nin;
+    uint64 e0; uint64 b0; uint64 e1; uint64 b1; uint64 e2; uint64 b2; uint64 e3; uint64 b3;
+    uint64 place; uint64 place_dev; uint64 strict; uint64 deadline_ms; uint64 lane;
+}
+
+$struct:Decision {
+    uint64 work_id; uint64 device; uint64 queue; uint64 lane; uint64 step; uint64 sig; uint64 epoch; uint64 needs_compile; uint64 interim_cpu; uint64 spill;
+}
+
+$struct:Vctrl {
+    &[Caps] devs; uint64 ndev; &[uint64] state; &[uint64] resident; uint64 nres; uint64 determinism; uint64 gpu_min_elems; uint64 epoch; uint64 key;
+}
+
+$fn:"vctrl_node_clear"(&WorkNode n) {
+    n.work_id <- 0; n.kind <- UC_KIND_KERNEL; n.ann <- 0; n.elems <- 0; n.mflops <- 0; n.out_ext <- 0; n.out_bytes <- 0; n.nin <- 0;
+    n.e0 <- 0; n.b0 <- 0; n.e1 <- 0; n.b1 <- 0; n.e2 <- 0; n.b2 <- 0; n.e3 <- 0; n.b3 <- 0;
+    n.place <- UC_PLACE_ANY; n.place_dev <- 0; n.strict <- 0; n.deadline_ms <- 0; n.lane <- 0;
+    $ret;
+}
+$fn:"vctrl_node_in"(&WorkNode n, uint64 i, uint64 ext, uint64 bytes) {
+    $if (i == 0) { n.e0 <- ext; n.b0 <- bytes; }
+    $if (i == 1) { n.e1 <- ext; n.b1 <- bytes; }
+    $if (i == 2) { n.e2 <- ext; n.b2 <- bytes; }
+    $if (i == 3) { n.e3 <- ext; n.b3 <- bytes; }
+    $if (i >= n.nin) { n.nin <- i + 1; }
+    $ret;
+}
+$fn:"vctrl_in_ext"(&WorkNode n, uint64 i) -> uint64 { $if (i == 0) { $ret n.e0; } $if (i == 1) { $ret n.e1; } $if (i == 2) { $ret n.e2; } $ret n.e3; }
+$fn:"vctrl_in_bytes"(&WorkNode n, uint64 i) -> uint64 { $if (i == 0) { $ret n.b0; } $if (i == 1) { $ret n.b1; } $if (i == 2) { $ret n.b2; } $ret n.b3; }
+
+$fn:"vctrl_dev_inflight"(&Vctrl v, uint64 d) -> uint64 { $ret v.state[d * VC_WORDS]; }
+$fn:"vctrl_dev_per_item"(&Vctrl v, uint64 d) -> uint64 { $ret v.state[d * VC_WORDS + 1]; }
+$fn:"vctrl_dev_used"(&Vctrl v, uint64 d) -> uint64 { $ret v.state[d * VC_WORDS + 2]; }
+$fn:"vctrl_dev_lost"(&Vctrl v, uint64 d) -> bool { $ret v.state[d * VC_WORDS + 3] != 0; }
+$fn:"vctrl_dev_ready"(&Vctrl v, uint64 d) -> uint64 { $ret v.state[d * VC_WORDS + 4]; }
+$fn:"vctrl_dev_init"(&Vctrl v, uint64 d, uint64 per_item_ns) {
+    v.state[d * VC_WORDS] <- 0; v.state[d * VC_WORDS + 1] <- per_item_ns; v.state[d * VC_WORDS + 2] <- 0; v.state[d * VC_WORDS + 3] <- 0; v.state[d * VC_WORDS + 4] <- 1; v.state[d * VC_WORDS + 5] <- 0;
+    $ret;
+}
+$fn:"vctrl_dev_set_lost"(&Vctrl v, uint64 d) { v.state[d * VC_WORDS + 3] <- 1; $ret; }
+$fn:"vctrl_dev_set_used"(&Vctrl v, uint64 d, uint64 b) { v.state[d * VC_WORDS + 2] <- b; $ret; }
+$fn:"vctrl_dev_set_ready"(&Vctrl v, uint64 d, uint64 mask) { v.state[d * VC_WORDS + 4] <- mask; $ret; }
+$fn:"vctrl_note_launch"(&Vctrl v, uint64 d) { v.state[d * VC_WORDS] += 1; $ret; }
+$fn:"vctrl_note_done"(&Vctrl v, uint64 d) { $if (v.state[d * VC_WORDS] > 0) { v.state[d * VC_WORDS] -= 1; } $ret; }
+
+$fn:"vctrl_is_resident"(&Vctrl v, uint64 ext, uint64 d) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < v.nres) { $if (v.resident[i * 2] == ext && v.resident[i * 2 + 1] == d) { $ret true; } i += 1; }
+    $ret false;
+}
+# a unified or host row sees every host extent without a copy (zero copy view)
+$fn:"vctrl_zero_copy"(&Vctrl v, uint64 d) -> bool { $ret v.devs[d].mem_model == UC_MEM_UNIFIED || v.devs[d].mem_model == UC_MEM_HOST; }
+
+# inputs resident on some zero copy row (host plane) are visible to every zero copy device without a copy
+$fn:"vctrl_on_shared"(&Vctrl v, uint64 ext) -> bool {
+    $var: uint64 d <- 0;
+    $while (d < v.ndev) { $if (vctrl_zero_copy(v, d) && vctrl_is_resident(v, ext, d)) { $ret true; } d += 1; }
+    $ret false;
+}
+
+$fn:"vctrl_bytes_absent"(&Vctrl v, &WorkNode n, uint64 d) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 sum <- 0; $var: bool here <- false;
+    $while (i < n.nin) {
+        here <- vctrl_is_resident(v, vctrl_in_ext(n, i), d);
+        $if (vctrl_zero_copy(v, d)) { here <- here || vctrl_on_shared(v, vctrl_in_ext(n, i)); }
+        $if (!here) { sum += vctrl_in_bytes(n, i); }
+        i += 1;
+    }
+    $ret sum;
+}
+$fn:"vctrl_bytes_resident"(&Vctrl v, &WorkNode n, uint64 d) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 sum <- 0;
+    $while (i < n.nin) {
+        $if (vctrl_is_resident(v, vctrl_in_ext(n, i), d)) { sum += vctrl_in_bytes(n, i); }
+        i += 1;
+    }
+    $ret sum;
+}
+
+# step 2: capability bits, memory fit, thermal floor, determinism, device alive
+$fn:"vctrl_feasible"(&Vctrl v, &WorkNode n, uint64 d) -> int64 {
+    $if (vctrl_dev_lost(v, d)) { $ret UC_E_DEVICE_LOST; }
+    $if (v.devs[d].thermal < 50) { $ret UC_E_THERMAL_THROTTLE; }
+    $if (n.kind == UC_KIND_CPU_TASK && v.devs[d].class != UC_CLS_CPU_POOL) { $ret UC_E_NO_PLACEMENT; }
+    $if (v.determinism == UC_DET_EXACT && v.devs[d].class != UC_CLS_CPU_POOL) { $ret UC_E_DETERMINISM_VIOLATION; }
+    $if ((n.ann & UC_ANN_MATMUL) != 0 && v.devs[d].class == UC_CLS_GRAPH_ACCEL) { $ret UC_E_CAPABILITY_MISSING; }
+    $if (v.devs[d].class != UC_CLS_CPU_POOL && !vctrl_zero_copy(v, d)) {
+        $if (vctrl_dev_used(v, d) + vctrl_bytes_absent(v, n, d) + n.out_bytes > v.devs[d].mem_bytes) { $ret UC_E_DEVICE_OOM; }
+    }
+    $ret UC_OK;
+}
+
+# step 3: 0 any device, 1 CPU rows only, 2 accelerator rows only
+$fn:"vctrl_class_filter"(&Vctrl v, &WorkNode n) -> uint64 {
+    $var: uint64 a <- n.ann;
+    $var: uint64 d <- 0; $var: uint64 haveacc <- 0; $var: uint64 cpu_ok <- 0;
+    $while (d < v.ndev) { $if (v.devs[d].class != UC_CLS_CPU_POOL && v.devs[d].class != UC_CLS_IN_CORE) { haveacc <- 1; } d += 1; }
+    $if (haveacc == 0) { $ret 1; }
+    $if (n.kind == UC_KIND_CPU_TASK || n.kind == UC_KIND_HOST_CALLBACK) { $ret 1; }
+    $if ((a & (UC_ANN_CONTROL_HEAVY | UC_ANN_SEQUENTIAL | UC_ANN_IO | UC_ANN_LATENCY_CRITICAL)) != 0 && n.elems <= v.gpu_min_elems) { $ret 1; }
+    $if ((a & (UC_ANN_MATMUL | UC_ANN_ATTENTION)) != 0) { $ret 2; }
+    $if ((a & UC_ANN_DATA_PARALLEL) != 0 && n.elems > v.gpu_min_elems) { $ret 2; }
+    $if (n.elems <= v.gpu_min_elems) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"vctrl_in_filter"(&Vctrl v, uint64 filter, uint64 d) -> bool {
+    $var: uint64 c <- v.devs[d].class;
+    $if (filter == 1) { $ret c == UC_CLS_CPU_POOL; }
+    $if (filter == 2) { $ret c != UC_CLS_CPU_POOL && c != UC_CLS_IN_CORE; }
+    $ret true;
+}
+
+$fn:"vctrl_cost"(&Vctrl v, &WorkNode n, uint64 d) -> uint64 {
+    $ret uc_total(n.mflops, n.ann, vctrl_bytes_absent(v, n, d), false, vctrl_dev_per_item(v, d), vctrl_dev_inflight(v, d), &v.devs[d]);
+}
+
+# tiny scalar items whose inputs live only on a discrete device are chained on that device (doc 32 section 7)
+$fn:"vctrl_chain_device"(&Vctrl v, &WorkNode n) -> uint64 {
+    $var: uint64 d <- 0; $var: uint64 best <- VC_NONE; $var: uint64 bestb <- 0;
+    $if (n.nin == 0) { $ret VC_NONE; }
+    $while (d < v.ndev) {
+        $if (v.devs[d].class == UC_CLS_GPU_KERNEL && !vctrl_zero_copy(v, d) && !vctrl_dev_lost(v, d)) {
+            $var: uint64 r <- vctrl_bytes_resident(v, n, d);
+            $if (r > bestb) { bestb <- r; best <- d; }
+        }
+        d += 1;
+    }
+    $if (best == VC_NONE) { $ret VC_NONE; }
+    $var: uint64 cpu <- 0; $var: uint64 cpures <- 0;
+    $while (cpu < v.ndev) { $if (v.devs[cpu].class == UC_CLS_CPU_POOL) { cpures += vctrl_bytes_resident(v, n, cpu); } cpu += 1; }
+    $if (cpures == 0) { $ret best; }
+    $ret VC_NONE;
+}
+
+$fn:"vctrl_place"(&Vctrl v, &WorkNode n, &Decision d) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 filter <- 0; $var: uint64 best <- VC_NONE; $var: uint64 bestc <- 0xFFFFFFFFFFFFFFFF; $var: uint64 near <- VC_NONE;
+    $var: int64 st <- 0; $var: uint64 anyfeas <- 0; $var: uint64 chain <- VC_NONE; $var: int64 lasterr <- UC_E_NO_PLACEMENT;
+    d.work_id <- n.work_id; d.device <- VC_NONE; d.queue <- 0; d.lane <- n.lane; d.step <- 0; d.sig <- 0; d.epoch <- v.epoch; d.needs_compile <- 0; d.interim_cpu <- 0; d.spill <- 0;
+    $if (v.determinism == UC_DET_EXACT && n.place == UC_PLACE_GPU && n.strict != 0) { $ret UC_E_DETERMINISM_VIOLATION; }
+    # 1 strict hint
+    $if (n.strict != 0) {
+        $var: uint64 want <- VC_NONE;
+        $if (n.place == UC_PLACE_DEVICE && n.place_dev < v.ndev) { want <- n.place_dev; }
+        $if (n.place == UC_PLACE_CPU || n.place == UC_PLACE_GPU) {
+            i <- 0;
+            $while (i < v.ndev) {
+                $if ((n.place == UC_PLACE_CPU) == (v.devs[i].class == UC_CLS_CPU_POOL) && want == VC_NONE && vctrl_feasible(v, n, i) == UC_OK) { want <- i; }
+                i += 1;
+            }
+        }
+        $if (want == VC_NONE) { $ret UC_E_NO_PLACEMENT; }
+        st <- vctrl_feasible(v, n, want);
+        $if (st != UC_OK) { $ret UC_E_NO_PLACEMENT; }
+        d.device <- want; d.step <- VC_STEP_STRICT;
+        $ret UC_OK;
+    }
+    # 3 class default restricts the candidate set; chain rule widens a CPU default when the data lives on a discrete device
+    filter <- vctrl_class_filter(v, n);
+    $if (filter == 1 && n.kind != UC_KIND_CPU_TASK) {
+        chain <- vctrl_chain_device(v, n);
+        $if (chain != VC_NONE) { filter <- 0; }
+    }
+    $if (n.place == UC_PLACE_CPU && filter != 1) { filter <- 1; }
+    $if (n.place == UC_PLACE_GPU && filter == 1) { filter <- 2; }
+    # 2 feasibility then 4 cost
+    i <- 0;
+    $while (i < v.ndev) {
+        $if (vctrl_in_filter(v, filter, i)) {
+            st <- vctrl_feasible(v, n, i);
+            $if (st == UC_OK) {
+                $var: uint64 c <- vctrl_cost(v, n, i);
+                anyfeas += 1;
+                $if (c < bestc) { bestc <- c; best <- i; }
+            } $else { lasterr <- st; }
+        }
+        i += 1;
+    }
+    $if (best == VC_NONE) {
+        $if (filter != 0) {
+            # the class default found nothing: widen to every device (fallback is reported by the caller)
+            i <- 0;
+            $while (i < v.ndev) {
+                $if (vctrl_feasible(v, n, i) == UC_OK) { $var: uint64 c2 <- vctrl_cost(v, n, i); $if (c2 < bestc) { bestc <- c2; best <- i; } }
+                i += 1;
+            }
+            $if (best != VC_NONE) { d.spill <- 1; }
+        }
+        $if (best == VC_NONE) { $ret lasterr; }
+    }
+    d.step <- VC_STEP_COST;
+    # 5 locality bias: devices within 10 percent of the best cost, the one holding the most input bytes wins
+    $var: uint64 limit <- bestc + bestc // 10;
+    $var: uint64 most <- vctrl_bytes_resident(v, n, best);
+    near <- best;
+    i <- 0;
+    $while (i < v.ndev) {
+        $if (i != best && (vctrl_in_filter(v, filter, i) || d.spill != 0) && vctrl_feasible(v, n, i) == UC_OK) {
+            $var: uint64 ci <- vctrl_cost(v, n, i);
+            $var: uint64 ri <- vctrl_bytes_resident(v, n, i);
+            $if (ci <= limit && ri > most) { most <- ri; near <- i; d.step <- VC_STEP_LOCALITY; }
+            # 6 tie break at equal cost and equal residency: more thermal headroom, then lowest ordinal
+            $if (ci == bestc && ri == most && near == best && v.devs[i].thermal > v.devs[best].thermal) { near <- i; d.step <- VC_STEP_TIE; }
+        }
+        i += 1;
+    }
+    best <- near;
+    d.device <- best;
+    d.queue <- vctrl_dev_inflight(v, best) % (v.devs[best].max_inflight + 1);
+    $if (v.devs[best].class != UC_CLS_CPU_POOL && (vctrl_dev_ready(v, best) // 1) % 2 == 0) { d.needs_compile <- 1; d.interim_cpu <- 1; }
+    $ret UC_OK;
+}
+
+# the decision signature binds (work_id, device, queue, epoch) under the controller key (routing/ring0 r0_sign); the executor rejects a missing or stale one (E9924)
+$fn:"vctrl_sign"(&Vctrl v, &Decision d) { d.sig <- r0_sign(d.work_id, d.device, d.queue, d.epoch, v.key); $ret; }
+$fn:"vctrl_signed_ok"(&Vctrl v, &Decision d) -> bool { $ret r0_executor_accept(d.sig, d.work_id, d.device, d.queue, d.epoch, v.key, v.epoch) == UC_OK; }

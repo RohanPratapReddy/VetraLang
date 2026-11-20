@@ -1,0 +1,38 @@
+$lang: 8;
+# gpu_text : golden text of the accelerator emitters (one kernel per family and target row) and the status of every row.
+$import: $tk::testkit;
+$import: $be::targets;
+$import: $be::gpu;
+$import: $be::select;
+$buf[uint8:16384] gb;
+$fn:"show"(str label, int64 st, &Emit e) {
+    tk_str("=== "); tk_str(label); tk_str(" status "); tk_i64(st); tk_nl();
+    tk_bytes(gb[0:e.len]);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: Emit e;
+    $var: int64 st <- 0;
+    tk_init();
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_elementwise(&e, TID_NVIDIA_PTX, "vadd", VOP_FADD, 1024); show("ptx elementwise", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_reduce(&e, TID_NVIDIA_PTX, "rsum", 1024); show("ptx reduce", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_matmul(&e, TID_NVIDIA_PTX, "mmtile", 16, 8, 64); show("ptx matmul", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_elementwise(&e, TID_AMD_GCN, "vmul", VOP_FMUL, 1024); show("gcn elementwise", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_elementwise(&e, TID_AMD_RDNA, "vsub", VOP_FSUB, 1024); show("rdna elementwise", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_reduce(&e, TID_AMD_CDNA, "rsum", 1024); show("cdna reduce", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_reduce(&e, TID_AMD_RDNA, "rsum", 1024); show("rdna reduce", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_matmul(&e, TID_AMD_CDNA, "mmtile", 16, 16, 64); show("cdna matmul", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_matmul(&e, TID_AMD_RDNA, "mmtile", 16, 16, 64); show("rdna matmul", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_matmul(&e, TID_AMD_GCN, "mmtile", 16, 16, 64); show("gcn matmul", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_elementwise(&e, TID_GOOGLE_TPU_XLA, "vadd", VOP_FADD, 1024); show("tpu elementwise", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_reduce(&e, TID_GOOGLE_TPU_XLA, "rsum", 1024); show("tpu reduce", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_matmul(&e, TID_GOOGLE_TPU_XLA, "mm", 128, 128, 256); show("tpu matmul", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_elementwise(&e, TID_AWS_NEURON, "vdiv", VOP_FDIV, 4096); show("neuron elementwise", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_reduce(&e, TID_AWS_NEURON, "rsum", 4096); show("neuron reduce", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_matmul(&e, TID_AWS_NEURON, "mm", 128, 128, 512); show("neuron matmul", st, &e);
+    em_init(&e, &gb[0], 16384); st <- gpu_emit_elementwise(&e, TID_NVIDIA_SASS, "vadd", VOP_FADD, 8); tk_str("sass "); tk_i64(st); tk_u64(e.len > 0); tk_nl();
+    em_init(&e, &gb[0], 16384); tk_str("rows "); tk_i64(gpu_emit_elementwise(&e, TID_INTEL_GPU_SPIRV, "v", VOP_FADD, 8)); tk_i64(gpu_emit_elementwise(&e, TID_XLINUX, "v", VOP_FADD, 8));
+    tk_i64(gpu_emit_elementwise(&e, 0x999, "v", VOP_FADD, 8)); tk_i64(gpu_emit_elementwise(&e, TID_NVIDIA_PTX, "v", VOP_FSQRT, 8)); tk_i64(gpu_emit_reduce(&e, TID_APPLE_ANE, "v", 8)); tk_nl();
+    em_init(&e, &gb[0], 64); st <- gpu_emit_elementwise(&e, TID_NVIDIA_PTX, "vadd", VOP_FADD, 8); tk_str("small "); tk_i64(st); tk_i64(e.err); tk_nl();
+    $ret tk_finish();
+}

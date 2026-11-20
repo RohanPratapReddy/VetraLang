@@ -182,4 +182,4 @@ The back end parts count 347 estimated symbols together (every global, field, pa
 
 ## 7. Tests
 
-`tests/bootstrap_compiler/backend/` (see its `FORMAT.md`): every row of the template table byte for byte, the images of the primitive corpus (codegen, disasm, end to end, parse, self-hosting programs) and of the generated arithmetic programs byte identical to the primitive compiler's output, hand-written hook scripts, capacity and nesting boundaries with their messages, ELF validity, determinism, and a mutation self-test.
+`tests/platform/vdk/compiler/backend/` (see its `FORMAT.md`): every row of the template table byte for byte, the images of the primitive corpus (codegen, disasm, end to end, parse, self-hosting programs) and of the generated arithmetic programs byte identical to the primitive compiler's output, hand-written hook scripts, capacity and nesting boundaries with their messages, ELF validity, determinism, and a mutation self-test.

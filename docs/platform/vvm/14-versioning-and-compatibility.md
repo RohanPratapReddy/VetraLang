@@ -1,6 +1,6 @@
 # VVM VERSIONING & COMPATIBILITY
 
-- **NOTE**: This file defines how the VVM, its image format, its instruction set and its native table evolve, and what compatibility each change class promises. It also hosts the **consolidated list of PENDING CONVENTION ids (R6-VVM-nn)** raised by the VVM set. Sources: the header fields of the image (`isa_rev`, `profile_mask`, flags), the engine documents, the container and instruction-set specifications of `vetra/engines/interpreter/spec`.
+- **NOTE**: This file defines how the VVM, its image format, its instruction set and its native table evolve, and what compatibility each change class promises. It also hosts the **consolidated list of PENDING CONVENTION ids (R6-VVM-nn)** raised by the VVM set. Sources: the header fields of the image (`isa_rev`, `profile_mask`, flags), the engine documents, the container and instruction-set specifications of `vetra/platform/vvm/interpreter/spec`.
 - **NOTE (status marks)**: **IMPLEMENTED**: `isa_rev = 1`, loader refusal of a higher revision, profile mask, flags; **PLATFORM**: the release and compatibility policy below (all of it is **PENDING CONVENTION R6-VVM-05** as a whole, with the specific ids in Section 9).
 - **NOTE**: the Java analogue is the class-file major/minor version plus the JVM specification editions and the deprecation policy.
 

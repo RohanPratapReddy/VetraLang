@@ -51,6 +51,9 @@ _start:
 # Under -defsym SELFTEST=1 the whole pipeline is replaced by prim_selftest_main (arguments are ignored).
 # ---------------------------------------------------------------------------------------------
 prim_main:
+.ifdef ENCTEST
+    jmp   prim_enc_driver_main
+.endif
 .ifdef SELFTEST
     jmp   prim_selftest_main
 .else

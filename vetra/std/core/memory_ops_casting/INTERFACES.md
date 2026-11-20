@@ -15,5 +15,5 @@ Facade `std/core/memory_ops_casting.vtra`, parts in this folder; import with `$i
 | `$drop` | a drop function `$fn(&uint8)` passed with the object | `$drop` (rung G5b) |
 | error enums | real `$enum` types with `*_name`, `*_valid` and `*_from_int` helpers (an integer cannot be cast to an enum) | none |
 
-Names that collide with level 0 intrinsics are not provided: `addr_of` (use `&place`). Names that the bootstrap library `bootstrap/lib/mem.vtra` also defines (`mem_copy`, `mem_move`, `mem_set`, `mem_eq`) have a different signature here: one unit must not import both.
+Names that collide with level 0 intrinsics are not provided: `addr_of` (use `&place`). Names that the bootstrap library `platform/vdk/lib/mem.vtra` also defines (`mem_copy`, `mem_move`, `mem_set`, `mem_eq`) have a different signature here: one unit must not import both.
 Internal helpers have the prefix `opsi_` and are not part of the surface. `ENDIAN_NATIVE_IS_LITTLE` is 1 (x86-64).

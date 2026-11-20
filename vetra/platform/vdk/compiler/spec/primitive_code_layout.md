@@ -1,12 +1,12 @@
 # The output of the primitive compiler: file layout, frames, calling convention and code templates
 
-This document states, byte for byte, what the primitive compiler (`bootstrap/primitive`) writes for a program of the language described in `primitive_language.md`. A compiler that replaces it (`bootstrap_compiler_contract.md`) must produce identical files for every accepted program, so every rule here is a requirement on the replacement unless the contract says otherwise.
+This document states, byte for byte, what the primitive compiler (`platform/vdk/seed`) writes for a program of the language described in `primitive_language.md`. A compiler that replaces it (`bootstrap_compiler_contract.md`) must produce identical files for every accepted program, so every rule here is a requirement on the replacement unless the contract says otherwise.
 
-Every rule names the routine that implements it (`file.inc:label` under `vetra/bootstrap/primitive/src/`) and tests that pin it (`layer/name` means `vetra/tests/primitive/<layer>/<name>.*`). The machine-readable counterpart of section 5 and section 6 is `bootstrap/spec/primitive_templates.table` (the bytes of one micro-program per construct, generated from the compiler itself), and the counterpart of the diagnostics is `bootstrap/spec/primitive_messages.table`.
+Every rule names the routine that implements it (`file.inc:label` under `vetra/platform/vdk/seed/src/`) and tests that pin it (`layer/name` means `vetra/tests/platform/vdk/seed/<layer>/<name>.*`). The machine-readable counterpart of section 5 and section 6 is `platform/vdk/compiler/spec/primitive_templates.table` (the bytes of one micro-program per construct, generated from the compiler itself), and the counterpart of the diagnostics is `platform/vdk/compiler/spec/primitive_messages.table`.
 
-Rules marked **(probe)** were re-confirmed while writing this document by compiling a program with a release or debug build (`sh bootstrap/primitive/build.sh debug <outdir>` for `--dump-code`) and decoding the bytes with `objdump -D -b binary -mi386:x86-64 -M intel`.
+Rules marked **(probe)** were re-confirmed while writing this document by compiling a program with a release or debug build (`sh platform/vdk/seed/build.sh debug <outdir>` for `--dump-code`) and decoding the bytes with `objdump -D -b binary -mi386:x86-64 -M intel`.
 
-The test suite (`sh tests/primitive/run.sh`, 14 layers) was green on the tree this document describes. The layers used as evidence here: `codegen` (byte goldens of the code after the prelude), `disasm` (the same bytes decoded by an independent disassembler, and the program run), `bytes` (every emitter routine against bytes computed with GNU `as`), `end_to_end` (programs run), `selfhost/elfhdr` (a program that writes the header), `determinism`, `limits`.
+The test suite (`sh tests/platform/vdk/seed/run.sh`, 14 layers) was green on the tree this document describes. The layers used as evidence here: `codegen` (byte goldens of the code after the prelude), `disasm` (the same bytes decoded by an independent disassembler, and the program run), `bytes` (every emitter routine against bytes computed with GNU `as`), `end_to_end` (programs run), `selfhost/elfhdr` (a program that writes the header), `determinism`, `limits`.
 
 ## 1. The output file
 

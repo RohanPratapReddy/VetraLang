@@ -1,0 +1,80 @@
+$lang: 9;
+# sim_example : the worked example of doc 34 on the four configurations. Expected values are hand computed from the cost model of doc 32 (integer ns): mm on the CPU row 200 + 8589e9 / (500 x 1024) = 16775590;
+# discrete GPU: x copy 4194304 x 1000 / 25000 + 5000 = 172772, w copy 67108864 x 1000 / 25000 + 5000 = 2689354, mm 5000 + 8589e9 / (700 x 19500) = 634230; Apple row mm 8000 + 8589e9 / (700 x 8000) = 1541750.
+$import: $tk::testkit;
+$import: $vvm::routing::ids;
+$import: $vvm::simulator::world;
+$import: $ex::example;
+
+$fn:"main"() -> int64 {
+    tk_init();
+    # configuration A: x86_64 Linux CPU only, 16 cores
+    sim_reset(UC_DET_FAST);
+    sim_add_cpu(UC_T_XARCH_LINUX, 16);
+    ex_graph(false);
+    tk_check("a_run", sim_run() == 0);
+    tk_check("a_all_cpu", sim_node_dev(0) == 0 && sim_node_dev(1) == 0 && sim_node_dev(2) == 0 && sim_node_dev(3) == 0 && sim_node_dev(4) == 0 && sim_node_dev(5) == 0);
+    tk_check("a_no_copy", sim_log_count(UC_OP_COPY) == 0);
+    tk_check("a_six_launches", sim_log_count(UC_OP_LAUNCH) == 6);
+    tk_check("a_mm_time", sim_node_done_ns(0) == 16775590);
+    tk_check("a_order", sim_node_start_ns(1) >= sim_node_done_ns(0) && sim_node_start_ns(4) >= sim_node_done_ns(3) && sim_node_start_ns(5) >= sim_node_done_ns(4));
+    tk_check("a_w_version", sim_dir_version(2, UC_HOST_DEVICE) == 8 && sim_dir_state(2, UC_HOST_DEVICE) == UC_RS_HOST_OWNED);
+    tk_check("a_fence", sim_fence(1, 4 + 32) == 0 && sim_log_count(UC_OP_FENCE) == 1 && sim_log_count(UC_OP_EVENT) == 1);
+    tk_check("a_grid_balance", sim_cpu_grid(16) == 1 && sim_cpu_grid(40) == 3);
+    # configuration B: Apple Silicon unified memory, AGX kernel accelerator
+    sim_reset(UC_DET_FAST);
+    sim_add_cpu(UC_T_ARM_MACOS, 8);
+    sim_add_unified(UC_T_APPLE_AGX_METAL, 8000);
+    ex_graph(false);
+    tk_check("b_run", sim_run() == 0);
+    tk_check("b_matmul_on_agx", sim_node_dev(0) == 1 && sim_node_dev(4) == 1);
+    tk_check("b_tails_on_agx", sim_node_dev(1) == 1 && sim_node_dev(3) == 1 && sim_node_dev(5) == 1);
+    tk_check("b_scalar_reduce_on_cpu", sim_node_dev(2) == 0);
+    tk_check("b_no_copy", sim_log_count(UC_OP_COPY) == 0);
+    tk_check("b_mm_time", sim_node_done_ns(0) == 1541750);
+    tk_check("b_w_stays_host_owned", sim_dir_state(2, UC_HOST_DEVICE) == UC_RS_HOST_OWNED && sim_dir_version(2, UC_HOST_DEVICE) == 8);
+    # configuration C: discrete Nvidia GPU, 24 GiB, 25000 MB/s link
+    sim_reset(UC_DET_FAST);
+    sim_add_cpu(UC_T_XARCH_LINUX, 16);
+    sim_add_gpu(UC_T_NVIDIA_PTX, 19500, 24576, 25000);
+    ex_graph(false);
+    tk_check("c_run", sim_run() == 0);
+    tk_check("c_all_gpu", sim_node_dev(0) == 1 && sim_node_dev(1) == 1 && sim_node_dev(2) == 1 && sim_node_dev(3) == 1 && sim_node_dev(4) == 1 && sim_node_dev(5) == 1);
+    tk_check("c_four_h2d_copies", sim_log_count(UC_OP_COPY) == 4);
+    tk_check("c_copy_first_is_x", sim_log_get(sim_log_nth(UC_OP_COPY, 0), 3) == 1 && sim_log_get(sim_log_nth(UC_OP_COPY, 1), 3) == 2);
+    tk_check("c_mm_start", sim_node_start_ns(0) == 172772 + 2689354);
+    tk_check("c_mm_done", sim_node_done_ns(0) == 172772 + 2689354 + 634230);
+    tk_check("c_w_device_owned", sim_dir_state(2, 1) == UC_RS_DEVICE_OWNED && sim_dir_state(2, UC_HOST_DEVICE) == UC_RS_ABSENT && sim_dir_version(2, 1) == 8);
+    tk_check("c_maps", sim_log_count(UC_OP_MAP) == 9);
+    # configuration D: CPU workers plus GPU
+    sim_reset(UC_DET_FAST);
+    sim_add_cpu(UC_T_XARCH_LINUX, 16);
+    sim_add_gpu(UC_T_NVIDIA_PTX, 19500, 24576, 25000);
+    ex_graph(true);
+    tk_check("d_run", sim_run() == 0);
+    tk_check("d_host_work_on_cpu", sim_node_dev(6) == 0 && sim_node_dev(7) == 0);
+    tk_check("d_gpu_chain", sim_node_dev(0) == 1 && sim_node_dev(2) == 1 && sim_node_dev(5) == 1);
+    tk_check("d_metrics_copy_back", sim_log_count(UC_OP_COPY) == 5 && sim_dir_state(8, UC_HOST_DEVICE) == UC_RS_SHARED_READONLY);
+    # error walk: device lost, the same step lands on the CPU row
+    sim_reset(UC_DET_FAST);
+    sim_add_cpu(UC_T_XARCH_LINUX, 16);
+    sim_add_gpu(UC_T_NVIDIA_PTX, 19500, 24576, 25000);
+    sim_lose_device(1);
+    ex_graph(false);
+    tk_check("lost_run", sim_run() == 0 && sim_node_dev(0) == 0 && sim_node_dev(5) == 0);
+    # out of memory: a 1 MiB device cannot hold the matmul inputs, the placer widens to the CPU row
+    sim_reset(UC_DET_FAST);
+    sim_add_cpu(UC_T_XARCH_LINUX, 16);
+    sim_add_gpu(UC_T_NVIDIA_PTX, 19500, 1, 25000);
+    ex_graph(false);
+    tk_check("oom_run", sim_run() == 0 && sim_node_dev(0) == 0);
+    # exact determinism: no device kernel is certified, everything stays on the CPU
+    sim_reset(UC_DET_EXACT);
+    sim_add_cpu(UC_T_XARCH_LINUX, 16);
+    sim_add_gpu(UC_T_NVIDIA_PTX, 19500, 24576, 25000);
+    ex_graph(false);
+    tk_check("exact_run", sim_run() == 0 && sim_node_dev(0) == 0 && sim_node_dev(1) == 0 && sim_node_dev(5) == 0);
+    # decision log: one signed decision per node, replay input
+    tk_check("log_len", sim_decision_len() == 6 && sim_decision_device(0) == 0);
+    $ret tk_finish();
+}

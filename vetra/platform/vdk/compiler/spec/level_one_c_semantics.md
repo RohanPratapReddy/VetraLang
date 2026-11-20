@@ -1,6 +1,6 @@
 # Language level 1c: typing, layout, calling convention, evaluation and lowering
 
-Normative. Syntax: `level_one_c_grammar.md`. Messages: `level_one_c_diagnostics.md` (catalogue keys such as `struct.empty`). Hooks named here are defined in `../src/compiler/LADDER_INTERFACES_C.md`. Byte sequences are in `ladder_templates_c.table` (each row assembled with GNU `as` and decoded with `objdump`) and in the tables of the lower levels that are reused. Statements about levels 0, 1a and 1b were checked against the bootstrap compiler built by `sh build_chain.sh` (section 15). Decisions that the conventions leave open or in conflict are the rows `OC-nn` of `ladder_owner_decisions_c.md`.
+Normative. Syntax: `level_one_c_grammar.md`. Messages: `level_one_c_diagnostics.md` (catalogue keys such as `struct.empty`). Hooks named here are defined in `../parts/LADDER_INTERFACES_C.md`. Byte sequences are in `ladder_templates_c.table` (each row assembled with GNU `as` and decoded with `objdump`) and in the tables of the lower levels that are reused. Statements about levels 0, 1a and 1b were checked against the bootstrap compiler built by `sh build_chain.sh` (section 15). Decisions that the conventions leave open or in conflict are the rows `OC-nn` of `ladder_owner_decisions_c.md`.
 
 ## 1. Overview of the value model
 

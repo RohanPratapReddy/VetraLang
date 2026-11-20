@@ -2,7 +2,7 @@
 
 - **NOTE**: This file describes the compiler of the VDK as a product: its phases, its intermediate representation, its optimizer, its back ends and its bytecode generator, and how they are driven. The normative design text is [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) ("the compilation engine document"); the driver flags are in [`../../cli/vetra-makefile-and-build-system.md`](../../cli/vetra-makefile-and-build-system.md) Section 3. This file does not restate them; it states what the VDK contains, what exists, and how the parts connect to the VVM and the VRE. The architecture documents of the targets are `docs/vetra/` and are read-only here.
 - **NOTE (status marks)**: **IMPLEMENTED** = built under `vetra/` and tested; **DOCUMENTED** = specified in the engine, CLI and scaffolding documents, not built (`vetra/compiler/` does not exist); **PLATFORM** = defined by this set; **PENDING CONVENTION (R6-VDK-nn)** = listed in [`15-versioning-compatibility-and-conformance.md`](15-versioning-compatibility-and-conformance.md) Section 9.
-- **NOTE (what exists today)**: the compiler that exists is the **bootstrap compiler** (`vetra/bootstrap/src/compiler`): a single-pass-per-function compiler for the language levels of the ladder (levels 0, 1a, 1b; level 1c parts present, see Section 12), written in Vetra, emitting static Linux x86-64 ELF64 executables with the byte templates of the primitive compiler. Plus the **bytecode generator for language level 0** in `vetra/engines/interpreter`, which reuses the bootstrap compiler's front end unchanged. Everything in Sections 3 to 9 beyond those two is DOCUMENTED design.
+- **NOTE (what exists today)**: the compiler that exists is the **bootstrap compiler** (`vetra/platform/vdk/compiler/parts`): a single-pass-per-function compiler for the language levels of the ladder (levels 0, 1a, 1b; level 1c parts present, see Section 12), written in Vetra, emitting static Linux x86-64 ELF64 executables with the byte templates of the primitive compiler. Plus the **bytecode generator for language level 0** in `vetra/platform/vvm/interpreter`, which reuses the bootstrap compiler's front end unchanged. Everything in Sections 3 to 9 beyond those two is DOCUMENTED design.
 - **NOTE (LLVM-free)**: Vetra's back end is LLVM-free; LLVM IR appears only as an optional interchange format for foreign code. The lineage contains no C, Rust or Python seed.
 
 # 0. STREAMING PIPELINE (SUPERSEDES THE AST AND WHOLE-PROGRAM VIR STAGES)
@@ -119,7 +119,7 @@ Before parsing a unit the driver resolves its import closure; a directory import
 
 ## 3.3 Implemented front end
 
-The bootstrap compiler implements the front end for levels 0, 1a, 1b (and the parts of 1c) as part files: lexer and token parts (`tokens`, `token_extensions`, `lexer`, `lexer_extensions`), the import loader (`units_loader`), node and symbol tables (`nodes`, `symbols`), types (`types`, `sized_integers`, `memory_types`, `aggregate_types`), attribution, parsers (`expression_parser`, `statement_parser`, `declaration_parser` and their extension parts), and the level and feature selector (`levels`). Its contract is `vetra/bootstrap/spec/bootstrap_compiler_contract.md`: for every program the primitive compiler accepts, the bootstrap compiler produces the identical bytes, diagnostics and exit status, with six listed waivers (output mode, capacity messages, symbol dump order, error races, arena option, input source). The single-error rule holds at every level: the first error ends the run with one line `[ERR_BOOT_0nn] <message> (<source>:<line>)`.
+The bootstrap compiler implements the front end for levels 0, 1a, 1b (and the parts of 1c) as part files: lexer and token parts (`tokens`, `token_extensions`, `lexer`, `lexer_extensions`), the import loader (`units_loader`), node and symbol tables (`nodes`, `symbols`), types (`types`, `sized_integers`, `memory_types`, `aggregate_types`), attribution, parsers (`expression_parser`, `statement_parser`, `declaration_parser` and their extension parts), and the level and feature selector (`levels`). Its contract is `vetra/platform/vdk/compiler/spec/bootstrap_compiler_contract.md`: for every program the primitive compiler accepts, the bootstrap compiler produces the identical bytes, diagnostics and exit status, with six listed waivers (output mode, capacity messages, symbol dump order, error races, arena option, input source). The single-error rule holds at every level: the first error ends the run with one line `[ERR_BOOT_0nn] <message> (<source>:<line>)`.
 
 ## 3.4 Retained Information for DCVBF Emission (DESIGN)
 
@@ -282,7 +282,7 @@ PTX (`.version`/`.target sm_XX` from `--mcpu=sm_90` style values, assembled by a
 
 ## 6.5 Cross-architecture mapping
 
-The comparative instruction-mapping table is compilation engine document Section 7; the per-architecture assembly detail (instruction encodings, templates) lives in `docs/vetra/` and the implemented `bootstrap/primitive` sources, and is not reproduced in the platform set (assembly appears only in arch documents).
+The comparative instruction-mapping table is compilation engine document Section 7; the per-architecture assembly detail (instruction encodings, templates) lives in `docs/vetra/` and the implemented `platform/vdk/seed` sources, and is not reproduced in the platform set (assembly appears only in arch documents).
 
 ---
 
@@ -294,7 +294,7 @@ The bytecode generator turns checked code into a `.vmar` image for the VVM. It i
 
 ## 7.2 Implemented generator (`vmtool compile`, `vmtool exec`)
 
-Source: `vetra/engines/interpreter/src/{bytecode_emit,tree_to_bytecode,bytecode_compiler}.vtra`; specification: `vetra/engines/interpreter/spec/bytecode_compiler.md`. The front end is the bootstrap compiler's, unchanged (list in `src/frontend_order.txt`): a program is accepted exactly when the primitive compiler accepts it. Only language level 0 is covered.
+Source: `vetra/platform/vvm/interpreter/{bytecode_emit,tree_to_bytecode,bytecode_compiler}.vtra`; specification: `vetra/platform/vvm/interpreter/spec/bytecode_compiler.md`. The front end is the bootstrap compiler's, unchanged (list in `src/frontend_order.txt`): a program is accepted exactly when the primitive compiler accepts it. Only language level 0 is covered.
 
 | Aspect | Implemented rule |
 | :--- | :--- |
@@ -420,7 +420,7 @@ Related driver entries: `ERR_CLI_BAD_CODEGEN_OPTION` (`E9234`), `ERR_CLI_BAD_TAR
 
 # 12. What Is Implemented: Language Levels and Parts
 
-The bootstrap compiler is built in **parts** and **levels** (`vetra/bootstrap/spec/language_ladder.md`). A level is selected per compilation by `--lang N` or the pragma `$lang: N;`; finer development control is `--feat NAME,...`.
+The bootstrap compiler is built in **parts** and **levels** (`vetra/platform/vdk/compiler/spec/language_ladder.md`). A level is selected per compilation by `--lang N` or the pragma `$lang: N;`; finer development control is `--feat NAME,...`.
 
 | Level | Name | Adds | State (evidence) |
 | :--- | :--- | :--- | :--- |
@@ -484,15 +484,15 @@ The compilation engine document Section 21 lists ten strategies; the implemented
 
 | Strategy | Implemented | Where |
 | :--- | :-: | :--- |
-| golden tests per phase (tokens, trees, dumps, code bytes) | yes for the bootstrap compiler | `tests/primitive` layers `lex parse codegen disasm`; `tests/bootstrap_compiler` layers `lexical frontend backend core driver` |
-| differential: bootstrap versus primitive compiler byte for byte, and VM versus native | yes | layers `differential` of both suites; `tests/interpreter/differential` |
-| determinism: scenarios that must not change a byte | yes | `tests/primitive/determinism` (29 scenarios), chain layer |
-| fuzzing | yes for lexer and driver of the primitive compiler; verifier fuzz in the interpreter | `tests/primitive/fuzz`, `tests/interpreter/fuzz` |
-| language-level conformance corpus | yes | `tests/bootstrap_compiler/ladder_levels` (`FORMAT.md`) |
+| golden tests per phase (tokens, trees, dumps, code bytes) | yes for the bootstrap compiler | `tests/platform/vdk/seed` layers `lex parse codegen disasm`; `tests/platform/vdk/compiler` layers `lexical frontend backend core driver` |
+| differential: bootstrap versus primitive compiler byte for byte, and VM versus native | yes | layers `differential` of both suites; `tests/platform/vvm/interpreter/differential` |
+| determinism: scenarios that must not change a byte | yes | `tests/platform/vdk/seed/determinism` (29 scenarios), chain layer |
+| fuzzing | yes for lexer and driver of the primitive compiler; verifier fuzz in the interpreter | `tests/platform/vdk/seed/fuzz`, `tests/platform/vvm/interpreter/fuzz` |
+| language-level conformance corpus | yes | `tests/platform/vdk/compiler/ladder_levels` (`FORMAT.md`) |
 | property tests (optimizer idempotence, SSA invariants) | no | needs VIR |
 | memory-model litmus tests on both ISAs | no | needs atomics lowering |
 | ABI conformance against a C compiler | no | |
-| reproducibility: two builds, cold vs warm cache, `-j1` vs `-jN` | partly (chain) | `tests/bootstrap_compiler/chain` |
+| reproducibility: two builds, cold vs warm cache, `-j1` vs `-jN` | partly (chain) | `tests/platform/vdk/compiler/chain` |
 | bootstrap and DDC per release candidate | partly | [`12-bootstrap-and-reproducible-builds.md`](12-bootstrap-and-reproducible-builds.md) |
 | constant-time audit `vetra audit ct` | no | the command is named by the compilation engine document and is **not** in the CLI documents (gap) |
 | self-compile benchmark with the baseline gate | no | |
@@ -519,3 +519,12 @@ Inherited: `R6-VVM-04` (multi-module packaging), `R6-VVM-06` (signature chain), 
 # 16. Cross-Links
 
 [`2-tool-catalog-and-command-line-reference.md`](2-tool-catalog-and-command-line-reference.md) · [`4-assembler-linker-and-image-tools.md`](4-assembler-linker-and-image-tools.md) · [`5-build-system-and-vtramk-makefiles.md`](5-build-system-and-vtramk-makefiles.md) · [`10-cross-compilation-and-target-matrices.md`](10-cross-compilation-and-target-matrices.md) · [`12-bootstrap-and-reproducible-builds.md`](12-bootstrap-and-reproducible-builds.md) · [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md) · [`../vvm/5-execution-engine-interpreter-and-tiered-jit.md`](../vvm/5-execution-engine-interpreter-and-tiered-jit.md) · [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) · [`../../vetra/vetra-codebase-scaffolding.md`](../../vetra/vetra-codebase-scaffolding.md) · [`../../vetra/targets.md`](../../vetra/targets.md)
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+The pipeline gains an output after lowering: placement annotations and per-target lowered bodies (doc 30 Section 6, doc 32 Section 1); runtime recompilation is the async `COMPILE` command (doc 33 Section 4) and every device module is sealed (doc 33 Section 8).
+
+Set: [`30`](../vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

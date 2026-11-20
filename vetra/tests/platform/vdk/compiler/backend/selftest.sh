@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/backend/selftest.sh : proof that the backend layer can fail. Each mutant is a copy of the compiler parts
+# tests/platform/vdk/compiler/backend/selftest.sh : proof that the backend layer can fail. Each mutant is a copy of the compiler parts
 # with ONE deliberate defect (or a copy of the template table with one wrong byte); run.sh (QUICK=1) must then fail with the named
 # failure line, while the untouched parts must pass. Usage: sh selftest.sh        POSIX sh + coreutils + awk.
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -8,8 +8,8 @@ export LC_ALL=C
 t_init backend-selftest
 t_primitive || { t_fail setup "cannot build the primitive compiler"; t_summary; exit 1; }
 export PRIMITIVE
-SRC=$ROOT/bootstrap/src/compiler
-TABLE=$ROOT/bootstrap/spec/primitive_templates.table
+SRC=$ROOT/platform/vdk/compiler/parts
+TABLE=$ROOT/platform/vdk/compiler/spec/primitive_templates.table
 PARTS="state strings syscalls hashing messages diagnostics regions levels emitter templates template_extensions image codegen codegen_extensions runtime_stubs memory_templates memory_codegen constants"
 
 MEMONLY=
@@ -61,12 +61,12 @@ mutant memory_fat_slot memory_codegen.vtra 's/xm_rdx_slot(1, slot);/xm_rdx_slot(
 mutant memory_string_negate memory_codegen.vtra 's/    \$if (negate != 0) {/    $if (negate == 0) {/' '^FAIL backend/memory'
 mutant memory_param_slots memory_codegen.vtra 's/st_set(SL_CG_SLOTS, slot + 2);/st_set(SL_CG_SLOTS, slot + 1);/' '^FAIL backend/memory'
 MEMONLY=
-awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "load_word" { $3 = "488b01" } { print }' "$ROOT/bootstrap/spec/ladder_templates_b.table" > "$T_DIR/memory.bad"
+awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "load_word" { $3 = "488b01" } { print }' "$ROOT/platform/vdk/compiler/spec/ladder_templates_b.table" > "$T_DIR/memory.bad"
 BACKEND_MEMORY_TABLE=$T_DIR/memory.bad MEMORY_ONLY=1 QUICK=1 FAST=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
 if [ $? != 0 ] && grep -q '^FAIL backend/memory_row/load_word' "$T_DIR/m.out"; then t_pass wrong_memory_row; else t_fail wrong_memory_row "run.sh did not fail on a wrong memory table byte"; fi
 
 # a deliberately wrong ladder table: one wrong byte in one row must fail that row against GNU as
-awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "narrow_int8" { $3 = "480fbec1" } { print }' "$ROOT/bootstrap/spec/ladder_templates.table" > "$T_DIR/ladder.bad"
+awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "narrow_int8" { $3 = "480fbec1" } { print }' "$ROOT/platform/vdk/compiler/spec/ladder_templates.table" > "$T_DIR/ladder.bad"
 BACKEND_LADDER_TABLE=$T_DIR/ladder.bad QUICK=1 FAST=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
 if [ $? != 0 ] && grep -q '^FAIL backend/ladder_row/narrow_int8' "$T_DIR/m.out"; then t_pass wrong_ladder_row; else t_fail wrong_ladder_row "run.sh did not fail on a wrong ladder table byte"; fi
 

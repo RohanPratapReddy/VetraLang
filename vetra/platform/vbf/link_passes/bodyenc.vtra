@@ -1,0 +1,115 @@
+$lang: 1;
+# bodyenc.vtra : the body encoder, the inverse of vbf_body_decode (docs/platform/vbf/5): a decoded body in absolute value numbering (VbfBody) back to the FLOW bytes
+# (ULEB body_size, then blocks of instructions). Operand distances are recomputed from the value counter, edges are written with the argument flag on the first edge to a
+# block, so a body that was edited as arrays (inlined, remapped) is valid FLOW again. The decoder is vbf_body_decode of the functions part.
+#
+#   vbf_pb_encode(&VbfBody b, &[uint8] out, &uint64 n) -> int64       out[0 .. *n] = body_size and body; status 0, 1 when out is too small, 2 when a block is reached by no edge
+#   vbf_pb_remap(&VbfBody b, &[uint64] entmap, uint64 nent, &[uint64] tymap, uint64 nty) -> int64     entity (X) and type (t) operands through the maps; 1 when a map entry is VBF_NONE or out of range
+#   vbf_pb_calls(&VbfBody b, &[uint64] out, uint64 cap) -> uint64     every entity operand (call, faddr, gaddr) in code order, with repeats
+
+$import: ../pools;
+$import: ../operations;
+$import: ../functions;
+$import: ../container;
+
+$struct:VbfPeSt { Arr[uint64:1024] seen; Arr[uint64:1024] np; }
+$static: VbfPeSt vbf_pe_st;
+$buf[uint8:65536] vbf_pe_tmp;
+
+$fn:"vbf_pe_zz"(int64 v) -> uint64 { $if (v >= 0) { $ret (v as uint64) <&s 1; } $ret (((0 - v) as uint64) <&s 1) - 1; }
+
+$fn:"vbf_pb_encode"(&VbfBody b, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 bi <- 0; $var: uint64 ii <- 0; $var: uint64 ins <- 0; $var: uint64 op <- 0; $var: uint64 nv <- b.nparams; $var: uint64 k <- 0;
+    $var: uint64 at <- 0; $var: uint64 j <- 0; $var: uint64 e <- 0; $var: uint64 tgt <- 0; $var: uint64 cnt <- 0; $var: uint64 first <- 0; $var: str tpl <- "";
+    $var: int64 dd <- 0;
+    k <- 0;
+    $while (k < 1024) { vbf_pe_st.seen[k] <- 0; vbf_pe_st.np[k] <- 0; k += 1; }
+    $while (bi < b.nblocks) {
+        $if (bi > 0) {
+            $if (vbf_pe_st.seen[bi] == 0) { $ret 2; }
+            nv += vbf_pe_st.np[bi];
+        }
+        ii <- 0;
+        $while (ii < b.b_ni[bi] as uint64) {
+            ins <- (b.b_ins[bi] as uint64) + ii;
+            op <- b.i_op[ins] as uint64;
+            $if (p + 16 > 65536) { $ret 1; }
+            vbf_pe_tmp[p] <- op as uint8; p += 1;
+            tpl <- vbf_op_tpl(op);
+            k <- 0;
+            $while (k < tpl.len) {
+                at <- (b.i_arg[ins] as uint64) + k;
+                $if (p + 64 > 65536) { $ret 1; }
+                $if (tpl[k] == 'v') { p <- vbf_wr_uleb(vbf_pe_tmp[0:65536], p, nv - (b.a_x[at] as uint64)); }
+                $else $if (tpl[k] == 's') { p <- vbf_wr_sleb(vbf_pe_tmp[0:65536], p, b.a_x[at]); }
+                $else $if (tpl[k] == 'b' || tpl[k] == 'm') { vbf_pe_tmp[p] <- (b.a_x[at] as uint64) as uint8; p += 1; }
+                $else $if (tpl[k] == 'L') {
+                    cnt <- b.a_y[at] as uint64;
+                    p <- vbf_wr_uleb(vbf_pe_tmp[0:65536], p, cnt);
+                    j <- 0;
+                    $while (j < cnt) {
+                        $if (p + 16 > 65536) { $ret 1; }
+                        p <- vbf_wr_uleb(vbf_pe_tmp[0:65536], p, nv - (b.lpool[(b.a_x[at] as uint64) + j] as uint64));
+                        j += 1;
+                    }
+                }
+                $else $if (tpl[k] == 'E') {
+                    e <- b.a_x[at] as uint64;
+                    tgt <- b.e_dst[e] as uint64;
+                    dd <- (tgt as int64) - (bi as int64) - 1;
+                    cnt <- b.e_n[e] as uint64;
+                    first <- (vbf_pe_st.seen[tgt] == 0) as uint64;
+                    $if (first != 0) {
+                        $if (cnt > 0) { p <- vbf_wr_uleb(vbf_pe_tmp[0:65536], p, (vbf_pe_zz(dd) <&s 1) | 1); p <- vbf_wr_uleb(vbf_pe_tmp[0:65536], p, cnt); }
+                        $else { p <- vbf_wr_uleb(vbf_pe_tmp[0:65536], p, vbf_pe_zz(dd) <&s 1); }
+                        vbf_pe_st.seen[tgt] <- 1; vbf_pe_st.np[tgt] <- cnt;
+                    } $else { p <- vbf_wr_uleb(vbf_pe_tmp[0:65536], p, vbf_pe_zz(dd) <&s 1); }
+                    j <- 0;
+                    $while (j < cnt) {
+                        $if (p + 16 > 65536) { $ret 1; }
+                        p <- vbf_wr_uleb(vbf_pe_tmp[0:65536], p, nv - (b.eargs[(b.e_arg[e] as uint64) + j] as uint64));
+                        j += 1;
+                    }
+                }
+                $else { p <- vbf_wr_uleb(vbf_pe_tmp[0:65536], p, b.a_x[at] as uint64); }
+                k += 1;
+            }
+            $if (b.i_res[ins] != (VBF_NONE as uint32)) { nv += 1; }
+            ii += 1;
+        }
+        bi += 1;
+    }
+    $if (vbf_uleb_len(p) + p > out.len) { $ret 1; }
+    k <- vbf_wr_uleb(out, 0, p);
+    j <- 0;
+    $while (j < p) { out[k + j] <- vbf_pe_tmp[j]; j += 1; }
+    *n <- k + p;
+    $ret 0;
+}
+
+$fn:"vbf_pb_remap"(&VbfBody b, &[uint64] entmap, uint64 nent, &[uint64] tymap, uint64 nty) -> int64 {
+    $var: uint64 k <- 0; $var: uint64 x <- 0;
+    $while (k < b.nargs) {
+        $if (b.a_kind[k] == 'X') {
+            x <- b.a_x[k] as uint64;
+            $if (x >= nent || entmap[x] == VBF_NONE) { $ret 1; }
+            b.a_x[k] <- entmap[x] as int64;
+        }
+        $if (b.a_kind[k] == 't') {
+            x <- b.a_x[k] as uint64;
+            $if (x >= nty || tymap[x] == VBF_NONE) { $ret 1; }
+            b.a_x[k] <- tymap[x] as int64;
+        }
+        k += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vbf_pb_calls"(&VbfBody b, &[uint64] out, uint64 cap) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 m <- 0;
+    $while (i < b.nargs) {
+        $if (b.a_kind[i] == 'X' && m < cap) { out[m] <- b.a_x[i] as uint64; m += 1; }
+        i += 1;
+    }
+    $ret m;
+}

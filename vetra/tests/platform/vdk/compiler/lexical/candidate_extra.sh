@@ -10,8 +10,8 @@
 # Environment: CANDIDATE (required, built by candidate_build.sh), PRIMITIVE_DEBUG (default: built on demand), FUZZ_COUNT (default 300),
 # FUZZ_SEED (default 1), TMPDIR. Output: one line per failure, a last line "candidate_extra: N passed, M failed".
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
-FUZZ=$ROOT/tests/primitive/fuzz
+ROOT=$(cd "$HERE/../../../../.." && pwd)
+FUZZ=$ROOT/tests/platform/vdk/seed/fuzz
 export LC_ALL=C
 base_tmp=${TMPDIR:-/tmp}
 T=$(mktemp -d "$base_tmp/lexextra.XXXXXX") || exit 99
@@ -19,7 +19,7 @@ trap 'rm -rf "$T"' EXIT
 trap 'exit 130' INT TERM
 [ -x "${CANDIDATE:-}" ] || { echo "FAIL candidate_extra: CANDIDATE is not an executable"; exit 99; }
 PD=${PRIMITIVE_DEBUG:-}
-if [ -z "$PD" ]; then PD=$(sh "$ROOT/bootstrap/primitive/build.sh" debug "$T/build") || { echo "FAIL build of the debug primitive compiler"; exit 99; }; fi
+if [ -z "$PD" ]; then PD=$(sh "$ROOT/platform/vdk/seed/build.sh" debug "$T/build") || { echo "FAIL build of the debug primitive compiler"; exit 99; }; fi
 pass=0; fail=0
 bad() { echo "FAIL $*"; fail=$((fail + 1)); }
 good() { pass=$((pass + 1)); }

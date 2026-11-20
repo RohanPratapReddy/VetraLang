@@ -1,0 +1,30 @@
+$lang: 1;
+# kernels.vtra : Metal Shading Language text of the GPU (apple_agx_metal) and the ANE package descriptor text (apple_ane).
+#   as_msl_elementwise(&Emit e, str name, uint64 vop) -> 0 or E9982      (fadd fsub fmul fdiv on f32; the metallib is built from this text by the platform toolchain)
+#   as_ane_package(&Emit e, str name, uint64 vop, uint64 n) -> 0 or E9982     graph package descriptor: fixed op set, fp16 first
+$import: $be::targets;
+$import: $be::select;
+
+$fn:"as_op_char"(uint64 vop) -> str {
+    $switch (vop) { $case 0x68: { $ret "+"; } $case 0x69: { $ret "-"; } $case 0x6a: { $ret "*"; } $case 0x6b: { $ret "/"; } else: { $ret ""; } }
+    $ret "";
+}
+$fn:"as_op_word"(uint64 vop) -> str {
+    $switch (vop) { $case 0x68: { $ret "add"; } $case 0x69: { $ret "sub"; } $case 0x6a: { $ret "mul"; } $case 0x6b: { $ret "div"; } else: { $ret ""; } }
+    $ret "";
+}
+
+$fn:"as_msl_elementwise"(&Emit e, str name, uint64 vop) -> int64 {
+    $if (as_op_char(vop).len == 0) { $ret ERR_BE_UNSUPPORTED_OP; }
+    em_str(e, "#include <metal_stdlib>\nusing namespace metal;\n\nkernel void "); em_str(e, name);
+    em_str(e, "(device const float* a [[buffer(0)]],\n                  device const float* b [[buffer(1)]],\n                  device float* out [[buffer(2)]],\n                  constant uint& n [[buffer(3)]],\n                  uint i [[thread_position_in_grid]])\n{\n    if (i < n) {\n        out[i] = a[i] ");
+    em_str(e, as_op_char(vop)); em_str(e, " b[i];\n    }\n}\n");
+    $ret e.err;
+}
+
+$fn:"as_ane_package"(&Emit e, str name, uint64 vop, uint64 n) -> int64 {
+    $if (as_op_word(vop).len == 0) { $ret ERR_BE_UNSUPPORTED_OP; }
+    em_str(e, "ane_package version 1\ngraph "); em_str(e, name); em_str(e, "\ninput a fp16 ["); em_dec(e, n); em_str(e, "]\ninput b fp16 ["); em_dec(e, n);
+    em_str(e, "]\nop elementwise_"); em_str(e, as_op_word(vop)); em_str(e, " a b -> out\noutput out fp16 ["); em_dec(e, n); em_str(e, "]\n");
+    $ret e.err;
+}

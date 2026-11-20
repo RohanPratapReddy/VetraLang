@@ -1,6 +1,6 @@
-# tests/interpreter/differential : the machine against the primitive compiler
+# tests/platform/vvm/interpreter/differential : the machine against the primitive compiler
 
-`sh tests/interpreter/run.sh differential` (`QUICK=1`: every fifth program of each corpus; `DIFF_ONLY="end_to_end disasm codegen arith selfhost parity"` selects sections; `DIFF_VM_TIMEOUT`, `DIFF_NATIVE_TIMEOUT` seconds).
+`sh tests/platform/vvm/interpreter/run.sh differential` (`QUICK=1`: every fifth program of each corpus; `DIFF_ONLY="end_to_end disasm codegen arith selfhost parity"` selects sections; `DIFF_VM_TIMEOUT`, `DIFF_NATIVE_TIMEOUT` seconds).
 
 Run corpora (the oracle is the program compiled by the primitive compiler and run natively): `primitive/end_to_end` (with `.args`, `.in`, `.dat` honoured), `primitive/disasm`, `primitive/codegen`, the generated `primitive/arith` programs (here also compared with the awk oracle `.exp`), and the `primitive/selfhost` workloads on every input. Each program runs natively as `./prog` and on the machine as `vmtool exec --argv0 ./prog src`, each in its own fresh directory; stdout, stderr, the exit status and the files left in the directory must be identical.
 

@@ -11,7 +11,7 @@
 MODE=dry
 case "${1:-}" in --apply) MODE=apply; shift;; --check) MODE=check; shift;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
-V=${1:-$(cd "$HERE/../.." && pwd)}
+V=${1:-$(cd "$HERE/../../.." && pwd)}
 cd "$V" || exit 2
 LIST=$(mktemp "${TMPDIR:-/tmp}/f2pk.XXXXXX") || exit 2
 IMPS=$(mktemp "${TMPDIR:-/tmp}/f2pk.XXXXXX") || exit 2

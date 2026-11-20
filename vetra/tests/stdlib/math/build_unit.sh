@@ -9,7 +9,7 @@ VETRA=$(cd "$HERE/../../.." && pwd)
 SR=$VETRA/tests/stdlib/support_runtime
 BTC=$(sh "$SR/toolchain.sh") || { echo "build_unit: no compiler" >&2; exit 1; }
 CORE=${VT_CORE_ROOT:-$VETRA/std/core}
-ROOTS="--root sm=${VT_MATH_ROOT:-$VETRA/std/math} --root sc=$CORE --root stdlib=$CORE --root tk=$VETRA/tests/stdlib/support_text --root sup=$SR --root bt=$VETRA/bootstrap/lib --arena-mb ${VT_ARENA_MB:-56}"
+ROOTS="--root sm=${VT_MATH_ROOT:-$VETRA/std/math} --root sc=$CORE --root stdlib=$CORE --root tk=$VETRA/tests/stdlib/support_text --root sup=$SR --root bt=$VETRA/platform/vdk/lib --arena-mb ${VT_ARENA_MB:-56}"
 LV=$(sed -n '1,3s/^\$lang:[ 	]*\([0-9]*\);.*/\1/p' "$1" | head -n 1)
 if [ "${LV:-1}" = 6 ]; then
     T=${1%.vtra}.floatroot.vtra

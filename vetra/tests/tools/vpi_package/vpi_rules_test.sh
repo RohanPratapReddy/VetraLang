@@ -4,12 +4,12 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"
 t_init vpi_package
 VETRA=$(cd "$HERE/../../.." && pwd)
-LN=$VETRA/bootstrap/tools/lint_names.sh
+LN=$VETRA/platform/vdk/tools/lint_names.sh
 CL=$VETRA/tests/tools/check_layout.sh
 SC=$T_DIR/scaffolding.md
 printf '# 1. A\n\n# 2. DIRECTORY ARCHITECTURE\n\n```text\nvetra/\n```\n\n# 3. MATRIX\n' > "$SC"
 : > "$T_DIR/noallow"
-fresh() { R=$T_DIR/tree.$1; rm -rf "$R"; mkdir -p "$R/std/m/src" "$R/bootstrap/src/compiler"; }
+fresh() { R=$T_DIR/tree.$1; rm -rf "$R"; mkdir -p "$R/std/m/src" "$R/platform/vdk/compiler/parts"; }
 mkf() { mkdir -p "$(dirname "$R/$1")"; printf '%s\n' "$2" > "$R/$1"; }
 lint() { t_exec sh "$LN" --root "$R" --allow "$T_DIR/noallow" --names-only "$@"; }
 lay() { t_exec sh "$CL" -r "$R" -s "$SC" "$@"; }

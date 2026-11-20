@@ -1,0 +1,111 @@
+$lang: 1;
+# pools.vtra : CPU worker pool model and GPU queue model (doc 32 section 3, doc 33 section 2).
+#   CpuPool: one deque per worker (ring of `cap` slots in a caller buffer), NUMA node = worker // per_node
+#     pool_init(&CpuPool p, &[uint64] buf, &[uint64] top, &[uint64] bot, workers, cap, per_node), pool_len(&CpuPool p, w)
+#     pool_push(&CpuPool p, w, task) -> int64 (E9912 when the deque is full), pool_pop(&CpuPool p, w, &uint64 task) -> bool  (owner end, LIFO)
+#     pool_victim(&CpuPool p, thief) -> uint64    NUMA near victims first, longest deque, lowest index on a tie, POOL_NONE when nothing to steal
+#     pool_steal(&CpuPool p, thief, &uint64 first) -> uint64   steal half (at least one) from the top of the victim into the thief, returns the count
+#     pool_spawn_grid(&CpuPool p, tasks, first_task) -> int64   distribute a grid of tasks round robin over the workers
+#   GpuQueues: compute streams, copy queues and the compile queue of one device
+#     gq_init(&GpuQueues q, streams, copy_queues, max_inflight), gq_pick_stream(&GpuQueues q) -> uint64 (least loaded, lowest index), gq_push_compute(&GpuQueues q, stream) -> int64 (E9912 at capacity max_inflight * 4)
+#     gq_push_copy(&GpuQueues q, k) -> int64 (E9912 at 256), gq_pop_compute(&GpuQueues q, stream), gq_pop_copy(&GpuQueues q, k), gq_total(&GpuQueues q)
+#     gq_grid_blocks(units, occupancy, elems, block_threads) -> blocks   grid sized to fill units * occupancy, never above the work
+$import: $vvm::routing::ids;
+
+$const: uint64 POOL_NONE <- 0xFFFFFFFF;
+$const: uint64 GQ_MAX <- 8;
+
+$struct:CpuPool { &[uint64] buf; &[uint64] top; &[uint64] bot; uint64 workers; uint64 cap; uint64 per_node; }
+
+$fn:"pool_init"(&CpuPool p, &[uint64] buf, &[uint64] top, &[uint64] bot, uint64 workers, uint64 cap, uint64 per_node) {
+    $var: uint64 i <- 0;
+    p.buf <- buf; p.top <- top; p.bot <- bot; p.workers <- workers; p.cap <- cap; p.per_node <- per_node;
+    $while (i < workers) { top[i] <- 0; bot[i] <- 0; i += 1; }
+    $ret;
+}
+$fn:"pool_len"(&CpuPool p, uint64 w) -> uint64 { $ret p.bot[w] - p.top[w]; }
+$fn:"pool_push"(&CpuPool p, uint64 w, uint64 task) -> int64 {
+    $if (pool_len(p, w) >= p.cap) { $ret UC_E_QUEUE_FULL; }
+    p.buf[w * p.cap + p.bot[w] % p.cap] <- task; p.bot[w] += 1;
+    $ret UC_OK;
+}
+$fn:"pool_pop"(&CpuPool p, uint64 w, &uint64 task) -> bool {
+    $if (pool_len(p, w) == 0) { $ret false; }
+    p.bot[w] -= 1; *task <- p.buf[w * p.cap + p.bot[w] % p.cap];
+    $ret true;
+}
+$fn:"pool_victim"(&CpuPool p, uint64 thief) -> uint64 {
+    $var: uint64 pass <- 0; $var: uint64 best <- POOL_NONE; $var: uint64 bestl <- 0; $var: uint64 i <- 0;
+    $while (pass < 2 && best == POOL_NONE) {
+        i <- 0;
+        $while (i < p.workers) {
+            $var: bool near <- i // p.per_node == thief // p.per_node;
+            $if (i != thief && near == (pass == 0) && pool_len(p, i) > bestl) { bestl <- pool_len(p, i); best <- i; }
+            i += 1;
+        }
+        pass += 1;
+    }
+    $ret best;
+}
+$fn:"pool_steal"(&CpuPool p, uint64 thief, &uint64 first) -> uint64 {
+    $var: uint64 v <- pool_victim(p, thief); $var: uint64 n <- 0; $var: uint64 moved <- 0; $var: uint64 t <- 0;
+    $if (v == POOL_NONE) { $ret 0; }
+    n <- pool_len(p, v) // 2;
+    $if (n == 0) { n <- 1; }
+    $while (moved < n && pool_len(p, thief) < p.cap) {
+        t <- p.buf[v * p.cap + p.top[v] % p.cap]; p.top[v] += 1;
+        $if (moved == 0) { *first <- t; }
+        pool_push(p, thief, t);
+        moved += 1;
+    }
+    $ret moved;
+}
+$fn:"pool_spawn_grid"(&CpuPool p, uint64 tasks, uint64 first_task) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < tasks) {
+        $if (pool_push(p, i % p.workers, first_task + i) != UC_OK) { $ret UC_E_QUEUE_FULL; }
+        i += 1;
+    }
+    $ret UC_OK;
+}
+
+$struct:GpuQueues { uint64 streams; uint64 copies; uint64 max_inflight; uint64 c0; uint64 c1; uint64 c2; uint64 c3; uint64 c4; uint64 c5; uint64 c6; uint64 c7; uint64 k0; uint64 k1; }
+
+$fn:"gq_init"(&GpuQueues q, uint64 streams, uint64 copies, uint64 max_inflight) {
+    q.streams <- streams; q.copies <- copies; q.max_inflight <- max_inflight;
+    q.c0 <- 0; q.c1 <- 0; q.c2 <- 0; q.c3 <- 0; q.c4 <- 0; q.c5 <- 0; q.c6 <- 0; q.c7 <- 0; q.k0 <- 0; q.k1 <- 0;
+    $ret;
+}
+$fn:"gq_depth"(&GpuQueues q, uint64 s) -> uint64 {
+    $switch (s) { $case 0: { $ret q.c0; } $case 1: { $ret q.c1; } $case 2: { $ret q.c2; } $case 3: { $ret q.c3; } $case 4: { $ret q.c4; } $case 5: { $ret q.c5; } $case 6: { $ret q.c6; } else: { $ret q.c7; } }
+    $ret 0;
+}
+$fn:"gq_set_depth"(&GpuQueues q, uint64 s, uint64 v) {
+    $switch (s) { $case 0: { q.c0 <- v; } $case 1: { q.c1 <- v; } $case 2: { q.c2 <- v; } $case 3: { q.c3 <- v; } $case 4: { q.c4 <- v; } $case 5: { q.c5 <- v; } $case 6: { q.c6 <- v; } else: { q.c7 <- v; } }
+    $ret;
+}
+$fn:"gq_pick_stream"(&GpuQueues q) -> uint64 {
+    $var: uint64 i <- 1; $var: uint64 best <- 0;
+    $while (i < q.streams) { $if (gq_depth(q, i) < gq_depth(q, best)) { best <- i; } i += 1; }
+    $ret best;
+}
+$fn:"gq_push_compute"(&GpuQueues q, uint64 s) -> int64 {
+    $if (gq_depth(q, s) >= q.max_inflight * 4) { $ret UC_E_QUEUE_FULL; }
+    gq_set_depth(q, s, gq_depth(q, s) + 1);
+    $ret UC_OK;
+}
+$fn:"gq_pop_compute"(&GpuQueues q, uint64 s) { $if (gq_depth(q, s) > 0) { gq_set_depth(q, s, gq_depth(q, s) - 1); } $ret; }
+$fn:"gq_push_copy"(&GpuQueues q, uint64 k) -> int64 {
+    $if (k == 0) { $if (q.k0 >= 256) { $ret UC_E_QUEUE_FULL; } q.k0 += 1; $ret UC_OK; }
+    $if (q.k1 >= 256) { $ret UC_E_QUEUE_FULL; }
+    q.k1 += 1;
+    $ret UC_OK;
+}
+$fn:"gq_pop_copy"(&GpuQueues q, uint64 k) { $if (k == 0 && q.k0 > 0) { q.k0 -= 1; } $if (k != 0 && q.k1 > 0) { q.k1 -= 1; } $ret; }
+$fn:"gq_total"(&GpuQueues q) -> uint64 { $ret q.c0 + q.c1 + q.c2 + q.c3 + q.c4 + q.c5 + q.c6 + q.c7; }
+$fn:"gq_grid_blocks"(uint64 units, uint64 occupancy, uint64 elems, uint64 block_threads) -> uint64 {
+    $var: uint64 need <- (elems + block_threads - 1) // block_threads;
+    $var: uint64 fill <- units * occupancy;
+    $if (need < fill) { $ret need; }
+    $ret need;
+}

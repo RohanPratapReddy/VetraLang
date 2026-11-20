@@ -2,7 +2,7 @@
 # mutation_check.sh : prove the suite detects a wrong expectation. Copies the suite to a temp folder, corrupts the first line of one expect file, and asserts vtest.sh then fails on that case; the untouched copy must pass.
 # Needs BOOT_COMPILER (as run.sh). Usage: sh mutation_check.sh [case]   (default: first case)
 HERE=$(cd "$(dirname "$0")" && pwd)
-VETRA=$(cd "$HERE/../../.." && pwd)
+VETRA=$(cd "$HERE/../../../.." && pwd)
 export LC_ALL=C
 CASE=${1:-$(ls "$HERE" | sed -n 's/\.expect$//p' | sed -n '1p')}
 T=$(mktemp -d "${TMPDIR:-/tmp}/mutchk.XXXXXX") || exit 99

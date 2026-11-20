@@ -1,4 +1,4 @@
-# tests/primitive/fuzz : seeded, reproducible fuzzing 
+# tests/platform/vdk/seed/fuzz : seeded, reproducible fuzzing 
 
 `FUZZ_ITER=<n> FUZZ_SEED=<s> sh run.sh` (defaults 300 / 1; the full campaign is `FUZZ_ITER=20000`). Iteration `i` of seed `s`
 uses PRNG seed `s*1000003+i`, so any failure is reproducible with the same two variables (the label contains both).

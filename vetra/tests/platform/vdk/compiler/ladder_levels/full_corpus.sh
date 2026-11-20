@@ -1,6 +1,6 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_levels/full_corpus.sh : the level-0 guarantee over the whole primitive corpus (FORMAT.md section 5, rules 1 and 2).
-# Every .vtra program under tests/primitive is compiled by the primitive compiler (PRIMITIVE) and by the candidate without a level option, with
+# tests/platform/vdk/compiler/ladder_levels/full_corpus.sh : the level-0 guarantee over the whole primitive corpus (FORMAT.md section 5, rules 1 and 2).
+# Every .vtra program under tests/platform/vdk/seed is compiled by the primitive compiler (PRIMITIVE) and by the candidate without a level option, with
 # --lang 0 and with --lang 1 (the options of the program's .flags file are added to every run):
 #   accepted programs      the four binaries are byte identical;
 #   rejected programs      the candidate's diagnostic and exit status without a level and with --lang 0 are identical, and with --lang 1 they are
@@ -10,8 +10,8 @@
 # Usage: sh full_corpus.sh [layer ...]     Environment: CANDIDATE, PRIMITIVE (as run.sh), QUICK=1 (every eighth program), TMPDIR.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
@@ -19,7 +19,7 @@ t_init level_zero_full
 REF=$PRIMITIVE
 [ -x "$REF" ] || { echo "FAIL level_zero_full: no executable reference compiler: $REF"; exit 99; }
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi

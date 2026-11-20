@@ -414,7 +414,7 @@ The complete numeric registry (master bands, owners, per-library blocks, the `@e
 - **`E9500`–`E9599`**: Accelerator target gates (`E9501` `NEFF` partition-allocation bounds check) plus the ML dispatch/preprocessing/cluster overflow enums (`DispError` `E9510..E9539`, `PreprocError` `E9540..E9569`, `ClusterManifoldError` `E9570..E9599`; `E9570..E9599` is the ratified ML overflow slice).
 - **`E9600`–`E9699`**: ML/DL runtime (`MlError` `E9600`–`E9619`: `E9600` `NotFittedError`, `E9601` `ConvergenceWarning`); block full (see Section 8.12).
 - **`E9700`–`E9899`**: Network, process, and security engines (`E9701` `ERR_PROC_TINY_PTR_OUT_OF_RANGE` / `ProcError::TinyPtrOutOfRange`).
-- **`E9900`–`E9999`**: Reserved. `E9999` is a range end only.
+- **`E9900`–`E9979`**: Unified compute and memory (Section 8.2). **`E9980`–`E9999`**: Reserved. `E9999` is a range end only.
 - **`E10000`–`E65535`**: Systems/backend/devtools/non-std (`E10000`–`E11999`), math & science (`E12000`–`E12999`), core std runtime (`E13000`–`E13999`) with its overflow band `E14000`–`E14999` (`E15000`–`E18999` reserved), user and third-party packages (`E20000`–`E59999`), documentation examples (`E60000`–`E60999`) — see Section 8.1.
 - **Extended code space `E<ns>-<num>`** (namespaces `1`–`4294967295`, a `u64 = (namespace:u32 << 32) | number:u32`): overflow of full classic bands, future standard libraries, non-standard libraries, user custom errors and registrar-assigned package namespaces — Sections 8.5.4–8.5.6. Every classic code `Exxxx` is exactly `E0_xxxx`.
 
@@ -982,7 +982,8 @@ The following table is normative; the compiler, the registrar, and the documenta
 | `E9500`–`E9599` | Accelerator target gates (`E9501` NEFF partition bounds) + ML dispatch / preprocessing / cluster-manifold overflow | targets, tensor-engine, std/ml-dl/* | `E9501` legacy; `DispError` `E9510..E9539`, `PreprocError` `E9540..E9569`, `ClusterManifoldError` `E9570..E9599`; **`E9570..E9599` is the ratified ML overflow slice** (ML runtime block `E9600`-`E9699` is exhausted) |
 | `E9600`–`E9699` | ML/DL runtime (`MlError` `E9600..E9619`; `E9600` NotFitted, `E9601` ConvergenceWarning) | std-ml-library and ml-dl docs | `TreeEnsembleError` `E9620..E9639`, `QuantError` `E9640..E9659`, `MlEvalError` `E9660..E9669`, `FlowchartLibError` `E9670..E9689`, `LinearNeighborsError` `E9690..E9699`; block full |
 | `E9700`–`E9899` | Network / process / security / distribution engines (`E9701` TinyPtrOutOfRange) | network-engine, process-and-hardware-control, security-and-cryptography | `ProcError` `E9710..E9739` (umbrella `ProcFailure`), `DistError` `E9740..E9769`, `NetEngineError` `E9800..E9849`, `SecurityEngineError` `E9860..E9879`, `TranslateError` `E9880..E9899` |
-| `E9900`–`E9999` | reserved | - | `E9999` is a range end only |
+| `E9900`–`E9979` | Unified compute and memory: backend targets, scheduling, residency, command routing, device and kernel security | std-backends, platform/vvm unified compute and memory | band registered here (the addendum at the end of this document lists the owner document) |
+| `E9980`–`E9999` | reserved | - | `E9999` is a range end only |
 | `E10000`–`E11999` | Systems, backend, devtools, non-std (`ProcessError` `E10101..E10130`, kernel, bus, daemon, backend, devtools, virt, SIMD, profiler, graphics, ...) | std/systems, std/backend, std/devtools, non-std/* | `E10101`–`E10999` allocated in 20/30-code slots; `ProfilerError` `E11000..E11005`, `GraphicsError` `E11040..E11059` |
 | `E12000`–`E12599` | Math, numerics, linear algebra, signals, science | std/math/*, std/science/* | former `R####` math band, now `E`-prefixed (Section 8.8); `E12000`–`E12559` allocated, `E12560`–`E12599` free |
 | `E12600`–`E12979` | **Reserved** for math/science tree containers (`$std::tree::*` rule trees of `docs/adv-math-calc`) | owner of `docs/adv-math-calc` (locked folder) | reserved only: no enum rows here until that owner claims 20-code slots |
@@ -1637,6 +1638,7 @@ Owner decision R3: enums that are **not errors but classifications** — protoco
 6. **Machine consumption**: `vetrac print diagnostic-codes --format=json` dumps the whole registry (`code`, `symbol`, `band`, `owner`, `default_level`, `status`, `since`); IDEs, SARIF consumers, and CI baselines use it. A baseline file (`vetra lint --baseline lint-baseline.json`) records accepted diagnostics by `(code, file, normalized-span-hash)` so legacy code can adopt `deny` incrementally (clang-tidy `--warnings-as-errors` + suppression-file, rustc `--cap-lints` + per-crate allow parity).
 7. **Collision rule across prefixes** (Section 8.9): `ERR_<PFX>_NNN` ordinal ids are unique per prefix and defined in exactly one document; numeric `E####` codes are unique globally. A third-party package's band (compact `E20000..E59999` or extended `E<ns>-`, `ns >= 4`) is granted by the registrar; the manifest key that carries it is `error_band` (`$error_band`) in `registrar.pkg.yml` ([`modules-and-package-manager.md`](modules-and-package-manager.md) Section 1.2.7) and `vetra pkg publish` rejects a package whose enums use codes outside its granted band (`E1105`, `ERR_PKG_022`). Uniqueness is over the `u64` value, so `E20100` and `E0-20100` are one code.
 8. **Test obligations** for any change to this registry: (a) band arithmetic test (every `@error_band` in `docs/` parses in classic and `E<ns>-<num>` spelling, `lo <= hi` as `u64`, same namespace at both ends, no overlap except documented shared bands, `overflow:` bands equal the mirror of Section 8.5.6, exempt enums of Section 8.13 carry no band); (b) `error_id == "E" + zero-padded(code)` for every struct-style legacy error; (c) golden `explain` text exists for each code; (d) the table of Section 8.12 equals the set of `@error_band` declarations found by the validator.
+9. **The binary registry** (Section 8.16): `platform/vre/registry/err.vrg` is the source of truth for Vetra tools; it is regenerated from the source tree by `tools/build_registry.sh` and checked by `tools/error_registry_check.sh` (part of `lint_names.sh` and `check_layout.sh`). A new module registers a band before it uses numbers (procedure and format: [`10-error-registry-vrg-format.md`](../platform/vre/10-error-registry-vrg-format.md)).
 
 ## 8.15 `CliToolError` Allocation Table (`E9230`–`E9269` + overflow)
 
@@ -1715,3 +1717,261 @@ The table is the **single** numbering of these tags; the three CLI documents now
 
 
 - **Addendum (catalog errors, add-only)**: `E12600`..`E12979` slots for 23 continuous + 36 discrete tree containers and the 3 catalog host modules stay unassigned: per-container numbers PENDING. Catalog engine drafts use `E16001`..`E16008` (outside MATHSCI; re-home PENDING).
+
+
+## 8.16 Generated Registry Table (`err.vrg`)
+
+The binary `platform/vre/registry/err.vrg` is the source of truth of this registry for Vetra tools (format and procedures: [`10-error-registry-vrg-format.md`](../platform/vre/10-error-registry-vrg-format.md)). A code is 64 bits: the top 32 bits are the namespace and the bottom 32 bits are the local number. Namespace `0` is the classic space of Section 8.2 (`E8380` is namespace `0`, local `8380`); a namespace from `1` upward is the id of the module that owns the code, in the module table of the file (modules in sorted path order). In the file this module-id rule replaces the extended namespace table of Section 8.2.1 for every code that exists as a constant in the source tree. The tables below are generated from the file by `registry_tool doctable` and refreshed by `tools/build_registry.sh -w`; `tools/error_registry_check.sh` fails when they are out of date. Do not edit them by hand.
+
+<!-- err.vrg table: begin -->
+| Band (namespace 0) | Domain | Rows | Status |
+| :-- | :-- | --: | :-- |
+| `E1`-`E299` | Lexical scanning, literals, tokens | 50 | assigned |
+| `E300`-`E599` | Memory-safety parity (Rust-style): E0382 use-after-move, E0401 index bounds, E0502 aliasing-xor-mutability | 0 | assigned |
+| `E600`-`E800` | Syntax / declaration / parse (E0800 reserved) | 0 | assigned |
+| `E801`-`E810` | Dunder rules (E_DUNDER_, E_FORBIDDEN_) | 4 | assigned |
+| `E811`-`E815` | Lexical/bootstrap codes: E0811 legacy ret/yld/yield/$return:, E0812 unterminated /? ?/, E0813 unterminated t | 1 | assigned |
+| `E816`-`E818` | Identifier lexical codes: E0816 non-ASCII identifier, E0817 identifier over 255 symbols, E0818 reserved iden | 0 | assigned |
+| `E819`-`E999` | - | 1 | reserved |
+| `E1000`-`E1999` | Type system: mismatches, widths, conversions | 4 | assigned |
+| `E2000`-`E2999` | Borrow checker, lifetimes, aliasing | 0 | assigned |
+| `E3000`-`E3799` | Concurrency, thread binding, pipeline stalls | 0 | assigned |
+| `E3800`-`E3839` | Generics / templates compile-time diagnostics (GenericsError, ERR_GEN_) | 20 | assigned |
+| `E3840`-`E3999` | - | 1 | reserved |
+| `E4000`-`E4999` | $stmac state/transition rules | 0 | assigned |
+| `E5000`-`E5999` | Hardware arch, unsupported opcodes, memory-tier violations | 0 | assigned |
+| `E6000`-`E6499` | $std::dl / $ppl / WUBE diagnostics and deep-learning runtime enums | 143 | assigned |
+| `E6500`-`E6999` | - | 1 | reserved |
+| `E7000`-`E7099` | Crypto core (PyCA parity set E7001-E7011 + CryptoError, _Reasons) | 16 | assigned |
+| `E7100`-`E7199` | SSL/TLS, pyOpenSSL, X.509 extensions (E7101-E7115) | 51 | assigned |
+| `E7200`-`E7299` | HTTP, scraping, browser automation (E7201-E7220) | 40 | assigned |
+| `E7300`-`E7399` | Sockets, core net, net-automation, QUIC, DPDK enums | 50 | assigned |
+| `E7400`-`E7799` | Crypto libraries (PKI, cipher, hash/KDF, DH/ECC, PQ, ZK/MPC/FHE, math-RNG, ZK proof, MPC, FHE) | 229 | assigned |
+| `E7800`-`E7999` | - | 1 | reserved |
+| `E8000`-`E8099` | Relational DB / DB-API / ORM-NoSQL driver structs (E8001-E8022) + DB enums | 48 | assigned |
+| `E8100`-`E8199` | Graphs, trees, constraints, store formats (E8101-E8116 legacy set) + graph enums | 78 | assigned |
+| `E8200`-`E8299` | Interrupts, traps, hardware faults (E8201-E8218); E8230-E8239 reserved for async-plan names | 20 | assigned |
+| `E8300`-`E8399` | $vmem safety, ECC, checkpoint (E8301-E8317) + VmemErrc + VmemEngineError | 17 | assigned |
+| `E8400`-`E8499` | DataLoader / TensorData / sharding (E8401-E8408) + DataLoaderError | 3 | assigned |
+| `E8500`-`E8599` | ORM, NoSQL, dataframe, DB-engine enums (DB family overflow) | 77 | assigned |
+| `E8600`-`E8899` | File formats, serialization, archives, codecs, models, external stores | 194 | assigned |
+| `E8900`-`E8999` | - | 1 | reserved |
+| `E9000`-`E9199` | Tensor engine / vector / matrix / polynomial (E9001-E9007, E9101-E9109) + enums | 24 | assigned |
+| `E9200`-`E9299` | Compiler / driver / test toolchain engines (E9201) + enums | 68 | assigned |
+| `E9300`-`E9399` | Bootstrap targets & backend gates (E9301, E9302) | 6 | assigned |
+| `E9400`-`E9499` | Debug, execution and interpreter engine enums | 45 | assigned |
+| `E9500`-`E9599` | Accelerator target gates (E9501 NEFF partition bounds) + ML dispatch / preprocessing / cluster-manifold over | 35 | assigned |
+| `E9600`-`E9699` | ML/DL runtime (MlError E9600..E9619; E9600 NotFitted, E9601 ConvergenceWarning) | 25 | assigned |
+| `E9700`-`E9899` | Network / process / security / distribution engines (E9701 TinyPtrOutOfRange) | 107 | assigned |
+| `E9900`-`E9979` | Unified compute and memory: backend targets, scheduling, residency, command routing, device and kernel secur | 29 | assigned |
+| `E9980`-`E9999` | - | 1 | reserved |
+| `E10000`-`E11999` | Systems, backend, devtools, non-std (ProcessError E10101..E10130, kernel, bus, daemon, backend, devtools,  | 821 | assigned |
+| `E12000`-`E12599` | Math, numerics, linear algebra, signals, science | 33 | assigned |
+| `E12600`-`E12979` | - | 1 | reserved |
+| `E12980`-`E12999` | - | 1 | reserved |
+| `E13000`-`E13999` | Core std runtime: Errc (offset mode), channel/scan/cast/collection/iter/str/mem-op/exception/algo/sync/tim | 86 | assigned |
+| `E14000`-`E14999` | Core-std overflow (real band): std/core libraries beyond the exhausted E13000–E13999 block | 154 | assigned |
+| `E15000`-`E18999` | - | 1 | reserved |
+| `E19000`-`E19999` | - | 1 | reserved |
+| `E20000`-`E59999` | Compact (classic-spelling) package bands, allocated per package by the registrar (error_band key of regist | 0 | assigned |
+| `E60000`-`E60999` | Documentation examples & test fixtures (FileError, ConfigError, TransportError, StorageErrorKind, AuthErro | 0 | assigned |
+| `E61000`-`E65535` | - | 1 | reserved |
+
+| Namespace | Module | Rows | Rows in namespace 0 | Local numbers |
+| --: | :-- | --: | --: | :-- |
+| 1 | `cli/arg_parser` | 14 | 14 | 1-14 |
+| 2 | `engine_controls/dunder_evaluator` | 4 | 3 | 1-1000 |
+| 3 | `engine_controls/vmem_startup` | 6 | 0 | 1-6 |
+| 4 | `engine_controls/width_validator` | 4 | 3 | 1-807 |
+| 5 | `engines/agentic_chain_and_graph` | 6 | 6 | 14700-14799 |
+| 6 | `engines/backprop_wube` | 23 | 23 | 6001-6129 |
+| 7 | `engines/cache` | 7 | 0 | 14600-14699 |
+| 8 | `engines/database` | 17 | 17 | 8560-8576 |
+| 9 | `engines/distributed` | 31 | 31 | 9740-9770 |
+| 10 | `engines/dsa` | 5 | 0 | 14500-14599 |
+| 11 | `engines/flowchart_parser` | 36 | 20 | 9270-927000014 |
+| 12 | `engines/hw_control` | 18 | 18 | 9710-9739 |
+| 13 | `engines/memory_safety` | 17 | 17 | 8340-8379 |
+| 14 | `engines/modern_agent_orchestration` | 6 | 6 | 14705-14798 |
+| 15 | `engines/network` | 22 | 22 | 9800-9821 |
+| 16 | `engines/regex_parser` | 11 | 11 | 9290-9309 |
+| 17 | `engines/security` | 17 | 17 | 9860-9879 |
+| 18 | `engines/swarm_fabric_and_dcompute` | 1 | 0 | 15728897-15728897 |
+| 19 | `engines/system_design_mesh_and_nodes` | 1 | 0 | 15728898-15728898 |
+| 20 | `engines/tensor` | 24 | 24 | 9001-9059 |
+| 21 | `engines/testing_bench` | 17 | 17 | 9201-9219 |
+| 22 | `engines/vmem_succinct_store` | 6 | 6 | 14400-14499 |
+| 23 | `non_std/net/edge` | 20 | 20 | 10660-10679 |
+| 24 | `non_std/net/nat` | 20 | 20 | 10680-10699 |
+| 25 | `non_std/sys/cluster` | 20 | 20 | 10700-10719 |
+| 26 | `non_std/sys/ipc` | 20 | 20 | 10720-10739 |
+| 27 | `non_std/sys/mq_streaming` | 20 | 20 | 10740-10759 |
+| 28 | `non_std/sys/observability_security` | 20 | 20 | 10760-10779 |
+| 29 | `non_std/sys/proc_sandbox` | 20 | 20 | 10780-10799 |
+| 30 | `non_std/sys/storage_distrib` | 20 | 20 | 10800-10819 |
+| 31 | `non_std/virt/cgroup` | 20 | 20 | 10860-10879 |
+| 32 | `non_std/virt/container` | 20 | 20 | 10840-10859 |
+| 33 | `non_std/virt/enclave` | 20 | 20 | 10880-10899 |
+| 34 | `non_std/virt/hypervisor` | 20 | 20 | 10820-10839 |
+| 35 | `non_std/virt/memory` | 20 | 20 | 10900-10919 |
+| 36 | `non_std/virt/sandbox` | 20 | 20 | 10920-10939 |
+| 37 | `non_std/virt/virtio` | 20 | 20 | 10940-10959 |
+| 38 | `non_std/virt/wasm` | 20 | 20 | 10960-10979 |
+| 39 | `platform/dcvbf/errors` | 20 | 20 | 7680-7699 |
+| 40 | `platform/seal/design` | 20 | 20 | 7640-7659 |
+| 41 | `platform/vbf/stream` | 1 | 1 | 9467-9467 |
+| 42 | `platform/vc/errors` | 20 | 20 | 7660-7679 |
+| 43 | `platform/vdk/backends/formats` | 2 | 2 | 9906-9913 |
+| 44 | `platform/vdk/backends/targets` | 8 | 5 | 9900-9982 |
+| 45 | `platform/vdk/compilation` | 10 | 10 | 9220-9229 |
+| 46 | `platform/vdk/layout` | 22 | 21 | 1-9300 |
+| 47 | `platform/vdk/translational` | 19 | 19 | 9880-9899 |
+| 48 | `platform/vdk/typed` | 4 | 4 | 9301-9304 |
+| 49 | `platform/vre/hosting` | 2 | 0 | 1-2 |
+| 50 | `platform/vre/layout` | 34 | 20 | 1-34 |
+| 51 | `platform/vre/modules` | 7 | 7 | 64-70 |
+| 52 | `platform/vre/registry` | 24 | 0 | 1-24 |
+| 53 | `platform/vvm/debugger` | 20 | 20 | 9400-9439 |
+| 54 | `platform/vvm/executor` | 19 | 19 | 9440-9459 |
+| 55 | `platform/vvm/routing` | 29 | 22 | 9900-9928 |
+| 56 | `platform/vvm/traps` | 7 | 5 | 9230-9477 |
+| 57 | `std/backend/api` | 21 | 21 | 10410-10430 |
+| 58 | `std/backend/backend` | 31 | 30 | 10380-10410 |
+| 59 | `std/backend/desktop` | 21 | 21 | 10500-10520 |
+| 60 | `std/backend/fullstack` | 16 | 16 | 10480-10495 |
+| 61 | `std/backend/orm_auth` | 31 | 30 | 10430-10460 |
+| 62 | `std/backend/workers` | 21 | 19 | 10460-10480 |
+| 63 | `std/cache/cache` | 13 | 13 | 14600-14699 |
+| 64 | `std/core/algo` | 15 | 15 | 13380-13394 |
+| 65 | `std/core/builtins_ref` | 7 | 0 | 1-7 |
+| 66 | `std/core/byte_dtype` | 7 | 0 | 1-7 |
+| 67 | `std/core/complex` | 7 | 0 | 1-7 |
+| 68 | `std/core/compress` | 10 | 10 | 8860-8869 |
+| 69 | `std/core/concepts_traits` | 2 | 2 | 13377-13378 |
+| 70 | `std/core/concurrency` | 20 | 15 | 14400-14419 |
+| 71 | `std/core/debug` | 1 | 0 | 14599-14599 |
+| 72 | `std/core/decimal` | 7 | 0 | 1-7 |
+| 73 | `std/core/decorators` | 6 | 6 | 14060-14065 |
+| 74 | `std/core/encoding` | 14 | 14 | 14000-14013 |
+| 75 | `std/core/fraction` | 7 | 0 | 1-7 |
+| 76 | `std/core/fs` | 2 | 2 | 1002-1003 |
+| 77 | `std/core/fs_utils` | 6 | 0 | 1-6 |
+| 78 | `std/core/functional_dataclasses` | 19 | 19 | 14020-14038 |
+| 79 | `std/core/future_typing_annotations` | 10 | 10 | 14040-14049 |
+| 80 | `std/core/generics_templates` | 20 | 20 | 3800-3819 |
+| 81 | `std/core/heap_bisect` | 4 | 0 | 1-4 |
+| 82 | `std/core/hooks` | 16 | 16 | 14460-14475 |
+| 83 | `std/core/http_servers` | 36 | 0 | 7830-7865 |
+| 84 | `std/core/io` | 1 | 1 | 1001-1001 |
+| 85 | `std/core/iterators_algorithms` | 12 | 12 | 13300-13311 |
+| 86 | `std/core/legacy_net_clients` | 13 | 0 | 7910-7922 |
+| 87 | `std/core/mail_protocols` | 24 | 0 | 7870-7893 |
+| 88 | `std/core/mem` | 1 | 1 | 13972-13972 |
+| 89 | `std/core/operator_funcs` | 8 | 0 | 1-8 |
+| 90 | `std/core/os_services` | 6 | 0 | 1-6 |
+| 91 | `std/core/platform_info` | 5 | 0 | 1-5 |
+| 92 | `std/core/pretty_print` | 3 | 0 | 1-3 |
+| 93 | `std/core/regex` | 20 | 20 | 14200-14219 |
+| 94 | `std/core/routines` | 20 | 18 | 22-13997 |
+| 95 | `std/core/serialization_marshal` | 8 | 8 | 8821-8846 |
+| 96 | `std/core/stack` | 7 | 7 | 13260-13269 |
+| 97 | `std/core/stats_basic` | 8 | 0 | 1-8 |
+| 98 | `std/core/streams` | 10 | 10 | 14220-14229 |
+| 99 | `std/core/string_methods` | 1 | 1 | 13332-13332 |
+| 100 | `std/core/strings_format` | 12 | 11 | 13321-13332 |
+| 101 | `std/core/sys_runtime` | 13 | 0 | 1-13 |
+| 102 | `std/core/testing` | 2 | 0 | 9203-9211 |
+| 103 | `std/core/text_locale` | 9 | 0 | 1-9 |
+| 104 | `std/core/time` | 19 | 19 | 13920-13938 |
+| 105 | `std/core/unix_services` | 7 | 0 | 1-7 |
+| 106 | `std/core/url_tools` | 27 | 0 | 7800-7826 |
+| 107 | `std/core/uuid_ids` | 6 | 0 | 1-6 |
+| 108 | `std/crypto/core` | 16 | 16 | 7020-7035 |
+| 109 | `std/crypto/hash_kdf` | 20 | 20 | 7450-7469 |
+| 110 | `std/crypto/math_rng` | 20 | 20 | 7530-7549 |
+| 111 | `std/crypto/pq_protocols` | 21 | 21 | 7490-7510 |
+| 112 | `std/crypto/ssl_tls` | 51 | 51 | 7120-7170 |
+| 113 | `std/crypto/x509_pki` | 16 | 16 | 7400-7421 |
+| 114 | `std/crypto/zk_mpc_fhe` | 93 | 92 | 7510-7635 |
+| 115 | `std/db/core` | 28 | 28 | 8001-8047 |
+| 116 | `std/db/dataframe` | 20 | 20 | 8540-8559 |
+| 117 | `std/db/nosql` | 20 | 20 | 8520-8539 |
+| 118 | `std/db/orm` | 20 | 20 | 8500-8519 |
+| 119 | `std/db/sqlalchemy` | 20 | 20 | 8050-8069 |
+| 120 | `std/devtools/cli` | 20 | 20 | 10540-10559 |
+| 121 | `std/devtools/devtools` | 20 | 19 | 10520-10539 |
+| 122 | `std/devtools/firmware` | 20 | 20 | 10580-10599 |
+| 123 | `std/devtools/gui` | 20 | 20 | 10600-10619 |
+| 124 | `std/devtools/sysdev` | 20 | 20 | 10560-10579 |
+| 125 | `std/devtools/tui` | 15 | 15 | 10620-10634 |
+| 126 | `std/devtools/webui` | 20 | 20 | 10640-10659 |
+| 127 | `std/dsa/dsa` | 13 | 13 | 14500-14599 |
+| 128 | `std/file/archive_bundle` | 15 | 15 | 8740-8757 |
+| 129 | `std/file/csv_tsv` | 10 | 10 | 8620-8638 |
+| 130 | `std/file/excel` | 21 | 21 | 8760-8780 |
+| 131 | `std/file/external_store_formats` | 11 | 10 | 8890-8900 |
+| 132 | `std/file/json_jsonl` | 9 | 9 | 8600-8614 |
+| 133 | `std/file/media_formats` | 21 | 21 | 8800-8820 |
+| 134 | `std/file/parquet_arrow` | 21 | 21 | 8700-8720 |
+| 135 | `std/file/pdf_docx` | 21 | 19 | 8780-8800 |
+| 136 | `std/file/sqlite_hdf_five_binary` | 21 | 19 | 8720-8740 |
+| 137 | `std/file/text_markdown` | 4 | 4 | 8680-8691 |
+| 138 | `std/file/xml_html` | 7 | 7 | 8640-8656 |
+| 139 | `std/file/yaml_toml_ini` | 12 | 12 | 8660-8679 |
+| 140 | `std/graphics_flow/disp` | 31 | 31 | 9510-9540 |
+| 141 | `std/graphics_flow/graphics` | 20 | 20 | 11040-11059 |
+| 142 | `std/graphs/algorithms` | 29 | 29 | 8130-8158 |
+| 143 | `std/graphs/graph_tree` | 29 | 29 | 8102-8179 |
+| 144 | `std/graphs/trees_containers` | 21 | 20 | 8180-8199 |
+| 145 | `std/loom/errors` | 200 | 0 | 10700-10899 |
+| 146 | `std/loom/sysdgn` | 13 | 0 | 15728641-15728896 |
+| 147 | `std/math/advmath_common/gate` | 15 | 15 | 12000-12364 |
+| 148 | `std/ml_dl/airllm` | 19 | 19 | 6160-6199 |
+| 149 | `std/ml_dl/dataloader_tensordata` | 3 | 3 | 8410-8449 |
+| 150 | `std/ml_dl/dl_core` | 6 | 1 | 6001-6099 |
+| 151 | `std/ml_dl/dl_data_amp_distributions` | 3 | 3 | 6370-6399 |
+| 152 | `std/ml_dl/dl_distributed_compiler_deploy` | 3 | 3 | 6200-6239 |
+| 153 | `std/ml_dl/dl_domains_vision_text_audio` | 2 | 2 | 6240-6269 |
+| 154 | `std/ml_dl/dl_layers_functional` | 2 | 2 | 6270-6329 |
+| 155 | `std/ml_dl/dl_optimizers_schedules` | 2 | 2 | 6330-6369 |
+| 156 | `std/ml_dl/ml_core` | 4 | 4 | 9600-9619 |
+| 157 | `std/ml_dl/ml_eval_pipelines_datasets` | 3 | 3 | 9660-9669 |
+| 158 | `std/ml_dl/ml_linear_svm_neighbors` | 3 | 3 | 9690-9699 |
+| 159 | `std/ml_dl/ml_preprocessing_features` | 3 | 2 | 9540-9569 |
+| 160 | `std/ml_dl/ml_trees_ensembles` | 3 | 3 | 9620-9639 |
+| 161 | `std/ml_dl/ml_unsupervised_manifold` | 2 | 2 | 9570-9599 |
+| 162 | `std/ml_dl/model_format` | 8 | 8 | 8870-8889 |
+| 163 | `std/ml_dl/pipeline_utils` | 25 | 24 | 6130-6199 |
+| 164 | `std/ml_dl/quantization_compression` | 3 | 3 | 9640-9659 |
+| 165 | `std/ml_dl/training` | 64 | 64 | 6400-6499 |
+| 166 | `std/ml_dl/vllm` | 13 | 9 | 9660-9699 |
+| 167 | `std/net/automation` | 20 | 20 | 7330-7349 |
+| 168 | `std/net/browser_scraping` | 10 | 10 | 7260-7269 |
+| 169 | `std/net/http_client` | 31 | 30 | 7230-7259 |
+| 170 | `std/net/net` | 31 | 30 | 7300-7329 |
+| 171 | `std/science/electrical_powersystems` | 2 | 2 | 12440-12459 |
+| 172 | `std/science/electrodynamics` | 3 | 3 | 12460-12479 |
+| 173 | `std/science/mechanics` | 2 | 2 | 12480-12499 |
+| 174 | `std/science/optics` | 3 | 3 | 12500-12519 |
+| 175 | `std/science/quantum` | 2 | 2 | 12520-12539 |
+| 176 | `std/science/science` | 3 | 3 | 12420-12439 |
+| 177 | `std/science/science_float` | 2 | 1 | 12480-12481 |
+| 178 | `std/science/thermodynamics` | 2 | 2 | 12540-12559 |
+| 179 | `std/systems/bus` | 34 | 34 | 10280-10313 |
+| 180 | `std/systems/daemon` | 30 | 30 | 10330-10359 |
+| 181 | `std/systems/driver` | 30 | 30 | 10230-10259 |
+| 182 | `std/systems/engine` | 20 | 20 | 10360-10379 |
+| 183 | `std/systems/firmware` | 20 | 20 | 10260-10279 |
+| 184 | `std/systems/interrupts` | 20 | 20 | 8240-8259 |
+| 185 | `std/systems/kernel` | 30 | 30 | 10200-10229 |
+| 186 | `std/systems/process` | 30 | 30 | 10101-10130 |
+| 187 | `std/systems/simd` | 16 | 16 | 10980-10995 |
+<!-- err.vrg table: end -->
+
+---
+
+## ADDENDUM (add-only): `E9900`..`E9979` UNIFIED COMPUTE AND MEMORY (band registered in Section 8.2)
+
+| Band | Domain | Owner doc | Enum |
+| :--- | :--- | :--- | :--- |
+| `E9900`–`E9979` | Unified compute and memory: backend targets, scheduling, residency, command routing, device and kernel security | [`../platform/vvm/33-unified-compute-and-memory-command-routing.md`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) Section 10 | `UnifiedComputeError` `E9900..E9928` used, `E9929..E9979` free; `E9980`–`E9999` stays reserved. The earlier "Reserved `E9900`–`E9999`" lines above are narrowed accordingly once the owner confirms. |

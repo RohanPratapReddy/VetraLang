@@ -450,3 +450,10 @@ All module-level convenience functions in `complex_.py` wrap real/complex/tensor
 | **Polynomials & Tensor Utilities** | `polyval`, `polyder`, `polyint`, `nonzero`, `index_put`, `repeat_interleave`, `broadcast_to` |
 | **Classes** | `Complex`, `ComplexLinear` |
 
+
+
+---
+
+## Compressed `$vmem` Complex Arrays (add-only, 2026-11-20)
+
+A `cmplx-T` array is stored as the `soa_split` container (`layout_kind` complex): `re` and `im` are independent frames, each selected by the base dtype row; a real-only signal makes `im` a `zero` frame, a sparse imaginary part a `sparse_bitmask`; conjugation is a sign flip applied at decode; component widths in parametric containers stay fixed ([`../platform/vvm/17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md) Section 7.2, [`../platform/vvm/18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) Section 6).

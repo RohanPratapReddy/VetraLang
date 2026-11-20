@@ -13,7 +13,7 @@
 # Steps, in order:
 #   1. primitive compiler    built by primitive/build.sh (needs only GNU as and ld)
 #   2. gate programs         sha256sum, compare_files, verify_reproducibility, built by the primitive compiler only
-#   3. committed unit        tools/amalgam.sh --check: src/bootstrap_compiler.vtra equals the part files
+#   3. committed unit        tools/amalgam.sh --check: unit/compiler.vtra equals the part files
 #   4. first generation      the bootstrap compiler built by the primitive compiler
 #   5. second generation     the bootstrap compiler built by the first generation
 #   6. third generation      the bootstrap compiler built by the second generation
@@ -22,6 +22,7 @@
 # Exit status: 0 verified, 7 reproducibility mismatch (the generations differ), 2 usage error, 1 any other failure.
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+VDK=$(cd "$HERE/.." && pwd)
 LC_ALL=C
 export LC_ALL
 OUT=
@@ -58,11 +59,11 @@ step() { printf '\n== %s\n' "$*"; }
 die() { echo "build_chain: $*" >&2; exit 1; }
 
 step "primitive compiler (assembly source, built by primitive/build.sh)"
-PRIMITIVE=$(sh "$HERE/primitive/build.sh" release "$OUT/primitive") || die "the primitive compiler did not build"
+PRIMITIVE=$(sh "$VDK/seed/build.sh" release "$OUT/primitive") || die "the primitive compiler did not build"
 echo "built $PRIMITIVE"
 
 step "gate programs (sha256sum, compare_files, verify_reproducibility; built by the primitive compiler only)"
-sh "$HERE/gate/build_gate.sh" "$PRIMITIVE" "$OUT/gate" || die "the gate programs did not build"
+sh "$VDK/gate/build_gate.sh" "$PRIMITIVE" "$OUT/gate" || die "the gate programs did not build"
 SUM=$OUT/gate/sha256sum
 CMPF=$OUT/gate/compare_files
 VERIFY=$OUT/gate/verify_reproducibility
@@ -71,9 +72,9 @@ for g in "$SUM" "$CMPF" "$VERIFY"; do [ -x "$g" ] || die "gate program missing: 
 if [ -n "$VERIFY_ONLY" ]; then
     FIRST=$V_FIRST; SECOND=$V_SECOND; THIRD=$V_THIRD
 else
-    UNIT=$HERE/src/bootstrap_compiler.vtra
-    step "committed unit (src/bootstrap_compiler.vtra equals the part files)"
-    sh "$HERE/tools/amalgam.sh" --check || die "the committed unit is not current: run sh tools/amalgam.sh"
+    UNIT=$HERE/unit/compiler.vtra
+    step "committed unit (unit/compiler.vtra equals the part files)"
+    sh "$VDK/tools/amalgam.sh" --check || die "the committed unit is not current: run sh tools/amalgam.sh"
 
     FIRST=$OUT/first_generation
     SECOND=$OUT/second_generation

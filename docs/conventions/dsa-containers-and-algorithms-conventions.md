@@ -475,3 +475,10 @@ Vetra's `$std::dsa` covers **every algorithmic domain, paradigm, and STL `<algor
 * **IEEE-754 Total Order:** Sorting/indexing floating-point keys uses `totalOrder` (`-NaN < -inf < ... < -0.0 < +0.0 < ... < +inf < +NaN`); shortest-path/heap weight comparisons reject `NaN` at insertion time (`Err(ERR_DSA_NAN_WEIGHT)`).
 * **Cooperative Preemption (`$yield`):** Sequential `COMPUTE` algorithms whose complexity exceeds the thread quantum automatically insert compiler-generated `$yield` safepoints every `2^14` element steps (e.g., partition pivots, graph relaxations, DP table rows).
 
+
+
+---
+
+## Compressed `$vmem` Containers and Succinct Structures (add-only, 2026-11-20)
+
+`WaveletTree` is the `wavelet_matrix` frame (with rank directories and `select`), the FM index and compressed suffix array the `fm_index` frame, `$tree` the `louds` frame, `$graph` the `csr_delta` frame; maps and sets are key columns plus an uncompressed id index; heaps stay uncompressed ([`../platform/vvm/17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md) Section 6, [`../platform/vvm/18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) Sections 3, 4 and 7).

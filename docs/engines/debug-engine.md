@@ -11,7 +11,7 @@
 
 # 0. DEBUGGER OVER VBF AND DCVBF (ASYNC)
 
-**Decision (default).** The debugger works on `VBF` (code) and `DCVBF` (debug data), never on a syntax tree; module `vbf_debug` (engines/debug). Pipeline context: [`compilation-engine.md`](compilation-engine.md) section 0.1. Source positions, breakpoints and stepping are VBF anchors (function hash, instruction offset) resolved through the DCVBF line map, variable table and inline table; there is no syntax-tree node, tree position or tree breakpoint at run time. A tree view for tools is recovered from DCVBF on request (`RAST`).
+**Decision (default).** The debugger works on `VBF` (code) and `DCVBF` (debug data), never on a syntax tree; module `vbf_debug` (platform/vvm/debugger). Pipeline context: [`compilation-engine.md`](compilation-engine.md) section 0.1. Source positions, breakpoints and stepping are VBF anchors (function hash, instruction offset) resolved through the DCVBF line map, variable table and inline table; there is no syntax-tree node, tree position or tree breakpoint at run time. A tree view for tools is recovered from DCVBF on request (`RAST`).
 
 | Facility | Mechanism |
 | :--- | :--- |
@@ -1655,3 +1655,12 @@ Debugging a program built from a sealed container needs a **debug grant** unless
 [`execution-engine.md`](execution-engine.md) · [`interpreter-engine.md`](interpreter-engine.md) · [`memory-safety.md`](memory-safety.md) · [`compilation-engine.md`](compilation-engine.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md) · [`../cli/vetra-debug-execute-and-checkpoint-cli.md`](../cli/vetra-debug-execute-and-checkpoint-cli.md) · [`../std/devtools/std-devtools-library.md`](../std/devtools/std-devtools-library.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)
 
 See also: the in-source and programmatic face of this engine (`breakpoint()` hook, `show` expression printer, rich tracebacks with locals, `$@ Snoop` tracing, the in-process agent API, crash handler, replay scopes, secret redaction) is [`../std/core/std-debug-library.md`](../std/core/std-debug-library.md).
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Time-travel debugging of device work requires determinism mode `reproducible`; the append-only decision log of `__pipeline__`/`__vetragot__` is the replay input (doc 32 Section 11, doc 33 Section 9). Security faults `E9905`, `E9906`, `E9917` are delivered to the debug engine (doc 33 Section 5).
+
+Set: [`30`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

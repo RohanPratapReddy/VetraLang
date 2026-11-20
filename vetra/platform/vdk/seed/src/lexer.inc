@@ -16,7 +16,7 @@
 #     ST_data_base, ptr/len are the address / decoded length.  prim_lex_restore does NOT give string-pool
 #     bytes back (a re-scanned literal is simply appended again; tokens already handed out stay valid).
 #   * Lexical errors set ST_tok_line to the offending line first and then FAIL ERR_BOOT_001.
-#   * Rules decided here where master 15.1 is silent (also in tests/primitive/lex/FORMAT.md):
+#   * Rules decided here where master 15.1 is silent (also in tests/platform/vdk/seed/lex/FORMAT.md):
 #       - NUL bytes are rejected everywhere (also inside comments and strings).
 #       - Control bytes other than \t \n \r are rejected outside strings/comments; inside a string every
 #         byte except NUL, CR, LF, `"` and `\` is literal (bytes >= 0x80 are literal there).
@@ -1356,7 +1356,7 @@ prim_tok_name:
 # ---------------------------------------------------------------------------------------------------------------
 # prim_dump_tokens (debug builds, --dump-tokens)
 #   purpose : initialise the lexer (prim_lex_init) and print every token, one per line, to fd 1, then the final EOF
-#             line (format: tests/primitive/lex/FORMAT.md).  Lexical errors exit through prim_fatal as usual; the
+#             line (format: tests/platform/vdk/seed/lex/FORMAT.md).  Lexical errors exit through prim_fatal as usual; the
 #             diagnostic goes to stderr, the exit status is 1 and tokens still buffered are not written.
 #   outputs : none (returns after the EOF line).   clobbers: caller-saved registers.
 # ---------------------------------------------------------------------------------------------------------------
@@ -1433,7 +1433,7 @@ prim_dump_tokens:
 # =============================================================================================================
 # prim_st_lex : lexer known-answer tests (run by prim_selftest_main).  Returns EAX = number of failed tests.
 # The tests drive the lexer on in-memory sources (STATE src fields and a private 4 KiB data pool are set up by
-# .Lst_setup); failing inputs cannot be tested in-process (prim_fatal exits) and are covered by tests/primitive/lex.
+# .Lst_setup); failing inputs cannot be tested in-process (prim_fatal exits) and are covered by tests/platform/vdk/seed/lex.
 # =============================================================================================================
 .bss
 .balign 16

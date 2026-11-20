@@ -142,3 +142,10 @@ $cls: $str(*args, **kwargs) {
 | **Specialized Literals** | `"..."` (`str`), `r"..."` (raw), `'''...'''` (multiline), `f"..."` (compile-time checked `{expr}` interpolation), `b"..."` / `br"..."` (`bstr`: `&[uint8]` in `$rodata`), `c"..."` / `cr"..."` (`cstr`: `&CStr` in `$rodata`) |
 | **9 Typed Format Escapes** | Layout: `\n`, `\S` (explicit space), `\t`; Specifiers: `\d` (int), `\f` (float), `\c` (char), `\s` (str), `\u` (uint), `\j` (complex) |
 
+
+
+---
+
+## Compressed `$vmem` Strings (add-only, 2026-11-20)
+
+Storage forms of `str`, `str16`, `str32` in compressed `$vmem`: `rank_pack` (ranked alphabet, tight or aligned, scan capable), `token_rank` (word layer), `repair_grammar` (phrase layer, cold), `wavelet_matrix` and `fm_index` for large read-mostly strings, `vlz` for names and comments, entropy stages on cold levels ([`../platform/vvm/18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) Sections 6 and 8, [`../platform/vvm/20-compression-text-code-vlz-and-sealed-interplay.md`](../platform/vvm/20-compression-text-code-vlz-and-sealed-interplay.md)). The owner rules above (empty never allocates, no small-string optimisation, minimum capacity 16) describe the **owner object**, not the frame; `cstr` and `bstr` are borrowed views and are never selected for compression; pattern translation rejects units absent from the alphabet (a definite no match); window decode is binary safe with an explicit length.

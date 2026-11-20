@@ -1,6 +1,6 @@
 # vdk_pipeline: interfaces and conventions
 
-Facade `../pipeline.vtra`, parts in this folder. Import: `$import: $vdk::pipeline;` with `--root vdk=<vetra>/platform/vdk --root sc=<vetra>/std/core` (add `--root bt=<vetra>/bootstrap/lib` and `--root tk=<vetra>/tests/stdlib/support_text` for the test units). Every part also imports on its own. Language level 1 (the units compile at `$lang: 1`).
+Facade `../pipeline.vtra`, parts in this folder. Import: `$import: $vdk::pipeline;` with `--root vdk=<vetra>/platform/vdk --root sc=<vetra>/std/core` (add `--root bt=<vetra>/platform/vdk/lib` and `--root tk=<vetra>/tests/stdlib/support_text` for the test units). Every part also imports on its own. Language level 1 (the units compile at `$lang: 1`).
 
 ## Conventions of the concrete subset
 

@@ -1,0 +1,61 @@
+$lang: 1;
+# macho.vtra : Mach-O 64 bit executable writer for macOS and iOS rows and the Apple universal (fat) container.
+#   macho_cputype(id) -> 0x01000007 (x86-64) or 0x0100000c (ARM64) ; macho_page(id) -> 4096 or 16384
+#   macho_write(&Emit e, uint64 target_id, &[uint8] code, &[uint8] dev) -> 0 or an error
+#     load commands: __PAGEZERO, __TEXT with section __text, optional __VETRA with section __dev, LC_MAIN; the first page holds the headers, code starts at the second page.
+#     The ad-hoc code signature is added by the linker step (not written here); iOS images are ahead of time lowered.
+#   macho_universal(&Emit e, uint64 cpu_a, uint64 sub_a, &[uint8] slice_a, uint64 cpu_b, uint64 sub_b, &[uint8] slice_b)
+#     big endian fat_header magic 0xcafebabe, two fat_arch records, slices aligned to 2^14
+$import: $be::targets;
+
+$fn:"macho_cputype"(uint64 id) -> uint64 { $if (tg_isa(id) == ISA_CPU_X) { $ret 0x01000007; } $ret 0x0100000c; }
+$fn:"macho_page"(uint64 id) -> uint64 { $ret tg_page(id); }
+
+$fn:"macho_segment"(&Emit e, str name, uint64 vmaddr, uint64 vmsize, uint64 fileoff, uint64 filesize, uint64 prot, uint64 nsects) {
+    em_u32(e, 0x19); em_u32(e, 72 + nsects * 80); em_str(e, name); em_zero(e, 16 - name.len);
+    em_u64(e, vmaddr); em_u64(e, vmsize); em_u64(e, fileoff); em_u64(e, filesize); em_u32(e, prot); em_u32(e, prot); em_u32(e, nsects); em_u32(e, 0);
+    $ret;
+}
+$fn:"macho_section"(&Emit e, str sect, str seg, uint64 addr, uint64 size, uint64 off, uint64 align, uint64 flags) {
+    em_str(e, sect); em_zero(e, 16 - sect.len); em_str(e, seg); em_zero(e, 16 - seg.len);
+    em_u64(e, addr); em_u64(e, size); em_u32(e, off); em_u32(e, align); em_u32(e, 0); em_u32(e, 0); em_u32(e, flags); em_u32(e, 0); em_u32(e, 0); em_u32(e, 0);
+    $ret;
+}
+
+$fn:"macho_write"(&Emit e, uint64 id, &[uint8] code, &[uint8] dev) -> int64 {
+    $var: uint64 page <- macho_page(id);
+    $var: uint64 base <- 0x100000000;
+    $var: uint64 csize <- ((code.len + page - 1) // page) * page;
+    $var: uint64 dsize <- ((dev.len + page - 1) // page) * page;
+    $var: uint64 ncmds <- 3;
+    $var: uint64 cmdsize <- 72 + (72 + 80) + 24;
+    $if (tg_container(id) != CT_MACHO || !tg_is_cpu(id)) { $ret ERR_BE_UNSUPPORTED_OS; }
+    $if (code.len == 0) { $ret ERR_BE_BAD_OPERAND; }
+    $if (dev.len > 0) { ncmds <- 4; cmdsize <- cmdsize + 72 + 80; }
+    em_u32(e, 0xfeedfacf); em_u32(e, macho_cputype(id)); em_u32(e, 0); em_u32(e, 2); em_u32(e, ncmds); em_u32(e, cmdsize); em_u32(e, 0x00200001); em_u32(e, 0);
+    macho_segment(e, "__PAGEZERO", 0, base, 0, 0, 0, 0);
+    macho_segment(e, "__TEXT", base, page + csize, 0, page + csize, 5, 1);
+    macho_section(e, "__text", "__TEXT", base + page, code.len, page, 4, 0x80000400);
+    $if (dev.len > 0) {
+        macho_segment(e, "__VETRA", base + page + csize, dsize, page + csize, dsize, 1, 1);
+        macho_section(e, "__dev", "__VETRA", base + page + csize, dev.len, page + csize, 3, 0);
+    }
+    em_u32(e, 0x80000028); em_u32(e, 24); em_u64(e, page); em_u64(e, 0);
+    em_zero(e, page - e.len);
+    em_bytes(e, code, code.len); em_zero(e, csize - code.len);
+    $if (dev.len > 0) { em_bytes(e, dev, dev.len); em_zero(e, dsize - dev.len); }
+    $ret e.err;
+}
+
+$fn:"macho_universal"(&Emit e, uint64 cpu_a, uint64 sub_a, &[uint8] slice_a, uint64 cpu_b, uint64 sub_b, &[uint8] slice_b) -> int64 {
+    $var: uint64 off_a <- 16384;
+    $var: uint64 off_b <- ((16384 + slice_a.len + 16383) // 16384) * 16384;
+    $if (slice_a.len == 0 || slice_b.len == 0) { $ret ERR_BE_BAD_OPERAND; }
+    em_be32(e, 0xcafebabe); em_be32(e, 2);
+    em_be32(e, cpu_a); em_be32(e, sub_a); em_be32(e, off_a); em_be32(e, slice_a.len); em_be32(e, 14);
+    em_be32(e, cpu_b); em_be32(e, sub_b); em_be32(e, off_b); em_be32(e, slice_b.len); em_be32(e, 14);
+    em_zero(e, off_a - e.len);
+    em_bytes(e, slice_a, slice_a.len); em_zero(e, off_b - e.len);
+    em_bytes(e, slice_b, slice_b.len);
+    $ret e.err;
+}

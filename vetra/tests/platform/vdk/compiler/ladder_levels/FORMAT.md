@@ -1,6 +1,6 @@
 # ladder_levels: the conformance corpus of the language levels
 
-`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed bootstrap compiler unit built by the primitive compiler) over the cases below `cases/` and checks each against an expectation that does not come from the candidate. `selftest.sh` proves the harness can fail. The specification being tested is `bootstrap/spec/language_ladder.md` and `level_one_a_*.md`; the first rung covered is language level 1a. The suite is parameterized by the compiler binary, so later builds of the compiler (the second and third generation, and the later full compiler) run the same corpus unchanged. Skeleton status: the harness and its self-test exist; the case files are written by the category owners of `bootstrap/src/compiler/LADDER_INTERFACES.md` section 10.
+`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed bootstrap compiler unit built by the primitive compiler) over the cases below `cases/` and checks each against an expectation that does not come from the candidate. `selftest.sh` proves the harness can fail. The specification being tested is `platform/vdk/compiler/spec/language_ladder.md` and `level_one_a_*.md`; the first rung covered is language level 1a. The suite is parameterized by the compiler binary, so later builds of the compiler (the second and third generation, and the later full compiler) run the same corpus unchanged. Skeleton status: the harness and its self-test exist; the case files are written by the category owners of `platform/vdk/compiler/parts/LADDER_INTERFACES.md` section 10.
 
 ## 1. Layout and naming
 
@@ -31,13 +31,13 @@ A case `<name>` runs in the directory that holds it, with an empty environment. 
 | `<name>.tok` | `--dump-tokens` output expected on stdout (exit 0) |
 | `<name>.hex` | `--dump-code` output expected on stdout (exit 0) |
 | `<name>.twin` | a level-0 program; the primitive compiler's binary for it must be byte-identical to the candidate's binary for `<name>.vtra` |
-| `<name>.out` `<name>.rc` `<name>.err` `<name>.args` `<name>.in` | expected program stdout, exit status (default 0), stderr, arguments (one per line), stdin (as `tests/primitive/end_to_end/FORMAT.md`) |
+| `<name>.out` `<name>.rc` `<name>.err` `<name>.args` `<name>.in` | expected program stdout, exit status (default 0), stderr, arguments (one per line), stdin (as `tests/platform/vdk/seed/end_to_end/FORMAT.md`) |
 
 Without `.rej`, `.tok`, `.hex` the case is compiled (exit 0, empty stderr), compiled a second time (identical bytes: determinism), compared with the twin if present, and the program is run under `timeout 5` and `ulimit -v 1048576` against `.out`/`.rc`/`.err` (a case that has only a `.twin` is not run). Output: one line `FAIL ladder_levels/<category>/<name>: <detail>` per failure and a last line `ladder_levels: N passed, M failed, K skipped`; exit 0 only when nothing failed. `ENFORCE_MIN=1` additionally fails a category with fewer hand cases than its `min`; `QUICK=1` runs every fourth case.
 
 ## 3. Oracles (independent of the compiler under test)
 
-In order of preference: (1) closed-form computation by awk or shell with the exact 64-bit routines of `tests/primitive/arith/u_sixty_four.awk`, extended with width masks and sign extension for the sized types; (2) a level-0 twin written by a different person than the feature's implementer and compiled by the primitive compiler (`.twin` for byte identity; a twin source compared by program output for loops, switches and traps); (3) hand-computed constants, reviewed in pairs; (4) GNU `as` and `objdump` for byte templates (`byte_templates`: the text column of `bootstrap/spec/ladder_templates.table` assembled and compared with the candidate's `--dump-code` of a one-construct program). A deliberately wrong expectation must fail the harness (`selftest.sh`).
+In order of preference: (1) closed-form computation by awk or shell with the exact 64-bit routines of `tests/platform/vdk/seed/arith/u_sixty_four.awk`, extended with width masks and sign extension for the sized types; (2) a level-0 twin written by a different person than the feature's implementer and compiled by the primitive compiler (`.twin` for byte identity; a twin source compared by program output for loops, switches and traps); (3) hand-computed constants, reviewed in pairs; (4) GNU `as` and `objdump` for byte templates (`byte_templates`: the text column of `platform/vdk/compiler/spec/ladder_templates.table` assembled and compared with the candidate's `--dump-code` of a one-construct program). A deliberately wrong expectation must fail the harness (`selftest.sh`).
 
 | Category | Oracle |
 | :--- | :--- |
@@ -75,7 +75,7 @@ A generator is a POSIX sh and awk script `gen/<category>.sh` that writes the fil
 
 ## 8. Categories of language level 1b (typed memory)
 
-The category directories `cases/<category>/` with their `CATEGORY` files exist (`LADDER_INTERFACES_B.md` section 10). The case author of a category is never its implementer; the rotation is L to T to P to B to L. Oracles are as in section 3; the byte template oracle of `byte_templates_memory` is the text column of `bootstrap/spec/ladder_templates_b.table`.
+The category directories `cases/<category>/` with their `CATEGORY` files exist (`LADDER_INTERFACES_B.md` section 10). The case author of a category is never its implementer; the rotation is L to T to P to B to L. Oracles are as in section 3; the byte template oracle of `byte_templates_memory` is the text column of `platform/vdk/compiler/spec/ladder_templates_b.table`.
 
 | Category | Features | Implementer | Author | Minimum hand cases | Oracle |
 | :--- | :--- | :-: | :-: | :-: | :--- |
@@ -96,11 +96,11 @@ The category directories `cases/<category>/` with their `CATEGORY` files exist (
 
 Per feature at least: one positive case per documented behaviour, one rejected case per diagnostic of `level_one_b_diagnostics.md` that the feature can raise (exact tag, file, line, text), one boundary case (index at `N-1` and `N`, empty slice, length `0xFFFFFFFF` buffer view, 255 parameters with slices), one interaction case with each neighbouring feature, one hostile case (very long slice chains, deep array nesting), and one feature-off case (`--feat` without the feature expecting the level-0 message). The rules of sections 5 to 7 apply unchanged.
 
-Generators and twins of the categories `slices`, `bounds_checks` and `byte_templates_memory`: `gen/slices.sh` (with `gen/slices.awk`) and `gen/bounds_checks.sh` write the `generated_*` cases (programs, `.out`, `.rc`, `.err`) from awk models; `gen/byte_templates_memory.sh` assembles `NAME.hex` from the hand-written `NAME.asm` with GNU `as` (the stubs come from `../backend/stubs`); each supports `REGEN_CHECK=1`. A case with a level-0 twin `NAME.twin.vtra` gets its `.out` and `.rc` from `sh gen/twin_outputs.sh slices bounds_checks` (the twin is compiled by the primitive compiler and run; `REGEN_CHECK=1` verifies the committed files). The three buffer-view listings of `byte_templates_memory` carry the data address as raw bytes, computed by hand from the layout formulas of `bootstrap/spec/primitive_code_layout.md`.
+Generators and twins of the categories `slices`, `bounds_checks` and `byte_templates_memory`: `gen/slices.sh` (with `gen/slices.awk`) and `gen/bounds_checks.sh` write the `generated_*` cases (programs, `.out`, `.rc`, `.err`) from awk models; `gen/byte_templates_memory.sh` assembles `NAME.hex` from the hand-written `NAME.asm` with GNU `as` (the stubs come from `../backend/stubs`); each supports `REGEN_CHECK=1`. A case with a level-0 twin `NAME.twin.vtra` gets its `.out` and `.rc` from `sh gen/twin_outputs.sh slices bounds_checks` (the twin is compiled by the primitive compiler and run; `REGEN_CHECK=1` verifies the committed files). The three buffer-view listings of `byte_templates_memory` carry the data address as raw bytes, computed by hand from the layout formulas of `platform/vdk/compiler/spec/primitive_code_layout.md`.
 
 ## 9. Categories of language level 1c (aggregates)
 
-The category directories `cases/<category>/` with their `CATEGORY` files exist (`LADDER_INTERFACES_C.md` section 10). The case author of a category is never its implementer; the rotation is L to T to P to B to L. Oracles are as in section 3; the byte template oracle of `byte_templates_aggregates` is the text column of `bootstrap/spec/ladder_templates_c.table`.
+The category directories `cases/<category>/` with their `CATEGORY` files exist (`LADDER_INTERFACES_C.md` section 10). The case author of a category is never its implementer; the rotation is L to T to P to B to L. Oracles are as in section 3; the byte template oracle of `byte_templates_aggregates` is the text column of `platform/vdk/compiler/spec/ladder_templates_c.table`.
 
 | Category | Features | Implementer | Author | Minimum hand cases | Oracle |
 | :--- | :--- | :-: | :-: | :-: | :--- |

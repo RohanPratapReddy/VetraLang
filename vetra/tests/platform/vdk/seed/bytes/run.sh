@@ -1,12 +1,12 @@
 #!/bin/sh
-# tests/primitive/bytes/run.sh : emitted-bytes layer (emitter.inc).  (1) the data files are reproducible from the
+# tests/platform/vdk/seed/bytes/run.sh : emitted-bytes layer (emitter.inc).  (1) the data files are reproducible from the
 # oracle: seed.tsv holds the encodings of docs/vetra/x86_64/1-seed-contract.md (computed with GNU as), extra.tsv from extra.spec
 # via GNU as, expect.inc from both; (2) the in-binary emitter selftest (private driver) passes every row; (3) every
 # row of the tsv files has a PASS line, and the fatal bounds paths exit with ERR_BOOT_002/004.
 # Env: TMPDIR, PRIMITIVE_SRC (optional).  Exit 0 = all pass; one line per failure.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 T=${TMPDIR:-/tmp}/bytes.$$
 mkdir -p "$T"; trap 'rm -rf "$T"' EXIT
 fail=0; total=0
@@ -16,7 +16,7 @@ total=$((total+2))
 "$HERE/gen_extra.sh" > "$T/extra.tsv" 2>"$T/e" && cmp -s "$T/extra.tsv" "$HERE/extra.tsv" || bad "extra.tsv is not reproducible from extra.spec ($(cat "$T/e"))"
 "$HERE/gen_expect.sh" > "$T/expect.inc" 2>"$T/e" && cmp -s "$T/expect.inc" "$HERE/expect.inc" || bad "expect.inc is stale (run gen_expect.sh)"
 
-DRV=$("$ROOT/tests/primitive/symtab/build_drv.sh" "$T") || { echo "FAIL build driver"; exit 1; }
+DRV=$("$ROOT/tests/platform/vdk/seed/symtab/build_drv.sh" "$T") || { echo "FAIL build driver"; exit 1; }
 "$DRV" selftest > "$T/st.out" 2>&1; rc=$?
 grep -q '^SELFTEST 00 failures' "$T/st.out" || bad "selftest reports failures"
 [ $rc -eq 0 ] || bad "selftest exit status $rc"

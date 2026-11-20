@@ -1229,3 +1229,12 @@ Format facts (bits per weight, block geometry) are in [`std-quantization-compres
 | `R5-KERN-04` | MoE capacity factor and overflow (drop / reroute) policy and its error | reuse `ERR_DLDIST_COLLECTIVE_MISMATCH` only for shape divergence; overflow policy needs its own enum entry (not allocated here) |
 | `R5-KERN-05` | `QuantDType` layout tags for offline-permuted (Marlin-class) packed weights | extend `QuantDType` labels (Section 1.1 of the quantization library) |
 | `R5-KERN-06` | per-target exposure of collective wire protocol selection (`Simple`/`LL`/`LL128`) | planner-chosen, override only through `VETRA_COLL_ALGO`-class settings |
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Tensor ops are scheduler work-item kinds: each op carries a class tag and a shape hint; large matmul/attention/convolution are placed on accelerator tensor paths (tile shapes in doc 30 Section 6), small ops fuse onto CPU SIMD, AMX or SME. Tensors are `$vmem` extents plus strided view records (reshape is copy free). Placement, residency and fusion rules: doc 32 Sections 2, 4, 7; memory states and zero-copy views: doc 31 Sections 2 and 6.
+
+Set: [`30`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

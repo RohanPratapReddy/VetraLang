@@ -5,16 +5,16 @@
 #   -o   the complete program to write
 #   -p   the parts to include (default: every part of order.txt); the parts they require are added, transitively, and the result is
 #        kept in order.txt order, so any part can be tested with only what it needs
-#   -d   the directory of part files (default: bootstrap/src/compiler, or $PARTS_DIR)
+#   -d   the directory of part files (default: platform/vdk/compiler/parts, or $PARTS_DIR)
 #   -q   do not print the amalgam report
 #   FILE test source files, appended in the given order after the generated unit; constant names in them are substituted with
 #        constants.tbl (the test mains are valid primitive-level programs only after that step)
 # The subset is assembled with tools/amalgam.sh (headers, order, duplicate names and the symbol budget are checked) in a private
 # scratch directory. The amalgam report goes to standard error. Exit status: 0 ok, 1 a check or the assembly failed, 2 usage.
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
-TOOLS=${BOOTSTRAP_TOOLS:-$ROOT/bootstrap/tools}
-DIR=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
+ROOT=$(cd "$HERE/../../../../.." && pwd)
+TOOLS=${BOOTSTRAP_TOOLS:-$ROOT/platform/vdk/tools}
+DIR=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
 OUT=
 PARTS=
 QUIET=

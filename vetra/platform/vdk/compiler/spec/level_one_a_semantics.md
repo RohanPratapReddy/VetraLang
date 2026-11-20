@@ -1,6 +1,6 @@
 # Language level 1a: typing, evaluation and lowering
 
-Normative. Syntax: `level_one_a_grammar.md`. Messages: `level_one_a_diagnostics.md` (keys such as `const.cycle` are catalogue keys). Hooks named here are defined in `../src/compiler/LADDER_INTERFACES.md`. Byte sequences are in `ladder_templates.table` (each row assembled and decoded with GNU `as`/`objdump`). All statements about level 0 were checked against the bootstrap compiler built by `sh build_chain.sh` (examples at the end).
+Normative. Syntax: `level_one_a_grammar.md`. Messages: `level_one_a_diagnostics.md` (keys such as `const.cycle` are catalogue keys). Hooks named here are defined in `../parts/LADDER_INTERFACES.md`. Byte sequences are in `ladder_templates.table` (each row assembled and decoded with GNU `as`/`objdump`). All statements about level 0 were checked against the bootstrap compiler built by `sh build_chain.sh` (examples at the end).
 
 ## 1. Unit and level (F1.01, F1.02)
 
@@ -121,4 +121,4 @@ The stubs (`rs_`) are appended after the last function, only when referenced, in
 
 At level 0 (checked with the built bootstrap compiler): `$lang: 1;` gives `unknown $-keyword` at line 1; `$var: int32 x <- 1;` gives `unsupported Language-1 type: int32`; `$const`, `$import`, `$panic`, `$switch` give `unknown $-keyword`; `'a'` gives `invalid character in source`; `x += 1;` gives `'=' is not an operator in Vetra-0; use <- to assign and == to compare`; `$var: x <- 1;` gives `unknown type name`; seven parameters give `more than 6 parameters`; `3 as int64` and `3 as;` give `expected ';'`; `1u8` gives `malformed integer literal`; a local named like a function is accepted (value 5 returned in the probe), which is why `OD-22` overrides the earlier design note. All of these stay as they are at level 0.
 
-Hooks are guarded by the effective level and the feature mask: with level 0 each hook returns before reading anything but the level slot. The new back end paths are reached only from nodes the level-0 front end cannot build. The differential layer (`tests/bootstrap_compiler/differential`) and the three-generation chain therefore stay green; the ladder corpus adds the level-1a suites on top (`ladder_levels`).
+Hooks are guarded by the effective level and the feature mask: with level 0 each hook returns before reading anything but the level slot. The new back end paths are reached only from nodes the level-0 front end cannot build. The differential layer (`tests/platform/vdk/compiler/differential`) and the three-generation chain therefore stay green; the ladder corpus adds the level-1a suites on top (`ladder_levels`).

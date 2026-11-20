@@ -1,0 +1,69 @@
+$lang: 1;
+# ptx.vtra : PTX ISA text for nvidia_ptx (docs/platform/vvm/30 section 4 and 6): elementwise, reduction and matmul tile kernels from VBF tensor operations.
+#   ptx_header(&Emit e)                                         .version 7.0, .target sm_80, .address_size 64
+#   ptx_elementwise(&Emit e, str name, uint64 vop) -> 0 or E9982     out[i] = a[i] op b[i] on f32 (vop fadd fsub fmul fdiv)
+#   ptx_reduce_sum(&Emit e, str name) -> 0              warp shuffle tree, one atomic add per warp
+#   ptx_matmul_tile(&Emit e, str name) -> 0             one warp, one 16x8 output tile, K in steps of 16: mma.sync.aligned.m16n8k16 bf16 inputs, f32 accumulate
+$import: $be::targets;
+
+$fn:"ptx_op"(uint64 vop) -> str {
+    $switch (vop) { $case 0x68: { $ret "add.rn.f32"; } $case 0x69: { $ret "sub.rn.f32"; } $case 0x6a: { $ret "mul.rn.f32"; } $case 0x6b: { $ret "div.rn.f32"; } else: { $ret ""; } }
+    $ret "";
+}
+
+$fn:"ptx_header"(&Emit e) { em_str(e, ".version 7.0\n.target sm_80\n.address_size 64\n\n"); $ret; }
+
+$fn:"ptx_elementwise"(&Emit e, str name, uint64 vop) -> int64 {
+    $if (ptx_op(vop).len == 0) { $ret ERR_BE_UNSUPPORTED_OP; }
+    em_str(e, ".visible .entry "); em_str(e, name);
+    em_str(e, "(\n    .param .u64 p_a,\n    .param .u64 p_b,\n    .param .u64 p_out,\n    .param .u32 p_n\n)\n{\n");
+    em_str(e, "    .reg .pred %p<2>;\n    .reg .b32 %r<6>;\n    .reg .f32 %f<4>;\n    .reg .b64 %rd<11>;\n\n");
+    em_str(e, "    ld.param.u64 %rd1, [p_a];\n    ld.param.u64 %rd2, [p_b];\n    ld.param.u64 %rd3, [p_out];\n    ld.param.u32 %r1, [p_n];\n");
+    em_str(e, "    mov.u32 %r2, %ctaid.x;\n    mov.u32 %r3, %ntid.x;\n    mov.u32 %r4, %tid.x;\n    mad.lo.s32 %r5, %r2, %r3, %r4;\n");
+    em_str(e, "    setp.ge.u32 %p1, %r5, %r1;\n    @%p1 bra DONE;\n");
+    em_str(e, "    cvta.to.global.u64 %rd4, %rd1;\n    cvta.to.global.u64 %rd5, %rd2;\n    cvta.to.global.u64 %rd6, %rd3;\n    mul.wide.u32 %rd7, %r5, 4;\n");
+    em_str(e, "    add.s64 %rd8, %rd4, %rd7;\n    add.s64 %rd9, %rd5, %rd7;\n    add.s64 %rd10, %rd6, %rd7;\n");
+    em_str(e, "    ld.global.f32 %f1, [%rd8];\n    ld.global.f32 %f2, [%rd9];\n    "); em_str(e, ptx_op(vop)); em_str(e, " %f3, %f1, %f2;\n");
+    em_str(e, "    st.global.f32 [%rd10], %f3;\nDONE:\n    ret;\n}\n");
+    $ret e.err;
+}
+
+$fn:"ptx_reduce_sum"(&Emit e, str name) -> int64 {
+    em_str(e, ".visible .entry "); em_str(e, name);
+    em_str(e, "(\n    .param .u64 p_in,\n    .param .u64 p_out,\n    .param .u32 p_n\n)\n{\n");
+    em_str(e, "    .reg .pred %p<3>;\n    .reg .b32 %r<7>;\n    .reg .f32 %f<8>;\n    .reg .b64 %rd<7>;\n\n");
+    em_str(e, "    ld.param.u64 %rd1, [p_in];\n    ld.param.u64 %rd2, [p_out];\n    ld.param.u32 %r1, [p_n];\n");
+    em_str(e, "    mov.u32 %r2, %ctaid.x;\n    mov.u32 %r3, %ntid.x;\n    mov.u32 %r4, %tid.x;\n    mad.lo.s32 %r5, %r2, %r3, %r4;\n");
+    em_str(e, "    mov.f32 %f1, 0f00000000;\n    setp.ge.u32 %p1, %r5, %r1;\n    @%p1 bra SHUFFLE;\n");
+    em_str(e, "    cvta.to.global.u64 %rd3, %rd1;\n    mul.wide.u32 %rd4, %r5, 4;\n    add.s64 %rd5, %rd3, %rd4;\n    ld.global.f32 %f1, [%rd5];\nSHUFFLE:\n");
+    em_str(e, "    shfl.sync.down.b32 %f2, %f1, 16, 31, 0xffffffff;\n    add.rn.f32 %f1, %f1, %f2;\n");
+    em_str(e, "    shfl.sync.down.b32 %f3, %f1, 8, 31, 0xffffffff;\n    add.rn.f32 %f1, %f1, %f3;\n");
+    em_str(e, "    shfl.sync.down.b32 %f4, %f1, 4, 31, 0xffffffff;\n    add.rn.f32 %f1, %f1, %f4;\n");
+    em_str(e, "    shfl.sync.down.b32 %f5, %f1, 2, 31, 0xffffffff;\n    add.rn.f32 %f1, %f1, %f5;\n");
+    em_str(e, "    shfl.sync.down.b32 %f6, %f1, 1, 31, 0xffffffff;\n    add.rn.f32 %f1, %f1, %f6;\n");
+    em_str(e, "    and.b32 %r6, %r4, 31;\n    setp.ne.u32 %p2, %r6, 0;\n    @%p2 bra DONE;\n");
+    em_str(e, "    cvta.to.global.u64 %rd6, %rd2;\n    atom.global.add.f32 %f7, [%rd6], %f1;\nDONE:\n    ret;\n}\n");
+    $ret e.err;
+}
+
+# fragment layout of mma.m16n8k16 (PTX ISA): grp = lane / 4, tig = lane % 4; A rows grp and grp + 8, columns tig * 2 (+ 8); B column grp, rows tig * 2 (+ 8)
+$fn:"ptx_matmul_tile"(&Emit e, str name) -> int64 {
+    em_str(e, ".visible .entry "); em_str(e, name);
+    em_str(e, "(\n    .param .u64 p_a,\n    .param .u64 p_b,\n    .param .u64 p_c,\n    .param .u32 p_k\n)\n{\n");
+    em_str(e, "    .reg .pred %p<2>;\n    .reg .b32 %r<24>;\n    .reg .f32 %f<8>;\n    .reg .b64 %rd<16>;\n\n");
+    em_str(e, "    ld.param.u64 %rd1, [p_a];\n    ld.param.u64 %rd2, [p_b];\n    ld.param.u64 %rd3, [p_c];\n    ld.param.u32 %r1, [p_k];\n");
+    em_str(e, "    cvta.to.global.u64 %rd1, %rd1;\n    cvta.to.global.u64 %rd2, %rd2;\n    cvta.to.global.u64 %rd3, %rd3;\n");
+    em_str(e, "    mov.u32 %r2, %tid.x;\n    and.b32 %r2, %r2, 31;\n    shr.u32 %r3, %r2, 2;\n    and.b32 %r4, %r2, 3;\n    shl.b32 %r4, %r4, 1;\n");
+    em_str(e, "    mul.lo.u32 %r5, %r3, %r1;\n    add.u32 %r5, %r5, %r4;\n    shl.b32 %r6, %r1, 3;\n    add.u32 %r6, %r6, %r5;\n");
+    em_str(e, "    mul.wide.u32 %rd4, %r5, 2;\n    add.s64 %rd5, %rd1, %rd4;\n    mul.wide.u32 %rd6, %r6, 2;\n    add.s64 %rd7, %rd1, %rd6;\n");
+    em_str(e, "    mul.wide.u32 %rd8, %r5, 2;\n    add.s64 %rd9, %rd2, %rd8;\n");
+    em_str(e, "    mov.f32 %f1, 0f00000000;\n    mov.f32 %f2, 0f00000000;\n    mov.f32 %f3, 0f00000000;\n    mov.f32 %f4, 0f00000000;\n    mov.u32 %r7, 0;\n");
+    em_str(e, "LOOP:\n    setp.ge.u32 %p1, %r7, %r1;\n    @%p1 bra STORE;\n");
+    em_str(e, "    ld.global.b32 %r8, [%rd5];\n    ld.global.b32 %r9, [%rd7];\n    ld.global.b32 %r10, [%rd5+16];\n    ld.global.b32 %r11, [%rd7+16];\n");
+    em_str(e, "    ld.global.b32 %r12, [%rd9];\n    ld.global.b32 %r13, [%rd9+16];\n");
+    em_str(e, "    mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%f1, %f2, %f3, %f4}, {%r8, %r9, %r10, %r11}, {%r12, %r13}, {%f1, %f2, %f3, %f4};\n");
+    em_str(e, "    add.s64 %rd5, %rd5, 32;\n    add.s64 %rd7, %rd7, 32;\n    add.s64 %rd9, %rd9, 32;\n    add.u32 %r7, %r7, 16;\n    bra LOOP;\nSTORE:\n");
+    em_str(e, "    shl.b32 %r14, %r3, 3;\n    add.u32 %r14, %r14, %r4;\n    mul.wide.u32 %rd10, %r14, 4;\n    add.s64 %rd11, %rd3, %rd10;\n");
+    em_str(e, "    st.global.f32 [%rd11], %f1;\n    st.global.f32 [%rd11+4], %f2;\n    st.global.f32 [%rd11+256], %f3;\n    st.global.f32 [%rd11+260], %f4;\n    ret;\n}\n");
+    $ret e.err;
+}

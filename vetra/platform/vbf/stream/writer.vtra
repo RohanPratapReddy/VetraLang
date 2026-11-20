@@ -1,0 +1,276 @@
+$lang: 1;
+# writer.vtra : the producer of the stream form (docs/platform/vbf/25 sections 1 to 3). All appends return 0 (or the new uid, or -1 on failure) and refuse
+# once the trailer is written. Limits: 256 declarations, 64 imports, 64 exports, 64 instance rows, bodies up to 60000 bytes.
+#
+#   $struct:VbfStream      the open stream: buf, len, counters, per uid state (0 declared, 1 defined, 2 poisoned) and the import, export, instance tables
+#   vbf_strm_open(&VbfStream s, &[uint8] buf)                          writes the header (minor 1)
+#   vbf_strm_put(s, kind, flags, &[uint8] payload) -> int64            append one chunk (flags bit 0 OPTIONAL)
+#   vbf_strm_pool(s, kind, rows, &[uint8] rowbytes) -> int64           TYPS, CNST or DATA append segment: ULEB row count then the rows
+#   vbf_strm_declare(s, ekind, sig, flags) -> int64 uid                DIDX op 0; sig must be below the type rows already emitted
+#   vbf_strm_define(s, uid, flags, &[uint8] body, &[uint8] lh16) -> int64      FREC chunk then DIDX op 1; flags: bit 0 stub, bit 1 body has remappable ids
+#   vbf_strm_supersede(s, uid, flags, body, lh16) -> int64              FREC chunk then DIDX op 4 (uid must be defined)
+#   vbf_strm_poison(s, uid, code, anchor) -> int64                      DIDX op 2;  vbf_strm_perr(s, uid, code, anchor) -> int64   PERR chunk (one row)
+#   vbf_strm_fail(s, uid, code, anchor, &[uint8] partial) -> int64      stub FREC with the partial body, PERR chunk, poison record
+#   vbf_strm_instance(s, gen, &[uint64] targs, n) -> int64 uid          INST row and DIDX op 3; identical (gen, args) share the instance; sets GENI
+#   vbf_strm_import(s, &[uint8] hash32, expidx) -> int64 uid            declare with flag 1 and an IMPI row;  vbf_strm_resolve(s, uid, target) -> int64   DIDX op 5
+#   vbf_strm_export(s, uid) -> int64                                    EXPT row
+#   vbf_strm_import_row(s, hash32, expidx, uid) -> int64                IMPI row for an already declared import;  vbf_strm_fixup_note(s, inode, seq)   remembers the last fix-up chunk of an inode for the TRLR index
+#   vbf_strm_optional(s, kind, &[uint8] payload) -> int64               a non-core chunk (DIAG, DBGL, DBGS, DBGI, MACX, ...), OPTIONAL set
+#   vbf_strm_finish(s, complete, &[uint8] core, &[uint8] full) -> int64 TRLR with counts, hashes and the complete flag; cancel_all is finish with 0
+
+$import: $sc::hash::bytes;
+$import: ../container;
+$import: ./frame;
+$import: ../debug_sections;
+
+$const: uint64 VBF_STRM_MAX_DECL <- 256;
+$const: uint64 VBF_STRM_MAX_CHUNK <- 1024;
+$const: uint64 VBF_STRM_MAX_BODY <- 60000;
+$const: int64 VBF_E_DECL_POISONED <- 9467;
+
+$struct:VbfStream {
+    &[uint8] buf;
+    uint64 len; uint64 nchunk; uint64 ntyps; uint64 ncnst; uint64 ndata; uint64 ndecl; uint64 ndef; uint64 npoison; uint64 ninst; uint64 nfrec;
+    uint64 prevuid; uint64 done; uint64 geni;
+    Arr[uint64:256] dstate; Arr[uint64:256] dsig; Arr[uint64:256] dflags;
+    uint64 nimp; Arr[uint8:2048] imph; Arr[uint64:64] impexp; Arr[uint64:64] impuid;
+    uint64 nexp; Arr[uint64:64] expuid;
+    Arr[uint64:64] igen; Arr[uint64:64] inarg; Arr[uint64:256] iarg; Arr[uint64:64] iuid;
+    uint64 ino_n; uint64 ino_last0; uint64 ino_nsite; uint64 nfix; Arr[uint64:32] fixino; Arr[uint64:32] fixseq; Arr[uint64:256] dres;
+}
+
+$buf[uint8:70000] vbf_strm_tmp;
+
+$fn:"vbf_strm_open"(&VbfStream s, &[uint8] buf) {
+    $var: uint64 k <- 0;
+    s.buf <- buf;
+    s.len <- vbf_strm_header(buf, 1);
+    s.nchunk <- 0; s.ntyps <- 0; s.ncnst <- 0; s.ndata <- 0; s.ndecl <- 0; s.ndef <- 0; s.npoison <- 0; s.ninst <- 0; s.nfrec <- 0;
+    s.prevuid <- 0; s.done <- 0; s.geni <- 0; s.nimp <- 0; s.nexp <- 0;
+    s.ino_n <- 0; s.ino_last0 <- 0; s.ino_nsite <- 0; s.nfix <- 0;
+    k <- 0;
+    $while (k < 256) { s.dres[k] <- 0; k += 1; }
+    $ret;
+}
+
+$fn:"vbf_strm_put"(&VbfStream s, uint64 kind, uint64 flags, &[uint8] payload) -> int64 {
+    $var: uint64 np <- 0;
+    $if (s.done != 0 || s.nchunk >= VBF_STRM_MAX_CHUNK) { $ret 1; }
+    np <- vbf_strm_chunk_put(s.buf, s.len, kind, flags, payload);
+    $if (np == 0) { $ret 1; }
+    s.len <- np;
+    s.nchunk += 1;
+    $ret 0;
+}
+
+$fn:"vbf_strm_pool"(&VbfStream s, uint64 kind, uint64 rows, &[uint8] rowbytes) -> int64 {
+    $var: uint64 n <- 0; $var: uint64 k <- 0;
+    $if (kind < 3 || kind > 5 || rowbytes.len > VBF_STRM_MAX_BODY) { $ret 1; }
+    n <- vbf_wr_uleb(vbf_strm_tmp[0:70000], 0, rows);
+    $while (k < rowbytes.len) { vbf_strm_tmp[n + k] <- rowbytes[k]; k += 1; }
+    $if (vbf_strm_put(s, kind, 0, vbf_strm_tmp[0:n + rowbytes.len]) != 0) { $ret 1; }
+    $if (kind == 3) { s.ntyps += rows; }
+    $if (kind == 4) { s.ncnst += rows; }
+    $if (kind == 5) { s.ndata += rows; }
+    $ret 0;
+}
+
+$fn:"vbf_strm_declare"(&VbfStream s, uint64 ekind, uint64 sig, uint64 flags) -> int64 {
+    $var: Arr[uint8:32] p;
+    $var: uint64 n <- 1;
+    $if (s.ndecl >= VBF_STRM_MAX_DECL || sig >= s.ntyps || ekind > 15) { $ret 0 - 1; }
+    p[0] <- 0;
+    n <- vbf_wr_uleb(p[0:32], n, ekind);
+    n <- vbf_wr_uleb(p[0:32], n, sig);
+    n <- vbf_wr_uleb(p[0:32], n, flags);
+    $if (vbf_strm_put(s, 13, 0, p[0:n]) != 0) { $ret 0 - 1; }
+    s.dstate[s.ndecl] <- 0; s.dsig[s.ndecl] <- sig; s.dflags[s.ndecl] <- flags;
+    s.ndecl += 1;
+    $ret (s.ndecl - 1) as int64;
+}
+
+# FREC chunk of uid with the body, then the DIDX record op (1 define, 4 supersede); lh16 receives the lhash
+$fn:"vbf_strm_record"(&VbfStream s, uint64 op, uint64 uid, uint64 flags, &[uint8] body, &[uint8] lh) -> int64 {
+    $var: Arr[uint8:64] p;
+    $var: uint64 n <- 0; $var: uint64 k <- 0; $var: uint64 seq <- 0;
+    $if (uid >= s.ndecl || body.len > VBF_STRM_MAX_BODY || flags > 7) { $ret 1; }
+    $if (s.done != 0 || s.dstate[uid] == 2) { $ret 1; }
+    $if (op == 1 && s.dstate[uid] != 0) { $ret 1; }
+    $if (op == 4 && s.dstate[uid] != 1) { $ret 1; }
+    vbf_strm_lhash(uid, s.dsig[uid], flags, body, lh);
+    n <- vbf_wr_sleb(vbf_strm_tmp[0:70000], 0, (uid as int64) - (s.prevuid as int64));
+    n <- vbf_wr_uleb(vbf_strm_tmp[0:70000], n, s.dsig[uid]);
+    vbf_strm_tmp[n] <- flags as uint8; n += 1;
+    k <- 0;
+    $while (k < 16) { vbf_strm_tmp[n + k] <- lh[k]; k += 1; }
+    n += 16;
+    k <- 0;
+    $while (k < body.len) { vbf_strm_tmp[n + k] <- body[k]; k += 1; }
+    $if (vbf_strm_put(s, 14, 0, vbf_strm_tmp[0:n + body.len]) != 0) { $ret 1; }
+    seq <- s.nchunk - 1;
+    s.prevuid <- uid;
+    s.nfrec += 1;
+    p[0] <- op as uint8;
+    n <- 1;
+    n <- vbf_wr_uleb(p[0:64], n, uid);
+    n <- vbf_wr_uleb(p[0:64], n, seq);
+    k <- 0;
+    $while (k < 16) { p[n + k] <- lh[k]; k += 1; }
+    $if (vbf_strm_put(s, 13, 0, p[0:n + 16]) != 0) { $ret 1; }
+    s.dstate[uid] <- 1;
+    s.ndef += 1;
+    $ret 0;
+}
+
+$fn:"vbf_strm_define"(&VbfStream s, uint64 uid, uint64 flags, &[uint8] body, &[uint8] lh) -> int64 { $ret vbf_strm_record(s, 1, uid, flags, body, lh); }
+$fn:"vbf_strm_supersede"(&VbfStream s, uint64 uid, uint64 flags, &[uint8] body, &[uint8] lh) -> int64 { $ret vbf_strm_record(s, 4, uid, flags, body, lh); }
+
+$fn:"vbf_strm_didx3"(&VbfStream s, uint64 op, uint64 a, uint64 b, uint64 c, uint64 fields) -> int64 {
+    $var: Arr[uint8:40] p;
+    $var: uint64 n <- 1;
+    p[0] <- op as uint8;
+    n <- vbf_wr_uleb(p[0:40], n, a);
+    $if (fields > 1) { n <- vbf_wr_uleb(p[0:40], n, b); }
+    $if (fields > 2) { n <- vbf_wr_uleb(p[0:40], n, c); }
+    $ret vbf_strm_put(s, 13, 0, p[0:n]);
+}
+
+$fn:"vbf_strm_poison"(&VbfStream s, uint64 uid, uint64 code, uint64 anchor) -> int64 {
+    $if (uid >= s.ndecl || s.dstate[uid] == 2) { $ret 1; }
+    $if (vbf_strm_didx3(s, 2, uid, code, anchor, 3) != 0) { $ret 1; }
+    s.dstate[uid] <- 2;
+    s.npoison += 1;
+    $ret 0;
+}
+
+$fn:"vbf_strm_perr"(&VbfStream s, uint64 uid, uint64 code, uint64 anchor) -> int64 {
+    $var: Arr[uint8:80] o;
+    $var: uint64 n <- 0;
+    $var: VbfPerr t;
+    $var: VbfDiag d;
+    t.n <- 0;
+    $if (vbf_perr_add(&t, uid, code, anchor) != 0) { $ret 1; }
+    $if (vbf_perr_encode(&t, o[0:80], &n, &d) != 0) { $ret 1; }
+    $ret vbf_strm_put(s, 37, 1, o[0:n]);
+}
+
+$fn:"vbf_strm_fail"(&VbfStream s, uint64 uid, uint64 code, uint64 anchor, &[uint8] partial) -> int64 {
+    $var: Arr[uint8:16] lh;
+    $if (uid >= s.ndecl || s.dstate[uid] != 0) { $ret 1; }
+    $if (vbf_strm_define(s, uid, 1, partial, lh[0:16]) != 0) { $ret 1; }
+    $if (vbf_strm_perr(s, uid, code, anchor) != 0) { $ret 1; }
+    $ret vbf_strm_poison(s, uid, code, anchor);
+}
+
+$fn:"vbf_strm_instance"(&VbfStream s, uint64 gen, &[uint64] targs, uint64 n) -> int64 {
+    $var: Arr[uint8:64] p;
+    $var: uint64 k <- 0; $var: uint64 j <- 0; $var: uint64 same <- 0; $var: uint64 m <- 0; $var: uint64 uid <- 0;
+    $if (gen >= s.ndecl || n > 4 || s.ninst >= 64 || s.ndecl >= VBF_STRM_MAX_DECL) { $ret 0 - 1; }
+    $while (k < n) { $if (targs[k] >= s.ntyps) { $ret 0 - 1; } k += 1; }
+    k <- 0;
+    $while (k < s.ninst) {
+        $if (s.igen[k] == gen && s.inarg[k] == n) {
+            same <- 1; j <- 0;
+            $while (j < n) { $if (s.iarg[k * 4 + j] != targs[j]) { same <- 0; } j += 1; }
+            $if (same == 1) { $ret s.iuid[k] as int64; }
+        }
+        k += 1;
+    }
+    uid <- s.ndecl;
+    m <- vbf_wr_uleb(p[0:64], m, gen);
+    m <- vbf_wr_uleb(p[0:64], m, n);
+    j <- 0;
+    $while (j < n) { m <- vbf_wr_uleb(p[0:64], m, targs[j]); j += 1; }
+    m <- vbf_wr_uleb(p[0:64], m, uid);
+    p[m] <- 1; m += 1;
+    $if (vbf_strm_put(s, 15, 0, p[0:m]) != 0) { $ret 0 - 1; }
+    $if (s.geni == 0) { s.geni <- 1; hash_store_le32(s.buf, 16, 65536 | 131072); }
+    $if (vbf_strm_didx3(s, 3, uid, gen, s.ninst, 3) != 0) { $ret 0 - 1; }
+    s.igen[s.ninst] <- gen; s.inarg[s.ninst] <- n; s.iuid[s.ninst] <- uid;
+    j <- 0;
+    $while (j < n) { s.iarg[s.ninst * 4 + j] <- targs[j]; j += 1; }
+    s.ninst += 1;
+    s.dstate[uid] <- 0; s.dsig[uid] <- 0; s.dflags[uid] <- 0;
+    s.ndecl += 1;
+    $ret uid as int64;
+}
+
+$fn:"vbf_strm_import_row"(&VbfStream s, &[uint8] hash32, uint64 expidx, uint64 uid) -> int64 {
+    $var: Arr[uint8:64] p;
+    $var: uint64 n <- 0; $var: uint64 k <- 0;
+    $if (s.nimp >= 64 || hash32.len != 32 || uid >= s.ndecl) { $ret 1; }
+    n <- vbf_wr_uleb(p[0:64], n, 1);
+    $while (k < 32) { p[n + k] <- hash32[k]; k += 1; }
+    n += 32;
+    n <- vbf_wr_uleb(p[0:64], n, expidx);
+    n <- vbf_wr_uleb(p[0:64], n, uid);
+    $if (vbf_strm_put(s, 2, 0, p[0:n]) != 0) { $ret 1; }
+    k <- 0;
+    $while (k < 32) { s.imph[s.nimp * 32 + k] <- hash32[k]; k += 1; }
+    s.impexp[s.nimp] <- expidx; s.impuid[s.nimp] <- uid; s.nimp += 1;
+    $ret 0;
+}
+
+$fn:"vbf_strm_import"(&VbfStream s, &[uint8] hash32, uint64 expidx) -> int64 {
+    $var: int64 uid <- 0;
+    $if (s.nimp >= 64 || hash32.len != 32) { $ret 0 - 1; }
+    uid <- vbf_strm_declare(s, 0, 0, 1);
+    $if (uid < 0) { $ret 0 - 1; }
+    $if (vbf_strm_import_row(s, hash32, expidx, uid as uint64) != 0) { $ret 0 - 1; }
+    $ret uid;
+}
+
+
+$fn:"vbf_strm_resolve"(&VbfStream s, uint64 uid, uint64 target) -> int64 {
+    $if (uid >= s.ndecl || target >= s.ndecl) { $ret 1; }
+    $if (vbf_strm_didx3(s, 5, uid, target, 0, 2) != 0) { $ret 1; }
+    s.dres[uid] <- target + 1;
+    $ret 0;
+}
+
+$fn:"vbf_strm_export"(&VbfStream s, uint64 uid) -> int64 {
+    $var: Arr[uint8:16] p;
+    $var: uint64 n <- 0;
+    $if (uid >= s.ndecl || s.nexp >= 64) { $ret 1; }
+    n <- vbf_wr_uleb(p[0:16], n, 1);
+    n <- vbf_wr_uleb(p[0:16], n, uid);
+    $if (vbf_strm_put(s, 7, 0, p[0:n]) != 0) { $ret 1; }
+    s.expuid[s.nexp] <- uid; s.nexp += 1;
+    $ret 0;
+}
+
+$fn:"vbf_strm_optional"(&VbfStream s, uint64 kind, &[uint8] payload) -> int64 {
+    $if (kind < 32 && kind != 8 && kind != 11 && kind != 12) { $ret 1; }
+    $ret vbf_strm_put(s, kind, 1, payload);
+}
+
+$fn:"vbf_strm_fixup_note"(&VbfStream s, uint64 inode, uint64 seq) {
+    $var: uint64 k <- 0;
+    $while (k < s.nfix) { $if (s.fixino[k] == inode) { s.fixseq[k] <- seq; $ret; } k += 1; }
+    $if (s.nfix < 32) { s.fixino[s.nfix] <- inode; s.fixseq[s.nfix] <- seq; s.nfix += 1; }
+    $ret;
+}
+
+$fn:"vbf_strm_finish"(&VbfStream s, uint64 complete, &[uint8] core, &[uint8] full) -> int64 {
+    $var: Arr[uint8:512] p;
+    $var: uint64 n <- 0; $var: uint64 k <- 0;
+    $if (s.done != 0) { $ret 1; }
+    $if (vbf_strm_hashes(s.buf[0:s.len], s.len, core, full) != 0) { $ret 1; }
+    n <- vbf_wr_uleb(p[0:512], n, s.nchunk);
+    n <- vbf_wr_uleb(p[0:512], n, s.ndecl);
+    n <- vbf_wr_uleb(p[0:512], n, s.ndef);
+    n <- vbf_wr_uleb(p[0:512], n, s.npoison);
+    n <- vbf_wr_uleb(p[0:512], n, s.ninst);
+    n <- vbf_wr_uleb(p[0:512], n, s.nfrec);
+    $while (k < 32) { p[n + k] <- core[k]; p[n + 32 + k] <- full[k]; k += 1; }
+    n += 64;
+    p[n] <- complete as uint8; n += 1;
+    $if (s.nfix > 0) {
+        n <- vbf_wr_uleb(p[0:512], n, s.nfix);
+        k <- 0;
+        $while (k < s.nfix) { n <- vbf_wr_uleb(p[0:512], n, s.fixino[k]); n <- vbf_wr_uleb(p[0:512], n, s.fixseq[k]); k += 1; }
+    }
+    $if (vbf_strm_put(s, 31, 0, p[0:n]) != 0) { $ret 1; }
+    s.done <- 1;
+    $ret 0;
+}

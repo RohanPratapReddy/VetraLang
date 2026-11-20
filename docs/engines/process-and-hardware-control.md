@@ -932,3 +932,12 @@ $test: "pause_on_exited_process_is_invalid_state" {
 
 ## 8.8 Cross-Links
 [`execution-engine.md`](execution-engine.md) · [`memory-safety.md`](memory-safety.md) · [`debug-engine.md`](debug-engine.md) · [`../conventions/conditional,control-and-loops.md`](../conventions/conditional,control-and-loops.md) · [`../conventions/state-machines.md`](../conventions/state-machines.md) · [`../std/systems/std-process-library.md`](../std/systems/std-process-library.md) · [`../std/systems/std-interrupts-library.md`](../std/systems/std-interrupts-library.md) · [`../std/core/std-time-library.md`](../std/core/std-time-library.md)
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Hardware control for accelerators is the worker side of the unified layer: device discovery produces a `BackendCaps` descriptor (doc 30 Section 5), thermal and power telemetry feed `thermal_headroom` and the package `power_cap` (doc 32 Section 8), device loss raises `E9903` and quarantines the device, `RESIZE_POOL` grows or shrinks streams and workers (doc 33 Section 4).
+
+Set: [`30`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

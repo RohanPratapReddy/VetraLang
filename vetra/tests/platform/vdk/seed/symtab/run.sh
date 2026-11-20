@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/primitive/symtab/run.sh : symbol-table layer (symbols.inc) + fatal paths of 08/09 through the private driver.
+# tests/platform/vdk/seed/symtab/run.sh : symbol-table layer (symbols.inc) + fatal paths of 08/09 through the private driver.
 # Env: TMPDIR (scratch), PRIMITIVE_SRC (optional src dir).  Exit 0 = all pass; one line per failure.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)

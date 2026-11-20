@@ -13,3 +13,5 @@ The contract with its errata and the prototype were the sources; documents 3 and
 | deriving the layout script (diff of canonical and original text) and the source map (instruction origins) | blocked: both are inputs of the model; the front end and the lowering driver produce them |
 | name uid assignment rules of the front end (lowest live value, source only names, F7 nominal types) | blocked: front end |
 | rigorous tests (every decode rule with a mutated section, count versus remaining byte limits, node counts at capacity, all attribute types) | open |
+
+| RSYM, RRNG, RTOK, RPAR (revision 2.1, part recovery_rows) | done: tables, encode, decode, cross check; recovery feature bits 4 to 7 are assigned here (the document lists the bits without numbers) |

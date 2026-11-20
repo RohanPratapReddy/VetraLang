@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/sum_types/run.sh : unit tests of the parts sum_types and sum_conversions (language level 2) and of their hooks in the type table,
+# tests/platform/vdk/compiler/sum_types/run.sh : unit tests of the parts sum_types and sum_conversions (language level 2) and of their hooks in the type table,
 # the conversions, the pre-scan, the aggregate types and the constants evaluator, with a test main assembled by mkunit.sh (a subset of the parts plus forward
 # stubs plus the main). Format and oracles: FORMAT.md. Output: one "FAIL sum_types/<name>: <detail>" line per failed check; last line the counts.
 # Environment: PRIMITIVE (release primitive compiler, built when unset), TMPDIR, PARTS_DIR (part directory under test), CASES_DIR (hand cases directory),
@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
 t_init sum_types
-PARTS=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
+PARTS=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
 t_primitive || { echo "FAIL sum_types/primitive: the primitive compiler is not available"; exit 1; }
 B=$T_DIR/bin; W=$T_DIR/work
 mkdir -p "$B" "$W"

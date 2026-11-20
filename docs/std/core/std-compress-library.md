@@ -765,3 +765,17 @@ $async $fn:"read_member"(string zip_path, string member) -> Result[$buf[u8], Any
     $ret Ok(sink.getvalue().clone());
 }
 ```
+
+
+---
+
+# 10. Layering Above the VVM Compression Engine (add-only, 2026-11-20)
+
+`std/core/compress` is the **user-level library** on top of the VVM compression engine (`platform/vvm/compression`, [`../../platform/vvm/16-compression-engine-scope-and-layering.md`](../../platform/vvm/16-compression-engine-scope-and-layering.md)). Rules:
+
+1. **One implementation per core codec**: the frame, `crc32c` and `xxh` checksums, bit io, the range coder, canonical Huffman, `lz_four`, the `zstd` decoder and fast encoder, `rans` and the VLZ codec live in the engine (a lower layer cannot import `std`); this library re-exports them with its existing names and keeps `deflate`, `zlib`, `gzip`, `snappy`, `lzma`, `xz`, `bzip_two`, archives and stream objects, reachable from the engine as extension codecs through a provider hook.
+2. **The surface stays buffer to buffer** (Section 2): `max_output_bytes`, bomb limits (Section 8.3) and `CompressError` (`E8860..E8869`, Section 8.4) are unchanged. Engine statuses (`E8380..E8399`, **PENDING owner confirmation**) map to `CompressError` as follows: bad frame to `ERR_COMP_CORRUPT_HEADER_OR_MAGIC`, checksum to `ERR_COMP_CHECKSUM_MISMATCH`, output limit to `ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED`, destination too small to `ERR_COMP_DST_BUFFER_TOO_SMALL`, dictionary to `ERR_COMP_DICTIONARY_MISMATCH` ([`../../platform/vvm/22-compression-determinism-errors-performance-and-tests.md`](../../platform/vvm/22-compression-determinism-errors-performance-and-tests.md) Section 3).
+3. **New user-visible operations** (the library spelling of engine features, added when the engine part exists): `frame_compress` and `frame_decompress` (the self-describing checksummed frame of [`../../platform/vvm/17-compression-codec-catalog-and-frame-formats.md`](../../platform/vvm/17-compression-codec-catalog-and-frame-formats.md)), `rans`, store building and queries for text and lanes (`HybridStore`, lane stores: [`../../platform/vvm/18-compression-stores-and-selection-policy.md`](../../platform/vvm/18-compression-stores-and-selection-policy.md)).
+4. **Users do not drive levels**: `$vmem` placement, `cl_scan`, `cl_packed` and `cl_swapped` are controlled by the allocator policy; user code calling a codec on a buffer it owns is the supported use.
+5. **Determinism** (Section 8.2) extends to frames: the same input and policy give the same bytes within one `encoder_rule_version`.
+6. **Model data** (quantization, KV, weight images, the neural codec) is in the engine; the user library for it stays `std/ml_dl/quantization_compression` and shares the engine's formulas ([`../../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md`](../../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md)).

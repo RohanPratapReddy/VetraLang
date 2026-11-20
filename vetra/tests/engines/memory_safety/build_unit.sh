@@ -4,4 +4,4 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 SR=$VETRA/tests/stdlib/support_runtime
 BTC=$(sh "$SR/toolchain.sh") || { echo "build_unit: no compiler" >&2; exit 1; }
-exec env BOOT_COMPILER="$BTC" sh "$HERE/../../tools/boot_vpi.sh" "$1" -o "$2" --root en="$VETRA/engines" --root ec="$VETRA/engine_controls/src" --root tk="$VETRA/tests/stdlib/support_text" --root bt="$VETRA/bootstrap/lib" --arena-mb "${VT_ARENA_MB:-56}"
+exec env BOOT_COMPILER="$BTC" sh "$HERE/../../tools/boot_vpi.sh" "$1" -o "$2" --root en="$VETRA/engines" --root vk="$VETRA/platform/vdk" --root vm="$VETRA/platform/vvm" --root ec="$VETRA/engine_controls" --root tk="$VETRA/tests/stdlib/support_text" --root bt="$VETRA/platform/vdk/lib" --arena-mb "${VT_ARENA_MB:-56}"

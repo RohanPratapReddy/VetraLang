@@ -1,0 +1,164 @@
+$lang: 1;
+# lower.vtra : VBF scalar program (select/ops.vtra record layout) to AArch64 machine code, the same subset as the x86-64 lowering.
+#   ae_lower(&[uint64] prog, uint64 nrec, uint64 nparams, uint64 nvregs, uint64 target_id, &Emit e) -> 0 or an error
+#   Frame: stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #frame. Value v lives at [sp + 8 * v]; x9 x10 x11 and d0 to d3 are scratch.
+#   Errors as for xe_lower. Division by zero runs brk #1 (the hardware answers 0); the minimum / -1 case is a recorded gap.
+$import: $be::targets;
+$import: $be::select;
+$import: ./enc;
+$import: ./abi;
+
+$buf[uint64:1024] al_off;
+$buf[uint64:2048] al_fix;
+
+$fn:"al_ld"(&Emit e, uint64 r, uint64 v) { ae_ldr(e, r, AE_SP, v * 8); $ret; }
+$fn:"al_st"(&Emit e, uint64 v, uint64 r) { ae_str(e, r, AE_SP, v * 8); $ret; }
+
+$fn:"al_cond"(uint64 op) -> uint64 {
+    $switch (op) {
+        $case 0x58: { $ret AE_EQ; }  $case 0x59: { $ret AE_NE; }  $case 0x5a: { $ret AE_LO; }  $case 0x5b: { $ret AE_LS; }  $case 0x5c: { $ret AE_HI; }
+        $case 0x5d: { $ret AE_HS; }  $case 0x5e: { $ret AE_LT; }  $case 0x5f: { $ret AE_LE; }  $case 0x60: { $ret AE_GT; }
+        else: { $ret AE_GE; }
+    }
+    $ret AE_GE;
+}
+
+$fn:"al_binary"(&Emit e, uint64 op, uint64 d, uint64 a, uint64 x) {
+    al_ld(e, 9, a); al_ld(e, 10, x);
+    $switch (op) {
+        $case 0x20: { ae_add_r(e, 9, 9, 10); }
+        $case 0x25: { ae_sub_r(e, 9, 9, 10); }
+        $case 0x2a: { ae_mul(e, 9, 9, 10); }
+        $case 0x40: { ae_and_r(e, 9, 9, 10); }
+        $case 0x41: { ae_orr_r(e, 9, 9, 10); }
+        $case 0x42: { ae_eor_r(e, 9, 9, 10); }
+        $case 0x30: { ae_cbnz(e, 10); em_patch32(e, e.len - 4, 0xb5000000 | (2 <&s 5) | 10); ae_brk(e, 1); ae_udiv(e, 9, 9, 10); }
+        $case 0x31: { ae_cbnz(e, 10); em_patch32(e, e.len - 4, 0xb5000000 | (2 <&s 5) | 10); ae_brk(e, 1); ae_sdiv(e, 9, 9, 10); }
+        $case 0x32: { ae_cbnz(e, 10); em_patch32(e, e.len - 4, 0xb5000000 | (2 <&s 5) | 10); ae_brk(e, 1); ae_udiv(e, 11, 9, 10); ae_msub(e, 9, 11, 10, 9); }
+        $case 0x33: { ae_cbnz(e, 10); em_patch32(e, e.len - 4, 0xb5000000 | (2 <&s 5) | 10); ae_brk(e, 1); ae_sdiv(e, 11, 9, 10); ae_msub(e, 9, 11, 10, 9); }
+        $case 0x44: { ae_lslv(e, 9, 9, 10); ae_subs_i(e, AE_XZR, 10, 64); ae_csel(e, 9, 9, AE_XZR, AE_LO); }
+        $case 0x45: { ae_lsrv(e, 9, 9, 10); ae_subs_i(e, AE_XZR, 10, 64); ae_csel(e, 9, 9, AE_XZR, AE_LO); }
+        $case 0x46: { ae_movz(e, 11, 63, 0); ae_subs_r(e, AE_XZR, 10, 11); ae_csel(e, 10, 10, 11, AE_LO); ae_asrv(e, 9, 9, 10); }
+        else: { ae_subs_r(e, AE_XZR, 9, 10); ae_cset(e, 9, al_cond(op)); }
+    }
+    al_st(e, d, 9);
+    $ret;
+}
+
+$fn:"al_float"(&Emit e, uint64 op, uint64 d, uint64 a, uint64 x, uint64 c) {
+    al_ld(e, 9, a); ae_fmov_dx(e, 1, 9);
+    $if (op == VOP_FMA) {
+        al_ld(e, 9, x); ae_fmov_dx(e, 2, 9); al_ld(e, 9, c); ae_fmov_dx(e, 3, 9);
+        ae_fmadd(e, 0, 1, 2, 3);
+    }
+    $if (op != VOP_FMA) {
+        $if (op != VOP_FSQRT && op != VOP_FNEG) { al_ld(e, 9, x); ae_fmov_dx(e, 2, 9); }
+        $switch (op) {
+            $case 0x68: { ae_fadd(e, 0, 1, 2); }
+            $case 0x69: { ae_fsub(e, 0, 1, 2); }
+            $case 0x6a: { ae_fmul(e, 0, 1, 2); }
+            $case 0x6b: { ae_fdiv(e, 0, 1, 2); }
+            $case 0x70: { ae_fsqrt(e, 0, 1); }
+            else: { ae_fneg(e, 0, 1); }
+        }
+    }
+    ae_fmov_xd(e, 9, 0);
+    al_st(e, d, 9);
+    $ret;
+}
+
+$fn:"al_epilogue"(&Emit e) { ae_add_i(e, AE_SP, AE_FP, 0); ae_ldp_post(e, AE_FP, AE_LR, AE_SP, 16); ae_ret(e); $ret; }
+
+$fn:"ae_lower"(&[uint64] prog, uint64 nrec, uint64 nparams, uint64 nvregs, uint64 id, &Emit e) -> int64 {
+    $var: uint64 cc <- tg_cc(id);
+    $var: uint64 i <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 op <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 nfix <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 t <- 0;
+    $var: bool known <- false;
+    $if (tg_isa(id) != ISA_CPU_A || !tg_is_cpu(id)) { $ret ERR_BE_TARGET_UNKNOWN; }
+    $if (nparams > ae_arg_count(cc) || nvregs > 400 || nrec > 1024 || nparams > nvregs || prog.len < nrec * REC_WORDS) { $ret ERR_BE_BAD_OPERAND; }
+    ae_stp_pre(e, AE_FP, AE_LR, AE_SP, -16);
+    ae_add_i(e, AE_FP, AE_SP, 0);
+    ae_sub_i(e, AE_SP, AE_SP, ae_frame_bytes(nvregs));
+    $while (i < nparams) { al_st(e, i, i); i += 1; }
+    i <- 0;
+    $while (i < nrec) {
+        b <- i * REC_WORDS;
+        op <- prog[b]; d <- prog[b + 1]; a <- prog[b + 2]; x <- prog[b + 3]; c <- prog[b + 4];
+        al_off[i] <- e.len;
+        known <- false;
+        $if (op == VOP_ICONST) {
+            known <- true;
+            $if (d >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            ae_mov_i(e, 9, a); al_st(e, d, 9);
+        }
+        $if (vop_is_binary_int(op) || vop_is_divrem(op) || vop_is_shift(op) || vop_is_compare(op)) {
+            known <- true;
+            $if (d >= nvregs || a >= nvregs || x >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            al_binary(e, op, d, a, x);
+        }
+        $if (vop_is_float(op) && op != VOP_FMA && op != VOP_FSQRT && op != VOP_FNEG) {
+            known <- true;
+            $if (d >= nvregs || a >= nvregs || x >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            al_float(e, op, d, a, x, 0);
+        }
+        $if (op == VOP_FSQRT || op == VOP_FNEG) {
+            known <- true;
+            $if (d >= nvregs || a >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            al_float(e, op, d, a, 0, 0);
+        }
+        $if (op == VOP_FMA) {
+            known <- true;
+            $if (d >= nvregs || a >= nvregs || x >= nvregs || c >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            al_float(e, op, d, a, x, c);
+        }
+        $if (op == VOP_NEG || op == VOP_NOT) {
+            known <- true;
+            $if (d >= nvregs || a >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            al_ld(e, 9, a);
+            $if (op == VOP_NEG) { ae_neg(e, 9, 9); }
+            $if (op == VOP_NOT) { ae_mvn(e, 9, 9); }
+            al_st(e, d, 9);
+        }
+        $if (op == VOP_SELECT) {
+            known <- true;
+            $if (d >= nvregs || a >= nvregs || x >= nvregs || c >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            al_ld(e, 9, c); al_ld(e, 10, x); al_ld(e, 11, a);
+            ae_subs_i(e, AE_XZR, 11, 0); ae_csel(e, 9, 10, 9, AE_NE); al_st(e, d, 9);
+        }
+        $if (op == VOP_BR) {
+            known <- true;
+            $if (a >= nrec || nfix >= 1024) { $ret ERR_BE_BAD_OPERAND; }
+            at <- ae_b(e); al_fix[nfix * 2] <- at; al_fix[nfix * 2 + 1] <- a; nfix += 1;
+        }
+        $if (op == VOP_BRIF) {
+            known <- true;
+            $if (a >= nvregs || x >= nrec || nfix >= 1024) { $ret ERR_BE_BAD_OPERAND; }
+            al_ld(e, 9, a);
+            at <- ae_cbnz(e, 9); al_fix[nfix * 2] <- at; al_fix[nfix * 2 + 1] <- (x | 0x100000); nfix += 1;
+        }
+        $if (op == VOP_RET) {
+            known <- true;
+            $if (a >= nvregs) { $ret ERR_BE_BAD_OPERAND; }
+            $if (c == 1) { ae_ldr_d(e, 0, AE_SP, a * 8); }
+            $if (c != 1) { al_ld(e, 0, a); }
+            al_epilogue(e);
+        }
+        $if (!known) { $ret ERR_BE_UNSUPPORTED_OP; }
+        i += 1;
+    }
+    ae_brk(e, 0);
+    $while (t < nfix) {
+        $if ((al_fix[t * 2 + 1] & 0x100000) != 0) { ae_patch_c(e, al_fix[t * 2], al_off[al_fix[t * 2 + 1] & 0xfffff]); }
+        $if ((al_fix[t * 2 + 1] & 0x100000) == 0) { ae_patch_b(e, al_fix[t * 2], al_off[al_fix[t * 2 + 1]]); }
+        t += 1;
+    }
+    $ret e.err;
+}

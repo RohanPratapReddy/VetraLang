@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/aggregate_stress/run.sh : adversarial stress layer of language level 1c (by-value structs, aggregate and array literals,
+# tests/platform/vdk/compiler/aggregate_stress/run.sh : adversarial stress layer of language level 1c (by-value structs, aggregate and array literals,
 # static data, function pointers, enums). Format: FORMAT.md. POSIX sh + coreutils + awk (gawk-compatible string handling of NUL bytes).
 # Usage: sh run.sh [family ...]     Families: structs big params fnptr enum expr recur diag limits hand fuzz chain (default: all).
 # Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, STRESS_SCALE (percent of the
@@ -7,8 +7,8 @@
 # (non-empty: every expectation is corrupted, used by selftest.sh), TMPDIR.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 GEN=$HERE/gen
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
@@ -17,7 +17,7 @@ t_init aggregate_stress
 REF=$PRIMITIVE
 [ -x "$REF" ] || { echo "FAIL aggregate_stress: no executable reference compiler: $REF"; exit 99; }
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi
@@ -181,6 +181,6 @@ fi
 
 # ---- fixed point of the bootstrap chain
 if want chain && [ -z "${STRESS_NO_CHAIN:-}" ]; then
-    if sh "$ROOT/bootstrap/build_chain.sh" > "$T_DIR/chain.out" 2>&1; then t_pass "chain/fixed_point"; else t_fail "chain/fixed_point" "build_chain.sh failed: $(tail -n 3 "$T_DIR/chain.out" | tr '\n' '|')"; fi
+    if sh "$ROOT/platform/vdk/compiler/build_chain.sh" > "$T_DIR/chain.out" 2>&1; then t_pass "chain/fixed_point"; else t_fail "chain/fixed_point" "build_chain.sh failed: $(tail -n 3 "$T_DIR/chain.out" | tr '\n' '|')"; fi
 fi
 t_summary

@@ -1,6 +1,6 @@
 # execution engine: interfaces
 
-Import `$import: $en::execution;` with roots `en`, `bt` (`bootstrap/lib`), `ec` (`engine_controls/src`). Reused: `$bt::str`, `$ec::control_registry` (`ctl_find_name`). Status values: `int64`, 0 success, else an `ERR_EXEC_*` code.
+Import `$import: $vm::executor;` with roots `en`, `bt` (`platform/vdk/lib`), `ec` (`engine_controls`). Reused: `$bt::str`, `$ec::control_registry` (`ctl_find_name`). Status values: `int64`, 0 success, else an `ERR_EXEC_*` code.
 
 | Part | Functions |
 | :-- | :-- |

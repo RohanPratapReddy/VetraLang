@@ -1,7 +1,7 @@
 # VDK: IMPLEMENTATION STATUS & THE BUILD PLAN'S MODULES (WHAT EXISTS UNDER `vetra/`, WAVES W0 TO W8, LANGUAGE GATES, TRACEABILITY)
 
 - **NOTE**: This file answers one question for the VDK: *what of the kit exists today, and in what order will the rest be built?* It states the contents of the repository tree under `vetra/` (verified against the files), the state of each of the seven build plans, and the **build plan 7**: the mapping of the 167 documents of `docs/cli`, `docs/conventions`, `docs/engines`, `docs/others` and `docs/std` to Vetra modules, the language-feature gates that decide which module can be written when, the waves W0 to W8, the per-module test layers, the traceability and coverage gates, and the doc-example census. It is the status companion to the product files of this set; every other VDK file marks IMPLEMENTED and DOCUMENTED rows by the facts recorded here.
-- **NOTE (sources)**: the tree under `vetra/`, `vetra/bootstrap/README.md`, `.dmp/plans/0-master-roadmap.md` and plans 1 to 7 (read-only inputs; the plans are private working notes that no document links). Plan numbers: 1 primitive compiler, 2 bootstrap compiler and language ladder, 3 language front end, 4 VIR, optimizer, back ends, objects, driver, 5 runtime, 6 interpreter, JIT, debugger, testing, 7 CLI, engines, conventions, rule books, standard library. The master roadmap (2026-11-14) fixes the rules; plan 7 is dated 2026-11-15.
+- **NOTE (sources)**: the tree under `vetra/`, `vetra/platform/vdk/compiler/README.md`, `.dmp/plans/0-master-roadmap.md` and plans 1 to 7 (read-only inputs; the plans are private working notes that no document links). Plan numbers: 1 primitive compiler, 2 bootstrap compiler and language ladder, 3 language front end, 4 VIR, optimizer, back ends, objects, driver, 5 runtime, 6 interpreter, JIT, debugger, testing, 7 CLI, engines, conventions, rule books, standard library. The master roadmap (2026-11-14) fixes the rules; plan 7 is dated 2026-11-15.
 - **NOTE (status marks)**: **IMPLEMENTED**, **DOCUMENTED** (specified in `docs/`), **PLAN** (planned in `.dmp/plans`, not built), **PLATFORM**, **PENDING CONVENTION (R6-VDK-nn)**.
 - **NOTE (dates)**: facts are as of 2026-11-15.
 
@@ -35,18 +35,17 @@ Verified listing of `vetra/` (top level and the first levels below it); the rema
 | :--- | :--- | :-: |
 | `vetra/build.vtramk` | root build file, 0 bytes | placeholder |
 | `vetra/*.dis` | an empty file literally named `*.dis` (a leftover) | n/a |
-| `vetra/bootstrap/primitive/` | `primitive_x86_64.asm`, `src/*.inc` (18 parts), `INTERFACES.md`, `README.md`, `VERSION` (0.1.0), `build.sh` | IMPLEMENTED |
-| `vetra/bootstrap/src/` | `bootstrap_compiler.vtra` (generated, committed), `verify_reproducibility.vtra`, `compiler/` (about 70 part files plus interface documents `INTERFACES.md`, `FRONTEND_INTERFACES.md`, `BACKEND_INTERFACES.md`, `LADDER_INTERFACES{,_B,_C,_D}.md`, `order.txt`, `constants.tbl`, `messages_extra.table`) | IMPLEMENTED |
-| `vetra/bootstrap/gate/` | `sha256.vtra`, `sha256sum.vtra`, `compare_files.vtra`, `gate_common.vtra`, `build_gate.sh` | IMPLEMENTED |
-| `vetra/bootstrap/lib/` | `mem.vtra`, `str.vtra`, `hash.vtra`, `fmt.vtra`, `diag.vtra`, `README.md` | IMPLEMENTED |
-| `vetra/bootstrap/spec/` | 27 documents and tables: contract, ladder, level grammars and semantics, owner decisions, primitive language and code layout, generated tables | IMPLEMENTED (documentation) |
-| `vetra/bootstrap/tools/` | `amalgam.sh`, `amalgam_check.awk`, `decls.awk`, `subst_consts.awk`, `lint_names.sh`, `lint_names.allow`, `gen_messages.sh`, `generate_templates.sh`, `extract_messages.sh`, `extract_templates.sh`, `README.md` | IMPLEMENTED |
-| `vetra/bootstrap/build_chain.sh` | the reproducibility chain | IMPLEMENTED |
-| `vetra/bootstrap/a.vtra`, `b.vtra` | two 70-byte scratch programs | scratch |
-| `vetra/engines/interpreter/` | `spec/` (`isa.tbl`, `instruction_set.md`, `container_format.md`, `verifier.md`, `verifier_messages.tbl`, `machine.md`, `debugger.md`, `bytecode_compiler.md`, `assembler.md`), `src/` (container, verifier, machine, disassembler, monitor, bytecode compiler, fuzz, generated tables), `tools/` (`assemble.sh`, `assemble.awk`, `expand.awk`, `gen_isa.sh`, `gen_messages.sh`), `unit/` (`vmtool.vtra`, `entry.vtra`), `build.sh` | IMPLEMENTED |
-| `vetra/tests/primitive/` | 14 layers plus `scale` | IMPLEMENTED |
-| `vetra/tests/bootstrap_compiler/` | 17 layer directories | IMPLEMENTED |
-| `vetra/tests/interpreter/` | 12 layers | IMPLEMENTED |
+| `vetra/platform/vdk/seed/` | `primitive_x86_64.asm`, `src/*.inc` (18 parts), `INTERFACES.md`, `README.md`, `VERSION` (0.1.0), `build.sh` | IMPLEMENTED |
+| `vetra/platform/vdk/compiler/unit/` | `compiler.vtra` (generated, committed), `verify_reproducibility.vtra`, `compiler/` (about 70 part files plus interface documents `INTERFACES.md`, `FRONTEND_INTERFACES.md`, `BACKEND_INTERFACES.md`, `LADDER_INTERFACES{,_B,_C,_D}.md`, `order.txt`, `constants.tbl`, `messages_extra.table`) | IMPLEMENTED |
+| `vetra/platform/vdk/gate/` | `sha256.vtra`, `sha256sum.vtra`, `compare_files.vtra`, `gate_common.vtra`, `build_gate.sh` | IMPLEMENTED |
+| `vetra/platform/vdk/lib/` | `mem.vtra`, `str.vtra`, `hash.vtra`, `fmt.vtra`, `diag.vtra`, `README.md` | IMPLEMENTED |
+| `vetra/platform/vdk/compiler/spec/` | 27 documents and tables: contract, ladder, level grammars and semantics, owner decisions, primitive language and code layout, generated tables | IMPLEMENTED (documentation) |
+| `vetra/platform/vdk/tools/` | `amalgam.sh`, `amalgam_check.awk`, `decls.awk`, `subst_consts.awk`, `lint_names.sh`, `lint_names.allow`, `gen_messages.sh`, `generate_templates.sh`, `extract_messages.sh`, `extract_templates.sh`, `README.md` | IMPLEMENTED |
+| `vetra/platform/vdk/compiler/build_chain.sh` | the reproducibility chain | IMPLEMENTED |
+| `vetra/platform/vvm/interpreter/` | `spec/` (`isa.tbl`, `instruction_set.md`, `container_format.md`, `verifier.md`, `verifier_messages.tbl`, `machine.md`, `debugger.md`, `bytecode_compiler.md`, `assembler.md`), `src/` (container, verifier, machine, disassembler, monitor, bytecode compiler, fuzz, generated tables), `tools/` (`assemble.sh`, `assemble.awk`, `expand.awk`, `gen_isa.sh`, `gen_messages.sh`), `unit/` (`vmtool.vtra`, `entry.vtra`), `build.sh` | IMPLEMENTED |
+| `vetra/tests/platform/vdk/seed/` | 14 layers plus `scale` | IMPLEMENTED |
+| `vetra/tests/platform/vdk/compiler/` | 17 layer directories | IMPLEMENTED |
+| `vetra/tests/platform/vvm/interpreter/` | 12 layers | IMPLEMENTED |
 | `vetra/tests/tools/` | doc and layout tooling with self-tests, `rungs.table`, `compiler_requests.table`, `doc_waves.table`, `gate_keywords.table`, `layout.allow`, `layout_digit_names.table`, `vtest.{sh,lib}`, `toolprobe.sh`, `stamp.awk` | IMPLEMENTED (W0) |
 | `vetra/tests/stdlib/` | `doc_examples.manifest`, `trace/planned.table` | IMPLEMENTED (data) |
 | `vetra/registrar.pkg.yml`, `engine_controls/`, `compiler/`, `cli/`, `std/`, `non_std/`, `data/`, `examples/`, `engines/{execution,memory_safety,debug,testing_bench,...}` | not present | PLAN |
@@ -247,7 +246,7 @@ Plan 7 Section 5.9 (all waves):
 | 3 | differential | module against a host tool or second implementation | `toolprobe.sh` table; path B versus path A |
 | 4 | property and fuzz | round trips, algebraic laws, parser robustness | fixed-seed awk generator, fixed case count |
 | 5 | doc examples | every ` ```vetra ` block classified and run as far as its class allows | the doc text |
-| 6 | determinism | build twice, run twice, byte-compare outputs and the unit hash | `sha256` from `bootstrap/gate` |
+| 6 | determinism | build twice, run twice, byte-compare outputs and the unit hash | `sha256` from `platform/vdk/gate` |
 | 7 | hygiene | no untracked files after the run, name lint, no private-folder mention, no digits in names | `lint_names.sh`, `check_layout.sh` |
 
 Absent oracle tools make the dependent checks `SKIP(tool)` and are listed in the report; the oracle table of host tools is `sha256sum sha1sum md5sum cksum gzip xz zstd bzip2 base64 od printf date bc awk jq sqlite3 openssl nc` (`toolprobe.sh`).
@@ -334,7 +333,7 @@ Plan 7 Section 8 lists risks (symbol ceiling of the bootstrap path, the size of 
 | 74 modules need higher rungs | concrete subsets plus stamping; `gated:` status |
 | documents lag implementation (for example the level-1c README) | this set records the lag instead of editing the documents |
 | no hardware | simulation, capability probes, `SKIP`, never `PASS` |
-| the two Python test generators in `tests/primitive/{codegen,disasm}` | known exceptions to be rewritten (master roadmap rule 6) |
+| the two Python test generators in `tests/platform/vdk/seed/{codegen,disasm}` | known exceptions to be rewritten (master roadmap rule 6) |
 
 ---
 

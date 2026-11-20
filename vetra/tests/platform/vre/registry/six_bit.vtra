@@ -1,0 +1,43 @@
+$lang: 2;
+# six_bit.vtra : the six bit name alphabet (packed MSB first, a zero symbol ends a name, zero padding to a byte) and the name hash. The expected
+# bytes are worked by hand in the format document; the hash values are the published FNV one a vectors for the empty text, "a" and "foobar".
+$import: $tk::testkit;
+$import: $vr::registry;
+
+$buf[uint8:64] sb_out;
+$buf[uint8:64] sb_back;
+
+$fn:"sb_show"(str label, &[uint8] name) {
+    $var: uint64 n <- vrg_name_pack(sb_out[0:64], 0, name);
+    $var: uint64 k <- 0;
+    tk_str(label); tk_str(" "); tk_u64(n); tk_str(" ");
+    $while (k < n) { tk_hex(sb_out[k] as uint64, 2); k += 1; }
+    tk_nl();
+    $ret;
+}
+
+$fn:"sb_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (k < a.len) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 m <- 0;
+    tk_init();
+    sb_show("AB", "AB");
+    sb_show("underscore", "_");
+    sb_show("a9", "a9");
+    tk_check("outside_alphabet", vrg_name_pack(sb_out[0:64], 0, "a-b") == 0);
+    tk_check("empty_refused", vrg_name_pack(sb_out[0:64], 0, "") == 0);
+    vrg_name_pack(sb_out[0:64], 0, "ERR_Zz_09");
+    m <- vrg_name_unpack(sb_out[0:64], 0, 64, sb_back[0:64]);
+    tk_check("round_trip", m == 9 && sb_same(sb_back[0:9], "ERR_Zz_09"));
+    tk_check("unpack_limit", vrg_name_unpack(sb_out[0:64], 0, 2, sb_back[0:64]) == 0 - 1);
+    tk_check("unpack_small_destination", vrg_name_unpack(sb_out[0:64], 0, 64, sb_back[0:3]) == 0 - 1);
+    tk_str("fnv empty "); tk_hex(vrg_fnv(""), 16); tk_nl();
+    tk_str("fnv a "); tk_hex(vrg_fnv("a"), 16); tk_nl();
+    tk_str("fnv foobar "); tk_hex(vrg_fnv("foobar"), 16); tk_nl();
+    $ret tk_finish();
+}

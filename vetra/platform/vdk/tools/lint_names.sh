@@ -3,7 +3,7 @@
 #
 # Usage: sh lint_names.sh [--root DIR] [--parts DIR] [--allow FILE] [--names-only | --style-only] [--deny-warnings]
 #   --root   tree to check                                   (default: the vetra directory that contains this tools directory)
-#   --parts  directory of part files for the style rules     (default: <root>/bootstrap/src/compiler)
+#   --parts  directory of part files for the style rules     (default: <root>/platform/vdk/compiler/parts)
 #   --allow  exceptions file                                 (default: lint_names.allow next to this script)
 # Output: one line per violation, sorted, "<path>[:<line>]: [<rule>] <message>"; exit 0 when clean, 1 on violations, 2 on usage errors.
 #
@@ -13,6 +13,7 @@
 #                below, stage/phase/plan/part followed by digits, s<digits>, l<digits>[letter]
 #   text-word    a line contains one of the banned words (whole word, any case; stage followed by a digit counts too)
 #   text-dmp     a line refers to the private notes folder (a path starting with a dot and the letters dmp)
+#   error-registry  a violation of platform/vre/registry/tools/error_registry_check.sh (printed with its code: SAMENAME, BANDOVERLAP, MISSING, UNPARSED, OUTBAND, LOCALCODE, VERIFY, TABLE)
 #   vpi-ambiguous, vpi-reserved, vpi-module-missing, vpi-module-duplicate, vpi-header  directory-package errors of the facade file vpi.vtra (rules and ids in
 #                vpi_rules.awk; the message carries the symbolic ERR_PKG_VPI_* id). vpi-orphan, vpi-legacy, vpi-no-export, vpi-outside-root are warnings (WARN_PKG_VPI_*):
 #                printed on stderr, they do not change the exit status unless --deny-warnings is given.
@@ -30,7 +31,7 @@
 # PATH is a path relative to --root, or a prefix ending in "/". Blank lines and lines starting with '#' are ignored.
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
 PARTS=
 ALLOW=$HERE/lint_names.allow
 DO_NAMES=1
@@ -50,7 +51,7 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
-[ -n "$PARTS" ] || PARTS=$ROOT/bootstrap/src/compiler
+[ -n "$PARTS" ] || PARTS=$ROOT/platform/vdk/compiler/parts
 [ -f "$ALLOW" ] || ALLOW=/dev/null
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/lint.XXXXXX") || exit 99
@@ -115,6 +116,12 @@ if [ "$DO_STYLE" -eq 1 ] && [ -d "$PARTS" ]; then
                 if ((kind == "param" || kind == "local") && (name ~ /_/ || name ~ /[A-Z]/)) printf "style-local\t%s\t%s\t%s \"%s\" must be one lowercase word without underscore\n", lab, ln, kind, name
             }' >> "$V"
     done
+fi
+
+# ---- error registry: the check of platform/vre/registry/tools (skipped when the tree has no err.vrg)
+ERC=$ROOT/platform/vre/registry/tools/error_registry_check.sh
+if [ "$DO_NAMES" -eq 1 ] && [ -f "$ERC" ] && [ -f "$ROOT/platform/vre/registry/err.vrg" ]; then
+    sh "$ERC" -r "$ROOT" 2>/dev/null | sed '$d' | awk '{ c = $1; sub(/^[^ ]+ /, ""); printf "error-registry\tplatform/vre/registry/err.vrg\t0\t%s %s\n", c, $0 }' >> "$V"
 fi
 
 # ---- exceptions, sort, print

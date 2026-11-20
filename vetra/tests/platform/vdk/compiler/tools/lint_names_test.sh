@@ -1,5 +1,5 @@
 #!/bin/sh
-# lint_names_test.sh : unit cases for bootstrap/tools/lint_names.sh. Every rule is proven with a seeded violation (fixtures are built
+# lint_names_test.sh : unit cases for platform/vdk/tools/lint_names.sh. Every rule is proven with a seeded violation (fixtures are built
 # at run time in a scratch tree, never committed, so they cannot trip the real tree's lint); clean input is accepted.
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"
@@ -11,7 +11,7 @@ W_PL=pl; W_PL=${W_PL}an
 W_ST=sta; W_ST=${W_ST}ge
 W_DMP=.d; W_DMP=${W_DMP}mp
 
-fresh() { R=$T_DIR/tree.$1; rm -rf "$R"; mkdir -p "$R/bootstrap/src/compiler" "$R/docs"; : > "$T_DIR/noallow"; }
+fresh() { R=$T_DIR/tree.$1; rm -rf "$R"; mkdir -p "$R/platform/vdk/compiler/parts" "$R/docs"; : > "$T_DIR/noallow"; }
 mkf() { mkdir -p "$(dirname "$R/$1")"; printf '%s\n' "$2" > "$R/$1"; }
 lint() { t_exec sh "$LN" --root "$R" --allow "${ALLOWF:-$T_DIR/noallow}" "$@"; }
 # viol <name> <rule> <path regexp>: exit 1 and an output line carrying the rule and the path
@@ -22,7 +22,7 @@ viol() {
 
 # ---- clean tree
 fresh clean
-mkf bootstrap/src/compiler/state.vtra '# PART state
+mkf platform/vdk/compiler/parts/state.vtra '# PART state
 $fn:"st_get"(int64 slot) -> int64 { $ret slot; }
 $fn:"st_six"(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f) -> int64 { $ret a; }'
 mkf docs/x86_64.md 'uses uint8 and x86_64 and ERR_BOOT_002; an explanation of planets and stages and the planner'
@@ -31,7 +31,7 @@ lint; t_assert_rc clean_tree 0
 t_assert_eq clean_tree_prints_nothing "$(cat "$T_DIR/out")" ''
 
 # ---- file and folder names
-fresh n1; mkf bootstrap/src/compiler/01_state.vtra 'x'
+fresh n1; mkf platform/vdk/compiler/parts/01_state.vtra 'x'
 lint --names-only; viol numeric_prefixed_file name-prefix '01_state.vtra'
 fresh n2; mkf 2-notes/readme.md 'x'
 lint --names-only; viol numeric_prefixed_folder name-prefix '2-notes'
@@ -104,27 +104,27 @@ lint --allow "$T_DIR/missing-allow-file"; t_assert_rc missing_allow_file_means_n
 
 # ---- style rules on part files
 fresh s1
-mkf bootstrap/src/compiler/p.vtra '# PART p
+mkf platform/vdk/compiler/parts/p.vtra '# PART p
 $fn:"pp_six"(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f) -> int64 { $ret a; }
 $fn:"pp_seven"(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, int64 g) -> int64 { $ret a; }'
 lint --style-only; viol seven_parameters style-params 'p.vtra:3'
 t_assert_out_no six_parameters_accepted 'p.vtra:2'
 fresh s2
-mkf bootstrap/src/compiler/p.vtra '# PART p
+mkf platform/vdk/compiler/parts/p.vtra '# PART p
 $fn:"pp_f"(int64 a,
    int64 b, int64 c, int64 d,
    int64 e, int64 f, int64 g, int64 h) -> int64 { $ret a; }'
 lint --style-only; viol multiline_signature_params style-params 'p.vtra:2'
 fresh s3
 L60=$(printf 'p%.0s' $(seq 1 54)); N60=pp_${L60}x_y; N61=${N60}z
-mkf bootstrap/src/compiler/p.vtra "# PART p
+mkf platform/vdk/compiler/parts/p.vtra "# PART p
 \$fn:\"$N60\"() -> int64 { \$ret 1; }
 \$fn:\"$N61\"() -> int64 { \$ret 1; }"
 lint --style-only; viol identifier_61_chars style-length 'p.vtra:3'
 t_assert_out_no identifier_60_chars_accepted 'p.vtra:2'
 t_assert_eq name60_is_60 "${#N60}" 60
 fresh s4
-mkf bootstrap/src/compiler/p.vtra '# PART p
+mkf platform/vdk/compiler/parts/p.vtra '# PART p
 $fn:"__pp_main__"() -> int64 { $ret 1; }
 $buf[uint8:8] __dd__;
 $fn:"pp_ok__x"() -> int64 { $ret 1; }'
@@ -132,7 +132,7 @@ lint --style-only; viol dunder_function style-dunder 'p.vtra:2'
 t_assert_out_re dunder_buffer 'p.vtra:3.*style-dunder'
 t_assert_out_no inner_double_underscore_is_not_a_dunder 'p.vtra:4.*style-dunder'
 fresh s5
-mkf bootstrap/src/compiler/p.vtra '# PART p
+mkf platform/vdk/compiler/parts/p.vtra '# PART p
 $fn:"helper"() -> int64 { $ret 1; }
 $buf[uint8:8] scratch;
 $struct: Args { int64 q; }'
@@ -140,7 +140,7 @@ lint --style-only; viol function_without_prefix style-global 'p.vtra:2'
 t_assert_out_re buffer_without_prefix 'p.vtra:3.*style-global'
 t_assert_out_re struct_without_prefix 'p.vtra:4.*style-global'
 fresh s6
-mkf bootstrap/src/compiler/p.vtra '# PART p
+mkf platform/vdk/compiler/parts/p.vtra '# PART p
 $fn:"pp_f"(int64 my_arg, int64 Big) -> int64 {
     $var: int64 tmp_val <- 1;
     $var: int64 ok <- 2;
@@ -151,31 +151,31 @@ t_assert_out_re param_with_uppercase 'p.vtra:2.*"Big"'
 t_assert_out_re local_with_underscore 'p.vtra:3.*"tmp_val"'
 t_assert_out_no one_word_local_accepted 'p.vtra:4'
 fresh s7
-{ echo '# PART p'; echo '$fn:"pp_long"() -> int64 {'; i=0; while [ $i -lt 117 ]; do echo '    $var: int64 vv <- 1;'; i=$((i + 1)); done; echo '    $ret 1;'; echo '}'; } > "$R/bootstrap/src/compiler/p.vtra"
+{ echo '# PART p'; echo '$fn:"pp_long"() -> int64 {'; i=0; while [ $i -lt 117 ]; do echo '    $var: int64 vv <- 1;'; i=$((i + 1)); done; echo '    $ret 1;'; echo '}'; } > "$R/platform/vdk/compiler/parts/p.vtra"
 lint --style-only; t_assert_rc function_of_120_lines_accepted 0
-{ echo '# PART p'; echo '$fn:"pp_long"() -> int64 {'; i=0; while [ $i -lt 118 ]; do echo '    $var: int64 vv <- 1;'; i=$((i + 1)); done; echo '    $ret 1;'; echo '}'; } > "$R/bootstrap/src/compiler/p.vtra"
+{ echo '# PART p'; echo '$fn:"pp_long"() -> int64 {'; i=0; while [ $i -lt 118 ]; do echo '    $var: int64 vv <- 1;'; i=$((i + 1)); done; echo '    $ret 1;'; echo '}'; } > "$R/platform/vdk/compiler/parts/p.vtra"
 lint --style-only; viol function_of_121_lines style-fnlines 'p.vtra:2'
 fresh s8
-mkf bootstrap/src/compiler/p.vtra '# PART p
+mkf platform/vdk/compiler/parts/p.vtra '# PART p
 # $fn:"commented"(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, int64 g) -> int64 { }
 /? $fn:"blockcommented"(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, int64 g) -> int64 { }
 ?/
 $fn:"pp_ok"() -> int64 { $ret "$fn:\"in_string\"(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, int64 g)"; }'
 lint --style-only; t_assert_rc commented_out_code_ignored 0
 fresh s9
-mkf bootstrap/src/compiler/p.vtra '# PART p
+mkf platform/vdk/compiler/parts/p.vtra '# PART p
 $fn:"bad"(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, int64 g) -> int64 { $ret 1; }'
 lint --names-only; t_assert_rc names_only_skips_style 0
 lint --style-only; t_assert_rc style_only_runs_style 1
 fresh s10
-mkf bootstrap/src/compiler/p.vtra '# PART p
+mkf platform/vdk/compiler/parts/p.vtra '# PART p
 $fn:"bad"() -> int64 { $ret 1; }'
-mkdir -p "$R/elsewhere"; cp "$R/bootstrap/src/compiler/p.vtra" "$R/elsewhere/q.vtra"
+mkdir -p "$R/elsewhere"; cp "$R/platform/vdk/compiler/parts/p.vtra" "$R/elsewhere/q.vtra"
 lint --style-only --parts "$R/elsewhere"; viol parts_option_selects_directory style-global 'elsewhere/q.vtra:2'
 fresh s11
-mkf bootstrap/src/compiler/p.vtra '# PART p
+mkf platform/vdk/compiler/parts/p.vtra '# PART p
 $fn:"bad"() -> int64 { $ret 1; }'
-printf 'style-global bootstrap/src/compiler/p.vtra   # reason\n' > "$T_DIR/allow4"; ALLOWF=$T_DIR/allow4; lint --style-only
+printf 'style-global platform/vdk/compiler/parts/p.vtra   # reason\n' > "$T_DIR/allow4"; ALLOWF=$T_DIR/allow4; lint --style-only
 t_assert_rc style_exception_silences 0
 unset ALLOWF
 

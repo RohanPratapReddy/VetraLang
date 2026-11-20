@@ -1,15 +1,15 @@
 #!/bin/sh
-# tests/bootstrap_compiler/chain/run.sh : the bootstrap chain (bootstrap/build_chain.sh) and the self-hosting fixed point. Format: FORMAT.md.
+# tests/platform/vdk/compiler/chain/run.sh : the bootstrap chain (platform/vdk/compiler/build_chain.sh) and the self-hosting fixed point. Format: FORMAT.md.
 # Usage: sh run.sh      Environment: TMPDIR. POSIX sh + coreutils + awk + setarch only; nothing is read from the primitive layers' build
 # state (the chain script builds its own primitive compiler). One line FAIL chain/<name>: <detail> per failure and a last line with the counts.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-ROOT=$(cd "$HERE/../../.." && pwd)
-CHAIN=$ROOT/bootstrap/build_chain.sh
-UNIT=$ROOT/bootstrap/src/bootstrap_compiler.vtra
+ROOT=$(cd "$HERE/../../../../.." && pwd)
+CHAIN=$ROOT/platform/vdk/compiler/build_chain.sh
+UNIT=$ROOT/platform/vdk/compiler/unit/compiler.vtra
 PRIMITIVE=unused PRIMITIVE_DEBUG=unused PRIMITIVE_SELFTEST=unused
 export PRIMITIVE PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
-. "$ROOT/tests/primitive/lib.sh"
+. "$ROOT/tests/platform/vdk/seed/lib.sh"
 t_init chain
 D=$T_DIR
 [ -f "$CHAIN" ] || { echo "FAIL chain: build_chain.sh not found at $CHAIN"; exit 99; }
@@ -84,11 +84,11 @@ if cmp -s "$D/p3" "$D/p0"; then t_pass third_generation_matches_primitive_on_a_p
 
 # ---- the differential layers with the generations as the compiler under test (the reference is the primitive compiler built by the chain)
 PRIM=$D/one/primitive/primitive_x86_64
-CANDIDATE=$D/one/first_generation PRIMITIVE=$PRIM sh "$ROOT/tests/bootstrap_compiler/differential/run.sh" > "$D/diff1.out" 2>&1 </dev/null
+CANDIDATE=$D/one/first_generation PRIMITIVE=$PRIM sh "$ROOT/tests/platform/vdk/compiler/differential/run.sh" > "$D/diff1.out" 2>&1 </dev/null
 if [ $? = 0 ] && tail -1 "$D/diff1.out" | grep -q ' 0 failed'; then t_pass "differential_first_generation: $(tail -1 "$D/diff1.out")"; else t_fail differential_first_generation "$(grep -m3 '^FAIL' "$D/diff1.out" | tr '\n' '|')"; fi
-CANDIDATE=$D/one/third_generation PRIMITIVE=$PRIM QUICK=1 sh "$ROOT/tests/bootstrap_compiler/differential/run.sh" > "$D/diff3.out" 2>&1 </dev/null
+CANDIDATE=$D/one/third_generation PRIMITIVE=$PRIM QUICK=1 sh "$ROOT/tests/platform/vdk/compiler/differential/run.sh" > "$D/diff3.out" 2>&1 </dev/null
 if [ $? = 0 ] && tail -1 "$D/diff3.out" | grep -q ' 0 failed'; then t_pass differential_third_generation_quick; else t_fail differential_third_generation_quick "$(grep -m3 '^FAIL' "$D/diff3.out" | tr '\n' '|')"; fi
-CANDIDATE=$D/one/third_generation PRIMITIVE=$PRIM FUZZ_ITER=${CHAIN_FUZZ_ITER:-300} FUZZ_SEED=1 sh "$ROOT/tests/bootstrap_compiler/differential/fuzz.sh" > "$D/fz.out" 2>&1 </dev/null
+CANDIDATE=$D/one/third_generation PRIMITIVE=$PRIM FUZZ_ITER=${CHAIN_FUZZ_ITER:-300} FUZZ_SEED=1 sh "$ROOT/tests/platform/vdk/compiler/differential/fuzz.sh" > "$D/fz.out" 2>&1 </dev/null
 if [ $? = 0 ] && tail -1 "$D/fz.out" | grep -q ' 0 failed'; then t_pass fuzz_differential_third_generation; else t_fail fuzz_differential_third_generation "$(grep -m3 '^FAIL' "$D/fz.out" | tr '\n' '|')"; fi
 
 # ---- tamper detection: one flipped byte in a copy of the second generation is found (exit 7), the untouched copies pass

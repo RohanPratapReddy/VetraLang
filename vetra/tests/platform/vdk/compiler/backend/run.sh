@@ -1,22 +1,22 @@
 #!/bin/sh
-# tests/bootstrap_compiler/backend/run.sh : layer "backend" = the code generator, emitter and image writer of the bootstrap compiler
+# tests/platform/vdk/compiler/backend/run.sh : layer "backend" = the code generator, emitter and image writer of the bootstrap compiler
 # (parts emitter, templates, image, codegen) against the primitive compiler. Format and rules: FORMAT.md in this directory.
 # Usage: sh run.sh            (QUICK=1: every eighth corpus program, every fourth generated arithmetic program)
 # Environment: PRIMITIVE (release primitive compiler, built on demand), BACKEND_PARTS (directory of the part files to test, default
-#   bootstrap/src/compiler; the mutation self-test points it at a tampered copy), BACKEND_TABLE (template table, default
-#   bootstrap/spec/primitive_templates.table), TMPDIR. POSIX sh + coreutils + binutils (readelf) + awk. Deterministic, sequential.
+#   platform/vdk/compiler/parts; the mutation self-test points it at a tampered copy), BACKEND_TABLE (template table, default
+#   platform/vdk/compiler/spec/primitive_templates.table), TMPDIR. POSIX sh + coreutils + binutils (readelf) + awk. Deterministic, sequential.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
 t_init backend
 t_primitive || { t_fail setup "cannot build the primitive compiler"; t_summary; exit 1; }
 [ -x "$PRIMITIVE" ] || { t_fail setup "no primitive compiler: $PRIMITIVE"; t_summary; exit 1; }
-PRIM=$ROOT/tests/primitive
+PRIM=$ROOT/tests/platform/vdk/seed
 TR=$HERE/translate_to_hooks.awk
-PARTS=${BACKEND_PARTS:-$ROOT/bootstrap/src/compiler}
-TABLE=${BACKEND_TABLE:-$ROOT/bootstrap/spec/primitive_templates.table}
-LADDER_TABLE=${BACKEND_LADDER_TABLE:-$ROOT/bootstrap/spec/ladder_templates.table}
-MEMORY_TABLE=${BACKEND_MEMORY_TABLE:-$ROOT/bootstrap/spec/ladder_templates_b.table}
+PARTS=${BACKEND_PARTS:-$ROOT/platform/vdk/compiler/parts}
+TABLE=${BACKEND_TABLE:-$ROOT/platform/vdk/compiler/spec/primitive_templates.table}
+LADDER_TABLE=${BACKEND_LADDER_TABLE:-$ROOT/platform/vdk/compiler/spec/ladder_templates.table}
+MEMORY_TABLE=${BACKEND_MEMORY_TABLE:-$ROOT/platform/vdk/compiler/spec/ladder_templates_b.table}
 UNIT_PARTS="state strings syscalls hashing messages diagnostics regions levels emitter templates template_extensions memory_templates image codegen codegen_extensions runtime_stubs memory_codegen"
 PRELUDE=488b3c24488d742408e84f0000004889c7b8e70000000f05bf02000000488d3518000000ba21000000b8010000000f05bf01000000b8e70000000f0576657472613a2072756e74696d652074726170202861726974686d65746963290a
 PLEN=${#PRELUDE}

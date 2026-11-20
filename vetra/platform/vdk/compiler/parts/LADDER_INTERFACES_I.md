@@ -9,7 +9,7 @@ Contract of the change that adds language level 7 (`../../spec/level_seven_gener
 | `lad.i.guard` | The pass starts through `lv_on_seven(FT_GENERICS)` in the driver; inference and constant parameters test `FT_GENERICINFER` and `FT_CONSTGENERICS`. With the features off the token stream is parsed exactly as before. |
 | `lad.i.prefix` | New parts: `generic_table` (`gt_`: templates, instances, mangling, token helpers) and `generic_expander` (`gx_`: the pass). No other part knows about generics. |
 | `lad.i.stream` | The pass reads the token region of the unit (`SL_LX_UFIRST`, `SL_LX_UCOUNT`) and, only when a template exists, appends a new run (main stream without templates, instances, end of file) and points the two slots at it; a stream without a template is not changed. Synthesized names are written to the source region and the string region; their tokens carry the line and unit of the token that asked. |
-| `lad.i.pin` | Proof: `tests/bootstrap_compiler/ladder_generics/unchanged_seven.sh` (every case below level 7 and the corpus of level 6 compiles to the same bytes at its own level and at `--lang 7`, allowed differences `allow_seven.list`) and the fixed point of `build_chain.sh`. |
+| `lad.i.pin` | Proof: `tests/platform/vdk/compiler/ladder_generics/unchanged_seven.sh` (every case below level 7 and the corpus of level 6 compiles to the same bytes at its own level and at `--lang 7`, allowed differences `allow_seven.list`) and the fixed point of `build_chain.sh`. |
 
 ## 2. Constants (`constants.tbl`, section `generics`)
 
@@ -30,8 +30,8 @@ Features `FT_GENERICS 47`, `FT_GENERICINFER 48`, `FT_CONSTGENERICS 49`; template
 
 ## 5. Tests
 
-Layer `ladder_generics` (`tests/bootstrap_compiler/ladder_generics/`, `FORMAT.md`): the corpus `cases/` (exit statuses, exact diagnostics, feature off cases), hand written twin programs (identical bytes) and the baseline `unchanged_seven.sh`.
+Layer `ladder_generics` (`tests/platform/vdk/compiler/ladder_generics/`, `FORMAT.md`): the corpus `cases/` (exit statuses, exact diagnostics, feature off cases), hand written twin programs (identical bytes) and the baseline `unchanged_seven.sh`.
 
 ## 6. Test files of earlier levels that this level makes stale
 
-`LV_MAX` 7 moves the first unavailable level to 8: the same files as for level 6 (`ladder_options/run.sh`, `ladder_options/selftest.sh`, four `reject_pragma_*` cases of `ladder_levels`) now say 8. The list is in `tests/bootstrap_compiler/ladder_generics/FOLLOW_UP.md`.
+`LV_MAX` 7 moves the first unavailable level to 8: the same files as for level 6 (`ladder_options/run.sh`, `ladder_options/selftest.sh`, four `reject_pragma_*` cases of `ladder_levels`) now say 8. The list is in `tests/platform/vdk/compiler/ladder_generics/FOLLOW_UP.md`.

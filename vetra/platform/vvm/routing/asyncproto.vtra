@@ -1,0 +1,115 @@
+$lang: 1;
+# asyncproto.vtra : the async protocol of doc 33 section 7 (futures by work id, poll, timeouts, cancellation, backpressure) on a virtual or real clock; nothing here blocks.
+#   Future rows of 6 words [work_id, state (UC_WS_*), deadline_at (0 none), err, parent_id, cancel_requested] in a table ApTable
+#   ap_init(&ApTable t, &[uint64] rows, cap), ap_submit(&ApTable t, work, parent, now, deadline_ms) -> int64 (E9912 when full; E9913 for a duplicate id)
+#   ap_poll(&ApTable t, work) -> 0 pending, 1 running, 2 done, 3 failed, 4 cancelled, 9 unknown (no side effect); ap_state(&ApTable t, work) -> UC_WS_*
+#   ap_set(&ApTable t, work, state) / ap_finish(&ApTable t, work) / ap_error(&ApTable t, work, code)       state changes by the completion handler (a final state never changes again: exactly once)
+#   ap_tick(&ApTable t, now, &uint64 expired) -> count of items whose deadline expired while queued or running: they get E9909 and a cancel request
+#   ap_cancel(&ApTable t, work, scope) -> int64 (E9910 result code when something was cancelled): UC_CANCEL_SELF marks the item, UC_CANCEL_SUBTREE its descendants too; queued items become cancelled at once, running items
+#       get cancel_requested and finish their slice (ap_slice_end turns them cancelled, outputs dropped, versions not bumped)
+#   ap_slice_end(&ApTable t, work) -> bool (true when the running item was cancelled instead of continuing)
+#   ap_all_done(&ApTable t, &[uint64] works, n) -> bool, ap_any_done(...) -> bool
+#   ap_suspend_producer(depth_ok) -> bool: a producer using await is suspended (not failed) while the queue is full
+$import: $vvm::routing::ids;
+
+$struct:ApTable { &[uint64] rows; uint64 n; uint64 cap; }
+
+$fn:"ap_init"(&ApTable t, &[uint64] rows, uint64 cap) { t.rows <- rows; t.n <- 0; t.cap <- cap; $ret; }
+$fn:"ap_find"(&ApTable t, uint64 work) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < t.n) { $if (t.rows[i * 6] == work) { $ret i; } i += 1; }
+    $ret 0xFFFFFFFF;
+}
+$fn:"ap_submit"(&ApTable t, uint64 work, uint64 parent, uint64 now, uint64 deadline_ms) -> int64 {
+    $var: uint64 i <- t.n;
+    $if (ap_find(t, work) != 0xFFFFFFFF) { $ret UC_E_PACKET_MALFORMED; }
+    $if (i >= t.cap) { $ret UC_E_QUEUE_FULL; }
+    t.n += 1;
+    t.rows[i * 6] <- work; t.rows[i * 6 + 1] <- UC_WS_SUBMITTED; t.rows[i * 6 + 3] <- 0; t.rows[i * 6 + 4] <- parent; t.rows[i * 6 + 5] <- 0;
+    $if (deadline_ms == 0) { t.rows[i * 6 + 2] <- 0; } $else { t.rows[i * 6 + 2] <- now + deadline_ms * 1000000; }
+    $ret UC_OK;
+}
+$fn:"ap_state"(&ApTable t, uint64 work) -> uint64 { $var: uint64 i <- ap_find(t, work); $if (i == 0xFFFFFFFF) { $ret 99; } $ret t.rows[i * 6 + 1]; }
+$fn:"ap_final"(uint64 s) -> bool { $ret s == UC_WS_DONE || s == UC_WS_FAILED || s == UC_WS_CANCELLED; }
+$fn:"ap_poll"(&ApTable t, uint64 work) -> uint64 {
+    $var: uint64 s <- ap_state(t, work);
+    $if (s == 99) { $ret 9; }
+    $if (s == UC_WS_RUNNING) { $ret 1; }
+    $if (s == UC_WS_DONE) { $ret 2; }
+    $if (s == UC_WS_FAILED) { $ret 3; }
+    $if (s == UC_WS_CANCELLED) { $ret 4; }
+    $ret 0;
+}
+$fn:"ap_set"(&ApTable t, uint64 work, uint64 state) {
+    $var: uint64 i <- ap_find(t, work);
+    $if (i != 0xFFFFFFFF && !ap_final(t.rows[i * 6 + 1])) { t.rows[i * 6 + 1] <- state; }
+    $ret;
+}
+$fn:"ap_finish"(&ApTable t, uint64 work) { ap_set(t, work, UC_WS_DONE); $ret; }
+$fn:"ap_error"(&ApTable t, uint64 work, uint64 code) {
+    $var: uint64 i <- ap_find(t, work);
+    $if (i != 0xFFFFFFFF && !ap_final(t.rows[i * 6 + 1])) { t.rows[i * 6 + 1] <- UC_WS_FAILED; t.rows[i * 6 + 3] <- code; }
+    $ret;
+}
+$fn:"ap_mark_cancel"(&ApTable t, uint64 i) -> uint64 {
+    $var: uint64 s <- t.rows[i * 6 + 1];
+    $if (ap_final(s)) { $ret 0; }
+    $if (s == UC_WS_RUNNING) { t.rows[i * 6 + 5] <- 1; $ret 1; }
+    t.rows[i * 6 + 1] <- UC_WS_CANCELLED; t.rows[i * 6 + 3] <- UC_E_CANCELLED;
+    $ret 1;
+}
+$fn:"ap_tick"(&ApTable t, uint64 now, &uint64 expired) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < t.n) {
+        $var: uint64 s <- t.rows[i * 6 + 1];
+        $if (!ap_final(s) && t.rows[i * 6 + 2] != 0 && now >= t.rows[i * 6 + 2]) {
+            n += 1; t.rows[i * 6 + 3] <- UC_E_TIMEOUT;
+            $if (s == UC_WS_RUNNING) { t.rows[i * 6 + 5] <- 1; } $else { t.rows[i * 6 + 1] <- UC_WS_FAILED; }
+        }
+        i += 1;
+    }
+    *expired <- n;
+    $ret n;
+}
+$fn:"ap_cancel"(&ApTable t, uint64 work, uint64 scope) -> int64 {
+    $var: uint64 i <- ap_find(t, work); $var: uint64 hit <- 0; $var: uint64 grew <- 1; $var: uint64 j <- 0;
+    $if (i == 0xFFFFFFFF) { $ret UC_E_PACKET_MALFORMED; }
+    hit <- ap_mark_cancel(t, i);
+    $if (scope == UC_CANCEL_SUBTREE) {
+        $var: uint64 mark <- 0;
+        $while (grew == 1) {
+            grew <- 0; j <- 0;
+            $while (j < t.n) {
+                $if (j != i && !ap_final(t.rows[j * 6 + 1]) && t.rows[j * 6 + 5] == 0) {
+                    $var: uint64 p <- ap_find(t, t.rows[j * 6 + 4]);
+                    $if (p != 0xFFFFFFFF && (p == i || t.rows[p * 6 + 1] == UC_WS_CANCELLED || t.rows[p * 6 + 5] == 1)) { hit += ap_mark_cancel(t, j); grew <- 1; mark += 1; }
+                }
+                j += 1;
+            }
+        }
+    }
+    $if (hit == 0) { $ret UC_OK; }
+    $ret UC_E_CANCELLED;
+}
+$fn:"ap_slice_end"(&ApTable t, uint64 work) -> bool {
+    $var: uint64 i <- ap_find(t, work);
+    $if (i == 0xFFFFFFFF) { $ret false; }
+    $if (t.rows[i * 6 + 1] == UC_WS_RUNNING && t.rows[i * 6 + 5] == 1) {
+        $if (t.rows[i * 6 + 3] == 0) { t.rows[i * 6 + 3] <- UC_E_CANCELLED; }
+        $if (t.rows[i * 6 + 3] == UC_E_TIMEOUT) { t.rows[i * 6 + 1] <- UC_WS_FAILED; } $else { t.rows[i * 6 + 1] <- UC_WS_CANCELLED; }
+        $ret true;
+    }
+    $ret false;
+}
+$fn:"ap_err"(&ApTable t, uint64 work) -> uint64 { $var: uint64 i <- ap_find(t, work); $if (i == 0xFFFFFFFF) { $ret 0; } $ret t.rows[i * 6 + 3]; }
+$fn:"ap_all_done"(&ApTable t, &[uint64] works, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (!ap_final(ap_state(t, works[i]))) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"ap_any_done"(&ApTable t, &[uint64] works, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (ap_final(ap_state(t, works[i]))) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"ap_suspend_producer"(bool queue_has_room) -> bool { $ret !queue_has_room; }

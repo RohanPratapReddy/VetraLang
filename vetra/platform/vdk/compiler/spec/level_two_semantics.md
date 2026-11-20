@@ -1,6 +1,6 @@
 # Language level 2: typing, layout, evaluation, matching and lowering
 
-Normative. Syntax: `level_two_grammar.md`. Messages: `level_two_diagnostics.md` (catalogue keys such as `match.missing`). Hooks named here are defined in `../src/compiler/LADDER_INTERFACES_D.md`. Byte sequences use the rows of the tables of the lower levels (`ladder_templates_c.table` and earlier; level 2 adds no machine-code row, section 15) and the worked sequences of section 15 (each assembled with GNU `as` and read back with `objdump`). Statements about levels 0 to 1c were checked against the bootstrap compiler built by `sh build_chain.sh` (section 14). Decisions that the conventions leave open or in conflict are the rows `OS-nn` of `ladder_owner_decisions_d.md`.
+Normative. Syntax: `level_two_grammar.md`. Messages: `level_two_diagnostics.md` (catalogue keys such as `match.missing`). Hooks named here are defined in `../parts/LADDER_INTERFACES_D.md`. Byte sequences use the rows of the tables of the lower levels (`ladder_templates_c.table` and earlier; level 2 adds no machine-code row, section 15) and the worked sequences of section 15 (each assembled with GNU `as` and read back with `objdump`). Statements about levels 0 to 1c were checked against the bootstrap compiler built by `sh build_chain.sh` (section 14). Decisions that the conventions leave open or in conflict are the rows `OS-nn` of `ladder_owner_decisions_d.md`.
 
 ## 1. Overview of the value model
 

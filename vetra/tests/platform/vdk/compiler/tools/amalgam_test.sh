@@ -1,5 +1,5 @@
 #!/bin/sh
-# amalgam_test.sh : unit cases for bootstrap/tools/amalgam.sh (and decls.awk / amalgam_check.awk through it).
+# amalgam_test.sh : unit cases for platform/vdk/tools/amalgam.sh (and decls.awk / amalgam_check.awk through it).
 # Fixtures are built in a private scratch directory; expected numbers are counted by hand from the fixture text.
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"
@@ -219,7 +219,7 @@ t_assert_rc committed_unit_is_current 0
 if t_primitive; then
     # the committed unit carries its own `main` (the entry appended by amalgam.sh): the primitive compiler builds it, the result compiles a
     # program like the primitive compiler does, and the unit has exactly one entry
-    t_exec "$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/proof" --arena-mb 48
+    t_exec "$PRIMITIVE" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/proof" --arena-mb 48
     t_assert_rc primitive_compiles_generated_unit 0
     printf '$fn:"main"(int64 argc, ptr argv) -> int64 {\n    $ret 37 + argc;\n}\n' > "$T_DIR/proof_input.vtra"
     t_exec "$T_DIR/proof" "$T_DIR/proof_input.vtra" -o "$T_DIR/proof_out"
@@ -228,7 +228,7 @@ if t_primitive; then
     t_assert_rc program_built_by_compiled_unit_runs 40
     t_exec "$PRIMITIVE" "$T_DIR/proof_input.vtra" -o "$T_DIR/proof_ref"
     t_assert_cmp program_bytes_equal_primitive "$T_DIR/proof_out" "$T_DIR/proof_ref"
-    n=$(grep -c '^\$fn:"main"' "$ROOT/bootstrap/src/bootstrap_compiler.vtra")
+    n=$(grep -c '^\$fn:"main"' "$ROOT/platform/vdk/compiler/unit/compiler.vtra")
     t_assert_eq committed_unit_has_one_entry "$n" 1
 else
     t_skip primitive_compiles_generated_unit "primitive compiler unavailable"

@@ -163,7 +163,7 @@ A release is a **reproducible** build from a clean checkout:
 | publish | `vetra pkg publish` for libraries; native binaries are distributed by the user |
 | channels, versioning of the release | the VDK's own release process is in [`15-versioning-compatibility-and-conformance.md`](15-versioning-compatibility-and-conformance.md) Section 7 |
 
-The compiler project itself releases the same way: the primitive compiler's release workflow cuts from the release branch only (`dev` to `main` to `v0.0.0` in one direction), publishes a tarball with the static binary, README, interface document and license, the bare binary, `SHA256SUMS` and a build-provenance attestation (`bootstrap/primitive/README.md`).
+The compiler project itself releases the same way: the primitive compiler's release workflow cuts from the release branch only (`dev` to `main` to `v0.0.0` in one direction), publishes a tarball with the static binary, README, interface document and license, the bare binary, `SHA256SUMS` and a build-provenance attestation (`platform/vdk/seed/README.md`).
 
 ---
 
@@ -198,17 +198,17 @@ Everything in this section runs on a Linux x86-64 host with GNU `as` and `ld`, `
 
 | Task | Command | Result |
 | :--- | :--- | :--- |
-| build the primitive compiler | `sh vetra/bootstrap/primitive/build.sh release [outdir]` (also `debug`, `selftest`) | static `primitive_x86_64` |
+| build the primitive compiler | `sh vetra/platform/vdk/seed/build.sh release [outdir]` (also `debug`, `selftest`) | static `primitive_x86_64` |
 | compile a level-0 program | `primitive_x86_64 prog.vtra -o prog [--arena-mb N] [--eol-semicolons]` | static ELF64 |
-| rebuild the bootstrap compiler unit | `sh vetra/bootstrap/tools/amalgam.sh` (`--check` to verify it is current) | `src/bootstrap_compiler.vtra` |
-| build and verify the whole chain | `sh vetra/bootstrap/build_chain.sh [--out DIR]` | three generations, byte comparison, exit `0` or `7` |
+| rebuild the bootstrap compiler unit | `sh vetra/platform/vdk/tools/amalgam.sh` (`--check` to verify it is current) | `unit/compiler.vtra` |
+| build and verify the whole chain | `sh vetra/platform/vdk/compiler/build_chain.sh [--out DIR]` | three generations, byte comparison, exit `0` or `7` |
 | compile a program with levels | `bootstrap_compiler prog.vtra -o prog --lang 1` (development: `--feat`, `--root`) | ELF64 |
 | compile to a VM image and run | `vmtool compile prog.vtra -o prog.vmar`; `vmtool run prog.vmar`; or `vmtool exec prog.vtra` | verified, run |
 | debug on the VM | `vmtool debug prog.vtra` | monitor with reverse execution |
 | list an image | `vmtool dis prog.vmar` | listing |
-| assemble an image | `sh vetra/engines/interpreter/tools/assemble.sh in.vasm out.vmar` | `.vmar` |
-| run a test suite | `sh vetra/tests/primitive/run.sh`, `bootstrap_compiler/run.sh`, `interpreter/run.sh` | layer summary, exit `0` |
-| verify naming laws | `sh vetra/bootstrap/tools/lint_names.sh` | clean or violations |
+| assemble an image | `sh vetra/platform/vvm/interpreter/tools/assemble.sh in.vasm out.vmar` | `.vmar` |
+| run a test suite | `sh vetra/tests/platform/vdk/seed/run.sh`, `bootstrap_compiler/run.sh`, `interpreter/run.sh` | layer summary, exit `0` |
+| verify naming laws | `sh vetra/platform/vdk/tools/lint_names.sh` | clean or violations |
 | check the repository layout | `sh vetra/tests/tools/check_layout.sh [-c]` | violation list |
 
 Detailed procedures: [`12-bootstrap-and-reproducible-builds.md`](12-bootstrap-and-reproducible-builds.md) and [`13-implementation-status-and-build-plan-modules.md`](13-implementation-status-and-build-plan-modules.md). The repository rules a contributor follows: new files only for shared areas, one owner per file, tests first with independent oracles, names without digits or ordinals, work on `dev`.

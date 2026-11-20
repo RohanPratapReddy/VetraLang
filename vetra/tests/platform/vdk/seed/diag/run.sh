@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/primitive/diag/run.sh : layer "diag" = exact diagnostics . See FORMAT.md.
+# tests/platform/vdk/seed/diag/run.sh : layer "diag" = exact diagnostics . See FORMAT.md.
 # For every row "<name> <TAG> <line>" of diag.tbl: compile <name>.vtra (cwd = this directory, so the reported source name is
 # "<name>.vtra"), require exit status 1, no output file, exactly one stderr line of the form
 #   [ERR_BOOT_nnn] <message> (<name>.vtra:<line>)

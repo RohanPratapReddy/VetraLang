@@ -782,3 +782,12 @@ Method: a pure-Python message-level simulation of ring all-reduce (reduce-scatte
 Cost model `T = alpha*steps + beta*bytes` with `alpha = 1 us`, `1/beta = 25 GB/s` (illustrative constants, not measurements), `p = 64`: for `n = 1 KB` recursive doubling `6.2 us` vs ring `126 us`; for `n = 1 MB` Rabenseifner `91 us` < ring `205 us` < recursive doubling `246 us`; for `n = 1 GB` ring `78.9 ms` ~ Rabenseifner `78.8 ms` << recursive doubling `240 ms`. This is why `VETRA_COLL_ALGO` selection (Section 1.1) switches from latency-optimal to bandwidth-optimal algorithms as `n` grows. The ring bandwidth term is `< 2n` for every `p` and tends to `2n`, independent of `p`; its latency term grows linearly (`2(p-1)` steps: 8190 at p = 4096), which is the reason for tree algorithms at large scale.
 
 Not verified (documentation-level only): NCCL's protocol thresholds, double-binary-tree channel layout (from the Sanders et al. construction; NCCL publishes only a description), NVLS (NVLink SHARP) `multimem` reductions, Gloo `shm`/`tcp` transports and their syscall sequences (`epoll_wait`, `sendmsg`/`recvmsg`: standard Linux calls, numbers 232/46/47 on x86-64, not run), and any assembly attributed to `c10d::Reducer` or `ProcessGroupGloo` in informal sources (not derived from the real source; `Reducer` is C++ using `std::atomic`/mutex and a 25 MB default bucket cap `bucket_cap_mb=25`, which is documented PyTorch behaviour).
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Multi-device sharding and collectives are scheduled by the unified scheduler (doc 32 Section 5): shards by relative peak and load, peer copies preferred, all-reduce inserted after gradient accumulation (doc 32 Section 10); deploy images carry `required_caps`/`preferred_caps` and fat binaries (doc 30 Section 7).
+
+Set: [`30`](../../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

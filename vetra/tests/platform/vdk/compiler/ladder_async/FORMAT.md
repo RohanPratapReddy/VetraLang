@@ -1,6 +1,6 @@
 # ladder_async: the layer of language level 9 (async functions and await)
 
-`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `bootstrap/spec/level_nine_async.md`, contract `bootstrap/src/compiler/LADDER_INTERFACES_K.md`. There are no byte rows at this level (a lowered program is the program written by hand): every expectation is a hand value, an exact diagnostic text or a hand written twin program.
+`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_nine_async.md`, contract `platform/vdk/compiler/parts/LADDER_INTERFACES_K.md`. There are no byte rows at this level (a lowered program is the program written by hand): every expectation is a hand value, an exact diagnostic text or a hand written twin program.
 
 | Group | What it proves |
 | :--- | :--- |

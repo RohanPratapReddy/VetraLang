@@ -3,10 +3,10 @@
 An independent attack on the by-value structs, aggregate and array literals, static data, function pointers and enums of the bootstrap compiler. Everything is generated at run time by shell and awk from fixed seeds (nothing is committed except the generators), so a run is deterministic. `run.sh` compiles with the candidate (`CANDIDATE`, default the committed unit built by the primitive compiler) and checks against oracles that never come from the code under test.
 
 ```sh
-sh tests/bootstrap_compiler/aggregate_stress/run.sh            # all families, 20000 fuzz iterations, chain fixed point (about 15 minutes)
-sh tests/bootstrap_compiler/aggregate_stress/run.sh diag enum  # chosen families
-sh tests/bootstrap_compiler/aggregate_stress/selftest.sh       # proves the layer can fail
-sh tests/bootstrap_compiler/run.sh aggregate_stress            # through the single runner
+sh tests/platform/vdk/compiler/aggregate_stress/run.sh            # all families, 20000 fuzz iterations, chain fixed point (about 15 minutes)
+sh tests/platform/vdk/compiler/aggregate_stress/run.sh diag enum  # chosen families
+sh tests/platform/vdk/compiler/aggregate_stress/selftest.sh       # proves the layer can fail
+sh tests/platform/vdk/compiler/run.sh aggregate_stress            # through the single runner
 ```
 
 Environment: `CANDIDATE`, `PRIMITIVE`, `STRESS_SCALE` (percent of the generated program counts, default 100), `STRESS_FUZZ_N` (default 20000), `STRESS_FUZZ_SEED`, `STRESS_NO_CHAIN` (skip the chain), `STRESS_CORRUPT` (selftest), `TMPDIR`. Output: one `FAIL aggregate_stress/<family>/<case>: <detail>` line per failure, a `fuzz:` count line and a last line with the totals. awk must keep NUL bytes inside strings (gawk).
@@ -26,7 +26,7 @@ Environment: `CANDIDATE`, `PRIMITIVE`, `STRESS_SCALE` (percent of the generated 
 | `limits` | `gen/gen_limits.awk` | static initializer at 65536 stored words and one over, frame 65536 bytes and one over, 255 and 256 parameters, nesting, wide structs and enums, garbage bytes | stated limits; hostile cases accept or reject but never crash |
 | `hand` | `gen/fuzz_seed_mixed.vtra` | one program using every construct, exit status computed by hand | hand arithmetic |
 | `fuzz` | `gen/mutate.awk` | byte level mutants of valid sources (fixed seeds), garbage files, the hand seed truncated at every length | exit 0 or 1 only, one diagnostic line, no output file on error, accepted mutants deterministic |
-| `chain` | `bootstrap/build_chain.sh` | fixed point of the three generations | the chain's own verification |
+| `chain` | `platform/vdk/compiler/build_chain.sh` | fixed point of the three generations | the chain's own verification |
 
 Case kinds inside a generated family: `.out` program output (exit status in `.rc`), `.rej` exact diagnostic (`TAG TAB FILE TAB LINE TAB MESSAGE`, `-` is the source itself), `.rejmsg` tag and text with any line, `.tol` accept or reject but never crash. Every accepted program is compiled twice, the second time from another working directory with an absolute path, and the bytes must be identical.
 

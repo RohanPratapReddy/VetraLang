@@ -1,14 +1,14 @@
 #!/bin/sh
-# amalgam.sh : builds bootstrap/src/bootstrap_compiler.vtra from the part files of bootstrap/src/compiler (POSIX sh + awk).
+# amalgam.sh : builds platform/vdk/compiler/unit/compiler.vtra from the part files of platform/vdk/compiler/parts (POSIX sh + awk).
 #
 # Usage: sh amalgam.sh [--check] [--budget] [--dir DIR] [--order FILE] [--consts FILE] [--out FILE] [--arena-mb N] [--entry FUNCTION|none]
 #   (no mode)  generate: check the parts, substitute constants, write the generated unit, print the symbol budget
 #   --check    regenerate into a temporary file and compare it with the committed generated unit; exit 1 if it is stale or missing
 #   --budget   run every check and print the budget, write nothing
-#   --dir      directory of part files <name>.vtra and the default order and constants files   (default bootstrap/src/compiler)
+#   --dir      directory of part files <name>.vtra and the default order and constants files   (default platform/vdk/compiler/parts)
 #   --order    order file: one part name per line (no extension), '#' comments and blank lines ignored; the ONLY ordering authority
 #   --consts   constants table for subst_consts.awk                                            (default <dir>/constants.tbl)
-#   --out      generated unit                                                                  (default bootstrap/src/bootstrap_compiler.vtra)
+#   --out      generated unit                                                                  (default platform/vdk/compiler/unit/compiler.vtra)
 #   --arena-mb the --arena-mb the primitive compiler will be given (default 48): sets the symbol ceiling and the source cap
 #   --entry    the function the unit's appended `main` returns (called with argc and argv); `none` appends no main. Default: `dr_run` when the
 #              committed part directory is used (no --dir), otherwise none, so test units add their own main
@@ -27,10 +27,10 @@
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 BOOT=$(cd "$HERE/.." && pwd)
-DIR=$BOOT/src/compiler
+DIR=$BOOT/compiler/parts
 ORDER=
 CONSTS=
-OUT=$BOOT/src/bootstrap_compiler.vtra
+OUT=$BOOT/compiler/unit/compiler.vtra
 MODE=generate
 ARENA=48
 EXTRA_ALLOW=
@@ -135,7 +135,7 @@ grep -q '^error:' "$TMP/check" && ERRS=$((ERRS + 1))
 
 # ---- substitute constants part by part and assemble
 {
-    echo "# generated, do not edit: produced by tools/amalgam.sh from the part files under src/compiler;"
+    echo "# generated, do not edit: produced by tools/amalgam.sh from the part files under compiler/parts;"
     echo "# change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current."
     echo "# parts, in order: $(tr '\n' ' ' < "$TMP/names" | sed 's/ $//')"
 } > "$TMP/unit"

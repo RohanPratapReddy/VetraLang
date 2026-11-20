@@ -41,7 +41,7 @@ $fn:"proc_find"(&ProcTable t, uint64 pid) -> int64 { $var: uint64 i <- 0; $while
 $fn:"command_spawn"(&ProcTable t, &Command c, fn(uint64) -> uint64 prog) -> ProcRes[uint64] {
     $var: uint64 i <- 0; $var: uint64 r <- 0;
     $while (i < 16 && t.p[i].used != 0) { i += 1; }
-    $if (i == 16) { $ret ProcRes[uint64]::Err(ERR_PROC_SPAWN_FAILED); }
+    $if (i == 16) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_SPAWN_FAILED); }
     r <- prog(c.argc);
     t.p[i].used <- 1; t.p[i].pid <- t.next_pid; t.p[i].ppid <- t.p[t.current].pid; t.p[i].waited <- 0; t.p[i].uid <- c.uid;
     $if (c.pgid == 0) { t.p[i].pgid <- t.p[i].pid; } $else { t.p[i].pgid <- c.pgid; }
@@ -55,10 +55,10 @@ $fn:"child_process_wait"(&ProcTable t, uint64 pid) -> ProcRes[uint64] {
     $if (t.p[i as uint64].waited != 0) { $ret ProcRes[uint64]::Err(ERR_PROC_ALREADY_WAITED); }
     t.p[i as uint64].waited <- 1; $ret ProcRes[uint64]::Ok(t.p[i as uint64].status);
 }
-$fn:"child_process_try_wait"(&ProcTable t, uint64 pid) -> ProcRes[uint64] { $var: int64 i <- proc_find(t, pid); $if (i >= 0 && t.p[i as uint64].state == 0) { $ret ProcRes[uint64]::Err(ERR_PROC_WAIT_TIMEOUT); } $ret child_process_wait(t, pid); }
+$fn:"child_process_try_wait"(&ProcTable t, uint64 pid) -> ProcRes[uint64] { $var: int64 i <- proc_find(t, pid); $if (i >= 0 && t.p[i as uint64].state == 0) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); } $ret child_process_wait(t, pid); }
 $fn:"child_process_kill"(&ProcTable t, uint64 pid, uint64 sig) -> int64 {
     $var: int64 i <- proc_find(t, pid);
-    $if (!proc_signal_valid(sig)) { $ret ERR_PROC_SIGNAL_INVALID; }
+    $if (!proc_signal_valid(sig)) { $ret ERR_SYSPROC_SIGNAL_INVALID; }
     $if (i < 0) { $ret ERR_PROC_NO_SUCH_PROCESS; }
     $if (t.p[i as uint64].state != 0) { $ret 0; }
     t.p[i as uint64].state <- 2; t.p[i as uint64].status <- sig; $ret 0;
@@ -83,7 +83,7 @@ $fn:"pipeline_child_wait_pipefail"(&Pipeline p) -> ProcRes[uint64] { $var: uint6
 $struct: ShmChannel { Arr[uint64:8] q; uint64 head; uint64 len; bool closed; uint64 name; bool created; }
 $fn:"shared_memory_channel_create"(&ShmChannel c, uint64 name) -> int64 { $if (c.created && c.name == name) { $ret ERR_PROC_SHM_EXISTS; } c.created <- true; c.name <- name; c.head <- 0; c.len <- 0; c.closed <- false; $ret 0; }
 $fn:"shared_memory_channel_try_send"(&ShmChannel c, uint64 v) -> int64 { $if (c.closed) { $ret ERR_PROC_SHM_CLOSED; } $if (c.len == 8) { $ret ERR_PROC_SHM_FULL; } c.q[(c.head + c.len) % 8] <- v; c.len += 1; $ret 0; }
-$fn:"shared_memory_channel_try_recv"(&ShmChannel c) -> ProcRes[uint64] { $var: uint64 v <- 0; $if (c.len == 0) { $if (c.closed) { $ret ProcRes[uint64]::Err(ERR_PROC_SHM_CLOSED); } $ret ProcRes[uint64]::Err(ERR_PROC_WAIT_TIMEOUT); } v <- c.q[c.head]; c.head <- (c.head + 1) % 8; c.len -= 1; $ret ProcRes[uint64]::Ok(v); }
+$fn:"shared_memory_channel_try_recv"(&ShmChannel c) -> ProcRes[uint64] { $var: uint64 v <- 0; $if (c.len == 0) { $if (c.closed) { $ret ProcRes[uint64]::Err(ERR_PROC_SHM_CLOSED); } $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); } v <- c.q[c.head]; c.head <- (c.head + 1) % 8; c.len -= 1; $ret ProcRes[uint64]::Ok(v); }
 $fn:"shared_memory_channel_len"(&ShmChannel c) -> uint64 { $ret c.len; }
 $fn:"shared_memory_channel_unlink"(&ShmChannel c) -> int64 { $if (!c.created) { $ret ERR_PROC_SHM_NOT_FOUND; } c.closed <- true; c.created <- false; $ret 0; }
 
@@ -103,7 +103,7 @@ $fn:"pipe_read"(&PipeBuf p, &[uint8] out) -> uint64 { $var: uint64 n <- 0; $whil
 $struct: Doorbell { uint64 count; }
 $fn:"event_doorbell_new"(&Doorbell d) -> int64 { d.count <- 0; $ret 0; }
 $fn:"event_doorbell_ring"(&Doorbell d, uint64 n) -> int64 { $if (d.count + n < d.count) { $ret ERR_PROC_LIMIT_EXCEEDED; } d.count += n; $ret 0; }
-$fn:"event_doorbell_wait"(&Doorbell d) -> ProcRes[uint64] { $var: uint64 v <- d.count; $if (v == 0) { $ret ProcRes[uint64]::Err(ERR_PROC_WAIT_TIMEOUT); } d.count <- 0; $ret ProcRes[uint64]::Ok(v); }
+$fn:"event_doorbell_wait"(&Doorbell d) -> ProcRes[uint64] { $var: uint64 v <- d.count; $if (v == 0) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); } d.count <- 0; $ret ProcRes[uint64]::Ok(v); }
 
 # signal sets and stream
 $fn:"signal_set_empty"() -> uint64 { $ret 0; }
@@ -114,7 +114,7 @@ $fn:"signal_set_contains"(uint64 set, uint64 sig) -> bool { $ret proc_sigset_has
 $struct: SignalStream { uint64 subscribed; Arr[uint64:8] q; uint64 head; uint64 len; }
 $fn:"signal_stream_subscribe"(&SignalStream s, uint64 set) -> int64 { s.subscribed <- set; s.head <- 0; s.len <- 0; $ret 0; }
 $fn:"signal_stream_deliver"(&SignalStream s, uint64 sig) -> int64 { $if (!proc_sigset_has(s.subscribed, sig)) { $ret 1; } $if (s.len == 8) { $ret ERR_PROC_LIMIT_EXCEEDED; } s.q[(s.head + s.len) % 8] <- sig; s.len += 1; $ret 0; }
-$fn:"signal_stream_next"(&SignalStream s) -> ProcRes[uint64] { $var: uint64 v <- 0; $if (s.len == 0) { $ret ProcRes[uint64]::Err(ERR_PROC_WAIT_TIMEOUT); } v <- s.q[s.head]; s.head <- (s.head + 1) % 8; s.len -= 1; $ret ProcRes[uint64]::Ok(v); }
+$fn:"signal_stream_next"(&SignalStream s) -> ProcRes[uint64] { $var: uint64 v <- 0; $if (s.len == 0) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); } v <- s.q[s.head]; s.head <- (s.head + 1) % 8; s.len -= 1; $ret ProcRes[uint64]::Ok(v); }
 $fn:"signal_stream_pending"(&SignalStream s) -> uint64 { $ret s.len; }
 
 # rlimits: eight resources with soft and hard values
@@ -152,8 +152,8 @@ $fn:"sock_send"(&SockPair s, bool from_a, uint64 v) -> int64 {
 }
 $fn:"sock_recv"(&SockPair s, bool at_a) -> ProcRes[uint64] {
     $var: uint64 v <- 0; $var: uint64 i <- 0;
-    $if (at_a) { $if (s.lb == 0) { $ret ProcRes[uint64]::Err(ERR_PROC_WAIT_TIMEOUT); } v <- s.b2a[0]; $while (i + 1 < s.lb) { s.b2a[i] <- s.b2a[i + 1]; i += 1; } s.lb -= 1; $ret ProcRes[uint64]::Ok(v); }
-    $if (s.la == 0) { $ret ProcRes[uint64]::Err(ERR_PROC_WAIT_TIMEOUT); }
+    $if (at_a) { $if (s.lb == 0) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); } v <- s.b2a[0]; $while (i + 1 < s.lb) { s.b2a[i] <- s.b2a[i + 1]; i += 1; } s.lb -= 1; $ret ProcRes[uint64]::Ok(v); }
+    $if (s.la == 0) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); }
     v <- s.a2b[0]; $while (i + 1 < s.la) { s.a2b[i] <- s.a2b[i + 1]; i += 1; } s.la -= 1; $ret ProcRes[uint64]::Ok(v);
 }
 $fn:"unix_domain_socket_shutdown"(&SockPair s, bool side_a) -> int64 { $if (side_a) { s.closed_a <- true; } $else { s.closed_b <- true; } $ret 0; }

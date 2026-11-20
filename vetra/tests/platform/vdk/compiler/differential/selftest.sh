@@ -5,7 +5,7 @@
 # Usage: sh selftest.sh      (uses QUICK=1; exit 0 only if every expectation holds)
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
 : "${PRIMITIVE_DEBUG:=unused}" "${PRIMITIVE_SELFTEST:=unused}"
 export PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"

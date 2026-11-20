@@ -1269,3 +1269,12 @@ Property tests: (a) clipping is norm-idempotent (`clip(clip(g)) == clip(g)`), (b
 
 ## 10.10 10.10 Cross-Links
 [`tensor-engine.md`](tensor-engine.md) · [`memory-safety.md`](memory-safety.md) · [`compilation-engine.md`](compilation-engine.md) · [`networking-and-distributed.md`](networking-and-distributed.md) · [`../conventions/dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Autograd on the unified scheduler (doc 32 Section 10): forward on device, tape metadata on host `$tier2_dram`, saved activations resident where produced, recompute-versus-spill by cost, backward graph mirrored from the gradient shadow tree and placed by locality, gradient accumulation buffers device-owned with versioned writes, optimizer state co-located with parameters and the update kernel fused, mixed-precision master weights beside the optimizer. Error `E9927` if a saved activation is lost and cannot be recomputed. Worked example: doc 34.
+
+Set: [`30`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

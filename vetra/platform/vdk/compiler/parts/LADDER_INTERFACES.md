@@ -10,7 +10,7 @@ This file is the contract that four implementers use **concurrently** to add lan
 | `lad.forward` | A hook is a call from an existing part to a function of a new part that appears LATER in `order.txt`. The primitive compiler resolves forward calls; `tools/amalgam.sh` checks only that every name in a part's `REQUIRES` is earlier. New parts list in `REQUIRES` the existing parts they call (backward calls); existing parts do not list new parts. This is the only permitted deviation from "a part calls only parts it requires"; it is limited to the hook table of section 7. |
 | `lad.style` | New parts follow the style of `README.md` (prefix, one-word locals, at most 6 parameters, functions under 120 lines, constants from `constants.tbl`, header `# LEVEL L0`, no digits or ordinal words in names or comments). Part names are descriptive. |
 | `lad.owner` | Each new part has one owner; each existing file has at most one editor for this rung (section 8). An editor changes only the lines listed for the file, as hunks that touch nothing else, so edits of different files never overlap and edits to one file never come from two people. |
-| `lad.test` | An implementer closes a feature only with its corpus categories green (`../../../tests/bootstrap_compiler/ladder_levels/FORMAT.md`) and the level-0 layers (`tests/bootstrap_compiler/run.sh`, three-generation chain) still green. |
+| `lad.test` | An implementer closes a feature only with its corpus categories green (`../../../../tests/platform/vdk/compiler/ladder_levels/FORMAT.md`) and the level-0 layers (`tests/platform/vdk/compiler/run.sh`, three-generation chain) still green. |
 | `lad.edit0` | Before anyone starts, the integrator performs "Edit 0" (section 9): `order.txt`, the new constants sections, the message rows, empty part files with headers. After it the implementers work in parallel. |
 
 ## 2. Roles
@@ -223,7 +223,7 @@ Cross-role requests: a missing function or constant is asked of its owner by edi
 
 ## 10. Test and corpus ownership
 
-`tests/bootstrap_compiler/ladder_levels/` (skeleton, harness and its self-test: already delivered). Categories (directory names) and owners: `level`, `imports` (L); `constants`, `sized`, `casts` (T); `literals` (L), `assignops`, `inference`, `loops`, `switch`, `traps` (P); `manyparams` (B); `byte_templates`, `level_zero_twins` (B). A case author is never the author of the feature's implementation (each owner writes the categories of the previous role in the order L to T to P to B to L). The minimum counts and oracles are in the `FORMAT.md` of the corpus.
+`tests/platform/vdk/compiler/ladder_levels/` (skeleton, harness and its self-test: already delivered). Categories (directory names) and owners: `level`, `imports` (L); `constants`, `sized`, `casts` (T); `literals` (L), `assignops`, `inference`, `loops`, `switch`, `traps` (P); `manyparams` (B); `byte_templates`, `level_zero_twins` (B). A case author is never the author of the feature's implementation (each owner writes the categories of the previous role in the order L to T to P to B to L). The minimum counts and oracles are in the `FORMAT.md` of the corpus.
 
 ## 11. Order of work and handshakes
 

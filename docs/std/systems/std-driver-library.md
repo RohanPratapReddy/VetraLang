@@ -1054,3 +1054,12 @@ $export: {
 ```
 
 > **PENDING CONVENTION (R2-G1-07)**: register-bank generation decorator `$@RegisterMap` (see Section 3.2). **PENDING CONVENTION (R2-G1-03)**: `$stream[T]` (see the API library's open conventions) is used by `UsbHost::watch` and `HotplugManager::subscribe`. **PENDING CONVENTION (R2-G1-08)**: function-typed struct fields declared as `$fn(...) -> R name;` inside `CharDeviceOps` -- the conventions define `$fn` signatures and trait methods but no struct field of function type; Rust `fn` pointer fields, C function-pointer members (`struct file_operations`), C++ `std::function` members, Java functional-interface fields, Python callables. Proposed: `$fn(Args) -> R name;` as a field declaration, identical to the type form `$fn(Args) -> R` used for parameters.
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+A backend driver is one row of the target matrix: it implements the launch API class of its target (doc 30 Section 4), publishes a `BackendCaps` descriptor (doc 30 Section 5), and exposes copy engine, queue and event primitives to the submitter workers; it never decides placement (doc 33 Section 1).
+
+Set: [`30`](../../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

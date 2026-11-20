@@ -1,20 +1,20 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_packages/run.sh : layer "ladder_packages" = language level 5 (directory packages: vpi.vtra facades, $module children, export surface). Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_packages/run.sh : layer "ladder_packages" = language level 5 (directory packages: vpi.vtra facades, $module children, export surface). Format: FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, TMPDIR, QUICK=1 (fewer baseline cases).
 # Groups (every expectation comes from the specification text, hand values or the byte comparison with a hand written single file twin, never from the compiler under test):
 #   case/<name>        cases/<name>.case/: a directory tree whose root unit is main.vtra
 #   unchanged/<case>   the baseline of LADDER_INTERFACES_G.md: sampled cases of levels 1 to 4 compile to the same bytes at their level and at --lang 5 (unchanged_five.sh)
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
 t_init ladder_packages
 REF=$PRIMITIVE
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi

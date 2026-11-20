@@ -1,6 +1,6 @@
 # dcvbf_emit: interfaces and conventions
 
-Facade `../emit.vtra`, parts in this folder. Import: `$import: $dcv::emit;` with `--root dcv=<vetra>/platform/dcvbf --root vbf=<vetra>/platform/vbf --root sc=<vetra>/std/core` (add `--root bt=<vetra>/bootstrap/lib` and `--root tk=<vetra>/tests/stdlib/support_text` for the test units). Every part also imports on its own. Language level 1.
+Facade `../emit.vtra`, parts in this folder. Import: `$import: $dcv::emit;` with `--root dcv=<vetra>/platform/dcvbf --root vbf=<vetra>/platform/vbf --root sc=<vetra>/std/core` (add `--root bt=<vetra>/platform/vdk/lib` and `--root tk=<vetra>/tests/stdlib/support_text` for the test units). Every part also imports on its own. Language level 1.
 
 ## Conventions of the concrete subset
 

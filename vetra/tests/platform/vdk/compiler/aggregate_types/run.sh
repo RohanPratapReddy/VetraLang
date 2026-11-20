@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/aggregate_types/run.sh : unit tests of the parts aggregate_types and aggregate_conversions (language level 1c) and of their
+# tests/platform/vdk/compiler/aggregate_types/run.sh : unit tests of the parts aggregate_types and aggregate_conversions (language level 1c) and of their
 # hooks in the type parser, the pre-scan, the constants evaluator and the type table, with a test main assembled by mkunit.sh (a subset of the parts
 # plus forward stubs plus the main). Format and oracles: FORMAT.md. Output: one "FAIL aggregate_types/<name>: <detail>" line per failed check; last
 # line the counts.
@@ -9,7 +9,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
 t_init aggregate_types
-PARTS=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
+PARTS=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
 t_primitive || { echo "FAIL aggregate_types/primitive: the primitive compiler is not available"; exit 1; }
 B=$T_DIR/bin; W=$T_DIR/work
 mkdir -p "$B" "$W"

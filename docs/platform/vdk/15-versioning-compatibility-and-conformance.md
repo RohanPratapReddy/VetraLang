@@ -137,9 +137,9 @@ The VVM set defines conformance levels C0 to C5 for a VM; the VDK needs the anal
 
 | Level | Name | Requirement | Evidence in the repository today |
 | :-: | :--- | :--- | :--- |
-| D0 | seed toolchain | a Vetra-0 compiler that is byte-compatible with the primitive compiler, a gate program set, and a verified chain | IMPLEMENTED: `tests/primitive`, `tests/bootstrap_compiler/{differential,chain,gate}` |
+| D0 | seed toolchain | a Vetra-0 compiler that is byte-compatible with the primitive compiler, a gate program set, and a verified chain | IMPLEMENTED: `tests/platform/vdk/seed`, `tests/platform/vdk/compiler/{differential,chain,gate}` |
 | D1 | levelled compiler | D0 plus language levels selectable by `--lang`/`$lang`, with the corpus of each level and the unchanged-level-0 guarantee | IMPLEMENTED for levels 1a, 1b, 1c: `ladder_levels` and related layers |
-| D2 | image toolset | assembler, disassembler, `canon`, `rehash`, `verify`, bytecode generator for a given profile, deterministic images | IMPLEMENTED for the integer profile: `tests/interpreter` layers |
+| D2 | image toolset | assembler, disassembler, `canon`, `rehash`, `verify`, bytecode generator for a given profile, deterministic images | IMPLEMENTED for the integer profile: `tests/platform/vvm/interpreter` layers |
 | D3 | full-language native compiler | the full front end, VIR, optimizer and at least one native back end, reproducible, with the sanitizer of the diagnostics registry | PLAN |
 | D4 | package and build tools | `vetra build/make/pkg` with lock, cache, hermetic mode | PLAN |
 | D5 | observation tools | debugger, profiler, checkpoint tools | PLAN |
@@ -152,9 +152,9 @@ A toolchain claims a level only with the evidence of all lower levels. The repos
 
 | Suite | Layers | Used as |
 | :--- | :--- | :--- |
-| `tests/primitive` | `base lex symtab bytes parse codegen disasm end_to_end arith diag limits fuzz determinism selfhost` (+ `scale`) | D0 evidence |
-| `tests/bootstrap_compiler` | `lexical frontend core backend driver gate chain differential`, ladder layers, aggregate layers, `tools` | D0 and D1 evidence |
-| `tests/interpreter` | `tables machine arithmetic verifier container fuzz determinism differential random_programs bytecode_compiler debugger selfcheck` | D2 evidence |
+| `tests/platform/vdk/seed` | `base lex symtab bytes parse codegen disasm end_to_end arith diag limits fuzz determinism selfhost` (+ `scale`) | D0 evidence |
+| `tests/platform/vdk/compiler` | `lexical frontend core backend driver gate chain differential`, ladder layers, aggregate layers, `tools` | D0 and D1 evidence |
+| `tests/platform/vvm/interpreter` | `tables machine arithmetic verifier container fuzz determinism differential random_programs bytecode_compiler debugger selfcheck` | D2 evidence |
 | `tests/tools` | doc and layout tooling with self-tests | the repository rules |
 
 All runners are POSIX `sh`; each builds the primitive compiler into a private temporary directory, runs layers, prints one summary line, and exits `0` only if every layer passed and at least one ran. Independent oracles: the primitive compiler's byte output, GNU `as` and `objdump` decoding of every template row, `bc`, `sha256sum`, awk implementations of arithmetic, an independent awk image writer (the `container` layer requires byte equality with the Vetra writer). Every suite has a `selfcheck`-style proof that a deliberately wrong expectation fails.
@@ -272,14 +272,14 @@ The platform set never edits an existing document; every disagreement found is l
 | 5 | `.vlib` is metadata plus objects (CLI) versus a set of `.vmar` (VRE) | CLI makefile doc; VRE set | file 4 Section 6.2; R6-VDK-05 |
 | 6 | linker: built-in `vlink`, scaffolding says no external linker; conventions select `ld.lld`, `link.exe`, `ld64.lld` | scaffolding 4.4; directives 4.2; compilation engine 9.4 | file 4 Section 7; R6-VDK-08 |
 | 7 | the bootstrap documents describe a chain over the final compiler; the implemented chain is over the bootstrap compiler | bootstrap doc; `build_chain.sh` | file 12 Section 9 |
-| 8 | language level 1c is called "later" or "not started" by the bootstrap README and `language_ladder.md` while sources, tests, plan 7 and `rungs.table` show it implemented | `vetra/bootstrap` | file 12 Section 14 (C-11) |
+| 8 | language level 1c is called "later" or "not started" by the bootstrap README and `language_ladder.md` while sources, tests, plan 7 and `rungs.table` show it implemented | `vetra/platform/vdk` | file 12 Section 14 (C-11) |
 | 9 | `--target` value lists differ (CLI short names, `targets.md` ids and triples, directives' five triples); `riscv64`, `vetra-mpu-v1`, `aarch64-pc-windows-msvc` have no row in `targets.md` | CLI; targets.md; scaffolding | file 10 Section 13 |
 | 10 | `vetra audit ct`, `vetra verify --check-cert`, `vetra debug --interpreter=mi3`, `vetra inspect` are named by engine or bootstrap documents and absent from the CLI documents | engines; bootstrap doc | files 7, 8 |
 | 11 | tier-up thresholds differ between the interpreter and compiler documents | engines | VVM set (conflict table) |
 | 12 | the profiler sampling rate: 997 Hz in the debug engine, 99 Hz in `vetra profile` | VVM debugging file | file 7 Section 11.1 |
 | 13 | `vetra debug --ckpt` and `--core-on-abort` appear only in Section 2.5 of the debug CLI document, not in the synopsis | debug CLI doc | file 2 Section 12 (C-7) |
 | 14 | `ERR_BOOT` budget numbers: the seed's design budget of about 2,000 instructions versus the implemented source size | bootstrap doc; primitive README | file 12 Section 10 |
-| 15 | the bootstrap document lists `rehost_compiler.vtra` and `primitive_aarch64.s` as parts of the tree; they do not exist | scaffolding; `vetra/bootstrap` | file 12 Section 14 |
+| 15 | the bootstrap document lists `rehost_compiler.vtra` and `primitive_aarch64.s` as parts of the tree; they do not exist | scaffolding; `vetra/platform/vdk` | file 12 Section 14 |
 | 16 | the root `vetra/build.vtramk` and an empty file named `*.dis` exist as zero-byte placeholders | `vetra/` | file 13 Section 1 |
 
 ---

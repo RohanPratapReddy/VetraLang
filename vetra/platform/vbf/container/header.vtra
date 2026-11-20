@@ -7,7 +7,7 @@ $lang: 1;
 #   vbf_cont_parse(&VbfCont c, &[uint8] data, &VbfDiag d) -> int64      checks V1.01 .. V1.10, V1.13, V1.14, V2.01, V2-07 (status 0 ok)
 #   vbf_cont_payload(&VbfCont c, &[uint8] data, uint64 i) -> &[uint8]   the raw (decompressed) bytes of section index i
 #   vbf_cont_find(&VbfCont c, uint64 kind) -> int64                      index of the section of that kind, or -1
-#   vbf_cont_kind_name(uint64 kind) -> str                               META IMPI TYPS CNST DATA ENTY EXPT GRPH FLOW TREQ PROF DBGL DBGS SRCH, else empty
+#   vbf_cont_kind_name(uint64 kind) -> str                               META IMPI TYPS CNST DATA ENTY EXPT GRPH FLOW TREQ PROF DIDX FREC INST TRLR DBGL DBGS SRCH DIAG PERR DBGI MACX, else empty
 #   vbf_cont_kind_by_name(str name) -> int64                             the inverse, -1 when unknown
 # Constants: VBF_KIND_* (section kinds), VBF_HEADER_SIZE, VBF_MAX_SECTIONS, VBF_FEATURE_VLZ.
 
@@ -29,6 +29,19 @@ $const: uint64 VBF_KIND_GRPH <- 8;
 $const: uint64 VBF_KIND_FLOW <- 10;
 $const: uint64 VBF_KIND_TREQ <- 11;
 $const: uint64 VBF_KIND_PROF <- 12;
+$const: uint64 VBF_KIND_DIDX <- 13;
+$const: uint64 VBF_KIND_FREC <- 14;
+$const: uint64 VBF_KIND_INST <- 15;
+$const: uint64 VBF_KIND_INOD <- 16;
+$const: uint64 VBF_KIND_ELNK <- 41;
+$const: uint64 VBF_KIND_TRLR <- 31;
+$const: uint64 VBF_KIND_DIAG <- 36;
+$const: uint64 VBF_KIND_PERR <- 37;
+$const: uint64 VBF_KIND_DBGI <- 39;
+$const: uint64 VBF_KIND_MACX <- 40;
+$const: uint64 VBF_FEATURE_STRM <- 65536;
+$const: uint64 VBF_FEATURE_GENI <- 131072;
+$const: uint64 VBF_FLAG_STREAM <- 4;
 $const: uint64 VBF_FEATURE_VLZ <- 16384;
 $const: uint64 VBF_WORK_SIZE <- 524288;
 
@@ -70,9 +83,19 @@ $fn:"vbf_cont_kind_name"(uint64 kind) -> str {
         $case 10: { $ret "FLOW"; }
         $case 11: { $ret "TREQ"; }
         $case 12: { $ret "PROF"; }
+        $case 13: { $ret "DIDX"; }
+        $case 14: { $ret "FREC"; }
+        $case 15: { $ret "INST"; }
+        $case 16: { $ret "INOD"; }
+        $case 41: { $ret "ELNK"; }
+        $case 31: { $ret "TRLR"; }
         $case 32: { $ret "DBGL"; }
         $case 34: { $ret "DBGS"; }
         $case 35: { $ret "SRCH"; }
+        $case 36: { $ret "DIAG"; }
+        $case 37: { $ret "PERR"; }
+        $case 39: { $ret "DBGI"; }
+        $case 40: { $ret "MACX"; }
         else: { $ret ""; }
     }
     $ret "";
@@ -128,7 +151,8 @@ $fn:"vbf_cont_parse"(&VbfCont c, &[uint8] data, &VbfDiag d) -> int64 {
     k <- (data[12] as uint64) | ((data[13] as uint64) <&s 8);
     $if (c.major != 2) { $ret vbf_fail(d, "container", "V1.03", "major is not two"); }
     $if (k != 96 || data[30] != 0 || data[31] != 0 || (c.flags & 0xFFFC) != 0) { $ret vbf_fail(d, "container", "V1.04", "header_size, reserved or flags"); }
-    $if ((c.req >&s 16) != 0) { $ret vbf_fail(d, "container", "V1.05", "reserved required feature bit set"); }
+    $if ((c.req >&s 18) != 0) { $ret vbf_fail(d, "container", "V1.05", "reserved required feature bit set"); }
+    $if ((c.req & 65536) != 0) { $ret vbf_fail(d, "container", "V1.05", "STRM feature in a canonical module (stream form is a working form)"); }
     $if (c.nsec > 64) { $ret vbf_fail(d, "container", "V1.06", "section_count above 64"); }
     $if (c.fsize != data.len) { $ret vbf_fail(d, "container", "V1.07", "file_size differs from the length"); }
     k <- 0;

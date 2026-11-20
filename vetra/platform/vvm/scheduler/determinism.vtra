@@ -1,0 +1,43 @@
+$lang: 1;
+# determinism.vtra : determinism modes of doc 32 section 11.
+#   det_float_atomics_ok(mode) -> bool, det_variant_ok(mode, kernel_is_certified, kernel_is_deterministic) -> bool
+#   det_reduction_order(n, &[uint64] out) -> n     fixed pairwise tree order of n partial results (independent of thread count): out holds, level by level, the left operand index of each combine
+#   det_reduce_sum(&[uint64] parts, n) -> uint64   fixed tree reduction of integer partials (the order of combination is the tree of det_reduction_order)
+#   det_check(mode, &[uint64] decision_log, i, device_now) -> int64   reproducible mode: the logged device for the step must match (E9922)
+#   det_tile_fixed(mode) -> bool, det_stream_single(mode) -> bool
+#   det_placement_may_change(mode) -> bool
+$import: $vvm::routing::ids;
+
+$fn:"det_float_atomics_ok"(uint64 mode) -> bool { $ret mode == UC_DET_FAST; }
+$fn:"det_tile_fixed"(uint64 mode) -> bool { $ret mode != UC_DET_FAST; }
+$fn:"det_stream_single"(uint64 mode) -> bool { $ret mode != UC_DET_FAST; }
+$fn:"det_placement_may_change"(uint64 mode) -> bool { $ret mode == UC_DET_FAST; }
+$fn:"det_variant_ok"(uint64 mode, bool certified, bool deterministic) -> bool {
+    $if (mode == UC_DET_FAST) { $ret true; }
+    $if (mode == UC_DET_REPRODUCIBLE) { $ret deterministic; }
+    $ret certified;
+}
+$fn:"det_reduction_order"(uint64 n, &[uint64] out) -> uint64 {
+    $var: uint64 stride <- 1; $var: uint64 k <- 0; $var: uint64 i <- 0;
+    $while (stride < n) {
+        i <- 0;
+        $while (i + stride < n) { out[k] <- i; k += 1; i += stride * 2; }
+        stride *= 2;
+    }
+    $ret k;
+}
+$fn:"det_reduce_sum"(&[uint64] parts, uint64 n) -> uint64 {
+    $var: uint64 stride <- 1; $var: uint64 i <- 0;
+    $while (stride < n) {
+        i <- 0;
+        $while (i + stride < n) { parts[i] <- parts[i] + parts[i + stride]; i += stride * 2; }
+        stride *= 2;
+    }
+    $if (n == 0) { $ret 0; }
+    $ret parts[0];
+}
+$fn:"det_check"(uint64 mode, &[uint64] log, uint64 i, uint64 device_now) -> int64 {
+    $if (mode == UC_DET_FAST) { $ret UC_OK; }
+    $if (log[i] != device_now) { $ret UC_E_DETERMINISM_VIOLATION; }
+    $ret UC_OK;
+}

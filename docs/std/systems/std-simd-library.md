@@ -1027,3 +1027,12 @@ $export: {
 ```
 
 > **PENDING CONVENTION (R2-G1-10)**: generic `Simd[T, N]` / `Mask[T, N]` const-generic vector types; named aliases are normative until adopted (see Section 2.3). **PENDING CONVENTION (R2-A4-09)** (reused): `@target_feature` / `@multiversion` function ISA attributes. **PENDING CONVENTION (R2-G1-11)**: sizeless scalable vector types (`SveF32`, `PredF32`, ...) as a language-level "register-only" type class (cannot be stored in fields/arrays, no `sizeof`); C ACLE `svfloat32_t` (sizeless types), C++ same via ACLE, Rust `core::arch` scalable types unstable, Java `Vector<E>` with `SPECIES_PREFERRED` (heap objects, not sizeless). Proposed: `$sizeless` marker trait enforced by the compiler. The lint `W_SIMD_EMULATED_GATHER` is pending the engine lint registry (R2-B2-02).
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+SIMD paths are the CPU fallback for every accelerator kernel: vector widths and tile shapes per target in doc 30 Section 6 (AVX2/AVX-512/AMX, NEON/SVE/SME, Apple AMX).
+
+Set: [`30`](../../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

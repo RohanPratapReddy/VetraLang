@@ -1,6 +1,6 @@
 # VVM LOADING, LINKING, VERIFICATION & INITIALIZATION
 
-- **NOTE**: This file defines the lifecycle that turns bytes into a running program: **load** (parse the container), **verify** (the 13 checks), **link** (resolve functions, constants, globals, natives), **initialize** (arena, data image, globals, entry frame) and **start**. It is the analogue of the JVM's loading, linking (verification, preparation, resolution) and initialization phases. Normative sources: `vetra/engines/interpreter/spec/verifier.md`, `spec/verifier_messages.tbl`, `spec/machine.md`, and [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) Section 20.
+- **NOTE**: This file defines the lifecycle that turns bytes into a running program: **load** (parse the container), **verify** (the 13 checks), **link** (resolve functions, constants, globals, natives), **initialize** (arena, data image, globals, entry frame) and **start**. It is the analogue of the JVM's loading, linking (verification, preparation, resolution) and initialization phases. Normative sources: `vetra/platform/vvm/interpreter/spec/verifier.md`, `spec/verifier_messages.tbl`, `spec/machine.md`, and [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) Section 20.
 - **NOTE (status marks)**: **IMPLEMENTED** (integer profile, single module) / **DESIGN** (multi-module, caching, signatures, sessions) / **PLATFORM**.
 - **NOTE**: image layout is in [`2-bytecode-and-vmar-image-format.md`](2-bytecode-and-vmar-image-format.md); opcodes in [`3-instruction-set-reference.md`](3-instruction-set-reference.md).
 
@@ -321,7 +321,7 @@ Running activations of the old definition continue with the old code until retur
 | Mechanism | Detail |
 | :--- | :--- |
 | `vmtool fuzz f seed count [steps]` | mutation fuzzing of the verifier; accepted mutants run for `steps` (default 2000) with files denied; prints counters |
-| reject corpus | 149 cases in `tests/interpreter/verifier/reject` compare the payload text exactly |
+| reject corpus | 149 cases in `tests/platform/vvm/interpreter/verifier/reject` compare the payload text exactly |
 | deliberate corruption | `.corrupt crc KIND`, `.corrupt codesha`, `.corrupt contentsha` and `vmtool rehash` build integrity cases |
 | design | `$fuzz: "bytecode_verifier"` over `.vmar` bytes in the testing engine |
 

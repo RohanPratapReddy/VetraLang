@@ -1,0 +1,35 @@
+$lang: 1;
+# tpu.vtra : HLO class text for google_tpu_xla (the XLA class compiler lowers it to the executable; XLA owns tiling).
+#   tpu_elementwise(&Emit e, str name, uint64 vop, uint64 n) -> 0 or E9982    f32[n] add subtract multiply divide
+#   tpu_reduce_sum(&Emit e, str name, uint64 n) -> 0                          reduce over dimension 0 with an add computation
+#   tpu_matmul_tile(&Emit e, str name, uint64 m, uint64 n, uint64 k) -> 0    bf16 dot with f32 result on the matrix unit
+$import: $be::targets;
+
+$fn:"tpu_op"(uint64 vop) -> str {
+    $switch (vop) { $case 0x68: { $ret "add"; } $case 0x69: { $ret "subtract"; } $case 0x6a: { $ret "multiply"; } $case 0x6b: { $ret "divide"; } else: { $ret ""; } }
+    $ret "";
+}
+$fn:"tpu_dims1"(&Emit e, uint64 n) { em_dec(e, n); $ret; }
+
+$fn:"tpu_elementwise"(&Emit e, str name, uint64 vop, uint64 n) -> int64 {
+    $if (tpu_op(vop).len == 0) { $ret ERR_BE_UNSUPPORTED_OP; }
+    em_str(e, "HloModule "); em_str(e, name); em_str(e, ", entry_computation_layout={(f32["); em_dec(e, n); em_str(e, "],f32["); em_dec(e, n); em_str(e, "])->f32["); em_dec(e, n); em_str(e, "]}\n\nENTRY main {\n");
+    em_str(e, "  p0 = f32["); em_dec(e, n); em_str(e, "] parameter(0)\n  p1 = f32["); em_dec(e, n); em_str(e, "] parameter(1)\n  ROOT r = f32["); em_dec(e, n);
+    em_str(e, "] "); em_str(e, tpu_op(vop)); em_str(e, "(p0, p1)\n}\n");
+    $ret e.err;
+}
+
+$fn:"tpu_reduce_sum"(&Emit e, str name, uint64 n) -> int64 {
+    em_str(e, "HloModule "); em_str(e, name); em_str(e, ", entry_computation_layout={(f32["); em_dec(e, n); em_str(e, "])->f32[]}\n\n");
+    em_str(e, "add_f32 {\n  x = f32[] parameter(0)\n  y = f32[] parameter(1)\n  ROOT s = f32[] add(x, y)\n}\n\nENTRY main {\n  p0 = f32["); em_dec(e, n);
+    em_str(e, "] parameter(0)\n  c0 = f32[] constant(0)\n  ROOT r = f32[] reduce(p0, c0), dimensions={0}, to_apply=add_f32\n}\n");
+    $ret e.err;
+}
+
+$fn:"tpu_matmul_tile"(&Emit e, str name, uint64 m, uint64 n, uint64 k) -> int64 {
+    em_str(e, "HloModule "); em_str(e, name); em_str(e, ", entry_computation_layout={(bf16["); em_dec(e, m); em_str(e, ","); em_dec(e, k); em_str(e, "],bf16["); em_dec(e, k); em_str(e, ","); em_dec(e, n);
+    em_str(e, "])->f32["); em_dec(e, m); em_str(e, ","); em_dec(e, n); em_str(e, "]}\n\nENTRY main {\n  a = bf16["); em_dec(e, m); em_str(e, ","); em_dec(e, k);
+    em_str(e, "] parameter(0)\n  b = bf16["); em_dec(e, k); em_str(e, ","); em_dec(e, n); em_str(e, "] parameter(1)\n  ROOT d = f32["); em_dec(e, m); em_str(e, ","); em_dec(e, n);
+    em_str(e, "] dot(a, b), lhs_contracting_dims={1}, rhs_contracting_dims={0}\n}\n");
+    $ret e.err;
+}

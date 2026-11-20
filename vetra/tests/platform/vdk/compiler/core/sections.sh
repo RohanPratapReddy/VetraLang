@@ -1,4 +1,4 @@
-# sections.sh : the check sections of tests/bootstrap_compiler/core/run.sh (sourced; uses the helpers and variables of run.sh).
+# sections.sh : the check sections of tests/platform/vdk/compiler/core/run.sh (sourced; uses the helpers and variables of run.sh).
 
 section_build_and_budget() {
     runp /dev/null "$W/allcore.out" "$W/allcore.err" "$B/allcore" mem
@@ -343,7 +343,7 @@ section_diagnostics() {
           if (kind == "template") { if (msg !~ /: errno <n>$/) next; sub(/: errno <n>$/, "", msg) }
           else if (kind != "fixed" && kind != "instance") next
           sub(/^ERR_BOOT_0*/, "", tag); n++; printf "%d\t%d\t%s\n", n, tag, msg; last = n }
-        END { printf "count %d\n", last }' "$ROOT/bootstrap/spec/primitive_messages.table" "$PARTS/messages_extra.table" > "$W/dump.want"
+        END { printf "count %d\n", last }' "$ROOT/platform/vdk/compiler/spec/primitive_messages.table" "$PARTS/messages_extra.table" > "$W/dump.want"
     lines diag.message_table "$W/dump.out" "$W/dump.want"
     dgrun unknown
     t_assert_eq diag.unknown_ids "$(cat "$W/d.out")" "unknown message|unknown message|unknown message|11"

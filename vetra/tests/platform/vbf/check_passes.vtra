@@ -1,0 +1,167 @@
+$lang: 8;
+# check_passes.vtra : the link-time passes on function records (docs/platform/vbf/25 section 4): inliner, identical function folding, dead code elimination and the
+# body encoder. Every case parses a listing, runs the passes, writes the module and compares the bytes with the module written from the golden listing; the result is
+# verified again by the full verifier. The encoder is checked as a decode / encode identity on the fixtures of this folder.
+$import: $tk::testkit;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::functions;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::reader;
+$import: $vbf::verifier;
+$import: $vbf::link_passes;
+$import: $vbf::stream;
+$import: $vbf::merge;
+
+$buf[uint8:65536] cp_text;
+$buf[uint8:65536] cp_out;
+$buf[uint8:65536] cp_gold;
+$buf[uint8:65536] cp_enc;
+$static: VbfModule cp_m;
+$static: VbfModule cp_g;
+$static: VbfModule cp_v;
+$static: VbfCont cp_c;
+$static: VbfDiag cp_d;
+$static: VbfPassStats cp_st;
+$static: VbfBody cp_b;
+
+$fn:"cp_load"(&[uint8] path, &[uint8] buf) -> uint64 {
+    $var: int64 fd <- $sys_open(path.ptr, 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 n <- 0;
+    $if (fd < 0) { $ret 0; }
+    $loop {
+        got <- $sys_read(fd, &buf[n], buf.len - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $sys_close(fd);
+    $ret n;
+}
+
+$fn:"cp_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (k < a.len) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+# parse the listing, run the passes, return the written length (0 on a failure)
+$fn:"cp_case"(&[uint8] path, uint64 flags, uint64 maxinsns, &[uint8] out) -> uint64 {
+    $var: uint64 n <- cp_load(path, cp_text[0:65536]);
+    $var: uint64 w <- 0;
+    $if (n == 0 || vbf_text_parse(&cp_m, cp_text[0:n], &cp_d) != 0) { $ret 0; }
+    $if (vbf_pass_run(&cp_m, flags, maxinsns, &cp_st, &cp_d) != 0) { $ret 0; }
+    $if (vbf_write(&cp_m, out, &w, &cp_d) != 0) { $ret 0; }
+    $ret w;
+}
+
+$fn:"cp_gold_len"(&[uint8] path, &[uint8] out) -> uint64 {
+    $var: uint64 n <- cp_load(path, cp_text[0:65536]);
+    $var: uint64 w <- 0;
+    $if (n == 0 || vbf_text_parse(&cp_g, cp_text[0:n], &cp_d) != 0) { $ret 0; }
+    $if (vbf_write(&cp_g, out, &w, &cp_d) != 0) { $ret 0; }
+    $ret w;
+}
+
+$fn:"cp_verify"(&[uint8] data) -> bool {
+    $if (vbf_verify(&cp_v, &cp_c, data, 0, &cp_d) == 0) { $ret true; }
+    tk_str("verify rejected with "); tk_str(cp_d.check); tk_str(" "); tk_str(cp_d.rule); tk_str(" "); tk_str(cp_d.detail); tk_nl();
+    $ret false;
+}
+
+$fn:"cp_check"(str name, str before, str golden, uint64 flags, uint64 inl, uint64 fold, uint64 dead, uint64 vok) {
+    $var: uint64 a <- cp_case(before, flags, 8, cp_out[0:65536]);
+    $var: uint64 b <- cp_gold_len(golden, cp_gold[0:65536]);
+    tk_check(name, a != 0 && b != 0 && cp_same(cp_out[0:a], cp_gold[0:b]));
+    tk_check(name, a != 0 && cp_st.inlined == inl && cp_st.folded == fold && cp_st.dead == dead);
+    $if (vok != 0) { tk_check(name, a != 0 && cp_verify(cp_out[0:a])); } $else { tk_check(name, a != 0 && !cp_verify(cp_out[0:a]) && cp_d.rule == "V4.07"); }
+}
+
+$fn:"t_encoder"() {
+    $var: uint64 n <- cp_load("pass_before.vbfs", cp_text[0:65536]);
+    $var: uint64 i <- 0; $var: uint64 bad <- 0; $var: uint64 ln <- 0; $var: uint64 k <- 0;
+    tk_check("encoder fixture parses", n != 0 && vbf_text_parse(&cp_m, cp_text[0:n], &cp_d) == 0);
+    $while (i < cp_m.nfn) {
+        $if (vbf_body_decode(&cp_m, cp_m.fn_uid[i], cp_m.flow[0:cp_m.flowlen], cp_m.fn_at[i], 0, &cp_b, &cp_d) != 0) { bad += 1; }
+        $else {
+            $if (vbf_pb_encode(&cp_b, cp_enc[0:65536], &ln) != 0 || ln != cp_m.fn_len[i]) { bad += 1; }
+            $else { k <- 0; $while (k < ln) { $if (cp_enc[k] != cp_m.flow[cp_m.fn_at[i] + k]) { bad += 1; k <- ln; } k += 1; } }
+        }
+        i += 1;
+    }
+    tk_check("encode is the inverse of decode on every body", bad == 0 && cp_m.nfn == 5);
+    n <- cp_load("convert_vtra.vbfs", cp_text[0:65536]);
+    bad <- 0; i <- 0;
+    $if (n != 0 && vbf_text_parse(&cp_m, cp_text[0:n], &cp_d) == 0) {
+        $while (i < cp_m.nfn) {
+            $if (vbf_body_decode(&cp_m, cp_m.fn_uid[i], cp_m.flow[0:cp_m.flowlen], cp_m.fn_at[i], 0, &cp_b, &cp_d) != 0) { bad += 1; }
+            $else {
+                $if (vbf_pb_encode(&cp_b, cp_enc[0:65536], &ln) != 0 || ln != cp_m.fn_len[i]) { bad += 1; }
+                $else { k <- 0; $while (k < ln) { $if (cp_enc[k] != cp_m.flow[cp_m.fn_at[i] + k]) { bad += 1; k <- ln; } k += 1; } }
+            }
+            i += 1;
+        }
+    } $else { bad <- 1; }
+    tk_check("encode is the inverse of decode on the convert fixture", bad == 0);
+}
+
+$static: VbfStream cp_s;
+$static: VbfStream cp_s2;
+$static: VbfMergeMap cp_mm;
+$buf[uint8:16384] cp_sa;
+$buf[uint8:16384] cp_sb;
+$buf[uint8:16384] cp_so;
+$buf[uint8:32] cp_core;
+$buf[uint8:32] cp_full;
+
+# the listing as a stream: pool, META, declares, defines, exports
+$fn:"cp_stream"(&[uint8] path, &VbfStream s, &[uint8] buf, uint64 flags) -> int64 {
+    $var: uint64 n <- cp_load(path, cp_text[0:65536]);
+    $if (n == 0 || vbf_text_parse(&cp_m, cp_text[0:n], &cp_d) != 0) { $ret 1; }
+    vbf_strm_open(s, buf);
+    $if (vbf_strm_from_module(&cp_m, s, flags) != 0) { $ret 1; }
+    $ret vbf_strm_finish(s, 1, cp_core[0:32], cp_full[0:32]);
+}
+
+$fn:"t_finish"() {
+    $var: uint64 n <- 0; $var: uint64 fx <- 0; $var: uint64 g <- 0;
+    tk_check("demo module as a stream", cp_stream("demo_sum.vbfs", &cp_s, cp_sa[0:16384], 0) == 0);
+    fx <- cp_load("demo_sum.vbf", cp_gold[0:65536]);
+    tk_check("canonical finish reproduces the demo file byte for byte", vbf_strm_finish_canonical(cp_sa[0:cp_s.len], cp_out[0:65536], 1, &n, &cp_d) == 0 && fx != 0 && cp_same(cp_out[0:n], cp_gold[0:fx]));
+    tk_check("folded module as a stream", cp_stream("pass_icf_dce.vbfs", &cp_s, cp_sa[0:16384], 0) == 0);
+    g <- cp_gold_len("pass_icf_dce.vbfs", cp_gold[0:65536]);
+    tk_check("canonical finish of a three function module", vbf_strm_finish_canonical(cp_sa[0:cp_s.len], cp_out[0:65536], 1, &n, &cp_d) == 0 && g != 0 && cp_same(cp_out[0:n], cp_gold[0:g]));
+    tk_check("a stream with a dead function loses it at the finish", cp_stream("pass_before.vbfs", &cp_s, cp_sa[0:16384], 0) == 0 && vbf_strm_finish_canonical(cp_sa[0:cp_s.len], cp_out[0:65536], 1, &n, &cp_d) == 0);
+    g <- cp_gold_len("pass_dce.vbfs", cp_gold[0:65536]);
+    tk_check("the finished module is the dead code free module", g != 0 && cp_same(cp_out[0:n], cp_gold[0:g]));
+    tk_check("link run inlines folds and prunes a stream", vbf_link_run(cp_sa[0:cp_s.len], 7, 8, cp_out[0:65536], 1, &n, &cp_st, &cp_d) == 0 && cp_st.inlined == 3 && cp_st.folded == 1 && cp_st.dead == 4);
+    g <- cp_gold_len("pass_all.vbfs", cp_gold[0:65536]);
+    tk_check("link run result equals the golden module", g != 0 && cp_same(cp_out[0:n], cp_gold[0:g]));
+}
+
+$fn:"t_merge_bodies"() {
+    $var: uint64 n <- 0; $var: uint64 g <- 0;
+    tk_check("two modules as streams", cp_stream("merge_a.vbfs", &cp_s, cp_sa[0:16384], 2) == 0 && cp_stream("merge_b.vbfs", &cp_s2, cp_sb[0:16384], 2) == 0);
+    tk_check("merge remaps the bodies", vbf_merge_streams(&cp_s, cp_so[0:16384], cp_sa[0:cp_s.len], cp_sb[0:cp_s2.len], cp_core[0:32], cp_full[0:32], &cp_mm, &cp_d) == 0);
+    tk_check("merge map", cp_mm.uid_base == 2 && cp_mm.ty_base == 2 && cp_mm.uidmap[0] == 2 && cp_mm.uidmap[1] == 3);
+    g <- cp_gold_len("merge_ab.vbfs", cp_gold[0:65536]);
+    n <- 0;
+    tk_check("canonical finish of the merged streams verifies", vbf_strm_finish_canonical(cp_so[0:cp_s.len], cp_out[0:65536], 1, &n, &cp_d) == 0);
+    tk_check("canonical finish of the merged streams equals the golden module", g != 0 && n != 0 && cp_same(cp_out[0:n], cp_gold[0:g]));
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    t_encoder();
+    t_finish();
+    t_merge_bodies();
+    cp_check("inline only", "pass_before.vbfs", "pass_inline.vbfs", 1, 3, 0, 0, 0);
+    cp_check("inline folding and dead code", "pass_before.vbfs", "pass_all.vbfs", 7, 3, 1, 4, 1);
+    cp_check("folding and dead code without inlining", "pass_before.vbfs", "pass_icf_dce.vbfs", 6, 0, 1, 2, 1);
+    cp_check("dead code only", "pass_before.vbfs", "pass_dce.vbfs", 4, 0, 0, 1, 1);
+    tk_check("the after module differs from the before module", cp_case("pass_before.vbfs", 0, 8, cp_out[0:65536]) != 0 && cp_gold_len("pass_dce.vbfs", cp_gold[0:65536]) != 0 && !cp_same(cp_out[0:cp_case("pass_before.vbfs", 0, 8, cp_out[0:65536])], cp_gold[0:cp_gold_len("pass_dce.vbfs", cp_gold[0:65536])]));
+    tk_check("devirtualization finds nothing without an indirect call", vbf_pass_devirtualize(&cp_m, &cp_st, &cp_d) == 0 && cp_st.devirt == 0);
+    $ret tk_finish();
+}

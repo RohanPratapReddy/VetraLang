@@ -1,6 +1,6 @@
 # front_closure.awk : prints the roots named in a root list and every part they REQUIRE (transitively), dependencies first.
 # Usage: awk -v dir=<part directory> -f front_closure.awk <root list>
-# The headers of the part files are the dependency authority (see bootstrap/tools/amalgam.sh); roots keep their listed order, and a part's
+# The headers of the part files are the dependency authority (see platform/vdk/tools/amalgam.sh); roots keep their listed order, and a part's
 # requirements are placed before it in the order they are named, so the result is deterministic and a valid amalgam order.
 function visit(p,   f, line, n, i, r, req) {
     if (p in done) return

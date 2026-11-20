@@ -1,0 +1,43 @@
+$lang: 3;
+# exec.vtra : the Linux x86-64 in-process executor path. The code is copied into a fresh private anonymous mapping (mmap through the raw system call),
+# the mapping is switched from read-write to read-execute (mprotect, never writable and executable at once) and the entry is called as a System V function.
+#   xe_exec_host_ok() -> bool            true on a Linux x86-64 host (uname system call: sysname Linux, machine x86_64)
+#   xe_exec_call(&Emit code, int64 a, int64 b, &int64 out) -> 0 or a negative errno (or ERR_BE_UNSUPPORTED_OS when the host cannot run the code)
+$import: $be::targets;
+
+$buf[uint8:390] xe_uts;
+
+$fn:"xe_exec_host_ok"() -> bool {
+    $var: &[uint8] u <- xe_uts[0:390];
+    $var: str lin <- "Linux";
+    $var: str mach <- "x86_64";
+    $var: uint64 i <- 0;
+    $if ($sys_call(63, &xe_uts[0]) != 0) { $ret false; }
+    $while (i < lin.len) { $if (u[i] != lin[i]) { $ret false; } i += 1; }
+    $if (u[lin.len] != 0) { $ret false; }
+    i <- 0;
+    $while (i < mach.len) { $if (u[260 + i] != mach[i]) { $ret false; } i += 1; }
+    $ret u[260 + mach.len] == 0;
+}
+
+$fn:"xe_exec_call"(&Emit code, int64 a, int64 b, &int64 out) -> int64 {
+    $var: int64 size <- (((code.len as int64) + 4095) // 4096) * 4096;
+    $var: &[uint8] src <- $slice(code.buf, code.len);
+    $var: int64 addr <- 0;
+    $var: &uint8 p <- 0;
+    $var: &[uint8] dst <- $slice(code.buf, 0);
+    $var: uint64 i <- 0;
+    $var: $fn(int64, int64) -> int64 f <- 0 as $fn(int64, int64) -> int64;
+    $if (!xe_exec_host_ok()) { $ret ERR_BE_UNSUPPORTED_OS; }
+    $if (code.len == 0 || code.err != 0) { $ret ERR_BE_BAD_OPERAND; }
+    addr <- $sys_call(9, 0, size, 3, 34, -1, 0);
+    $if (addr < 0 && addr > -4096) { $ret addr; }
+    p <- addr as &uint8;
+    dst <- $slice(p, code.len);
+    $while (i < code.len) { dst[i] <- src[i]; i += 1; }
+    $if ($sys_call(10, addr, size, 5) != 0) { $sys_call(11, addr, size); $ret ERR_BE_UNSUPPORTED_OS; }
+    f <- addr as $fn(int64, int64) -> int64;
+    *out <- f(a, b);
+    $sys_call(11, addr, size);
+    $ret 0;
+}

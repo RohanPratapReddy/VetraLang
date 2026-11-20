@@ -1,0 +1,39 @@
+$lang: 1;
+# evict.vtra : prefetch, eviction, pressure (doc 31 section 5), integer scores.
+#   ev_pressure(used, cap) -> 0 below low (75 percent), 1 between, 2 at or above high (90 percent: raise EVENT mem_pressure and throttle)
+#   ev_score(bytes, refetch_ns, age_ticks) -> bytes x refetch / max(age, 1); the victim is the LOWEST score (cheap to lose: small, quick to fetch back, long idle); ties go to the lowest extent id
+#   ev_pick_victim(&UmDir d, dev, now, &[uint64] last_use_by_row) -> row index or UMD_NONE; never pinned-by-launch, migrating, or absent rows; saved_for_backward rows rank last
+#   ev_demote_tier(tier) -> next lower tier (vram -> dram -> zram -> storage), ev_prefetch_k(queue_depth) -> lookahead, 1 .. 8
+#   ev_throttle(pressure, depth) -> 1 when new submissions must wait (backpressure before OOM)
+$import: $vvm::routing::ids;
+$import: ./dir;
+
+$fn:"ev_pressure"(uint64 used, uint64 cap) -> uint64 {
+    $if (cap == 0) { $ret 2; }
+    $if (used * 100 >= cap * 90) { $ret 2; }
+    $if (used * 100 >= cap * 75) { $ret 1; }
+    $ret 0;
+}
+$fn:"ev_score"(uint64 bytes, uint64 refetch_ns, uint64 age) -> uint64 { $if (age == 0) { age <- 1; } $ret bytes * refetch_ns // age; }
+$fn:"ev_demote_tier"(uint64 tier) -> uint64 {
+    $if (tier == UC_TIER_VRAM) { $ret UC_TIER_DRAM; }
+    $if (tier == UC_TIER_DRAM) { $ret UC_TIER_ZRAM; }
+    $if (tier == UC_TIER_ZRAM) { $ret UC_TIER_STORAGE; }
+    $ret UC_TIER_STORAGE;
+}
+$fn:"ev_prefetch_k"(uint64 depth) -> uint64 { $if (depth == 0) { $ret 1; } $if (depth > 8) { $ret 8; } $ret depth; }
+$fn:"ev_throttle"(uint64 pressure, uint64 depth) -> uint64 { $if (pressure >= 2) { $ret 1; } $ret 0; }
+$fn:"ev_pick_victim"(&UmDir d, uint64 dev, uint64 now, &[uint64] last_use) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 best <- UMD_NONE; $var: uint64 bests <- 0xFFFFFFFFFFFFFFFF; $var: uint64 bestsb <- 1;
+    $while (i < d.n) {
+        $var: uint64 st <- umd_get(d, i, UMD_F_STATE); $var: uint64 fl <- umd_get(d, i, UMD_F_FLAGS);
+        $if (umd_get(d, i, UMD_F_DEV) == dev && st != UC_RS_ABSENT && st != UC_RS_MIGRATING && st != UC_RS_EVICTING && st != UC_RS_ZEROIZING && (fl & UMD_FL_PINNED_LAUNCH) == 0) {
+            $var: uint64 sc <- ev_score(umd_get(d, i, UMD_F_BYTES), 1000, now - last_use[i]);
+            $var: uint64 sb <- 0;
+            $if ((fl & UMD_FL_SAVED_BACKWARD) != 0) { sb <- 1; }
+            $if (best == UMD_NONE || sb < bestsb || (sb == bestsb && sc < bests) || (sb == bestsb && sc == bests && umd_get(d, i, UMD_F_EXT) < umd_get(d, best, UMD_F_EXT))) { best <- i; bests <- sc; bestsb <- sb; }
+        }
+        i += 1;
+    }
+    $ret best;
+}

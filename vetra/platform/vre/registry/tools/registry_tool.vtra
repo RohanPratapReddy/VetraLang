@@ -1,0 +1,157 @@
+$lang: 2;
+# registry_tool.vtra : command line of the registry tools (a root unit; build it with the bootstrap compiler and --root vr=platform/vre).
+#   registry_tool build SEED OUT      write the registry file OUT from the assigned seed text SEED
+#   registry_tool verify FILE         print "ok" or "error <status> <index>"; exit status 0 or 1
+#   registry_tool dump FILE           the text view on standard output
+#   registry_tool doctable FILE       the generated tables of the conventions document on standard output
+#   registry_tool code FILE NS LOCAL  print the name of the row with that code ("none" and exit status 1 when absent)
+#   registry_tool name FILE NAME      print "NS LOCAL" of the row with that name
+# Exit status 2 for a usage error, 3 for an unreadable or unwritable file. The arguments are read from /proc/self/cmdline.
+$import: $vr::registry;
+
+$buf[uint8:8388608] rt_image;
+$buf[uint8:8388608] rt_seed;
+$buf[uint8:8192] rt_args;
+
+$fn:"rt_read"(&[uint8] path, &[uint8] buf) -> int64 {
+    $var: int64 fd <- $sys_open(path.ptr, 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 n <- 0;
+    $if (fd < 0) { $ret 0 - 1; }
+    $loop {
+        got <- $sys_read(fd, &buf[n], buf.len - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $sys_close(fd);
+    $ret n as int64;
+}
+
+$fn:"rt_write_all"(int64 fd, &[uint8] data) {
+    $var: uint64 n <- 0;
+    $var: int64 got <- 0;
+    $while (n < data.len) {
+        got <- $sys_write(fd, &data[n], data.len - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $ret;
+}
+
+# the k-th argument of the process (0 is the program) as a slice of rt_args, NUL terminated in place
+$fn:"rt_arg"(uint64 total, uint64 k) -> &[uint8] {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 n <- 0;
+    $while (i < total) {
+        $if (rt_args[i] == 0) {
+            $if (n == k) { $ret rt_args[s:i]; }
+            n += 1;
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret rt_args[0:0];
+}
+
+$fn:"rt_argc"(uint64 total) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < total) { $if (rt_args[i] == 0) { n += 1; } i += 1; }
+    $ret n;
+}
+
+$fn:"rt_num"(&[uint8] s) -> uint64 { $ret vrg_parse_dec(s, 0, s.len); }
+
+$fn:"rt_load_image"(&[uint8] path) -> int64 {
+    $var: int64 n <- rt_read(path, rt_image[0:8388608]);
+    $if (n < 0) { $ret 0 - 1; }
+    $ret n;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 fd <- $sys_open("/proc/self/cmdline", 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 argc <- 0;
+    $var: int64 n <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 outn <- 0;
+    $var: int64 row <- 0;
+    $var: Arr[uint8:512] nm;
+    $var: uint64 at <- 0;
+    $if (fd < 0) { $ret 3; }
+    $loop {
+        got <- $sys_read(fd, &rt_args[total], 8192 - total);
+        $if (got <= 0) { $break; }
+        total += got as uint64;
+    }
+    $sys_close(fd);
+    argc <- rt_argc(total);
+    $if (argc < 3) { $ret 2; }
+    $if (rt_arg(total, 1) == "build") {
+        $var: int64 sn <- 0;
+        $if (argc != 4) { $ret 2; }
+        sn <- rt_read(rt_arg(total, 2), rt_seed[0:8388608]);
+        $if (sn < 0) { $ret 3; }
+        st <- vrg_build(rt_seed[0:sn as uint64], rt_image[0:8388608], &outn);
+        $if (st != 0) { rt_write_all(2, "build: status "); vrg_out_reset(); vrg_out_dec(st as uint64); rt_write_all(2, vrg_out_slice()); rt_write_all(2, "\n"); $ret 1; }
+        fd <- $sys_open(rt_arg(total, 3).ptr, 577, 420);
+        $if (fd < 0) { $ret 3; }
+        rt_write_all(fd, rt_image[0:outn]);
+        $sys_close(fd);
+        $ret 0;
+    }
+    n <- rt_load_image(rt_arg(total, 2));
+    $if (n < 0) { $ret 3; }
+    $if (rt_arg(total, 1) == "verify") {
+        st <- vrg_verify(rt_image[0:n as uint64]);
+        vrg_out_reset();
+        $if (st == 0) { vrg_out_str("ok"); } $else { vrg_out_str("error "); vrg_out_dec(st as uint64); vrg_out_str(" "); vrg_out_dec(vrg_verify_at()); }
+        vrg_out_nl();
+        rt_write_all(1, vrg_out_slice());
+        $if (st == 0) { $ret 0; }
+        $ret 1;
+    }
+    $if (rt_arg(total, 1) == "dump") {
+        st <- vrg_dump(rt_image[0:n as uint64]);
+        $if (st != 0) { $ret 1; }
+        rt_write_all(1, vrg_out_slice());
+        $ret 0;
+    }
+    $if (rt_arg(total, 1) == "doctable") {
+        st <- vrg_doctable(rt_image[0:n as uint64]);
+        $if (st != 0) { $ret 1; }
+        rt_write_all(1, vrg_out_slice());
+        $ret 0;
+    }
+    $if (rt_arg(total, 1) == "code") {
+        $if (argc != 5) { $ret 2; }
+        st <- vrg_check_shape(rt_image[0:n as uint64]);
+        $if (st != 0) { $ret 1; }
+        row <- vrg_find_code(rt_image[0:n as uint64], rt_num(rt_arg(total, 3)), rt_num(rt_arg(total, 4)));
+        vrg_out_reset();
+        $if (row < 0) { vrg_out_str("none\n"); rt_write_all(1, vrg_out_slice()); $ret 1; }
+        st <- vrg_row_name(rt_image[0:n as uint64], row as uint64, nm[0:512]) as int64;
+        vrg_out_str(nm[0:st as uint64]);
+        vrg_out_nl();
+        rt_write_all(1, vrg_out_slice());
+        $ret 0;
+    }
+    $if (rt_arg(total, 1) == "name") {
+        $if (argc != 4) { $ret 2; }
+        st <- vrg_check_shape(rt_image[0:n as uint64]);
+        $if (st != 0) { $ret 1; }
+        row <- vrg_find_name(rt_image[0:n as uint64], rt_arg(total, 3));
+        vrg_out_reset();
+        $if (row < 0) { vrg_out_str("none\n"); rt_write_all(1, vrg_out_slice()); $ret 1; }
+        at <- vrg_row_pos(rt_image[0:n as uint64], row as uint64);
+        vrg_out_dec(vrg_row_get(rt_image[0:n as uint64], at, VRG_F_CODE) >&s 32);
+        vrg_out_str(" ");
+        vrg_out_dec(vrg_row_get(rt_image[0:n as uint64], at, VRG_F_CODE) & 4294967295);
+        vrg_out_nl();
+        rt_write_all(1, vrg_out_slice());
+        $ret 0;
+    }
+    $ret 2;
+}

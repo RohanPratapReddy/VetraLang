@@ -1,0 +1,275 @@
+$lang: 2;
+# writer.vtra : builds the registry file err.vrg from the assigned seed text (tools/assign_errors.awk).
+#
+#   vrg_build(&[uint8] seed, &[uint8] out, &uint64 outlen) -> int64      status 0 or a VRG_E_* status; the file is out[0 .. outlen]
+#
+# Seed lines (tab separated, lines end with a line feed):
+#   M id path                      module table entry; ids are dense from one
+#   N start end owner status label band table entry; ascending by start, no overlap
+#   R ns local name module status severity default_action retry_class ring hot_flags exit_status category trigger_targets trigger_action trigger_priority band
+#                                  one row; code = ns << 32 | local, strictly ascending; band is the zero based index of an N line
+# The other fields of a row are zero in this revision (parent, links, message, hint, schema, redaction, replacement, doc and version fields,
+# introduced_in is one). The file layout is documented in docs/platform/vre/10-error-registry-vrg-format.md.
+
+$import: $sc::hash::digest_sha256;
+$import: ./model;
+
+$static: uint64 vrg_wpos;
+$static: uint64 vrg_wsep;
+
+# next field of the line text starting at pos: the field is t[s .. e]; the return value is the position after the separator; vrg_wsep is the
+# separator byte (tab, line feed, or zero at the end of the text)
+$fn:"vrg_wfield"(&[uint8] t, uint64 pos, &uint64 s, &uint64 e) -> uint64 {
+    $var: uint64 i <- pos;
+    *s <- pos;
+    $while (i < t.len && t[i] != 9 && t[i] != 10) { i += 1; }
+    *e <- i;
+    vrg_wsep <- 0;
+    $if (i < t.len) { vrg_wsep <- t[i] as uint64; i += 1; }
+    $ret i;
+}
+
+# append a NUL terminated copy of t[s .. e] to the pool; returns the pool offset or zero when the pool is full
+$fn:"vrg_wraw"(&[uint8] t, uint64 s, uint64 e, &[uint8] out, uint64 pool, uint64 pp, &uint64 np) -> uint64 {
+    $var: uint64 i <- s;
+    $var: uint64 at <- pool + pp;
+    $if (e == s) { *np <- pp; $ret 0; }
+    $if (at + (e - s) + 8 > out.len) { $ret 0; }
+    $while (i < e) { out[at + (i - s)] <- t[i]; i += 1; }
+    out[at + (e - s)] <- 0;
+    *np <- pp + (e - s) + 1;
+    $ret pp;
+}
+
+$fn:"vrg_wsort_index"(&[uint8] out, uint64 off, uint64 n) {
+    $var: uint64 gap <- n // 2;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 h1 <- 0;
+    $var: uint64 r1 <- 0;
+    $var: uint64 h2 <- 0;
+    $var: uint64 r2 <- 0;
+    $var: bool move <- false;
+    $while (gap > 0) {
+        i <- gap;
+        $while (i < n) {
+            h1 <- vrg_get(out, off + i * 16, 8);
+            r1 <- vrg_get(out, off + i * 16 + 8, 4);
+            j <- i;
+            move <- true;
+            $while (j >= gap && move) {
+                h2 <- vrg_get(out, off + (j - gap) * 16, 8);
+                r2 <- vrg_get(out, off + (j - gap) * 16 + 8, 4);
+                $if (h2 > h1 || (h2 == h1 && r2 > r1)) {
+                    vrg_put(out, off + j * 16, 8, h2);
+                    vrg_put(out, off + j * 16 + 8, 4, r2);
+                    j -= gap;
+                } $else { move <- false; }
+            }
+            vrg_put(out, off + j * 16, 8, h1);
+            vrg_put(out, off + j * 16 + 8, 4, r1);
+            i += 1;
+        }
+        gap <- gap // 2;
+    }
+    $ret;
+}
+
+$fn:"vrg_build"(&[uint8] seed, &[uint8] out, &uint64 outlen) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 nm <- 0;
+    $var: uint64 nb <- 0;
+    $var: uint64 nr <- 0;
+    $var: uint64 offm <- 256;
+    $var: uint64 offb <- 0;
+    $var: uint64 offr <- 0;
+    $var: uint64 offi <- 0;
+    $var: uint64 offl <- 0;
+    $var: uint64 offs <- 0;
+    $var: uint64 offp <- 0;
+    $var: uint64 pp <- 1;
+    $var: uint64 np <- 0;
+    $var: uint64 mi <- 0;
+    $var: uint64 bi <- 0;
+    $var: uint64 ri <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 tag <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 ref <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 ns <- 0;
+    $var: uint64 loc <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 prevs <- 0;
+    $var: uint64 ne <- 0;
+    $var: uint64 code <- 0;
+    $var: uint64 tmp <- 0;
+    $var: Sha256 sha;
+    # first scan: the number of lines of each kind
+    $while (pos < seed.len) {
+        tag <- seed[pos] as uint64;
+        $if (tag == 77) { nm += 1; }
+        $if (tag == 78) { nb += 1; }
+        $if (tag == 82) { nr += 1; }
+        $while (pos < seed.len && seed[pos] != 10) { pos += 1; }
+        pos += 1;
+    }
+    offb <- offm + nm * VRG_MODULE_SIZE;
+    offr <- offb + nb * VRG_BAND_SIZE;
+    offi <- offr + nr * VRG_ROW_SIZE;
+    offl <- offi + nr * VRG_INDEX_SIZE;
+    offs <- offl;
+    offp <- offs + VRG_SCHEMA_SIZE;
+    $if (offp + 16 > out.len || nr == 0) { $ret VRG_E_CAPACITY; }
+    # zero the header and the tables
+    k <- 0;
+    $while (k < offp + 8) { out[k] <- 0; k += 1; }
+    pos <- 0;
+    $while (pos < seed.len) {
+        tag <- seed[pos] as uint64;
+        $if (tag == 10) { pos += 1; $continue; }
+        pos <- vrg_wfield(seed, pos, &s, &e);
+        $if (tag == 77) {
+            $if (mi >= nm) { $ret VRG_E_SEED; }
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            $if (vrg_parse_dec(seed, s, e) != mi + 1) { $ret VRG_E_SEED; }
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            ref <- vrg_wraw(seed, s, e, out, offp, pp, &np);
+            $if (ref == 0 && e > s) { $ret VRG_E_CAPACITY; }
+            pp <- np;
+            at <- offm + mi * VRG_MODULE_SIZE;
+            vrg_put(out, at, 4, mi + 1);
+            vrg_put(out, at + 4, 4, ref);
+            mi += 1;
+        } $else { $if (tag == 78) {
+            $if (bi >= nb) { $ret VRG_E_SEED; }
+            at <- offb + bi * VRG_BAND_SIZE;
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            v <- vrg_parse_dec(seed, s, e);
+            $if (bi > 0 && v <= prev) { $ret VRG_E_ORDER; }
+            vrg_put(out, at, 8, v);
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            prev <- vrg_parse_dec(seed, s, e);
+            $if (prev < v) { $ret VRG_E_SEED; }
+            vrg_put(out, at + 8, 8, prev);
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_put(out, at + 16, 2, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_put(out, at + 18, 2, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            ref <- vrg_wraw(seed, s, e, out, offp, pp, &np);
+            $if (ref == 0 && e > s) { $ret VRG_E_CAPACITY; }
+            pp <- np;
+            vrg_put(out, at + 20, 4, ref);
+            bi += 1;
+        } $else { $if (tag == 82) {
+            $if (ri >= nr) { $ret VRG_E_SEED; }
+            at <- offr + ri * VRG_ROW_SIZE;
+            k <- 0;
+            $while (k < 64) { out[at + k] <- 0; k += 1; }
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            ns <- vrg_parse_dec(seed, s, e);
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            loc <- vrg_parse_dec(seed, s, e);
+            $if (ns > 4294967295 || loc > 4294967295) { $ret VRG_E_SEED; }
+            code <- (ns <&s 32) | loc;
+            $if (ri > 0 && (code <= prevs)) { $ret VRG_E_ORDER; }
+            prevs <- code;
+            vrg_row_set(out, at, VRG_F_CODE, code);
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            ne <- vrg_name_pack(out, offp + pp, seed[s:e]);
+            $if (ne == 0) { $ret VRG_E_SEED; }
+            $if (offp + pp + ne + 16 > out.len) { $ret VRG_E_CAPACITY; }
+            vrg_row_set(out, at, VRG_F_NAME_REF, pp);
+            vrg_put(out, offi + ri * VRG_INDEX_SIZE, 8, vrg_fnv(seed[s:e]));
+            vrg_put(out, offi + ri * VRG_INDEX_SIZE + 8, 4, ri);
+            pp += ne;
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_OWNER_MODULE, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_STATUS, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_SEVERITY, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_DEFAULT_ACTION, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_RETRY_CLASS, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_RAISING_RING, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_HOT_FLAGS, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_EXIT_STATUS, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_CATEGORY, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_TRIG_TARGETS, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_TRIG_ACTION, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_TRIG_PRIORITY, vrg_parse_dec(seed, s, e));
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            vrg_row_set(out, at, VRG_F_BAND, vrg_parse_dec(seed, s, e));
+            vrg_row_set(out, at, VRG_F_INTRODUCED_IN, 1);
+            ri += 1;
+        } $else {
+            pos <- vrg_wfield(seed, pos, &s, &e);
+            $while (vrg_wsep == 9) { pos <- vrg_wfield(seed, pos, &s, &e); }
+        } } }
+    }
+    $if (mi != nm || bi != nb || ri != nr) { $ret VRG_E_SEED; }
+    # references of the rows must exist; row counts of bands and modules; row checks
+    k <- 0;
+    $while (k < nr) {
+        at <- offr + k * VRG_ROW_SIZE;
+        $if (vrg_row_get(out, at, VRG_F_BAND) >= nb) { $ret VRG_E_BAND_REF; }
+        $if (vrg_row_get(out, at, VRG_F_OWNER_MODULE) > nm) { $ret VRG_E_MODULE_REF; }
+        tmp <- offb + vrg_row_get(out, at, VRG_F_BAND) * VRG_BAND_SIZE;
+        vrg_put(out, tmp + 24, 4, vrg_get(out, tmp + 24, 4) + 1);
+        $if (vrg_row_get(out, at, VRG_F_OWNER_MODULE) > 0) {
+            tmp <- offm + (vrg_row_get(out, at, VRG_F_OWNER_MODULE) - 1) * VRG_MODULE_SIZE;
+            vrg_put(out, tmp + 8, 4, vrg_get(out, tmp + 8, 4) + 1);
+        }
+        vrg_row_seal(out, at);
+        k += 1;
+    }
+    vrg_wsort_index(out, offi, nr);
+    # schema table: a count of zero entries (placeholder) and the pool
+    vrg_put(out, offs, 4, 0);
+    vrg_put(out, offs + 4, 4, 0);
+    k <- offp + pp;
+    $while ((k & 7) != 0) { out[k] <- 0; k += 1; }
+    # header
+    out[0] <- 86; out[1] <- 82; out[2] <- 71; out[3] <- 69; out[4] <- 82; out[5] <- 82; out[6] <- 26; out[7] <- 10;
+    vrg_put(out, VRG_H_REVISION, 4, VRG_REVISION);
+    vrg_put(out, VRG_H_FLAGS, 4, 0);
+    vrg_put(out, VRG_H_MODULES, 4, nm);
+    vrg_put(out, VRG_H_BANDS, 4, nb);
+    vrg_put(out, VRG_H_ROWS, 4, nr);
+    vrg_put(out, VRG_H_INDEX, 4, nr);
+    vrg_put(out, VRG_H_MODULE_OFF, 8, offm);
+    vrg_put(out, VRG_H_BAND_OFF, 8, offb);
+    vrg_put(out, VRG_H_ROW_OFF, 8, offr);
+    vrg_put(out, VRG_H_INDEX_OFF, 8, offi);
+    vrg_put(out, VRG_H_POOL_OFF, 8, offp);
+    vrg_put(out, VRG_H_LINKS_OFF, 8, offl);
+    vrg_put(out, VRG_H_SCHEMA_OFF, 8, offs);
+    vrg_put(out, VRG_H_SIG_OFF, 8, 0);
+    vrg_put(out, VRG_H_POOL_LEN, 8, k - offp);
+    vrg_put(out, VRG_H_LINKS_LEN, 8, 0);
+    vrg_put(out, VRG_H_SCHEMA_LEN, 8, VRG_SCHEMA_SIZE);
+    vrg_put(out, VRG_H_SIG_LEN, 8, 0);
+    # core hash: header words and the tables; full hash: the core hash, the schema table and the pool
+    hash_sha256_init(&sha);
+    hash_sha256_update(&sha, out[0:128]);
+    hash_sha256_update(&sha, out[offm:offl]);
+    hash_sha256_finish(&sha, out[VRG_H_CORE_HASH:VRG_H_CORE_HASH + 32]);
+    hash_sha256_init(&sha);
+    hash_sha256_update(&sha, out[VRG_H_CORE_HASH:VRG_H_CORE_HASH + 32]);
+    hash_sha256_update(&sha, out[offs:k]);
+    hash_sha256_finish(&sha, out[VRG_H_FULL_HASH:VRG_H_FULL_HASH + 32]);
+    *outlen <- k;
+    $ret 0;
+}

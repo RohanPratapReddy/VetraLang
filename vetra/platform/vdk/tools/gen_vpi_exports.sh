@@ -7,7 +7,7 @@
 #   dry-run: print the blocks; --apply: rewrite the files; --check: exit 1 when a file differs from the generated surface.
 # POSIX sh and awk; deterministic and idempotent.
 HERE=$(cd "$(dirname "$0")" && pwd)
-VETRA=$(cd "$HERE/../.." && pwd)
+VETRA=$(cd "$HERE/../../.." && pwd)
 MODE=dry
 ROOTS=
 for a in "$@"; do case $a in --apply) MODE=apply ;; --check) MODE=check ;; --dry-run) MODE=dry ;; *) ROOTS="$ROOTS $a" ;; esac; done

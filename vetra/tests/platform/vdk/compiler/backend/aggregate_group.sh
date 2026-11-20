@@ -7,7 +7,7 @@
 #   aggregate_off/<name>  without the feature bits or at level 0 every aggregate hook emits nothing
 # aggregate/cases.txt blocks follow memory/cases.txt; the macro @head is init, lang 1, feat 1ffe000 (bits 13 to 24), fn_begin 1 1.
 AGGD=$T_DIR/agg
-AGG_TABLE=${BACKEND_AGGREGATE_TABLE:-$ROOT/bootstrap/spec/ladder_templates_c.table}
+AGG_TABLE=${BACKEND_AGGREGATE_TABLE:-$ROOT/platform/vdk/compiler/spec/ladder_templates_c.table}
 mkdir -p "$AGGD"
 AGG_OK=1
 build_aggregate_driver() {

@@ -1,7 +1,7 @@
 #!/bin/sh
-# lib.sh : assert helpers shared by every tests/primitive/<layer>/run.sh   (POSIX sh + coreutils + binutils + awk only)
+# lib.sh : assert helpers shared by every tests/platform/vdk/seed/<layer>/run.sh   (POSIX sh + coreutils + binutils + awk only)
 # Usage in a layer script:   HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/../lib.sh"; t_init <layer>; ...; t_summary
-# Environment (set by tests/primitive/run.sh, or built on demand by t_need_binaries):
+# Environment (set by tests/platform/vdk/seed/run.sh, or built on demand by t_need_binaries):
 #   PRIMITIVE = release binary, PRIMITIVE_DEBUG = debug binary, PRIMITIVE_SELFTEST = selftest binary, TMPDIR = scratch root.
 # Output contract: one line per failure ("FAIL <name>: <detail>"), skips as "SKIP <name>: <why>", PASS lines only with T_VERBOSE=1.
 
@@ -34,7 +34,7 @@ t_need_binaries() {
         return 0
     fi
     T_ROOT=$(cd "$T_LIB_DIR/../.." && pwd)            # .../vetra
-    T_BUILD=$T_ROOT/bootstrap/primitive/build.sh
+    T_BUILD=$T_ROOT/platform/vdk/seed/build.sh
     [ -f "$T_BUILD" ] || { echo "FAIL $T_LAYER: build.sh not found at $T_BUILD"; exit 99; }
     [ -n "${PRIMITIVE:-}" ]          || PRIMITIVE=$(sh "$T_BUILD" release  "$T_DIR/build") || { echo "FAIL build release"; exit 99; }
     [ -n "${PRIMITIVE_DEBUG:-}" ]    || PRIMITIVE_DEBUG=$(sh "$T_BUILD" debug "$T_DIR/build") || { echo "FAIL build debug"; exit 99; }

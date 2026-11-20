@@ -3,7 +3,7 @@
 # diagnostic, a dropped EOF line, an accepted program that should be rejected).
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
 : "${PRIMITIVE:=unused}" "${PRIMITIVE_SELFTEST:=unused}"
 export PRIMITIVE PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"

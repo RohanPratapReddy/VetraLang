@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_intrinsics/run.sh : layer "ladder_intrinsics" = language level 3 (the intrinsics, rung A1 of the compiler ladder). Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_intrinsics/run.sh : layer "ladder_intrinsics" = language level 3 (the intrinsics, rung A1 of the compiler ladder). Format: FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, TMPDIR.
 # Groups (every expectation comes from GNU as, the date command, shell arithmetic or the kernel, never from the compiler under test):
 #   row/<id>           the row of ladder_templates_e.table == its text assembled by as (the whole text, ; as separator)
@@ -11,17 +11,17 @@
 #   flags_off          with every feature of level 3 off the compiler emits the level 2 bytes for a program that uses an old name
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
 t_init ladder_intrinsics
 REF=$PRIMITIVE
-TABLE=${INTRINSIC_TABLE:-$ROOT/bootstrap/spec/ladder_templates_e.table}
-TOOLS=$ROOT/bootstrap/tools
+TABLE=${INTRINSIC_TABLE:-$ROOT/platform/vdk/compiler/spec/ladder_templates_e.table}
+TOOLS=$ROOT/platform/vdk/tools
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/platform/vdk/compiler/unit/compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi
@@ -44,10 +44,10 @@ while IFS='	' read -r id holes hex; do
 done < "$W/rows.txt"
 # ---- every row is emitted by some program of the generated corpus
 : > "$W/dumps.txt"
-for f in "$ROOT"/tests/bootstrap_compiler/ladder_levels/cases/atomic_operations/generated_*.vtra "$ROOT"/tests/bootstrap_compiler/ladder_levels/cases/narrow_memory/generated_*.vtra \
-         "$ROOT"/tests/bootstrap_compiler/ladder_levels/cases/processor_operations/fences_and_pause_run_and_change_nothing.vtra \
-         "$ROOT"/tests/bootstrap_compiler/ladder_levels/cases/processor_operations/rdtsc_is_an_unsigned_six_four_bit_value_that_grows.vtra \
-         "$ROOT"/tests/bootstrap_compiler/ladder_levels/cases/raw_system_calls/six_arguments_mmap_store_load_and_munmap.vtra; do
+for f in "$ROOT"/tests/platform/vdk/compiler/ladder_levels/cases/atomic_operations/generated_*.vtra "$ROOT"/tests/platform/vdk/compiler/ladder_levels/cases/narrow_memory/generated_*.vtra \
+         "$ROOT"/tests/platform/vdk/compiler/ladder_levels/cases/processor_operations/fences_and_pause_run_and_change_nothing.vtra \
+         "$ROOT"/tests/platform/vdk/compiler/ladder_levels/cases/processor_operations/rdtsc_is_an_unsigned_six_four_bit_value_that_grows.vtra \
+         "$ROOT"/tests/platform/vdk/compiler/ladder_levels/cases/raw_system_calls/six_arguments_mmap_store_load_and_munmap.vtra; do
     ( cd "$(dirname "$f")" && env -i "$CANDIDATE" "$f" -o "$W/o" --lang 3 --dump-code 2> /dev/null < /dev/null ) | tr -d '\n' >> "$W/dumps.txt"
     echo >> "$W/dumps.txt"
 done
@@ -84,7 +84,7 @@ if [ -x "$W/random" ]; then
 else t_fail random "compile failed: $(head -c 200 "$W/random.err")"; fi
 # ---- hammer: eight threads, one million additions in total, exact count
 {
-    sed -n '/^\$lang/,/^\$fn:"finish"/p' "$ROOT/tests/bootstrap_compiler/ladder_levels/cases/atomic_threads/generated_four_threads_add_to_one_u_six_four_cell.vtra" | sed '$d'
+    sed -n '/^\$lang/,/^\$fn:"finish"/p' "$ROOT/tests/platform/vdk/compiler/ladder_levels/cases/atomic_threads/generated_four_threads_add_to_one_u_six_four_cell.vtra" | sed '$d'
     cat <<'EOS'
 $fn:"finish"() -> int64 {
     atomic_fetch_add_u64(shared + 8, 1);

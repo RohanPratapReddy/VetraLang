@@ -1,6 +1,6 @@
 #!/bin/sh
 # printing_helpers.sh : writes the Vetra-0 source of the printing helpers (put_i64, put_nl) that every generated program appends.
-# Same routine as tests/primitive/end_to_end/lib/itoa.vt.
+# Same routine as tests/platform/vdk/seed/end_to_end/lib/itoa.vt.
 cat <<'HEOF'
 $buf[uint8:32] numbuf;
 $fn:"put_i64"(int64 v) -> int64 {

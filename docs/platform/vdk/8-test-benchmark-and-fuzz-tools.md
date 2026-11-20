@@ -381,9 +381,9 @@ Everything below is shell, awk and Vetra-0 programs; none of it needs `vetra tes
 
 | Suite | Runner | Layers | Oracle |
 | :--- | :--- | :--- | :--- |
-| `tests/primitive` | `sh run.sh` (builds release, debug and selftest compilers) | 14 layers: `base lex symtab bytes parse codegen disasm end_to_end arith diag limits fuzz determinism selfhost` (plus `scale`) | spec tables, hand-derived values, GNU `as` and `objdump` as observers |
-| `tests/bootstrap_compiler` | `sh run.sh [layer...]` | `backend chain core differential driver frontend gate ladder_levels ladder_memory_front ladder_options ladder_types lexical memory_types tools` and the aggregate layers `ladder_aggregate_front`, `aggregate_types`, `aggregate_stress` | the primitive compiler byte for byte; corpus categories of `ladder_levels/FORMAT.md` |
-| `tests/interpreter` | `sh run.sh [layer...]` | `tables machine arithmetic verifier container fuzz determinism differential random_programs bytecode_compiler debugger selfcheck` (the table of the VVM conformance file) | the document, `bc`, `sha256sum`, the natively compiled program |
+| `tests/platform/vdk/seed` | `sh run.sh` (builds release, debug and selftest compilers) | 14 layers: `base lex symtab bytes parse codegen disasm end_to_end arith diag limits fuzz determinism selfhost` (plus `scale`) | spec tables, hand-derived values, GNU `as` and `objdump` as observers |
+| `tests/platform/vdk/compiler` | `sh run.sh [layer...]` | `backend chain core differential driver frontend gate ladder_levels ladder_memory_front ladder_options ladder_types lexical memory_types tools` and the aggregate layers `ladder_aggregate_front`, `aggregate_types`, `aggregate_stress` | the primitive compiler byte for byte; corpus categories of `ladder_levels/FORMAT.md` |
+| `tests/platform/vvm/interpreter` | `sh run.sh [layer...]` | `tables machine arithmetic verifier container fuzz determinism differential random_programs bytecode_compiler debugger selfcheck` (the table of the VVM conformance file) | the document, `bc`, `sha256sum`, the natively compiled program |
 | `tests/tools` | `sh run.sh` | doc tooling tests: `check_layout`, `cover`, `doc_examples`, `doc_sections`, `doc_exports`, `stamp`, `toolprobe`, `vtest` (each has a `_test.sh` with deliberately wrong inputs that must fail) | the tools' own contracts |
 | `tests/stdlib` | `doc_examples.manifest`, `trace/` | the trace maps and the example manifest of plan 7 | the documents |
 

@@ -1,0 +1,18 @@
+$lang: 2;
+# fixture.vtra : the tiny registry of the suite (two modules, four bands, four rows) as seed text, and the buffers of the cases.
+#   rg_seed() -> &[uint8]            the seed text (format of platform/vre/registry/writer.vtra)
+#   rg_make() -> int64               builds the image into rg_image (status of vrg_build); rg_len is its length
+$import: $vr::registry;
+
+$buf[uint8:65536] rg_image;
+$buf[uint8:65536] rg_copy;
+$static: uint64 rg_len <- 0;
+
+$fn:"rg_seed"() -> &[uint8] {
+    $ret "M\t1\tstd/alpha\nM\t2\tstd/beta\nN\t1\t99\t0\t0\tAlpha domain\nN\t100\t199\t0\t1\treserved block\nN\t4294967297\t8589934591\t1\t0\tstd/alpha\nN\t8589934593\t12884901887\t2\t0\tstd/beta\nR\t0\t5\tALPHA_E_ONE\t1\t0\t2\t0\t0\t3\t4\t1\t2\t2\t1\t2\t0\nR\t0\t100\tBAND_RESERVED_100\t0\t1\t0\t0\t0\t3\t0\t0\t0\t0\t0\t0\t1\nR\t1\t7\tALPHA_E_SEVEN\t1\t0\t3\t2\t0\t3\t6\t70\t2\t14\t10\t12\t2\nR\t2\t300\tBETA_ERR_LATE\t2\t0\t2\t4\t2\t3\t4\t1\t2\t8\t8\t4\t3\n";
+}
+
+$fn:"rg_make"() -> int64 {
+    $var: int64 st <- vrg_build(rg_seed(), rg_image[0:65536], &rg_len);
+    $ret st;
+}

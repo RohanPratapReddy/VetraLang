@@ -1,0 +1,202 @@
+$lang: 1;
+# canon.vtra : the bridge between the stream form and the canonical module (docs/platform/vbf/25 sections 4 and 6): a stream becomes a VbfModule, the link passes number it
+# canonically (entities by discovery, types in post-order), the canonical writer produces the bytes and the full verifier checks every body. Also the body remap of the merge.
+#
+#   $struct:VbfMergeMap        uidmap[b uid] = merged uid, nuid, uid_base, ty_base, ino_base, resolved
+#   vbf_mg_ctx_build(&VbfStreamView v, &[uint8] data, &VbfModule m, &VbfDiag d) -> int64     the type table, the entity table and META of a stream (V25.40 imports, instances or other kinds, V25.41 undefined, V25.42 poisoned)
+#   vbf_mg_to_module(&VbfStreamView v, &[uint8] data, &VbfModule m, &VbfDiag d) -> int64     ctx plus bodies (FLOW) and exports
+#   vbf_strm_from_module(&VbfModule m, &VbfStream s, uint64 flags) -> int64                  pool, META, declares, defines (flags bit 1: bodies hold remappable ids), exports of a module with local functions only
+#   vbf_strm_finish_canonical(&[uint8] stream, &[uint8] out, uint64 level, &uint64 n, &VbfDiag d) -> int64     closed complete stream to canonical file bytes, verified at the given level (0 safe, 1 canonical)
+#   vbf_link_run(&[uint8] stream, uint64 flags, uint64 maxinsns, &[uint8] out, uint64 level, &uint64 n, &VbfPassStats st, &VbfDiag d) -> int64   the link-time passes (flags 1 inline, 2 icf, 4 dce, 8 devirtualize) over a closed stream, canonical numbering, bytes, verifier
+#   vbf_mg_remap_body(&VbfStreamView v, &[uint8] data, uint64 buid, &[uint8] body, &VbfMergeMap mm, &[uint8] out, &uint64 n, &VbfDiag d) -> int64   decode in the context of the stream, remap entities and types, encode
+#   vbf_mg_ctx_reset()
+
+$import: $sc::hash::bytes;
+$import: ../container;
+$import: ../pools;
+$import: ../functions;
+$import: ../writer;
+$import: ../verifier;
+$import: ../stream;
+$import: ../link_passes;
+
+$struct:VbfMergeMap { Arr[uint64:256] uidmap; uint64 nuid; uint64 uid_base; uint64 ty_base; uint64 ino_base; uint64 resolved; }
+$struct:VbfMgCtx { uint64 ready; Arr[uint64:1024] tmap; }
+
+$static: VbfMgCtx vbf_mg_ctx;
+$static: VbfModule vbf_mg_cm;
+$static: VbfModule vbf_mg_tm;
+$static: VbfModule vbf_cf_m;
+$static: VbfModule vbf_cf_v;
+$static: VbfCont vbf_cf_c;
+$static: VbfPassStats vbf_cf_st;
+$static: VbfStreamView vbf_cf_view;
+$static: VbfBody vbf_cf_b;
+$buf[uint8:65536] vbf_cf_ty;
+$buf[uint8:65536] vbf_cf_wrap;
+$buf[uint8:65536] vbf_cf_enc;
+
+$fn:"vbf_mg_ctx_reset"() { vbf_mg_ctx.ready <- 0; $ret; }
+
+$fn:"vbf_mg_types_load"(&VbfStreamView v, &[uint8] data, &VbfModule m, &VbfDiag d) -> int64 {
+    $var: VbfRd r; $var: uint64 i <- 0; $var: uint64 total <- 0; $var: uint64 p <- 0; $var: uint64 k <- 0; $var: uint64 rows <- 0;
+    vbf_mod_clear(m);
+    i <- 0;
+    $while (i < v.nchunk) {
+        $if (v.ckind[i] == 3) { vbf_rd_init(&r, data, v.cat[i], v.cat[i] + v.clen[i]); total += vbf_rd_uleb(&r); }
+        i += 1;
+    }
+    $if (total > 0) {
+        p <- vbf_wr_uleb(vbf_cf_ty[0:65536], 0, total);
+        i <- 0;
+        $while (i < v.nchunk) {
+            $if (v.ckind[i] == 3) {
+                vbf_rd_init(&r, data, v.cat[i], v.cat[i] + v.clen[i]);
+                rows <- vbf_rd_uleb(&r);
+                k <- r.i;
+                $while (k < v.cat[i] + v.clen[i]) { vbf_cf_ty[p] <- data[k]; p += 1; k += 1; }
+            }
+            i += 1;
+        }
+        $if (vbf_pools_decode_typs(m, vbf_cf_ty[0:p], d) != 0) { $ret 1; }
+    }
+    $ret 0;
+}
+
+# the type rows of a stream with every type id raised by base, as one TYPS payload (ULEB count, rows)
+$fn:"vbf_mg_types_shifted"(&VbfStreamView v, &[uint8] data, uint64 base, &[uint8] out, &uint64 n, &uint64 rows, &VbfDiag d) -> int64 {
+    $var: uint64 k <- 0; $var: uint64 j <- 0; $var: uint64 tag <- 0;
+    vbf_mg_ctx.ready <- 0;
+    $if (vbf_mg_types_load(v, data, &vbf_mg_cm, d) != 0) { $ret 1; }
+    $if (vbf_mg_cm.ntable == 0) { $ret vbf_fail(d, "link", "V25.20", "no type rows to raise"); }
+    vbf_mod_clear(&vbf_mg_tm);
+    vbf_mg_tm.ntable <- vbf_mg_cm.ntable; vbf_mg_tm.ntypes <- vbf_mg_cm.ntable; vbf_mg_tm.npool <- vbf_mg_cm.npool;
+    k <- 0;
+    $while (k < vbf_mg_cm.npool) { vbf_mg_tm.pool[k] <- vbf_mg_cm.pool[k] + base; k += 1; }
+    k <- 0;
+    $while (k < vbf_mg_cm.ntable) {
+        tag <- vbf_mg_cm.ty_tag[k] as uint64;
+        vbf_mg_tm.ty_tag[k] <- vbf_mg_cm.ty_tag[k]; vbf_mg_tm.ty_a[k] <- vbf_mg_cm.ty_a[k]; vbf_mg_tm.ty_b[k] <- vbf_mg_cm.ty_b[k]; vbf_mg_tm.ty_c[k] <- vbf_mg_cm.ty_c[k]; vbf_mg_tm.ty_d[k] <- vbf_mg_cm.ty_d[k];
+        $if (tag == 3 || tag == 6) { vbf_mg_tm.ty_a[k] <- vbf_mg_cm.ty_a[k] + base; }
+        $if (tag == 11) { vbf_mg_tm.ty_b[k] <- vbf_mg_cm.ty_b[k] + base; }
+        k += 1;
+    }
+    *rows <- vbf_mg_cm.ntable;
+    *n <- vbf_pools_encode_typs(&vbf_mg_tm, out);
+    $ret 0;
+}
+
+$fn:"vbf_mg_ctx_build"(&VbfStreamView v, &[uint8] data, &VbfModule m, &VbfDiag d) -> int64 {
+    $var: VbfRd r; $var: uint64 i <- 0; $var: uint64 total <- 0; $var: uint64 p <- 0; $var: uint64 u <- 0; $var: uint64 k <- 0; $var: uint64 rows <- 0;
+    $if (vbf_mg_types_load(v, data, m, d) != 0) { $ret 1; }
+    i <- 0;
+    $while (i < v.nchunk) {
+        $if (v.ckind[i] == 1) { $if (vbf_pools_decode_meta(m, data[v.cat[i]:v.cat[i] + v.clen[i]], d) != 0) { $ret 1; } }
+        i += 1;
+    }
+    $if (v.ndecl > 1024) { $ret vbf_fail(d, "limits", "V16.01", "more entities than the library holds"); }
+    u <- 0;
+    $while (u < v.ndecl) {
+        $if ((v.dflags[u] & 1) != 0 || v.dkind[u] != 0 || v.dgen[u] != 0) { $ret vbf_fail(d, "link", "V25.40", "only local function entities can be finished (imports, instances and other kinds are open)"); }
+        $if (v.dsig[u] == 0xFFFFFFFF) { $ret vbf_fail(d, "link", "V25.41", "declared function without a record"); }
+        m.ent_kind[u] <- 0; m.ent_keep[u] <- ((v.dflags[u] & 2) != 0) as uint8; m.ent_type[u] <- v.dsig[u]; m.ent_ext[u] <- 0;
+        u += 1;
+    }
+    m.nent <- v.ndecl; m.nused <- 0; m.nimp <- 0;
+    $ret 0;
+}
+
+$fn:"vbf_mg_to_module"(&VbfStreamView v, &[uint8] data, &VbfModule m, &VbfDiag d) -> int64 {
+    $var: uint64 u <- 0; $var: uint64 at <- 0; $var: uint64 k <- 0; $var: uint64 j <- 0; $var: uint64 t <- 0; $var: uint64 pos <- 0;
+    $if (vbf_mg_ctx_build(v, data, m, d) != 0) { $ret 1; }
+    $while (u < v.ndecl) {
+        $if (v.dstate[u] == 2) { $ret vbf_fail(d, "link", "V25.42", "a poisoned function cannot be finished"); }
+        $if (v.ddefs[u] == 0) { $ret vbf_fail(d, "link", "V25.41", "declared function without a record"); }
+        $if (m.flowlen + v.dblen[u] + 10 > 262144) { $ret vbf_fail(d, "limits", "V16.01", "FLOW above the library capacity"); }
+        at <- m.flowlen;
+        pos <- vbf_wr_uleb(m.flow[0:262144], at, v.dblen[u]);
+        k <- 0;
+        $while (k < v.dblen[u]) { m.flow[pos + k] <- data[v.dbody[u] + k]; k += 1; }
+        m.fn_uid[m.nfn] <- u; m.fn_at[m.nfn] <- at; m.fn_len[m.nfn] <- pos - at + v.dblen[u];
+        m.flowlen <- pos + v.dblen[u];
+        m.nfn += 1;
+        u += 1;
+    }
+    m.nexp <- v.nexp;
+    k <- 0;
+    $while (k < v.nexp) { m.exports[k] <- v.expuid[k]; k += 1; }
+    k <- 1;
+    $while (k < m.nexp) {
+        j <- k;
+        $while (j > 0 && m.exports[j - 1] > m.exports[j]) { t <- m.exports[j]; m.exports[j] <- m.exports[j - 1]; m.exports[j - 1] <- t; j -= 1; }
+        k += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vbf_strm_from_module"(&VbfModule m, &VbfStream s, uint64 flags) -> int64 {
+    $var: uint64 n <- 0; $var: uint64 u <- 0; $var: uint64 i <- 0; $var: uint64 at <- 0; $var: uint64 sz <- 0; $var: VbfRd r; $var: Arr[uint8:16] lh; $var: int64 id <- 0;
+    $if (m.nused != 0) { $ret 1; }
+    n <- vbf_pools_encode_typs(m, vbf_cf_ty[0:65536]);
+    $if (n == 0) { $ret 1; }
+    $if (m.ntable > 0 && vbf_strm_pool(s, 3, m.ntable, vbf_cf_ty[vbf_uleb_len(m.ntable):n]) != 0) { $ret 1; }
+    n <- vbf_pools_encode_meta(m, vbf_cf_ty[0:65536]);
+    $if (vbf_strm_put(s, 1, 0, vbf_cf_ty[0:n]) != 0) { $ret 1; }
+    u <- 0;
+    $while (u < m.nent) {
+        $if (m.ent_kind[u] != 0) { $ret 1; }
+        id <- vbf_strm_declare(s, 0, m.ent_type[u], (m.ent_keep[u] != 0) as uint64 * 2);
+        $if (id < 0) { $ret 1; }
+        u += 1;
+    }
+    i <- 0;
+    $while (i < m.nfn) {
+        vbf_rd_init(&r, m.flow[0:m.flowlen], m.fn_at[i], m.flowlen);
+        sz <- vbf_rd_uleb(&r);
+        $if (vbf_strm_define(s, m.fn_uid[i], flags, m.flow[r.i:r.i + sz], lh[0:16]) != 0) { $ret 1; }
+        i += 1;
+    }
+    u <- 0;
+    $while (u < m.nexp) { $if (vbf_strm_export(s, m.exports[u]) != 0) { $ret 1; } u += 1; }
+    $ret 0;
+}
+
+$fn:"vbf_link_run"(&[uint8] stream, uint64 flags, uint64 maxinsns, &[uint8] out, uint64 level, &uint64 n, &VbfPassStats st, &VbfDiag d) -> int64 {
+    st.inlined <- 0; st.folded <- 0; st.dead <- 0; st.devirt <- 0;
+    $if (vbf_strm_read(&vbf_cf_view, stream, 1, d) != 0) { $ret 1; }
+    $if (vbf_cf_view.trailer == 0) { $ret vbf_fail(d, "link", "V25.21", "the stream has no trailer"); }
+    $if (vbf_cf_view.complete == 0) { $ret vbf_fail(d, "link", "V25.43", "the stream was closed incomplete"); }
+    $if (vbf_mg_to_module(&vbf_cf_view, stream, &vbf_cf_m, d) != 0) { $ret 1; }
+    $if (vbf_pass_run(&vbf_cf_m, flags, maxinsns, st, d) != 0) { $ret 1; }
+    $if ((flags & 4) == 0) { $if (vbf_pass_dce(&vbf_cf_m, st, d) != 0) { $ret 1; } }
+    $if (vbf_write(&vbf_cf_m, out, n, d) != 0) { $ret 1; }
+    $ret vbf_verify(&vbf_cf_v, &vbf_cf_c, out[0:*n], level, d);
+}
+
+$fn:"vbf_strm_finish_canonical"(&[uint8] stream, &[uint8] out, uint64 level, &uint64 n, &VbfDiag d) -> int64 {
+    $ret vbf_link_run(stream, 0, 0, out, level, n, &vbf_cf_st, d);
+}
+
+$fn:"vbf_mg_remap_body"(&VbfStreamView v, &[uint8] data, uint64 buid, &[uint8] body, &VbfMergeMap mm, &[uint8] out, &uint64 n, &VbfDiag d) -> int64 {
+    $var: VbfRd r; $var: uint64 wl <- 0; $var: uint64 en <- 0; $var: uint64 sz <- 0; $var: uint64 k <- 0;
+    $if (vbf_mg_ctx.ready == 0) {
+        $if (vbf_mg_ctx_build(v, data, &vbf_mg_cm, d) != 0) { $ret 1; }
+        $if (vbf_mg_cm.ntable > 1024) { $ret vbf_fail(d, "limits", "V16.01", "type table above the merge limits"); }
+        k <- 0;
+        $while (k < vbf_mg_cm.ntable) { vbf_mg_ctx.tmap[k] <- k + mm.ty_base; k += 1; }
+        vbf_mg_ctx.ready <- 1;
+    }
+    wl <- vbf_wr_uleb(vbf_cf_wrap[0:65536], 0, body.len);
+    k <- 0;
+    $while (k < body.len) { vbf_cf_wrap[wl + k] <- body[k]; k += 1; }
+    $if (vbf_body_decode(&vbf_mg_cm, buid, vbf_cf_wrap[0:wl + body.len], 0, 0, &vbf_cf_b, d) != 0) { $ret 1; }
+    $if (vbf_pb_remap(&vbf_cf_b, mm.uidmap[0:256], mm.nuid, vbf_mg_ctx.tmap[0:1024], vbf_mg_cm.ntable) != 0) { $ret vbf_fail(d, "link", "V25.20", "a body names an entity or type the remap does not know"); }
+    $if (vbf_pb_encode(&vbf_cf_b, vbf_cf_enc[0:65536], &en) != 0) { $ret vbf_fail(d, "link", "V25.20", "the remapped body does not encode"); }
+    vbf_rd_init(&r, vbf_cf_enc[0:65536], 0, en);
+    sz <- vbf_rd_uleb(&r);
+    $if (sz > out.len) { $ret 1; }
+    k <- 0;
+    $while (k < sz) { out[k] <- vbf_cf_enc[r.i + k]; k += 1; }
+    *n <- sz;
+    $ret 0;
+}

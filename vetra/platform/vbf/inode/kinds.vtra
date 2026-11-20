@@ -1,0 +1,203 @@
+$lang: 1;
+# kinds.vtra : the complete inode kind table of docs/platform/vbf/26 section 9 (kinds 0 to 57), the kind sets of section 8, the record field sets and sizes, the default
+# construct codes and the kind grammar of section 10.
+#
+#   Slot letters as bits: VBF_SL_T 1 (type), D 2 (def), S 4 (scope), A 8 (layout word in the scope slot), Q 16 (qualifier list, stored in the indirect table: no record bytes), L 32 (literal in the def
+#   slot), I 64 (first_insn and insn_count of a block).  Tiers: 0 ir (kinds 0 to 19), 1 entity, 2 body (kset full).  Folds: 254 root (the kind stays), 255 omitted, else the kind it folds to.
+#   vbf_kind_name(kind) -> str (empty above 57), vbf_kind_by_name(str) -> int64 (-1), vbf_kind_tier(kind), vbf_kind_slots(kind), vbf_kind_fold(kind), vbf_kind_default_code(kind)
+#   vbf_kind_bytes_min(kind), vbf_kind_bytes_max(kind)      the Bytes column of section 9
+#   vbf_kind_children(pk) -> uint64 mask of the child kinds the grammar allows under a parent kind; vbf_kind_child_ok(pk, kind) -> bool; roots: module and manifest
+#   vbf_kind_decl_mask(), vbf_kind_type_mask()              groups DECL and the type nodes
+
+$const: uint64 VBF_KIND_COUNT <- 58;
+$const: uint64 VBF_SL_T <- 1;
+$const: uint64 VBF_SL_D <- 2;
+$const: uint64 VBF_SL_S <- 4;
+$const: uint64 VBF_SL_A <- 8;
+$const: uint64 VBF_SL_Q <- 16;
+$const: uint64 VBF_SL_L <- 32;
+$const: uint64 VBF_SL_I <- 64;
+
+$fn:"vbf_kind_name"(uint64 k) -> str {
+    $switch (k) {
+        $case 0: { $ret "module"; } $case 1: { $ret "function"; } $case 2: { $ret "global"; } $case 3: { $ret "import"; } $case 4: { $ret "struct"; }
+        $case 5: { $ret "class"; } $case 6: { $ret "enum"; } $case 7: { $ret "trait"; } $case 8: { $ret "variant"; } $case 9: { $ret "field"; }
+        $case 10: { $ret "param"; } $case 11: { $ret "variable"; } $case 12: { $ret "block"; } $case 13: { $ret "scope"; } $case 14: { $ret "type_param"; }
+        $case 15: { $ret "instance"; } $case 16: { $ret "macro"; } $case 17: { $ret "alias"; } $case 18: { $ret "impl"; } $case 19: { $ret "constant"; }
+        $case 20: { $ret "export"; } $case 21: { $ret "closure"; } $case 22: { $ret "capture"; } $case 23: { $ret "stmac"; } $case 24: { $ret "state"; }
+        $case 25: { $ret "transition"; } $case 26: { $ret "event"; } $case 27: { $ret "pipeline"; } $case 28: { $ret "pipe_unit"; } $case 29: { $ret "routine"; }
+        $case 30: { $ret "flow_node"; } $case 31: { $ret "suite"; } $case 32: { $ret "engine_decl"; } $case 33: { $ret "manifest"; } $case 34: { $ret "manifest_item"; }
+        $case 35: { $ret "attribute"; } $case 36: { $ret "bound"; } $case 37: { $ret "dtype"; } $case 38: { $ret "container"; } $case 39: { $ret "dunder"; }
+        $case 40: { $ret "macro_call"; } $case 41: { $ret "expansion"; } $case 42: { $ret "label"; } $case 43: { $ret "type_ctor"; } $case 44: { $ret "stmt"; }
+        $case 45: { $ret "branch"; } $case 46: { $ret "arm"; } $case 47: { $ret "loop"; } $case 48: { $ret "handler"; } $case 49: { $ret "ct_guard"; }
+        $case 50: { $ret "expr_call"; } $case 51: { $ret "expr_op"; } $case 52: { $ret "expr_access"; } $case 53: { $ret "expr_agg"; } $case 54: { $ret "literal"; }
+        $case 55: { $ret "range"; } $case 56: { $ret "pattern"; } $case 57: { $ret "name_ref"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vbf_kind_by_name"(str name) -> int64 {
+    $var: uint64 k <- 0;
+    $while (k < 58) { $if (vbf_kind_name(k) == name) { $ret k as int64; } k += 1; }
+    $ret 0 - 1;
+}
+
+$fn:"vbf_kind_tier"(uint64 k) -> uint64 {
+    $if (k <= 19) { $ret 0; }
+    $if (k == 42 || (k >= 44 && k <= 57)) { $ret 2; }
+    $ret 1;
+}
+
+$fn:"vbf_kind_fold"(uint64 k) -> uint64 {
+    $if (k <= 19) { $ret 254; }
+    $if (k == 21 || k == 29 || k == 31) { $ret 1; }
+    $ret 255;
+}
+
+$fn:"vbf_kind_slots"(uint64 k) -> uint64 {
+    $switch (k) {
+        $case 0: { $ret 0; } $case 1: { $ret 1 | 4 | 16; } $case 2: { $ret 1 | 16; } $case 3: { $ret 1 | 2; } $case 4: { $ret 1; } $case 5: { $ret 1 | 2; }
+        $case 6: { $ret 1; } $case 7: { $ret 1; } $case 8: { $ret 1; } $case 9: { $ret 1 | 16; } $case 10: { $ret 1 | 16; } $case 11: { $ret 1 | 4 | 16; }
+        $case 12: { $ret 64; } $case 13: { $ret 4; } $case 14: { $ret 1; } $case 15: { $ret 1 | 2; } $case 16: { $ret 0; } $case 17: { $ret 1; }
+        $case 18: { $ret 1 | 2; } $case 19: { $ret 1 | 16 | 32; } $case 20: { $ret 1 | 2; } $case 21: { $ret 1 | 2 | 4 | 16; } $case 22: { $ret 1 | 2; }
+        $case 23: { $ret 1 | 2 | 16; } $case 24: { $ret 1 | 2 | 16; } $case 25: { $ret 1 | 2; } $case 26: { $ret 1; } $case 27: { $ret 1 | 16; }
+        $case 28: { $ret 1 | 2; } $case 29: { $ret 1 | 2 | 16; } $case 30: { $ret 1; } $case 31: { $ret 1 | 4; } $case 32: { $ret 1 | 8; } $case 33: { $ret 0; }
+        $case 34: { $ret 32 | 2; } $case 35: { $ret 2; } $case 36: { $ret 1 | 2; } $case 37: { $ret 8 | 2; } $case 38: { $ret 8 | 2 | 1; } $case 39: { $ret 1; }
+        $case 40: { $ret 2; } $case 41: { $ret 0; } $case 42: { $ret 2; } $case 43: { $ret 8 | 2 | 1; } $case 44: { $ret 1 | 2; } $case 45: { $ret 1; } $case 46: { $ret 0; }
+        $case 47: { $ret 4; } $case 48: { $ret 4; } $case 49: { $ret 0; } $case 50: { $ret 1 | 2; } $case 51: { $ret 1 | 2; } $case 52: { $ret 1 | 2; } $case 53: { $ret 1; }
+        $case 54: { $ret 1 | 32; } $case 55: { $ret 1; } $case 56: { $ret 1 | 2; } $case 57: { $ret 1 | 2; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"vbf_kind_bytes_min"(uint64 k) -> uint64 {
+    $switch (k) {
+        $case 0: { $ret 3; } $case 1: { $ret 5; } $case 2: { $ret 4; } $case 3: { $ret 5; } $case 4: { $ret 4; } $case 5: { $ret 5; } $case 6: { $ret 4; } $case 7: { $ret 4; }
+        $case 8: { $ret 4; } $case 9: { $ret 4; } $case 10: { $ret 4; } $case 11: { $ret 5; } $case 12: { $ret 5; } $case 13: { $ret 4; } $case 14: { $ret 4; } $case 15: { $ret 5; }
+        $case 16: { $ret 3; } $case 17: { $ret 4; } $case 18: { $ret 5; } $case 19: { $ret 4; } $case 20: { $ret 5; } $case 21: { $ret 6; } $case 22: { $ret 4; } $case 23: { $ret 5; }
+        $case 24: { $ret 5; } $case 25: { $ret 5; } $case 26: { $ret 4; } $case 27: { $ret 4; } $case 28: { $ret 5; } $case 29: { $ret 5; } $case 30: { $ret 4; } $case 31: { $ret 5; }
+        $case 32: { $ret 5; } $case 33: { $ret 3; } $case 34: { $ret 4; } $case 35: { $ret 4; } $case 36: { $ret 5; } $case 37: { $ret 5; } $case 38: { $ret 6; } $case 39: { $ret 4; }
+        $case 40: { $ret 5; } $case 41: { $ret 3; } $case 42: { $ret 4; } $case 43: { $ret 6; } $case 44: { $ret 4; } $case 45: { $ret 4; } $case 46: { $ret 3; } $case 47: { $ret 4; }
+        $case 48: { $ret 3; } $case 49: { $ret 3; } $case 50: { $ret 5; } $case 51: { $ret 4; } $case 52: { $ret 4; } $case 53: { $ret 4; } $case 54: { $ret 4; } $case 55: { $ret 4; }
+        $case 56: { $ret 4; } $case 57: { $ret 4; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"vbf_kind_bytes_max"(uint64 k) -> uint64 {
+    $switch (k) {
+        $case 0: { $ret 3; } $case 1: { $ret 9; } $case 2: { $ret 7; } $case 3: { $ret 8; } $case 4: { $ret 6; } $case 5: { $ret 8; } $case 6: { $ret 6; } $case 7: { $ret 6; }
+        $case 8: { $ret 5; } $case 9: { $ret 6; } $case 10: { $ret 6; } $case 11: { $ret 7; } $case 12: { $ret 7; } $case 13: { $ret 5; } $case 14: { $ret 5; } $case 15: { $ret 8; }
+        $case 16: { $ret 4; } $case 17: { $ret 6; } $case 18: { $ret 8; } $case 19: { $ret 7; } $case 20: { $ret 8; } $case 21: { $ret 10; } $case 22: { $ret 6; } $case 23: { $ret 8; }
+        $case 24: { $ret 8; } $case 25: { $ret 8; } $case 26: { $ret 5; } $case 27: { $ret 7; } $case 28: { $ret 8; } $case 29: { $ret 9; } $case 30: { $ret 6; } $case 31: { $ret 8; }
+        $case 32: { $ret 9; } $case 33: { $ret 3; } $case 34: { $ret 7; } $case 35: { $ret 7; } $case 36: { $ret 8; } $case 37: { $ret 9; } $case 38: { $ret 10; } $case 39: { $ret 6; }
+        $case 40: { $ret 8; } $case 41: { $ret 4; } $case 42: { $ret 6; } $case 43: { $ret 10; } $case 44: { $ret 7; } $case 45: { $ret 5; } $case 46: { $ret 4; } $case 47: { $ret 5; }
+        $case 48: { $ret 5; } $case 49: { $ret 4; } $case 50: { $ret 8; } $case 51: { $ret 7; } $case 52: { $ret 7; } $case 53: { $ret 5; } $case 54: { $ret 7; } $case 55: { $ret 5; }
+        $case 56: { $ret 6; } $case 57: { $ret 7; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"vbf_kind_default_code"(uint64 k) -> uint64 {
+    $switch (k) {
+        $case 0: { $ret 0x8600; } $case 1: { $ret 0x9000; } $case 2: { $ret 0x1000; } $case 3: { $ret 0xB100; } $case 4: { $ret 0xA100; } $case 5: { $ret 0xA000; }
+        $case 6: { $ret 0xA101; } $case 7: { $ret 0xA200; } $case 8: { $ret 0xA103; } $case 9: { $ret 0xA301; } $case 10: { $ret 0x860B; } $case 11: { $ret 0x1000; }
+        $case 13: { $ret 0x8602; } $case 15: { $ret 0x8701; } $case 16: { $ret 0xA500; } $case 17: { $ret 0x2000; } $case 18: { $ret 0xA201; } $case 19: { $ret 0x1100; }
+        $case 20: { $ret 0xB103; } $case 21: { $ret 0x9200; } $case 23: { $ret 0xE000; } $case 24: { $ret 0xE105; } $case 25: { $ret 0xE102; } $case 26: { $ret 0xE107; }
+        $case 27: { $ret 0xB40D; } $case 28: { $ret 0xD001; } $case 29: { $ret 0xD200; } $case 30: { $ret 0xF000; } $case 31: { $ret 0xC300; } $case 32: { $ret 0x4100; }
+        $case 33: { $ret 0x8600; } $case 34: { $ret 0xB500; } $case 35: { $ret 0x5000; } $case 36: { $ret 0x870B; } $case 37: { $ret 0x8707; } $case 38: { $ret 0x8708; }
+        $case 39: { $ret 0x0001; } $case 40: { $ret 0x8900; } $case 42: { $ret 0x3008; } $case 43: { $ret 0x8703; } $case 44: { $ret 0x3000; } $case 45: { $ret 0xC000; }
+        $case 46: { $ret 0xC001; } $case 47: { $ret 0xC100; } $case 48: { $ret 0xC200; } $case 49: { $ret 0xC400; } $case 50: { $ret 0x8500; } $case 51: { $ret 0x8505; }
+        $case 52: { $ret 0x8502; } $case 53: { $ret 0x850B; } $case 54: { $ret 0x8200; } $case 55: { $ret 0x850A; } $case 57: { $ret 0x8300; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"vbf_kind_m"(uint64 k) -> uint64 { $ret 1 <&s k; }
+
+$fn:"vbf_kind_decl_mask"() -> uint64 {
+    $ret vbf_kind_m(1) | vbf_kind_m(2) | vbf_kind_m(19) | vbf_kind_m(4) | vbf_kind_m(5) | vbf_kind_m(6) | vbf_kind_m(7) | vbf_kind_m(18) | vbf_kind_m(17) | vbf_kind_m(16)
+        | vbf_kind_m(3) | vbf_kind_m(20) | vbf_kind_m(23) | vbf_kind_m(27) | vbf_kind_m(29) | vbf_kind_m(31) | vbf_kind_m(32) | vbf_kind_m(30);
+}
+
+$fn:"vbf_kind_pool_mask"() -> uint64 { $ret vbf_kind_m(37) | vbf_kind_m(38) | vbf_kind_m(43) | vbf_kind_m(15) | vbf_kind_m(39); }
+
+$fn:"vbf_kind_type_mask"() -> uint64 { $ret vbf_kind_m(4) | vbf_kind_m(5) | vbf_kind_m(6) | vbf_kind_m(7) | vbf_kind_m(8) | vbf_kind_m(14) | vbf_kind_m(15) | vbf_kind_m(17) | vbf_kind_m(37) | vbf_kind_m(38) | vbf_kind_m(43) | vbf_kind_m(39); }
+
+$fn:"vbf_kind_expr_mask"() -> uint64 {
+    $ret vbf_kind_m(50) | vbf_kind_m(51) | vbf_kind_m(52) | vbf_kind_m(53) | vbf_kind_m(54) | vbf_kind_m(55) | vbf_kind_m(57) | vbf_kind_m(21) | vbf_kind_m(45) | vbf_kind_m(13);
+}
+
+$fn:"vbf_kind_stmt_mask"() -> uint64 {
+    $ret vbf_kind_m(44) | vbf_kind_m(45) | vbf_kind_m(47) | vbf_kind_m(48) | vbf_kind_m(49) | vbf_kind_m(13) | vbf_kind_m(42) | vbf_kind_m(11) | vbf_kind_m(19) | vbf_kind_m(40)
+        | vbf_kind_m(41) | vbf_kind_m(35);
+}
+
+$fn:"vbf_kind_children"(uint64 pk) -> uint64 {
+    $var: uint64 st <- 0;
+    $var: uint64 ex <- vbf_kind_expr_mask();
+    $var: uint64 de <- vbf_kind_decl_mask();
+    $var: uint64 sm <- vbf_kind_stmt_mask();
+    $var: uint64 at <- vbf_kind_m(35);
+    $switch (pk) {
+        $case 0: { $ret de | vbf_kind_pool_mask() | at | vbf_kind_m(40) | vbf_kind_m(41) | vbf_kind_m(49) | vbf_kind_m(0); }
+        $case 1: { $ret vbf_kind_m(10) | vbf_kind_m(14) | vbf_kind_m(36) | at | vbf_kind_m(13) | vbf_kind_m(12) | vbf_kind_m(21) | vbf_kind_m(23) | vbf_kind_m(42); }
+        $case 2: { $ret at | ex; }
+        $case 19: { $ret at | ex; }
+        $case 4: { st <- vbf_kind_m(9) | vbf_kind_m(1) | vbf_kind_m(19) | vbf_kind_m(2) | vbf_kind_m(17) | vbf_kind_m(14) | vbf_kind_m(36) | at | vbf_kind_m(49) | vbf_kind_m(40) | vbf_kind_m(41); $ret st; }
+        $case 5: { $ret vbf_kind_m(9) | vbf_kind_m(1) | vbf_kind_m(19) | vbf_kind_m(2) | vbf_kind_m(17) | vbf_kind_m(14) | vbf_kind_m(36) | at | vbf_kind_m(49) | vbf_kind_m(40) | vbf_kind_m(41) | vbf_kind_m(18) | vbf_kind_m(4); }
+        $case 6: { $ret vbf_kind_m(8) | vbf_kind_m(1) | vbf_kind_m(19) | vbf_kind_m(17) | vbf_kind_m(14) | vbf_kind_m(36) | at | vbf_kind_m(18) | vbf_kind_m(49) | vbf_kind_m(40) | vbf_kind_m(41); }
+        $case 7: { $ret vbf_kind_m(1) | vbf_kind_m(19) | vbf_kind_m(17) | vbf_kind_m(14) | vbf_kind_m(36) | at; }
+        $case 8: { $ret vbf_kind_m(9) | at; }
+        $case 18: { $ret vbf_kind_m(1) | vbf_kind_m(19) | vbf_kind_m(2) | vbf_kind_m(17) | vbf_kind_m(14) | vbf_kind_m(36) | at | vbf_kind_m(49) | vbf_kind_m(40) | vbf_kind_m(41); }
+        $case 9: { $ret at | ex; }
+        $case 10: { $ret at | ex | vbf_kind_m(56); }
+        $case 11: { $ret at | ex; }
+        $case 13: { $ret sm | de | ex; }
+        $case 14: { $ret vbf_kind_m(36) | at; }
+        $case 17: { $ret vbf_kind_m(14) | at; }
+        $case 3: { $ret at; }
+        $case 20: { $ret at; }
+        $case 16: { $ret vbf_kind_m(10) | at; }
+        $case 40: { $ret vbf_kind_m(41); }
+        $case 41: { $ret de | sm | ex | vbf_kind_m(9) | vbf_kind_m(8) | vbf_kind_m(10); }
+        $case 21: { $ret vbf_kind_m(10) | vbf_kind_m(22) | vbf_kind_m(14) | vbf_kind_m(36) | at | vbf_kind_m(13) | vbf_kind_m(12) | ex | vbf_kind_m(42); }
+        $case 23: { $ret vbf_kind_m(24) | vbf_kind_m(25) | vbf_kind_m(26) | vbf_kind_m(9) | vbf_kind_m(36) | at | vbf_kind_m(1) | vbf_kind_m(14); }
+        $case 24: { $ret vbf_kind_m(25) | vbf_kind_m(9) | at | vbf_kind_m(1) | vbf_kind_m(13); }
+        $case 25: { $ret ex | at; }
+        $case 26: { $ret vbf_kind_m(9) | at; }
+        $case 27: { $ret vbf_kind_m(28) | vbf_kind_m(27) | vbf_kind_m(1) | vbf_kind_m(9) | at | vbf_kind_m(14); }
+        $case 28: { $ret vbf_kind_m(1) | vbf_kind_m(9) | at; }
+        $case 29: { $ret vbf_kind_m(1) | vbf_kind_m(13) | at | vbf_kind_m(10); }
+        $case 30: { $ret vbf_kind_m(30) | at | ex | vbf_kind_m(13); }
+        $case 31: { $ret vbf_kind_m(10) | vbf_kind_m(13) | at; }
+        $case 32: { $ret vbf_kind_m(9) | at; }
+        $case 33: { $ret vbf_kind_m(34); }
+        $case 34: { $ret vbf_kind_m(34) | vbf_kind_m(54); }
+        $case 35: { $ret at | vbf_kind_m(54) | vbf_kind_m(57) | ex; }
+        $case 44: { $ret ex | vbf_kind_m(11) | vbf_kind_m(19) | vbf_kind_m(42) | vbf_kind_m(56) | vbf_kind_m(13); }
+        $case 45: { $ret ex | vbf_kind_m(56) | vbf_kind_m(13) | vbf_kind_m(46) | vbf_kind_m(44); }
+        $case 46: { $ret vbf_kind_m(56) | ex | vbf_kind_m(13) | vbf_kind_m(44); }
+        $case 47: { $ret vbf_kind_m(56) | vbf_kind_m(11) | ex | vbf_kind_m(55) | vbf_kind_m(13) | vbf_kind_m(42); }
+        $case 48: { $ret vbf_kind_m(48) | vbf_kind_m(11) | vbf_kind_m(56) | vbf_kind_m(13) | ex; }
+        $case 49: { $ret vbf_kind_m(49) | sm | de | ex | vbf_kind_m(9) | vbf_kind_m(8) | vbf_kind_m(10); }
+        $case 50: { $ret ex; }
+        $case 51: { $ret ex | vbf_kind_m(56) | vbf_kind_m(43); }
+        $case 52: { $ret ex; }
+        $case 53: { $ret ex; }
+        $case 55: { $ret ex; }
+        $case 56: { $ret vbf_kind_m(56) | vbf_kind_m(54) | vbf_kind_m(55) | vbf_kind_m(11); }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"vbf_kind_child_ok"(uint64 pk, uint64 k) -> bool {
+    $if (pk >= 58 || k >= 58) { $ret false; }
+    $ret (vbf_kind_children(pk) & vbf_kind_m(k)) != 0;
+}

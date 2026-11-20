@@ -83,6 +83,7 @@ Where Vetra differs fundamentally from Java (register machine, ownership instead
 | load, verify (13 checks), link, initialize | [`vvm/4-loading-linking-verification-and-initialization.md`](vvm/4-loading-linking-verification-and-initialization.md) |
 | interpreter, tiered JIT, OSR, deopt, code cache | [`vvm/5-execution-engine-interpreter-and-tiered-jit.md`](vvm/5-execution-engine-interpreter-and-tiered-jit.md) |
 | `$vmem`, arenas, ownership, collector for `$shared`, stacks, safety | [`vvm/6-memory-model-vmem-heap-stacks-and-safety.md`](vvm/6-memory-model-vmem-heap-stacks-and-safety.md) |
+| compression engine (`vvm/compression`): frame and codecs, stores, selection by dtype, quantized model data, neural codec, `$vmem` levels (parts: `errors`, `codecs`, `registry`, `hybrid_store`, `succinct_store`, `columnar_store`, `llm_weights`, `neural_codec`, `text_code`, `vmem_tiers`, `views`, `safety`, `async_io`); the user-level library on top is `std/core/compress` | [`vvm/16-compression-engine-scope-and-layering.md`](vvm/16-compression-engine-scope-and-layering.md) to [`vvm/24-compression-gap-list.md`](vvm/24-compression-gap-list.md) |
 | fibers, `$async`, `$pl`, `$tc`, scheduler | [`vvm/7-threading-async-pipelines-and-scheduling.md`](vvm/7-threading-async-pipelines-and-scheduling.md) |
 | native bridge, capability classes, foreign code | [`vvm/8-native-interface-and-system-call-bridge.md`](vvm/8-native-interface-and-system-call-bridge.md) |
 | traps, exceptions, error enums | [`vvm/9-exceptions-traps-and-error-enums.md`](vvm/9-exceptions-traps-and-error-enums.md) |
@@ -203,7 +204,7 @@ Rule: when the platform documents and an engine document disagree, the implement
 
 | Area | State |
 | :--- | :--- |
-| VVM instruction table, container, verifier, integer-profile machine, bytecode compiler for the first language level, debugger monitor with reverse execution | IMPLEMENTED (`vetra/engines/interpreter`) |
+| VVM instruction table, container, verifier, integer-profile machine, bytecode compiler for the first language level, debugger monitor with reverse execution | IMPLEMENTED (`vetra/platform/vvm/interpreter`) |
 | VVM higher profiles, JIT tiers, sessions, REPL, scheduler, `$vmem` tiers, signatures | DESIGN |
 | compilers: bootstrap stages for the first language levels | IMPLEMENTED in part (see the roadmap and bootstrap documents) |
 | VRE: standard library images, module path, configuration | DESIGN |
@@ -248,7 +249,7 @@ The implemented slice is deliberately small and self-hosting-oriented: it is the
 | Item | Name or location |
 | :--- | :--- |
 | platform documentation | `docs/platform/` |
-| VVM engine sources | `vetra/engines/interpreter/` (spec in `spec/`, parts in `src/`) |
+| VVM engine sources | `vetra/platform/vvm/interpreter/` (spec in `spec/`, parts in `src/`) |
 | VVM tool | `vmtool` (implemented), `vvm` (platform launcher name, R6-VVM-01) |
 | image extension | `.vmar` |
 | text form | `.vasm` |
@@ -257,7 +258,7 @@ The implemented slice is deliberately small and self-hosting-oriented: it is the
 | public key bundle, certificate, request, revocation list (design) | `.vkey` (a self-issued VC), `.vc`, `.vcsr`, `.vrl`; `.dcvbf` is a conventional name for a DCVBF module (R10-DCV-07) |
 | toolchain home | `VETRA_HOME` (default `~/.vetra`) |
 | CLI family | `vetra`, `vetrac` |
-| tests | `tests/interpreter` (layers listed in the conformance file) |
+| tests | `tests/platform/vvm/interpreter` (layers listed in the conformance file) |
 
 ---
 

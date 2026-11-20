@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/primitive/base/run.sh : layer "base" = modules 01..06 and 15 (start, sys, errors, arena, strings, hash, out file).
+# tests/platform/vdk/seed/base/run.sh : layer "base" = modules 01..06 and 15 (start, sys, errors, arena, strings, hash, out file).
 # Everything here works at every build stage: the success paths use the DEBUG-only test flags
 #   --dump-source-len : print the source byte count, exit 0 (read_source + arena only)
 #   --write-source    : copy the source bytes to the -o file through prim_out_file (open 0x241/0600, write, fchmod 0755, close), exit 0

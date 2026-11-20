@@ -1877,3 +1877,21 @@ $fn:"stage_tensor_dma"(usize elems) -> Result[uint64, VmemFailure] {
 > **RESOLVED (owner decision 2026-11-19): non-atomic dtype and container memory rules.** Per [`vmem-compressed-succinct-store-note.md`](vmem-compressed-succinct-store-note.md) (§5 and §6, with the added rows for `$frac`, `$decimal`, `str16`/`str32` and `$stack`) and `.dmp/.fmt/vetra-dtypes.md` §7 and `.dmp/.fmt/vetra-containers.md` §9: empty values never allocate (`capacity == 0`); owned growth is geometric (`str` from `16` bytes, `$list` from `8`, `$stack` `max(capacity * 2, top + additional)`); borrowed views and slices are zero-allocation `$vmem` descriptors; `$cmplx`, `$frac`, record collections store as SoA columns; `$secret` data is never compressed or deduplicated (`ERR_VMEM_POLICY_VIOLATION`).
 
 > **Decision (owner, 2026-11-19)**: small strings follow `string-dtype-and-operations.md` (no 23-byte small-string optimisation; empty never allocates); minimum capacity `str` 16, `$list` 8, `$stack` 8; `$stack` header 32 bytes (`top`, `limit` and the buffer fields), `$list` header 24 bytes, each per its own spec; scalar dtypes (`$cmplx`, `$byte`, `$frac`, `$decimal`), `$stack` and `$str` live in `std/core` (`std/dsa` re-exports `$stack`); VBF and DCVBF tags `0xB_` for `$frac` and `0xC_` for `$decimal` (`$decimal` moves to the next free block if it clashes with the `float256` .. `float16k` family); `byte` alignment 1, owned buffers 8-aligned at allocation.
+
+
+---
+
+## 18.10 Compressed `$vmem` Safety Rules (add-only, 2026-11-20)
+
+The compression engine (`platform/vvm/compression`, [`../platform/vvm/16-compression-engine-scope-and-layering.md`](../platform/vvm/16-compression-engine-scope-and-layering.md) to [`24`](../platform/vvm/24-compression-gap-list.md)) implements `$tier4_zram` and the scan-capable and swapped forms of the compressed store note. Rules it adds to this document (full text: [`../platform/vvm/21-compression-vmem-integration.md`](../platform/vvm/21-compression-vmem-integration.md) Section 9):
+
+1. **Levels, not tiers**: `cl_raw`, `cl_scan`, `cl_packed` (the `$tier4_zram` contract), `cl_swapped` (`$tier5_storage`); the six canonical tiers are unchanged.
+2. **Bounds**: every decode writes only inside the declared `raw_len`; sizes and table lengths are validated before the first output byte; windows are checked as `start <= n && len <= n - start`.
+3. **Bombs**: per-frame cap `2^26` bytes, per-codec ratio cap, expansion checks before output, per-tenant quota of live decoded scratch (default the smaller of `64 MiB` and `5 percent` of the tenant's `$tier2_dram`).
+4. **Zeroization**: decoded scratch, mutable-window buffers and tenant dictionaries are `secure_zero`ed on release; frame slabs reused by another tenant are zeroed first.
+5. **Tamper and corruption**: `crc32c` at promotion and mount and by scrub; AEAD verified before decode for sealed swapped frames; a failing segment is marked bad and never yields stale or partial data.
+6. **Secrets** (Section 1.3.1) are never compressed, quantized, dictionary-trained or deduplicated; a mixed allocation is refused at creation.
+7. **Pinning**: pinning a region promotes its compressed segments to `cl_raw` first; a view pin pins frames only; pinned segments never go below `cl_scan` or to `cl_swapped`.
+8. **Cross-tenant**: compressed frames are never deduplicated across tenants and never carry `Origin +- Delta` deltas; segments belong to one tenant.
+9. **No faults**: a corrupt or hostile frame yields a status, never a process fault (Section 10.3 law).
+10. **Errors**: new codes in the proposed band `E8380..E8399` (`VmemCompressError`, **PENDING owner confirmation**; the umbrella `VmemFailure` would gain `Compress(VmemCompressError)`); the existing `E8315`, `E8344`, `E8345`, `E8346`, `E8347` apply unchanged.

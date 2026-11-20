@@ -1,6 +1,6 @@
 # The bytecode verifier
 
-`vc_verify` (src/verify_*.vtra) runs 13 checks in order and stops at the first failure; nothing unverified is ever loaded (`vmtool run` verifies first). The failure payload is one line: `<check>: fn=<name or -> pc=<word index in the function> <text>[ <argument>]`; all texts are in `verifier_messages.tbl` (149 reject cases in `tests/interpreter/verifier/reject` compare them exactly). Checks 1 to 6 run over all functions one after the other, 7 to 13 likewise, one check at a time over the whole module.
+`vc_verify` (verify_*.vtra) runs 13 checks in order and stops at the first failure; nothing unverified is ever loaded (`vmtool run` verifies first). The failure payload is one line: `<check>: fn=<name or -> pc=<word index in the function> <text>[ <argument>]`; all texts are in `verifier_messages.tbl` (149 reject cases in `tests/platform/vvm/interpreter/verifier/reject` compare them exactly). Checks 1 to 6 run over all functions one after the other, 7 to 13 likewise, one check at a time over the whole module.
 
 | # | Check | What is checked |
 | :-: | :-- | :-- |

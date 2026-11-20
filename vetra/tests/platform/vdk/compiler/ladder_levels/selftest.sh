@@ -1,10 +1,10 @@
 #!/bin/sh
-# tests/bootstrap_compiler/ladder_levels/selftest.sh : proves the harness can fail. Usage: sh selftest.sh   (needs PRIMITIVE; builds it when unset)
+# tests/platform/vdk/compiler/ladder_levels/selftest.sh : proves the harness can fail. Usage: sh selftest.sh   (needs PRIMITIVE; builds it when unset)
 # The faithful wrapper drops the --lang option and runs the primitive compiler on the level-0 programs of selftest/cases: run.sh must pass.
 # The broken wrappers (a changed diagnostic text, an accepted program that must be rejected, a changed byte in the output) must each fail it.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
+PRIM=$(cd "$HERE/../../seed" && pwd)
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"

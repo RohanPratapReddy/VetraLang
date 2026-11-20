@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/interpreter/verifier/run.sh : layer "verifier" = accept corpus (every case must verify "ok"), reject corpus (every case must be rejected with
+# tests/platform/vvm/interpreter/verifier/run.sh : layer "verifier" = accept corpus (every case must verify "ok"), reject corpus (every case must be rejected with
 # exactly the payload line in <case>.expect and exit status 65), and a coverage table: every one of the 13 checks needs at least one accepting case (a
 # "# checks:" line in the case header) and at least one rejecting case (the check name that starts its payload).
 HERE=$(cd "$(dirname "$0")" && pwd)

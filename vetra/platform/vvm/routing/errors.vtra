@@ -1,0 +1,47 @@
+$lang: 1;
+# errors.vtra : UnifiedComputeError (band E9900 .. E9979, extension E9980 .. E9999) tags and classes (doc 33 section 10, section 5).
+#   uc_error_name(int64 code) -> str       tag ERR_UC_* or "" outside the defined codes
+#   uc_error_in_band(int64 code) -> bool
+#   uc_error_is_warning(int64 code) -> bool   E9923, E9926: reported, the work continues
+#   uc_error_is_fatal(int64 code) -> bool     E9917, E9905, E9906: security faults, the task group is stopped
+$import: ./ids;
+
+$fn:"uc_error_name"(int64 code) -> str {
+    $switch (code) {
+        $case 9900: { $ret "ERR_UC_TARGET_UNKNOWN"; }
+        $case 9901: { $ret "ERR_UC_TARGET_UNSUPPORTED_OS"; }
+        $case 9902: { $ret "ERR_UC_CAPABILITY_MISSING"; }
+        $case 9903: { $ret "ERR_UC_DEVICE_LOST"; }
+        $case 9904: { $ret "ERR_UC_DEVICE_OOM"; }
+        $case 9905: { $ret "ERR_UC_KERNEL_SIGNATURE_INVALID"; }
+        $case 9906: { $ret "ERR_UC_KERNEL_NOT_SEALED"; }
+        $case 9907: { $ret "ERR_UC_COMPILE_FAILED"; }
+        $case 9908: { $ret "ERR_UC_LAUNCH_INVALID"; }
+        $case 9909: { $ret "ERR_UC_TIMEOUT"; }
+        $case 9910: { $ret "ERR_UC_CANCELLED"; }
+        $case 9911: { $ret "ERR_UC_BACKPRESSURE"; }
+        $case 9912: { $ret "ERR_UC_QUEUE_FULL"; }
+        $case 9913: { $ret "ERR_UC_PACKET_MALFORMED"; }
+        $case 9914: { $ret "ERR_UC_CAPABILITY_DENIED"; }
+        $case 9915: { $ret "ERR_UC_FENCE_CYCLE"; }
+        $case 9916: { $ret "ERR_UC_RESIDENCY_CONFLICT"; }
+        $case 9917: { $ret "ERR_UC_COHERENCE_VIOLATION"; }
+        $case 9918: { $ret "ERR_UC_MAP_OUT_OF_BOUNDS"; }
+        $case 9919: { $ret "ERR_UC_COPY_FAILED"; }
+        $case 9920: { $ret "ERR_UC_VERSION_STALE"; }
+        $case 9921: { $ret "ERR_UC_NO_PLACEMENT"; }
+        $case 9922: { $ret "ERR_UC_DETERMINISM_VIOLATION"; }
+        $case 9923: { $ret "ERR_UC_THERMAL_THROTTLE"; }
+        $case 9924: { $ret "ERR_UC_DECISION_REJECTED"; }
+        $case 9925: { $ret "ERR_UC_ZEROIZE_FAILED"; }
+        $case 9926: { $ret "ERR_UC_FALLBACK_TAKEN"; }
+        $case 9927: { $ret "ERR_UC_TAPE_EVICTED"; }
+        $case 9928: { $ret "ERR_UC_ABI_MISMATCH"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"uc_error_in_band"(int64 code) -> bool { $ret code >= UC_E_BAND_FIRST && code <= UC_E_BAND_LAST; }
+$fn:"uc_error_is_warning"(int64 code) -> bool { $ret code == UC_E_THERMAL_THROTTLE || code == UC_E_FALLBACK_TAKEN; }
+$fn:"uc_error_is_fatal"(int64 code) -> bool { $ret code == UC_E_COHERENCE_VIOLATION || code == UC_E_KERNEL_SIGNATURE_INVALID || code == UC_E_KERNEL_NOT_SEALED; }

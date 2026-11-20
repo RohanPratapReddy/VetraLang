@@ -7,8 +7,8 @@ export LC_ALL=C
 RUN=$(mktemp -d "${TMPDIR:-/tmp}/stdcryptoext.XXXXXX") || exit 99
 trap 'rm -rf "$RUN"' EXIT
 if [ -z "${BOOT_COMPILER:-}" ]; then
-    PRIM=$(sh "$VETRA/bootstrap/primitive/build.sh" release "$RUN/prim") || { echo "run.sh: primitive build failed"; exit 1; }
-    "$PRIM" "$VETRA/bootstrap/src/bootstrap_compiler.vtra" -o "$RUN/boot" --arena-mb 64 || { echo "run.sh: compiler build failed"; exit 1; }
+    PRIM=$(sh "$VETRA/platform/vdk/seed/build.sh" release "$RUN/prim") || { echo "run.sh: primitive build failed"; exit 1; }
+    "$PRIM" "$VETRA/platform/vdk/compiler/unit/compiler.vtra" -o "$RUN/boot" --arena-mb 64 || { echo "run.sh: compiler build failed"; exit 1; }
     BOOT_COMPILER=$RUN/boot
 fi
 export BOOT_COMPILER

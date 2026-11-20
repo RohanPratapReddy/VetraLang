@@ -1,0 +1,85 @@
+$lang: 1;
+# caps.vtra : the 128 byte capability descriptor (docs/platform/vvm/30 section 5). Float fields of the doc are whole numbers here (gflops, gbps).
+#   $struct:BackendCaps  caps_baseline(uint64 id, uint64 ordinal, &BackendCaps c) -> 0 or E9900   (static row defaults; discovery overwrites measured fields)
+#   caps_encode(&BackendCaps c, &Emit e)  caps_decode_id(&[uint8] raw) -> id or E9900   caps_require(&BackendCaps c, uint64 mask) -> 0 or E9902
+$import: ./ids;
+$import: ./emit;
+$import: ./registry;
+
+$struct:BackendCaps {
+    uint64 target_id; uint64 device_ordinal; uint64 class; uint64 mem_model; uint64 flags; uint64 compute_units; uint64 lanes_per_unit;
+    uint64 max_inflight; uint64 gflops_f32; uint64 gflops_bf16; uint64 gops_i8; uint64 mem_bytes; uint64 mem_bw_gbps; uint64 link_bw_gbps;
+    uint64 link_latency_ns; uint64 launch_overhead_ns; uint64 page_bytes; uint64 tile_bytes; uint64 tdp_watts; uint64 thermal_headroom; uint64 isa_level;
+}
+
+$fn:"caps_flags_of"(uint64 id) -> uint64 {
+    $if (tg_is_cpu(id)) {
+        $if (tg_isa(id) == ISA_CPU_X) { $ret CAP_ATOMIC64 | CAP_JIT_OK | CAP_INT8; }
+        $if (id == TID_AIOS || id == TID_SILICON_IOS) { $ret CAP_ATOMIC64 | CAP_FP16 | CAP_BF16 | CAP_INT8; }
+        $ret CAP_ATOMIC64 | CAP_JIT_OK | CAP_FP16 | CAP_INT8;
+    }
+    $switch (id) {
+        $case 0x0200: { $ret CAP_ASYNC_COPY | CAP_PEER | CAP_FP16 | CAP_BF16 | CAP_INT8 | CAP_TENSOR | CAP_SPARSE | CAP_ATOMIC64 | CAP_VIRTUAL_MEMORY | CAP_JIT_OK | CAP_ECC; }
+        $case 0x0201: { $ret CAP_ASYNC_COPY | CAP_PEER | CAP_FP16 | CAP_BF16 | CAP_FP8 | CAP_INT8 | CAP_TENSOR | CAP_SPARSE | CAP_ATOMIC64 | CAP_VIRTUAL_MEMORY | CAP_ECC; }
+        $case 0x0202: { $ret CAP_ASYNC_COPY | CAP_FP16 | CAP_INT8 | CAP_ATOMIC64 | CAP_VIRTUAL_MEMORY; }
+        $case 0x0203: { $ret CAP_ASYNC_COPY | CAP_FP16 | CAP_INT8 | CAP_TENSOR | CAP_ATOMIC64 | CAP_VIRTUAL_MEMORY; }
+        $case 0x0204: { $ret CAP_ASYNC_COPY | CAP_PEER | CAP_FP16 | CAP_BF16 | CAP_FP8 | CAP_INT8 | CAP_TENSOR | CAP_ATOMIC64 | CAP_VIRTUAL_MEMORY | CAP_ECC; }
+        $case 0x0205: { $ret CAP_ASYNC_COPY | CAP_PEER | CAP_BF16 | CAP_INT8 | CAP_TENSOR | CAP_ECC; }
+        $case 0x0206: { $ret CAP_ASYNC_COPY | CAP_PEER | CAP_FP16 | CAP_BF16 | CAP_FP8 | CAP_INT8 | CAP_TENSOR | CAP_ECC; }
+        $case 0x0207: { $ret CAP_ASYNC_COPY | CAP_FP16 | CAP_BF16 | CAP_INT8 | CAP_TENSOR | CAP_ATOMIC64 | CAP_VIRTUAL_MEMORY; }
+        $case 0x0208: { $ret CAP_FP16 | CAP_INT8 | CAP_TENSOR; }
+        $case 0x0209: { $ret CAP_ASYNC_COPY | CAP_FP16 | CAP_INT8 | CAP_ATOMIC64 | CAP_JIT_OK; }
+        $case 0x020a: { $ret CAP_FP16 | CAP_INT8 | CAP_TENSOR; }
+        $case 0x020b: { $ret CAP_FP16 | CAP_BF16 | CAP_INT8 | CAP_TENSOR; }
+        else: { $ret CAP_ATOMIC64 | CAP_JIT_OK; }
+    }
+    $ret 0;
+}
+
+$fn:"caps_lanes_of"(uint64 id) -> uint64 {
+    $if (tg_isa(id) == ISA_CPU_X) { $ret 8; }
+    $if (tg_isa(id) == ISA_CPU_A) { $ret 4; }
+    $switch (id) {
+        $case 0x0200: { $ret 32; }  $case 0x0201: { $ret 32; }  $case 0x0202: { $ret 64; }  $case 0x0203: { $ret 32; }  $case 0x0204: { $ret 64; }
+        $case 0x0205: { $ret 128; }  $case 0x0206: { $ret 128; }  $case 0x0207: { $ret 16; }  $case 0x0208: { $ret 32; }  $case 0x0209: { $ret 32; }
+        $case 0x020a: { $ret 16; }  $case 0x020b: { $ret 32; }
+        else: { $ret 8; }
+    }
+    $ret 8;
+}
+
+$fn:"caps_baseline"(uint64 id, uint64 ordinal, &BackendCaps c) -> int64 {
+    $if (!tg_known(id)) { $ret ERR_BE_TARGET_UNKNOWN; }
+    c.target_id <- id; c.device_ordinal <- ordinal; c.class <- tg_class(id); c.mem_model <- tg_mem_model(id);
+    c.flags <- caps_flags_of(id); c.compute_units <- 0; c.lanes_per_unit <- caps_lanes_of(id);
+    c.max_inflight <- 1; c.gflops_f32 <- 0; c.gflops_bf16 <- 0; c.gops_i8 <- 0; c.mem_bytes <- 0; c.mem_bw_gbps <- 0; c.link_bw_gbps <- 0;
+    c.link_latency_ns <- 0; c.launch_overhead_ns <- 0; c.page_bytes <- tg_page(id); c.tile_bytes <- 0; c.tdp_watts <- 0; c.thermal_headroom <- 100;
+    c.isa_level <- 0;
+    $if (tg_is_accel(id)) { c.max_inflight <- 8; c.launch_overhead_ns <- 5000; c.tile_bytes <- 16384; }
+    $if (id == TID_APPLE_AMX) { c.tile_bytes <- 4096; c.max_inflight <- 1; c.launch_overhead_ns <- 0; }
+    $if (tg_class(id) == CLS_CPU_POOL) { c.max_inflight <- 64; }
+    $ret 0;
+}
+
+$fn:"caps_encode"(&BackendCaps c, &Emit e) {
+    em_u16(e, c.target_id); em_u16(e, c.device_ordinal); em_b(e, c.class); em_b(e, c.mem_model); em_u16(e, 0);
+    em_u32(e, c.flags); em_u32(e, c.compute_units); em_u16(e, c.lanes_per_unit); em_u16(e, c.max_inflight);
+    em_u32(e, c.gflops_f32); em_u32(e, c.gflops_bf16); em_u32(e, c.gops_i8); em_u64(e, c.mem_bytes);
+    em_u32(e, c.mem_bw_gbps); em_u32(e, c.link_bw_gbps); em_u32(e, c.link_latency_ns); em_u32(e, c.launch_overhead_ns);
+    em_u32(e, c.page_bytes); em_u32(e, c.tile_bytes); em_u32(e, c.tdp_watts); em_u32(e, c.thermal_headroom); em_u32(e, c.isa_level);
+    em_zero(e, 128 - 76);
+    $ret;
+}
+
+$fn:"caps_decode_id"(&[uint8] raw) -> int64 {
+    $var: uint64 id <- 0;
+    $if (raw.len != 128) { $ret ERR_BE_TARGET_UNKNOWN; }
+    id <- (raw[0] as uint64) | ((raw[1] as uint64) <&s 8);
+    $if (!tg_known(id)) { $ret ERR_BE_TARGET_UNKNOWN; }
+    $ret id as int64;
+}
+
+$fn:"caps_require"(&BackendCaps c, uint64 mask) -> int64 {
+    $if ((c.flags & mask) != mask) { $ret ERR_BE_CAPABILITY_MISSING; }
+    $ret 0;
+}

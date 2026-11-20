@@ -1,10 +1,10 @@
 #!/bin/sh
-# gen_messages.sh : generates src/verify_messages.vtra and src/messages.tbl from spec/verifier_messages.tbl (POSIX sh + awk).
+# gen_messages.sh : generates verify_messages.vtra and messages.tbl from spec/verifier_messages.tbl (POSIX sh + awk).
 # Usage: sh gen_messages.sh [--check]     (--check regenerates into a scratch directory and compares with the committed files)
 HERE=$(cd "$(dirname "$0")" && pwd)
 BASE=$(cd "$HERE/.." && pwd)
 TBL=$BASE/spec/verifier_messages.tbl
-OUTDIR=$BASE/src
+OUTDIR=$BASE
 MODE=write
 case ${1:-} in
     --check) MODE=check ;;
@@ -63,6 +63,6 @@ END {
 }' "$TBL" || exit 1
 if [ "$MODE" = check ]; then
     rc=0
-    for f in verify_messages.vtra messages.tbl; do cmp -s "$TMPD/$f" "$BASE/src/$f" || { echo "gen_messages.sh: src/$f is stale or missing" >&2; rc=1; }; done
+    for f in verify_messages.vtra messages.tbl; do cmp -s "$TMPD/$f" "$BASE/$f" || { echo "gen_messages.sh: $f is stale or missing" >&2; rc=1; }; done
     exit $rc
 fi

@@ -5,7 +5,7 @@
 # the committed files differ.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-ARITH=$HERE/../../../primitive/arith/u_sixty_four.awk
+ARITH=$HERE/../../../seed/arith/u_sixty_four.awk
 OUT=${1:-$HERE/../cases}
 if [ -n "${REGEN_CHECK:-}" ]; then
     SCR=$(mktemp -d "${TMPDIR:-/tmp}/genlib.XXXXXX") || exit 99
@@ -115,7 +115,7 @@ mkcase() {
     d=$OUT/$cat
     mkdir -p "$d"
     { printf '%s\n' "$PRE"; cat; } > "$d/$name.vtra"
-    printf '%s\n' '--root bt=../../../../../bootstrap/lib' > "$d/$name.flags"
+    printf '%s\n' '--root bt=../../../../../../../platform/vdk/lib' > "$d/$name.flags"
     cp "$exp" "$d/$name.out"
     [ -n "$rc" ] && printf '%s\n' "$rc" > "$d/$name.rc"
     [ -n "$errf" ] && cp "$errf" "$d/$name.err"

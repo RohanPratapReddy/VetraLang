@@ -205,3 +205,10 @@ Computed using extended internal guard nibbles (`$_msize + g`) so results are fa
 | **Ordering & Equality** | `compare(other) -> Ordering` (`<=>`, numeric value ordering), `compare_total(other)` (IEEE 754 total order distinguishing `-0` vs `+0`, `-NaN` vs `+NaN`), `compare_total_mag(other)`, `==`, `!=`, `<`, `<=`, `>`, `>=` |
 | **Formatting & Conversions** | `to_str()`, `to_sci_string()` (scientific notation), `to_eng_string()` (engineering exponent multiple of 3), `to_int()`, `to_float[F]()`, `to_frac() -> $frac($_dtype)`, `as_tuple() -> (sign, exp, mantissa)`, `hash()` |
 
+
+
+---
+
+## Compressed `$vmem` Fractions and Decimals (add-only, 2026-11-20)
+
+`$frac`: `soa_split` (`sign` `bitvector`, `num` and `denom` at the narrowest unsigned width, `denom` all one collapses to a 1-bit lane). `$decimal`: `soa_split` (`sign` `bitvector`, active nibble count column, `exp` and `mantissa` nibble streams with trailing zero nibbles elided). Both stay value types; the arrays stretch up to the declared ceilings; `$frac` and `$decimal` are not allowed in the parametric family ([`../platform/vvm/18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) Section 6).

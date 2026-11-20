@@ -216,7 +216,7 @@ Rules for the callers: tags are only 1, 2, 4, 6 (`TAG_GENERAL`, `TAG_CAPACITY`, 
 
 ### 7.3 Capacity diagnostics
 
-`dg_fail_region(region, need)` reproduces the truthful hint rule of the primitive compiler (`../../primitive/README.md`: a number is printed only when it is true). Let `N` be `SL_ARENA_MB` (17 when unset) and `size(M)` be `st_reg_size_for(region, M)`:
+`dg_fail_region(region, need)` reproduces the truthful hint rule of the primitive compiler (`../../seed/README.md`: a number is printed only when it is true). Let `N` be `SL_ARENA_MB` (17 when unset) and `size(M)` be `st_reg_size_for(region, M)`:
 
 | Case | Message |
 | :--- | :--- |
@@ -243,14 +243,14 @@ A part is `<name>.vtra` in this folder, with a header (the leading `#` lines):
 # PROVIDES <prefix>_*    every function, struct and buffer name must match
 ```
 
-`order.txt` lists the part names in dependency order and is the only ordering authority. To add a part, a part owner sends the core author one line (or inserts the line at the position after the last part it requires and before the first part that requires it; nobody reorders existing lines). `sh ../../tools/amalgam.sh` checks headers, order, duplicate global names and the symbol budget and writes `../bootstrap_compiler.vtra`. Part files are not valid primitive source on their own (they use constant names).
+`order.txt` lists the part names in dependency order and is the only ordering authority. To add a part, a part owner sends the core author one line (or inserts the line at the position after the last part it requires and before the first part that requires it; nobody reorders existing lines). `sh ../../tools/amalgam.sh` checks headers, order, duplicate global names and the symbol budget and writes `../compiler.vtra`. Part files are not valid primitive source on their own (they use constant names).
 
 ### 8.2 Unit tests of a subset of parts
 
-Dependencies guarantee that any part can be tested with only the parts it requires (transitively). The test layer `tests/bootstrap_compiler/core/` provides `mkunit.sh`, usable by every part owner:
+Dependencies guarantee that any part can be tested with only the parts it requires (transitively). The test layer `tests/platform/vdk/compiler/core/` provides `mkunit.sh`, usable by every part owner:
 
 ```sh
-sh tests/bootstrap_compiler/core/mkunit.sh -o OUT.vtra [-p part,part,...] MAIN.vtra
+sh tests/platform/vdk/compiler/core/mkunit.sh -o OUT.vtra [-p part,part,...] MAIN.vtra
 ```
 
 It takes the named parts (default: all parts of `order.txt`) in `order.txt` order, runs `tools/amalgam.sh --dir <scratch> --out ...` on them (so headers, order and budget are checked), appends the test main (constants in it are substituted with `constants.tbl`) and writes the complete primitive-level program `OUT.vtra`. The test then compiles it with `$PRIMITIVE OUT.vtra -o OUT --arena-mb 48`, runs it and compares its output with an independent oracle (coreutils, awk, printf, `sha256sum`). A test main defines `$fn:"main"(int64 argc, ptr argv) -> int64`; its own functions are named `t_<name>` and its locals follow the one-word rule.

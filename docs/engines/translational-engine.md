@@ -1368,3 +1368,12 @@ A foreign source (`$translate: true`, [`../conventions/imports-and-exports.md`](
 
 # 20. CROSS-LINKS
 [`compilation-engine.md`](compilation-engine.md) · [`memory-safety.md`](memory-safety.md) · [`tensor-engine.md`](tensor-engine.md) · [`security-and-cryptography.md`](security-and-cryptography.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md) · [`database-engine.md`](database-engine.md) · [`../conventions/imports-and-exports.md`](../conventions/imports-and-exports.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) · [`../cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md)
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Translational output gains a per-target lowering contract: one portable VBF body plus lowered bodies keyed by `(function_hash, target_id, isa_level)`, with target ids `x86_64_*`, `aarch64_*`, `apple_silicon_*`, `nvidia_ptx`, `nvidia_sass`, `amd_gcn`, `amd_rdna`, `amd_cdna`, `google_tpu_xla`, `aws_neuron`, `intel_gpu_spirv` (doc 30 Sections 1 to 6). Cross-ISA re-materialization uses the `COMPILE` command (async, signed output, doc 33 Section 4). Platform-neutral fallback is VBF/`.vmar` (doc 30 Section 8). New module paths: `platform/vdk/translational` and `platform/vdk/backends/<target>`.
+
+Set: [`30`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

@@ -741,3 +741,12 @@ $test: "dunder_registry_inner_lengths_match_width_class" {
 - Module/export rules (`ERR_MOD_501`): [`imports-and-exports.md`](imports-and-exports.md)
 - Ring-0 non-blocking synchronizers that the engine dunders `__pipeline__`, `__tc_rings__`, `__exec_sched__`, `__exec_steal__`, `__vm_tierup__`, `__vmem_*__`, `__stackpointer__` and `__vetragot__` use for their ordered commits (dunder-to-primitive map): [`../std/systems/std-ring0-synchronizers-library.md`](../std/systems/std-ring0-synchronizers-library.md) Section 13.
 - Engines owning the registry schemas: [`compilation-engine.md`](../engines/compilation-engine.md), [`execution-engine.md`](../engines/execution-engine.md), [`interpreter-engine.md`](../engines/interpreter-engine.md), [`debug-engine.md`](../engines/debug-engine.md), [`memory-safety.md`](../engines/memory-safety.md)
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Registry addendum (no new tokens): `__pipeline__` is the mechanism half and `__vetragot__` the policy half of the unified compute and memory decision layer. New sealed Ring-0 entry points `decide`, `route`, `command`, `device_event`, `report`, `residency_query` are engine-private; user mention remains `E0801`..`E0808`. `__vetragot__` additionally records per-device replicas in its directory and signs placement decisions (doc 33 Section 9).
+
+Set: [`30`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

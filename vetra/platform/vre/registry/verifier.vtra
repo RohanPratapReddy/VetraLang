@@ -1,0 +1,139 @@
+$lang: 2;
+# verifier.vtra : full verification of a registry image.
+#
+#   vrg_verify(&[uint8] f) -> int64     0, or the first failing VRG_E_* status; vrg_verify_at() is the index of the failing item (row, band, module or index entry)
+# Order: shape (size, magic, revision, offsets), core_hash, full_hash, modules, bands (ascending, no overlap), rows (row_check, strictly ascending code,
+# band reference and the code inside its band, owner module, name reference and decoding, links inside the array), name index (sorted, hash equals the
+# hash of the name, row in range, no repeated name), schema table.
+
+$import: $sc::hash::digest_sha256;
+$import: ./model;
+$import: ./reader;
+
+$static: uint64 vrg_vat;
+
+$fn:"vrg_verify_at"() -> uint64 { $ret vrg_vat; }
+
+$fn:"vrg_verify_hashes"(&[uint8] f) -> int64 {
+    $var: Sha256 sha;
+    $var: Arr[uint8:32] h;
+    $var: uint64 k <- 0;
+    $var: uint64 offm <- vrg_get(f, VRG_H_MODULE_OFF, 8);
+    $var: uint64 offl <- vrg_get(f, VRG_H_LINKS_OFF, 8);
+    $var: uint64 offs <- vrg_get(f, VRG_H_SCHEMA_OFF, 8);
+    $var: uint64 end <- vrg_get(f, VRG_H_POOL_OFF, 8) + vrg_get(f, VRG_H_POOL_LEN, 8);
+    hash_sha256_init(&sha);
+    hash_sha256_update(&sha, f[0:128]);
+    hash_sha256_update(&sha, f[offm:offl + vrg_get(f, VRG_H_LINKS_LEN, 8)]);
+    hash_sha256_finish(&sha, h[0:32]);
+    $while (k < 32) { $if (h[k] != f[VRG_H_CORE_HASH + k]) { $ret VRG_E_CORE_HASH; } k += 1; }
+    hash_sha256_init(&sha);
+    hash_sha256_update(&sha, f[VRG_H_CORE_HASH:VRG_H_CORE_HASH + 32]);
+    hash_sha256_update(&sha, f[offs:end]);
+    hash_sha256_finish(&sha, h[0:32]);
+    k <- 0;
+    $while (k < 32) { $if (h[k] != f[VRG_H_FULL_HASH + k]) { $ret VRG_E_FULL_HASH; } k += 1; }
+    $ret 0;
+}
+
+$fn:"vrg_verify"(&[uint8] f) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 nm <- 0;
+    $var: uint64 nb <- 0;
+    $var: uint64 nr <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 pool <- 0;
+    $var: uint64 plen <- 0;
+    $var: uint64 offb <- 0;
+    $var: uint64 offi <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 code <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 lk <- 0;
+    $var: int64 n <- 0;
+    $var: Arr[uint8:256] nb1;
+    vrg_vat <- 0;
+    st <- vrg_check_shape(f);
+    $if (st != 0) { $ret st; }
+    i <- 192;
+    $while (i < 256) { $if (f[i] != 0) { vrg_vat <- i; $ret VRG_E_COUNTS; } i += 1; }
+    st <- vrg_verify_hashes(f);
+    $if (st != 0) { $ret st; }
+    nm <- vrg_count(f, VRG_H_MODULES);
+    nb <- vrg_count(f, VRG_H_BANDS);
+    nr <- vrg_count(f, VRG_H_ROWS);
+    pool <- vrg_get(f, VRG_H_POOL_OFF, 8);
+    plen <- vrg_get(f, VRG_H_POOL_LEN, 8);
+    offb <- vrg_get(f, VRG_H_BAND_OFF, 8);
+    offi <- vrg_get(f, VRG_H_INDEX_OFF, 8);
+    $if (vrg_get(f, VRG_H_SCHEMA_LEN, 8) != VRG_SCHEMA_SIZE || vrg_get(f, vrg_get(f, VRG_H_SCHEMA_OFF, 8), 4) != 0) { $ret VRG_E_SCHEMA; }
+    # modules: dense ids, path inside the pool
+    i <- 0;
+    $while (i < nm) {
+        at <- vrg_get(f, VRG_H_MODULE_OFF, 8) + i * VRG_MODULE_SIZE;
+        vrg_vat <- i;
+        $if (vrg_get(f, at, 4) != i + 1) { $ret VRG_E_MODULE_REF; }
+        v <- vrg_get(f, at + 4, 4);
+        $if (v == 0 || v >= plen) { $ret VRG_E_MODULE_REF; }
+        i += 1;
+    }
+    # bands: ascending, no overlap, label inside the pool
+    i <- 0;
+    $while (i < nb) {
+        at <- offb + i * VRG_BAND_SIZE;
+        vrg_vat <- i;
+        v <- vrg_get(f, at, 8);
+        w <- vrg_get(f, at + 8, 8);
+        $if (w < v) { $ret VRG_E_BAND_OVERLAP; }
+        $if (i > 0 && v <= prev) { $ret VRG_E_BAND_OVERLAP; }
+        prev <- w;
+        $if (vrg_get(f, at + 20, 4) >= plen) { $ret VRG_E_BAND_REF; }
+        $if (vrg_get(f, at + 16, 2) > nm) { $ret VRG_E_MODULE_REF; }
+        i += 1;
+    }
+    # rows
+    i <- 0;
+    prev <- 0;
+    $while (i < nr) {
+        at <- vrg_row_pos(f, i);
+        vrg_vat <- i;
+        $if (!vrg_row_sum_ok(f, at)) { $ret VRG_E_ROW_CHECK; }
+        code <- vrg_row_get(f, at, VRG_F_CODE);
+        $if (i > 0 && code <= prev) { $ret VRG_E_ROW_ORDER; }
+        prev <- code;
+        v <- vrg_row_get(f, at, VRG_F_BAND);
+        $if (v >= nb) { $ret VRG_E_BAND_REF; }
+        $if (code < vrg_get(f, offb + v * VRG_BAND_SIZE, 8) || code > vrg_get(f, offb + v * VRG_BAND_SIZE + 8, 8)) { $ret VRG_E_BAND_RANGE; }
+        $if (vrg_row_get(f, at, VRG_F_OWNER_MODULE) > nm) { $ret VRG_E_MODULE_REF; }
+        n <- vrg_row_name(f, i, nb1[0:256]);
+        $if (n <= 0) { $ret VRG_E_NAME_REF; }
+        lk <- vrg_row_get(f, at, VRG_F_LINKS_OFFSET);
+        cnt <- vrg_row_get(f, at, VRG_F_LINKS_COUNT);
+        $if (lk + cnt * 8 > vrg_get(f, VRG_H_LINKS_LEN, 8)) { $ret VRG_E_LINKS; }
+        i += 1;
+    }
+    # name index
+    i <- 0;
+    $while (i < nr) {
+        at <- offi + i * VRG_INDEX_SIZE;
+        vrg_vat <- i;
+        v <- vrg_get(f, at + 8, 4);
+        $if (v >= nr) { $ret VRG_E_NAME_INDEX; }
+        n <- vrg_row_name(f, v, nb1[0:256]);
+        $if (n <= 0) { $ret VRG_E_NAME_REF; }
+        $if (vrg_get(f, at, 8) != vrg_fnv(nb1[0:n as uint64])) { $ret VRG_E_NAME_INDEX; }
+        $if (i > 0) {
+            w <- vrg_get(f, at - VRG_INDEX_SIZE, 8);
+            $if (w > vrg_get(f, at, 8)) { $ret VRG_E_NAME_INDEX; }
+            $if (w == vrg_get(f, at, 8)) {
+                $if (vrg_get(f, at - VRG_INDEX_SIZE + 8, 4) >= v) { $ret VRG_E_NAME_INDEX; }
+                $if (vrg_name_is(f, vrg_get(f, at - VRG_INDEX_SIZE + 8, 4), nb1[0:n as uint64])) { $ret VRG_E_DUPLICATE_NAME; }
+            }
+        }
+        i += 1;
+    }
+    $ret 0;
+}

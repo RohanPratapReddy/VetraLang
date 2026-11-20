@@ -12203,3 +12203,12 @@ $bench: "vllm_paged_kv_append_block_table_lookup" {
     bm.free(1u64);
 }
 ```
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+Paged KV blocks are `$vmem` extents and the migration unit; hot blocks stay on the sequence device, cold blocks compress to host tiers, next-batch blocks are prefetched; Apple Silicon keeps the KV cache as one zero-copy extent (doc 32 Section 12, doc 31 Section 4).
+
+Set: [`30`](../../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

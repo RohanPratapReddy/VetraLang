@@ -9,7 +9,7 @@
 
 # 0. EXECUTOR OVER VBF AND JIT CODE (ASYNC, LAZY)
 
-**Decision (default).** The executor runs `.vtra source -> VBF/DCVBF -> compiled machine code -> execution` (pipeline: [`compilation-engine.md`](compilation-engine.md) section 0.1; tiers: [`interpreter-engine.md`](interpreter-engine.md) section 0). Module `executor` (engines/interpreter):
+**Decision (default).** The executor runs `.vtra source -> VBF/DCVBF -> compiled machine code -> execution` (pipeline: [`compilation-engine.md`](compilation-engine.md) section 0.1; tiers: [`interpreter-engine.md`](interpreter-engine.md) section 0). Module `executor` (platform/vvm/interpreter):
 
 1. **Lazy load**: the image or in-memory function store is mapped; only the function index (hash -> offset) is read at start. A function record is decoded and verified the first time a call stub fires; callees stay as stubs. Startup cost is independent of program size.
 2. **Code mapping**: machine code from `jit_baseline`, `jit_opt` or an AOT image is placed in W^X pages (write, then flip to execute, never both); a code cache keyed by function hash tracks entry points; stubs are patched atomically; superseded code is retired after all tasks pass a safepoint.
@@ -1782,3 +1782,12 @@ $export: {
     runtime_bootstrap_ignition_fsm, UniversalAsyncInterruptCoordinatorFSM
 };
 ```
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+The Ring-0 `__pipeline__` is the **mechanism** half of a unified async decision layer: it owns the waitlist, PB-FCFE ordering, Tarjan dependency tracking, per-device queues (`q_submit`, `q_compute.<dev>.<n>`, `q_copy.<dev>.<n>`, `q_compile`, `q_done`), packet building (`SUBMIT`, `LAUNCH`, `COPY`, `FENCE`, `EVENT`, `QUERY`, `CANCEL`, `MAP`, `UNMAP`, `HINT`, `COMPILE`, `VERIFY`), completions, backpressure and cancellation; the **policy** half (device, queue, residency) is `__vetragot__`. New sealed entry points `decide`, `route`, `command`, `device_event`, `report` (doc 33 Section 9). Work-item, residency and device machines are `$stmac` v2 (doc 33 Section 6). Workers extend to a device set: CPU work-stealing pool plus GPU submitter workers (doc 32 Section 3). Compile, transfer, launch, completion, error and cancel are all async work items.
+
+Set: [`30`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.

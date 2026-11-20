@@ -1,0 +1,28 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $be::targets;
+$buf[uint8:128] raw;
+$buf[uint64:4] ids;
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0;
+    $var: BackendCaps c;
+    $var: Emit e;
+    tk_init();
+    tk_u64(TID_COUNT); tk_nl();
+    $while (i < TID_COUNT) {
+        tk_str(tg_name(tg_id_at(i))); tk_str(" "); tk_hex(tg_id_at(i), 4); tk_str(" "); tk_u64(tg_os(tg_id_at(i))); tk_str(" "); tk_u64(tg_cc(tg_id_at(i)));
+        tk_str(" "); tk_u64(tg_container(tg_id_at(i))); tk_str(" "); tk_u64(tg_page(tg_id_at(i))); tk_nl();
+        i += 1;
+    }
+    tk_i64(tg_find("nvidia_ptx")); tk_i64(tg_find("zzz")); tk_i64(tg_cpu_row(0, 5)); tk_i64(tg_cpu_row(0, 7)); tk_i64(tg_cpu_row(1, 7)); tk_nl();
+    tk_i64(tg_cc_check(0x100, 0)); tk_i64(tg_cc_check(0x101, 0)); tk_i64(tg_cc_check(0x777, 0)); tk_nl();
+    tk_i64(tg_parse_list("x86_64_linux,aarch64_ios,aws_neuron", ids[0:4])); tk_u64(ids[0]); tk_u64(ids[1]); tk_u64(ids[2]); tk_i64(tg_parse_list("x86_64_linux,nope", ids[0:4])); tk_nl();
+    tk_i64(caps_baseline(0x200, 1, &c)); em_init(&e, &raw[0], 128);
+    caps_encode(&c, &e);
+    tk_u64(e.len); tk_i64(e.err); tk_hexbytes(raw[0:128]); tk_nl();
+    tk_i64(caps_decode_id(raw[0:128])); tk_i64(caps_require(&c, CAP_TENSOR | CAP_BF16)); tk_i64(caps_require(&c, CAP_FP8)); tk_i64(caps_baseline(0x9, 0, &c));
+    tk_nl();
+    raw[0] <- 0x99; tk_i64(caps_decode_id(raw[0:128])); tk_i64(caps_decode_id(raw[0:64]));
+    tk_nl();
+    $ret tk_finish();
+}

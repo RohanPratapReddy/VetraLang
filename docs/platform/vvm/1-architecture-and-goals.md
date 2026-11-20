@@ -1,8 +1,8 @@
 # VVM ARCHITECTURE & GOALS (THE VETRA VIRTUAL MACHINE)
 
 - **NOTE**: The **VVM** (Vetra Virtual Machine) is the engine that executes Vetra bytecode images (`.vmar`). It is the layer that the JVM is in the Java platform: it knows nothing about source text, libraries or tools, it only loads, verifies, links and runs images. The Runtime Environment (VRE, `vre/`) wraps it with the standard libraries; the Development Kit (VDK, `vdk/`) wraps that with the compiler and tools. Layering and glossary: [`0-index.md`](../0-index.md), [`1-platform-overview-and-layering.md`](../1-platform-overview-and-layering.md).
-- **NOTE**: This file is the architecture entry of the VVM set (`vvm/`). It does not repeat what the engine specifications already say; it fixes the *machine* view and points at the normative owners: [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) (ISA, tiers, JIT, sessions), [`../engines/memory-safety.md`](../../engines/memory-safety.md) (`$vmem`), [`../engines/execution-engine.md`](../../engines/execution-engine.md) (scheduler, `$tc`), [`../engines/debug-engine.md`](../../engines/debug-engine.md), and the implemented slice `vetra/engines/interpreter/` (spec folder `spec/`).
-- **NOTE (status marks)**: every capability in the VVM set is marked **IMPLEMENTED** (exists in `vetra/engines/interpreter`, integer profile, "Track A"), **DESIGN** (specified in `docs/engines`, not built) or **PLATFORM** (new in this documentation set, defined only here). Where the implemented slice deviates from the engine document, the implemented behaviour is stated and the deviation listed in the conflict table of Section 10.
+- **NOTE**: This file is the architecture entry of the VVM set (`vvm/`). It does not repeat what the engine specifications already say; it fixes the *machine* view and points at the normative owners: [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) (ISA, tiers, JIT, sessions), [`../engines/memory-safety.md`](../../engines/memory-safety.md) (`$vmem`), [`../engines/execution-engine.md`](../../engines/execution-engine.md) (scheduler, `$tc`), [`../engines/debug-engine.md`](../../engines/debug-engine.md), and the implemented slice `vetra/platform/vvm/interpreter/` (spec folder `spec/`).
+- **NOTE (status marks)**: every capability in the VVM set is marked **IMPLEMENTED** (exists in `vetra/platform/vvm/interpreter`, integer profile, "Track A"), **DESIGN** (specified in `docs/engines`, not built) or **PLATFORM** (new in this documentation set, defined only here). Where the implemented slice deviates from the engine document, the implemented behaviour is stated and the deviation listed in the conflict table of Section 10.
 - **NOTE**: All code fences follow the `$xxx` standard. Assembly never appears in `docs/platform`; the `.vasm` text form of the bytecode is described in prose and tables only.
 - **NOTE (error codes)**: no error code is invented in the VVM set. Runtime failures reuse `InterpError` (`E9460..E9477`), `VmemFailure` (`E8301..E8355`), `ExecEngineError` (`E9440..E9457`), `DebugError` (`E9400..E9418`) and `CliToolError` (`ERR_CLI_*`). Undefined conventions are marked **PENDING CONVENTION (R6-VVM-nn)**; the full list is in [`14-versioning-and-compatibility.md`](14-versioning-and-compatibility.md) Section 9.
 
@@ -374,7 +374,7 @@ Because Tier 1 is deterministic and independent of the native code generator, th
 
 # 9. Implemented Versus Design Map
 
-## 9.1 Implemented in `vetra/engines/interpreter` (Track A)
+## 9.1 Implemented in `vetra/platform/vvm/interpreter` (Track A)
 
 | Item | Detail |
 | :--- | :--- |
@@ -453,3 +453,23 @@ Every row is repeated where it matters in the owning file.
 # 12. Cross-Links
 
 [`0-index.md`](../0-index.md) · [`1-platform-overview-and-layering.md`](../1-platform-overview-and-layering.md) · [`2-bytecode-and-vmar-image-format.md`](2-bytecode-and-vmar-image-format.md) · [`3-instruction-set-reference.md`](3-instruction-set-reference.md) · [`4-loading-linking-verification-and-initialization.md`](4-loading-linking-verification-and-initialization.md) · [`5-execution-engine-interpreter-and-tiered-jit.md`](5-execution-engine-interpreter-and-tiered-jit.md) · [`6-memory-model-vmem-heap-stacks-and-safety.md`](6-memory-model-vmem-heap-stacks-and-safety.md) · [`7-threading-async-pipelines-and-scheduling.md`](7-threading-async-pipelines-and-scheduling.md) · [`8-native-interface-and-system-call-bridge.md`](8-native-interface-and-system-call-bridge.md) · [`9-exceptions-traps-and-error-enums.md`](9-exceptions-traps-and-error-enums.md) · [`10-security-sandboxing-and-capabilities.md`](10-security-sandboxing-and-capabilities.md) · [`11-debugging-profiling-and-checkpoint-interfaces.md`](11-debugging-profiling-and-checkpoint-interfaces.md) · [`12-launcher-command-line-and-environment.md`](12-launcher-command-line-and-environment.md) · [`13-conformance-and-testing.md`](13-conformance-and-testing.md) · [`14-versioning-and-compatibility.md`](14-versioning-and-compatibility.md) · [`15-jvm-comparison.md`](15-jvm-comparison.md)
+
+
+---
+
+## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
+
+The VVM is also the host of **software-level unified memory** (one `$vmem` plane over host, device, pinned and compressed tiers, doc 31) and **unified CPU/GPU compute** (decision layer `__vetragot__` plus mechanism `__pipeline__`, docs 32 and 33), all asynchronous.
+
+Set: [`30`](30-unified-compute-and-memory-backend-targets.md) targets · [`31`](31-unified-compute-and-memory-model.md) memory · [`32`](32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](34-unified-compute-and-memory-worked-example.md) example · [`35`](35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.
+
+
+---
+
+# 13. Compression Engine in the Component Map (add-only, 2026-11-20)
+
+| Component | Responsibility | Status | Detail file |
+| :--- | :--- | :-: | :--- |
+| Compression engine (`platform/vvm/compression`) | frame and codec catalog, stores (ranked alphabet, lanes, succinct, columnar), selection by dtype and container, quantized model data and the neural codec, `$vmem` levels, views, async transitions, compressed-memory safety; absorbs the built `engines/vmem_succinct_store` | DESIGN (specified; the absorbed parts are BUILT as a subset) | [`16-compression-engine-scope-and-layering.md`](16-compression-engine-scope-and-layering.md) to [`24-compression-gap-list.md`](24-compression-gap-list.md) |
+
+Parts: `errors`, `codecs`, `registry`, `hybrid_store`, `succinct_store`, `columnar_store`, `llm_weights`, `neural_codec`, `text_code`, `vmem_tiers`, `views`, `safety`, `async_io`. The user-level library on top is `std/core/compress`; the layering rule is that the engine imports nothing from `std/`.

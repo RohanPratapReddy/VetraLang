@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/tools/run.sh : layer "tools" = the unit tests of bootstrap/tools (subst_consts.awk, amalgam.sh, lint_names.sh)
+# tests/platform/vdk/compiler/tools/run.sh : layer "tools" = the unit tests of platform/vdk/tools (subst_consts.awk, amalgam.sh, lint_names.sh)
 # plus a harness self-check: each tool is mutated in a scratch copy and its test script must then FAIL (a test that cannot fail proves nothing).
 # Environment: PRIMITIVE (release binary, built on demand when unset), TMPDIR, BOOTSTRAP_TOOLS (tools directory under test, default the repository's).
 # Exit 0 only if every script passed and every mutant was caught.
@@ -17,11 +17,11 @@ if [ -z "${BOOTSTRAP_TOOLS:-}" ]; then
     M=$T_DIR/mutant
     mutate() {   # mutate <tool file> <test script> <sed expression> <name>
         # the mutant lives in a tree shaped like the repository (tools copied, everything else linked) so default paths still resolve
-        rm -rf "$M"; mkdir -p "$M/bootstrap/tools"; cp "$TOOLS"/* "$M/bootstrap/tools/"
-        for d in src primitive spec lib; do ln -s "$ROOT/bootstrap/$d" "$M/bootstrap/$d"; done
-        sed "$3" "$TOOLS/$1" > "$M/bootstrap/tools/$1"
-        if cmp -s "$TOOLS/$1" "$M/bootstrap/tools/$1"; then t_fail "mutant.$4" "mutation did not change $1"; return; fi
-        if BOOTSTRAP_TOOLS=$M/bootstrap/tools sh "$HERE/$2" > "$T_DIR/mutant.out" 2>&1; then t_fail "mutant.$4" "tests still pass with the mutated $1"; else t_pass "mutant.$4"; fi
+        rm -rf "$M"; mkdir -p "$M/platform/vdk/tools"; cp "$TOOLS"/* "$M/platform/vdk/tools/"
+        for d in compiler seed lib gate; do ln -s "$ROOT/platform/vdk/$d" "$M/platform/vdk/$d"; done
+        sed "$3" "$TOOLS/$1" > "$M/platform/vdk/tools/$1"
+        if cmp -s "$TOOLS/$1" "$M/platform/vdk/tools/$1"; then t_fail "mutant.$4" "mutation did not change $1"; return; fi
+        if BOOTSTRAP_TOOLS=$M/platform/vdk/tools sh "$HERE/$2" > "$T_DIR/mutant.out" 2>&1; then t_fail "mutant.$4" "tests still pass with the mutated $1"; else t_pass "mutant.$4"; fi
     }
     mutate subst_consts.awk subst_consts_test.sh 's/if (c == "+") v += w; else v -= w/if (c == "+") v -= w; else v += w/' add_sub_swapped
     mutate subst_consts.awk subst_consts_test.sh 's/if (c == "#") { out = out substr(line, i); break }/if (c == "#") { out = out c; i++; continue }/' comments_not_skipped

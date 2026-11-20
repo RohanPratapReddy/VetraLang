@@ -1,0 +1,63 @@
+$lang: 1;
+# ring0.vtra : the ring0 interface between `__vctrl__` (decides), `__pipeline__` (mechanism: ordering, queues, completions) and `__vetragot__` (executes and coordinates residency). Pipeline and vetragot are consumers of the orders
+# written by the controller; they may only reject a decision (E9924), never choose a device or change residency on their own. Orders are rows of 6 words in a queue buffer: [kind, a, b, c, d, e].
+#   objects R0_VCTRL 1, R0_PIPELINE 2, R0_VETRAGOT 3
+#   entry points EP_DECIDE (pipeline -> vctrl), EP_RESIDENCY_QUERY, EP_REPORT, EP_DEVICE_EVENT, EP_ROUTE (vctrl -> pipeline), EP_COMMAND (vctrl -> vetragot residency orders), EP_ENQUEUE EP_COMMIT EP_DEQUEUE EP_DEPTH EP_FREEZE (existing, unchanged)
+#   r0_allowed(caller, entry) -> int64   authority split: only the controller emits EP_ROUTE and EP_COMMAND; the pipeline calls EP_DECIDE, EP_RESIDENCY_QUERY, EP_REPORT, EP_DEVICE_EVENT; E9914 otherwise
+#   r0_sign(work_id, device, queue, epoch, key) -> u64 (decision signature), r0_executor_accept(sig, work_id, device, queue, epoch, key, current_epoch) -> int64 (E9924 for an unsigned, forged or stale decision, which is re-decided, not executed)
+#   r0_order_put(&[uint64] q, i, kind, a, b, c, d, e), r0_order_get(&[uint64] q, i, field)
+#   DecisionLog (append only): dl_init(&DecisionLog l, &[uint64] rows, cap), dl_append(&DecisionLog l, work_id, device, queue, epoch, sig) -> int64 (E9912 full), dl_len, dl_get(&DecisionLog l, i, field); there is no remove or overwrite
+#   r0_user_call_forbidden() -> E9916 (user code can never read or write the queues)
+$import: $sc::hash;
+$import: $vvm::routing::ids;
+$import: $vvm::routing::packet;
+
+$const: uint64 R0_VCTRL <- 1;
+$const: uint64 R0_PIPELINE <- 2;
+$const: uint64 R0_VETRAGOT <- 3;
+$const: uint64 EP_DECIDE <- 1;
+$const: uint64 EP_RESIDENCY_QUERY <- 2;
+$const: uint64 EP_REPORT <- 3;
+$const: uint64 EP_DEVICE_EVENT <- 4;
+$const: uint64 EP_ROUTE <- 5;
+$const: uint64 EP_COMMAND <- 6;
+$const: uint64 EP_ENQUEUE <- 7;
+$const: uint64 EP_COMMIT <- 8;
+$const: uint64 EP_DEQUEUE <- 9;
+$const: uint64 EP_DEPTH <- 10;
+$const: uint64 EP_FREEZE <- 11;
+$buf[uint8:40] r0_tmp;
+
+$fn:"r0_allowed"(uint64 caller, uint64 entry) -> int64 {
+    $if (entry == EP_ROUTE || entry == EP_COMMAND) { $if (caller == R0_VCTRL) { $ret UC_OK; } $ret UC_E_CAPABILITY_DENIED; }
+    $if (entry >= EP_DECIDE && entry <= EP_DEVICE_EVENT) { $if (caller == R0_PIPELINE || caller == R0_VCTRL) { $ret UC_OK; } $ret UC_E_CAPABILITY_DENIED; }
+    $if (entry >= EP_ENQUEUE && entry <= EP_FREEZE) { $if (caller == R0_PIPELINE) { $ret UC_OK; } $ret UC_E_CAPABILITY_DENIED; }
+    $ret UC_E_CAPABILITY_DENIED;
+}
+$fn:"r0_sign"(uint64 work_id, uint64 device, uint64 queue, uint64 epoch, uint64 key) -> uint64 {
+    pk_put64(r0_tmp[0:40], 0, work_id); pk_put64(r0_tmp[0:40], 8, device); pk_put64(r0_tmp[0:40], 16, queue); pk_put64(r0_tmp[0:40], 24, epoch); pk_put64(r0_tmp[0:40], 32, key);
+    $ret hash_crc_crc32c(r0_tmp[0:40]) | (hash_crc_crc32c(r0_tmp[8:40]) <&s 32);
+}
+$fn:"r0_executor_accept"(uint64 sig, uint64 work_id, uint64 device, uint64 queue, uint64 epoch, uint64 key, uint64 current_epoch) -> int64 {
+    $if (sig == 0) { $ret UC_E_DECISION_REJECTED; }
+    $if ((epoch & 65535) != (current_epoch & 65535)) { $ret UC_E_DECISION_REJECTED; }
+    $if (sig != r0_sign(work_id, device, queue, epoch, key)) { $ret UC_E_DECISION_REJECTED; }
+    $ret UC_OK;
+}
+$fn:"r0_order_put"(&[uint64] q, uint64 i, uint64 kind, uint64 a, uint64 b, uint64 c, uint64 d, uint64 e) {
+    q[i * 6] <- kind; q[i * 6 + 1] <- a; q[i * 6 + 2] <- b; q[i * 6 + 3] <- c; q[i * 6 + 4] <- d; q[i * 6 + 5] <- e;
+    $ret;
+}
+$fn:"r0_order_get"(&[uint64] q, uint64 i, uint64 f) -> uint64 { $ret q[i * 6 + f]; }
+
+$struct:DecisionLog { &[uint64] rows; uint64 n; uint64 cap; }
+$fn:"dl_init"(&DecisionLog l, &[uint64] rows, uint64 cap) { l.rows <- rows; l.n <- 0; l.cap <- cap; $ret; }
+$fn:"dl_append"(&DecisionLog l, uint64 work_id, uint64 device, uint64 queue, uint64 epoch, uint64 sig) -> int64 {
+    $if (l.n >= l.cap) { $ret UC_E_QUEUE_FULL; }
+    l.rows[l.n * 5] <- work_id; l.rows[l.n * 5 + 1] <- device; l.rows[l.n * 5 + 2] <- queue; l.rows[l.n * 5 + 3] <- epoch; l.rows[l.n * 5 + 4] <- sig;
+    l.n += 1;
+    $ret UC_OK;
+}
+$fn:"dl_len"(&DecisionLog l) -> uint64 { $ret l.n; }
+$fn:"dl_get"(&DecisionLog l, uint64 i, uint64 f) -> uint64 { $ret l.rows[i * 5 + f]; }
+$fn:"r0_user_call_forbidden"() -> int64 { $ret UC_E_RESIDENCY_CONFLICT; }

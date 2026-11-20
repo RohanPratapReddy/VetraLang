@@ -1,6 +1,6 @@
 #!/bin/sh
-# tests/interpreter/random_programs/run.sh : layer "random_programs" = seeded random programs of the primitive fuzz generators, native versus machine.
-# Part 1: RANDOM_VALID generated valid programs (tests/primitive/fuzz/gen_prog.awk) run natively and on the machine; stdout, stderr and exit status
+# tests/platform/vvm/interpreter/random_programs/run.sh : layer "random_programs" = seeded random programs of the primitive fuzz generators, native versus machine.
+# Part 1: RANDOM_VALID generated valid programs (tests/platform/vdk/seed/fuzz/gen_prog.awk) run natively and on the machine; stdout, stderr and exit status
 #         must be identical (about 1% of them trap on a division; both must trap identically). Zero divergences are allowed.
 # Part 2: RANDOM_MUTANTS byte-mutated, soup and random-byte inputs are compiled by both compilers; exit status and diagnostics must be identical and
 #         accepted mutants must verify. Mutants are never run.
@@ -10,7 +10,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../compare.sh"
 t_init random_programs
 D=$T_DIR
-P=$(cd "$HERE/../../primitive" && pwd)
+P=$(cd "$HERE/../../../vdk/seed" && pwd)
 F=$P/fuzz
 export LC_ALL=C
 NV=${RANDOM_VALID:-3200}; NM=${RANDOM_MUTANTS:-1200}

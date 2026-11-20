@@ -1,6 +1,6 @@
 # ladder_floats: the layer of language level 6 (floating-point numbers)
 
-`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `bootstrap/spec/level_six_floats.md`, contract `bootstrap/src/compiler/LADDER_INTERFACES_H.md`. Every expectation comes from GNU `as`, hand values or a host oracle (the IEEE 754 arithmetic of the host language, run outside the repository; the results are stored as the `.hex` files).
+`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_six_floats.md`, contract `platform/vdk/compiler/parts/LADDER_INTERFACES_H.md`. Every expectation comes from GNU `as`, hand values or a host oracle (the IEEE 754 arithmetic of the host language, run outside the repository; the results are stored as the `.hex` files).
 
 | Group | What it proves |
 | :--- | :--- |

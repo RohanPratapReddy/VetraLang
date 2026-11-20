@@ -39,7 +39,7 @@ function scan(pk,   d, ln, name, key, vis, t, line) {
             emit("ERR", "ERR_PKG_VPI_MODULE_MISSING", pk, ln, "neither " join(d, name ".vtra") " nor " join(d, name "/vpi.vtra") " exists")
     }
     close(root "/" pk)
-    if (!hasexp) emit("WARN", "WARN_PKG_VPI_NO_EXPORT", pk, 0, "no $export or $reexport: list the package surface (names importers use)")
+    if (!hasexp && pk !~ /\.case\//) emit("WARN", "WARN_PKG_VPI_NO_EXPORT", pk, 0, "no $export or $reexport: list the package surface (names importers use)")
 }
 BEGIN {
     while ((getline p < files) > 0) { if (p == "") continue; n++; list[n] = p; fset[p] = 1 }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/bootstrap_compiler/frontend/run.sh : the front-end layer. The check-only bootstrap compiler (parts of bootstrap/src/compiler
+# tests/platform/vdk/compiler/frontend/run.sh : the front-end layer. The check-only bootstrap compiler (parts of platform/vdk/compiler/parts
 # up to driver_check, run with --no-emit) is compared with the primitive compiler over the primitive corpus, over the layer's own cases
 # and its unit tests. Format and rules: FORMAT.md in this directory.
 # Usage: sh run.sh
@@ -10,9 +10,9 @@
 # POSIX sh + coreutils + awk only. One line FAIL frontend/<name>: <detail> per failure and a last line with the counts.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-PRIM=$(cd "$HERE/../../primitive" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
-SRC=$ROOT/bootstrap/src/compiler
+PRIM=$(cd "$HERE/../../seed" && pwd)
+ROOT=$(cd "$HERE/../../../../.." && pwd)
+SRC=$ROOT/platform/vdk/compiler/parts
 : "${PRIMITIVE_DEBUG:=unused}" "${PRIMITIVE_SELFTEST:=unused}"
 export PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"
@@ -33,10 +33,10 @@ build_unit() {
     for bu_p in $bu_parts; do cp "$SRC/$bu_p.vtra" "$bu_dir/" || return 1; done
     cp "$SRC/constants.tbl" "$bu_dir/"
     for bu_p in $bu_parts; do echo "$bu_p"; done > "$bu_dir/order.txt"
-    sh "$ROOT/bootstrap/tools/amalgam.sh" --dir "$bu_dir" --out "$bu_dir/unit.vtra" > "$bu_dir/amalgam.log" 2>&1 || { cat "$bu_dir/amalgam.log"; return 1; }
+    sh "$ROOT/platform/vdk/tools/amalgam.sh" --dir "$bu_dir" --out "$bu_dir/unit.vtra" > "$bu_dir/amalgam.log" 2>&1 || { cat "$bu_dir/amalgam.log"; return 1; }
     cp "$bu_dir/unit.vtra" "$bu_out"
-    awk -f "$ROOT/bootstrap/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$HERE/../aggregate_types/probes/forward_stubs_front.vtra" >> "$bu_out" || return 1
-    awk -f "$ROOT/bootstrap/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$bu_main" >> "$bu_out" || return 1
+    awk -f "$ROOT/platform/vdk/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$HERE/../aggregate_types/probes/forward_stubs_front.vtra" >> "$bu_out" || return 1
+    awk -f "$ROOT/platform/vdk/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$bu_main" >> "$bu_out" || return 1
     rm -rf "$bu_dir"
 }
 

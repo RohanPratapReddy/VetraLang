@@ -9,4 +9,4 @@
 | `ladder_levels/cases/level/reject_pragma_level_not_available.vtra` | `$lang: 5;` |
 | `ladder_levels/cases/level_selection_two/reject_pragma_four_is_not_available.vtra`, `..._even_with_option_two.vtra` | `$lang: 5;` (rename `four` to `five`) |
 | `ladder_levels/cases/level_selection_three/reject_pragma_four_is_not_available.vtra` | `$lang: 5;` (rename `four` to `five`) |
-| `bootstrap/src/compiler/LADDER_INTERFACES_F.md` section 4 (OF-13) | once the part lists of `frontend/run.sh`, `ladder_memory_front/run.sh` and the stubs of `aggregate_types/probes/forward_stubs.vtra` may change, the front end hooks can move to their own part |
+| `platform/vdk/compiler/parts/LADDER_INTERFACES_F.md` section 4 (OF-13) | once the part lists of `frontend/run.sh`, `ladder_memory_front/run.sh` and the stubs of `aggregate_types/probes/forward_stubs.vtra` may change, the front end hooks can move to their own part |
