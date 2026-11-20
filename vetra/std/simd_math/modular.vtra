@@ -1,0 +1,31 @@
+$lang: 1;
+# modular.vtra : scalar reference of modular arithmetic over uint64 slices, modulus p below 2^32 (so a product of two residues fits a uint64).
+#   smo_add_ref(a, b, out, n, p) smo_sub_ref smo_mul_ref   smo_barrett_const(p) smo_mont_inv(p) smo_mont_r2(p)
+$fn:"smo_add_ref"(&[uint64] a, &[uint64] b, &[uint64] out, int64 n, uint64 p) {
+    $var: int64 i <- 0;
+    $while (i < n) { out[i] <- (a[i] + b[i]) % p; i <- i + 1; }
+    $ret;
+}
+$fn:"smo_sub_ref"(&[uint64] a, &[uint64] b, &[uint64] out, int64 n, uint64 p) {
+    $var: int64 i <- 0;
+    $while (i < n) { out[i] <- (a[i] + p - b[i]) % p; i <- i + 1; }
+    $ret;
+}
+$fn:"smo_mul_ref"(&[uint64] a, &[uint64] b, &[uint64] out, int64 n, uint64 p) {
+    $var: int64 i <- 0;
+    $while (i < n) { out[i] <- (a[i] * b[i]) % p; i <- i + 1; }
+    $ret;
+}
+# floor(2^64 / p) for odd p above one (the Barrett constant)
+$fn:"smo_barrett_const"(uint64 p) -> uint64 { $ret 0xFFFFFFFFFFFFFFFF // p; }
+# p^-1 modulo 2^64 for odd p (Newton iteration; the Montgomery constant)
+$fn:"smo_mont_inv"(uint64 p) -> uint64 {
+    $var: uint64 inv <- p; $var: int64 i <- 0;
+    $while (i < 6) { inv <- inv * (2 - p * inv); i <- i + 1; }
+    $ret inv;
+}
+# 2^128 modulo p for odd p below 2^32 (converts into the Montgomery domain)
+$fn:"smo_mont_r2"(uint64 p) -> uint64 {
+    $var: uint64 r <- (0 - p) % p;
+    $ret (r * r) % p;
+}

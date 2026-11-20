@@ -134,11 +134,22 @@ $fn:"cv_apply_cmp"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
 $fn:"cv_apply"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
     $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10]; $var: uint64 ty <- lt; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 id <- 0;
     $var: uint64 sg <- 0;
+    $if (cv_stat[12] == 1 && lk == 0 && rk == 0 && cv_lk[cv_ty_lt(lt)] == 0 && cv_lk[cv_ty_lt(rt)] == 0 && !cv_is_float(lt) && !cv_is_float(rt) && cv_ty_bits(lt) != cv_ty_bits(rt) && op != 7 && op != 8) {
+        $if (cv_ty_bits(lt) < cv_ty_bits(rt)) {
+            $if (cv_ty_sg(lt) == 1) { a <- cv_opt(rt, lv, rt, "sext"); } $else { a <- cv_opt(rt, lv, rt, "zext"); }
+            cv_apply(op, 0, a, rt, parent); $ret;
+        }
+        cv_coerce(lt); cv_apply(op, 0, lv, lt, parent); $ret;
+    }
     $if (op >= 12) { cv_apply_cmp(op, lk, lv, lt, parent); $ret; }
     $if (lk == 3 || rk == 3) { cv_fail("slice or str operand not in the converted subset"); $ret; }
     $if (lk == 0 && cv_is_float(lt)) { cv_float_apply(op, lv, lt, parent); $ret; }
     $if (op == 11) { cv_fail("operator on integers not in the converted subset"); $ret; }
     $if (cv_apply_ptr(op, lk, lv, lt, parent)) { $ret; }
+    $if (lk == 0 && rk == 0 && cv_lk[cv_ty_lt(lt)] == 0 && !cv_is_float(lt) && (op == 1 || op == 3 || op == 4 || op == 5 || op == 6)) {
+        id <- 0; $while (id < cv_c[7]) { $if (cv_cid[id] == lv && cv_cty[id] == cv_ty_lt(lt)) { lk <- 1; lv <- cv_cval[id]; $break; } id += 1; }
+        id <- 0;
+    }
     $if (lk == 1 && rk == 0 && cv_lk[cv_ty_lt(rt)] == 0 && (op == 1 || op == 3 || op == 4 || op == 5 || op == 6)) {
         a <- lv; b <- lt; lv <- rv; lt <- rt; lk <- 0; cv_set(1, a, b); rk <- 1; rv <- a; rt <- b;
     }
@@ -271,7 +282,7 @@ $fn:"cv_unary_base"(uint64 want, uint64 parent) {
         $if (cv_tkn(1) == FL_T_PUNCT && cv_isn(1, "(")) {
             f <- cv_find_fn(cv_c[0]);
             $if (f < 0) {
-                $if (cv_intr_mem(parent) || cv_intr_float(parent)) { $ret; }
+                $if (cv_intr_mem(parent) || cv_intr_float(parent) || cv_intr_simd(parent)) { $ret; }
                 f <- cv_ext_find(cv_c[0]);
                 $if (f < 0 && cv_intr_find(cv_c[0]) >= 0) { cv_fail("intrinsic not in the converted subset"); $ret; }
                 $if (f < 0) { cv_fail("call of an unknown function"); $ret; }
@@ -338,6 +349,15 @@ $fn:"cv_cond"(uint64 parent) {
     $if (rk == 2) { cv_fail("a void value is used"); $ret; }
     $if (lk == 3 || rk == 3) { cv_fail("comparison of slice or str values not in the converted subset"); $ret; }
     $if (lk == 0 && cv_is_float(lt)) { cv_cond_float(code, lk, lv, lt, cmp); $ret; }
+    $if (cv_stat[12] == 1 && lk == 0 && rk == 0 && cv_lk[cv_ty_lt(lt)] == 0 && cv_lk[cv_ty_lt(rt)] == 0 && cv_ty_bits(lt) != cv_ty_bits(rt)) {
+        $if (cv_ty_bits(lt) < cv_ty_bits(rt)) {
+            $if (cv_ty_sg(lt) == 1) { lv <- cv_opt(rt, lv, rt, "sext"); } $else { lv <- cv_opt(rt, lv, rt, "zext"); }
+            lt <- rt;
+        } $else {
+            $if (cv_ty_sg(rt) == 1) { rv <- cv_opt(lt, rv, lt, "sext"); } $else { rv <- cv_opt(lt, rv, lt, "zext"); }
+            rt <- lt;
+        }
+    }
     $if (lk == 0) { sg <- cv_ty_sg(lt); } $else { sg <- cv_ty_sg(rt); }
     $if (lk == 1) { cv_set(1, lv, rt); a <- cv_mat(); } $else { a <- lv; }
     cv_cc[0] <- code; cv_cc[2] <- sg;

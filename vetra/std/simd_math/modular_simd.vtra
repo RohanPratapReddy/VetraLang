@@ -1,0 +1,51 @@
+$lang: 1;
+# modular_simd.vtra : four lane modular add, sub and multiply (Barrett and Montgomery with the high half of the product). Same results as modular.vtra.
+$fn:"smo_add_simd"(&[uint64] a, &[uint64] b, &[uint64] out, int64 n, uint64 p) {
+    $var: int64 i <- 0; $var: uint64x4 pv <- simd_splat_uint64x4(p);
+    $while (i + 4 <= n) {
+        $var: uint64x4 s <- simd_add(simd_load_uint64x4(&a[i]), simd_load_uint64x4(&b[i]));
+        simd_store(simd_select(simd_ge(s, pv), simd_sub(s, pv), s), &out[i]);
+        i <- i + 4;
+    }
+    $while (i < n) { out[i] <- (a[i] + b[i]) % p; i <- i + 1; }
+    $ret;
+}
+$fn:"smo_sub_simd"(&[uint64] a, &[uint64] b, &[uint64] out, int64 n, uint64 p) {
+    $var: int64 i <- 0; $var: uint64x4 pv <- simd_splat_uint64x4(p);
+    $while (i + 4 <= n) {
+        $var: uint64x4 x <- simd_load_uint64x4(&a[i]); $var: uint64x4 y <- simd_load_uint64x4(&b[i]);
+        simd_store(simd_select(simd_lt(x, y), simd_add(simd_sub(x, y), pv), simd_sub(x, y)), &out[i]);
+        i <- i + 4;
+    }
+    $while (i < n) { out[i] <- (a[i] + p - b[i]) % p; i <- i + 1; }
+    $ret;
+}
+$fn:"smo_mul_barrett_simd"(&[uint64] a, &[uint64] b, &[uint64] out, int64 n, uint64 p) {
+    $var: int64 i <- 0; $var: uint64x4 pv <- simd_splat_uint64x4(p); $var: uint64x4 mv <- simd_splat_uint64x4(0xFFFFFFFFFFFFFFFF // p);
+    $while (i + 4 <= n) {
+        $var: uint64x4 t <- simd_mul(simd_load_uint64x4(&a[i]), simd_load_uint64x4(&b[i]));
+        $var: uint64x4 r <- simd_sub(t, simd_mul(simd_mulhi(t, mv), pv));
+        simd_store(simd_select(simd_ge(r, pv), simd_sub(r, pv), r), &out[i]);
+        i <- i + 4;
+    }
+    $while (i < n) { out[i] <- (a[i] * b[i]) % p; i <- i + 1; }
+    $ret;
+}
+# one Montgomery product of four lanes: x * y / 2^64 modulo p (pinv = p^-1 modulo 2^64)
+$fn:"smo_mont_lanes"(uint64x4 x, uint64x4 y, uint64x4 pv, uint64x4 iv) -> uint64x4 {
+    $var: uint64x4 hi <- simd_mulhi(x, y); $var: uint64x4 m <- simd_mul(simd_mul(x, y), iv); $var: uint64x4 mh <- simd_mulhi(m, pv);
+    $ret simd_select(simd_lt(hi, mh), simd_add(simd_sub(hi, mh), pv), simd_sub(hi, mh));
+}
+# a * b modulo p through the Montgomery domain (odd p below 2^32)
+$fn:"smo_mul_mont_simd"(&[uint64] a, &[uint64] b, &[uint64] out, int64 n, uint64 p) {
+    $var: int64 i <- 0; $var: uint64x4 pv <- simd_splat_uint64x4(p); $var: uint64x4 iv <- simd_splat_uint64x4(smo_mont_inv(p));
+    $var: uint64x4 r2 <- simd_splat_uint64x4(smo_mont_r2(p)); $var: uint64x4 one <- simd_splat_uint64x4(1);
+   
+    $while (i + 4 <= n) {
+        $var: uint64x4 x <- smo_mont_lanes(simd_load_uint64x4(&a[i]), r2, pv, iv); $var: uint64x4 y <- smo_mont_lanes(simd_load_uint64x4(&b[i]), r2, pv, iv);
+        simd_store(smo_mont_lanes(smo_mont_lanes(x, y, pv, iv), one, pv, iv), &out[i]);
+        i <- i + 4;
+    }
+    $while (i < n) { out[i] <- (a[i] * b[i]) % p; i <- i + 1; }
+    $ret;
+}

@@ -31,7 +31,7 @@ Order: lexer, diagnostics, cursor, types, symbols, intrinsics, emit, expressions
 ## Converter data layouts (exact)
 
 - `cv_c` (uint64 x 16): 0 token cursor, 1 listing length, 2 module body length, 3 values, 4 variables, 5 blocks, 6 terminated, 7 constants, 8/9/10 expression result (kind 0 value, 1 immediate, 2 void; value or immediate; front type), 11 failure latch, 12 tolerant mode (imported unit scan).
-- `cv_stat` (uint64 x 16): 0 output bytes, 1 functions, 2 diagnostics, 3 inode records, 4 inode nodes beyond the VBF library capacity, 5 peak working cells, 6 verified, 7 message length, 8 line, 9 `$lang` digit, 10 listing length, 11 total syntax nodes.
+- `cv_stat` (uint64 x 16; 12 level zero flag): 0 output bytes, 1 functions, 2 diagnostics, 3 inode records, 4 inode nodes beyond the VBF library capacity, 5 peak working cells, 6 verified, 7 message length, 8 line, 9 `$lang` digit, 10 listing length, 11 total syntax nodes.
 - Front type word: `listing type id | signed << 32` (`cv_ty_int`, `cv_ty_lt`, `cv_ty_sg`, `cv_ty_bits`). Packed type of imported signatures: `bits | signed << 8`, bits 0 is void (`cv_pack_ty`, `cv_unpack_ty`).
 - `cv_tp` (type production result, uint64 x 8): 0 kind (1 integer scalar, 2 float, 3 pointer, 4 slice, 5 array, 6 str, 7 named, 8 generic instance, 9 tuple, 10 function type), 1 element kind, 2 first token, 3 token count. `cv_ty_parse(i)` returns the index after the type, 0 when none.
 - Function table (index = entity order): `cv_fa` name token, `cv_fty` listing type, `cv_fret` front result type, `cv_fnp` count, `cv_fpt[fi*16+k]` parameter front type, `cv_fpa[fi*16+k]` name token, `cv_fbody` first body token. Extern table (imported unit functions): `cv_xnm` name bytes, `cv_xo/cv_xl` offset and length, `cv_xu` unit, `cv_xk` ordinal within unit, `cv_xnp`, `cv_xpt[x*16+k]`, `cv_xrt`, `cv_xty` (listing type, set on first call), `cv_xuse`, `cv_xrank`, `cv_xord` (order by unit identity then ordinal), unit identities `cv_xdig[u*32..]`; counts `cv_xn` 0 functions, 1 name bytes, 2 units, 3 used functions, 4 constants (`cv_xco/xcl/xcv/xct`).
@@ -55,4 +55,4 @@ Block symbols in the function listing are the marker byte one followed by two by
 
 ## Memory bound
 
-One function (values 16384, blocks 4000, variables 500, node arena 1048576, listing 1 MiB) plus function table 1000, type table 1000, extern table 4096 functions; `cv_stat[5]` is independent of the function count.
+One function (values 16384, blocks 4000, variables 500, node arena 1048576, function listing 1 MiB, module buffers 16 MiB) plus function table 4096, type table 1000, extern table 4096 functions; `cv_stat[5]` is independent of the function count.

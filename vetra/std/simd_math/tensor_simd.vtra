@@ -1,0 +1,20 @@
+$lang: 1;
+# tensor_simd.vtra : contraction over the last axis as lane dot products, and the elementwise product.
+$fn:"smt_contract_simd"(&[int64] t, &[int64] v, &[int64] out, int64 d0, int64 d1, int64 d2) {
+    $var: int64 i <- 0; $var: int64 k <- 0; $var: int64 s <- 0; $var: int64 rows <- d0 * d1;
+    $while (i < rows) {
+        $var: int64x4 acc <- simd_zero_int64x4(); k <- 0;
+        $while (k + 4 <= d2) { acc <- simd_add(acc, simd_mul(simd_load_int64x4(&t[i * d2 + k]), simd_load_int64x4(&v[k]))); k <- k + 4; }
+        s <- simd_reduce_add(acc);
+        $while (k < d2) { s <- s + t[i * d2 + k] * v[k]; k <- k + 1; }
+        out[i] <- s;
+        i <- i + 1;
+    }
+    $ret;
+}
+$fn:"smt_hadamard_simd"(&[int64] a, &[int64] b, &[int64] out, int64 n) {
+    $var: int64 i <- 0;
+    $while (i + 4 <= n) { simd_store(simd_mul(simd_load_int64x4(&a[i]), simd_load_int64x4(&b[i])), &out[i]); i <- i + 4; }
+    $while (i < n) { out[i] <- a[i] * b[i]; i <- i + 1; }
+    $ret;
+}

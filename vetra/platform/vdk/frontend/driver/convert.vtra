@@ -85,7 +85,7 @@ $fn:"cv_copy_body"(uint64 q) -> uint64 {
             cv_c[1] <- q; cv_putt(cv_to_map(v)); q <- cv_c[1];
             i <- k;
         } $else { cv_fb[q] <- cv_body[i]; q += 1; i += 1; }
-        $if (q > 1048000) { cv_fail("module listing too large"); $ret q; }
+        $if (q > 16700000) { cv_fail("module listing too large"); $ret q; }
     }
     $ret q;
 }
@@ -95,7 +95,7 @@ $fn:"cv_convert"(&[uint8] src) -> int64 {
     $if (src.len + cv_pre_n[0] > 4194303) { $ret 1; }
     $while (i < cv_pre_n[0]) { cv_src[i] <- cv_pre[i]; i += 1; }
     $while (i - cv_pre_n[0] < src.len) { cv_src[i] <- src[i - cv_pre_n[0]]; i += 1; }
-    cv_stat[0] <- 0; cv_stat[1] <- 0; cv_stat[2] <- 0; cv_stat[3] <- 0; cv_stat[4] <- 0; cv_stat[5] <- 0; cv_stat[6] <- 0; cv_stat[7] <- 0; cv_stat[9] <- 0; cv_stat[11] <- 0;
+    cv_stat[0] <- 0; cv_stat[1] <- 0; cv_stat[2] <- 0; cv_stat[3] <- 0; cv_stat[4] <- 0; cv_stat[5] <- 0; cv_stat[6] <- 0; cv_stat[7] <- 0; cv_stat[9] <- 0; cv_stat[12] <- 0; cv_stat[11] <- 0; cv_stat[10] <- 0;
     cv_c[2] <- 0; cv_c[11] <- 0; cv_c[12] <- 0; cv_lt[0] <- 0; cv_sn[0] <- 0; cv_sn[1] <- 0; cv_sn[2] <- 0; cv_fn[0] <- 0; cv_kn[0] <- 0;
     n <- fl_lex(cv_src[0:src.len + cv_pre_n[0]]);
     $if (fl_stat[2] != 0 || fl_stat[3] != 0) { cv_c[0] <- 0; cv_fail("lexical error"); $ret 1; }
@@ -108,7 +108,8 @@ $fn:"cv_convert"(&[uint8] src) -> int64 {
     cv_c[1] <- 0;
     imp <- cv_xn[3];
     cv_ext_order();
-    cv_put("vbf 2.0\nflags library\nfeatures\nmodule version 0.0.0 profile release opt 1 ptr-width erased endian erased lang ");
+    cv_put("vbf 2.0\nflags library\nfeatures"); $if ((cv_stat[10] & 2) != 0) { cv_put(" atomic"); } $if ((cv_stat[10] & 1) != 0) { cv_put(" vector"); }
+    cv_put("\nmodule version 0.0.0 profile release opt 1 ptr-width erased endian erased lang ");
     cv_putn(cv_stat[9]); cv_put("\n\n");
     cv_put_imports();
     cv_to_order();
@@ -130,7 +131,7 @@ $fn:"cv_convert"(&[uint8] src) -> int64 {
     cv_stat[10] <- q;
     st <- vbf_text_parse(&cv_mod, cv_fb[0:q], &cv_diag);
     $if (st != 0) { cv_c[0] <- 0; cv_fail("module listing was rejected by the assembler"); cv_stat[7] <- vbf_diag_format(&cv_diag, cv_msg[0:250]); $ret 2; }
-    st <- vbf_write(&cv_mod, cv_out[0:1048576], &n, &cv_diag);
+    st <- vbf_write(&cv_mod, cv_out[0:16777216], &n, &cv_diag);
     $if (st != 0) { cv_fail("module writer failed"); $ret 2; }
     cv_stat[0] <- n;
     st <- vbf_verify(&cv_mod, &cv_cont, cv_out[0:n], 1, &cv_diag);

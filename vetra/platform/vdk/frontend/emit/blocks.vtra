@@ -37,6 +37,7 @@ $fn:"cv_nd"(uint64 kind, uint64 parent) -> uint64 {
 $fn:"cv_block_begin"(uint64 sym, uint64 nparams, uint64 base) {
     $var: uint64 k <- 0; $var: uint64 v <- 0; $var: uint64 var <- 0;
     $if (sym >= 4000) { cv_fail("function has too many blocks"); $ret; }
+    cv_bpf[sym] <- cv_c[3]; cv_bpn[sym] <- nparams; cv_bpg[sym] <- cv_fn[1] + 1;
     cv_c[7] <- 0;
     cv_putb(sym);
     cv_putc('(');
@@ -108,3 +109,24 @@ $fn:"cv_prescan"(uint64 from, uint64 to) -> uint64 {
     $ret base;
 }
 
+
+# first value id and count of the parameters of each block (a block begun later than an edge to it has none yet)
+$buf[uint64:4000] cv_bpf;
+$buf[uint64:4000] cv_bpn;
+$buf[uint64:4000] cv_bpg;
+# an edge whose argument is another parameter of the target block (a loop that exchanges variables) passes the value through an identity operation first: the
+# verifier takes every parameter of the target for the parameter itself when it checks that a parameter is not trivial
+$fn:"cv_edge_fix"(uint64 sym, uint64 nparams, uint64 base) {
+    $var: uint64 k <- 0; $var: uint64 var <- 0; $var: uint64 v <- 0; $var: uint64 ty <- 0; $var: uint64 id <- 0;
+    $if (sym >= 4000 || cv_bpn[sym] == 0 || cv_bpg[sym] != cv_fn[1] + 1) { $ret; }
+    $while (k < nparams) {
+        var <- cv_stk[base + 1 + k]; v <- cv_vcur[var]; ty <- cv_vt[var];
+        $if (v >= cv_bpf[sym] && v < cv_bpf[sym] + cv_bpn[sym] && v != cv_bpf[sym] + k && cv_lk[cv_ty_lt(ty)] == 0) {
+            id <- cv_newv(ty);
+            cv_put("  ("); cv_putv(v); cv_put(", #0) -> "); cv_putv(id); cv_put(" : add.i\n");
+            cv_vcur[var] <- id;
+        }
+        k += 1;
+    }
+    $ret;
+}

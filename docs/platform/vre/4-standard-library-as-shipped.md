@@ -115,7 +115,7 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 6 | `backend` | [`std-backend-workers`](../../std/backend/std-backend-workers-library.md) | `$std::backend::workers` | std | `.vlib` | lazy | net, thr, clock, rng | concurrency, time, backend |
 | 7 | `core` | [`std-algo`](../../std/core/std-algo-library.md) | `$std::algo` | alloc | `.vlib` | lazy | none | collections, numerics |
 | 8 | `core` | [`std-clib`](../../std/core/std-clib-library.md) | `$std::clib` | std | `.vlib` | lazy | ffi, fs, clock | strings-and-format, time, process |
-| 9 | `core` | [`std-collections-abc`](../../std/core/std-collections-abc-library.md) | `$std::collections::abc` | alloc | `.vlib` | eager | none | collections, sync |
+| 9 | `core` | [`std-collections`](../../std/core/std-collections-library.md) | `$std::collections::abc` | alloc | `.vlib` | eager | none | collections, sync |
 | 10 | `core` | [`std-collections`](../../std/core/std-collections-library.md) | `$std::collections` | alloc | `.vlib` | eager | none | collections-abc, stl-containers |
 | 11 | `core` | [`std-compress`](../../std/core/std-compress-library.md) | `$std::compress` | std | `.vlib` + native | native | fs | io, streams |
 | 12 | `core` | [`std-concepts-and-traits`](../../std/core/std-concepts-and-traits-library.md) | `$std::traits, $std::concepts` | core | `.vlib` | eager | none | generics-and-templates |
@@ -164,7 +164,7 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 55 | `db` | [`std-db`](../../std/db/std-db-library.md) | `$std::db` | std | `.vlib` | lazy | net, fs | time, net, ssl-tls |
 | 56 | `db` | [`std-db-nosql`](../../std/db/std-db-nosql-library.md) | `$std::nosql` | std | `.vlib` | lazy | net | db, net |
 | 57 | `db` | [`std-db-orm`](../../std/db/std-db-orm-library.md) | `$std::orm` | std | `.vlib` | lazy | net, fs | db |
-| 58 | `db` | [`std-db-sqlalchemy`](../../std/db/std-db-sqlalchemy-library.md) | `$std::sqlalchemy` | std | `.vlib` | lazy | net, fs | db |
+| 58 | `db` | [`std-db-sqlalchemy`](../../std/db/std-db-orm-library.md) | `$std::sqlalchemy` | std | `.vlib` | lazy | net, fs | db |
 | 59 | `devtools` | [`std-devtools-cli`](../../std/devtools/std-devtools-cli-library.md) | `$std::devtools::cli` | std | `.vlib` | lazy | tty, env, proc | io |
 | 60 | `devtools` | [`std-devtools-firmware`](../../std/devtools/std-devtools-firmware-library.md) | `$std::devtools::firmware` | std | `.vlib` | lazy | dev, fs | firmware, crypto-pq-protocols |
 | 61 | `devtools` | [`std-devtools-gui`](../../std/devtools/std-devtools-gui-library.md) | `$std::devtools::gui` | std | `.vlib` | lazy | gpu, tty | disp, graphics, backend-desktop |
@@ -190,12 +190,12 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 81 | `graphs` | [`std-graph-tree`](../../std/graphs/std-graph-tree-library.md) | `$std::graph` | alloc | `.vlib` | lazy | fs | trees-containers |
 | 82 | `graphs` | [`std-trees-containers`](../../std/graphs/std-trees-containers-library.md) | `$std::tree` | alloc | `.vlib` | lazy | none | collections |
 | 83 | `math` | [`std-advanced-math`](../../std/math/std-advanced-math-library.md) | `$std::advmath` | alloc | `.vlib` | lazy | none | math |
-| 84 | `math` | [`std-advmath-calculus-limits`](../../std/math/std-advmath-calculus-limits-library.md) | `$std::advmath::limits, diff, integrate` | alloc | `.vlib` | lazy | none | advanced-math |
-| 85 | `math` | [`std-advmath-combinatorics-prob`](../../std/math/std-advmath-combinatorics-prob-library.md) | `$std::advmath::combinatorics_prob` | alloc | `.vlib` | lazy | rng | advanced-math |
-| 86 | `math` | [`std-advmath-diffeq`](../../std/math/std-advmath-diffeq-library.md) | `$std::advmath::diff_eq` | alloc | `.vlib` | lazy | none | advanced-math |
-| 87 | `math` | [`std-advmath-geometry-fields`](../../std/math/std-advmath-geometry-fields-library.md) | `$std::advmath::geometry_measure, spatial, fields` | alloc | `.vlib` | lazy | none | advanced-math |
-| 88 | `math` | [`std-advmath-roots-optimize`](../../std/math/std-advmath-roots-optimize-library.md) | `$std::advmath::roots, optimize` | alloc | `.vlib` | lazy | none | advanced-math |
-| 89 | `math` | [`std-advmath-series-approx`](../../std/math/std-advmath-series-approx-library.md) | `$std::advmath::series_expansions, approx, special` | alloc | `.vlib` | lazy | none | advanced-math |
+| 84 | `math` | [`std-advmath-calculus-limits`](../../std/math/std-advanced-math-library.md) | `$std::advmath::limits, diff, integrate` | alloc | `.vlib` | lazy | none | advanced-math |
+| 85 | `math` | [`std-advmath-combinatorics-prob`](../../std/math/std-advanced-math-library.md) | `$std::advmath::combinatorics_prob` | alloc | `.vlib` | lazy | rng | advanced-math |
+| 86 | `math` | [`std-advmath-diffeq`](../../std/math/std-advanced-math-library.md) | `$std::advmath::diff_eq` | alloc | `.vlib` | lazy | none | advanced-math |
+| 87 | `math` | [`std-advmath-geometry-fields`](../../std/math/std-advanced-math-library.md) | `$std::advmath::geometry_measure, spatial, fields` | alloc | `.vlib` | lazy | none | advanced-math |
+| 88 | `math` | [`std-advmath-roots-optimize`](../../std/math/std-advanced-math-library.md) | `$std::advmath::roots, optimize` | alloc | `.vlib` | lazy | none | advanced-math |
+| 89 | `math` | [`std-advmath-series-approx`](../../std/math/std-advanced-math-library.md) | `$std::advmath::series_expansions, approx, special` | alloc | `.vlib` | lazy | none | advanced-math |
 | 90 | `math` | [`std-control`](../../std/math/std-control-library.md) | `$std::control` | alloc | `.vlib` | lazy | none | transforms, signals |
 | 91 | `math` | [`std-linalg-decompositions-solvers`](../../std/math/std-linalg-decompositions-solvers-library.md) | `$std::linalg::decompositions, systems` | alloc | `.vlib` + native | native | thr | matrix-tensor |
 | 92 | `math` | [`std-linalg-polynomials`](../../std/math/std-linalg-polynomials-library.md) | `$std::linalg::poly` | alloc | `.vlib` | lazy | none | matrix-tensor |
@@ -221,9 +221,9 @@ All rows below correspond one-to-one to the files returned by listing `docs/std`
 | 112 | `ml-dl` | [`std-ml-unsupervised-manifold`](../../std/ml-dl/std-ml-unsupervised-manifold-library.md) | `$std::ml::cluster, manifold` | alloc | `.vlib` | lazy | thr | ml |
 | 113 | `ml-dl` | [`std-model-format-and-serialization`](../../std/ml-dl/std-model-format-and-serialization-library.md) | `$std::model` | std | `.vlib` | lazy | fs | ml, serialization-and-marshal |
 | 114 | `ml-dl` | [`std-quantization-compression`](../../std/ml-dl/std-quantization-compression-library.md) | `$std::quant` | std | `.vlib` | lazy | gpu, fs | dl |
-| 115 | `net` | [`std-browser-scraping`](../../std/net/std-browser-scraping-library.md) | `$std::browser, $std::playwright, $std::selenium` | std | `.vlib` | lazy | net, proc, gpu | http-client, process |
-| 116 | `net` | [`std-http-client`](../../std/net/std-http-client-library.md) | `$std::http, $std::requests, $std::httpx` | std | `.vlib` | lazy | net | net, ssl-tls |
-| 117 | `net` | [`std-net-automation`](../../std/net/std-net-automation-library.md) | `$std::net::automation, $std::ssh` | std | `.vlib` | lazy | net | net, crypto |
+| 115 | `net` | [`std-browser-scraping`](../../std/net/std-net-library.md) | `$std::browser, $std::playwright, $std::selenium` | std | `.vlib` | lazy | net, proc, gpu | http-client, process |
+| 116 | `net` | [`std-http-client`](../../std/net/std-net-library.md) | `$std::http, $std::requests, $std::httpx` | std | `.vlib` | lazy | net | net, ssl-tls |
+| 117 | `net` | [`std-net-automation`](../../std/net/std-net-library.md) | `$std::net::automation, $std::ssh` | std | `.vlib` | lazy | net | net, crypto |
 | 118 | `net` | [`std-net`](../../std/net/std-net-library.md) | `$std::net` | std | `.vlib` + native | native | net, dev | io, ssl-tls |
 | 119 | `science` | [`std-science-electrical-powersystems`](../../std/science/std-science-electrical-powersystems-library.md) | `$std::science::circuits, powersystems` | alloc | `.vlib` | lazy | none | science |
 | 120 | `science` | [`std-science-electrodynamics`](../../std/science/std-science-electrodynamics-library.md) | `$std::science::electrodynamics` | alloc | `.vlib` | lazy | none | science |

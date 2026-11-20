@@ -46,6 +46,7 @@ $fn:"main"() -> int64 {
     ce_text_case("array literal converts", "$module: m;\n\n$fn:\"pick\"() -> int64 {\n    $var: Arr[int64:3] a <- [1, 2, 3];\n    $ret a[1];\n}\n\n$export: { $fn: { pick } }\n", "a[1]", "a[2]");
     ce_text_case("struct literal converts", "$module: m;\n\n$struct: pt {\n    int64 x;\n    int64 y;\n}\n\n$fn:\"sum\"() -> int64 {\n    $var: pt p <- pt { x: 1, y: 2 };\n    $ret p.x + p.y;\n}\n\n$export: { $fn: { sum } }\n", "p.x +", "p.y +");
     ce_text_case("enum converts", "$module: m;\n\n$enum: color { red, green, blue }\n\n$fn:\"pick\"() -> int64 {\n    $var: color c <- color::green;\n    $ret c as int64 + 1;\n}\n\n$export: { $fn: { pick } }\n", "+ 1", "+ 2");
+    ce_text_case("enum member change", "$module: m;\n\n$enum: color { red, green, blue }\n\n$fn:\"pick\"() -> int64 {\n    $var: color c <- color::green;\n    $ret c as int64 + 1;\n}\n\n$export: { $fn: { pick } }\n", "::green", "::blue ");
     ce_text_case("memory intrinsic converts", "$module: m;\n\n$fn:\"first\"(ptr p, int64 i) -> int64 {\n    $ret load_u8(p + i);\n}\n\n$export: { $fn: { first } }\n", "p + i", "p - i");
     ce_text_case("range for converts", "$module: m;\n\n$fn:\"total\"(int64 n) -> int64 {\n    $var: int64 s <- 0;\n    $for (i in 0..n) {\n        s += i;\n    }\n    $ret s;\n}\n\n$export: { $fn: { total } }\n", "s += i", "s -= i");
     # RRES: staged entries become rows with role seven names, encode, decode, check

@@ -1,0 +1,451 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ../emit;
+$import: ../intrinsics;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# simd.vtra : lowering of the simd, atomic and fence intrinsics (names and codes: ../intrinsics/simd.vtra; surface and mapping to VBF operations: docs/platform/vdk/18-simd-surface-and-math-kernel-vectorization.md,
+# VBF side: docs/platform/vbf/27-atomic-and-vector-operations.md). Arguments are evaluated left to right into cv_sa_v (value ids) and cv_sa_t (front types); a scalar integer immediate argument keeps its
+# value in cv_sa_i (id cv_sa_imm). Slots nest by cv_sa_top so a call may contain calls. cv_stat[10] bit 1 is set when an atomic operation is used (module feature atomic).
+$buf[uint64:512] cv_sa_v;
+$buf[uint64:512] cv_sa_t;
+$buf[uint64:512] cv_sa_i;
+$buf[uint64:2] cv_sa_top;
+
+# evaluate one argument expression into slot n
+$fn:"cv_simd_arg"(uint64 n, uint64 parent, uint64 want) {
+    cv_expr(1, want, parent);
+    $if (cv_c[11] != 0) { $ret; }
+    $if (cv_c[8] == 4) { cv_load_place(); }
+    $if (cv_c[8] == 1) { cv_sa_i[cv_sa_top[0] + n] <- cv_c[9]; cv_sa_v[cv_sa_top[0] + n] <- 0xFFFFFFFFFFFFFFFF; cv_sa_t[cv_sa_top[0] + n] <- cv_c[10]; $ret; }
+    $if (cv_c[8] != 0) { cv_fail("simd argument not in the converted subset"); $ret; }
+    cv_sa_v[cv_sa_top[0] + n] <- cv_c[9]; cv_sa_t[cv_sa_top[0] + n] <- cv_c[10];
+    $ret;
+}
+$fn:"cv_simd_isimm"(uint64 n) -> bool { $ret cv_sa_v[cv_sa_top[0] + n] == 0xFFFFFFFFFFFFFFFF; }
+
+# the value of slot n as a value of integer type ty (a constant, or an integer of another width converted)
+$fn:"cv_simd_int"(uint64 n, uint64 ty) -> uint64 {
+    $var: uint64 v <- cv_sa_v[cv_sa_top[0] + n]; $var: uint64 vb <- 0;
+    $if (cv_simd_isimm(n)) { $ret cv_const(ty, cv_sa_i[cv_sa_top[0] + n] as int64); }
+    $if (cv_lk[cv_ty_lt(cv_sa_t[cv_sa_top[0] + n])] != 0) { cv_fail("simd scalar operand is not an integer"); $ret 0; }
+    vb <- cv_ty_bits(cv_sa_t[cv_sa_top[0] + n]);
+    $if (vb > cv_ty_bits(ty)) { $ret cv_opt(ty, v, ty, "trunc"); }
+    $if (vb < cv_ty_bits(ty)) { $if (cv_ty_sg(cv_sa_t[cv_sa_top[0] + n]) == 1) { $ret cv_opt(ty, v, ty, "sext"); } $ret cv_opt(ty, v, ty, "zext"); }
+    $ret v;
+}
+
+# evaluate the comma separated arguments up to the closing parenthesis; the count of arguments
+$fn:"cv_simd_args"(uint64 parent) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (cv_is(")")) { cv_adv(); $ret 0; }
+    $while (n < 66) {
+        cv_simd_arg(n, parent, 0);
+        $if (cv_c[11] != 0) { $ret 0; }
+        n += 1;
+        $if (cv_is(",")) { cv_adv(); } $else { cv_expect(")"); $ret n; }
+    }
+    cv_fail("too many simd arguments"); $ret 0;
+}
+
+# the vector value of slot n; fails unless it is a vector (of the lane shape of type t when t is not zero: same listing type)
+$fn:"cv_simd_vec"(uint64 n, uint64 t) -> uint64 {
+    $if (cv_simd_isimm(n) || !cv_simd_is(cv_sa_t[cv_sa_top[0] + n]) || (t != 0 && cv_ty_lt(cv_sa_t[cv_sa_top[0] + n]) != cv_ty_lt(t))) { cv_fail("simd operand is not a vector of the expected type"); $ret 0; }
+    $ret cv_sa_v[cv_sa_top[0] + n];
+}
+# the constant lane index of slot n
+$fn:"cv_simd_lane"(uint64 n, uint64 lanes) -> uint64 {
+    $if (!cv_simd_isimm(n) || cv_sa_i[cv_sa_top[0] + n] >= lanes) { cv_fail("simd lane index is not a constant below the lane count"); $ret 0; }
+    $ret cv_sa_i[cv_sa_top[0] + n];
+}
+
+$fn:"cv_simd_op3"(uint64 a, uint64 b, uint64 c, uint64 ty, str op) -> uint64 {
+    $var: uint64 id <- cv_newv(ty);
+    cv_put("  ("); cv_putv(a); cv_put(", "); cv_putv(b); cv_put(", "); cv_putv(c); cv_put(") -> "); cv_putv(id); cv_put(" : "); cv_put(op); cv_putc('\n');
+    $ret id;
+}
+$fn:"cv_simd_insert"(uint64 v, uint64 x, uint64 lane, uint64 ty) -> uint64 {
+    $var: uint64 id <- cv_newv(ty);
+    cv_put("  ("); cv_putv(v); cv_put(", "); cv_putv(x); cv_put(", #"); cv_putn(lane); cv_put(") -> "); cv_putv(id); cv_put(" : vec.insert\n");
+    $ret id;
+}
+$fn:"cv_simd_red"(str by, uint64 v, uint64 ty) -> uint64 {
+    $var: uint64 id <- cv_newv(ty);
+    cv_put("  ("); cv_put(by); cv_put(", "); cv_putv(v); cv_put(") -> "); cv_putv(id); cv_put(" : vec.reduce\n");
+    $ret id;
+}
+# a scalar operation applied lane by lane (the VBF vector set has no integer division, remainder, rotate or clz): extract, operate, insert; b is 0 for a unary operation
+$fn:"cv_simd_expand"(uint64 a, uint64 b, uint64 t, str op) -> uint64 {
+    $var: uint64 et <- cv_simd_elem(t); $var: uint64 lanes <- 0; $var: uint64 i <- 0; $var: uint64 res <- a; $var: uint64 x <- 0; $var: uint64 y <- 0;
+    lanes <- cv_simd_lanes(t);
+    $while (i < lanes) {
+        x <- cv_op2i(a, i as int64, et, "vec.extract");
+        $if (b != 0) { y <- cv_op2i(b, i as int64, et, "vec.extract"); x <- cv_op2(x, y, et, op); } $else { x <- cv_op1(x, et, op); }
+        res <- cv_simd_insert(res, x, i, t);
+        i += 1;
+    }
+    $ret res;
+}
+
+# the simd, atomic or fence intrinsic call at the cursor (name token cv_c[0])
+$fn:"cv_intr_simd_run"(uint64 parent) -> bool {
+    $var: uint64 code <- cv_simd_kind(cv_c[0]); $var: uint64 tok <- cv_c[0]; $var: uint64 n <- 0; $var: uint64 t <- 0; $var: uint64 et <- 0; $var: uint64 mt <- 0; $var: uint64 id <- 0;
+    $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 z <- 0; $var: uint64 sg <- 0; $var: uint64 fl <- 0; $var: int64 w <- 0; $var: str op <- "vec.add"; $var: uint64 ord <- 4;
+    $if (code == 0) { $ret false; }
+    cv_nd(50, parent);
+    cv_adv(); cv_adv();
+    $if (code >= 90) { $ret cv_intr_atomic(code, parent); }
+    $if (code == 50 || code == 51 || code == 52 || code == 75 || code == 77 || code == 79 || code == 80) {
+        w <- cv_simd_text(cv_simd_suffix(tok, code), fl_tk_b[tok] as uint64);
+        $if (w < 0) { cv_fail("simd name has no vector type suffix"); $ret true; }
+        t <- w as uint64; et <- cv_simd_elem(t); fl <- 0; $if (cv_simd_isf(t)) { fl <- 1; }
+        $if (code == 51) {
+            cv_expect(")");
+            $if (fl == 1) { cv_fail("simd_zero of a float vector: use simd_splat"); $ret true; }
+            id <- cv_opt(t, cv_const(et, 0), t, "vec.splat"); cv_set(0, id, t); $ret true;
+        }
+        $if (code == 50) {
+            cv_simd_arg(0, parent, et);
+            $if (cv_c[11] != 0) { $ret true; }
+            $if (fl == 1) {
+                $if (cv_simd_isimm(0) || !cv_is_float(cv_sa_t[cv_sa_top[0]]) || cv_ty_bits(cv_sa_t[cv_sa_top[0]]) != cv_ty_bits(et)) { cv_fail("simd_splat of a float vector needs a float of the lane width"); $ret true; }
+                a <- cv_sa_v[cv_sa_top[0]];
+            } $else { a <- cv_simd_int(0, et); }
+            cv_expect(")");
+            $if (cv_c[11] != 0) { $ret true; }
+            id <- cv_opt(t, a, t, "vec.splat"); cv_set(0, id, t); $ret true;
+        }
+        $if (code == 52) {
+            cv_expr(1, 0, parent);
+            $if (cv_c[11] != 0) { $ret true; }
+            a <- cv_simd_addr(t);
+            $if (cv_c[11] != 0) { $ret true; }
+            cv_expect(")");
+            id <- cv_simd_load(a, t); cv_set(0, id, t); $ret true;
+        }
+        $if (code == 79 || code == 80) {
+            cv_simd_arg(0, parent, 0);
+            $if (cv_c[11] != 0) { $ret true; }
+            a <- cv_simd_vec(0, 0); cv_expect(")");
+            $if (cv_c[11] != 0) { $ret true; }
+            z <- cv_sa_t[cv_sa_top[0]]; mt <- cv_simd_elem(z);
+            $if (code == 80) { op <- "vec.bitcast"; }
+            $else {
+                $if (cv_simd_isf(z) && fl == 1) { op <- "vec.fcvt"; }
+                $else {
+                    $if (cv_simd_isf(z)) { $if (cv_ty_sg(et) == 1) { op <- "vec.fptosi"; } $else { op <- "vec.fptoui"; } }
+                    $else {
+                        $if (fl == 1) { $if (cv_ty_sg(mt) == 1) { op <- "vec.sitofp"; } $else { op <- "vec.uitofp"; } }
+                        $else {
+                            $if (cv_ty_bits(et) < cv_ty_bits(mt)) { op <- "vec.trunc"; }
+                            $else { $if (cv_ty_sg(mt) == 1) { op <- "vec.sext"; } $else { op <- "vec.zext"; } }
+                        }
+                    }
+                }
+            }
+            id <- cv_opt(t, a, t, op); cv_set(0, id, t); $ret true;
+        }
+        $if (code == 75) {
+            n <- cv_simd_args_after_base(parent, et, 3);
+            $if (cv_c[11] != 0) { $ret true; }
+            b <- cv_simd_vec(1, 0); z <- cv_simd_vec(2, 0); mt <- cv_simd_vec(3, t);
+            $if (cv_c[11] != 0) { $ret true; }
+            id <- cv_newv(t);
+            cv_put("  ("); cv_putt(cv_ty_lt(t)); cv_put(", "); cv_putv(cv_sa_v[cv_sa_top[0]]); cv_put(", "); cv_putv(b); cv_put(", "); cv_putv(z); cv_put(", "); cv_putv(mt);
+            cv_put(") -> "); cv_putv(id); cv_put(" : vec.gather\n");
+            cv_set(0, id, t); $ret true;
+        }
+        # 77 masked load: (pointer, mask, pass-through)
+        n <- cv_simd_args_after_base(parent, et, 2);
+        $if (cv_c[11] != 0) { $ret true; }
+        b <- cv_simd_vec(1, 0); z <- cv_simd_vec(2, t);
+        $if (cv_c[11] != 0) { $ret true; }
+        id <- cv_newv(t);
+        cv_put("  ("); cv_putt(cv_ty_lt(t)); cv_put(", "); cv_putv(cv_sa_v[cv_sa_top[0]]); cv_put(", "); cv_putv(b); cv_put(", "); cv_putv(z); cv_put(") -> "); cv_putv(id);
+        cv_put(" : vec.maskedload align "); cv_putn(cv_ty_bits(et) // 8); cv_putc('\n');
+        cv_set(0, id, t); $ret true;
+    }
+    $if (code == 53 || code == 76 || code == 78) {
+        cv_simd_arg(0, parent, 0);
+        $if (cv_c[11] != 0) { $ret true; }
+        a <- cv_simd_vec(0, 0); t <- cv_sa_t[cv_sa_top[0]]; et <- cv_simd_elem(t);
+        $if (cv_c[11] != 0) { $ret true; }
+        $if (!cv_is(",")) { cv_fail("wrong number of arguments"); $ret true; }
+        cv_adv();
+        cv_expr(1, 0, parent);
+        $if (cv_c[11] != 0) { $ret true; }
+        $if (code == 53) {
+            b <- cv_simd_addr(t);
+            $if (cv_c[11] != 0) { $ret true; }
+            cv_expect(")"); cv_simd_store(a, b, t); cv_set(2, 0, 0); $ret true;
+        }
+        b <- cv_simd_addr(et);
+        $if (cv_c[11] != 0) { $ret true; }
+        cv_sa_v[cv_sa_top[0] + 1] <- b; cv_sa_t[cv_sa_top[0] + 1] <- 0;
+        $if (!cv_is(",")) { cv_fail("wrong number of arguments"); $ret true; }
+        cv_adv();
+        cv_simd_arg(2, parent, 0);
+        $if (cv_c[11] != 0) { $ret true; }
+        $if (code == 76) {
+            $if (!cv_is(",")) { cv_fail("wrong number of arguments"); $ret true; }
+            cv_adv(); cv_simd_arg(3, parent, 0);
+            $if (cv_c[11] != 0) { $ret true; }
+        }
+        cv_expect(")");
+        z <- cv_simd_vec(2, t);
+        $if (cv_c[11] != 0) { $ret true; }
+        $if (code == 76) {
+            mt <- cv_simd_vec(3, t);
+            $if (cv_c[11] != 0) { $ret true; }
+            cv_put("  ("); cv_putv(a); cv_put(", "); cv_putv(b); cv_put(", "); cv_putv(z); cv_put(", "); cv_putv(mt); cv_put(") -> - : vec.scatter\n");
+        } $else {
+            cv_put("  ("); cv_putv(a); cv_put(", "); cv_putv(b); cv_put(", "); cv_putv(z); cv_put(") -> - : vec.maskedstore align "); cv_putn(cv_ty_bits(et) // 8); cv_putc('\n');
+        }
+        cv_set(2, 0, 0); $ret true;
+    }
+    n <- cv_simd_args(parent);
+    $if (cv_c[11] != 0) { $ret true; }
+    $if (n == 0) { cv_fail("wrong number of arguments"); $ret true; }
+    t <- cv_sa_t[cv_sa_top[0]];
+    $if (code == 30) {
+        $if (n != 3) { cv_fail("wrong number of arguments"); $ret true; }
+        z <- cv_sa_t[cv_sa_top[0] + 1]; a <- cv_simd_vec(1, 0); b <- cv_simd_vec(2, z); mt <- cv_simd_vec(0, 0);
+        $if (cv_c[11] != 0) { $ret true; }
+        $if (cv_simd_lanes(z) != cv_simd_lanes(t) || cv_ty_lt(t) != cv_ty_lt(cv_simd_mask(z))) { cv_fail("simd select needs a mask of the lane width"); $ret true; }
+        id <- cv_simd_op3(mt, a, b, z, "vec.select"); cv_set(0, id, z); $ret true;
+    }
+    $if (code == 54 || code == 55 || code == 57) {
+        $if ((code != 55 && n != 2) || (code == 55 && n != 3)) { cv_fail("wrong number of arguments"); $ret true; }
+        a <- cv_simd_vec(0, 0);
+        $if (cv_c[11] != 0) { $ret true; }
+        et <- cv_simd_elem(t); z <- cv_simd_lane(n - 1, cv_simd_lanes(t));
+        $if (cv_c[11] != 0) { $ret true; }
+        $if (code == 54) { id <- cv_op2i(a, z as int64, et, "vec.extract"); cv_set(0, id, et); $ret true; }
+        $if (code == 57) { id <- cv_op2i(a, z as int64, t, "vec.lane_splat"); cv_set(0, id, t); $ret true; }
+        $if (cv_simd_isf(t)) { $if (cv_simd_isimm(1) || !cv_is_float(cv_sa_t[cv_sa_top[0] + 1])) { cv_fail("simd_insert of a float lane needs a float"); $ret true; } b <- cv_sa_v[cv_sa_top[0] + 1]; }
+        $else { b <- cv_simd_int(1, et); }
+        id <- cv_simd_insert(a, b, z, t); cv_set(0, id, t); $ret true;
+    }
+    $if (code == 56) {
+        $if (n < 4) { cv_fail("wrong number of arguments"); $ret true; }
+        a <- cv_simd_vec(0, 0); b <- cv_simd_vec(1, t);
+        $if (cv_c[11] != 0) { $ret true; }
+        mt <- cv_simd_mk(cv_simd_elem(t), n - 2); id <- cv_newv(mt);
+        cv_put("  ("); cv_putv(a); cv_put(", "); cv_putv(b); cv_put(", "); cv_putt(cv_ty_lt(mt)); cv_put(", [");
+        z <- 2;
+        $while (z < n) {
+            $if (!cv_simd_isimm(z) || cv_sa_i[cv_sa_top[0] + z] >= 2 * cv_simd_lanes(t)) { cv_fail("simd shuffle index is not a constant lane"); $ret true; }
+            $if (z > 2) { cv_put(", "); }
+            cv_put("#"); cv_putn(cv_sa_i[cv_sa_top[0] + z]); z += 1;
+        }
+        cv_put("]) -> "); cv_putv(id); cv_put(" : vec.shuffle\n");
+        cv_set(0, id, mt); $ret true;
+    }
+    a <- cv_simd_vec(0, 0);
+    $if (cv_c[11] != 0) { $ret true; }
+    et <- cv_simd_elem(t); sg <- cv_ty_sg(et); fl <- 0; $if (cv_simd_isf(t)) { fl <- 1; }
+    $if (code >= 60 && code <= 67) {
+        $if (code == 67) {
+            $if (n != 2) { cv_fail("wrong number of arguments"); $ret true; }
+            b <- cv_simd_vec(1, t);
+            $if (cv_c[11] != 0) { $ret true; }
+            $if (fl == 1) { id <- cv_op2(a, b, et, "vec.fdot"); cv_set(0, id, et); $ret true; }
+            a <- cv_op2(a, b, t, "vec.mul"); op <- "add";
+        } $else {
+            $if (n != 1) { cv_fail("wrong number of arguments"); $ret true; }
+            $switch (code) {
+                $case 60: { $if (fl == 1) { op <- "fadd"; } $else { op <- "add"; } }
+                $case 61: { $if (fl == 1) { op <- "fmul"; } $else { op <- "mul"; } }
+                $case 62: { op <- "and"; } $case 63: { op <- "or"; } $case 64: { op <- "xor"; }
+                $case 65: { $if (fl == 1) { op <- "fmin"; } $else { $if (sg == 1) { op <- "smin"; } $else { op <- "umin"; } } }
+                else: { $if (fl == 1) { op <- "fmax"; } $else { $if (sg == 1) { op <- "smax"; } $else { op <- "umax"; } } }
+            }
+        }
+        id <- cv_simd_red(op, a, et); cv_set(0, id, et); $ret true;
+    }
+    $if (code >= 40 && code <= 45) {
+        $if (n != 1) { cv_fail("wrong number of arguments"); $ret true; }
+        $switch (code) {
+            $case 40: { id <- cv_op1(a, t, "vec.neg"); } $case 41: { id <- cv_op1(a, t, "vec.not"); } $case 42: { id <- cv_op1(a, t, "vec.abs"); }
+            $case 43: { id <- cv_op1(a, t, "vec.popcnt"); } $case 45: { id <- cv_op1(a, t, "vec.sqrt"); }
+            else: { id <- cv_simd_expand(a, 0, t, "clz"); }
+        }
+        cv_set(0, id, t); $ret true;
+    }
+    $if (code == 81 || code == 84) {
+        $if (n != 1) { cv_fail("wrong number of arguments"); $ret true; }
+        $if (code == 81) { id <- cv_op1(a, cv_ty_int(64, 1), "vec.movemask"); cv_set(0, id, cv_ty_int(64, 1)); $ret true; }
+        id <- cv_op1(a, t, "vec.reverse"); cv_set(0, id, t); $ret true;
+    }
+    $if (code == 70 || code == 71 || code == 72) {
+        $if (n != 3) { cv_fail("wrong number of arguments"); $ret true; }
+        b <- cv_simd_vec(1, t); z <- cv_simd_vec(2, t);
+        $if (cv_c[11] != 0) { $ret true; }
+        $if (code == 70) { op <- "vec.fma"; } $else { $if (code == 71) { op <- "vec.addc_sum"; } $else { op <- "vec.addc_carry"; } }
+        id <- cv_simd_op3(a, b, z, t, op); cv_set(0, id, t); $ret true;
+    }
+    $if (n != 2) { cv_fail("wrong number of arguments"); $ret true; }
+    b <- cv_simd_vec(1, t);
+    $if (cv_c[11] != 0) { $ret true; }
+    $if (code == 73 || code == 74) {
+        $if (fl == 1 || cv_ty_bits(et) > 32) { cv_fail("simd widening multiply needs integer lanes of at most 32 bits"); $ret true; }
+        mt <- cv_simd_mk(cv_ty_int(cv_ty_bits(et) * 2, sg), cv_simd_lanes(t) // 2);
+        $if (code == 73) { $if (sg == 1) { op <- "vec.smul_wide_lo"; } $else { op <- "vec.umul_wide_lo"; } }
+        $else { $if (sg == 1) { op <- "vec.smul_wide_hi"; } $else { op <- "vec.umul_wide_hi"; } }
+        id <- cv_op2(a, b, mt, op); cv_set(0, id, mt); $ret true;
+    }
+    $if (code == 82 || code == 83) {
+        $if (code == 82) { op <- "vec.zip_lo"; } $else { op <- "vec.zip_hi"; }
+        id <- cv_op2(a, b, t, op); cv_set(0, id, t); $ret true;
+    }
+    $if (code >= 20 && code <= 25) {
+        $switch (code) {
+            $case 20: { $if (fl == 1) { op <- "vec.feq"; } $else { op <- "vec.eq"; } }
+            $case 21: { $if (fl == 1) { op <- "vec.fne"; } $else { op <- "vec.ne"; } }
+            $case 22: { $if (fl == 1) { op <- "vec.flt"; } $else { $if (sg == 1) { op <- "vec.slt"; } $else { op <- "vec.ult"; } } }
+            $case 23: { $if (fl == 1) { op <- "vec.fle"; } $else { $if (sg == 1) { op <- "vec.sle"; } $else { op <- "vec.ule"; } } }
+            $case 24: { $if (fl == 1) { op <- "vec.fgt"; } $else { $if (sg == 1) { op <- "vec.sgt"; } $else { op <- "vec.ugt"; } } }
+            else: { $if (fl == 1) { op <- "vec.fge"; } $else { $if (sg == 1) { op <- "vec.sge"; } $else { op <- "vec.uge"; } } }
+        }
+        mt <- cv_simd_mask(t); id <- cv_op2(a, b, mt, op); cv_set(0, id, mt); $ret true;
+    }
+    $if (code == 10 || code == 11 || code == 16) {
+        $if (fl == 1) {
+            $if (code != 10) { cv_fail("simd remainder and rotate need integer lanes"); $ret true; }
+            id <- cv_op2(a, b, t, "vec.div"); cv_set(0, id, t); $ret true;
+        }
+        $if (code == 10) { $if (sg == 1) { op <- "sdiv"; } $else { op <- "udiv"; } }
+        $if (code == 11) { $if (sg == 1) { op <- "srem"; } $else { op <- "urem"; } }
+        $if (code == 16) { op <- "rotl"; }
+        id <- cv_simd_expand(a, b, t, op); cv_set(0, id, t); $ret true;
+    }
+    $switch (code) {
+        $case 1: { op <- "vec.add"; } $case 2: { op <- "vec.sub"; } $case 3: { op <- "vec.mul"; } $case 4: { op <- "vec.and"; } $case 5: { op <- "vec.or"; } $case 6: { op <- "vec.xor"; }
+        $case 7: { $if (sg == 1) { op <- "vec.sadd_sat"; } $else { op <- "vec.uadd_sat"; } }
+        $case 8: { $if (sg == 1) { op <- "vec.ssub_sat"; } $else { op <- "vec.usub_sat"; } }
+        $case 9: { $if (sg == 1) { op <- "vec.smulhi"; } $else { op <- "vec.umulhi"; } }
+        $case 12: { $if (fl == 1) { op <- "vec.fmin"; } $else { $if (sg == 1) { op <- "vec.smin"; } $else { op <- "vec.umin"; } } }
+        $case 13: { $if (fl == 1) { op <- "vec.fmax"; } $else { $if (sg == 1) { op <- "vec.smax"; } $else { op <- "vec.umax"; } } }
+        $case 14: { op <- "vec.shl"; }
+        else: { $if (sg == 1) { op <- "vec.ashr"; } $else { op <- "vec.lshr"; } }
+    }
+    id <- cv_op2(a, b, t, op); cv_set(0, id, t);
+    $ret true;
+}
+
+# evaluate the first argument as a pointer to the lane type of t (slot 0) and then count more comma separated arguments into slots 1 to count
+$fn:"cv_simd_args_after_base"(uint64 parent, uint64 et, uint64 count) -> uint64 {
+    $var: uint64 k <- 1;
+    cv_expr(1, 0, parent);
+    $if (cv_c[11] != 0) { $ret 0; }
+    cv_sa_v[cv_sa_top[0]] <- cv_simd_addr(et); cv_sa_t[cv_sa_top[0]] <- 0;
+    $if (cv_c[11] != 0) { $ret 0; }
+    $while (k <= count) {
+        $if (!cv_is(",")) { cv_fail("wrong number of arguments"); $ret 0; }
+        cv_adv(); cv_simd_arg(k, parent, 0);
+        $if (cv_c[11] != 0) { $ret 0; }
+        k += 1;
+    }
+    cv_expect(")");
+    $ret count;
+}
+
+# an atomic operation or fence (code 90 to 107): the cursor is after the open parenthesis
+$fn:"cv_intr_atomic"(uint64 code, uint64 parent) -> bool {
+    $var: uint64 tok <- cv_c[0] - 2; $var: uint64 n <- 0; $var: uint64 pt <- 0; $var: uint64 id <- 0; $var: uint64 ord <- 4; $var: uint64 v <- 0; $var: uint64 e <- 0;
+    $var: str on <- "seqcst"; $var: str op <- "atomic.load";
+    cv_stat[10] <- cv_stat[10] | 2;
+    e <- cv_simd_order_end(tok); ord <- cv_tmpp[9];
+    $switch (ord) { $case 0: { on <- "relaxed"; } $case 1: { on <- "acquire"; } $case 2: { on <- "release"; } $case 3: { on <- "acqrel"; } else: { on <- "seqcst"; } }
+    $if (code >= 104) {
+        cv_expect(")");
+        $if (code == 104) {
+            $if (ord == 0) { cv_fail("a fence cannot be relaxed"); $ret true; }
+            cv_put("  ("); cv_put(on); cv_put(") -> - : fence\n");
+        }
+        $if (code == 105) { cv_put("  () -> - : fence.load\n"); }
+        $if (code == 106) { cv_put("  () -> - : fence.store\n"); }
+        $if (code == 107) { cv_put("  () -> - : fence.full\n"); }
+        cv_set(2, 0, 0); $ret true;
+    }
+    n <- cv_simd_args(parent);
+    $if (cv_c[11] != 0) { $ret true; }
+    $if (n == 0 || cv_simd_isimm(0) || cv_lk[cv_ty_lt(cv_sa_t[cv_sa_top[0]])] != 3) { cv_fail("atomic operation needs a pointer first"); $ret true; }
+    pt <- cv_fr_elem(cv_sa_t[cv_sa_top[0]]);
+    $if (cv_lk[cv_ty_lt(pt)] != 0) { cv_fail("atomic operation on a pointee that is not an integer"); $ret true; }
+    $if (code == 90) {
+        $if (n != 1 || ord == 2 || ord == 3) { cv_fail("atomic load: one argument and a load order"); $ret true; }
+        id <- cv_newv(pt);
+        cv_put("  ("); cv_putt(cv_ty_lt(pt)); cv_put(", "); cv_putv(cv_sa_v[cv_sa_top[0]]); cv_put(", "); cv_put(on); cv_put(") -> "); cv_putv(id); cv_put(" : atomic.load\n");
+        cv_set(0, id, pt); $ret true;
+    }
+    $if (code == 93) {
+        $if (n != 3) { cv_fail("atomic cmpxchg takes a pointer, the expected and the desired value"); $ret true; }
+        v <- cv_simd_int(1, pt); e <- cv_simd_int(2, pt); id <- cv_newv(pt);
+        cv_put("  ("); cv_putv(cv_sa_v[cv_sa_top[0]]); cv_put(", "); cv_putv(v); cv_put(", "); cv_putv(e); cv_put(", "); cv_put(on); cv_put(", ");
+        $if (ord == 2 || ord == 3) { cv_put("relaxed"); } $else { $if (ord == 4) { cv_put("seqcst"); } $else { cv_put(on); } }
+        cv_put(") -> "); cv_putv(id); cv_put(" : atomic.cmpxchg\n");
+        cv_set(0, id, pt); $ret true;
+    }
+    $if (n != 2) { cv_fail("atomic operation takes a pointer and a value"); $ret true; }
+    v <- cv_simd_int(1, pt);
+    $if (code == 91) {
+        $if (ord == 1 || ord == 3) { cv_fail("atomic store: a store order"); $ret true; }
+        cv_put("  ("); cv_putv(cv_sa_v[cv_sa_top[0]]); cv_put(", "); cv_putv(v); cv_put(", "); cv_put(on); cv_put(") -> - : atomic.store\n");
+        cv_set(2, 0, 0); $ret true;
+    }
+    $switch (code) {
+        $case 92: { op <- "atomic.xchg"; } $case 94: { op <- "atomic.rmw.add"; } $case 95: { op <- "atomic.rmw.sub"; } $case 96: { op <- "atomic.rmw.and"; }
+        $case 97: { op <- "atomic.rmw.or"; } $case 98: { op <- "atomic.rmw.xor"; } $case 99: { op <- "atomic.rmw.nand"; } $case 100: { op <- "atomic.rmw.smin"; }
+        $case 101: { op <- "atomic.rmw.smax"; } $case 102: { op <- "atomic.rmw.umin"; } else: { op <- "atomic.rmw.umax"; }
+    }
+    id <- cv_newv(pt);
+    cv_put("  ("); cv_putv(cv_sa_v[cv_sa_top[0]]); cv_put(", "); cv_putv(v); cv_put(", "); cv_put(on); cv_put(") -> "); cv_putv(id); cv_put(" : "); cv_put(op); cv_putc('\n');
+    cv_set(0, id, pt);
+    $ret true;
+}
+
+# nested calls keep their own argument slots: the slot base moves up by the slot stride for the duration of one call
+$fn:"cv_intr_simd"(uint64 parent) -> bool {
+    $var: bool r <- false;
+    $if (cv_simd_kind(cv_c[0]) == 0) { $ret false; }
+    $if (cv_sa_top[0] >= 408) { cv_fail("simd calls nested too deeply"); $ret true; }
+    cv_sa_top[0] <- cv_sa_top[0] + 68;
+    r <- cv_intr_simd_run(parent);
+    cv_sa_top[0] <- cv_sa_top[0] - 68;
+    $ret r;
+}
+
+# a vector load and store with the alignment of one lane (unaligned safe; the lowering may use an aligned form)
+$fn:"cv_simd_load"(uint64 a, uint64 t) -> uint64 {
+    $var: uint64 id <- cv_newv(t);
+    cv_put("  ("); cv_putt(cv_ty_lt(t)); cv_put(", "); cv_putv(a); cv_put(") -> "); cv_putv(id); cv_put(" : load align "); cv_putn(cv_ty_bits(cv_simd_elem(t)) // 8); cv_putc('\n');
+    $ret id;
+}
+$fn:"cv_simd_store"(uint64 v, uint64 a, uint64 t) {
+    cv_put("  ("); cv_putv(v); cv_put(", "); cv_putv(a); cv_put(") -> - : store align "); cv_putn(cv_ty_bits(cv_simd_elem(t)) // 8); cv_putc('\n');
+    $ret;
+}
+
+# the current result as a pointer to type tt: as cv_intr_addr, but the pointer cast names the pointee (ptrcast t v gives ptr to t) so that gather, scatter and masked memory
+# operations see a base pointer to the lane type
+$fn:"cv_simd_addr"(uint64 tt) -> uint64 {
+    $var: uint64 pt <- cv_fr_ptrto(tt); $var: uint64 v <- 0; $var: uint64 t <- 0; $var: uint64 i64t <- cv_ty_int(64, 0);
+    $if (cv_c[8] == 3) { cv_set(0, cv_c[9], cv_c[10] - (1 <&s 62)); }
+    $if (cv_c[8] == 4) { cv_decay_or_load(); }
+    $if (cv_c[8] == 1) { v <- cv_mat(); cv_set(0, v, cv_c[10]); }
+    $if (cv_c[8] != 0) { cv_fail("simd memory address not in the converted subset"); $ret 0; }
+    v <- cv_c[9]; t <- cv_c[10];
+    $if (cv_lk[cv_ty_lt(t)] == 3) { $ret cv_opt(tt, v, pt, "ptrcast"); }
+    $if (cv_lk[cv_ty_lt(t)] != 0) { cv_fail("simd memory address not in the converted subset"); $ret 0; }
+    $if (cv_ty_bits(t) != 64) { $if (cv_ty_sg(t) == 1) { v <- cv_opt(i64t, v, i64t, "sext"); } $else { v <- cv_opt(i64t, v, i64t, "zext"); } }
+    $ret cv_opt(pt, v, pt, "inttoptr");
+}

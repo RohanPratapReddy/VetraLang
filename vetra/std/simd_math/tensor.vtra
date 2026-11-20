@@ -1,0 +1,18 @@
+$lang: 1;
+# tensor.vtra : scalar reference of order three int64 tensors t[d0][d1][d2] (row major).
+#   smt_contract_ref(t, v, out, d0, d1, d2): out[i][j] = sum over k of t[i][j][k] * v[k]     smt_hadamard_ref(a, b, out, n): out[i] = a[i] * b[i]
+$fn:"smt_contract_ref"(&[int64] t, &[int64] v, &[int64] out, int64 d0, int64 d1, int64 d2) {
+    $var: int64 i <- 0; $var: int64 k <- 0; $var: int64 s <- 0; $var: int64 rows <- d0 * d1;
+    $while (i < rows) {
+        s <- 0; k <- 0;
+        $while (k < d2) { s <- s + t[i * d2 + k] * v[k]; k <- k + 1; }
+        out[i] <- s;
+        i <- i + 1;
+    }
+    $ret;
+}
+$fn:"smt_hadamard_ref"(&[int64] a, &[int64] b, &[int64] out, int64 n) {
+    $var: int64 i <- 0;
+    $while (i < n) { out[i] <- a[i] * b[i]; i <- i + 1; }
+    $ret;
+}

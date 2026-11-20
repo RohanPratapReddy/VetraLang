@@ -1,0 +1,37 @@
+$lang: 1;
+# field_simd.vtra : GF(2^n) multiplication over four lanes by shift, conditional xor and reduction (the carryless multiply as a masked xor ladder), and the carryless product of 32 bit values.
+$fn:"smf_gf2n_mul_simd"(&[uint64] a, &[uint64] b, &[uint64] out, int64 count, uint64 n, uint64 poly) {
+    $var: int64 i <- 0; $var: uint64 k <- 0;
+    $var: uint64x4 zero <- simd_zero_uint64x4(); $var: uint64x4 one <- simd_splat_uint64x4(1); $var: uint64x4 pv <- simd_splat_uint64x4(poly); $var: uint64x4 nv <- simd_splat_uint64x4(n);
+    $while (i + 4 <= count) {
+        $var: uint64x4 x <- simd_load_uint64x4(&a[i]); $var: uint64x4 y <- simd_load_uint64x4(&b[i]); $var: uint64x4 acc <- zero; k <- 0;
+        $while (k < n) {
+            acc <- simd_xor(acc, simd_and(x, simd_sub(zero, simd_and(y, one))));
+            x <- simd_shl(x, one);
+            x <- simd_xor(x, simd_and(pv, simd_sub(zero, simd_and(simd_shr(x, nv), one))));
+            y <- simd_shr(y, one);
+            k <- k + 1;
+        }
+        simd_store(acc, &out[i]);
+        i <- i + 4;
+    }
+    $while (i < count) { out[i] <- smf_gf2n_one_ref(a[i], b[i], n, poly); i <- i + 1; }
+    $ret;
+}
+$fn:"smf_clmul_batch_simd"(&[uint64] a, &[uint64] b, &[uint64] out, int64 count) {
+    $var: int64 i <- 0; $var: uint64 k <- 0;
+    $var: uint64x4 zero <- simd_zero_uint64x4(); $var: uint64x4 one <- simd_splat_uint64x4(1);
+    $while (i + 4 <= count) {
+        $var: uint64x4 x <- simd_load_uint64x4(&a[i]); $var: uint64x4 y <- simd_load_uint64x4(&b[i]); $var: uint64x4 acc <- zero; k <- 0;
+        $while (k < 32) {
+            acc <- simd_xor(acc, simd_and(x, simd_sub(zero, simd_and(y, one))));
+            x <- simd_shl(x, one);
+            y <- simd_shr(y, one);
+            k <- k + 1;
+        }
+        simd_store(acc, &out[i]);
+        i <- i + 4;
+    }
+    $while (i < count) { out[i] <- smf_clmul_ref(a[i], b[i]); i <- i + 1; }
+    $ret;
+}

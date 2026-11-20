@@ -32,7 +32,7 @@ $fn:"cv_fr_float"(uint64 bits) -> uint64 { $ret cv_lt_intern(6, bits, 0, 0); }
 # scalar front types: integer, float or pointer (a value of one SSA register)
 $fn:"cv_fr_scalar"(uint64 f) -> bool {
     $var: uint64 k <- cv_lk[f & 0xFFFFFFFF];
-    $ret k == 0 || k == 3 || k == 6;
+    $ret k == 0 || k == 3 || k == 6 || k == 7;
 }
 # a type kept in a memory slot (aggregate)
 $fn:"cv_fr_aggr"(uint64 f) -> bool {
@@ -130,6 +130,8 @@ $fn:"cv_enum_scan"() {
 $fn:"cv_ty_front"(uint64 i) -> int64 {
     $var: uint64 e <- cv_ty_parse(i); $var: uint64 k <- cv_tp[0]; $var: uint64 cnt <- cv_tp[3]; $var: int64 el <- 0; $var: int64 s <- 0; $var: uint64 f <- 0; $var: uint64 p <- 0; $var: uint64 n <- 0;
     $if (e == 0) { $ret 0 - 1; }
+    $if (cv_simd_word(i) >= 0) { cv_tq[0] <- e; $ret cv_simd_word(i); }
+    $if (cv_stat[12] == 1 && cv_teq_at(i, "ptr")) { cv_tq[0] <- e; $ret cv_ty_int(64, 1) as int64; }
     $if (k == 1) { cv_tq[0] <- e; $ret cv_type_word(i); }
     $if (k == 2) {
         $if (cv_teq_at(i, "float32")) { f <- cv_fr_float(32); }
@@ -206,7 +208,7 @@ $fn:"cv_struct_scan_a"() {
 $fn:"cv_ty_ncomp"(uint64 t) -> uint64 {
     $var: uint64 k <- cv_lk[t];
     $if (k == 2) { $ret cv_ln[t] + 1; }
-    $if (k == 3 || k == 4) { $ret 1; }
+    $if (k == 3 || k == 4 || k == 7) { $ret 1; }
     $if (k == 5) { $ret cv_ln[t]; }
     $ret 0;
 }

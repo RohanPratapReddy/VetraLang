@@ -67,7 +67,7 @@ $fn:"cv_decl_fn"() -> bool {
     cv_adv(); cv_expect(":");
     $if (cv_tk() != FL_T_STRING) { cv_fail("expected the function name string"); $ret false; }
     fi <- cv_fn[0];
-    $if (fi >= 1000) { cv_fail("function table full"); $ret false; }
+    $if (fi >= 4096) { cv_fail("function table full"); $ret false; }
     cv_fa[fi] <- cv_c[0]; cv_adv(); cv_expect("(");
     $while (!cv_is(")") && cv_tk() != FL_T_EOF) {
         np <- cv_decl_param(fi, np); $if (np == 99) { $ret false; }
@@ -98,8 +98,25 @@ $fn:"cv_decl_fn"() -> bool {
 }
 
 # declaration scan of the whole unit. Tolerant mode (cv_c[12] = 1, used for imported units): an item outside the subset is skipped, not a failure
+# the compiler's own language (level zero): a line "# LEVEL L0" in the unit text, or $lang: 0; cv_stat[12] is 1 then
+$fn:"cv_level_zero_scan"() {
+    $var: uint64 i <- 0; $var: uint64 n <- fl_tk_b[fl_stat[0] - 1] as uint64; $var: str mark <- "# LEVEL L0";
+    $var: uint64 k <- 0; $var: bool eq <- true;
+    cv_stat[12] <- 0;
+    $while (i + mark.len <= n && cv_stat[12] == 0) {
+        $if (cv_src[i] == '#' && (i == 0 || cv_src[i - 1] == 10)) {
+            eq <- true; k <- 0;
+            $while (k < mark.len) { $if (cv_src[i + k] != mark[k]) { eq <- false; } k += 1; }
+            $if (eq) { cv_stat[12] <- 1; }
+        }
+        i += 1;
+    }
+    $ret;
+}
+
 $fn:"cv_declare"() {
     $var: uint64 start <- 0;
+    cv_level_zero_scan();
     cv_c[0] <- 0;
     $if (cv_c[12] == 0) { cv_struct_scan(); }
     $while (cv_tk() != FL_T_EOF) {
@@ -112,7 +129,7 @@ $fn:"cv_declare"() {
             }
         } $else {
             $if (cv_tk() == FL_T_DOLLAR && (cv_is("$lang") || cv_is("$import") || cv_is("$module") || cv_is("$export"))) {
-                $if (cv_is("$lang") && cv_tkn(2) == FL_T_INT) { cv_stat[9] <- cv_src[fl_tk_a[cv_c[0] + 2]] as uint64 - '0'; }
+                $if (cv_is("$lang") && cv_tkn(2) == FL_T_INT) { cv_stat[9] <- cv_src[fl_tk_a[cv_c[0] + 2]] as uint64 - '0'; $if (cv_stat[9] == 0) { cv_stat[12] <- 1; } }
                 $while (!cv_is(";") && cv_tk() != FL_T_EOF) { cv_adv(); }
                 cv_adv();
             } $else {

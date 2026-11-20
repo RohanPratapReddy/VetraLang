@@ -1,0 +1,53 @@
+$lang: 1;
+# numtheory_simd.vtra : four lane Euclid (gcd and extended gcd inverse) with a done mask, and square and multiply power with a scalar exponent. Lanes that finished keep their value; divisors are replaced by one in finished lanes so the lane division never traps.
+$fn:"smn_gcd_lanes"(int64x4 a, int64x4 b) -> int64x4 {
+    $var: int64x4 zero <- simd_zero_int64x4(); $var: int64x4 one <- simd_splat_int64x4(1);
+    $var: int64x4 x <- a; $var: int64x4 y <- b; $var: int64x4 nz <- simd_ne(y, zero);
+    $while (simd_reduce_or(simd_select(nz, one, zero)) != 0) {
+        $var: int64x4 r <- simd_rem(x, simd_select(nz, y, one));
+        x <- simd_select(nz, y, x);
+        y <- simd_select(nz, r, y);
+        nz <- simd_ne(y, zero);
+    }
+    $ret x;
+}
+$fn:"smn_gcd_simd"(&[int64] a, &[int64] b, &[int64] out, int64 n) {
+    $var: int64 i <- 0;
+    $while (i + 4 <= n) { simd_store(smn_gcd_lanes(simd_load_int64x4(&a[i]), simd_load_int64x4(&b[i])), &out[i]); i <- i + 4; }
+    $while (i < n) { out[i] <- smn_gcd_one(a[i], b[i]); i <- i + 1; }
+    $ret;
+}
+$fn:"smn_inv_simd"(&[int64] a, int64 m, &[int64] out, int64 n) {
+    $var: int64 i <- 0; $var: int64x4 mv <- simd_splat_int64x4(m); $var: int64x4 zero <- simd_zero_int64x4(); $var: int64x4 one <- simd_splat_int64x4(1);
+    $while (i + 4 <= n) {
+        $var: int64x4 r0 <- mv; $var: int64x4 r1 <- simd_rem(simd_load_int64x4(&a[i]), mv); $var: int64x4 t0 <- zero; $var: int64x4 t1 <- one; $var: int64x4 nz <- simd_ne(r1, zero);
+        $while (simd_reduce_or(simd_select(nz, one, zero)) != 0) {
+            $var: int64x4 q <- simd_div(r0, simd_select(nz, r1, one));
+            $var: int64x4 nr <- simd_select(nz, simd_sub(r0, simd_mul(q, r1)), r1);
+            $var: int64x4 nt <- simd_select(nz, simd_sub(t0, simd_mul(q, t1)), t1);
+            r0 <- simd_select(nz, r1, r0); t0 <- simd_select(nz, t1, t0);
+            r1 <- nr; t1 <- nt;
+            nz <- simd_ne(r1, zero);
+        }
+        t0 <- simd_select(simd_lt(t0, zero), simd_add(t0, mv), t0);
+        simd_store(simd_select(simd_eq(r0, one), t0, zero), &out[i]);
+        i <- i + 4;
+    }
+    $while (i < n) { out[i] <- smn_inv_one(a[i], m); i <- i + 1; }
+    $ret;
+}
+$fn:"smn_powmod_simd"(&[int64] a, int64 e, int64 m, &[int64] out, int64 n) {
+    $var: int64 i <- 0; $var: int64 k <- 0; $var: int64x4 mv <- simd_splat_int64x4(m); $var: int64x4 one <- simd_splat_int64x4(1);
+
+    $while (i + 4 <= n) {
+        $var: int64x4 r <- simd_rem(one, mv); $var: int64x4 b <- simd_rem(simd_load_int64x4(&a[i]), mv); k <- e;
+        $while (k > 0) {
+            $if ((k & 1) == 1) { r <- simd_rem(simd_mul(r, b), mv); }
+            b <- simd_rem(simd_mul(b, b), mv); k <- k >&s 1;
+        }
+        simd_store(r, &out[i]);
+        i <- i + 4;
+    }
+    $while (i < n) { out[i] <- smn_powmod_one(a[i], e, m); i <- i + 1; }
+    $ret;
+}

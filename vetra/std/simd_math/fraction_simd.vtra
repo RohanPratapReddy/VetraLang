@@ -1,0 +1,37 @@
+$lang: 1;
+# fraction_simd.vtra : four lane fraction normalize, add and multiply; the gcd is the batched Euclid of numtheory_simd.vtra on signed lanes.
+$fn:"smq_norm_lanes"(int64x4 n, int64x4 d, &[int64] on, &[int64] od, int64 at) {
+    $var: int64x4 zero <- simd_zero_int64x4(); $var: int64x4 one <- simd_splat_int64x4(1);
+    $var: int64x4 g <- simd_abs(smn_gcd_lanes(simd_abs(n), simd_abs(d)));
+
+    g <- simd_select(simd_eq(g, zero), one, g);
+    $var: int64x4 x <- simd_div(n, g); $var: int64x4 y <- simd_div(d, g); $var: int64x4 neg <- simd_lt(y, zero);
+    simd_store(simd_select(neg, simd_neg(x), x), &on[at]);
+    simd_store(simd_select(neg, simd_neg(y), y), &od[at]);
+    $ret;
+}
+$fn:"smq_normalize_simd"(&[int64] num, &[int64] den, int64 n) {
+    $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0;
+    $while (i + 4 <= n) { smq_norm_lanes(simd_load_int64x4(&num[i]), simd_load_int64x4(&den[i]), num, den, i); i <- i + 4; }
+    $while (i < n) { smq_norm_one(num[i], den[i], &x, &y); num[i] <- x; den[i] <- y; i <- i + 1; }
+    $ret;
+}
+$fn:"smq_add_simd"(&[int64] an, &[int64] ad, &[int64] bn, &[int64] bd, &[int64] on, &[int64] od, int64 n) {
+    $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0;
+    $while (i + 4 <= n) {
+        $var: int64x4 p <- simd_load_int64x4(&ad[i]); $var: int64x4 q <- simd_load_int64x4(&bd[i]);
+        smq_norm_lanes(simd_add(simd_mul(simd_load_int64x4(&an[i]), q), simd_mul(simd_load_int64x4(&bn[i]), p)), simd_mul(p, q), on, od, i);
+        i <- i + 4;
+    }
+    $while (i < n) { smq_norm_one(an[i] * bd[i] + bn[i] * ad[i], ad[i] * bd[i], &x, &y); on[i] <- x; od[i] <- y; i <- i + 1; }
+    $ret;
+}
+$fn:"smq_mul_simd"(&[int64] an, &[int64] ad, &[int64] bn, &[int64] bd, &[int64] on, &[int64] od, int64 n) {
+    $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0;
+    $while (i + 4 <= n) {
+        smq_norm_lanes(simd_mul(simd_load_int64x4(&an[i]), simd_load_int64x4(&bn[i])), simd_mul(simd_load_int64x4(&ad[i]), simd_load_int64x4(&bd[i])), on, od, i);
+        i <- i + 4;
+    }
+    $while (i < n) { smq_norm_one(an[i] * bn[i], ad[i] * bd[i], &x, &y); on[i] <- x; od[i] <- y; i <- i + 1; }
+    $ret;
+}

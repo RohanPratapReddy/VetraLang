@@ -67,7 +67,7 @@ $fn:"cv_gen_fn"(uint64 fi) {
             $while (dd > 0) { cv_body[q] <- ('0' + (num // dd) % 10) as uint8; q += 1; dd //= 10; }
             i += 3;
         } $else { cv_body[q] <- cv_fb[i]; q += 1; i += 1; }
-        $if (q > 1040000) { cv_fail("module listing too large"); $ret; }
+        $if (q > 16700000) { cv_fail("module listing too large"); $ret; }
     }
     cv_body[q] <- '}'; cv_body[q + 1] <- '\n'; q += 2;
     cv_c[2] <- q;
@@ -81,6 +81,8 @@ $fn:"cv_put_type_lines"() {
         cv_put("type "); cv_putt(i); cv_put(" = ");
         $if (cv_lk[i] == 0) { cv_putc('i'); cv_putn(cv_lb[i]); }
         $if (cv_lk[i] == 1) { cv_put("void"); }
+        $if (cv_lk[i] == 7) { cv_simd_type_line(i); }
+        $if (cv_lk[i] == 15) { cv_put("intptr"); }
         $if (cv_lk[i] == 2) {
             cv_put("fn("); k <- 0;
             $while (k < cv_ln[i]) { $if (k > 0) { cv_put(", "); } cv_putt(cv_lp[i * 16 + k]); k += 1; }

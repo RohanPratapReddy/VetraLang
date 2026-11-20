@@ -1,0 +1,27 @@
+$lang: 1;
+# fraction.vtra : scalar reference of fractions as numerator and denominator slices, normalized by the gcd with a positive denominator (denominators are nonzero).
+#   smq_normalize_ref(num, den, n)  in place   smq_add_ref(an, ad, bn, bd, on, od, n)   smq_mul_ref(an, ad, bn, bd, on, od, n)
+$fn:"smq_abs"(int64 v) -> int64 { $if (v < 0) { $ret 0 - v; } $ret v; }
+$fn:"smq_norm_one"(int64 n, int64 d, &int64 on, &int64 od) {
+    $var: int64 g <- smn_gcd_one(smq_abs(n), smq_abs(d)); $var: int64 x <- n; $var: int64 y <- d;
+    $if (g == 0) { g <- 1; }
+    x <- x // g; y <- y // g;
+    $if (y < 0) { x <- 0 - x; y <- 0 - y; }
+    *on <- x; *od <- y;
+    $ret;
+}
+$fn:"smq_normalize_ref"(&[int64] num, &[int64] den, int64 n) {
+    $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0;
+    $while (i < n) { smq_norm_one(num[i], den[i], &x, &y); num[i] <- x; den[i] <- y; i <- i + 1; }
+    $ret;
+}
+$fn:"smq_add_ref"(&[int64] an, &[int64] ad, &[int64] bn, &[int64] bd, &[int64] on, &[int64] od, int64 n) {
+    $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0;
+    $while (i < n) { smq_norm_one(an[i] * bd[i] + bn[i] * ad[i], ad[i] * bd[i], &x, &y); on[i] <- x; od[i] <- y; i <- i + 1; }
+    $ret;
+}
+$fn:"smq_mul_ref"(&[int64] an, &[int64] ad, &[int64] bn, &[int64] bd, &[int64] on, &[int64] od, int64 n) {
+    $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0;
+    $while (i < n) { smq_norm_one(an[i] * bn[i], ad[i] * bd[i], &x, &y); on[i] <- x; od[i] <- y; i <- i + 1; }
+    $ret;
+}

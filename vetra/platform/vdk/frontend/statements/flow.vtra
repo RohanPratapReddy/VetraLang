@@ -60,6 +60,7 @@ $fn:"cv_pre_restore"(uint64 base, uint64 pb) {
 }
 
 $fn:"cv_branch_to"(uint64 sym, uint64 n, uint64 base) {
+    cv_edge_fix(sym, n, base);
     cv_put("  ("); cv_edge(sym, n, base); cv_put(") -> ctl : br\n");
     $ret;
 }
@@ -389,6 +390,21 @@ $fn:"cv_forgen"(uint64 parent) {
     $ret;
 }
 $fn:"cv_while"(uint64 parent) { cv_loopgen(parent, true); $ret; }
+# level zero: an integer value is converted to the integer type of the variable it is stored in (truncation or extension)
+$fn:"cv_fit"(uint64 want) {
+    $var: uint64 sb <- 0; $var: uint64 db <- 0; $var: uint64 id <- 0; $var: uint64 st <- cv_c[10];
+    $if (cv_stat[12] != 1 || cv_c[11] != 0) { $ret; }
+    $if (cv_c[8] == 1 && cv_lk[cv_ty_lt(want)] == 0 && !cv_is_float(want)) { cv_set(1, cv_c[9], want); $ret; }
+    $if (cv_c[8] != 0) { $ret; }
+    $if (cv_lk[cv_ty_lt(want)] != 0 || cv_lk[cv_ty_lt(st)] != 0) { $ret; }
+    sb <- cv_ty_bits(st); db <- cv_ty_bits(want);
+    $if (sb == db) { $ret; }
+    $if (sb > db) { id <- cv_opt(want, cv_c[9], want, "trunc"); }
+    $else { $if (cv_ty_sg(st) == 1) { id <- cv_opt(want, cv_c[9], want, "sext"); } $else { id <- cv_opt(want, cv_c[9], want, "zext"); } }
+    cv_set(0, id, want);
+    $ret;
+}
+
 $fn:"cv_assign_op"() -> uint64 {
     $if (cv_is("+=")) { $ret 1; } $if (cv_is("-=")) { $ret 2; } $if (cv_is("*=")) { $ret 3; } $if (cv_is("&=")) { $ret 4; } $if (cv_is("|=")) { $ret 5; }
     $if (cv_is("^=")) { $ret 6; } $if (cv_is("<&s=")) { $ret 7; } $if (cv_is(">&s=")) { $ret 8; } $if (cv_is("//=")) { $ret 9; } $if (cv_is("%=")) { $ret 10; }
@@ -598,6 +614,7 @@ $fn:"cv_stmt"(uint64 parent) {
             cv_adv(); cv_adv();
             cv_expect("<-");
             cv_expr(1, ty, node);
+            cv_fit(ty);
             a <- cv_mat();
             cv_expect(";");
             $if (cv_c[4] >= 500) { cv_fail("too many variables"); $ret; }
@@ -615,7 +632,7 @@ $fn:"cv_stmt"(uint64 parent) {
             vi <- f as uint64;
             cv_adv();
             $if (cv_is("<-")) {
-                cv_adv(); cv_expr(1, cv_vt[vi], node); a <- cv_mat(); cv_expect(";");
+                cv_adv(); cv_expr(1, cv_vt[vi], node); cv_fit(cv_vt[vi]); a <- cv_mat(); cv_expect(";");
                 cv_vcur[vi] <- a; $ret;
             }
             op <- cv_assign_op();

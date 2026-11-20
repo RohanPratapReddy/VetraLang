@@ -54,7 +54,7 @@ $fn:"cv_line_def"(uint64 ls) -> uint64 {
 $fn:"cv_op_is"(uint64 p, str t) -> bool {
     $var: uint64 k <- 0;
     $while (k < t.len) { $if (p + k >= cv_c[1] || cv_fb[p + k] != t[k]) { $ret false; } k += 1; }
-    $if (p + k < cv_c[1] && cv_fb[p + k] != '.' && cv_fb[p + k] != '\n') { $ret false; }
+    $if (p + k < cv_c[1] && cv_fb[p + k] != '.' && cv_fb[p + k] != '\n' && cv_fb[p + k] != ' ') { $ret false; }
     $ret true;
 }
 
@@ -488,6 +488,22 @@ $fn:"cv_ssa_min"() {
                         e += 1;
                     }
                     $if (seen && triv && have) { cv_rep[id] <- v; cv_pdead[id] <- 1; changed <- true; }
+                    $if (cv_pdead[id] == 0 && seen) {
+                        # congruent parameters: an earlier live parameter of the block that receives the same argument on every edge
+                        $var: uint64 q <- 0; $var: uint64 qid <- 0; $var: bool same <- true;
+                        $while (q < p && cv_pdead[id] == 0) {
+                            qid <- cv_pid[cv_pstart[s] + q];
+                            $if (cv_pdead[qid] == 0) {
+                                same <- true; e <- 0;
+                                $while (e < cv_sa[2] && same) {
+                                    $if (cv_eto[e] == s && cv_resolve(cv_earg[cv_estart[e] + q]) != cv_resolve(cv_earg[cv_estart[e] + p])) { same <- false; }
+                                    e += 1;
+                                }
+                                $if (same) { cv_rep[id] <- qid; cv_pdead[id] <- 1; changed <- true; }
+                            }
+                            q += 1;
+                        }
+                    }
                 }
                 p += 1;
             }

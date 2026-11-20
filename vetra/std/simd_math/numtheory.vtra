@@ -1,0 +1,42 @@
+$lang: 1;
+# numtheory.vtra : scalar reference of batched number theory over int64 slices (nonnegative inputs).
+#   smn_gcd_ref(a, b, out, n)   smn_inv_ref(a, m, out, n) inverse of a[i] modulo m (0 when none)   smn_powmod_ref(a, e, m, out, n)  m below 2^31
+$fn:"smn_gcd_one"(int64 a, int64 b) -> int64 {
+    $var: int64 x <- a; $var: int64 y <- b; $var: int64 t <- 0;
+    $while (y != 0) { t <- x % y; x <- y; y <- t; }
+    $ret x;
+}
+$fn:"smn_gcd_ref"(&[int64] a, &[int64] b, &[int64] out, int64 n) {
+    $var: int64 i <- 0;
+    $while (i < n) { out[i] <- smn_gcd_one(a[i], b[i]); i <- i + 1; }
+    $ret;
+}
+$fn:"smn_inv_one"(int64 a, int64 m) -> int64 {
+    $var: int64 r0 <- m; $var: int64 r1 <- a % m; $var: int64 t0 <- 0; $var: int64 t1 <- 1; $var: int64 q <- 0; $var: int64 t <- 0;
+    $while (r1 != 0) {
+        q <- r0 // r1;
+        t <- r0 - q * r1; r0 <- r1; r1 <- t;
+        t <- t0 - q * t1; t0 <- t1; t1 <- t;
+    }
+    $if (r0 != 1) { $ret 0; }
+    $if (t0 < 0) { $ret t0 + m; }
+    $ret t0;
+}
+$fn:"smn_inv_ref"(&[int64] a, int64 m, &[int64] out, int64 n) {
+    $var: int64 i <- 0;
+    $while (i < n) { out[i] <- smn_inv_one(a[i], m); i <- i + 1; }
+    $ret;
+}
+$fn:"smn_powmod_one"(int64 a, int64 e, int64 m) -> int64 {
+    $var: int64 r <- 1 % m; $var: int64 b <- a % m; $var: int64 k <- e;
+    $while (k > 0) {
+        $if ((k & 1) == 1) { r <- (r * b) % m; }
+        b <- (b * b) % m; k <- k >&s 1;
+    }
+    $ret r;
+}
+$fn:"smn_powmod_ref"(&[int64] a, int64 e, int64 m, &[int64] out, int64 n) {
+    $var: int64 i <- 0;
+    $while (i < n) { out[i] <- smn_powmod_one(a[i], e, m); i <- i + 1; }
+    $ret;
+}

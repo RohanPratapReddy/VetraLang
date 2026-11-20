@@ -255,7 +255,8 @@ $fn:"cv_unary"(uint64 want, uint64 parent) {
         cv_adv(); cv_place(0, parent);
         $if (cv_c[11] != 0) { $ret; }
         $if (cv_c[8] != 4) { cv_fail("address of a value"); $ret; }
-        cv_set(0, cv_c[9], cv_fr_ptrto(cv_c[10]));
+        $if (cv_stat[12] == 1) { cv_set(0, cv_opt(cv_ty_int(64, 1), cv_op1(cv_c[9], cv_ty_int(64, 1), "ptrtoint"), cv_ty_int(64, 1), "trunc"), cv_ty_int(64, 1)); }
+        $else { cv_set(0, cv_c[9], cv_fr_ptrto(cv_c[10])); }
         cv_as_loop(parent);
         $ret;
     }
@@ -337,6 +338,7 @@ $fn:"cv_decay_or_load"() {
     $var: uint64 ty <- cv_c[10]; $var: uint64 id <- 0;
     $if (cv_lk[cv_ty_lt(ty)] == 4) {
         id <- cv_arr_ptr(cv_c[9], ty);
+        $if (cv_stat[12] == 1) { id <- cv_opt(cv_ty_int(64, 1), cv_op1(id, cv_ty_int(64, 1), "ptrtoint"), cv_ty_int(64, 1), "trunc"); cv_set(0, id, cv_ty_int(64, 1)); $ret; }
         cv_set(0, id, cv_fr_ptrto(cv_fr_elem(ty))); $ret;
     }
     cv_load_place();
@@ -364,12 +366,19 @@ $fn:"cv_mem_call"(uint64 parent) -> bool {
     cv_adv(); cv_adv();
     cv_expr(1, 0, parent);
     $if (cv_c[11] != 0) { $ret true; }
-    $if (cv_c[8] != 0 || cv_lk[cv_ty_lt(cv_c[10])] != 3) { cv_fail("memory access needs a pointer"); $ret true; }
-    p <- cv_c[9]; pe <- cv_ty_lt(cv_fr_elem(cv_c[10]));
-    $if (pe != cv_ty_lt(el) || cv_ty_sg(cv_fr_elem(cv_c[10])) != sg) { $if (pe != cv_ty_lt(el)) { p <- cv_opt(el, p, cv_fr_ptrto(el), "ptrcast"); } }
+    $if (cv_c[8] == 0 && cv_lk[cv_ty_lt(cv_c[10])] == 0 && cv_ty_bits(cv_c[10]) == 64) { p <- cv_opt(cv_fr_ptrto(el), cv_opt(cv_ty_intptr(), cv_c[9], cv_ty_intptr(), "zext"), cv_fr_ptrto(el), "inttoptr"); }
+    $else {
+        $if (cv_c[8] != 0 || cv_lk[cv_ty_lt(cv_c[10])] != 3) { cv_fail("memory access needs a pointer"); $ret true; }
+        p <- cv_c[9]; pe <- cv_ty_lt(cv_fr_elem(cv_c[10]));
+        $if (pe != cv_ty_lt(el) || cv_ty_sg(cv_fr_elem(cv_c[10])) != sg) { $if (pe != cv_ty_lt(el)) { p <- cv_opt(el, p, cv_fr_ptrto(el), "ptrcast"); } }
+    }
     $if (isl) {
         cv_expect(")");
         id <- cv_op1(p, el, "load.n");
+        $if (cv_stat[12] == 1 && bits < 64) {
+            $if (sg == 1) { id <- cv_opt(cv_ty_int(64, 1), id, cv_ty_int(64, 1), "sext"); } $else { id <- cv_opt(cv_ty_int(64, 1), id, cv_ty_int(64, 1), "zext"); }
+            cv_set(0, id, cv_ty_int(64, 1)); $ret true;
+        }
         cv_set(0, id, el); $ret true;
     }
     cv_expect(",");
