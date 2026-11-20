@@ -1,0 +1,19 @@
+$buf[uint8:32] line_buf;
+$fn:"tier_name"(uint64 t) -> str {
+    $switch (t) {
+        $case 0: { $ret "cache"; }
+        $case 1: { $ret "vram"; }
+        else: { $ret ""; }
+    }
+    $ret "none";
+}
+$fn:"first_byte"(uint64 t) -> int64 {
+    $var: str s <- tier_name(t);
+    $if (s.len == 0) { $ret -1; }
+    $ret s[0] as int64 + $sys_write(1, "ok\n", 3);
+}
+$fn:"fill"(int64 n) {
+    $var: int64 i <- 0;
+    $while (i < n && (i != 7 || n > 20)) { line_buf[i] <- (i * 3) as uint8; i <- i + 1; }
+    $ret;
+}

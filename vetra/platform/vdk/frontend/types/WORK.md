@@ -6,3 +6,4 @@ Corpus histogram groups (tests/platform/vdk/frontend/convert.sh, 12245 files, 12
 - Declaration type groups: named 758, array 358, pointer 164, str 137, function 42, float 38, slice 21, generic 12.
 - Generic instantiation records, trait and impl tables, closure environments, dtypes and containers.
 - Float scalar types in the listing table (kind 3).
+- Done: enums (integer underlying type, members in cv_em_tok and cv_em_val), pair struct for slice and str results (cv_pair_lt), `cv_size_of` and `cv_align_of` (natural layout). Open: payload enums, floats, tuples, array parameters.

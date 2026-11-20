@@ -33,6 +33,12 @@ check "peak working cells independent of function count" "$(cat "$T/p60")" "$(ca
 check "sixty functions convert" "$(gen 60 | "$CF" | head -n 1 | cut -d' ' -f1,3)" "ok 60"
 # imports: a call of a function of an imported unit (signature scan, import entity)
 check "imported call converts and verifies" "$(sh "$VETRA/platform/vdk/frontend/units/resolve.sh" "$HERE/convert_cases/imports/main.vtra" | "$CF" | head -n 1 | cut -d' ' -f1-3)" "ok 194 1"
+check "imported struct pointer, str parameter and str result convert" "$(sh "$VETRA/platform/vdk/frontend/units/resolve.sh" "$HERE/convert_cases/imports_typed/main.vtra" | "$CF" | head -n 1 | cut -d' ' -f1-3)" "ok 292 1"
+# a string comparison is refused (a pair is not a scalar), a sys call and a char literal convert
+printf '$fn:"f"(str a, str b) -> int64 { $if (a == b) { $ret 1; } $ret 0; }\n' | "$CF" | head -n 1 > "$T/rej"
+check "string comparison is named" "$(cut -d' ' -f1,3- "$T/rej")" "err comparison of slice or str values not in the converted subset"
+printf '$fn:"f"(int64 a) -> int64 { $sys_exit(a); $ret \0470\047 as int64; }\n' | "$CF" | head -n 1 > "$T/rej"
+check "sys call and char literal convert" "$(cut -d' ' -f1,3 "$T/rej")" "ok 1"
 # census of the tree: every .vtra file the converter accepts
 find "$VETRA" -name '*.vtra' -type f | LC_ALL=C sort > "$T/files"
 RES=$VETRA/platform/vdk/frontend/units/resolve.sh

@@ -30,6 +30,13 @@ $fn:"cv_ce_char"(uint64 i) -> int64 {
     $if (cv_src[a] != '\\') { $ret cv_src[a] as int64; }
     $if (cv_src[a + 1] == 'n') { $ret 10; } $if (cv_src[a + 1] == 't') { $ret 9; } $if (cv_src[a + 1] == 'r') { $ret 13; } $if (cv_src[a + 1] == '0') { $ret 0; }
     $if (cv_src[a + 1] == '\\' || cv_src[a + 1] == '\'' || cv_src[a + 1] == '"') { $ret cv_src[a + 1] as int64; }
+    $if (cv_src[a + 1] == 'x') {
+        $var: uint64 h <- cv_src[a + 2] as uint64; $var: uint64 l <- cv_src[a + 3] as uint64;
+        $if (h >= 'a') { h <- h - 'a' + 10; } $else { $if (h >= 'A') { h <- h - 'A' + 10; } $else { h <- h - '0'; } }
+        $if (l >= 'a') { l <- l - 'a' + 10; } $else { $if (l >= 'A') { l <- l - 'A' + 10; } $else { l <- l - '0'; } }
+        $if (h > 15 || l > 15) { cv_ce_bad(); $ret 0; }
+        $ret (h * 16 + l) as int64;
+    }
     cv_ce_bad(); $ret 0;
 }
 
@@ -68,8 +75,8 @@ $fn:"cv_ce_expr"(uint64 minp) -> int64 {
         cv_adv();
         r <- cv_ce_expr(p + 1);
         $if (cv_teq_at(opi, "+")) { l <- l + r; } $else { $if (cv_teq_at(opi, "-")) { l <- l - r; } $else { $if (cv_teq_at(opi, "*")) { l <- l * r; }
-        $else { $if (cv_teq_at(opi, "//")) { $if (r == 0) { cv_ce_bad(); } $else { l <- l // r; } }
-        $else { $if (cv_teq_at(opi, "%")) { $if (r == 0) { cv_ce_bad(); } $else { l <- l % r; } }
+        $else { $if (cv_teq_at(opi, "//")) { $if (r == 0) { cv_ce_bad(); } $else { $if (r == 0 - 1) { l <- 0 - l; } $else { l <- l // r; } } }
+        $else { $if (cv_teq_at(opi, "%")) { $if (r == 0) { cv_ce_bad(); } $else { $if (r == 0 - 1) { l <- 0; } $else { l <- l % r; } } }
         $else { $if (cv_teq_at(opi, "&")) { l <- l & r; } $else { $if (cv_teq_at(opi, "|")) { l <- l | r; } $else { $if (cv_teq_at(opi, "^")) { l <- l ^ r; } 
         $else { $if (cv_teq_at(opi, "<&s")) { l <- l <&s r; } $else { $if (cv_teq_at(opi, ">&s")) { l <- l >&s r; }
         $else { $if (cv_teq_at(opi, "==")) { l <- (l == r) as int64; } $else { $if (cv_teq_at(opi, "!=")) { l <- (l != r) as int64; } $else { $if (cv_teq_at(opi, "<")) { l <- (l < r) as int64; }

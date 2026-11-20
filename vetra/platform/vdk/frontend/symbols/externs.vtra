@@ -25,10 +25,26 @@ $buf[uint8:4096] cv_xdig;
 # cv_xn: 0 function count, 1 name bytes used, 2 unit count, 3 used function count, 4 constant count
 $buf[uint64:8] cv_xn;
 
-$fn:"cv_pack_ty"(uint64 t) -> uint64 { $ret cv_ty_bits(t) | (cv_ty_sg(t) <&s 8); }
+# packed type: bits | signed << 8 | kind << 9 (0 integer, 1 pointer, 2 slice or str pair); pointer and pair carry the element integer; bits 0 of kind 0 is void
+$fn:"cv_pack_ty"(uint64 t) -> uint64 {
+    $var: uint64 k <- cv_lk[cv_ty_lt(t)]; $var: uint64 e <- 0;
+    $if (k == 1) { $ret 0; }
+    $if (k == 3) {
+        e <- cv_fr_elem(t);
+        $if (cv_lk[cv_ty_lt(e)] == 5) { $ret (3 <&s 9) | (cv_lb[cv_ty_lt(e)] <&s 16); }
+        $if (cv_fr_slice(t)) { $ret cv_ty_bits(e) | (cv_ty_sg(e) <&s 8) | (2 <&s 9); }
+        $ret cv_ty_bits(e) | (cv_ty_sg(e) <&s 8) | (1 <&s 9);
+    }
+    $ret cv_ty_bits(t) | (cv_ty_sg(t) <&s 8);
+}
 $fn:"cv_unpack_ty"(uint64 p) -> uint64 {
-    $if ((p & 255) == 0) { $ret cv_ty_void(); }
-    $ret cv_ty_int(p & 255, (p >&s 8) & 1);
+    $var: uint64 k <- (p >&s 9) & 7; $var: uint64 e <- 0;
+    $if (k == 0 && (p & 255) == 0) { $ret cv_ty_void(); }
+    $if (k == 3) { $ret cv_fr_ptrto(cv_st_lt(p >&s 16)); }
+    e <- cv_ty_int(p & 255, (p >&s 8) & 1);
+    $if (k == 1) { $ret cv_fr_ptrto(e); }
+    $if (k == 2) { $ret cv_fr_setslice(cv_fr_ptrto(e)); }
+    $ret e;
 }
 $fn:"cv_ext_eq"(uint64 off, uint64 len, uint64 tok) -> bool {
     $var: uint64 b <- fl_tk_a[tok] as uint64; $var: uint64 k <- 0;
@@ -48,11 +64,13 @@ $fn:"cv_xconst_find"(uint64 tok) -> int64 {
 }
 # the function type of an imported function is interned on first use; entity numbers are decided at assembly (driver)
 $fn:"cv_ext_use"(uint64 x) {
-    $var: uint64 k <- 0; $var: uint64 np <- cv_xnp[x]; $var: uint64 r <- 0;
+    $var: uint64 k <- 0; $var: uint64 np <- cv_xnp[x]; $var: uint64 r <- 0; $var: uint64 rl <- 0;
     $if (cv_xuse[x] != 0) { $ret; }
     cv_xuse[x] <- 1; cv_xn[3] += 1;
-    $while (k < np) { cv_tmpp[k] <- cv_ty_lt(cv_unpack_ty(cv_xpt[x * 8 + k])); k += 1; }
     r <- cv_unpack_ty(cv_xrt[x]);
-    cv_xty[x] <- cv_lt_intern(2, 0, cv_ty_lt(r), np);
+    rl <- cv_ty_lt(r);
+    $if (cv_fr_slice(r)) { rl <- cv_pair_lt(r); }
+    $while (k < np) { cv_tmpp[k] <- cv_ty_lt(cv_unpack_ty(cv_xpt[x * 8 + k])); k += 1; }
+    cv_xty[x] <- cv_lt_intern(2, 0, rl, np);
     $ret;
 }

@@ -74,6 +74,11 @@ $fn:"cv_copy_body"(uint64 q) -> uint64 {
             $if (cv_body[i + 1] == 'e') { v += imp; } $else { v <- cv_xrank[v]; }
             cv_c[1] <- q; cv_put("@e"); cv_putn(v); q <- cv_c[1];
             i <- k;
+        } $else $if (cv_body[i] == '%' && i + 2 < cv_c[2] && cv_body[i + 1] == 'c' && cv_body[i + 2] >= '0' && cv_body[i + 2] <= '9') {
+            k <- i + 2; v <- 0;
+            $while (k < cv_c[2] && cv_body[k] >= '0' && cv_body[k] <= '9') { v <- v * 10 + (cv_body[k] as uint64 - '0'); k += 1; }
+            cv_c[1] <- q; cv_put("%c"); cv_putn(cv_su[v] - 1); q <- cv_c[1];
+            i <- k;
         } $else $if (cv_body[i] == '%' && i + 2 < cv_c[2] && cv_body[i + 1] == 't' && cv_body[i + 2] >= '0' && cv_body[i + 2] <= '9') {
             k <- i + 2; v <- 0;
             $while (k < cv_c[2] && cv_body[k] >= '0' && cv_body[k] <= '9') { v <- v * 10 + (cv_body[k] as uint64 - '0'); k += 1; }
@@ -87,11 +92,12 @@ $fn:"cv_copy_body"(uint64 q) -> uint64 {
 
 $fn:"cv_convert"(&[uint8] src) -> int64 {
     $var: uint64 i <- 0; $var: uint64 n <- 0; $var: int64 st <- 0; $var: uint64 q <- 0; $var: uint64 imp <- 0;
-    $if (src.len > 4194303) { $ret 1; }
-    $while (i < src.len) { cv_src[i] <- src[i]; i += 1; }
+    $if (src.len + cv_pre_n[0] > 4194303) { $ret 1; }
+    $while (i < cv_pre_n[0]) { cv_src[i] <- cv_pre[i]; i += 1; }
+    $while (i - cv_pre_n[0] < src.len) { cv_src[i] <- src[i - cv_pre_n[0]]; i += 1; }
     cv_stat[0] <- 0; cv_stat[1] <- 0; cv_stat[2] <- 0; cv_stat[3] <- 0; cv_stat[4] <- 0; cv_stat[5] <- 0; cv_stat[6] <- 0; cv_stat[7] <- 0; cv_stat[9] <- 0; cv_stat[11] <- 0;
-    cv_c[2] <- 0; cv_c[11] <- 0; cv_c[12] <- 0; cv_lt[0] <- 0; cv_fn[0] <- 0; cv_kn[0] <- 0;
-    n <- fl_lex(cv_src[0:src.len]);
+    cv_c[2] <- 0; cv_c[11] <- 0; cv_c[12] <- 0; cv_lt[0] <- 0; cv_sn[0] <- 0; cv_sn[1] <- 0; cv_sn[2] <- 0; cv_fn[0] <- 0; cv_kn[0] <- 0;
+    n <- fl_lex(cv_src[0:src.len + cv_pre_n[0]]);
     $if (fl_stat[2] != 0 || fl_stat[3] != 0) { cv_c[0] <- 0; cv_fail("lexical error"); $ret 1; }
     cv_declare();
     $if (cv_c[11] != 0) { $ret 1; }
@@ -106,8 +112,10 @@ $fn:"cv_convert"(&[uint8] src) -> int64 {
     cv_putn(cv_stat[9]); cv_put("\n\n");
     cv_put_imports();
     cv_to_order();
+    cv_str_scan();
     cv_to_put();
     cv_putc('\n');
+    cv_str_put();
     i <- 0;
     $while (i < imp) { cv_put("entity @e"); cv_putn(i); cv_put(" : import-fn "); cv_putt(cv_to_map(cv_xty[cv_xord[i]])); cv_putc('\n'); i += 1; }
     i <- 0;
@@ -144,11 +152,15 @@ $fn:"cv_unit_mark"(&[uint8] a, uint64 i) -> bool {
 }
 
 $fn:"cv_convert_stream"(&[uint8] all) -> int64 {
-    $var: uint64 i <- 0; $var: uint64 start <- 0; $var: uint64 j <- 0;
+    $var: uint64 i <- 0; $var: uint64 start <- 0; $var: uint64 j <- 0; $var: int64 st <- 0;
     cv_xn[0] <- 0; cv_xn[1] <- 0; cv_xn[2] <- 0; cv_xn[3] <- 0; cv_xn[4] <- 0;
     $while (j < 4096) { cv_xuse[j] <- 0; j += 1; }
+    cv_sys_reset();
+    cv_pre_n[0] <- 0; cv_pre_n[1] <- 0; cv_pre_n[2] <- 0; cv_pre_n[3] <- 0;
     $while (i < all.len) {
         $if (all[i] == '#' && cv_unit_mark(all, i)) { cv_dep_load(all[start:i]); i += 12; start <- i; } $else { i += 1; }
     }
-    $ret cv_convert(all[start:all.len]);
+    st <- cv_convert(all[start:all.len]);
+    cv_pre_n[0] <- 0; cv_pre_n[1] <- 0; cv_pre_n[2] <- 0; cv_pre_n[3] <- 0;
+    $ret st;
 }

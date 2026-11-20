@@ -63,7 +63,7 @@ $fn:"cv_top_other"() {
 
 # one function header at the cursor (the $fn word): true when declared (cursor after the body); false with the failure latched
 $fn:"cv_decl_fn"() -> bool {
-    $var: int64 t <- 0; $var: uint64 np <- 0; $var: uint64 ret <- 0; $var: uint64 k <- 0; $var: uint64 fi <- 0; $var: uint64 e <- 0;
+    $var: int64 t <- 0; $var: uint64 np <- 0; $var: uint64 ret <- 0; $var: uint64 k <- 0; $var: uint64 fi <- 0; $var: uint64 e <- 0; $var: uint64 retl <- 0;
     cv_adv(); cv_expect(":");
     $if (cv_tk() != FL_T_STRING) { cv_fail("expected the function name string"); $ret false; }
     fi <- cv_fn[0];
@@ -80,11 +80,15 @@ $fn:"cv_decl_fn"() -> bool {
         cv_adv();
         t <- cv_ty_front(cv_c[0]);
         $if (t < 0 || !cv_fr_result(t as uint64)) { cv_fail("result type not in the converted subset"); $ret false; }
+        $if (cv_c[12] != 0 && !cv_ext_ok(t as uint64)) { cv_fail("result type not in the converted subset"); $ret false; }
         ret <- t as uint64; cv_c[0] <- cv_tq[0];
     }
     # intern parameter types, then result, then the function type (components first)
     $while (k < np) { cv_tmpp[k] <- cv_ty_lt(cv_fpt[fi * 8 + k]); k += 1; }
-    cv_fty[fi] <- cv_lt_intern(2, 0, cv_ty_lt(ret), np);
+    retl <- cv_ty_lt(ret);
+    $if (cv_fr_slice(ret)) { retl <- cv_pair_lt(ret); }
+    cv_tmpp[0] <- 0; k <- 0; $while (k < np) { cv_tmpp[k] <- cv_ty_lt(cv_fpt[fi * 8 + k]); k += 1; }
+    cv_fty[fi] <- cv_lt_intern(2, 0, retl, np);
     cv_fret[fi] <- ret; cv_fnp[fi] <- np;
     $if (!cv_is("{")) { cv_fail("expected a function body"); $ret false; }
     cv_fbody[fi] <- cv_c[0];
@@ -97,7 +101,7 @@ $fn:"cv_decl_fn"() -> bool {
 $fn:"cv_declare"() {
     $var: uint64 start <- 0;
     cv_c[0] <- 0;
-    cv_struct_scan();
+    $if (cv_c[12] == 0) { cv_struct_scan(); }
     $while (cv_tk() != FL_T_EOF) {
         $if (cv_tk() == FL_T_DOLLAR && cv_is("$fn")) {
             start <- cv_c[0];

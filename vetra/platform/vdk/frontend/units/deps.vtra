@@ -8,16 +8,53 @@ $import: $sc::hash::digest_sha256;
 # deps.vtra : imported units. cv_dep_load(src) scans the declarations of one imported unit (tolerant: functions or items outside the subset are skipped) and appends the
 # function signatures and integer constants to the extern tables of the symbols package. The identity of the unit is the SHA-256 of its source (placeholder until the
 # unit has its own VBF module; its core hash then replaces it). Returns 0 loaded, 1 skipped (lexical error or table full).
+# prelude: the struct and enum items of the imported units loaded so far (source text), put before every unit that is lexed afterwards so that their types resolve by name
+$buf[uint8:65536] cv_pre;
+$buf[uint64:4] cv_pre_n;
+
+$fn:"cv_pre_add"(uint64 from) {
+    $var: uint64 j <- 0; $var: uint64 p <- 0; $var: uint64 e <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 k <- 0; $var: bool ok <- false; $var: bool st <- false;
+    $while (j < fl_stat[0]) {
+        $if (fl_tk_kind[j] == FL_T_DOLLAR && (cv_teq_at(j, "$struct") || cv_teq_at(j, "$enum")) && (fl_tk_a[j] as uint64) >= from) {
+            st <- cv_teq_at(j, "$struct");
+            p <- j + 1; $if (cv_teq_at(p, ":")) { p += 1; }
+            ok <- false;
+            $if (fl_tk_kind[p] == FL_T_IDENT) {
+                $if (st && cv_st_find(p) >= 0 && cv_pre_n[1] < 40) { ok <- true; }
+                $if (!st && cv_en_find(p) >= 0 && cv_pre_n[2] < 30) { ok <- true; }
+            }
+            $if (ok) {
+                e <- p; $while (e < fl_stat[0] && !cv_teq_at(e, "{")) { e += 1; }
+                e <- cv_skip_braces(e);
+                a <- fl_tk_a[j] as uint64; b <- fl_tk_b[e - 1] as uint64;
+                $if (e < fl_stat[0] + 1 && cv_pre_n[0] + (b - a) + 1 < 65000) {
+                    k <- a; $while (k < b) { cv_pre[cv_pre_n[0]] <- cv_src[k]; cv_pre_n[0] += 1; k += 1; }
+                    cv_pre[cv_pre_n[0]] <- '\n'; cv_pre_n[0] += 1;
+                    $if (st) { cv_pre_n[1] += 1; } $else { cv_pre_n[2] += 1; }
+                }
+            }
+        }
+        j += 1;
+    }
+    $ret;
+}
+
 $fn:"cv_dep_load"(&[uint8] src) -> int64 {
     $var: uint64 i <- 0; $var: uint64 u <- 0; $var: uint64 fi <- 0; $var: uint64 k <- 0; $var: uint64 a <- 0; $var: uint64 len <- 0; $var: uint64 x <- 0; $var: uint64 n <- 0;
     $var: Sha256 s;
     $if (src.len > 4194303 || cv_xn[2] >= 128) { $ret 1; }
-    $while (i < src.len) { cv_src[i] <- src[i]; i += 1; }
-    n <- fl_lex(cv_src[0:src.len]);
+    $if (src.len + cv_pre_n[0] > 4194303) { $ret 1; }
+    $while (i < cv_pre_n[0]) { cv_src[i] <- cv_pre[i]; i += 1; }
+    $while (i - cv_pre_n[0] < src.len) { cv_src[i] <- src[i - cv_pre_n[0]]; i += 1; }
+    n <- fl_lex(cv_src[0:src.len + cv_pre_n[0]]);
     $if (fl_stat[2] != 0 || fl_stat[3] != 0) { $ret 1; }
-    cv_c[11] <- 0; cv_stat[2] <- 0; cv_fn[0] <- 0; cv_kn[0] <- 0; cv_lt[0] <- 0; cv_c[12] <- 1;
+    cv_c[11] <- 0; cv_stat[2] <- 0; cv_fn[0] <- 0; cv_kn[0] <- 0; cv_lt[0] <- 0; cv_c[12] <- 0; cv_c[0] <- 0;
+    cv_struct_scan();
+    cv_c[12] <- 1;
     cv_declare();
     cv_c[12] <- 0;
+    cv_pre_add(cv_pre_n[3]);
+    cv_pre_n[3] <- cv_pre_n[0];
     $if (cv_c[11] != 0) { cv_c[11] <- 0; cv_stat[2] <- 0; $ret 1; }
     u <- cv_xn[2]; cv_xn[2] <- u + 1;
     hash_sha256_init(&s); hash_sha256_update(&s, src); hash_sha256_finish(&s, cv_xdig[u * 32:u * 32 + 32]);

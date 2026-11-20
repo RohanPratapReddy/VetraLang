@@ -70,7 +70,16 @@ $fn:"cv_binop_id"() -> uint64 {
 $fn:"cv_apply"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
     $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10]; $var: uint64 ty <- lt; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 id <- 0;
     $var: uint64 sg <- 0;
+    $if (lk == 3 || rk == 3) { cv_fail("slice or str operand not in the converted subset"); $ret; }
     $if (cv_apply_ptr(op, lk, lv, lt, parent)) { $ret; }
+    $if (lk == 1 && rk == 0 && cv_lk[cv_ty_lt(rt)] == 0 && (op == 1 || op == 3 || op == 4 || op == 5 || op == 6)) {
+        a <- lv; b <- lt; lv <- rv; lt <- rt; lk <- 0; cv_set(1, a, b); rk <- 1; rv <- a; rt <- b;
+    }
+    $if (lk == 1 && rk == 0 && op == 2 && lv == 0 && cv_lk[cv_ty_lt(rt)] == 0) {
+        id <- cv_newv(rt);
+        cv_put("  ("); cv_putv(rv); cv_put(") -> "); cv_putv(id); cv_put(" : neg.wrap\n");
+        cv_nd(51, parent); cv_set(0, id, rt); $ret;
+    }
     $if (lk == 1) { ty <- rt; }
     $if (lk == 2 || rk == 2) { cv_fail("a void value is used"); $ret; }
     sg <- cv_ty_sg(ty);
@@ -142,6 +151,17 @@ $fn:"cv_unary_base"(uint64 want, uint64 parent) {
         $if (ty == 0 || cv_lk[cv_ty_lt(ty)] != 0) { ty <- cv_ty_int(64, 1); }
         cv_set(1, cv_parse_int(cv_c[0]), ty); cv_adv(); $ret;
     }
+    $if (cv_tk() == FL_T_STRING) { cv_str_lit(parent); $ret; }
+    $if (cv_tk() == FL_T_CHAR) {
+        cv_ce[0] <- 0; f <- cv_ce_char(cv_c[0]);
+        $if (cv_ce[0] != 0) { cv_fail("character literal not in the converted subset"); $ret; }
+        cv_nd(54, parent);
+        $if (ty == 0 || cv_lk[cv_ty_lt(ty)] != 0) { ty <- cv_ty_int(64, 1); }
+        cv_set(1, f as uint64, ty); cv_adv(); $ret;
+    }
+    $if (cv_tk() == FL_T_DOLLAR && cv_pfx(cv_c[0], "$sys_")) { cv_sys_call(parent); $ret; }
+    $if (cv_tk() == FL_T_DOLLAR && (cv_is("$sizeof") || cv_is("$alignof"))) { cv_size_expr(parent); $ret; }
+    $if (cv_tk() == FL_T_IDENT && cv_tkn(1) == FL_T_PUNCT && cv_isn(1, "::") && cv_tkn(2) == FL_T_IDENT && cv_enum_member(parent)) { $ret; }
     $if (cv_tk() == FL_T_IDENT) {
         $if (cv_is("true")) { cv_set(1, 1, cv_ty_int(8, 0)); cv_adv(); $ret; }
         $if (cv_is("false")) { cv_set(1, 0, cv_ty_int(8, 0)); cv_adv(); $ret; }
@@ -172,6 +192,10 @@ $fn:"cv_unary_base"(uint64 want, uint64 parent) {
             cv_put(") -> ");
             $if (cv_lk[cv_ty_lt(cv_fret[f as uint64])] == 1) {
                 cv_put("- : call @e"); cv_putn(f as uint64); cv_putc('\n'); cv_set(2, 0, 0);
+            } $else $if (cv_fr_slice(cv_fret[f as uint64])) {
+                id <- cv_newv(cv_pair_lt(cv_fret[f as uint64]));
+                cv_putv(id); cv_put(" : call @e"); cv_putn(f as uint64); cv_putc('\n');
+                cv_pair_unpack(id, cv_fret[f as uint64]);
             } $else {
                 id <- cv_newv(cv_fret[f as uint64]);
                 cv_putv(id); cv_put(" : call @e"); cv_putn(f as uint64); cv_putc('\n');
@@ -207,6 +231,7 @@ $fn:"cv_cond"(uint64 parent) {
     } $else { code <- 1; cv_set(1, 0, lt); }
     $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10];
     $if (rk == 2) { cv_fail("a void value is used"); $ret; }
+    $if (lk == 3 || rk == 3) { cv_fail("comparison of slice or str values not in the converted subset"); $ret; }
     $if (lk == 0) { sg <- cv_ty_sg(lt); } $else { sg <- cv_ty_sg(rt); }
     $if (lk == 1) { cv_set(1, lv, rt); a <- cv_mat(); } $else { a <- lv; }
     cv_cc[0] <- code; cv_cc[2] <- sg;
@@ -241,6 +266,7 @@ $fn:"cv_ext_call"(uint64 x, uint64 parent) {
     $while (!cv_is(")") && cv_tk() != FL_T_EOF && cv_c[11] == 0) {
         $if (k >= np) { cv_fail("too many arguments"); $ret; }
         cv_expr(1, cv_unpack_ty(cv_xpt[x * 8 + k]), parent);
+        cv_coerce(cv_unpack_ty(cv_xpt[x * 8 + k]));
         k <- cv_arg_push(base, k);
         $if (cv_is(",")) { cv_adv(); }
     }
@@ -252,6 +278,10 @@ $fn:"cv_ext_call"(uint64 x, uint64 parent) {
     cv_put(") -> ");
     $if (cv_lk[cv_ty_lt(rt)] == 1) {
         cv_put("- : call @x"); cv_putn(x); cv_putc('\n'); cv_set(2, 0, 0);
+    } $else $if (cv_fr_slice(rt)) {
+        id <- cv_newv(cv_pair_lt(rt));
+        cv_putv(id); cv_put(" : call @x"); cv_putn(x); cv_putc('\n');
+        cv_pair_unpack(id, rt);
     } $else {
         id <- cv_newv(rt);
         cv_putv(id); cv_put(" : call @x"); cv_putn(x); cv_putc('\n');

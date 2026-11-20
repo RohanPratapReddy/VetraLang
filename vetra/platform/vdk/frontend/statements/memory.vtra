@@ -172,8 +172,9 @@ $fn:"cv_mem_assign"(uint64 parent) -> bool {
     $else { $if (cv_tk() == FL_T_IDENT) {
         $if (cv_asg_pos() < 0) { $ret false; }
         f <- cv_var_find(cv_c[0]);
-        $if (f < 0) { $ret false; }
-        $if (cv_vm[f as uint64] == 1 || cv_fr_slice(cv_vt[f as uint64]) || (cv_tkn(1) == FL_T_PUNCT && (cv_isn(1, ".") || cv_isn(1, "[")))) { mem <- true; }
+        $if (f < 0 && cv_gl_find(cv_c[0]) >= 0) { mem <- true; }
+        $else { $if (f < 0) { $ret false; }
+        $if (cv_vm[f as uint64] == 1 || cv_fr_slice(cv_vt[f as uint64]) || (cv_tkn(1) == FL_T_PUNCT && (cv_isn(1, ".") || cv_isn(1, "[")))) { mem <- true; } }
     } }
     $if (!mem) { $ret false; }
     $if (cv_asg_pos() < 0) { $ret false; }

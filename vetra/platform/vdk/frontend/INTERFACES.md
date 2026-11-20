@@ -38,6 +38,9 @@ Order: lexer, diagnostics, cursor, types, symbols, intrinsics, emit, expressions
 - Node arena (emit/nodes): `cv_na_kind`, `cv_na_parent`, `cv_na_vid` (uint32, one million entries per function, id 0 is the function root), count `cv_nn[0]`. VBF `VBF_INO_MAX` (library constant, not ours to raise) bounds `cv_ino`; nodes beyond it keep their arena record (`vid` = 4294967295) and count in `cv_stat[4]`.
 - Ownership: the converter owns all buffers; callers read `cv_out[0:cv_stat[0]]` (module) and `cv_fb[0:cv_listing()]` (listing) until the next conversion. Errors: functions return a status or latch `cv_c[11]`; once latched every lowering function returns early (`$ret` after `cv_fail`).
 
+- Strings: `cv_sd` bytes, `cv_so`, `cv_sl` offset and length, `cv_sn` counters (0 strings, 1 bytes, 2 used); the body refers to `%cN`, the driver renumbers by first use and writes `const %cK = dataaddr %dK 0` and `data %dK = bytes 0x.. align 1` after the types. Slice and str results are the listing struct (pointer, i64) (`cv_pair_lt`).
+- Imported units: packed type `bits | signed << 8 | kind << 9 | struct id << 16` (kind 0 integer, 1 pointer, 2 slice or str, 3 pointer to struct); struct and enum items of imported units are kept as source text in `cv_pre` and put before every later unit. `$sys_*` calls are externs of a pseudo unit (`cv_sys_ext`).
+
 ## Entry points
 
 - `fl_lex(&[uint8] src) -> uint64` token count. `fp_parse(&[uint8] src) -> uint64` error count.

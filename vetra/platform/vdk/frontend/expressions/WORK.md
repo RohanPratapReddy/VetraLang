@@ -7,3 +7,4 @@ Corpus histogram groups (tests/platform/vdk/frontend/convert.sh, 12245 files, 12
 - Imported calls with non scalar signatures (after types).
 - 'too many arguments': 68 files (variadic or default parameters).
 - 'call of an unknown function': 2491 files; the rest after imports are calls to methods, generics, std functions with non-integer signatures: re-measure after types.
+- Done: string literals and char literals (literal.vtra), `$sys_*` calls, `$sizeof` and `$alignof`, `E::Member`, pair results of calls, extern signatures with pointers, slices, str and struct pointers. Open: float lowering, struct and array literals, tuples, comparison of str values, value form of `&&` and comparisons.
