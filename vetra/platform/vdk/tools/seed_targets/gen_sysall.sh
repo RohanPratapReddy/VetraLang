@@ -46,3 +46,15 @@ for d in aarch64/windows thumb/windows; do
     mkdir -p "$OUT/$d"
     echo "# sysall.inc : Windows on ARM issues no raw service numbers (they change per build); kernel32 / ntdll exports are resolved by hash. Nothing is generated." > "$OUT/$d/sysall.inc"
 done
+# Wide family (riscv, loongarch, ppc64le, s390x, mips, sparcv9). FreeBSD numbers are machine independent: ppc64le borrows the amd64 rows.
+gen riscv64/linux     'Linux RISCV_64 syscall #' 0 'Linux riscv64 (asm-generic) kernel numbers, ecall, a7 = number.'
+gen riscv64/freebsd   'FreeBSD riscv64 syscall #' 0 'FreeBSD riscv64 numbers (ecall, t0 = number, t0 != 0 error flag).'
+gen riscv64/openbsd   'OpenBSD riscv64 syscall #' 0 'OpenBSD riscv64 numbers (ecall, t0 = number; convention follows the FreeBSD model, reference).'
+gen riscv32/linux     'Linux RISCV_32 syscall #' 0 'Linux riscv32 kernel numbers (time64 calls only).'
+gen loongarch64/linux 'Linux LoongArch64 syscall #' 0 'Linux loongarch64 (asm-generic) kernel numbers, syscall 0, a7 = number.'
+gen ppc64le/linux     'Linux PPC64LE syscall #' 0 'Linux powerpc64le kernel numbers (sc, r0 = number, CR0.SO error flag).'
+gen ppc64le/freebsd   'FreeBSD amd64 syscall #' 0 'FreeBSD machine independent numbers (rows of the amd64 table; powerpc64le uses sc with CR0.SO error flag).'
+gen s390x/linux       'Linux S390X syscall #' 0 'Linux s390x kernel numbers (svc 0 with r1 = number).'
+gen mips64/linux      'Linux n64 syscall #' 0 'Linux MIPS n64 kernel numbers (syscall, v0 = number, a3 != 0 error flag).'
+gen mips32/linux      'Linux o32 syscall #' 0 'Linux MIPS o32 kernel numbers (syscall, v0 = number, a3 != 0 error flag).'
+gen sparcv9/linux     'Linux SPARCV9 syscall #' 0 'Linux sparc64 kernel numbers (ta 0x6d, g1 = number, carry error flag).'

@@ -434,5 +434,205 @@ check "container writers export layout, build and import routines on every ARM k
     for k in $ARMKITS; do llvm-nm -g --defined-only '$W/'\$k/header.o | grep -q ' T vt_hdr_build\$' || { echo \$k; exit 1; }; done
     llvm-nm -g --defined-only '$W/aarch64/linux/header.o' | grep -q vt_hdr_layout_macho64 && llvm-nm -g --defined-only '$W/arm32/linux/header.o' | grep -q vt_pe_imports_build32"
 
+# ---- 12. wide family (riscv64 x3, riscv32, loongarch64, ppc64le x2, s390x, mips64, mips32, sparcv9) and wasm32 (wasi, browser): C preprocessor + assembler, structure, golden bytes, templates
+WIDEKITS="riscv64/linux riscv64/freebsd riscv64/openbsd riscv32/linux loongarch64/linux ppc64le/linux ppc64le/freebsd s390x/linux mips64/linux mips32/linux sparcv9/linux"
+WASMKITS="wasm32/wasi wasm32/browser"
+wtriple() {
+    case "$1" in
+        riscv64/linux) echo riscv64-unknown-linux-gnu ;; riscv64/freebsd) echo riscv64-unknown-freebsd ;; riscv64/openbsd) echo riscv64-unknown-openbsd ;;
+        riscv32/linux) echo riscv32-unknown-linux-gnu ;; loongarch64/linux) echo loongarch64-unknown-linux-gnu ;;
+        ppc64le/linux) echo powerpc64le-unknown-linux-gnu ;; ppc64le/freebsd) echo powerpc64le-unknown-freebsd ;; s390x/linux) echo s390x-unknown-linux-gnu ;;
+        mips64/linux) echo mips64-unknown-linux-gnuabi64 ;; mips32/linux) echo mipsel-unknown-linux-gnu ;; sparcv9/linux) echo sparcv9-unknown-linux-gnu ;;
+        wasm32/wasi) echo wasm32-unknown-wasi ;; wasm32/browser) echo wasm32-unknown-unknown ;;
+    esac
+}
+wasmflags() { case "$1" in wasm32/*) echo "-matomics -mbulk-memory" ;; esac; }
+wasm_asm() { # kit unit outfile
+    clang --target="$(wtriple "$1")" $(wasmflags "$1") -c -x assembler-with-cpp -I"$T" -I"$T/$1" "$T/$1/$2.s" -o "$3"
+}
+for k in $WIDEKITS $WASMKITS; do
+    mkdir -p "$W/$k"
+    [ -f "$T/$k/README.md" ] || bad "missing $k/README.md"
+    for u in $UNITS; do
+        [ -f "$T/$k/$u.s" ] || { bad "missing $k/$u.s"; continue; }
+        check "assemble $k/$u" wasm_asm "$k" "$u" "$W/$k/$u.o"
+    done
+done
+for k in $WIDEKITS; do
+    [ -f "$T/$k/sysall.inc" ] || bad "missing $k/sysall.inc"
+    check "symbol closure $k" closure "$k"
+done
+wmachine() { # kit EM class endian
+    for f in start syscalls header; do
+        llvm-readobj --file-headers "$W/$1/$f.o" > "$W/hdr.txt" 2>&1
+        grep -q "Machine: $2" "$W/hdr.txt" && grep -q "Class: $3" "$W/hdr.txt" && grep -q "DataEncoding: $4" "$W/hdr.txt" || { echo "$1/$f"; return 1; }
+    done
+}
+for k in riscv64/linux riscv64/freebsd riscv64/openbsd; do check "$k objects are ELF64 RISC-V little endian" wmachine $k EM_RISCV 64-bit LittleEndian; done
+check "riscv32/linux objects are ELF32 RISC-V little endian"    wmachine riscv32/linux EM_RISCV 32-bit LittleEndian
+check "loongarch64/linux objects are ELF64 LoongArch"           wmachine loongarch64/linux EM_LOONGARCH 64-bit LittleEndian
+for k in ppc64le/linux ppc64le/freebsd; do check "$k objects are ELF64 PowerPC64 little endian" wmachine $k EM_PPC64 64-bit LittleEndian; done
+check "s390x/linux objects are ELF64 S390 big endian"           wmachine s390x/linux EM_S390 64-bit BigEndian
+check "mips64/linux objects are ELF64 MIPS big endian"          wmachine mips64/linux EM_MIPS 64-bit BigEndian
+check "mips32/linux objects are ELF32 MIPS little endian"       wmachine mips32/linux EM_MIPS 32-bit LittleEndian
+check "sparcv9/linux objects are ELF64 SPARCV9 big endian"      wmachine sparcv9/linux EM_SPARCV9 64-bit BigEndian
+check "bsd kits carry their ABI notes and openbsd pins syscall sites" sh -c "
+    llvm-readobj --sections '$W/riscv64/freebsd/start.o' | grep -q '.note.tag' && llvm-readobj --sections '$W/ppc64le/freebsd/start.o' | grep -q '.note.tag' &&
+    llvm-readobj --sections '$W/riscv64/openbsd/start.o' | grep -q '.note.openbsd.ident' && llvm-readobj --sections '$W/riscv64/openbsd/syscalls.o' | grep -q '.openbsd.syscalls'"
+# the syscall gate, the exclusive-monitor / compare-and-swap primitives and the cache maintenance of each architecture
+dis() { llvm-objdump -d "$W/$1/$2.o" 2>/dev/null; }
+gate() { dis "$1" syscalls | grep -q "$2"; }
+for k in riscv64/linux riscv64/freebsd riscv64/openbsd riscv32/linux; do check "$k gate is ecall" gate $k 'ecall'; done
+check "loongarch64 gate is syscall 0, a7 holds the number" sh -c "llvm-objdump -d '$W/loongarch64/linux/syscalls.o' | grep -q 'syscall.*0' && llvm-objdump -d '$W/loongarch64/linux/syscalls.o' | grep -q 'addi.w.*\$a7\\|ori.*\$a7'"
+for k in ppc64le/linux ppc64le/freebsd; do check "$k gate is sc with the CR0.SO error test (bf 3)" sh -c "llvm-objdump -d '$W/$k/syscalls.o' | grep -q '	sc' && llvm-objdump -d '$W/$k/syscalls.o' | grep -q 'bf.*3'"; done
+check "s390x gate is svc 0 with r1 = number" sh -c "llvm-objdump -d '$W/s390x/linux/syscalls.o' | grep -q 'svc	0'"
+check "mips64 and mips32 gate is syscall, a3 tests the error" sh -c "for k in mips64 mips32; do llvm-objdump -d '$W/'\$k'/linux/syscalls.o' | grep -q 'syscall' && llvm-objdump -d '$W/'\$k'/linux/syscalls.o' | grep -q 'beqz.*\$7' || exit 1; done"
+check "sparcv9 gate is ta %xcc, 0x6d" sh -c "llvm-objdump -d '$W/sparcv9/linux/syscalls.o' | grep -q 'ta.*xcc.*109\\|ta.*0x6d'"
+check "riscv atomics: lr/sc and amo instructions, fences" sh -c "for k in riscv64/linux riscv32/linux; do llvm-objdump -d '$W/'\$k'/atomics.o' | grep -q 'lr.w' && llvm-objdump -d '$W/'\$k'/atomics.o' | grep -q 'amoadd' && llvm-objdump -d '$W/'\$k'/atomics.o' | grep -q 'fence' || exit 1; done; llvm-objdump -d '$W/riscv64/linux/atomics.o' | grep -q 'lr.d'"
+check "loongarch64 atomics: ll/sc and amadd_db, dbar" sh -c "llvm-objdump -d '$W/loongarch64/linux/atomics.o' | grep -q 'll.w' && llvm-objdump -d '$W/loongarch64/linux/atomics.o' | grep -q 'amadd_db' && llvm-objdump -d '$W/loongarch64/linux/atomics.o' | grep -q dbar"
+check "ppc64le atomics: lwarx/stwcx., ldarx/stdcx., sync, lwsync" sh -c "for k in ppc64le/linux ppc64le/freebsd; do for i in lwarx 'stwcx' ldarx 'stdcx' lwsync; do llvm-objdump -d '$W/'\$k'/atomics.o' | grep -q \$i || exit 1; done; done"
+check "s390x atomics: cs and csg" sh -c "llvm-objdump -d '$W/s390x/linux/atomics.o' | grep -q '	cs	' && llvm-objdump -d '$W/s390x/linux/atomics.o' | grep -q 'csg'"
+check "mips atomics: ll/sc (lld/scd on mips64) and sync" sh -c "llvm-objdump -d '$W/mips32/linux/atomics.o' | grep -q '	ll	' && llvm-objdump -d '$W/mips64/linux/atomics.o' | grep -q 'lld' && llvm-objdump -d '$W/mips64/linux/atomics.o' | grep -q 'sync'"
+check "sparcv9 atomics: cas / casx and membar" sh -c "llvm-objdump -d '$W/sparcv9/linux/atomics.o' | grep -q 'casx' && llvm-objdump -d '$W/sparcv9/linux/atomics.o' | grep -q 'membar'"
+check "riscv32 and mips32 have no 64-bit atomics" sh -c "! llvm-nm -g --defined-only '$W/riscv32/linux/atomics.o' '$W/mips32/linux/atomics.o' | grep -q 'vt_atomic_cas64'"
+check "jit units flush the instruction cache (fence.i, ibar, icbi, bnor (bcr 14), synci/jr.hb, flush)" sh -c "
+    llvm-objdump -d '$W/riscv64/linux/jit.o' | grep -q 'fence.i' && llvm-objdump -d '$W/loongarch64/linux/jit.o' | grep -q 'ibar' &&
+    llvm-objdump -d '$W/ppc64le/linux/jit.o' | grep -q 'icbi' && llvm-objdump -d '$W/ppc64le/linux/jit.o' | grep -q 'dcbst' && llvm-objdump -d '$W/s390x/linux/jit.o' | grep -q 'bnor' &&
+    llvm-objdump -d '$W/mips64/linux/jit.o' | grep -q 'synci' && llvm-objdump -d '$W/mips64/linux/jit.o' | grep -q 'jr.hb' && llvm-objdump -d '$W/sparcv9/linux/jit.o' | grep -q 'flush'"
+check "thread pointer registers (tp, \$tp, r13, access registers, rdhwr, %g7)" sh -c "
+    llvm-objdump -d '$W/riscv64/linux/tls.o' | grep -q 'tp' && llvm-objdump -d '$W/loongarch64/linux/tls.o' | grep -q 'tp' && llvm-objdump -d '$W/ppc64le/linux/tls.o' | grep -q '13' &&
+    llvm-objdump -d '$W/s390x/linux/tls.o' | grep -q 'ear' && llvm-objdump -d '$W/mips64/linux/tls.o' | grep -q 'rdhwr' && llvm-objdump -d '$W/sparcv9/linux/tls.o' | grep -q 'g7'"
+check "context switch saves callee-saved registers (every wide kit exports vt_ctx_switch and vt_call_c)" sh -c "
+    for k in $WIDEKITS; do llvm-nm -g --defined-only '$W/'\$k'/abi.o' | grep -q ' T vt_ctx_switch' && llvm-nm -g --defined-only '$W/'\$k'/abi.o' | grep -q ' T vt_call_c' || { echo \$k; exit 1; }; done"
+
+# golden instruction bytes (the same words the reference tables list for the syscall gates)
+wgolden() { # triple "asm text" expected-hex
+    printf '.text\n%s\n' "$2" > "$W/g.s"
+    clang --target="$1" -c -x assembler "$W/g.s" -o "$W/g.o" || return 1
+    dump_text "$W/g.o" "$W/g.bin" || return 1
+    got=$(od -An -v -tx1 "$W/g.bin" | tr -d ' \n')
+    [ "$got" = "$3" ] || { echo "$1: '$2' -> $got, expected $3"; return 1; }
+}
+check "gold riscv64 write (li a7, 64; ecall)"          wgolden riscv64-unknown-linux-gnu "li a7, 64
+ecall" 9308000473000000
+check "gold riscv32 write"                              wgolden riscv32-unknown-linux-gnu "li a7, 64
+ecall" 9308000473000000
+check "gold riscv64 freebsd gate (li t0, 4; ecall)"     wgolden riscv64-unknown-freebsd "li t0, 4
+ecall" 914273000000
+check "gold loongarch64 write (li.w a7, 64; syscall 0)" wgolden loongarch64-unknown-linux-gnu "li.w \$a7, 64
+syscall 0" 0b00810300002b00
+check "gold ppc64le write (li 0, 4; sc)"                wgolden powerpc64le-unknown-linux-gnu "li 0, 4
+sc" 0400003802000044
+check "gold s390x write (svc 4)"                        wgolden s390x-unknown-linux-gnu "svc 4" 0a04
+check "gold mips32 o32 write (li v0, 4004; syscall)"    wgolden mipsel-unknown-linux-gnu "li \$v0, 4004
+syscall" a40f02240c000000
+check "gold sparcv9 write (mov 4, g1; ta %xcc, 0x6d)"   wgolden sparcv9-unknown-linux-gnu "mov 4, %g1
+ta %xcc, 0x6d" 8210200491d0306d
+check "gold wasm i32.const 42; call; end"               sh -c "
+    printf '.functype g () -> ()\n.functype h () -> ()\n.globl g\ng:\n.functype g () -> ()\ni32.const 42\ndrop\nend_function\n' > '$W/g.s' &&
+    clang --target=wasm32-unknown-wasi -c -x assembler '$W/g.s' -o '$W/g.o' && llvm-objdump -d '$W/g.o' | grep -q '41 2a' && llvm-objdump -d '$W/g.o' | grep -q 'i32.const.*42'"
+check "kit sparcv9 read = mov 3, g1 first" sh -c "llvm-objdump -d '$W/sparcv9/linux/syscalls.o' | grep -A2 '<vt_sys_read>' | grep -q 'mov.*0x3.*g1'"
+check "kit riscv64/linux read = li a7, 63; ecall" sh -c "llvm-objdump -d --disassemble-symbols=vt_sys_read '$W/riscv64/linux/syscalls.o' | grep -q 'li.*a7.*0x3f\\|addi.*a7.*0x3f'"
+check "kit riscv64/freebsd folds the error flag (t0)" sh -c "llvm-objdump -d --disassemble-symbols=vt_sys_read '$W/riscv64/freebsd/syscalls.o' | grep -q 'neg.*a0\\|sub.*a0.*zero'"
+check "wide kits assemble their system call counts (sysall >= 200)" sh -c "for k in $WIDEKITS; do [ \$(grep -c '^.set SYS_' '$T/'\$k'/sysall.inc') -ge 200 ] || { echo \$k; exit 1; }; done"
+for k in riscv64/linux loongarch64/linux; do check "$k core syscalls mapped" nrcheck $k sysmap_linux_aarch64.inc; done
+check "riscv32 sysall carries mmap2 and the time64 clock_gettime (0x193)" sh -c "grep -q 'SYS_mmap2, 0xde' '$T/riscv32/linux/sysall.inc' && grep -q 'SYS_clock_gettime, 0x193' '$T/riscv32/linux/sysall.inc'"
+for k in ppc64le/linux s390x/linux mips64/linux mips32/linux sparcv9/linux; do check "$k core syscalls mapped" nrcheck $k sysmap_wide_linux_classic.inc; done
+
+# ELF templates of the wide kits: extracted from the header objects and parsed
+etmpl() { # kit out
+    obj=$W/$1/header.o
+    llvm-objcopy --dump-section=.rodata="$2.sec" "$obj" "$W/ignore.o" || return 1
+    base=$(llvm-nm "$obj" | awk '$3=="vt_tmpl_elf" {print $1}')
+    [ -n "$base" ] || return 1
+    tail -c +$(( 0x$base + 1 )) "$2.sec" | head -c 128 > "$2"
+}
+welf() { # kit EM class endian osabi
+    etmpl "$1" "$W/tmpl.elf" || return 1
+    llvm-readobj --file-headers "$W/tmpl.elf" > "$W/hdr.txt" 2>&1
+    grep -q "Machine: $2" "$W/hdr.txt" && grep -q "Class: $3" "$W/hdr.txt" && grep -q "DataEncoding: $4" "$W/hdr.txt" && grep -q "OS/ABI: $5" "$W/hdr.txt" &&
+        grep -q 'Type: Executable' "$W/hdr.txt" && grep -q 'ProgramHeaderCount: 1' "$W/hdr.txt" || { cat "$W/hdr.txt" | head -20; return 1; }
+}
+check "ELF template riscv64/linux"     welf riscv64/linux EM_RISCV 64-bit LittleEndian 'SystemV'
+check "ELF template riscv64/freebsd"   welf riscv64/freebsd EM_RISCV 64-bit LittleEndian 'FreeBSD'
+check "ELF template riscv64/openbsd"   welf riscv64/openbsd EM_RISCV 64-bit LittleEndian 'OpenBSD'
+check "ELF template riscv32/linux"     welf riscv32/linux EM_RISCV 32-bit LittleEndian 'SystemV'
+check "ELF template loongarch64/linux" welf loongarch64/linux EM_LOONGARCH 64-bit LittleEndian 'SystemV'
+check "ELF template ppc64le/linux"     welf ppc64le/linux EM_PPC64 64-bit LittleEndian 'SystemV'
+check "ELF template ppc64le/freebsd"   welf ppc64le/freebsd EM_PPC64 64-bit LittleEndian 'FreeBSD'
+check "ELF template s390x/linux"       welf s390x/linux EM_S390 64-bit BigEndian 'SystemV'
+check "ELF template mips64/linux"      welf mips64/linux EM_MIPS 64-bit BigEndian 'SystemV'
+check "ELF template mips32/linux"      welf mips32/linux EM_MIPS 32-bit LittleEndian 'SystemV'
+check "ELF template sparcv9/linux"     welf sparcv9/linux EM_SPARCV9 64-bit BigEndian 'SystemV'
+check "container writers export vt_hdr_build, vt_patch_elf and the template on every wide kit" sh -c "
+    for k in $WIDEKITS; do llvm-nm -g --defined-only '$W/'\$k'/header.o' | grep -q ' T vt_hdr_build' && llvm-nm -g --defined-only '$W/'\$k'/header.o' | grep -q ' T vt_patch_elf' && llvm-nm -g --defined-only '$W/'\$k'/header.o' | grep -q vt_tmpl_elf_size || { echo \$k; exit 1; }; done"
+
+# wasm32: objects, exports, the module template (parsed, and executed when node is present)
+for k in $WASMKITS; do
+    check "$k objects are wasm" sh -c "llvm-objdump -h '$W/$k/start.o' | grep -q 'file format wasm'"
+    check "$k exports _start, vt_main, vt_mem_bump, the atomics and the module writer" sh -c "
+        llvm-nm -g --defined-only '$W/$k/start.o' | grep -q ' T _start' && llvm-nm -g --defined-only '$W/$k/selftest.o' | grep -q ' T vt_main' &&
+        llvm-nm -g --defined-only '$W/$k/start.o' | grep -q ' T vt_mem_bump' && llvm-nm -g --defined-only '$W/$k/atomics.o' | grep -q ' T vt_atomic_cas32' &&
+        llvm-nm -g --defined-only '$W/$k/atomics.o' | grep -q ' T vt_atomic_fetch_add8' && llvm-nm -g --defined-only '$W/$k/header.o' | grep -q ' T vt_wasm_build'"
+    check "$k atomics are wasm atomic opcodes and memory.atomic.wait32" sh -c "llvm-objdump -d '$W/$k/atomics.o' | grep -q 'i32.atomic.rmw.cmpxchg' && llvm-objdump -d '$W/$k/atomics.o' | grep -q 'atomic.fence' && llvm-objdump -d '$W/$k/syscalls.o' | grep -q 'memory.atomic.wait32'"
+    check "$k bulk memory helpers (memory.copy, memory.fill, memory.grow)" sh -c "llvm-objdump -d '$W/$k/start.o' | grep -q 'memory.copy' && llvm-objdump -d '$W/$k/start.o' | grep -q 'memory.fill' && llvm-objdump -d '$W/$k/start.o' | grep -q 'memory.grow'"
+    check "$k call trampolines use call_indirect" sh -c "llvm-objdump -d '$W/$k/abi.o' | grep -q call_indirect"
+done
+check "wasi kit imports WASI preview1 functions" sh -c "grep -aq 'wasi_snapshot_preview1' '$W/wasm32/wasi/syscalls.o' && grep -aq 'fd_write' '$W/wasm32/wasi/syscalls.o'"
+check "browser kit imports from env" sh -c "grep -aq 'vt_host_write' '$W/wasm32/browser/syscalls.o'"
+# the module template: bytes from the header object's data segment, patched like vt_wasm_build does, then parsed
+leb5hex() { awk -v v="$1" 'BEGIN { printf "%02x%02x%02x%02x%02x", (v % 128) + 128, (int(v / 128) % 128) + 128, (int(v / 16384) % 128) + 128, (int(v / 2097152) % 128) + 128, int(v / 268435456) }'; }
+wasm_module() { # kit outfile : template + body (i32.const 42, call 0, end) with patched sizes
+    llvm-objdump -s -j DATA "$W/$1/header.o" | awk '/^ [0-9a-f]+ / { h = substr($0, 7, 35); gsub(/ /, "", h); printf "%s", h }' > "$W/data.hex"
+    start=$(awk '{ print index($0, "0061736d01000000") }' "$W/data.hex")
+    [ "$start" -gt 0 ] || return 1
+    tmpl=$(cut -c$start- "$W/data.hex")
+    body=412a10000b
+    blen=5
+    n=$(( ${#tmpl} / 2 ))
+    codeoff=$(( n - 12 )); bodyoff=$(( n - 6 ))
+    hex=$(printf '%s' "$tmpl" | cut -c1-$(( codeoff * 2 ))) 
+    hex=$hex$(leb5hex $(( blen + 7 )))01$(leb5hex $(( blen + 1 )))00$body
+    printf '%s' "$hex" | awk '{ h = "0123456789abcdef"; for (i = 1; i <= length($0); i += 2) { v = (index(h, substr($0, i, 1)) - 1) * 16 + index(h, substr($0, i + 1, 1)) - 1; printf "\\%03o", v } }' > "$W/mod.esc"
+    printf "$(cat "$W/mod.esc")" > "$2"
+}
+wasm_tmpl_len() { n=$(( $(wc -c < "$W/data.hex") / 2 )); echo $n; }
+for k in $WASMKITS; do
+    check "$k module template builds a module" wasm_module $k "$W/$(echo $k | tr / _).wasm"
+    check "$k module parses (sections type import function memory export code)" sh -c "
+        llvm-objdump -h '$W/$(echo $k | tr / _).wasm' | awk '{print \$2}' | tr '\n' ' ' | grep -q 'TYPE IMPORT FUNCTION MEMORY EXPORT CODE'"
+    check "$k module disassembles (i32.const 42, call 0, end)" sh -c "llvm-objdump -d '$W/$(echo $k | tr / _).wasm' | grep -q 'i32.const.*42' && llvm-objdump -d '$W/$(echo $k | tr / _).wasm' | grep -q 'call'"
+done
+if command -v node >/dev/null 2>&1; then
+    runwasm() { # file kit : validate, instantiate with host stubs, run _start, expect exit code 42
+        node -e '
+            const fs = require("fs"); const bytes = fs.readFileSync(process.argv[1]); const kit = process.argv[2];
+            if (!WebAssembly.validate(bytes)) { console.error("invalid module"); process.exit(3); }
+            const exit = (c) => { throw { exitCode: c }; };
+            const imports = kit.endsWith("wasi")
+                ? { wasi_snapshot_preview1: { proc_exit: exit, fd_write: () => 0 } }
+                : { env: { vt_host_exit: exit, vt_host_write: () => 0 } };
+            const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), imports);
+            try { inst.exports._start(); } catch (e) { if (e && e.exitCode !== undefined) process.exit(e.exitCode === 42 ? 0 : 4); throw e; }
+            process.exit(5);' "$1" "$2"
+    }
+    for k in $WASMKITS; do check "$k module validates, instantiates and exits 42 under Node.js" runwasm "$W/$(echo $k | tr / _).wasm" $k; done
+else
+    echo "NOTE: node not found: the wasm module templates are parsed with llvm-objdump only"
+fi
+
+# dictionary rows of the wide kits (syscall gates): same comparison as the x86 and ARM rows
+if [ -n "$SYSINS" ] && [ -f "$SYSINS/syscalls.csv" ]; then
+    check "dictionary rows linux riscv64"     dict '^Linux$' riscv64-unknown-linux-gnu '^RISCV_64$' '.text'
+    check "dictionary rows linux riscv32"     dict '^Linux$' riscv32-unknown-linux-gnu '^RISCV_32$' '.text'
+    check "dictionary rows FreeBSD riscv64"   dict '^FreeBSD$' riscv64-unknown-freebsd '^RISCV_64$' '.text'
+    check "dictionary rows linux loongarch64" dict '^Linux$' loongarch64-unknown-linux-gnu '^LoongArch64$' '.text'
+    check "dictionary rows linux ppc64le"     dict '^Linux$' powerpc64le-unknown-linux-gnu '^PPC64LE$' '.text'
+    check "dictionary rows linux s390x"       dict '^Linux$' s390x-unknown-linux-gnu '^S390X$' '.text'
+    check "dictionary rows linux mips64"      dict '^Linux$' mips64-unknown-linux-gnuabi64 '^MIPS64$' '.text'
+    check "dictionary rows linux mips32"      dict '^Linux$' mipsel-unknown-linux-gnu '^MIPS32$' '.text'
+    check "dictionary rows linux sparcv9"     dict '^Linux$' sparcv9-unknown-linux-gnu '^SPARCV9$' '.text'
+fi
+
 echo "seed_targets: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
