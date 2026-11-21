@@ -358,6 +358,16 @@ Measured on `Linux x86_64` (2026-11-21, nine samples, the whole process, median;
 
 Open points: (1) no OSR, so a single long-running loop in a once-called function never tiers up (a later version lowers the loop as a separate function, or adds OSR entry at back edges through the existing `osr` part); (2) the extension math functions are not lowered, so `tiered` and `native` cannot run them compiled; they stay interpreted until the lowering gains the kernels (Section 10); (3) the exact byte of `exec_profile` values may grow; (4) a debugger-aware `native` build with a trap map is deferred.
 
+## 17.2 Status after the second build (add-only)
+
+| Part | Status |
+| :--- | :--- |
+| tier-up install and calling-convention bridge | **built** (`vbf_interpreter/native.vtra`): in process lowering of the module, W^X mapping, indirect call through a trampoline, closure rule, tier down at the call site; proof by the marker fixture (machine stack against arena) and by `native_calls`; `fib(30)` runs about six times faster than `interpret` including the 65 ms install cost; no OSR |
+| step budget, debugger hooks | **built**, doc 38; unattached overhead 0 to 2 percent |
+| `vbf_pack --exec-mode=` | **built** for the VMAR header (`launcher/vbf_pack.vtra`); XMOD attach for VBF modules open |
+| float module split | **built**: `vbf_interpreter_float`; core driver without it |
+| operation table extension (saturating, overflow, carry, wide, rotate, `gep.byte`, `memcpy` family, `switch`), complex operations, special functions with accuracy classes, streaming start | **not built** |
+
 ---
 
 # 18. Cross-Links

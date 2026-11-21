@@ -1,0 +1,143 @@
+$lang: 1;
+# native.vtra : the in process native tier of mode `tiered` (docs/platform/vvm/37 section 9). The driver supplies the listing, the dictionary tables and the bindings (vx_native_setup) and enables the tier
+# (vx_native_enable): the first function that becomes hot makes the lowering of platform/vdk lower the whole module once into a code image, the image is copied into a private mapping that is
+# written first and made read and execute afterwards (never write and execute together), and a function the closure rule accepts gets its entry in `vx_nat`. The interpreter loop then
+# enters it with a real indirect call through the trampoline (argument words pushed right to left as the lowering expects, result in the accumulator). The trampoline bytes live at the end of the image.
+# Closure rule: the function and every function it calls (transitively) must be free of the operations that need addresses of the lowered image (`gaddr`, `faddr`, aggregate `cref`), of `call.ind`,
+# of the operations the lowering refuses, of a result of more than one word, and of host calls that map or unmap memory (the interpreter tracks guest regions) or take the call number as an argument.
+# Calls from the interpreter pass scalar word arguments only; a call with an aggregate argument runs in the interpreter (the tier down at the call site). A trap raised in native code is the
+# routine of the lowering (same message, status one) and the arithmetic faults are the machine faults: the same as in the interpreter.
+#   vx_native_setup(catn, tabn, srcn, &[uint8] bindings) -> int64   the driver has read catalog.table into lw_cat, the target table into lw_tab, the listing into lw_src; binds `entry` and `imp` lines
+#   vx_native_enable()                                              registers the install hook (vx_st[VX_ST_NATHOOK])
+#   vx_native_install(fn) -> uint64                                 0 installed, else a code: 2000 lowering failed, 3000 + op the function (or a callee) is refused, 4000 mapping failed
+$import: ./state;
+$import: $vdk::lowering;
+
+$buf[uint8:64] vx_tramp_bytes;
+
+$fn:"vx_native_num"(&[uint8] s, &uint64 at) -> uint64 {
+    $var: uint64 v <- 0;
+    $while (*at < s.len && s[*at] == 32) { *at <- *at + 1; }
+    $while (*at < s.len && s[*at] >= 48 && s[*at] <= 57) { v <- v * 10 + (s[*at] as uint64 - 48); *at <- *at + 1; }
+    $ret v;
+}
+
+$fn:"vx_native_setup"(uint64 catn, uint64 tabn, uint64 srcn, &[uint8] bind) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $if (catn > LW_CAT_MAX || tabn > LW_TAB_MAX || srcn > LW_SRC_MAX) { $ret 1; }
+    lw_st[4] <- catn; lw_st[3] <- tabn; lw_st[2] <- srcn; lw_st[36] <- 0;
+    $while (p < bind.len) {
+        $if (bind[p] == 101) {
+            $while (p < bind.len && bind[p] != 32) { p += 1; }
+            lw_st[8] <- vx_native_num(bind, &p);
+        } $else $if (bind[p] == 105) {
+            $while (p < bind.len && bind[p] != 32) { p += 1; }
+            a <- vx_native_num(bind, &p); b <- vx_native_num(bind, &p); c <- vx_native_num(bind, &p);
+            lw_imp_nr[a] <- b; lw_imp_raw[a] <- c;
+        }
+        $while (p < bind.len && bind[p] != 10) { p += 1; }
+        p += 1;
+    }
+    $ret 0;
+}
+
+# the trampoline: rdi entry, rsi argument count, rdx argument words; pushes them right to left, calls, drops them, returns the accumulator
+$fn:"vx_native_tramp_fill"(uint64 at) {
+    $var: Arr[uint8:27] t;
+    $var: uint64 j <- 0;
+    t[0] <- 0x55; t[1] <- 0x48; t[2] <- 0x89; t[3] <- 0xE5; t[4] <- 0x53;
+    t[5] <- 0x48; t[6] <- 0x89; t[7] <- 0xF1;
+    t[8] <- 0x48; t[9] <- 0x85; t[10] <- 0xC9;
+    t[11] <- 0x74; t[12] <- 0x08;
+    t[13] <- 0x48; t[14] <- 0xFF; t[15] <- 0xC9;
+    t[16] <- 0xFF; t[17] <- 0x34; t[18] <- 0xCA;
+    t[19] <- 0xEB; t[20] <- 0xF3;
+    t[21] <- 0xFF; t[22] <- 0xD7;
+    t[23] <- 0x48; t[24] <- 0x8D; t[25] <- 0x65; t[26] <- 0xF8;
+    $while (j < 27) { lw_code[at + j] <- t[j]; j += 1; }
+    lw_code[at + 27] <- 0x5B; lw_code[at + 28] <- 0x5D; lw_code[at + 29] <- 0xC3;
+    $ret;
+}
+
+# one lowering, one mapping
+$fn:"vx_native_prepare"() -> uint64 {
+    $var: int64 st <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 tr <- 0;
+    $var: int64 map <- 0;
+    $var: uint64 j <- 0;
+    st <- lw_load_tables() as int64;
+    $if (st == 0) { st <- lw_lower_module(); }
+    $if (st != 0) { vx_st[VX_ST_NATSTATE] <- 2; $ret 2000; }
+    n <- lw_st[0];
+    tr <- (n + 15) & 0xFFFFFFFFFFFFFFF0;
+    vx_native_tramp_fill(tr);
+    len <- (tr + 32 + 4095) & 0xFFFFFFFFFFFFF000;
+    map <- $sys_call(9, 0, len, 3, 0x22, 0 - 1, 0);
+    $if (map < 0 && map > 0 - 4096) { vx_st[VX_ST_NATSTATE] <- 2; $ret 4000; }
+    j <- 0;
+    $while (j < tr + 30) { *((map as uint64 + j) as &uint8) <- lw_code[j]; j += 1; }
+    $if ($sys_call(10, map, len, 5) != 0) { vx_st[VX_ST_NATSTATE] <- 2; $ret 4000; }
+    vx_st[VX_ST_NATSTATE] <- 1;
+    vx_st[VX_ST_NATTRAMP] <- map as uint64 + tr;
+    vx_st[VX_ST_NATBASE] <- map as uint64;
+    $ret 0;
+}
+
+$fn:"vx_native_closure"() {
+    $var: uint64 f <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 ch <- 1;
+    $var: uint64 from <- 0;
+    $var: uint64 to <- 0;
+    $var: uint64 nr <- 0;
+    $while (f < 4096) {
+        vx_nat_ok[f] <- 0;
+        $if (vx_fn_def[f] != 0) {
+            vx_nat_ok[f] <- 1;
+            $if (vx_fn_block[f] != 0 || vx_nblock[f] != 0 || vx_fn_rw[f] > 1) { vx_nat_ok[f] <- 2; }
+        }
+        f += 1;
+    }
+    $if (vx_st[VX_ST_NCE] >= 32768) { f <- 0; $while (f < 4096) { vx_nat_ok[f] <- 2; f += 1; } $ret; }
+    $while (ch != 0) {
+        ch <- 0; e <- 0;
+        $while (e < vx_st[VX_ST_NCE]) {
+            from <- vx_ce_from[e] as uint64; to <- vx_ce_to[e] as uint64;
+            $if (vx_nat_ok[from] == 1) {
+                $if (to >= 0x8000) {
+                    to <- to - 0x8000; nr <- vx_imp_nr[to];
+                    $if (vx_imp_raw[to] != 0 || nr == 9 || nr == 10 || nr == 11 || nr == 12 || nr == 25 || nr == 28) { vx_nat_ok[from] <- 2; ch <- 1; }
+                } $else $if (vx_nat_ok[to] != 1) { vx_nat_ok[from] <- 2; ch <- 1; }
+            }
+            e += 1;
+        }
+    }
+    $ret;
+}
+
+$fn:"vx_native_install"(uint64 fn) -> uint64 {
+    $var: uint64 st <- 0;
+    $if (fn >= 4096) { $ret 3000; }
+    $if (vx_st[VX_ST_NATSTATE] == 0) {
+        vx_native_closure();
+        st <- vx_native_prepare();
+        $if (st != 0) { $ret st; }
+    }
+    $if (vx_st[VX_ST_NATSTATE] != 1) { $ret 2000; }
+    $if (vx_nat_ok[fn] != 1) { $ret 3000 + vx_fn_block[fn] as uint64 + vx_nblock[fn] as uint64; }
+    $if (lw_ek[fn] != 1) { $ret 3001; }
+    vx_nat[fn] <- vx_st[VX_ST_NATBASE] + lw_ecode[fn];
+    vx_st[VX_ST_NATINST] <- vx_st[VX_ST_NATINST] + 1;
+    $ret 0;
+}
+
+$fn:"vx_native_enable"() {
+    $var: $fn(uint64) -> uint64 h <- &vx_native_install;
+    vx_st[VX_ST_NATHOOK] <- h as uint64;
+    $ret;
+}

@@ -53,6 +53,8 @@ if command -v cc > /dev/null 2>&1; then
         runout "$VBFX" --verify=read --bindings="$b.bind" "$v"
         if [ "$(cat "$RUN/rc")" = 0 ] && "$RUN/fm_fix" check "$RUN/o" "$b.out" "$(cat "$b.tol")"; then nf=$((nf+1)); else bad "float math fixture $name"; fi
     done
+    f1=$(ls "$RUN"/fm/*.vbfs | head -n 1); runout "$VBFX_CORE" --verify=read --bindings="${f1%.vbfs}.bind" "$f1"
+    [ "$(cat "$RUN/rc")" = 120 ] && grep -q ERR_VBFX_UNSUPPORTED_OP "$RUN/e" && ok "the core driver (no float module) refuses a float math operation at decode" || bad "core driver float refusal"
     [ "$nf" -ge 40 ] && ok "float math fixtures: $nf operations equal the C library within their tolerance (exact operations bit for bit)" || bad "float math fixtures: only $nf equal"
     # a wrong expectation must be caught
     cp "$RUN/nt/nt_gcd_w64.out" "$RUN/wrong.out"; printf 'x' | dd of="$RUN/wrong.out" bs=1 seek=3 conv=notrunc 2> /dev/null
@@ -165,5 +167,52 @@ mutate floor_remainder_becomes_quotient exec.vtra 's/\$ret (sx % sy) as uint64 \
 mutate edge_copy_skipped exec.vtra 's/vx_vs\[s + q\] <- vx_tmp\[tp + q\]; q += 1;/q += 1;/'
 mutate load_width_wrong decode.vtra 's/vx_emit(pc, VXO_LOAD, 0, dst, vx_av(i, pj), 0, 0, w, vx_mask(w), vx_size(rt) as int64);/vx_emit(pc, VXO_LOAD, 0, dst, vx_av(i, pj), 0, 0, w, vx_mask(w), 1);/'
 [ "$mutants" -ge 4 ] && [ "$caught" = "$mutants" ] && ok "mutation checks: $caught of $mutants wrong interpreters caught" || bad "mutation checks: $caught of $mutants caught"
+# 6 the native tier (tier.vtra, native.vtra): code installed and entered through an indirect call
+N=$HERE/fixtures
+nconv() { "$CONVERT" < "$1" > "$RUN/nc" 2>/dev/null; tail -n +2 "$RUN/nc" > "$2"; awk -f "$LOWDIR/bindings.awk" "$1" > "$3"; }
+nconv "$N/native_marker.vtra" "$RUN/nm.l" "$RUN/nm.b"
+runout "$VBFX" --exec-mode=interpret --bindings="$RUN/nm.b" "$RUN/nm.l"; [ "$(cat "$RUN/rc")" = 0 ] && ok "marker function in interpret: every call sees the arena (result 0)" || bad "marker interpret"
+runout "$VBFX" --exec-mode=tiered --tierup=10:100 --diag --bindings="$RUN/nm.b" "$RUN/nm.l"
+[ "$(cat "$RUN/rc")" = 90 ] && grep -q 'installed=1 native_calls=90' "$RUN/e" && ok "marker function in tiered: the 90 calls after the threshold ran in machine code (the local object lives on the machine stack: result 90)" || bad "marker tiered"
+runout "$VBFX" --exec-mode=tiered --tierup=1:2 --diag --bindings="$RUN/nm.b" "$RUN/nm.l"
+[ "$(cat "$RUN/rc")" = 99 ] && ok "marker function with threshold 1: 99 native calls" || bad "marker threshold one"
+runout "$VBFX" --exec-mode=tiered --tierup=10:100 --native-install=off --diag --bindings="$RUN/nm.b" "$RUN/nm.l"
+[ "$(cat "$RUN/rc")" = 0 ] && grep -q 'installed=0 native_calls=0' "$RUN/e" && ok "native install off: the simulated cell keeps the interpreter" || bad "native install off"
+nconv "$N/native_data_blocked.vtra" "$RUN/nd.l" "$RUN/nd.b"
+runout "$VBFX" --exec-mode=interpret --bindings="$RUN/nd.b" "$RUN/nd.l"; ref=$(cat "$RUN/rc"); cp "$RUN/o" "$RUN/nd.o"
+runout "$VBFX" --exec-mode=tiered --tierup=2:4 --diag --bindings="$RUN/nd.b" "$RUN/nd.l"
+[ "$(cat "$RUN/rc")" = "$ref" ] && grep -q 'installed=0 native_calls=0' "$RUN/e" && grep -q 'refused=1' "$RUN/e" && ok "a function that addresses data is refused by the closure rule and keeps running in the interpreter (tier down)" || bad "data blocked"
+sed "s/FIBN/30/" "$N/native_fib.vtra" > "$RUN/nf.vtra"; nconv "$RUN/nf.vtra" "$RUN/nf.l" "$RUN/nf.b"
+runout "$VBFX" --exec-mode=interpret --bindings="$RUN/nf.b" "$RUN/nf.l"; ref=$(cat "$RUN/rc")
+t0=$(date +%s%N); "$VBFX" --exec-mode=interpret --bindings="$RUN/nf.b" "$RUN/nf.l" > /dev/null 2>&1; t1=$(date +%s%N)
+runout "$VBFX" --exec-mode=tiered --tierup=10:100 --diag --bindings="$RUN/nf.b" "$RUN/nf.l"; trc=$(cat "$RUN/rc")
+t2=$(date +%s%N); "$VBFX" --exec-mode=tiered --tierup=10:100 --bindings="$RUN/nf.b" "$RUN/nf.l" > /dev/null 2>&1; t3=$(date +%s%N)
+[ "$trc" = "$ref" ] && ok "fib: tiered equals interpret" || bad "fib tiered result"
+[ $(( (t3 - t2) * 2 )) -lt $(( t1 - t0 )) ] && ok "fib(30): tiered at least twice as fast as interpret (interpret $(( (t1 - t0) / 1000000 )) ms, tiered $(( (t3 - t2) / 1000000 )) ms)" || bad "fib tiered not faster ($(( (t1 - t0) / 1000000 )) ms against $(( (t3 - t2) / 1000000 )) ms)"
+# 7 hooks and the step budget
+runout "$VBFX" --exec-mode=interpret --bindings="$RUN/nf.b" "$RUN/nf.l"; cp "$RUN/o" "$RUN/h0.o"; h0=$(cat "$RUN/rc")
+runout "$VBFX" --exec-mode=interpret --hook-count --bindings="$RUN/nf.b" "$RUN/nf.l"
+[ "$(cat "$RUN/rc")" = "$h0" ] && cmp -s "$RUN/o" "$RUN/h0.o" && grep -Eq 'hooks: insn=[1-9][0-9]* call=[1-9][0-9]* ret=[1-9][0-9]* trap=0' "$RUN/e" && ok "hooks attached: same result, events counted" || bad "hooks attached"
+cp "$RUN/e" "$RUN/h1.e"; runout "$VBFX" --exec-mode=interpret --hook-count --bindings="$RUN/nf.b" "$RUN/nf.l"; cmp -s "$RUN/e" "$RUN/h1.e" && ok "hook event counts are deterministic" || bad "hook determinism"
+runout "$VBFX" --exec-mode=interpret --max-steps=5000 --bindings="$RUN/nf.b" "$RUN/nf.l"
+[ "$(cat "$RUN/rc")" = 124 ] && grep -q ERR_VBFX_STEP_LIMIT "$RUN/e" && ok "step budget: the run stops with the registered code (status 124)" || bad "step budget"
+runout "$VBFX" --exec-mode=interpret --max-steps=2000000000 --bindings="$RUN/nf.b" "$RUN/nf.l"; [ "$(cat "$RUN/rc")" = "$h0" ] && ok "a budget that is not reached changes nothing" || bad "budget not reached"
+# 8 vbf_pack --exec-mode
+build_unit_float "$VETRA/platform/vvm/launcher/vbf_pack.vtra" "$RUN/vbf_pack" > /dev/null 2>&1
+if [ -x "$RUN/vbf_pack" ]; then
+    printf 'VMAR\r\n\032\000\001\000\001\000\000\000\000\000\200\000\000\000\000\000\000\000\200\000\000\000\000\000\000\000' > "$RUN/img.vmar"
+    dd if=/dev/zero bs=1 count=96 >> "$RUN/img.vmar" 2> /dev/null
+    "$RUN/vbf_pack" --exec-mode=tiered --exec-profile=startup "$RUN/img.vmar" "$RUN/img2.vmar" && runout "$VBFX" --image-header="$RUN/img2.vmar" --resolve-only --bindings="$RUN/nf.b" "$RUN/nf.l"
+    [ "$(cat "$RUN/o")" = tiered ] && grep -q 'source=header' "$RUN/e" && ok "vbf_pack --exec-mode=tiered: the launcher resolves it from the header" || bad "vbf_pack round trip"
+    "$RUN/vbf_pack" --exec-mode=fast "$RUN/img.vmar" "$RUN/img3.vmar" 2> /dev/null; [ "$?" = 2 ] && ok "vbf_pack refuses an unknown mode" || bad "vbf_pack bad mode"
+    runout "$VBFX" --image-header="$RUN/img2.vmar" --exec-mode=interpret --resolve-only --bindings="$RUN/nf.b" "$RUN/nf.l"; [ "$(cat "$RUN/o")" = interpret ] && ok "the flag beats the packed header" || bad "flag over header"
+else bad "vbf_pack did not build"; fi
+# 9 the launcher chooses the build: core driver for a module without float math, float driver otherwise
+runout env VBFX_DRIVER="$VBFX" VBFX_DRIVER_CORE="$VBFX_CORE" VBFX_LOWER="$LOWER" VBFX_TMP="$RUN" sh "$VETRA/platform/vvm/launcher/vbfx.sh" --exec-mode=interpret --bindings="$RUN/nf.b" "$RUN/nf.l"
+[ "$(cat "$RUN/rc")" = "$h0" ] && ok "launcher with a core driver runs an integer module" || bad "launcher core"
+if [ -n "${f1:-}" ]; then
+    runout env VBFX_DRIVER="$VBFX" VBFX_DRIVER_CORE="$VBFX_CORE" VBFX_TMP="$RUN" sh "$VETRA/platform/vvm/launcher/vbfx.sh" --verify=read --exec-mode=interpret --bindings="${f1%.vbfs}.bind" "$f1"
+    [ "$(cat "$RUN/rc")" = 0 ] && ok "launcher falls to the float driver for a module with float math" || bad "launcher float fallback"
+fi
 echo "vbf_interpreter tests: $passes passed, $fails failed, $skips skipped"
 [ "$fails" = 0 ]

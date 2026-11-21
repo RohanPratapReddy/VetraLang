@@ -3,6 +3,7 @@
 #   interpret and tiered   the interpreter driver ($VBFX_DRIVER) runs the module in this process tree
 #   native                 the whole module is lowered ahead of time ($VBFX_LOWER with the dictionary of the target) into one ELF kept in the native cache (keyed by the core hash) and run directly:
 #                          no interpreter runs
+# VBFX_DRIVER_CORE (optional): the driver built without the float math module; used when it can load the module.
 # Flags handled here: --exec-mode=M --native-cache=DIR --native-build=on|off --exec-fallback=on|off --bindings=FILE --diag; every flag is also given to the driver (which resolves the mode with the same
 # policy, flags, environment VVM_EXEC_MODE VVM_EXEC_POLICY and the module fields). Environment: VBFX_DRIVER (driver binary), VBFX_LOWER (lower_file binary), VETRA_CACHE_DIR, TARGET (kit directory name, default
 # x86_64_linux_gnu), DICT_DIR, VBFX_TMP (scratch directory, default $TMPDIR or /root/.tmp).
@@ -12,6 +13,7 @@ VETRA=$(cd "$HERE/../../.." && pwd)
 DRIVER=${VBFX_DRIVER:?VBFX_DRIVER is not set}
 DD=${DICT_DIR:-$VETRA/platform/vdk/dictionary}
 TARGET=${TARGET:-x86_64_linux_gnu}
+export VBFX_DICT_DIR=${VBFX_DICT_DIR:-$DD}
 CACHE=${VETRA_CACHE_DIR:+$VETRA_CACHE_DIR/native}
 BUILD=on; FALLBACK=on; BIND=; DIAG=0; MODULE=; EXPLICIT=0; MODEARG=
 ARGS=; PROG=
@@ -37,7 +39,11 @@ trap 'rm -rf "$T"' EXIT
 # 1 the mode, resolved by the driver (standard output: the mode word)
 MODE=$("$DRIVER" $ARGS $MODEARG --resolve-only "$MODULE" 2> "$T/res"); RC=$?
 [ "$RC" = 0 ] || { cat "$T/res" >&2; exit "$RC"; }
-if [ "$MODE" != native ]; then exec "$DRIVER" $ARGS $MODEARG "$MODULE" ${PROG:+-- $PROG}; fi
+if [ "$MODE" != native ]; then
+    # the core driver (no float math module) runs a module that needs none; the probe loads and decodes without running, and a float math operation sends the module to the float driver
+    if [ -n "${VBFX_DRIVER_CORE:-}" ] && "$VBFX_DRIVER_CORE" $ARGS $MODEARG --resolve-only "$MODULE" > /dev/null 2>&1; then DRIVER=$VBFX_DRIVER_CORE; fi
+    exec "$DRIVER" $ARGS $MODEARG "$MODULE" ${PROG:+-- $PROG}
+fi
 # 2 native: cache lookup, ahead of time build, run
 [ "$DIAG" = 1 ] && cat "$T/res" >&2
 [ -n "$CACHE" ] || CACHE=${TMPDIR:-/root/.tmp}/vbfx-native

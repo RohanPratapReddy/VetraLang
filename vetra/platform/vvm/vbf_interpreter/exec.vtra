@@ -11,7 +11,6 @@ $import: ./mem;
 $import: ./tier;
 $import: ./numtheory;
 $import: ./vector;
-$import: ./fmath;
 
 $fn:"vx_f64"(uint64 bits) -> float64 { $var: uint64 t <- bits; $ret *(&t as &float64); }
 $fn:"vx_b64"(float64 f) -> uint64 { $var: float64 t <- f; $ret *(&t as &uint64); }
@@ -83,6 +82,58 @@ $fn:"vx_host"(uint64 ent, uint64 ps, uint64 n, uint64 base) -> uint64 {
     }
     $ret r as uint64;
 }
+
+# enter machine code installed by native.vtra: the trampoline (a function pointer kept in vx_st) takes the entry, the argument count and the argument words (vx_natargs) and returns the result word
+$fn:"vx_native_enter"(uint64 entry, uint64 argc) -> uint64 {
+    $var: $fn(uint64, uint64, &uint64) -> uint64 tr <- vx_st[VX_ST_NATTRAMP] as $fn(uint64, uint64, &uint64) -> uint64;
+    vx_st[VX_ST_NATCALLS] <- vx_st[VX_ST_NATCALLS] + 1;
+    $ret tr(entry, argc, &vx_natargs[0]);
+}
+
+# debugger hook points (docs/platform/vvm/37 section 13, the table in docs/platform/vvm/38): `dbg` is a local of the loop, zero when nothing is attached, so the unattached cost is one test per record
+$fn:"vx_dbg_insn"(uint64 pc, uint64 fn) {
+    $var: uint64 n <- vx_st[VX_ST_STEPS] + 1;
+    vx_st[VX_ST_STEPS] <- n;
+    $if (vx_st[VX_ST_STEPLIM] != 0 && n > vx_st[VX_ST_STEPLIM]) {
+        $sys_write(2, "vetra: step budget exceeded (ERR_VBFX_STEP_LIMIT)\n", 50);
+        $sys_exit(124);
+    }
+    $if (vx_st[VX_ST_HK_INSN] != 0) {
+        $var: $fn(uint64, uint64) -> uint64 h <- vx_st[VX_ST_HK_INSN] as $fn(uint64, uint64) -> uint64;
+        vx_st[VX_ST_EV_INSN] <- vx_st[VX_ST_EV_INSN] + 1;
+        h(pc, fn);
+    }
+    $ret;
+}
+
+$fn:"vx_dbg_call"(uint64 callee, uint64 depth) {
+    $if (vx_st[VX_ST_HK_CALL] != 0) {
+        $var: $fn(uint64, uint64) -> uint64 h <- vx_st[VX_ST_HK_CALL] as $fn(uint64, uint64) -> uint64;
+        vx_st[VX_ST_EV_CALL] <- vx_st[VX_ST_EV_CALL] + 1;
+        h(callee, depth);
+    }
+    $ret;
+}
+
+$fn:"vx_dbg_ret"(uint64 fn, uint64 depth) {
+    $if (vx_st[VX_ST_HK_RET] != 0) {
+        $var: $fn(uint64, uint64) -> uint64 h <- vx_st[VX_ST_HK_RET] as $fn(uint64, uint64) -> uint64;
+        vx_st[VX_ST_EV_RET] <- vx_st[VX_ST_EV_RET] + 1;
+        h(fn, depth);
+    }
+    $ret;
+}
+
+# vx_hook_set(kind, hook): kind 1 instruction (pc, function), 2 call (callee, depth), 3 return (function, depth), 4 trap (kind); vx_hook_clear removes every hook; vx_step_limit(n) sets the budget (0 none)
+$fn:"vx_hook_set"(uint64 kind, uint64 hook) {
+    $if (kind >= 1 && kind <= 4) { vx_st[VX_ST_HK_INSN + kind - 1] <- hook; }
+    $ret;
+}
+$fn:"vx_hook_clear"() {
+    vx_st[VX_ST_HK_INSN] <- 0; vx_st[VX_ST_HK_CALL] <- 0; vx_st[VX_ST_HK_RET] <- 0; vx_st[VX_ST_HK_TRAP] <- 0;
+    $ret;
+}
+$fn:"vx_step_limit"(uint64 n) { vx_st[VX_ST_STEPLIM] <- n; $ret; }
 
 $fn:"vx_edge"(uint64 e, uint64 base) -> uint64 {
     $var: uint64 n <- vx_edn[e] as uint64;
@@ -343,7 +394,9 @@ $fn:"vx_run"(uint64 uid) -> uint64 {
     $var: uint64 callee <- 0;
     $var: uint64 maxfr <- vx_st[VX_ST_MAXFR];
     $var: uint64 tier <- vx_st[VX_ST_TIER];
+    $var: uint64 dbg <- (vx_st[VX_ST_HK_INSN] | vx_st[VX_ST_HK_CALL] | vx_st[VX_ST_HK_RET] | vx_st[VX_ST_STEPLIM]) != 0;
     $loop {
+        $if (dbg != 0) { vx_dbg_insn(pc, cur); }
         op <- vx_op[pc] as uint64;
         sub <- vx_sub[pc] as uint64;
         a <- vx_a[pc] as uint64; b <- vx_b[pc] as uint64; c <- vx_c[pc] as uint64; d <- vx_d[pc] as uint64;
@@ -369,6 +422,7 @@ $fn:"vx_run"(uint64 uid) -> uint64 {
                 $if (vx_cmp(sub, vx_vs[base + a], k as uint64, w) != 0) { pc <- vx_edge(d, base); } $else { pc <- vx_edge(c, base); }
             }
             $case 10: {
+                $if (dbg != 0) { vx_dbg_ret(cur, depth); }
                 q <- 0;
                 $if (depth == 0) { $ret vx_vs[base + a]; }
                 depth -= 1;
@@ -377,11 +431,13 @@ $fn:"vx_run"(uint64 uid) -> uint64 {
                 pc <- vx_fr_pc[depth] as uint64; base <- vx_fr_base[depth] as uint64; sp <- vx_fr_sp[depth]; slots <- vx_fr_ns[depth] as uint64;
             }
             $case 11: {
+                $if (dbg != 0) { vx_dbg_ret(cur, depth); }
                 $if (depth == 0) { $ret 0; }
                 depth -= 1;
                 pc <- vx_fr_pc[depth] as uint64; base <- vx_fr_base[depth] as uint64; sp <- vx_fr_sp[depth]; slots <- vx_fr_ns[depth] as uint64;
             }
             $case 12: {
+                $if (dbg != 0) { vx_dbg_ret(cur, depth); }
                 $if (depth == 0) { $ret k as uint64; }
                 depth -= 1;
                 vx_vs[vx_fr_dst[depth] as uint64] <- k as uint64;
@@ -478,6 +534,18 @@ $fn:"vx_run"(uint64 uid) -> uint64 {
             $case 49: { vx_trap(); }
             $case 36: {
                 callee <- k as uint64;
+                $if (tier != 0 && vx_nat[callee] != 0 && m <= 1) {
+                    x <- 1; q <- 0;
+                    $while (q < c) { $if (vx_pool[a + 2 * q + 1] != 1 || q >= 64) { x <- 0; } q += 1; }
+                    $if (x != 0) {
+                        q <- 0;
+                        $while (q < c) { vx_natargs[q] <- vx_vs[base + vx_pool[a + 2 * q] as uint64]; q += 1; }
+                        r <- vx_native_enter(vx_nat[callee], c);
+                        $if (m != 0) { vx_vs[base + d] <- r; }
+                        pc += 1;
+                        $continue;
+                    }
+                }
                 $if (depth + 1 >= maxfr) { vx_trap(); }
                 nb <- base + slots;
                 $if (nb + vx_fn_slots[callee] as uint64 + 8 > VX_VS_WORDS) { vx_trap(); }
@@ -493,6 +561,7 @@ $fn:"vx_run"(uint64 uid) -> uint64 {
                 depth += 1;
                 base <- nb; cur <- callee; slots <- vx_fn_slots[callee] as uint64;
                 $if (tier != 0) { vx_calls[callee] <- vx_calls[callee] + 1; vx_tier_note_call(callee); }
+                $if (dbg != 0) { vx_dbg_call(callee, depth); }
                 pc <- vx_fn_pc[callee] as uint64;
             }
             $case 37: {
@@ -513,6 +582,7 @@ $fn:"vx_run"(uint64 uid) -> uint64 {
                 depth += 1;
                 base <- nb; cur <- callee; slots <- vx_fn_slots[callee] as uint64;
                 $if (tier != 0) { vx_calls[callee] <- vx_calls[callee] + 1; vx_tier_note_call(callee); }
+                $if (dbg != 0) { vx_dbg_call(callee, depth); }
                 pc <- vx_fn_pc[callee] as uint64;
             }
             $case 38: {
@@ -525,7 +595,10 @@ $fn:"vx_run"(uint64 uid) -> uint64 {
                 pc += 1;
             }
             $case 40: { pc += 1; }
-            $case 41: { vx_vs[base + d] <- vx_fmath(k as uint64, vx_vs[base + a], vx_vs[base + b], w); pc += 1; }
+            $case 41: {
+                $var: $fn(uint64, uint64, uint64, uint64) -> uint64 fmh <- vx_st[VX_ST_FM_RUN] as $fn(uint64, uint64, uint64, uint64) -> uint64;
+                vx_vs[base + d] <- fmh(k as uint64, vx_vs[base + a], vx_vs[base + b], w); pc += 1;
+            }
             $case 44: {
                 x <- vx_x1[pc];
                 y <- vx_x2[pc];

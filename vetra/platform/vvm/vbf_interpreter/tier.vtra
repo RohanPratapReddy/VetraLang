@@ -6,7 +6,7 @@ $lang: 1;
 #   vx_tier_note_call(uint64 fn), vx_tier_note_loop(uint64 fn)       called by the interpreter loop when the mode is tiered
 #   vx_tier_apply_hints(&VxXmod x)                  the hot, cold and no_native rows of XMOD
 #   cells: 0 interpreter, 1 queued, 2 compiled (simulated), 3 pinned to the interpreter
-#   events: 1 candidate, 2 refused (op = the refused VBF opcode), 3 compiled, 4 pinned, 5 queue full, 6 no_native hint
+#   events: 1 candidate, 2 refused (op = the refused VBF opcode, or the code of native.vtra), 3 compiled, 4 pinned, 5 queue full, 6 no_native hint, 8 machine code installed (native.vtra: the cell entry is in vx_nat)
 $import: ./state;
 $import: ./policy;
 
@@ -42,6 +42,18 @@ $fn:"vx_tier_compile"(uint64 fn) {
         vx_tier_event(2, fn, op);
         $if (vx_fails[fn] as uint64 >= vx_st[VX_ST_FAILLIM]) { vx_cell[fn] <- 3; vx_tier_event(4, fn, op); } $else { vx_cell[fn] <- 0; }
         $ret;
+    }
+    $if (vx_st[VX_ST_NATHOOK] != 0) {
+        $var: $fn(uint64) -> uint64 hook <- vx_st[VX_ST_NATHOOK] as $fn(uint64) -> uint64;
+        op <- hook(fn);
+        $if (op != 0) {
+            vx_fails[fn] <- vx_fails[fn] + 1;
+            vx_st[VX_ST_NREFUSED] <- vx_st[VX_ST_NREFUSED] + 1;
+            vx_tier_event(2, fn, op);
+            vx_cell[fn] <- 3; vx_tier_event(4, fn, op);
+            $ret;
+        }
+        vx_tier_event(8, fn, 0);
     }
     vx_cell[fn] <- 2;
     vx_st[VX_ST_NCOMPILED] <- vx_st[VX_ST_NCOMPILED] + 1;

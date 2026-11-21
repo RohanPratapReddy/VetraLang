@@ -1,0 +1,91 @@
+$lang: 8;
+# vbf_pack.vtra : packer of the execution mode (docs/platform/vvm/37 sections 2 and 3). Usage:  vbf_pack [--exec-mode=M] [--exec-profile=P] INPUT OUTPUT
+# INPUT is a VMAR image (the header fields exec_mode and exec_profile, bytes 100 and 101, are written; the content is not touched). Modes: interpret tiered native auto (absent removes a mode); profiles: startup throughput interactive. Status 0, 2 for a flag or field refusal, 3 for an unreadable or unsupported input.
+$import: $vvm::image;
+
+$buf[uint8:16777216] vp_in;
+$buf[uint8:16777216] vp_out;
+$buf[uint8:16384] vp_cmd;
+$buf[uint8:4096] vp_pa;
+$buf[uint8:4096] vp_pb;
+$buf[uint8:512] vp_x;
+
+$fn:"vp_fail"(str m, int64 rc) -> int64 { $sys_write(2, m.ptr, m.len); $sys_write(2, "\n", 1); $ret rc; }
+
+$fn:"vp_read"(&[uint8] path0, &[uint8] buf) -> uint64 {
+    $var: int64 fd <- $sys_open(path0.ptr, 0, 0);
+    $var: uint64 n <- 0;
+    $var: int64 got <- 0;
+    $if (fd < 0) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $loop { got <- $sys_read(fd, &buf[n], buf.len - n); $if (got <= 0) { $break; } n += got as uint64; }
+    $sys_close(fd);
+    $ret n;
+}
+
+$fn:"vp_has"(&[uint8] s, uint64 at, uint64 len, str p) -> bool {
+    $var: uint64 j <- 0;
+    $if (len < p.len) { $ret false; }
+    $while (j < p.len) { $if (s[at + j] != p[j]) { $ret false; } j += 1; }
+    $ret true;
+}
+
+$fn:"vp_uint"(&[uint8] s, uint64 at, uint64 len) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 j <- 0;
+    $while (j < len) { v <- v * 10 + (s[at + j] as uint64 - 48); j += 1; }
+    $ret v;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 cn <- vp_read("/proc/self/cmdline", vp_cmd[0:16384]);
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 tl <- 0;
+    $var: uint64 mode <- 255;
+    $var: uint64 prof <- 255;
+    $var: uint64 npath <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 on <- 0;
+    $var: int64 v <- 0;
+    $var: int64 st <- 0;
+    $var: int64 fd <- 0;
+    $if (cn == 0xFFFFFFFFFFFFFFFF) { $ret vp_fail("vbf_pack: no command line", 2); }
+    $while (i < cn && vp_cmd[i] != 0) { i += 1; }
+    i += 1;
+    $while (i < cn) {
+        t <- i;
+        $while (i < cn && vp_cmd[i] != 0) { i += 1; }
+        tl <- i - t;
+        $if (vp_has(vp_cmd[0:cn], t, tl, "--exec-mode=")) {
+            v <- vvm_mode_code(vp_cmd[t + 12:t + tl]);
+            $if (v < 0) { $ret vp_fail("vbf_pack: unknown exec mode", 2); }
+            mode <- v as uint64;
+        } $else $if (vp_has(vp_cmd[0:cn], t, tl, "--exec-profile=")) {
+            v <- vvm_profile_code(vp_cmd[t + 15:t + tl]);
+            $if (v < 0) { $ret vp_fail("vbf_pack: unknown exec profile", 2); }
+            prof <- v as uint64;
+        } $else $if (tl > 0 && vp_cmd[t] == 45) { $ret vp_fail("vbf_pack: unknown flag", 2); }
+        $else {
+            $var: uint64 z <- 0;
+            $while (z < tl) { $if (npath == 0) { vp_pa[z] <- vp_cmd[t + z]; } $else { vp_pb[z] <- vp_cmd[t + z]; } z += 1; }
+            $if (npath == 0) { vp_pa[tl] <- 0; } $else { vp_pb[tl] <- 0; }
+            npath += 1;
+        }
+        i += 1;
+    }
+    $if (npath != 2) { $ret vp_fail("usage: vbf_pack [--exec-mode=M] [--exec-profile=P] INPUT OUTPUT", 2); }
+    n <- vp_read(vp_pa[0:4096], vp_in[0:16777216]);
+    $if (n == 0xFFFFFFFFFFFFFFFF || n < 8) { $ret vp_fail("vbf_pack: input unreadable", 3); }
+    $if (vvm_magic_ok(vp_in[0:n])) {
+        st <- vvm_pack_header(vp_in[0:n], mode, prof);
+        $if (st != 0) { $ret vp_fail("vbf_pack: header refused", 2); }
+        on <- n;
+        q <- 0; $while (q < n) { vp_out[q] <- vp_in[q]; q += 1; }
+    } $else { $ret vp_fail("vbf_pack: input is not a VMAR image (the XMOD section of a VBF module is attached by the module writer, see GAPS.md); input is neither a VMAR image nor a VBF module", 3); }
+    fd <- $sys_open(vp_pb[0:4096].ptr, 577, 420);
+    $if (fd < 0) { $ret vp_fail("vbf_pack: output not writable", 3); }
+    $sys_write(fd, &vp_out[0], on);
+    $sys_close(fd);
+    $ret 0;
+}

@@ -3,13 +3,24 @@ $lang: 1;
 # operation: vx_trap writes `vetra: runtime trap (bounds)` and exits with status one (the routine of the native lowering), vx_fault raises the arithmetic fault signal (division by zero, signed minimum by minus one).
 $import: ./state;
 
+# per trap hook point: kind 1 trap (bounds, trap, trap.if, unreachable), 2 arithmetic fault; the hook runs before the exit
+$fn:"vx_hook_trap"(uint64 kind) {
+    $var: $fn(uint64) -> uint64 h <- vx_st[VX_ST_HK_TRAP] as $fn(uint64) -> uint64;
+    vx_st[VX_ST_EV_TRAP] <- vx_st[VX_ST_EV_TRAP] + 1;
+    h(kind);
+    $ret;
+}
+
+
 $fn:"vx_trap"() {
+    $if (vx_st[VX_ST_HK_TRAP] != 0) { vx_hook_trap(1); }
     $sys_write(2, "vetra: runtime trap (bounds)\n", 29);
     $sys_exit(1);
     $ret;
 }
 
 $fn:"vx_fault"() {
+    $if (vx_st[VX_ST_HK_TRAP] != 0) { vx_hook_trap(2); }
     $var: int64 me <- $sys_call(39);
     $sys_call(62, me, 8);
     $sys_exit(136);

@@ -6,7 +6,6 @@ $lang: 1;
 #   vx_load_code(uint64 canonical) -> int64     verifies the module bytes already read into vx_mod, lays out data, globals and constants, decodes every function; 0 or a registered code
 $import: ./state;
 $import: ./errors;
-$import: ./fmath;
 
 $fn:"vx_mask"(uint64 bits) -> uint64 {
     $if (bits >= 64 || bits == 0) { $ret 0xFFFFFFFFFFFFFFFF; }
@@ -289,6 +288,38 @@ $fn:"vx_note_op"(uint64 uid, uint64 op) {
     $ret;
 }
 
+# the closed table of float math: the entries are registered by the module vbf_interpreter_float; without them every float math operation is refused
+$fn:"vx_fm_known"(uint64 op) -> bool {
+    $var: $fn(uint64) -> bool h <- vx_st[VX_ST_FM_KNOWN] as $fn(uint64) -> bool;
+    $if (vx_st[VX_ST_FM_KNOWN] == 0) { $ret false; }
+    $ret h(op);
+}
+
+# what the in process native tier cannot take (data and function addresses are absolute addresses of the lowered image, an indirect call has no entry): the operation is kept, and the call edges
+# (an entity with the flag 0x8000 is a host call) feed the closure rule of native.vtra
+# a constant that is not a plain immediate (a data address, an aggregate) is an address of the data of the lowered image in native code
+$fn:"vx_native_cref_data"(uint64 ci, uint64 rt) -> bool {
+    $var: uint64 kd <- vx_mod.cn_kind[ci] as uint64;
+    $if (kd == 0 || kd == 1) { $ret false; }
+    $if (kd == 3 && vx_bits(rt) != 0) { $ret false; }
+    $ret true;
+}
+
+$fn:"vx_note_native"(uint64 uid, uint64 op, uint64 rt, uint64 i) {
+    $var: uint64 n <- vx_st[VX_ST_NCE];
+    $var: uint64 ent <- 0;
+    $if ((op == 0x14 && vx_native_cref_data(vx_ax(i, 0) as uint64, rt)) || op == 0x15 || op == 0x16 || op == 0xC1) {
+        $if (vx_nblock[uid] == 0) { vx_nblock[uid] <- op as uint16; }
+    }
+    $if (op == 0xC0 && n < 32768) {
+        ent <- vx_ax(i, 0) as uint64;
+        vx_ce_from[n] <- uid as uint16;
+        vx_ce_to[n] <- (ent | (((vx_mod.ent_kind[ent] == 8) as uint64) * 0x8000)) as uint16;
+        vx_st[VX_ST_NCE] <- n + 1;
+    }
+    $ret;
+}
+
 # one instruction of the body in vx_body; pc is its record index, ebase the first global edge of the function, uid the function
 $fn:"vx_decode_insn"(uint64 i, uint64 pc, uint64 ebase, uint64 uid) -> int64 {
     $var: uint64 op <- vx_body.i_op[i] as uint64;
@@ -306,6 +337,7 @@ $fn:"vx_decode_insn"(uint64 i, uint64 pc, uint64 ebase, uint64 uid) -> int64 {
     $var: uint64 fty <- vx_mod.ent_type[uid];
     $if (res != 0xFFFFFFFF) { dst <- vx_slot[res] as uint64; rt <- vx_body.vt[res] as uint64; }
     vx_note_op(uid, op);
+    vx_note_native(uid, op, rt, i);
     $if (op == 0x00) { t <- vx_avt(i, 0); vx_emit(pc, VXO_RET, 0, 0, vx_av(i, 0), 0, vx_words(t), 0, 0, 0); $ret 0; }
     $if (op == 0x0B) { vx_emit(pc, VXO_RETV, 0, 0, 0, 0, 0, 0, 0, 0); $ret 0; }
     $if (op == 0x0C) {
@@ -437,7 +469,7 @@ $fn:"vx_decode_insn"(uint64 i, uint64 pc, uint64 ebase, uint64 uid) -> int64 {
         $ret 0;
     }
     $if (op >= 0x160 && op <= 0x1B7) {
-        $if (!vx_fmath_known(op)) { $ret vx_fail(ERR_VBFX_UNSUPPORTED_OP); }
+        $if (!vx_fm_known(op)) { $ret vx_fail(ERR_VBFX_UNSUPPORTED_OP); }
         w <- vx_bits(rt);
         $if (op == 0x1A8 || op == 0x1A9 || op == 0x1AA || op == 0x1AB || op == 0x1AC || op == 0x1AD || op == 0x1AE || op == 0x1AF || op == 0x1B0) {
             vx_emit(pc, VXO_FMATH, 0, dst, vx_av(i, 0), vx_av(i, 1), 0, w, vx_mask(w), op as int64); $ret 0;
@@ -559,6 +591,7 @@ $fn:"vx_decode_fn"(uint64 uid, uint64 pc0) -> uint64 {
     vx_fn_def[uid] <- 1;
     vx_fn_rw[uid] <- 0;
     vx_fn_block[uid] <- 0;
+    vx_nblock[uid] <- 0;
     $if (vx_mod.ty_tag[vx_mod.ty_b[fty]] != 9) { vx_fn_rw[uid] <- vx_words(vx_mod.ty_b[fty]) as uint32; }
     i <- 0;
     $while (i < vx_body.nblocks) { vx_blkpc[bbase + i] <- (pc0 + vx_body.b_ins[i]) as uint32; i += 1; }

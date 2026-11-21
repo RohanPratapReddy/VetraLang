@@ -5,8 +5,10 @@ $lang: 8;
 # The module is the image argument (a VBF file or a listing; --verify=safe lowers the verification level from canonical to safe, for hand written fixtures) or standard input. The mode is resolved once (policy.vtra); interpret and tiered run here, native is reported with the status 3 for the launcher
 # script (vbfx.sh builds the ELF through the lowering and runs it). Exit status: the entry result (low eight bits) for a run; 2 for a flag refusal, 120 for a load refusal, 3 native requested.
 $import: $vvm::vbf_interpreter;
+$import: $vvm::vbf_interpreter_float; # float
 $import: $vvm::launcher;
 $import: $vvm::image;
+$import: $vdk::lowering;
 $import: $vbf::text;
 $import: $vbf::writer;
 $import: $vbf::verifier;
@@ -114,6 +116,64 @@ $fn:"mf_cache_path"(&[uint8] out) -> uint64 {
     $ret n + 4;
 }
 
+# the dictionary folder of the target from the environment word VBFX_DICT_DIR (the launcher sets it): reads catalog.table and the x86_64 table into the lowering buffers; the listing goes to lw_src
+# counting hooks (--hook-count): the hook table of docs/platform/vvm/38 exercised by the tests; the event counts are kept by the interpreter (VX_ST_EV_*), the hooks fold their arguments into a checksum
+$buf[uint64:4] mf_hsum;
+$fn:"mf_h_insn"(uint64 pc, uint64 fn) -> uint64 { mf_hsum[0] <- mf_hsum[0] + pc + fn; $ret 0; }
+$fn:"mf_h_call"(uint64 callee, uint64 depth) -> uint64 { mf_hsum[1] <- mf_hsum[1] + callee + depth; $ret 0; }
+$fn:"mf_h_ret"(uint64 fn, uint64 depth) -> uint64 { mf_hsum[2] <- mf_hsum[2] + fn + depth; $ret 0; }
+$fn:"mf_h_trap"(uint64 kind) -> uint64 { mf_hooks_report(); $ret 0; }
+$fn:"mf_hooks_report"() {
+    mf_out(2, "hooks: insn="); mf_u64(2, vx_st[VX_ST_EV_INSN]); mf_out(2, " call="); mf_u64(2, vx_st[VX_ST_EV_CALL]);
+    mf_out(2, " ret="); mf_u64(2, vx_st[VX_ST_EV_RET]); mf_out(2, " trap="); mf_u64(2, vx_st[VX_ST_EV_TRAP]); mf_out(2, "\n");
+    $ret;
+}
+$fn:"mf_hooks_attach"() {
+    $var: $fn(uint64, uint64) -> uint64 a <- &mf_h_insn;
+    $var: $fn(uint64, uint64) -> uint64 b <- &mf_h_call;
+    $var: $fn(uint64, uint64) -> uint64 c <- &mf_h_ret;
+    $var: $fn(uint64) -> uint64 d <- &mf_h_trap;
+    vx_hook_set(1, a as uint64); vx_hook_set(2, b as uint64); vx_hook_set(3, c as uint64); vx_hook_set(4, d as uint64);
+    $ret;
+}
+
+$fn:"mf_native_inputs"(uint64 envn, uint64 listn, uint64 from_text, uint64 bind_n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 dl <- 0;
+    $var: uint64 cn <- 0;
+    $var: uint64 tn <- 0;
+    $var: uint64 found <- 0;
+    $var: str key <- "VBFX_DICT_DIR=";
+    $var: str tk <- "/x86_64_linux_gnu/dictionary.table";
+    $var: str ck <- "/catalog.table";
+    $var: uint64 j <- 0;
+    $while (i < envn && found == 0) {
+        $if (mf_has(mf_env[0:envn], i, envn - i, key)) {
+            found <- 1; i += key.len;
+            $while (i + dl < envn && mf_env[i + dl] != 10) { dl += 1; }
+        } $else { $while (i < envn && mf_env[i] != 10) { i += 1; } i += 1; }
+    }
+    $if (found == 0 || dl == 0 || dl > 3000) { $ret 1; }
+    q <- 0; $while (q < dl) { mf_path[q] <- mf_env[i + q]; q += 1; }
+    j <- 0; $while (j < ck.len) { mf_path[q + j] <- ck[j]; j += 1; }
+    mf_path[q + j] <- 0;
+    cn <- mf_read_file(mf_path[0:4096], lw_cat[0:LW_CAT_MAX]);
+    $if (cn == 0xFFFFFFFFFFFFFFFF) { $ret 1; }
+    j <- 0; $while (j < tk.len) { mf_path[q + j] <- tk[j]; j += 1; }
+    mf_path[q + j] <- 0;
+    tn <- mf_read_file(mf_path[0:4096], lw_tab[0:LW_TAB_MAX]);
+    $if (tn == 0xFFFFFFFFFFFFFFFF) { $ret 1; }
+    $if (listn > LW_SRC_MAX) { $ret 1; }
+    $if (from_text != 0) {
+        j <- 0; $while (j < listn) { lw_src[j] <- mf_in[j]; j += 1; }
+    } $else {
+        $if (vbf_text_print(&vx_mod, lw_src[0:LW_SRC_MAX], &j, &vx_diag) != 0) { $ret 1; }
+        listn <- j;
+    }
+    $ret vx_native_setup(cn, tn, listn, mf_bind[0:bind_n]);
+}
+
 $fn:"main"() -> int64 {
     $var: uint64 n <- 0;
     $var: uint64 cn <- 0;
@@ -141,8 +201,12 @@ $fn:"main"() -> int64 {
     $var: uint64 print_what <- 0;
     $var: uint64 level <- 1;
     $var: uint64 bind_n <- 0;
+    $var: uint64 noinstall <- 0;
+    $var: uint64 hookcount <- 0;
+    $var: uint64 fromtext <- 1;
     $var: Arr[uint8:64] ck;
     vx_init();
+    vx_float_register(); # float
     cn <- mf_read_file("/proc/self/cmdline", mf_cmd[0:16384]);
     $if (cn == 0xFFFFFFFFFFFFFFFF) { cn <- 0; }
     envn <- mf_read_file("/proc/self/environ", mf_env[0:65536]);
@@ -177,6 +241,10 @@ $fn:"main"() -> int64 {
             level <- 0;
         } $else $if (mf_has(mf_cmd[0:cn], tstart, tl, "--verify=read")) {
             level <- 2;
+        } $else $if (mf_has(mf_cmd[0:cn], tstart, tl, "--native-install=off")) {
+            noinstall <- 1;
+        } $else $if (mf_has(mf_cmd[0:cn], tstart, tl, "--hook-count")) {
+            hookcount <- 1;
         } $else $if (mf_has(mf_cmd[0:cn], tstart, tl, "--print-listing")) {
             print_what <- 1;
         } $else $if (mf_has(mf_cmd[0:cn], tstart, tl, "--print-key")) {
@@ -201,7 +269,7 @@ $fn:"main"() -> int64 {
     $if (n >= 3 && mf_in[0] == 86 && mf_in[1] == 66 && mf_in[2] == 70) {
         $if (n > 4194304) { $ret mf_fail("vbfx: module too large", 120); }
         k <- 0; $while (k < n) { mf_bytes[k] <- mf_in[k]; k += 1; }
-        on <- n;
+        on <- n; fromtext <- 0;
     } $else {
         $if (vbf_text_parse(&vx_mod, mf_in[0:n], &vx_diag) != 0) { mf_out(2, vx_diag.rule); mf_out(2, " "); mf_out(2, vx_diag.detail); mf_out(2, "\n"); $ret mf_fail("vbfx: listing refused", 120); }
         $if (vbf_write(&vx_mod, mf_bytes[0:4194304], &on, &vx_diag) != 0) { $ret mf_fail("vbfx: module not encodable", 120); }
@@ -279,13 +347,18 @@ $fn:"main"() -> int64 {
     $if (mf_res.mode == 3) { $ret 3; }
     $if (mf_opts.tierup_preset == 0 && (mf_opts.seen & 16) != 0) { mf_policy.tier_call_threshold <- mf_opts.tierup_first; mf_policy.tier_loop_threshold <- mf_opts.tierup_second; }
     vx_tier_configure(&mf_policy, (mf_res.mode == 2) as uint64);
+    $if (hookcount != 0) { mf_hooks_attach(); noinstall <- 1; }
+    $if (mf_opts.max_steps != 0) { vx_step_limit(mf_opts.max_steps); noinstall <- 1; }
+    $if (mf_res.mode == 2 && noinstall == 0 && mf_native_inputs(envn, n, fromtext, bind_n) == 0) { vx_native_enable(); }
     $if (mf_opts.max_frames < 100000 && (mf_opts.seen & 128) != 0) { vx_st[VX_ST_MAXFR] <- mf_opts.max_frames; }
     uid <- vx_entry_uid(entry);
     $if (uid < 0) { $ret mf_fail("vbfx: no entry function", 120); }
     r <- vx_run(uid as uint64);
     $if (mf_opts.diag != 0 && mf_res.mode == 2) {
         mf_out(2, "tiered: compiled="); mf_u64(2, vx_st[VX_ST_NCOMPILED]); mf_out(2, " refused="); mf_u64(2, vx_st[VX_ST_NREFUSED]);
-        mf_out(2, " events="); mf_u64(2, vx_st[VX_ST_NEV]); mf_out(2, "\n");
+        mf_out(2, " events="); mf_u64(2, vx_st[VX_ST_NEV]);
+        mf_out(2, " installed="); mf_u64(2, vx_st[VX_ST_NATINST]); mf_out(2, " native_calls="); mf_u64(2, vx_st[VX_ST_NATCALLS]); mf_out(2, "\n");
     }
+    $if (hookcount != 0) { mf_hooks_report(); }
     $ret (r & 255) as int64;
 }

@@ -20,7 +20,7 @@ median_ms() {
     sort -n "$RUN/samples" | awk '{ a[NR] = $1 } END { printf "%.2f", a[int((NR + 1) / 2)] / 1000 }'
 }
 sizes() { case $1 in
-    bench_loop_sum) echo "20000 1000000" ;; bench_loop_nested) echo "20000 1000000" ;; bench_call_fib) echo "15 23" ;; bench_call_chain) echo "5000 200000" ;;
+    bench_loop_sum) echo "20000 1000000" ;; bench_loop_calls) echo "20000 1000000" ;; bench_loop_nested) echo "20000 1000000" ;; bench_call_fib) echo "15 23" ;; bench_call_chain) echo "5000 200000" ;;
     bench_float_poly) echo "5000 200000" ;; bench_float_math) echo "5000 200000" ;; bench_container_fill) echo "65536 655360" ;; bench_string_scan) echo "65536 655360" ;;
     bench_callable_dispatch) echo "5000 200000" ;; esac; }
 HOST=$(uname -srm)
@@ -65,6 +65,6 @@ done
 cat "$OUT"
 echo "gate: $total cells, $bad with a result different from native"
 if [ "${WRITE_RESULTS:-0}" = 1 ]; then
-    { echo "# RESULTS: benchmark gate of the VBF executor"; echo; echo "Written by bench_gate.sh. Every figure below is **measured** (host and date in the first line of the table); the targets of docs/platform/vvm/37 section 14 are guidance and are not repeated here."; echo; echo '```text'; cat "$OUT"; echo '```'; } > "$HERE/RESULTS.md"
+    { echo "# RESULTS: benchmark gate of the VBF executor"; echo; echo "Written by bench_gate.sh. Every figure below is **measured** (host and date in the first line of the table); the targets of docs/platform/vvm/37 section 14 are guidance and are not repeated here."; echo; echo '```text'; cat "$OUT"; echo '```'; cat "$HERE/results_notes.txt" 2> /dev/null; } > "$HERE/RESULTS.md"
 fi
 [ "$bad" = 0 ]
