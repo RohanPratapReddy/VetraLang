@@ -1,0 +1,31 @@
+$lang: 1;
+# sched_real_clock : the default clocks of the scheduler (kernel monotonic nanoseconds, a real sleep): events run in (time, priority, sequence) order after the delays they asked for,
+# a blocking run waits for the earliest event, a non blocking run reports the remaining delay, an action failure stops the run with the rest still queued.
+$import: $tk::testkit;
+$import: $sc::sched;
+$buf[SchedEvent:8] evs;
+$static: uint64 nlog <- 0;
+$buf[int64:16] log;
+$fn:"act"(int64 a) -> int64 { log[nlog] <- a; log[nlog + 1] <- sched_time_monotonic(); nlog += 2; $ret 0; }
+$fn:"bad"(int64 a) -> int64 { $ret 9; }
+$fn:"main"() -> int64 {
+    $var: Scheduler s; $var: uint64 id <- 0; $var: int64 d <- 0; $var: bool has <- false; $var: int64 t0 <- 0; $var: int64 t1 <- 0;
+    tk_init();
+    sched_init_default(&s, evs[0:8]);
+    t0 <- sched_time_monotonic(); t1 <- sched_time_monotonic();
+    tk_check("clock_is_monotonic_ns", t1 >= t0 && t0 > 0);
+    sched_delay_sleep(15000000); t1 <- sched_time_monotonic();
+    tk_check("sleep_waits_at_least", t1 - t0 >= 15000000 && t1 - t0 < 2000000000);
+    tk_check("zero_and_negative_delay_return", sched_delay_sleep(0) == 0 && sched_delay_sleep(-5) == 0);
+    t0 <- sched_time_monotonic();
+    sched_enter(&s, 30000000, 1, &act, 3, &id); sched_enter(&s, 10000000, 1, &act, 1, &id); sched_enter(&s, 20000000, 0, &act, 2, &id);
+    sched_run(&s, false, &d, &has);
+    tk_check("nothing_due_yet", has && d > 0 && d <= 10000000 && sched_len(&s) == 3 && nlog == 0);
+    tk_check("blocking_run_finishes", sched_run(&s, true, &d, &has) == SCHED_OK && !has && sched_empty(&s) && nlog == 6);
+    tk_check("order_by_time", log[0] == 1 && log[2] == 2 && log[4] == 3);
+    tk_check("not_before_its_delay", log[1] - t0 >= 10000000 && log[3] - t0 >= 20000000 && log[5] - t0 >= 30000000);
+    tk_check("not_far_after", log[5] - t0 < 2000000000);
+    sched_enter(&s, 1000000, 0, &bad, 0, &id); sched_enter(&s, 2000000, 0, &act, 7, &id);
+    tk_check("action_failure_stops_run", sched_run(&s, true, &d, &has) == SCHED_ERR_ACTION && s.action_status == 9 && sched_len(&s) == 1);
+    $ret tk_finish();
+}

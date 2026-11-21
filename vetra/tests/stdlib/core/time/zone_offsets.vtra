@@ -1,6 +1,6 @@
 $lang: 6;
 # zone_offsets : UTC and fixed offset zones, OffsetDateTime, DateTimeUtc and ZonedDateTime (std-time-library 5, 5.3, 5.4) as far as they go without a zone database (PENDING).
-# Values: offsets are -1439 .. 1439 minutes (ERR_TIME_TZ_OFFSET_INVALID outside), an unknown IANA name is ERR_TIME_TZ_UNKNOWN, "Etc/GMT+5" is UTC-5 (the POSIX sign), RFC 3339
+# Values: offsets are -1439 .. 1439 minutes (ERR_TIME_TZ_OFFSET_INVALID outside), an unknown or unsafe IANA name is ERR_TIME_TZ_UNKNOWN, "Etc/GMT+5" is UTC-5 (the POSIX sign), RFC 3339
 # examples (RFC 3339 section 5.8: 1985-04-12T23:20:50.52Z, 1996-12-19T16:39:57-08:00, 1990-12-31T23:59:60Z is a leap second and is refused), the local time of an instant is
 # the instant plus the offset, fixed zones have no gap and no overlap.
 $import: $sup::chk;
@@ -55,8 +55,8 @@ $fn:"main"() -> int64 {
     chk_i("etc_gmt_minus_ten", zoff("Etc/GMT-10"), 600);
     chk_i("etc_gmt_plus_fourteen", zoff("Etc/GMT+14"), -840);
     chk_i("etc_gmt_plus_fifteen_unknown", zoff("Etc/GMT+15"), TIME_E_TZ_UNKNOWN);
-    chk_i("iana_name_pending", zoff("Europe/Berlin"), TIME_E_TZ_UNKNOWN);
-    chk_i("america_new_york_pending", zoff("America/New_York"), TIME_E_TZ_UNKNOWN);
+    chk_i("unknown_iana_name", zoff("Nowhere/Land"), TIME_E_TZ_UNKNOWN);
+    chk_i("path_traversal_refused", zoff("../../etc/passwd"), TIME_E_TZ_UNKNOWN);
     chk_i("empty_unknown", zoff(""), TIME_E_TZ_UNKNOWN);
     chk_i("garbage_unknown", zoff("+5:30"), TIME_E_TZ_UNKNOWN);
     chk_i("minute_60_unknown", zoff("+05:60"), TIME_E_TZ_UNKNOWN);

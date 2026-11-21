@@ -1,6 +1,6 @@
 $lang: 1;
 # time/zone.vtra : time zones, offset and UTC date-times of std-time-library sections 5, 5.3 and 5.4 as far as they go without a time zone database: UTC and fixed offsets.
-# The IANA database (TzDatabase, TZif parsing, DST rules, Disambiguation of gaps and overlaps) is PENDING: TimeZone_named answers TIME_E_TZ_UNKNOWN for any other name
+# The IANA database is the part tzdb.vtra (TZif files and the POSIX rule of the footer): TimeZone_named answers a database zone (kind 2) for any other name that has a file in /usr/share/zoneinfo, TIME_E_TZ_UNKNOWN otherwise
 # (the status of the document for an unknown zone). A fixed zone has no gap and no overlap, so every local time resolves to exactly one instant under any Disambiguation.
 #   $struct:TimeZoneOffset { offset_minutes, tz_abbrev }   offsets are -1439 .. 1439 minutes, TIME_E_OFFSET (0 - 13927) outside
 #   $struct:TimeZone { kind, offset_minutes, name, name_len }: TimeZone_utc(&TimeZone tz), TimeZone_fixed(int64 minutes, &TimeZone tz) -> int64,
@@ -23,6 +23,7 @@ $import: ./errors;
 $import: ./duration;
 $import: ./calendar;
 $import: ./clock;
+$import: ./tzdb;
 
 $enum: Disambiguation : uint8 { Compatible = 0, Earlier = 1, Later = 2, Reject = 3 }
 
@@ -132,6 +133,8 @@ $fn:"TimeZone_named"(str name, &TimeZone tz) -> int64 {
     $var: uint64 v <- 0;
     $var: uint64 i <- 0;
     $var: str rest;
+    $var: int64 st <- 0;
+    $var: uint64 slot <- 0;
     $if (name == "UTC" || name == "utc" || name == "Z" || name == "z" || name == "GMT" || name == "UT" || name == "Etc/UTC" || name == "Etc/GMT" || name == "Etc/UCT" || name == "Zulu") {
         TimeZone_utc(tz);
         $ret 0;
@@ -152,8 +155,12 @@ $fn:"TimeZone_named"(str name, &TimeZone tz) -> int64 {
     }
     $if (name.len > 3 && name[0:3] == "UTC" && time_parse_offset_text(name[3:name.len], &minutes)) { $ret TimeZone_fixed(minutes, tz); }
     $if (time_parse_offset_text(name, &minutes)) { $ret TimeZone_fixed(minutes, tz); }
-    n <- name.len;
-    $ret TIME_E_TZ_UNKNOWN;
+    st <- tzdb_load(name, &slot);
+    $if (st < 0) { $ret st; }
+    tz.kind <- 2;
+    tz.offset_minutes <- slot as int64;
+    time_set_name(tz, name);
+    $ret 0;
 }
 
 $fn:"TimeZone_name"(&TimeZone tz, &[uint8] out, &uint64 n) -> int64 {
@@ -165,12 +172,29 @@ $fn:"TimeZone_name"(&TimeZone tz, &[uint8] out, &uint64 n) -> int64 {
     $ret 0;
 }
 
-$fn:"TimeZone_offset_minutes_at"(&TimeZone tz, &SystemTime t) -> int64 { $ret tz.offset_minutes; }
+# an instant's offset in minutes: fixed zones carry it, database zones (kind 2, offset_minutes holds the slot) ask the tz database (seconds are truncated toward zero: a local mean time
+# offset with seconds loses them)
+$fn:"TimeZone_offset_minutes_at"(&TimeZone tz, &SystemTime t) -> int64 {
+    $var: int64 off <- 0;
+    $var: bool dst <- false;
+    $var: uint64 ab <- 0;
+    $if (tz.kind != 2) { $ret tz.offset_minutes; }
+    $if (tzdb_offset_at(tz.offset_minutes as uint64, t.unix_secs, &off, &dst, &ab) < 0) { $ret 0; }
+    $ret off // 60;
+}
 
 $fn:"TimeZone_resolve_local"(&TimeZone tz, &CivilDateTime local, Disambiguation d, &SystemTime out) -> int64 {
     $var: int64 secs <- 0;
     $var: uint64 nanos <- 0;
+    $var: int64 unix <- 0;
+    $var: int64 st <- 0;
     CivilDateTime_to_unix(local, &secs, &nanos);
+    $if (tz.kind == 2) {
+        st <- tzdb_resolve(tz.offset_minutes as uint64, secs, d as uint64, &unix);
+        $if (st < 0) { $ret st; }
+        *out <- SystemTime_new(unix, nanos);
+        $ret 0;
+    }
     *out <- SystemTime_new(secs - tz.offset_minutes * 60, nanos);
     $ret 0;
 }
@@ -340,11 +364,33 @@ $fn:"ZonedDateTime_from_local"(&CivilDateTime local, &TimeZone tz, Disambiguatio
     $ret 0;
 }
 
-$fn:"ZonedDateTime_offset_minutes"(&ZonedDateTime z) -> int64 { $ret z.zone.offset_minutes; }
-$fn:"ZonedDateTime_is_dst"(&ZonedDateTime z) -> bool { $ret false; }
+$fn:"ZonedDateTime_offset_minutes"(&ZonedDateTime z) -> int64 { $ret TimeZone_offset_minutes_at(&z.zone, &z.instant); }
+# is_dst: the daylight flag of the time type in force (database zones); fixed offset zones and UTC have no daylight time
+$fn:"ZonedDateTime_is_dst"(&ZonedDateTime z) -> bool {
+    $var: int64 off <- 0;
+    $var: bool dst <- false;
+    $var: uint64 ab <- 0;
+    $if (z.zone.kind != 2) { $ret false; }
+    $if (tzdb_offset_at(z.zone.offset_minutes as uint64, z.instant.unix_secs, &off, &dst, &ab) < 0) { $ret false; }
+    $ret dst;
+}
+
+# ZonedDateTime_abbrev(&ZonedDateTime z, &[uint8] out) -> bytes: the zone abbreviation in force ("EST", "CEST"); fixed zones answer their offset text
+$fn:"ZonedDateTime_abbrev"(&ZonedDateTime z, &[uint8] out) -> uint64 {
+    $var: int64 off <- 0;
+    $var: bool dst <- false;
+    $var: uint64 ab <- 0;
+    $var: uint64 n <- 0;
+    $if (z.zone.kind != 2) {
+        $while (n < z.zone.name_len && n < out.len) { out[n] <- z.zone.name[n]; n += 1; }
+        $ret n;
+    }
+    $if (tzdb_offset_at(z.zone.offset_minutes as uint64, z.instant.unix_secs, &off, &dst, &ab) < 0) { $ret 0; }
+    $ret tzdb_abbrev(z.zone.offset_minutes as uint64, ab, out);
+}
 
 $fn:"ZonedDateTime_local"(&ZonedDateTime z, &CivilDateTime out) -> int64 {
-    $ret CivilDateTime_from_unix(z.instant.unix_secs + z.zone.offset_minutes * 60, z.instant.nanos, out);
+    $ret CivilDateTime_from_unix(z.instant.unix_secs + ZonedDateTime_offset_minutes(z) * 60, z.instant.nanos, out);
 }
 
 $fn:"ZonedDateTime_in_zone"(&ZonedDateTime z, &TimeZone other) -> ZonedDateTime {

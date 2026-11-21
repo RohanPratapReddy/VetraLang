@@ -1,4 +1,4 @@
-$lang: 1;
+$lang: 3;
 # scheduler.vtra : the Python sched.scheduler over a caller buffer of events (doc 2.2). Time is an int64 tick count; the action is a function
 # of one int64 argument returning a status (0 ok). Python's argument tuple and kwargs are the single argument `arg`.
 # Statuses: 0 ok, 1 = ERR_SCHED_FULL, 2 = ERR_SCHED_NOT_FOUND (cancel of an unknown or already run event), 3 = ERR_SCHED_ACTION (an action returned
@@ -75,7 +75,7 @@ $fn:"sched_queue"(&Scheduler s, &[SchedEvent] out) -> uint64 {
     $while (j < k) { s.events[s.count] <- out[j]; s.count += 1; j += 1; }
     $ret k;
 }
-# run(blocking): has_delay is true and delay_out holds time - now when a not yet due event remains and blocking is false (Python returns that delay)
+# run(blocking): when blocking is false and the earliest event is not yet due, nothing runs: has_delay is true and delay_out holds time - now (the delay Python returns)
 $fn:"sched_run"(&Scheduler s, bool blocking, &int64 delay_out, &bool has_delay) -> int64 {
     $var: uint64 b <- 0; $var: int64 now <- 0; $var: int64 st <- 0; $var: SchedEvent e;
     *has_delay <- false;
@@ -93,4 +93,39 @@ $fn:"sched_run"(&Scheduler s, bool blocking, &int64 delay_out, &bool has_delay) 
         }
     }
     $ret SCHED_OK;
+}
+# ---- the default clocks of sched.scheduler (time.monotonic and time.sleep): int64 nanoseconds of the kernel monotonic clock and a real clock_nanosleep ---------------------------
+#   sched_time_monotonic() -> int64, sched_delay_sleep(int64 ns) -> int64 (0; a negative or zero delay only yields), sched_init_default(&Scheduler s, &[SchedEvent] events)
+#   all delays and event times of such a scheduler are nanoseconds: enter(delay_ns, ...) runs the action delay_ns after the call
+$fn:"sched_time_monotonic"() -> int64 {
+    $var: Arr[uint64:2] ts;
+    ts[0] <- 0;
+    ts[1] <- 0;
+    $if ($sys_call(228, 1, &ts[0]) < 0) { $ret 0; }
+    $ret (ts[0] * 1000000000 + ts[1]) as int64;
+}
+
+# sched_delay_sleep: clock_nanosleep on the monotonic clock, resumed with the remaining time after a signal; a delay of zero or less only yields the cpu (sched_yield)
+$fn:"sched_delay_sleep"(int64 ns) -> int64 {
+    $var: Arr[uint64:2] req;
+    $var: Arr[uint64:2] rem;
+    $var: int64 r <- 0;
+    $if (ns <= 0) { $sys_call(24); $ret 0; }
+    req[0] <- (ns as uint64) // 1000000000;
+    req[1] <- (ns as uint64) % 1000000000;
+    $loop {
+        rem[0] <- 0;
+        rem[1] <- 0;
+        r <- $sys_call(230, 1, 0, &req[0], &rem[0]);
+        $if (r == 0) { $ret 0; }
+        $if (r != -4) { $ret r; }
+        req[0] <- rem[0];
+        req[1] <- rem[1];
+    }
+    $ret 0;
+}
+
+$fn:"sched_init_default"(&Scheduler s, &[SchedEvent] events) {
+    sched_init(s, events, &sched_time_monotonic, &sched_delay_sleep);
+    $ret;
 }

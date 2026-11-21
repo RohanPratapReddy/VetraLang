@@ -1,0 +1,64 @@
+$lang: 9;
+# threads_lazy : sync_lazy cells under real threads (clone threads of std/core/concurrency): eight threads race a Once whose initialiser sleeps (it must run once and every thread must see its
+# value), four threads add to a Guarded counter through its lock (the total is exact only when the lock excludes), four threads add 0.5 to a float atomic 10000 times each (exactly
+# representable: the sum is 20000.0), compare-exchange hands each value to exactly one winner.
+$import: $sup::chk;
+$import: $sc::concurrency;
+$import: $stdlib::sync::lazy;
+$buf[uint8:256] cells;
+$static: Arr[ConcThread:8] th;
+$buf[uint8:64] once_cell;
+$buf[uint8:64] guard_cell;
+$buf[uint8:16] f_cell;
+
+$fn:"slow_init"() -> int64 { atomic_fetch_add_u64(cells, 1); conc_this_thread_sleep_ns(20000000); $ret 4242; }
+$fn:"w_once"(uint64 a) -> int64 {
+    $var: int64 v <- sync_once_get_or_init[int64]((once_cell as &SyncOnce[int64]), || -> int64 slow_init());
+    $if (v != 4242) { atomic_fetch_add_u64(cells + 8, 1); }
+    $ret 0;
+}
+$fn:"w_guard"(uint64 a) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 20000) { sync_guarded_with[uint64]((guard_cell as &SyncGuarded[uint64]), |uint64 v| -> uint64 v + 1); i += 1; }
+    $ret 0;
+}
+$fn:"w_fadd"(uint64 a) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 10000) { sync_atomic_f64_fetch_add((f_cell as &SyncAtomicF64), 0.5); i += 1; }
+    $ret 0;
+}
+$fn:"w_fcas"(uint64 a) -> int64 {
+    $var: float64 want <- 0.0;
+    $var: uint64 wins <- 0;
+    $var: uint64 i <- 0;
+    # every thread tries to move the cell from k to k + 1 for k = 0 .. 999: exactly one succeeds per k
+    $while (i < 1000) {
+        want <- i as float64;
+        $if (sync_atomic_f64_compare_exchange((f_cell as &SyncAtomicF64), want, want + 1.0)) { wins += 1; }
+        i += 1;
+    }
+    atomic_fetch_add_u64(cells + 16, wins);
+    $ret 0;
+}
+$fn:"run_n"(uint64 n, $fn(uint64) -> int64 f) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $var: int64 bad <- 0;
+    $while (i < n) { $if (conc_thread_spawn(&th[i], f, i, 0) != 0) { bad += 1; } i += 1; }
+    i <- 0;
+    $while (i < n) { $if (conc_thread_join(&th[i], 0, &r) != 0) { bad += 1; } i += 1; }
+    $ret bad;
+}
+$fn:"main"() -> int64 {
+    chk_begin();
+    chk_group("threads");
+    sync_once_new[int64]((once_cell as &SyncOnce[int64]));
+    chk_true("once_race", run_n(8, &w_once) == 0 && atomic_load_u64(cells) == 1 && atomic_load_u64(cells + 8) == 0 && sync_once_is_done[int64]((once_cell as &SyncOnce[int64])));
+    sync_guarded_new[uint64]((guard_cell as &SyncGuarded[uint64]), 0);
+    chk_true("guarded_exact_total", run_n(4, &w_guard) == 0 && sync_guarded_get[uint64]((guard_cell as &SyncGuarded[uint64])) == 80000);
+    sync_atomic_f64_new((f_cell as &SyncAtomicF64), 0.0);
+    chk_true("float_sum_exact", run_n(4, &w_fadd) == 0 && sync_atomic_f64_load((f_cell as &SyncAtomicF64)) == 20000.0);
+    sync_atomic_f64_store((f_cell as &SyncAtomicF64), 0.0);
+    chk_true("float_cas_one_winner_per_value", run_n(4, &w_fcas) == 0 && atomic_load_u64(cells + 16) == 1000 && sync_atomic_f64_load((f_cell as &SyncAtomicF64)) == 1000.0);
+    $ret chk_end();
+}

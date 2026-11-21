@@ -1,18 +1,20 @@
-$lang: 1;
-# loader.vtra : library loading, prototypes, errno and ctypes.util (doc 3, 4). Loading and calling need the dynamic linker and a call trampoline, which the
-# six intrinsics do not offer: those operations are stubs returning the negated registered code (see docs/.vetra/std/core/native_ffi/GAPS.md). The pure parts are done.
+$lang: 3;
+# loader.vtra : library loading, prototypes, errno and ctypes.util (doc 3, 4). Loading is the ELF loader of elf.vtra (the programs of this tool chain are static, so there is no dynamic linker to call),
+# calling is call.vtra. Shared objects that need thread local storage or imports nobody provides are refused with a status.
 #   RTLD_LOCAL RTLD_GLOBAL DEFAULT_MODE constants
-#   ffi_cdll_open(str name, uint32 mode, &uint64 handle) -> int64   stub: 0 - 14716 (ERR_FFI_SEALED_DENIED: no dynamic loading at this level)
-#   ffi_cdll_symbol(uint64 handle, str name, &uint64 addr) -> int64 stub: 0 - 14702; ffi_cdll_close(uint64 handle) -> int64 stub 0 - 14701
-#   ffi_function_call(uint64 addr, &uint64 args, uint64 argc, &uint64 result) -> int64   stub: 0 - 14705
+#   ffi_cdll_open(str name, uint32 mode, &uint64 handle) -> int64   "" is the host program (handle 1); a name is found in the library directories, read and loaded (ERR_FFI_LIBRARY_NOT_FOUND, ERR_FFI_LIBRARY_LOAD_FAILED)
+#   ffi_cdll_symbol(uint64 handle, str name, &uint64 addr) -> int64 address of a defined symbol (ERR_FFI_SYMBOL_NOT_FOUND); ffi_cdll_close(uint64 handle) -> int64 runs the destructors and unmaps
+#   ffi_function_call(uint64 addr, &uint64 args, uint64 argc, &uint64 result) -> int64   up to six integer or pointer arguments by the System V convention (call.vtra); ffi_host_register, ffi_callback_address, ffi_find_library (elf.vtra, call.vtra)
 #   ffi_check_prototype(uint64 argc, uint64 declared, bool declared_known) -> int64      0, or 0 - 14703 (ERR_FFI_ARG_COUNT)
 #   ffi_func_flags(bool use_errno, bool use_last_error, bool stdcall) -> uint32 and the FFI_FLAG_* bits
 #   get_errno() set_errno(int32) -> int32 (the previous value) ; get_last_error() set_last_error(int32) : 0 - 14715 off Windows
 #   find_library_name(str name, int32 os) -> str   the soname candidate of a bare name ("c" -> "libc.so.6"); os 0 Linux, 1 Darwin, 2 Windows; "" for ""
 #   find_msvcrt_name(int32 os) -> str              "msvcrt" on Windows, "" elsewhere
-#   dllist_count() -> uint64                       stub 0
+#   dllist_count() -> uint64                       the host program plus the shared objects loaded now
 #   format_error(uint32 code) -> str               the text of the common Win32 codes, "" otherwise (Windows names only)
 
+$import: ./elf;
+$import: ./call;
 $const: int32 RTLD_LOCAL <- 0;
 $const: int32 RTLD_GLOBAL <- 256;
 $const: uint32 DEFAULT_MODE <- 0;
@@ -23,23 +25,33 @@ $const: uint32 FFI_FLAG_STDCALL <- 32;
 
 $static: int32 ffi_errno_value;
 
+$buf[uint8:4352] ffi_open_path;
+
+# ffi_cdll_open: an empty name is the host program (handle 1: the names registered with ffi_host_register); otherwise the name is found like find_library does, the file is read and loaded by
+# the loader of elf.vtra. ERR_FFI_LIBRARY_NOT_FOUND when no file is found, ERR_FFI_LIBRARY_LOAD_FAILED when the file is not a loadable shared object (see elf.vtra).
 $fn:"ffi_cdll_open"(str name, uint32 mode, &uint64 handle) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 mem <- 0;
+    $var: uint64 len <- 0;
     *handle <- 0;
-    $ret 0 - 14716;
+    $if (name.len == 0) { *handle <- 1; $ret 0; }
+    n <- ffi_find_library(name, ffi_open_path[0:4096]);
+    $if (n <= 0) { $ret n; }
+    st <- ffi_read_file(ffi_open_path[0:n as uint64], &mem, &len);
+    $if (st < 0) { $ret st; }
+    st <- ffi_elf_load_raw(mem, len, mode, handle);
+    ffi_release_file(mem, len);
+    $ret st;
 }
 
 $fn:"ffi_cdll_symbol"(uint64 handle, str name, &uint64 addr) -> int64 {
-    *addr <- 0;
-    $ret 0 - 14702;
+    $ret ffi_elf_symbol(handle, name, addr);
 }
 
 $fn:"ffi_cdll_close"(uint64 handle) -> int64 {
-    $ret 0 - 14701;
-}
-
-$fn:"ffi_function_call"(uint64 addr, &uint64 args, uint64 argc, &uint64 result) -> int64 {
-    *result <- 0;
-    $ret 0 - 14705;
+    $if (handle == 1) { $ret 0; }
+    $ret ffi_elf_unload(handle);
 }
 
 $fn:"ffi_check_prototype"(uint64 argc, uint64 declared, bool declared_known) -> int64 {
@@ -86,7 +98,7 @@ $fn:"find_msvcrt_name"(int32 os) -> str {
     $ret "";
 }
 
-$fn:"dllist_count"() -> uint64 { $ret 0; }
+$fn:"dllist_count"() -> uint64 { $ret ffi_elf_count(); }
 
 $fn:"format_error"(uint32 code) -> str {
     $switch (code as int64) {

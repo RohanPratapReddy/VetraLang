@@ -1,4 +1,6 @@
 # file under std/core|sed script|case that must fail
-sync/base/primitives.vtra|s/    \$if (n > s.max_permits - s.permits) {/    $if (n > s.max_permits) {/|primitives_cases
-sync/base/primitives.vtra|s/    \*(cell as \&uint64) <- r.head + r.capacity;/    *(cell as \&uint64) <- r.head + 1;/|primitives_cases
+sync/base/primitives.vtra|s/    \$while (n <= s.max_permits - p) {/    $while (n <= s.max_permits) {/|primitives_cases
+sync/base/primitives.vtra|s/    atomic_store_release_u64(cell, pos + r.capacity);/    atomic_store_release_u64(cell, pos + 1);/|primitives_cases
+sync/base/primitives.vtra|s/    \$ret atomic_exchange_u8(l as \&uint8, 1) == 0;/    $ret true;/|primitives_cases
 sync/base/orders.vtra|s/    \$ret order != MemoryOrder::Release \&\& order != MemoryOrder::AcqRel;/    $ret true;/|primitives_cases
+sync/base/stamped/atomics.vtra|/^\$fn:"Atomic_u32_fetch_add"/,/^}/s/    \$ret atomic_fetch_add_u32(a as \&uint8, delta as uint64) as uint32;/    $var: uint32 o <- atomic_load_u32(a as \&uint8) as uint32; atomic_store_u32(a as \&uint8, (o + delta) as uint64); $ret o;/|threads_atomics

@@ -1,6 +1,6 @@
 $lang: 6;
 # clock_model : Instant, SystemTime, Deadline, Stopwatch, Interval and sleeping (std-time-library 3, 5.5, 7.3, 7.4, 8.2) over a scripted TimeBackend whose clock the test moves by
-# hand, the pure parsers of the proc files the native backend reads (typed samples of /proc/uptime, /proc/stat and /proc/<pid>/stat), and the native backend itself with bounds that
+# hand, the pure parsers of the proc file formats (typed samples of /proc/uptime, /proc/stat and /proc/<pid>/stat), and the native backend itself (clock_gettime, clock_getres, clock_nanosleep) with bounds that
 # hold on any host (monotonic reads never go back, a 30 ms sleep lasts at least 30 ms, the wall clock lies between 2024 and 2100, the cpu clock never goes back, unsupported clock ids).
 # Interval rows are the three MissedTickBehavior rules of 8.2 with a period of 100 ns.
 $import: $sup::chk;
@@ -284,11 +284,30 @@ $fn:"main"() -> int64 {
     chk_i("process_cpu_again", time_clock_now_ns(&nb, CLOCK_PROCESS_CPUTIME_ID, &ns2), 0);
     chk_true("cpu_never_goes_back", ns2 >= ns);
     chk_i("thread_cpu", time_clock_now_ns(&nb, CLOCK_THREAD_CPUTIME_ID, &ns), 0);
-    chk_i("tai_unavailable", time_clock_now_ns(&nb, CLOCK_TAI, &ns), TIME_E_CLOCK_UNAVAILABLE);
+    chk_i("tai_clock", time_clock_now_ns(&nb, CLOCK_TAI, &ns), 0);
+    chk_i("realtime_ns", time_clock_now_ns(&nb, CLOCK_REALTIME, &ns2), 0);
+    chk_true("tai_not_before_realtime", ns + 1000000000 >= ns2);
     chk_i("unknown_clock", time_clock_now_ns(&nb, 99, &ns), TIME_E_CLOCK_UNAVAILABLE);
+    chk_i("alarm_clock_refused", time_clock_now_ns(&nb, 8, &ns), TIME_E_CLOCK_UNAVAILABLE);
     chk_i("resolution_monotonic", time_clock_resolution_ns(CLOCK_MONOTONIC, &ns), 0);
-    chk_u("resolution_ten_ms", ns, 10000000);
-    chk_i("resolution_tai", time_clock_resolution_ns(CLOCK_TAI, &ns), TIME_E_CLOCK_UNAVAILABLE);
+    chk_u("resolution_one_ns", ns, 1);
+    chk_i("resolution_coarse", time_clock_resolution_ns(CLOCK_MONOTONIC_COARSE, &ns), 0);
+    chk_true("coarse_is_a_tick", ns >= 1000000 && ns <= 10000000);
+    chk_i("resolution_tai", time_clock_resolution_ns(CLOCK_TAI, &ns), 0);
+    chk_i("resolution_unknown", time_clock_resolution_ns(99, &ns), TIME_E_CLOCK_UNAVAILABLE);
+    chk_i("nanosecond_reads_differ", time_clock_now_ns(&nb, CLOCK_MONOTONIC_RAW, &ns), 0);
+    ns2 <- ns; slept <- 0;
+    $while (slept < 1000 && ns2 == ns) { time_clock_now_ns(&nb, CLOCK_MONOTONIC_RAW, &ns2); slept += 1; }
+    chk_true("reads_resolve_below_a_microsecond", ns2 != ns);
+    d <- TimeDuration_from_millis(1);
+    a <- Instant_now(&nb);
+    slept <- 0;
+    $while (slept < 20) { time_sleep(&nb, &d); slept += 1; }
+    c <- Instant_now(&nb);
+    chk_true("twenty_one_ms_sleeps_sum", c.raw_nanos - a.raw_nanos >= 20000000);
+    chk_true("sleep_precision_below_5ms_each", c.raw_nanos - a.raw_nanos < 120000000);
+    d <- TimeDuration_new(0, 0);
+    chk_i("zero_sleep_yields", time_sleep(&nb, &d), 0);
     time_spin_wait_ns(&nb, 20000000);
     chk_true("spin_wait_returns", true);
     $ret chk_end();

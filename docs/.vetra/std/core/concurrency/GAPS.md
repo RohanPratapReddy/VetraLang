@@ -1,16 +1,19 @@
 # concurrency: status of std-concurrency-library.md
 
-Rigorous tests still to write: every error code of the band produced by its real operation once the gates exist, edge cases of the models below.
+Tests: `tests/stdlib/core/algo/concurrency_threads`, `concurrency_pool` (real threads and the sync primitives under contention, exact totals), `concurrency_container`, `concurrency_futures`, `rigor_band_concurrency`.
 
 | Section | Status | Notes |
 | :--- | :--- | :--- |
-| 2 threads | blocked | OS threads, stub answers ENOSYS |
-| 3 futures, cooperative polling | done (`futures`, level 9) | `ConcYield`, async `conc_sum_yielding`, `conc_block_on[F]`, `conc_join_two[A, B]` over the poll protocol, `conc_scope_run_two` with closures; no scheduler or wakers |
-| 3 mutexes, 4 condition variables, atomics | blocked | atomics, threads (see sync for the plain models) |
-| 5 semaphore, latch, barrier | subset | single threaded counting models |
-| 6 executors | subset | single thread closure runner only; thread pool blocked (threads) |
+| 2 threads | built | `threads` part: `ConcThread`, `conc_thread_spawn` (raw clone, mapped stack with a guard page, kernel tid word), `conc_thread_join` (futex wait on the tid word the kernel clears, timeout, entry value), `conc_thread_detach` and `conc_threads_reap`, thread id, yield, sleep, name (prctl), `conc_hardware_concurrency` (sched_getaffinity), affinity and priority (nice). `Thread` as a class with `$drop`, `JThread`, `StopToken`, `ThreadScope`: blocked by classes, closures with captures and `$handle` (see language-feature-requests) |
+| 3 futures, cooperative polling | done (`futures`, level 9) | `ConcYield`, async `conc_sum_yielding`, `conc_block_on[F]`, `conc_join_two[A, B]` over the poll protocol, `conc_scope_run_two` with closures; no wakers (async runtime) |
+| 3 mutexes, 4 condition variables | built | `Mutex`, `Condvar` of `sync/base/mutex` (three state futex lock, sequence futex condition variable) |
+| 4.2 atomics | built | `Atomic_<type>` of `sync/base` over the atomic intrinsics |
+| 5 semaphore, latch, barrier | built twice | the thread safe, blocking forms are `CountingSemaphore`, `CountDownLatch`, `Barrier` of `sync/base`; `coord` keeps the single thread counting models `CoordSemaphore` state, latch and `CoordBarrier` (renamed from `Barrier`, which `sync/base` owns) |
+| 6 executors | built (fixed pool) | `exec` part: `ConcPool` with a bounded circular queue, one lock and the not-empty and not-full conditions (design facts 6.1), submit, blocking submit with timeout, caller-runs and abort policies, wait idle, `parallel_for`, graceful and immediate shutdown with the dropped count, counters. Not built: futures returned by `submit` (generics), work stealing deques, `ScheduledExecutor` (needs closures and timers on the pool) |
 | 7 state machines | blocked | `$stmac` |
 | 12.2 ConcError | done | numbers and names |
+
+The stub answers `conc_thread_spawn()` and `conc_executor_run()` (ENOSYS) are gone; `CONC_E_NOSYS` is removed.
 
 ## Container adapters (part `container`)
 

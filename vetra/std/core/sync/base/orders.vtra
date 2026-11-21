@@ -1,6 +1,6 @@
+$lang: 3;
 # sync/base/orders.vtra : memory orders, fences and the order validity tables (std-sync-library sections 2.1 and 2.5).
-# The enums come from the generated enums part. The fence and hint functions keep the documented names; no fence or pause instruction can be
-# emitted at this rung (compiler_requests.table), and the library is single threaded here, so they change no state (docs/.vetra/std/core/sync/base/GAPS.md).
+# The enums come from the generated enums part. The fence and hint functions emit the fence and pause instructions of the processor operations (fence_full, fence_store, fence_load, cpu_pause).
 $import: ./enums;
 
 $const: int64 SYNC_OK <- 0;
@@ -24,19 +24,27 @@ $const: int64 SYNC_E_UNSUPPORTED_WIDTH <- SyncError::ERR_SYNC_UNSUPPORTED_WIDTH 
 $const: int64 SYNC_E_INCONSISTENT <- SyncError::ERR_SYNC_INCONSISTENT as int64;
 $const: int64 SYNC_E_CAPACITY <- SyncError::ERR_SYNC_CAPACITY as int64;
 
+# memory_fence: Release is a store fence (sfence), Acquire a load fence (lfence), AcqRel and SeqCst the full fence (mfence); Relaxed and Consume order nothing
 $fn:"memory_fence"(MemoryOrder order) {
+    $if (order == MemoryOrder::SeqCst || order == MemoryOrder::AcqRel) { fence_full(); $ret; }
+    $if (order == MemoryOrder::Release) { fence_store(); $ret; }
+    $if (order == MemoryOrder::Acquire) { fence_load(); $ret; }
     $ret;
 }
 
+# fence_scoped: one address space with one coherence domain, so every scope orders like the plain fence of the same order
 $fn:"fence_scoped"(MemoryOrder order, MemScope scope) {
+    memory_fence(order);
     $ret;
 }
 
+# compiler_fence: a barrier for the compiler only, no instruction. The compiler of this language keeps the order of statements and calls, and the call itself is the barrier.
 $fn:"compiler_fence"(MemoryOrder order) {
     $ret;
 }
 
 $fn:"spin_loop_hint"() {
+    cpu_pause();
     $ret;
 }
 

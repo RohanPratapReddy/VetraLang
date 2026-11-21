@@ -9,7 +9,7 @@
 | `.empty` | method | built | |
 | `.run` | method | built | delay returned through out parameters |
 | `.queue` | method | built | `sched_queue` |
-| default clocks `time.monotonic`, `time.sleep` | vars | stub | the caller passes `time_*` functions of the time module; no default |
+| default clocks `time.monotonic`, `time.sleep` | vars | built | `sched_time_monotonic` (clock_gettime on CLOCK_MONOTONIC, nanoseconds), `sched_delay_sleep` (clock_nanosleep, resumed after a signal), `sched_init_default`; all times and delays of such a scheduler are nanoseconds; test `misc_modules/sched/real_clock` |
 | `__all__` | var | out-of-scope | interpreter plumbing |
 
 Rigorous tests later: random events, reentrancy, buffer-full.

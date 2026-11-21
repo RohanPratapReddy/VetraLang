@@ -7,7 +7,7 @@ $lang: 1;
 #   sysrt_config_var_int(&[uint8] name, &int64 out) -> bool            small fixed table (word size, pointer size, byte order flags)
 #   sysrt_pth_line_kind(&[uint8] line) -> int64     0 skip (blank, or a line whose first byte is #; no leading white space is allowed before # or import, as Python site), 1 path, 2 import line, negative ERR_SYSRT_PTH_LINE_INVALID for a NUL byte
 #   sysrt_check_user_site(uid, euid, gid, egid) -> bool      false when the ids differ (user site disabled)
-#   sysrt_user_site(&[uint8] home, &[uint8] out) -> int64    "<home>/.local/lib/vetra/site-packages"; sysrt_site_main_stub() -> int64 (loads nothing)
+#   sysrt_user_site(&[uint8] home, &[uint8] out) -> int64    "<home>/.local/lib/vetra/site-packages"; sysrt_site_main(...) builds the search path (see SiteReport below)
 #   sysrt_dedupe_lines(&[uint8] text, &[uint8] out) -> int64    keeps the first of equal lines (removeduppaths); sysrt_is_entry_module(&[uint8] name) -> bool (name is "$main")
 $import: ./errors;
 
@@ -135,7 +135,49 @@ $fn:"sysrt_user_site"(&[uint8] home, &[uint8] out) -> int64 {
     $ret (n + tail.len) as int64;
 }
 
-$fn:"sysrt_site_main_stub"() -> int64 { $ret ERR_SYSRT_NOT_IMPLEMENTED; }
+# site.main over text: SiteReport { imports warnings user_site paths }; sysrt_site_main(home, uid, euid, gid, egid, pth_text, out, &SiteReport) -> int64
+#   the search path list that site builds: the user site (only when ids agree, check_enableusersite) first, then every path line of the .pth text, trailing white space
+#   removed, equal paths kept once, one per line (newline terminated) in out; import lines are counted (imports), lines with a NUL byte are warnings, not aborts;
+#   returns the bytes written, or -1 when out is too small
+$struct:SiteReport { uint64 imports; uint64 warnings; bool user_site; uint64 paths; }
+
+$fn:"sysrt_site_main"(&[uint8] home, uint64 uid, uint64 euid, uint64 gid, uint64 egid, &[uint8] pth_text, &[uint8] out, &SiteReport rep) -> int64 {
+    $var: uint64 w <- 0;
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 te <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 n <- 0;
+    rep.imports <- 0; rep.warnings <- 0; rep.user_site <- false; rep.paths <- 0;
+    $if (sysrt_check_user_site(uid, euid, gid, egid) && home.len > 0) {
+        n <- sysrt_user_site(home, out);
+        $if (n < 0 || (n as uint64) + 1 > out.len) { $ret -1; }
+        w <- n as uint64;
+        out[w] <- 10; w += 1;
+        rep.user_site <- true; rep.paths += 1;
+    }
+    $while (ls < pth_text.len) {
+        le <- ls;
+        $while (le < pth_text.len && pth_text[le] != 10) { le += 1; }
+        kind <- sysrt_pth_line_kind(pth_text[ls:le]);
+        $if (kind < 0) { rep.warnings += 1; }
+        $if (kind == 2) { rep.imports += 1; }
+        $if (kind == 1) {
+            te <- le;
+            $while (te > ls && (pth_text[te - 1] == ' ' || pth_text[te - 1] == 9 || pth_text[te - 1] == 13)) { te -= 1; }
+            $if (!sysrt_has_line(out[0:w], pth_text[ls:te])) {
+                $if (w + (te - ls) + 1 > out.len) { $ret -1; }
+                k <- ls;
+                $while (k < te) { out[w] <- pth_text[k]; w += 1; k += 1; }
+                out[w] <- 10; w += 1;
+                rep.paths += 1;
+            }
+        }
+        ls <- le + 1;
+    }
+    $ret w as int64;
+}
 
 $fn:"sysrt_dedupe_lines"(&[uint8] text, &[uint8] out) -> int64 {
     $var: uint64 ls <- 0;

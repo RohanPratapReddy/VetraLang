@@ -1,15 +1,10 @@
-$lang: 1;
+$lang: 3;
 # time/clock.vtra : clocks, Instant, SystemTime, Deadline, Stopwatch, Interval and sleeping (std-time-library sections 3, 5.5, 7.1, 7.3, 7.4, 8.2).
-#
-# The compiler has no clock_gettime, nanosleep or rdtsc. A TimeBackend is the record of the two operations a clock needs, so the portable layer (Instant, SystemTime,
-# Deadline, Stopwatch, Interval arithmetic) is written once and tested with a scripted backend. TimeBackend_native fills it from the Linux proc file system, which the
-# open and read intrinsics can reach:
-#   CLOCK_MONOTONIC, CLOCK_MONOTONIC_RAW, CLOCK_MONOTONIC_COARSE, CLOCK_BOOTTIME   /proc/uptime            resolution 10 ms (the file has two decimals)
-#   CLOCK_REALTIME, CLOCK_REALTIME_COARSE                                          /proc/stat btime + /proc/uptime   accurate to about one second (btime is whole seconds), 10 ms steps
-#   CLOCK_PROCESS_CPUTIME_ID, CLOCK_THREAD_CPUTIME_ID                              utime + stime of /proc/self/stat and /proc/thread-self/stat in clock ticks of 10 ms
-#   CLOCK_TAI and every other id: TIME_E_CLOCK_UNAVAILABLE
-# Sleeping polls the monotonic clock (three system calls per poll) because there is no nanosleep; waits are exact to the clock resolution and burn CPU while they last
-# (the request for nanosleep and clock_gettime is in the compiler request table). The cycle clock of doc section 2 needs the rdtsc intrinsic and is not built.
+# A TimeBackend is the record of the two operations a clock needs, so the portable layer (Instant, SystemTime, Deadline, Stopwatch, Interval arithmetic) is written once and also
+# tested with a scripted backend. TimeBackend_native fills it from the kernel: clock_gettime (228) for every clock id, clock_getres (229) and clock_nanosleep (230):
+#   CLOCK_REALTIME 0, CLOCK_MONOTONIC 1, CLOCK_PROCESS_CPUTIME_ID 2, CLOCK_THREAD_CPUTIME_ID 3, CLOCK_MONOTONIC_RAW 4, CLOCK_REALTIME_COARSE 5, CLOCK_MONOTONIC_COARSE 6, CLOCK_BOOTTIME 7, CLOCK_TAI 11
+#   every other id: TIME_E_CLOCK_UNAVAILABLE; sleeping is a real clock_nanosleep that resumes after a signal; time_yield_now is sched_yield (24).
+# The cycle clock of doc section 2 is the part cycle.vtra.
 #   $struct:TimeBackend { ctx, gettime, sleep }   gettime(ptr ctx, uint64 clock, &uint64 secs, &uint64 nanos) -> int64, sleep(ptr ctx, uint64 secs, uint64 nanos) -> int64
 #   TimeBackend_native(&TimeBackend b), CLOCK_REALTIME 0 CLOCK_MONOTONIC 1 CLOCK_PROCESS_CPUTIME_ID 2 CLOCK_THREAD_CPUTIME_ID 3 CLOCK_MONOTONIC_RAW 4 CLOCK_REALTIME_COARSE 5
 #   CLOCK_MONOTONIC_COARSE 6 CLOCK_BOOTTIME 7 CLOCK_TAI 11, time_clock_now_ns(&TimeBackend b, uint64 clock, &uint64 ns) -> int64, time_clock_resolution_ns(uint64 clock, &uint64 ns) -> int64
@@ -140,57 +135,36 @@ $fn:"time_read_proc"(str path, &uint64 n) -> int64 {
     $ret 0;
 }
 
-$fn:"time_native_uptime"(&uint64 secs, &uint64 nanos) -> int64 {
-    $var: uint64 n <- 0;
-    $if (time_read_proc("/proc/uptime", &n) < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
-    $ret time_parse_uptime(time_proc_buf[0:n], secs, nanos);
-}
-
-$fn:"time_native_cpu"(str path, &uint64 secs, &uint64 nanos) -> int64 {
-    $var: uint64 n <- 0;
-    $var: uint64 ticks <- 0;
-    $if (time_read_proc(path, &n) < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
-    $if (time_parse_cpu_ticks(time_proc_buf[0:n], &ticks) < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
-    *secs <- ticks // 100;
-    *nanos <- (ticks % 100) * 10000000;
+# the native backend: the raw clock_gettime (228), clock_getres (229) and clock_nanosleep (230) system calls; the kernel answers through the vDSO-equivalent
+# path of the same call, with nanosecond resolution. The kernel result is the negated errno: any failure is TIME_E_CLOCK_UNAVAILABLE.
+$fn:"time_native_gettime"(ptr ctx, uint64 clock, &uint64 secs, &uint64 nanos) -> int64 {
+    $var: Arr[uint64:2] ts;
+    $var: int64 r <- 0;
+    $if (!(clock <= 7 || clock == 11)) { $ret TIME_E_CLOCK_UNAVAILABLE; }
+    ts[0] <- 0;
+    ts[1] <- 0;
+    r <- $sys_call(228, clock, &ts[0]);
+    $if (r < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
+    *secs <- ts[0];
+    *nanos <- ts[1];
     $ret 0;
 }
 
-$fn:"time_native_gettime"(ptr ctx, uint64 clock, &uint64 secs, &uint64 nanos) -> int64 {
-    $var: uint64 up_s <- 0;
-    $var: uint64 up_n <- 0;
-    $var: uint64 n <- 0;
-    $var: uint64 bt <- 0;
-    $switch (clock) {
-        $case 1, 4, 6, 7: { $ret time_native_uptime(secs, nanos); }
-        $case 0, 5: {
-            $if (time_native_uptime(&up_s, &up_n) < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
-            $if (time_read_proc("/proc/stat", &n) < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
-            $if (time_parse_btime(time_proc_buf[0:n], &bt) < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
-            *secs <- bt + up_s;
-            *nanos <- up_n;
-            $ret 0;
-        }
-        $case 2: { $ret time_native_cpu("/proc/self/stat", secs, nanos); }
-        $case 3: { $ret time_native_cpu("/proc/thread-self/stat", secs, nanos); }
-        else: { }
-    }
-    $ret TIME_E_CLOCK_UNAVAILABLE;
-}
-
-# the sleep polls the monotonic clock until the target is reached
+# time_native_sleep: CLOCK_MONOTONIC relative sleep; an interrupted call (EINTR, 4) continues with the remaining time the kernel reports, so the wait is never short
 $fn:"time_native_sleep"(ptr ctx, uint64 secs, uint64 nanos) -> int64 {
-    $var: uint64 s <- 0;
-    $var: uint64 n <- 0;
-    $var: uint64 ts <- 0;
-    $var: uint64 tn <- 0;
-    $if (time_native_uptime(&s, &n) < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
-    ts <- s + secs;
-    tn <- n + nanos;
-    $if (tn >= 1000000000) { ts += tn // 1000000000; tn <- tn % 1000000000; }
+    $var: Arr[uint64:2] req;
+    $var: Arr[uint64:2] rem;
+    $var: int64 r <- 0;
+    req[0] <- secs + nanos // 1000000000;
+    req[1] <- nanos % 1000000000;
     $loop {
-        $if (time_native_uptime(&s, &n) < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
-        $if (s > ts || (s == ts && n >= tn)) { $break; }
+        rem[0] <- 0;
+        rem[1] <- 0;
+        r <- $sys_call(230, 1, 0, &req[0], &rem[0]);
+        $if (r == 0) { $break; }
+        $if (r != -4) { $ret TIME_E_CLOCK_UNAVAILABLE; }
+        req[0] <- rem[0];
+        req[1] <- rem[1];
     }
     $ret 0;
 }
@@ -212,12 +186,17 @@ $fn:"time_clock_now_ns"(&TimeBackend b, uint64 clock, &uint64 ns) -> int64 {
     $ret 0;
 }
 
+# time_clock_resolution_ns: clock_getres of the kernel (1 ns for the fine clocks, one tick for the coarse ones)
 $fn:"time_clock_resolution_ns"(uint64 clock, &uint64 ns) -> int64 {
-    $switch (clock) {
-        $case 0, 1, 2, 3, 4, 5, 6, 7: { *ns <- 10000000; $ret 0; }
-        else: { }
-    }
-    $ret TIME_E_CLOCK_UNAVAILABLE;
+    $var: Arr[uint64:2] ts;
+    $var: int64 r <- 0;
+    $if (!(clock <= 7 || clock == 11)) { $ret TIME_E_CLOCK_UNAVAILABLE; }
+    ts[0] <- 0;
+    ts[1] <- 0;
+    r <- $sys_call(229, clock, &ts[0]);
+    $if (r < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
+    *ns <- ts[0] * 1000000000 + ts[1];
+    $ret 0;
 }
 
 # Instant -----------------------------------------------------------------------------------------------------------------------------------------
@@ -433,7 +412,7 @@ $fn:"Deadline_min"(&Deadline a, &Deadline b) -> Deadline {
 
 # sleeping ----------------------------------------------------------------------------------------------------------------------------------------
 
-$fn:"time_yield_now"() { $ret; }
+$fn:"time_yield_now"() { $sys_call(24); $ret; }
 
 $fn:"time_sleep"(&TimeBackend b, &TimeDuration d) -> int64 {
     $if (TimeDuration_is_zero(d)) { time_yield_now(); $ret 0; }

@@ -1,7 +1,7 @@
 # concurrency module: interfaces and conventions
 
-Facade `../concurrency.vtra`; import `$import: $sc::concurrency;`. Level 9 (futures part); the others need none. The document needs generics, traits, closures or async (compiler gates not built), so this module holds the error band and the pure models listed below. Parts: `errors` (ConcError 14400 .. 14419, `CONC_E_*`), `coord` (semaphore, latch and round barrier counting; thread and executor stubs answer ENOSYS).
-Statuses: int64, 0 success, positive registered code, -38 (ENOSYS) for the stubs.
+Facade `../concurrency.vtra`; import `$import: $sc::concurrency;`. Level 9 (futures part); `threads` and `exec` are level 3. Parts: `errors`, `coord` (plain counting models), `threads` (clone threads), `exec` (thread pool), `futures`, `container`. Classes, traits and closures with captures are not built, so threads and the pool take a function pointer `$fn(uint64) -> int64` and one 64 bit argument (a pointer to a record fits).
+Statuses: int64, 0 success, positive registered code (no stub answers remain). A `ConcThread` and a `ConcPool` are caller owned records; shared words must be 8 byte aligned (buffers are 16 byte aligned, statics are not: put shared cells in `$buf`).
 
 `futures` (level 9): see GAPS.md. A future is any struct with `poll(&F) -> int64` (0 pending, 1 ready) and `take`.
 

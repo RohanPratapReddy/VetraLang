@@ -1,9 +1,11 @@
+$lang: 3;
 # atomics.stamp : the atomic integer types of std-sync-library section 2.2 for every integer width (stamp.list).
-# Each Atomic_<type> wraps one value. The system interface has no atomic read-modify-write instruction yet (compiler_requests.table), so every
-# operation is a plain load and store: exact in the value it returns and stores (wrapping arithmetic, previous value returned, bit tests),
-# correct for ONE thread only. At the runtime rung the bodies become the atomic intrinsics and the signatures stay. Narrow out values (prev)
-# travel through a 64 bit slot because the address of a narrow variable cannot be taken: the slot holds the value zero or sign extended. Memory orders are
-# accepted for source parity; use order_check_* of the orders part to validate a computed order.
+# Each Atomic_<type> wraps one value and every operation is ONE atomic instruction through the processor level intrinsics (atomic_<operation>_<width>: lock xadd,
+# lock cmpxchg, xchg, lock and/or/xor, plain aligned loads and stores with the ordering of the intrinsic name), so the types are safe between threads. The memory order
+# argument picks the intrinsic: loads are acquire (Acquire, Consume), relaxed (Relaxed) or sequentially consistent; stores are release, relaxed or sequentially consistent;
+# every read-modify-write is sequentially consistent (the strongest form is correct for every requested order). Operations without a hardware instruction (nand, min, max,
+# fetch_update) are a compare-exchange loop that retries until its own exchange succeeds. Narrow out values (prev) travel through a 64 bit slot: the slot holds the value
+# zero or sign extended. The orders are validated by order_check_* of the orders part.
 $import: ../enums;
 $import: ../orders;
 
@@ -17,29 +19,32 @@ $fn:"Atomic_@S@_new"(@T@ initial) -> Atomic_@S@ {
 }
 
 $fn:"Atomic_@S@_load"(&Atomic_@S@ a, MemoryOrder order) -> @T@ {
-    $ret a.value;
+    $if (order == MemoryOrder::Relaxed) { $ret atomic_load_relaxed_@U@(a as &uint8) as @T@; }
+    $if (order == MemoryOrder::Acquire || order == MemoryOrder::Consume) { $ret atomic_load_acquire_@U@(a as &uint8) as @T@; }
+    $ret atomic_load_@U@(a as &uint8) as @T@;
 }
 
 $fn:"Atomic_@S@_store"(&Atomic_@S@ a, @T@ val, MemoryOrder order) {
-    a.value <- val;
+    $if (order == MemoryOrder::Relaxed) { atomic_store_relaxed_@U@(a as &uint8, val as uint64); $ret; }
+    $if (order == MemoryOrder::Release) { atomic_store_release_@U@(a as &uint8, val as uint64); $ret; }
+    atomic_store_@U@(a as &uint8, val as uint64);
     $ret;
 }
 
 $fn:"Atomic_@S@_swap"(&Atomic_@S@ a, @T@ val, MemoryOrder order) -> @T@ {
-    $var: @T@ old <- a.value;
-    a.value <- val;
-    $ret old;
+    $ret atomic_exchange_@U@(a as &uint8, val as uint64) as @T@;
 }
 
 # compare_exchange(a, expected, desired, success, failure, prev) -> 0 when the value was replaced, 1 when it differed (*prev is the observed
 # value either way), ERR_SYNC_INVALID_ORDER (13910) for an invalid pair of orders (nothing is changed)
 $fn:"Atomic_@S@_compare_exchange"(&Atomic_@S@ a, @T@ expected, @T@ desired, MemoryOrder success, MemoryOrder failure, &uint64 prev) -> int64 {
+    $var: @T@ seen <- 0;
     $if (!order_cas_failure_ok(success, failure)) {
         $ret SYNC_E_INVALID_ORDER;
     }
-    *prev <- a.value as uint64;
-    $if (a.value == expected) {
-        a.value <- desired;
+    seen <- atomic_compare_exchange_@U@(a as &uint8, expected as uint64, desired as uint64) as @T@;
+    *prev <- seen as uint64;
+    $if (seen == expected) {
         $ret 0;
     }
     $ret 1;
@@ -50,105 +55,107 @@ $fn:"Atomic_@S@_compare_exchange_weak"(&Atomic_@S@ a, @T@ expected, @T@ desired,
 }
 
 $fn:"Atomic_@S@_fetch_add"(&Atomic_@S@ a, @T@ delta, MemoryOrder order) -> @T@ {
-    $var: @T@ old <- a.value;
-    a.value <- old + delta;
-    $ret old;
+    $ret atomic_fetch_add_@U@(a as &uint8, delta as uint64) as @T@;
 }
 
 $fn:"Atomic_@S@_fetch_sub"(&Atomic_@S@ a, @T@ delta, MemoryOrder order) -> @T@ {
-    $var: @T@ old <- a.value;
-    a.value <- old - delta;
-    $ret old;
+    $ret atomic_fetch_sub_@U@(a as &uint8, delta as uint64) as @T@;
 }
 
 $fn:"Atomic_@S@_fetch_and"(&Atomic_@S@ a, @T@ mask, MemoryOrder order) -> @T@ {
-    $var: @T@ old <- a.value;
-    a.value <- old & mask;
-    $ret old;
+    $ret atomic_fetch_and_@U@(a as &uint8, mask as uint64) as @T@;
 }
 
 $fn:"Atomic_@S@_fetch_or"(&Atomic_@S@ a, @T@ mask, MemoryOrder order) -> @T@ {
-    $var: @T@ old <- a.value;
-    a.value <- old | mask;
-    $ret old;
+    $ret atomic_fetch_or_@U@(a as &uint8, mask as uint64) as @T@;
 }
 
 $fn:"Atomic_@S@_fetch_xor"(&Atomic_@S@ a, @T@ mask, MemoryOrder order) -> @T@ {
-    $var: @T@ old <- a.value;
-    a.value <- old ^ mask;
-    $ret old;
+    $ret atomic_fetch_xor_@U@(a as &uint8, mask as uint64) as @T@;
 }
 
 $fn:"Atomic_@S@_fetch_nand"(&Atomic_@S@ a, @T@ mask, MemoryOrder order) -> @T@ {
-    $var: @T@ old <- a.value;
-    a.value <- (~(old & mask)) as @T@;
+    $var: @T@ old <- 0;
+    $var: @T@ seen <- 0;
+    old <- atomic_load_@U@(a as &uint8) as @T@;
+    $loop {
+        seen <- atomic_compare_exchange_@U@(a as &uint8, old as uint64, (~(old & mask)) as @T@ as uint64) as @T@;
+        $if (seen == old) { $break; }
+        old <- seen;
+    }
     $ret old;
 }
 
 $fn:"Atomic_@S@_fetch_min"(&Atomic_@S@ a, @T@ val, MemoryOrder order) -> @T@ {
-    $var: @T@ old <- a.value;
-    $if (val < old) {
-        a.value <- val;
+    $var: @T@ old <- 0;
+    $var: @T@ seen <- 0;
+    old <- atomic_load_@U@(a as &uint8) as @T@;
+    $loop {
+        $if (!(val < old)) { $break; }
+        seen <- atomic_compare_exchange_@U@(a as &uint8, old as uint64, val as uint64) as @T@;
+        $if (seen == old) { $break; }
+        old <- seen;
     }
     $ret old;
 }
 
 $fn:"Atomic_@S@_fetch_max"(&Atomic_@S@ a, @T@ val, MemoryOrder order) -> @T@ {
-    $var: @T@ old <- a.value;
-    $if (val > old) {
-        a.value <- val;
+    $var: @T@ old <- 0;
+    $var: @T@ seen <- 0;
+    old <- atomic_load_@U@(a as &uint8) as @T@;
+    $loop {
+        $if (!(val > old)) { $break; }
+        seen <- atomic_compare_exchange_@U@(a as &uint8, old as uint64, val as uint64) as @T@;
+        $if (seen == old) { $break; }
+        old <- seen;
     }
     $ret old;
 }
 
 # fetch_update(a, f, prev) -> true when f accepted the value: f(old, new_slot) returns true and stores the new value in *new_slot (the Option
-# result of the doc); *prev is the previous value either way
+# result of the doc); *prev is the previous value either way. f runs again with the fresh value when another thread changed it meanwhile.
 $fn:"Atomic_@S@_fetch_update"(&Atomic_@S@ a, $fn(@T@, &uint64) -> bool f, &uint64 prev) -> bool {
     $var: uint64 nv <- 0;
-    *prev <- a.value as uint64;
-    $if (f(a.value, &nv)) {
-        a.value <- nv as @T@;
-        $ret true;
+    $var: @T@ old <- 0;
+    $var: @T@ seen <- 0;
+    old <- atomic_load_@U@(a as &uint8) as @T@;
+    $loop {
+        $if (!f(old, &nv)) { *prev <- old as uint64; $ret false; }
+        seen <- atomic_compare_exchange_@U@(a as &uint8, old as uint64, nv) as @T@;
+        $if (seen == old) { *prev <- old as uint64; $ret true; }
+        old <- seen;
     }
     $ret false;
 }
 
-# bit_set / bit_clear / bit_toggle(a, bit) -> the previous value of the bit; a bit number at or above the width does nothing and reads 0
+# bit_set / bit_clear / bit_toggle(a, bit) -> the previous value of the bit; a bit number at or above the width leaves the value unchanged and answers false
 $fn:"Atomic_@S@_bit_set"(&Atomic_@S@ a, uint32 bit, MemoryOrder order) -> bool {
     $var: uint64 b <- bit as uint64;
-    $var: uint64 prev <- 0;
     $if (b >= @W@ * 8) {
         $ret false;
     }
-    prev <- ((a.value as uint64) >&s b) & 1;
-    a.value <- (a.value as uint64 | (1 <&s b)) as @T@;
-    $ret prev == 1;
+    $ret ((atomic_fetch_or_@U@(a as &uint8, 1 <&s b) as uint64) >&s b) & 1 == 1;
 }
 
 $fn:"Atomic_@S@_bit_clear"(&Atomic_@S@ a, uint32 bit, MemoryOrder order) -> bool {
     $var: uint64 b <- bit as uint64;
-    $var: uint64 prev <- 0;
     $if (b >= @W@ * 8) {
         $ret false;
     }
-    prev <- ((a.value as uint64) >&s b) & 1;
-    a.value <- ((a.value as uint64) & ~(1 <&s b)) as @T@;
-    $ret prev == 1;
+    $ret ((atomic_fetch_and_@U@(a as &uint8, ~(1 <&s b)) as uint64) >&s b) & 1 == 1;
 }
 
 $fn:"Atomic_@S@_bit_toggle"(&Atomic_@S@ a, uint32 bit, MemoryOrder order) -> bool {
     $var: uint64 b <- bit as uint64;
-    $var: uint64 prev <- 0;
     $if (b >= @W@ * 8) {
         $ret false;
     }
-    prev <- ((a.value as uint64) >&s b) & 1;
-    a.value <- ((a.value as uint64) ^ (1 <&s b)) as @T@;
-    $ret prev == 1;
+    $ret ((atomic_fetch_xor_@U@(a as &uint8, 1 <&s b) as uint64) >&s b) & 1 == 1;
 }
 
+# is_lock_free: the instruction is lock free exactly when the cell is naturally aligned (a misaligned cell would split a cache line)
 $fn:"Atomic_@S@_is_lock_free"(&Atomic_@S@ a) -> bool {
-    $ret true;
+    $ret ((a as uint64) % @W@) == 0;
 }
 
 $fn:"Atomic_@S@_into_inner"(Atomic_@S@ a) -> @T@ {
@@ -171,55 +178,55 @@ $fn:"AtomicBool_new"(bool initial) -> AtomicBool {
 }
 
 $fn:"AtomicBool_load"(&AtomicBool a, MemoryOrder order) -> bool {
-    $ret a.value;
+    $if (order == MemoryOrder::Relaxed) { $ret atomic_load_relaxed_u8(a as &uint8) != 0; }
+    $if (order == MemoryOrder::Acquire || order == MemoryOrder::Consume) { $ret atomic_load_acquire_u8(a as &uint8) != 0; }
+    $ret atomic_load_u8(a as &uint8) != 0;
+}
+
+$fn:"sync_bool_bits"(bool v) -> uint64 {
+    $if (v) { $ret 1; }
+    $ret 0;
 }
 
 $fn:"AtomicBool_store"(&AtomicBool a, bool val, MemoryOrder order) {
-    a.value <- val;
+    $if (order == MemoryOrder::Relaxed) { atomic_store_relaxed_u8(a as &uint8, sync_bool_bits(val)); $ret; }
+    $if (order == MemoryOrder::Release) { atomic_store_release_u8(a as &uint8, sync_bool_bits(val)); $ret; }
+    atomic_store_u8(a as &uint8, sync_bool_bits(val));
     $ret;
 }
 
 $fn:"AtomicBool_swap"(&AtomicBool a, bool val, MemoryOrder order) -> bool {
-    $var: bool old <- a.value;
-    a.value <- val;
-    $ret old;
+    $ret atomic_exchange_u8(a as &uint8, sync_bool_bits(val)) != 0;
 }
 
 # compare_exchange(a, expected, desired, success, failure, prev) -> 0 replaced, 1 differed, 13910 invalid orders; *prev is the observed value
 $fn:"AtomicBool_compare_exchange"(&AtomicBool a, bool expected, bool desired, MemoryOrder success, MemoryOrder failure, &uint64 prev) -> int64 {
+    $var: uint64 seen <- 0;
     $if (!order_cas_failure_ok(success, failure)) {
         $ret SYNC_E_INVALID_ORDER;
     }
-    *prev <- a.value as uint64;
-    $if (a.value == expected) {
-        a.value <- desired;
+    seen <- atomic_compare_exchange_u8(a as &uint8, sync_bool_bits(expected), sync_bool_bits(desired));
+    *prev <- seen;
+    $if (seen == sync_bool_bits(expected)) {
         $ret 0;
     }
     $ret 1;
 }
 
 $fn:"AtomicBool_fetch_and"(&AtomicBool a, bool v, MemoryOrder order) -> bool {
-    $var: bool old <- a.value;
-    a.value <- old && v;
-    $ret old;
+    $ret atomic_fetch_and_u8(a as &uint8, sync_bool_bits(v)) != 0;
 }
 
 $fn:"AtomicBool_fetch_or"(&AtomicBool a, bool v, MemoryOrder order) -> bool {
-    $var: bool old <- a.value;
-    a.value <- old || v;
-    $ret old;
+    $ret atomic_fetch_or_u8(a as &uint8, sync_bool_bits(v)) != 0;
 }
 
 $fn:"AtomicBool_fetch_xor"(&AtomicBool a, bool v, MemoryOrder order) -> bool {
-    $var: bool old <- a.value;
-    a.value <- old != v;
-    $ret old;
+    $ret atomic_fetch_xor_u8(a as &uint8, sync_bool_bits(v)) != 0;
 }
 
 $fn:"AtomicBool_fetch_not"(&AtomicBool a, MemoryOrder order) -> bool {
-    $var: bool old <- a.value;
-    a.value <- !old;
-    $ret old;
+    $ret atomic_fetch_xor_u8(a as &uint8, 1) != 0;
 }
 
 $struct:AtomicPtr { &uint8 value; }
@@ -231,27 +238,30 @@ $fn:"AtomicPtr_new"(&uint8 initial) -> AtomicPtr {
 }
 
 $fn:"AtomicPtr_load"(&AtomicPtr a, MemoryOrder order) -> &uint8 {
-    $ret a.value;
+    $if (order == MemoryOrder::Relaxed) { $ret atomic_load_relaxed_u64(a as &uint8) as &uint8; }
+    $if (order == MemoryOrder::Acquire || order == MemoryOrder::Consume) { $ret atomic_load_acquire_u64(a as &uint8) as &uint8; }
+    $ret atomic_load_u64(a as &uint8) as &uint8;
 }
 
 $fn:"AtomicPtr_store"(&AtomicPtr a, &uint8 p, MemoryOrder order) {
-    a.value <- p;
+    $if (order == MemoryOrder::Relaxed) { atomic_store_relaxed_u64(a as &uint8, p as uint64); $ret; }
+    $if (order == MemoryOrder::Release) { atomic_store_release_u64(a as &uint8, p as uint64); $ret; }
+    atomic_store_u64(a as &uint8, p as uint64);
     $ret;
 }
 
 $fn:"AtomicPtr_swap"(&AtomicPtr a, &uint8 p, MemoryOrder order) -> &uint8 {
-    $var: &uint8 old <- a.value;
-    a.value <- p;
-    $ret old;
+    $ret atomic_exchange_u64(a as &uint8, p as uint64) as &uint8;
 }
 
 $fn:"AtomicPtr_compare_exchange"(&AtomicPtr a, &uint8 expected, &uint8 desired, MemoryOrder success, MemoryOrder failure, &&uint8 prev) -> int64 {
+    $var: uint64 seen <- 0;
     $if (!order_cas_failure_ok(success, failure)) {
         $ret SYNC_E_INVALID_ORDER;
     }
-    *prev <- a.value;
-    $if (a.value == expected) {
-        a.value <- desired;
+    seen <- atomic_compare_exchange_u64(a as &uint8, expected as uint64, desired as uint64);
+    *prev <- seen as &uint8;
+    $if (seen == (expected as uint64)) {
         $ret 0;
     }
     $ret 1;

@@ -1,6 +1,6 @@
 # Time module: interfaces and conventions
 
-Facade `../time.vtra`, parts in this folder. Import `$import: $stdlib::time;` (compile with `--root stdlib=<vetra>/std/core`). Every part also imports on its own. Language level 1c. The only operating system access is the six intrinsics through the `io` module: there is no `clock_gettime`, `nanosleep` or `rdtsc`, so clocks read the Linux proc file system (`TimeBackend_native`). Calendar arithmetic is the one of the utilities module (`util_days_from_civil`, `util_civil_from_days`, `util_is_leap`, `util_days_in_month`, `util_weekday_from_days`), imported and not repeated.
+Facade `../time.vtra`, parts in this folder. Import `$import: $stdlib::time;` (compile with `--root stdlib=<vetra>/std/core`). Every part also imports on its own. Language level 3 (clock, cycle) and 6 (floats). Clocks use the raw system calls clock_gettime, clock_getres, clock_nanosleep and sched_yield (`TimeBackend_native`) and the rdtsc and lfence processor operations (`cycle`). Calendar arithmetic is the one of the utilities module (`util_days_from_civil`, `util_civil_from_days`, `util_is_leap`, `util_days_in_month`, `util_weekday_from_days`), imported and not repeated.
 
 ## Spelling of the document surface
 
@@ -21,12 +21,10 @@ Facade `../time.vtra`, parts in this folder. Import `$import: $stdlib::time;` (c
 
 | Clock id | Source | Resolution |
 | :--- | :--- | :--- |
-| `CLOCK_MONOTONIC`, `_RAW`, `_COARSE`, `CLOCK_BOOTTIME` | `/proc/uptime` | 10 ms |
-| `CLOCK_REALTIME`, `_COARSE` | `/proc/stat` `btime` plus `/proc/uptime` | within 1 s of the true time, 10 ms steps |
-| `CLOCK_PROCESS_CPUTIME_ID`, `CLOCK_THREAD_CPUTIME_ID` | `utime + stime` of `/proc/self/stat` and `/proc/thread-self/stat` in 10 ms ticks | 10 ms |
-| `CLOCK_TAI` and others | not available: `TIME_E_CLOCK_UNAVAILABLE` | |
+| `CLOCK_REALTIME`, `CLOCK_MONOTONIC`, `CLOCK_PROCESS_CPUTIME_ID`, `CLOCK_THREAD_CPUTIME_ID`, `CLOCK_MONOTONIC_RAW`, `CLOCK_REALTIME_COARSE`, `CLOCK_MONOTONIC_COARSE`, `CLOCK_BOOTTIME`, `CLOCK_TAI` | clock_gettime (228) | 1 ns for the fine clocks, one scheduler tick for the coarse ones (clock_getres, 229) |
+| every other id | not available: `TIME_E_CLOCK_UNAVAILABLE` | |
 
-`time_sleep` polls the monotonic clock (three system calls per poll) and burns CPU while it waits; its precision is the clock resolution. A test backend (scripted clock and sleep) drives Instant, Deadline, Stopwatch and Interval deterministically; `time_parse_uptime`, `time_parse_btime` and `time_parse_cpu_ticks` are the pure parsers of the proc files.
+`time_sleep` is clock_nanosleep on CLOCK_MONOTONIC (resumed with the remaining time after a signal); `time_yield_now` is sched_yield. A test backend (scripted clock and sleep) drives Instant, Deadline, Stopwatch and Interval deterministically; `time_parse_uptime`, `time_parse_btime` and `time_parse_cpu_ticks` are the pure parsers of the proc files.
 
 ## Rules visible to callers
 

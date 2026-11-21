@@ -6,7 +6,7 @@ Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the statu
 
 | Language | Scope | Rows | Built | Subset | Stub | Blocked | Out of scope | Unmapped | Built+subset % of in scope |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| all | all | 368884 | 997 | 1764 | 131 | 192 | 67144 | 298656 | 0.92 |
+| all | all | 368884 | 1013 | 1787 | 105 | 208 | 67121 | 298650 | 0.93 |
 | c | libraries | 5 | 0 | 0 | 0 | 0 | 0 | 5 | 0.00 |
 | c | std | 14950 | 187 | 123 | 0 | 61 | 63 | 14516 | 2.08 |
 | cpp | libraries | 138 | 0 | 0 | 0 | 0 | 0 | 138 | 0.00 |
@@ -14,15 +14,15 @@ Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the statu
 | fortran | libraries | 53 | 0 | 0 | 0 | 0 | 0 | 53 | 0.00 |
 | fortran | std | 451 | 0 | 0 | 0 | 0 | 0 | 451 | 0.00 |
 | go | libraries | 57993 | 8 | 11 | 0 | 2 | 0 | 57972 | 0.03 |
-| go | std | 16245 | 100 | 347 | 1 | 1 | 4467 | 11329 | 3.80 |
+| go | std | 16245 | 100 | 345 | 1 | 1 | 4467 | 11331 | 3.78 |
 | java | libraries | 78 | 0 | 0 | 0 | 0 | 0 | 78 | 0.00 |
-| java | std | 53993 | 25 | 20 | 2 | 0 | 28163 | 25783 | 0.17 |
+| java | std | 53993 | 26 | 19 | 2 | 0 | 28163 | 25783 | 0.17 |
 | javascript | libraries | 84 | 0 | 0 | 0 | 0 | 0 | 84 | 0.00 |
-| javascript | std | 6043 | 10 | 154 | 0 | 3 | 220 | 5656 | 2.82 |
-| python | libraries | 39446 | 36 | 18 | 12 | 1 | 0 | 39379 | 0.14 |
-| python | std | 20667 | 282 | 894 | 110 | 33 | 2270 | 17078 | 6.39 |
-| rust | libraries | 96592 | 94 | 104 | 3 | 9 | 169 | 96213 | 0.21 |
-| rust | std | 50487 | 47 | 85 | 3 | 11 | 31501 | 18840 | 0.70 |
+| javascript | std | 6043 | 10 | 154 | 0 | 6 | 220 | 5653 | 2.82 |
+| python | libraries | 39446 | 35 | 19 | 12 | 1 | 0 | 39379 | 0.14 |
+| python | std | 20667 | 297 | 916 | 88 | 53 | 2247 | 17066 | 6.59 |
+| rust | libraries | 96592 | 95 | 104 | 2 | 8 | 169 | 96214 | 0.21 |
+| rust | std | 50487 | 47 | 88 | 0 | 5 | 31501 | 18846 | 0.71 |
 | topic | topics | 458 | 0 | 0 | 0 | 0 | 0 | 458 | 0.00 |
 | typescript | libraries | 85 | 0 | 0 | 0 | 0 | 0 | 85 | 0.00 |
 | typescript | std | 777 | 4 | 0 | 0 | 0 | 284 | 489 | 0.81 |
@@ -134,7 +134,7 @@ Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the statu
 | go | std | crypto | 946 | 4 | 2 | 0 | 0 | 0 | 940 | 0.63 |
 | go | std | encoding | 80 | 0 | 2 | 0 | 0 | 0 | 78 | 2.50 |
 | go | std | errors | 8 | 0 | 0 | 0 | 0 | 0 | 8 | 0.00 |
-| go | std | files | 141 | 3 | 1 | 0 | 0 | 0 | 137 | 2.84 |
+| go | std | files | 141 | 2 | 2 | 0 | 0 | 0 | 137 | 2.84 |
 | go | std | formatting | 44 | 1 | 0 | 0 | 0 | 0 | 43 | 2.27 |
 | go | std | hashing | 132 | 0 | 0 | 0 | 0 | 0 | 132 | 0.00 |
 | go | std | http | 550 | 0 | 0 | 0 | 0 | 0 | 550 | 0.00 |
@@ -144,7 +144,7 @@ Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the statu
 | go | std | math | 293 | 4 | 0 | 0 | 0 | 0 | 289 | 1.37 |
 | go | std | net | 667 | 0 | 4 | 0 | 0 | 0 | 663 | 0.60 |
 | go | std | numbers | 95 | 0 | 0 | 0 | 0 | 0 | 95 | 0.00 |
-| go | std | os | 5182 | 57 | 287 | 0 | 0 | 7 | 4831 | 6.65 |
+| go | std | os | 5182 | 58 | 284 | 0 | 0 | 7 | 4833 | 6.61 |
 | go | std | processes | 40 | 0 | 0 | 0 | 0 | 0 | 40 | 0.00 |
 | go | std | random | 104 | 0 | 1 | 0 | 0 | 0 | 103 | 0.96 |
 | go | std | reflection | 4457 | 1 | 8 | 0 | 0 | 4448 | 0 | 100.00 |
@@ -200,7 +200,7 @@ Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the statu
 | java | std | strings | 429 | 0 | 0 | 0 | 0 | 0 | 429 | 0.00 |
 | java | std | sync | 552 | 0 | 0 | 0 | 0 | 0 | 552 | 0.00 |
 | java | std | threads | 1552 | 0 | 0 | 0 | 0 | 0 | 1552 | 0.00 |
-| java | std | time | 2246 | 8 | 1 | 0 | 0 | 24 | 2213 | 0.41 |
+| java | std | time | 2246 | 9 | 0 | 0 | 0 | 24 | 2213 | 0.41 |
 | java | std | types | 41 | 0 | 3 | 0 | 0 | 0 | 38 | 7.32 |
 | java | std | unicode | 788 | 0 | 0 | 0 | 0 | 3 | 785 | 0.00 |
 | javascript | libraries | cli | 4 | 0 | 0 | 0 | 0 | 0 | 4 | 0.00 |
@@ -221,7 +221,7 @@ Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the statu
 | javascript | std | db | 81 | 0 | 0 | 0 | 0 | 0 | 81 | 0.00 |
 | javascript | std | encoding | 83 | 0 | 0 | 0 | 0 | 0 | 83 | 0.00 |
 | javascript | std | errors | 79 | 1 | 0 | 0 | 0 | 0 | 78 | 1.27 |
-| javascript | std | files | 418 | 7 | 12 | 0 | 3 | 0 | 396 | 4.55 |
+| javascript | std | files | 418 | 7 | 12 | 0 | 6 | 0 | 393 | 4.55 |
 | javascript | std | functional | 152 | 0 | 0 | 0 | 0 | 0 | 152 | 0.00 |
 | javascript | std | http | 658 | 0 | 0 | 0 | 0 | 0 | 658 | 0.00 |
 | javascript | std | logging | 132 | 0 | 0 | 0 | 0 | 0 | 132 | 0.00 |
@@ -255,49 +255,49 @@ Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the statu
 | python | libraries | ml | 147 | 0 | 0 | 0 | 0 | 0 | 147 | 0.00 |
 | python | libraries | net | 4356 | 6 | 0 | 0 | 0 | 0 | 4350 | 0.14 |
 | python | libraries | other | 39 | 0 | 0 | 0 | 0 | 0 | 39 | 0.00 |
-| python | libraries | serialization | 4547 | 5 | 4 | 1 | 0 | 0 | 4537 | 0.20 |
+| python | libraries | serialization | 4547 | 4 | 5 | 1 | 0 | 0 | 4537 | 0.20 |
 | python | libraries | terminal | 5002 | 4 | 1 | 7 | 0 | 0 | 4990 | 0.10 |
 | python | libraries | testing | 21 | 0 | 0 | 0 | 0 | 0 | 21 | 0.00 |
 | python | libraries | types | 3306 | 6 | 6 | 3 | 1 | 0 | 3290 | 0.36 |
 | python | std | async | 982 | 7 | 0 | 1 | 2 | 0 | 972 | 0.71 |
 | python | std | audio | 46 | 0 | 0 | 0 | 0 | 0 | 46 | 0.00 |
-| python | std | build | 523 | 1 | 1 | 2 | 0 | 519 | 0 | 50.00 |
+| python | std | build | 523 | 7 | 1 | 1 | 5 | 509 | 0 | 57.14 |
 | python | std | cli | 168 | 4 | 19 | 0 | 0 | 0 | 145 | 13.69 |
-| python | std | compression | 622 | 0 | 0 | 1 | 1 | 23 | 597 | 0.00 |
+| python | std | compression | 622 | 1 | 0 | 0 | 3 | 21 | 597 | 0.17 |
 | python | std | containers | 293 | 5 | 8 | 8 | 4 | 0 | 268 | 4.44 |
 | python | std | db | 533 | 2 | 0 | 0 | 0 | 0 | 531 | 0.38 |
 | python | std | encoding | 1897 | 0 | 8 | 1 | 0 | 0 | 1888 | 0.42 |
 | python | std | errors | 96 | 7 | 1 | 0 | 0 | 1 | 87 | 8.42 |
-| python | std | ffi | 350 | 3 | 4 | 0 | 0 | 0 | 343 | 2.00 |
-| python | std | files | 1590 | 36 | 225 | 3 | 7 | 2 | 1317 | 16.44 |
+| python | std | ffi | 350 | 3 | 5 | 0 | 0 | 0 | 342 | 2.29 |
+| python | std | files | 1590 | 36 | 225 | 3 | 4 | 2 | 1320 | 16.44 |
 | python | std | functional | 135 | 0 | 0 | 1 | 0 | 0 | 134 | 0.00 |
 | python | std | hashing | 59 | 3 | 2 | 0 | 0 | 0 | 54 | 8.47 |
-| python | std | http | 934 | 4 | 49 | 7 | 1 | 1 | 872 | 5.68 |
+| python | std | http | 934 | 4 | 49 | 6 | 2 | 1 | 872 | 5.68 |
 | python | std | image | 10 | 0 | 2 | 0 | 0 | 0 | 8 | 20.00 |
 | python | std | io | 178 | 4 | 2 | 0 | 0 | 0 | 172 | 3.37 |
 | python | std | iterators | 37 | 0 | 10 | 0 | 0 | 0 | 27 | 27.03 |
 | python | std | locale | 125 | 2 | 0 | 6 | 0 | 0 | 117 | 1.60 |
-| python | std | logging | 359 | 10 | 22 | 13 | 0 | 0 | 314 | 8.91 |
+| python | std | logging | 359 | 10 | 28 | 5 | 5 | 0 | 311 | 10.58 |
 | python | std | math | 439 | 0 | 4 | 4 | 0 | 0 | 431 | 0.91 |
-| python | std | memory | 200 | 1 | 17 | 0 | 2 | 0 | 180 | 9.00 |
+| python | std | memory | 200 | 5 | 19 | 0 | 2 | 0 | 174 | 12.00 |
 | python | std | net | 2386 | 16 | 106 | 13 | 2 | 0 | 2249 | 5.11 |
 | python | std | numbers | 36 | 0 | 9 | 0 | 0 | 0 | 27 | 25.00 |
-| python | std | os | 1164 | 129 | 218 | 1 | 2 | 0 | 814 | 29.81 |
+| python | std | os | 1164 | 130 | 223 | 1 | 0 | 0 | 810 | 30.33 |
 | python | std | other | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0.00 |
 | python | std | processes | 26 | 1 | 0 | 0 | 0 | 0 | 25 | 3.85 |
 | python | std | random | 79 | 0 | 0 | 0 | 0 | 0 | 79 | 0.00 |
-| python | std | reflection | 1505 | 6 | 82 | 10 | 2 | 1405 | 0 | 88.00 |
+| python | std | reflection | 1505 | 8 | 81 | 8 | 14 | 1394 | 0 | 80.18 |
 | python | std | regex | 414 | 1 | 11 | 0 | 9 | 0 | 393 | 2.90 |
 | python | std | serialization | 1694 | 7 | 71 | 10 | 0 | 0 | 1606 | 4.60 |
 | python | std | signals | 121 | 2 | 1 | 0 | 0 | 0 | 118 | 2.48 |
 | python | std | terminal | 780 | 0 | 1 | 0 | 0 | 318 | 461 | 0.22 |
 | python | std | testing | 680 | 2 | 4 | 3 | 1 | 0 | 670 | 0.88 |
-| python | std | text | 387 | 6 | 14 | 9 | 0 | 0 | 358 | 5.17 |
-| python | std | threads | 932 | 1 | 2 | 5 | 0 | 0 | 924 | 0.32 |
+| python | std | text | 387 | 6 | 22 | 1 | 0 | 0 | 358 | 7.24 |
+| python | std | threads | 932 | 2 | 3 | 4 | 0 | 0 | 923 | 0.54 |
 | python | std | time | 318 | 17 | 0 | 4 | 0 | 0 | 297 | 5.35 |
 | python | std | types | 537 | 5 | 1 | 4 | 0 | 0 | 527 | 1.12 |
 | python | std | unicode | 31 | 0 | 0 | 4 | 0 | 0 | 27 | 0.00 |
-| rust | libraries | async | 2148 | 24 | 17 | 1 | 0 | 0 | 2106 | 1.91 |
+| rust | libraries | async | 2148 | 25 | 17 | 0 | 0 | 0 | 2106 | 1.96 |
 | rust | libraries | cli | 25 | 0 | 0 | 0 | 0 | 0 | 25 | 0.00 |
 | rust | libraries | crypto | 2588 | 0 | 26 | 0 | 1 | 0 | 2561 | 1.00 |
 | rust | libraries | db | 2637 | 3 | 3 | 0 | 2 | 0 | 2629 | 0.23 |
@@ -307,7 +307,7 @@ Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the statu
 | rust | libraries | net | 2651 | 1 | 1 | 2 | 2 | 0 | 2645 | 0.08 |
 | rust | libraries | other | 167 | 0 | 1 | 0 | 0 | 0 | 166 | 0.60 |
 | rust | libraries | serialization | 3380 | 0 | 6 | 0 | 0 | 0 | 3374 | 0.18 |
-| rust | libraries | terminal | 1660 | 0 | 0 | 0 | 1 | 0 | 1659 | 0.00 |
+| rust | libraries | terminal | 1660 | 0 | 0 | 0 | 0 | 0 | 1660 | 0.00 |
 | rust | libraries | testing | 1391 | 2 | 0 | 0 | 0 | 0 | 1389 | 0.14 |
 | rust | libraries | types | 7066 | 13 | 25 | 0 | 3 | 169 | 6856 | 0.55 |
 | rust | std | async | 231 | 3 | 0 | 0 | 0 | 0 | 228 | 1.30 |
@@ -315,9 +315,9 @@ Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the statu
 | rust | std | containers | 2204 | 2 | 0 | 0 | 0 | 0 | 2202 | 0.09 |
 | rust | std | errors | 193 | 6 | 1 | 0 | 0 | 0 | 186 | 3.63 |
 | rust | std | ffi | 383 | 0 | 0 | 0 | 0 | 0 | 383 | 0.00 |
-| rust | std | files | 268 | 14 | 11 | 3 | 0 | 0 | 240 | 9.33 |
+| rust | std | files | 268 | 16 | 11 | 0 | 2 | 0 | 239 | 10.07 |
 | rust | std | formatting | 451 | 0 | 2 | 0 | 0 | 0 | 449 | 0.44 |
-| rust | std | io | 1126 | 0 | 22 | 0 | 9 | 0 | 1095 | 1.95 |
+| rust | std | io | 1126 | 0 | 22 | 0 | 1 | 0 | 1103 | 1.95 |
 | rust | std | iterators | 435 | 0 | 0 | 0 | 0 | 0 | 435 | 0.00 |
 | rust | std | net | 325 | 0 | 0 | 0 | 0 | 0 | 325 | 0.00 |
 | rust | std | numbers | 38939 | 0 | 0 | 0 | 0 | 31270 | 7669 | 0.00 |
@@ -325,7 +325,7 @@ Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the statu
 | rust | std | other | 62 | 0 | 0 | 0 | 0 | 0 | 62 | 0.00 |
 | rust | std | processes | 67 | 3 | 7 | 0 | 0 | 0 | 57 | 14.93 |
 | rust | std | text | 1755 | 0 | 0 | 0 | 0 | 0 | 1755 | 0.00 |
-| rust | std | threads | 1170 | 3 | 1 | 0 | 0 | 0 | 1166 | 0.34 |
+| rust | std | threads | 1170 | 1 | 4 | 0 | 0 | 0 | 1165 | 0.43 |
 | rust | std | time | 125 | 1 | 1 | 0 | 0 | 0 | 123 | 1.60 |
 | rust | std | types | 1983 | 14 | 30 | 0 | 2 | 42 | 1895 | 2.27 |
 | topic | topics | cli | 21 | 0 | 0 | 0 | 0 | 0 | 21 | 0.00 |
@@ -370,7 +370,7 @@ Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the statu
 
 | Language | Scope | Unit | Unmapped | Rows |
 | :--- | :--- | :--- | ---: | ---: |
-| go | std | `syscall` | 3506 | 3840 |
+| go | std | `syscall` | 3508 | 3840 |
 | c | std | `elf.h` | 3410 | 3410 |
 | rust | libraries | `libc::unix::hurd` | 2770 | 2772 |
 | rust | libraries | `libc::unix::linux_like::android` | 2620 | 2622 |
@@ -427,53 +427,53 @@ A row claims a module when its status is built, subset, stub or blocked (out of 
 
 | Module | Rows claimed | Built | Subset | Stub | Blocked |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `core/os_services` | 683 | 66 | 617 | 0 | 0 |
-| `core/unix_services` | 341 | 59 | 282 | 0 | 0 |
+| `core/os_services` | 681 | 67 | 614 | 0 | 0 |
+| `core/unix_services` | 334 | 59 | 275 | 0 | 0 |
 | `core/clib/text` | 231 | 211 | 20 | 0 | 0 |
-| `core/fs` | 143 | 69 | 59 | 4 | 11 |
+| `core/fs` | 142 | 71 | 60 | 0 | 11 |
 | `core/clib` | 132 | 0 | 0 | 0 | 132 |
-| `core/lang_services` | 97 | 6 | 90 | 0 | 1 |
-| `core/windows_services` | 95 | 91 | 4 | 0 | 0 |
-| `core/logging_lib` | 88 | 14 | 67 | 7 | 0 |
+| `core/lang_services` | 108 | 8 | 89 | 0 | 11 |
+| `core/windows_services` | 95 | 92 | 3 | 0 | 0 |
+| `core/logging_lib` | 89 | 14 | 73 | 2 | 0 |
+| `core/io` | 82 | 21 | 58 | 0 | 3 |
 | `core/clib/system` | 81 | 64 | 17 | 0 | 0 |
 | `core/string/methods` | 76 | 52 | 24 | 0 | 0 |
 | `core/serialization_marshal` | 75 | 2 | 69 | 4 | 0 |
-| `core/io` | 70 | 17 | 41 | 0 | 12 |
-| `core/time` | 58 | 56 | 2 | 0 | 0 |
+| `core/time` | 58 | 57 | 1 | 0 | 0 |
 | `core/memory/ops_casting` | 57 | 51 | 6 | 0 | 0 |
 | `core/http_servers` | 53 | 4 | 49 | 0 | 0 |
 | `core/identifiers` | 46 | 12 | 34 | 0 | 0 |
 | `systems/process` | 40 | 9 | 24 | 7 | 0 |
 | `core/generic_programming` | 36 | 6 | 24 | 3 | 3 |
 | `core/url_tools` | 34 | 0 | 34 | 0 | 0 |
-| `core/data_structures/tree` | 33 | 8 | 0 | 25 | 0 |
 | `core/mail_protocols` | 33 | 0 | 31 | 0 | 2 |
+| `core/data_structures/tree` | 32 | 8 | 0 | 24 | 0 |
 | `crypto/secure_transport/transport` | 31 | 0 | 25 | 6 | 0 |
 | `core/testing` | 30 | 3 | 24 | 3 | 0 |
-| `core/cli_args` | 28 | 7 | 21 | 0 | 0 |
+| `core/cli_args` | 28 | 6 | 22 | 0 | 0 |
 | `core/errors` | 27 | 24 | 2 | 0 | 1 |
 | `core/sys_runtime` | 27 | 1 | 26 | 0 | 0 |
 | `core/data_structures` | 26 | 1 | 15 | 0 | 10 |
-| `core/platform_info` | 26 | 2 | 23 | 1 | 0 |
 | `core/regex` | 25 | 0 | 15 | 1 | 9 |
+| `core/platform_info` | 24 | 2 | 21 | 1 | 0 |
 | `core/builtins_ref` | 22 | 0 | 22 | 0 | 0 |
 | `core/memory/resources` | 21 | 20 | 1 | 0 | 0 |
 | `crypto/primitives/hash` | 20 | 17 | 3 | 0 | 0 |
+| `core/import_system` | 19 | 8 | 2 | 0 | 9 |
 | `core/clib/data` | 18 | 18 | 0 | 0 | 0 |
 | `core/contextvars` | 18 | 17 | 1 | 0 | 0 |
 | `net/net` | 18 | 0 | 18 | 0 | 0 |
 | `core/text_locale` | 15 | 3 | 7 | 5 | 0 |
-| `core/interactive_shell` | 13 | 2 | 3 | 8 | 0 |
+| `core/interactive_shell` | 13 | 2 | 11 | 0 | 0 |
 | `core/legacy_net_clients` | 13 | 4 | 9 | 0 | 0 |
 | `file/xml_html` | 11 | 2 | 7 | 2 | 0 |
+| `core/concurrency` | 10 | 3 | 7 | 0 | 0 |
 | `core/encoding` | 10 | 0 | 10 | 0 | 0 |
-| `core/concurrency` | 9 | 6 | 3 | 0 | 0 |
-| `core/native_ffi` | 9 | 4 | 5 | 0 | 0 |
+| `core/native_ffi` | 10 | 4 | 6 | 0 | 0 |
 | `core/data_structures/span_view` | 8 | 8 | 0 | 0 | 0 |
 | `core/algorithms/base/sorted_sequence` | 7 | 5 | 2 | 0 | 0 |
 | `core/data_structures/stack` | 7 | 7 | 0 | 0 | 0 |
-| `core/import_system` | 7 | 1 | 2 | 4 | 0 |
-| `devtools/profiler` | 7 | 0 | 0 | 7 | 0 |
+| `core/errors/diagnostic` | 6 | 0 | 0 | 0 | 6 |
 | `crypto/secure_transport/certificate` | 6 | 5 | 1 | 0 | 0 |
 | `devtools/debugger` | 6 | 0 | 0 | 6 | 0 |
 | `devtools/terminal_ui` | 6 | 0 | 0 | 6 | 0 |
@@ -482,6 +482,7 @@ A row claims a module when its status is built, subset, stub or blocked (out of 
 | `core/strings_format` | 5 | 2 | 3 | 0 | 0 |
 | `core/utilities` | 5 | 4 | 1 | 0 | 0 |
 | `crypto/core` | 5 | 0 | 3 | 0 | 2 |
+| `devtools/profiler` | 5 | 0 | 0 | 5 | 0 |
 | `core/config_readers` | 4 | 0 | 0 | 4 | 0 |
 | `crypto/primitives/cipher` | 4 | 4 | 0 | 0 | 0 |
 | `crypto/primitives/curve` | 4 | 4 | 0 | 0 | 0 |
@@ -490,7 +491,6 @@ A row claims a module when its status is built, subset, stub or blocked (out of 
 | `vetra/std/core/annotationlib` | 4 | 0 | 0 | 4 | 0 |
 | `core/zoneinfo` | 3 | 0 | 0 | 3 | 0 |
 | `db/orm/sql` | 3 | 1 | 2 | 0 | 0 |
-| `devtools/code_quality` | 3 | 0 | 0 | 3 | 0 |
 | `devtools/type_checker` | 3 | 0 | 0 | 3 | 0 |
 | `file/json_jsonl` | 3 | 2 | 0 | 1 | 0 |
 | `file/text_markdown` | 3 | 0 | 3 | 0 | 0 |
@@ -500,6 +500,7 @@ A row claims a module when its status is built, subset, stub or blocked (out of 
 | `core/algorithms/base/iterator` | 2 | 2 | 0 | 0 | 0 |
 | `core/data_structures/heap` | 2 | 2 | 0 | 0 | 0 |
 | `core/future_typing_annotations` | 2 | 2 | 0 | 0 | 0 |
+| `core/sync/base` | 2 | 2 | 0 | 0 | 0 |
 | `core/syntax_highlighting` | 2 | 0 | 2 | 0 | 0 |
 | `core/user_credentials` | 2 | 1 | 1 | 0 | 0 |
 | `db/core` | 2 | 2 | 0 | 0 | 0 |
@@ -514,6 +515,7 @@ A row claims a module when its status is built, subset, stub or blocked (out of 
 | `core/sync/lazy` | 1 | 1 | 0 | 0 | 0 |
 | `crypto/primitives/cipher/aes` | 1 | 0 | 1 | 0 | 0 |
 | `devtools/cli` | 1 | 0 | 0 | 1 | 0 |
+| `devtools/code_quality` | 1 | 0 | 0 | 1 | 0 |
 | `file/archive_bundle` | 1 | 0 | 0 | 0 | 1 |
 | `file/csv_tsv` | 1 | 1 | 0 | 0 | 0 |
 | `math/numerics/base` | 1 | 0 | 1 | 0 | 0 |

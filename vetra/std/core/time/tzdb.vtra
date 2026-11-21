@@ -1,0 +1,496 @@
+$lang: 3;
+# time/tzdb.vtra : the time zone database of std-time-library section 5.4: TZif files (RFC 8536, version 2 and later, the 64 bit block) of /usr/share/zoneinfo and the POSIX TZ rule of their
+# footer (std offset dst [offset],start[/time],end[/time] with the forms Mm.w.d, Jn and n).
+#   tzdb_load(str name, &uint64 slot) -> int64     0 and the slot of the zone (cached by name; 32 slots); TIME_E_TZ_UNKNOWN for a name that is not a safe relative path or has no file,
+#       TIME_E_TZ_CORRUPT for a file that is not a TZif version 2 or later, has more than 400 transitions, 24 types or 64 abbreviation bytes, an index out of range
+#   tzdb_offset_at(uint64 slot, int64 unix_secs, &int64 offset_secs, &bool is_dst, &uint64 abbrev_at) -> int64   the local offset (seconds east of UTC) in force at the instant: before the first
+#       transition the first time type, between transitions the type of the last transition not after the instant, after the last transition the footer rule (or the last type without one)
+#   tzdb_abbrev(uint64 slot, uint64 abbrev_at, &[uint8] out) -> uint64      the abbreviation text ("EST"), bytes written
+#   tzdb_name(uint64 slot, &[uint8] out) -> uint64
+#   tzdb_resolve(uint64 slot, int64 local_secs, uint64 mode, &int64 unix_secs) -> int64   local civil seconds to an instant: mode 0 compatible (a gap moves forward by the gap, an overlap picks the
+#       earlier instant), 1 earlier, 2 later, 3 reject (TIME_E_NONEXISTENT in a gap, TIME_E_AMBIGUOUS in an overlap)
+$import: ./errors;
+$import: $stdlib::io::errors;
+$import: $stdlib::io::raw;
+
+$const: uint64 TZ_SLOTS <- 32;
+$const: uint64 TZ_MAX_TRANS <- 400;
+$const: uint64 TZ_MAX_TYPES <- 24;
+
+$struct:TzMeta {
+    uint64 used;
+    uint64 name_len;
+    uint64 timecnt;
+    uint64 typecnt;
+    uint64 first_type;
+    uint64 has_rule;
+    int64 std_off;
+    int64 dst_off;
+    uint64 has_dst;
+    uint64 start_kind;
+    int64 start_a;
+    int64 start_b;
+    int64 start_c;
+    int64 start_time;
+    uint64 end_kind;
+    int64 end_a;
+    int64 end_b;
+    int64 end_c;
+    int64 end_time;
+    uint64 std_abbrev_at;
+    uint64 dst_abbrev_at;
+    Arr[uint8:48] name;
+}
+
+$static: Arr[TzMeta:32] tzd_meta;
+$static: Arr[int64:12800] tzd_times;
+$static: Arr[uint8:12800] tzd_tidx;
+$static: Arr[int64:768] tzd_utoff;
+$static: Arr[uint8:768] tzd_isdst;
+$static: Arr[uint8:768] tzd_abbr_at;
+$static: Arr[uint8:2048] tzd_chars;
+$buf[uint8:32768] tzd_file;
+$buf[uint8:64] tzd_lock;
+$buf[uint8:4352] tzd_path;
+
+$fn:"tzd_be32"(&[uint8] b, uint64 at) -> uint64 {
+    $ret ((b[at] as uint64) <&s 24) | ((b[at + 1] as uint64) <&s 16) | ((b[at + 2] as uint64) <&s 8) | (b[at + 3] as uint64);
+}
+
+$fn:"tzd_be64"(&[uint8] b, uint64 at) -> uint64 {
+    $ret (tzd_be32(b, at) <&s 32) | tzd_be32(b, at + 4);
+}
+
+$fn:"tzd_sext32"(uint64 v) -> int64 {
+    $if (v >= 0x80000000) { $ret (v as int64) - 4294967296; }
+    $ret v as int64;
+}
+
+$fn:"tzd_name_ok"(str name) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $if (name.len == 0 || name.len > 47 || name[0] == '/' || name[name.len - 1] == '/') { $ret false; }
+    $while (i < name.len) {
+        c <- name[i] as uint64;
+        $if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '+' || c == '-' || c == '/')) { $ret false; }
+        $if (c == '.') { $ret false; }
+        $if (c == '/' && i + 1 < name.len && name[i + 1] == '/') { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# ---- the POSIX TZ footer ----------------------------------------------------------------------------------------------------------------------
+# tzd_posix_name(text, at, &next) -> bool: an alphabetic name of at least three letters, or <...>; the characters are skipped (the abbreviation text comes from the time types)
+$fn:"tzd_posix_name"(&[uint8] t, uint64 at, &uint64 next) -> bool {
+    $var: uint64 i <- at;
+    $if (i < t.len && t[i] == '<') {
+        i += 1;
+        $while (i < t.len && t[i] != '>') { i += 1; }
+        $if (i >= t.len) { $ret false; }
+        *next <- i + 1;
+        $ret true;
+    }
+    $while (i < t.len && ((t[i] >= 'a' && t[i] <= 'z') || (t[i] >= 'A' && t[i] <= 'Z'))) { i += 1; }
+    $if (i - at < 3) { $ret false; }
+    *next <- i;
+    $ret true;
+}
+
+# tzd_posix_time(text, at, &next, &seconds) -> bool: [+-]hh[:mm[:ss]], hours up to 167
+$fn:"tzd_posix_time"(&[uint8] t, uint64 at, &uint64 next, &int64 secs) -> bool {
+    $var: uint64 i <- at;
+    $var: int64 sign <- 1;
+    $var: int64 v <- 0;
+    $var: int64 part <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 field <- 0;
+    $if (i < t.len && (t[i] == '+' || t[i] == '-')) { $if (t[i] == '-') { sign <- -1; } i += 1; }
+    $while (field < 3) {
+        part <- 0; digits <- 0;
+        $while (i < t.len && t[i] >= '0' && t[i] <= '9' && digits < 3) { part <- part * 10 + ((t[i] as int64) - 48); i += 1; digits += 1; }
+        $if (digits == 0) { $ret false; }
+        $if (field == 0) { v <- part * 3600; }
+        $if (field == 1) { v <- v + part * 60; }
+        $if (field == 2) { v <- v + part; }
+        field += 1;
+        $if (i < t.len && t[i] == ':' && field < 3) { i += 1; } $else { $break; }
+    }
+    $if (v > 167 * 3600) { $ret false; }
+    *secs <- sign * v;
+    *next <- i;
+    $ret true;
+}
+
+# tzd_posix_rule(text, at, &next, &kind, &a, &b, &c, &time) -> bool: kind 1 Mm.w.d (a month, b week, c day), 2 Jn (a day 1..365, never Feb 29), 3 n (a day 0..365, leap days counted); time defaults to 02:00:00
+$fn:"tzd_posix_rule"(&[uint8] t, uint64 at, &uint64 next, &uint64 kind, &int64 a, &int64 b, &int64 c, &int64 tm) -> bool {
+    $var: uint64 i <- at;
+    $var: int64 v <- 0;
+    $var: uint64 digits <- 0;
+    *tm <- 7200;
+    $if (i >= t.len) { $ret false; }
+    $if (t[i] == 'M') {
+        i += 1;
+        *kind <- 1;
+        v <- 0; digits <- 0;
+        $while (i < t.len && t[i] >= '0' && t[i] <= '9' && digits < 3) { v <- v * 10 + ((t[i] as int64) - 48); i += 1; digits += 1; }
+        $if (digits == 0 || v < 1 || v > 12 || i >= t.len || t[i] != '.') { $ret false; }
+        *a <- v; i += 1;
+        v <- 0; digits <- 0;
+        $while (i < t.len && t[i] >= '0' && t[i] <= '9' && digits < 2) { v <- v * 10 + ((t[i] as int64) - 48); i += 1; digits += 1; }
+        $if (digits == 0 || v < 1 || v > 5 || i >= t.len || t[i] != '.') { $ret false; }
+        *b <- v; i += 1;
+        v <- 0; digits <- 0;
+        $while (i < t.len && t[i] >= '0' && t[i] <= '9' && digits < 2) { v <- v * 10 + ((t[i] as int64) - 48); i += 1; digits += 1; }
+        $if (digits == 0 || v > 6) { $ret false; }
+        *c <- v;
+    } $else {
+        *kind <- 3;
+        $if (t[i] == 'J') { *kind <- 2; i += 1; }
+        v <- 0; digits <- 0;
+        $while (i < t.len && t[i] >= '0' && t[i] <= '9' && digits < 4) { v <- v * 10 + ((t[i] as int64) - 48); i += 1; digits += 1; }
+        $if (digits == 0 || v > 365) { $ret false; }
+        $if (*kind == 2 && v < 1) { $ret false; }
+        *a <- v;
+    }
+    $if (i < t.len && t[i] == '/') {
+        $if (!tzd_posix_time(t, i + 1, &i, tm)) { $ret false; }
+    }
+    *next <- i;
+    $ret true;
+}
+
+# tzd_footer(slot, text) -> bool: the rule of the footer; false when the text is empty or not a valid rule (the zone then ends with its last transition)
+$fn:"tzd_footer"(uint64 slot, &[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $var: int64 off <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 c <- 0;
+    $var: int64 tm <- 0;
+    $var: uint64 nm <- 0;
+    $if (t.len == 0) { $ret false; }
+    $if (!tzd_posix_name(t, 0, &i)) { $ret false; }
+    $if (!tzd_posix_time(t, i, &i, &off)) { $ret false; }
+    tzd_meta[slot].std_off <- 0 - off;
+    tzd_meta[slot].has_dst <- 0;
+    $if (i >= t.len) { tzd_meta[slot].has_rule <- 1; $ret true; }
+    $if (!tzd_posix_name(t, i, &i)) { $ret false; }
+    tzd_meta[slot].dst_off <- tzd_meta[slot].std_off + 3600;
+    $if (i < t.len && t[i] != ',') {
+        $if (!tzd_posix_time(t, i, &i, &off)) { $ret false; }
+        tzd_meta[slot].dst_off <- 0 - off;
+    }
+    $if (i >= t.len || t[i] != ',') { $ret false; }
+    $if (!tzd_posix_rule(t, i + 1, &i, &k, &a, &b, &c, &tm)) { $ret false; }
+    tzd_meta[slot].start_kind <- k; tzd_meta[slot].start_a <- a; tzd_meta[slot].start_b <- b; tzd_meta[slot].start_c <- c; tzd_meta[slot].start_time <- tm;
+    $if (i >= t.len || t[i] != ',') { $ret false; }
+    $if (!tzd_posix_rule(t, i + 1, &i, &k, &a, &b, &c, &tm)) { $ret false; }
+    tzd_meta[slot].end_kind <- k; tzd_meta[slot].end_a <- a; tzd_meta[slot].end_b <- b; tzd_meta[slot].end_c <- c; tzd_meta[slot].end_time <- tm;
+    tzd_meta[slot].has_dst <- 1;
+    tzd_meta[slot].has_rule <- 1;
+    $ret true;
+}
+
+# ---- calendar helpers ---------------------------------------------------------------------------------------------------------------------------
+$fn:"tzd_days_from_civil"(int64 y, int64 m, int64 d) -> int64 {
+    $var: int64 yy <- y;
+    $var: int64 era <- 0;
+    $var: int64 yoe <- 0;
+    $var: int64 doy <- 0;
+    $var: int64 doe <- 0;
+    $var: int64 mp <- 0;
+    $if (m <= 2) { yy <- y - 1; }
+    $if (yy >= 0) { era <- yy // 400; } $else { era <- (yy - 399) // 400; }
+    yoe <- yy - era * 400;
+    $if (m > 2) { mp <- m - 3; } $else { mp <- m + 9; }
+    doy <- (153 * mp + 2) // 5 + d - 1;
+    doe <- yoe * 365 + yoe // 4 - yoe // 100 + doy;
+    $ret era * 146097 + doe - 719468;
+}
+
+# the proleptic Gregorian year of a day number (days since 1970-01-01)
+$fn:"tzd_year_of_days"(int64 z) -> int64 {
+    $var: int64 zz <- z + 719468;
+    $var: int64 era <- 0;
+    $var: int64 doe <- 0;
+    $var: int64 yoe <- 0;
+    $var: int64 y <- 0;
+    $var: int64 doy <- 0;
+    $var: int64 mp <- 0;
+    $if (zz >= 0) { era <- zz // 146097; } $else { era <- (zz - 146096) // 146097; }
+    doe <- zz - era * 146097;
+    yoe <- (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365;
+    y <- yoe + era * 400;
+    doy <- doe - (365 * yoe + yoe // 4 - yoe // 100);
+    mp <- (5 * doy + 2) // 153;
+    $if (mp >= 10) { y <- y + 1; }
+    $ret y;
+}
+
+$fn:"tzd_leap"(int64 y) -> bool { $ret (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+
+# the local second (since 1970, local wall clock) at which the rule fires in the year y
+$fn:"tzd_rule_local"(int64 y, uint64 kind, int64 a, int64 b, int64 c, int64 tm) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 wd <- 0;
+    $var: int64 delta <- 0;
+    $var: int64 day <- 0;
+    $var: int64 mlen <- 0;
+    $var: int64 nm <- 0;
+    $if (kind == 1) {
+        first <- tzd_days_from_civil(y, a, 1);
+        wd <- ((first % 7) + 11) % 7;
+        delta <- (c - wd + 7) % 7;
+        day <- first + delta + (b - 1) * 7;
+        nm <- a + 1; $if (nm == 13) { nm <- 1; }
+        $if (a == 12) { mlen <- tzd_days_from_civil(y + 1, 1, 1) - first; } $else { mlen <- tzd_days_from_civil(y, nm, 1) - first; }
+        $while (day >= first + mlen) { day <- day - 7; }
+        $ret day * 86400 + tm;
+    }
+    $if (kind == 2) {
+        day <- tzd_days_from_civil(y, 1, 1) + a - 1;
+        $if (tzd_leap(y) && a >= 60) { day <- day + 1; }
+        $ret day * 86400 + tm;
+    }
+    $ret (tzd_days_from_civil(y, 1, 1) + a) * 86400 + tm;
+}
+
+# the footer rule at an instant: offset, dst flag, and whether the abbreviation is the standard or the daylight one
+$fn:"tzd_rule_at"(uint64 slot, int64 t, &int64 off, &bool dst) -> bool {
+    $var: int64 y <- 0;
+    $var: int64 s <- 0;
+    $var: int64 e <- 0;
+    $var: bool in_dst <- false;
+    *off <- tzd_meta[slot].std_off;
+    *dst <- false;
+    $if (tzd_meta[slot].has_dst == 0) { $ret true; }
+    y <- tzd_year_of_days((t + tzd_meta[slot].std_off) // 86400);
+    s <- tzd_rule_local(y, tzd_meta[slot].start_kind, tzd_meta[slot].start_a, tzd_meta[slot].start_b, tzd_meta[slot].start_c, tzd_meta[slot].start_time) - tzd_meta[slot].std_off;
+    e <- tzd_rule_local(y, tzd_meta[slot].end_kind, tzd_meta[slot].end_a, tzd_meta[slot].end_b, tzd_meta[slot].end_c, tzd_meta[slot].end_time) - tzd_meta[slot].dst_off;
+    $if (s < e) { in_dst <- t >= s && t < e; } $else { in_dst <- !(t >= e && t < s); }
+    $if (in_dst) { *off <- tzd_meta[slot].dst_off; *dst <- true; }
+    $ret true;
+}
+
+# ---- loading ----------------------------------------------------------------------------------------------------------------------------------------
+$fn:"tzd_slot_of"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < TZ_SLOTS) {
+        $if (tzd_meta[i].used != 0 && tzd_meta[i].name_len == name.len) {
+            k <- 0;
+            $while (k < name.len && tzd_meta[i].name[k] == name[k]) { k += 1; }
+            $if (k == name.len) { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"tzd_parse"(uint64 slot, &[uint8] f) -> int64 {
+    $var: uint64 timecnt <- 0;
+    $var: uint64 typecnt <- 0;
+    $var: uint64 charcnt <- 0;
+    $var: uint64 leapcnt <- 0;
+    $var: uint64 isstd <- 0;
+    $var: uint64 isut <- 0;
+    $var: uint64 v1 <- 0;
+    $var: uint64 h2 <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 first <- 0;
+    $if (f.len < 44 || f[0] != 'T' || f[1] != 'Z' || f[2] != 'i' || f[3] != 'f') { $ret TIME_E_TZ_CORRUPT; }
+    $if (f[4] < '2') { $ret TIME_E_TZ_CORRUPT; }
+    isut <- tzd_be32(f, 20); isstd <- tzd_be32(f, 24); leapcnt <- tzd_be32(f, 28); timecnt <- tzd_be32(f, 32); typecnt <- tzd_be32(f, 36); charcnt <- tzd_be32(f, 40);
+    $if (timecnt > 100000 || typecnt > 256 || charcnt > 4096 || leapcnt > 1000) { $ret TIME_E_TZ_CORRUPT; }
+    v1 <- timecnt * 5 + typecnt * 6 + charcnt + leapcnt * 8 + isstd + isut;
+    h2 <- 44 + v1;
+    $if (h2 + 44 > f.len || f[h2] != 'T' || f[h2 + 1] != 'Z' || f[h2 + 2] != 'i' || f[h2 + 3] != 'f') { $ret TIME_E_TZ_CORRUPT; }
+    isut <- tzd_be32(f, h2 + 20); isstd <- tzd_be32(f, h2 + 24); leapcnt <- tzd_be32(f, h2 + 28); timecnt <- tzd_be32(f, h2 + 32); typecnt <- tzd_be32(f, h2 + 36); charcnt <- tzd_be32(f, h2 + 40);
+    $if (timecnt > TZ_MAX_TRANS || typecnt == 0 || typecnt > TZ_MAX_TYPES || charcnt > 64 || leapcnt > 1000) { $ret TIME_E_TZ_CORRUPT; }
+    end <- h2 + 44 + timecnt * 9 + typecnt * 6 + charcnt + leapcnt * 12 + isstd + isut;
+    $if (end > f.len) { $ret TIME_E_TZ_CORRUPT; }
+    at <- h2 + 44;
+    i <- 0;
+    $while (i < timecnt) { tzd_times[slot * 400 + i] <- tzd_be64(f, at + i * 8) as int64; i += 1; }
+    at <- at + timecnt * 8;
+    i <- 0;
+    $while (i < timecnt) {
+        $if (f[at + i] as uint64 >= typecnt) { $ret TIME_E_TZ_CORRUPT; }
+        tzd_tidx[slot * 400 + i] <- f[at + i];
+        $if (i > 0 && tzd_times[slot * 400 + i] <= tzd_times[slot * 400 + i - 1]) { $ret TIME_E_TZ_CORRUPT; }
+        i += 1;
+    }
+    at <- at + timecnt;
+    i <- 0;
+    $while (i < typecnt) {
+        tzd_utoff[slot * 24 + i] <- tzd_sext32(tzd_be32(f, at + i * 6));
+        tzd_isdst[slot * 24 + i] <- f[at + i * 6 + 4];
+        tzd_abbr_at[slot * 24 + i] <- f[at + i * 6 + 5];
+        $if (f[at + i * 6 + 5] as uint64 >= charcnt) { $ret TIME_E_TZ_CORRUPT; }
+        i += 1;
+    }
+    at <- at + typecnt * 6;
+    i <- 0;
+    $while (i < charcnt) { tzd_chars[slot * 64 + i] <- f[at + i]; i += 1; }
+    at <- at + charcnt + leapcnt * 12 + isstd + isut;
+    tzd_meta[slot].timecnt <- timecnt;
+    tzd_meta[slot].typecnt <- typecnt;
+    tzd_meta[slot].has_rule <- 0;
+    tzd_meta[slot].has_dst <- 0;
+    # the footer between two line feeds
+    $if (at < f.len && f[at] == 10) {
+        base <- at + 1;
+        end <- base;
+        $while (end < f.len && f[end] != 10) { end += 1; }
+        tzd_footer(slot, f[base:end]);
+    }
+    # the abbreviations of the rule are the ones of the last standard and the last daylight type
+    first <- 0;
+    i <- 0;
+    $while (i < timecnt) {
+        $if (tzd_isdst[slot * 24 + tzd_tidx[slot * 400 + i] as uint64] == 0) { tzd_meta[slot].std_abbrev_at <- tzd_abbr_at[slot * 24 + tzd_tidx[slot * 400 + i] as uint64] as uint64; }
+        $else { tzd_meta[slot].dst_abbrev_at <- tzd_abbr_at[slot * 24 + tzd_tidx[slot * 400 + i] as uint64] as uint64; }
+        i += 1;
+    }
+    # the type before the first transition: type 0 (RFC 8536)
+    tzd_meta[slot].first_type <- 0;
+    $ret 0;
+}
+
+$fn:"tzdb_load"(str name, &uint64 slot) -> int64 {
+    $var: int64 at <- 0;
+    $var: int64 fd <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 s <- 0;
+    $var: str prefix <- "/usr/share/zoneinfo/";
+    *slot <- 0;
+    $if (!tzd_name_ok(name)) { $ret TIME_E_TZ_UNKNOWN; }
+    $while (atomic_compare_exchange_u64(tzd_lock, 0, 1) != 0) { $sys_call(24); }
+    at <- tzd_slot_of(name);
+    $if (at >= 0) { *slot <- at as uint64; atomic_store_u64(tzd_lock, 0); $ret 0; }
+    s <- 0;
+    $while (s < TZ_SLOTS && tzd_meta[s].used != 0) { s += 1; }
+    $if (s == TZ_SLOTS) { atomic_store_u64(tzd_lock, 0); $ret TIME_E_TZ_UNKNOWN; }
+    i <- 0;
+    $while (i < prefix.len) { tzd_path[i] <- prefix[i]; i += 1; }
+    n <- prefix.len;
+    i <- 0;
+    $while (i < name.len) { tzd_path[n + i] <- name[i]; i += 1; }
+    tzd_path[n + name.len] <- 0;
+    fd <- io_open(tzd_path[0:n + name.len], IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { atomic_store_u64(tzd_lock, 0); $ret TIME_E_TZ_UNKNOWN; }
+    st <- io_read_to_end(fd, tzd_file[0:32768], &got);
+    io_close(fd);
+    $if (st < 0) { atomic_store_u64(tzd_lock, 0); $ret TIME_E_TZ_CORRUPT; }
+    st <- tzd_parse(s, tzd_file[0:got]);
+    $if (st < 0) { atomic_store_u64(tzd_lock, 0); $ret st; }
+    i <- 0;
+    $while (i < name.len) { tzd_meta[s].name[i] <- name[i]; i += 1; }
+    tzd_meta[s].name_len <- name.len;
+    tzd_meta[s].used <- 1;
+    *slot <- s;
+    atomic_store_u64(tzd_lock, 0);
+    $ret 0;
+}
+
+$fn:"tzdb_offset_at"(uint64 slot, int64 unix_secs, &int64 offset_secs, &bool is_dst, &uint64 abbrev_at) -> int64 {
+    $var: uint64 n <- tzd_meta[slot].timecnt;
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 mid <- 0;
+    $var: uint64 ty <- 0;
+    $var: int64 roff <- 0;
+    $var: bool rdst <- false;
+    $if (slot >= TZ_SLOTS || tzd_meta[slot].used == 0) { $ret TIME_E_TZ_UNKNOWN; }
+    $if (n == 0 || unix_secs < tzd_times[slot * 400]) {
+        ty <- tzd_meta[slot].first_type;
+        $if (n == 0 && tzd_meta[slot].has_rule != 0) {
+            tzd_rule_at(slot, unix_secs, &roff, &rdst);
+            *offset_secs <- roff; *is_dst <- rdst;
+            $if (rdst) { *abbrev_at <- tzd_meta[slot].dst_abbrev_at; } $else { *abbrev_at <- tzd_meta[slot].std_abbrev_at; }
+            $ret 0;
+        }
+    } $else {
+        $if (unix_secs >= tzd_times[slot * 400 + n - 1] && tzd_meta[slot].has_rule != 0) {
+            tzd_rule_at(slot, unix_secs, &roff, &rdst);
+            *offset_secs <- roff; *is_dst <- rdst;
+            $if (rdst) { *abbrev_at <- tzd_meta[slot].dst_abbrev_at; } $else { *abbrev_at <- tzd_meta[slot].std_abbrev_at; }
+            $ret 0;
+        }
+        lo <- 0; hi <- n;
+        # the last transition not after the instant: tzd_times[lo - 1] <= t < tzd_times[hi]
+        $while (hi - lo > 1) {
+            mid <- (lo + hi) // 2;
+            $if (tzd_times[slot * 400 + mid] <= unix_secs) { lo <- mid; } $else { hi <- mid; }
+        }
+        ty <- tzd_tidx[slot * 400 + lo] as uint64;
+    }
+    *offset_secs <- tzd_utoff[slot * 24 + ty];
+    *is_dst <- tzd_isdst[slot * 24 + ty] != 0;
+    *abbrev_at <- tzd_abbr_at[slot * 24 + ty] as uint64;
+    $ret 0;
+}
+
+$fn:"tzdb_abbrev"(uint64 slot, uint64 abbrev_at, &[uint8] out) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (abbrev_at + n < 64 && tzd_chars[slot * 64 + abbrev_at + n] != 0 && n < out.len) { out[n] <- tzd_chars[slot * 64 + abbrev_at + n]; n += 1; }
+    $ret n;
+}
+
+$fn:"tzdb_name"(uint64 slot, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < tzd_meta[slot].name_len && i < out.len) { out[i] <- tzd_meta[slot].name[i]; i += 1; }
+    $ret i;
+}
+
+$fn:"tzdb_resolve"(uint64 slot, int64 local_secs, uint64 mode, &int64 unix_secs) -> int64 {
+    $var: int64 oa <- 0;
+    $var: int64 ob <- 0;
+    $var: int64 o1 <- 0;
+    $var: int64 o2 <- 0;
+    $var: int64 t1 <- 0;
+    $var: int64 t2 <- 0;
+    $var: int64 chk <- 0;
+    $var: bool d <- false;
+    $var: uint64 ab <- 0;
+    $var: bool v1 <- false;
+    $var: bool v2 <- false;
+    $var: int64 st <- 0;
+    # the offsets in force a day before and a day after the local reading (transitions are further apart than a day in every zone this code handles)
+    st <- tzdb_offset_at(slot, local_secs - 86400, &oa, &d, &ab);
+    $if (st < 0) { $ret st; }
+    tzdb_offset_at(slot, local_secs + 86400, &ob, &d, &ab);
+    o1 <- oa; o2 <- ob;
+    t1 <- local_secs - o1; t2 <- local_secs - o2;
+    tzdb_offset_at(slot, t1, &chk, &d, &ab); v1 <- chk == o1;
+    tzdb_offset_at(slot, t2, &chk, &d, &ab); v2 <- chk == o2;
+    $if (o1 == o2) {
+        $if (v1) { *unix_secs <- t1; $ret 0; }
+        # a gap whose two sides have the same offset cannot happen
+        *unix_secs <- t1;
+        $ret 0;
+    }
+    $if (v1 && v2) {
+        $if (mode == 3) { $ret TIME_E_AMBIGUOUS; }
+        # overlap: the earlier instant is the one with the larger offset
+        $if (mode == 2) { $if (t1 > t2) { *unix_secs <- t1; } $else { *unix_secs <- t2; } $ret 0; }
+        $if (t1 < t2) { *unix_secs <- t1; } $else { *unix_secs <- t2; }
+        $ret 0;
+    }
+    $if (v1) { *unix_secs <- t1; $ret 0; }
+    $if (v2) { *unix_secs <- t2; $ret 0; }
+    # a gap: the local reading never happened
+    $if (mode == 3) { $ret TIME_E_NONEXISTENT; }
+    $if (mode == 1) { $if (t1 < t2) { *unix_secs <- t1; } $else { *unix_secs <- t2; } $ret 0; }
+    # compatible and later: the offset before the gap moves the reading forward by the length of the gap
+    $if (t1 > t2) { *unix_secs <- t1; } $else { *unix_secs <- t2; }
+    $ret 0;
+}
