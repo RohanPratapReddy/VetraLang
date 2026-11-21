@@ -15,6 +15,8 @@ $lang: 1;
 # Data blobs: blob_flags (bit 0 text), blob_align (log2), blob_at/blob_len into blob_bytes. Constants (CNST): cn_kind 0 int, 1 float, 2 dataaddr, 3 zero, 4 aggregate;
 #   cn_ty the type id (VBF_NO_TYPE for dataaddr: ptr to i8 in tier 2, derived), cn_a the value, bits, blob id or first element at cn_elem, cn_b the offset, byte width or element count.
 # Entities of kind 1 (global) and 9 (imported data): ent_ext holds the flag bits, ent_align the explicit alignment (bytes, 0 natural), ent_init the CNST index.
+# Optional sections kept by the model (docs/platform/vbf/29 section 11): grad_bytes[0:ngrad] is the payload of GRAD (kind 42) and semh_bytes[0:nsemh] the payload of SEMH (kind 43), copied by vbf_read, zero when absent;
+#   the writer does not emit them (vbf_ext_attach_module of grad_link does), the passes keep them consistent with the entity numbering (vbf_pass_dce).
 # Type rows: ty_tag is the format tag (1 int, 2 float, 3 ptr, 6 array, 7 struct, 9 void, 10 never, 11 fn, 14 intptr); the fields are
 #   int: a width. ptr: a pointee id, b tier. array: a element id, b count. struct: a layout byte, b align, c field count, d pool offset.
 #   fn: a parameter count, b result id, d pool offset (parameter ids in the pool).
@@ -101,6 +103,10 @@ $struct:VbfModule {
     Arr[uint64:2048] cn_elem;
     Arr[uint64:4096] ent_align;
     Arr[uint64:4096] ent_init;
+    uint64 ngrad;
+    Arr[uint8:8192] grad_bytes;
+    uint64 nsemh;
+    Arr[uint8:4096] semh_bytes;
 }
 
 $fn:"vbf_mod_clear"(&VbfModule m) {
@@ -119,6 +125,7 @@ $fn:"vbf_mod_clear"(&VbfModule m) {
     m.nimp <- 0; m.nused <- 0; m.ntypes <- 0; m.ntable <- 0; m.npool <- 0;
     m.nent <- 0; m.nimprows <- 0; m.nroots <- 0; m.nexp <- 0; m.nfn <- 0; m.flowlen <- 0;
     m.nblob <- 0; m.nbytes <- 0; m.ncnst <- 0; m.nelem <- 0;
+    m.ngrad <- 0; m.nsemh <- 0;
     $ret;
 }
 

@@ -1,0 +1,166 @@
+$lang: 1;
+# identify.vtra : identify the function of a VBF module from the function index (docs/platform/vbf/31).
+#   $struct:CatalogResult { n, truncated, pid[], confidence[], flags[], forms[], hashes (the 96 bytes of the query: h7, h3, h1) }    at most 512 matches, strongest first
+#   catalog_function_hashes(&[uint8] module, uint64 entity, &[uint8] out96) -> int64   decode of the module at the canonical level (read and verify), inlining of small pure callees, then the semantic hash of the
+#                              function of that entity under the flags 7, 3 and 1 (32 bytes each, in this order); entity CATALOG_FIRST_EXPORT names the first exported function;
+#                              ERR_VBF_CATALOG_BAD_MODULE, ERR_VBF_CATALOG_NO_FUNCTION, ERR_VBF_CATALOG_NOT_PURE (the function is outside the pure single block subset: no hash exists)
+#   catalog_hex_hashes(&[uint8] hex, uint64 entity, &[uint8] out96) -> int64     the same for the hex text of a module (ERR_VBF_CATALOG_BAD_HEX)
+#   catalog_identify(&FcIndex ix, &[uint8] module, uint64 entity, &CatalogResult r) -> int64   0 with r filled (n may be 0: the function is not in the catalog), or an error of the hash step
+#   catalog_identify_by_hash(&FcIndex ix, &[uint8] h7, &CatalogResult r) -> int64   the hash is taken as a flags 7 hash: confidence 1
+#   confidence: 3 the hash under flags 1 (exact identities only) is equal, 2 equal under flags 3 (named function identities), 1 equal only under flags 7 (sign of zero relaxed) or by hash alone;
+#   flags is the smallest flag set (1, 3 or 7) under which the hash of the query and the stored one agree; forms is the bit mask of the form indexes of the row (column 43 order) that have this function.
+$import: ../container;
+$import: ../pools;
+$import: ../reader;
+$import: ../verifier;
+$import: ../link_passes;
+$import: ../module_hex;
+$import: ./errors;
+$import: ./lookup;
+
+$const: uint64 CATALOG_FIRST_EXPORT <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 CATALOG_MODULE_MAX <- 262144;
+$const: uint64 CATALOG_RESULT_MAX <- 512;
+
+$struct:CatalogResult {
+    uint64 n; uint64 truncated;
+    Arr[uint64:512] pid; Arr[uint64:512] confidence; Arr[uint64:512] flags; Arr[uint64:512] forms;
+    Arr[uint8:96] hashes;
+}
+
+$static: VbfModule catalog_id_mod;
+$static: VbfCont catalog_id_cont;
+$static: VbfDiag catalog_id_diag;
+$buf[uint8:262144] catalog_id_bytes;
+$buf[uint8:32] catalog_id_one;
+$buf[uint8:32] catalog_id_hx;
+
+$fn:"catalog_function_hashes"(&[uint8] module, uint64 entity, &[uint8] out96) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 fi <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 want <- entity;
+    $var: uint64 fl <- 0;
+    $if (module.len == 0 || module.len > CATALOG_MODULE_MAX || out96.len < 96) { $ret ERR_VBF_CATALOG_BAD_MODULE; }
+    $if (vbf_read(&catalog_id_mod, &catalog_id_cont, module, 1, &catalog_id_diag) != 0) { $ret ERR_VBF_CATALOG_BAD_MODULE; }
+    $if (vbf_verify(&catalog_id_mod, &catalog_id_cont, module, 1, &catalog_id_diag) != 0) { $ret ERR_VBF_CATALOG_BAD_MODULE; }
+    $if (want == CATALOG_FIRST_EXPORT) {
+        $if (catalog_id_mod.nexp == 0) { $ret ERR_VBF_CATALOG_NO_FUNCTION; }
+        want <- catalog_id_mod.exports[0];
+    }
+    found <- 0;
+    $while (i < catalog_id_mod.nfn) {
+        $if (catalog_id_mod.fn_uid[i] == want) { fi <- i; found <- 1; $break; }
+        i += 1;
+    }
+    $if (found == 0) { $ret ERR_VBF_CATALOG_NO_FUNCTION; }
+    $if (vbf_cd_prepare(&catalog_id_mod, &catalog_id_diag) != 0) { $ret ERR_VBF_CATALOG_NOT_PURE; }
+    i <- 0;
+    $while (i < 3) {
+        $if (i == 0) { fl <- 7; } $else { $if (i == 1) { fl <- 3; } $else { fl <- 1; } }
+        $if (vbf_semantic_hash(&catalog_id_mod, fi, fl, catalog_id_one[0:32], &catalog_id_diag) != 0) { $ret ERR_VBF_CATALOG_NOT_PURE; }
+        k <- 0;
+        $while (k < 32) { out96[i * 32 + k] <- catalog_id_one[k]; k += 1; }
+        i += 1;
+    }
+    $ret CATALOG_OK;
+}
+
+$fn:"catalog_hex_hashes"(&[uint8] hex, uint64 entity, &[uint8] out96) -> int64 {
+    $var: uint64 n <- 0;
+    $var: int64 st <- vbf_hex_decode(hex, catalog_id_bytes[0:262144], &n);
+    $if (st != 0) { $ret ERR_VBF_CATALOG_BAD_HEX; }
+    $ret catalog_function_hashes(catalog_id_bytes[0:n], entity, out96);
+}
+
+# the 16 hex digits at the front of the 32 byte hash, compared with the text at ix.data[at:]
+$fn:"catalog_id_prefix_eq"(&FcIndex ix, uint64 at, &[uint8] h32) -> bool {
+    $var: uint64 hn <- 0;
+    $var: uint64 k <- 0;
+    vbf_hex_encode(h32[0:8], catalog_id_hx[0:32], &hn);
+    $while (k < 16) { $if (ix.data[at + k] != catalog_id_hx[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"catalog_id_add"(&CatalogResult r, uint64 pid, uint64 conf, uint64 fl, uint64 mask) {
+    $var: uint64 i <- 0;
+    $while (i < r.n) {
+        $if (r.pid[i] == pid) {
+            r.forms[i] <- r.forms[i] | mask;
+            $if (conf > r.confidence[i]) { r.confidence[i] <- conf; r.flags[i] <- fl; }
+            $ret;
+        }
+        i += 1;
+    }
+    $if (r.n >= CATALOG_RESULT_MAX) { r.truncated <- 1; $ret; }
+    r.pid[r.n] <- pid; r.confidence[r.n] <- conf; r.flags[r.n] <- fl; r.forms[r.n] <- mask;
+    r.n += 1;
+    $ret;
+}
+
+# order the matches: confidence descending, then pid ascending
+$fn:"catalog_id_sort"(&CatalogResult r) {
+    $var: uint64 i <- 1;
+    $var: uint64 j <- 0;
+    $var: uint64 t <- 0;
+    $while (i < r.n) {
+        j <- i;
+        $while (j > 0 && (r.confidence[j - 1] < r.confidence[j] || (r.confidence[j - 1] == r.confidence[j] && r.pid[j - 1] > r.pid[j]))) {
+            t <- r.pid[j]; r.pid[j] <- r.pid[j - 1]; r.pid[j - 1] <- t;
+            t <- r.confidence[j]; r.confidence[j] <- r.confidence[j - 1]; r.confidence[j - 1] <- t;
+            t <- r.flags[j]; r.flags[j] <- r.flags[j - 1]; r.flags[j - 1] <- t;
+            t <- r.forms[j]; r.forms[j] <- r.forms[j - 1]; r.forms[j - 1] <- t;
+            j -= 1;
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+# collect the rows of the index for the hashes h7, h3 and h1 of a query (h3 and h1 may be empty slices: confidence 1)
+$fn:"catalog_id_collect"(&FcIndex ix, &[uint8] h7, &[uint8] h3, &[uint8] h1, &CatalogResult r) -> int64 {
+    $var: uint64 first <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 mask <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 conf <- 1;
+    $var: uint64 fl <- 7;
+    $var: int64 st <- 0;
+    r.n <- 0; r.truncated <- 0;
+    st <- catalog_index_find_hash(ix, h7, &first, &cnt);
+    $if (st == ERR_VBF_CATALOG_NOT_FOUND) { $ret CATALOG_OK; }
+    $if (st != 0) { $ret st; }
+    e <- 0;
+    $while (e < cnt) {
+        at <- ix.hat[first + e];
+        conf <- 1; fl <- 7;
+        $if (h1.len == 32 && catalog_id_prefix_eq(ix, at + 84, h1)) { conf <- 3; fl <- 1; }
+        $else { $if (h3.len == 32 && catalog_id_prefix_eq(ix, at + 67, h3)) { conf <- 2; fl <- 3; } }
+        mask <- 0; k <- 0;
+        $while (k < 4) { mask <- mask * 16 + catalog_ix_nib(ix.data[at + 107 + k] as uint64); k += 1; }
+        catalog_id_add(r, catalog_ix_pid5(ix.data[0:ix.size], at + 101), conf, fl, mask);
+        e += 1;
+    }
+    catalog_id_sort(r);
+    $ret CATALOG_OK;
+}
+
+$fn:"catalog_identify"(&FcIndex ix, &[uint8] module, uint64 entity, &CatalogResult r) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 k <- 0;
+    $if (ix.loaded == 0) { $ret ERR_VBF_CATALOG_NOT_LOADED; }
+    st <- catalog_function_hashes(module, entity, r.hashes[0:96]);
+    $if (st != 0) { $ret st; }
+    $ret catalog_id_collect(ix, r.hashes[0:32], r.hashes[32:64], r.hashes[64:96], r);
+}
+
+$fn:"catalog_identify_by_hash"(&FcIndex ix, &[uint8] h7, &CatalogResult r) -> int64 {
+    $var: uint64 k <- 0;
+    $if (ix.loaded == 0) { $ret ERR_VBF_CATALOG_NOT_LOADED; }
+    $if (h7.len != 32) { $ret ERR_VBF_CATALOG_BAD_HEX; }
+    $while (k < 32) { r.hashes[k] <- h7[k]; k += 1; }
+    $ret catalog_id_collect(ix, r.hashes[0:32], r.hashes[0:0], r.hashes[0:0], r);
+}

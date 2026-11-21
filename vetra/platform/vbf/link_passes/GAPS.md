@@ -10,4 +10,5 @@
 | globals and constants | dead code elimination numbers global entities by discovery (gaddr) and keeps exported ones, renumbers the types of the constants; constants and data are never pruned; inlining and folding work on bodies with the new operands |
 | imported data entities in the passes | open |
 | golden vectors | tests/platform/vbf/check_passes.vtra with pass_before, pass_inline, pass_icf_dce, pass_dce, pass_all, merge_a, merge_b, merge_ab (bytes compared with the module written from the golden listing, then verified by vbf_verify) |
+| GRAD and SEMH payloads of the module | `vbf_pass_dce` keeps them consistent with the new entity numbering (derivative entities of kept functions are kept, rows renumbered or dropped); inlining and folding do not touch them |
 | canonical_dataflow and semantic hash | done for functions of one block that use pure operations (docs/platform/vbf/29); open: several blocks, loops, a body rewrite (the pass outputs the normal form and the hash, not a rewritten body), numeric folding of literal arithmetic |

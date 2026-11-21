@@ -72,6 +72,28 @@ BUILD "$HERE/check_module_hex.vtra" "$RUN/check_module_hex" || { echo "run.sh: m
 grep -v '^ok ' "$RUN/mh.out"
 [ "$ST" -eq 0 ] || { echo "run.sh: check_module_hex failed"; exit 1; }
 echo "check_module_hex ok: $(grep -c '^ok ' "$RUN/mh.out") checks"
+# indirect calls (call.ind) and function addresses (faddr)
+BUILD "$HERE/check_call_ind.vtra" "$RUN/check_call_ind" || { echo "run.sh: call_ind build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_call_ind" < /dev/null) > "$RUN/ci.out"; ST=$?
+grep -v '^ok ' "$RUN/ci.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: check_call_ind failed"; exit 1; }
+echo "check_call_ind ok: $(grep -c '^ok ' "$RUN/ci.out") checks"
+# function catalog: identification of the functions of a module from the generated index (platform/vbf/function_catalog)
+BUILD "$HERE/check_catalog.vtra" "$RUN/check_catalog" || { echo "run.sh: catalog build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_catalog" < /dev/null) > "$RUN/cat.out"; ST=$?
+grep -v '^ok ' "$RUN/cat.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: check_catalog failed"; exit 1; }
+echo "check_catalog ok: $(grep -c '^ok ' "$RUN/cat.out") checks"
+# the committed index is the one the builder writes from the CSV (reproducible: same bytes), and every converted form identifies back to its row
+BUILD "$VETRA/platform/vbf/function_catalog/cli/build_main.vtra" "$RUN/catalog_build" || { echo "run.sh: catalog builder build failed"; exit 1; }
+CSVDIR=$VETRA/../docs/adv-math-calc/calculus/grad
+sh "$VETRA/platform/vbf/function_catalog/cli/build_index.sh" -b "$RUN/catalog_build" -o "$RUN/index.table" -f "$RUN/forms.tsv" 2> "$RUN/index.err" || { cat "$RUN/index.err"; echo "run.sh: index build failed"; exit 1; }
+cmp -s "$RUN/index.table" "$CSVDIR/derivatives-function-index.table" || { echo "FAIL the committed function index is stale (run function_catalog/cli/build_index.sh)"; exit 1; }
+echo "ok function index is current"
+BUILD "$VETRA/platform/vbf/function_catalog/cli/identify_main.vtra" "$RUN/catalog_identify" || { echo "run.sh: catalog driver build failed"; exit 1; }
+{ echo "index $CSVDIR/derivatives-function-index.table"; echo tsv; cat "$RUN/forms.tsv"; } | "$RUN/catalog_identify" > "$RUN/self.out"
+cat "$RUN/self.out"
+grep -q ' pid_missing=0 ' "$RUN/self.out" && grep -q ' rate=100.00$' "$RUN/self.out" || { echo "FAIL function catalog self consistency"; exit 1; }
 # revision 2.1 and 2.2: stream form, merge, async pipeline, optional sections, inode structure
 for U in check_stream check_records check_passes; do
     BUILD "$HERE/$U.vtra" "$RUN/$U" || { echo "run.sh: $U build failed"; exit 1; }

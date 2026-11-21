@@ -229,5 +229,38 @@ $fn:"main"() -> int64 {
     st <- vbf_ext_attach(gl_out[0:on], VBF_KIND_SEMH, gl_pay[0:pn], gl_ext[0:65536], &xn, &gl_diag);
     st <- vbf_verify(&gl_mod, &gl_cont, gl_ext[0:xn], 1, &gl_diag);
     tk_check("g.file with SEMH verifies", st == 0);
+    # h: dead code elimination keeps the sections of the module consistent (the module holds the payloads)
+    tn <- gl_load("grad_dce.vbfs", gl_text[0:65536]);
+    st <- vbf_text_parse(&gl_mod, gl_text[0:tn], &gl_diag);
+    vbf_grad_clear(&gl_g);
+    st <- vbf_grad_add(&gl_g, 0, 3, 0, 0, 0, 0);
+    st <- vbf_grad_add(&gl_g, 1, 2, 0, 0, 0, 0);
+    st <- vbf_grad_encode(&gl_g, gl_mod.grad_bytes[0:8192], &pn);
+    gl_mod.ngrad <- pn;
+    st <- vbf_semh_build(&gl_mod, 7, &gl_s, &gl_diag);
+    st <- vbf_semh_encode(&gl_s, gl_mod.semh_bytes[0:4096], &pn);
+    gl_mod.nsemh <- pn;
+    tk_check("h.four functions with four hashes and two derivative rows", gl_s.n == 4 && gl_mod.ngrad > 0 && gl_mod.nsemh > 0);
+    st <- vbf_pass_dce(&gl_mod, &gl_st, &gl_diag);
+    tk_check("h.dead code elimination runs", st == 0 && gl_st.dead == 2 && gl_mod.nent == 2);
+    st <- vbf_grad_decode(gl_mod.grad_bytes[0:gl_mod.ngrad], &gl_g2, &gl_diag);
+    tk_check("h.GRAD keeps the row of the exported function with the renumbered derivative (the row of a dead function is gone)", st == 0 && gl_g2.n == 1 && gl_g2.fn[0] == 0 && gl_g2.dr[0] == 1);
+    st <- vbf_semh_decode(gl_mod.semh_bytes[0:gl_mod.nsemh], &gl_s2, &gl_diag);
+    tk_check("h.SEMH keeps two rows with the new uids", st == 0 && gl_s2.n == 2 && gl_s2.fn[0] == 0 && gl_s2.fn[1] == 1);
+    st <- vbf_semh_check(&gl_mod, &gl_s2, &gl_diag);
+    tk_check("h.the remaining hashes are still those of the functions", st == 0);
+    st <- vbf_write(&gl_mod, gl_out[0:65536], &on, &gl_diag);
+    st <- vbf_ext_attach_module(&gl_mod, gl_out[0:on], gl_ext[0:65536], &xn, &gl_diag);
+    tk_check("h.the sections are attached to the written module", st == 0 && xn > on);
+    st <- vbf_read(&gl_mod, &gl_cont, gl_ext[0:xn], 1, &gl_diag);
+    tk_check("h.the file with both sections reads and the model holds them again", st == 0 && gl_mod.ngrad > 0 && gl_mod.nsemh > 0);
+    st <- vbf_verify(&gl_mod, &gl_cont, gl_ext[0:xn], 1, &gl_diag);
+    tk_check("h.the file verifies canonical", st == 0);
+    st <- vbf_grad_decode(gl_mod.grad_bytes[0:gl_mod.ngrad], &gl_g2, &gl_diag);
+    st <- vbf_grad_verify(&gl_mod, &gl_g2, &gl_diag);
+    tk_check("h.the renumbered GRAD verifies against the module", st == 0);
+    gl_mod.ngrad <- 0; gl_mod.nsemh <- 0;
+    st <- vbf_ext_attach_module(&gl_mod, gl_out[0:on], gl_ext[0:65536], &xn, &gl_diag);
+    tk_check("h.a module without sections is copied", st == 0 && xn == on);
     $ret tk_finish();
 }

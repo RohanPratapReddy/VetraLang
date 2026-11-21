@@ -348,6 +348,20 @@ $fn:"vbf_infer"(&VbfModule m, &VbfBody b, uint64 ii, uint64 canonical, &uint64 r
         $if (m.ty_tag[m.ty_b[ft]] != 9) { *rt <- m.ty_b[ft]; }
         $ret 0;
     }
+    $if (op == 0xC1) {
+        ft <- b.a_x[ia + 1] as uint64;
+        t <- b.vt[b.a_x[ia] as uint64] as uint64;
+        $if (ft >= m.ntypes || m.ty_tag[ft] != 11) { $ret vbf_tf(d, b, "typing", "V12.04", "call.ind type operand is not a function type"); }
+        $if (m.ty_tag[t] != 3 || m.ty_b[t] != 2 || !vbf_ty_same(m, m.ty_a[t], ft)) { $ret vbf_tf(d, b, "typing", "V12.04", "call.ind callee is not a pointer to the function type in tier 2"); }
+        $if (b.a_y[ia + 2] != m.ty_a[ft] as int64) { $ret vbf_tf(d, b, "typing", "V12.04", "call.ind argument count differs from the function type"); }
+        k <- 0;
+        $while (k < m.ty_a[ft]) {
+            $if (b.vt[b.lpool[b.a_x[ia + 2] as uint64 + k] as uint64] as uint64 != m.pool[m.ty_d[ft] + k]) { $ret vbf_tf(d, b, "typing", "V12.04", "call.ind argument type differs from the parameter"); }
+            k += 1;
+        }
+        $if (m.ty_tag[m.ty_b[ft]] != 9) { *rt <- m.ty_b[ft]; }
+        $ret 0;
+    }
     $if (op == 0x00 || op == 0x01 || op == 0x02 || op == 0x04 || op == 0x09 || op == 0x0B || op == 0x0C || (op >= 0xE8 && op <= 0xFB)) {
         $ret vbf_infer_control(m, b, op, ia, rt, d);
     }

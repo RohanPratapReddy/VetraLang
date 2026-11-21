@@ -93,6 +93,28 @@ $fn:"vbf_read_flow"(&VbfModule m, &VbfCont c, &[uint8] data, &VbfDiag d) -> int6
     $ret 0;
 }
 
+# the payloads of GRAD (42) and SEMH (43) are kept in the model (the content is checked by grad_link, not here)
+$fn:"vbf_read_optional"(&VbfModule m, &VbfCont c, &[uint8] data, &VbfDiag d) -> int64 {
+    $var: int64 i <- vbf_cont_find(c, 42);
+    $var: &[uint8] p;
+    $var: uint64 k <- 0;
+    $if (i >= 0) {
+        p <- vbf_cont_payload(c, data, i as uint64);
+        $if (p.len > 8192) { $ret vbf_fail(d, "limits", "V16.01", "GRAD above the capacity of this library"); }
+        $while (k < p.len) { m.grad_bytes[k] <- p[k]; k += 1; }
+        m.ngrad <- p.len;
+    }
+    i <- vbf_cont_find(c, 43);
+    $if (i >= 0) {
+        p <- vbf_cont_payload(c, data, i as uint64);
+        $if (p.len > 4096) { $ret vbf_fail(d, "limits", "V16.01", "SEMH above the capacity of this library"); }
+        k <- 0;
+        $while (k < p.len) { m.semh_bytes[k] <- p[k]; k += 1; }
+        m.nsemh <- p.len;
+    }
+    $ret 0;
+}
+
 $fn:"vbf_read"(&VbfModule m, &VbfCont c, &[uint8] data, uint64 canonical, &VbfDiag d) -> int64 {
     $var: int64 i <- 0;
     $var: uint64 k <- 0;
@@ -120,5 +142,6 @@ $fn:"vbf_read"(&VbfModule m, &VbfCont c, &[uint8] data, uint64 canonical, &VbfDi
     i <- vbf_cont_find(c, 7);
     $if (i >= 0 && vbf_pools_decode_expt(m, vbf_cont_payload(c, data, i as uint64), d, canonical) != 0) { $ret 1; }
     $if (vbf_pools_check_decl(m, d) != 0) { $ret 1; }
-    $ret vbf_read_flow(m, c, data, d);
+    $if (vbf_read_flow(m, c, data, d) != 0) { $ret 1; }
+    $ret vbf_read_optional(m, c, data, d);
 }

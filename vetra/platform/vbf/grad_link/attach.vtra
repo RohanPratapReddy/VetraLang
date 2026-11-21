@@ -3,12 +3,14 @@ $lang: 1;
 # unchanged (kinds from 32 are in the full hash only), the HAS_DEBUG flag is set, the section is stored raw with the OPTIONAL flag, the full hash is recomputed.
 #
 #   vbf_ext_attach(&[uint8] data, uint64 kind, &[uint8] payload, &[uint8] out, &uint64 n, &VbfDiag d) -> int64   kind 32 to 47; an existing section of that kind is replaced
+#   vbf_ext_attach_module(&VbfModule m, &[uint8] data, &[uint8] out, &uint64 n, &VbfDiag d) -> int64   attach the GRAD and SEMH payloads held by the module (none: a copy)
 #   vbf_ext_get(&[uint8] data, uint64 kind, &[uint8] out, &uint64 n, &VbfDiag d) -> int64    0 found (payload copied to out), 1 absent, 2 malformed container or out too small
 # Section kinds of this library: GRAD (42) links a function to its derivative function, SEMH (43) records semantic hashes of functions.
 
 $import: $sc::hash::bytes;
 $import: ../container;
 $import: ../hashes;
+$import: ../pools;
 
 $const: uint64 VBF_KIND_GRAD <- 42;
 $const: uint64 VBF_KIND_SEMH <- 43;
@@ -115,4 +117,26 @@ $fn:"vbf_ext_attach"(&[uint8] data, uint64 kind, &[uint8] payload, &[uint8] out,
     }
     *n <- 96 + tp + sum;
     $ret 0;
+}
+
+# the sections GRAD and SEMH held by the module (m.grad_bytes, m.semh_bytes, kept by vbf_read and by vbf_pass_dce) attached to the canonical file bytes written from the module: data is read, out receives the result
+$buf[uint8:262144] vbf_ea_mid;
+
+$fn:"vbf_ext_attach_module"(&VbfModule m, &[uint8] data, &[uint8] out, &uint64 n, &VbfDiag d) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 mid <- 0;
+    $var: int64 st <- 0;
+    $if (m.ngrad == 0 && m.nsemh == 0) {
+        $if (data.len > out.len) { $ret vbf_fail(d, "limits", "V16.01", "output buffer too small"); }
+        $while (k < data.len) { out[k] <- data[k]; k += 1; }
+        *n <- data.len;
+        $ret 0;
+    }
+    $if (m.ngrad > 0 && m.nsemh > 0) {
+        st <- vbf_ext_attach(data, VBF_KIND_GRAD, m.grad_bytes[0:m.ngrad], vbf_ea_mid[0:262144], &mid, d);
+        $if (st != 0) { $ret st; }
+        $ret vbf_ext_attach(vbf_ea_mid[0:mid], VBF_KIND_SEMH, m.semh_bytes[0:m.nsemh], out, n, d);
+    }
+    $if (m.ngrad > 0) { $ret vbf_ext_attach(data, VBF_KIND_GRAD, m.grad_bytes[0:m.ngrad], out, n, d); }
+    $ret vbf_ext_attach(data, VBF_KIND_SEMH, m.semh_bytes[0:m.nsemh], out, n, d);
 }

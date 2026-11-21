@@ -4,7 +4,7 @@ $lang: 1;
 #
 #   dcv_load(&DcvModel m, &[uint8] data, &VbfDiag d) -> int64
 #         VBF read (hashes, feature bit against the recovery kinds), required sections present (RTX2 needs RTX1), VLZ text streams (dict_id one and two),
-#         the seven table decoders, the text segment counts, and the checks: one (core_uid_count equals the enumeration of the decoded core), two (every uid_ref
+#         the seven table decoders, RALT and RDER when present (strict decode, one semantic hash per entity, every uid a local function), the text segment counts, and the checks: one (core_uid_count equals the enumeration of the decoded core), two (every uid_ref
 #         has a name row, every lit_ref and imp_ref in range), three (names), five (source map functions are local functions, entity rows below the entity
 #         count). Status 0, ERR_DCV_NOT_RECOVERABLE (no recovery sections), ERR_DCV_MANIFEST_INVALID, ERR_DCV_UNSUPPORTED_FEATURE (DCVM or DCVW present:
 #         the encryption layer is not built), ERR_DCV_SOURCE_INVALID, ERR_DCV_RESOURCE_LIMIT.
@@ -36,6 +36,13 @@ $fn:"dcv_vf_has_row"(&DcvModel m, uint64 uid) -> bool {
     $ret false;
 }
 
+# the uid of a RALT or RDER row names a local function of the module
+$fn:"dcv_vf_is_fn"(uint64 uid) -> bool {
+    $var: uint64 j <- 0;
+    $while (j < dcv_vf_vm.nfn) { $if (dcv_vf_vm.fn_uid[j] == uid) { $ret true; } j += 1; }
+    $ret false;
+}
+
 $fn:"dcv_vf_checks"(&DcvModel m) -> int64 {
     $var: uint64 k <- 0;
     $var: uint64 j <- 0;
@@ -50,6 +57,10 @@ $fn:"dcv_vf_checks"(&DcvModel m) -> int64 {
         $if (m.nimp[k] != DCV_NONE && m.nimp[k] >= m.nimps) { $ret ERR_DCV_SOURCE_INVALID; }
         k += 1;
     }
+    k <- 0;
+    $while (k < m.alt.n) { $if (!dcv_vf_is_fn(m.alt.uid[k])) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
+    k <- 0;
+    $while (k < m.alt.nder) { $if (!dcv_vf_is_fn(m.alt.duid[k])) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
     k <- 0;
     $while (k < m.nmf) {
         found <- false;
@@ -112,6 +123,17 @@ $fn:"dcv_load"(&DcvModel m, &[uint8] data, &VbfDiag d) -> int64 {
     $if (i >= 0) { st <- dcv_dec_rres(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64)); $if (st != 0) { $ret st; } }
     i <- dcv_vf_section(DCV_KIND_RSRC); st <- dcv_dec_rsrc(m, vbf_cont_payload(&dcv_vf_vc, data, i as uint64));
     $if (st != 0) { $ret st; }
+    i <- dcv_vf_section(DCV_KIND_RALT);
+    $if (i >= 0) {
+        st <- dcv_alt_decode(vbf_cont_payload(&dcv_vf_vc, data, i as uint64), &m.alt);
+        $if (st == 0) { st <- dcv_alt_unified(&m.alt); }
+        $if (st != 0) { m.alt.n <- 0; $ret st; }
+    }
+    i <- dcv_vf_section(DCV_KIND_RDER);
+    $if (i >= 0) {
+        st <- dcv_der_decode(vbf_cont_payload(&dcv_vf_vc, data, i as uint64), &m.alt);
+        $if (st != 0) { m.alt.nder <- 0; $ret st; }
+    }
     i <- dcv_vf_section(DCV_KIND_RTX_ONE);
     st <- dcv_vlz_unpack(vbf_cont_payload(&dcv_vf_vc, data, i as uint64), 1, dcv_vf_one[0:0], dcv_vf_one[0:32768], &n1);
     $if (st != 0) { $ret st; }

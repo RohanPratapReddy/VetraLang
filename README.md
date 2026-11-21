@@ -350,13 +350,13 @@ The Vetra architecture is comprehensively defined across **196 specification doc
   - [`vetra-bootstrap-tables-cli-conv-eng-nonstd.md`](docs/vetra/vetra-bootstrap-tables-cli-conv-eng-nonstd.md) — 52 specs (`cli` [3], `conventions` [17], `engines` [16], `non-std` [16])
 
 ### 5. Pure-Vetra Standard Library (`docs/std/` — 136 Specs across 13 Domains)
-- **`std/core/` (39 Specs)**: `algo`, `clib`, `collections`, `collections_abc`, `compress`, `concepts_traits`, `concurrency`, `debug`, `decorators`, `encoding`, `errors`, `exceptions`, `flowchart`, `fs`, `functional_dataclasses`, `future_typing_annotations`, `generics_templates`, `hash`, `hooks`, `io`, `iterators_algorithms`, `lint_analysis`, `mem`, `memory_ops_casting`, `memory_resources`, `profiler`, `profiling_inspection`, `regex`, `routines`, `serialization_marshal`, `stl_containers`, `streams`, `strings_format`, `string_methods`, `sync`, `syntax_highlighting`, `testing`, `time`, `utilities`.
+- **`std/core/` (38 Specs)**: `algorithms`, `algorithms_topological`, `clib`, `compress`, `data_structures`, `config_readers`, `concurrency`, `debug`, `encoding`, `errors`, `flowchart`, `fs`, `future_typing_annotations`, `generic_programming`, `hash`, `higher_order_functions`, `hooks`, `io`, `lint_analysis`, `mem`, `memory_ops_casting`, `memory_resources`, `profiler`, `profiling_inspection`, `regex`, `routines`, `serialization_marshal`, `streams`, `strings_format`, `string_methods`, `sync`, `syntax_highlighting`, `testing`, `time`, `utilities`.
 - **`std/file/` (12 Specs)**: `archive_bundle`, `csv_tsv`, `excel`, `external_store_formats`, `json_jsonl`, `media_formats`, `parquet_arrow`, `pdf_docx`, `sqlite_hdf5_binary`, `text_markdown`, `xml_html`, `yaml_toml_ini`.
-- **`std/crypto/` (9 Specs)**: `crypto_core`, `dh_ecc`, `hash_kdf`, `math_rng`, `pq_protocols`, `symmetric`, `x509_pki`, `zk_mpc_fhe`, `ssl_tls`.
+- **`std/crypto/` (4 Specs)**: `crypto_core`, `primitives`, `secure_transport`, `advanced_schemes`.
 - **`std/net/` (4 Specs)** & **`std/db/` (5 Specs)**: `net`, `net_automation`, `http_client`, `browser_scraping`, `db_core`, `db_sqlalchemy`, `db_orm`, `db_nosql`, `dataframe`.
 - **`std/math/` (17 Specs)**: `math`, `numerics`, `advanced_math`, 6 `advmath_*`, 4 `linalg_*`, `matrix_tensor`, `signals`, `transforms`, `control`.
-- **`std/ml-dl/` (15 Specs)**: `ml_core`, 5 `ml_*`, `dl_core`, 5 `dl_*`, `dataloader_tensordata`, `model_format`, `quantization_compression`.
-- **`std/science/` (7 Specs)**, **`std/systems/` (10 Specs, including `supervisor_sync`, the ring-0 non-blocking synchronizers)**, **`std/backend/` (6 Specs)**, **`std/devtools/` (7 Specs)**, **`std/graphics_flow/` (2 Specs)**, **`std/graphs/` (3 Specs)**.
+- **`std/ml-dl/` (2 Specs)**: `deep_learning` and `machine_learning` (with the level eight modules `deep_learning_data_loading` and `machine_learning_estimator`).
+- **`std/science/` (1 Spec: `physics`, `physics_float`)**, **`std/systems/` (10 Specs, including `supervisor_sync`, the ring-0 non-blocking synchronizers)**, **`std/backend/` (6 Specs)**, **`std/devtools/` (7 Specs)**, **`std/graphics_flow/` (2 Specs)**, **`std/graphs/` (3 Specs)**.
 
 ### 6. Pure-Vetra Non-Standard Library (`docs/non-std/` — 16 Specs across 3 Domains)
 - **`non_std/net/` (2 Specs)**: `lib-net-edge-library.md`, `lib-net-nat-library.md`.

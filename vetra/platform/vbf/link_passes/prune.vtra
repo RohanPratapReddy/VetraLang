@@ -13,6 +13,7 @@ $lang: 1;
 #   vbf_pass_run(&VbfModule m, uint64 flags, uint64 maxinsns, &VbfPassStats st, &VbfDiag d) -> int64    flags 1 inline, 2 icf, 4 dce, 8 devirtualize, in that order
 #   vbf_pass_recheck(&VbfModule m, &VbfDiag d) -> int64                       decode of every body
 # Globals are numbered by the same discovery (a gaddr names them) and kept when exported or KEEP; constants and data are not pruned (their types are renumbered).
+# Optional sections: vbf_pass_dce keeps the GRAD and SEMH payloads of the module (m.grad_bytes, m.semh_bytes) consistent: the derivative entities of kept functions are kept, rows go through the entity map, rows of removed functions are dropped.
 # Limits: at most 128 entities in the call graph, 1024 local functions, bodies of 65536 bytes (V16.01 otherwise).
 
 $import: ../pools;
@@ -20,6 +21,7 @@ $import: ../operations;
 $import: ../functions;
 $import: ../container;
 $import: ../inode;
+$import: ../grad_link/grad;
 $import: ./bodyenc;
 $import: ./rewrite;
 
@@ -33,6 +35,66 @@ $struct:VbfPrSt {
 $static: VbfPrSt vbf_pr;
 $static: VbfBody vbf_pr_c;
 $static: VbfBody vbf_pr_g;
+$static: VbfGrad vbf_pr_gr;
+$buf[uint8:4096] vbf_pr_sh;
+
+# SEMH maintenance of the dead code elimination: the rows of removed functions are dropped and the function uids go through the entity map (the hashes do not change: the pass keeps the dataflow)
+$fn:"vbf_pr_semh"(&VbfModule m, uint64 oldn, &VbfDiag d) -> int64 {
+    $var: VbfRd r;
+    $var: Arr[uint64:64] uid;
+    $var: Arr[uint8:2048] hs;
+    $var: uint64 cnt <- 0;
+    $var: uint64 flags <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 keep <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 x <- 0;
+    $var: uint8 b <- 0;
+    vbf_rd_init(&r, m.semh_bytes[0:m.nsemh], 0, m.nsemh);
+    cnt <- vbf_rd_uleb(&r);
+    flags <- vbf_rd_u8(&r) as uint64;
+    $if (r.err != 0 || cnt == 0 || cnt > 64 || flags > 7) { $ret vbf_fail(d, "semh", "V18.20", "malformed SEMH payload"); }
+    $while (i < cnt) {
+        x <- vbf_rd_uleb(&r);
+        $if (i == 0) { prev <- x; } $else { prev <- prev + x + 1; }
+        k <- 0;
+        $while (k < 32) { b <- vbf_rd_u8(&r) as uint8; hs[keep * 32 + k] <- b; k += 1; }
+        $if (r.err != 0) { $ret vbf_fail(d, "semh", "V18.20", "malformed SEMH payload"); }
+        $if (prev < oldn && vbf_pr.emap[prev] != VBF_NONE) { uid[keep] <- vbf_pr.emap[prev]; keep += 1; }
+        i += 1;
+    }
+    $if (r.i != r.end) { $ret vbf_fail(d, "semh", "V18.20", "trailing bytes in SEMH"); }
+    $if (keep == 0) { m.nsemh <- 0; $ret 0; }
+    i <- 1;
+    $while (i < keep) {
+        j <- i;
+        $while (j > 0 && uid[j - 1] > uid[j]) {
+            x <- uid[j]; uid[j] <- uid[j - 1]; uid[j - 1] <- x;
+            k <- 0;
+            $while (k < 32) { b <- hs[j * 32 + k]; hs[j * 32 + k] <- hs[(j - 1) * 32 + k]; hs[(j - 1) * 32 + k] <- b; k += 1; }
+            j -= 1;
+        }
+        i += 1;
+    }
+    p <- vbf_wr_uleb(vbf_pr_sh[0:4096], 0, keep);
+    vbf_pr_sh[p] <- flags as uint8; p += 1;
+    i <- 0;
+    $while (i < keep) {
+        $if (i == 0) { p <- vbf_wr_uleb(vbf_pr_sh[0:4096], p, uid[i]); } $else { p <- vbf_wr_uleb(vbf_pr_sh[0:4096], p, uid[i] - uid[i - 1] - 1); }
+        k <- 0;
+        $while (k < 32) { vbf_pr_sh[p + k] <- hs[i * 32 + k]; k += 1; }
+        p += 32;
+        i += 1;
+    }
+    k <- 0;
+    $while (k < p) { m.semh_bytes[k] <- vbf_pr_sh[k]; k += 1; }
+    m.nsemh <- p;
+    $ret 0;
+}
+
 $static: VbfBody vbf_pr_n;
 $static: VbfGraph vbf_pr_cg;
 $static: VbfGraph vbf_pr_rv;
@@ -236,6 +298,10 @@ $fn:"vbf_pass_dce"(&VbfModule m, &VbfPassStats st, &VbfDiag d) -> int64 {
     $var: uint64 ct <- 0;
     $if (m.nent > 1024 || m.nfn > 1024 || m.ntable > 1024 || m.npool > 8192) { $ret vbf_pr_lim(d, "module above the limits of the passes"); }
     vbf_pr_index(m);
+    $if (m.ngrad > 0) {
+        $if (vbf_grad_decode(m.grad_bytes[0:m.ngrad], &vbf_pr_gr, d) != 0) { $ret 1; }
+        vbf_grad_mark_keep(m, &vbf_pr_gr);
+    }
     k <- 0;
     $while (k < 1024) { vbf_pr.emap[k] <- VBF_NONE; vbf_pr.tnew[k] <- VBF_NONE; vbf_pr.live[k] <- 0; k += 1; }
     k <- 0;
@@ -270,6 +336,12 @@ $fn:"vbf_pass_dce"(&VbfModule m, &VbfPassStats st, &VbfDiag d) -> int64 {
     newn <- next;
     $if (newn > m.nent) { $ret vbf_fail(d, "decl", "V7.02", "more entities discovered than the table holds"); }
     st.dead += oldn - newn;
+    $if (m.ngrad > 0) {
+        $if (vbf_grad_renumber(&vbf_pr_gr, vbf_pr.emap[0:1024], oldn) != 0) { $ret vbf_fail(d, "grad", "V18.13", "a kept function lost its derivative function"); }
+        $if (vbf_pr_gr.n == 0) { m.ngrad <- 0; }
+        $else { $if (vbf_grad_encode(&vbf_pr_gr, m.grad_bytes[0:8192], &x) != 0) { $ret vbf_fail(d, "grad", "V18.10", "GRAD does not encode after the renumbering"); } m.ngrad <- x; }
+    }
+    $if (m.nsemh > 0) { $if (vbf_pr_semh(m, oldn, d) != 0) { $ret 1; } }
     # canonical type order
     vbf_pr.nrow <- 0; vbf_pr.npl <- 0;
     k <- 0;

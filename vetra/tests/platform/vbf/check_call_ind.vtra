@@ -1,0 +1,121 @@
+$lang: 8;
+# check_call_ind.vtra : the indirect call call.ind (opcode C1, docs/platform/vbf/6 section 12) and faddr: the listing call_ind.vbfs is assembled, written, verified (canonical), read and printed again;
+# mutated listings are rejected (callee not a pointer to the function type, wrong type operand, wrong argument count and type); dead code elimination keeps the target of faddr; the dataflow node of a call through a
+# callable parameter is opaque and keyed by its operands.
+$import: $tk::testkit;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::reader;
+$import: $vbf::verifier;
+$import: $vbf::link_passes;
+$import: $vbf::function_catalog;
+
+$buf[uint8:65536] ci_text;
+$buf[uint8:65536] ci_mut;
+$buf[uint8:65536] ci_out;
+$buf[uint8:65536] ci_back;
+$buf[uint8:65536] ci_prt;
+$buf[uint8:96] ci_h;
+$buf[uint8:96] ci_h2;
+$static: VbfModule ci_mod;
+$static: VbfCont ci_cont;
+$static: VbfDiag ci_diag;
+$static: VbfPassStats ci_st;
+
+$fn:"ci_load"(&[uint8] path, &[uint8] buf) -> uint64 {
+    $var: int64 fd <- $sys_open(path.ptr, 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 n <- 0;
+    $if (fd < 0) { $ret 0; }
+    $loop { got <- $sys_read(fd, &buf[n], buf.len - n); $if (got <= 0) { $break; } n += got as uint64; }
+    $sys_close(fd);
+    $ret n;
+}
+
+$fn:"ci_find"(&[uint8] b, str s) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $while (k + s.len <= b.len) {
+        j <- 0;
+        $while (j < s.len && b[k + j] == s[j]) { j += 1; }
+        $if (j == s.len) { $ret k; }
+        k += 1;
+    }
+    $ret b.len;
+}
+
+# the listing with the first occurrence of `at` replaced by `with`; 0 when the module is accepted at the canonical level, 1 when the text parser refuses it, 2 when the verifier refuses it, 9 when `at` is absent
+$fn:"ci_mutant"(uint64 tn, str at, str with) -> int64 {
+    $var: uint64 k <- ci_find(ci_text[0:tn], at);
+    $var: uint64 n <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 on <- 0;
+    $if (k == tn) { $ret 9; }
+    $while (j < k) { ci_mut[j] <- ci_text[j]; j += 1; }
+    j <- 0;
+    $while (j < with.len) { ci_mut[k + j] <- with[j]; j += 1; }
+    j <- k + at.len;
+    n <- k + with.len;
+    $while (j < tn) { ci_mut[n] <- ci_text[j]; n += 1; j += 1; }
+    $if (vbf_text_parse(&ci_mod, ci_mut[0:n], &ci_diag) != 0) { $ret 1; }
+    $if (vbf_write(&ci_mod, ci_out[0:65536], &on, &ci_diag) != 0) { $ret 1; }
+    $if (vbf_verify(&ci_mod, &ci_cont, ci_out[0:on], 1, &ci_diag) != 0) { $ret 2; }
+    $ret 0;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 tn <- ci_load("call_ind.vbfs", ci_text[0:65536]);
+    $var: uint64 on <- 0;
+    $var: uint64 pn <- 0;
+    $var: uint64 bn <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    tk_init();
+    tk_check("a.fixture loaded", tn > 0);
+    st <- vbf_text_parse(&ci_mod, ci_text[0:tn], &ci_diag);
+    tk_check("a.the listing with call.ind and faddr is parsed", st == 0);
+    st <- vbf_write(&ci_mod, ci_out[0:65536], &on, &ci_diag);
+    tk_check("a.written", st == 0 && on > 100);
+    st <- vbf_verify(&ci_mod, &ci_cont, ci_out[0:on], 1, &ci_diag);
+    tk_check("a.verifies at the canonical level", st == 0);
+    st <- vbf_read(&ci_mod, &ci_cont, ci_out[0:on], 1, &ci_diag);
+    st <- vbf_text_print(&ci_mod, ci_prt[0:65536], &pn, &ci_diag);
+    tk_check("b.printed", st == 0 && pn > 100 && ci_find(ci_prt[0:pn], "call.ind") < pn && ci_find(ci_prt[0:pn], "faddr @e2") < pn);
+    st <- vbf_text_parse(&ci_mod, ci_prt[0:pn], &ci_diag);
+    st <- vbf_write(&ci_mod, ci_back[0:65536], &bn, &ci_diag);
+    k <- 0;
+    $while (k < on && k < bn && ci_back[k] == ci_out[k]) { k += 1; }
+    tk_check("b.text to bytes to text to bytes is the identity", st == 0 && bn == on && k == on);
+    # rejections
+    tk_check("c.callee that is not a pointer", ci_mutant(tn, "(%v0, %t1, %v2) -> %v3 : call.ind", "(%v1, %t1, %v2) -> %v3 : call.ind") != 0);
+    tk_check("c.type operand that is not a function type", ci_mutant(tn, "(%v0, %t1, %v2) -> %v3 : call.ind", "(%v0, %t0, %v2) -> %v3 : call.ind") != 0);
+    tk_check("c.type operand of another function type", ci_mutant(tn, "(%v0, %t1, %v2) -> %v3 : call.ind", "(%v0, %t3, %v2) -> %v3 : call.ind") != 0);
+    tk_check("c.argument count", ci_mutant(tn, "(%v0, %t1, %v2) -> %v3 : call.ind", "(%v0, %t1, %v2, %v2) -> %v3 : call.ind") != 0);
+    tk_check("c.argument of another type", ci_mutant(tn, "(%v0, %t1, %v2) -> %v3 : call.ind", "(%v0, %t1, %v0) -> %v3 : call.ind") != 0);
+    tk_check("c.no arguments", ci_mutant(tn, "(%v0, %t1, %v2) -> %v3 : call.ind", "(%v0, %t1) -> %v3 : call.ind") != 0);
+    tk_check("c.the unchanged listing is accepted by the mutant helper", ci_mutant(tn, "(%v0, %t1, %v2) -> %v3 : call.ind", "(%v0, %t1, %v2) -> %v3 : call.ind") == 0);
+    # dead code elimination and inlining
+    st <- vbf_text_parse(&ci_mod, ci_text[0:tn], &ci_diag);
+    st <- vbf_pass_run(&ci_mod, 7, 16, &ci_st, &ci_diag);
+    tk_check("d.the passes keep the target of faddr and the indirect calls", st == 0 && ci_st.dead == 0 && ci_mod.nent == 3 && ci_st.inlined == 0);
+    st <- vbf_write(&ci_mod, ci_out[0:65536], &on, &ci_diag);
+    tk_check("d.the result verifies", st == 0 && vbf_verify(&ci_mod, &ci_cont, ci_out[0:on], 1, &ci_diag) == 0);
+    # dataflow: a call through a callable parameter
+    st <- vbf_text_parse(&ci_mod, ci_text[0:tn], &ci_diag);
+    st <- vbf_write(&ci_mod, ci_out[0:65536], &on, &ci_diag);
+    st <- catalog_function_hashes(ci_out[0:on], 0, ci_h[0:96]);
+    tk_check("e.a function that calls a callable parameter has a semantic hash", st == 0);
+    ci_mutant(tn, "(%v1) -> %v2 : fsin", "(%v1) -> %v2 : fcos");
+    st <- vbf_write(&ci_mod, ci_out[0:65536], &on, &ci_diag);
+    st <- catalog_function_hashes(ci_out[0:on], 0, ci_h2[0:96]);
+    k <- 0;
+    $while (k < 32 && ci_h[k] == ci_h2[k]) { k += 1; }
+    tk_check("e.another argument computation gives another hash", st == 0 && k < 32);
+    st <- vbf_text_parse(&ci_mod, ci_text[0:tn], &ci_diag);
+    st <- vbf_write(&ci_mod, ci_out[0:65536], &on, &ci_diag);
+    st <- catalog_function_hashes(ci_out[0:on], 1, ci_h2[0:96]);
+    tk_check("e.a call through a function address is outside the pure subset", st == ERR_VBF_CATALOG_NOT_PURE);
+    $ret tk_finish();
+}

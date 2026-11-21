@@ -135,7 +135,7 @@ The rules are the tables of [`4-pools-types-and-symbol-tables.md`](4-pools-types
 | V12.01 | operand types differ where the operation requires equality (including the two operands of `brcmp`) |
 | V12.02 | operand or result not of the integer, float, pointer or vector class the operation requires |
 | V12.03 | edge argument type differs from the parameter type the first edge defined |
-| V12.04 | call argument count or type differs from the callee type (a `fnvar` callee: fixed part) |
+| V12.04 | call argument count or type differs from the callee type (a `fnvar` callee: fixed part); `call.ind`: the type operand is not a function type, the callee is not a `ptr` of tier 2 to that type, or the arguments differ from its parameters |
 | V12.05 | invalid memory order for the operation (for example `release` on a load); failure order of `cmpxchg` stronger than the success order |
 | V12.06 | `gep.field` on a non-struct type or field index out of range |
 | V12.07 | `fptoui` and relatives with a non-float operand; `trunc` to a wider type and `zext`/`sext` to a narrower type (**rewritten**: a conversion between `iN` and `intptr` is allowed in both directions; the width relation is resolved at lowering); `bitcast` between types of different size |

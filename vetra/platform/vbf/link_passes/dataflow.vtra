@@ -255,6 +255,22 @@ $fn:"vbf_cd_build"(&VbfModule m, uint64 fi, uint64 flags, &VbfDiag d) -> int64 {
             vbf_cd.root <- vbf_cd_node(VBF_CD_ICONST, vbf_cd.rsig, vbf_cd_body.a_x[ia] as uint64, VBF_CD_NIL, VBF_CD_NIL, VBF_CD_NIL);
             $ret 0;
         }
+        $if (op == 0xC1) {
+            # an indirect call through a callable value is an opaque node keyed by the callee node, the argument nodes and the function type; the callable parameter stays a parameter
+            res <- vbf_cd_body.i_res[k] as uint64;
+            $if (res == VBF_NONE || vbf_cd_body.a_y[ia + 2] > 2) { vbf_cd_bad(d, "indirect call with no result or more than two arguments"); $ret 3; }
+            sig <- vbf_cd_tsig(m, vbf_cd_body.vt[res] as uint64);
+            arg[0] <- vbf_cd.vm[vbf_cd_body.a_x[ia] as uint64];
+            arg[1] <- VBF_CD_NIL; arg[2] <- VBF_CD_NIL;
+            j <- 0;
+            $while (j < vbf_cd_body.a_y[ia + 2] as uint64) { arg[1 + j] <- vbf_cd.vm[vbf_cd_body.lpool[vbf_cd_body.a_x[ia + 2] as uint64 + j] as uint64]; j += 1; }
+            pay <- vbf_cd_mix(0, vbf_cd_tsig(m, vbf_cd_body.a_x[ia + 1] as uint64));
+            id <- vbf_cd_node(0xC1, sig, pay, arg[0], arg[1], arg[2]);
+            $if (id == VBF_CD_NIL) { vbf_cd_bad(d, "node table full"); $ret 3; }
+            vbf_cd.vm[res] <- id;
+            k += 1;
+            $continue;
+        }
         $if (op == 0x0B || vbf_op_class(op) != 1 || !vbf_op_pure(op)) { vbf_cd_bad(d, "operation outside the pure dataflow subset"); $ret 3; }
         res <- vbf_cd_body.i_res[k] as uint64;
         sig <- vbf_cd_tsig(m, vbf_cd_body.vt[res] as uint64);

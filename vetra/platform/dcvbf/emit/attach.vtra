@@ -6,7 +6,8 @@ $lang: 1;
 # layout script that does not turn the canonical text into the source text. The manifest DCVM, the wraps DCVW and recovery encryption are not written.
 #
 #   dcv_attach(&DcvModel m, &[uint8] plain, &[uint8] source, &[uint8] out, &uint64 n, &VbfDiag d) -> int64
-#         m filled by the builders (the model is completed in place: core, fsize, fsha, csha, flags); status 0 or an ERR_DCV_* code
+#         m filled by the builders (the model is completed in place: core, fsize, fsha, csha, flags); status 0 or an ERR_DCV_* code. When m.alt holds rows (dcv_alt_add, dcv_der_add) the sections
+#         RALT (65) and RDER (66) are written too (alternatives of one entity must share one semantic hash)
 
 $import: $vbf::reader;
 $import: ../errors;
@@ -104,5 +105,17 @@ $fn:"dcv_attach"(&DcvModel m, &[uint8] plain, &[uint8] source, &[uint8] out, &ui
     k <- 0;
     $while (k < len) { dcv_at_pay[pos + k] <- dcv_at_vlz[k]; k += 1; }
     dcv_at_add(DCV_KIND_RTX_TWO, pos, len); pos += len;
+    $if (m.alt.n > 0) {
+        st <- dcv_alt_unified(&m.alt);
+        $if (st != 0) { $ret st; }
+        st <- dcv_alt_encode(&m.alt, dcv_at_pay[pos:131072], &len);
+        $if (st != 0) { $ret st; }
+        dcv_at_add(DCV_KIND_RALT, pos, len); pos += len;
+    }
+    $if (m.alt.nder > 0) {
+        st <- dcv_der_encode(&m.alt, dcv_at_pay[pos:131072], &len);
+        $if (st != 0) { $ret st; }
+        dcv_at_add(DCV_KIND_RDER, pos, len); pos += len;
+    }
     $ret dcv_rebuild(plain, 0, &dcv_at_x, dcv_at_pay[0:pos], out, n, d);
 }

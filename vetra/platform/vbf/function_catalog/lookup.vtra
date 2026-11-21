@@ -1,0 +1,372 @@
+$lang: 1;
+# lookup.vtra : the function index file (docs/platform/vbf/31): load, strict validation and lookup. Plain text, one record per line, LF only:
+#   VFIDX 1 <flags> <nh> <np> <nd>                                            header: format 1, the canonical_dataflow flags of the hashes (7), row counts
+#   H <h7:64 hex> <h3:16 hex> <h1:16 hex> <pid:5 digits> <mask:4 hex>        nh lines, sorted by the text after "H " (binary search by the semantic hash h7; h3 and h1 are the prefixes of the hashes
+#                                                                              under flags 3 and 1; mask: bit k set when form k of the row has this function)
+#   P <pid:5> <method> <domain> <kind> <pattern_kind> <nforms> <nhash> <h7>...   np lines, strictly ascending pid; method e exact, a approx, l lookup, n numeric, - none; the reverse index pid -> hashes
+#   D <pid:5> <method> <hex>                                                   nd lines, strictly ascending pid, every pid also has a P line; the derivative VBF module of the pid
+#   Z <sha256 of every byte before this line, 64 hex>                          last line
+#   catalog_index_load_bytes(&FcIndex ix, &[uint8] b) -> int64       copy, check every rule, build the offset tables; 0 or ERR_VBF_CATALOG_BAD_INDEX, ERR_VBF_CATALOG_CORRUPT_INDEX (digest), ERR_VBF_CATALOG_LIMIT
+#   catalog_index_load_file(&FcIndex ix, &[uint8] path) -> int64     the same from a file (ERR_VBF_CATALOG_IO)
+#   catalog_index_find_hash(&FcIndex ix, &[uint8] h32, &uint64 first, &uint64 count) -> int64   rows of H with this h7 (binary search), ERR_VBF_CATALOG_NOT_FOUND when none
+#   catalog_index_find_pid(&FcIndex ix, uint64 pid, &uint64 row) -> int64   row of P (0, or ERR_VBF_CATALOG_NOT_FOUND)
+#   catalog_pid_info(&FcIndex ix, uint64 pid, &CatalogInfo info) -> int64, catalog_info_hash(&FcIndex ix, &CatalogInfo info, uint64 k, &[uint8] out32) -> int64
+#   catalog_derivative_for(&FcIndex ix, uint64 pid, &[uint8] out, &uint64 n, &uint64 method) -> int64   0 module bytes written; CATALOG_TAG_ONLY (1) the row has no stored module, method says which fallback
+#   method codes: 0 exact, 1 approx, 2 lookup, 3 numeric, 4 none (as the method tags of GRAD and RDER)
+$import: $sc::hash::digest_sha256;
+$import: ../module_hex;
+$import: ./errors;
+
+$const: uint64 CATALOG_H_MAX <- 16384;
+$const: uint64 CATALOG_P_MAX <- 8192;
+$const: uint64 CATALOG_BYTES_MAX <- 8388608;
+$const: uint64 CATALOG_H_LINE <- 112;
+$const: uint64 CATALOG_HEX_MAX <- 524288;
+
+$struct:FcIndex {
+    uint64 loaded; uint64 size; uint64 nh; uint64 np; uint64 nd; uint64 flags; uint64 hbase;
+    Arr[uint64:16384] hat;
+    Arr[uint64:8192] pat; Arr[uint64:8192] ppid;
+    Arr[uint64:8192] dat; Arr[uint64:8192] dpid;
+    Arr[uint8:8388608] data;
+}
+
+$struct:CatalogInfo {
+    uint64 pid; uint64 method; uint64 nforms; uint64 nhash; uint64 hashes_at; uint64 prow;
+    uint64 dlen; uint64 klen; uint64 plen;
+    Arr[uint8:24] domain; Arr[uint8:24] kind; Arr[uint8:24] pattern;
+}
+
+$buf[uint8:64] catalog_ix_hex;
+$buf[uint8:8388609] catalog_ix_file;
+
+$fn:"catalog_ix_hv"(uint64 c) -> bool { $ret (c >= 48 && c <= 57) || (c >= 97 && c <= 102); }
+
+# true when b[from:from + n] are n lower case hex digits
+$fn:"catalog_ix_hexrun"(&[uint8] b, uint64 from, uint64 n) -> bool {
+    $var: uint64 k <- 0;
+    $if (from + n > b.len) { $ret false; }
+    $while (k < n) { $if (!catalog_ix_hv(b[from + k] as uint64)) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"catalog_ix_digits"(&[uint8] b, uint64 from, uint64 n) -> bool {
+    $var: uint64 k <- 0;
+    $if (from + n > b.len) { $ret false; }
+    $while (k < n) { $if (b[from + k] < 48 || b[from + k] > 57) { $ret false; } k += 1; }
+    $ret true;
+}
+
+# the next space separated token of the line at pos (the line ends at LF, which is not consumed): false at the end of the line
+$fn:"catalog_ix_tok"(&[uint8] b, &uint64 pos, &uint64 from, &uint64 to) -> bool {
+    $var: uint64 i <- *pos;
+    $if (i >= b.len || b[i] == 10) { $ret false; }
+    $if (b[i] == ' ') { i += 1; }
+    $if (i >= b.len || b[i] == 10 || b[i] == ' ') { $ret false; }
+    *from <- i;
+    $while (i < b.len && b[i] != ' ' && b[i] != 10) { i += 1; }
+    *to <- i;
+    *pos <- i;
+    $ret true;
+}
+
+# decimal value of b[from:to] (1 to 9 digits, no sign, no leading zero unless the value is zero)
+$fn:"catalog_ix_dec"(&[uint8] b, uint64 from, uint64 to, &uint64 v) -> bool {
+    $var: uint64 k <- from;
+    $var: uint64 r <- 0;
+    $if (to <= from || to - from > 9) { $ret false; }
+    $if (b[from] == '0' && to - from > 1) { $ret false; }
+    $while (k < to) {
+        $if (b[k] < 48 || b[k] > 57) { $ret false; }
+        r <- r * 10 + ((b[k] - 48) as uint64);
+        k += 1;
+    }
+    *v <- r;
+    $ret true;
+}
+
+$fn:"catalog_ix_eol"(&[uint8] b, uint64 pos) -> uint64 {
+    $var: uint64 i <- pos;
+    $while (i < b.len && b[i] != 10) { i += 1; }
+    $ret i;
+}
+
+# value of the five digit pid at b[at:at + 5]
+$fn:"catalog_ix_pid5"(&[uint8] b, uint64 at) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 r <- 0;
+    $while (k < 5) { r <- r * 10 + ((b[at + k] - 48) as uint64); k += 1; }
+    $ret r;
+}
+
+# order of two byte runs of n bytes: negative, zero or positive as int64
+$fn:"catalog_ix_cmp"(&[uint8] a, uint64 ai, &[uint8] b, uint64 bi, uint64 n) -> int64 {
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $if (a[ai + k] != b[bi + k]) { $if (a[ai + k] < b[bi + k]) { $ret 0 - 1; } $ret 1; }
+        k += 1;
+    }
+    $ret 0;
+}
+
+$fn:"catalog_ix_nib"(uint64 c) -> uint64 {
+    $if (c >= 97) { $ret c - 87; }
+    $ret c - 48;
+}
+
+$fn:"catalog_ix_method"(uint64 c) -> uint64 {
+    $if (c == 'e') { $ret 0; }
+    $if (c == 'a') { $ret 1; }
+    $if (c == 'l') { $ret 2; }
+    $if (c == 'n') { $ret 3; }
+    $ret 4;
+}
+
+$fn:"catalog_ix_name_ok"(&[uint8] b, uint64 from, uint64 to) -> bool {
+    $var: uint64 k <- from;
+    $if (to <= from || to - from > 23) { $ret false; }
+    $while (k < to) {
+        $if (!((b[k] >= 'a' && b[k] <= 'z') || (b[k] >= 'A' && b[k] <= 'Z') || (b[k] >= '0' && b[k] <= '9') || b[k] == '_' || b[k] == '-')) { $ret false; }
+        k += 1;
+    }
+    $ret true;
+}
+
+$fn:"catalog_index_load_bytes"(&FcIndex ix, &[uint8] b) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 from <- 0;
+    $var: uint64 to <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 eol <- 0;
+    $var: uint64 pid <- 0;
+    $var: uint64 nh <- 0;
+    $var: uint64 np <- 0;
+    $var: uint64 nd <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 zat <- 0;
+    $var: uint64 hn <- 0;
+    $var: Arr[uint8:32] dig;
+    ix.loaded <- 0; ix.nh <- 0; ix.np <- 0; ix.nd <- 0;
+    $if (b.len > CATALOG_BYTES_MAX) { $ret ERR_VBF_CATALOG_LIMIT; }
+    $if (b.len < 100 + 67 || b[b.len - 1] != 10) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+    zat <- b.len - 67;
+    $if (b[zat] != 'Z' || b[zat + 1] != ' ') { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+    $if (!catalog_ix_hexrun(b, zat + 2, 64)) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+    hash_sha256_digest(b[0:zat], dig[0:32]);
+    vbf_hex_encode(dig[0:32], catalog_ix_hex[0:64], &hn);
+    $if (catalog_ix_cmp(b, zat + 2, catalog_ix_hex[0:64], 0, 64) != 0) { $ret ERR_VBF_CATALOG_CORRUPT_INDEX; }
+    k <- 0;
+    $while (k < b.len) { ix.data[k] <- b[k]; k += 1; }
+    ix.size <- b.len;
+    # header
+    $if (b.len < 8 || b[0] != 'V' || b[1] != 'F' || b[2] != 'I' || b[3] != 'D' || b[4] != 'X') { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+    pos <- 5;
+    $if (!catalog_ix_tok(b, &pos, &from, &to) || !catalog_ix_dec(b, from, to, &v) || v != 1) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+    $if (!catalog_ix_tok(b, &pos, &from, &to) || !catalog_ix_dec(b, from, to, &v) || v > 7) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+    ix.flags <- v;
+    $if (!catalog_ix_tok(b, &pos, &from, &to) || !catalog_ix_dec(b, from, to, &nh)) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+    $if (!catalog_ix_tok(b, &pos, &from, &to) || !catalog_ix_dec(b, from, to, &np)) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+    $if (!catalog_ix_tok(b, &pos, &from, &to) || !catalog_ix_dec(b, from, to, &nd)) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+    $if (catalog_ix_tok(b, &pos, &from, &to)) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+    $if (nh > CATALOG_H_MAX || np > CATALOG_P_MAX || nd > np) { $ret ERR_VBF_CATALOG_LIMIT; }
+    pos <- catalog_ix_eol(b, pos) + 1;
+    ix.hbase <- pos;
+    # H lines: fixed width, strictly ascending
+    i <- 0;
+    $while (i < nh) {
+        $if (pos + CATALOG_H_LINE > zat) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        $if (b[pos] != 'H' || b[pos + 1] != ' ' || b[pos + 66] != ' ' || b[pos + 83] != ' ' || b[pos + 100] != ' ' || b[pos + 106] != ' ' || b[pos + 111] != 10) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        $if (!catalog_ix_hexrun(b, pos + 2, 64) || !catalog_ix_hexrun(b, pos + 67, 16) || !catalog_ix_hexrun(b, pos + 84, 16) || !catalog_ix_digits(b, pos + 101, 5) || !catalog_ix_hexrun(b, pos + 107, 4)) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        $if (i > 0 && catalog_ix_cmp(b, ix.hat[i - 1] + 2, b, pos + 2, 109) >= 0) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        ix.hat[i] <- pos;
+        pos += CATALOG_H_LINE;
+        i += 1;
+    }
+    # P lines
+    i <- 0;
+    $while (i < np) {
+        $if (pos + 2 > zat || b[pos] != 'P' || b[pos + 1] != ' ') { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        eol <- catalog_ix_eol(b, pos);
+        $if (eol >= zat) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        $if (!catalog_ix_digits(b, pos + 2, 5) || b[pos + 7] != ' ') { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        pid <- catalog_ix_pid5(b, pos + 2);
+        $if (i > 0 && pid <= ix.ppid[i - 1]) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        cnt <- pos + 7;
+        $if (!catalog_ix_tok(b, &cnt, &from, &to) || to - from != 1) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        $if (b[from] != 'e' && b[from] != 'a' && b[from] != 'l' && b[from] != 'n' && b[from] != '-') { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        k <- 0;
+        $while (k < 3) {
+            $if (!catalog_ix_tok(b, &cnt, &from, &to) || !catalog_ix_name_ok(b, from, to)) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+            k += 1;
+        }
+        $if (!catalog_ix_tok(b, &cnt, &from, &to) || !catalog_ix_dec(b, from, to, &v) || v > 10) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        $if (!catalog_ix_tok(b, &cnt, &from, &to) || !catalog_ix_dec(b, from, to, &v) || v > 4096) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        k <- 0;
+        $while (k < v) {
+            $if (!catalog_ix_tok(b, &cnt, &from, &to) || to - from != 64 || !catalog_ix_hexrun(b, from, 64)) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+            k += 1;
+        }
+        $if (cnt != eol) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        ix.pat[i] <- pos; ix.ppid[i] <- pid;
+        pos <- eol + 1;
+        i += 1;
+    }
+    # D lines
+    i <- 0;
+    k <- 0;
+    $while (i < nd) {
+        $if (pos + 2 > zat || b[pos] != 'D' || b[pos + 1] != ' ') { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        eol <- catalog_ix_eol(b, pos);
+        $if (eol >= zat || !catalog_ix_digits(b, pos + 2, 5) || b[pos + 7] != ' ' || b[pos + 9] != ' ') { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        pid <- catalog_ix_pid5(b, pos + 2);
+        $if (i > 0 && pid <= ix.dpid[i - 1]) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        $if (b[pos + 8] != 'e' && b[pos + 8] != 'a' && b[pos + 8] != 'l' && b[pos + 8] != 'n') { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        $if (eol - (pos + 10) < 2 || (eol - (pos + 10)) % 2 != 0 || eol - (pos + 10) > CATALOG_HEX_MAX || !catalog_ix_hexrun(b, pos + 10, eol - (pos + 10))) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        $while (k < np && ix.ppid[k] < pid) { k += 1; }
+        $if (k >= np || ix.ppid[k] != pid) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+        ix.dat[i] <- pos; ix.dpid[i] <- pid;
+        pos <- eol + 1;
+        i += 1;
+    }
+    $if (pos != zat) { $ret ERR_VBF_CATALOG_BAD_INDEX; }
+    ix.nh <- nh; ix.np <- np; ix.nd <- nd;
+    ix.loaded <- 1;
+    $ret CATALOG_OK;
+}
+
+$fn:"catalog_index_load_file"(&FcIndex ix, &[uint8] path) -> int64 {
+    $var: int64 fd <- $sys_open(path.ptr, 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $if (fd < 0) { $ret ERR_VBF_CATALOG_IO; }
+    $loop {
+        got <- $sys_read(fd, &catalog_ix_file[n], CATALOG_BYTES_MAX + 1 - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+        $if (n > CATALOG_BYTES_MAX) { $break; }
+    }
+    $sys_close(fd);
+    $if (n > CATALOG_BYTES_MAX) { $ret ERR_VBF_CATALOG_LIMIT; }
+    st <- catalog_index_load_bytes(ix, catalog_ix_file[0:n]);
+    $ret st;
+}
+
+# the rows of H whose h7 equals the 32 byte hash: first row and count
+$fn:"catalog_index_find_hash"(&FcIndex ix, &[uint8] h32, &uint64 first, &uint64 count) -> int64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 mid <- 0;
+    $var: uint64 hn <- 0;
+    $var: uint64 e <- 0;
+    $if (ix.loaded == 0) { $ret ERR_VBF_CATALOG_NOT_LOADED; }
+    $if (h32.len != 32) { $ret ERR_VBF_CATALOG_BAD_HEX; }
+    vbf_hex_encode(h32, catalog_ix_hex[0:64], &hn);
+    hi <- ix.nh;
+    $while (lo < hi) {
+        mid <- (lo + hi) // 2;
+        $if (catalog_ix_cmp(ix.data[0:ix.size], ix.hat[mid] + 2, catalog_ix_hex[0:64], 0, 64) < 0) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    e <- lo;
+    $while (e < ix.nh && catalog_ix_cmp(ix.data[0:ix.size], ix.hat[e] + 2, catalog_ix_hex[0:64], 0, 64) == 0) { e += 1; }
+    $if (e == lo) { $ret ERR_VBF_CATALOG_NOT_FOUND; }
+    *first <- lo; *count <- e - lo;
+    $ret CATALOG_OK;
+}
+
+$fn:"catalog_index_find_pid"(&FcIndex ix, uint64 pid, &uint64 row) -> int64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 mid <- 0;
+    $if (ix.loaded == 0) { $ret ERR_VBF_CATALOG_NOT_LOADED; }
+    hi <- ix.np;
+    $while (lo < hi) {
+        mid <- (lo + hi) // 2;
+        $if (ix.ppid[mid] < pid) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $if (lo < ix.np && ix.ppid[lo] == pid) { *row <- lo; $ret CATALOG_OK; }
+    $ret ERR_VBF_CATALOG_NOT_FOUND;
+}
+
+$fn:"catalog_ix_copy"(&FcIndex ix, uint64 from, uint64 to, &[uint8] out) {
+    $var: uint64 k <- 0;
+    $while (k < to - from) { out[k] <- ix.data[from + k]; k += 1; }
+    $ret;
+}
+
+$fn:"catalog_pid_info"(&FcIndex ix, uint64 pid, &CatalogInfo info) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 from <- 0;
+    $var: uint64 to <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 row <- 0;
+    $var: int64 r <- catalog_index_find_pid(ix, pid, &row);
+    $if (r != 0) { $ret r; }
+    pos <- ix.pat[row] + 7;
+    info.pid <- pid; info.prow <- row;
+    catalog_ix_tok(ix.data[0:ix.size], &pos, &from, &to);
+    info.method <- catalog_ix_method(ix.data[from] as uint64);
+    catalog_ix_tok(ix.data[0:ix.size], &pos, &from, &to);
+    info.dlen <- to - from; catalog_ix_copy(ix, from, to, info.domain[0:24]);
+    catalog_ix_tok(ix.data[0:ix.size], &pos, &from, &to);
+    info.klen <- to - from; catalog_ix_copy(ix, from, to, info.kind[0:24]);
+    catalog_ix_tok(ix.data[0:ix.size], &pos, &from, &to);
+    info.plen <- to - from; catalog_ix_copy(ix, from, to, info.pattern[0:24]);
+    catalog_ix_tok(ix.data[0:ix.size], &pos, &from, &to);
+    catalog_ix_dec(ix.data[0:ix.size], from, to, &v);
+    info.nforms <- v;
+    catalog_ix_tok(ix.data[0:ix.size], &pos, &from, &to);
+    catalog_ix_dec(ix.data[0:ix.size], from, to, &v);
+    info.nhash <- v;
+    info.hashes_at <- pos + 1;
+    $ret CATALOG_OK;
+}
+
+# the 32 bytes of the k-th semantic hash of a pid (ascending order)
+$fn:"catalog_info_hash"(&FcIndex ix, &CatalogInfo info, uint64 k, &[uint8] out32) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $if (k >= info.nhash || out32.len < 32) { $ret ERR_VBF_CATALOG_NOT_FOUND; }
+    at <- info.hashes_at + k * 65;
+    $while (j < 32) {
+        hi <- ix.data[at + 2 * j] as uint64; lo <- ix.data[at + 2 * j + 1] as uint64;
+        hi <- catalog_ix_nib(hi); lo <- catalog_ix_nib(lo);
+        out32[j] <- (hi * 16 + lo) as uint8;
+        j += 1;
+    }
+    $ret CATALOG_OK;
+}
+
+$fn:"catalog_derivative_for"(&FcIndex ix, uint64 pid, &[uint8] out, &uint64 n, &uint64 method) -> int64 {
+    $var: uint64 row <- 0;
+    $var: int64 r <- catalog_index_find_pid(ix, pid, &row);
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 mid <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 eol <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 pos <- 0;
+    $if (r != 0) { $ret r; }
+    at <- ix.pat[row] + 7;
+    *method <- catalog_ix_method(ix.data[at + 1] as uint64);
+    *n <- 0;
+    hi <- ix.nd;
+    $while (lo < hi) {
+        mid <- (lo + hi) // 2;
+        $if (ix.dpid[mid] < pid) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $if (lo >= ix.nd || ix.dpid[lo] != pid) { $ret CATALOG_TAG_ONLY; }
+    pos <- ix.dat[lo];
+    *method <- catalog_ix_method(ix.data[pos + 8] as uint64);
+    eol <- catalog_ix_eol(ix.data[0:ix.size], pos);
+    st <- vbf_hex_decode(ix.data[pos + 10:eol], out, n);
+    $if (st == 3) { $ret ERR_VBF_CATALOG_BUFFER_TOO_SMALL; }
+    $if (st != 0) { $ret ERR_VBF_CATALOG_BAD_HEX; }
+    $ret CATALOG_OK;
+}
