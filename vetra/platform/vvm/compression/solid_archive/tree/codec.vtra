@@ -1,0 +1,44 @@
+$lang: 1;
+# codec.vtra (module tree): the tree is stored raw or as a block_router set (neural or stock zstd per block), whichever is smaller; the tree is never left out of the integrity chain (header crc, tree crc).
+#   cmp_sa_tree_block(opt) -> uint64          block length of the tree set: the stream block length of opt clipped to 1024..65000
+#   cmp_sa_tree_pack_need(len, opt) -> uint64 destination bytes that always suffice (set directory plus length)
+#   cmp_sa_tree_pack(&CmpTf t, &CmpCtx cx, &[uint8] tree, &[uint8] dst, &[uint8] scratch, uint64 opt, &CmpRes r) -> int64
+#       r.n = stored length, r.aux = codec (0 stored, 1 routed set); scratch >= cmp_br_scratch_need(65000)
+#   cmp_sa_tree_unpack(&CmpTf t, &CmpCtx cx, uint64 codec, &[uint8] comp, &[uint8] out, &[uint8] scratch, uint64 orig) -> int64
+#       out.len >= orig; the set must restore exactly orig bytes (ERR_CMP_BAD_FRAME); errors of the router (ERR_CMP_CHECKSUM_MISMATCH, ERR_CMP_MODEL_MISMATCH) pass through; scratch >= cmp_br_decode_need(65000)
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::neural::transformer;
+$import: $vvm::compression::block_router;
+
+$fn:"cmp_sa_tree_block"(uint64 opt) -> uint64 {
+    $var: uint64 bl <- opt & 0xFFFFFFFF;
+    $if (bl < 1024) { $ret 1024; }
+    $if (bl > 65000) { $ret 65000; }
+    $ret bl;
+}
+$fn:"cmp_sa_tree_pack_need"(uint64 len, uint64 opt) -> uint64 { $ret cmp_br_dst_need(len, cmp_sa_tree_block(opt)); }
+$fn:"cmp_sa_tree_pack"(&CmpTf t, &CmpCtx cx, &[uint8] tree, &[uint8] dst, &[uint8] scratch, uint64 opt, &CmpRes r) -> int64 {
+    $var: int64 st <- 0; $var: uint64 i <- 0; $var: CmpRes q;
+    $if (dst.len < cmp_sa_tree_pack_need(tree.len, opt)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_br_encode(t, cx, tree, dst, scratch, (opt & 0x0001FFFF00000000) | cmp_sa_tree_block(opt), &q);
+    $if (st != 0) { $ret st; }
+    $if (q.n < tree.len) { r.n <- q.n; r.aux <- 1; $ret 0; }
+    $while (i < tree.len) { dst[i] <- tree[i]; i += 1; }
+    r.n <- tree.len; r.aux <- 0;
+    $ret 0;
+}
+$fn:"cmp_sa_tree_unpack"(&CmpTf t, &CmpCtx cx, uint64 codec, &[uint8] comp, &[uint8] out, &[uint8] scratch, uint64 orig) -> int64 {
+    $var: int64 st <- 0; $var: uint64 i <- 0; $var: CmpRes q;
+    $if (out.len < orig) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (codec == 0) {
+        $if (comp.len != orig) { $ret ERR_CMP_BAD_FRAME; }
+        $while (i < orig) { out[i] <- comp[i]; i += 1; }
+        $ret 0;
+    }
+    st <- cmp_br_decode(t, cx, comp, out[0:orig], scratch, &q);
+    $if (st != 0) { $ret st; }
+    $if (q.n != orig) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}

@@ -1,0 +1,160 @@
+$lang: 1;
+# open.vtra (module lifecycle): open, list, find and extract.
+#   CMP_SA_OPEN_WORK 327936   CMP_SA_EXTRACT_WORK 135168   (work bytes) and CMP_SA_TREE_MAX 491520 (tree buffer bytes)
+#   cmp_sa_open(&CmpTf t, &CmpCtx cx, &[uint8] f, &[uint8] tree, &[uint8] work, &CmpSaHead h, &CmpSaTree v) -> int64
+#       full validation without decoding any payload stream: header (crc, every field rule, file length), model check before any decode (flag bit 0: the predictor must be registered with the model id of the header, ERR_CMP_MODEL_MISMATCH), descriptor table, the tree (decoded into tree: >= tree_orig bytes, at most CMP_SA_TREE_MAX; crc against the header, every tree rule), every stream set directory (opens, total equals the descriptor, no neural block without the declared model), per stream the file count and the sum of 8 + size equal to the descriptor and every file inside its stream. work >= CMP_SA_OPEN_WORK.
+#   cmp_sa_find(&[uint8] tr, &CmpSaTree v, &[uint8] path, &CmpRes r) -> int64      r.n = id, r.aux = 0 file, 1 link, 2 directory; ERR_CMP_NOT_FOUND (deleted files are not found), ERR_CMP_BAD_PARAMS (invalid path)
+#   cmp_sa_path_of(&[uint8] tr, &CmpSaTree v, kind, id, &[uint8] out, &CmpRes r) -> int64   the full path of a file (kind 0) or directory (kind 1); r.n = length; ERR_CMP_DST_TOO_SMALL; ERR_CMP_BAD_FRAME above 4095 bytes
+#   cmp_sa_extract(&CmpTf t, &CmpCtx cx, &[uint8] f, &CmpSaHead h, &[uint8] tr, &CmpSaTree v, id, &[uint8] out, &[uint8] work, &CmpRes r) -> int64
+#       one file by id: only the blocks that cover it are decoded; the boundary token must name the id, the crc32c must equal the record, a link target is checked again against the root; r.n = size, r.aux = kind (0 file, 1 link). ERR_CMP_OUT_OF_RANGE (id), ERR_CMP_NOT_FOUND (deleted), ERR_CMP_DST_TOO_SMALL (out below the size, work below CMP_SA_EXTRACT_WORK), ERR_CMP_BAD_FRAME, ERR_CMP_CHECKSUM_MISMATCH. work >= CMP_SA_EXTRACT_WORK.
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::neural::transformer;
+$import: $vvm::compression::block_router;
+$import: ../header/format;
+$import: ../header/descriptor;
+$import: ../tree/records;
+$import: ../tree/names;
+$import: ../tree/table;
+$import: ../tree/check;
+$import: ../tree/codec;
+$import: ../streams/fetch;
+$import: ../streams/pack;
+
+$const: uint64 CMP_SA_OPEN_WORK <- 327936;
+$const: uint64 CMP_SA_EXTRACT_WORK <- 135168;
+
+$fn:"cmp_sa_model_check"(&CmpTf t, &[uint8] f, &CmpSaHead h) -> int64 {
+    $if (h.flags == 1) { $if (t.ready == 0 || cmp_tf_digest_equal(t, f, 40) == false) { $ret ERR_CMP_MODEL_MISMATCH; } }
+    $ret 0;
+}
+$fn:"cmp_sa_open"(&CmpTf t, &CmpCtx cx, &[uint8] f, &[uint8] tree, &[uint8] work, &CmpSaHead h, &CmpSaTree v) -> int64 {
+    $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: CmpSaDesc d; $var: CmpSaFile fr; $var: CmpBrDir sd; $var: uint64 tb <- 262144; $var: uint64 sc <- 262144 + 256;
+    $if (work.len < CMP_SA_OPEN_WORK) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_sa_head_open(f, h);
+    $if (st != 0) { $ret st; }
+    st <- cmp_sa_model_check(t, f, h);
+    $if (st != 0) { $ret st; }
+    st <- cmp_sa_desc_open(f, h);
+    $if (st != 0) { $ret st; }
+    $if (tree.len < h.tree_orig || h.tree_orig > CMP_SA_TREE_MAX) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_sa_tree_unpack(t, cx, h.codec, f[CMP_SA_HEAD:CMP_SA_HEAD + h.tree_comp], tree[0:h.tree_orig], work[sc:CMP_SA_OPEN_WORK], h.tree_orig);
+    $if (st != 0) { $ret st; }
+    $if (cmp_crc(tree[0:h.tree_orig]) != h.tree_crc) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    st <- cmp_sa_tree_check(tree[0:h.tree_orig], h, v, work[0:4 * cmp_sa_tab_slots(h.nd + h.nf)]);
+    $if (st != 0) { $ret st; }
+    i <- 0;
+    $while (i < 16 * 16) { work[tb + i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < h.nf) {
+        cmp_sa_file_get(tree[v.files_off:v.pool_off], i, &fr);
+        cmp_sa_desc_get(f, h.desc_off, fr.stream, &d);
+        $if (fr.soff + fr.size > d.orig) { $ret ERR_CMP_BAD_FRAME; }
+        cmp_sa_put64(work, tb + 16 * fr.stream, cmp_sa_get64(work, tb + 16 * fr.stream) + 1);
+        cmp_sa_put64(work, tb + 16 * fr.stream + 8, cmp_sa_get64(work, tb + 16 * fr.stream + 8) + 8 + fr.size);
+        i += 1;
+    }
+    i <- 0;
+    $while (i < h.streams) {
+        cmp_sa_desc_get(f, h.desc_off, i, &d);
+        $if (cmp_sa_get64(work, tb + 16 * i) != d.files || cmp_sa_get64(work, tb + 16 * i + 8) != d.orig) { $ret ERR_CMP_BAD_FRAME; }
+        $if (cmp_br_dir_open(f[h.data_off + d.off:h.data_off + d.off + d.stored], &sd) != 0) { $ret ERR_CMP_BAD_FRAME; }
+        $if (sd.total_orig != d.orig) { $ret ERR_CMP_BAD_FRAME; }
+        $if (h.flags == 0 && sd.neural == 1) { $ret ERR_CMP_BAD_FRAME; }
+        $if (sd.neural == 1) {
+            j <- 0;
+            $while (j < 32) { $if (f[h.data_off + d.off + 32 + j] != f[40 + j]) { $ret ERR_CMP_MODEL_MISMATCH; } j += 1; }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_sa_same_slice"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"cmp_sa_find"(&[uint8] tr, &CmpSaTree v, &[uint8] path, &CmpRes r) -> int64 {
+    $var: uint64 cur <- 0; $var: uint64 i <- 0; $var: uint64 s <- 0; $var: uint64 k <- 0; $var: bool last <- false; $var: bool hit <- false; $var: CmpSaDir d; $var: CmpSaFile f;
+    $if (cmp_sa_path_ok(path) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $while (i <= path.len) {
+        $if (i == path.len || path[i] == 47) {
+            last <- i == path.len; hit <- false;
+            k <- 1;
+            $while (k < v.nd && hit == false) {
+                cmp_sa_dir_get(tr[0:v.files_off], k, &d);
+                $if (d.parent == cur && cmp_sa_same_slice(tr[v.pool_off + d.name_off:v.pool_off + d.name_off + d.name_len], path[s:i])) {
+                    hit <- true; cur <- k;
+                    $if (last) { r.n <- k; r.aux <- 2; $ret 0; }
+                }
+                k += 1;
+            }
+            $if (hit == false) {
+                $if (last == false) { $ret ERR_CMP_NOT_FOUND; }
+                k <- 0;
+                $while (k < v.nf) {
+                    cmp_sa_file_get(tr[v.files_off:v.pool_off], k, &f);
+                    $if ((f.flags & CMP_SA_FLAG_DELETED) == 0 && f.parent == cur && cmp_sa_same_slice(tr[v.pool_off + f.name_off:v.pool_off + f.name_off + f.name_len], path[s:i])) {
+                        r.n <- k; r.aux <- f.flags & 3; $ret 0;
+                    }
+                    k += 1;
+                }
+                $ret ERR_CMP_NOT_FOUND;
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret ERR_CMP_NOT_FOUND;
+}
+$fn:"cmp_sa_path_of"(&[uint8] tr, &CmpSaTree v, uint64 kind, uint64 id, &[uint8] out, &CmpRes r) -> int64 {
+    $var: uint64 cur <- 0; $var: uint64 len <- 0; $var: uint64 n <- 0; $var: uint64 end <- 0; $var: uint64 j <- 0; $var: CmpSaDir d; $var: CmpSaFile f;
+    $if (kind == 0) {
+        $if (id >= v.nf) { $ret ERR_CMP_OUT_OF_RANGE; }
+        cmp_sa_file_get(tr[v.files_off:v.pool_off], id, &f);
+        len <- f.name_len; cur <- f.parent;
+    } $else {
+        $if (id < 1 || id >= v.nd) { $ret ERR_CMP_OUT_OF_RANGE; }
+        cmp_sa_dir_get(tr[0:v.files_off], id, &d);
+        len <- d.name_len; cur <- d.parent;
+    }
+    $while (cur != 0 && n < 4097) { cmp_sa_dir_get(tr[0:v.files_off], cur, &d); len += d.name_len + 1; cur <- d.parent; n += 1; }
+    $if (len > CMP_SA_PATH_MAX) { $ret ERR_CMP_BAD_FRAME; }
+    $if (out.len < len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    end <- len;
+    $if (kind == 0) { cmp_sa_file_get(tr[v.files_off:v.pool_off], id, &f); cur <- f.parent; end -= f.name_len; j <- 0; $while (j < f.name_len) { out[end + j] <- tr[v.pool_off + f.name_off + j]; j += 1; } }
+    $else { cmp_sa_dir_get(tr[0:v.files_off], id, &d); cur <- d.parent; end -= d.name_len; j <- 0; $while (j < d.name_len) { out[end + j] <- tr[v.pool_off + d.name_off + j]; j += 1; } }
+    $while (cur != 0) {
+        cmp_sa_dir_get(tr[0:v.files_off], cur, &d);
+        end -= 1; out[end] <- 47;
+        end -= d.name_len; j <- 0;
+        $while (j < d.name_len) { out[end + j] <- tr[v.pool_off + d.name_off + j]; j += 1; }
+        cur <- d.parent;
+    }
+    r.n <- len;
+    $ret 0;
+}
+$fn:"cmp_sa_extract"(&CmpTf t, &CmpCtx cx, &[uint8] f, &CmpSaHead h, &[uint8] tr, &CmpSaTree v, uint64 id, &[uint8] out, &[uint8] work, &CmpRes r) -> int64 {
+    $var: CmpSaFile fr; $var: CmpSaDesc d; $var: int64 st <- 0; $var: uint64 depth <- 0; $var: uint64 cur <- 0; $var: CmpSaDir dd;
+    $if (id >= v.nf) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (work.len < CMP_SA_EXTRACT_WORK) { $ret ERR_CMP_DST_TOO_SMALL; }
+    cmp_sa_file_get(tr[v.files_off:v.pool_off], id, &fr);
+    $if ((fr.flags & CMP_SA_FLAG_DELETED) != 0) { $ret ERR_CMP_NOT_FOUND; }
+    $if (out.len < fr.size) { $ret ERR_CMP_DST_TOO_SMALL; }
+    cmp_sa_desc_get(f, h.desc_off, fr.stream, &d);
+    st <- cmp_sa_fetch(t, cx, f[h.data_off + d.off:h.data_off + d.off + d.stored], fr.soff - 8, 8, work[0:64], work[64:65600], work[65600:CMP_SA_EXTRACT_WORK]);
+    $if (st != 0) { $ret st; }
+    $if (cmp_sa_boundary_ok(work[0:8], 0, id) == false) { $ret ERR_CMP_BAD_FRAME; }
+    st <- cmp_sa_fetch(t, cx, f[h.data_off + d.off:h.data_off + d.off + d.stored], fr.soff, fr.size, out, work[64:65600], work[65600:CMP_SA_EXTRACT_WORK]);
+    $if (st != 0) { $ret st; }
+    $if (cmp_crc(out[0:fr.size]) != fr.crc) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    $if ((fr.flags & 3) == CMP_SA_KIND_LINK) {
+        cur <- fr.parent;
+        $while (cur != 0 && depth < 4097) { cmp_sa_dir_get(tr[0:v.files_off], cur, &dd); cur <- dd.parent; depth += 1; }
+        $if (cmp_sa_link_ok(out[0:fr.size], depth) == false) { $ret ERR_CMP_BAD_FRAME; }
+    }
+    r.n <- fr.size; r.aux <- fr.flags & 3;
+    $ret 0;
+}

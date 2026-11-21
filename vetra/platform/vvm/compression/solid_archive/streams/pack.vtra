@@ -1,0 +1,34 @@
+$lang: 1;
+# pack.vtra (module streams): the bytes of one macro stream, and the stream test helpers.
+#   stream bytes = for every file in stream order: a boundary token (u32 0x544E4246, u32 file id) followed by the file data; one continuous byte string per stream, coded by block_router as one block set (blocks of one stream are neighbours in the same set, so files of one kind share blocks).
+#   cmp_sa_pack_stream(&[uint8] files, nf, s, &[uint8] srcoff, &[uint8] data, &[uint8] out, &CmpRes r) -> int64
+#       every file record with stream s is written at stream_byte_off - 8 (srcoff holds u64 data offsets by file id); ERR_CMP_DST_TOO_SMALL when out is short; r.n = the stream length
+#   cmp_sa_boundary_ok(&[uint8] stream, pos, id) -> bool       the token at pos names id
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: ../header/format;
+$import: ../tree/records;
+
+$const: uint64 CMP_SA_BOUNDARY <- 0x544E4246;
+
+$fn:"cmp_sa_pack_stream"(&[uint8] files, uint64 nf, uint64 s, &[uint8] srcoff, &[uint8] data, &[uint8] out, &CmpRes r) -> int64 {
+    $var: uint64 id <- 0; $var: uint64 j <- 0; $var: uint64 pos <- 0; $var: uint64 so <- 0; $var: uint64 end <- 0; $var: CmpSaFile f;
+    $while (id < nf) {
+        cmp_sa_file_get(files, id, &f);
+        $if (f.stream == s) {
+            pos <- f.soff - 8; so <- cmp_sa_get64(srcoff, 8 * id);
+            $if (pos + 8 + f.size > out.len || so + f.size > data.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+            cmp_put32(out, pos, CMP_SA_BOUNDARY); cmp_put32(out, pos + 4, id);
+            j <- 0;
+            $while (j < f.size) { out[pos + 8 + j] <- data[so + j]; j += 1; }
+            $if (pos + 8 + f.size > end) { end <- pos + 8 + f.size; }
+        }
+        id += 1;
+    }
+    r.n <- end;
+    $ret 0;
+}
+$fn:"cmp_sa_boundary_ok"(&[uint8] stream, uint64 pos, uint64 id) -> bool {
+    $if (pos + 8 > stream.len) { $ret false; }
+    $ret cmp_get32(stream, pos) == CMP_SA_BOUNDARY && cmp_get32(stream, pos + 4) == id;
+}

@@ -1,0 +1,48 @@
+$lang: 1;
+# check.vtra (module tree): complete validation of a decoded tree against the header.
+#   cmp_sa_tree_check(&[uint8] tr, &CmpSaHead h, &CmpSaTree v, &[uint8] tab) -> int64
+#       tr.len must equal tree_orig; tab is CMP_SA_TAB_BYTES of scratch. Rules: root record, parents below their children, every name valid (names.vtra) and laid out in record order with no unused pool byte, modes, file ids equal to their index, stream below the stream count, modality 0..8, filter zero, flags (kind 0..1, deleted bit, nothing else), sizes within the limit, stream offset at least 8, no two live nodes with the same parent and name (a file and a directory included), live count and total size equal to the header. ERR_CMP_BAD_FRAME for every violation.
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: ../header/format;
+$import: ./records;
+$import: ./names;
+$import: ./table;
+
+$fn:"cmp_sa_tree_check"(&[uint8] tr, &CmpSaHead h, &CmpSaTree v, &[uint8] tab) -> int64 {
+    $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 run <- 0; $var: uint64 live <- 0; $var: uint64 total <- 0;
+    $var: CmpSaDir d; $var: CmpSaFile f; $var: CmpRes r;
+    st <- cmp_sa_tree_view(tr, h.nd, h.nf, v);
+    $if (st != 0 || tr.len != h.tree_orig) { $ret ERR_CMP_BAD_FRAME; }
+    cmp_sa_tab_clear(tab);
+    cmp_sa_dir_get(tr[0:v.files_off], 0, &d);
+    $if (d.parent != CMP_SA_NONE || d.name_off != 0 || d.name_len != 0 || d.mode > 4095) { $ret ERR_CMP_BAD_FRAME; }
+    i <- 1;
+    $while (i < v.nd) {
+        cmp_sa_dir_get(tr[0:v.files_off], i, &d);
+        $if (d.parent >= i || d.mode > 4095 || d.name_off != run || d.name_len < 1 || d.name_len > CMP_SA_NAME_MAX || d.name_len > v.pool_len - run) { $ret ERR_CMP_BAD_FRAME; }
+        $if (cmp_sa_name_ok(tr[v.pool_off + run:v.pool_off + run + d.name_len]) == false) { $ret ERR_CMP_BAD_FRAME; }
+        $if (cmp_sa_tab_find(tab, tr[0:v.files_off], tr[v.files_off:v.pool_off], tr[v.pool_off:tr.len], d.parent, tr[v.pool_off + run:v.pool_off + run + d.name_len], &r)) { $ret ERR_CMP_BAD_FRAME; }
+        st <- cmp_sa_tab_add(tab, tr[0:v.files_off], tr[v.files_off:v.pool_off], tr[v.pool_off:tr.len], i);
+        $if (st != 0) { $ret ERR_CMP_BAD_FRAME; }
+        run += d.name_len; i += 1;
+    }
+    i <- 0;
+    $while (i < v.nf) {
+        cmp_sa_file_get(tr[v.files_off:v.pool_off], i, &f);
+        $if (f.id != i || f.parent >= v.nd || f.stream >= h.streams || f.modality > 8 || f.filter != 0 || (f.flags & 0xF8) != 0 || (f.flags & 3) > 1) { $ret ERR_CMP_BAD_FRAME; }
+        $if (f.mode > 4095 || f.name_off != run || f.name_len < 1 || f.name_len > CMP_SA_NAME_MAX || f.name_len > v.pool_len - run) { $ret ERR_CMP_BAD_FRAME; }
+        $if (f.size > CMP_SA_FILE_SIZE_MAX || f.soff < 8 || ((f.flags & 3) == CMP_SA_KIND_LINK && f.size == 0)) { $ret ERR_CMP_BAD_FRAME; }
+        $if (cmp_sa_name_ok(tr[v.pool_off + run:v.pool_off + run + f.name_len]) == false) { $ret ERR_CMP_BAD_FRAME; }
+        total += f.size;
+        $if ((f.flags & CMP_SA_FLAG_DELETED) == 0) {
+            $if (cmp_sa_tab_find(tab, tr[0:v.files_off], tr[v.files_off:v.pool_off], tr[v.pool_off:tr.len], f.parent, tr[v.pool_off + run:v.pool_off + run + f.name_len], &r)) { $ret ERR_CMP_BAD_FRAME; }
+            st <- cmp_sa_tab_add(tab, tr[0:v.files_off], tr[v.files_off:v.pool_off], tr[v.pool_off:tr.len], CMP_SA_REF_FILE + i);
+            $if (st != 0) { $ret ERR_CMP_BAD_FRAME; }
+            live += 1;
+        }
+        run += f.name_len; i += 1;
+    }
+    $if (run != v.pool_len || live != h.live || total != h.total_orig) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}

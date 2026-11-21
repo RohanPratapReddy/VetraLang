@@ -1,0 +1,126 @@
+$lang: 1;
+# builder.vtra (module lifecycle): the tree under construction. Record arrays (dirs 16 bytes, files 40 bytes), a name pool in creation order and the node table of the live nodes.
+#   $struct:CmpSaBld { nd, nf, pl }
+#   cmp_sa_bld_new(&CmpSaBld b, dirs, files, pool, tab)             only the root
+#   cmp_sa_bld_load(&CmpSaBld b, &[uint8] tr, &CmpSaTree v, dirs, files, pool, tab) -> int64    the records and names of a decoded, checked tree, the table rebuilt from the live nodes
+#   cmp_sa_bld_rehash(&CmpSaBld b, dirs, files, pool, tab) -> int64
+#   cmp_sa_bld_add(&CmpSaBld b, dirs, files, pool, tab, &[uint8] path, kind, mode, &[uint8] data, &CmpRes r) -> int64
+#       kind 0 file, 1 directory, 2 symbolic link (data is the target). Missing parent directories are created (mode 0755, replaced by an explicit directory entry that comes later). r.n = the file id (kind 0 and 2) or the directory id. ERR_CMP_BAD_PARAMS: invalid path or name (path.vtra rules), a path component that is a file or a link, a duplicate live name, a bad link target (absolute, escaping the root, invalid), directory with data, mode above 4095, size above the limit; ERR_CMP_QUOTA_EXCEEDED: more than 4096 directories or files, or a name pool above 262144 bytes.
+#   cmp_sa_dirs_depth(&[uint8] dirs, dir) -> uint64     ancestors of a directory (the root has 0)
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::content_classify;
+$import: ../header/format;
+$import: ../tree/records;
+$import: ../tree/names;
+$import: ../tree/table;
+
+$const: uint64 CMP_SA_IMPLICIT <- 2147483648;
+$const: uint64 CMP_SA_DEFAULT_MODE <- 493;
+$struct:CmpSaBld { uint64 nd; uint64 nf; uint64 pl; }
+
+$fn:"cmp_sa_bld_new"(&CmpSaBld b, &[uint8] dirs, &[uint8] files, &[uint8] pool, &[uint8] tab) {
+    $var: CmpSaDir d;
+    d.parent <- CMP_SA_NONE; d.name_off <- 0; d.name_len <- 0; d.mode <- CMP_SA_DEFAULT_MODE;
+    cmp_sa_dir_put(dirs, 0, &d);
+    b.nd <- 1; b.nf <- 0; b.pl <- 0;
+    cmp_sa_tab_clear(tab);
+    $ret;
+}
+$fn:"cmp_sa_bld_rehash"(&CmpSaBld b, &[uint8] dirs, &[uint8] files, &[uint8] pool, &[uint8] tab) -> int64 {
+    $var: uint64 i <- 0; $var: int64 st <- 0; $var: CmpSaFile f;
+    cmp_sa_tab_clear(tab);
+    i <- 1;
+    $while (i < b.nd) { st <- cmp_sa_tab_add(tab, dirs, files, pool, i); $if (st != 0) { $ret st; } i += 1; }
+    i <- 0;
+    $while (i < b.nf) {
+        cmp_sa_file_get(files, i, &f);
+        $if ((f.flags & CMP_SA_FLAG_DELETED) == 0) { st <- cmp_sa_tab_add(tab, dirs, files, pool, CMP_SA_REF_FILE + i); $if (st != 0) { $ret st; } }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_sa_bld_load"(&CmpSaBld b, &[uint8] tr, &CmpSaTree v, &[uint8] dirs, &[uint8] files, &[uint8] pool, &[uint8] tab) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < v.files_off) { dirs[i] <- tr[i]; i += 1; }
+    i <- 0;
+    $while (i < v.pool_off - v.files_off) { files[i] <- tr[v.files_off + i]; i += 1; }
+    i <- 0;
+    $while (i < v.pool_len) { pool[i] <- tr[v.pool_off + i]; i += 1; }
+    b.nd <- v.nd; b.nf <- v.nf; b.pl <- v.pool_len;
+    $ret cmp_sa_bld_rehash(b, dirs, files, pool, tab);
+}
+$fn:"cmp_sa_dirs_depth"(&[uint8] dirs, uint64 dir) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 cur <- dir; $var: CmpSaDir d;
+    $while (cur != 0 && n < 4097) { cmp_sa_dir_get(dirs, cur, &d); cur <- d.parent; n += 1; }
+    $ret n;
+}
+$fn:"cmp_sa_bld_name"(&CmpSaBld b, &[uint8] pool, &[uint8] name) -> uint64 {
+    $var: uint64 at <- b.pl; $var: uint64 i <- 0;
+    $while (i < name.len) { pool[at + i] <- name[i]; i += 1; }
+    b.pl <- at + name.len;
+    $ret at;
+}
+$fn:"cmp_sa_bld_dir"(&CmpSaBld b, &[uint8] dirs, &[uint8] files, &[uint8] pool, &[uint8] tab, uint64 parent, &[uint8] name, uint64 mode, &CmpRes r) -> int64 {
+    $var: CmpSaDir d; $var: int64 st <- 0;
+    $if (b.nd >= CMP_SA_DIRS_MAX || b.pl + name.len > CMP_SA_POOL_MAX) { $ret ERR_CMP_QUOTA_EXCEEDED; }
+    d.parent <- parent; d.name_len <- name.len; d.mode <- mode; d.name_off <- cmp_sa_bld_name(b, pool, name);
+    cmp_sa_dir_put(dirs, b.nd, &d);
+    st <- cmp_sa_tab_add(tab, dirs, files, pool, b.nd);
+    $if (st != 0) { $ret st; }
+    r.n <- b.nd; b.nd += 1;
+    $ret 0;
+}
+$fn:"cmp_sa_bld_add"(&CmpSaBld b, &[uint8] dirs, &[uint8] files, &[uint8] pool, &[uint8] tab, &[uint8] path, uint64 kind, uint64 mode, &[uint8] data, &CmpRes r) -> int64 {
+    $var: uint64 cur <- 0; $var: uint64 i <- 0; $var: uint64 s <- 0; $var: int64 st <- 0; $var: CmpRes q; $var: CmpSaDir d; $var: CmpSaFile f; $var: bool last <- false; $var: uint64 cls <- 0;
+    $if (cmp_sa_path_ok(path) == false || kind > 2 || mode > 4095) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (kind == 1 && data.len != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (kind != 1 && data.len > CMP_SA_FILE_SIZE_MAX) { $ret ERR_CMP_BAD_PARAMS; }
+    i <- 0;
+    $while (i <= path.len) {
+        $if (i == path.len || path[i] == 47) {
+            last <- i == path.len;
+            $if (last == false) {
+                $if (cmp_sa_tab_find(tab, dirs, files, pool, cur, path[s:i], &q)) {
+                    $if (q.n >= CMP_SA_REF_FILE) { $ret ERR_CMP_BAD_PARAMS; }
+                    cur <- q.n;
+                } $else {
+                    st <- cmp_sa_bld_dir(b, dirs, files, pool, tab, cur, path[s:i], CMP_SA_IMPLICIT | CMP_SA_DEFAULT_MODE, &q);
+                    $if (st != 0) { $ret st; }
+                    cur <- q.n;
+                }
+            } $else {
+                $if (cmp_sa_tab_find(tab, dirs, files, pool, cur, path[s:i], &q)) {
+                    $if (kind != 1 || q.n >= CMP_SA_REF_FILE) { $ret ERR_CMP_BAD_PARAMS; }
+                    cmp_sa_dir_get(dirs, q.n, &d);
+                    $if ((d.mode & CMP_SA_IMPLICIT) == 0) { $ret ERR_CMP_BAD_PARAMS; }
+                    d.mode <- mode; cmp_sa_dir_put(dirs, q.n, &d);
+                    r.n <- q.n; $ret 0;
+                }
+                $if (kind == 1) {
+                    st <- cmp_sa_bld_dir(b, dirs, files, pool, tab, cur, path[s:i], mode, &q);
+                    $if (st != 0) { $ret st; }
+                    r.n <- q.n; $ret 0;
+                }
+                $if (b.nf >= CMP_SA_FILES_MAX || b.pl + (i - s) > CMP_SA_POOL_MAX) { $ret ERR_CMP_QUOTA_EXCEEDED; }
+                $if (kind == 2 && cmp_sa_link_ok(data, cmp_sa_dirs_depth(dirs, cur)) == false) { $ret ERR_CMP_BAD_PARAMS; }
+                cls <- 0;
+                $if (kind == 0 && data.len > 0) {
+                    $if (data.len > 65536) { cmp_cc_classify(data[0:65536], &q); } $else { cmp_cc_classify(data, &q); }
+                    cls <- q.n;
+                }
+                f.id <- b.nf; f.parent <- cur; f.stream <- 0; f.modality <- cls; f.filter <- 0; f.flags <- 0; f.mode <- mode; f.name_len <- i - s; f.size <- data.len; f.soff <- 0; f.crc <- cmp_crc(data);
+                $if (kind == 2) { f.flags <- CMP_SA_KIND_LINK; }
+                f.name_off <- cmp_sa_bld_name(b, pool, path[s:i]);
+                cmp_sa_file_put(files, b.nf, &f);
+                st <- cmp_sa_tab_add(tab, dirs, files, pool, CMP_SA_REF_FILE + b.nf);
+                $if (st != 0) { $ret st; }
+                r.n <- b.nf; b.nf += 1;
+                $ret 0;
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret ERR_CMP_BAD_PARAMS;
+}

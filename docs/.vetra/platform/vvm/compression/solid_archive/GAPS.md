@@ -1,0 +1,15 @@
+# solid_archive: gaps
+
+* Predictor state across blocks (cs:238, cs:250): the blocks of `neural_blocks` are independent, so the predictor resets at every block boundary, not only never at a file boundary; files that share a block share context, files in different blocks do not. A stream is one routed block set; a state carrying coder (checkpoints of `neural_seek`) is not used by the archive. Rows stay `partial` (cs:238) or `built` with this note (cs:090, cs:250).
+* `neural_seek` is not used: single file extraction decodes the covering blocks (at most 65000 bytes each); the intra block fetch of `neural_seek` would help only for files much smaller than a block.
+* `container_unpack` is not wired: a ZIP or PDF inside an archive stays a compressed class and is stored raw by the router; the caller may unpack before archiving. A later step could mark unpacked members in the file record (the `filter` byte is reserved for it).
+* MinHash is not built, only the 32 bit SimHash of the first 4096 bytes; the extension hash is a plain FNV-1a; no MIME table (the content classifier gives the modality).
+* Size classes (cs:223): files are never cut, so no 64 MB macro streams of one huge file; the file limit is 2^30 bytes, the archive limit 4 GiB (u32 offsets), 4096 files, 4096 directories, 16 streams.
+* No directory walk, no file open, no command line extractor (cs:106, cs:255): the package reads and writes buffers only, the host layer walks disks. No parallel stream decode: lanes are the host's job through the per block functions of `block_router`.
+* Directories cannot be deleted or renamed; delete works on files and links only; an update keeps the path. Compaction recreates directories from the live tree (empty directories are kept).
+* Case folding collisions (names that differ only by case) are not rejected; names are compared bytewise. Windows reserved names are not special.
+* Link targets are checked as text (relative, valid, never above the archive root, depth aware); an extractor that creates real links on a disk must also refuse to write through an existing link. Link targets inside the archive are not resolved or checked for existence.
+* Stream coder choice: the stock zstd coder of the router is far weaker than a host zstd on solid input (the cross script reports 1536 bytes against 431 for `tar | zstd -19` on its 11700 byte corpus, which includes about 800 bytes of tree and descriptors); the neural coder needs a trained predictor (tests use the small formula predictor).
+* Repair cannot rebuild a damaged header, descriptor table or tree (no redundant copy is stored); it salvages files only. The descriptor stream crc is not required by repair because every file has its own crc.
+* Deleted bytes stay in their stream until `compact`; there is no in place append (every change writes a complete new archive buffer, the old one is not modified).
+* The header differs from the source (96 bytes, own magic; cs:251) and the file record fields differ in order and width from the source (cs:252); the binary layouts of the VTR1 family (cs:303) are not reproduced (Qwen flat binary layout is not planned).

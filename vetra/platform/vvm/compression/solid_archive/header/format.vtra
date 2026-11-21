@@ -1,0 +1,62 @@
+$lang: 1;
+# format.vtra (module header): the master header of the solid archive and its limits (docs/platform/vvm/42 section 2).
+#   header 96 bytes, little endian: magic u32 0x5A415356 @0, version u8 1 @4, flags u8 @5 (bit 0 = a neural model is declared, every other bit zero), tree_codec u8 @6 (0 stored, 1 routed block set), stream_count u8 @7 (1..16), num_dirs u32 @8 (1..4096, directory 0 is the root), num_files u32 @12 (0..4096, live and deleted records), tree_comp_len u32 @16, tree_orig_len u32 @20, stream_desc_off u32 @24, stream_data_off u32 @28, tree_crc u32 @32 (crc32c of the uncompressed tree), stream_data_len u32 @36, model_id[32] @40 (zero without bit 0), total_orig u64 @72 (sum of all file sizes), generation u64 @80 (increments on every change), live_files u32 @88, header_crc u32 @92 (crc32c of bytes 0..92).
+#   $struct:CmpSaHead { flags, codec, streams, nd, nf, tree_comp, tree_orig, desc_off, data_off, tree_crc, data_len, total_orig, generation, live }
+#   cmp_sa_head_put(&[uint8] f, &CmpSaHead h, &[uint8] model_id)      writes the 96 bytes and seals them (model id only when flag bit 0 is set)
+#   cmp_sa_head_open(&[uint8] f, &CmpSaHead h) -> int64               ERR_CMP_BAD_FRAME (short, magic, version, flags, any field rule, the file length), ERR_CMP_CHECKSUM_MISMATCH (header crc)
+#   cmp_sa_put64, cmp_sa_get64
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+
+$const: uint64 CMP_SA_MAGIC <- 0x5A415356;
+$const: uint64 CMP_SA_HEAD <- 96;
+$const: uint64 CMP_SA_STREAMS_MAX <- 16;
+$const: uint64 CMP_SA_DIRS_MAX <- 4096;
+$const: uint64 CMP_SA_FILES_MAX <- 4096;
+$const: uint64 CMP_SA_POOL_MAX <- 262144;
+$const: uint64 CMP_SA_NAME_MAX <- 255;
+$const: uint64 CMP_SA_PATH_MAX <- 4095;
+$const: uint64 CMP_SA_FILE_SIZE_MAX <- 1073741824;
+$const: uint64 CMP_SA_REC_DIR <- 16;
+$const: uint64 CMP_SA_REC_FILE <- 40;
+$const: uint64 CMP_SA_TREE_MAX <- 491520;
+
+$struct:CmpSaHead { uint64 flags; uint64 codec; uint64 streams; uint64 nd; uint64 nf; uint64 tree_comp; uint64 tree_orig; uint64 desc_off; uint64 data_off; uint64 tree_crc; uint64 data_len; uint64 total_orig; uint64 generation; uint64 live; }
+
+$fn:"cmp_sa_put64"(&[uint8] b, uint64 off, uint64 v) { cmp_put32(b, off, v & 0xFFFFFFFF); cmp_put32(b, off + 4, v >&s 32); $ret; }
+$fn:"cmp_sa_get64"(&[uint8] b, uint64 off) -> uint64 { $ret cmp_get32(b, off) | (cmp_get32(b, off + 4) <&s 32); }
+$fn:"cmp_sa_head_put"(&[uint8] f, &CmpSaHead h, &[uint8] model_id) {
+    $var: uint64 i <- 0;
+    $while (i < CMP_SA_HEAD) { f[i] <- 0; i += 1; }
+    cmp_put32(f, 0, CMP_SA_MAGIC); cmp_put8(f, 4, 1); cmp_put8(f, 5, h.flags); cmp_put8(f, 6, h.codec); cmp_put8(f, 7, h.streams);
+    cmp_put32(f, 8, h.nd); cmp_put32(f, 12, h.nf); cmp_put32(f, 16, h.tree_comp); cmp_put32(f, 20, h.tree_orig);
+    cmp_put32(f, 24, h.desc_off); cmp_put32(f, 28, h.data_off); cmp_put32(f, 32, h.tree_crc); cmp_put32(f, 36, h.data_len);
+    i <- 0;
+    $while (i < 32) { $if (h.flags == 1) { f[40 + i] <- model_id[i]; } i += 1; }
+    cmp_sa_put64(f, 72, h.total_orig); cmp_sa_put64(f, 80, h.generation); cmp_put32(f, 88, h.live);
+    cmp_put32(f, 92, cmp_crc(f[0:92]));
+    $ret;
+}
+$fn:"cmp_sa_head_open"(&[uint8] f, &CmpSaHead h) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 lo <- 0;
+    $if (f.len < CMP_SA_HEAD) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cmp_get32(f, 0) != CMP_SA_MAGIC || cmp_get8(f, 4) != 1) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cmp_get32(f, 92) != cmp_crc(f[0:92])) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    h.flags <- cmp_get8(f, 5); h.codec <- cmp_get8(f, 6); h.streams <- cmp_get8(f, 7);
+    h.nd <- cmp_get32(f, 8); h.nf <- cmp_get32(f, 12); h.tree_comp <- cmp_get32(f, 16); h.tree_orig <- cmp_get32(f, 20);
+    h.desc_off <- cmp_get32(f, 24); h.data_off <- cmp_get32(f, 28); h.tree_crc <- cmp_get32(f, 32); h.data_len <- cmp_get32(f, 36);
+    h.total_orig <- cmp_sa_get64(f, 72); h.generation <- cmp_sa_get64(f, 80); h.live <- cmp_get32(f, 88);
+    $if (h.flags > 1 || h.codec > 1 || h.streams < 1 || h.streams > CMP_SA_STREAMS_MAX) { $ret ERR_CMP_BAD_FRAME; }
+    $if (h.nd < 1 || h.nd > CMP_SA_DIRS_MAX || h.nf > CMP_SA_FILES_MAX || h.live > h.nf) { $ret ERR_CMP_BAD_FRAME; }
+    lo <- CMP_SA_REC_DIR * h.nd + CMP_SA_REC_FILE * h.nf + (h.nd - 1) + h.nf;
+    $if (h.tree_orig < lo || h.tree_orig > CMP_SA_REC_DIR * h.nd + CMP_SA_REC_FILE * h.nf + CMP_SA_POOL_MAX) { $ret ERR_CMP_BAD_FRAME; }
+    $if (h.tree_comp < 1 || h.tree_comp > h.tree_orig + 4096 + 64 * 1024) { $ret ERR_CMP_BAD_FRAME; }
+    $if (h.codec == 0 && h.tree_comp != h.tree_orig) { $ret ERR_CMP_BAD_FRAME; }
+    $if (h.desc_off != CMP_SA_HEAD + h.tree_comp || h.data_off != h.desc_off + 32 * h.streams + 4) { $ret ERR_CMP_BAD_FRAME; }
+    $if (h.data_len < h.streams || f.len != h.data_off + h.data_len) { $ret ERR_CMP_BAD_FRAME; }
+    $if (h.flags == 0) {
+        i <- 0;
+        $while (i < 32) { $if (f[40 + i] != 0) { $ret ERR_CMP_BAD_FRAME; } i += 1; }
+    }
+    $ret 0;
+}

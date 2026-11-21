@@ -1,0 +1,40 @@
+$lang: 1;
+# seal.vtra (module tree): the canonical tree from builder arrays.
+#   cmp_sa_tree_seal(&[uint8] dirs, &[uint8] files, &[uint8] pool, nd, nf, &[uint8] out, &CmpRes r) -> int64
+#       dirs and files are the record arrays of the builder (names in the builder pool in creation order, the implicit directory marker in bit 31 of the mode); out receives dir records, file records and the name pool in record order. r.n = tree length, r.aux = pool length. ERR_CMP_DST_TOO_SMALL, ERR_CMP_QUOTA_EXCEEDED (pool above 262144 bytes).
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: ../header/format;
+$import: ./records;
+
+$fn:"cmp_sa_tree_seal"(&[uint8] dirs, &[uint8] files, &[uint8] pool, uint64 nd, uint64 nf, &[uint8] out, &CmpRes r) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 pl <- 0; $var: uint64 fo <- CMP_SA_REC_DIR * nd; $var: uint64 po <- fo + CMP_SA_REC_FILE * nf; $var: uint64 run <- 0;
+    $var: CmpSaDir d; $var: CmpSaFile f;
+    $if (nd < 1 || nd > CMP_SA_DIRS_MAX || nf > CMP_SA_FILES_MAX) { $ret ERR_CMP_BAD_PARAMS; }
+    i <- 0;
+    $while (i < nd) { cmp_sa_dir_get(dirs, i, &d); pl += d.name_len; i += 1; }
+    i <- 0;
+    $while (i < nf) { cmp_sa_file_get(files, i, &f); pl += f.name_len; i += 1; }
+    $if (pl > CMP_SA_POOL_MAX) { $ret ERR_CMP_QUOTA_EXCEEDED; }
+    $if (out.len < po + pl) { $ret ERR_CMP_DST_TOO_SMALL; }
+    i <- 0;
+    $while (i < nd) {
+        cmp_sa_dir_get(dirs, i, &d);
+        j <- 0;
+        $while (j < d.name_len) { out[po + run + j] <- pool[d.name_off + j]; j += 1; }
+        d.name_off <- run; d.mode <- d.mode & 4095;
+        cmp_sa_dir_put(out[0:fo], i, &d);
+        run += d.name_len; i += 1;
+    }
+    i <- 0;
+    $while (i < nf) {
+        cmp_sa_file_get(files, i, &f);
+        j <- 0;
+        $while (j < f.name_len) { out[po + run + j] <- pool[f.name_off + j]; j += 1; }
+        f.name_off <- run;
+        cmp_sa_file_put(out[fo:po], i, &f);
+        run += f.name_len; i += 1;
+    }
+    r.n <- po + pl; r.aux <- pl;
+    $ret 0;
+}

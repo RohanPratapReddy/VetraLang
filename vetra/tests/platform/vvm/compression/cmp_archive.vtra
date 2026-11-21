@@ -1,0 +1,697 @@
+$lang: 9;
+# cmp_archive : solid_archive (docs/platform/vvm/42). Known answers: the 96 byte header, the tree and the descriptor of a one file archive derived by hand (crc values from an independent crc32c in a throwaway script), name and path rules by vector, extension and similarity hashes, key order by hand, stream assignment worked by hand; lifecycle round trips (create, extract each file by id and by path, append, delete, update, compact, export, verify, repair); hostile inputs: every truncation and every bit flip of an archive, resealed header, descriptor and tree fields, path traversal, duplicate names, symbolic link tricks, forged link kind, boundary swaps, count bombs, damaged blocks.
+$import: $tk::testkit;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::neural;
+$import: $vvm::compression::block_router;
+$import: $vvm::compression::solid_archive;
+
+$buf[uint8:8192] a_blob;
+$buf[uint8:8192] a_blob2;
+$buf[uint8:172032] a_man;
+$buf[uint8:65536] a_paths;
+$buf[uint8:262144] a_data;
+$buf[uint8:1048576] a_dst;
+$buf[uint8:1048576] a_dst2;
+$buf[uint8:1048576] a_cpy;
+$buf[uint8:491520] a_tree;
+$buf[uint8:4718592] a_work;
+$buf[uint8:65536] a_out;
+$buf[uint8:4096] a_pbuf;
+$buf[uint8:262144] a_keys;
+$buf[uint8:65536] a_ord;
+$buf[uint8:65536] a_files;
+$buf[uint8:4096] a_loads;
+$static: CmpCtx a_cx;
+$static: CmpTf a_t;
+$static: CmpTf a_t2;
+$static: CmpTf a_tn;
+$static: CmpRes a_r;
+$static: CmpRes a_q;
+$static: CmpSaHead a_h;
+$static: CmpSaTree a_v;
+$static: uint64 a_seed;
+$static: uint64 a_pp;
+$static: uint64 a_dp;
+$static: uint64 a_cnt;
+$static: uint64 a_flen;
+$static: uint64 a_flen2;
+
+$fn:"a_nib"(uint64 c) -> uint64 { $if (c >= 97) { $ret c - 87; } $ret c - 48; }
+$fn:"a_unhex"(&[uint8] dst, str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len // 2) { dst[i] <- (a_nib(s[2 * i] as uint64) * 16 + a_nib(s[2 * i + 1] as uint64)) as uint8; i += 1; }
+    $ret s.len // 2;
+}
+$fn:"a_m"(&[uint8] b, uint64 at, uint64 dim, uint64 c1, uint64 c2, uint64 c3, uint64 m, uint64 o) -> uint64 {
+    $var: uint64 a <- 0; $var: uint64 j <- 0;
+    $while (a < dim) { j <- 0; $while (j < dim) { b[at + a * dim + j] <- ((((a * c1 + j * c2 + c3) % m) + 256 - o) & 255) as uint8; j += 1; } a += 1; }
+    $ret at + dim * dim;
+}
+$fn:"a_formula"(&[uint8] b, uint64 dim, uint64 win) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 at <- 16;
+    cmp_put32(b, 0, 0x57465456); b[4] <- 1; b[5] <- dim as uint8; b[6] <- win as uint8; b[7] <- 6; b[8] <- 4; b[9] <- 4; b[10] <- 4; b[11] <- 4; b[12] <- 6; b[13] <- 2; b[14] <- 0; b[15] <- 0;
+    i <- 0;
+    $while (i < 256) { j <- 0; $while (j < dim) { b[at] <- ((((i * 7 + j * 13 + 3) % 21) + 256 - 10) & 255) as uint8; at += 1; j += 1; } i += 1; }
+    i <- 0;
+    $while (i < win) { j <- 0; $while (j < dim) { b[at] <- ((((i * 5 + j * 3 + 1) % 9) + 256 - 4) & 255) as uint8; at += 1; j += 1; } i += 1; }
+    at <- a_m(b, at, dim, 3, 5, 2, 7, 3);
+    at <- a_m(b, at, dim, 5, 3, 1, 7, 3);
+    at <- a_m(b, at, dim, 2, 7, 4, 9, 4);
+    at <- a_m(b, at, dim, 4, 3, 5, 5, 2);
+    $ret at;
+}
+$fn:"a_same"(&[uint8] x, &[uint8] y, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (x[i] != y[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"a_copy"(&[uint8] d, &[uint8] s, uint64 n) { $var: uint64 i <- 0; $while (i < n) { d[i] <- s[i]; i += 1; } $ret; }
+$fn:"a_rand"() -> uint64 { a_seed <- tk_lcg(a_seed); $ret (a_seed >&s 16) & 0xFFFFFFFF; }
+# manifest builders: a_reset, then a_entry_str / a_entry_gen; a_cnt entries
+$fn:"a_reset"() { a_pp <- 0; a_dp <- 0; a_cnt <- 0; $ret; }
+$fn:"a_entry"(&[uint8] path, uint64 kind, uint64 mode, uint64 dlen) {
+    $var: uint64 i <- 0;
+    $while (i < path.len) { a_paths[a_pp + i] <- path[i]; i += 1; }
+    cmp_put32(a_man[0:172032], 40 * a_cnt, a_pp); cmp_put32(a_man[0:172032], 40 * a_cnt + 4, path.len); cmp_sa_put64(a_man[0:172032], 40 * a_cnt + 8, a_dp); cmp_sa_put64(a_man[0:172032], 40 * a_cnt + 16, dlen);
+    cmp_put32(a_man[0:172032], 40 * a_cnt + 24, mode); cmp_put32(a_man[0:172032], 40 * a_cnt + 28, kind); cmp_sa_put64(a_man[0:172032], 40 * a_cnt + 32, 0);
+    a_pp += path.len; a_dp += dlen; a_cnt += 1;
+    $ret;
+}
+$fn:"a_str"(&[uint8] path, uint64 kind, uint64 mode, &[uint8] data) {
+    $var: uint64 i <- 0;
+    $while (i < data.len) { a_data[a_dp + i] <- data[i]; i += 1; }
+    a_entry(path, kind, mode, data.len);
+    $ret;
+}
+# generated content: 0 text, 1 noise, 2 runs, 3 executable like (ELF header and nop sled)
+$fn:"a_gen"(&[uint8] path, uint64 mode, uint64 n, uint64 kind, uint64 seed) {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 at <- a_dp;
+    $while (i < n) {
+        $if (kind == 0) { v <- (i * 7 + seed * 13 + (i // 9) * (seed + 3)) % 23; $if (v < 17) { a_data[at + i] <- (97 + v) as uint8; } $else { $if (v < 21) { a_data[at + i] <- 32; } $else { a_data[at + i] <- 10; } } }
+        $if (kind == 1) { a_data[at + i] <- (a_rand() & 255) as uint8; }
+        $if (kind == 2) { a_data[at + i] <- (65 + (i // 40 + seed) % 4) as uint8; }
+        $if (kind == 3) { a_data[at + i] <- 0x90; }
+        i += 1;
+    }
+    $if (kind == 3) { a_unhex(a_data[at:at + 20], "7f454c4602010100000000000000000003003e00"); }
+    a_entry(path, 0, mode, n);
+    $ret;
+}
+$fn:"a_opt"(uint64 bl, uint64 neural, uint64 zstd, uint64 m) -> uint64 { $ret bl | (neural <&s 32) | (zstd <&s 33) | (m <&s 56); }
+$fn:"a_make_t"(&CmpTf t, uint64 opt) -> int64 {
+    $var: int64 st <- cmp_sa_create(t, &a_cx, a_man[0:172032], a_paths[0:65536], a_data[0:262144], a_cnt, a_dst[0:1048576], a_work[0:4718592], opt, &a_r);
+    a_flen <- a_r.n;
+    $ret st;
+}
+$fn:"a_make"(uint64 opt) -> int64 { $ret a_make_t(&a_t, opt); }
+$fn:"a_open_t"(&CmpTf t, &[uint8] f) -> int64 { $ret cmp_sa_open(t, &a_cx, f, a_tree[0:491520], a_work[0:4718592], &a_h, &a_v); }
+$fn:"a_open"(&[uint8] f) -> int64 { $ret a_open_t(&a_t, f); }
+# the manifest entry e of the opened archive f (a_h, a_v): true when content, mode and kind equal the manifest
+$fn:"a_entry_ok_t"(&CmpTf t, &[uint8] f, uint64 e) -> bool {
+    $var: uint64 po <- cmp_get32(a_man[0:172032], 40 * e); $var: uint64 pl <- cmp_get32(a_man[0:172032], 40 * e + 4); $var: uint64 dof <- cmp_sa_get64(a_man[0:172032], 40 * e + 8); $var: uint64 dl <- cmp_sa_get64(a_man[0:172032], 40 * e + 16);
+    $var: uint64 kind <- cmp_get32(a_man[0:172032], 40 * e + 28); $var: uint64 mode <- cmp_get32(a_man[0:172032], 40 * e + 24);
+    $var: CmpRes q; $var: CmpSaFile fr; $var: CmpSaDir dr;
+    $if (cmp_sa_find(a_tree[0:491520], &a_v, a_paths[po:po + pl], &q) != 0) { $ret false; }
+    $if (kind == 1) {
+        cmp_sa_dir_get(a_tree[0:a_v.files_off], q.n, &dr);
+        $ret q.aux == 2 && dr.mode == mode;
+    }
+    cmp_sa_file_get(a_tree[a_v.files_off:a_v.pool_off], q.n, &fr);
+    $if (fr.mode != mode) { $ret false; }
+    $if (cmp_sa_extract(t, &a_cx, f, &a_h, a_tree[0:491520], &a_v, q.n, a_out[0:65536], a_work[0:200000], &q) != 0) { $ret false; }
+    $if (q.n != dl) { $ret false; }
+    $ret a_same(a_out[0:dl], a_data[dof:dof + dl], dl);
+}
+$fn:"a_entry_ok"(&[uint8] f, uint64 e) -> bool { $ret a_entry_ok_t(&a_t, f, e); }
+$fn:"a_all_ok_t"(&CmpTf t, &[uint8] f) -> bool {
+    $var: uint64 e <- 0;
+    $if (a_open_t(t, f) != 0) { $ret false; }
+    $while (e < a_cnt) { $if (a_entry_ok_t(t, f, e) == false) { $ret false; } e += 1; }
+    $ret true;
+}
+$fn:"a_all_ok"(&[uint8] f) -> bool { $ret a_all_ok_t(&a_t, f); }
+$fn:"a_verify_t"(&CmpTf t, &[uint8] f) -> int64 { $ret cmp_sa_verify(t, &a_cx, f, a_tree[0:491520], a_work[0:4718592], &a_r); }
+$fn:"a_verify"(&[uint8] f) -> int64 { $ret a_verify_t(&a_t, f); }
+# reseal: the tree region (stored raw) gets its crc into the header and the header its crc
+$fn:"a_reseal"(&[uint8] f) {
+    $var: uint64 to <- cmp_get32(f, 20);
+    cmp_put32(f, 32, cmp_crc(f[96:96 + to]));
+    cmp_put32(f, 92, cmp_crc(f[0:92]));
+    $ret;
+}
+$fn:"a_reseal_head"(&[uint8] f) { cmp_put32(f, 92, cmp_crc(f[0:92])); $ret; }
+$fn:"a_reseal_desc"(&[uint8] f) {
+    $var: uint64 d <- cmp_get32(f, 24); $var: uint64 s <- cmp_get8(f, 7);
+    cmp_sa_desc_seal(f, d, s);
+    $ret;
+}
+$fn:"a_pop"(uint64 v) -> uint64 { $var: uint64 c <- 0; $var: uint64 x <- v; $while (x != 0) { c += x & 1; x <- x >&s 1; } $ret c; }
+# the manifest of the nested tree archive (ten files, five directories below the root)
+$fn:"a_base_entries"() {
+    a_reset();
+    a_str("readme.txt", 0, 420, "The solid archive keeps names apart from the bytes.\n");
+    a_entry("docs", 1, 493, 0);
+    a_gen("docs/guide.txt", 420, 1500, 0, 1);
+    a_gen("docs/notes.txt", 420, 1700, 0, 2);
+    a_str("docs/link", 2, 511, "../readme.txt");
+    a_entry("bin", 1, 448, 0);
+    a_gen("bin/tool", 493, 1200, 3, 0);
+    a_seed <- 3; a_gen("bin/blob.dat", 420, 900, 1, 0);
+    a_gen("data/runs.log", 420, 2000, 2, 1);
+    a_gen("data/deep/er/leaf.txt", 420, 700, 0, 4);
+    a_str("empty", 0, 384, "");
+    a_gen("z.txt", 420, 1100, 0, 7);
+    $ret;
+}
+$fn:"a_base_make"() -> int64 { a_base_entries(); $ret a_make(a_opt(256, 0, 1, 3)); }
+# three small files (two similar texts and noise) in a tiny archive
+$fn:"a_small_entries"() {
+    a_reset();
+    a_gen("x/a.txt", 420, 150, 0, 2);
+    a_gen("x/b.txt", 420, 150, 0, 3);
+    a_seed <- 11; a_gen("c.bin", 420, 60, 1, 0);
+    $ret;
+}
+# a decimal path: prefix byte, then four digits of n, then the suffix bytes; the bytes are in a_pbuf, the length is returned
+$fn:"a_num_path"(uint64 prefix, uint64 n, &[uint8] suffix) -> uint64 {
+    $var: uint64 i <- 0;
+    a_pbuf[0] <- prefix as uint8;
+    a_pbuf[1] <- (48 + (n // 1000) % 10) as uint8; a_pbuf[2] <- (48 + (n // 100) % 10) as uint8; a_pbuf[3] <- (48 + (n // 10) % 10) as uint8; a_pbuf[4] <- (48 + n % 10) as uint8;
+    $while (i < suffix.len) { a_pbuf[5 + i] <- suffix[i]; i += 1; }
+    $ret 5 + suffix.len;
+}
+# mutation helpers: the archive in a_dst (length a_flen) is stashed into a_dst2; a mutation starts from the stash
+$fn:"a_stash"() { a_copy(a_dst2[0:1048576], a_dst[0:1048576], a_flen); $ret; }
+$fn:"a_mut_begin"(uint64 len) { a_copy(a_cpy[0:1048576], a_dst2[0:1048576], len); $ret; }
+$fn:"a_mut_set"(uint64 off, uint64 w, uint64 val) {
+    $var: uint64 i <- 0;
+    $while (i < w) { a_cpy[off + i] <- ((val >&s (8 * i)) & 255) as uint8; i += 1; }
+    $ret;
+}
+# kind 0 reseals the header, 1 the tree crc and the header, 2 the descriptor table; returns 1 when verify rejects the result
+$fn:"a_mut_end"(uint64 len, uint64 kind) -> uint64 {
+    $if (kind == 0) { a_reseal_head(a_cpy[0:1048576]); }
+    $if (kind == 1) { a_reseal(a_cpy[0:1048576]); }
+    $if (kind == 2) { a_reseal_desc(a_cpy[0:1048576]); }
+    $if (a_verify(a_cpy[0:len]) != 0) { $ret 1; }
+    $ret 0;
+}
+$fn:"a_mut"(uint64 len, uint64 kind, uint64 off, uint64 w, uint64 val) -> uint64 {
+    a_mut_begin(len); a_mut_set(off, w, val);
+    $ret a_mut_end(len, kind);
+}
+# create with explicit slice lengths, for hostile manifests
+$fn:"a_create_with"(uint64 man_len, uint64 paths_len, uint64 data_len, uint64 count, uint64 opt) -> int64 {
+    $ret cmp_sa_create(&a_t, &a_cx, a_man[0:man_len], a_paths[0:paths_len], a_data[0:data_len], count, a_dst[0:1048576], a_work[0:4718592], opt, &a_r);
+}
+$fn:"a_rejects_path"(&[uint8] p, uint64 kind) -> uint64 {
+    a_reset();
+    $if (kind == 1) { a_entry(p, 1, 493, 0); a_str("keep.txt", 0, 420, "x"); } $else { a_str(p, kind, 420, "x"); }
+    $if (a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS) { $ret 1; }
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: int64 st <- 0; $var: uint64 good <- 0; $var: uint64 bad <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 e <- 0;
+    $var: CmpSaFile fr; $var: CmpSaDesc dd; $var: CmpBrDir bd; $var: CmpBrEntry be; $var: uint64 fl <- 0; $var: uint64 fl2 <- 0; $var: uint64 lost <- 0; $var: uint64 okn <- 0; $var: uint64 pos <- 0; $var: uint64 m <- 0;
+    tk_init();
+    cmp_provider_register(&a_cx, 17);
+    n <- a_formula(a_blob[0:8192], 4, 3);
+    tk_check("predictor_registered", cmp_tf_register(&a_t2, a_blob[0:n]) == 0);
+    n <- a_formula(a_blob2[0:8192], 5, 3);
+    tk_check("second_predictor_registered", cmp_tf_register(&a_tn, a_blob2[0:n]) == 0);
+    # ---- name, path and link rules by vector
+    a_unhex(a_pbuf[0:64], "c3a9"); tk_check("utf_two_byte", cmp_sa_utf_ok(a_pbuf[0:2]));
+    a_unhex(a_pbuf[0:64], "e282ac"); tk_check("utf_three_byte", cmp_sa_utf_ok(a_pbuf[0:3]));
+    a_unhex(a_pbuf[0:64], "f09f9880"); tk_check("utf_four_byte", cmp_sa_utf_ok(a_pbuf[0:4]));
+    a_unhex(a_pbuf[0:64], "c0af"); tk_check("utf_overlong_slash_rejected", cmp_sa_utf_ok(a_pbuf[0:2]) == false);
+    a_unhex(a_pbuf[0:64], "e080af"); tk_check("utf_overlong_three_rejected", cmp_sa_utf_ok(a_pbuf[0:3]) == false);
+    a_unhex(a_pbuf[0:64], "eda080"); tk_check("utf_surrogate_rejected", cmp_sa_utf_ok(a_pbuf[0:3]) == false);
+    a_unhex(a_pbuf[0:64], "f4908080"); tk_check("utf_above_max_rejected", cmp_sa_utf_ok(a_pbuf[0:4]) == false);
+    a_unhex(a_pbuf[0:64], "e282"); tk_check("utf_truncated_rejected", cmp_sa_utf_ok(a_pbuf[0:2]) == false);
+    a_unhex(a_pbuf[0:64], "80"); tk_check("utf_lone_continuation_rejected", cmp_sa_utf_ok(a_pbuf[0:1]) == false);
+    a_unhex(a_pbuf[0:64], "f5808080"); tk_check("utf_first_byte_above_range_rejected", cmp_sa_utf_ok(a_pbuf[0:4]) == false);
+    tk_check("name_plain_ok", cmp_sa_name_ok("readme.txt") && cmp_sa_name_ok(".hidden") && cmp_sa_name_ok("a..b") && cmp_sa_name_ok("..."));
+    tk_check("name_dot_and_dotdot_rejected", cmp_sa_name_ok(".") == false && cmp_sa_name_ok("..") == false);
+    tk_check("name_empty_slash_backslash_rejected", cmp_sa_name_ok("") == false && cmp_sa_name_ok("a/b") == false && cmp_sa_name_ok("a\\b") == false);
+    a_unhex(a_pbuf[0:64], "610a62"); tk_check("name_control_byte_rejected", cmp_sa_name_ok(a_pbuf[0:3]) == false);
+    a_unhex(a_pbuf[0:64], "61006200"); tk_check("name_nul_rejected", cmp_sa_name_ok(a_pbuf[0:2]) == false);
+    a_unhex(a_pbuf[0:64], "617f"); tk_check("name_delete_byte_rejected", cmp_sa_name_ok(a_pbuf[0:2]) == false);
+    i <- 0; $while (i < 300) { a_pbuf[i] <- 120; i += 1; }
+    tk_check("name_length_255_ok_256_rejected", cmp_sa_name_ok(a_pbuf[0:255]) && cmp_sa_name_ok(a_pbuf[0:256]) == false);
+    tk_check("path_nested_ok", cmp_sa_path_ok("a/b/c.txt") && cmp_sa_path_ok("x"));
+    tk_check("path_leading_trailing_double_slash_rejected", cmp_sa_path_ok("/a") == false && cmp_sa_path_ok("a/") == false && cmp_sa_path_ok("a//b") == false && cmp_sa_path_ok("") == false);
+    tk_check("path_dot_components_rejected", cmp_sa_path_ok("a/./b") == false && cmp_sa_path_ok("a/../b") == false && cmp_sa_path_ok("../a") == false && cmp_sa_path_ok("..") == false);
+    tk_check("path_backslash_rejected", cmp_sa_path_ok("a\\b") == false && cmp_sa_path_ok("C:\\x") == false);
+    tk_check("link_inside_ok", cmp_sa_link_ok("a", 0) && cmp_sa_link_ok("a/b/c", 0) && cmp_sa_link_ok("./a", 0) && cmp_sa_link_ok("a/../b", 0));
+    tk_check("link_climb_limited_by_depth", cmp_sa_link_ok("../a", 0) == false && cmp_sa_link_ok("../a", 1) && cmp_sa_link_ok("../../a", 1) == false && cmp_sa_link_ok("../../a", 2) && cmp_sa_link_ok("a/../../b", 0) == false);
+    tk_check("link_absolute_empty_double_slash_rejected", cmp_sa_link_ok("/etc/passwd", 3) == false && cmp_sa_link_ok("", 3) == false && cmp_sa_link_ok("a//b", 3) == false && cmp_sa_link_ok("a/", 3) == false && cmp_sa_link_ok("a\\b", 3) == false);
+    tk_check("node_hash_known_answer", cmp_sa_node_hash(0, "a") == 0x7111659c);
+    # ---- extension and similarity hashes
+    tk_check("ext_hash_known_answer", cmp_sa_ext_hash("a.txt") == 0xa535a9ef && cmp_sa_ext_hash("tar.gz") == 0x55209534);
+    tk_check("ext_hash_ignores_case", cmp_sa_ext_hash("A.TXT") == cmp_sa_ext_hash("b.txt"));
+    tk_check("ext_hash_uses_the_last_dot", cmp_sa_ext_hash("a.tar.gz") == 0x55209534);
+    tk_check("ext_hash_zero_without_extension", cmp_sa_ext_hash("Makefile") == 0 && cmp_sa_ext_hash(".bashrc") == 0 && cmp_sa_ext_hash("x.") == 0 && cmp_sa_ext_hash("") == 0);
+    i <- 0; $while (i < 100) { a_data[i] <- 97; i += 1; }
+    tk_check("simhash_equal_shingles_give_their_crc", cmp_sa_simhash(a_data[0:100], a_loads[0:128]) == 0x6a52eeb0);
+    tk_check("simhash_short_input_is_the_crc", cmp_sa_simhash("abc", a_loads[0:128]) == cmp_crc("abc") && cmp_sa_simhash("", a_loads[0:128]) == 0);
+    a_gen("t", 420, 3000, 0, 5); a_copy(a_cpy[0:3000], a_data[0:3000], 3000);
+    a <- cmp_sa_simhash(a_data[0:3000], a_loads[0:128]);
+    tk_check("simhash_is_deterministic", a == cmp_sa_simhash(a_cpy[0:3000], a_loads[0:128]));
+    a_cpy[2999] <- 33;
+    b <- cmp_sa_simhash(a_cpy[0:3000], a_loads[0:128]);
+    a_seed <- 7; i <- 0; $while (i < 3000) { a_cpy[i] <- (a_rand() & 255) as uint8; i += 1; }
+    k <- cmp_sa_simhash(a_cpy[0:3000], a_loads[0:128]);
+    tk_check("simhash_one_edit_moves_few_bits_noise_moves_many", a_pop(a ^ b) <= 4 && a_pop(a ^ k) >= 6);
+    # ---- key order by hand
+    cmp_sa_key_put(a_keys[0:262144], 0, 1, 5, 0, 9, 0); cmp_sa_key_put(a_keys[0:262144], 1, 0, 7, 0, 1, 1); cmp_sa_key_put(a_keys[0:262144], 2, 1, 5, 0, 3, 2);
+    cmp_sa_key_put(a_keys[0:262144], 3, 1, 2, 1, 0, 3); cmp_sa_key_put(a_keys[0:262144], 4, 1, 5, 0, 3, 4);
+    cmp_sa_order_sort(a_keys[0:262144], a_ord[0:65536], 5);
+    tk_check("order_by_modality_ext_depth_similarity_id", cmp_get32(a_ord[0:65536], 0) == 1 && cmp_get32(a_ord[0:65536], 4) == 3 && cmp_get32(a_ord[0:65536], 8) == 2 && cmp_get32(a_ord[0:65536], 12) == 4 && cmp_get32(a_ord[0:65536], 16) == 0);
+    a_seed <- 21; i <- 0;
+    $while (i < 300) { cmp_sa_key_put(a_keys[0:262144], i, a_rand() % 3, a_rand() % 4, a_rand() % 3, a_rand() % 50, i); i += 1; }
+    cmp_sa_order_sort(a_keys[0:262144], a_ord[0:65536], 300);
+    good <- 0; i <- 1;
+    $while (i < 300) { $if (cmp_sa_key_less(a_keys[0:262144], cmp_get32(a_ord[0:65536], 4 * (i - 1)), cmp_get32(a_ord[0:65536], 4 * i))) { good += 1; } i += 1; }
+    i <- 0; $while (i < 300) { a_pbuf[i] <- 0; i += 1; }
+    i <- 0; $while (i < 300) { a_pbuf[cmp_get32(a_ord[0:65536], 4 * i)] <- 1; i += 1; }
+    bad <- 0; i <- 0; $while (i < 300) { bad += a_pbuf[i] as uint64; i += 1; }
+    tk_check("order_of_300_random_keys_is_strictly_ascending_and_a_permutation", good == 299 && bad == 300);
+    cmp_sa_order_sort(a_keys[0:262144], a_ord[0:65536], 1);
+    tk_check("order_of_one_key", cmp_get32(a_ord[0:65536], 0) == 0);
+    # ---- stream assignment worked by hand: four files of 100 bytes in one run, two streams (cap 216: two per piece)
+    i <- 0;
+    $while (i < 4) {
+        fr.id <- i; fr.parent <- 0; fr.stream <- 0; fr.modality <- 1; fr.filter <- 0; fr.flags <- 0; fr.mode <- 420; fr.name_len <- 1; fr.size <- 100; fr.soff <- 0; fr.crc <- 0; fr.name_off <- i;
+        cmp_sa_file_put(a_files[0:65536], i, &fr);
+        cmp_sa_key_put(a_keys[0:262144], i, 1, 5, 0, i, i);
+        i += 1;
+    }
+    cmp_sa_order_sort(a_keys[0:262144], a_ord[0:65536], 4);
+    st <- cmp_sa_assign(a_files[0:65536], a_keys[0:262144], a_ord[0:65536], 4, 2, 0, a_loads[0:256], &a_q);
+    cmp_sa_file_get(a_files[0:65536], 0, &fr); a <- fr.stream * 1000 + fr.soff; cmp_sa_file_get(a_files[0:65536], 1, &fr); b <- fr.stream * 1000 + fr.soff;
+    cmp_sa_file_get(a_files[0:65536], 2, &fr); k <- fr.stream * 1000 + fr.soff; cmp_sa_file_get(a_files[0:65536], 3, &fr);
+    tk_check("assign_four_equal_files_two_per_stream", st == 0 && a == 8 && b == 116 && k == 1008 && fr.stream * 1000 + fr.soff == 1116 && cmp_sa_get64(a_loads[0:4096], 0) == 216 && cmp_sa_get64(a_loads[0:4096], 8) == 216 && a_q.n == 2 && a_q.aux == 216);
+    # three runs of different extensions: sizes 50, 20, 20 (cap 57): A alone, B to the empty stream, C to the lighter stream
+    cmp_sa_file_get(a_files[0:65536], 0, &fr); fr.size <- 50; cmp_sa_file_put(a_files[0:65536], 0, &fr);
+    cmp_sa_file_get(a_files[0:65536], 1, &fr); fr.size <- 20; cmp_sa_file_put(a_files[0:65536], 1, &fr);
+    cmp_sa_file_get(a_files[0:65536], 2, &fr); fr.size <- 20; cmp_sa_file_put(a_files[0:65536], 2, &fr);
+    cmp_sa_key_put(a_keys[0:262144], 0, 1, 1, 0, 0, 0); cmp_sa_key_put(a_keys[0:262144], 1, 1, 2, 0, 0, 1); cmp_sa_key_put(a_keys[0:262144], 2, 1, 3, 0, 0, 2);
+    cmp_sa_order_sort(a_keys[0:262144], a_ord[0:65536], 3);
+    st <- cmp_sa_assign(a_files[0:65536], a_keys[0:262144], a_ord[0:65536], 3, 2, 0, a_loads[0:256], &a_q);
+    cmp_sa_file_get(a_files[0:65536], 0, &fr); a <- fr.stream * 1000 + fr.soff; cmp_sa_file_get(a_files[0:65536], 1, &fr); b <- fr.stream * 1000 + fr.soff;
+    cmp_sa_file_get(a_files[0:65536], 2, &fr); k <- fr.stream * 1000 + fr.soff;
+    tk_check("assign_runs_go_to_the_least_loaded_stream", st == 0 && a == 8 && b == 1008 && k == 1036 && cmp_sa_get64(a_loads[0:4096], 0) == 58 && cmp_sa_get64(a_loads[0:4096], 8) == 56 && a_q.n == 2 && a_q.aux == 58);
+    st <- cmp_sa_assign(a_files[0:65536], a_keys[0:262144], a_ord[0:65536], 3, 1, 0, a_loads[0:256], &a_q);
+    cmp_sa_file_get(a_files[0:65536], 2, &fr);
+    tk_check("assign_one_stream_is_sequential", st == 0 && a_q.n == 1 && fr.stream == 0 && fr.soff == 58 + 28 + 8 && cmp_sa_get64(a_loads[0:4096], 0) == 114);
+    st <- cmp_sa_assign(a_files[0:65536], a_keys[0:262144], a_ord[0:65536], 3, 2, 3, a_loads[0:256], &a_q);
+    cmp_sa_file_get(a_files[0:65536], 1, &fr);
+    tk_check("assign_stream_ids_start_at_the_base", st == 0 && fr.stream == 4);
+    tk_check("assign_rejects_bad_stream_counts", cmp_sa_assign(a_files[0:65536], a_keys[0:262144], a_ord[0:65536], 3, 17, 0, a_loads[0:256], &a_q) == ERR_CMP_BAD_PARAMS && cmp_sa_assign(a_files[0:65536], a_keys[0:262144], a_ord[0:65536], 3, 0, 0, a_loads[0:256], &a_q) == ERR_CMP_BAD_PARAMS && cmp_sa_assign(a_files[0:65536], a_keys[0:262144], a_ord[0:65536], 3, 4, 14, a_loads[0:256], &a_q) == ERR_CMP_BAD_PARAMS);
+    # property over 60 random files: loads add up, imbalance below the largest piece, deterministic, soff replay
+    a_seed <- 99; i <- 0; n <- 0;
+    $while (i < 60) {
+        fr.id <- i; fr.parent <- 0; fr.stream <- 0; fr.modality <- a_rand() % 3; fr.filter <- 0; fr.flags <- 0; fr.mode <- 420; fr.name_len <- 1; fr.size <- 1 + a_rand() % 500; fr.soff <- 0; fr.crc <- 0; fr.name_off <- 0;
+        cmp_sa_file_put(a_files[0:65536], i, &fr); n += 8 + fr.size;
+        cmp_sa_key_put(a_keys[0:262144], i, fr.modality, a_rand() % 4, 0, a_rand() % 1000, i);
+        i += 1;
+    }
+    cmp_sa_order_sort(a_keys[0:262144], a_ord[0:65536], 60);
+    st <- cmp_sa_assign(a_files[0:65536], a_keys[0:262144], a_ord[0:65536], 60, 5, 0, a_loads[0:256], &a_q);
+    a <- 0; b <- 0; k <- 1000000; i <- 0;
+    $while (i < a_q.n) { e <- cmp_sa_get64(a_loads[0:4096], 8 * i); a += e; $if (e > b) { b <- e; } $if (e < k) { k <- e; } i += 1; }
+    tk_check("assign_random_files_loads_sum_and_balance", st == 0 && a == n && a_q.n == 5 && b - k <= a_q.aux);
+    # replay: per stream, files in sorted order take consecutive positions
+    i <- 0; good <- 0;
+    $while (i < 16) { cmp_sa_put64(a_pbuf[0:4096], 8 * i, 0); i += 1; }
+    i <- 0;
+    $while (i < 60) {
+        e <- cmp_sa_key_word(a_keys[0:262144], cmp_get32(a_ord[0:65536], 4 * i), 4);
+        cmp_sa_file_get(a_files[0:65536], e, &fr);
+        $if (fr.soff == cmp_sa_get64(a_pbuf[0:4096], 8 * fr.stream) + 8) { good += 1; }
+        cmp_sa_put64(a_pbuf[0:4096], 8 * fr.stream, cmp_sa_get64(a_pbuf[0:4096], 8 * fr.stream) + 8 + fr.size);
+        i += 1;
+    }
+    tk_check("assign_random_files_positions_replay", good == 60);
+    a_copy(a_cpy[0:2400], a_files[0:2400], 2400);
+    st <- cmp_sa_assign(a_files[0:65536], a_keys[0:262144], a_ord[0:65536], 60, 5, 0, a_loads[0:256], &a_q);
+    tk_check("assign_is_deterministic", st == 0 && a_same(a_cpy[0:1048576], a_files[0:65536], 2400));
+    # ---- the one file archive by hand: header, tree, descriptor, stream bytes
+    a_reset(); a_str("a.txt", 0, 420, "hello world\n");
+    st <- a_make(a_opt(256, 0, 0, 0));
+    tk_check("one_file_archive_length_is_313", st == 0 && a_flen == 313 && a_r.aux == 1);
+    tk_check("one_file_header_bytes", tk_hexeq(a_dst[0:96], "5653415a0100000101000000010000003d0000003d0000009d000000c1000000c67b2b9e7800000000000000000000000000000000000000000000000000000000000000000000000c000000000000000100000000000000010000008cf2bca9"));
+    tk_check("one_file_tree_bytes_stored_raw", tk_hexeq(a_dst[96:157], "ffffffff0000000000000000ed010000000000000000000000010000a40105000c0000000000000008000000000000009272fff000000000612e747874"));
+    tk_check("one_file_descriptor_bytes", tk_hexeq(a_dst[157:193], "000000000000000078000000000000001400000000000000cd878c2a01000000eac6365d"));
+    tk_check("one_file_stream_bytes_are_boundary_and_data", tk_hexeq(a_dst[293:313], "46424e540000000068656c6c6f20776f726c640a"));
+    st <- a_open(a_dst[0:a_flen]);
+    tk_check("one_file_opens", st == 0 && a_h.nd == 1 && a_h.nf == 1 && a_h.live == 1 && a_h.streams == 1 && a_h.codec == 0 && a_h.flags == 0 && a_h.generation == 1 && a_h.total_orig == 12);
+    cmp_sa_file_get(a_tree[a_v.files_off:a_v.pool_off], 0, &fr);
+    tk_check("one_file_record_is_by_hand", fr.soff == 8 && fr.size == 12 && fr.crc == 0xf0ff7292 && fr.modality == 1 && fr.mode == 420 && fr.name_len == 5 && fr.stream == 0 && fr.flags == 0);
+    tk_check("one_file_extract_by_id_and_path", a_entry_ok(a_dst[0:a_flen], 0) && cmp_sa_find(a_tree[0:491520], &a_v, "a.txt", &a_q) == 0 && a_q.n == 0 && a_q.aux == 0);
+    tk_check("one_file_find_misses", cmp_sa_find(a_tree[0:491520], &a_v, "b.txt", &a_q) == ERR_CMP_NOT_FOUND && cmp_sa_find(a_tree[0:491520], &a_v, "a.txt/x", &a_q) == ERR_CMP_NOT_FOUND && cmp_sa_find(a_tree[0:491520], &a_v, "../a.txt", &a_q) == ERR_CMP_BAD_PARAMS);
+    st <- cmp_sa_verify(&a_t, &a_cx, a_dst[0:a_flen], a_tree[0:491520], a_work[0:4718592], &a_r);
+    tk_check("one_file_verifies", st == 0 && a_r.n == 1 && a_r.aux == 0);
+    # ---- a nested tree with every kind of content (block length 256, stock coder, 3 streams)
+    st <- a_base_make();
+    tk_check("tree_archive_created", st == 0 && a_r.aux == 10 && a_flen < 1048576);
+    tk_check("tree_archive_every_entry_extracts_equal", a_all_ok(a_dst[0:a_flen]));
+    tk_check("tree_archive_counts", a_h.nd == 6 && a_h.nf == 10 && a_h.live == 10 && a_h.streams >= 2 && a_h.streams <= 3 && a_h.codec == 1);
+    tk_check("tree_archive_smaller_than_the_input", a_flen < a_dp);
+    st <- cmp_sa_verify(&a_t, &a_cx, a_dst[0:a_flen], a_tree[0:491520], a_work[0:4718592], &a_r);
+    tk_check("tree_archive_verifies", st == 0 && a_r.n == 10 && a_r.aux == 0);
+    a_copy(a_cpy[0:a_flen], a_dst[0:a_flen], a_flen); fl <- a_flen;
+    st <- a_make(a_opt(256, 0, 1, 3));
+    tk_check("create_is_deterministic", st == 0 && a_flen == fl && a_same(a_cpy[0:1048576], a_dst[0:1048576], fl));
+    a_open(a_dst[0:a_flen]);
+    st <- cmp_sa_path_of(a_tree[0:491520], &a_v, 0, 2, a_pbuf[0:4096], &a_q);
+    tk_check("path_of_a_file_rebuilds_the_path", st == 0 && a_q.n == 14 && a_same(a_pbuf[0:4096], "docs/notes.txt", 14));
+    # ---- locality through the whole archive: interleaved text and noise files, two streams
+    a_reset();
+    a_gen("a1.txt", 420, 1000, 0, 1); a_gen("b1.bin", 420, 1000, 1, 0); a_gen("a2.txt", 420, 1000, 0, 2); a_gen("b2.bin", 420, 1000, 1, 0);
+    a_gen("a3.txt", 420, 1000, 0, 3); a_gen("b3.bin", 420, 1000, 1, 0); a_gen("a4.txt", 420, 1000, 0, 4); a_gen("b4.bin", 420, 1000, 1, 0);
+    st <- a_make(a_opt(512, 0, 1, 2));
+    tk_check("locality_archive_round_trip", st == 0 && a_all_ok(a_dst[0:a_flen]) && a_h.streams == 2);
+    good <- 0; bad <- 0; i <- 0;
+    $while (i < 8) {
+        cmp_sa_file_get(a_tree[a_v.files_off:a_v.pool_off], i, &fr);
+        $if (fr.modality == 1 && fr.stream == 1) { good += 1; }
+        $if (fr.modality == 0 && fr.stream == 0) { bad += 1; }
+        i += 1;
+    }
+    tk_check("locality_text_files_share_one_stream_and_noise_the_other", good == 4 && bad == 4);
+    # ---- append: three new entries, the old streams are copied unchanged
+    st <- a_base_make();
+    fl <- a_flen; a_copy(a_cpy[0:1048576], a_dst[0:1048576], fl);
+    a_open(a_cpy[0:fl]); a <- a_h.streams; b <- a_h.data_len; k <- a_h.data_off;
+    a_entry("extra", 1, 488, 0); a_gen("extra/new.txt", 420, 800, 0, 9); a_gen("docs/guide2.txt", 420, 900, 0, 1);
+    st <- cmp_sa_append(&a_t, &a_cx, a_cpy[0:fl], a_man[480:172032], a_paths[0:65536], a_data[0:262144], 3, a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 2), &a_r);
+    tk_check("append_creates_a_new_archive", st == 0 && a_r.aux == 2 && a_r.n > fl);
+    fl <- a_r.n;
+    tk_check("append_every_old_and_new_entry_extracts_equal", a_all_ok(a_dst2[0:fl]) && a_h.nf == 12 && a_h.live == 12 && a_h.generation == 2 && a_h.nd == 7);
+    tk_check("append_adds_streams_and_keeps_the_old_ones", a_h.streams > a && a_h.streams <= a + 2 && a_same(a_dst2[a_h.data_off:a_h.data_off + b], a_cpy[k:k + b], b));
+    tk_check("append_verifies", a_verify(a_dst2[0:fl]) == 0 && a_r.n == 12);
+    a_copy(a_cpy[0:fl], a_dst2[0:fl], fl);
+    a_reset(); a_str("readme.txt", 0, 420, "again");
+    tk_check("append_duplicate_name_rejected", cmp_sa_append(&a_t, &a_cx, a_cpy[0:fl], a_man[0:172032], a_paths[0:65536], a_data[0:262144], 1, a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 2), &a_r) == ERR_CMP_BAD_PARAMS);
+    a_reset(); a_entry("docs", 1, 493, 0);
+    tk_check("append_existing_directory_entry_rejected", cmp_sa_append(&a_t, &a_cx, a_cpy[0:fl], a_man[0:172032], a_paths[0:65536], a_data[0:262144], 1, a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 2), &a_r) == ERR_CMP_BAD_PARAMS);
+    a_reset(); a_str("docs/readme.txt", 0, 420, "in an old directory"); a_str("docs/link2", 2, 511, "../readme.txt");
+    st <- cmp_sa_append(&a_t, &a_cx, a_cpy[0:fl], a_man[0:172032], a_paths[0:65536], a_data[0:262144], 2, a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 2), &a_r);
+    tk_check("append_into_an_existing_directory", st == 0 && a_r.aux == 2 && a_open(a_dst2[0:a_r.n]) == 0 && a_h.nd == 7 && a_h.nf == 14 && cmp_sa_find(a_tree[0:491520], &a_v, "docs/link2", &a_q) == 0 && a_q.aux == 1);
+    # ---- delete
+    st <- a_base_make(); fl <- a_flen; a_copy(a_cpy[0:1048576], a_dst[0:1048576], fl);
+    a_open(a_cpy[0:fl]); a <- a_h.data_len; b <- a_h.total_orig;
+    st <- cmp_sa_delete(&a_t, &a_cx, a_cpy[0:fl], 1, a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r);
+    tk_check("delete_writes_a_new_archive", st == 0 && a_r.aux == 0);
+    fl2 <- a_r.n;
+    tk_check("delete_keeps_the_stream_bytes_and_marks_the_record", a_open(a_dst2[0:fl2]) == 0 && a_h.live == 9 && a_h.nf == 10 && a_h.generation == 2 && a_h.data_len == a && a_h.total_orig == b && a_h.streams == 3);
+    tk_check("delete_removes_the_name", cmp_sa_find(a_tree[0:491520], &a_v, "docs/guide.txt", &a_q) == ERR_CMP_NOT_FOUND && cmp_sa_extract(&a_t, &a_cx, a_dst2[0:fl2], &a_h, a_tree[0:491520], &a_v, 1, a_out[0:65536], a_work[0:200000], &a_q) == ERR_CMP_NOT_FOUND);
+    good <- 0; e <- 0;
+    $while (e < a_cnt) { $if (e != 2 && a_entry_ok(a_dst2[0:fl2], e)) { good += 1; } e += 1; }
+    tk_check("delete_leaves_every_other_entry", good == a_cnt - 1);
+    tk_check("delete_archive_verifies_including_the_dead_record", a_verify(a_dst2[0:fl2]) == 0 && a_r.n == 10 && a_r.aux == 0);
+    tk_check("delete_twice_is_not_found", cmp_sa_delete(&a_t, &a_cx, a_dst2[0:fl2], 1, a_cpy[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r) == ERR_CMP_NOT_FOUND);
+    tk_check("delete_past_the_count_is_out_of_range", cmp_sa_delete(&a_t, &a_cx, a_dst2[0:fl2], 99, a_cpy[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r) == ERR_CMP_OUT_OF_RANGE);
+    # ---- compact after the delete: smaller, the dead bytes are gone, generation restarts
+    st <- cmp_sa_compact(&a_t, &a_cx, a_dst2[0:fl2], a_dst[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r);
+    tk_check("compact_is_smaller_than_the_delete_result", st == 0 && a_r.n < fl2 && a_r.aux == 0);
+    a_flen <- a_r.n;
+    tk_check("compact_drops_the_dead_record", a_open(a_dst[0:a_flen]) == 0 && a_h.nf == 9 && a_h.live == 9 && a_h.generation == 1 && cmp_sa_find(a_tree[0:491520], &a_v, "docs/guide.txt", &a_q) == ERR_CMP_NOT_FOUND);
+    good <- 0; e <- 0;
+    $while (e < a_cnt) { $if (e != 2 && a_entry_ok(a_dst[0:a_flen], e)) { good += 1; } e += 1; }
+    tk_check("compact_keeps_every_live_entry_equal", good == a_cnt - 1 && a_verify(a_dst[0:a_flen]) == 0 && a_r.n == 9);
+    # compaction of an archive without dead records is the identity (export and create agree byte for byte)
+    st <- a_base_make(); fl <- a_flen; a_copy(a_cpy[0:1048576], a_dst[0:1048576], fl);
+    st <- cmp_sa_compact(&a_t, &a_cx, a_cpy[0:fl], a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r);
+    tk_check("compact_of_a_clean_archive_is_the_identity", st == 0 && a_r.n == fl && a_same(a_dst2[0:fl], a_cpy[0:fl], fl));
+    # ---- update: delete plus append of the same path with new content, a new id
+    a_base_entries();
+    k <- a_dp; i <- 0; $while (i < 700) { a_data[k + i] <- (97 + (i * i) % 23) as uint8; i += 1; }
+    st <- cmp_sa_update(&a_t, &a_cx, a_cpy[0:fl], 0, a_data[k:k + 700], a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r);
+    fl2 <- a_r.n;
+    tk_check("update_adds_a_record_and_hides_the_old", st == 0 && a_r.aux == 1 && a_open(a_dst2[0:fl2]) == 0 && a_h.nf == 11 && a_h.live == 10 && a_h.generation == 2 && cmp_sa_find(a_tree[0:491520], &a_v, "readme.txt", &a_q) == 0 && a_q.n == 10);
+    tk_check("update_new_content_and_old_id_gone", cmp_sa_extract(&a_t, &a_cx, a_dst2[0:fl2], &a_h, a_tree[0:491520], &a_v, 10, a_out[0:65536], a_work[0:200000], &a_q) == 0 && a_q.n == 700 && a_same(a_out[0:700], a_data[k:k + 700], 700) && cmp_sa_extract(&a_t, &a_cx, a_dst2[0:fl2], &a_h, a_tree[0:491520], &a_v, 0, a_out[0:65536], a_work[0:200000], &a_q) == ERR_CMP_NOT_FOUND);
+    cmp_sa_file_get(a_tree[a_v.files_off:a_v.pool_off], 10, &fr);
+    tk_check("update_keeps_mode_and_kind", fr.mode == 420 && fr.flags == 0);
+    good <- 0; e <- 1;
+    $while (e < a_cnt) { $if (a_entry_ok(a_dst2[0:fl2], e)) { good += 1; } e += 1; }
+    tk_check("update_leaves_every_other_entry", good == a_cnt - 1);
+    st <- cmp_sa_update(&a_t, &a_cx, a_cpy[0:fl], 3, "notes.txt", a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r);
+    tk_check("update_of_a_link_stays_a_link", st == 0 && a_open(a_dst2[0:a_r.n]) == 0 && cmp_sa_find(a_tree[0:491520], &a_v, "docs/link", &a_q) == 0 && a_q.aux == 1 && cmp_sa_extract(&a_t, &a_cx, a_dst2[0:a_r.n], &a_h, a_tree[0:491520], &a_v, a_q.n, a_out[0:65536], a_work[0:200000], &a_q) == 0 && a_q.n == 9 && a_same(a_out[0:9], "notes.txt", 9));
+    tk_check("update_of_a_link_to_an_absolute_target_rejected", cmp_sa_update(&a_t, &a_cx, a_cpy[0:fl], 3, "/etc/passwd", a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r) == ERR_CMP_BAD_PARAMS);
+    # ---- damage: one flipped byte inside one block of one stream
+    st <- a_base_make(); fl <- a_flen; a_copy(a_cpy[0:1048576], a_dst[0:1048576], fl);
+    a_open(a_cpy[0:fl]);
+    cmp_sa_file_get(a_tree[a_v.files_off:a_v.pool_off], 2, &fr);
+    cmp_sa_desc_get(a_cpy[0:fl], a_h.desc_off, fr.stream, &dd);
+    cmp_br_dir_open(a_cpy[a_h.data_off + dd.off:a_h.data_off + dd.off + dd.stored], &bd);
+    cmp_br_entry_get(a_cpy[a_h.data_off + dd.off:a_h.data_off + dd.off + dd.stored], (fr.soff + 40) // bd.block_len, &be);
+    pos <- a_h.data_off + dd.off + bd.data_off + be.offset;
+    a_cpy[pos] <- (a_cpy[pos] as uint64 ^ 1) as uint8;
+    tk_check("damage_leaves_the_structure_intact", a_open(a_cpy[0:fl]) == 0);
+    st <- a_verify(a_cpy[0:fl]);
+    tk_check("damage_is_found_by_verify", st == ERR_CMP_CHECKSUM_MISMATCH && a_r.aux >= 1 && a_r.n + a_r.aux == 10);
+    lost <- 0; okn <- 0; e <- 0; a_open(a_cpy[0:fl]);
+    $while (e < 10) {
+        $if (cmp_sa_extract(&a_t, &a_cx, a_cpy[0:fl], &a_h, a_tree[0:491520], &a_v, e, a_out[0:65536], a_work[0:200000], &a_q) == 0) { okn += 1; } $else { lost += 1; }
+        e += 1;
+    }
+    tk_check("damage_hits_some_files_and_spares_others_by_single_extraction", lost >= 1 && okn >= 1 && lost + okn == 10 && lost == a_r.aux);
+    tk_check("compact_of_a_damaged_archive_fails", cmp_sa_compact(&a_t, &a_cx, a_cpy[0:fl], a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_q) == ERR_CMP_CHECKSUM_MISMATCH);
+    st <- cmp_sa_repair(&a_t, &a_cx, a_cpy[0:fl], a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r);
+    fl2 <- a_r.n;
+    tk_check("repair_salvages_and_counts_the_lost_files", st == 0 && a_r.aux == lost);
+    good <- 0; e <- 0; a_open(a_dst2[0:fl2]);
+    $while (e < a_cnt) { $if (a_entry_ok(a_dst2[0:fl2], e)) { good += 1; } e += 1; }
+    tk_check("repair_keeps_every_surviving_entry_equal", good == a_cnt - lost && a_verify(a_dst2[0:fl2]) == 0 && a_r.aux == 0);
+    tk_check("repair_drops_the_damaged_file", cmp_sa_find(a_tree[0:491520], &a_v, "docs/notes.txt", &a_q) == ERR_CMP_NOT_FOUND);
+    # a flipped header byte and a flipped tree byte cannot be repaired
+    a_copy(a_cpy[0:1048576], a_dst[0:1048576], fl);
+    a_cpy[10] <- (a_cpy[10] as uint64 ^ 4) as uint8;
+    tk_check("repair_needs_an_intact_header", cmp_sa_repair(&a_t, &a_cx, a_cpy[0:fl], a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r) == ERR_CMP_CHECKSUM_MISMATCH);
+    a_copy(a_cpy[0:1048576], a_dst[0:1048576], fl);
+    a_cpy[100] <- (a_cpy[100] as uint64 ^ 4) as uint8;
+    tk_check("repair_needs_an_intact_tree", cmp_sa_repair(&a_t, &a_cx, a_cpy[0:fl], a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r) != 0);
+    # a wrong stream crc in the descriptor: verify and compact fail, repair keeps every file (each file has its own crc)
+    a_copy(a_cpy[0:1048576], a_dst[0:1048576], fl);
+    a_open(a_cpy[0:fl]);
+    cmp_put32(a_cpy[0:1048576], a_h.desc_off + 24, cmp_get32(a_cpy[0:1048576], a_h.desc_off + 24) ^ 1);
+    cmp_sa_desc_seal(a_cpy[0:1048576], a_h.desc_off, a_h.streams);
+    tk_check("wrong_stream_crc_fails_verify", a_verify(a_cpy[0:fl]) == ERR_CMP_CHECKSUM_MISMATCH);
+    st <- cmp_sa_repair(&a_t, &a_cx, a_cpy[0:fl], a_dst2[0:1048576], a_work[0:4718592], a_opt(256, 0, 1, 3), &a_r);
+    tk_check("wrong_stream_crc_repair_keeps_all_files", st == 0 && a_r.aux == 0 && a_all_ok(a_dst2[0:a_r.n]));
+    # ---- stream quota: sixteen kinds fill sixteen streams, the next append is refused until compaction
+    a_reset(); i <- 0;
+    $while (i < 16) {
+        a_pbuf[0] <- 102; a_pbuf[1] <- (97 + i) as uint8; a_pbuf[2] <- 46; a_pbuf[3] <- (97 + i) as uint8; a_pbuf[4] <- (97 + i) as uint8;
+        a_gen(a_pbuf[0:5], 420, 120, 0, i + 1);
+        i += 1;
+    }
+    st <- a_make(a_opt(128, 0, 0, 16));
+    fl <- a_flen; a_copy(a_cpy[0:1048576], a_dst[0:1048576], fl);
+    tk_check("sixteen_kinds_use_sixteen_streams", st == 0 && a_all_ok(a_dst[0:fl]) && a_h.streams == 16);
+    a_str("one.more", 0, 420, "x");
+    st <- cmp_sa_append(&a_t, &a_cx, a_cpy[0:fl], a_man[640:172032], a_paths[0:65536], a_data[0:262144], 1, a_dst2[0:1048576], a_work[0:4718592], a_opt(128, 0, 0, 2), &a_r);
+    tk_check("append_with_sixteen_streams_is_refused", st == ERR_CMP_QUOTA_EXCEEDED);
+    st <- cmp_sa_compact(&a_t, &a_cx, a_cpy[0:fl], a_dst2[0:1048576], a_work[0:4718592], a_opt(128, 0, 0, 2), &a_r);
+    fl2 <- a_r.n; a_copy(a_cpy[0:1048576], a_dst2[0:1048576], fl2);
+    tk_check("compaction_reduces_the_streams", st == 0 && a_open(a_cpy[0:fl2]) == 0 && a_h.streams <= 2);
+    st <- cmp_sa_append(&a_t, &a_cx, a_cpy[0:fl2], a_man[640:172032], a_paths[0:65536], a_data[0:262144], 1, a_dst[0:1048576], a_work[0:4718592], a_opt(128, 0, 0, 2), &a_r);
+    tk_check("append_after_compaction_works", st == 0 && a_all_ok(a_dst[0:a_r.n]));
+    # ---- a predictor: the header names the model; every other predictor or none is refused before any decode
+    a_small_entries();
+    st <- a_make_t(&a_t2, a_opt(128, 1, 1, 2));
+    fl <- a_flen; a_copy(a_cpy[0:1048576], a_dst[0:1048576], fl);
+    tk_check("neural_archive_created_and_declares_the_model", st == 0 && cmp_get8(a_cpy[0:1048576], 5) == 1);
+    a = 0; i <- 0; $while (i < 32) { $if (a_cpy[40 + i] == a_t2.digest[i]) { a += 1; } i += 1; }
+    tk_check("neural_header_model_id_is_the_predictor_digest", a == 32 && cmp_get8(a_cpy[0:1048576], 5) == 1);
+    tk_check("neural_archive_round_trips_with_its_predictor", a_all_ok_t(&a_t2, a_cpy[0:fl]) && a_verify_t(&a_t2, a_cpy[0:fl]) == 0 && a_r.n == 3);
+    tk_check("neural_archive_refused_without_a_predictor", a_open_t(&a_t, a_cpy[0:fl]) == ERR_CMP_MODEL_MISMATCH && a_verify_t(&a_t, a_cpy[0:fl]) == ERR_CMP_MODEL_MISMATCH);
+    tk_check("neural_archive_refused_by_another_predictor", a_open_t(&a_tn, a_cpy[0:fl]) == ERR_CMP_MODEL_MISMATCH);
+    a_entry("added.txt", 0, 420, 0);
+    st <- cmp_sa_append(&a_t2, &a_cx, a_cpy[0:fl], a_man[120:172032], a_paths[0:65536], a_data[0:262144], 1, a_dst2[0:1048576], a_work[0:4718592], a_opt(128, 0, 1, 2), &a_r);
+    tk_check("append_to_a_neural_archive_keeps_the_model_flag", st == 0 && a_open_t(&a_t2, a_dst2[0:a_r.n]) == 0 && a_h.flags == 1 && a_open_t(&a_t, a_dst2[0:a_r.n]) == ERR_CMP_MODEL_MISMATCH);
+    tk_check("neural_option_without_a_predictor_is_refused", a_make_t(&a_t, a_opt(128, 1, 1, 2)) == ERR_CMP_MODEL_MISMATCH);
+    tk_check("a_stock_archive_opens_with_any_predictor_state", a_make(a_opt(128, 0, 1, 2)) == 0 && a_open_t(&a_t2, a_dst[0:a_flen]) == 0 && a_h.flags == 0 && a_open_t(&a_tn, a_dst[0:a_flen]) == 0);
+    # ---- hostile: every truncation and every bit flip of a one file archive
+    a_reset(); a_str("a.txt", 0, 420, "hello world\n"); st <- a_make(a_opt(256, 0, 0, 0)); a_stash();
+    fl <- a_flen; good <- 0; i <- 0;
+    $while (i < fl) { $if (a_verify(a_dst2[0:i]) != 0) { good += 1; } i += 1; }
+    tk_check("every_truncation_of_the_one_file_archive_is_rejected", good == fl && fl == 313);
+    good <- 0; i <- 0;
+    $while (i < fl) {
+        k <- 0;
+        $while (k < 8) {
+            a_dst2[i] <- (a_dst2[i] as uint64 ^ (1 <&s k)) as uint8;
+            $if (a_verify(a_dst2[0:fl]) != 0) { good += 1; }
+            a_dst2[i] <- (a_dst2[i] as uint64 ^ (1 <&s k)) as uint8;
+            k += 1;
+        }
+        i += 1;
+    }
+    tk_check("every_bit_flip_of_the_one_file_archive_is_rejected", good == fl * 8);
+    tk_check("the_stash_is_still_valid", a_verify(a_dst2[0:fl]) == 0);
+    # ---- hostile: a small archive with the stock coder on, every truncation and bit flip
+    a_small_entries(); st <- a_make(a_opt(128, 0, 1, 2)); a_stash(); fl <- a_flen;
+    good <- 0; i <- 0;
+    $while (i < fl) { $if (a_verify(a_dst2[0:i]) != 0) { good += 1; } i += 1; }
+    tk_check("every_truncation_of_a_small_archive_is_rejected", good == fl && a_h.codec <= 1 && st == 0);
+    good <- 0; i <- 0;
+    $while (i < fl) {
+        k <- 0;
+        $while (k < 8) {
+            a_dst2[i] <- (a_dst2[i] as uint64 ^ (1 <&s k)) as uint8;
+            $if (a_verify(a_dst2[0:fl]) != 0) { good += 1; }
+            a_dst2[i] <- (a_dst2[i] as uint64 ^ (1 <&s k)) as uint8;
+            k += 1;
+        }
+        i += 1;
+    }
+    tk_check("every_bit_flip_of_a_small_archive_is_rejected", good == fl * 8);
+    # ---- hostile: resealed header fields (the header crc is valid, the field is not)
+    a_reset(); a_str("a.txt", 0, 420, "hello world\n"); st <- a_make(a_opt(256, 0, 0, 0)); a_stash(); fl <- a_flen; bad <- 0;
+    bad += a_mut(fl, 0, 0, 4, 0x5A415357); bad += a_mut(fl, 0, 4, 1, 2); bad += a_mut(fl, 0, 5, 1, 1); bad += a_mut(fl, 0, 5, 1, 2);
+    bad += a_mut(fl, 0, 6, 1, 1); bad += a_mut(fl, 0, 6, 1, 2); bad += a_mut(fl, 0, 7, 1, 0); bad += a_mut(fl, 0, 7, 1, 2); bad += a_mut(fl, 0, 7, 1, 17);
+    bad += a_mut(fl, 0, 8, 4, 0); bad += a_mut(fl, 0, 8, 4, 2); bad += a_mut(fl, 0, 8, 4, 4097); bad += a_mut(fl, 0, 12, 4, 0); bad += a_mut(fl, 0, 12, 4, 2); bad += a_mut(fl, 0, 12, 4, 4097);
+    bad += a_mut(fl, 0, 16, 4, 62); bad += a_mut(fl, 0, 16, 4, 60); bad += a_mut(fl, 0, 16, 4, 0); bad += a_mut(fl, 0, 20, 4, 62); bad += a_mut(fl, 0, 20, 4, 60); bad += a_mut(fl, 0, 20, 4, 0); bad += a_mut(fl, 0, 20, 4, 0x7FFFFFFF);
+    bad += a_mut(fl, 0, 24, 4, 158); bad += a_mut(fl, 0, 24, 4, 0); bad += a_mut(fl, 0, 28, 4, 194); bad += a_mut(fl, 0, 28, 4, 0xFFFFFFFF); bad += a_mut(fl, 0, 32, 4, 0);
+    bad += a_mut(fl, 0, 36, 4, 121); bad += a_mut(fl, 0, 36, 4, 119); bad += a_mut(fl, 0, 36, 4, 0); bad += a_mut(fl, 0, 36, 4, 0xFFFFFFFF);
+    bad += a_mut(fl, 0, 40, 1, 1); bad += a_mut(fl, 0, 71, 1, 1); bad += a_mut(fl, 0, 72, 4, 13); bad += a_mut(fl, 0, 76, 4, 1); bad += a_mut(fl, 0, 88, 4, 0); bad += a_mut(fl, 0, 88, 4, 2);
+    tk_check("thirty_seven_resealed_header_fields_are_rejected", bad == 37);
+    tk_check("generation_is_free_to_change", a_mut(fl, 0, 80, 8, 77) == 0);
+    # ---- hostile: resealed descriptor fields
+    bad <- 0;
+    bad += a_mut(fl, 2, 157, 4, 1); bad += a_mut(fl, 2, 165, 4, 121); bad += a_mut(fl, 2, 165, 4, 0); bad += a_mut(fl, 2, 173, 4, 21); bad += a_mut(fl, 2, 173, 4, 0); bad += a_mut(fl, 2, 185, 4, 2); bad += a_mut(fl, 2, 185, 4, 0);
+    bad += a_mut(fl, 2, 157, 8, 0x100000000); bad += a_mut(fl, 2, 173, 8, 0x100000014);
+    tk_check("nine_resealed_descriptor_fields_are_rejected", bad == 9);
+    a_mut_begin(fl); a_mut_set(181, 4, 12345); a_reseal_desc(a_cpy[0:1048576]);
+    tk_check("a_wrong_stream_crc_opens_but_does_not_verify", a_open(a_cpy[0:fl]) == 0 && a_verify(a_cpy[0:fl]) == ERR_CMP_CHECKSUM_MISMATCH);
+    a_mut_begin(fl); a_mut_set(189, 4, 0);
+    tk_check("a_wrong_descriptor_table_crc_is_rejected", a_open(a_cpy[0:fl]) == ERR_CMP_CHECKSUM_MISMATCH);
+    # ---- hostile: resealed tree fields (tree crc and header crc valid)
+    bad <- 0;
+    bad += a_mut(fl, 1, 96, 4, 0); bad += a_mut(fl, 1, 100, 4, 1); bad += a_mut(fl, 1, 104, 4, 1); bad += a_mut(fl, 1, 108, 4, 5000);
+    bad += a_mut(fl, 1, 112, 4, 1); bad += a_mut(fl, 1, 116, 4, 1); bad += a_mut(fl, 1, 116, 4, 0xFFFFFFFF); bad += a_mut(fl, 1, 120, 1, 1); bad += a_mut(fl, 1, 121, 1, 9); bad += a_mut(fl, 1, 122, 1, 1);
+    bad += a_mut(fl, 1, 123, 1, 8); bad += a_mut(fl, 1, 123, 1, 3); bad += a_mut(fl, 1, 123, 1, 4); bad += a_mut(fl, 1, 124, 2, 5000); bad += a_mut(fl, 1, 126, 2, 0); bad += a_mut(fl, 1, 126, 2, 6); bad += a_mut(fl, 1, 126, 2, 256);
+    bad += a_mut(fl, 1, 128, 4, 13); bad += a_mut(fl, 1, 128, 4, 0); bad += a_mut(fl, 1, 128, 4, 0x7FFFFFFF); bad += a_mut(fl, 1, 136, 4, 0); bad += a_mut(fl, 1, 136, 4, 9); bad += a_mut(fl, 1, 136, 4, 100); bad += a_mut(fl, 1, 148, 4, 1);
+    bad += a_mut(fl, 1, 152, 1, 47); bad += a_mut(fl, 1, 152, 1, 0); bad += a_mut(fl, 1, 152, 1, 0xC0); bad += a_mut(fl, 1, 152, 1, 1); bad += a_mut(fl, 1, 152, 1, 92);
+    tk_check("twenty_nine_resealed_tree_fields_are_rejected", bad == 29);
+    tk_check("an_unchanged_reseal_is_accepted", a_mut(fl, 1, 152, 1, 97) == 0);
+    # ---- hostile: duplicate names forged into a valid tree
+    a_reset(); a_str("ab", 0, 420, "1"); a_str("cd", 0, 420, "2"); st <- a_make(a_opt(256, 0, 0, 1)); a_stash(); fl <- a_flen;
+    tk_check("two_file_archive_is_valid", st == 0 && a_verify(a_dst2[0:fl]) == 0 && a_open(a_dst2[0:fl]) == 0 && a_h.codec == 0 && a_h.nf == 2);
+    a_mut_begin(fl); a_mut_set(194, 1, 97); a_mut_set(195, 1, 98);
+    tk_check("duplicate_file_names_in_one_directory_rejected", a_mut_end(fl, 1) == 1);
+    a_mut_begin(fl); a_mut_set(194, 1, 97); a_mut_set(195, 1, 98); a_mut_set(163, 1, 4);
+    tk_check("a_deleted_twin_with_a_stale_live_count_rejected", a_mut_end(fl, 1) == 1);
+    a_reset(); a_entry("dd", 1, 493, 0); a_str("xx", 0, 420, "2"); st <- a_make(a_opt(256, 0, 0, 1)); a_stash(); fl <- a_flen;
+    tk_check("directory_and_file_archive_is_valid", st == 0 && a_verify(a_dst2[0:fl]) == 0 && a_open(a_dst2[0:fl]) == 0 && a_h.nd == 2 && a_h.codec == 0);
+    a_mut_begin(fl); a_mut_set(170, 1, 100); a_mut_set(171, 1, 100);
+    tk_check("a_file_named_like_its_sibling_directory_rejected", a_mut_end(fl, 1) == 1);
+    a_mut_begin(fl); a_mut_set(116, 4, 5);
+    tk_check("a_name_offset_that_breaks_the_canonical_layout_rejected", a_mut_end(fl, 1) == 1);
+    # ---- hostile: a regular file forged into a symbolic link
+    a_reset(); a_str("f", 0, 420, "/etc/passwd"); st <- a_make(a_opt(256, 0, 0, 1)); a_stash(); fl <- a_flen;
+    a_mut_begin(fl); a_mut_set(123, 1, 1); a_reseal(a_cpy[0:1048576]);
+    tk_check("forged_absolute_link_opens_but_extract_and_verify_refuse", a_open(a_cpy[0:fl]) == 0 && cmp_sa_extract(&a_t, &a_cx, a_cpy[0:fl], &a_h, a_tree[0:491520], &a_v, 0, a_out[0:65536], a_work[0:200000], &a_q) == ERR_CMP_BAD_FRAME && a_verify(a_cpy[0:fl]) == ERR_CMP_BAD_FRAME);
+    a_reset(); a_str("f", 0, 420, "../x"); st <- a_make(a_opt(256, 0, 0, 1)); a_stash(); fl <- a_flen;
+    a_mut_begin(fl); a_mut_set(123, 1, 1); a_reseal(a_cpy[0:1048576]);
+    tk_check("forged_escaping_link_refused_at_extract", a_open(a_cpy[0:fl]) == 0 && cmp_sa_extract(&a_t, &a_cx, a_cpy[0:fl], &a_h, a_tree[0:491520], &a_v, 0, a_out[0:65536], a_work[0:200000], &a_q) == ERR_CMP_BAD_FRAME);
+    a_reset(); a_str("f", 0, 420, "g"); st <- a_make(a_opt(256, 0, 0, 1)); a_stash(); fl <- a_flen;
+    a_mut_begin(fl); a_mut_set(123, 1, 1); a_reseal(a_cpy[0:1048576]);
+    tk_check("forged_harmless_link_extracts_as_a_link", a_open(a_cpy[0:fl]) == 0 && cmp_sa_extract(&a_t, &a_cx, a_cpy[0:fl], &a_h, a_tree[0:491520], &a_v, 0, a_out[0:65536], a_work[0:200000], &a_q) == 0 && a_q.aux == 1 && a_q.n == 1);
+    # ---- hostile: file positions swapped inside one stream (equal sizes, valid tallies)
+    a_reset(); a_str("p", 0, 420, "0123456789"); a_str("q", 0, 420, "abcdefghij"); st <- a_make(a_opt(256, 0, 0, 1)); a_stash(); fl <- a_flen;
+    a_mut_begin(fl); a_mut_set(136, 4, 26); a_mut_set(176, 4, 8); a_reseal(a_cpy[0:1048576]);
+    tk_check("swapped_positions_open_but_the_boundary_token_refuses_extraction", a_open(a_cpy[0:fl]) == 0 && cmp_sa_extract(&a_t, &a_cx, a_cpy[0:fl], &a_h, a_tree[0:491520], &a_v, 0, a_out[0:65536], a_work[0:200000], &a_q) == ERR_CMP_BAD_FRAME && cmp_sa_extract(&a_t, &a_cx, a_cpy[0:fl], &a_h, a_tree[0:491520], &a_v, 1, a_out[0:65536], a_work[0:200000], &a_q) == ERR_CMP_BAD_FRAME);
+    tk_check("swapped_positions_fail_verify", a_verify(a_cpy[0:fl]) != 0 && a_r.aux == 2);
+    a_mut_begin(fl); a_mut_set(128, 4, 11); a_reseal(a_cpy[0:1048576]);
+    tk_check("a_larger_size_breaks_the_stream_tally", a_open(a_cpy[0:fl]) != 0);
+    a_mut_begin(fl); a_mut_set(144, 4, 77); a_reseal(a_cpy[0:1048576]);
+    tk_check("a_wrong_file_crc_opens_but_extract_refuses", a_open(a_cpy[0:fl]) == 0 && cmp_sa_extract(&a_t, &a_cx, a_cpy[0:fl], &a_h, a_tree[0:491520], &a_v, 0, a_out[0:65536], a_work[0:200000], &a_q) == ERR_CMP_CHECKSUM_MISMATCH);
+    # ---- hostile: paths of the manifest (traversal, absolute, empty parts, backslash, long, invalid bytes)
+    bad <- 0;
+    bad += a_rejects_path("../x", 0); bad += a_rejects_path("/abs", 0); bad += a_rejects_path("a/../../b", 0); bad += a_rejects_path("a//b", 0); bad += a_rejects_path("a/./b", 0);
+    bad += a_rejects_path("", 0); bad += a_rejects_path("a\\b", 0); bad += a_rejects_path("a/", 0); bad += a_rejects_path(".", 0); bad += a_rejects_path("..", 0); bad += a_rejects_path("a/..", 0); bad += a_rejects_path("./a", 0);
+    bad += a_rejects_path("../x", 1); bad += a_rejects_path("/abs", 1); bad += a_rejects_path("d/", 1); bad += a_rejects_path("a/../b", 1);
+    i <- 0; $while (i < 300) { a_pbuf[i] <- 120; i += 1; }
+    bad += a_rejects_path(a_pbuf[0:256], 0); bad += a_rejects_path(a_pbuf[0:256], 1);
+    a_unhex(a_pbuf[0:16], "c0af"); bad += a_rejects_path(a_pbuf[0:2], 0);
+    a_unhex(a_pbuf[0:16], "610062"); bad += a_rejects_path(a_pbuf[0:3], 0);
+    a_unhex(a_pbuf[0:16], "610a62"); bad += a_rejects_path(a_pbuf[0:3], 0);
+    i <- 0; $while (i < 4200) { a_work[i] <- 97; a_work[i + 1] <- 47; i += 2; }
+    bad += a_rejects_path(a_work[0:4199], 0);
+    tk_check("twenty_two_hostile_paths_are_rejected", bad == 22);
+    a_reset(); a_unhex(a_pbuf[0:64], "6e61c3af7665"); a_unhex(a_pbuf[6:64], "2fe697a5e69cace8aa9e2e747874"); a_entry(a_pbuf[0:20], 0, 420, 0);
+    a_str("plain.txt", 0, 420, "x");
+    st <- a_make(a_opt(256, 0, 0, 1));
+    tk_check("valid_utf8_names_round_trip", st == 0 && a_all_ok(a_dst[0:a_flen]) && cmp_sa_find(a_tree[0:491520], &a_v, a_pbuf[0:20], &a_q) == 0);
+    # ---- hostile: duplicate names and kind clashes
+    bad <- 0;
+    a_reset(); a_str("d", 0, 420, "1"); a_str("d", 0, 420, "2"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("n", 0, 420, "1"); a_entry("n", 1, 493, 0); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_entry("n", 1, 493, 0); a_str("n", 0, 420, "1"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("f", 0, 420, "1"); a_str("f/x", 0, 420, "2"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_entry("e", 1, 493, 0); a_entry("e", 1, 493, 0); a_str("k", 0, 420, "1"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("l", 2, 511, "t"); a_str("l", 0, 420, "x"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("a/b", 0, 420, "1"); a_str("a", 0, 420, "2"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    tk_check("seven_duplicate_and_clash_manifests_are_rejected", bad == 7);
+    a_reset(); a_str("e/g", 0, 420, "1"); a_entry("e", 1, 448, 0);
+    st <- a_make(a_opt(256, 0, 0, 1));
+    tk_check("an_explicit_directory_after_an_implicit_one_sets_its_mode", st == 0 && a_all_ok(a_dst[0:a_flen]) && a_h.nd == 2);
+    a_reset(); a_str("a/x", 0, 420, "1"); a_str("b/x", 0, 420, "2"); a_str("c", 0, 420, "3");
+    tk_check("same_file_name_in_different_directories_is_fine", a_make(a_opt(256, 0, 0, 1)) == 0 && a_all_ok(a_dst[0:a_flen]));
+    # ---- hostile: symbolic links
+    bad <- 0;
+    a_reset(); a_str("l", 2, 511, "/etc/passwd"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("l", 2, 511, "../x"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("d/e/l", 2, 511, "../../../x"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("l", 2, 511, "t"); a_str("l/inner", 0, 420, "x"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("l", 2, 511, ""); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("l", 2, 511, "a\\b"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("l", 2, 511, "a/../../x"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("l", 2, 511, "a//b"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    tk_check("eight_hostile_links_are_rejected", bad == 8);
+    a_reset(); a_str("d/e/l", 2, 511, "../../x"); a_str("m", 2, 511, "d/e/l"); a_str("x", 0, 420, "t");
+    tk_check("links_that_stay_inside_round_trip_as_links", a_make(a_opt(256, 0, 0, 1)) == 0 && a_all_ok(a_dst[0:a_flen]) && cmp_sa_find(a_tree[0:491520], &a_v, "d/e/l", &a_q) == 0 && a_q.aux == 1);
+    # ---- hostile: manifest records and options
+    bad <- 0;
+    a_reset(); a_entry("m", 0, 4096, 0); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_entry("m", 3, 420, 0); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_entry("m", 0, 420, 0); cmp_put32(a_man[0:172032], 32, 1); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("m", 0, 420, "abc"); bad += a_create_with(40, 0, 262144, 1, a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("m", 0, 420, "abc"); bad += a_create_with(40, 65536, 2, 1, a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("m", 0, 420, "abc"); bad += a_create_with(40, 65536, 262144, 10, a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("m", 0, 420, "abc"); bad += a_create_with(172032, 65536, 262144, 1000000, a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_str("m", 0, 420, "abc"); bad += a_create_with(40, 65536, 262144, 0, a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_entry("m", 1, 493, 0); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    a_reset(); a_entry("m", 1, 493, 5); a_str("k", 0, 420, "xxxxx"); bad += a_make(a_opt(256, 0, 0, 1)) == ERR_CMP_BAD_PARAMS;
+    tk_check("ten_hostile_manifests_are_rejected", bad == 10);
+    a_reset(); a_str("m", 0, 420, "abc"); bad <- 0;
+    bad += a_make(a_opt(63, 0, 0, 1)) == ERR_CMP_BAD_PARAMS; bad += a_make(a_opt(65001, 0, 0, 1)) == ERR_CMP_BAD_PARAMS; bad += a_make(256 | (1 <&s 49)) == ERR_CMP_BAD_PARAMS;
+    bad += a_make(a_opt(256, 0, 0, 17)) == ERR_CMP_BAD_PARAMS; bad += a_make(256 | (1 <&s 61)) == ERR_CMP_BAD_PARAMS; bad += a_make(256 | (1 <&s 52)) == ERR_CMP_BAD_PARAMS;
+    tk_check("six_hostile_option_words_are_rejected", bad == 6);
+    tk_check("bpe_option_is_not_implemented", a_make(256 | (1 <&s 48)) == ERR_CMP_NOT_IMPLEMENTED);
+    tk_check("destination_too_small", cmp_sa_create(&a_t, &a_cx, a_man[0:172032], a_paths[0:65536], a_data[0:262144], a_cnt, a_dst[0:100], a_work[0:4718592], a_opt(256, 0, 0, 1), &a_r) == ERR_CMP_DST_TOO_SMALL);
+    tk_check("work_too_small", cmp_sa_create(&a_t, &a_cx, a_man[0:172032], a_paths[0:65536], a_data[0:262144], a_cnt, a_dst[0:1048576], a_work[0:1000], a_opt(256, 0, 0, 1), &a_r) == ERR_CMP_DST_TOO_SMALL);
+    st <- a_make(a_opt(256, 0, 0, 1)); a_stash(); fl <- a_flen;
+    tk_check("open_with_a_small_tree_buffer", cmp_sa_open(&a_t, &a_cx, a_dst2[0:fl], a_tree[0:10], a_work[0:4718592], &a_h, &a_v) == ERR_CMP_DST_TOO_SMALL && cmp_sa_open(&a_t, &a_cx, a_dst2[0:fl], a_tree[0:491520], a_work[0:1000], &a_h, &a_v) == ERR_CMP_DST_TOO_SMALL);
+    a_open(a_dst2[0:fl]);
+    tk_check("extract_with_small_buffers_and_bad_ids", cmp_sa_extract(&a_t, &a_cx, a_dst2[0:fl], &a_h, a_tree[0:491520], &a_v, 0, a_out[0:2], a_work[0:200000], &a_q) == ERR_CMP_DST_TOO_SMALL && cmp_sa_extract(&a_t, &a_cx, a_dst2[0:fl], &a_h, a_tree[0:491520], &a_v, 0, a_out[0:65536], a_work[0:100], &a_q) == ERR_CMP_DST_TOO_SMALL && cmp_sa_extract(&a_t, &a_cx, a_dst2[0:fl], &a_h, a_tree[0:491520], &a_v, 7, a_out[0:65536], a_work[0:200000], &a_q) == ERR_CMP_OUT_OF_RANGE);
+    # ---- bombs: counts at and above the limits
+    a_reset(); i <- 0;
+    $while (i < 4096) { k <- a_num_path(102, i, ""); a_entry(a_pbuf[0:k], 0, 420, 0); i += 1; }
+    st <- a_make(a_opt(1024, 0, 0, 4));
+    tk_check("four_thousand_ninety_six_files_are_accepted", st == 0 && a_open(a_dst[0:a_flen]) == 0 && a_h.nf == 4096 && a_verify(a_dst[0:a_flen]) == 0 && a_r.n == 4096);
+    tk_check("the_last_of_four_thousand_files_extracts", cmp_sa_extract(&a_t, &a_cx, a_dst[0:a_flen], &a_h, a_tree[0:491520], &a_v, 4095, a_out[0:65536], a_work[0:200000], &a_q) == 0 && a_q.n == 0);
+    k <- a_num_path(102, 4096, ""); a_entry(a_pbuf[0:k], 0, 420, 0);
+    tk_check("one_file_above_the_limit_is_refused", a_make(a_opt(1024, 0, 0, 4)) == ERR_CMP_QUOTA_EXCEEDED);
+    a_reset(); i <- 0;
+    $while (i < 4096) { k <- a_num_path(100, i, "/f"); a_entry(a_pbuf[0:k], 0, 420, 0); i += 1; }
+    tk_check("directories_above_the_limit_are_refused", a_make(a_opt(1024, 0, 0, 4)) == ERR_CMP_QUOTA_EXCEEDED);
+    $ret tk_finish();
+}

@@ -1,0 +1,44 @@
+$lang: 1;
+# rebuild.vtra (module lifecycle): compaction, repair and verify over the deep walk and the create core.
+#   cmp_sa_rebuild_work(&[uint8] f) -> uint64     work bytes of compact and repair (0 when the header or descriptor table does not open): trees, manifest, 1 MiB of paths, the data of all file records, and the larger of the walk and the create core
+#   cmp_sa_compact(&CmpTf t, &CmpCtx cx, &[uint8] f, &[uint8] dst, &[uint8] work, opt, &CmpRes r) -> int64
+#       drops deleted files and their bytes, re-sorts and re-assigns every live file into fresh streams (strict: any damage is an error). The result is a new archive of generation 1 with the same live names, modes, kinds and content. dst >= cmp_sa_dst_need(0, live data, entries, bl).
+#   cmp_sa_repair(&CmpTf t, &CmpCtx cx, &[uint8] f, &[uint8] dst, &[uint8] work, opt, &CmpRes r) -> int64
+#       salvage: every live file that still decodes and verifies goes into a fresh archive; r.aux = files lost. A damaged header, descriptor table or tree cannot be repaired (the error of the open is returned).
+#   cmp_sa_verify(&CmpTf t, &CmpCtx cx, &[uint8] f, &[uint8] tree, &[uint8] work, &CmpRes r) -> int64     cmp_sa_scan mode 0 (tree >= CMP_SA_TREE_MAX, work >= cmp_sa_scan_need(f))
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::neural::transformer;
+$import: ../header/format;
+$import: ../header/descriptor;
+$import: ./edit;
+$import: ./scan;
+
+$const: uint64 CMP_SA_R_MAN <- 491520;
+$const: uint64 CMP_SA_R_PATHS <- 819200;
+$const: uint64 CMP_SA_R_DATA <- 1867776;
+
+$fn:"cmp_sa_rebuild_work"(&[uint8] f) -> uint64 {
+    $var: CmpSaHead h;
+    $if (cmp_sa_head_open(f, &h) != 0 || cmp_sa_desc_open(f, &h) != 0) { $ret 0; }
+    $ret CMP_SA_R_DATA + h.total_orig + CMP_SA_EDIT_FIXED + h.total_orig + 8 * h.nf;
+}
+$fn:"cmp_sa_rebuild"(&CmpTf t, &CmpCtx cx, &[uint8] f, &[uint8] dst, &[uint8] work, uint64 opt, uint64 mode, &CmpRes r) -> int64 {
+    $var: CmpSaHead h; $var: CmpRes q; $var: int64 st <- 0; $var: uint64 shared <- 0; $var: uint64 lost <- 0; $var: uint64 ent <- 0;
+    $if (cmp_sa_head_open(f, &h) != 0) { $ret cmp_sa_head_open(f, &h); }
+    $if (work.len < cmp_sa_rebuild_work(f)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    shared <- CMP_SA_R_DATA + h.total_orig;
+    st <- cmp_sa_scan(t, cx, f, work[0:CMP_SA_R_MAN], work[shared:work.len], mode, work[CMP_SA_R_MAN:CMP_SA_R_PATHS], work[CMP_SA_R_PATHS:CMP_SA_R_DATA], work[CMP_SA_R_DATA:shared], &q);
+    $if (st != 0) { $ret st; }
+    ent <- q.n; lost <- q.aux;
+    st <- cmp_sa_create(t, cx, work[CMP_SA_R_MAN:CMP_SA_R_PATHS], work[CMP_SA_R_PATHS:CMP_SA_R_DATA], work[CMP_SA_R_DATA:shared], ent, dst, work[shared:work.len], opt, &q);
+    $if (st != 0) { $ret st; }
+    r.n <- q.n; r.aux <- lost;
+    $ret 0;
+}
+$fn:"cmp_sa_compact"(&CmpTf t, &CmpCtx cx, &[uint8] f, &[uint8] dst, &[uint8] work, uint64 opt, &CmpRes r) -> int64 { $ret cmp_sa_rebuild(t, cx, f, dst, work, opt, 1, r); }
+$fn:"cmp_sa_repair"(&CmpTf t, &CmpCtx cx, &[uint8] f, &[uint8] dst, &[uint8] work, uint64 opt, &CmpRes r) -> int64 { $ret cmp_sa_rebuild(t, cx, f, dst, work, opt, 2, r); }
+$fn:"cmp_sa_verify"(&CmpTf t, &CmpCtx cx, &[uint8] f, &[uint8] tree, &[uint8] work, &CmpRes r) -> int64 {
+    $ret cmp_sa_scan(t, cx, f, tree, work, 0, f[0:0], f[0:0], f[0:0], r);
+}

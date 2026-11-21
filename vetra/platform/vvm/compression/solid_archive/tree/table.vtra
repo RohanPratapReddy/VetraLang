@@ -1,0 +1,62 @@
+$lang: 1;
+# table.vtra (module tree): the open addressing hash table of the live nodes by (parent, name): a power of two slots of u32 (tab.len / 4, from cmp_sa_tab_slots(nodes): at least 2 * nodes + 2; the builder uses the 65536 slot maximum) (0 empty, otherwise reference + 1; a directory reference is its index, a file reference is 0x40000000 plus its index).
+#   CMP_SA_TAB_BYTES 262144 (the largest table)   cmp_sa_tab_slots(nodes) -> uint64
+#   cmp_sa_tab_clear(&[uint8] tab)
+#   cmp_sa_tab_find(&[uint8] tab, &[uint8] dirs, &[uint8] files, &[uint8] pool, parent, &[uint8] name, &CmpRes r) -> bool    r.n = the reference of the node
+#   cmp_sa_tab_add(&[uint8] tab, &[uint8] dirs, &[uint8] files, &[uint8] pool, ref) -> int64     the record of ref must be written; ERR_CMP_QUOTA_EXCEEDED when full (never at the limits of the format)
+#   The caller has checked that every name lies inside the pool.
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: ../header/format;
+$import: ./records;
+$import: ./names;
+
+$const: uint64 CMP_SA_TAB_BYTES <- 262144;
+$const: uint64 CMP_SA_REF_FILE <- 1073741824;
+
+$struct:CmpSaKey { uint64 parent; uint64 off; uint64 len; }
+
+$fn:"cmp_sa_tab_slots"(uint64 nodes) -> uint64 {
+    $var: uint64 s <- 16;
+    $while (s < 2 * nodes + 2) { s <- s * 2; }
+    $ret s;
+}
+$fn:"cmp_sa_tab_clear"(&[uint8] tab) { $var: uint64 i <- 0; $while (i < tab.len) { tab[i] <- 0; i += 1; } $ret; }
+$fn:"cmp_sa_node_key"(&[uint8] dirs, &[uint8] files, uint64 ref, &CmpSaKey k) {
+    $var: CmpSaDir d; $var: CmpSaFile f;
+    $if (ref >= CMP_SA_REF_FILE) {
+        cmp_sa_file_get(files, ref - CMP_SA_REF_FILE, &f);
+        k.parent <- f.parent; k.off <- f.name_off; k.len <- f.name_len;
+        $ret;
+    }
+    cmp_sa_dir_get(dirs, ref, &d);
+    k.parent <- d.parent; k.off <- d.name_off; k.len <- d.name_len;
+    $ret;
+}
+$fn:"cmp_sa_same_name"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"cmp_sa_tab_find"(&[uint8] tab, &[uint8] dirs, &[uint8] files, &[uint8] pool, uint64 parent, &[uint8] name, &CmpRes r) -> bool {
+    $var: uint64 s <- cmp_sa_node_hash(parent, name) & ((tab.len // 4 - 1)); $var: uint64 v <- 0; $var: CmpSaKey k; $var: uint64 n <- 0;
+    $while (n < tab.len // 4) {
+        v <- cmp_get32(tab, 4 * s);
+        $if (v == 0) { $ret false; }
+        cmp_sa_node_key(dirs, files, v - 1, &k);
+        $if (k.parent == parent && cmp_sa_same_name(pool[k.off:k.off + k.len], name)) { r.n <- v - 1; $ret true; }
+        s <- (s + 1) & ((tab.len // 4 - 1)); n += 1;
+    }
+    $ret false;
+}
+$fn:"cmp_sa_tab_add"(&[uint8] tab, &[uint8] dirs, &[uint8] files, &[uint8] pool, uint64 ref) -> int64 {
+    $var: CmpSaKey k; $var: uint64 s <- 0; $var: uint64 n <- 0;
+    cmp_sa_node_key(dirs, files, ref, &k);
+    s <- cmp_sa_node_hash(k.parent, pool[k.off:k.off + k.len]) & ((tab.len // 4 - 1));
+    $while (n < tab.len // 4) {
+        $if (cmp_get32(tab, 4 * s) == 0) { cmp_put32(tab, 4 * s, ref + 1); $ret 0; }
+        s <- (s + 1) & ((tab.len // 4 - 1)); n += 1;
+    }
+    $ret ERR_CMP_QUOTA_EXCEEDED;
+}
