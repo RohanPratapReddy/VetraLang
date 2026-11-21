@@ -176,6 +176,21 @@ $fn:"xk_cbword"(ptr text, int64 len) -> int64 {
     $ret 0;
 }
 
+# xk_fconst(text, len) -> the float64 bit pattern of `$inf` (positive infinity) or `$nan` (the quiet NaN, sign clear) when the $-lexeme (with the
+# dollar) is one of them and the floats and floatconst features are on, else 0.
+$fn:"xk_fconst"(ptr text, int64 len) -> int64 {
+    $if (lv_on_six(FT_FLOATS) == 0 || lv_on_thirteen(FT_FLOATCONST) == 0) {
+        $ret 0;
+    }
+    $if (len == 4 && sr_eq(text, "$inf", 4) != 0) {
+        $ret FL_BITS_INF;
+    }
+    $if (len == 4 && sr_eq(text, "$nan", 4) != 0) {
+        $ret FL_BITS_NAN;
+    }
+    $ret 0;
+}
+
 # xk_lookup(hash, text, len) -> the keyword kind of the lexeme ($-lexemes with the dollar, as and in without), 0 when it is none, when the
 # level is 0 or when the feature of the keyword is off.
 $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
@@ -276,6 +291,8 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == TK_ST_WORD) { $ret "ST_WORD"; }
     $if (kind == TK_CB_WORD) { $ret "CB_WORD"; }
     $if (kind == TK_PK_WORD) { $ret "PK_WORD"; }
+    $if (kind == TK_FLOATBITS) { $ret "FLOATBITS"; }
+    $if (kind == TK_STRVAL) { $ret "STRVAL"; }
     $if (kind == TK_OP_FATARROW) { $ret "OP_FATARROW"; }
     $if (kind == TK_OP_AT) { $ret "OP_AT"; }
     $if (kind == TK_OP_SCOPE) { $ret "OP_SCOPE"; }
@@ -338,6 +355,8 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == TK_ST_WORD) { $ret "a state machine word"; }
     $if (kind == TK_CB_WORD) { $ret "a callable or reference word"; }
     $if (kind == TK_PK_WORD) { $ret "the pack index word"; }
+    $if (kind == TK_FLOATBITS) { $ret "floating-point literal"; }
+    $if (kind == TK_STRVAL) { $ret "string value literal"; }
     $if (kind == TK_OP_FATARROW) { $ret "'=>'"; }
     $if (kind == TK_OP_AT) { $ret "'@'"; }
     $if (kind == TK_OP_SCOPE) { $ret "'::'"; }

@@ -437,8 +437,9 @@ MSG_PACK_LOCKSTEP 301
 MSG_PACK_NAME 302
 MSG_PACK_LIMIT 303
 MSG_PACK_KIND 304
+MSG_STRING_UTF8 305
 @end
-MSG_COUNT 304
+MSG_COUNT 305
 # ==== section messages end
 
 # ==== section lexer begin
@@ -921,7 +922,7 @@ FT_MANYPARAMS 11
 FT_TRAPS 12
 @end
 # ---- limits
-LV_MAX 12                      # highest language level this compiler implements
+LV_MAX 15                      # highest language level this compiler implements
 MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
 MAX_IMPORT_DEPTH 64
 MAX_UNITS 4096
@@ -935,7 +936,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 1152921504606846974  # feature bits 1 .. 59
+LV_ALL_FEATURES 8070450532247928830  # feature bits 1 .. 59, 61 and 62 (bit 60 is the opt-in profile, bit 63 is added by lv_select)
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -1100,7 +1101,7 @@ NK_UINT32 7
 STUB_PANIC 0
 STUB_UNREACHABLE 1
 @end
-STUB_COUNT 4
+STUB_COUNT 5
 # ---- state slot range of the back end extensions (inside SL_RANGE_BACK): + 128 .. + 191
 SL_XG_FIRST SL_RANGE_BACK + 128
 SL_XG_SWITCHES SL_XG_FIRST        # switches open now
@@ -1238,6 +1239,7 @@ SL_XB_LINE SL_XB_FIRST + 2      # line of the first token of the type parsed las
 @group memory_stubs
 STUB_BOUNDS 2
 STUB_STRING_EQUAL 3
+STUB_STRING_ORDER 4
 @end
 # ---- limits
 SCALE_MAX 2147483647           # largest element size of a scaled index
@@ -2039,3 +2041,26 @@ PKS_LAST 28
 PKS_DROP 29
 @end
 # ==== section packs end
+# ==== section stdprofile begin
+# (owner: std profile author; LADDER_INTERFACES_O.md section 2)
+@group stdprofile_features
+FT_STDPROFILE 60
+FT_FLOATCONST 61
+FT_STRVALUES 62
+FT_GENERICLOW 63
+@end
+SL_LV_PROFILE SL_LV_FIRST + 7   # 1 when --profile std was given
+@group stdprofile_token_kinds
+TK_FLOATBITS 189                # a float literal given as the bit pattern of a float64: hexadecimal literals, $inf and $nan; value = the 63 bit pattern, suffix code in the flag bits
+@end
+FL_RAW 100                      # the exponent word of an ND_FLOAT node whose mantissa word is a float64 bit pattern
+FL_HEX_LIMIT 562949953421312    # 2^49: a hexadecimal mantissa below it takes one more digit and stays below 2^53
+FL_BITS_INF 9218868437227405312 # 0x7FF0000000000000
+FL_BITS_NAN 9221120237041090560 # 0x7FF8000000000000, the quiet NaN with a zero sign
+FL_BITS_FRAC 4503599627370495   # 2^52 - 1
+CH_SMALL_P 112
+CH_BIG_P 80
+@group stdprofile_string_token_kinds
+TK_STRVAL 190                   # the string value literal s"...": value = the entry of the decoded bytes in the string region
+@end
+# ==== section stdprofile end

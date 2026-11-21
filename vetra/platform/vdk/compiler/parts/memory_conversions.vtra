@@ -140,7 +140,17 @@ $fn:"mv_fat_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
             mv_fail(MSG_COMPARE_SLICE, line);
         }
     }
+    $if (mv_order_ok(op) != 0 && lls != 0 && rls != 0) {
+        nd_set(left, NF_TYPE, sw);
+        nd_set(right, NF_TYPE, sw);
+        $ret TY_BOOL;
+    }
     $ret mv_fail(MSG_OPERAND_NOT_SCALAR, line);
+}
+
+# mv_order_ok(op) -> 1 for the ordering operators < <= > >= when string values are available (language level 14 or the std profile, feature strvalues).
+$fn:"mv_order_ok"(int64 op) -> int64 {
+    $ret (op == TK_OP_LT || op == TK_OP_LE || op == TK_OP_GT || op == TK_OP_GE) && lv_on_fourteen(FT_STRVALUES) != 0;
 }
 
 # mv_binary(op, left, right, line) -> the result type word of the binary operator token kind op over the nodes left and right, or -1

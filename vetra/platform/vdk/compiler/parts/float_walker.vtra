@@ -53,6 +53,41 @@ $fn:"fw_scale"(int64 exp, int64 single) -> int64 {
     $ret 0;
 }
 
+# fw_narrow_bits(bits) -> the float32 bit pattern nearest to the float64 bit pattern bits (sign clear): round to nearest even, overflow to
+# infinity, results below the smallest normal float32 are subnormal or zero, NaN stays a quiet NaN. Integer arithmetic only.
+$fn:"fw_narrow_bits"(int64 bits) -> int64 {
+    $var: int64 ex <- (bits >&s 52) & 2047;
+    $var: int64 frac <- bits & FL_BITS_FRAC;
+    $var: int64 full <- frac | (1 <&s 52);
+    $var: int64 e <- ex - 1023;
+    $var: int64 shift <- 29;
+    $var: int64 keep <- 0;
+    $var: int64 rem <- 0;
+    $var: int64 half <- 0;
+    $if (ex == 2047) {
+        $if (frac == 0) { $ret 2139095040; }
+        $ret 2143289344;
+    }
+    $if (ex == 0) { $ret 0; }
+    $if (e < -126) {
+        shift <- 29 + (-126 - e);
+        $if (shift > 54) { $ret 0; }
+    }
+    keep <- full >&s shift;
+    rem <- full & ((1 <&s shift) - 1);
+    half <- 1 <&s (shift - 1);
+    $if (rem > half || (rem == half && (keep & 1) != 0)) {
+        keep <- keep + 1;
+    }
+    $if (e < -126) { $ret keep; }
+    $if (keep == 16777216) {
+        keep <- 8388608;
+        e <- e + 1;
+    }
+    $if (e > 127) { $ret 2139095040; }
+    $ret ((e + 127) <&s 23) | (keep & 8388607);
+}
+
 # fw_literal(node) -> 1; a float literal: mantissa and exponent are exact in the registers (the mantissa is below 2^53, the power of ten
 # is exact), so one multiplication or division rounds correctly. A float32 literal with a mantissa below 2^24 and a power of ten up to
 # 10^10 is computed in single precision (one rounding); any other float32 literal is the correctly rounded double narrowed to single.
@@ -61,6 +96,14 @@ $fn:"fw_literal"(int64 node) -> int64 {
     $var: int64 exp <- nd_get(node, NF_B);
     $var: int64 single <- fw_single(ty_kind(nd_get(node, NF_TYPE)));
     $var: int64 mag <- exp;
+    $if (exp == FL_RAW) {
+        $if (single != 0) {
+            cg_int(fw_narrow_bits(mant));
+        } $else {
+            cg_int(mant);
+        }
+        $ret 1;
+    }
     $if (exp < 0) {
         mag <- 0 - exp;
     }

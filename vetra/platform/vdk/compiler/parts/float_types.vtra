@@ -131,11 +131,16 @@ $fn:"fl_primary"(int64 kind, int64 line) -> int64 {
     $var: int64 code <- 0;
     $var: int64 tw <- TY_FLIT;
     $var: int64 node <- 0;
-    $if (kind != TK_FLOAT) { $ret 0; }
+    $if (kind != TK_FLOAT && kind != TK_FLOATBITS) { $ret 0; }
     word <- tc_value();
     code <- xe_suffix_code();
     $if (code == SFX_F32) { tw <- TY_FLOAT32; }
     $if (code == SFX_F64) { tw <- TY_FLOAT64; }
+    $if (kind == TK_FLOATBITS) {
+        node <- nd_new_full(ND_FLOAT, line, tw, word, FL_RAW, 0);
+        tc_next();
+        $ret node;
+    }
     node <- nd_new_full(ND_FLOAT, line, tw, word & FL_MANT_MASK, (word >&s FL_EXP_SHIFT) - FL_EXP_BIAS, 0);
     tc_next();
     $ret node;

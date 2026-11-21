@@ -1,7 +1,7 @@
 # PART runtime_stubs
 # LEVEL L0
 # OWNER bootstrap-backend
-# REQUIRES state,emitter,templates,template_extensions,memory_templates,codegen
+# REQUIRES state,emitter,templates,template_extensions,memory_templates,codegen,string_templates
 # PROVIDES rs_*
 # runtime_stubs.vtra : the trap routines of language level 1a, appended after the last function and only when a program jumps to them
 # (contract: LADDER_INTERFACES.md section 6.4). The panic stub reads the NUL terminated message whose address the jumping code left in
@@ -70,6 +70,12 @@ $fn:"rs_emit_all"() -> int64 {
         xv_rt_str_eq();
         em_chain_resolve(st_get(SL_RS_HEAD + STUB_STRING_EQUAL), at);
         st_set(SL_RS_HEAD + STUB_STRING_EQUAL, 0);
+    }
+    $if (st_get(SL_RS_HEAD + STUB_STRING_ORDER) != 0) {
+        at <- em_cur();
+        ss_rt_str_cmp();
+        em_chain_resolve(st_get(SL_RS_HEAD + STUB_STRING_ORDER), at);
+        st_set(SL_RS_HEAD + STUB_STRING_ORDER, 0);
     }
     sd_emit_entry();
     $ret 0;

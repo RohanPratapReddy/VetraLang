@@ -1,0 +1,33 @@
+# PART string_walker
+# LEVEL L0
+# OWNER bootstrap-strings
+# REQUIRES state,levels,nodes,types,memory_conversions,codegen,runtime_stubs,memory_templates,memory_codegen,tree_emitter,tree_extensions,string_templates
+# PROVIDES sw_*
+# string_walker.vtra : the code of the ordering of two strings of language level 14 (spec/level_fourteen_string_values.md section 2, rule strv.code):
+# the left string, push, the right string, the argument registers of the equality stub, the call of the order stub, then the row of the operator
+# that turns -1, 0, 1 into a bool. xy_expr (memory_walker) calls sw_order_code for every binary node before the pointer operations.
+
+# sw_order_close(op) -> 0; the right string is in rax:rdx: the argument registers, the call of the order stub, the row of the operator.
+$fn:"sw_order_close"(int64 op) -> int64 {
+    xv_string_compare_args();
+    st_add(SL_CG_DEPTH, -2);
+    rs_use_call(STUB_STRING_ORDER);
+    $if (op == TK_OP_LT) { ss_str_order_less(); }
+    $if (op == TK_OP_GT) { ss_str_order_greater(); }
+    $if (op == TK_OP_LE) { ss_str_order_less_equal(); }
+    $if (op == TK_OP_GE) { ss_str_order_greater_equal(); }
+    $ret 0;
+}
+
+# sw_order_code(node) -> 1 when the node is an ordering of two strings and was emitted: the left string, push, the right string, the argument
+# registers, the call of the stub, then the row of the operator that turns -1, 0, 1 into a bool.
+$fn:"sw_order_code"(int64 node) -> int64 {
+    $var: int64 op <- nd_get(node, NF_C);
+    $if (nd_get(node, NF_KIND) != ND_BINARY || mv_order_ok(op) == 0) { $ret 0; }
+    $if (ty_kind(nd_get(nd_get(node, NF_A), NF_TYPE)) != TY_SLICE) { $ret 0; }
+    te_expr(nd_get(node, NF_A));
+    xm_compare_open();
+    te_expr(nd_get(node, NF_B));
+    sw_order_close(op);
+    $ret 1;
+}

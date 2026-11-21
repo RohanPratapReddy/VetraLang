@@ -35,9 +35,12 @@ Status: language level 5 (directory packages: the `vpi.vtra` facade, `$module` c
 | 10 | 10 | state machines | `$stmac` blocks of the version two format parsed, checked (states, events, rules, final and unreachable states) and lowered to a struct, a transition table, a dispatch switch, step, hooks and one fire function per event (`level_ten_machines.md`) | implemented, feature `F10.01` (`machines`) |
 | 11 | 11 | callable values and references | `$callable` function values (declared or inferred signature, arrays and fields of function addresses, indirect calls), `$obj` object references (`&Struct`, `&name`) and `$ins` class references (one data block per class); lowered to the function pointers and pointers of level 1 (`level_eleven_callables.md`) | built |
 | 12 | 12 | packs and untyped declarations | compile-time packs `$var *name`, `$callable *name`, `$var **name` with monomorphized instances `<fn>__<shape>`, splat calls `f(*a, **k)`, lockstep `for ({a, b} <- {*p, *q})` and `$for`, `pack[n]`, `pack.pop($idx:n)`, and the untyped `$var x <- v` / `$var x = v` (`level_twelve_packs.md`) | built |
-| 13 and above | 13 | the later rungs of the compiler ladder | pipelines (`$pl`), channels, dynamic trait objects, escaping closures, async traits and cancellation | later, each by its own contract; the level numbers move up by one because level 10 is taken by the state machine rung |
+| 13 | 13 | std profile for floats | the opt-in profile (`--profile std`, feature `stdprofile`) that lowers the level floor of floats (6) and generics (7) to 1; hexadecimal float literals `0x1.8p3`, the constants `$inf` and `$nan` (`level_thirteen_float_constants.md`) | implemented, features `F13.01` .. `F13.02` |
+| 14 | 14 | string values | the literal `s"..."` of type `str` (UTF-8 checked), the ordering `< <= > >=` of strings through one runtime stub; layout and ownership rules of the string value (`level_fourteen_string_values.md`) | implemented, feature `F14.01` |
+| 15 | 15 | generics at the lowest levels | the level 7 generics from level 1 under the profile, deterministic instance names, explicit instantiation at call sites; the std sort and checked families as one template (`level_fifteen_low_generics.md`) | implemented, feature `F15.01` |
+| 16 and above | 16 | the later rungs of the compiler ladder | pipelines (`$pl`), channels, dynamic trait objects, escaping closures, async traits and cancellation | later, each by its own contract; the level numbers move up by one because level 10 is taken by the state machine rung |
 
-Level numbers above 12 belong to the full compiler written later in the language itself and are outside this document.
+Level numbers above 15 belong to the full compiler written later in the language itself and are outside this document.
 
 ## 3. Level selection
 

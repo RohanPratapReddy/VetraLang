@@ -1,7 +1,7 @@
 # PART memory_walker
 # LEVEL L0
 # OWNER bootstrap-backend
-# REQUIRES state,levels,symbols,types,nodes,memory_types,codegen,codegen_extensions,memory_codegen,tree_emitter,tree_extensions
+# REQUIRES state,levels,symbols,types,nodes,memory_types,codegen,codegen_extensions,memory_codegen,tree_emitter,tree_extensions,string_walker
 # PROVIDES xy_*
 # memory_walker.vtra : the tree walker for the typed memory node kinds and for old nodes of the new types (contract:
 # LADDER_INTERFACES_B.md section 6.4; lowering: spec/level_one_b_semantics.md section 11). tree_emitter calls xy_expr, xy_stmt and xy_param
@@ -266,6 +266,9 @@ $fn:"xy_expr"(int64 node) -> int64 {
     }
     $if (kind == ND_BINARY) {
         $if (xy_compare(node) != 0) {
+            $ret 1;
+        }
+        $if (sw_order_code(node) != 0) {
             $ret 1;
         }
         $ret xy_pointer_op(node);

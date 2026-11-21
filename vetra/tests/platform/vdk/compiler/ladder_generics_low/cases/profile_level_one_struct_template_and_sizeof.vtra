@@ -1,0 +1,28 @@
+$lang: 1;
+$struct: Span[T] { &T base; uint64 len; }
+$fn:"span_make"[T](&T base, uint64 len) -> Span[T] {
+    $var: Span[T] s <- Span[T] { base: base, len: len };
+    $ret s;
+}
+$fn:"span_sum"[T](Span[T] s) -> uint64 {
+    $var: uint64 acc <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        acc += (*(s.base + i) as uint64);
+        i += 1;
+    }
+    $ret acc;
+}
+$fn:"width_of"[T]() -> uint64 {
+    $ret $sizeof(T);
+}
+$buf[uint8:4] bu;
+$fn:"main"() -> int64 {
+    bu[0] <- 1; bu[1] <- 2; bu[2] <- 3; bu[3] <- 4;
+    $var: Span[uint8] s <- span_make[uint8](&bu[0], 4);
+    $var: int64 r <- 0;
+    $if (span_sum[uint8](s) == 10) { r <- r + 1; }
+    $if (width_of[int32]() == 4) { r <- r + 2; }
+    $if (width_of[uint64]() == 8) { r <- r + 4; }
+    $ret r;
+}

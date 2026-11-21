@@ -322,6 +322,13 @@ $fn:"lx_dollar"(int64 cur) -> int64 {
         kw <- xk_cbword(cur, n);
     }
     $if (kw == 0) {
+        kw <- xk_fconst(cur, n);
+        $if (kw != 0) {
+            lx_put(TK_FLOATBITS, kw, cur - st_get(SL_LX_BASE), n);
+            $ret p;
+        }
+    }
+    $if (kw == 0) {
         dg_fail_id(MSG_UNKNOWN_KEYWORD, st_get(SL_LX_TLINE));
     }
     lx_put(kw, 0, cur - st_get(SL_LX_BASE), n);
@@ -363,7 +370,11 @@ $fn:"lx_number"(int64 cur) -> int64 {
     $var: int64 prev <- 0;
     $var: int64 dig <- 0;
     $var: int64 c <- 0;
-    $var: int64 flt <- xl_float(cur);
+    $var: int64 flt <- xl_hexfloat(cur);
+    $if (flt != 0) {
+        $ret flt;
+    }
+    flt <- xl_float(cur);
     $if (flt != 0) {
         $ret flt;
     }

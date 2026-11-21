@@ -60,9 +60,18 @@ $fn:"lv_on_five"(int64 id) -> int64 {
     $ret (st_get(SL_LV_FEATURES) >&s id) & 1;
 }
 
+# lv_prof() -> 1 when the std profile (feature stdprofile, set by --profile std or listed in --feat) is on at a level of at least 1: the
+# features of the levels 6 and 7 and of the levels 13 to 15 then act at every level from 1.
+$fn:"lv_prof"() -> int64 {
+    $if (st_get(SL_LANG) < 1) {
+        $ret 0;
+    }
+    $ret (st_get(SL_LV_FEATURES) >&s FT_STDPROFILE) & 1;
+}
+
 # lv_on_six(id) -> 1 when the effective level is at least 6 and the feature id is on; the guard of every hook of language level 6.
 $fn:"lv_on_six"(int64 id) -> int64 {
-    $if (st_get(SL_LANG) < 6) {
+    $if (st_get(SL_LANG) < 6 && lv_prof() == 0) {
         $ret 0;
     }
     $ret (st_get(SL_LV_FEATURES) >&s id) & 1;
@@ -70,7 +79,7 @@ $fn:"lv_on_six"(int64 id) -> int64 {
 
 # lv_on_seven(id) -> 1 when the effective level is at least 7 and the feature id is on; the guard of every hook of language level 7.
 $fn:"lv_on_seven"(int64 id) -> int64 {
-    $if (st_get(SL_LANG) < 7) {
+    $if (st_get(SL_LANG) < 7 && (lv_prof() == 0 || lv_feature(FT_GENERICLOW) == 0)) {
         $ret 0;
     }
     $ret (st_get(SL_LV_FEATURES) >&s id) & 1;
@@ -116,6 +125,29 @@ $fn:"lv_on_twelve"(int64 id) -> int64 {
     $ret (st_get(SL_LV_FEATURES) >&s id) & 1;
 }
 
+# lv_on_thirteen(id) -> 1 when the effective level is at least 13 (or the std profile is on) and the feature id is on; the guard of every hook of
+# language level 13 (float constants), and likewise lv_on_fourteen (string values) and lv_on_fifteen (generics at the lowest levels).
+$fn:"lv_on_thirteen"(int64 id) -> int64 {
+    $if (st_get(SL_LANG) < 13 && lv_prof() == 0) {
+        $ret 0;
+    }
+    $ret (st_get(SL_LV_FEATURES) >&s id) & 1;
+}
+
+$fn:"lv_on_fourteen"(int64 id) -> int64 {
+    $if (st_get(SL_LANG) < 14 && lv_prof() == 0) {
+        $ret 0;
+    }
+    $ret (st_get(SL_LV_FEATURES) >&s id) & 1;
+}
+
+$fn:"lv_on_fifteen"(int64 id) -> int64 {
+    $if (st_get(SL_LANG) < 15 && lv_prof() == 0) {
+        $ret 0;
+    }
+    $ret (st_get(SL_LV_FEATURES) >&s id) & 1;
+}
+
 # lv_idc(c) -> 1 for a byte of an identifier.
 $fn:"lv_idc"(int64 c) -> int64 {
     $var: int64 low <- c | 32;
@@ -143,10 +175,27 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 54) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52), F9.01 .. F9.02 (ids 53 .. 54), F10.01 (id 55), F11.01 .. F11.02 (ids 56 .. 57), F12.01 .. F12.02 (ids 58 .. 59)
+# lv_feature_late(text, len) -> the feature id of F10.01 (55), F11.01 .. F11.02 (56 .. 57), F12.01 .. F12.02 (58 .. 59), F13.01 .. F13.02 (60 .. 61), F14.01 (62)
+# and F15.01 (63), else 0.
+$fn:"lv_feature_late"(ptr text, int64 len) -> int64 {
+    $var: int64 fam <- 0;
+    $var: int64 num <- 0;
+    $if (len != 6 || load_u8(text) != CH_BIG_F || load_u8(text + 1) != CH_0 + 1 || load_u8(text + 3) != CH_DOT) {
+        $ret 0;
+    }
+    fam <- load_u8(text + 2) - CH_0;
+    num <- lv_number(text + 4, 2);
+    $if (fam == 0 && num == 1) { $ret 55; }
+    $if (fam >= 1 && fam <= 3 && num >= 1 && num <= 2) { $ret 53 + 2 * fam + num; }
+    $if (fam == 4 && num == 1) { $ret 62; }
+    $if (fam == 5 && num == 1) { $ret 63; }
+    $ret 0;
+}
+
+# lv_feature_id(text, len) -> the feature id (1 .. 63) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52), F9.01 .. F9.02 (ids 53 .. 54), F10.01 (id 55), F11.01 .. F11.02 (ids 56 .. 57), F12.01 .. F12.02 (ids 58 .. 59), F13.01 .. F13.02 (ids 60 .. 61), F14.01 (id 62), F15.01 (id 63)
 # or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0asyncfn\0await\0machines\0callables\0objrefs\0packs\0varinit\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0asyncfn\0await\0machines\0callables\0objrefs\0packs\0varinit\0stdprofile\0floatconst\0strvalues\0genericlow\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -220,27 +269,14 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         }
         $ret 0;
     }
-    $if (len == 6 && load_u8(text) == CH_BIG_F && load_u8(text + 1) == CH_0 + 1 && load_u8(text + 2) == CH_0 && load_u8(text + 3) == CH_DOT) {
-        $if (lv_number(text + 4, 2) == 1) {
-            $ret 55;
-        }
+    num <- lv_feature_late(text, len);
+    $if (num != 0) {
+        $ret num;
+    }
+    $if (len == 6 && load_u8(text) == CH_BIG_F && load_u8(text + 1) == CH_0 + 1) {
         $ret 0;
     }
-    $if (len == 6 && load_u8(text) == CH_BIG_F && load_u8(text + 1) == CH_0 + 1 && load_u8(text + 2) == CH_0 + 1 && load_u8(text + 3) == CH_DOT) {
-        num <- lv_number(text + 4, 2);
-        $if (num >= 1 && num <= 2) {
-            $ret num + 55;
-        }
-        $ret 0;
-    }
-    $if (len == 6 && load_u8(text) == CH_BIG_F && load_u8(text + 1) == CH_0 + 1 && load_u8(text + 2) == CH_0 + 2 && load_u8(text + 3) == CH_DOT) {
-        num <- lv_number(text + 4, 2);
-        $if (num >= 1 && num <= 2) {
-            $ret num + 57;
-        }
-        $ret 0;
-    }
-    $while (id <= 59) {
+    $while (id <= 63) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -338,7 +374,8 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     $var: int64 isl <- sr_eq_str(arg, "--lang");
     $var: int64 isf <- sr_eq_str(arg, "--feat");
     $var: int64 isr <- sr_eq_str(arg, "--root");
-    $if (isl == 0 && isf == 0 && isr == 0) {
+    $var: int64 isp <- sr_eq_str(arg, "--profile");
+    $if (isl == 0 && isf == 0 && isr == 0 && isp == 0) {
         $ret 0;
     }
     $if (idx + 1 >= argc) {
@@ -351,6 +388,11 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
             dg_usage();
         }
         st_set(SL_DR_LANGOPT, num + 1);
+    } $else $if (isp != 0) {
+        $if (sr_eq_str(val, "std") == 0) {
+            dg_usage();
+        }
+        st_set(SL_LV_PROFILE, 1);
     } $else $if (isf != 0) {
         mask <- lv_feat_list(val);
         $if (mask == 0) {
@@ -372,9 +414,12 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(SL_LANG, opt - 1);
     }
-    st_set(SL_LV_FEATURES, LV_ALL_FEATURES);
+    st_set(SL_LV_FEATURES, LV_ALL_FEATURES | (1 <&s 63));
     $if (fopt != 0) {
         st_set(SL_LV_FEATURES, fopt & ~1);
+    }
+    $if (st_get(SL_LV_PROFILE) != 0) {
+        st_set(SL_LV_FEATURES, st_get(SL_LV_FEATURES) | (1 <&s FT_STDPROFILE));
     }
     st_set(SL_LV_SKIP, 0);
     st_set(SL_LV_LINE, 1);

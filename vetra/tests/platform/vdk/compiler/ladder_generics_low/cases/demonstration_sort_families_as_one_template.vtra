@@ -1,0 +1,319 @@
+$lang: 1;
+$fn:"clib_less"[T](T a, T b) -> bool {
+    $ret a < b;
+}
+$fn:"clib_depth_bound"(uint64 n) -> uint64 {
+    $var: uint64 d <- 0;
+    $var: uint64 v <- n;
+    $while (v > 1) {
+        v <- v >&s 1;
+        d += 1;
+    }
+    $ret 2 * d;
+}
+$fn:"clib_isort"[T](&[T] a, uint64 lo, uint64 hi) {
+    $var: uint64 i <- lo + 1;
+    $var: uint64 j <- 0;
+    $var: T t <- 0;
+    $while (i < hi) {
+        t <- a[i];
+        j <- i;
+        $while (j > lo && clib_less[T](t, a[j - 1])) {
+            a[j] <- a[j - 1];
+            j -= 1;
+        }
+        a[j] <- t;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"clib_sift"[T](&[T] a, uint64 lo, uint64 root, uint64 n) {
+    $var: uint64 r <- root;
+    $var: uint64 child <- 0;
+    $var: T t <- 0;
+    $loop {
+        child <- 2 * r + 1;
+        $if (child >= n) {
+            $ret;
+        }
+        $if (child + 1 < n && clib_less[T](a[lo + child], a[lo + child + 1])) {
+            child += 1;
+        }
+        $if (!clib_less[T](a[lo + r], a[lo + child])) {
+            $ret;
+        }
+        t <- a[lo + r];
+        a[lo + r] <- a[lo + child];
+        a[lo + child] <- t;
+        r <- child;
+    }
+    $ret;
+}
+
+$fn:"clib_heap"[T](&[T] a, uint64 lo, uint64 hi) {
+    $var: uint64 n <- hi - lo;
+    $var: uint64 i <- n // 2;
+    $var: T t <- 0;
+    $while (i > 0) {
+        i -= 1;
+        clib_sift[T](a, lo, i, n);
+    }
+    i <- n;
+    $while (i > 1) {
+        i -= 1;
+        t <- a[lo];
+        a[lo] <- a[lo + i];
+        a[lo + i] <- t;
+        clib_sift[T](a, lo, 0, i);
+    }
+    $ret;
+}
+
+$fn:"clib_part"[T](&[T] a, uint64 lo, uint64 hi) -> uint64 {
+    $var: uint64 mid <- lo + (hi - lo) // 2;
+    $var: uint64 last <- hi - 1;
+    $var: uint64 i <- lo;
+    $var: uint64 j <- lo;
+    $var: T t <- 0;
+    $if (clib_less[T](a[mid], a[lo])) {
+        t <- a[mid]; a[mid] <- a[lo]; a[lo] <- t;
+    }
+    $if (clib_less[T](a[last], a[lo])) {
+        t <- a[last]; a[last] <- a[lo]; a[lo] <- t;
+    }
+    $if (clib_less[T](a[last], a[mid])) {
+        t <- a[last]; a[last] <- a[mid]; a[mid] <- t;
+    }
+    t <- a[mid]; a[mid] <- a[last]; a[last] <- t;
+    $while (j < last) {
+        $if (clib_less[T](a[j], a[last])) {
+            t <- a[i]; a[i] <- a[j]; a[j] <- t;
+            i += 1;
+        }
+        j += 1;
+    }
+    t <- a[i]; a[i] <- a[last]; a[last] <- t;
+    $ret i;
+}
+
+$fn:"clib_intro"[T](&[T] a, uint64 lo, uint64 hi, uint64 depth) {
+    $var: uint64 l <- lo;
+    $var: uint64 d <- depth;
+    $var: uint64 p <- 0;
+    $while (hi - l > 16) {
+        $if (d == 0) {
+            clib_heap[T](a, l, hi);
+            $ret;
+        }
+        d -= 1;
+        p <- clib_part[T](a, l, hi);
+        clib_intro[T](a, l, p, d);
+        l <- p + 1;
+    }
+    clib_isort[T](a, l, hi);
+    $ret;
+}
+
+$fn:"c_qsort"[T](&[T] a) {
+    $if (a.len < 2) {
+        $ret;
+    }
+    clib_intro[T](a, 0, a.len, clib_depth_bound(a.len));
+    $ret;
+}
+
+$fn:"c_bsearch"[T](&[T] a, T key, &uint64 index) -> bool {
+    $var: uint64 l <- 0;
+    $var: uint64 u <- a.len;
+    $var: uint64 idx <- 0;
+    $while (l < u) {
+        idx <- (l + u) // 2;
+        $if (clib_less[T](key, a[idx])) {
+            u <- idx;
+        } $else {
+            $if (clib_less[T](a[idx], key)) {
+                l <- idx + 1;
+            } $else {
+                *index <- idx;
+                $ret true;
+            }
+        }
+    }
+    $ret false;
+}
+
+$fn:"c_is_sorted"[T](&[T] a) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < a.len) {
+        $if (clib_less[T](a[i], a[i - 1])) {
+            $ret false;
+        }
+        i += 1;
+    }
+    $ret true;
+}
+$fn:"fill_state"(uint64 s) -> uint64 {
+    $ret s * 6364136223846793005 + 1442695040888963407;
+}
+$buf[int8:64] buf_i8;
+$buf[int16:64] buf_i16;
+$buf[int32:64] buf_i32;
+$buf[int64:64] buf_i64;
+$buf[uint8:64] buf_u8;
+$buf[uint16:64] buf_u16;
+$buf[uint32:64] buf_u32;
+$buf[uint64:64] buf_u64;
+$buf[uint64:1] idxbuf;
+$fn:"main"() -> int64 {
+    $var: uint64 st <- 12345;
+    $var: int64 r <- 0;
+    $var: int64 ok <- 0;
+    $var: int64 k <- 0;
+    $var: uint64 idx <- 0;
+    $var: &[int8] v_i8 <- $slice(buf_i8, 64);
+    $var: &[int16] v_i16 <- $slice(buf_i16, 64);
+    $var: &[int32] v_i32 <- $slice(buf_i32, 64);
+    $var: &[int64] v_i64 <- $slice(buf_i64, 64);
+    $var: &[uint8] v_u8 <- $slice(buf_u8, 64);
+    $var: &[uint16] v_u16 <- $slice(buf_u16, 64);
+    $var: &[uint32] v_u32 <- $slice(buf_u32, 64);
+    $var: &[uint64] v_u64 <- $slice(buf_u64, 64);
+    st <- fill_state(st);
+    k <- 0;
+    $while (k < 64) {
+        st <- fill_state(st);
+        buf_i8[k] <- (st >&s 29) as int8;
+        k += 1;
+    }
+    c_qsort[int8](v_i8);
+    $if (c_is_sorted[int8](v_i8)) { r <- r + 1; }
+    k <- 0;
+    ok <- 1;
+    $while (k < 64) {
+        $if (!c_bsearch[int8](v_i8, v_i8[k], &idx)) { ok <- 0; }
+        $if (v_i8[idx] != v_i8[k]) { ok <- 0; }
+        k += 1;
+    }
+    r <- r + ok * 16;
+    st <- fill_state(st);
+    k <- 0;
+    $while (k < 64) {
+        st <- fill_state(st);
+        buf_i16[k] <- (st >&s 29) as int16;
+        k += 1;
+    }
+    c_qsort[int16](v_i16);
+    $if (c_is_sorted[int16](v_i16)) { r <- r + 1; }
+    k <- 0;
+    ok <- 1;
+    $while (k < 64) {
+        $if (!c_bsearch[int16](v_i16, v_i16[k], &idx)) { ok <- 0; }
+        $if (v_i16[idx] != v_i16[k]) { ok <- 0; }
+        k += 1;
+    }
+    r <- r + ok * 16;
+    st <- fill_state(st);
+    k <- 0;
+    $while (k < 64) {
+        st <- fill_state(st);
+        buf_i32[k] <- (st >&s 29) as int32;
+        k += 1;
+    }
+    c_qsort[int32](v_i32);
+    $if (c_is_sorted[int32](v_i32)) { r <- r + 1; }
+    k <- 0;
+    ok <- 1;
+    $while (k < 64) {
+        $if (!c_bsearch[int32](v_i32, v_i32[k], &idx)) { ok <- 0; }
+        $if (v_i32[idx] != v_i32[k]) { ok <- 0; }
+        k += 1;
+    }
+    r <- r + ok * 16;
+    st <- fill_state(st);
+    k <- 0;
+    $while (k < 64) {
+        st <- fill_state(st);
+        buf_i64[k] <- (st >&s 29) as int64;
+        k += 1;
+    }
+    c_qsort[int64](v_i64);
+    $if (c_is_sorted[int64](v_i64)) { r <- r + 1; }
+    k <- 0;
+    ok <- 1;
+    $while (k < 64) {
+        $if (!c_bsearch[int64](v_i64, v_i64[k], &idx)) { ok <- 0; }
+        $if (v_i64[idx] != v_i64[k]) { ok <- 0; }
+        k += 1;
+    }
+    r <- r + ok * 16;
+    st <- fill_state(st);
+    k <- 0;
+    $while (k < 64) {
+        st <- fill_state(st);
+        buf_u8[k] <- (st >&s 29) as uint8;
+        k += 1;
+    }
+    c_qsort[uint8](v_u8);
+    $if (c_is_sorted[uint8](v_u8)) { r <- r + 1; }
+    k <- 0;
+    ok <- 1;
+    $while (k < 64) {
+        $if (!c_bsearch[uint8](v_u8, v_u8[k], &idx)) { ok <- 0; }
+        $if (v_u8[idx] != v_u8[k]) { ok <- 0; }
+        k += 1;
+    }
+    r <- r + ok * 16;
+    st <- fill_state(st);
+    k <- 0;
+    $while (k < 64) {
+        st <- fill_state(st);
+        buf_u16[k] <- (st >&s 29) as uint16;
+        k += 1;
+    }
+    c_qsort[uint16](v_u16);
+    $if (c_is_sorted[uint16](v_u16)) { r <- r + 1; }
+    k <- 0;
+    ok <- 1;
+    $while (k < 64) {
+        $if (!c_bsearch[uint16](v_u16, v_u16[k], &idx)) { ok <- 0; }
+        $if (v_u16[idx] != v_u16[k]) { ok <- 0; }
+        k += 1;
+    }
+    r <- r + ok * 16;
+    st <- fill_state(st);
+    k <- 0;
+    $while (k < 64) {
+        st <- fill_state(st);
+        buf_u32[k] <- (st >&s 29) as uint32;
+        k += 1;
+    }
+    c_qsort[uint32](v_u32);
+    $if (c_is_sorted[uint32](v_u32)) { r <- r + 1; }
+    k <- 0;
+    ok <- 1;
+    $while (k < 64) {
+        $if (!c_bsearch[uint32](v_u32, v_u32[k], &idx)) { ok <- 0; }
+        $if (v_u32[idx] != v_u32[k]) { ok <- 0; }
+        k += 1;
+    }
+    r <- r + ok * 16;
+    st <- fill_state(st);
+    k <- 0;
+    $while (k < 64) {
+        st <- fill_state(st);
+        buf_u64[k] <- (st >&s 29) as uint64;
+        k += 1;
+    }
+    c_qsort[uint64](v_u64);
+    $if (c_is_sorted[uint64](v_u64)) { r <- r + 1; }
+    k <- 0;
+    ok <- 1;
+    $while (k < 64) {
+        $if (!c_bsearch[uint64](v_u64, v_u64[k], &idx)) { ok <- 0; }
+        $if (v_u64[idx] != v_u64[k]) { ok <- 0; }
+        k += 1;
+    }
+    r <- r + ok * 16;
+    $ret r;
+}

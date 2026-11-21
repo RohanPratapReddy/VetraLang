@@ -111,12 +111,16 @@ All parts listed in `order.txt` exist, are tested and are joined into the commit
 | `machine_expander` | `qm_` | 10 | state machines: `$stmac` blocks parsed and checked, lowered to constants, a struct, the transition table `name_next`, the dispatch switch, `name_step`, hooks and one `name_fire_<event>` per event (contract `LADDER_INTERFACES_L.md`) |
 | `callable_expander` | `cb_` | 11 | callable values and references: `$callable` to function pointer types, function names as values to `&name`, `$obj` to `&T` and `&name`, `$ins` to `ptr` and one data block per class (contract `LADDER_INTERFACES_M.md`) |
 | `pack_expander` | `pk_` | 12 | packs: the token port of the front end expander (templates, call shapes, instances `<fn>__<shape>`, lockstep `for`, pop, index, splat calls) and the untyped `$var` (contract `LADDER_INTERFACES_N.md`) |
+| `string_templates` | `ss_` | 14 | generated from `spec/ladder_templates_p.table`: the string order stub and the four operator rows (`tools/generate_templates.sh --string-*`) |
+| `string_walker` | `sw_` | 14 | code of the ordering of two strings: arguments, call of the order stub, the operator row |
 
 The unit main is appended by `../../tools/amalgam.sh` (`$fn:"main"(...) { $ret dr_run(argc, argv); }`, option `--entry`): a part cannot provide `main` because the part header grammar needs a prefix. The symbol budget printed by `amalgam.sh` (ceiling 16,384 live symbols at the default arena, 32,768 from `--arena-mb 34`) is 3,110 of 32,768 for the whole compiler with both rungs; the tests build it with `--arena-mb 24` and the chain primitive compiler, first, second and third generation is `../../build_chain.sh`. Features of later language levels land in new part files named for the feature, with a one-line hook in the base part.
 
 ## Language levels at the command line
 
 `--lang 9` and `$lang: 9;` select level 9, async functions and await (`LADDER_INTERFACES_K.md`; the two features `F9.01` .. `F9.02` `asyncfn await` take the feature bits 53 and 54; the part `async_expander`, called by the driver before `tx_run`).
+
+`--lang 13`, `--lang 14`, `--lang 15` and the pragmas select the std profile levels: floats at every level, hexadecimal float literals, `$inf` and `$nan` (level 13, `LADDER_INTERFACES_O.md`, features `F13.01` `F13.02` `stdprofile floatconst`, bits 60 and 61), string values (level 14, `LADDER_INTERFACES_P.md`, feature `F14.01` `strvalues`, bit 62; parts `string_templates` and `string_walker`) and generics from level 1 (level 15, `LADDER_INTERFACES_Q.md`, feature `F15.01` `genericlow`, bit 63). `--profile std` adds the opt-in feature `stdprofile`, which lowers the level floors of floats (6) and generics (7) and opens the features of the levels 13 to 15 at every level from 1; it is the only feature that `--lang` does not turn on.
 
 `--lang 12` and `$lang: 12;` select level 12, packs and untyped declarations (`LADDER_INTERFACES_N.md`; the features `F12.01` `F12.02` `packs varinit` take the feature bits 58 and 59; the part `pack_expander`, called by the driver before `cb_run`).
 

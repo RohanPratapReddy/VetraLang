@@ -1058,6 +1058,7 @@ $fn:"mg_text_k"(int64 id) -> ptr {
     $if (id == 302) { $ret "lockstep for names a parameter that is not a pack"; }
     $if (id == 303) { $ret "pack expansion capacity exceeded"; }
     $if (id == 304) { $ret "pack parameter shape not supported"; }
+    $if (id == 305) { $ret "invalid UTF-8 in string value literal"; }
     $ret "unknown message";
 }
 
@@ -1073,19 +1074,19 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 211 && id <= 240) { $ret mg_text_h(id); }
     $if (id >= 241 && id <= 270) { $ret mg_text_i(id); }
     $if (id >= 271 && id <= 300) { $ret mg_text_j(id); }
-    $if (id >= 301 && id <= 304) { $ret mg_text_k(id); }
+    $if (id >= 301 && id <= 305) { $ret mg_text_k(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 304) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 305) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 304;
+    $ret 305;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -1660,9 +1661,18 @@ $fn:"lv_on_five"(int64 id) -> int64 {
     $ret (st_get(320) >&s id) & 1;
 }
 
+# lv_prof() -> 1 when the std profile (feature stdprofile, set by --profile std or listed in --feat) is on at a level of at least 1: the
+# features of the levels 6 and 7 and of the levels 13 to 15 then act at every level from 1.
+$fn:"lv_prof"() -> int64 {
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s 60) & 1;
+}
+
 # lv_on_six(id) -> 1 when the effective level is at least 6 and the feature id is on; the guard of every hook of language level 6.
 $fn:"lv_on_six"(int64 id) -> int64 {
-    $if (st_get(7) < 6) {
+    $if (st_get(7) < 6 && lv_prof() == 0) {
         $ret 0;
     }
     $ret (st_get(320) >&s id) & 1;
@@ -1670,7 +1680,7 @@ $fn:"lv_on_six"(int64 id) -> int64 {
 
 # lv_on_seven(id) -> 1 when the effective level is at least 7 and the feature id is on; the guard of every hook of language level 7.
 $fn:"lv_on_seven"(int64 id) -> int64 {
-    $if (st_get(7) < 7) {
+    $if (st_get(7) < 7 && (lv_prof() == 0 || lv_feature(63) == 0)) {
         $ret 0;
     }
     $ret (st_get(320) >&s id) & 1;
@@ -1716,6 +1726,29 @@ $fn:"lv_on_twelve"(int64 id) -> int64 {
     $ret (st_get(320) >&s id) & 1;
 }
 
+# lv_on_thirteen(id) -> 1 when the effective level is at least 13 (or the std profile is on) and the feature id is on; the guard of every hook of
+# language level 13 (float constants), and likewise lv_on_fourteen (string values) and lv_on_fifteen (generics at the lowest levels).
+$fn:"lv_on_thirteen"(int64 id) -> int64 {
+    $if (st_get(7) < 13 && lv_prof() == 0) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+$fn:"lv_on_fourteen"(int64 id) -> int64 {
+    $if (st_get(7) < 14 && lv_prof() == 0) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+$fn:"lv_on_fifteen"(int64 id) -> int64 {
+    $if (st_get(7) < 15 && lv_prof() == 0) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
 # lv_idc(c) -> 1 for a byte of an identifier.
 $fn:"lv_idc"(int64 c) -> int64 {
     $var: int64 low <- c | 32;
@@ -1743,10 +1776,27 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 54) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52), F9.01 .. F9.02 (ids 53 .. 54), F10.01 (id 55), F11.01 .. F11.02 (ids 56 .. 57), F12.01 .. F12.02 (ids 58 .. 59)
+# lv_feature_late(text, len) -> the feature id of F10.01 (55), F11.01 .. F11.02 (56 .. 57), F12.01 .. F12.02 (58 .. 59), F13.01 .. F13.02 (60 .. 61), F14.01 (62)
+# and F15.01 (63), else 0.
+$fn:"lv_feature_late"(ptr text, int64 len) -> int64 {
+    $var: int64 fam <- 0;
+    $var: int64 num <- 0;
+    $if (len != 6 || load_u8(text) != 70 || load_u8(text + 1) != 48 + 1 || load_u8(text + 3) != 46) {
+        $ret 0;
+    }
+    fam <- load_u8(text + 2) - 48;
+    num <- lv_number(text + 4, 2);
+    $if (fam == 0 && num == 1) { $ret 55; }
+    $if (fam >= 1 && fam <= 3 && num >= 1 && num <= 2) { $ret 53 + 2 * fam + num; }
+    $if (fam == 4 && num == 1) { $ret 62; }
+    $if (fam == 5 && num == 1) { $ret 63; }
+    $ret 0;
+}
+
+# lv_feature_id(text, len) -> the feature id (1 .. 63) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46), F7.01 .. F7.03 (ids 47 .. 49), F8.01 .. F8.03 (ids 50 .. 52), F9.01 .. F9.02 (ids 53 .. 54), F10.01 (id 55), F11.01 .. F11.02 (ids 56 .. 57), F12.01 .. F12.02 (ids 58 .. 59), F13.01 .. F13.02 (ids 60 .. 61), F14.01 (id 62), F15.01 (id 63)
 # or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0asyncfn\0await\0machines\0callables\0objrefs\0packs\0varinit\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0generics\0genericinfer\0constgenerics\0traits\0traitbounds\0closures\0asyncfn\0await\0machines\0callables\0objrefs\0packs\0varinit\0stdprofile\0floatconst\0strvalues\0genericlow\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -1820,27 +1870,14 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         }
         $ret 0;
     }
-    $if (len == 6 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 1 && load_u8(text + 2) == 48 && load_u8(text + 3) == 46) {
-        $if (lv_number(text + 4, 2) == 1) {
-            $ret 55;
-        }
+    num <- lv_feature_late(text, len);
+    $if (num != 0) {
+        $ret num;
+    }
+    $if (len == 6 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 1) {
         $ret 0;
     }
-    $if (len == 6 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 1 && load_u8(text + 2) == 48 + 1 && load_u8(text + 3) == 46) {
-        num <- lv_number(text + 4, 2);
-        $if (num >= 1 && num <= 2) {
-            $ret num + 55;
-        }
-        $ret 0;
-    }
-    $if (len == 6 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 1 && load_u8(text + 2) == 48 + 2 && load_u8(text + 3) == 46) {
-        num <- lv_number(text + 4, 2);
-        $if (num >= 1 && num <= 2) {
-            $ret num + 57;
-        }
-        $ret 0;
-    }
-    $while (id <= 59) {
+    $while (id <= 63) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -1938,7 +1975,8 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     $var: int64 isl <- sr_eq_str(arg, "--lang");
     $var: int64 isf <- sr_eq_str(arg, "--feat");
     $var: int64 isr <- sr_eq_str(arg, "--root");
-    $if (isl == 0 && isf == 0 && isr == 0) {
+    $var: int64 isp <- sr_eq_str(arg, "--profile");
+    $if (isl == 0 && isf == 0 && isr == 0 && isp == 0) {
         $ret 0;
     }
     $if (idx + 1 >= argc) {
@@ -1947,10 +1985,15 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     val <- load_i64(argv + (idx + 1) * 8);
     $if (isl != 0) {
         num <- lv_number(val, sr_len(val));
-        $if (num < 0 || num > 12) {
+        $if (num < 0 || num > 15) {
             dg_usage();
         }
         st_set(1553, num + 1);
+    } $else $if (isp != 0) {
+        $if (sr_eq_str(val, "std") == 0) {
+            dg_usage();
+        }
+        st_set(327, 1);
     } $else $if (isf != 0) {
         mask <- lv_feat_list(val);
         $if (mask == 0) {
@@ -1972,9 +2015,12 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(7, opt - 1);
     }
-    st_set(320, 1152921504606846974);
+    st_set(320, 8070450532247928830 | (1 <&s 63));
     $if (fopt != 0) {
         st_set(320, fopt & ~1);
+    }
+    $if (st_get(327) != 0) {
+        st_set(320, st_get(320) | (1 <&s 60));
     }
     st_set(321, 0);
     st_set(322, 1);
@@ -2133,7 +2179,7 @@ $fn:"lv_probe"(ptr src, int64 len) -> int64 {
         $ret 0;
     }
     val <- st_get(324);
-    $if (val > 12) {
+    $if (val > 15) {
         dg_fail_id(97, st_get(325));
     }
     $if (opt > 0 && val > opt - 1) {
@@ -2322,6 +2368,21 @@ $fn:"xk_cbword"(ptr text, int64 len) -> int64 {
     $ret 0;
 }
 
+# xk_fconst(text, len) -> the float64 bit pattern of `$inf` (positive infinity) or `$nan` (the quiet NaN, sign clear) when the $-lexeme (with the
+# dollar) is one of them and the floats and floatconst features are on, else 0.
+$fn:"xk_fconst"(ptr text, int64 len) -> int64 {
+    $if (lv_on_six(44) == 0 || lv_on_thirteen(61) == 0) {
+        $ret 0;
+    }
+    $if (len == 4 && sr_eq(text, "$inf", 4) != 0) {
+        $ret 9218868437227405312;
+    }
+    $if (len == 4 && sr_eq(text, "$nan", 4) != 0) {
+        $ret 9221120237041090560;
+    }
+    $ret 0;
+}
+
 # xk_lookup(hash, text, len) -> the keyword kind of the lexeme ($-lexemes with the dollar, as and in without), 0 when it is none, when the
 # level is 0 or when the feature of the keyword is off.
 $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
@@ -2422,6 +2483,8 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 165) { $ret "ST_WORD"; }
     $if (kind == 187) { $ret "CB_WORD"; }
     $if (kind == 188) { $ret "PK_WORD"; }
+    $if (kind == 189) { $ret "FLOATBITS"; }
+    $if (kind == 190) { $ret "STRVAL"; }
     $if (kind == 163) { $ret "OP_FATARROW"; }
     $if (kind == 164) { $ret "OP_AT"; }
     $if (kind == 162) { $ret "OP_SCOPE"; }
@@ -2484,6 +2547,8 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 165) { $ret "a state machine word"; }
     $if (kind == 187) { $ret "a callable or reference word"; }
     $if (kind == 188) { $ret "the pack index word"; }
+    $if (kind == 189) { $ret "floating-point literal"; }
+    $if (kind == 190) { $ret "string value literal"; }
     $if (kind == 163) { $ret "'=>'"; }
     $if (kind == 164) { $ret "'@'"; }
     $if (kind == 162) { $ret "'::'"; }
@@ -2912,6 +2977,13 @@ $fn:"lx_dollar"(int64 cur) -> int64 {
         kw <- xk_cbword(cur, n);
     }
     $if (kw == 0) {
+        kw <- xk_fconst(cur, n);
+        $if (kw != 0) {
+            lx_put(189, kw, cur - st_get(276), n);
+            $ret p;
+        }
+    }
+    $if (kw == 0) {
         dg_fail_id(46, st_get(266));
     }
     lx_put(kw, 0, cur - st_get(276), n);
@@ -2953,7 +3025,11 @@ $fn:"lx_number"(int64 cur) -> int64 {
     $var: int64 prev <- 0;
     $var: int64 dig <- 0;
     $var: int64 c <- 0;
-    $var: int64 flt <- xl_float(cur);
+    $var: int64 flt <- xl_hexfloat(cur);
+    $if (flt != 0) {
+        $ret flt;
+    }
+    flt <- xl_float(cur);
     $if (flt != 0) {
         $ret flt;
     }
@@ -6890,6 +6966,9 @@ $fn:"xl_prefixed"(int64 cur) -> int64 {
     $if (st_get(7) < 1 || lv_on(6) == 0) {
         $ret 0;
     }
+    $if (c == 115 && lx_byte(cur + 1) == 34 && lv_on_fourteen(62) != 0) {
+        $ret xl_strval(cur);
+    }
     $if ((c != 98 && c != 99) || lx_byte(cur + 1) != 34) {
         $ret 0;
     }
@@ -6906,6 +6985,73 @@ $fn:"xl_prefixed"(int64 cur) -> int64 {
     store_u8(entry + 8 + n, 0);
     st_set(420, 0);
     lx_put(kind, entry - ar_base(6), cur - st_get(276), last - cur);
+    $ret last;
+}
+
+# xl_utf8_ok(p, n) -> 1 when the n bytes at p are well formed UTF-8 (shortest forms, no surrogates, at most U+10FFFF), else 0.
+$fn:"xl_utf8_ok"(ptr p, int64 n) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 c <- 0;
+    $var: int64 need <- 0;
+    $var: int64 lo <- 128;
+    $var: int64 hi <- 191;
+    $var: int64 k <- 0;
+    $var: int64 b <- 0;
+    $while (idx < n) {
+        c <- load_u8(p + idx);
+        idx <- idx + 1;
+        $if (c < 128) {
+            need <- 0;
+        } $else $if (c >= 194 && c <= 223) {
+            need <- 1;
+            lo <- 128;
+            hi <- 191;
+        } $else $if (c >= 224 && c <= 239) {
+            need <- 2;
+            lo <- 128;
+            hi <- 191;
+            $if (c == 224) { lo <- 160; }
+            $if (c == 237) { hi <- 159; }
+        } $else $if (c >= 240 && c <= 244) {
+            need <- 3;
+            lo <- 128;
+            hi <- 191;
+            $if (c == 240) { lo <- 144; }
+            $if (c == 244) { hi <- 143; }
+        } $else {
+            $ret 0;
+        }
+        k <- 0;
+        $while (k < need) {
+            $if (idx >= n) { $ret 0; }
+            b <- load_u8(p + idx);
+            $if (b < lo || b > hi) { $ret 0; }
+            lo <- 128;
+            hi <- 191;
+            idx <- idx + 1;
+            k <- k + 1;
+        }
+    }
+    $ret 1;
+}
+
+# xl_strval(cur) -> the cursor after the string value literal s"..." at cur (token TK_STRVAL, the decoded bytes in the string region like a plain
+# string); the bytes must be well formed UTF-8 (the invalid UTF-8 message otherwise). Escapes are those of a plain string, \xHH included.
+$fn:"xl_strval"(int64 cur) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 last <- 0;
+    $var: int64 entry <- 0;
+    st_set(420, 0);
+    n <- lx_str_walk(cur + 2, 0);
+    last <- st_get(274);
+    entry <- ar_alloc(6, 8 + n + 1);
+    store_i64(entry, n);
+    lx_str_walk(cur + 2, entry + 8);
+    store_u8(entry + 8 + n, 0);
+    $if (xl_utf8_ok(entry + 8, n) == 0) {
+        dg_fail_id(305, st_get(266));
+    }
+    lx_put(190, entry - ar_base(6), cur - st_get(276), last - cur);
     $ret last;
 }
 
@@ -7279,6 +7425,115 @@ $fn:"xl_float"(int64 cur) -> int64 {
         st_set(419, code <&s 24);
     }
     lx_put(185, mant | ((exp + 64) <&s 54), cur - st_get(276), p - cur);
+    $ret p;
+}
+
+# xl_hex_shape(cur) -> 1 when the text at cur is 0x, hexadecimal digits, an optional dot with at least one hexadecimal digit after it, p or P,
+# an optional sign and a decimal digit: the shape of a hexadecimal floating-point literal (the binary exponent is required).
+$fn:"xl_hex_shape"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 p <- cur + 2;
+    $var: int64 c <- 0;
+    $var: int64 nd <- 0;
+    $if (cur + 2 >= end || load_u8(cur) != 48 || load_u8(cur + 1) != 120) {
+        $ret 0;
+    }
+    $while (p < end && lx_dval(load_u8(p)) < 16) {
+        p <- p + 1;
+        nd <- nd + 1;
+    }
+    $if (p + 1 < end && load_u8(p) == 46 && lx_dval(load_u8(p + 1)) < 16) {
+        p <- p + 1;
+        $while (p < end && lx_dval(load_u8(p)) < 16) {
+            p <- p + 1;
+            nd <- nd + 1;
+        }
+    }
+    $if (nd == 0 || p >= end || (load_u8(p) != 112 && load_u8(p) != 80)) {
+        $ret 0;
+    }
+    c <- lx_byte(p + 1);
+    $if (c == 43 || c == 45) {
+        c <- lx_byte(p + 2);
+    }
+    $ret c >= 48 && c <= 57;
+}
+
+# xl_hexfloat(cur) -> the cursor after the hexadecimal floating-point literal at cur (0x, digits, an optional fraction, p, a signed decimal exponent
+# that is a power of two, an optional f32 or f64 suffix), the token TK_FLOATBITS with the exact float64 bit pattern as its value, or 0 when the
+# text is no such literal or the profile feature floatconst is off. The significant bits must fit 53 (zero digits beyond them are dropped
+# exactly) and the value must be a normal float64 (and a normal float32 under the f32 suffix): the range error otherwise.
+$fn:"xl_hexfloat"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 tl <- st_get(266);
+    $var: int64 p <- cur + 2;
+    $var: int64 mant <- 0;
+    $var: int64 e2 <- 0;
+    $var: int64 dig <- 0;
+    $var: int64 frac <- 0;
+    $var: int64 sign <- 1;
+    $var: int64 num <- 0;
+    $var: int64 code <- 0;
+    $var: int64 top <- 52;
+    $var: int64 big <- 0;
+    $var: int64 bits <- 0;
+    $if (lv_on_six(44) == 0 || lv_on_thirteen(61) == 0 || xl_hex_shape(cur) == 0) {
+        $ret 0;
+    }
+    $while (p < end && (lx_dval(load_u8(p)) < 16 || (load_u8(p) == 46 && frac == 0))) {
+        $if (load_u8(p) == 46) {
+            frac <- 1;
+        } $else {
+            dig <- lx_dval(load_u8(p));
+            $if (mant < 562949953421312) {
+                mant <- mant * 16 + dig;
+                $if (frac != 0) {
+                    e2 <- e2 - 4;
+                }
+            } $else {
+                $if (dig != 0) {
+                    dg_fail_id(246, tl);
+                }
+                $if (frac == 0) {
+                    e2 <- e2 + 4;
+                }
+            }
+        }
+        p <- p + 1;
+    }
+    p <- p + 1;
+    $if (load_u8(p) == 45) {
+        sign <- -1;
+        p <- p + 1;
+    } $else $if (load_u8(p) == 43) {
+        p <- p + 1;
+    }
+    $while (p < end && load_u8(p) >= 48 && load_u8(p) <= 57) {
+        $if (num < 100000) {
+            num <- num * 10 + (load_u8(p) - 48);
+        }
+        p <- p + 1;
+    }
+    code <- xl_float_suffix(p);
+    $if (code < 0) {
+        dg_fail_id(247, tl);
+    }
+    e2 <- e2 + sign * num;
+    $if (mant != 0) {
+        $while ((mant >&s top) == 0) {
+            top <- top - 1;
+        }
+        big <- e2 + top;
+        $if (big < -1022 || big > 1023 || (code == 11 && (big < -126 || big > 127))) {
+            dg_fail_id(246, tl);
+        }
+        bits <- ((big + 1023) <&s 52) | ((mant <&s (52 - top)) & 4503599627370495);
+    }
+    $if (code != 0) {
+        p <- p + 3;
+        st_set(419, code <&s 24);
+    }
+    lx_put(189, bits, cur - st_get(276), p - cur);
     $ret p;
 }
 # ---- part: units_loader ----
@@ -10818,7 +11073,17 @@ $fn:"mv_fat_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
             mv_fail(150, line);
         }
     }
+    $if (mv_order_ok(op) != 0 && lls != 0 && rls != 0) {
+        nd_set(left, 1, sw);
+        nd_set(right, 1, sw);
+        $ret 4;
+    }
     $ret mv_fail(149, line);
+}
+
+# mv_order_ok(op) -> 1 for the ordering operators < <= > >= when string values are available (language level 14 or the std profile, feature strvalues).
+$fn:"mv_order_ok"(int64 op) -> int64 {
+    $ret (op == 77 || op == 78 || op == 79 || op == 80) && lv_on_fourteen(62) != 0;
 }
 
 # mv_binary(op, left, right, line) -> the result type word of the binary operator token kind op over the nodes left and right, or -1
@@ -11537,8 +11802,11 @@ $fn:"xe_primary"(int64 kind, int64 line) -> int64 {
     $if (kind == 148) {
         $ret xi_declassify(kind, line);
     }
-    $if (kind == 185) {
+    $if (kind == 185 || kind == 189) {
         $ret fl_primary(kind, line);
+    }
+    $if (kind == 190) {
+        $ret xe_strval(line);
     }
     $if (lv_on(6) == 0) {
         $ret 0;
@@ -11567,6 +11835,15 @@ $fn:"xe_primary"(int64 kind, int64 line) -> int64 {
         $ret node;
     }
     $ret 0;
+}
+
+# xe_strval(line) -> the node of the string value literal s"..." at the cursor (consumed): ND_STR typed str (the slice &[uint8]), a = the address of the
+# bytes in the string region, b = their count. The lexer checked that the bytes are UTF-8 (language level 14, spec/level_fourteen_string_values.md).
+$fn:"xe_strval"(int64 line) -> int64 {
+    $var: int64 entry <- ar_at(6, tc_value());
+    $var: int64 node <- nd_new_full(2, line, mt_str(), entry + 8, load_i64(entry), 0);
+    tc_next();
+    $ret node;
 }
 
 # xe_name(rec, line) -> the node of a plain use of a constant: an integer node of the constant's declared type holding its value
@@ -17119,11 +17396,16 @@ $fn:"fl_primary"(int64 kind, int64 line) -> int64 {
     $var: int64 code <- 0;
     $var: int64 tw <- 24;
     $var: int64 node <- 0;
-    $if (kind != 185) { $ret 0; }
+    $if (kind != 185 && kind != 189) { $ret 0; }
     word <- tc_value();
     code <- xe_suffix_code();
     $if (code == 11) { tw <- 22; }
     $if (code == 12) { tw <- 23; }
+    $if (kind == 189) {
+        node <- nd_new_full(128, line, tw, word, 100, 0);
+        tc_next();
+        $ret node;
+    }
     node <- nd_new_full(128, line, tw, word & 18014398509481983, (word >&s 54) - 64, 0);
     tc_next();
     $ret node;

@@ -292,6 +292,9 @@ $fn:"xl_prefixed"(int64 cur) -> int64 {
     $if (st_get(SL_LANG) < 1 || lv_on(FT_LITERALS) == 0) {
         $ret 0;
     }
+    $if (c == CH_SMALL_S && lx_byte(cur + 1) == CH_QUOTE && lv_on_fourteen(FT_STRVALUES) != 0) {
+        $ret xl_strval(cur);
+    }
     $if ((c != CH_SMALL_B && c != CH_SMALL_C) || lx_byte(cur + 1) != CH_QUOTE) {
         $ret 0;
     }
@@ -308,6 +311,73 @@ $fn:"xl_prefixed"(int64 cur) -> int64 {
     store_u8(entry + STR_HEAD + n, 0);
     st_set(SL_XL_STRMODE, 0);
     lx_put(kind, entry - ar_base(RG_STR), cur - st_get(SL_LX_BASE), last - cur);
+    $ret last;
+}
+
+# xl_utf8_ok(p, n) -> 1 when the n bytes at p are well formed UTF-8 (shortest forms, no surrogates, at most U+10FFFF), else 0.
+$fn:"xl_utf8_ok"(ptr p, int64 n) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 c <- 0;
+    $var: int64 need <- 0;
+    $var: int64 lo <- 128;
+    $var: int64 hi <- 191;
+    $var: int64 k <- 0;
+    $var: int64 b <- 0;
+    $while (idx < n) {
+        c <- load_u8(p + idx);
+        idx <- idx + 1;
+        $if (c < 128) {
+            need <- 0;
+        } $else $if (c >= 194 && c <= 223) {
+            need <- 1;
+            lo <- 128;
+            hi <- 191;
+        } $else $if (c >= 224 && c <= 239) {
+            need <- 2;
+            lo <- 128;
+            hi <- 191;
+            $if (c == 224) { lo <- 160; }
+            $if (c == 237) { hi <- 159; }
+        } $else $if (c >= 240 && c <= 244) {
+            need <- 3;
+            lo <- 128;
+            hi <- 191;
+            $if (c == 240) { lo <- 144; }
+            $if (c == 244) { hi <- 143; }
+        } $else {
+            $ret 0;
+        }
+        k <- 0;
+        $while (k < need) {
+            $if (idx >= n) { $ret 0; }
+            b <- load_u8(p + idx);
+            $if (b < lo || b > hi) { $ret 0; }
+            lo <- 128;
+            hi <- 191;
+            idx <- idx + 1;
+            k <- k + 1;
+        }
+    }
+    $ret 1;
+}
+
+# xl_strval(cur) -> the cursor after the string value literal s"..." at cur (token TK_STRVAL, the decoded bytes in the string region like a plain
+# string); the bytes must be well formed UTF-8 (the invalid UTF-8 message otherwise). Escapes are those of a plain string, \xHH included.
+$fn:"xl_strval"(int64 cur) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 last <- 0;
+    $var: int64 entry <- 0;
+    st_set(SL_XL_STRMODE, 0);
+    n <- lx_str_walk(cur + 2, 0);
+    last <- st_get(SL_LX_STREND);
+    entry <- ar_alloc(RG_STR, STR_HEAD + n + 1);
+    store_i64(entry, n);
+    lx_str_walk(cur + 2, entry + STR_HEAD);
+    store_u8(entry + STR_HEAD + n, 0);
+    $if (xl_utf8_ok(entry + STR_HEAD, n) == 0) {
+        dg_fail_id(MSG_STRING_UTF8, st_get(SL_LX_TLINE));
+    }
+    lx_put(TK_STRVAL, entry - ar_base(RG_STR), cur - st_get(SL_LX_BASE), last - cur);
     $ret last;
 }
 
@@ -681,5 +751,114 @@ $fn:"xl_float"(int64 cur) -> int64 {
         st_set(SL_XL_SFX, code <&s SFX_SHIFT);
     }
     lx_put(TK_FLOAT, mant | ((exp + FL_EXP_BIAS) <&s FL_EXP_SHIFT), cur - st_get(SL_LX_BASE), p - cur);
+    $ret p;
+}
+
+# xl_hex_shape(cur) -> 1 when the text at cur is 0x, hexadecimal digits, an optional dot with at least one hexadecimal digit after it, p or P,
+# an optional sign and a decimal digit: the shape of a hexadecimal floating-point literal (the binary exponent is required).
+$fn:"xl_hex_shape"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 p <- cur + 2;
+    $var: int64 c <- 0;
+    $var: int64 nd <- 0;
+    $if (cur + 2 >= end || load_u8(cur) != CH_0 || load_u8(cur + 1) != CH_SMALL_X) {
+        $ret 0;
+    }
+    $while (p < end && lx_dval(load_u8(p)) < 16) {
+        p <- p + 1;
+        nd <- nd + 1;
+    }
+    $if (p + 1 < end && load_u8(p) == CH_DOT && lx_dval(load_u8(p + 1)) < 16) {
+        p <- p + 1;
+        $while (p < end && lx_dval(load_u8(p)) < 16) {
+            p <- p + 1;
+            nd <- nd + 1;
+        }
+    }
+    $if (nd == 0 || p >= end || (load_u8(p) != CH_SMALL_P && load_u8(p) != CH_BIG_P)) {
+        $ret 0;
+    }
+    c <- lx_byte(p + 1);
+    $if (c == CH_PLUS || c == CH_MINUS) {
+        c <- lx_byte(p + 2);
+    }
+    $ret c >= CH_0 && c <= CH_9;
+}
+
+# xl_hexfloat(cur) -> the cursor after the hexadecimal floating-point literal at cur (0x, digits, an optional fraction, p, a signed decimal exponent
+# that is a power of two, an optional f32 or f64 suffix), the token TK_FLOATBITS with the exact float64 bit pattern as its value, or 0 when the
+# text is no such literal or the profile feature floatconst is off. The significant bits must fit 53 (zero digits beyond them are dropped
+# exactly) and the value must be a normal float64 (and a normal float32 under the f32 suffix): the range error otherwise.
+$fn:"xl_hexfloat"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 tl <- st_get(SL_LX_TLINE);
+    $var: int64 p <- cur + 2;
+    $var: int64 mant <- 0;
+    $var: int64 e2 <- 0;
+    $var: int64 dig <- 0;
+    $var: int64 frac <- 0;
+    $var: int64 sign <- 1;
+    $var: int64 num <- 0;
+    $var: int64 code <- 0;
+    $var: int64 top <- 52;
+    $var: int64 big <- 0;
+    $var: int64 bits <- 0;
+    $if (lv_on_six(FT_FLOATS) == 0 || lv_on_thirteen(FT_FLOATCONST) == 0 || xl_hex_shape(cur) == 0) {
+        $ret 0;
+    }
+    $while (p < end && (lx_dval(load_u8(p)) < 16 || (load_u8(p) == CH_DOT && frac == 0))) {
+        $if (load_u8(p) == CH_DOT) {
+            frac <- 1;
+        } $else {
+            dig <- lx_dval(load_u8(p));
+            $if (mant < FL_HEX_LIMIT) {
+                mant <- mant * 16 + dig;
+                $if (frac != 0) {
+                    e2 <- e2 - 4;
+                }
+            } $else {
+                $if (dig != 0) {
+                    dg_fail_id(MSG_FLOAT_LITERAL_RANGE, tl);
+                }
+                $if (frac == 0) {
+                    e2 <- e2 + 4;
+                }
+            }
+        }
+        p <- p + 1;
+    }
+    p <- p + 1;
+    $if (load_u8(p) == CH_MINUS) {
+        sign <- -1;
+        p <- p + 1;
+    } $else $if (load_u8(p) == CH_PLUS) {
+        p <- p + 1;
+    }
+    $while (p < end && load_u8(p) >= CH_0 && load_u8(p) <= CH_9) {
+        $if (num < 100000) {
+            num <- num * 10 + (load_u8(p) - CH_0);
+        }
+        p <- p + 1;
+    }
+    code <- xl_float_suffix(p);
+    $if (code < 0) {
+        dg_fail_id(MSG_FLOAT_LITERAL_MALFORMED, tl);
+    }
+    e2 <- e2 + sign * num;
+    $if (mant != 0) {
+        $while ((mant >&s top) == 0) {
+            top <- top - 1;
+        }
+        big <- e2 + top;
+        $if (big < -1022 || big > 1023 || (code == SFX_F32 && (big < -126 || big > 127))) {
+            dg_fail_id(MSG_FLOAT_LITERAL_RANGE, tl);
+        }
+        bits <- ((big + 1023) <&s 52) | ((mant <&s (52 - top)) & FL_BITS_FRAC);
+    }
+    $if (code != SFX_NONE) {
+        p <- p + 3;
+        st_set(SL_XL_SFX, code <&s SFX_SHIFT);
+    }
+    lx_put(TK_FLOATBITS, bits, cur - st_get(SL_LX_BASE), p - cur);
     $ret p;
 }
