@@ -1,20 +1,20 @@
 # compiler_requests_io_fs_time.table : constructs the modules io, fs and time need (format as tests/tools/compiler_requests.table; the integrator merges)
 $sys_lseek(fd, offset, whence) system call form|std-io-library#8.1|seek is emulated: forward by reading, backward by reopening the path, SEEK_END by measuring the size (IoFile_seek)
 $sys_pread / $sys_pwrite (positional I/O) system call forms|std-io-library#3|ReadAt and WriteAt not built; write at a position beyond the end is refused (ESPIPE), no holes
-$sys_fstat / $sys_stat / $sys_lstat system call forms|std-fs-library#4|metadata by probing (open with O_DIRECTORY); fs_stat_decode decodes struct stat so a backend only supplies the call
-$sys_getdents64 system call form|std-fs-library#6|read_dir answers ENOSYS on the native backend; fs_parse_dirents64 decodes the bytes
-$sys_mkdir / $sys_rmdir / $sys_unlink / $sys_rename system call forms|std-fs-library#6|FsBackend slots answer ENOSYS; create_dir_all, remove_dir_all, walk and atomic_write are written and tested over a scripted backend
+$sys_fstat / $sys_stat / $sys_lstat system call forms|std-fs-library#4|resolved: the native backend calls stat(2) and lstat(2) through $sys_call (fs/system_calls.vtra); fs_stat_decode decodes the result
+$sys_getdents64 system call form|std-fs-library#6|resolved: read_dir is a getdents64 loop through $sys_call
+$sys_mkdir / $sys_rmdir / $sys_unlink / $sys_rename system call forms|std-fs-library#6|resolved: the native FsBackend slots call mkdir, rmdir, unlink and rename through $sys_call
 $sys_ftruncate system call form|std-fs-library#3.2|truncation to zero by reopening with O_TRUNC only; WriteJournal and set_len not built
-$sys_fsync / $sys_fdatasync system call forms|std-fs-library#8|sync_all and sync_dir answer ENOSYS; atomic_write accepts and ignores the fsync options
+$sys_fsync / $sys_fdatasync system call forms|std-fs-library#8|resolved: fs_sync_all, fs_sync_data, fs_sync_dir and the fsync steps of atomic_write use fsync(2) and fdatasync(2) through $sys_call
 $sys_fcntl system call form (locks, F_DUPFD)|std-fs-library#3.3|FileLock not built
-$sys_symlink / $sys_readlink / $sys_link / $sys_chmod / $sys_chown / $sys_utimensat system call forms|std-fs-library#5.1|stubs answering ENOSYS
-$sys_statfs / $sys_statvfs system call form|std-fs-library#4|space and fs_info not built
+$sys_symlink / $sys_readlink / $sys_link / $sys_chmod / $sys_chown / $sys_utimensat system call forms|std-fs-library#5.1|resolved: symlink, readlink, link, chmod, chown and utimensat run through $sys_call
+$sys_statfs / $sys_statvfs system call form|std-fs-library#4|resolved for space (statfs through $sys_call); fs_info not built
 $sys_inotify_init1 / $sys_inotify_add_watch system call forms|std-fs-library#10|watchers not built
-$sys_ioctl system call form (TCGETS, TCSETS, TIOCGWINSZ)|std-io-library#6.2|is_tty answers false, terminal modes answer ENOSYS
+$sys_ioctl system call form (TCGETS, TCSETS, TIOCGWINSZ)|std-io-library#6.2|resolved: is_tty, terminal_size, tty_get_mode and tty_set_mode use ioctl through $sys_call
 $sys_pipe2 / $sys_dup3 system call forms|std-io-library#3.1|pipe and freopen not built
 $sys_readv / $sys_writev / $sys_splice / $sys_copy_file_range system call forms|std-io-library#3|vectored I/O not built; copy uses a 8192 byte buffer
 $sys_epoll_create1 / $sys_epoll_ctl / $sys_epoll_wait and io_uring system call forms|std-io-library#4|selectors and AsyncIoRing not built
-$sys_mmap with a file descriptor, protection and flags, and $sys_munmap / $sys_msync|std-io-library#6|MmapRegion is a page backed copy, written back by reopening the file; pages are never returned
+$sys_mmap with a file descriptor, protection and flags, and $sys_munmap / $sys_msync|std-io-library#6|resolved: MmapRegion maps files with mmap, msync, mremap and munmap through $sys_call
 $sys_rt_sigaction (SIGPIPE ignore) system call form|std-io-library#9.3|a write to a closed pipe kills the process instead of returning EPIPE
 $sys_clock_gettime system call form|std-time-library#7.1|clocks read /proc/uptime, /proc/stat btime and /proc/<pid>/stat (10 ms steps, wall clock within a second)
 $sys_clock_getres / $sys_clock_nanosleep system call forms|std-time-library#7.4|sleep polls the monotonic clock and burns CPU while it waits

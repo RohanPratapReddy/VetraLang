@@ -6,13 +6,13 @@
 # Prints one "ok <name>" or "FAIL <name>" line per check and "diff_host: n checks, m failures". SKIP(tool) when a tool is missing.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-for t in gawk od cmp stat find mkfifo; do command -v $t > /dev/null || { echo "SKIP($t)"; exit 0; }; done
+for t in gawk od cmp stat find mkfifo gzip bzip2 xz zstd iconv; do command -v $t > /dev/null || { echo "SKIP($t)"; exit 0; }; done
 gawk -M 'BEGIN { exit (2 ^ 70 == 1180591620717411303424 ? 0 : 1) }' 2> /dev/null || { echo "SKIP(gawk -M)"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/fsdiff.XXXXXX") || exit 99
 trap 'rm -rf "$T"' EXIT
 fail=0; total=0
 check() { total=$((total + 1)); if [ "$2" = ok ]; then echo "ok $1"; else echo "FAIL $1"; fail=$((fail + 1)); fi; }
-for u in diff_stat_decode diff_dirents diff_files; do
+for u in diff_stat_decode diff_dirents diff_files diff_native diff_input; do
     sh "$HERE/../../support/runtime/build_unit.sh" "$HERE/$u.vtra" "$T/$u" > "$T/build.out" 2>&1 || { echo "FAIL build $u"; cat "$T/build.out"; exit 1; }
 done
 mkdir "$T/run" && cd "$T/run" || exit 99
@@ -130,5 +130,70 @@ count=$(ls vt-*.tmp 2> /dev/null | wc -l | tr -d ' ')
 modes=$(stat -c '%a' vt-*.tmp | sort -u | tr '\n' ' ')
 [ "$modes" = "600 " ] && check mkstemp_mode_0600 ok || check mkstemp_mode_0600 fail
 grep '^\./vt-' out.txt | grep -Eq '^\./vt-[a-z2-7]{8}\.tmp$' && check mkstemp_name_pattern ok || check mkstemp_name_pattern fail
+
+# ---- native backend against stat, find, df, realpath --------------------------------------------------------------------------------------------
+# stat -c %.9X rounds through a double: the full nanoseconds come from the %x text (YYYY-MM-DD HH:MM:SS.NNNNNNNNN +ZZZZ)
+fullstat() {
+    base=$(stat $1 -c '%d %i %h %f %u %g %t %T %s %o %b' "$2")
+    for c in x y z; do
+        s=$(stat $1 -c "%$(echo $c | tr a-z A-Z)" "$2"); f=$(stat $1 -c "%$c" "$2" | sed 's/.*\.\([0-9]*\) .*/\1/')
+        base="$base $s.$f"
+    done
+    echo "$base"
+}
+cd "$T/run" || exit 99
+"$T/diff_native" > nat.txt
+for s in samp.txt sampdir sampfifo samplink /dev/zero; do
+    line=$(fullstat -L "$s")
+    { printf 'stat %s: ' "$s"; expect_line "$line"; } > want_n.txt
+    grep "^stat $s: " nat.txt | cmp -s - want_n.txt && check "native_stat_$s" ok || { check "native_stat_$s" fail; grep "^stat $s: " nat.txt; cat want_n.txt; }
+done
+line=$(fullstat "" samplink)
+{ printf 'lstat samplink: '; expect_line "$line"; } > want_n.txt
+grep '^lstat samplink: ' nat.txt | cmp -s - want_n.txt && check native_lstat_symlink ok || check native_lstat_symlink fail
+[ "$(grep '^stat missing_entry: ' nat.txt)" = 'stat missing_entry: -2' ] && check native_stat_missing ok || check native_stat_missing fail
+gawk -F'|' '{ t = $1; k = (t == "f") ? 0 : (t == "d") ? 1 : (t == "l") ? 2 : (t == "p") ? 5 : (t == "s") ? 6 : (t == "c") ? 4 : (t == "b") ? 3 : 7; print "list ld: " k " " $2 }' ents.txt | LC_ALL=C sort -k4 > want_l.txt
+grep '^list ld: ' nat.txt > got_l.txt
+cmp -s got_l.txt want_l.txt && check native_readdir_vs_find ok || { check native_readdir_vs_find fail; diff got_l.txt want_l.txt; }
+dfs=$(df -B1 --output=size,avail . | tail -n 1)
+echo "$(grep '^space \.: ' nat.txt | sed 's/^space \.: //') $dfs" | gawk -M '{ d = $2 - $4; if (d < 0) d = -d; exit !($1 == $3 && d < $1 / 20) }' && check native_space_vs_df ok || check native_space_vs_df fail
+[ "$(grep '^real samplink: ' nat.txt)" = "real samplink: $(realpath samplink)" ] && check native_realpath ok || check native_realpath fail
+# a big directory: more entries than one getdents64 chunk
+mkdir bigdir && ( cd bigdir && gawk 'BEGIN { for (i = 0; i < 1500; i++) printf "file_with_a_rather_long_name_to_fill_the_chunks_%05d\n", i }' | while read -r f; do : > "$f"; done )
+"$T/diff_native" > nat2.txt
+[ "$(grep '^count bigdir: ' nat2.txt)" = "count bigdir: $(ls -A bigdir | wc -l | tr -d ' ')" ] && check native_readdir_many_chunks ok || { check native_readdir_many_chunks fail; grep '^count' nat2.txt; }
+
+# ---- fileinput against awk and the decompressors ----------------------------------------------------------------------------------------------
+mkdir fin && cd fin || exit 99
+printf 'alpha\nbeta\r\ngamma\rdelta' > f1.txt; printf 'one\ntwo\n' > f2.txt; : > f3.txt
+printf 'zip me\nline two\nlast' | gzip -c > c1.txt.gz
+printf 'bz me\nline two\n' | bzip2 -c > c2.txt.bz2
+printf "zst me\nline two\n" | zstd -q -c > c4.txt.zst
+printf 'xz me\nline two\n' | xz -c > c3.txt.xz
+printf 'f1.txt f3.txt f2.txt\nplain\n' > names
+"$T/diff_input" > got_i.txt
+printf '%s\n' "1 1 f1.txt: alpha" "2 2 f1.txt: beta" "3 3 f1.txt: gamma" "4 4 f1.txt: delta" "5 1 f2.txt: one" "6 2 f2.txt: two" > want_i.txt
+cmp -s got_i.txt want_i.txt && check fileinput_files_vs_awk ok || { check fileinput_files_vs_awk fail; diff got_i.txt want_i.txt; }
+for pair in "c1.txt.gz:gzip -dc" "c2.txt.bz2:bzip2 -dc" "c3.txt.xz:xz -dc" "c4.txt.zst:zstd -dc"; do
+    f=${pair%%:*}; tool=${pair#*:}
+    printf '%s\ncompressed\n' "$f" > names
+    "$T/diff_input" > got_c.txt
+    $tool "$f" | gawk -v f="$f" '{ printf "%d %d %s: %s\n", NR, NR, f, $0 }' > want_c.txt
+    cmp -s got_c.txt want_c.txt && check "fileinput_compressed_$f" ok || { check "fileinput_compressed_$f" fail; diff got_c.txt want_c.txt; }
+done
+printf 'caf\351\nna\357ve\n' > l1.txt
+printf 'l1.txt\nlatin-1\n' > names
+"$T/diff_input" > got_e.txt
+iconv -f latin1 -t utf8 l1.txt | gawk '{ printf "%d %d l1.txt: %s\n", NR, NR, $0 }' > want_e.txt
+cmp -s got_e.txt want_e.txt && check fileinput_encoded_vs_iconv ok || { check fileinput_encoded_vs_iconv fail; diff got_e.txt want_e.txt; }
+printf -- '- f2.txt\nplain\n' > names
+printf 'in1\nin2' | "$T/diff_input" > got_s.txt
+printf '1 1 -: in1\n2 2 -: in2\n3 1 f2.txt: one\n4 2 f2.txt: two\n' > want_s.txt
+cmp -s got_s.txt want_s.txt && check fileinput_stdin_then_file ok || { check fileinput_stdin_then_file fail; diff got_s.txt want_s.txt; }
+printf '\nplain\n' > names
+printf 'only\nstdin\n' | "$T/diff_input" > got_t.txt
+printf '1 1 -: only\n2 2 -: stdin\n' > want_t.txt
+cmp -s got_t.txt want_t.txt && check fileinput_empty_list_is_stdin ok || { check fileinput_empty_list_is_stdin fail; diff got_t.txt want_t.txt; }
+cd ..
 echo "diff_host: $total checks, $fail failures"
 [ "$fail" -eq 0 ]

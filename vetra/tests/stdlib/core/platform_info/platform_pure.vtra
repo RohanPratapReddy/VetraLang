@@ -1,0 +1,49 @@
+$lang: 1;
+# platform_pure : the text parsers of the probes on fixtures: the ProductVersion of a SystemVersion.plist, the keys of an Android build.prop, the model line of /proc/cpuinfo for x86, Arm
+# and MIPS style files, and the bounds of every output buffer. Expected values are the documented formats (Apple property list, Android build.prop, Linux cpuinfo).
+$import: $sup::chk;
+$import: $sc::platform_info;
+$buf[uint8:64] ob;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $var: str plist <- "<?xml version=\"1.0\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>ProductName</key>\n\t<string>macOS</string>\n\t<key>ProductVersion</key>\n\t<string>14.2.1</string>\n\t<key>ProductBuildVersion</key>\n\t<string>23C71</string>\n</dict>\n</plist>\n";
+    $var: str props <- "# build\nro.build.version.release=13\nro.build.version.sdk=33\nro.product.model=Pixel 7\nro.product.manufacturer=Google\nro.kernel.qemu=0\n";
+    $var: uint64 api <- 0;
+    $var: uint64 ml <- 0;
+    chk_begin();
+    chk_group("mac_version");
+    chk_i("plist", platform_mac_ver(plist, ob[0:64], &n), 0);
+    chk_str("plist_value", ob[0:n], "14.2.1");
+    chk_i("plist_without_key", platform_mac_ver("<plist></plist>", ob[0:64], &n), 0 - ERR_PLATFORM_PROBE_FAILED);
+    chk_u("plist_without_key_length", n, 0);
+    chk_i("plist_short_buffer", platform_mac_ver(plist, ob[0:3], &n), 0 - ERR_PLATFORM_BUFFER_SHORT);
+    chk_i("plist_key_without_string", platform_mac_ver("<key>ProductVersion</key><integer>5</integer>", ob[0:64], &n), 0 - ERR_PLATFORM_PROBE_FAILED);
+    chk_i("plist_empty", platform_mac_ver("", ob[0:64], &n), 0 - ERR_PLATFORM_PROBE_FAILED);
+    chk_i("probe_off_macos", platform_mac_ver_probe(ob[0:64], &n), 0 - ERR_PLATFORM_UNSUPPORTED);
+    chk_group("android_props");
+    chk_i("release", platform_android_prop(props, "ro.build.version.release", ob[0:64]), 2);
+    chk_str("release_value", ob[0:2], "13");
+    chk_i("model_with_space", platform_android_prop(props, "ro.product.model", ob[0:64]), 7);
+    chk_str("model_value", ob[0:7], "Pixel 7");
+    chk_i("absent", platform_android_prop(props, "ro.nothing", ob[0:64]), -1);
+    chk_i("prefix_key_does_not_match", platform_android_prop(props, "ro.build.version", ob[0:64]), -1);
+    chk_i("short_buffer", platform_android_prop(props, "ro.product.model", ob[0:3]), 0 - ERR_PLATFORM_BUFFER_SHORT);
+    chk_i("probe_off_android", platform_android_ver_probe(ob[0:64], &n, &api, ob[0:64], &ml), 0 - ERR_PLATFORM_UNSUPPORTED);
+    chk_group("cpuinfo");
+    r <- platform_cpuinfo_value("processor\t: 0\nmodel name\t: Intel(R) Xeon(R) CPU\nmodel name\t: second\n", 63, "model name", ob[0:64]);
+    chk_i("intel_model_length", r, 20);
+    chk_str("intel_model", ob[0:20], "Intel(R) Xeon(R) CPU");
+    r <- platform_cpuinfo_value("Processor\t: ARMv7 rev 4\nmodel\t: x\n", 33, "Processor", ob[0:64]);
+    chk_str("arm_processor", ob[0:r as uint64], "ARMv7 rev 4");
+    chk_i("absent_key", platform_cpuinfo_value("a : b\n", 6, "model name", ob[0:64]), -1);
+    chk_i("key_without_colon", platform_cpuinfo_value("model name xyz\n", 15, "model name", ob[0:64]), -1);
+    chk_i("value_too_long", platform_cpuinfo_value("model name: abcdef\n", 19, "model name", ob[0:3]), 0 - ERR_PLATFORM_BUFFER_SHORT);
+    chk_group("off_platform_records");
+    chk_u("windows_ver_empty", platform_win32_ver(), 0);
+    chk_u("windows_edition_empty", platform_win32_edition(), 0);
+    chk_true("windows_not_iot", !platform_win32_is_iot());
+    chk_u("ios_empty", platform_ios_ver(), 0);
+    chk_u("java_empty", platform_java_ver(), 0);
+    $ret chk_end();
+}

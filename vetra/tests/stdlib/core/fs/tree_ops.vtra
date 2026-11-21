@@ -205,6 +205,7 @@ $fn:"listing"(&FsBackend b, str dir, bool sorted) -> str {
 $fn:"main"() -> int64 {
     $var: FsBackend b;
     $var: FsBackend nat;
+    $var: FsBackend nolist;
     $var: uint64 removed <- 0;
     $var: uint64 nl <- 0;
     $var: IoFile f;
@@ -213,6 +214,8 @@ $fn:"main"() -> int64 {
     $var: Arr[uint8:300] pth;
     chk_begin();
     FsBackend_native(&nat);
+    nolist <- nat;
+    nolist.caps <- 0;
     fake(&b, FS_CAP_MKDIR | FS_CAP_RMDIR | FS_CAP_UNLINK | FS_CAP_RENAME | FS_CAP_STAT | FS_CAP_READDIR);
     chk_group("create_dirs");
     reset();
@@ -228,12 +231,6 @@ $fn:"main"() -> int64 {
     add(1, "/f");
     chk_i("file_in_the_way", fs_create_dir_all(&b, "/f/x"), IO_E_NOTDIR);
     chk_i("nul_in_path", fs_create_dir_all(&b, "/a\x00b"), FS_E_INVALID_PATH_ENCODING);
-    chk_i("native_cannot_mkdir", fs_create_dir_all(&nat, "x/y"), IO_E_NOSYS);
-    chk_i("native_cannot_create_dir", fs_create_dir(&nat, "x"), IO_E_NOSYS);
-    chk_i("native_cannot_remove_dir", fs_remove_dir(&nat, "x"), IO_E_NOSYS);
-    chk_i("native_cannot_remove_file", fs_remove_file(&nat, "x"), IO_E_NOSYS);
-    chk_i("native_cannot_rename", fs_rename(&nat, "x", "y"), IO_E_NOSYS);
-    chk_i("native_cannot_list", fs_read_dir(&nat, ".", tmpl[0:512], &n), IO_E_NOSYS);
     chk_i("remove_file", fs_remove_file(&b, "/f"), 0);
     chk_i("remove_file_missing", fs_remove_file(&b, "/f"), IO_E_NOENT);
     chk_i("remove_dir_not_empty", fs_remove_dir(&b, "/a"), IO_E_NOTEMPTY);
@@ -259,7 +256,7 @@ $fn:"main"() -> int64 {
     chk_i("stop_is_success", fs_walk(&b, "/w", FS_WALK_SORTED, &visit, 2 as ptr), 0);
     chk_i("visitor_error_propagates", fs_walk(&b, "/w", FS_WALK_SORTED, &visit, 3 as ptr), -13);
     chk_i("walk_missing_root", fs_walk(&b, "/zz", 0, &visit, 0 as ptr), IO_E_NOENT);
-    chk_i("walk_without_readdir", fs_walk(&nat, ".", 0, &visit, 0 as ptr), IO_E_NOSYS);
+    chk_i("walk_without_readdir", fs_walk(&nolist, ".", 0, &visit, 0 as ptr), IO_E_NOSYS);
     chk_group("remove_dir_all");
     reset();
     fs_create_dir_all(&b, "/r/x/y"); add(1, "/r/x/y/f"); add(1, "/r/x/g"); add(1, "/r/top"); add(1, "/keep");
@@ -275,7 +272,6 @@ $fn:"main"() -> int64 {
     chk_u("entries_removed", removed, 6);
     chk_true("tree_gone", !fs_exists(&b, "/r"));
     chk_true("sibling_kept", fs_exists(&b, "/keep"));
-    chk_i("native_cannot", fs_remove_dir_all(&nat, "x", &removed), IO_E_NOSYS);
     chk_group("temporary_names");
     chk_i("name_from_seed", fs_temp_name_from("pre-", ".tmp", 0, tmpl[0:512], &nl), 0);
     chk_u("name_length", nl, 16);
@@ -293,14 +289,14 @@ $fn:"main"() -> int64 {
     chk_i("mkdtemp", fs_mkdtemp(&b, "/", "d-", "", tmpl[0:512], &nl), 0);
     chk_u("mkdtemp_path_length", nl, 11);
     chk_true("mkdtemp_created", fs_is_dir(&b, tmpl[0:nl]));
-    chk_i("mkdtemp_without_mkdir", fs_mkdtemp(&nat, ".", "d-", "", tmpl[0:512], &nl), IO_E_NOSYS);
+    chk_i("mkdtemp_without_mkdir", fs_mkdtemp(&nolist, ".", "d-", "", tmpl[0:512], &nl), IO_E_NOSYS);
     chk_i("mkstemp_creates", fs_mkstemp(".", "m-", ".x", &f, tmpl[0:512], &nl), 0);
     chk_u("mkstemp_path_length", nl, 14);
     chk_i("mkstemp_write", IoFile_write_all(&f, "temp"), 4);
     reset();
     chk_i("temp_close_deletes", fs_temp_close(&b, &f, "/victim"), IO_E_NOENT);
     chk_str("temp_close_unlinked_the_path", logged(), "unlink /victim;");
-    chk_i("temp_close_without_unlink", fs_temp_close(&nat, &f, "x"), IO_E_NOSYS);
+    chk_i("temp_close_without_unlink", fs_temp_close(&nolist, &f, "x"), IO_E_NOSYS);
     chk_i("temp_dir", fs_temp_dir(&nat, tmpl[0:512], &nl), 0);
     chk_true("temp_dir_is_a_directory", fs_is_dir(&nat, tmpl[0:nl]));
     chk_group("atomic_write");
@@ -323,8 +319,6 @@ $fn:"main"() -> int64 {
     chk_i("rename_failure", fs_atomic_write(&b, "tgt2.dat", "x", &ao), IO_E_XDEV);
     chk_str("rename_attempted_first", logbuf[0:7], "rename ");
     chk_u("then_unlink_logged", loglen, 7 + 21 + 1 + 8 + 1 + 7 + 21 + 1);
-    chk_i("native_has_no_rename", fs_atomic_write(&nat, "nat.dat", "x", &ao), IO_E_NOSYS);
-    chk_true("nothing_created_without_rename", !fs_exists(&nat, "nat.dat"));
     reset();
     add(1, "tgt3.dat");
     ao.no_replace <- 1;

@@ -50,5 +50,23 @@ cmp -s appended.txt ref_appended.txt && check appended_txt ok || check appended_
 printf 'abcdefgh....WXYZ' > ref_seek.bin
 cmp -s seek.bin ref_seek.bin && check seek_bin ok || check seek_bin fail
 [ "$(stat -c %s pattern.bin)" = 4096 ] && [ "$(stat -c %s buffered.txt)" = 3000 ] && [ "$(stat -c %a pattern.bin)" = 644 ] && check sizes_and_modes ok || check sizes_and_modes fail
+
+# ---- terminal calls on a pseudo terminal (script runs the program with a pty as descriptors 0 to 2) ------------------------------------------------
+if command -v script > /dev/null && command -v stty > /dev/null; then
+    sh "$HERE/../../support/runtime/build_unit.sh" "$HERE/diff_tty.vtra" "$T/diff_tty" > "$T/build.out" 2>&1 || { echo "FAIL build diff_tty"; cat "$T/build.out"; exit 1; }
+    ( sleep 1; printf 'secret\r'; sleep 1 ) | script -qec "stty rows 30 cols 100; $T/diff_tty; stty -a" /dev/null 2> /dev/null | tr -d '\r' > tty.txt
+    [ "$(grep '^tty ' tty.txt)" = 'tty 1 1 mode 1' ] && check tty_detected_and_line_buffered ok || { check tty_detected_and_line_buffered fail; grep '^tty ' tty.txt; }
+    [ "$(grep '^size ' tty.txt)" = 'size 0 100 30' ] && check tty_window_size_vs_stty ok || { check tty_window_size_vs_stty fail; grep '^size' tty.txt; }
+    [ "$(grep '^after_raw ' tty.txt)" = 'after_raw 1 0 0 0 1 0' ] && check tty_raw_mode ok || { check tty_raw_mode fail; grep '^after_raw' tty.txt; }
+    [ "$(grep '^after_cooked ' tty.txt)" = 'after_cooked 0 1 1 1 1 0' ] && check tty_cooked_mode ok || { check tty_cooked_mode fail; grep '^after_cooked' tty.txt; }
+    [ "$(grep '^in_raw ' tty.txt)" = 'in_raw 1 0 0 0 1 0' ] && check tty_raw_enter ok || check tty_raw_enter fail
+    [ "$(grep '^roundtrip ' tty.txt)" = 'roundtrip 1' ] && check tty_raw_leave_restores_termios ok || check tty_raw_leave_restores_termios fail
+    [ "$(grep '^password ' tty.txt)" = 'password 0 6 115' ] && check tty_password_read ok || { check tty_password_read fail; grep '^password' tty.txt; }
+    ! grep -q secret tty.txt && check tty_password_not_echoed ok || check tty_password_not_echoed fail
+    [ "$(grep '^after_password ' tty.txt)" = 'after_password 0 1 1 1 1 0' ] && check tty_password_restores_echo ok || check tty_password_restores_echo fail
+    grep -q '^final 0' tty.txt && check tty_final_set ok || check tty_final_set fail
+    stty_out=$(sed -n '/^final/,$p' tty.txt)
+    echo "$stty_out" | grep -Eq '(^| )-echo( |$)' && echo "$stty_out" | grep -Eq '(^| )icanon( |$)' && echo "$stty_out" | grep -Eq '(^| )isig( |$)' && echo "$stty_out" | grep -q 'min = 4; time = 5' && echo "$stty_out" | grep -q 'rows 30; columns 100' && check tty_flags_vs_stty ok || { check tty_flags_vs_stty fail; echo "$stty_out"; }
+fi
 echo "diff_host: $total checks, $fail failures"
 [ "$fail" -eq 0 ]

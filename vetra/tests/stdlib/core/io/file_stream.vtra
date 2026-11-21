@@ -1,7 +1,7 @@
 $lang: 1;
 # file_stream : IoFile and the Reader and Writer records over it (std-io-library sections 3, 6.3 FileIO and 8.1 Seeker). Positions, lengths and bytes are the ones the
-# document's contracts give: write_all returns the count, seek returns the new position, a negative target is EINVAL (-22), a descriptor without a path (a standard
-# stream, an inherited descriptor) is not seekable (ESPIPE, -29, the NotSeekable cause), reads after close are EBADF (-9), a stuck device reports ENOSPC.
+# kernel calls give (lseek, fstat, ftruncate, pread64, pwrite64): write_all returns the count, seek returns the new position, a negative target is EINVAL (-22), a position past
+# the end is allowed and a write there leaves a hole, a pipe is not seekable (ESPIPE, -29, the NotSeekable cause), reads after close are EBADF (-9), a stuck device reports ENOSPC.
 $import: $sup::chk;
 $import: $stdlib::io;
 $buf[uint8:64] fb;
@@ -14,6 +14,9 @@ $fn:"main"() -> int64 {
     $var: uint64 len <- 0;
     $var: uint64 got <- 0;
     $var: int64 fd <- 0;
+    $var: int64 rfd <- 0;
+    $var: int64 wfd <- 0;
+    $var: Arr[uint8:8] pipefds;
     chk_begin();
     chk_group("open_write_close");
     chk_i("open_w", IoFile_open(&f, "fs.dat", IO_O_WRONLY | IO_O_CREAT | IO_O_TRUNC, 0x1A4), 0);
@@ -84,28 +87,55 @@ $fn:"main"() -> int64 {
     chk_u("y_at_five", fb[5] as uint64, 'Y');
     chk_u("untouched_six", fb[6] as uint64, '6');
     chk_i("seek_past_then_write", IoFile_seek(&f, 50, 0, &pos), 0);
-    chk_i("no_holes", IoFile_write(&f, "q"), IO_E_SPIPE);
+    chk_i("write_past_the_end_makes_a_hole", IoFile_write(&f, "q"), 1);
+    chk_i("length_with_hole", IoFile_stream_len(&f, &len), 0);
+    chk_u("hole_length_value", len, 51);
+    chk_i("read_at_inside_the_hole", IoFile_read_at(&f, 20, fb[0:4]), 4);
+    chk_u("hole_reads_zero", fb[0] as uint64 + fb[1] as uint64 + fb[2] as uint64 + fb[3] as uint64, 0);
+    chk_i("read_at_leaves_the_position", IoFile_stream_position(&f) as int64, 51);
+    chk_i("write_at_start", IoFile_write_at(&f, 0, "AB"), 2);
+    chk_i("read_at_start", IoFile_read_at(&f, 0, fb[0:2]), 2);
+    chk_u("write_at_value", fb[0] as uint64 * 256 + fb[1] as uint64, 0x4142);
+    chk_u("write_at_leaves_the_position", IoFile_stream_position(&f), 51);
+    chk_i("set_len_shrinks", IoFile_set_len(&f, 10), 0);
+    chk_i("length_after_set_len", IoFile_stream_len(&f, &len), 0);
+    chk_u("set_len_value", len, 10);
+    chk_i("set_len_grows", IoFile_set_len(&f, 30), 0);
+    chk_i("length_after_growth", IoFile_stream_len(&f, &len), 0);
+    chk_u("grown_length", len, 30);
     chk_i("truncate_to_zero", IoFile_truncate_zero(&f), 0);
     chk_u("position_after_truncate", IoFile_stream_position(&f), 0);
     chk_i("length_after_truncate", IoFile_stream_len(&f, &len), 0);
     chk_u("empty", len, 0);
     IoFile_close(&f);
     chk_group("not_seekable");
-    io_stdout_file(&f);
-    chk_u("stdout_position", IoFile_stream_position(&f), 0);
-    chk_i("stdout_seek", IoFile_seek(&f, 5, 0, &pos), IO_E_SPIPE);
-    chk_i("stdout_seek_to_current_is_free", IoFile_seek(&f, 0, 0, &pos), 0);
-    chk_i("stdout_len", IoFile_stream_len(&f, &len), IO_E_SPIPE);
-    chk_true("stdout_writable", IoFile_writable(&f));
-    chk_i("stdout_fileno", IoFile_fileno(&f), 1);
+    chk_i("make_pipe", $sys_call(22, pipefds.ptr), 0);
+    rfd <- (pipefds[0] as int64) | ((pipefds[1] as int64) <&s 8) | ((pipefds[2] as int64) <&s 16) | ((pipefds[3] as int64) <&s 24);
+    wfd <- (pipefds[4] as int64) | ((pipefds[5] as int64) <&s 8) | ((pipefds[6] as int64) <&s 16) | ((pipefds[7] as int64) <&s 24);
+    IoFile_from_fd(&f, wfd, IO_O_WRONLY);
+    chk_i("pipe_write", IoFile_write_all(&f, "abc"), 3);
+    chk_i("pipe_seek", IoFile_seek(&f, 5, 0, &pos), IO_E_SPIPE);
+    chk_i("pipe_seek_to_current_still_fails", IoFile_seek(&f, 0, 0, &pos), IO_E_SPIPE);
+    chk_i("pipe_len", IoFile_stream_len(&f, &len), IO_E_SPIPE);
+    chk_i("pipe_position_is_the_count", IoFile_stream_position(&f) as int64, 3);
+    chk_i("pipe_write_at", IoFile_write_at(&f, 0, "x"), IO_E_SPIPE);
+    chk_true("pipe_writable", IoFile_writable(&f));
+    chk_i("pipe_fileno", IoFile_fileno(&f), wfd);
+    IoFile_close(&f);
+    IoFile_from_fd(&f, rfd, IO_O_RDONLY);
+    chk_i("pipe_read_at", IoFile_read_at(&f, 0, fb[0:2]), IO_E_SPIPE);
+    chk_true("pipe_readable", IoFile_readable(&f));
+    IoFile_close(&f);
     io_stdin_file(&f);
     chk_true("stdin_readable", IoFile_readable(&f));
     chk_i("stdin_fileno", IoFile_fileno(&f), 0);
+    io_stdout_file(&f);
+    chk_i("stdout_fileno", IoFile_fileno(&f), 1);
     fd <- io_open("/dev/zero", IO_O_RDONLY, 0);
     IoFile_from_fd(&g, fd, IO_O_RDONLY);
     chk_i("device_read", IoFile_read(&g, fb[0:5]), 5);
-    chk_u("device_position", IoFile_stream_position(&g), 5);
-    chk_i("device_seek_forward", IoFile_seek(&g, 9, 0, &pos), IO_E_SPIPE);
+    chk_i("device_seek_forward", IoFile_seek(&g, 9, 0, &pos), 0);
+    chk_i("device_len", IoFile_stream_len(&g, &len), IO_E_SPIPE);
     chk_i("device_close", IoFile_close(&g), 0);
     chk_group("reader_writer_records");
     IoFile_open(&f, "fs2.dat", IO_O_RDWR | IO_O_CREAT | IO_O_TRUNC, 0x1A4);

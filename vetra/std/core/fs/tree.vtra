@@ -16,7 +16,7 @@ $lang: 1;
 #   fs_temp_dir(&FsBackend b, &[uint8] out, &uint64 n) -> int64   $TMPDIR, $TEMP, $TMP, /tmp, /var/tmp: the first that is a directory
 #   $struct:AtomicWriteOptions { fsync_file, fsync_dir, mode, preserve_metadata, no_replace }, AtomicWriteOptions_new(&AtomicWriteOptions o)
 #   fs_atomic_write(&FsBackend b, str target, str data, &AtomicWriteOptions o) -> int64   temp file next to the target, write, rename over the target; the bytes written, or a failure
-#         (the temp file is removed on failure when the backend can unlink; fsync is not available, see docs/.vetra/std/core/fs/GAPS.md; IO_E_NOSYS before anything is created when rename is missing)
+#         (the temp file is removed on failure when the backend can unlink; fsync_file syncs the temp file, fsync_dir the parent directory; IO_E_NOSYS before anything is created when rename is missing)
 #   fs_atomic_swap(&FsBackend b, str temp, str live) -> int64
 
 $import: $stdlib::io::errors;
@@ -26,6 +26,7 @@ $import: ./errors;
 $import: ./backend;
 $import: ./path;
 $import: ./files;
+$import: ./system_calls;
 
 $const: uint64 FS_WALK_SORTED <- 1;
 $const: uint64 FS_WALK_SKIP_HIDDEN <- 2;
@@ -378,8 +379,14 @@ $fn:"AtomicWriteOptions_new"(&AtomicWriteOptions o) {
     $ret;
 }
 
+# swap: the temp file replaces the live one by rename(2), which is atomic; the parent directory is synced when the backend can (best effort as in fs_atomic_write)
 $fn:"fs_atomic_swap"(&FsBackend b, str temp, str live) -> int64 {
-    $ret fs_rename(b, temp, live);
+    $var: int64 st <- fs_rename(b, temp, live);
+    $var: str parent;
+    $if (st >= 0) {
+        $if (Path_parent(live, PATH_POSIX, &parent) && parent.len > 0) { fs_sync_dir(parent); } $else { fs_sync_dir("."); }
+    }
+    $ret st;
 }
 
 $fn:"fs_atomic_write"(&FsBackend b, str target, str data, &AtomicWriteOptions o) -> int64 {
@@ -391,6 +398,10 @@ $fn:"fs_atomic_write"(&FsBackend b, str target, str data, &AtomicWriteOptions o)
     $var: uint64 i <- 0;
     $var: int64 st <- 0;
     $var: int64 cl <- 0;
+    $var: int64 dr <- 0;
+    $var: str parent;
+    $var: FsStat old;
+    $var: uint64 want <- 0;
     $var: str suffix <- ".tmp.";
     $if (!FsBackend_has(b, FS_CAP_RENAME)) { $ret IO_E_NOSYS; }
     st <- Path_check(target);
@@ -408,9 +419,24 @@ $fn:"fs_atomic_write"(&FsBackend b, str target, str data, &AtomicWriteOptions o)
     st <- IoFile_open(&f, temp[0:tl], IO_O_WRONLY | IO_O_CREAT | IO_O_EXCL | IO_O_NOFOLLOW, 0x180);
     $if (st < 0) { $ret st; }
     st <- IoFile_write_all(&f, data);
+    # the temp file starts private (0600); the final mode is the existing target's when preserve_metadata is set, else the requested mode less the umask
+    $if (st >= 0) {
+        $if (o.preserve_metadata == 1 && FsBackend_has(b, FS_CAP_STAT) && b.stat(b.ctx, target, &old) == 0 && old.exists == 1) { want <- old.mode & 0xFFF; } $else { want <- o.mode & 0xFFF & (0xFFFF - fs_sc_umask()); }
+        dr <- fs_sc_chmod(temp[0:tl], want);
+        $if (dr < 0 && dr != IO_E_NOENT) { st <- dr; }
+    }
+    $if (st >= 0 && o.fsync_file == 1) {
+        st <- fs_sync_all(&f);
+        $if (st == IO_E_INVAL) { st <- 0; }
+    }
     cl <- IoFile_close(&f);
     $if (st >= 0 && cl < 0) { st <- cl; }
     $if (st >= 0) { st <- b.rename(b.ctx, temp[0:tl], target); }
+    $if (st >= 0 && o.fsync_dir == 1) {
+        # the rename is durable once the parent directory is synced; a directory that cannot be synced (EINVAL) or does not exist on the real file system (a virtual backend) is not an error
+        $if (Path_parent(target, PATH_POSIX, &parent) && parent.len > 0) { dr <- fs_sync_dir(parent); } $else { dr <- fs_sync_dir("."); }
+        $if (dr < 0 && dr != IO_E_INVAL && dr != IO_E_NOENT && dr != IO_E_NOTDIR) { st <- dr; }
+    }
     $if (st < 0) {
         $if (FsBackend_has(b, FS_CAP_UNLINK)) { b.unlink(b.ctx, temp[0:tl]); }
         $ret st;

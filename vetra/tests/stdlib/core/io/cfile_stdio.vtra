@@ -181,8 +181,10 @@ $fn:"main"() -> int64 {
         chk_true("tmpfile_unsupported_g", true);
         chk_true("tmpfile_unsupported_h", true);
     }
-    chk_i("fdopen_stdout", CFile_fdopen(&g, 1, CFileMode::W), 0);
-    chk_i("fdopen_fileno", CFile_fileno(&g), 1);
-    chk_i("seek_on_stdout", CFile_fseek(&g, 3, 0), IO_E_SPIPE);
+    $var: Arr[uint8:8] pfd;
+    chk_i("make_pipe", $sys_call(22, pfd.ptr), 0);
+    chk_i("fdopen_pipe_write_end", CFile_fdopen(&g, (pfd[4] as int64) | ((pfd[5] as int64) <&s 8), CFileMode::W), 0);
+    chk_true("fdopen_fileno", CFile_fileno(&g) == ((pfd[4] as int64) | ((pfd[5] as int64) <&s 8)));
+    chk_i("seek_on_a_pipe", CFile_fseek(&g, 3, 0), IO_E_SPIPE);
     $ret chk_end();
 }

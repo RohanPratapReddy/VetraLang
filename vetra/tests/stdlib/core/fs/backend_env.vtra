@@ -1,7 +1,7 @@
 $lang: 1;
-# backend_env : the backend record, the native probe backend, the stubs for the system calls the compiler has no intrinsic for, the environment reader (the test harness runs
-# the program with exactly PATH and LC_ALL=C), the random source and the file helpers on small inputs. Values: the stubs answer ENOSYS (-38) and the capability bits are those of
-# backend.vtra; metadata of ".", of a file the test creates and of a missing name follow the kernel (directory, regular file, ENOENT).
+# backend_env : the backend record, the system call backend (mkdir, rmdir, unlink, rename, stat, getdents64, realpath, utimensat, chown, statfs, fsync), the environment reader (the test harness runs
+# the program with exactly PATH and LC_ALL=C), the random source and the file helpers on small inputs. Values: the capability bits are those of backend.vtra, errors are the negated
+# errno of the kernel (ENOENT -2, EEXIST -17); metadata of ".", of a file the test creates and of a missing name follow the kernel (directory, regular file with its size, ENOENT).
 $import: $sup::chk;
 $import: $stdlib::fs;
 $import: $stdlib::io;
@@ -24,32 +24,40 @@ $fn:"main"() -> int64 {
     chk_begin();
     chk_group("native_backend");
     FsBackend_native(&b);
-    chk_u("caps_stat_only", b.caps, FS_CAP_STAT);
+    chk_u("caps_all", b.caps, FS_CAP_MKDIR | FS_CAP_RMDIR | FS_CAP_UNLINK | FS_CAP_RENAME | FS_CAP_STAT | FS_CAP_READDIR);
     chk_true("has_stat", FsBackend_has(&b, FS_CAP_STAT));
-    chk_true("no_mkdir", !FsBackend_has(&b, FS_CAP_MKDIR));
-    chk_true("no_rmdir", !FsBackend_has(&b, FS_CAP_RMDIR));
-    chk_true("no_unlink", !FsBackend_has(&b, FS_CAP_UNLINK));
-    chk_true("no_rename", !FsBackend_has(&b, FS_CAP_RENAME));
-    chk_true("no_readdir", !FsBackend_has(&b, FS_CAP_READDIR));
-    chk_i("stub_mkdir", b.mkdir(b.ctx, "x"), IO_E_NOSYS);
-    chk_i("stub_rmdir", b.rmdir(b.ctx, "x"), IO_E_NOSYS);
-    chk_i("stub_unlink", b.unlink(b.ctx, "x"), IO_E_NOSYS);
-    chk_i("stub_rename", b.rename(b.ctx, "x", "y"), IO_E_NOSYS);
-    chk_i("stub_readdir", b.readdir(b.ctx, ".", rb1[0:64], &n), IO_E_NOSYS);
-    chk_u("stub_readdir_zeroes_count", n, 0);
+    chk_true("has_mkdir", FsBackend_has(&b, FS_CAP_MKDIR));
+    chk_true("has_rmdir", FsBackend_has(&b, FS_CAP_RMDIR));
+    chk_true("has_unlink", FsBackend_has(&b, FS_CAP_UNLINK));
+    chk_true("has_rename", FsBackend_has(&b, FS_CAP_RENAME));
+    chk_true("has_readdir", FsBackend_has(&b, FS_CAP_READDIR));
+    chk_i("mkdir_new", b.mkdir(b.ctx, "be_dir"), 0);
+    chk_i("mkdir_again_exists", b.mkdir(b.ctx, "be_dir"), IO_E_EXIST);
+    chk_i("mkdir_missing_parent", b.mkdir(b.ctx, "be_missing/x"), IO_E_NOENT);
+    chk_i("rmdir_empty", b.rmdir(b.ctx, "be_dir"), 0);
+    chk_i("rmdir_gone", b.rmdir(b.ctx, "be_dir"), IO_E_NOENT);
+    chk_i("unlink_missing", b.unlink(b.ctx, "be_none"), IO_E_NOENT);
+    chk_i("rename_missing", b.rename(b.ctx, "be_none", "be_other"), IO_E_NOENT);
+    chk_i("readdir_missing", b.readdir(b.ctx, "be_none", rb1[0:64], &n), IO_E_NOENT);
+    chk_u("readdir_missing_zeroes_count", n, 0);
     chk_i("real_symlink", fs_symlink("a", "/no_such_dir_vt/b"), -2);
     chk_i("real_hard_link", fs_hard_link("/no_such_dir_vt/a", "/no_such_dir_vt/b"), -2);
     chk_i("real_read_link", fs_read_link("/no_such_dir_vt/a", rb1[0:64], &n), -2);
-    chk_i("stub_canonicalize", fs_canonicalize_native("a", rb1[0:64], &n), IO_E_NOSYS);
+    chk_i("canonicalize_missing", fs_canonicalize_native("/no_such_dir_vt/a", rb1[0:64], &n), IO_E_NOENT);
+    chk_i("canonicalize_root", fs_canonicalize_native("/.", rb1[0:64], &n), 0);
+    chk_str("canonicalize_root_value", rb1[0:n], "/");
     chk_i("real_set_permissions", fs_set_permissions("/no_such_dir_vt/a", 420), -2);
-    chk_i("stub_set_times", fs_set_times("a", 0, 0), IO_E_NOSYS);
-    chk_i("stub_set_owner", fs_set_owner("a", 0, 0), IO_E_NOSYS);
-    chk_i("stub_space", fs_space(".", &cap, &free), IO_E_NOSYS);
-    chk_i("stub_sync_dir", fs_sync_dir("."), IO_E_NOSYS);
+    chk_i("set_times_missing", fs_set_times("/no_such_dir_vt/a", 0, 0), IO_E_NOENT);
+    chk_i("set_owner_missing", fs_set_owner("/no_such_dir_vt/a", 0, 0), IO_E_NOENT);
+    chk_i("space_missing", fs_space("/no_such_dir_vt/a", &cap, &free), IO_E_NOENT);
+    chk_i("space_cwd", fs_space(".", &cap, &free), 0);
+    chk_true("space_capacity_covers_free", cap > 0 && free <= cap);
+    chk_i("sync_dir_cwd", fs_sync_dir("."), 0);
+    chk_i("sync_dir_missing", fs_sync_dir("/no_such_dir_vt"), IO_E_NOENT);
     f.fd <- -1;
     chk_i("real_sync_all", fs_sync_all(&f), -9);
     chk_i("real_lock", fs_lock(&f, 1), -9);
-    chk_group("probe_metadata");
+    chk_group("stat_metadata");
     fs_write_bytes("probe.dat", "12345");
     chk_i("dir", fs_metadata(&b, ".", &st), 0);
     chk_u("dir_exists", st.exists, 1);
@@ -59,7 +67,10 @@ $fn:"main"() -> int64 {
     chk_i("file", fs_metadata(&b, "probe.dat", &st), 0);
     chk_u("file_type", st.file_type, 0);
     chk_true("file_is_file", FsStat_is_file(&st));
-    chk_u("probe_does_not_know_the_size", st.size_known, 0);
+    chk_u("stat_knows_the_size", st.size_known, 1);
+    chk_u("stat_size_five", st.size, 5);
+    chk_u("stat_mode_regular", st.mode & 0xF000, 0x8000);
+    chk_u("stat_one_link", st.nlink, 1);
     chk_i("size_by_reading", fs_file_size("probe.dat", &n), 0);
     chk_u("size_five", n, 5);
     chk_i("missing", fs_metadata(&b, "probe-missing", &st), IO_E_NOENT);

@@ -1,0 +1,211 @@
+$lang: 1;
+# file_reading : linecache over files (doc 18) and fileinput over files (doc 17) on a fixture directory the test writes. Values are the reference behaviour: every line of the cache ends
+# with a line feed, CR LF and CR are one line break, a UTF-8 byte order mark is dropped, a coding cookie selects the decoding, an undecodable source is an error, "<name>" files and
+# missing files give no lines, checkcache drops an entry whose size or mtime changed, a lazy loader is called only when the file does not exist; fileinput numbers lines across files and
+# restarts the per file counter, rewrites files in place with a backup, and decodes through hook_encoded.
+$import: $sup::chk;
+$import: $stdlib::fs;
+$import: $stdlib::io;
+$buf[uint8:256] ob;
+$static: uint64 loader_calls;
+
+$fn:"loader"(ptr ctx, str name, &[uint8] out, &uint64 n) -> int64 {
+    $var: str src <- "first\rsecond\x0Bthird";
+    $var: uint64 i <- 0;
+    loader_calls += 1;
+    $while (i < src.len) { out[i] <- src[i]; i += 1; }
+    *n <- src.len;
+    $ret 0;
+}
+
+$fn:"line"(str file, uint64 no) -> str {
+    $var: int64 n <- lines_getline_file(file, no, ob[0:256]);
+    $if (n < 0) { $ret "<error>"; }
+    $ret ob[0:n as uint64];
+}
+
+$fn:"read_all"(&[uint8] acc, &uint64 w) -> int64 {
+    $var: Arr[uint8:128] ln;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    *w <- 0;
+    $loop {
+        r <- inp_readline(ln[0:128], &n);
+        $if (r <= 0) { $break; }
+        i <- 0;
+        $while (i < n) { acc[*w] <- ln[i]; *w += 1; i += 1; }
+    }
+    $ret r;
+}
+
+$fn:"main"() -> int64 {
+    $var: FsBackend b;
+    $var: uint64 n <- 0;
+    $var: uint64 w <- 0;
+    $var: int64 r <- 0;
+    $var: str text;
+    $var: str nm;
+    $var: uint64 v <- 0;
+    $var: Arr[uint8:256] acc;
+    chk_begin();
+    FsBackend_native(&b);
+    fs_create_dir_all(&b, "fr");
+    chk_group("linecache");
+    fs_write_bytes("fr/crlf.txt", "one\r\ntwo\rthree\nfour");
+    chk_i("update", lines_updatecache("fr/crlf.txt"), 4);
+    chk_str("line_one", line("fr/crlf.txt", 1), "one\n");
+    chk_str("line_two_from_cr", line("fr/crlf.txt", 2), "two\n");
+    chk_str("line_last_gets_line_feed", line("fr/crlf.txt", 4), "four\n");
+    chk_str("line_zero", line("fr/crlf.txt", 0), "");
+    chk_str("line_past_end", line("fr/crlf.txt", 5), "");
+    chk_i("getlines_text", lines_getlines_text("fr/crlf.txt", &text), 4);
+    chk_str("text", text, "one\ntwo\nthree\nfour\n");
+    chk_i("small_buffer", lines_getline_file("fr/crlf.txt", 1, ob[0:2]), IO_E_NOBUFS);
+    fs_write_bytes("fr/bom.txt", "\xEF\xBB\xBFabc\n");
+    chk_str("bom_dropped", line("fr/bom.txt", 1), "abc\n");
+    fs_write_bytes("fr/latin.txt", "# -*- coding: latin-1 -*-\nx = '\xE9'\n");
+    chk_str("cookie_latin_one_decoded", line("fr/latin.txt", 2), "x = '\xC3\xA9'\n");
+    fs_write_bytes("fr/bad.txt", "ok\n\xFF\xFE\n");
+    chk_i("undecodable", lines_updatecache("fr/bad.txt"), 0 - ERR_FS_UTILITY_DECODE);
+    chk_str("undecodable_line", line("fr/bad.txt", 1), "");
+    fs_write_bytes("fr/unknown.txt", "# coding: no-such-charset\nx\n");
+    chk_i("unknown_cookie", lines_updatecache("fr/unknown.txt"), 0 - ERR_FS_UTILITY_DECODE);
+    fs_write_bytes("fr/empty.txt", "");
+    chk_i("empty_file", lines_updatecache("fr/empty.txt"), 0);
+    chk_i("missing", lines_updatecache("fr/none.txt"), IO_E_NOENT);
+    chk_i("pseudo_file", lines_updatecache("<stdin>"), 0);
+    chk_i("empty_name", lines_updatecache(""), 0);
+    chk_i("directory", lines_updatecache("fr"), IO_E_ISDIR);
+    chk_group("linecache_stale");
+    lines_clearcache();
+    fs_write_bytes("fr/live.txt", "a\nb\n");
+    fs_set_times("fr/live.txt", 1577836800000000000, 1577836800000000000);
+    chk_str("loaded", line("fr/live.txt", 2), "b\n");
+    fs_write_bytes("fr/live.txt", "a\nB\n");
+    fs_set_times("fr/live.txt", 1577836800000000000, 1577836800000000000);
+    lines_checkcache("fr/live.txt");
+    chk_str("same_size_and_mtime_stays_cached", line("fr/live.txt", 2), "b\n");
+    fs_set_times("fr/live.txt", 1577836800000000000, 1577836801000000000);
+    lines_checkcache("fr/live.txt");
+    chk_str("new_mtime_reloads", line("fr/live.txt", 2), "B\n");
+    fs_write_bytes("fr/live.txt", "a\nB\nC\n");
+    lines_checkcache_all();
+    chk_str("new_size_reloads", line("fr/live.txt", 3), "C\n");
+    fs_remove_file(&b, "fr/live.txt");
+    lines_checkcache_all();
+    chk_i("vanished_entry_dropped", lines_getline_file("fr/live.txt", 1, ob[0:256]), 0);
+    lines_clearcache();
+    chk_u("clearcache_empties", lines_cache_count(), 0);
+    chk_group("linecache_lazy");
+    lines_clearcache();
+    chk_true("registered", lines_lazycache("fr/virtual.py", 0 as ptr, &loader));
+    chk_u("no_io_at_registration", loader_calls, 0);
+    chk_true("second_registration_is_true_for_lazy_entry", lines_lazycache("fr/virtual.py", 0 as ptr, &loader));
+    chk_true("pseudo_not_registered", !lines_lazycache("<string>", 0 as ptr, &loader));
+    chk_str("loader_text_split_on_every_separator", line("fr/virtual.py", 3), "third\n");
+    chk_u("loader_called_once", loader_calls, 1);
+    chk_str("line_one_from_loader", line("fr/virtual.py", 1), "first\n");
+    chk_u("served_from_the_cache", loader_calls, 1);
+    chk_true("cached_entry_not_lazy_any_more", !lines_lazycache("fr/virtual.py", 0 as ptr, &loader));
+    fs_write_bytes("fr/real.py", "real\n");
+    chk_true("registered_for_existing_file", lines_lazycache("fr/real.py", 0 as ptr, &loader));
+    chk_str("existing_file_wins_over_loader", line("fr/real.py", 1), "real\n");
+    chk_u("loader_not_called_for_existing_file", loader_calls, 1);
+    chk_group("fileinput");
+    fs_write_bytes("fr/a.txt", "a1\na2\n");
+    fs_write_bytes("fr/b.txt", "b1\r\nb2");
+    fs_write_bytes("fr/empty_in.txt", "");
+    chk_i("open_files", inp_open("fr/a.txt\nfr/empty_in.txt\nfr/b.txt", false, "", false, 0), 0);
+    chk_i("read_first", inp_readline(ob[0:256], &n), 1);
+    chk_str("first_line", ob[0:n], "a1\n");
+    chk_i("filename", inp_filename(&nm), 0);
+    chk_str("filename_value", nm, "fr/a.txt");
+    chk_i("lineno", inp_get_lineno(&v), 0);
+    chk_u("lineno_value", v, 1);
+    chk_i("read_second", inp_readline(ob[0:256], &n), 1);
+    chk_i("filelineno", inp_get_filelineno(&v), 0);
+    chk_u("filelineno_two", v, 2);
+    chk_i("read_across_empty_file", inp_readline(ob[0:256], &n), 1);
+    chk_str("line_of_next_file_universal_newline", ob[0:n], "b1\n");
+    chk_i("filename_second_file", inp_filename(&nm), 0);
+    chk_str("filename_second_value", nm, "fr/b.txt");
+    chk_i("lineno_continues", inp_get_lineno(&v), 0);
+    chk_u("lineno_three", v, 3);
+    chk_i("filelineno_restarts", inp_get_filelineno(&v), 0);
+    chk_u("filelineno_one", v, 1);
+    chk_i("last_line", inp_readline(ob[0:256], &n), 1);
+    chk_str("last_line_without_line_feed", ob[0:n], "b2");
+    chk_i("exhausted", inp_readline(ob[0:256], &n), 0);
+    chk_i("exhausted_again", inp_readline(ob[0:256], &n), 0);
+    chk_i("close", inp_close(), 0);
+    chk_i("readline_inactive", inp_readline(ob[0:256], &n), 0 - ERR_FS_UTILITY_NO_ACTIVE_INPUT);
+    chk_i("open_missing_file", inp_open("fr/none.txt", false, "", false, 0), 0);
+    chk_i("read_missing_file", inp_readline(ob[0:256], &n), IO_E_NOENT);
+    inp_close();
+    chk_i("open_twice", inp_open("fr/a.txt", false, "", false, 0), 0);
+    chk_i("second_open_while_active", inp_open("fr/a.txt", false, "", false, 0), 0 - ERR_FS_UTILITY_ALREADY_ACTIVE);
+    inp_close();
+    chk_i("binary_keeps_carriage_returns", inp_open("fr/b.txt", false, "", true, 0), 0);
+    chk_i("binary_read", inp_readline(ob[0:256], &n), 1);
+    chk_str("binary_line", ob[0:n], "b1\r\n");
+    inp_close();
+    chk_i("nextfile_skips_the_rest", inp_open("fr/a.txt\nfr/b.txt", false, "", false, 0), 0);
+    inp_readline(ob[0:256], &n);
+    inp_nextfile();
+    chk_i("after_nextfile", inp_readline(ob[0:256], &n), 1);
+    chk_str("after_nextfile_line", ob[0:n], "b1\n");
+    inp_close();
+    chk_i("small_line_buffer", inp_open("fr/a.txt", false, "", false, 0), 0);
+    chk_i("line_too_long_for_buffer", inp_readline(ob[0:2], &n), IO_E_NOBUFS);
+    inp_close();
+    chk_group("fileinput_inplace");
+    fs_write_bytes("fr/p.txt", "x\ny\n");
+    chk_i("open_inplace", inp_open("fr/p.txt", true, ".orig", false, 0), 0);
+    $loop {
+        r <- inp_readline(ob[0:256], &n);
+        $if (r <= 0) { $break; }
+        io_print("> ");
+        io_print(ob[0:n]);
+    }
+    chk_i("inplace_done", r, 0);
+    inp_close();
+    chk_true("backup_kept", fs_is_file(&b, "fr/p.txt.orig"));
+    chk_i("rewritten_content", fs_read_string("fr/p.txt", ob[0:256], &n), 0);
+    chk_str("rewritten_text", ob[0:n], "> x\n> y\n");
+    chk_i("backup_content", fs_read_string("fr/p.txt.orig", ob[0:256], &n), 0);
+    chk_str("backup_text", ob[0:n], "x\ny\n");
+    fs_write_bytes("fr/q.txt", "1\n");
+    chk_i("inplace_default_backup", inp_open("fr/q.txt", true, "", false, 0), 0);
+    inp_readline(ob[0:256], &n);
+    io_print("changed\n");
+    inp_readline(ob[0:256], &n);
+    inp_close();
+    chk_true("default_backup_removed", !fs_exists(&b, "fr/q.txt.bak"));
+    chk_i("inplace_default_text", fs_read_string("fr/q.txt", ob[0:256], &n), 0);
+    chk_str("inplace_default_text_value", ob[0:n], "changed\n");
+    chk_group("fileinput_hooks");
+    fs_write_bytes("fr/latin_in.txt", "caf\xE9\n");
+    chk_i("encoded_hook_token", inp_hook_encoded("latin-1", "strict"), 2 | (((fs_charset_id("latin-1") as uint64) <&s 8) as int64));
+    chk_i("encoded_hook_unknown", inp_hook_encoded("no-such", "strict"), 0 - ERR_FS_UTILITY_INVALID_ARGUMENT);
+    chk_i("encoded_hook_bad_errors", inp_hook_encoded("utf-8", "bogus"), 0 - ERR_FS_UTILITY_INVALID_ARGUMENT);
+    chk_i("open_encoded", inp_open("fr/latin_in.txt", false, "", false, inp_hook_encoded("latin-1", "strict") as uint64), 0);
+    chk_i("read_encoded", inp_readline(ob[0:256], &n), 1);
+    chk_str("decoded_to_text", ob[0:n], "caf\xC3\xA9\n");
+    inp_close();
+    chk_i("open_strict_text_on_latin", inp_open("fr/latin_in.txt", false, "", false, inp_hook_encoded("utf-8", "strict") as uint64), 0);
+    chk_i("strict_decode_error", inp_readline(ob[0:256], &n), 0 - ERR_FS_UTILITY_DECODE);
+    inp_close();
+    chk_i("open_replace_policy", inp_open("fr/latin_in.txt", false, "", false, inp_hook_encoded("utf-8", "replace") as uint64), 0);
+    chk_i("replace_read", inp_readline(ob[0:256], &n), 1);
+    chk_str("replacement_character", ob[0:n], "caf\xEF\xBF\xBD\n");
+    inp_close();
+    chk_i("compressed_kind_plain", inp_hook_compressed("x.txt", "r"), 0);
+    chk_i("compressed_kind_gzip", inp_hook_compressed("x.gz", "r"), 1);
+    chk_i("compressed_kind_bzip", inp_hook_compressed("x.bz2", "rb"), 2);
+    chk_i("compressed_kind_xz", inp_hook_compressed("x.xz", "r"), 3);
+    chk_i("compressed_kind_zstd", inp_hook_compressed("x.zst", "r"), 4);
+    chk_i("compressed_bad_mode", inp_hook_compressed("x.gz", "w"), 0 - ERR_FS_UTILITY_INVALID_ARGUMENT);
+    chk_i("cleanup", fs_remove_dir_all(&b, "fr", &n), 0);
+    $ret chk_end();
+}

@@ -1,23 +1,282 @@
 $lang: 1;
-# probe.vtra : empty-record accessors and host probes (doc 3). Probing needs uname, files and foreign calls: stubs return ERR_PLATFORM_PROBE_FAILED.
+# probe.vtra : host probes of platform_info (doc 3): uname(2), the processor name, the CPU count, the runtime identity, macOS and Android version records.
+# The uname answer is probed once and cached (platform_refresh drops the cache); every accessor writes into caller storage and returns the length, or a negative status:
+#   0 - ERR_PLATFORM_PROBE_FAILED when the system call fails, 0 - ERR_PLATFORM_BUFFER_SHORT when out is too small.
+#   platform_uname(&[uint8] out) -> int64    390 bytes: system, node, release, version, machine, domain as six NUL padded fields of 65 bytes (struct utsname of Linux)
+#   platform_system, platform_node, platform_release, platform_version, platform_machine (&[uint8] out) -> int64        the fields as text
+#   platform_processor(&[uint8] out, bool deep) -> int64   empty on Linux; deep reads the "model name" (x86), "Model", "Processor" or "cpu model" line of /proc/cpuinfo
+#   platform_cpu_count() -> int64          CPUs this process may run on (sched_getaffinity), or the negated errno
+#   platform_refresh() -> int64            drops the cached uname answer: 0
+#   platform_runtime_version(&[uint8] out) -> int64     "major.minor.micro" of the sys_runtime module
+#   platform_runtime_compiler(&[uint8] out) -> int64    "vetra <version> [<platform tag>]": the compiler and runtime are one release
+#   platform_runtime_build(&[uint8] number, &uint64 number_len, &[uint8] date, &uint64 date_len) -> int64   number is the hexversion of the runtime in 8 hex digits; the date is empty
+#         (the runtime image carries no build date, see docs/.vetra/std/core/platform_info/GAPS.md)
+#   platform_mac_ver(&[uint8] plist, &[uint8] release, &uint64 release_len) -> int64   ProductVersion of the text of SystemVersion.plist (0, or minus ERR_PLATFORM_PROBE_FAILED when absent)
+#   platform_mac_ver_probe(&[uint8] release, &uint64 release_len) -> int64   reads /System/Library/CoreServices/SystemVersion.plist; 0 - ERR_PLATFORM_UNSUPPORTED off macOS
+#   platform_android_prop(&[uint8] props, str key, &[uint8] out) -> int64   the value of a key= line of the text of build.prop (length, or -1 when absent)
+#   platform_android_ver_probe(&[uint8] release, &uint64 rl, &uint64 api, &[uint8] model, &uint64 ml) -> int64   reads /system/build.prop; 0 - ERR_PLATFORM_UNSUPPORTED off Android
+#   off the platforms of a record the accessors answer an empty record: platform_win32_ver, platform_win32_edition, platform_win32_is_iot, platform_ios_ver, platform_java_ver (no JVM, doc 3)
 $import: ./errors;
-$fn:"platform_uname"() -> int64 { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
-$fn:"platform_machine"() -> int64 { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
-$fn:"platform_node"() -> int64 { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
-$fn:"platform_release"() -> int64 { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
-$fn:"platform_system"() -> int64 { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
-$fn:"platform_version"() -> int64 { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
-$fn:"platform_processor"() -> int64 { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
-$fn:"platform_cpu_count"() -> int64 { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
-$fn:"platform_refresh"() -> int64 { $ret 0; }
-# off platform records are empty: these return the length zero of every field
-$fn:"platform_mac_ver"() -> uint64 { $ret 0; }
+$import: ./text;
+$import: $sc::sys_runtime;
+
+$buf[uint8:390] plat_uts;
+$buf[uint8:65536] plat_file;
+$static: bool plat_uts_valid;
+
+# the bytes of a file (up to buf.len) read with open(2), read(2) and close(2); the count, or the negated errno; a file larger than buf is cut at buf.len
+$fn:"platform_slurp"(str path, &[uint8] buf) -> int64 {
+    $var: int64 fd <- 0;
+    $var: Arr[uint8:256] p;
+    $var: uint64 i <- 0;
+    $var: int64 n <- 0;
+    $var: uint64 got <- 0;
+    $if (path.len >= 256) { $ret 0 - 36; }
+    $while (i < path.len) { p[i] <- path[i]; i += 1; }
+    p[i] <- 0;
+    fd <- $sys_call(2, p.ptr, 0x80000, 0);
+    $if (fd < 0) { $ret fd; }
+    $loop {
+        $if (got >= buf.len) { $break; }
+        n <- $sys_call(0, fd, &buf[got], buf.len - got);
+        $if (n == 0 - 4) { $continue; }
+        $if (n <= 0) { $break; }
+        got += n as uint64;
+    }
+    $sys_call(3, fd);
+    $if (n < 0) { $ret n; }
+    $ret got as int64;
+}
+
+$fn:"platform_uts_load"() -> int64 {
+    $var: int64 r <- 0;
+    $if (plat_uts_valid) { $ret 0; }
+    r <- $sys_call(63, plat_uts.ptr);
+    $if (r < 0) { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
+    plat_uts_valid <- true;
+    $ret 0;
+}
+
+$fn:"platform_refresh"() -> int64 { plat_uts_valid <- false; $ret 0; }
+
+$fn:"platform_uname"(&[uint8] out) -> int64 {
+    $var: int64 r <- platform_uts_load();
+    $var: uint64 i <- 0;
+    $if (r < 0) { $ret r; }
+    $if (out.len < 390) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+    $while (i < 390) { out[i] <- plat_uts[i]; i += 1; }
+    $ret 0;
+}
+
+$fn:"platform_uts_field"(uint64 idx, &[uint8] out) -> int64 {
+    $var: int64 r <- platform_uts_load();
+    $var: uint64 i <- 0;
+    $if (r < 0) { $ret r; }
+    $while (i < 65 && plat_uts[idx * 65 + i] != 0) { i += 1; }
+    $if (i > out.len) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+    r <- 0;
+    $while (r < i as int64) { out[r as uint64] <- plat_uts[idx * 65 + r as uint64]; r += 1; }
+    $ret i as int64;
+}
+
+$fn:"platform_system"(&[uint8] out) -> int64 { $ret platform_uts_field(0, out); }
+$fn:"platform_node"(&[uint8] out) -> int64 { $ret platform_uts_field(1, out); }
+$fn:"platform_release"(&[uint8] out) -> int64 { $ret platform_uts_field(2, out); }
+$fn:"platform_version"(&[uint8] out) -> int64 { $ret platform_uts_field(3, out); }
+$fn:"platform_machine"(&[uint8] out) -> int64 { $ret platform_uts_field(4, out); }
+
+# the value after the colon of the first line of text that starts with one of the keys (newline separated in keys), leading blanks removed
+$fn:"platform_cpuinfo_value"(&[uint8] text, uint64 total, str key, &[uint8] out) -> int64 {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 n <- 0;
+    $while (s < total) {
+        e <- s;
+        $while (e < total && text[e] != 10) { e += 1; }
+        j <- 0;
+        $while (j < key.len && s + j < e && text[s + j] == key[j]) { j += 1; }
+        $if (j == key.len) {
+            v <- s + j;
+            $while (v < e && (text[v] == 32 || text[v] == 9)) { v += 1; }
+            $if (v < e && text[v] == ':') {
+                v += 1;
+                $while (v < e && (text[v] == 32 || text[v] == 9)) { v += 1; }
+                $if (e - v > out.len) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+                n <- 0;
+                $while (v + n < e) { out[n] <- text[v + n]; n += 1; }
+                $ret n as int64;
+            }
+        }
+        s <- e + 1;
+    }
+    $ret -1;
+}
+
+$fn:"platform_processor"(&[uint8] out, bool deep) -> int64 {
+    $var: uint64 got <- 0;
+    $var: int64 r <- 0;
+    $if (!deep) { $ret 0; }
+    r <- platform_slurp("/proc/cpuinfo", plat_file[0:65536]);
+    $if (r < 0) { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
+    got <- r as uint64;
+    r <- platform_cpuinfo_value(plat_file[0:65536], got, "model name", out);
+    $if (r != -1) { $ret r; }
+    r <- platform_cpuinfo_value(plat_file[0:65536], got, "Model", out);
+    $if (r != -1) { $ret r; }
+    r <- platform_cpuinfo_value(plat_file[0:65536], got, "Processor", out);
+    $if (r != -1) { $ret r; }
+    r <- platform_cpuinfo_value(plat_file[0:65536], got, "cpu model", out);
+    $if (r != -1) { $ret r; }
+    $ret 0;
+}
+
+# sched_getaffinity(0, 128, mask): the kernel answers the number of bytes of the mask it filled; the CPU count is the number of set bits
+$fn:"platform_cpu_count"() -> int64 {
+    $var: Arr[uint8:128] mask;
+    $var: int64 r <- $sys_call(204, 0, 128, mask.ptr);
+    $var: uint64 i <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 b <- 0;
+    $if (r < 0) { $ret r; }
+    $while (i < r as uint64) {
+        b <- mask[i] as uint64;
+        $while (b != 0) { bits += b & 1; b <- b >&s 1; }
+        i += 1;
+    }
+    $ret bits as int64;
+}
+
+$fn:"platform_runtime_version"(&[uint8] out) -> int64 {
+    $var: int64 n <- sysrt_version_text(out);
+    $if (n < 0) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+    $ret n;
+}
+
+$fn:"platform_runtime_compiler"(&[uint8] out) -> int64 {
+    $var: int64 p <- platform_put(out, 0, "vetra ");
+    $var: int64 n <- 0;
+    $var: Arr[uint8:32] ver;
+    $if (p < 0) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+    n <- sysrt_version_text(ver[0:32]);
+    $if (n < 0) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+    p <- platform_put(out, p as uint64, ver[0:n as uint64]);
+    $if (p < 0) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+    p <- platform_put(out, p as uint64, " [");
+    $if (p < 0) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+    p <- platform_put(out, p as uint64, sysrt_platform_tag());
+    $if (p < 0) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+    p <- platform_put(out, p as uint64, "]");
+    $if (p < 0) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+    $ret p;
+}
+
+$fn:"platform_runtime_build"(&[uint8] number, &uint64 number_len, &[uint8] date, &uint64 date_len) -> int64 {
+    $var: VersionInfo v <- sysrt_version_info();
+    $var: uint64 h <- sysrt_hexversion(&v);
+    $var: uint64 i <- 8;
+    $var: uint64 d <- 0;
+    *number_len <- 0;
+    *date_len <- 0;
+    $if (number.len < 8) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+    $while (i > 0) {
+        i -= 1;
+        d <- (h >&s ((7 - i) * 4)) & 15;
+        $if (d < 10) { number[i] <- (48 + d) as uint8; } $else { number[i] <- (87 + d) as uint8; }
+    }
+    *number_len <- 8;
+    $ret 0;
+}
+
+# ---- macOS: ProductVersion of SystemVersion.plist (a property list in XML: <key>ProductVersion</key><string>14.2.1</string>) ----
+$fn:"platform_mac_ver"(&[uint8] plist, &[uint8] release, &uint64 release_len) -> int64 {
+    $var: str key <- "<key>ProductVersion</key>";
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 n <- 0;
+    *release_len <- 0;
+    $while (i + key.len <= plist.len) {
+        j <- 0;
+        $while (j < key.len && plist[i + j] == key[j]) { j += 1; }
+        $if (j == key.len) {
+            s <- i + key.len;
+            $while (s < plist.len && (plist[s] == 32 || plist[s] == 9 || plist[s] == 10 || plist[s] == 13)) { s += 1; }
+            $if (s + 8 <= plist.len && plist[s] == '<' && plist[s + 1] == 's' && plist[s + 2] == 't' && plist[s + 3] == 'r' && plist[s + 4] == 'i' && plist[s + 5] == 'n' && plist[s + 6] == 'g' && plist[s + 7] == '>') {
+                s += 8;
+                n <- 0;
+                $while (s + n < plist.len && plist[s + n] != '<') {
+                    $if (n >= release.len) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+                    release[n] <- plist[s + n]; n += 1;
+                }
+                *release_len <- n;
+                $ret 0;
+            }
+        }
+        i += 1;
+    }
+    $ret 0 - ERR_PLATFORM_PROBE_FAILED;
+}
+
+$fn:"platform_mac_ver_probe"(&[uint8] release, &uint64 release_len) -> int64 {
+    $var: Arr[uint8:16] sys;
+    $var: int64 r <- 0;
+    $var: int64 n <- platform_system(sys[0:16]);
+    $var: uint64 got <- 0;
+    *release_len <- 0;
+    $if (n < 0) { $ret n; }
+    $if (!platform_equal(sys[0:n as uint64], "Darwin")) { $ret 0 - ERR_PLATFORM_UNSUPPORTED; }
+    r <- platform_slurp("/System/Library/CoreServices/SystemVersion.plist", plat_file[0:65536]);
+    $if (r < 0) { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
+    got <- r as uint64;
+    $ret platform_mac_ver(plat_file[0:got], release, release_len);
+}
+
+# ---- Android: key=value lines of /system/build.prop ----
+$fn:"platform_android_prop"(&[uint8] props, str key, &[uint8] out) -> int64 {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 n <- 0;
+    $while (s < props.len) {
+        e <- s;
+        $while (e < props.len && props[e] != 10) { e += 1; }
+        j <- 0;
+        $while (j < key.len && s + j < e && props[s + j] == key[j]) { j += 1; }
+        $if (j == key.len && s + j < e && props[s + j] == '=') {
+            n <- e - (s + j + 1);
+            $if (n > out.len) { $ret 0 - ERR_PLATFORM_BUFFER_SHORT; }
+            j <- 0;
+            $while (j < n) { out[j] <- props[s + key.len + 1 + j]; j += 1; }
+            $ret n as int64;
+        }
+        s <- e + 1;
+    }
+    $ret -1;
+}
+
+$fn:"platform_android_ver_probe"(&[uint8] release, &uint64 rl, &uint64 api, &[uint8] model, &uint64 ml) -> int64 {
+    $var: uint64 got <- 0;
+    $var: int64 n <- 0;
+    $var: Arr[uint8:16] num;
+    $var: uint64 i <- 0;
+    *rl <- 0; *api <- 0; *ml <- 0;
+    n <- platform_slurp("/system/build.prop", plat_file[0:65536]);
+    $if (n < 0) { $ret 0 - ERR_PLATFORM_UNSUPPORTED; }
+    got <- n as uint64;
+    n <- platform_android_prop(plat_file[0:got], "ro.build.version.release", release);
+    $if (n >= 0) { *rl <- n as uint64; }
+    n <- platform_android_prop(plat_file[0:got], "ro.build.version.sdk", num[0:16]);
+    $while (n > 0 && i < n as uint64) { *api <- *api * 10 + (num[i] as uint64 - 48); i += 1; }
+    n <- platform_android_prop(plat_file[0:got], "ro.product.model", model);
+    $if (n >= 0) { *ml <- n as uint64; }
+    $ret 0;
+}
+
+# off the platform of a record the answer is the empty record: the length of its text field is zero
 $fn:"platform_win32_ver"() -> uint64 { $ret 0; }
 $fn:"platform_win32_edition"() -> uint64 { $ret 0; }
 $fn:"platform_win32_is_iot"() -> bool { $ret false; }
 $fn:"platform_java_ver"() -> uint64 { $ret 0; }
-$fn:"platform_android_ver"() -> uint64 { $ret 0; }
 $fn:"platform_ios_ver"() -> uint64 { $ret 0; }
-$fn:"platform_runtime_build"() -> int64 { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
-$fn:"platform_runtime_compiler"() -> int64 { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
-$fn:"platform_runtime_version"() -> int64 { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }

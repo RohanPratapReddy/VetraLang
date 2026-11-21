@@ -66,7 +66,8 @@ $fn:"main"() -> int64 {
     io_tie_stdin_to_stdout(false);
     io_tie_stdin_to_stdout(true);
     chk_true("not_a_tty", !io_is_tty(1));
-    chk_i("terminal_size_unavailable", io_terminal_size(&cols, &rows), IO_E_NOSYS);
+    chk_i("terminal_size_of_a_pipe", io_terminal_size_fd(1, &cols, &rows), IO_E_NOTTY);
+    chk_true("stdout_default_is_block_buffered_off_a_terminal", io_buffer_mode(1) == BufferMode::BlockBuffered);
     chk_u("cols_zeroed", cols, 0);
     chk_u("rows_zeroed", rows, 0);
     chk_i("write_stream_other_fd_is_direct", io_write_stream(1, ""), 0);

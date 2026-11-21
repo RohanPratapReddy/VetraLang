@@ -1,7 +1,7 @@
 #!/bin/sh
 # gen_seek_model.sh [--check] : property test of IoFile seek, tell, read, write and stream_len against an awk model of a file (positions, lengths and bytes), 400 operations
-# from the fixed generator state 12345 (Park-Miller). The model follows POSIX lseek except where GAPS.md says otherwise: a position past the end reads zero bytes and a write there
-# is refused with ESPIPE (no holes without ftruncate and pwrite). Writes: 3 bytes "xyz" at the position, a file that grows keeps the new bytes.
+# from the fixed generator state 12345 (Park-Miller). The model follows POSIX lseek and write: a position past the end reads zero bytes and a write there extends the file, the gap
+# reading as zero bytes (a hole). Writes: 3 bytes "xyz" at the position, a file that grows keeps the new bytes.
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../../support/platform/gen_lib.sh"
 export LC_ALL=C
@@ -52,6 +52,7 @@ function ord(c,    i) { return index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop
 BEGIN {
     content = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn"; pos = 0
     for (k = 0; k < 256; k++) { ch = sprintf("%c", k); code[ch] = k }
+    code["\001"] = 0
     for (i = 1; i <= 400; i++) {
         op = rnd(10)
         L = length(content)
@@ -76,8 +77,8 @@ BEGIN {
             }
             printf "chk_i(\"op%d_read\", read_op(%d), %d);\n", i, n, cnt * 10000 + sum
         } else if (op == 9 && rnd(2) == 0) {   # write xyz
-            if (pos > L) want = -29
-            else {
+            if (pos > L) { for (k = L; k < pos; k++) content = content "\001"; L = length(content) }
+            {
                 content = substr(content, 1, pos) "xyz" substr(content, pos + 4)
                 pos += 3; want = pos
             }

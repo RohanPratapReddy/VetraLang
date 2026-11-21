@@ -1,6 +1,14 @@
 $lang: 1;
-# input.vtra : fileinput state machine (doc 4). No file reads: the caller feeds lines; open hooks are stubs.
+# input.vtra : fileinput (doc 17): the state machine of the counters and the file backed reader (inp_open, inp_readline) with universal newlines, standard input, in place rewriting,
+# hook_compressed (gzip, bzip2, xz, zstd by extension through the compress module) and hook_encoded (charsets through the encoding module).
 $import: ./utility_errors;
+$import: $stdlib::io;
+$import: $stdlib::compress;
+$import: $stdlib::encoding;
+$import: ./system_calls;
+$import: ./backend;
+$import: ./cmp;
+$import: ./lines;
 $static: bool inp_active <- false;
 $static: uint64 inp_lineno <- 0;
 $static: uint64 inp_filelineno <- 0;
@@ -18,9 +26,10 @@ $fn:"inp_input"(uint64 file_count, bool stdin_only, bool inplace) -> int64 {
     $if (inp_stdin) { inp_file_count <- 1; }
     $ret 0;
 }
-$fn:"inp_close"() -> int64 { inp_active <- false; inp_lineno <- 0; inp_filelineno <- 0; inp_file_index <- 0; $ret 0; }
+$fn:"inp_close"() -> int64 { inp_close_current(); inp_active <- false; inp_lineno <- 0; inp_filelineno <- 0; inp_file_index <- 0; $ret 0; }
 $fn:"inp_nextfile"() -> int64 {
     $if (!inp_active) { $ret ERR_FS_UTILITY_NO_ACTIVE_INPUT; }
+    $if (inp_open_file) { inp_close_current(); inp_filelineno <- 0; $ret 0; }
     $if (inp_file_index < inp_file_count) { inp_file_index += 1; }
     inp_filelineno <- 0;
     $ret 0;
@@ -38,6 +47,317 @@ $fn:"inp_isfirstline"(&bool out) -> int64 { $if (!inp_active) { $ret ERR_FS_UTIL
 $fn:"inp_isstdin"(&bool out) -> int64 { $if (!inp_active) { $ret ERR_FS_UTILITY_NO_ACTIVE_INPUT; } *out <- inp_stdin; $ret 0; }
 $fn:"inp_get_file_index"(&uint64 out) -> int64 { $if (!inp_active) { $ret ERR_FS_UTILITY_NO_ACTIVE_INPUT; } *out <- inp_file_index; $ret 0; }
 $fn:"inp_is_active"() -> bool { $ret inp_active; }
-# hooks need closures and compression
-$fn:"inp_hook_compressed"(&[uint8] filename, &[uint8] mode) -> int64 { $ret 0 - ERR_FS_UTILITY_NOT_IMPLEMENTED; }
-$fn:"inp_hook_encoded"(&[uint8] encoding) -> int64 { $ret 0 - ERR_FS_UTILITY_NOT_IMPLEMENTED; }
+
+# ---- file backed input: the file list is opened, read line by line, decompressed or decoded by the hooks, and rewritten in place (doc 17) ----
+# inp_open(&[uint8] names, bool inplace, str backup, bool binary, uint64 hook) -> int64
+#     names: file names separated by line feeds, empty or "-" = standard input; hook: 0 plain, 1 hook_compressed (by extension), or a token of inp_hook_encoded;
+#     mode "r" is text with universal newlines (CR LF and CR become LF), "rb" (binary) reads the bytes unchanged
+# inp_readline(&[uint8] out, &uint64 n) -> int64    one line with its line feed into out: 1 a line, 0 exhausted, negative: a status (IO_E_NOBUFS when out is too small,
+#     a negated ERR_FS_UTILITY_DECODE, the compress status or the errno of the open); advances lineno, filelineno and the file index
+# inp_filename(&str out) -> int64   the name of the current file ("-" for standard input); inp_hook_compressed(str filename, str mode) -> int64 the compression kind the hook picks
+#     (0 plain, 1 gzip, 2 bzip2, 3 xz, 4 zstd, by extension); inp_load_compressed(str filename, &[uint8] out, &uint64 n) -> int64 opens the file and decompresses it into out;
+#     inp_hook_encoded(str encoding, str errors) -> int64 the hook token of a charset and error policy, ERR_FS_UTILITY_INVALID_ARGUMENT negated when unknown
+# inplace: the file is renamed to <name><backup> (".bak" when backup is empty and deleted when the file is finished), a new file of the original name and mode receives
+#     everything written to standard output (descriptor 1 is redirected with dup2, the old one restored by inp_nextfile and inp_close)
+$buf[uint8:8192] inp_names;
+$static: uint64 inp_names_len;
+$static: uint64 inp_names_pos;
+$static: uint64 inp_cur_start;
+$static: uint64 inp_cur_end;
+$buf[uint8:64] inp_backup_ext;
+$static: uint64 inp_backup_ext_len;
+$static: bool inp_inplace;
+$static: bool inp_binary;
+$static: uint64 inp_hook;
+$static: int64 inp_fd <- -1;
+$static: bool inp_fd_owned;
+$static: bool inp_mem_mode;
+$static: bool inp_open_file;
+$static: int64 inp_saved_stdout <- -1;
+$static: bool inp_backup_pending;
+$static: bool inp_pending_cr;
+$static: bool inp_backup_default;
+$static: EncError inp_enc_err;
+$buf[uint8:8192] inp_rbuf;
+$static: uint64 inp_rpos;
+$static: uint64 inp_rlen;
+$buf[uint8:4194304] inp_mem;
+$buf[uint8:1048576] inp_raw;
+$static: uint64 inp_memlen;
+$static: uint64 inp_mempos;
+$buf[uint8:4352] inp_path_a;
+$static: CompBz inp_bz;
+$static: CompLzma inp_lz;
+$static: CompZstd inp_zs;
+
+$fn:"inp_path_str"(uint64 s, uint64 e) -> str { $ret inp_names[s:e]; }
+
+$fn:"inp_compression_kind"(str filename) -> int64 {
+    $var: uint64 n <- filename.len;
+    $if (n >= 3 && filename[n - 3] == '.' && filename[n - 2] == 'g' && filename[n - 1] == 'z') { $ret 1; }
+    $if (n >= 4 && filename[n - 4] == '.' && filename[n - 3] == 'b' && filename[n - 2] == 'z' && filename[n - 1] == '2') { $ret 2; }
+    $if (n >= 3 && filename[n - 3] == '.' && filename[n - 2] == 'x' && filename[n - 1] == 'z') { $ret 3; }
+    $if (n >= 4 && filename[n - 4] == '.' && filename[n - 3] == 'z' && filename[n - 2] == 's' && filename[n - 1] == 't') { $ret 4; }
+    $ret 0;
+}
+
+$fn:"inp_hook_compressed"(str filename, str mode) -> int64 {
+    $if (!(mode.len == 1 && mode[0] == 'r') && !(mode.len == 2 && mode[0] == 'r' && mode[1] == 'b')) { $ret 0 - ERR_FS_UTILITY_INVALID_ARGUMENT; }
+    $ret inp_compression_kind(filename);
+}
+
+# whole file into inp_raw, decompressed into out by the extension; plain files are copied
+$fn:"inp_load_compressed"(str filename, &[uint8] out, &uint64 n) -> int64 {
+    $var: int64 fd <- io_open(filename, IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    $var: int64 kind <- inp_compression_kind(filename);
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (fd < 0) { $ret fd; }
+    st <- io_read_to_end(fd, inp_raw[0:1048576], &got);
+    io_close(fd);
+    $if (st < 0) { $ret st; }
+    $if (kind == 0) {
+        $if (got > out.len) { $ret IO_E_NOBUFS; }
+        $while (i < got) { out[i] <- inp_raw[i]; i += 1; }
+        *n <- got;
+        $ret 0;
+    }
+    $if (kind == 1) { st <- compress_gzip_decompress(inp_raw[0:got], out, out.len, n); }
+    $if (kind == 2) { st <- compress_bzip_two_decompress(&inp_bz, inp_raw[0:got], out, out.len, n); }
+    $if (kind == 3) { st <- compress_xz_decompress(&inp_lz, inp_raw[0:got], out, out.len, 67108864, n); }
+    $if (kind == 4) { st <- compress_zstd_decompress(&inp_zs, inp_raw[0:got], out, out.len, n); }
+    $if (st != 0) { *n <- 0; $ret st; }
+    $ret 0;
+}
+
+# hook token: low 4 bits kind 2 (encoded), bits 4..7 the error policy, bits 8.. the charset id
+$fn:"inp_hook_encoded"(str encoding, str errors) -> int64 {
+    $var: Arr[uint8:64] lab;
+    $var: uint64 i <- 0;
+    $var: uint64 policy <- 0;
+    $var: int64 cs <- 0;
+    $if (encoding.len == 0 || encoding.len > 64) { $ret 0 - ERR_FS_UTILITY_INVALID_ARGUMENT; }
+    $while (i < encoding.len) { lab[i] <- encoding[i]; i += 1; }
+    cs <- fs_charset_id(lab[0:encoding.len]);
+    $if (cs < 0) { $ret 0 - ERR_FS_UTILITY_INVALID_ARGUMENT; }
+    $if (errors.len == 0 || cmp_names_equal(errors, "strict")) { policy <- ENC_POLICY_STRICT; }
+    $else { $if (cmp_names_equal(errors, "ignore")) { policy <- ENC_POLICY_IGNORE; } 
+    $else { $if (cmp_names_equal(errors, "replace")) { policy <- ENC_POLICY_REPLACE; } 
+    $else { $if (cmp_names_equal(errors, "backslashreplace")) { policy <- ENC_POLICY_BACKSLASH_REPLACE; } 
+    $else { $if (cmp_names_equal(errors, "surrogateescape")) { policy <- ENC_POLICY_SURROGATE_ESCAPE; } 
+    $else { $ret 0 - ERR_FS_UTILITY_INVALID_ARGUMENT; }
+    }}}}
+    $ret (((cs as uint64) <&s 8) | (policy <&s 4) | 2) as int64;
+}
+
+$fn:"inp_stdout_restore"() {
+    $if (inp_saved_stdout >= 0) {
+        io_flush_all();
+        $sys_call(33, inp_saved_stdout, 1);
+        io_close(inp_saved_stdout);
+        inp_saved_stdout <- -1;
+    }
+    $ret;
+}
+
+$fn:"inp_close_current"() {
+    $if (inp_fd >= 0 && inp_fd_owned) { io_close(inp_fd); }
+    inp_fd <- -1;
+    inp_fd_owned <- false;
+    inp_mem_mode <- false;
+    inp_rpos <- 0; inp_rlen <- 0; inp_memlen <- 0; inp_mempos <- 0;
+    inp_pending_cr <- false;
+    inp_stdout_restore();
+    $if (inp_backup_pending) {
+        fs_sc_unlink(inp_path_a[0:inp_cur_end - inp_cur_start + inp_backup_ext_len]);
+        inp_backup_pending <- false;
+    }
+    inp_open_file <- false;
+    $ret;
+}
+
+# the next file of the list: opens it (or standard input) and sets the counters; 0 opened, 1 no more files, negative a status
+$fn:"inp_open_next"() -> int64 {
+    $var: uint64 s <- inp_names_pos;
+    $var: uint64 e <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $var: int64 fd <- 0;
+    $var: FsStat info;
+    $var: str name;
+    $var: uint64 got <- 0;
+    $var: uint64 kind <- inp_hook & 15;
+    $if (inp_stdin && inp_file_index >= 1) { $ret 1; }
+    $if (inp_stdin) {
+        inp_fd <- 0; inp_fd_owned <- false; inp_cur_start <- 0; inp_cur_end <- 0;
+        inp_file_index <- 1; inp_filelineno <- 0; inp_open_file <- true;
+        $ret 0;
+    }
+    $while (s < inp_names_len && inp_names[s] == 10) { s += 1; }
+    $if (s >= inp_names_len) { $ret 1; }
+    e <- s;
+    $while (e < inp_names_len && inp_names[e] != 10) { e += 1; }
+    inp_names_pos <- e + 1;
+    inp_cur_start <- s; inp_cur_end <- e;
+    name <- inp_path_str(s, e);
+    $if (name.len == 1 && name[0] == '-') {
+        inp_fd <- 0; inp_fd_owned <- false;
+        inp_file_index += 1; inp_filelineno <- 0; inp_open_file <- true;
+        $ret 0;
+    }
+    inp_file_index += 1; inp_filelineno <- 0;
+    $if (inp_inplace) {
+        nl <- name.len;
+        $if (nl + inp_backup_ext_len + 1 > 4352) { $ret IO_E_NAMETOOLONG; }
+        $while (i < nl) { inp_path_a[i] <- name[i]; i += 1; }
+        i <- 0;
+        $while (i < inp_backup_ext_len) { inp_path_a[nl + i] <- inp_backup_ext[i]; i += 1; }
+        st <- fs_lstat_native(name, &info);
+        $if (st < 0) { $ret st; }
+        fs_sc_unlink(inp_path_a[0:nl + inp_backup_ext_len]);
+        st <- fs_sc_rename(name, inp_path_a[0:nl + inp_backup_ext_len]);
+        $if (st < 0) { $ret st; }
+        inp_backup_pending <- inp_backup_ext_len == 4 && inp_backup_ext[0] == '.' && inp_backup_ext[1] == 'b' && inp_backup_ext[2] == 'a' && inp_backup_ext[3] == 'k' && inp_backup_default;
+        fd <- io_open(inp_path_a[0:nl + inp_backup_ext_len], IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    } $else {
+        fd <- io_open(name, IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    }
+    $if (fd < 0) { $ret fd; }
+    inp_fd <- fd; inp_fd_owned <- true; inp_open_file <- true;
+    $if (kind == 1 || kind == 2) {
+        st <- io_read_to_end(fd, inp_raw[0:1048576], &got);
+        io_close(fd); inp_fd <- -1; inp_fd_owned <- false;
+        $if (st < 0) { $ret st; }
+        $if (kind == 1) {
+            $if (inp_inplace) { st <- inp_load_compressed(inp_path_a[0:nl + inp_backup_ext_len], inp_mem[0:4194304], &inp_memlen); } $else { st <- inp_load_compressed(name, inp_mem[0:4194304], &inp_memlen); }
+        } $else {
+            st <- enc_decode_policy(inp_raw[0:got], (inp_hook >&s 8), (inp_hook >&s 4) & 15, inp_mem[0:4194304], &inp_memlen, &inp_enc_err);
+            $if (st < 0) { st <- 0 - ERR_FS_UTILITY_DECODE; } $else { st <- 0; }
+        }
+        $if (st < 0) { $ret st; }
+        inp_mem_mode <- true; inp_mempos <- 0;
+    }
+    $if (inp_inplace) {
+        fd <- io_open(name, IO_O_WRONLY | IO_O_CREAT | IO_O_TRUNC | IO_O_CLOEXEC, info.mode & 0xFFF);
+        $if (fd < 0) { $ret fd; }
+        $sys_call(91, fd, info.mode & 0xFFF);
+        io_flush_all();
+        inp_saved_stdout <- $sys_call(32, 1);
+        $sys_call(33, fd, 1);
+        io_close(fd);
+    }
+    $ret 0;
+}
+
+# one byte of the current file, -1 at its end, a negative status below -1
+$fn:"inp_getb"() -> int64 {
+    $var: int64 n <- 0;
+    $if (inp_mem_mode) {
+        $if (inp_mempos >= inp_memlen) { $ret -1; }
+        inp_mempos += 1;
+        $ret inp_mem[inp_mempos - 1] as int64;
+    }
+    $if (inp_rpos >= inp_rlen) {
+        $loop {
+            n <- io_read(inp_fd, inp_rbuf[0:8192]);
+            $if (n != IO_E_INTR) { $break; }
+        }
+        $if (n < 0) { $ret n - 2; }
+        $if (n == 0) { $ret -1; }
+        inp_rpos <- 0; inp_rlen <- n as uint64;
+    }
+    inp_rpos += 1;
+    $ret inp_rbuf[inp_rpos - 1] as int64;
+}
+
+$fn:"inp_readline"(&[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 w <- 0;
+    $var: int64 b <- 0;
+    $var: int64 st <- 0;
+    $var: bool got_any <- false;
+    *n <- 0;
+    $if (!inp_active) { $ret 0 - ERR_FS_UTILITY_NO_ACTIVE_INPUT; }
+    $loop {
+        $if (!inp_open_file) {
+            st <- inp_open_next();
+            $if (st == 1) { $ret 0; }
+            $if (st < 0) { $ret st; }
+        }
+        b <- -1;
+        got_any <- false;
+        w <- 0;
+        $loop {
+            b <- inp_getb();
+            $if (b < -1) { $ret b + 2; }
+            $if (b == -1) { $break; }
+            got_any <- true;
+            $if (!inp_binary && inp_pending_cr) {
+                inp_pending_cr <- false;
+                $if (b == 10) { $continue; }
+            }
+            $if (!inp_binary && b == 13) {
+                inp_pending_cr <- true;
+                b <- 10;
+            }
+            $if (w >= out.len) { $ret IO_E_NOBUFS; }
+            out[w] <- b as uint8; w += 1;
+            $if (b == 10) { $break; }
+        }
+        $if (w > 0) {
+            *n <- w;
+            inp_lineno += 1; inp_filelineno += 1;
+            $ret 1;
+        }
+        inp_close_current();
+        got_any <- got_any;
+    }
+    $ret 0;
+}
+
+$fn:"inp_filename"(&str out) -> int64 {
+    $if (!inp_active) { $ret 0 - ERR_FS_UTILITY_NO_ACTIVE_INPUT; }
+    $if (inp_stdin || (inp_open_file && inp_fd == 0 && !inp_fd_owned)) { *out <- "-"; $ret 0; }
+    $if (!inp_open_file) { *out <- inp_names[0:0]; $ret 0; }
+    *out <- inp_path_str(inp_cur_start, inp_cur_end);
+    $ret 0;
+}
+
+$fn:"inp_open"(&[uint8] names, bool inplace, str backup, bool binary, uint64 hook) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $var: bool only_stdin <- true;
+    $var: uint64 files <- 0;
+    $var: uint64 s <- 0;
+    $if (names.len > 8192) { $ret IO_E_NAMETOOLONG; }
+    $if (backup.len > 60) { $ret 0 - ERR_FS_UTILITY_INVALID_ARGUMENT; }
+    $if ((hook & 15) > 2 || ((hook & 15) == 2 && inplace && false)) { $ret 0 - ERR_FS_UTILITY_INVALID_ARGUMENT; }
+    $while (i < names.len) { inp_names[i] <- names[i]; i += 1; }
+    inp_names_len <- names.len;
+    i <- 0;
+    $while (i < names.len) {
+        s <- i;
+        $while (i < names.len && names[i] == 10) { i += 1; }
+        s <- i;
+        $while (i < names.len && names[i] != 10) { i += 1; }
+        $if (i > s) {
+            files += 1;
+            $if (!(i - s == 1 && names[s] == '-')) { only_stdin <- false; }
+        }
+    }
+    $if (files == 0) { only_stdin <- true; }
+    st <- inp_input(files, only_stdin, inplace);
+    $if (st != 0) { $ret 0 - st; }
+    inp_names_pos <- 0; inp_inplace <- inplace; inp_binary <- binary; inp_hook <- hook;
+    inp_fd <- -1; inp_fd_owned <- false; inp_mem_mode <- false; inp_open_file <- false;
+    inp_saved_stdout <- -1; inp_backup_pending <- false; inp_pending_cr <- false;
+    inp_rpos <- 0; inp_rlen <- 0; inp_memlen <- 0; inp_mempos <- 0;
+    inp_file_index <- 0;
+    inp_backup_default <- backup.len == 0;
+    i <- 0;
+    $if (backup.len == 0) { inp_backup_ext[0] <- '.'; inp_backup_ext[1] <- 'b'; inp_backup_ext[2] <- 'a'; inp_backup_ext[3] <- 'k'; inp_backup_ext_len <- 4; }
+    $else { $while (i < backup.len) { inp_backup_ext[i] <- backup[i]; i += 1; } inp_backup_ext_len <- backup.len; }
+    $ret 0;
+}

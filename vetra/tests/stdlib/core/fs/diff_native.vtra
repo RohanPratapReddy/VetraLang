@@ -1,0 +1,70 @@
+$lang: 1;
+# diff_native : the system call backend on files prepared by diff_host.sh in the working directory. Prints, one record per line: "stat <name>: <fields>" (stat follows links), "lstat samplink: <fields>"
+# with the fields of diff_stat_decode ("type mode uid gid size ino dev nlink blocks blksize atime_ns mtime_ns ctime_ns"), "list ld: <kind> <name>" lines in directory order sorted by name,
+# "space .: capacity free", "real samplink: <path>". diff_host.sh compares them with stat -c, find, df and realpath.
+$import: $stdlib::fs;
+$import: $stdlib::io;
+$buf[uint8:4096] lst;
+$buf[uint8:512] rp;
+$buf[uint8:262144] big;
+
+$fn:"fields"(&FsStat st) {
+    io_print_u64(st.file_type); io_print(" ");
+    io_print_u64(st.mode); io_print(" ");
+    io_print_u64(st.uid); io_print(" ");
+    io_print_u64(st.gid); io_print(" ");
+    io_print_u64(st.size); io_print(" ");
+    io_print_u64(st.inode); io_print(" ");
+    io_print_u64(st.device); io_print(" ");
+    io_print_u64(st.nlink); io_print(" ");
+    io_print_u64(st.blocks); io_print(" ");
+    io_print_u64(st.block_size); io_print(" ");
+    io_print_u64(st.atime_ns); io_print(" ");
+    io_print_u64(st.mtime_ns); io_print(" ");
+    io_print_u64(st.ctime_ns); io_println("");
+    $ret;
+}
+
+$fn:"show_stat"(&FsBackend b, str name) {
+    $var: FsStat st;
+    $var: int64 r <- fs_metadata(b, name, &st);
+    io_print("stat "); io_print(name); io_print(": ");
+    $if (r < 0) { io_print_i64(r); io_println(""); $ret; }
+    fields(&st);
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: FsBackend b;
+    $var: FsStat st;
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 cap <- 0;
+    $var: uint64 free <- 0;
+    $var: str name;
+    FsBackend_native(&b);
+    show_stat(&b, "samp.txt");
+    show_stat(&b, "sampdir");
+    show_stat(&b, "sampfifo");
+    show_stat(&b, "samplink");
+    show_stat(&b, "/dev/zero");
+    show_stat(&b, "missing_entry");
+    fs_lstat_native("samplink", &st);
+    io_print("lstat samplink: "); fields(&st);
+    $if (fs_read_dir_sorted(&b, "ld", lst[0:4096], &n) == 0) {
+        $while (fs_dirent_next(lst[0:4096], n, &at, &kind, &name)) {
+            io_print("list ld: "); io_print_u64(kind); io_print(" "); io_print(name); io_println("");
+        }
+    }
+    fs_space(".", &cap, &free);
+    io_print("space .: "); io_print_u64(cap); io_print(" "); io_print_u64(free); io_println("");
+    $if (fs_canonicalize_native("samplink", rp[0:512], &n) == 0) { io_print("real samplink: "); io_print(rp[0:n]); io_println(""); }
+    $if (fs_read_dir(&b, "bigdir", big[0:262144], &n) == 0) {
+        at <- 0; cap <- 0;
+        $while (fs_dirent_next(big[0:262144], n, &at, &kind, &name)) { cap += 1; }
+        io_print("count bigdir: "); io_print_u64(cap); io_println("");
+    }
+    io_flush_all();
+    $ret 0;
+}

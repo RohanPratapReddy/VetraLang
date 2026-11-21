@@ -1,0 +1,42 @@
+$lang: 1;
+# probe_host : prints the host probes of platform_info, one "key=value" line each, for run.sh to compare with uname(1), nproc(1) and /proc/cpuinfo. Statuses are printed as numbers.
+$import: $sc::platform_info;
+$import: $sc::io;
+$buf[uint8:128] ob;
+$buf[uint8:390] raw;
+
+$fn:"show"(str key, int64 n) {
+    io_print(key); io_print("=");
+    $if (n < 0) { io_print("status "); io_print_i64(n); } $else { io_print(ob[0:n as uint64]); }
+    io_println("");
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    show("system", platform_system(ob[0:128]));
+    show("node", platform_node(ob[0:128]));
+    show("release", platform_release(ob[0:128]));
+    show("version", platform_version(ob[0:128]));
+    show("machine", platform_machine(ob[0:128]));
+    show("processor_shallow", platform_processor(ob[0:128], false));
+    show("processor_deep", platform_processor(ob[0:128], true));
+    io_print("cpus="); io_print_i64(platform_cpu_count()); io_println("");
+    io_print("short_buffer="); io_print_i64(platform_system(ob[0:2])); io_println("");
+    io_print("uname="); io_print_i64(platform_uname(raw[0:390])); io_println("");
+    io_print("uname_short="); io_print_i64(platform_uname(raw[0:100])); io_println("");
+    n <- platform_system(ob[0:128]);
+    io_print("raw_system_matches="); io_print_u64(platform_equal(raw[0:n as uint64], ob[0:n as uint64]) as uint64); io_println("");
+    io_print("refresh="); io_print_i64(platform_refresh()); io_println("");
+    show("machine_after_refresh", platform_machine(ob[0:128]));
+    show("runtime_version", platform_runtime_version(ob[0:128]));
+    show("runtime_compiler", platform_runtime_compiler(ob[0:128]));
+    io_print("runtime_build="); io_print_i64(platform_runtime_build(raw[0:8], &a, ob[0:8], &b)); io_print(" "); io_print_u64(a); io_print(" "); io_print_u64(b); io_println("");
+    io_print("mac_probe="); io_print_i64(platform_mac_ver_probe(ob[0:32], &a)); io_println("");
+    io_print("android_probe="); io_print_i64(platform_android_ver_probe(ob[0:32], &a, &b, raw[0:64], &c)); io_println("");
+    io_flush_all();
+    $ret 0;
+}

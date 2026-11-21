@@ -40,22 +40,22 @@ Free functions of the document keep a module prefix because the language has one
 | :--- | :--- | :--- |
 | `errors` | `IoCause`, `SeekWhence`, `BufferMode`, `MmapAccess`, `CFileMode`, `IO_E_*`, `IoError` | `IoError_`, `IO_E_` |
 | `raw` | L0 to L2: `io_open`, `io_read`, `io_write`, `io_write_all`, `io_read_exact`, `io_read_to_end`, `io_skip`, `io_alloc`, `IO_O_*` flags | `io_` |
-| `stream` | `Reader`, `Writer`, `IoFile` with emulated seek | `Reader_`, `Writer_`, `IoFile_` |
+| `stream` | `Reader`, `Writer`, `IoFile` over lseek, fstat, ftruncate, pread64, pwrite64 | `Reader_`, `Writer_`, `IoFile_` |
 | `console` | stdin, stdout, stderr, buffering modes, print family, line readers, printf family | `io_` |
 | `memory` | `Cursor` (BytesIO, StringIO), `Reader_empty`, `Reader_repeat`, `Writer_sink` | `Cursor_` |
 | `buffered` | `BufReader`, `BufWriter`, `LineWriter` | `BufReader_`, `BufWriter_` |
 | `adaptors` | `Take`, `Chain`, `Tee`, `Bytes_next`, `io_copy`, `io_copy_n` | `Take_`, `Chain_`, `Tee_` |
 | `cfile` | `CFile`, `FilePos` | `CFile_` |
-| `mapping` | `MmapRegion` as a page backed copy | `MmapRegion_` |
-| `terminal` | `TermMode` stubs, ANSI escape sequences | `tty_`, `ansi_` |
+| `mapping` | `MmapRegion` over mmap, msync, mremap, munmap and ftruncate (`MAP_SHARED` for write regions, `MAP_PRIVATE` for copy regions) | `MmapRegion_` |
+| `terminal` | termios over ioctl (`tty_get_mode`, `tty_set_mode`, raw enter and leave, password read, colour support), ANSI escape sequences | `tty_`, `ansi_` |
 
 Dependencies: `strings_format/printf`, `strings_format/braceformat`, `strings_format/charconv` (console only). Parameters are never named `in`; `uint8` locals cannot have their address taken, so out parameters are `uint64`; slices of structs by value are used for argument packs.
 
-## Deviations from POSIX that callers can observe
+## Behaviour callers can observe
 
-* **Seek is emulated.** A forward seek of a readable file reads and discards, a backward seek reopens the file by the path it was opened with, `SEEK_END` measures the size by reading a fresh descriptor. A position past the end is accepted (as `lseek`), reads there return 0, and a write there is `IO_E_SPIPE` (no holes: there is no `pwrite` or `ftruncate`). Standard streams, devices wrapped with `IoFile_from_fd` and anything without a path answer `IO_E_SPIPE` (the NotSeekable cause) for any seek that moves the position.
-* **Truncation** exists only to size 0 (`IoFile_truncate_zero`, reopen with `O_TRUNC`).
-* **Append handles** report the number of bytes written through the handle as their position.
-* **`io_is_tty`** answers false and `io_terminal_size`, `tty_get_mode`, `tty_set_mode` answer `IO_E_NOSYS` (no `ioctl`).
-* **`MmapRegion`** copies the file into anonymous pages; `ACCESS_WRITE` regions write the whole region back on `flush` and `close`; pages are never returned (no `munmap`).
+* **Seek, position, length, truncation** are the kernel calls (lseek, fstat, ftruncate): a position past the end is accepted, reads there return 0 and a write there leaves a hole; a pipe, socket or terminal answers `IO_E_SPIPE`; `IoFile_stream_len` is the fstat size of a regular file (`IO_E_SPIPE` for other kinds). `IoFile_truncate_zero` is `IoFile_set_len(0)` and a seek to 0; `IoFile_set_len` does not move the position.
+* **Positional I/O** (`IoFile_read_at`, `IoFile_write_at`) is pread64 and pwrite64: the position of the descriptor is neither used nor changed.
+* **Append handles**: `IoFile_stream_position` asks the kernel (lseek to the current offset), so the jump of an `O_APPEND` write is seen; the counted position is the fallback for descriptors that cannot seek.
+* **`io_is_tty`, `io_terminal_size`, `tty_get_mode`, `tty_set_mode`** use ioctl (TCGETS, TIOCGWINSZ, TCSETSW) and answer `IO_E_NOTTY` off a terminal; stdout is line buffered on a terminal.
+* **`MmapRegion`** is a real mapping: `ACCESS_WRITE` regions are `MAP_SHARED` (a store is in the file at once, `flush` is msync), `ACCESS_COPY` is `MAP_PRIVATE`, `resize` is ftruncate plus mremap (the address may move), `close` unmaps.
 * **A line writer** (`LineWriter`, a `CFile` in line mode) sends everything up to the last line feed of a write through and keeps the tail, like Rust and glibc.

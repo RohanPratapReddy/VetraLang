@@ -1,0 +1,50 @@
+$lang: 1;
+# diff_tty : the terminal calls on a real pseudo terminal. diff_host.sh runs it under `script` with a window of 30 rows by 100 columns, so descriptors 0 to 2 are the slave side
+# of a pty. Prints "key value ..." lines: is_tty and the default buffer mode of stdout, the window size, the mode before and after raw, cooked with explicit fields, the exact termios
+# round trip of tty_raw_enter and tty_raw_leave, and the password read (echo off, the secret never printed). The mode left on the terminal at the end is read back by `stty -a`.
+$import: $stdlib::io;
+$buf[uint8:64] pw;
+$buf[uint8:36] saved;
+$buf[uint8:36] now;
+
+$fn:"show_mode"(str key, &TermMode m) {
+    io_print(key); io_print(" ");
+    io_print_u64(m.raw); io_print(" "); io_print_u64(m.echo); io_print(" "); io_print_u64(m.canonical); io_print(" ");
+    io_print_u64(m.signals); io_print(" "); io_print_u64(m.vmin); io_print(" "); io_print_u64(m.vtime); io_println("");
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: TermMode m;
+    $var: uint64 cols <- 0;
+    $var: uint64 rows <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: bool same <- true;
+    $var: int64 r <- 0;
+    io_print("tty "); io_print_u64(io_is_tty(0) as uint64); io_print(" "); io_print_u64(io_is_tty(1) as uint64); io_print(" mode ");
+    io_print_u64(io_buffer_mode(1) as uint64); io_println("");
+    r <- io_terminal_size(&cols, &rows);
+    io_print("size "); io_print_i64(r); io_print(" "); io_print_u64(cols); io_print(" "); io_print_u64(rows); io_println("");
+    tty_get_mode(0, &m); show_mode("initial", &m);
+    m.raw <- 1; m.echo <- 0; m.canonical <- 0; m.signals <- 0; m.vmin <- 1; m.vtime <- 0;
+    io_print("set_raw "); io_print_i64(tty_set_mode(0, &m)); io_println("");
+    tty_get_mode(0, &m); show_mode("after_raw", &m);
+    m.raw <- 0; m.echo <- 1; m.canonical <- 1; m.signals <- 1; m.vmin <- 1; m.vtime <- 0;
+    tty_set_mode(0, &m);
+    tty_get_mode(0, &m); show_mode("after_cooked", &m);
+    tty_get_attr(0, saved[0:36]);
+    io_print("enter "); io_print_i64(tty_raw_enter(0, saved[0:36])); io_println("");
+    tty_get_mode(0, &m); show_mode("in_raw", &m);
+    io_print("leave "); io_print_i64(tty_raw_leave(0, saved[0:36])); io_println("");
+    tty_get_attr(0, now[0:36]);
+    $while (i < 36) { $if (now[i] != saved[i]) { same <- false; } i += 1; }
+    io_print("roundtrip "); io_print_u64(same as uint64); io_println("");
+    r <- tty_read_password(0, "Password: ", pw[0:64], &n);
+    io_print("password "); io_print_i64(r); io_print(" "); io_print_u64(n); io_print(" "); io_print_u64(pw[0] as uint64); io_println("");
+    tty_get_mode(0, &m); show_mode("after_password", &m);
+    m.raw <- 0; m.echo <- 0; m.canonical <- 1; m.signals <- 1; m.vmin <- 4; m.vtime <- 5;
+    io_print("final "); io_print_i64(tty_set_mode(0, &m)); io_println("");
+    io_flush_all();
+    $ret 0;
+}

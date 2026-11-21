@@ -1,0 +1,350 @@
+$lang: 1;
+# host.vtra : the portable host call table of windows_services. Every Windows facility of the module (kernel32, the C runtime, winmm, user32, advapi32) is one call of a table of
+# function pointers, so a Windows target supplies its own table (a dispatcher over its import thunks, bound by the symbol names of winhost_symbol) and every other target answers
+# ERR_WINSVC_NOT_WINDOWS ("host is not windows") before anything is marshalled. Calls take integer arguments (handles, flags, addresses of buffers of the Windows ABI layouts).
+#   $struct:WinHost { is_windows, ctx, call }
+#       call(ctx, api, args, nargs, &ret, &last_error) -> int64   0 when the Windows function ran (ret is its return value, last_error GetLastError() read straight after it),
+#       negative when the table could not run it (that status is returned to the caller unchanged)
+#   winhost_native(&WinHost h)     the table of the running host: is_windows is 0 and call answers minus ERR_WINSVC_NOT_WINDOWS unless the system is Windows with a linked call table
+#   winhost_use(&WinHost h), winhost_use_native(), winhost_is_windows() -> bool, winhost_reason(int64 status, &str text) -> bool  the plain words of a status ("host is not windows")
+#   win_invoke(uint64 api, uint64 a0 .. a7) -> int64    one call through the current table: 0 and win_ret(), win_last_error() set, or the negative status
+#   win_failed_status(uint64 last_error) -> int64       the WinSvcError status of a Windows error code (access denied, invalid handle, timeout, io pending, privilege, else ERR_WINSVC_OS)
+#   win_wide(str utf8, &[uint8] out, &uint64 n) -> int64      UTF-16 little endian with a terminating zero character; the byte count in n (zero characters included)
+#   win_narrow(&[uint8] wide, uint64 chars, &[uint8] out, &uint64 n) -> int64   UTF-16 little endian to UTF-8; IO-free, surrogate pairs combined, lone surrogates are ERR_WINSVC_ARGUMENT_RANGE
+#   winhost_symbol(uint64 api, &str name) -> bool        "dll!Function" of an api number: the binding list of a Windows call table
+$import: ./errors;
+
+$const: int64 WINSVC_NOT_WINDOWS <- 0 - 14720;
+
+# api numbers: the table of a Windows target is indexed by these
+$const: uint64 WA_CLOSE_HANDLE <- 1;
+$const: uint64 WA_DUPLICATE_HANDLE <- 2;
+$const: uint64 WA_GET_STD_HANDLE <- 3;
+$const: uint64 WA_GET_CURRENT_PROCESS <- 4;
+$const: uint64 WA_OPEN_PROCESS <- 5;
+$const: uint64 WA_CREATE_PROCESS <- 6;
+$const: uint64 WA_TERMINATE_PROCESS <- 7;
+$const: uint64 WA_GET_EXIT_CODE_PROCESS <- 8;
+$const: uint64 WA_EXIT_PROCESS <- 9;
+$const: uint64 WA_GET_MODULE_FILE_NAME <- 10;
+$const: uint64 WA_GET_VERSION <- 11;
+$const: uint64 WA_GET_ACP <- 12;
+$const: uint64 WA_NEED_CURRENT_DIRECTORY <- 13;
+$const: uint64 WA_CREATE_PIPE <- 14;
+$const: uint64 WA_CREATE_NAMED_PIPE <- 15;
+$const: uint64 WA_CONNECT_NAMED_PIPE <- 16;
+$const: uint64 WA_PEEK_NAMED_PIPE <- 17;
+$const: uint64 WA_SET_NAMED_PIPE_STATE <- 18;
+$const: uint64 WA_WAIT_NAMED_PIPE <- 19;
+$const: uint64 WA_CREATE_FILE <- 20;
+$const: uint64 WA_READ_FILE <- 21;
+$const: uint64 WA_WRITE_FILE <- 22;
+$const: uint64 WA_GET_FILE_TYPE <- 23;
+$const: uint64 WA_WAIT_FOR_SINGLE_OBJECT <- 24;
+$const: uint64 WA_WAIT_FOR_MULTIPLE_OBJECTS <- 25;
+$const: uint64 WA_CREATE_EVENT <- 26;
+$const: uint64 WA_SET_EVENT <- 27;
+$const: uint64 WA_RESET_EVENT <- 28;
+$const: uint64 WA_CREATE_DIRECTORY <- 29;
+$const: uint64 WA_DEVICE_IO_CONTROL <- 30;
+$const: uint64 WA_LC_MAP_STRING_EX <- 31;
+$const: uint64 WA_GET_LONG_PATH_NAME <- 32;
+$const: uint64 WA_GET_SHORT_PATH_NAME <- 33;
+$const: uint64 WA_OPEN_FILE_MAPPING <- 34;
+$const: uint64 WA_MAP_VIEW_OF_FILE <- 35;
+$const: uint64 WA_UNMAP_VIEW_OF_FILE <- 36;
+$const: uint64 WA_VIRTUAL_QUERY <- 37;
+$const: uint64 WA_CREATE_FILE_MAPPING <- 38;
+$const: uint64 WA_COPY_FILE_EXTENDED <- 39;
+$const: uint64 WA_CRT_LOCKING <- 40;
+$const: uint64 WA_CRT_SETMODE <- 41;
+$const: uint64 WA_CRT_OPEN_OSFHANDLE <- 42;
+$const: uint64 WA_CRT_GET_OSFHANDLE <- 43;
+$const: uint64 WA_CRT_HEAPMIN <- 44;
+$const: uint64 WA_CRT_KBHIT <- 45;
+$const: uint64 WA_CRT_GETWCH <- 46;
+$const: uint64 WA_CRT_GETWCHE <- 47;
+$const: uint64 WA_CRT_PUTWCH <- 48;
+$const: uint64 WA_SET_ERROR_MODE <- 49;
+$const: uint64 WA_GET_ERROR_MODE <- 50;
+$const: uint64 WA_BEEP <- 51;
+$const: uint64 WA_PLAY_SOUND <- 52;
+$const: uint64 WA_MESSAGE_BEEP <- 53;
+$const: uint64 WA_REG_OPEN_KEY <- 54;
+$const: uint64 WA_REG_CREATE_KEY <- 55;
+$const: uint64 WA_REG_CLOSE_KEY <- 56;
+$const: uint64 WA_REG_SET_VALUE <- 57;
+$const: uint64 WA_REG_QUERY_VALUE <- 58;
+$const: uint64 WA_REG_DELETE_KEY <- 59;
+$const: uint64 WA_REG_DELETE_VALUE <- 60;
+$const: uint64 WA_REG_ENUM_KEY <- 61;
+$const: uint64 WA_REG_ENUM_VALUE <- 62;
+$const: uint64 WA_REG_QUERY_INFO <- 63;
+$const: uint64 WA_REG_FLUSH_KEY <- 64;
+$const: uint64 WA_EXPAND_ENVIRONMENT <- 65;
+$const: uint64 WA_GET_LOGICAL_DRIVES <- 66;
+$const: uint64 WA_GET_DISK_FREE_SPACE <- 67;
+$const: uint64 WA_GET_CONSOLE_MODE <- 68;
+$const: uint64 WA_COUNT <- 69;
+
+$struct:WinHost {
+    uint64 is_windows;
+    ptr ctx;
+    $fn(ptr, uint64, &[uint64], uint64, &uint64, &uint64) -> int64 call;
+}
+
+$static: WinHost win_cur;
+$static: bool win_cur_set;
+$static: uint64 win_last_ret;
+$static: uint64 win_last_err;
+
+$fn:"winhost_absent_call"(ptr ctx, uint64 api, &[uint64] args, uint64 nargs, &uint64 ret, &uint64 err) -> int64 {
+    *ret <- 0;
+    *err <- 0;
+    $ret WINSVC_NOT_WINDOWS;
+}
+
+# the table of the running host: a system that reports itself as Windows needs the call table of its own build, which only that build can link, so the table is absent here too
+$fn:"winhost_native"(&WinHost h) {
+    h.is_windows <- 0;
+    h.ctx <- 0 as ptr;
+    h.call <- &winhost_absent_call;
+    $ret;
+}
+
+$fn:"winhost_use"(&WinHost h) {
+    win_cur <- *h;
+    win_cur_set <- true;
+    $ret;
+}
+
+$fn:"winhost_use_native"() {
+    winhost_native(&win_cur);
+    win_cur_set <- true;
+    $ret;
+}
+
+$fn:"winhost_is_windows"() -> bool {
+    $if (!win_cur_set) { winhost_use_native(); }
+    $ret win_cur.is_windows != 0;
+}
+
+# the words behind a status: true and the text for the statuses of this module
+$fn:"winhost_reason"(int64 status, &str text) -> bool {
+    $if (status == WINSVC_NOT_WINDOWS) { *text <- "host is not windows"; $ret true; }
+    $if (status == 0 - 14721) { *text <- "no more items"; $ret true; }
+    $if (status == 0 - 14722) { *text <- "key or value not found"; $ret true; }
+    $if (status == 0 - 14723) { *text <- "access denied"; $ret true; }
+    $if (status == 0 - 14724) { *text <- "privilege not held"; $ret true; }
+    $if (status == 0 - 14725) { *text <- "value type mismatch"; $ret true; }
+    $if (status == 0 - 14726) { *text <- "value too large"; $ret true; }
+    $if (status == 0 - 14727) { *text <- "argument out of range"; $ret true; }
+    $if (status == 0 - 14728) { *text <- "pushback slot full"; $ret true; }
+    $if (status == 0 - 14729) { *text <- "invalid handle"; $ret true; }
+    $if (status == 0 - 14730) { *text <- "timeout"; $ret true; }
+    $if (status == 0 - 14731) { *text <- "io pending"; $ret true; }
+    $if (status == 0 - 14732) { *text <- "operating system error"; $ret true; }
+    $ret false;
+}
+
+$fn:"win_ret"() -> uint64 { $ret win_last_ret; }
+$fn:"win_last_error"() -> uint64 { $ret win_last_err; }
+
+$fn:"win_invoke"(uint64 api, uint64 a0, uint64 a1, uint64 a2, uint64 a3, uint64 a4, uint64 a5, uint64 a6, uint64 a7) -> int64 {
+    $var: Arr[uint64:8] args;
+    $var: int64 st <- 0;
+    $var: uint64 ret <- 0;
+    $var: uint64 err <- 0;
+    $if (!win_cur_set) { winhost_use_native(); }
+    $if (win_cur.is_windows == 0) { win_last_ret <- 0; win_last_err <- 0; $ret WINSVC_NOT_WINDOWS; }
+    args[0] <- a0; args[1] <- a1; args[2] <- a2; args[3] <- a3; args[4] <- a4; args[5] <- a5; args[6] <- a6; args[7] <- a7;
+    st <- win_cur.call(win_cur.ctx, api, args[0:8], 8, &ret, &err);
+    win_last_ret <- ret;
+    win_last_err <- err;
+    $ret st;
+}
+
+# the status of a failed Windows call from its GetLastError code
+$fn:"win_failed_status"(uint64 e) -> int64 {
+    $if (e == 5) { $ret 0 - 14723; }
+    $if (e == 6) { $ret 0 - 14729; }
+    $if (e == 258) { $ret 0 - 14730; }
+    $if (e == 997) { $ret 0 - 14731; }
+    $if (e == 1314) { $ret 0 - 14724; }
+    $if (e == 2 || e == 3 || e == 1018) { $ret 0 - 14722; }
+    $if (e == 259) { $ret 0 - 14721; }
+    $ret 0 - 14732;
+}
+
+# a call whose result is a BOOL: 0 on success, else the status of the last error
+$fn:"win_bool_result"(int64 st) -> int64 {
+    $if (st < 0) { $ret st; }
+    $if (win_last_ret != 0) { $ret 0; }
+    $ret win_failed_status(win_last_err);
+}
+
+# a call whose result is a HANDLE (NULL or INVALID_HANDLE_VALUE is failure): the handle value as the result, the status of the last error as a failure
+$fn:"win_handle_result"(int64 st, bool null_fails) -> int64 {
+    $if (st < 0) { $ret st; }
+    $if (win_last_ret == 0xFFFFFFFFFFFFFFFF || (null_fails && win_last_ret == 0)) { $ret win_failed_status(win_last_err); }
+    $ret win_last_ret as int64;
+}
+
+$fn:"win_wide"(str s, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 need <- 0;
+    *n <- 0;
+    $while (i < s.len) {
+        b <- s[i] as uint64;
+        need <- 0;
+        $if (b < 0x80) { cp <- b; i += 1; }
+        $else {
+            $if (b >= 0xC2 && b <= 0xDF) { need <- 1; cp <- b & 0x1F; }
+            $if (b >= 0xE0 && b <= 0xEF) { need <- 2; cp <- b & 0x0F; }
+            $if (b >= 0xF0 && b <= 0xF4) { need <- 3; cp <- b & 0x07; }
+            $if (need == 0 || i + need >= s.len) { $ret 0 - 14727; }
+            k <- 1;
+            $while (k <= need) {
+                $if ((s[i + k] as uint64 & 0xC0) != 0x80) { $ret 0 - 14727; }
+                cp <- (cp <&s 6) | (s[i + k] as uint64 & 0x3F);
+                k += 1;
+            }
+            i += need + 1;
+            $if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { $ret 0 - 14727; }
+        }
+        $if (cp >= 0x10000) {
+            $if (w + 4 > out.len) { $ret 0 - 14726; }
+            cp -= 0x10000;
+            out[w] <- ((0xD800 + (cp >&s 10)) & 255) as uint8; out[w + 1] <- (((0xD800 + (cp >&s 10)) >&s 8) & 255) as uint8;
+            out[w + 2] <- ((0xDC00 + (cp & 0x3FF)) & 255) as uint8; out[w + 3] <- (((0xDC00 + (cp & 0x3FF)) >&s 8) & 255) as uint8;
+            w += 4;
+        } $else {
+            $if (w + 2 > out.len) { $ret 0 - 14726; }
+            out[w] <- (cp & 255) as uint8; out[w + 1] <- ((cp >&s 8) & 255) as uint8;
+            w += 2;
+        }
+    }
+    $if (w + 2 > out.len) { $ret 0 - 14726; }
+    out[w] <- 0; out[w + 1] <- 0;
+    w += 2;
+    *n <- w;
+    $ret 0;
+}
+
+$fn:"win_narrow"(&[uint8] wide, uint64 chars, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 cp <- 0;
+    *n <- 0;
+    $if (chars * 2 > wide.len) { $ret 0 - 14727; }
+    $while (i < chars) {
+        u <- (wide[i * 2] as uint64) | ((wide[i * 2 + 1] as uint64) <&s 8);
+        i += 1;
+        cp <- u;
+        $if (u >= 0xD800 && u <= 0xDBFF) {
+            $if (i >= chars) { $ret 0 - 14727; }
+            lo <- (wide[i * 2] as uint64) | ((wide[i * 2 + 1] as uint64) <&s 8);
+            $if (lo < 0xDC00 || lo > 0xDFFF) { $ret 0 - 14727; }
+            cp <- 0x10000 + ((u - 0xD800) <&s 10) + (lo - 0xDC00);
+            i += 1;
+        } $else { $if (u >= 0xDC00 && u <= 0xDFFF) { $ret 0 - 14727; } }
+        $if (cp < 0x80) {
+            $if (w + 1 > out.len) { $ret 0 - 14726; }
+            out[w] <- cp as uint8; w += 1;
+        } $else { $if (cp < 0x800) {
+            $if (w + 2 > out.len) { $ret 0 - 14726; }
+            out[w] <- (0xC0 | (cp >&s 6)) as uint8; out[w + 1] <- (0x80 | (cp & 0x3F)) as uint8; w += 2;
+        } $else { $if (cp < 0x10000) {
+            $if (w + 3 > out.len) { $ret 0 - 14726; }
+            out[w] <- (0xE0 | (cp >&s 12)) as uint8; out[w + 1] <- (0x80 | ((cp >&s 6) & 0x3F)) as uint8; out[w + 2] <- (0x80 | (cp & 0x3F)) as uint8; w += 3;
+        } $else {
+            $if (w + 4 > out.len) { $ret 0 - 14726; }
+            out[w] <- (0xF0 | (cp >&s 18)) as uint8; out[w + 1] <- (0x80 | ((cp >&s 12) & 0x3F)) as uint8;
+            out[w + 2] <- (0x80 | ((cp >&s 6) & 0x3F)) as uint8; out[w + 3] <- (0x80 | (cp & 0x3F)) as uint8; w += 4;
+        } } }
+    }
+    *n <- w;
+    $ret 0;
+}
+
+# the "dll!Function" behind an api number
+$fn:"winhost_symbol"(uint64 api, &str name) -> bool {
+    $switch (api) {
+        $case 1: { *name <- "kernel32!CloseHandle"; }
+        $case 2: { *name <- "kernel32!DuplicateHandle"; }
+        $case 3: { *name <- "kernel32!GetStdHandle"; }
+        $case 4: { *name <- "kernel32!GetCurrentProcess"; }
+        $case 5: { *name <- "kernel32!OpenProcess"; }
+        $case 6: { *name <- "kernel32!CreateProcessW"; }
+        $case 7: { *name <- "kernel32!TerminateProcess"; }
+        $case 8: { *name <- "kernel32!GetExitCodeProcess"; }
+        $case 9: { *name <- "kernel32!ExitProcess"; }
+        $case 10: { *name <- "kernel32!GetModuleFileNameW"; }
+        $case 11: { *name <- "kernel32!GetVersion"; }
+        $case 12: { *name <- "kernel32!GetACP"; }
+        $case 13: { *name <- "kernel32!NeedCurrentDirectoryForExePathW"; }
+        $case 14: { *name <- "kernel32!CreatePipe"; }
+        $case 15: { *name <- "kernel32!CreateNamedPipeW"; }
+        $case 16: { *name <- "kernel32!ConnectNamedPipe"; }
+        $case 17: { *name <- "kernel32!PeekNamedPipe"; }
+        $case 18: { *name <- "kernel32!SetNamedPipeHandleState"; }
+        $case 19: { *name <- "kernel32!WaitNamedPipeW"; }
+        $case 20: { *name <- "kernel32!CreateFileW"; }
+        $case 21: { *name <- "kernel32!ReadFile"; }
+        $case 22: { *name <- "kernel32!WriteFile"; }
+        $case 23: { *name <- "kernel32!GetFileType"; }
+        $case 24: { *name <- "kernel32!WaitForSingleObject"; }
+        $case 25: { *name <- "kernel32!WaitForMultipleObjects"; }
+        $case 26: { *name <- "kernel32!CreateEventW"; }
+        $case 27: { *name <- "kernel32!SetEvent"; }
+        $case 28: { *name <- "kernel32!ResetEvent"; }
+        $case 29: { *name <- "kernel32!CreateDirectoryW"; }
+        $case 30: { *name <- "kernel32!DeviceIoControl"; }
+        $case 31: { *name <- "kernel32!LCMapStringEx"; }
+        $case 32: { *name <- "kernel32!GetLongPathNameW"; }
+        $case 33: { *name <- "kernel32!GetShortPathNameW"; }
+        $case 34: { *name <- "kernel32!OpenFileMappingW"; }
+        $case 35: { *name <- "kernel32!MapViewOfFile"; }
+        $case 36: { *name <- "kernel32!UnmapViewOfFile"; }
+        $case 37: { *name <- "kernel32!VirtualQuery"; }
+        $case 38: { *name <- "kernel32!CreateFileMappingW"; }
+        $case 39: { *name <- "kernel32!CopyFile2"; }
+        $case 40: { *name <- "ucrtbase!_locking"; }
+        $case 41: { *name <- "ucrtbase!_setmode"; }
+        $case 42: { *name <- "ucrtbase!_open_osfhandle"; }
+        $case 43: { *name <- "ucrtbase!_get_osfhandle"; }
+        $case 44: { *name <- "ucrtbase!_heapmin"; }
+        $case 45: { *name <- "ucrtbase!_kbhit"; }
+        $case 46: { *name <- "ucrtbase!_getwch"; }
+        $case 47: { *name <- "ucrtbase!_getwche"; }
+        $case 48: { *name <- "ucrtbase!_putwch"; }
+        $case 49: { *name <- "kernel32!SetErrorMode"; }
+        $case 50: { *name <- "kernel32!GetErrorMode"; }
+        $case 51: { *name <- "kernel32!Beep"; }
+        $case 52: { *name <- "winmm!PlaySoundW"; }
+        $case 53: { *name <- "user32!MessageBeep"; }
+        $case 54: { *name <- "advapi32!RegOpenKeyExW"; }
+        $case 55: { *name <- "advapi32!RegCreateKeyExW"; }
+        $case 56: { *name <- "advapi32!RegCloseKey"; }
+        $case 57: { *name <- "advapi32!RegSetValueExW"; }
+        $case 58: { *name <- "advapi32!RegQueryValueExW"; }
+        $case 59: { *name <- "advapi32!RegDeleteKeyW"; }
+        $case 60: { *name <- "advapi32!RegDeleteValueW"; }
+        $case 61: { *name <- "advapi32!RegEnumKeyExW"; }
+        $case 62: { *name <- "advapi32!RegEnumValueW"; }
+        $case 63: { *name <- "advapi32!RegQueryInfoKeyW"; }
+        $case 64: { *name <- "advapi32!RegFlushKey"; }
+        $case 65: { *name <- "kernel32!ExpandEnvironmentStringsW"; }
+        $case 66: { *name <- "kernel32!GetLogicalDrives"; }
+        $case 67: { *name <- "kernel32!GetDiskFreeSpaceExW"; }
+        $case 68: { *name <- "kernel32!GetConsoleMode"; }
+        else: { *name <- ""; $ret false; }
+    }
+    $ret true;
+}

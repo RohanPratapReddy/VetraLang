@@ -2,14 +2,14 @@ $lang: 1;
 # io/console.vtra : the console of doc section 2: the global stdin, stdout and stderr streams with buffering modes, the print family, the prompt and line
 # readers, the printf family over the typed argument pack of strings_format (doc 2.3, 8.8, 9), and the terminal queries.
 #
-# stdout is BlockBuffered (64 KiB) and stderr Unbuffered (doc 9.3: there is no isatty in the freestanding layer, so the TTY default of the document is not selected;
-# io_set_buffer_mode picks the mode explicitly). Reading stdin while it is tied flushes stdout first (doc 8.2). Nothing is flushed at process end: a program that
+# stdout is LineBuffered (64 KiB) on a terminal and BlockBuffered otherwise (chosen at the first use through ioctl TCGETS, doc 9.3; io_set_buffer_mode picks the mode explicitly) and stderr Unbuffered.
+# Reading stdin while it is tied flushes stdout first (doc 8.2). Nothing is flushed at process end: a program that
 # ends with a buffered stdout calls io_flush_all (exit hooks need the runtime, see docs/.vetra/std/core/io/GAPS.md).
 #   io_print(str s) -> int64, io_println(str s) -> int64, io_eprint(str s) -> int64, io_eprintln(str s) -> int64, io_print_u64(uint64 v) -> int64, io_print_i64(int64 v) -> int64
 #   io_puts(str s) -> int64 (adds the line feed), io_putchar(uint64 byte) -> int64, io_write_stream(int64 fd, str data) -> int64
 #   io_flush() -> int64 (stdout), io_flush_stream(int64 fd) -> int64, io_flush_all() -> int64
 #   io_set_buffer_mode(int64 fd, BufferMode mode, uint64 cap) -> int64 (cap 0 keeps the default size), io_buffer_mode(int64 fd) -> BufferMode, io_pending(int64 fd) -> uint64
-#   io_tie_stdin_to_stdout(bool enable), io_is_tty(int64 fd) -> bool (false: needs ioctl, see docs/.vetra/std/core/io/GAPS.md), io_terminal_size(&uint64 cols, &uint64 rows) -> int64 (IO_E_NOSYS)
+#   io_tie_stdin_to_stdout(bool enable), io_is_tty(int64 fd) -> bool (ioctl TCGETS), io_terminal_size(&uint64 cols, &uint64 rows) -> int64 and io_terminal_size_fd(fd, ...) (TIOCGWINSZ, IO_E_NOTTY off a terminal)
 #   io_read_line(&[uint8] out, &uint64 n) -> int64            reads up to and including the line feed; *n = 0 at end of input; IO_E_NOBUFS when out fills first
 #   io_read_until_delim(uint8 delim, &[uint8] out, &uint64 n) -> int64, io_read_all_stdin(&[uint8] out, &uint64 n) -> int64 (0, or IO_E_FBIG)
 #   io_input(str prompt, &[uint8] out, &uint64 n) -> int64    flushes stdout, prints the prompt, reads a line, strips \n or \r\n
@@ -33,6 +33,7 @@ $buf[uint8:65536] io_fmt_buf;
 $static: uint64 io_out_len <- 0;
 $static: uint64 io_out_cap <- 65536;
 $static: uint64 io_out_mode <- 2;
+$static: bool io_out_auto <- true;
 $static: uint64 io_err_len <- 0;
 $static: uint64 io_err_cap <- 4096;
 $static: uint64 io_err_mode <- 0;
@@ -91,7 +92,17 @@ $fn:"io_has_newline"(str data) -> bool {
 }
 
 # io_write_stream(fd, data) -> data.len or a failure; fds other than 1 and 2 are written directly
+# the document's default of stdout: LineBuffered on a terminal, BlockBuffered otherwise, chosen once at the first use unless io_set_buffer_mode picked a mode
+$fn:"io_auto_mode"() {
+    $if (io_out_auto) {
+        io_out_auto <- false;
+        $if (io_is_tty(1)) { io_out_mode <- 1; }
+    }
+    $ret;
+}
+
 $fn:"io_write_stream"(int64 fd, str data) -> int64 {
+    io_auto_mode();
     $var: uint64 mode <- 0;
     $var: uint64 cap <- 0;
     $var: uint64 len <- 0;
@@ -177,6 +188,7 @@ $fn:"io_set_buffer_mode"(int64 fd, BufferMode mode, uint64 cap) -> int64 {
     $if (fd == 1) {
         $if (cap > 0 && cap <= 65536) { io_out_cap <- cap; } $else { io_out_cap <- 65536; }
         io_out_mode <- mode as uint64;
+        io_out_auto <- false;
     } $else {
         $if (cap > 0 && cap <= 4096) { io_err_cap <- cap; } $else { io_err_cap <- 4096; }
         io_err_mode <- mode as uint64;
@@ -185,6 +197,7 @@ $fn:"io_set_buffer_mode"(int64 fd, BufferMode mode, uint64 cap) -> int64 {
 }
 
 $fn:"io_buffer_mode"(int64 fd) -> BufferMode {
+    io_auto_mode();
     $var: uint64 m <- io_out_mode;
     $if (fd == 2) { m <- io_err_mode; }
     $switch (m) {
@@ -200,13 +213,33 @@ $fn:"io_tie_stdin_to_stdout"(bool enable) {
     $ret;
 }
 
-# no ioctl intrinsic: the terminal queries answer "not a terminal" (the freestanding seed does the same, doc 9.3)
-$fn:"io_is_tty"(int64 fd) -> bool { $ret false; }
+# terminal queries through ioctl (TCGETS 0x5401, TIOCGWINSZ 0x5413): a descriptor is a terminal when TCGETS succeeds (ENOTTY and EBADF: not)
+$const: uint64 IO_IOCTL_TCGETS <- 0x5401;
+$const: uint64 IO_IOCTL_TIOCGWINSZ <- 0x5413;
+$fn:"io_is_tty"(int64 fd) -> bool {
+    $var: Arr[uint8:64] t;
+    $ret $sys_call(16, fd, IO_IOCTL_TCGETS, t.ptr) == 0;
+}
 
-$fn:"io_terminal_size"(&uint64 cols, &uint64 rows) -> int64 {
+# io_terminal_size_fd(fd, &cols, &rows): the window size of a terminal descriptor (struct winsize: rows, cols, xpixel, ypixel as four u16); IO_E_NOTTY when fd is not one
+$fn:"io_terminal_size_fd"(int64 fd, &uint64 cols, &uint64 rows) -> int64 {
+    $var: Arr[uint8:8] w;
+    $var: int64 r <- $sys_call(16, fd, IO_IOCTL_TIOCGWINSZ, w.ptr);
     *cols <- 0;
     *rows <- 0;
-    $ret IO_E_NOSYS;
+    $if (r < 0) { $ret r; }
+    *rows <- (w[0] as uint64) | ((w[1] as uint64) <&s 8);
+    *cols <- (w[2] as uint64) | ((w[3] as uint64) <&s 8);
+    $ret 0;
+}
+
+# io_terminal_size(&cols, &rows): the size of the terminal of stdout, else stdin, else stderr; IO_E_NOTTY when none of them is one (no fallback to 80 by 24 here: that is the caller's policy)
+$fn:"io_terminal_size"(&uint64 cols, &uint64 rows) -> int64 {
+    $var: int64 r <- io_terminal_size_fd(1, cols, rows);
+    $if (r == 0) { $ret 0; }
+    $if (io_terminal_size_fd(0, cols, rows) == 0) { $ret 0; }
+    $if (io_terminal_size_fd(2, cols, rows) == 0) { $ret 0; }
+    $ret IO_E_NOTTY;
 }
 
 $fn:"io_stdin_fill"() -> int64 {

@@ -5,6 +5,7 @@ $import: $stdlib::io;
 
 $buf[uint8:32] abuf;
 $buf[uint8:4] tiny;
+$buf[uint8:64] wide;
 $fn:"a_up"(uint64 n) -> str { $var: uint64 w <- ansi_cursor_up(abuf[0:32], n); $ret abuf[0:w]; }
 $fn:"a_down"(uint64 n) -> str { $var: uint64 w <- ansi_cursor_down(abuf[0:32], n); $ret abuf[0:w]; }
 $fn:"a_fwd"(uint64 n) -> str { $var: uint64 w <- ansi_cursor_forward(abuf[0:32], n); $ret abuf[0:w]; }
@@ -80,15 +81,23 @@ $fn:"part1"() {
     chk_str("clear_line", a_cll(), "\x1b[2K");
     chk_str("hide_cursor", a_hide(), "\x1b[?25l");
     chk_str("show_cursor", a_show(), "\x1b[?25h");
-    chk_group("buffers_and_stubs");
+    chk_group("buffers_and_terminal_calls");
     chk_u("too_small_for_up", ansi_cursor_up(tiny[0:3], 5), 0);
     chk_u("exact_fit_for_up", ansi_cursor_up(tiny[0:4], 5), 4);
     chk_u("too_small_for_two_digits", ansi_cursor_up(tiny[0:4], 10), 0);
     chk_u("too_small_for_hide", ansi_hide_cursor(tiny[0:4]), 0);
     chk_u("too_small_for_to", ansi_cursor_to(tiny[0:4], 1, 1), 0);
     chk_u("empty_buffer", ansi_reset(tiny[0:0]), 0);
-    chk_i("tty_get_mode_unavailable", tty_get_mode(0, &tm), -38);
-    chk_i("tty_set_mode_unavailable", tty_set_mode(0, &tm), -38);
+    $var: int64 nullfd <- io_open("/dev/null", IO_O_RDWR, 0);
+    chk_i("tty_get_mode_of_a_non_terminal", tty_get_mode(nullfd, &tm), IO_E_NOTTY);
+    chk_i("tty_set_mode_of_a_non_terminal", tty_set_mode(nullfd, &tm), IO_E_NOTTY);
+    chk_i("tty_get_attr_of_a_non_terminal", tty_get_attr(nullfd, wide[0:64]), IO_E_NOTTY);
+    chk_i("tty_get_attr_short_buffer", tty_get_attr(nullfd, wide[0:10]), IO_E_INVAL);
+    chk_i("tty_password_of_a_non_terminal", tty_read_password(nullfd, "p: ", wide[0:64], &changed), IO_E_NOTTY);
+    chk_i("tty_raw_enter_of_a_non_terminal", tty_raw_enter(nullfd, wide[0:64]), IO_E_NOTTY);
+    chk_true("null_is_not_a_tty", !io_is_tty(nullfd));
+    chk_i("close_null", io_close(nullfd), 0);
+    chk_true("bad_descriptor_is_not_a_tty", !io_is_tty(999));
     chk_i("enable_ansi_is_noop", enable_ansi(&changed), 0);
     chk_u("enable_ansi_changed_nothing", changed, 0);
     $ret;

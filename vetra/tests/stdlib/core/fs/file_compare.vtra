@@ -1,0 +1,87 @@
+$lang: 1;
+# file_compare : filecmp over real files (doc 16): cmp_files (types, sizes, shallow signature, content, memo), cmp_cmpfiles buckets and the dircmp report text on a fixture tree
+# (only-left and only-right names, identical, differing by content and by size, a name in both that is a file on one side and a directory on the other, symlinks, quotes,
+# a tab and a non-ASCII name in the names, the default ignores). Expected values are the output of Python's filecmp (cmp, cmpfiles, dircmp.report) on the same tree.
+$import: $sup::chk;
+$import: $stdlib::fs;
+$import: $stdlib::io;
+$buf[uint8:4096] rep;
+$buf[uint8:512] m1;
+$buf[uint8:512] m2;
+$buf[uint8:512] m3;
+
+$fn:"put"(str path, str data, uint64 mtime_s) {
+    fs_write_bytes(path, data);
+    fs_set_times(path, mtime_s * 1000000000, mtime_s * 1000000000);
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: FsBackend b;
+    $var: uint64 n <- 0;
+    $var: CmpFilesResult r;
+    FsBackend_native(&b);
+    chk_begin();
+    fs_create_dir_all(&b, "fc/l/sub");
+    fs_create_dir_all(&b, "fc/r/sub");
+    fs_create_dir_all(&b, "fc/r/mix");
+    fs_create_dir_all(&b, "fc/l/.git");
+    fs_create_dir_all(&b, "fc/r/.git");
+    put("fc/l/same.txt", "hello", 1577836800);
+    put("fc/r/same.txt", "hello", 1577836800);
+    put("fc/l/diff.txt", "aaaa", 1577836800);
+    put("fc/r/diff.txt", "aaab", 1609459200);
+    put("fc/l/sz", "1", 1577836800);
+    put("fc/r/sz", "12", 1577836800);
+    put("fc/l/deep.txt", "same bytes", 1577836800);
+    put("fc/r/deep.txt", "same bytes", 1609459200);
+    put("fc/l/trap.txt", "abcd", 1577836800);
+    put("fc/r/trap.txt", "abce", 1577836800);
+    put("fc/l/only_l.txt", "x", 1577836800);
+    put("fc/r/only_r.txt", "y", 1577836800);
+    put("fc/l/mix", "m", 1577836800);
+    put("fc/l/q'uote", "q", 1577836800);
+    put("fc/r/q'uote", "q", 1577836800);
+    put("fc/l/with\ttab", "t", 1577836800);
+    put("fc/l/\xC3\xA9_name", "e", 1577836800);
+    put("fc/r/\xC3\xA9_name", "e", 1577836800);
+    put("fc/l/.git/x", "g", 1577836800);
+    fs_symlink("same.txt", "fc/l/lnk");
+    fs_symlink("same.txt", "fc/r/lnk");
+    chk_group("cmp_files");
+    chk_i("same_signature", cmp_files("fc/l/same.txt", "fc/r/same.txt", true), 1);
+    chk_i("different_content_and_mtime", cmp_files("fc/l/diff.txt", "fc/r/diff.txt", true), 0);
+    chk_i("different_content_deep", cmp_files("fc/l/diff.txt", "fc/r/diff.txt", false), 0);
+    chk_i("different_size", cmp_files("fc/l/sz", "fc/r/sz", true), 0);
+    chk_i("equal_bytes_other_mtime", cmp_files("fc/l/deep.txt", "fc/r/deep.txt", true), 1);
+    chk_i("equal_bytes_other_mtime_again_memo", cmp_files("fc/l/deep.txt", "fc/r/deep.txt", true), 1);
+    chk_i("shallow_trusts_the_signature", cmp_files("fc/l/trap.txt", "fc/r/trap.txt", true), 1);
+    chk_i("deep_reads_the_bytes", cmp_files("fc/l/trap.txt", "fc/r/trap.txt", false), 0);
+    chk_i("directory_operand", cmp_files("fc/l/same.txt", "fc/l", true), 0);
+    chk_i("both_directories", cmp_files("fc/l", "fc/r", false), 0);
+    chk_i("through_symlinks", cmp_files("fc/l/lnk", "fc/r/same.txt", true), 1);
+    chk_i("missing_first", cmp_files("fc/nope", "fc/r/same.txt", true), IO_E_NOENT);
+    chk_i("missing_second", cmp_files("fc/l/same.txt", "fc/nope", true), IO_E_NOENT);
+    chk_i("empty_operand", cmp_files("", "fc/r/same.txt", true), IO_E_NOENT);
+    cmp_clear_cache();
+    chk_i("after_clear_cache", cmp_files("fc/l/deep.txt", "fc/r/deep.txt", false), 1);
+    put("fc/r/deep.txt", "same bytez", 1609459201);
+    chk_i("changed_mtime_is_not_served_from_the_memo", cmp_files("fc/l/deep.txt", "fc/r/deep.txt", false), 0);
+    put("fc/r/deep.txt", "same bytes", 1609459200);
+    chk_group("cmp_cmpfiles");
+    chk_i("buckets", cmp_cmpfiles("fc/l", "fc/r", "same.txt\ndiff.txt\nnope\nsz\n", true, m1[0:512], m2[0:512], m3[0:512], &r), 0);
+    chk_str("match", m1[0:r.match_len], "same.txt\n");
+    chk_str("mismatch", m2[0:r.mismatch_len], "diff.txt\nsz\n");
+    chk_str("errors", m3[0:r.error_len], "nope\n");
+    chk_i("small_output", cmp_cmpfiles("fc/l", "fc/r", "same.txt\n", true, m1[0:3], m2[0:512], m3[0:512], &r), IO_E_NOBUFS);
+    chk_i("empty_list", cmp_cmpfiles("fc/l", "fc/r", "", true, m1[0:512], m2[0:512], m3[0:512], &r), 0);
+    chk_u("empty_list_counts", r.match_len + r.mismatch_len + r.error_len, 0);
+    chk_group("dircmp_report");
+    chk_i("report", cmp_dircmp_report("fc/l", "fc/r", rep[0:4096], &n), 0);
+    chk_str("report_text", rep[0:n], "diff fc/l fc/r\nOnly in fc/l : ['only_l.txt', 'with\\ttab']\nOnly in fc/r : ['only_r.txt']\nIdentical files : ['deep.txt', 'lnk', \"q'uote\", 'same.txt', 'trap.txt', '\xC3\xA9_name']\nDiffering files : ['diff.txt', 'sz']\nCommon subdirectories : ['sub']\nCommon funny cases : ['mix']\n");
+    chk_i("report_missing_dir", cmp_dircmp_report("fc/l", "fc/none", rep[0:4096], &n), IO_E_NOENT);
+    chk_i("report_small_output", cmp_dircmp_report("fc/l", "fc/r", rep[0:20], &n), IO_E_NOBUFS);
+    chk_i("report_of_a_file", cmp_dircmp_report("fc/l/same.txt", "fc/r", rep[0:4096], &n), IO_E_NOTDIR);
+    chk_i("cleanup", fs_remove_dir_all(&b, "fc", &n), 0);
+    $ret chk_end();
+}

@@ -1,23 +1,25 @@
 $lang: 1;
-# crt.vtra : msvcrt (doc 3) and winsound (doc 4). Off Windows every operation that needs the OS returns 0 - 14720 (ERR_WINSVC_NOT_WINDOWS); arguments are
-# validated first, as the doc requires. The one-slot console pushback is real.
+# crt.vtra : msvcrt (doc 3) and winsound (doc 4) over the host call table of host.vtra. Arguments are validated first, as the doc requires, then the C runtime, kernel32, winmm or user32
+# function runs through the table; off Windows every such call answers minus ERR_WINSVC_NOT_WINDOWS ("host is not windows"). The one-slot console pushback and the error mode
+# cache are library state. Results are a value >= 0 or the negated WinSvcError status.
 #   msvcrt_ungetch(uint32 ch) -> int64 (0, 0 - 14728 when the slot is full), msvcrt_getch_pushed(&uint32 ch) -> bool (takes the pushed value), msvcrt_pushback_reset()
-#   locking(int32 fd, int32 mode, int64 nbytes) -> int64   0 - 14727 for a mode outside LK_UNLCK..LK_NBRLCK or negative nbytes, else 0 - 14720
-#   setmode(int32 fd, int32 flags) -> int64                0 - 14727 unless flags is O_TEXT or O_BINARY, else 0 - 14720
-#   open_osfhandle(uint64 handle, int32 flags) -> int64, get_osfhandle(int32 fd) -> int64, heapmin() -> int64    0 - 14720
-#   kbhit() -> bool false; getch_status() -> int64 0 - 14720; putch_status(uint32) -> int64 0 - 14720
-#   set_error_mode(uint32 m) -> uint32 (previous), get_error_mode() -> uint32 : a process wide value (the CRT calls need Windows)
-#   beep(uint32 frequency, uint32 duration_ms) -> int64    0 - 14727 outside 37..32767 Hz, else 0 - 14720; beep_bell() -> uint8 the BEL byte of the fallback
+#   locking(int32 fd, int32 mode, int64 nbytes) -> int64   0 - 14727 for a mode outside LK_UNLCK..LK_NBRLCK or negative nbytes; else _locking: 0 or the status of errno
+#   setmode(int32 fd, int32 flags) -> int64                0 - 14727 unless flags is O_TEXT or O_BINARY; else the previous mode of _setmode
+#   open_osfhandle(uint64 handle, int32 flags) -> int64 (the descriptor), get_osfhandle(int32 fd, &uint64 handle) -> int64, heapmin() -> int64
+#   kbhit(&bool hit) -> int64, getwch(&uint32 ch) -> int64, getwche(&uint32 ch) -> int64 (a pushed back character first), putwch(uint32 ch) -> int64
+#   set_error_mode(uint32 m, &uint32 previous) -> int64, get_error_mode(&uint32 m) -> int64   SetErrorMode and GetErrorMode
+#   beep(uint32 frequency, uint32 duration_ms) -> int64    0 - 14727 outside 37..32767 Hz, else Beep; beep_bell() -> uint8 the BEL byte of the fallback
 #   play_sound_check(uint32 flags, bool has_sound) -> int64    0 - 14727 for more than one of SND_FILENAME/SND_ALIAS/SND_MEMORY, for SND_MEMORY with SND_ASYNC, for a
 #                                           missing sound without SND_PURGE; else 0
-#   play_sound(uint32 flags, bool has_sound) -> int64      play_sound_check, then 0 - 14720
-#   message_beep(uint32 kind) -> int64                     0 - 14727 for an unknown kind, else 0 - 14720
+#   play_sound(str sound, uint32 flags) -> int64           play_sound_check, then PlaySoundW (an empty sound stops playing: SND_PURGE style call with a NULL name)
+#   message_beep(uint32 kind) -> int64                     0 - 14727 for an unknown kind, else MessageBeep
 
 $import: ./constants;
+$import: ./host;
+$import: ./winapi;
 
 $static: uint32 crt_pushback;
 $static: bool crt_pushback_full;
-$static: uint32 crt_error_mode;
 
 $fn:"msvcrt_pushback_reset"() { crt_pushback_full <- false; $ret; }
 
@@ -35,34 +37,110 @@ $fn:"msvcrt_getch_pushed"(&uint32 ch) -> bool {
     $ret true;
 }
 
+# the errno of the C runtime is not carried by the table: a negative result of a CRT call is failure, reported as the operating system status with the last error of the call
+$fn:"crt_status"(int64 st, bool minus_one_fails) -> int64 {
+    $if (st < 0) { $ret st; }
+    $if (minus_one_fails && (win_ret() & 0xFFFFFFFF) == 0xFFFFFFFF) { $ret 0 - 14732; }
+    $ret 0;
+}
+
 $fn:"locking"(int32 fd, int32 mode, int64 nbytes) -> int64 {
+    $var: int64 r <- 0;
     $if (mode < 0 || mode > 4 || nbytes < 0) { $ret 0 - 14727; }
-    $ret 0 - 14720;
+    r <- crt_status(win_invoke(WA_CRT_LOCKING, fd as uint64, mode as uint64, nbytes as uint64, 0, 0, 0, 0, 0), false);
+    $if (r < 0) { $ret r; }
+    $if ((win_ret() & 0xFFFFFFFF) != 0) { $ret 0 - 14732; }
+    $ret 0;
 }
 
 $fn:"setmode"(int32 fd, int32 flags) -> int64 {
+    $var: int64 r <- 0;
     $if (flags != 0x4000 && flags != 0x8000) { $ret 0 - 14727; }
-    $ret 0 - 14720;
+    r <- crt_status(win_invoke(WA_CRT_SETMODE, fd as uint64, flags as uint64, 0, 0, 0, 0, 0, 0), true);
+    $if (r < 0) { $ret r; }
+    $ret (win_ret() & 0xFFFFFFFF) as int64;
 }
 
-$fn:"open_osfhandle"(uint64 handle, int32 flags) -> int64 { $ret 0 - 14720; }
-$fn:"get_osfhandle"(int32 fd) -> int64 { $ret 0 - 14720; }
-$fn:"heapmin"() -> int64 { $ret 0 - 14720; }
-$fn:"kbhit"() -> bool { $ret false; }
-$fn:"getch_status"() -> int64 { $ret 0 - 14720; }
-$fn:"putch_status"(uint32 ch) -> int64 { $ret 0 - 14720; }
-
-$fn:"set_error_mode"(uint32 m) -> uint32 {
-    $var: uint32 old <- crt_error_mode;
-    crt_error_mode <- m;
-    $ret old;
+$fn:"open_osfhandle"(uint64 handle, int32 flags) -> int64 {
+    $var: int64 r <- crt_status(win_invoke(WA_CRT_OPEN_OSFHANDLE, handle, flags as uint64, 0, 0, 0, 0, 0, 0), true);
+    $if (r < 0) { $ret r; }
+    $ret (win_ret() & 0xFFFFFFFF) as int64;
 }
 
-$fn:"get_error_mode"() -> uint32 { $ret crt_error_mode; }
+$fn:"get_osfhandle"(int32 fd, &uint64 handle) -> int64 {
+    $var: int64 r <- win_invoke(WA_CRT_GET_OSFHANDLE, fd as uint64, 0, 0, 0, 0, 0, 0, 0);
+    *handle <- 0;
+    $if (r < 0) { $ret r; }
+    $if (win_ret() == 0xFFFFFFFFFFFFFFFF || win_ret() == 0xFFFFFFFFFFFFFFFE) { $ret 0 - 14729; }
+    *handle <- win_ret();
+    $ret 0;
+}
+
+$fn:"heapmin"() -> int64 {
+    $var: int64 r <- crt_status(win_invoke(WA_CRT_HEAPMIN, 0, 0, 0, 0, 0, 0, 0, 0), false);
+    $if (r < 0) { $ret r; }
+    $if ((win_ret() & 0xFFFFFFFF) != 0) { $ret 0 - 14732; }
+    $ret 0;
+}
+
+$fn:"kbhit"(&bool hit) -> int64 {
+    $var: int64 r <- 0;
+    *hit <- false;
+    $if (crt_pushback_full) { *hit <- true; $ret 0; }
+    r <- win_invoke(WA_CRT_KBHIT, 0, 0, 0, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    *hit <- (win_ret() & 0xFFFFFFFF) != 0;
+    $ret 0;
+}
+
+$fn:"getwch"(&uint32 ch) -> int64 {
+    $var: int64 r <- 0;
+    $if (msvcrt_getch_pushed(ch)) { $ret 0; }
+    *ch <- 0;
+    r <- win_invoke(WA_CRT_GETWCH, 0, 0, 0, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    *ch <- (win_ret() & 0xFFFF) as uint32;
+    $ret 0;
+}
+
+$fn:"getwche"(&uint32 ch) -> int64 {
+    $var: int64 r <- 0;
+    $if (msvcrt_getch_pushed(ch)) { $ret 0; }
+    *ch <- 0;
+    r <- win_invoke(WA_CRT_GETWCHE, 0, 0, 0, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    *ch <- (win_ret() & 0xFFFF) as uint32;
+    $ret 0;
+}
+
+$fn:"putwch"(uint32 ch) -> int64 {
+    $var: int64 r <- 0;
+    $if (ch > 0xFFFF) { $ret 0 - 14727; }
+    r <- win_invoke(WA_CRT_PUTWCH, ch, 0, 0, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    $if ((win_ret() & 0xFFFF) != ch) { $ret 0 - 14732; }
+    $ret 0;
+}
+
+$fn:"set_error_mode"(uint32 m, &uint32 previous) -> int64 {
+    $var: int64 r <- win_invoke(WA_SET_ERROR_MODE, m, 0, 0, 0, 0, 0, 0, 0);
+    *previous <- 0;
+    $if (r < 0) { $ret r; }
+    *previous <- (win_ret() & 0xFFFFFFFF) as uint32;
+    $ret 0;
+}
+
+$fn:"get_error_mode"(&uint32 m) -> int64 {
+    $var: int64 r <- win_invoke(WA_GET_ERROR_MODE, 0, 0, 0, 0, 0, 0, 0, 0);
+    *m <- 0;
+    $if (r < 0) { $ret r; }
+    *m <- (win_ret() & 0xFFFFFFFF) as uint32;
+    $ret 0;
+}
 
 $fn:"beep"(uint32 frequency, uint32 duration_ms) -> int64 {
     $if (frequency < 37 || frequency > 32767) { $ret 0 - 14727; }
-    $ret 0 - 14720;
+    $ret win_bool_result(win_invoke(WA_BEEP, frequency, duration_ms, 0, 0, 0, 0, 0, 0));
 }
 
 $fn:"beep_bell"() -> uint8 { $ret 7; }
@@ -78,13 +156,21 @@ $fn:"play_sound_check"(uint32 flags, bool has_sound) -> int64 {
     $ret 0;
 }
 
-$fn:"play_sound"(uint32 flags, bool has_sound) -> int64 {
-    $var: int64 r <- play_sound_check(flags, has_sound);
+# sound: a file name (SND_FILENAME), an alias (SND_ALIAS) or, with SND_MEMORY, the bytes of a wave image (the address is passed, the bytes must stay valid while it plays)
+$fn:"play_sound"(str sound, uint32 flags) -> int64 {
+    $var: Arr[uint8:2048] w;
+    $var: uint64 n <- 0;
+    $var: uint64 p <- 0;
+    $var: int64 r <- play_sound_check(flags, sound.len > 0);
     $if (r < 0) { $ret r; }
-    $ret 0 - 14720;
+    $if (sound.len > 0) {
+        $if ((flags & 4) != 0) { p <- sound.ptr as uint64; }
+        $else { r <- win_wide(sound, w[0:2048], &n); $if (r < 0) { $ret r; } p <- w.ptr as uint64; }
+    }
+    $ret win_bool_result(win_invoke(WA_PLAY_SOUND, p, 0, flags, 0, 0, 0, 0, 0));
 }
 
 $fn:"message_beep"(uint32 kind) -> int64 {
     $if (kind != 0 && kind != 0x10 && kind != 0x20 && kind != 0x30 && kind != 0x40) { $ret 0 - 14727; }
-    $ret 0 - 14720;
+    $ret win_bool_result(win_invoke(WA_MESSAGE_BEEP, kind, 0, 0, 0, 0, 0, 0, 0));
 }
