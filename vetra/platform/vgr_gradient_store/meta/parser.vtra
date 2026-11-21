@@ -1,0 +1,139 @@
+$lang: 8;
+# parser.vtra : step two of the derivative metadata (section 25.2): tokens -> expression nodes by precedence climbing.
+#   gs_mt_parse(&[uint8] t, uint64 n, uint64 mode, &uint64 root) -> 0, or the reason: 1 not a formula, 2 does not parse, 6 empty text, 7 too large
+# Grammar:  expr = term { (+ | -) term }   term = unary { (* | /) unary }   unary = (- | +) unary | power   power = atom [ ** unary ]
+#           atom = number | name | name ( expr [ , expr ] ) | ( expr )      ( - x ** 2 is - (x ** 2); ** is right associative )
+# mode 0 (a function): names that are not constants (e, pi) and not calls are inputs, in order of first appearance, at most 16 (gs_mt.ninputs, gs_mt.in_a, gs_mt.in_n).
+# mode 1 (a rule right hand side): inputs are the variable names and the unknown function names, in one list.
+# mode 2 (free text of a derivative): no input list; a variable takes input index 0.
+# A call has one or two arguments; pow(a, b) is the power node; a known function must be called with its argument count; an unknown name is an opaque call node.
+$import: ./lexer;
+$import: ./functions;
+$import: ./pool;
+
+$fn:"gs_mt_peek"(uint64 op) -> bool {
+    $ret gs_mt.pos < gs_mt.ntok && gs_mt_tk_kind[gs_mt.pos] == GS_MT_TK_OP && gs_mt_tk_a[gs_mt.pos] == op;
+}
+
+# index of the input called t[a .. a + n) in the list (registering it); 0 when the list is full
+$fn:"gs_mt_input"(uint64 a, uint64 n) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool same <- false;
+    $while (i < gs_mt.ninputs) {
+        $if (gs_mt.in_n[i] == n) {
+            same <- true; k <- 0;
+            $while (k < n) { $if (gs_mt.txt[gs_mt.in_a[i] + k] != gs_mt.txt[a + k]) { same <- false; } k += 1; }
+            $if (same) { $ret i; }
+        }
+        i += 1;
+    }
+    $if (gs_mt.ninputs >= GS_MT_INPUTS_MAX) { gs_mt.err <- 7; $ret 0; }
+    gs_mt.in_a[gs_mt.ninputs] <- a; gs_mt.in_n[gs_mt.ninputs] <- n;
+    gs_mt.ninputs += 1;
+    $ret gs_mt.ninputs - 1;
+}
+
+$fn:"gs_mt_p_expr"() -> uint64 {
+    $var: uint64 l <- gs_mt_p_term();
+    $var: uint64 r <- 0;
+    $while (gs_mt.err == 0 && (gs_mt_peek(GS_MT_OP_ADD) || gs_mt_peek(GS_MT_OP_SUB))) {
+        $if (gs_mt_peek(GS_MT_OP_ADD)) {
+            gs_mt.pos += 1; r <- gs_mt_p_term(); l <- gs_mt_new(GS_MT_N_ADD, l, r, 0, 0, 0.0);
+        } $else {
+            gs_mt.pos += 1; r <- gs_mt_p_term(); l <- gs_mt_new(GS_MT_N_SUB, l, r, 0, 0, 0.0);
+        }
+    }
+    $ret l;
+}
+
+$fn:"gs_mt_p_term"() -> uint64 {
+    $var: uint64 l <- gs_mt_p_unary();
+    $var: uint64 r <- 0;
+    $while (gs_mt.err == 0 && (gs_mt_peek(GS_MT_OP_MUL) || gs_mt_peek(GS_MT_OP_DIV))) {
+        $if (gs_mt_peek(GS_MT_OP_MUL)) {
+            gs_mt.pos += 1; r <- gs_mt_p_unary(); l <- gs_mt_new(GS_MT_N_MUL, l, r, 0, 0, 0.0);
+        } $else {
+            gs_mt.pos += 1; r <- gs_mt_p_unary(); l <- gs_mt_new(GS_MT_N_DIV, l, r, 0, 0, 0.0);
+        }
+    }
+    $ret l;
+}
+
+$fn:"gs_mt_p_unary"() -> uint64 {
+    $var: uint64 a <- 0;
+    $if (gs_mt.err != 0) { $ret 0; }
+    $if (gs_mt_peek(GS_MT_OP_SUB)) { gs_mt.pos += 1; a <- gs_mt_p_unary(); $ret gs_mt_new(GS_MT_N_NEG, a, 0, 0, 0, 0.0); }
+    $if (gs_mt_peek(GS_MT_OP_ADD)) { gs_mt.pos += 1; $ret gs_mt_p_unary(); }
+    $ret gs_mt_p_power();
+}
+
+$fn:"gs_mt_p_power"() -> uint64 {
+    $var: uint64 b <- gs_mt_p_atom();
+    $var: uint64 e <- 0;
+    $if (gs_mt.err == 0 && gs_mt_peek(GS_MT_OP_POW)) { gs_mt.pos += 1; e <- gs_mt_p_unary(); $ret gs_mt_new(GS_MT_N_POW, b, e, 0, 0, 0.0); }
+    $ret b;
+}
+
+# a call: the name token is at gs_mt.pos - 1 and the open parenthesis is the next token
+$fn:"gs_mt_p_call"(uint64 a, uint64 n) -> uint64 {
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $var: uint64 args <- 1;
+    $var: uint64 f <- gs_mt_fn_find(gs_mt.txt, a, n);
+    $var: uint64 idx <- 0;
+    gs_mt.pos += 1;
+    x <- gs_mt_p_expr();
+    $if (gs_mt.err == 0 && gs_mt_peek(GS_MT_OP_COMMA)) { gs_mt.pos += 1; y <- gs_mt_p_expr(); args <- 2; }
+    $if (gs_mt.err != 0) { $ret 0; }
+    $if (gs_mt_peek(GS_MT_OP_CLOSE) == false) { gs_mt.err <- 2; $ret 0; }
+    gs_mt.pos += 1;
+    $if (args == 2 && gs_mt_name_is(gs_mt.txt, a, n, "pow")) { $ret gs_mt_new(GS_MT_N_POW, x, y, 0, 0, 0.0); }
+    $if (f != 0) {
+        $if (gs_mt_fn_args(f) != args) { gs_mt.err <- 2; $ret 0; }
+        $ret gs_mt_new(GS_MT_N_CALL, x, y, args, f, 0.0);
+    }
+    $if (gs_mt.mode == 1) { idx <- gs_mt_input(a, n); }
+    $ret gs_mt_new(GS_MT_N_OPAQUE, x, y, args, idx, 0.0);
+}
+
+$fn:"gs_mt_p_atom"() -> uint64 {
+    $var: uint64 k <- gs_mt.pos;
+    $var: uint64 e <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 idx <- 0;
+    $if (gs_mt.err != 0) { $ret 0; }
+    $if (k >= gs_mt.ntok) { gs_mt.err <- 2; $ret 0; }
+    $if (gs_mt_tk_kind[k] == GS_MT_TK_NUM) { gs_mt.pos += 1; $ret gs_mt_new(GS_MT_N_NUM, 0, 0, 0, 0, gs_mt_tk_val[k]); }
+    $if (gs_mt_tk_kind[k] == GS_MT_TK_NAME) {
+        a <- gs_mt_tk_a[k]; n <- gs_mt_tk_b[k];
+        gs_mt.pos += 1;
+        $if (gs_mt_peek(GS_MT_OP_OPEN)) { $ret gs_mt_p_call(a, n); }
+        $if (gs_mt_name_is(gs_mt.txt, a, n, "e")) { $ret gs_mt_new(GS_MT_N_E, 0, 0, 0, 0, 0.0); }
+        $if (gs_mt_name_is(gs_mt.txt, a, n, "pi")) { $ret gs_mt_new(GS_MT_N_PI, 0, 0, 0, 0, 0.0); }
+        $if (gs_mt.mode != 2) { idx <- gs_mt_input(a, n); }
+        $ret gs_mt_new(GS_MT_N_VAR, idx, 0, 0, 0, 0.0);
+    }
+    $if (gs_mt_peek(GS_MT_OP_OPEN)) {
+        gs_mt.pos += 1;
+        e <- gs_mt_p_expr();
+        $if (gs_mt.err == 0 && gs_mt_peek(GS_MT_OP_CLOSE)) { gs_mt.pos += 1; $ret e; }
+        $if (gs_mt.err == 0) { gs_mt.err <- 2; }
+        $ret 0;
+    }
+    gs_mt.err <- 2;
+    $ret 0;
+}
+
+$fn:"gs_mt_parse"(&[uint8] t, uint64 n, uint64 mode, &uint64 root) -> uint64 {
+    $var: int64 k <- gs_mt_lex(t, n);
+    $var: uint64 first <- gs_mt.top;
+    $if (k < 0) { $ret (0 - k) as uint64; }
+    $if (k == 0) { $ret 6; }
+    gs_mt.txt <- t; gs_mt.ntok <- k as uint64; gs_mt.pos <- 0; gs_mt.err <- 0; gs_mt.mode <- mode;
+    *root <- gs_mt_p_expr();
+    $if (gs_mt.err == 0 && gs_mt.pos != gs_mt.ntok) { gs_mt.err <- 2; }
+    $if (gs_mt.err == 0 && gs_mt.top - first > GS_MT_PARSE_NODES_MAX) { gs_mt.err <- 7; }
+    $ret gs_mt.err;
+}

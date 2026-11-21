@@ -16,11 +16,11 @@ $import: ./domain_tables;
 
 $struct:GsWork {
     &[uint64] domid; &[uint64] headsym; &[uint64] enumsym; &[uint64] wordv; &[uint64] keyv; &[uint64] hidx; &[uint64] htmp; &[uint64] hrep; &[uint64] hstart;
-    &[uint64] erep; &[uint64] eidx; &[uint64] etmp; uint64 heads; uint64 enums; uint64 rows;
+    &[uint64] erep; &[uint64] eidx; &[uint64] etmp; &[uint64] meta; uint64 heads; uint64 enums; uint64 rows;
 }
 $struct:GsRowFields { uint64 word; uint64 pid; uint64 key; uint64 line; uint64 kind; uint64 conf; uint64 arity; uint64 block; uint64 flags; uint64 tag; uint64 domain; }
 
-$fn:"gs_work_words"(uint64 rows) -> uint64 { $ret 12 * rows + 16; }
+$fn:"gs_work_words"(uint64 rows) -> uint64 { $ret 16 * rows + 16; }
 
 $fn:"gs_work_init"(&GsWork wk, &[uint64] mem, uint64 rows) -> int64 {
     $if (mem.len < gs_work_words(rows)) { $ret ERR_GS_DST_TOO_SMALL; }
@@ -28,6 +28,7 @@ $fn:"gs_work_init"(&GsWork wk, &[uint64] mem, uint64 rows) -> int64 {
     wk.domid <- mem[0:rows]; wk.headsym <- mem[rows:2 * rows]; wk.enumsym <- mem[2 * rows:3 * rows]; wk.wordv <- mem[3 * rows:4 * rows];
     wk.keyv <- mem[4 * rows:5 * rows]; wk.hidx <- mem[5 * rows:6 * rows]; wk.htmp <- mem[6 * rows:7 * rows]; wk.hrep <- mem[7 * rows:8 * rows];
     wk.hstart <- mem[8 * rows:9 * rows]; wk.erep <- mem[9 * rows:10 * rows]; wk.eidx <- mem[10 * rows:11 * rows]; wk.etmp <- mem[11 * rows:12 * rows];
+    wk.meta <- mem[12 * rows:16 * rows];
     wk.heads <- 0; wk.enums <- 0;
     $ret 0;
 }

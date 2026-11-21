@@ -13,7 +13,7 @@
 
 The cold store is the system of record: it reproduces the source byte for byte (section 22). The hot store is a **cache of the compute subset** that can always be rebuilt from, or checked against, the cold store; text groups of the hot store can be demoted to the cold store and promoted back (section 15). The two stores use the **same row numbering** for entry rows: row `r` is the catalog ordinal `r` (`ordinal` column) in both.
 
-Non-goals: no autograd, no gradient shadow tree, no rule program compilation, no regex matching, no symbolic algebra; no Jacobian metadata (`GradBranchMeta` fields are engine computed, section 13).
+Non-goals: no autograd, no gradient shadow tree, no rule program compilation, no regex matching. The derivative metadata (`GradBranchMeta`, jacobian shape and sparsity, cost) is derived at build time from the cells by the fixed rules of section 25 (a few hundred lines of lexer, parser, differentiation by the basic rules and cost count, not a symbolic algebra system); incremental rebuild is section 26 and the crash safe save is section 27.
 
 ## 2. Source contract (`derivatives-unified.csv`)
 
@@ -48,7 +48,7 @@ The generated cells 41 to 44 (`vetra_segments`, `vetra_derivative_segment`, `vbf
 | Offset | Size | Field | Rule |
 | ---: | ---: | :--- | :--- |
 | 0 | 4 | `magic` | `0x48534756` (`VGSH`) hot, `0x43534756` (`VGSC`) cold |
-| 4 | 1 | `version` | 1; another value is `ERR_GS_BAD_VERSION` (section 17) |
+| 4 | 1 | `version` | 2 (a reader accepts 1 and 2; 0 is `ERR_GS_BAD_VERSION`, above 2 `ERR_GS_UNSUPPORTED`; section 17) |
 | 5 | 1 | `kind` | 1 hot, 2 cold; must agree with `magic` |
 | 6 | 2 | `flags` | bit 0 `canonical_quote`; bit 1 `packed_groups` (some group frame is not raw); bit 2 `appendable` (hot image, section 16); other bits zero |
 | 8 | 4 | `rows_entry` | entry rows (48,961) |
@@ -68,7 +68,7 @@ The generated cells 41 to 44 (`vetra_segments`, `vetra_derivative_segment`, `vbf
 | 80 | 8 | `colmask` | columns present in the grid (bit `c-1` = column `c`): cold `2^44-1`; hot section 7.2 |
 | 88 | 8 | `grid_cols` | number of columns in the grid (population count of `colmask`) |
 | 96 | 4 | `grid_groups` | groups per column: `ceil(grid_rows / group_rows)` |
-| 100 | 24 | reserved | zero |
+| 100 | 24 | reserved (version 1: zero; version 2: section 25.10) | version 2: `u16` reader version needed (2), `u16` `meta_rules` (1), `u32` symbolic rows, `u32` numeric fallback rows, `u32` not applicable rows, `u32` rows with agreement flag 1, `u32` zero |
 | 124 | 4 | `crc` | CRC32C of bytes 0 to 123 |
 
 `grid_rows` is `rows_entry` for the hot store and `rows_total` for the cold store. The header is read first; any rule above that fails is `ERR_GS_BAD_HEADER` (magic: `ERR_GS_BAD_MAGIC`).
@@ -87,7 +87,7 @@ The generated cells 41 to 44 (`vetra_segments`, `vetra_derivative_segment`, `vbf
 | 16 | 8 | `len` | bytes of the whole frame (blob: bytes of all group frames including padding) |
 | 24 | 8 | reserved | zero |
 
-Rules checked at open: sections lie inside `[table_off + table_len, total_len)`, ascending and without overlap, in the order of the table; each frame section satisfies the alignment rule of section 3; `count` matches the frame; the table ends exactly at `table_off + table_len`; the last section ends exactly at `total_len`.
+Rules checked at open (the ids ascend, except that the grid blob, id 21, is always the last entry: version 2 adds the ids 22 to 24 before it): sections lie inside `[table_off + table_len, total_len)`, ascending and without overlap, in the order of the table; each frame section satisfies the alignment rule of section 3; `count` matches the frame; the table ends exactly at `table_off + table_len`; the last section ends exactly at `total_len`.
 
 ### 4.3 Section ids
 
@@ -113,8 +113,11 @@ Rules checked at open: sections lie inside `[table_off + table_len, total_len)`,
 | 19 | `tree_names` | frame, string table: strings `2b` and `2b+1` = number text and title of branch `b` | no | yes |
 | 20 | `tree_leaf` | frame, `u32 x rows_entry`: branch id of the group that holds each leaf | yes | yes |
 | 21 | `grid_blob` | run of group frames; **last section** of the file so that the hot image can append (section 16); id 3 is unused | yes | yes |
+| 22 | `row_meta` | frame, `rows_entry` records of 32 bytes (section 25.8); version 2 | yes | yes |
+| 23 | `row_numeric` | frame, one 32 byte record per numeric fallback row (section 25.8); version 2 | yes | yes |
+| 24 | `branch_meta` | frame, 8 byte `GradBranchMeta` records, one per distinct value (section 25.9); version 2 | yes | yes |
 
-Ids 22 to 63 are reserved for later versions of the same format version family (section 17); a reader refuses an id it does not know when the section is marked required (every id of this version is required), so ids can only be added with a version bump.
+Ids 25 to 63 are reserved for later versions of the same format version family (section 17); a reader refuses an id it does not know when the section is marked required (every id of this version is required), so ids can only be added with a version bump.
 
 ## 5. The row group grid (cell storage of both stores)
 
@@ -304,7 +307,7 @@ The 30 `@domain` rows (29 domains plus `RESV`). **Domain record (64 bytes, secti
 
 The tree of gradient-tree-container.md (root, part, chapter, group, leaf) derived from cells 9 to 14. Branch ids are assigned level by level (root 0, then parts in source order, then the chapters grouped by their part, then the groups grouped by their chapter), so the children of a branch are contiguous.
 
-**Branch record (16 bytes = `GradBranchRecord`):** `leaf_lo u32` (first leaf ordinal), `leaf_hi u32` (one past the last), `parent u16` (root: 0), `first_child u16`, `child_count u16` (a group has none: its children are leaves), `meta_id u16` (always 0: `GradBranchMeta` is computed by the engine; the store has no source for jacobian, cost class or tier hints).
+**Branch record (16 bytes = `GradBranchRecord`):** `leaf_lo u32` (first leaf ordinal), `leaf_hi u32` (one past the last), `parent u16` (root: 0), `first_child u16`, `child_count u16` (a group has none: its children are leaves), `meta_id u16` (version 1: always 0; version 2: the index of the branch in `branch_meta`, section 25.9: the jacobian kind, cost class, compile policy and tier hint are derived at build time from the rows of the branch, section 25).
 
 Rules at build: the rows of each part, chapter and group are contiguous in source order (else `ERR_GS_CSV_SHAPE`); the number text (`9`, `11`, `13`) is unique per node and its title (`10`, `12`, `14`) is the same on every row of the node; at most 65,535 branches (`ERR_GS_LIMIT`). Committed catalog: 1 + 540 + 1,004 + 2,938 = 4,483 branches. `tree_leaf[r]` is the group branch of leaf `r`. `tree_names` (cold) holds the number text and the title of every branch (the root has two empty strings).
 
@@ -365,8 +368,8 @@ The hot image buffer may be larger than `total_len` (flag `appendable`): only th
 
 ## 17. Versioning and compatibility
 
-* `version` is 1 for this format. A reader accepts exactly the versions it knows; a larger version is `ERR_GS_UNSUPPORTED`, a smaller or zero version is `ERR_GS_BAD_VERSION`. A new version may add sections (ids 22 to 63) and may reinterpret reserved fields; every reserved field is zero in version 1 and checked to be zero, so a version 1 reader never accepts bytes that a later writer would have used.
-* `rows_entry`, `domains`, `sets`, `ncols` and the column list come from the source; the store is **rebuilt** when the catalog changes. Ids are permanent, so a rebuilt store maps every unchanged id to the same data; rows may move.
+* `version` is 2 (add-only over version 1: sections 22 to 24 and the header bytes 100 to 123, section 25.10). A reader accepts the versions it knows (1 and 2); a larger version is `ERR_GS_UNSUPPORTED`, a smaller or zero version is `ERR_GS_BAD_VERSION`. A new version may add sections (ids 22 to 63) and may reinterpret reserved fields; every reserved field is zero in the version that reserves it and checked to be zero, so a reader never accepts bytes that a later writer would have used (a version 1 reader refuses a version 2 image).
+* `rows_entry`, `domains`, `sets`, `ncols` and the column list come from the source; the store is **rebuilt** when the catalog changes (from scratch, or incrementally, section 26: the result is the same bytes). Ids are permanent, so a rebuilt store maps every unchanged id to the same data; rows may move.
 * `source_len` and `source_fnv` bind an image to its source; `verify_source` compares them with a given source buffer (the staleness check).
 * Banks: ids with `bank != 0` are supported by `pid_over`; `0xFFFF` is invalid.
 * A hot image and a cold image are paired when their `source_fnv`, `source_len`, `rows_entry`, `domains`, `sets` and `group_rows` are equal; a migration between unpaired images is refused (`ERR_GS_INCONSISTENT`).
@@ -414,8 +417,11 @@ All functions return an `int64` status (0 success, otherwise a code of section 2
 | tree | `branch_get`, `branch_name` (cold), `leaf_branch` |
 | tiering | `place_sections` (placement from a capability record), `classify_storage`, `base_block_name`, `mount_device`, `probe_storage`, `class_rule`, `core_sizes`, `pressure`, `touch`, `decay`, `decide_level`, `demote_group`, `promote_group`, `sweep`, `hot_seal`, `hot_compact`, `hot_free` |
 | export | `export_header`, `export_group` (cold to source lines, or one dump line per cell), `export_work_bytes` |
+| metadata | `meta_row` (classify one row: `GsMtRec`), `meta_row_get`, `meta_numeric_get`, `meta_branch_get`, `verify_meta` (section 25) |
+| update | `build_reuse`, `update_build`, `update_same_source`, `diff_rows` (section 26) |
+| save | `save_files`, `save_recover` (section 27) |
 
-**Command line tool** (`vetra/platform/vgr_gradient_store/tool/`, built by `gradient_store.sh`): a `.vtra` program whose command is the first argument and whose files are inherited descriptors (3, 4, 5) so that no path handling is needed: `build-both` (stdin source; stdout hot image; descriptor 3 cold image), `verify` (3 hot, 4 cold, 5 source), `export-csv` (3 cold), `dump-cold` (3 cold), `dump-hot` (3 hot), `lookup W...` (3 hot), `stats` (3 hot, 4 cold), `migrate-check` (3 hot, 4 cold) and `probe PATH`.
+**Command line tool** (`vetra/platform/vgr_gradient_store/tool/`, built by `gradient_store.sh`): a `.vtra` program whose command is the first argument; the file commands below the list take paths (`build-files`, `update-files`, `recover-files`, `copy-save`, `dump-meta` reads descriptor 3), the others use inherited descriptors (3, 4, 5): `build-both` (stdin source; stdout hot image; descriptor 3 cold image), `verify` (3 hot, 4 cold, 5 source), `export-csv` (3 cold), `dump-cold` (3 cold), `dump-hot` (3 hot), `lookup W...` (3 hot), `stats` (3 hot, 4 cold), `migrate-check` (3 hot, 4 cold), `dump-meta` (3 hot or cold: the metadata lines of section 25.11), `probe PATH`, and the path commands `build-files CSV HOT COLD`, `update-files OLD_HOT OLD_COLD CSV HOT COLD`, `recover-files HOT [COLD]`, `copy-save SRC DST` (each save command takes a last argument `die:N` for the fault injection of section 27).
 
 ## 21. Memory model of the implementation
 
@@ -429,12 +435,15 @@ Nothing allocates inside the library: every function takes slices. Tools obtain 
 4. **Pair check.** `verify_pair(hot, cold)`: for every entry row the hot typed fields formatted equal the cold cells; for every hot column the hot group text equals the cold group text; sets and domains likewise.
 5. **Structure check.** Hostile frame tests on a small image (every truncation, every single byte flip, reserved bytes, version, kinds, directory entries, string tables): no trap, every flip refused by `verify_deep` or harmless to the cells it did not touch.
 6. **Determinism.** Two builds equal; hot and cold built from the same file in two orders equal.
+7. **Metadata oracle.** `oracle/meta_dump.awk` against `dump-meta` (section 25.11): every row, branch and count line equal on the committed catalog; the small fixtures and the hostile texts (section 25.12) in `run.sh`.
+8. **Incremental rebuild.** For every kind of change (a corrected cell, a removed set row, an appended entry row, the same source) the update of the old stores is byte identical to the full build of the new source and rebuilds only the groups that changed (section 26).
+9. **Crash safe save.** The kill after each step 1 to 13 for one file and for the pair, the power loss variant, the concurrent reader (section 27).
 
 ## 23. Measured sizes (committed catalog)
 
 Measured by `run_full.sh` on the committed catalog (84,827,711 byte source): hot image 36,747,176 bytes (of which the typed core is about 8.9 MB before the text groups, the five hot text columns and the pattern sets making up the rest), cold image 18,866,600 bytes (44 columns of 102,713 rows, zstd packed groups), 48,961 entry rows, 30 domain rows, 53,722 set rows in 16 shards, 70,531 pattern ids, 1,283 distinct heads, 9 pattern kinds, 4,483 tree branches. Build time of both images from the source: about 41 seconds on one core; deep verify of both and the pairing check: about 36 seconds; export of the cold store to source bytes: 9 seconds; migration of every hot group (pack all, swap all out, promote all back, pair check): about 32 seconds. The sizes are outputs of the build, not part of the format.
 
-## 24. Error codes (band `E12560..E12579`)
+## 24. Error codes (band `E12560..E12599`)
 
 | Code | Name | Meaning |
 | ---: | :--- | :--- |
@@ -458,5 +467,198 @@ Measured by `run_full.sh` on the committed catalog (84,827,711 byte source): hot
 | E12577 | `ERR_GS_IO` | the host refused a read or a write |
 | E12578 | `ERR_GS_TIER_STATE` | a migration step that the group level does not allow |
 | E12579 | `ERR_GS_UNSUPPORTED` | a newer version, a bank or a feature this build does not have |
+| E12580 | `ERR_GS_META_ABSENT` | a metadata read on an image of the first format version (section 25.10) |
+| E12581 | `ERR_GS_JOURNAL` | the journal of a save exists (a second writer or an unrecovered crash, section 27) |
+| E12582 | `ERR_GS_SAVE_VERIFY` | the temporary file read back differs from the image that was written (section 27) |
+| E12583 | `ERR_GS_UPDATE_BASE` | the old images of an incremental rebuild are not a paired hot and cold store (section 26) |
 
 Zero is success; negative numbers are never produced; compression frame statuses (`ERR_CMP_*`, band `E8380..E8399`) pass through unchanged where the frame engine is the source.
+
+## 25. Derivative metadata: jacobian shape and sparsity, partial formula reference, cost, tier hints (add-only, format version 2)
+
+The catalog has no column for the Jacobian or the cost of a row. This section derives them **at build time** from the cells the source has: the `expression` (16), the `derivative` (17), the `kind` (15) and the tag of cell 42, by a sequence of small functions that apply the basic rules of the catalog (sum, difference, product, quotient, power, chain rule, the table of known elementary derivatives of `derivatives.md`). Where no rule applies the derivative is taken numerically (central difference, section 25.6). Nothing is estimated by hand: every number is a function of the source bytes (determinism, section 19).
+
+Background used (standard results, no library): the cost of a derivative program as the weighted operation count of its expression DAG with shared subexpressions counted once, and the memory as the number of its temporaries (Griewank and Walther, *Evaluating Derivatives*, chapters 2 to 4); the Jacobian sparsity pattern as the structural non-zero pattern, found by differentiating symbolically and keeping the entries that are not the constant zero (Curtis, Powell and Reid; Gebremedhin, Manne and Pothen); the central difference with the step `h = cbrt(eps) * max(1, |x|)` that balances truncation error `O(h^2)` against rounding error `O(eps / h)` (Nocedal and Wright, *Numerical Optimization* section 8.1; *Numerical Recipes* section 5.7), with the Richardson estimate `|D(2h) - D(h)| / 3` of the truncation term.
+
+### 25.1 Methods
+
+| `method` | Name | Meaning | Rows (committed catalog) |
+| ---: | :--- | :--- | ---: |
+| 1 | `symbolic` | the derivative is derived by the rules (a `Row` whose expression parses and has a rule for every call) or defined by the rule text (a `Rule` row whose right hand side parses) | 2,668 |
+| 2 | `numeric_fallback` | the expression parses and every call can be evaluated but at least one call has no derivative rule (`floor`, `sign`, `min`, `fmod`, ...): the derivative value at a probe point is computed by the central difference | 18 |
+| 0 | `not_applicable` | the cells hold no function to differentiate (prose, a theorem, a name) or the function cannot be evaluated: no number is invented | 46,275 |
+
+The rows with `method` 0 are not an error: 93 percent of the catalog is prose (section 10 of `derivatives-id-map.md`); the engine computes them at run time with the `#numeric` segment of cell 42 (`deriv_tag` 4). Reasons of `method` 0 (`reason`): 1 the text is not a formula (a character outside the alphabet of 25.2): 10,773; 2 it does not parse: 34,012; 3 a call has no rule and cannot be evaluated: 186; 4 no probe point inside the domain: 0; 5 the rule text on the right hand side does not parse: 1,304; 6 empty text; 7 too large (more than 512 tokens, 256 expression nodes or 16 inputs).
+
+### 25.2 Steps one and two: lexer and parser
+
+Alphabet: the space; numbers `digits [. digits] [e|E [+|-] digits]` (a number is at most `1e300`); names `[A-Za-z_][A-Za-z0-9_]*` followed by any number of `'` (a prime is part of the name: `f'` is another name than `f`); the operators `+ - * / ( ) ,` and `**`. Any other byte (a colon, a bar, a word separator that is not a space, `^`) makes the row `not_applicable` with reason 1. Grammar (precedence climbing, `- x ** 2` is `- (x ** 2)`, `**` is right associative):
+
+```
+expr = term { ("+" | "-") term }       term  = unary { ("*" | "/") unary }
+unary = ("-" | "+") unary | power      power = atom [ "**" unary ]
+atom  = number | name | name "(" expr [ "," expr ] ")" | "(" expr ")"
+```
+
+`e` and `pi` (not followed by a parenthesis) are the constants. A call has one or two arguments; `pow(a, b)` is the power; a call of a name of the function table (25.3) must have its argument count; any other called name is an **opaque call** (the function symbol of a rule: `f(x)`, `g(f(x))`). A name that is not a constant and not called is an **input**; the inputs are numbered in order of first appearance, at most 16. For a `Rule` row only the right hand side is parsed, in the mode where the called opaque names are inputs too (the operands of the rule). The text of the derivative cell of a `Row` (mode free) is parsed only for the agreement flag (25.7).
+
+Nodes live in a pool: kind (number, variable, e, pi, negation, sum, difference, product, quotient, power, call, opaque call), two children, an argument count, a function id and a value; children have smaller indexes than their parent, so every later step is a pass over the indexes (no recursion over shared nodes). Nodes 0 to 3 are the constants 0, 1, 2, 3.
+
+### 25.3 Table of known functions
+
+| Ids | Names | Arguments | Evaluated | Rule | Weight |
+| :--- | :--- | ---: | :-: | :-: | ---: |
+| 1 to 6 | `exp`; `ln`, `log` (natural); `log2`; `log10`; `sqrt`; `cbrt` | 1 | yes | yes | 20 (`sqrt` 4) |
+| 7 to 12 | `sin cos tan cot sec csc` | 1 | yes | yes | 20 |
+| 13 to 15 | `asin acos atan` with the aliases `arcsin arccos arctan` | 1 | yes | yes | 20 |
+| 16 to 21 | `sinh cosh tanh coth sech csch` | 1 | yes | yes | 20 |
+| 22 to 24 | `asinh acosh atanh` with `arsinh arcsinh`, `arcosh arccosh`, `artanh arctanh` | 1 | yes | yes | 20 |
+| 25, 26 | `abs` `fabs`; `sigmoid` `sigma` `logistic` | 1 | yes | yes | 1; 24 |
+| 27 to 31 | `sign floor ceil round trunc` | 1 | yes | **no** | 1 |
+| 32 to 36 | `atan2 hypot fmin`(`min`) `fmax`(`max`) `fmod` | 2 | yes | **no** | 20 (`min`, `max` 1) |
+| 37 to 40 | `erf erfc Gamma`(`gamma`, `tgamma`) `lgamma` | 1 | no | yes | 60 |
+| 41 | `digamma` `psi` | 1 | no | no | 60 |
+
+Evaluation is done by `float_kernel` of the store (basic IEEE operations only: exp by range reduction and a Taylor polynomial, ln by the `atanh` series, sine and cosine by reduction to `[-pi/4, pi/4]`, arctangent by two halvings, square root by Newton steps, powers with integer exponent up to 64 by repeated multiplication and otherwise `exp(b ln a)` for `a > 0`): the same bits on every host, about 1e-15 relative accuracy on the probe ranges. A value is **bad** when it is not finite or its magnitude is 1e22 or more (NaN, infinity and overflow are one state); a division by zero is bad; every node with a bad operand is bad.
+
+### 25.4 Step four: the partial derivatives
+
+For every input `i` one pass over the parse nodes in index order computes `D[n]`, the derivative node of node `n`, with `i` as the variable of differentiation:
+
+| Node | Derivative |
+| :--- | :--- |
+| number, `e`, `pi` | `0` |
+| variable | `1` for input `i`, else `0` |
+| `-a` | `-a'` |
+| `a + b`, `a - b` | `a' + b'`, `a' - b'` |
+| `a b` | `a' b + a b'` |
+| `a / b` | `(a' b - a b') / b ** 2` |
+| `a ** b`, `b` a number `n` | `n a ** (n - 1) a'` |
+| `a ** b`, `b'` is `0` | `b a ** (b - 1) a'` |
+| `a ** b`, `a'` is `0` | `a ** b ln a b'` (without `ln a` when `a` is `e`) |
+| `a ** b` | `a ** b (b' ln a + b a' / a)` |
+| `f(u)`, `f` known | `f'(u) u'` with `f'` from the table below |
+| `g(u)`, `g` opaque, one argument | `g'(u) u'` with `g'` an opaque node |
+
+Known derivatives `f'(u)`: `exp` itself; `ln` `1/u`; `log2` `1/(u ln 2)`; `log10` `1/(u ln 10)`; `sqrt` `1/(2 sqrt(u))`; `cbrt` `1/(3 cbrt(u) ** 2)`; `sin` `cos(u)`; `cos` `-sin(u)`; `tan` `1 + tan(u) ** 2`; `cot` `-(1 + cot(u) ** 2)`; `sec` `sec(u) tan(u)`; `csc` `-csc(u) cot(u)`; `asin` `1/sqrt(1 - u ** 2)`; `acos` its negative; `atan` `1/(1 + u ** 2)`; `sinh` `cosh(u)`; `cosh` `sinh(u)`; `tanh` and `coth` `1 - f(u) ** 2`; `sech` `-sech(u) tanh(u)`; `csch` `-csch(u) coth(u)`; `asinh` `1/sqrt(u ** 2 + 1)`; `acosh` `1/sqrt(u ** 2 - 1)`; `atanh` `1/(1 - u ** 2)`; `abs` `sign(u)`; `sigmoid` `f(u) (1 - f(u))`; `erf` `(2/sqrt(pi)) exp(-u ** 2)`; `erfc` its negative; `Gamma` `Gamma(u) digamma(u)`; `lgamma` `digamma(u)`.
+
+**Smart constructors** (the only simplification): a sum or difference drops a zero operand (`0 - b` is `-b`), a product with a zero operand is `0` and drops a one, a quotient with a zero numerator is `0` and drops a divisor one, a negated `0` is `0`. A **rule is missing** when any call node of the expression is a known function without rule (`sign floor ceil round trunc`, the two argument functions, `digamma`) or an opaque call with two arguments.
+
+The partial for input `i` is a non-zero node, or the constant 0. **`affects`**, the sparsity pattern, is the bit set `{ i : partial i is not the node 0 }` over the inputs: bit `i` says that input `i` affects the single output (`n_out` is 1: an expression row is a scalar function of its inputs, so its Jacobian is `1 x n_in`).
+
+### 25.5 Step six: cost, memory, depth
+
+Over the nodes reachable from the non-zero partials (shared nodes counted once): `ops` is the sum of the weights, `mem` the number of reachable nodes that are not number, variable, `e`, `pi`, `depth` the longest path in nodes. Weights: negation, sum, difference, product 1; quotient 4; power with a number exponent 4, otherwise 24; a call the weight of 25.3; opaque call 0 (an operand of the rule, supplied by the caller); number, variable, `e`, `pi` 0. **`cost`** (`CostClass` of `gradient-tree-container.md` section 4): 2 `C2_Special` when a reachable call is `erf erfc Gamma lgamma digamma`; else 0 `C0_Arith` when `ops` is at most 4; else 1 `C1_Elementary`; 4 `C4_Iterative` for a numeric fallback (non closed form); 255 (unknown) for `not_applicable`. **`tier`** (`$vmem` tier hint): 0 for a symbolic row of class 0 or 1 with `ops` at most 64; 2 for the other symbolic rows and every numeric fallback; for `not_applicable` by the tag of cell 42: 4 for `#numeric`, 2 for `#exact #approx #lookup`, 5 for none.
+
+For a `Rule` row the measured DAG is the parse tree of the right hand side (its own arithmetic: `f'(x) + g'(x)` costs 1).
+
+### 25.6 Step eight: the numeric fallback
+
+Probe points `p` in order: 0.5, 1.5, 0.25, 2.5, 0.75, 3.5. Every input takes the value `p`, the primary input (the input called `x`, else the first) is shifted. For the first probe `k` whose four values `f(p + h)`, `f(p - h)`, `f(p + 2h)`, `f(p - 2h)` are not bad:
+
+```
+h     = cbrt(eps) * max(1, |p|)      eps = 2 ** -52,  cbrt(eps) = 6.0554544523933395e-6
+d     = (f(p + h) - f(p - h)) / (2 h)                     the stored derivative value
+d2    = (f(p + 2h) - f(p - 2h)) / (4 h)
+bound = |d2 - d| / 3  +  eps (|f(p + h)| + |f(p - h)|) / (2 h)
+```
+
+`h` is a deterministic function of `p` alone (the constant of the `#numeric` segment of cell 42). The bound is the Richardson estimate of the truncation error `c h^2` plus the rounding error of the two function values; it is an estimate, not a guarantee (near a kink such as the one of `floor` it is large, which is how the stored number says that the point is not smooth). The row stores `p` (as the probe index), `h`, `d` and `bound` as IEEE binary64 bit patterns. `ops` is `2 F + 6` with `F` the weight of `f` (two evaluations, a difference, a product and a quotient), `mem` and `depth` (plus 2) those of `f`, `jac` is 9 (`NumericOnly`), `affects` is the set of inputs that occur in `f` (structural dependence only: flag bit 2) and `tier` 2. When no probe point works the row is `not_applicable` with reason 4.
+
+### 25.7 Step nine: the row record
+
+`gs_meta_row` classifies one row in this order: a `Rule` row parses its right hand side (`method` 1, `jac` 0 `StructuralRule`, `rule` 10, `n_in` the operands, `affects` all of them); a `Row` parses the expression, then: rule missing and evaluable and at least one input: numeric fallback; rule missing otherwise: reason 3; else symbolic with `jac` 1 (`Scalar`) for fewer than two inputs and 3 (`Dense`, `R^n -> R`) for two or more. `rule` is the top node of the expression: 1 constant, 2 variable, 3 sum or negation, 4 product, 5 quotient, 6 power, 7 chain (a call whose argument is not a plain variable), 8 elementary (a call of a plain variable), 9 opaque call, 10 structural rule.
+
+**Partial formula reference.** The formula of the partial with respect to the primary input is the text of cell 17 of the same row (and its executable segment, cell 42): the record keeps the index of the primary input (`primary`, 255 when there is none) and the **agreement flag**: when the text of cell 17 parses (mode free, every name evaluates to the probe value, an opaque call is bad) and the derived partial is evaluable, both are evaluated at the first probe point where both are finite and compared with the tolerance `|a - b| <= (1 + |b|) / 10^6`: flag 1 agrees (333 rows of the catalog), 2 differs (70 rows: the catalog text defines another object, for example `k**n * e**(k*x)` is the n-th derivative and `u'` is the derivative of another function), 0 not checked (2,265 rows: the text does not parse or a function cannot be evaluated). The flag never changes the stored derivative; it tells an engine whether the catalog text and the rules say the same.
+
+### 25.8 Record layouts (section ids 22 to 24)
+
+**`row_meta` (22), 32 bytes per entry row in row order (hot and cold, byte identical):**
+
+| Offset | Size | Field |
+| ---: | ---: | :--- |
+| 0 | 1 | `method` (0, 1, 2) |
+| 1 | 1 | `jac`: `JacobianKind` 0 `StructuralRule`, 1 `Scalar`, 3 `Dense`, 9 `NumericOnly`, 255 unknown (add-only value of the enum) |
+| 2 | 1 | `n_in` inputs (at most 16) |
+| 3 | 1 | `n_out` (1; 0 for `not_applicable`) |
+| 4 | 1 | `rule` (25.7) |
+| 5 | 1 | `cost` (`CostClass` 0 to 4, 255 unknown) |
+| 6 | 1 | `tier` (0, 2, 4, 5) |
+| 7 | 1 | `primary` input index (255 none) |
+| 8 | 4 | `affects` sparsity bit set (bit `i` = input `i`) |
+| 12 | 4 | `ops` (saturating) |
+| 16 | 2 | `mem` (saturating) |
+| 18 | 2 | `depth` (saturating) |
+| 20 | 1 | `flags`: bits 0 and 1 agreement (0, 1, 2; 3 is invalid), bit 2 structural dependence only, other bits zero |
+| 21 | 1 | `reason` (0 when `method` is not 0; 1 to 7 otherwise) |
+| 22 | 2 | zero |
+| 24 | 4 | `fd_index`: index in `row_numeric` for `method` 2, else `0xFFFFFFFF` |
+| 28 | 4 | zero |
+
+**`row_numeric` (23), 32 bytes per numeric fallback row, ascending by row:** `u32 row`, `u32 probe` (0 to 5), `u64 h`, `u64 d`, `u64 bound` (binary64 bit patterns). **`branch_meta` (24), 8 bytes per distinct value:** the `GradBranchMeta` of `gradient-tree-container.md` section 4: `u8 jacobian`, `u8 cost`, `u8 compile`, `u8 tier_hint`, `u16 domain_policy` (0), `u16` zero.
+
+### 25.9 Branch metadata
+
+The branch record keeps `meta_id`: the index of its `GradBranchMeta` in `branch_meta`. The record of branch `b` is computed from the row records of its leaves (`leaf_lo .. leaf_hi - 1`): `jacobian` the most frequent known `jac` (the smallest on a tie; 255 when no leaf has one); `cost` the maximum known `cost` of the leaves (4 when none is known: the leaves are computed at run time by the numeric segment); `compile` 0 `EagerAtBuild` when at least half of the leaves are symbolic, else 1 `LazyOnFirstUse` when any leaf is symbolic or numeric, else 2 `InterpretOnly`; `tier_hint` 0 for cost 0 or 1, 2 for cost 2 or 3, 4 for cost 4. The distinct records are stored once, in the order of first use by branch id, and branches share them (the committed catalog has 17 for its 4,483 branches). `domain_policy` is 0 (no domain data in the source).
+
+### 25.10 Format version, header and checks
+
+The format version is **2** (add-only). A reader accepts versions 1 and 2 (`ERR_GS_UNSUPPORTED` above 2, `ERR_GS_BAD_VERSION` for 0); an image of version 1 has none of the sections 22 to 24, every reserved header byte zero, `meta_id` 0, and answers `ERR_GS_META_ABSENT` to the metadata reads; a writer always writes version 2. Header bytes 100 to 123, reserved in version 1, hold in version 2: `u16` the reader version needed (2), `u16` `meta_rules` (1: the version of the rules of this section; a larger value is `ERR_GS_UNSUPPORTED`), `u32` rows `symbolic`, `u32` `numeric_fallback`, `u32` `not_applicable` (their sum is `rows_entry`), `u32` rows whose agreement flag is 1, `u32` zero. Section order: ids ascend in the table except that the grid blob (21) stays the **last** section (the hot image appends to it), so a version 2 table reads `... 18, (19 cold), 20, 22, 23, 24, 21`. Both stores hold all three sections; the pair check (section 22) compares them byte for byte.
+
+`gs_verify_meta` (part of `gs_verify_tables`): every record inside its ranges and with zero padding; the counts equal the header; the numeric table is ascending by row and linked both ways with the rows of method 2; every `meta_id` is in range; the `branch_meta` entry of every branch equals the aggregate recomputed from the row records, and the table has no unused entry.
+
+### 25.11 Verification against the independent oracle
+
+`vetra/tests/platform/vgr_gradient_store/oracle/meta_dump.awk` re-implements section 25 in awk (strings and recursion instead of byte offsets and node passes, the awk library functions instead of `float_kernel`) and prints the lines of the store tool command `dump-meta`: one line per entry row with the 14 integer fields, the numeric rows, one line per branch and the counts. `oracle/meta_compare.awk` compares the two dumps: every field of every row, every branch line and the counts are equal; for the 18 numeric rows the probe index is equal and the stored central difference (micro units) and bound (pico units) agree within `1 + 1e-6 |v|` and `8 + 1e-3 |b|`. The committed catalog: 53,463 lines, all equal.
+
+### 25.12 Hostile texts
+
+The lexer, parser and evaluator treat the cells as untrusted text: a byte outside the alphabet, an unbalanced parenthesis, a missing operand, a call with three arguments, a number whose exponent is above 300, more than 512 tokens, more than 256 nodes, more than 16 inputs, a division by zero, a negative base with a fractional exponent and a result of magnitude 1e22 or more all end in a `not_applicable` row with a reason (or a bad value that makes the probe point unusable), never in a trap; no function allocates (fixed arrays) and every index is checked against its bound before use. The tests feed each of these texts.
+
+## 26. Incremental rebuild after a catalog change (add-only)
+
+The catalog changes by adding, correcting and retiring rows; ids are permanent (section 17), rows may move. A rebuild from scratch costs about 42 seconds; an update touches only what changed.
+
+### 26.1 Rule
+
+`gs_update_build(b, old_hot, old_cold, hot_dst, cold_dst, pack, ...)` takes the build state prepared on the **new** source (`gs_build_prepare`: the source is parsed and every typed table and the metadata derived from it, which is cheap) and the two mounted old images, which must be paired (`ERR_GS_UPDATE_BASE` otherwise). It builds the new images exactly as `gs_build_hot` and `gs_build_cold` do, except for the group frames of the grid (the expensive part: building the group and packing it with zstd): for every (column, group) the old image is consulted at the **same position**; the old frame is copied byte for byte when
+
+1. the old group exists with the same row count,
+2. it is resident (hot: raw; cold: packed, or raw when its payload is under 64 bytes, where the packer never packs, so the packer's own decision would be the same), and
+3. it decodes to exactly the payload bytes the new source gives (the old frame is verified by its CRC32C while it is loaded).
+
+Every other group is built and packed again. Because the frame of a group is a pure function of its payload bytes and the packing rule (section 5.1), **the result is byte identical to the full build of the new source** (the tests compare with `cmp`), including after an old hot image went through migration (its non raw groups are rebuilt as raw, which is what the full build writes). The id tables, the key index, the metadata sections and the header are derived from the new source in both cases, so ids are stable by construction: an unchanged id maps to the same data, a row that moved has a new ordinal and a new row number only.
+
+A change that does not move rows (a corrected cell, a retired row kept as a tombstone, rows appended at the end) rebuilds only the groups that contain the changed rows (and the last group when the row count changed). A row inserted or removed in the middle moves every later row, so every group from there on differs and is rebuilt; this is a property of the layout (128 consecutive rows per group), not of the update. The source binding (`source_len`, `source_fnv`) of the old image says whether the source changed at all: `gs_update_same_source` is true when the new source equals the bound one, and then every group is copied.
+
+### 26.2 Report
+
+The tool prints `hot_groups_reused G rebuilt R` and the same for the cold image. `GsUpdateStats` holds the four counts.
+
+### 26.3 Row level diff
+
+`gs_diff_rows(old_cold, new_cold, wordv, hit, ...)` matches the entry rows of the old and the new cold store by id (`word32`): `added` (only in the new), `removed` (only in the old), `moved` (the ordinal differs), `changed` (a cell other than `ordinal` and `source_line`, which are positions, differs), `unchanged` (same id, same ordinal, equal cells). A row at the same ordinal whose 44 groups were all copied is unchanged without reading a cell; only the other rows are compared, column by column with the rows ascending (one group decode per column run). Domain rows (cells 1 2 3 7 20 to 25) and set rows (cells 1 2 8 15 to 18) are compared by position inside their class; the difference of the counts is `set_rows_added` or `set_rows_removed`. The tool command `update-files` prints the report.
+
+## 27. Crash safe save (add-only)
+
+`gs_save_files(path_a, image_a, path_b, image_b, count, die_at, work)` saves one store file or the pair (hot then cold) so that after a crash at **any** point the files are exactly the old ones or exactly the new ones, never a mix, and a reader that has the old file open or opens it during the save sees complete content. The protocol (POSIX: `open` with create-exclusive, `write`, `fsync`, `link`, `rename`, `unlink`):
+
+| Step | Action |
+| ---: | :--- |
+| 1, 2 | create `PATH.jrn` with `O_EXCL` (a second writer, or a crash that was not recovered, is `ERR_GS_JOURNAL`) and write the journal: magic `VGSJ`, version 1, count, per file the new length, the CRC32C and the FNV-1a 64 of the new content and whether the file existed, and the CRC32C of the journal (the CRC32C alone is not enough here: every frame of an image ends with its own CRC32C, so the CRC32C of a whole image barely depends on its content; two different images of the same length can share it, which the tests found) |
+| 3 | `fsync` the journal and the directory |
+| 4, 5, 6 | write `PATH.tmp` (a new file in the same directory, so the rename is atomic), `fsync` it, `fsync` the directory |
+| 7 | read each temporary file back and compare length, CRC32C and FNV-1a 64 with the journal (`ERR_GS_SAVE_VERIFY`; the temporary files and the journal are removed) |
+| 8 | hard link the old file to `PATH.bak` (the rollback copy; a link, so the old inode lives on for the readers that have it open) |
+| 9, 10 | `rename` the temporary file over the file, for each file in turn (the commit points) |
+| 11, 12, 13 | `fsync` the directory, remove the journal, remove the backups |
+
+`gs_save_recover(path_a, path_b, count, work, &outcome)` decides from the journal and the checksums of the files: no journal or a torn one (it does not match its own checksum: the save never reached its first rename) removes the temporary files and backups (outcome 0 for no journal, 2 for a torn one); a valid journal where every file is already the new content or has a complete verified temporary file **rolls forward** (renames what is left; outcome 1); otherwise **rolls back** (a file that was already replaced goes back from `PATH.bak`, or is removed when it did not exist; outcome 2). Recovery is idempotent (every action tests its precondition), so a crash during recovery is repaired by running it again. The pair is one transaction: a journal with two entries rolls both files forward or both back.
+
+Fault injection: `die_at = N` makes the process end with status 137 (no cleanup, as under `kill -9`) right after step N. The tests kill the save after each of the 13 steps, for one file and for the pair, run the recovery and check that the files are byte identical to the old set or to the new set (steps 1 to 4: old; 5 to 13: new), that no temporary, backup or journal file is left, and that a power loss variant (a temporary file truncated before the recovery) rolls back. A reader test keeps a descriptor open on the old file across a complete save and reads the old bytes from it while a new open reads the new bytes.
+
+Not covered: a host that reorders or loses `fsync` (a disk that lies), and two writers that bypass the journal. The temporary files and the journal live next to the target file (same file system).
+
+### 27.1 Measured (committed catalog, format version 2)
+
+Hot image 38,314,920 bytes, cold image 20,443,560 bytes (the metadata adds 1,566,752 + 576 + 136 bytes to each; the cold image grows by 1.6 MB, the hot one likewise). Build of both images from the source: about 42 seconds (the metadata costs under one second). Incremental update after one corrected cell: 1,914 of 1,915 hot groups and 35,331 of 35,332 cold groups copied, one row reported changed, about 21 seconds (the source is still parsed and every typed table derived; the time saved is the grid encoding), result byte identical to the full build. Whole gate `run_full.sh`: about 12 minutes.

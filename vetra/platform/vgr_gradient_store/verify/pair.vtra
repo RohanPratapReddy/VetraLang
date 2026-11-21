@@ -37,7 +37,8 @@ $fn:"gs_verify_pair"(&GsMount hot, &GsMount cold, &[uint8] s1, &[uint8] s2) -> i
     $if (hot.kind != GS_KIND_HOT || cold.kind != GS_KIND_COLD) { $ret ERR_GS_WRONG_KIND; }
     $if (hot.source_fnv != cold.source_fnv || hot.source_len != cold.source_len || hot.rows_entry != cold.rows_entry || hot.domains != cold.domains || hot.sets != cold.sets || hot.quote_mask != cold.quote_mask) { $ret ERR_GS_INCONSISTENT; }
     k <- 0;
-    $while (k < 9) {
+    $if (hot.version != cold.version || hot.meta_sym != cold.meta_sym || hot.meta_num != cold.meta_num || hot.meta_na != cold.meta_na || hot.meta_agree != cold.meta_agree) { $ret ERR_GS_INCONSISTENT; }
+    $while (k < 12) {
         $var: uint64 id <- GS_SEC_PID_ROW;
         $if (k == 1) { id <- GS_SEC_PID_OVER; }
         $if (k == 2) { id <- GS_SEC_DOMAINS; }
@@ -47,7 +48,10 @@ $fn:"gs_verify_pair"(&GsMount hot, &GsMount cold, &[uint8] s1, &[uint8] s2) -> i
         $if (k == 6) { id <- GS_SEC_SHARDS; }
         $if (k == 7) { id <- GS_SEC_TREE_BRANCH; }
         $if (k == 8) { id <- GS_SEC_TREE_LEAF; }
-        $if (gs_sections_equal(hot, cold, id) == false) { $ret ERR_GS_INCONSISTENT; }
+        $if (k == 9) { id <- GS_SEC_ROW_META; }
+        $if (k == 10) { id <- GS_SEC_ROW_NUMERIC; }
+        $if (k == 11) { id <- GS_SEC_BRANCH_META; }
+        $if ((k < 9 || hot.version >= GS_VERSION) && gs_sections_equal(hot, cold, id) == false) { $ret ERR_GS_INCONSISTENT; }
         k += 1;
     }
     col <- 1;

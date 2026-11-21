@@ -14,6 +14,7 @@ $struct:GsHeader {
     uint64 kind; uint64 flags; uint64 rows_entry; uint64 rows_total; uint64 ncols; uint64 domains; uint64 sets; uint64 group_rows;
     uint64 section_count; uint64 align; uint64 table_off; uint64 table_len; uint64 total_len; uint64 source_len; uint64 source_fnv;
     uint64 quote_mask; uint64 colmask; uint64 grid_cols; uint64 grid_groups;
+    uint64 version; uint64 meta_rules; uint64 meta_sym; uint64 meta_num; uint64 meta_na; uint64 meta_agree;
 }
 
 $fn:"gs_grid_rows"(&GsHeader h) -> uint64 {
@@ -30,6 +31,8 @@ $fn:"gs_header_put"(&[uint8] img, &GsHeader h) {
     gs_put_quad(img, 32, h.table_off); gs_put_quad(img, 40, h.table_len); gs_put_quad(img, 48, h.total_len); gs_put_quad(img, 56, h.source_len);
     gs_put_quad(img, 64, h.source_fnv); gs_put_quad(img, 72, h.quote_mask); gs_put_quad(img, 80, h.colmask); gs_put_quad(img, 88, h.grid_cols);
     gs_put_word(img, 96, h.grid_groups);
+    gs_put_half(img, 100, GS_VERSION); gs_put_half(img, 102, h.meta_rules); gs_put_word(img, 104, h.meta_sym); gs_put_word(img, 108, h.meta_num);
+    gs_put_word(img, 112, h.meta_na); gs_put_word(img, 116, h.meta_agree);
     gs_put_word(img, 124, gs_checksum(img[0:124]));
     $ret;
 }
@@ -44,7 +47,7 @@ $fn:"gs_header_get"(&[uint8] img, &GsHeader h) -> int64 {
     $if (magic != GS_MAGIC_HOT && magic != GS_MAGIC_COLD) { $ret ERR_GS_BAD_MAGIC; }
     ver <- gs_get_byte(img, 4);
     $if (ver == 0) { $ret ERR_GS_BAD_VERSION; }
-    $if (ver != GS_VERSION) { $ret ERR_GS_UNSUPPORTED; }
+    $if (ver > GS_VERSION) { $ret ERR_GS_UNSUPPORTED; }
     $if (gs_get_word(img, 124) != gs_checksum(img[0:124])) { $ret ERR_GS_BAD_HEADER; }
     h.kind <- gs_get_byte(img, 5); h.flags <- gs_get_half(img, 6);
     h.rows_entry <- gs_get_word(img, 8); h.rows_total <- gs_get_word(img, 12); h.ncols <- gs_get_half(img, 16); h.domains <- gs_get_half(img, 18);
@@ -52,9 +55,16 @@ $fn:"gs_header_get"(&[uint8] img, &GsHeader h) -> int64 {
     h.table_off <- gs_get_quad(img, 32); h.table_len <- gs_get_quad(img, 40); h.total_len <- gs_get_quad(img, 48); h.source_len <- gs_get_quad(img, 56);
     h.source_fnv <- gs_get_quad(img, 64); h.quote_mask <- gs_get_quad(img, 72); h.colmask <- gs_get_quad(img, 80); h.grid_cols <- gs_get_quad(img, 88);
     h.grid_groups <- gs_get_word(img, 96);
+    h.version <- ver; h.meta_rules <- 0; h.meta_sym <- 0; h.meta_num <- 0; h.meta_na <- 0; h.meta_agree <- 0;
     $if ((magic == GS_MAGIC_HOT && h.kind != GS_KIND_HOT) || (magic == GS_MAGIC_COLD && h.kind != GS_KIND_COLD)) { $ret ERR_GS_BAD_HEADER; }
     $if ((h.flags & 0xFFF8) != 0 || h.ncols != GS_NCOLS || h.group_rows != GS_GROUP_ROWS) { $ret ERR_GS_BAD_HEADER; }
-    $if (gs_is_zero(img, 100, 24) == false) { $ret ERR_GS_BAD_HEADER; }
+    $if (ver == GS_VERSION_FIRST && gs_is_zero(img, 100, 24) == false) { $ret ERR_GS_BAD_HEADER; }
+    $if (ver == GS_VERSION) {
+        $if (gs_get_half(img, 100) != GS_VERSION || gs_get_word(img, 120) != 0) { $ret ERR_GS_BAD_HEADER; }
+        h.meta_rules <- gs_get_half(img, 102); h.meta_sym <- gs_get_word(img, 104); h.meta_num <- gs_get_word(img, 108); h.meta_na <- gs_get_word(img, 112); h.meta_agree <- gs_get_word(img, 116);
+        $if (h.meta_rules > GS_META_RULES) { $ret ERR_GS_UNSUPPORTED; }
+        $if (h.meta_rules != GS_META_RULES || h.meta_sym + h.meta_num + h.meta_na != h.rows_entry || h.meta_agree > h.meta_sym) { $ret ERR_GS_BAD_HEADER; }
+    }
     $if (h.rows_entry == 0 || h.rows_entry > GS_MAX_ROWS || h.sets > GS_MAX_ROWS || h.domains > GS_MAX_DOMAINS) { $ret ERR_GS_LIMIT; }
     $if (h.section_count == 0 || h.section_count > GS_SECTION_MAX) { $ret ERR_GS_BAD_HEADER; }
     $if (h.kind == GS_KIND_HOT) { want <- h.rows_entry; } $else { want <- h.rows_entry + h.domains + h.sets; }
@@ -103,7 +113,7 @@ $fn:"gs_table_get"(&[uint8] img, &GsHeader h, &[uint64] secs) -> int64 {
         e <- h.table_off + GS_SECTION_ENTRY * i;
         id <- gs_get_half(img, e); flags <- gs_get_byte(img, e + 2);
         off <- gs_get_quad(img, e + 8); len <- gs_get_quad(img, e + 16);
-        $if (id == 0 || id > GS_SEC_LAST || id <= prev || gs_get_byte(img, e + 3) != 0 || gs_is_zero(img, e + 24, 8) == false) { $ret ERR_GS_BAD_TABLE; }
+        $if (id == 0 || id > GS_SEC_LAST || (id != GS_SEC_GRID_BLOB && id <= prev) || (id == GS_SEC_GRID_BLOB && i + 1 != h.section_count) || gs_get_byte(img, e + 3) != 0 || gs_is_zero(img, e + 24, 8) == false) { $ret ERR_GS_BAD_TABLE; }
         $if (flags > 1 || (id == GS_SEC_GRID_BLOB) != (flags == 0)) { $ret ERR_GS_BAD_TABLE; }
         $if (off < pos || gs_bounded(off, len, h.total_len) == false) { $ret ERR_GS_BAD_TABLE; }
         $if (flags == 1 && len < 28) { $ret ERR_GS_BAD_TABLE; }
@@ -112,7 +122,7 @@ $fn:"gs_table_get"(&[uint8] img, &GsHeader h, &[uint64] secs) -> int64 {
         $if (gs_is_zero(img, pos, off - pos) == false) { $ret ERR_GS_BAD_TABLE; }
         secs[5 * i] <- id; secs[5 * i + 1] <- gs_get_word(img, e + 4); secs[5 * i + 2] <- off; secs[5 * i + 3] <- len; secs[5 * i + 4] <- flags;
         pos <- off + len;
-        prev <- id;
+        $if (id != GS_SEC_GRID_BLOB) { prev <- id; }
         i += 1;
     }
     $if (pos != h.total_len) { $ret ERR_GS_BAD_TABLE; }

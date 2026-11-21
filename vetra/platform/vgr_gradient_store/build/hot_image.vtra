@@ -20,6 +20,14 @@ $fn:"gs_header_line_put"(&GsImgW w, &GsStage s) -> int64 {
     $ret gs_img_frame_end(w);
 }
 
+$fn:"gs_meta_sections_put"(&GsImgW w, &GsBuild b) -> int64 {
+    $var: int64 st <- gs_meta_rows_put(w, &b.mt, b.wk.meta);
+    $if (st != 0) { $ret st; }
+    st <- gs_meta_numeric_put(w, &b.mt);
+    $if (st != 0) { $ret st; }
+    $ret gs_meta_branch_put(w, &b.mt);
+}
+
 $fn:"gs_header_fill"(&GsHeader h, &GsBuild b, uint64 kind, uint64 colmask, uint64 grid_rows, bool packed) {
     h.kind <- kind; h.flags <- 0;
     $if (b.st.canonical == 1) { h.flags <- h.flags | GS_FLAG_CANONICAL_QUOTE; }
@@ -29,6 +37,7 @@ $fn:"gs_header_fill"(&GsHeader h, &GsBuild b, uint64 kind, uint64 colmask, uint6
     $if (kind == GS_KIND_COLD) { h.rows_total <- b.st.rows_entry + b.st.domains + b.st.sets; h.align <- GS_ALIGN_COLD; }
     $if (kind == GS_KIND_HOT) { h.flags <- h.flags | GS_FLAG_APPENDABLE; h.align <- GS_ALIGN_HOT; }
     h.source_len <- b.st.src.len; h.source_fnv <- b.st.source_fnv; h.quote_mask <- b.st.quote_mask;
+    h.meta_rules <- GS_META_RULES; h.meta_sym <- b.mt.sym; h.meta_num <- b.mt.num; h.meta_na <- b.mt.na; h.meta_agree <- b.mt.agree;
     h.colmask <- colmask; h.grid_cols <- gs_popcount(colmask); h.grid_groups <- (grid_rows + GS_GROUP_ROWS - 1) // GS_GROUP_ROWS;
     $ret;
 }
@@ -40,7 +49,7 @@ $fn:"gs_build_hot"(&GsBuild b, &[uint8] dst, &CmpRes r) -> int64 {
     $var: uint64 dir_po <- 0;
     $var: uint64 dir_index <- 0;
     $var: uint64 packed <- 0;
-    $var: int64 st <- gs_img_begin(&w, dst, GS_ALIGN_HOT, 19);
+    $var: int64 st <- gs_img_begin(&w, dst, GS_ALIGN_HOT, 22);
     $if (st != 0) { $ret st; }
     st <- gs_header_line_put(&w, &b.st);
     $if (st != 0) { $ret st; }
@@ -67,6 +76,8 @@ $fn:"gs_build_hot"(&GsBuild b, &[uint8] dst, &CmpRes r) -> int64 {
     $if (st != 0) { $ret st; }
     st <- gs_tree_leaf_put(&w, &b.st, &b.tr);
     $if (st != 0) { $ret st; }
+    st <- gs_meta_sections_put(&w, b);
+    $if (st != 0) { $ret st; }
     st <- gs_grid_put(b, &w, GS_HOT_COLMASK, b.st.rows_entry, dir_index, dir_po, false, &packed);
     $if (st != 0) { $ret st; }
     gs_header_fill(&h, b, GS_KIND_HOT, GS_HOT_COLMASK, b.st.rows_entry, false);
@@ -84,7 +95,7 @@ $fn:"gs_build_cold"(&GsBuild b, &[uint8] dst, bool pack, &CmpRes r) -> int64 {
     $var: uint64 dir_po <- 0;
     $var: uint64 dir_index <- 0;
     $var: uint64 packed <- 0;
-    $var: int64 st <- gs_img_begin(&w, dst, GS_ALIGN_COLD, 13);
+    $var: int64 st <- gs_img_begin(&w, dst, GS_ALIGN_COLD, 16);
     $if (st != 0) { $ret st; }
     st <- gs_header_line_put(&w, &b.st);
     $if (st != 0) { $ret st; }
@@ -104,6 +115,8 @@ $fn:"gs_build_cold"(&GsBuild b, &[uint8] dst, bool pack, &CmpRes r) -> int64 {
     st <- gs_tree_names_put(&w, &b.st, &b.tr);
     $if (st != 0) { $ret st; }
     st <- gs_tree_leaf_put(&w, &b.st, &b.tr);
+    $if (st != 0) { $ret st; }
+    st <- gs_meta_sections_put(&w, b);
     $if (st != 0) { $ret st; }
     st <- gs_grid_put(b, &w, GS_COLD_COLMASK, rows, dir_index, dir_po, pack, &packed);
     $if (st != 0) { $ret st; }

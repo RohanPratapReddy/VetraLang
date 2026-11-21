@@ -1,0 +1,61 @@
+$lang: 8;
+# meta_commands.vtra : the derivative metadata commands of the store tool.
+#   dump-meta   fd 3 hot or cold image: one tab separated line per entry row, then the numeric fallback values, then the branch meta lines and the counts (the format compared with the awk oracle)
+#   line formats:  row r method jac n_in n_out rule cost tier primary affects ops mem depth flags reason      num r probe v_micro b_pico      branch b jac cost compile tier      counts sym num na agree
+$import: $ps::vgr_gradient_store;
+$import: ./io_util;
+$import: ./commands;
+
+$static: GsMount gm_m;
+
+# prints round(v * scale) as a signed integer, or the word big when the magnitude of v is 1e12 or more
+$fn:"gm_say_scaled"(float64 v, float64 scale) {
+    $var: float64 a <- gs_mt_abs(v);
+    $var: uint64 n <- 0;
+    $if (a >= 1000000000000.0) { gt_say("big"); $ret; }
+    n <- (a * scale + 0.5) as uint64;
+    $if (v < 0.0 && n > 0) { gt_say("-"); }
+    gt_say_num(n);
+    $ret;
+}
+
+$fn:"gm_tab_num"(uint64 v) { gt_say("\t"); gt_say_num(v); $ret; }
+
+$fn:"gt_cmd_dump_meta"() -> int64 {
+    $var: &[uint8] img <- gt_alloc_bytes(GT_OUT_MAX);
+    $var: &[uint8] v <- gt_alloc_bytes(65536);
+    $var: GsMetaRow r;
+    $var: GsMetaNumeric nu;
+    $var: GsMetaBranch br;
+    $var: uint64 il <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 b <- 0;
+    $var: int64 st <- gt_load_fd(3, img, &il);
+    $if (st != 0) { $ret gt_fail("read", st); }
+    st <- gs_open(img[0:il], 0, v, &gm_m);
+    $if (st != 0) { $ret gt_fail("open", st); }
+    $while (row < gm_m.rows_entry) {
+        st <- gs_meta_row_get(&gm_m, row, &r);
+        $if (st != 0) { $ret gt_fail("meta row", st); }
+        gt_say("row"); gm_tab_num(row); gm_tab_num(r.method); gm_tab_num(r.jac); gm_tab_num(r.n_in); gm_tab_num(r.n_out); gm_tab_num(r.rule); gm_tab_num(r.cost);
+        gm_tab_num(r.tier); gm_tab_num(r.primary); gm_tab_num(r.affects); gm_tab_num(r.ops); gm_tab_num(r.mem); gm_tab_num(r.depth); gm_tab_num(r.flags); gm_tab_num(r.reason);
+        gt_say_line();
+        row += 1;
+    }
+    row <- 0;
+    $while (row < gm_m.sec_count[GS_SEC_ROW_NUMERIC]) {
+        st <- gs_meta_numeric_get(&gm_m, row, &nu);
+        $if (st != 0) { $ret gt_fail("meta numeric", st); }
+        gt_say("num"); gm_tab_num(nu.row); gm_tab_num(nu.probe); gt_say("\t"); gm_say_scaled(gs_mt_from_bits(nu.v_bits), 1000000.0);
+        gt_say("\t"); gm_say_scaled(gs_mt_from_bits(nu.b_bits), 1000000000000.0); gt_say_line();
+        row += 1;
+    }
+    $while (b < gm_m.branches) {
+        st <- gs_meta_branch_get(&gm_m, b, &br);
+        $if (st != 0) { $ret gt_fail("meta branch", st); }
+        gt_say("branch"); gm_tab_num(b); gm_tab_num(br.jac); gm_tab_num(br.cost); gm_tab_num(br.compile); gm_tab_num(br.tier); gt_say_line();
+        b += 1;
+    }
+    gt_say("counts"); gm_tab_num(gm_m.meta_sym); gm_tab_num(gm_m.meta_num); gm_tab_num(gm_m.meta_na); gm_tab_num(gm_m.meta_agree); gt_say_line();
+    $ret 0;
+}

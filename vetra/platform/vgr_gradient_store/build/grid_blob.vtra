@@ -10,8 +10,13 @@ $import: ../csv;
 $import: ../tables;
 $import: ../grid;
 
+$struct:GsReuse {
+    uint64 on; &[uint8] image; uint64 dir_off; uint64 blob_off; uint64 blob_len; uint64 colmask; uint64 groups; uint64 rows; uint64 reused; uint64 rebuilt;
+    Arr[uint8:65536] hit;
+}
+
 $struct:GsBuild {
-    GsStage st; GsDomains dm; GsWork wk; GsSetsInfo si; GsTree tr; Arr[uint8:8192] patbits; Arr[uint8:1050112] fa; Arr[uint8:1050112] fb;
+    GsStage st; GsDomains dm; GsWork wk; GsSetsInfo si; GsTree tr; GsMeta mt; GsReuse ru; Arr[uint8:8192] patbits; Arr[uint8:1050112] fa; Arr[uint8:1050112] fb; Arr[uint8:1050112] fc;
 }
 
 $fn:"gs_build_prepare"(&GsBuild b, &[uint8] src, &[uint64] cells, &[uint64] mem) -> int64 {
@@ -29,7 +34,63 @@ $fn:"gs_build_prepare"(&GsBuild b, &[uint8] src, &[uint64] cells, &[uint64] mem)
     $if (st != 0) { $ret st; }
     st <- gs_sets_measure(&b.st, &b.si, b.patbits[0:8192]);
     $if (st != 0) { $ret st; }
-    $ret gs_tree_measure(&b.st, &b.tr);
+    st <- gs_tree_measure(&b.st, &b.tr);
+    $if (st != 0) { $ret st; }
+    st <- gs_meta_compute(&b.st, &b.mt, b.wk.meta);
+    $if (st != 0) { $ret st; }
+    $ret gs_meta_branches(&b.mt, &b.tr, b.wk.meta);
+}
+
+# gs_build_reuse(&GsBuild b, image and geometry of the old image) : the next gs_build_hot or gs_build_cold copies the group frames of the image m that are unchanged (section 26 of the document); gs_build_reuse_off() clears it
+$fn:"gs_build_reuse"(&GsBuild b, &[uint8] image, uint64 dir_off, uint64 blob_off, uint64 blob_len, uint64 colmask, uint64 groups, uint64 rows) {
+    $var: uint64 i <- 0;
+    b.ru.on <- 1; b.ru.image <- image; b.ru.dir_off <- dir_off; b.ru.blob_off <- blob_off; b.ru.blob_len <- blob_len; b.ru.colmask <- colmask;
+    b.ru.groups <- groups; b.ru.rows <- rows; b.ru.reused <- 0; b.ru.rebuilt <- 0;
+    $while (i < 65536) { b.ru.hit[i] <- 0; i += 1; }
+    $ret;
+}
+$fn:"gs_build_reuse_off"(&GsBuild b) { b.ru.on <- 0; $ret; }
+
+# tries to copy the frame of group g of column col from the old image: 1 copied, 0 no (the group must be built), negative status
+# Rule: the old group exists with the same row count, is resident (hot: raw; cold: packed, or raw when the payload is under 64 bytes, where the packer never packs) and decodes to the same payload bytes
+$fn:"gs_reuse_try"(&GsBuild b, &GsImgW w, uint64 col, uint64 g, uint64 n, uint64 raw_len, bool pack, uint64 dir_at) -> int64 {
+    $var: GsGroupView v;
+    $var: uint64 old_n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 level <- 0;
+    $var: uint64 fref <- 0;
+    $var: uint64 flen <- 0;
+    $var: uint64 rel <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 base <- 0;
+    $var: bool same <- true;
+    $var: int64 st <- 0;
+    $if (g >= b.ru.groups || b.ru.rows <= g * GS_GROUP_ROWS || gs_col_in(b.ru.colmask, col) == false) { $ret 0; }
+    old_n <- b.ru.rows - g * GS_GROUP_ROWS;
+    $if (old_n > GS_GROUP_ROWS) { old_n <- GS_GROUP_ROWS; }
+    $if (old_n != n) { $ret 0; }
+    at <- b.ru.dir_off + GS_DIR_BYTES * gs_dir_index(gs_col_slot(b.ru.colmask, col) - 1, b.ru.groups, g);
+    level <- gs_dir_field(b.ru.image, at, 2);
+    $if (level != GS_LEVEL_RAW && level != GS_LEVEL_PACKED) { $ret 0; }
+    $if (pack == false && level != GS_LEVEL_RAW) { $ret 0; }
+    $if (pack && level == GS_LEVEL_RAW && raw_len >= 64) { $ret 0; }
+    fref <- gs_dir_field(b.ru.image, at, 0); flen <- gs_dir_field(b.ru.image, at, 6);
+    $if (gs_bounded(fref, flen, b.ru.blob_len) == false || gs_dir_field(b.ru.image, at, 5) != raw_len) { $ret 0; }
+    st <- gs_group_load(b.ru.image[b.ru.blob_off + fref:b.ru.blob_off + fref + flen], b.fc[0:1050112], n, &v);
+    $if (st != 0 || v.raw_len != raw_len) { $ret 0; }
+    base <- v.base;
+    $while (i < raw_len && same) {
+        $if (v.in_scratch == 1) { $if (b.fc[base + i] != b.fa[GS_FRAME_HEAD + i]) { same <- false; } }
+        $else { $if (b.ru.image[b.ru.blob_off + fref + base + i] != b.fa[GS_FRAME_HEAD + i]) { same <- false; } }
+        i += 1;
+    }
+    $if (same == false) { $ret 0; }
+    rel <- ((w.blob_len + 63) >&s 6) <&s 6;
+    st <- gs_img_blob_put(w, b.ru.image[b.ru.blob_off + fref:b.ru.blob_off + fref + flen]);
+    $if (st != 0) { $ret st; }
+    gs_dir_set(w.dst, dir_at, rel, 1, level, 0, gs_dir_field(b.ru.image, at, 4), raw_len, flen, 0, 0);
+    $if (level == GS_LEVEL_PACKED) { $ret 2; }
+    $ret 1;
 }
 
 $fn:"gs_grid_put"(&GsBuild b, &GsImgW w, uint64 colmask, uint64 grid_rows, uint64 dir_index, uint64 dir_po, bool pack, &uint64 packed) -> int64 {
@@ -42,6 +103,7 @@ $fn:"gs_grid_put"(&GsBuild b, &GsImgW w, uint64 colmask, uint64 grid_rows, uint6
     $var: uint64 raw_len <- 0;
     $var: CmpRes r;
     $var: CmpRes pr;
+    $var: int64 ru_r <- 0;
     $var: int64 st <- gs_img_blob_begin(w, groups * gs_popcount(colmask));
     $if (st != 0) { $ret st; }
     gs_group_register_codecs();
@@ -56,7 +118,19 @@ $fn:"gs_grid_put"(&GsBuild b, &GsImgW w, uint64 colmask, uint64 grid_rows, uint6
                 $if (st != 0) { $ret st; }
                 raw_len <- r.n - GS_FRAME_HEAD - GS_FRAME_TAIL;
                 rel <- ((w.blob_len + 63) >&s 6) <&s 6;
+                ru_r <- 0;
+                $if (b.ru.on == 1) {
+                    ru_r <- gs_reuse_try(b, w, col, g, n, raw_len, pack, dir_po + GS_DIR_BYTES * gs_dir_index(slot, groups, g));
+                    $if (ru_r < 0) { $ret ru_r; }
+                    $if (ru_r == 0) { b.ru.rebuilt += 1; }
+                    $else {
+                        b.ru.reused += 1;
+                        $if (gs_dir_index(slot, groups, g) < 65536) { b.ru.hit[gs_dir_index(slot, groups, g)] <- 1; }
+                        $if (ru_r == 2) { *packed <- 1; }
+                    }
+                }
                 pr.n <- 0; pr.aux <- 0;
+                $if (ru_r == 0) {
                 $if (pack) {
                     st <- gs_group_pack(b.fa[0:r.n], b.fb[0:1050112], &pr);
                     $if (st != 0) { $ret st; }
@@ -70,6 +144,7 @@ $fn:"gs_grid_put"(&GsBuild b, &GsImgW w, uint64 colmask, uint64 grid_rows, uint6
                     st <- gs_img_blob_put(w, b.fa[0:r.n]);
                     $if (st != 0) { $ret st; }
                     gs_dir_set(w.dst, dir_po + GS_DIR_BYTES * gs_dir_index(slot, groups, g), rel, 1, GS_LEVEL_RAW, 0, 0, raw_len, r.n, 0, 0);
+                }
                 }
                 g += 1;
             }

@@ -1,0 +1,143 @@
+$buf[uint8:4096] mr_ex;
+$buf[uint8:4096] mr_dv;
+$static: GsMtRec mr_r;
+
+$fn:"mr_fill"(&[uint8] b, str s) -> uint64 { $var: uint64 i <- 0; $while (i < s.len) { b[i] <- s[i]; i += 1; } $ret s.len; }
+
+# classifies one row from literal texts (rule: 1 for a Rule row; tag 4 numeric)
+$fn:"mr_row"(uint64 rule, str e, str d) {
+    $var: uint64 en <- mr_fill(mr_ex[0:4096], e);
+    $var: uint64 dn <- mr_fill(mr_dv[0:4096], d);
+    gs_mt_row(rule, 4, mr_ex[0:4096], en, mr_dv[0:4096], dn, &mr_r);
+    $ret;
+}
+
+# true when the record has the given method, jac, n_in, rule, affects, ops, mem, depth and flags
+$fn:"mr_is"(uint64 method, uint64 jac, uint64 n_in, uint64 rule, uint64 affects, uint64 ops, uint64 mem, uint64 depth, uint64 flags) -> bool {
+    $ret mr_r.method == method && mr_r.jac == jac && mr_r.n_in == n_in && mr_r.rule == rule && mr_r.affects == affects && mr_r.ops == ops && mr_r.mem == mem && mr_r.depth == depth && mr_r.flags == flags;
+}
+$fn:"mr_reason"(str e, uint64 want) -> bool {
+    mr_row(0, e, "1");
+    $ret mr_r.method == 0 && mr_r.reason == want && mr_r.cost == 255 && mr_r.jac == 255;
+}
+$fn:"mr_near"(float64 a, float64 b) -> bool { $ret gs_mt_abs(a - b) < 0.000001; }
+
+# a text of k repeated copies of s
+$fn:"mr_repeat"(str s, uint64 k, str tail) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $while (i < k) { j <- 0; $while (j < s.len) { mr_ex[n] <- s[j]; n += 1; j += 1; } i += 1; }
+    j <- 0;
+    $while (j < tail.len) { mr_ex[n] <- tail[j]; n += 1; j += 1; }
+    $ret n;
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: uint64 n <- fx_read(fx_path_mini());
+    $var: uint64 hl <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 bad <- 0;
+    $var: GsMetaRow mrw;
+    $var: GsMetaNumeric mnu;
+    $var: GsMetaBranch mbr;
+    $var: uint64 en <- 0;
+    # known answers, derived by hand from the rules of section 25.4 and the weights of 25.5
+    mr_row(0, "a * x", "a");
+    tk_check("a * x: dense, both inputs, no operation, agrees", mr_is(1, 3, 2, 4, 3, 0, 0, 1, 1) && mr_r.primary == 1 && mr_r.cost == 0 && mr_r.tier == 0);
+    mr_row(0, "sin(x)", "cos(x)");
+    tk_check("sin(x): one cos call (20), elementary, agrees", mr_is(1, 1, 1, 8, 1, 20, 1, 2, 1) && mr_r.cost == 1 && mr_r.primary == 0);
+    mr_row(0, "x**2", "2*x");
+    tk_check("x**2: n x ** (n - 1): 1 product + 4 power", mr_is(1, 1, 1, 6, 1, 5, 2, 3, 1));
+    mr_row(0, "x + y", "1");
+    tk_check("x + y: two partials equal to the constant 1", mr_is(1, 3, 2, 3, 3, 0, 0, 1, 1));
+    mr_row(0, "5", "0");
+    tk_check("a constant has no input", mr_is(1, 1, 0, 1, 0, 0, 0, 0, 0) && mr_r.primary == 255);
+    mr_row(0, "x**x", "x**x*(ln(x)+1)");
+    tk_check("x**x: general power agrees with the catalog text", mr_r.method == 1 && mr_r.flags == 1 && mr_r.rule == 6);
+    mr_row(0, "ln(f(x))", "f'(x)/f(x)");
+    tk_check("ln(f(x)): opaque call, chain rule, 4 for the quotient plus 1", mr_r.method == 1 && mr_r.ops == 5 && mr_r.flags == 0 && mr_r.n_in == 1);
+    mr_row(0, "Gamma(x+1/2)", "x");
+    tk_check("Gamma: special class, not evaluated", mr_r.method == 1 && mr_r.cost == 2 && mr_r.tier == 2 && mr_r.flags == 0);
+    mr_row(0, "e**(k*x)", "k*e**(k*x)");
+    tk_check("e ** (k x) in two inputs agrees", mr_r.method == 1 && mr_r.n_in == 2 && mr_r.flags == 1 && mr_r.affects == 3);
+    mr_row(1, "Sum Rule: (f + g)'", "f'(x) + g'(x)");
+    tk_check("rule row: structural, operands f' g' x", mr_is(1, 0, 3, 10, 7, 1, 3, 3, 0));
+    mr_row(1, "Constant Rule", "c * f'(x)");
+    tk_check("rule row: product of two operands", mr_r.method == 1 && mr_r.jac == 0 && mr_r.ops == 1 && mr_r.n_in == 3);
+    # numeric fallback: floor has no rule; at p = 0.5 the function is floor(0.5) + x ** 2 = 0 + x ** 2, derivative 1
+    mr_row(0, "floor(x) + x**2", "");
+    tk_check("numeric fallback record", mr_r.method == 2 && mr_r.jac == 9 && mr_r.cost == 4 && mr_r.tier == 2 && mr_r.flags == 4 && mr_r.fd_used == 1 && mr_r.fd_probe == 0 && mr_r.affects == 1);
+    tk_check("central difference of floor(x) + x ** 2 at 0.5 is 1", mr_near(mr_r.fd_v, 1.0));
+    tk_check("the step is cbrt(eps) max(1, |p|), bit for bit", gs_mt_bits(mr_r.fd_h) == 0x3ED965FEA53D6E3D);
+    tk_check("the bound is positive and small", mr_r.fd_b > 0.0 && mr_r.fd_b < 0.001);
+    mr_row(0, "ln(x) * floor(x)", "");
+    tk_check("a probe point is chosen where the function is finite", mr_r.method == 2 && mr_r.fd_used == 1);
+    # hostile texts: every one ends in a reason, none traps
+    tk_check("a colon is not a formula", mr_reason("a : b", 1));
+    tk_check("prose does not parse", mr_reason("weak solution of the heat equation", 2));
+    tk_check("an open parenthesis", mr_reason("(x + 1", 2));
+    tk_check("a missing operand", mr_reason("x +", 2));
+    tk_check("a stray close", mr_reason("x + 1)", 2));
+    tk_check("a known function with the wrong argument count", mr_reason("sin(x, y)", 2));
+    tk_check("three arguments", mr_reason("f(x, y, z)", 2));
+    tk_check("a bar is outside the alphabet", mr_reason("|x|", 1));
+    tk_check("the caret is outside the alphabet", mr_reason("x^2", 1));
+    tk_check("an exponent above 300", mr_reason("1e301", 1));
+    tk_check("a dot without digits", mr_reason("1.", 1));
+    tk_check("an empty text", mr_reason("", 6));
+    tk_check("only blanks", mr_reason("   ", 6));
+    tk_check("an unknown function of two arguments has no rule and no value", mr_reason("f(x, y)", 3));
+    tk_check("digamma has neither rule nor evaluation", mr_reason("digamma(x)", 3));
+    tk_check("no probe point inside the domain", mr_reason("floor(ln(0 - x))", 4));
+    en <- mr_repeat("x+", 300, "x");
+    gs_mt_row(0, 4, mr_ex[0:4096], en, mr_dv[0:4096], 0, &mr_r);
+    tk_check("more than 512 tokens", mr_r.method == 0 && mr_r.reason == 7);
+    en <- mr_repeat("-", 300, "x");
+    gs_mt_row(0, 4, mr_ex[0:4096], en, mr_dv[0:4096], 0, &mr_r);
+    tk_check("more than 256 nodes", mr_r.method == 0 && mr_r.reason == 7);
+    mr_row(0, "a+b+c+d+e1+f+g+h+i+j+k+l+m+n+o+p+q", "1");
+    tk_check("17 inputs", mr_r.method == 0 && mr_r.reason == 7);
+    mr_row(0, "a+b+c+d+e1+f+g+h+i+j+k+l+m+n+o+p", "1");
+    tk_check("16 inputs are accepted", mr_r.method == 1 && mr_r.n_in == 16 && mr_r.affects == 65535);
+    mr_row(0, "1/(x-x)", "0");
+    tk_check("a division by zero is a bad value, not a trap", mr_r.method == 1 && mr_r.flags == 0);
+    mr_row(0, "(0-x)**0.5", "0");
+    tk_check("a negative base with a fractional exponent", mr_r.method == 1 && mr_r.flags == 0);
+    mr_row(0, "e**(e**(e**(e**(e**x))))", "0");
+    tk_check("overflow is bad", mr_r.method == 1 && mr_r.flags == 0);
+    mr_row(0, "x * 3", "abc def");
+    tk_check("a derivative text that does not parse is not checked", mr_r.method == 1 && mr_r.flags == 0);
+    mr_row(0, "x * 3", "4");
+    tk_check("a derivative text that differs is flagged", mr_r.method == 1 && mr_r.flags == 2);
+    # the stores built from the small fixture
+    tk_check("both images built", fx_build(n, true, &hl, &cl) == 0 && fx_open(hl, cl) == 0);
+    tk_check("format version 2 in both", fx_hm.version == GS_VERSION && fx_cm.version == GS_VERSION && fx_hot[4] == 2 && fx_cold[4] == 2);
+    tk_check("counts of the fixture (oracle: 105 symbolic, 5 numeric, 30 not applicable, 57 agree)", fx_hm.meta_sym == 105 && fx_hm.meta_num == 5 && fx_hm.meta_na == 30 && fx_hm.meta_agree == 57);
+    tk_check("counts equal in the cold store", fx_cm.meta_sym == 105 && fx_cm.meta_num == 5 && fx_cm.meta_na == 30 && fx_cm.meta_agree == 57);
+    tk_check("the three sections exist in both", gs_sec_has(&fx_hm, 22) && gs_sec_has(&fx_hm, 23) && gs_sec_has(&fx_hm, 24) && gs_sec_has(&fx_cm, 22) && gs_sec_has(&fx_cm, 23) && gs_sec_has(&fx_cm, 24));
+    tk_check("the blob is still the last section", fx_hm.sec_off[21] > fx_hm.sec_off[24] && fx_cm.sec_off[21] > fx_cm.sec_off[24]);
+    tk_check("row 0 is the constant rule: structural, three operands, one operation", gs_meta_row_get(&fx_hm, 0, &mrw) == 0 && mrw.method == 1 && mrw.jac == 0 && mrw.n_in == 3 && mrw.rule == 10 && mrw.ops == 1 && mrw.mem == 2 && mrw.depth == 3);
+    tk_check("the same record from the cold store", gs_meta_row_get(&fx_cm, 0, &mrw) == 0 && mrw.method == 1 && mrw.ops == 1);
+    tk_check("a row outside the entry rows", gs_meta_row_get(&fx_hm, 140, &mrw) == ERR_GS_RANGE);
+    tk_check("numeric record 0 belongs to row 75 and links back", gs_meta_numeric_get(&fx_hm, 0, &mnu) == 0 && mnu.row == 75 && gs_meta_row_get(&fx_hm, 75, &mrw) == 0 && mrw.method == 2 && mrw.fd_index == 0);
+    tk_check("its difference is -1", mr_near(gs_mt_from_bits(mnu.v_bits), 0.0 - 1.0) && mnu.probe == 0 && gs_meta_numeric_get(&fx_hm, 5, &mnu) == ERR_GS_RANGE);
+    bad <- 0; b <- 0;
+    $while (b < fx_hm.branches) {
+        $if (gs_meta_branch_get(&fx_hm, b, &mbr) != 0 || mbr.cost > 4 || mbr.compile > 2 || (mbr.tier != 0 && mbr.tier != 2 && mbr.tier != 4)) { bad += 1; }
+        b += 1;
+    }
+    tk_check("every branch has a valid meta record", bad == 0 && fx_hm.branches == 17);
+    tk_check("branch 0 (root): jacobian 1, cost 4, eager 0, tier 4 as the oracle says", gs_meta_branch_get(&fx_hm, 0, &mbr) == 0 && mbr.jac == 1 && mbr.cost == 4 && mbr.compile == 0 && mbr.tier == 4);
+    tk_check("branch 2: no scalar leaf, cost 1", gs_meta_branch_get(&fx_cm, 2, &mbr) == 0 && mbr.jac == 0 && mbr.cost == 1);
+    tk_check("deep verify of both with the metadata", gs_verify_deep(&fx_hm, fx_s1[0:1050112], fx_work[0:262144]) == 0 && gs_verify_deep(&fx_cm, fx_s1[0:1050112], fx_work[0:262144]) == 0);
+    tk_check("pair verify compares the metadata sections", gs_verify_pair(&fx_hm, &fx_cm, fx_s1[0:1050112], fx_s2[0:1050112]) == 0);
+    # a damaged record that keeps every frame checksum valid is refused by the metadata check
+    row <- fx_hm.sec_off[22] + 32 * 3 + 21;
+    fx_hot[row] <- 7;
+    tk_check("a damaged record fails the frame checksum at open", gs_open(fx_hot[0:hl], GS_KIND_HOT, fx_vh[0:65536], &fx_hm) == ERR_GS_SECTION_CHECK);
+    $ret tk_finish();
+}

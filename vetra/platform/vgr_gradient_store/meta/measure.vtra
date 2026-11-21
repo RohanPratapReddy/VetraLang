@@ -1,0 +1,65 @@
+$lang: 8;
+# measure.vtra : step six of the derivative metadata (section 25.5): flop weight, memory slots and depth of a set of root nodes (shared nodes counted once).
+#   gs_mt_measure(uint64 top, &[uint64] roots, uint64 nroots) -> 0; results in gs_mt_m_ops, gs_mt_m_mem, gs_mt_m_depth, gs_mt_m_special (0 or 1)
+# weight: negation, sum, difference, product 1; quotient 4; power with a number exponent 4, otherwise 24; call: the table weight (sqrt 4, abs sign floor ceil round trunc min max 1, sigmoid 24,
+# erf erfc gamma lgamma digamma 60, other known functions 20); opaque call 0; number, variable, e, pi 0. mem: reachable nodes that are not number, variable, e, pi. depth: longest path in nodes.
+$import: ./functions;
+$import: ./pool;
+
+$buf[uint8:65536] gs_mt_mark;
+$buf[uint64:65536] gs_mt_depth;
+$struct:GsMtMeasure { uint64 ops; uint64 mem; uint64 depth; uint64 special; }
+$static: GsMtMeasure gs_mt_m;
+
+$fn:"gs_mt_weight"(uint64 i) -> uint64 {
+    $var: uint64 k <- gs_mt_nk[i];
+    $if (k == GS_MT_N_NEG || k == GS_MT_N_ADD || k == GS_MT_N_SUB || k == GS_MT_N_MUL) { $ret 1; }
+    $if (k == GS_MT_N_DIV) { $ret 4; }
+    $if (k == GS_MT_N_POW) { $if (gs_mt_nk[gs_mt_nb[i]] == GS_MT_N_NUM) { $ret 4; } $ret 24; }
+    $if (k == GS_MT_N_CALL) { $ret gs_mt_fn_weight(gs_mt_nf[i]); }
+    $ret 0;
+}
+
+$fn:"gs_mt_measure"(uint64 top, &[uint64] roots, uint64 nroots) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 e <- 0;
+    $while (i < top) { gs_mt_mark[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < nroots) { gs_mt_mark[roots[i]] <- 1; i += 1; }
+    i <- top;
+    $while (i > 0) {
+        i -= 1;
+        $if (gs_mt_mark[i] == 1) {
+            k <- gs_mt_nk[i];
+                $if (k == GS_MT_N_NEG || k == GS_MT_N_CALL || k == GS_MT_N_OPAQUE) { gs_mt_mark[gs_mt_na[i]] <- 1; }
+                $if (k >= GS_MT_N_ADD && k <= GS_MT_N_POW) { gs_mt_mark[gs_mt_na[i]] <- 1; gs_mt_mark[gs_mt_nb[i]] <- 1; }
+            $if ((k == GS_MT_N_CALL || k == GS_MT_N_OPAQUE) && gs_mt_nc[i] == 2) { gs_mt_mark[gs_mt_nb[i]] <- 1; }
+        }
+    }
+    gs_mt_m.ops <- 0; gs_mt_m.mem <- 0; gs_mt_m.depth <- 0; gs_mt_m.special <- 0;
+    i <- 0;
+    $while (i < top) {
+        $if (gs_mt_mark[i] == 1) {
+            k <- gs_mt_nk[i];
+            d <- 0;
+            $if (k == GS_MT_N_NEG || k == GS_MT_N_CALL || k == GS_MT_N_OPAQUE) { d <- gs_mt_depth[gs_mt_na[i]]; }
+            $if (k >= GS_MT_N_ADD && k <= GS_MT_N_POW) {
+                d <- gs_mt_depth[gs_mt_na[i]]; e <- gs_mt_depth[gs_mt_nb[i]];
+                $if (e > d) { d <- e; }
+            }
+            $if ((k == GS_MT_N_CALL || k == GS_MT_N_OPAQUE) && gs_mt_nc[i] == 2) {
+                e <- gs_mt_depth[gs_mt_nb[i]];
+                $if (e > d) { d <- e; }
+            }
+            gs_mt_depth[i] <- d + 1;
+            $if (d + 1 > gs_mt_m.depth) { gs_mt_m.depth <- d + 1; }
+            gs_mt_m.ops += gs_mt_weight(i);
+            $if (k >= GS_MT_N_NEG) { gs_mt_m.mem += 1; }
+            $if (k == GS_MT_N_CALL && gs_mt_fn_special(gs_mt_nf[i])) { gs_mt_m.special <- 1; }
+        }
+        i += 1;
+    }
+    $ret 0;
+}

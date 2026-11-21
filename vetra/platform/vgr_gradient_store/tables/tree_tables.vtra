@@ -13,7 +13,7 @@ $import: ./sort_rows;
 $struct:GsTree {
     uint64 branches; uint64 parts; uint64 chapters; uint64 groups;
     Arr[uint64:65536] lo; Arr[uint64:65536] hi; Arr[uint64:65536] par; Arr[uint64:65536] fc; Arr[uint64:65536] cc; Arr[uint64:65536] rep;
-    Arr[uint64:65536] hashes; Arr[uint64:65536] tmp;
+    Arr[uint64:65536] hashes; Arr[uint64:65536] tmp; Arr[uint64:65536] meta;
 }
 
 # true when the decoded cell of (row, col) equals that of (other, col)
@@ -97,7 +97,7 @@ $fn:"gs_tree_branch_put"(&GsImgW w, &GsTree t) -> int64 {
     $while (b < t.branches) {
         at <- po + GS_BRANCH_BYTES * b;
         gs_put_word(w.dst, at, t.lo[b]); gs_put_word(w.dst, at + 4, t.hi[b]); gs_put_half(w.dst, at + 8, t.par[b]);
-        gs_put_half(w.dst, at + 10, t.fc[b]); gs_put_half(w.dst, at + 12, t.cc[b]); gs_put_half(w.dst, at + 14, 0);
+        gs_put_half(w.dst, at + 10, t.fc[b]); gs_put_half(w.dst, at + 12, t.cc[b]); gs_put_half(w.dst, at + 14, t.meta[b]);
         b += 1;
     }
     $ret gs_img_frame_end(w);

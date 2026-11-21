@@ -1,0 +1,152 @@
+$lang: 8;
+# differentiate.vtra : step four of the derivative metadata (section 25.4): the partial derivative of the parsed function with respect to one input by the basic rules.
+#   gs_mt_diff(uint64 first, uint64 last, uint64 root, uint64 primary) -> index of the node of the partial derivative; the nodes first .. last - 1 are the parse nodes
+#   gs_mt_rule_missing(first, last) -> true when a call has no derivative rule (a known function without rule, an unknown name called with two arguments)
+# Rules (in the node order, memoised per pass): constant 0; variable 1 for the primary input, else 0; (-a)' = -a'; (a + b)' = a' + b'; (a - b)' = a' - b';
+# (a b)' = a' b + a b'; (a / b)' = (a' b - a b') / b ** 2; power: constant exponent n: n a ** (n - 1) a'; exponent without the primary input: b a ** (b - 1) a';
+# base without it: a ** b ln a b' (no ln for the base e); both: a ** b (b' ln a + b a' / a); call f(u): f'(u) u' with f' from the table below; opaque g(u): g'(u) u' with g' an opaque node.
+# Smart constructors: sum and difference drop a zero operand, a product with a zero operand is 0 and drops a one, a quotient drops a divisor one and a zero numerator is 0, a negated 0 is 0.
+$import: ./float_kernel;
+$import: ./functions;
+$import: ./pool;
+
+$buf[uint64:512] gs_mt_dd;
+
+$fn:"gs_mt_mk_neg"(uint64 a) -> uint64 {
+    $if (gs_mt_is_zero(a)) { $ret GS_MT_ZERO; }
+    $ret gs_mt_new(GS_MT_N_NEG, a, 0, 0, 0, 0.0);
+}
+$fn:"gs_mt_mk_add"(uint64 a, uint64 b) -> uint64 {
+    $if (gs_mt_is_zero(a)) { $ret b; }
+    $if (gs_mt_is_zero(b)) { $ret a; }
+    $ret gs_mt_new(GS_MT_N_ADD, a, b, 0, 0, 0.0);
+}
+$fn:"gs_mt_mk_sub"(uint64 a, uint64 b) -> uint64 {
+    $if (gs_mt_is_zero(b)) { $ret a; }
+    $if (gs_mt_is_zero(a)) { $ret gs_mt_mk_neg(b); }
+    $ret gs_mt_new(GS_MT_N_SUB, a, b, 0, 0, 0.0);
+}
+$fn:"gs_mt_mk_mul"(uint64 a, uint64 b) -> uint64 {
+    $if (gs_mt_is_zero(a) || gs_mt_is_zero(b)) { $ret GS_MT_ZERO; }
+    $if (gs_mt_is_one(a)) { $ret b; }
+    $if (gs_mt_is_one(b)) { $ret a; }
+    $ret gs_mt_new(GS_MT_N_MUL, a, b, 0, 0, 0.0);
+}
+$fn:"gs_mt_mk_div"(uint64 a, uint64 b) -> uint64 {
+    $if (gs_mt_is_zero(a)) { $ret GS_MT_ZERO; }
+    $if (gs_mt_is_one(b)) { $ret a; }
+    $ret gs_mt_new(GS_MT_N_DIV, a, b, 0, 0, 0.0);
+}
+$fn:"gs_mt_mk_pow"(uint64 a, uint64 b) -> uint64 { $ret gs_mt_new(GS_MT_N_POW, a, b, 0, 0, 0.0); }
+$fn:"gs_mt_mk_call"(uint64 f, uint64 a) -> uint64 { $ret gs_mt_new(GS_MT_N_CALL, a, 0, 1, f, 0.0); }
+
+# one over the square root of (1 - u ** 2), (1 + u ** 2) or (u ** 2 - 1), as the node of the reciprocal root: kind 0 sqrt(1 - u2), 1 sqrt(1 + u2), 2 sqrt(u2 - 1)
+$fn:"gs_mt_inv_root"(uint64 u, uint64 kind) -> uint64 {
+    $var: uint64 sq <- gs_mt_mk_pow(u, GS_MT_TWO);
+    $var: uint64 inner <- 0;
+    $if (kind == 0) { inner <- gs_mt_mk_sub(GS_MT_ONE, sq); }
+    $if (kind == 1) { inner <- gs_mt_mk_add(sq, GS_MT_ONE); }
+    $if (kind == 2) { inner <- gs_mt_mk_sub(sq, GS_MT_ONE); }
+    $ret gs_mt_mk_div(GS_MT_ONE, gs_mt_mk_call(GS_MT_F_SQRT, inner));
+}
+
+# the derivative f'(u) of the call node `self` = f(u), as a node
+$fn:"gs_mt_fprime"(uint64 f, uint64 u, uint64 self) -> uint64 {
+    $var: uint64 sq <- 0;
+    $var: uint64 t <- 0;
+    $if (f == GS_MT_F_EXP) { $ret self; }
+    $if (f == GS_MT_F_LN) { $ret gs_mt_mk_div(GS_MT_ONE, u); }
+    $if (f == GS_MT_F_LOG_TWO) { $ret gs_mt_mk_div(GS_MT_ONE, gs_mt_mk_mul(u, gs_mt_new(GS_MT_N_NUM, 0, 0, 0, 0, 0.6931471805599453))); }
+    $if (f == GS_MT_F_LOG_TEN) { $ret gs_mt_mk_div(GS_MT_ONE, gs_mt_mk_mul(u, gs_mt_new(GS_MT_N_NUM, 0, 0, 0, 0, 2.302585092994046))); }
+    $if (f == GS_MT_F_SQRT) { $ret gs_mt_mk_div(GS_MT_ONE, gs_mt_mk_mul(GS_MT_TWO, self)); }
+    $if (f == GS_MT_F_CBRT) { $ret gs_mt_mk_div(GS_MT_ONE, gs_mt_mk_mul(GS_MT_THREE, gs_mt_mk_pow(self, GS_MT_TWO))); }
+    $if (f == GS_MT_F_SIN) { $ret gs_mt_mk_call(GS_MT_F_COS, u); }
+    $if (f == GS_MT_F_COS) { $ret gs_mt_mk_neg(gs_mt_mk_call(GS_MT_F_SIN, u)); }
+    $if (f == GS_MT_F_TAN) { $ret gs_mt_mk_add(GS_MT_ONE, gs_mt_mk_pow(self, GS_MT_TWO)); }
+    $if (f == GS_MT_F_COT) { $ret gs_mt_mk_neg(gs_mt_mk_add(GS_MT_ONE, gs_mt_mk_pow(self, GS_MT_TWO))); }
+    $if (f == GS_MT_F_SEC) { $ret gs_mt_mk_mul(self, gs_mt_mk_call(GS_MT_F_TAN, u)); }
+    $if (f == GS_MT_F_CSC) { $ret gs_mt_mk_neg(gs_mt_mk_mul(self, gs_mt_mk_call(GS_MT_F_COT, u))); }
+    $if (f == GS_MT_F_ASIN) { $ret gs_mt_inv_root(u, 0); }
+    $if (f == GS_MT_F_ACOS) { $ret gs_mt_mk_neg(gs_mt_inv_root(u, 0)); }
+    $if (f == GS_MT_F_ATAN) { $ret gs_mt_mk_div(GS_MT_ONE, gs_mt_mk_add(GS_MT_ONE, gs_mt_mk_pow(u, GS_MT_TWO))); }
+    $if (f == GS_MT_F_SINH) { $ret gs_mt_mk_call(GS_MT_F_COSH, u); }
+    $if (f == GS_MT_F_COSH) { $ret gs_mt_mk_call(GS_MT_F_SINH, u); }
+    $if (f == GS_MT_F_TANH || f == GS_MT_F_COTH) { $ret gs_mt_mk_sub(GS_MT_ONE, gs_mt_mk_pow(self, GS_MT_TWO)); }
+    $if (f == GS_MT_F_SECH) { $ret gs_mt_mk_neg(gs_mt_mk_mul(self, gs_mt_mk_call(GS_MT_F_TANH, u))); }
+    $if (f == GS_MT_F_CSCH) { $ret gs_mt_mk_neg(gs_mt_mk_mul(self, gs_mt_mk_call(GS_MT_F_COTH, u))); }
+    $if (f == GS_MT_F_ASINH) { $ret gs_mt_inv_root(u, 1); }
+    $if (f == GS_MT_F_ACOSH) { $ret gs_mt_inv_root(u, 2); }
+    $if (f == GS_MT_F_ATANH) { $ret gs_mt_mk_div(GS_MT_ONE, gs_mt_mk_sub(GS_MT_ONE, gs_mt_mk_pow(u, GS_MT_TWO))); }
+    $if (f == GS_MT_F_ABS) { $ret gs_mt_mk_call(GS_MT_F_SIGN, u); }
+    $if (f == GS_MT_F_SIGMOID) { $ret gs_mt_mk_mul(self, gs_mt_mk_sub(GS_MT_ONE, self)); }
+    $if (f == GS_MT_F_ERF || f == GS_MT_F_ERFC) {
+        t <- gs_mt_mk_mul(gs_mt_new(GS_MT_N_NUM, 0, 0, 0, 0, gs_mt_from_bits(0x3FF20DD750429B6D)), gs_mt_mk_call(GS_MT_F_EXP, gs_mt_mk_neg(gs_mt_mk_pow(u, GS_MT_TWO))));
+        $if (f == GS_MT_F_ERFC) { $ret gs_mt_mk_neg(t); }
+        $ret t;
+    }
+    $if (f == GS_MT_F_GAMMA) { $ret gs_mt_mk_mul(self, gs_mt_mk_call(GS_MT_F_DIGAMMA, u)); }
+    $if (f == GS_MT_F_LGAMMA) { $ret gs_mt_mk_call(GS_MT_F_DIGAMMA, u); }
+    $ret GS_MT_ZERO;
+}
+
+# the derivative of the power node i = a ** b; da and db are the derivatives of the operands
+$fn:"gs_mt_diff_power"(uint64 i, uint64 da, uint64 db) -> uint64 {
+    $var: uint64 a <- gs_mt_na[i];
+    $var: uint64 b <- gs_mt_nb[i];
+    $var: uint64 lg <- 0;
+    $if (gs_mt_nk[b] == GS_MT_N_NUM) {
+        $ret gs_mt_mk_mul(gs_mt_mk_mul(b, gs_mt_mk_pow(a, gs_mt_new(GS_MT_N_NUM, 0, 0, 0, 0, gs_mt_nv[b] - 1.0))), da);
+    }
+    $if (gs_mt_is_zero(db)) { $ret gs_mt_mk_mul(gs_mt_mk_mul(b, gs_mt_mk_pow(a, gs_mt_mk_sub(b, GS_MT_ONE))), da); }
+    $if (gs_mt_is_zero(da)) {
+        $if (gs_mt_nk[a] == GS_MT_N_E) { $ret gs_mt_mk_mul(i, db); }
+        $ret gs_mt_mk_mul(gs_mt_mk_mul(i, gs_mt_mk_call(GS_MT_F_LN, a)), db);
+    }
+    lg <- gs_mt_mk_call(GS_MT_F_LN, a);
+    $ret gs_mt_mk_mul(i, gs_mt_mk_add(gs_mt_mk_mul(db, lg), gs_mt_mk_div(gs_mt_mk_mul(b, da), a)));
+}
+
+$fn:"gs_mt_diff_node"(uint64 i, uint64 primary) -> uint64 {
+    $var: uint64 k <- gs_mt_nk[i];
+    $var: uint64 a <- gs_mt_na[i];
+    $var: uint64 b <- gs_mt_nb[i];
+    $var: uint64 da <- 0;
+    $var: uint64 db <- 0;
+    $var: uint64 fp <- 0;
+    $if (k == GS_MT_N_NUM || k == GS_MT_N_E || k == GS_MT_N_PI) { $ret GS_MT_ZERO; }
+    $if (k == GS_MT_N_VAR) { $if (a == primary) { $ret GS_MT_ONE; } $ret GS_MT_ZERO; }
+    da <- gs_mt_dd[a];
+    $if (k == GS_MT_N_NEG) { $ret gs_mt_mk_neg(da); }
+    $if (k == GS_MT_N_CALL || k == GS_MT_N_OPAQUE) {
+        $if (k == GS_MT_N_CALL) { fp <- gs_mt_fprime(gs_mt_nf[i], a, i); }
+        $else { fp <- gs_mt_new(GS_MT_N_OPAQUE, a, 0, 1, gs_mt_nf[i] + 1048576, 0.0); }
+        $ret gs_mt_mk_mul(fp, da);
+    }
+    db <- gs_mt_dd[b];
+    $if (k == GS_MT_N_ADD) { $ret gs_mt_mk_add(da, db); }
+    $if (k == GS_MT_N_SUB) { $ret gs_mt_mk_sub(da, db); }
+    $if (k == GS_MT_N_MUL) { $ret gs_mt_mk_add(gs_mt_mk_mul(da, b), gs_mt_mk_mul(a, db)); }
+    $if (k == GS_MT_N_DIV) { $ret gs_mt_mk_div(gs_mt_mk_sub(gs_mt_mk_mul(da, b), gs_mt_mk_mul(a, db)), gs_mt_mk_pow(b, GS_MT_TWO)); }
+    $ret gs_mt_diff_power(i, da, db);
+}
+
+$fn:"gs_mt_diff"(uint64 first, uint64 last, uint64 root, uint64 primary) -> uint64 {
+    $var: uint64 i <- first;
+    $while (i < last) {
+        gs_mt_dd[i] <- gs_mt_diff_node(i, primary);
+        i += 1;
+    }
+    $ret gs_mt_dd[root];
+}
+
+$fn:"gs_mt_rule_missing"(uint64 first, uint64 last) -> bool {
+    $var: uint64 i <- first;
+    $var: uint64 k <- 0;
+    $while (i < last) {
+        k <- gs_mt_nk[i];
+        $if (k == GS_MT_N_CALL && gs_mt_fn_has_rule(gs_mt_nf[i]) == false) { $ret true; }
+        $if (k == GS_MT_N_OPAQUE && gs_mt_nc[i] == 2) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}

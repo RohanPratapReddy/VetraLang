@@ -1,0 +1,38 @@
+$lang: 8;
+# rebuild.vtra : incremental rebuild of the two stores after a catalog change (section 26 of the document).
+#   $struct:GsUpdateStats { hot_reused hot_rebuilt cold_reused cold_rebuilt }
+#   gs_update_build(&GsBuild b, &GsMount old_hot, &GsMount old_cold, &[uint8] hot_dst, &[uint8] cold_dst, bool pack, &CmpRes rh, &CmpRes rc, &GsUpdateStats us) -> status
+#       b: prepared on the NEW source (gs_build_prepare). Builds both images of the new source; every group frame whose rows and decoded payload equal those of the old image at the same
+#       position is copied byte for byte from the old image, every other group is built (and packed) again. The result equals gs_build_hot and gs_build_cold on the new source.
+#       Both old images must be mounted and paired (ERR_GS_UPDATE_BASE otherwise); the typed tables, the metadata and the header are always derived from the new source.
+#   gs_update_same_source(&GsMount old_cold, &GsBuild b) -> bool     the new source is the one the old images are bound to (length and FNV equal): nothing changed
+$import: $vvm::compression::base;
+$import: ../layout;
+$import: ../build;
+$import: ../mount;
+$import: ../verify;
+
+$struct:GsUpdateStats { uint64 hot_reused; uint64 hot_rebuilt; uint64 cold_reused; uint64 cold_rebuilt; }
+
+$fn:"gs_update_same_source"(&GsMount old_cold, &GsBuild b) -> bool {
+    $ret old_cold.source_len == b.st.src.len && old_cold.source_fnv == b.st.source_fnv;
+}
+
+$fn:"gs_update_pair_ok"(&GsMount oh, &GsMount oc) -> bool {
+    $ret oh.kind == GS_KIND_HOT && oc.kind == GS_KIND_COLD && oh.source_fnv == oc.source_fnv && oh.source_len == oc.source_len && oh.rows_entry == oc.rows_entry
+        && oh.domains == oc.domains && oh.sets == oc.sets;
+}
+
+$fn:"gs_update_build"(&GsBuild b, &GsMount old_hot, &GsMount old_cold, &[uint8] hot_dst, &[uint8] cold_dst, bool pack, &CmpRes rh, &CmpRes rc, &GsUpdateStats us) -> int64 {
+    $var: int64 st <- 0;
+    $if (gs_update_pair_ok(old_hot, old_cold) == false) { $ret ERR_GS_UPDATE_BASE; }
+    gs_build_reuse(b, old_hot.image, old_hot.dir_off, old_hot.blob_off, old_hot.blob_len, old_hot.colmask, old_hot.grid_groups, old_hot.rows_entry);
+    st <- gs_build_hot(b, hot_dst, rh);
+    us.hot_reused <- b.ru.reused; us.hot_rebuilt <- b.ru.rebuilt;
+    $if (st != 0) { gs_build_reuse_off(b); $ret st; }
+    gs_build_reuse(b, old_cold.image, old_cold.dir_off, old_cold.blob_off, old_cold.blob_len, old_cold.colmask, old_cold.grid_groups, old_cold.rows_total);
+    st <- gs_build_cold(b, cold_dst, pack, rc);
+    us.cold_reused <- b.ru.reused; us.cold_rebuilt <- b.ru.rebuilt;
+    gs_build_reuse_off(b);
+    $ret st;
+}

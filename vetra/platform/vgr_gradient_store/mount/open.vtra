@@ -12,7 +12,7 @@ $import: ../grid;
 
 $struct:GsMount {
     &[uint8] image; &[uint8] verified; uint64 use_verified; uint64 kind; uint64 flags; uint64 rows_entry; uint64 rows_total; uint64 domains; uint64 sets;
-    uint64 grid_cols; uint64 grid_groups; uint64 colmask; uint64 total_len; uint64 blob_off; uint64 blob_len; uint64 dir_off; uint64 heads; uint64 branches; uint64 source_len; uint64 source_fnv; uint64 quote_mask; &[uint8] cache; uint64 cache_idx;
+    uint64 grid_cols; uint64 grid_groups; uint64 colmask; uint64 total_len; uint64 blob_off; uint64 blob_len; uint64 dir_off; uint64 heads; uint64 branches; uint64 source_len; uint64 source_fnv; uint64 quote_mask; &[uint8] cache; uint64 cache_idx; uint64 version; uint64 meta_sym; uint64 meta_num; uint64 meta_na; uint64 meta_agree;
     Arr[uint64:64] sec_off; Arr[uint64:64] sec_len; Arr[uint64:64] sec_count; Arr[uint64:64] present;
 }
 
@@ -21,11 +21,12 @@ $fn:"gs_sec_payload"(&GsMount m, uint64 id) -> uint64 { $ret m.sec_off[id]; }
 $fn:"gs_sec_size"(&GsMount m, uint64 id) -> uint64 { $ret m.sec_len[id]; }
 $fn:"gs_sec_items"(&GsMount m, uint64 id) -> uint64 { $ret m.sec_count[id]; }
 
-$fn:"gs_expected_mask"(uint64 kind) -> uint64 {
+$fn:"gs_expected_mask"(uint64 kind, uint64 version) -> uint64 {
     $var: uint64 mask <- 0;
     $var: uint64 id <- 0;
-    $if (kind == GS_KIND_HOT) { id <- 1; $while (id <= GS_SEC_LAST) { $if (id != 3 && id != 19) { mask <- mask | (1 <&s id); } id += 1; } $ret mask; }
+    $if (kind == GS_KIND_HOT) { id <- 1; $while (id <= GS_SEC_LAST) { $if (id != 3 && id != 19) { mask <- mask | (1 <&s id); } id += 1; } $if (version < GS_VERSION) { mask <- mask & (((1 <&s 22) - 1) | (1 <&s 21)); } $ret mask; }
     mask <- (1 <&s 1) | (1 <&s 2) | (1 <&s 5) | (1 <&s 6) | (1 <&s 7) | (1 <&s 8) | (1 <&s 9) | (1 <&s 10) | (1 <&s 14) | (1 <&s 18) | (1 <&s 19) | (1 <&s 20) | (1 <&s 21);
+    $if (version >= GS_VERSION) { mask <- mask | (1 <&s GS_SEC_ROW_META) | (1 <&s GS_SEC_ROW_NUMERIC) | (1 <&s GS_SEC_BRANCH_META); }
     $ret mask;
 }
 
@@ -42,6 +43,9 @@ $fn:"gs_sec_want_size"(&GsMount m, uint64 id, uint64 count) -> uint64 {
     $if (id == GS_SEC_SET_PIDS) { $ret 2 * count; }
     $if (id == GS_SEC_TREE_BRANCH) { $ret GS_BRANCH_BYTES * count; }
     $if (id == GS_SEC_TREE_LEAF) { $ret 4 * m.rows_entry; }
+    $if (id == GS_SEC_ROW_META) { $ret GS_META_BYTES * m.rows_entry; }
+    $if (id == GS_SEC_ROW_NUMERIC) { $ret GS_NUMERIC_BYTES * count; }
+    $if (id == GS_SEC_BRANCH_META) { $ret GS_BRANCH_META_BYTES * count; }
     $if (id == GS_SEC_GRID_DIRECTORY) { $ret GS_DIR_BYTES * m.grid_cols * m.grid_groups; }
     $if (id == GS_SEC_HEADER_LINE) { $ret 0; }
     $ret 0;
@@ -67,7 +71,7 @@ $fn:"gs_open"(&[uint8] img, uint64 want_kind, &[uint8] verified, &GsMount m) -> 
     $if (st != 0) { $ret st; }
     m.image <- img; m.verified <- verified; m.kind <- h.kind; m.flags <- h.flags; m.rows_entry <- h.rows_entry; m.rows_total <- h.rows_total;
     m.domains <- h.domains; m.sets <- h.sets; m.grid_cols <- h.grid_cols; m.grid_groups <- h.grid_groups; m.colmask <- h.colmask; m.total_len <- h.total_len;
-    m.cache <- img[0:0]; m.cache_idx <- 0;
+    m.cache <- img[0:0]; m.cache_idx <- 0; m.version <- h.version; m.meta_sym <- h.meta_sym; m.meta_num <- h.meta_num; m.meta_na <- h.meta_na; m.meta_agree <- h.meta_agree;
     m.use_verified <- 0; m.source_len <- h.source_len; m.source_fnv <- h.source_fnv; m.quote_mask <- h.quote_mask;
     $if (verified.len >= h.grid_cols * h.grid_groups) { m.use_verified <- 1; gs_zero(verified, 0, h.grid_cols * h.grid_groups); }
     i <- 0;
@@ -87,7 +91,7 @@ $fn:"gs_open"(&[uint8] img, uint64 want_kind, &[uint8] verified, &GsMount m) -> 
         }
         i += 1;
     }
-    $if (mask != gs_expected_mask(h.kind)) { $ret ERR_GS_BAD_TABLE; }
+    $if (mask != gs_expected_mask(h.kind, h.version)) { $ret ERR_GS_BAD_TABLE; }
     # sizes against counts
     i <- 0;
     $while (i < h.section_count) {
@@ -98,6 +102,9 @@ $fn:"gs_open"(&[uint8] img, uint64 want_kind, &[uint8] verified, &GsMount m) -> 
     }
     $if (m.sec_count[GS_SEC_DOMAINS] != h.domains || (m.kind == GS_KIND_HOT && m.sec_count[GS_SEC_ROWS] != h.rows_entry)) { $ret ERR_GS_BAD_TABLE; }
     $if (m.sec_count[GS_SEC_GRID_DIRECTORY] != h.grid_cols * h.grid_groups || m.sec_count[GS_SEC_GRID_BLOB] != h.grid_cols * h.grid_groups) { $ret ERR_GS_BAD_TABLE; }
+    $if (h.version == GS_VERSION) {
+        $if (m.sec_count[GS_SEC_ROW_META] != h.rows_entry || m.sec_count[GS_SEC_ROW_NUMERIC] != h.meta_num || m.sec_count[GS_SEC_BRANCH_META] == 0 || m.sec_count[GS_SEC_BRANCH_META] > GS_MAX_BRANCHES) { $ret ERR_GS_BAD_TABLE; }
+    }
     $if (m.sec_len[GS_SEC_HEADER_LINE] == 0 || m.sec_count[GS_SEC_HEADER_LINE] != 1) { $ret ERR_GS_BAD_TABLE; }
     $if (gs_header_line_ok(img[m.sec_off[GS_SEC_HEADER_LINE]:m.sec_off[GS_SEC_HEADER_LINE] + m.sec_len[GS_SEC_HEADER_LINE]]) == false) { $ret ERR_GS_BAD_TABLE; }
     st <- gs_strtab_check(img, m.sec_off[GS_SEC_DOMAIN_TEXT], m.sec_len[GS_SEC_DOMAIN_TEXT], &cnt);

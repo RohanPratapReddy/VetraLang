@@ -1,0 +1,156 @@
+$lang: 8;
+# meta_tables.vtra : the derivative metadata sections (sections 25.8 and 25.9 of the document): row_meta(22), row_numeric(23), branch_meta(24) and the branch table of meta ids.
+#   $struct:GsMeta { rows nfd sym num na agree nbm fd_row fd_probe fd_h fd_v fd_b bmeta bmap }   declare it inside GsBuild (about 2.4 MB)
+#   gs_meta_compute(&GsStage s, &GsMeta m, &[uint64] words) -> status   classifies every entry row (words: 4 words per row, the packed 32 byte record); fills the counts and the numeric table
+#   gs_meta_branches(&GsMeta m, &GsTree t, &[uint64] words) -> status   one 8 byte GradBranchMeta per distinct value, t.meta[b] = its index (the meta_id of branch b)
+#   gs_meta_rows_put(&GsImgW w, &GsMeta m, &[uint64] words) -> status   gs_meta_numeric_put(&GsImgW w, &GsMeta m) -> status   gs_meta_branch_put(&GsImgW w, &GsMeta m) -> status
+# Record words (little endian quads at offsets 0, 8, 16, 24): w0 = method | jac << 8 | n_in << 16 | n_out << 24 | rule << 32 | cost << 40 | tier << 48 | primary << 56;
+# w1 = affects | ops << 32; w2 = mem | depth << 16 | flags << 32 | reason << 40; w3 = index in row_numeric or 0xFFFFFFFF.
+$import: ../layout;
+$import: ../csv;
+$import: ../meta;
+$import: ./row_records;
+$import: ./tree_tables;
+
+$const: uint64 GS_FD_MAX <- 32768;
+
+$struct:GsMeta {
+    uint64 rows; uint64 nfd; uint64 sym; uint64 num; uint64 na; uint64 agree; uint64 nbm;
+    Arr[uint64:32768] fd_row; Arr[uint64:32768] fd_probe; Arr[uint64:32768] fd_h; Arr[uint64:32768] fd_v; Arr[uint64:32768] fd_b;
+    Arr[uint64:65536] bmeta; Arr[uint64:65536] bmap;
+}
+
+$fn:"gs_meta_cap"(uint64 v, uint64 limit) -> uint64 {
+    $if (v > limit) { $ret limit; }
+    $ret v;
+}
+
+$fn:"gs_meta_pack"(&GsMtRec r, uint64 fd_index, &[uint64] words, uint64 at) {
+    words[at] <- (r.method & 255) | ((r.jac & 255) <&s 8) | (gs_meta_cap(r.n_in, 255) <&s 16) | ((r.n_out & 255) <&s 24) | ((r.rule & 255) <&s 32)
+        | ((r.cost & 255) <&s 40) | ((r.tier & 255) <&s 48) | ((r.primary & 255) <&s 56);
+    words[at + 1] <- (r.affects & 0xFFFFFFFF) | (gs_meta_cap(r.ops, 0xFFFFFFFF) <&s 32);
+    words[at + 2] <- gs_meta_cap(r.mem, 65535) | (gs_meta_cap(r.depth, 65535) <&s 16) | ((r.flags & 255) <&s 32) | ((r.reason & 255) <&s 40);
+    words[at + 3] <- fd_index;
+    $ret;
+}
+
+$fn:"gs_meta_compute"(&GsStage s, &GsMeta m, &[uint64] words) -> int64 {
+    $var: uint64 row <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 tag <- 0;
+    $var: uint64 en <- 0;
+    $var: uint64 dn <- 0;
+    $var: uint64 idx <- 0;
+    $var: GsMtRec r;
+    m.rows <- s.rows_entry; m.nfd <- 0; m.sym <- 0; m.num <- 0; m.na <- 0; m.agree <- 0; m.nbm <- 0;
+    $if (words.len < 4 * s.rows_entry) { $ret ERR_GS_DST_TOO_SMALL; }
+    $while (row < s.rows_entry) {
+        n <- gs_stage_get(s, row, GS_COL_KIND);
+        kind <- gs_kind_of(s.t1[0:20000], n);
+        n <- gs_stage_get(s, row, GS_COL_DERIVATIVE_SEGMENT);
+        tag <- gs_tag_of(s.t1[0:20000], n);
+        en <- gs_stage_get(s, row, GS_COL_EXPRESSION);
+        dn <- gs_stage_get_other(s, row, GS_COL_DERIVATIVE);
+        gs_mt_row(kind == 0, tag, s.t1[0:20000], en, s.t2[0:20000], dn, &r);
+        idx <- GS_NONE;
+        $if (r.method == 1) { m.sym += 1; $if ((r.flags & 3) == 1) { m.agree += 1; } }
+        $if (r.method == 2) { m.num += 1; }
+        $if (r.method == 0) { m.na += 1; }
+        $if (r.fd_used == 1) {
+            $if (m.nfd >= GS_FD_MAX) { $ret ERR_GS_LIMIT; }
+            idx <- m.nfd;
+            m.fd_row[idx] <- row; m.fd_probe[idx] <- r.fd_probe; m.fd_h[idx] <- gs_mt_bits(r.fd_h); m.fd_v[idx] <- gs_mt_bits(r.fd_v); m.fd_b[idx] <- gs_mt_bits(r.fd_b);
+            m.nfd += 1;
+        }
+        gs_meta_pack(&r, idx, words, 4 * row);
+        row += 1;
+    }
+    $ret 0;
+}
+
+$fn:"gs_meta_branch_value"(&[uint64] words, uint64 lo, uint64 hi) -> uint64 {
+    $var: Arr[uint64:12] jc;
+    $var: uint64 r <- lo;
+    $var: uint64 w <- 0;
+    $var: uint64 jac <- 0;
+    $var: uint64 cost <- 0;
+    $var: uint64 best <- 255;
+    $var: uint64 bestn <- 0;
+    $var: uint64 known <- 0;
+    $var: uint64 sym <- 0;
+    $var: uint64 num <- 0;
+    $var: uint64 compile <- 0;
+    $var: uint64 tier <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 12) { jc[i] <- 0; i += 1; }
+    $while (r < hi) {
+        w <- words[4 * r];
+        jac <- (w >&s 8) & 255;
+        $if (jac < 12) { jc[jac] += 1; }
+        $if (((w >&s 40) & 255) != 255) { cost <- (w >&s 40) & 255; $if (known == 0 || cost > known - 1) { known <- cost + 1; } }
+        $if ((w & 255) == 1) { sym += 1; }
+        $if ((w & 255) == 2) { num += 1; }
+        r += 1;
+    }
+    i <- 0;
+    $while (i < 12) { $if (jc[i] > bestn) { bestn <- jc[i]; best <- i; } i += 1; }
+    $if (known == 0) { cost <- 4; } $else { cost <- known - 1; }
+    $if (2 * sym >= hi - lo) { compile <- 0; } $else $if (sym + num > 0) { compile <- 1; } $else { compile <- 2; }
+    $if (cost <= 1) { tier <- 0; } $else $if (cost <= 3) { tier <- 2; } $else { tier <- 4; }
+    $ret best | (cost <&s 8) | (compile <&s 16) | (tier <&s 24);
+}
+
+$fn:"gs_meta_branches"(&GsMeta m, &GsTree t, &[uint64] words) -> int64 {
+    $var: uint64 b <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 k <- 0;
+    $if (t.branches > 65536) { $ret ERR_GS_LIMIT; }
+    m.nbm <- 0;
+    $while (b < t.branches) {
+        v <- gs_meta_branch_value(words, t.lo[b], t.hi[b]);
+        k <- 0;
+        $while (k < m.nbm && m.bmeta[k] != v) { k += 1; }
+        $if (k == m.nbm) { m.bmeta[k] <- v; m.nbm += 1; }
+        m.bmap[b] <- k; t.meta[b] <- k;
+        b += 1;
+    }
+    $ret 0;
+}
+
+$fn:"gs_meta_rows_put"(&GsImgW w, &GsMeta m, &[uint64] words) -> int64 {
+    $var: uint64 po <- 0;
+    $var: uint64 r <- 0;
+    $var: int64 st <- gs_img_frame_begin(w, GS_SEC_ROW_META, m.rows, GS_META_BYTES * m.rows, &po);
+    $if (st != 0) { $ret st; }
+    $while (r < m.rows) {
+        gs_put_quad(w.dst, po + GS_META_BYTES * r, words[4 * r]); gs_put_quad(w.dst, po + GS_META_BYTES * r + 8, words[4 * r + 1]);
+        gs_put_quad(w.dst, po + GS_META_BYTES * r + 16, words[4 * r + 2]); gs_put_quad(w.dst, po + GS_META_BYTES * r + 24, words[4 * r + 3]);
+        r += 1;
+    }
+    $ret gs_img_frame_end(w);
+}
+
+$fn:"gs_meta_numeric_put"(&GsImgW w, &GsMeta m) -> int64 {
+    $var: uint64 po <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: int64 st <- gs_img_frame_begin(w, GS_SEC_ROW_NUMERIC, m.nfd, GS_NUMERIC_BYTES * m.nfd, &po);
+    $if (st != 0) { $ret st; }
+    $while (i < m.nfd) {
+        at <- po + GS_NUMERIC_BYTES * i;
+        gs_put_word(w.dst, at, m.fd_row[i]); gs_put_word(w.dst, at + 4, m.fd_probe[i]);
+        gs_put_quad(w.dst, at + 8, m.fd_h[i]); gs_put_quad(w.dst, at + 16, m.fd_v[i]); gs_put_quad(w.dst, at + 24, m.fd_b[i]);
+        i += 1;
+    }
+    $ret gs_img_frame_end(w);
+}
+
+$fn:"gs_meta_branch_put"(&GsImgW w, &GsMeta m) -> int64 {
+    $var: uint64 po <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- gs_img_frame_begin(w, GS_SEC_BRANCH_META, m.nbm, GS_BRANCH_META_BYTES * m.nbm, &po);
+    $if (st != 0) { $ret st; }
+    $while (i < m.nbm) { gs_put_quad(w.dst, po + GS_BRANCH_META_BYTES * i, m.bmeta[i]); i += 1; }
+    $ret gs_img_frame_end(w);
+}
