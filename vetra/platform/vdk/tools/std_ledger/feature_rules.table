@@ -1,0 +1,64 @@
+# feature_rules.table : classification of the rows that wait for a language or runtime feature (read by feature_requests.sh, POSIX awk ERE).
+# Columns (tab separated): feature, owner, mode, field, regex.  The first matching row wins, rows are tried in file order.
+#   mode why : field is "why" and the regex is matched (lowercase) against the vwhy note of a blocked, stub or subset row (the GAPS.md phrase around the name)
+#   mode row : the regex is matched against the field of the ledger row (sig, name, unit, kind, area, lang, notes); used for stub or subset rows without a recorded reason and for the projection over the unmapped rows
+# feature	owner	mode	field	regex
+reflection (out of scope)	none	why	why	reflect|introspect
+dynamic loading (out of scope)	none	why	why	dynamic load|dlopen|plugin load|class load
+ffi	VM and VBF	why	why	(^|[^a-z])ffi($|[^a-z])|foreign function|dlsym
+os: clock and sleep	VM and std	why	why	nanosleep|clock_gettime|clock|sleep|timespec|monotonic|wall clock
+os: signals	VM and std	why	why	signal|sigaction|(^|[^a-z])kill($|[^a-z])
+os: sockets and dns	VM and std	why	why	socket|getaddrinfo|dns|connect\(|listen|network
+os: process spawn	VM and std	why	why	spawn|fork|execve|waitpid|subprocess|posix_spawn
+os: environment	VM and std	why	why	environ|getenv|environment
+os: entropy	VM and std	why	why	entropy|getrandom|urandom
+os: locale	VM and std	why	why	locale|nl_langinfo
+os: terminal	VM and std	why	why	termios|tty|terminal|isatty|ioctl
+os: memory-mapped files	VM and std	why	why	mmap|munmap|memory.mapped
+os: shared memory	VM and std	why	why	shm_|shared memory|shmget
+os: directories and metadata	VM and std	why	why	readdir|getdents|(^|[^a-z])stat($|[^a-z])|fstat|mkdir|unlink|rename|directory|metadata|fopen|fseek|file system|cfile
+threads and atomics	VM and compiler	why	why	thread|atomic|mutex|(^|[^a-z])lock|futex|concurren
+async and await	compiler and VM	why	why	async|await|future|\$handle|promise|coroutine|rung 8
+floats at all levels	compiler, VBF and VM	why	why	rung 2f|float|f32|f64|double|ieee|fma|(^|[^a-z])nan($|[^a-z])|subnormal|libm
+generics at low levels	compiler	why	why	rung 3a|generic|\[t\]|\[r, a, b\]|monomorph
+closures and lambdas with capture	compiler	why	why	closure|lambda|capture|callback|fn\[
+traits and dynamic dispatch	compiler	why	why	trait|dyn |dispatch|vtable|virtual
+classes and objects	compiler	why	why	rung 5|class|\$impl|object|global record|record variable|borrow|\$drop|lifetime
+variadics and packs	front end	why	why	variadic|va_list|valist|vararg|(^|[^a-z])pack($|[^a-z])|printf family
+pattern matching forms	front end	why	why	pattern match|match form|destructur
+operator overloading	compiler	why	why	operator overload|operator\(|overload
+exceptions and unwinding	compiler and VM	why	why	exception|unwind|setjmp|longjmp|panic
+macros and const generics	front end	why	why	\$stmac|rung 7|macro|const generic
+unit and module system	front end	why	why	rung 4a|export list|\$export|module system|import system
+strings as values	front end and compiler	why	why	string value|text value|(^|[^a-z])str($|[^a-z]) value|strings as values
+vm and runtime host calls	VM	why	why	intrinsic|host call|runtime service|allocator|malloc|(^|[^a-z])free($|[^a-z])|munmap
+std owner module	std	why	why	blocked-by-owner|owner
+compiler ladder levels	compiler	why	why	rung|ladder|bootstrap|level
+reflection (out of scope)	none	row	area	^reflection$
+ffi	VM and VBF	row	area	^ffi$
+os: sockets and dns	VM and std	row	area	^(net|http)$
+os: signals	VM and std	row	area	^signals$
+os: terminal	VM and std	row	area	^terminal$
+os: locale	VM and std	row	area	^locale$
+os: process spawn	VM and std	row	area	^processes$
+os: directories and metadata	VM and std	row	area	^files$
+os: environment	VM and std	row	name	^(getenv|setenv|putenv|unsetenv|environ|env)$
+os: entropy	VM and std	row	area	^random$
+os: clock and sleep	VM and std	row	area	^time$
+os: memory-mapped files	VM and std	row	name	mmap|munmap|msync|madvise
+os: shared memory	VM and std	row	name	^shm_|shmget|shmat|shmdt|shmctl
+threads and atomics	VM and compiler	row	area	^(threads|sync)$
+async and await	compiler and VM	row	area	^async$
+variadics and packs	front end	row	sig	[.][.][.]|\*args|\*\*kwargs|va_list
+operator overloading	compiler	row	kind	^operator$
+exceptions and unwinding	compiler and VM	row	kind	^exception$
+macros and const generics	front end	row	kind	^(macro|template)$
+unit and module system	front end	row	kind	^namespace$
+traits and dynamic dispatch	compiler	row	kind	^(trait|interface)$
+closures and lambdas with capture	compiler	row	sig	lambda|callable|Fn\(|FnMut|FnOnce|func\(|=>|Predicate|Comparator|Supplier|Consumer|BiFunction|Function<|Runnable|std::function|callback
+floats at all levels	compiler, VBF and VM	row	sig	float|double|f32|f64|float32|float64|long double
+floats at all levels	compiler, VBF and VM	row	area	^(math|linalg|ml)$
+generics at low levels	compiler	row	sig	<[A-Z][A-Za-z, ?]*>|template|typename|\[T\]|where
+strings as values	front end and compiler	row	area	^(text|strings|formatting|unicode|encoding|regex)$
+classes and objects	compiler	row	kind	^(class|struct|method|property|enum|iterator)$
+other	std	row	area	.

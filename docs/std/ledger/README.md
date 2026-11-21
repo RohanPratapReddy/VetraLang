@@ -142,3 +142,38 @@ sh vetra/platform/vdk/tools/std_ledger/build_pdf_inventory.sh
 sh vetra/platform/vdk/tools/std_ledger/check_pdf_inventory.sh
 sh vetra/tests/tools/std_ledger_langs_test.sh
 ```
+
+## Status tool (status, vetra_module, vetra_name, test)
+
+`status`, `vetra_module`, `vetra_name`, `test` and the segments `vstat=`, `vwhy=`, `vhint=`, `vname=` of `notes` are written only by `vetra/platform/vdk/tools/std_ledger/status_fill.sh` (awk: `status_fill.awk`; indexes: `status_defs.awk`, `status_gaps.awk`, `status_tests.awk`, `status_docmap.awk`; table: `out_of_scope.table`). The step reads each ledger twice, rewrites it in place and keeps the rows, their order and their ids; the result is a function of the committed inputs only (never of the previous statuses), so a second run gives identical files (`status_fill.sh [-n] [-s STD] [-t TESTS] [-d DOCS] [files]`, about two minutes for all ledgers; `-n` prints the counts without writing; afterwards `status_report.sh` writes `coverage.md` and `reports/status_counts.tsv`).
+
+### Evidence, in order
+
+| Tier | Source | Result |
+| :--- | :--- | :--- |
+| export | a definition (`$fn`, `$const`, `$struct`, `$enum`, `$trait`, `$static`, enumerator) of a part file under `vetra/std/**`, found under a candidate name; it is exported when its module (nearest folder with a `vpi.vtra`) says `$export: $all`, lists the name in `$export: { ... }`, or has no export list | `built` when a file of `vetra/tests/stdlib/**` (`.vtra`, `.table`) mentions the name (column `test` = that file; the file of the tests folder named like the module is preferred), else `subset` with `vstat=export-no-test`; a definition that the explicit export list omits is at most `subset` (`vstat=defined-not-exported[-no-test]`); a body of at most six lines that names `NOT_IMPLEMENTED` is a registered stub: `stub` (`vstat=export-stub`) |
+| checklist | the per-name tables of the `GAPS.md` files (`status_gaps.awk`: names in backticks, the status cell of the row switched by the words done, subset, stub, blocked, blocked-by-*, not built, out of scope inside the notes) | name with a definition: `stub` when the checklist says stub, `subset` when it says subset and the test exists; name without a definition: `stub`, `blocked`, or `out_of_scope` (`vstat=gaps-<status>`, the phrase around the name is kept in `vwhy=`); `done` without a definition proves nothing and is ignored |
+| documents | mapping tables of `docs/std/**/*.md` whose header names a source language and Vetra (`status_docmap.awk`); rows carrying `stub` or `blocked` give that status when nothing stronger exists (`vstat=doc-stub`); a Vetra name taken from such a table counts as evidence only with an export hit, and outside Python only up to `subset` (`vstat=export-via-doc-table`) | |
+| rule | `out_of_scope.table` (language, unit, name, area, notes regexes; reason in `vstat=rule-oos:<reason>`): GUI toolkits, class loading, service providers, dynamic evaluation, reflection (area `reflection`), browser only names, vendor intrinsics, proc macros; applies only to rows without any evidence above | `out_of_scope` |
+| none | | `unmapped` |
+
+A name hit is never taken from normalization alone: normalization proposes candidates, a candidate counts only when the definition index (or a checklist) contains it. Ambiguity (the same qualified name defined in several modules) is noted as `amb=<n>` in `vstat`.
+
+### Candidate names (normalization rules)
+
+For a row with language `L`, unit `U`, name `N` (leading `std::`, `struct`, `union`, `enum`, template arguments and parameter lists removed, `<init>` read as `new`), `leaf` = last component of `N` (split at `.` and `::`), `parent` = the component before it, or the last component of the unit when `N` has one component; `snake(x)` = lower case with `_` before an upper case letter that follows a lower case letter or digit (`indexOf` gives `index_of`, `HTTPServer` gives `http_server`).
+
+* qualified candidates, searched in every module: the name of the doc mapping table of the row, `snake(parent)_snake(leaf)` (Java `String.indexOf` gives `string_index_of`), `snake(unit with . / :: as _)_snake(leaf)` (Python `os.path.join` gives `os_path_join`), `c_<snake(leaf)>` for C and C++ (`strlen` gives `c_strlen`; constants also `C_<leaf>`), upper case forms of these for constants, macros, enumerators and variables, and the `vetra_name` of the first mapping pass for Python rows;
+* plain candidates, searched only in the hint modules (never for members of a class, whose bare names `get`, `len`, `insert` are ambiguous): `leaf`, `snake(leaf)`, upper case for constants, and the `vetra_name` of the first mapping pass for non-Python rows. Hint modules: the module of the first mapping pass (`vetra_module` as found, kept in `vhint=` when the tool replaces it), and the module that most rows of the same unit hit through a qualified candidate;
+* for hint modules the dominant name prefix of the module (`enc` in `core/encoding`: at least three functions and 40 percent of them) is tried in front of every candidate (`b64_encode` gives `enc_b64_encode`).
+
+### Notes written by the tool
+
+`vstat=<evidence>` (see above), `vwhy=<phrase>` (blocked, stub and documented subset rows), `vhint=<module>` (the module of the first mapping pass when the row now names another one; `-` = empty), `vname=<name>` (the first pass `vetra_name` when it was replaced). Other notes (`source=...`, `map=...`) are untouched.
+
+### Reports
+
+* `coverage.md`: per language and scope, per language and area, top 50 units by unmapped rows, rows claimed per Vetra module (`status_report.sh`). Percent = (built + subset) / (rows - out_of_scope); the percentages are lower bounds because only exact candidate names count and `$export` lists omit most helper names.
+* `reports/status_counts.tsv`: the same counts as a table.
+* `../language-feature-requests.md` (`feature_requests.sh`, rules `feature_rules.table`, asks `feature_asks.table`) and `../migration-plan.md` (`migration_waves.sh`, `waves.table`).
+* tests: `vetra/tests/tools/std_ledger_status_test.sh` (fixtures, determinism, evidence rules, column integrity, committed ledgers).
