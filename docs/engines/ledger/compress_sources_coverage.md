@@ -8,26 +8,26 @@ Statuses: **built** (code and a test exist, or the row is a claim/defect already
 
 | Status | Rows |
 | :-- | --: |
-| built | 90 |
-| partial | 44 |
-| not_built | 92 |
+| built | 96 |
+| partial | 42 |
+| not_built | 88 |
 | out_of_scope_python | 94 (of which 24 are assembly/ISA/OS rows waived by owner rule, marked `waived` in notes) |
 
 ## By source
 
 | Source | built | partial | not_built | out_of_scope_python | rows |
 | :-- | --: | --: | --: | --: | --: |
-| mem compress.pdf | 44 | 10 | 0 | 6 | 60 |
+| mem compress.pdf | 49 | 5 | 0 | 6 | 60 |
 | code/hybrid_store.c and main.c | 2 | 0 | 0 | 0 | 2 |
-| llm-compress-decompress.pdf (+ -2 pages 1 to 52, same text) | 20 | 15 | 13 | 37 | 85 |
+| llm-compress-decompress.pdf (+ -2 pages 1 to 52, same text) | 21 | 16 | 11 | 37 | 85 |
 | llm-compress-decompress-1.pdf | 15 | 3 | 2 | 10 | 30 |
-| llm-compress-decompress-2.pdf (pages 53 to 108, new text) | 9 | 6 | 46 | 15 | 76 |
+| llm-compress-decompress-2.pdf (pages 53 to 108, new text) | 9 | 8 | 44 | 15 | 76 |
 | llm-compress-decompress-3.pdf | 0 | 10 | 26 | 26 | 62 |
 | PNG (KDA diagram) | 0 | 0 | 5 | 0 | 5 |
 
 ## By work package (partial and not_built rows)
 
-ARCHIVE 18, MODEL 49, PARALLEL 13, ROUTER 9, TIERING 8, WIDE 7, MIXING 5, HARNESS 5, MEDIA 3, UNPACK 3, ADAPT 2, CLASSIFY 2, SEEK 1; 11 rows have no package (deliberate substitutions: back-end SIMD, prototype bug fixes, assembly-only items; each named in its notes).
+ARCHIVE 18, MODEL 49, PARALLEL 13, ROUTER 9, TIERING 8, MIXING 5, UNPACK 3, ADAPT 2, CLASSIFY 2, SEEK 1; 20 rows have no package (deliberate substitutions: back-end SIMD, prototype bug fixes, assembly-only items; each named in its notes).
 
 ## What the existing engine already covers
 
@@ -39,3 +39,11 @@ The first PDF and the C prototype (frequency-ranked store, zero-decompression se
 * Rows are grouped by requirement, not one per assembly listing; code listings that only repeat an earlier row (x86 and ARM variants, per-OS shims) are one row per listing family.
 * `built` means the Vetra code exists and is covered by the named test; the test counts are those of the existing suites and were not re-run here (documentation-only task; no file under `vetra/` was touched).
 * The LLM-side scripts were run and tested on a synthetic model (see the build directory README): 13 self tests, 12 passed and 1 skipped (no torch on the host); the known answer of `cmp_neural_predictor` is reproduced byte for byte.
+
+## Wave one, part B (media_predict, wide_units, harness tests)
+
+Rows of the packages WIDE (7), MEDIA (3) and HARNESS (8, of which 3 are claims) are closed: built 6 (003, 010, 021, 045, 050, 123), partial 8 with their limits named (083, 136, 206, 208, 060, 081, 093, 167), not_built 1 by decision (241, lossy tiers are not planned), out_of_scope_python 3 (claims 198, 199, 244, unchanged). Code: `vetra/platform/vvm/compression/{media_predict,wide_units}`, tests `vetra/tests/platform/vvm/compression/{media_predict,wide_units,harness}`, docs `docs/.vetra/platform/vvm/compression/{media_predict,wide_units,harness}`.
+
+## Update 2026-11-21 (owner decision on `neural_model_class`, add-only)
+
+The 49 `neural_model_class` rows (work package `MODEL`, status `not_built` or `partial`) are now `design_done`: the large model class (up to `10,000,000,000` parameters in BF16, codec id `39`) is designed in `docs/platform/vvm/40-neural-large-model-class.md` (Section 22 maps every row to its section; rows with a scope decision say `design decision (...)` in their notes). Nothing is built; the three rows `cs:210`, `cs:266`, `cs:288` stay `out_of_scope_python`. Totals of the whole ledger when this update was written: built 96, partial 41, not_built 40, design_done 49, out_of_scope_python 94 (320 rows; the older totals table above predates this and other updates).
