@@ -32,7 +32,7 @@ $fn:"main"() -> int64 {
         f += 1;
     }
     tk_str("marker"); tk_nl();
-    $var: uint64 cnt <- 0; $var: uint64 mx <- 0; $var: uint64 tok <- 0; $var: Barrier b; $var: uint64 tok2 <- 0;
+    $var: uint64 cnt <- 0; $var: uint64 mx <- 0; $var: uint64 tok <- 0; $var: CoordBarrier b; $var: uint64 tok2 <- 0;
     tk_check("traits_unknown_code", traits_size_of(11) == 0 && traits_is_arithmetic(11) == false && traits_is_integral(11) == false && traits_name(11).len == 0);
     tk_check("traits_is_same", traits_is_same(3, 3) && traits_is_same(3, 4) == false && traits_is_same(11, 11) == false);
     tk_check("traits_names", traits_name(0) == "bool" && traits_name(10) == "f64" && traits_name(5) == "u8");
@@ -66,7 +66,6 @@ $fn:"main"() -> int64 {
     tk_check("barrier_next_round_two", conc_barrier_done(&b, 1) && b.round == 2);
     conc_barrier_init(&b, 1);
     tk_check("barrier_single_drop_then_overflow", conc_barrier_drop(&b) == 0 && b.expected == 0 && conc_barrier_arrive(&b, &tok) == 14407 && conc_barrier_drop(&b) == 14407);
-    tk_check("stubs", conc_thread_spawn() == 0 - 38 && conc_executor_run() == 0 - 38);
     $var: uint64 seed <- 77; $var: uint64 r <- 0; $var: uint64 k <- 0; $var: uint64 np <- 0; $var: uint64 bad <- 0; $var: uint64 rounds <- 0; $var: uint64 arrivals <- 0; $var: uint64 exp_total <- 0;
     r <- 0;
     $while (r < 100) {

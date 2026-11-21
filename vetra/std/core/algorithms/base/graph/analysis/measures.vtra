@@ -1,0 +1,508 @@
+$lang: 8;
+# graph_measures.vtra : influence ranking, Voronoi cells, centres, distance regularity, isomorphism invariants, tree isomorphism, Weisfeiler-Lehman hashes, SimRank and partition quality over csr graphs.
+# Return value: count >= 0 or the negated error code (float returns: -gbig() on invalid input). Undirected graphs are symmetric stores of simple graphs unless stated.
+#   voterank(n, off, cols, k, out, iws[n], fws[2 n]) -> selected (Zhang et al. voting ability decay by 1 / average degree, stops when no vertex scores)
+#   voronoi_cells(n, off, cols, centers, nc, cell, ws[2 n]) -> reached vertices; cell[v] = index of the nearest centre (ties: smaller index), -1 unreachable
+#   barycenter(n, off, cols, out, ws[2 n]) -> count of vertices with the least total distance (connected graph)
+#   partition_quality(n, off, cols, comm, &coverage, &performance) -> 0   share of intra community edges / correctly classified vertex pairs
+#   is_distance_regular(n, off, cols, ws[n n + 2 n]) -> 1 / 0       could_be_isomorphic(n1, off1, cols1, n2, off2, cols2, ws[4 (n1 + n2) + 8]) -> 1 / 0 (degree and triangle multisets)
+#   tree_isomorphism(n1, off1, cols1, n2, off2, cols2, ws[...]) -> 1 / 0   AHU canonical codes from the centres (trees only)
+#   weisfeiler_lehman_graph_hash(n, off, cols, rounds, labels, &hash, ws[3 n + 4]) -> 0     weisfeiler_lehman_subgraph_hashes(n, off, cols, rounds, labels, out[n rounds], ws[3 n + 4]) -> 0   (labels < 0 slice length: degrees)
+#   simrank_similarity(n, off, cols, importance, max_iter, tol, out[n n], fws[n n]) -> iterations   directed graph, similarity of two vertices from their in neighbours
+$import: $sc::data_structures;
+$import: ../errors;
+$import: ../kit/access;
+$import: ../kit/ordering;
+$import: ../kit/fmath;
+
+$fn:"voterank"(int64 n, &[int64] off, &[int64] cols, int64 k, &[int64] out, &[int64] iws, &[float64] fws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 e <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 best <- 0;
+    $var: float64 bs <- 0.0;
+    $var: float64 avg <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || k < 0 || !gneed(iws, n) || (fws.len as int64) < 2 * n || !gneed(out, k)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (n == 0 || off[n as uint64] == 0) { $ret 0; }
+    avg <- (off[n as uint64] as float64) / (n as float64);
+    gfill(iws, 0, n, 0);
+    u <- 0; $while (u < n) { fws[u as uint64] <- 1.0; u += 1; }
+    $while (cnt < k) {
+        best <- 0 - 1; bs <- 0.0;
+        u <- 0;
+        $while (u < n) {
+            fws[(n + u) as uint64] <- 0.0;
+            e <- off[u as uint64]; $while (e < off[(u + 1) as uint64]) { fws[(n + u) as uint64] <- fws[(n + u) as uint64] + fws[cols[e as uint64] as uint64]; e += 1; }
+            $if (iws[u as uint64] == 0 && fws[(n + u) as uint64] > bs) { bs <- fws[(n + u) as uint64]; best <- u; }
+            u += 1;
+        }
+        $if (best < 0) { $break; }
+        out[cnt as uint64] <- best; cnt += 1; iws[best as uint64] <- 1; fws[best as uint64] <- 0.0;
+        e <- off[best as uint64];
+        $while (e < off[(best + 1) as uint64]) {
+            u <- cols[e as uint64];
+            fws[u as uint64] <- fws[u as uint64] - 1.0 / avg; $if (fws[u as uint64] < 0.0) { fws[u as uint64] <- 0.0; }
+            e += 1;
+        }
+    }
+    $ret cnt;
+}
+
+$fn:"voronoi_cells"(int64 n, &[int64] off, &[int64] cols, &[int64] centers, int64 nc, &[int64] cell, &[int64] ws) -> int64 {
+    $var: int64 c <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 reached <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || nc < 0 || !gneed(centers, nc) || !gneed(cell, n) || !gneed(ws, 2 * n)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    gfill(cell, 0, n, 0 - 1);
+    # best distance of every vertex in ws[n ..); the search of each centre only overwrites strictly better distances
+    gfill(ws, n, 2 * n, GALGO_INF);
+    c <- 0;
+    $while (c < nc) {
+        $if (centers[c as uint64] < 0 || centers[c as uint64] >= n) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+        # bfs from the centre with its own distance table in ws[0 .. n)
+        gfill(ws, 0, n, 0 - 1);
+        ws[centers[c as uint64] as uint64] <- 0; head <- 0; tail <- 1;
+        $var: int64 round <- 0; $var: bool grew <- true;
+        $while (grew) {
+            grew <- false; u <- 0;
+            $while (u < n) {
+                $if (ws[u as uint64] == round) {
+                    k <- off[u as uint64];
+                    $while (k < off[(u + 1) as uint64]) { v <- cols[k as uint64]; $if (ws[v as uint64] < 0) { ws[v as uint64] <- round + 1; grew <- true; } k += 1; }
+                }
+                u += 1;
+            }
+            round += 1;
+        }
+        u <- 0;
+        $while (u < n) { $if (ws[u as uint64] >= 0 && ws[u as uint64] < ws[(n + u) as uint64]) { ws[(n + u) as uint64] <- ws[u as uint64]; cell[u as uint64] <- c; } u += 1; }
+        c += 1;
+    }
+    u <- 0; $while (u < n) { $if (cell[u as uint64] >= 0) { reached += 1; } u += 1; }
+    $ret reached;
+}
+
+$fn:"barycenter"(int64 n, &[int64] off, &[int64] cols, &[int64] out, &[int64] ws) -> int64 {
+    $var: int64 s <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 total <- 0;
+    $var: int64 best <- GALGO_INF;
+    $var: int64 cnt <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1 || !gneed(ws, 2 * n) || !gneed(out, n)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    # first pass finds the least total distance, the second collects the vertices that reach it
+    $var: int64 pass <- 0;
+    $while (pass < 2) {
+        cnt <- 0;
+        s <- 0;
+        $while (s < n) {
+            gfill(ws, 0, n, 0 - 1); ws[s as uint64] <- 0; ws[n as uint64] <- s; head <- 0; tail <- 1; total <- 0;
+            $while (head < tail) {
+                u <- ws[(n + head) as uint64]; head += 1; total += ws[u as uint64];
+                k <- off[u as uint64];
+                $while (k < off[(u + 1) as uint64]) { v <- cols[k as uint64]; $if (ws[v as uint64] < 0) { ws[v as uint64] <- ws[u as uint64] + 1; ws[(n + tail) as uint64] <- v; tail += 1; } k += 1; }
+            }
+            $if (tail < n) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+            $if (pass == 0) { $if (total < best) { best <- total; } }
+            $else { $if (total == best) { out[cnt as uint64] <- s; cnt += 1; } }
+            s += 1;
+        }
+        pass += 1;
+    }
+    $ret cnt;
+}
+
+$fn:"partition_quality"(int64 n, &[int64] off, &[int64] cols, &[int64] comm, &float64 coverage, &float64 performance) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 intra <- 0;
+    $var: int64 edges <- 0;
+    $var: int64 correct <- 0;
+    *coverage <- 0.0; *performance <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || !gneed(comm, n)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) { $if (cols[k as uint64] > u) { edges += 1; $if (comm[cols[k as uint64] as uint64] == comm[u as uint64]) { intra += 1; } } k += 1; }
+        u += 1;
+    }
+    u <- 0;
+    $while (u < n) {
+        v <- u + 1;
+        $while (v < n) {
+            $if (csr_has_edge(off, cols, u, v)) { $if (comm[u as uint64] == comm[v as uint64]) { correct += 1; } }
+            $else { $if (comm[u as uint64] != comm[v as uint64]) { correct += 1; } }
+            v += 1;
+        }
+        u += 1;
+    }
+    $if (edges > 0) { *coverage <- (intra as float64) / (edges as float64); }
+    $if (n > 1) { *performance <- (correct as float64) / ((n * (n - 1) // 2) as float64); }
+    $ret 0;
+}
+
+# all pairs distances (hop) in ws[0 .. n n), queue in ws[n n ..)
+$fn:"is_distance_regular"(int64 n, &[int64] off, &[int64] cols, &[int64] ws) -> int64 {
+    $var: int64 s <- 0;
+    $var: int64 t <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 d <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 c <- 0;
+    $var: int64 qb <- 0;
+    $var: int64 fa <- 0;
+    $var: int64 fb <- 0;
+    $var: int64 fc <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || !gneed(ws, gsat_add(gsat_mul(n, n), 2 * n + 8)) || n < 1) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    qb <- n * n;
+    s <- 0;
+    $while (s < n) {
+        gfill(ws, s * n, s * n + n, 0 - 1);
+        ws[(s * n + s) as uint64] <- 0; ws[qb as uint64] <- s; head <- 0; tail <- 1;
+        $while (head < tail) {
+            u <- ws[(qb + head) as uint64]; head += 1; k <- off[u as uint64];
+            $while (k < off[(u + 1) as uint64]) { v <- cols[k as uint64]; $if (ws[(s * n + v) as uint64] < 0) { ws[(s * n + v) as uint64] <- ws[(s * n + u) as uint64] + 1; ws[(qb + tail) as uint64] <- v; tail += 1; } k += 1; }
+        }
+        $if (tail < n) { $ret 0; }
+        s += 1;
+    }
+    # intersection numbers (a, b, c) per distance, taken from the first pair at that distance
+    d <- 0;
+    $while (d < n) {
+        fa <- 0 - 1; fb <- 0 - 1; fc <- 0 - 1;
+        s <- 0;
+        $while (s < n) {
+            t <- 0;
+            $while (t < n) {
+                $if (ws[(s * n + t) as uint64] == d) {
+                    a <- 0; b <- 0; c <- 0; k <- off[t as uint64];
+                    $while (k < off[(t + 1) as uint64]) {
+                        v <- cols[k as uint64];
+                        $if (ws[(s * n + v) as uint64] == d) { a += 1; } $else { $if (ws[(s * n + v) as uint64] == d + 1) { b += 1; } $else { $if (ws[(s * n + v) as uint64] == d - 1) { c += 1; } } }
+                        k += 1;
+                    }
+                    $if (fa < 0) { fa <- a; fb <- b; fc <- c; } $else { $if (fa != a || fb != b || fc != c) { $ret 0; } }
+                }
+                t += 1;
+            }
+            s += 1;
+        }
+        d += 1;
+    }
+    $ret 1;
+}
+
+# degree and triangle count pairs of both graphs sorted and compared; ws: keys of graph one (n1), keys of graph two (n2)
+$fn:"could_be_isomorphic"(int64 n1, &[int64] off1, &[int64] cols1, int64 n2, &[int64] off2, &[int64] cols2, &[int64] ws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 tri <- 0;
+    $var: int64 g <- 0;
+    $var: int64 i <- 0;
+    $if (gcheck(n1, off1, cols1, 0 - 1) != 0 || gcheck(n2, off2, cols2, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, n1 + n2 + 4)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $if (n1 != n2 || off1[n1 as uint64] != off2[n2 as uint64]) { $ret 0; }
+    g <- 0;
+    $while (g < 2) {
+        $var: int64 n <- n1;
+        u <- 0;
+        $while (u < n) {
+            tri <- 0;
+            $if (g == 0) {
+                a <- off1[u as uint64];
+                $while (a < off1[(u + 1) as uint64]) { b <- a + 1; $while (b < off1[(u + 1) as uint64]) { $if (cols1[a as uint64] != cols1[b as uint64] && csr_has_edge(off1, cols1, cols1[a as uint64], cols1[b as uint64])) { tri += 1; } b += 1; } a += 1; }
+                ws[(u) as uint64] <- (off1[(u + 1) as uint64] - off1[u as uint64]) * 1000003 + tri;
+            } $else {
+                a <- off2[u as uint64];
+                $while (a < off2[(u + 1) as uint64]) { b <- a + 1; $while (b < off2[(u + 1) as uint64]) { $if (cols2[a as uint64] != cols2[b as uint64] && csr_has_edge(off2, cols2, cols2[a as uint64], cols2[b as uint64])) { tri += 1; } b += 1; } a += 1; }
+                ws[(n + u) as uint64] <- (off2[(u + 1) as uint64] - off2[u as uint64]) * 1000003 + tri;
+            }
+            u += 1;
+        }
+        g += 1;
+    }
+    $var: &[int64] k1 <- ws[0:(n1 as uint64)];
+    $var: &[int64] k2 <- ws[(n1 as uint64):((n1 + n2) as uint64)];
+    gsort(k1, n1); gsort(k2, n2);
+    i <- 0; $while (i < n1) { $if (k1[i as uint64] != k2[i as uint64]) { $ret 0; } i += 1; }
+    $ret 1;
+}
+
+# --- tree isomorphism (AHU with a shared code registry) ------------------------------------------------------------------------------------
+# ws layout: order (n), parent (n), code per vertex (n), child buffer (n), peel degree (n), peel queue (n), registry starts (R + 1), registry data (R)
+$fn:"ti_is_tree"(int64 n, &[int64] off, &[int64] cols, &[int64] ws) -> bool {
+    $var: int64 head <- 0;
+    $var: int64 tail <- 1;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 v <- 0;
+    $if (n == 0) { $ret true; }
+    $if (off[n as uint64] != 2 * (n - 1)) { $ret false; }
+    gfill(ws, 0, n, 0 - 1);
+    ws[n as uint64] <- 0; ws[0] <- 0 - 1;
+    $var: int64 seen <- 1;
+    gfill(ws, 2 * n, 3 * n, 0 - 1);
+    ws[(2 * n) as uint64] <- 0; ws[(3 * n) as uint64] <- 0;
+    head <- 0; tail <- 1;
+    $while (head < tail) {
+        u <- ws[(3 * n + head) as uint64]; head += 1;
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) { v <- cols[k as uint64]; $if (ws[(2 * n + v) as uint64] < 0) { ws[(2 * n + v) as uint64] <- 1; ws[(3 * n + tail) as uint64] <- v; tail += 1; seen += 1; } k += 1; }
+    }
+    $ret seen == n;
+}
+
+# centres of a tree by leaf peeling; returns the number of centres (1 or 2), written to c[0], c[1]
+$fn:"ti_centres"(int64 n, &[int64] off, &[int64] cols, &[int64] ws, &[int64] c) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    $var: int64 left <- n;
+    $var: int64 layer <- 0;
+    $var: int64 nxt <- 0;
+    $var: int64 v <- 0;
+    $var: int64 cnt <- 0;
+    $if (n == 1) { c[0] <- 0; $ret 1; }
+    u <- 0; $while (u < n) { ws[(4 * n + u) as uint64] <- off[(u + 1) as uint64] - off[u as uint64]; u += 1; }
+    u <- 0; $while (u < n) { $if (ws[(4 * n + u) as uint64] == 1) { ws[(5 * n + tail) as uint64] <- u; tail += 1; } u += 1; }
+    $while (left > 2) {
+        nxt <- tail;
+        $while (head < nxt) {
+            u <- ws[(5 * n + head) as uint64]; head += 1; left -= 1;
+            k <- off[u as uint64];
+            $while (k < off[(u + 1) as uint64]) { v <- cols[k as uint64]; ws[(4 * n + v) as uint64] -= 1; $if (ws[(4 * n + v) as uint64] == 1) { ws[(5 * n + tail) as uint64] <- v; tail += 1; } k += 1; }
+        }
+    }
+    cnt <- 0;
+    $while (head < tail) { c[cnt as uint64] <- ws[(5 * n + head) as uint64]; cnt += 1; head += 1; }
+    $ret cnt;
+}
+
+# canonical id of the subtree below every vertex when rooted at root; registry shared through rb (starts) and db (data); returns the id of the root
+$fn:"ti_code"(int64 n, &[int64] off, &[int64] cols, int64 root, &[int64] ws, &[int64] reg, int64 rcap, &int64 nreg, &int64 ndat) -> int64 {
+    $var: int64 head <- 0;
+    $var: int64 tail <- 1;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $var: int64 cc <- 0;
+    $var: int64 r <- 0;
+    $var: int64 found <- 0 - 1;
+    $var: int64 same <- 0;
+    gfill(ws, 0, 2 * n, 0 - 1);
+    ws[0] <- root; ws[(n + root) as uint64] <- 0 - 1; head <- 0;
+    $while (head < tail) {
+        u <- ws[head as uint64]; head += 1;
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) { v <- cols[k as uint64]; $if (v != ws[(n + u) as uint64]) { ws[(n + v) as uint64] <- u; ws[tail as uint64] <- v; tail += 1; } k += 1; }
+    }
+    i <- tail - 1;
+    $while (i >= 0) {
+        u <- ws[i as uint64]; cc <- 0;
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) { v <- cols[k as uint64]; $if (v != ws[(n + u) as uint64]) { ws[(3 * n + cc) as uint64] <- ws[(2 * n + v) as uint64]; cc += 1; } k += 1; }
+        $var: &[int64] childs <- ws[((3 * n) as uint64):((3 * n + cc) as uint64)];
+        gsort(childs, cc);
+        # registry entry r holds reg[r] = start of its data, data length from the next start; a code is an index
+        found <- 0 - 1; r <- 0;
+        $while (r < *nreg && found < 0) {
+            $if (reg[(r + 1) as uint64] - reg[r as uint64] == cc) {
+                same <- 1; k <- 0;
+                $while (k < cc) { $if (reg[(rcap + 2 + reg[r as uint64] + k) as uint64] != ws[(3 * n + k) as uint64]) { same <- 0; } k += 1; }
+                $if (same == 1) { found <- r; }
+            }
+            r += 1;
+        }
+        $if (found < 0) {
+            found <- *nreg;
+            k <- 0; $while (k < cc) { reg[(rcap + 2 + *ndat + k) as uint64] <- ws[(3 * n + k) as uint64]; k += 1; }
+            reg[found as uint64] <- *ndat; *ndat <- *ndat + cc; *nreg <- *nreg + 1; reg[(*nreg) as uint64] <- *ndat;
+        }
+        ws[(2 * n + u) as uint64] <- found;
+        i -= 1;
+    }
+    $ret ws[(2 * n + root) as uint64];
+}
+
+$fn:"tree_isomorphism"(int64 n1, &[int64] off1, &[int64] cols1, int64 n2, &[int64] off2, &[int64] cols2, &[int64] ws) -> int64 {
+    $var: int64 nmax <- 0;
+    $var: int64 nreg <- 0;
+    $var: int64 ndat <- 0;
+    $var: int64 rcap <- 0;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 k1 <- 0;
+    $var: int64 k2 <- 0;
+    $if (gcheck(n1, off1, cols1, 0 - 1) != 0 || gcheck(n2, off2, cols2, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    nmax <- n1; $if (n2 > nmax) { nmax <- n2; }
+    rcap <- 4 * (n1 + n2) + 4;
+    $if (!gneed(ws, 6 * nmax + 2 * rcap + 2 * (n1 + n2) + 64)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] w1 <- ws[0:((6 * n1 + 8) as uint64)];
+    $var: &[int64] w2 <- ws[((6 * n1 + 8) as uint64):((6 * n1 + 8 + 6 * n2 + 8) as uint64)];
+    $var: int64 rb <- 6 * n1 + 8 + 6 * n2 + 8;
+    $var: &[int64] reg <- ws[(rb as uint64):(ws.len)];
+    $var: &[int64] cen <- ws[((rb + 2 * rcap + 8) as uint64):((rb + 2 * rcap + 12) as uint64)];
+    $var: &[int64] cen2 <- ws[((rb + 2 * rcap + 12) as uint64):((rb + 2 * rcap + 16) as uint64)];
+    $if (n1 != n2) { $ret 0; }
+    $if (n1 == 0) { $ret 1; }
+    $if (!ti_is_tree(n1, off1, cols1, w1) || !ti_is_tree(n2, off2, cols2, w2)) { $ret 0 - ERR_GALGO_NOT_TREE; }
+    gfill(reg, 0, 2 * rcap + 2, 0);
+    k1 <- ti_centres(n1, off1, cols1, w1, cen);
+    k2 <- ti_centres(n2, off2, cols2, w2, cen2);
+    $if (k1 != k2) { $ret 0; }
+    i <- 0;
+    $while (i < k1) {
+        $var: int64 a <- ti_code(n1, off1, cols1, cen[i as uint64], w1, reg, rcap, &nreg, &ndat);
+        j <- 0;
+        $while (j < k2) {
+            $var: int64 b <- ti_code(n2, off2, cols2, cen2[j as uint64], w2, reg, rcap, &nreg, &ndat);
+            $if (a == b) { $ret 1; }
+            j += 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# --- Weisfeiler-Lehman hashing ---------------------------------------------------------------------------------------------------------------------
+
+$fn:"wl_mix"(int64 x) -> int64 {
+    $var: uint64 z <- (x as uint64) + 11400714819323198485;
+    z <- (z ^ (z >&s 30)) * 13787848793156543929;
+    z <- (z ^ (z >&s 27)) * 10723151780598845931;
+    $ret ((z ^ (z >&s 31)) >&s 1) as int64;
+}
+
+# one refinement round: labels in ws[0 .. n) are replaced using the sorted neighbour labels (scratch ws[n .. 3 n))
+$fn:"wl_round"(int64 n, &[int64] off, &[int64] cols, &[int64] ws) {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 cc <- 0;
+    $var: int64 h <- 0;
+    $var: int64 i <- 0;
+    u <- 0;
+    $while (u < n) {
+        cc <- 0; k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) { ws[(n + cc) as uint64] <- ws[cols[k as uint64] as uint64]; cc += 1; k += 1; }
+        $var: &[int64] nb <- ws[(n as uint64):((n + cc) as uint64)];
+        gsort(nb, cc);
+        h <- wl_mix(ws[u as uint64]); i <- 0;
+        $while (i < cc) { h <- wl_mix(h ^ ws[(n + i) as uint64]); i += 1; }
+        ws[(2 * n + u) as uint64] <- h;
+        u += 1;
+    }
+    u <- 0; $while (u < n) { ws[u as uint64] <- ws[(2 * n + u) as uint64]; u += 1; }
+    $ret;
+}
+
+$fn:"wl_init"(int64 n, &[int64] off, &[int64] cols, &[int64] labels, &[int64] ws) {
+    $var: int64 u <- 0;
+    u <- 0;
+    $while (u < n) { $if (labels.len == 0) { ws[u as uint64] <- wl_mix(off[(u + 1) as uint64] - off[u as uint64]); } $else { ws[u as uint64] <- wl_mix(labels[u as uint64]); } u += 1; }
+    $ret;
+}
+
+$fn:"weisfeiler_lehman_graph_hash"(int64 n, &[int64] off, &[int64] cols, int64 rounds, &[int64] labels, &int64 hash, &[int64] ws) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 h <- 0;
+    $var: int64 i <- 0;
+    *hash <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || rounds < 0 || (labels.len > 0 && !gneed(labels, n)) || !gneed(ws, 3 * n + 4)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    wl_init(n, off, cols, labels, ws);
+    h <- wl_mix(n);
+    r <- 0;
+    $while (r <= rounds) {
+        $var: &[int64] cur <- ws[0:(n as uint64)];
+        # order independent fold: sort a copy of the labels of this round
+        i <- 0; $while (i < n) { ws[(2 * n + i) as uint64] <- ws[i as uint64]; i += 1; }
+        $var: &[int64] cp <- ws[((2 * n) as uint64):((3 * n) as uint64)];
+        gsort(cp, n);
+        h <- wl_mix(h ^ r);
+        i <- 0; $while (i < n) { h <- wl_mix(h ^ ws[(2 * n + i) as uint64]); i += 1; }
+        $if (r < rounds) { wl_round(n, off, cols, ws); }
+        r += 1;
+    }
+    *hash <- h;
+    $ret 0;
+}
+
+$fn:"weisfeiler_lehman_subgraph_hashes"(int64 n, &[int64] off, &[int64] cols, int64 rounds, &[int64] labels, &[int64] out, &[int64] ws) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 u <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || rounds < 0 || (labels.len > 0 && !gneed(labels, n)) || !gneed(ws, 3 * n + 4) || (out.len as int64) < gsat_mul(n, rounds)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    wl_init(n, off, cols, labels, ws);
+    r <- 0;
+    $while (r < rounds) {
+        wl_round(n, off, cols, ws);
+        u <- 0; $while (u < n) { out[(u * rounds + r) as uint64] <- ws[u as uint64]; u += 1; }
+        r += 1;
+    }
+    $ret 0;
+}
+
+$fn:"simrank_similarity"(int64 n, &[int64] off, &[int64] cols, float64 importance, int64 max_iter, float64 tol, &[float64] out, &[float64] fws) -> int64 {
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 it <- 0;
+    $var: int64 st <- 0;
+    $var: int64 m <- 0;
+    $var: float64 s <- 0.0;
+    $var: float64 diff <- 0.0;
+    $var: float64 v <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1 || importance < 0.0 || importance > 1.0 || max_iter < 1 || tol < 0.0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if ((out.len as int64) < gsat_mul(n, n) || (fws.len as int64) < gsat_mul(n, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    m <- off[n as uint64];
+    # in neighbour lists through a transposition kept in two small integer arrays is not available here: scan the arcs for every pair
+    a <- 0; $while (a < n) { b <- 0; $while (b < n) { $if (a == b) { out[(a * n + b) as uint64] <- 1.0; } $else { out[(a * n + b) as uint64] <- 0.0; } b += 1; } a += 1; }
+    it <- 0;
+    $while (it < max_iter) {
+        diff <- 0.0;
+        a <- 0;
+        $while (a < n) {
+            b <- 0;
+            $while (b < n) {
+                $if (a == b) { fws[(a * n + b) as uint64] <- 1.0; }
+                $else {
+                    s <- 0.0; i <- 0; $var: int64 ia <- 0; $var: int64 ib <- 0;
+                    # sum of S(i, j) over in neighbours i of a and j of b
+                    $var: int64 x <- 0;
+                    $while (x < n) {
+                        $if (csr_has_edge(off, cols, x, a)) {
+                            ia += 1;
+                            $var: int64 y <- 0;
+                            $while (y < n) { $if (csr_has_edge(off, cols, y, b)) { s <- s + out[(x * n + y) as uint64]; } y += 1; }
+                        }
+                        $if (csr_has_edge(off, cols, x, b)) { ib += 1; }
+                        x += 1;
+                    }
+                    $if (ia == 0 || ib == 0) { fws[(a * n + b) as uint64] <- 0.0; } $else { fws[(a * n + b) as uint64] <- importance * s / ((ia * ib) as float64); }
+                }
+                v <- fws[(a * n + b) as uint64] - out[(a * n + b) as uint64]; $if (v < 0.0) { v <- 0.0 - v; } $if (v > diff) { diff <- v; }
+                b += 1;
+            }
+            a += 1;
+        }
+        i <- 0; $while (i < n * n) { out[i as uint64] <- fws[i as uint64]; i += 1; }
+        it += 1;
+        $if (diff < tol) { $break; }
+    }
+    $ret it;
+}

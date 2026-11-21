@@ -1,0 +1,652 @@
+$lang: 8;
+# graph_community.vtra : community detection over symmetric csr stores of undirected graphs (dense working matrices: meant for graphs of a few hundred vertices).
+# Return value: count >= 0 or the negated error code. Labels are 0 .. count - 1 in order of first appearance unless stated.
+#   greedy_modularity_communities(n, off, cols, comm, fws[n n + 2 n], iws[2 n]) -> communities   Clauset-Newman-Moore merging of the pair with the best modularity gain while it is positive
+#   louvain_partitions(n, off, cols, out[levels n], fws[3 n n + 3 n], iws[6 n]) -> levels   every aggregation level of the Louvain method (deterministic vertex order); out[level n + v] = community of v
+#   girvan_newman_hierarchy(n, off, cols, out[levels n], ws[...]) -> levels   removes the edge of highest betweenness until the component count grows, one partition per growth step
+#   asyn_label_propagation(n, off, cols, seed, comm, max_pass, ws[2 n + 2]) -> passes   asynchronous label propagation in random vertex order
+#   asyn_fluid_communities(n, off, cols, k, seed, comm, max_pass, fws[k], ws[3 n]) -> passes   fluid communities (connected graph, k <= n)
+#   markov_clustering_mcl(n, off, cols, expansion, inflation, max_iter, comm, fws[2 n n]) -> clusters
+#   kernighan_lin_bisection(n, off, cols, seed, part, max_pass, ws[4 n + 2]) -> cut size   balanced bisection (sizes differ by at most one), part[v] in {0, 1}
+#   k_clique_communities(n, off, cols, k, starts, members, ws[...]) -> communities   clique percolation (n <= 62): maximal cliques of size >= k joined when they share k - 1 vertices
+#   spectral_clustering_graph(n, off, cols, k, comm, fws[3 n n + 4 n]) -> k   k smallest eigenvectors of the normalised Laplacian, rows normalised, farthest first k means
+$import: $sc::data_structures;
+$import: ../errors;
+$import: ../kit/access;
+$import: ../kit/fmath;
+$import: ./components;
+$import: ./brandes;
+$import: ./sets;
+
+$fn:"cm_relabel"(int64 n, &[int64] comm, &[int64] ws) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 u <- 0;
+    gfill(ws, 0, n, 0 - 1);
+    v <- 0;
+    $while (v < n) {
+        $if (ws[comm[v as uint64] as uint64] < 0) { ws[comm[v as uint64] as uint64] <- cnt; cnt += 1; }
+        v += 1;
+    }
+    v <- 0; $while (v < n) { comm[v as uint64] <- ws[comm[v as uint64] as uint64]; v += 1; }
+    $ret cnt;
+}
+
+# comm labels may use any id below n on entry; ws needs n words
+$fn:"greedy_modularity_communities"(int64 n, &[int64] off, &[int64] cols, &[int64] comm, &[float64] fws, &[int64] iws) -> int64 {
+    $var: int64 m2 <- 0;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 k <- 0;
+    $var: int64 bi <- 0;
+    $var: int64 bj <- 0;
+    $var: float64 best <- 0.0;
+    $var: float64 gain <- 0.0;
+    $var: float64 tot <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1 || !gneed(comm, n) || !gneed(iws, 2 * n) || (fws.len as int64) < gsat_add(gsat_mul(n, n), 2 * n)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m2 <- off[n as uint64];
+    i <- 0; $while (i < n) { comm[i as uint64] <- i; iws[(n + i) as uint64] <- 1; i += 1; }
+    $if (m2 == 0) { $ret cm_relabel(n, comm, iws); }
+    tot <- m2 as float64;
+    i <- 0; $while (i < n * n) { fws[i as uint64] <- 0.0; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        k <- off[i as uint64];
+        $while (k < off[(i + 1) as uint64]) { fws[(i * n + cols[k as uint64]) as uint64] <- fws[(i * n + cols[k as uint64]) as uint64] + 1.0 / tot; k += 1; }
+        i += 1;
+    }
+    # a_i = row sums
+    i <- 0; $while (i < n) { fws[(n * n + i) as uint64] <- 0.0; j <- 0; $while (j < n) { fws[(n * n + i) as uint64] <- fws[(n * n + i) as uint64] + fws[(i * n + j) as uint64]; j += 1; } i += 1; }
+    $while (true) {
+        best <- 0.0; bi <- 0 - 1; bj <- 0 - 1;
+        i <- 0;
+        $while (i < n) {
+            $if (iws[(n + i) as uint64] == 1) {
+                j <- i + 1;
+                $while (j < n) {
+                    $if (iws[(n + j) as uint64] == 1 && fws[(i * n + j) as uint64] > 0.0) {
+                        gain <- 2.0 * (fws[(i * n + j) as uint64] - fws[(n * n + i) as uint64] * fws[(n * n + j) as uint64]);
+                        $if (gain > best + 0.000000000001) { best <- gain; bi <- i; bj <- j; }
+                    }
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+        $if (bi < 0) { $break; }
+        # merge bj into bi
+        k <- 0;
+        $while (k < n) {
+            $if (k != bi && k != bj) { fws[(bi * n + k) as uint64] <- fws[(bi * n + k) as uint64] + fws[(bj * n + k) as uint64]; fws[(k * n + bi) as uint64] <- fws[(bi * n + k) as uint64]; }
+            k += 1;
+        }
+        fws[(bi * n + bi) as uint64] <- fws[(bi * n + bi) as uint64] + fws[(bj * n + bj) as uint64] + 2.0 * fws[(bi * n + bj) as uint64];
+        fws[(n * n + bi) as uint64] <- fws[(n * n + bi) as uint64] + fws[(n * n + bj) as uint64];
+        iws[(n + bj) as uint64] <- 0;
+        k <- 0; $while (k < n) { fws[(bj * n + k) as uint64] <- 0.0; fws[(k * n + bj) as uint64] <- 0.0; k += 1; }
+        i <- 0; $while (i < n) { $if (comm[i as uint64] == bj) { comm[i as uint64] <- bi; } i += 1; }
+    }
+    $ret cm_relabel(n, comm, iws);
+}
+
+# Louvain on a dense weight matrix of the current level (arc counts, the diagonal holds the arcs inside an aggregate); fws: weights (n n), degrees (n), community totals (n), gain scratch (n)
+$fn:"louvain_partitions"(int64 n, &[int64] off, &[int64] cols, &[int64] out, &[float64] fws, &[int64] iws) -> int64 {
+    $var: int64 lv <- 0;
+    $var: int64 cur <- n;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 k <- 0;
+    $var: int64 c <- 0;
+    $var: int64 best <- 0;
+    $var: int64 old <- 0;
+    $var: int64 moved <- 0;
+    $var: int64 pass <- 0;
+    $var: float64 big <- 0.0;
+    $var: float64 kic <- 0.0;
+    $var: float64 gain <- 0.0;
+    $var: float64 bestgain <- 0.0;
+    $var: int64 ncomm <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1 || (fws.len as int64) < gsat_add(gsat_mul(3, gsat_mul(n, n)), 3 * n) || !gneed(iws, 6 * n)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if ((out.len as int64) < gsat_mul(n, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    big <- off[n as uint64] as float64;
+    # fws layout: W (n n), next level W (n n) at 2 n n + ..., degrees at 3 n n, totals at 3 n n + n; iws: node community (n), vertex -> aggregate (n), label map (n)
+    i <- 0; $while (i < n * n) { fws[i as uint64] <- 0.0; i += 1; }
+    i <- 0; $while (i < n) { k <- off[i as uint64]; $while (k < off[(i + 1) as uint64]) { fws[(i * n + cols[k as uint64]) as uint64] <- fws[(i * n + cols[k as uint64]) as uint64] + 1.0; k += 1; } iws[(n + i) as uint64] <- i; i += 1; }
+    $if (big == 0.0) { i <- 0; $while (i < n) { out[i as uint64] <- i; i += 1; } $ret 1; }
+    $while (lv < n) {
+        # degrees and one community per node
+        i <- 0; $while (i < cur) { fws[(3 * n * n + i) as uint64] <- 0.0; j <- 0; $while (j < cur) { fws[(3 * n * n + i) as uint64] <- fws[(3 * n * n + i) as uint64] + fws[(i * n + j) as uint64]; j += 1; } iws[i as uint64] <- i; fws[(3 * n * n + n + i) as uint64] <- fws[(3 * n * n + i) as uint64]; i += 1; }
+        moved <- 0; pass <- 0;
+        $while (pass < 100) {
+            $var: int64 changed <- 0;
+            i <- 0;
+            $while (i < cur) {
+                old <- iws[i as uint64];
+                # weights from i to every community (self loop excluded), stored in the gain scratch of the totals area (n entries after the totals)
+                j <- 0; $while (j < cur) { fws[(3 * n * n + 2 * n + j) as uint64] <- 0.0; j += 1; }
+                j <- 0; $while (j < cur) { $if (j != i) { c <- iws[j as uint64]; fws[(3 * n * n + 2 * n + c) as uint64] <- fws[(3 * n * n + 2 * n + c) as uint64] + fws[(i * n + j) as uint64]; } j += 1; }
+                fws[(3 * n * n + n + old) as uint64] <- fws[(3 * n * n + n + old) as uint64] - fws[(3 * n * n + i) as uint64];
+                best <- old; bestgain <- fws[(3 * n * n + 2 * n + old) as uint64] - fws[(3 * n * n + n + old) as uint64] * fws[(3 * n * n + i) as uint64] / big;
+                c <- 0;
+                $while (c < cur) {
+                    $if (c != old && fws[(3 * n * n + 2 * n + c) as uint64] > 0.0) {
+                        gain <- fws[(3 * n * n + 2 * n + c) as uint64] - fws[(3 * n * n + n + c) as uint64] * fws[(3 * n * n + i) as uint64] / big;
+                        $if (gain > bestgain + 0.000000000001) { bestgain <- gain; best <- c; }
+                    }
+                    c += 1;
+                }
+                fws[(3 * n * n + n + best) as uint64] <- fws[(3 * n * n + n + best) as uint64] + fws[(3 * n * n + i) as uint64];
+                $if (best != old) { iws[i as uint64] <- best; changed <- 1; moved += 1; }
+                i += 1;
+            }
+            $if (changed == 0) { $break; }
+            pass += 1;
+        }
+        # relabel communities densely and write the partition of the original vertices
+        gfill(iws, 2 * n, 3 * n, 0 - 1);
+        ncomm <- 0;
+        i <- 0; $while (i < cur) { $if (iws[(2 * n + iws[i as uint64]) as uint64] < 0) { iws[(2 * n + iws[i as uint64]) as uint64] <- ncomm; ncomm += 1; } i += 1; }
+        i <- 0; $while (i < n) { out[(lv * n + i) as uint64] <- iws[(2 * n + iws[iws[(n + i) as uint64] as uint64]) as uint64]; i += 1; }
+        # map the original vertices to the new aggregates
+        i <- 0; $while (i < n) { iws[(n + i) as uint64] <- iws[(2 * n + iws[iws[(n + i) as uint64] as uint64]) as uint64]; i += 1; }
+        lv += 1;
+        $if (ncomm == cur) { $break; }
+        # aggregate: new weight matrix (ncomm x ncomm) in the second block
+        i <- 0; $while (i < ncomm * ncomm) { fws[(n * n + i) as uint64] <- 0.0; i += 1; }
+        i <- 0;
+        $while (i < cur) {
+            j <- 0;
+            $while (j < cur) {
+                $var: int64 ci <- iws[(2 * n + iws[i as uint64]) as uint64]; $var: int64 cj <- iws[(2 * n + iws[j as uint64]) as uint64];
+                fws[(n * n + ci * ncomm + cj) as uint64] <- fws[(n * n + ci * ncomm + cj) as uint64] + fws[(i * n + j) as uint64];
+                j += 1;
+            }
+            i += 1;
+        }
+        i <- 0; $while (i < ncomm) { j <- 0; $while (j < ncomm) { fws[(i * n + j) as uint64] <- fws[(n * n + i * ncomm + j) as uint64]; j += 1; } i += 1; }
+        cur <- ncomm;
+        $if (cur == 1) { $break; }
+    }
+    $ret lv;
+}
+
+# ws: edge ends (2 me), alive flags (me), csr offsets (n + 1), csr targets (2 me), bc arc values live in the float slice created inside, comp labels (n), dsu (n), brandes ints (4 n); needs gsat sized memory: 12 me + 14 n + 64
+$fn:"girvan_newman_hierarchy"(int64 n, &[int64] off, &[int64] cols, &[int64] out, &[int64] ws, &[float64] fws) -> int64 {
+    $var: int64 me <- 0;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 e <- 0;
+    $var: int64 alive <- 0;
+    $var: int64 levels <- 0;
+    $var: int64 prevc <- 0;
+    $var: int64 cc <- 0;
+    $var: int64 st <- 0;
+    $var: int64 bestE <- 0;
+    $var: float64 bestv <- 0.0;
+    $var: int64 i <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1 || (out.len as int64) < gsat_mul(n, n)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    u <- 0; $while (u < n) { k <- off[u as uint64]; $while (k < off[(u + 1) as uint64]) { $if (cols[k as uint64] > u) { me += 1; } k += 1; } u += 1; }
+    $if (!gneed(ws, 12 * me + 14 * n + 64) || (fws.len as int64) < 2 * me + 2 * n + 8) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] eu <- ws[0:(me as uint64)];
+    $var: &[int64] ev <- ws[(me as uint64):((2 * me) as uint64)];
+    $var: &[int64] al <- ws[((2 * me) as uint64):((3 * me) as uint64)];
+    $var: &[int64] coff <- ws[((3 * me) as uint64):((3 * me + n + 1) as uint64)];
+    $var: &[int64] ccols <- ws[((3 * me + n + 1) as uint64):((5 * me + n + 1) as uint64)];
+    $var: &[int64] comp <- ws[((5 * me + n + 1) as uint64):((5 * me + 2 * n + 1) as uint64)];
+    $var: &[int64] dsu <- ws[((5 * me + 2 * n + 1) as uint64):((5 * me + 3 * n + 1) as uint64)];
+    $var: &[int64] biws <- ws[((5 * me + 3 * n + 1) as uint64):((5 * me + 7 * n + 8) as uint64)];
+    $var: &[int64] tsrc <- ws[((5 * me + 7 * n + 8) as uint64):((6 * me + 7 * n + 8) as uint64)];
+    $var: &[int64] tdst <- ws[((6 * me + 7 * n + 8) as uint64):((7 * me + 7 * n + 8) as uint64)];
+    $var: &[float64] bc <- fws[0:((2 * me) as uint64)];
+    $var: &[float64] bfw <- fws[((2 * me) as uint64):((2 * me + 2 * n) as uint64)];
+    e <- 0;
+    u <- 0; $while (u < n) { k <- off[u as uint64]; $while (k < off[(u + 1) as uint64]) { $if (cols[k as uint64] > u) { eu[e as uint64] <- u; ev[e as uint64] <- cols[k as uint64]; al[e as uint64] <- 1; e += 1; } k += 1; } u += 1; }
+    alive <- me;
+    prevc <- 0;
+    $while (true) {
+        # current graph and its components
+        k <- 0; i <- 0;
+        $while (i < me) { $if (al[i as uint64] == 1) { tsrc[k as uint64] <- eu[i as uint64]; tdst[k as uint64] <- ev[i as uint64]; k += 1; } i += 1; }
+        st <- csr_build(n, k, tsrc, tdst, false, coff, ccols);
+        $if (st != 0) { $ret 0 - st; }
+        cc <- weakly_connected_components(n, coff, ccols, comp, dsu);
+        $if (cc < 0) { $ret cc; }
+        $if (cc > prevc) {
+            $if ((levels + 1) * n > (out.len as int64)) { $ret 0 - ERR_GALGO_CAPACITY; }
+            i <- 0; $while (i < n) { out[(levels * n + i) as uint64] <- comp[i as uint64]; i += 1; }
+            levels += 1; prevc <- cc;
+        }
+        $if (alive == 0) { $break; }
+        st <- edge_betweenness_centrality(n, coff, ccols, false, false, bc, biws, bfw);
+        $if (st != 0) { $ret st; }
+        # the alive edge with the highest betweenness (first on ties)
+        bestE <- 0 - 1; bestv <- 0.0 - 1.0; i <- 0;
+        $while (i < me) {
+            $if (al[i as uint64] == 1) {
+                u <- eu[i as uint64]; k <- coff[u as uint64];
+                $while (ccols[k as uint64] != ev[i as uint64]) { k += 1; }
+                $if (bc[k as uint64] > bestv + 0.000000000001) { bestv <- bc[k as uint64]; bestE <- i; }
+            }
+            i += 1;
+        }
+        al[bestE as uint64] <- 0; alive -= 1;
+    }
+    $ret levels;
+}
+
+$fn:"asyn_label_propagation"(int64 n, &[int64] off, &[int64] cols, int64 seed, &[int64] comm, int64 max_pass, &[int64] ws) -> int64 {
+    $var: int64 pass <- 0;
+    $var: int64 i <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 best <- 0;
+    $var: int64 ties <- 0;
+    $var: int64 pick <- 0;
+    $var: int64 j <- 0;
+    $var: int64 t <- 0;
+    $var: bool stable <- false;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1 || max_pass < 1 || !gneed(comm, n) || !gneed(ws, 2 * n + 2)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    ws[(2 * n) as uint64] <- seed; $if (seed == 0) { ws[(2 * n) as uint64] <- 88172645463325252; }
+    $var: &[int64] rs <- ws[((2 * n) as uint64):((2 * n + 1) as uint64)];
+    v <- 0; $while (v < n) { comm[v as uint64] <- v; ws[(n + v) as uint64] <- v; v += 1; }
+    $while (pass < max_pass && !stable) {
+        # random visiting order
+        i <- n - 1; $while (i > 0) { j <- grand_below(rs, i + 1); t <- ws[(n + i) as uint64]; ws[(n + i) as uint64] <- ws[(n + j) as uint64]; ws[(n + j) as uint64] <- t; i -= 1; }
+        i <- 0;
+        $while (i < n) {
+            v <- ws[(n + i) as uint64];
+            $if (off[(v + 1) as uint64] > off[v as uint64]) {
+                gfill(ws, 0, n, 0);
+                k <- off[v as uint64]; $while (k < off[(v + 1) as uint64]) { $if (cols[k as uint64] != v) { ws[comm[cols[k as uint64] as uint64] as uint64] += 1; } k += 1; }
+                best <- 0; j <- 0; $while (j < n) { $if (ws[j as uint64] > best) { best <- ws[j as uint64]; } j += 1; }
+                $if (best > 0) {
+                    ties <- 0; j <- 0; $while (j < n) { $if (ws[j as uint64] == best) { ties += 1; } j += 1; }
+                    pick <- grand_below(rs, ties); j <- 0;
+                    $while (j < n) { $if (ws[j as uint64] == best) { $if (pick == 0) { comm[v as uint64] <- j; $break; } pick -= 1; } j += 1; }
+                }
+            }
+            i += 1;
+        }
+        # stable when every label is a most frequent label among the neighbours
+        stable <- true; v <- 0;
+        $while (v < n && stable) {
+            $if (off[(v + 1) as uint64] > off[v as uint64]) {
+                gfill(ws, 0, n, 0);
+                k <- off[v as uint64]; $while (k < off[(v + 1) as uint64]) { $if (cols[k as uint64] != v) { ws[comm[cols[k as uint64] as uint64] as uint64] += 1; } k += 1; }
+                best <- 0; j <- 0; $while (j < n) { $if (ws[j as uint64] > best) { best <- ws[j as uint64]; } j += 1; }
+                $if (best > 0 && ws[comm[v as uint64] as uint64] != best) { stable <- false; }
+            }
+            v += 1;
+        }
+        pass += 1;
+    }
+    gfill(ws, 0, n, 0);
+    $ret pass;
+}
+
+$fn:"asyn_fluid_communities"(int64 n, &[int64] off, &[int64] cols, int64 k, int64 seed, &[int64] comm, int64 max_pass, &[float64] fws, &[int64] ws) -> int64 {
+    $var: int64 pass <- 0;
+    $var: int64 i <- 0;
+    $var: int64 v <- 0;
+    $var: int64 j <- 0;
+    $var: int64 t <- 0;
+    $var: int64 e <- 0;
+    $var: int64 c <- 0;
+    $var: int64 ties <- 0;
+    $var: int64 pick <- 0;
+    $var: int64 changed <- 0;
+    $var: int64 newc <- 0;
+    $var: float64 best <- 0.0;
+    $var: float64 s <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1 || k < 1 || k > n || max_pass < 1 || !gneed(comm, n) || !gneed(ws, 3 * n + 2) || (fws.len as int64) < 2 * k + 2) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (number_connected_components(n, off, cols, ws[0:((2 * n) as uint64)]) != 1) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+    ws[(2 * n) as uint64] <- seed; $if (seed == 0) { ws[(2 * n) as uint64] <- 88172645463325252; }
+    $var: &[int64] rs <- ws[((2 * n) as uint64):((2 * n + 1) as uint64)];
+    v <- 0; $while (v < n) { comm[v as uint64] <- 0 - 1; ws[(n + v) as uint64] <- v; v += 1; }
+    # the k initial vertices: the first k of a random order
+    i <- n - 1; $while (i > 0) { j <- grand_below(rs, i + 1); t <- ws[(n + i) as uint64]; ws[(n + i) as uint64] <- ws[(n + j) as uint64]; ws[(n + j) as uint64] <- t; i -= 1; }
+    c <- 0; $while (c < k) { comm[ws[(n + c) as uint64] as uint64] <- c; fws[c as uint64] <- 1.0; c += 1; }
+    $while (pass < max_pass) {
+        changed <- 0;
+        i <- n - 1; $while (i > 0) { j <- grand_below(rs, i + 1); t <- ws[(n + i) as uint64]; ws[(n + i) as uint64] <- ws[(n + j) as uint64]; ws[(n + j) as uint64] <- t; i -= 1; }
+        i <- 0;
+        $while (i < n) {
+            v <- ws[(n + i) as uint64];
+            c <- 0; $while (c < k) { fws[(k + c) as uint64] <- 0.0; c += 1; }
+            $if (comm[v as uint64] >= 0) { fws[(k + comm[v as uint64]) as uint64] <- fws[(k + comm[v as uint64]) as uint64] + 1.0 / fws[comm[v as uint64] as uint64]; }
+            e <- off[v as uint64];
+            $while (e < off[(v + 1) as uint64]) { $if (comm[cols[e as uint64] as uint64] >= 0 && cols[e as uint64] != v) { fws[(k + comm[cols[e as uint64] as uint64]) as uint64] <- fws[(k + comm[cols[e as uint64] as uint64]) as uint64] + 1.0 / fws[comm[cols[e as uint64] as uint64] as uint64]; } e += 1; }
+            best <- 0.0; c <- 0; $while (c < k) { $if (fws[(k + c) as uint64] > best + 0.000000000001) { best <- fws[(k + c) as uint64]; } c += 1; }
+            $if (best > 0.0 && (comm[v as uint64] < 0 || fws[(k + comm[v as uint64]) as uint64] < best - 0.000000000001)) {
+                ties <- 0; c <- 0; $while (c < k) { $if (fws[(k + c) as uint64] > best - 0.000000000001) { ties += 1; } c += 1; }
+                pick <- grand_below(rs, ties); newc <- 0 - 1; c <- 0;
+                $while (c < k && newc < 0) { $if (fws[(k + c) as uint64] > best - 0.000000000001) { $if (pick == 0) { newc <- c; } pick -= 1; } c += 1; }
+                # keep every community non empty: a vertex that is the only member of its community stays
+                $if (comm[v as uint64] >= 0) {
+                    $var: int64 size <- 0; j <- 0; $while (j < n) { $if (comm[j as uint64] == comm[v as uint64]) { size += 1; } j += 1; }
+                    $if (size > 1) { $var: int64 oldc <- comm[v as uint64]; comm[v as uint64] <- newc; changed <- 1; $var: int64 s1 <- size - 1; fws[oldc as uint64] <- s1 as float64; $var: int64 s2 <- 0; j <- 0; $while (j < n) { $if (comm[j as uint64] == newc) { s2 += 1; } j += 1; } fws[newc as uint64] <- s2 as float64; }
+                } $else {
+                    comm[v as uint64] <- newc; changed <- 1; $var: int64 s3 <- 0; j <- 0; $while (j < n) { $if (comm[j as uint64] == newc) { s3 += 1; } j += 1; } fws[newc as uint64] <- s3 as float64;
+                }
+            }
+            i += 1;
+        }
+        pass += 1;
+        $if (changed == 0) { $var: bool full <- true; v <- 0; $while (v < n) { $if (comm[v as uint64] < 0) { full <- false; } v += 1; } $if (full) { $break; } }
+    }
+    v <- 0; $while (v < n) { $if (comm[v as uint64] < 0) { comm[v as uint64] <- 0; } v += 1; }
+    $ret pass;
+}
+
+$fn:"cm_mul"(int64 n, &[float64] a, &[float64] b, &[float64] c) {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 k <- 0;
+    $var: float64 s <- 0.0;
+    i <- 0;
+    $while (i < n) { j <- 0; $while (j < n) { s <- 0.0; k <- 0; $while (k < n) { s <- s + a[(i * n + k) as uint64] * b[(k * n + j) as uint64]; k += 1; } c[(i * n + j) as uint64] <- s; j += 1; } i += 1; }
+    $ret;
+}
+
+$fn:"cm_colnorm"(int64 n, &[float64] m) {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: float64 s <- 0.0;
+    j <- 0;
+    $while (j < n) {
+        s <- 0.0; i <- 0; $while (i < n) { s <- s + m[(i * n + j) as uint64]; i += 1; }
+        $if (s > 0.0) { i <- 0; $while (i < n) { m[(i * n + j) as uint64] <- m[(i * n + j) as uint64] / s; i += 1; } }
+        j += 1;
+    }
+    $ret;
+}
+
+$fn:"markov_clustering_mcl"(int64 n, &[int64] off, &[int64] cols, int64 expansion, float64 inflation, int64 max_iter, &[int64] comm, &[float64] fws) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 k <- 0;
+    $var: int64 it <- 0;
+    $var: int64 e <- 0;
+    $var: int64 best <- 0;
+    $var: float64 diff <- 0.0;
+    $var: float64 x <- 0.0;
+    $var: float64 bv <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1 || expansion < 1 || inflation <= 1.0 || max_iter < 1 || !gneed(comm, n) || (fws.len as int64) < gsat_mul(3, gsat_mul(n, n))) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $var: &[float64] mm <- fws[0:((n * n) as uint64)];
+    $var: &[float64] t1 <- fws[((n * n) as uint64):((2 * n * n) as uint64)];
+    $var: &[float64] t2 <- fws[((2 * n * n) as uint64):((3 * n * n) as uint64)];
+    i <- 0; $while (i < n * n) { mm[i as uint64] <- 0.0; i += 1; }
+    i <- 0; $while (i < n) { mm[(i * n + i) as uint64] <- 1.0; k <- off[i as uint64]; $while (k < off[(i + 1) as uint64]) { $if (cols[k as uint64] != i) { mm[(i * n + cols[k as uint64]) as uint64] <- mm[(i * n + cols[k as uint64]) as uint64] + 1.0; } k += 1; } i += 1; }
+    cm_colnorm(n, mm);
+    it <- 0;
+    $while (it < max_iter) {
+        # expansion: mm^expansion
+        i <- 0; $while (i < n * n) { t1[i as uint64] <- mm[i as uint64]; i += 1; }
+        e <- 1;
+        $while (e < expansion) { cm_mul(n, t1, mm, t2); i <- 0; $while (i < n * n) { t1[i as uint64] <- t2[i as uint64]; i += 1; } e += 1; }
+        # inflation and renormalisation
+        i <- 0;
+        $while (i < n * n) {
+            x <- t1[i as uint64];
+            $if (x > 0.000000000001) { t1[i as uint64] <- gexp(inflation * gln(x)); } $else { t1[i as uint64] <- 0.0; }
+            i += 1;
+        }
+        cm_colnorm(n, t1);
+        i <- 0; $while (i < n * n) { $if (t1[i as uint64] < 0.0000000001) { t1[i as uint64] <- 0.0; } i += 1; }
+        cm_colnorm(n, t1);
+        diff <- 0.0; i <- 0;
+        $while (i < n * n) { x <- t1[i as uint64] - mm[i as uint64]; $if (x < 0.0) { x <- 0.0 - x; } $if (x > diff) { diff <- x; } mm[i as uint64] <- t1[i as uint64]; i += 1; }
+        it += 1;
+        $if (diff < 0.000000001) { $break; }
+    }
+    # every column joins the attractor row with the largest value
+    j <- 0;
+    $while (j < n) {
+        best <- 0; bv <- 0.0 - 1.0; i <- 0;
+        $while (i < n) { $if (mm[(i * n + j) as uint64] > bv + 0.000000001) { bv <- mm[(i * n + j) as uint64]; best <- i; } i += 1; }
+        comm[j as uint64] <- best;
+        j += 1;
+    }
+    $ret mcl_finish(n, comm);
+}
+
+$fn:"mcl_finish"(int64 n, &[int64] comm) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 u <- 0;
+    $var: bool seen <- false;
+    # relabel by first appearance (labels are row indices below n): scan with a quadratic search to avoid scratch memory
+    $var: int64 w <- 0;
+    v <- 0;
+    $while (v < n) {
+        seen <- false; u <- 0;
+        $while (u < v) { $if (comm[u as uint64] == comm[v as uint64] || comm[u as uint64] == 0 - 1 - comm[v as uint64]) { seen <- true; } u += 1; }
+        v += 1;
+    }
+    # two pass relabelling through offsets: mark first occurrences with negative codes
+    v <- 0;
+    $while (v < n) {
+        $if (comm[v as uint64] >= 0) {
+            w <- comm[v as uint64];
+            u <- v; $while (u < n) { $if (comm[u as uint64] == w) { comm[u as uint64] <- 0 - 1 - cnt; } u += 1; }
+            cnt += 1;
+        }
+        v += 1;
+    }
+    v <- 0; $while (v < n) { comm[v as uint64] <- 0 - 1 - comm[v as uint64]; v += 1; }
+    $ret cnt;
+}
+
+$fn:"kernighan_lin_bisection"(int64 n, &[int64] off, &[int64] cols, int64 seed, &[int64] part, int64 max_pass, &[int64] ws) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 k <- 0;
+    $var: int64 t <- 0;
+    $var: int64 pass <- 0;
+    $var: int64 half <- n // 2;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 bestg <- 0;
+    $var: int64 g <- 0;
+    $var: int64 step <- 0;
+    $var: int64 cum <- 0;
+    $var: int64 bestcum <- 0;
+    $var: int64 bestk <- 0;
+    $var: int64 cut <- 0;
+    $var: int64 x <- 0;
+    $var: int64 ea <- 0;
+    $var: int64 eb <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 2 || max_pass < 1 || !gneed(part, n) || !gneed(ws, 6 * n + 2)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    ws[(5 * n) as uint64] <- seed; $if (seed == 0) { ws[(5 * n) as uint64] <- 88172645463325252; }
+    $var: &[int64] rs <- ws[((5 * n) as uint64):((5 * n + 1) as uint64)];
+    i <- 0; $while (i < n) { ws[(4 * n + i) as uint64] <- i; i += 1; }
+    i <- n - 1; $while (i > 0) { j <- grand_below(rs, i + 1); t <- ws[(4 * n + i) as uint64]; ws[(4 * n + i) as uint64] <- ws[(4 * n + j) as uint64]; ws[(4 * n + j) as uint64] <- t; i -= 1; }
+    i <- 0; $while (i < n) { $if (i < half) { part[ws[(4 * n + i) as uint64] as uint64] <- 0; } $else { part[ws[(4 * n + i) as uint64] as uint64] <- 1; } i += 1; }
+    $while (pass < max_pass) {
+        # D = external - internal degree; locked flags; pair log (a, b, cumulative gain) in the rest of ws
+        i <- 0;
+        $while (i < n) {
+            ws[i as uint64] <- 0; ws[(n + i) as uint64] <- 0;
+            k <- off[i as uint64]; $while (k < off[(i + 1) as uint64]) { $if (cols[k as uint64] != i) { $if (part[cols[k as uint64] as uint64] == part[i as uint64]) { ws[i as uint64] -= 1; } $else { ws[i as uint64] += 1; } } k += 1; }
+            i += 1;
+        }
+        step <- 0; cum <- 0; bestcum <- 0; bestk <- 0;
+        $while (step < half) {
+            bestg <- 0 - 1000000000; a <- 0 - 1; b <- 0 - 1;
+            i <- 0;
+            $while (i < n) {
+                $if (ws[(n + i) as uint64] == 0 && part[i as uint64] == 0) {
+                    j <- 0;
+                    $while (j < n) {
+                        $if (ws[(n + j) as uint64] == 0 && part[j as uint64] == 1) {
+                            g <- ws[i as uint64] + ws[j as uint64]; $if (csr_has_edge(off, cols, i, j)) { g -= 2; }
+                            $if (g > bestg) { bestg <- g; a <- i; b <- j; }
+                        }
+                        j += 1;
+                    }
+                }
+                i += 1;
+            }
+            $if (a < 0 || b < 0) { $break; }
+            ws[(n + a) as uint64] <- 1; ws[(n + b) as uint64] <- 1;
+            ws[(2 * n + 2 * step) as uint64] <- a; ws[(2 * n + 2 * step + 1) as uint64] <- b;
+            cum += bestg; step += 1;
+            $if (cum > bestcum) { bestcum <- cum; bestk <- step; }
+            # update D of the unlocked vertices
+            x <- 0;
+            $while (x < n) {
+                $if (ws[(n + x) as uint64] == 0) {
+                    ea <- 0; eb <- 0; $if (csr_has_edge(off, cols, x, a)) { ea <- 1; } $if (csr_has_edge(off, cols, x, b)) { eb <- 1; }
+                    $if (part[x as uint64] == 0) { ws[x as uint64] += 2 * (ea - eb); } $else { ws[x as uint64] += 2 * (eb - ea); }
+                }
+                x += 1;
+            }
+        }
+        $if (bestcum <= 0) { $break; }
+        i <- 0;
+        $while (i < bestk) { part[ws[(2 * n + 2 * i) as uint64] as uint64] <- 1; part[ws[(2 * n + 2 * i + 1) as uint64] as uint64] <- 0; i += 1; }
+        pass += 1;
+    }
+    i <- 0; $while (i < n) { k <- off[i as uint64]; $while (k < off[(i + 1) as uint64]) { $if (cols[k as uint64] > i && part[cols[k as uint64] as uint64] != part[i as uint64]) { cut += 1; } k += 1; } i += 1; }
+    $ret cut;
+}
+
+# layout of ws: clique lengths (L), members (L n), masks (L), union find (L), community masks (L), clique search scratch (3 n + 32); L = 256
+$fn:"k_clique_communities"(int64 n, &[int64] off, &[int64] cols, int64 k, &[int64] starts, &[int64] members, &[int64] ws) -> int64 {
+    $var: int64 lcap <- 256;
+    $var: int64 nc <- 0;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 a <- 0;
+    $var: int64 pos <- 0;
+    $var: int64 cm <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 v <- 0;
+    $var: int64 root <- 0;
+    $var: int64 shared <- 0;
+    $if (n > 62) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || k < 2) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, lcap * (n + 4) + 3 * n + 64) || !gneed(starts, n + 1)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] clen <- ws[0:(lcap as uint64)];
+    $var: &[int64] cv <- ws[(lcap as uint64):((lcap + lcap * n) as uint64)];
+    $var: &[int64] mask <- ws[((lcap + lcap * n) as uint64):((2 * lcap + lcap * n) as uint64)];
+    $var: &[int64] dsu <- ws[((2 * lcap + lcap * n) as uint64):((3 * lcap + lcap * n) as uint64)];
+    $var: &[int64] cmask <- ws[((3 * lcap + lcap * n) as uint64):((4 * lcap + lcap * n) as uint64)];
+    $var: &[int64] bk <- ws[((4 * lcap + lcap * n) as uint64):(ws.len)];
+    nc <- bron_kerbosch_max_cliques(n, off, cols, lcap, clen, cv, bk);
+    $if (nc < 0) { $ret nc; }
+    $if (nc >= lcap) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+    pos <- 0; i <- 0;
+    $while (i < nc) {
+        cm <- 0; a <- 0; $while (a < clen[i as uint64]) { cm <- cm + ((1 <&s (cv[(pos + a) as uint64] as uint64)) as int64); a += 1; }
+        mask[i as uint64] <- cm; pos += clen[i as uint64]; dsu[i as uint64] <- i; i += 1;
+    }
+    i <- 0;
+    $while (i < nc) {
+        $if (clen[i as uint64] >= k) {
+            j <- i + 1;
+            $while (j < nc) {
+                $if (clen[j as uint64] >= k) {
+                    shared <- 0; v <- 0; $while (v < n) { $if ((((mask[i as uint64] as uint64) >&s (v as uint64)) & 1) == 1 && (((mask[j as uint64] as uint64) >&s (v as uint64)) & 1) == 1) { shared += 1; } v += 1; }
+                    $if (shared >= k - 1) { gdsu_union(dsu, i, j); }
+                }
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+    # communities: unions of the cliques of every class (only classes of cliques with size >= k)
+    i <- 0; $while (i < nc) { cmask[i as uint64] <- 0; i += 1; }
+    i <- 0; $while (i < nc) { $if (clen[i as uint64] >= k) { root <- gdsu_find(dsu, i); cmask[root as uint64] <- ((cmask[root as uint64] as uint64) | (mask[i as uint64] as uint64)) as int64; } i += 1; }
+    pos <- 0; cnt <- 0; i <- 0;
+    $while (i < nc) {
+        $if (clen[i as uint64] >= k && gdsu_find(dsu, i) == i) {
+            starts[cnt as uint64] <- pos;
+            v <- 0; $while (v < n) { $if ((((cmask[i as uint64] as uint64) >&s (v as uint64)) & 1) == 1) { $if (!gneed(members, pos + 1)) { $ret 0 - ERR_GALGO_CAPACITY; } members[pos as uint64] <- v; pos += 1; } v += 1; }
+            cnt += 1;
+        }
+        i += 1;
+    }
+    starts[cnt as uint64] <- pos;
+    $ret cnt;
+}
+
+$fn:"spectral_clustering_graph"(int64 n, &[int64] off, &[int64] cols, int64 k, &[int64] comm, &[float64] fws) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 c <- 0;
+    $var: int64 it <- 0;
+    $var: int64 d <- 0;
+    $var: int64 e <- 0;
+    $var: int64 best <- 0;
+    $var: int64 pick <- 0;
+    $var: float64 s <- 0.0;
+    $var: float64 bv <- 0.0;
+    $var: float64 x <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1 || k < 1 || k > n || !gneed(comm, n) || (fws.len as int64) < gsat_add(gsat_mul(3, gsat_mul(n, n)), 4 * n)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $var: &[float64] a <- fws[0:((n * n) as uint64)];
+    $var: &[float64] vec <- fws[((n * n) as uint64):((2 * n * n) as uint64)];
+    $var: &[float64] rows <- fws[((2 * n * n) as uint64):((3 * n * n) as uint64)];
+    $var: &[float64] deg <- fws[((3 * n * n) as uint64):((3 * n * n + n) as uint64)];
+    $var: &[float64] ctr <- fws[((3 * n * n + n) as uint64):((3 * n * n + 2 * n) as uint64)];
+    i <- 0;
+    $while (i < n) {
+        d <- 0; e <- off[i as uint64]; $while (e < off[(i + 1) as uint64]) { $if (cols[e as uint64] != i) { d += 1; } e += 1; }
+        $if (d == 0) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+        deg[i as uint64] <- 1.0 / sqrt(d as float64); i += 1;
+    }
+    i <- 0; $while (i < n * n) { a[i as uint64] <- 0.0; i += 1; }
+    i <- 0; $while (i < n) { a[(i * n + i) as uint64] <- 1.0; e <- off[i as uint64]; $while (e < off[(i + 1) as uint64]) { $if (cols[e as uint64] != i) { a[(i * n + cols[e as uint64]) as uint64] <- a[(i * n + cols[e as uint64]) as uint64] - deg[i as uint64] * deg[cols[e as uint64] as uint64]; } e += 1; } i += 1; }
+    gjacobi(n, a, vec);
+    # the k smallest eigenvalues: columns chosen by repeated scan, rows of the eigenvector matrix copied into rows[n k]
+    i <- 0; $while (i < n) { ctr[i as uint64] <- 0.0; i += 1; }
+    c <- 0;
+    $while (c < k) {
+        best <- 0 - 1; bv <- 0.0; j <- 0;
+        $while (j < n) { $if (ctr[j as uint64] == 0.0 && (best < 0 || a[(j * n + j) as uint64] < bv)) { best <- j; bv <- a[(j * n + j) as uint64]; } j += 1; }
+        ctr[best as uint64] <- 1.0;
+        i <- 0; $while (i < n) { rows[(i * k + c) as uint64] <- vec[(i * n + best) as uint64]; i += 1; }
+        c += 1;
+    }
+    # normalise the rows
+    i <- 0;
+    $while (i < n) {
+        s <- 0.0; c <- 0; $while (c < k) { s <- s + rows[(i * k + c) as uint64] * rows[(i * k + c) as uint64]; c += 1; }
+        $if (s > 0.0) { s <- sqrt(s); c <- 0; $while (c < k) { rows[(i * k + c) as uint64] <- rows[(i * k + c) as uint64] / s; c += 1; } }
+        i += 1;
+    }
+    # farthest first seeds: centres stored in vec[0 .. k k)
+    pick <- 0;
+    c <- 0;
+    $while (c < k) {
+        j <- 0; $while (j < k) { vec[(c * k + j) as uint64] <- rows[(pick * k + j) as uint64]; j += 1; }
+        # next seed: the row farthest from all chosen centres
+        best <- 0; bv <- 0.0 - 1.0; i <- 0;
+        $while (i < n) {
+            s <- 1.0e20; e <- 0;
+            $while (e <= c) { x <- 0.0; j <- 0; $while (j < k) { x <- x + (rows[(i * k + j) as uint64] - vec[(e * k + j) as uint64]) * (rows[(i * k + j) as uint64] - vec[(e * k + j) as uint64]); j += 1; } $if (x < s) { s <- x; } e += 1; }
+            $if (s > bv + 0.000000000001) { bv <- s; best <- i; }
+            i += 1;
+        }
+        pick <- best; c += 1;
+    }
+    # Lloyd iterations
+    it <- 0;
+    $while (it < 100) {
+        i <- 0;
+        $while (i < n) {
+            best <- 0; bv <- 1.0e20; c <- 0;
+            $while (c < k) { x <- 0.0; j <- 0; $while (j < k) { x <- x + (rows[(i * k + j) as uint64] - vec[(c * k + j) as uint64]) * (rows[(i * k + j) as uint64] - vec[(c * k + j) as uint64]); j += 1; } $if (x < bv - 0.000000000001) { bv <- x; best <- c; } c += 1; }
+            comm[i as uint64] <- best; i += 1;
+        }
+        c <- 0;
+        $while (c < k) {
+            e <- 0; j <- 0; $while (j < k) { ctr[j as uint64] <- 0.0; j += 1; }
+            i <- 0; $while (i < n) { $if (comm[i as uint64] == c) { e += 1; j <- 0; $while (j < k) { ctr[j as uint64] <- ctr[j as uint64] + rows[(i * k + j) as uint64]; j += 1; } } i += 1; }
+            $if (e > 0) { j <- 0; $while (j < k) { vec[(c * k + j) as uint64] <- ctr[j as uint64] / (e as float64); j += 1; } }
+            c += 1;
+        }
+        it += 1;
+    }
+    mcl_finish(n, comm); $ret k;
+}

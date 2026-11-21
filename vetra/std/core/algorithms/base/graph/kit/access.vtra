@@ -1,0 +1,84 @@
+$lang: 8;
+# graph_kit_access.vtra : small helpers shared by the graph algorithm modules (docs/.vetra/std/core/algorithms/base/graph/kit).
+#   gat(a, i) -> int64          a[i] with an int64 index          gput(a, i, v)         a[i] <- v
+#   gfill(a, lo, hi, v)         a[lo .. hi - 1] <- v              gneed(a, k) -> bool   a holds at least k words (k >= 0)
+#   gsat_add(a, b) -> int64     a + b for a, b >= 0, saturating at GALGO_INF (never wraps)
+#   gsat_mul(a, b) -> int64     a * b for a, b >= 0, saturating at GALGO_INF
+#   grand_next(st) -> int64     deterministic xorshift stream over st[0] (non negative 62 bit value; st[0] must not be 0)
+#   grand_below(st, bound) -> int64   value in 0 .. bound - 1 (bound >= 1)
+#   gdsu_find(par, x) -> int64  union find root with path halving; gdsu_union(par, a, b) -> bool (true when merged)
+#   gcsr_valid(n, off, cols) -> bool   offsets monotone, start at 0, targets in range, slices long enough
+$import: ../errors;
+
+$fn:"gat"(&[int64] a, int64 i) -> int64 { $ret a[i as uint64]; }
+$fn:"gput"(&[int64] a, int64 i, int64 v) { a[i as uint64] <- v; $ret; }
+
+$fn:"gfill"(&[int64] a, int64 lo, int64 hi, int64 v) {
+    $var: int64 i <- lo;
+    $while (i < hi) { a[i as uint64] <- v; i += 1; }
+    $ret;
+}
+
+$fn:"gneed"(&[int64] a, int64 k) -> bool { $ret k >= 0 && (a.len as int64) >= k; }
+
+$fn:"gsat_add"(int64 a, int64 b) -> int64 {
+    $if (a >= GALGO_INF || b >= GALGO_INF) { $ret GALGO_INF; }
+    $if (a > GALGO_INF - b) { $ret GALGO_INF; }
+    $ret a + b;
+}
+
+$fn:"gsat_mul"(int64 a, int64 b) -> int64 {
+    $if (a == 0 || b == 0) { $ret 0; }
+    $if (a >= GALGO_INF || b >= GALGO_INF) { $ret GALGO_INF; }
+    $if (a > GALGO_INF // b) { $ret GALGO_INF; }
+    $ret a * b;
+}
+
+$fn:"grand_next"(&[int64] st) -> int64 {
+    $var: uint64 x <- st[0] as uint64;
+    $if (x == 0) { x <- 88172645463325252; }
+    x <- x ^ (x <&s 13);
+    x <- x ^ (x >&s 7);
+    x <- x ^ (x <&s 17);
+    st[0] <- x as int64;
+    $ret ((x >&s 2) as int64);
+}
+
+$fn:"grand_below"(&[int64] st, int64 bound) -> int64 {
+    $if (bound <= 1) { $ret 0; }
+    $ret grand_next(st) % bound;
+}
+
+$fn:"gdsu_find"(&[int64] par, int64 x) -> int64 {
+    $var: int64 v <- x;
+    $while (par[v as uint64] != v) {
+        par[v as uint64] <- par[par[v as uint64] as uint64];
+        v <- par[v as uint64];
+    }
+    $ret v;
+}
+
+$fn:"gdsu_union"(&[int64] par, int64 a, int64 b) -> bool {
+    $var: int64 ra <- gdsu_find(par, a);
+    $var: int64 rb <- gdsu_find(par, b);
+    $if (ra == rb) { $ret false; }
+    $if (ra < rb) { par[rb as uint64] <- ra; } $else { par[ra as uint64] <- rb; }
+    $ret true;
+}
+
+$fn:"gcsr_valid"(int64 n, &[int64] off, &[int64] cols) -> bool {
+    $var: int64 i <- 0;
+    $if (n < 0 || (off.len as int64) < n + 1) { $ret false; }
+    $if (off[0] != 0 || off[n as uint64] < 0 || (cols.len as int64) < off[n as uint64]) { $ret false; }
+    $while (i < n) { $if (off[(i + 1) as uint64] < off[i as uint64]) { $ret false; } i += 1; }
+    i <- 0;
+    $while (i < off[n as uint64]) { $if (cols[i as uint64] < 0 || cols[i as uint64] >= n) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# gcheck(n, off, cols, s) -> int64: 0 when the graph is a valid csr store and s is a vertex (s < 0 skips the vertex test), else the error code (positive)
+$fn:"gcheck"(int64 n, &[int64] off, &[int64] cols, int64 s) -> int64 {
+    $if (!gcsr_valid(n, off, cols)) { $ret ERR_GALGO_INVALID_ARGUMENT; }
+    $if (s >= n) { $ret ERR_GALGO_INVALID_ARGUMENT; }
+    $ret 0;
+}

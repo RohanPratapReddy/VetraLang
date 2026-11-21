@@ -1,0 +1,118 @@
+$lang: 8;
+# spectral_oracles : resistance, random walk, matrix exponential and electrical flow measures against closed forms, identities (Foster) and a Taylor series written in the test.
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$import: $sc::algorithms::base;
+$buf[int64:128] src;
+$buf[int64:128] dst;
+$buf[int64:64] off;
+$buf[int64:256] cols;
+$buf[float64:256] rd;
+$buf[float64:64] out;
+$buf[float64:2048] fws;
+$buf[float64:256] ta;
+$buf[float64:256] tb;
+$buf[float64:256] tc;
+$buf[float64:256] te;
+$buf[int64:4] rng;
+
+$fn:"edge"(int64 i, int64 u, int64 v) { src[i as uint64] <- u; dst[i as uint64] <- v; $ret; }
+$fn:"near"(float64 a, float64 b) -> bool { $var: float64 d <- a - b; $if (d < 0.0) { d <- 0.0 - d; } $ret d < 0.000001; }
+
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0; $var: int64 m <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 r <- 0; $var: int64 st <- 0; $var: int64 x <- 0;
+    $var: bool orf <- true; $var: bool oex <- true; $var: bool ogm <- true;
+    tk_init();
+    # path of four vertices: resistance = hop distance; Foster: edge resistances sum to n - 1 on every connected graph
+    gen_path(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("resistance_path", resistance_distance(4, off[0:64], cols[0:256], rd[0:256], fws[0:2048]) == 0 && near(rd[3], 3.0) && near(rd[1], 1.0) && near(rd[6], 1.0) && near(rd[0], 0.0));
+    gen_cycle(5, src[0:128], dst[0:128], &m); csr_build(5, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    resistance_distance(5, off[0:64], cols[0:256], rd[0:256], fws[0:2048]);
+    tk_check("resistance_cycle", near(rd[1], 4.0 / 5.0) && near(rd[2], 6.0 / 5.0));
+    gen_complete(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    resistance_distance(4, off[0:64], cols[0:256], rd[0:256], fws[0:2048]);
+    tk_check("resistance_complete", near(rd[1], 0.5) && near(rd[11], 0.5));
+    edge(0, 0, 1); edge(1, 2, 3); csr_build(4, 2, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("resistance_disconnected", resistance_distance(4, off[0:64], cols[0:256], rd[0:256], fws[0:2048]) == 0 - ERR_GALGO_NOT_CONNECTED);
+    rng[0] <- 1414;
+    r <- 0;
+    $while (r < 40) {
+        n <- 3 + grand_below(rng[0:4], 4); m <- 0;
+        # connected: a random tree plus extra edges
+        i <- 1; $while (i < n) { edge(m, grand_below(rng[0:4], i), i); m += 1; i += 1; }
+        i <- 0; $while (i < n) { j <- i + 2; $while (j < n) { $if (grand_below(rng[0:4], 100) < 25 && m < 12) { $var: bool dup <- false; k <- 0; $while (k < m) { $if ((src[k as uint64] == i && dst[k as uint64] == j) || (src[k as uint64] == j && dst[k as uint64] == i)) { dup <- true; } k += 1; } $if (!dup) { edge(m, i, j); m += 1; } } j += 1; } i += 1; }
+        csr_build(n, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+        st <- resistance_distance(n, off[0:64], cols[0:256], rd[0:256], fws[0:2048]);
+        $var: float64 foster <- 0.0; i <- 0; $while (i < m) { foster <- foster + rd[(src[i as uint64] * n + dst[i as uint64]) as uint64]; i += 1; }
+        $if (st != 0 || !near(foster, (n - 1) as float64)) { orf <- false; }
+        # symmetry, triangle inequality, bounded by the hop distance (every edge has resistance at most one)
+        i <- 0; $while (i < n) { j <- 0; $while (j < n) { $if (!near(rd[(i * n + j) as uint64], rd[(j * n + i) as uint64])) { orf <- false; } k <- 0; $while (k < n) { $if (rd[(i * n + j) as uint64] > rd[(i * n + k) as uint64] + rd[(k * n + j) as uint64] + 0.000001) { orf <- false; } k += 1; } j += 1; } i += 1; }
+        # matrix exponential against a Taylor series: A^k / k! up to k = 30 with the same recurrence kept in the test
+        i <- 0; $while (i < n * n) { ta[i as uint64] <- 0.0; te[i as uint64] <- 0.0; i += 1; }
+        i <- 0; $while (i < n) { k <- off[i as uint64]; $while (k < off[(i + 1) as uint64]) { ta[(i * n + cols[k as uint64]) as uint64] <- 1.0; k += 1; } te[(i * n + i) as uint64] <- 1.0; tc[(i * n + i) as uint64] <- 0.0; i += 1; }
+        i <- 0; $while (i < n * n) { tb[i as uint64] <- te[i as uint64]; i += 1; }
+        k <- 1;
+        $while (k <= 40) {
+            # tb = tb * A / k
+            i <- 0; $while (i < n) { j <- 0; $while (j < n) { $var: float64 sacc <- 0.0; x <- 0; $while (x < n) { sacc <- sacc + tb[(i * n + x) as uint64] * ta[(x * n + j) as uint64]; x += 1; } tc[(i * n + j) as uint64] <- sacc / (k as float64); j += 1; } i += 1; }
+            i <- 0; $while (i < n * n) { tb[i as uint64] <- tc[i as uint64]; te[i as uint64] <- te[i as uint64] + tb[i as uint64]; i += 1; }
+            k += 1;
+        }
+        communicability(n, off[0:64], cols[0:256], rd[0:256], fws[0:2048]);
+        i <- 0; $while (i < n * n) { $if (!near(rd[i as uint64], te[i as uint64])) { oex <- false; } i += 1; }
+        subgraph_centrality(n, off[0:64], cols[0:256], out[0:64], fws[0:2048]);
+        i <- 0; $while (i < n) { $if (!near(out[i as uint64], te[(i * n + i) as uint64])) { oex <- false; } i += 1; }
+        # google matrix rows sum to one
+        google_matrix(n, off[0:64], cols[0:256], 0.85, rd[0:256]);
+        i <- 0; $while (i < n) { $var: float64 rs <- 0.0; j <- 0; $while (j < n) { rs <- rs + rd[(i * n + j) as uint64]; j += 1; } $if (!near(rs, 1.0)) { ogm <- false; } i += 1; }
+        r += 1;
+    }
+    tk_check("resistance_foster_symmetry_triangle_random", orf);
+    tk_check("matrix_exponential_matches_taylor_random", oex);
+    tk_check("google_matrix_rows_sum_to_one_random", ogm);
+    # known values
+    gen_path(2, src[0:128], dst[0:128], &m); csr_build(2, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    communicability(2, off[0:64], cols[0:256], rd[0:256], fws[0:2048]);
+    tk_check("communicability_single_edge", near(rd[0], 1.54308063481524) && near(rd[1], 1.1752011936438) && near(rd[3], 1.54308063481524));
+    gen_complete(3, src[0:128], dst[0:128], &m); csr_build(3, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    subgraph_centrality(3, off[0:64], cols[0:256], out[0:64], fws[0:2048]);
+    tk_check("subgraph_centrality_triangle", near(out[0], 2.70827166042451) && near(out[2], 2.70827166042451));
+    tk_check("kemeny_triangle", near(kemeny_constant(3, off[0:64], cols[0:256], fws[0:2048]), 4.0 / 3.0));
+    gen_complete(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("kemeny_complete_four", near(kemeny_constant(4, off[0:64], cols[0:256], fws[0:2048]), 9.0 / 4.0));
+    # google matrix with a dangling vertex: 0 -> 1, 1 has no arc
+    edge(0, 0, 1); csr_build(2, 1, src[0:128], dst[0:128], true, off[0:64], cols[0:256]);
+    google_matrix(2, off[0:64], cols[0:256], 0.8, rd[0:256]);
+    tk_check("google_matrix_dangling", near(rd[0], 0.1) && near(rd[1], 0.9) && near(rd[2], 0.5) && near(rd[3], 0.5));
+    # second order centrality
+    gen_complete(3, src[0:128], dst[0:128], &m); csr_build(3, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("second_order_triangle", second_order_centrality(3, off[0:64], cols[0:256], out[0:64], fws[0:2048]) == 0 && near(out[0], 1.4142135623731) && near(out[2], 1.4142135623731));
+    gen_complete(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    second_order_centrality(4, off[0:64], cols[0:256], out[0:64], fws[0:2048]);
+    tk_check("second_order_complete_four", near(out[1], 2.44948974278318));
+    gen_star(3, src[0:128], dst[0:128], &m); csr_build(3, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    second_order_centrality(3, off[0:64], cols[0:256], out[0:64], fws[0:2048]);
+    tk_check("second_order_star_centre_is_regular", near(out[0], 0.0));
+    # current flow betweenness: path of three, triangle
+    gen_path(3, src[0:128], dst[0:128], &m); csr_build(3, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("current_flow_path", current_flow_betweenness(3, off[0:64], cols[0:256], out[0:64], fws[0:2048]) == 0 && near(out[1], 1.0) && near(out[0], 0.0) && near(out[2], 0.0));
+    gen_complete(3, src[0:128], dst[0:128], &m); csr_build(3, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    current_flow_betweenness(3, off[0:64], cols[0:256], out[0:64], fws[0:2048]);
+    tk_check("current_flow_triangle", near(out[0], 1.0 / 3.0) && near(out[1], 1.0 / 3.0));
+    # laplacian centrality
+    laplacian_centrality(3, off[0:64], cols[0:256], true, out[0:64]);
+    tk_check("laplacian_centrality_triangle", near(out[0], 7.0 / 9.0));
+    gen_path(3, src[0:128], dst[0:128], &m); csr_build(3, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    laplacian_centrality(3, off[0:64], cols[0:256], true, out[0:64]);
+    tk_check("laplacian_centrality_path", near(out[1], 1.0) && near(out[0], 0.6));
+    laplacian_centrality(3, off[0:64], cols[0:256], false, out[0:64]);
+    tk_check("laplacian_centrality_raw", near(out[1], 10.0) && near(out[0], 6.0));
+    # trophic levels
+    edge(0, 0, 1); edge(1, 1, 2); csr_build(3, 2, src[0:128], dst[0:128], true, off[0:64], cols[0:256]);
+    tk_check("trophic_chain", trophic_levels(3, off[0:64], cols[0:256], out[0:64], fws[0:2048]) == 0 && near(out[0], 1.0) && near(out[1], 2.0) && near(out[2], 3.0));
+    edge(0, 0, 1); edge(1, 0, 2); edge(2, 1, 3); edge(3, 2, 3); csr_build(4, 4, src[0:128], dst[0:128], true, off[0:64], cols[0:256]);
+    trophic_levels(4, off[0:64], cols[0:256], out[0:64], fws[0:2048]);
+    tk_check("trophic_diamond", near(out[3], 3.0) && near(out[1], 2.0));
+    edge(0, 0, 1); edge(1, 1, 2); edge(2, 2, 1); csr_build(3, 3, src[0:128], dst[0:128], true, off[0:64], cols[0:256]);
+    $ret tk_finish();
+}

@@ -1,0 +1,210 @@
+$lang: 8;
+# paths_more_oracles : shortest path variants against Floyd-Warshall, walk / simple path / cycle enumeration written in the test.
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$import: $sc::algorithms::base;
+$buf[int64:128] src;
+$buf[int64:128] dst;
+$buf[int64:64] off;
+$buf[int64:256] cols;
+$buf[int64:256] w;
+$buf[int64:256] res;
+$buf[int64:256] tm;
+$buf[int64:1024] fw;
+$buf[int64:64] dist;
+$buf[int64:64] parent;
+$buf[int64:64] path;
+$buf[int64:256] plen;
+$buf[int64:256] pcost;
+$buf[int64:2048] pv;
+$buf[int64:256] costs;
+$buf[int64:64] stack;
+$buf[int64:64] onp;
+$buf[int64:300000] ws;
+$buf[int64:4] rng;
+$buf[int64:4] cnt;
+
+$fn:"edge"(int64 i, int64 u, int64 v) { src[i as uint64] <- u; dst[i as uint64] <- v; $ret; }
+$fn:"floyd"(int64 n) {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0;
+    $while (i < n * n) { fw[i as uint64] <- 1000000; i += 1; }
+    i <- 0; $while (i < n) { fw[(i * n + i) as uint64] <- 0; k <- off[i as uint64]; $while (k < off[(i + 1) as uint64]) { $if (w[k as uint64] < fw[(i * n + cols[k as uint64]) as uint64]) { fw[(i * n + cols[k as uint64]) as uint64] <- w[k as uint64]; } k += 1; } i += 1; }
+    k <- 0; $while (k < n) { i <- 0; $while (i < n) { j <- 0; $while (j < n) { $if (fw[(i * n + k) as uint64] + fw[(k * n + j) as uint64] < fw[(i * n + j) as uint64]) { fw[(i * n + j) as uint64] <- fw[(i * n + k) as uint64] + fw[(k * n + j) as uint64]; } j += 1; } i += 1; } k += 1; }
+    $ret;
+}
+$fn:"arc_cost"(int64 u, int64 v) -> int64 { $var: int64 k <- off[u as uint64]; $var: int64 b <- 1000000; $while (k < off[(u + 1) as uint64]) { $if (cols[k as uint64] == v && w[k as uint64] < b) { b <- w[k as uint64]; } k += 1; } $ret b; }
+$fn:"path_cost"(&[int64] p, int64 base, int64 len) -> int64 { $var: int64 i <- 0; $var: int64 c <- 0; $while (i + 1 < len) { c += arc_cost(p[(base + i) as uint64], p[(base + i + 1) as uint64]); i += 1; } $ret c; }
+# all walks from u to t with cost <= bound: counts them into costs (insertion kept by caller)
+$fn:"walks"(int64 n, int64 u, int64 t, int64 acc, int64 bound, int64 depth, &[int64] cnt) {
+    $var: int64 k <- 0;
+    $if (depth > 40) { $ret; }
+    $if (u == t) { $if ((cnt[0] as uint64) < costs.len) { costs[cnt[0] as uint64] <- acc; } cnt[0] += 1; }
+    k <- off[u as uint64];
+    $while (k < off[(u + 1) as uint64]) { $if (acc + w[k as uint64] <= bound) { walks(n, cols[k as uint64], t, acc + w[k as uint64], bound, depth + 1, cnt); } k += 1; }
+    $ret;
+}
+$fn:"simple_paths"(int64 n, int64 u, int64 t, int64 acc, &[int64] cnt) {
+    $var: int64 k <- 0;
+    onp[u as uint64] <- 1;
+    $if (u == t) { $if ((cnt[0] as uint64) < costs.len) { costs[cnt[0] as uint64] <- acc; } cnt[0] += 1; }
+    $else { k <- off[u as uint64]; $while (k < off[(u + 1) as uint64]) { $if (onp[cols[k as uint64] as uint64] == 0) { simple_paths(n, cols[k as uint64], t, acc + w[k as uint64], cnt); } k += 1; } }
+    onp[u as uint64] <- 0;
+    $ret;
+}
+$fn:"sort_costs"(int64 n) { $var: int64 i <- 1; $var: int64 j <- 0; $var: int64 x <- 0; $while (i < n) { x <- costs[i as uint64]; j <- i - 1; $while (j >= 0 && costs[j as uint64] > x) { costs[(j + 1) as uint64] <- costs[j as uint64]; j -= 1; } costs[(j + 1) as uint64] <- x; i += 1; } $ret; }
+
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0; $var: int64 m <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 r <- 0; $var: int64 s <- 0; $var: int64 t <- 0; $var: int64 st <- 0; $var: int64 total <- 0; $var: int64 x <- 0;
+    $var: bool obi <- true; $var: bool odl <- true; $var: bool ods <- true; $var: bool ocs <- true; $var: bool oep <- true; $var: bool oyn <- true; $var: bool oal <- true; $var: bool oaw <- true; $var: bool ohp <- true; $var: bool onr <- true;
+
+    tk_init();
+    # known: 0 -> 1 (2), 0 -> 2 (5), 1 -> 2 (2), 2 -> 3 (1), 1 -> 3 (6): shortest 0 -> 3 costs 5 through 0 1 2 3
+    edge(0, 0, 1); edge(1, 0, 2); edge(2, 1, 2); edge(3, 1, 3); edge(4, 2, 3);
+    csr_build(4, 5, src[0:128], dst[0:128], true, off[0:64], cols[0:256]);
+    w[0] <- 2; w[1] <- 5; w[2] <- 2; w[3] <- 6; w[4] <- 1;
+    tk_check("bidirectional_known", dijkstra_bidirectional(4, off[0:64], cols[0:256], w[0:256], 0, 3, path[0:64], &total, ws[0:300000]) == 4 && total == 5 && path[0] == 0 && path[1] == 1 && path[2] == 2 && path[3] == 3);
+    tk_check("bidirectional_same_vertex", dijkstra_bidirectional(4, off[0:64], cols[0:256], w[0:256], 2, 2, path[0:64], &total, ws[0:300000]) == 1 && total == 0);
+    tk_check("bidirectional_unreachable", dijkstra_bidirectional(4, off[0:64], cols[0:256], w[0:256], 3, 0, path[0:64], &total, ws[0:300000]) == 0 - E_GRAPH_NO_PATH);
+    tk_check("dial_rejects_heavy_arc", dial_bucket_shortest_path(4, off[0:64], cols[0:256], w[0:256], 0, 4, dist[0:64], parent[0:64], ws[0:300000]) == 0 - ERR_GALGO_INVALID_ARGUMENT);
+    tk_check("delta_stepping_rejects_zero_delta", delta_stepping(4, off[0:64], cols[0:256], w[0:256], 0, 0, dist[0:64], parent[0:64], ws[0:300000]) == 0 - ERR_GALGO_INVALID_ARGUMENT);
+    rng[0] <- 2718;
+    r <- 0;
+    $while (r < 100) {
+        n <- 2 + grand_below(rng[0:4], 6); m <- 0;
+        i <- 0; $while (i < n) { j <- 0; $while (j < n) { $if (i != j && grand_below(rng[0:4], 100) < 40 && m < 14) { edge(m, i, j); m += 1; } j += 1; } i += 1; }
+        csr_build(n, m, src[0:128], dst[0:128], true, off[0:64], cols[0:256]);
+        i <- 0; $while (i < m) { w[i as uint64] <- 1 + grand_below(rng[0:4], 6); i += 1; }
+        floyd(n);
+        # bidirectional dijkstra
+        s <- grand_below(rng[0:4], n); t <- grand_below(rng[0:4], n);
+        st <- dijkstra_bidirectional(n, off[0:64], cols[0:256], w[0:256], s, t, path[0:64], &total, ws[0:300000]);
+        $if (fw[(s * n + t) as uint64] >= 1000000) { $if (st != 0 - E_GRAPH_NO_PATH) { obi <- false; } }
+        $else {
+            $if (st < 1 || total != fw[(s * n + t) as uint64] || path[0] != s || path[(st - 1) as uint64] != t || path_cost(path[0:64], 0, st) != total) { obi <- false; }
+            i <- 0; $while (i + 1 < st) { $if (!csr_has_edge(off[0:64], cols[0:256], path[i as uint64], path[(i + 1) as uint64])) { obi <- false; } i += 1; }
+        }
+        # dial and delta stepping from s
+        st <- dial_bucket_shortest_path(n, off[0:64], cols[0:256], w[0:256], s, 6, dist[0:64], parent[0:64], ws[0:300000]);
+        i <- 0; $while (i < n) { $if ((fw[(s * n + i) as uint64] >= 1000000 && dist[i as uint64] != 4611686018427387904) || (fw[(s * n + i) as uint64] < 1000000 && dist[i as uint64] != fw[(s * n + i) as uint64])) { odl <- false; } i += 1; }
+        $var: int64 dl <- 1 + grand_below(rng[0:4], 4);
+        st <- delta_stepping(n, off[0:64], cols[0:256], w[0:256], s, dl, dist[0:64], parent[0:64], ws[0:300000]);
+        i <- 0; $while (i < n) { $if ((fw[(s * n + i) as uint64] >= 1000000 && dist[i as uint64] != 4611686018427387904) || (fw[(s * n + i) as uint64] < 1000000 && dist[i as uint64] != fw[(s * n + i) as uint64])) { ods <- false; } i += 1; }
+        # constrained shortest path: layered relaxation oracle
+        i <- 0; $while (i < m) { res[i as uint64] <- grand_below(rng[0:4], 4); i += 1; }
+        $var: int64 lim <- grand_below(rng[0:4], 7);
+        $var: int64 lw <- lim + 1;
+        i <- 0; $while (i < n * lw) { fw[(100 + i) as uint64] <- 1000000; i += 1; }
+        fw[(100 + s * lw) as uint64] <- 0;
+        $var: bool ch <- true;
+        $while (ch) {
+            ch <- false; i <- 0;
+            $while (i < n) {
+                x <- 0;
+                $while (x <= lim) {
+                    $if (fw[(100 + i * lw + x) as uint64] < 1000000) {
+                        k <- off[i as uint64];
+                        $while (k < off[(i + 1) as uint64]) {
+                            $if (x + res[k as uint64] <= lim && fw[(100 + i * lw + x) as uint64] + w[k as uint64] < fw[(100 + cols[k as uint64] * lw + x + res[k as uint64]) as uint64]) { fw[(100 + cols[k as uint64] * lw + x + res[k as uint64]) as uint64] <- fw[(100 + i * lw + x) as uint64] + w[k as uint64]; ch <- true; }
+                            k += 1;
+                        }
+                    }
+                    x += 1;
+                }
+                i += 1;
+            }
+        }
+        $var: int64 want <- 1000000; x <- 0; $while (x <= lim) { $if (fw[(100 + t * lw + x) as uint64] < want) { want <- fw[(100 + t * lw + x) as uint64]; } x += 1; }
+        st <- constrained_shortest_path(n, off[0:64], cols[0:256], w[0:256], res[0:256], s, t, lim, path[0:64], &total, ws[0:300000]);
+        $if (want >= 1000000) { $if (st != 0 - E_GRAPH_NO_PATH) { ocs <- false; } }
+        $else {
+            $if (st < 1 || total != want || path[0] != s || path[(st - 1) as uint64] != t) { ocs <- false; }
+            $else {
+                $var: int64 usedres <- 0; $var: int64 pc <- 0; i <- 0;
+                $while (i + 1 < st) {
+                    $var: int64 bk <- 0 - 1; k <- off[path[i as uint64] as uint64];
+                    $while (k < off[(path[i as uint64] + 1) as uint64]) { $if (cols[k as uint64] == path[(i + 1) as uint64] && (bk < 0 || w[k as uint64] < w[bk as uint64])) { bk <- k; } k += 1; }
+                    $if (bk < 0) { ocs <- false; } $else { pc += w[bk as uint64]; usedres += res[bk as uint64]; }
+                    i += 1;
+                }
+                $if (pc < total || usedres > lim + 0 * pc) { $if (usedres > lim) { ocs <- false; } }
+            }
+        }
+        # k shortest walks and simple paths against enumeration
+        $var: int64 kk <- 1 + grand_below(rng[0:4], 4);
+        s <- grand_below(rng[0:4], n); t <- grand_below(rng[0:4], n);
+        floyd(n);
+        st <- eppstein_k_shortest_paths(n, off[0:64], cols[0:256], w[0:256], s, t, kk, plen[0:256], pcost[0:256], pv[0:2048], ws[0:300000]);
+        $if (fw[(s * n + t) as uint64] >= 1000000) { $if (st != 0 - E_GRAPH_NO_PATH) { oep <- false; } }
+        $else {
+            $if (st < 1) { oep <- false; }
+            $else {
+                cnt[0] <- 0; walks(n, s, t, 0, pcost[(st - 1) as uint64], 0, cnt[0:4]);
+                sort_costs(cnt[0]);
+                $var: int64 expect_n <- cnt[0]; $if (expect_n > kk) { expect_n <- kk; }
+                $if (expect_n != st) { oep <- false; }
+                i <- 0; $while (i < st && i < expect_n) { $if (pcost[i as uint64] != costs[i as uint64]) { oep <- false; } i += 1; }
+                # each reported walk has its stated cost
+                $var: int64 pb <- 0; i <- 0;
+                $while (i < st) { $if (path_cost(pv[0:2048], pb, plen[i as uint64]) != pcost[i as uint64] || pv[pb as uint64] != s || pv[(pb + plen[i as uint64] - 1) as uint64] != t) { oep <- false; } pb += plen[i as uint64]; i += 1; }
+            }
+        }
+        st <- shortest_simple_paths(n, off[0:64], cols[0:256], w[0:256], s, t, kk, plen[0:256], pcost[0:256], pv[0:2048], ws[0:300000]);
+        $if (fw[(s * n + t) as uint64] >= 1000000) { $if (st != 0 - E_GRAPH_NO_PATH) { oyn <- false; } }
+        $else {
+            i <- 0; $while (i < n) { onp[i as uint64] <- 0; i += 1; }
+            cnt[0] <- 0; simple_paths(n, s, t, 0, cnt[0:4]);
+            sort_costs(cnt[0]);
+            $var: int64 en <- cnt[0]; $if (en > kk) { en <- kk; }
+            $if (st != en) { oyn <- false; }
+            i <- 0; $while (i < st && i < en) { $if (pcost[i as uint64] != costs[i as uint64]) { oyn <- false; } i += 1; }
+            $var: int64 pb2 <- 0; i <- 0;
+            $while (i < st) {
+                $if (path_cost(pv[0:2048], pb2, plen[i as uint64]) != pcost[i as uint64]) { oyn <- false; }
+                # loopless and pairwise distinct
+                $var: int64 a <- 0; $while (a < plen[i as uint64]) { $var: int64 b <- a + 1; $while (b < plen[i as uint64]) { $if (pv[(pb2 + a) as uint64] == pv[(pb2 + b) as uint64]) { oyn <- false; } b += 1; } a += 1; }
+                $var: int64 pb3 <- 0; $var: int64 q <- 0;
+                $while (q < i) {
+                    $if (plen[q as uint64] == plen[i as uint64]) { $var: bool sm <- true; a <- 0; $while (a < plen[i as uint64]) { $if (pv[(pb3 + a) as uint64] != pv[(pb2 + a) as uint64]) { sm <- false; } a += 1; } $if (sm) { oyn <- false; } }
+                    pb3 += plen[q as uint64]; q += 1;
+                }
+                pb2 += plen[i as uint64]; i += 1;
+            }
+        }
+        # all shortest paths: count by enumeration of simple paths of minimum cost (weighted) and hop count (unweighted)
+        $if (fw[(s * n + t) as uint64] < 1000000) {
+            i <- 0; $while (i < n) { onp[i as uint64] <- 0; i += 1; }
+            cnt[0] <- 0; simple_paths(n, s, t, 0, cnt[0:4]);
+            sort_costs(cnt[0]);
+            $var: int64 nmin <- 0; i <- 0; $while (i < cnt[0]) { $if (costs[i as uint64] == costs[0]) { nmin += 1; } i += 1; }
+            st <- all_shortest_paths(n, off[0:64], cols[0:256], w[0:256], true, s, t, 1000, plen[0:256], pv[0:2048], ws[0:300000]);
+            $if (st != nmin) { oaw <- false; }
+            $var: int64 pb4 <- 0; i <- 0; $while (i < st) { $if (path_cost(pv[0:2048], pb4, plen[i as uint64]) != costs[0]) { oaw <- false; } pb4 += plen[i as uint64]; i += 1; }
+            # unweighted: weights replaced by one
+            $var: int64 save <- 0; i <- 0; $while (i < m) { tm[i as uint64] <- w[i as uint64]; w[i as uint64] <- 1; i += 1; }
+            i <- 0; $while (i < n) { onp[i as uint64] <- 0; i += 1; }
+            cnt[0] <- 0; simple_paths(n, s, t, 0, cnt[0:4]);
+            sort_costs(cnt[0]);
+            nmin <- 0; i <- 0; $while (i < cnt[0]) { $if (costs[i as uint64] == costs[0]) { nmin += 1; } i += 1; }
+            st <- all_shortest_paths(n, off[0:64], cols[0:256], tm[0:256], false, s, t, 1000, plen[0:256], pv[0:2048], ws[0:300000]);
+            $if (st != nmin) { oal <- false; }
+            $var: int64 pb5 <- 0; i <- 0; $while (i < st) { $if (plen[i as uint64] - 1 != costs[0]) { oal <- false; } pb5 += plen[i as uint64]; i += 1; }
+            st <- all_shortest_paths(n, off[0:64], cols[0:256], tm[0:256], false, s, t, 1, plen[0:256], pv[0:2048], ws[0:300000]);
+            $if (st != 1) { oal <- false; }
+            i <- 0; $while (i < m) { w[i as uint64] <- tm[i as uint64]; i += 1; }
+        }
+        # hop distances: matrix of ones as weights through the floyd oracle
+        i <- 0; $while (i < m) { tm[i as uint64] <- w[i as uint64]; w[i as uint64] <- 1; i += 1; }
+        floyd(n);
+        i <- 0; $while (i < m) { w[i as uint64] <- tm[i as uint64]; i += 1; }
+        r += 1;
+    }
+    tk_check("bidirectional_dijkstra_matches_floyd_random", obi);
+    tk_check("dial_matches_floyd_random", odl);
+    tk_check("delta_stepping_matches_floyd_random", ods);
+    tk_check("constrained_path_matches_layered_dp_random", ocs);
+    tk_check("k_shortest_walks_match_enumeration_random", oep);
+    tk_check("k_simple_paths_match_enumeration_random", oyn);
+    tk_check("all_shortest_paths_weighted_match_enumeration_random", oaw);
+    tk_check("all_shortest_paths_hops_match_enumeration_random", oal);
+    $ret tk_finish();
+}

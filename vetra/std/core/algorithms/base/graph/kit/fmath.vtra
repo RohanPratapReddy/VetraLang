@@ -1,0 +1,169 @@
+$lang: 8;
+# graph_kit_fmath.vtra : float helpers for the graph measures (the language offers sqrt and fabs only).
+#   gabs(x)    absolute value                 gln(x) -> float64      natural logarithm for x > 0 (0.0 - huge value otherwise)
+#   gexp(x)    exponential (clamped at +-700)  gsolve(n, a, b, x) -> bool   Gaussian elimination with partial pivoting: a is n x n row major (destroyed), b has n words (destroyed), x gets the solution; false when singular
+#   ginvert(n, a, inv) -> bool         inverse of the n x n matrix a (destroyed) into inv
+$import: ../errors;
+$import: ./access;
+
+$fn:"gbig"() -> float64 { $ret 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22; }
+$fn:"gabs"(float64 x) -> float64 { $if (x < 0.0) { $ret 0.0 - x; } $ret x; }
+
+$fn:"gln"(float64 x0) -> float64 {
+    $var: float64 x <- x0;
+    $var: float64 s <- 0.0;
+    $var: float64 t <- 0.0;
+    $var: float64 s2 <- 0.0;
+    $var: float64 sum <- 0.0;
+    $var: int64 k <- 0;
+    $var: int64 i <- 0;
+    $if (x <= 0.0) { $ret 0.0 - gbig(); }
+    $while (x > 1.5) { x <- x / 2.0; k += 1; }
+    $while (x < 0.75) { x <- x * 2.0; k -= 1; }
+    s <- (x - 1.0) / (x + 1.0); s2 <- s * s; t <- s; sum <- 0.0; i <- 0;
+    $while (i < 40) { sum <- sum + t / ((2 * i + 1) as float64); t <- t * s2; i += 1; }
+    $ret 2.0 * sum + (k as float64) * 0.6931471805599453;
+}
+
+$fn:"gexp"(float64 x0) -> float64 {
+    $var: float64 x <- x0;
+    $var: float64 r <- 0.0;
+    $var: float64 t <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: float64 p <- 1.0;
+    $var: int64 k <- 0;
+    $var: int64 i <- 1;
+    $if (x > 700.0) { x <- 700.0; }
+    $if (x < 0.0 - 700.0) { x <- 0.0 - 700.0; }
+    $while (x > (0.6931471805599453 / 2.0)) { x <- x - 0.6931471805599453; k += 1; }
+    $while (x < 0.0 - (0.6931471805599453 / 2.0)) { x <- x + 0.6931471805599453; k -= 1; }
+    $while (i < 25) { t <- t * x / (i as float64); sum <- sum + t; i += 1; }
+    r <- sum;
+    $while (k > 0) { r <- r * 2.0; k -= 1; }
+    $while (k < 0) { r <- r / 2.0; k += 1; }
+    $ret r;
+}
+
+$fn:"gsolve"(int64 n, &[float64] a, &[float64] b, &[float64] x) -> bool {
+    $var: int64 c <- 0;
+    $var: int64 r <- 0;
+    $var: int64 piv <- 0;
+    $var: int64 j <- 0;
+    $var: float64 best <- 0.0;
+    $var: float64 t <- 0.0;
+    $var: float64 f <- 0.0;
+    c <- 0;
+    $while (c < n) {
+        piv <- c; best <- gabs(a[(c * n + c) as uint64]); r <- c + 1;
+        $while (r < n) { $if (gabs(a[(r * n + c) as uint64]) > best) { best <- gabs(a[(r * n + c) as uint64]); piv <- r; } r += 1; }
+        $if (best < 1.0e-12) { $ret false; }
+        $if (piv != c) {
+            j <- 0; $while (j < n) { t <- a[(c * n + j) as uint64]; a[(c * n + j) as uint64] <- a[(piv * n + j) as uint64]; a[(piv * n + j) as uint64] <- t; j += 1; }
+            t <- b[c as uint64]; b[c as uint64] <- b[piv as uint64]; b[piv as uint64] <- t;
+        }
+        r <- c + 1;
+        $while (r < n) {
+            f <- a[(r * n + c) as uint64] / a[(c * n + c) as uint64];
+            j <- c; $while (j < n) { a[(r * n + j) as uint64] <- a[(r * n + j) as uint64] - f * a[(c * n + j) as uint64]; j += 1; }
+            b[r as uint64] <- b[r as uint64] - f * b[c as uint64];
+            r += 1;
+        }
+        c += 1;
+    }
+    r <- n - 1;
+    $while (r >= 0) {
+        t <- b[r as uint64]; j <- r + 1;
+        $while (j < n) { t <- t - a[(r * n + j) as uint64] * x[j as uint64]; j += 1; }
+        x[r as uint64] <- t / a[(r * n + r) as uint64];
+        r -= 1;
+    }
+    $ret true;
+}
+
+$fn:"ginvert"(int64 n, &[float64] a, &[float64] inv) -> bool {
+    $var: int64 c <- 0;
+    $var: int64 r <- 0;
+    $var: int64 piv <- 0;
+    $var: int64 j <- 0;
+    $var: float64 best <- 0.0;
+    $var: float64 t <- 0.0;
+    $var: float64 f <- 0.0;
+    r <- 0; $while (r < n) { j <- 0; $while (j < n) { $if (r == j) { inv[(r * n + j) as uint64] <- 1.0; } $else { inv[(r * n + j) as uint64] <- 0.0; } j += 1; } r += 1; }
+    c <- 0;
+    $while (c < n) {
+        piv <- c; best <- gabs(a[(c * n + c) as uint64]); r <- c + 1;
+        $while (r < n) { $if (gabs(a[(r * n + c) as uint64]) > best) { best <- gabs(a[(r * n + c) as uint64]); piv <- r; } r += 1; }
+        $if (best < 1.0e-12) { $ret false; }
+        $if (piv != c) {
+            j <- 0; $while (j < n) { t <- a[(c * n + j) as uint64]; a[(c * n + j) as uint64] <- a[(piv * n + j) as uint64]; a[(piv * n + j) as uint64] <- t; t <- inv[(c * n + j) as uint64]; inv[(c * n + j) as uint64] <- inv[(piv * n + j) as uint64]; inv[(piv * n + j) as uint64] <- t; j += 1; }
+        }
+        f <- a[(c * n + c) as uint64];
+        j <- 0; $while (j < n) { a[(c * n + j) as uint64] <- a[(c * n + j) as uint64] / f; inv[(c * n + j) as uint64] <- inv[(c * n + j) as uint64] / f; j += 1; }
+        r <- 0;
+        $while (r < n) {
+            $if (r != c) {
+                f <- a[(r * n + c) as uint64];
+                j <- 0; $while (j < n) { a[(r * n + j) as uint64] <- a[(r * n + j) as uint64] - f * a[(c * n + j) as uint64]; inv[(r * n + j) as uint64] <- inv[(r * n + j) as uint64] - f * inv[(c * n + j) as uint64]; j += 1; }
+            }
+            r += 1;
+        }
+        c += 1;
+    }
+    $ret true;
+}
+
+# cyclic Jacobi eigenvalue iteration for a symmetric n x n matrix a (destroyed: the diagonal ends up holding the eigenvalues); v receives the eigenvectors as columns
+$fn:"gjacobi"(int64 n, &[float64] a, &[float64] v) -> int64 {
+    $var: int64 sweep <- 0;
+    $var: int64 p <- 0;
+    $var: int64 q <- 0;
+    $var: int64 k <- 0;
+    $var: float64 off <- 0.0;
+    $var: float64 theta <- 0.0;
+    $var: float64 t <- 0.0;
+    $var: float64 c <- 0.0;
+    $var: float64 s <- 0.0;
+    $var: float64 akp <- 0.0;
+    $var: float64 akq <- 0.0;
+    $var: float64 vkp <- 0.0;
+    $var: float64 vkq <- 0.0;
+    p <- 0; $while (p < n) { q <- 0; $while (q < n) { $if (p == q) { v[(p * n + q) as uint64] <- 1.0; } $else { v[(p * n + q) as uint64] <- 0.0; } q += 1; } p += 1; }
+    $while (sweep < 100) {
+        off <- 0.0; p <- 0;
+        $while (p < n) { q <- p + 1; $while (q < n) { off <- off + a[(p * n + q) as uint64] * a[(p * n + q) as uint64]; q += 1; } p += 1; }
+        $if (off < 1.0e-20) { $ret sweep; }
+        p <- 0;
+        $while (p < n) {
+            q <- p + 1;
+            $while (q < n) {
+                $if (gabs(a[(p * n + q) as uint64]) > 1.0e-20) {
+                    theta <- (a[(q * n + q) as uint64] - a[(p * n + p) as uint64]) / (2.0 * a[(p * n + q) as uint64]);
+                    $if (theta >= 0.0) { t <- 1.0 / (theta + sqrt(1.0 + theta * theta)); } $else { t <- 0.0 - 1.0 / (0.0 - theta + sqrt(1.0 + theta * theta)); }
+                    c <- 1.0 / sqrt(1.0 + t * t); s <- t * c;
+                    k <- 0;
+                    $while (k < n) {
+                        akp <- a[(k * n + p) as uint64]; akq <- a[(k * n + q) as uint64];
+                        a[(k * n + p) as uint64] <- c * akp - s * akq; a[(k * n + q) as uint64] <- s * akp + c * akq;
+                        k += 1;
+                    }
+                    k <- 0;
+                    $while (k < n) {
+                        akp <- a[(p * n + k) as uint64]; akq <- a[(q * n + k) as uint64];
+                        a[(p * n + k) as uint64] <- c * akp - s * akq; a[(q * n + k) as uint64] <- s * akp + c * akq;
+                        k += 1;
+                    }
+                    k <- 0;
+                    $while (k < n) {
+                        vkp <- v[(k * n + p) as uint64]; vkq <- v[(k * n + q) as uint64];
+                        v[(k * n + p) as uint64] <- c * vkp - s * vkq; v[(k * n + q) as uint64] <- s * vkp + c * vkq;
+                        k += 1;
+                    }
+                }
+                q += 1;
+            }
+            p += 1;
+        }
+        sweep += 1;
+    }
+    $ret sweep;
+}

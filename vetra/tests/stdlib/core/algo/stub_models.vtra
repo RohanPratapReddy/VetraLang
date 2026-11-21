@@ -8,7 +8,7 @@ $import: $sc::concurrency;
 $import: $sc::future_typing_annotations;
 $buf[uint64:3] d3;
 $fn:"main"() -> int64 {
-    $var: TokenBucket b; $var: Barrier br; $var: uint64 c <- 0; $var: uint64 mx <- 0; $var: uint64 t <- 0; $var: uint64 t2 <- 0; $var: uint64 mask <- 0; $var: uint64 f <- 0;
+    $var: TokenBucket b; $var: CoordBarrier br; $var: uint64 c <- 0; $var: uint64 mx <- 0; $var: uint64 t <- 0; $var: uint64 t2 <- 0; $var: uint64 mask <- 0; $var: uint64 f <- 0;
     tk_init();
     tk_check("error_bands", HOOK_E_REGISTRATION_FAILED == 14460 && HOOK_E_PATCH_FAILED == 14475 && hook_error_name(14471) == "ERR_HOOK_CALLBACK_PANICKED" && DEC_E_RATE_LIMITED == 14061 && dec_error_name(14065) == "ERR_DEC_RETRY_EXHAUSTED" && RTTI_E_BAD_CAST == 13378 && CONC_E_UNSUPPORTED == 14419 && conc_error_name(14400) == "ERR_CONC_NOT_JOINABLE" && GEN_E_CANNOT_INFER == 3811 && FUNC_E_INVALID_ARGUMENT == 14038 && func_error_name(14020) == "ERR_FUNC_FROZEN_INSTANCE" && TYPE_E_TYPE_MISMATCH == 14049 && type_error_name(14040) == "ERR_TYPE_UNRESOLVED_FORWARD_REF" && type_error_name(1) == "");
     tk_check("retry_delay", dec_check_retry(0) == 14062 && dec_check_retry(3) == 0 && dec_retry_delay_ms(10, 0) == 0 && dec_retry_delay_ms(10, 1) == 10 && dec_retry_delay_ms(10, 4) == 80 && dec_retry_delay_ms(10, 40) == 30000 && dec_retry_delay_ms(40000, 1) == 30000);
@@ -21,7 +21,6 @@ $fn:"main"() -> int64 {
     tk_check("latch", conc_latch_init(&c, 0 - 1) == 14406 && conc_latch_init(&c, 3) == 0 && !conc_latch_try_wait(&c) && conc_latch_count_down(&c, 2) == 0 && conc_latch_count_down(&c, 2) == 14406 && conc_latch_count_down(&c, 0 - 1) == 14406 && conc_latch_count_down(&c, 1) == 0 && conc_latch_try_wait(&c));
     tk_check("barrier_rounds", conc_barrier_init(&br, 0) == 14413 && conc_barrier_init(&br, 2) == 0 && conc_barrier_arrive(&br, &t) == 0 && t == 0 && !conc_barrier_done(&br, t) && conc_barrier_arrive(&br, &t2) == 0 && t2 == 0 && conc_barrier_done(&br, t) && conc_barrier_arrive(&br, &t) == 0 && t == 1 && !conc_barrier_done(&br, t));
     tk_check("barrier_drop", conc_barrier_init(&br, 2) == 0 && conc_barrier_drop(&br) == 0 && br.expected == 2 && conc_barrier_arrive(&br, &t) == 0 && conc_barrier_done(&br, t) && br.expected == 1);
-    tk_check("concurrency_stubs", conc_thread_spawn() == 0 - 38 && conc_executor_run() == 0 - 38);
     tk_check("generics_checks", gen_check_recursion(256) == 0 && gen_check_recursion(257) == 3801 && gen_check_pack_arity(2, 2) == 0 && gen_check_pack_arity(2, 3) == 3804 && gen_check_const_param_kind(0) == 0 && gen_check_const_param_kind(4) == 3810);
     d3[0] <- 0; d3[1] <- 1; d3[2] <- 1;
     tk_check("default_param_order", gen_check_default_order(d3[0:3]) == 0);

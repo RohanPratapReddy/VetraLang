@@ -1,0 +1,218 @@
+$lang: 8;
+# matching_oracles : matchings, vertex covers, assignment solvers and stable marriage against exhaustive enumeration.
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$import: $sc::algorithms::base;
+$buf[int64:128] src;
+$buf[int64:128] dst;
+$buf[int64:64] off;
+$buf[int64:256] cols;
+$buf[int64:256] w;
+$buf[int64:64] ml;
+$buf[int64:64] mr;
+$buf[int64:64] cl;
+$buf[int64:64] cr;
+$buf[int64:256] mat;
+$buf[int64:64] asg;
+$buf[int64:64] asg2;
+$buf[int64:64] pa;
+$buf[int64:64] pb;
+$buf[int64:64] eu;
+$buf[int64:64] ev;
+$buf[int64:64] tmp;
+$buf[int64:16384] ws;
+$buf[int64:4] rng;
+
+$fn:"edge"(int64 i, int64 u, int64 v) { src[i as uint64] <- u; dst[i as uint64] <- v; $ret; }
+$fn:"bit"(int64 mask, int64 i) -> int64 { $ret (((mask as uint64) >&s (i as uint64)) & 1) as int64; }
+$fn:"pow2"(int64 n) -> int64 { $ret (1 <&s (n as uint64)) as int64; }
+# largest matching of the m listed edges (general graph, ends in a / b arrays) by subset enumeration
+$fn:"brute_matching"(int64 m, &[int64] ea, &[int64] eb) -> int64 {
+    $var: int64 mask <- 0; $var: int64 best <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: bool ok <- true; $var: int64 sz <- 0;
+    $while (mask < pow2(m)) {
+        ok <- true; sz <- 0; i <- 0;
+        $while (i < m && ok) {
+            $if (bit(mask, i) == 1) {
+                sz += 1; j <- i + 1;
+                $while (j < m) { $if (bit(mask, j) == 1 && (ea[i as uint64] == ea[j as uint64] || ea[i as uint64] == eb[j as uint64] || eb[i as uint64] == ea[j as uint64] || eb[i as uint64] == eb[j as uint64])) { ok <- false; } j += 1; }
+            }
+            i += 1;
+        }
+        $if (ok && sz > best) { best <- sz; }
+        mask += 1;
+    }
+    $ret best;
+}
+# cheapest injective assignment of rows to columns by recursion over used column masks (cost matrix in mat, row major)
+$fn:"brute_assign"(int64 row, int64 rows, int64 cn, int64 used, int64 sign) -> int64 {
+    $var: int64 j <- 0; $var: int64 best <- 4611686018427387904; $var: int64 sub <- 0;
+    $if (row == rows) { $ret 0; }
+    $while (j < cn) {
+        $if (bit(used, j) == 0) {
+            sub <- brute_assign(row + 1, rows, cn, used + pow2(j), sign);
+            $if (sub < 4611686018427387904 && sign * mat[(row * cn + j) as uint64] + sub < best) { best <- sign * mat[(row * cn + j) as uint64] + sub; }
+        }
+        j += 1;
+    }
+    $ret best;
+}
+# cheapest full matching of the left side using only existing edges (weights by csr arc)
+$fn:"brute_full"(int64 u, int64 nl, int64 nr, int64 used) -> int64 {
+    $var: int64 k <- 0; $var: int64 best <- 4611686018427387904; $var: int64 sub <- 0;
+    $if (u == nl) { $ret 0; }
+    k <- off[u as uint64];
+    $while (k < off[(u + 1) as uint64]) {
+        $if (bit(used, cols[k as uint64]) == 0) {
+            sub <- brute_full(u + 1, nl, nr, used + pow2(cols[k as uint64]));
+            $if (sub < 4611686018427387904 && w[k as uint64] + sub < best) { best <- w[k as uint64] + sub; }
+        }
+        k += 1;
+    }
+    $ret best;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 nl <- 0; $var: int64 nr <- 0; $var: int64 m <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 r <- 0; $var: int64 total <- 0; $var: int64 st <- 0; $var: int64 expect <- 0; $var: int64 n <- 0; $var: int64 x <- 0; $var: int64 cnt <- 0;
+    $var: bool ohk <- true; $var: bool ocv <- true; $var: bool ohu <- true; $var: bool ojv <- true; $var: bool ofm <- true; $var: bool ogs <- true; $var: bool obl <- true; $var: bool omm <- true; $var: bool oec <- true; $var: bool ohj <- true;
+    tk_init();
+    # known bipartite graph: 0:{0,1} 1:{0} 2:{1,2}: perfect matching of size 3
+    edge(0, 0, 0); edge(1, 0, 1); edge(2, 1, 0); edge(3, 2, 1); edge(4, 2, 2);
+    csr_build(3, 5, src[0:128], dst[0:128], true, off[0:64], cols[0:256]);
+    tk_check("hopcroft_karp_known", hopcroft_karp_bipartite(3, 3, off[0:64], cols[0:256], ml[0:64], mr[0:64], ws[0:16384]) == 3 && ml[1] == 0 && ml[0] == 1 && ml[2] == 2);
+    tk_check("hopcroft_karp_bad_target", hopcroft_karp_bipartite(3, 2, off[0:64], cols[0:256], ml[0:64], mr[0:64], ws[0:16384]) == 0 - ERR_GALGO_INVALID_ARGUMENT);
+    tk_check("hopcroft_karp_empty", hopcroft_karp_bipartite(0, 0, off[0:64], cols[0:256], ml[0:64], mr[0:64], ws[0:16384]) == 0);
+    # random bipartite graphs against subset enumeration
+    rng[0] <- 4711;
+    r <- 0;
+    $while (r < 120) {
+        nl <- 1 + grand_below(rng[0:4], 5); nr <- 1 + grand_below(rng[0:4], 5); m <- 0;
+        i <- 0; $while (i < nl) { j <- 0; $while (j < nr) { $if (grand_below(rng[0:4], 100) < 35 && m < 12) { edge(m, i, j); m += 1; } j += 1; } i += 1; }
+        csr_build(nl + nr, m, src[0:128], dst[0:128], true, off[0:64], cols[0:256]);
+        # edge lists with right ends shifted by nl for the general brute force
+        i <- 0; $while (i < m) { eu[i as uint64] <- src[i as uint64]; ev[i as uint64] <- nl + dst[i as uint64]; i += 1; }
+        expect <- brute_matching(m, eu[0:64], ev[0:64]);
+        $if (hopcroft_karp_bipartite(nl, nr, off[0:64], cols[0:256], ml[0:64], mr[0:64], ws[0:16384]) != expect) { ohk <- false; }
+        # the arrays are a valid matching
+        i <- 0; $while (i < nl) { $if (ml[i as uint64] >= 0 && (mr[ml[i as uint64] as uint64] != i || !csr_has_edge(off[0:64], cols[0:256], i, ml[i as uint64]))) { ohk <- false; } i += 1; }
+        # konig: cover valid, size equals the matching; independent set valid
+        $var: int64 cs <- minimum_vertex_cover_bipartite(nl, nr, off[0:64], cols[0:256], ml[0:64], mr[0:64], cl[0:64], cr[0:64], ws[0:16384]);
+        cnt <- 0; i <- 0; $while (i < nl) { cnt += cl[i as uint64]; i += 1; } i <- 0; $while (i < nr) { cnt += cr[i as uint64]; i += 1; }
+        $if (cs != expect || cnt != expect) { ocv <- false; }
+        i <- 0; $while (i < m) { $if (cl[src[i as uint64] as uint64] == 0 && cr[dst[i as uint64] as uint64] == 0) { ocv <- false; } i += 1; }
+        $var: int64 is <- maximum_independent_set_bipartite(nl, nr, off[0:64], cols[0:256], ml[0:64], mr[0:64], cl[0:64], cr[0:64], ws[0:16384]);
+        cnt <- 0; i <- 0; $while (i < nl) { cnt += cl[i as uint64]; i += 1; } i <- 0; $while (i < nr) { cnt += cr[i as uint64]; i += 1; }
+        $if (is != nl + nr - expect || cnt != is) { ocv <- false; }
+        i <- 0; $while (i < m) { $if (cl[src[i as uint64] as uint64] == 1 && cr[dst[i as uint64] as uint64] == 1) { ocv <- false; } i += 1; }
+        # minimum weight full matching: weights by csr arc
+        $if (nl <= nr) {
+            i <- 0; $while (i < m) { w[i as uint64] <- 1 + grand_below(rng[0:4], 9); i += 1; }
+            $var: int64 want <- brute_full(0, nl, nr, 0);
+            st <- minimum_weight_full_matching(nl, nr, off[0:64], cols[0:256], w[0:256], ml[0:64], mr[0:64], &total, ws[0:16384]);
+            $if (want == 4611686018427387904) { $if (st != 0 - ERR_GALGO_NO_PERFECT_MATCHING) { ofm <- false; } } $else { $if (st != 0 || total != want) { ofm <- false; } }
+        }
+        r += 1;
+    }
+    tk_check("hopcroft_karp_matches_subset_enumeration_random", ohk);
+    tk_check("konig_cover_and_independent_set_random", ocv);
+    tk_check("full_matching_matches_enumeration_random", ofm);
+    # assignment problems against recursion over injective maps
+    r <- 0;
+    $while (r < 120) {
+        nl <- 1 + grand_below(rng[0:4], 4); nr <- nl + grand_below(rng[0:4], 3);
+        i <- 0; $while (i < nl * nr) { mat[i as uint64] <- grand_below(rng[0:4], 21) - 8; i += 1; }
+        expect <- brute_assign(0, nl, nr, 0, 1);
+        st <- hungarian_assignment(nl, nr, mat[0:256], false, asg[0:64], &total, ws[0:16384]);
+        $if (st != 0 || total != expect) { ohu <- false; }
+        i <- 0; $var: int64 chk <- 0; $while (i < nl) { chk += mat[(i * nr + asg[i as uint64]) as uint64]; j <- i + 1; $while (j < nl) { $if (asg[i as uint64] == asg[j as uint64]) { ohu <- false; } j += 1; } i += 1; }
+        $if (chk != total) { ohu <- false; }
+        st <- jonker_volgenant_lap(nl, nr, mat[0:256], false, asg2[0:64], &total, ws[0:16384]);
+        $if (st != 0 || total != expect) { ojv <- false; }
+        i <- 0; chk <- 0; $while (i < nl) { chk += mat[(i * nr + asg2[i as uint64]) as uint64]; j <- i + 1; $while (j < nl) { $if (asg2[i as uint64] == asg2[j as uint64]) { ojv <- false; } j += 1; } i += 1; }
+        $if (chk != total) { ojv <- false; }
+        # maximisation equals the negated minimum
+        expect <- 0 - brute_assign(0, nl, nr, 0, 0 - 1);
+        st <- hungarian_assignment(nl, nr, mat[0:256], true, asg[0:64], &total, ws[0:16384]);
+        $if (st != 0 || total != expect) { ohu <- false; }
+        st <- jonker_volgenant_lap(nl, nr, mat[0:256], true, asg2[0:64], &total, ws[0:16384]);
+        $if (st != 0 || total != expect) { ojv <- false; }
+        r += 1;
+    }
+    tk_check("hungarian_matches_enumeration_random", ohu);
+    tk_check("jonker_volgenant_matches_enumeration_random", ojv);
+    mat[0] <- 1; mat[1] <- 2;
+    tk_check("assignment_more_rows_than_columns", hungarian_assignment(2, 1, mat[0:256], false, asg[0:64], &total, ws[0:16384]) == 0 - ERR_GALGO_INVALID_ARGUMENT && jonker_volgenant_lap(2, 1, mat[0:256], false, asg[0:64], &total, ws[0:16384]) == 0 - ERR_GALGO_INVALID_ARGUMENT);
+    mat[0] <- 4611686018427387903;
+    tk_check("assignment_cost_overflow_rejected", hungarian_assignment(1, 2, mat[0:256], false, asg[0:64], &total, ws[0:16384]) == 0 - ERR_GALGO_PARAM_RANGE);
+    # stable marriage: proposer optimal among all stable matchings found by enumerating permutations (n <= 4)
+    r <- 0;
+    $while (r < 60) {
+        n <- 1 + grand_below(rng[0:4], 4);
+        # random preference lists by shuffling the identity
+        i <- 0;
+        $while (i < n) {
+            k <- 0; $while (k < n) { pa[(i * n + k) as uint64] <- k; pb[(i * n + k) as uint64] <- k; k += 1; }
+            k <- n - 1; $while (k > 0) { j <- grand_below(rng[0:4], k + 1); x <- pa[(i * n + k) as uint64]; pa[(i * n + k) as uint64] <- pa[(i * n + j) as uint64]; pa[(i * n + j) as uint64] <- x; j <- grand_below(rng[0:4], k + 1); x <- pb[(i * n + k) as uint64]; pb[(i * n + k) as uint64] <- pb[(i * n + j) as uint64]; pb[(i * n + j) as uint64] <- x; k -= 1; }
+            i += 1;
+        }
+        $if (gale_shapley_stable_matching(n, pa[0:64], pb[0:64], asg[0:64], ws[0:16384]) != n) { ogs <- false; }
+        $else {
+            # stable: no blocking pair
+            i <- 0;
+            $while (i < n) { j <- 0; $while (j < n) {
+                # rank of j in a_i's list and of i in b_j's list
+                $var: int64 ra <- 0; $var: int64 rb <- 0; $var: int64 cur_b <- asg[i as uint64]; $var: int64 cur_a <- 0 - 1;
+                k <- 0; $while (k < n) { $if (pa[(i * n + k) as uint64] == j) { ra <- k; } k += 1; }
+                k <- 0; $while (k < n) { $if (asg[k as uint64] == j) { cur_a <- k; } k += 1; }
+                $var: int64 rcur_b <- 0; k <- 0; $while (k < n) { $if (pa[(i * n + k) as uint64] == cur_b) { rcur_b <- k; } k += 1; }
+                $var: int64 rj_i <- 0; $var: int64 rj_cur <- 0;
+                k <- 0; $while (k < n) { $if (pb[(j * n + k) as uint64] == i) { rj_i <- k; } $if (pb[(j * n + k) as uint64] == cur_a) { rj_cur <- k; } k += 1; }
+                $if (ra < rcur_b && rj_i < rj_cur) { ogs <- false; }
+                j += 1; } i += 1; }
+        }
+        r += 1;
+    }
+    tk_check("gale_shapley_is_stable_random", ogs);
+    # blossom matching on general graphs against subset enumeration
+    r <- 0;
+    $while (r < 150) {
+        n <- 2 + grand_below(rng[0:4], 6); m <- 0;
+        i <- 0; $while (i < n) { j <- i + 1; $while (j < n) { $if (grand_below(rng[0:4], 100) < 40 && m < 12) { edge(m, i, j); m += 1; } j += 1; } i += 1; }
+        csr_build(n, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+        expect <- brute_matching(m, src[0:128], dst[0:128]);
+        $if (edmonds_blossom_general_matching(n, off[0:64], cols[0:256], ml[0:64], ws[0:16384]) != expect) { obl <- false; }
+        i <- 0; $while (i < n) { $if (ml[i as uint64] >= 0 && (ml[ml[i as uint64] as uint64] != i || !csr_has_edge(off[0:64], cols[0:256], i, ml[i as uint64]))) { obl <- false; } i += 1; }
+        # maximal matching: valid and no edge joins two free vertices
+        cnt <- maximal_matching(n, off[0:64], cols[0:256], mr[0:64]);
+        i <- 0; $while (i < m) { $if (src[i as uint64] != dst[i as uint64] && mr[src[i as uint64] as uint64] < 0 && mr[dst[i as uint64] as uint64] < 0) { omm <- false; } i += 1; }
+        $var: int64 pairs <- 0; i <- 0; $while (i < n) { $if (mr[i as uint64] > i) { pairs += 1; } i += 1; }
+        $if (pairs != cnt || cnt > expect || 2 * cnt < expect) { omm <- false; }
+        # perfect matching test agrees with the maximum matching size
+        edmonds_blossom_general_matching(n, off[0:64], cols[0:256], ml[0:64], ws[0:16384]);
+        $if ((is_perfect_matching(n, off[0:64], cols[0:256], ml[0:64]) == 1) != (2 * expect == n)) { omm <- false; }
+        # minimum edge cover: size n - matching when no vertex is isolated
+        $var: bool iso <- false; i <- 0; $while (i < n) { $if (off[(i + 1) as uint64] == off[i as uint64]) { iso <- true; } i += 1; }
+        st <- min_edge_cover(n, off[0:64], cols[0:256], ml[0:64], eu[0:64], ev[0:64], ws[0:16384]);
+        $if (iso) { $if (st != 0 - ERR_GALGO_INVALID_ARGUMENT) { oec <- false; } }
+        $else {
+            $if (st != n - expect) { oec <- false; }
+            i <- 0; $while (i < n) { $var: bool covered <- false; j <- 0; $while (j < st) { $if (eu[j as uint64] == i || ev[j as uint64] == i) { covered <- true; } j += 1; } $if (!covered) { oec <- false; } i += 1; }
+        }
+        r += 1;
+    }
+    tk_check("blossom_matches_subset_enumeration_random", obl);
+    tk_check("maximal_matching_is_maximal_random", omm);
+    tk_check("min_edge_cover_size_and_coverage_random", oec);
+    # odd cycle with a pendant vertex needs a blossom: triangle 0 1 2 plus 2 - 3
+    edge(0, 0, 1); edge(1, 1, 2); edge(2, 0, 2); edge(3, 2, 3);
+    csr_build(4, 4, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("blossom_triangle_with_tail", edmonds_blossom_general_matching(4, off[0:64], cols[0:256], ml[0:64], ws[0:16384]) == 2 && is_perfect_matching(4, off[0:64], cols[0:256], ml[0:64]) == 1);
+    # partitions
+    tmp[0] <- 0; tmp[1] <- 2; tmp[2] <- 3; tmp[3] <- 4;
+    pa[0] <- 0; pa[1] <- 2; pa[2] <- 1; pa[3] <- 3;
+    tk_check("is_partition_true", is_partition(4, 3, tmp[0:64], pa[0:64], ws[0:16384]) == 1);
+    pa[3] <- 0;
+    tk_check("is_partition_duplicate", is_partition(4, 3, tmp[0:64], pa[0:64], ws[0:16384]) == 0);
+    pa[3] <- 3; tmp[3] <- 3;
+    tk_check("is_partition_missing_vertex", is_partition(4, 3, tmp[0:64], pa[0:64], ws[0:16384]) == 0);
+    $ret tk_finish();
+}

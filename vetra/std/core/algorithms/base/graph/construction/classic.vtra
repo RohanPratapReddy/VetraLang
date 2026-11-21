@@ -1,0 +1,333 @@
+$lang: 8;
+# graph_classic.vtra : classic graph families, named graphs and degree sequence constructions as edge lists (one entry per undirected edge, the caller feeds csr_build).
+# Every generator returns the vertex count (>= 0) or the negated error code and writes the edge count to *m; src and dst are the capacity.
+#   complete_graph(n, src, dst, &m)  path_graph  cycle_graph (n >= 3)  star_graph(n) (n + 1 vertices, centre 0)  wheel_graph(n) (hub 0, rim 1 .. n - 1)
+#   ladder_graph(n) (2n vertices, rails 0 .. n - 1 and n .. 2n - 1)  complete_bipartite_graph(n1, n2)  barbell_graph(m1, m2) (2 m1 + m2 vertices, m1 >= 2)
+#   lollipop_graph(m, n) (clique 0 .. m - 1, path attached at m - 1)  turan_graph(n, r)  hypercube_graph(d)  petersen_graph  balanced_tree(r, h) (level order)
+#   karate_club_graph (34 vertices, 78 edges)  florentine_families_graph (15 vertices, 20 edges; alphabetical ids)
+#   havel_hakimi_graph(deg, n, src, dst, &m)  is_graphical(deg, n, method, ws[n]) -> 1 / 0 (method 0 Erdos-Gallai, 1 Havel-Hakimi)
+#   (Prufer codes live in data_structures: prufer_encode, prufer_decode)
+$import: $sc::data_structures;
+$import: ../errors;
+$import: ../kit/access;
+$import: ../kit/ordering;
+
+$fn:"cls_add"(&[int64] src, &[int64] dst, &int64 m, int64 u, int64 v) -> bool {
+    $if ((*m as uint64) >= src.len || (*m as uint64) >= dst.len) { $ret false; }
+    src[*m as uint64] <- u; dst[*m as uint64] <- v; *m <- *m + 1;
+    $ret true;
+}
+
+$fn:"complete_graph"(int64 n, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    *m <- 0;
+    $if (n < 0) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $while (u < n) { v <- u + 1; $while (v < n) { $if (!cls_add(src, dst, m, u, v)) { $ret 0 - ERR_GALGO_CAPACITY; } v += 1; } u += 1; }
+    $ret n;
+}
+
+$fn:"path_graph"(int64 n, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 u <- 0;
+    *m <- 0;
+    $if (n < 0) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $while (u + 1 < n) { $if (!cls_add(src, dst, m, u, u + 1)) { $ret 0 - ERR_GALGO_CAPACITY; } u += 1; }
+    $ret n;
+}
+
+$fn:"cycle_graph"(int64 n, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 st <- path_graph(n, src, dst, m);
+    $if (st < 0) { $ret st; }
+    $if (n < 3) { *m <- 0; $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $if (!cls_add(src, dst, m, 0, n - 1)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $ret n;
+}
+
+$fn:"star_graph"(int64 n, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 u <- 1;
+    *m <- 0;
+    $if (n < 0 || n >= GALGO_INF) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $while (u <= n) { $if (!cls_add(src, dst, m, 0, u)) { $ret 0 - ERR_GALGO_CAPACITY; } u += 1; }
+    $ret n + 1;
+}
+
+$fn:"wheel_graph"(int64 n, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 u <- 1;
+    *m <- 0;
+    $if (n < 0) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $while (u < n) { $if (!cls_add(src, dst, m, 0, u)) { $ret 0 - ERR_GALGO_CAPACITY; } u += 1; }
+    u <- 1;
+    $while (u + 1 < n) { $if (!cls_add(src, dst, m, u, u + 1)) { $ret 0 - ERR_GALGO_CAPACITY; } u += 1; }
+    $if (n > 3) { $if (!cls_add(src, dst, m, 1, n - 1)) { $ret 0 - ERR_GALGO_CAPACITY; } }
+    $ret n;
+}
+
+$fn:"ladder_graph"(int64 n, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 u <- 0;
+    *m <- 0;
+    $if (n < 0 || n > GALGO_INF // 4) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $while (u < n) {
+        $if (u + 1 < n) { $if (!cls_add(src, dst, m, u, u + 1) || !cls_add(src, dst, m, n + u, n + u + 1)) { $ret 0 - ERR_GALGO_CAPACITY; } }
+        $if (!cls_add(src, dst, m, u, n + u)) { $ret 0 - ERR_GALGO_CAPACITY; }
+        u += 1;
+    }
+    $ret 2 * n;
+}
+
+$fn:"complete_bipartite_graph"(int64 n1, int64 n2, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    *m <- 0;
+    $if (n1 < 0 || n2 < 0 || n1 > GALGO_INF // 4 || n2 > GALGO_INF // 4) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $while (u < n1) { v <- 0; $while (v < n2) { $if (!cls_add(src, dst, m, u, n1 + v)) { $ret 0 - ERR_GALGO_CAPACITY; } v += 1; } u += 1; }
+    $ret n1 + n2;
+}
+
+$fn:"barbell_graph"(int64 m1, int64 m2, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 off2 <- 0;
+    *m <- 0;
+    $if (m1 < 2 || m2 < 0 || m1 > GALGO_INF // 4 || m2 > GALGO_INF // 4) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    off2 <- m1 + m2;
+    $while (u < m1) {
+        v <- u + 1;
+        $while (v < m1) { $if (!cls_add(src, dst, m, u, v) || !cls_add(src, dst, m, off2 + u, off2 + v)) { $ret 0 - ERR_GALGO_CAPACITY; } v += 1; }
+        u += 1;
+    }
+    u <- m1 - 1;
+    $while (u < off2) { $if (!cls_add(src, dst, m, u, u + 1)) { $ret 0 - ERR_GALGO_CAPACITY; } u += 1; }
+    $ret 2 * m1 + m2;
+}
+
+$fn:"lollipop_graph"(int64 mm, int64 n, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    *m <- 0;
+    $if (mm < 1 || n < 0 || mm > GALGO_INF // 4 || n > GALGO_INF // 4) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $while (u < mm) { v <- u + 1; $while (v < mm) { $if (!cls_add(src, dst, m, u, v)) { $ret 0 - ERR_GALGO_CAPACITY; } v += 1; } u += 1; }
+    u <- mm - 1;
+    $while (u < mm + n - 1) { $if (!cls_add(src, dst, m, u, u + 1)) { $ret 0 - ERR_GALGO_CAPACITY; } u += 1; }
+    $ret mm + n;
+}
+
+$fn:"turan_graph"(int64 n, int64 r, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 small <- 0;
+    $var: int64 nsmall <- 0;
+    *m <- 0;
+    $if (n < 0 || r < 1 || r > n || n > GALGO_INF // 4) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    # parts: (r - n mod r) parts of size n div r, then (n mod r) parts one larger; part of vertex x
+    small <- n // r; nsmall <- r - n % r;
+    $var: int64 cut <- nsmall * small;
+    $while (u < n) {
+        v <- u + 1;
+        $while (v < n) {
+            $var: int64 pu <- 0; $var: int64 pv <- 0;
+            $if (u < cut) { pu <- u // small; } $else { pu <- nsmall + (u - cut) // (small + 1); }
+            $if (v < cut) { pv <- v // small; } $else { pv <- nsmall + (v - cut) // (small + 1); }
+            $if (pu != pv) { $if (!cls_add(src, dst, m, u, v)) { $ret 0 - ERR_GALGO_CAPACITY; } }
+            v += 1;
+        }
+        u += 1;
+    }
+    $ret n;
+}
+
+$fn:"hypercube_graph"(int64 d, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 b <- 0;
+    $var: int64 n <- 0;
+    *m <- 0;
+    $if (d < 0 || d > 40) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    n <- (1 <&s (d as uint64)) as int64;
+    $while (u < n) {
+        b <- 0;
+        $while (b < d) {
+            $var: int64 v <- ((u as uint64) ^ (1 <&s (b as uint64))) as int64;
+            $if (v > u) { $if (!cls_add(src, dst, m, u, v)) { $ret 0 - ERR_GALGO_CAPACITY; } }
+            b += 1;
+        }
+        u += 1;
+    }
+    $ret n;
+}
+
+$fn:"petersen_graph"(&[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 i <- 0;
+    *m <- 0;
+    $while (i < 5) {
+        $if (!cls_add(src, dst, m, i, (i + 1) % 5) || !cls_add(src, dst, m, i, i + 5) || !cls_add(src, dst, m, 5 + i, 5 + (i + 2) % 5)) { $ret 0 - ERR_GALGO_CAPACITY; }
+        i += 1;
+    }
+    $ret 10;
+}
+
+$fn:"balanced_tree"(int64 r, int64 h, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 total <- 1;
+    $var: int64 level <- 1;
+    $var: int64 i <- 0;
+    $var: int64 c <- 0;
+    *m <- 0;
+    $if (r < 1 || h < 0) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $while (i < h) {
+        level <- gsat_mul(level, r);
+        total <- gsat_add(total, level);
+        $if (total >= GALGO_INF // 4) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < total) {
+        c <- 1;
+        $while (c <= r && r * i + c < total) { $if (!cls_add(src, dst, m, i, r * i + c)) { $ret 0 - ERR_GALGO_CAPACITY; } c += 1; }
+        i += 1;
+    }
+    $ret total;
+}
+
+# karate club: for each vertex its neighbours with a larger id
+$fn:"karate_club_graph"(&[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    # table: vertex followed by its larger neighbours, groups end with -1
+    *m <- 0;
+    $if (src.len < 78 || dst.len < 78) { $ret 0 - ERR_GALGO_CAPACITY; }
+    u <- 0; $while (u < 34) { k <- 0; $while (k < 34) { $if (k > u && karate_adjacent(u, k)) { cls_add(src, dst, m, u, k); } k += 1; } u += 1; }
+    $ret 34;
+}
+
+$fn:"karate_row"(int64 u) -> uint64 {
+    # bit mask of the larger neighbours of u
+    $if (u == 0) { $ret 0x20 | 0x2 | 0x4 | 0x8 | 0x10 | 0x40 | 0x80 | 0x100 | 0x400 | 0x800 | 0x1000 | 0x2000 | 0x20000 | 0x80000 | 0x200000 | 0x80000000; }
+    $if (u == 1) { $ret 0x4 | 0x8 | 0x80 | 0x2000 | 0x20000 | 0x80000 | 0x200000 | 0x40000000; }
+    $if (u == 2) { $ret 0x8 | 0x80 | 0x100 | 0x200 | 0x2000 | 0x8000000 | 0x10000000 | 0x100000000; }
+    $if (u == 3) { $ret 0x80 | 0x1000 | 0x2000; }
+    $if (u == 4) { $ret 0x40 | 0x400; }
+    $if (u == 5) { $ret 0x40 | 0x400 | 0x10000; }
+    $if (u == 6) { $ret 0x10000; }
+    $if (u == 8) { $ret 0x40000000 | 0x100000000 | 0x200000000; }
+    $if (u == 9) { $ret 0x200000000; }
+    $if (u == 13) { $ret 0x200000000; }
+    $if (u == 14) { $ret 0x100000000 | 0x200000000; }
+    $if (u == 15) { $ret 0x100000000 | 0x200000000; }
+    $if (u == 18) { $ret 0x100000000 | 0x200000000; }
+    $if (u == 19) { $ret 0x200000000; }
+    $if (u == 20) { $ret 0x100000000 | 0x200000000; }
+    $if (u == 22) { $ret 0x100000000 | 0x200000000; }
+    $if (u == 23) { $ret 0x2000000 | 0x8000000 | 0x20000000 | 0x100000000 | 0x200000000; }
+    $if (u == 24) { $ret 0x2000000 | 0x8000000 | 0x80000000; }
+    $if (u == 25) { $ret 0x80000000; }
+    $if (u == 26) { $ret 0x20000000 | 0x200000000; }
+    $if (u == 27) { $ret 0x200000000; }
+    $if (u == 28) { $ret 0x80000000 | 0x200000000; }
+    $if (u == 29) { $ret 0x100000000 | 0x200000000; }
+    $if (u == 30) { $ret 0x100000000 | 0x200000000; }
+    $if (u == 31) { $ret 0x100000000 | 0x200000000; }
+    $if (u == 32) { $ret 0x200000000; }
+    $ret 0;
+}
+
+$fn:"karate_adjacent"(int64 u, int64 k) -> bool { $ret ((karate_row(u) >&s (k as uint64)) & 1) == 1; }
+
+# florentine families (alphabetical ids): 0 Acciaiuoli 1 Albizzi 2 Barbadori 3 Bischeri 4 Castellani 5 Ginori 6 Guadagni 7 Lamberteschi 8 Medici 9 Pazzi 10 Peruzzi 11 Ridolfi 12 Salviati 13 Strozzi 14 Tornabuoni
+$fn:"florentine_families_graph"(&[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: bool ok <- true;
+    *m <- 0;
+    $if (src.len < 20 || dst.len < 20) { $ret 0 - ERR_GALGO_CAPACITY; }
+    cls_add(src, dst, m, 0, 8); cls_add(src, dst, m, 4, 10); cls_add(src, dst, m, 4, 13); cls_add(src, dst, m, 2, 4); cls_add(src, dst, m, 2, 8);
+    cls_add(src, dst, m, 8, 11); cls_add(src, dst, m, 8, 14); cls_add(src, dst, m, 1, 8); cls_add(src, dst, m, 8, 12); cls_add(src, dst, m, 9, 12);
+    cls_add(src, dst, m, 10, 13); cls_add(src, dst, m, 3, 10); cls_add(src, dst, m, 11, 13); cls_add(src, dst, m, 3, 13); cls_add(src, dst, m, 11, 14);
+    cls_add(src, dst, m, 6, 14); cls_add(src, dst, m, 1, 5); cls_add(src, dst, m, 1, 6); cls_add(src, dst, m, 3, 6); cls_add(src, dst, m, 6, 7);
+    $ret 15;
+}
+
+# Erdos-Gallai / Havel-Hakimi tests on a copy of the sequence in ws[n]; 1 graphical, 0 not
+$fn:"is_graphical"(&[int64] deg, int64 n, int64 method, &[int64] ws) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 k <- 0;
+    $var: int64 sum <- 0;
+    $var: int64 left <- 0;
+    $var: int64 right <- 0;
+    $var: int64 d <- 0;
+    $var: int64 t <- 0;
+    $if (n < 0 || method < 0 || method > 1 || !gneed(deg, n)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    i <- 0;
+    $while (i < n) {
+        $if (deg[i as uint64] < 0 || deg[i as uint64] >= n) { $if (n > 0 || deg[i as uint64] != 0) { $ret 0; } }
+        ws[i as uint64] <- deg[i as uint64]; sum += deg[i as uint64]; i += 1;
+    }
+    $if (sum % 2 != 0) { $ret 0; }
+    gsort(ws, n);
+    # ascending: reverse into descending
+    i <- 0; $while (i < n - 1 - i) { t <- ws[i as uint64]; ws[i as uint64] <- ws[(n - 1 - i) as uint64]; ws[(n - 1 - i) as uint64] <- t; i += 1; }
+    $if (method == 0) {
+        k <- 1; left <- 0;
+        $while (k <= n) {
+            left += ws[(k - 1) as uint64];
+            right <- k * (k - 1);
+            i <- k; $while (i < n) { d <- ws[i as uint64]; $if (d > k) { d <- k; } right += d; i += 1; }
+            $if (left > right) { $ret 0; }
+            k += 1;
+        }
+        $ret 1;
+    }
+    # Havel-Hakimi: repeatedly remove the largest and subtract one from the next largest
+    k <- 0;
+    $while (k < n) {
+        d <- ws[k as uint64];
+        $if (d < 0) { $ret 0; }
+        $if (k + d >= n && d > 0) { $ret 0; }
+        i <- k + 1; $while (i <= k + d) { ws[i as uint64] -= 1; i += 1; }
+        # re-sort the remaining part descending (insertion sort of the changed prefix)
+        i <- k + 1;
+        $while (i < n) {
+            t <- ws[i as uint64]; left <- i - 1;
+            $while (left > k && ws[left as uint64] < t) { ws[(left + 1) as uint64] <- ws[left as uint64]; left -= 1; }
+            ws[(left + 1) as uint64] <- t; i += 1;
+        }
+        k += 1;
+    }
+    $ret 1;
+}
+
+# deterministic realisation: the vertex of largest remaining degree (smallest id on ties) connects to the next largest ones; ws: remaining degree (n), order (n)
+$fn:"havel_hakimi_graph"(&[int64] deg, int64 n, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 round <- 0;
+    $var: int64 u <- 0;
+    $var: int64 best <- 0;
+    $var: int64 d <- 0;
+    $var: int64 j <- 0;
+    $var: int64 pick <- 0;
+    $var: int64 sum <- 0;
+    *m <- 0;
+    $if (n < 0 || !gneed(deg, n) || !gneed(ws, 2 * n)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $var: &[int64] chk <- ws[(n as uint64):((2 * n) as uint64)];
+    $if (is_graphical(deg, n, 0, chk) != 1) { $ret 0 - ERR_GALGO_NOT_GRAPHICAL; }
+    u <- 0; $while (u < n) { ws[u as uint64] <- deg[u as uint64]; u += 1; }
+    $while (round < n) {
+        # vertex with the largest remaining degree
+        best <- 0 - 1; u <- 0;
+        $while (u < n) { $if (ws[u as uint64] > best) { best <- ws[u as uint64]; pick <- u; } u += 1; }
+        $if (best <= 0) { $break; }
+        d <- best; ws[pick as uint64] <- 0 - 1;
+        j <- 0;
+        $while (j < d) {
+            $var: int64 nb <- 0 - 1; $var: int64 nv <- 0 - 1;
+            u <- 0; $while (u < n) { $if (ws[u as uint64] > nb) { nb <- ws[u as uint64]; nv <- u; } u += 1; }
+            $if (nb <= 0) { $ret 0 - ERR_GALGO_NOT_GRAPHICAL; }
+            ws[nv as uint64] -= 1;
+            $var: int64 lo <- pick; $var: int64 hi <- nv; $if (hi < lo) { lo <- nv; hi <- pick; }
+            $if (!cls_add(src, dst, m, lo, hi)) { $ret 0 - ERR_GALGO_CAPACITY; }
+            # mark as used for this round by negating then restoring below
+            ws[nv as uint64] <- 0 - 2 - ws[nv as uint64];
+            j += 1;
+        }
+        u <- 0; $while (u < n) { $if (ws[u as uint64] <= 0 - 2) { ws[u as uint64] <- 0 - 2 - ws[u as uint64]; } u += 1; }
+        round += 1;
+    }
+    $ret n;
+}
+

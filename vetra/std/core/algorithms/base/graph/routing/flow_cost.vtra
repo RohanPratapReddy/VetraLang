@@ -1,0 +1,599 @@
+$lang: 8;
+# graph_flow_cost.vtra : minimum cost flows over csr graphs with arc capacities cap and costs cost (both parallel to cols). supply[v] > 0 produces, supply[v] < 0 consumes, the sum must be 0.
+# Return value: flow value / status >= 0 or the negated error code; the total cost goes to *total, the flow on csr arc k to flow[k]. |cost| must stay below GALGO_INF / (4 (n + 2)^2).
+# Errors: ERR_GALGO_DEMAND_IMBALANCE (supplies do not sum to zero, or no feasible flow), E_GRAPH_NEGATIVE_CYCLE (a negative cycle with unbounded gain in ssp), ERR_GALGO_SIZE_LIMIT, ERR_GALGO_CAPACITY_INVALID.
+#   min_cost_max_flow_ssp(n, off, cols, cap, cost, s, t, flow, &total, ws[8 m + 9 n + 16])         successive shortest paths (queue based Bellman-Ford), the cheapest of the maximum flows
+#   cycle_canceling_min_cost_flow(n, off, cols, cap, cost, supply, flow, &total, ws[8 (m + n) + 20 n + 40])   feasible flow by maximum flow, then negative cycles are cancelled
+#   network_simplex_min_cost_flow(n, off, cols, cap, cost, supply, flow, &total, ws[10 (m + n) + 8 n + 32])    primal network simplex over a spanning tree with artificial root arcs (Bland's rule)
+#   capacity_scaling(n, off, cols, cap, cost, supply, flow, &total, ws[8 m + 12 n + 24])           successive shortest paths with Delta scaling and potentials
+#   cost_of_flow(n, off, cols, cost, flow) -> sum of flow * cost (0 - ERR_GALGO_SIZE_LIMIT on overflow)
+#   circulation_feasible(n, off, cols, low, cap, supply, ws[8 (m + n) + 20 n + 40]) -> 1 / 0       a flow with low <= flow <= cap and the given supplies exists
+#   min_cost_flow_decompose(n, off, cols, flow, s, t, plen, pamt, pkind, pv, &npaths, ws[2 n + m + 2]) -> records   paths from s to t (kind 0) and cycles (kind 1) with their amounts; pv holds the vertices
+$import: $sc::data_structures;
+$import: ../errors;
+$import: ../kit/access;
+$import: ./flow_net;
+
+$fn:"cost_check"(int64 n, int64 m, &[int64] cost) -> bool {
+    $var: int64 k <- 0;
+    $var: int64 lim <- GALGO_INF // (4 * (n + 2) * (n + 2));
+    $while (k < m) { $if (cost[k as uint64] >= lim || cost[k as uint64] <= 0 - lim) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"cost_of_flow"(int64 n, &[int64] off, &[int64] cols, &[int64] cost, &[int64] flow) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 m <- 0;
+    $var: int64 total <- 0;
+    $var: int64 term <- 0;
+    $var: int64 mag <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(cost, m) || !gneed(flow, m)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $while (k < m) {
+        $if (flow[k as uint64] < 0) { $ret 0 - ERR_GALGO_CAPACITY_INVALID; }
+        mag <- cost[k as uint64]; $if (mag < 0) { mag <- 0 - mag; }
+        term <- gsat_mul(mag, flow[k as uint64]);
+        $if (term >= GALGO_INF // (m + 1)) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+        $if (cost[k as uint64] < 0) { total -= term; } $else { total += term; }
+        k += 1;
+    }
+    $ret total;
+}
+
+# ws: network, then dist (n), in queue (n), predecessor arc (n), queue ring (n + 1), relax count (n)
+$fn:"min_cost_max_flow_ssp"(int64 n, &[int64] off, &[int64] cols, &[int64] cap, &[int64] cost, int64 s, int64 t, &[int64] flow, &int64 total, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 slots <- 0;
+    $var: int64 sb <- 0;
+    $var: int64 st <- 0;
+    $var: int64 value <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 qh <- 0;
+    $var: int64 qt <- 0;
+    $var: int64 k <- 0;
+    $var: int64 nd <- 0;
+    *total <- 0;
+    $if (gcheck(n, off, cols, s) != 0 || s < 0 || t < 0 || t >= n || s == t) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(cap, m) || !gneed(cost, m) || !gneed(flow, m)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $if (!cost_check(n, m, cost)) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    slots <- 2 * m; sb <- 4 * slots + n + 1;
+    $if (!gneed(ws, sb + 5 * n + 8)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    st <- fn_load(n, off, cols, cap, cost, true, slots, ws);
+    $if (st != 0) { $ret 0 - st; }
+    $while (true) {
+        gfill(ws, sb, sb + n, GALGO_INF); gfill(ws, sb + n, sb + 2 * n, 0); gfill(ws, sb + 4 * n + 1, sb + 5 * n + 1, 0);
+        ws[(sb + s) as uint64] <- 0; ws[(sb + 3 * n) as uint64] <- s; qh <- 0; qt <- 1; ws[(sb + n + s) as uint64] <- 1;
+        $while (qh != qt) {
+            u <- ws[(sb + 3 * n + qh) as uint64]; qh += 1; $if (qh == n + 1) { qh <- 0; }
+            ws[(sb + n + u) as uint64] <- 0;
+            a <- ws[(4 * slots + u) as uint64];
+            $while (a >= 0) {
+                v <- ws[a as uint64];
+                $if (ws[(slots + a) as uint64] > 0 && ws[(sb + u) as uint64] + ws[(3 * slots + a) as uint64] < ws[(sb + v) as uint64]) {
+                    ws[(sb + v) as uint64] <- ws[(sb + u) as uint64] + ws[(3 * slots + a) as uint64];
+                    ws[(sb + 2 * n + v) as uint64] <- a;
+                    ws[(sb + 4 * n + 1 + v) as uint64] += 1;
+                    $if (ws[(sb + 4 * n + 1 + v) as uint64] > n + 1) { $ret 0 - E_GRAPH_NEGATIVE_CYCLE; }
+                    $if (ws[(sb + n + v) as uint64] == 0) { ws[(sb + n + v) as uint64] <- 1; ws[(sb + 3 * n + qt) as uint64] <- v; qt += 1; $if (qt == n + 1) { qt <- 0; } }
+                }
+                a <- ws[(2 * slots + a) as uint64];
+            }
+        }
+        $if (ws[(sb + t) as uint64] >= GALGO_INF) { $break; }
+        b <- GALGO_INF; v <- t;
+        $while (v != s) { a <- ws[(sb + 2 * n + v) as uint64]; $if (ws[(slots + a) as uint64] < b) { b <- ws[(slots + a) as uint64]; } v <- forig(ws, a); }
+        nd <- ws[(sb + t) as uint64];
+        $var: int64 mag <- nd; $if (mag < 0) { mag <- 0 - mag; }
+        $if (gsat_mul(mag, b) >= GALGO_INF // 4) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+        v <- t;
+        $while (v != s) { a <- ws[(sb + 2 * n + v) as uint64]; ws[(slots + a) as uint64] -= b; ws[(slots + ftwin(a)) as uint64] += b; v <- forig(ws, a); }
+        value += b; *total <- *total + nd * b;
+    }
+    k <- 0;
+    $while (k < m) { flow[k as uint64] <- cap[k as uint64] - ws[(slots + 2 * k) as uint64]; k += 1; }
+    $ret value;
+}
+
+# fn_load for n + 2 vertices needs off of that size: build a padded offset array in the first n + 3 words of the scratch area
+$fn:"cycle_canceling_min_cost_flow"(int64 n, &[int64] off, &[int64] cols, &[int64] cap, &[int64] cost, &[int64] supply, &[int64] flow, &int64 total, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 slots <- 0;
+    $var: int64 nn <- 0;
+    $var: int64 sb <- 0;
+    $var: int64 need <- 0;
+    $var: int64 got <- 0;
+    $var: int64 k <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 a <- 0;
+    $var: int64 x <- 0;
+    $var: int64 len <- 0;
+    $var: int64 b <- 0;
+    $var: int64 cycles <- 0;
+    $var: int64 pass <- 0;
+    $var: bool changed <- true;
+    *total <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(cap, m) || !gneed(cost, m) || !gneed(flow, m) || !gneed(supply, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $if (!cost_check(n, m, cost)) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    nn <- n + 2; slots <- 2 * (m + n);
+    sb <- 4 * slots + nn + 1;
+    $if (!gneed(ws, sb + 8 * nn + 16)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    # load the real arcs on n + 2 vertices (the two extra vertices have no csr arcs)
+    fn_init(ws, slots, nn);
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            $if (cap[k as uint64] < 0) { $ret 0 - ERR_GALGO_CAPACITY_INVALID; }
+            $if (gsat_add(0, cap[k as uint64]) >= GALGO_INF // 4) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+            fn_add(ws, slots, nn, u, cols[k as uint64], cap[k as uint64], cost[k as uint64]);
+            k += 1;
+        }
+        u += 1;
+    }
+    need <- 0;
+    v <- 0;
+    $while (v < n) {
+        $if (supply[v as uint64] > 0) { need <- gsat_add(need, supply[v as uint64]); fn_add(ws, slots, nn, n, v, supply[v as uint64], 0); }
+        $if (supply[v as uint64] < 0) { got <- gsat_add(got, 0 - supply[v as uint64]); fn_add(ws, slots, nn, v, n + 1, 0 - supply[v as uint64], 0); }
+        v += 1;
+    }
+    $if (need != got || need >= GALGO_INF // 4) { $ret 0 - ERR_GALGO_DEMAND_IMBALANCE; }
+    $if (fn_dinic(ws, slots, nn, n, n + 1, sb) != need) { $ret 0 - ERR_GALGO_DEMAND_IMBALANCE; }
+    # cancel negative cycles: Bellman-Ford from a virtual source (all distances start at 0), predecessor arcs in the scratch
+    $while (changed) {
+        changed <- false; x <- 0 - 1;
+        gfill(ws, sb, sb + nn, 0); gfill(ws, sb + nn, sb + 2 * nn, 0 - 1);
+        pass <- 0;
+        $while (pass < nn) {
+            x <- 0 - 1; u <- 0;
+            $while (u < nn) {
+                a <- ws[(4 * slots + u) as uint64];
+                $while (a >= 0) {
+                    v <- ws[a as uint64];
+                    $if (ws[(slots + a) as uint64] > 0 && ws[(sb + u) as uint64] + ws[(3 * slots + a) as uint64] < ws[(sb + v) as uint64]) {
+                        ws[(sb + v) as uint64] <- ws[(sb + u) as uint64] + ws[(3 * slots + a) as uint64]; ws[(sb + nn + v) as uint64] <- a; x <- v;
+                    }
+                    a <- ws[(2 * slots + a) as uint64];
+                }
+                u += 1;
+            }
+            $if (x < 0) { $break; }
+            pass += 1;
+        }
+        $if (x >= 0) {
+            # x was relaxed in the last pass: walk back nn times to land on the cycle
+            k <- 0; $while (k < nn) { x <- forig(ws, ws[(sb + nn + x) as uint64]); k += 1; }
+            b <- GALGO_INF; v <- x;
+            $while (true) { a <- ws[(sb + nn + v) as uint64]; $if (ws[(slots + a) as uint64] < b) { b <- ws[(slots + a) as uint64]; } v <- forig(ws, a); $if (v == x) { $break; } }
+            v <- x;
+            $while (true) { a <- ws[(sb + nn + v) as uint64]; ws[(slots + a) as uint64] -= b; ws[(slots + ftwin(a)) as uint64] += b; v <- forig(ws, a); $if (v == x) { $break; } }
+            changed <- true; cycles += 1;
+            $if (cycles > 1000000) { $ret 0 - ERR_GALGO_ITERATION_LIMIT; }
+        }
+    }
+    k <- 0;
+    $while (k < m) { flow[k as uint64] <- cap[k as uint64] - ws[(slots + 2 * k) as uint64]; k += 1; }
+    $var: int64 c <- cost_of_flow(n, off, cols, cost, flow);
+    $if (c < 0 && c <= 0 - GALGO_INF) { $ret c; }
+    *total <- c;
+    $ret 0;
+}
+
+$fn:"circulation_feasible"(int64 n, &[int64] off, &[int64] cols, &[int64] low, &[int64] cap, &[int64] supply, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 k <- 0;
+    $var: int64 u <- 0;
+    $var: int64 slots <- 0;
+    $var: int64 nn <- 0;
+    $var: int64 sb <- 0;
+    $var: int64 v <- 0;
+    $var: int64 need <- 0;
+    $var: int64 got <- 0;
+    $var: int64 bal <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(cap, m) || !gneed(low, m) || !gneed(supply, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    nn <- n + 2; slots <- 2 * (m + n);
+    sb <- 4 * slots + nn + 1;
+    $if (!gneed(ws, sb + 8 * nn + 16)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    fn_init(ws, slots, nn);
+    # lower bounds move into the supplies: ws[sb + 8 nn ..] is not free, so the adjusted supply is kept in the super arcs directly
+    v <- 0;
+    $while (v < n) { bal <- supply[v as uint64]; ws[(sb + 6 * nn + v) as uint64] <- bal; v += 1; }
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            $if (low[k as uint64] < 0 || cap[k as uint64] < low[k as uint64]) { $ret 0 - ERR_GALGO_CAPACITY_INVALID; }
+            fn_add(ws, slots, nn, u, cols[k as uint64], cap[k as uint64] - low[k as uint64], 0);
+            ws[(sb + 6 * nn + u) as uint64] -= low[k as uint64]; ws[(sb + 6 * nn + cols[k as uint64]) as uint64] += low[k as uint64];
+            k += 1;
+        }
+        u += 1;
+    }
+    v <- 0;
+    $var: int64 sum <- 0;
+    $while (v < n) {
+        bal <- ws[(sb + 6 * nn + v) as uint64]; sum += bal;
+        $if (bal > 0) { need <- gsat_add(need, bal); fn_add(ws, slots, nn, n, v, bal, 0); }
+        $if (bal < 0) { got <- gsat_add(got, 0 - bal); fn_add(ws, slots, nn, v, n + 1, 0 - bal, 0); }
+        v += 1;
+    }
+    $if (sum != 0) { $ret 0; }
+    $ret fn_dinic_checked(ws, slots, nn, n, n + 1, sb, need);
+}
+
+$fn:"fn_dinic_checked"(&[int64] ws, int64 slots, int64 nn, int64 s, int64 t, int64 sb, int64 need) -> int64 {
+    $if (fn_dinic(ws, slots, nn, s, t, sb) == need) { $ret 1; }
+    $ret 0;
+}
+
+# arrays (E = m + n arcs): from, to, cap, cost, flow, state (0 lower, 1 tree, 2 upper); node arrays of n + 1 entries; adjacency head and next
+$fn:"network_simplex_min_cost_flow"(int64 n, &[int64] off, &[int64] cols, &[int64] cap, &[int64] cost, &[int64] supply, &[int64] flow, &int64 total, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 e <- 0;
+    $var: int64 root <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 sum <- 0;
+    $var: int64 maxc <- 0;
+    $var: int64 bigm <- 0;
+    $var: int64 fb <- 0;
+    $var: int64 tb <- 0;
+    $var: int64 cb <- 0;
+    $var: int64 kb <- 0;
+    $var: int64 lb <- 0;
+    $var: int64 sb <- 0;
+    $var: int64 hb <- 0;
+    $var: int64 nbx <- 0;
+    $var: int64 pb <- 0;
+    $var: int64 ab <- 0;
+    $var: int64 db <- 0;
+    $var: int64 pib <- 0;
+    $var: int64 qb <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    $var: int64 enter <- 0;
+    $var: int64 iter <- 0;
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $var: int64 a <- 0;
+    $var: int64 delta <- 0;
+    $var: int64 leave <- 0;
+    $var: int64 res <- 0;
+    $var: int64 a1 <- 0;
+    $var: int64 a2 <- 0;
+    $var: bool inc <- true;
+    $var: bool leave_first <- true;
+    *total <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(cap, m) || !gneed(cost, m) || !gneed(flow, m) || !gneed(supply, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $if (!cost_check(n, m, cost)) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    e <- m + n; root <- n;
+    fb <- 0; tb <- e; cb <- 2 * e; kb <- 3 * e; lb <- 4 * e; sb <- 5 * e; hb <- 6 * e; nbx <- hb + n + 1; pb <- nbx + 2 * e; ab <- pb + n + 1; db <- ab + n + 1; pib <- db + n + 1; qb <- pib + n + 1;
+    $if (!gneed(ws, qb + n + 2)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    u <- 0;
+    $while (u < n) { sum += supply[u as uint64]; $if (supply[u as uint64] >= GALGO_INF // 8 || supply[u as uint64] <= 0 - GALGO_INF // 8) { $ret 0 - ERR_GALGO_SIZE_LIMIT; } u += 1; }
+    $if (sum != 0) { $ret 0 - ERR_GALGO_DEMAND_IMBALANCE; }
+    # real arcs
+    u <- 0; k <- 0;
+    $while (u < n) {
+        $while (k < off[(u + 1) as uint64]) {
+            $if (cap[k as uint64] < 0) { $ret 0 - ERR_GALGO_CAPACITY_INVALID; }
+            $if (cap[k as uint64] >= GALGO_INF // 8) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+            ws[(fb + k) as uint64] <- u; ws[(tb + k) as uint64] <- cols[k as uint64]; ws[(cb + k) as uint64] <- cap[k as uint64]; ws[(kb + k) as uint64] <- cost[k as uint64];
+            ws[(lb + k) as uint64] <- 0; ws[(sb + k) as uint64] <- 0;
+            $if (cost[k as uint64] > maxc) { maxc <- cost[k as uint64]; } $if (0 - cost[k as uint64] > maxc) { maxc <- 0 - cost[k as uint64]; }
+            k += 1;
+        }
+        u += 1;
+    }
+    bigm <- (maxc + 1) * (n + 2);
+    # artificial arcs: v -> root for supplies, root -> v for demands (always in the tree)
+    v <- 0;
+    $while (v < n) {
+        k <- m + v;
+        $if (supply[v as uint64] >= 0) { ws[(fb + k) as uint64] <- v; ws[(tb + k) as uint64] <- root; ws[(lb + k) as uint64] <- supply[v as uint64]; }
+        $else { ws[(fb + k) as uint64] <- root; ws[(tb + k) as uint64] <- v; ws[(lb + k) as uint64] <- 0 - supply[v as uint64]; }
+        ws[(cb + k) as uint64] <- GALGO_INF // 4; ws[(kb + k) as uint64] <- bigm; ws[(sb + k) as uint64] <- 1;
+        v += 1;
+    }
+    gfill(ws, hb, hb + n + 1, 0 - 1);
+    k <- 0;
+    $while (k < e) {
+        ws[(nbx + 2 * k) as uint64] <- ws[(hb + ws[(fb + k) as uint64]) as uint64]; ws[(hb + ws[(fb + k) as uint64]) as uint64] <- 2 * k;
+        ws[(nbx + 2 * k + 1) as uint64] <- ws[(hb + ws[(tb + k) as uint64]) as uint64]; ws[(hb + ws[(tb + k) as uint64]) as uint64] <- 2 * k + 1;
+        k += 1;
+    }
+    $while (iter < 20000000) {
+        iter += 1;
+        # tree traversal: parent, parent arc, depth, potentials
+        gfill(ws, pb, pb + n + 1, 0 - 2);
+        ws[(pb + root) as uint64] <- 0 - 1; ws[(ab + root) as uint64] <- 0 - 1; ws[(db + root) as uint64] <- 0; ws[(pib + root) as uint64] <- 0; ws[qb as uint64] <- root; head <- 0; tail <- 1;
+        $while (head < tail) {
+            x <- ws[(qb + head) as uint64]; head += 1;
+            a <- ws[(hb + x) as uint64];
+            $while (a >= 0) {
+                k <- a // 2;
+                $if (ws[(sb + k) as uint64] == 1) {
+                    $if (a % 2 == 0) { y <- ws[(tb + k) as uint64]; } $else { y <- ws[(fb + k) as uint64]; }
+                    $if (ws[(pb + y) as uint64] == 0 - 2) {
+                        ws[(pb + y) as uint64] <- x; ws[(ab + y) as uint64] <- k; ws[(db + y) as uint64] <- ws[(db + x) as uint64] + 1;
+                        $if (a % 2 == 0) { ws[(pib + y) as uint64] <- ws[(pib + x) as uint64] - ws[(kb + k) as uint64]; } $else { ws[(pib + y) as uint64] <- ws[(pib + x) as uint64] + ws[(kb + k) as uint64]; }
+                        ws[(qb + tail) as uint64] <- y; tail += 1;
+                    }
+                }
+                a <- ws[(nbx + a) as uint64];
+            }
+        }
+        # entering arc by Bland's rule: the first arc violating optimality
+        enter <- 0 - 1; k <- 0;
+        $while (k < e && enter < 0) {
+            $var: int64 rcost <- ws[(kb + k) as uint64] - ws[(pib + ws[(fb + k) as uint64]) as uint64] + ws[(pib + ws[(tb + k) as uint64]) as uint64];
+            $if (ws[(sb + k) as uint64] == 0 && rcost < 0 && ws[(cb + k) as uint64] > 0) { enter <- k; inc <- true; }
+            $if (ws[(sb + k) as uint64] == 2 && rcost > 0) { enter <- k; inc <- false; }
+            k += 1;
+        }
+        $if (enter < 0) { $break; }
+        # cycle: push around from a1 over the entering arc to a2, then up to the join, then down to a1
+        $if (inc) { a1 <- ws[(fb + enter) as uint64]; a2 <- ws[(tb + enter) as uint64]; } $else { a1 <- ws[(tb + enter) as uint64]; a2 <- ws[(fb + enter) as uint64]; }
+        $if (inc) { delta <- ws[(cb + enter) as uint64] - ws[(lb + enter) as uint64]; } $else { delta <- ws[(lb + enter) as uint64]; }
+        leave <- enter;
+        # find the join of a1 and a2
+        x <- a1; y <- a2;
+        $while (x != y) { $if (ws[(db + x) as uint64] >= ws[(db + y) as uint64]) { x <- ws[(pb + x) as uint64]; } $else { y <- ws[(pb + y) as uint64]; } }
+        $var: int64 join <- x;
+        # up from a2 to the join: traversal child -> parent
+        v <- a2;
+        $while (v != join) {
+            k <- ws[(ab + v) as uint64];
+            $if (ws[(fb + k) as uint64] == v) { res <- ws[(cb + k) as uint64] - ws[(lb + k) as uint64]; } $else { res <- ws[(lb + k) as uint64]; }
+            $if (res < delta || (res == delta && k < leave)) { delta <- res; leave <- k; }
+            v <- ws[(pb + v) as uint64];
+        }
+        # down from the join to a1: traversal parent -> child
+        v <- a1;
+        $while (v != join) {
+            k <- ws[(ab + v) as uint64];
+            $if (ws[(tb + k) as uint64] == v) { res <- ws[(cb + k) as uint64] - ws[(lb + k) as uint64]; } $else { res <- ws[(lb + k) as uint64]; }
+            $if (res < delta || (res == delta && k < leave)) { delta <- res; leave <- k; }
+            v <- ws[(pb + v) as uint64];
+        }
+        # apply delta around the cycle
+        $if (inc) { ws[(lb + enter) as uint64] += delta; } $else { ws[(lb + enter) as uint64] -= delta; }
+        v <- a2;
+        $while (v != join) {
+            k <- ws[(ab + v) as uint64];
+            $if (ws[(fb + k) as uint64] == v) { ws[(lb + k) as uint64] += delta; } $else { ws[(lb + k) as uint64] -= delta; }
+            v <- ws[(pb + v) as uint64];
+        }
+        v <- a1;
+        $while (v != join) {
+            k <- ws[(ab + v) as uint64];
+            $if (ws[(tb + k) as uint64] == v) { ws[(lb + k) as uint64] += delta; } $else { ws[(lb + k) as uint64] -= delta; }
+            v <- ws[(pb + v) as uint64];
+        }
+        $if (leave != enter) {
+            ws[(sb + enter) as uint64] <- 1;
+            $if (ws[(lb + leave) as uint64] == 0) { ws[(sb + leave) as uint64] <- 0; } $else { ws[(sb + leave) as uint64] <- 2; }
+        } $else {
+            $if (inc) { ws[(sb + enter) as uint64] <- 2; } $else { ws[(sb + enter) as uint64] <- 0; }
+        }
+    }
+    $if (iter >= 20000000) { $ret 0 - ERR_GALGO_ITERATION_LIMIT; }
+    v <- 0;
+    $while (v < n) { $if (ws[(lb + m + v) as uint64] != 0) { $ret 0 - ERR_GALGO_DEMAND_IMBALANCE; } v += 1; }
+    k <- 0;
+    $while (k < m) { flow[k as uint64] <- ws[(lb + k) as uint64]; k += 1; }
+    delta <- cost_of_flow(n, off, cols, cost, flow);
+    $if (delta <= 0 - GALGO_INF) { $ret delta; }
+    *total <- delta;
+    $ret 0;
+}
+
+# scaling successive shortest paths; ws: network (slots 2 m), excess (n), potential (n), dist (n), done (n), predecessor arc (n)
+$fn:"capacity_scaling"(int64 n, &[int64] off, &[int64] cols, &[int64] cap, &[int64] cost, &[int64] supply, &[int64] flow, &int64 total, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 slots <- 0;
+    $var: int64 sb <- 0;
+    $var: int64 st <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 a <- 0;
+    $var: int64 k <- 0;
+    $var: int64 sum <- 0;
+    $var: int64 delta <- 1;
+    $var: int64 wmax <- 0;
+    $var: int64 src <- 0;
+    $var: int64 sink <- 0;
+    $var: int64 best <- 0;
+    $var: int64 b <- 0;
+    $var: int64 rcost <- 0;
+    $var: int64 any <- 0;
+    *total <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(cap, m) || !gneed(cost, m) || !gneed(flow, m) || !gneed(supply, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $if (!cost_check(n, m, cost)) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    slots <- 2 * m; sb <- 4 * slots + n + 1;
+    $if (!gneed(ws, sb + 5 * n + 4)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    st <- fn_load(n, off, cols, cap, cost, true, slots, ws);
+    $if (st != 0) { $ret 0 - st; }
+    u <- 0;
+    $while (u < n) {
+        $if (supply[u as uint64] >= GALGO_INF // 8 || supply[u as uint64] <= 0 - GALGO_INF // 8) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+        sum += supply[u as uint64]; ws[(sb + u) as uint64] <- supply[u as uint64]; ws[(sb + n + u) as uint64] <- 0;
+        $if (supply[u as uint64] > wmax) { wmax <- supply[u as uint64]; } $if (0 - supply[u as uint64] > wmax) { wmax <- 0 - supply[u as uint64]; }
+        u += 1;
+    }
+    $if (sum != 0) { $ret 0 - ERR_GALGO_DEMAND_IMBALANCE; }
+    k <- 0; $while (k < m) { $if (cap[k as uint64] > wmax) { wmax <- cap[k as uint64]; } k += 1; }
+    # saturate every arc of negative cost: the residual network then has no negative arc
+    k <- 0;
+    $while (k < m) {
+        $if (cost[k as uint64] < 0 && ws[(slots + 2 * k) as uint64] > 0) {
+            b <- ws[(slots + 2 * k) as uint64]; u <- forig(ws, 2 * k); v <- ws[(2 * k) as uint64];
+            ws[(slots + 2 * k) as uint64] <- 0; ws[(slots + 2 * k + 1) as uint64] += b;
+            ws[(sb + u) as uint64] -= b; ws[(sb + v) as uint64] += b;
+        }
+        k += 1;
+    }
+    u <- 0; $while (u < n) { $if (ws[(sb + u) as uint64] > wmax) { wmax <- ws[(sb + u) as uint64]; } $if (0 - ws[(sb + u) as uint64] > wmax) { wmax <- 0 - ws[(sb + u) as uint64]; } u += 1; }
+    $while (delta * 2 <= wmax) { delta *= 2; }
+    $while (delta >= 1) {
+        # Delta-optimality: saturate Delta-residual arcs with negative reduced cost
+        k <- 0;
+        $while (k < 2 * m) {
+            u <- forig(ws, k); v <- ws[k as uint64];
+            $if (ws[(slots + k) as uint64] >= delta && ws[(3 * slots + k) as uint64] + ws[(sb + n + u) as uint64] - ws[(sb + n + v) as uint64] < 0) {
+                b <- ws[(slots + k) as uint64];
+                ws[(slots + k) as uint64] <- 0; ws[(slots + ftwin(k)) as uint64] += b;
+                ws[(sb + u) as uint64] -= b; ws[(sb + v) as uint64] += b;
+            }
+            k += 1;
+        }
+        $while (true) {
+            # a source with excess >= delta and a sink with deficit <= -delta reachable over Delta-residual arcs
+            src <- 0 - 1; u <- 0;
+            $while (u < n && src < 0) { $if (ws[(sb + u) as uint64] >= delta) { src <- u; } u += 1; }
+            $if (src < 0) { $break; }
+            gfill(ws, sb + 2 * n, sb + 3 * n, GALGO_INF); gfill(ws, sb + 3 * n, sb + 4 * n, 0); gfill(ws, sb + 4 * n, sb + 5 * n, 0 - 1);
+            ws[(sb + 2 * n + src) as uint64] <- 0;
+            sink <- 0 - 1;
+            $while (sink < 0) {
+                best <- 0 - 1; u <- 0;
+                $while (u < n) { $if (ws[(sb + 3 * n + u) as uint64] == 0 && ws[(sb + 2 * n + u) as uint64] < GALGO_INF && (best < 0 || ws[(sb + 2 * n + u) as uint64] < ws[(sb + 2 * n + best) as uint64])) { best <- u; } u += 1; }
+                $if (best < 0) { $break; }
+                ws[(sb + 3 * n + best) as uint64] <- 1;
+                $if (ws[(sb + best) as uint64] <= 0 - delta) { sink <- best; $break; }
+                a <- ws[(4 * slots + best) as uint64];
+                $while (a >= 0) {
+                    v <- ws[a as uint64];
+                    $if (ws[(slots + a) as uint64] >= delta && ws[(sb + 3 * n + v) as uint64] == 0) {
+                        rcost <- ws[(3 * slots + a) as uint64] + ws[(sb + n + best) as uint64] - ws[(sb + n + v) as uint64];
+                        $if (ws[(sb + 2 * n + best) as uint64] + rcost < ws[(sb + 2 * n + v) as uint64]) { ws[(sb + 2 * n + v) as uint64] <- ws[(sb + 2 * n + best) as uint64] + rcost; ws[(sb + 4 * n + v) as uint64] <- a; }
+                    }
+                    a <- ws[(2 * slots + a) as uint64];
+                }
+            }
+            $if (sink < 0) { $break; }
+            # potentials: settled vertices move by their distance, the others by the distance of the sink
+            best <- ws[(sb + 2 * n + sink) as uint64];
+            u <- 0;
+            $while (u < n) {
+                $if (ws[(sb + 3 * n + u) as uint64] == 1 && ws[(sb + 2 * n + u) as uint64] < best) { ws[(sb + n + u) as uint64] += ws[(sb + 2 * n + u) as uint64]; } $else { ws[(sb + n + u) as uint64] += best; }
+                u += 1;
+            }
+            v <- sink;
+            $while (v != src) { a <- ws[(sb + 4 * n + v) as uint64]; ws[(slots + a) as uint64] -= delta; ws[(slots + ftwin(a)) as uint64] += delta; v <- forig(ws, a); }
+            ws[(sb + src) as uint64] -= delta; ws[(sb + sink) as uint64] += delta;
+        }
+        $if (delta == 1) { $break; }
+        delta <- delta // 2;
+    }
+    u <- 0;
+    $while (u < n) { $if (ws[(sb + u) as uint64] != 0) { $ret 0 - ERR_GALGO_DEMAND_IMBALANCE; } u += 1; }
+    k <- 0;
+    $while (k < m) { flow[k as uint64] <- cap[k as uint64] - ws[(slots + 2 * k) as uint64]; k += 1; }
+    delta <- cost_of_flow(n, off, cols, cost, flow);
+    $if (delta <= 0 - GALGO_INF) { $ret delta; }
+    *total <- delta;
+    $ret 0;
+}
+
+# decomposes an s - t flow (conservation holds elsewhere) into paths and cycles; ws: remaining flow (m), visited position (n), walk vertices (n + 1)
+$fn:"min_cost_flow_decompose"(int64 n, &[int64] off, &[int64] cols, &[int64] flow, int64 s, int64 t, &[int64] plen, &[int64] pamt, &[int64] pkind, &[int64] pv, &int64 npaths, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 k <- 0;
+    $var: int64 u <- 0;
+    $var: int64 recs <- 0;
+    $var: int64 vpos <- 0;
+    $var: int64 steps <- 0;
+    $var: int64 cur <- 0;
+    $var: int64 arc <- 0;
+    $var: int64 amount <- 0;
+    $var: int64 i <- 0;
+    $var: int64 start <- 0;
+    $var: bool progress <- true;
+    *npaths <- 0;
+    $if (gcheck(n, off, cols, s) != 0 || s < 0 || t < 0 || t >= n) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(flow, m) || !gneed(ws, 2 * n + m + 2)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    k <- 0; $while (k < m) { $if (flow[k as uint64] < 0) { $ret 0 - ERR_GALGO_CAPACITY_INVALID; } ws[k as uint64] <- flow[k as uint64]; k += 1; }
+    # start every walk at a vertex with an outgoing remaining flow: first the source, then any vertex (cycles)
+    $while (progress) {
+        progress <- false;
+        start <- 0 - 1;
+        k <- off[s as uint64]; $while (k < off[(s + 1) as uint64]) { $if (ws[k as uint64] > 0) { start <- s; } k += 1; }
+        $if (start < 0) { u <- 0; $while (u < n && start < 0) { k <- off[u as uint64]; $while (k < off[(u + 1) as uint64]) { $if (ws[k as uint64] > 0) { start <- u; } k += 1; } u += 1; } }
+        $if (start < 0) { $break; }
+        gfill(ws, m, m + n, 0 - 1);
+        cur <- start; steps <- 0;
+        ws[(m + n + steps) as uint64] <- cur; ws[(m + cur) as uint64] <- 0;
+        $while (true) {
+            arc <- 0 - 1; k <- off[cur as uint64];
+            $while (k < off[(cur + 1) as uint64] && arc < 0) { $if (ws[k as uint64] > 0) { arc <- k; } k += 1; }
+            $if (arc < 0) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+            cur <- cols[arc as uint64]; steps += 1;
+            ws[(m + n + steps) as uint64] <- cur;
+            $if (cur == t && start == s && steps > 0) {
+                amount <- GALGO_INF; i <- 0;
+                # the arcs of the walk are found again while subtracting: first pass for the amount
+                $var: int64 w <- 0;
+                $while (w < steps) {
+                    $var: int64 from <- ws[(m + n + w) as uint64]; $var: int64 to <- ws[(m + n + w + 1) as uint64]; $var: int64 best <- 0 - 1;
+                    k <- off[from as uint64]; $while (k < off[(from + 1) as uint64]) { $if (cols[k as uint64] == to && ws[k as uint64] > 0 && (best < 0 || ws[k as uint64] > ws[best as uint64])) { best <- k; } k += 1; }
+                    $if (ws[best as uint64] < amount) { amount <- ws[best as uint64]; }
+                    w += 1;
+                }
+                w <- 0;
+                $while (w < steps) {
+                    $var: int64 from2 <- ws[(m + n + w) as uint64]; $var: int64 to2 <- ws[(m + n + w + 1) as uint64]; $var: int64 best2 <- 0 - 1;
+                    k <- off[from2 as uint64]; $while (k < off[(from2 + 1) as uint64]) { $if (cols[k as uint64] == to2 && ws[k as uint64] > 0 && (best2 < 0 || ws[k as uint64] > ws[best2 as uint64])) { best2 <- k; } k += 1; }
+                    ws[best2 as uint64] -= amount;
+                    w += 1;
+                }
+                $if ((recs as uint64) >= plen.len || (recs as uint64) >= pamt.len || (recs as uint64) >= pkind.len || !gneed(pv, vpos + steps + 1)) { $ret 0 - ERR_GALGO_CAPACITY; }
+                plen[recs as uint64] <- steps + 1; pamt[recs as uint64] <- amount; pkind[recs as uint64] <- 0;
+                i <- 0; $while (i <= steps) { pv[(vpos + i) as uint64] <- ws[(m + n + i) as uint64]; i += 1; }
+                vpos += steps + 1; recs += 1; progress <- true; $break;
+            }
+            $if (ws[(m + cur) as uint64] >= 0) {
+                # closed a cycle from the earlier position of cur
+                $var: int64 p0 <- ws[(m + cur) as uint64];
+                amount <- GALGO_INF; $var: int64 w2 <- p0;
+                $while (w2 < steps) {
+                    $var: int64 f3 <- ws[(m + n + w2) as uint64]; $var: int64 t3 <- ws[(m + n + w2 + 1) as uint64]; $var: int64 b3 <- 0 - 1;
+                    k <- off[f3 as uint64]; $while (k < off[(f3 + 1) as uint64]) { $if (cols[k as uint64] == t3 && ws[k as uint64] > 0 && (b3 < 0 || ws[k as uint64] > ws[b3 as uint64])) { b3 <- k; } k += 1; }
+                    $if (ws[b3 as uint64] < amount) { amount <- ws[b3 as uint64]; }
+                    w2 += 1;
+                }
+                w2 <- p0;
+                $while (w2 < steps) {
+                    $var: int64 f4 <- ws[(m + n + w2) as uint64]; $var: int64 t4 <- ws[(m + n + w2 + 1) as uint64]; $var: int64 b4 <- 0 - 1;
+                    k <- off[f4 as uint64]; $while (k < off[(f4 + 1) as uint64]) { $if (cols[k as uint64] == t4 && ws[k as uint64] > 0 && (b4 < 0 || ws[k as uint64] > ws[b4 as uint64])) { b4 <- k; } k += 1; }
+                    ws[b4 as uint64] -= amount;
+                    w2 += 1;
+                }
+                $var: int64 len2 <- steps - p0 + 1;
+                $if ((recs as uint64) >= plen.len || (recs as uint64) >= pamt.len || (recs as uint64) >= pkind.len || !gneed(pv, vpos + len2)) { $ret 0 - ERR_GALGO_CAPACITY; }
+                plen[recs as uint64] <- len2; pamt[recs as uint64] <- amount; pkind[recs as uint64] <- 1;
+                i <- 0; $while (i < len2) { pv[(vpos + i) as uint64] <- ws[(m + n + p0 + i) as uint64]; i += 1; }
+                vpos += len2; recs += 1; progress <- true; $break;
+            }
+            ws[(m + cur) as uint64] <- steps;
+        }
+    }
+    *npaths <- recs;
+    $ret recs;
+}

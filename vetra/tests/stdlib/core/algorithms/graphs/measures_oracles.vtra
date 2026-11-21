@@ -1,0 +1,157 @@
+$lang: 8;
+# measures_oracles : voting ranks, Voronoi cells, centres, distance regularity, isomorphism invariants, Weisfeiler-Lehman hashes and SimRank against hand derived values and invariance under relabelling.
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$import: $sc::algorithms::base;
+$buf[int64:128] src;
+$buf[int64:128] dst;
+$buf[int64:128] src2;
+$buf[int64:128] dst2;
+$buf[int64:64] off;
+$buf[int64:256] cols;
+$buf[int64:64] off2;
+$buf[int64:256] cols2;
+$buf[int64:256] adj;
+$buf[int64:64] out;
+$buf[int64:64] perm;
+$buf[int64:64] cell;
+$buf[int64:64] cen;
+$buf[int64:64] comm;
+$buf[int64:64] iws;
+$buf[int64:64] labels;
+$buf[int64:512] hout;
+$buf[int64:512] hout2;
+$buf[float64:64] fws;
+$buf[float64:256] sim;
+$buf[float64:256] sim2;
+$buf[float64:256] sfw;
+$buf[int64:20000] ws;
+$buf[int64:4] rng;
+
+$fn:"edge"(int64 i, int64 u, int64 v) { src[i as uint64] <- u; dst[i as uint64] <- v; $ret; }
+$fn:"near"(float64 a, float64 b) -> bool { $var: float64 d <- a - b; $if (d < 0.0) { d <- 0.0 - d; } $ret d < 0.0000001; }
+
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0; $var: int64 m <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 r <- 0; $var: int64 st <- 0; $var: int64 h1 <- 0; $var: int64 h2 <- 0; $var: int64 x <- 0; $var: int64 t <- 0;
+    $var: float64 cov <- 0.0; $var: float64 perf <- 0.0;
+    $var: bool oiso <- true; $var: bool owl <- true; $var: bool oti <- true; $var: bool osr <- true; $var: bool osh <- true;
+    tk_init();
+    # voterank on the star and the path of five
+    gen_star(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("voterank_star", voterank(4, off[0:64], cols[0:256], 2, out[0:64], iws[0:64], fws[0:64]) == 1 && out[0] == 0);
+    gen_path(5, src[0:128], dst[0:128], &m); csr_build(5, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("voterank_path", voterank(5, off[0:64], cols[0:256], 2, out[0:64], iws[0:64], fws[0:64]) == 2 && out[0] == 1 && out[1] == 3);
+    # voronoi cells and barycentres
+    cen[0] <- 0; cen[1] <- 4;
+    tk_check("voronoi_path", voronoi_cells(5, off[0:64], cols[0:256], cen[0:64], 2, cell[0:64], ws[0:20000]) == 5 && cell[0] == 0 && cell[1] == 0 && cell[2] == 0 && cell[3] == 1 && cell[4] == 1);
+    tk_check("barycenter_odd_path", barycenter(5, off[0:64], cols[0:256], out[0:64], ws[0:20000]) == 1 && out[0] == 2);
+    gen_path(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("barycenter_even_path", barycenter(4, off[0:64], cols[0:256], out[0:64], ws[0:20000]) == 2 && out[0] == 1 && out[1] == 2);
+    edge(0, 0, 1); edge(1, 2, 3); csr_build(4, 2, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("barycenter_disconnected", barycenter(4, off[0:64], cols[0:256], out[0:64], ws[0:20000]) == 0 - ERR_GALGO_NOT_CONNECTED);
+    # partition quality of two triangles joined by one edge
+    edge(0, 0, 1); edge(1, 1, 2); edge(2, 0, 2); edge(3, 3, 4); edge(4, 4, 5); edge(5, 3, 5); edge(6, 2, 3);
+    csr_build(6, 7, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    comm[0] <- 0; comm[1] <- 0; comm[2] <- 0; comm[3] <- 1; comm[4] <- 1; comm[5] <- 1;
+    partition_quality(6, off[0:64], cols[0:256], comm[0:64], &cov, &perf);
+    tk_check("partition_quality_triangles", near(cov, 6.0 / 7.0) && near(perf, 14.0 / 15.0));
+    # distance regular graphs: Petersen, cycle of six, complete, K33; not: path of four, disjoint triangles
+    petersen_graph(src[0:128], dst[0:128], &m); csr_build(10, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("petersen_is_distance_regular", is_distance_regular(10, off[0:64], cols[0:256], ws[0:20000]) == 1);
+    gen_cycle(6, src[0:128], dst[0:128], &m); csr_build(6, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("cycle_is_distance_regular", is_distance_regular(6, off[0:64], cols[0:256], ws[0:20000]) == 1);
+    gen_path(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("path_is_not_distance_regular", is_distance_regular(4, off[0:64], cols[0:256], ws[0:20000]) == 0);
+    complete_bipartite_graph(3, 3, src[0:128], dst[0:128], &m); csr_build(6, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("balanced_complete_bipartite_is_distance_regular", is_distance_regular(6, off[0:64], cols[0:256], ws[0:20000]) == 1);
+    edge(0, 0, 1); edge(1, 1, 2); edge(2, 0, 2); edge(3, 3, 4); edge(4, 4, 5); edge(5, 3, 5); csr_build(6, 6, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("disconnected_is_not_distance_regular", is_distance_regular(6, off[0:64], cols[0:256], ws[0:20000]) == 0);
+    # C6 and two triangles share degrees but not triangle counts; WL cannot split them (same hash)
+    gen_cycle(6, src2[0:128], dst2[0:128], &m); csr_build(6, m, src2[0:128], dst2[0:128], false, off2[0:64], cols2[0:256]);
+    tk_check("could_be_isomorphic_rejects_triangles_vs_cycle", could_be_isomorphic(6, off[0:64], cols[0:256], 6, off2[0:64], cols2[0:256], ws[0:20000]) == 0);
+    weisfeiler_lehman_graph_hash(6, off[0:64], cols[0:256], 3, labels[0:0], &h1, ws[0:20000]);
+    weisfeiler_lehman_graph_hash(6, off2[0:64], cols2[0:256], 3, labels[0:0], &h2, ws[0:20000]);
+    tk_check("wl_cannot_separate_regular_graphs", h1 == h2);
+    gen_path(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    gen_star(4, src2[0:128], dst2[0:128], &m); csr_build(4, m, src2[0:128], dst2[0:128], false, off2[0:64], cols2[0:256]);
+    weisfeiler_lehman_graph_hash(4, off[0:64], cols[0:256], 2, labels[0:0], &h1, ws[0:20000]);
+    weisfeiler_lehman_graph_hash(4, off2[0:64], cols2[0:256], 2, labels[0:0], &h2, ws[0:20000]);
+    tk_check("wl_separates_path_and_star", h1 != h2 && could_be_isomorphic(4, off[0:64], cols[0:256], 4, off2[0:64], cols2[0:256], ws[0:20000]) == 0 && tree_isomorphism(4, off[0:64], cols[0:256], 4, off2[0:64], cols2[0:256], ws[0:20000]) == 0);
+    # random graphs relabelled by a random permutation: hashes, subgraph hash multisets, isomorphism checks and tree isomorphism stay equal
+    rng[0] <- 4242;
+    r <- 0;
+    $while (r < 60) {
+        n <- 3 + grand_below(rng[0:4], 5); m <- 0;
+        i <- 0; $while (i < n) { j <- i + 1; $while (j < n) { $if (grand_below(rng[0:4], 100) < 45) { edge(m, i, j); m += 1; } j += 1; } i += 1; }
+        csr_build(n, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+        i <- 0; $while (i < n) { perm[i as uint64] <- i; i += 1; }
+        i <- n - 1; $while (i > 0) { j <- grand_below(rng[0:4], i + 1); x <- perm[i as uint64]; perm[i as uint64] <- perm[j as uint64]; perm[j as uint64] <- x; i -= 1; }
+        i <- 0; $while (i < m) { src2[i as uint64] <- perm[src[i as uint64] as uint64]; dst2[i as uint64] <- perm[dst[i as uint64] as uint64]; i += 1; }
+        csr_build(n, m, src2[0:128], dst2[0:128], false, off2[0:64], cols2[0:256]);
+        $if (could_be_isomorphic(n, off[0:64], cols[0:256], n, off2[0:64], cols2[0:256], ws[0:20000]) != 1) { oiso <- false; }
+        weisfeiler_lehman_graph_hash(n, off[0:64], cols[0:256], 3, labels[0:0], &h1, ws[0:20000]);
+        weisfeiler_lehman_graph_hash(n, off2[0:64], cols2[0:256], 3, labels[0:0], &h2, ws[0:20000]);
+        $if (h1 != h2) { owl <- false; }
+        weisfeiler_lehman_subgraph_hashes(n, off[0:64], cols[0:256], 3, labels[0:0], hout[0:512], ws[0:20000]);
+        weisfeiler_lehman_subgraph_hashes(n, off2[0:64], cols2[0:256], 3, labels[0:0], hout2[0:512], ws[0:20000]);
+        i <- 0; $while (i < n) { j <- 0; $while (j < 3) { $if (hout[(i * 3 + j) as uint64] != hout2[(perm[i as uint64] * 3 + j) as uint64]) { osh <- false; } j += 1; } i += 1; }
+        r += 1;
+    }
+    tk_check("could_be_isomorphic_accepts_relabelled_random", oiso);
+    tk_check("wl_hash_is_relabelling_invariant_random", owl);
+    tk_check("wl_subgraph_hashes_follow_the_relabelling_random", osh);
+    # trees: random trees relabelled are isomorphic; two spiders with the same degree sequence are not
+    r <- 0;
+    $while (r < 60) {
+        n <- 3 + grand_below(rng[0:4], 7); m <- 0;
+        i <- 1; $while (i < n) { edge(m, grand_below(rng[0:4], i), i); m += 1; i += 1; }
+        csr_build(n, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+        i <- 0; $while (i < n) { perm[i as uint64] <- i; i += 1; }
+        i <- n - 1; $while (i > 0) { j <- grand_below(rng[0:4], i + 1); x <- perm[i as uint64]; perm[i as uint64] <- perm[j as uint64]; perm[j as uint64] <- x; i -= 1; }
+        i <- 0; $while (i < m) { src2[i as uint64] <- perm[src[i as uint64] as uint64]; dst2[i as uint64] <- perm[dst[i as uint64] as uint64]; i += 1; }
+        csr_build(n, m, src2[0:128], dst2[0:128], false, off2[0:64], cols2[0:256]);
+        $if (tree_isomorphism(n, off[0:64], cols[0:256], n, off2[0:64], cols2[0:256], ws[0:20000]) != 1) { oti <- false; }
+        r += 1;
+    }
+    tk_check("tree_isomorphism_accepts_relabelled_random", oti);
+    edge(0, 0, 1); edge(1, 1, 2); edge(2, 2, 3); edge(3, 3, 4); edge(4, 2, 5); csr_build(6, 5, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    edge(0, 0, 1); edge(1, 1, 2); edge(2, 2, 3); edge(3, 3, 4); edge(4, 1, 5); csr_build(6, 5, src2[0:128], dst2[0:128], false, off2[0:64], cols2[0:256]);
+    i <- 0; $while (i < 5) { src2[i as uint64] <- src[i as uint64]; dst2[i as uint64] <- dst[i as uint64]; i += 1; }
+    edge(4, 1, 5); i <- 0; $while (i < 5) { src2[i as uint64] <- src[i as uint64]; dst2[i as uint64] <- dst[i as uint64]; i += 1; }
+    dst2[4] <- 5; src2[4] <- 1; csr_build(6, 5, src2[0:128], dst2[0:128], false, off2[0:64], cols2[0:256]);
+    tk_check("tree_isomorphism_spiders_differ", tree_isomorphism(6, off[0:64], cols[0:256], 6, off2[0:64], cols2[0:256], ws[0:20000]) == 0);
+    edge(0, 0, 1); edge(1, 1, 2); edge(2, 0, 2); csr_build(3, 3, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("tree_isomorphism_rejects_cycles", tree_isomorphism(3, off[0:64], cols[0:256], 3, off[0:64], cols[0:256], ws[0:20000]) == 0 - ERR_GALGO_NOT_TREE);
+    # SimRank: two vertices fed by the same single in neighbour have similarity equal to the importance
+    edge(0, 0, 1); edge(1, 0, 2); csr_build(3, 2, src[0:128], dst[0:128], true, off[0:64], cols[0:256]);
+    tk_check("simrank_siblings", simrank_similarity(3, off[0:64], cols[0:256], 0.8, 100, 0.000000001, sim[0:256], sfw[0:256]) > 0 && near(sim[5], 0.8) && near(sim[0], 1.0) && near(sim[1], 0.0));
+    # fixed point on random digraphs: one more application of the recurrence changes nothing
+    r <- 0;
+    $while (r < 30) {
+        n <- 3 + grand_below(rng[0:4], 4); m <- 0;
+        i <- 0; $while (i < n * n) { adj[i as uint64] <- 0; i += 1; }
+        i <- 0; $while (i < n) { j <- 0; $while (j < n) { $if (i != j && grand_below(rng[0:4], 100) < 40) { edge(m, i, j); adj[(i * n + j) as uint64] <- 1; m += 1; } j += 1; } i += 1; }
+        csr_build(n, m, src[0:128], dst[0:128], true, off[0:64], cols[0:256]);
+        st <- simrank_similarity(n, off[0:64], cols[0:256], 0.9, 400, 0.000000000001, sim[0:256], sfw[0:256]);
+        i <- 0;
+        $while (i < n) {
+            j <- 0;
+            $while (j < n) {
+                $if (i == j) { $if (!near(sim[(i * n + j) as uint64], 1.0)) { osr <- false; } }
+                $else {
+                    $var: float64 s <- 0.0; $var: int64 ia <- 0; $var: int64 ib <- 0; $var: int64 a <- 0; $var: int64 b <- 0;
+                    a <- 0; $while (a < n) { $if (adj[(a * n + i) as uint64] == 1) { ia += 1; } $if (adj[(a * n + j) as uint64] == 1) { ib += 1; } a += 1; }
+                    a <- 0; $while (a < n) { $if (adj[(a * n + i) as uint64] == 1) { b <- 0; $while (b < n) { $if (adj[(b * n + j) as uint64] == 1) { s <- s + sim[(a * n + b) as uint64]; } b += 1; } } a += 1; }
+                    $var: float64 want <- 0.0; $if (ia > 0 && ib > 0) { want <- 0.9 * s / ((ia * ib) as float64); }
+                    $if (!near(sim[(i * n + j) as uint64], want)) { osr <- false; }
+                    $if (!near(sim[(i * n + j) as uint64], sim[(j * n + i) as uint64])) { osr <- false; }
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        r += 1;
+    }
+    tk_check("simrank_is_a_fixed_point_random", osr);
+    $ret tk_finish();
+}

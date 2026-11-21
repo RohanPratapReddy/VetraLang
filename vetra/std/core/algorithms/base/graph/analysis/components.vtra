@@ -1,0 +1,598 @@
+$lang: 8;
+# graph_components.vtra : strongly, weakly, bi and two edge connected components, cores, trusses, bipartiteness over csr graphs.
+# Return value: count >= 0, or the negated error code. Undirected graphs are symmetric csr stores (csr_build with directed false); scratch is one caller slice `ws`.
+#   tarjan_scc(n, off, cols, comp, ws[6n]) -> count            comp ids in completion order (the first component found is a sink)
+#   kosaraju_scc(n, off, cols, comp, ws[5n + 1 + arcs]) -> count   comp ids in topological order of the condensation (sources first)
+#   weakly_connected_components(n, off, cols, comp, ws[n]) -> count   comp ids by smallest member; number_connected_components(n, off, cols, ws[n]) -> count
+#   attracting_components(n, off, cols, att, ws[8n]) -> count  att[v] = 1 when v lies in a strong component without outgoing arcs
+#   condensation(n, off, cols, comp, coff, ccols, ws[9n + 1]) -> components   the component dag as csr (coff has components + 1 words, ccols arcs words), no duplicate arcs
+#   is_bipartite(n, off, cols, ws[2n]) -> 1 or 0       bipartite_sets(n, off, cols, side, ws[n]) -> 0 / 0 - ERR_GALGO_NOT_BIPARTITE (side[v] in {0, 1})
+#   biconnected_components(n, off, cols, ecomp, ws[5n + arcs]) -> blocks   ecomp[arc] = block id (both arcs of an edge agree)
+#   block_cut_tree(n, off, cols, eu, ev, ws[8n + 4 arcs + 2]) -> edges  block nodes 0 .. blocks - 1, cut vertex v is node blocks + v; one edge per (block, cut vertex) incidence
+#   bridge_arcs(n, off, cols, flag, ws[5n]) -> bridges   flag[arc] = 1 for both arcs of every bridge
+#   two_edge_connected_components(n, off, cols, comp, ws[5n + arcs + n]) -> count
+#   local_bridges(n, off, cols, eu, ev, ws[n]) -> count   edges (u < v) whose ends share no neighbour
+#   k_core(n, off, cols, k, member, ws[2n]) -> size    member[v] = 1 for the k core;   k_truss(n, off, cols, k, alive, ws[n]) -> alive arcs
+#   reciprocity(n, off, cols) -> float64               share of non loop arcs whose reverse arc exists (-1.0 for an invalid graph)
+$import: $sc::data_structures;
+$import: ../errors;
+$import: ../kit/access;
+
+# ws: index (n), low (n), ptr (n), call stack (n), tarjan stack (n), on stack (n)
+$fn:"tarjan_scc"(int64 n, &[int64] off, &[int64] cols, &[int64] comp, &[int64] ws) -> int64 {
+    $var: int64 counter <- 0;
+    $var: int64 ncomp <- 0;
+    $var: int64 sp <- 0;
+    $var: int64 tp <- 0;
+    $var: int64 r <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 w <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, 6 * n) || !gneed(comp, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    gfill(ws, 0, 6 * n, 0);
+    gfill(ws, 0, n, 0 - 1);
+    r <- 0;
+    $while (r < n) {
+        $if (ws[r as uint64] >= 0) { r += 1; $continue; }
+        ws[r as uint64] <- counter; ws[(n + r) as uint64] <- counter; counter += 1;
+        ws[(2 * n + r) as uint64] <- off[r as uint64];
+        ws[(3 * n) as uint64] <- r; sp <- 1;
+        ws[(4 * n + tp) as uint64] <- r; tp += 1; ws[(5 * n + r) as uint64] <- 1;
+        $while (sp > 0) {
+            u <- ws[(3 * n + sp - 1) as uint64];
+            k <- ws[(2 * n + u) as uint64];
+            $if (k < off[(u + 1) as uint64]) {
+                ws[(2 * n + u) as uint64] <- k + 1;
+                v <- cols[k as uint64];
+                $if (ws[v as uint64] < 0) {
+                    ws[v as uint64] <- counter; ws[(n + v) as uint64] <- counter; counter += 1;
+                    ws[(2 * n + v) as uint64] <- off[v as uint64];
+                    ws[(3 * n + sp) as uint64] <- v; sp += 1;
+                    ws[(4 * n + tp) as uint64] <- v; tp += 1; ws[(5 * n + v) as uint64] <- 1;
+                } $else { $if (ws[(5 * n + v) as uint64] == 1 && ws[v as uint64] < ws[(n + u) as uint64]) { ws[(n + u) as uint64] <- ws[v as uint64]; } }
+            } $else {
+                $if (ws[(n + u) as uint64] == ws[u as uint64]) {
+                    $while (true) {
+                        tp -= 1; w <- ws[(4 * n + tp) as uint64]; ws[(5 * n + w) as uint64] <- 0; comp[w as uint64] <- ncomp;
+                        $if (w == u) { $break; }
+                    }
+                    ncomp += 1;
+                }
+                sp -= 1;
+                $if (sp > 0) { v <- ws[(3 * n + sp - 1) as uint64]; $if (ws[(n + u) as uint64] < ws[(n + v) as uint64]) { ws[(n + v) as uint64] <- ws[(n + u) as uint64]; } }
+            }
+        }
+        r += 1;
+    }
+    $ret ncomp;
+}
+
+# ws: transposed offsets (n + 1), transposed targets (arcs), finish order (n), seen (n), ptr (n), stack (n)
+$fn:"kosaraju_scc"(int64 n, &[int64] off, &[int64] cols, &[int64] comp, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 base <- 0;
+    $var: int64 st <- 0;
+    $var: int64 sp <- 0;
+    $var: int64 fin <- 0;
+    $var: int64 r <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 ncomp <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(ws, 5 * n + 1 + m) || !gneed(comp, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] roff <- ws[0:((n + 1) as uint64)];
+    $var: &[int64] rcols <- ws[((n + 1) as uint64):((n + 1 + m) as uint64)];
+    $var: &[int64] cexact <- cols[0:(m as uint64)];
+    st <- csr_transpose(n, off, cexact, roff, rcols);
+    $if (st != 0) { $ret 0 - st; }
+    base <- n + 1 + m;
+    gfill(ws, base, base + 4 * n, 0);
+    # first pass: finish order on the original graph
+    r <- 0;
+    $while (r < n) {
+        $if (ws[(base + n + r) as uint64] != 0) { r += 1; $continue; }
+        ws[(base + n + r) as uint64] <- 1; ws[(base + 2 * n + r) as uint64] <- off[r as uint64];
+        ws[(base + 3 * n) as uint64] <- r; sp <- 1;
+        $while (sp > 0) {
+            u <- ws[(base + 3 * n + sp - 1) as uint64];
+            k <- ws[(base + 2 * n + u) as uint64];
+            $if (k < off[(u + 1) as uint64]) {
+                ws[(base + 2 * n + u) as uint64] <- k + 1;
+                v <- cols[k as uint64];
+                $if (ws[(base + n + v) as uint64] == 0) { ws[(base + n + v) as uint64] <- 1; ws[(base + 2 * n + v) as uint64] <- off[v as uint64]; ws[(base + 3 * n + sp) as uint64] <- v; sp += 1; }
+            } $else { ws[(base + fin) as uint64] <- u; fin += 1; sp -= 1; }
+        }
+        r += 1;
+    }
+    gfill(comp, 0, n, 0 - 1);
+    r <- n - 1;
+    $while (r >= 0) {
+        u <- ws[(base + r) as uint64];
+        $if (comp[u as uint64] >= 0) { r -= 1; $continue; }
+        comp[u as uint64] <- ncomp; ws[(base + 3 * n) as uint64] <- u; sp <- 1;
+        $while (sp > 0) {
+            sp -= 1; v <- ws[(base + 3 * n + sp) as uint64];
+            k <- roff[v as uint64];
+            $while (k < roff[(v + 1) as uint64]) {
+                $if (comp[rcols[k as uint64] as uint64] < 0) { comp[rcols[k as uint64] as uint64] <- ncomp; ws[(base + 3 * n + sp) as uint64] <- rcols[k as uint64]; sp += 1; }
+                k += 1;
+            }
+        }
+        ncomp += 1;
+        r -= 1;
+    }
+    $ret ncomp;
+}
+
+$fn:"weakly_connected_components"(int64 n, &[int64] off, &[int64] cols, &[int64] comp, &[int64] ws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 root <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, n) || !gneed(comp, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    u <- 0; $while (u < n) { ws[u as uint64] <- u; u += 1; }
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) { gdsu_union(ws, u, cols[k as uint64]); k += 1; }
+        u += 1;
+    }
+    gfill(comp, 0, n, 0 - 1);
+    u <- 0;
+    $while (u < n) {
+        root <- gdsu_find(ws, u);
+        $if (comp[root as uint64] < 0) { comp[root as uint64] <- cnt; cnt += 1; }
+        comp[u as uint64] <- comp[root as uint64];
+        u += 1;
+    }
+    $ret cnt;
+}
+
+$fn:"number_connected_components"(int64 n, &[int64] off, &[int64] cols, &[int64] ws) -> int64 {
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, 2 * n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] label <- ws[(n as uint64):((2 * n) as uint64)];
+    $var: &[int64] dsu <- ws[0:(n as uint64)];
+    $ret weakly_connected_components(n, off, cols, label, dsu);
+}
+
+# ws: tarjan (6n), has outgoing arc per component (n), spare (n); comp ids are returned in att before they are turned into flags
+$fn:"attracting_components"(int64 n, &[int64] off, &[int64] cols, &[int64] att, &[int64] ws) -> int64 {
+    $var: int64 nc <- 0;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 cnt <- 0;
+    $if (!gneed(ws, 8 * n) || !gneed(att, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] tws <- ws[0:((6 * n) as uint64)];
+    nc <- tarjan_scc(n, off, cols, att, tws);
+    $if (nc < 0) { $ret nc; }
+    gfill(ws, 6 * n, 7 * n, 0);
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) { $if (att[cols[k as uint64] as uint64] != att[u as uint64]) { ws[(6 * n + att[u as uint64]) as uint64] <- 1; } k += 1; }
+        u += 1;
+    }
+    u <- 0;
+    $while (u < nc) { $if (ws[(6 * n + u) as uint64] == 0) { cnt += 1; } u += 1; }
+    u <- 0;
+    $while (u < n) { att[u as uint64] <- 1 - ws[(6 * n + att[u as uint64]) as uint64]; u += 1; }
+    $ret cnt;
+}
+
+# ws: tarjan (6n), member start (n + 1), members (n), stamp (n) -> 9n + 1
+$fn:"condensation"(int64 n, &[int64] off, &[int64] cols, &[int64] comp, &[int64] coff, &[int64] ccols, &[int64] ws) -> int64 {
+    $var: int64 nc <- 0;
+    $var: int64 u <- 0;
+    $var: int64 c <- 0;
+    $var: int64 k <- 0;
+    $var: int64 d <- 0;
+    $var: int64 out <- 0;
+    $var: int64 sb <- 0;
+    $var: int64 mb <- 0;
+    $var: int64 tb <- 0;
+    $if (!gneed(ws, 9 * n + 1) || !gneed(comp, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] tws <- ws[0:((6 * n) as uint64)];
+    nc <- tarjan_scc(n, off, cols, comp, tws);
+    $if (nc < 0) { $ret nc; }
+    $if (!gneed(coff, nc + 1)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    sb <- 6 * n; mb <- 7 * n + 1; tb <- 8 * n + 1;
+    gfill(ws, sb, sb + n + 1, 0);
+    u <- 0; $while (u < n) { ws[(sb + comp[u as uint64] + 1) as uint64] += 1; u += 1; }
+    c <- 0; $while (c < nc) { ws[(sb + c + 1) as uint64] += ws[(sb + c) as uint64]; c += 1; }
+    # fill members using a moving cursor stored in coff temporarily
+    c <- 0; $while (c < nc) { coff[c as uint64] <- ws[(sb + c) as uint64]; c += 1; }
+    u <- 0; $while (u < n) { c <- comp[u as uint64]; ws[(mb + coff[c as uint64]) as uint64] <- u; coff[c as uint64] += 1; u += 1; }
+    gfill(ws, tb, tb + n, 0 - 1);
+    c <- 0;
+    $while (c < nc) {
+        coff[c as uint64] <- out;
+        u <- ws[(sb + c) as uint64];
+        $while (u < ws[(sb + c + 1) as uint64]) {
+            k <- off[ws[(mb + u) as uint64] as uint64];
+            $while (k < off[(ws[(mb + u) as uint64] + 1) as uint64]) {
+                d <- comp[cols[k as uint64] as uint64];
+                $if (d != c && ws[(tb + d) as uint64] != c) {
+                    $if (!gneed(ccols, out + 1)) { $ret 0 - ERR_GALGO_CAPACITY; }
+                    ws[(tb + d) as uint64] <- c; ccols[out as uint64] <- d; out += 1;
+                }
+                k += 1;
+            }
+            u += 1;
+        }
+        c += 1;
+    }
+    coff[nc as uint64] <- out;
+    $ret nc;
+}
+
+# colours by breadth first search from every uncoloured vertex: ws = colour (n), queue (n)
+$fn:"bipartite_color_all"(int64 n, &[int64] off, &[int64] cols, &[int64] ws) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    gfill(ws, 0, n, 0 - 1);
+    $while (r < n) {
+        $if (ws[r as uint64] >= 0) { r += 1; $continue; }
+        ws[r as uint64] <- 0; ws[n as uint64] <- r; head <- 0; tail <- 1;
+        $while (head < tail) {
+            u <- ws[(n + head) as uint64]; head += 1;
+            k <- off[u as uint64];
+            $while (k < off[(u + 1) as uint64]) {
+                v <- cols[k as uint64];
+                $if (ws[v as uint64] < 0) { ws[v as uint64] <- 1 - ws[u as uint64]; ws[(n + tail) as uint64] <- v; tail += 1; }
+                $else { $if (ws[v as uint64] == ws[u as uint64]) { $ret 0; } }
+                k += 1;
+            }
+        }
+        r += 1;
+    }
+    $ret 1;
+}
+
+$fn:"is_bipartite"(int64 n, &[int64] off, &[int64] cols, &[int64] ws) -> int64 {
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, 2 * n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $ret bipartite_color_all(n, off, cols, ws);
+}
+
+$fn:"bipartite_sets"(int64 n, &[int64] off, &[int64] cols, &[int64] side, &[int64] ws) -> int64 {
+    $var: int64 ok <- 0;
+    $var: int64 i <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, 2 * n) || !gneed(side, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    ok <- bipartite_color_all(n, off, cols, ws);
+    $if (ok == 0) { $ret 0 - ERR_GALGO_NOT_BIPARTITE; }
+    $while (i < n) { side[i as uint64] <- ws[i as uint64]; i += 1; }
+    $ret 0;
+}
+
+# finds an unused mirror arc (v -> u) of the arc k = (u -> v) and stores val there when it is still marked -1 in tgt; self loops pair with the other copy
+$fn:"comp_set_mirror"(&[int64] off, &[int64] cols, &[int64] tgt, int64 k, int64 u, int64 v, int64 val) {
+    $var: int64 j <- off[v as uint64];
+    $while (j < off[(v + 1) as uint64]) {
+        $if (j != k && cols[j as uint64] == u && tgt[j as uint64] == 0 - 1) { tgt[j as uint64] <- val; $ret; }
+        j += 1;
+    }
+    $ret;
+}
+
+# iterative low link pass shared by blocks and bridges; ws: disc (n), low (n), ptr (n), call stack (n), parent vertex (n), skipped flag (n)  -> 6n
+# parent arc skipping: exactly one arc back to the parent is the tree arc; a second parallel arc is a back edge
+$fn:"comp_lowlink"(int64 n, &[int64] off, &[int64] cols, &[int64] ws, &[int64] estack, &[int64] ecomp, bool want_blocks) -> int64 {
+    $var: int64 counter <- 0;
+    $var: int64 sp <- 0;
+    $var: int64 ep <- 0;
+    $var: int64 blocks <- 0;
+    $var: int64 r <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 p <- 0;
+    $var: int64 a <- 0;
+    gfill(ws, 0, 6 * n, 0);
+    gfill(ws, 0, n, 0 - 1);
+    r <- 0;
+    $while (r < n) {
+        $if (ws[r as uint64] >= 0) { r += 1; $continue; }
+        ws[r as uint64] <- counter; ws[(n + r) as uint64] <- counter; counter += 1;
+        ws[(2 * n + r) as uint64] <- off[r as uint64]; ws[(4 * n + r) as uint64] <- 0 - 1;
+        ws[(3 * n) as uint64] <- r; sp <- 1;
+        $while (sp > 0) {
+            u <- ws[(3 * n + sp - 1) as uint64];
+            k <- ws[(2 * n + u) as uint64];
+            $if (k < off[(u + 1) as uint64]) {
+                ws[(2 * n + u) as uint64] <- k + 1;
+                v <- cols[k as uint64];
+                $if (v == ws[(4 * n + u) as uint64] && ws[(5 * n + u) as uint64] == 0) { ws[(5 * n + u) as uint64] <- 1; $continue; }
+                $if (ws[v as uint64] < 0) {
+                    $if (want_blocks) { estack[ep as uint64] <- k; ep += 1; }
+                    ws[v as uint64] <- counter; ws[(n + v) as uint64] <- counter; counter += 1;
+                    ws[(2 * n + v) as uint64] <- off[v as uint64]; ws[(4 * n + v) as uint64] <- u;
+                    ws[(3 * n + sp) as uint64] <- v; sp += 1;
+                } $else {
+                    $if (ws[v as uint64] < ws[u as uint64]) { $if (want_blocks) { estack[ep as uint64] <- k; ep += 1; } }
+                    $if (ws[v as uint64] < ws[(n + u) as uint64]) { ws[(n + u) as uint64] <- ws[v as uint64]; }
+                }
+            } $else {
+                sp -= 1;
+                $if (sp > 0) {
+                    p <- ws[(3 * n + sp - 1) as uint64];
+                    $if (ws[(n + u) as uint64] < ws[(n + p) as uint64]) { ws[(n + p) as uint64] <- ws[(n + u) as uint64]; }
+                    $if (!want_blocks && ws[(n + u) as uint64] > ws[p as uint64]) { ecomp[(ws[(2 * n + p) as uint64] - 1) as uint64] <- 1; }
+                    $if (want_blocks && ws[(n + u) as uint64] >= ws[p as uint64]) {
+                        # p separates the subtree of u: pop the edges of the block
+                        $while (true) {
+                            ep -= 1; a <- estack[ep as uint64]; ecomp[a as uint64] <- blocks;
+                            $if (a == ws[(2 * n + p) as uint64] - 1 && cols[a as uint64] == u) { $break; }
+                            $if (ep == 0) { $break; }
+                        }
+                        blocks += 1;
+                    }
+                }
+            }
+        }
+        r += 1;
+    }
+    $ret blocks;
+}
+
+$fn:"biconnected_components"(int64 n, &[int64] off, &[int64] cols, &[int64] ecomp, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 blocks <- 0;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(ws, 6 * n + m) || !gneed(ecomp, m)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    gfill(ecomp, 0, m, 0 - 1);
+    $var: &[int64] lws <- ws[0:((6 * n) as uint64)];
+    $var: &[int64] es <- ws[((6 * n) as uint64):((6 * n + m) as uint64)];
+    blocks <- comp_lowlink(n, off, cols, lws, es, ecomp, true);
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            $if (ecomp[k as uint64] >= 0) { comp_set_mirror(off, cols, ecomp, k, u, cols[k as uint64], ecomp[k as uint64]); }
+            k += 1;
+        }
+        u += 1;
+    }
+    $ret blocks;
+}
+
+$fn:"bridge_arcs"(int64 n, &[int64] off, &[int64] cols, &[int64] flag, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 cnt <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(ws, 6 * n) || !gneed(flag, m)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    gfill(flag, 0, m, 0 - 1);
+    $var: &[int64] lws <- ws[0:((6 * n) as uint64)];
+    comp_lowlink(n, off, cols, lws, flag, flag, false);
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            $if (flag[k as uint64] == 1) { comp_set_mirror(off, cols, flag, k, u, cols[k as uint64], 1); }
+            k += 1;
+        }
+        u += 1;
+    }
+    k <- 0;
+    $while (k < m) { $if (flag[k as uint64] == 0 - 1) { flag[k as uint64] <- 0; } $else { cnt += 1; } k += 1; }
+    $ret cnt // 2;
+}
+
+$fn:"two_edge_connected_components"(int64 n, &[int64] off, &[int64] cols, &[int64] comp, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 r <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 b <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(ws, 7 * n + m) || !gneed(comp, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] lws <- ws[0:((6 * n) as uint64)];
+    $var: &[int64] fl <- ws[((6 * n) as uint64):((6 * n + m) as uint64)];
+    b <- bridge_arcs(n, off, cols, fl, lws);
+    $if (b < 0) { $ret b; }
+    b <- 6 * n + m;
+    gfill(comp, 0, n, 0 - 1);
+    r <- 0;
+    $while (r < n) {
+        $if (comp[r as uint64] >= 0) { r += 1; $continue; }
+        comp[r as uint64] <- cnt; ws[b as uint64] <- r; head <- 0; tail <- 1;
+        $while (head < tail) {
+            u <- ws[(b + head) as uint64]; head += 1;
+            k <- off[u as uint64];
+            $while (k < off[(u + 1) as uint64]) {
+                v <- cols[k as uint64];
+                $if (fl[k as uint64] == 0 && comp[v as uint64] < 0) { comp[v as uint64] <- cnt; ws[(b + tail) as uint64] <- v; tail += 1; }
+                k += 1;
+            }
+        }
+        cnt += 1; r += 1;
+    }
+    $ret cnt;
+}
+
+$fn:"block_cut_tree"(int64 n, &[int64] off, &[int64] cols, &[int64] eu, &[int64] ev, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 blocks <- 0;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 distinct <- 0;
+    $var: int64 out <- 0;
+    $var: int64 sb <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(ws, 7 * n + 2 * m) || !gneed(eu, m) || !gneed(ev, m)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] bws <- ws[0:((6 * n + m) as uint64)];
+    $var: &[int64] ec <- ws[((6 * n + m) as uint64):((6 * n + 2 * m) as uint64)];
+    blocks <- biconnected_components(n, off, cols, ec, bws);
+    $if (blocks < 0) { $ret blocks; }
+    sb <- 6 * n + 2 * m;
+    gfill(ws, sb, sb + n, 0 - 1);
+    u <- 0;
+    $while (u < n) {
+        distinct <- 0; k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            $if (ec[k as uint64] >= 0 && ws[(sb + ec[k as uint64]) as uint64] != 2 * u) { ws[(sb + ec[k as uint64]) as uint64] <- 2 * u; distinct += 1; }
+            k += 1;
+        }
+        $if (distinct >= 2) {
+            k <- off[u as uint64];
+            $while (k < off[(u + 1) as uint64]) {
+                $if (ec[k as uint64] >= 0 && ws[(sb + ec[k as uint64]) as uint64] != 2 * u + 1) {
+                    ws[(sb + ec[k as uint64]) as uint64] <- 2 * u + 1;
+                    eu[out as uint64] <- ec[k as uint64]; ev[out as uint64] <- blocks + u; out += 1;
+                }
+                k += 1;
+            }
+        }
+        u += 1;
+    }
+    $ret out;
+}
+
+$fn:"local_bridges"(int64 n, &[int64] off, &[int64] cols, &[int64] eu, &[int64] ev, &[int64] ws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 j <- 0;
+    $var: int64 cnt <- 0;
+    $var: bool common <- false;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, n) || !gneed(eu, off[n as uint64]) || !gneed(ev, off[n as uint64])) { $ret 0 - ERR_GALGO_CAPACITY; }
+    u <- 0;
+    $while (u < n) {
+        gfill(ws, 0, n, 0);
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) { ws[cols[k as uint64] as uint64] <- 1; k += 1; }
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            v <- cols[k as uint64];
+            $if (v > u) {
+                common <- false; j <- off[v as uint64];
+                $while (j < off[(v + 1) as uint64]) { $if (cols[j as uint64] != u && cols[j as uint64] != v && ws[cols[j as uint64] as uint64] == 1) { common <- true; } j += 1; }
+                $if (!common) { eu[cnt as uint64] <- u; ev[cnt as uint64] <- v; cnt += 1; }
+            }
+            k += 1;
+        }
+        u += 1;
+    }
+    $ret cnt;
+}
+
+$fn:"k_core"(int64 n, &[int64] off, &[int64] cols, int64 k, &[int64] member, &[int64] ws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 j <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    $var: int64 size <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || k < 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, 2 * n) || !gneed(member, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    u <- 0;
+    $while (u < n) {
+        ws[u as uint64] <- 0; j <- off[u as uint64];
+        $while (j < off[(u + 1) as uint64]) { $if (cols[j as uint64] != u) { ws[u as uint64] += 1; } j += 1; }
+        member[u as uint64] <- 1;
+        u += 1;
+    }
+    u <- 0;
+    $while (u < n) { $if (ws[u as uint64] < k) { member[u as uint64] <- 0; ws[(n + tail) as uint64] <- u; tail += 1; } u += 1; }
+    $while (head < tail) {
+        u <- ws[(n + head) as uint64]; head += 1;
+        j <- off[u as uint64];
+        $while (j < off[(u + 1) as uint64]) {
+            v <- cols[j as uint64];
+            $if (v != u && member[v as uint64] == 1) {
+                ws[v as uint64] -= 1;
+                $if (ws[v as uint64] < k) { member[v as uint64] <- 0; ws[(n + tail) as uint64] <- v; tail += 1; }
+            }
+            j += 1;
+        }
+    }
+    u <- 0; $while (u < n) { size += member[u as uint64]; u += 1; }
+    $ret size;
+}
+
+$fn:"k_truss"(int64 n, &[int64] off, &[int64] cols, int64 k, &[int64] alive, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 j <- 0;
+    $var: int64 e <- 0;
+    $var: int64 support <- 0;
+    $var: int64 cnt <- 0;
+    $var: bool changed <- true;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || k < 2) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(ws, n) || !gneed(alive, m)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    gfill(alive, 0, m, 1);
+    $while (changed) {
+        changed <- false;
+        u <- 0;
+        $while (u < n) {
+            gfill(ws, 0, n, 0);
+            e <- off[u as uint64];
+            $while (e < off[(u + 1) as uint64]) { $if (alive[e as uint64] == 1) { ws[cols[e as uint64] as uint64] <- 1; } e += 1; }
+            e <- off[u as uint64];
+            $while (e < off[(u + 1) as uint64]) {
+                v <- cols[e as uint64];
+                $if (alive[e as uint64] == 1 && v > u) {
+                    support <- 0; j <- off[v as uint64];
+                    $while (j < off[(v + 1) as uint64]) {
+                        $if (alive[j as uint64] == 1 && cols[j as uint64] != u && cols[j as uint64] != v && ws[cols[j as uint64] as uint64] == 1) { support += 1; }
+                        j += 1;
+                    }
+                    $if (support < k - 2) {
+                        alive[e as uint64] <- 0; changed <- true;
+                        j <- off[v as uint64];
+                        $while (j < off[(v + 1) as uint64]) { $if (cols[j as uint64] == u && alive[j as uint64] == 1) { alive[j as uint64] <- 0; $break; } j += 1; }
+                        ws[v as uint64] <- 0;
+                    }
+                }
+                e += 1;
+            }
+            u += 1;
+        }
+    }
+    e <- 0; $while (e < m) { cnt += alive[e as uint64]; e += 1; }
+    $ret cnt // 2;
+}
+
+$fn:"reciprocity"(int64 n, &[int64] off, &[int64] cols) -> float64 {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 total <- 0;
+    $var: int64 mutual <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0.0 - 1.0; }
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            $if (cols[k as uint64] != u) { total += 1; $if (csr_has_edge(off, cols, cols[k as uint64], u)) { mutual += 1; } }
+            k += 1;
+        }
+        u += 1;
+    }
+    $if (total == 0) { $ret 0.0; }
+    $ret (mutual as float64) / (total as float64);
+}

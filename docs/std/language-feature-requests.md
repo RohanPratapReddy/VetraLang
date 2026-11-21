@@ -233,3 +233,11 @@ Each section lists the asks of that agent with the number of rows the feature un
 * **typing, generic programming, hooks, higher order functions** (blocked rows of their GAPS.md): `get_type_hints`, protocols, `TypedDict`, `Any` and RTTI values (type identity values and dynamic dispatch), concept subsumption and `dyn` (trait solving), `$stmac` state machines, tensors and runtime probes for ML hooks, `dataclass` derive, `singledispatch` and `cached_property` (classes), lazy iterators (generators). The six `*_E_NOSYS` codes of these modules answered nothing and were removed.
 * **`eval`, `exec`, `compile` of the builtins reference**: refused by design (`ERR_BUILTIN_DYNAMIC_CODE_UNSUPPORTED`); no feature request, recorded here so the answer is not mistaken for a stub.
 * **device placement for complex tensors (scalar_dtypes complex)**: `to`, `cpu`, `cuda` of the complex tensor doc need a device/accelerator handle and a VRAM memory tier value usable from std/core; none exists, so the old `cx_device` stub was removed rather than faked (`docs/.vetra/std/core/scalar_dtypes/GAPS.md`).
+* **decimal widths beyond 64 digits (scalar_dtypes decimal)**: `$decimal($_esize, $_msize)` with nibble packed `Arr[uint4:N]` and a generic struct parameter; today `Dec` is one digit per byte with capacity 192 digits and context precision at most 64, so `float256` .. `float16k` and the sub-quadratic multiplication/division need `uint4` array packing and generic struct parameters (the transcendental functions run at precision 64 at most for the same reason).
+
+## Graph algorithms (stub removal wave 2a)
+
+- Compound assignment on `float64` slice elements (`a[i] += x`) compiles to NaN; code uses `a[i] <- a[i] + x`. Request: fix the compound-assign lowering for float slice elements.
+- Float literals above 15 significant digits or with exponent below -22 are rejected; request full IEEE double literal syntax.
+- Only `sqrt` and `fabs` are float intrinsics; request `ln`, `exp`, `sin`, `cos`, `pow` (graph/kit/fmath carries `gln`, `gexp`).
+- `$handle` async tasks are needed for `spring_layout_async` and `max_weight_blossom_matching_async`.

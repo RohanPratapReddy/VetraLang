@@ -1,0 +1,376 @@
+$lang: 8;
+# graph_similarity.vtra : link prediction scores, neighbourhood statistics and mixing measures over symmetric csr stores of simple graphs.
+# Pair lists: pu[i], pv[i] with np pairs; scores go to a float64 slice. Return value: pair / entry count >= 0 or the negated error code (float returns: NaN free, -1.0 on invalid input).
+#   jaccard_link_prediction(n, off, cols, pu, pv, np, score)      |N(u) & N(v)| / |N(u) | N(v)|        adamic_adar_index: sum 1 / ln(deg w) over common neighbours of degree > 1
+#   resource_allocation_index: sum 1 / deg w       preferential_attachment_index: deg u * deg v
+#   common_neighbor_centrality(..., alpha, score, ws[n]):  alpha |CN| + (1 - alpha) n / dist(u, v) (0 for the second term when unreachable)
+#   within_inter_cluster(..., comm, delta, score)           within / (inter + delta) for u, v in one community else 0
+#   common_neighbors_sh(..., comm, score)                   |CN| + common neighbours inside the community of u and v (when equal)    ra_index_sh(..., comm, score): sum 1 / deg w over those
+#   average_neighbor_degree(n, off, cols, out)       knn_degree_correlation(n, off, cols, kvals, kmean, ws[2 n]) -> distinct degrees (kmean[i] = mean neighbour degree of the vertices of degree kvals[i])
+#   assortativity_pearson(n, off, cols) -> float64     attribute_assortativity(n, off, cols, attr, k, ws[k k + 2 k]) -> float64 (attr values 0 .. k - 1)
+#   rich_club_coefficient(n, off, cols, out) -> entries (out[k] for k = 0 .. max degree - 1, not normalised)    s_metric(n, off, cols) -> sum over edges of deg u deg v
+#   triangles_per_vertex(n, off, cols, out) -> total triangles     square_clustering(n, off, cols, out)     dispersion(n, off, cols, u, v, normalized) -> float64 (ordered pairs of common neighbours that are not adjacent and share no neighbour besides u and v)
+$import: $sc::data_structures;
+$import: ../errors;
+$import: ../kit/access;
+$import: ../kit/fmath;
+
+$fn:"sim_common"(int64 n, &[int64] off, &[int64] cols, int64 u, int64 v, &[int64] mark) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 c <- 0;
+    gfill(mark, 0, n, 0);
+    k <- off[u as uint64]; $while (k < off[(u + 1) as uint64]) { mark[cols[k as uint64] as uint64] <- 1; k += 1; }
+    k <- off[v as uint64]; $while (k < off[(v + 1) as uint64]) { $if (mark[cols[k as uint64] as uint64] == 1) { mark[cols[k as uint64] as uint64] <- 2; } k += 1; }
+    k <- 0; $while (k < n) { $if (mark[k as uint64] == 2) { c += 1; } k += 1; }
+    $ret c;
+}
+
+# kind 0 jaccard, 1 adamic adar, 2 resource allocation, 3 preferential attachment
+$fn:"sim_score"(int64 kind, int64 n, &[int64] off, &[int64] cols, &[int64] pu, &[int64] pv, int64 np, &[float64] score, &[int64] ws) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 w <- 0;
+    $var: int64 c <- 0;
+    $var: int64 du <- 0;
+    $var: int64 dv <- 0;
+    $var: float64 s <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || np < 0 || !gneed(pu, np) || !gneed(pv, np) || (score.len as int64) < np) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    i <- 0;
+    $while (i < np) {
+        u <- pu[i as uint64]; v <- pv[i as uint64];
+        $if (u < 0 || u >= n || v < 0 || v >= n) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+        du <- off[(u + 1) as uint64] - off[u as uint64]; dv <- off[(v + 1) as uint64] - off[v as uint64];
+        c <- sim_common(n, off, cols, u, v, ws);
+        $if (kind == 0) { $if (du + dv - c == 0) { s <- 0.0; } $else { s <- (c as float64) / ((du + dv - c) as float64); } }
+        $if (kind == 3) { s <- (du as float64) * (dv as float64); }
+        $if (kind == 1 || kind == 2) {
+            s <- 0.0; w <- 0;
+            $while (w < n) {
+                $if (ws[w as uint64] == 2) {
+                    $var: int64 dw <- off[(w + 1) as uint64] - off[w as uint64];
+                    $if (kind == 2) { s <- s + 1.0 / (dw as float64); } $else { $if (dw > 1) { s <- s + 1.0 / gln(dw as float64); } }
+                }
+                w += 1;
+            }
+        }
+        score[i as uint64] <- s; i += 1;
+    }
+    $ret np;
+}
+
+$fn:"jaccard_link_prediction"(int64 n, &[int64] off, &[int64] cols, &[int64] pu, &[int64] pv, int64 np, &[float64] score, &[int64] ws) -> int64 { $ret sim_score(0, n, off, cols, pu, pv, np, score, ws); }
+$fn:"adamic_adar_index"(int64 n, &[int64] off, &[int64] cols, &[int64] pu, &[int64] pv, int64 np, &[float64] score, &[int64] ws) -> int64 { $ret sim_score(1, n, off, cols, pu, pv, np, score, ws); }
+$fn:"resource_allocation_index"(int64 n, &[int64] off, &[int64] cols, &[int64] pu, &[int64] pv, int64 np, &[float64] score, &[int64] ws) -> int64 { $ret sim_score(2, n, off, cols, pu, pv, np, score, ws); }
+$fn:"preferential_attachment_index"(int64 n, &[int64] off, &[int64] cols, &[int64] pu, &[int64] pv, int64 np, &[float64] score, &[int64] ws) -> int64 { $ret sim_score(3, n, off, cols, pu, pv, np, score, ws); }
+
+$fn:"common_neighbor_centrality"(int64 n, &[int64] off, &[int64] cols, &[int64] pu, &[int64] pv, int64 np, float64 alpha, &[float64] score, &[int64] ws) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 c <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    $var: int64 x <- 0;
+    $var: int64 k <- 0;
+    $var: int64 y <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || np < 0 || !gneed(pu, np) || !gneed(pv, np) || (score.len as int64) < np || alpha < 0.0 || alpha > 1.0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, 2 * n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    i <- 0;
+    $while (i < np) {
+        u <- pu[i as uint64]; v <- pv[i as uint64];
+        $if (u < 0 || u >= n || v < 0 || v >= n || u == v) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+        $var: &[int64] mk <- ws[0:(n as uint64)];
+        c <- sim_common(n, off, cols, u, v, mk);
+        # hop distance u -> v by breadth first search in the second half
+        gfill(ws, n, 2 * n, 0 - 1);
+        $var: &[int64] dd0 <- ws[(n as uint64):((2 * n) as uint64)]; dd0[u as uint64] <- 0;
+        head <- 0; tail <- 1; x <- 0 - 1;
+        $var: &[int64] dd <- ws[(n as uint64):((2 * n) as uint64)];
+        $var: &[int64] queue <- ws[0:(n as uint64)];
+        queue[0] <- u;
+        $while (head < tail) {
+            x <- queue[head as uint64]; head += 1;
+            k <- off[x as uint64];
+            $while (k < off[(x + 1) as uint64]) { y <- cols[k as uint64]; $if (dd[y as uint64] < 0) { dd[y as uint64] <- dd[x as uint64] + 1; queue[tail as uint64] <- y; tail += 1; } k += 1; }
+        }
+        $if (dd[v as uint64] > 0) { score[i as uint64] <- alpha * (c as float64) + (1.0 - alpha) * (n as float64) / (dd[v as uint64] as float64); }
+        $else { score[i as uint64] <- alpha * (c as float64); }
+        i += 1;
+    }
+    $ret np;
+}
+
+# community based scores; kind 0 within / inter, 1 Soundarajan Hopcroft count, 2 Soundarajan Hopcroft resource allocation
+$fn:"sim_comm"(int64 kind, int64 n, &[int64] off, &[int64] cols, &[int64] pu, &[int64] pv, int64 np, &[int64] comm, float64 delta, &[float64] score, &[int64] ws) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 w <- 0;
+    $var: int64 c <- 0;
+    $var: int64 within <- 0;
+    $var: int64 inter <- 0;
+    $var: float64 s <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || np < 0 || !gneed(pu, np) || !gneed(pv, np) || (score.len as int64) < np || !gneed(comm, n) || delta < 0.0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    i <- 0;
+    $while (i < np) {
+        u <- pu[i as uint64]; v <- pv[i as uint64];
+        $if (u < 0 || u >= n || v < 0 || v >= n) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+        c <- sim_common(n, off, cols, u, v, ws);
+        within <- 0; inter <- 0; s <- 0.0; w <- 0;
+        $while (w < n) {
+            $if (ws[w as uint64] == 2) {
+                $if (comm[w as uint64] == comm[u as uint64]) { within += 1; $if (kind == 2) { s <- s + 1.0 / ((off[(w + 1) as uint64] - off[w as uint64]) as float64); } } $else { inter += 1; }
+            }
+            w += 1;
+        }
+        $if (kind == 0) { $if (comm[u as uint64] == comm[v as uint64]) { score[i as uint64] <- (within as float64) / ((inter as float64) + delta); } $else { score[i as uint64] <- 0.0; } }
+        $if (kind == 1) { $if (comm[u as uint64] == comm[v as uint64]) { score[i as uint64] <- (c as float64) + (within as float64); } $else { score[i as uint64] <- c as float64; } }
+        $if (kind == 2) { $if (comm[u as uint64] == comm[v as uint64]) { score[i as uint64] <- s; } $else { score[i as uint64] <- 0.0; } }
+        i += 1;
+    }
+    $ret np;
+}
+
+$fn:"within_inter_cluster"(int64 n, &[int64] off, &[int64] cols, &[int64] pu, &[int64] pv, int64 np, &[int64] comm, float64 delta, &[float64] score, &[int64] ws) -> int64 { $ret sim_comm(0, n, off, cols, pu, pv, np, comm, delta, score, ws); }
+$fn:"common_neighbors_sh"(int64 n, &[int64] off, &[int64] cols, &[int64] pu, &[int64] pv, int64 np, &[int64] comm, &[float64] score, &[int64] ws) -> int64 { $ret sim_comm(1, n, off, cols, pu, pv, np, comm, 0.0, score, ws); }
+$fn:"ra_index_sh"(int64 n, &[int64] off, &[int64] cols, &[int64] pu, &[int64] pv, int64 np, &[int64] comm, &[float64] score, &[int64] ws) -> int64 { $ret sim_comm(2, n, off, cols, pu, pv, np, comm, 0.0, score, ws); }
+
+$fn:"average_neighbor_degree"(int64 n, &[int64] off, &[int64] cols, &[float64] out) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 s <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || (out.len as int64) < n) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    u <- 0;
+    $while (u < n) {
+        s <- 0; k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) { s += off[(cols[k as uint64] + 1) as uint64] - off[cols[k as uint64] as uint64]; k += 1; }
+        $if (off[(u + 1) as uint64] == off[u as uint64]) { out[u as uint64] <- 0.0; } $else { out[u as uint64] <- (s as float64) / ((off[(u + 1) as uint64] - off[u as uint64]) as float64); }
+        u += 1;
+    }
+    $ret n;
+}
+
+# ws: count per degree (n), sum per degree (n)
+$fn:"knn_degree_correlation"(int64 n, &[int64] off, &[int64] cols, &[int64] kvals, &[float64] kmean, &[int64] ws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 s <- 0;
+    $var: int64 d <- 0;
+    $var: int64 cnt <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, 2 * n + 2) || !gneed(kvals, n) || (kmean.len as int64) < n) { $ret 0 - ERR_GALGO_CAPACITY; }
+    gfill(ws, 0, 2 * n + 2, 0);
+    u <- 0;
+    $while (u < n) {
+        d <- off[(u + 1) as uint64] - off[u as uint64];
+        $if (d > 0) {
+            s <- 0; k <- off[u as uint64];
+            $while (k < off[(u + 1) as uint64]) { s += off[(cols[k as uint64] + 1) as uint64] - off[cols[k as uint64] as uint64]; k += 1; }
+            $if (d < n) { ws[d as uint64] += 1; ws[(n + d) as uint64] += s; }
+        }
+        u += 1;
+    }
+    d <- 1;
+    $while (d < n) { $if (ws[d as uint64] > 0) { kvals[cnt as uint64] <- d; kmean[cnt as uint64] <- (ws[(n + d) as uint64] as float64) / ((ws[d as uint64] * d) as float64); cnt += 1; } d += 1; }
+    $ret cnt;
+}
+
+$fn:"assortativity_pearson"(int64 n, &[int64] off, &[int64] cols) -> float64 {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: float64 sx <- 0.0;
+    $var: float64 sxx <- 0.0;
+    $var: float64 sxy <- 0.0;
+    $var: float64 cnt <- 0.0;
+    $var: float64 du <- 0.0;
+    $var: float64 dv <- 0.0;
+    $var: float64 mean <- 0.0;
+    $var: float64 var <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0.0 - gbig(); }
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            du <- ((off[(u + 1) as uint64] - off[u as uint64]) as float64); dv <- ((off[(cols[k as uint64] + 1) as uint64] - off[cols[k as uint64] as uint64]) as float64);
+            sx += du; sxx += du * du; sxy += du * dv; cnt += 1.0;
+            k += 1;
+        }
+        u += 1;
+    }
+    $if (cnt == 0.0) { $ret 0.0; }
+    mean <- sx / cnt; var <- sxx / cnt - mean * mean;
+    $if (gabs(var) < 1.0e-15) { $ret 0.0; }
+    $ret (sxy / cnt - mean * mean) / var;
+}
+
+$fn:"attribute_assortativity"(int64 n, &[int64] off, &[int64] cols, &[int64] attr, int64 k, &[float64] ws) -> float64 {
+    $var: int64 u <- 0;
+    $var: int64 e <- 0;
+    $var: int64 i <- 0;
+    $var: float64 total <- 0.0;
+    $var: float64 trace <- 0.0;
+    $var: float64 ab <- 0.0;
+    $var: float64 ai <- 0.0;
+    $var: float64 bi <- 0.0;
+    $var: int64 j <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || k < 1 || !gneed(attr, n) || (ws.len as int64) < k * k + 2 * k) { $ret 0.0 - gbig(); }
+    i <- 0; $while (i < k * k) { ws[i as uint64] <- 0.0; i += 1; }
+    u <- 0;
+    $while (u < n) {
+        $if (attr[u as uint64] < 0 || attr[u as uint64] >= k) { $ret 0.0 - gbig(); }
+        e <- off[u as uint64];
+        $while (e < off[(u + 1) as uint64]) {
+            $if (attr[cols[e as uint64] as uint64] < 0 || attr[cols[e as uint64] as uint64] >= k) { $ret 0.0 - gbig(); }
+            ws[(attr[u as uint64] * k + attr[cols[e as uint64] as uint64]) as uint64] <- ws[(attr[u as uint64] * k + attr[cols[e as uint64] as uint64]) as uint64] + 1.0; total += 1.0; e += 1;
+        }
+        u += 1;
+    }
+    $if (total == 0.0) { $ret 0.0; }
+    i <- 0;
+    $while (i < k) {
+        ai <- 0.0; bi <- 0.0; j <- 0;
+        $while (j < k) { ai += ws[(i * k + j) as uint64] / total; bi += ws[(j * k + i) as uint64] / total; j += 1; }
+        ab += ai * bi; trace += ws[(i * k + i) as uint64] / total;
+        i += 1;
+    }
+    $if (gabs(1.0 - ab) < 1.0e-15) { $ret 1.0; }
+    $ret (trace - ab) / (1.0 - ab);
+}
+
+$fn:"rich_club_coefficient"(int64 n, &[int64] off, &[int64] cols, &[float64] out) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 maxd <- 0;
+    $var: int64 u <- 0;
+    $var: int64 e <- 0;
+    $var: int64 nodes <- 0;
+    $var: int64 edges <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    u <- 0; $while (u < n) { $if (off[(u + 1) as uint64] - off[u as uint64] > maxd) { maxd <- off[(u + 1) as uint64] - off[u as uint64]; } u += 1; }
+    $if ((out.len as int64) < maxd) { $ret 0 - ERR_GALGO_CAPACITY; }
+    k <- 0;
+    $while (k < maxd) {
+        nodes <- 0; edges <- 0; u <- 0;
+        $while (u < n) {
+            $if (off[(u + 1) as uint64] - off[u as uint64] > k) {
+                nodes += 1; e <- off[u as uint64];
+                $while (e < off[(u + 1) as uint64]) { $if (cols[e as uint64] > u && off[(cols[e as uint64] + 1) as uint64] - off[cols[e as uint64] as uint64] > k) { edges += 1; } e += 1; }
+            }
+            u += 1;
+        }
+        $if (nodes < 2) { out[k as uint64] <- 0.0; } $else { out[k as uint64] <- 2.0 * (edges as float64) / ((nodes * (nodes - 1)) as float64); }
+        k += 1;
+    }
+    $ret maxd;
+}
+
+$fn:"s_metric"(int64 n, &[int64] off, &[int64] cols) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 e <- 0;
+    $var: int64 s <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    u <- 0;
+    $while (u < n) {
+        e <- off[u as uint64];
+        $while (e < off[(u + 1) as uint64]) {
+            $if (cols[e as uint64] > u) {
+                $if (gsat_mul(off[(u + 1) as uint64] - off[u as uint64], off[(cols[e as uint64] + 1) as uint64] - off[cols[e as uint64] as uint64]) >= GALGO_INF // 2) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+                s <- s + (off[(u + 1) as uint64] - off[u as uint64]) * (off[(cols[e as uint64] + 1) as uint64] - off[cols[e as uint64] as uint64]);
+                $if (s >= GALGO_INF // 2) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+            }
+            e += 1;
+        }
+        u += 1;
+    }
+    $ret s;
+}
+
+$fn:"triangles_per_vertex"(int64 n, &[int64] off, &[int64] cols, &[int64] out) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 total <- 0;
+    $var: int64 t <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(out, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    gfill(out, 0, n, 0);
+    u <- 0;
+    $while (u < n) {
+        a <- off[u as uint64];
+        $while (a < off[(u + 1) as uint64]) {
+            $if (cols[a as uint64] > u) {
+                b <- off[u as uint64];
+                $while (b < off[(u + 1) as uint64]) { $if (cols[b as uint64] > cols[a as uint64] && csr_has_edge(off, cols, cols[a as uint64], cols[b as uint64])) { out[u as uint64] += 1; out[cols[a as uint64] as uint64] += 1; out[cols[b as uint64] as uint64] += 1; total += 1; } b += 1; }
+            }
+            a += 1;
+        }
+        u += 1;
+    }
+    $ret total;
+}
+
+$fn:"square_clustering"(int64 n, &[int64] off, &[int64] cols, &[float64] out) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 x <- 0;
+    $var: int64 squares <- 0;
+    $var: int64 degm <- 0;
+    $var: float64 total <- 0.0;
+    $var: float64 potential <- 0.0;
+    $var: int64 u <- 0;
+    $var: int64 w <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || (out.len as int64) < n) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    v <- 0;
+    $while (v < n) {
+        total <- 0.0; potential <- 0.0;
+        a <- off[v as uint64];
+        $while (a < off[(v + 1) as uint64]) {
+            b <- a + 1;
+            $while (b < off[(v + 1) as uint64]) {
+                u <- cols[a as uint64]; w <- cols[b as uint64];
+                squares <- 0; x <- 0;
+                $while (x < n) { $if (x != v && csr_has_edge(off, cols, u, x) && csr_has_edge(off, cols, w, x)) { squares += 1; } x += 1; }
+                total += squares as float64;
+                degm <- squares + 1; $if (csr_has_edge(off, cols, u, w)) { degm += 1; }
+                potential += ((off[(u + 1) as uint64] - off[u as uint64] - degm) as float64) + ((off[(w + 1) as uint64] - off[w as uint64] - degm) as float64) + (squares as float64);
+                b += 1;
+            }
+            a += 1;
+        }
+        $if (potential > 0.0) { out[v as uint64] <- total / potential; } $else { out[v as uint64] <- 0.0; }
+        v += 1;
+    }
+    $ret n;
+}
+
+$fn:"dispersion"(int64 n, &[int64] off, &[int64] cols, int64 u, int64 v, bool normalized) -> float64 {
+    $var: int64 s <- 0;
+    $var: int64 t <- 0;
+    $var: int64 emb <- 0;
+    $var: int64 x <- 0;
+    $var: int64 disp <- 0;
+    $var: bool shared <- false;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || u < 0 || u >= n || v < 0 || v >= n) { $ret 0.0 - gbig(); }
+    # ties: common neighbours of u and v (u and v excluded); a pair of ties is dispersed when it is not adjacent and shares no neighbour except u and v
+    s <- 0;
+    $while (s < n) {
+        $if (s != u && s != v && csr_has_edge(off, cols, u, s) && csr_has_edge(off, cols, v, s)) {
+            emb += 1;
+            t <- 0;
+            $while (t < n) {
+                $if (t != s && t != u && t != v && csr_has_edge(off, cols, u, t) && csr_has_edge(off, cols, v, t) && !csr_has_edge(off, cols, s, t)) {
+                    shared <- false; x <- 0;
+                    $while (x < n) { $if (x != u && x != v && csr_has_edge(off, cols, s, x) && csr_has_edge(off, cols, t, x)) { shared <- true; } x += 1; }
+                    $if (!shared) { disp += 1; }
+                }
+                t += 1;
+            }
+        }
+        s += 1;
+    }
+    $if (normalized) { $if (emb == 0) { $ret 0.0; } $ret (disp as float64) / (emb as float64); }
+    $ret disp as float64;
+}

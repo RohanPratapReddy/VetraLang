@@ -1,0 +1,342 @@
+$lang: 8;
+# graph_spectral.vtra : measures from dense linear algebra over csr graphs (resistance, random walks, matrix exponential, electrical flow). Dense float64 workspace slices fws.
+# Return value: 0 or entries >= 0 / the negated error code (float returns: 0 - 1.0e286 style sentinel -gbig() on invalid input). Undirected graphs are symmetric stores of simple graphs unless stated.
+#   resistance_distance(n, off, cols, out[n n], fws[2 n n]) -> 0 / 0 - ERR_GALGO_NOT_CONNECTED       effective resistance between every pair (unit conductances)
+#   kemeny_constant(n, off, cols, fws[2 n n + n n]) -> float64     expected hitting time of a stationary target: (1 / 4m) sum d_i d_j R_ij
+#   google_matrix(n, off, cols, alpha, out[n n]) -> 0               row stochastic alpha P + (1 - alpha) / n, dangling vertices jump uniformly
+#   communicability(n, off, cols, out[n n], fws[4 n n]) -> 0        exp(A) by scaling and squaring    subgraph_centrality(n, off, cols, out[n], fws[5 n n]) -> 0   diagonal of exp(A)
+#   second_order_centrality(n, off, cols, out[n], fws[3 n n + 4 n]) -> 0   standard deviation of the return time of the random walk to every vertex (connected graph)
+#   current_flow_betweenness(n, off, cols, out[n], fws[2 n n + n n]) -> 0   normalised electrical flow betweenness (connected graph)
+#   laplacian_centrality(n, off, cols, normalized, out[n]) -> 0     relative drop of the Laplacian energy sum d^2 + 2 m when the vertex is removed
+#   trophic_levels(n, off, cols, out[n], fws[n n + 2 n]) -> 0       directed: basal vertices (no entering arc) have level 1, others 1 + the mean level of their predecessors
+$import: $sc::data_structures;
+$import: ../errors;
+$import: ../kit/access;
+$import: ../kit/fmath;
+
+$fn:"sp_lap_plus"(int64 n, &[int64] off, &[int64] cols, &[float64] a, &[float64] inv) -> bool {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 i <- 0;
+    $var: float64 jn <- 1.0 / (n as float64);
+    i <- 0; $while (i < n * n) { a[i as uint64] <- jn; i += 1; }
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            $if (cols[k as uint64] != u) {
+                a[(u * n + cols[k as uint64]) as uint64] <- a[(u * n + cols[k as uint64]) as uint64] - 1.0;
+                a[(u * n + u) as uint64] <- a[(u * n + u) as uint64] + 1.0;
+            }
+            k += 1;
+        }
+        u += 1;
+    }
+    # (L + J / n)^-1 = L^+ + J / n, so the pseudo inverse is the inverse minus J / n
+    $if (!ginvert(n, a, inv)) { $ret false; }
+    i <- 0; $while (i < n * n) { inv[i as uint64] <- inv[i as uint64] - jn; i += 1; }
+    $ret true;
+}
+
+$fn:"resistance_distance"(int64 n, &[int64] off, &[int64] cols, &[float64] out, &[float64] fws) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if ((out.len as int64) < gsat_mul(n, n) || (fws.len as int64) < gsat_mul(2, gsat_mul(n, n))) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[float64] a <- fws[0:((n * n) as uint64)];
+    $var: &[float64] inv <- fws[((n * n) as uint64):((2 * n * n) as uint64)];
+    $if (!sp_lap_plus(n, off, cols, a, inv)) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+    i <- 0;
+    $while (i < n) { j <- 0; $while (j < n) { out[(i * n + j) as uint64] <- inv[(i * n + i) as uint64] + inv[(j * n + j) as uint64] - 2.0 * inv[(i * n + j) as uint64]; j += 1; } i += 1; }
+    i <- 0; $while (i < n) { out[(i * n + i) as uint64] <- 0.0; i += 1; }
+    $ret 0;
+}
+
+$fn:"kemeny_constant"(int64 n, &[int64] off, &[int64] cols, &[float64] fws) -> float64 {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: float64 total <- 0.0;
+    $var: int64 m <- 0;
+    $var: int64 di <- 0;
+    $var: int64 dj <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 2) { $ret 0.0 - gbig(); }
+    $if ((fws.len as int64) < gsat_mul(3, gsat_mul(n, n))) { $ret 0.0 - gbig(); }
+    m <- off[n as uint64];
+    $if (m == 0) { $ret 0.0 - gbig(); }
+    $var: &[float64] rd <- fws[((2 * n * n) as uint64):((3 * n * n) as uint64)];
+    $var: &[float64] rest <- fws[0:((2 * n * n) as uint64)];
+    $if (resistance_distance(n, off, cols, rd, rest) != 0) { $ret 0.0 - gbig(); }
+    i <- 0;
+    $while (i < n) {
+        j <- 0;
+        $while (j < n) { di <- off[(i + 1) as uint64] - off[i as uint64]; dj <- off[(j + 1) as uint64] - off[j as uint64]; total <- total + (di as float64) * (dj as float64) * rd[(i * n + j) as uint64]; j += 1; }
+        i += 1;
+    }
+    $ret total / (2.0 * (m as float64));
+}
+
+$fn:"google_matrix"(int64 n, &[int64] off, &[int64] cols, float64 alpha, &[float64] out) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 v <- 0;
+    $var: int64 d <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1 || alpha < 0.0 || alpha > 1.0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if ((out.len as int64) < gsat_mul(n, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    u <- 0;
+    $while (u < n) {
+        d <- off[(u + 1) as uint64] - off[u as uint64];
+        v <- 0; $while (v < n) { out[(u * n + v) as uint64] <- (1.0 - alpha) / (n as float64); v += 1; }
+        $if (d == 0) { v <- 0; $while (v < n) { out[(u * n + v) as uint64] <- out[(u * n + v) as uint64] + alpha / (n as float64); v += 1; } }
+        $else { k <- off[u as uint64]; $while (k < off[(u + 1) as uint64]) { out[(u * n + cols[k as uint64]) as uint64] <- out[(u * n + cols[k as uint64]) as uint64] + alpha / (d as float64); k += 1; } }
+        u += 1;
+    }
+    $ret 0;
+}
+
+# c = a * b for n x n matrices at offsets in fws
+$fn:"sp_mul"(int64 n, &[float64] fws, int64 a, int64 b, int64 c) {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 k <- 0;
+    $var: float64 s <- 0.0;
+    i <- 0;
+    $while (i < n) { j <- 0; $while (j < n) { s <- 0.0; k <- 0; $while (k < n) { s <- s + fws[(a + i * n + k) as uint64] * fws[(b + k * n + j) as uint64]; k += 1; } fws[(c + i * n + j) as uint64] <- s; j += 1; } i += 1; }
+    $ret;
+}
+
+# exp of the adjacency matrix into fws[n n .. 2 n n); layout: A (0), E (n n), T (2 n n), tmp (3 n n)
+$fn:"sp_expm"(int64 n, &[int64] off, &[int64] cols, &[float64] fws) {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 i <- 0;
+    $var: int64 s <- 0;
+    $var: float64 norm <- 0.0;
+    $var: float64 row <- 0.0;
+    $var: float64 scale <- 1.0;
+    i <- 0; $while (i < 4 * n * n) { fws[i as uint64] <- 0.0; i += 1; }
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64]; row <- 0.0;
+        $while (k < off[(u + 1) as uint64]) { fws[(u * n + cols[k as uint64]) as uint64] <- fws[(u * n + cols[k as uint64]) as uint64] + 1.0; row <- row + 1.0; k += 1; }
+        $if (row > norm) { norm <- row; }
+        u += 1;
+    }
+    $while (norm * scale > 0.5) { scale <- scale / 2.0; s += 1; }
+    i <- 0; $while (i < n * n) { fws[i as uint64] <- fws[i as uint64] * scale; i += 1; }
+    # E = I + B + B^2 / 2 + ...; T holds the current term
+    i <- 0; $while (i < n) { fws[(n * n + i * n + i) as uint64] <- 1.0; fws[(2 * n * n + i * n + i) as uint64] <- 1.0; i += 1; }
+    k <- 1;
+    $while (k <= 20) {
+        sp_mul(n, fws, 2 * n * n, 0, 3 * n * n);
+        i <- 0; $while (i < n * n) { fws[(2 * n * n + i) as uint64] <- fws[(3 * n * n + i) as uint64] / (k as float64); fws[(n * n + i) as uint64] <- fws[(n * n + i) as uint64] + fws[(2 * n * n + i) as uint64]; i += 1; }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < s) { sp_mul(n, fws, n * n, n * n, 3 * n * n); i <- 0; $while (i < n * n) { fws[(n * n + i) as uint64] <- fws[(3 * n * n + i) as uint64]; i += 1; } k += 1; }
+    $ret;
+}
+
+$fn:"communicability"(int64 n, &[int64] off, &[int64] cols, &[float64] out, &[float64] fws) -> int64 {
+    $var: int64 i <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if ((out.len as int64) < gsat_mul(n, n) || (fws.len as int64) < gsat_mul(4, gsat_mul(n, n))) { $ret 0 - ERR_GALGO_CAPACITY; }
+    sp_expm(n, off, cols, fws);
+    i <- 0; $while (i < n * n) { out[i as uint64] <- fws[(n * n + i) as uint64]; i += 1; }
+    $ret 0;
+}
+
+$fn:"subgraph_centrality"(int64 n, &[int64] off, &[int64] cols, &[float64] out, &[float64] fws) -> int64 {
+    $var: int64 i <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if ((out.len as int64) < n || (fws.len as int64) < gsat_mul(4, gsat_mul(n, n))) { $ret 0 - ERR_GALGO_CAPACITY; }
+    sp_expm(n, off, cols, fws);
+    i <- 0; $while (i < n) { out[i as uint64] <- fws[(n * n + i * n + i) as uint64]; i += 1; }
+    $ret 0;
+}
+
+# per target i the hitting time moments of the walk restricted to the other n - 1 states; fws: A (n n), b, h, m2, P (n n) and the reduced system
+$fn:"second_order_centrality"(int64 n, &[int64] off, &[int64] cols, &[float64] out, &[float64] fws) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 k <- 0;
+    $var: int64 r <- 0;
+    $var: int64 c <- 0;
+    $var: int64 d <- 0;
+    $var: int64 sz <- n - 1;
+    $var: float64 et <- 0.0;
+    $var: float64 et2 <- 0.0;
+    $var: float64 pij <- 0.0;
+    $var: float64 s <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 2) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if ((out.len as int64) < n || (fws.len as int64) < gsat_add(gsat_mul(3, gsat_mul(n, n)), 4 * n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[float64] a <- fws[0:((n * n) as uint64)];
+    $var: &[float64] pm <- fws[((n * n) as uint64):((2 * n * n) as uint64)];
+    $var: &[float64] a2 <- fws[((2 * n * n) as uint64):((3 * n * n) as uint64)];
+    $var: &[float64] b <- fws[((3 * n * n) as uint64):((3 * n * n + n) as uint64)];
+    $var: &[float64] h <- fws[((3 * n * n + n) as uint64):((3 * n * n + 2 * n) as uint64)];
+    $var: &[float64] m2 <- fws[((3 * n * n + 2 * n) as uint64):((3 * n * n + 3 * n) as uint64)];
+    $var: &[float64] b2 <- fws[((3 * n * n + 3 * n) as uint64):((3 * n * n + 4 * n) as uint64)];
+    # transition matrix
+    i <- 0; $while (i < n * n) { pm[i as uint64] <- 0.0; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        d <- off[(i + 1) as uint64] - off[i as uint64];
+        $if (d == 0) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+        k <- off[i as uint64]; $while (k < off[(i + 1) as uint64]) { pm[(i * n + cols[k as uint64]) as uint64] <- pm[(i * n + cols[k as uint64]) as uint64] + 1.0 / (d as float64); k += 1; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        # states other than i, compressed
+        r <- 0;
+        $while (r < n) {
+            $if (r != i) {
+                $var: int64 rr <- r; $if (r > i) { rr <- r - 1; }
+                c <- 0;
+                $while (c < n) { $if (c != i) { $var: int64 cc <- c; $if (c > i) { cc <- c - 1; } $if (rr == cc) { a2[(rr * sz + cc) as uint64] <- 1.0 - pm[(r * n + c) as uint64]; } $else { a2[(rr * sz + cc) as uint64] <- 0.0 - pm[(r * n + c) as uint64]; } } c += 1; }
+                b[rr as uint64] <- 1.0;
+            }
+            r += 1;
+        }
+        $var: &[float64] asys <- a[0:((sz * sz) as uint64)];
+        j <- 0; $while (j < sz * sz) { asys[j as uint64] <- a2[j as uint64]; j += 1; }
+        $if (!gsolve(sz, asys, b, h)) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+        # second moments: (I - P) m2 = 1 + 2 P h
+        r <- 0;
+        $while (r < n) {
+            $if (r != i) {
+                $var: int64 rr2 <- r; $if (r > i) { rr2 <- r - 1; }
+                s <- 0.0; c <- 0;
+                $while (c < n) { $if (c != i) { $var: int64 cc2 <- c; $if (c > i) { cc2 <- c - 1; } s <- s + pm[(r * n + c) as uint64] * h[cc2 as uint64]; } c += 1; }
+                b2[rr2 as uint64] <- 1.0 + 2.0 * s;
+            }
+            r += 1;
+        }
+        j <- 0; $while (j < sz * sz) { asys[j as uint64] <- a2[j as uint64]; j += 1; }
+        $if (!gsolve(sz, asys, b2, m2)) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+        et <- 1.0; et2 <- 1.0; c <- 0;
+        $while (c < n) {
+            $if (c != i) {
+                $var: int64 cc3 <- c; $if (c > i) { cc3 <- c - 1; }
+                pij <- pm[(i * n + c) as uint64];
+                et <- et + pij * h[cc3 as uint64]; et2 <- et2 + 2.0 * pij * h[cc3 as uint64] + pij * m2[cc3 as uint64];
+            }
+            c += 1;
+        }
+        s <- et2 - et * et;
+        $if (s < 0.0) { s <- 0.0; }
+        out[i as uint64] <- sqrt(s);
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"current_flow_betweenness"(int64 n, &[int64] off, &[int64] cols, &[float64] out, &[float64] fws) -> int64 {
+    $var: int64 s <- 0;
+    $var: int64 t <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: float64 tp <- 0.0;
+    $var: float64 diff <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if ((out.len as int64) < n || (fws.len as int64) < gsat_mul(3, gsat_mul(n, n))) { $ret 0 - ERR_GALGO_CAPACITY; }
+    v <- 0; $while (v < n) { out[v as uint64] <- 0.0; v += 1; }
+    $if (n < 3) { $ret 0; }
+    $var: &[float64] a <- fws[0:((n * n) as uint64)];
+    $var: &[float64] inv <- fws[((n * n) as uint64):((2 * n * n) as uint64)];
+    $if (!sp_lap_plus(n, off, cols, a, inv)) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+    s <- 0;
+    $while (s < n) {
+        t <- s + 1;
+        $while (t < n) {
+            v <- 0;
+            $while (v < n) {
+                $if (v != s && v != t) {
+                    tp <- 0.0; k <- off[v as uint64];
+                    $while (k < off[(v + 1) as uint64]) {
+                        $if (cols[k as uint64] != v) { diff <- (inv[(v * n + s) as uint64] - inv[(v * n + t) as uint64]) - (inv[(cols[k as uint64] * n + s) as uint64] - inv[(cols[k as uint64] * n + t) as uint64]); tp <- tp + gabs(diff); }
+                        k += 1;
+                    }
+                    out[v as uint64] <- out[v as uint64] + 0.5 * tp;
+                }
+                v += 1;
+            }
+            t += 1;
+        }
+        s += 1;
+    }
+    v <- 0; $while (v < n) { out[v as uint64] <- out[v as uint64] / (((n - 1) * (n - 2)) as float64 / 2.0); v += 1; }
+    $ret 0;
+}
+
+$fn:"laplacian_centrality"(int64 n, &[int64] off, &[int64] cols, bool normalized, &[float64] out) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 d <- 0;
+    $var: float64 e <- 0.0;
+    $var: float64 e2 <- 0.0;
+    $var: float64 m2 <- 0.0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || (out.len as int64) < n) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    # energy of the graph: sum of squared degrees plus twice the number of edges (loops ignored)
+    u <- 0;
+    $while (u < n) {
+        d <- 0; k <- off[u as uint64]; $while (k < off[(u + 1) as uint64]) { $if (cols[k as uint64] != u) { d += 1; } k += 1; }
+        e <- e + (d as float64) * (d as float64); m2 <- m2 + (d as float64);
+        u += 1;
+    }
+    e <- e + m2;
+    v <- 0;
+    $while (v < n) {
+        # energy of G - v: neighbours lose one degree, v and its edges vanish
+        e2 <- 0.0; m2 <- 0.0; u <- 0;
+        $while (u < n) {
+            $if (u != v) {
+                d <- 0; k <- off[u as uint64];
+                $while (k < off[(u + 1) as uint64]) { $if (cols[k as uint64] != u && cols[k as uint64] != v) { d += 1; } k += 1; }
+                e2 <- e2 + (d as float64) * (d as float64); m2 <- m2 + (d as float64);
+            }
+            u += 1;
+        }
+        e2 <- e2 + m2;
+        $if (normalized) { $if (e == 0.0) { out[v as uint64] <- 0.0; } $else { out[v as uint64] <- (e - e2) / e; } } $else { out[v as uint64] <- e - e2; }
+        v += 1;
+    }
+    $ret 0;
+}
+
+$fn:"trophic_levels"(int64 n, &[int64] off, &[int64] cols, &[float64] out, &[float64] fws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 i <- 0;
+    $var: int64 d <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 1) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if ((out.len as int64) < n || (fws.len as int64) < gsat_add(gsat_mul(n, n), 2 * n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[float64] a <- fws[0:((n * n) as uint64)];
+    $var: &[float64] b <- fws[((n * n) as uint64):((n * n + n) as uint64)];
+    i <- 0; $while (i < n * n) { a[i as uint64] <- 0.0; i += 1; }
+    i <- 0; $while (i < n) { a[(i * n + i) as uint64] <- 1.0; b[i as uint64] <- 1.0; i += 1; }
+    # in degree
+    u <- 0; $while (u < n) { b[u as uint64] <- 1.0; u += 1; }
+    gfill_f(fws, n * n + n, n * n + 2 * n, 0.0);
+    u <- 0;
+    $while (u < n) { k <- off[u as uint64]; $while (k < off[(u + 1) as uint64]) { fws[(n * n + n + cols[k as uint64]) as uint64] <- fws[(n * n + n + cols[k as uint64]) as uint64] + 1.0; k += 1; } u += 1; }
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            d <- cols[k as uint64];
+            a[(d * n + u) as uint64] <- a[(d * n + u) as uint64] - 1.0 / fws[(n * n + n + d) as uint64];
+            k += 1;
+        }
+        u += 1;
+    }
+    $if (!gsolve(n, a, b, out)) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+    $ret 0;
+}
+
+$fn:"gfill_f"(&[float64] a, int64 lo, int64 hi, float64 v) {
+    $var: int64 i <- lo;
+    $while (i < hi) { a[i as uint64] <- v; i += 1; }
+    $ret;
+}

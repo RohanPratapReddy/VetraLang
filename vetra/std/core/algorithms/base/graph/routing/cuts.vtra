@@ -1,0 +1,544 @@
+$lang: 8;
+# graph_cuts.vtra : connectivity, cuts, disjoint paths, cut trees and global minimum cuts. Graphs are csr stores; an undirected graph is a symmetric store (every edge as two arcs).
+# Return value: count / value >= 0 or the negated error code. Unit capacities unless a weight slice w (parallel to cols) is passed. Scratch is one caller slice ws.
+#   edge_connectivity(n, off, cols, directed, ws[10 m + 9 n + 16])       smallest number of arcs whose removal disconnects the graph (0 for n < 2)
+#   node_connectivity(n, off, cols, directed, ws[8 m + 26 n + 16])       smallest vertex cut over non adjacent pairs, n - 1 for a complete graph
+#   minimum_edge_cut(n, off, cols, s, t, cut_u, cut_v, ws[10 m + 9 n + 16]) -> arcs of a minimum s - t cut (arcs leave the source side)
+#   minimum_node_cut(n, off, cols, s, t, out, ws[8 m + 26 n + 16]) -> vertices of a minimum s - t vertex cut (s and t must not be adjacent)
+#   edge_disjoint_paths(n, off, cols, s, t, plen, pv, ws[11 m + 9 n + 16 + 2 n]) -> paths; plen[i] vertices of path i, pv holds them one after another
+#   node_disjoint_paths(n, off, cols, s, t, plen, pv, ws[8 m + 26 n + 16 + n]) -> internally vertex disjoint paths (an arc s -> t counts as one)
+#   gomory_hu_cut_tree(n, off, cols, w, parent, weight, ws[11 m + 9 n + 16 + 2 n]) -> 0   parent[0] = -1; the minimum u - v cut of the graph equals the lightest weight on the tree path
+#   stoer_wagner_global_min_cut(n, off, cols, w, side, ws[n n + 4 n + 4]) -> cut weight; side[v] = 1 on one side of a minimum cut (n >= 2)
+#   karger_stein_min_cut(n, off, cols, w, trials, seed, side, ws[3 n n + 70 n + 8]) -> the lightest cut found over `trials` recursive contraction runs (Monte Carlo)
+#   k_edge_components(n, off, cols, k, comp, ws[10 m + 9 n + 16]) -> classes; vertices with local edge connectivity >= k share a class
+$import: $sc::data_structures;
+$import: ../errors;
+$import: ../kit/access;
+$import: ./flow_net;
+$import: ./flow_cost;
+
+# unit capacities in ws[0 .. m), flow in ws[m .. 2 m); the maximum flow of kind 1 runs on the rest
+$fn:"cut_unit_flow"(int64 n, &[int64] off, &[int64] cols, int64 s, int64 t, &[int64] ws) -> int64 {
+    $var: int64 m <- off[n as uint64];
+    $var: int64 k <- 0;
+    $var: &[int64] cap <- ws[0:(m as uint64)];
+    $var: &[int64] fl <- ws[(m as uint64):((2 * m) as uint64)];
+    $var: &[int64] rest <- ws[((2 * m) as uint64):(ws.len)];
+    k <- 0; $while (k < m) { ws[k as uint64] <- 1; k += 1; }
+    $ret flow_run(1, n, off, cols, cap, s, t, fl, rest);
+}
+
+$fn:"edge_connectivity"(int64 n, &[int64] off, &[int64] cols, bool directed, &[int64] ws) -> int64 {
+    $var: int64 best <- GALGO_INF;
+    $var: int64 t <- 1;
+    $var: int64 f <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, 10 * off[n as uint64] + 9 * n + 16)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $if (n < 2) { $ret 0; }
+    $while (t < n) {
+        f <- cut_unit_flow(n, off, cols, 0, t, ws); $if (f < 0) { $ret f; } $if (f < best) { best <- f; }
+        $if (directed) { f <- cut_unit_flow(n, off, cols, t, 0, ws); $if (f < 0) { $ret f; } $if (f < best) { best <- f; } }
+        t += 1;
+    }
+    $ret best;
+}
+
+$fn:"minimum_edge_cut"(int64 n, &[int64] off, &[int64] cols, int64 s, int64 t, &[int64] cut_u, &[int64] cut_v, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 f <- 0;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 cnt <- 0;
+    $if (gcheck(n, off, cols, s) != 0 || s < 0 || t < 0 || t >= n || s == t) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(ws, 10 * m + 9 * n + 16 + n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] cap <- ws[0:(m as uint64)];
+    $var: &[int64] fl <- ws[(m as uint64):((2 * m) as uint64)];
+    $var: &[int64] side <- ws[((2 * m) as uint64):((2 * m + n) as uint64)];
+    $var: &[int64] rest <- ws[((2 * m + n) as uint64):(ws.len)];
+    k <- 0; $while (k < m) { ws[k as uint64] <- 1; k += 1; }
+    f <- maximum_flow_min_cut(n, off, cols, cap, s, t, fl, side, rest);
+    $if (f < 0) { $ret f; }
+    u <- 0;
+    $while (u < n) {
+        $if (side[u as uint64] == 1) {
+            k <- off[u as uint64];
+            $while (k < off[(u + 1) as uint64]) {
+                $if (side[cols[k as uint64] as uint64] == 0) {
+                    $if ((cnt as uint64) >= cut_u.len || (cnt as uint64) >= cut_v.len) { $ret 0 - ERR_GALGO_CAPACITY; }
+                    cut_u[cnt as uint64] <- u; cut_v[cnt as uint64] <- cols[k as uint64]; cnt += 1;
+                }
+                k += 1;
+            }
+        }
+        u += 1;
+    }
+    $ret cnt;
+}
+
+# split network: vertex v -> v (in) and v + n (out); internal arc cap 1 (n + 5 for the end points), original arcs n + 5; returns the flow from out(s) to in(t)
+$fn:"cut_node_flow"(int64 n, &[int64] off, &[int64] cols, int64 s, int64 t, bool unit_arcs, &[int64] ws) -> int64 {
+    $var: int64 m <- off[n as uint64];
+    $var: int64 slots <- 2 * (n + m);
+    $var: int64 nn <- 2 * n;
+    $var: int64 sb <- 4 * slots + nn + 1;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 big <- n + 5;
+    fn_init(ws, slots, nn);
+    u <- 0;
+    $while (u < n) {
+        $if (u == s || u == t) { fn_add(ws, slots, nn, u, u + n, big, 0); } $else { fn_add(ws, slots, nn, u, u + n, 1, 0); }
+        u += 1;
+    }
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            $if (unit_arcs) { fn_add(ws, slots, nn, u + n, cols[k as uint64], 1, 0); } $else { fn_add(ws, slots, nn, u + n, cols[k as uint64], big, 0); }
+            k += 1;
+        }
+        u += 1;
+    }
+    $ret fn_dinic(ws, slots, nn, s + n, t, sb);
+}
+
+$fn:"node_connectivity"(int64 n, &[int64] off, &[int64] cols, bool directed, &[int64] ws) -> int64 {
+    $var: int64 best <- 0;
+    $var: int64 s <- 0;
+    $var: int64 t <- 0;
+    $var: int64 f <- 0;
+    $var: bool complete <- true;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, 8 * off[n as uint64] + 26 * n + 16)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $if (n < 2) { $ret 0; }
+    best <- n - 1;
+    s <- 0;
+    $while (s < n) {
+        t <- 0;
+        $while (t < n) {
+            $if (t != s && (directed || t > s) && !csr_has_edge(off, cols, s, t)) {
+                complete <- false;
+                f <- cut_node_flow(n, off, cols, s, t, false, ws);
+                $if (f < best) { best <- f; }
+            }
+            t += 1;
+        }
+        s += 1;
+    }
+    $if (complete) { $ret n - 1; }
+    $ret best;
+}
+
+$fn:"minimum_node_cut"(int64 n, &[int64] off, &[int64] cols, int64 s, int64 t, &[int64] out, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 slots <- 0;
+    $var: int64 nn <- 0;
+    $var: int64 sb <- 0;
+    $var: int64 f <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 1;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 a <- 0;
+    $var: int64 cnt <- 0;
+    $if (gcheck(n, off, cols, s) != 0 || s < 0 || t < 0 || t >= n || s == t) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (csr_has_edge(off, cols, s, t)) { $ret 0 - ERR_GALGO_NOT_COMPLETE; }
+    m <- off[n as uint64]; slots <- 2 * (n + m); nn <- 2 * n; sb <- 4 * slots + nn + 1;
+    $if (!gneed(ws, 8 * m + 26 * n + 16 + 2 * n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    f <- cut_node_flow(n, off, cols, s, t, false, ws);
+    # residual reachability from out(s); the scratch of the flow is free again
+    gfill(ws, sb, sb + nn, 0);
+    ws[(sb + s + n) as uint64] <- 1; ws[(sb + nn) as uint64] <- s + n;
+    $while (head < tail) {
+        u <- ws[(sb + nn + head) as uint64]; head += 1;
+        a <- ws[(4 * slots + u) as uint64];
+        $while (a >= 0) {
+            v <- ws[a as uint64];
+            $if (ws[(slots + a) as uint64] > 0 && ws[(sb + v) as uint64] == 0) { ws[(sb + v) as uint64] <- 1; ws[(sb + nn + tail) as uint64] <- v; tail += 1; }
+            a <- ws[(2 * slots + a) as uint64];
+        }
+    }
+    v <- 0;
+    $while (v < n) {
+        $if (v != s && v != t && ws[(sb + v) as uint64] == 1 && ws[(sb + v + n) as uint64] == 0) {
+            $if ((cnt as uint64) >= out.len) { $ret 0 - ERR_GALGO_CAPACITY; }
+            out[cnt as uint64] <- v; cnt += 1;
+        }
+        v += 1;
+    }
+    $if (cnt != f) { $ret 0 - ERR_GALGO_ITERATION_LIMIT; }
+    $ret cnt;
+}
+
+# peels `count` s - t paths off a 0 / 1 arc flow (loops met on the way are erased); pos has n words
+$fn:"cut_extract_paths"(int64 n, &[int64] off, &[int64] cols, &[int64] fl, int64 s, int64 t, int64 count, &[int64] plen, &[int64] pv, &[int64] pos) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 base <- 0;
+    $var: int64 len <- 0;
+    $var: int64 cur <- 0;
+    $var: int64 k <- 0;
+    $var: int64 arc <- 0;
+    $var: int64 v <- 0;
+    $var: int64 x <- 0;
+    $var: int64 steps <- 0;
+    $while (i < count) {
+        gfill(pos, 0, n, 0 - 1);
+        len <- 1; cur <- s; pos[s as uint64] <- 0;
+        $if (!gneed(pv, base + 1)) { $ret 0 - ERR_GALGO_CAPACITY; }
+        pv[base as uint64] <- s;
+        steps <- 0;
+        $while (cur != t) {
+            arc <- 0 - 1; k <- off[cur as uint64];
+            $while (k < off[(cur + 1) as uint64] && arc < 0) { $if (fl[k as uint64] > 0) { arc <- k; } k += 1; }
+            $if (arc < 0 || steps > off[n as uint64] + 1) { $ret 0 - ERR_GALGO_ITERATION_LIMIT; }
+            fl[arc as uint64] <- 0; steps += 1;
+            v <- cols[arc as uint64];
+            $if (pos[v as uint64] >= 0) {
+                x <- pos[v as uint64] + 1;
+                $while (x < len) { pos[pv[(base + x) as uint64] as uint64] <- 0 - 1; x += 1; }
+                len <- pos[v as uint64] + 1;
+            } $else {
+                $if (!gneed(pv, base + len + 1)) { $ret 0 - ERR_GALGO_CAPACITY; }
+                pos[v as uint64] <- len; pv[(base + len) as uint64] <- v; len += 1;
+            }
+            cur <- v;
+        }
+        $if ((i as uint64) >= plen.len) { $ret 0 - ERR_GALGO_CAPACITY; }
+        plen[i as uint64] <- len; base += len; i += 1;
+    }
+    $ret count;
+}
+
+$fn:"edge_disjoint_paths"(int64 n, &[int64] off, &[int64] cols, int64 s, int64 t, &[int64] plen, &[int64] pv, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 f <- 0;
+    $if (gcheck(n, off, cols, s) != 0 || s < 0 || t < 0 || t >= n || s == t) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(ws, 10 * m + 9 * n + 16 + n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    f <- cut_unit_flow(n, off, cols, s, t, ws);
+    $if (f < 0) { $ret f; }
+    $var: &[int64] fl <- ws[(m as uint64):((2 * m) as uint64)];
+    $var: &[int64] pos <- ws[((2 * m) as uint64):((2 * m + n) as uint64)];
+    $ret cut_extract_paths(n, off, cols, fl, s, t, f, plen, pv, pos);
+}
+
+$fn:"node_disjoint_paths"(int64 n, &[int64] off, &[int64] cols, int64 s, int64 t, &[int64] plen, &[int64] pv, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 slots <- 0;
+    $var: int64 nn <- 0;
+    $var: int64 f <- 0;
+    $var: int64 i <- 0;
+    $var: int64 cur <- 0;
+    $var: int64 a <- 0;
+    $var: int64 base <- 0;
+    $var: int64 len <- 0;
+    $var: int64 guard <- 0;
+    $if (gcheck(n, off, cols, s) != 0 || s < 0 || t < 0 || t >= n || s == t) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64]; slots <- 2 * (n + m); nn <- 2 * n;
+    $if (!gneed(ws, 8 * m + 26 * n + 16 + n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    f <- cut_node_flow(n, off, cols, s, t, true, ws);
+    $while (i < f) {
+        cur <- s + n; len <- 1; guard <- 0;
+        $if (!gneed(pv, base + 1)) { $ret 0 - ERR_GALGO_CAPACITY; }
+        pv[base as uint64] <- s;
+        $while (cur != t) {
+            a <- ws[(4 * slots + cur) as uint64];
+            $while (a >= 0 && !(a % 2 == 0 && ws[(slots + a + 1) as uint64] > 0)) { a <- ws[(2 * slots + a) as uint64]; }
+            guard += 1;
+            $if (a < 0 || guard > 2 * nn + 4) { $ret 0 - ERR_GALGO_ITERATION_LIMIT; }
+            ws[(slots + a + 1) as uint64] -= 1; ws[(slots + a) as uint64] += 1;
+            cur <- ws[a as uint64];
+            # arrival at an in node: record the vertex (the out node follows through the internal arc)
+            $if (cur < n) {
+                $if (!gneed(pv, base + len + 1)) { $ret 0 - ERR_GALGO_CAPACITY; }
+                pv[(base + len) as uint64] <- cur; len += 1;
+                $if (cur != t) { a <- ws[(4 * slots + cur) as uint64]; $while (a >= 0 && !(a % 2 == 0 && ws[(slots + a + 1) as uint64] > 0 && ws[a as uint64] == cur + n)) { a <- ws[(2 * slots + a) as uint64]; } $if (a < 0) { $ret 0 - ERR_GALGO_ITERATION_LIMIT; } ws[(slots + a + 1) as uint64] -= 1; ws[(slots + a) as uint64] += 1; cur <- cur + n; }
+            }
+        }
+        $if ((i as uint64) >= plen.len) { $ret 0 - ERR_GALGO_CAPACITY; }
+        plen[i as uint64] <- len; base += len; i += 1;
+    }
+    $ret f;
+}
+
+$fn:"gomory_hu_cut_tree"(int64 n, &[int64] off, &[int64] cols, &[int64] w, &[int64] parent, &[int64] weight, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 s <- 1;
+    $var: int64 t <- 0;
+    $var: int64 f <- 0;
+    $var: int64 i <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    $if (!gneed(w, m) || !gneed(parent, n) || !gneed(weight, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $if (!gneed(ws, 11 * m + 9 * n + 16 + 2 * n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $if (n == 0) { $ret 0; }
+    parent[0] <- 0 - 1; weight[0] <- 0;
+    i <- 1; $while (i < n) { parent[i as uint64] <- 0; weight[i as uint64] <- 0; i += 1; }
+    $var: &[int64] fl <- ws[0:(m as uint64)];
+    $var: &[int64] side <- ws[(m as uint64):((m + n) as uint64)];
+    $var: &[int64] rest <- ws[((m + n) as uint64):(ws.len)];
+    $while (s < n) {
+        t <- parent[s as uint64];
+        f <- maximum_flow_min_cut(n, off, cols, w, s, t, fl, side, rest);
+        $if (f < 0) { $ret f; }
+        i <- 0;
+        $while (i < n) {
+            $if (i != s && side[i as uint64] == 1 && parent[i as uint64] == t) { parent[i as uint64] <- s; }
+            i += 1;
+        }
+        $if (t != 0 && side[parent[t as uint64] as uint64] == 1) {
+            parent[s as uint64] <- parent[t as uint64]; parent[t as uint64] <- s;
+            weight[s as uint64] <- weight[t as uint64]; weight[t as uint64] <- f;
+        } $else { weight[s as uint64] <- f; }
+        s += 1;
+    }
+    $ret 0;
+}
+
+# dense symmetric weights in ws[0 .. n n), then the per sweep arrays: weight to the growing set (n), added flag (n), representative (n); side result
+$fn:"stoer_wagner_global_min_cut"(int64 n, &[int64] off, &[int64] cols, &[int64] w, &[int64] side, &[int64] ws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 v <- 0;
+    $var: int64 best <- GALGO_INF;
+    $var: int64 active <- 0;
+    $var: int64 sweep <- 0;
+    $var: int64 prev <- 0 - 1;
+    $var: int64 last <- 0 - 1;
+    $var: int64 pick <- 0;
+    $var: int64 total <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 2) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, gsat_add(gsat_mul(n, n), 4 * n + 4)) || !gneed(w, off[n as uint64]) || !gneed(side, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    gfill(ws, 0, n * n, 0);
+    u <- 0;
+    $while (u < n) {
+        k <- off[u as uint64];
+        $while (k < off[(u + 1) as uint64]) {
+            $if (w[k as uint64] < 0) { $ret 0 - ERR_GALGO_CAPACITY_INVALID; }
+            total <- gsat_add(total, w[k as uint64]);
+            $if (total >= GALGO_INF // 4) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+            $if (cols[k as uint64] != u) { ws[(u * n + cols[k as uint64]) as uint64] += w[k as uint64]; ws[(cols[k as uint64] * n + u) as uint64] += w[k as uint64]; }
+            k += 1;
+        }
+        u += 1;
+    }
+    # the symmetric store lists every edge twice; halve the doubled entries
+    u <- 0; $while (u < n * n) { ws[u as uint64] <- ws[u as uint64] // 2; u += 1; }
+    gfill(ws, n * n + 2 * n, n * n + 3 * n, 0);
+    u <- 0; $while (u < n) { ws[(n * n + 2 * n + u) as uint64] <- u; u += 1; }
+    $var: int64 remaining <- n;
+    # alive flags live in `side` during the run (1 = alive), the answer is written at the end
+    u <- 0; $while (u < n) { side[u as uint64] <- 1; u += 1; }
+    best <- GALGO_INF;
+    $while (remaining > 1) {
+        gfill(ws, n * n, n * n + n, 0); gfill(ws, n * n + n, n * n + 2 * n, 0);
+        prev <- 0 - 1; last <- 0 - 1;
+        active <- remaining;
+        $while (active > 0) {
+            pick <- 0 - 1; u <- 0;
+            $while (u < n) { $if (side[u as uint64] == 1 && ws[(n * n + n + u) as uint64] == 0 && (pick < 0 || ws[(n * n + u) as uint64] > ws[(n * n + pick) as uint64])) { pick <- u; } u += 1; }
+            ws[(n * n + n + pick) as uint64] <- 1; active -= 1;
+            prev <- last; last <- pick;
+            u <- 0; $while (u < n) { $if (side[u as uint64] == 1 && ws[(n * n + n + u) as uint64] == 0) { ws[(n * n + u) as uint64] += ws[(pick * n + u) as uint64]; } u += 1; }
+        }
+        # cut of the sweep: the weight of `last` towards the rest
+        $var: int64 cutw <- ws[(n * n + last) as uint64];
+        $if (cutw < best) {
+            best <- cutw;
+            u <- 0; $while (u < n) { $if (ws[(n * n + 2 * n + u) as uint64] == last) { ws[(n * n + 3 * n + u) as uint64] <- 1; } $else { ws[(n * n + 3 * n + u) as uint64] <- 0; } u += 1; }
+        }
+        # merge last into prev
+        u <- 0; $while (u < n) { $if (ws[(n * n + 2 * n + u) as uint64] == last) { ws[(n * n + 2 * n + u) as uint64] <- prev; } u += 1; }
+        v <- 0;
+        $while (v < n) {
+            $if (v != prev && v != last) { ws[(prev * n + v) as uint64] += ws[(last * n + v) as uint64]; ws[(v * n + prev) as uint64] <- ws[(prev * n + v) as uint64]; }
+            v += 1;
+        }
+        side[last as uint64] <- 0; remaining -= 1;
+    }
+    u <- 0; $while (u < n) { side[u as uint64] <- ws[(n * n + 3 * n + u) as uint64]; u += 1; }
+    $ret best;
+}
+
+# --- Karger-Stein recursive contraction on dense weight matrices ---------------------------------------------------------------------------
+# global part at bs: best side (n), best value (1), random state (1); temporary matrix after it; level blocks (matrix then representatives) follow
+
+$fn:"ks_contract"(&[int64] ws, int64 mb, int64 stride, int64 k0, int64 n, int64 target, int64 bs) -> int64 {
+    $var: int64 k <- k0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 x <- 0;
+    $var: int64 total <- 0;
+    $var: int64 r <- 0;
+    $var: int64 acc <- 0;
+    $var: int64 last <- 0;
+    $var: bool found <- false;
+    $var: &[int64] rs <- ws[((bs + n + 1) as uint64):((bs + n + 2) as uint64)];
+    $while (k > target) {
+        total <- 0; u <- 0;
+        $while (u < k) { v <- u + 1; $while (v < k) { total += ws[(mb + u * stride + v) as uint64]; v += 1; } u += 1; }
+        $if (total == 0) { $ret 0 - k; }
+        r <- grand_below(rs, total); acc <- 0; found <- false; u <- 0;
+        $while (u < k && !found) {
+            v <- u + 1;
+            $while (v < k && !found) { acc += ws[(mb + u * stride + v) as uint64]; $if (r < acc) { found <- true; } $else { v += 1; } }
+            $if (!found) { u += 1; }
+        }
+        # merge v into u
+        x <- 0;
+        $while (x < k) {
+            $if (x != u && x != v) { ws[(mb + u * stride + x) as uint64] += ws[(mb + v * stride + x) as uint64]; ws[(mb + x * stride + u) as uint64] <- ws[(mb + u * stride + x) as uint64]; }
+            x += 1;
+        }
+        ws[(mb + u * stride + u) as uint64] <- 0;
+        last <- k - 1;
+        $if (v != last) {
+            x <- 0;
+            $while (x < k) { ws[(mb + v * stride + x) as uint64] <- ws[(mb + last * stride + x) as uint64]; x += 1; }
+            x <- 0;
+            $while (x < k) { ws[(mb + x * stride + v) as uint64] <- ws[(mb + x * stride + last) as uint64]; x += 1; }
+            ws[(mb + v * stride + v) as uint64] <- 0;
+        }
+        x <- 0;
+        $while (x < n) {
+            $if (ws[(mb + stride * stride + x) as uint64] == v) { ws[(mb + stride * stride + x) as uint64] <- u; }
+            x += 1;
+        }
+        $if (v != last) {
+            x <- 0;
+            $while (x < n) { $if (ws[(mb + stride * stride + x) as uint64] == last) { ws[(mb + stride * stride + x) as uint64] <- v; } x += 1; }
+        }
+        k -= 1;
+    }
+    $ret k;
+}
+
+$fn:"ks_record"(&[int64] ws, int64 bs, int64 n, int64 value, int64 mb, int64 rb, int64 mask) {
+    $var: int64 x <- 0;
+    $if (value < ws[(bs + n) as uint64]) {
+        ws[(bs + n) as uint64] <- value;
+        x <- 0;
+        $while (x < n) { ws[(bs + x) as uint64] <- (((mask as uint64) >&s (ws[(rb + x) as uint64] as uint64)) & 1) as int64; x += 1; }
+    }
+    $ret;
+}
+
+$fn:"ks_rec"(&[int64] ws, int64 tmp, int64 bs, int64 blk, int64 k, int64 n) {
+    $var: int64 mask <- 1;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 cut <- 0;
+    $var: int64 t <- 0;
+    $var: int64 rep <- 0;
+    $var: int64 nb <- 0;
+    $var: int64 i <- 0;
+    $var: int64 kk <- 0;
+    $var: int64 stride <- 0;
+    $if (k <= 6) {
+        $while (mask < (1 <&s ((k - 1) as uint64)) as int64) {
+            cut <- 0; u <- 0;
+            $while (u < k) {
+                $if ((((mask as uint64) >&s (u as uint64)) & 1) == 1) { v <- 0; $while (v < k) { $if ((((mask as uint64) >&s (v as uint64)) & 1) == 0) { cut += ws[(blk + u * k + v) as uint64]; } v += 1; } }
+                u += 1;
+            }
+            ks_record(ws, bs, n, cut, blk, blk + k * k, mask);
+            mask += 1;
+        }
+        $ret;
+    }
+    t <- k * 7072 // 10000 + 2;
+    nb <- blk + k * k + n;
+    rep <- 0;
+    $while (rep < 2) {
+        # copy, contract, pack into the child block
+        i <- 0; $while (i < k * k + n) { ws[(tmp + i) as uint64] <- ws[(blk + i) as uint64]; i += 1; }
+        kk <- ks_contract(ws, tmp, k, k, n, t, bs);
+        $if (kk < 0) {
+            # disconnected: the cut between the first super vertex and the rest weighs nothing
+            $if (0 < ws[(bs + n) as uint64]) { ws[(bs + n) as uint64] <- 0; i <- 0; $while (i < n) { $if (ws[(tmp + k * k + i) as uint64] == 0) { ws[(bs + i) as uint64] <- 1; } $else { ws[(bs + i) as uint64] <- 0; } i += 1; } }
+        } $else {
+            u <- 0; $while (u < t) { v <- 0; $while (v < t) { ws[(nb + u * t + v) as uint64] <- ws[(tmp + u * k + v) as uint64]; v += 1; } u += 1; }
+            i <- 0; $while (i < n) { ws[(nb + t * t + i) as uint64] <- ws[(tmp + k * k + i) as uint64]; i += 1; }
+            ks_rec(ws, tmp, bs, nb, t, n);
+        }
+        rep += 1;
+    }
+    $ret;
+}
+
+$fn:"karger_stein_min_cut"(int64 n, &[int64] off, &[int64] cols, &[int64] w, int64 trials, int64 seed, &[int64] side, &[int64] ws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 tr <- 0;
+    $var: int64 total <- 0;
+    $var: int64 bs <- 0;
+    $var: int64 tmp <- 0;
+    $var: int64 blk <- 0;
+    $var: int64 x <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || n < 2 || trials < 1) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, gsat_add(gsat_mul(3, gsat_mul(n, n)), 70 * n + 8)) || !gneed(w, off[n as uint64]) || !gneed(side, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    bs <- 0; tmp <- n + 2; blk <- tmp + n * n + n;
+    ws[(bs + n) as uint64] <- GALGO_INF; ws[(bs + n + 1) as uint64] <- seed; $if (seed == 0) { ws[(bs + n + 1) as uint64] <- 88172645463325252; }
+    tr <- 0;
+    $while (tr < trials) {
+        gfill(ws, blk, blk + n * n, 0);
+        u <- 0;
+        $while (u < n) {
+            k <- off[u as uint64];
+            $while (k < off[(u + 1) as uint64]) {
+                $if (w[k as uint64] < 0) { $ret 0 - ERR_GALGO_CAPACITY_INVALID; }
+                total <- gsat_add(total, w[k as uint64]);
+                $if (total >= GALGO_INF // 8) { $ret 0 - ERR_GALGO_SIZE_LIMIT; }
+                $if (cols[k as uint64] != u && tr == 0) { ws[(blk + u * n + cols[k as uint64]) as uint64] += w[k as uint64]; ws[(blk + cols[k as uint64] * n + u) as uint64] += w[k as uint64]; }
+                $if (cols[k as uint64] != u && tr > 0) { ws[(blk + u * n + cols[k as uint64]) as uint64] += w[k as uint64]; ws[(blk + cols[k as uint64] * n + u) as uint64] += w[k as uint64]; }
+                k += 1;
+            }
+            u += 1;
+        }
+        x <- 0; $while (x < n * n) { ws[(blk + x) as uint64] <- ws[(blk + x) as uint64] // 2; x += 1; }
+        x <- 0; $while (x < n) { ws[(blk + n * n + x) as uint64] <- x; x += 1; }
+        ks_rec(ws, tmp, bs, blk, n, n);
+        tr += 1;
+    }
+    x <- 0; $while (x < n) { side[x as uint64] <- ws[(bs + x) as uint64]; x += 1; }
+    $ret ws[(bs + n) as uint64];
+}
+
+$fn:"k_edge_components"(int64 n, &[int64] off, &[int64] cols, int64 k, &[int64] comp, &[int64] ws) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 f <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 db <- 0;
+    $var: int64 root <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0 || k < 1) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    m <- off[n as uint64];
+    db <- 10 * m + 9 * n + 16;
+    $if (!gneed(ws, db + n) || !gneed(comp, n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] dsu <- ws[(db as uint64):((db + n) as uint64)];
+    u <- 0; $while (u < n) { dsu[u as uint64] <- u; u += 1; }
+    u <- 0;
+    $while (u < n) {
+        v <- u + 1;
+        $while (v < n) {
+            $if (gdsu_find(dsu, u) != gdsu_find(dsu, v)) {
+                f <- cut_unit_flow(n, off, cols, u, v, ws);
+                $if (f < 0) { $ret f; }
+                $if (f >= k) { gdsu_union(dsu, u, v); }
+            }
+            v += 1;
+        }
+        u += 1;
+    }
+    gfill(comp, 0, n, 0 - 1);
+    u <- 0;
+    $while (u < n) {
+        root <- gdsu_find(dsu, u);
+        $if (comp[root as uint64] < 0) { comp[root as uint64] <- cnt; cnt += 1; }
+        comp[u as uint64] <- comp[root as uint64];
+        u += 1;
+    }
+    $ret cnt;
+}

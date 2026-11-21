@@ -1,0 +1,152 @@
+$lang: 8;
+# similarity_oracles : link prediction scores and graph statistics against definitions and hand derived values.
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$import: $sc::algorithms::base;
+$buf[int64:128] src;
+$buf[int64:128] dst;
+$buf[int64:64] off;
+$buf[int64:256] cols;
+$buf[int64:256] adj;
+$buf[int64:64] pu;
+$buf[int64:64] pv;
+$buf[int64:64] comm;
+$buf[int64:64] attr;
+$buf[int64:64] kv;
+$buf[int64:300] ws;
+$buf[int64:2048] wsf;
+$buf[float64:64] sc;
+$buf[float64:64] sc2;
+$buf[float64:256] fws;
+$buf[int64:4] rng;
+
+$fn:"edge"(int64 i, int64 u, int64 v) { src[i as uint64] <- u; dst[i as uint64] <- v; $ret; }
+$fn:"near"(float64 a, float64 b) -> bool { $var: float64 d <- a - b; $if (d < 0.0) { d <- 0.0 - d; } $ret d < 0.00000001; }
+$fn:"inv_ln"(int64 d) -> float64 {
+    $if (d == 2) { $ret 1.442695040888963; } $if (d == 3) { $ret 0.910239226626837; } $if (d == 4) { $ret 0.721347520444482; }
+    $if (d == 5) { $ret 0.621334934559612; } $if (d == 6) { $ret 0.558110626551247; } $if (d == 7) { $ret 0.513898342369751; }
+    $ret 0.0;
+}
+$fn:"deg"(int64 u) -> int64 { $ret off[(u + 1) as uint64] - off[u as uint64]; }
+
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0; $var: int64 m <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 u <- 0; $var: int64 v <- 0; $var: int64 w <- 0; $var: int64 r <- 0; $var: int64 np <- 0; $var: int64 st <- 0;
+    $var: bool oj <- true; $var: bool oa <- true; $var: bool orr <- true; $var: bool opa <- true; $var: bool ocn <- true; $var: bool owi <- true; $var: bool osh <- true; $var: bool ond <- true; $var: bool otr <- true;
+    tk_init();
+    rng[0] <- 2025;
+    r <- 0;
+    $while (r < 80) {
+        n <- 3 + grand_below(rng[0:4], 5); m <- 0;
+        i <- 0; $while (i < n * n) { adj[i as uint64] <- 0; i += 1; }
+        i <- 0; $while (i < n) { j <- i + 1; $while (j < n) { $if (grand_below(rng[0:4], 100) < 50) { edge(m, i, j); adj[(i * n + j) as uint64] <- 1; adj[(j * n + i) as uint64] <- 1; m += 1; } j += 1; } i += 1; }
+        csr_build(n, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+        i <- 0; $while (i < n) { comm[i as uint64] <- grand_below(rng[0:4], 2); i += 1; }
+        np <- 0; i <- 0; $while (i < n) { j <- i + 1; $while (j < n) { pu[np as uint64] <- i; pv[np as uint64] <- j; np += 1; j += 1; } i += 1; }
+        jaccard_link_prediction(n, off[0:64], cols[0:256], pu[0:64], pv[0:64], np, sc[0:64], ws[0:300]);
+        adamic_adar_index(n, off[0:64], cols[0:256], pu[0:64], pv[0:64], np, sc2[0:64], ws[0:300]);
+        $var: int64 q <- 0;
+        $while (q < np) {
+            u <- pu[q as uint64]; v <- pv[q as uint64];
+            $var: int64 cn <- 0; $var: int64 un <- 0; $var: float64 aa <- 0.0; $var: float64 ra <- 0.0; $var: int64 within <- 0; $var: int64 inter <- 0; $var: float64 rash <- 0.0;
+            w <- 0;
+            $while (w < n) {
+                $if (adj[(u * n + w) as uint64] == 1 || adj[(v * n + w) as uint64] == 1) { un += 1; }
+                $if (adj[(u * n + w) as uint64] == 1 && adj[(v * n + w) as uint64] == 1) {
+                    cn += 1; ra += 1.0 / (deg(w) as float64); $if (deg(w) > 1) { aa += inv_ln(deg(w)); }
+                    $if (comm[w as uint64] == comm[u as uint64]) { within += 1; rash += 1.0 / (deg(w) as float64); } $else { inter += 1; }
+                }
+                w += 1;
+            }
+            $var: float64 jw <- 0.0; $if (un > 0) { jw <- (cn as float64) / (un as float64); }
+            $if (!near(sc[q as uint64], jw)) { oj <- false; }
+            $if (!near(sc2[q as uint64], aa)) { oa <- false; }
+            q += 1;
+        }
+        resource_allocation_index(n, off[0:64], cols[0:256], pu[0:64], pv[0:64], np, sc[0:64], ws[0:300]);
+        preferential_attachment_index(n, off[0:64], cols[0:256], pu[0:64], pv[0:64], np, sc2[0:64], ws[0:300]);
+        q <- 0;
+        $while (q < np) {
+            u <- pu[q as uint64]; v <- pv[q as uint64];
+            $var: float64 ra2 <- 0.0; w <- 0;
+            $while (w < n) { $if (adj[(u * n + w) as uint64] == 1 && adj[(v * n + w) as uint64] == 1) { ra2 += 1.0 / (deg(w) as float64); } w += 1; }
+            $if (!near(sc[q as uint64], ra2)) { orr <- false; }
+            $if (!near(sc2[q as uint64], (deg(u) * deg(v)) as float64)) { opa <- false; }
+            q += 1;
+        }
+        within_inter_cluster(n, off[0:64], cols[0:256], pu[0:64], pv[0:64], np, comm[0:64], 0.001, sc[0:64], ws[0:300]);
+        common_neighbors_sh(n, off[0:64], cols[0:256], pu[0:64], pv[0:64], np, comm[0:64], sc2[0:64], ws[0:300]);
+        q <- 0;
+        $while (q < np) {
+            u <- pu[q as uint64]; v <- pv[q as uint64];
+            $var: int64 cn2 <- 0; $var: int64 wi2 <- 0; $var: int64 in2 <- 0; w <- 0;
+            $while (w < n) { $if (adj[(u * n + w) as uint64] == 1 && adj[(v * n + w) as uint64] == 1) { cn2 += 1; $if (comm[w as uint64] == comm[u as uint64]) { wi2 += 1; } $else { in2 += 1; } } w += 1; }
+            $if (comm[u as uint64] == comm[v as uint64]) { $if (!near(sc[q as uint64], (wi2 as float64) / ((in2 as float64) + 0.001))) { owi <- false; } $if (!near(sc2[q as uint64], (cn2 + wi2) as float64)) { osh <- false; } }
+            $else { $if (!near(sc[q as uint64], 0.0)) { owi <- false; } $if (!near(sc2[q as uint64], cn2 as float64)) { osh <- false; } }
+            q += 1;
+        }
+        # average neighbour degree
+        average_neighbor_degree(n, off[0:64], cols[0:256], sc[0:64]);
+        u <- 0;
+        $while (u < n) {
+            $var: int64 s <- 0; w <- 0; $while (w < n) { $if (adj[(u * n + w) as uint64] == 1) { s += deg(w); } w += 1; }
+            $if (deg(u) == 0) { $if (!near(sc[u as uint64], 0.0)) { ond <- false; } } $else { $if (!near(sc[u as uint64], (s as float64) / (deg(u) as float64))) { ond <- false; } }
+            u += 1;
+        }
+        # triangles per vertex
+        $var: int64 tri_total <- triangles_per_vertex(n, off[0:64], cols[0:256], kv[0:64]);
+        $var: int64 expect_total <- 0; u <- 0;
+        $while (u < n) {
+            $var: int64 own <- 0; v <- 0;
+            $while (v < n) { w <- v + 1; $while (w < n) { $if (v != u && w != u && adj[(u * n + v) as uint64] == 1 && adj[(u * n + w) as uint64] == 1 && adj[(v * n + w) as uint64] == 1) { own += 1; } w += 1; } v += 1; }
+            $if (kv[u as uint64] != own) { otr <- false; }
+            expect_total += own; u += 1;
+        }
+        $if (tri_total * 3 != expect_total) { otr <- false; }
+        r += 1;
+    }
+    tk_check("jaccard_matches_definition_random", oj);
+    tk_check("adamic_adar_matches_definition_random", oa);
+    tk_check("resource_allocation_matches_definition_random", orr);
+    tk_check("preferential_attachment_matches_definition_random", opa);
+    tk_check("within_inter_cluster_matches_definition_random", owi);
+    tk_check("soundarajan_hopcroft_count_matches_definition_random", osh);
+    tk_check("average_neighbor_degree_matches_definition_random", ond);
+    tk_check("triangles_per_vertex_match_triple_scan_random", otr);
+    # hand derived values: star K1,3 (assortativity -1, s metric 9, rich club), path of four (assortativity -1/2, s metric 8)
+    gen_star(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("assortativity_star", near(assortativity_pearson(4, off[0:64], cols[0:256]), 0.0 - 1.0));
+    tk_check("s_metric_star", s_metric(4, off[0:64], cols[0:256]) == 9);
+    tk_check("rich_club_star", rich_club_coefficient(4, off[0:64], cols[0:256], sc[0:64]) == 3 && near(sc[0], 0.5) && near(sc[1], 0.0) && near(sc[2], 0.0));
+    tk_check("knn_star", knn_degree_correlation(4, off[0:64], cols[0:256], kv[0:64], sc[0:64], ws[0:300]) == 2 && kv[0] == 1 && near(sc[0], 3.0) && kv[1] == 3 && near(sc[1], 1.0));
+    gen_path(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("assortativity_path", near(assortativity_pearson(4, off[0:64], cols[0:256]), 0.0 - 0.5));
+    tk_check("s_metric_path", s_metric(4, off[0:64], cols[0:256]) == 8);
+    gen_complete(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("assortativity_regular_graph_is_zero", near(assortativity_pearson(4, off[0:64], cols[0:256]), 0.0));
+    tk_check("rich_club_complete", rich_club_coefficient(4, off[0:64], cols[0:256], sc[0:64]) == 3 && near(sc[0], 1.0) && near(sc[2], 1.0));
+    square_clustering(4, off[0:64], cols[0:256], sc[0:64]);
+    tk_check("square_clustering_complete", near(sc[0], 1.0) && near(sc[3], 1.0));
+    gen_cycle(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    square_clustering(4, off[0:64], cols[0:256], sc[0:64]);
+    tk_check("square_clustering_four_cycle", near(sc[0], 1.0) && near(sc[1], 1.0) && near(sc[2], 1.0) && near(sc[3], 1.0));
+    gen_path(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    square_clustering(4, off[0:64], cols[0:256], sc[0:64]);
+    tk_check("square_clustering_path_is_zero", near(sc[1], 0.0));
+    # attribute assortativity: two cliques coloured by clique (1.0) and the bipartite K22 coloured by side (-1.0)
+    edge(0, 0, 1); edge(1, 2, 3); csr_build(4, 2, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    attr[0] <- 0; attr[1] <- 0; attr[2] <- 1; attr[3] <- 1;
+    tk_check("attribute_assortativity_clusters", near(attribute_assortativity(4, off[0:64], cols[0:256], attr[0:64], 2, fws[0:256]), 1.0));
+    edge(0, 0, 2); edge(1, 0, 3); edge(2, 1, 2); edge(3, 1, 3); csr_build(4, 4, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("attribute_assortativity_bipartite", near(attribute_assortativity(4, off[0:64], cols[0:256], attr[0:64], 2, fws[0:256]), 0.0 - 1.0));
+    # dispersion: u = 0, v = 1 with ties 2, 3, 4 that are pairwise non adjacent: six ordered pairs; adding the edge 2 - 3 removes two
+    edge(0, 0, 2); edge(1, 0, 3); edge(2, 0, 4); edge(3, 1, 2); edge(4, 1, 3); edge(5, 1, 4);
+    csr_build(5, 6, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("dispersion_independent_ties", near(dispersion(5, off[0:64], cols[0:256], 0, 1, false), 6.0) && near(dispersion(5, off[0:64], cols[0:256], 0, 1, true), 2.0));
+    edge(6, 2, 3); csr_build(5, 7, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("dispersion_with_adjacent_ties", near(dispersion(5, off[0:64], cols[0:256], 0, 1, false), 4.0));
+    # common neighbour centrality: path 0 - 1 - 2 - 3: pair (0, 2) has one common neighbour at distance 2
+    gen_path(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    pu[0] <- 0; pv[0] <- 2; pu[1] <- 0; pv[1] <- 3;
+    tk_check("common_neighbor_centrality_path", common_neighbor_centrality(4, off[0:64], cols[0:256], pu[0:64], pv[0:64], 2, 0.8, sc[0:64], ws[0:300]) == 2 && near(sc[0], 0.8 * 1.0 + 0.2 * 4.0 / 2.0) && near(sc[1], 0.2 * 4.0 / 3.0));
+    $ret tk_finish();
+}

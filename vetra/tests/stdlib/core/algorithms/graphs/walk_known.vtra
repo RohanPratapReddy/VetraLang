@@ -1,0 +1,139 @@
+$lang: 8;
+# walk_known : traversal products against hand derived answers and brute force comparisons (BFS distances are the oracle for the path searches).
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$import: $sc::algorithms::base;
+$buf[int64:64] src;
+$buf[int64:64] dst;
+$buf[int64:64] off;
+$buf[int64:256] cols;
+$buf[int64:64] a;
+$buf[int64:64] b;
+$buf[int64:64] c;
+$buf[int64:64] d;
+$buf[int64:64] e;
+$buf[int64:64] f;
+$buf[int64:1024] ws;
+$buf[int64:4] rng;
+
+$fn:"edge"(int64 i, int64 u, int64 v) { src[i as uint64] <- u; dst[i as uint64] <- v; $ret; }
+$fn:"same"(&[int64] x, int64 n, int64 v0, int64 v1, int64 v2, int64 v3, int64 v4, int64 v5) -> bool {
+    $var: int64 k <- 0;
+    $var: int64 w <- 0;
+    $while (k < n) {
+        $if (k == 0) { w <- v0; } $if (k == 1) { w <- v1; } $if (k == 2) { w <- v2; }
+        $if (k == 3) { w <- v3; } $if (k == 4) { w <- v4; } $if (k == 5) { w <- v5; }
+        $if (x[k as uint64] != w) { $ret false; }
+        k += 1;
+    }
+    $ret true;
+}
+$fn:"valid_path"(int64 n, &[int64] p, int64 hops, int64 s, int64 t) -> bool {
+    $var: int64 i <- 0;
+    $if (p[0] != s || p[hops as uint64] != t) { $ret false; }
+    $while (i < hops) { $if (!csr_has_edge(off[0:64], cols[0:256], p[i as uint64], p[(i + 1) as uint64])) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0;
+    $var: int64 r <- 0;
+    $var: int64 s <- 0;
+    $var: int64 t <- 0;
+    $var: int64 n <- 0;
+    $var: int64 m <- 0;
+    $var: int64 hops <- 0;
+    $var: bool allbi <- true;
+    $var: bool allid <- true;
+    $var: bool allbeam <- true;
+    tk_init();
+    # directed: 0->1 0->2 1->3 2->3 3->4 5->4
+    edge(0, 0, 1); edge(1, 0, 2); edge(2, 1, 3); edge(3, 2, 3); edge(4, 3, 4); edge(5, 5, 4);
+    csr_build(6, 6, src[0:64], dst[0:64], true, off[0:64], cols[0:256]);
+    tk_check("bfs_layers_count", bfs_layers(6, off[0:64], cols[0:256], 0, a[0:64], b[0:64]) == 4);
+    tk_check("bfs_layers_distances", same(a[0:64], 6, 0, 1, 1, 2, 3, 0 - 1));
+    tk_check("bfs_layers_order", same(b[0:64], 5, 0, 1, 2, 3, 4, 0));
+    tk_check("bfs_tree_reached", bfs_tree(6, off[0:64], cols[0:256], 0, a[0:64], b[0:64]) == 5);
+    tk_check("bfs_tree_parents", same(a[0:64], 6, 0 - 1, 0, 0, 1, 3, 0 - 2));
+    tk_check("bfs_edges_count", bfs_edges(6, off[0:64], cols[0:256], 0, c[0:64], d[0:64], ws[0:1024]) == 4);
+    tk_check("bfs_edges_tails", same(c[0:64], 4, 0, 0, 1, 3, 0, 0));
+    tk_check("bfs_edges_heads", same(d[0:64], 4, 1, 2, 3, 4, 0, 0));
+    tk_check("dfs_edges_count", dfs_edges(6, off[0:64], cols[0:256], 0, c[0:64], d[0:64], ws[0:1024]) == 4);
+    tk_check("dfs_edges_tails", same(c[0:64], 4, 0, 1, 3, 0, 0, 0));
+    tk_check("dfs_edges_heads", same(d[0:64], 4, 1, 3, 4, 2, 0, 0));
+    tk_check("edge_bfs_directed_count", edge_bfs(6, off[0:64], cols[0:256], true, 0, c[0:64], d[0:64], ws[0:1024]) == 5);
+    tk_check("edge_bfs_directed_tails", same(c[0:64], 5, 0, 0, 1, 2, 3, 0));
+    tk_check("edge_bfs_directed_heads", same(d[0:64], 5, 1, 2, 3, 3, 4, 0));
+    tk_check("edge_dfs_directed_count", edge_dfs(6, off[0:64], cols[0:256], true, 0, c[0:64], d[0:64], ws[0:1024]) == 5);
+    tk_check("edge_dfs_directed_tails", same(c[0:64], 5, 0, 1, 3, 0, 2, 0));
+    tk_check("edge_dfs_directed_heads", same(d[0:64], 5, 1, 3, 4, 2, 3, 0));
+    tk_check("reachable_from_count", reachable_from(6, off[0:64], cols[0:256], 0, a[0:64], ws[0:1024]) == 5);
+    tk_check("reachable_from_order", same(a[0:64], 5, 0, 1, 2, 3, 4, 0));
+    tk_check("descendants_count", descendants(6, off[0:64], cols[0:256], 0, a[0:64], ws[0:1024]) == 4);
+    tk_check("descendants_order", same(a[0:64], 4, 1, 2, 3, 4, 0, 0));
+    tk_check("ancestors_of_three", ancestors(6, off[0:64], cols[0:256], 3, a[0:64], ws[0:1024]) == 3);
+    tk_check("ancestors_of_three_order", same(a[0:64], 3, 1, 2, 0, 0, 0, 0));
+    tk_check("ancestors_of_four", ancestors(6, off[0:64], cols[0:256], 4, a[0:64], ws[0:1024]) == 5);
+    tk_check("ancestors_of_four_order", same(a[0:64], 5, 3, 5, 1, 2, 0, 0));
+    tk_check("ancestors_of_source", ancestors(6, off[0:64], cols[0:256], 0, a[0:64], ws[0:1024]) == 0);
+    tk_check("reachable_bad_source", reachable_from(6, off[0:64], cols[0:256], 6, a[0:64], ws[0:1024]) == 0 - ERR_GALGO_INVALID_ARGUMENT);
+    tk_check("reachable_short_scratch", reachable_from(6, off[0:64], cols[0:256], 0, a[0:64], ws[0:3]) == 0 - ERR_GALGO_CAPACITY);
+    tk_check("bidirectional_no_path", bidirectional_bfs(6, off[0:64], cols[0:256], 4, 0, c[0:64], ws[0:1024]) == 0 - E_GRAPH_NO_PATH);
+    tk_check("bidirectional_same_vertex", bidirectional_bfs(6, off[0:64], cols[0:256], 2, 2, c[0:64], ws[0:1024]) == 0 && c[0] == 2);
+    hops <- bidirectional_bfs(6, off[0:64], cols[0:256], 0, 4, c[0:64], ws[0:1024]);
+    tk_check("bidirectional_hops", hops == 3 && valid_path(6, c[0:64], hops, 0, 4));
+    tk_check("iddfs_hops", iterative_deepening_dfs(6, off[0:64], cols[0:256], 0, 4, 10, c[0:64], ws[0:1024]) == 3);
+    tk_check("iddfs_depth_limit", iterative_deepening_dfs(6, off[0:64], cols[0:256], 0, 4, 2, c[0:64], ws[0:1024]) == 0 - E_GRAPH_NO_PATH);
+    a[0] <- 0; a[1] <- 5; a[2] <- 1; a[3] <- 0; a[4] <- 0; a[5] <- 0;
+    tk_check("beam_finds_goal", beam_search_graph(6, off[0:64], cols[0:256], 0, 4, 1, a[0:64], c[0:64], ws[0:1024]) == 3);
+    tk_check("beam_follows_score", same(c[0:64], 4, 0, 2, 3, 4, 0, 0));
+    # undirected triangle 0-1 1-2 0-2
+    edge(0, 0, 1); edge(1, 1, 2); edge(2, 0, 2);
+    csr_build(3, 3, src[0:64], dst[0:64], false, off[0:64], cols[0:256]);
+    tk_check("edge_bfs_undirected_count", edge_bfs(3, off[0:64], cols[0:256], false, 0, c[0:64], d[0:64], ws[0:1024]) == 3);
+    tk_check("edge_bfs_undirected_tails", same(c[0:64], 3, 0, 0, 1, 0, 0, 0));
+    tk_check("edge_bfs_undirected_heads", same(d[0:64], 3, 1, 2, 2, 0, 0, 0));
+    tk_check("edge_dfs_undirected_count", edge_dfs(3, off[0:64], cols[0:256], false, 0, c[0:64], d[0:64], ws[0:1024]) == 3);
+    tk_check("edge_dfs_undirected_tails", same(c[0:64], 3, 0, 1, 2, 0, 0, 0));
+    tk_check("edge_dfs_undirected_heads", same(d[0:64], 3, 1, 2, 0, 0, 0, 0));
+    # lexicographic bfs: path, cycle of four, star
+    gen_path(4, src[0:64], dst[0:64], &m); csr_build(4, m, src[0:64], dst[0:64], false, off[0:64], cols[0:256]);
+    tk_check("lex_bfs_path", lex_bfs(4, off[0:64], cols[0:256], a[0:64], ws[0:1024]) == 4 && same(a[0:64], 4, 0, 1, 2, 3, 0, 0));
+    gen_cycle(4, src[0:64], dst[0:64], &m); csr_build(4, m, src[0:64], dst[0:64], false, off[0:64], cols[0:256]);
+    tk_check("lex_bfs_cycle", lex_bfs(4, off[0:64], cols[0:256], a[0:64], ws[0:1024]) == 4 && same(a[0:64], 4, 0, 1, 3, 2, 0, 0));
+    gen_star(4, src[0:64], dst[0:64], &m); csr_build(4, m, src[0:64], dst[0:64], false, off[0:64], cols[0:256]);
+    tk_check("lex_bfs_star", lex_bfs(4, off[0:64], cols[0:256], a[0:64], ws[0:1024]) == 4 && same(a[0:64], 4, 0, 1, 2, 3, 0, 0));
+    tk_check("lex_bfs_empty", lex_bfs(0, off[0:64], cols[0:256], a[0:64], ws[0:1024]) == 0);
+    # random digraphs: every path search must agree with the bfs layer distance
+    rng[0] <- 12345;
+    r <- 0;
+    $while (r < 30) {
+        n <- 2 + grand_below(rng[0:4], 9); m <- grand_below(rng[0:4], 3 * n);
+        st <- 0; $while (st < m) { edge(st, grand_below(rng[0:4], n), grand_below(rng[0:4], n)); st += 1; }
+        csr_build(n, m, src[0:64], dst[0:64], true, off[0:64], cols[0:256]);
+        s <- 0;
+        $while (s < n) {
+            bfs_layers(n, off[0:64], cols[0:256], s, a[0:64], b[0:64]);
+            t <- 0;
+            $while (t < n) {
+                hops <- bidirectional_bfs(n, off[0:64], cols[0:256], s, t, c[0:64], ws[0:1024]);
+                $if (a[t as uint64] < 0) { $if (hops != 0 - E_GRAPH_NO_PATH) { allbi <- false; } }
+                $else { $if (hops != a[t as uint64] || !valid_path(n, c[0:64], hops, s, t)) { allbi <- false; } }
+                hops <- iterative_deepening_dfs(n, off[0:64], cols[0:256], s, t, n, d[0:64], ws[0:1024]);
+                $if (a[t as uint64] < 0) { $if (hops != 0 - E_GRAPH_NO_PATH) { allid <- false; } }
+                $else { $if (hops != a[t as uint64] || !valid_path(n, d[0:64], hops, s, t)) { allid <- false; } }
+                gfill(e[0:64], 0, 64, 0);
+                hops <- beam_search_graph(n, off[0:64], cols[0:256], s, t, n, e[0:64], f[0:64], ws[0:1024]);
+                $if (a[t as uint64] < 0) { $if (hops != 0 - E_GRAPH_NO_PATH) { allbeam <- false; } }
+                $else { $if (hops != a[t as uint64] || !valid_path(n, f[0:64], hops, s, t)) { allbeam <- false; } }
+                t += 1;
+            }
+            s += 1;
+        }
+        r += 1;
+    }
+    tk_check("bidirectional_matches_bfs_random", allbi);
+    tk_check("iddfs_matches_bfs_random", allid);
+    tk_check("beam_full_width_matches_bfs_random", allbeam);
+    $ret tk_finish();
+}

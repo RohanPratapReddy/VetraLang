@@ -1,0 +1,238 @@
+$lang: 8;
+# random_models : seeded random graph models checked for exact structural properties (edge counts, degrees, simplicity), determinism, brute force definitions and a uniformity count.
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$import: $sc::algorithms::base;
+$buf[int64:2048] src;
+$buf[int64:2048] dst;
+$buf[int64:2048] src2;
+$buf[int64:2048] dst2;
+$buf[int64:256] off;
+$buf[int64:4096] cols;
+$buf[int64:256] deg;
+$buf[int64:256] a;
+$buf[int64:256] b;
+$buf[float64:256] px;
+$buf[float64:256] pm;
+$buf[int64:65536] ws;
+$buf[int64:64] hist;
+
+# simple: ids in range, no loops, no repeated edge (either orientation)
+$fn:"simple"(int64 n, int64 m, &[int64] s, &[int64] d) -> bool {
+    $var: int64 i <- 0; $var: int64 j <- 0;
+    $while (i < m) {
+        $if (s[i as uint64] < 0 || s[i as uint64] >= n || d[i as uint64] < 0 || d[i as uint64] >= n || s[i as uint64] == d[i as uint64]) { $ret false; }
+        j <- i + 1;
+        $while (j < m) { $if ((s[i as uint64] == s[j as uint64] && d[i as uint64] == d[j as uint64]) || (s[i as uint64] == d[j as uint64] && d[i as uint64] == s[j as uint64])) { $ret false; } j += 1; }
+        i += 1;
+    }
+    $ret true;
+}
+$fn:"degrees"(int64 n, int64 m, &[int64] s, &[int64] d) {
+    $var: int64 i <- 0;
+    $while (i < n) { deg[i as uint64] <- 0; i += 1; }
+    i <- 0; $while (i < m) { deg[s[i as uint64] as uint64] += 1; deg[d[i as uint64] as uint64] += 1; i += 1; }
+    $ret;
+}
+$fn:"all_degrees"(int64 n, int64 want) -> bool { $var: int64 i <- 0; $while (i < n) { $if (deg[i as uint64] != want) { $ret false; } i += 1; } $ret true; }
+$fn:"has_pair"(int64 m, &[int64] s, &[int64] d, int64 u, int64 v) -> bool {
+    $var: int64 i <- 0;
+    $while (i < m) { $if ((s[i as uint64] == u && d[i as uint64] == v) || (s[i as uint64] == v && d[i as uint64] == u)) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"one_component"(int64 n, int64 m, &[int64] s, &[int64] d) -> bool {
+    csr_build(n, m, s, d, false, off[0:256], cols[0:4096]);
+    $ret number_connected_components(n, off[0:256], cols[0:4096], ws[0:65536]) == 1;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0; $var: int64 m <- 0; $var: int64 m2 <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 s <- 0; $var: int64 st <- 0; $var: int64 x <- 0;
+    $var: bool ok <- true; $var: bool ok2 <- true; $var: bool ok3 <- true; $var: bool ok4 <- true; $var: bool ok5 <- true; $var: bool ok6 <- true;
+    tk_init();
+    # gnm
+    n <- gnm_random_graph(10, 20, false, 5, src[0:2048], dst[0:2048], ws[0:65536]);
+    tk_check("gnm_exact_edge_count", n == 10 && simple(10, 20, src[0:2048], dst[0:2048]));
+    i <- 0; ok <- true; $while (i < 20) { $if (src[i as uint64] >= dst[i as uint64]) { ok <- false; } i += 1; }
+    tk_check("gnm_undirected_orientation", ok);
+    gnm_random_graph(10, 20, false, 5, src2[0:2048], dst2[0:2048], ws[0:65536]);
+    ok <- true; i <- 0; $while (i < 20) { $if (src[i as uint64] != src2[i as uint64] || dst[i as uint64] != dst2[i as uint64]) { ok <- false; } i += 1; }
+    tk_check("gnm_same_seed_same_edges", ok);
+    gnm_random_graph(10, 20, false, 6, src2[0:2048], dst2[0:2048], ws[0:65536]);
+    ok <- false; i <- 0; $while (i < 20) { $if (src[i as uint64] != src2[i as uint64] || dst[i as uint64] != dst2[i as uint64]) { ok <- true; } i += 1; }
+    tk_check("gnm_other_seed_other_edges", ok);
+    gnm_random_graph(6, 15, false, 1, src[0:2048], dst[0:2048], ws[0:65536]);
+    tk_check("gnm_complete_when_full", simple(6, 15, src[0:2048], dst[0:2048]));
+    tk_check("gnm_directed_full", gnm_random_graph(5, 20, true, 1, src[0:2048], dst[0:2048], ws[0:65536]) == 5);
+    tk_check("gnm_too_many_edges", gnm_random_graph(5, 11, false, 1, src[0:2048], dst[0:2048], ws[0:65536]) == 0 - ERR_GALGO_PARAM_RANGE);
+    tk_check("gnm_zero_edges", gnm_random_graph(5, 0, false, 1, src[0:2048], dst[0:2048], ws[0:65536]) == 5);
+    # regular graphs over many seeds
+    s <- 1; ok <- true;
+    $while (s <= 25) {
+        n <- random_regular_graph(3, 10, s, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+        $if (n != 10 || m != 15 || !simple(10, 15, src[0:2048], dst[0:2048])) { ok <- false; }
+        degrees(10, m, src[0:2048], dst[0:2048]); $if (!all_degrees(10, 3)) { ok <- false; }
+        n <- random_regular_graph(4, 9, s, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+        $if (n != 9 || m != 18 || !simple(9, 18, src[0:2048], dst[0:2048])) { ok <- false; }
+        degrees(9, m, src[0:2048], dst[0:2048]); $if (!all_degrees(9, 4)) { ok <- false; }
+        s += 1;
+    }
+    tk_check("regular_graph_degrees_many_seeds", ok);
+    tk_check("regular_graph_odd_product", random_regular_graph(3, 5, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_NOT_GRAPHICAL);
+    tk_check("regular_graph_degree_too_large", random_regular_graph(5, 5, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_PARAM_RANGE);
+    n <- random_regular_graph(0, 6, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("regular_graph_zero_degree", n == 6 && m == 0);
+    # preferential attachment
+    s <- 1; ok <- true;
+    $while (s <= 20) {
+        n <- barabasi_albert_graph(30, 3, s, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+        $if (n != 30 || m != 81 || !simple(30, 81, src[0:2048], dst[0:2048])) { ok <- false; }
+        degrees(30, m, src[0:2048], dst[0:2048]);
+        i <- 4; $while (i < 30) { $if (deg[i as uint64] < 3) { ok <- false; } i += 1; }
+        $if (!one_component(30, m, src[0:2048], dst[0:2048])) { ok <- false; }
+        s += 1;
+    }
+    tk_check("barabasi_albert_structure_many_seeds", ok);
+    tk_check("barabasi_albert_bad_attachment", barabasi_albert_graph(3, 3, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_PARAM_RANGE && barabasi_albert_graph(5, 0, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_PARAM_RANGE);
+    s <- 1; ok <- true;
+    $while (s <= 20) {
+        n <- powerlaw_cluster_graph(30, 3, 0.5, s, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+        $if (n != 30 || m > 81 || m < 27 || !simple(30, m, src[0:2048], dst[0:2048])) { ok <- false; }
+        s += 1;
+    }
+    tk_check("powerlaw_cluster_structure_many_seeds", ok);
+    tk_check("powerlaw_cluster_bad_probability", powerlaw_cluster_graph(10, 2, 1.5, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_PARAM_RANGE);
+    # watts strogatz: p = 0 is the ring lattice, any p keeps the edge count and stays simple
+    n <- watts_strogatz_graph(12, 4, 0.0, 3, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    degrees(12, m, src[0:2048], dst[0:2048]);
+    ok <- n == 12 && m == 24 && all_degrees(12, 4);
+    i <- 0; $while (i < 12) { $if (!has_pair(m, src[0:2048], dst[0:2048], i, (i + 1) % 12) || !has_pair(m, src[0:2048], dst[0:2048], i, (i + 2) % 12)) { ok <- false; } i += 1; }
+    tk_check("watts_strogatz_ring_lattice", ok);
+    s <- 1; ok <- true;
+    $while (s <= 25) {
+        n <- watts_strogatz_graph(12, 4, 0.7, s, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+        $if (n != 12 || m != 24 || !simple(12, 24, src[0:2048], dst[0:2048])) { ok <- false; }
+        s += 1;
+    }
+    tk_check("watts_strogatz_rewired_simple", ok);
+    tk_check("watts_strogatz_odd_neighbours", watts_strogatz_graph(12, 3, 0.1, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_PARAM_RANGE);
+    # block models
+    a[0] <- 3; a[1] <- 4; a[2] <- 2;
+    pm[0] <- 1.0; pm[1] <- 0.0; pm[2] <- 0.0; pm[3] <- 0.0; pm[4] <- 1.0; pm[5] <- 0.0; pm[6] <- 0.0; pm[7] <- 0.0; pm[8] <- 1.0;
+    n <- stochastic_block_model(a[0:256], 3, pm[0:256], 9, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("block_model_cliques", n == 9 && m == 3 + 6 + 1 && !has_pair(m, src[0:2048], dst[0:2048], 0, 3) && has_pair(m, src[0:2048], dst[0:2048], 3, 6) && has_pair(m, src[0:2048], dst[0:2048], 7, 8));
+    pm[0] <- 0.0; pm[4] <- 0.0; pm[8] <- 0.0;
+    n <- stochastic_block_model(a[0:256], 3, pm[0:256], 9, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("block_model_empty", n == 9 && m == 0);
+    pm[0] <- 1.0; pm[1] <- 1.0; pm[3] <- 1.0; pm[4] <- 1.0; pm[2] <- 1.0; pm[5] <- 1.0; pm[6] <- 1.0; pm[7] <- 1.0; pm[8] <- 1.0;
+    n <- stochastic_block_model(a[0:256], 3, pm[0:256], 9, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("block_model_complete", n == 9 && m == 36);
+    pm[0] <- 1.5;
+    tk_check("block_model_bad_probability", stochastic_block_model(a[0:256], 3, pm[0:256], 9, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_PARAM_RANGE);
+    n <- planted_partition_graph(3, 4, 1.0, 0.0, 2, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("planted_partition_disjoint_cliques", n == 12 && m == 18 && !has_pair(m, src[0:2048], dst[0:2048], 3, 4));
+    # chung lu
+    i <- 0; $while (i < 8) { pm[i as uint64] <- 0.0; i += 1; }
+    n <- expected_degree_graph(pm[0:256], 8, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("expected_degree_zero_weights", n == 8 && m == 0);
+    i <- 0; $while (i < 8) { pm[i as uint64] <- 1000000.0; i += 1; }
+    n <- expected_degree_graph(pm[0:256], 8, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("expected_degree_huge_weights", n == 8 && m == 28);
+    pm[3] <- 0.0 - 1.0;
+    tk_check("expected_degree_negative_weight", expected_degree_graph(pm[0:256], 8, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_PARAM_RANGE);
+    # configuration model
+    deg[0] <- 3; deg[1] <- 2; deg[2] <- 2; deg[3] <- 1; deg[4] <- 0; deg[5] <- 4;
+    s <- 1; ok <- true;
+    $while (s <= 20) {
+        n <- configuration_model(deg[0:256], 6, s, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+        $if (n != 6 || m != 6) { ok <- false; }
+        i <- 0; $while (i < 6) { b[i as uint64] <- 0; i += 1; }
+        i <- 0; $while (i < m) { b[src[i as uint64] as uint64] += 1; b[dst[i as uint64] as uint64] += 1; i += 1; }
+        i <- 0; $while (i < 6) { $if (b[i as uint64] != deg[i as uint64]) { ok <- false; } i += 1; }
+        s += 1;
+    }
+    tk_check("configuration_model_degrees", ok);
+    deg[5] <- 3;
+    tk_check("configuration_model_odd_sum", configuration_model(deg[0:256], 6, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_NOT_GRAPHICAL);
+    # k out graphs
+    n <- random_k_out_graph(8, 3, 0.5, false, 4, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    ok <- n == 8 && m == 24; i <- 0;
+    $while (i < m) { $if (src[i as uint64] == dst[i as uint64] || src[i as uint64] != i // 3) { ok <- false; } i += 1; }
+    tk_check("k_out_graph_out_degree", ok);
+    n <- random_k_out_graph(1, 2, 1.0, true, 4, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("k_out_graph_single_loop_vertex", n == 1 && m == 2 && src[0] == 0 && dst[1] == 0);
+    tk_check("k_out_graph_no_target", random_k_out_graph(1, 2, 1.0, false, 4, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_PARAM_RANGE);
+    # rmat
+    n <- rmat_graph(5, 6, 0.57, 0.19, 0.19, 8, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("rmat_simple_in_range", n == 32 && m > 0 && m <= 192 && simple(32, m, src[0:2048], dst[0:2048]));
+    n <- rmat_graph(5, 6, 1.0, 0.0, 0.0, 8, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("rmat_single_quadrant_only_loops", n == 32 && m == 0);
+    tk_check("rmat_bad_quadrants", rmat_graph(3, 2, 0.6, 0.3, 0.3, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_PARAM_RANGE);
+    # duplication divergence
+    n <- duplication_divergence_graph(20, 1.0, 3, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("duplication_full_copy_connected", n == 20 && simple(20, m, src[0:2048], dst[0:2048]) && one_component(20, m, src[0:2048], dst[0:2048]));
+    n <- duplication_divergence_graph(20, 0.0, 3, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("duplication_no_copy_single_edge", n == 20 && m == 1);
+    # geometric graph against brute force on the returned coordinates
+    s <- 1; ok <- true;
+    $while (s <= 15) {
+        n <- random_geometric_graph(12, 0.4, 2, s, px[0:256], src[0:2048], dst[0:2048], &m, ws[0:65536]);
+        $if (n != 12 || !simple(12, m, src[0:2048], dst[0:2048])) { ok <- false; }
+        $var: int64 expect <- 0; i <- 0;
+        $while (i < 12) { j <- i + 1; $while (j < 12) {
+            $var: float64 dx <- px[(2 * i) as uint64] - px[(2 * j) as uint64]; $var: float64 dy <- px[(2 * i + 1) as uint64] - px[(2 * j + 1) as uint64];
+            $var: bool near <- dx * dx + dy * dy <= 0.16;
+            $if (near) { expect += 1; }
+            $if (near != has_pair(m, src[0:2048], dst[0:2048], i, j)) { ok <- false; }
+            j += 1; } i += 1; }
+        $if (expect != m) { ok <- false; }
+        s += 1;
+    }
+    tk_check("geometric_graph_matches_distances", ok);
+    n <- random_geometric_graph(12, 1.5, 2, 1, px[0:256], src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("geometric_graph_large_radius_complete", n == 12 && m == 66);
+    n <- random_geometric_graph(12, 0.0, 2, 1, px[0:256], src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    tk_check("geometric_graph_zero_radius_empty", n == 12 && m == 0);
+    # labelled trees
+    ok <- true; s <- 1;
+    $while (s <= 30) {
+        n <- 2 + s % 12;
+        $if (random_labeled_tree(n, s, src[0:2048], dst[0:2048], &m, ws[0:65536]) != n || m != n - 1 || !one_component(n, m, src[0:2048], dst[0:2048])) { ok <- false; }
+        s += 1;
+    }
+    tk_check("labelled_tree_is_tree", ok);
+    tk_check("labelled_tree_trivial", random_labeled_tree(0, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 && random_labeled_tree(1, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 1 && m == 0 && random_labeled_tree(2, 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 2 && m == 1);
+    # spanning trees of the complete graph on four vertices: 16 trees, sampled uniformly
+    complete_graph(4, src2[0:2048], dst2[0:2048], &m2);
+    csr_build(4, m2, src2[0:2048], dst2[0:2048], false, off[0:256], cols[0:4096]);
+    i <- 0; $while (i < 64) { hist[i as uint64] <- 0; i += 1; }
+    s <- 1; ok <- true;
+    $while (s <= 1600) {
+        n <- random_spanning_tree(4, off[0:256], cols[0:4096], s, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+        $if (n != 4 || m != 3) { ok <- false; }
+        # encode the edge set as a bit mask over the six pairs
+        x <- 0; i <- 0;
+        $while (i < 3) {
+            $var: int64 lo <- src[i as uint64]; $var: int64 hi <- dst[i as uint64]; $if (lo > hi) { lo <- dst[i as uint64]; hi <- src[i as uint64]; }
+            x <- x + ((1 <&s ((lo * 3 - lo * (lo - 1) // 2 + hi - lo - 1) as uint64)) as int64);
+            i += 1;
+        }
+        hist[x as uint64] += 1;
+        s += 1;
+    }
+    $var: int64 kinds <- 0; $var: bool spread <- true;
+    i <- 0; $while (i < 64) { $if (hist[i as uint64] > 0) { kinds += 1; $if (hist[i as uint64] < 60 || hist[i as uint64] > 140) { spread <- false; } } i += 1; }
+    tk_check("spanning_tree_samples_are_trees", ok);
+    tk_check("spanning_tree_all_sixteen_seen", kinds == 16);
+    tk_check("spanning_tree_uniform_counts", spread);
+    src2[0] <- 0; dst2[0] <- 1; src2[1] <- 2; dst2[1] <- 3;
+    csr_build(4, 2, src2[0:2048], dst2[0:2048], false, off[0:256], cols[0:4096]);
+    tk_check("spanning_tree_disconnected", random_spanning_tree(4, off[0:256], cols[0:4096], 1, src[0:2048], dst[0:2048], &m, ws[0:65536]) == 0 - ERR_GALGO_NOT_CONNECTED);
+    # edge swaps keep degrees and simplicity
+    n <- random_regular_graph(3, 10, 7, src[0:2048], dst[0:2048], &m, ws[0:65536]);
+    st <- rewire_double_edge_swap(10, 15, src[0:2048], dst[0:2048], 20, 100000, 3, ws[0:65536]);
+    degrees(10, 15, src[0:2048], dst[0:2048]);
+    tk_check("edge_swap_keeps_degrees", st == 20 && all_degrees(10, 3) && simple(10, 15, src[0:2048], dst[0:2048]));
+    complete_graph(4, src[0:2048], dst[0:2048], &m);
+    tk_check("edge_swap_impossible_on_complete_graph", rewire_double_edge_swap(4, 6, src[0:2048], dst[0:2048], 1, 500, 3, ws[0:65536]) == 0 - ERR_GALGO_ITERATION_LIMIT);
+    $ret tk_finish();
+}

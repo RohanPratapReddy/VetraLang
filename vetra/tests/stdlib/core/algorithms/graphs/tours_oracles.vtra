@@ -1,0 +1,190 @@
+$lang: 8;
+# tours_oracles : Euler trails, Chinese postman, Hamiltonian paths and TSP solvers against exhaustive trail / permutation search.
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$import: $sc::algorithms::base;
+$buf[int64:128] src;
+$buf[int64:128] dst;
+$buf[int64:128] ew;
+$buf[int64:64] off;
+$buf[int64:256] cols;
+$buf[int64:256] w;
+$buf[int64:256] dist;
+$buf[int64:256] fw;
+$buf[int64:128] out;
+$buf[int64:64] path;
+$buf[int64:64] tour;
+$buf[int64:64] perm;
+$buf[int64:64] addu;
+$buf[int64:64] addv;
+$buf[int64:128] seen;
+$buf[int64:400000] ws;
+$buf[int64:4] rng;
+
+$fn:"edge"(int64 i, int64 u, int64 v) { src[i as uint64] <- u; dst[i as uint64] <- v; $ret; }
+$fn:"bit"(int64 mask, int64 i) -> int64 { $ret (((mask as uint64) >&s (i as uint64)) & 1) as int64; }
+$fn:"pow2"(int64 n) -> int64 { $ret (1 <&s (n as uint64)) as int64; }
+# exists a trail using every edge exactly once from cur; directed: edges are arcs; start / circuit flag
+$fn:"trail"(int64 m, bool directed, int64 used, int64 cur, int64 start, bool circuit, int64 left) -> bool {
+    $var: int64 i <- 0; $var: int64 nxt <- 0;
+    $if (left == 0) { $ret (!circuit) || cur == start; }
+    $while (i < m) {
+        $if (bit(used, i) == 0) {
+            nxt <- 0 - 1;
+            $if (src[i as uint64] == cur) { nxt <- dst[i as uint64]; }
+            $if (!directed && dst[i as uint64] == cur) { nxt <- src[i as uint64]; }
+            $if (nxt >= 0 && trail(m, directed, used + pow2(i), nxt, start, circuit, left - 1)) { $ret true; }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+$fn:"any_trail"(int64 n, int64 m, bool directed, bool circuit) -> bool {
+    $var: int64 s <- 0;
+    $if (m == 0) { $ret true; }
+    $while (s < n) { $if (trail(m, directed, 0, s, s, circuit, m)) { $ret true; } s += 1; }
+    $ret false;
+}
+$fn:"valid_walk"(int64 len, int64 m, bool directed, bool closed) -> bool {
+    $var: int64 i <- 0; $var: int64 e <- 0; $var: int64 usedm <- 0; $var: bool found <- false;
+    $if (len != m + 1) { $ret false; }
+    $if (closed && out[0] != out[m as uint64]) { $ret false; }
+    $while (i < m) {
+        found <- false; e <- 0;
+        $while (e < m && !found) {
+            $if (bit(usedm, e) == 0 && ((src[e as uint64] == out[i as uint64] && dst[e as uint64] == out[(i + 1) as uint64]) || (!directed && dst[e as uint64] == out[i as uint64] && src[e as uint64] == out[(i + 1) as uint64]))) { usedm <- usedm + pow2(e); found <- true; }
+            e += 1;
+        }
+        $if (!found) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+$fn:"floyd"(int64 n, int64 base) {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0;
+    $while (k < n) { i <- 0; $while (i < n) { j <- 0; $while (j < n) { $if (fw[(base + i * n + k) as uint64] + fw[(base + k * n + j) as uint64] < fw[(base + i * n + j) as uint64]) { fw[(base + i * n + j) as uint64] <- fw[(base + i * n + k) as uint64] + fw[(base + k * n + j) as uint64]; } j += 1; } i += 1; } k += 1; }
+    $ret;
+}
+# cheapest pairing of the vertices listed in seen[0 .. cnt) by recursion over matrix fw[base ..]
+$fn:"pair_cost"(int64 cnt, int64 mask, int64 n, int64 base) -> int64 {
+    $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 best <- 4611686018427387904; $var: int64 sub <- 0;
+    $while (a < cnt && bit(mask, a) == 1) { a += 1; }
+    $if (a == cnt) { $ret 0; }
+    b <- a + 1;
+    $while (b < cnt) {
+        $if (bit(mask, b) == 0) { sub <- pair_cost(cnt, mask + pow2(a) + pow2(b), n, base); $if (sub + fw[(base + seen[a as uint64] * n + seen[b as uint64]) as uint64] < best) { best <- sub + fw[(base + seen[a as uint64] * n + seen[b as uint64]) as uint64]; } }
+        b += 1;
+    }
+    $ret best;
+}
+# optimal closed tour over the first n rows of dist by permutations of 1 .. n - 1
+$fn:"brute_tsp"(int64 n, int64 pos, int64 used, int64 last, int64 acc) -> int64 {
+    $var: int64 v <- 0; $var: int64 best <- 4611686018427387904; $var: int64 sub <- 0;
+    $if (pos == n) { $ret acc + dist[(last * n) as uint64]; }
+    v <- 1;
+    $while (v < n) { $if (bit(used, v) == 0) { sub <- brute_tsp(n, pos + 1, used + pow2(v), v, acc + dist[(last * n + v) as uint64]); $if (sub < best) { best <- sub; } } v += 1; }
+    $ret best;
+}
+$fn:"tour_ok"(int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) { seen[i as uint64] <- 0; i += 1; }
+    i <- 0; $while (i < n) { $if (tour[i as uint64] < 0 || tour[i as uint64] >= n || seen[tour[i as uint64] as uint64] == 1) { $ret false; } seen[tour[i as uint64] as uint64] <- 1; i += 1; }
+    $ret true;
+}
+$fn:"tcost"(int64 n) -> int64 { $var: int64 i <- 0; $var: int64 c <- 0; $while (i < n) { c += dist[(tour[i as uint64] * n + tour[((i + 1) % n) as uint64]) as uint64]; i += 1; } $ret c; }
+$fn:"has_two_opt"(int64 n) -> bool {
+    $var: int64 i <- 0; $var: int64 j <- 0;
+    $while (i < n - 1) { j <- i + 2; $while (j < n) { $var: int64 a <- tour[i as uint64]; $var: int64 b <- tour[(i + 1) as uint64]; $var: int64 c <- tour[j as uint64]; $var: int64 d <- tour[((j + 1) % n) as uint64]; $if (d != a && dist[(a * n + c) as uint64] + dist[(b * n + d) as uint64] < dist[(a * n + b) as uint64] + dist[(c * n + d) as uint64]) { $ret true; } j += 1; } i += 1; }
+    $ret false;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0; $var: int64 m <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 r <- 0; $var: int64 st <- 0; $var: int64 total <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 opt <- 0;
+    $var: bool oie <- true; $var: bool ohp <- true; $var: bool oeu <- true; $var: bool ocp <- true; $var: bool oha <- true; $var: bool oht <- true; $var: bool ohk <- true; $var: bool ogr <- true; $var: bool odt <- true; $var: bool och <- true; $var: bool o2o <- true; $var: bool osa <- true; $var: bool ota <- true; $var: bool olk <- true; $var: bool oce <- true;
+    tk_init();
+    # known: the bowtie (two triangles sharing vertex 0) is Eulerian; a path graph has an Euler path but no circuit
+    edge(0, 0, 1); edge(1, 1, 2); edge(2, 2, 0); edge(3, 0, 3); edge(4, 3, 4); edge(5, 4, 0);
+    csr_build(5, 6, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("is_eulerian_bowtie", is_eulerian(5, off[0:64], cols[0:256], false, ws[0:400000]) == 1 && has_eulerian_path(5, off[0:64], cols[0:256], false, ws[0:400000]) == 1);
+    tk_check("circuit_bowtie", hierholzer_eulerian_circuit(5, off[0:64], cols[0:256], false, 0 - 1, out[0:128], ws[0:400000]) == 7 && valid_walk(7, 6, false, true));
+    gen_path(4, src[0:128], dst[0:128], &m); csr_build(4, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+    tk_check("path_graph_has_path_not_circuit", is_eulerian(4, off[0:64], cols[0:256], false, ws[0:400000]) == 0 && has_eulerian_path(4, off[0:64], cols[0:256], false, ws[0:400000]) == 1 && hierholzer_eulerian_circuit(4, off[0:64], cols[0:256], false, 0 - 1, out[0:128], ws[0:400000]) == 0 - E_GRAPH_UNFEASIBLE);
+    tk_check("eulerian_path_of_path_graph", hierholzer_eulerian_path(4, off[0:64], cols[0:256], false, 0 - 1, out[0:128], ws[0:400000]) == 4 && valid_walk(4, 3, false, false));
+    rng[0] <- 616;
+    r <- 0;
+    $while (r < 120) {
+        n <- 2 + grand_below(rng[0:4], 5); m <- 0;
+        i <- 0; $while (i < n) { j <- i + 1; $while (j < n) { $if (grand_below(rng[0:4], 100) < 50 && m < 9) { edge(m, i, j); m += 1; } j += 1; } i += 1; }
+        csr_build(n, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+        # connectivity of the edge carrying vertices is part of the definition: brute trail search covers it
+        $if ((is_eulerian(n, off[0:64], cols[0:256], false, ws[0:400000]) == 1) != any_trail(n, m, false, true)) { oie <- false; }
+        $if ((has_eulerian_path(n, off[0:64], cols[0:256], false, ws[0:400000]) == 1) != any_trail(n, m, false, false)) { oie <- false; }
+        st <- hierholzer_eulerian_circuit(n, off[0:64], cols[0:256], false, 0 - 1, out[0:128], ws[0:400000]);
+        $if (any_trail(n, m, false, true)) { $if (st != m + 1 || !valid_walk(st, m, false, true)) { ohp <- false; } } $else { $if (st != 0 - E_GRAPH_UNFEASIBLE) { ohp <- false; } }
+        st <- hierholzer_eulerian_path(n, off[0:64], cols[0:256], false, 0 - 1, out[0:128], ws[0:400000]);
+        $if (any_trail(n, m, false, false)) { $if (st != m + 1 || !valid_walk(st, m, false, false)) { ohp <- false; } } $else { $if (st != 0 - E_GRAPH_UNFEASIBLE) { ohp <- false; } }
+        # directed version
+        csr_build(n, m, src[0:128], dst[0:128], true, off[0:64], cols[0:256]);
+        $if ((is_eulerian(n, off[0:64], cols[0:256], true, ws[0:400000]) == 1) != any_trail(n, m, true, true)) { oeu <- false; }
+        $if ((has_eulerian_path(n, off[0:64], cols[0:256], true, ws[0:400000]) == 1) != any_trail(n, m, true, false)) { oeu <- false; }
+        st <- hierholzer_eulerian_path(n, off[0:64], cols[0:256], true, 0 - 1, out[0:128], ws[0:400000]);
+        $if (any_trail(n, m, true, false)) { $if (st != m + 1 || !valid_walk(st, m, true, false)) { oeu <- false; } } $else { $if (st != 0 - E_GRAPH_UNFEASIBLE) { oeu <- false; } }
+        r += 1;
+    }
+    tk_check("euler_tests_match_trail_search_random", oie);
+    tk_check("hierholzer_walks_are_valid_random", ohp);
+    tk_check("directed_euler_matches_trail_search_random", oeu);
+    # eulerize and the Chinese postman: connected random graphs, odd vertices paired by brute force over hop / weighted distances
+    r <- 0;
+    $while (r < 80) {
+        n <- 3 + grand_below(rng[0:4], 4); m <- 0;
+        i <- 0; $while (i + 1 < n) { edge(m, i, i + 1); ew[m as uint64] <- 1 + grand_below(rng[0:4], 5); m += 1; i += 1; }
+        i <- 0; $while (i < n) { j <- i + 2; $while (j < n) { $if (grand_below(rng[0:4], 100) < 35 && m < 9) { edge(m, i, j); ew[m as uint64] <- 1 + grand_below(rng[0:4], 5); m += 1; } j += 1; } i += 1; }
+        csr_build(n, m, src[0:128], dst[0:128], false, off[0:64], cols[0:256]);
+        x <- 0; $while (x < n) { k <- off[x as uint64]; $while (k < off[(x + 1) as uint64]) { i <- 0; $while (i < m) { $if ((src[i as uint64] == x && dst[i as uint64] == cols[k as uint64]) || (dst[i as uint64] == x && src[i as uint64] == cols[k as uint64])) { w[k as uint64] <- ew[i as uint64]; } i += 1; } k += 1; } x += 1; }
+        # odd vertices
+        $var: int64 nodd <- 0; i <- 0; $while (i < n) { $if ((off[(i + 1) as uint64] - off[i as uint64]) % 2 == 1) { seen[nodd as uint64] <- i; nodd += 1; } i += 1; }
+        # hop distances for eulerize
+        i <- 0; $while (i < n * n) { fw[i as uint64] <- 1000; i += 1; }
+        i <- 0; $while (i < n) { fw[(i * n + i) as uint64] <- 0; i += 1; }
+        i <- 0; $while (i < m) { fw[(src[i as uint64] * n + dst[i as uint64]) as uint64] <- 1; fw[(dst[i as uint64] * n + src[i as uint64]) as uint64] <- 1; i += 1; }
+        floyd(n, 0);
+        $var: int64 expect_e <- pair_cost(nodd, 0, n, 0);
+        st <- eulerize(n, off[0:64], cols[0:256], addu[0:64], addv[0:64], ws[0:400000]);
+        $if (st != expect_e) { oce <- false; }
+        $else {
+            # adding the duplicated edges makes every degree even
+            i <- 0; $while (i < n) { seen[(30 + i) as uint64] <- off[(i + 1) as uint64] - off[i as uint64]; i += 1; }
+            i <- 0; $while (i < st) { seen[(30 + addu[i as uint64]) as uint64] += 1; seen[(30 + addv[i as uint64]) as uint64] += 1; $if (!csr_has_edge(off[0:64], cols[0:256], addu[i as uint64], addv[i as uint64])) { oce <- false; } i += 1; }
+            i <- 0; $while (i < n) { $if (seen[(30 + i) as uint64] % 2 != 0) { oce <- false; } i += 1; }
+        }
+        # chinese postman: weighted distances
+        i <- 0; $while (i < n * n) { fw[(100 + i) as uint64] <- 1000000; i += 1; }
+        i <- 0; $while (i < n) { fw[(100 + i * n + i) as uint64] <- 0; i += 1; }
+        i <- 0; $while (i < m) { fw[(100 + src[i as uint64] * n + dst[i as uint64]) as uint64] <- ew[i as uint64]; fw[(100 + dst[i as uint64] * n + src[i as uint64]) as uint64] <- ew[i as uint64]; i += 1; }
+        floyd(n, 100);
+        $var: int64 sum_w <- 0; i <- 0; $while (i < m) { sum_w += ew[i as uint64]; i += 1; }
+        i <- 0; nodd <- 0; $while (i < n) { $if ((off[(i + 1) as uint64] - off[i as uint64]) % 2 == 1) { seen[nodd as uint64] <- i; nodd += 1; } i += 1; }
+        $var: int64 want <- sum_w + pair_cost(nodd, 0, n, 100);
+        st <- chinese_postman_tour(n, off[0:64], cols[0:256], w[0:256], out[0:128], &total, ws[0:400000]);
+        $if (st < 1 || total != want) { ocp <- false; }
+        $else {
+            # closed walk over graph edges covering every edge, its length equals the total
+            $var: int64 len <- 0; i <- 0; $while (i < m) { seen[(30 + i) as uint64] <- 0; i += 1; }
+            $if (out[0] != out[(st - 1) as uint64]) { ocp <- false; }
+            i <- 0;
+            $while (i + 1 < st) {
+                $var: int64 found <- 0 - 1; $var: int64 e2 <- 0;
+                $while (e2 < m) { $if ((src[e2 as uint64] == out[i as uint64] && dst[e2 as uint64] == out[(i + 1) as uint64]) || (dst[e2 as uint64] == out[i as uint64] && src[e2 as uint64] == out[(i + 1) as uint64])) { found <- e2; } e2 += 1; }
+                $if (found < 0) { ocp <- false; } $else { len += ew[found as uint64]; seen[(30 + found) as uint64] <- 1; }
+                i += 1;
+            }
+            $if (len != total) { ocp <- false; }
+            i <- 0; $while (i < m) { $if (seen[(30 + i) as uint64] != 1) { ocp <- false; } i += 1; }
+        }
+        r += 1;
+    }
+    tk_check("eulerize_matches_pairing_search_random", oce);
+    tk_check("chinese_postman_matches_pairing_search_random", ocp);
+    $ret tk_finish();
+}

@@ -1,0 +1,608 @@
+$lang: 8;
+# graph_random.vtra : seeded random graph models. Streams are xorshift states kept in ws[0] (a zero seed is replaced by a fixed constant): equal parameters and seed give equal edge lists on every platform.
+# Return value: vertex count (>= 0) or the negated error code; undirected edges are written once (one entry per edge) to src / dst (their length is the capacity) and the count to *m unless stated.
+#   gnm_random_graph(n, m, directed, seed, src, dst, ws[2m + 4]) -> n         exactly m distinct edges (src and dst receive m entries)
+#   random_regular_graph(d, n, seed, src, dst, &m, ws[2 n d + 4])             Steger-Wormald pairing with restarts; n d even, d < n
+#   barabasi_albert_graph(n, k, seed, src, dst, &m, ws[2 k n + k + 2])        star of k + 1 vertices, then k preferential edges per new vertex: k (n - k) edges
+#   powerlaw_cluster_graph(n, k, p, seed, src, dst, &m, ws[...])              Holme-Kim growth with triad formation probability p; ws needs 3 + n + 2 n k + 4 n k + k
+#   watts_strogatz_graph(n, k, p, seed, src, dst, &m, ws[2 n k + 4])          ring of k nearest neighbours (k even, k < n), every edge rewired with probability p
+#   stochastic_block_model(sizes, nb, pmat, seed, src, dst, &m, ws[1]) -> n   pmat is nb * nb float64 probabilities (symmetric use: block of u <= block of v)
+#   planted_partition_graph(l, k, p_in, p_out, seed, src, dst, &m, ws[1])     l groups of k vertices
+#   expected_degree_graph(w, n, seed, src, dst, &m, ws[1])                    Chung-Lu: edge probability min(1, w_i w_j / sum w)
+#   configuration_model(deg, n, seed, src, dst, &m, ws[sum + 1])              random stub matching, loops and parallel edges possible; odd sum is not graphical
+#   random_k_out_graph(n, k, alpha, self_loops, seed, src, dst, &m, ws[n + 1]) directed arcs, targets chosen with weight in degree + alpha (with replacement)
+#   rmat_graph(scale, edge_factor, a, b, c, seed, src, dst, &m, ws[4 edges + 4]) recursive quadrants; loops and duplicate edges removed
+#   duplication_divergence_graph(n, p, seed, src, dst, &m, ws[1 + n + 4 cap]) (cap = edge capacity)           copy a random vertex, keep each neighbour with probability p
+#   random_geometric_graph(n, radius, dim, seed, px, src, dst, &m, ws[1])     points in the unit cube (px holds n dim coordinates), edge when the distance is at most radius
+#   random_labeled_tree(n, seed, src, dst, &m, ws[3 n + 4])                   uniform labelled tree from a random Prufer code
+#   random_spanning_tree(n, off, cols, seed, src, dst, &m, ws[4 n + 1])       uniform spanning tree of a connected symmetric store (Wilson's algorithm)
+#   rewire_double_edge_swap(n, m, eu, ev, nswap, max_tries, seed, ws[2 m + 4 + 1]) -> swaps  degree preserving edge swaps in place (simple graphs)
+$import: $sc::data_structures;
+$import: ../errors;
+$import: ../kit/access;
+$import: ../kit/hashset;
+$import: ./classic;
+
+$fn:"rg_put"(&[int64] src, &[int64] dst, &int64 m, int64 u, int64 v) -> bool {
+    $if ((*m as uint64) >= src.len || (*m as uint64) >= dst.len) { $ret false; }
+    src[*m as uint64] <- u; dst[*m as uint64] <- v; *m <- *m + 1;
+    $ret true;
+}
+
+$fn:"rg_seed"(&[int64] ws, int64 seed) { ws[0] <- seed; $if (seed == 0) { ws[0] <- 88172645463325252; } $ret; }
+$fn:"rg_edge_key"(int64 n, int64 u, int64 v) -> int64 { $if (u < v) { $ret u * n + v; } $ret v * n + u; }
+
+$fn:"gnm_random_graph"(int64 n, int64 m, bool directed, int64 seed, &[int64] src, &[int64] dst, &[int64] ws) -> int64 {
+    $var: int64 maxe <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 tries <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 key <- 0;
+    $if (n < 0 || m < 0 || n > 2000000000) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    maxe <- n * (n - 1);
+    $if (!directed) { maxe <- maxe // 2; }
+    $if (m > maxe) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $if (m > GALGO_INF // 4 || !gneed(ws, 2 * m + 4) || !gneed(src, m) || !gneed(dst, m)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    $var: &[int64] tbl <- ws[1:((2 * m + 4) as uint64)];
+    ghs_clear(tbl);
+    $while (cnt < m) {
+        tries += 1;
+        $if (tries > 400 * m + 10000) { $ret 0 - ERR_GALGO_ITERATION_LIMIT; }
+        u <- grand_below(rs, n); v <- grand_below(rs, n);
+        $if (u == v) { $continue; }
+        $if (directed) { key <- u * n + v; } $else { key <- rg_edge_key(n, u, v); }
+        $if (ghs_add(tbl, key) == 1) { $if (!directed && u > v) { key <- u; u <- v; v <- key; } src[cnt as uint64] <- u; dst[cnt as uint64] <- v; cnt += 1; }
+    }
+    $ret n;
+}
+
+# stubs at ws[1 ..], edge table after them
+$fn:"random_regular_graph"(int64 d, int64 n, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 nd <- 0;
+    $var: int64 r <- 0;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 fails <- 0;
+    $var: int64 restarts <- 0;
+    $var: bool progress <- false;
+    $var: int64 tmp <- 0;
+    *m <- 0;
+    $if (d < 0 || n < 0 || n > 2000000000 || (n > 0 && d >= n)) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    nd <- n * d;
+    $if (nd % 2 != 0) { $ret 0 - ERR_GALGO_NOT_GRAPHICAL; }
+    $if (!gneed(ws, 2 * nd + 4) || !gneed(src, nd // 2) || !gneed(dst, nd // 2)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    $var: &[int64] tbl <- ws[((1 + nd) as uint64):((2 * nd + 4) as uint64)];
+    $while (restarts < 2000) {
+        ghs_clear(tbl); *m <- 0;
+        i <- 0; $while (i < nd) { ws[(1 + i) as uint64] <- i // d; i += 1; }
+        r <- nd; fails <- 0;
+        $while (r > 0) {
+            i <- grand_below(rs, r); j <- grand_below(rs, r);
+            u <- ws[(1 + i) as uint64]; v <- ws[(1 + j) as uint64];
+            $if (i != j && u != v && !ghs_has(tbl, rg_edge_key(n, u, v))) {
+                ghs_add(tbl, rg_edge_key(n, u, v));
+                $if (u > v) { tmp <- u; u <- v; v <- tmp; }
+                rg_put(src, dst, m, u, v);
+                # remove the two stubs: larger index first
+                $var: int64 hi <- i; $var: int64 lo <- j;
+                $if (hi < lo) { hi <- j; lo <- i; }
+                ws[(1 + hi) as uint64] <- ws[(r) as uint64]; r -= 1;
+                ws[(1 + lo) as uint64] <- ws[(r) as uint64]; r -= 1;
+                fails <- 0;
+            } $else {
+                fails += 1;
+                $if (fails > 20 * r + 20) {
+                    # exhaustive test for any suitable pair among the remaining stubs
+                    progress <- false; i <- 0;
+                    $while (i < r && !progress) { j <- i + 1; $while (j < r && !progress) { u <- ws[(1 + i) as uint64]; v <- ws[(1 + j) as uint64]; $if (u != v && !ghs_has(tbl, rg_edge_key(n, u, v))) { progress <- true; } j += 1; } i += 1; }
+                    $if (!progress) { $break; }
+                    fails <- 0;
+                }
+            }
+        }
+        $if (r == 0) { $ret n; }
+        restarts += 1;
+    }
+    $ret 0 - ERR_GALGO_ITERATION_LIMIT;
+}
+
+# ws: state, repeated vertices (2 k n), targets (k), spare
+$fn:"barabasi_albert_graph"(int64 n, int64 k, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 len <- 0;
+    $var: int64 source <- 0;
+    $var: int64 t <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 i <- 0;
+    $var: int64 x <- 0;
+    $var: bool dup <- false;
+    *m <- 0;
+    $if (k < 1 || n <= k || n > 2000000000) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $if (!gneed(ws, 2 * k * n + k + 2) || !gneed(src, k * (n - k)) || !gneed(dst, k * (n - k))) { $ret 0 - ERR_GALGO_CAPACITY; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    # star: centre 0 with leaves 1 .. k
+    i <- 1;
+    $while (i <= k) { rg_put(src, dst, m, 0, i); ws[(1 + len) as uint64] <- 0; len += 1; ws[(1 + len) as uint64] <- i; len += 1; i += 1; }
+    source <- k + 1;
+    $while (source < n) {
+        cnt <- 0;
+        $while (cnt < k) {
+            x <- ws[(1 + grand_below(rs, len)) as uint64];
+            dup <- false; i <- 0;
+            $while (i < cnt) { $if (ws[(1 + 2 * k * n + i) as uint64] == x) { dup <- true; } i += 1; }
+            $if (!dup) { ws[(1 + 2 * k * n + cnt) as uint64] <- x; cnt += 1; }
+        }
+        i <- 0;
+        $while (i < k) {
+            t <- ws[(1 + 2 * k * n + i) as uint64];
+            rg_put(src, dst, m, t, source);
+            ws[(1 + len) as uint64] <- t; len += 1;
+            ws[(1 + len) as uint64] <- source; len += 1;
+            i += 1;
+        }
+        source += 1;
+    }
+    $ret n;
+}
+
+# forward star adjacency inside ws: head (n), next (arcs), to (arcs)
+$fn:"rg_link"(&[int64] ws, int64 hb, int64 nb, int64 tb, &int64 arcs, int64 u, int64 v) {
+    ws[(tb + *arcs) as uint64] <- v; ws[(nb + *arcs) as uint64] <- ws[(hb + u) as uint64]; ws[(hb + u) as uint64] <- *arcs; *arcs <- *arcs + 1;
+    ws[(tb + *arcs) as uint64] <- u; ws[(nb + *arcs) as uint64] <- ws[(hb + v) as uint64]; ws[(hb + v) as uint64] <- *arcs; *arcs <- *arcs + 1;
+    $ret;
+}
+$fn:"rg_adjacent"(&[int64] ws, int64 hb, int64 nb, int64 tb, int64 u, int64 v) -> bool {
+    $var: int64 e <- ws[(hb + u) as uint64];
+    $while (e >= 0) { $if (ws[(tb + e) as uint64] == v) { $ret true; } e <- ws[(nb + e) as uint64]; }
+    $ret false;
+}
+
+$fn:"powerlaw_cluster_graph"(int64 n, int64 k, float64 p, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 hb <- 1;
+    $var: int64 nb <- 0;
+    $var: int64 tb <- 0;
+    $var: int64 rb <- 0;
+    $var: int64 pb <- 0;
+    $var: int64 arcs <- 0;
+    $var: int64 rlen <- 0;
+    $var: int64 source <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 target <- 0;
+    $var: int64 i <- 0;
+    $var: int64 x <- 0;
+    $var: int64 npos <- 0;
+    $var: int64 e <- 0;
+    $var: int64 sel <- 0;
+    $var: bool dup <- false;
+    $var: bool done <- false;
+    *m <- 0;
+    $if (k < 1 || n < k || n > 2000000000 || p < 0.0 || p > 1.0) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    nb <- hb + n; tb <- nb + 2 * k * n; rb <- tb + 2 * k * n; pb <- rb + k + 2 * k * n;
+    $if (!gneed(ws, pb + k + 1) || !gneed(src, k * n) || !gneed(dst, k * n)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    gfill(ws, hb, hb + n, 0 - 1);
+    i <- 0; $while (i < k) { ws[(rb + i) as uint64] <- i; i += 1; }
+    rlen <- k;
+    source <- k;
+    $while (source < n) {
+        cnt <- 0;
+        $while (cnt < k) {
+            x <- ws[(rb + grand_below(rs, rlen)) as uint64];
+            dup <- false; i <- 0;
+            $while (i < cnt) { $if (ws[(pb + i) as uint64] == x) { dup <- true; } i += 1; }
+            $if (!dup) { ws[(pb + cnt) as uint64] <- x; cnt += 1; }
+        }
+        npos <- k - 1;
+        target <- ws[(pb + npos) as uint64]; npos -= 1;
+        $if (!rg_adjacent(ws, hb, nb, tb, source, target)) { rg_link(ws, hb, nb, tb, &arcs, source, target); rg_put(src, dst, m, target, source); }
+        ws[(rb + rlen) as uint64] <- target; rlen += 1;
+        cnt <- 1;
+        $while (cnt < k) {
+            done <- false;
+            $if (gunit(rs) < p) {
+                # triad: a random neighbour of the last target that is not linked to source yet
+                x <- 0; e <- ws[(hb + target) as uint64];
+                $while (e >= 0) { $if (ws[(tb + e) as uint64] != source && !rg_adjacent(ws, hb, nb, tb, source, ws[(tb + e) as uint64])) { x += 1; } e <- ws[(nb + e) as uint64]; }
+                $if (x > 0) {
+                    sel <- grand_below(rs, x); e <- ws[(hb + target) as uint64];
+                    $while (e >= 0) {
+                        $if (ws[(tb + e) as uint64] != source && !rg_adjacent(ws, hb, nb, tb, source, ws[(tb + e) as uint64])) {
+                            $if (sel == 0) { x <- ws[(tb + e) as uint64]; $break; }
+                            sel -= 1;
+                        }
+                        e <- ws[(nb + e) as uint64];
+                    }
+                    rg_link(ws, hb, nb, tb, &arcs, source, x); rg_put(src, dst, m, x, source);
+                    ws[(rb + rlen) as uint64] <- x; rlen += 1; cnt += 1; done <- true;
+                }
+            }
+            $if (!done) {
+                target <- ws[(pb + npos) as uint64]; npos -= 1;
+                $if (!rg_adjacent(ws, hb, nb, tb, source, target)) { rg_link(ws, hb, nb, tb, &arcs, source, target); rg_put(src, dst, m, target, source); }
+                ws[(rb + rlen) as uint64] <- target; rlen += 1; cnt += 1;
+            }
+        }
+        i <- 0; $while (i < k) { ws[(rb + rlen) as uint64] <- source; rlen += 1; i += 1; }
+        source += 1;
+    }
+    $ret n;
+}
+
+$fn:"watts_strogatz_graph"(int64 n, int64 k, float64 p, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 j <- 0;
+    $var: int64 e <- 0;
+    $var: int64 w <- 0;
+    $var: int64 total <- 0;
+    $var: int64 cap <- 0;
+    *m <- 0;
+    $if (n < 0 || k < 0 || k % 2 != 0 || k >= n || p < 0.0 || p > 1.0 || n > 2000000000) { $if (!(n == 0 && k == 0)) { $ret 0 - ERR_GALGO_PARAM_RANGE; } }
+    total <- n * (k // 2);
+    $if (!gneed(ws, 2 * n * k + 4) || !gneed(src, total) || !gneed(dst, total)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    $var: &[int64] tbl <- ws[1:((2 * n * k + 4) as uint64)];
+    ghs_clear(tbl);
+    # ring edges (u, u + j) for j = 1 .. k / 2
+    j <- 1;
+    $while (j <= k // 2) {
+        u <- 0;
+        $while (u < n) { w <- (u + j) % n; ghs_add(tbl, rg_edge_key(n, u, w)); src[*m as uint64] <- u; dst[*m as uint64] <- w; *m <- *m + 1; u += 1; }
+        j += 1;
+    }
+    # rewire the far end of each edge with probability p
+    e <- 0;
+    $while (e < *m) {
+        $if (gunit(rs) < p) {
+            u <- src[e as uint64];
+            $var: int64 tries <- 0;
+            $var: bool placed <- false;
+            $while (tries < 4 * n + 20 && !placed) {
+                w <- grand_below(rs, n);
+                $if (w != u && !ghs_has(tbl, rg_edge_key(n, u, w))) {
+                    ghs_del(tbl, rg_edge_key(n, u, dst[e as uint64])); ghs_add(tbl, rg_edge_key(n, u, w)); dst[e as uint64] <- w; placed <- true;
+                }
+                tries += 1;
+            }
+        }
+        e += 1;
+    }
+    $ret n;
+}
+
+$fn:"stochastic_block_model"(&[int64] sizes, int64 nb, &[float64] pmat, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 b <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 bu <- 0;
+    $var: int64 bv <- 0;
+    $var: int64 acc <- 0;
+    *m <- 0;
+    $if (nb < 0 || !gneed(sizes, nb) || (pmat.len as int64) < nb * nb || !gneed(ws, 1)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    b <- 0; $while (b < nb) { $if (sizes[b as uint64] < 0) { $ret 0 - ERR_GALGO_PARAM_RANGE; } n += sizes[b as uint64]; b += 1; }
+    b <- 0; $while (b < nb * nb) { $if (pmat[b as uint64] < 0.0 || pmat[b as uint64] > 1.0) { $ret 0 - ERR_GALGO_PARAM_RANGE; } b += 1; }
+    $if (n == 0) { $ret 0; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    u <- 0; bu <- 0; acc <- sizes[0];
+    $while (u < n) {
+        $while (u >= acc) { bu += 1; acc += sizes[bu as uint64]; }
+        v <- u + 1; bv <- bu; $var: int64 acc2 <- acc;
+        $while (v < n) {
+            $while (v >= acc2) { bv += 1; acc2 += sizes[bv as uint64]; }
+            $if (gunit(rs) < pmat[(bu * nb + bv) as uint64]) { $if (!rg_put(src, dst, m, u, v)) { $ret 0 - ERR_GALGO_CAPACITY; } }
+            v += 1;
+        }
+        u += 1;
+    }
+    $ret n;
+}
+
+$fn:"planted_partition_graph"(int64 l, int64 k, float64 p_in, float64 p_out, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    *m <- 0;
+    $if (l < 0 || k < 0 || p_in < 0.0 || p_in > 1.0 || p_out < 0.0 || p_out > 1.0 || (l > 0 && k > 2000000000 // l) || !gneed(ws, 1)) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    n <- l * k;
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    u <- 0;
+    $while (u < n) {
+        v <- u + 1;
+        $while (v < n) {
+            $var: float64 pp <- p_out; $if (u // k == v // k) { pp <- p_in; }
+            $if (gunit(rs) < pp) { $if (!rg_put(src, dst, m, u, v)) { $ret 0 - ERR_GALGO_CAPACITY; } }
+            v += 1;
+        }
+        u += 1;
+    }
+    $ret n;
+}
+
+$fn:"expected_degree_graph"(&[float64] w, int64 n, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: float64 s <- 0.0;
+    $var: float64 pp <- 0.0;
+    *m <- 0;
+    $if (n < 0 || (w.len as int64) < n || !gneed(ws, 1)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    u <- 0; $while (u < n) { $if (w[u as uint64] < 0.0 || w[u as uint64] != w[u as uint64]) { $ret 0 - ERR_GALGO_PARAM_RANGE; } s += w[u as uint64]; u += 1; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    $if (s <= 0.0) { $ret n; }
+    u <- 0;
+    $while (u < n) {
+        v <- u + 1;
+        $while (v < n) {
+            pp <- w[u as uint64] * w[v as uint64] / s;
+            $if (pp > 1.0) { pp <- 1.0; }
+            $if (gunit(rs) < pp) { $if (!rg_put(src, dst, m, u, v)) { $ret 0 - ERR_GALGO_CAPACITY; } }
+            v += 1;
+        }
+        u += 1;
+    }
+    $ret n;
+}
+
+$fn:"configuration_model"(&[int64] deg, int64 n, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 sum <- 0;
+    $var: int64 u <- 0;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 r <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    *m <- 0;
+    $if (n < 0 || !gneed(deg, n)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    u <- 0; $while (u < n) { $if (deg[u as uint64] < 0) { $ret 0 - ERR_GALGO_NOT_GRAPHICAL; } sum <- gsat_add(sum, deg[u as uint64]); u += 1; }
+    $if (sum % 2 != 0) { $ret 0 - ERR_GALGO_NOT_GRAPHICAL; }
+    $if (sum >= GALGO_INF // 4 || !gneed(ws, sum + 1) || !gneed(src, sum // 2) || !gneed(dst, sum // 2)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    i <- 0; u <- 0;
+    $while (u < n) { j <- 0; $while (j < deg[u as uint64]) { ws[(1 + i) as uint64] <- u; i += 1; j += 1; } u += 1; }
+    # Fisher-Yates shuffle, then pair neighbours in the shuffled list
+    r <- sum - 1;
+    $while (r > 0) { j <- grand_below(rs, r + 1); a <- ws[(1 + r) as uint64]; ws[(1 + r) as uint64] <- ws[(1 + j) as uint64]; ws[(1 + j) as uint64] <- a; r -= 1; }
+    i <- 0;
+    $while (i < sum) { a <- ws[(1 + i) as uint64]; b <- ws[(2 + i) as uint64]; rg_put(src, dst, m, a, b); i += 2; }
+    $ret n;
+}
+
+$fn:"random_k_out_graph"(int64 n, int64 k, float64 alpha, bool self_loops, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 d <- 0;
+    $var: int64 v <- 0;
+    $var: float64 total <- 0.0;
+    $var: float64 x <- 0.0;
+    $var: float64 acc <- 0.0;
+    $var: int64 pick <- 0;
+    *m <- 0;
+    $if (n < 0 || k < 0 || alpha <= 0.0 || alpha != alpha || (n == 1 && !self_loops && k > 0)) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $if (!gneed(ws, n + 1) || (n > 0 && k > 0 && (!gneed(src, gsat_mul(n, k)) || !gneed(dst, gsat_mul(n, k))))) { $ret 0 - ERR_GALGO_CAPACITY; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    gfill(ws, 1, n + 1, 0);
+    u <- 0;
+    $while (u < n) {
+        d <- 0;
+        $while (d < k) {
+            # weights: in degree + alpha for every allowed target
+            total <- 0.0; v <- 0;
+            $while (v < n) { $if (self_loops || v != u) { total += (ws[(1 + v) as uint64] as float64) + alpha; } v += 1; }
+            x <- gunit(rs) * total; acc <- 0.0; pick <- 0 - 1; v <- 0;
+            $while (v < n && pick < 0) {
+                $if (self_loops || v != u) { acc += (ws[(1 + v) as uint64] as float64) + alpha; $if (x < acc) { pick <- v; } }
+                v += 1;
+            }
+            $if (pick < 0) { v <- n - 1; $while (!self_loops && v == u) { v -= 1; } pick <- v; }
+            rg_put(src, dst, m, u, pick); ws[(1 + pick) as uint64] += 1;
+            d += 1;
+        }
+        u += 1;
+    }
+    $ret n;
+}
+
+$fn:"rmat_graph"(int64 scale, int64 edge_factor, float64 a, float64 b, float64 c, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 target <- 0;
+    $var: int64 i <- 0;
+    $var: int64 bit <- 0;
+    $var: int64 tmp <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: float64 r <- 0.0;
+    *m <- 0;
+    $if (scale < 0 || scale > 30 || edge_factor < 0 || a < 0.0 || b < 0.0 || c < 0.0 || a + b + c > 1.0) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    n <- (1 <&s (scale as uint64)) as int64;
+    target <- gsat_mul(edge_factor, n);
+    $if (target >= GALGO_INF // 8 || !gneed(ws, 4 * target + 4) || !gneed(src, target) || !gneed(dst, target)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    $var: &[int64] tbl <- ws[1:((4 * target + 4) as uint64)];
+    ghs_clear(tbl);
+    i <- 0;
+    $while (i < target) {
+        u <- 0; v <- 0; bit <- 0;
+        $while (bit < scale) {
+            r <- gunit(rs);
+            u <- u * 2; v <- v * 2;
+            $if (r < a) { } $else { $if (r < a + b) { v += 1; } $else { $if (r < a + b + c) { u += 1; } $else { u += 1; v += 1; } } }
+            bit += 1;
+        }
+        $if (u != v) {
+            $if (ghs_add(tbl, rg_edge_key(n, u, v)) == 1) { $if (u > v) { tmp <- u; u <- v; v <- tmp; } rg_put(src, dst, m, u, v); }
+        }
+        i += 1;
+    }
+    $ret n;
+}
+
+$fn:"duplication_divergence_graph"(int64 n, float64 p, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 hb <- 1;
+    $var: int64 nb <- 0;
+    $var: int64 tb <- 0;
+    $var: int64 cap <- 0;
+    $var: int64 arcs <- 0;
+    $var: int64 node <- 0;
+    $var: int64 base <- 0;
+    $var: int64 e <- 0;
+    $var: int64 w <- 0;
+    *m <- 0;
+    $if (n < 2 || n > 100000000 || p < 0.0 || p > 1.0) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    cap <- src.len as int64; $if ((dst.len as int64) < cap) { cap <- dst.len as int64; }
+    nb <- hb + n; tb <- nb + 2 * cap;
+    $if (!gneed(ws, tb + 2 * cap + 1) || cap < 1) { $ret 0 - ERR_GALGO_CAPACITY; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    gfill(ws, hb, hb + n, 0 - 1);
+    rg_link(ws, hb, nb, tb, &arcs, 0, 1); rg_put(src, dst, m, 0, 1);
+    node <- 2;
+    $while (node < n) {
+        base <- grand_below(rs, node);
+        e <- ws[(hb + base) as uint64];
+        $while (e >= 0) {
+            w <- ws[(tb + e) as uint64];
+            $if (gunit(rs) < p) {
+                $if (arcs + 2 > 2 * cap || (*m as uint64) >= src.len) { $ret 0 - ERR_GALGO_CAPACITY; }
+                $if (!rg_adjacent(ws, hb, nb, tb, node, w)) { rg_link(ws, hb, nb, tb, &arcs, node, w); rg_put(src, dst, m, w, node); }
+            }
+            e <- ws[(nb + e) as uint64];
+        }
+        node += 1;
+    }
+    $ret n;
+}
+
+$fn:"random_geometric_graph"(int64 n, float64 radius, int64 dim, int64 seed, &[float64] px, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 d <- 0;
+    $var: float64 dist2 <- 0.0;
+    $var: float64 diff <- 0.0;
+    *m <- 0;
+    $if (n < 0 || dim < 1 || dim > 16 || radius < 0.0 || radius != radius || !gneed(ws, 1)) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $if ((px.len as int64) < gsat_mul(n, dim)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    u <- 0; $while (u < n * dim) { px[u as uint64] <- gunit(rs); u += 1; }
+    u <- 0;
+    $while (u < n) {
+        v <- u + 1;
+        $while (v < n) {
+            dist2 <- 0.0; d <- 0;
+            $while (d < dim) { diff <- px[(u * dim + d) as uint64] - px[(v * dim + d) as uint64]; dist2 += diff * diff; d += 1; }
+            $if (dist2 <= radius * radius) { $if (!rg_put(src, dst, m, u, v)) { $ret 0 - ERR_GALGO_CAPACITY; } }
+            v += 1;
+        }
+        u += 1;
+    }
+    $ret n;
+}
+
+$fn:"random_labeled_tree"(int64 n, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 i <- 0;
+    *m <- 0;
+    $if (n < 0 || n > 100000000) { $ret 0 - ERR_GALGO_PARAM_RANGE; }
+    $if (n < 2) { $ret n; }
+    $if (!gneed(ws, 3 * n + 4)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    $var: &[int64] code <- ws[1:((n - 1) as uint64)];
+    $var: &[int64] dws <- ws[((n + 1) as uint64):((3 * n + 4) as uint64)];
+    i <- 0; $while (i < n - 2) { code[i as uint64] <- grand_below(rs, n); i += 1; }
+    $var: int64 st <- 0;
+    $if (!gneed(src, n - 1) || !gneed(dst, n - 1)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    st <- prufer_decode(n, code, src, dst, dws);
+    $if (st != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    *m <- n - 1;
+    $ret n;
+}
+
+# Wilson: ws holds in-tree flags (n), next pointers (n), component labels (n), union find (n), state
+$fn:"random_spanning_tree"(int64 n, &[int64] off, &[int64] cols, int64 seed, &[int64] src, &[int64] dst, &int64 m, &[int64] ws) -> int64 {
+    $var: int64 comps <- 0;
+    $var: int64 root <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 deg <- 0;
+    $var: int64 i <- 0;
+    *m <- 0;
+    $if (gcheck(n, off, cols, 0 - 1) != 0) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (n == 0) { $ret 0; }
+    $if (!gneed(ws, 4 * n + 1) || !gneed(src, n - 1) || !gneed(dst, n - 1)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $var: &[int64] lab <- ws[((2 * n) as uint64):((3 * n) as uint64)];
+    $var: &[int64] dsu <- ws[((3 * n) as uint64):((4 * n) as uint64)];
+    comps <- weakly_connected_components(n, off, cols, lab, dsu);
+    $if (comps != 1) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+    $var: &[int64] rs <- ws[((4 * n) as uint64):((4 * n + 1) as uint64)];
+    rs[0] <- seed; $if (seed == 0) { rs[0] <- 88172645463325252; }
+    gfill(ws, 0, 2 * n, 0);
+    root <- grand_below(rs, n);
+    ws[root as uint64] <- 1;
+    i <- 0;
+    $while (i < n) {
+        u <- i;
+        $while (ws[u as uint64] == 0) {
+            deg <- off[(u + 1) as uint64] - off[u as uint64];
+            $if (deg == 0) { $ret 0 - ERR_GALGO_NOT_CONNECTED; }
+            v <- cols[(off[u as uint64] + grand_below(rs, deg)) as uint64];
+            ws[(n + u) as uint64] <- v; u <- v;
+        }
+        u <- i;
+        $while (ws[u as uint64] == 0) { ws[u as uint64] <- 1; $if (!rg_put(src, dst, m, u, ws[(n + u) as uint64])) { $ret 0 - ERR_GALGO_CAPACITY; } u <- ws[(n + u) as uint64]; }
+        i += 1;
+    }
+    $ret n;
+}
+
+# edge list in place; ws: state, edge table
+$fn:"rewire_double_edge_swap"(int64 n, int64 m, &[int64] eu, &[int64] ev, int64 nswap, int64 max_tries, int64 seed, &[int64] ws) -> int64 {
+    $var: int64 done <- 0;
+    $var: int64 tries <- 0;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 c <- 0;
+    $var: int64 d <- 0;
+    $if (n < 0 || m < 0 || nswap < 0 || max_tries < 0 || n > 2000000000 || !gneed(eu, m) || !gneed(ev, m)) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+    $if (!gneed(ws, 2 * m + 5)) { $ret 0 - ERR_GALGO_CAPACITY; }
+    $if (m < 2) { $if (nswap > 0) { $ret 0 - ERR_GALGO_PARAM_RANGE; } $ret 0; }
+    rg_seed(ws, seed);
+    $var: &[int64] rs <- ws[0:1];
+    $var: &[int64] tbl <- ws[1:((2 * m + 5) as uint64)];
+    ghs_clear(tbl);
+    i <- 0;
+    $while (i < m) {
+        $if (eu[i as uint64] < 0 || eu[i as uint64] >= n || ev[i as uint64] < 0 || ev[i as uint64] >= n || eu[i as uint64] == ev[i as uint64]) { $ret 0 - ERR_GALGO_INVALID_ARGUMENT; }
+        $if (ghs_add(tbl, rg_edge_key(n, eu[i as uint64], ev[i as uint64])) != 1) { $ret 0 - ERR_GALGO_MULTIEDGE_UNSUPPORTED; }
+        i += 1;
+    }
+    $while (done < nswap) {
+        tries += 1;
+        $if (tries > max_tries) { $ret 0 - ERR_GALGO_ITERATION_LIMIT; }
+        i <- grand_below(rs, m); j <- grand_below(rs, m);
+        $if (i == j) { $continue; }
+        a <- eu[i as uint64]; b <- ev[i as uint64]; c <- eu[j as uint64]; d <- ev[j as uint64];
+        # swap ends: (a, d) and (c, b)
+        $if (a == d || c == b) { $continue; }
+        $if (ghs_has(tbl, rg_edge_key(n, a, d)) || ghs_has(tbl, rg_edge_key(n, c, b))) { $continue; }
+        ghs_del(tbl, rg_edge_key(n, a, b)); ghs_del(tbl, rg_edge_key(n, c, d));
+        ghs_add(tbl, rg_edge_key(n, a, d)); ghs_add(tbl, rg_edge_key(n, c, b));
+        ev[i as uint64] <- d; ev[j as uint64] <- b;
+        done += 1;
+    }
+    $ret done;
+}
