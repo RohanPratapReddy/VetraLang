@@ -68,6 +68,13 @@ function freeparams(txt,    t, w, n, p, plist, seen, i, c, j, nx) {
 }
 {
     f = $0; delete LOC; delete DEC
+    prefix = ""
+    # leading pack definitions (superposition_rule, multivariate_product_rule, chain_rule of the conventions, section 30.7) are kept as they are
+    while (f ~ /^\$fn: ?"[a-z_]*_rule"\(\$(var|callable) \*/) {
+        e = depth_end(f); if (e == 0) break
+        prefix = prefix (prefix != "" ? "\n" : "") substr(f, 1, e)
+        f = substr(f, e + 1); sub(/^[ \t]*;[ \t]*/, "", f)
+    }
     unit = ""
     if (f ~ /[\[{]/ && f !~ /^\$fn:/) unit = "$skip_unit;"
     else if (f ~ /^\$fn:/) {
@@ -90,6 +97,7 @@ function freeparams(txt,    t, w, n, p, plist, seen, i, c, j, nx) {
             unit = "$fn:\"form_main\"(" pm ") -> float64 {" b " }"
         }
     }
+    if (prefix != "" && unit != "$skip_unit;") unit = prefix "\n" unit
     print unit
     print "#form_break"
 }

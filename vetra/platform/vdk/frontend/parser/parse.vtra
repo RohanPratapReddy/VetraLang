@@ -125,10 +125,23 @@ $fn:"fp_prec"() -> uint64 {
     $ret 0;
 }
 
+# brace group literal of a pack argument: `{a, b}`, `{{x}, {y}}`, `{k <- v}`, `{}` (docs/conventions/struct,classes-and-functions.md section 30.7); node 0x7007
+$fn:"fp_group"() {
+    $var: uint64 id <- fp_open(0x7007);
+    fp_adv();
+    $while (!fp_isp("}") && fp_k() != FL_T_EOF) {
+        $if (fp_isp("{")) { fp_group(); } $else { fp_expr(false); $if (fp_isp("<-")) { fp_adv(); fp_expr(false); } }
+        $if (fp_isp(",")) { fp_adv(); } $else { $break; }
+    }
+    $if (fp_isp("}")) { fp_adv(); } $else { fp_err("expected }"); }
+    fp_close(id);
+    $ret;
+}
+
 $fn:"fp_args"() {
     fp_adv();
     $while (!fp_isp(")") && fp_k() != FL_T_EOF) {
-        fp_expr(false);
+        $if (fp_isp("{")) { fp_group(); } $else { fp_expr(false); }
         $if (fp_isp(",")) { fp_adv(); } $else { $break; }
     }
     $if (fp_isp(")")) { fp_adv(); } $else { fp_err("expected )"); }
@@ -153,7 +166,7 @@ $fn:"fp_primary"(bool nst) {
             fp_adv();
             $if (pre && !fp_isp("(") && !fp_isp(";") && !fp_isp(")")) { fp_unary(nst); } $else {
             $while (fp_isp("::") && (fp_kn(1) == FL_T_IDENT || fp_kn(1) == FL_T_DOLLAR)) { fp_adv(); fp_adv(); }
-            $if (fp_isp(":")) { fp_adv(); fp_type(); } }
+            $if (fp_isp(":")) { fp_adv(); $if (fp_k() == FL_T_INT) { fp_adv(); } $else { fp_type(); } } }
         } } }
     }
     $else { $if (fp_isp("(")) {
@@ -189,7 +202,7 @@ $fn:"fp_skip_pipe"() {
 
 $fn:"fp_unary"(bool nst) {
     $var: uint64 id <- 0;
-    $if (fp_isp("-") || fp_isp("!") || fp_isp("~") || fp_isp("&") || fp_isp("*") || fp_isp("&&") || fp_isp("+")) {
+    $if (fp_isp("-") || fp_isp("!") || fp_isp("~") || fp_isp("&") || fp_isp("*") || fp_isp("**") || fp_isp("&&") || fp_isp("+")) {
         id <- fp_open(0x7002); fp_adv(); fp_unary(nst); fp_close(id); $ret;
     }
     fp_primary(nst);
@@ -392,7 +405,7 @@ $fn:"fp_stmt"() {
     $else { $if (fp_isd("$if")) { fp_if(); }
     $else { $if (fp_isd("$while")) { id <- fp_open(0xC103); fp_adv(); fp_cond(); fp_block(); fp_close(id); }
     $else { $if (fp_isd("$loop")) { id <- fp_open(0xC100); fp_adv(); fp_block(); fp_close(id); }
-    $else { $if (fp_isd("$for")) {
+    $else { $if (fp_isd("$for") || (fp_isi("for") && fp_ispn(1, "("))) {
         id <- fp_open(0xC101); fp_adv();
         $if (fp_isp("(")) { fp_skip_group(); } $else { fp_header(false); }
         fp_block(); fp_close(id);

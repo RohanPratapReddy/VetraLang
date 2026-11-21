@@ -1252,6 +1252,7 @@ Execution class: `fetch_with_retry` is `ASYNC` (`$handle[Result[Bytes, HttpError
 | Adaptor chain | `for ((i, x) in xs.iter().enumerate().skip(1).step_by(2))` | lazy, fused, zero-allocation | `rev()` requires a double-ended source |
 | Generator | `for (p in primes().take(10))` | pulls from a `$iter[T]` produced by a `$yld` function | one frame per live generator (stack-class: `$routine` stack or `$micro_routine` struct) |
 | Infinite | `loop { }` | until `break`/`$ret`/`hlt` | has type `$never` unless it contains a reachable `break` |
+| Lockstep over packs (add-only) | `for ({a, b} <- {*pa, **pb}) { ... }` (also `$for`) | the compile-time parameter packs of [`struct,classes-and-functions.md`](struct,classes-and-functions.md) Section 30.7: unrolled at conversion, no counter at run time | packs of different length are `E2113`; ordinary loops over runtime sequences keep the forms above |
 
 Float-typed loop counters are rejected in `from..to` and range forms; use `$std::iter::linspace(a, b, n)` (exactly `n` samples, endpoint included, no accumulated rounding error) or the C-style form when accumulation is truly intended.
 

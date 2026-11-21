@@ -602,6 +602,7 @@ $fn:"cv_stmt"(uint64 parent) {
         }
         $if (cv_is("$buf")) { cv_local_buf(parent); $ret; }
         $if (cv_is("$var")) {
+            $if (cv_var_untyped(parent)) { $ret; }
             $if (cv_mem_var(parent)) { $ret; }
             node <- cv_nd(44, parent);
             cv_adv(); cv_expect(":");
@@ -615,6 +616,7 @@ $fn:"cv_stmt"(uint64 parent) {
             cv_adv(); cv_adv();
             cv_expect("<-");
             cv_expr(1, ty, node);
+            cv_fimm(ty);
             cv_fit(ty);
             a <- cv_mat();
             cv_expect(";");
@@ -633,13 +635,14 @@ $fn:"cv_stmt"(uint64 parent) {
             vi <- f as uint64;
             cv_adv();
             $if (cv_is("<-")) {
-                cv_adv(); cv_expr(1, cv_vt[vi], node); cv_fit(cv_vt[vi]); a <- cv_mat(); cv_expect(";");
+                cv_adv(); cv_expr(1, cv_vt[vi], node); cv_fimm(cv_vt[vi]); cv_fit(cv_vt[vi]); a <- cv_mat(); cv_expect(";");
                 cv_vcur[vi] <- a; $ret;
             }
             op <- cv_assign_op();
             $if (op != 0) {
                 cv_adv();
                 cv_expr(1, cv_vt[vi], node);
+                cv_fimm(cv_vt[vi]);
                 cv_apply(op, 0, cv_vcur[vi], cv_vt[vi], node);
                 a <- cv_mat(); cv_expect(";");
                 cv_vcur[vi] <- a; $ret;

@@ -21,7 +21,8 @@ P|stmt|";" | block | LABEL ":" stmt | stmt_if | stmt_while | stmt_loop | stmt_fo
 P|stmt_if|DOLLAR($if) expr block { DOLLAR($else) DOLLAR($if) expr block } [ DOLLAR($else) block ]
 P|stmt_while|DOLLAR($while) expr block
 P|stmt_loop|DOLLAR($loop) block
-P|stmt_for|DOLLAR($for) group block
+P|stmt_for|( DOLLAR($for) | IDENT(for) ) group block
+P|stmt_for_lockstep|( DOLLAR($for) | IDENT(for) ) "(" "{" IDENT { "," IDENT } "}" "<-" "{" splat { "," splat } "}" ")" block   (the packs of a pack function visited together, unrolled at conversion)
 P|stmt_switch|DOLLAR($switch) [ ":" ] expr "{" { ( DOLLAR($case) expr { "," expr } | "else" ) ":" block } "}"
 P|stmt_match|DOLLAR($match) [ ":" ] expr "{" { pattern_tokens "=>" ( block | expr ) [ "," ] } "}"
 P|stmt_jump|( DOLLAR($ret) | DOLLAR($break) | DOLLAR($continue) ) [ LABEL | expr ] ";"
@@ -30,8 +31,13 @@ P|stmt_expr|expr [ assign_op expr ] ";"
 P|assign_op|"<-" | "=" | "+=" | "-=" | "*=" | "//=" | "%=" | "&=" | "|=" | "^=" | "<&s=" | ">&s=" | "/=" | "<<=" | ">>="
 P|expr|unary { binary_op unary } [ ( ".." | "..=" ) [ expr ] ]
 P|binary_op|"||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "|" | "^" | "&" | "<&s" | ">&s" | "+" | "-" | "*" | "//" | "%" (aliases "<<" ">>" "/" "**" "??" "|>" "<>")
-P|unary|( "-" | "!" | "~" | "&" | "*" | "&&" | "+" ) unary | primary { call | index | member | "?" | path_tail | cast }
-P|call|"(" [ expr { "," expr } ] ")"
+P|unary|( "-" | "!" | "~" | "&" | "*" | "**" | "&&" | "+" ) unary | primary { call | index | member | "?" | path_tail | cast }
+P|call|"(" [ arg { "," arg } ] ")"
+P|arg|expr | group | splat
+P|group|"{" [ ( group | expr [ "<-" expr ] ) { "," ( group | expr [ "<-" expr ] ) } ] "}"   (one brace group per pack parameter, node 0x7007)
+P|splat|( "*" | "**" ) unary   (a positional or a keyword pack unpacked into a call or a group)
+P|pack_param|DOLLAR($var) ( "*" | "**" ) IDENT | DOLLAR($callable) "*" IDENT   (inside the parameter list of item_fn)
+P|pack_pop|IDENT "." IDENT(pop) "(" DOLLAR($idx) ":" INT ")"   (a call whose argument is the named index)
 P|index|"[" ... "]" [ struct_literal ]
 P|member|( "." | "?." ) ( IDENT | INT | FLOAT | DOLLAR | "*" )
 P|path_tail|"::" ( IDENT | DOLLAR )

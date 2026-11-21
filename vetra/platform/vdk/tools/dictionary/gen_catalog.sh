@@ -61,7 +61,7 @@ sec != "" && /^\| `0x[0-9A-F]+` \|/ {
 awk "$clean"'/^\| `0x0[0-9A-F]+` \| `__/ { n=split($0,c,"|"); print "dunder\t" clean(c[3]) "\tfmt:" clean(c[2]) "\tengine singleton " clean(c[3]) " (" clean(c[4]) " class)\t-\t1\t" }' "$fmt/vetra-dunders.md" > "$tmp.dun"
 awk -F'\t' "$clean"'
 /^#/ { next }
-function hv(h) { return index("0123456789ABCDEF", toupper(h)) - 1 }
+function hv(h,    i, v) { v = 0; for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789ABCDEF", toupper(substr(h, i, 1))) - 1; return v }
 { code = 32768 + hv($1) * 256 + hv($3); print "syntax_element\t" clean($4) "\tfmt:" sprintf("0x%04X", code) "\t" clean($5) "\t-\t0\tcategory " clean($2) "; carried by " clean($6) }' "$fmt/syntax_elements.tsv" > "$tmp.syn"
 awk "$clean"'
 /^\| / {

@@ -13,7 +13,7 @@ while getopts j:b:o: o; do case $o in j) JOBS=$OPTARG ;; b) BATCH=$OPTARG ;; o) 
 shift $((OPTIND - 1))
 CSV=${1:-$VETRA/../docs/adv-math-calc/calculus/grad/derivatives-unified.csv}
 export LC_ALL=C
-if [ -z "$OUT" ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/hexcache.XXXXXX") || exit 99; trap 'rm -rf "$OUT"' EXIT; else mkdir -p "$OUT"; fi
+if [ -z "$OUT" ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/hexcache_XXXXXX") || exit 99; trap 'rm -rf "$OUT"' EXIT; else mkdir -p "$OUT"; fi
 if [ -z "${HEXCONV:-}" ] || [ ! -x "$HEXCONV" ]; then
     if [ ! -x "${BOOT_COMPILER:-}" ]; then
         PRIM=$(sh "$VETRA/platform/vdk/seed/build.sh" release "$OUT/prim" | tail -n 1) || { echo "fill_hex_cache.sh: primitive build failed" >&2; exit 2; }
@@ -45,7 +45,7 @@ if [ "$(wc -l < "$c.res")" -ne "$(wc -l < "$c")" ]; then
     done < "$c"
 fi
 EOS
-ls "$OUT"/chunks/c* | grep -v '\.' | xargs -P "$JOBS" -n 1 sh "$OUT/one.sh"
+find "$OUT/chunks" -type f -name 'c[0-9]*' ! -name '*.*' | LC_ALL=C sort | xargs -P "$JOBS" -n 1 sh "$OUT/one.sh"   # the filter is on the file name: a dot in the folder name must not matter
 cat "$OUT"/chunks/c*.res > "$OUT/results"
 paste -d '\t' "$OUT/results" "$OUT/forms" | awk -F '\t' -v ok="$OUT/cache" -v bad="$OUT/refused" '
     substr($1, 1, 3) == "ok " { print substr($1, 4) "\t" $2 > ok; next }

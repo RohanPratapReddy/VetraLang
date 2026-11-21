@@ -62,3 +62,21 @@ The script rewrites the CSV in place, is idempotent (columns 41 to 44 are recomp
 Float literals: integer constants of float expressions are written with a decimal point (`1.0`, `2.0 * x`), because the front end refuses `float64` mixed with integer operands; the exponent of `**` stays an integer.
 
 Files: `derivative_segments.awk` (generator), `derivative_segments.sh` (in-place driver), `fill_hex_cache.sh`, `wrap_forms.awk`, `hex_convert_main.vtra` (hex columns), test `tests/tools/derivative_segments_test.sh`.
+
+## Pack forms of the rule rows (add-only, 2026-11-21)
+
+The rows of kind `Rule` whose expression is a superposition of abstract function calls of the differentiation variable (constant factor, sum, difference, linear combination: `c * f(x)`, `f(x) + g(x)`, `f(x) - g(x)`, `a*f(x) + b*g(x)`), a product of such calls (`f(x) * g(x)`) or a chain of calls (`f(g(x))`, `f(u)`) get one more form in column 41 and a pack derivative in column 42, written with the compile-time packs of `docs/conventions/struct,classes-and-functions.md` Section 30.7:
+
+| Shape of the expression | Definition used | Value form (column 41) | Derivative (column 42) |
+| :--- | :--- | :--- | :--- |
+| sum of terms `k_i * f_i(x)` | `superposition_rule` | `superposition_rule({k1, k2}, {f, g}, {{x}, {x}}, {{}, {}})` | the same call over the derivative callables: `superposition_rule({k1, k2}, {df, dg}, {{x}, {x}}, {{}, {}})` |
+| product `f_1(x) * .. * f_n(x)` | `multivariate_product_rule` | `multivariate_product_rule({f, g}, {{x}, {x}}, {{}, {}})` | the sum over i of the product with the i-th factor replaced by its derivative: `multivariate_product_rule({df, g}, ..) + multivariate_product_rule({f, dg}, ..)` |
+| chain `f_n(..f_1(x))` | `chain_rule` (innermost callable first) | `chain_rule({g, f}, {{x}, {}}, {{}, {}})` | the product of the derivatives, each at the value of the chain below it: `multivariate_product_rule({dg, df}, {{x}, {chain_rule({g}, {{x}}, {{}})}}, {{}, {}})` |
+
+Each pack form is one text: the `$fn` definition(s) of the rule function (the owner's text), a wrapper `$fn:"seg_p<hex>p"(fn(float64) -> float64 f, .., float64 x) -> float64 { $ret <pack call>; }` over the parameters of the row, and the call `y <- seg_p<hex>p(f, .., x)` (derivative: `seg_p<hex>pd`, `dy <-`). `wrap_forms.awk` keeps the leading rule definitions as they are and builds `form_main` from the wrapper. The abstract functions are function-valued parameters, so the converter instantiates the rule once per shape with `$callable` parameters (indirect calls).
+
+The derivative replaces the old column 42 text of the row only when it is `#exact`: the value of the pack derivative, built as a tree over the same sample callables as the other `#exact` checks (`f = sin`, `g = u*u + 1`, `h = exp(u/2)` with their analytic derivatives, `selfcheck`), equals the central difference of the expression. The check evaluates the tree that the pack call denotes (the pack functions themselves have no oracle run in this tool); the conversion check is the VBF verifier (`hex` columns). Rows changed: pids `0x0000`, `0x0001`, `0x0002`, `0x0003`, `0x0007`, `0x000e`, `0x00b6`. Not covered (no pack function expresses them): quotient and reciprocal rules, the power rules, rows whose terms are plain variables (`(u + v)'`), `n`-term sums without calls, matrix and integral rules.
+
+## Precedence of the unary minus (add-only, 2026-11-21)
+
+The conventions (`constants,notations-and-operators.md` Section 2.4, and the front end) bind a unary minus tighter than `**`: `-x**2` is `(-x)**2` in Vetra. The expression texts of the registry read `-x**2` the mathematical way, as `-(x**2)`, and the parser of this tool keeps that reading. The printer now writes the operand of a negation in parentheses whenever it is a power (`-(x**2)`, in the operator form `-(x * x)`), so no form relies on the precedence; every other place already parenthesised its operands (`wrap` with the binding level of each operator, the exponent in parentheses unless it is a number, a variable or a constant, `e**(..)`, `(..)**0.5`). The approximation templates start no term with a unary minus before a power.

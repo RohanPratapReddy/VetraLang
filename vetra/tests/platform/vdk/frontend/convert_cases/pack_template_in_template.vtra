@@ -1,0 +1,24 @@
+$fn: "superposition_rule"($var *const, $callable *func, $var *args, $var **kwargs){
+    $var out <- 0;
+    for ({c, f, ag, kag} <- {*const, *func, *args, **kwargs}){ out <- out + c * f(*ag, **kag); }
+    $ret out;
+}
+$fn: "multivariate_product_rule"($callable *func, $var *args, $var **kwargs){
+    $var out = 1;
+    for ({f, ag, kag} <- {*func, *args, **kwargs}){ out <- out * f(*ag, **kag); }
+    $ret out;
+}
+$fn: "chain_rule"($callable *func, $var *args, $var **kwargs){
+    $var out <- func[0](*args[0], **kwargs[0]);
+    func.pop($idx:0); args.pop($idx:0); kwargs.pop($idx:0);
+    for ({f, ag, kag} <- {*func, *args, **kwargs}){ out <- f(out); }
+    $ret out;
+}
+$fn:"sin_like"($var x) -> float64 { $ret x - x * x * x / 6.0; }
+$fn:"twice_rule"($callable *func, $var *args){
+    $var out = 0;
+    for ({f, ag} <- {*func, *args}){ out <- out + chain_rule({f, f}, {{*ag}, {}}, {{}, {}}); }
+    $ret out;
+}
+$fn:"sq"($var x) -> float64 { $ret x * x; }
+$fn:"use"($var x) -> float64 { $ret twice_rule({sq}, {{x}}); }

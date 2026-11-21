@@ -848,6 +848,8 @@ $tuple: point_3d <- (10, 25, -4);
 (x, y, z) = point_3d;                # Destructuring unpacking
 ```
 
+- **Compile-time packs (add-only).** A pack parameter (`$var *args`, `$callable *func`, `$var **kwargs`) is not a tuple, a list or a dictionary: it has no run-time representation. Its length and element kinds are fixed at the call site, `args[0]` and `args.pop($idx:0)` are compile-time selections, and a loop over packs is unrolled (`struct,classes-and-functions.md` Section 30.7). A sequence of run-time length uses `$list[T]`, `&[T]` or `$dict`, not a pack.
+
 ## 7.4. Dictionaries ($dict)
 
 - Hash-map key-value container:

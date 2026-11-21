@@ -10,6 +10,7 @@ $import: ../expressions;
 $import: ../statements;
 $import: ../items;
 $import: ../units;
+$import: ../packs;
 $import: $vbf::container;
 $import: $vbf::pools;
 $import: $vbf::text;
@@ -90,7 +91,7 @@ $fn:"cv_copy_body"(uint64 q) -> uint64 {
     $ret q;
 }
 
-$fn:"cv_convert"(&[uint8] src) -> int64 {
+$fn:"cv_convert_text"(&[uint8] src) -> int64 {
     $var: uint64 i <- 0; $var: uint64 n <- 0; $var: int64 st <- 0; $var: uint64 q <- 0; $var: uint64 imp <- 0;
     $if (src.len + cv_pre_n[0] > 4194303) { $ret 1; }
     $while (i < cv_pre_n[0]) { cv_src[i] <- cv_pre[i]; i += 1; }
@@ -99,6 +100,7 @@ $fn:"cv_convert"(&[uint8] src) -> int64 {
     cv_c[2] <- 0; cv_c[11] <- 0; cv_c[12] <- 0; cv_lt[0] <- 0; cv_sn[0] <- 0; cv_sn[1] <- 0; cv_sn[2] <- 0; cv_fn[0] <- 0; cv_kn[0] <- 0;
     n <- fl_lex(cv_src[0:src.len + cv_pre_n[0]]);
     $if (fl_stat[2] != 0 || fl_stat[3] != 0) { cv_c[0] <- 0; cv_fail("lexical error"); $ret 1; }
+    cv_norm_assign(src.len + cv_pre_n[0]);
     cv_declare();
     $if (cv_c[11] != 0) { $ret 1; }
     i <- 0;
@@ -164,4 +166,27 @@ $fn:"cv_convert_stream"(&[uint8] all) -> int64 {
     st <- cv_convert(all[start:all.len]);
     cv_pre_n[0] <- 0; cv_pre_n[1] <- 0; cv_pre_n[2] <- 0; cv_pre_n[3] <- 0;
     $ret st;
+}
+
+# entry point: compile-time packs (docs/conventions/struct,classes-and-functions.md section 30.7) are expanded to ordinary functions first, then the unit is converted
+$fn:"cv_pack_message"(uint64 e) {
+    $switch (e) {
+        $case 1: { cv_fail("pack lengths differ in a lockstep for"); }
+        $case 2: { cv_fail("pop or index position is not a compile-time position inside the pack"); }
+        $case 3: { cv_fail("callable pack element is not a function name"); }
+        $case 4: { cv_fail("template call needs one brace group per pack parameter"); }
+        $case 5: { cv_fail("keyword pack entry does not fill the parameters of the callee"); }
+        $case 6: { cv_fail("pack element used as a value without a splat or a single value"); }
+        $case 7: { cv_fail("malformed lockstep for over packs"); }
+        $case 8: { cv_fail("lockstep for names a parameter that is not a pack"); }
+        $case 9: { cv_fail("pack expansion capacity exceeded"); }
+        else: { cv_fail("pack parameter shape not in the converted subset"); }
+    }
+    $ret;
+}
+$fn:"cv_convert"(&[uint8] src) -> int64 {
+    $var: int64 pl <- pk_expand(src);
+    $if (pl == 0) { $ret cv_convert_text(src); }
+    $if (pl < 0) { cv_c[0] <- 0; cv_c[11] <- 0; cv_pack_message((0 - pl) as uint64); $ret 1; }
+    $ret cv_convert_text(pk_final[0:pl as uint64]);
 }

@@ -20,7 +20,7 @@
 | 11 | Sets | 27 | Canonical `$state_*` invariant |
 | 12 | Arrays | 28 | Tensor functions |
 | 13 | Buffers | 29 | Math-container generics |
-| 14 | Registers | 30 | Lambdas (`$lambda`), capture modes, lifetimes |
+| 14 | Registers | 30 | Lambdas (`$lambda`), capture modes, lifetimes, `$callable`, `$obj`, `$ins`, parameter packs (30.7) |
 | 15 | Queues | 31 | Cross-language comparison, migration, edge cases, testing |
 | 16 | Hash tables | | |
 
@@ -455,6 +455,7 @@ out = func(&(*args, **kwargs))
 | Keyword variadic | `**kwargs` | collected into `$dict[str, any]`; use only for forwarding wrappers; typed APIs should prefer a config `$struct` |
 | Unpack at call | `f(*list, **map)` | positional / keyword expansion |
 | Reference pass | `func(&(*args, **kwargs))` | passes the unpacked pack by reference |
+| Compile-time pack (add-only) | `$var *args`, `$callable *func`, `$var **kwargs`; call `f({a, b}, {g, h}, {{x}, {y}}, {{}, {}})`; unpack `f(*ag, **kag)` | the shape of a pack is fixed at each call site, the function is instantiated per shape and loops over packs are unrolled (Section 30.7); runtime-length sequences use `...T xs` or containers |
 | Receiver | none: no receiver parameter; `$cslf` in method bodies, `$fslf` in function-modification bodies | Section 4.5 (R3-1) |
 | Lifetimes | `['a]` + `&'a T` | Section 30.2 |
 
@@ -1201,6 +1202,8 @@ y = coords[1];
 (*vals) = coords;              # unpack all into variables
 (first, *rest) = record;       # head and tail destructuring
 ```
+
+Packs of function parameters (Section 30.7) look like tuples at the call (`f({a, b}, ..)`) but are compile-time only: `pack.pop($idx:0)` shortens the pack at conversion, it is not the tuple method.
 
 # 10. DICTIONARIES
 
@@ -2456,6 +2459,117 @@ Rules for every container type. (a) Holding: a container may hold `$obj` referen
 ## 30.6 Diagnostics added by 30.3 to 30.5 (add-only)
 
 `E2107` `E_CALLABLE_BIND_NOT_CALLABLE`, `E2108` `E_CALLABLE_NOT_COMPARABLE` (also callable as a key or in an ordered container), `E2109` `E_OBJ_REF_OUTLIVES_OBJECT`, `E2110` `E_OBJ_REF_ESCAPES_BOUNDARY`, `E2111` `E_INS_NAME_NOT_IN_CLOSED_TABLE`, `E2112` `E_CALLABLE_SIGNATURE_CONFLICT` (calls of one callable with different argument counts or a bound value of another signature).
+
+## 30.7 Variadic Parameter Packs: `$var *name`, `$callable *name`, `$var **name` (add-only, 2026-11-21)
+
+A **pack** is a parameter that stands for a sequence of arguments whose length and kinds are fixed at every call site. Vetra is statically typed and its intermediate form (VBF) is SSA with fixed value counts, so packs are COMPILE-TIME packs, in the way of C++ variadic templates and not of Python `*args` (a runtime tuple): the shape of a pack is a property of the call, the function is instantiated once per distinct shape, and every loop over a pack is unrolled when the unit is converted. A sequence whose length is only known while the program runs is not a pack: it uses the container types (`$list[T]`, `&[T]`, `$dict`, Sections 8 to 12 and 3.4).
+
+### 30.7.1 Grammar
+
+```text
+pack_param      := "$var" "*" name            # value pack: each element is a group of values (30.7.2)
+                 | "$callable" "*" name       # callable pack: each element is one call target (30.3), named at compile time
+                 | "$var" "**" name           # keyword pack: each element is a group of named values
+pack_function   := "$fn" ":" string "(" { fixed_param "," } pack_param { "," pack_param } ")" [ "->" type ] block
+pack_call       := name "(" { expr "," } group { "," group } ")"       # fixed arguments first, then one brace group per pack parameter, in parameter order
+group           := "{" [ element { "," element } ] "}"
+element         := expr                       # a group of one value (value pack), or the name of a function (callable pack)
+                 | "{" [ expr { "," expr } ] "}"                       # a group of values (value pack)
+                 | "{" [ name "<-" expr { "," name "<-" expr } ] "}"   # a keyword group (keyword pack); {} is the empty group
+splat_call      := target "(" { "*" pack_ref | "**" pack_ref | expr } ")"     # unpack a positional group and a keyword group into one call
+lockstep_for    := ( "for" | "$for" ) "(" "{" name { "," name } "}" "<-" "{" splat { "," splat } "}" ")" block
+splat           := "*" pack_name | "**" pack_name
+pack_ref        := loop_name | pack_name "[" integer "]"
+pack_pop        := pack_name "." "pop" "(" "$idx" ":" integer ")" ";"
+```
+
+Fixed (ordinary) parameters may precede the pack parameters; a fixed parameter after a pack parameter is refused. `$callable **name` is refused (keyword values are values). The function name of a pack function is a string, like every `$fn` (the call site uses the identifier).
+
+### 30.7.2 Elements, groups and typing
+
+| Pack kind | What one element is | Parameters of an instance | Typing |
+| :--- | :--- | :--- | :--- |
+| `$var *name` | a group of `m >= 0` values; a bare expression `x` is a group of one | one `$var` parameter per value, named `name_E_J` (element E, value J, counted from zero) | each value is a `$var`: `float64` unless a `$var: T` form says otherwise (30.3); an integer immediate converts exactly to a float constant |
+| `$callable *name` | one call target: the name of a `$fn` of the unit (a compile-time call target), or the name of a `$callable` variable or parameter of the caller | a `$fn` name: none, the call target is substituted in the body and every call is a direct call; a callable variable: one `$callable` parameter `name_E`, the body calls it indirectly (`call.ind`), so one instance serves every variable of that position | the signature is the signature of the named `$fn`, or the inferred signature of the callable variable (30.3); a target that is neither (a lambda, a closure, a bound method, an expression) is refused (`E2115`) |
+| `$var **name` | a keyword group `{k <- v, ..}` (possibly empty); the names are compile-time identifiers | one `$var` parameter per entry, named `name_E_K` | as `$var *name`; the names are resolved against the parameter names of the callee at the splat call (30.7.4) |
+
+Result type: a declared `-> T` wins; a pack function that declares none and executes `$ret expr;` returns `float64` (the default `$var` type of 30.3). The three functions of the owner's sample (30.7.8) declare no result type.
+
+An element is bound by its position: the pack `{sin_like, cos_like}` has element 0 = `sin_like`, element 1 = `cos_like`. Packs that are iterated together must have the same length (30.7.3).
+
+### 30.7.3 Lockstep `for` over packs (decision: error on length mismatch)
+
+`for ({a, b, c} <- {*pa, *pb, **pc}) { body }` visits the packs in lockstep: iteration `i` binds `a` to element `i` of `pa`, `b` to element `i` of `pb`, `c` to element `i` of `pc`. The loop is unrolled at conversion: the body is emitted once per iteration, each copy in its own block (so `$var` names declared in the body are local to one iteration), and no loop counter exists at run time. The packs may be of different kinds (the sample mixes a value pack, a callable pack, a value pack and a keyword pack).
+
+- **Length rule (decision).** All packs of one `for` must have the same current length; a mismatch is the compile-time error `E2113 E_PACK_LENGTH_MISMATCH` (front end: `pack lengths differ in a lockstep for`). Python `zip` stops at the shortest and silently drops values; Vetra refuses, because a pack length is known at compile time, so a mismatch is always a mistake. Truncation is written explicitly with `pop`.
+- **Spelling (decision).** The loops document spells the statement `for (`; the converter's own loop keyword is `$for`. Both spellings are accepted for the lockstep form and mean the same (the dollar form is the canonical keyword spelling, `for` is the documented bare alias, as with `$ret` and `ret`). The ordinary range and sequence loops keep their forms (`conditional,control-and-loops.md` Section 4).
+- **Binding.** `a`, `b`, `c` are names of elements: `a` of a value pack with a single value is that value (`c * f(..)`); a group is used through a splat (`*ag`); a callable element is a call target (`f(..)` or passing `f` on as a call target); a keyword group is used through `**kag`. Using a group of several values as one value is `E2118`.
+- **Zero iterations.** Empty packs give a loop that emits nothing.
+
+### 30.7.4 Splat calls, indexing, `pop`
+
+- **Splat call.** `f(*ag, **kag)` expands the positional group `ag` into positional arguments and the keyword group `kag` into the remaining parameters of `f` by name. Names are resolved at conversion against the parameter names of the callee: the positional values fill the first parameters, the keyword entries must name exactly the next parameters (any order); a name that is not the parameter at its position is `E2117 E_PACK_KEYWORD_UNRESOLVED` (front end: `keyword pack entry does not fill the parameters of the callee`). A keyword pack never selects a function or a parameter by a runtime string: the names are identifiers written in the source (the exploit-class rule of `docs/engines/memory-safety.md` Section 18.11: no dispatch by runtime-supplied names).
+- **Indexing.** `func[0]`, `args[0]`, `kwargs[0]` select element 0 of a pack; the index is an integer literal (or a compile-time constant); `func[0](*args[0], **kwargs[0])` is a splat call of the first call target with the first groups. An index outside the current pack is `E2114 E_PACK_POSITION_INVALID`; an index that is not known at compile time is `E2118 E_PACK_DYNAMIC_INDEX`.
+- **`pop`.** `pack.pop($idx:n);` removes element `n` of the pack for the rest of the function body: the pack becomes shorter at compile time (the shorter pack has the shape of the original without that element). `$idx:n` is the named-index argument form: `$idx` is the index word that `$par_for` (`conditional,control-and-loops.md` Section 10.3) already uses for a position, and `name:value` is the argument form of the `$fn:`/`$var:` headers. `n` must be an integer literal; a value-dependent index is `E2118`. `pop` is legal only on a pack parameter; on any other name `x.pop(..)` keeps its meaning of the container method (Sections 8 to 11). Popping all packs by the same index keeps them aligned, as `chain_rule` in 30.7.8 does.
+- **Order.** Evaluation order of a splat call: positional values left to right, then keyword values in the order of the callee's parameters.
+
+### 30.7.5 Instantiation and naming (monomorphization)
+
+A function with a pack parameter is a TEMPLATE: it is not converted by itself and has no entity until it is called. Each call fixes a SHAPE: for every pack parameter its length; for every element of a value pack its group size; for every element of a callable pack the callee name; for every element of a keyword pack its entry names. Calls with equal shapes share one instance; a new shape makes a new instance, named deterministically `<function>__<shape>`:
+
+- the shape text lists the pack parameters in order; each pack is written as a count letter (`a` is 0, `b` is 1, `c` is 2, and so on to `z`) and `_`, then one item per element followed by `_`: the group size as a count letter for value and keyword packs (a keyword pack adds `_` and the entry name for every entry), the callee name for a callable pack (the text `_var` for a callable variable);
+- examples: `superposition_rule({2.0, 3.0}, {sin_like, cos_like}, {{x}, {x}}, {{}, {}})` is the instance `superposition_rule__c_b_b_c_sin_like_cos_like_c_b_b_c_a_a_` (two constants of one value each; two callees; two groups of one value; two empty keyword groups);
+- the instance takes the fixed parameters, then the generated `$var` parameters in pack order, element order, value order; the call site is rewritten to pass the flattened values in the same order;
+- instances are functions of the unit that contains the call; a template is not exported and is not visible to importers (an importer repeats the call, which instantiates in its own unit);
+- template calls nest: a call inside the argument group of another template call is expanded first (innermost first), and a template body may call another template; the generated instance is an ordinary function, so its calls are expanded in the next round (a bound of sixteen rounds ends a runaway chain with `E2116`);
+
+Conversion therefore needs no run-time pack: there is no tuple, no loop counter and no indirect call; callee names are substituted, so the optimizer sees direct calls it can inline. The cost is code size proportional to the number of distinct shapes, as in C++.
+
+### 30.7.6 Declarations: `=` and `<-`, untyped `$var`
+
+The conventions document `constants,notations-and-operators.md` Section 5.1 defines `<-` and `=` as the same left single assignment; the same holds in declarations: `$var out <- 0;` and `$var out = 1;` are declarations with an initializer, and `out <- out + x;` and `out = out + x;` are assignments. The converter normalizes the bare `=` inside function bodies to `<-` after lexing (outside function bodies `=` keeps its other uses: enum member values, defaults). An untyped declaration `$var out <- expr;` takes the type of its initializer; an integer immediate makes a `float64` variable (30.3). The three sample functions use both spellings in one body on purpose; the difference is only spelling.
+
+### 30.7.7 Cross-language table
+
+| Concept | Python | C++ | Rust | Go | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| positional variadic | `*args`: a runtime tuple | `Args... args`: a compile-time parameter pack | macro repetition `$($x:expr),*`; slices for runtime | `args ...T`: a runtime slice | `$var *args`: a compile-time pack of groups |
+| keyword variadic | `**kwargs`: a runtime dict | none (a struct of options) | none (a builder or struct) | none (an options struct) | `$var **kwargs`: a compile-time ordered map name to value |
+| unpack at call | `f(*a, **k)` | `f(args...)` | macro expansion | `f(args...)` | `f(*ag, **kag)` |
+| iterate | `for x in args`, `zip(a, b)` stops at the shortest | fold expressions `(... + f(args))`, `std::apply`, index sequences | macro repetition, `zip` on iterators | `for _, x := range args` | `for ({a, b} <- {*pa, *pb})` unrolled, error on a length mismatch |
+| index and remove | `args[0]`, `args.pop(0)` (runtime) | `std::get<0>(t)`, `tuple_cat` to drop | pattern `[first, rest @ ..]` | `args[0]`, `args[1:]` | `args[0]`, `args.pop($idx:0)` (compile time) |
+| callable elements | any object | callable types in the pack | closures / `fn` pointers | func values | named `$fn` only, direct calls |
+| instantiation | one function object | one instance per type list | one expansion per macro call | one function | one instance per shape, named `f__shape` |
+| runtime-length case | the same syntax | `std::vector`, `std::span` | slices | the same syntax | containers (`$list[T]`, `&[T]`) |
+
+### 30.7.8 Examples (the owner's sample, verbatim)
+
+```vetra
+$fn: "superposition_rule"($var *const, $callable *func, $var *args, $var **kwargs){
+    $var out <- 0;
+    for ({c, f, ag, kag} <- {*const, *func, *args, **kwargs}){ out <- out + c * f(*ag, **kag); }
+    $ret out;
+}
+$fn: "multivariate_product_rule"($callable *func, $var *args, $var **kwargs){
+    $var out = 1;
+    for ({f, ag, kag} <- {*func, *args, **kwargs}){ out <- out * f(*ag, **kag); }
+    $ret out;
+}
+$fn: "chain_rule"($callable *func, $var *args, $var **kwargs){
+    $var out <- func[0](*args[0], **kwargs[0]);
+    func.pop($idx:0); args.pop($idx:0); kwargs.pop($idx:0);
+    for ({f, ag, kag} <- {*func, *args, **kwargs}){ out <- f(out); }
+    $ret out;
+}
+```
+
+Calls: `superposition_rule({2.0, 3.0}, {sin_like, cos_like}, {{x}, {x}}, {{}, {}})` is `2.0 * sin_like(x) + 3.0 * cos_like(x)`; `multivariate_product_rule({sin_like, cos_like, affine}, {{x}, {x}, {y}}, {{}, {}, {slope <- x}})` is `sin_like(x) * cos_like(x) * affine(y, x)` (the keyword entry fills the second parameter of `affine`); `chain_rule({sin_like, cos_like, sin_like}, {{x}, {}, {}}, {{}, {}, {}})` is `sin_like(cos_like(sin_like(x)))` (the first function is applied to the first groups, then `pop` aligns the three packs and the loop applies the rest to the running value).
+
+### 30.7.9 Diagnostics and what is not covered
+
+New codes in the style of 30.6: `E2113` `E_PACK_LENGTH_MISMATCH` (lockstep `for` over packs of different length), `E2114` `E_PACK_POSITION_INVALID` (`pop` or index outside the current pack), `E2115` `E_PACK_ELEMENT_NOT_CALLABLE` (a callable element that is not a function name), `E2116` `E_PACK_SHAPE_MISMATCH` (a call without one brace group per pack parameter, a pack parameter shape that is not supported), `E2117` `E_PACK_KEYWORD_UNRESOLVED`, `E2118` `E_PACK_DYNAMIC_INDEX` (index or `pop` position not known at compile time, a group used as one value, a pack used as a runtime value). Front end messages: `pack lengths differ in a lockstep for`, `pop or index position is not a compile-time position inside the pack`, `callable pack element is not a function name`, `template call needs one brace group per pack parameter`, `keyword pack entry does not fill the parameters of the callee`, `pack element used as a value without a splat or a single value`, `malformed lockstep for over packs`, `lockstep for names a parameter that is not a pack`, `pack expansion capacity exceeded`, `pack parameter shape not in the converted subset`.
+
+Honest limits of the bootstrap front end (specified here, refused or absent there): (a) runtime-length packs do not exist (use containers); (b) callable pack elements are the names of a `$fn` of the same unit or of a `$callable` variable of the caller (a lambda, a closure, a bound method, a function of an imported unit named as a call target are refused or read as a variable; the single-callable form of 30.3 is the alternative); (c) value packs are `$var` (`float64`); typed packs `$var: T *name` and packs of other kinds are not converted; (d) a pack passed on whole to another template is written by splatting its elements into the group of the inner call (`g({*ag}, ..)` for a value pack, `{**kag}` for a keyword pack); a callable pack is passed element by element; (e) capacities: 16 templates, 32 elements per pack, 128 instances, 4096 expressions per call; (f) packs in methods, classes, lambdas and in imported units are not converted; (g) the lockstep `for` over ordinary values and the pack builtins (`len` of a pack, slicing of a pack) are not defined; (h) the exactness of a derived rule row is a property of the callables, not of the pack form.
 
 # 31. CROSS-LANGUAGE COMPARISON, MIGRATION, EDGE CASES & TESTING
 

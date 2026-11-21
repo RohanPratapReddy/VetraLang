@@ -185,7 +185,7 @@ function prec(n) {
     if (NT_[n] == "u") return 3
     return 9
 }
-function wrap(n, need, md,    s) { s = pr(n, md); if (prec(n) < need && !(n in HOIST)) return "(" s ")"; return s }
+function wrap(n, need, md,    s) { s = pr(n, md); if (prec(n) < need && !(n in HOIST) && unparen(s) == s) return "(" s ")"; return s }
 function numstr(v) { return v }
 function callstr(c, A, B, md,    t) {
     if (md == 1) return FDOC[c] "(" A (B != "" ? ", " B : "") ")"
@@ -226,7 +226,7 @@ function pr(n, md,    t, a, b, op) {
     if (t == "n") return (NV[n] ~ /\./ ? NV[n] : NV[n] ".0")
     if (t == "v") return NV[n]
     if (t == "k") return NV[n]
-    if (t == "u") return "-" wrap(NL[n], 4, md)
+    if (t == "u") return "-" wrap(NL[n], 5, md)   # `-x**2` is `(-x)**2` in Vetra (conventions, constants and operators, section 2.4): the operand of a negation that is a power is parenthesised, `-(x**2)`
     if (t == "a") return NV[n] "(" pr(NL[n], md) ")"
     if (t == "f") return callstr(NV[n], pr(NL[n], md), (NRt[n] ? pr(NRt[n], md) : ""), md)
     op = NV[n]
@@ -525,7 +525,7 @@ function process(rec,    F, nf0, pid, dom, kind, expr, deriv, i, k, ec, dc, d, o
     if (nf0 > 40) { rec = trunc40(rec); nf0 = csvsplit(rec, F) }
     pid = F[1]; sub(/^0x/, "", pid); pid = "p" tolower(pid)
     curpid = pid; dom = F[7]; kind = F[15]; expr = F[16]; deriv = F[17]
-    nn = 0; root = 0; nvall = 0; delete VARALL; delete ABSALL; delete ABSUSED; nf = 0; delete FSEEN; delete FORM; EVBAD = 0; NOEV = 0
+    PKOK = 0; nn = 0; root = 0; nvall = 0; delete VARALL; delete ABSALL; delete ABSUSED; nf = 0; delete FSEEN; delete FORM; EVBAD = 0; NOEV = 0
     cands(expr, 0)
     ne = nc; for (i = 1; i <= ne; i++) EC[i] = CAND[i]
     for (i = 1; i <= ne && !root; i++) { nn = 0; r = parse(EC[i]); if (r && (nv >= 1 || kind != "Rule")) { root = r } }
@@ -541,6 +541,7 @@ function process(rec,    F, nf0, pid, dom, kind, expr, deriv, i, k, ec, dc, d, o
         NOEV = noeval_scan(root)
         nv_save = nvall
         build_parsed(pid, dom)
+        PKOK = 0; if (kind == "Rule") packbuild(pid, dvn)
         # derivative
         status = "none"; droot = 0
         cands(deriv, 1)
@@ -582,6 +583,7 @@ function process(rec,    F, nf0, pid, dom, kind, expr, deriv, i, k, ec, dc, d, o
         tag = "numeric"
         dseg = "#numeric h <- 6.0554544523933395e-6 * (fabs(x) + 1.0 + fabs(fabs(x) - 1.0)) / 2.0; dy <- (pat_" pid "(x + h) - pat_" pid "(x - h)) / (2.0 * h)"
     }
+    if (PKOK) { dseg = PKDSEG; tag = "exact" }
     # assemble
     seg = "["; hx = "["
     for (i = 1; i <= nf; i++) { seg = seg (i > 1 ? ", " : "") FORM[i]; hx = hx (i > 1 ? ", " : "") hexof(FORM[i]) }
@@ -632,3 +634,137 @@ function fl(s,    out, i, n, c, j, p, run) {
     return out
 }
 function ff(v,    s) { s = sprintf("%.9g", v); if (s !~ /[.e]/) s = s ".0"; return s }
+# ---------------------------------------------------------------- pack forms (docs/conventions/struct,classes-and-functions.md section 30.7)
+# The rule rows (kind Rule) whose expression is a superposition (sum, difference, constant multiple, linear combination) of abstract function calls of the differentiation variable, a product of such
+# calls, or a chain f(g(..(x))) get the pack forms: the `$fn` definition of superposition_rule, multivariate_product_rule or chain_rule, a wrapper over the row's parameters, and the call with the pack
+# syntax. The derivative segment is written with the same functions when the value of the pack derivative equals the central difference of the expression on the sample callables (selfcheck: f = sin,
+# g = u * u + 1, h = exp(u / 2) with their analytic derivatives, the check of the `#exact` tag).
+function pdef(which) {
+    if (which == "sup") return "$fn: \"superposition_rule\"($var *const, $callable *func, $var *args, $var **kwargs){ $var out <- 0; for ({c, f, ag, kag} <- {*const, *func, *args, **kwargs}){ out <- out + c * f(*ag, **kag); } $ret out; }"
+    if (which == "prod") return "$fn: \"multivariate_product_rule\"($callable *func, $var *args, $var **kwargs){ $var out = 1; for ({f, ag, kag} <- {*func, *args, **kwargs}){ out <- out * f(*ag, **kag); } $ret out; }"
+    return "$fn: \"chain_rule\"($callable *func, $var *args, $var **kwargs){ $var out <- func[0](*args[0], **kwargs[0]); func.pop($idx:0); args.pop($idx:0); kwargs.pop($idx:0); for ({f, ag, kag} <- {*func, *args, **kwargs}){ out <- f(out); } $ret out; }"
+}
+function pk_isleafcoef(n) { return (NT_[n] == "n" || NT_[n] == "v" || NT_[n] == "k" || (NT_[n] == "u" && NT_[NL[n]] == "n")) }
+function pk_argok(a, dv) { return (NT_[NL[a]] == "v" && NV[NL[a]] == dv) }
+# terms of a sum: PKN terms, each a coefficient node PKC (0: one), a sign PKS and the abstract call PKA; 1 when the whole tree is such a sum
+function pk_sup(n, sg, dv,    t, l, r, cn, an) {
+    t = NT_[n]
+    if (t == "b" && (NV[n] == "+" || NV[n] == "-")) { if (!pk_sup(NL[n], sg, dv)) return 0; return pk_sup(NRt[n], (NV[n] == "-" ? -sg : sg), dv) }
+    if (t == "u") return pk_sup(NL[n], -sg, dv)
+    cn = 0; an = 0
+    if (t == "a") an = n
+    else if (t == "b" && NV[n] == "*") {
+        if (pk_isleafcoef(NL[n]) && NT_[NRt[n]] == "a") { cn = NL[n]; an = NRt[n] }
+        else if (pk_isleafcoef(NRt[n]) && NT_[NL[n]] == "a") { cn = NRt[n]; an = NL[n] }
+    }
+    if (!an || !pk_argok(an, dv) || PKN >= 8) return 0
+    PKN++; PKC[PKN] = cn; PKS[PKN] = sg; PKA[PKN] = an
+    return 1
+}
+function pk_prod(n, dv) {
+    if (NT_[n] == "b" && NV[n] == "*") { if (!pk_prod(NL[n], dv)) return 0; return pk_prod(NRt[n], dv) }
+    if (NT_[n] != "a" || !pk_argok(n, dv) || PKN >= 8) return 0
+    PKN++; PKA[PKN] = n
+    return 1
+}
+function pk_ctext(i,    s) {
+    if (PKC[i] == 0) s = "1.0"; else s = pr(PKC[i], 0)
+    if (PKS[i] < 0) { if (substr(s, 1, 1) == "-") s = substr(s, 2); else s = "-" s }
+    return s
+}
+function pk_ctree(i,    c) {
+    c = (PKC[i] == 0 ? newn("n", "1", 0, 0) : PKC[i])
+    if (PKS[i] < 0) c = newn("u", "-", c, 0)
+    return c
+}
+function pk_empties(k,    i, s) { s = ""; for (i = 1; i <= k; i++) s = s (i > 1 ? ", " : "") "{}"; return s }
+function pk_word(s, w) { return (s ~ ("(^|[^A-Za-z0-9_])" w "([^A-Za-z0-9_]|$)")) }
+# parameters (the callables used by the call text, then the variables) and arguments of a wrapper
+function pk_params(call, k,    i, s, nm, a) {
+    s = ""; PKARGS = ""
+    for (i = 1; i <= PKNN; i++) { nm = PKNM[i]; if (pk_word(call, nm)) { s = s (s != "" ? ", " : "") "fn(float64) -> float64 " nm; PKARGS = PKARGS (PKARGS != "" ? ", " : "") nm } }
+    for (i = 1; i <= nvall; i++) { s = s (s != "" ? ", " : "") "float64 " VARALL[i]; PKARGS = PKARGS (PKARGS != "" ? ", " : "") VARALL[i] }
+    return s
+}
+function pk_form(defs, call, nm,    p) {
+    p = pk_params(call)
+    return defs "; $fn:\"" nm "\"(" p ") -> float64 { $ret " call "; }; y <- " nm "(" PKARGS ")"
+}
+function pk_dform(defs, call, nm,    p) {
+    p = pk_params(call)
+    return defs "; $fn:\"" nm "\"(" p ") -> float64 { $ret " call "; }; dy <- " nm "(" PKARGS ")"
+}
+function pk_addname(w,    i) { for (i = 1; i <= PKNN; i++) if (PKNM[i] == w) return; PKNN++; PKNM[PKNN] = w }
+# builds the pack forms of the parsed row; sets PKOK and PKDSEG
+function packbuild(pid, dvn,    i, j, k, n, t, vals, dvals, cs, as, gs, ks, sumt, dt, ft, pt, nm, s, d, ok, df, ch, lvl, a, nodes, names, defs, term, term2, fac)
+{
+    PKOK = 0; PKDSEG = ""; PKN = 0; PKNN = 0; delete PKNM
+    if (nvall < 1 || !nabs) return
+    nm = "seg_" pid
+    if (NT_[root] != "a" && pk_sup(root, 1, dvn)) {
+        n = PKN
+        for (i = 1; i <= n; i++) pk_addname(NV[PKA[i]])
+        for (i = 1; i <= n; i++) pk_addname("d" NV[PKA[i]])
+        cs = ""; vals = ""; dvals = ""; as = ""
+        for (i = 1; i <= n; i++) { cs = cs (i > 1 ? ", " : "") pk_ctext(i); vals = vals (i > 1 ? ", " : "") NV[PKA[i]]; dvals = dvals (i > 1 ? ", " : "") "d" NV[PKA[i]]; as = as (i > 1 ? ", " : "") "{" pr(NL[PKA[i]], 0) "}" }
+        defs = pdef("sup")
+        addform(pk_form(defs, "superposition_rule({" cs "}, {" vals "}, {" as "}, {" pk_empties(n) "})", nm "p"))
+        # derivative tree: sum of coefficient times the derivative callable
+        for (i = 1; i <= n; i++) { term = newn("b", "*", pk_ctree(i), newn("a", "d" NV[PKA[i]], NL[PKA[i]])); sumt = (i == 1 ? term : newn("b", "+", sumt, term)) }
+        PKDTREE = sumt
+        PKDCALL = "superposition_rule({" cs "}, {" dvals "}, {" as "}, {" pk_empties(n) "})"
+        PKDEFS = defs
+    } else if (NT_[root] != "a" && pk_prodok(dvn)) {
+        n = PKN
+        for (i = 1; i <= n; i++) pk_addname(NV[PKA[i]])
+        for (i = 1; i <= n; i++) pk_addname("d" NV[PKA[i]])
+        vals = ""; as = ""
+        for (i = 1; i <= n; i++) { vals = vals (i > 1 ? ", " : "") NV[PKA[i]]; as = as (i > 1 ? ", " : "") "{" pr(NL[PKA[i]], 0) "}" }
+        defs = pdef("prod")
+        addform(pk_form(defs, "multivariate_product_rule({" vals "}, {" as "}, {" pk_empties(n) "})", nm "p"))
+        PKDCALL = ""
+        for (j = 1; j <= n; j++) {
+            dvals = ""
+            for (i = 1; i <= n; i++) dvals = dvals (i > 1 ? ", " : "") (i == j ? "d" : "") NV[PKA[i]]
+            PKDCALL = PKDCALL (j > 1 ? " + " : "") "multivariate_product_rule({" dvals "}, {" as "}, {" pk_empties(n) "})"
+            fac = 0
+            for (i = 1; i <= n; i++) { t = (i == j ? newn("a", "d" NV[PKA[i]], NL[PKA[i]]) : PKA[i]); fac = (fac == 0 ? t : newn("b", "*", fac, t)) }
+            sumt = (j == 1 ? fac : newn("b", "+", sumt, fac))
+        }
+        PKDTREE = sumt
+        PKDEFS = defs
+    } else if (NT_[root] == "a") {
+        # chain: the outermost call is the root; PKA[1] is the innermost
+        n = 0; a = root
+        while (NT_[a] == "a") { n++; nodes[n] = a; a = NL[a]; if (n > 7) return }
+        if (!(NT_[a] == "v" && NV[a] == dvn)) return
+        # innermost first
+        for (i = 1; i <= n; i++) { PKA[i] = nodes[n + 1 - i]; pk_addname(NV[PKA[i]]) }
+        for (i = 1; i <= n; i++) pk_addname("d" NV[PKA[i]])
+        vals = ""; as = ""
+        for (i = 1; i <= n; i++) { vals = vals (i > 1 ? ", " : "") NV[PKA[i]]; as = as (i > 1 ? ", " : "") (i == 1 ? "{" dvn "}" : "{}") }
+        defs = pdef("chain")
+        addform(pk_form(defs, "chain_rule({" vals "}, {" as "}, {" pk_empties(n) "})", nm "p"))
+        # derivative: product of the derivatives, each at the value of the chain below it
+        dvals = ""; as = ""
+        for (i = 1; i <= n; i++) {
+            dvals = dvals (i > 1 ? ", " : "") "d" NV[PKA[i]]
+            if (i == 1) as = "{" dvn "}"
+            else {
+                vals = ""; ch = ""
+                for (j = 1; j < i; j++) { vals = vals (j > 1 ? ", " : "") NV[PKA[j]]; ch = ch (j > 1 ? ", " : "") (j == 1 ? "{" dvn "}" : "{}") }
+                as = as ", {chain_rule({" vals "}, {" ch "}, {" pk_empties(i - 1) "})}"
+            }
+            t = newn("a", "d" NV[PKA[i]], NL[PKA[i]])
+            sumt = (i == 1 ? t : newn("b", "*", sumt, t))
+        }
+        PKDTREE = sumt
+        PKDCALL = "multivariate_product_rule({" dvals "}, {" as "}, {" pk_empties(n) "})"
+        PKDEFS = pdef("prod") "; " defs
+    } else return
+    if (selfcheck(root, PKDTREE, dvn) == "ok") {
+        PKOK = 1
+        PKDSEG = "#exact " pk_dform(PKDEFS, PKDCALL, nm "pd")
+    }
+}
+function pk_prodok(dv) { PKN = 0; if (!pk_prod(root, dv)) return 0; return (PKN >= 2) }

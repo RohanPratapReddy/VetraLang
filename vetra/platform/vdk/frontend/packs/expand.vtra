@@ -1,0 +1,655 @@
+$lang: 1;
+$import: ../lexer;
+# expand.vtra : compile-time packs (docs/conventions/struct,classes-and-functions.md section 30.7). A function with a pack parameter (`$var *name`, `$callable *name`, `$var **name`) is a template: every call
+# with a distinct pack shape (counts, callee names, keyword names) gets one instance function with ordinary parameters, the body unrolled (lockstep `for` over packs, `pop($idx:n)`, `pack[n]`, splat calls).
+# Call syntax: one brace group per pack parameter, in parameter order: `rule({2.0, 3.0}, {f, g}, {{x}, {y, z}}, {{}, {k <- v}})`.
+$buf[uint8:4194304] pk_src;
+$buf[uint8:4194304] pk_out;
+$buf[uint8:1048576] pk_inst;
+$buf[uint8:4194304] pk_final;
+$buf[uint64:4] pk_n;
+$buf[uint64:4] pk_cur;
+$buf[uint64:4] pk_err;
+$buf[uint64:4] pk_at;
+
+# templates
+$buf[uint64:16] pk_t_name;
+$buf[uint64:16] pk_t_hdr;
+$buf[uint64:16] pk_t_open;
+$buf[uint64:16] pk_t_close;
+$buf[uint64:16] pk_t_body;
+$buf[uint64:16] pk_t_end;
+$buf[uint64:16] pk_t_np;
+$buf[uint64:16] pk_t_nfix;
+$buf[uint64:256] pk_p_kind;
+$buf[uint64:256] pk_p_s;
+$buf[uint64:256] pk_p_e;
+$buf[uint64:4] pk_nt;
+# current call: per parameter index k the original element count, the current list, elements (k * 32 + i): group size and first expression
+$buf[uint64:16] pk_pn;
+$buf[uint64:16] pk_pc;
+$buf[uint64:512] pk_pl;
+$buf[uint64:512] pk_e_m;
+$buf[uint64:512] pk_e_x;
+$buf[uint64:512] pk_e_v;
+$buf[uint64:4096] pk_x_s;
+$buf[uint64:4096] pk_x_e;
+$buf[uint64:4096] pk_x_nm;
+$buf[uint64:4] pk_xn;
+# loop variable bindings: name token, parameter index, original element index
+$buf[uint64:256] pk_b_tok;
+$buf[uint64:256] pk_b_k;
+$buf[uint64:256] pk_b_el;
+$buf[uint64:4] pk_nb;
+# instances: shape text and template
+$buf[uint8:65536] pk_shs;
+$buf[uint64:128] pk_i_off;
+$buf[uint64:128] pk_i_len;
+$buf[uint64:128] pk_i_t;
+$buf[uint64:4] pk_ni;
+$buf[uint8:1024] pk_sh;
+
+$fn:"pk_kind"(uint64 i) -> uint64 { $ret fl_tk_kind[i] as uint64; }
+$fn:"pk_len"(uint64 i) -> uint64 { $ret (fl_tk_b[i] as uint64) - (fl_tk_a[i] as uint64); }
+$fn:"pk_teq"(uint64 i, str t) -> bool {
+    $var: uint64 a <- fl_tk_a[i] as uint64; $var: uint64 k <- 0;
+    $if (pk_len(i) != t.len) { $ret false; }
+    $while (k < t.len) { $if (pk_src[a + k] != t[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+$fn:"pk_same"(uint64 i, uint64 j) -> bool {
+    $var: uint64 a <- fl_tk_a[i] as uint64; $var: uint64 b <- fl_tk_a[j] as uint64; $var: uint64 n <- pk_len(i); $var: uint64 k <- 0;
+    $if (pk_len(j) != n) { $ret false; }
+    $while (k < n) { $if (pk_src[a + k] != pk_src[b + k]) { $ret false; } k += 1; }
+    $ret true;
+}
+$fn:"pk_punct"(uint64 i, str t) -> bool { $ret i < fl_stat[0] && pk_kind(i) == FL_T_PUNCT && pk_teq(i, t); }
+$fn:"pk_open"(uint64 i) -> bool { $ret pk_punct(i, "(") || pk_punct(i, "[") || pk_punct(i, "{"); }
+$fn:"pk_close"(uint64 i) -> bool { $ret pk_punct(i, ")") || pk_punct(i, "]") || pk_punct(i, "}"); }
+# index of the closer matching the opener at i (the last token when unbalanced)
+$fn:"pk_match"(uint64 i) -> uint64 {
+    $var: uint64 d <- 0; $var: uint64 j <- i;
+    $while (j < fl_stat[0]) {
+        $if (pk_open(j)) { d += 1; }
+        $else { $if (pk_close(j)) { d -= 1; $if (d == 0) { $ret j; } } }
+        j += 1;
+    }
+    $ret fl_stat[0] - 1;
+}
+# index of the first top level comma at or after i, or to
+$fn:"pk_comma"(uint64 i, uint64 to) -> uint64 {
+    $var: uint64 d <- 0; $var: uint64 j <- i;
+    $while (j < to) {
+        $if (pk_open(j)) { d += 1; }
+        $else { $if (pk_close(j)) { $if (d > 0) { d -= 1; } }
+        $else { $if (d == 0 && pk_punct(j, ",")) { $ret j; } } }
+        j += 1;
+    }
+    $ret to;
+}
+
+# output (pk_cur 0: the unit text, 1: the instance functions)
+$fn:"pk_putb"(uint64 b) {
+    $if (pk_cur[0] == 0) {
+        $if (pk_n[0] < 4194304) { pk_out[pk_n[0]] <- b as uint8; pk_n[0] += 1; } $else { pk_err[0] <- 9; }
+    } $else {
+        $if (pk_n[1] < 1048576) { pk_inst[pk_n[1]] <- b as uint8; pk_n[1] += 1; } $else { pk_err[0] <- 9; }
+    }
+    $ret;
+}
+$fn:"pk_w"(str t) { $var: uint64 k <- 0; $while (k < t.len) { pk_putb(t[k] as uint64); k += 1; } $ret; }
+$fn:"pk_wtok"(uint64 i) {
+    $var: uint64 a <- fl_tk_a[i] as uint64; $var: uint64 b <- fl_tk_b[i] as uint64;
+    $while (a < b) { pk_putb(pk_src[a] as uint64); a += 1; }
+    $ret;
+}
+$fn:"pk_wrange"(uint64 s, uint64 e) {
+    $var: uint64 a <- fl_tk_a[s] as uint64; $var: uint64 b <- fl_tk_b[e - 1] as uint64;
+    $while (a < b) { pk_putb(pk_src[a] as uint64); a += 1; }
+    $ret;
+}
+$fn:"pk_wnum"(uint64 v) {
+    $var: uint64 d <- 1;
+    $while (v // d >= 10) { d *= 10; }
+    $while (d > 0) { pk_putb(48 + (v // d) % 10); d //= 10; }
+    $ret;
+}
+# shape text
+$fn:"pk_shb"(uint64 b) { $if (pk_n[2] < 1000) { pk_sh[pk_n[2]] <- b as uint8; pk_n[2] += 1; } $else { pk_err[0] <- 9; } $ret; }
+$fn:"pk_shtok"(uint64 i) { $var: uint64 a <- fl_tk_a[i] as uint64; $var: uint64 b <- fl_tk_b[i] as uint64; $while (a < b) { pk_shb(pk_src[a] as uint64); a += 1; } $ret; }
+# a string token `"name"` equals the identifier token j
+$fn:"pk_name_is"(uint64 s, uint64 j) -> bool {
+    $var: uint64 a <- fl_tk_a[s] as uint64; $var: uint64 b <- fl_tk_a[j] as uint64; $var: uint64 n <- pk_len(j); $var: uint64 k <- 0;
+    $if (pk_len(s) != n + 2) { $ret false; }
+    $while (k < n) { $if (pk_src[a + 1 + k] != pk_src[b + k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+# the pack parameters of a template: classify the parameter range [s, e)
+$fn:"pk_classify"(uint64 s, uint64 e) -> uint64 {
+    $if (e == s + 3 && pk_kind(s) == FL_T_DOLLAR && pk_kind(s + 1) == FL_T_PUNCT && pk_kind(s + 2) == FL_T_IDENT) {
+        $if (pk_teq(s, "$var") && pk_teq(s + 1, "*")) { $ret 1; }
+        $if (pk_teq(s, "$callable") && pk_teq(s + 1, "*")) { $ret 2; }
+        $if (pk_teq(s, "$var") && pk_teq(s + 1, "**")) { $ret 3; }
+        $if (pk_teq(s, "$callable") && pk_teq(s + 1, "**")) { $ret 99; }
+    }
+    $ret 0;
+}
+
+$fn:"pk_scan"() -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 d <- 0; $var: uint64 n <- fl_stat[0]; $var: uint64 o <- 0; $var: uint64 c <- 0; $var: uint64 b <- 0; $var: uint64 e <- 0;
+    $var: uint64 s <- 0; $var: uint64 ce <- 0; $var: uint64 k <- 0; $var: uint64 t <- 0; $var: uint64 cl <- 0; $var: bool packs <- false; $var: bool seen <- false;
+    $while (i < n) {
+        $if (pk_punct(i, "{")) { d += 1; }
+        $else { $if (pk_punct(i, "}")) { $if (d > 0) { d -= 1; } }
+        $else { $if (d == 0 && pk_kind(i) == FL_T_DOLLAR && pk_teq(i, "$fn") && i + 3 < n && pk_punct(i + 1, ":") && pk_kind(i + 2) == FL_T_STRING && pk_punct(i + 3, "(")) {
+            o <- i + 3; c <- pk_match(o); b <- c + 1;
+            $while (b < n && !pk_punct(b, "{") && !pk_punct(b, ";")) { b += 1; }
+            $if (b < n && pk_punct(b, "{")) {
+                e <- pk_match(b);
+                t <- pk_nt[0]; packs <- false; seen <- false; k <- 0; s <- o + 1;
+                $while (s < c && k < 16) {
+                    ce <- pk_comma(s, c);
+                    cl <- pk_classify(s, ce);
+                    $if (cl == 99 || (cl == 0 && seen)) { pk_err[0] <- 11; $ret 0; }
+                    $if (cl != 0) { packs <- true; seen <- true; }
+                    $if (t < 16) { pk_p_kind[t * 16 + k] <- cl; pk_p_s[t * 16 + k] <- s; pk_p_e[t * 16 + k] <- ce; }
+                    k += 1; s <- ce + 1;
+                }
+                $if (packs) {
+                    $if (t >= 16) { pk_err[0] <- 9; $ret 0; }
+                    pk_t_name[t] <- i + 2; pk_t_hdr[t] <- i; pk_t_open[t] <- o; pk_t_close[t] <- c; pk_t_body[t] <- b; pk_t_end[t] <- e; pk_t_np[t] <- k;
+                    k <- 0; $while (k < pk_t_np[t] && pk_p_kind[t * 16 + k] == 0) { k += 1; }
+                    pk_t_nfix[t] <- k;
+                    pk_nt[0] <- t + 1;
+                }
+                i <- e;
+            }
+        } } }
+        i += 1;
+    }
+    $ret pk_nt[0];
+}
+
+# the template whose name is the identifier token i (-1: none)
+$fn:"pk_find_t"(uint64 i) -> int64 {
+    $var: uint64 t <- 0;
+    $while (t < pk_nt[0]) { $if (pk_name_is(pk_t_name[t], i)) { $ret t as int64; } t += 1; }
+    $ret 0 - 1;
+}
+
+# ---- calls of a template: tables of the pack shapes
+# the group `{...}` or bare expression range [s, e) of an element: register its expressions; returns the number of expressions
+$fn:"pk_add_x"(uint64 s, uint64 e, uint64 nm) -> bool {
+    $var: uint64 x <- pk_xn[0];
+    $if (x >= 4096) { pk_err[0] <- 9; $ret false; }
+    pk_x_s[x] <- s; pk_x_e[x] <- e; pk_x_nm[x] <- nm; pk_xn[0] <- x + 1;
+    $ret true;
+}
+$fn:"pk_parse_elem"(uint64 t, uint64 k, uint64 idx, uint64 s, uint64 e) -> bool {
+    $var: uint64 kind <- pk_p_kind[t * 16 + k]; $var: bool group <- false; $var: uint64 m <- 0; $var: uint64 a <- 0; $var: uint64 ce <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 q <- 0;
+    pk_e_x[k * 32 + idx] <- pk_xn[0];
+    $if (e > s + 1 && pk_punct(s, "{") && pk_match(s) == e - 1) { group <- true; }
+    $if (kind == 2) {
+        $if (group || e != s + 1 || pk_kind(s) != FL_T_IDENT) { pk_err[0] <- 3; $ret false; }
+        $if (!pk_add_x(s, e, 0)) { $ret false; }
+        pk_e_m[k * 32 + idx] <- 1; pk_e_v[k * 32 + idx] <- 0; $if (pk_find_fn(s) == 0) { pk_e_v[k * 32 + idx] <- 1; } $ret true;
+    }
+    $if (kind == 3 && !(group || (e == s + 2 && pk_punct(s, "{")))) { pk_err[0] <- 11; $ret false; }
+    $if (!group) {
+        $if (e == s + 2 && pk_punct(s, "{")) { pk_e_m[k * 32 + idx] <- 0; $ret true; }
+        $if (!pk_add_x(s, e, 0)) { $ret false; }
+        pk_e_m[k * 32 + idx] <- 1; $ret true;
+    }
+    lo <- s + 1; hi <- e - 1; a <- lo;
+    $while (a < hi) {
+        ce <- pk_comma(a, hi);
+        $if (kind == 3) {
+            $if (!(ce > a + 2 && pk_kind(a) == FL_T_IDENT && pk_punct(a + 1, "<-"))) { pk_err[0] <- 11; $ret false; }
+            $if (!pk_add_x(a + 2, ce, a)) { $ret false; }
+        } $else {
+            $if (ce == a) { pk_err[0] <- 11; $ret false; }
+            $if (!pk_add_x(a, ce, 0)) { $ret false; }
+        }
+        m += 1; a <- ce + 1;
+    }
+    pk_e_m[k * 32 + idx] <- m;
+    $ret true;
+}
+
+# parse the call at o (the opening parenthesis) of template t; the fixed arguments are written to the output by the caller from pk_f_s/pk_f_e
+$buf[uint64:16] pk_f_s;
+$buf[uint64:16] pk_f_e;
+$fn:"pk_parse_call"(uint64 t, uint64 o) -> bool {
+    $var: uint64 c <- pk_match(o); $var: uint64 np <- pk_t_np[t]; $var: uint64 nf <- pk_t_nfix[t]; $var: uint64 a <- o + 1; $var: uint64 ce <- 0; $var: uint64 k <- 0; $var: uint64 n <- 0;
+    $var: uint64 idx <- 0; $var: uint64 es <- 0; $var: uint64 ee <- 0; $var: uint64 q <- 0;
+    pk_xn[0] <- 0;
+    $while (a < c) {
+        ce <- pk_comma(a, c);
+        $if (k >= np) { pk_err[0] <- 4; $ret false; }
+        $if (k < nf) { pk_f_s[k] <- a; pk_f_e[k] <- ce; }
+        $else {
+            $if (!(ce > a + 1 && pk_punct(a, "{") && pk_match(a) == ce - 1)) { pk_err[0] <- 11; $ret false; }
+            idx <- 0; es <- a + 1; q <- ce - 1;
+            $while (es < q) {
+                ee <- pk_comma(es, q);
+                $if (idx >= 32) { pk_err[0] <- 9; $ret false; }
+                $if (!pk_parse_elem(t, k, idx, es, ee)) { $ret false; }
+                idx += 1; es <- ee + 1;
+            }
+            pk_pn[k] <- idx; pk_pc[k] <- idx;
+        }
+        k += 1; a <- ce + 1;
+    }
+    $if (k != np) { pk_err[0] <- 4; $ret false; }
+    k <- nf;
+    $while (k < np) {
+        n <- 0; $while (n < pk_pn[k]) { pk_pl[k * 32 + n] <- n; n += 1; }
+        k += 1;
+    }
+    $ret true;
+}
+
+# the shape text of the parsed call: count of each pack, then per element the group size, the callee or the keyword names
+$fn:"pk_shape"(uint64 t) {
+    $var: uint64 np <- pk_t_np[t]; $var: uint64 k <- pk_t_nfix[t]; $var: uint64 i <- 0; $var: uint64 x <- 0; $var: uint64 j <- 0; $var: uint64 kind <- 0; $var: uint64 m <- 0;
+    pk_n[2] <- 0;
+    $while (k < np) {
+        kind <- pk_p_kind[t * 16 + k];
+        pk_shb(97 + pk_pn[k]); pk_shb('_');
+        i <- 0;
+        $while (i < pk_pn[k]) {
+            m <- pk_e_m[k * 32 + i]; x <- pk_e_x[k * 32 + i];
+            $if (kind == 2) { $if (pk_e_v[k * 32 + i] == 1) { pk_shb(95); pk_shb(118); pk_shb(97); pk_shb(114); } $else { pk_shtok(pk_x_s[x]); } }
+            $else { pk_shb(97 + m); $if (kind == 3) { j <- 0; $while (j < m) { pk_shb('_'); pk_shtok(pk_x_nm[x + j]); j += 1; } } }
+            pk_shb('_');
+            i += 1;
+        }
+        k += 1;
+    }
+    $ret;
+}
+
+# the instance index of the shape of the current call (a new one is appended); sets pk_at[0] to 1 when new
+$fn:"pk_instance"(uint64 t) -> uint64 {
+    $var: uint64 j <- 0; $var: uint64 k <- 0; $var: bool same <- false; $var: uint64 off <- 0;
+    pk_at[0] <- 0;
+    $while (j < pk_ni[0]) {
+        $if (pk_i_t[j] == t && pk_i_len[j] == pk_n[2]) {
+            same <- true; k <- 0;
+            $while (k < pk_n[2]) { $if (pk_shs[pk_i_off[j] + k] != pk_sh[k]) { same <- false; } k += 1; }
+            $if (same) { $ret j; }
+        }
+        j += 1;
+    }
+    $if (pk_ni[0] >= 128) { pk_err[0] <- 9; $ret 0; }
+    j <- pk_ni[0];
+    off <- 0; $if (j > 0) { off <- pk_i_off[j - 1] + pk_i_len[j - 1]; }
+    $if (off + pk_n[2] > 65536) { pk_err[0] <- 9; $ret 0; }
+    k <- 0; $while (k < pk_n[2]) { pk_shs[off + k] <- pk_sh[k]; k += 1; }
+    pk_i_off[j] <- off; pk_i_len[j] <- pk_n[2]; pk_i_t[j] <- t; pk_ni[0] <- j + 1; pk_at[0] <- 1;
+    $ret j;
+}
+# `template__shape` as the instance name
+$fn:"pk_wname"(uint64 t) {
+    $var: uint64 a <- fl_tk_a[pk_t_name[t]] as uint64 + 1; $var: uint64 b <- fl_tk_b[pk_t_name[t]] as uint64 - 1; $var: uint64 k <- 0;
+    $while (a < b) { pk_putb(pk_src[a] as uint64); a += 1; }
+    pk_w("__");
+    $while (k < pk_n[2]) { pk_putb(pk_sh[k] as uint64); k += 1; }
+    $ret;
+}
+# the parameter name of value k, element orig, expression j: `pack_orig_j`, keyword packs `pack_orig_name`
+$fn:"pk_wparam"(uint64 t, uint64 k, uint64 orig, uint64 j) {
+    $var: uint64 x <- pk_e_x[k * 32 + orig] + j;
+    pk_wtok(pk_p_s[t * 16 + k] + 2); pk_putb('_'); pk_wnum(orig); pk_putb('_');
+    $if (pk_p_kind[t * 16 + k] == 3) { pk_wtok(pk_x_nm[x]); } $else { pk_wnum(j); }
+    $ret;
+}
+
+# ---- body emission
+$fn:"pk_pack_of"(uint64 t, uint64 i) -> int64 {
+    $var: uint64 k <- pk_t_nfix[t];
+    $while (k < pk_t_np[t]) { $if (pk_same(pk_p_s[t * 16 + k] + 2, i)) { $ret k as int64; } k += 1; }
+    $ret 0 - 1;
+}
+$fn:"pk_bound"(uint64 i) -> int64 {
+    $var: uint64 b <- pk_nb[0];
+    $while (b > 0) { b -= 1; $if (pk_same(pk_b_tok[b], i)) { $ret b as int64; } }
+    $ret 0 - 1;
+}
+# the element named at token i (a loop variable, or `pack[n]`): packs k, orig element, and the token after the reference; false when i is neither
+$buf[uint64:8] pk_r;
+$fn:"pk_ref"(uint64 t, uint64 i) -> bool {
+    $var: int64 b <- pk_bound(i); $var: int64 k <- 0; $var: uint64 v <- 0; $var: uint64 j <- 0;
+    $if (pk_kind(i) != FL_T_IDENT) { $ret false; }
+    $if (b >= 0) { pk_r[0] <- pk_b_k[b as uint64]; pk_r[1] <- pk_b_el[b as uint64]; pk_r[2] <- i + 1; $ret true; }
+    k <- pk_pack_of(t, i);
+    $if (k >= 0 && pk_punct(i + 1, "[") && pk_kind(i + 2) == FL_T_INT && pk_punct(i + 3, "]")) {
+        j <- 0; $var: uint64 p <- fl_tk_a[i + 2] as uint64; $while (p < (fl_tk_b[i + 2] as uint64)) { j <- j * 10 + (pk_src[p] as uint64 - 48); p += 1; }
+        $if (j >= pk_pc[k as uint64]) { pk_err[0] <- 2; $ret false; }
+        pk_r[0] <- k as uint64; pk_r[1] <- pk_pl[(k as uint64) * 32 + j]; pk_r[2] <- i + 4; $ret true;
+    }
+    $ret false;
+}
+
+$fn:"pk_find_fn"(uint64 name) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- fl_stat[0];
+    $while (i + 3 < n) {
+        $if (pk_kind(i) == FL_T_DOLLAR && pk_teq(i, "$fn") && pk_punct(i + 1, ":") && pk_kind(i + 2) == FL_T_STRING && pk_name_is(i + 2, name) && pk_punct(i + 3, "(")) { $ret i + 3; }
+        i += 1;
+    }
+    $ret 0;
+}
+# name token of parameter number want of the function whose parameter list opens at o (0: none)
+$fn:"pk_param_name"(uint64 o, uint64 want) -> uint64 {
+    $var: uint64 c <- pk_match(o); $var: uint64 s <- o + 1; $var: uint64 ce <- 0; $var: uint64 k <- 0; $var: uint64 q <- 0; $var: uint64 nm <- 0;
+    $while (s < c) {
+        ce <- pk_comma(s, c);
+        $if (k == want) {
+            q <- s; nm <- 0;
+            $while (q < ce && !pk_punct(q, "<-")) { $if (pk_kind(q) == FL_T_IDENT) { nm <- q; } q += 1; }
+            $ret nm;
+        }
+        k += 1; s <- ce + 1;
+    }
+    $ret 0;
+}
+
+$buf[uint64:32] pk_kw_x;
+$buf[uint64:32] pk_kw_k;
+$buf[uint64:32] pk_kw_el;
+$buf[uint64:4] pk_kwn;
+
+$fn:"pk_emit"(uint64 t, uint64 s, uint64 e) {
+    $var: uint64 i <- s; $var: int64 b <- 0; $var: uint64 k <- 0; $var: uint64 orig <- 0; $var: uint64 m <- 0; $var: uint64 j <- 0; $var: uint64 kind <- 0;
+    $while (i < e && pk_err[0] == 0) {
+        # lockstep for over packs: for ({a, b} <- {*p, **q}) { body }   (also `$for`)
+        $if ((pk_teq(i, "for") || pk_teq(i, "$for")) && pk_punct(i + 1, "(") && pk_punct(i + 2, "{")) {
+            i <- pk_zip(t, i);
+            $if (pk_err[0] != 0) { $ret; }
+        } $else {
+        # pop statement: pack.pop($idx:n);
+        $if (pk_kind(i) == FL_T_IDENT && pk_punct(i + 1, ".") && pk_teq(i + 2, "pop") && pk_punct(i + 3, "(") && pk_kind(i + 4) == FL_T_DOLLAR && pk_teq(i + 4, "$idx") && pk_bound(i) < 0 && pk_pack_of(t, i) >= 0) {
+            $if (!(pk_punct(i + 5, ":") && pk_kind(i + 6) == FL_T_INT && pk_punct(i + 7, ")"))) { pk_err[0] <- 2; $ret; }
+            k <- pk_pack_of(t, i) as uint64; j <- 0; orig <- fl_tk_a[i + 6] as uint64;
+            $while (orig < (fl_tk_b[i + 6] as uint64)) { j <- j * 10 + (pk_src[orig] as uint64 - 48); orig += 1; }
+            $if (j >= pk_pc[k]) { pk_err[0] <- 2; $ret; }
+            m <- j; $while (m + 1 < pk_pc[k]) { pk_pl[k * 32 + m] <- pk_pl[k * 32 + m + 1]; m += 1; }
+            pk_pc[k] <- pk_pc[k] - 1;
+            i <- i + 8; $if (pk_punct(i, ";")) { i += 1; }
+        } $else {
+        $if (pk_ref(t, i)) {
+            k <- pk_r[0]; orig <- pk_r[1]; kind <- pk_p_kind[t * 16 + k]; m <- pk_e_m[k * 32 + orig];
+            $if (kind == 2) {
+                $if (pk_punct(pk_r[2], "(")) { i <- pk_call(t, pk_x_s[pk_e_x[k * 32 + orig]], pk_r[2], k, orig); }
+                $else { $if (pk_e_v[k * 32 + orig] == 1) { pk_wcvar(t, k, orig); } $else { pk_wtok(pk_x_s[pk_e_x[k * 32 + orig]]); } pk_putb(32); i <- pk_r[2]; }
+            } $else {
+                $if (kind == 1 && m == 1) { pk_wparam(t, k, orig, 0); pk_putb(' '); i <- pk_r[2]; }
+                $else { pk_err[0] <- 6; $ret; }
+            }
+        } $else {
+            $if (pk_err[0] != 0) { $ret; }
+            $if ((pk_punct(i, "*") || pk_punct(i, "**")) && i > 0 && (pk_punct(i - 1, "(") || pk_punct(i - 1, ",") || pk_punct(i - 1, "{")) && pk_ref(t, i + 1)) {
+                k <- pk_r[0]; orig <- pk_r[1]; m <- pk_e_m[k * 32 + orig]; j <- 0;
+                $if (pk_punct(i, "*") && pk_p_kind[t * 16 + k] == 1) {
+                    $while (j < m) { $if (j > 0) { pk_w(", "); } pk_wparam(t, k, orig, j); j += 1; }
+                } $else { $if (pk_punct(i, "**") && pk_p_kind[t * 16 + k] == 3) {
+                    $while (j < m) { $if (j > 0) { pk_w(", "); } pk_wtok(pk_x_nm[pk_e_x[k * 32 + orig] + j]); pk_w(" <- "); pk_wparam(t, k, orig, j); j += 1; }
+                } $else { pk_err[0] <- 6; $ret; } }
+                pk_putb(32); i <- pk_r[2];
+            } $else {
+            pk_wtok(i); $if (pk_punct(i, ";") || pk_punct(i, "{") || pk_punct(i, "}")) { pk_putb(10); } $else { pk_putb(' '); }
+            i += 1; }
+        } } }
+    }
+    $ret;
+}
+
+# `callee(args)`: the callee identifier token cal, the opening parenthesis o; returns the token after the closing parenthesis
+$fn:"pk_call"(uint64 t, uint64 cal, uint64 o, uint64 ck, uint64 co) -> uint64 {
+    $var: uint64 c <- pk_match(o); $var: uint64 a <- o + 1; $var: uint64 ce <- 0; $var: bool first <- true; $var: uint64 np <- 0; $var: uint64 k <- 0; $var: uint64 orig <- 0; $var: uint64 m <- 0; $var: uint64 j <- 0;
+    $var: uint64 fo <- 0; $var: uint64 nm <- 0; $var: uint64 kn <- 0; $var: uint64 q <- 0; $var: uint64 found <- 0; $var: uint64 mark <- 0;
+    $if (pk_e_v[ck * 32 + co] == 1) { pk_wcvar(t, ck, co); } $else { pk_wtok(cal); }
+    pk_putb(40);
+    pk_kwn[0] <- 0;
+    $while (a < c && pk_err[0] == 0) {
+        ce <- pk_comma(a, c);
+        $if (pk_punct(a, "*") && pk_ref(t, a + 1) && pk_r[2] == ce && pk_p_kind[t * 16 + pk_r[0]] == 1) {
+            k <- pk_r[0]; orig <- pk_r[1]; m <- pk_e_m[k * 32 + orig]; j <- 0;
+            $while (j < m) { $if (!first) { pk_w(", "); } first <- false; pk_wparam(t, k, orig, j); np += 1; j += 1; }
+        } $else { $if (pk_punct(a, "**") && pk_ref(t, a + 1) && pk_r[2] == ce && pk_p_kind[t * 16 + pk_r[0]] == 3) {
+            k <- pk_r[0]; orig <- pk_r[1]; m <- pk_e_m[k * 32 + orig]; j <- 0;
+            $while (j < m) {
+                $if (pk_kwn[0] >= 32) { pk_err[0] <- 9; $ret c + 1; }
+                pk_kw_x[pk_kwn[0]] <- pk_e_x[k * 32 + orig] + j; pk_kw_k[pk_kwn[0]] <- k; pk_kw_el[pk_kwn[0]] <- orig; pk_kwn[0] += 1; j += 1;
+            }
+        } $else {
+            $if (!first) { pk_w(", "); } first <- false;
+            pk_emit(t, a, ce); np += 1;
+        } }
+        a <- ce + 1;
+    }
+    $if (pk_kwn[0] > 0 && pk_err[0] == 0) {
+        fo <- 0; $if (pk_e_v[ck * 32 + co] == 0) { fo <- pk_find_fn(cal); }
+        $if (fo == 0) { pk_err[0] <- 5; $ret c + 1; }
+        kn <- 0;
+        $while (kn < pk_kwn[0] && pk_err[0] == 0) {
+            found <- 0;
+            q <- 0;
+            $while (q < pk_kwn[0]) {
+                nm <- pk_param_name(fo, np + kn);
+                $if (nm != 0 && pk_same(nm, pk_x_nm[pk_kw_x[q]])) { found <- q + 1; }
+                q += 1;
+            }
+            $if (found == 0) { pk_err[0] <- 5; $ret c + 1; }
+            $if (!first) { pk_w(", "); } first <- false;
+            pk_wparam(t, pk_kw_k[found - 1], pk_kw_el[found - 1], pk_kw_x[found - 1] - pk_e_x[pk_kw_k[found - 1] * 32 + pk_kw_el[found - 1]]);
+            kn += 1;
+        }
+    }
+    pk_putb(')'); pk_putb(' ');
+    $ret c + 1;
+}
+
+# for ({a, b} <- {*p, **q}) { body }: unrolled in lockstep; the lengths of the packs must be equal; returns the token after the loop
+$fn:"pk_zip"(uint64 t, uint64 i) -> uint64 {
+    $var: uint64 p <- i + 1; $var: uint64 pe <- pk_match(p); $var: uint64 hb <- p + 1; $var: uint64 he <- pk_match(hb); $var: uint64 ob <- he + 2; $var: uint64 oe <- 0; $var: uint64 body <- 0; $var: uint64 bend <- 0;
+    $var: uint64 n <- 0; $var: uint64 a <- 0; $var: uint64 ce <- 0; $var: uint64 len <- 0; $var: uint64 it <- 0; $var: uint64 q <- 0; $var: int64 k <- 0; $var: uint64 nb <- pk_nb[0];
+    $if (!(pk_punct(he + 1, "<-") && pk_punct(ob, "{"))) { pk_err[0] <- 7; $ret pe + 1; }
+    oe <- pk_match(ob);
+    $if (oe + 1 != pe) { pk_err[0] <- 7; $ret pe + 1; }
+    body <- pe + 1;
+    $if (!pk_punct(body, "{")) { pk_err[0] <- 7; $ret pe + 1; }
+    bend <- pk_match(body);
+    # names
+    a <- hb + 1;
+    $while (a < he) {
+        ce <- pk_comma(a, he);
+        $if (ce != a + 1 || pk_kind(a) != FL_T_IDENT || n >= 8) { pk_err[0] <- 7; $ret bend + 1; }
+        pk_b_tok[nb + n] <- a; n += 1; a <- ce + 1;
+    }
+    # sources
+    q <- 0; a <- ob + 1;
+    $while (a < oe) {
+        ce <- pk_comma(a, oe);
+        $if (ce != a + 2 || !(pk_punct(a, "*") || pk_punct(a, "**")) || pk_kind(a + 1) != FL_T_IDENT || q >= 8) { pk_err[0] <- 7; $ret bend + 1; }
+        k <- pk_pack_of(t, a + 1);
+        $if (k < 0) { pk_err[0] <- 8; $ret bend + 1; }
+        pk_b_k[nb + q] <- k as uint64; q += 1; a <- ce + 1;
+    }
+    $if (q != n || n == 0) { pk_err[0] <- 7; $ret bend + 1; }
+    len <- pk_pc[pk_b_k[nb + 0]];
+    q <- 1; $while (q < n) { $if (pk_pc[pk_b_k[nb + q]] != len) { pk_err[0] <- 1; $ret bend + 1; } q += 1; }
+    it <- 0;
+    $while (it < len && pk_err[0] == 0) {
+        q <- 0;
+        $while (q < n) {
+            pk_b_tok[nb + q] <- pk_b_tok[nb + q]; pk_b_k[nb + q] <- pk_b_k[nb + q]; pk_b_el[nb + q] <- pk_pl[pk_b_k[nb + q] * 32 + it]; q += 1;
+        }
+        pk_nb[0] <- nb + n;
+        pk_w("{\n");
+        pk_emit(t, body + 1, bend);
+        pk_w("}\n");
+        pk_nb[0] <- nb;
+        it += 1;
+    }
+    $ret bend + 1;
+}
+
+# one instance function of template t for the shape in the tables
+$fn:"pk_gen"(uint64 t) {
+    $var: uint64 np <- pk_t_np[t]; $var: uint64 k <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: bool first <- true; $var: uint64 s <- 0; $var: uint64 m <- 0; $var: uint64 x <- 0; $var: bool val <- false;
+    pk_w("$fn:\""); pk_wname(t); pk_w("\"(");
+    k <- 0;
+    $while (k < pk_t_nfix[t]) {
+        $if (!first) { pk_w(", "); } first <- false;
+        pk_wrange(pk_p_s[t * 16 + k], pk_p_e[t * 16 + k]);
+        k += 1;
+    }
+    k <- pk_t_nfix[t];
+    $while (k < np) {
+        $if (pk_p_kind[t * 16 + k] != 2) {
+            i <- 0;
+            $while (i < pk_pn[k]) {
+                m <- pk_e_m[k * 32 + i]; j <- 0;
+                $while (j < m) { $if (!first) { pk_w(", "); } first <- false; pk_w("$var "); pk_wparam(t, k, i, j); j += 1; }
+                i += 1;
+            }
+        } $else {
+            i <- 0;
+            $while (i < pk_pn[k]) { $if (pk_e_v[k * 32 + i] == 1) { $if (!first) { pk_w(", "); } first <- false; pk_w("$callable "); pk_wcvar(t, k, i); } i += 1; }
+        }
+        k += 1;
+    }
+    pk_w(")");
+    # the declared result, or float64 when the body returns a value (the default type of `$var`)
+    s <- pk_t_close[t] + 1;
+    $if (s < pk_t_body[t]) { pk_putb(' '); pk_wrange(s, pk_t_body[t]); }
+    $else {
+        i <- pk_t_body[t];
+        $while (i + 1 < pk_t_end[t]) { $if (pk_kind(i) == FL_T_DOLLAR && pk_teq(i, "$ret") && !pk_punct(i + 1, ";")) { val <- true; } i += 1; }
+        $if (val) { pk_w(" -> float64"); }
+    }
+    pk_w(" {\n");
+    pk_nb[0] <- 0;
+    pk_emit(t, pk_t_body[t] + 1, pk_t_end[t]);
+    pk_w("}\n");
+    $ret;
+}
+
+$fn:"pk_flush"(uint64 a, uint64 b) { $while (a < b) { pk_putb(pk_src[a] as uint64); a += 1; } $ret; }
+# the parameter name of a callable pack element that is a callable variable of the caller: `pack_orig`
+$fn:"pk_wcvar"(uint64 t, uint64 k, uint64 orig) { pk_wtok(pk_p_s[t * 16 + k] + 2); pk_putb('_'); pk_wnum(orig); $ret; }
+# a template call inside the token range [a, b)
+$fn:"pk_has_tcall"(uint64 a, uint64 b) -> bool {
+    $while (a < b) {
+        $if (pk_kind(a) == FL_T_IDENT && pk_punct(a + 1, "(") && (a == 0 || !(pk_punct(a - 1, ".") || pk_punct(a - 1, "::"))) && pk_find_t(a) >= 0) { $ret true; }
+        a += 1;
+    }
+    $ret false;
+}
+
+# one pass over the token stream of pk_src: template calls whose arguments hold no template call are rewritten into instance calls and their instances are generated; the template
+# definitions are copied (drop false) or removed (drop true); the result (text, a newline, the instances) is left in pk_final. Returns its length, or the negated error. pk_at[1] counts the deferred calls.
+$fn:"pk_pass"(bool drop) -> int64 {
+    $var: uint64 n <- fl_stat[0]; $var: uint64 i <- 0; $var: uint64 copied <- 0; $var: uint64 t <- 0; $var: int64 ti <- 0; $var: uint64 c <- 0; $var: uint64 k <- 0; $var: bool first <- true;
+    $var: uint64 inst <- 0; $var: uint64 j <- 0; $var: uint64 m <- 0; $var: uint64 q <- 0; $var: uint64 pl <- 0;
+    pk_n[0] <- 0; pk_n[1] <- 0; pk_cur[0] <- 0; pk_at[1] <- 0; pk_at[2] <- 0; pk_nb[0] <- 0;
+    $while (i < n && pk_err[0] == 0) {
+        q <- 0; t <- 0;
+        $while (t < pk_nt[0]) { $if (pk_t_hdr[t] == i) { q <- t + 1; } t += 1; }
+        $if (q != 0) {
+            t <- q - 1;
+            $if (drop) {
+                pk_flush(copied, fl_tk_a[i] as uint64);
+                copied <- fl_tk_b[pk_t_end[t]] as uint64;
+            }
+            i <- pk_t_end[t] + 1;
+        } $else {
+            $if (pk_kind(i) == FL_T_IDENT && pk_punct(i + 1, "(") && (i == 0 || !(pk_punct(i - 1, ".") || pk_punct(i - 1, "::")))) {
+                ti <- pk_find_t(i);
+                $if (ti >= 0) {
+                    t <- ti as uint64; c <- pk_match(i + 1);
+                    $if (pk_has_tcall(i + 2, c)) { pk_at[1] += 1; i += 1; }
+                    $else {
+                    pk_flush(copied, fl_tk_a[i] as uint64);
+                    $if (!pk_parse_call(t, i + 1)) { $ret 0 - (pk_err[0] as int64); }
+                    pk_shape(t);
+                    inst <- pk_instance(t);
+                    pk_wname(t); pk_putb('(');
+                    first <- true; k <- 0;
+                    $while (k < pk_t_nfix[t]) { $if (!first) { pk_w(", "); } first <- false; pk_wrange(pk_f_s[k], pk_f_e[k]); k += 1; }
+                    $while (k < pk_t_np[t]) {
+                        $if (pk_p_kind[t * 16 + k] != 2) {
+                            j <- 0;
+                            $while (j < pk_pn[k]) {
+                                m <- pk_e_m[k * 32 + j]; q <- 0;
+                                $while (q < m) {
+                                    $if (!first) { pk_w(", "); } first <- false;
+                                    pk_wrange(pk_x_s[pk_e_x[k * 32 + j] + q], pk_x_e[pk_e_x[k * 32 + j] + q]);
+                                    q += 1;
+                                }
+                                j += 1;
+                            }
+                        } $else {
+                            j <- 0;
+                            $while (j < pk_pn[k]) { $if (pk_e_v[k * 32 + j] == 1) { $if (!first) { pk_w(", "); } first <- false; pk_wrange(pk_x_s[pk_e_x[k * 32 + j]], pk_x_e[pk_e_x[k * 32 + j]]); } j += 1; }
+                        }
+                        k += 1;
+                    }
+                    pk_putb(')');
+                    $if (pk_at[0] == 1) { pk_cur[0] <- 1; pk_gen(t); pk_cur[0] <- 0; pk_at[2] += 1; }
+                    copied <- fl_tk_b[c] as uint64;
+                    i <- c + 1;
+                    }
+                } $else { i += 1; }
+            } $else { i += 1; }
+        }
+    }
+    $if (pk_err[0] != 0) { $ret 0 - (pk_err[0] as int64); }
+    pk_flush(copied, fl_tk_b[n - 1] as uint64);
+    $if (pk_n[0] + pk_n[1] + 1 > 4194303) { $ret 0 - 9; }
+    i <- 0; $while (i < pk_n[0]) { pk_final[i] <- pk_out[i]; i += 1; }
+    pk_final[i] <- '\n'; i += 1;
+    j <- 0; $while (j < pk_n[1]) { pk_final[i + j] <- pk_inst[j]; j += 1; }
+    $ret (i + j) as int64;
+}
+
+# the expansion of the unit src: 0 unchanged (no template), the length of the text in pk_final, or the negated error number
+$fn:"pk_expand"(&[uint8] src) -> int64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 a <- 0; $var: int64 r <- 0; $var: uint64 pass <- 0;
+    $if (src.len > 4194303) { $ret 0; }
+    i <- 0; $while (i < src.len) { pk_src[i] <- src[i]; i += 1; }
+    pk_nt[0] <- 0; pk_n[0] <- 0; pk_n[1] <- 0; pk_n[2] <- 0; pk_err[0] <- 0; pk_ni[0] <- 0; pk_nb[0] <- 0; pk_cur[0] <- 0;
+    n <- fl_lex(pk_src[0:src.len]);
+    $if (fl_stat[2] != 0 || fl_stat[3] != 0) { $ret 0; }
+    # cheap exit: no `*` or `**` right after `$var` or `$callable`
+    k <- 0; a <- 0;
+    $while (k + 2 < n && a == 0) {
+        $if (pk_kind(k) == FL_T_DOLLAR && (pk_teq(k, "$var") || pk_teq(k, "$callable")) && (pk_punct(k + 1, "*") || pk_punct(k + 1, "**")) && pk_kind(k + 2) == FL_T_IDENT) { a <- 1; }
+        k += 1;
+    }
+    $if (a == 0) { $ret 0; }
+    pk_nt[0] <- 0;
+    pk_scan();
+    $if (pk_err[0] != 0) { $ret 0 - (pk_err[0] as int64); }
+    $if (pk_nt[0] == 0) { $ret 0; }
+    # passes: innermost template calls first (a call whose arguments hold a template call waits), then the removal of the definitions
+    $loop {
+        r <- pk_pass(false);
+        $if (r < 0) { $ret r; }
+        pass += 1;
+        $if ((pk_at[1] == 0 && pk_at[2] == 0) || pass >= 16) { $break; }
+        i <- 0; $while (i < (r as uint64)) { pk_src[i] <- pk_final[i]; i += 1; }
+        n <- fl_lex(pk_src[0:r as uint64]);
+        pk_nt[0] <- 0; pk_scan();
+        $if (pk_err[0] != 0) { $ret 0 - (pk_err[0] as int64); }
+    }
+    $if (pk_at[1] != 0 || pk_at[2] != 0) { $ret 0 - 9; }
+    i <- 0; $while (i < (r as uint64)) { pk_src[i] <- pk_final[i]; i += 1; }
+    n <- fl_lex(pk_src[0:r as uint64]);
+    pk_nt[0] <- 0; pk_scan();
+    $if (pk_err[0] != 0) { $ret 0 - (pk_err[0] as int64); }
+    r <- pk_pass(true);
+    $ret r;
+}
