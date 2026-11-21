@@ -67,6 +67,10 @@ Kinds 48 to 63 (all assigned since 2.1) are assigned by this set (VBF reserves t
 | 63 | `RPAR` | partial-module recovery | yes | 2 | no | same |
 
 | 64 | `RLNK` | recovery links keyed by VBF inode id (kind number PENDING CONVENTION, band exhausted) | yes | 1 | no | [`21-recovery-inode-links.md`](21-recovery-inode-links.md) |
+| 68 | `RFBL` | foreign blocks: text, header, pins (add-only, revision 2.5) | yes | 2 | no | [`24-foreign-recovery-records.md`](24-foreign-recovery-records.md) |
+| 69 | `RFMP` | foreign span map | yes | 1 | no | same |
+| 70 | `RFNM` | foreign names and spelling | yes | 1 | no | same |
+| 71 | `RFRC` | per-language construct records | yes | 2 | no | same |
 
 Table order is ascending by kind; empty sections are omitted (VBF canonical rule on empty sections). `DCVW` is never omitted because a module with `DCV` and no wraps is meaningful (recovery policy 0, see [`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) Section 3), so `DCVW` with count 0 is the one-byte payload `00`.
 

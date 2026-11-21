@@ -189,7 +189,11 @@ Kinds below `32` are **core** (they determine generated code); kinds `32` and ab
 | 14 | `FREC` | function record chunk (stream form; folded into `FLOW` in canonical form) | yes | stream form | [`24-replacing-the-syntax-tree.md`](24-replacing-the-syntax-tree.md) Section 4 |
 | 15 | `INST` | generic instantiation table | yes | with `GENI` | same |
 | 16 | `INOD` | inode section: one fixed-size record per entity (tree links, direct and indirect edge slots) | yes | with `INOD` feature use | [`26-inode-linked-structure.md`](26-inode-linked-structure.md) |
-| 17 to 30 | reserved core | assigned by later minors; unknown kind in this range without `OPTIONAL` is a refusal | yes | no | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) |
+| 17 | `PGLM` | polyglot manifest: languages, tool pins, blocks (add-only, revision 2.4) | yes | with `POLY` | [`32-polyglot-sections-and-foreign-lowering.md`](32-polyglot-sections-and-foreign-lowering.md) Section 3 |
+| 18 | `FTYP` | foreign type descriptors keyed by `TYPS` id | yes | with `POLY` when foreign types exist | same, Section 4 |
+| 19 | `FRIT` | foreign runtime import table | yes | when a runtime-support import is used | same, Section 5 |
+| 20 | `FPAY` | sealed foreign payloads | yes | when a block has a residual payload | same, Section 6 |
+| 21 to 30 | reserved core | assigned by later minors; unknown kind in this range without `OPTIONAL` is a refusal | yes | no | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) |
 | 31 | `TRLR` | stream trailer (framing, not hashed) | no | stream form | [`25-streaming-merge-and-async-pipeline.md`](25-streaming-merge-and-async-pipeline.md) Section 1 |
 | 32 | `DBGL` | line table keyed by function uid | no | no | [`8-debug-and-optional-sections.md`](8-debug-and-optional-sections.md) Section 2 |
 | 33 | retired | was `DBGN`; names exist only in DCVBF; a module that carries kind 33 is refused | | | |
@@ -203,7 +207,9 @@ Kinds below `32` are **core** (they determine generated code); kinds `32` and ab
 | 41 | `ELNK` | derived edge arrays (call, type, def-use, scope, import graphs; rebuildable, strippable) | no | no | [`26-inode-linked-structure.md`](26-inode-linked-structure.md) Section 3 |
 | 42 | `GRAD` | function to derivative function links (mode, method, step) | no | no | [`29-float-math-number-theory-and-complex-operations.md`](29-float-math-number-theory-and-complex-operations.md) Section 11 |
 | 43 | `SEMH` | semantic hashes per function (canonical_dataflow) | no | no | same |
-| 44 to 47 | reserved non-core | assigned by later minors | no | no | |
+| 44 | `XMOD` | execution mode and tier hints ([`../vvm/37-vbf-executor-execution-modes-and-tiering.md`](../vvm/37-vbf-executor-execution-modes-and-tiering.md)) | no | no (`OPTIONAL`) | same |
+| 45 | `EMHT` | emission hints keyed by function uid (add-only, revision 2.4) | no | no (`OPTIONAL`) | [`32-polyglot-sections-and-foreign-lowering.md`](32-polyglot-sections-and-foreign-lowering.md) Section 7 |
+| 46, 47 | reserved non-core | assigned by later minors | no | no | |
 | 48 to 63 | **DCVBF** (the recoverable variant, [`../dcvbf/1-overview-and-goals.md`](../dcvbf/1-overview-and-goals.md)) | 48 `DCVM`, 49 `DCVW`, 50 `RSRC`, 51 `RMAP`, 52 `RNAM`, 53 `RTRV`, 54 `RLIT`, 55 `RAST`, 56 `RIMP`, 57 `RRES`, 58 `RTX1`, 59 `RTX2`, 60 `RSYM`, 61 `RRNG`, 62 `RTOK`, 63 `RPAR`; defined by the DCVBF set, never by this one ([`../dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../dcvbf/2-relation-to-vbf-and-extension-mechanism.md) Section 3); a plain VBF reader refuses them unless `OPTIONAL` (and a module that carries them declares `DCV`) | no | no | [`2-relation-to-vir-vmar-and-conversions.md`](2-relation-to-vir-vmar-and-conversions.md) Section 10 |
 | 64 to 32767 | reserved | rejected unless `OPTIONAL` | no | no | |
 | 32768 to 65535 | vendor | always `OPTIONAL`; the first 4 payload bytes are a `u32` vendor id (registry **PENDING CONVENTION (R14-VBF2-12)**); ignored by readers that do not know the vendor; hashed in the full hash | no | no | [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) Section 5 |
@@ -268,7 +274,8 @@ A feature bit is **required** when a module that uses it cannot be correctly low
 | 15 | `UID64` | some uid or enumeration count exceeds `2^32 - 1` ([`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) Section 7.1) | uid fields | new |
 | 16 | `STRM` | stream form chunks (kinds 13, 14, 31 as chunks) | flag `STREAM` | new in 2.1 |
 | 17 | `GENI` | the module has an `INST` table | sections | new in 2.1 |
-| 18 to 31 | reserved | zero | | | |
+| 18 | `POLY` | the module has any of kinds 17 to 20 or uses `frt.enter`, `frt.leave`, `pay.run`, `exc.class`, `frt.poll` | sections, operations | new in 2.4 ([`32-polyglot-sections-and-foreign-lowering.md`](32-polyglot-sections-and-foreign-lowering.md)) |
+| 19 to 31 | reserved | zero | | | |
 
 `optional_features` is for hints a reader may ignore. In 2.0 **all 32 bits are reserved and zero**: the first-draft bit 0 `HINT_COLD_SPLIT` is retired (cold hints live in `PROF`) and bit 1 `HINT_LOOP` is retired together with the `LOOP_HEAD` block flag.
 

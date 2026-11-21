@@ -5,6 +5,8 @@
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 - **NOTE**: Execution classes (conventions Section 3.7 of imports-and-exports): a foreign call is `ASYNC` (dedicated `$tc` foreign-call ring, returns `$handle[T]`; the caller parks, the OS worker is not held) unless the bridge function is annotated `@nonblocking` (**PENDING R2-A4-17**), in which case it is a non-parking `COMPUTE` call. The only SYNC-GATEs of this engine are the atomic publication of a patched call-site pointer, the `PinGuard` pin/unpin page-table commit, the GIL state transition, and the foreign-fault trap (Section 10.7).
 - **NOTE**: Error enums carry `@error_band(...)`: `TranslateError` is `@error_band("E9880..E9899")` (Section 16; gap `R2-B4-05`).
+- **NOTE (add-only expansion, parts 21 to 30)**: this document is expanded **add-only**: Sections 0 to 20 and the addendum keep their numbers and text; new top-level parts 21 to 30 follow the addendum (fused polyglot code, one pipeline for any language mix, foreign code to VBF/DCVBF, the presence rule and the closed provider table, the reverse direction, one section per base language, extended support (later), coverage/conformance/glossary/error codes, cross-references, implementation backlog). Where the older text is affected an add-only `Note (parts 21-30)` line is placed in the section. The new byte formats are in `platform/vbf/32` to `34` and `platform/dcvbf/24` and `25`.
+- **NOTE (reading guide)**: to **write** a fused unit read Part 21; to understand **how it is built and run** read Part 22; to **add or audit a language** read Parts 23, 26 and 27; to find out **why a translation refused to start** read Part 24 (presence rule, error `ERR_TRANSLATE_FRONTEND_MISSING`); to **emit Vetra as another language** read Part 25; error codes, matrices and the glossary are in Part 28; byte layouts are in the VBF/DCVBF documents cited by Part 29. Part 30 is only a backlog (nothing is implemented). Error band of the new codes: `PolyglotError` `E1-1000..E1-1079` (Part 28.5), docs only.
 
 # 0. VBF AS THE TRANSLATION PIVOT (STREAMING, NO AST)
 
@@ -50,6 +52,16 @@ The JIT of the VVM lowers verified VBF through the same back-end emitters the tr
 18. Reference supplement: contracts, ABI safety, edge cases, parity, migration table
 19. Translation-toolchain parity & conformance tests
 20. Cross-links
+21. Fused polyglot code (foreign blocks inside a Vetra unit: forms, properties, scope, marshaling, ordering, isolation, examples)
+22. One pipeline regardless of language mix (compiler path, interpreter path, flags, per-block front ends, cache keys, determinism)
+23. Foreign code to VBF/DCVBF (lowering levels, per language family, VBF extensions, recovery records, conformance matrix)
+24. Presence rule and the closed provider table (discovery, probing, hash pinning, errors, offline, exploit-class rules)
+25. Reverse direction: Vetra and fused code to other languages (emission tables, relooper, shims, profiles, round trips)
+26. Base language support (26.1 C, 26.2 C++, 26.3 C#, 26.4 Java, 26.5 Rust, 26.6 Go, 26.7 JavaScript, 26.8 TypeScript, 26.9 HTML, 26.10 CSS, 26.11 WebAssembly, 26.12 Python, 26.13 R, 26.14 Ruby, 26.15 Perl, 26.16 Zig, 26.17 Julia, 26.18 Fortran)
+27. Extended support (later): placeholder and extension procedure
+28. Coverage matrix, conformance set, glossary, error code table and band claim
+29. Cross-references of parts 21 to 30
+30. Implementation backlog and open questions
 
 ---
 
@@ -296,6 +308,8 @@ at $env:$path::$lang:$properties{
 | `"wasm"` | wasmtime/Cranelift AOT, component model | `vm_bridge` | wasmtime | capability-based sandbox |
 
 Backends beyond this list that older text of this document describes (Go, CUDA, Triton, inline assembly, JS/TS, R, SQL) are specified as **proposed extensions** in Section 14 (`R2-B4-09`); they are not part of the conventions' `$lang` registry.
+
+> **Note (parts 21-30, add-only)**: the base version now supports 18 languages (Part 26): Go, JavaScript, TypeScript, R, HTML, CSS, C#, Java, Ruby, Perl and Fortran join the seven rows above; Part 26.0 holds the full language/provider/mode matrix, which **supersedes this table additively** for fused units (for example `wasm` also has `native_transpile`, Java and C# have `vm_bridge` through `java_vm` and `dotnet_sdk`). Presence of the front end is mandatory (Part 24).
 
 ## 3.6 Mode-Selection Guide
 
@@ -942,6 +956,8 @@ $fn:"process_signal_and_weights"(&mut Arr[float32:1024] buf, &str model_path) ->
 
 The extra mode name `sandbox_wasm` seen in earlier text is not in the conventions' `$mode` set (`native_transpile`, `jit_compile`, `ffi_direct`, `vm_bridge`); it is expressed as `$lang: "wasm"` + `vm_bridge`, or `$isolate: wasm` (Section 10.7, proposed).
 
+> **Note (parts 21-30, add-only)**: this proposal is specified in Part 21 (forms, properties `$kind`, `$name`, `$export`, `$import`, scope rules, ordering, isolation) and Part 22 (pipeline); `$lang_block` is the brace form F1 there. Language ids and `$isolate` values are in Part 21.2 and 26.0.
+
 ---
 
 # 15. BIDIRECTIONAL & FOREIGN-TO-FOREIGN CROSS-LANGUAGE CONVERSION (`$std::translate`)
@@ -954,6 +970,8 @@ $$\text{Source}(\text{Lang A}) \longrightarrow \text{PolyglotAST} \longrightarro
 1. **Foreign $\rightarrow$ Pure Vetra (`.vtra`)**: Converts Python, C, C++20, Rust, Go, Zig, CUDA, JS/TS, Julia, or R modules into idiomatic `.vtra` (automatically lowering Python `__xxx__` dunders to `$` hooks or `$_`/`_$` anti-dunder rules, synthesizing `$stmac` `$struct: $state_*` machines from enum-driven `match`/`switch` loops where requested, and lowering Go/Rust/CUDA concurrency to `$routine`/`$chan`/`$pl`). Unsupported constructs become `TODO(translate)` comments plus a report entry (`vetra translate --report`); `--strict` makes any such entry an error.
 2. **Pure Vetra (`.vtra`) $\rightarrow$ Foreign**: Emits C23/C++20 `.h`/`.cpp`, standalone Rust crate (`Cargo.toml` + `src/lib.rs`), Python C-extension `.whl` + `.pyi` type stubs, Go `cgo` package, CUDA `.cu`/PTX, or `.wasm` + TypeScript `.d.ts` bindings. Vetra features without a foreign analogue (`$vmem` tiers, `$stmac` async controls, `$tc` pipelines, `$const_time` guarantees) are either lowered to a documented runtime shim library (`libvetra_rt`) or rejected with `ERR_TRN_UNREPRESENTABLE` - never silently dropped: in particular `$const_time` functions convert to C/Rust only with a `vetra audit ct` re-verification note, because the foreign compiler may reintroduce secret-dependent branches.
 3. **Foreign $\rightarrow$ Foreign (via VIR)**: Cross-converts e.g. `Python -> Rust`, `Python -> C++/CUDA`, `C -> Rust`, `Go -> Rust`, or `CUDA -> SPIR-V` with automated differential equivalence testing. Semantic differences are *reported*, not hidden: integer overflow (Python bignum vs Rust wrapping/panicking), division/modulo sign rules, string indexing (code points vs bytes vs UTF-16 units), evaluation order, float formatting, hash-map iteration order, GC vs RAII destruction timing.
+
+> **Note (parts 21-30, add-only)**: pathway 2 (Vetra to foreign) is specified by Part 25 (emission tables, relooper, shims, profiles, round-trip levels); pathway 1 and the VBF conversion format by Part 23; the `PolyglotAST` of the diagram above is replaced by streaming per-block VBF as stated in Section 0. Every pathway obeys the presence rule of Part 24.
 
 ## 15.2 Public API (`$std::translate`)
 ```vetra
@@ -1388,8 +1406,4006 @@ A foreign source (`$translate: true`, [`../conventions/imports-and-exports.md`](
 
 ---
 
+> **Note (parts 21-30, add-only)**: cross-links of the added parts are in Part 29.
+
 ## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY
 
 Translational output gains a per-target lowering contract: one portable VBF body plus lowered bodies keyed by `(function_hash, target_id, isa_level)`, with target ids `x86_64_*`, `aarch64_*`, `apple_silicon_*`, `nvidia_ptx`, `nvidia_sass`, `amd_gcn`, `amd_rdna`, `amd_cdna`, `google_tpu_xla`, `aws_neuron`, `intel_gpu_spirv` (doc 30 Sections 1 to 6). Cross-ISA re-materialization uses the `COMPILE` command (async, signed output, doc 33 Section 4). Platform-neutral fallback is VBF/`.vmar` (doc 30 Section 8). New module paths: `platform/vdk/translational` and `platform/vdk/backends/<target>`.
 
 Set: [`30`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) targets · [`31`](../platform/vvm/31-unified-compute-and-memory-model.md) memory · [`32`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) scheduler · [`33`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) commands, state machines, errors `E9900..E9979` (PENDING owner confirmation) · [`34`](../platform/vvm/34-unified-compute-and-memory-worked-example.md) example · [`35`](../platform/vvm/35-unified-compute-and-memory-gaps.md) gaps. Status: DESIGN.
+
+
+---
+
+# 21. FUSED POLYGLOT CODE (FOREIGN BLOCKS INSIDE A VETRA UNIT)
+
+> **Reading guide (parts 21 to 30, add-only).** Part 21: how fused source is written and how values and names cross blocks. Part 22: the one pipeline (`code -> vbf/dcvbf -> compiled code -> executed code`) for any language mix. Part 23: how foreign constructs become VBF/DCVBF. Part 24: the presence rule (no front end, no translation) and the closed provider table. Part 25: the reverse direction (VBF to other languages' source). Part 26: one complete section per base language. Part 27: extended languages (later) and the extension procedure. Part 28: coverage matrix, glossary, error codes, the error band claim. Part 29: cross-references. Part 30: implementation backlog. The byte formats are in [`../platform/vbf/32-polyglot-sections-and-foreign-lowering.md`](../platform/vbf/32-polyglot-sections-and-foreign-lowering.md) (sections, operations, verifier rules `V19.nn`), [`../platform/vbf/33-polyglot-worked-example.md`](../platform/vbf/33-polyglot-worked-example.md), [`../platform/vbf/34-emission-tables-and-structured-control-flow.md`](../platform/vbf/34-emission-tables-and-structured-control-flow.md), [`../platform/dcvbf/24-foreign-recovery-records.md`](../platform/dcvbf/24-foreign-recovery-records.md) and [`../platform/dcvbf/25-polyglot-recovery-worked-example.md`](../platform/dcvbf/25-polyglot-recovery-worked-example.md). Parts 21 to 30 **extend** Section 14 (which stays as written; where it says "proposed" the proposal is now specified here) and do not change any numbered section above.
+
+A **fused unit** is a Vetra unit that contains **foreign blocks**: regions of source of other languages, translated together with the Vetra code to build custom code for one purpose (a C kernel next to a Python post-processing step next to a Rust checksum). Every block goes through the same pipeline as Vetra code and meets Vetra code in VBF (Part 22); nothing in the unit is "glue".
+
+## 21.1 Forms of fusion
+
+| Form | Where | Surface |
+| :--- | :--- | :--- |
+| F1 brace block | inside a function body or at unit top level | `$lang_block: (props) { text }` (Section 14.1; text delimited by the balanced braces of the foreign text) |
+| F2 fence block | same places; for text whose braces are not balanced (raw strings, shell-like text, assembly) | `$lang_block: (props) $fence "TAG"` then raw lines up to a line that is exactly `TAG` (proposed spelling) |
+| F3 host-file form | a foreign source file that carries Vetra parts | marker lines `vetra:begin <props>` and `vetra:end` inside line comments of the host language (for example `//~ vetra:begin $lang <- "vetra"` in C); the part outside markers is a block of the host language, the marked parts are Vetra source |
+| F4 multi-language file | one file with several top-level blocks and no other code | unit header `$unit_mode: fused;` followed only by `$lang_block` forms and `$export`/`$import`; extension `.vtra` |
+
+F1 is the only form the syntax-only front end accepts today (the corpus check covers the examples of this part that use it); F2 to F4 are proposals that need a front end change (**PENDING CONVENTION R15-POLY-06**), and their examples are fenced `vetra_fence`, which the corpus harness ignores.
+
+## 21.2 Block properties
+
+| Property | Applies to | Values (default) | Meaning |
+| :--- | :--- | :--- | :--- |
+| `$lang` | all | a language id of Section 26 (`"c"`, `"cpp"`, `"csharp"`, `"java"`, `"rust"`, `"go"`, `"js"`, `"ts"`, `"html"`, `"css"`, `"wasm"`, `"python"`, `"r"`, `"ruby"`, `"perl"`, `"zig"`, `"julia"`, `"fortran"`; extended ids by Part 27) | selects the front end and the lowering table; required |
+| `$kind` | all | `decl`, `body`, `expr` (`body`) | `decl`: top-level declarations of the foreign language, nothing runs at the block's place; `body`: statements that run at the block's place with captures and outs; `expr`: one expression whose value is the single `$out` |
+| `$name` | all | snake_case identifier (generated `block_<index>` is **refused**; a name is required for `decl` blocks, optional for `body` blocks) | block id inside the unit and namespace of its exports |
+| `$mode` | all | `native_transpile`, `jit_compile`, `ffi_direct`, `vm_bridge` (the language default of Section 3.5 / 26.k.1) | Section 3 |
+| `$dialect` | all | language standard word (`"c17"`, `"cpp20"`, `"py313"`, ...; the language default) | part of the cache key; per-language list in Section 26.k.2 |
+| `$opt` | compiled languages | as Section 2.5 | passed to the foreign optimizer |
+| `$capture` | `body`, `expr` | list of Vetra bindings with access mode: `x`, `&x`, `&mut x`, `$move x` | Section 14.1 borrow rules; the only way a body block sees a Vetra local |
+| `$in` | `decl`, `expr` | list of `name: Type` | typed parameters of an exported function or of the expression |
+| `$out` | `body`, `expr` | list of Vetra bindings (or `name: Type` for `expr`) | values written back (tuple return) |
+| `$export` | `decl`, `body` | list of foreign symbol names | symbols that enter the unit's fusion namespace as `<block name>.<symbol>`; a symbol not listed stays private to the block |
+| `$import` | all | list of `other_block.symbol` or `$vetra::function` with the signature if not inferable | symbols of other blocks or Vetra functions that the block may call (resolved at link time to direct VBF calls) |
+| `$expose` | `decl` | list of exported symbols to publish **unqualified** in the unit scope | opt-in; a collision is `ERR_TRANSLATE_BLOCK_SCOPE_VIOLATION` |
+| `$isolate` | all | `in_domain` (native_transpile default), `shared_process`, `vm_runtime`, `process`, `wasm` | isolation class (Section 21.7) |
+| `$cap` | `vm_bridge`, `wasm`, `process` | list of capabilities | granted explicitly; default empty (Section 26.k.7) |
+| `$phase` | `decl`, `body` | `init`, `run` (`run`) | `init`: foreign module-level initialisation order (Section 21.6) |
+| `$pin` | all | a pin set name of the unit's pin file | overrides the default pin set of Section 24.5 |
+| `$flags`, `$gil`, `$edition`, `$abi`, `$cache`, `$profile`, `$checksum` | as Section 2.5 | | unchanged |
+
+An unknown property for the language, a value outside its set, or a property used with a kind that does not take it is `ERR_TRANSLATE_BLOCK_SYNTAX` (and `ERR_MOD_004` in descriptor imports).
+
+## 21.3 Surface syntax
+
+```vetra
+$fn:"scaled_norm"(&mut Arr[float32:8] buf, float32 scale) -> float64 {
+    $var: float64 total <- 0.0;
+
+    $lang_block: ($lang <- "rust", $name <- "rs_square_sum", $mode <- native_transpile, $capture <- [&buf], $out <- [total]) {
+        let mut s: f64 = 0.0;
+        for x in buf.iter() { s += (*x as f64) * (*x as f64); }
+        total = s;
+    }
+
+    $lang_block: ($lang <- "python", $name <- "py_root", $mode <- native_transpile, $capture <- [&total, scale], $out <- [total]) {
+        total = (total ** 0.5) * scale
+    }
+
+    $ret total;
+}
+```
+
+Reading: the Rust block borrows `buf` (shared, zero-copy view, class V of Section 21.5) and writes `total`; the Python block reads `total` and `scale` (copies, class C for the `float32` to Python `float`, Z for the `float64`) and writes `total`. Blocks are ordinary statements: the Python block runs after the Rust block because they are in statement order (Section 21.6). With `native_transpile` neither block starts a foreign runtime: both are VBF functions of the unit after Part 22.
+
+Fence form (proposed) for text that is not brace balanced:
+
+```vetra_fence
+$fn:"banner"() -> int32 {
+    $var: int32 n <- 0;
+    $lang_block: ($lang <- "c", $name <- "c_count", $mode <- native_transpile, $out <- [n]) $fence "END_C"
+        const char *s = "a { b";     /* the unbalanced brace is legal here */
+        n = (int) sizeof("a { b") - 1;
+END_C
+    $ret n;
+}
+```
+
+Fence rules: the tag is `[A-Z_]{3,32}` (uppercase letters and underscore, to avoid collisions with foreign code); the block text is every line between the header line and the first following line whose trimmed content equals the tag; a tag that never appears is `ERR_TRANSLATE_BLOCK_FENCE_UNTERMINATED`; the tag line is not part of the text; the text is not scanned for the tag inside strings (the first matching line ends it). Host-file form (proposed):
+
+```c
+/* sums.c  (a C file with a Vetra part) */
+int sum_sq(int n) { int s = 0; for (int i = 1; i <= n; i++) { s += i * i; } return s; }
+//~ vetra:begin $lang <- "vetra"
+//~ $fn:"checked_sum"(int32 n) -> int64 { $ret sums.sum_sq(n); }
+//~ vetra:end
+```
+
+The splitter is language agnostic: it only looks for marker lines (the marker prefix of a host language is a comment prefix listed in its Section 26.k.2); the host text becomes a `decl` block named after the file stem (`sums`), the marked part Vetra source with the marker prefix removed from each line.
+
+## 21.4 Binding and scope rules
+
+| # | Rule |
+| :-: | :--- |
+| 1 | A block has its own foreign scope: foreign identifiers declared in a block are invisible to the Vetra code and to other blocks unless exported. |
+| 2 | A body or expression block sees **only** what `$capture`/`$in`/`$import` names; there is no implicit capture of Vetra locals (a typo is `ERR_TRANSLATE_BLOCK_SCOPE_VIOLATION`, not a silent new variable). Captured names appear inside the block under the same spelling (the block language's identifier rules apply; a name that is a reserved word of the language is renamed by the front end with the suffix `_v` and the DCVBF name table keeps both). |
+| 3 | `$export` publishes symbols into the **fusion namespace** `<block name>.<symbol>`; Vetra code and other blocks reference them with the dot form, which the front ends resolve to a direct VBF entity (no lookup by name at run time, no reflection). Block names are unique in the unit (`ERR_TRANSLATE_BLOCK_NAME_DUPLICATE`). |
+| 4 | A symbol exported by a block with a **type** in its signature that the block declares (a C struct, a Rust struct) makes that type visible as `<block name>.<Type>` with the `@repr(C)` layout read from the foreign compiler (Section 4.3); a second block names it with `$import_type <- [c_block.Packet]`; both blocks then use the same nominal VBF type (FTYP row). |
+| 5 | Calls between blocks of different languages are ordinary VBF calls after linking; the marshaling of Section 21.5 is inserted at the boundary as stub code (boundary stubs are VBF functions of the unit, not run-time glue). |
+| 6 | Vetra functions may be imported by a foreign block (`$import <- [$vetra::checked_sum]`): the foreign side sees a function with the signature mapped by Section 4. A Vetra panic never unwinds into foreign code (Section 7.1). |
+| 7 | Shadowing: an export that equals a Vetra top-level name is qualified only (the dot form); `$expose` of such a name is an error. Two `$expose`d names that collide are an error. |
+| 8 | Scope is lexical for `body` blocks (the captures are those visible at the block's place) and unit-wide for `decl` blocks (order independent, like Vetra top-level declarations). |
+| 9 | Visibility modifiers of the foreign language (`static` in C, `private` in Java) are honoured: only symbols with external linkage in the block can be exported (`ERR_TRANSLATE_BLOCK_SCOPE_VIOLATION` otherwise). |
+
+## 21.5 Values crossing blocks (the marshaling matrix)
+
+Every cross-block value passes through its **Vetra type**: foreign A to Vetra type to foreign B; a pair of foreign blocks therefore needs no pair-specific rule, only that both languages can map the Vetra type (a missing mapping is `ERR_TRANSLATE_MARSHAL_UNSUPPORTED`; a mapping that loses information needs an explicit cast in the unit or `$lossy <- true` on the block: `ERR_TRANSLATE_MARSHAL_LOSSY`). Scalar, string and composite rules are those of Section 4; the table below fixes the **class** per language family (Z zero-copy, V borrowed view, C copy, H opaque handle, X rejected; classes defined in the glossary of Part 28) and is the normative summary of the per-language Section 26.k.5 tables.
+
+| Vetra type | C / C++ / Zig / Fortran / Rust / Go | Java / C# | JavaScript / TypeScript | Python / Ruby / Perl / R / Julia | wasm | HTML / CSS |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: |
+| `intN`, `uintN` (N <= 32) | Z | Z (Java: unsigned rejected for `uint32`/`uint64`: C) | Z (as number) | C (boxed) | Z | C (text) |
+| `int64`, `uint64` | Z | Z (`long`; `uint64` C#) | C (BigInt) | C (arbitrary-precision int) | Z | X |
+| `float32`, `float64` | Z | Z | C (number; `float32` widened) | C | Z | C (text) |
+| `bool` | Z (1 byte; other values rejected) | Z | C | C | Z | C |
+| `char32` / `str` (UTF-8) | V (ptr, len); C where the language needs NUL or UTF-16 | C (UTF-16 transcode) | C (UTF-16) | C (Python/Ruby: C; Julia: V UTF-8) | V (linear memory range) | C |
+| `bytes` / `Slice[uint8]` / `$buf` | V (Z for Fortran contiguous) | V via native buffer / `ByteBuffer`, else C | V (`ArrayBuffer` view), else C | V (buffer protocol / `memoryview`, NumPy, Julia `Vector`), else C | V (memory range) | X |
+| `Arr[T:N]` / `Slice[T]` numeric | V (Fortran: V with `farray_f`, order conversion C if layout differs) | V/C | V (`TypedArray`) | V (buffer protocol) / C | V | X |
+| struct (`@repr(C)`) | Z (layout from the foreign compiler) | C (field copy) or H | C (object) | C (dataclass / struct) | Z (linear memory image) | X |
+| `$enum` (fieldless) | Z | Z | C (number or string by block property) | C | Z | X |
+| `Option[T]` / `Result[T, E]` | niche or tagged struct Z (Rust, C++ `std::optional` by shim) | C (nullable / exception shim) | C (`undefined`, `null`, `{ok}` object) | C | tagged struct Z | X |
+| `$fn` / callback | function pointer Z (non-capturing) or `(fn, ctx)` pair | H (functional interface / delegate) | H (function object) | H (callable) | table index Z | X |
+| opaque handle (`$opaque`) | Z (pointer) | H | H | H | Z (i32 handle) | X |
+| tensor / `Arr` with DLPack | V via DLPack (Section 5.1) | X | V via `ArrayBuffer` | V (DLPack, buffer, Julia array) | X | X |
+| list / map / set | C (copy into foreign container) or V for flat numeric arrays | C | C | C (lists of known element type: C; `Slice` view when flat) | X | X |
+| error (`Err`) | `fresult` struct Z | exception shim (C) | exception shim (C) | exception shim (C) | trap or `fresult` Z | X |
+
+Direction matters only for ownership: values passed **into** a block are borrowed for the block's execution (Section 4.5 rule 1); values **out** of a block are adopted (Section 4.5 rule 2); H handles carry their runtime's retain/release (`frt_<lang>_retain/release`, glossary). A class-V view into Vetra memory handed to a `vm_bridge` block of a managed runtime is pinned for the call (Section 4.5 rule 3) and revoked at the block's end; the foreign object holding the view after the end becomes invalid (`ERR_TRN_LIFETIME_ESCAPE` at the boundary check, never a dangling read).
+
+## 21.6 Ordering and evaluation rules
+
+| Rule | Statement |
+| :-: | :--- |
+| 1 | Statement order: `body` and `expr` blocks run **at their place**, strictly after the preceding Vetra statement completes and before the next starts. Their captures are evaluated (borrowed or copied) when the block starts, their outs are written back when it ends, in the order of `$out`. |
+| 2 | `decl` blocks have no place: they are linked, and their functions run only when called. Their foreign module-level initialisers (C static initialisers with constant values need none; Python module top level, Java static initialisers, JavaScript top level, Go `init`, Julia `__init__`-like top level) form the **init phase**. |
+| 3 | Init phase order: blocks with `$phase <- init` (or any block that has module-level effects, which the front end flags) run **before** `main`/first use in the topological order of the `$import` edges (an importing block after the imported one); ties broken by source order; a cycle is `ERR_TRANSLATE_BLOCK_CYCLE`. A foreign runtime is started lazily at the first call into it (`frt.enter` of its domain) and finalised at unit exit after all handles are dropped. |
+| 4 | Within one block the order is the language's own; across blocks no concurrency is introduced: two blocks never run at the same time unless the surrounding Vetra code spawns them (`~> $routine`, `$async`), in which case the `&mut` rule of Section 14.1 and the borrow checker decide which captures are legal. |
+| 5 | Evaluation of arguments at a cross-language call: left to right, as the Vetra call (the foreign language's own evaluation-order rules apply inside the callee only). |
+| 6 | Side-effect order at a boundary: a foreign write to a captured `&mut` binding is visible to Vetra code after the block's `frt.leave`; a block that raises an error (`Err`) leaves outs unwritten. |
+| 7 | Floating point and integer semantics are those of the **language of the code being executed** (made explicit in VBF, Part 23); a value does not change meaning by crossing, only by the declared conversion. |
+
+## 21.7 Nesting, call depth and isolation
+
+**Textual nesting is not allowed**: the text of a block is opaque, so a block cannot contain another block (`ERR_TRANSLATE_BLOCK_NESTING_DENIED`); composition is by calls through exports and imports. **Call nesting** (Vetra to C to Python to Vetra) is allowed up to a boundary depth of 8 (Part 28 limits), counted dynamically and checked statically on the call graph (`V19.31`).
+
+| Isolation class | Value (`$isolate`) | Where it runs | A pointer may cross | Typical block |
+| :-: | :--- | :--- | :-: | :--- |
+| 0 | `in_domain` | VBF code of the unit | yes (borrow-checked) | `native_transpile` |
+| 1 | `shared_process` | foreign object code in the process | yes (class V, pinned) | `jit_compile`, `ffi_direct` |
+| 2 | `vm_runtime` | embedded runtime in the process | handles only (class H) or pinned views | `vm_bridge` (CPython, V8, JVM, CLR, Julia, R, Ruby, Perl) |
+| 3 | `process` | child process behind a shared-memory ring | no (values and shared-memory views by id) | untrusted code, `$isolate: process` (Section 10.7) |
+| 4 | `wasm` | wasm instance with capabilities | no (linear-memory ranges by id) | untrusted code, wasm blocks |
+
+Rules: (1) a call from class `a` to class `b` is legal when the values crossing are legal for `max(a, b)` (the stricter class): `V19.29` rejects pointer-class signatures at classes 3 and 4; (2) a call from class 0 to class 3 or 4 goes through an ASYNC `FRIT` entry only (`V19.30`); (3) a block may not **lower** the isolation of a callee (a class 3 block calling a class 0 Vetra function is a callback through the ring and runs in the host's domain with the arguments copied); (4) an untrusted block (`$cap` not granted for the operation) cannot reach host authority: file, network, process and environment access exist only through capabilities listed in `$cap` and mirrored by the `FRIT` row `cap` (`ERR_TRANSLATE_SANDBOX_REQUIRED` when a block that needs a class 3 or 4 sandbox is requested at a lower class under the `$untrusted` policy, Part 24); (5) foreign faults follow Section 7.4 by class: contained for 3 and 4, process-terminating with a report for 1 and 2 (unless a `vm_bridge` runtime catches its own exceptions, which become `Err`).
+
+## 21.8 Diagnostics
+
+| Situation | Code | Message form |
+| :--- | :--- | :--- |
+| unknown or invalid property, wrong kind | `ERR_TRANSLATE_BLOCK_SYNTAX` | `block <name>: property $x not valid for language c kind decl (unit.vtra:12:5)` |
+| fence tag never closed | `ERR_TRANSLATE_BLOCK_FENCE_UNTERMINATED` | `block <name>: fence "END_C" not terminated before end of file (opened at unit.vtra:9:1)` |
+| duplicate block name | `ERR_TRANSLATE_BLOCK_NAME_DUPLICATE` | names both places |
+| unbound capture, unexported symbol, collision | `ERR_TRANSLATE_BLOCK_SCOPE_VIOLATION` | names the binding and the rule number of Section 21.4 |
+| `$import` cycle | `ERR_TRANSLATE_BLOCK_CYCLE` | prints the cycle of block names |
+| block inside block, depth above 8 | `ERR_TRANSLATE_BLOCK_NESTING_DENIED` | |
+| pointer across class 3/4, lower isolation | `ERR_TRANSLATE_BLOCK_ISOLATION_VIOLATION` | |
+| block text above 4 MiB, more than 4096 blocks | `ERR_TRANSLATE_BLOCK_LIMIT_EXCEEDED` | |
+| type pair missing in the matrix | `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` | `cannot pass Vetra Option[str] to wasm block py_x` |
+| lossy conversion | `ERR_TRANSLATE_MARSHAL_LOSSY` | `int64 to JavaScript number loses bits; use BigInt block property or cast` |
+| foreign syntax or type error | `ERR_TRN_BLOCK_TYPE_ERROR` | the front end diagnostic with the **foreign span** mapped to the unit file: line = `line_base` of the block plus the line inside the block text, column inside the line; foreign severity and text are kept verbatim after the Vetra prefix |
+
+All diagnostics carry the block name, the language, the provider and its pinned version; a foreign diagnostic never reveals the contents of other blocks (only its own text and span).
+
+## 21.9 Worked examples (several language pairs)
+
+**Example 1: Rust + Python (above, Section 21.3).** Expected: with `buf = [1, 2, 2, 4, 0, 0, 0, 0]` and `scale = 2.0`, `total` is `sqrt(25) * 2 = 10.0`.
+
+**Example 2: Go + JavaScript.** A Go worker pool sums a slice; the result is formatted by a JavaScript block in a V8 runtime (`vm_bridge`, class H/C values only).
+
+```vetra
+$fn:"pool_sum_label"(Slice[int64] data) -> str {
+    $var: int64 sum <- 0;
+    $var: str label <- "";
+
+    $lang_block: ($lang <- "go", $name <- "go_pool", $mode <- native_transpile, $capture <- [data], $out <- [sum]) {
+        jobs := make(chan int64, 4)
+        results := make(chan int64, 4)
+        go func() { var s int64; for v := range data { s += v }; results <- s; close(jobs) }()
+        sum = <-results
+    }
+
+    $lang_block: ($lang <- "js", $name <- "js_label", $mode <- vm_bridge, $isolate <- vm_runtime, $capture <- [sum], $out <- [label]) {
+        label = "total=" + String(sum) + "n";
+    }
+
+    $ret label;
+}
+```
+
+Expected for `data = [3, 4, 5]`: `sum = 12`, label `total=12n` (the JavaScript block receives a BigInt for `int64`, class C; `String(sum)` is `12` and the literal suffix `n` is appended by the block).
+
+**Example 3: Fortran + C (array semantics).** A Fortran block computes a column-major matrix-vector product on a Vetra `Arr[float64:6]` viewed as 2 x 3; the C block reduces the result.
+
+```vetra
+$fn:"mv_then_max"(Arr[float64:6] a, Arr[float64:3] x) -> float64 {
+    $var: Arr[float64:2] y <- $zeros;
+    $var: float64 best <- 0.0;
+
+    $lang_block: ($lang <- "fortran", $name <- "f_mv", $mode <- native_transpile, $capture <- [&a, &x, &mut y]) {
+        integer :: i, j
+        do i = 1, 2
+          y(i) = 0.0d0
+          do j = 1, 3
+            y(i) = y(i) + a(i, j) * x(j)
+          end do
+        end do
+    }
+
+    $lang_block: ($lang <- "c", $name <- "c_max", $mode <- native_transpile, $capture <- [&y], $out <- [best]) {
+        best = y[0] > y[1] ? y[0] : y[1];
+    }
+
+    $ret best;
+}
+```
+
+Expected: `a` is seen by Fortran as `a(2, 3)` column-major, so with `a = [1, 2, 3, 4, 5, 6]` (Vetra row-major flat order is the memory order, Fortran reads columns: column 1 = `1, 2`, column 2 = `3, 4`, column 3 = `5, 6`) and `x = [1, 1, 1]`: `y = [1 + 3 + 5, 2 + 4 + 6] = [9, 12]`, `best = 12.0` (the flat array is **not** reinterpreted: the block property `$shape <- [2, 3]` of the `farray_f` descriptor states the view).
+
+**Example 4: C decl block exporting a struct and a Vetra caller** (type sharing of rule 4).
+
+```vetra
+$lang_block: ($lang <- "c", $kind <- decl, $name <- "c_pack", $mode <- native_transpile, $export <- [Packet, packet_total]) {
+    typedef struct { unsigned id; float temperature; double timestamp; } Packet;
+    double packet_total(const Packet *p, int n) {
+        double t = 0.0;
+        for (int i = 0; i < n; i++) { t += p[i].temperature; }
+        return t;
+    }
+}
+
+$fn:"total_temperature"(Slice[c_pack.Packet] packets) -> float64 {
+    $ret c_pack.packet_total(packets.ptr(), packets.len() as int32);
+}
+```
+
+Expected: for three packets with temperatures `1.5`, `2.5`, `3.0` the result is `7.0` (layout `size 16`, `align 8`, offsets `0`, `4`, `8` read from the foreign compiler, Section 4.3).
+
+**Example 5: WebAssembly guest in a sandbox next to a TypeScript host** (untrusted code).
+
+```vetra
+$fn:"guest_double"(int32 v) -> int32 {
+    $var: int32 r <- 0;
+    $lang_block: ($lang <- "wasm", $name <- "wasm_guest", $mode <- vm_bridge, $isolate <- wasm, $cap <- [], $capture <- [v], $out <- [r]) {
+        (module (func (export "run") (param i32) (result i32) local.get 0 i32.const 2 i32.mul))
+    }
+    $ret r;
+}
+```
+
+Expected: `guest_double(21)` is `42`; the guest has no capability, fuel is limited by the sandbox policy (Section 26.11).
+
+## 21.10 Limits of fused units
+
+| Quantity | Limit |
+| :--- | :--- |
+| blocks per unit | 4096 |
+| text per block | 4 MiB |
+| languages per unit | 32 |
+| captures + ins + outs per block | 255 |
+| boundary call depth | 8 |
+| exports per block | 65535 |
+| `$import` edges per unit | 65535 |
+
+---
+
+# 22. ONE PIPELINE REGARDLESS OF LANGUAGE MIX
+
+A unit with no foreign block, with one, or with eighteen goes through the **same stages**; foreign languages only change which front end produces the VBF of a block. The pipeline is the one of [`compilation-engine.md`](compilation-engine.md) Section 0.1 and [`../platform/vvm/37-vbf-executor-execution-modes-and-tiering.md`](../platform/vvm/37-vbf-executor-execution-modes-and-tiering.md) Section 1.
+
+```text
+ compiler path :    code ──> vbf/dcvbf ──> compiled code
+ interpreter path:  code ──> vbf/dcvbf ──> compiled code ──> executed code      (tiered / native after verify)
+                    code ──> compiled code ──> executed code                     (direct path, user demand)
+
+ fused unit:
+   .vtra unit ──> [splitter] ──┬─ Vetra source ──────────────> [vetra front end] ──> VBF module (+ DCVBF)  ──┐
+                               ├─ block 0 (C) ───> [presence] ─> [clang front end] ──> VBF module (+ RF*) ──┤
+                               ├─ block 1 (Python) ─> [presence] ─> [python3 front end] ─> VBF module (+RF*)─┤ [vbf link]
+                               └─ block n ...                                                              ──┘     │
+                                                                                                                   ▼
+                                       one canonical VBF/DCVBF module (PGLM, FTYP, FRIT, FPAY, EMHT)  ──> verify (check 19) ──> exec
+```
+
+## 22.1 Stages for a fused unit
+
+| # | Stage | Input | Output | Class | Failure |
+| :-: | :--- | :--- | :--- | :-: | :--- |
+| P0 | split | unit bytes | Vetra source, list of blocks (form, props, text, span), block graph (`$import` edges) | COMPUTE | `ERR_TRANSLATE_BLOCK_*` |
+| P1 | resolve | block graph | unit scope with fusion namespaces, init order, isolation classes | COMPUTE | scope, cycle, isolation errors |
+| P2 | presence | each block's language | provider found, probed, pinned (Part 24) | ASYNC (process spawn) | `ERR_TRANSLATE_FRONTEND_*` |
+| P3 | front end, per block | block text, props, pins | a VBF module for the block (functions, types, constants, FRIT/FPAY as needed) and the block's DCVBF records | ASYNC (worker pool, one block per worker, declaration at a time as Section 0) | `ERR_TRN_BLOCK_TYPE_ERROR`, `ERR_TRANSLATE_LOWERING_*` |
+| P4 | boundary stubs | signatures at every cross-block edge | VBF stub functions (marshaling, `frt.enter`/`leave`, error conversion) added to the unit | COMPUTE | marshal errors |
+| P5 | link | all block modules, the Vetra module, stubs | one canonical module (`vbf link`, [`../platform/vbf/16-libraries-modules-and-linking.md`](../platform/vbf/16-libraries-modules-and-linking.md) Section 6): types unified, constants merged, imports resolved, `PGLM` merged, renumbered | ASYNC | `ERR_TRANSLATE_LINK_*` |
+| P6 | verify | module | check 1 to 19 at the safe level (canonical level in the compiler) | COMPUTE | `ERR_INTERP_BYTECODE_VERIFY` + cause |
+| P7 | seal/recover | module | DCVBF sections attached or stripped by profile; seal if requested | COMPUTE | `DcvbfError` |
+| P8 | lower/execute | module | per exec mode (Section 22.5) | ASYNC | as the VVM |
+
+P3 for different blocks runs in parallel; P3 for a block never waits for another block's P3 (cross-block types are known from the **signature pass**: P3a reads declarations only, and P3b lowers bodies, so a body that calls another block's export needs only that export's signature).
+
+## 22.2 Compiler path
+
+`code -> vbf/dcvbf -> compiled code`: P0 to P7 produce the module; the compilation engine lowers it per target (ahead of time, `native` mode, [`../platform/vvm/37-vbf-executor-execution-modes-and-tiering.md`](../platform/vvm/37-vbf-executor-execution-modes-and-tiering.md) Section 1 path B) into one executable/library. Blocks of `jit_compile`/`ffi_direct` mode additionally carry their foreign object code (`FPAY` kind 0) or are linked as native libraries; `vm_bridge` blocks link the runtime-support imports and ship their payload; at run time the runtime is started lazily (Section 21.6 rule 3).
+
+## 22.3 Interpreter path
+
+`code -> vbf/dcvbf -> compiled code -> executed code`: the VBF module is loaded, verified, and run by the interpreter; hot functions (of Vetra or of any block lowered at L1/L2) are compiled by the tier-up lowering and installed (`tiered`). The compiled code **is** what executes: the "compiled code" step of the interpreter path is the tier-up code cache or the AOT output. Variant without VBF: `code -> compiled code -> executed code` is the **direct path** (Section 22.4), for latency-critical development loops.
+
+## 22.4 Flags and profiles
+
+| Flag / profile key | Values (default) | Effect |
+| :--- | :--- | :--- |
+| `--pivot=<p>` / `$pivot` | `vbf` (default), `direct`, `auto` | `vbf`: every block goes through VBF. `direct`: blocks of mode `jit_compile` or `ffi_direct` skip VBF: the foreign compiler output is linked as an object (no VBF function, no cross-language inlining, no DCVBF, no cross-ISA re-materialisation, `RFBL` row with flag direct path); `native_transpile` and `vm_bridge` blocks are **not** eligible and make `--pivot=direct` an error for the unit (`ERR_TRANSLATE_PIPELINE_MODE_CONFLICT`), never a silent fallback. `auto`: `direct` for a unit whose blocks are all eligible and no recovery requested, else `vbf`. |
+| `--recover=<r>` / `$recover` | `none`, `dcvbf` (`dcvbf` in `$dev`, `none` in `$release`) | whether the foreign source records (`RFBL`, `RFMP`, `RFNM`, `RFRC`) are kept; `none` produces plain VBF. A sealed release keeps the records encrypted (recovery policy of [`../platform/dcvbf/10-recovery-authorization-rules.md`](../platform/dcvbf/10-recovery-authorization-rules.md)). |
+| `--exec-mode=<m>` | `interpret`, `tiered`, `native`, `auto` (`auto`) | [`../platform/vvm/37-vbf-executor-execution-modes-and-tiering.md`](../platform/vvm/37-vbf-executor-execution-modes-and-tiering.md); applies **per module** (Section 22.5). |
+| `--translate-all` | flag | run P0 to P7 ahead of time for every fused unit in the build graph (Section 10.1). |
+| `--offline` | flag | Part 24.7: no network, only pinned local artifacts. |
+| `--untrusted` | flag | blocks default to isolation class 3 or 4 and need `$cap` grants (Part 24). |
+
+## 22.5 Execution modes per module
+
+The exec modes `interpret`, `tiered`, `native`, `auto` of the VVM apply to **each module** of a program independently as resolved by `auto` (a program is a set of modules; the linked unit is one module). Fused-unit rules: (1) `native` requires every block of the module to be lowerable ahead of time: blocks at level L3 (sealed payload run by a runtime) make the module **ineligible** for `native` unless the runtime is linked into the executable (`vm_bridge` runtimes are linkable for CPython, V8-class, Julia, JVM, CLR; otherwise `auto` resolves to `tiered`, and an explicit `native` is `ERR_TRANSLATE_PIPELINE_MODE_CONFLICT` naming the block); (2) `interpret` never starts a foreign compiler (L1/L2 blocks are interpreted VBF; `jit_compile`/`ffi_direct` blocks need their object code in `FPAY` or an installed library); (3) the **equivalence rule** (VVM 37 Section 6) holds across modes: the same fused unit gives identical results in every mode that can run it; (4) `XMOD` hints (kind 44) work as for any module, with `hot` hints allowed on boundary stubs.
+
+## 22.6 Per-block front ends and link passes
+
+A front end of a block implements the **block front end contract**: (1) read the block text and properties, the pins and the unit signature table; (2) produce, for every entity of the block, a VBF function/global/type via the lowering table of its language (Part 23, Section 26.k.3) at the highest level the construct allows, never above the block's `$mode` limit; (3) produce the block's DCVBF records when recovery is on; (4) refuse (never guess) what the base subset excludes (`ERR_TRANSLATE_LOWERING_UNSUPPORTED`, `..._FORBIDDEN`, `..._TOO_DYNAMIC`). Link passes (P5, in order): (a) **type unification** (FTYP rows of equal origin unify nominal types: a C struct and its Rust `repr(C)` twin stay two nominal types unless the unit declares `$import_type`); (b) **constant and data merge** with dedup; (c) **import resolution**: block exports and `$import` edges to direct `call`s; remaining imports stay `IMPI` rows (including `NATIVE` runtime-support namespaces); (d) **boundary stub inlining** for Z-class edges (a Z/Z boundary compiles to a direct call with no stub); (e) **dead function removal** from the roots (export, entry, `KEEP`); (f) **weak/duplicate rules** of VBF link Section 6; (g) **renumbering** to canonical uids and rewriting `PGLM` block ranges, `FRIT`, `FTYP`; (h) **manifest merge** (`V19.33` checks pin agreement). DCVBF is merged by the id remap table (`RFBL` by block index).
+
+## 22.7 DCVBF recovery keeps the foreign source
+
+With recovery on, each block's front end emits `RFBL` (text, header, pins, hash), `RFMP` (function and instruction spans), `RFNM` (spelling, mangled name, scope), `RFRC` (construct records) next to the existing `RMAP`/`RNAM` rows of the Vetra part; a debugger shows the **foreign source line** for a frame inside a lowered block (span through `line_base`), `vetra recover` rebuilds the original fused unit text (Vetra parts by the recovery set, block parts from `RFBL`), and the idiom-preserving emitter (Part 25) uses the records. A block built through the direct path has an `RFBL` row (text, pins) but no `RFMP`.
+
+## 22.8 Cache keys
+
+```text
+block_key   = SHA-256( "vetra.polyglot.block" || lang_id || dialect || normalised_text || canonical_props
+                       || pin_digest(lang) || target_triple || runtime_support_table_version || vbf_version || vetrac_abi )
+unit_key    = SHA-256( "vetra.polyglot.unit" || vetra_part_core_hash || [block_key ...] in block index order
+                       || pivot || recover || exec_profile || vpi_content_hash_if_any )
+```
+
+`normalised_text` is the block text with LF line ends and one trailing LF removed; `canonical_props` is the property list in a fixed key order with defaults filled in; `pin_digest(lang)` is the SHA-256 of the language row of `PGLM` (tools, versions, hashes); no key contains a path, a time, a host name or an environment value. Cache entries live under `.cache/$translate/<unit_key>/` with the layout of Section 1.3 extended by `blocks/<block_key>/` (the block VBF module, `rf.bin` records, foreign object code, `MANIFEST.sha256`); a block entry is reusable by any unit with the same `block_key` (content addressed). A different pin digest, dialect, target or table version is a different key (no reuse across tool versions). An entry whose manifest hash fails is dropped and rebuilt (`ERR_TRN_CACHE_INTEGRITY`); a key that does not recompute from the entry's recorded inputs is `ERR_TRANSLATE_CACHE_KEY_MISMATCH`.
+
+## 22.9 Determinism
+
+The pipeline is a pure function of its inputs: same unit bytes, pin set, target and flags give the same module bytes (`core_hash` equal) on every machine (the foreign front ends are run with fixed flags: `--remap-path-prefix`, no timestamps, deterministic ordering of declarations, fixed locale `C`, `SOURCE_DATE_EPOCH` set to zero, hash seeds fixed (`PYTHONHASHSEED=0` where a runtime is used for parsing), threads limited to one worker per block). Two builds that differ are `ERR_TRANSLATE_NONDETERMINISTIC`. `vetra translate --verify-determinism` builds twice and compares (Part 30 backlog).
+
+## 22.10 Equivalence of the paths
+
+The VBF path, the direct path and the interpreter/tiered/native modes must agree on results for every unit that all of them can run; the conformance set of Part 28 (Section 28.2) runs each fused sample in `interpret`, `tiered`, `native` and (where eligible) `direct`, and compares output bytes. A difference is a release blocker (like the ABI corpus of Section 18.6).
+
+---
+
+# 23. FOREIGN CODE TO VBF / DCVBF (THE CONVERSION FORMAT)
+
+Foreign code is converted **into** VBF function records and tables, one declaration at a time (Section 0), never through a retained foreign syntax tree. This part states the conversion format: which VBF constructs each language family lowers to, the extensions VBF needed (byte layouts in [`../platform/vbf/32-polyglot-sections-and-foreign-lowering.md`](../platform/vbf/32-polyglot-sections-and-foreign-lowering.md)), and the DCVBF recovery records per language (byte layouts in [`../platform/dcvbf/24-foreign-recovery-records.md`](../platform/dcvbf/24-foreign-recovery-records.md), style of RALT/RDER/RINS of docs 22 and 23 and the container-based transport of [`../platform/vbf/28-transport-over-the-value-container.md`](../platform/vbf/28-transport-over-the-value-container.md)).
+
+## 23.1 Lowering levels and the universal rules
+
+| Level | Name | Meaning | VBF form |
+| :-: | :--- | :--- | :--- |
+| L0 | `abi_stub` | the foreign code stays foreign object code; only its signature is known | a `NATIVE` or module import with `ABI_C`, an `FTYP` signature, a stub function; object code in `FPAY` kind 0 or an installed library |
+| L1 | `typed_core` | the construct is lowered to VBF operations on VBF types | ordinary function bodies in `FLOW`, types in `TYPS`, constants in `CNST`/`DATA` |
+| L2 | `runtime_assisted` | L1 plus calls to closed runtime-support functions for what has no VBF operation (managed allocation, string and collection operations, dynamic arithmetic, cascade resolution) | `call` to `NATIVE` imports `frt_<lang>_<name>`, rows of `FRIT` |
+| L3 | `sealed_payload` | a residual construct kept as foreign code: precompiled by the pinned tool at build time, stored hash-addressed, run by the pinned runtime | `FPAY` row, `pay.run` by index, `FRIT` run entry; never from a string |
+
+Universal rules (the base of every Section 26.k.3):
+
+1. **No undefined behaviour in the result.** A source-language construct whose behaviour is undefined (C signed overflow, shifts by too much, null dereference, out-of-bounds, use after free, Fortran aliasing violations) is lowered to the VBF operation with a **defined** result: overflow-checked (`add.ovf.s`, trap) in `$dev`, wrapping (`add.wrap`, `-fwrapv` semantics) in `$release` unless the block says `$overflow <- trap`; indexing through `bounds` plus `gep.elem`; division by zero traps (`trap` reason of the VVM table); the choice is recorded per function in `RFRC` item `numeric_semantics`.
+2. **Source semantics are made explicit.** Division and modulo signs (`sdiv`/`srem` for C, `sdiv.fl`/`srem.fl` for Python, Ruby, Julia `div`/`mod`), integer width and promotion (C integer promotions become explicit `sext`/`zext`/`trunc`), float evaluation (no `fast` contraction unless `$opt: fast` and the callers are not `$const_time`), string indexing unit (bytes, UTF-16 units, code points, grapheme-free), evaluation order inside expressions (fixed by the front end and emitted as a sequence of SSA values), short-circuit operators as branches.
+3. **No unwinding across a block boundary.** Inside a block, exceptions lower to `invoke`/pad/`resume` (feature `EH`), panics to `trap` or `fresult`; at a boundary the stub converts to and from `fresult` (Section 7).
+4. **Reflection and dynamic evaluation are refused**, not lowered (`ERR_TRANSLATE_LOWERING_FORBIDDEN`): `eval`, `exec`, `Function(...)`, `Class.forName`, `getattr` with a runtime name, `dlopen` with a runtime string, `require(variable)`, `import_module`, `send` with a computed name (Section 24 and each Section 26.k.7); static, compile-time-known uses are lowered (a `getattr(x, "name")` with a literal string is rewritten to the field access before lowering and recorded).
+5. **Generics and templates are instantiated by the foreign front end** for the requested instantiations only; each instance is a separate function entity (`INST` rows); the generic text lives in DCVBF.
+6. **Closed world.** Virtual dispatch and interface calls use a vtable from the unit's closed class hierarchy; a class loaded by name at run time does not exist.
+7. **Determinism.** The lowering is a function of the block text, pins, target and flags; entity discovery order is the order of declaration in the block text.
+
+## 23.2 Lowering by language family
+
+### 23.2.1 C-like (C, C++; the C ABI core also of Zig and Fortran)
+
+| Source construct | VBF form |
+| :--- | :--- |
+| scalar types | `int` of the target ABI width (read from the foreign compiler for the target triple, Section 18.3 item 11), `float` kinds, `ptr` (tier 2) |
+| pointers, arrays | `ptr` plus `gep.elem`/`gep.byte`; arrays decay as in the source; `restrict` -> `noalias` memory flag, `volatile` -> `volatile` flag, `const` is checked at the boundary only |
+| struct, union, enum, bit-fields | `struct` entry with layout 1 (`@repr(C)`) and `NOMINAL`, `union` entry, enum = underlying `int`; bit-fields lower to accessor functions with explicit shifts and masks over the foreign allocation unit (layout from the foreign compiler, Section 4.3) |
+| functions, calls | local function entity (Vetra convention) or `ABI_C` for exported/imported symbols; direct `call`, indirect `call.ind`/`faddr`; variadic `fnvar` (C ABI only); `static inline` functions are lowered per use only if called |
+| control flow | block graph with block parameters; `switch` -> `switch` terminator; `goto` is a plain `br` (a goto into a different scope or computed goto is refused); `setjmp`/`longjmp` refused |
+| preprocessor | expanded by the foreign front end; each function records its macro expansion origin in `RFRC` item `macro_expansion` |
+| C++ templates and classes | requested instantiations as functions; classes as `struct` with a vtable pointer first when virtual; constructors/destructors as functions called at scope exits (`invoke` pads for destructors on exception paths when exceptions are enabled inside the block); RTTI and exceptions across the boundary refused |
+| inline assembly, intrinsics | refused at L1; vector intrinsics map to VBF vector operations when a one-to-one portable form exists, else refused |
+
+### 23.2.2 Managed/object (Java, C#)
+
+| Source construct | VBF form |
+| :--- | :--- |
+| primitives | `int`/`float` of the language width; `boolean` `i8`; `char` `i16` |
+| objects, arrays | an object is a `struct` (header word with the class id, then fields) in a runtime-managed arena addressed by `ptr` tier 2; arrays are `struct { i32 length; elements }`; allocation by `frt_<lang>_new` |
+| virtual and interface calls | vtable of the closed hierarchy, `call.ind`; `instanceof`/`checkcast` compare class ids |
+| exceptions | exception table rows -> `invoke` with pads; `throw` -> `resume`; class dispatch by `exc.class` |
+| GC and ownership | the arena is collected by the runtime-support collector (`frt_<lang>_gc_*`, safepoints from `frt.poll`); objects lent to Vetra are class H handles (`fhandle`), pinned by `frt_<lang>_handle_pin`; finalizers are never run |
+| generics | Java erasure (no reified generics); C# generics instantiated per value-type arguments, shared for references |
+| delegates, lambdas, streams | closures as `fclosure` rows; streams and LINQ only the closed vendored subset (Section 26.3.1, 26.4.1) |
+| reflection, dynamic loading, serialization | refused (PGX-2, PGX-3, PGX-10) |
+
+### 23.2.3 Systems (Rust, Zig, Go)
+
+| Source construct | VBF form |
+| :--- | :--- |
+| ownership and borrows | already checked by the foreign front end; the lowered code keeps no ownership metadata except `RFRC` `intent_flags`; `Drop` and `defer` become calls at scope exits (and on pad paths) |
+| enums with payload, `Option`, `Result` | tagged `struct`/`union` with the niche rule recorded in `FTYP` `foption`; matches lower to `switch` on the tag |
+| traits, interfaces, dyn | static dispatch monomorphised; `dyn Trait` and Go interfaces as `fdyn` (data pointer plus vtable) |
+| panics | `trap` (reason class of the VVM table) or `fresult` per block property `$panic <- trap | result`; `catch_unwind`/`recover` inside a block lowered to pads |
+| slices, strings | `fslice`/`fstr` rows: `struct { ptr, intptr }` |
+| goroutines, channels, select | `routine.spawn`, `chan.send`/`chan.recv` (PENDING R8-VBF-13), `select` as a polling `switch` over ready flags with the fairness rule of the runtime support |
+| `comptime` (Zig), `const fn`/macros (Rust) | evaluated by the foreign front end; only the residue is lowered |
+| `unsafe`, raw pointers | lowered as pointers; the block is class 1 isolation at least; `$unsafe` required at the Vetra call site as for `jit_compile` |
+
+### 23.2.4 Dynamic (JavaScript, Python, Ruby, Perl, R, Julia)
+
+| Source construct | VBF form |
+| :--- | :--- |
+| typed subset | locals, numeric loops, typed containers lowered at L1/L2 by static inference from annotations, literals and the unit's signatures; `$int_width` (default 64, checked) for unbounded integers |
+| dynamic values | no boxed `any` is lowered; a value of unknown type is REFUSED at L1/L2 and, if the construct is wanted, kept at **L3** (the whole function becomes a sealed payload run by the pinned runtime) and only under `$mode: vm_bridge` (otherwise `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC`) |
+| containers | `list[T]` -> `(ptr, len, cap)` struct, `dict[K, V]` -> SwissTable struct of `$std::collections`, `Map`/`Set`/`Array` likewise; iteration order is the language's (insertion order for Python/JS/Ruby Hash) |
+| closures, generators, async | closure = `fclosure` (`fn`, env box); generator/coroutine = state struct plus resume function with `GRPH` rows when an enum-driven loop is the source form; `async`/`await` -> `async.spawn`/`async.await` |
+| dispatch | method calls on classes of the closed hierarchy by vtable; duck typing on unknown receivers REFUSED (L3 or error) |
+| contexts and NA (Perl scalar/list context, R `NA`) | made explicit: context is a static parameter of the call, `NA` is a tagged scalar (`fscalar` repr plus mask) |
+| module top level, imports | init phase only; `import` of a module by static name from the allow-list; no import by runtime name |
+
+### 23.2.5 Markup and style (HTML, CSS)
+
+HTML lowers to a **constant tree** (element kinds, attributes, text) in `DATA` plus generated `emit` and `serialize` functions; CSS to **constant rule tables** (selector programs, specificity, declarations in source order) plus the closed cascade resolver `frt_css_resolve` at L2. Neither has control flow, so neither has VBF function bodies beyond generated accessors; `script`/`style` elements inside HTML are separate blocks of their own language in the fused unit (Section 26.9, 26.10); inline event-handler attributes and `javascript:` URLs are refused (PGX-1).
+
+### 23.2.6 Assembly-like (WebAssembly)
+
+A wasm function body maps op by op: structured control (`block`, `loop`, `if`, `br`, `br_if`, `br_table`) to a block graph (`br_table` to `switch`), locals to SSA values with block parameters, linear memory to a `ptr` range with `bounds` against the memory size, `i32`/`i64`/`f32`/`f64`/`v128` to the VBF types, traps to the VVM trap reasons, imports to `FRIT`/capability-checked natives, tables and `call_indirect` to a closed function table (`call.ind` with a type check), exceptions (`try`/`catch`) to `invoke` pads when the proposal is enabled. Because wasm already has structured control flow and a defined semantics, the lowering is one-to-one and the reverse emission (Section 25) is exact.
+
+### 23.2.7 Fortran array semantics
+
+Arrays carry **descriptors** (`farray_f`: data pointer, rank, per-dimension lower bound, extent and stride) with **column-major** order; assumed-shape and explicit-shape dummies lower to descriptor parameters; `intent(in)` to a borrowed view, `intent(out)`/`inout` to a `&mut` view; array expressions and elemental procedures lower to loops in column-major order (iteration order fixed, so reductions are reproducible); `do concurrent` to independent iterations marked for the vector/parallel lowering; aliasing rules of the language (no dummy overlap) become `noalias` flags checked at the boundary (violations are refused, not assumed); `COMMON` blocks and `EQUIVALENCE` are refused in the base; `stop`/`error stop` become traps.
+
+## 23.3 VBF extensions required (summary)
+
+| Need | Extension | Where |
+| :--- | :--- | :--- |
+| which language, tool and block produced which entities | section `PGLM` (kind 17), feature `POLY` (bit 18) | VBF 32 Section 3 |
+| foreign types and marshal class | section `FTYP` (kind 18), no new `TYPS` tag | VBF 32 Section 4 |
+| closed runtime-support functions | `NATIVE` import namespaces `0x46525400 + lang_id`, section `FRIT` (kind 19) | VBF 32 Section 5 |
+| residual foreign units | section `FPAY` (kind 20), operation `pay.run` | VBF 32 Section 6, 8 |
+| emission hints | section `EMHT` (kind 45, non-core) | VBF 32 Section 7 |
+| foreign runtime attachment | operations `frt.enter`, `frt.leave`, `frt.poll` | VBF 32 Section 8 |
+| foreign exception dispatch | operation `exc.class` over the existing `EH` operations | VBF 32 Section 8 |
+| calling conventions | `ABI_C` entity flag, no new convention | VBF 32 Section 9 |
+| GC and ownership | `fhandle` rows, retain/release `FRIT` entries, `vmem.pin`/`unpin` | VBF 32 Section 9 |
+| async/await | existing `async.*`, `routine.*`, `chan.*`, `GRPH` | VBF 32 Section 9 |
+| generics/templates | existing `INST` plus DCVBF `RINS` | VBF 32 Section 9 |
+| dynamic dispatch | vtable arrays plus `call.ind`; no new operation | VBF 32 Section 9 |
+| reflection | none (refused; verifier rule `V19.32`) | VBF 32 Section 11 |
+| verifier | check 19 `polyglot`, rules `V19.01` to `V19.36` | VBF 32 Section 11 |
+
+## 23.3.1 Exceptions and unwinding (encoding summary)
+
+| Source | Inside a block | At a boundary |
+| :--- | :--- | :--- |
+| C++ exceptions, Java/C# `try`, Python/Ruby/JS `raise`/`throw`, Perl `die`, R `stop`, Julia `throw` | `invoke` with a pad; class id by `exc.class`; `resume` to continue unwinding | `fresult` `Err(ForeignError)` with class name and message strings from the closed class table (no stack walk by name) |
+| Rust panic, Go panic | `trap` or pad per `$panic` | `Err` or abort by property; never an unwind into another language |
+| C `errno`/return codes | ordinary values | unchanged |
+| wasm trap | VVM trap reason | `ERR_TRN_FOREIGN_CRASH` for class 4, or `Err` for a declared trap kind |
+
+## 23.4 DCVBF recovery records per language
+
+Each block's front end writes, when recovery is on: `RFBL` (block text, header, pins), `RFMP` (spans), `RFNM` (spelling, mangled name, scope, visibility), `RFRC` (construct records; common items `0x00` to `0x0D` of [`../platform/dcvbf/24-foreign-recovery-records.md`](../platform/dcvbf/24-foreign-recovery-records.md) Section 8). Per-language items (`0x20` and above) the front ends emit:
+
+| Language | Items (`RFRC` item byte: meaning) |
+| :--- | :--- |
+| C, C++ | `0x20` preprocessor include list; `0x21` `#define` constant spelling; `0x22` typedef chain; `0x23` template instantiation text (C++); `0x24` `goto` label names; `0x25` `static`/`inline` storage spelling |
+| C#, Java | `0x20` annotation/attribute list; `0x21` checked exception list (Java `throws`); `0x22` generic parameter spelling and erasure; `0x23` access modifiers; `0x24` lambda or delegate form; `0x25` try-with-resources / `using` scope |
+| Rust, Zig, Go | `0x20` derive and attribute list (Rust); `0x21` lifetime annotations text; `0x22` `defer` order (Go, Zig); `0x23` `comptime` evaluation record (Zig); `0x24` receiver form (method set); `0x25` `unsafe` region |
+| JavaScript, TypeScript | `0x20` declaration kind (`var`/`let`/`const`); `0x21` arrow versus function form; `0x22` TypeScript declared type text; `0x23` module import/export form; `0x24` optional chaining and nullish forms |
+| Python, Ruby, Perl, R, Julia | `0x20` decorator or macro list; `0x21` comprehension/block form; `0x22` string prefix and quote form; `0x23` docstring/POD text; `0x24` Perl context and sigil record; `0x25` R `NA` handling and 1-based flag; `0x26` Julia method signature specialisation text |
+| HTML, CSS | `0x20` attribute order and quoting; `0x21` whitespace and comment trivia anchors; `0x22` CSS rule order and `!important` flags; `0x23` selector spelling |
+| WebAssembly | `0x20` text-form names (`$id`) of functions, locals and labels; `0x21` folded versus linear instruction form; `0x22` custom name section |
+| Fortran | `0x20` `intent` and `optional` of dummies; `0x21` array spec spelling; `0x22` `implicit none` and kind spellings; `0x23` fixed versus free form |
+
+## 23.5 Conformance matrix (lowering)
+
+Cells give the maximum level that a base-version construct reaches (`-` = refused in the base). Detailed per-construct tables are in Section 26.k.1.
+
+| Language | Scalars/control | Aggregates | Strings | Collections | Exceptions | Concurrency | Generics | Dyn dispatch | Reflection |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| C | L1 | L1 | L1 | L1 (arrays) | - (setjmp) | L1 (atomics) | - | L1 (fn ptr) | - |
+| C++ | L1 | L1 | L1 | L1 (instances) | L1 inside block | L1 | L1 (instances) | L1 | - |
+| C# | L1 | L2 | L2 | L2 | L1 | L2 | L1 | L2 | - |
+| Java | L1 | L2 | L2 | L2 | L1 | L2 | L1 (erasure) | L2 | - |
+| Rust | L1 | L1 | L1 | L1 | L1 (panic as trap) | L2 | L1 | L1 | - |
+| Go | L1 | L1 | L1 | L2 | L1 | L2 | L1 | L1 | - |
+| JavaScript | L1 | L2 | L2 | L2 | L2 | L2 | n/a | L2 | - |
+| TypeScript | L1 | L2 | L2 | L2 | L2 | L2 | erased | L2 | - |
+| HTML | n/a | L1 (const tree) | L1 | n/a | n/a | n/a | n/a | n/a | - |
+| CSS | n/a | L1 (tables) | L1 | n/a | n/a | n/a | n/a | n/a | - |
+| WebAssembly | L1 | L1 | L1 | L1 | L1 | L1 | n/a | L1 (table) | - |
+| Python | L1 | L2 | L2 | L2 | L2 | L2 | L1 | L2 | - (L3 only vetted) |
+| R | L1 | L2 | L2 | L2 | L2 | - | n/a | L2 | - |
+| Ruby | L1 | L2 | L2 | L2 | L2 | L2 | n/a | L2 | - |
+| Perl | L1 | L2 | L2 | L2 | L2 | - | n/a | L2 | - |
+| Zig | L1 | L1 | L1 | L1 | L1 (error unions) | L1 | L1 (comptime residue) | L1 | - |
+| Julia | L1 | L2 | L2 | L2 | L2 | L2 | L1 (specialisation) | L1 | - |
+| Fortran | L1 | L1 (descriptors) | L1 | L1 (arrays) | - | L1 | n/a | L1 | - |
+
+---
+
+# 24. PRESENCE RULE AND THE CLOSED PROVIDER TABLE
+
+## 24.1 The rule
+
+**The translational engine translates a foreign language only if that language's compiler, interpreter or front end is present**: installed, discovered through the closed provider table, and verified against the hash/version pin. If it is not present the engine **throws a defined error and stops that translation**; it never falls back silently to another tool, another mode, another version, a "best effort" parse, a cached result for a different tool version, or an emulation. Specifically forbidden fallbacks: switching `$mode` (Section 3.1 rule), using another provider of the same language that the pin does not name (`clang` absent does not mean `gcc` is tried unless the pin set lists both), skipping a block, treating a block as comment text, and running the block in a different isolation class.
+
+The rule applies to every path that lowers or runs foreign code: descriptor imports (Section 2), fused blocks (Part 21), cross-conversion (Section 15), recovery recompile checks ([`../platform/dcvbf/24-foreign-recovery-records.md`](../platform/dcvbf/24-foreign-recovery-records.md) Section 7), differential tests. It does **not** apply to VBF that already contains the lowered code of a block: a module that was built with the tool runs without the tool unless it holds L3 payloads whose runtime must be present (the runtime is then a provider too, `role` runtime).
+
+## 24.2 The closed provider table
+
+The table is part of the toolchain build (a constant, compiled in): it is **not** read from the environment, from the unit, or from a file at run time; the unit cannot add a row. Memory-safety 18.11 rules apply: MSX-7 (a configuration value is an inert string, never used to select a type, function or library by name; here: never used to select a *provider*), MSX-8 (helpers are started from an argument vector with an explicit environment), MSX-9 (no network or file lookup as a side effect of probing).
+
+| `tool_id` | Provider | Languages | Role | Probe argument vector (version) | Version pattern (host example) | Minimum | Host status |
+| :-: | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | `clang` | c, cpp (driver `clang++`), also cuda-like and wasm32 target objects | front end, compiler | `["clang", "--version"]` | `clang version 21.1.8` (Ubuntu build string) | 17.0 | present, 21.1.8 |
+| 2 | `gcc` | c | compiler (second provider) | `["gcc", "--version"]` | `gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0` | 12.0 | present, 15.2.0 |
+| 3 | `gxx` | cpp | compiler (second provider) | `["g++", "--version"]` | `g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0` | 12.0 | present, 15.2.0 |
+| 4 | `rustc` | rust | front end, compiler | `["rustc", "--version"]` | `rustc 1.98.1 (48a229cea 2026-09-01)` | 1.78 | present, 1.98.1 |
+| 5 | `go_tool` | go | front end, compiler | `["go", "version"]` | `go version go1.26.8 linux/amd64` | 1.22 | present, go1.26.8 |
+| 6 | `javac` | java | front end | `["javac", "-version"]` | `javac 25.0.5.1` | 21 | present, 25.0.5.1 |
+| 7 | `java_vm` | java | runtime (`vm_bridge`) | `["java", "-version"]` (stderr) | `openjdk version "25.0.5.1"` | 21 | present with the JDK |
+| 8 | `node` | js, ts (as runtime of `tsc`) | front end, runtime | `["node", "--version"]` | `v24.21.0` | 20 | present, v24.21.0 |
+| 9 | `python3` | python | front end, runtime | `["python3", "--version"]` | `Python 3.14.4` | 3.12 | present, 3.14.4 |
+| 10 | `perl` | perl | front end, runtime | `["perl", "-e", "print $^V"]` is **not** used (a string program, PGX-1); the probe is `["perl", "-V:version"]` | `version='5.40.1';` | 5.36 | present, v5.40.1 |
+| 11 | `ruby` | ruby | front end, runtime | `["ruby", "--version"]` | `ruby 3.3.x` | 3.3 | not installed on the dev host |
+| 12 | `rscript` | r (executable `Rscript`) | front end, runtime | `["Rscript", "--version"]` | `R scripting front-end version 4.x` | 4.3 | not installed on the dev host |
+| 13 | `julia_vm` | julia | front end, runtime | `["julia", "--version"]` | `julia version 1.x` | 1.10 | not installed on the dev host |
+| 14 | `zig` | zig | front end, compiler | `["zig", "version"]` | `0.13.x` or later | 0.13 | not installed on the dev host |
+| 15 | `gfortran` | fortran | front end, compiler | `["gfortran", "--version"]` | `GNU Fortran ... 15.x` | 12.0 | not installed on the dev host |
+| 16 | `flang` | fortran | front end (second provider) | `["flang-new", "--version"]` | `flang version ...` | 18 | not installed on the dev host |
+| 17 | `dotnet_sdk` | csharp | front end, compiler | `["dotnet", "--version"]` | `8.x` or later | 8.0 | not installed on the dev host |
+| 18 | `tsc` | ts | front end | `["tsc", "--version"]` | `Version 5.x` | 5.0 | not installed on the dev host |
+| 19 | `wasm_ld` | wasm (and C/Rust/Zig to wasm link) | linker | `["wasm-ld", "--version"]` | `LLD 21.x (compatible with GNU linkers)` | 17 | not installed on the dev host |
+| 20 | `wasmtime` | wasm | runtime, validator, text converter | `["wasmtime", "--version"]` | `wasmtime 2x.x.x` | 20 | not installed on the dev host |
+| 21 | `wasm_opt` | wasm | optimiser (optional, off by default) | `["wasm-opt", "--version"]` | `wasm-opt version 1xx` | 116 | not installed on the dev host |
+| 22 | `builtin_markup` | html, css | front end, resolver (built into the Vetra toolchain) | the toolchain's own `["vetrac", "provider", "probe", "builtin_markup"]` (spelling PENDING R15-POLY-07) | `html=<snapshot>; css=<snapshot>` | the toolchain release | present with `vetrac` |
+
+Rows `23` to `127` are reserved for extended providers (Part 27); a provider can serve several languages, a language can have several providers; **which providers are acceptable for a language and in which order they are tried is fixed by the pin set (Section 24.5), not by availability**. Probe vectors never contain a string program; stderr/stdout of a probe is parsed with the fixed pattern of its row and bounded to 4 KiB.
+
+## 24.3 Discovery
+
+1. **Search roots** are a list in the pin file or in the toolchain configuration (`tool_roots`, absolute directories, default: the directories named by the platform's standard tool locations of the install layout (`/usr/bin`, `/usr/local/bin`, the Vetra tool directory)); the environment `PATH` is **not** consulted unless the configuration lists `path_env: true`; no other environment variable chooses a tool (`CC`, `CXX`, `JAVA_HOME` are inert strings, MSX-7).
+2. For each provider the engine builds the candidate path **root + the provider's fixed executable names** (`clang`, `clang-21` is *not* guessed: version-suffixed names appear only as explicit `names` of the pin entry); a candidate must be a regular file with the execute bit, resolved with `realpath`, not writable by group/other (policy `tool_perm`), owned by root or the current user.
+3. A provider is **discovered** when exactly one candidate satisfies Section 24.4 and 24.5; with several candidates the one the pin names by hash wins, otherwise the first root in order that passes; ambiguity without a pin is accepted only in `$dev` and logged.
+4. Discovery is cached for the process (keyed by provider and root list); a changed executable (`mtime`, size, inode) is re-probed.
+
+## 24.4 Version and capability probing
+
+| Step | Rule | Failure |
+| :-: | :--- | :--- |
+| V1 | run the probe vector with an explicit environment (`LC_ALL=C`, empty `PATH`, no network), 5 s timeout, output bounded to 4 KiB, no shell | `ERR_TRANSLATE_FRONTEND_PROBE_FAILED` (spawn failed, timeout, garbage) |
+| V2 | parse the version with the row's pattern; compare with the pin range and the table minimum | `ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED` |
+| V3 | capability probes for the block: language standard flag accepted (`-std=c17`), target triple supported (`--target`), `-fsyntax-only` on a built-in probe file (a **pinned probe source of the toolchain**, never user text, for example `int probe(void){return 0;}`), `rustc --print target-list` contains the target, `python3` can import the allow-listed `ast` module (checked by a pinned probe **file**, not by `-c`) | `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING` naming the capability |
+| V4 | record the probe results (provider, path, version string, capability bits, hash) in the translation report and in the cache key via the pin digest | - |
+
+## 24.5 Hash pinning and the pin file
+
+The **pin file** (`translate.pins`, at the unit's project root, text, one table; its own SHA-256 is recorded in the build manifest) lists, per language, the acceptable providers in order with: `names` (executable names), `version` (exact or range), `sha256` (hash of the executable image or of the provider's distribution archive) and the `hash_policy` of the VBF registry (`0` exact hash, `1` range only, `2` exact version and hash).
+
+```text
+# translate.pins (one row per provider entry; fields separated by spaces; comments start with #)
+lang c      provider clang    names clang       version 21.1.8  sha256 89de05502b264b9959ba5499c56e2573b285f27b36b61edee21cbe92c1419e19 policy 2
+lang c      provider gcc      names gcc         version >=12    policy 1
+lang rust   provider rustc    names rustc       version >=1.78  policy 1
+lang python provider python3  names python3     version >=3.12  policy 1
+lang java   provider javac    names javac       version >=21    policy 1
+```
+
+Rules: (1) `policy 0` and `2` verify the SHA-256 of the executable before the first use in a process (`ERR_TRANSLATE_FRONTEND_HASH_MISMATCH`); a **release build** requires policy 0 or 2 for every provider it uses (`ERR_TRANSLATE_PIN_FILE_INVALID` otherwise, since a range is not reproducible); (2) a malformed row, an unknown provider name, a provider that does not serve the language, or a duplicate is `ERR_TRANSLATE_PIN_FILE_INVALID` and a provider name that is not in the closed table is `ERR_TRANSLATE_PROVIDER_NOT_IN_TABLE`; (3) pins are copied into `PGLM` (VBF 32 Section 3) so a module records exactly which tool versions produced it; (4) `vetra translate --pin-update` writes a pin file from the currently discovered tools (a human reviews and commits it; the tool never changes pins silently); (5) a block's `$pin` property selects a named pin set of the file; without it the unit's default set applies.
+
+## 24.6 The error and its diagnostic
+
+```text
+error[ERR_TRANSLATE_FRONTEND_MISSING]: no front end for language "ruby" (block rb_report, unit.vtra:21:5)
+  expected provider : ruby (tool_id 11), version >=3.3, hash policy 1   [translate.pins:4]
+  search roots      : /usr/bin, /usr/local/bin, /opt/vetra/tools          [no PATH lookup]
+  probe results     : /usr/bin/ruby            not found
+                      /usr/local/bin/ruby      not found
+                      /opt/vetra/tools/ruby    not found
+  note              : the translational engine never falls back to another tool or mode
+  help              : install ruby 3.3 or newer, then run `vetra translate --pin-update`; for an air-gapped host see Section 24.7
+```
+
+The diagnostic names the language, the block, the expected provider and version from the pin, every candidate path and its probe result (not found, not executable, wrong permissions, version string and why unsupported, hash computed vs pinned), and the pin file line; it contains no environment values and no host name. Variants: `ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED` (found version, required range), `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` (computed and pinned hash), `ERR_TRANSLATE_FRONTEND_PROBE_FAILED` (command, exit status, first 256 bytes of output, escaped), `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING` (capability and probe file). In descriptor imports (Section 2) the outer error is `ERR_TRN_TOOLCHAIN_MISSING` with this error as its cause. Exit status of `vetra` for presence errors is the compile-class failure status (`1`); `--keep-going` collects all missing providers of the build graph and reports them together before stopping.
+
+## 24.7 Offline and air-gapped behaviour
+
+| Item | Rule |
+| :--- | :--- |
+| network | the engine never downloads a tool, a crate, a package, a header set or a runtime; `--offline` (and any host without network) changes nothing about the rule, it only forbids the build system's remote CAS and package fetch |
+| vendored inputs | crates, Python packages, Java jars, npm packages and Julia packages a block imports must be **vendored** under the unit's `vendor/` tree with their hashes in the pin file (`lang rust provider rustc vendor vendor/rust sha256 ...`); an import that needs a fetch is `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` naming the artifact |
+| cache | a cache entry made with pinned tool X is reusable offline (the key contains the pin digest); a missing tool does not invalidate a cached VBF module: a module whose block entries are all cached and which has no L3/`vm_bridge` payload **does not need the tool to be present** to be built again from cache (presence is checked only when a cache miss needs the tool) |
+| air-gapped install | a **tool bundle** (a directory with the executables, their `sha256` list and the pin file) is copied to the host; `vetra translate --pin-update --from <bundle>` verifies hashes against the bundle's signed list (seal set) and writes the pin file; no other action is needed |
+| probes | never need network; a probe that tries to resolve a host name is a probe failure |
+
+## 24.8 Exploit-class rules for this engine (memory-safety 18.11 mapping)
+
+| Rule | Statement | Closes |
+| :-: | :--- | :--- |
+| PGX-1 | no string is evaluated as code in any front end or probe (`eval`, `exec`, `Function`, `-c`/`-e` program strings, shell strings); sources reach tools as files in a private read-only directory | Log4Shell/Shellshock class (18.11.2) |
+| PGX-2 | no reflection or lookup by a runtime-supplied name; the verifier rule `V19.32` checks the lowered code | 18.11.3 |
+| PGX-3 | no dynamic loading by runtime string (`dlopen`, `LoadLibrary`, `Class.forName`, `require(var)`, `importlib`, `plugin.Open`); libraries are named statically in the unit and resolved at link time | 18.11.3 |
+| PGX-4 | the provider table is closed; no runtime-string provider selection; a unit cannot name an executable path | 18.11.2, 18.11.6 |
+| PGX-5 | tools and payloads are hash-pinned and verified before use; release builds require exact pins | 18.11.6 (trusting trust: pins + the diverse-compiler check of Section 19.2 for the ABI corpus) |
+| PGX-6 | helper processes are started from an argument vector with an explicit environment (MSX-8) | 18.11.2 |
+| PGX-7 | front ends run with no network access and a read-only view of the unit tree and vendor tree (sandboxed spawn: namespaces/`landlock`/`seccomp` where available, else refused under `--untrusted`) | 18.11.5 |
+| PGX-8 | every input is bounded: block text 4 MiB, 4096 blocks, probe output 4 KiB, time limit per front end (default 60 s), memory limit per front end (default 2 GiB), all checked before allocation (MSX-1 style) | 18.11.1, 18.11.4 |
+| PGX-9 | foreign runtimes are sandboxed by isolation class and capabilities (`$cap`); wasm capability list empty by default | 18.11.5 |
+| PGX-10 | no insecure deserialization: pickle, marshal, Java serialization, `BinaryFormatter`, Ruby `Marshal.load`, Perl `Storable::thaw`, R `readRDS` of untrusted bytes, YAML unsafe load are refused as inputs and as constructs (the `StoreSandboxPolicy` of Section 16.1 for the allowed formats) | 18.11.3 |
+| PGX-11 | no implicit execution on import: module-level code of a block runs only in the init phase, only for allow-listed modules of the block's language section, with the block's capabilities | 18.11.3 |
+
+## 24.9 Tests for the presence rule
+
+| Test id | Setup | Expected |
+| :--- | :--- | :--- |
+| `presence_missing_provider_errors` | pin names `ruby`, no ruby in the roots | `ERR_TRANSLATE_FRONTEND_MISSING`, diagnostic lists the roots |
+| `presence_no_silent_fallback_gcc_for_clang` | pin lists only `clang`, `clang` hidden, `gcc` present | `ERR_TRANSLATE_FRONTEND_MISSING` (gcc is not tried) |
+| `presence_version_too_old` | provider reports a version below the minimum | `ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED` |
+| `presence_hash_mismatch` | executable replaced after pinning | `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` |
+| `presence_probe_garbage` | provider prints a banner that does not match the pattern | `ERR_TRANSLATE_FRONTEND_PROBE_FAILED` |
+| `presence_unknown_provider_name` | pin names `my_clang` | `ERR_TRANSLATE_PROVIDER_NOT_IN_TABLE` |
+| `presence_environment_ignored` | `CC=/tmp/evil` set | ignored (inert string); discovery unchanged |
+| `presence_cached_module_no_tool` | all block entries cached, tool removed | build succeeds from cache; a changed block text fails with `ERR_TRANSLATE_FRONTEND_MISSING` |
+| `presence_offline_vendor_missing` | block imports a crate absent from `vendor/` | `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| `presence_host_toolchains` | on the dev host | clang 21.1.8, gcc 15.2.0, g++ 15.2.0, rustc 1.98.1, go1.26.8, javac 25.0.5.1, node v24.21.0, python3 3.14.4, perl 5.40.1 discovered; ruby, Rscript, julia, zig, gfortran, dotnet, tsc, wasm-ld, wasmtime, wasm-opt absent (those languages report the error) |
+
+---
+
+# 25. REVERSE DIRECTION: VETRA AND FUSED CODE TO OTHER LANGUAGES
+
+Pure Vetra code or fused code is compilable into other languages' source. VBF and DCVBF are tables, so a **table-driven emitter per target language** is possible: VBF to target-language source through **emission tables** (mapping tables from VBF operations, types and control flow to source templates). This extends Section 15.1 pathway 2 (which lists the targets) with the model and the guarantees. The table format, the control flow recovery and the shim rules are normative in [`../platform/vbf/34-emission-tables-and-structured-control-flow.md`](../platform/vbf/34-emission-tables-and-structured-control-flow.md); this part is the engine view.
+
+## 25.1 Emitter model
+
+```text
+ VBF module (+ optional DCVBF) ──> per function: block graph ──> structured tree ──> templates ──> source text
+                                                    (relooper)        (emission table)      + prelude of lowering shims
+```
+
+One function at a time, streaming, deterministic. Inputs: the module, the **emission table** of the target (a member of the closed set compiled into the toolchain), an **emission profile**, optional recovery records. Outputs: source files of the target language (a library or program), a prelude of shims, an optional header/stub file (`.h`, `.pyi`, `.d.ts`) and a report. API: `$std::translate::emit_source(module, TranslateTargetLang, EmitOptions)` extends Section 15.2 (`EmitOptions`: `profile`, `strict`, `idiom`, `split_limit`, `reloop_limit`, `names <- recovered | generated`); the facade rules of Section 15.2 apply.
+
+## 25.2 Emission tables (per target)
+
+A table has: **type rows** (VBF int/float/ptr/vec/struct/array/function types to target types), **operation rows** (each VBF operation to an expression or statement template, precedence, required shims), **control flow rows** (the structured constructs the target has), **naming rules**, **profile rows**, **idiom rows**, **residual rows**. Placeholders are inert text, no evaluation, no conditionals ([`../platform/vbf/34-emission-tables-and-structured-control-flow.md`](../platform/vbf/34-emission-tables-and-structured-control-flow.md) Section 3). A table is verified before use (Section 8 of that file); an unverified table (toolchain absent) is usable only in profile `lenient`/`readable`, never `strict`.
+
+## 25.3 Structured control flow recovery (the relooper problem)
+
+Goto-free targets (JavaScript, TypeScript, Python, Go without labelled gotos, Java, C#, Rust, Ruby, Perl, R, Julia, Zig, wasm structured control flow, structured Fortran) need `if`/`loop`/`switch`/`break`/`continue` from the block graph. The normative algorithm (dominators and loop forest; structuring of sequence, conditional, switch, loop, early exit; block parameters as locals with parallel-copy resolution; multi-level exits by labelled `break` or loop-with-state; **irreducible regions by the dispatch-loop form** or bounded node splitting; exceptions by `try`/result values; tail calls) is in VBF 34 Section 4. Properties: linear time in blocks plus edges, no duplication unless the profile allows splitting (`split_limit`, default 2), always semantically equal to the block graph; targets that have `goto` (C, C++, Go labels, Fortran, assembly-like text) may keep irreducible regions as `goto` (`HAS_GOTO`), the `readable` profile still prefers structured output.
+
+## 25.4 Lowering shims and runtime support
+
+A **lowering shim** is a small target-language function that implements one VBF semantic the target lacks (checked or wrapping arithmetic on a different width, floor division, saturating arithmetic, 64-bit integers on number-only targets, linear memory emulation for `load`/`store`/`gep`, `fcmp` NaN predicates, the `fresult` error convention, `ct.select`/`mem.wipe` where constant-time is representable). Shims are rows of the table, emitted once in a prelude, topologically ordered, never I/O or evaluation; their semantics are exactly the VBF operation's (tested against vectors). A larger **runtime-support library** (`libvetra_rt` of Section 15.1) exists for `$vmem` tiers, `$stmac`, `$tc` pipelines and async; a target that cannot host it makes those constructs residual.
+
+## 25.5 New terms of the reverse direction
+
+| Term | Definition |
+| :--- | :--- |
+| **emission table** | per-target data file (`.vemt`) of rows mapping VBF to source templates |
+| **emission profile** | named bundle of emitter choices: `compact`, `readable` (default), `idiom`, `strict`, `lenient` |
+| **lowering shim** | table-listed target function standing in for a missing VBF semantic; emitted once per output unit |
+| **residual construct** (emission) | a VBF construct with no row and no shim in the target table; refused by default |
+| **dispatch loop** | `while (true) { switch (label) ... }` form used for irreducible regions |
+| **result-value form** | error convention for targets without exceptions: calls return an `fresult` pair and are checked |
+| **prelude** | the block of shims emitted before the translated functions |
+| **provenance comment** | comment naming the origin block and source line, emitted by `readable`/`idiom` when DCVBF spans exist |
+| **idiom skeleton** | table template that reproduces an original source construct (comprehension, counted `for`, `switch`) from `RFRC` rows |
+
+## 25.6 Emission profiles and readability levels
+
+| Profile | Names | Shape | Behaviour on residual | Needs DCVBF |
+| :--- | :--- | :--- | :--- | :-: |
+| `compact` | generated, short | deepest expressions, dispatch loops | refuse | no |
+| `readable` (default) | recovered if present else generated (`fn_<uid>`, `v_<index>`) | guard clauses, `for` from hints, precedence-aware parentheses, provenance comments | refuse | no |
+| `idiom` | recovered | original construct shapes and comments | refuse | yes (`ERR_TRANSLATE_RECOVERY_ABSENT` otherwise) |
+| `strict` | as `readable` | any residual is an error | `ERR_TRANSLATE_EMIT_UNREPRESENTABLE` | no |
+| `lenient` | as `readable` | run-time `unsupported` stubs with a `RESIDUAL` comment | stub | no |
+
+Readability order: `compact` < `readable` < `idiom`; a higher level never changes behaviour.
+
+## 25.7 Idiom-preserving mode (using DCVBF)
+
+With recovery records (`RFBL`, `RFMP`, `RFNM`, `RFRC`, plus `RNAM`, `RTRV`, `RAST` of the Vetra part), `idiom` (1) uses the recorded names and scopes, (2) selects idiom skeletons from the `RFRC` construct rows and the target's idiom rows (a Python comprehension recorded in a Python block, emitted to JavaScript as `map`/`filter` where the table has the row, else as the loop), (3) restores comments (`RTRV`), (4) when the target language equals the origin language and the function and its provenance hash are unchanged (`RFBL.text_sha256` equals the block text hash) emits the **original block text** (byte-identical round trip). Without the records the request is an error, never a silent downgrade to `readable`.
+
+## 25.8 Representability per target
+
+Cells: `ok` representable, `shim` via a lowering shim, `res` residual (refused by default), `n/a`. Rows are VBF constructs; columns the targets of the base set.
+
+| VBF construct | C | C++ | Rust | Go | Java/C# | JS/TS | Python | wasm text | Fortran | Zig | Ruby/Perl/R/Julia |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| integers up to 64 bit, wrap/ovf/sat | ok / shim / shim | ok / shim / shim | ok | ok / shim / shim | ok / shim / shim | shim (numbers/BigInt) | shim | ok / shim / shim | shim | ok | shim |
+| `i128`, wide ints | ok (`__int128`) / shim | shim | ok | shim | shim | shim (BigInt) | ok (int) | shim | shim | ok | shim |
+| `f80`, `f128` | ok (platform) | ok | shim | shim | shim | res | res | res | ok (kinds) | ok | res |
+| raw pointers, `gep`, `ptrtoint`/`inttoptr` | ok | ok | ok (`unsafe`) | ok (`unsafe.Pointer`) | res | shim (memory emulation) | shim (memory emulation) | ok (linear memory) | shim | ok | res |
+| structs, unions | ok | ok | ok | struct only (union: shim) | struct only | shim (object/ArrayBuffer) | shim | shim | ok (`type`, `equivalence` refused) | ok | shim |
+| atomics, fences | ok | ok | ok | ok | ok | shim (single thread) | shim (single thread) | ok | res | ok | res |
+| exceptions (`invoke`, pads) | res (use result form) | ok | res (panic form) | result form | ok | ok | ok | ok (proposal) | result form | result form | ok |
+| tail calls | trampoline | trampoline | trampoline | trampoline | trampoline | trampoline | trampoline | ok (`return_call`) | trampoline | ok | trampoline |
+| `async.*`, `routine.*`, `chan.*` | res | shim | ok (std) | ok (goroutines) | ok | ok (Promise) | ok (asyncio) | res | res | res | shim |
+| `vmem.*` tiers 1 to 5 | res | res | res | res | res | res | res | res | res | res | res (tier 2 only through `libvetra_rt`) |
+| `ct.select`, `mem.wipe` | ok (barrier idiom with audit note) | ok | ok | ok | res | res | res | ok | res | ok | res |
+| vectors (`vec`, `svec`) | ok (intrinsics) | ok | ok | shim | shim | shim | shim | ok (`v128`) | shim | ok | shim |
+| `stmac.step`, `GRPH` | ok (function + struct) | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `call.ind` to foreign pointers | ok | ok | ok | ok | res | res | res | ok (table) | ok | ok | res |
+| irreducible control flow | goto or dispatch loop | goto or dispatch loop | dispatch loop | goto or dispatch loop | dispatch loop | dispatch loop | dispatch loop | dispatch loop | goto | dispatch loop | dispatch loop |
+
+HTML and CSS are not emission targets in the base version (they have no computation): a Vetra `$struct` tree can be **serialised** to HTML/CSS by the `emit`/`serialize` functions of Section 26.9/26.10, which is data emission, not code emission. Per-language emitter notes are in Section 26.k.6.
+
+## 25.9 Round-trip guarantees and their limits
+
+| Level | Guarantee | Conditions | Not guaranteed |
+| :--- | :--- | :--- | :--- |
+| `behavioral` | emitted program has the same observable behaviour as the VBF for every input the VBF defines (same results, same traps mapped to the target's error form) | table verified, shims in prelude | timing, memory layout, exact trap kind names, floating point printing format |
+| `structural` | `behavioral` plus the same function set, call graph and control flow shape (loops stay loops) | `readable`/`idiom` with `EMHT` or records | variable names without records |
+| `source_identical` | the emitted text equals the original block text | same language as origin, `idiom`, unchanged function and hash, DCVBF `RFBL` present | anything else |
+| `vbf_identical` | lowering the emitted source with the pinned front end gives a module with the same `core_hash` as the input | a deterministic front end whose pins equal the module's `PGLM`, `source_identical` or a target whose lowering is the inverse of the table (wasm text, Vetra `.vtra`) | cross-language round trips (C to JavaScript to C) |
+
+Limits stated plainly: a round trip **through a different language** is `behavioral` at best (integer widths, string indexing units, float formatting and map iteration order differ: Section 15.1 pathway 3 list); shims make results correct, not fast; irreducible regions become dispatch loops that read poorly; `$const_time` semantics are never claimed for dynamic-language targets. `emit_source` returns a report listing, per function, the achieved level and every shim and residual used. `verify_translation_equivalence` (Section 15.3) can be run on the emitted program.
+
+## 25.10 Diagnostics
+
+| Situation | Code |
+| :--- | :--- |
+| target not in the closed table | `ERR_TRANSLATE_EMIT_TARGET_UNKNOWN` |
+| residual construct under `strict` or default | `ERR_TRANSLATE_EMIT_UNREPRESENTABLE` (construct, function uid, target, hint: profile `lenient` or shim) |
+| irreducible region above `reloop_limit` | `ERR_TRANSLATE_EMIT_RELOOP_FAILED` |
+| a shim required by a row is missing in the table | `ERR_TRANSLATE_EMIT_SHIM_MISSING` |
+| profile not valid for the target, table failed verification | `ERR_TRANSLATE_EMIT_PROFILE_INVALID` |
+| round trip check failed (`vbf_identical` requested) | `ERR_TRANSLATE_EMIT_ROUNDTRIP_FAILED` |
+| two names collide after the case/mangling rule | `ERR_TRANSLATE_EMIT_NAME_COLLISION` |
+| `idiom` without records | `ERR_TRANSLATE_RECOVERY_ABSENT` |
+
+Emission tests (Section 28.2) include the C/Python unit emitted to JavaScript, which was run with `node` on the dev host (VBF 33 Section 6).
+
+
+---
+
+# 26. BASE LANGUAGE SUPPORT (ONE SECTION PER LANGUAGE)
+
+The base version of the translational engine supports the 18 languages below (C/C++ is two sections). Each section has the same nine parts (26.k.1 base subset, .2 front end, .3 lowering to VBF, .4 runtime-support imports, .5 marshaling, .6 reverse emitter notes, .7 security notes, .8 diagnostics, .9 test plan), follows the rules of Parts 21 to 25 and does not contradict them. Where a language section and the older Section 3.5 / 4.1 / 18.1 text differ (Java and WebAssembly modes, a Java `vm_bridge`, Zig front end), the **language section of this part governs for fused units and for the new `$lang` ids**; Section 3.5 is **superseded additively** by the matrix below (the old rows stay valid for descriptor imports of the seven registry languages). Language ids other than `python`, `c`, `cpp`, `rust`, `julia`, `wasm`, `zig` are **PENDING CONVENTION R15-POLY-01** (not in the conventions registry yet).
+
+## 26.0 Matrix of languages, providers and modes
+
+| # | Language | `$lang` | `lang_id` | Providers (Part 24.2) | Modes (A native_transpile, B jit_compile, C ffi_direct, D vm_bridge) | Default | Dev host |
+| :-: | :--- | :--- | :-: | :--- | :--- | :-: | :--- |
+| 1 | C | `c` | 1 | clang, gcc | A, B, C | B | clang 21.1.8, gcc 15.2.0 |
+| 2 | C++ | `cpp` | 2 | clang, gxx | A (instances, no exceptions across), B, C | B | clang++, g++ 15.2.0 |
+| 3 | C# | `csharp` | 3 | dotnet_sdk | A, D | A | not installed |
+| 4 | Java | `java` | 4 | javac, java_vm | A, D | A | javac 25.0.5.1 |
+| 5 | Rust | `rust` | 5 | rustc | A, B, C | A | rustc 1.98.1 |
+| 6 | Go | `go` | 6 | go_tool | A, C (c-shared) | A | go1.26.8 |
+| 7 | JavaScript | `js` | 7 | node | A (typed subset), D | D | node v24.21.0 |
+| 8 | TypeScript | `ts` | 8 | tsc (+ node) | A (typed subset), D | A | not installed (tsc) |
+| 9 | HTML | `html` | 9 | builtin_markup | A | A | builtin |
+| 10 | CSS | `css` | 10 | builtin_markup | A | A | builtin |
+| 11 | WebAssembly | `wasm` | 11 | wasmtime, wasm_ld, wasm_opt | A, D | A | not installed |
+| 12 | Python | `python` | 12 | python3 | A (typed subset), D | D | python3 3.14.4 |
+| 13 | R | `r` | 13 | rscript | A (vector subset), D | D | not installed |
+| 14 | Ruby | `ruby` | 14 | ruby | A (subset), D | D | not installed |
+| 15 | Perl | `perl` | 15 | perl | A (subset), D | D | perl 5.40.1 |
+| 16 | Zig | `zig` | 16 | zig | A, B | B | not installed |
+| 17 | Julia | `julia` | 17 | julia_vm | A (specialised functions), D | D | not installed |
+| 18 | Fortran | `fortran` | 18 | gfortran, flang | A, B, C | B | not installed |
+
+Dialect defaults (the `$dialect` words per language are listed in each Section 26.k.2): C `c17`, C++ `cpp20`, Java the installed JDK feature release, Rust edition 2021, Go 1.22 semantics, Python 3.12+, ECMAScript 2023, WebAssembly 2.0, Fortran 2018, Zig 0.13+, Julia 1.10+, Ruby 3.3, Perl 5.36+, R 4.3+. Languages whose providers are absent on a host report `ERR_TRANSLATE_FRONTEND_MISSING` at their first block (Part 24); tests marked "expected by reasoning, not run on the dev host" were not executed.
+
+## 26.1 C (`$lang: "c"`, lang_id 1)
+
+Base version: C17 plus the common C23 additions (`bool`/`true`/`false` keywords, `nullptr`, `typeof`, `constexpr` objects, `_BitInt`, `#embed` refused, digit separators, `[[nodiscard]]`/`[[maybe_unused]]` attributes). Front end: clang (first provider), gcc (second provider, same subset, used when clang is absent or by explicit pin). C is the reference language of the engine: every other language reaches Vetra either through the C ABI (levels L0) or through its own table.
+
+### 26.1.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| scalar types `int8_t`..`int64_t`, `uint*`, `size_t`, `bool`, `float`, `double` | L1 | widths from the foreign ABI of the target triple (Section 4.1), never assumed |
+| `long double`, `_Float16`, `__bf16`, `_Complex`, `_BitInt(N)` | L1 | `float80`/`float128` per target, `cmplx_*`, `intN`; `long double` on Win64 is REFUSED for `$abi: win64` |
+| `struct`, `union`, `enum`, `typedef`, arrays, pointers | L1 | layout read from clang record layout (Section 4.3), never recomputed; `@repr(C)` cross-check |
+| bit-fields | L1 | accessor ops over the allocation unit; layout read from the foreign layout |
+| functions, static functions, `inline`, recursion | L1 | each function becomes one VBF function record, streamed per declaration (Section 0) |
+| control flow (`if`, loops, `switch`, `goto`, labels) | L1 | `goto` kept as CFG edges; irreducible flow is legal in VBF, reloop only matters on emission (Section 26.1.6) |
+| integer promotions, signed overflow | L1 | made explicit: `add.wrap` under `$release` (fwrapv class), `add.ovf.s` under `$dev`; no undefined behaviour is carried into VBF |
+| pointer arithmetic, `restrict`, `volatile`, `_Atomic` | L1 | `gep.elem`, `!noalias` assertion, volatile memory flag, `atomic.*` ops (feature ATOMIC) |
+| `malloc`/`free`/`memcpy`/`strlen` and libc | L0 | extern calls into the pinned libc; `$vmem` adoption rules of Section 4.5 rule 2 |
+| variadic definitions (`va_start`, `va_arg`) | L2 | typed pack through `frt_c_varargs_pack`; `va_arg` over unknown types REFUSED |
+| `printf`-style variadic calls | L0 | explicit static type per argument; no `va_list` forwarding (Section 4.4) |
+| inline assembly | L3 | only for the target ISA, only under `$unsafe`, kept as sealed payload |
+| `setjmp`/`longjmp` | REFUSED | `ERR_TRANSLATE_LOWERING_FORBIDDEN`; a block using them can only be L3 |
+| VLA in struct members, `alloca`, `_Generic` over unknown types | REFUSED | `_Generic` resolved by clang before lowering; VLA locals lower to `alloca.n` |
+| preprocessor (`#include`, macros, `#pragma`) | front end | resolved by the pinned tool; `#include` only against `-I` flags and the read-only unit tree (PGX-7) |
+
+### 26.1.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| providers | `clang` (primary), `gcc` (secondary); closed provider table, Section 24 |
+| minimum version | clang 18.1 or newer, gcc 13.1 or newer; C17 is mandatory, C23 keywords probed |
+| probe 1 | argument vector `["clang", "--version"]`, expected pattern `^(Ubuntu )?clang version [0-9]+\.[0-9]+\.[0-9]+` |
+| probe 2 | `["clang", "-print-targets"]` must list the target triple family of the build (`x86-64`, `aarch64`, `wasm32`) |
+| probe 3 | `["clang", "-x", "c", "-std=c17", "-fsyntax-only", "-"]` fed an empty unit (stdin), exit status 0; then `-std=c2x` probe sets the capability bit `c23_keywords` |
+| gcc probe | `["gcc", "--version"]`, pattern `^gcc \(.*\) [0-9]+\.[0-9]+\.[0-9]+`; capability probe `-std=c17 -fsyntax-only` |
+| hash pin | the pin file (Section 24) stores `sha256` of the resolved binary and its version string; a mismatch is `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` before any run (PGX-5) |
+| offline | front end runs with no network and a read-only unit tree (PGX-7); missing system headers are `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| dev host | clang 21.1.8 (Ubuntu clang version 21.1.8) and gcc 15.2.0 installed; both compile the sample of Section 26.1.9 |
+
+Host finding (real): `clang --target=wasm32 -c t.c` fails on this host with `fatal error: 'stdio.h' file not found` because no wasm32 sysroot is installed; the capability probe therefore reports `target_wasm32 = false` and a build asking for it fails with `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING`, never with a silent fallback.
+
+### 26.1.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| types | `intN` -> VBF `int` width N; `double` -> `float` kind 3; `struct` -> `struct` with `layout` byte 1 (`@repr(C)`); `union` -> `union`; pointer -> `ptr<T, tier 2>` for foreign memory; `size_t` -> `intptr` |
+| calls/ABI | L1 direct call -> `call X L`; function pointer -> `call.ind`; L0 symbol import has FTYP signature only; SysV/Win64/AAPCS64 aggregate rules of Section 4.6 apply to L0 stubs |
+| memory model | `load`/`store` with the memory flags byte; `alloca` only in the entry block; struct access `gep.field`; array index `gep.elem` followed by `bounds`/`trap.if` when the bound is known from the declaration |
+| strings | `char*` is `ptr<int8>`; NUL-terminated views validated only on conversion to `str` (Section 4.2); string literals become data blobs (`dataaddr` constants) |
+| collections | none in the language; arrays and `struct` only |
+| exceptions/errors | no exceptions; `errno` snapshot right after a libc call via `frt_c_errno_snapshot`; `abort()` -> `trap` reason abort; `longjmp` REFUSED |
+| concurrency/async | `pthread`/C11 threads are L0 libc calls (ASYNC class); `_Atomic` -> `atomic.*`; no goroutine-style lowering |
+| generics/templates | none; `_Generic` is resolved by the front end |
+| dynamic dispatch | function pointers only (`call.ind`); the pointer must be a `faddr` or a verified table entry |
+| GC/ownership interplay | no GC; returned malloc memory adopted into `$vmem` tier 2 and freed with the matching `free`; opaque `FILE*` is an `H` handle with finalizer |
+
+### 26.1.4 Runtime-support imports
+
+| Import | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_c_errno_snapshot` | read `errno` immediately after a call | COMPUTE | thread-local; used by every L0 call that declares `errno` use |
+| `frt_c_varargs_pack` | build a typed argument pack for a variadic definition | COMPUTE | element types come from the FFRT signature; unknown type is `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC` |
+| `frt_c_longdouble_ext` | x87 80-bit load/store/convert stub | COMPUTE | only on SysV x86-64; other targets use `float128` ops |
+| `frt_c_bitfield_access` | accessor for non-natural bit-field units | COMPUTE | emitted only when the unit straddles the natural access width |
+| `frt_c_callback_attach` | attach a foreign thread that calls back into Vetra | SYNC-GATE | thread context bound to a `$tc` worker; absent attach is `ERR_TRN_CALLBACK_THREAD` |
+| `frt_c_blocking_call` | run a potentially blocking libc call on the foreign-call ring | ASYNC | caller parks, worker not held (Section 17.1) |
+
+### 26.1.5 Marshaling
+
+| Vetra type | C type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int32`, `uint64`, `float64`, `bool` | `int32_t`, `uint64_t`, `double`, `_Bool` | Z | register pass; `_Bool` values other than 0/1 rejected in checked mode |
+| `usize` / `isize` | `size_t` / `ptrdiff_t` | Z | width from the target triple |
+| `Slice[T]` (ptr, len) | `const T*` + `size_t` | V | borrowed for the call; `$mut_ref` exclusive |
+| `str` | `const char*` | V | NUL check: embedded NUL is `ERR_TRN_UNREPRESENTABLE` unless the parameter is `(ptr, len)` |
+| `@repr(C) $struct` | `struct` | Z | by-value per aggregate class; layout from clang |
+| `$own Buffer[T]` | `T*` from malloc | C | adopted into `$vmem`, freed with the matching `free` |
+| `$opaque: Foo` | `Foo*` incomplete type | H | `@finalizer("foo_free")` retained/released through the library function |
+| `$fn(A) -> R` | `R (*)(A)` | Z | non-capturing; capturing closure uses a `(fn, void* ctx)` pair |
+| `Arr[T:N]` | `T[N]` | Z | same bytes; row-major |
+| `$union` | `union` | X | rejected unless under `$unsafe` (then Z) |
+
+### 26.1.6 Reverse emitter notes
+
+- VBF to C17 (profile `readable` or `idiom`): `int`/`float` types map to `<stdint.h>` names; `struct` records emitted in declaration order with `_Static_assert` on `sizeof` and `offsetof` taken from the layout; `add.ovf.s` becomes `__builtin_add_overflow` (strict) or a checked helper shim; `.def` shifts become a masked shift expression.
+- Structured control flow: reducible CFGs become `if`/`while`/`for`/`switch`; irreducible flow is re-looped with a state variable (`ERR_TRANSLATE_EMIT_RELOOP_FAILED` if the budget is exceeded); `goto` is emitted only under profile `compact`.
+- Residuals: `async.*`, `chan.*`, `routine.*` and `$vmem` tier ops have no C analogue and need the `libvetra_rt` shim (`ERR_TRANSLATE_EMIT_SHIM_MISSING` when absent); `ct.select`/`mem.wipe` convert only with the audit note of Section 15.1 item 2.
+- Not representable: handle types, `never`-typed exact traps with registered status numbers (emitted as `abort()` plus a comment), vectors wider than the target intrinsics (emitted as arrays plus loops).
+- Name collisions with C keywords and macros are renamed by the DCVBF name record (`ERR_TRANSLATE_EMIT_NAME_COLLISION` if no free name).
+
+### 26.1.7 Security notes
+
+| Rule | Effect for C |
+| :--- | :--- |
+| PGX-1, PGX-2, PGX-3 | `dlopen`/`dlsym` with a runtime string, `system`, `popen`, `exec*` are refused in L1 blocks (`ERR_TRANSLATE_LOWERING_FORBIDDEN`); L0 libc imports go through the closed import list only |
+| PGX-6 | the compiler is spawned from an argument vector with an explicit environment (`CC`, `CXX` allow-list) |
+| PGX-7 | `#include` reads only `-I` directories inside the read-only unit tree and the system header set; `#include` of a path built by macro from a runtime string is impossible (no runtime) |
+| PGX-8 | block text, include depth (64), macro expansion (1 MiB) bounded |
+| PGX-9 | `ffi_direct` code is in-process with no isolation; untrusted C uses `$isolate: process` (Section 10.7) or is lowered to L1 where VBF bounds checks apply |
+| MSX-1..MSX-5 | an L1 block inherits bounds checks (`bounds`, `trap.if`); a lying length from a foreign buffer is checked in the subtraction form |
+| forbidden APIs | `gets`, `system`, `popen`, `dlopen`, `longjmp`, `signal` handlers that resume, `printf` with a non-literal format in a block (diagnosed, MSX-6) |
+
+### 26.1.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| clang/gcc not found | `ERR_TRANSLATE_FRONTEND_MISSING` | `c front end not installed: tried clang, gcc` |
+| version below 18.1 / 13.1 | `ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED` | `clang X.Y.Z is older than the minimum 18.1` |
+| binary hash differs from pin | `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` | `provider clang does not match pinned sha256` |
+| target triple not supported | `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING` | `clang cannot target wasm32 (no sysroot)` |
+| `setjmp`/`longjmp`, VLA in struct | `ERR_TRANSLATE_LOWERING_FORBIDDEN` | `construct 'longjmp' cannot be lowered; keep the block at level L3` |
+| `va_arg` of unknown type | `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC` | `va_arg type is not statically known` |
+| struct layout disagrees with `@repr(C)` | `ERR_TRANSLATE_LOWERING_LAYOUT_MISMATCH` | `layout of 'tag_value' differs from the foreign record layout` |
+| union read outside `$unsafe` | `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` | `union argument needs $unsafe` |
+| embedded NUL into `const char*` | `ERR_TRN_UNREPRESENTABLE` | `str contains NUL; declare the parameter as (ptr, len)` |
+| clang syntax error in a block | `ERR_TRN_BLOCK_TYPE_ERROR` | clang message with the foreign span |
+
+### 26.1.9 Test plan
+
+Sample (run on the dev host with clang 21.1.8 and gcc 15.2.0, `-std=c17 -O2`):
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <stddef.h>
+typedef struct { uint8_t tag; uint32_t value; } tag_value;
+int64_t sum_sq(const int32_t *p, size_t n) {
+    int64_t s = 0;
+    for (size_t i = 0; i < n; i++) s += (int64_t)p[i] * p[i];
+    return s;
+}
+int main(void) {
+    int32_t a[5] = {1, 2, 3, 4, 5};
+    printf("sum_sq=%lld\n", (long long)sum_sq(a, 5));
+    printf("sizeof=%zu align=%zu off_value=%zu\n", sizeof(tag_value), _Alignof(tag_value), offsetof(tag_value, value));
+    return 0;
+}
+```
+
+Real output, identical from clang and gcc: `sum_sq=55` then `sizeof=8 align=4 off_value=4`.
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `c_sum_sq_typed_core` | the fused block below lowers at L1; result equals the host program | `55` |
+| `c_layout_matches_clang` | `tag_value` layout read from clang equals `@repr(C)` computation | size 8, align 4, offset of value 4 |
+| `c_two_providers_agree` | clang and gcc objects give the same result for the sample | both print `sum_sq=55` |
+| `c_setjmp_refused` | a block with `longjmp` at level L1 | `ERR_TRANSLATE_LOWERING_FORBIDDEN` |
+| `c_wasm_target_probe` | target wasm32 requested on this host | `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING` (real: header not found) |
+| `c_hash_pin_mismatch` | pin file with a wrong sha256 | `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` before any compile |
+
+```vetra
+$fn:"sum_sq_c"(&Arr[int32:5] a) -> int64 {
+    $var: int64 acc <- 0;
+    $lang_block: ($lang <- "c", $kind <- "body", $name <- "sum_sq_blk", $mode <- native_transpile, $capture <- [&a], $out <- [acc]) {
+        long long s = 0;
+        for (int i = 0; i < 5; i++) { s += (long long)a[i] * a[i]; }
+        acc = s;
+    }
+    $ret acc;
+}
+```
+
+## 26.2 C++ (`$lang: "cpp"`, lang_id 2)
+
+Base version: a C++20 subset. Exceptions never cross a block boundary (Section 7.2). Templates are instantiated by the foreign compiler for the specialisations a block requests by name, then each instance is lowered like an ordinary function. Front end: clang++ driver of clang (primary) and `gxx` (g++, second provider). Everything not in the subset stays at L0 behind `extern "C" noexcept` wrappers or at L3.
+
+### 26.2.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| the C subset of Section 26.1 | L1 | same rules; `bool` is a keyword type |
+| free functions, `constexpr`/`consteval` functions | L1 | `consteval` evaluated by the compiler; only the result reaches VBF |
+| `class`/`struct` with fields, constructors, destructors, member functions | L1 | member function -> function with explicit receiver pointer; `$init`/`$drop` hooks synthesised from ctor/dtor |
+| inheritance without virtual bases | L1 | base subobject at its record-layout offset (read from the foreign layout) |
+| virtual functions, single and multiple inheritance | L2 | vtable read from the Itanium layout; dispatch -> `call.ind` through a verified table (frt_cpp_vcall_check); virtual bases REFUSED |
+| function templates, class templates | L1 | only requested specialisations (`get "sum3<int>"`); an instance with a non-type argument is keyed by value |
+| lambdas without capture / with capture by value | L1 | closure object is a `struct`; call operator is a function |
+| references, `const`, `noexcept`, `[[nodiscard]]` | L1 | reference = non-null `ptr`; `noexcept` required on every L0 boundary function |
+| `std::span`, `std::array`, `std::string_view` | L1 | fat pointer / array / (ptr, len) views |
+| `std::vector`, `std::string`, `std::unique_ptr`, `std::shared_ptr` | L2 | owned handles (class H) unless the block is compiled whole at L3; std ABI is never relied on (Section 4.4) |
+| `co_await`/coroutines | L2 | lowered to a state machine plus `async.*`; frame allocation through `$vmem` arena (Section 11) |
+| exceptions (`throw`/`catch`) inside a block | L2 | EH ops `invoke`/`resume` (feature EH); an exception escaping the block is `std::terminate` unless wrapped |
+| RTTI (`typeid`, `dynamic_cast`) | L2 | `frt_cpp_dyncast`; `typeid` names are inert strings (PGX-2) |
+| `reinterpret_cast`, placement new, `union` punning | L1 under `$unsafe` | otherwise `ERR_TRANSLATE_LOWERING_FORBIDDEN` |
+| template metaprogramming over unknown arguments, SFINAE at the boundary | REFUSED | needs a concrete requested specialisation |
+| `#include <iostream>`/`<fstream>`/locale facets | L0 | linked from the foreign runtime; not lowered |
+
+### 26.2.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| providers | `clang` (driver `clang++`), `gxx` |
+| minimum version | clang 18.1, g++ 13.1; `-std=c++20` mandatory |
+| probe | `["clang++", "--version"]`, pattern `^(Ubuntu )?clang version [0-9]+\.[0-9]+\.[0-9]+`; `["g++", "--version"]`, pattern `^g\+\+ \(.*\) [0-9]+\.[0-9]+\.[0-9]+` |
+| capabilities probed | `["clang++", "-x", "c++", "-std=c++20", "-fsyntax-only", "-"]` on a unit with `concept`, `consteval`, coroutine header; `-print-targets`; ABI probe (`-dM -E` sees `__GXX_ABI_VERSION`); `-fno-exceptions` support |
+| hash pin | `sha256` of `clang++` (or g++) and of the C++ standard library headers directory listing; mismatch `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` |
+| offline | same rules as C; the standard library headers come from the host install, read-only |
+| dev host | clang 21.1.8 and g++ 15.2.0; both compile and run the sample of Section 26.2.9 |
+
+### 26.2.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| types | scalars and `struct` as C; `class` -> `struct` with `layout` 1 plus an entity row for each member function; `enum class` -> int type of the declared underlying width |
+| calls/ABI | L1 member call -> `call X L` with receiver first; mangled names kept in the FRIT symbol column only; `ffi_direct` needs `extern "C"` (Section 18.3 item 4) |
+| memory model | as C; references lower to `ptr` with a not-null assertion (`trap.if` on a null argument at L0 boundaries) |
+| strings | `std::string_view` -> (ptr, len) `V`; `std::string` -> owned `H` unless converted at the boundary to a `C` copy |
+| collections | `std::vector<T>` of a trivially copyable `T` -> `$own Buffer[T]` at the boundary (ptr, len, cap triple, `C` copy); node containers stay H |
+| exceptions/errors | `catch (...)` in a generated shim -> `Err(ForeignError::Cpp{type_name, what})`; inside an L1/L2 block `invoke` edges carry the exception value; escape = abort |
+| concurrency/async | `std::thread`, `std::mutex` L0 (ASYNC class); `std::atomic<T>` -> `atomic.*`; `co_await` -> `async.await` over a generated state struct |
+| generics/templates | each requested instance is one function entity named by its hashed canonical specialisation; instance set is closed at translation time |
+| dynamic dispatch | virtual call -> load vptr, load slot, `call.ind`; slot index from the layout; the target must be inside the module's verified method set |
+| GC/ownership interplay | RAII destructors run at scope end (`$drop`); `unique_ptr` moves are `$move`; `shared_ptr` reference counts stay foreign (H) |
+
+### 26.2.4 Runtime-support imports
+
+| Import | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_cpp_vcall_check` | verify a vtable slot target belongs to the module's method set | COMPUTE | trap on a foreign target (control-flow integrity) |
+| `frt_cpp_dyncast` | `dynamic_cast` through the type-info table | COMPUTE | table from the layout, no name lookup |
+| `frt_cpp_exception_capture` | capture type name and `what()` into `ForeignError::Cpp` | COMPUTE | at a block boundary only |
+| `frt_cpp_eh_unwind` | personality helper for `invoke`/`resume` in a block | COMPUTE | table-driven, bounded depth |
+| `frt_cpp_coro_frame` | allocate/free a coroutine frame in a `$vmem` arena | ASYNC | `$tny_ptr` slab (Section 11) |
+| `frt_cpp_string_adopt` | copy a `std::string` into `$vmem` and release the foreign one | ASYNC | produces a class C result |
+
+### 26.2.5 Marshaling
+
+| Vetra type | C++ type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| scalars | `int32_t`, `double`, `bool` | Z | as C |
+| `Slice[T]` | `std::span<const T>` | V | (ptr, len) pair; span is rebuilt on the C++ side |
+| `str` | `std::string_view` | V | borrowed; UTF-8 validated on conversion |
+| `str` owned | `std::string` | C | copy in/out; the foreign string is released by `frt_cpp_string_adopt` |
+| `@repr(C) $struct` | standard-layout `struct` | Z | non-standard-layout classes are H |
+| `$cls` | non-trivial `class` | H | opaque handle; methods via wrappers |
+| `Option[$own Box[T]]` | `std::unique_ptr<T>` | H | ownership transfer (`$move`) |
+| `$enum` | `enum class : T` | Z | unknown incoming values checked |
+| `Result[T, E]` | `noexcept` function returning `(status, T)` | C | wrapper generated by the shim |
+| `$fn` callback | `std::function` | X | rejected; use `(fn, void* ctx)` pair |
+
+### 26.2.6 Reverse emitter notes
+
+- VBF to C++20 (profile `idiom`): `struct` entities become `struct`/`class` with `static_assert` on layout; functions become free functions or members when a receiver is declared in DCVBF; `Result[T, E]` becomes `std::expected`-style struct or a tagged struct under profile `strict`.
+- Structured control flow: same reloop as C; range-for is produced only from a recognised counted loop (profile `readable`).
+- Residuals: `async.*` map to `std::coroutine`-based shim or the `libvetra_rt` future; `chan.*` and `routine.*` need the runtime shim; EH ops map to `try`/`catch` only when the unwind edge set is a single handler per call.
+- Not representable: `$vmem` tier pointers (emitted as an opaque `vtr::ptr<T,tier>` shim type), `$const_time` guarantees (audit note), exact traps with registered statuses (emitted as a call to a shim `vtr::trap(code)`).
+- Template instances emitted back are plain functions (instances are not re-templated); `ERR_TRANSLATE_EMIT_UNREPRESENTABLE` for a pointer-tier type when the shim is disabled.
+
+### 26.2.7 Security notes
+
+| Rule | Effect for C++ |
+| :--- | :--- |
+| PGX-1, PGX-2, PGX-3 | no `dlopen`, no `std::system`, no `typeid(...).name()` used as a lookup key; templates are not instantiated from runtime names (only requested specialisations) |
+| PGX-6, PGX-7 | compiler spawned from an argument vector; headers read-only; no `#include` from a generated path |
+| PGX-8 | template instantiation depth (900) and instance count (4096) bounded by the block limits |
+| PGX-9 | `ffi_direct` C++ runs unisolated; `std::terminate` from an escaped exception is the documented outcome, use `$isolate: process` |
+| PGX-10 | no `boost::archive`/`cereal` style deserialisation of untrusted bytes inside a block; stored data goes through the value container |
+| PGX-11 | static initialisers with side effects run only in the block init phase and only for allow-listed translation units |
+| forbidden | `std::system`, `std::getenv` values used as code, `reinterpret_cast` outside `$unsafe`, `operator new` replacement, `setjmp` |
+
+### 26.2.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| clang++/g++ missing | `ERR_TRANSLATE_FRONTEND_MISSING` | `cpp front end not installed: tried clang++, g++` |
+| no C++20 support | `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING` | `front end cannot compile -std=c++20 (concepts probe failed)` |
+| unrequested template specialisation | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` | `template 'sum3' needs an explicit specialisation, e.g. get "sum3<int>"` |
+| virtual base class | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` | `virtual base 'V' is not in the base subset` |
+| exception escapes the block | `ERR_TRANSLATE_LOWERING_EH_UNSUPPORTED` | `exception may cross the boundary of 'f'; mark it noexcept` |
+| non-standard-layout by value | `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` | `class 'C' is not standard layout; pass a handle` |
+| layout disagreement | `ERR_TRANSLATE_LOWERING_LAYOUT_MISMATCH` | `layout of 'P' differs from foreign record layout` |
+| std ABI reliance | `ERR_TRN_UNREPRESENTABLE` | `std::vector<T> cannot cross as a value` |
+| wrong mangled symbol | `ERR_TRN_SYMBOL_NOT_FOUND` | `symbol not found; use extern "C" or an explicit signature` |
+
+### 26.2.9 Test plan
+
+Sample (run on the dev host; `g++ -std=c++20 -O2` and `clang++ -std=c++20 -O2`):
+
+```cpp
+#include <cstdio>
+#include <cstdint>
+template <typename T> T sum3(T a, T b, T c) { return a + b + c; }
+extern "C" int32_t sum3_i32(int32_t a, int32_t b, int32_t c) noexcept { return sum3<int32_t>(a, b, c); }
+extern "C" double sum3_f64(double a, double b, double c) noexcept { return sum3<double>(a, b, c); }
+int main() {
+    std::printf("%d %.2f\n", sum3_i32(1, 2, 3), sum3_f64(0.5, 0.25, 0.25));
+    return 0;
+}
+```
+
+Real output from both compilers: `6 1.00`. The symbol listing (`nm`) of the g++ binary shows 2 symbols matching `sum3`, the two requested instances.
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `cpp_template_two_instances` | only `sum3<int32_t>` and `sum3<double>` are lowered | 2 function entities; results `6` and `1.0` |
+| `cpp_extern_c_wrapper_required` | `ffi_direct` to a mangled name without wrapper | `ERR_TRN_SYMBOL_NOT_FOUND` |
+| `cpp_exception_does_not_cross` | a function that throws, called through a noexcept shim | `Err(ForeignError::Cpp{type_name: "std::runtime_error", what: "boom"})` (expected by reasoning from Section 7.2) |
+| `cpp_two_providers_agree` | clang++ and g++ objects agree on the sample | both print `6 1.00` |
+| `cpp_virtual_base_refused` | class with a virtual base | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` |
+
+```vetra
+$fn:"sum3_cpp"(int32 x) -> int32 {
+    $var: int32 r <- 0;
+    $lang_block: ($lang <- "cpp", $kind <- "body", $name <- "sum3_blk", $mode <- jit_compile, $capture <- [x], $out <- [r]) {
+        auto add3 = [](int a, int b, int c) { return a + b + c; };
+        r = add3(x, 2, 3);
+    }
+    $ret r;
+}
+```
+
+## 26.3 C# (`$lang: "csharp"`, lang_id 3)
+
+Base version: a managed subset lowered to VBF, in the spirit of a NativeAOT-like closed world: all types and generic instances are known at translation time, no run-time code generation. Front end: `dotnet_sdk` (the `csc` compiler of the .NET SDK, run offline against a pinned reference assembly set). Managed objects that cannot be lowered are reached through GC handles owned by the runtime support (marshal class H).
+
+### 26.3.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `byte`..`long`, `ulong`, `float`, `double`, `bool`, `char` (UTF-16), `nint` | L1 | `char` -> `int` width 16; `decimal` is L2 (`frt_csharp_decimal`) |
+| `struct` (value types), `enum`, `readonly struct`, `Span<T>`, `ReadOnlySpan<T>` | L1 | layout `@repr(C)` when `[StructLayout(Sequential)]`, else `@repr(auto)` with source order kept |
+| static methods, local functions, expression-bodied members | L1 | one VBF function per method; instance methods get an explicit receiver |
+| `class` with fields, constructors, properties, virtual/override | L2 | object = header + fields in `$vmem`; dispatch through a closed vtable (`call.ind`) |
+| interfaces, abstract classes | L2 | itable per implementing type; closed world resolves single-implementation calls to direct calls |
+| generics over structs and classes | L1 | reified instances created for requested/used type arguments only (closed set) |
+| `foreach` over arrays/spans, `for`, `while`, `switch` expressions, pattern matching | L1 | arrays `gep.elem` with `bounds`; patterns become `icmp`/`brif` |
+| arithmetic `checked`/`unchecked` | L1 | `checked` -> `add.ovf.s`; `unchecked` -> `add.wrap`; default context follows the build profile |
+| `string` (immutable UTF-16) | L2 | managed string object; conversion to UTF-8 `str` at the boundary (class C) |
+| `List<T>`, `Dictionary<K,V>`, LINQ over arrays | L2 | allowed from a fixed closed set of library types lowered with the module; LINQ with lambdas only when the delegate target is known |
+| exceptions (`throw`, `try`/`catch`/`finally`) | L2 | EH ops (`invoke`, `resume`); `finally` as a cleanup edge; exception values are managed objects |
+| `async`/`await`, `Task` | L2 | state machine plus `async.spawn`/`async.await` handles; no thread pool of the CLR |
+| `IDisposable`/`using` | L1 | `$defer` equivalent at scope exit |
+| reflection, `Activator`, `Type.GetType(string)`, `Assembly.Load*`, `dynamic`, `System.Linq.Expressions` compile | REFUSED | PGX-1, PGX-2, PGX-3; `ERR_TRANSLATE_LOWERING_FORBIDDEN` |
+| `unsafe` code with pointers, `fixed`, `stackalloc` | L1 under `$unsafe` | bounds assertions preserved; `stackalloc` -> `alloca.n` |
+| P/Invoke (`DllImport`) | L0 | only with a literal library name and an entry in the pinned allow-list; resolved at build time |
+| `BinaryFormatter`, `DataContractSerializer` on untrusted bytes | REFUSED | PGX-10 |
+| full CLR (JIT, AssemblyLoadContext, finalizer thread) | not provided | no CLR is embedded; there is no `vm_bridge` for C# in the base version |
+
+### 26.3.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| provider | `dotnet_sdk` (SDK driver `dotnet`, compiler `csc` from the SDK) |
+| minimum version | SDK 8.0 or newer, language version `12` |
+| probe | `["dotnet", "--list-sdks"]` expected pattern `^[0-9]+\.[0-9]+\.[0-9]+ \[.*\]$`; `["dotnet", "--version"]` pattern `^[0-9]+\.[0-9]+\.[0-9]+$` |
+| capabilities probed | compile an empty library with `-langversion:12 -nullable:enable -unsafe` and `-nostdlib` against the pinned reference assemblies; `-deterministic` flag support |
+| hash pin | `sha256` of the `csc.dll` and of every reference assembly used (a listing hash); mismatch `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` |
+| offline | no NuGet restore: the reference assembly set is a vendored directory, a missing package is `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| dev host | not installed on the dev host (no `dotnet`); every behaviour below is expected by reasoning, not run on the dev host |
+
+### 26.3.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| types | integer widths fixed by the language (`int` = 32 bits); `char` int 16; `bool` int 8 normalised to 0/1; reference types are `ptr<obj, tier 2>` to an object record (type id word + fields) |
+| calls/ABI | static/instance direct call -> `call`; virtual/interface -> `call.ind` via type table; delegates -> (function, target) struct; L0 P/Invoke uses the C ABI stubs of Section 4.6 |
+| memory model | managed heap objects allocated by `frt_csharp_new` from a `$vmem` arena; arrays carry a length word checked by `bounds`; value types inline; `ref`/`in`/`out` -> `ptr` borrows |
+| strings | UTF-16 `string` object; `str` conversion validates surrogates; `Span<char>` over it is class V |
+| collections | closed set (`List<T>`, `Dictionary<K,V>`, `T[]`) compiled with the module from a vendored core library; element types reified |
+| exceptions/errors | `try` -> `invoke` with unwind edge; exception object type id compared by `icmp`; unhandled at block boundary -> `Err(ForeignError::Managed{type_name, message})` |
+| concurrency/async | `async` methods -> state struct plus `async.spawn`; `await` -> `async.await`; `lock` -> `Guarded` ops; `Parallel.For` -> `$par_for` |
+| generics/templates | reified: one function entity per closed instantiation; open generics at the boundary REFUSED |
+| dynamic dispatch | vtables are module-closed; a call through an object whose type is outside the closed world traps `unreachable` |
+| GC/ownership interplay | the collector is the runtime support's region collector (`frt_csharp_gc_*`); roots are shadow-stack slots; objects lent to Vetra are pinned handles (class H) released on `$drop`; no finalizers run at GC time (`$drop` is deterministic for `IDisposable`) |
+
+### 26.3.4 Runtime-support imports
+
+| Import | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_csharp_new` | allocate an object or array in the managed arena | COMPUTE | size bounded, zero-filled |
+| `frt_csharp_gc_safepoint` | cooperative collection point at loop back edges and calls | SYNC-GATE | atomic root-set publication; short, bounded |
+| `frt_csharp_gc_root` | register/unregister a root slot | COMPUTE | shadow stack |
+| `frt_csharp_handle_pin` | create a pinned handle for a managed object lent to Vetra | SYNC-GATE | page-table style pin commit; released by `frt_csharp_handle_free` |
+| `frt_csharp_handle_free` | release a handle | COMPUTE | queued if called off the owning worker |
+| `frt_csharp_string_to_bytes` | UTF-16 to UTF-8 copy with validation | COMPUTE | class C result |
+| `frt_csharp_decimal` | 128-bit decimal arithmetic | COMPUTE | exact rules of .NET `decimal` |
+| `frt_csharp_throw` | raise a managed exception value on the unwind path | COMPUTE | feeds `resume` |
+
+### 26.3.5 Marshaling
+
+| Vetra type | C# type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int32`, `int64`, `float64`, `bool` | `int`, `long`, `double`, `bool` | Z | `bool` other than 0/1 rejected in checked mode |
+| `Slice[T]` | `Span<T>`/`ReadOnlySpan<T>` | V | borrow bound to the call |
+| `str` | `string` | C | UTF-8 <-> UTF-16 copy; lone surrogates are `Err` |
+| `$own Buffer[T]` | `T[]` | C | copy at the boundary; zero-copy only when the array is pinned (V) |
+| `@repr(C) $struct` | `[StructLayout(Sequential)] struct` | Z | blittable fields only |
+| `$cls` | `class` instance | H | pinned handle, release on `$drop` |
+| `Result[T, E]` | method with `out`/exception | C | exceptions converted at the shim |
+| `$fn` | `delegate` / `Func<>` | H | function-pointer form (`delegate* unmanaged`) is Z |
+| `Option[T]` | `T?` | C | tagged struct |
+| `$handle[T]` | `Task<T>` | H | completion bridges to `async.await` |
+
+### 26.3.6 Reverse emitter notes
+
+- VBF to C# (profile `idiom`): `int` types map to the C# names; `struct` entities become `struct` with `StructLayout`; functions become `static` methods of a generated class named by the DCVBF module name.
+- Structured control flow: reducible CFGs to `if`/`while`/`for`/`switch`; irreducible flow uses a `while (true)` plus `switch` state variable (`ERR_TRANSLATE_EMIT_RELOOP_FAILED` over budget).
+- Residuals: `$vmem` tier pointers need the `Vetra.Rt` shim (`ERR_TRANSLATE_EMIT_SHIM_MISSING`); `routine.*`/`chan.*` map to the shim's channel type; `atomic.*` map to `Interlocked`/`Volatile`; `add.ovf.s` -> `checked(...)`.
+- Not representable: raw `ptr<T, tier>` outside `unsafe`, `never`-typed exact trap numbers (emitted as `throw new TrapException(code)`), 128-bit integers beyond `Int128` (feature WIDEINT above 128 bits).
+- Identifiers that collide with C# keywords get `@` prefixes from the DCVBF name record.
+
+### 26.3.7 Security notes
+
+| Rule | Effect for C# |
+| :--- | :--- |
+| PGX-1, PGX-2, PGX-3 | `Assembly.Load`, `Type.GetType(string)`, `Activator.CreateInstance(string)`, `Process.Start` with a shell string, `dynamic`, `Expression.Compile` refused |
+| PGX-4, PGX-5 | `dotnet_sdk` is the only C# provider; SDK and reference assemblies pinned by hash |
+| PGX-6, PGX-7 | `csc` spawned from an argument vector; no NuGet restore, no network, read-only tree |
+| PGX-8 | source size, nesting depth (256), generic instantiation count (1024) bounded |
+| PGX-10 | `BinaryFormatter`, `NetDataContractSerializer`, `LosFormatter`, `SoapFormatter`, Json.NET `TypeNameHandling.All` refused |
+| PGX-11 | static constructors run only in the block init phase; module initialisers of other assemblies do not run |
+| sandbox | no CLR is embedded; managed objects live in a `$vmem` arena in the module's own domain; P/Invoke targets only from the allow-list |
+| forbidden | `Environment.Exit` in a block, `AppDomain`, `Marshal.GetDelegateForFunctionPointer` from a runtime value, `Unsafe.As` outside `$unsafe` |
+
+### 26.3.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| `dotnet` not found | `ERR_TRANSLATE_FRONTEND_MISSING` | `csharp front end not installed: dotnet_sdk` |
+| SDK older than 8.0 | `ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED` | `dotnet SDK X.Y.Z is older than the minimum 8.0` |
+| reference assembly absent | `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` | `reference assembly 'System.Runtime' not vendored` |
+| reflection / `Assembly.Load` | `ERR_TRANSLATE_LOWERING_FORBIDDEN` | `construct 'Assembly.Load' is forbidden (no loading by runtime string)` |
+| open generic at boundary | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` | `generic 'List<T>' needs a closed instantiation` |
+| `dynamic` | `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC` | `dynamic binding cannot be resolved statically` |
+| class by value across the boundary | `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` | `reference type 'C' needs a handle` |
+| lossy `char` / lone surrogate | `ERR_TRANSLATE_MARSHAL_LOSSY` | `string contains an unpaired surrogate` |
+| exception crossing | `ERR_TRN_FOREIGN_EXCEPTION` | `managed exception 'T' bridged to Err` |
+| unattached thread callback | `ERR_TRN_CALLBACK_THREAD` | `callback from a thread not attached to Vetra` |
+
+### 26.3.9 Test plan
+
+Sample (not run: `dotnet` is not installed on the dev host; expected by reasoning, not run on the dev host):
+
+```csharp
+public static class Sum {
+    public static long SumSq(int[] a) {
+        long s = 0;
+        foreach (var x in a) s += (long)x * x;
+        return s;
+    }
+}
+// SumSq(new[] {1, 2, 3, 4, 5}) == 55
+```
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `csharp_sum_sq_typed_core` | `SumSq` lowers at L1 with `bounds` on the array walk | `55` (by reasoning) |
+| `csharp_checked_overflow_traps` | `checked(int.MaxValue + 1)` lowers to `add.ovf.s` | trap `overflow` (2) |
+| `csharp_reflection_refused` | block calls `Type.GetType(name)` | `ERR_TRANSLATE_LOWERING_FORBIDDEN` |
+| `csharp_handle_released_on_drop` | managed object lent to Vetra, dropped | handle count returns to 0 |
+| `csharp_missing_frontend` | run on the dev host | `ERR_TRANSLATE_FRONTEND_MISSING` (true on this host) |
+
+```vetra
+$fn:"sum_sq_csharp"(&Arr[int32:5] a) -> int64 {
+    $var: int64 acc <- 0;
+    $lang_block: ($lang <- "csharp", $kind <- "body", $name <- "sum_sq_cs", $mode <- native_transpile, $capture <- [&a], $out <- [acc]) {
+        long s = 0;
+        foreach (var x in a) { s += (long)x * x; }
+        acc = s;
+    }
+    $ret acc;
+}
+```
+
+## 26.4 Java (`$lang: "java"`, lang_id 4)
+
+Base version: `javac` produces class files (major version of the installed JDK; 69 on the dev host); the engine reads class-file facts (constant pool, method descriptors, `Code` attributes, stack map frames) one method at a time and lowers the verified bytecode subset to VBF. The JVM (`java_vm`) is used only for the `vm_bridge` mode, never for L1 lowering. Source text is never evaluated; only the bytes produced by the pinned `javac` are consumed.
+
+### 26.4.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `int`, `long`, `short`, `byte`, `char`, `boolean`, `float`, `double` | L1 | `char` is an unsigned 16-bit int; `boolean` int 8 normalised |
+| static methods, local variables, loops, `switch` (`tableswitch`/`lookupswitch`) | L1 | bytecode basic blocks become VBF blocks; stack slots become SSA values via the stack map frames |
+| arithmetic opcodes (`iadd`, `ladd`, `imul`, `lmul`, `idiv`, `ldiv`, shifts) | L1 | Java wraps: `add.wrap`, `mul.wrap`; `idiv` zero divisor -> `ArithmeticException`, lowered as `trap.if` div0 converted at the boundary; `MIN / -1` yields `MIN` (select, no overflow trap); shift counts masked |
+| arrays of primitives (`newarray`, `iaload`, `iastore`, `arraylength`) | L1 | array = length word + elements; every access is `bounds` (Java `ArrayIndexOutOfBounds`) |
+| objects, fields, instance/virtual/interface calls, `final` and records | L2 | closed-world class set; `invokevirtual` -> `call.ind` over a vtable, devirtualised when a single implementer exists |
+| `String` | L2 | immutable object; UTF-16 internally; `str` conversion at the boundary |
+| `ArrayList`, `HashMap`, `StringBuilder`, `Math`, `Integer` helpers | L2 | from a vendored closed core-library subset compiled with the module |
+| exceptions (`athrow`, exception table, `finally`) | L2 | exception table -> `invoke` unwind edges; checked/unchecked both lowered |
+| `synchronized`, `volatile`, `java.util.concurrent.atomic` | L2 | monitor ops -> `Guarded`; volatile -> `atomic.load`/`atomic.store` seqcst |
+| threads, `ExecutorService`, `CompletableFuture` | L2 | `$worker_pool` / `$handle[T]` (Section 11) |
+| lambdas, `invokedynamic` for lambdas and string concat | L2 | `LambdaMetafactory` and `StringConcatFactory` call sites are recognised by name and lowered statically; every other bootstrap method REFUSED |
+| generics | L1 | erased; bridge methods kept; reified only by the erased descriptor |
+| reflection, `Class.forName`, `MethodHandles.lookup`, `ClassLoader`, `ServiceLoader` | REFUSED | PGX-2, PGX-3 |
+| `Runtime.exec`, `ProcessBuilder` with a shell string, `ObjectInputStream`, JNDI | REFUSED | PGX-6, PGX-10 |
+| JNI `native` methods | L0 | only via the C ABI export of the owning library; no JNI bridge (Section 18) |
+| full JVM semantics (classloading, GC tuning, JIT) | `vm_bridge` | only through `java_vm`; GC handles are class H |
+
+### 26.4.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| providers | `javac` (compiler), `java_vm` (the `java` launcher, `vm_bridge` only) |
+| minimum version | JDK 21 (class file major 65) for the base subset |
+| probe | `["javac", "-version"]`, pattern `^javac [0-9]+(\.[0-9]+)*$`; `["java", "-version"]`, first line pattern `^openjdk version "[0-9]+(\.[0-9]+)*"` |
+| capabilities probed | `javac --release 21 -proc:none -Xlint:none` on an empty class; `javap -c -p` available (class-file reader); `-XDsuppressNotes` flag accepted |
+| invocation | `["javac", "-proc:none", "--release", "21", "-d", "<tmp>", "<file>"]` with an explicit environment; annotation processors are never run (PGX-1) |
+| hash pin | `sha256` of `javac` launcher, the `jrt` module image listing and the vendored core library; mismatch `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` |
+| offline | no Maven/Gradle resolution; classpath is the read-only unit tree plus the vendored subset |
+| dev host | `javac 25.0.5.1` and `openjdk version "25.0.5.1" 2026-11-17`; sample below compiled with `javac` and run; `javap -c -p` read for the bytecode facts |
+
+### 26.4.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| types | primitives as int/float VBF types of the Java width; `boolean` int 8; references `ptr<obj, tier 2>`; arrays = struct { int32 length; elements } |
+| calls/ABI | `invokestatic` -> `call`; `invokespecial` -> `call`; `invokevirtual`/`invokeinterface` -> `call.ind` via type table; descriptors come from the constant pool |
+| memory model | locals are SSA values; operand stack removed using stack map frames; fields via `gep.field`; array access `bounds` + `gep.elem` |
+| strings | `String` object (UTF-16); literals from the constant pool become data blobs; `str` conversion validates surrogates |
+| collections | closed vendored subset; element type erased to reference or reified for primitive arrays |
+| exceptions/errors | exception table rows -> `invoke` with unwind edge; `athrow` -> `resume`; uncaught at boundary -> `Err(ForeignError::Managed{type_name, message})` |
+| concurrency/async | `Thread.start` -> `routine.spawn`; `synchronized` -> guarded section; `Future`/`CompletableFuture` -> `$handle[T]` and `async.await` |
+| generics/templates | erasure; no reified generics to lower |
+| dynamic dispatch | vtable per class from the closed hierarchy; `instanceof`/`checkcast` compare type ids (`icmp.eq` on the header word) |
+| GC/ownership interplay | objects live in a `$vmem` arena collected by `frt_java_gc_*`; `finalize()` is never called; `AutoCloseable` / try-with-resources -> `$defer` at scope exit; objects lent to Vetra are handles (H) |
+
+Real bytecode facts from the dev host (`javap -c -p Sum`, method `sumSq(int[])`): `lconst_0`, `arraylength`, `iaload`, `i2l`, `lmul`, `ladd`, `iinc`, `goto`, `lreturn`, `if_icmpge`. Mapping: `arraylength` -> load of the length word; `iaload` -> `bounds` then `load`; `i2l` -> `sext`; `lmul` -> `mul.wrap`; `ladd` -> `add.wrap`; `if_icmpge` -> `brcmp.sge`-class fused branch (`icmp.sge` + `brif`); `lreturn` -> `ret`.
+
+### 26.4.4 Runtime-support imports
+
+| Import | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_java_new` | allocate object/array in the managed arena | COMPUTE | length checked against the block limit before allocation (MSX-1) |
+| `frt_java_gc_safepoint` | cooperative collection point | SYNC-GATE | at back edges and calls; bounded |
+| `frt_java_handle_pin` | pin/unpin an object lent to Vetra | SYNC-GATE | released by `frt_java_handle_free` |
+| `frt_java_handle_free` | drop a handle | COMPUTE | queued when off the owning worker |
+| `frt_java_string_to_bytes` | UTF-16 to UTF-8 with validation | COMPUTE | class C result |
+| `frt_java_throw` | create a throwable value on the unwind path | COMPUTE | stack trace is not captured (no stack walking by name) |
+| `frt_java_monitor` | monitor enter/exit | ASYNC | parks the routine, never blocks the worker |
+| `frt_java_vm_call` | call into a `java_vm` bridge method | ASYNC | `vm_bridge` mode only; arguments marshaled by the tables below |
+
+### 26.4.5 Marshaling
+
+| Vetra type | Java type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int32`, `int64`, `float32`, `float64` | `int`, `long`, `float`, `double` | Z | |
+| `uint32` etc. | `int` (reinterpret) | X | unsigned types rejected; use the signed width and convert explicitly |
+| `bool` | `boolean` | Z | normalised 0/1 |
+| `Slice[int32]` | `int[]` | C | copy; zero-copy is `V` only for a direct `MemorySegment` in `vm_bridge` mode |
+| `str` | `String` | C | UTF-8 <-> UTF-16 copy; lone surrogate `ERR_TRANSLATE_MARSHAL_LOSSY` |
+| `$cls` | `Object` | H | pinned handle |
+| `@repr(C) $struct` | record / `MemorySegment` layout | C | by copy; Panama-style layout only under `vm_bridge` |
+| `Result[T, E]` | method + exception | C | exception converted at the shim |
+| `$fn` | functional interface | H | via `invokedynamic` site recognised at translation time |
+| `$handle[T]` | `CompletableFuture<T>` | H | completion bridges to `async.await` |
+
+### 26.4.6 Reverse emitter notes
+
+- VBF to Java: emits Java source (profile `readable`/`idiom`) compiled by `javac`, or class files directly under profile `compact`; functions become `static` methods of one generated class per module.
+- Structured control flow: Java has no `goto`; reducible CFGs become `while`/`for`/`switch`; irreducible flow uses a labelled `while (true)` with a `switch` on a state variable (`ERR_TRANSLATE_EMIT_RELOOP_FAILED` over budget). Labelled `break`/`continue` used for multi-level exits.
+- Residuals: unsigned integer ops become `Integer.compareUnsigned`/`Long.divideUnsigned` helpers; `add.ovf.s` -> `Math.addExact`; `$vmem` tier pointers and `async.*` need the generated `VetraRt` shim class (`ERR_TRANSLATE_EMIT_SHIM_MISSING`).
+- Not representable: `uint64` as a native type (long plus helpers), vectors (loops), `ptr<T, tier>` (shim object), exact trap numbers (emitted as a `TrapError(code)`).
+- Names colliding with Java keywords are renamed from the DCVBF name record.
+
+### 26.4.7 Security notes
+
+| Rule | Effect for Java |
+| :--- | :--- |
+| PGX-1 | no `ScriptEngine`, `javax.tools.JavaCompiler` at run time, no `MethodHandles` from strings; annotation processors disabled (`-proc:none`) |
+| PGX-2, PGX-3 | `Class.forName`, `ClassLoader.loadClass`, `ServiceLoader`, `System.load`, `URLClassLoader` refused |
+| PGX-6 | `Runtime.exec(String)` and `ProcessBuilder` with a joined string refused; only argument vectors, and only through capability grants |
+| PGX-10 | `ObjectInputStream.readObject`, `XMLDecoder`, `Serializable` gadget chains refused on untrusted bytes; JNDI lookups (`InitialContext.lookup`) refused (Log4Shell class, MSX-6/7) |
+| PGX-9 | `vm_bridge` JVM runs in a child process under the same sandbox as other VMs; the SecurityManager is not relied on (deprecated) |
+| PGX-11 | `static {}` initialisers run only in the block init phase and only for allow-listed classes |
+| forbidden | `sun.misc.Unsafe`, `Runtime.halt`, `System.exit` in a block, `Thread.stop` |
+
+### 26.4.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| `javac` not found | `ERR_TRANSLATE_FRONTEND_MISSING` | `java front end not installed: javac` |
+| JDK below 21 | `ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED` | `javac X is older than the minimum 21` |
+| `java_vm` needed but absent | `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING` | `vm_bridge requires java_vm (java launcher) which is not installed` |
+| unknown bootstrap method | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` | `invokedynamic bootstrap 'X' is not in the allowed set` |
+| reflection / class loading | `ERR_TRANSLATE_LOWERING_FORBIDDEN` | `construct 'Class.forName' is forbidden (no loading by runtime string)` |
+| serialization | `ERR_TRANSLATE_LOWERING_FORBIDDEN` | `ObjectInputStream is forbidden (insecure deserialization)` |
+| unsigned type across | `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` | `uint64 has no Java representation; use int64` |
+| lone surrogate | `ERR_TRANSLATE_MARSHAL_LOSSY` | `string contains an unpaired surrogate` |
+| exception crossing | `ERR_TRN_FOREIGN_EXCEPTION` | `Java exception 'T' bridged to Err` |
+| class file not verifiable | `ERR_TRN_BLOCK_TYPE_ERROR` | `stack map frame mismatch at pc N` |
+
+### 26.4.9 Test plan
+
+Sample (run on the dev host: `javac Sum.java`, then `java -cp . Sum`):
+
+```java
+public class Sum {
+    static long sumSq(int[] a) { long s = 0; for (int x : a) s += (long) x * x; return s; }
+    public static void main(String[] args) { System.out.println("sum_sq=" + sumSq(new int[]{1,2,3,4,5})); }
+}
+```
+
+Real output: `sum_sq=55`. Real `javap -c -p` of `sumSq` listed the opcodes named in Section 26.4.3; class file major version 69.
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `java_sum_sq_typed_core` | `sumSq` lowered from verified bytecode at L1 | `55` |
+| `java_array_bounds_traps` | `iaload` index 5 on a length 5 array | trap `oob` (6), converted to `Err` at the boundary |
+| `java_idiv_zero_converted` | `idiv` by 0 | trap `div0` (1) mapped to `ArithmeticException` payload |
+| `java_min_div_minus_one` | `Integer.MIN_VALUE / -1` | `-2147483648` (select, no trap) (expected by reasoning from the JLS) |
+| `java_forname_refused` | block uses `Class.forName(name)` | `ERR_TRANSLATE_LOWERING_FORBIDDEN` |
+| `java_vm_absent_vm_bridge` | `vm_bridge` requested with `java` missing | `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING` |
+
+```vetra
+$fn:"sum_sq_java"(&Arr[int32:5] a) -> int64 {
+    $var: int64 acc <- 0;
+    $lang_block: ($lang <- "java", $kind <- "body", $name <- "sum_sq_jv", $mode <- native_transpile, $capture <- [&a], $out <- [acc]) {
+        long s = 0;
+        for (int x : a) { s += (long) x * x; }
+        acc = s;
+    }
+    $ret acc;
+}
+```
+
+## 26.5 Rust (`$lang: "rust"`, lang_id 5)
+
+Base version: edition 2021 and 2024 as accepted by the pinned `rustc`; lowering takes a MIR-subset (monomorphic, after borrow checking and drop elaboration) for each requested function. Panics abort or are converted at the boundary; unwinding never enters Vetra frames. Crates are bridged through an `extern "C"` shim crate (Section 3.5); trait objects and generics are only lowered for requested instances.
+
+### 26.5.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `i8`..`i128`, `u8`..`u128`, `isize`, `usize`, `f32`, `f64`, `bool`, `char` | L1 | `char` -> int 32 (valid scalar value checked on entry); `f16` only when the pinned rustc accepts it |
+| `struct`, tuple structs, `enum` (fieldless and payload), `Option`, `Result` | L1 | `#[repr(C)]`/`#[repr(u8)]` read from the layout; default `repr(Rust)` is not relied on across the boundary |
+| functions, closures (non-escaping and by value), iterators over slices and ranges | L1 | monomorphised; iterator chains already fused in MIR |
+| `&T`, `&mut T`, slices `&[T]`, `&mut [T]`, `str` | L1 | fat pointers (ptr, len); exclusive `&mut` checked at the boundary |
+| `match`, `if let`, `loop`, `while`, `for`, `?` | L1 | MIR `SwitchInt`/`Goto` -> `switch`/`br`; `?` already desugared |
+| arithmetic | L1 | `debug` profile -> `add.ovf.s` (overflow panics); `release` -> `add.wrap`; explicit `wrapping_*`/`checked_*`/`saturating_*` -> `add.wrap`/`add.ovf`/`add.sat` |
+| bounds-checked indexing | L1 | `bounds` + `gep.elem`; out-of-range panics (trap `oob`) |
+| `Box`, `Vec`, `String`, `Rc`, `Arc` | L2 | owned handles (H) at the boundary; inside a block allocation goes to `frt_rust_alloc` |
+| trait objects (`dyn Trait`) | L2 | vtable (drop, size, align, methods) from MIR; dispatch -> `call.ind` over a verified table |
+| generics, trait static dispatch | L1 | requested instances only; an open generic at the boundary is `ERR_TRANSLATE_LOWERING_UNSUPPORTED` |
+| `unsafe` blocks, raw pointers, `transmute`, `MaybeUninit` | L1 under `$unsafe` | pointer ops map directly; `transmute` -> `bitcast` of equal width |
+| `async fn`, `.await` | L2 | MIR generators lowered to state structs plus `async.*`; executor is the Vetra scheduler, not `tokio` |
+| threads (`std::thread`), `Mutex`, `Arc<Atomic*>`, `rayon` | L2 | `routine.spawn`, `Guarded[T]`, `atomic.*`, `$par_for` (Section 11) |
+| panics, `catch_unwind` | L2 | `panic = "abort"` at a boundary or `catch_unwind` in the shim -> `Err(ForeignError::RustPanic{message})` |
+| proc macros, `build.rs`, `include!` of runtime paths, `extern crate` from the network | REFUSED | front end runs with no network; macros expanded by the pinned rustc only, never at run time |
+| `std::fs`, `std::net`, `std::process`, `std::env::var` as code | L0 | allowed only through capabilities; never interpreted as code |
+
+### 26.5.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| provider | `rustc` (cargo only for crate dependency vendoring, offline) |
+| minimum version | rustc 1.85 (edition 2024 stable) |
+| probe | `["rustc", "--version"]`, pattern `^rustc [0-9]+\.[0-9]+\.[0-9]+ \(`; `["rustc", "--print", "target-list"]` must contain the requested triple; `["rustc", "--print", "cfg"]` gives `target_pointer_width` and `target_endian` |
+| capabilities probed | `--edition 2024 --crate-type cdylib --emit=metadata,obj` on an empty crate; `-C panic=abort`; `-Z`-flags are never used (stable only) |
+| invocation | argument vector with `--remap-path-prefix`, `-C debuginfo=0`, `-C codegen-units=1`, `--emit=mir` for the MIR subset text consumed per function |
+| hash pin | `sha256` of `rustc` and of the `libcore`/`libstd` rlib listing of the sysroot; mismatch `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` |
+| offline | `cargo --offline --frozen` with a vendored directory; missing crate `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| dev host | `rustc 1.98.1 (48a229cea 2026-09-01)`; target list contains 9 wasm triples (`rustc --print target-list`); sample below built with `rustc --edition 2024 -O` and run |
+
+### 26.5.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| types | integers by width; `u128` -> `i128` with unsigned ops; `char` int 32; `()` -> `void`; `!` -> `never`; fieldless enum -> int; payload enum -> `struct` { tag, `union` of payloads } using the rustc layout |
+| calls/ABI | direct call -> `call`; `extern "C"` L0 uses Section 4.6; Rust ABI is never exposed across the boundary |
+| memory model | MIR places -> `alloca` slots in the entry block; moves are copies of the bytes with the source marked dead; borrows are `ptr` values; `bounds` on every slice access |
+| strings | `&str` is (ptr, len) UTF-8, class V (zero-copy view; Section 4.2); `String` is H or a C copy at the boundary |
+| collections | `Vec<T>` -> `$own Buffer[T]` (ptr, len, cap triple) for trivially copyable `T`; `HashMap` stays foreign (H) |
+| exceptions/errors | `Result<T, E>` -> `Result[T, E]` by value inside a block; at a boundary `(status, payload)`; panic -> trap `abort` class converted to `ForeignError::RustPanic` |
+| concurrency/async | `thread::spawn` -> `routine.spawn`; `mpsc` channels -> `chan.send`/`chan.recv`; `Send`/`Sync` proofs preserved as borrow facts |
+| generics/templates | monomorphised instances named by hashed canonical type arguments; instance set closed at translation time |
+| dynamic dispatch | fat pointer (data, vtable); `call.ind` through the vtable slot; `dyn Any` downcasts compare type ids |
+| GC/ownership interplay | ownership follows drop elaboration: `Drop::drop` calls become `$drop`; no GC; `Rc`/`Arc` counts stay inside the foreign runtime (H) |
+
+### 26.5.4 Runtime-support imports
+
+| Import | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_rust_alloc` | global allocator entry (alloc, realloc, free) | COMPUTE | backed by `$vmem` tier 2; size bounded |
+| `frt_rust_panic` | record a panic message and trigger abort/convert | COMPUTE | message bounded; never unwinds into Vetra |
+| `frt_rust_catch` | `catch_unwind` boundary frame | COMPUTE | returns status plus message handle |
+| `frt_rust_drop_glue` | run drop glue for a type id | COMPUTE | table-driven, no lookup by name |
+| `frt_rust_future_poll` | poll a generator state struct | ASYNC | wakes through `$intr_cycle`; no `tokio` |
+| `frt_rust_arc_retain` | retain/release an `Arc` handle | COMPUTE | class H bookkeeping |
+
+### 26.5.5 Marshaling
+
+| Vetra type | Rust type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int8`..`int128`, `uint8`..`uint128`, `float32`, `float64` | `i8`..`i128`, `u8`..`u128`, `f32`, `f64` | Z | `i128` alignment read from the layout |
+| `bool` | `bool` | Z | values other than 0/1 rejected |
+| `Slice[T]` | `&[T]` | V | (ptr, len); `&mut [T]` needs `$mut_ref` exclusive |
+| `str` | `&str` | V | UTF-8 validated when entering Rust |
+| `str` owned | `String` | C | copy; or H handle |
+| `@repr(C) $struct` | `#[repr(C)] struct` | Z | layout cross-checked |
+| `$enum` fieldless | `#[repr(u8)] enum` | Z | incoming unknown tags checked |
+| payload enum | `#[repr(C, u8)] enum` | Z | niche layouts (`Option<&T>`) mapped by the documented niche rule or X |
+| `$own Buffer[T]` | `Vec<T>` | C | ptr/len/cap triple into `$vmem`; `Vec` internals not relied on |
+| `$cls` | `Box<dyn Trait>` / `Arc<T>` | H | opaque owned handle |
+| `$fn` | `extern "C" fn` | Z | closures as `(fn, ctx)` pair |
+
+### 26.5.6 Reverse emitter notes
+
+- VBF to Rust (profile `idiom`): a crate (`Cargo.toml` plus `src/lib.rs`); `struct` entities become `#[repr(C)] struct`; functions become `pub extern "C" fn` where exported, plain `fn` otherwise; integer ops use `wrapping_*`, `checked_*` (`add.ovf` -> `checked_add(...).unwrap_or_else(trap)`), `saturating_*`.
+- Structured control flow: reducible CFGs -> `loop`/`while`/`match`; irreducible flow -> `loop { match state { ... } }`; labelled `break 'outer` for multi-exit. `ERR_TRANSLATE_EMIT_RELOOP_FAILED` over budget.
+- Residuals: raw `ptr<T, tier>` access needs `unsafe` blocks (profile `strict` emits one per access with a comment); `$vmem` tiers, `async.*`, `chan.*` map to the `vetra_rt` shim crate; exact traps -> `vetra_rt::trap(code)`.
+- Not representable: `$const_time` guarantee (audit note), VBF `vec`/`svec` beyond `core::simd` stable types (emitted as arrays), `handle` types without the shim.
+- Keyword collisions use raw identifiers (`r#type`) from the DCVBF name record.
+
+### 26.5.7 Security notes
+
+| Rule | Effect for Rust |
+| :--- | :--- |
+| PGX-1, PGX-3 | no `libloading`, `dlopen`, `Command::new("sh -c ...")`; `include!`/`env!` of runtime values impossible |
+| PGX-5 | rustc and crates (vendored) pinned by hash; `Cargo.lock` hashes verified |
+| PGX-6 | `std::process::Command` only with an argument vector and an explicit environment, and only through a capability |
+| PGX-7 | `build.rs` and proc macros are refused in L1 blocks (they run arbitrary code at build time); vendored crates with a build script need an explicit allow-list entry and run with no network |
+| PGX-10 | `serde` formats with type tags that instantiate arbitrary types, `bincode` on untrusted bytes without limits refused unless a size limit is set (MSX-1) |
+| PGX-9 | `unsafe` code outside `$unsafe` is a diagnostic; foreign Rust runs unisolated in `ffi_direct`/`jit_compile` |
+| panics | abort at the boundary; `catch_unwind` only in the generated shim (never across Vetra frames) |
+| forbidden | `std::mem::transmute` to function pointers from data, `std::env::set_var` as code, `Box::leak` in a loop (limit) |
+
+### 26.5.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| `rustc` missing | `ERR_TRANSLATE_FRONTEND_MISSING` | `rust front end not installed: rustc` |
+| rustc older than 1.85 | `ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED` | `rustc X is older than the minimum 1.85` |
+| triple absent from target list | `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING` | `rustc cannot target 'T'` |
+| proc macro / `build.rs` in a block | `ERR_TRANSLATE_LOWERING_FORBIDDEN` | `build-time code execution is not allowed in a block` |
+| open generic at the boundary | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` | `generic 'f<T>' needs an explicit instance` |
+| niche-optimised enum by value | `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` | `Option<&T> layout is not mapped; pass a pointer` |
+| panic crossing | `ERR_TRN_FOREIGN_EXCEPTION` | `Rust panic bridged to Err(RustPanic)` |
+| layout disagreement | `ERR_TRANSLATE_LOWERING_LAYOUT_MISMATCH` | `layout of 'S' differs from rustc layout` |
+| `async` without executor target | `ERR_TRANSLATE_LOWERING_RUNTIME_IMPORT_UNKNOWN` | `runtime import 'tokio::spawn' is not in the closed import list` |
+
+### 26.5.9 Test plan
+
+Sample (run on the dev host: `rustc --edition 2024 -O -o t t.rs`):
+
+```rust
+fn sum_sq(v: &[i32]) -> i64 { v.iter().map(|&x| (x as i64) * (x as i64)).sum() }
+fn main() {
+    let a = [1, 2, 3, 4, 5];
+    println!("sum_sq={}", sum_sq(&a));
+    let r = std::panic::catch_unwind(|| { let v: Vec<i32> = vec![]; v[3] });
+    println!("panic_caught={}", r.is_err());
+}
+```
+
+Real output: stdout `sum_sq=55` then `panic_caught=true`; stderr carried `thread 'main' (1989672) panicked at rust/t.rs:5:70:` and `index out of bounds: the len is 0 but the index is 3` (the thread number varies per run).
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `rust_sum_sq_typed_core` | `sum_sq` lowered at L1, fused iterator loop | `55` |
+| `rust_index_panic_converted` | out-of-range index in a block | `Err(ForeignError::RustPanic{message: "index out of bounds: the len is 0 but the index is 3"})` |
+| `rust_overflow_profile_split` | `i32::MAX + 1` under `$dev` and `$release` | trap `overflow` (2) under `$dev`; wraps to `-2147483648` under `$release` (expected by reasoning from the profile rule) |
+| `rust_build_script_refused` | crate with `build.rs` as block dependency | `ERR_TRANSLATE_LOWERING_FORBIDDEN` |
+| `rust_repr_c_layout_agrees` | `#[repr(C)] struct { u8, u32 }` | size 8, align 4, offset 4 (same as the C sample) |
+
+```vetra
+$fn:"sum_sq_rust"(&Arr[int32:5] a) -> int64 {
+    $var: int64 acc <- 0;
+    $lang_block: ($lang <- "rust", $kind <- "body", $name <- "sum_sq_rs", $mode <- native_transpile, $capture <- [&a], $out <- [acc]) {
+        acc = a.iter().map(|&x| (x as i64) * (x as i64)).sum();
+    }
+    $ret acc;
+}
+```
+
+## 26.6 Go (`$lang: "go"`, lang_id 6)
+
+Base version: Go 1.22 language semantics (per-iteration loop variables, range over integers) as accepted by the pinned `go_tool`. Goroutines lower to `$routine` (or `$micro_routine` when stack depth is bounded), channels to `chan` ops, `select` to `$select`, `defer` to `$defer`, as in Section 11. The Go runtime and scheduler are not embedded; there is no cgo callback path (Section 6.2).
+
+### 26.6.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `int`, `int8`..`int64`, `uint*`, `uintptr`, `float32/64`, `bool`, `rune`, `byte` | L1 | `int` is 64 bits on the 64-bit targets (target property); arithmetic wraps (`add.wrap`); division by zero traps `div0`; `MIN / -1` yields `MIN` (select) |
+| `string` | L1 | immutable (ptr, len) UTF-8 bytes; indexing is byte indexing; `for range` decodes runes (Section 15.1 item 3 difference); conversion `[]byte(s)` is a copy |
+| arrays, slices (ptr, len, cap), `append`, `copy`, `len`, `cap` | L1 | slice header = struct of three words; every index `bounds`; `append` growth via `frt_go_grow` |
+| `struct`, embedding, methods (value and pointer receivers) | L1 | embedding flattens fields; methods get an explicit receiver |
+| `map[K]V` | L2 | open-addressing table of the runtime support; iteration order is randomised in Go and deterministic here (documented difference) |
+| interfaces (non-empty and `any`), type switches, type assertions | L2 | (type id, data) pair; method sets resolved in a closed world; `call.ind` through an itab |
+| `go f(x)` | L1 | `routine.spawn` (micro routine if depth is statically bounded) |
+| `chan T` (buffered, unbuffered), `close`, `range ch`, `select`, `<-` | L1 | `$chan[T, cap: N]`, zero cap = rendezvous; `chan.send`/`chan.recv`; `select` -> `$select` |
+| `sync.WaitGroup`, `sync.Mutex`, `RWMutex`, `Once`, `sync/atomic` | L1 | `RoutineWaitGroup`, `Guarded[T]`, `atomic.*` |
+| `context.Context` | L2 | `CancelToken` plus timer-wheel deadline |
+| `defer`, `panic`, `recover` | L2 | `$defer`; `panic` -> trap `abort` class; `recover` only inside a deferred function -> shim frame |
+| generics (type parameters) | L1 | monomorphised for requested/used instances (closed set) |
+| closures | L1 | captured variables as an environment struct |
+| `reflect`, `unsafe.Pointer` conversions, `plugin`, `go:linkname`, `go:generate` | REFUSED | `unsafe` only under `$unsafe`; PGX-2, PGX-3 |
+| `os/exec`, `net`, `os`, `syscall` | L0 | capability-gated; never interpreted as code |
+| `cgo` | not provided | the Go side is not embedded; C is reached by `$lang: "c"` |
+| `encoding/gob`, `html/template` parse of runtime text, `text/template` | REFUSED | PGX-1, PGX-10 |
+
+### 26.6.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| provider | `go_tool` (the `go` command with its `compile`/`vet` tools) |
+| minimum version | go1.22 |
+| probe | `["go", "version"]`, expected pattern `^go version go1\.[0-9]+(\.[0-9]+)? [a-z0-9]+/[a-z0-9]+$` |
+| capabilities probed | `["go", "env", "GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED"]` (CGO forced off); `["go", "list", "-e", "-json", "<pkg>"]` on the unit; `go vet` available for the type check |
+| invocation | `["go", "build", "-gcflags=-S", "-trimpath", "-o", "<tmp>"]` with `GOFLAGS=-mod=vendor`, `GOPROXY=off`, `GOTOOLCHAIN=local`, `CGO_ENABLED=0` set explicitly; declarations read from `go/parser`-class JSON of `go list` |
+| hash pin | `sha256` of the `go` binary and of `GOROOT/pkg/tool` listing; mismatch `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` |
+| offline | `GOPROXY=off`, vendored modules only; missing module `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| dev host | `go version go1.26.8 linux/amd64`; sample below run with `go run` |
+
+### 26.6.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| types | `int` -> int 64 (target property); `string` -> struct { ptr<int8>, intptr }; slice -> struct { ptr, intptr len, intptr cap }; interface -> struct { type id, ptr } |
+| calls/ABI | direct -> `call`; method values and closures -> (function, env) struct; interface methods -> `call.ind` via itab; L0 export through `//export` is refused (cgo) |
+| memory model | escape analysis result (`-gcflags=-m` class output) decides stack (`alloca`) versus `$vmem` allocation; all indexing `bounds`; nil pointer dereference -> `trap.if` null |
+| strings | byte-indexed UTF-8; `string(rune)` encodes; `[]rune(s)` decodes with replacement char for invalid bytes (Go semantics kept, MARSHAL_LOSSY only at the Vetra boundary) |
+| collections | slices native; `map` through `frt_go_map_*`; no generic `container/*` beyond what the closed set contains |
+| exceptions/errors | `error` interface values returned normally -> `Result[T, ForeignError::Go]` when the last result is `error`; `panic` -> trap `abort`, `recover` converts to `Err` at a boundary |
+| concurrency/async | `go` -> `~> $routine` (or `$micro_routine`, 128 to 512 bytes stack when bounded); channels -> `$chan[T, cap: N]` (lock-free ring in `$vmem`); `select` -> fair randomised poll; mutexes ASYNC (park, never block a worker) |
+| generics/templates | monomorphised; constraint interfaces resolved at translation time |
+| dynamic dispatch | itab per (interface, type) pair from the closed world; empty interface carries a type id compared with `icmp.eq` |
+| GC/ownership interplay | Go GC replaced by the runtime support arena collector (`frt_go_gc_*`) or by region allocation where escape analysis proves lifetime; no finalizers; values lent to Vetra are pinned handles (H) |
+
+### 26.6.4 Runtime-support imports
+
+| Import | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_go_grow` | slice growth for `append` | COMPUTE | growth bounded by block limit (MSX-1, MSX-2 on `len + n`) |
+| `frt_go_map_get` | map lookup (also `set`, `delete`) | COMPUTE | hash seed fixed per run for reproducibility |
+| `frt_go_chan_make` | create a channel with capacity | COMPUTE | capacity bounded; lowers to `$chan` allocation in `$vmem` |
+| `frt_go_select` | multi-way select over channel ops | ASYNC | fair poll; parks the routine |
+| `frt_go_gc_safepoint` | cooperative collection point | SYNC-GATE | only when the arena collector is used |
+| `frt_go_panic` | raise a Go panic value | COMPUTE | feeds the `$defer`/`recover` shim |
+| `frt_go_waitgroup` | WaitGroup add/done/wait | ASYNC | `RoutineWaitGroup` |
+| `frt_go_context_deadline` | deadline timer on the timer wheel | ASYNC | `CancelToken` integration |
+
+### 26.6.5 Marshaling
+
+| Vetra type | Go type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int8`..`int64`, `uint8`..`uint64`, `float32/64`, `bool` | same-width Go types | Z | `int`/`uint` mapped to the 64-bit width of the target |
+| `Slice[T]` | `[]T` | V | header rebuilt from (ptr, len); capacity = len; retaining after the call is rejected |
+| `str` | `string` | V | bytes borrowed; UTF-8 validity checked on conversion to `str` |
+| `Arr[T:N]` | `[N]T` | Z | same bytes |
+| `@repr(C) $struct` | `struct` | Z | Go field order and alignment; layout read from `go tool compile` output; mismatch X |
+| `$chan[T, cap: N]` | `chan T` | H | channel handle owned by the routine runtime |
+| `$handle[T]` | goroutine result via channel | H | result delivered on a one-slot channel |
+| `Result[T, E]` | `(T, error)` | C | error converted at the shim to `ForeignError::Go{message}` |
+| `$fn` | `func` value | H | function handle plus environment; no cgo |
+| `Option[T]` | `*T` / `(T, bool)` | C | nil pointer = `None` |
+
+### 26.6.6 Reverse emitter notes
+
+- VBF to Go (profile `idiom`): a package with one file per module; functions become package-level functions; `struct` entities become `struct` types in declaration order; integer ops use explicit conversions; `add.ovf` -> helper `addExact`.
+- Structured control flow: Go has `goto` and labelled `break`/`continue`: reducible CFGs use `for`/`switch`; irreducible flow uses `for { switch state { ... } }` or `goto` under profile `compact` (`ERR_TRANSLATE_EMIT_RELOOP_FAILED` over budget).
+- Residuals: `routine.spawn` -> `go`, `chan.send`/`chan.recv` -> `ch <- v` / `<-ch`, `routine.yield` -> `runtime.Gosched()`; `$vmem` tier pointers, `stmac.step` and `async.*` need the `vetrart` package shim (`ERR_TRANSLATE_EMIT_SHIM_MISSING`).
+- Not representable: `ptr<T, tier>` (shim type `vetrart.Ptr[T]`), `unreachable` with registered status (emitted as `panic(vetrart.Trap(code))`), SIMD vectors (loops), unsigned 128-bit integers (pairs).
+- Names starting with a lowercase letter are package-private; exported functions are capitalised by the DCVBF export flag.
+
+### 26.6.7 Security notes
+
+| Rule | Effect for Go |
+| :--- | :--- |
+| PGX-1, PGX-2 | no `plugin.Open`, no `reflect.Value.Call` on runtime names, no `text/template` execution of runtime text, no `go:linkname` |
+| PGX-3, PGX-4 | `plugin` and `syscall.Exec` of runtime strings refused; the only Go provider is `go_tool` |
+| PGX-5, PGX-7 | `GOPROXY=off`, vendored modules hashed (`go.sum` verified), no network, `GOTOOLCHAIN=local` so no toolchain download |
+| PGX-6 | `exec.Command` only with an argument vector and capability; `exec.Command("sh", "-c", s)` is refused as shell-string construction |
+| PGX-10 | `encoding/gob`, `encoding/json` into `interface{}` with type switches that construct arbitrary types: gob refused, json allowed with schema types only |
+| PGX-9 | no embedded Go runtime; goroutines are Vetra routines inside the module's domain; `unsafe` only under `$unsafe` |
+| data races | the Vetra borrow checker is applied to captured variables; an unsynchronised shared write across `go` statements is `ERR_TRANSLATE_BLOCK_ISOLATION_VIOLATION` |
+| forbidden | `os/exec` shell strings, `net/http/pprof`, `runtime/debug.SetGCPercent` abuse, `unsafe.Pointer` arithmetic outside `$unsafe` |
+
+### 26.6.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| `go` missing | `ERR_TRANSLATE_FRONTEND_MISSING` | `go front end not installed: go_tool` |
+| go older than 1.22 | `ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED` | `go1.X is older than the minimum go1.22` |
+| module not vendored | `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` | `module 'm' not vendored (GOPROXY=off)` |
+| `reflect` / `plugin` | `ERR_TRANSLATE_LOWERING_FORBIDDEN` | `package 'reflect' is not in the base subset` |
+| cgo import | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` | `import "C" is not provided; use $lang "c"` |
+| racy capture | `ERR_TRANSLATE_BLOCK_ISOLATION_VIOLATION` | `variable 'x' written by two routines without synchronisation` |
+| channel element not representable | `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` | `chan of interface type cannot cross the boundary` |
+| map iteration order relied upon | `ERR_TRANSLATE_NONDETERMINISTIC` | `Go map order is randomised; sort the keys` |
+| goroutine panic uncaught | `ERR_TRN_FOREIGN_EXCEPTION` | `Go panic bridged to Err(Go)` |
+
+### 26.6.9 Test plan
+
+Sample (run on the dev host: `go run t.go`, go1.26.8; two workers read jobs 1..4 from a buffered channel and send squares to a results channel):
+
+```go
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+func main() {
+	jobs := make(chan int, 4)
+	res := make(chan int, 4)
+	var wg sync.WaitGroup
+	for w := 0; w < 2; w++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); for j := range jobs { res <- j * j } }()
+	}
+	for i := 1; i <= 4; i++ { jobs <- i }
+	close(jobs)
+	wg.Wait()
+	close(res)
+	s := 0
+	for r := range res { s += r }
+	fmt.Println("sum_sq=", s)
+}
+```
+
+Real output: `sum_sq= 30` (1+4+9+16; note the space after `=` from `Println`).
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `go_worker_pool_lowered` | two `go` statements become two `routine.spawn`, two channels with capacity 4 | `sum_sq= 30` |
+| `go_chan_rendezvous` | `make(chan int)` lowers to zero capacity rendezvous | send parks until recv (no OS block) |
+| `go_select_fair` | `select` over two ready channels is fair over many rounds | both served within 10 percent (expected by reasoning from the poll rule) |
+| `go_defer_lifo` | three deferred calls | run in reverse order, also on panic |
+| `go_cgo_not_provided` | `import "C"` in a block | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` |
+| `go_map_order_flagged` | `range` over a map used for output order | `ERR_TRANSLATE_NONDETERMINISTIC` |
+
+```vetra
+$fn:"sum_sq_go"(int32 n) -> int64 {
+    $var: int64 total <- 0;
+    $lang_block: ($lang <- "go", $kind <- "body", $name <- "sum_sq_go_blk", $mode <- native_transpile, $capture <- [n], $out <- [total]) {
+        ch := make(chan int64, n)
+        for i := int64(1); i <= int64(n); i++ { ch <- i * i }
+        close(ch)
+        for v := range ch { total += v }
+    }
+    $ret total;
+}
+```
+
+## 26.7 JavaScript (`$lang: "js"`, lang_id 7)
+
+Base version: an ES2023 subset executed through node (V8) as provider. A statically typeable subset (typed locals, numeric loops, typed arrays, arrays and Maps of known element types, plain classes with a fixed shape) lowers to L1/L2 VBF. Everything else is REFUSED or kept as an L3 sealed_payload (section 21, section 23). The id `js` is PENDING CONVENTION R15-POLY-01 (registry rule of section 24).
+
+### 26.7.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `let`, `const`, block scope, TDZ | L1 | typed from `$in` signatures (FTYP) or inferred; a read in the dead zone is a trap `trap.if` |
+| `var`, function-scoped hoisting | L1 | only when hoisting is trivial (declared before first use); else REFUSED |
+| `number` | L1 | always `float` kind f64; a variable proven integer-valued and in range may use an `int` (checked, `add.ovf.s`) |
+| `BigInt` | L2 | `int1k` through `frt_js_bigint_*`; mixing with `number` is a TypeError value (section 7) |
+| `string`, template literals | L2 | UTF-16 code unit semantics kept (`length` counts units); tagged templates REFUSED |
+| `Array` of one element type | L2 | growable, `frt_js_array_*`; holes and mixed element types REFUSED |
+| `Float64Array`, `Int32Array`, other typed arrays | L1 | `array`/slice of the element type, bounds checked (`bounds`) |
+| `Map`, `Set` of known key and value types | L2 | SwissTable-backed, insertion order kept; key `NaN`/`-0` rules by SameValueZero |
+| object literal with fixed keys | L1 | becomes a `struct` (no name in VBF, DCVBF keeps names); computed keys REFUSED |
+| `class` (fields, methods, static, single `extends`) | L2 | vtable for overridden methods; private `#x` fields are struct fields |
+| functions, arrows, closures, default and rest params | L1/L2 | closure = environment `struct` + `fn` pointer; rest of known element type |
+| destructuring, spread of known arrays | L1/L2 | element count known at translation time or checked |
+| `for`, `while`, `for of` over array/typed array/Map | L1 | `for in` REFUSED (enumerates names, PGX-2) |
+| `try`/`catch`/`finally`, `throw` | L2 | errors are values (section 7.1); `finally` lowered to cleanup edges |
+| generators `function*` | L2 | state machine, one `$struct` per state (engine rule) |
+| `async`/`await` | L2 | `$handle[T]`; the loop is the engine scheduler; thenable duck typing REFUSED |
+| ESM `import` of a fused name | L1 | static specifier only; resolved at translation time |
+| `import()`, `require`, `eval`, `new Function`, `with`, `Proxy`, `Reflect`, `arguments` | REFUSED | PGX-1, PGX-3, PGX-2 |
+| `RegExp`, `Date`, `Intl`, `JSON.stringify` of arbitrary graphs | L3 | sealed_payload run by V8; `JSON.parse` with a schema from FTYP is L2 `frt_js_json_decode`, no reviver |
+| getters/setters, `Object.defineProperty`, prototype mutation | REFUSED | dynamic shape |
+| `console.log`, `Math.random`, `Date.now` | L2 | bound to Vetra stdout and capability sources (`$cap`) |
+
+L3 is allowed only when the block states `$mode: vm_bridge`; with `native_transpile` the same construct is `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC` (no silent mode change, section 3.1).
+
+### 26.7.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| Provider | `node` (V8); no other JavaScript provider in the closed table (section 24) |
+| Minimum version | v20.0.0 (ES2023 complete: `findLast`, `toSorted`, hashbang) |
+| Probe vector | `["node", "--version"]` expects `^v[0-9]+\.[0-9]+\.[0-9]+$`; `["node", "--v8-options"]` must list `--harmony`; capability probe of syntax uses `["node", "--check", "<probe_file>"]` |
+| Parser | a pinned helper script from the toolchain tree, run as `["node", "<helper>", "<block_file>"]`; it parses and emits declaration records, it never calls the block |
+| Capabilities probed | ES2023 syntax (a pinned corpus file passes `--check`), `BigInt`, typed arrays, `Intl` present or absent (absent makes `Intl` blocks `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING`) |
+| Pin policy | binary hash of the node executable and helper hash in the pin file (PGX-5); mismatch is `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` |
+| Offline | no network; `NODE_OPTIONS` cleared; no `node_modules` resolution (PGX-7); missing artifact `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| Host example | node v24.21.0 present on the dev host (probe prints `v24.21.0`) |
+
+### 26.7.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| Types | `number` -> `float` f64, `boolean` -> `int` width 1, `string` -> struct (ptr, len) of UTF-16 units, `bigint` -> `int1k`, object shapes -> `struct`, `undefined`/`null` -> a tag of an `Option` struct; `typeof null` is `"object"` kept by `frt_js_typeof` |
+| Calls and ABI | every function gets an FTYP signature; a call between fused functions is `call X L`; arity mismatch is a translation error, not `undefined` padding |
+| Memory model | no shared mutable captured state without an environment `struct`; typed arrays map to `$vmem` `array` with `gep.elem` + `bounds`; no out-of-bounds read returns `undefined`, it returns the `undefined` tag only for `Array`, never for typed arrays (trap) |
+| Numerics | `/` is `fdiv`; `%` follows the dividend (`srem` for proven ints, `frt_js_fmod` otherwise); `Math.trunc` is a float-to-int convert with range check; `\|0` is `frt_js_to_int_wrap` (modulo 2^32); `2 ** 53 + 1` stays a double (`9007199254740992`) |
+| Strings | immutable; concatenation `frt_js_string_concat`; indexing by code unit; conversion to Vetra `str` validates surrogates (lone surrogate is `ERR_TRANSLATE_MARSHAL_LOSSY`) |
+| Collections | `Array.prototype.sort` without comparator is a string-order sort (`[10, 9, 1]` sorts to `1,10,9`, real node output) via `frt_js_sort_default`; with comparator it is a stable merge sort |
+| Exceptions | `throw v` -> `Err` edge carrying a tagged value; uncaught reaches the block boundary as `Err(ForeignError::Js{type_name, message})` |
+| Concurrency | single-threaded: one isolate = one affinity-pinned worker (section 6.2); `await` parks the Vetra routine; no `SharedArrayBuffer` in base (REFUSED) |
+| Generics | none in JavaScript; specialisation is by the FTYP types of the requested signature |
+| Dynamic dispatch | method call on a class with overrides -> vtable load; call on a value of unknown shape REFUSED (PGX-2) |
+| GC/ownership | L1/L2 values are owned by `$vmem` scopes (no GC in lowered code); L3 payload objects stay inside V8 and cross as H handles with `frt_js_handle_retain`/`release` |
+
+### 26.7.4 Runtime-support imports
+
+| Name | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_js_bigint_op` | add/sub/mul/div/shift on `int1k` | COMPUTE | size bounded (PGX-8) |
+| `frt_js_string_concat` | UTF-16 concat | COMPUTE | overflow of length is a status |
+| `frt_js_string_index` | code unit and code point access | COMPUTE | |
+| `frt_js_array_grow` | amortised push/splice | COMPUTE | growth capped by block limit |
+| `frt_js_sort_default` | default (string order) sort | COMPUTE | stable |
+| `frt_js_fmod` | `%` on doubles | COMPUTE | |
+| `frt_js_to_int_wrap` | ToInt32/ToUint32 | COMPUTE | |
+| `frt_js_floor_div` | emission shim: integer floor division | COMPUTE | reverse emitter only |
+| `frt_js_typeof` | `typeof` tag text | COMPUTE | |
+| `frt_js_json_decode` | schema-driven decode | COMPUTE | schema from FTYP, no reviver, depth bounded |
+| `frt_js_console_write` | console output | ASYNC | goes to the stdout capability |
+| `frt_js_payload_enter` | enter a sealed payload by index | ASYNC | wraps op pay.run; isolate handoff, caller parks |
+| `frt_js_handle_retain`, `frt_js_handle_release` | H handle counts | COMPUTE | release off-thread is queued (section 4.5 rule 4 analogue) |
+
+### 26.7.5 Marshaling
+
+| Vetra type | JavaScript type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `float64` | `number` | Z | same IEEE bits; NaN payload not preserved |
+| `int32`, `uint32` | `number` | C | exact; larger ints are X except through `bigint` |
+| `int64`, `uint64` | `bigint` | C | exact; `number` target is `ERR_TRANSLATE_MARSHAL_LOSSY` above 2^53 |
+| `bool` | `boolean` | Z | |
+| `str` | `string` | C | UTF-8 to UTF-16 copy; lone surrogates rejected on the way back |
+| `Slice[float64]`, `Arr[float32:N]` | `Float64Array`, `Float32Array` | V | borrowed view over `$vmem`, detached when the call ends |
+| `Slice[uint8]` | `Uint8Array`, `ArrayBuffer` | V | pinned for the call (`PinGuard`) |
+| `struct` of scalars | object literal of fixed shape | C | field by field copy; extra keys are X |
+| opaque V8 object | any | H | retained handle |
+| `$fn` pointer | function | X | callbacks only through a declared `$export` of the same fused unit |
+
+### 26.7.6 Reverse emitter notes
+
+- Target ES2023 module text. VBF `int` arithmetic is emitted with `BigInt` for widths above 53 bits unless the profile is `compact`, then `Math.imul` and `>>> 0` idioms for 32-bit wrap (`add.wrap`).
+- Structured control flow: loops and `if` from the structured tables (doc 34); irreducible regions use a labelled `switch` dispatch loop (`EMIT_RELOOP_FAILED` if the loop dispatcher exceeds the profile limit).
+- `sdiv.fl`/`srem.fl` have no operator: emitted as `Math.floor(a / b)` for doubles, shim `frt_js_floor_div` for integers (emission shim, FRIT).
+- Residuals: `$vmem` tiers, `$stmac`, atomics on non-`SharedArrayBuffer`, 128-bit-and-wider ints beyond `BigInt` limits are shims or `ERR_TRANSLATE_EMIT_UNREPRESENTABLE`.
+- Profiles: `readable` keeps DCVBF names, one statement per line; `idiom` uses `for of`, arrows, `const`; `compact` uses short generated names and bit idioms; `strict` forbids shims (`EMIT_SHIM_MISSING` instead).
+- Not representable: raw pointers, `$unsafe` casts, `$const_time` (the JIT of V8 may branch on secrets; re-audit note only).
+
+### 26.7.7 Security notes
+
+- PGX-1 (`eval`, `Function`, `setTimeout(string)`, `import()` of data), PGX-3 (`require(var)`), PGX-2 (`for in`, `obj[name]` with runtime name, `Reflect`) are REFUSED at lowering; JSON keys such as `__proto__`, `constructor`, `then` are ordinary Map keys (MSX-11, MSX-12).
+- PGX-6: node is started from an argument vector with explicit environment and `--disallow-code-generation-from-strings`, `--no-experimental-fetch`, no permission to the network; PGX-7 on the parser helper.
+- PGX-9: L3 payloads run in a V8 isolate in a helper process (`$isolate: process`) with no ambient authority (no `fs`, `child_process`, `net` modules exposed); V8 flags pinned.
+- PGX-10: no `v8.deserialize` or structured clone of untrusted bytes; PGX-11: module top level runs only in the block init phase of allow-listed fused modules.
+- Forbidden APIs: `Function`, `eval`, `vm`, `child_process`, `worker_threads` code strings, `process.binding`.
+
+### 26.7.8 Diagnostics
+
+| Situation | Code | Message text |
+| :--- | :--- | :--- |
+| `node` not found | ERR_TRANSLATE_FRONTEND_MISSING | javascript front end `node` not found on the pinned path |
+| node older than v20 | ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED | node `<v>` is below the minimum v20.0.0 |
+| `eval` or `new Function` | ERR_TRANSLATE_LOWERING_FORBIDDEN | evaluation of a string as code is forbidden (PGX-1) |
+| `for in`, dynamic key | ERR_TRANSLATE_LOWERING_FORBIDDEN | lookup by runtime name is forbidden (PGX-2) |
+| object of unknown shape, mixed array | ERR_TRANSLATE_LOWERING_TOO_DYNAMIC | value has no static type; use `$mode: vm_bridge` |
+| `number` to `int64` above 2^53 | ERR_TRANSLATE_MARSHAL_LOSSY | `number` cannot hold the value exactly |
+| lone surrogate in `str` | ERR_TRANSLATE_MARSHAL_LOSSY | string is not valid UTF-16 for UTF-8 conversion |
+| payload bytes differ from pinned hash | ERR_TRANSLATE_PAYLOAD_HASH_MISMATCH | sealed payload hash does not match the section |
+| block syntax error | ERR_TRN_BLOCK_TYPE_ERROR | javascript syntax error at `<line>:<col>` |
+
+### 26.7.9 Test plan
+
+Host: node v24.21.0. Sample run under `/root/.tmp/langb/` (file `js_sum.js`, `js_dyn.js`).
+
+Test `js_numeric_semantics_match_host`:
+
+```javascript
+function sumSquares(n) {
+  let s = 0;
+  for (let i = 1; i <= n; i++) { s += i * i; }
+  return s;
+}
+const a = new Float64Array([1.5, 2.5, 3.0]);
+let t = 0; for (let i = 0; i < a.length; i++) t += a[i];
+console.log(sumSquares(10), t, 7 / 2, Math.trunc(-7 / 2), -7 % 3, 2 ** 53 + 1, (0.1 + 0.2).toString());
+console.log([1, 2, 3].map((x) => x * 2).join(","), typeof null, [10, 9, 1].sort().join(","));
+```
+
+Real host output: `385 7 3.5 -3 -1 9007199254740992 0.30000000000000004` then `2,4,6 object 1,10,9`. The lowered L1/L2 program must print identical text (the doubles, `%` sign, default sort order, `typeof null`).
+
+Test `js_utf_units_and_samevaluezero_match_host` (`js_dyn.js`): real host output `object 1 true 4 3` then `1 true false false true` (`"a<emoji>b".length` is 4 units, spread gives 3 code points, `0 === -0` true, `Object.is(0, -0)` false, `NaN === NaN` false, `[NaN].includes(NaN)` true).
+
+Test `js_fused_decl_block_lowers_to_typed_core` (shape of section 14.1; parser checked):
+
+```vetra
+$lang_block: ($lang <- "js", $kind <- decl, $name <- "js_math", $mode <- native_transpile, $export <- [sum_squares]) {
+    function sum_squares(n) {
+        let s = 0;
+        for (let i = 1; i <= n; i++) { s += i * i; }
+        return s;
+    }
+}
+$fn:"total"(int32 n) -> int32 {
+    $ret js_math.sum_squares(n);
+}
+```
+
+Expected: `total(10)` is 385; the verifier finds only L1 ops (no `pay.run`, no `frt_js_*` import); a body block with captures:
+
+```vetra
+$fn:"scale_sum"(&mut Arr[float64:3] buf) -> float64 {
+    $var: float64 acc <- 0.0;
+    $lang_block: ($lang <- "js", $kind <- body, $name <- "js_body", $mode <- native_transpile, $capture <- [&buf], $out <- [acc]) {
+        let t = 0;
+        for (let i = 0; i < buf.length; i++) { t += buf[i]; }
+        acc = t;
+    }
+    $ret acc;
+}
+```
+
+Expected for `buf = [1.5, 2.5, 3.0]`: `7` (matches host `t`); expected by reasoning for the Vetra side.
+
+Test `js_eval_block_is_refused`: block text `eval("1+1")` under `native_transpile` yields `ERR_TRANSLATE_LOWERING_FORBIDDEN` naming PGX-1 and the foreign span; expected by design, not run (engine not built).
+
+Test `js_regexp_requires_payload_mode`: a `RegExp` literal under `native_transpile` is `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC`; under `vm_bridge` it becomes one FPAY entry run by `pay.run`, hash checked before first use (`PAYLOAD_HASH_MISMATCH` when one byte is flipped). Expected by design.
+
+## 26.8 TypeScript (`$lang: "ts"`, lang_id 8)
+
+Base version: type erasure to the JavaScript subset of section 26.7 plus the declared types, which are fed into FTYP (the foreign type section of the PGLM/FTYP family, doc 32). The provider is `tsc`, which is not installed on the dev host; the erased JavaScript is then lowered exactly as a `js` block. TypeScript types are a compile-time contract only: the lowering trusts a declared type only where the checker proved it and re-checks it at every marshaling boundary. The id `ts` is PENDING CONVENTION R15-POLY-01.
+
+### 26.8.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| everything in the JavaScript base subset (section 26.7.1) | as there | after erasure; levels inherited |
+| type annotations on locals, params, returns | L1 | become FTYP entries; `number` is f64, `bigint` is `int1k`, `boolean`, `string` as in JavaScript |
+| `interface`, `type` alias of object shape | L1 | becomes a `struct` (field order = declaration order, recorded in FTYP) |
+| literal unions of numbers or strings, `enum` (non-const, numeric) | L1 | numeric `enum` -> `int`; string unions -> small tag + table in DATA |
+| tuples, readonly arrays | L1/L2 | fixed-length tuple -> `struct`; `readonly` -> shared borrow |
+| generics on functions and classes | L1 | monomorphised for requested signatures only (section 3.5 rule) |
+| optional `?` and `\| undefined`, `\| null` | L1 | `Option` struct; strict null checks required (`strictNullChecks` is part of the pinned config) |
+| `as const`, `satisfies`, `readonly`, `unknown` narrowing by `typeof` | L1 | erased or compile-time narrowing |
+| `class` with parameter properties, `implements`, `abstract` | L2 | as JavaScript classes; `abstract` has no instance |
+| `declare` ambient declarations, `.d.ts` | L0 | `abi_stub` through a declared FTYP signature; no body lowered |
+| `any` | REFUSED | no static type; `unknown` is allowed only when narrowed in the same function |
+| type assertions `x as T` that narrow without proof | L2 | allowed with a runtime check `frt_ts_assert_shape`; `as any`, `<any>` REFUSED |
+| decorators, namespaces with merged declarations, `const enum` cross-file inlining | REFUSED | dynamic or whole-program semantics |
+| conditional/mapped/template-literal types | L1 | erased; only the instantiated result type reaches FTYP; unresolved type parameters are REFUSED |
+| JSX/TSX | REFUSED | reaches only through the `html` language (section 26.9) |
+| `import type`, `export type` | L1 | erased; value imports are static specifiers as in JavaScript |
+
+### 26.8.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| Provider | `tsc` (TypeScript compiler), run with `node` as its runtime; closed provider table entry (section 24) |
+| Minimum version | 5.0.0 (decorator-metadata and `satisfies` stable; `verbatimModuleSyntax`) |
+| Probe vector | `["tsc", "--version"]` expects `^Version [0-9]+\.[0-9]+\.[0-9]+$`; `["tsc", "--help", "--all"]` must list `--strict`, `--noEmit`, `--target`, `--declaration` |
+| Run vector | `["tsc", "--target", "ES2023", "--module", "ESNext", "--strict", "--noImplicitAny", "--removeComments", "--declaration", "--outDir", "<scratch>", "<block_file>"]`; the emitted `.js` and `.d.ts` feed section 26.7 and FTYP |
+| Capabilities probed | target `ES2023`, `strict`, `declaration`, `isolatedModules` accepted |
+| Pin policy | hash of the `tsc` entry script and of the `lib.*.d.ts` set it uses (PGX-5); `typescript` must come from the pinned tool tree, never from the unit tree |
+| Offline | no `@types` fetch (PGX-7); only the pinned default libs; a missing `.d.ts` is `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| Host example | not installed on the dev host (`tsc` absent); a build there reports `ERR_TRANSLATE_FRONTEND_MISSING`; the JavaScript half (node v24.21.0) is present |
+
+### 26.8.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| Types | FTYP from checker output: `number` -> f64, a `number` annotated through a `$in` int type of the Vetra signature -> that `int`; structural object types -> `struct`; unions of literals -> `int` tag |
+| Calls and ABI | exported functions require explicit parameter and return annotations (inference at an export is `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC`) |
+| Memory model | as JavaScript; `readonly` and `Readonly<T>` select shared borrow in FTYP and forbid stores in the lowered body |
+| Strings | as JavaScript (UTF-16 units); string literal unions are compared by tag, not by text |
+| Collections | `Array<T>` with a known `T` -> L2 array; `Record<string, T>` -> Map L2 (string keys inert, MSX-11); `Set<T>`, `Map<K, V>` as JavaScript |
+| Exceptions | as JavaScript; `catch (e: unknown)` yields a tagged value; typed `throws` is not part of TypeScript |
+| Concurrency | `async`/`await`, `Promise<T>` -> `$handle[T]`; `Promise.all` of a fixed array -> join of handles |
+| Generics | monomorphised per requested instantiation, instances named by FTYP type ids (no names in plain VBF); unbounded recursion of type instantiation is bounded by block limits (PGX-8) |
+| Dynamic dispatch | interface method call on a value whose class set is closed in the unit -> vtable switch; open set REFUSED |
+| GC/ownership | as JavaScript; erased types never change ownership, a `readonly` borrow is the only ownership information used |
+| Erasure rule | the lowering uses the types the checker accepted; a diagnostic of `tsc` (code `TS` plus number) is forwarded as a note and any error aborts (`ERR_TRN_BLOCK_TYPE_ERROR`), never "emit anyway" |
+
+### 26.8.4 Runtime-support imports
+
+TypeScript adds a few closed names; all others come from section 26.7.4 (`frt_js_*`).
+
+| Name | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_ts_assert_shape` | check a narrowed value against its FTYP struct | COMPUTE | traps with the type id and path |
+| `frt_ts_enum_name` | numeric `enum` reverse mapping (value to member text) | COMPUTE | table in DATA, closed |
+| `frt_ts_tag_of` | literal union tag from text | COMPUTE | unknown text is an error value |
+| `frt_ts_record_get` | `Record<string, T>` read | COMPUTE | key is data, never a member name |
+| `frt_js_payload_enter` | residual payload entry (shared) | ASYNC | only when the block is `vm_bridge` |
+
+### 26.8.5 Marshaling
+
+| Vetra type | TypeScript type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `float64` | `number` | Z | as JavaScript |
+| `int32` | `number` (declared `int32` brand in the `.d.ts`) | C | range checked on entry |
+| `int64`, `uint64` | `bigint` | C | exact |
+| `str` | `string` | C | as JavaScript |
+| `struct` | `interface` / type alias with the same fields | C | exact field set; extra or missing fields are X (excess property rule is enforced at run time) |
+| `Slice[float64]` | `Float64Array` | V | borrowed view |
+| `Option[T]` | `T \| undefined` | C | `null` only if the declared type includes it |
+| numeric enum | `enum` | C | unknown incoming value is `Err` (checked conversion, section 4.4) |
+| `$handle[T]` | `Promise<T>` | H | settled once; double settle is an error |
+| untyped `any` | `any` | X | rejected |
+
+### 26.8.6 Reverse emitter notes
+
+- Emit `.ts` text with explicit types from VBF types and DCVBF names: `int` of width up to 32 -> `number` with a `// int32` brand comment (profile `readable`) or `bigint` for 64 bits; `struct` -> `interface`; the generated declaration file `.d.ts` is the companion output (section 9.3 of this document lists `.wasm` + `.d.ts` bindings).
+- Structured control flow and shims as in section 26.7.6; `sdiv.fl` -> `Math.floor(a / b)`.
+- Residual: `$vmem` tiers and `$stmac` need shims; unions with several scalar members need a tagged form; raw pointers and `$unsafe` are not representable (`EMIT_UNREPRESENTABLE`).
+- `strict` profile emits `"strict": true` assumptions only; `compact` omits annotations except where required by exports.
+- A round trip (`.ts` to VBF to `.ts`) is checked by tokens of the exported signatures only (`EMIT_ROUNDTRIP_FAILED` on mismatch).
+
+### 26.8.7 Security notes
+
+- Same PGX set as JavaScript (PGX-1, PGX-2, PGX-3). The compiler itself (`tsc`) runs under PGX-6 and PGX-7: argument vector only, no network, read-only unit tree, no plugins (`--plugins`, language service plugins are refused), no `paths` mapping that leaves the tree.
+- PGX-5: the TypeScript version and its default library set are pinned by hash; a project `tsconfig` found in the unit tree is not read, the pinned flags above are the only configuration.
+- Types are not a security boundary: every boundary value is re-validated (`frt_ts_assert_shape`); `as` never skips that check at an export.
+- Forbidden: `any` at exports, `// @ts-ignore` and `@ts-expect-error` (they hide checker errors; refused with `ERR_TRN_BLOCK_TYPE_ERROR`), triple-slash `reference path`, `require` through `import x = require()`.
+
+### 26.8.8 Diagnostics
+
+| Situation | Code | Message text |
+| :--- | :--- | :--- |
+| `tsc` absent | ERR_TRANSLATE_FRONTEND_MISSING | typescript front end `tsc` not found; install the pinned toolchain |
+| `tsc` below 5.0.0 | ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED | tsc `<v>` is below the minimum 5.0.0 |
+| checker error | ERR_TRN_BLOCK_TYPE_ERROR | typescript error `<code>` at `<line>:<col>`: `<text>` |
+| `any` at an export | ERR_TRANSLATE_LOWERING_TOO_DYNAMIC | exported signature needs a precise type |
+| `@ts-ignore` | ERR_TRN_BLOCK_TYPE_ERROR | checker suppression comments are not allowed |
+| decorator or namespace merge | ERR_TRANSLATE_LOWERING_UNSUPPORTED | construct not in the typescript base subset |
+| excess property at boundary | ERR_TRANSLATE_MARSHAL_UNSUPPORTED | object has fields not declared in the struct |
+| unresolved generic | ERR_TRANSLATE_LOWERING_TOO_DYNAMIC | type parameter has no requested instantiation |
+
+### 26.8.9 Test plan
+
+Host: `tsc` is not installed on the dev host, so every expected value below is derived by reasoning and not run on the dev host. The erased JavaScript is run by node v24.21.0 in test `ts_erased_body_matches_js_host`.
+
+Test `ts_decl_and_body_block_lower` (parser checked):
+
+```vetra
+$lang_block: ($lang <- "ts", $kind <- decl, $name <- "ts_geom", $mode <- native_transpile, $export <- [area]) {
+    interface Rect { w: number; h: number }
+    function area(r: Rect): number { return r.w * r.h; }
+}
+$fn:"rect_area"(float64 w, float64 h) -> float64 {
+    $var: float64 out <- 0.0;
+    $lang_block: ($lang <- "ts", $kind <- body, $name <- "ts_call", $capture <- [w, h], $out <- [out]) {
+        out = area({ w: w, h: h });
+    }
+    $ret out;
+}
+```
+
+Expected by reasoning: `rect_area(3.0, 4.5)` is `13.5`; FTYP holds struct `Rect` with two f64 fields; the erased JavaScript has no `interface` text.
+
+Test `ts_erasure_output_is_plain_js` (expected by reasoning): input `function add(a: number, b: number): number { return a + b; }` erases to `function add(a, b) { return a + b; }` and FTYP records `fn(f64, f64) -> f64`.
+
+Test `ts_erased_body_matches_js_host`: the erased JavaScript below is run with node v24.21.0 (real run, file `js_sum.js` family); the TypeScript source has the same body with annotations.
+
+```typescript
+function sumSquares(n: number): number {
+  let s: number = 0;
+  for (let i = 1; i <= n; i++) { s += i * i; }
+  return s;
+}
+console.log(sumSquares(10), 7 / 2, -7 % 3);
+```
+
+Expected: `385 3.5 -1` (the values of the real node run in test `js_numeric_semantics_match_host`, section 26.7.9, for the same expressions).
+
+Test `ts_any_export_is_refused`: `export function f(x: any): number { return x; }` gives `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC` at the export; expected by reasoning.
+
+Test `ts_ignore_comment_is_refused`: a block whose line is preceded by `// @ts-ignore` gives `ERR_TRN_BLOCK_TYPE_ERROR` (suppressions refused); expected by reasoning.
+
+Test `ts_excess_property_is_rejected_at_boundary`: marshaling `{ w: 1, h: 2, extra: 3 }` into struct `Rect` yields `ERR_TRANSLATE_MARSHAL_UNSUPPORTED`; expected by reasoning.
+
+## 26.9 HTML (`$lang: "html"`, lang_id 9)
+
+Base version: a DOM-less structural template form. Elements, attributes and text are lowered to a constant tree stored in DATA, plus generated emit/serialize functions that read that tree. There is no browser, no DOM object model, no event loop and no script execution; the provider is `builtin_markup`, built into the Vetra toolchain (section 24). A `script` element is accepted only when its text is a JavaScript block of the same fused unit (section 26.7). The id `html` is PENDING CONVENTION R15-POLY-01.
+
+### 26.9.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| elements with explicit start and end tags, void elements | L1 | tag name interned in a closed table (HTML living standard names) or kept as a custom-element name string in DATA |
+| attributes (name, value) | L1 | names from the closed global/element table or `data-*` / `aria-*`; value is inert text |
+| text nodes, character references (`&amp;`, `&#x41;`) | L1 | decoded at translation, stored as UTF-8; unknown named reference is REFUSED |
+| comments | L1 | kept in the tree only with profile `readable`; dropped by default (not part of the semantic form) |
+| doctype | L1 | recorded as a flag in the root record |
+| whitespace-only text between block elements | L1 | collapsed by the HTML whitespace rule only when `$flags` has `collapse`; default keeps bytes |
+| implied end tags (`<p>` closed by next block), implied `html/head/body` | REFUSED | structural form requires explicit nesting (`ERR_TRANSLATE_BLOCK_SYNTAX`) |
+| `<style>` element | L1 | its text is a `css` block of the same fused unit (section 26.10), stored as a rule table reference |
+| `<script>` element, inline text | L1/L2 | text is handed to the `js` front end as a decl block of the same fused unit and lowered by section 26.7; `src=`, `type=importmap`, `async`/`defer` loading REFUSED |
+| event-handler attributes (`onclick=` etc.), `javascript:` URLs | REFUSED | evaluation of a string as code (PGX-1) |
+| `<iframe>`, `<object>`, `<embed>`, `<link rel=...>`, `<base>`, `<meta http-equiv=refresh>` | REFUSED | ambient fetch or navigation (PGX-3, PGX-7) |
+| `<template>`, `<slot>`, shadow DOM | REFUSED | needs a live DOM |
+| form controls | L1 | structural nodes only; submission is not modelled |
+| tree queries `find_by_id`, `child_count`, `attr`, `text_of` | L1 | generated functions over the constant tree |
+| serialization `render` | L2 | HTML5 serialization algorithm (escaping of `& < > "` and nbsp), `frt_html_escape` |
+| dynamic insertion of content | L2 | through exported emit functions with typed `str` arguments (escaped), never by string concatenation into markup |
+| quirks mode, error recovery of malformed markup | REFUSED | well-formed input only |
+
+### 26.9.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| Provider | `builtin_markup` (HTML and CSS are built in); no external tool, no network |
+| Version | the toolchain version string (the provider has no separate binary); minimum is the first toolchain that ships the HTML grammar table of the pinned standard snapshot |
+| Probe vector | `["vetrac", "provider", "probe", "builtin_markup"]` expects `^builtin_markup [0-9]+\.[0-9]+\.[0-9]+ html=[0-9]{4}-[0-9]{2}-[0-9]{2}$` (spelling of the probe subcommand is PENDING, section 24) |
+| Capabilities probed | grammar snapshot date, entity table size, limits (max nodes, max depth) |
+| Pin policy | the HTML grammar and entity tables are hashed (PGX-5); a toolchain with a different table hash changes the translation cache key |
+| Offline | always offline; no entity or schema download |
+| Host example | no host tool is needed (built in); there is no HTML executable to run, so expected values below are derived by reasoning, not run on the dev host |
+
+### 26.9.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| Types | node record `struct { kind u8, tag u16, first_attr u32, attr_count u16, first_child u32, child_count u32, text_off u32, text_len u32 }`; node ids are `int` indexes |
+| Calls and ABI | exported functions: `render() -> str`, `node_count() -> int32`, `find_by_id(str) -> Option[int32]`, `attr(int32, str) -> Option[str]`, `text_of(int32) -> str`; FTYP lists them |
+| Memory model | the tree is a constant DATA blob (section 6 of doc 4), read-only, referenced by `gaddr`; access is `gep.elem` + `bounds` |
+| Strings | UTF-8 text pool in DATA; attribute values and text are slices into it; no copy until `render` |
+| Collections | attributes are an array sorted by source order (kept, order is observable in serialization); `class` is one value (not split) |
+| Exceptions | no exceptions; lookups return `Option`; an index out of range is a trap |
+| Concurrency | pure functions over immutable data: COMPUTE, safe to call from any routine |
+| Generics | none |
+| Dynamic dispatch | none; the embedded `script` block is an ordinary `js` block with its own `call X L` entries |
+| GC/ownership | no foreign objects; returned `str` from `render` is owned by the caller (`C`), tree reads are borrows |
+| Emit tables | the serializer is driven by a table of void elements and escaping classes in DATA (EMHT, doc 32), so the engine adds no per-tag code |
+
+### 26.9.4 Runtime-support imports
+
+| Name | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_html_escape` | escape text or attribute value | COMPUTE | table driven, output bound checked |
+| `frt_html_serialize_node` | serialize one subtree to a buffer | COMPUTE | iterative with an explicit stack, depth limit (PGX-8) |
+| `frt_html_find_id` | first node with an `id` attribute | COMPUTE | linear scan or the generated id table |
+| `frt_html_text_collect` | concatenated descendant text | COMPUTE | |
+| `frt_html_void_table` | closed void-element table | COMPUTE | constant, shared |
+
+### 26.9.5 Marshaling
+
+| Vetra type | HTML form | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `str` (document) | serialized markup text | C | produced by `render`; escaping always applied |
+| `str` (content hole) | text node | C | argument to an emit function; escaped, never parsed as markup |
+| `int32` node id | node reference | Z | index into the tree; stable for the unit |
+| `Option[str]` | attribute value | C | absent attribute is `None` |
+| `Slice[uint8]` | raw bytes | X | HTML is text; bytes must be valid UTF-8 first |
+| DOM object, `Element`, `Document` | none | X | no DOM exists |
+| `$fn` handler | `on*` attribute | X | handlers are wired in Vetra code, not in markup |
+
+### 26.9.6 Reverse emitter notes
+
+- VBF to HTML is defined for the node-tree form only: a function that builds a node tree in DATA and a `render` over it is emitted as HTML text for the constant part; computed content becomes a documented placeholder comment list (`readable`) or `ERR_TRANSLATE_EMIT_UNREPRESENTABLE` (`strict`).
+- Control flow is not representable in HTML. Loops and branches in the VBF body are residual constructs: the emitter refuses them unless a `js` companion block is emitted for the `script` element (section 26.7.6), in which case the HTML carries only the structure.
+- Names come from DCVBF (`id` and `class` values are data, preserved verbatim); shims: none (no runtime in the output).
+- Profiles: `readable` indents two spaces and keeps comments; `idiom` uses lower-case tags and double-quoted attributes; `compact` removes inter-element whitespace and optional quotes where the standard allows; `strict` forbids anything but the structural form.
+- Not representable: arithmetic, `$vmem`, pointers, any VBF op outside the tree builders.
+
+### 26.9.7 Security notes
+
+- PGX-1: no event-handler attributes, no `javascript:` URL, no inline style expression; PGX-3 and PGX-7: no `src`, `href` fetch, no `iframe`, no `link`/`base`; navigation attributes are inert strings.
+- Injection: content holes are escaped at serialization (the same rule as MSX-6: text is inert, never rescanned); `render` never re-parses its own output.
+- PGX-8: limits on nodes, depth, attribute count, text bytes and entity expansion per block; a numeric character reference above `10FFFF` or a surrogate is rejected.
+- PGX-10 and PGX-11 do not apply (no deserialization, no import). A `script` element's JavaScript falls under section 26.7.7 with no ambient authority (no DOM objects exist for it to reach).
+- Forbidden: parsing with the HTML error-recovery algorithm of a browser (it would accept malformed input differently from other parsers).
+
+### 26.9.8 Diagnostics
+
+| Situation | Code | Message text |
+| :--- | :--- | :--- |
+| missing end tag, implied element | ERR_TRANSLATE_BLOCK_SYNTAX | explicit end tag required for `<tag>` at `<line>:<col>` |
+| unknown named character reference | ERR_TRANSLATE_BLOCK_SYNTAX | unknown character reference `&name;` |
+| `on*` attribute or `javascript:` URL | ERR_TRANSLATE_LOWERING_FORBIDDEN | evaluation of a string as code is forbidden (PGX-1) |
+| `iframe`, `link`, `base`, `src` on `script` | ERR_TRANSLATE_LOWERING_FORBIDDEN | element or attribute causes ambient loading |
+| `template`, `slot` | ERR_TRANSLATE_LOWERING_UNSUPPORTED | construct not in the html base subset |
+| `script` text outside the js subset | ERR_TRANSLATE_LOWERING_TOO_DYNAMIC | embedded script is not lowerable (see the js diagnostics) |
+| node or depth limit | ERR_TRANSLATE_BLOCK_LIMIT_EXCEEDED | block exceeds `<limit>` |
+| bytes marshaled as HTML | ERR_TRANSLATE_MARSHAL_UNSUPPORTED | markup content must be UTF-8 text |
+| control flow emitted to HTML | ERR_TRANSLATE_EMIT_UNREPRESENTABLE | HTML cannot express computation |
+
+### 26.9.9 Test plan
+
+No HTML tool exists to run; all expected values are derived by reasoning, not run on the dev host.
+
+Test `html_tree_lowers_and_serializes` (parser checked):
+
+```vetra
+$lang_block: ($lang <- "html", $kind <- decl, $name <- "page_tpl", $mode <- native_transpile, $export <- [render, node_count]) {
+    <section id="card" class="box"><h1>Title</h1><p>Hello &amp; welcome</p></section>
+}
+$fn:"page_text"() -> str {
+    $ret page_tpl.render();
+}
+$fn:"page_nodes"() -> int32 {
+    $ret page_tpl.node_count();
+}
+```
+
+Expected: `page_nodes()` is 6 (elements `section`, `h1`, `p` plus text nodes `Title`, `Hello & welcome`; plus the root record counted as node 0); `page_text()` is `<section id="card" class="box"><h1>Title</h1><p>Hello &amp; welcome</p></section>` (attribute order kept, `&amp;` re-escaped on output).
+
+Test `html_script_is_a_js_block` (parser checked; the script text is lowered by section 26.7):
+
+```vetra
+$lang_block: ($lang <- "html", $kind <- decl, $name <- "page_js", $mode <- native_transpile, $export <- [render]) {
+    <button id="go">Go</button>
+    <script>
+    function on_go(n) { return n + 1; }
+    </script>
+}
+```
+
+Expected: a js decl block named after `page_js` is created in the same fused unit and exports `on_go`; the verifier finds no `pay.run`. Expected by reasoning.
+
+Test `html_escape_is_total`: a `str` hole `"<b>&\""` passed to an emit function serializes as `&lt;b&gt;&amp;&quot;` inside an attribute value and `&lt;b&gt;&amp;"` in text. Expected by reasoning.
+
+Test `html_event_attribute_is_refused`: `<a onclick="f()">x</a>` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN`; expected by reasoning.
+
+Test `html_implied_end_tag_is_refused`: `<p>one<p>two` gives `ERR_TRANSLATE_BLOCK_SYNTAX`; expected by reasoning.
+
+Test `html_roundtrip_is_stable`: serialize(parse(serialize(parse(x)))) equals serialize(parse(x)) for the section sample; expected by reasoning.
+
+## 26.10 CSS (`$lang: "css"`, lang_id 10)
+
+Base version: declarative rule tables. Style rules are lowered to constant tables in DATA (selector programs, specificity, declarations in source order) and the cascade is a runtime-support resolver that answers "which value does property P have on node N" for the node tree of an `html` block (section 26.9). The provider is `builtin_markup`. There is no layout, no paint, no animation and no network fetch. The id `css` is PENDING CONVENTION R15-POLY-01.
+
+### 26.10.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| style rule with selector list and declaration block | L1 | one table row per (selector, declaration set); source order index kept for the cascade |
+| type, class, id, universal selectors | L1 | compiled to a selector program (match ops over a node record) |
+| attribute selectors `[a]`, `[a=v]`, `[a~=v]`, `[a^=v]`, `[a$=v]`, `[a*=v]` | L1 | value compare on inert text |
+| combinators: descendant, child `>`, adjacent `+`, general `~` | L1 | program with bounded back-tracking (depth limit, PGX-8) |
+| pseudo-classes `:first-child`, `:last-child`, `:nth-child(an+b)`, `:not(simple)`, `:empty`, `:root` | L1 | structural, computed from the tree |
+| pseudo-classes of state (`:hover`, `:focus`, `:visited`) and pseudo-elements | REFUSED | need user state and a rendering tree |
+| specificity (a, b, c) | L1 | packed into one `int` per selector; `:not` takes the argument specificity |
+| `!important`, origin order, source order | L1 | cascade key is (important, specificity, order); one author origin in base |
+| value kinds: number, length (`px`, `em`, `rem`, `%`), color (named, `#rgb`, `#rrggbb`, `rgb()`), keyword, string | L1 | typed value cell; colors become `uint32` RGBA |
+| shorthand properties (`margin`, `padding`, `border`, `font`) | L1 | expanded at translation to longhands by a closed table |
+| inheritance and `inherit`, `initial` | L2 | inherited-property table; walks the parent chain in `frt_css_resolve` |
+| custom properties and `var()` | L2 | resolved with cycle check (a cycle is the guaranteed-invalid value); no `@property` |
+| `calc()` of lengths of the same unit | L2 | constant folded when units agree; mixed units resolved against supplied context values |
+| `@media`, `@supports`, `@container`, `@layer`, nesting | REFUSED | need an environment or extend the cascade (not in base) |
+| `@import`, `url()`, `@font-face`, `image-set()` | REFUSED | ambient fetch (PGX-3, PGX-7) |
+| `@keyframes`, `transition`, `animation` | REFUSED | time-based, no runtime in base |
+| `expression()`, `behavior`, `-moz-binding`, `@charset` tricks | REFUSED | PGX-1 (legacy script in style) |
+| layout, paint, box tree, hit testing | REFUSED | not a rendering engine |
+
+### 26.10.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| Provider | `builtin_markup`, shared with `html`; no external tool and no network |
+| Version | toolchain version; the CSS grammar snapshot is part of the probe |
+| Probe vector | `["vetrac", "provider", "probe", "builtin_markup"]` expects `css=` followed by a snapshot date (spelling PENDING, section 24) |
+| Capabilities probed | selector level (4 subset), property table size, color table, limits (rules, selectors per rule, depth) |
+| Pin policy | property table, shorthand table, color table and grammar hashed (PGX-5); part of the translation cache key |
+| Offline | always offline |
+| Host example | built in, no host executable to run; expected results below are derived by reasoning, not run on the dev host |
+
+### 26.10.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| Types | rule row `struct { sel_off u32, sel_len u16, spec u32, order u32, decl_off u32, decl_count u16 }`; declaration `struct { prop u16, important u8, vkind u8, v0 u64 }`; property ids come from the closed property table |
+| Calls and ABI | exports: `resolve(int32 node, str prop) -> Option[str]`, `resolve_color(int32 node, str prop) -> Option[uint32]`, `resolve_length(int32 node, str prop, float64 em) -> Option[float64]`; FTYP lists them |
+| Memory model | all tables are read-only DATA, referenced by `gaddr`; selector programs are byte arrays interpreted by `frt_css_match` |
+| Strings | property and keyword names are interned ids (no names in plain VBF; DCVBF keeps them); values are typed cells, text only for strings and url-free identifiers |
+| Collections | rules in source order; an index by (last compound type/class/id) is generated for fast candidate selection, the order key is not changed by the index |
+| Exceptions | none; unknown property in input is a translation warning and the declaration is dropped as the standard says only when profile `lenient` is set, otherwise `ERR_TRANSLATE_BLOCK_SYNTAX` |
+| Concurrency | pure functions, COMPUTE |
+| Generics | none |
+| Dynamic dispatch | none: matching is table driven |
+| GC/ownership | none; returned `str` is owned by the caller (C) |
+| Cascade | for node N and property P: collect rows whose selector matches N and which declare P; the winner has the greatest `(important, spec, order)`; if none, inherited property takes the parent's computed value, else the initial value from the property table |
+
+### 26.10.4 Runtime-support imports
+
+| Name | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_css_match` | run a selector program on a node | COMPUTE | bounded steps per call |
+| `frt_css_specificity` | combine (a, b, c) into one `int` | COMPUTE | each of a, b, c saturates at 255 |
+| `frt_css_resolve` | cascade + inheritance for one property | COMPUTE | the resolver of this section |
+| `frt_css_var_expand` | `var()` substitution with cycle check | COMPUTE | expansion size bounded (MSX-15 style) |
+| `frt_css_calc_eval` | evaluate a `calc()` tree against context | COMPUTE | overflow is a status |
+| `frt_css_color_parse` | color text to RGBA | COMPUTE | closed color table |
+| `frt_css_value_text` | serialize a value cell to text | COMPUTE | shortest round-trip number text |
+
+### 26.10.5 Marshaling
+
+| Vetra type | CSS form | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `str` | property name, keyword, value text | C | name is an input to a table lookup, never a member name (PGX-2) |
+| `uint32` | color | Z | `0xRRGGBBAA` |
+| `float64` | number or length in px | Z | unit conversion happens inside the resolver |
+| `Option[str]` | computed value | C | `None` when the property is unset and not inherited |
+| `int32` | node id | Z | from the html tree of the same unit |
+| stylesheet text | rule table | X | a stylesheet is only accepted as a block, not as a runtime `str` |
+| `Slice[uint8]` | any | X | |
+
+### 26.10.6 Reverse emitter notes
+
+- VBF to CSS is defined for the rule-table form: a recognized rule table in DATA (the FRIT/EMHT shape, doc 32) is emitted as a stylesheet in source order with longhands re-folded into shorthands only under profile `idiom`.
+- Computation (the resolver, `calc` evaluation, `var()` expansion) is residual: the emitter outputs the declarations and shims none; code outside table shapes is `ERR_TRANSLATE_EMIT_UNREPRESENTABLE`.
+- Structured control flow does not exist in CSS; the relooper is not used (`EMIT_RELOOP_FAILED` is never produced).
+- Profiles: `readable` one declaration per line; `idiom` shorthands and short hex colors; `compact` no whitespace; `strict` only longhands and full colors.
+- Not representable: any VBF function body, pointers, `$vmem`, selectors with state pseudo-classes (they cannot exist in the table anyway).
+
+### 26.10.7 Security notes
+
+- PGX-1: no `expression()`, no `behavior`, no script in values; PGX-3 and PGX-7: no `@import`, no `url()` of any scheme, no font loading; a `url(` token is refused, not fetched.
+- PGX-2: property names are table lookups; a name not in the closed table is an error or a dropped declaration by profile, never a runtime lookup by name.
+- PGX-8: bounded rule count, selector length, nesting of `:not`, `var()` expansion size and `calc` depth; a `var()` bomb (`--a` references `--b` twice, doubling per level) is stopped by the expansion bound (the same rule as MSX-15/MSX-16).
+- Timing side channels of `:visited` are removed by not implementing the state pseudo-class.
+- Forbidden: parsing text found in data as a stylesheet at run time (no `CSSStyleSheet.replace` analogue), because a stylesheet is code-like input that selects behavior.
+
+### 26.10.8 Diagnostics
+
+| Situation | Code | Message text |
+| :--- | :--- | :--- |
+| syntax error in a rule | ERR_TRANSLATE_BLOCK_SYNTAX | css syntax error at `<line>:<col>` |
+| unknown property (strict profile) | ERR_TRANSLATE_BLOCK_SYNTAX | unknown css property `<name>` |
+| `@import`, `url()` | ERR_TRANSLATE_LOWERING_FORBIDDEN | ambient loading is forbidden in css blocks |
+| `expression()` | ERR_TRANSLATE_LOWERING_FORBIDDEN | evaluation of a string as code is forbidden (PGX-1) |
+| `@media`, `@supports`, nesting | ERR_TRANSLATE_LOWERING_UNSUPPORTED | at-rule or construct not in the css base subset |
+| state pseudo-class or pseudo-element | ERR_TRANSLATE_LOWERING_UNSUPPORTED | selector needs a rendering or user-state model |
+| `var()` cycle | ERR_TRANSLATE_LOWERING_TOO_DYNAMIC | custom property cycle yields the invalid value |
+| rule, selector or expansion limit | ERR_TRANSLATE_BLOCK_LIMIT_EXCEEDED | css block exceeds `<limit>` |
+| non-table stylesheet at run time | ERR_TRANSLATE_MARSHAL_UNSUPPORTED | stylesheet text must be a block |
+
+### 26.10.9 Test plan
+
+No CSS tool exists on the host; all expected values are derived by reasoning, not run on the dev host.
+
+Test `css_cascade_specificity_and_order` (parser checked; the node ids come from the html sample of section 26.9.9):
+
+```vetra
+$lang_block: ($lang <- "css", $kind <- decl, $name <- "theme", $mode <- native_transpile, $export <- [resolve]) {
+    .box { color: red; margin: 4px }
+    #card.box { color: blue }
+    p { margin: 0 !important }
+    section > p { margin: 8px }
+}
+$fn:"card_color"(int32 node) -> str {
+    $ret theme.resolve(node, "color");
+}
+```
+
+Expected, for the tree `<section id="card" class="box"><h1>Title</h1><p>Hello</p></section>`: `resolve(section, "color")` is `blue` (specificity (1,1,0) beats (0,1,0)); `resolve(section, "margin")` is `4px`; `resolve(p, "margin")` is `0` (the `!important` rule beats the more specific `section > p` rule, specificity (0,0,2)); `resolve(h1, "color")` is `blue` because `color` is inherited and the parent value is used.
+
+Test `css_specificity_packing`: selectors `#a .b c` and `.b .b .b` have specificity (1,1,1) and (0,3,0); the packed ints compare as 1,1,1 greater than 0,3,0. Expected by reasoning (ids outweigh any number of classes up to the 255 saturation, which is the documented bound).
+
+Test `css_inheritance_and_inherit_keyword`: `p { color: inherit }` under `section { color: green }` yields `green` on `p`; `margin` is not inherited and yields the initial `0` when no rule sets it. Expected by reasoning.
+
+Test `css_var_cycle_is_invalid`: `a { --x: var(--y); --y: var(--x); color: var(--x) }` has no `color` value (guaranteed-invalid, so the property is unset) and a translation warning `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC` in strict profile. Expected by reasoning.
+
+Test `css_import_is_refused`: `@import url(x.css);` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN`. Expected by reasoning.
+
+Test `css_color_parse_table`: `#f00`, `#ff0000`, `rgb(255, 0, 0)`, `red` all produce `0xFF0000FF`. Expected by reasoning.
+
+Test `css_roundtrip_table_to_text`: emit(parse(sheet)) with profile `readable` re-parses to the identical table (DATA hash equal). Expected by reasoning.
+
+## 26.11 WebAssembly (`$lang: "wasm"`, lang_id 11)
+
+Base version: WebAssembly core 2.0 (MVP plus sign-extension, non-trapping float-to-int, multi-value, reference types basics, bulk memory, fixed-width SIMD) in text (`wat`) and binary (`.wasm`) form. A module is lowered op by op into VBF; structured control flow (`block`, `loop`, `if`, `br`, `br_if`, `br_table`) becomes VBF blocks and edges. Linear memory is a bounded `$vmem` region; imports are capability-gated. Untrusted modules can alternatively run under `vm_bridge` with `wasmtime` (Section 3.4).
+
+### 26.11.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `i32`, `i64`, `f32`, `f64`, `v128` | L1 | `v128` -> `vec` of 16 bytes (`i8` x 16 or the lane type the op names) |
+| numeric ops (`i32.add`, `i64.mul`, `f64.sqrt`, ...) | L1 | `i32.add` -> `add.wrap`; `i32.div_s` -> `sdiv` (traps `div0`, `overflow` exactly as wasm); `rem_s` -> `srem`; shifts mask the count (`shl.def` after `and`); `f32.min/max` NaN rules via select sequences |
+| conversions, `trunc_sat`, `reinterpret` | L1 | `i32.trunc_f64_s` -> `fptosi` (traps); `trunc_sat` -> `fptosi.sat`; `reinterpret` -> `bitcast` |
+| locals, globals (mutable and immutable) | L1 | locals SSA; mutable globals are `$vmem` slots (`load`/`store`) |
+| `block`, `loop`, `if`/`else`, `br`, `br_if`, `br_table`, `return` | L1 | blocks with typed results become edge arguments; `br_table` -> `switch` with default |
+| `call`, `call_indirect` | L1 | `call_indirect` = table bounds check + signature check (`trap.if`) then `call.ind`; a null or mistyped entry traps `unreachable` class |
+| linear memory `load`/`store` (all widths), `memory.size`, `memory.grow`, bulk `memory.copy`/`fill` | L1 | effective address = base + u32 index + offset computed in 64 bits; `bounds` against the current size; `memory.grow` via `frt_wasm_memory_grow`; copy -> `memmove` |
+| tables, `ref.null`, `ref.func`, `externref` | L2 | funcref table of function entity ids; `externref` is an opaque handle (H) |
+| exports (functions, memory, globals) | L1 | become module exports with FTYP signatures |
+| imports (functions, memory, globals) | L0/L2 | host functions only through declared capabilities (below); no ambient authority |
+| WASI preview 1 functions | L2 | capability-mapped (`fd_write`, `clock_time_get`, `random_get`, `args_get`, `proc_exit`); each requires an explicit `$cap` entry |
+| threads and atomics (shared memory) | L2 | `atomic.*` ops on a shared region; `wait`/`notify` -> park ops; off by default |
+| exception handling proposal, GC proposal, component model | not in base | `ERR_TRANSLATE_LOWERING_UNSUPPORTED`; component model is an extension (Section 27) |
+| memory64, relaxed SIMD, tail calls | L1 behind capability bits | memory64 uses `intptr`; tail calls -> `tailcall`; relaxed SIMD has a deterministic profile only |
+| custom sections `name`, DWARF | metadata | feed DCVBF names; never executed |
+
+### 26.11.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| providers | `wasmtime` (validation, text-to-binary conversion, `vm_bridge`), `wasm_ld` (link C/Rust objects into a module), `wasm_opt` (optional size/speed pass, off by default) |
+| binary modules | parsed and validated by the engine's own reader per function; no provider is needed to lower a `.wasm` binary |
+| minimum version | wasmtime 24 or newer; wasm-ld from LLVM 18 or newer; wasm-opt version 117 or newer |
+| probe | `["wasmtime", "--version"]`, pattern `^wasmtime [0-9]+\.[0-9]+\.[0-9]+`; `["wasm-ld", "--version"]`, pattern `^LLD [0-9]+\.[0-9]+\.[0-9]+`; `["wasm-opt", "--version"]`, pattern `^wasm-opt version [0-9]+` |
+| capabilities probed | `wasmtime wast` or `compile` on an empty module for the feature flags (simd, bulk-memory, reference-types, threads, memory64); recorded as capability bits in the unit |
+| hash pin | `sha256` of each tool binary and of each input `.wasm` (Section 24, PGX-5); a module with a different hash than the pin is `ERR_TRANSLATE_PAYLOAD_HASH_MISMATCH` |
+| offline | no module download; `.wasm` bytes come from the read-only unit tree |
+| dev host | wasmtime, wasm-ld and wasm-opt are not installed on the dev host; `rustc --print target-list` lists 9 wasm triples, but no wasm-ld or sysroot is available to link; clang can target wasm32 only when a sysroot is present (real result: `stdio.h` not found without it) |
+
+### 26.11.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| types | `i32` -> int 32, `i64` -> int 64, `f32`/`f64` -> float kinds 2/3, `v128` -> `vec`; `funcref` -> function entity id (int 32 index into the table), `externref` -> opaque handle |
+| calls/ABI | wasm functions become VBF functions with the wasm signature (multi-value results -> struct); imports are IMP_FUNC entities bound only to capability grants |
+| memory model | one linear memory = one `$vmem` region (`vmem.alloc`) with byte size `pages * 65536`; every access: 64-bit effective address, `bounds` against the current size (never removed, MSX-1), then `load`/`store` with alignment hint only; out-of-range traps `oob` (6) |
+| strings | none; text is bytes in linear memory; (ptr, len) pairs cross the boundary as class V views into the region |
+| collections | tables of funcref/externref; typed element checks on `call_indirect` |
+| exceptions/errors | traps map 1:1 to VBF traps: unreachable -> `unreachable`, div by zero -> `div0`, int overflow -> `overflow`, OOB -> `oob`, stack exhaustion and fuel -> trap reason of the VVM table; at the boundary -> `Err(ForeignError::WasmTrap{kind, backtrace})` |
+| concurrency/async | no threads by default; with the threads capability shared memory + `atomic.*`; `memory.atomic.wait32` parks the routine (ASYNC) |
+| generics/templates | none |
+| dynamic dispatch | `call_indirect` only, through the verified table; the table is module-owned and its entries are function ids, never raw addresses |
+| GC/ownership interplay | no GC (the GC proposal is out of base); the linear memory is owned by the module instance and freed when the instance is dropped; `externref` handles are retained/released through `frt_wasm_ref_retain` |
+
+Capability sandbox: every import resolves to an entry of the unit's `$cap` list (for example `clock_none`, `fd_stdout`, `random_seed_fixed`); an import without a grant fails verification (`ERR_TRANSLATE_BLOCK_ISOLATION_VIOLATION`); memory size, table size, call depth and fuel are bounded by the `$cap` limits (PGX-8, PGX-9).
+
+### 26.11.4 Runtime-support imports
+
+| Import | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_wasm_memory_grow` | grow linear memory within the capability limit | ASYNC | returns the old page count or -1 as wasm; commits through `vmem.migrate`/realloc |
+| `frt_wasm_table_grow` | grow a table | COMPUTE | bounded |
+| `frt_wasm_fuel_check` | decrement fuel at loop back edges and calls | COMPUTE | traps when exhausted; deterministic accounting |
+| `frt_wasm_host_call` | call a granted host function | ASYNC | argument types checked against the import signature |
+| `frt_wasm_ref_retain` | retain/release an `externref` handle | COMPUTE | class H bookkeeping |
+| `frt_wasm_wasi_dispatch` | WASI preview 1 entry for granted functions only | ASYNC | unknown function number is `ERR_TRANSLATE_LOWERING_RUNTIME_IMPORT_UNKNOWN` |
+
+### 26.11.5 Marshaling
+
+| Vetra type | wasm type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int32`, `uint32` | `i32` | Z | signedness lives in the ops |
+| `int64`, `uint64` | `i64` | Z | |
+| `float32`, `float64` | `f32`, `f64` | Z | NaN payloads canonicalised under the deterministic profile |
+| `$vec[uint8, 16]` | `v128` | Z | |
+| `Slice[T]` / `str` | (i32 ptr, i32 len) into linear memory | V | view bound to the call; the pointer is an offset into the region, bounds-checked |
+| `$own Buffer[T]` | memory region copy | C | copy into guest memory through the module's allocator export |
+| `Arr[T:N]` | N elements in linear memory | C | copy; zero-copy only when the Vetra array is the memory region itself |
+| `$struct` | fields laid out by the guest ABI | C | layout from the module's exported size/offset functions or the DCVBF layout record |
+| `$fn` | table index | H | funcref index in the module's table |
+| `Result[T, E]` | (status i32, payload) | C | trap -> `Err(WasmTrap)` |
+| `bool` | `i32` | Z | only 0 and 1 accepted |
+
+### 26.11.6 Reverse emitter notes
+
+- VBF to wasm (profile `compact` or `strict`): emits a binary module (and `wat` under profile `readable`); VBF integer types of widths 32 and 64 map directly; narrower widths are masked or sign-extended after each op; widths above 64 are lowered to pair arithmetic; `float` kinds 2 and 3 only (f16/bf16/f80/f128 -> `ERR_TRANSLATE_EMIT_UNREPRESENTABLE` unless a soft-float shim is enabled).
+- Structured control flow: VBF's CFG is re-looped into `block`/`loop`/`if`/`br_table` with the stackifier algorithm; irreducible flow uses a `loop` + `br_table` state dispatcher (`ERR_TRANSLATE_EMIT_RELOOP_FAILED` over budget).
+- Residuals: `ptr<T, tier>` become 32-bit (or 64-bit under memory64) offsets into one region (tiers other than 2 need an import-based shim); `async.*`, `chan.*`, `routine.*` map to imported host functions of the `vetra_rt` import module; `atomic.*` need the threads feature.
+- Not representable: 256-bit pointers, multiple address spaces beyond one memory, VBF `svec`, exact trap numbers beyond the six wasm trap kinds (collapsed, noted in a custom section).
+- Imports/exports named by DCVBF name records; collisions get a numeric-free suffix from the name record.
+
+### 26.11.7 Security notes
+
+| Rule | Effect for WebAssembly |
+| :--- | :--- |
+| PGX-1, PGX-3 | no `WebAssembly.compile(string)` style evaluation; modules are loaded only from pinned bytes; `dlopen`-like instantiation by runtime name is refused |
+| PGX-5 | each `.wasm` is pinned by hash (the payload hash of FPAY when sealed) and verified before instantiation |
+| PGX-8 | module size, function count, locals count, memory pages, table size, call depth, fuel are all bounded; a decoder consumes exactly the bytes given (MSX-4) |
+| PGX-9 | capability sandbox is the base design: memory and tables owned by the instance, no ambient file/network/clock/random; `$isolate: wasm` is this same mode |
+| PGX-11 | the start function runs only in the block init phase; imports it calls need grants |
+| determinism | NaN canonicalisation, no relaxed SIMD, fixed fuel accounting; clocks and random are granted capabilities only |
+| untrusted code | prefer `vm_bridge` with `wasmtime` or the L1 lowering with `bounds` on every access; both keep the guest inside its region |
+| forbidden | imports named `env.eval`, host functions that take a code pointer from guest memory without table indirection, shared memory without the threads capability |
+
+### 26.11.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| wasmtime missing for text/`vm_bridge` | `ERR_TRANSLATE_FRONTEND_MISSING` | `wasm front end not installed: wasmtime` |
+| wasm-ld missing for a link step | `ERR_TRANSLATE_FRONTEND_MISSING` | `wasm_ld not installed; cannot link object files into a module` |
+| feature not enabled | `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING` | `module uses 'threads' but the unit does not grant it` |
+| unsupported proposal | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` | `exception-handling proposal is not in the base subset` |
+| import without grant | `ERR_TRANSLATE_BLOCK_ISOLATION_VIOLATION` | `import 'wasi_snapshot_preview1.fd_write' has no capability grant` |
+| module hash differs | `ERR_TRANSLATE_PAYLOAD_HASH_MISMATCH` | `wasm module does not match its pinned sha256` |
+| limit exceeded | `ERR_TRANSLATE_BLOCK_LIMIT_EXCEEDED` | `module declares N memory pages; limit is M` |
+| runtime trap at the boundary | `ERR_TRN_FOREIGN_CRASH` | `wasm trap: out of bounds memory access` (as `Err(WasmTrap)`) |
+| reverse emit of f80 | `ERR_TRANSLATE_EMIT_UNREPRESENTABLE` | `float80 has no wasm type; enable soft float` |
+
+### 26.11.9 Test plan
+
+Sample (not run: wasmtime is not installed on the dev host; expected by reasoning, not run on the dev host):
+
+```wat
+(module
+  (func $add (export "add") (param i32 i32) (result i32)
+    local.get 0
+    local.get 1
+    i32.add)
+  (func $div (export "div") (param i32 i32) (result i32)
+    local.get 0
+    local.get 1
+    i32.div_s))
+```
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `wasm_add_typed_core` | `add(2, 3)` lowered to `add.wrap` | `5` (by reasoning) |
+| `wasm_div_by_zero_traps` | `div(1, 0)` | trap `div0` (1), `Err(WasmTrap{kind: div0})` |
+| `wasm_div_overflow_traps` | `div(-2147483648, -1)` | trap `overflow` (2) |
+| `wasm_oob_load_traps` | load at the last byte plus one of a one-page memory | trap `oob` (6) |
+| `wasm_import_needs_grant` | module imports `fd_write` with an empty `$cap` list | `ERR_TRANSLATE_BLOCK_ISOLATION_VIOLATION` |
+| `wasm_missing_wasmtime` | run on the dev host | `ERR_TRANSLATE_FRONTEND_MISSING` for text input (true on this host) |
+
+```vetra
+$lang_block: ($lang <- "wasm", $kind <- decl, $name <- "wasm_add", $mode <- native_transpile, $cap <- [], $export <- [add]) {
+    (module
+      (func $add (export "add") (param i32 i32) (result i32)
+        local.get 0
+        local.get 1
+        i32.add))
+}
+$fn:"call_add"() -> int32 {
+    $ret wasm_add.add(2, 3);
+}
+```
+
+## 26.12 Python (`$lang: "python"`, lang_id 12)
+
+Base version: a CPython 3.12+ subset. Typed functions, locals with inferable types, numeric loops, lists/dicts/sets/tuples of known element types, comprehensions, generators as state machines and dunders per section 4.3 lower to L1/L2 VBF. Dynamic constructs are REFUSED or kept as an L3 sealed_payload that CPython runs by index (section 21, section 23). `python` is an existing registry language; this section narrows what the base accepts, the descriptor forms of sections 3.1 and 3.4 stay valid.
+
+### 26.12.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| annotated functions (PEP 484/526), inferable locals | L1 | types from annotations or inference; an unannotated parameter at an export is `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC` |
+| `int` | L1/L2 | `int64` with overflow check (`add.ovf.s`); `int1k` only where annotated `int1k`; overflow is `Err`/`$panic` per profile (section 3.1) |
+| `float`, `complex`, `bool` | L1 | f64, `cmplx-float64`, width-1 int; `True + True` is 2 |
+| `/` `//` `%` `**` | L1/L2 | `/` fdiv; `//` is `sdiv.fl`; `%` is `srem.fl` (sign follows divisor); `**` with int operands via `frt_py_int_pow` |
+| `str`, f-strings with static pieces | L2 | code point semantics (`len("a<emoji>b")` is 3), UTF-8 storage with an index table; `bytes`/`bytearray` L1 |
+| `list[T]`, `tuple[...]`, `dict[K, V]`, `set[T]` | L2 | one element type; dict keeps insertion order; `list(d)` yields keys in insertion order |
+| comprehensions (list, dict, set, generator expression) | L1/L2 | scalar loop with an accumulator; their own scope |
+| `for`, `while`, `range`, `enumerate`, `zip`, `sorted`, `sum`, `min`, `max`, `len` | L1/L2 | closed builtin table |
+| generators (`yield`), `yield from` | L2 | state machine, one `$struct` per state |
+| `async def`, `await` | L2 | `$handle[T]` via the bridge-owned loop; only awaiting handles and fused functions |
+| classes with `__init__`, methods, properties, single inheritance | L2 | dunders to hooks per the map of section 4.3 (`$init`, `$drop`, `$repr`, `$str`, `$eq`, `$cmp`, `$hash`, `$len`, `$iter`, `$next`, `$call`, `$enter`, `$exit`, `$add`); never emitted as `__xxx__` |
+| `dataclasses`, `enum`, `typing`, `collections`, `functools`, `itertools`, `contextlib` | L2 | lowered per section 13 to `$std::*` |
+| `try`/`except`/`finally`/`raise`, `with` | L2 | errors are values (section 7); `with` -> `$with` |
+| `__getattr__`, `__setattr__`, `__getattribute__`, metaclasses, `__new__` returning another type | REFUSED | not translatable (section 4.3) |
+| `eval`, `exec`, `compile`, `getattr(obj, name)`, `setattr`, `globals()`, `locals()`, `vars()` | REFUSED | PGX-1, PGX-2 |
+| `import` of an allow-listed fused name; `importlib`, `__import__`, `import_module` | L1 / REFUSED | static import only; dynamic import PGX-3 |
+| `pickle`, `marshal`, `shelve`, `yaml.load` | REFUSED | PGX-10 |
+| `*args`/`**kwargs` forwarding of unknown arity | REFUSED | section 3.1 limit |
+| monkeypatching, `__dict__` writes, `sys.modules` edits | REFUSED | dynamic shape |
+| `open`, `print`, `input`, `time`, `random` | L2 | bound to capabilities (`$cap`); `random` needs an explicit seeded generator type |
+| numpy, pandas, any C-extension module | L3 | only with `$mode: vm_bridge`; sealed payload plus DLPack/buffer marshaling (section 5) |
+
+### 26.12.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| Provider | `python3` (CPython); the tree consumed one declaration at a time from `ast` |
+| Minimum version | 3.12.0 (PEP 695 `type` aliases and generics, PEP 684 per-interpreter GIL) |
+| Probe vector | `["python3", "--version"]` expects `^Python 3\.(1[2-9]\|[2-9][0-9])\.[0-9]+$`; capabilities by `["python3", "-I", "<probe_file>"]` where the pinned probe file prints `sys.version_info`, `sys.flags.gil` presence and whether `ast` and `tokenize` import |
+| Parser run | `["python3", "-I", "-S", "<helper_file>", "<block_file>"]`; the helper calls `ast.parse` only, never `compile`/`exec` on the block |
+| Capabilities probed | version tuple, free-threaded build flag (`$gil: disable` needs it), `sys.maxsize` (8 bytes expected) |
+| Pin policy | interpreter hash, helper hash and stdlib tree hash in the pin file (PGX-5); `PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONHOME` unset (`-I` also ignores them) |
+| Offline | no `pip`, no network (PGX-7); `site` disabled with `-S`; missing wheel is `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| Host example | python3 3.14.4 on the dev host (probe prints `Python 3.14.4`); `["python3", "-I", "-c", ...]` is not used by the engine (a string program), only by this author to record host output |
+
+### 26.12.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| Types | FTYP from annotations; `int` -> `int` width 64 (checked), `str` -> (ptr, len) UTF-8 with code point table, `list[T]` -> (ptr, len, cap) struct, `dict[K, V]` -> SwissTable struct, `tuple` -> `struct`, `None` -> `Option` tag |
+| Calls and ABI | positional and keyword arguments resolved at translation time against the signature (keyword names are static); default values are evaluated once at definition and stored in DATA when constant, else REFUSED |
+| Memory model | locals in SSA or `alloca`; objects owned by `$vmem` scopes; `del` drops deterministically; `__del__` -> `$drop` at scope end, not at GC time (section 4.3) |
+| Numerics | `-7 // 2` is `-4` (`sdiv.fl`); `-7 % 3` is `2` (`srem.fl`); `7 / 2` is `3.5`; `2 ** 70` needs `int1k` (annotation) else `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC` for overflow-prone `**`; `round(2.5)` is `2` (half to even) via `frt_py_round` |
+| Strings | immutable; `len` counts code points; slicing by code point index; comparison by code point order |
+| Collections | `sorted(d)` of keys is stable; `list(d)` keeps insertion order; `x % 2 == 0` filters by value; `[i for i in range(3) if i]` is `[1, 2]` |
+| Exceptions | `raise` -> `Err` edge with type name and message; `KeyboardInterrupt`, `SystemExit` map to cancellation and exit, never swallowed (section 7.2); `except` clauses match by static class only |
+| Concurrency | no GIL in `native_transpile`; `$gil` applies only to `vm_bridge` payload calls (`hold`, `scoped_release`, `disable`, section 6.1); `asyncio.gather` -> join set |
+| Generics | PEP 695 generics and `TypeVar` monomorphised per requested instantiation; `Protocol` -> `$trait` |
+| Dynamic dispatch | method call on a class with subclasses in the unit -> vtable; duck typing on unknown classes REFUSED |
+| GC/ownership | lowered code has no refcounts; L3 payload objects are H handles with `Py_INCREF` held while the handle exists, dropped values queued for release under the GIL (section 4.5 rule 4) |
+
+### 26.12.4 Runtime-support imports
+
+| Name | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_py_int_pow` | checked integer `**` and `pow(a, b, m)` | COMPUTE | exponent bound (PGX-8) |
+| `frt_py_round` | round half to even, `ndigits` | COMPUTE | |
+| `frt_py_divmod` | floor `divmod` pair | COMPUTE | uses `sdiv.fl`, `srem.fl` |
+| `frt_py_str_index` | code point index and slice | COMPUTE | index table built lazily |
+| `frt_py_list_grow` | amortised append/extend | COMPUTE | growth capped |
+| `frt_py_dict_op` | insert/lookup/delete, insertion order | COMPUTE | keys hashed by static type (no `__hash__` lookup by name) |
+| `frt_py_sort_stable` | stable sort with key table | COMPUTE | `key=` must be a fused function |
+| `frt_py_repr_float` | shortest round-trip float text | COMPUTE | `0.1 + 0.2` prints `0.30000000000000004` |
+| `frt_py_print_write` | print to stdout capability | ASYNC | |
+| `frt_py_wrap_signed` | emission shim: wrap to a signed width | COMPUTE | reverse emitter only |
+| `frt_py_trunc_div` | emission shim: truncating division | COMPUTE | reverse emitter only |
+| `frt_py_gil_gate` | GIL state transition for payload calls | SYNC-GATE | bounded, never held across `await` (section 17.7) |
+| `frt_py_payload_enter` | enter a sealed payload by index | ASYNC | wraps op `pay.run`; the call is on the foreign-call ring |
+| `frt_py_handle_retain`, `frt_py_handle_release` | H handle counts | COMPUTE | release queued off-GIL |
+
+### 26.12.5 Marshaling
+
+| Vetra type | Python type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int64`, `int32` | `int` | C | unboxing from `PyLongObject`; out of range is `Err` |
+| `int1k` | `int` | C | exact |
+| `float64` | `float` | C | |
+| `cmplx-float64` | `complex` | C | |
+| `bool` | `bool` | Z | other values rejected in checked mode |
+| `str` | `str` | V/C | borrowed UTF-8 view for compact ASCII/UTF-8 strings (cached UTF-8 copy once), else copy |
+| `Slice[uint8]`, `$buf[uint8]` | `bytes`, `bytearray`, `memoryview` | V | PEP 3118 buffer; exporter resize locked while viewed (section 5.3) |
+| `Arr[float32:N]` | NumPy array, DLPack capsule | Z | DLPack (section 5.1), C-contiguous or strided in elements |
+| `list[T]` of scalars | `list` | C | element by element |
+| `dict[K, V]` | `dict` | C | insertion order preserved |
+| `struct` | dataclass | C | fields by position |
+| `$iter[T]` | generator | H | pull handle |
+| any object | `PyObject*` | H | retained handle |
+
+### 26.12.6 Reverse emitter notes
+
+- Emit Python 3.12 text: functions with annotations from VBF types; `int` ops with explicit wrap masks where the VBF op is `add.wrap` (Python ints do not wrap): `(a + b) & MASK` with sign fix, shim `frt_py_wrap_signed` in profile `strict`.
+- Structured control flow: `while True` with `break`/`continue` and a state variable for irreducible regions (doc 34); `sdiv` (truncating) needs a shim since `//` floors: `frt_py_trunc_div`; `sdiv.fl` -> `//`; `srem.fl` -> `%`.
+- Residuals: `$vmem` tiers, atomics, fixed-width floats other than f64 (`f16`, `bf16`, f80, f128 need `numpy` or are `EMIT_UNREPRESENTABLE`), raw pointers.
+- Dunders: Vetra hooks are emitted as `__init__`, `__repr__` etc. only in the emitted Python text, which is the target language; the Vetra side never contains `__xxx__` (section 4 note).
+- `$const_time` conversion carries the re-audit note (section 9.2 style). A wheel plus `.pyi` stubs is the companion output (section 9.2).
+- Profiles: `readable` keeps DCVBF names and docstrings from recovery records; `idiom` uses comprehensions and `enumerate`; `compact` short names; `strict` no shims.
+
+### 26.12.7 Security notes
+
+- PGX-1 (`eval`, `exec`, `compile`, `ast.literal_eval` of data used as code), PGX-2 (`getattr`, `globals`), PGX-3 (`__import__`, `importlib`), PGX-10 (`pickle`, `marshal`, `shelve`, `yaml.load`, `torch.load` without weights only) are refused at lowering. Dict keys such as `__proto__`, `__class__`, `__init__` are ordinary keys (MSX-11).
+- Payload note: the L3 payload is a code object compiled at build time by the pinned interpreter, stored in FPAY and loaded only after its hash matches; this is a load of own, hash-verified bytes, never of untrusted bytes, so PGX-10 is not weakened.
+- PGX-6: interpreter started from an argument vector, `-I -S`, explicit environment (`PYTHONHASHSEED` fixed for determinism, `PYTHONDONTWRITEBYTECODE` set), no shell; PGX-7 on the parser helper.
+- PGX-9: payloads run in a helper process (`$isolate: process`) or sub-interpreter (proposed) with no network, no file access beyond granted capabilities; `ctypes`, `subprocess`, `os.system`, `socket` unavailable in the payload runtime.
+- PGX-11: module top-level code runs only in the block init phase of allow-listed fused modules; `.pth` files and `sitecustomize` are not read.
+
+### 26.12.8 Diagnostics
+
+| Situation | Code | Message text |
+| :--- | :--- | :--- |
+| `python3` missing | ERR_TRANSLATE_FRONTEND_MISSING | python front end `python3` not found on the pinned path |
+| below 3.12 | ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED | python `<v>` is below the minimum 3.12.0 |
+| two runtimes in one process | ERR_TRN_RUNTIME_VERSION | conflicting python runtime versions in one process |
+| `eval`/`exec`/`compile` | ERR_TRANSLATE_LOWERING_FORBIDDEN | evaluation of a string as code is forbidden (PGX-1) |
+| `getattr` with runtime name | ERR_TRANSLATE_LOWERING_FORBIDDEN | lookup by runtime name is forbidden (PGX-2) |
+| `pickle` use | ERR_TRANSLATE_LOWERING_FORBIDDEN | insecure deserialization is forbidden (PGX-10) |
+| `__getattr__`, metaclass | ERR_TRN_UNREPRESENTABLE | dynamic attribute hooks are not translatable; use `$mode: vm_bridge` |
+| unannotated export | ERR_TRANSLATE_LOWERING_TOO_DYNAMIC | exported function needs parameter and return types |
+| int overflow in checked mode | ERR_TRN_FOREIGN_EXCEPTION | OverflowError: value does not fit the declared width |
+| payload hash mismatch | ERR_TRANSLATE_PAYLOAD_HASH_MISMATCH | sealed payload hash does not match the section |
+
+### 26.12.9 Test plan
+
+Host: python3 3.14.4 (runs of `/root/.tmp/langb/py_sum.py`, `py_more.py`, `py_eval.py`).
+
+Test `py_numeric_and_generator_semantics_match_host`:
+
+```python
+def sum_squares(n: int) -> int:
+    return sum(i * i for i in range(1, n + 1))
+
+def evens(xs: list[int]) -> list[int]:
+    return [x for x in xs if x % 2 == 0]
+
+def gen(n: int):
+    for i in range(n):
+        yield i * 2
+
+print(sum_squares(10), evens([1, 2, 3, 4]), list(gen(4)))
+print(7 / 2, 7 // 2, -7 // 2, -7 % 3, 2 ** 70, 0.1 + 0.2, 5 // -2, 5 % -2)
+```
+
+Real host output: `385 [2, 4] [0, 2, 4, 6]` then `3.5 3 -4 2 1180591620717411303424 0.30000000000000004 -3 -1`. The lowered program must print the same text; `2 ** 70` needs an `int1k` annotation in the lowered form.
+
+Test `py_str_dict_round_semantics_match_host` (`py_more.py`): real host output `3 33333333333333333333 13 2 4 (-4, 1) 0.3333333333333333` then `['b', 'a'] ['a', 'b'] [1, 2] 2` (code point length 3, `round(2.5)` 2 and `round(3.5)` 4, `divmod(-7, 2)` is `(-4, 1)`, dict insertion order, `True + True` is 2).
+
+Test `py_fused_decl_block_lowers_to_typed_core` (parser checked):
+
+```vetra
+$lang_block: ($lang <- "python", $kind <- decl, $name <- "py_num", $mode <- native_transpile, $export <- [sum_squares]) {
+    def sum_squares(n: int) -> int:
+        return sum(i * i for i in range(1, n + 1))
+}
+$fn:"total"(int64 n) -> int64 {
+    $ret py_num.sum_squares(n);
+}
+```
+
+Expected: `total(10)` is 385; the generator expression is a scalar loop (no state machine needed, it is consumed in place). Body block with captures:
+
+```vetra
+$fn:"floor_pair"(int64 a, int64 b) -> int64 {
+    $var: int64 q <- 0;
+    $lang_block: ($lang <- "python", $kind <- body, $name <- "py_floor", $mode <- native_transpile, $capture <- [a, b], $out <- [q]) {
+        q = a // b
+    }
+    $ret q;
+}
+```
+
+Expected by reasoning (matches host `-7 // 2`): `floor_pair(-7, 2)` is `-4`, lowered to `sdiv.fl`; `floor_pair(1, 0)` traps `div0` and surfaces as `Err(ZeroDivisionError)`.
+
+Test `py_eval_is_refused` (`py_eval.py`, host parse real: `ast.parse` gives `Module` with 2 statements, `(3, 14)`): the program `x = 1` / `print(eval("x+1"))` parses fine on the host but lowering gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` naming PGX-1; the refusal is expected by design (engine not built).
+
+Test `py_dunder_getattr_is_untranslatable`: a class with `__getattr__` gives `ERR_TRN_UNREPRESENTABLE` with the hint to use `vm_bridge`; expected by design.
+
+Test `py_pickle_is_refused`: `import pickle` followed by `pickle.loads(b)` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` (PGX-10); expected by design.
+
+## 26.13 R (`$lang: "r"`, lang_id 13)
+
+Base version: the vector and data.frame core of R with exact NA semantics. Typed vectors (logical, integer, double, character), recycling, 1-based indexing, factor-free data.frames with typed columns and the closed set of vectorised functions lower to L1/L2 VBF; non-standard evaluation, environments and metaprogramming are REFUSED, and residual constructs are L3 sealed_payload run by `Rscript`'s runtime through `pay.run` (section 21, section 23). The provider is `rscript`, which is not installed on the dev host. The id `r` is PENDING CONVENTION R15-POLY-01.
+
+### 26.13.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| atomic vectors `logical`, `integer`, `double`, `character` | L1/L2 | (ptr, len) struct plus NA encoding below; length 0 allowed; no names attribute in L1 |
+| `NA`, `NA_integer_`, `NA_real_`, `NA_character_`, `NaN`, `Inf` | L1 | integer NA = minimum `int32`; logical NA = same sentinel in a 32-bit cell; double NA = NaN with payload 1954 (`0x7FF00000000007A2`), distinct from `NaN` |
+| arithmetic, comparison, logic with recycling | L1/L2 | NA propagates (`NA > 1` is NA, `NA & FALSE` is FALSE, `NA \| TRUE` is TRUE); recycling by length rule, warning value when not a multiple |
+| `%%`, `%/%` | L1 | `-7 %% 3` is 2 (`srem.fl`), `5 %/% -2` is -3 (`sdiv.fl`); on doubles via `frt_r_fmod_floor` |
+| integer overflow | L1 | checked add/sub/mul; overflow gives NA with a warning value, not a trap |
+| indexing `x[i]`, `x[-i]`, `x[lgl]`, `x[[i]]`, assignment forms | L2 | 1-based, negative exclusion, logical mask (NA index gives NA); out of range read gives NA, `[[` out of range is an error |
+| `seq_len`, `seq_along`, `:`, `rep`, `c`, `rev`, `sort`, `order`, `which`, `any`, `all`, `ifelse` | L2 | `1:0` is `c(1, 0)`; closed vectorised table |
+| `sum`, `prod`, `mean`, `min`, `max`, `var`, `sd`, `cumsum`, `round` with `na.rm` | L2 | `sum(c(1, NA, 3))` is NA, with `na.rm = TRUE` it is 4; `round` half to even |
+| `matrix` (numeric, dim known) and `%*%`, `t` | L2 | column-major, `array` of f64 |
+| `data.frame` with typed columns, `$`, `[[ "col" ]]` with a literal or schema name, `nrow`, `ncol`, `head` | L2 | stringsAsFactors false; columns are vectors; no row names beyond the integer index |
+| `function`, closures over locals, `if`, `for`, `while`, `repeat`, `break`, `next`, `return` | L1 | lexical scope; no `<<-` across environments except the block's own captured cells |
+| `Recall`, recursion | L1 | depth bound (PGX-8) |
+| `tryCatch`, `stop`, `warning`, `stopifnot` | L2 | conditions as values; `finally` as cleanup edges; warnings collected into the result struct |
+| `paste`, `paste0`, `nchar`, `substr`, `toupper`, `sprintf` with static format | L2 | code point semantics |
+| `apply` family with a fused function (`sapply`, `vapply`, `lapply`, `Map`) | L2 | `vapply` needs the declared result type; `sapply` simplification rules REFUSED |
+| S4, R5 Reference classes, S3 dispatch by runtime class | REFUSED | dynamic dispatch on attributes (PGX-2); a fixed `UseMethod` on a closed class set is L2 |
+| `eval`, `parse(text=)`, `quote`, `substitute`, `bquote`, `deparse`, formula objects, `with`, `within`, `local` over NSE | REFUSED | PGX-1 (`eval`, `parse(text=)`), NSE has no static type |
+| `get`, `assign`, `exists`, `mget`, `environment()`, `sys.call`, `match.call`, `do.call` with a string | REFUSED | PGX-2 |
+| `library(x)`, `require`, `loadNamespace`, `source`, `attach` | REFUSED | PGX-3 and PGX-11 |
+| `readRDS`, `load`, `unserialize`, `saveRDS` of untrusted bytes | REFUSED | PGX-10 |
+| `system`, `system2`, `Sys.setenv`, `.Call`, `.C`, `dyn.load` | REFUSED | PGX-3, PGX-6 |
+| `lm`, `glm`, `ggplot`, any package function | L3 | only with `$mode: vm_bridge`; sealed payload with column-oriented Arrow/buffer marshaling |
+
+### 26.13.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| Provider | `rscript` (R 4 `Rscript`); the closed provider table spells it `rscript` |
+| Minimum version | 4.3.0 (native pipe `\|>`, lambda `\(x)`) |
+| Probe vector | `["Rscript", "--version"]`; R prints on standard error: `^Rscript \(R\) version 4\.[0-9]+\.[0-9]+` (the engine reads both streams); capabilities by `["Rscript", "--vanilla", "<probe_file>"]` printing `.Machine$integer.max`, `.Machine$double.eps` and the ALTREP flag |
+| Parser run | `["Rscript", "--vanilla", "--no-echo", "<helper_file>", "<block_file>"]`; the helper uses `parse(file = , keep.source = FALSE)` and walks language objects, it never calls `eval` on the block |
+| Capabilities probed | `integer.max` is 2147483647, 64-bit doubles, UTF-8 locale available (`l10n_info`), ALTREP present |
+| Pin policy | `Rscript` binary hash, helper hash, base library tree hash (PGX-5); `R_HOME`, `R_LIBS`, `R_PROFILE`, `R_ENVIRON` set by the engine, user `.Rprofile`/`.Renviron` never read (`--vanilla`) |
+| Offline | no CRAN access (PGX-7); installed library tree is the pinned one; missing package is `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| Host example | `Rscript` is not installed on the dev host; a build there reports `ERR_TRANSLATE_FRONTEND_MISSING` |
+
+### 26.13.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| Types | `logical` -> `int` width 32 (0, 1, NA sentinel), `integer` -> `int` width 32, `double` -> `float` f64, `character` -> string table struct, vector -> `struct { ptr, len }`, `data.frame` -> `struct` of column vectors plus `nrow` |
+| Calls and ABI | R arguments are lazily evaluated; the base evaluates arguments eagerly and refuses functions whose body uses `missing`, `substitute` or `match.arg` on non-literals (`LOWERING_TOO_DYNAMIC`); named and positional matching is static |
+| Memory model | vectors are value-semantic (copy on modify): lowered as unique ownership with an explicit copy when two names are live (R rule preserved); `[<-` on a shared vector copies first |
+| Numerics | NA propagation implemented as select on the sentinel (`icmp.eq` + `select`) around each op; double NA payload kept through arithmetic only where hardware preserves it, otherwise `frt_r_na_real` is re-applied; `NaN` and NA are distinguished by payload |
+| Strings | UTF-8 with code point counts; `NA_character_` is a null entry in the string table |
+| Collections | no lists in base except fixed-shape `list` of named scalars (-> `struct`); ragged lists REFUSED; `NULL` is the empty vector |
+| Exceptions | `stop(msg)` -> `Err(ForeignError::R{type_name, message})`; `warning` appended to the warning list (observable output) |
+| Concurrency | none in base; `parallel` and futures REFUSED; the payload runtime is single-threaded per process |
+| Generics | none; S3 generics on a closed class set are tables |
+| Dynamic dispatch | closed `UseMethod` table only |
+| GC/ownership | lowered values are `$vmem` owned; L3 payload objects (`SEXP`) are H handles pinned with `R_PreserveObject`, released with `R_ReleaseObject` through the release queue |
+
+### 26.13.4 Runtime-support imports
+
+| Name | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_r_na_real` | build the R double NA value | COMPUTE | payload 1954 |
+| `frt_r_is_na_real` | test NA (not NaN) | COMPUTE | bit test |
+| `frt_r_int_arith` | checked integer op with NA on overflow | COMPUTE | returns value plus warning flag |
+| `frt_r_fmod_floor` | `%%` and `%/%` for doubles | COMPUTE | |
+| `frt_r_recycle` | recycling loop helper with length rule | COMPUTE | length product bounded (PGX-8) |
+| `frt_r_vec_index` | `[`/`[[` read and write | COMPUTE | NA index rules |
+| `frt_r_sum_narm` | `sum`, `mean` etc. with `na.rm` | COMPUTE | pairwise accumulation order fixed, long double accumulator emulated |
+| `frt_r_sort_order` | `sort`/`order` with NA last | COMPUTE | stable, radix for small ints |
+| `frt_r_df_column` | column lookup by schema name | COMPUTE | key is looked up in the FTYP column table only |
+| `frt_r_paste` | `paste`/`paste0` | COMPUTE | NA becomes the text `NA` |
+| `frt_r_warning_push` | record a warning value | COMPUTE | list bounded |
+| `frt_r_payload_enter` | enter a sealed payload by index | ASYNC | wraps `pay.run` |
+| `frt_r_handle_retain`, `frt_r_handle_release` | H handle counts | COMPUTE | |
+
+### 26.13.5 Marshaling
+
+| Vetra type | R type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `Slice[float64]` | `double` vector | Z | same bytes, NA payload preserved; ALTREP vectors need materialising (C) |
+| `Slice[int32]` | `integer` vector | Z | `INT_MIN` is NA |
+| `Slice[int32]` | `logical` vector | Z | 0, 1, `INT_MIN`; other values X |
+| `Option[float64]` | `double` scalar | C | `None` is NA |
+| `Slice[str]` | `character` vector | C | NA entries are `None` |
+| `int64`, `uint64` | any | X | no 64-bit integer type; only through `double` when exact (`MARSHAL_LOSSY` otherwise) |
+| `struct` of column slices | `data.frame` | C | equal column lengths required; row names dropped |
+| `Arr[float64:R, C]` | `matrix` | V | column-major; row-major Vetra arrays need a transposed view |
+| `$buf` columns | Arrow arrays | V | Arrow C data interface (section 5.2) |
+| `SEXP` | any | H | preserved object |
+| `$fn` pointer | `function` | X | |
+
+### 26.13.6 Reverse emitter notes
+
+- Emit R 4.3 text from VBF function bodies: scalars as length-1 vectors, loops as `for`/`while`, `ifelse` for `select` on vectors. Vectorisation is not recovered; the emitted code is correct but scalar-looped (`strict` profile), `idiom` recognises counted loops over a slice and emits vector ops where the table allows.
+- Integer ops: `add.wrap` has no R form (overflow gives NA): emitted through `bitwAnd` idioms for 32-bit or `EMIT_UNREPRESENTABLE`; `sdiv.fl`/`srem.fl` map to `%/%` and `%%`; truncating `sdiv` needs a shim.
+- Structured control flow: `repeat` + `break` and a state variable for irreducible regions (doc 34).
+- Residuals: 64-bit integers, `f16`, `bf16`, pointers, `$vmem` tiers, atomics are shims or `ERR_TRANSLATE_EMIT_UNREPRESENTABLE`.
+- Names come from DCVBF; R-reserved words and names with a leading dot are suffixed with an underscore and the rename is a recovery record (`EMIT_NAME_COLLISION` if the result collides).
+- Profiles: `readable`, `idiom`, `compact`, `strict` as in section 25; `compact` uses the native pipe.
+
+### 26.13.7 Security notes
+
+- PGX-1: `eval(parse(text = ))`, `evalq`, `source`, `sys.source` of data; `body<-` and `formals<-` on runtime values; REFUSED. PGX-2: `get`, `assign`, `do.call("name")`, `match.fun(name)`. PGX-3: `library(var)`, `loadNamespace(var)`, `dyn.load`, `.Call`.
+- PGX-10: `readRDS`, `load`, `unserialize`, `readRDS` of any store image are refused on untrusted bytes (R serialization can carry closures and environments, which run code on use); data exchange uses typed vectors, Arrow or CSV with a declared schema.
+- PGX-6: `Rscript` started from an argument vector with an explicit environment and `--vanilla`; `system` and `pipe()` unavailable. PGX-9: payloads run in a helper process with no network, no file access beyond granted capabilities, `options(warn = 1)` fixed.
+- PGX-11: `.onLoad` hooks run only for allow-listed packages in the block init phase.
+- Column names such as `__proto__` or `then` are ordinary schema names (MSX-11); a runtime string never indexes an environment.
+
+### 26.13.8 Diagnostics
+
+| Situation | Code | Message text |
+| :--- | :--- | :--- |
+| `Rscript` missing | ERR_TRANSLATE_FRONTEND_MISSING | r front end `Rscript` not found; install the pinned toolchain |
+| below 4.3.0 | ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED | R `<v>` is below the minimum 4.3.0 |
+| `eval`, `parse(text=)` | ERR_TRANSLATE_LOWERING_FORBIDDEN | evaluation of a string as code is forbidden (PGX-1) |
+| `get`, `assign`, `do.call` with name | ERR_TRANSLATE_LOWERING_FORBIDDEN | lookup by runtime name is forbidden (PGX-2) |
+| `library(x)` | ERR_TRANSLATE_LOWERING_FORBIDDEN | dynamic loading is forbidden (PGX-3); use a fused import |
+| `readRDS` of untrusted bytes | ERR_TRANSLATE_LOWERING_FORBIDDEN | insecure deserialization is forbidden (PGX-10) |
+| NSE (`substitute`, formula) | ERR_TRANSLATE_LOWERING_TOO_DYNAMIC | non-standard evaluation has no static type |
+| ragged list, S4 class | ERR_TRANSLATE_LOWERING_UNSUPPORTED | construct not in the r base subset |
+| 64-bit integer marshaled | ERR_TRANSLATE_MARSHAL_UNSUPPORTED | R has no 64-bit integer type |
+| double to int outside 2^53 | ERR_TRANSLATE_MARSHAL_LOSSY | value is not exactly representable |
+| `stop()` in payload | ERR_TRN_FOREIGN_EXCEPTION | R error `<message>` |
+
+### 26.13.9 Test plan
+
+`Rscript` is not installed on the dev host; every expected value below is derived by hand from the R language definition and marked "expected by reasoning, not run on the dev host".
+
+Test `r_na_propagation_and_na_rm`:
+
+```r
+x <- c(1, NA, 3)
+print(sum(x))
+print(sum(x, na.rm = TRUE))
+print(mean(x, na.rm = TRUE))
+print(NA > 1)
+print(NA & FALSE)
+print(NA | TRUE)
+print(is.na(NaN))
+print(is.nan(NA_real_))
+```
+
+Expected by reasoning, not run on the dev host: `[1] NA`, `[1] 4`, `[1] 2`, `[1] NA`, `[1] FALSE`, `[1] TRUE`, `[1] TRUE`, `[1] FALSE`. The lowered program must distinguish NA (payload 1954) from NaN: `is.nan(NA_real_)` is FALSE.
+
+Test `r_recycling_and_floor_ops`:
+
+```r
+print(c(1, 2, 3, 4) + c(10, 20))
+print(-7 %% 3)
+print(5 %/% -2)
+print(1:0)
+print(.Machine$integer.max + 1L)
+```
+
+Expected by reasoning, not run on the dev host: `[1] 11 22 13 24`, `[1] 2`, `[1] -3`, `[1] 1 0`, `[1] NA` (with the warning value "NAs produced by integer overflow").
+
+Test `r_fused_decl_block_lowers` (parser checked):
+
+```vetra
+$lang_block: ($lang <- "r", $kind <- decl, $name <- "r_stats", $mode <- native_transpile, $export <- [mean_na]) {
+    mean_na <- function(x) { sum(x, na.rm = TRUE) / sum(!is.na(x)) }
+}
+$fn:"avg"(Slice[float64] xs) -> float64 {
+    $ret r_stats.mean_na(xs);
+}
+```
+
+Expected by reasoning: `avg([1.0, NA, 3.0])` is `2.0` (NA in a `Slice[float64]` is the payload-1954 NaN); `avg([])` is `NaN` (0/0); the lowered code uses `frt_r_sum_narm` and `frt_r_is_na_real`.
+
+Test `r_index_semantics`: with `x <- c(10, 20, 30)`: `x[2]` is 20, `x[-1]` is `20 30`, `x[5]` is `NA`, `x[c(TRUE, FALSE)]` is `10 30` (recycled mask), `x[[5]]` is an error `subscript out of bounds`. Expected by reasoning, not run on the dev host.
+
+Test `r_eval_is_refused`: `eval(parse(text = "1+1"))` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` naming PGX-1; expected by design.
+
+Test `r_readrds_is_refused`: `readRDS(path)` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` (PGX-10); expected by design.
+
+Test `r_dataframe_column_schema_lookup`: `df[["price"]]` on a data.frame whose FTYP columns are `price` and `qty` returns the price vector; `df[["missing"]]` is `NULL` (the empty vector) and `df[, "missing"]` is the error `undefined columns selected`; expected by reasoning, not run on the dev host.
+
+## 26.14 Ruby (`$lang: "ruby"`, lang_id 14)
+
+Base version: a blocks-and-procs subset of Ruby 3.3. Methods and blocks with statically known receivers, Integer/Float arithmetic with Ruby's floor semantics, Arrays, Hashes and Strings of known element types and the Enumerable core lower to L1/L2 VBF. Open classes, `method_missing`, runtime-name sends and `eval` are REFUSED; residual code is L3 sealed_payload run by the pinned Ruby VM through `pay.run` (section 21, section 23). The provider is `ruby`, which is not installed on the dev host. The id `ruby` is PENDING CONVENTION R15-POLY-01. Ruby carries no static types: types come from the Vetra-side signature (`$in`/`$out`, FTYP) and from local inference, so an export without them is refused.
+
+### 26.14.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `Integer` | L1/L2 | `int64` checked; arbitrary precision (`2 ** 70` is 1180591620717411303424) needs the `int1k` signature type, else overflow-prone `**` is refused |
+| `Float`, `true`/`false`, `nil` | L1 | f64; `nil` is the `Option` none tag; only `nil` and `false` are falsy |
+| `/` `%` `divmod` `fdiv` `**` | L1/L2 | integer `/` floors (`-7 / 2` is -4, `sdiv.fl`); `%` follows the divisor (`-7 % 3` is 2, `srem.fl`); `fdiv` is float division |
+| `Float#round` | L2 | half away from zero (`2.5.round` is 3, `-2.5.round` is -3), differs from Python and R |
+| `String` (mutable), `Symbol`, string interpolation with typed pieces | L2 | UTF-8, character semantics; symbols interned to ids; encodings other than UTF-8/binary REFUSED |
+| `Array` of one element type, `Range` | L2 | growable; `Range` as a loop bound or `step` value |
+| `Hash` with known key/value types | L2 | insertion ordered; default value only as a constant; default proc REFUSED |
+| methods with positional, optional, keyword and rest params | L1/L2 | keyword names are static; `**opts` of unknown keys REFUSED |
+| blocks, `yield`, `block_given?`, `&block` params | L1/L2 | block becomes an inlined body or a closure struct; `yield` to a statically known block is inlined |
+| `proc`, `lambda`, `->(x) {}`, `Proc#call`, `.()` | L2 | closure struct; `lambda` checks arity, `proc` pads and drops; non-local `return` from a proc that escapes its method is REFUSED |
+| `Enumerable` on Array/Hash/Range (`map`, `select`, `reject`, `reduce`, `sum`, `each_with_index`, `sort_by`, `min_by`, `zip`, `each_slice`) | L2 | fused loops where the block is known; the closed method table |
+| `Enumerator` (external `next`), `Fiber` | L2 | state machine, one `$struct` per state |
+| `class`, `module`, `attr_accessor`, `initialize`, `include`, single inheritance, `super` | L2 | struct plus vtable; `include` of a module of the unit copies its methods; `to_s`, `inspect`, `==`, `<=>`, `hash`, `each` map to hooks (`$str`, `$repr`, `$eq`, `$cmp`, `$hash`, `$iter`) |
+| `begin`/`rescue`/`ensure`/`raise`, `retry` | L2 | errors are values (section 7); rescue matches a static class list |
+| `case`/`when`, `case`/`in` (pattern matching on arrays, hashes of known shape) | L2 | decision tree |
+| `Comparable`, `Struct`, `Data.define` | L2 | to `struct` and hooks |
+| `eval`, `instance_eval(string)`, `class_eval(string)`, `binding`, `ERB` | REFUSED | PGX-1 |
+| `send`, `public_send`, `__send__`, `method(name)`, `define_method`, `const_get`, `instance_variable_get`, `method_missing`, `respond_to_missing?` | REFUSED | PGX-2 |
+| `require`, `require_relative`, `load`, `autoload`, `Kernel#open` | REFUSED | PGX-3; a fused import replaces them |
+| `Marshal.load`, `YAML.load`, `Psych.unsafe_load`, `ObjectSpace._id2ref` | REFUSED | PGX-10 |
+| backticks, `%x`, `system`, `exec`, `spawn`, `IO.popen` | REFUSED | PGX-6 |
+| reopening core classes, refinements, singleton methods on instances, `Module#prepend` | REFUSED | dynamic shape |
+| `Thread`, `Mutex`, `Ractor`, `Queue` | REFUSED | base is single-fiber; concurrency goes through Vetra `$routine` outside the block |
+| `Regexp`, `Time`, `Kernel#rand`, `Date`, `Set` of mixed types | L3 | sealed payload with `vm_bridge`; `rand` needs a seeded generator capability |
+
+### 26.14.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| Provider | `ruby` (CRuby/MRI) |
+| Minimum version | 3.3.0 (`Data`, pattern matching stable, `Array#sum` etc.) |
+| Probe vector | `["ruby", "--version"]` expects `^ruby 3\.[0-9]+\.[0-9]+`; capabilities by `["ruby", "--disable-gems", "<probe_file>"]` printing `RUBY_VERSION`, `RUBY_PLATFORM`, the Integer and Float sizes and whether `Ripper` is loadable |
+| Parser run | `["ruby", "--disable-gems", "--disable-did_you_mean", "<helper_file>", "<block_file>"]`; the helper calls `Ripper.sexp` only, it never `eval`s or `require`s the block |
+| Payload compile | at build time `["ruby", "--disable-gems", "<compile_helper>", "<block_file>"]` writes `RubyVM::InstructionSequence#to_binary` bytes, tied to the exact interpreter build |
+| Capabilities probed | version, platform triple, `Ripper` and instruction-sequence binary support, Integer width 64-bit fixnum |
+| Pin policy | interpreter hash, helpers hash, standard library tree hash (PGX-5); `RUBYOPT`, `RUBYLIB`, `GEM_HOME` unset or fixed; bundler never run |
+| Offline | no gem install, no network (PGX-7); missing gem is `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| Host example | `ruby` is not installed on the dev host; a build there reports `ERR_TRANSLATE_FRONTEND_MISSING` |
+
+### 26.14.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| Types | `Integer` -> `int` 64 (checked) or `int1k`, `Float` -> f64, `String` -> (ptr, len) UTF-8 with char index table, `Symbol` -> `int` id into a DATA symbol table, `Array[T]` -> (ptr, len, cap), `Hash[K, V]` -> SwissTable plus insertion log, `nil` -> `Option` tag, object -> `struct` |
+| Calls and ABI | method dispatch resolved statically to the class table of the unit; arity and keyword checked at translation; implicit return of the last expression made explicit |
+| Memory model | objects owned by `$vmem` scopes; `dup`/`clone` explicit copies; strings are mutable so aliasing of a `String` needs a unique owner or a copy (`frozen_string_literal` assumed true for literals) |
+| Numerics | Integer `/` and `%` floor, `Integer#fdiv` float, `**` negative exponent gives `Rational` (REFUSED in base); `Float#round` half away from zero via `frt_rb_float_round`; `0.1 + 0.2` prints `0.30000000000000004` (shortest round trip) |
+| Strings | character indexing by code point; `+` copies, `<<` mutates in place; comparison by byte order |
+| Collections | `Hash` iteration in insertion order; `Array#sort` is unstable in MRI (quick sort), lowered as stable (an allowed refinement, recorded); `sort_by` stable |
+| Exceptions | `raise` -> `Err` edge carrying class id and message; `ensure` -> cleanup edge; `retry` re-enters the begin region; `Interrupt`, `SystemExit` not swallowed (section 7.2 analogue) |
+| Concurrency | blocks run on the caller; `Fiber`/`Enumerator#next` are state machines; no threads or Ractors; GVL not exposed |
+| Generics | none; specialisation by FTYP types of the requested signature |
+| Dynamic dispatch | closed class table, vtable on subclass sets; `respond_to?` against a literal symbol is a static answer; open dispatch REFUSED |
+| GC/ownership | lowered code has no GC; L3 objects (`VALUE`) are H handles registered as GC roots while held (`rb_gc_register_address` class), released through the queue |
+
+### 26.14.4 Runtime-support imports
+
+| Name | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_rb_int_pow` | `**` with `int1k` result | COMPUTE | exponent bound (PGX-8) |
+| `frt_rb_float_round` | `round` half away from zero, digits | COMPUTE | |
+| `frt_rb_divmod` | floor `divmod` | COMPUTE | uses `sdiv.fl`, `srem.fl` |
+| `frt_rb_str_index` | character index and slice | COMPUTE | |
+| `frt_rb_str_append` | in-place `<<` with growth | COMPUTE | cap bounded |
+| `frt_rb_hash_op` | insert/lookup/delete with insertion log | COMPUTE | keys hashed by static type |
+| `frt_rb_sort_stable` | stable sort/sort_by | COMPUTE | |
+| `frt_rb_symbol_text` | symbol id to text | COMPUTE | table in DATA, closed |
+| `frt_rb_block_call` | call a closure struct | COMPUTE | arity checked for lambdas |
+| `frt_rb_inspect` | `inspect` text of base values | COMPUTE | `[1, 2, 3]`, `{a: 1}` formats of Ruby 3.3 |
+| `frt_rb_puts_write` | `puts`/`print` to stdout capability | ASYNC | |
+| `frt_rb_payload_enter` | enter a sealed payload by index | ASYNC | wraps `pay.run` |
+| `frt_rb_handle_retain`, `frt_rb_handle_release` | H handle counts | COMPUTE | |
+
+### 26.14.5 Marshaling
+
+| Vetra type | Ruby type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int64`, `int32` | `Integer` | C | out of range of the Vetra type is `Err` |
+| `int1k` | `Integer` | C | exact |
+| `float64` | `Float` | C | |
+| `bool` | `true`/`false` | Z | `nil` is X for `bool` |
+| `Option[T]` | `T` or `nil` | C | |
+| `str` | `String` | C | UTF-8 only; invalid encoding is `Err` |
+| `Slice[int64]`, `Slice[float64]` | `Array` of `Integer`/`Float` | C | element by element; `Fiddle::Pointer`-style views not provided |
+| `Slice[uint8]` | `String` (binary) | C | copy; no zero-copy view in base |
+| `struct` | `Struct`/`Data` | C | positional fields |
+| symbol | `Symbol` | C | via the closed symbol table; `to_sym` of data is REFUSED |
+| any object | `VALUE` | H | rooted handle |
+| `$fn` pointer | `Proc` | X | closures only inside the fused unit |
+
+### 26.14.6 Reverse emitter notes
+
+- Emit Ruby 3.3 text; VBF `int` ops become Integer ops (no wrap): `add.wrap` is emitted with a mask and sign fix through shim `frt_rb_wrap_signed`; `sdiv.fl` -> `/`, `srem.fl` -> `%`; truncating `sdiv` needs shim `frt_rb_trunc_div`.
+- Structured control flow: `loop do ... break` with a state variable for irreducible regions (doc 34); counted loops as `each` over a `Range` in profile `idiom`.
+- Residuals: `$vmem`, atomics, fixed-width floats other than f64, pointers (`EMIT_UNREPRESENTABLE`); VBF functions become methods of a generated module `module_function` so no global state is created.
+- Blocks: a VBF closure struct with a known call site is emitted as a block, otherwise as `lambda`.
+- Names from DCVBF are mapped to snake_case method names; constants and class names get an upper-case first letter (collision is `EMIT_NAME_COLLISION`).
+- Profiles: `readable`, `idiom`, `compact`, `strict`; `strict` adds `# frozen_string_literal: true` and forbids shims.
+
+### 26.14.7 Security notes
+
+- PGX-1 (`eval`, `instance_eval`/`class_eval` with a string, `ERB`), PGX-2 (`send`, `const_get`, `define_method`, `method_missing`), PGX-3 (`require`, `load`, `autoload`), PGX-10 (`Marshal.load`, `YAML.load`, `Psych.unsafe_load`) are refused at lowering. A hash key `:__send__` or `"constructor"` is an ordinary key (MSX-11).
+- Payload note: the instruction-sequence binary of a sealed payload is loaded only after its hash matches the FPAY entry and the pinned interpreter build matches; loading such binary from untrusted bytes would be unsafe and is never done.
+- PGX-6: process started from an argument vector with explicit environment; no shell, backticks, `system`. PGX-9: payload runtime in a helper process with no `File`, `IO.popen`, `Socket` authority except granted capabilities.
+- PGX-11: file top level runs only in the block init phase; `RUBYOPT` and `-r` preloads are not honoured.
+- Forbidden APIs: `Kernel#open` with a leading pipe, `ObjectSpace`, `TracePoint` on foreign frames, `Module#const_missing` hooks.
+
+### 26.14.8 Diagnostics
+
+| Situation | Code | Message text |
+| :--- | :--- | :--- |
+| `ruby` missing | ERR_TRANSLATE_FRONTEND_MISSING | ruby front end `ruby` not found on the pinned path |
+| below 3.3.0 | ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED | ruby `<v>` is below the minimum 3.3.0 |
+| `eval`, string `instance_eval` | ERR_TRANSLATE_LOWERING_FORBIDDEN | evaluation of a string as code is forbidden (PGX-1) |
+| `send` with runtime name | ERR_TRANSLATE_LOWERING_FORBIDDEN | lookup by runtime name is forbidden (PGX-2) |
+| `require` of a variable | ERR_TRANSLATE_LOWERING_FORBIDDEN | dynamic loading is forbidden (PGX-3) |
+| `Marshal.load` | ERR_TRANSLATE_LOWERING_FORBIDDEN | insecure deserialization is forbidden (PGX-10) |
+| `method_missing`, reopened core class | ERR_TRN_UNREPRESENTABLE | open-class dynamics are not translatable; use `$mode: vm_bridge` |
+| escaping proc with `return` | ERR_TRANSLATE_LOWERING_EH_UNSUPPORTED | non-local return from an escaping proc |
+| untyped export | ERR_TRANSLATE_LOWERING_TOO_DYNAMIC | exported method needs Vetra-side types |
+| `nil` into `bool` | ERR_TRANSLATE_MARSHAL_UNSUPPORTED | nil cannot be marshaled as bool |
+| `Rational` result | ERR_TRANSLATE_LOWERING_UNSUPPORTED | construct not in the ruby base subset |
+
+### 26.14.9 Test plan
+
+`ruby` is not installed on the dev host; every expected value is derived by hand from the Ruby language definition and marked "expected by reasoning, not run on the dev host".
+
+Test `ruby_integer_float_semantics`:
+
+```ruby
+puts(-7 / 2)
+puts(-7 % 3)
+p(10.divmod(3))
+p((-7).divmod(2))
+puts(7.fdiv(2))
+puts(2 ** 70)
+puts(2.5.round)
+puts(3.5.round)
+puts((-2.5).round)
+puts(0.1 + 0.2)
+```
+
+Expected by reasoning, not run on the dev host: `-4`, `2`, `[3, 1]`, `[-4, 1]`, `3.5`, `1180591620717411303424`, `3`, `4`, `-3`, `0.30000000000000004`. The lowered form needs `int1k` for `2 ** 70` and uses `sdiv.fl`/`srem.fl` for `/`, `%`; `round` differs from the Python result for `2.5` (Python gives 2).
+
+Test `ruby_blocks_procs_and_enumerable`:
+
+```ruby
+xs = [1, 2, 3]
+puts xs.map { |x| x * 2 }.sum
+sq = ->(x) { x * x }
+puts sq.(4)
+def twice
+  yield
+  yield
+end
+n = 0
+twice { n += 5 }
+puts n
+```
+
+Expected by reasoning, not run on the dev host: `12`, `16`, `10`. `twice` with a statically known block is inlined; the lambda is a closure struct.
+
+Test `ruby_fused_decl_block_lowers` (parser checked):
+
+```vetra
+$lang_block: ($lang <- "ruby", $kind <- decl, $name <- "rb_list", $mode <- native_transpile, $export <- [doubled_sum]) {
+    def doubled_sum(xs)
+      xs.map { |x| x * 2 }.sum
+    end
+}
+$fn:"dsum"(Slice[int64] xs) -> int64 {
+    $ret rb_list.doubled_sum(xs);
+}
+```
+
+Expected by reasoning: `dsum([1, 2, 3])` is `12`; the `map`/`sum` pair fuses to one loop with `add.ovf.s`.
+
+Test `ruby_hash_insertion_order_and_symbols`: `h = {b: 2, a: 1}; p h; p h.keys; p h.sort.to_h` prints `{b: 2, a: 1}` (Ruby 3.4 style; Ruby 3.3 prints `{:b=>2, :a=>1}`), `[:b, :a]`, `{a: 1, b: 2}` or the 3.3 spelling; the pinned inspect format is recorded in the pin file and `frt_rb_inspect` follows the pinned version. Expected by reasoning, not run on the dev host.
+
+Test `ruby_eval_is_refused`: `eval("1 + 1")` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` (PGX-1); expected by design.
+
+Test `ruby_send_runtime_name_is_refused`: `obj.send(name)` with a variable gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` (PGX-2); `obj.send(:size)` with a literal symbol is rewritten to a direct call; expected by design.
+
+Test `ruby_marshal_load_is_refused`: `Marshal.load(bytes)` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` (PGX-10); expected by design.
+
+## 26.15 Perl (`$lang: "perl"`, lang_id 15)
+
+Base version: a scalar/array/hash subset of Perl 5.36+ with the context rules (scalar versus list) made explicit. Subroutines with statically known context, `my` variables of scalar/array/hash kind, string/number duality with the exact conversion rules, regular loops and `sort`/`map`/`grep` with fused blocks lower to L1/L2 VBF. Typeglobs, string `eval`, `local`-based dynamic scoping and tie are REFUSED; residual code is L3 sealed_payload run by the pinned `perl` through `pay.run` (section 21, section 23). The id `perl` is PENDING CONVENTION R15-POLY-01.
+
+### 26.15.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| scalars `my $x` with a stable kind (integer, number, string) | L1 | kind from signature or inference; IV is `int64`, NV is f64 |
+| scalars used with more than one kind (string read as number) | L2 | tagged cell `struct { tag, payload }`; `frt_pl_str_to_num` applies the Perl rule (`"10"+"5"` is 15, `"abc"` is 0 with a warning value, `"10abc"` is 10) |
+| `my @a`, `my %h`, element access `$a[0]`, `$h{k}`, slices | L2 | arrays of one cell kind; hashes with string keys; `$#a`; negative index; `exists`, `delete`, `defined` |
+| context: scalar and list, `wantarray` | L1/L2 | each expression is typed with its context at translation (table in 26.15.3); a subroutine whose `wantarray` value is not statically known is called in the context of its call site |
+| `my $n = @a;` and `my ($f) = @a;` | L1 | array in scalar context is its length; list assignment takes the first element |
+| operators `+ - * / % ** . x == != < > <=> eq ne lt gt cmp && \|\| // ! ?:` | L1/L2 | `/` is float division; `%` result has the sign of the right operand (`-7 % 3` is 2); `.` and `x` string ops; `int` truncates toward zero |
+| `if/elsif/else`, `unless`, `while`, `until`, `for`, `foreach`, `last`, `next`, `redo` of the same loop | L1 | labels allowed on loops of the same sub |
+| `sub` with `@_` unpacked by `my (...) = @_;` or signatures | L1/L2 | `@_` aliasing of arguments is not modelled (copy); a sub that assigns through `$_[0]` is REFUSED |
+| `return`, implicit last value | L1 | in the call-site context |
+| `sort { $a <=> $b }`, `map { }`, `grep { }`, `reverse`, `join`, `split` with a literal pattern string, `keys`, `values`, `each`, `scalar`, `push`, `pop`, `shift`, `unshift`, `splice` | L2 | closed builtin table; `sort` is stable by merge sort; `reverse` in scalar context reverses characters (`scalar(reverse("abc"))` is `cba`) |
+| string ops `length`, `substr`, `index`, `uc`, `lc`, `sprintf` with static format | L2 | character semantics under `use utf8`, bytes otherwise (a block states one) |
+| `die`, `warn`, `eval { }` block form, `$@` | L2 | errors as values; `eval { }` (block, not string) is a try region; `$SIG{__DIE__}` REFUSED |
+| `my` closures (anonymous subs capturing `my` variables) | L2 | closure struct; `local` REFUSED |
+| references `\@a`, `\%h`, `\&f`, `$$r`, `@$r`, `->[ ]`, `->{ }` | L2 | typed by the referent kind; `ref($x)` against a literal class name is static; ref arithmetic REFUSED |
+| packages, `bless`, method calls `->method`, `@ISA`/`use parent` | L2 | closed class table of the unit; `can`/`isa` against literals static; `AUTOLOAD`, `DESTROY` as `$drop` only when static |
+| regular expressions (`=~`, `s///`, `tr///`) | L3 | sealed payload; a literal `tr///` with static ranges is L2 |
+| `eval "string"`, `eval $code`, `s///e` with a string, `do FILE`, `require $var`, `use` of a runtime module, `*glob = ...`, `local`, `tie`, `AUTOLOAD`, `symbolic refs (&$name)`, `no strict 'refs'` | REFUSED | PGX-1, PGX-2, PGX-3 |
+| `Storable::thaw`, `retrieve`, `Data::Dumper` + `eval`, `YAML::Load` of untrusted | REFUSED | PGX-10 |
+| `system`, backticks, `exec`, `open` with pipe, `qx` | REFUSED | PGX-6 |
+| `BEGIN`, `CHECK`, `INIT`, `END` blocks, source filters | REFUSED | PGX-11; they run at parse time (see 26.15.9) |
+| `print`, `printf`, `say`, `<STDIN>`, `time`, `rand` | L2 | bound to capabilities; `rand` needs a seeded generator |
+| formats, `pos`, `study`, `$&` | REFUSED | global match state |
+
+### 26.15.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| Provider | `perl` |
+| Minimum version | 5.36.0 (`use v5.36`: signatures, `say`, strict by default) |
+| Probe vector | `["perl", "-v"]` expects `^This is perl 5, version [0-9]+, subversion [0-9]+ \(v5\.[0-9]+\.[0-9]+\)`; configuration probes `["perl", "-V:ivsize"]` expects `^ivsize='8';$`, `["perl", "-V:nvsize"]` expects `^nvsize='8';$`, `["perl", "-V:useithreads"]` |
+| Parser | Perl cannot be parsed statically in general; the base front end is a builtin lexer/parser for the subset above that runs inside the toolchain and never starts `perl` on unvetted text |
+| Check run | after the subset parser accepts the block, `["perl", "-c", "<block_file>"]` may run as a second opinion inside the sandbox; `-c` executes `BEGIN` and `use`, which is why the subset parser refuses them first (real record in 26.15.9) |
+| Capabilities probed | IV and NV sizes (8 bytes), `useithreads` (a threaded build is allowed, threads are not used), `use utf8` support |
+| Pin policy | interpreter hash, core library tree hash, `@INC` fixed to the pinned tree (`-I` list explicit, `.` never in `@INC`) (PGX-5); `PERL5LIB`, `PERL5OPT`, `PERLIO` unset |
+| Offline | no CPAN, no network (PGX-7); missing module is `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| Host example | perl v5.40.1 present on the dev host (real: `This is perl 5, version 40, subversion 1 (v5.40.1) built for x86_64-linux-gnu-thread-multi`; `ivsize='8';`, `nvsize='8';`, `useithreads='define';`) |
+
+### 26.15.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| Types | integer scalar -> `int` 64, number -> f64, string -> (ptr, len), tagged scalar -> `struct { tag u8, payload u64 }`, array -> (ptr, len, cap), hash -> SwissTable plus insertion log (Perl order is unspecified; the lowered order is insertion, `keys` of tests are sorted), reference -> typed `ptr` |
+| Context table | `my $n = @a` scalar: length; `my ($f) = @a` list: first element; `my @b = @a` list: copy; `print @a` list; `print scalar(@a)` scalar; `return @a` in scalar context yields the length; `return (1,2,3)` in scalar context yields the last element `3` (comma operator); `my $c = keys %h` scalar: count |
+| Calls and ABI | argument list flattened into one list; the lowering passes a count and a typed vector; subs get a hidden context parameter (`void`, scalar, list) only when `wantarray` is used |
+| Memory model | variables are owned by `$vmem` scopes; copy on assignment (values are not aliased except `foreach` aliasing, which is modelled for arrays by index) |
+| Numerics | `/` always float; integers stay IV while exact, overflow promotes to NV in Perl and traps `overflow` in the lowering unless `use bigint` (REFUSED), recorded as `ERR_TRANSLATE_LOWERING_UNSUPPORTED` at the first provable overflow, else a trap; `**` float; `%` with integer operands is `srem.fl` (sign of the right operand) |
+| Strings | `.` concatenation; `x` repetition; numeric string compare `==` versus `eq` kept distinct (no inference of one from the other); `"abc" . 5 + 3` parses as `("abc" . 5) + 3` (equal precedence, left-assoc) giving `3` with a warning value |
+| Collections | hash in list context flattens to key/value pairs; `exists $h{z}` does not autovivify; `$h{x}++` on a missing key creates it as 1 |
+| Exceptions | `die` -> `Err` edge with a message string or a blessed object; `eval { }` sets `$@` as a value in a result cell; `warn` goes to the warning list |
+| Concurrency | none in base: `threads`, `fork`, `Coro` REFUSED; the payload runtime is one interpreter per process |
+| Generics | none |
+| Dynamic dispatch | method call on a blessed class of the unit -> vtable; `$obj->$name()` REFUSED (PGX-2) |
+| GC/ownership | lowered values have no refcounts; L3 payload values (`SV*`) are H handles with an explicit refcount increment while held and decrement through the release queue |
+
+### 26.15.4 Runtime-support imports
+
+| Name | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_pl_str_to_num` | string to IV/NV with Perl rules | COMPUTE | returns value plus warning flag |
+| `frt_pl_num_to_str` | number to shortest text (`%.15g` rule) | COMPUTE | `3.5`, `0.1 + 0.2` prints `0.3` |
+| `frt_pl_scalar_op` | binary op on tagged scalars | COMPUTE | dispatch on tags only |
+| `frt_pl_array_grow` | push/unshift/splice growth | COMPUTE | capped |
+| `frt_pl_hash_op` | insert/lookup/delete with insertion log | COMPUTE | keys are strings; no tie |
+| `frt_pl_sort_stable` | sort with a fused comparator | COMPUTE | comparator must be a fused block |
+| `frt_pl_join`, `frt_pl_split_literal` | join and split on a literal separator | COMPUTE | limits on piece count |
+| `frt_pl_reverse_string` | scalar-context `reverse` | COMPUTE | by character |
+| `frt_pl_warn_push` | record a warning | COMPUTE | bounded list |
+| `frt_pl_print_write` | print/say to stdout capability | ASYNC | |
+| `frt_pl_payload_enter` | enter a sealed payload by index | ASYNC | wraps `pay.run` |
+| `frt_pl_handle_retain`, `frt_pl_handle_release` | H handle counts | COMPUTE | |
+
+### 26.15.5 Marshaling
+
+| Vetra type | Perl type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int64`, `int32` | IV | C | exact; `uint64` above `2^63 - 1` needs UV and is X unless the signature says `uint64` |
+| `float64` | NV | C | |
+| `bool` | `1` or `""` (empty string) | C | false is the empty string, not 0; both read back as `bool` |
+| `str` | string (UTF-8 flagged under `use utf8`) | C | invalid UTF-8 is `Err`; embedded NUL allowed |
+| `Slice[int64]` | `@array` of IV | C | element by element |
+| `Slice[uint8]` | byte string | C | copy; no zero-copy view in base |
+| `Map[str, T]` | `%hash` | C | keys are strings |
+| `struct` | hash reference with fixed keys | C | exact key set |
+| `Option[T]` | `undef` or `T` | C | `undef` is `None` |
+| any `SV*` | any | H | retained |
+| `$fn` pointer | code reference | X | closures only inside the fused unit |
+
+### 26.15.6 Reverse emitter notes
+
+- Emit Perl 5.36 text with `use v5.36;` (strict, warnings). VBF `int` ops are IV ops; `add.wrap` needs a mask idiom (`& 0xFFFFFFFF` and sign fix) through shim `frt_pl_wrap_signed`; `sdiv.fl` is `POSIX::floor($a / $b)` for doubles and an integer-exact shim for 64-bit; `srem.fl` is `%` (Perl `%` already follows the right operand); truncating `sdiv` is `int($a / $b)` only for operands below 2^53, else a shim.
+- Structured control flow: `while (1) { ... last; }` plus a state scalar for irreducible regions (doc 34); labels for nested loop exits.
+- Context: every emitted call sets context explicitly (`scalar(...)` or list assignment) so the emitted text does not depend on its caller; returns of multiple values use array references.
+- Residuals: `$vmem` tiers, atomics, 128-bit ints, f16/bf16/f80/f128, pointers (`EMIT_UNREPRESENTABLE` or `frt_pl_*` shims).
+- Names from DCVBF, sanitised to `[A-Za-z_][A-Za-z0-9_]*`; a collision is `EMIT_NAME_COLLISION`.
+- Profiles: `readable`, `idiom` (`map`/`grep`), `compact`, `strict` (no shims, only the explicit-context form).
+
+### 26.15.7 Security notes
+
+- PGX-1: `eval EXPR` (string), `s///ee`, `do FILE`, `require` of a computed name, `-e` strings at the front end are refused. PGX-2: `&$name`, `*{$name}`, `$obj->$method`, symbolic references (`no strict 'refs'`), `UNIVERSAL::can` with a runtime name. PGX-3: `require $var`, `use lib` of data, `DynaLoader`, `XSLoader` for a runtime library.
+- PGX-10: `Storable::thaw`/`retrieve`/`fd_retrieve`, `Data::Dumper` output evaluated, `YAML::Load`, `Sereal` with objects, are refused on untrusted bytes; data exchange uses typed vectors or JSON with a schema.
+- PGX-11: `BEGIN`, `CHECK`, `INIT`, `END` blocks and source filters run code at parse time; `perl -c` executes them, so no unvetted text is ever passed to `perl -c`. Module top-level code runs only in the block init phase of allow-listed modules.
+- PGX-6: interpreter started from an argument vector with explicit environment (`PERL5LIB`, `PERL5OPT` unset, `-T` taint mode on payload input), no shell, backticks, `system`. PGX-9: payload runs in a helper process with no `open` of pipes and no sockets except granted capabilities.
+- Hash keys such as `__proto__`, `constructor`, `then` are ordinary string keys (MSX-11); hash-flooding is bounded by the pinned randomised hash of the payload runtime and by limits on key count (PGX-8).
+
+### 26.15.8 Diagnostics
+
+| Situation | Code | Message text |
+| :--- | :--- | :--- |
+| `perl` missing | ERR_TRANSLATE_FRONTEND_MISSING | perl front end `perl` not found on the pinned path |
+| below 5.36.0 | ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED | perl `<v>` is below the minimum 5.36.0 |
+| string `eval`, `s///ee` | ERR_TRANSLATE_LOWERING_FORBIDDEN | evaluation of a string as code is forbidden (PGX-1) |
+| symbolic reference, `$obj->$m` | ERR_TRANSLATE_LOWERING_FORBIDDEN | lookup by runtime name is forbidden (PGX-2) |
+| `require $var` | ERR_TRANSLATE_LOWERING_FORBIDDEN | dynamic loading is forbidden (PGX-3) |
+| `Storable::thaw` | ERR_TRANSLATE_LOWERING_FORBIDDEN | insecure deserialization is forbidden (PGX-10) |
+| `BEGIN`, source filter | ERR_TRANSLATE_LOWERING_FORBIDDEN | parse-time execution is forbidden (PGX-11) |
+| typeglob, `local`, `tie` | ERR_TRN_UNREPRESENTABLE | dynamic scoping construct is not translatable; use `$mode: vm_bridge` |
+| context of `wantarray` unknown | ERR_TRANSLATE_LOWERING_TOO_DYNAMIC | call context is not statically known |
+| `$_[0]` assignment | ERR_TRANSLATE_LOWERING_UNSUPPORTED | argument aliasing is not modelled |
+| `uint64` above `2^63 - 1` | ERR_TRANSLATE_MARSHAL_LOSSY | value does not fit IV |
+| `die` in payload | ERR_TRN_FOREIGN_EXCEPTION | perl error `<message>` |
+
+### 26.15.9 Test plan
+
+Host: perl v5.40.1 (runs under `/root/.tmp/langb/`: `pl_ctx.pl`, `pl_more.pl`, `pl_begin.pl`).
+
+Test `perl_context_rules_match_host` (`pl_ctx.pl`):
+
+```perl
+use strict; use warnings;
+my @a = (10, 20, 30);
+my $n = @a;
+my ($f) = @a;
+my %h = (a => 1, b => 2);
+my $cnt = keys %h;
+my @s = sort { $a <=> $b } (3, 1, 2);
+print "$n $f $cnt @s\n";
+print 7 / 2, " ", int(-7 / 2), " ", -7 % 3, " ", 2 ** 10, "\n";
+my $str = "abc" . 5 + 3;
+print "$str\n";
+```
+
+Real host output (standard output): `3 10 2 1 2 3`, then `3.5 -3 2 1024`, then `3`; standard error carries the warning `Argument "abc5" isn't numeric in addition (+) at pl_ctx.pl line 10.` The lowered program must produce the same three lines, and the warning appears in the warning list of the result.
+
+Test `perl_reverse_and_hash_semantics_match_host` (`pl_more.pl`): real host output `2 15 105 cba 3,2,1 abcabc 2` then `x=1,y=2 undef ne` (`$#a` is 2, `"10" + "5"` is 15, `"10" . "5"` is `105`, scalar `reverse` reverses characters, list `reverse` reverses the list, `x` repeats, `(1,2,3)[1]` is 2, `$h{x}++` creates the key, `exists` does not autovivify).
+
+Test `perl_check_runs_begin_blocks_so_it_is_not_a_vetting_step` (`pl_begin.pl` with `BEGIN { print "begin ran\n" }`): real host output of `perl -c`: `begin ran` and `pl_begin.pl syntax OK`. This records why the engine refuses `BEGIN` before any `perl -c` (PGX-11) and gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` for that block.
+
+Test `perl_fused_decl_block_lowers` (parser checked):
+
+```vetra
+$lang_block: ($lang <- "perl", $kind <- decl, $name <- "pl_ctx", $mode <- native_transpile, $export <- [count_items]) {
+    sub count_items { my @a = @_; my $n = @a; return $n; }
+}
+$fn:"count"(Slice[int64] xs) -> int64 {
+    $ret pl_ctx.count_items(xs);
+}
+```
+
+Expected by reasoning (matches the host rule `my $n = @a`): `count([5, 6, 7])` is 3. Body block with captures:
+
+```vetra
+$fn:"first_of"(Slice[int64] xs) -> int64 {
+    $var: int64 f <- 0;
+    $lang_block: ($lang <- "perl", $kind <- body, $name <- "pl_first", $mode <- native_transpile, $capture <- [xs], $out <- [f]) {
+        my ($x) = @xs;
+        $f = $x;
+    }
+    $ret f;
+}
+```
+
+Expected by reasoning (matches host `my ($f) = @a`): `first_of([10, 20, 30])` is `10`; `first_of([])` is `0` because list assignment from an empty list leaves `$x` undefined and the `$out` cast of `undef` to `int64` is the zero with a warning value.
+
+Test `perl_string_eval_is_refused`: `my $v = eval "1+1";` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` (PGX-1); expected by design.
+
+Test `perl_symbolic_reference_is_refused`: `no strict 'refs'; &$name();` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` (PGX-2); expected by design.
+
+Test `perl_thaw_is_refused`: `Storable::thaw($bytes)` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` (PGX-10); expected by design.
+
+## 26.16 Zig (`$lang: "zig"`, lang_id 16)
+
+Base version: the Zig release accepted by the pinned `zig` provider (minimum 0.13). The front end is the `zig` compiler itself: `comptime` is evaluated by Zig, never by Vetra, so only the monomorphic, comptime-free residue reaches lowering. The preferred path uses the C backend (`-ofmt=c`) of the pinned compiler, which yields C that the Section 26.1 front end then lowers; where a build of `zig` lacks the C backend the LLVM-free path is not available and the engine falls back to the object path at L0 (no silent mode change; Section 3.1).
+
+### 26.16.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `u8`..`u64`, `i8`..`i64`, `usize`, `isize`, `f32`, `f64`, `bool`, `void`, `noreturn` | L1 | arbitrary-width ints (`u3`, `i24`) -> VBF `int` of that width; `u128`/`i128` need WIDEINT only above 128 |
+| `extern struct`, `packed struct`, plain `struct` | L1 | `extern struct` -> `@repr(C)`; `packed struct` -> `@repr(packed)` with bit offsets; plain struct layout is read from Zig (auto layout is not relied on across the boundary) |
+| `enum(uN)`, tagged `union(enum)`, `error` sets, optionals `?T` | L1 | enum -> int; tagged union -> struct { tag, union }; optional pointer = nullable `ptr`; error union -> `Result[T, E]` |
+| slices `[]T`, arrays `[N]T`, sentinel slices `[:0]const u8`, many-item pointers `[*]T` | L1 | slice = (ptr, len) with `bounds`; sentinel check on entry (class V) |
+| functions, `inline` functions, `export fn`, `extern fn` | L1 / L0 | `export fn` is the unit's entry surface; `extern fn` is L0 |
+| `comptime` blocks, `comptime` parameters, `@typeInfo`, `@Type`, `@field` | front end | evaluated by Zig; a function with a runtime-dependent `comptime` parameter is `ERR_TRANSLATE_LOWERING_UNSUPPORTED` |
+| `while`, `for`, `switch`, `break` with values, labelled blocks, `defer`, `errdefer` | L1 | `defer` -> `$defer`; `errdefer` -> cleanup edge on the error path |
+| error handling `try`, `catch`, `orelse` | L1 | `Result` ops; error codes are the global error set numbers fixed per unit |
+| integer overflow | L1 | default safe modes trap (`add.ovf.s`); `+%` wrapping -> `add.wrap`; `+|` saturating -> `add.sat`; `ReleaseFast` follows the build profile |
+| allocators (`std.mem.Allocator`), `std.ArrayList`, `std.HashMap` | L2 | allocator = `frt_zig_alloc` (arena or general over `$vmem`); containers compiled with the module from the pinned std |
+| SIMD `@Vector(N, T)` | L1 | `vec` of power-of-two lanes; reductions -> `vec.reduce` |
+| async/await | not provided | removed from current Zig; `ERR_TRANSLATE_LOWERING_UNSUPPORTED` |
+| inline assembly | L3 | sealed payload, target ISA only, under `$unsafe` |
+| `@cImport`, `@embedFile` runtime paths, `@import` of runtime strings | REFUSED | imports are literals resolved at build time against the read-only tree (PGX-3, PGX-7) |
+| `std.process.Child`, `std.os`, `std.fs` | L0 | capability-gated; shell strings refused |
+
+### 26.16.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| provider | `zig` (single binary: compiler, `cc`, `build-lib`) |
+| minimum version | 0.13.0 |
+| probe | `["zig", "version"]`, expected pattern `^[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]+\+[0-9a-f]+)?$` |
+| capabilities probed | `["zig", "targets"]` JSON lists the requested triple; `["zig", "build-obj", "-ofmt=c", "--help"]` accepted (C backend present); `-fno-llvm` support recorded |
+| invocation | `["zig", "build-obj", "-ofmt=c", "-O", "ReleaseSafe", "--cache-dir", "<tmp>", "--global-cache-dir", "<tmp>", "<file>"]` with an explicit environment (`ZIG_GLOBAL_CACHE_DIR`, `ZIG_LOCAL_CACHE_DIR` set to the unit cache) |
+| hash pin | `sha256` of the `zig` binary and of its bundled `lib/std` tree listing; mismatch `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` |
+| offline | no package fetch (`build.zig.zon` dependencies must be vendored with hashes); missing dependency `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| dev host | not installed on the dev host (no `zig` on PATH); every behaviour below is expected by reasoning, not run on the dev host |
+
+### 26.16.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| types | exact-width ints; `usize` -> `intptr`; `void` -> `void`; `noreturn` -> `never`; `?T` for pointers -> nullable `ptr`, otherwise struct { i1, T }; error union -> `Result` struct { status, payload } |
+| calls/ABI | default Zig calling convention is internal (L1 direct `call`); `callconv(.C)` and `export fn` use the C ABI of Section 4.6 and are the L0 surface |
+| memory model | `load`/`store`; slices and many-item pointers with `bounds` on every indexed access (`ReleaseSafe` and `Debug`); `ReleaseFast` removes only checks that Zig itself removed (the VBF profile still keeps `bounds`, Section 18.11.1) |
+| strings | `[]const u8` (ptr, len) UTF-8, class V; sentinel strings checked for the terminator; Zig strings are bytes (no validity guarantee), UTF-8 validated at the `str` boundary |
+| collections | std containers compiled with the module; `ArrayList(T)` -> struct { ptr, len, cap, allocator } |
+| exceptions/errors | no exceptions; error unions are values; `unreachable` -> VBF `unreachable`; `@panic` -> trap `abort` class; panics at a boundary -> `Err(ForeignError::Zig{message})` |
+| concurrency/async | `std.Thread`, `std.atomic.Value` -> `routine.spawn` and `atomic.*`; no language async |
+| generics/templates | `comptime` type parameters: one function entity per instance, instances created by Zig before lowering |
+| dynamic dispatch | function pointers and `std.mem.Allocator` vtables -> `call.ind` through verified tables; no inheritance |
+| GC/ownership interplay | no GC; allocator ownership is explicit: memory from `frt_zig_alloc` is `$vmem`-backed and freed through the same allocator; borrowed slices are V; returned allocations adopted as `$own Buffer[T]` (class C) |
+
+### 26.16.4 Runtime-support imports
+
+| Import | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_zig_alloc` | `std.mem.Allocator` backend (alloc, resize, free) | COMPUTE | `$vmem` tier 2; size bounded, zero-fill policy per profile |
+| `frt_zig_panic` | `@panic` handler | COMPUTE | message bounded; abort class trap |
+| `frt_zig_error_name` | map an error number to its unit-local name table entry | COMPUTE | table lookup by number, never by runtime string (PGX-2) |
+| `frt_zig_thread_spawn` | spawn a `std.Thread` as a routine | ASYNC | joins through `async.await` |
+| `frt_zig_bitint_wide` | operations for ints above 128 bits | COMPUTE | multi-limb |
+
+### 26.16.5 Marshaling
+
+| Vetra type | Zig type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int8`..`int64`, `uint8`..`uint64`, `float32`, `float64` | `i8`..`i64`, `u8`..`u64`, `f32`, `f64` | Z | |
+| `bool` | `bool` | Z | |
+| `usize` / `isize` | `usize` / `isize` | Z | |
+| `Slice[T]` | `[]T` / `[]const T` | V | (ptr, len); `$mut_ref` needed for `[]T` |
+| `str` | `[]const u8` | V | bytes; UTF-8 checked on entry to `str` |
+| `@repr(C) $struct` | `extern struct` | Z | layout cross-checked against Zig's own |
+| `$enum` | `enum(uN)` | Z | unknown values checked |
+| `Option[$own Box[T]]` | `?*T` | Z | null pointer optimisation |
+| `Result[T, E]` | `E!T` | C | converted at the export shim: (status, payload) |
+| `$opaque: Foo` | `*anyopaque` / opaque type | H | handle with explicit finalizer |
+
+### 26.16.6 Reverse emitter notes
+
+- VBF to Zig (profile `idiom`): a file of `pub fn` and `export fn`; `struct` entities become `extern struct` (C layout) or `packed struct` as the `layout` byte says; integer ops: `add.wrap` -> `+%`, `add.ovf.s` -> `@addWithOverflow` plus trap, `add.sat` -> `+|`.
+- Structured control flow: Zig has `while`, labelled blocks and `switch`; reducible CFGs map directly; irreducible flow uses `while (true) switch (state)` (`ERR_TRANSLATE_EMIT_RELOOP_FAILED` over budget). `goto` does not exist and is never emitted.
+- Residuals: `async.*`, `chan.*`, `routine.*` need the `vetra_rt` Zig module shim (`ERR_TRANSLATE_EMIT_SHIM_MISSING`); `$vmem` tier pointers become an opaque `vtr.Ptr(T, tier)` type.
+- Not representable: C-style `setjmp`, VBF `svec`, 256-bit pointers, exact trap numbers (emitted as `@panic` with a code string from the name record).
+- Identifiers colliding with Zig keywords use `@"name"` quoting from the DCVBF name record.
+
+### 26.16.7 Security notes
+
+| Rule | Effect for Zig |
+| :--- | :--- |
+| PGX-1, PGX-2 | no runtime evaluation: `comptime` runs inside the pinned compiler with no I/O and a fixed branch quota (`@setEvalBranchQuota` capped, PGX-8); `@field`/`@typeInfo` by comptime-known names only |
+| PGX-3 | `std.DynLib.open`, `@import` with a runtime string refused |
+| PGX-5, PGX-7 | `zig` and its `lib/std` pinned by hash; package manager fetch disabled; no network; global cache redirected into the unit tree |
+| PGX-6 | `std.process.Child` only with an argument vector, explicit environment and capability |
+| PGX-8 | comptime branch quota, source size, nesting depth bounded |
+| PGX-9 | `ReleaseFast` unchecked code in `jit_compile` runs unisolated; use `ReleaseSafe` (default) or `$isolate: process` |
+| MSX | bounds checks are kept in lowered code regardless of the Zig optimisation mode |
+| forbidden | `@ptrFromInt` from data outside `$unsafe`, `std.os.system` shell strings, `@cImport` of runtime-generated headers, inline assembly outside `$unsafe` |
+
+### 26.16.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| `zig` missing | `ERR_TRANSLATE_FRONTEND_MISSING` | `zig front end not installed: zig` |
+| version below 0.13 | `ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED` | `zig X is older than the minimum 0.13.0` |
+| C backend absent | `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING` | `zig build lacks -ofmt=c; only L0 object linking is possible` |
+| runtime `comptime` parameter | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` | `comptime parameter 'T' needs a known type at translation time` |
+| `async` | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` | `async functions are not provided` |
+| `@cImport`/runtime import | `ERR_TRANSLATE_LOWERING_FORBIDDEN` | `@import of a runtime string is forbidden` |
+| layout disagreement | `ERR_TRANSLATE_LOWERING_LAYOUT_MISMATCH` | `layout of 'S' differs from Zig layout` |
+| non-extern struct by value | `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` | `struct 'S' needs extern layout to cross` |
+| panic crossing | `ERR_TRN_FOREIGN_EXCEPTION` | `Zig panic bridged to Err(Zig)` |
+
+### 26.16.9 Test plan
+
+Sample (not run: zig is not installed on the dev host; expected by reasoning, not run on the dev host):
+
+```zig
+export fn popcount64(x: u64) u32 { return @popCount(x); }
+const table_len = blk: { var n: usize = 0; var i: usize = 1; while (i < 100) : (i *= 2) n += 1; break :blk n; };
+export fn table_size() usize { return table_len; }
+```
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `zig_popcount_typed_core` | `popcount64(255)` lowered to `popcnt` | `8` (by reasoning) |
+| `zig_comptime_folded_by_zig` | `table_size()`: powers of two below 100 are 1,2,4,8,16,32,64 | `7` (by reasoning); the loop is evaluated by Zig, VBF holds a constant |
+| `zig_slice_bounds_kept` | index equal to length on a `[]u8` | trap `oob` (6) in every optimisation mode |
+| `zig_missing_front_end` | run on the dev host | `ERR_TRANSLATE_FRONTEND_MISSING` (true on this host) |
+| `zig_async_not_provided` | block with an `async` call | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` |
+
+```vetra
+$lang_block: ($lang <- "zig", $kind <- decl, $name <- "zig_bits", $mode <- native_transpile, $export <- [popcount64]) {
+    export fn popcount64(x: u64) u32 { return @popCount(x); }
+}
+$fn:"bits_of"(uint64 v) -> uint32 {
+    $ret zig_bits.popcount64(v);
+}
+```
+
+## 26.17 Julia (`$lang: "julia"`, lang_id 17)
+
+Base version: type-stable Julia functions lowered through multiple-dispatch specialisation for the requested signatures. A function is translated for the concrete argument types asked for (FTYP), the front end's own type inference decides every intermediate type, and a call whose inferred type is not concrete is REFUSED or an L3 sealed_payload (section 21, section 23). Julia has wrapping integers, 1-based arrays and distinct `div`/`fld`/`mod`/`rem`; these are kept exactly. The provider is `julia_vm`, which is not installed on the dev host. `julia` is an existing registry language; this section narrows the base.
+
+### 26.17.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| concrete numeric types `Int8` .. `Int128`, `UInt8` .. `UInt128`, `Float16/32/64`, `Bool`, `Complex{Float64}` | L1 | same widths; integer arithmetic wraps (`add.wrap`), not traps: `typemax(Int64) + 1` is `typemin(Int64)`, `Int8(127) + Int8(1)` is `-128` |
+| `BigInt`, `Rational`, `BigFloat` | L3 | sealed payload with `vm_bridge` only |
+| `/` `div` `fld` `cld` `mod` `rem`(`%`) `^` | L1 | `7 / 2` is `3.5`; `div(-7, 2)` is -3 (`sdiv`); `fld(-7, 2)` is -4 (`sdiv.fl`); `mod(-7, 3)` is 2 (`srem.fl`); `-7 % 3` is -1 (`srem`); `2^70` wraps to 0 (`frt_jl_pow_int`) |
+| `Float64` math (`sqrt`, `exp`, `sin`, `abs`, `round`, `floor`, `isnan`) | L1/L2 | `sqrt(-1.0)` throws `DomainError` (value); `round(2.5)` is `2.0` (half to even) |
+| functions with `::T` annotations or inferable types, multiple methods of one function | L1/L2 | each requested signature is one specialisation; method choice by concrete types is static |
+| closed `Union{A, B}` argument or result | L2 | tag plus switch (`frt_jl_union_switch`); open `Any` or abstract-typed field REFUSED |
+| `struct` (immutable), `mutable struct` with concrete field types | L1/L2 | immutable of bits fields is a `struct` value; mutable is an owned heap `struct` |
+| parametric types `Vector{T}`, `Pair{K, V}`, user `struct Foo{T}` | L1/L2 | instantiated for requested `T` only |
+| `Vector{T}`, `Matrix{T}`, `Array{T, N}` with concrete `T`, `UnitRange`, `StepRange` | L2 | contiguous, column-major, 1-based; `push!` growth; ranges are loop bounds, `1:0` is empty |
+| broadcasting `.+`, `f.(x)`, `@.`, comprehensions, `map`, `sum`, `reduce` with a known function | L2 | fused loops by the broadcast plan, shapes checked |
+| `Dict{K, V}`, `Set{T}`, `Tuple`, `NamedTuple` of concrete types | L2 | `Dict` iteration order is unspecified in Julia; lowered as insertion order, tests sort keys |
+| `String` (UTF-8, byte indexed), `Char`, `string(...)`, `*` concatenation, interpolation of typed pieces | L2 | `length(s)` counts characters, `sizeof(s)` bytes; indexing inside a character is `StringIndexError` (value) |
+| `Symbol` | L2 | interned id from a closed table; `Symbol(runtime string)` REFUSED |
+| `if`, `while`, `for`, `break`, `continue`, `return`, `begin`, `let`, short-circuit `&&` `\|\|` | L1 | |
+| `try`/`catch`/`finally`, `throw`, `error`, typed exceptions | L2 | errors are values (section 7); `catch e` binds a value, rethrow explicit |
+| closures and `do` blocks capturing locals | L2 | environment struct; captured variable that is reassigned is boxed (Julia rule), only if type-stable |
+| `@inbounds`, `@simd`, `@views`, `@.`, `@assert`, `@inline`, `@noinline`, `@__FILE__` | L1 | closed macro list; `@inbounds` is ignored in `$dev` and honoured only where the compiler proves bounds in `$release` (never removes a safety check, memory-safety 18.11 `MSX-1`) |
+| user-defined macros, `@eval`, `@generated`, `eval`, `Core.eval`, `include`, `include_string`, `Meta.parse` + eval | REFUSED | PGX-1 (macros run code at expansion) |
+| `getfield(x, name)`, `getproperty` overloads, `invokelatest`, `Base.invoke` with runtime types, `methods`, `which` | REFUSED | PGX-2 |
+| `using`/`import` of a runtime name, `Base.require`, `Pkg`, `Libdl.dlopen`, `ccall` with a runtime library | REFUSED | PGX-3 |
+| `Serialization.deserialize`, `JLD2` of untrusted bytes | REFUSED | PGX-10 |
+| `run`, backticks, `Cmd`, `open(pipeline)` | REFUSED | PGX-6 |
+| `Threads.@spawn`, `Threads.@threads`, `Task`, `Channel`, `@async`, `Distributed` | REFUSED | base is single task; concurrency stays in Vetra `$routine` outside the block |
+| `Base.@kwdef`, keyword arguments with static names | L1 | static keywords only |
+| `rand`, `time`, `println`, file IO | L2 | capabilities; `rand` needs an explicit `MersenneTwister(seed)`-class generator type from the closed list |
+
+### 26.17.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| Provider | `julia_vm` (the `julia` executable and `libjulia`) |
+| Minimum version | 1.10.0 (long-term-support line; `--compile=min`, stable pkgimages) |
+| Probe vector | `["julia", "--version"]` expects `^julia version 1\.[0-9]+\.[0-9]+`; capabilities by `["julia", "--startup-file=no", "--history-file=no", "<probe_file>"]` printing `VERSION`, `Sys.WORD_SIZE`, `Sys.ARCH`, `Base.JLOptions().check_bounds` and the CPU target name |
+| Parse run | `["julia", "--startup-file=no", "--history-file=no", "--compile=min", "<helper_file>", "<block_file>"]`; the helper uses `Meta.parseall` and screens the tree (no user macros, no top-level calls, no `using` outside the allow-list) |
+| Inference run | after the screen, the helper defines only the screened `function`, `struct` and `const` forms in an isolated module and reads `Base.code_typed` for each requested signature; definitions have no side effects because every other top-level statement was refused; the result is the typed IR consumed one function at a time |
+| Payload compile | at build time `["julia", "--startup-file=no", "--output-ji", "<out>", "<compile_helper>", "<block_file>"]` writes a package image tied to the exact version and a pinned `JULIA_CPU_TARGET` |
+| Capabilities probed | version, `Sys.WORD_SIZE` (64 expected), inference available, check-bounds default, pkgimage support |
+| Pin policy | executable hash, `libjulia` hash, sysimage hash, helper hash and the `Project.toml`/`Manifest.toml` content hash of the pinned environment (PGX-5); `JULIA_LOAD_PATH`, `JULIA_DEPOT_PATH`, `JULIA_PROJECT` set by the engine to the pinned tree |
+| Offline | no `Pkg` network access, no registry (PGX-7); missing package is `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| Host example | `julia` is not installed on the dev host; a build there reports `ERR_TRANSLATE_FRONTEND_MISSING` |
+
+### 26.17.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| Types | each concrete Julia type maps to a VBF `int`/`float`/`struct`/`array`; `Bool` -> `int` width 8 (0/1); `Union{T, Nothing}` -> `Option`; `Tuple{A, B}` of bits -> `struct`; `Nothing` -> `void`; type ids come from FTYP |
+| Calls and ABI | one VBF function per (function, concrete signature); `call X L`; the specialisation key is the tuple of FTYP type ids; two requests with the same key share one function (canonical order, doc 9) |
+| Multiple dispatch | method selection happens at translation on concrete types (the front end's inference, `code_typed`); ambiguity is `MethodError` at translation (`BLOCK_TYPE_ERROR`); runtime dispatch only over a closed `Union` as a switch |
+| Memory model | bits values in registers, arrays in `$vmem` with `gep.elem` + `bounds` (1-based index minus one); a mutable struct is an owned allocation; no aliasing assumptions beyond Julia's own (views alias, copies do not) |
+| Numerics | integer ops wrap; `^` on integers by square-and-multiply modulo 2^N (`2^70` is 0 for `Int64`); float ops IEEE with `fastmath` only from `@fastmath` (forbidden for `$const_time`); `round` half to even; `Int(2.5)` throws `InexactError` (value) |
+| Strings | UTF-8 bytes; index is a byte index; `s[i]` where `i` is not a character start is `StringIndexError`; `Char` -> `uint32` |
+| Collections | `Vector{T}` -> (ptr, len, cap); `Matrix{T}` -> (ptr, rows, cols) column-major; `push!` via `frt_jl_array_grow`; `Dict` via `frt_jl_dict_op` |
+| Exceptions | `throw(e)` -> `Err` edge with type name and message; `BoundsError`, `DomainError`, `InexactError`, `DivideError`, `StringIndexError` are values; `@inbounds` never removes the checked path unless proved |
+| Concurrency | none lowered; calls from foreign threads need `jl_adopt_thread` (section 6.2); the payload runtime keeps `libjulia`'s scheduler (`JULIA_NUM_THREADS` fixed to 1 in base) |
+| Generics | parametric methods instantiated per requested type arguments; unbounded instantiation is limited by block limits (PGX-8) |
+| Dynamic dispatch | closed `Union` switch or a vtable over a closed abstract-type subtree of the unit; open dispatch REFUSED |
+| GC/ownership | lowered code owns its values in `$vmem`; L3 `jl_value_t*` objects are H handles kept alive by a GC root (`GC.@preserve` class) and released through the release queue (section 3.4) |
+
+### 26.17.4 Runtime-support imports
+
+| Name | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_jl_pow_int` | wrapping integer power | COMPUTE | loop bounded by the exponent bit length |
+| `frt_jl_round_even` | `round` half to even, digits | COMPUTE | |
+| `frt_jl_div_rem_set` | `div`, `fld`, `cld`, `mod`, `rem` with `DivideError` | COMPUTE | uses `sdiv`, `sdiv.fl`, `srem`, `srem.fl` |
+| `frt_jl_bounds_error` | build a `BoundsError` value | COMPUTE | carries index and length |
+| `frt_jl_string_index` | byte index with character-start check | COMPUTE | `StringIndexError` value |
+| `frt_jl_array_grow` | `push!`/`append!`/`resize!` growth | COMPUTE | capped |
+| `frt_jl_dict_op` | insert/lookup/delete with insertion log | COMPUTE | keys hashed by static type |
+| `frt_jl_broadcast_plan` | shape check and fused-loop plan | COMPUTE | mismatch is `DimensionMismatch` value |
+| `frt_jl_union_switch` | tag switch over a closed union | COMPUTE | table in DATA |
+| `frt_jl_show_float` | shortest round-trip float text | COMPUTE | `0.1 + 0.2` prints `0.30000000000000004` |
+| `frt_jl_print_write` | `println`/`print` to stdout capability | ASYNC | |
+| `frt_jl_payload_enter` | enter a sealed payload by index | ASYNC | wraps `pay.run`; task adoption via `jl_adopt_thread` |
+| `frt_jl_handle_retain`, `frt_jl_handle_release` | H handle counts | COMPUTE | |
+
+### 26.17.5 Marshaling
+
+| Vetra type | Julia type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int8` .. `int64`, `uint8` .. `uint64`, `float32`, `float64`, `bool` | same names | Z | isbits, register pass |
+| `cmplx-float64` | `Complex{Float64}` | Z | two f64 |
+| `Slice[float64]`, `Slice[int64]` | `Vector{Float64}`, `Vector{Int64}` | V | contiguous memory, borrowed for the call; the array is rooted (`GC.@preserve`) |
+| `Arr[float64:R, C]` | `Matrix{Float64}` | Z | column-major; a row-major Vetra array is a transposed view |
+| `struct` of bits fields | isbits `struct` | Z | layout read from `fieldoffset`, never recomputed (section 4.3) |
+| `str` | `String` | V | UTF-8 bytes borrowed; invalid UTF-8 allowed by Julia, rejected on the way to `str` |
+| `Option[T]` | `Union{T, Nothing}` | C | |
+| `Map[K, V]` | `Dict{K, V}` | C | copy |
+| `int128`, `uint128` | `Int128`, `UInt128` | Z | alignment 16 read from layout |
+| `BigInt`, abstract type, `Any`, `Symbol` | any | X/H | `BigInt` and objects as H handles through payload; `Any` and `Symbol` X |
+| `$fn` pointer | `Function` | X | |
+
+### 26.17.6 Reverse emitter notes
+
+- Emit Julia 1.10 text: each VBF function becomes a method with explicit `::T` annotations from FTYP types, so inference reproduces the VBF types; integer ops map directly (wrapping is Julia's default, `add.ovf.s` -> `Base.checked_add`/`Base.Checked`), `sdiv` -> `div`, `sdiv.fl` -> `fld`, `srem` -> `rem`, `srem.fl` -> `mod`; no shims are needed for these.
+- Structured control flow: `while true ... break` with a state variable for irreducible regions (doc 34); counted loops as `for i in 1:n` in profile `idiom` with the 0-based VBF index adjusted by one.
+- Arrays: VBF `gep.elem` with `bounds` becomes `a[i + 1]`; `unsafe_load`/`pointer` forms only in profile `strict` under an `$unsafe` marker comment.
+- Residuals: `$vmem` tiers, atomics on non-`Threads.Atomic`, f80/f128/bf16 (`BigFloat`/`Float128` packages not assumed), raw pointers, `$stmac` (shim struct per state) -> `ERR_TRANSLATE_EMIT_UNREPRESENTABLE` where no shim exists.
+- Names from DCVBF, `snake_case` kept; a Julia keyword name gets an underscore suffix (collision is `EMIT_NAME_COLLISION`).
+- Profiles: `readable`, `idiom` (broadcasts, comprehensions), `compact`, `strict` (explicit annotations everywhere, no macros).
+
+### 26.17.7 Security notes
+
+- PGX-1: macros run code at expansion, so user macros, `@eval`, `@generated`, `eval`, `Core.eval`, `include`, `include_string`, `Meta.parse` followed by evaluation are refused. PGX-2: `getfield` with a runtime symbol, `invokelatest`, `methods`, `Symbol(str)` as a lookup key. PGX-3: `using`/`import` of a computed name, `Base.require`, `Libdl.dlopen`, `ccall` with a runtime library (a literal library name of an allow-listed foreign import goes through the `c` language, not here). PGX-10: `Serialization.deserialize` and `JLD2`/`BSON` object loading of untrusted bytes.
+- PGX-11: package `__init__` and top-level side effects run only in the block init phase of allow-listed packages; precompilation hooks are not honoured at run time.
+- PGX-6: `julia` is started from an argument vector with explicit environment, `--startup-file=no`, no shell; `run` and backticks unavailable. PGX-7 for `Pkg`.
+- PGX-9: payload runtime in a helper process (`$isolate: process`) with no network, no file authority beyond granted capabilities, `--check-bounds=yes`, `JULIA_NUM_THREADS=1`.
+- Unchecked-memory APIs (`unsafe_load`, `unsafe_store!`, `pointer_from_objref`, `@inbounds` on unproved indices) are refused outside `$unsafe`, consistent with memory-safety 18.11 rule `MSX-1` (an index or length from data is compared with the real size first).
+- Dictionary keys such as `__proto__` and `then` are ordinary keys (MSX-11); `Dict` growth is bounded by block limits.
+
+### 26.17.8 Diagnostics
+
+| Situation | Code | Message text |
+| :--- | :--- | :--- |
+| `julia` missing | ERR_TRANSLATE_FRONTEND_MISSING | julia front end `julia` not found on the pinned path |
+| below 1.10.0 | ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED | julia `<v>` is below the minimum 1.10.0 |
+| user macro, `eval`, `include` | ERR_TRANSLATE_LOWERING_FORBIDDEN | evaluation of code at expansion or from a string is forbidden (PGX-1) |
+| `getfield` with runtime symbol | ERR_TRANSLATE_LOWERING_FORBIDDEN | lookup by runtime name is forbidden (PGX-2) |
+| `ccall`/`using` with runtime name | ERR_TRANSLATE_LOWERING_FORBIDDEN | dynamic loading is forbidden (PGX-3) |
+| `deserialize` of untrusted bytes | ERR_TRANSLATE_LOWERING_FORBIDDEN | insecure deserialization is forbidden (PGX-10) |
+| inferred type not concrete | ERR_TRANSLATE_LOWERING_TOO_DYNAMIC | result type of `<call>` is `Any`; add annotations or use `$mode: vm_bridge` |
+| abstract-typed field or `Any` argument | ERR_TRANSLATE_LOWERING_TOO_DYNAMIC | value has no concrete type |
+| ambiguous method | ERR_TRN_BLOCK_TYPE_ERROR | MethodError: ambiguous methods for `<signature>` |
+| `Threads.@spawn` | ERR_TRANSLATE_LOWERING_UNSUPPORTED | construct not in the julia base subset |
+| `BigInt` marshaled | ERR_TRANSLATE_MARSHAL_UNSUPPORTED | `BigInt` has no fixed layout; use a handle |
+| exception in payload | ERR_TRN_FOREIGN_EXCEPTION | julia exception `<type>`: `<message>` |
+| payload image CPU target differs | ERR_TRANSLATE_CACHE_KEY_MISMATCH | package image target does not match the pinned CPU target |
+
+### 26.17.9 Test plan
+
+`julia` is not installed on the dev host; every expected value is derived by hand from the Julia language definition and marked "expected by reasoning, not run on the dev host".
+
+Test `julia_integer_division_and_wrapping`:
+
+```julia
+println(7 / 2)
+println(div(-7, 2))
+println(fld(-7, 2))
+println(mod(-7, 3))
+println(-7 % 3)
+println(2^70)
+println(typemax(Int64) + 1)
+println(Int8(127) + Int8(1))
+println(round(2.5))
+println(0.1 + 0.2)
+```
+
+Expected by reasoning, not run on the dev host: `3.5`, `-3`, `-4`, `2`, `-1`, `0`, `-9223372036854775808`, `-128`, `2.0`, `0.30000000000000004`. The lowering uses `sdiv`, `sdiv.fl`, `srem.fl`, `srem` and `add.wrap`; `2^70` is `0` through `frt_jl_pow_int` (wrapping), unlike Python and Ruby.
+
+Test `julia_type_stable_specialisation_per_signature`:
+
+```julia
+function dot_self(x::Vector{Float64})::Float64
+    s = 0.0
+    for v in x
+        s += v * v
+    end
+    return s
+end
+println(dot_self([1.0, 2.0, 3.0]))
+```
+
+Expected by reasoning: `14.0`. One VBF function exists for the signature `(Vector{Float64}) -> Float64`; requesting `Vector{Int64}` would create a second specialisation only if a method accepts it (here `MethodError` at translation).
+
+Test `julia_fused_decl_block_lowers` (parser checked):
+
+```vetra
+$lang_block: ($lang <- "julia", $kind <- decl, $name <- "jl_num", $mode <- native_transpile, $export <- [dot_self]) {
+    function dot_self(x::Vector{Float64})::Float64
+        s = 0.0
+        for v in x
+            s += v * v
+        end
+        return s
+    end
+}
+$fn:"norm_sq"(Slice[float64] xs) -> float64 {
+    $ret jl_num.dot_self(xs);
+}
+```
+
+Expected by reasoning: `norm_sq([3.0, 4.0])` is `25.0`; the loop is L1 only (no `frt_jl_*` import); an empty slice gives `0.0`.
+
+Test `julia_broadcast_and_ranges`: `[1, 2, 3] .* 2` is `[2, 4, 6]`, `sum([1, 2, 3])` is `6`, `length(1:0)` is `0`, `sum(Float64[])` is `0.0`; expected by reasoning, not run on the dev host.
+
+Test `julia_string_is_byte_indexed`: for `s = "a\u00e9"` (the second character, e with acute accent, takes two bytes), `length(s)` is 2, `sizeof(s)` is 3, `s[2]` is that second character, `s[3]` throws `StringIndexError`; expected by reasoning, not run on the dev host.
+
+Test `julia_any_result_is_refused`: a function returning `x > 0 ? 1 : "no"` has inferred type `Union{Int64, String}`, which is a closed union and lowers with a tag switch, while one returning an `Any`-typed field gives `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC`; expected by design.
+
+Test `julia_user_macro_is_refused`: `macro twice(e) ... end` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` (PGX-1); expected by design.
+
+Test `julia_getfield_runtime_symbol_is_refused`: `getfield(p, name)` with a variable `name` gives `ERR_TRANSLATE_LOWERING_FORBIDDEN` (PGX-2), while `getfield(p, :x)` with a literal symbol is rewritten to a direct field access; expected by design.
+
+## 26.18 Fortran (`$lang: "fortran"`, lang_id 18)
+
+Base version: Fortran 2008 core with free-form source and the commonly used 2018 additions (`do concurrent`, `error stop`, coarray-free). Front ends: `gfortran` (primary) and `flang` (second provider). Arrays are column-major and are described by an array descriptor typed `farray_f` in section FTYP; `intent(in)`, `intent(out)` and `intent(inout)` map to shared borrow, exclusive output borrow and exclusive mutable borrow. Everything not in the subset stays at L0 (bind(C)) or L3.
+
+### 26.18.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `integer(kind=1,2,4,8)`, `real(kind=4,8)`, `logical`, `complex`, `character(len=n)` | L1 | kinds map to int 8/16/32/64, float 2/3, `cmplx_float32`/`cmplx_float64`; `real(16)` -> `float128` (FLOATX); `logical` int 8 normalised to 0/1 |
+| `program`, `module`, `subroutine`, `function`, `contains` | L1 | modules become namespaces; each procedure one VBF function; pass-by-reference becomes explicit pointer parameters |
+| `intent(in)`, `intent(out)`, `intent(inout)`, `value` | L1 | `in` -> `&` borrow, `out` -> `$mut_ref` write-only (verified definite assignment), `inout` -> `$mut_ref`; `value` -> by value |
+| fixed-shape and assumed-shape arrays, `allocatable` arrays, `pointer` arrays | L1 | descriptor `farray_f` (base, rank, per-dimension lower bound, extent, stride in elements, element type); column-major |
+| array expressions, `where`, `forall`, `do concurrent`, `reshape`, `sum`, `matmul`, `transpose` | L1 | elementwise loops with `bounds`; `matmul` -> loop nest or a BLAS call at L0 if `$flags` request it; `do concurrent` -> `$par_for` when the independence clause holds |
+| `do`, `if`, `select case`, `exit`, `cycle`, labelled loops | L1 | structured control flow; `goto` and computed `goto` kept as CFG edges |
+| derived types, `type(...)`, type-bound procedures (non-polymorphic) | L1 | `struct` with `layout` 1 when `bind(C)`, otherwise declaration order with Fortran sequence rules recorded |
+| `class(...)` polymorphism, `extends`, `select type` | L2 | type id header word; `call.ind` through a table; deferred bindings REFUSED unless the closed world resolves them |
+| `character` strings (fixed length, blank padded), concatenation, `trim`, `len` | L1 | (ptr, len) with blank padding rules kept; assignment pads or truncates |
+| intrinsic functions (`abs`, `sqrt`, `mod`, `modulo`, `sign`, `iand`, `ishft`, `popcnt`) | L1 | `mod` -> `srem`, `modulo` -> `srem.fl`; `**` integer power by repeated multiplication |
+| `read`/`write`/`open`/`close` formatted I/O | L2 | only the listed file units granted by capability; format strings are literals only (PGX-1) |
+| `common`, `equivalence`, `entry`, `assign`, arithmetic `if`, `data` | L1/L3 | `common` and `equivalence` lower to overlaid globals; legacy forms accepted at L1 when statically resolvable, else L3 |
+| coarrays, `co_sum`, teams, `sync all` | REFUSED | `ERR_TRANSLATE_LOWERING_UNSUPPORTED`; image model not provided |
+| OpenMP/OpenACC directives | ignored or REFUSED | ignored unless `$flags` carry `-fopenmp`; then `$par_for` for simple loops, else L3 |
+| `execute_command_line`, `get_environment_variable` as code, `call system` | REFUSED | PGX-6; `ERR_TRANSLATE_LOWERING_FORBIDDEN` |
+
+### 26.18.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| providers | `gfortran` (primary), `flang` (second) |
+| minimum version | gfortran 13.1, flang 18.1; `-std=f2018` mandatory, `-ffree-form` default, `-fimplicit-none` enforced by the engine |
+| probe | `["gfortran", "--version"]`, pattern `^GNU Fortran \(.*\) [0-9]+\.[0-9]+\.[0-9]+`; `["flang", "--version"]`, pattern `(flang|clang) version [0-9]+\.[0-9]+\.[0-9]+` |
+| capabilities probed | `["gfortran", "-std=f2018", "-fsyntax-only", "-x", "f95", "-"]` on an empty program; `-fdump-fortran-original` available (declaration dump read per procedure); `-fc-prototypes` for the `bind(C)` surface; target triple via `-dumpmachine` |
+| invocation | `["gfortran", "-std=f2018", "-fimplicit-none", "-ffree-form", "-O2", "-c", "-fno-underscoring"]` with an explicit environment; `-fno-underscoring` is not used when the pinned ABI requires trailing underscore names (recorded in FRIT) |
+| hash pin | `sha256` of `gfortran` and of the `libgfortran` module files (`.mod`) used; module files are tool-version specific and part of the cache key |
+| offline | `.mod` files come from the read-only tree or the vendored set; a missing module is `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
+| dev host | not installed on the dev host (no `gfortran` and no `flang`); every behaviour below is expected by reasoning, not run on the dev host |
+
+### 26.18.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| types | kinds -> VBF int/float; `logical(4)` int 32 with 0/1; `complex(8)` -> struct of two f64 (`cmplx_float64` at the marshal layer); `character(len=n)` -> array of int 8 plus blank padding rule; derived type -> `struct` |
+| calls/ABI | by default every argument is passed by reference (hidden pointer) and hidden length arguments follow for `character` (Fortran calling convention of the pinned compiler, read from the FRIT row); `value` and `bind(C)` use the C ABI of Section 4.6 |
+| memory model | arrays: `farray_f` descriptor in FTYP; element address = base + sum over dimensions of (index - lower bound) * stride, computed with `mul.ovf` and `add.ovf`; `bounds` on every subscript (the descriptor extent); column-major means the first subscript has stride 1 |
+| strings | fixed-length blank-padded byte arrays; `str` marshaling trims or rejects per the rule in 26.18.5; `trim` returns a (ptr, len) view |
+| collections | arrays only (plus derived types); no container library |
+| exceptions/errors | no exceptions; `stop` -> trap `abort` class with exit code; `error stop` -> trap with status; I/O `iostat=` and `err=` produce `Result` status; `allocate stat=` likewise |
+| concurrency/async | `do concurrent` -> `$par_for` (independence proven by the compiler, else sequential); OpenMP only through `$flags`; coarrays not provided |
+| generics/templates | none (generic interfaces resolve to specific procedures at compile time) |
+| dynamic dispatch | `class(T)` calls -> `call.ind` over the type table; non-polymorphic calls direct |
+| GC/ownership interplay | no GC; `allocatable` arrays own their storage (freed at scope exit, `$drop`); `pointer` arrays are borrows with a `target` check; storage returned to Vetra adopted as `$own Buffer[T]` (class C) |
+
+### 26.18.4 Runtime-support imports
+
+| Import | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_fortran_array_alloc` | allocate an `allocatable` array and fill its descriptor | COMPUTE | extents multiplied with overflow checks (MSX-2), bounded by block limit |
+| `frt_fortran_array_section` | build a descriptor for a section `a(1:n:2, :)` | COMPUTE | strides and extents computed, `bounds` against the parent |
+| `frt_fortran_array_pack` | copy a non-contiguous section into contiguous storage for L0 calls | COMPUTE | `intent(out)` copies back (copy-in/copy-out) |
+| `frt_fortran_string_assign` | assignment with blank padding or truncation | COMPUTE | |
+| `frt_fortran_stop` | `stop` / `error stop` handling | COMPUTE | converts to abort trap carrying the code |
+| `frt_fortran_io_unit` | formatted I/O on a granted unit | ASYNC | format must be a literal; unit must be granted by `$cap` |
+
+### 26.18.5 Marshaling
+
+| Vetra type | Fortran type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int8`..`int64` | `integer(kind=1,2,4,8)` | Z | no unsigned integers: `uint*` rejected (X) unless the declared width is used with explicit bit ops |
+| `float32`, `float64`, `float128` | `real(4)`, `real(8)`, `real(16)` | Z | |
+| `cmplx_float32`, `cmplx_float64` | `complex(4)`, `complex(8)` | Z | two reals, same layout |
+| `bool` | `logical(1)` / `logical(4)` | Z | only 0 and 1 accepted; other values rejected in checked mode |
+| `Arr[T:R, C]` (row-major) | `T :: a(R, C)` | V | column-major vs row-major: an `Arr` with a column-major `StridedView` is Z; a row-major `Arr` is passed as a transposed view (strides swapped, no copy); if the callee needs contiguity, C (copy) |
+| `Slice[T]` | `T, dimension(:), intent(in)` | V | `farray_f` descriptor with rank 1 stride 1 |
+| `str` | `character(len=*)` | V | (ptr, len) hidden length; blank padding not added on view; fixed-length `character(n)` out is C |
+| `@repr(C) $struct` | `type, bind(C)` | Z | layout cross-checked against `-fc-prototypes` |
+| `intent(in)` / `intent(out)` / `intent(inout)` | borrow kinds | V | `&`, `$mut_ref` write-only, `$mut_ref`; `out` read before write is rejected |
+| `$fn` | `procedure(...), bind(C)` | Z | function pointer; internal procedures X |
+
+### 26.18.6 Reverse emitter notes
+
+- VBF to Fortran 2018 (profile `idiom`): a `module` per VBF module with `contains` procedures; `struct` entities become `type, bind(C)` types; integer types get `kind` constants from `iso_fortran_env`; unsigned operations become helper functions (Fortran has no unsigned ints).
+- Arrays: VBF row-major `array` types are emitted with reversed index order (`a(c, r)`) so memory layout is preserved without copying; a DCVBF record keeps the original order for names.
+- Structured control flow: `do while`, `do`, `if`/`else if`, `select case`, `exit`/`cycle` with construct names for multi-level exits; irreducible flow uses `do` + `select case (state)` (`ERR_TRANSLATE_EMIT_RELOOP_FAILED` over budget). Fortran labels with `goto` only under profile `compact`.
+- Residuals: pointers into tiers and `async.*`/`chan.*`/`routine.*` need the `vetra_rt` module shim (`ERR_TRANSLATE_EMIT_SHIM_MISSING`); exact trap numbers -> `error stop` with a code.
+- Not representable: unsigned integers (shim), 256-bit pointers, `never`-typed values, VBF `svec`, the `handle` type without the shim; names longer than 63 characters are shortened via the DCVBF name record (collisions `ERR_TRANSLATE_EMIT_NAME_COLLISION`).
+- Fortran is case-insensitive: emitted names are lower case snake_case; two names differing only by case collide.
+
+### 26.18.7 Security notes
+
+| Rule | Effect for Fortran |
+| :--- | :--- |
+| PGX-1 | `call system`, `execute_command_line`, internal `read` of a runtime string as a format specifier (`write(fmt, *)` building a format at run time) refused; formats must be literals |
+| PGX-2, PGX-3 | `dlopen` via `bind(C)` to `dlsym` refused; no loading by runtime name |
+| PGX-6 | no process spawn except through an argument-vector capability |
+| PGX-7, PGX-8 | `.mod` and `include` files read-only from the unit tree; `include` depth (32), array rank (15) and extent products bounded |
+| MSX-1, MSX-2 | descriptor extents and strides come from the engine, never from foreign bytes; `extent * stride * element size` checked for overflow before any copy |
+| PGX-9 | `ffi_direct` Fortran runs unisolated; assumed-size arrays (`a(*)`) carry no length and are L0 only, with the length passed explicitly |
+| forbidden | `equivalence` that overlays arrays of different element types outside `$unsafe`, assumed-size arrays in L1, `transfer` of arbitrary bytes to a pointer type, `c_f_pointer` from an integer outside `$unsafe` |
+
+### 26.18.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| gfortran/flang missing | `ERR_TRANSLATE_FRONTEND_MISSING` | `fortran front end not installed: tried gfortran, flang` |
+| version below minimum | `ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED` | `gfortran X is older than the minimum 13.1` |
+| `.mod` missing | `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` | `module file 'm.mod' not found in the read-only tree` |
+| coarray or team | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` | `coarrays are not provided` |
+| `execute_command_line` | `ERR_TRANSLATE_LOWERING_FORBIDDEN` | `construct 'execute_command_line' is forbidden (no shell strings)` |
+| assumed-size array in L1 | `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC` | `assumed-size array 'a(*)' has no extent; pass the length` |
+| array order mismatch needs copy | `ERR_TRANSLATE_MARSHAL_LOSSY` | `row-major array passed to column-major callee copied` (warning, copy class C) |
+| `intent(out)` read before write | `ERR_TRN_BORROW_VIOLATION` | `dummy argument 'r' is intent(out) and read before assignment` |
+| unsigned integer | `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` | `uint64 has no Fortran type` |
+| dynamic format string | `ERR_TRANSLATE_LOWERING_FORBIDDEN` | `format must be a literal` |
+
+### 26.18.9 Test plan
+
+Sample (not run: gfortran is not installed on the dev host; expected by reasoning, not run on the dev host):
+
+```fortran
+subroutine sum_sq(a, n, r)
+  implicit none
+  integer, intent(in) :: n
+  integer, intent(in) :: a(n)
+  integer(8), intent(out) :: r
+  integer :: i
+  r = 0_8
+  do i = 1, n
+    r = r + int(a(i), 8) * int(a(i), 8)
+  end do
+end subroutine sum_sq
+! with a = [1,2,3,4,5], n = 5: r = 55
+! with b(2,3) = reshape([1,2,3,4,5,6], [2,3]): b(1,2) = 3 (column-major)
+```
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `fortran_sum_sq_intent_borrows` | `a` as `&` borrow, `r` as write-only `$mut_ref` | `55` (by reasoning) |
+| `fortran_column_major_descriptor` | `b(2,3)` from `reshape` lowered through `farray_f` | `b(1,2) = 3`, stride of dimension 1 is 1, of dimension 2 is 2 |
+| `fortran_row_major_view_no_copy` | row-major `Arr[int32:2, 3]` passed as a transposed view | same bytes, strides swapped, no copy |
+| `fortran_out_read_rejected` | `intent(out)` argument read before assignment | `ERR_TRN_BORROW_VIOLATION` |
+| `fortran_bounds_trap` | `a(6)` on a 5-element array | trap `oob` (6) |
+| `fortran_missing_front_end` | run on the dev host | `ERR_TRANSLATE_FRONTEND_MISSING` (true on this host) |
+
+```vetra
+$fn:"sum_sq_fortran"(&Arr[int32:5] a) -> int64 {
+    $var: int64 acc <- 0;
+    $lang_block: ($lang <- "fortran", $kind <- "body", $name <- "sum_sq_f", $mode <- native_transpile, $capture <- [&a], $out <- [acc]) {
+        integer :: i
+        acc = 0_8
+        do i = 1, 5
+          acc = acc + int(a(i), 8) * int(a(i), 8)
+        end do
+    }
+    $ret acc;
+}
+```
+
+
+---
+
+# 27. EXTENDED SUPPORT (LATER)
+
+> **EXTENDED SUPPORT (LATER) - placeholder.** Languages beyond the 18 of Part 26 (examples that the owner may choose: Kotlin, Scala, Swift, Dart, PHP, Lua, Haskell, OCaml, Elixir, SQL dialects, shader languages, GPU languages such as CUDA, Triton and OpenCL C, assembly dialects, Objective-C, Pascal, Ada, COBOL) are **explicitly later**. Nothing in this part is implemented or scheduled; the older proposals of Section 14.2 (`go`, `cuda`, `triton`, `asm`, `js`/`ts`, `r`, `sql`) are reclassified: `go`, `js`, `ts`, `r` moved to base (Part 26); `cuda`, `triton`, `asm`, `sql` stay proposed and use the procedure below. The procedure makes adding a language **mechanical**: a language is added by supplying data and a conformance set, not by changing the engine.
+
+## 27.1 What a new language must provide
+
+| # | Deliverable | Content | Checked by |
+| :-: | :--- | :--- | :--- |
+| 1 | registry entry | `$lang` string (snake_case), `lang_id` in `19..63` (claimed in the registry table of VBF 32 Section 2.1), dialect words, file extensions, comment prefix for host-file markers, fence tag | table check in the doc validator |
+| 2 | provider row(s) | row(s) in the closed provider table (Part 24.2): name, languages served, role, probe argument vector (no string program), version pattern and minimum, executable names, `tool_id` in `23..127` | presence tests (Section 24.9 set instantiated for the language) |
+| 3 | front end probe | capability probes (standard flag, target, pinned probe **file**), expected outputs | `V3` of Section 24.4 |
+| 4 | lowering table | the nine-part section of Part 26 (`26.k.1` to `26.k.9`): base subset with levels L0 to L3 and REFUSED rows, VBF mapping by topic, closed runtime-support names `frt_<lang>_<name>` with exec classes | section completeness check (all nine headings, all tables) |
+| 5 | marshaling rules | the Vetra type to language type table with classes Z/V/C/H/X for every Vetra type of Section 21.5 | conformance set item 3 |
+| 6 | `FTYP` mapping | which `fkind` rows its types use; any new `fkind` needs a VBF revision (add-only, VBF 32 Section 4) | verifier `V19.13` to `V19.16` |
+| 7 | DCVBF items | language items `0x20` and up of `RFRC` (Part 23.4) | DCVBF check 18 |
+| 8 | emission table | `.vemt` file (VBF 34 Section 2): type, operation, control flow, naming, profile, idiom, residual rows; shim set | table verification (VBF 34 Section 8) |
+| 9 | exploit-class review | which PGX rules bite, the forbidden API list (PGX-1 to PGX-3, PGX-10), the sandbox form | review checklist of Part 24.8 |
+| 10 | conformance set | the language rows of Section 28.2 (a minimum of 12 programs: scalars, control flow, strings, collections, errors, concurrency or its refusal, a boundary marshal round trip, a presence failure, a forbidden construct, a determinism run, a recovery recompile, an emission round trip) with expected results | `vetra translate --conformance <lang>` |
+
+## 27.2 Extension procedure
+
+1. **Claim**: propose `lang_id` and provider rows (owner decision, recorded as an `R15-POLY-nn` id in the pending list of the VBF set).
+2. **Write the section** from the template of Part 26 (a draft is accepted only complete).
+3. **Add data**: provider row, lowering table, marshaling table, `.vemt`, construct items; none of them requires an engine code change if the language fits an existing **lowering family** of Part 23.2 (C-like, managed, systems, dynamic, markup, assembly-like, array-semantics); a language that needs a new `FTYP` kind, a new runtime-support domain model or a new VBF operation needs a VBF revision first (add-only).
+4. **Conformance**: all rows of Section 28.2 pass on a host that has the provider; hosts without it mark the rows "expected by reasoning" and the language stays `experimental`.
+5. **Registration**: errors reuse `PolyglotError`; only a language-specific code needs a new row in the band (Section 28.5); the support level moves `experimental` -> `base` by owner decision.
+6. **Refusals stay**: an extended language gets no exception from PGX-1 to PGX-11 or from the presence rule.
+
+If any deliverable is missing the engine reports `ERR_TRANSLATE_EXTENSION_INCOMPLETE` naming it and the language stays unavailable (never partially enabled).
+
+---
+
+# 28. COVERAGE MATRIX, CONFORMANCE, GLOSSARY AND ERROR CODES
+
+## 28.1 Coverage matrix (language x feature)
+
+Legend: `Y` supported in the base; `S` supported for a subset (see Section 26.k.1); `L3` only as a sealed payload under `vm_bridge`; `-` refused or not applicable. Columns: **front end** probe in the table; **A to D** modes (Section 3); **Lower** = lowering to VBF at L1/L2; **Fused** = usable in a fused unit; **Emit** = emission target; **Recov** = DCVBF records; **Sandbox** = class 3 or 4 isolation possible; **Async**; **Exc** = exceptions inside the block; **Gen** = generics/templates.
+
+| Language | FE probe | A | B | C | D | Lower | Fused | Emit | Recov | Sandbox | Async | Exc | Gen |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| C | Y | Y | Y | Y | - | Y | Y | Y | Y | Y (wasm/process) | S (atomics, threads) | - | - |
+| C++ | Y | S | Y | Y | - | S | Y | Y | Y | Y | S | S | S (instances) |
+| C# | Y | Y | - | - | Y | S | Y | Y | Y | Y | S | Y | S |
+| Java | Y | Y | - | - | Y | S | Y | Y | Y | Y | S | Y | S (erasure) |
+| Rust | Y | Y | Y | Y | - | S | Y | Y | Y | Y | S | S (panic as trap) | S |
+| Go | Y | Y | - | Y | - | S | Y | Y | Y | Y | Y | S | S |
+| JavaScript | Y | S | - | - | Y | S | Y | Y | Y | Y | S | S | - |
+| TypeScript | Y | S | - | - | Y | S | Y | Y | Y | Y | S | S | - (erased) |
+| HTML | Y | Y | - | - | - | S (const tree) | Y | data only | Y | n/a | - | - | - |
+| CSS | Y | Y | - | - | - | S (tables) | Y | data only | Y | n/a | - | - | - |
+| WebAssembly | Y | Y | - | - | Y | Y | Y | Y (text) | Y | Y (native) | S | S | - |
+| Python | Y | S | - | - | Y | S | Y | Y | Y | Y | S | S | S |
+| R | Y | S | - | - | Y | S | Y | Y | Y | Y | - | S | - |
+| Ruby | Y | S | - | - | Y | S | Y | Y | Y | Y | S | S | - |
+| Perl | Y | S | - | - | Y | S | Y | Y | Y | Y | - | S | - |
+| Zig | Y | Y | Y | - | - | S | Y | Y | Y | Y | S | S (error unions) | S |
+| Julia | Y | S | - | - | Y | S | Y | Y | Y | Y | S | S | S |
+| Fortran | Y | Y | Y | Y | - | S | Y | Y | Y | Y | - | - | - |
+
+Summary: 18 languages; 22 provider rows; native transpile is available for all 18 (as a subset for the dynamic and managed languages and for C++); on the dev host 10 languages are usable (C, C++, Java, Rust, Go, JavaScript, Python, Perl with installed tools, HTML and CSS with the built-in provider) and 8 (C#, TypeScript, WebAssembly, R, Ruby, Zig, Julia, Fortran) report `ERR_TRANSLATE_FRONTEND_MISSING`; no language reaches reflection or eval.
+
+## 28.2 Conformance set
+
+All tests are named without digits or hyphens; programs live in the language sections (26.k.9) and in the files referenced below. The set is run for every language whose provider is present; a language whose provider is absent runs only the presence rows.
+
+| Group | Tests | Content | Expected |
+| :--- | :--- | :--- | :--- |
+| Presence | the nine rows of Section 24.9 and `presence_<lang>_missing_error` per absent language | error and diagnostic form | Section 24.9 |
+| Fusion syntax | `fusion_brace_block_parses`, `fusion_fence_unterminated`, `fusion_block_name_duplicate`, `fusion_property_invalid_for_kind`, `fusion_unbound_capture`, `fusion_export_collision`, `fusion_nesting_denied`, `fusion_import_cycle` | Section 21.2 to 21.8 | the named error or acceptance |
+| Marshaling | `marshal_matrix_complete` (every cell of Section 21.5 has a rule), `marshal_int64_to_javascript_bigint`, `marshal_str_to_java_utf16`, `marshal_fortran_column_major_view`, `marshal_lossy_needs_cast` | Section 21.5 | per cell |
+| Ordering | `order_body_blocks_in_statement_order`, `order_init_phase_topological`, `order_outs_written_at_block_end` | Section 21.6 | per rule |
+| Pipeline | `pipeline_vbf_path_and_interpreter_agree`, `pipeline_tiered_and_native_agree`, `pipeline_direct_refused_for_native_transpile`, `pipeline_cache_key_changes_with_pin`, `pipeline_cache_reuse_same_block`, `pipeline_deterministic_twice` | Part 22 | identical results and hashes |
+| Lowering | per language, from 26.k.9 (for example `lower_c_dot_product`, `lower_java_sum_squares`, `lower_rust_panic_converted`, `lower_python_floor_division`, `lower_go_worker_pool`, `lower_wasm_double`) | Part 23 | values recorded in the sections (host runs are real; the others by reasoning) |
+| Refusals | `forbid_python_eval`, `forbid_js_function_constructor`, `forbid_java_class_for_name`, `forbid_ruby_send_computed`, `forbid_perl_string_eval`, `forbid_r_parse_eval`, `forbid_c_dlopen_runtime_string`, `forbid_go_plugin_open`, `forbid_pickle_input` | PGX-1 to PGX-3, PGX-10 | `ERR_TRANSLATE_LOWERING_FORBIDDEN` |
+| Format | `vbf_pglm_roundtrip`, `vbf_ftyp_roundtrip`, `vbf_frit_unknown_rt_id_refused`, `vbf_fpay_hash_mismatch_refused`, `vbf_verifier_check_nineteen_negative_cases` (one per rule `V19.01` to `V19.36`), `dcvbf_rfbl_hash_binding`, `dcvbf_rfmp_span_resolution`, `dcvbf_foreign_recompile_with_tool`, `dcvbf_foreign_recompile_tool_absent` | VBF 32, DCVBF 24 | per rule |
+| Emission | `emit_example_to_javascript` (VBF 33 Section 6, run with node: `61`), `emit_relooper_irreducible_dispatch_loop`, `emit_idiom_requires_records`, `emit_residual_refused_strict`, `emit_shim_semantics_vectors`, `emit_profile_levels_behave_equal`, `emit_name_collision` | Part 25 | per row |
+| Security | `security_front_end_no_network`, `security_probe_no_string_program`, `security_env_cc_ignored`, `security_block_text_limit`, `security_payload_run_by_index_only` | Part 24.8 | per rule |
+
+The doc-block check of the front end corpus covers the `vetra` blocks of Parts 21 to 30 and the language sections (`vetra/tests/platform/vdk/frontend/corpus.sh`, doc-block step); the fence-form examples are `vetra_fence` and are not parsed until the front end accepts `$fence` (Section 21.1).
+
+## 28.3 Glossary of new terms
+
+| Term | Definition |
+| :--- | :--- |
+| fused unit | a Vetra unit containing foreign blocks (Part 21) |
+| foreign block (block) | one foreign-language text region with properties; kinds `decl`, `body`, `expr`, `host` |
+| fusion namespace | `<block name>.<symbol>`: where a block's exports live in the unit |
+| fence form | block delimited by a tag line instead of braces (proposed) |
+| host-file form | foreign file with Vetra parts marked by comment markers (proposed) |
+| lowering level (L0 to L3) | `abi_stub`, `typed_core`, `runtime_assisted`, `sealed_payload` (Section 23.1) |
+| residual construct (lowering) | a foreign construct kept at L3 as a sealed payload |
+| residual construct (emission) | a VBF construct with no row and no shim in the target table |
+| sealed payload | build-time precompiled foreign artifact stored hash-addressed in `FPAY`, run only by `pay.run` index |
+| runtime-support import | closed native import `frt_<lang>_<name>` of a language's support namespace; described by `FRIT` |
+| foreign domain | runtime attachment scope entered by `frt.enter` (thread attach, GIL state, handle scope) |
+| marshal class | Z zero-copy, V borrowed view, C copy, H opaque handle, X rejected |
+| polyglot manifest (`PGLM`) | core section: languages, tool pins, blocks of a module |
+| foreign type descriptor (`FTYP`) | core section: marshaling facts for a `TYPS` entry |
+| emission hint (`EMHT`) | non-core advisory section for readable emission |
+| closed provider table | compiled-in table of the only tools the engine may run (Part 24.2) |
+| pin / pin file | exact version and hash record per language provider (`translate.pins`) |
+| presence rule | no front end present, no translation: a defined error, never a fallback |
+| probe | fixed argument-vector run that reports a tool's version and capabilities |
+| pivot | the VBF stage between foreign code and compiled code; `--pivot=direct` skips it for eligible blocks |
+| direct path | `code -> compiled code -> executed code` without VBF (jit_compile/ffi_direct blocks only) |
+| emission table (`.vemt`) | per-target data mapping VBF to source templates |
+| emission profile | `compact`, `readable`, `idiom`, `strict`, `lenient` |
+| lowering shim | target-language function implementing a VBF semantic the target lacks |
+| prelude | the emitted block of shims |
+| dispatch loop | emitted `while`/`switch` form for irreducible regions |
+| result-value form | error convention without exceptions: calls return `fresult` and are checked |
+| idiom skeleton | template reproducing an original source construct from `RFRC` |
+| `PGX-n` | exploit-class rules of this engine (Part 24.8) |
+| boundary depth | number of nested cross-block calls (limit 8) |
+| isolation class | 0 `in_domain` to 4 `wasm` (Section 21.7) |
+
+## 28.4 Error code table
+
+Existing `TranslateError` (Section 16.3, band `E9880..E9899`, 18 of 20 used) is unchanged. The new enum `PolyglotError` carries **39** variants in the band claimed in Section 28.5 (`E1-1000..E1-1079`: code = `E1-<offset>`). Variants are listed with their offset and the Part that raises them.
+
+| Code | Variant | Raised by | Condition |
+| :-: | :--- | :-: | :--- |
+| `E1-1000` | `ERR_TRANSLATE_FRONTEND_MISSING` | 24 | no provider found for the language (never falls back) |
+| `E1-1001` | `ERR_TRANSLATE_FRONTEND_VERSION_UNSUPPORTED` | 24 | found, outside the pinned range or below the minimum |
+| `E1-1002` | `ERR_TRANSLATE_FRONTEND_HASH_MISMATCH` | 24 | executable hash differs from the pin |
+| `E1-1003` | `ERR_TRANSLATE_FRONTEND_PROBE_FAILED` | 24 | probe spawn failure, timeout, garbage output |
+| `E1-1004` | `ERR_TRANSLATE_FRONTEND_CAPABILITY_MISSING` | 24 | tool lacks a needed capability (standard, target) |
+| `E1-1005` | `ERR_TRANSLATE_PROVIDER_NOT_IN_TABLE` | 24 | provider name or `tool_id` outside the closed table |
+| `E1-1006` | `ERR_TRANSLATE_PIN_FILE_INVALID` | 24 | malformed pin file or release build without exact pin |
+| `E1-1007` | `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` | 24 | vendored artifact missing while offline |
+| `E1-1008` | `ERR_TRANSLATE_BLOCK_SYNTAX` | 21 | invalid block header, property or kind |
+| `E1-1009` | `ERR_TRANSLATE_BLOCK_NAME_DUPLICATE` | 21 | two blocks with one name |
+| `E1-1010` | `ERR_TRANSLATE_BLOCK_FENCE_UNTERMINATED` | 21 | fence tag line never found |
+| `E1-1011` | `ERR_TRANSLATE_BLOCK_SCOPE_VIOLATION` | 21 | unbound capture, unexported symbol, name collision, overlapping block ranges |
+| `E1-1012` | `ERR_TRANSLATE_BLOCK_CYCLE` | 21 | `$import` cycle or boundary call cycle through native bodies |
+| `E1-1013` | `ERR_TRANSLATE_BLOCK_NESTING_DENIED` | 21 | textual nesting or depth above 8 |
+| `E1-1014` | `ERR_TRANSLATE_BLOCK_ISOLATION_VIOLATION` | 21 | pointer across class 3 or 4, lowered isolation |
+| `E1-1015` | `ERR_TRANSLATE_BLOCK_LIMIT_EXCEEDED` | 21 | block count, text size or decoding bound exceeded |
+| `E1-1016` | `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` | 21 | type pair has no rule (class X) |
+| `E1-1017` | `ERR_TRANSLATE_MARSHAL_LOSSY` | 21 | lossy conversion without cast |
+| `E1-1018` | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` | 23 | construct outside the base subset |
+| `E1-1019` | `ERR_TRANSLATE_LOWERING_FORBIDDEN` | 23 | exploit-class construct (eval, reflection by name, dynamic load, unsafe deserialization) |
+| `E1-1020` | `ERR_TRANSLATE_LOWERING_RUNTIME_IMPORT_UNKNOWN` | 23 | `frt_` name or `rt_id` not in the closed table |
+| `E1-1021` | `ERR_TRANSLATE_LOWERING_LAYOUT_MISMATCH` | 23 | foreign layout disagrees with the lowered type |
+| `E1-1022` | `ERR_TRANSLATE_LOWERING_EH_UNSUPPORTED` | 23 | exception construct cannot be encoded (unbalanced `frt.enter`/`leave`, misplaced pad use) |
+| `E1-1023` | `ERR_TRANSLATE_LOWERING_TOO_DYNAMIC` | 23 | needs L3 but the mode or policy forbids it |
+| `E1-1024` | `ERR_TRANSLATE_PAYLOAD_HASH_MISMATCH` | 23 | `FPAY` bytes or range inconsistent with hash |
+| `E1-1025` | `ERR_TRANSLATE_LINK_SYMBOL_CONFLICT` | 22 | duplicate strong symbol across blocks |
+| `E1-1026` | `ERR_TRANSLATE_LINK_ABI_MISMATCH` | 22 | pins, dialects or ABIs disagree across modules |
+| `E1-1027` | `ERR_TRANSLATE_PIPELINE_MODE_CONFLICT` | 22 | mode, pivot or exec mode impossible for the unit |
+| `E1-1028` | `ERR_TRANSLATE_CACHE_KEY_MISMATCH` | 22 | cache entry key does not recompute |
+| `E1-1029` | `ERR_TRANSLATE_NONDETERMINISTIC` | 22 | two builds differ |
+| `E1-1030` | `ERR_TRANSLATE_EMIT_TARGET_UNKNOWN` | 25 | emission target not in the closed set |
+| `E1-1031` | `ERR_TRANSLATE_EMIT_UNREPRESENTABLE` | 25 | residual construct refused |
+| `E1-1032` | `ERR_TRANSLATE_EMIT_RELOOP_FAILED` | 25 | region above `reloop_limit` |
+| `E1-1033` | `ERR_TRANSLATE_EMIT_SHIM_MISSING` | 25 | table row needs an absent shim |
+| `E1-1034` | `ERR_TRANSLATE_EMIT_PROFILE_INVALID` | 25 | profile invalid for target, or table failed verification |
+| `E1-1035` | `ERR_TRANSLATE_EMIT_ROUNDTRIP_FAILED` | 25 | requested round-trip level not met |
+| `E1-1036` | `ERR_TRANSLATE_EMIT_NAME_COLLISION` | 25 | unresolvable name collision |
+| `E1-1037` | `ERR_TRANSLATE_RECOVERY_ABSENT` | 25 | idiom mode without DCVBF records |
+| `E1-1038` | `ERR_TRANSLATE_EXTENSION_INCOMPLETE` | 27 | extended language missing a deliverable |
+| `E1-1039` | `ERR_TRANSLATE_SANDBOX_REQUIRED` | 21, 24 | untrusted policy needs class 3 or 4 |
+
+Offsets `E1-1040..E1-1079` stay free for variants (slot width rule: `max(20, ceil(2 x 39 / 10) x 10)` = 80). Verifier failures of the new VBF sections surface as `ERR_INTERP_BYTECODE_VERIFY` (`E9467`) with these variants as cause; DCVBF failures reuse `DcvbfError` entries (the `E7680..E7699` band is full).
+
+## 28.5 Error band claim
+
+| Item | Value |
+| :--- | :--- |
+| enum | `PolyglotError` (underlying `uint64`, namespace 1) |
+| band | `@error_band("E1-1000..E1-1079")` (80 codes, 39 used) |
+| why this band | the domain block `E9700`-`E9899` of the engines is full (`TranslateError` `E9880..E9899` has 18 of 20 used); the classic reserved space `E15000`-`E18999` is kept for core-std growth; a new enum may not widen a full band (registry Section 8.1), so it takes a slot in namespace `1`, whose low range `E1-1`..`E1-99999` is reserved for standard libraries that do not fit the classic space (registry Section 8.5.5 rule 2); the slot is the first free 100-aligned block of that range (no `E1-<small>` slot is allocated yet) |
+| relation to `TranslateError` | independent band; `ERR_TRN_TOOLCHAIN_MISSING` (`E9881`) stays for descriptor imports with `ERR_TRANSLATE_FRONTEND_MISSING` as cause; `ERR_TRN_SANDBOX_VIOLATION` stays for runtime capability violations |
+| optional overflow of `TranslateError` | `overflow: "E1-988000000..E1-988000019"` is declared (the mirror of `E9880`, registry Section 8.5.6) for future `TranslateError` variants |
+| registration | **docs only**: no change to `vetra/platform/vre/registry/err.vrg` or any code; the claim is recorded as an add-only note at the end of [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) |
+| pending id | R15-POLY-08: the registry owner confirms the slot |
+
+## 28.6 Pending convention ids introduced
+
+| Id | Subject |
+| :-: | :--- |
+| R15-POLY-01 | `$lang` ids `csharp`, `java`, `go`, `js`, `ts`, `html`, `css`, `r`, `ruby`, `perl`, `fortran` in the conventions registry |
+| R15-POLY-02 | VBF section kinds 17 to 20 and 45, feature bit 18, opcodes `1F0` to `1F4` |
+| R15-POLY-03 | DCVBF text segments `S9` to `S13` |
+| R15-POLY-04 | foreign construct code space of `RFRC` |
+| R15-POLY-05 | `DCVM` `section_count` limit raised from 13 to 20 |
+| R15-POLY-06 | fence, host-file and multi-language-file forms in the front end grammar; `$lang_block` property set |
+| R15-POLY-07 | provider probe spelling for `builtin_markup`; `vetra translate` subcommands |
+| R15-POLY-08 | `PolyglotError` band slot |
+
+---
+
+# 29. CROSS-REFERENCES (PARTS 21 TO 30)
+
+| Topic | Document |
+| :--- | :--- |
+| VBF new sections, ops, verifier rules | [`../platform/vbf/32-polyglot-sections-and-foreign-lowering.md`](../platform/vbf/32-polyglot-sections-and-foreign-lowering.md) |
+| worked example (C and Python block, VBF text, JavaScript emission) | [`../platform/vbf/33-polyglot-worked-example.md`](../platform/vbf/33-polyglot-worked-example.md) |
+| emission tables, relooper, shims | [`../platform/vbf/34-emission-tables-and-structured-control-flow.md`](../platform/vbf/34-emission-tables-and-structured-control-flow.md) |
+| DCVBF foreign records and example | [`../platform/dcvbf/24-foreign-recovery-records.md`](../platform/dcvbf/24-foreign-recovery-records.md), [`../platform/dcvbf/25-polyglot-recovery-worked-example.md`](../platform/dcvbf/25-polyglot-recovery-worked-example.md) |
+| VBF container, sections, features, verifier | [`../platform/vbf/3-container-header-and-section-table.md`](../platform/vbf/3-container-header-and-section-table.md), [`../platform/vbf/13-verifier-rules-and-errors.md`](../platform/vbf/13-verifier-rules-and-errors.md), [`../platform/vbf/17-textual-form-vbfs.md`](../platform/vbf/17-textual-form-vbfs.md), [`../platform/vbf/16-libraries-modules-and-linking.md`](../platform/vbf/16-libraries-modules-and-linking.md) |
+| DCVBF recovery set | [`../platform/dcvbf/2-relation-to-vbf-and-extension-mechanism.md`](../platform/dcvbf/2-relation-to-vbf-and-extension-mechanism.md), [`../platform/dcvbf/22-alternative-source-forms.md`](../platform/dcvbf/22-alternative-source-forms.md), [`../platform/dcvbf/23-instantiation-provenance-and-class-descriptors.md`](../platform/dcvbf/23-instantiation-provenance-and-class-descriptors.md) |
+| execution modes of VBF | [`../platform/vvm/37-vbf-executor-execution-modes-and-tiering.md`](../platform/vvm/37-vbf-executor-execution-modes-and-tiering.md) |
+| front end doc-block classification | [`../platform/vdk/19-frontend-conformance-classification.md`](../platform/vdk/19-frontend-conformance-classification.md) |
+| unified value container (bounds, canonical rules) | [`../conventions/unified-value-container-format.md`](../conventions/unified-value-container-format.md) |
+| exploit-class rules | [`memory-safety.md`](memory-safety.md) Section 18.11 |
+| error registry and the band claim | [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md), `platform/vre/10-error-registry-vrg-format.md` |
+| foreign standard libraries (ledger) | [`../std/ledger`](../std/ledger) (Section 18.8 also: `ledgers/engines__translational-engine.md`) |
+| imports and descriptors | [`../conventions/imports-and-exports.md`](../conventions/imports-and-exports.md) Section 3 |
+| execution classes, foreign-call ring | [`execution-engine.md`](execution-engine.md) |
+| compilation engine (VIR, VBF streaming) | [`compilation-engine.md`](compilation-engine.md) |
+
+`std/net/directory_services` is unrelated to this part.
+
+---
+
+# 30. IMPLEMENTATION BACKLOG (NOTHING IS IMPLEMENTED BY THIS DOCUMENT)
+
+Added after the documentation is complete. Modules are proposed under `vetra/platform/vdk/translational/` (the module path of the addendum above) and the VBF/DCVBF trees; none exists yet. Order is dependency order; each item lists its tests.
+
+| # | Item | Module (proposed) | Depends on | Tests |
+| :-: | :--- | :--- | :-: | :--- |
+| 1 | closed provider table, probe runner, pin file parser, discovery, presence errors, diagnostics | `translational/provider` | none | Section 24.9 set |
+| 2 | block splitter (brace form; then fence, host-file, multi-language file), property validation, scope/namespace resolution, init order, isolation classes | `translational/fusion` | front end grammar change (R15-POLY-06) | fusion syntax group |
+| 3 | VBF section codecs: `PGLM`, `FTYP`, `FRIT`, `FPAY`, `EMHT`, feature `POLY`, ops `frt.enter`/`frt.leave`/`pay.run`/`exc.class`/`frt.poll`, text form declarations | `vbf/polyglot` | none (format) | `vbf_*` rows |
+| 4 | verifier check 19 (`V19.01` to `V19.36`) with negative cases | `vbf/verifier` | 3 | `vbf_verifier_check_nineteen_negative_cases` |
+| 5 | boundary stub generator and marshaling tables (Z/V/C/H/X), `FTYP` builder | `translational/marshal` | 3 | marshaling group; ABI corpus of Section 18.6 |
+| 6 | C front end (clang provider) to VBF at L1/L0, then C++ instances | `translational/frontend_c` | 1, 3, 5 | C and C++ rows of Section 28.2 |
+| 7 | Rust, Zig, Go, Fortran front ends | `translational/frontend_systems`, `frontend_fortran` | 6 | per-language rows |
+| 8 | wasm reader and lowering (op by op), capability sandbox | `translational/frontend_wasm` | 3, 5 | wasm rows |
+| 9 | dynamic-language front ends: Python, JavaScript, TypeScript, Ruby, Perl, R, Julia (typed subset lowering, L3 payload builder, vetting tables) | `translational/frontend_dynamic` | 3, 5 | dynamic rows, refusal group |
+| 10 | managed-language front ends: Java, C# (class-file and IL readers, managed arena runtime support) | `translational/frontend_managed` | 3, 5 | managed rows |
+| 11 | markup front ends: HTML, CSS (constant trees, cascade resolver) | `translational/frontend_markup` | 3 | markup rows |
+| 12 | runtime-support libraries `frt_<lang>_<name>` per language (closed tables compiled into the engine) | `translational/runtime_support` | 3 | per-language rows |
+| 13 | link passes P5 (type unification, import resolution, stub inlining, manifest merge) and the unit pipeline P0 to P8 with cache keys and determinism check | `translational/pipeline` | 2 to 12 | pipeline group |
+| 14 | CLI: `vetra translate` (`--pivot`, `--recover`, `--offline`, `--untrusted`, `--pin-update`, `--verify-determinism`, `--conformance`) and flags of the exec-mode launcher | `cli` | 13 | CLI tests |
+| 15 | DCVBF writers/readers `RFBL`, `RFMP`, `RFNM`, `RFRC`, text segments, check 18 rows `VR-20` to `VR-26`, recompile check | `dcvbf/foreign` | 3, 6 | `dcvbf_*` rows |
+| 16 | emission: `.vemt` loader and verifier, template expander, relooper, shim collector, profiles; tables for JavaScript, Python, C, Rust, Go, wasm text first, then the rest | `translational/emit`, `translational/emit_tables` | 3 | emission group |
+| 17 | idiom-preserving emission and round-trip levels using DCVBF | `translational/emit` | 15, 16 | emission group |
+| 18 | extension procedure checker (`ERR_TRANSLATE_EXTENSION_INCOMPLETE`) | `translational/extension` | 1, 16 | Section 27 checks |
+| 19 | rigorous end-to-end suite across all groups (after the implementation items) | `tests/platform/vdk/translational` | all | whole Section 28.2 |
+
+Rules for the build (per the project policy): implement items with small tests first, run the rigorous end-to-end suite at the end; no foreign tool is vendored by the engine; every provider interaction goes through item 1; every new numeric error code is registered in the registry only when the band slot of Section 28.5 is confirmed.
+
+## 30.1 Open questions for the owner
+
+1. Confirm the surface keyword: keep `$lang_block` with `$kind` (this document) or introduce a separate `$foreign` keyword.
+2. Confirm the fence tag alphabet (`[A-Z_]{3,32}`) and the host-file marker spelling.
+3. Confirm the VBF kind numbers 17 to 20 and 45, feature bit 18, opcodes `1F0` to `1F4`, and DCVBF kinds 68 to 71 with bits 4096 to 32768.
+4. Confirm the `PolyglotError` slot `E1-1000..E1-1079` (or give a classic slot).
+5. Confirm the Java `vm_bridge` (`java_vm`) and C# `dotnet_sdk` providers, which this document admits although Section 18.1 says "no JVM bridge".
+6. Release builds require exact pins (policy 0 or 2): confirm.
+7. HTML and CSS as base languages with the built-in provider only: confirm they are not emission targets for code.
+8. `DCVM` `section_count` limit (13 to 20) and text segments `S9` to `S13`.
+9. Whether `--pivot=direct` should exist at all (it loses VBF, DCVBF and cross-ISA re-materialisation).

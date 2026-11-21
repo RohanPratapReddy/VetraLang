@@ -266,6 +266,9 @@ VBF (Vetra Bytecode Format): the compact, platform-independent, canonical interm
 | `vbf/21-security-considerations.md` | threats, hardening, limits; VLZ decoder limits, nameless modules, import closure, uid overflow |
 | `vbf/22-comparison-with-other-formats.md` | WebAssembly, JVM, LLVM bitcode, CIL, SPIR-V |
 | `vbf/23-implementation-status-and-pending-conventions.md` | status, conflicts, pending ids, integration lists |
+| `vbf/32-polyglot-sections-and-foreign-lowering.md` | polyglot sections `PGLM`, `FTYP`, `FRIT`, `FPAY`, `EMHT`, feature `POLY`, operations `1F0` to `1F4`, verifier check 19 (`V19.nn`) (design, add-only; files 24 to 31 are listed in the VBF entry file) |
+| `vbf/33-polyglot-worked-example.md` | fused C and Python unit: VBF text, section bytes, reverse emission to JavaScript |
+| `vbf/34-emission-tables-and-structured-control-flow.md` | emission table file `.vemt`, structured control flow recovery, lowering shims, residual constructs |
 
 ## 4.7 Recoverable bytecode set (`dcvbf/`, 19 files, design)
 
@@ -292,6 +295,8 @@ DCVBF (Dual Conversion Vetra Bytecode Format): a VBF module plus encrypted recov
 | `dcvbf/17-versioning-and-compatibility.md` | versions, features, unknown content |
 | `dcvbf/18-comparison-with-other-formats.md` | source maps, ProGuard mappings, .NET PDBs, WASM name sections |
 | `dcvbf/19-status-licensing-and-pending-conventions.md` | status, licensing note, pending ids `R14-DCV2-nn` and `R10-DCV-nn`, integration list |
+| `dcvbf/24-foreign-recovery-records.md` | kinds 68 to 71 `RFBL`, `RFMP`, `RFNM`, `RFRC`: foreign block source, spans, names, construct records (design, add-only; files 20 to 23 are listed in the DCVBF entry file) |
+| `dcvbf/25-polyglot-recovery-worked-example.md` | the records of the C and Python fused unit |
 
 ---
 
@@ -432,6 +437,7 @@ Each series is listed with its subjects in the file named in the last column; th
 | `R10-DCV-nn` | 01 to 15 | DCVBF set and the VC files | [`dcvbf/19-status-licensing-and-pending-conventions.md`](dcvbf/19-status-licensing-and-pending-conventions.md) Section 2; VC subset in [`seal/21-vc-conformance-and-pending.md`](seal/21-vc-conformance-and-pending.md) Section 5 |
 | `R14-VBF2-nn` | 01 to 18 | VBF 2.0 redesign | [`vbf/23-implementation-status-and-pending-conventions.md`](vbf/23-implementation-status-and-pending-conventions.md) Section 3.1 |
 | `R14-DCV2-nn` | 01 to 11 | DCVBF 2.0 redesign | [`dcvbf/19-status-licensing-and-pending-conventions.md`](dcvbf/19-status-licensing-and-pending-conventions.md) Section 2.1 |
+| `R15-POLY-nn` | 01 to 08 | polyglot / translational engine expansion | [`../engines/translational-engine.md`](../engines/translational-engine.md) Part 28.6 |
 | `R11-NAME-nn` | 01 to 07 | naming conventions | [`../conventions/naming-and-identifiers.md`](../conventions/naming-and-identifiers.md) Section 13 |
 | `R12-STR-nn` | 01 to 15 | strings and encoding (std strings library) | [`../std/core/std-string-methods-library.md`](../std/core/std-string-methods-library.md) Section 30 |
 

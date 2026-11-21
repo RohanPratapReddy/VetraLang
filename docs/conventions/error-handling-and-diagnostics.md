@@ -1759,7 +1759,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | `E9000`-`E9199` | Tensor engine / vector / matrix / polynomial (E9001-E9007, E9101-E9109) + enums | 24 | assigned |
 | `E9200`-`E9299` | Compiler / driver / test toolchain engines (E9201) + enums | 68 | assigned |
 | `E9300`-`E9399` | Bootstrap targets & backend gates (E9301, E9302) | 38 | assigned |
-| `E9400`-`E9499` | Debug, execution and interpreter engine enums | 50 | assigned |
+| `E9400`-`E9499` | Debug, execution and interpreter engine enums | 51 | assigned |
 | `E9500`-`E9599` | Accelerator target gates (E9501 NEFF partition bounds) + ML dispatch / preprocessing / cluster-manifold over | 35 | assigned |
 | `E9600`-`E9699` | ML/DL runtime (MlError E9600..E9619; E9600 NotFitted, E9601 ConvergenceWarning) | 25 | assigned |
 | `E9700`-`E9899` | Network / process / security / distribution engines (E9701 TinyPtrOutOfRange) | 107 | assigned |
@@ -1844,7 +1844,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 63 | `platform/vvm/memory` | 23 | 7 | 401-8358 |
 | 64 | `platform/vvm/routing` | 29 | 22 | 9900-9928 |
 | 65 | `platform/vvm/traps` | 7 | 5 | 9230-9477 |
-| 66 | `platform/vvm/vbf_interpreter` | 10 | 5 | 9460-9469 |
+| 66 | `platform/vvm/vbf_interpreter` | 11 | 6 | 9460-9470 |
 | 67 | `std/backend/api` | 21 | 21 | 10410-10430 |
 | 68 | `std/backend/backend` | 31 | 30 | 10380-10410 |
 | 69 | `std/backend/desktop` | 21 | 21 | 10500-10520 |
@@ -1978,3 +1978,14 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | Band | Domain | Owner doc | Enum |
 | :--- | :--- | :--- | :--- |
 | `E9900`–`E9979` | Unified compute and memory: backend targets, scheduling, residency, command routing, device and kernel security | [`../platform/vvm/33-unified-compute-and-memory-command-routing.md`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) Section 10 | `UnifiedComputeError` `E9900..E9928` used, `E9929..E9979` free; `E9980`–`E9999` stays reserved. The earlier "Reserved `E9900`–`E9999`" lines above are narrowed accordingly once the owner confirms. |
+
+---
+
+## ADDENDUM (add-only): `PolyglotError` BAND CLAIM `E1-1000..E1-1079` (docs only, nothing registered in code)
+
+| Band | Domain | Owner doc | Enum | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| `E1-1000`..`E1-1079` | Translational engine, fused polyglot code: presence rule and closed provider table (`E1-1000..E1-1007`), fused block syntax and scope (`E1-1008..E1-1017`), foreign lowering and payloads (`E1-1018..E1-1024`), link and pipeline (`E1-1025..E1-1029`), reverse emission (`E1-1030..E1-1037`), extension and sandbox (`E1-1038..E1-1039`); `E1-1040..E1-1079` free | [`../engines/translational-engine.md`](../engines/translational-engine.md) Part 28.4 and 28.5 | `PolyglotError` (`uint64`, 39 variants, slot width 80) | **claimed in documentation (PENDING R15-POLY-08)**; not present in `platform/vre/registry/err.vrg` |
+
+Reasoning (registry Sections 8.1, 8.5.5, 8.5.6): the engines block `E9700`-`E9899` is full (`TranslateError` `E9880..E9899` has 18 of 20 used and keeps its band; its mirror `E1-988000000..E1-988000019` is declared for future variants), the classic space `E15000`-`E18999` stays reserved for core-std growth, and a new enum may not widen a full band, so the new enum takes the first free 100-aligned block of the namespace `1` range `E1-1`..`E1-99999`. Verifier failures of the new VBF sections use `ERR_INTERP_BYTECODE_VERIFY` (`E9467`) with a `PolyglotError` cause; DCVBF failures reuse `DcvbfError` entries.
+
