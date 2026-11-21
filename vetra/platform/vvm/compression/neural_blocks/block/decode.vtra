@@ -1,0 +1,36 @@
+$lang: 1;
+# decode.vtra (module block): decode of one stored block with its directory entry; checks the stored crc, the exact fit of the token coder (mode 0), the token count and the restored crc.
+#   cmp_nb_block_decode(&CmpTf t, &CmpNbEntry e, &[uint8] stored, &[uint8] out) -> int64
+#       stored.len must equal e.stored_len, out.len >= e.orig_len; ERR_CMP_CHECKSUM_MISMATCH (stored or restored crc), ERR_CMP_BAD_FRAME (length, exact fit, target), ERR_CMP_MODEL_MISMATCH (no predictor)
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::neural::transformer;
+$import: $vvm::compression::base::neural::token_coder;
+$import: ../directory/entry;
+
+$fn:"cmp_nb_block_decode"(&CmpTf t, &CmpNbEntry e, &[uint8] stored, &[uint8] out) -> int64 {
+    $var: CmpTac ta; $var: uint64 j <- 0; $var: uint64 tg <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 mid <- 0; $var: uint64 n <- e.orig_len;
+    $if (stored.len != e.stored_len || e.stored_len == 0 || out.len < n || n == 0 || n > 65536 || e.token_count != n) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cmp_crc(stored) != e.stored_crc) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    $if (e.mode == CMP_NB_MODE_RAW) {
+        $if (e.stored_len != n) { $ret ERR_CMP_BAD_FRAME; }
+        $while (j < n) { out[j] <- stored[j]; j += 1; }
+    } $else {
+        $if (e.mode != CMP_NB_MODE_CODED) { $ret ERR_CMP_BAD_FRAME; }
+        $if (t.ready == 0) { $ret ERR_CMP_MODEL_MISMATCH; }
+        cmp_tf_reset(t); cmp_tac_dec_init(&ta, stored);
+        $while (j < n) {
+            cmp_tf_predict(t);
+            tg <- cmp_tac_target(&ta);
+            $if (tg >= 16777216) { $ret ERR_CMP_BAD_FRAME; }
+            lo <- 0; hi <- 256;
+            $while (hi - lo > 1) { mid <- (lo + hi) >&s 1; $if (t.cdf[mid] <= tg) { lo <- mid; } $else { hi <- mid; } }
+            cmp_tac_decode(&ta, stored, t.cdf[lo], t.cdf[lo + 1]);
+            cmp_tf_update(t, lo);
+            out[j] <- lo as uint8; j += 1;
+        }
+        $if (cmp_tac_exact(&ta, stored) == false) { $ret ERR_CMP_BAD_FRAME; }
+    }
+    $if (cmp_crc(out[0:n]) != e.orig_crc) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    $ret 0;
+}

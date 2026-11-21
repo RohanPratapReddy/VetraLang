@@ -1,0 +1,50 @@
+$lang: 1;
+# fixed.vtra (module planes): the split of 32 bit instruction words (kind 2), docs/platform/vvm/25 section 5. Groups of four little endian words (16 bytes): plane A = opcode bits 31..22 of each word, plane B = register bits 9..0, plane C = immediate bits 21..10; fields packed most significant bit first, 10 + 10 + 12 bits per word (5, 5 and 6 bytes per group). The tail is the bytes after the last whole group.
+#   cmp_cc_fixed_split(&[uint8] src, &[uint8] pa, &[uint8] pb, &[uint8] pc)       pa, pb of 5 * groups bytes and pc of 6 * groups bytes, zeroed by the callee
+#   cmp_cc_fixed_join(&[uint8] pa, &[uint8] pb, &[uint8] pc, uint64 groups, &[uint8] dst)     dst gets 16 * groups bytes
+$import: $vvm::compression::base::foundation::frame;
+
+$fn:"cmp_cc_bits_put"(&[uint8] b, uint64 pos, uint64 nbits, uint64 v) {
+    $var: uint64 i <- 0; $var: uint64 at <- 0;
+    $while (i < nbits) {
+        $if (((v >&s (nbits - 1 - i)) & 1) != 0) { at <- (pos + i) >&s 3; b[at] <- ((b[at] as uint64) | (128 >&s ((pos + i) & 7))) as uint8; }
+        i += 1;
+    }
+    $ret;
+}
+$fn:"cmp_cc_bits_get"(&[uint8] b, uint64 pos, uint64 nbits) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 p <- 0;
+    $while (i < nbits) { p <- pos + i; v <- (v <&s 1) | (((b[p >&s 3] as uint64) >&s (7 - (p & 7))) & 1); i += 1; }
+    $ret v;
+}
+$fn:"cmp_cc_fixed_split"(&[uint8] src, &[uint8] pa, &[uint8] pb, &[uint8] pc) {
+    $var: uint64 groups <- src.len // 16; $var: uint64 g <- 0; $var: uint64 j <- 0; $var: uint64 w <- 0; $var: uint64 i <- 0;
+    $while (i < 5 * groups) { pa[i] <- 0; pb[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 6 * groups) { pc[i] <- 0; i += 1; }
+    $while (g < groups) {
+        j <- 0;
+        $while (j < 4) {
+            w <- cmp_get32(src, 16 * g + 4 * j);
+            cmp_cc_bits_put(pa, 40 * g + 10 * j, 10, w >&s 22);
+            cmp_cc_bits_put(pb, 40 * g + 10 * j, 10, w & 0x3FF);
+            cmp_cc_bits_put(pc, 48 * g + 12 * j, 12, (w >&s 10) & 0xFFF);
+            j += 1;
+        }
+        g += 1;
+    }
+    $ret;
+}
+$fn:"cmp_cc_fixed_join"(&[uint8] pa, &[uint8] pb, &[uint8] pc, uint64 groups, &[uint8] dst) {
+    $var: uint64 g <- 0; $var: uint64 j <- 0; $var: uint64 w <- 0;
+    $while (g < groups) {
+        j <- 0;
+        $while (j < 4) {
+            w <- (cmp_cc_bits_get(pa, 40 * g + 10 * j, 10) <&s 22) | (cmp_cc_bits_get(pc, 48 * g + 12 * j, 12) <&s 10) | cmp_cc_bits_get(pb, 40 * g + 10 * j, 10);
+            cmp_put32(dst, 16 * g + 4 * j, w);
+            j += 1;
+        }
+        g += 1;
+    }
+    $ret;
+}

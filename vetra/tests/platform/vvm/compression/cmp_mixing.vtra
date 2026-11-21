@@ -1,0 +1,164 @@
+$lang: 9;
+# cmp_mixing : the log domain fusion of neural_mixing (docs/platform/vvm/25 section 3). Known answers: the integer log table and the boost table derived by hand, the coder bytes of an independent model (predictor, counts, boost rule and token coder re-written outside the repository); mixing off equals the plain predictor's known answer byte for byte; repetitive input shrinks; encoder and decoder equality; counter saturation; hostile coded bytes.
+$import: $tk::testkit;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::neural;
+$import: $vvm::compression::neural_mixing;
+
+$buf[uint8:8192] x_blob;
+$buf[uint8:4096] x_a;
+$buf[uint8:4096] x_o;
+$buf[uint8:8192] x_c;
+$buf[uint8:8192] x_d;
+$static: CmpTf x_t;
+$static: CmpMix x_m;
+$static: CmpMix x_n;
+$static: CmpRes x_r;
+
+$fn:"x_nib"(uint64 c) -> uint64 { $if (c >= 97) { $ret c - 87; } $ret c - 48; }
+$fn:"x_unhex"(&[uint8] dst, str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len // 2) { dst[i] <- (x_nib(s[2 * i] as uint64) * 16 + x_nib(s[2 * i + 1] as uint64)) as uint8; i += 1; }
+    $ret s.len // 2;
+}
+$fn:"x_hex_eq"(&[uint8] b, uint64 at, str s) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len // 2) { $if ((b[at + i] as uint64) != x_nib(s[2 * i] as uint64) * 16 + x_nib(s[2 * i + 1] as uint64)) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"x_mat"(&[uint8] b, uint64 at, uint64 dim, uint64 c1, uint64 c2, uint64 c3, uint64 m, uint64 o) -> uint64 {
+    $var: uint64 a <- 0; $var: uint64 j <- 0;
+    $while (a < dim) { j <- 0; $while (j < dim) { b[at + a * dim + j] <- ((((a * c1 + j * c2 + c3) % m) + 256 - o) & 255) as uint8; j += 1; } a += 1; }
+    $ret at + dim * dim;
+}
+$fn:"x_formula"(&[uint8] b, uint64 dim, uint64 win) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 at <- 16;
+    cmp_put32(b, 0, 0x57465456); b[4] <- 1; b[5] <- dim as uint8; b[6] <- win as uint8; b[7] <- 6; b[8] <- 4; b[9] <- 4; b[10] <- 4; b[11] <- 4; b[12] <- 6; b[13] <- 2; b[14] <- 0; b[15] <- 0;
+    i <- 0;
+    $while (i < 256) { j <- 0; $while (j < dim) { b[at] <- ((((i * 7 + j * 13 + 3) % 21) + 256 - 10) & 255) as uint8; at += 1; j += 1; } i += 1; }
+    i <- 0;
+    $while (i < win) { j <- 0; $while (j < dim) { b[at] <- ((((i * 5 + j * 3 + 1) % 9) + 256 - 4) & 255) as uint8; at += 1; j += 1; } i += 1; }
+    at <- x_mat(b, at, dim, 3, 5, 2, 7, 3);
+    at <- x_mat(b, at, dim, 5, 3, 1, 7, 3);
+    at <- x_mat(b, at, dim, 2, 7, 4, 9, 4);
+    at <- x_mat(b, at, dim, 4, 3, 5, 5, 2);
+    $ret at;
+}
+$fn:"x_same"(&[uint8] p, &[uint8] q, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (p[i] != q[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"x_copy"(&[uint8] dst, &[uint8] src, uint64 n) { $var: uint64 i <- 0; $while (i < n) { dst[i] <- src[i]; i += 1; } $ret; }
+$fn:"x_rep"(&[uint8] d, uint64 n) {
+    $var: uint64 i <- 0; $var: Arr[uint8:64] t;
+    x_unhex(t[0:64], "74686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672c2074686520656e642e20");
+    $while (i < n) { d[i] <- t[i % 54]; i += 1; }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 bn <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: int64 st <- 0; $var: uint64 bad <- 0; $var: uint64 cl <- 0; $var: uint64 pl <- 0; $var: uint64 v <- 0; $var: uint64 mx <- 0;
+    $var: uint64 b <- 0;
+    tk_init();
+    # integer log table: exact at powers of two, the repeated squaring values elsewhere (log2 3 = 1.58496 * 65536 = 103872.9)
+    tk_check("log_table_known_answers", cmp_mx_log2(0) == 0 && cmp_mx_log2(1) == 0 && cmp_mx_log2(2) == 65536 && cmp_mx_log2(3) == 103872 && cmp_mx_log2(4) == 131072 && cmp_mx_log2(5) == 152169 && cmp_mx_log2(256) == 524288 && cmp_mx_log2(255) == 523917);
+    # boost table by hand: conf = N * 256 // (N + 4), order weights 192 245 320 426, L = log2(1 + count) in Q16
+    tk_check("boost_hand_total_twelve_count_three_order_eight", cmp_mx_boost(3, 12, 3) == 192 * 426 * 2);
+    tk_check("boost_hand_total_four_count_one_order_one", cmp_mx_boost(0, 4, 1) == (128 * 192 * 65536) // 65536 && cmp_mx_boost(0, 4, 1) == 24576);
+    tk_check("boost_hand_total_sixty_count_seven_order_four", cmp_mx_boost(2, 60, 7) == 240 * 320 * 3);
+    tk_check("boost_hand_total_one_count_zero_is_zero", cmp_mx_boost(1, 1, 0) == 0 && cmp_mx_boost(1, 0, 5) == 0);
+    tk_check("boost_hand_count_clamped", cmp_mx_boost(0, 1020, 255) == cmp_mx_boost(0, 1020, 4000) && cmp_mx_boost(0, 1020, 255) == (255 * 192 * 524288) // 65536);
+    tk_check("boost_grows_with_order_and_count", cmp_mx_boost(3, 100, 5) > cmp_mx_boost(0, 100, 5) && cmp_mx_boost(2, 100, 9) > cmp_mx_boost(2, 100, 2));
+    bn <- x_formula(x_blob[0:8192], 4, 3);
+    tk_check("predictor_registered", cmp_tf_register(&x_t, x_blob[0:bn]) == 0);
+    tk_check("init_bits_range", cmp_mx_init(&x_m, 7) == ERR_CMP_BAD_PARAMS && cmp_mx_init(&x_m, 17) == ERR_CMP_BAD_PARAMS && cmp_mx_init(&x_m, 10) == 0 && cmp_mx_init(&x_n, 10) == 0);
+    # known answer with the mixer on (100 bytes: the text twice, hash bits 10)
+    x_rep(x_a[0:4096], 100);
+    st <- cmp_mx_encode(&x_m, &x_t, x_a[0:100], x_c[0:8192], &x_r);
+    cl <- x_r.n;
+    tk_check("mixed_known_answer", st == 0 && cl == 93 && x_hex_eq(x_c[0:cl], 0, "746310861e37ea617d7d2d731ba79fa995c75a2b3b47ef64966da571b68df2c8e3b8b28280e20ed4ce926166b35c4c1490fc18dfff57686c9d3f01c6e8f63d81f4469b6dfafb3d15059cf192a5dd9132a9c7bab8fc609f3e7a2b136cc0"));
+    st <- cmp_mx_decode(&x_n, &x_t, x_c[0:cl], 100, x_o[0:4096]);
+    tk_check("mixed_round_trip_other_state", st == 0 && x_same(x_a[0:4096], x_o[0:4096], 100));
+    # mixing off equals the plain predictor: the known answer of the independent predictor test for the 53 byte text
+    cmp_mx_enable(&x_m, 0);
+    n <- x_unhex(x_a[0:4096], "74686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672c2074686520656e642e");
+    st <- cmp_mx_encode(&x_m, &x_t, x_a[0:n], x_c[0:8192], &x_r);
+    tk_check("mixing_off_equals_plain_predictor_bytes", n == 53 && st == 0 && x_r.n == 53 && x_hex_eq(x_c[0:53], 0, "746310861e37ea617d7d2d8cf17108e2184f00803cabe79aedd0ddddc7f8cd4d60bc1719a8e5133523b9511be8603fa2a5f48edec9"));
+    cmp_mx_enable(&x_m, 1);
+    st <- cmp_mx_encode(&x_m, &x_t, x_a[0:n], x_c[0:8192], &x_r);
+    tk_check("mixing_on_changes_the_bytes_but_not_the_text", st == 0 && x_hex_eq(x_c[0:53], 0, "746310861e37ea617d7d2d8cf17108e2184f00803cabe79aedd0ddddc7f8cd4d60bc1719a8e5133523b9511be8603fa2a5f48edec9") == false && cmp_mx_decode(&x_n, &x_t, x_c[0:x_r.n], 53, x_o[0:4096]) == 0 && x_same(x_a[0:4096], x_o[0:4096], 53));
+    cmp_mx_enable(&x_n, 0);
+    tk_check("mixing_off_decoder_rejects_mixed_stream", cmp_mx_decode(&x_n, &x_t, x_c[0:x_r.n], 53, x_o[0:4096]) != 0 || x_same(x_a[0:4096], x_o[0:4096], 53) == false);
+    cmp_mx_enable(&x_n, 1);
+    # repetitive input shrinks (known sizes of the independent model)
+    x_rep(x_a[0:4096], 600);
+    st <- cmp_mx_encode(&x_m, &x_t, x_a[0:600], x_c[0:8192], &x_r);
+    cl <- x_r.n;
+    cmp_mx_enable(&x_m, 0);
+    pl <- 0;
+    st <- cmp_mx_encode(&x_m, &x_t, x_a[0:600], x_d[0:8192], &x_r);
+    pl <- x_r.n;
+    cmp_mx_enable(&x_m, 1);
+    tk_check("repetitive_input_shrinks", cl == 194 && pl == 599 && cl * 2 < pl);
+    tk_check("repetitive_known_answer", x_hex_eq(x_c[0:cl], 0, "746310861e37ea617d7d2d731ba79fa995c75a2b3b47ef64966da571b68df2c8e3b8b28280e20ed4ce926166b35c4c1490fc18dfff57686c9d3f01c6e8f63d81f4469b6dfafb3d15059cf192a5dd9132a9c7bab8fc609f3e7a2b136cc9a7fc931dbe13d80f0744d7d4a02c86a71bb4c911b0c45e81586fddbd6608c01797835d1c7a80ac5baae92e2113720e1d88dac81a95533844a0db9474215240fd8b29874a1fa128a5aea83b77e9bfea84a2462163aa92cd3ef3a1ec9b790bb5e20adef18e4e"));
+    st <- cmp_mx_decode(&x_n, &x_t, x_c[0:cl], 600, x_o[0:4096]);
+    tk_check("repetitive_round_trip", st == 0 && x_same(x_a[0:4096], x_o[0:4096], 600));
+    # collision heavy table (8 bits) on 300 bytes
+    k <- 0;
+    $while (k < 300) { x_a[k] <- (97 + ((k * k + k // 3) % 7)) as uint8; k += 1; }
+    cmp_mx_init(&x_m, 8); cmp_mx_init(&x_n, 8);
+    st <- cmp_mx_encode(&x_m, &x_t, x_a[0:300], x_c[0:8192], &x_r);
+    tk_check("collision_heavy_known_answer", st == 0 && x_r.n == 83 && x_hex_eq(x_c[0:83], 0, "61ae94a7d4d99e720276b8b7617b3192333ce925f83d083446155d653556f509fecef66e82cb5d565aa7fd412c8f6242f108ac39672e042670bb619cf413602aece1662b311933ad264d2f3a0a004464db628c"));
+    tk_check("collision_heavy_round_trip", cmp_mx_decode(&x_n, &x_t, x_c[0:83], 300, x_o[0:4096]) == 0 && x_same(x_a[0:4096], x_o[0:4096], 300));
+    # determinism: the same input twice gives the same bytes; one block does not leak into the next (reset per block)
+    st <- cmp_mx_encode(&x_m, &x_t, x_a[0:300], x_d[0:8192], &x_r);
+    tk_check("deterministic_and_reset_per_block", st == 0 && x_r.n == 83 && x_same(x_c[0:8192], x_d[0:8192], 83));
+    # counters: a long run of one token saturates (slot counts at most 255) and a total at the limit halves with its slots (the total is set next to the limit directly: 65535 updates would only repeat the same step)
+    cmp_mx_init(&x_m, 8);
+    k <- 0;
+    $while (k < 700) { cmp_mx_update(&x_m, 7); k += 1; }
+    mx <- 0; bad <- 0; i <- 0;
+    $while (i < 4 * 256 * 8) { $if ((x_m.cnt[i] as uint64) > mx) { mx <- x_m.cnt[i] as uint64; } i += 1; }
+    b <- cmp_mx_bucket(&x_m, 0);
+    tk_check("counter_saturation_bounds", mx <= 255 && mx >= 128 && x_m.hn == 16 && x_m.tot[b] > 600);
+    x_m.tot[b] <- 65534; k <- x_m.cnt[b * 8] as uint64;
+    cmp_mx_update(&x_m, 7);
+    tk_check("total_at_limit_halves", (x_m.tot[b] as uint64) == 32767 && (x_m.cnt[b * 8] as uint64) <= k);
+    cmp_tf_reset(&x_t); cmp_tf_predict(&x_t);
+    v <- x_t.freq[7];
+    tk_check("boost_applies_after_saturation", cmp_mx_mix(&x_m, &x_t) == 1 && x_t.cdf[256] == 16777216 && x_t.freq[7] > v * 4);
+    k <- 0; v <- 0;
+    $while (k < 256) { $if (x_t.freq[k] < 1) { v += 1; } k += 1; }
+    tk_check("cdf_floor_of_one_kept_after_boost", v == 0);
+    # candidate limit: more than sixteen distinct tokens in one bucket chain never boost more than sixteen
+    cmp_mx_init(&x_m, 8);
+    k <- 0;
+    $while (k < 40) { cmp_mx_update(&x_m, 0); cmp_mx_update(&x_m, (k % 32) + 1); k += 1; }
+    cmp_tf_reset(&x_t); cmp_tf_predict(&x_t);
+    tk_check("at_most_sixteen_candidates", cmp_mx_mix(&x_m, &x_t) <= 16);
+    # hostile coded bytes: every truncation and every bit flip is rejected or changes the text; never a crash
+    cmp_mx_init(&x_m, 10); cmp_mx_init(&x_n, 10);
+    x_rep(x_a[0:4096], 40);
+    st <- cmp_mx_encode(&x_m, &x_t, x_a[0:40], x_c[0:8192], &x_r);
+    cl <- x_r.n; bad <- 0; i <- 0;
+    $while (i < cl) { $if (cmp_mx_decode(&x_n, &x_t, x_c[0:i], 40, x_o[0:4096]) == 0 && x_same(x_a[0:4096], x_o[0:4096], 40)) { bad += 1; } i += 1; }
+    tk_check("truncations_never_restore_the_text", bad == 0);
+    bad <- 0; i <- 0;
+    $while (i + 1 < cl) {
+        k <- 0;
+        $while (k < 8) {
+            x_copy(x_d[0:8192], x_c[0:8192], cl);
+            x_d[i] <- ((x_d[i] as uint64) ^ (1 <&s k)) as uint8;
+            $if (cmp_mx_decode(&x_n, &x_t, x_d[0:cl], 40, x_o[0:4096]) == 0 && x_same(x_a[0:4096], x_o[0:4096], 40)) { bad += 1; }
+            k += 1;
+        }
+        i += 1;
+    }
+    tk_check("bit_flips_before_the_last_byte_never_restore_the_text", bad == 0);
+    tk_check("decode_rules", cmp_mx_decode(&x_n, &x_t, x_c[0:cl], 0, x_o[0:4096]) == ERR_CMP_BAD_FRAME && cmp_mx_decode(&x_n, &x_t, x_c[0:cl], 100, x_o[0:50]) == ERR_CMP_BAD_FRAME && cmp_mx_decode(&x_n, &x_t, x_c[0:0], 100, x_o[0:4096]) == ERR_CMP_BAD_FRAME);
+    tk_check("encode_rules", cmp_mx_encode(&x_m, &x_t, x_a[0:0], x_d[0:8192], &x_r) == ERR_CMP_BAD_PARAMS && cmp_mx_encode(&x_m, &x_t, x_a[0:100], x_d[0:4], &x_r) == ERR_CMP_DST_TOO_SMALL);
+    cmp_tf_unregister(&x_t);
+    tk_check("needs_predictor", cmp_mx_encode(&x_m, &x_t, x_a[0:100], x_d[0:8192], &x_r) == ERR_CMP_MODEL_MISMATCH && cmp_mx_decode(&x_n, &x_t, x_c[0:cl], 100, x_o[0:4096]) == ERR_CMP_MODEL_MISMATCH);
+    $ret tk_finish();
+}

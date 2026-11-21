@@ -8,26 +8,27 @@ Statuses: **built** (code and a test exist, or the row is a claim/defect already
 
 | Status | Rows |
 | :-- | --: |
-| built | 96 |
-| partial | 42 |
-| not_built | 88 |
+| built | 107 |
+| partial | 47 |
+| not_built | 23 |
+| design_done | 49 (the `MODEL` rows: the design is written, nothing is built) |
 | out_of_scope_python | 94 (of which 24 are assembly/ISA/OS rows waived by owner rule, marked `waived` in notes) |
 
 ## By source
 
-| Source | built | partial | not_built | out_of_scope_python | rows |
-| :-- | --: | --: | --: | --: | --: |
-| mem compress.pdf | 49 | 5 | 0 | 6 | 60 |
-| code/hybrid_store.c and main.c | 2 | 0 | 0 | 0 | 2 |
-| llm-compress-decompress.pdf (+ -2 pages 1 to 52, same text) | 21 | 16 | 11 | 37 | 85 |
-| llm-compress-decompress-1.pdf | 15 | 3 | 2 | 10 | 30 |
-| llm-compress-decompress-2.pdf (pages 53 to 108, new text) | 9 | 8 | 44 | 15 | 76 |
-| llm-compress-decompress-3.pdf | 0 | 10 | 26 | 26 | 62 |
-| PNG (KDA diagram) | 0 | 0 | 5 | 0 | 5 |
+| Source | built | partial | not_built | design_done | out_of_scope_python | rows |
+| :-- | --: | --: | --: | --: | --: | --: |
+| mem compress.pdf | 49 | 5 | 0 | 0 | 6 | 60 |
+| code/hybrid_store.c and main.c | 2 | 0 | 0 | 0 | 0 | 2 |
+| llm-compress-decompress.pdf (+ -2 pages 1 to 52, same text) | 25 | 15 | 4 | 4 | 37 | 85 |
+| llm-compress-decompress-1.pdf | 16 | 3 | 0 | 1 | 10 | 30 |
+| llm-compress-decompress-2.pdf (pages 53 to 108, new text) | 14 | 11 | 18 | 18 | 15 | 76 |
+| llm-compress-decompress-3.pdf | 1 | 13 | 1 | 21 | 26 | 62 |
+| PNG (KDA diagram) | 0 | 0 | 0 | 5 | 0 | 5 |
 
 ## By work package (partial and not_built rows)
 
-ARCHIVE 18, MODEL 49, PARALLEL 13, ROUTER 9, TIERING 8, MIXING 5, UNPACK 3, ADAPT 2, CLASSIFY 2, SEEK 1; 20 rows have no package (deliberate substitutions: back-end SIMD, prototype bug fixes, assembly-only items; each named in its notes).
+ARCHIVE 18, ROUTER 9, TIERING 8, PARALLEL 8, UNPACK 3, MIXING 1, ADAPT 1, CLASSIFY 1, SEEK 1 (open: partial or not_built); MODEL 49 (design_done); 20 rows have no package (deliberate substitutions: back-end SIMD, prototype bug fixes, assembly-only items; each named in its notes). Wave one part A (neural_blocks, neural_seek, neural_mixing, neural_adapt, content_classify) updated the 23 rows of PARALLEL, SEEK, MIXING, ADAPT and CLASSIFY: 11 built and 12 remain partial or not_built with the reason in the notes (lockstep batched matrix kernel, async pipeline stages, atomic staging under threads, PDF and EPUB tokenization, KDA checkpoint state, mode flags for mixed blocks); tests cmp_block_directory, cmp_seek, cmp_mixing, cmp_adapt, cmp_classify.
 
 ## What the existing engine already covers
 

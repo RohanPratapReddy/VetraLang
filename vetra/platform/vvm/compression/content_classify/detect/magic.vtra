@@ -1,0 +1,76 @@
+$lang: 1;
+# magic.vtra (module detect): header recognisers. Every reader checks the length first and never reads past the block; a header that is too short or inconsistent is "not this format".
+#   classes: CMP_CC_CLASS_UNKNOWN 0, TEXT 1, ELF 2, MACHO 3, PE 4, ZSTD 5, GZIP 6, ZIP 7, PNG 8      architectures: CMP_CC_ARCH_NONE 0, VARIABLE 1 (variable length instruction set, the x86 family), FIXED 2 (fixed 32 bit words, ARM64), OTHER 3
+#   cmp_cc_magic_compressed(&[uint8] b) -> uint64    class 5..8 or 0
+#   cmp_cc_magic_executable(&[uint8] b, &CmpRes r) -> uint64   class 2..4 or 0; r.aux = architecture
+$import: $vvm::compression::base::foundation::frame;
+
+$const: uint64 CMP_CC_CLASS_UNKNOWN <- 0;
+$const: uint64 CMP_CC_CLASS_TEXT <- 1;
+$const: uint64 CMP_CC_CLASS_ELF <- 2;
+$const: uint64 CMP_CC_CLASS_MACHO <- 3;
+$const: uint64 CMP_CC_CLASS_PE <- 4;
+$const: uint64 CMP_CC_CLASS_ZSTD <- 5;
+$const: uint64 CMP_CC_CLASS_GZIP <- 6;
+$const: uint64 CMP_CC_CLASS_ZIP <- 7;
+$const: uint64 CMP_CC_CLASS_PNG <- 8;
+$const: uint64 CMP_CC_ARCH_NONE <- 0;
+$const: uint64 CMP_CC_ARCH_VARIABLE <- 1;
+$const: uint64 CMP_CC_ARCH_FIXED <- 2;
+$const: uint64 CMP_CC_ARCH_OTHER <- 3;
+
+$fn:"cmp_cc_be32"(&[uint8] b, uint64 at) -> uint64 {
+    $ret ((b[at] as uint64) <&s 24) | ((b[at + 1] as uint64) <&s 16) | ((b[at + 2] as uint64) <&s 8) | (b[at + 3] as uint64);
+}
+$fn:"cmp_cc_magic_compressed"(&[uint8] b) -> uint64 {
+    $var: uint64 n <- b.len;
+    $if (n >= 4 && b[0] == 0x28 && b[1] == 0xB5 && b[2] == 0x2F && b[3] == 0xFD) { $ret CMP_CC_CLASS_ZSTD; }
+    $if (n >= 3 && b[0] == 0x1F && b[1] == 0x8B && b[2] == 0x08) { $ret CMP_CC_CLASS_GZIP; }
+    $if (n >= 4 && b[0] == 0x50 && b[1] == 0x4B && ((b[2] == 3 && b[3] == 4) || (b[2] == 5 && b[3] == 6) || (b[2] == 7 && b[3] == 8))) { $ret CMP_CC_CLASS_ZIP; }
+    $if (n >= 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47 && b[4] == 0x0D && b[5] == 0x0A && b[6] == 0x1A && b[7] == 0x0A) { $ret CMP_CC_CLASS_PNG; }
+    $ret 0;
+}
+$fn:"cmp_cc_arch_machine"(uint64 machine) -> uint64 {
+    $if (machine == 0x3E || machine == 0x03) { $ret CMP_CC_ARCH_VARIABLE; }
+    $if (machine == 0xB7) { $ret CMP_CC_ARCH_FIXED; }
+    $ret CMP_CC_ARCH_OTHER;
+}
+$fn:"cmp_cc_arch_macho"(uint64 cpu) -> uint64 {
+    $if (cpu == 7 || cpu == 0x01000007) { $ret CMP_CC_ARCH_VARIABLE; }
+    $if (cpu == 0x0100000C) { $ret CMP_CC_ARCH_FIXED; }
+    $ret CMP_CC_ARCH_OTHER;
+}
+$fn:"cmp_cc_arch_pe"(uint64 machine) -> uint64 {
+    $if (machine == 0x14C || machine == 0x8664) { $ret CMP_CC_ARCH_VARIABLE; }
+    $if (machine == 0xAA64) { $ret CMP_CC_ARCH_FIXED; }
+    $ret CMP_CC_ARCH_OTHER;
+}
+$fn:"cmp_cc_magic_executable"(&[uint8] b, &CmpRes r) -> uint64 {
+    $var: uint64 n <- b.len; $var: uint64 lfa <- 0; $var: uint64 nfat <- 0; $var: uint64 m <- 0;
+    r.aux <- CMP_CC_ARCH_NONE;
+    $if (n >= 20 && b[0] == 0x7F && b[1] == 0x45 && b[2] == 0x4C && b[3] == 0x46 && (b[5] == 1 || b[5] == 2)) {
+        $if (b[5] == 1) { m <- cmp_get16(b, 18); } $else { m <- ((b[18] as uint64) <&s 8) | (b[19] as uint64); }
+        r.aux <- cmp_cc_arch_machine(m);
+        $ret CMP_CC_CLASS_ELF;
+    }
+    $if (n >= 8 && b[1] == 0xFA && b[2] == 0xED && b[3] == 0xFE && (b[0] == 0xCE || b[0] == 0xCF)) {
+        r.aux <- cmp_cc_arch_macho(cmp_get32(b, 4));
+        $ret CMP_CC_CLASS_MACHO;
+    }
+    $if (n >= 8 && b[0] == 0xFE && b[1] == 0xED && b[2] == 0xFA && (b[3] == 0xCE || b[3] == 0xCF)) {
+        r.aux <- cmp_cc_arch_macho(cmp_cc_be32(b, 4));
+        $ret CMP_CC_CLASS_MACHO;
+    }
+    $if (n >= 8 && b[0] == 0xCA && b[1] == 0xFE && b[2] == 0xBA && b[3] == 0xBE) {
+        nfat <- cmp_cc_be32(b, 4);
+        $if (nfat >= 1 && nfat <= 30 && n >= 8 + 20 * nfat) { r.aux <- CMP_CC_ARCH_OTHER; $ret CMP_CC_CLASS_MACHO; }
+    }
+    $if (n >= 0x40 && b[0] == 0x4D && b[1] == 0x5A) {
+        lfa <- cmp_get32(b, 0x3C);
+        $if (lfa >= 0x40 && lfa <= n - 6 && b[lfa] == 0x50 && b[lfa + 1] == 0x45 && b[lfa + 2] == 0 && b[lfa + 3] == 0) {
+            r.aux <- cmp_cc_arch_pe(cmp_get16(b, lfa + 4));
+            $ret CMP_CC_CLASS_PE;
+        }
+    }
+    $ret 0;
+}

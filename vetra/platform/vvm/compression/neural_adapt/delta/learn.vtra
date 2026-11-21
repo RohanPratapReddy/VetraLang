@@ -1,0 +1,44 @@
+$lang: 1;
+# learn.vtra (module delta): after the token is coded (t.freq is the distribution that coded it, t.h the hidden vector): a[i] += (onehot(i == token) << 16) - (freq[i] >> 8), b[k] += h[k]; every `interval` tokens the rank one step D[i][k] += clamp((clamp(a[i]) * clamp(b[k])) >> 32, -8, 8) with both factors clamped to +-2^24, D clamped to +-2047, accumulators and counter cleared (docs/platform/vvm/25 section 4).
+#   cmp_ad_learn(&CmpAd a, &CmpTf t, uint64 tok)
+$import: $vvm::compression::base::neural::transformer;
+$import: ../state/table;
+
+$fn:"cmp_ad_clamp"(int64 v, int64 lim) -> int64 {
+    $if (v > lim) { $ret lim; }
+    $if (v < 0 - lim) { $ret 0 - lim; }
+    $ret v;
+}
+$fn:"cmp_ad_step"(&CmpAd a) {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 d <- a.dim; $var: int64 ai <- 0; $var: int64 bk <- 0; $var: int64 st <- 0; $var: int64 nv <- 0;
+    $while (i < 256) {
+        ai <- cmp_ad_clamp(a.a[i], CMP_AD_CLAMP);
+        k <- 0;
+        $while (k < d) {
+            bk <- cmp_ad_clamp(a.b[k], CMP_AD_CLAMP);
+            st <- cmp_ad_clamp((ai * bk) >&s CMP_AD_SHIFT, CMP_AD_STEP);
+            nv <- cmp_ad_clamp((a.d[i * d + k] as int64) + st, CMP_AD_BOUND);
+            a.d[i * d + k] <- nv as int32;
+            k += 1;
+        }
+        a.a[i] <- 0; i += 1;
+    }
+    k <- 0;
+    $while (k < d) { a.b[k] <- 0; k += 1; }
+    a.n <- 0; a.steps += 1;
+    $ret;
+}
+$fn:"cmp_ad_learn"(&CmpAd a, &CmpTf t, uint64 tok) {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: int64 g <- 0;
+    $if (a.on == 0 || t.ready == 0 || t.dim != a.dim) { $ret; }
+    $while (i < 256) {
+        g <- 0 - ((t.freq[i] >&s 8) as int64);
+        $if (i == tok) { g <- g + 65536; }
+        a.a[i] <- a.a[i] + g;
+        i += 1;
+    }
+    $while (k < a.dim) { a.b[k] <- a.b[k] + t.h[k]; k += 1; }
+    a.n += 1;
+    $if (a.n == a.interval) { cmp_ad_step(a); }
+    $ret;
+}

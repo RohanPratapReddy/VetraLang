@@ -121,3 +121,7 @@ Still open after the third round: the lane, record, tensor and map store builder
 | 30 | predictor loader with digest check (weights not shipped) |
 
 Still open: trained predictor weights and a cross-device measurement, a real `$vmem` map service, entropy dictionary training, dictionary frames nested in `chain` or `soa_split`.
+
+## Closed items, fifth round, wave one part A (add-only, 2026-11-21)
+
+Design: `25-compression-neural-blocks-seek-mixing-adaptation-and-classify.md`. Packages directly under `vetra/platform/vvm/compression/` (facade `compression/vpi.vtra`): `neural_blocks` (block directory, per block coding, lane driver), `neural_seek` (checkpoints and range fetch), `neural_mixing` (log domain fusion with hashed context counts), `neural_adapt` (deterministic online adaptation), `content_classify` (classifier and instruction stream plane split). Tests `cmp_block_directory`, `cmp_seek`, `cmp_mixing`, `cmp_adapt`, `cmp_classify`. Still open from these packages: batched lockstep matrix kernel across lanes, asynchronous pipeline stages, a mode flag for mixed or adapted blocks in the directory, plane filters as codec 56 filter ids, PDF and EPUB tokenization, large model class checkpoint state.

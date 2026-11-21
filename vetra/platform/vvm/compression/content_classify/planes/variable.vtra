@@ -1,0 +1,142 @@
+$lang: 1;
+# variable.vtra (module planes): the total instruction layout decoder of docs/platform/vvm/25 section 5, kind 1. One instruction = prefix and opcode bytes (class A), ModRM and SIB bytes (class B), displacement and immediate bytes (class C), in that order. Every byte string parses (an unknown opcode is one byte); an instruction that does not fit in the bytes left is a failure (cursor.fail), the filter keeps that rest as the tail.
+#   $struct:CmpCcCur   cursors: joint (1: one stream, cursor pa; 0: three planes with cursors pa, pm, pi), limits la, lm, li, po (output position, split mode), na, nm, ni (bytes of the instruction per class), fail
+#   cmp_cc_variable_parse(&CmpCcCur c, &[uint8] ba, &[uint8] bm, &[uint8] bi, &[uint8] out)    parses one instruction; in split mode the bytes are appended to out in instruction order
+$const: uint64 CMP_CC_NO_IMM <- 0;
+$const: uint64 CMP_CC_IMM_BYTE <- 1;
+$const: uint64 CMP_CC_IMM_WORD <- 2;
+$const: uint64 CMP_CC_IMM_WIDE <- 3;
+$const: uint64 CMP_CC_IMM_QUAD <- 4;
+$const: uint64 CMP_CC_IMM_WORD_BYTE <- 5;
+$const: uint64 CMP_CC_IMM_OFFSET <- 6;
+$const: uint64 CMP_CC_IMM_GROUP_BYTE <- 7;
+$const: uint64 CMP_CC_IMM_GROUP_WIDE <- 8;
+$const: uint64 CMP_CC_IMM_FIXED <- 9;
+
+$struct:CmpCcCur { uint64 joint; uint64 pa; uint64 pm; uint64 pi; uint64 la; uint64 lm; uint64 li; uint64 po; uint64 na; uint64 nm; uint64 ni; uint64 fail; }
+
+$fn:"cmp_cc_get"(&CmpCcCur c, &[uint8] ba, &[uint8] bm, &[uint8] bi, &[uint8] out, uint64 cls) -> uint64 {
+    $var: uint64 v <- 0;
+    $if (c.joint == 1) {
+        $if (c.pa >= c.la) { c.fail <- 1; $ret 0; }
+        v <- ba[c.pa] as uint64; c.pa += 1;
+    } $else {
+        $if (cls == 0) {
+            $if (c.pa >= c.la) { c.fail <- 1; $ret 0; }
+            v <- ba[c.pa] as uint64; c.pa += 1;
+        } $else $if (cls == 1) {
+            $if (c.pm >= c.lm) { c.fail <- 1; $ret 0; }
+            v <- bm[c.pm] as uint64; c.pm += 1;
+        } $else {
+            $if (c.pi >= c.li) { c.fail <- 1; $ret 0; }
+            v <- bi[c.pi] as uint64; c.pi += 1;
+        }
+        $if (c.po >= out.len) { c.fail <- 1; $ret 0; }
+        out[c.po] <- v as uint8; c.po += 1;
+    }
+    $if (cls == 0) { c.na += 1; } $else $if (cls == 1) { c.nm += 1; } $else { c.ni += 1; }
+    $ret v;
+}
+$fn:"cmp_cc_is_prefix"(uint64 b) -> bool {
+    $ret b == 0xF0 || b == 0xF2 || b == 0xF3 || b == 0x2E || b == 0x36 || b == 0x3E || b == 0x26 || b == 0x64 || b == 0x65 || b == 0x66 || b == 0x67;
+}
+# one byte opcode table: has a ModRM byte
+$fn:"cmp_cc_one_modrm"(uint64 op) -> bool {
+    $if (op < 0x40) { $ret (op & 7) < 4; }
+    $if (op == 0x62 || op == 0x63 || op == 0x69 || op == 0x6B) { $ret true; }
+    $if (op >= 0x80 && op <= 0x8F) { $ret true; }
+    $if (op == 0xC0 || op == 0xC1 || op == 0xC4 || op == 0xC5 || op == 0xC6 || op == 0xC7) { $ret true; }
+    $if ((op >= 0xD0 && op <= 0xD3) || (op >= 0xD8 && op <= 0xDF)) { $ret true; }
+    $ret op == 0xF6 || op == 0xF7 || op == 0xFE || op == 0xFF;
+}
+$fn:"cmp_cc_one_imm"(uint64 op) -> uint64 {
+    $if (op < 0x40) {
+        $if ((op & 7) == 4) { $ret CMP_CC_IMM_BYTE; }
+        $if ((op & 7) == 5) { $ret CMP_CC_IMM_WIDE; }
+        $ret CMP_CC_NO_IMM;
+    }
+    $if (op == 0x6A || op == 0x6B || (op >= 0x70 && op <= 0x7F) || op == 0x80 || op == 0x82 || op == 0x83 || op == 0xA8 || (op >= 0xB0 && op <= 0xB7) || op == 0xC0 || op == 0xC1 || op == 0xC6 || op == 0xCD || op == 0xD4 || op == 0xD5 || (op >= 0xE0 && op <= 0xE7) || op == 0xEB) { $ret CMP_CC_IMM_BYTE; }
+    $if (op == 0x68 || op == 0x69 || op == 0x81 || op == 0xA9 || op == 0xC7) { $ret CMP_CC_IMM_WIDE; }
+    $if (op == 0xE8 || op == 0xE9) { $ret CMP_CC_IMM_FIXED; }
+    $if (op >= 0xB8 && op <= 0xBF) { $ret CMP_CC_IMM_QUAD; }
+    $if (op == 0xC2 || op == 0xCA) { $ret CMP_CC_IMM_WORD; }
+    $if (op == 0xC8) { $ret CMP_CC_IMM_WORD_BYTE; }
+    $if (op >= 0xA0 && op <= 0xA3) { $ret CMP_CC_IMM_OFFSET; }
+    $if (op == 0xF6) { $ret CMP_CC_IMM_GROUP_BYTE; }
+    $if (op == 0xF7) { $ret CMP_CC_IMM_GROUP_WIDE; }
+    $ret CMP_CC_NO_IMM;
+}
+# two byte (0F xx) table
+$fn:"cmp_cc_two_modrm"(uint64 op) -> bool {
+    $if (op == 0x05 || op == 0x06 || op == 0x07 || op == 0x08 || op == 0x09 || op == 0x0B || op == 0x0E || op == 0x77) { $ret false; }
+    $if ((op >= 0x30 && op <= 0x37) || (op >= 0x80 && op <= 0x8F) || (op >= 0xC8 && op <= 0xCF)) { $ret false; }
+    $ret !(op == 0xA0 || op == 0xA1 || op == 0xA2 || op == 0xA8 || op == 0xA9 || op == 0xAA);
+}
+$fn:"cmp_cc_two_imm"(uint64 op) -> uint64 {
+    $if ((op >= 0x70 && op <= 0x73) || op == 0xA4 || op == 0xAC || op == 0xBA || op == 0xC2 || op == 0xC4 || op == 0xC5 || op == 0xC6) { $ret CMP_CC_IMM_BYTE; }
+    $if (op >= 0x80 && op <= 0x8F) { $ret CMP_CC_IMM_FIXED; }
+    $ret CMP_CC_NO_IMM;
+}
+$fn:"cmp_cc_variable_parse"(&CmpCcCur c, &[uint8] ba, &[uint8] bm, &[uint8] bi, &[uint8] out) {
+    $var: uint64 b <- 0; $var: uint64 npre <- 0; $var: uint64 opsz <- 0; $var: uint64 rexw <- 0; $var: uint64 op <- 0; $var: bool modrm <- false; $var: uint64 imm <- 0; $var: uint64 mrm <- 0;
+    $var: uint64 md <- 0; $var: uint64 rm <- 0; $var: uint64 sib <- 0; $var: uint64 disp <- 0; $var: uint64 ni <- 0; $var: uint64 k <- 0; $var: uint64 mp <- 0; $var: uint64 reg <- 0; $var: uint64 skip <- 0;
+    c.na <- 0; c.nm <- 0; c.ni <- 0;
+    b <- cmp_cc_get(c, ba, bm, bi, out, 0);
+    $while (c.fail == 0 && npre < 4 && cmp_cc_is_prefix(b)) {
+        $if (b == 0x66) { opsz <- 1; }
+        npre += 1;
+        b <- cmp_cc_get(c, ba, bm, bi, out, 0);
+    }
+    $if (c.fail != 0) { $ret; }
+    $if (b >= 0x40 && b <= 0x4F) {
+        rexw <- (b >&s 3) & 1;
+        b <- cmp_cc_get(c, ba, bm, bi, out, 0);
+        $if (c.fail != 0) { $ret; }
+    }
+    op <- b;
+    $if (op == 0x0F) {
+        op <- cmp_cc_get(c, ba, bm, bi, out, 0);
+        $if (c.fail != 0) { $ret; }
+        $if (op == 0x38 || op == 0x3A) {
+            mp <- op;
+            op <- cmp_cc_get(c, ba, bm, bi, out, 0);
+            $if (c.fail != 0) { $ret; }
+            modrm <- true;
+            $if (mp == 0x3A) { imm <- CMP_CC_IMM_BYTE; }
+        } $else {
+            modrm <- cmp_cc_two_modrm(op);
+            imm <- cmp_cc_two_imm(op);
+        }
+    } $else {
+        modrm <- cmp_cc_one_modrm(op);
+        imm <- cmp_cc_one_imm(op);
+    }
+    $if (modrm) {
+        mrm <- cmp_cc_get(c, ba, bm, bi, out, 1);
+        $if (c.fail != 0) { $ret; }
+        md <- mrm >&s 6; rm <- mrm & 7; reg <- (mrm >&s 3) & 7;
+        $if (md != 3 && rm == 4) {
+            sib <- cmp_cc_get(c, ba, bm, bi, out, 1);
+            $if (c.fail != 0) { $ret; }
+        }
+        $if (md == 1) { disp <- 1; }
+        $if (md == 2) { disp <- 4; }
+        $if (md == 0 && rm == 5) { disp <- 4; }
+        $if (md == 0 && rm == 4 && (sib & 7) == 5) { disp <- 4; }
+        $if (imm == CMP_CC_IMM_GROUP_BYTE) { $if (reg < 2) { imm <- CMP_CC_IMM_BYTE; } $else { imm <- CMP_CC_NO_IMM; } }
+        $if (imm == CMP_CC_IMM_GROUP_WIDE) { $if (reg < 2) { imm <- CMP_CC_IMM_WIDE; } $else { imm <- CMP_CC_NO_IMM; } }
+    } $else {
+        $if (imm == CMP_CC_IMM_GROUP_BYTE || imm == CMP_CC_IMM_GROUP_WIDE) { imm <- CMP_CC_NO_IMM; }
+    }
+    ni <- 0;
+    $if (imm == CMP_CC_IMM_BYTE) { ni <- 1; }
+    $if (imm == CMP_CC_IMM_WORD) { ni <- 2; }
+    $if (imm == CMP_CC_IMM_WIDE) { ni <- 4; $if (opsz == 1 && rexw == 0) { ni <- 2; } }
+    $if (imm == CMP_CC_IMM_QUAD) { ni <- 4; $if (rexw == 1) { ni <- 8; } $else $if (opsz == 1) { ni <- 2; } }
+    $if (imm == CMP_CC_IMM_WORD_BYTE) { ni <- 3; }
+    $if (imm == CMP_CC_IMM_OFFSET) { ni <- 8; }
+    $if (imm == CMP_CC_IMM_FIXED) { ni <- 4; }
+    k <- 0;
+    $while (k < disp + ni && c.fail == 0) { skip <- cmp_cc_get(c, ba, bm, bi, out, 2); k += 1; }
+    $ret;
+}

@@ -1,0 +1,50 @@
+$lang: 1;
+# range.vtra (module fetch): fetch of count tokens from token start of one stored block: the checkpoint start // interval is restored (coder registers, bit position, predictor window), the tokens are decoded forward and those before start are dropped. When the range reaches the last token the exact fit rule of the token coder is checked as well.
+#   cmp_sk_fetch(&CmpTf t, &[uint8] stored, &[uint8] tab, uint64 start, uint64 count, &[uint8] out) -> int64
+#       tab is validated completely (cmp_sk_open), stored must match its length and crc (ERR_CMP_CHECKSUM_MISMATCH), the record against the predictor (window length = min(token_index + 1, window of the model), BOS slot first while the window is not full; ERR_CMP_BAD_FRAME),
+#       count >= 1 and start + count <= token_count (ERR_CMP_OUT_OF_RANGE), out.len >= count (ERR_CMP_DST_TOO_SMALL), predictor registered (ERR_CMP_MODEL_MISMATCH)
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::neural::transformer;
+$import: $vvm::compression::base::neural::token_coder;
+$import: ../table/layout;
+
+$fn:"cmp_sk_restore"(&CmpTf t, &[uint8] tab, uint64 k, &CmpTac ta) -> int64 {
+    $var: CmpSkRec r; $var: uint64 j <- 0; $var: uint64 want <- 0; $var: uint64 w <- 0;
+    cmp_sk_record(tab, k, &r);
+    want <- r.token_index + 1;
+    $if (want > t.win) { want <- t.win; }
+    $if (r.window_len != want) { $ret ERR_CMP_BAD_FRAME; }
+    $if (r.token_index + 1 <= t.win) { $if (cmp_sk_window(tab, k, 0) != 0) { $ret ERR_CMP_BAD_FRAME; } }
+    ta.low <- r.low; ta.high <- r.high; ta.value <- r.value; ta.pos <- r.bit_pos; ta.shifts <- r.shifts; ta.pending <- r.pending; ta.bits <- 0;
+    j <- 0;
+    $while (j < want) { w <- cmp_sk_window(tab, k, j); t.tok[j] <- w; j += 1; }
+    t.wn <- want;
+    $ret 0;
+}
+$fn:"cmp_sk_fetch"(&CmpTf t, &[uint8] stored, &[uint8] tab, uint64 start, uint64 count, &[uint8] out) -> int64 {
+    $var: CmpSkTab h; $var: CmpTac ta; $var: int64 st <- 0; $var: uint64 j <- 0; $var: uint64 end <- 0; $var: uint64 tg <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 mid <- 0;
+    st <- cmp_sk_open(tab, &h);
+    $if (st != 0) { $ret st; }
+    $if (t.ready == 0) { $ret ERR_CMP_MODEL_MISMATCH; }
+    $if (stored.len != h.stored_len) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cmp_crc(stored) != h.stored_crc) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    $if (count < 1 || start >= h.token_count || count > h.token_count - start) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (out.len < count) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_sk_restore(t, tab, start // h.interval, &ta);
+    $if (st != 0) { $ret st; }
+    j <- (start // h.interval) * h.interval; end <- start + count;
+    $while (j < end) {
+        cmp_tf_predict(t);
+        tg <- cmp_tac_target(&ta);
+        $if (tg >= 16777216) { $ret ERR_CMP_BAD_FRAME; }
+        lo <- 0; hi <- 256;
+        $while (hi - lo > 1) { mid <- (lo + hi) >&s 1; $if (t.cdf[mid] <= tg) { lo <- mid; } $else { hi <- mid; } }
+        cmp_tac_decode(&ta, stored, t.cdf[lo], t.cdf[lo + 1]);
+        cmp_tf_update(t, lo);
+        $if (j >= start) { out[j - start] <- lo as uint8; }
+        j += 1;
+    }
+    $if (end == h.token_count) { $if (cmp_tac_exact(&ta, stored) == false) { $ret ERR_CMP_BAD_FRAME; } }
+    $ret 0;
+}

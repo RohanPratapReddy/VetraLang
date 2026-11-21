@@ -1,0 +1,197 @@
+$lang: 9;
+# cmp_seek : the seek checkpoints of neural_seek (docs/platform/vvm/25 section 2). Known answer: the complete seek table of a 300 byte block (interval 16, predictor of dimension 8 and window 6) produced by an independent model (decoder with state capture re-written outside the repository); decode from every checkpoint equals the tail of the full decode; ranges across checkpoints; corrupt tables, corrupt stored bytes and resealed field attacks are rejected.
+$import: $tk::testkit;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::neural;
+$import: $vvm::compression::neural_blocks;
+$import: $vvm::compression::neural_seek;
+
+$buf[uint8:8192] s_blob;
+$buf[uint8:4096] s_a;
+$buf[uint8:4096] s_o;
+$buf[uint8:8192] s_c;
+$buf[uint8:8192] s_d;
+$buf[uint8:8192] s_e;
+$buf[uint8:16384] s_f;
+$buf[uint8:16384] s_g;
+$buf[uint8:65536] s_s;
+$static: CmpTf s_t;
+$static: CmpRes s_r;
+
+$fn:"s_nib"(uint64 c) -> uint64 { $if (c >= 97) { $ret c - 87; } $ret c - 48; }
+$fn:"s_unhex"(&[uint8] dst, str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len // 2) { dst[i] <- (s_nib(s[2 * i] as uint64) * 16 + s_nib(s[2 * i + 1] as uint64)) as uint8; i += 1; }
+    $ret s.len // 2;
+}
+$fn:"s_hex_eq"(&[uint8] b, uint64 at, str s) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len // 2) { $if ((b[at + i] as uint64) != s_nib(s[2 * i] as uint64) * 16 + s_nib(s[2 * i + 1] as uint64)) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"s_mat"(&[uint8] b, uint64 at, uint64 dim, uint64 c1, uint64 c2, uint64 c3, uint64 m, uint64 o) -> uint64 {
+    $var: uint64 a <- 0; $var: uint64 j <- 0;
+    $while (a < dim) { j <- 0; $while (j < dim) { b[at + a * dim + j] <- ((((a * c1 + j * c2 + c3) % m) + 256 - o) & 255) as uint8; j += 1; } a += 1; }
+    $ret at + dim * dim;
+}
+$fn:"s_formula"(&[uint8] b, uint64 dim, uint64 win) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 at <- 16;
+    cmp_put32(b, 0, 0x57465456); b[4] <- 1; b[5] <- dim as uint8; b[6] <- win as uint8; b[7] <- 6; b[8] <- 4; b[9] <- 4; b[10] <- 4; b[11] <- 4; b[12] <- 6; b[13] <- 2; b[14] <- 0; b[15] <- 0;
+    i <- 0;
+    $while (i < 256) { j <- 0; $while (j < dim) { b[at] <- ((((i * 7 + j * 13 + 3) % 21) + 256 - 10) & 255) as uint8; at += 1; j += 1; } i += 1; }
+    i <- 0;
+    $while (i < win) { j <- 0; $while (j < dim) { b[at] <- ((((i * 5 + j * 3 + 1) % 9) + 256 - 4) & 255) as uint8; at += 1; j += 1; } i += 1; }
+    at <- s_mat(b, at, dim, 3, 5, 2, 7, 3);
+    at <- s_mat(b, at, dim, 5, 3, 1, 7, 3);
+    at <- s_mat(b, at, dim, 2, 7, 4, 9, 4);
+    at <- s_mat(b, at, dim, 4, 3, 5, 5, 2);
+    $ret at;
+}
+$fn:"s_same"(&[uint8] p, &[uint8] q, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (p[i] != q[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"s_copy"(&[uint8] dst, &[uint8] src, uint64 n) { $var: uint64 i <- 0; $while (i < n) { dst[i] <- src[i]; i += 1; } $ret; }
+$fn:"s_text"(&[uint8] d, uint64 n) {
+    $var: uint64 i <- 0; $var: Arr[uint8:64] t;
+    s_unhex(t[0:64], "74686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672c2074686520656e642e20");
+    $while (i < n) { d[i] <- t[i % 54]; i += 1; }
+    $ret;
+}
+$fn:"s_reseal_rec"(&[uint8] tab, uint64 k) { $var: uint64 at <- 32 + 80 * k; cmp_put32(tab, at + 76, cmp_crc(tab[at:at + 76])); $ret; }
+$fn:"s_reseal_head"(&[uint8] tab) { cmp_put32(tab, 28, cmp_crc(tab[0:28])); $ret; }
+$fn:"main"() -> int64 {
+    $var: uint64 bn <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: int64 st <- 0; $var: uint64 bad <- 0; $var: uint64 good <- 0; $var: uint64 sl <- 0; $var: uint64 tl <- 0; $var: uint64 j <- 0;
+    $var: uint64 st0 <- 0; $var: uint64 ct <- 0; $var: CmpSkTab h; $var: uint64 seed <- 12345; $var: uint64 fl <- 0; $var: CmpNbDir d; $var: CmpNbEntry e; $var: uint64 same <- 0;
+    tk_init();
+    bn <- s_formula(s_blob[0:8192], 8, 6);
+    tk_check("predictor_registered", cmp_tf_register(&s_t, s_blob[0:bn]) == 0);
+    s_text(s_a[0:4096], 300);
+    sl <- s_unhex(s_c[0:8192], "74569c6b0047f53f6787905d0158cb50d82835a9d5590c8de875f6d79357bed91a1a7ebf43fb2af125da51e85474b225fba0cc8abb31a2afdd2674f91092e7f796203b2d139c6dc76836ba65dca2fb73a14a52bbc22942a96c077933e66e5d73b43b8ee9a3eedf83164705020ebb80582d55bd58fb204bb31d8cccc4107a137e13fad8037afb785074e000fe319a8937b69a6fbc57ba92aa98b22b36ae284c8ca32173cbd7647a8504b4472c1545e6f455db72069cc762621610b9cdbda03e123abdae1de7ea9af16d65e3ece82bccc64ac6d38c899bc8a0394c6104b2e81ff87058dd7772fa442c671502fc1c43fda82330f2235bc2fdc00a60535f8f2c99f1aac0b6e96a967795afeea93ee16dd5c58447e88dcb1f26aae926253981cc6eb36a0843c20c3b3d5e");
+    st <- cmp_sk_build(&s_t, s_c[0:sl], 300, 16, s_d[0:8192], &s_r);
+    tl <- s_r.n;
+    tk_check("known_answer_seek_table", st == 0 && sl == 296 && tl == 1552 && s_r.aux == 19 && s_hex_eq(s_d[0:tl], 0, "5345454b0100000010000000130000002c010000280100002a5d5f7926ba829e000000000000000000000000ffffffff6b9c567420000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000008a5f065f100000001000000080858e027f7093a4d6a060439a0000007a000000130000000600000062726f776e20000000000000000000000000000000000000000000000000000000000000000000007661ee6d200000002000000000c366027f3b17aaaf9f86461e010000fe0000001a000000060000006f766572207400000000000000000000000000000000000000000000000000000000000000000000b734649a3000000030000000007ded2f7f1c9bac9119743f9d0100007d0100002900000006000000672c207468650000000000000000000000000000000000000000000000000000000000000000000002e3dcc1400000004000000000524d547f0a98c307c4f27e15020000f50100003a00000006000000717569636b2000000000000000000000000000000000000000000000000000000000000000000000d681e66850000000500000000002db0aff01a2ef4a29746e950200007502000042000000060000006a756d70732000000000000000000000000000000000000000000000000000000000000000000000a68d67cc6000000060000000001cfb3aff6fe2a81d77686719030000f90200004d00000006000000617a7920646f0000000000000000000000000000000000000000000000000000000000000000000098fd97d6700000007000000000f7a22fff8500e7ab5ab080910300007103000061000000060000002e2074686520000000000000000000000000000000000000000000000000000000000000000000001bcf053f800000008000000000dc4774ff8fdbe03fe137a10c040000ec0300006c000000060000006e20666f782000000000000000000000000000000000000000000000000000000000000000000000e08edaf5900000009000000000bc5978ff033fe6a6ed4da28e0400006e040000790000000600000020746865206c00000000000000000000000000000000000000000000000000000000000000000000d2d460c5a0000000a0000000008a577bff0ea2ca649491890d050000ed0400008400000006000000686520656e640000000000000000000000000000000000000000000000000000000000000000000045e0d352b0000000b000000000db607dff883ad52a7af3a2870500006705000091000000060000006b2062726f77000000000000000000000000000000000000000000000000000000000000000000007a2c63d3c0000000c000000000d4d670ff29c1efea48f8800a060000ea050000970000000600000073206f766572000000000000000000000000000000000000000000000000000000000000000000007c86ac83d0000000d0000000803b4a28ff7b7bad5632665e8b0600006b060000a800000006000000646f672c2074000000000000000000000000000000000000000000000000000000000000000000006da1c4e0e0000000e000000000976703ffb203b0e17fa04b02070000e2060000b7000000060000006520717569630000000000000000000000000000000000000000000000000000000000000000000075704a10f0000000f0000000402d2d70ff834fd2a8fd439c8007000060070000d30000000600000078206a756d7000000000000000000000000000000000000000000000000000000000000000000000cd2b634e00010000000100000066bf2ffff981db1a9fc97204080000e4070000e800000006000000206c617a792000000000000000000000000000000000000000000000000000000000000000000000fb9c432a1001000010010000008de91eff923fefe2eab6707f0800005f080000fa000000060000006e642e207468000000000000000000000000000000000000000000000000000000000000000000001f2841a32001000020010000009dc916ff4ab7dbdd980373f9080000d908000000010000060000006f776e20666f00000000000000000000000000000000000000000000000000000000000000000000e919c95d"));
+    tk_check("open_known_table", cmp_sk_open(s_d[0:tl], &h) == 0 && h.interval == 16 && h.count == 19 && h.token_count == 300 && h.stored_len == 296 && h.stored_crc == cmp_crc(s_c[0:sl]));
+    tk_check("first_record_is_the_reset_state", cmp_get32(s_d[0:tl], 32) == 0 && cmp_get32(s_d[0:tl], 40) == 0 && cmp_get32(s_d[0:tl], 44) == 0xFFFFFFFF && cmp_get32(s_d[0:tl], 52) == 32 && cmp_get8(s_d[0:tl], 64) == 1);
+    tk_check("window_is_full_after_five_tokens", cmp_get8(s_d[0:tl], 32 + 80 * 1 + 32) == 6 && cmp_get8(s_d[0:tl], 32 + 80 * 18 + 32) == 6);
+    # decode from every checkpoint equals the tail of the full decode (the tail runs to the last token, so the exact fit rule is checked too)
+    good <- 0; k <- 0;
+    $while (k < 19) {
+        st <- cmp_sk_fetch(&s_t, s_c[0:sl], s_d[0:tl], k * 16, 300 - k * 16, s_o[0:4096]);
+        $if (st == 0 && s_same(s_o[0:4096], s_a[k * 16:4096], 300 - k * 16)) { good += 1; }
+        k += 1;
+    }
+    tk_check("every_checkpoint_decodes_the_tail", good == 19);
+    good <- 0; k <- 0;
+    $while (k < 19) {
+        n <- 16; $if (k == 18) { n <- 12; }
+        st <- cmp_sk_fetch(&s_t, s_c[0:sl], s_d[0:tl], k * 16, n, s_o[0:4096]);
+        $if (st == 0 && s_same(s_o[0:4096], s_a[k * 16:4096], n)) { good += 1; }
+        k += 1;
+    }
+    tk_check("every_interval_alone", good == 19);
+    # ranges that start between checkpoints and cross them
+    good <- 0; k <- 0; seed <- 12345;
+    $while (k < 60) {
+        seed <- tk_lcg(seed); i <- (seed >&s 16) % 300;
+        seed <- tk_lcg(seed); n <- 1 + ((seed >&s 16) % (300 - i));
+        st <- cmp_sk_fetch(&s_t, s_c[0:sl], s_d[0:tl], i, n, s_o[0:4096]);
+        $if (st == 0 && s_same(s_o[0:4096], s_a[i:4096], n)) { good += 1; }
+        k += 1;
+    }
+    tk_check("random_ranges_equal_slices", good == 60);
+    tk_check("single_token_first_and_last", cmp_sk_fetch(&s_t, s_c[0:sl], s_d[0:tl], 0, 1, s_o[0:4096]) == 0 && s_o[0] == s_a[0] && cmp_sk_fetch(&s_t, s_c[0:sl], s_d[0:tl], 299, 1, s_o[0:4096]) == 0 && s_o[0] == s_a[299]);
+    tk_check("range_rules", cmp_sk_fetch(&s_t, s_c[0:sl], s_d[0:tl], 300, 1, s_o[0:4096]) == ERR_CMP_OUT_OF_RANGE && cmp_sk_fetch(&s_t, s_c[0:sl], s_d[0:tl], 299, 2, s_o[0:4096]) == ERR_CMP_OUT_OF_RANGE && cmp_sk_fetch(&s_t, s_c[0:sl], s_d[0:tl], 5, 0, s_o[0:4096]) == ERR_CMP_OUT_OF_RANGE && cmp_sk_fetch(&s_t, s_c[0:sl], s_d[0:tl], 5, 40, s_o[0:10]) == ERR_CMP_DST_TOO_SMALL);
+    # corrupt tables: every truncation, every bit flip, one trailing byte
+    bad <- 0; i <- 0;
+    $while (i < tl) { $if (cmp_sk_fetch(&s_t, s_c[0:sl], s_d[0:i], 20, 10, s_o[0:4096]) == 0) { bad += 1; } i += 1; }
+    tk_check("every_table_truncation_rejected", bad == 0);
+    bad <- 0; i <- 0;
+    $while (i < tl) {
+        k <- 0;
+        $while (k < 8) {
+            s_copy(s_e[0:8192], s_d[0:8192], tl);
+            s_e[i] <- ((s_e[i] as uint64) ^ (1 <&s k)) as uint8;
+            $if (cmp_sk_open(s_e[0:tl], &h) == 0) { bad += 1; }
+            k += 1;
+        }
+        i += 1;
+    }
+    tk_check("every_table_bit_flip_rejected", bad == 0);
+    s_copy(s_e[0:8192], s_d[0:8192], tl);
+    tk_check("trailing_table_byte_rejected", cmp_sk_open(s_e[0:tl + 1], &h) != 0);
+    # resealed field attacks: the crc is valid, the fields are not
+    s_copy(s_e[0:8192], s_d[0:8192], tl); cmp_put32(s_e[0:tl], 32 + 80 * 3 + 16, cmp_get32(s_e[0:tl], 32 + 80 * 3 + 12) + 1); s_reseal_rec(s_e[0:tl], 3);
+    tk_check("value_above_high_rejected", cmp_sk_open(s_e[0:tl], &h) == ERR_CMP_BAD_FRAME);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); cmp_put32(s_e[0:tl], 32 + 80 * 3, 49); s_reseal_rec(s_e[0:tl], 3);
+    tk_check("token_index_must_be_multiple_rejected", cmp_sk_open(s_e[0:tl], &h) == ERR_CMP_BAD_FRAME);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); cmp_put32(s_e[0:tl], 32 + 80 * 3 + 20, cmp_get32(s_e[0:tl], 32 + 80 * 3 + 20) + 1); s_reseal_rec(s_e[0:tl], 3);
+    tk_check("bit_position_must_follow_shifts_rejected", cmp_sk_open(s_e[0:tl], &h) == ERR_CMP_BAD_FRAME);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); s_e[32 + 80 * 3 + 32] <- 0; s_reseal_rec(s_e[0:tl], 3);
+    tk_check("window_length_zero_rejected", cmp_sk_open(s_e[0:tl], &h) == ERR_CMP_BAD_FRAME);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); s_e[32 + 80 * 3 + 32] <- 5; s_reseal_rec(s_e[0:tl], 3);
+    tk_check("window_length_not_the_model_window_rejected_at_fetch", cmp_sk_open(s_e[0:tl], &h) == ERR_CMP_BAD_FRAME || cmp_sk_fetch(&s_t, s_c[0:sl], s_e[0:tl], 48, 10, s_o[0:4096]) == ERR_CMP_BAD_FRAME);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); s_e[32 + 80 * 3 + 36 + 2] <- 9; s_e[32 + 80 * 3 + 33] <- 1; s_reseal_rec(s_e[0:tl], 3);
+    tk_check("reserved_byte_rejected", cmp_sk_open(s_e[0:tl], &h) == ERR_CMP_BAD_FRAME);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); s_e[32 + 80 * 3 + 36 + 20] <- 7; s_reseal_rec(s_e[0:tl], 3);
+    tk_check("window_tail_must_be_zero", cmp_sk_open(s_e[0:tl], &h) == ERR_CMP_BAD_FRAME);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); s_e[32 + 36] <- 1; s_reseal_rec(s_e[0:tl], 0);
+    tk_check("first_window_must_be_bos", cmp_sk_open(s_e[0:tl], &h) == ERR_CMP_BAD_FRAME);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); s_e[32 + 80 * 6 + 36] <- 7; s_reseal_rec(s_e[0:tl], 6);
+    tk_check("bos_slot_must_be_zero_while_window_is_filling", cmp_sk_open(s_e[0:tl], &h) == 0 && cmp_sk_fetch(&s_t, s_c[0:sl], s_e[0:tl], 96, 10, s_o[0:4096]) == 0);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); cmp_put32(s_e[0:tl], 8, 8); s_reseal_head(s_e[0:tl]);
+    tk_check("interval_below_minimum_rejected", cmp_sk_open(s_e[0:tl], &h) == ERR_CMP_BAD_FRAME);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); cmp_put32(s_e[0:tl], 12, 18); s_reseal_head(s_e[0:tl]);
+    tk_check("count_not_matching_tokens_rejected", cmp_sk_open(s_e[0:tl], &h) == ERR_CMP_BAD_FRAME);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); cmp_put32(s_e[0:tl], 16, 299); s_reseal_head(s_e[0:tl]);
+    tk_check("token_count_one_less_fails_the_exact_fit_at_the_end", cmp_sk_open(s_e[0:tl], &h) == 0 && cmp_sk_fetch(&s_t, s_c[0:sl], s_e[0:tl], 290, 9, s_o[0:4096]) != 0);
+    s_copy(s_e[0:8192], s_d[0:8192], tl); s_e[4] <- 2; s_reseal_head(s_e[0:tl]);
+    tk_check("table_version_rejected", cmp_sk_open(s_e[0:tl], &h) == ERR_CMP_BAD_FRAME);
+    # a wrong checkpoint state with a valid crc and valid fields decodes garbage or fails, and never restores the true text
+    s_copy(s_e[0:8192], s_d[0:8192], tl);
+    cmp_put32(s_e[0:tl], 32 + 80 * 5 + 16, cmp_get32(s_e[0:tl], 32 + 80 * 5 + 16) ^ 0x10000); s_reseal_rec(s_e[0:tl], 5);
+    st <- cmp_sk_fetch(&s_t, s_c[0:sl], s_e[0:tl], 80, 220, s_o[0:4096]);
+    tk_check("wrong_coder_value_with_valid_crc_never_restores_the_tail", cmp_sk_open(s_e[0:tl], &h) == 0 && (st != 0 || s_same(s_o[0:4096], s_a[80:4096], 220) == false));
+    # corrupt stored bytes: the stored crc of the table catches every bit flip; a wrong length too
+    bad <- 0; i <- 0;
+    $while (i < sl) {
+        k <- 0;
+        $while (k < 8) {
+            s_copy(s_e[0:8192], s_c[0:8192], sl);
+            s_e[i] <- ((s_e[i] as uint64) ^ (1 <&s k)) as uint8;
+            $if (cmp_sk_fetch(&s_t, s_e[0:sl], s_d[0:tl], 100, 20, s_o[0:4096]) == 0) { bad += 1; }
+            k += 1;
+        }
+        i += 4;
+    }
+    tk_check("stored_bit_flips_rejected", bad == 0 && cmp_sk_fetch(&s_t, s_c[0:sl - 1], s_d[0:tl], 100, 20, s_o[0:4096]) == ERR_CMP_BAD_FRAME);
+    # builder rules and hostile blocks
+    tk_check("build_parameter_rules", cmp_sk_build(&s_t, s_c[0:sl], 300, 8, s_d[0:8192], &s_r) == ERR_CMP_BAD_PARAMS && cmp_sk_build(&s_t, s_c[0:sl], 300, 65537, s_d[0:8192], &s_r) == ERR_CMP_BAD_PARAMS && cmp_sk_build(&s_t, s_c[0:sl], 0, 16, s_d[0:8192], &s_r) == ERR_CMP_BAD_PARAMS && cmp_sk_build(&s_t, s_c[0:0], 300, 16, s_d[0:8192], &s_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("build_small_destination", cmp_sk_build(&s_t, s_c[0:sl], 300, 16, s_d[0:1551], &s_r) == ERR_CMP_DST_TOO_SMALL);
+    tk_check("build_wrong_token_count_is_not_an_exact_fit", cmp_sk_build(&s_t, s_c[0:sl], 299, 16, s_d[0:8192], &s_r) != 0 && cmp_sk_build(&s_t, s_c[0:sl], 301, 16, s_d[0:8192], &s_r) != 0);
+    s_copy(s_e[0:8192], s_c[0:8192], sl); s_e[sl - 1] <- ((s_e[sl - 1] as uint64) ^ 1) as uint8;
+    tk_check("build_corrupt_block_rejected_or_differs", cmp_sk_build(&s_t, s_e[0:sl], 300, 16, s_g[0:8192], &s_r) != 0 || s_same(s_g[0:8192], s_d[0:8192], tl) == false);
+    tk_check("build_interval_larger_than_block_gives_one_record", cmp_sk_build(&s_t, s_c[0:sl], 300, 4096, s_g[0:8192], &s_r) == 0 && s_r.aux == 1 && s_r.n == 112 && cmp_sk_fetch(&s_t, s_c[0:sl], s_g[0:112], 150, 100, s_o[0:4096]) == 0 && s_same(s_o[0:4096], s_a[150:4096], 100));
+    # through a block directory frame of neural_blocks (three blocks of 100 bytes)
+    st <- cmp_nb_encode(&s_t, s_a[0:300], s_f[0:16384], s_s[0:65536], 100 | (2 <&s 32), &s_r);
+    fl <- s_r.n;
+    tk_check("directory_frame_built", st == 0 && cmp_nb_dir_open(s_f[0:fl], &d) == 0 && d.count == 3);
+    st <- cmp_sk_build_block(&s_t, s_f[0:fl], 1, 16, s_g[0:16384], &s_r);
+    tl <- s_r.n;
+    cmp_nb_entry_get(s_f[0:fl], 1, &e);
+    tk_check("block_table_equals_direct_build", st == 0 && s_r.aux == 7 && cmp_sk_build(&s_t, s_f[d.data_off + e.offset:d.data_off + e.offset + e.stored_len], 100, 16, s_e[0:8192], &s_r) == 0 && s_r.n == tl && s_same(s_e[0:8192], s_g[0:16384], tl));
+    good <- 0; k <- 0;
+    $while (k < 7) {
+        n <- 16; $if (k == 6) { n <- 4; }
+        st <- cmp_sk_fetch_block(&s_t, s_f[0:fl], 1, s_g[0:tl], k * 16, n, s_o[0:4096]);
+        $if (st == 0 && s_same(s_o[0:4096], s_a[100 + k * 16:4096], n)) { good += 1; }
+        k += 1;
+    }
+    tk_check("block_fetch_from_every_checkpoint", good == 7);
+    tk_check("block_rules", cmp_sk_fetch_block(&s_t, s_f[0:fl], 3, s_g[0:tl], 0, 1, s_o[0:4096]) == ERR_CMP_OUT_OF_RANGE && cmp_sk_build_block(&s_t, s_f[0:fl], 3, 16, s_g[0:16384], &s_r) == ERR_CMP_OUT_OF_RANGE && cmp_sk_fetch_block(&s_t, s_f[0:fl], 1, s_g[0:tl], 100, 1, s_o[0:4096]) == ERR_CMP_OUT_OF_RANGE);
+    cmp_tf_unregister(&s_t);
+    tk_check("needs_predictor", cmp_sk_fetch(&s_t, s_c[0:sl], s_d[0:1552], 0, 1, s_o[0:4096]) == ERR_CMP_MODEL_MISMATCH && cmp_sk_build(&s_t, s_c[0:sl], 300, 16, s_g[0:8192], &s_r) == ERR_CMP_MODEL_MISMATCH && cmp_sk_fetch_block(&s_t, s_f[0:fl], 1, s_g[0:tl], 0, 1, s_o[0:4096]) == ERR_CMP_MODEL_MISMATCH);
+    $ret tk_finish();
+}

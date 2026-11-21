@@ -1,0 +1,30 @@
+$lang: 1;
+# entry.vtra (module directory): the 32 byte block directory entry (docs/platform/vvm/25 section 1) and little endian 64 bit helpers.
+#   $struct:CmpNbEntry { offset, stored_len, token_count, orig_len, orig_crc, flags, filter_id, filter_param, mode, stored_crc }
+#   cmp_nb_entry_put(&[uint8] f, uint64 i, &CmpNbEntry e)   cmp_nb_entry_get(&[uint8] f, uint64 i, &CmpNbEntry e)    entry i lives at 64 + 32 * i of the directory buffer
+#   cmp_nb_put64, cmp_nb_get64
+$import: $vvm::compression::base::foundation::frame;
+
+$const: uint64 CMP_NB_HEAD <- 64;
+$const: uint64 CMP_NB_ENTRY <- 32;
+$const: uint64 CMP_NB_MODE_CODED <- 0;
+$const: uint64 CMP_NB_MODE_RAW <- 1;
+
+$struct:CmpNbEntry { uint64 offset; uint64 stored_len; uint64 token_count; uint64 orig_len; uint64 orig_crc; uint64 flags; uint64 filter_id; uint64 filter_param; uint64 mode; uint64 stored_crc; }
+
+$fn:"cmp_nb_put64"(&[uint8] b, uint64 off, uint64 v) { cmp_put32(b, off, v & 0xFFFFFFFF); cmp_put32(b, off + 4, v >&s 32); $ret; }
+$fn:"cmp_nb_get64"(&[uint8] b, uint64 off) -> uint64 { $ret cmp_get32(b, off) | (cmp_get32(b, off + 4) <&s 32); }
+$fn:"cmp_nb_entry_put"(&[uint8] f, uint64 i, &CmpNbEntry e) {
+    $var: uint64 at <- CMP_NB_HEAD + CMP_NB_ENTRY * i;
+    cmp_nb_put64(f, at, e.offset); cmp_put32(f, at + 8, e.stored_len); cmp_put32(f, at + 12, e.token_count); cmp_put32(f, at + 16, e.orig_len);
+    cmp_put32(f, at + 20, e.orig_crc); cmp_put8(f, at + 24, e.flags); cmp_put8(f, at + 25, e.filter_id); cmp_put8(f, at + 26, e.filter_param); cmp_put8(f, at + 27, e.mode);
+    cmp_put32(f, at + 28, e.stored_crc);
+    $ret;
+}
+$fn:"cmp_nb_entry_get"(&[uint8] f, uint64 i, &CmpNbEntry e) {
+    $var: uint64 at <- CMP_NB_HEAD + CMP_NB_ENTRY * i;
+    e.offset <- cmp_nb_get64(f, at); e.stored_len <- cmp_get32(f, at + 8); e.token_count <- cmp_get32(f, at + 12); e.orig_len <- cmp_get32(f, at + 16);
+    e.orig_crc <- cmp_get32(f, at + 20); e.flags <- cmp_get8(f, at + 24); e.filter_id <- cmp_get8(f, at + 25); e.filter_param <- cmp_get8(f, at + 26); e.mode <- cmp_get8(f, at + 27);
+    e.stored_crc <- cmp_get32(f, at + 28);
+    $ret;
+}
