@@ -7,21 +7,21 @@ Percent columns: **built %** = built / (rows - out_of_scope); **covered %** = (b
 
 | Scope | Rows | built | subset | stub | blocked | not_started | out_of_scope | built % | covered % |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| memory_safety | 759 | 157 | 160 | 0 | 0 | 401 | 41 | 21.9 | 33.0 |
-| vmem_store | 104 | 0 | 0 | 0 | 0 | 104 | 0 | 0.0 | 0.0 |
-| **total** | 863 | 157 | 160 | 0 | 0 | 505 | 41 | 19.1 | 28.8 |
+| memory_safety | 760 | 158 | 165 | 0 | 0 | 396 | 41 | 22.0 | 33.4 |
+| vmem_store | 104 | 0 | 40 | 0 | 0 | 64 | 0 | 0.0 | 19.2 |
+| **total** | 864 | 158 | 205 | 0 | 0 | 460 | 41 | 19.2 | 31.7 |
 
 ## Per wave
 
 | Wave | Owner | Depends on | Rows | built | subset | stub | blocked | not_started | out_of_scope | built % | covered % |
 | :-: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| A | std and runtime (pure Vetra library over simulated tiers) | none | 301 | 148 | 91 | 0 | 0 | 43 | 19 | 52.5 | 68.6 |
+| A | std and runtime (pure Vetra library over simulated tiers) | none | 302 | 149 | 91 | 0 | 0 | 43 | 19 | 52.7 | 68.7 |
 | B | front end, compiler, VBF verifier | A (region and lifetime tables) | 58 | 0 | 0 | 0 | 0 | 58 | 0 | 0.0 | 0.0 |
 | C | runtime and VM | A, B | 85 | 7 | 0 | 0 | 0 | 78 | 0 | 8.2 | 8.2 |
-| D | runtime, VM, std crypto | A, C | 159 | 0 | 62 | 0 | 0 | 97 | 0 | 0.0 | 19.5 |
+| D | runtime, VM, std crypto | A, C | 159 | 0 | 67 | 0 | 0 | 92 | 0 | 0.0 | 21.1 |
 | E | VM, runtime | A, C | 61 | 0 | 0 | 0 | 0 | 61 | 0 | 0.0 | 0.0 |
 | F | tests, tools | A to E | 63 | 2 | 6 | 0 | 0 | 55 | 0 | 3.2 | 7.9 |
-| G | compression agent, VM | A, F | 114 | 0 | 1 | 0 | 0 | 113 | 0 | 0.0 | 0.4 |
+| G | compression agent, VM | A, F | 114 | 0 | 41 | 0 | 0 | 73 | 0 | 0.0 | 18.0 |
 | I | documentation | none | 22 | 0 | 0 | 0 | 0 | 0 | 22 | - | - |
 
 ## Work list ordered by dependency
@@ -143,8 +143,8 @@ nothing open
 | memory_safety | 10.6.2 | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 10.6.3 | 11 | 0 | 11 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 11 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0.0 | 0.0 |
-| memory_safety | 11.1 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0.0 | 0.0 |
-| memory_safety | 11.2 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 0.0 | 0.0 |
+| memory_safety | 11.1 | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 11.2 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 11.3 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0.0 | 0.0 |
 | memory_safety | 11.4 | 12 | 0 | 0 | 0 | 0 | 12 | 0 | 0.0 | 0.0 |
 | memory_safety | 11.5 | 10 | 0 | 0 | 0 | 0 | 10 | 0 | 0.0 | 0.0 |
@@ -200,20 +200,20 @@ nothing open
 | memory_safety | 19.3 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
 | memory_safety | 19.4 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
 | memory_safety | 19.5 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
-| memory_safety | 19.6 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
+| memory_safety | 19.6 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
 | vmem_store | 1 | 16 | 0 | 0 | 0 | 0 | 16 | 0 | 0.0 | 0.0 |
 | vmem_store | 2 | 6 | 0 | 0 | 0 | 0 | 6 | 0 | 0.0 | 0.0 |
 | vmem_store | 3 | 7 | 0 | 0 | 0 | 0 | 7 | 0 | 0.0 | 0.0 |
-| vmem_store | 4 | 6 | 0 | 0 | 0 | 0 | 6 | 0 | 0.0 | 0.0 |
-| vmem_store | 5 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 0.0 | 0.0 |
+| vmem_store | 4 | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| vmem_store | 5 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | vmem_store | 6 | 4 | 0 | 0 | 0 | 0 | 4 | 0 | 0.0 | 0.0 |
 | vmem_store | 7 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 0.0 | 0.0 |
 | vmem_store | 8 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 0.0 | 0.0 |
-| vmem_store | 9 | 9 | 0 | 0 | 0 | 0 | 9 | 0 | 0.0 | 0.0 |
-| vmem_store | 10 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0.0 | 0.0 |
+| vmem_store | 9 | 9 | 0 | 9 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| vmem_store | 10 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | vmem_store | 11 | 6 | 0 | 0 | 0 | 0 | 6 | 0 | 0.0 | 0.0 |
-| vmem_store | 11.1 | 9 | 0 | 0 | 0 | 0 | 9 | 0 | 0.0 | 0.0 |
-| vmem_store | 11.2 | 10 | 0 | 0 | 0 | 0 | 10 | 0 | 0.0 | 0.0 |
+| vmem_store | 11.1 | 9 | 0 | 9 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| vmem_store | 11.2 | 10 | 0 | 10 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | vmem_store | 11.3 | 6 | 0 | 0 | 0 | 0 | 6 | 0 | 0.0 | 0.0 |
 | vmem_store | 11.4 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 0.0 | 0.0 |
 | vmem_store | 11.5 | 4 | 0 | 0 | 0 | 0 | 4 | 0 | 0.0 | 0.0 |

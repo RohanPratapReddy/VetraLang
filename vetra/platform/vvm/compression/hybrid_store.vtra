@@ -12,6 +12,8 @@ $import: ./errors;
 $import: ./registry;
 $import: ./frame;
 $import: ./codecs;
+$import: ./ctx;
+$import: ./bit_util;
 
 $struct:CmpStore { &[uint8] image; uint64 codec; uint64 n; uint64 bits; uint64 alen; uint64 params_off; uint64 payload_off; }
 
@@ -81,12 +83,65 @@ $fn:"cmp_hybrid_match_at"(&CmpStore s, &[uint8] pat, uint64 at) -> bool {
     $while (j < pat.len) { $if (cmp_hybrid_byte(s, at + j) != (pat[j] as uint64)) { $ret false; } j += 1; }
     $ret true;
 }
-$fn:"cmp_hybrid_find"(&CmpStore s, &[uint8] pat, &[uint64] out, &CmpRes r) -> int64 {
+# ---- shifted image scan of tight and aligned rank_pack payloads (docs/platform/vvm/17 section 4.3): the pattern is translated to ids once, packed into one image per bit shift (shift = element bit offset mod 8), and every element position is compared against the payload bytes of the matching image under a mask on the first and last byte. Matches (overlapping included) are exactly the element offsets of the equal sequences.
+#   cmp_hybrid_slab_need(m, bits) -> uint64          slab bytes the images take: 8 * ((m * bits + 14) / 8 + 1)
+#   cmp_hybrid_scan(&CmpStore s, &[uint8] pat, &[uint8] slab, &[uint64] out, bool want_offsets, &CmpRes r) -> int64      r.n = total matches (out holds at most out.len offsets when want_offsets); ERR_CMP_OUTPUT_LIMIT when the slab is shorter than cmp_hybrid_slab_need
+#   cmp_hybrid_find_ctx / cmp_hybrid_count_ctx(&CmpCtx cx, ...) use the context work area as slab and fall back to the unit by unit comparison for a pattern whose images do not fit; cmp_hybrid_find and cmp_hybrid_count use the default context
+$fn:"cmp_hybrid_slab_need"(uint64 m, uint64 bits) -> uint64 { $ret 8 * ((m * bits + 14) // 8 + 1); }
+$fn:"cmp_hybrid_alpha_id"(&CmpStore s, uint64 b) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < s.alen) { $if ((s.image[s.params_off + 8 + k] as uint64) == b) { $ret k; } k += 1; }
+    $ret 0xFFFFFFFF;
+}
+$fn:"cmp_hybrid_scan"(&CmpStore s, &[uint8] pat, &[uint8] slab, &[uint64] out, bool want_offsets, &CmpRes r) -> int64 {
+    $var: uint64 m <- pat.len; $var: uint64 bits <- s.bits; $var: uint64 st <- 0; $var: uint64 sh <- 0; $var: uint64 j <- 0; $var: uint64 id <- 0; $var: uint64 e <- 0; $var: uint64 bp <- 0; $var: uint64 tb <- 0; $var: uint64 nbytes <- 0;
+    $var: uint64 k <- 0; $var: uint64 mk <- 0; $var: uint64 rem <- 0; $var: uint64 total <- 0; $var: bool ok <- true; $var: uint64 b0 <- 0;
+    r.n <- 0;
+    $if (m == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (s.codec != CMP_C_RANK_PACK) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
+    $if (slab.len < cmp_hybrid_slab_need(m, bits)) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    $if (m > s.n) { $ret 0; }
+    st <- (m * bits + 14) // 8 + 1;
+    k <- 0;
+    $while (k < 8 * st) { slab[k] <- 0; k += 1; }
+    j <- 0;
+    $while (j < m) {
+        id <- cmp_hybrid_alpha_id(s, pat[j] as uint64);
+        $if (id == 0xFFFFFFFF) { $ret 0; }
+        sh <- 0;
+        $while (sh < 8) { cmp_bits_put(slab, sh * st, sh + j * bits, bits, id); sh += 1; }
+        j += 1;
+    }
+    e <- 0;
+    $while (e + m <= s.n) {
+        bp <- e * bits; sh <- bp & 7; b0 <- s.payload_off + (bp >&s 3);
+        tb <- sh + m * bits; nbytes <- (tb + 7) >&s 3;
+        ok <- true; k <- 0;
+        $while (k < nbytes && ok) {
+            mk <- 255;
+            $if (k == 0) { mk <- mk & ((255 <&s sh) & 255); }
+            $if (k == nbytes - 1) {
+                rem <- tb - 8 * (nbytes - 1);
+                $if (rem < 8) { mk <- mk & ((1 <&s rem) - 1); }
+            }
+            $if (((s.image[b0 + k] as uint64) & mk) != (slab[sh * st + k] as uint64)) { ok <- false; }
+            k += 1;
+        }
+        $if (ok) {
+            $if (want_offsets && total < out.len) { out[total] <- e; }
+            total += 1;
+        }
+        e += 1;
+    }
+    r.n <- total;
+    $ret 0;
+}
+$fn:"cmp_hybrid_find_ctx"(&CmpCtx cx, &CmpStore s, &[uint8] pat, &[uint64] out, &CmpRes r) -> int64 {
     $var: uint64 at <- 0; $var: uint64 total <- 0; $var: uint64 j <- 0; $var: uint64 present <- 1; $var: uint64 k <- 0; $var: uint64 hit <- 0;
     r.n <- 0;
     $if (pat.len == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (s.codec == CMP_C_RANK_PACK && cx.work.len >= cmp_hybrid_slab_need(pat.len, s.bits)) { $ret cmp_hybrid_scan(s, pat, cx.work[0:294912], out, true, r); }
     $if (s.codec == CMP_C_RANK_PACK) {
-        # translate once: a byte outside the alphabet means zero matches and no scan
         j <- 0;
         $while (j < pat.len && present == 1) {
             k <- 0; hit <- 0;
@@ -105,10 +160,11 @@ $fn:"cmp_hybrid_find"(&CmpStore s, &[uint8] pat, &[uint64] out, &CmpRes r) -> in
     r.n <- total;
     $ret 0;
 }
-$fn:"cmp_hybrid_count"(&CmpStore s, &[uint8] pat, &CmpRes r) -> int64 {
+$fn:"cmp_hybrid_count_ctx"(&CmpCtx cx, &CmpStore s, &[uint8] pat, &CmpRes r) -> int64 {
     $var: uint64 at <- 0; $var: uint64 total <- 0;
     r.n <- 0;
     $if (pat.len == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (s.codec == CMP_C_RANK_PACK && cx.work.len >= cmp_hybrid_slab_need(pat.len, s.bits)) { $ret cmp_hybrid_scan(s, pat, cx.work[0:294912], cx.cb_cnt[0:0], false, r); }
     $while (at + pat.len <= s.n) {
         $if (cmp_hybrid_match_at(s, pat, at)) { total += 1; }
         at += 1;
@@ -116,6 +172,8 @@ $fn:"cmp_hybrid_count"(&CmpStore s, &[uint8] pat, &CmpRes r) -> int64 {
     r.n <- total;
     $ret 0;
 }
+$fn:"cmp_hybrid_find"(&CmpStore s, &[uint8] pat, &[uint64] out, &CmpRes r) -> int64 { $ret cmp_hybrid_find_ctx(&cmp_default_ctx, s, pat, out, r); }
+$fn:"cmp_hybrid_count"(&CmpStore s, &[uint8] pat, &CmpRes r) -> int64 { $ret cmp_hybrid_count_ctx(&cmp_default_ctx, s, pat, r); }
 $fn:"cmp_hybrid_save"(&[uint8] dst) -> int64 { $ret ERR_CMP_NOT_IMPLEMENTED; }
 $fn:"cmp_hybrid_mount"(&[uint8] image) -> int64 { $ret ERR_CMP_NOT_IMPLEMENTED; }
 $fn:"cmp_hybrid_import_legacy"(&[uint8] image) -> int64 { $ret ERR_CMP_NOT_IMPLEMENTED; }

@@ -3,13 +3,14 @@ $lang: 1;
 #   cmp_rans_encode(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64     params: scale_bits 12, unit_bytes 1, sym_count u16, entries (symbol u8, freq u16) ascending; payload: state little endian then renormalisation bytes in decoder order
 #   cmp_rans_decode(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64            strict: symbols ascending, freq at least 1, sum 4096, state in [2^23, 2^31) at start, every byte consumed, final state 2^23
 #   cmp_lz4_encode / cmp_lz4_decode        params: level u8 (must be 0, informational); the block must decode to exactly raw_len, nothing else
-#   cmp_vlz_encode / cmp_vlz_decode_frame        opt: dict_id (0 or 1) | (lc << 8) (lc 0 means 3); flags bit1 dict_used iff the stream names a dictionary; raw_len at most 253364 in this build (history scratch of 262144)
+#   cmp_vlz_encode / cmp_vlz_decode_frame        opt: dict_id (0 or 1) | (lc << 8) (lc 0 means 3); flags bit1 dict_used iff the stream names a dictionary; raw_len at most 2^26 (CMP_MAX_RAW); the history work slice holds dict plus raw_len bytes (work slice shorter: ERR_CMP_OUTPUT_LIMIT; the default context work area serves raw_len up to 286132)
 #   Subset limits (documented in GAPS.md): vlz dict_id 2 and tenant dictionaries answer ERR_CMP_DICT_MISMATCH; the ratio caps of the registry apply to every codec here
 #   Not reentrant: module scratch tables (cmp_rn_freq, cmp_rn_start, cmp_rn_slot) and the library workspaces.
 $import: ./errors;
 $import: ./registry;
 $import: ./frame;
 $import: ./bit_util;
+$import: ./ctx;
 $import: $sc::compress::errors;
 $import: $sc::compress::lz_four;
 $import: $sc::compress::vlz_decoder;
@@ -17,47 +18,38 @@ $import: $sc::compress::vlz_reference_encoder;
 $import: $sc::compress::vlz_dictionary;
 $import: $sc::compress::lzma_decoder;
 
-$buf[uint64:256] cmp_rn_cnt;
-$buf[uint64:256] cmp_rn_freq;
-$buf[uint64:256] cmp_rn_start;
-$buf[uint8:4096] cmp_rn_slot;
-$buf[uint8:262144] cmp_vlz_work;
-$buf[uint8:8780] cmp_vlz_dict;
-$static: CompLz4 cmp_lz4_ws;
-$static: CompLzma cmp_vlz_m;
-$static: CompVlzEnc cmp_vlz_w;
 
 # ---- rans
-$fn:"cmp_rans_norm"(&[uint8] s) -> uint64 {
+$fn:"cmp_rans_norm"(&CmpCtx cx, &[uint8] s) -> uint64 {
     $var: uint64 i <- 0; $var: uint64 sc <- 0; $var: uint64 sum <- 0; $var: uint64 big <- 0; $var: uint64 acc <- 0;
-    $while (i < 256) { cmp_rn_cnt[i] <- 0; cmp_rn_freq[i] <- 0; i += 1; }
+    $while (i < 256) { cx.rn_cnt[i] <- 0; cx.rn_freq[i] <- 0; i += 1; }
     i <- 0;
-    $while (i < s.len) { cmp_rn_cnt[s[i] as uint64] += 1; i += 1; }
+    $while (i < s.len) { cx.rn_cnt[s[i] as uint64] += 1; i += 1; }
     i <- 0;
     $while (i < 256) {
-        $if (cmp_rn_cnt[i] != 0) {
+        $if (cx.rn_cnt[i] != 0) {
             sc += 1;
-            cmp_rn_freq[i] <- (cmp_rn_cnt[i] * 4096) // s.len;
-            $if (cmp_rn_freq[i] == 0) { cmp_rn_freq[i] <- 1; }
-            sum += cmp_rn_freq[i];
-            $if (cmp_rn_freq[big] == 0 || cmp_rn_freq[i] > cmp_rn_freq[big]) { big <- i; }
+            cx.rn_freq[i] <- (cx.rn_cnt[i] * 4096) // s.len;
+            $if (cx.rn_freq[i] == 0) { cx.rn_freq[i] <- 1; }
+            sum += cx.rn_freq[i];
+            $if (cx.rn_freq[big] == 0 || cx.rn_freq[i] > cx.rn_freq[big]) { big <- i; }
         }
         i += 1;
     }
-    cmp_rn_freq[big] <- cmp_rn_freq[big] + 4096 - sum;
+    cx.rn_freq[big] <- cx.rn_freq[big] + 4096 - sum;
     i <- 0; acc <- 0;
-    $while (i < 256) { cmp_rn_start[i] <- acc; acc += cmp_rn_freq[i]; i += 1; }
+    $while (i < 256) { cx.rn_start[i] <- acc; acc += cx.rn_freq[i]; i += 1; }
     $ret sc;
 }
-$fn:"cmp_rans_pass"(&[uint8] s, &[uint8] d, uint64 at, uint64 total, bool write) -> uint64 {
+$fn:"cmp_rans_pass"(&CmpCtx cx, &[uint8] s, &[uint8] d, uint64 at, uint64 total, bool write) -> uint64 {
     $var: uint64 x <- 8388608; $var: uint64 i <- s.len; $var: uint64 n <- 0; $var: uint64 f <- 0; $var: uint64 xm <- 0; $var: uint64 c <- 0;
     $while (i > 0) {
-        i -= 1; c <- s[i] as uint64; f <- cmp_rn_freq[c]; xm <- 524288 * f;
+        i -= 1; c <- s[i] as uint64; f <- cx.rn_freq[c]; xm <- 524288 * f;
         $while (x >= xm) {
             $if (write) { d[at + total - 1 - n] <- (x & 255) as uint8; }
             n += 1; x <- x >&s 8;
         }
-        x <- ((x // f) <&s 12) + (x % f) + cmp_rn_start[c];
+        x <- ((x // f) <&s 12) + (x % f) + cx.rn_start[c];
     }
     $var: uint64 k <- 0;
     $while (k < 4) {
@@ -66,24 +58,24 @@ $fn:"cmp_rans_pass"(&[uint8] s, &[uint8] d, uint64 at, uint64 total, bool write)
     }
     $ret n;
 }
-$fn:"cmp_rans_encode"(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
+$fn:"cmp_rans_encode"(&CmpCtx cx, &[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
     $var: uint64 sc <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 total <- 0; $var: uint64 pl <- 0; $var: uint64 po <- 0;
     $if (s.len == 0) { $ret ERR_CMP_BAD_PARAMS; }
-    sc <- cmp_rans_norm(s);
+    sc <- cmp_rans_norm(cx, s);
     pl <- 4 + 3 * sc;
-    total <- cmp_rans_pass(s, d, 0, 0, false);
+    total <- cmp_rans_pass(cx, s, d, 0, 0, false);
     po <- 24 + pl;
     $if (d.len < po + total + 4) { $ret ERR_CMP_DST_TOO_SMALL; }
     cmp_put8(d, 24, 12); cmp_put8(d, 25, 1); cmp_put16(d, 26, sc);
     i <- 0; k <- 0;
     $while (i < 256) {
-        $if (cmp_rn_cnt[i] != 0) { cmp_put8(d, 28 + 3 * k, i); cmp_put16(d, 29 + 3 * k, cmp_rn_freq[i]); k += 1; }
+        $if (cx.rn_cnt[i] != 0) { cmp_put8(d, 28 + 3 * k, i); cmp_put16(d, 29 + 3 * k, cx.rn_freq[i]); k += 1; }
         i += 1;
     }
-    cmp_rans_pass(s, d, po, total, true);
+    cmp_rans_pass(cx, s, d, po, total, true);
     $ret cmp_frame_seal(d, 14, 255, 1, s.len, s.len, pl, total, r);
 }
-$fn:"cmp_rans_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
+$fn:"cmp_rans_decode"(&CmpCtx cx, &[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
     $var: uint64 a <- fr.params_off; $var: uint64 po <- fr.payload_off; $var: uint64 end <- fr.payload_off + fr.payload_len;
     $var: uint64 sc <- 0; $var: uint64 i <- 0; $var: uint64 prev <- 0; $var: uint64 sym <- 0; $var: uint64 fq <- 0; $var: uint64 acc <- 0; $var: uint64 j <- 0;
     $var: uint64 x <- 0; $var: uint64 p <- 0; $var: uint64 slot <- 0; $var: uint64 s <- 0;
@@ -97,9 +89,9 @@ $fn:"cmp_rans_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
         sym <- cmp_get8(f, a + 4 + 3 * i); fq <- cmp_get16(f, a + 5 + 3 * i);
         $if ((i > 0 && sym <= prev) || fq == 0) { $ret ERR_CMP_BAD_PARAMS; }
         $if (acc + fq > 4096) { $ret ERR_CMP_BAD_PARAMS; }
-        cmp_rn_freq[sym] <- fq; cmp_rn_start[sym] <- acc;
+        cx.rn_freq[sym] <- fq; cx.rn_start[sym] <- acc;
         j <- 0;
-        $while (j < fq) { cmp_rn_slot[acc + j] <- sym as uint8; j += 1; }
+        $while (j < fq) { cx.rn_slot[acc + j] <- sym as uint8; j += 1; }
         acc += fq; prev <- sym; i += 1;
     }
     $if (acc != 4096) { $ret ERR_CMP_BAD_PARAMS; }
@@ -107,9 +99,9 @@ $fn:"cmp_rans_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
     $if (x < 8388608 || x >= 2147483648) { $ret ERR_CMP_BAD_FRAME; }
     i <- 0;
     $while (i < fr.raw_len) {
-        slot <- x & 4095; s <- cmp_rn_slot[slot] as uint64;
+        slot <- x & 4095; s <- cx.rn_slot[slot] as uint64;
         out[i] <- s as uint8;
-        x <- cmp_rn_freq[s] * (x >&s 12) + slot - cmp_rn_start[s];
+        x <- cx.rn_freq[s] * (x >&s 12) + slot - cx.rn_start[s];
         $while (x < 8388608) {
             $if (p >= end) { $ret ERR_CMP_BAD_FRAME; }
             x <- (x <&s 8) | (f[p] as uint64); p += 1;
@@ -127,11 +119,11 @@ $fn:"cmp_lz4_map"(int64 st) -> int64 {
     $if (st == ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED) { $ret ERR_CMP_OUTPUT_LIMIT; }
     $ret ERR_CMP_BAD_FRAME;
 }
-$fn:"cmp_lz4_encode"(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
+$fn:"cmp_lz4_encode"(&CmpCtx cx, &[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
     $var: uint64 ol <- 0; $var: int64 st <- 0;
     $if (s.len == 0) { $ret ERR_CMP_BAD_PARAMS; }
     $if (d.len < 24 + 1 + 4 + compress_lz4_bound(s.len)) { $ret ERR_CMP_DST_TOO_SMALL; }
-    st <- compress_lz4_compress(&cmp_lz4_ws, s, d[25:d.len - 4], 1, &ol);
+    st <- compress_lz4_compress(&cx.lz4_ws, s, d[25:d.len - 4], 1, &ol);
     $if (st != 0) { $ret cmp_lz4_map(st); }
     cmp_put8(d, 24, 0);
     $ret cmp_frame_seal(d, 16, 255, 1, s.len, s.len, 1, ol, r);
@@ -147,31 +139,33 @@ $fn:"cmp_lz4_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
 }
 
 # ---- vlz
-$fn:"cmp_vlz_encode"(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
+$fn:"cmp_vlz_encode"(&CmpCtx cx, &[uint8] s, &[uint8] d, uint64 opt, &[uint8] work, &CmpRes r) -> int64 {
     $var: uint64 dict_id <- opt & 255; $var: uint64 lc <- (opt >&s 8) & 255; $var: uint64 ol <- 0; $var: int64 st <- 0; $var: uint64 dl <- 0; $var: uint64 fl <- 1;
     $if (lc == 0) { lc <- 3; }
     $if (s.len == 0 || dict_id > 1) { $ret ERR_CMP_BAD_PARAMS; }
-    $if (s.len > 253364) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    $if (dict_id == 1) { dl <- 8780; }
+    $if (s.len + dl > work.len) { $ret ERR_CMP_OUTPUT_LIMIT; }
     $if (d.len < 24 + 4 + 16) { $ret ERR_CMP_DST_TOO_SMALL; }
-    $if (dict_id == 1) { compress_vlz_dict_one(cmp_vlz_dict[0:8780]); dl <- 8780; fl <- 3; }
-    st <- compress_vlz_encode(&cmp_vlz_m, &cmp_vlz_w, s, cmp_vlz_dict[0:dl], dict_id, lc, 0, 0, cmp_vlz_work[0:262144], d[24:d.len - 4], &ol);
+    $if (dict_id == 1) { compress_vlz_dict_one(cx.vlz_dict[0:8780]); fl <- 3; }
+    st <- compress_vlz_encode(&cx.vlz_m, &cx.vlz_w, s, cx.vlz_dict[0:dl], dict_id, lc, 0, 0, work[0:work.len], d[24:d.len - 4], &ol);
     $if (st != 0) { $ret cmp_lz4_map(st); }
     $ret cmp_frame_seal(d, 24, 255, fl, s.len, s.len, 0, ol, r);
 }
-$fn:"cmp_vlz_decode_frame"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
+$fn:"cmp_vlz_decode_frame"(&CmpCtx cx, &[uint8] f, &CmpFrame fr, &[uint8] out, &[uint8] work) -> int64 {
     $var: uint64 props <- 0; $var: uint64 did <- 0; $var: uint64 rl <- 0; $var: uint64 rc <- 0; $var: uint64 at <- 0; $var: uint64 ol <- 0; $var: uint64 dl <- 0; $var: uint64 i <- 0;
     $var: int64 st <- 0;
     $if (fr.params_len != 0 || fr.elem_count != fr.raw_len || fr.raw_len == 0 || fr.payload_len == 0) { $ret ERR_CMP_BAD_FRAME; }
-    $if (fr.raw_len > 253364) { $ret ERR_CMP_OUTPUT_LIMIT; }
     st <- compress_vlz_header(f[fr.payload_off:fr.payload_off + fr.payload_len], &props, &did, &rl, &rc);
     $if (st != 0) { $ret ERR_CMP_BAD_FRAME; }
     $if (did > 1) { $ret ERR_CMP_DICT_MISMATCH; }
     $if ((did != 0) != ((fr.flags & 2) != 0) || rl != fr.raw_len) { $ret ERR_CMP_BAD_FRAME; }
-    $if (did == 1) { compress_vlz_dict_one(cmp_vlz_dict[0:8780]); dl <- 8780; }
-    st <- compress_vlz_decode(&cmp_vlz_m, f[fr.payload_off:fr.payload_off + fr.payload_len], cmp_vlz_work[0:262144], cmp_vlz_dict[0:dl], fr.raw_len, &at, &ol);
+    $if (did == 1) { dl <- 8780; }
+    $if (fr.raw_len + dl > work.len) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    $if (did == 1) { compress_vlz_dict_one(cx.vlz_dict[0:8780]); }
+    st <- compress_vlz_decode(&cx.vlz_m, f[fr.payload_off:fr.payload_off + fr.payload_len], work[0:work.len], cx.vlz_dict[0:dl], fr.raw_len, &at, &ol);
     $if (st != 0) { $ret cmp_lz4_map(st); }
     $if (ol != fr.raw_len) { $ret ERR_CMP_BAD_FRAME; }
     i <- 0;
-    $while (i < ol) { out[i] <- cmp_vlz_work[at + i]; i += 1; }
+    $while (i < ol) { out[i] <- work[at + i]; i += 1; }
     $ret 0;
 }

@@ -233,3 +233,11 @@ A tenant dictionary is visible only to its tenant; a frame never refers to a dic
 # 10. Cross-Links
 
 [`16-compression-engine-scope-and-layering.md`](16-compression-engine-scope-and-layering.md) · [`18-compression-stores-and-selection-policy.md`](18-compression-stores-and-selection-policy.md) · [`19-compression-llm-weights-kv-and-neural-codec.md`](19-compression-llm-weights-kv-and-neural-codec.md) · [`20-compression-text-code-vlz-and-sealed-interplay.md`](20-compression-text-code-vlz-and-sealed-interplay.md) · [`../../std/core/std-compress-library.md`](../../std/core/std-compress-library.md)
+
+## Errata (add-only, 2026-11-21)
+
+- **Section 4.4 and 4.5, `for_pack` and `delta_pack` params**: the text says `16` bytes; its own field list (`unit_bytes`, `signed`, `bits`, reserved byte, `base` u64) sums to `12` bytes and vector V6 of document 22 uses `12`. The vectors are normative: params are `12` bytes in the implementation. Text corrected here, not above.
+- **Section 4.12 `repair_grammar`**: "highest count" means non overlapping occurrences counted left to right (a run `aaa` counts the pair `aa` once).
+- **Section 4.11 `token_rank`**: the params block is at most 65535 bytes, so the dictionary is cut in rank order at that size (at most 16383 entries; `id_bytes 4` is accepted by the decoder, never written).
+- **Section 5.4 `lzma`**: payload is the LZMA1 coder bytes without the 13 byte `.lzma` header, size known; an end marker is accepted; the output slice needs `raw_len + 1` bytes.
+- **Section 6.1 `wavelet_matrix`** params are 9 bytes (`sigma` u32, `levels` u8, `n` u32); **6.2 `fm_index`**: samples hold the row of the suffix at text position `k * sample`; **6.4 `csr_delta`**: explicit form and stream definition in `compression/codecs.vtra`.

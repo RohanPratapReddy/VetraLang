@@ -18,3 +18,12 @@
 | mutation proof (wrong expectation and flipped equalities fail) | mutation.sh | all cases |
 
 Known answers: V1 to V3, V5 to V8, V10 from document 22; the other hex lines were computed by a private scratch oracle (Python struct, independent encoders for rans, bitvector directory, sparse, shuffle, xor, and an LZ4 block decoder) outside the repository and compared byte for byte with the engine output.
+
+| Round 2026-11-21 | Case | Prefix |
+| :-- | :-- | :-- |
+| limits, reentrancy, codebook 32768 | cmp_limits | codebook_, vlz_, chain_, two_contexts |
+| extension codecs, provider | cmp_extension | deflate_, zstd_, snappy_, lzma_, bzip_two_, provider_ |
+| token_rank, repair_grammar, soa_split | cmp_text_soa | token_rank_, repair_, soa_ |
+| wavelet, fm, louds, csr, delta samples, shifted scan | cmp_succinct | wavelet_, fm_, louds_, csr_, delta_sample_, hybrid_ |
+| async_io, vmem_tiers, safety, text_code | cmp_services | aq_, dir_, policy_, seg_, page_, auth_, cap_, msx_, entropy_ |
+| soft float, quant_block | cmp_soft_float, cmp_quant | arithmetic hashes, quant_tier_ |

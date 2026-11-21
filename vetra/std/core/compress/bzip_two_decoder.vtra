@@ -4,6 +4,7 @@ $lang: 1;
 #
 #   $struct:CompBz   decoder workspace: the block vector of 900000 words (about 3.6 MiB), selectors and tables; declare it `$static:`
 #   compress_bzip_two_decompress(&CompBz z, &[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64
+#   compress_bzip_two_decompress_single(...)   same arguments; exactly one stream (trailing bytes, also a second stream, are ERR_COMP_CORRUPT_HEADER_OR_MAGIC); the mode form takes a bool single before out_len
 #         ERR_COMP_CORRUPT_HEADER_OR_MAGIC (magic, level digit, origin pointer, tables, selectors, symbol out of range, block too large, randomised blocks are
 #         ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD), ERR_COMP_CHECKSUM_MISMATCH (block or stream CRC), ERR_COMP_TRUNCATED_STREAM,
 #         ERR_COMP_DST_BUFFER_TOO_SMALL, ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED. Bytes after the last stream that do not start another stream are corrupt.
@@ -160,7 +161,7 @@ $fn:"compress_bz_block"(&CompBz z, &CompBitsMsb b, uint64 bsize, &uint64 nblock,
     $ret 0;
 }
 
-$fn:"compress_bzip_two_decompress"(&CompBz z, &[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64 {
+$fn:"compress_bzip_two_decompress_mode"(&CompBz z, &[uint8] src, &[uint8] dst, uint64 max_out, bool single, &uint64 out_len) -> int64 {
     $var: CompBitsMsb b;
     $var: uint64 oe <- 0;
     $var: uint64 level <- 0;
@@ -254,8 +255,18 @@ $fn:"compress_bzip_two_decompress"(&CompBz z, &[uint8] src, &[uint8] dst, uint64
         # align to the byte after the stream and look for a following stream
         at <- b.pos - ((b.cnt - b.pad) // 8);
         $if (b.cnt < b.pad) { at <- src.len; }
+        $if (single && at < src.len) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
         $if (at >= src.len) { $break; }
     }
     *out_len <- oe;
     $ret 0;
+}
+
+$fn:"compress_bzip_two_decompress"(&CompBz z, &[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64 {
+    $ret compress_bzip_two_decompress_mode(z, src, dst, max_out, false, out_len);
+}
+
+# exactly one stream: any byte after it (a second stream included) is ERR_COMP_CORRUPT_HEADER_OR_MAGIC
+$fn:"compress_bzip_two_decompress_single"(&CompBz z, &[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64 {
+    $ret compress_bzip_two_decompress_mode(z, src, dst, max_out, true, out_len);
 }

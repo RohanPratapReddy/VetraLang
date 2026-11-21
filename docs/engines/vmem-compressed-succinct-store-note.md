@@ -215,3 +215,10 @@ Closed in `vetra/platform/vvm/compression` for the built codecs (delta_pack, cod
 - Harness (item 3): `tests/platform/vvm/compression` has bit-flip walks, truncation at every length, byte mutation with the checksum recomputed, back-reference and declared-length bombs, per codec; still open: coverage-guided fuzzing.
 - Directory checks (item 4): the bitvector directory is verified entry by entry at open and at decode (`cmp_bv_open`, `cmp_bitvector_decode`); wavelet matrix, FM-index, LOUDS and CSR directories remain open (stubs).
 Still open: items 5 and 6 (release record, capability objects) and the `safety`, `vmem_tiers`, `columnar_store`, `text_code`, `async_io`, `llm_weights`, `neural_codec` parts.
+
+### 11.6 Closed since 11.5 (add-only, 2026-11-21)
+
+- Item 4 (directory checks): wavelet matrix (zeros counts, padding, 512 bit directory), FM-index (C array against the wavelet counts, samples, re-encode comparison), LOUDS (unary codes, level order, directory) and csr_delta (offsets, row order) apply their directory rules at open and at decode (`tests/platform/vvm/compression/cmp_succinct`).
+- Item 5 (reentrancy and limits): all scratch lives in the caller context `CmpCtx` (`ctx.vtra`); chain, VLZ, token_rank, repair_grammar, soa_split and the succinct builders take caller work slices of a documented size; codebook allows up to 32768 entries (`cmp_limits`).
+- Item 6 (capability objects): `CmpCap` and the MSX checks are in `safety.vtra`; authenticated frames (AEAD verified before decode) are in `platform/vvm/compression_sealed`; zeroization is a state machine (the elision proof of `secure_zero` stays a language rung).
+- Parts built: `vmem_tiers`, `text_code`, `async_io`, `safety`; `llm_weights` has quant_block only. Still open: `columnar_store`, `neural_codec`, quant_outlier, quant_codebook, micro_float_pack, weight image, store image save and mount, tenant dictionaries, balanced parentheses, a compressing zstd encoder (see `vetra/platform/vvm/compression/GAPS.md`).

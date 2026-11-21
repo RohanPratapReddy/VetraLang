@@ -76,3 +76,17 @@ Rows of Section 1 changed by the build in `vetra/platform/vvm/compression` (stat
 | 24 | subset | `views.vtra`: clamped slice views, nested windows, epoch re-check, scan windows; parallel scan not built |
 | 15 | subset | LOUDS/CSR directory forms not built (the bitvector directory they need is built) |
 Rows 13 to 14, 16 to 23, 25 to 27, 29 to 31 are unchanged (see `vetra/platform/vvm/compression/GAPS.md` for the per-name checklist).
+
+## Closed items (add-only, 2026-11-21)
+
+| Row | Closed |
+| :-: | :-- |
+| 5, 6 | shifted image scan in `hybrid_store` (tight and aligned, all bit shifts); delta_pack 256 element sample table (`delta_index.vtra`); codebook up to 32768 entries (limited by the 65535 byte params) |
+| 8 | soa_split (kinds 1 to 4, part selection, nested refusal) |
+| 9 | token_rank and repair_grammar (independent oracle frames match) |
+| 11 | zstd decode strict (python zstd module vectors), encoder writes raw and RLE blocks only (valid frames, no entropy coding) |
+| 13 to 15 | extension codecs deflate, snappy, lzma, bzip_two with the closed provider table (`ext_codecs.vtra`); wavelet_matrix, fm_index, louds, csr_delta built with navigation |
+| 16 to 23 | async_io, vmem_tiers, safety (+ compression_sealed), text_code built; llm_weights: quant_block |
+| reentrancy | `CmpCtx` replaces module scratch; `cmp_encode_ctx`, `cmp_decode_ctx`, `_work` variants |
+
+Still open: columnar_store, neural_codec, quant_outlier, quant_codebook, micro_float_pack codec frames, weight image and store image, tenant dictionaries, balanced parentheses, a compressing zstd encoder.

@@ -1,0 +1,63 @@
+$lang: 1;
+# ctx.vtra : the caller supplied context of the compression engine. Every scratch table of the engine lives here, so two contexts can be used at the same time (interleaved calls, threads that own one context each); nothing is module level state except the default context used by the one argument wrappers.
+#   $struct:CmpCtx    core scratch (about 33 MiB: rank, rans, codebook, chain and VLZ tables and the extension codec workspaces); declare it `$static:` or in a caller arena
+#       work          Arr of CMP_CTX_WORK bytes: default intermediate area of the chain (three buffers) and history of VLZ; a frame whose steps or raw_len need more takes a caller work slice (cmp_encode_work, cmp_decode_work)
+#       providers     bit mask of registered extension codecs (bit k is codec id 17 + k), see ext_codecs
+#   cmp_ctx_init(&CmpCtx cx)   zero the provider mask (a fresh static context is already zero)
+#   cmp_ctx_bytes() -> uint64  documented size of CmpCtx in bytes (an upper bound the tests check)
+#   cmp_default_ctx            the context behind cmp_encode and cmp_decode (not reentrant, as before)
+$import: $sc::compress::lz_four;
+$import: $sc::compress::lzma_decoder;
+$import: $sc::compress::vlz_reference_encoder;
+$import: $sc::compress::deflate;
+$import: $sc::compress::snappy;
+$import: $sc::compress::zstd_decoder;
+$import: $sc::compress::bzip_two_decoder;
+$import: $sc::compress::bzip_two_encoder;
+$import: $sc::compress::lzma_encoder;
+
+$const: uint64 CMP_CTX_WORK <- 294912;
+$const: uint64 CMP_CTX_BYTES <- 41943040;
+$const: uint64 CMP_CB_MAX <- 32768;
+
+$struct:CmpCtx {
+    Arr[uint64:256] cnt;
+    Arr[uint64:256] rank;
+    Arr[uint64:256] sym;
+    Arr[uint64:256] rn_cnt;
+    Arr[uint64:256] rn_freq;
+    Arr[uint64:256] rn_start;
+    Arr[uint8:4096] rn_slot;
+    Arr[uint32:65536] cb_hash;
+    Arr[uint64:32768] cb_cnt;
+    Arr[uint32:32768] cb_ord;
+    Arr[uint32:32768] cb_rank;
+    Arr[uint32:32768] cb_tmp;
+    Arr[uint8:65536] cb_tab;
+    Arr[uint64:4] ch_cod;
+    Arr[uint64:4] ch_po;
+    Arr[uint64:4] ch_pl;
+    Arr[uint64:4] ch_rl;
+    Arr[uint8:8780] vlz_dict;
+    CompLzma vlz_m;
+    CompVlzEnc vlz_w;
+    CompLz4 lz4_ws;
+    CompDeflate dfl_ws;
+    CompSnappy snp_ws;
+    CompZstd zst_ws;
+    CompBz bzd_ws;
+    CompBzEnc bze_ws;
+    CompLzmaEnc lze_ws;
+    Arr[uint64:16] soa_off;
+    Arr[uint64:16] soa_len;
+    Arr[uint64:16] soa_w;
+    Arr[uint32:32768] tk_off;
+    Arr[uint32:32768] tk_len;
+    Arr[uint8:294912] work;
+    uint64 providers;
+}
+
+$static: CmpCtx cmp_default_ctx;
+
+$fn:"cmp_ctx_init"(&CmpCtx cx) { cx.providers <- 0; $ret; }
+$fn:"cmp_ctx_bytes"() -> uint64 { $ret CMP_CTX_BYTES; }

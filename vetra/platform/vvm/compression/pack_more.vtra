@@ -5,17 +5,14 @@ $lang: 1;
 #   opt: delta_pack unit_bytes | (signed << 8); codebook unit_bytes; bitvector dir_stride | (bit_count << 16) (bit_count zero: s.len * 8); sparse_bitmask unit_bytes; byte_shuffle unit_bytes; xor_stride unit_bytes | (stride << 8)
 #   Params layouts: delta_pack as for_pack (12 bytes: unit, signed, bits, zero, base u64 = first value); codebook 8 + entries * unit (unit, bits, zero, zero, entry_count u32, table in rank order: count descending, then the unit as unsigned little endian integer ascending);
 #   bitvector 2 (dir_stride u16); sparse_bitmask 1 (unit); byte_shuffle 1 (unit); xor_stride 3 (unit, stride u16).
-#   Decode work bounds: codebook entry_count at most 1024 (distinctness check is quadratic); every loop is bounded by raw_len, elem_count or the table sizes the frame rules already bounded.
+#   Decode work bounds: codebook entry_count at most CMP_CB_MAX (32768, also at most elem_count and params 65535 bytes; distinctness by the hash table of the context); every loop is bounded by raw_len, elem_count or the table sizes the frame rules already bounded.
 #   cmp_zigzag(v, unit_mask) -> uint64   cmp_unzigzag(z, unit_mask) -> uint64   cmp_uleb_put(&[uint8] d, at, v) -> uint64 (bytes)   cmp_uleb_get(&[uint8] s, at, end, &uint64 v) -> uint64 (bytes, 0 on malformed or non canonical or over 10 bytes)   cmp_popcount64(v)
 $import: ./errors;
 $import: ./registry;
 $import: ./frame;
 $import: ./bit_util;
+$import: ./ctx;
 
-$buf[uint64:1024] cmp_cb_cnt;
-$buf[uint8:65536] cmp_cb_tab;
-$buf[uint64:1024] cmp_cb_ord;
-$buf[uint8:8192] cmp_cb_used;
 
 $fn:"cmp_popcount64"(uint64 v) -> uint64 {
     $var: uint64 n <- 0; $var: uint64 x <- v;
@@ -114,118 +111,148 @@ $fn:"cmp_delta_pack_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
 }
 
 # ---- codebook
-$fn:"cmp_cb_cmp"(&[uint8] t, uint64 ua, uint64 ub, uint64 unit) -> int64 {
-    $var: uint64 k <- unit;
+$fn:"cmp_cb_hash"(&[uint8] b, uint64 off, uint64 unit) -> uint64 {
+    $var: uint64 h <- 0xCBF29CE484222325; $var: uint64 k <- 0;
+    $while (k < unit) { h <- (h ^ (b[off + k] as uint64)) * 1099511628211; k += 1; }
+    $ret (h ^ (h >&s 29)) & 65535;
+}
+$fn:"cmp_cb_same"(&[uint8] a, uint64 ao, &[uint8] b, uint64 bo, uint64 unit) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < unit) { $if (a[ao + k] != b[bo + k]) { $ret false; } k += 1; }
+    $ret true;
+}
+# entry index of unit i of s in the table of the context, or 0xFFFFFFFF
+$fn:"cmp_cb_find"(&CmpCtx cx, &[uint8] s, uint64 off, uint64 unit) -> uint64 {
+    $var: uint64 h <- cmp_cb_hash(s, off, unit); $var: uint64 v <- 0;
+    $while (true) {
+        v <- cx.cb_hash[h] as uint64;
+        $if (v == 0) { $ret 0xFFFFFFFF; }
+        $if (cmp_cb_same(cx.cb_tab[0:65536], (v - 1) * unit, s, off, unit)) { $ret v - 1; }
+        h <- (h + 1) & 65535;
+    }
+    $ret 0xFFFFFFFF;
+}
+# true when table entry a sorts before entry b: count descending, then the unit as an unsigned integer over the bytes read most significant first
+$fn:"cmp_cb_less"(&CmpCtx cx, uint64 a, uint64 b, uint64 unit) -> bool {
+    $var: uint64 k <- unit; $var: uint64 x <- 0; $var: uint64 y <- 0;
+    $if (cx.cb_cnt[a] != cx.cb_cnt[b]) { $ret cx.cb_cnt[a] > cx.cb_cnt[b]; }
     $while (k > 0) {
         k -= 1;
-        $if (t[ua * unit + k] != t[ub * unit + k]) { $if (t[ua * unit + k] < t[ub * unit + k]) { $ret 0 - 1; } $ret 1; }
+        x <- cx.cb_tab[a * unit + k] as uint64; y <- cx.cb_tab[b * unit + k] as uint64;
+        $if (x != y) { $ret x < y; }
     }
-    $ret 0;
+    $ret false;
 }
-$fn:"cmp_codebook_encode"(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
+# stable bottom up merge sort of cx.cb_ord[0:e] with the order of cmp_cb_less
+$fn:"cmp_cb_sort"(&CmpCtx cx, uint64 e, uint64 unit) {
+    $var: uint64 w <- 1; $var: uint64 lo <- 0; $var: uint64 mid <- 0; $var: uint64 hi <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0;
+    $while (w < e) {
+        lo <- 0;
+        $while (lo < e) {
+            mid <- lo + w; hi <- lo + 2 * w;
+            $if (mid > e) { mid <- e; }
+            $if (hi > e) { hi <- e; }
+            i <- lo; j <- mid; k <- lo;
+            $while (i < mid && j < hi) {
+                $if (cmp_cb_less(cx, cx.cb_ord[j] as uint64, cx.cb_ord[i] as uint64, unit)) { cx.cb_tmp[k] <- cx.cb_ord[j]; j += 1; }
+                $else { cx.cb_tmp[k] <- cx.cb_ord[i]; i += 1; }
+                k += 1;
+            }
+            $while (i < mid) { cx.cb_tmp[k] <- cx.cb_ord[i]; i += 1; k += 1; }
+            $while (j < hi) { cx.cb_tmp[k] <- cx.cb_ord[j]; j += 1; k += 1; }
+            k <- lo;
+            $while (k < hi) { cx.cb_ord[k] <- cx.cb_tmp[k]; k += 1; }
+            lo <- lo + 2 * w;
+        }
+        w <- w * 2;
+    }
+    $ret;
+}
+$fn:"cmp_codebook_encode"(&CmpCtx cx, &[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
     $var: uint64 unit <- opt & 255; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 e <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0;
-    $var: uint64 found <- 0; $var: uint64 best <- 0; $var: uint64 bits <- 1; $var: uint64 pl <- 0; $var: uint64 po <- 0; $var: bool same <- true;
+    $var: uint64 found <- 0; $var: uint64 h <- 0; $var: uint64 bits <- 1; $var: uint64 pl <- 0; $var: uint64 po <- 0;
     $if (unit < 1 || unit > 64) { $ret ERR_CMP_UNSUPPORTED_DTYPE; }
     $if (s.len == 0 || s.len % unit != 0) { $ret ERR_CMP_BAD_PARAMS; }
     n <- s.len // unit;
     i <- 0;
+    $while (i < 65536) { cx.cb_hash[i] <- 0; i += 1; }
+    i <- 0;
     $while (i < n) {
-        found <- 1024; j <- 0;
-        $while (j < e && found == 1024) {
-            same <- true; k <- 0;
-            $while (k < unit && same) { $if (cmp_cb_tab[j * unit + k] != s[i * unit + k]) { same <- false; } k += 1; }
-            $if (same) { found <- j; }
-            j += 1;
-        }
-        $if (found == 1024) {
-            $if (e >= 1024) { $ret ERR_CMP_BAD_PARAMS; }
+        found <- cmp_cb_find(cx, s, i * unit, unit);
+        $if (found == 0xFFFFFFFF) {
+            $if (e >= CMP_CB_MAX || 8 + (e + 1) * unit > 65535) { $ret ERR_CMP_BAD_PARAMS; }
             k <- 0;
-            $while (k < unit) { cmp_cb_tab[e * unit + k] <- s[i * unit + k]; k += 1; }
-            cmp_cb_cnt[e] <- 1; e += 1;
-        } $else { cmp_cb_cnt[found] += 1; }
+            $while (k < unit) { cx.cb_tab[e * unit + k] <- s[i * unit + k]; k += 1; }
+            cx.cb_cnt[e] <- 1;
+            h <- cmp_cb_hash(s, i * unit, unit);
+            $while (cx.cb_hash[h] != 0) { h <- (h + 1) & 65535; }
+            cx.cb_hash[h] <- (e + 1) as uint32;
+            e += 1;
+        } $else { cx.cb_cnt[found] += 1; }
         i += 1;
     }
-    # rank: selection by count descending then value ascending; cmp_cb_ord[r] = table index of rank r
     j <- 0;
-    $while (j < e) { cmp_cb_ord[j] <- j; j += 1; }
+    $while (j < e) { cx.cb_ord[j] <- j as uint32; j += 1; }
+    cmp_cb_sort(cx, e, unit);
     j <- 0;
-    $while (j < e) {
-        best <- j; k <- j + 1;
-        $while (k < e) {
-            $if (cmp_cb_cnt[cmp_cb_ord[k]] > cmp_cb_cnt[cmp_cb_ord[best]] || (cmp_cb_cnt[cmp_cb_ord[k]] == cmp_cb_cnt[cmp_cb_ord[best]] && cmp_cb_cmp(cmp_cb_tab[0:65536], cmp_cb_ord[k], cmp_cb_ord[best], unit) < 0)) { best <- k; }
-            k += 1;
-        }
-        found <- cmp_cb_ord[j]; cmp_cb_ord[j] <- cmp_cb_ord[best]; cmp_cb_ord[best] <- found;
-        j += 1;
-    }
-    # cmp_cb_cnt[idx] now becomes the rank of idx
-    j <- 0;
-    $while (j < e) { cmp_cb_cnt[cmp_cb_ord[j]] <- j; j += 1; }
+    $while (j < e) { cx.cb_rank[cx.cb_ord[j] as uint64] <- j as uint32; j += 1; }
     bits <- 1;
     $while ((1 <&s bits) < e) { bits += 1; }
     pl <- (n * bits + 7) >&s 3; po <- 24 + 8 + e * unit;
-    $if (8 + e * unit > 65535) { $ret ERR_CMP_BAD_PARAMS; }
     $if (d.len < po + pl + 4) { $ret ERR_CMP_DST_TOO_SMALL; }
     cmp_put8(d, 24, unit); cmp_put8(d, 25, bits); cmp_put8(d, 26, 0); cmp_put8(d, 27, 0); cmp_put32(d, 28, e);
     j <- 0;
     $while (j < e) {
         k <- 0;
-        $while (k < unit) { d[32 + j * unit + k] <- cmp_cb_tab[cmp_cb_ord[j] * unit + k]; k += 1; }
+        $while (k < unit) { d[32 + j * unit + k] <- cx.cb_tab[(cx.cb_ord[j] as uint64) * unit + k]; k += 1; }
         j += 1;
     }
     i <- 0;
     $while (i < pl) { d[po + i] <- 0; i += 1; }
     i <- 0;
     $while (i < n) {
-        found <- 1024; j <- 0;
-        $while (j < e && found == 1024) {
-            same <- true; k <- 0;
-            $while (k < unit && same) { $if (cmp_cb_tab[j * unit + k] != s[i * unit + k]) { same <- false; } k += 1; }
-            $if (same) { found <- j; }
-            j += 1;
-        }
-        cmp_bits_put(d, po, i * bits, bits, cmp_cb_cnt[found]);
+        found <- cmp_cb_find(cx, s, i * unit, unit);
+        cmp_bits_put(d, po, i * bits, bits, cx.cb_rank[found] as uint64);
         i += 1;
     }
     $ret cmp_frame_seal(d, 6, 255, 1, s.len, n, 8 + e * unit, pl, r);
 }
-$fn:"cmp_codebook_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
+$fn:"cmp_codebook_decode"(&CmpCtx cx, &[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
     $var: uint64 a <- fr.params_off; $var: uint64 po <- fr.payload_off;
-    $var: uint64 unit <- 0; $var: uint64 bits <- 0; $var: uint64 e <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0; $var: uint64 id <- 0; $var: uint64 mb <- 1;
-    $var: bool same <- true;
+    $var: uint64 unit <- 0; $var: uint64 bits <- 0; $var: uint64 e <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 id <- 0; $var: uint64 mb <- 1; $var: uint64 h <- 0;
     $if (fr.params_len < 8) { $ret ERR_CMP_BAD_FRAME; }
     unit <- cmp_get8(f, a); bits <- cmp_get8(f, a + 1); e <- cmp_get32(f, a + 4);
     $if (cmp_get8(f, a + 2) != 0 || cmp_get8(f, a + 3) != 0) { $ret ERR_CMP_BAD_FRAME; }
     $if (unit < 1 || unit > 64 || e == 0 || e > fr.elem_count) { $ret ERR_CMP_BAD_PARAMS; }
-    $if (e > 1024) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (e > CMP_CB_MAX) { $ret ERR_CMP_BAD_PARAMS; }
     $while ((1 <&s mb) < e) { mb += 1; }
     $if (bits != mb || fr.params_len != 8 + e * unit || fr.raw_len != fr.elem_count * unit) { $ret ERR_CMP_BAD_FRAME; }
     $if (fr.payload_len != (fr.elem_count * bits + 7) >&s 3 || cmp_pad_zero(f, po, fr.elem_count * bits, fr.payload_len) == false) { $ret ERR_CMP_BAD_FRAME; }
-    # distinct entries
+    # distinct entries through the hash table of the context
+    i <- 0;
+    $while (i < 65536) { cx.cb_hash[i] <- 0; i += 1; }
     i <- 0;
     $while (i < e) {
-        j <- i + 1;
-        $while (j < e) {
-            same <- true; k <- 0;
-            $while (k < unit && same) { $if (f[a + 8 + i * unit + k] != f[a + 8 + j * unit + k]) { same <- false; } k += 1; }
-            $if (same) { $ret ERR_CMP_BAD_FRAME; }
-            j += 1;
+        h <- cmp_cb_hash(f, a + 8 + i * unit, unit);
+        $while (cx.cb_hash[h] != 0) {
+            $if (cmp_cb_same(f, a + 8 + ((cx.cb_hash[h] as uint64) - 1) * unit, f, a + 8 + i * unit, unit)) { $ret ERR_CMP_BAD_FRAME; }
+            h <- (h + 1) & 65535;
         }
+        cx.cb_hash[h] <- (i + 1) as uint32;
+        cx.cb_cnt[i] <- 0;
         i += 1;
     }
-    i <- 0;
-    $while (i < e) { cmp_cb_used[i] <- 0; i += 1; }
     i <- 0;
     $while (i < fr.elem_count) {
         id <- cmp_bits_get(f, po, i * bits, bits);
         $if (id >= e) { $ret ERR_CMP_BAD_FRAME; }
-        cmp_cb_used[id] <- 1;
+        cx.cb_cnt[id] <- 1;
         k <- 0;
         $while (k < unit) { out[i * unit + k] <- f[a + 8 + id * unit + k]; k += 1; }
         i += 1;
     }
     i <- 0;
-    $while (i < e) { $if (cmp_cb_used[i] == 0) { $ret ERR_CMP_BAD_FRAME; } i += 1; }
+    $while (i < e) { $if (cx.cb_cnt[i] == 0) { $ret ERR_CMP_BAD_FRAME; } i += 1; }
     $ret 0;
 }
 

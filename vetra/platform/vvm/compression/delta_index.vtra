@@ -1,0 +1,84 @@
+$lang: 1;
+# delta_index.vtra : the sample table of delta_pack (docs/platform/vvm/17 section 4.5): a prefix value every 256 elements in a caller slab, so get(i) costs at most 255 additions, decode_slice starts at a sample and count_eq scans.
+#   $struct:CmpDelta { image, n, unit, mask, bits, base, po, ns, slab }     the slab holds ns = ceil(n / 256) u64 samples (value of element 256 * k), cmp_delta_slab_need(n) = 8 * ns bytes
+#   cmp_delta_open(&[uint8] frame, &[uint8] slab, &CmpDelta d) -> int64    the decode rules of the codec (params, canonical bit width, zero padding) checked while the samples are built; slab too short: ERR_CMP_OUTPUT_LIMIT
+#   cmp_delta_get(&CmpDelta d, i, &CmpRes r)    value of element i (zero extended to the unit width; the signed form is the same bits)
+#   cmp_delta_decode_slice(&CmpDelta d, start, len, &[uint8] out)   units little endian, only the window is touched
+#   cmp_delta_count_eq(&CmpDelta d, v, &CmpRes r)   elements equal to v (the unit mask is applied to v)
+$import: ./errors;
+$import: ./registry;
+$import: ./frame;
+$import: ./bit_util;
+$import: ./pack_more;
+
+$struct:CmpDelta { &[uint8] image; uint64 n; uint64 unit; uint64 mask; uint64 bits; uint64 base; uint64 po; uint64 ns; &[uint8] slab; }
+
+$fn:"cmp_delta_slab_need"(uint64 n) -> uint64 { $ret 8 * ((n + 255) // 256); }
+$fn:"cmp_delta_open"(&[uint8] f, &[uint8] slab, &CmpDelta d) -> int64 {
+    $var: CmpFrame fr; $var: int64 st <- 0; $var: uint64 a <- 0; $var: uint64 unit <- 0; $var: uint64 bits <- 0; $var: uint64 sg <- 0; $var: uint64 i <- 1; $var: uint64 prev <- 0; $var: uint64 z <- 0; $var: uint64 hi <- 0; $var: uint64 mk <- 0; $var: uint64 ns <- 0;
+    st <- cmp_frame_read(f, CMP_MAX_RAW, &fr);
+    $if (st != 0) { $ret st; }
+    $if (fr.codec != CMP_C_DELTA_PACK) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
+    $if (fr.params_len != 12) { $ret ERR_CMP_BAD_FRAME; }
+    a <- fr.params_off;
+    unit <- cmp_get8(f, a); sg <- cmp_get8(f, a + 1); bits <- cmp_get8(f, a + 2);
+    d.base <- cmp_get32(f, a + 4) | (cmp_get32(f, a + 8) <&s 32);
+    $if ((unit != 1 && unit != 2 && unit != 4 && unit != 8) || sg > 1 || cmp_get8(f, a + 3) != 0 || bits == 0 || bits > unit * 8) { $ret ERR_CMP_BAD_FRAME; }
+    mk <- cmp_unit_mask(unit);
+    $if ((d.base & mk) != d.base || fr.elem_count == 0 || fr.raw_len != fr.elem_count * unit) { $ret ERR_CMP_BAD_FRAME; }
+    $if (fr.payload_len != ((fr.elem_count - 1) * bits + 7) >&s 3 || cmp_pad_zero(f, fr.payload_off, (fr.elem_count - 1) * bits, fr.payload_len) == false) { $ret ERR_CMP_BAD_FRAME; }
+    ns <- (fr.elem_count + 255) // 256;
+    $if (slab.len < 8 * ns) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    d.image <- f; d.n <- fr.elem_count; d.unit <- unit; d.mask <- mk; d.bits <- bits; d.po <- fr.payload_off; d.ns <- ns; d.slab <- slab;
+    prev <- d.base;
+    cmp_put32(slab, 0, prev & 0xFFFFFFFF); cmp_put32(slab, 4, prev >&s 32);
+    $while (i < d.n) {
+        z <- cmp_bits_get(f, d.po, (i - 1) * bits, bits);
+        $if (z > hi) { hi <- z; }
+        prev <- (prev + cmp_unzigzag(z, mk)) & mk;
+        $if ((i & 255) == 0) { cmp_put32(slab, 8 * (i >&s 8), prev & 0xFFFFFFFF); cmp_put32(slab, 8 * (i >&s 8) + 4, prev >&s 32); }
+        i += 1;
+    }
+    $if (cmp_bitlen(hi) != bits && ((hi == 0 && bits == 1) == false)) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}
+$fn:"cmp_delta_sample"(&CmpDelta d, uint64 k) -> uint64 { $ret cmp_get32(d.slab, 8 * k) | (cmp_get32(d.slab, 8 * k + 4) <&s 32); }
+$fn:"cmp_delta_at"(&CmpDelta d, uint64 i) -> uint64 {
+    $var: uint64 k <- i >&s 8; $var: uint64 j <- k * 256; $var: uint64 v <- cmp_delta_sample(d, k);
+    $while (j < i) {
+        j += 1;
+        v <- (v + cmp_unzigzag(cmp_bits_get(d.image, d.po, (j - 1) * d.bits, d.bits), d.mask)) & d.mask;
+    }
+    $ret v;
+}
+$fn:"cmp_delta_get"(&CmpDelta d, uint64 i, &CmpRes r) -> int64 {
+    $if (i >= d.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    r.n <- cmp_delta_at(d, i);
+    $ret 0;
+}
+$fn:"cmp_delta_decode_slice"(&CmpDelta d, uint64 start, uint64 len, &[uint8] out) -> int64 {
+    $var: uint64 v <- 0; $var: uint64 o <- 0;
+    $if (start > d.n || len > d.n - start) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (out.len < len * d.unit) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (len == 0) { $ret 0; }
+    v <- cmp_delta_at(d, start);
+    cmp_unit_put(out, 0, d.unit, v);
+    o <- 1;
+    $while (o < len) {
+        v <- (v + cmp_unzigzag(cmp_bits_get(d.image, d.po, (start + o - 1) * d.bits, d.bits), d.mask)) & d.mask;
+        cmp_unit_put(out, o * d.unit, d.unit, v);
+        o += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_delta_count_eq"(&CmpDelta d, uint64 x, &CmpRes r) -> int64 {
+    $var: uint64 v <- d.base; $var: uint64 c <- 0; $var: uint64 i <- 1; $var: uint64 t <- x & d.mask;
+    $if (v == t) { c <- 1; }
+    $while (i < d.n) {
+        v <- (v + cmp_unzigzag(cmp_bits_get(d.image, d.po, (i - 1) * d.bits, d.bits), d.mask)) & d.mask;
+        $if (v == t) { c += 1; }
+        i += 1;
+    }
+    r.n <- c;
+    $ret 0;
+}

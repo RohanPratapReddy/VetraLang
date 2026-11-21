@@ -1,31 +1,22 @@
 # vvm_compression: status
 
-Per-name checklist: built (matches the document, tested), subset (part exists, limit named), stub (registered, answers `ERR_CMP_NOT_IMPLEMENTED` E8399), blocked (needs a language rung).
+Statuses: built (matches the document, tested), subset (limit named), not built (entry point in `stubs.vtra` answers `ERR_CMP_NOT_IMPLEMENTED` E8399), blocked.
 
-| Doc 17 name | Status | Notes |
+| Doc name | Status | Notes |
 | :-- | :-- | :-- |
-| frame, validation order, crc32c, chained flag rule | built | vectors V1 to V3 and V11 cases |
-| raw, zero, rle | built | |
-| rank_pack | subset | encode unit one byte; units 2 and 4 decode only; the shifted-image scan is not built |
-| for_pack | built | units 1, 2, 4, 8, signed; params 12 bytes (vector V6) |
-| delta_pack | subset | zigzag, canonical bits; no 256-element sample table |
-| codebook | subset | units 1 to 64; encode and decode accept at most 1024 entries |
-| bitvector | built | directory strides 0 or multiples of 64, directory verified as a decode rule; rank/select in succinct_store |
-| sparse_bitmask | built | params 1 byte (unit) |
-| byte_shuffle, xor_stride | built | standalone frames and chain steps |
-| chain | subset | encode two steps, decode two or three; allowed shapes only; intermediates at most 65536 bytes |
-| rans | built | vector V8; encode needs a ratio of at most 64 (a constant input is a zero or rle segment) |
-| lz_four | built | library block codec; level byte must be zero |
-| vlz | subset | dictionary 0 and 1; dict 2 and tenant dictionaries: `ERR_CMP_DICT_MISMATCH`; raw_len at most 253364 |
-| soa_split, token_rank, repair_grammar | stub | not built |
-| zstd, deflate, snappy, lzma, bzip_two | stub | extension codecs need the provider hook |
-| wavelet_matrix, fm_index, louds, csr_delta | stub | only the bitvector directory exists |
-| quant_block, quant_outlier, quant_codebook, micro_float_pack, neural_ac | stub / blocked | floats for scales (float rung) |
-| 18 HybridStore build, get, slice, count, find, translate | built (linear scan) | save, mount, import_legacy stay stubs |
-| 18 views (21 Section 5) | built | `views.vtra`; parallel scan not built |
-| 18 selection | subset | zero, raw, rle, rank_pack |
-| columnar_store, vmem_tiers, safety, text_code, async_io, llm_weights, neural_codec | missing | layout.allow keeps the MISSING rows; entry points in stubs |
-| lanes as uint64, generics, floats | blocked | language rungs |
-| flag bit3 | different | vectors win: the encoder leaves bit3 clear, the decoder rejects bit3 on a non scan codec |
-
-Helpers built: zigzag, ULEB128 put/get (canonical, 10 byte limit), popcount (pack_more). Huffman, canonical Huffman and range coding exist in `std/core/compress` and are not part of the doc 17 catalog (no codec id), so they are not re-hosted.
+| frame, crc32c, raw, zero, rle, rank_pack, for_pack, delta_pack, codebook, bitvector, sparse_bitmask, byte_shuffle, xor_stride, rans, lz_four, vlz | built | params 12 bytes for for_pack and delta_pack (erratum in doc 17); rank_pack encode unit one byte; codebook up to 32768 entries; VLZ dictionary 0 and 1 only |
+| delta_pack sample table | built | `delta_index.vtra` |
+| chain | built | work slice `cmp_work_need`; two step encode, up to three step decode |
+| soa_split, token_rank, repair_grammar | built | oracle frames match |
+| zstd | subset | decoder strict; encoder writes raw and RLE blocks (valid, no match search, no entropy coding), raw_len at most 8 MiB; no dictionaries |
+| deflate, snappy, lzma, bzip_two | built | provider hook (closed table ids 17..21, `cmp_provider_register`), strict decoders, verified against python zlib, lzma, bz2 and an independent snappy encoder |
+| wavelet_matrix, fm_index, louds, csr_delta | built | directories checked as decode rules; ops: access rank select count_range, count locate extract, navigation, degree neighbors |
+| balanced parentheses form | not built | LOUDS only |
+| quant_block | built | symmetric, asymmetric, planar, six tiers; exact soft float (`soft_float.vtra`), oracle frames match |
+| quant_outlier, quant_codebook, micro_float_pack, neural_ac | not built | `cmp_quant_outlier_encode` etc. stay stubs; micro float codes exist in `soft_float` |
+| weight image, store image save/mount, import_legacy, KV and activation encoders | not built | stubs |
+| columnar_store, neural_codec | not built | MISSING rows of layout.allow remain |
+| vmem_tiers, async_io, safety, text_code | built | pure data structures and checks; AEAD frames in `platform/vvm/compression_sealed` |
+| tenant dictionaries (`cmp_dictionary_register`), vlz dict 2 | not built | `ERR_CMP_DICT_MISMATCH` |
+| reentrancy | built | `CmpCtx`; default context behind `cmp_encode` and `cmp_decode` |
+| flag bit3 | different | vectors win |

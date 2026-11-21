@@ -15,3 +15,12 @@ Parts and names:
 - `stubs`: `cmp_*` entry points answering `ERR_CMP_NOT_IMPLEMENTED`.
 
 Added parts: `bit_util` (bit and unit helpers), `pack_more` (delta_pack, codebook, bitvector, sparse_bitmask, byte_shuffle, xor_stride; opt layouts in its header), `entropy` (rans, lz_four, vlz), `views` (CmpView, cmp_view_*). `codecs` also holds the chain. `succinct_store` adds `CmpBv`, `cmp_bv_open/rank1/rank0/select1/select0`. `cmp_encode` refuses a frame the decoder would refuse (`ERR_CMP_OUTPUT_LIMIT`). Scratch is module level, so encode and decode are not reentrant. Cases: `tests/platform/vvm/compression/{cmp_vectors,cmp_pack_more,cmp_entropy,cmp_views_succinct}`.
+
+## Round of 2026-11-21 (per part names)
+
+- `ctx`: `CmpCtx` (about 33 MiB, `cmp_ctx_bytes`), `cmp_default_ctx`, `cmp_encode_ctx/_work`, `cmp_decode_ctx/_work`, `cmp_work_need`, `cmp_decode_work_need`; scratch is no longer module level.
+- `ext_codecs`: `cmp_provider_register/unregister/active/register_all`, `cmp_codec_provider_register`.
+- `text_codecs`: token_rank, repair_grammar (`cmp_*_work_need`). `codecs`: soa_split, csr_delta, chain with work slices.
+- `wavelet` (`cmp_wm_*`), `fm_index` (`cmp_fm_*`), `louds` (`cmp_louds_*`), `graph_store` (`cmp_csr_*`), `delta_index` (`cmp_delta_*`), `hybrid_store` (`cmp_hybrid_scan`, `_ctx` variants).
+- `vmem_tiers` (`cmp_dir_*`, `cmp_tier_decide`, `cmp_seg_*`, `cmp_quota_*`, `cmp_overlay_*`, `cmp_page_*`), `async_io` (`cmp_aq_*`), `safety` (`cmp_cap_*`, `cmp_z_*`, `cmp_msx_*`), `text_code`, `soft_float`, `llm_weights` (`cmp_quant_block_*`).
+- Sealing: `$vvm::compression_sealed` (`cmp_auth_seal/open`), needs roots sc and cr.
