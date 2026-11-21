@@ -15,6 +15,7 @@
 8. [Language Construct Code Table](#8-language-construct-code-table)
 9. [Integration and Open Items](#9-integration-and-open-items)
 10. [Cross-Links](#10-cross-links)
+11. [GPU Language Items (add-only)](#11-gpu-language-items-add-only-pending-convention-r15-poly-04-and-r15-poly-09)
 
 ---
 
@@ -114,3 +115,22 @@ The writer `dcv_attach` gains `dcv_foreign_*` functions (backlog, translational 
 # 10. Cross-Links
 
 [`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) · [`6-recovery-payload-sections.md`](6-recovery-payload-sections.md) · [`8-emission-and-back-conversion-procedures.md`](8-emission-and-back-conversion-procedures.md) · [`12-dcvbf-error-enum.md`](12-dcvbf-error-enum.md) · [`21-recovery-inode-links.md`](21-recovery-inode-links.md) · [`22-alternative-source-forms.md`](22-alternative-source-forms.md) · [`23-instantiation-provenance-and-class-descriptors.md`](23-instantiation-provenance-and-class-descriptors.md) · [`25-polyglot-recovery-worked-example.md`](25-polyglot-recovery-worked-example.md) · [`../vbf/32-polyglot-sections-and-foreign-lowering.md`](../vbf/32-polyglot-sections-and-foreign-lowering.md) · [`../vbf/34-emission-tables-and-structured-control-flow.md`](../vbf/34-emission-tables-and-structured-control-flow.md) · [`../../engines/translational-engine.md`](../../engines/translational-engine.md)
+
+---
+
+# 11. GPU Language Items (add-only; PENDING CONVENTION R15-POLY-04 and R15-POLY-09)
+
+The GPU base languages of the translational engine (`lang_id` 19 to 32, [`../../engines/translational-engine.md`](../../engines/translational-engine.md) Parts 31 to 39) need **no new DCVBF kind, recovery bit or text segment**: their blocks are ordinary `PGLM` blocks recorded by `RFBL` (68), spans in `RFMP` (69), spellings in `RFNM` (70), constructs in `RFRC` (71) with bits `4096` to `32768`. Checked 2026-11-21: nothing else claims `lang_id` 19 to 32 as the high byte of a foreign construct code. The per-language items below are the same eight for all of `lang_id` 19 to 32 (construct code = `lang_id << 8 | item`, items `0x20` and above, Section 8):
+
+| Item | Name | Arguments |
+| :-: | :--- | :--- |
+| `0x20` | `kernel_qualifier` | text index of the spelling as written (`__global__`, `kernel`, `__kernel`, `@compute`, `[numthreads]`, `@triton.jit`, `#[spirv(compute)]`, `.entry`) |
+| `0x21` | `launch_bounds_text` | text of `__launch_bounds__`, `reqd_work_group_size`, `local_size`, `@workgroup_size`, `numthreads` as written |
+| `0x22` | `address_space_spelling` | per parameter: text of the address-space qualifier as written |
+| `0x23` | `sync_scope_spelling` | text of the barrier or fence call and its scope as written |
+| `0x24` | `target_arch_text` | architecture options as written (`-arch=sm_80`, `--offload-arch=gfx942`, `.target sm_80`, `-fsycl-targets`) |
+| `0x25` | `provider_flags` | compile flags used by the provider (text), for the recompile check of Section 7 |
+| `0x26` | `intrinsic_spelling` | builtin names used, for idiom-preserving emission |
+| `0x27` | `shared_decl_form` | `0` static, `1` dynamic (`extern __shared__`, threadgroup argument, override size) |
+
+Recovery rule: the recompile check of Section 7 for a GPU block needs the **provider** (presence rule, engine Part 24; an absent provider refuses the recompile and returns the stored text and the sealed payload bytes, which never need a tool to be read). Sealed device payloads (`FPAY` kinds 8 to 15, [`../vbf/32-polyglot-sections-and-foreign-lowering.md`](../vbf/32-polyglot-sections-and-foreign-lowering.md) Section 15) stay in the VBF image and are not copied into DCVBF.

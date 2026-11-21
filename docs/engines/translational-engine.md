@@ -62,6 +62,15 @@ The JIT of the VVM lowers verified VBF through the same back-end emitters the tr
 28. Coverage matrix, conformance set, glossary, error code table and band claim
 29. Cross-references of parts 21 to 30
 30. Implementation backlog and open questions
+31. GPU languages as base languages (owner decision 2026-11-21: roles, three flows, matrix of 14 GPU languages, why Mojo and Futhark are not primary)
+32. Provider rows 23 to 51 for the GPU languages, library providers, probing, real dev-host findings
+33. Base GPU language support (33.1 CUDA C++, 33.2 PTX, 33.3 SASS, 33.4 HIP, 33.5 AMD assembly, 33.6 OpenCL C, 33.7 SYCL, 33.8 SPIR-V, 33.9 Vulkan GLSL, 33.10 WGSL, 33.11 MSL, 33.12 HLSL/DXIL, 33.13 Triton, 33.14 Rust GPU flows, 33.15 Mojo/Futhark record)
+34. Vetra to GPU language emission (kernels and commands, emission targets, command to driver call table, worked example, representability)
+35. The compile, load, launch and driver path (pipelines, JIT policy, fat modules, streams, completion, cache keys, fallback rules)
+36. Device memory model mapping to `$vmem` (spaces and tiers, unified/pinned/peer/virtual memory, consistency, atomics, cache control)
+37. Execution model, scheduling hook and numerics (hierarchy, `dev_*` intrinsics, interrupt cycle, vvm 30 to 35 hook, determinism modes, exact integer kernels)
+38. VBF and DCVBF items, error codes (`GpuTranslateError`), GPU exploit-class rules, sources, open owner questions
+39. GPU conformance plan, glossary, cross-references and backlog delta
 
 ---
 
@@ -1972,6 +1981,8 @@ The table is part of the toolchain build (a constant, compiled in): it is **not*
 
 Rows `23` to `127` are reserved for extended providers (Part 27); a provider can serve several languages, a language can have several providers; **which providers are acceptable for a language and in which order they are tried is fixed by the pin set (Section 24.5), not by availability**. Probe vectors never contain a string program; stderr/stdout of a probe is parsed with the fixed pattern of its row and bounded to 4 KiB.
 
+**Add-only note (GPU providers, 2026-11-21).** Rows `23` to `51` are **assigned** by Part 32.2 (`nvcc`, `nvrtc`, `ptxas`, `cuobjdump`, `nvdisasm`, `cuda_driver`, `hipcc`, `hip_runtime`, `icpx`, `level_zero_loader`, `opencl_icd`, `glslang`, `spirv_as`, `spirv_val`, `spirv_dis`, `spirv_opt`, `naga`, `tint`, `dxc`, `metal_tool`, `metallib_tool`, `metal_framework`, `vulkan_loader`, `webgpu_impl`, `llvm_spirv`, `ocloc`, `triton_compiler`, `rust_gpu_backend`, `cuda_oxide`); rows `52` to `127` stay reserved. Runtime-library providers (drivers, loaders) are discovered through `lib_roots` and probed by the toolchain's own probe (Section 32.1). The `clang` row `1` also serves `cuda`, `hip`, `opencl_c` and `amdgcn` (device-only on the dev host).
+
 ## 24.3 Discovery
 
 1. **Search roots** are a list in the pin file or in the toolchain configuration (`tool_roots`, absolute directories, default: the directories named by the platform's standard tool locations of the install layout (`/usr/bin`, `/usr/local/bin`, the Vetra tool directory)); the environment `PATH` is **not** consulted unless the configuration lists `path_env: true`; no other environment variable chooses a tool (`CC`, `CXX`, `JAVA_HOME` are inert strings, MSX-7).
@@ -2058,6 +2069,7 @@ The diagnostic names the language, the block, the expected provider and version 
 | `presence_cached_module_no_tool` | all block entries cached, tool removed | build succeeds from cache; a changed block text fails with `ERR_TRANSLATE_FRONTEND_MISSING` |
 | `presence_offline_vendor_missing` | block imports a crate absent from `vendor/` | `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` |
 | `presence_host_toolchains` | on the dev host | clang 21.1.8, gcc 15.2.0, g++ 15.2.0, rustc 1.98.1, go1.26.8, javac 25.0.5.1, node v24.21.0, python3 3.14.4, perl 5.40.1 discovered; ruby, Rscript, julia, zig, gfortran, dotnet, tsc, wasm-ld, wasmtime, wasm-opt absent (those languages report the error) |
+| `presence_gpu_host_toolchains` (add-only) | on the dev host | see Section 38.6: clang serves the `nvptx64`, `spirv64` and `amdgcn` targets (real); no GPU provider chain is complete; GPU language blocks report `ERR_TRANSLATE_FRONTEND_MISSING` |
 
 ---
 
@@ -2140,6 +2152,8 @@ Cells: `ok` representable, `shim` via a lowering shim, `res` residual (refused b
 
 HTML and CSS are not emission targets in the base version (they have no computation): a Vetra `$struct` tree can be **serialised** to HTML/CSS by the `emit`/`serialize` functions of Section 26.9/26.10, which is data emission, not code emission. Per-language emitter notes are in Section 26.k.6.
 
+**Add-only note (GPU targets, 2026-11-21).** The columns above are the CPU-side and text targets. The emission tables and representability of the GPU targets (`ptx`, `amdgcn`, SPIR-V kernel and shader flavours, `wgsl`, `msl`, `hlsl`, CUDA/HIP C++, OpenCL C, GLSL) are in Section 34.2 and Section 34.6; SYCL, Triton, Rust GPU and SASS are not emission targets.
+
 ## 25.9 Round-trip guarantees and their limits
 
 | Level | Guarantee | Conditions | Not guaranteed |
@@ -2197,6 +2211,8 @@ The base version of the translational engine supports the 18 languages below (C/
 | 18 | Fortran | `fortran` | 18 | gfortran, flang | A, B, C | B | not installed |
 
 Dialect defaults (the `$dialect` words per language are listed in each Section 26.k.2): C `c17`, C++ `cpp20`, Java the installed JDK feature release, Rust edition 2021, Go 1.22 semantics, Python 3.12+, ECMAScript 2023, WebAssembly 2.0, Fortran 2018, Zig 0.13+, Julia 1.10+, Ruby 3.3, Perl 5.36+, R 4.3+. Languages whose providers are absent on a host report `ERR_TRANSLATE_FRONTEND_MISSING` at their first block (Part 24); tests marked "expected by reasoning, not run on the dev host" were not executed.
+
+**Add-only note (GPU languages, 2026-11-21).** The matrix continues in Section 31.3 with `lang_id` 19 to 32 (the 14 GPU base languages) and their providers (rows 23 to 51 of Section 32.2). The dialect words of the GPU languages are in Section 31.3; the same presence rule and error form apply (Part 24); GPU devices and drivers are runtime-library providers (Section 32.1).
 
 ## 26.1 C (`$lang: "c"`, lang_id 1)
 
@@ -5158,6 +5174,8 @@ $fn:"sum_sq_fortran"(&Arr[int32:5] a) -> int64 {
 
 > **EXTENDED SUPPORT (LATER) - placeholder.** Languages beyond the 18 of Part 26 (examples that the owner may choose: Kotlin, Scala, Swift, Dart, PHP, Lua, Haskell, OCaml, Elixir, SQL dialects, shader languages, GPU languages such as CUDA, Triton and OpenCL C, assembly dialects, Objective-C, Pascal, Ada, COBOL) are **explicitly later**. Nothing in this part is implemented or scheduled; the older proposals of Section 14.2 (`go`, `cuda`, `triton`, `asm`, `js`/`ts`, `r`, `sql`) are reclassified: `go`, `js`, `ts`, `r` moved to base (Part 26); `cuda`, `triton`, `asm`, `sql` stay proposed and use the procedure below. The procedure makes adding a language **mechanical**: a language is added by supplying data and a conformance set, not by changing the engine.
 
+> **Add-only note (2026-11-21, owner decision).** The GPU languages named in this placeholder (CUDA, Triton, OpenCL C, shader languages) are **no longer later**: they are base languages with `lang_id` 19 to 32 (Parts 31 to 39). The proposals `cuda`, `triton` of Section 14.2 are **superseded** by those parts; `asm` stays proposed except the AMD and PTX assembly forms that Part 33 covers; `sql` stays proposed. Mojo and Futhark remain extension candidates (Section 31.4). The extension procedure below is unchanged and applies to them.
+
 ## 27.1 What a new language must provide
 
 | # | Deliverable | Content | Checked by |
@@ -5215,6 +5233,8 @@ Legend: `Y` supported in the base; `S` supported for a subset (see Section 26.k.
 
 Summary: 18 languages; 22 provider rows; native transpile is available for all 18 (as a subset for the dynamic and managed languages and for C++); on the dev host 10 languages are usable (C, C++, Java, Rust, Go, JavaScript, Python, Perl with installed tools, HTML and CSS with the built-in provider) and 8 (C#, TypeScript, WebAssembly, R, Ruby, Zig, Julia, Fortran) report `ERR_TRANSLATE_FRONTEND_MISSING`; no language reaches reflection or eval.
 
+**Add-only note (GPU languages, 2026-11-21).** The matrix above covers the 18 CPU-side base languages. The 14 GPU base languages of Part 31 (`cuda`, `ptx`, `sass`, `hip`, `amdgcn`, `opencl_c`, `sycl`, `spirv`, `glsl_compute`, `wgsl`, `msl`, `hlsl`, `triton`, `rust_gpu`; `lang_id` 19 to 32) extend it to **32 base languages and 51 provider rows**; their coverage (roles, modes, emit, sandbox) is in the matrix of Section 31.3 and the language sections of Part 33. On the dev host no GPU language is usable end to end; the compile-only conformance rows for `cuda`, `hip`, `amdgcn`, `opencl_c` and `spirv` run through the host's `clang` (Section 32.3).
+
 ## 28.2 Conformance set
 
 All tests are named without digits or hyphens; programs live in the language sections (26.k.9) and in the files referenced below. The set is run for every language whose provider is present; a language whose provider is absent runs only the presence rows.
@@ -5269,6 +5289,7 @@ The doc-block check of the front end corpus covers the `vetra` blocks of Parts 2
 | `PGX-n` | exploit-class rules of this engine (Part 24.8) |
 | boundary depth | number of nested cross-block calls (limit 8) |
 | isolation class | 0 `in_domain` to 4 `wasm` (Section 21.7) |
+| GPU terms (add-only) | the glossary of Section 39.2 (GPU language, F1/F2/F3, kernel, `GPUM`, device payload, fat module, `dev_*`, lockstep unit, `$jit` policy, `GPX-n`, `GpuTranslateError`) |
 
 ## 28.4 Error code table
 
@@ -5319,6 +5340,8 @@ Existing `TranslateError` (Section 16.3, band `E9880..E9899`, 18 of 20 used) is 
 
 Offsets `E1-1040..E1-1079` stay free for variants (slot width rule: `max(20, ceil(2 x 39 / 10) x 10)` = 80). Verifier failures of the new VBF sections surface as `ERR_INTERP_BYTECODE_VERIFY` (`E9467`) with these variants as cause; DCVBF failures reuse `DcvbfError` entries (the `E7680..E7699` band is full).
 
+**Add-only note (GPU languages, 2026-11-21).** The 20 variants `ERR_TRANSLATE_GPU_*` of Part 38.3 live in the separate enum `GpuTranslateError` (`E1-1100..E1-1139`) and are **not** part of the table above. The count above (39) and the table (`E1-1000` to `E1-1039`, 40 rows) disagree by one: flagged as OQ-G3, not changed here.
+
 ## 28.5 Error band claim
 
 | Item | Value |
@@ -5330,6 +5353,7 @@ Offsets `E1-1040..E1-1079` stay free for variants (slot width rule: `max(20, cei
 | optional overflow of `TranslateError` | `overflow: "E1-988000000..E1-988000019"` is declared (the mirror of `E9880`, registry Section 8.5.6) for future `TranslateError` variants |
 | registration | **docs only**: no change to `vetra/platform/vre/registry/err.vrg` or any code; the claim is recorded as an add-only note at the end of [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) |
 | pending id | R15-POLY-08: the registry owner confirms the slot |
+| GPU enum (add-only) | `GpuTranslateError`, `@error_band("E1-1100..E1-1139")` (40 codes, 20 used, Section 38.3): a second enum because the 20 GPU variants cannot widen `PolyglotError` under the slot width rule; pending id R15-POLY-11 |
 
 ## 28.6 Pending convention ids introduced
 
@@ -5343,6 +5367,9 @@ Offsets `E1-1040..E1-1079` stay free for variants (slot width rule: `max(20, cei
 | R15-POLY-06 | fence, host-file and multi-language-file forms in the front end grammar; `$lang_block` property set |
 | R15-POLY-07 | provider probe spelling for `builtin_markup`; `vetra translate` subcommands |
 | R15-POLY-08 | `PolyglotError` band slot |
+| R15-POLY-09 | `lang_id` 19 to 32 and `tool_id` 23 to 51 for the GPU languages (Part 31, 32) |
+| R15-POLY-10 | VBF kind 21 `GPUM`, feature bit 19 `GPUX`, `FPAY` kinds 8 to 15, `FTYP` kinds 16 and 17, `PGLM` flag bit 3, `role` values 7 and 8, namespace `0x47505501`, rules `V19.37` to `V19.44` (Section 38.2) |
+| R15-POLY-11 | `GpuTranslateError` band `E1-1100..E1-1139` (Section 38.3) |
 
 ---
 
@@ -5365,6 +5392,8 @@ Offsets `E1-1040..E1-1079` stay free for variants (slot width rule: `max(20, cei
 | imports and descriptors | [`../conventions/imports-and-exports.md`](../conventions/imports-and-exports.md) Section 3 |
 | execution classes, foreign-call ring | [`execution-engine.md`](execution-engine.md) |
 | compilation engine (VIR, VBF streaming) | [`compilation-engine.md`](compilation-engine.md) |
+| GPU languages, device targets, memory and scheduling (Parts 31 to 39) | [`../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md), [`../platform/vvm/30-unified-compute-and-memory-backend-targets.md`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) to [`../platform/vvm/35-unified-compute-and-memory-gaps.md`](../platform/vvm/35-unified-compute-and-memory-gaps.md), [`../platform/vvm/40-neural-large-model-class.md`](../platform/vvm/40-neural-large-model-class.md) Section 8 |
+| GPU addenda to VBF and DCVBF | [`../platform/vbf/32-polyglot-sections-and-foreign-lowering.md`](../platform/vbf/32-polyglot-sections-and-foreign-lowering.md) Section 15, [`../platform/dcvbf/24-foreign-recovery-records.md`](../platform/dcvbf/24-foreign-recovery-records.md) Section 11 |
 
 `std/net/directory_services` is unrelated to this part.
 
@@ -5395,6 +5424,22 @@ Added after the documentation is complete. Modules are proposed under `vetra/pla
 | 17 | idiom-preserving emission and round-trip levels using DCVBF | `translational/emit` | 15, 16 | emission group |
 | 18 | extension procedure checker (`ERR_TRANSLATE_EXTENSION_INCOMPLETE`) | `translational/extension` | 1, 16 | Section 27 checks |
 | 19 | rigorous end-to-end suite across all groups (after the implementation items) | `tests/platform/vdk/translational` | all | whole Section 28.2 |
+| 20 | GPU provider rows `23` to `51`, library-provider probe (`vetrac provider probe`), `lib_roots` and `arch` pin keys, GPU presence errors (Part 32) | `translational/provider` (extension) | 1 | `presence_gpu_*` set of Section 38.6 |
+| 21 | VBF GPU codecs: `GPUM` (kind 21), `fdevptr`/`fdevview`, `FPAY` kinds 8 to 15, `PGLM` flag, feature `GPUX`; verifier `V19.37` to `V19.44` with negative cases (Section 38.2) | `vbf/gpu` | 3, 4 | `vbf_gpum_roundtrip`, `vbf_verifier_check_gpu_negative_cases` |
+| 22 | closed device intrinsic table (`dev_*`) and the launch marshaling (extent triples, kernel parameter classes) (Sections 33.0, 37.2) | `translational/gpu/marshal_launch` | 5, 21 | `launch_args_are_extent_triples`, marshaling rows |
+| 23 | virtual-ISA reader (own parser; L1 subset, L3 sealing of tensor-core and async-copy instructions) with the real clang PTX corpus (Section 33.2) | `translational/gpu/reader_virtual_isa` | 21 | `ptx_reader_accepts_clang_output` |
+| 24 | portable-IR word reader and writer (SPIR-V kernel and shader flavours, structured-flow check) and `spirv_val` integration (Section 33.8) | `translational/gpu/reader_portable_ir` | 21 | `spirv_*` rows |
+| 25 | virtual-ISA emitter (F1): lowest version and target rule, deterministic text (Section 33.2.6, 34.5) | `translational/gpu/emit_virtual_isa` | 16, 21, 22 | `ptx_emit_vector_add_text`, `emit_ptx_version_minimum_rule` |
+| 26 | machine-code emitter for the AMD family (text form and code object), assembler round trip through the pinned compiler driver (Section 33.5) | `translational/gpu/emit_machine_code` | 20, 21, 22 | `amdgcn_assemble_roundtrip` |
+| 27 | portable-IR emitter for both flavours with the relooper for the shader flavour (Section 33.8.6) | `translational/gpu/emit_portable_ir` | 16, 24 | `emit_relooper_shader_flavour`, `spirv_deterministic_ids` |
+| 28 | shader-text readers and emitters (WGSL, MSL, HLSL, GLSL export) (Sections 33.9 to 33.12) | `translational/gpu/reader_shader_text`, `translational/gpu/emit_shader_text` | 16, 24 | `wgsl_*`, `msl_*`, `hlsl_*`, `glsl_compute_*` rows |
+| 29 | device-source front ends (F2/F3): CUDA C++, HIP, OpenCL C through pinned compilers, plus the export emitters (Sections 33.1, 33.4, 33.6) | `translational/gpu/frontend_device_cpp`, `translational/gpu/emit_device_source` | 6, 20, 21, 23 | `cuda_*`, `hip_*`, `opencl_c_*` rows |
+| 30 | Triton-subset front end (own Python-subset reader), Rust device flows (route b), SYCL front end (Sections 33.7, 33.13, 33.14) | `translational/gpu/frontend_tile_python`, `translational/gpu/frontend_device_rust`, `translational/gpu/frontend_single_source` | 7, 9, 29 | `triton_*`, `rust_gpu_*`, `sycl_*` rows |
+| 31 | device-layer load and launch path: sealed-module attach, JIT policy, fat-module selection, completion to `$intr`, no blocking waits (Part 35) | `platform/vvm/executor` (device layer, `frt_*` imports) | 21, 22, vvm 33 `__pipeline__` | `gpu_launch_completion_interrupt`, `gpu_module_load_refused_wrong_arch` |
+| 32 | device memory commands to the APIs (`MAP`, `UNMAP` + zeroize, `HINT`, peer copy, secret and managed-memory rules) (Parts 34.3, 36) | `platform/vvm/executor/device_memory` | 31 | memory and scheduling group of Section 39.1 |
+| 33 | determinism-mode scanner and the exact integer kernels per target with the CPU oracle (Section 37.5) | `translational/gpu/numerics_mode` | 23, 24, 25 to 27 | `numerics_mode_scanner_flags_approx`, `exact_integer_dot_limbs_equal_cpu` |
+| 34 | DCVBF writers/readers for the GPU items `0x20` to `0x27` and the recompile check for GPU blocks (Section 38.4) | `dcvbf/foreign` (extension) | 15, 21 | `dcvbf_gpu_items_roundtrip` |
+| 35 | GPU conformance suite and doc-block checks; the G and M classes run in the final rigorous pass on one device per vendor class (Section 39.1) | `tests/platform/vdk/translational/gpu` | 20 to 34 | whole Section 39.1 |
 
 Rules for the build (per the project policy): implement items with small tests first, run the rigorous end-to-end suite at the end; no foreign tool is vendored by the engine; every provider interaction goes through item 1; every new numeric error code is registered in the registry only when the band slot of Section 28.5 is confirmed.
 
@@ -5409,3 +5454,1655 @@ Rules for the build (per the project policy): implement items with small tests f
 7. HTML and CSS as base languages with the built-in provider only: confirm they are not emission targets for code.
 8. `DCVM` `section_count` limit (13 to 20) and text segments `S9` to `S13`.
 9. Whether `--pivot=direct` should exist at all (it loses VBF, DCVBF and cross-ISA re-materialisation).
+10. GPU languages (Parts 31 to 39): the owner questions OQ-G1 to OQ-G18 are listed in Section 38.8 (numbers, VBF/DCVBF items, error enum, atomic scope operand, licensing, SASS, WebGPU exception, Mojo/Futhark, DXIL, experimental providers, run-time compile, jit default, certification).
+
+
+---
+
+# 31. GPU LANGUAGES AS BASE LANGUAGES (OWNER DECISION 2026-11-21)
+
+> **ADD-ONLY PART (Parts 31 to 39).** Nothing above is rewritten. Where this part contradicts older text (Part 14.2 "`cuda`, `triton`, `asm` stay proposed", Part 27 "GPU languages ... explicitly later", Section 3.5 and 8.4 `cuda` as a descriptor-only language), **this part governs** and the older rows stay valid for descriptor imports. Status **DESIGN**: nothing is implemented; the dev host has no GPU, so every result marked "expected by reasoning" was **not run**; results marked "real" were run on the dev host on 2026-11-21 (Section 32.3).
+
+## 31.1 The decision and why
+
+**Owner decision (2026-11-21):** the GPU coding languages are **primary (base) languages** of the translational engine, with the same standing as the 18 CPU-side languages of Part 26: each has a registry entry, provider rows, a nine-part language section, marshaling rules, an emission table, error codes and conformance tests.
+
+Reason (owner): a GPU accepts instructions only in a small set of languages and virtual or native ISAs: CUDA C++, PTX and (read-only) SASS for NVIDIA; HIP and AMD GCN/CDNA/RDNA machine code for AMD; OpenCL C, SYCL and SPIR-V (Level Zero, Xe) for Intel and others; Vulkan GLSL and SPIR-V compute; WGSL (WebGPU); Metal Shading Language (Apple); HLSL/DXIL (DirectX); Rust through rust-gpu (SPIR-V) and cuda-oxide or the `nvptx64`/`amdgcn` rustc targets (PTX, AMDGCN); Triton as a Python kernel source. **Vetra code and Vetra commands therefore must be translated into those languages (and into PTX and the other ISAs) to send instructions to the GPU.** Only with that translation can one unified CPU/GPU usage and one `$vmem` across host and device memory exist ([`../platform/vvm/30-unified-compute-and-memory-backend-targets.md`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) to `35`).
+
+## 31.2 Two roles, three flows
+
+Every GPU language can play two roles; the matrix of Section 31.3 states which roles each one has.
+
+| Role | Meaning | Parts |
+| :--- | :--- | :--- |
+| **source** | foreign device code (and its host side where the language has one) is read, checked and lowered to VBF/DCVBF like any foreign block (Parts 21 to 23); the kernel becomes a Vetra function with the device marker (VBF 14 Section 5, bit `KERNEL`, R14-VBF2-13 PENDING) or a sealed device payload (`FPAY`, level L3) | 33, 38 |
+| **target** | Vetra kernels and Vetra commands are emitted as that language or ISA (Part 25 emission tables, `.vemt`) and finalised by the pinned provider or by the vendor driver | 34, 35 |
+
+| Flow | Path | Providers needed | Class |
+| :--- | :--- | :--- | :--- |
+| **F1 own emission** | VBF kernel -> Vetra's own back end (`gpu_ptx_spirv`, GCN emitter, SPIR-V word writer, [`../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) intro note) -> PTX text / HSACO / SPIR-V words -> vendor driver JIT | **none at build time** (the vendor driver at load time) | the assembly-rooted path; no foreign compiler, no LLVM |
+| **F2 provider path** | foreign GPU source -> pinned provider (`nvcc`, `nvrtc`, `hipcc`, `clang`, `glslang`, `dxc`, `naga`, `xcrun metal`, ...) -> device module (PTX, cubin, HSACO, SPIR-V, DXIL, metallib, WGSL) kept as `FPAY` payload (L3) | the provider rows of Part 32 | presence rule applies in full |
+| **F3 source lowering** | foreign GPU source -> own front end -> VBF L1/L2 -> F1 | the provider as front end only where the language needs one (preprocessor, templates) | same as Part 23 |
+
+F1 is the **default for Vetra-originated code**; F2 is used when a unit contains foreign GPU source whose constructs F3 cannot lower (L3). Neither flow may silently replace the other: a missing provider is `ERR_TRANSLATE_FRONTEND_MISSING` (Part 24), never a switch to F1, and a missing F1 table for a target is `ERR_TRANSLATE_EMIT_TARGET_UNKNOWN`, never a switch to F2 (the presence rule of Section 24.1 extended: **no flow fallback**).
+
+## 31.3 Matrix of GPU languages (continues the matrix of Section 26.0)
+
+`lang_id` values `19` to `32` are claimed from the reserved range `19..63` (VBF 32 Section 2.1, **PENDING CONVENTION R15-POLY-09**). Roles: S source, T target, I inspect only (no lowering, no emission). Modes as in Section 26.0; mode D (`vm_bridge`) is **not offered** for any GPU language (a device module is never run inside a foreign VM). `native_transpile` (A) for a GPU language means F3 (own lowering); `jit_compile` (B) means F2 (provider builds the device module at build time, loaded by the driver); `ffi_direct` (C) means host-side driver API calls only (module load, launch) through the `$extern` bridge.
+
+| # | Language | `$lang` | `lang_id` | Roles | Providers (Part 32.2) | Modes | Default | Dev host |
+| :-: | :--- | :--- | :-: | :-: | :--- | :-: | :-: | :--- |
+| 19 | CUDA C++ | `cuda` | 19 | S, T | nvcc, nvrtc, clang, cuda_driver | A, B, C | B | clang device-only compile real (nvptx64 target); nvcc, nvrtc, ptxas, driver absent |
+| 20 | PTX | `ptx` | 20 | S, T | ptxas (optional verify and cubin), cuda_driver (module load); the PTX reader is the engine's own (no other PTX assembler exists) | A, B, C | A | no ptxas, no driver |
+| 21 | SASS | `sass` | 21 | I | cuobjdump, nvdisasm | inspect only | - | absent |
+| 22 | HIP / ROCm | `hip` | 22 | S, T | hipcc, clang, hip_runtime | A, B, C | B | clang amdgcn target real; hipcc and ROCm absent |
+| 23 | AMD GCN/CDNA/RDNA assembly | `amdgcn` | 23 | S, T | clang (assembler), hip_runtime | A, B, C | A | clang assembles real (gfx942) |
+| 24 | OpenCL C | `opencl_c` | 24 | S, T | clang, llvm_spirv, opencl_icd | A, B, C | B | clang to SPIR-V real; ICD loader absent |
+| 25 | SYCL | `sycl` | 25 | S | icpx, clang, ocloc, level_zero_loader, opencl_icd | A (subset), B | B | not installed |
+| 26 | SPIR-V (kernel and shader flavours; Level Zero, Xe) | `spirv` | 26 | S, T | spirv_as, spirv_val, spirv_dis, spirv_opt, level_zero_loader, ocloc | A, B, C | A | tools absent; clang writes SPIR-V (real) |
+| 27 | Vulkan GLSL compute | `glsl_compute` | 27 | S, T | glslang, spirv_val, vulkan_loader | A, B, C | B | tools absent; `libvulkan` files present, no GPU |
+| 28 | WGSL (WebGPU) | `wgsl` | 28 | S, T | naga, tint, webgpu_impl | A, B, C | A | not installed |
+| 29 | Metal Shading Language | `msl` | 29 | S, T | metal_tool, metallib_tool, metal_framework | A, B, C | B | not available on Linux |
+| 30 | HLSL / DXIL | `hlsl` | 30 | S, T | dxc, spirv_val, vulkan_loader | A, B, C | B | not installed |
+| 31 | Triton-style Python kernels | `triton` | 31 | S | triton_compiler, python3 | A, B | A | Triton not installed |
+| 32 | Rust GPU flows | `rust_gpu` | 32 | S | rustc, rust_gpu_backend, cuda_oxide | A (subset), B | B | rustc 1.98.1 lists the `nvptx64` and `amdgcn` targets (real); GPU backends and nightly absent |
+
+Dialect defaults: CUDA C++ `cuda_cpp17`, PTX the lowest `.version` that covers the used instructions (VBF emitter rule of the bootstrap document Section 1.1), HIP `hip_cpp17`, OpenCL C `opencl_c_30` (language) over device versions 1.2 to 3.1, SPIR-V `spirv_14` (1.4 is what clang writes for OpenCL, real), GLSL `glsl_450` with `vulkan_13` environment, WGSL the W3C CR snapshot named in the pin, MSL `msl_4`, HLSL shader model `sm_66` default (6.9 supported when the pin says so), Triton the pinned package version, Rust GPU nightly named by the pin.
+
+## 31.4 Why these are primary, and Mojo and Futhark are not
+
+| Candidate | Judgement | Reason |
+| :--- | :--- | :--- |
+| CUDA C++, PTX, HIP, OpenCL C, SPIR-V, GLSL, WGSL, MSL, HLSL | primary | each is the **entry language of a driver or runtime** that no other language can replace |
+| SASS | primary as `I` (inspect) | no vendor assembler exists; an unofficial assembler is **forbidden** (33.3) |
+| AMD machine assembly | primary | the AMD GPU accepts HSACO machine code; the LLVM assembler is the standard route (same ISA the bootstrap document emits directly) |
+| SYCL | primary as source | single-source C++ over several backends; needed to read existing oneAPI code; **never an emission target** (its output is C++ plus a runtime model that the engine would not control) |
+| Triton | primary as source | the dominant Python kernel dialect; source only |
+| Rust GPU flows | primary as source | Rust is a base language (26.5); the two GPU flows add device entry rules only |
+| **Mojo** | **not primary** | it reaches the GPU only through its own MAX/compiler stack that lowers to PTX, AMDGCN or Metal: those outputs are already reachable through the primary languages; its GPU API moved between packages in recent releases (research note, Section 38.8), so the surface is not stable enough to be a base contract. Candidate for Part 27 (extended), as a CPU/GPU language, on owner request |
+| **Futhark** | **not primary** | it is a functional array language whose compiler **produces C, CUDA, OpenCL, HIP or ISPC source**: it is reachable as a producer through `c`, `cuda`, `hip` and `opencl_c` without a section of its own. (No source was found in this session's searches; the judgement rests on the language's documented design, to be confirmed.) Extended-support candidate |
+
+## 31.5 Relation to the existing GPU documents
+
+| Document | Relation |
+| :--- | :--- |
+| bootstrap GPU spec | its F1 emitters (PTX text, HSACO, SPIR-V words) are the **targets** of Part 34; its statement "no `nvcc` is needed" stays true for F1; this part adds F2/F3 for foreign source; its `$vmem` tier mapping (Section 4.5) is extended in Part 36; its launch contract (Section 4.1) is reused in Part 35 |
+| vvm 30 to 35 | the **device targets** (`nvidia_ptx`, `nvidia_sass`, `amd_gcn`, `amd_rdna`, `amd_cdna`, `intel_gpu_spirv`, `apple_agx_metal`) of vvm 30 Section 4 each get the language(s) of Section 31.6; commands `LAUNCH`, `COPY`, `FENCE`, `MAP`, `HINT`, `COMPILE` of vvm 33 Section 4 are what Part 35 translates |
+| memory-safety | `$vmem` tiers (six, canonical) and ownership rules; Part 36 |
+| tensor engine | tile shapes and numerics tables of vvm 30 Section 6 stay the source for kernel shapes |
+| `.vgr` (std graphs) | a `.vgr` graph is stored as INODE arrays (CSR link arrays, struct columns); on a device the arrays are **extents** (vvm 31) of ordinary dtype; no GPU-specific format exists, and a graph kernel is an ordinary kernel over those extents; no `.vgr` change is needed |
+
+## 31.6 Target to language map (which language serves which vvm target)
+
+| vvm 30 target | Primary emission | Provider-path languages (F2/F3 sources accepted) | Module container |
+| :--- | :--- | :--- | :--- |
+| `nvidia_ptx` | PTX text (F1) | cuda, ptx, triton, rust_gpu (ptx flow), opencl_c via SPIR-V is **not** accepted by the NVIDIA driver and is refused | PTX, cubin, fatbin |
+| `nvidia_sass` | none: cubin only through `ptxas` (F2); SASS is inspect-only | - | cubin |
+| `amd_gcn`, `amd_rdna`, `amd_cdna` | HSACO machine code (F1) | hip, amdgcn, opencl_c (through clang amdgcn), triton (AMD backend), rust_gpu (amdgcn target) | HSACO |
+| `intel_gpu_spirv` | SPIR-V words, kernel flavour (F1) | sycl, opencl_c, spirv | SPIR-V, zebin |
+| Vulkan row (`amd_rdna` on Windows, any Vulkan device) | SPIR-V words, shader flavour (F1) | glsl_compute, hlsl (dxc `-spirv`), wgsl (naga/tint to SPIR-V), rust_gpu (spirv flow) | SPIR-V |
+| `apple_agx_metal` | MSL source then `metallib` (F2: Apple's compiler is the only producer of the final `metallib`) | msl, hlsl (Apple's shader converter is **not** a provider in this version), wgsl via MSL emission | metallib |
+| WebGPU (browser or native wgpu/Dawn) | WGSL text (F1) | wgsl | WGSL text |
+| DirectX 12 (Windows) | HLSL text then DXIL via `dxc` (F2) | hlsl | DXIL container |
+
+An unsupported pair (for example a SPIR-V kernel module sent to an NVIDIA device) is `ERR_TRANSLATE_GPU_ARCH_UNSUPPORTED` at build time and `ERR_UC_ABI_MISMATCH` (`E9928`) if it reaches the scheduler.
+
+---
+
+# 32. PROVIDER ROWS, PROBING AND DEV-HOST FINDINGS FOR THE GPU LANGUAGES
+
+This part extends the closed provider table of Section 24.2 (**add-only**; rows `1` to `22` are unchanged, `clang` row `1` additionally serves `cuda`, `hip`, `opencl_c`, `amdgcn` and `spirv` output, see 32.2). All rules of Part 24 hold: the table is compiled in, probes are argument vectors without string programs (PGX-1), no `PATH` lookup, hash pins, no network, no fallback.
+
+## 32.1 Two kinds of provider
+
+| Kind | Examples | Discovery | Probe | Hash pin |
+| :--- | :--- | :--- | :--- | :--- |
+| **tool** (executable) | `nvcc`, `ptxas`, `hipcc`, `glslang`, `dxc`, `spirv_val`, `naga`, `xcrun metal` | `tool_roots` of Section 24.3 | the row's argument vector (version) | `sha256` of the executable |
+| **runtime library** | `cuda_driver` (`libcuda.so.1`, `nvcuda.dll`), `nvrtc`, `hip_runtime`, `level_zero_loader`, `opencl_icd`, `vulkan_loader`, `webgpu_impl`, `metal_framework` | `lib_roots` (new pin-file key: absolute directories; default the standard library directories of the install layout; `LD_LIBRARY_PATH`, `DYLD_*` and `PATH` are **not** consulted) | the toolchain's own `["vetrac", "provider", "probe", "<provider>"]` (spelling PENDING R15-POLY-07, as for `builtin_markup`): it opens the library **by the fixed file names of the row**, reads its version query function and exits; the unit never names a library | `sha256` of the library file |
+
+A runtime library provider has `role` `2` (runtime). It is loaded **only by the VVM device layer** (`__pipeline__` device discovery, vvm 30 Section 5), at start or at the first use, **by the static name of the row**, never through a name or path supplied by a unit, a block or the environment (PGX-3). A graphics or compute driver is a vendor component of the operating system image and its hash cannot normally be pinned per release: for drivers the pin policy is `1` (version range only) and the **module** that runs on it is the pinned artifact (its `FPAY` hash, and the sealing of vvm 33 Section 8, `E9905`/`E9906`).
+
+## 32.2 Provider rows `23` to `51`
+
+Rows are numbered in the closed table; `tool_id` values `52` to `127` stay reserved. Host status is for the dev host of 2026-11-21 (Section 32.3). Version patterns are the shapes the vendors document; the exact banner text is verified when the row is implemented (marked "expected").
+
+| `tool_id` | Provider | Languages | Role | Probe argument vector (version) | Version pattern (expected) | Minimum | Host status |
+| :-: | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 23 | `nvcc` | cuda | front end, compiler | `["nvcc", "--version"]` | `Cuda compilation tools, release 13.x, V13.x.x` | 12.0 | not installed |
+| 24 | `nvrtc` | cuda, ptx | library: NVIDIA runtime compiler (**build-time use only**, 32.4) | `["vetrac", "provider", "probe", "nvrtc"]` | `nvrtc=<major>.<minor>` | 12.0 | not installed |
+| 25 | `ptxas` | ptx, cuda | assembler: PTX to cubin, verifier of PTX | `["ptxas", "--version"]` | `Cuda compilation tools, release 13.x, V13.x.x` | 12.0 | not installed (clang's CUDA driver fails when it tries to start it, 32.3) |
+| 26 | `cuobjdump` | sass, ptx, cuda | inspector (fatbin/cubin listing, SASS and PTX dump) | `["cuobjdump", "--version"]` | `Cuda compilation tools, release ...` | 12.0 | not installed |
+| 27 | `nvdisasm` | sass | inspector (SASS disassembler) | `["nvdisasm", "--version"]` | `Cuda compilation tools, release ...` | 12.0 | not installed |
+| 28 | `cuda_driver` | cuda, ptx | runtime library: CUDA driver API (`libcuda.so.1`, `nvcuda.dll`) | `["vetrac", "provider", "probe", "cuda_driver"]` | `cuda_driver=<api version>` (`cuDriverGetVersion` value, 12000 means 12.0) | 12000 | absent |
+| 29 | `hipcc` | hip | front end, compiler driver | `["hipcc", "--version"]` | `HIP version: 7.x.x` followed by the clang banner | 6.0 | not installed |
+| 30 | `hip_runtime` | hip, amdgcn | runtime library: HIP runtime and HSA (`libamdhip64.so`, `libhsa-runtime64.so`) | `["vetrac", "provider", "probe", "hip_runtime"]` | `hip_runtime=<major>.<minor>` | 6.0 | absent |
+| 31 | `icpx` | sycl | front end, compiler (Intel DPC++/C++) | `["icpx", "--version"]` | `Intel(R) oneAPI DPC++/C++ Compiler 20xx.x.x` | 2024.0 | not installed |
+| 32 | `level_zero_loader` | spirv, sycl | runtime library: oneAPI Level Zero loader (`libze_loader.so.1`) | `["vetrac", "provider", "probe", "level_zero_loader"]` | `level_zero=<major>.<minor>` | 1.9 | absent |
+| 33 | `opencl_icd` | opencl_c, spirv, sycl | runtime library: OpenCL ICD loader (`libOpenCL.so.1`) | `["vetrac", "provider", "probe", "opencl_icd"]` | `opencl_icd=<major>.<minor>` | 1.2 (3.0 for SPIR-V ingestion: OpenCL 2.1 or later) | absent |
+| 34 | `glslang` | glsl_compute | front end (GLSL to SPIR-V) | `["glslangValidator", "--version"]` | `Glslang Version: <build>` plus `SPIR-V Version 0x00010600` | 11.0 | not installed |
+| 35 | `spirv_as` | spirv | assembler (text to words) | `["spirv-as", "--version"]` | `SPIRV-Tools v20xx.x` | 2022.1 | not installed |
+| 36 | `spirv_val` | spirv, glsl_compute, hlsl, wgsl, opencl_c | validator (mandatory for every SPIR-V module before sealing) | `["spirv-val", "--version"]` | `SPIRV-Tools v20xx.x` | 2022.1 | not installed |
+| 37 | `spirv_dis` | spirv | inspector (words to text) | `["spirv-dis", "--version"]` | `SPIRV-Tools v20xx.x` | 2022.1 | not installed |
+| 38 | `spirv_opt` | spirv | optimiser (optional, **off by default**: a transformation pass changes bytes, hence the hash) | `["spirv-opt", "--version"]` | `SPIRV-Tools v20xx.x` | 2022.1 | not installed |
+| 39 | `naga` | wgsl, glsl_compute, spirv | front end, translator (WGSL, GLSL, SPIR-V, MSL, HLSL) | `["naga", "--version"]` | `naga <major>.<minor>.<patch>` | 0.14 (table minimum; pin sets the real one) | not installed |
+| 40 | `tint` | wgsl | front end, translator (WGSL to SPIR-V, MSL, HLSL) | `["tint", "--version"]` | `tint <build>` | pinned build | not installed |
+| 41 | `dxc` | hlsl | front end, compiler (DXIL, SPIR-V) | `["dxc", "--version"]` | `dxcompiler: 1.x.xxxx` (release names such as `1.9.2602`) | 1.8 | not installed |
+| 42 | `metal_tool` | msl | front end, compiler (MSL to AIR) | `["xcrun", "-sdk", "macosx", "metal", "--version"]` | `Apple metal version <build>` | the SDK that supports the pinned `$dialect` | not available (Linux host) |
+| 43 | `metallib_tool` | msl | linker (AIR to `metallib`) | `["xcrun", "-sdk", "macosx", "metallib", "--version"]` | `Apple metallib version <build>` | same as 42 | not available |
+| 44 | `metal_framework` | msl | runtime: Metal framework (macOS, iOS), built into the OS | `["vetrac", "provider", "probe", "metal_framework"]` | `metal_gpu_family=<name>` | Apple GPU family 7 | not available |
+| 45 | `vulkan_loader` | glsl_compute, spirv, hlsl, wgsl | runtime library: Vulkan loader (`libvulkan.so.1`, `vulkan-1.dll`) | `["vetrac", "provider", "probe", "vulkan_loader"]` | `vulkan_api=<major>.<minor>.<patch>` | 1.1 (1.3 for subgroup and memory-model features of Part 36) | loader file present (`libvulkan.so.1.4.341`), no compute-capable device |
+| 46 | `webgpu_impl` | wgsl | runtime library: native WebGPU implementation (wgpu-native or Dawn) | `["vetrac", "provider", "probe", "webgpu_impl"]` | `webgpu_impl=<name> <version>` | pinned | absent |
+| 47 | `llvm_spirv` | opencl_c, spirv | translator (LLVM bitcode to SPIR-V; optional second path next to clang's native SPIR-V back end) | `["llvm-spirv", "--version"]` | `LLVM/SPIR-V Translator Version: <n>` | 17 | not installed |
+| 48 | `ocloc` | spirv, sycl, opencl_c | compiler: Intel offline compiler (SPIR-V to native Xe binary, AOT) | `["ocloc", "--version"]` | `Intel(R) Graphics Compute Runtime ... ocloc <version>` | pinned | not installed |
+| 49 | `triton_compiler` | triton | front end, compiler (Python package) | `["python3", "<pinned probe file>"]` (the probe **file** imports the package and prints its version, PGX-1) | `triton=<major>.<minor>.<patch>` | 3.0 | not installed |
+| 50 | `rust_gpu_backend` | rust_gpu | front end: rustc codegen backend to SPIR-V (`rustc_codegen_spirv` through `spirv-builder`), **vendored** crate | `["vetrac", "provider", "probe", "rust_gpu_backend"]` | `rust_gpu=<crate version>; rustc=<pinned nightly>` | pinned | absent |
+| 51 | `cuda_oxide` | rust_gpu | front end: Rust to PTX rustc backend (NVIDIA research project), **vendored** | `["vetrac", "provider", "probe", "cuda_oxide"]` | `cuda_oxide=<version>; rustc=<pinned nightly>; llvm=<pinned>` | pinned (experimental) | absent |
+
+Rules added to Section 24.2 for these rows: (1) **a row serves only the languages it lists**; `clang` (row `1`) serves `cuda` (device-only and host+device), `hip`, `opencl_c`, `amdgcn` through its capability bits (32.3 probes), never `ptx` assembling (no such path exists), never `msl`, `hlsl`, `wgsl`, `glsl_compute` (it has no front end for them); (2) `nvcc` and `hipcc` are **drivers** that start other programs (`cicc`, `ptxas`, `fatbinary`, `clang`, a host compiler): the engine **never** lets a driver search for them; it passes explicit paths of the pinned provider rows (`--compiler-bindir`, `--cuda-path`, `--rocm-path`, `-ccbin` pointing into the unit's pinned tool bundle) so that presence of `ptxas` is checked by the engine (`ERR_TRANSLATE_FRONTEND_MISSING` naming `ptxas`), not discovered as a spawn failure of the driver (host finding 4 below shows the driver's own failure form); (3) NVIDIA and Apple toolchains carry licenses that restrict redistribution: the engine **never vendors them** (Part 30 rule: no foreign tool is vendored); a tool bundle for air-gapped hosts (Section 24.7) holds only what the owner is licensed to copy; (4) a provider that is a Python package or a vendored crate has its hash pinned over the package/crate archive.
+
+Pin file examples (add-only to Section 24.5):
+
+```text
+lang cuda        provider nvcc        names nvcc        version >=12.4  policy 1
+lang cuda        provider clang       names clang       version 21.1.8  sha256 89de05502b264b9959ba5499c56e2573b285f27b36b61edee21cbe92c1419e19 policy 2
+lang ptx         provider ptxas       names ptxas       version >=12.4  policy 1
+lang cuda        provider cuda_driver                   version >=12000 policy 1
+lang spirv       provider spirv_val   names spirv-val   version >=2022.1 policy 1
+lang rust_gpu    provider rust_gpu_backend vendor vendor/rust sha256 <archive hash> policy 2
+arch cuda        sm_80 sm_90 sm_100
+arch hip         gfx90a gfx942 gfx950
+```
+
+The new key `arch` lists the device architectures the unit is built for (`sm_*`, `gfx*`, `xe_*`, `apple_*`, `spirv_<version>`, `wgsl`, `dxil_<sm>`); it is part of the cache key (Section 35.6) and of `GPUM` (38.2). A build for an architecture outside the pin's `arch` row is `ERR_TRANSLATE_GPU_PIN_ARCH`.
+
+## 32.3 Dev-host findings (real runs on 2026-11-21)
+
+The dev host is a KVM-guest VPS: its only display device is a QEMU standard VGA (`1234:1111`), it has no `/dev/nvidia*`, no render node and no compute driver. Nothing below ran on a GPU. **Everything in this section was produced by the host's `clang 21.1.8` (Ubuntu) compiling to GPU targets without any GPU SDK, and by file listings.** Scratch files were written to a scratch directory outside the repository and deleted.
+
+| # | Command (shape) | Real result |
+| :-: | :--- | :--- |
+| 1 | `clang -print-targets` | lists `nvptx`, `nvptx64`, `spirv`, `spirv32`, `spirv64` and `amdgcn` (listed as "AMD GCN GPUs"): the capability bits `gpu_target_nvptx64`, `gpu_target_spirv64`, `gpu_target_amdgcn` are **true** |
+| 2 | `clang --target=nvptx64-nvidia-cuda -O2 -S k.c` (plain C function) | output header `Generated by LLVM NVPTX Back-End`, `.version 4.2`, `.target sm_30`, `.address_size 64`; the function is `.visible .func` (a device function, **not** `.entry`) with `.param .b64` parameters |
+| 3 | same with `-march=sm_80`, `sm_90`, `sm_100` | `.version 7.0 / .target sm_80`; `.version 7.8 / .target sm_90`; `.version 8.6 / .target sm_100` (the clang minimum per target; the bootstrap document Section 1.1 table is the owner of the version map: an NVIDIA release-note cross-check of `sm_100` against `8.6` versus `8.7` is an open item, Section 38.8) |
+| 4 | `clang -x cuda --cuda-device-only --cuda-gpu-arch=sm_80 -nocudainc -nocudalib -S k.cu` with `__global__` defined as `__attribute__((global))` and the `__nvvm_read_ptx_sreg_*` builtins | `.visible .entry _Z4vaddPfPKfi(.param .u64 .ptr .align 1 ..., .param .u64 .ptr .align 1 ..., .param .u32 ...)` and `mov.u32 %r2, %ctaid.x; mov.u32 %r3, %ntid.x; ... mov.u32 %r5, %tid.x;` (spilled to a local depot at `-O0`; real) |
+| 5 | `clang -x cuda --cuda-gpu-arch=sm_80 -nocudainc -nocudalib -c k.cu` (host plus device) | **fails**: `clang: error: unable to execute command: posix_spawn failed: No such file or directory` then `clang: error: ptxas command failed with exit code 1`: the presence rule case; the engine reports `ERR_TRANSLATE_FRONTEND_MISSING` naming `ptxas` (tool_id 25) and does **not** fall back to emitting PTX only |
+| 6 | `clang --target=amdgcn-amd-amdhsa -mcpu=gfx942 -nogpulib -O2 -S hk.c` (kernel marked `__attribute__((amdgpu_kernel))`, `__builtin_amdgcn_workitem_id_x`) | header `.amdgcn_target "amdgcn-amd-amdhsa--gfx942"`; `global_load_dword v1, v0, s[2:3]`, `global_load_dword v2, v0, s[0:1]`, `v_add_f32_e32 v1, v1, v2`, `global_store_dword v0, v1, s[0:1]`; metadata `.amdhsa_next_free_vgpr 3`, `.value_kind: global_buffer`; plain `-S` of a C function without `-mcpu` defaults to `gfx700` and writes `.amdhsa_code_object_version 6` |
+| 7 | `clang --target=amdgcn-amd-amdhsa -mcpu=gfx942 -nogpulib -c hk.c` then the same with `-x assembler -c hk.s` | both write `ELF 64-bit LSB relocatable, AMD GPU architecture version 1` (`file`): the **assemble round trip** (text to object) works with no ROCm |
+| 8 | `clang --target=spirv64 -x cl -cl-std=CL2.0 -O2 -c k.cl` and the same with `-cl-std=CL3.0` | a 1048-byte SPIR-V module for the first; header words `07230203 00010400 002b0015 00000040 00000000`: magic `0x07230203`, **version 1.4** (`0x00010400`), generator `0x002b0015` (the LLVM SPIR-V back end), bound `0x40`; `strings` shows the import `OpenCL.std`: this is the **kernel flavour** (OpenCL memory model); the CL3.0 build has the same version word |
+| 9 | `rustc --print target-list` (330 entries) | contains `nvptx64-nvidia-cuda` and `amdgcn-amd-amdhsa`; the installed toolchains are `stable` and `1.98` (no nightly, `-Zbuild-std` not available): building device crates is **expected by reasoning to fail with the presence error for the pinned nightly**, not run |
+| 10 | tool listing | **absent**: `nvcc`, `ptxas`, `cuobjdump`, `nvdisasm`, `hipcc`, `glslangValidator`, `glslc`, `dxc`, `naga`, `tint`, `spirv-as`, `spirv-val`, `spirv-dis`, `spirv-opt`, `llvm-spirv`, `llc`, `ocloc`, `clinfo`, `vulkaninfo`, `xcrun`; Python modules `triton`, `numpy` absent |
+| 11 | library listing | `libvulkan.so.1` (file name `libvulkan.so.1.4.341`) and the Mesa ICD libraries (`libvulkan_lvp.so` software rasteriser, `_intel`, `_radeon`, `_nouveau`, `_virtio`, `_asahi`, `_gfxstream`) are **present as files**; `libcuda`, `libOpenCL`, `libamdhip64`, `libze_loader` are absent. The software ICD `lvp` could run Vulkan compute on the CPU; it was **not probed** (no `vulkaninfo`) and the engine treats it as a device only if `__pipeline__` discovery lists it |
+
+Consequences for the presence report (add-only to the test `presence_host_toolchains`, Part 38): `clang` serves `cuda` device-only, `hip`/`amdgcn` device-only, `opencl_c` to SPIR-V, `spirv` writing; **no GPU language is usable end to end on this host** (no provider chain completes: `cuda` needs `ptxas` or the driver; `hip` needs a HIP runtime to run; `opencl_c` and `spirv` need an ICD or driver to run); compile-only conformance rows for `cuda`, `hip`, `amdgcn`, `opencl_c`, `spirv` (written by clang) are **runnable** here, all others are "expected by reasoning".
+
+## 32.4 What the runtime-compiler row means (PGX rule)
+
+`nvrtc` (and `clBuildProgram`-style online compilers, `vkCreateShaderModule` from GLSL, `MTLDevice.makeLibrary(source:)`) compile **source text at run time**: that is evaluation of a string as code (PGX-1). The engine uses them **only at build time** (the source is a block of the unit, hashed, compiled by a pinned provider, stored as `FPAY`); no function of the runtime-support tables accepts source text. The device layer accepts only **modules that arrive as sealed payloads** (vvm 33 Section 8). The scheduler's `COMPILE` command (vvm 33 op `0x0B`) lowers a **VBF body with F1 emitters** (or a pinned provider if the policy allows run-time providers: default **no**); it never takes text from user data.
+
+---
+
+# 33. BASE GPU LANGUAGE SUPPORT (ONE SECTION PER LANGUAGE)
+
+The 14 sections below follow the template of Part 26 (`33.k.1` base subset, `.2` front end, `.3` lowering to VBF, `.4` runtime-support imports, `.5` marshaling, `.6` reverse emitter notes, `.7` security notes, `.8` diagnostics, `.9` test plan). Section numbers `33.1` to `33.14` follow the order of the matrix of Section 31.3 except that `33.k` is `lang_id - 18`. Error names are those of Section 38.3. "Real" means run on the dev host (Section 32.3); "expected" means by reasoning, not run.
+
+## 33.0 Rules common to all GPU languages
+
+| Topic | Rule |
+| :--- | :--- |
+| device entry | a **kernel** is a function with the VBF device marker (`KERNEL` bit of the `ENTY` `ext` word, VBF 14 Section 5, R14-VBF2-13 PENDING) and a row in `GPUM` (Section 38.2); until the bit is assigned, a kernel exists only as an `FPAY` payload plus its `GPUM` row (level L3) |
+| device function | lowered at L1 like any function; **forbidden in device code** (all languages): exceptions (`invoke`, pads), unbounded recursion (a static call depth bound is required, default 8, `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN`), indirect calls to host functions, `vmem.*` operations (the host does memory management, Part 36), `async.*`, `chan.*`, `routine.*`, dynamic allocation (`malloc` in a kernel) unless the block says `$dev_heap: true` (and then only on rows with the capability), `setjmp`/`longjmp`, printing (`printf` in a kernel only under `$dev`) |
+| address spaces | a pointer is `ptr<T, tier 1>` plus an `FTYP` `fdevptr` row (Section 38.2) naming the space: `generic`, `global`, `shared`, `local`, `constant`, `param`; a pointer **never crosses** spaces without the explicit cast table of the language; a mismatch is `ERR_TRANSLATE_GPU_ADDRESS_SPACE` |
+| thread and block ids, barriers, shuffles, votes, atomics scopes | every language builtin maps to the **common device intrinsic set** `dev_*` of Section 37.2 (closed table); language sections list only the spelling |
+| integers and floats | Section 37.5 numerics rules; signed overflow is `add.wrap` in `$release` (no undefined behaviour is carried), as for C |
+| host side | a language that has a host part (CUDA C++, HIP, OpenCL C host API, SYCL, Metal, Vulkan) is lowered as a **host block** whose driver calls are runtime-support imports `frt_<lang>_*` (all exec class ASYNC or SYNC-GATE, Part 35); the host part is optional: a unit may contain only the device part and let Vetra generate the host side (Part 34) |
+| levels | L0 abi stub (kernel signature only), L1 typed core (arithmetic, control flow, memory, atomics, barriers), L2 runtime assisted (cooperative groups, async copy, matrix-core helpers by name), L3 sealed payload (asm, tensor-core intrinsics, TMA, unsupported language features) |
+| flows | F1/F2/F3 of Section 31.2; no flow fallback |
+| device-specific operations without VBF analogue (matrix-core `mma`, TMA, `tcgen05`, `wgmma`, `mfma`, `dpas`, `simdgroup_matrix`) | L2 through the tile helper functions of the tensor engine (vvm 30 Section 6 shape tables) when the shape is in the table; otherwise L3 payload with the architecture recorded |
+
+## 33.1 CUDA C++ (`$lang: "cuda"`, lang_id 19)
+
+Base version: CUDA C++ over the C++ subset of Section 26.2 for **device code**, C++17 default, C++20 where the pinned provider accepts it. Front ends: `clang` (row 1, device-only and host+device, needs a CUDA installation for headers/libdevice) and `nvcc` (row 23); `nvrtc` (row 24) for build-time compile of a device-only block. The documented CUDA feature set is NVIDIA's CUDA Programming Guide and PTX ISA (Section 38.7).
+
+### 33.1.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `__global__` kernels, `__device__` functions, `__host__ __device__` | L1 | kernel return type must be `void`; `__global__` template instances are separate kernels |
+| memory spaces `__shared__` (static, and dynamic `extern __shared__`), `__constant__`, `__device__` variables, `__managed__` | L1 | spaces per 33.0; `__managed__` variables only on rows with the managed capability (Part 36) |
+| built-ins `threadIdx`, `blockIdx`, `blockDim`, `gridDim`, `warpSize` | L1 | `dev_thread_idx` etc.; `warpSize` is a **constant of the target row** (32 on NVIDIA), never a runtime value |
+| `__syncthreads`, `__syncwarp`, `__threadfence_block/_threadfence/_threadfence_system` | L1 | `dev_barrier`, `dev_fence` with scope block/warp/device/system |
+| `__shfl_sync` family, `__ballot_sync`, `__any_sync`, `__all_sync`, `__activemask` | L1 | `dev_shfl`, `dev_vote`; the mask argument is mandatory (no legacy non-sync forms) |
+| atomics `atomicAdd/Sub/Min/Max/Exch/CAS/And/Or/Xor/Inc/Dec`, `cuda::atomic_ref` with scope | L1 | `atomic.*` with scope operand (open item OQ-G4, Section 38.8); float add on 32-bit and 64-bit by capability |
+| `__launch_bounds__`, `__restrict__`, `__grid_constant__`, `__maxnreg__` | L1 | recorded in `GPUM` (max threads, min blocks, registers) |
+| cooperative groups (`this_thread_block`, `tiled_partition`, `grid_group::sync`) | L2 | `grid_group::sync` needs the cooperative launch capability |
+| `cp.async`/`memcpy_async`, `cuda::barrier`/`pipeline`, `wmma`, tensor-core `mma` helpers | L2/L3 | L2 where the tensor-engine shape table covers the tile; otherwise L3 |
+| dynamic parallelism (`<<<>>>` inside a kernel) | REFUSED | `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` (a device-initiated launch bypasses the `__pipeline__` ring and the scheduler); opt-in `$dev_launch: true` is **not offered** in this version |
+| virtual functions, RTTI, exceptions, `thread_local`, `new`/`delete` in device code | REFUSED | same error (objects with virtuals are allowed only if constructed in device code; not offered) |
+| inline PTX (`asm("...")`) | L3 | literal strings only, under `$unsafe`; vetted by the PTX reader of 33.2 (no runtime string) |
+| texture/surface objects, graphics interop, `printf`, `assert` in a kernel | REFUSED / `$dev` only | `assert` becomes `trap.if` |
+| host code (`cudaMalloc`, `<<<>>>` launch syntax, streams, events, graphs) | host block | each runtime call is a `frt_cuda_*` import (33.1.4); `<<<grid, block, shmem, stream>>>` is the launch of 33.1.3 |
+
+### 33.1.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| providers | `clang` (row 1) with `-x cuda --cuda-gpu-arch=sm_NN --cuda-path=<pinned>`; `nvcc` (row 23) with explicit `-ccbin`; `nvrtc` (row 24, device-only strings at build time); closed table |
+| minimum | nvcc 12.0, nvrtc 12.0, clang 17 (table rows); PTX ISA of the pin |
+| probe 1 | `["nvcc", "--version"]`; clang: the `-print-targets` probe of 32.3 item 1 (`gpu_target_nvptx64`) |
+| probe 2 | capability `cuda_sm_<NN>` for every architecture in the pin `arch` row: an `nvcc --list-gpu-arch`/`--list-gpu-code` style probe on the pinned bundle (expected) or `clang --cuda-device-only --cuda-gpu-arch=sm_NN -S` on the pinned probe file (**real** for `sm_80`: item 4 of 32.3, needs `-nocudainc -nocudalib` on this host) |
+| probe 3 | `["ptxas", "--version"]` (row 25) when a cubin payload is requested |
+| hash pin | per provider; the CUDA toolkit libraries (`libdevice`) and headers are a **header set** (`role` 6) with their own hash (`ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` if absent) |
+| offline | no fetch; the CUDA toolkit is a vendored header/library bundle on the tool roots |
+| dev host | **absent** (no nvcc, nvrtc, ptxas, libdevice, CUDA headers); clang can compile **device-only** when the builtin shims of 32.3 item 4 are supplied, which a unit does not do: a CUDA block on this host reports `ERR_TRANSLATE_FRONTEND_MISSING` (CUDA headers or `ptxas`), never a partial build |
+
+### 33.1.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| types | `int`/`unsigned` 32, `long long` 64, `float`, `double`, `__half` (f16), `__nv_bfloat16` (bf16 as `int16` bit pattern with conversion ops, VBF has no bf16 type), `float2/4`, `int4` as `vec` of the element type; `dim3` as `struct{u32,u32,u32}` |
+| kernels | `__global__ f(args)` -> kernel function plus `GPUM` row (name hash, param count, shared bytes static, `launch_bounds`) |
+| launch `k<<<g,b,s,st>>>(args)` | host-side `call` of `frt_cuda_launch(kernel_index, grid[3], block[3], shared_bytes, stream, args...)` which builds a `LAUNCH` packet (vvm 33 op `0x02`); arguments that are device pointers become `(extent_id, version, access)` triples, never raw `CUdeviceptr` values (Part 36) |
+| memory model | per Part 36 tables; `volatile` is a volatile memory flag; `__ldg`/`__ldcg` are cache hints (`dev_cache_hint`) |
+| exceptions/errors | none; `cudaError_t` returns of host calls become `fresult` (Section 7.1 conventions) |
+| concurrency | streams and events are `H` handles; `cudaStreamSynchronize` is **not** exposed: completion is an `$intr` plus `$handle` (bootstrap document Section 4.3); a block that calls it blocking is refused (`ERR_TRANSLATE_LOWERING_FORBIDDEN`) |
+| templates | instantiation by the front end; each instance an `INST` row (feature `GENI`) |
+| dynamic dispatch | none in device code |
+| GC/ownership | device allocations are `$vmem` extents (Part 36); `cudaMalloc` returned memory is adopted as an extent owned by the block's task |
+
+### 33.1.4 Runtime-support imports
+
+| Import | Purpose | Exec class | Notes |
+| :--- | :--- | :-: | :--- |
+| `frt_cuda_module_attach` | attach a sealed PTX/cubin payload as a module | ASYNC | by `FPAY` index only; load is vvm `COMPILE`/`VERIFY` |
+| `frt_cuda_launch` | commit a kernel launch | SYNC-GATE then ASYNC | validate descriptor, ring slot commit (vvm 33) |
+| `frt_cuda_stream_create`, `frt_cuda_stream_wait_event`, `frt_cuda_event_record` | stream and event handles | ASYNC | maps to scheduler lanes and fences (vvm 32) |
+| `frt_cuda_copy_async` | `cudaMemcpyAsync` equivalent | ASYNC | `COPY` packet with kind h2d/d2h/d2d/peer |
+| `frt_cuda_prefetch`, `frt_cuda_advise` | `cuMemPrefetchAsync`, `cuMemAdvise` equivalents | ASYNC | `HINT` packet (vvm 33 op `0x0A`) |
+| `frt_cuda_host_func` | `cuLaunchHostFunc` equivalent | ASYNC | completion becomes `$intr` |
+| `frt_cuda_attr_query` | device attribute read (`cuDeviceGetAttribute`) | COMPUTE | from the capability descriptor, no driver call at use time |
+| `frt_cuda_graph_capture` | stream capture to a graph | ASYNC | optional, capability `graph` |
+
+### 33.1.5 Marshaling
+
+| Vetra type | CUDA C++ type | Class | Rule |
+| :--- | :--- | :-: | :--- |
+| `int32/uint32/int64/float32/float64/bool` | same | Z | kernel parameter by value (limit 4096 bytes; 32764 bytes on CUDA 12.1 and later for Volta+: the row `param_bytes` of `BackendCaps` decides) |
+| device pointer / `Slice[T]` | `T*` in global space | V | an extent triple at the launch layer; the kernel sees the address the launch packet materialises (never visible to user code, vvm 31 Section 1) |
+| `@repr(C) $struct` | `struct` | Z | by value in the parameter buffer, alignment from the foreign layout; vector types need 8 or 16 alignment |
+| `float16`/`bfloat16` | `__half`/`__nv_bfloat16` | Z | 16-bit patterns |
+| `$opaque` handles (streams, events) | `cudaStream_t`, `cudaEvent_t` | H | owned by the device layer |
+| host `str`, collections | - | X | rejected across the launch boundary (no heap on device) |
+
+### 33.1.6 Reverse emitter notes (Vetra to CUDA C++)
+
+- Kernel emission: a Vetra kernel becomes `extern "C" __global__ void <name>(params)` with the global index `blockIdx.x * blockDim.x + threadIdx.x` (and y/z) or a grid-stride loop (profile `readable`); the `$par_for` chunk size becomes the loop step.
+- Arithmetic: wrap arithmetic on signed types is emitted through unsigned casts (CUDA C++ signed overflow is undefined); `fma` is emitted as `fmaf` explicitly and contraction is turned off (`--fmad=false` / `-ffp-contract=off`) in `reproducible` and `exact` modes.
+- `ct.select`, `mem.wipe` are not representable on a GPU in a constant-time guarantee (no such property exists): emitted only with the audit note and refused in `strict`.
+- Host side: Vetra commands (Part 34.3) become runtime API or driver API calls (`cuLaunchKernel` for a loaded module); `libvetra_rt` is not required on the device.
+- Residual: `vmem.*`, `async.*`, `chan.*` (refused on the device); `i128` (shim over two `unsigned long long`).
+
+### 33.1.7 Security notes
+
+| Rule | Effect for CUDA C++ |
+| :--- | :--- |
+| PGX-1 | no NVRTC or `cuModuleLoadData` of a runtime string (32.4); inline PTX only as a literal |
+| PGX-2, PGX-3 | `cuModuleGetFunction(name)` with a runtime string, `cuModuleLoad(path)`, `dlopen` of `libcuda` by a unit: refused; kernel handles come from the static `GPUM` index |
+| PGX-6, PGX-7 | `nvcc` is started with an argument vector and an explicit environment (`CUDA_PATH`, `CUDA_HOME`, `NVCC_*` are inert strings), a read-only unit tree |
+| PGX-8 | block text, template instantiation depth, PTX output size bounded |
+| device memory safety | the GPU has **no hardware bounds trap** on global memory: the L1 lowering inserts `bounds`/`trap.if` where the extent is known; sanitizer runs are test oracles only |
+| information leaks | shared and local memory are uninitialised on entry: the emitter zero-fills shared arrays that are read before written when `$zero_on_free` policy is on; secret-tagged extents never enter managed memory (Part 36) |
+| forbidden APIs | dynamic parallelism, device `malloc` (unless `$dev_heap`), `printf` in release, `cudaDeviceSynchronize` blocking, `asm volatile` with a computed string |
+
+### 33.1.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| no nvcc/clang/nvrtc | `ERR_TRANSLATE_FRONTEND_MISSING` | `cuda front end not installed: tried nvcc, clang` |
+| `ptxas` missing for cubin or verify | `ERR_TRANSLATE_FRONTEND_MISSING` | `ptxas not installed (tool_id 25)` (real form on the host: 32.3 item 5) |
+| `sm_NN` not in pin `arch` | `ERR_TRANSLATE_GPU_PIN_ARCH` | `sm_90 is not listed in the pin arch row` |
+| `sm_NN` unknown to the provider | `ERR_TRANSLATE_GPU_ARCH_UNSUPPORTED` | `nvcc 12.0 cannot target sm_100` |
+| dynamic parallelism, recursion over bound, exceptions | `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` | `construct 'device launch' cannot be lowered` |
+| kernel returns non-void, bad template kernel | `ERR_TRANSLATE_GPU_KERNEL_SIGNATURE` | `kernel 'f' must return void` |
+| registers or shared memory above the row limit | `ERR_TRANSLATE_GPU_RESOURCE_LIMIT` | `static shared memory 233472 B exceeds 232448 B for sm_90` |
+| pointer space mismatch | `ERR_TRANSLATE_GPU_ADDRESS_SPACE` | `shared pointer passed where global is required` |
+| runtime string module load | `ERR_TRANSLATE_GPU_RUNTIME_COMPILE_REFUSED` | `module bytes must come from FPAY` |
+| compile error in a block | `ERR_TRN_BLOCK_TYPE_ERROR` | provider message with the foreign span |
+
+### 33.1.9 Test plan
+
+Real (compile-only, clang device-only, Section 32.3 item 4): the vector-add kernel yields `.entry` with `%ctaid.x`, `%ntid.x`, `%tid.x`. Everything else expected by reasoning.
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `cuda_vector_add_entry_emitted` | device-only compile of the sample kernel for `sm_80` | PTX has `.visible .entry`, `.target sm_80`, `.version 7.0` or higher (real with clang on the host, shims required) |
+| `cuda_ptxas_absent_error` | cubin requested, `ptxas` missing | `ERR_TRANSLATE_FRONTEND_MISSING` naming `ptxas` (real condition on the host) |
+| `cuda_no_flow_fallback` | block built with `nvcc` pin, `nvcc` hidden, `clang` present, no `clang` in the pin | `ERR_TRANSLATE_FRONTEND_MISSING` (clang not tried) |
+| `cuda_dynamic_parallelism_refused` | kernel launching a kernel | `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` |
+| `cuda_launch_by_extent` | launch packet args for a device pointer | `(extent_id, version, access)` triples, no raw address |
+| `cuda_runtime_string_module_refused` | `cuModuleLoadData` of a computed string | `ERR_TRANSLATE_GPU_RUNTIME_COMPILE_REFUSED` |
+| `cuda_float_contract_off_reproducible` | `reproducible` build of `a*b+c` | explicit `fma` or separate mul/add per the recorded rule, no `fma.rn` contraction by the provider (needs `nvcc`, expected) |
+| `cuda_roundtrip_vetra_to_cuda_to_vbf` | emit Vetra kernel as CUDA C++, lower it again | equal behaviour on the VBF interpreter oracle (expected) |
+
+## 33.2 PTX (`$lang: "ptx"`, lang_id 20)
+
+PTX is NVIDIA's **virtual ISA**: text, unlimited virtual registers, forward compatible, finalised to SASS by the driver JIT or by `ptxas` (the PTX ISA documentation; the current ISA version at the time of the research notes is **9.5** per the CUDA features archive, Section 38.7). It is the **primary emission target of F1** for NVIDIA and a source language (read by the engine's own PTX reader).
+
+### 33.2.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| directives `.version`, `.target sm_NN[a\|f]`, `.address_size 64`, `.visible`/`.extern`/`.weak`, `.entry`, `.func` | L0/L1 | `.version` is the **lowest that covers the instructions used** (emitter rule); `.target` with the `a` suffix (architecture specific) or `f` (family specific) is recorded in `GPUM` and is **not forward compatible** (bootstrap document Section 1.1) |
+| state spaces `.reg`, `.sreg`, `.const`, `.global`, `.local`, `.param`, `.shared::cta`, `.shared::cluster`, `.tex` (legacy), `.tensormap` | L1 | map to the spaces of 33.0 (`.shared::cluster` and `.tensormap` need capability bits) |
+| arithmetic, logic, shift, compare, select, convert (`cvt` with rounding and saturation modifiers), `fma`, `mad`, `min`/`max`, `abs`, `popc`, `clz`, `bfe`/`bfi`, `prmt`, `lop3` | L1 | all rows of the VBF integer and float families (VBF 6, 29) |
+| `ld`/`st` with cache operators (`.ca`, `.cg`, `.cs`, `.lu`, `.cv`, `.wb`, `.wt`), `ld.volatile`, `ld.acquire`, `st.release`, `atom`, `red`, `fence`, `membar` | L1 | scope `.cta`/`.cluster`/`.gpu`/`.sys` into `dev_fence`; cache operators into `dev_cache_hint` |
+| control: `bra`, predicated instructions `@p`, `@!p`, `ret`, `exit`, `call` | L1 | CFG; predication lowers to `select` or a branch |
+| `bar.sync`, `bar.warp.sync`, `barrier.cluster`, `shfl.sync`, `vote.sync`, `match.sync`, `activemask`, `redux.sync` | L1 | `dev_barrier`, `dev_shfl`, `dev_vote` |
+| `mma.sync`, `ldmatrix`, `cp.async` (+ groups), `mbarrier.*`, `wgmma.*`, `tcgen05.*`, `cp.async.bulk.tensor` (TMA), `setmaxnreg`, `elect.sync`, `griddepcontrol` | L2/L3 | `mma.sync` family L2 where the tensor-engine shape is in the table; `wgmma`, `tcgen05`, TMA, `mbarrier` are **L3** (sealed payload; verified by `ptxas`) |
+| `texture`/`surface` instructions, graphics-only instructions, `brx.idx` with computed tables, `alloca`/`stacksave` dynamic stack | REFUSED/L3 | `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` |
+| `.pragma`, `.loc`, `.file`, `.section` debug | front end | debug sections become `DBGL`-style rows; `.pragma "nounroll"` kept as a hint |
+
+### 33.2.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| provider | **the engine's own PTX reader** (a table-driven parser, Section 34.2; no external PTX assembler exists); `ptxas` (row 25) is an **optional verifier and cubin producer** (presence rule applies when requested: `$verify: ptxas`, or when a cubin is a required output) |
+| minimum | PTX ISA 7.0 readable; `ptxas` 12.0 |
+| probe | `["ptxas", "--version"]`; capability `ptx_isa_<major><minor>` from the pinned probe file `ptxas -arch=sm_NN -c probe.ptx` (a PTX **file**, never `-c` text) |
+| rule | a PTX `.version` above the pin's `ptx_max` is `ERR_TRANSLATE_GPU_ISA_VERSION_UNSUPPORTED`; an unknown instruction is `ERR_TRANSLATE_LOWERING_UNSUPPORTED`; PTX text is accepted only as a literal or file (PGX-1) |
+| dev host | the reader is the engine's: runnable; `ptxas` absent (32.3); **real**: clang produces valid PTX text for `sm_80`, `sm_90`, `sm_100` that the reader must accept (conformance corpus, Section 39) |
+
+### 33.2.3 Lowering to VBF
+
+| Topic | Rule |
+| :--- | :--- |
+| registers | `.reg` virtual registers become SSA values, block parameters at joins; types `.b8..b64`, `.u*`, `.s*`, `.f16`, `.bf16`, `.f32`, `.f64`, `.pred` map to VBF `int`/`float`/`bool` (bit-typed `.bN` registers are `intN`) |
+| predication | `@p instr` -> `select` for pure instructions, a conditional block for effects |
+| special registers | `%tid`, `%ntid`, `%ctaid`, `%nctaid`, `%laneid`, `%warpid` -> `dev_thread_idx` etc.; `%clock`, `%globaltimer` -> `dev_clock` (COMPUTE, non-deterministic: refused in `reproducible`/`exact`) |
+| params | `.param` of a kernel -> function parameters; by-value structs per `.align` and size |
+| memory | `ld`/`st` per space; `atom`/`red` -> `atomic.*` with scope; `fence` per scope; `bar` -> `dev_barrier` |
+| control | `bra`/labels -> CFG edges; irreducible flow is legal in VBF |
+| tensor and async-copy instructions | L3 sealed payload keeps the PTX text as is; the kernel is callable by `pay.run` index only |
+| determinism | integer instructions are exact; float instructions carry their rounding modifier (`.rn` default for add, mul, fma) into the VBF float semantics; `.approx` and `.ftz` variants are recorded and **refused in `exact`/`reproducible`** (`ERR_TRANSLATE_GPU_NUMERICS_MODE`) |
+
+### 33.2.4 Runtime-support imports
+
+`frt_ptx_module_attach` (ASYNC; the driver JIT path: the module is passed to the driver with a JIT option list from a fixed table: optimisation level, target architecture, max registers, **no** user strings), `frt_ptx_function_index` (COMPUTE; static index to function), `frt_ptx_jit_log_read` (COMPUTE; bounded 16 KiB log), plus the `frt_cuda_*` launch imports of 33.1.4 (PTX shares the CUDA driver layer).
+
+### 33.2.5 Marshaling
+
+Kernel `.param` list = the CUDA marshaling of 33.1.5 (by value, extents as pointers). A `.param` `.ptr` with `.align` annotation gives the `fdevptr` space and alignment; mismatch of size or alignment between the `GPUM` row and the PTX `.param` list is `ERR_TRANSLATE_GPU_KERNEL_SIGNATURE`.
+
+### 33.2.6 Reverse emitter notes (Vetra to PTX; the primary target)
+
+- Emission is **F1**: VBF -> block graph -> structured or unstructured (PTX has `bra`, so **no relooper is needed**; irreducible regions stay as branches) -> text from the `.vemt` table of the `ptx` target; no LLVM; the output is deterministic.
+- The emitter writes the lowest `.version` and the lowest `.target` that cover the instructions used, then **raises the target only to the pinned `arch` list** (one module per architecture, or one `compute_NN` PTX plus per-arch cubins, Section 35.4).
+- Register allocation: the emitter uses virtual registers (unlimited); `ptxas`/JIT allocate; the emitter reports **estimated pressure** to `GPUM` (`regs_est`) for the scheduler, labelled ESTIMATE.
+- Shared memory: static `.shared .align N .b8 name[size]`; dynamic via `extern .shared`; TMA-aligned tiles (1024-byte alignment for 128-byte swizzle) per the bootstrap document Section 1.3.
+- Memory model: acquire/release accesses and scoped fences are emitted from the memory flags (Part 36); `membar.gl` is **not** emitted (legacy alias of `fence.sc.gpu`).
+- Not representable: VBF handle types, exceptions, `vmem.*` (refused earlier at 33.0).
+
+### 33.2.7 Security notes
+
+| Rule | Effect for PTX |
+| :--- | :--- |
+| PGX-1 | the PTX reader parses text from a file/literal only; `ptxas` is spawned from a vector (`ptxas -arch=sm_NN -o x.cubin x.ptx`), no shell |
+| PGX-5 | emitted PTX and cubin are hashed (`FPAY`); `ptxas` version and hash enter the cache key |
+| module integrity | the device layer loads **sealed** modules only (vvm 33 Section 8, `E9905`, `E9906`) |
+| JIT | the driver JIT is a trusted vendor component; policy `$jit: deny` forces a cubin payload for the exact architecture (`ERR_TRANSLATE_GPU_JIT_DENIED` if none) |
+| resource bounds | PGX-8 plus `max_registers`, `shared_bytes`, `param_bytes` limits per row checked before emission |
+
+### 33.2.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| `.version` above the pin | `ERR_TRANSLATE_GPU_ISA_VERSION_UNSUPPORTED` | `ptx .version 9.5 exceeds pin ptx_max 8.8` |
+| `.target` not in pin `arch` | `ERR_TRANSLATE_GPU_PIN_ARCH` | `target sm_100a not listed in the pin arch row` |
+| instruction needs `a`/`f` feature the target lacks | `ERR_TRANSLATE_GPU_CAPABILITY_BIT` | `wgmma needs sm_90a` |
+| `ptxas` verify failed | `ERR_TRANSLATE_GPU_MODULE_VERIFY` | ptxas message, escaped, first 256 bytes |
+| driver refuses module (JIT error, arch mismatch) | `ERR_TRANSLATE_GPU_MODULE_LOAD` (run time: `E9907` `ERR_UC_COMPILE_FAILED` at the scheduler) | `driver rejected module: no kernel image for sm_80` |
+| unknown instruction, texture, computed `brx.idx` | `ERR_TRANSLATE_LOWERING_UNSUPPORTED` / `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` | instruction name and line |
+
+### 33.2.9 Test plan
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `ptx_reader_accepts_clang_output` | feed the three host-generated PTX files (`sm_80` `.version 7.0`, `sm_90` `7.8`, `sm_100` `8.6`) | all lower at L1, function `vadd` present (real inputs, reader runnable) |
+| `ptx_version_minimum_rule` | emit a kernel with only integer instructions for `sm_80` | `.version 7.0` (rule; compare with real clang `7.0`) |
+| `ptx_emit_vector_add_text` | Vetra vector add -> PTX | contains `ld.global.f32`, `add.f32`, `st.global.f32`, `mov.u32 %rN, %tid.x`; equality with the golden text (expected; the golden is produced by the emitter and independently checked against clang's output structurally) |
+| `ptx_wgmma_is_sealed` | a PTX file with `wgmma.mma_async` | level L3 payload, callable by `pay.run` only |
+| `ptx_approx_refused_exact` | `rcp.approx.f32` under `exact` | `ERR_TRANSLATE_GPU_NUMERICS_MODE` |
+| `ptx_jit_deny_policy` | `$jit: deny`, no cubin for the device arch | `ERR_TRANSLATE_GPU_JIT_DENIED` |
+| `ptx_ptxas_verify_absent` | `$verify: ptxas`, ptxas missing | `ERR_TRANSLATE_FRONTEND_MISSING` |
+
+## 33.3 SASS (`$lang: "sass"`, lang_id 21)
+
+SASS is NVIDIA's undocumented native assembly, different per architecture. There is **no NVIDIA assembler**, and community assemblers are reverse-engineered tools that this engine will not use. SASS is therefore **inspect only**: the engine can disassemble a cubin that `ptxas` produced and report facts, never assemble, lower or emit SASS.
+
+### 33.3.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `cuobjdump -sass`, `nvdisasm` output of a cubin | inspect | parsed as **data**: per function instruction histogram, register count, spill (`STL`/`LDL`) count, shared bytes, barrier use; no execution, no lowering |
+| selection check (`HMMA`, `LDGSTS`, `UTMALDG`, `SYNCS`, ...) | inspect | the verification matrix of the bootstrap document Section 1.1 (proof that the intended instruction was selected) |
+| SASS as input to lowering, as an emission target, as inline asm | REFUSED | `ERR_TRANSLATE_GPU_SASS_ASSEMBLER_FORBIDDEN` |
+| vvm target `nvidia_sass` (AOT SASS emission) | REFUSED in this version | vvm 35 gap UC-08 stays open; cubin only through `ptxas` (F2) |
+
+### 33.3.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| providers | `cuobjdump` (26), `nvdisasm` (27) |
+| probe | `["cuobjdump", "--version"]`, `["nvdisasm", "--version"]` |
+| dev host | absent: `$lang_block ($lang <- "sass", $kind <- "inspect")` reports `ERR_TRANSLATE_FRONTEND_MISSING` |
+
+### 33.3.3 to 33.3.6
+
+| Part | Rule |
+| :--- | :--- |
+| 33.3.3 lowering | none: the block yields a `$struct` report (`SassReport`: arch, per-function counters, text hash); no VBF function is created |
+| 33.3.4 runtime imports | none (build-time tool run only) |
+| 33.3.5 marshaling | the report is a `$struct` of integers and strings (class C) |
+| 33.3.6 reverse emitter | no emitter: `ERR_TRANSLATE_EMIT_TARGET_UNKNOWN` for `sass` |
+
+### 33.3.7 Security notes
+
+PGX-1 (tool output parsed with a fixed grammar, bounded 4 MiB); PGX-7 (tools run sandboxed, read-only view); a cubin is data, never executed by the engine; **no reverse-engineered assembler or patcher is invoked** (forbidden by policy, a test checks that no such provider exists in the closed table).
+
+### 33.3.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| any assemble/lower/emit request | `ERR_TRANSLATE_GPU_SASS_ASSEMBLER_FORBIDDEN` | `sass is inspect-only: no vendor assembler exists` |
+| inspector missing | `ERR_TRANSLATE_FRONTEND_MISSING` | `cuobjdump/nvdisasm not installed` |
+| report text does not match the fixed grammar | `ERR_TRANSLATE_FRONTEND_PROBE_FAILED` | first 256 bytes |
+
+### 33.3.9 Test plan
+
+`sass_inspect_report_fields` (needs the tools, expected), `sass_assemble_refused` (immediate), `sass_provider_table_has_no_assembler` (table check, runnable), `sass_missing_inspector_error` (runnable, the host case).
+
+## 33.4 HIP / ROCm (`$lang: "hip"`, lang_id 22)
+
+HIP is AMD's CUDA-like C++ dialect over ROCm (Section 38.7). Device code compiles to **HSACO** (an ELF code object) for `gfx*` targets. ROCm release streams in the research notes: 7.x with the TheRock build system from 7.14, with `gfx942` (MI300X/MI325X/MI300A) and `gfx950` (MI350/MI355) listed as supported Instinct targets.
+
+### 33.4.1 Base subset
+
+Same constructs as 33.1.1 with HIP spellings, plus: wavefront size is **per target** (64 on GCN/CDNA, 32 or 64 on RDNA); `warpSize` is a constant of the row; LDS (shared) 64 KiB per workgroup (CDNA; larger on `gfx950`, from the row); `__shfl*` without sync masks; `__builtin_amdgcn_*` intrinsics (L3 unless in the `dev_*` set); `hipLaunchKernelGGL` and `<<<>>>`; `hipcub`/`rocprim` libraries are **library code**, not part of the subset (header library, translated like any C++); inline GCN asm (L3). Refused as in CUDA: device launch, exceptions, RTTI, recursion beyond the bound, `new`/`delete`, texture objects.
+
+### 33.4.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| providers | `hipcc` (row 29) and `clang` (row 1, `--target=amdgcn-amd-amdhsa -mcpu=gfxNNN`, **real** on the host for device-only, 32.3 items 6 and 7) |
+| minimum | hipcc 6.0; clang 17 |
+| probes | `["hipcc", "--version"]`; capability `gpu_target_amdgcn` (real true); `hip_gfx_<NNN>` per pin `arch` through `clang -mcpu=gfxNNN --target=amdgcn-amd-amdhsa -S` on the pinned probe file (real for `gfx942`, `gfx700`) |
+| device libraries | ROCm device libraries (`ocml`, `ockl`, `oclc_*`: math functions, wave helpers) are a header/bitcode set (`role` 6); without them clang is run with `-nogpulib` and **math library calls are unavailable** (the host case): a block using `sinf` then reports `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING`, never a silent substitute |
+| dev host | device-only clang compile **real**; `hipcc`, ROCm runtime, device libraries absent |
+
+### 33.4.3 Lowering to VBF
+
+Same as 33.1.3 with: `hipLaunchKernelGGL(k, grid, block, shmem, stream, args)` and `<<<>>>` become `frt_hip_launch`; the kernel carries `amdgpu_kernel` calling convention which is recorded as the `KERNEL` marker and an `GPUM` row with wave size, `max_flat_workgroup_size`, VGPR/SGPR counts after finalisation (when a code object is produced), LDS bytes; kernel argument segment layout (`kernarg`) from the code object metadata (`.value_kind: global_buffer`, `by_value`, `hidden_*`) is parsed from the real metadata (32.3 item 6 shows `global_buffer`).
+
+### 33.4.4 Runtime-support imports
+
+`frt_hip_module_attach` (ASYNC; HSACO payload by index), `frt_hip_launch` (SYNC-GATE then ASYNC: HSA AQL packet commit, bootstrap document Section 2.4), `frt_hip_stream_*`, `frt_hip_event_*` (ASYNC), `frt_hip_copy_async` (ASYNC), `frt_hip_prefetch`, `frt_hip_advise` (ASYNC, `HINT`), `frt_hip_host_func` (ASYNC), `frt_hip_attr_query` (COMPUTE).
+
+### 33.4.5 Marshaling
+
+As 33.1.5 (kernel arguments by value in the kernarg buffer, alignment per ABI; `hipDeviceptr_t` as extent triple at launch). `bfloat16` is `hip_bfloat16`/`__bf16` bit pattern. FP8 types: **two** type tags `fp8_e4m3` and `fp8_e4m3fnuz` on AMD CDNA3 (bootstrap document Section 4.2); marshaling between them is class X without an explicit conversion function.
+
+### 33.4.6 Reverse emitter notes (Vetra to HIP)
+
+HIP C++ emission is the CUDA emission with renamed intrinsics (a table, `.vemt` row set `hip`): `blockIdx.x * blockDim.x + threadIdx.x` is identical; shuffles take no mask; `__syncthreads` unchanged; `fma` contraction control `-ffp-contract=off` in `reproducible`/`exact`; unsafe float atomics are **off** (`-munsafe-fp-atomics` is never set, so float atomic add on non-coherent memory fails instead of silently losing updates: capability bit decides). F1 emission for AMD (preferred) goes **directly to HSACO machine code** (GCN emitter of the bootstrap document), not through HIP source.
+
+### 33.4.7 Security notes
+
+PGX rules as 33.1.7; `hipModuleLoadData` of a runtime string refused; `hipcc` started from an argument vector with `ROCM_PATH`, `HIP_PATH`, `HIP_PLATFORM` as inert strings; HSACO is checked against the pinned `arch` list before load (`ERR_TRANSLATE_GPU_PAYLOAD_ARCH_MISMATCH`): an HSACO for `gfx90a` does not load on `gfx942`.
+
+### 33.4.8 Diagnostics
+
+| Situation | Code | Message |
+| :--- | :--- | :--- |
+| no hipcc/clang | `ERR_TRANSLATE_FRONTEND_MISSING` | `hip front end not installed: tried hipcc, clang` |
+| `gfx` not in pin | `ERR_TRANSLATE_GPU_PIN_ARCH` | `gfx950 not listed in the pin arch row` |
+| device library missing | `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` | `rocm device libraries (ocml) not found` |
+| code object arch differs from device | `ERR_TRANSLATE_GPU_PAYLOAD_ARCH_MISMATCH` | `hsaco for gfx90a, device is gfx942` |
+| wave size assumption violated (`warpSize` literal 32 on a wave64 target) | `ERR_TRANSLATE_GPU_CAPABILITY_BIT` | `kernel requires wave32; target gfx942 is wave64` |
+
+### 33.4.9 Test plan
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `hip_amdgcn_device_only_compile` | kernel with `amdgpu_kernel` for `gfx942`, `-nogpulib` | assembly has `global_load_dword`, `v_add_f32_e32`, `global_store_dword`, `.amdgcn_target "amdgcn-amd-amdhsa--gfx942"` (**real**) |
+| `hip_code_object_is_elf` | same, to an object | `ELF 64-bit LSB relocatable, AMD GPU architecture version 1` (**real**) |
+| `hip_math_without_device_library` | `sinf` in a block, no ocml | `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` (expected) |
+| `hip_arch_mismatch_payload` | load `gfx90a` payload on `gfx942` | `ERR_TRANSLATE_GPU_PAYLOAD_ARCH_MISMATCH` (expected) |
+| `hip_wave_size_constant` | `warpSize` on `gfx942` | constant 64 in VBF (expected) |
+
+## 33.5 AMD GCN, CDNA and RDNA assembly (`$lang: "amdgcn"`, lang_id 23)
+
+Textual machine assembly for AMD GPUs, assembled by LLVM's assembler into an ELF code object (`gfx700`, `gfx900`, `gfx90a`, `gfx942`, `gfx950`, `gfx1030`, `gfx11xx`, `gfx12xx` as accepted by the pinned clang). It is the **text form of the F1 AMD target** (the bootstrap document emits machine code directly; this language lets a unit read and write the assembly form, and lets tests read what the GCN emitter wrote).
+
+| Part | Rule |
+| :--- | :--- |
+| 33.5.1 base subset | scalar (`s_*`) and vector (`v_*`) ALU, memory (`global_*`, `buffer_*`, `ds_*` LDS, `flat_*`), control (`s_cbranch_*`, `s_branch`, `s_endpgm`, `s_waitcnt`), `s_barrier`, matrix `v_mfma_*` (CDNA) and `v_wmma_*` (RDNA3) as **L3 payload**; assembler directives for the `.amdhsa_*` kernel descriptor and metadata; L1 lowering covers the integer/float ALU, memory and branch subset; wave size is explicit (`.amdhsa_wavefront_size32`) |
+| 33.5.2 front end | `clang` (row 1, `-x assembler --target=amdgcn-amd-amdhsa -mcpu=gfxNNN -c`): **real** on the host, text to ELF object (32.3 item 7); no ROCm needed; the reader of the engine parses the text for L1 lowering |
+| 33.5.3 lowering | SGPR/VGPR to SSA per lane-uniformity (an SGPR value is wave-uniform: recorded as a `uniform` fact; `exec` mask handling is **not** lowered at L1: divergent control flow written with explicit `exec` manipulation is L3); `s_waitcnt` is dropped at L1 (the memory ordering is carried by VBF memory flags) and regenerated by the emitter |
+| 33.5.4 runtime imports | the `frt_hip_*` loader imports (the same HSA runtime) |
+| 33.5.5 marshaling | kernarg segment per the `.amdhsa_*` descriptor and metadata (`.value_kind`, offsets, sizes) |
+| 33.5.6 reverse emitter | the GCN emitter (F1) is the primary producer; text form for tests/readable output; the `.amdhsa_next_free_vgpr/sgpr`, `.amdhsa_group_segment_fixed_size`, `.amdhsa_user_sgpr_*` directives are emitted from `GPUM` |
+| 33.5.7 security | the assembler is spawned from a vector; `.incbin`/`.include` refused (file reads outside the unit tree, PGX-7); instruction encodings checked against the target's ISA table; no raw `.byte`/`.long` instruction words outside `$unsafe` (L3) |
+| 33.5.8 diagnostics | `ERR_TRANSLATE_GPU_ARCH_UNSUPPORTED` (`-mcpu` unknown), `ERR_TRANSLATE_GPU_CAPABILITY_BIT` (instruction not in the target ISA: `v_mfma` on `gfx1030`), `ERR_TRN_BLOCK_TYPE_ERROR` (assembler error with span), `ERR_TRANSLATE_GPU_MODULE_VERIFY` (descriptor/metadata inconsistent) |
+| 33.5.9 tests | `amdgcn_assemble_roundtrip` (the emitted `.s` of 32.3 item 6 assembles to ELF: **real**); `amdgcn_wrong_mcpu_instruction` (`v_mfma_f32_32x32x8f16` for `gfx1030` -> capability error; expected); `amdgcn_emit_equals_clang_semantics` (emitter output for vector add and clang's output give equal results on the VBF oracle: expected, needs a device for execution) |
+
+## 33.6 OpenCL C (`$lang: "opencl_c"`, lang_id 24)
+
+OpenCL C is the kernel language of OpenCL. Language versions 1.2, 2.0 and 3.0 (3.0 makes most 2.x features optional); the platform specification reached **3.1 in May 2026** (SPIR-V kernel ingestion required, subgroups and integer dot products core: research note, Section 38.7). The engine uses the **offline** path only: OpenCL C is compiled to SPIR-V at build time and loaded with `clCreateProgramWithIL`; online `clBuildProgram(source)` is a runtime string compile and is refused (32.4).
+
+### 33.6.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `__kernel` functions, ordinary functions, `static` | L1 | kernel returns `void`; no recursion, no function pointers, no variadics (language rules), |
+| address spaces `__global`, `__local`, `__constant`, `__private`, `__generic` (2.0+) | L1 | spaces of 33.0; `__generic` pointers allowed only where the target has the capability; a cast between spaces is explicit |
+| work-item built-ins `get_global_id/local_id/group_id/global_size/local_size/num_groups`, `get_work_dim` | L1 | `dev_thread_idx` etc.; 64-bit `size_t` |
+| `barrier(CLK_LOCAL_MEM_FENCE \| CLK_GLOBAL_MEM_FENCE)`, `work_group_barrier`, `mem_fence`, `atomic_work_item_fence` with scope | L1 | `dev_barrier`, `dev_fence` |
+| atomics (C11 style `atomic_*` 2.0+, legacy `atom_*`/`atomic_add` 1.x) | L1 | scope `work_group`, `device`, `all_svm_devices`; 64-bit by extension capability |
+| work-group and sub-group functions (`work_group_reduce_*`, `sub_group_*` incl. shuffles, ballot) | L2 | capability bits (subgroup functions core in 3.1) |
+| vector types `float4` ..., `half`, built-in math (`native_*`, `half_*` variants) | L1 | `native_*` and `half_*` are **approximate**: refused in `exact`/`reproducible` |
+| images, samplers, pipes, device-side `enqueue_kernel`, blocks | REFUSED | `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` (device enqueue bypasses the scheduler) |
+| `printf` in a kernel | `$dev` only | |
+| inline SPIR-V / assembly | not part of the language | use `spirv` (33.8) |
+
+### 33.6.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| providers | `clang` (row 1: `-x cl -cl-std=CL3.0`, `--target=spirv64`: **real**, 32.3 item 8); `llvm_spirv` (row 47) as the optional translator path from `--target=spir64` bitcode |
+| minimum | clang 17; OpenCL C 1.2 as the floor of the dialect words |
+| probes | `gpu_target_spirv64` (real true); `-cl-std=CL2.0` and `CL3.0` accepted (**real**, both write version word `0x00010400`) |
+| validation | every module goes through `spirv_val` (row 36) before sealing (absent on the dev host: `ERR_TRANSLATE_FRONTEND_MISSING` for the validate step; the compile itself ran) |
+| dev host | compile to SPIR-V **real** (1048-byte module, kernel flavour, SPIR-V 1.4); no ICD loader (`libOpenCL`), no device |
+
+### 33.6.3 Lowering to VBF
+
+OpenCL C is a C-like language (family of 23.2.1): types and control flow as 26.1.3; address spaces to `fdevptr`; `__kernel` to the kernel marker and a `GPUM` row (reqd work-group size attribute `reqd_work_group_size`, `vec_type_hint`); built-ins to `dev_*`; `float`/`half`/`double` (`double` only with the capability); `size_t` is 64-bit on `spirv64`. Host API calls (`clEnqueueNDRangeKernel`, `clCreateBuffer`, `clSetKernelArg`) are `frt_opencl_*` imports (33.6.4): `clSetKernelArg` by index becomes the `LAUNCH` argument list.
+
+### 33.6.4 Runtime-support imports
+
+`frt_opencl_program_attach` (ASYNC; SPIR-V or native-binary payload by index: `clCreateProgramWithIL`/`WithBinary`), `frt_opencl_launch` (SYNC-GATE then ASYNC), `frt_opencl_queue_*`, `frt_opencl_event_*` (ASYNC), `frt_opencl_copy_async` (ASYNC), `frt_opencl_svm_prefetch` (ASYNC; `clEnqueueSVMMigrateMem`, `HINT`), `frt_opencl_attr_query` (COMPUTE).
+
+### 33.6.5 Marshaling
+
+`cl_int`/`cl_uint`/`cl_long`/`cl_float`/`cl_double`: Z; `cl_mem` buffer or SVM pointer: an extent at the launch layer (SVM coarse-grain buffers or fine-grain system SVM only on rows with the capability; plain `cl_mem` buffers when no SVM); `cl_*` vector types: `vec` with the OpenCL alignment (a 3-vector occupies 4 elements: layout rule recorded in `FTYP`); structs by value only if `__attribute__((packed))`-free and layout from clang; `cl_sampler`/images: X.
+
+### 33.6.6 Reverse emitter notes (Vetra to OpenCL C)
+
+Emit `__kernel void name(__global T* a, ...)` with `get_global_id(0)`; structured control flow via the relooper (OpenCL C has no `goto` guarantee across all compilers: structured output is the default profile); `fma()` explicit; `-cl-mad-enable`, `-cl-fast-relaxed-math`, `-cl-unsafe-math-optimizations` are **never** passed (they change results); `-cl-fp32-correctly-rounded-divide-sqrt` is passed in `reproducible`/`exact` when the device reports the capability; `-cl-denorms-are-zero` never. F1 emission for Intel is SPIR-V directly (33.8), so OpenCL C text emission is a **readable/export** target, not required for execution.
+
+### 33.6.7 Security notes
+
+PGX-1: no `clBuildProgram`/`clCompileProgram` with runtime source, no `clCreateProgramWithSource`; PGX-3: ICD loader opened by the device layer by static name, `OCL_ICD_VENDORS`, `OPENCL_VENDOR_PATH` and `OCL_ICD_FILENAMES` environment names are inert strings; PGX-8: kernel text and `#include` depth bounded; the SPIR-V module is validated and hash-sealed; device memory has no bounds checks: `bounds` inserted at L1.
+
+### 33.6.8 Diagnostics
+
+`ERR_TRANSLATE_FRONTEND_MISSING` (clang), `ERR_TRANSLATE_GPU_ISA_VERSION_UNSUPPORTED` (SPIR-V version above the device's or the pin's `spirv_max`), `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` (images, pipes, device enqueue), `ERR_TRANSLATE_GPU_CAPABILITY_BIT` (fp64, int64 atomics, subgroups, SVM fine-grain absent), `ERR_TRANSLATE_GPU_MODULE_VERIFY` (`spirv-val` failure), `ERR_TRANSLATE_GPU_RUNTIME_COMPILE_REFUSED`.
+
+### 33.6.9 Test plan
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `opencl_c_compiles_to_spirv` | the sample `vadd` kernel with `clang --target=spirv64 -x cl` | module starts `0x07230203`, version word `0x00010400`, imports `OpenCL.std` (**real**) |
+| `opencl_c_standard_flags_accepted` | `-cl-std=CL2.0` and `CL3.0` | both succeed (**real**) |
+| `opencl_c_validate_step_absent` | `spirv_val` absent | `ERR_TRANSLATE_FRONTEND_MISSING` naming `spirv_val` (condition real) |
+| `opencl_c_online_build_refused` | block that calls `clBuildProgram` with computed text | `ERR_TRANSLATE_GPU_RUNTIME_COMPILE_REFUSED` |
+| `opencl_c_native_math_refused_exact` | `native_sin` under `exact` | `ERR_TRANSLATE_GPU_NUMERICS_MODE` |
+| `opencl_c_roundtrip_via_vbf` | lower the SPIR-V kernel of the host run to VBF and run on the interpreter for 4 elements | element-wise sum (expected) |
+
+## 33.7 SYCL (`$lang: "sycl"`, lang_id 25)
+
+SYCL 2020 (Revision 10 published April 2025: research note) is single-source C++17 for heterogeneous devices. **Role: source only.** SYCL is not an emission target: its output is C++ plus a runtime object model (queues, buffers, accessors) that would hide memory management from `$vmem`.
+
+### 33.7.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `sycl::queue`, `submit`, `handler::parallel_for` with `range`/`nd_range`, `single_task` | host block | each kernel lambda becomes a kernel (L1); the queue is a handle (`H`), its in-order property maps to one scheduler lane |
+| **USM** (`malloc_device`, `malloc_host`, `malloc_shared`) | host block | `device` -> `$tier1_vram` extent, `host` -> pinned `$tier2_dram`, `shared` -> managed row only (Part 36) |
+| buffers and accessors, `host_accessor` | **REFUSED as owner of memory** | the buffer runtime allocates, migrates and frees on its own: conflicts with `$vmem` ownership; a unit may use them only as a **view over an existing extent** (class V, no allocation); otherwise `ERR_TRANSLATE_GPU_SOURCE_MODEL_UNSUPPORTED` |
+| device code: C++ subset of 26.2 without exceptions, RTTI, virtuals, recursion, function pointers, dynamic allocation, `thread_local` | L1 | the SYCL device-code restrictions of the specification are a subset of this list |
+| `sycl::nd_item`, `group_barrier`, `sub_group` operations, group algorithms (`reduce_over_group`, `joint_*`), `atomic_ref` with scope and order | L1/L2 | `dev_*` |
+| `sycl::vec`, `half`, `marray`, `bfloat16` extension, joint matrix extension | L1/L2/L3 | matrix extension L3 |
+| specialization constants, kernel bundles, online-compile (`kernel_bundle` from source) | specialisation constants L2 (folded at build time); source bundles REFUSED | PGX-1 |
+| images, `sycl::stream`, host tasks, interop with CUDA/HIP/Level Zero handles | REFUSED / `$dev` | |
+
+### 33.7.2 Front end
+
+Providers: `icpx` (row 31, `-fsycl -fsycl-device-only` or full); `clang` (row 1) when the pinned build includes SYCL support (a capability bit `clang_sycl`; the dev host's clang 21.1.8 prints its version but **no SYCL compile was run**: the bit is unknown and treated as false until a pinned probe file compiles). Device targets by `-fsycl-targets`: `spir64` (JIT through the Level Zero/OpenCL driver), `nvptx64-nvidia-cuda`, `amdgcn-amd-amdhsa`, AOT `intel_gpu_*` through `ocloc` (row 48). Minimum `icpx` 2024.0. Dev host: absent (`ERR_TRANSLATE_FRONTEND_MISSING`).
+
+### 33.7.3 Lowering to VBF
+
+The front end produces **device IR** per kernel plus host code; the engine lowers the kernel lambda body like OpenCL C/CUDA device code (C++ instances: `INST` rows); lambda captures become kernel arguments (marshaled by 33.7.5); the host `submit`/`parallel_for` becomes `frt_sycl_launch` (builds the `LAUNCH` packet). The device module the provider produced (SPIR-V for `spir64`, PTX or HSACO for the other targets) is kept as `FPAY` when the kernel stays L3, or discarded when the kernel lowered at L1 (then F1 re-emits for every target).
+
+### 33.7.4 Runtime-support imports
+
+`frt_sycl_queue_create` (ASYNC), `frt_sycl_launch` (SYNC-GATE then ASYNC), `frt_sycl_usm_alloc`/`frt_sycl_usm_free` (ASYNC, extents), `frt_sycl_event_wait_then` (ASYNC, completion becomes `$intr`; `event::wait()` blocking is refused), `frt_sycl_prefetch`, `frt_sycl_mem_advise` (ASYNC, `HINT`), `frt_sycl_attr_query` (COMPUTE).
+
+### 33.7.5 Marshaling
+
+Lambda captures: trivially copyable values Z (size limit of the row's `param_bytes`); USM pointers V (extent triple at launch); accessors X unless `view` form; `sycl::range`/`id` as `struct{u64...}`; `sycl::half` as 16-bit pattern; non-trivially-copyable captures X.
+
+### 33.7.6 Reverse emitter notes
+
+None: `ERR_TRANSLATE_EMIT_TARGET_UNKNOWN` for `sycl` (documented: use `cuda`, `hip`, `opencl_c` or `spirv` targets; a SYCL program is re-expressed through F1, not emitted back).
+
+### 33.7.7 Security notes
+
+PGX-1 (no online `kernel_bundle`/source compile), PGX-3 (SYCL runtime loads backend plugins `libpi_*`/`libur_*` by name: the device layer only loads the closed provider rows; `ONEAPI_DEVICE_SELECTOR`, `SYCL_*` environment is inert), PGX-6, PGX-8; the SYCL runtime library is **not** linked into units (the engine's device layer plays that role).
+
+### 33.7.8 Diagnostics
+
+`ERR_TRANSLATE_FRONTEND_MISSING` (icpx/clang), `ERR_TRANSLATE_GPU_SOURCE_MODEL_UNSUPPORTED` (buffer ownership, `sycl::stream`), `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` (virtuals, recursion, exceptions in kernels), `ERR_TRANSLATE_GPU_ARCH_UNSUPPORTED` (`-fsycl-targets` value outside the pin), `ERR_TRANSLATE_EMIT_TARGET_UNKNOWN`.
+
+### 33.7.9 Test plan
+
+All expected by reasoning (no provider on the host): `sycl_usm_vector_add_lowers` (kernel lambda lowers at L1, one kernel, USM pointers become extents), `sycl_buffer_owner_refused`, `sycl_presence_missing_error` (**real**: the error form on this host), `sycl_no_emission_target`, `sycl_blocking_wait_refused`.
+
+## 33.8 SPIR-V (`$lang: "spirv"`, lang_id 26) for Level Zero, Xe and Vulkan
+
+SPIR-V is Khronos' binary IR for compute and graphics. The engine treats it as **two flavours** selected by `$dialect`: `kernel` (capability `Kernel`, Physical addressing, OpenCL memory model, execution model `Kernel`; consumed by OpenCL and Intel Level Zero) and `shader` (capability `Shader`, Logical or PhysicalStorageBuffer addressing, Vulkan memory model, execution model `GLCompute`; consumed by Vulkan). The research notes list SPIR-V 1.6 revision 7 (March 2026) as the latest specification update; Level Zero consumes SPIR-V through `zeModuleCreate` with format IL (JIT by the vendor graphics compiler) or a native binary (AOT with `ocloc`). **Real** (32.3 item 8): the host's clang writes a **kernel-flavour SPIR-V 1.4** module.
+
+### 33.8.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| module header (magic, version `1.0..1.6`, generator, bound), capabilities, extensions (`OpExtension`), extended instruction sets (`OpExtInstImport "OpenCL.std"`, `GLSL.std.450`), `OpMemoryModel`, `OpEntryPoint`, `OpExecutionMode` | L0/L1 | version, capability and extension lists are recorded in `GPUM` and checked against the pin's `spirv_max` and the device capability set |
+| types, constants, `OpVariable` per storage class (`CrossWorkgroup`, `Workgroup`, `Function`, `UniformConstant`, `StorageBuffer`, `Uniform`, `PushConstant`, `PhysicalStorageBuffer`, `Generic`) | L1 | storage class = address space of 33.0 |
+| arithmetic, bit, conversion, composite, comparison, `OpSelect`, `OpPhi`, `OpBranch*`, `OpSwitch`, `OpLoopMerge`, `OpSelectionMerge`, `OpReturn`, `OpKill` (graphics only: refused) | L1 | structured control flow is **mandatory** in the shader flavour (merge instructions): the reader checks it; the kernel flavour allows unstructured CFG |
+| `OpLoad`/`OpStore` with memory access operands (`Volatile`, `Aligned`, `Nontemporal`, `MakePointerAvailable`, `MakePointerVisible`), `OpAtomic*` with scope and semantics, `OpMemoryBarrier`, `OpControlBarrier` | L1 | semantics bits (Acquire/Release/AcquireRelease/SequentiallyConsistent plus storage class bits) into `dev_fence`/`dev_barrier`; **no scope operand is dropped** |
+| built-in variables (`GlobalInvocationId`, `LocalInvocationId`, `WorkgroupId`, `NumWorkgroups`, `WorkgroupSize`, `SubgroupSize`, `SubgroupLocalInvocationId`) | L1 | `dev_*` |
+| group and subgroup instructions (`OpGroupNonUniform*`, `OpGroup*` kernel flavour) | L1/L2 | capability bits (`GroupNonUniform*`) |
+| cooperative matrix (`SPV_KHR_cooperative_matrix`), Intel subgroup matrix extensions, ray tracing, mesh/task shading, image and sampler operations | L3/REFUSED | cooperative matrix L3 payload; graphics operations REFUSED (`ERR_TRANSLATE_GPU_SOURCE_MODEL_UNSUPPORTED`) |
+| `OpSource`, `OpName`, `OpLine`, `NonSemantic.Shader.DebugInfo` | debug | names are **not** kept in VBF (names live in DCVBF, `RFNM`) |
+
+### 33.8.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| providers | the engine's own SPIR-V **word reader/writer** (binary and the assembler text form, Section 34.2); `spirv_as` (35) / `spirv_dis` (37) for text round trips, **`spirv_val` (36) mandatory validator** before sealing; `spirv_opt` (38) off by default |
+| minimum | SPIRV-Tools 2022.1; SPIR-V 1.0 readable up to the pin's `spirv_max` |
+| probe | `["spirv-val", "--version"]`; capability check of the module (`OpCapability` list) against the **device** at load time (vvm capability descriptor, `E9902`) |
+| validation rule | a module that fails `spirv_val` is never sealed (`ERR_TRANSLATE_GPU_MODULE_VERIFY`); on a host without `spirv_val` the build of a SPIR-V payload reports `ERR_TRANSLATE_FRONTEND_MISSING` (the writer alone is not trusted to certify its own output) |
+| dev host | the engine's reader and writer runnable; clang's module of 32.3 item 8 is a **real input** for the reader; `spirv-tools` absent |
+
+### 33.8.3 Lowering to VBF
+
+SPIR-V is SSA: `OpPhi` -> block parameters; `OpLoopMerge`/`OpSelectionMerge` are structure hints (dropped after verification; the emitter regenerates them from the relooper); types map directly; `OpExtInst` of `OpenCL.std` (`fma`, `sqrt`, `native_*`, ...) and `GLSL.std.450` map to the VBF float operation set when exactly specified and to **approximate-marked** operations otherwise (refused in `exact`/`reproducible`); entry point + execution modes (`LocalSize`, `LocalSizeHint`, `SubgroupSize`) -> `GPUM` row; descriptor-set/binding decorations (shader flavour) -> `GPUM` binding table; `OpDecorate` `Alignment`, `NoAliasINTEL`, `Restrict` -> noalias assertions.
+
+### 33.8.4 Runtime-support imports
+
+Level Zero: `frt_spirv_ze_module_attach` (ASYNC; `zeModuleCreate`, IL or native by payload index), `frt_spirv_ze_launch` (SYNC-GATE then ASYNC; `zeCommandListAppendLaunchKernel` on an immediate list), `frt_spirv_ze_event_*` (ASYNC), `frt_spirv_ze_copy_async` (ASYNC), `frt_spirv_ze_prefetch`, `frt_spirv_ze_advise` (ASYNC, `HINT`). Vulkan (shader flavour): `frt_spirv_vk_module_attach` (ASYNC; shader module + compute pipeline from the **payload** with a fixed pipeline description), `frt_spirv_vk_dispatch` (SYNC-GATE then ASYNC; `vkCmdDispatch` in a pre-recorded or per-launch command buffer, timeline semaphore signalled), `frt_spirv_vk_barrier` (ASYNC, pipeline barrier built from the `FENCE` packet), `frt_spirv_vk_copy_async` (ASYNC). `frt_spirv_attr_query` (COMPUTE).
+
+### 33.8.5 Marshaling
+
+Kernel flavour: arguments by value (`OpFunctionParameter`) or pointers in `CrossWorkgroup`/`Workgroup`; layout from the Kernel ABI (OpenCL ABI, `Alignment`); Level Zero passes arguments by `zeKernelSetArgumentValue`, which the engine fills from the launch packet. Shader flavour: **push constants** (small, by value, limit from the row) and **storage buffers** bound by descriptor (extent -> buffer binding) or by physical storage buffer address when the capability bit `buffer_device_address` is set; std430/std140 layout rules for struct members (class Z only when the Vetra `@repr(C)` layout equals std430; otherwise class C with an emitted pack function).
+
+### 33.8.6 Reverse emitter notes (Vetra to SPIR-V; F1 target for Intel and Vulkan)
+
+- Words are written by the engine's writer in canonical order (capabilities, extensions, ext-inst imports, memory model, entry points, execution modes, debug, annotations, types/constants/globals, functions); IDs are assigned deterministically in first-use order, so the module bytes are reproducible.
+- Control flow: kernel flavour keeps the CFG (no relooper, `OpBranchConditional`); **shader flavour requires structured control flow**: the relooper of VBF 34 Section 4 runs and emits merge blocks (irreducible regions: dispatch loop form).
+- `i64`/`f64`/`i16`/`f16` need the corresponding `OpCapability` (`Int64`, `Float64`, `Int16`, `Float16`); the emitter adds capabilities from the instructions used and the module is refused if the device lacks one (`E9902`).
+- Atomics: float atomics need `AtomicFloat32AddEXT` and friends: capability bit.
+- Optional second path to Vetra-visible results: the module is validated with `spirv_val` and may be disassembled (`spirv_dis`) for the readable profile.
+
+### 33.8.7 Security notes
+
+PGX-5/PGX-7: `spirv_val` and the reader are the **gate**: a module that fails validation or exceeds limits (module size 64 MiB, id bound `2^22`, instruction count) is rejected before the driver sees it (driver compilers have a history of crashes on malformed input: the driver is not a validator); `OpExtension` names outside the closed per-device allow-list are refused; `OpExtInstImport` of an unknown set refused; the engine never passes a SPIR-V module composed at run time from user data (PGX-1: modules arrive only as sealed payloads).
+
+### 33.8.8 Diagnostics
+
+`ERR_TRANSLATE_GPU_MODULE_VERIFY` (validator message), `ERR_TRANSLATE_GPU_ISA_VERSION_UNSUPPORTED` (SPIR-V version above pin or device), `ERR_TRANSLATE_GPU_CAPABILITY_BIT` (`Int64`, `Float64`, `GroupNonUniformShuffle`, cooperative matrix), `ERR_TRANSLATE_GPU_SOURCE_MODEL_UNSUPPORTED` (graphics instructions), `ERR_TRANSLATE_GPU_MEMORY_MODEL` (Vulkan memory model capability missing for an acquire/release request), `ERR_TRANSLATE_FRONTEND_MISSING` (`spirv_val`).
+
+### 33.8.9 Test plan
+
+| Test id | What it checks | Expected |
+| :--- | :--- | :--- |
+| `spirv_reader_header_of_clang_module` | read the 1048-byte module of 32.3 item 8 | magic `0x07230203`, version 1.4, generator `0x002b0015`, bound `0x40`, ext-inst import `OpenCL.std` (**real input**) |
+| `spirv_writer_roundtrip_bytes` | read then write the same module | identical bytes (canonical order is the reference only if clang's order is canonical; otherwise equal semantic hash) |
+| `spirv_kernel_vs_shader_flavour_flags` | module with `Kernel` vs `Shader` capability | flavour recognised; mixing refused |
+| `spirv_validator_absent_error` | seal a module with no `spirv_val` | `ERR_TRANSLATE_FRONTEND_MISSING` (condition real) |
+| `spirv_shader_needs_structured_flow` | emit a Vetra function with irreducible flow, shader flavour | dispatch-loop form, structured (expected) |
+| `spirv_capability_gate` | module needing `Int64` on a device without it | `E9902` at load; `ERR_TRANSLATE_GPU_CAPABILITY_BIT` at build when the row is known |
+| `spirv_deterministic_ids` | two builds of one kernel | equal hashes |
+
+## 33.9 Vulkan GLSL compute (`$lang: "glsl_compute"`, lang_id 27)
+
+GLSL compute shaders for Vulkan (`#version 450` or newer with the Vulkan environment: **Vulkan 1.4** is the current API version in the research notes), compiled to SPIR-V shader flavour by glslang. Compute only: graphics stages are outside the base.
+
+### 33.9.1 Base subset
+
+`#version 450`/`460` with `layout(local_size_x=..., local_size_y=..., local_size_z=...) in;` and specialisation constants (`layout(constant_id=N)`); `layout(std430, binding=B, set=S) buffer` storage blocks, `uniform` blocks, `shared` variables, `push_constant` blocks; built-ins `gl_GlobalInvocationID`, `gl_LocalInvocationID`, `gl_WorkGroupID`, `gl_NumWorkGroups`, `gl_WorkGroupSize`, `gl_LocalInvocationIndex`; `barrier()`, `memoryBarrier()`, `memoryBarrierBuffer()`, `memoryBarrierShared()`, `groupMemoryBarrier()`; atomics (`atomicAdd` ... on `uint`/`int`, `atomicCompSwap`, 64-bit and float by extension capability); subgroup operations by `GL_KHR_shader_subgroup_basic/vote/ballot/arithmetic/shuffle` (L1/L2 with capability); explicit-width types (`GL_EXT_shader_explicit_arithmetic_types`), buffer references (`GL_EXT_buffer_reference`, physical addresses); Vulkan memory model (`GL_KHR_memory_scope_semantics`). Refused: all graphics stages, images/samplers (except none), `discard`, `gl_*` graphics built-ins, runtime `#include` of paths from user data.
+
+### 33.9.2 Front end
+
+Provider: `glslang` (row 34, `-V --target-env vulkan1.3 -S comp`); validator `spirv_val` (36) mandatory; the alternative `naga` (39, GLSL front end) only if the pin lists it. Minimum glslang 11.0. Dev host: absent. Capability probe: pinned probe file `probe.comp` compiled to SPIR-V and validated.
+
+### 33.9.3 Lowering to VBF
+
+Lowered through the SPIR-V module that glslang writes (F3 on SPIR-V, 33.8.3) with GLSL-specific facts recorded: std430 layouts (FTYP `fstruct` with `layout_src` 0 foreign layout), `shared` size (`GPUM`), `local_size` as the launch requirement (workgroup size is **fixed by the shader**, the `LAUNCH` block dimension must equal it or the kernel uses specialisation constants: mismatch `ERR_TRANSLATE_GPU_LAUNCH_CONFIG`).
+
+### 33.9.4 to 33.9.6
+
+| Part | Rule |
+| :--- | :--- |
+| 33.9.4 runtime imports | the Vulkan imports of 33.8.4 (`frt_spirv_vk_*`) |
+| 33.9.5 marshaling | as 33.8.5 shader flavour (std430 buffers, push constants, specialisation constants as launch-time scalars folded into the pipeline key) |
+| 33.9.6 reverse emitter | GLSL text is an **export profile** from the SPIR-V shader flavour emitter (readable output through the `emit` table `glsl_compute`); execution always uses SPIR-V (F1), because GLSL has no driver-side consumer in Vulkan |
+
+### 33.9.7 Security notes
+
+PGX-1 (no run-time `vkCreateShaderModule` from GLSL text; modules from payloads only), robust buffer access: Vulkan optionally guarantees bounds-checked buffer access (`robustBufferAccess`/`robustness2`): the engine **requests** it when the device offers it and still emits `bounds` at L1 (defense in depth); `VK_LAYER_*` and `VK_ICD_FILENAMES` environment names are inert strings; Mesa software ICDs are drivers like any other (they run untrusted-but-sealed modules, never a way to run text).
+
+### 33.9.8 Diagnostics
+
+`ERR_TRANSLATE_FRONTEND_MISSING` (glslang, spirv_val), `ERR_TRN_BLOCK_TYPE_ERROR` (glslang message), `ERR_TRANSLATE_GPU_SOURCE_MODEL_UNSUPPORTED` (graphics stage), `ERR_TRANSLATE_GPU_LAUNCH_CONFIG` (local size mismatch), `ERR_TRANSLATE_GPU_RESOURCE_LIMIT` (shared > `maxComputeSharedMemorySize`, invocations > `maxComputeWorkGroupInvocations`), `ERR_TRANSLATE_GPU_CAPABILITY_BIT` (subgroup op, 64-bit atomic).
+
+### 33.9.9 Test plan
+
+`glsl_compute_presence_missing_error` (real condition), `glsl_compute_vector_add_to_spirv_shader_flavour` (expected: capability `Shader`, execution model `GLCompute`, `LocalSize` from the layout), `glsl_compute_local_size_mismatch` (expected), `glsl_compute_graphics_stage_refused` (immediate), `glsl_compute_runtime_text_refused` (immediate).
+
+## 33.10 WGSL (`$lang: "wgsl"`, lang_id 28)
+
+WGSL is the WebGPU shading language (W3C GPU for the Web working group; **Candidate Recommendation Draft** published 14 July 2025 and republished several times in 2025: research note). Implementations: Tint (Dawn, Chromium) and Naga (wgpu, Firefox, Deno). Compute stage only.
+
+### 33.10.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `@compute @workgroup_size(x, y, z) fn main(@builtin(global_invocation_id) gid: vec3<u32>, ...)` | L1 | built-ins `global_invocation_id`, `local_invocation_id`, `workgroup_id`, `num_workgroups`, `local_invocation_index`; `subgroup_*` built-ins only with `enable subgroups;` |
+| `var<storage, read>`, `var<storage, read_write>`, `var<uniform>`, `var<workgroup>`, `var<private>`, `var<function>`, `override` constants | L1 | address spaces of 33.0; `override` folded at pipeline creation = build time constant |
+| scalar types `bool`, `i32`, `u32`, `f32`, `f16` (with `enable f16;`); `vecN`, `matCxR`, arrays (runtime-sized only as the last storage member), structs | L1 | **no 64-bit integers or floats** in the base language: Vetra `int64`/`float64` need shims (class C emulation) or are refused (class X) |
+| `atomic<i32>`, `atomic<u32>`: `atomicAdd/Sub/Max/Min/And/Or/Xor/Exchange/CompareExchangeWeak/Load/Store` | L1 | **relaxed memory order only**: acquire/release requests are `ERR_TRANSLATE_GPU_MEMORY_MODEL`; no float atomics, no 64-bit atomics |
+| `workgroupBarrier()`, `storageBarrier()`, `textureBarrier()` (refused) | L1 | `dev_barrier` block scope; **no device-scope or system-scope fence exists**: a kernel needing a global fence must split into two dispatches (Part 37) |
+| control flow `if`, `loop`, `for`, `while`, `switch`, `break`, `continue`, `return`, `discard` (fragment: refused) | L1 | structured only; no `goto`; **loops must be able to terminate in practice**: uniformity analysis rules for barriers (barriers only in uniform control flow, enforced by the implementation) |
+| functions, no recursion, no pointers except restricted `ptr<>` parameters | L1 | |
+| built-in math (`fma`, `sqrt`, `pow`, ...), `dot`, `pack/unpack`, subgroup and quad ops (extension) | L1/L2 | WGSL gives **accuracy bounds, not exact rounding** for most float functions: float kernels are `fast` mode only (37.5) |
+| textures, samplers, fragment/vertex stages, `@builtin(position)` | REFUSED | `ERR_TRANSLATE_GPU_SOURCE_MODEL_UNSUPPORTED` |
+
+### 33.10.2 Front end
+
+Providers: `naga` (row 39: WGSL front end, validation, back ends SPIR-V, MSL, HLSL, GLSL) and `tint` (row 40); the pin selects one (they are two providers of one language: no automatic switch). WebGPU default limits from the specification are used when the device reports none: `maxComputeWorkgroupSizeX/Y` 256, `maxComputeWorkgroupSizeZ` 64, `maxComputeInvocationsPerWorkgroup` 256, `maxComputeWorkgroupStorageSize` 16384 bytes, `maxStorageBufferBindingSize` 128 MiB (the engine reads the **actual** device limits from the capability descriptor; the defaults are only the portable floor, as listed in the specification). Dev host: absent (`ERR_TRANSLATE_FRONTEND_MISSING`).
+
+### 33.10.3 Lowering to VBF
+
+Own WGSL reader (table-driven, the language is small and has no preprocessor) producing VBF at L1 after validation by the provider; `override` values are build-time constants (folded; unresolved override at pipeline creation is a launch-time scalar constant in the pipeline key); address-space and binding facts into `GPUM`; workgroup size fixed by the attribute (as 33.9.3). Robustness: WGSL implementations **guarantee** that out-of-bounds buffer accesses are clamped or return zero (robust access): the VBF lowering still inserts `bounds` and the emitted WGSL also keeps explicit index checks in `strict` profile because robust behaviour hides the error (a wrong result instead of a trap).
+
+### 33.10.4 to 33.10.6
+
+| Part | Rule |
+| :--- | :--- |
+| 33.10.4 runtime imports | `frt_wgsl_module_attach` (ASYNC; shader module + compute pipeline from a payload), `frt_wgsl_dispatch` (SYNC-GATE then ASYNC; `dispatchWorkgroups` in a command encoder, queue submit), `frt_wgsl_buffer_map` (ASYNC; `mapAsync`: completion is an `$intr`, `mapSync` does not exist in WebGPU), `frt_wgsl_copy_async` (ASYNC), `frt_wgsl_attr_query` (COMPUTE) |
+| 33.10.5 marshaling | storage buffers hold arrays/structs with WGSL layout rules (`@align`, `@size`: std430-like; vec3 alignment 16): class Z only when layouts agree, else C with emitted pack; uniform values and `override`s as launch-time scalars; `i32`/`u32`/`f32`/`f16` Z; `int64`, `float64` C (emulated as `vec2<u32>` pairs) or X |
+| 33.10.6 reverse emitter | **F1 target** for the Web and for wgpu/Dawn natively: Vetra kernel -> WGSL text (relooper, structured output; emulated 64-bit integer arithmetic through `u32` pair shims with carry; `fma` explicit); the text is then compiled by the **implementation at pipeline creation**, which is run-time compile of text: the engine allows this **only** because WebGPU has no binary shader format: the WGSL payload is sealed (hash-checked) and compiled by the WebGPU implementation, a trusted vendor-like component (the one explicit exception to 32.4, recorded as policy `$webgpu_text_module: allowed` in the target row) |
+
+### 33.10.7 Security notes
+
+The browser-side threat model is not the engine's: WebGPU assumes untrusted shader text and sandboxes it; the engine nevertheless seals the text and rejects modifications; `enable` extensions used (`f16`, `subgroups`, `dual_source_blending`...) are checked against an allow-list (`f16`, `subgroups`); no `requires` of unknown features.
+
+### 33.10.8 Diagnostics
+
+`ERR_TRANSLATE_FRONTEND_MISSING` (naga/tint), `ERR_TRANSLATE_GPU_MEMORY_MODEL` (acquire/release, device scope), `ERR_TRANSLATE_GPU_SOURCE_MODEL_UNSUPPORTED` (texture, fragment), `ERR_TRANSLATE_GPU_CAPABILITY_BIT` (f16/subgroups not offered), `ERR_TRANSLATE_GPU_RESOURCE_LIMIT` (workgroup storage 16 KiB floor exceeded vs the device limit), `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` (64-bit without shim).
+
+### 33.10.9 Test plan
+
+`wgsl_presence_missing_error` (real condition), `wgsl_atomic_acquire_refused` (immediate), `wgsl_int64_shim_add` (expected: emulated `u64` addition of `0xFFFFFFFF + 1` gives `0x100000000` through the pair shim: arithmetic checked by an independent oracle), `wgsl_barrier_device_scope_refused` (immediate), `wgsl_vector_add_text_emitted` (expected structure: `@compute @workgroup_size(64)`, `var<storage, read_write>`, `global_invocation_id`), `wgsl_float_exact_mode_refused` (immediate).
+
+## 33.11 Metal Shading Language (`$lang: "msl"`, lang_id 29)
+
+MSL is Apple's C++-based shading language (specification **version 4.1 dated 2026-06-04**, version 4 dated 2025-10-23: research note). Source is compiled to AIR by `xcrun metal` and linked into a `metallib` by `xcrun metallib`; Metal 4 adds a new compilation API. **Apple toolchains exist only on macOS**; the metallib is the only artifact the Apple GPU driver accepts, so MSL is the one language where the final device module can **only** come from Apple's compiler (flow F2, never a pure F1 module): F1 here means *emitting MSL text* and then using the provider.
+
+### 33.11.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `kernel void f(device T* a [[buffer(0)]], constant U& p [[buffer(1)]], uint tid [[thread_position_in_grid]], ...)` | L1 | attributes `thread_position_in_grid`, `thread_position_in_threadgroup`, `threadgroup_position_in_grid`, `threads_per_threadgroup`, `threadgroups_per_grid`, `thread_index_in_threadgroup`, `thread_index_in_simdgroup`, `simdgroup_index_in_threadgroup` -> `dev_*` |
+| address spaces `device`, `constant`, `threadgroup`, `thread` (and `threadgroup_imageblock`, `ray_data`, `object_data`: refused) | L1 | spaces of 33.0 |
+| C++ subset (templates, `constexpr`, `struct`, `enum class`; no recursion, no exceptions, no RTTI, no virtual, no `new`/`delete`, no function pointers in the base, no `goto` into scope) | L1 | |
+| `threadgroup_barrier(mem_flags::...)`, `simdgroup_barrier`, `atomic_thread_fence(mem_flags, memory_order, thread_scope)` | L1 | `dev_barrier`, `dev_fence`; `mem_device`, `mem_threadgroup`, `mem_texture` flags |
+| atomics `atomic_int/uint/bool`, `atomic<T>` with `memory_order_relaxed` (stronger orders as the specification permits per type) | L1 | float and 64-bit atomics: **capability bits per GPU family** (check the specification table of the pinned MSL version before enabling); acquire/release outside the supported set is `ERR_TRANSLATE_GPU_MEMORY_MODEL` |
+| SIMD-group functions (`simd_sum`, `simd_shuffle`, `simd_ballot`, `simd_broadcast`, prefix ops), quad functions | L1/L2 | SIMD width **32 on Apple GPUs** (row constant) |
+| `simdgroup_matrix`, Metal 4 tensor operations | L2/L3 | tensor-engine shapes where covered; else L3 |
+| `half`, `bfloat` (Metal 3.1+), `short`, `ushort`, `long`/`ulong` 64-bit integers (no `double`) | L1 | **`double` does not exist** in MSL: Vetra `float64` is class X on Metal (or an emitted double-single shim, refused in `exact`) |
+| textures, samplers, render and mesh stages, ray tracing, function tables, visible functions, argument buffers beyond plain pointers/structs | REFUSED | `ERR_TRANSLATE_GPU_SOURCE_MODEL_UNSUPPORTED` |
+| math functions (`metal::fast::*`, `metal::precise::*`, `metal::*`) | L1 | `fast::` and the default fast-math mode are **approximate**: refused in `exact`/`reproducible`; `precise::` accepted |
+
+### 33.11.2 Front end
+
+| Item | Value |
+| :--- | :--- |
+| providers | `metal_tool` (row 42: `xcrun -sdk macosx metal -c -std=<msl dialect> -o x.air x.metal`), `metallib_tool` (row 43), runtime `metal_framework` (row 44); the engine's own MSL reader for L1 lowering |
+| math mode | the engine passes the math-mode option explicitly in every build (MSL's compiler is documented to default to fast math; `-fno-fast-math` or the Metal math-mode option of the pinned SDK is **always** passed in `reproducible`/`exact`; exact spelling per the pinned SDK) |
+| probes | version vectors of rows 42/43; capability `msl_<dialect>` and Apple GPU family bits from the framework probe |
+| dev host | **not available** (no macOS, no Xcode tools; the license also forbids using the SDK elsewhere): `ERR_TRANSLATE_FRONTEND_MISSING` |
+
+### 33.11.3 Lowering to VBF
+
+C++-like (23.2.1 family) plus attribute-driven kernel signature: each `[[buffer(N)]]` parameter becomes a binding in `GPUM` (argument table index); `constant U&` parameters are launch-time by-value structs; `thread_position_in_grid` etc. to `dev_*`; `threadgroup` arrays to shared allocations (static size in `GPUM`; the **dynamic threadgroup memory** length is a launch parameter `setThreadgroupMemoryLength`); `simdgroup_matrix` L2.
+
+### 33.11.4 Runtime-support imports
+
+`frt_msl_library_attach` (ASYNC; metallib payload by index: `newLibraryWithData`), `frt_msl_dispatch` (SYNC-GATE then ASYNC; `dispatchThreadgroups`/`dispatchThreads` in a compute command encoder, command buffer commit), `frt_msl_event_*` (ASYNC; `MTLSharedEvent` signal/wait, completion handler becomes `$intr`), `frt_msl_copy_async` (ASYNC; blit encoder), `frt_msl_residency` (ASYNC; residency set add/commit: `HINT`), `frt_msl_attr_query` (COMPUTE).
+
+### 33.11.5 Marshaling
+
+Scalars Z; `float2/3/4`, `int*`, `uint*`: alignment 8/16 (a 3-vector is 16 bytes aligned, **size 16**: layout recorded in `FTYP`); `half`/`bfloat` 16-bit patterns; buffers: extent at launch -> `MTLBuffer` offset+length binding (the device never gets a raw address except through argument buffers with `gpuAddress`, refused in this version); structs by value only for `constant` parameters, layout from the MSL compiler; `double`, images, samplers: X.
+
+### 33.11.6 Reverse emitter notes (Vetra to MSL)
+
+Emit `kernel void name(device T* a [[buffer(0)]], ..., uint3 gid [[thread_position_in_grid]])`; structured control flow (relooper); `fma` explicit; `precise::` math forced for float functions in `reproducible`/`exact`; 64-bit integer ops native (`ulong`), `float64` refused; integer `rne_shr`-style exact kernels use plain shifts and adds. MSL text is compiled by Apple's tool at **build time**: iOS forbids JIT, so the device layer on iOS loads **only** pre-built metallibs (vvm 35 gap UC-12 stays open for signing).
+
+### 33.11.7 Security notes
+
+PGX-1 (no `makeLibrary(source:)` with runtime text; build-time compile only); PGX-6 (`xcrun` from an argument vector, `SDKROOT`, `DEVELOPER_DIR` inert); metallib payload hash-pinned and checked; Apple's GPU drivers enforce memory protection per process but no per-access bounds: `bounds` at L1.
+
+### 33.11.8 Diagnostics
+
+`ERR_TRANSLATE_FRONTEND_MISSING` (`xcrun metal`), `ERR_TRANSLATE_GPU_MEMORY_MODEL`, `ERR_TRANSLATE_GPU_CAPABILITY_BIT` (float atomics, `bfloat`, `simdgroup_matrix` on an older family), `ERR_TRANSLATE_GPU_SOURCE_MODEL_UNSUPPORTED` (textures, render), `ERR_TRANSLATE_MARSHAL_UNSUPPORTED` (`float64`), `ERR_TRANSLATE_GPU_NUMERICS_MODE` (fast math in `exact`).
+
+### 33.11.9 Test plan
+
+All expected (no macOS): `msl_presence_missing_error` (**real** form on Linux), `msl_vector_add_text_emitted` (expected structure: `kernel void`, `[[buffer(0)]]`, `[[thread_position_in_grid]]`), `msl_float64_refused`, `msl_fast_math_refused_exact`, `msl_ios_no_runtime_source`.
+
+## 33.12 HLSL and DXIL (`$lang: "hlsl"`, lang_id 30)
+
+HLSL is Microsoft's shader language; compiled by the DirectX Shader Compiler (`dxc`) to **DXIL** (D3D12) or SPIR-V (`-spirv`, Vulkan). **Shader Model 6.9** reached retail with DXC 1.9.2602 (February 2026: long vectors up to 1024 elements, among others) and Microsoft announced that Shader Model 7.0 will adopt SPIR-V as interchange format (research notes): the DXIL path is therefore a **watch item** (Section 38.8). Compute shaders only.
+
+### 33.12.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `[numthreads(x,y,z)] void main(uint3 dtid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)` | L1 | `dev_*` |
+| resources `RWStructuredBuffer<T>`, `StructuredBuffer<T>`, `RWByteAddressBuffer`, `ByteAddressBuffer`, `cbuffer`/`ConstantBuffer<T>`, `groupshared` | L1 | registers `u#`, `t#`, `b#` and spaces to `GPUM` bindings |
+| scalar and vector types `int`, `uint`, `float`, `half`, `min16*` (precision hints: treated as the full type unless `$min_precision`), `int64_t`/`uint64_t`/`double` (SM 6.0+ with capability), `vector<T, N>` (long vectors SM 6.9) | L1 | |
+| `GroupMemoryBarrierWithGroupSync()`, `GroupMemoryBarrier()`, `DeviceMemoryBarrier[WithGroupSync]()`, `AllMemoryBarrier[WithGroupSync]()` | L1 | `dev_barrier`, `dev_fence` (group and device scope) |
+| `InterlockedAdd/And/Or/Xor/Min/Max/Exchange/CompareExchange` (32-bit; 64-bit SM 6.6) | L1 | float atomics limited (`InterlockedAddFloat` on SM 6.x capability) |
+| wave intrinsics (`WaveGetLaneIndex`, `WaveGetLaneCount`, `WaveActiveSum/Min/Max/AllTrue/AnyTrue/BitOr`, `WaveReadLaneAt`, `WavePrefixSum`, `WaveActiveBallot`, quad ops), `[WaveSize(N)]` (SM 6.6) | L1/L2 | wave width is a **target constant** or the range from the capability descriptor |
+| `precise` qualifier, strictness options | L1 | `precise` is required on floating-point expressions in `reproducible`/`exact` kernels; the emitter sets it everywhere (or `-Gis`) |
+| wave matrix, cooperative vectors (preview features), DXR, mesh/amplification, textures, samplers, graphics stages | L3 preview / REFUSED | |
+| `#include`, macros | front end | against the read-only unit tree |
+
+### 33.12.2 Front end
+
+Provider `dxc` (row 41; minimum 1.8; the pin names the release, for example 1.9.2602): `dxc -T cs_6_6 -E main -Fo x.dxil x.hlsl` for DXIL, `dxc -T cs_6_6 -spirv -fspv-target-env=vulkan1.3 -Fo x.spv x.hlsl` for SPIR-V. **DXIL must be validated and signed by Microsoft's validator (`dxil.dll`, Windows) before D3D12 accepts it**: on Linux `dxc` writes unsigned DXIL, so the DXIL payload can only be *built* on Windows hosts or hosts with the validator in the pinned bundle (`ERR_TRANSLATE_FRONTEND_MISSING` naming `dxil validator` otherwise). SPIR-V output goes through `spirv_val` (33.8.2). Dev host: absent.
+
+### 33.12.3 Lowering to VBF
+
+Via the DXC SPIR-V output (F3 on SPIR-V, shader flavour, 33.8.3) when the pin selects the SPIR-V route; direct DXIL lowering (LLVM-3.7-bitcode-based IR in a container) is **not implemented in the base** (a DXIL reader is an open item, Section 38.8): the DXIL route is F2 only (DXIL kept as an `FPAY` payload, level L3), launched by D3D12 on Windows through `frt_hlsl_*`.
+
+### 33.12.4 Runtime-support imports
+
+`frt_hlsl_pso_attach` (ASYNC; DXIL payload -> compute pipeline state), `frt_hlsl_dispatch` (SYNC-GATE then ASYNC; `Dispatch` in a command list, `ExecuteCommandLists`, fence signal), `frt_hlsl_fence_*` (ASYNC; `ID3D12Fence` completion becomes `$intr`), `frt_hlsl_copy_async` (ASYNC; copy queue), `frt_hlsl_residency` (ASYNC; `MakeResident`/`Evict`: `HINT`), `frt_hlsl_attr_query` (COMPUTE). The SPIR-V route uses the Vulkan imports (33.8.4).
+
+### 33.12.5 Marshaling
+
+Constant buffers: 16-byte register packing rules (a `float3` followed by a `float` packs into one register; members never straddle a 16-byte boundary): `@repr(C)` layouts are class Z only when equal, else C with an emitted pack function; structured buffers use the element stride of the HLSL type; `bool` is 32-bit in buffers; `half` 16-bit with native 16-bit types enabled (`-enable-16bit-types`); resources: extents -> UAV/SRV views (`$vmem` extent plus offset and element count).
+
+### 33.12.6 Reverse emitter notes (Vetra to HLSL)
+
+Emit `[numthreads(64,1,1)] void main(uint3 id : SV_DispatchThreadID)` over `RWStructuredBuffer<T>`; structured control flow; `precise` on every float temporary in strict numerics modes; `mad`/`fma` explicit; `asuint`/`asfloat` bit casts; the text is compiled by `dxc` at build time. **HLSL is an export and compile-through target**: for Vulkan the emitted SPIR-V of F1 is preferred over HLSL text; HLSL text exists for Windows/DirectX where DXIL is the only accepted module.
+
+### 33.12.7 Security notes
+
+PGX-1 (no runtime `D3DCompile`/`dxcompiler` of text; build-time only), PGX-3 (the DXC library is a provider row, not loaded by units; `dxil.dll` only through the pinned bundle), validated-and-signed DXIL is itself an integrity check that the engine keeps (it does **not** bypass it with developer mode flags); D3D12 debug layers off in release.
+
+### 33.12.8 Diagnostics
+
+`ERR_TRANSLATE_FRONTEND_MISSING` (`dxc`, validator), `ERR_TRANSLATE_GPU_ISA_VERSION_UNSUPPORTED` (shader model above the pin or the device), `ERR_TRANSLATE_GPU_SOURCE_MODEL_UNSUPPORTED` (graphics stage, textures), `ERR_TRANSLATE_GPU_CAPABILITY_BIT` (64-bit atomics, wave ops, long vectors), `ERR_TRANSLATE_GPU_NUMERICS_MODE` (missing `precise`), `ERR_TRANSLATE_GPU_MODULE_VERIFY` (validator failure).
+
+### 33.12.9 Test plan
+
+Expected (no `dxc`): `hlsl_presence_missing_error` (**real** form), `hlsl_cbuffer_packing_float3_float` (rule test on the emitted layout: offsets 0 and 12), `hlsl_spirv_route_uses_validator`, `hlsl_dxil_unsigned_refused_for_d3d12`, `hlsl_precise_required_exact`, `hlsl_vector_add_text_emitted`.
+
+## 33.13 Triton-style Python kernels (`$lang: "triton"`, lang_id 31)
+
+Triton is a Python-embedded language for **block-level** GPU kernels (`@triton.jit`; the compiler lowers Python AST to Triton IR, then Triton GPU IR, then LLVM IR, then PTX for NVIDIA or AMDGCN for AMD: research note; release line 3.x). **Role: source only.** The engine reads the kernel with its own front end (a Python subset of 26.12 plus the `tl` namespace) and lowers it to VBF (mode A); mode B uses the Triton compiler package as a provider to produce PTX/AMDGCN/cubin at build time.
+
+### 33.13.1 Base subset
+
+| Construct | Level | Note |
+| :--- | :-: | :--- |
+| `@triton.jit def k(ptr, n, BLOCK: tl.constexpr, ...)` with typed pointer and scalar arguments | L1 | `tl.constexpr` values are build-time constants (kernel instances per value set, `INST` rows) |
+| `tl.program_id(axis)`, `tl.num_programs(axis)`, `tl.arange(a, b)` (power-of-two extent), block tensors of fixed shape | L1/L2 | a **program** is one thread block; there is **no thread id in the language**: the lowering chooses the thread mapping using the tile annotations (`tile_m`, `tile_n`, `tile_k`, vvm 30 Section 6) |
+| `tl.load(ptr + offs, mask=m, other=v)`, `tl.store(ptr + offs, x, mask=m)`, pointer arithmetic on block pointers | L1 | masks become predicated `ld`/`st`; out-of-bounds with mask is defined (no access) |
+| elementwise math (`tl.exp`, `tl.log`, `tl.sqrt`, `tl.sin`, ...), `tl.where`, comparison, casts (`.to(tl.float16)`) | L1 | math functions use the **target libdevice/ocml**: approximate by default: `exact`/`reproducible` need the `precise` variants or refuse (Part 37) |
+| reductions `tl.sum`, `tl.max`, `tl.min`, `tl.argmax`, `tl.reduce`, scans `tl.cumsum`, `tl.associative_scan` | L2 | the **reduction tree is fixed by the lowering** (shape from the tile annotation) so that `reproducible` holds; float `tl.sum` order differs from the Triton compiler's: results are compared by tolerance across providers, never bitwise |
+| `tl.dot(a, b, acc)` | L2/L3 | the tensor-engine tile helper (matrix cores) for shapes in the table; L3 payload otherwise |
+| atomics `tl.atomic_add/max/min/cas/xchg` | L1 | |
+| `tl.static_range`, `tl.constexpr` control flow, Python `for` over `range` with dynamic bounds, `if` | L1 | |
+| Python features: classes, closures, containers, exceptions, `print` (device `tl.device_print`: `$dev` only), `import` beyond `triton`/`triton.language` | REFUSED | `ERR_TRANSLATE_LOWERING_FORBIDDEN` / `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` |
+| launch `k[(grid,)](args, num_warps=.., num_stages=..)`, autotuning (`@triton.autotune`), heuristics | host side | launch becomes a `LAUNCH` with `grid` = program count; `num_warps`/`num_stages` are tuning hints in `GPUM`; **autotune at run time is the scheduler's profile-guided tuning** (vvm 32 Section 6), not Triton's |
+
+### 33.13.2 Front end
+
+Mode A: the engine's own Python-subset reader (no external tool; the language table of 26.12 narrowed to the `tl` subset). Mode B: `triton_compiler` (row 49) run **at build time** through `python3` (row 9) from a pinned driver **file**, in `$isolate: process` (the package executes Python code on import and compile: it is sandboxed like a foreign runtime, PGX-9), extracting the target text/binary (the compiled-kernel object exposes the stage outputs such as `ttir`, `ttgir`, `llir`, `ptx`, `cubin`: names confirmed against the pinned version) into `FPAY`. Minimum Triton 3.0. Dev host: Triton absent; mode A is runnable on the host for front-end and lowering tests (no device).
+
+### 33.13.3 Lowering to VBF
+
+Each program instance is a kernel launched over `grid` programs. A block tensor expression is lowered to **per-thread element loops** over the chosen layout: each tile element has a deterministic owner thread (row-major distribution over `num_warps * warp_size` threads); masks to predicated memory; reductions to a three-level tree (in-thread sequential, in-warp shuffle tree, cross-warp through shared memory) with the fixed shape recorded in `GPUM`; `tl.dot` to the tile helper with fragments in registers. Different providers choose different layouts, so **bit equality between mode A and mode B results is not promised for float reductions** (it is for integer kernels).
+
+### 33.13.4 Runtime-support imports
+
+The launch imports of the target (`frt_cuda_*` for PTX payloads, `frt_hip_*` for HSACO) plus `frt_triton_meta_read` (COMPUTE; reads the compiled-kernel metadata record kept in `GPUM`: shared bytes, `num_warps`, cluster dims).
+
+### 33.13.5 Marshaling
+
+Pointer arguments: typed device pointers (V, extent triples); scalars Z; `tl.constexpr` values are not arguments (compile-time); tensor-valued arguments do not exist; `tl.float16`/`bfloat16` pointers elementwise 16-bit patterns; `tl.float8e4nv`/`e5` types follow the fp8 tag rules (33.4.5).
+
+### 33.13.6 Reverse emitter notes
+
+None: Triton is source only (`ERR_TRANSLATE_EMIT_TARGET_UNKNOWN`); the equivalent emission is PTX/HSACO/SPIR-V by F1.
+
+### 33.13.7 Security notes
+
+PGX-1: the Triton driver file is a pinned file, never a string; a Python function **object** is never accepted at run time (Triton's usual JIT-on-first-call is a runtime compile: refused; `triton.compile` runs at build time only); PGX-10 (no pickle caches: Triton's on-disk cache of compiled kernels is **not** used, the engine's cache of Section 1.3 replaces it); cubin/PTX payload hashing as 33.2.7.
+
+### 33.13.8 Diagnostics
+
+`ERR_TRANSLATE_FRONTEND_MISSING` (`triton_compiler` or `python3`, mode B), `ERR_TRANSLATE_LOWERING_UNSUPPORTED` (Python construct outside the subset), `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` (non-power-of-two `arange`, dynamic shapes), `ERR_TRANSLATE_GPU_NUMERICS_MODE` (approximate math in strict modes), `ERR_TRANSLATE_SANDBOX_REQUIRED` (`E1-1039`, existing: mode B without `$isolate: process`).
+
+### 33.13.9 Test plan
+
+`triton_mode_a_vector_add_lowers` (runnable on the host front end: one kernel, one `tl.load`, one `tl.store`, mask predicated; no device), `triton_reduction_tree_shape_fixed` (the tree shape recorded in `GPUM`), `triton_mode_b_presence_missing_error` (**real** form), `triton_runtime_jit_refused`, `triton_integer_kernel_equal_across_modes` (expected), `triton_float_sum_tolerance_only` (expected).
+
+## 33.14 Rust GPU flows (`$lang: "rust_gpu"`, lang_id 32)
+
+Rust is a base language (26.5). `rust_gpu` adds the **device entry rules** of four flows, selected by `$dialect`. **Role: source only.** Maturity is honest: rust-gpu is a rustc codegen backend (`rustc_codegen_spirv`, used through `spirv-builder`, crate versions up to 0.9.0 in the research notes) built with a pinned nightly; **cuda-oxide** (NVIDIA research, version 0.1 in May 2026) is explicitly **experimental/alpha** (pipeline Rust MIR -> Pliron IR -> LLVM IR -> PTX, pinned nightly and custom LLVM); the `nvptx64-nvidia-cuda` and `amdgcn-amd-amdhsa` rustc targets are listed by the host's `rustc 1.98.1` (**real**, 32.3 item 9) but need nightly features and `-Zbuild-std`.
+
+| `$dialect` | Flow | Output | Kernel entry (as of the research; the pin names the exact nightly) | Provider rows |
+| :--- | :--- | :--- | :--- | :--- |
+| `spirv_rust_gpu` | rust-gpu | SPIR-V shader flavour (Vulkan) | `#[spirv(compute(threads(64)))] pub fn main_cs(#[spirv(global_invocation_id)] id: UVec3, #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] data: &mut [f32])` | `rustc` (4), `rust_gpu_backend` (50), `spirv_val` (36) |
+| `ptx_cuda_oxide` | cuda-oxide | PTX | the project's kernel attribute (spelling PENDING: experimental API, Section 38.8) | `rustc` (4), `cuda_oxide` (51) |
+| `ptx_rustc_target` | rustc `nvptx64-nvidia-cuda` | PTX | `pub unsafe extern "ptx-kernel" fn k(...)` with `#![no_std]` and `core::arch::nvptx` thread intrinsics, `-C target-cpu=sm_NN`, `-Zbuild-std=core` | `rustc` (4, nightly) |
+| `amdgcn_rustc_target` | rustc `amdgcn-amd-amdhsa` | AMDGCN code object | an `amdgpu-kernel` ABI function, `-C target-cpu=gfxNNN`, `-Zbuild-std=core` (tier 3 target) | `rustc` (4, nightly) |
+
+### 33.14.1 Base subset
+
+`#![no_std]` Rust: scalars, `struct`, `enum` without payload tricks, arrays, slices, `unsafe` raw pointers, generics and traits (monomorphised), `const fn`, `core::` numerics (`wrapping_*`, `checked_*`, `saturating_*`, `core::arch` intrinsics of the target), `core::sync::atomic` (with the target's atomics), loops, `match`; **refused**: `alloc` and `std` (no heap on the device), panics with formatting (a panic is a trap: `core::panic` handler is `trap`), dynamic dispatch (`dyn`), recursion beyond the bound, `async`, threads, floating-point `std` functions that need `libm` (no libm on device: `core::intrinsics`-level `sqrtf32` etc. only), `static mut` shared without the spaces of the flow (`#[spirv(workgroup)]` for rust-gpu). Levels: L1 for arithmetic/control/memory, L2 for matrix helpers, L3 for flows that leave the subset.
+
+### 33.14.2 to 33.14.9 (condensed; the nine parts)
+
+| Part | Rule |
+| :--- | :--- |
+| 33.14.2 front end | `rustc` (row 4) with the **pinned nightly** named in `translate.pins` (`rustc +nightly` selection is a rustup proxy convention that the engine does not use: the pin names the **executable path of the pinned toolchain**); backend crates are **vendored** (rows 50, 51, hash pinned; `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` if absent); the device crate is compiled with `--target` of the flow and `-Zbuild-std=core` using the vendored `core` source; probe: `["rustc", "--version", "--verbose"]` parsed plus `rustc --print target-list` contains the flow's target (**real** for the two rustc targets on the host); dev host: **cannot build** (no nightly): `ERR_TRANSLATE_FRONTEND_MISSING` naming the pinned nightly |
+| 33.14.3 lowering | **two routes**: (a) the provider produces SPIR-V/PTX/AMDGCN and the result is an `FPAY` payload (F2, L3) with the kernel signature recovered from the attributes; (b) the Rust front end of 26.5 lowers the device crate to VBF L1 (the `no_std` subset is already within the Rust base) with `#[spirv(..)]`/`extern "ptx-kernel"` entry rules turning the entry into a kernel, then F1 emits any target: route (b) is preferred because it removes the experimental backends |
+| 33.14.4 runtime imports | the target's launch imports (`frt_spirv_vk_*`, `frt_cuda_*`, `frt_hip_*`); none specific |
+| 33.14.5 marshaling | as the target language (shader flavour: std430/storage buffer rules of 33.8.5; PTX: 33.1.5; AMDGCN: 33.4.5); Rust `&mut [f32]` slices become (extent, length) pairs; `repr(C)` structs only |
+| 33.14.6 reverse emitter | none (Rust device code is source only; Vetra emits Rust through the host Rust emitter of 26.5 for the CPU side) |
+| 33.14.7 security | PGX-1/PGX-8 plus: `build.rs` and proc macros of the device crate execute code at build time: **refused** (`ERR_TRANSLATE_LOWERING_FORBIDDEN`) unless vendored and listed in the pin; no network, no `cargo` registry; the backends are experimental: payloads from them are hash-sealed and carry a `provider experimental` flag in `PGLM` (policy: release builds may refuse experimental providers) |
+| 33.14.8 diagnostics | `ERR_TRANSLATE_FRONTEND_MISSING` (nightly, backend), `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING` (vendored crate or `core` source), `ERR_TRANSLATE_GPU_KERNEL_SIGNATURE` (entry attribute malformed), `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` (`alloc`, `dyn`, panic format), `ERR_TRANSLATE_GPU_ARCH_UNSUPPORTED` (`target-cpu` outside the pin) |
+| 33.14.9 tests | `rust_gpu_target_list_has_device_targets` (**real**: `nvptx64-nvidia-cuda` and `amdgcn-amd-amdhsa` in `rustc --print target-list`), `rust_gpu_nightly_missing_error` (**real** condition), `rust_gpu_route_b_vector_add_lowers` (host Rust front end to VBF, no provider: runnable once the Rust front end exists), `rust_gpu_alloc_refused`, `rust_gpu_build_script_refused`, `rust_gpu_experimental_flag_in_manifest` |
+
+## 33.15 Not primary: Mojo and Futhark (decision record)
+
+Judgement of Section 31.4: **neither is a base language** in this version. Both stay candidates for Part 27. If the owner promotes one, the extension procedure of Part 27 applies (a complete section of this template, provider rows from `52`, a `lang_id` from `33` upward) and nothing in Parts 31 to 39 changes except additive rows. A Mojo or Futhark program can still run today **through its outputs**: Futhark produces C, CUDA, OpenCL or HIP source (translated by `c`, `cuda`, `opencl_c`, `hip`); Mojo's GPU kernels end as PTX, AMDGCN or Metal that the primary languages accept as sealed payloads.
+
+---
+
+# 34. VETRA TO GPU LANGUAGE EMISSION (KERNELS AND COMMANDS)
+
+This part is the **reverse direction** of Part 25 for GPU targets: how Vetra kernels and Vetra commands become CUDA C++, PTX, HIP/AMDGCN, OpenCL C, SPIR-V, MSL, WGSL, HLSL or GLSL. It adds emission-table rows (Section 25.2) and representability columns (Section 25.8, add-only note at that section).
+
+## 34.1 What is emitted: two artifacts
+
+| Artifact | Content | Produced from | Consumer |
+| :--- | :--- | :--- | :--- |
+| **K, kernel module** | device code: one module per `(target, architecture)` with the kernels of a unit | VBF kernel functions (marker `KERNEL`, or `GPUM` rows) | the vendor driver or provider, as a sealed payload (`FPAY`) |
+| **H, host driver side** | the calls that load modules, allocate, copy, launch, fence and complete | Vetra **commands** (vvm 33 Section 4) | by default **not source at all**: the VVM device layer (`__pipeline__`) performs the API calls; in profile `export_host` the engine **emits a standalone host program** (C source calling the driver API through the same imports) for use outside a VVM |
+
+Rule: the **unified command packets are the contract**; no kernel module carries scheduling decisions, no host source decides placement (`__vetragot__` decides, `__pipeline__` executes, vvm 30 thesis). An emitted host program is a *frozen* execution of a recorded decision log (reproducible mode), never a re-decision.
+
+## 34.2 Emission targets (extend Section 25.2 and the `.vemt` registry)
+
+All tables are compiled-in (closed set), verified before use (VBF 34 Section 8), deterministic, streaming per function. Reader means the engine has its own parser for the language (needed for round trips and for reading provider output).
+
+| Target (`target_lang`) | `lang_id` | Kind | Output form | Needs provider afterwards | Relooper | Reader |
+| :--- | :-: | :--- | :--- | :--- | :-: | :-: |
+| `ptx` | 20 | **primary F1** | PTX text | driver JIT; `ptxas` optional (verify, cubin) | not needed (`bra`) | yes (33.2) |
+| `amdgcn` | 23 | **primary F1** | machine code in HSACO (direct) or assembly text | none (direct); `clang` assembler for the text form | not needed (`s_cbranch`, with `exec` mask management by the emitter) | text yes |
+| `spirv` kernel flavour | 26 | **primary F1** (Intel Level Zero, OpenCL) | SPIR-V words | `spirv_val` (mandatory validation); driver JIT; `ocloc` optional AOT | not needed | yes (33.8) |
+| `spirv` shader flavour | 26 | **primary F1** (Vulkan) | SPIR-V words | `spirv_val`; driver | **required** (merge instructions) | yes |
+| `wgsl` | 28 | **primary F1** (WebGPU) | WGSL text | the WebGPU implementation (compiles text, 33.10.6) | **required** (structured only) | yes |
+| `msl` | 29 | primary text (F1 text, F2 finish) | MSL source | `xcrun metal` + `metallib` (build time, macOS) | required | yes |
+| `hlsl` | 30 | primary text (F1 text, F2 finish) | HLSL source | `dxc` (DXIL or SPIR-V) | required | yes |
+| `cuda` | 19 | export/readable | CUDA C++ | `nvcc`/`clang`/`nvrtc` (build time) | structured by default; `goto` under `compact` | via 33.1 |
+| `hip` | 22 | export/readable | HIP C++ | `hipcc`/`clang` | as `cuda` | via 33.4 |
+| `opencl_c` | 24 | export/readable | OpenCL C | `clang` to SPIR-V | structured | via 33.6 |
+| `glsl_compute` | 27 | export/readable | GLSL compute text | `glslang` | required | via 33.9 |
+| `sycl`, `triton`, `rust_gpu`, `sass` | 25, 31, 32, 21 | **no emission** | - | - | - | `ERR_TRANSLATE_EMIT_TARGET_UNKNOWN` |
+
+**Preference order for a device** (decided by the unit's target set, not by availability): the **primary F1** form of the device family (PTX for NVIDIA, HSACO for AMD, SPIR-V for Intel and Vulkan, WGSL for WebGPU, MSL+provider for Apple, HLSL+provider for DirectX). Export forms exist so that a human or another toolchain can read or rebuild the kernel; they are never silently used instead of the primary form.
+
+## 34.3 Vetra commands to the driver APIs
+
+The commands of vvm 33 Section 4 are executed by the device layer; this table gives, per command, the call(s) each API receives. It is the specification of the `frt_<lang>_*` imports of Part 33 and of the optional `export_host` emission. Class: ASYNC unless stated; the ring-slot commit is the SYNC-GATE.
+
+| Command | NVIDIA (CUDA driver) | AMD (HIP/HSA) | Intel (Level Zero) | OpenCL | Vulkan | Metal | D3D12 | WebGPU |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `LAUNCH` (kernel, grid, block, shared bytes, args) | `cuLaunchKernel` / `cuLaunchKernelEx` (cluster dims, attributes) on a stream | `hipModuleLaunchKernel`, or an AQL kernel-dispatch packet (header store-release, doorbell) | `zeCommandListAppendLaunchKernel` after `zeKernelSetGroupSize` and `zeKernelSetArgumentValue` | `clEnqueueNDRangeKernel` after `clSetKernelArg` | `vkCmdBindPipeline` + `vkCmdPushConstants` + `vkCmdDispatch` | `dispatchThreadgroups` on a compute encoder | `Dispatch` on a command list | `dispatchWorkgroups` on a compute pass |
+| `COPY` (h2d, d2h, d2d) | `cuMemcpyAsync` / `cuMemcpyHtoDAsync` / `DtoH` / `DtoD` | `hipMemcpyAsync` | `zeCommandListAppendMemoryCopy` | `clEnqueueReadBuffer`/`WriteBuffer`/`CopyBuffer` (non-blocking) | `vkCmdCopyBuffer` | blit encoder `copyFromBuffer` | `CopyBufferRegion` (copy queue) | `copyBufferToBuffer`, `queue.writeBuffer` |
+| `COPY` kind peer | `cuMemcpyPeerAsync` (after peer access enabled) | `hipMemcpyPeerAsync` | `zeCommandListAppendMemoryCopy` across devices with `zeDeviceCanAccessPeer` | not standard (vendor extension only) | external memory + semaphores | n/a | n/a | n/a |
+| `FENCE` / `EVENT` | `cuEventRecord`, `cuStreamWaitEvent` | `hipEventRecord`, `hipStreamWaitEvent`, HSA signals | `zeCommandListAppendSignalEvent` / `WaitOnEvents` | `clEnqueueMarkerWithWaitList`, events | timeline semaphore, `vkCmdPipelineBarrier2` | `MTLSharedEvent` signal/wait, fences | `ID3D12Fence` | queue ordering and `onSubmittedWorkDone` |
+| completion to `$intr` | `cuLaunchHostFunc` or event poller on the foreign-call ring | HSA signal handler / `hipLaunchHostFunc` | event poller | `clSetEventCallback` | timeline-semaphore wait on the foreign-call ring | `addCompletedHandler` | fence event wait on the ring | promise from `mapAsync`/`onSubmittedWorkDone` |
+| `MAP` (allocate and map into a device plane) | `cuMemAllocAsync` or `cuMemCreate` + `cuMemMap` + `cuMemSetAccess` (VMM); pinned: `cuMemHostAlloc` | `hipMallocAsync`, VMM `hipMemCreate`; pinned `hipHostMalloc` | `zeMemAllocDevice`/`Host`/`Shared`, `zeVirtualMemReserve`/`Map` | `clCreateBuffer`, SVM alloc | `vkAllocateMemory` + `vkBindBufferMemory` (memory type chosen per tier, Part 36) | `newBufferWithLength` (private/shared) | `CreateCommittedResource` / heaps | `createBuffer` |
+| `UNMAP` (+ zeroize) | `cuMemFreeAsync` after a zero-fill (`cuMemsetD8Async`) when `zeroize=1` | same pattern | same | same | `vkFreeMemory` after clear | release after fill | release after clear | `destroy` after clear |
+| `HINT` (prefetch, evict_ok, access_once, pin, cold) | `cuMemPrefetchAsync`, `cuMemAdvise` (managed rows only) | `hipMemPrefetchAsync`, `hipMemAdvise` | `zeCommandListAppendMemoryPrefetch`, `zeCommandListAppendMemAdvise` | `clEnqueueSVMMigrateMem` | none (explicit residency only) | residency sets | `MakeResident`/`Evict` | none |
+| `COMPILE` | **Vetra emitter** (F1) -> PTX -> `cuModuleLoadDataEx` (JIT options from a fixed table) | emitter -> HSACO -> `hipModuleLoadData` | emitter -> SPIR-V -> `zeModuleCreate` (IL) | emitter -> SPIR-V -> `clCreateProgramWithIL` | emitter -> SPIR-V -> `vkCreateShaderModule` + pipeline | needs the Apple toolchain (build time) | needs `dxc` + signed DXIL | emitter -> WGSL -> `createShaderModule` |
+| `VERIFY` | seal check + optional `ptxas` verify at build | seal check + ELF/metadata check | seal check + `spirv_val` | seal check + `spirv_val` | seal check + `spirv_val` | seal check | seal check + DXIL signature | seal check |
+| `QUERY`, `CANCEL` | `cuEventQuery`; cooperative cancel flag in a device-visible word (kernels poll `frt.poll`-style; **no kernel preemption is assumed**, vvm gap UC-09) | same | same | same | same | same | same | same |
+
+`SUBMIT`, `RESIZE_POOL`, `NOP` have no driver call (scheduler-internal). A command that has no equivalent on an API (for example peer copy on Metal) is **rejected at placement** (`E9902` capability), never emulated silently.
+
+## 34.4 Kernel selection and the index-space rule (`$par_for`, pipelines)
+
+| Vetra construct | Kernel form | Rule |
+| :--- | :--- | :--- |
+| `$par_for: ($idx in 0..n; $chunk <- c) { body }` with independent iterations | **1-D kernel**, one thread per index when `n <= grid_max * block`, else a grid-stride loop; block size `B` chosen by the scheduler from the capability descriptor (default `min(256, max_threads)`; `$chunk` is a **hint** for items per thread, default 1); guard `if ($idx < n)` | the body must be free of cross-iteration dependences (the compiler's loop analysis writes the `data_parallel` class bit, vvm 32 Section 1); otherwise the loop stays on the CPU; a `$par_for` with a dependence **and** `@place(gpu, strict)` is `E9921` |
+| nested `$par_for` (2-D, 3-D) | 2-D/3-D grid and block (`GPUM` dims) | at most 3 levels; deeper levels flatten into loops inside the thread |
+| reduction (`+`, `min`, `max`, `and`, `or`, `xor` over a `$par_for`) | block-level tree reduction + cross-block second pass (or atomics in `fast` mode) | `reproducible`: fixed tree shape from VBF; `exact`: integer reductions only (Part 37) |
+| `$pl` pipeline stages | one kernel per stage in one stream (lane), fences between stages as dependencies; fusion of adjacent elementwise stages (vvm 32 Section 1) | stage boundaries are `FENCE` packets, never a device-side global barrier |
+| tensor-engine op (`matmul`, `attention`) | tile kernel from the `shape.tbl` row of the target (vvm 30 Section 6) using matrix-core instructions (`mma`, `mfma`, `wmma`, `dpas`, `simdgroup_matrix`) | shapes outside the table fall back to the scalar kernel of the same op (not a CPU fallback) |
+| `@place(gpu)` function with a data-dependent early exit | allowed (`return` in a thread) | barriers must not be under divergent control (`ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` for barrier under a non-uniform condition when provable) |
+
+## 34.5 Worked example: one Vetra kernel, nine emissions
+
+```vetra_fence
+$fn: vadd(&$arr[f32] a, &$arr[f32] b, $mut_ref $arr[f32] out) {
+    $par_for: ($i in 0..out.len(); $chunk <- 256) {
+        out[$i] <- a[$i] + b[$i];
+    }
+}
+```
+
+(Fence tag `vetra_fence`: the example is not parsed by the doc-block check because the kernel placement syntax is pending, OQ-G6.) With `@place(gpu)` the compiler writes `class = data_parallel, elementwise`, the scheduler picks a target, F1 emits. **PTX** (profile `readable`, expected by reasoning; the structure agrees with the real clang output of 32.3 items 2 to 4: `mov.u32 %ctaid.x`, `%ntid.x`, `%tid.x`, `ld.param`, `.entry`):
+
+```ptx
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry vadd(
+    .param .u64 out_ptr, .param .u64 a_ptr, .param .u64 b_ptr, .param .u32 n)
+{
+    .reg .pred %p<2>;
+    .reg .b32  %r<6>;
+    .reg .f32  %f<4>;
+    .reg .b64  %rd<11>;
+    ld.param.u64 %rd1, [out_ptr];
+    ld.param.u64 %rd2, [a_ptr];
+    ld.param.u64 %rd3, [b_ptr];
+    ld.param.u32 %r1,  [n];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.s32 %r5, %r2, %r3, %r4;          // global index
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra DONE;                          // guard
+    cvta.to.global.u64 %rd4, %rd1;
+    cvta.to.global.u64 %rd5, %rd2;
+    cvta.to.global.u64 %rd6, %rd3;
+    mul.wide.u32 %rd7, %r5, 4;
+    add.s64 %rd8,  %rd5, %rd7;
+    add.s64 %rd9,  %rd6, %rd7;
+    add.s64 %rd10, %rd4, %rd7;
+    ld.global.f32 %f1, [%rd8];
+    ld.global.f32 %f2, [%rd9];
+    add.f32 %f3, %f1, %f2;                  // IEEE add, round to nearest even: exact mode safe
+    st.global.f32 [%rd10], %f3;
+DONE:
+    ret;
+}
+```
+
+| Target | Emitted kernel (expected unless marked) | Notes |
+| :--- | :--- | :--- |
+| CUDA C++ | `extern "C" __global__ void vadd(float* out, const float* a, const float* b, unsigned n){ unsigned i = blockIdx.x * blockDim.x + threadIdx.x; if (i < n) out[i] = a[i] + b[i]; }` | `-fmad=false` irrelevant here (no multiply) |
+| HIP C++ | the same text with `#include <hip/hip_runtime.h>` | same indices |
+| AMDGCN (`gfx942`) | `global_load_dword`, `global_load_dword`, `v_add_f32_e32`, `global_store_dword` after an `s_load_dwordx4` kernarg load (and `v_lshlrev_b32 v0, 2, v0` for the byte offset) and before `s_endpgm` | **real** structure from clang for the 2-pointer variant (32.3 item 6) |
+| OpenCL C | `__kernel void vadd(__global float* out, __global const float* a, __global const float* b, uint n){ size_t i = get_global_id(0); if (i < n) out[i] = a[i] + b[i]; }` | compiles to SPIR-V 1.4 with clang (**real** for the 2-pointer form, 32.3 item 8) |
+| SPIR-V kernel flavour | `OpCapability Addresses`, `OpCapability Kernel`, `OpMemoryModel Physical64 OpenCL`, `OpEntryPoint Kernel %vadd "vadd"`, `OpLoad`/`OpFAdd`/`OpStore` on `CrossWorkgroup` pointers, `GlobalInvocationId` | structure only, not validated (`spirv_val` absent) |
+| WGSL | `@group(0) @binding(0) var<storage, read_write> out: array<f32>; @group(0) @binding(1) var<storage, read> a: array<f32>; @group(0) @binding(2) var<storage, read> b: array<f32>; struct P { n: u32 }; @group(0) @binding(3) var<uniform> p: P; @compute @workgroup_size(256) fn vadd(@builtin(global_invocation_id) g: vec3<u32>) { if (g.x < p.n) { out[g.x] = a[g.x] + b[g.x]; } }` | WebGPU default `maxComputeInvocationsPerWorkgroup` 256 allows `workgroup_size(256)` |
+| MSL | `kernel void vadd(device float* out [[buffer(0)]], device const float* a [[buffer(1)]], device const float* b [[buffer(2)]], constant uint& n [[buffer(3)]], uint i [[thread_position_in_grid]]){ if (i < n) out[i] = a[i] + b[i]; }` | `dispatchThreads` handles non-multiple sizes; the guard stays for `dispatchThreadgroups` |
+| HLSL | `[numthreads(256,1,1)] void vadd(uint3 id : SV_DispatchThreadID){ if (id.x < n) out[id.x] = a[id.x] + b[id.x]; }` over `RWStructuredBuffer<float>`/`StructuredBuffer<float>` and a `cbuffer` for `n` | compiled by `dxc` |
+
+The bit-exactness statement: IEEE binary32 addition rounded to nearest even gives bit-identical results on every listed target for finite and infinite inputs (NaN payloads are not promised, Section 37.5); the kernel is therefore valid in `reproducible` mode on any device model and in `exact` mode as well (no fused or approximate operation).
+
+## 34.6 Representability additions (add-only to Section 25.8)
+
+GPU target columns, cells as in Section 25.8 (`ok`, `shim`, `res`, `n/a`):
+
+| VBF construct | PTX | AMDGCN | SPIR-V kernel | SPIR-V shader | WGSL | MSL | HLSL | CUDA/HIP C++ | OpenCL C |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ints up to 32 bit, wrap/ovf/sat | ok / shim / shim | ok / shim / shim | ok / shim / shim | ok / shim / shim | ok (wrap) / shim / shim | ok / shim / shim | ok / shim / shim | ok / shim / shim | ok / shim / shim |
+| `i64` | ok | ok | ok (`Int64`) | ok (`Int64`) | shim (u32 pair) | ok | ok (SM 6.0, capability) | ok | ok (capability) |
+| `i128` | shim | shim | shim | shim | shim | shim | shim | shim | shim |
+| `f16`, `bf16` | ok / ok (`sm_80+`) | ok / capability | ok (`Float16`) / shim | ok / shim | ok (`enable f16`) / shim | ok / ok (Metal 3.1+) | ok / shim | ok / ok | ok (ext) / shim |
+| `f64` | ok | ok | ok (`Float64`) | ok | **res** | **res** | ok (capability) | ok | ok (capability) |
+| `f80`, `f128` | res | res | res | res | res | res | res | res | res |
+| raw pointers, `gep`, `ptrtoint` | ok (spaces) | ok | ok (`Addresses`) | PhysicalStorageBuffer only | res (no pointers) | ok (spaces) | res | ok | ok |
+| atomics, fences (scoped) | ok | ok | ok | ok | relaxed only, block fence | ok (relaxed + subset) | ok (SM 6.x) | ok | ok |
+| exceptions (`invoke`) | res | res | res | res | res | res | res | res | res |
+| tail calls, recursion | res (bounded call depth only) | res | res | res | res | res | res | res | res |
+| `async.*`, `routine.*`, `chan.*` | res | res | res | res | res | res | res | res | res |
+| `vmem.*` tiers | res (host side) | res | res | res | res | res | res | res | res |
+| `ct.select`, `mem.wipe` | res | res | res | res | res | res | res | res | res |
+| vectors (`vec`) | ok (`.v2/.v4` ld/st, scalarised math) | ok | ok | ok | ok (`vecN`) | ok | ok | ok | ok |
+| irreducible control flow | `bra` | branches | CFG | dispatch loop | dispatch loop | dispatch loop | dispatch loop | dispatch loop or `goto` | dispatch loop |
+
+---
+
+# 35. THE COMPILE, LOAD, LAUNCH AND DRIVER PATH
+
+## 35.1 Build-time pipelines per target
+
+Every pipeline ends in a **sealed device module** (an `FPAY` payload plus its `GPUM` row). Steps marked P are provider runs (presence rule, argument vectors, pins); steps marked E are the engine's own.
+
+| Target / language | Steps | Output | Providers |
+| :--- | :--- | :--- | :--- |
+| NVIDIA from Vetra (F1) | E: VBF -> PTX text (lowest `.version`/`.target`); optional P: `ptxas -arch=sm_NN` verify/cubin | PTX (+ cubin per arch) | none; `ptxas` optional |
+| NVIDIA from CUDA C++ (F2) | P: `nvcc -ptx -arch=compute_NN` (PTX) and/or `nvcc -cubin -arch=sm_NN` (or `-fatbin` for several), or `nvrtc` (device-only block: create program, compile, read PTX/CUBIN); or P: `clang -x cuda --cuda-device-only --cuda-gpu-arch=sm_NN -S` (PTX) | PTX, cubin, fatbin | `nvcc` or `nvrtc` or `clang`; `ptxas` for cubin |
+| NVIDIA from Rust, Triton | P: rust flows (33.14) / Triton (33.13 mode B) produce PTX; or E (route b / mode A) then F1 | PTX | per row |
+| AMD from Vetra (F1) | E: VBF -> GCN machine code -> HSACO (ELF, code object version of the pin, kernel descriptor and metadata) | HSACO | none |
+| AMD from HIP / amdgcn (F2) | P: `hipcc --offload-arch=gfxNNN` (device-only output) or `clang --target=amdgcn-amd-amdhsa -mcpu=gfxNNN -c` (**real** for device-only, 32.3); the assembler form `-x assembler` (**real**) | HSACO ELF object (**real** `ELF ... AMD GPU architecture version 1`) | `hipcc` or `clang` |
+| Intel and OpenCL from Vetra (F1) | E: VBF -> SPIR-V kernel flavour; P: `spirv_val`; optional P: `ocloc` (AOT) | SPIR-V (+ native zebin) | `spirv_val` (mandatory), `ocloc` optional |
+| OpenCL C, SYCL (F2) | P: `clang --target=spirv64 -x cl` (**real** compile; validation step absent) or `llvm-spirv` path; `icpx -fsycl` | SPIR-V | per row |
+| Vulkan from Vetra (F1) | E: VBF -> SPIR-V shader flavour (structured); P: `spirv_val` | SPIR-V | `spirv_val` |
+| Vulkan from GLSL, HLSL, WGSL (F2/F3) | P: `glslang -V` / `dxc -spirv` / `naga`/`tint`; then `spirv_val` | SPIR-V | per row |
+| WebGPU from Vetra (F1) | E: VBF -> WGSL text; P (optional validation): `naga`/`tint` validate | WGSL text | optional validator |
+| Apple (F1 text, F2 finish) | E: VBF -> MSL text; P: `xcrun metal -c` then `xcrun metallib` | metallib | `metal_tool`, `metallib_tool` (macOS only) |
+| DirectX (F1 text, F2 finish) | E: VBF -> HLSL text; P: `dxc -T cs_6_x` (+ validator signing on Windows) | DXIL container | `dxc`, validator |
+
+## 35.2 Load and launch sequence (reuses the cross-vendor contract of the bootstrap document Section 4.1)
+
+| Step | What happens | Class |
+| :--- | :--- | :--- |
+| 1 discovery | `__pipeline__` probes the device set and fills the `BackendCaps` of each device (vvm 30 Section 5): `isa_level` (sm number, gfx number, Xe generation, Apple family, shader model), flags (peer access, fp16, bf16, fp8, int8, tensor cores, atomics64, virtual memory, jit_ok, preempt, ecc), limits (`max_threads`, `shared_bytes`, `param_bytes`, wave width) | ASYNC (start only) |
+| 2 selection | the loader chooses, per kernel, the module keyed `(function_hash, target_id, isa_level)`; precedence: exact native module for the device, else the portable module (PTX at a lower `compute_NN`, SPIR-V, WGSL, MSL needs native metallib), else `COMPILE` (F1 emitter) | SYNC-GATE (table lookup) |
+| 3 verify and seal | `VERIFY` checks the sealing trailer and signature (`E9905`, `E9906`), pin of the producing provider, arch list, hash of the payload | ASYNC |
+| 4 load | `COMPILE`/module load calls of Section 34.3 (`cuModuleLoadDataEx` with JIT options from the fixed table, `hipModuleLoadData`, `zeModuleCreate`, `clCreateProgramWithIL`, `vkCreateShaderModule` + `vkCreateComputePipelines`, `newLibraryWithData`, `CreateComputePipelineState`, `createShaderModule` + `createComputePipeline`); a refusal by the driver is `ERR_TRANSLATE_GPU_MODULE_LOAD` at build/probe and `E9907` at run time | ASYNC |
+| 5 kernel handle | `cuModuleGetFunction`/`hipModuleGetFunction`/`zeKernelCreate`/`clCreateKernel`: **the name is a compile-time constant from `GPUM`** (PGX-2), the handle is cached in the module table | ASYNC |
+| 6 validate launch | grid/block limits, shared bytes, parameter bytes, capability bits, version of every argument extent (`E9908`, `E9920`) | SYNC-GATE |
+| 7 commit | the `LAUNCH` packet is committed to the ring slot; the driver call is made by the device layer's worker for that device | SYNC-GATE |
+| 8 execute | stream/queue order; device runs | ASYNC |
+| 9 completion | host function or event poller on the foreign-call ring; `status`, timestamps, counters in the completion packet; `$intr` raised, `$handle` resolved | ASYNC |
+
+## 35.3 JIT policy
+
+| Policy (`$jit`, a build property and a device-layer setting) | Meaning |
+| :--- | :--- |
+| `allow` (default for development) | portable modules (PTX, SPIR-V) are finalised by the driver on first use |
+| `prefer_aot` | the build produces native modules for the pin's `arch` list; portable modules stay as fallback payloads |
+| `deny` (release, `iOS`, hardened) | only native modules for the exact device; missing -> `ERR_TRANSLATE_GPU_JIT_DENIED` at build (when the arch is known) or `E9902` at run time |
+
+PTX is forward compatible (the driver JIT finalises it for newer architectures); a cubin is compatible only within its major architecture family, and `a`/`f` targets are not forward compatible (bootstrap document Section 1.1). SPIR-V is always finalised by the vendor compiler (Level Zero, OpenCL, Vulkan); WGSL by the WebGPU implementation; MSL/DXIL are final only after the vendor tool. Driver-side binary caches (for example `CUDA_CACHE_*`, `MESA_SHADER_CACHE_*`, `VK_*`) are **inert environment strings** for the engine (MSX-7): it neither sets nor trusts them; the engine's cache is the one of Section 35.6.
+
+## 35.4 Multi-architecture modules (fat modules)
+
+| Rule | Text |
+| :--- | :--- |
+| content | one **portable** payload (lowest PTX, SPIR-V, WGSL) plus per-architecture native payloads listed by the pin `arch` row; stored as several `FPAY` rows sharing one `GPUM` kernel row (`arch` list in `GPUM`) |
+| selection | exact `isa_level` match first; for NVIDIA a cubin of the same major family with `sm_x <= device` (never the reverse); PTX if the `.target` is not above the device; else `COMPILE` or refusal |
+| `a`/`f` suffix | an `sm_90a` payload loads only on `sm_90a`-class hardware: recorded as `arch_exact` |
+| size | `FPAY` limits of VBF 32 Section 12 (2^26 bytes per payload, 2^28 total); a fat module over the limit is split into several VBF modules (`ERR_TRANSLATE_BLOCK_LIMIT_EXCEEDED`) |
+
+## 35.5 Streams, events, completion and the interrupt cycle
+
+| Vetra concept | Realisation |
+| :--- | :--- |
+| `$tc` lane `$p0`, `$p1`, `$p2` (vvm 32) | one stream/queue per lane per device (`cuStreamCreate` with priorities, HSA queues, Level Zero immediate command lists, Vulkan queue families, Metal command queues): priorities map to lane order |
+| `FENCE`, dependency edges | stream wait on event; a fence between two queues = event record + wait; cross-device fences use timeline semaphores or shared events (only where the API allows; else the dependency is mediated by the host `__pipeline__` completion) |
+| completion | an asynchronous callback or a poller on the **foreign-call ring** (Section 17.1): the callback does the minimum (pushes the completion packet, `q_done`) and the Ring-0 `__pipeline__` bottom half performs the `$intr`; the interrupt cycle of the engine is therefore identical for CPU and GPU work items (`__pipeline__` slot commit = the only SYNC-GATE besides the launch descriptor check) |
+| blocking waits | `cuStreamSynchronize`, `cuCtxSynchronize`, `hipDeviceSynchronize`, `clFinish`, `vkQueueWaitIdle`, `[commandBuffer waitUntilCompleted]`, `ID3D12Fence` blocking waits: **never** called from a Ring-0 thread or a worker; refused in blocks; a unit that needs the value awaits the `$handle` |
+| cancellation | cooperative (vvm 33 Section 7): a device-visible cancel word polled by long kernels at a safe point; since most GPUs cannot preempt, `E9909`/`E9910` cannot interrupt a running kernel: the 50 ms slice rule needs a measured per-device limit (vvm gap UC-09, unchanged) |
+
+## 35.6 Cache keys (add-only to Section 22.8 and 1.3)
+
+The key of a GPU module entry is the SHA-256 over: the block or kernel text hash (or the VBF function hash), `lang_id`, `$dialect`, the **target and architecture list**, the emission profile and numerics mode (`fast`/`reproducible`/`exact`) and the `fmad`/`ftz`/contraction flags, the pin digest of every provider used (including `ptxas`, `spirv_val`, `ocloc`), the `.vemt` table hash of the target, the `GPUM` limits (max registers, launch bounds, dynamic shared bytes policy) and the engine release. The driver and its JIT version are **not** in the key (the key names the artifact, not its later finalisation); the device layer's own native-binary cache keys additionally include `isa_level` and the driver version string reported by the provider row, so a driver update invalidates native results, never the sealed portable payload.
+
+## 35.7 Errors along the path
+
+Translation-time failures are `PolyglotError` (Section 38.3). Run-time failures are `UnifiedComputeError` (vvm 33 Section 10). The mapping when both apply (the same event seen at build and at run time):
+
+| Event | Build / probe | Run time |
+| :--- | :--- | :--- |
+| provider missing | `ERR_TRANSLATE_FRONTEND_MISSING` | not applicable (no provider at run time unless the policy allows run-time `COMPILE` with a pinned provider: then `E9907`) |
+| architecture not supported by a module | `ERR_TRANSLATE_GPU_PAYLOAD_ARCH_MISMATCH` | `E9902`/`E9928` |
+| driver rejects the module | `ERR_TRANSLATE_GPU_MODULE_LOAD` | `E9907` |
+| launch configuration invalid | `ERR_TRANSLATE_GPU_LAUNCH_CONFIG` | `E9908` |
+| device capability bit missing | `ERR_TRANSLATE_GPU_CAPABILITY_BIT` | `E9902` |
+| device memory exhausted | - | `E9904` |
+| device lost | - | `E9903` |
+| module unsigned or tampered | - | `E9905`, `E9906` |
+| a GPU-language kernel with **no** matching module and no emitter | `ERR_TRANSLATE_GPU_FLOW_FALLBACK_REFUSED` | `E9921` (no placement) |
+
+## 35.8 Fallback: what the scheduler may do and what the engine may not
+
+vvm 32 Section 9 allows **placement** fallbacks (device absent, lowered body missing, OOM) and reports them with `E9926`. This part keeps them and adds three **translation** rules so that the presence rule stays intact:
+
+1. A Vetra function that exists as VBF always has the portable body; if no device module can be built or loaded, the scheduler may run it on the CPU rows (as vvm 32 Section 9 says) and reports `E9926`. The **translational engine** never produces that CPU body from foreign GPU text by itself unless the block carries `$cpu_ok: true` (the kernel lowered at L1 to VBF, which can run on the CPU interpreter or JIT).
+2. A kernel that exists only as a **sealed L3 payload** (hand-written PTX with `wgmma`, MSL with `simdgroup_matrix`, a vendor intrinsic) has **no CPU body**: with no matching device it is `E9921`, never a silent CPU run and never an emulation.
+3. No provider substitution: a CUDA block pinned to `nvcc` is not rebuilt with `clang`, a HIP block is not rebuilt as CUDA, a SPIR-V kernel is not retargeted to PTX (`ERR_TRANSLATE_GPU_FLOW_FALLBACK_REFUSED`).
+
+---
+
+# 36. DEVICE MEMORY MODEL MAPPING TO `$vmem`
+
+The memory design is [`../platform/vvm/31-unified-compute-and-memory-model.md`](../platform/vvm/31-unified-compute-and-memory-model.md) (one address plane, extents, replicas, residency owner, MSI-like directory in `__vetragot__`) over the six canonical tiers of [`memory-safety.md`](memory-safety.md) (`$tier0_cache` .. `$tier5_storage`). This part states how each GPU language's memory objects correspond to them. **No GPU language object is ever a `$vmem` owner by itself**: user code holds only the logical `$vmem` index; device pointers exist inside sealed launch packets (vvm 31 Section 1).
+
+## 36.1 Address spaces and tiers
+
+| Vetra space (33.0) | `$vmem` tier | CUDA / PTX | HIP / AMDGCN | OpenCL C | SPIR-V storage class | WGSL | MSL | HLSL | Triton |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `global` | `$tier1_vram` (per device ordinal; aliases `$tier2_dram` on unified rows) | `__device__` / `.global` | global (`global_*`) | `__global` | `CrossWorkgroup` (kernel), `StorageBuffer`/`PhysicalStorageBuffer` (shader) | `var<storage>` | `device` | `RWStructuredBuffer`, `RWByteAddressBuffer` | pointer arguments |
+| `shared` | `$tier0_cache` (explicit scratchpad: shared memory / LDS / SLM / threadgroup memory) | `__shared__` / `.shared::cta` (`.shared::cluster` distributed) | `__shared__` (LDS, `ds_*`) | `__local` | `Workgroup` | `var<workgroup>` | `threadgroup` | `groupshared` | implicit (compiler-managed) |
+| `local` (private) | `$tier0_cache` (registers) spilling to `$tier1_vram` (local memory) | `.reg`, `.local` | VGPR/SGPR, scratch | `__private` | `Function`, `Private` | `var<private>`, `var<function>` | `thread` | locals | implicit |
+| `constant` | read-only `$tier1_vram` (constant cache) | `__constant__` / `.const` (64 KiB limit class) | constant (`s_load`), `__constant__` | `__constant` | `UniformConstant`, `Uniform` | `var<uniform>` | `constant` | `cbuffer` | scalar arguments |
+| `param` | launch packet argument words | `.param` | kernarg segment | kernel arguments | function parameters / push constants | uniforms/override | `[[buffer]]`/by-value constants | root constants | arguments |
+| `generic` | none (a cast space) | generic pointers (`cvta`) | flat | `__generic` | `Generic` | none | none | none | none |
+| pinned host | `$tier2_dram` marked `pinned` | `cuMemHostAlloc` | `hipHostMalloc` | `CL_MEM_ALLOC_HOST_PTR`, SVM | host-visible+coherent memory types | mapped buffers | `storageModeShared` | upload/readback heaps | n/a |
+
+The tier **numbers do not change** (memory-safety Section 1.3: six canonical tiers; GPU "VRAM" is `$tier1_vram`, GPU shared/L2 is `$tier0_cache`); `$tier1_vram` is per device ordinal (`$tier1_vram.0`, `.1`, vvm 31 Section 2).
+
+## 36.2 Unified, managed, pinned, peer, virtual and migrated memory
+
+| Mechanism | API forms | Vetra rule |
+| :--- | :--- | :--- |
+| host pinned (page-locked, device mapped) | `cuMemHostAlloc`, `hipHostMalloc`, `zeMemAllocHost`, Vulkan `HOST_VISIBLE|HOST_COHERENT`, Metal shared | the **staging pool** of `$tier2_dram` marked `pinned` (vvm 31 Section 2); DMA and zero-copy reads at link speed; allocated in bulk by `MAP`, never per launch |
+| unified / managed (one pointer, driver migrates pages) | `cuMemAllocManaged`/`__managed__`, `hipMallocManaged`, `zeMemAllocShared`, SYCL `malloc_shared`, OpenCL fine-grain SVM, Metal shared on unified memory | allowed **only on rows whose descriptor says `unified_managed` or `unified`**; the default is **driver migration off** (vvm 31 Section 9: residency is authoritative in `__vetragot__`); `HINT` uses `cuMemAdvise`/`cuMemPrefetchAsync` and the Level Zero/HIP equivalents only as *hints consistent with the directory*; **page-fault driven migration is never relied on for correctness or for secret data** |
+| unified hardware (Apple silicon, MI300-class APU, GH200-class) | one physical pool | `$tier1_vram` aliases `$tier2_dram`; the protocol collapses to ownership tokens plus cache maintenance (vvm 31 Section 3 rule d): no copies |
+| peer-to-peer | `cuCtxEnablePeerAccess`/`cuDeviceCanAccessPeer`, `cuMemcpyPeerAsync`; HIP equivalents; Level Zero `zeDeviceCanAccessPeer` | `peer_access` flag of `BackendCaps`; `COPY kind peer`; no flag -> staged through `$tier2_dram` (two copies) and the placement cost model prices it (vvm 32 Section 2) |
+| virtual memory management (reserve/map/set access) | `cuMemCreate`/`cuMemMap`/`cuMemSetAccess`, `hipMemCreate`, `zeVirtualMem*`, Vulkan sparse | `virtual_memory` capability bit; used for `$vmem` growable extents and for compression frames; a mapping is released only with `UNMAP` (+ zeroize) |
+| page migration between tiers (memory-safety `page_migrate`) | `COPY` + the DMA/copy engine (`async_copy_engine` bit) | source stays authoritative until the completing fence (vvm 31 Section 3 rule b) |
+| GPUDirect Storage / RDMA | vendor APIs (cuFile, `hsa_amd_*`) | `$tier5_storage` DMA into `$tier1_vram`, bounded by the rules of the bootstrap document Section 4.5 and Section 1.8; capability-gated |
+| device-to-device over network | not a GPU-language feature | swarm/dcompute engine rows (vvm gap UC-15) |
+
+## 36.3 Ownership, coherence and the language views
+
+| Rule | Text |
+| :--- | :--- |
+| views, not owners | a kernel parameter of pointer type is a **view** of an extent with an access mode (read, write, read-write) and a version; two writable views of overlapping ranges are rejected before launch (`E9917`); a kernel that assumes `restrict` aliasing gets it only when the packet proves disjointness |
+| residency check | a launch whose argument extents are not in a state that permits the access on that device (vvm 31 Section 2 table) is `E9916`; the scheduler issues the `COPY`/`MAP` first (async dependencies) |
+| language-owned allocations | `cudaMalloc`, `malloc_device`, `clCreateBuffer`, `MTLBuffer`, `createBuffer` made by foreign host code are **adopted** into `$vmem` extents at block exit (as `malloc` memory is adopted in 26.1.3) or the block is refused; SYCL buffers and accessors never own (33.7.1) |
+| zero on free | extents allocated with `$zero_on_free` are zero-filled before release: on the device by a fill kernel/`cuMemsetD8Async`-class call before `cuMemFreeAsync` (the zeroize job of `UNMAP`, `E9925` on failure) |
+| secret material | secret-tagged extents (memory-safety Section 1.3.1 permission matrix) are **never** placed in managed/unified memory that migrates, never in `$tier4_zram`, never in driver-visible shared host caches without the secure region rule; on GPUs they may live in `$tier1_vram` only where the target row has the secure-region capability, else the placement is refused (`E9902` or `E9921`); registers and shared memory are cleared by the kernel epilogue the emitter adds for `$secret` parameters (a `dev_clear_shared` step) because the hardware does not zero shared memory between blocks |
+| alignment and size | device allocation alignment is the larger of the type alignment and the row's `page_bytes`/`tile_bytes`; vector loads need natural alignment (a 16-byte `ld.global.v4` on a 4-byte-aligned pointer faults or mis-reads): the emitter checks alignment from `FTYP`/`fdevptr` and degrades to scalar accesses; TMA, `cp.async.bulk` and swizzled tiles need the alignments of the bootstrap document Section 1.3 |
+
+## 36.4 Memory consistency: fences, scopes and ordering
+
+The VBF memory flags (acquire, release, acq_rel, seq_cst, volatile, scope) are mapped per target. The **scope operand** is carried by the extension of the VBF atomic/fence flags that this part proposes (open question OQ-G4, Section 38.8: VBF 27 has the orderings; the explicit scope byte is not yet assigned). Scopes: `thread`, `warp` (subgroup), `block` (workgroup), `cluster`, `device`, `system` (host and all devices).
+
+| Vetra scope | PTX | CUDA C++ | HIP / AMDGCN | OpenCL C | SPIR-V (`Scope`) | MSL | HLSL | WGSL |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| warp/subgroup | `.cta` with `bar.warp.sync` | `__syncwarp` | wave `s_waitcnt` + implicit | `sub_group_barrier` | `Subgroup` | `simdgroup_barrier` | `WaveActive*` (implicit) | subgroup ops (extension) |
+| block | `fence.acq_rel.cta`, `bar.sync` | `__threadfence_block`, `__syncthreads` | `__builtin_amdgcn_fence(..., "workgroup")`, `s_barrier` | `mem_fence(CLK_LOCAL_MEM_FENCE)`, `barrier` | `Workgroup` | `threadgroup_barrier(mem_flags::mem_threadgroup)` | `GroupMemoryBarrierWithGroupSync` | `workgroupBarrier()` |
+| cluster | `fence.acq_rel.cluster`, `barrier.cluster` | `cluster.sync()` (cooperative groups) | none (capability absent) | none | none | none | none | none |
+| device | `fence.acq_rel.gpu` / `fence.sc.gpu` (legacy alias `membar.gl`) | `__threadfence` | `fence ... "agent"` | `atomic_work_item_fence(..., memory_scope_device)` | `Device` (Vulkan memory model) | `atomic_thread_fence(mem_flags::mem_device, ..., thread_scope_device)` | `DeviceMemoryBarrier` | **none** (split the dispatch) |
+| system | `fence.acq_rel.sys` / `fence.sc.sys` | `__threadfence_system` | `fence ... "system"` | `memory_scope_all_svm_devices` | `CrossDevice` | thread_scope_system where supported | `AllMemoryBarrier` (+ UAV barriers) | none |
+
+Rules: (1) a language that cannot express a requested (order, scope) pair refuses with `ERR_TRANSLATE_GPU_MEMORY_MODEL` (WGSL acquire/release, a device-scope fence in WGSL, cluster scope off NVIDIA `sm_90+`); **no silent strengthening or weakening** except strengthening to a documented superset where the table says so (a block barrier also fences shared memory); (2) acquire/release loads and stores need the target's native forms where present (`ld.acquire`, `st.release` in PTX); otherwise a fence pair is emitted and the form is marked `fence_pair` in `GPUM`; (3) a **proxy fence** (`fence.proxy.async`) is required between generic-proxy shared writes and asynchronous copy/TMA/`wgmma` reads (bootstrap document Section 1.2): the emitter inserts it, a hand-written PTX payload is checked by the PTX reader for its absence (`ERR_TRANSLATE_GPU_MEMORY_MODEL`); (4) the host-device fence of the coherence protocol (vvm 31 Section 3) is **the stream/event order**, not an in-kernel fence.
+
+## 36.5 Atomics
+
+| Operation class | PTX/CUDA | HIP/AMDGCN | OpenCL C | SPIR-V | WGSL | MSL | HLSL | Rule |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 32-bit integer add/min/max/and/or/xor/exch/cas | yes | yes | yes | yes | yes (`i32`, `u32`, relaxed) | yes | yes | all targets: `atomic.*` |
+| 64-bit integer | yes (capability) | yes | extension (`cl_khr_int64_*atomics`) | `Int64Atomics` capability | **no** | capability by family (check spec table) | SM 6.6 | `atomics64` capability bit (vvm 30 Section 5 bit 8) |
+| float32 add | yes | yes (hardware by arch; the unsafe-fp-atomics option is **never** set) | extension | `AtomicFloat32AddEXT` capability | **no** | by family (check spec table) | SM 6.x capability | allowed in `fast` only; **not** in `reproducible`/`exact` (order dependent rounding) |
+| float64 add | yes (`sm_60+`) | by arch | extension | `AtomicFloat64AddEXT` | **no** | **no** | capability | same |
+| integer add as a reduction | yes | yes | yes | yes | yes | yes | yes | **order independent**: allowed in `exact` mode (integer addition is associative, vvm 40 Section 8) |
+| `cas` loops | yes | yes | yes | yes | `atomicCompareExchangeWeak` | yes | yes | a CAS loop result is order dependent when used for a float: same rule as float add |
+
+## 36.6 Cache control
+
+| Hint (`dev_cache_hint`) | PTX | AMDGCN | SPIR-V | CUDA C++ | Others |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| cache at all levels / global only / streaming / last use | `ld.global.ca` / `.cg` / `.cs` / `.lu`; `st.global.wb` / `.cg` / `.cs` / `.wt` | cache-policy bits on `global_load`/`global_store` (`glc`, `slc`, `dlc` on older generations, `th`/`scope` fields on `gfx12`) | memory access `Nontemporal`, `Volatile` | `__ldcg`, `__ldcs`, `__ldlu`, `__stcg`, `__stcs`, `__stwt` | OpenCL, WGSL, MSL, HLSL: no portable control (hint ignored and recorded `unsupported_hint`, never an error unless `strict`) |
+| prefetch | `prefetch.global.L1/L2`, `cp.async` family | `s_prefetch` family where present | none | `__prefetch_*` family | none |
+| L2 persistence / eviction priority | `createpolicy.fractional.L2::evict_first`, `.L2::cache_hint` operands | none | none | access policy window (runtime API attribute) | none |
+| uncached/volatile | `ld.volatile`, `ld.relaxed.sys` | `glc slc` / system scope | `Volatile` | `volatile` | `volatile` (OpenCL/MSL) |
+
+Rule: cache hints are **performance hints that never change results**; a hint that would change visibility semantics (volatile, system scope) is a memory flag (Section 36.4), not a cache hint.
+
+## 36.7 Bounds and robustness
+
+GPUs have no portable hardware bounds trap on global memory. Vetra's rule (memory-safety MSX family): the **VBF lowering inserts `bounds`/`trap.if`** for accesses through extents with a known length (L1), the launch layer rejects argument ranges outside an extent (`E9918`), and robust-access modes of the APIs (Vulkan `robustBufferAccess`/`robustness2`, WebGPU's guaranteed clamping) are **additional** and requested when available. Out-of-bounds in a sealed L3 payload cannot be checked by the engine: the payload runs with the device's protection domain only, and its kernel row records `bounds_unchecked` (policy may refuse such payloads in `--untrusted` builds: `ERR_TRANSLATE_SANDBOX_REQUIRED`).
+
+---
+
+# 37. EXECUTION MODEL, SCHEDULING HOOK AND NUMERICS
+
+## 37.1 Execution hierarchy mapping
+
+| Level | CUDA/PTX | HIP/AMD | OpenCL | SPIR-V | WGSL | MSL | HLSL | Triton | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| thread | thread | work-item (lane) | work-item | invocation | invocation | thread | thread | (hidden) | one `$par_for` index (default) |
+| lockstep unit | warp (32) | wavefront (64 on GCN/CDNA; 32 or 64 on RDNA) | sub-group (device defined) | subgroup | subgroup (extension) | SIMD-group (32 on Apple GPUs) | wave (device defined, range) | (hidden) | `$warp` scope |
+| block | CTA (thread block, up to 1024 threads) | work-group | work-group | workgroup | workgroup | threadgroup | thread group | program | `$block` scope |
+| cluster | cluster (`sm_90+`, distributed shared memory) | none | none | none | none | none | none | cluster dims metadata | `$cluster` scope (capability) |
+| grid | grid | grid | NDRange | dispatch | dispatch | grid of threadgroups | dispatch | launch grid | `$global`: **kernel boundary** |
+
+The lockstep unit width is a **constant of the target row** (`lanes_per_unit` of `BackendCaps`, vvm 30 Section 5), never a runtime value in emitted code; code that bakes `32` (a CUDA habit) onto a 64-wide target is `ERR_TRANSLATE_GPU_CAPABILITY_BIT`.
+
+## 37.2 The common device intrinsic set `dev_*` (closed table)
+
+Every language builtin of Part 33 maps to one of these; they are COMPUTE-class natives of the **GPU domain** (device code only), namespace id `0x47505501` (**PENDING R15-POLY-10**; not in the range `0x46525401..3F` of the per-language namespaces, so no clash). `rt_id` values are the ordinals below (closed, compiled in).
+
+| `rt_id` | Name | Signature | Maps (examples) |
+| :-: | :--- | :--- | :--- |
+| 1 | `dev_thread_idx` | `(axis u8) -> u32` | `threadIdx.x`, `%tid.x`, `get_local_id`, `LocalInvocationId`, `thread_position_in_threadgroup` |
+| 2 | `dev_block_idx` | `(axis) -> u32` | `blockIdx`, `%ctaid`, `get_group_id`, `WorkgroupId`, `threadgroup_position_in_grid`, `SV_GroupID` |
+| 3 | `dev_block_dim` | `(axis) -> u32` | `blockDim`, `%ntid`, `get_local_size`, `WorkgroupSize`, `threads_per_threadgroup` |
+| 4 | `dev_grid_dim` | `(axis) -> u32` | `gridDim`, `%nctaid`, `get_num_groups`, `NumWorkgroups` |
+| 5 | `dev_global_idx` | `(axis) -> u32/u64` | derived: `blockIdx*blockDim+threadIdx`, `get_global_id`, `GlobalInvocationId`, `SV_DispatchThreadID`; width follows the target |
+| 6 | `dev_lane_id` | `() -> u32` | `%laneid`, `thread_index_in_simdgroup`, `SubgroupLocalInvocationId`, `WaveGetLaneIndex` |
+| 7 | `dev_barrier` | `(scope u8)` | `bar.sync`, `__syncthreads`, `s_barrier`, `barrier`, `OpControlBarrier`, `workgroupBarrier`, `threadgroup_barrier` |
+| 8 | `dev_fence` | `(scope u8, order u8)` | Section 36.4 |
+| 9 | `dev_shfl` | `(kind u8, value, lane/delta, width)` | `shfl.sync`, `__shfl_*`, `sub_group_*`, `OpGroupNonUniformShuffle*`, `simd_shuffle*`, `WaveReadLaneAt` |
+| 10 | `dev_vote` | `(kind u8, pred) -> u32/bool` | `vote.sync`, `__ballot_sync`, `sub_group_ballot`, `OpGroupNonUniformBallot`, `simd_ballot`, `WaveActiveBallot` |
+| 11 | `dev_reduce` | `(op u8, scope u8, value)` | `redux.sync`, `__reduce_*_sync`, `work_group_reduce_*`, `OpGroupNonUniform*Arithmetic`, `simd_sum`, `WaveActiveSum` |
+| 12 | `dev_cache_hint` | `(kind u8)` | Section 36.6 |
+| 13 | `dev_clock` | `() -> u64` | `%clock64`, `clock64()`, `s_memtime`: **non-deterministic**, refused in `reproducible`/`exact` |
+| 14 | `dev_trap` | `(reason u8)` | `trap`, `__trap()`, `s_trap`, `OpKill`-free abort path |
+| 15 | `dev_tile_mma` | `(shape id, a, b, c)` | the matrix-core helper (`mma.sync`, `v_mfma_*`, `v_wmma_*`, `dpas`, `simdgroup_multiply_accumulate`): shape ids from vvm 30 Section 6 `shape.tbl` |
+| 16 | `dev_clear_shared` | `(bytes)` | epilogue clearing for secret parameters (36.3) |
+
+Atomic operations are VBF `atomic.*` operations (feature `ATOMIC`), not `dev_*` entries; their scope operand is OQ-G4.
+
+## 37.3 Mapping to Vetra parallel constructs and the interrupt cycle
+
+| Vetra | GPU realisation |
+| :--- | :--- |
+| `$par_for` | kernel over the index space (34.4) |
+| `$routine`, `$worker_pool` (host) | host-side only; they **submit** kernels; no GPU thread is a routine |
+| `$pl` pipeline | kernels per stage in one lane (stream); stage buffers are extents with versions (vvm 31 Section 7) |
+| `$stmac` state machines | host side; a device kernel is a **leaf** of a state (one transition = one launch) |
+| `__pipeline__` ring | launch commit; the GPU command ring (GPFIFO, AQL queue, command list) is **behind** the Ring-0 ring, not exposed; the Ring-0 slot commit is the only SYNC-GATE |
+| interrupt cycle (`$intr`) | device completion -> completion packet -> `q_done` -> bottom half -> `$intr` -> `$handle` resolved (Section 35.5) |
+| cooperative groups / grid-wide sync | `$global` barrier = **kernel boundary** by default; a grid-wide sync **inside** a kernel (`grid_group::sync`, cooperative launch) is allowed only with the cooperative-launch capability and a co-residency check at launch (all blocks must be resident: grid size <= occupancy limit); otherwise `ERR_TRANSLATE_GPU_LAUNCH_CONFIG` |
+| persistent kernels, device-side queues | not in this version (a kernel that polls a queue forever defeats cancellation and the 50 ms slice rule): `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` |
+| warp specialisation, producer/consumer warps (`mbarrier`, TMA) | L3 payload or the tile helpers; never expressed through VBF L1 |
+
+Barrier correctness rule (language independent): a barrier may be reached only by **all threads of its scope** (block barrier: every thread of the block; subgroup operations: every active thread named by the mask); the emitter refuses a barrier under a condition it cannot prove uniform (`ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN`), because divergent barriers are undefined on several targets and hang on others.
+
+## 37.4 The unified scheduling hook (vvm 30 to 35)
+
+A GPU-language block or a Vetra `$par_for` becomes one `WorkNode` of kind `kernel` (vvm 32 Section 1). The hook has five points; each uses an existing field and **invents no packet**.
+
+| Point | Field / command | Rule |
+| :--- | :--- | :--- |
+| declare | `GPUM` row (Section 38.2) | name hash, module payload indices per `(target_id, isa_level)`, launch bounds, shared bytes, binding table, numerics mode, `cpu_ok`, `bounds_unchecked`, class bits |
+| classify | `class` annotation bits (`data_parallel`, `compute_bound`, `matmul`, ...) | written by the compiler for Vetra code; for a foreign kernel taken from `GPUM` (`class` may be declared in the block property `$class`) |
+| place | `hint` `@place(gpu|cpu|any|device=n)` (strict form `E9921`) and the feasibility filter (vvm 32 Section 4 step 2: capability flags, memory fit, determinism mode, **sealed kernel present or compilable**) | a kernel is *feasible* on a device iff `GPUM` lists a payload for its target and architecture or an F1 emitter can build one from a VBF body (a sealed L3 payload without a match is **infeasible**, never emulated) |
+| lower | `COMPILE` (vvm 33 op `0x0B`) | runs the F1 emitter (and optional pinned providers only if the build policy allows them at run time: default no, Section 32.4) |
+| execute | `LAUNCH` with extent triples; `FENCE`, `COPY` as needed | exactly the packets of vvm 33 Section 4 |
+
+Cross-target contract (vvm 30 Section 6): one portable body per function and one lowered body per `(function_hash, target_id, isa_level)`; for a foreign GPU kernel the **sealed payload is the lowered body** and the portable body exists only if the kernel lowered at L1 (`cpu_ok`). DCVBF keeps the portable body and the foreign text records (Part 38.2), so any target can be re-materialised later (VBF 15).
+
+## 37.5 Numerics and determinism
+
+The three modes of vvm 32 Section 11 are `fast` (default), `reproducible` and `exact`. Rules for GPU languages (a build property `$determinism`, default `fast`; PENDING syntax UC-04 unchanged):
+
+| Topic | `fast` | `reproducible` | `exact` |
+| :--- | :--- | :--- | :--- |
+| scope | any legal order | bit-identical on the **same device model** and driver family | bit-identical on **any** device and equal to the CPU reference kernel |
+| allowed numeric types | all | all | **integers only** on the normative path (the rule of vvm 40: "the normative numerics are integer only"; no hardware floating point) |
+| float contraction (`fma` formation) | allowed | **off**: `nvcc --fmad=false`, `clang -ffp-contract=off`, OpenCL `-cl-mad-enable` unset, `precise` in HLSL, MSL precise math mode; `fma` only where the source writes it | n/a |
+| approximate instructions (`.approx`, `rcp.approx`, `native_*`, `__sinf`, `__expf`, `fast::`, `half_*`, `rsqrt`-class, MSL default fast math) | allowed | **refused** (`ERR_TRANSLATE_GPU_NUMERICS_MODE`) | refused |
+| flush to zero (`.ftz`, `-ftz`, `-cl-denorms-are-zero`, `-fgpu-flush-denormals-to-zero`) | allowed | refused unless the row says the device has no denormal support and the mode records `ftz_forced` | n/a |
+| division, square root | any | IEEE-compliant forms (`div.rn`, `sqrt.rn`; `-prec-div=true -prec-sqrt=true` class options; OpenCL `-cl-fp32-correctly-rounded-divide-sqrt`) | n/a |
+| transcendental library functions (`sin`, `exp`, `log`, `pow`) | vendor library (`libdevice`, `ocml`, `OpenCL.std`, Metal precise) | **only** with the pinned library version recorded; results are **not** bit-comparable across vendors | refused (integer kernels do not use them) |
+| float atomics | allowed | **refused** (order dependent) | refused |
+| reductions | any tree, atomics allowed | **fixed tree** from VBF (shape independent of thread count and grid), no float atomics, fixed tile shapes and grid, fixed placement from the decision log, single stream order for dependent items | integer reduction: any order is bit-identical (associativity), so atomics are allowed for integer add; the accumulator width is enough for the proven bound (vvm 40 Section 8: `i128` accumulator for the default weights: on a GPU **two or more 64-bit limbs with explicit carry** or four 32-bit limbs, never a float accumulator) |
+| NaN | payload not preserved; canonical quiet NaN on conversion between targets | same | not produced |
+| denormals, signed zeros | per IEEE where the device supports | same | not relevant |
+| cross-vendor float equality | **never promised**; golden tests use ULP or relative tolerance (bootstrap document Section 4.2) | not promised across vendors (promised on one device model) | exact integers only |
+
+Exact integer kernels (the vvm 40 class): the integer sum of products `acc = sum W[o][i] * a_i` is computed by integer multiply-add in `i32`/`i64` limbs per thread, then summed by an integer tree or integer atomics; the **shift-round step** `rne_shr` is implemented with shifts, adds and masks (no float); results equal the CPU reference bit for bit on every target in the table. WGSL (no 64-bit), Metal (no `double` but `ulong` exists) and all other targets can host these kernels; limb emulation on WGSL uses the `u32` pair shims of 33.10. The `exact` GPU kernel is **certified** by running the conformance corpus of vvm 40 Section 14 against each target row (open: UC-10 certification stays an owner item).
+
+Mode violation detection: the emitter checks every instruction against the mode before emission (`ERR_TRANSLATE_GPU_NUMERICS_MODE` with the instruction and target); at run time a mode that the device cannot honour is `E9922` (vvm 33). A hand-written payload (L3) in `reproducible`/`exact` mode is scanned by the PTX/SPIR-V/AMDGCN reader for forbidden instructions; unscannable payloads (MSL/DXIL binaries) carry the mode declared by the block and are **not** accepted in `exact` mode.
+
+---
+
+# 38. VBF AND DCVBF ITEMS, ERROR CODES, SECURITY, SOURCES AND OPEN QUESTIONS
+
+## 38.1 Number allocation and clash check (add-only; nothing existing is renumbered)
+
+| Item | Value claimed | Free before? | Evidence of the check |
+| :--- | :--- | :-: | :--- |
+| `lang_id` | `19` to `32` (GPU languages, Section 31.3) | yes (`19..63` reserved for extended languages, VBF 32 Section 2.1) | no other document assigns `19..63` (searched the `docs/` tree); `33..63` stay reserved |
+| `tool_id` | `23` to `51` (Section 32.2) | yes (`23..127` reserved, VBF 32 Section 2.2) | none assigned elsewhere; `52..127` stay reserved |
+| native namespace ids | `0x46525400 + lang_id` for 19..32 = `0x46525413..0x46525420` | yes (inside the reserved `0x46525401..0x4652543F`) | by construction |
+| native namespace of the common device intrinsics | `0x47505501` | yes | the prefix `0x4750` (`GP`) is not used by VBF 32 or the vvm set |
+| VBF section kind | `21` `GPUM` (core, required with `GPUX`) | yes (kinds `21..30` are "reserved core, assigned by later minors", VBF 3 Section 5) | kinds `17..20` PGLM..FPAY, `31..47` assigned elsewhere; `22..30` stay reserved |
+| VBF required feature bit | `19` `GPUX` (device payloads and device sections present) | yes (bits `19..31` reserved, VBF 3 Section 7.2) | bit `18` is `POLY`; `GPUX` **implies `POLY`** (both bits are set together: the manifest is `PGLM`) |
+| VBF extension opcodes | **none claimed**. The range `1E9..1FF` is "free (assigned to this family by later minors)" in the math document (VBF 29) and `1F0..1F4` were already taken by VBF 32 for `POLY`: this part avoids a third claimant. Device work is expressed by `NATIVE` imports (`frt_*`, `dev_*`) and the existing operation set | - | opcode table check |
+| `FPAY` kinds | `8` ptx text, `9` cubin, `10` spirv words, `11` hsaco, `12` msl source, `13` metallib, `14` dxil container, `15` wgsl text | yes (kinds `0..7` used, `u8` field) | VBF 32 Section 6 |
+| `FTYP` `fkind` | `16` `fdevptr`, `17` `fdevview` | yes (`1..15` used) | VBF 32 Section 4 |
+| `PGLM` flags | bit `3` `HAS_GPU` | yes (bits `3..7` zero) | VBF 32 Section 3 |
+| verifier rules | `V19.37` to `V19.44` | yes (check 19 has `V19.01..V19.36`) | VBF 32 Section 11 |
+| DCVBF kinds, bits, text segments | **none**: GPU languages reuse `RFBL` (68), `RFMP` (69), `RFNM` (70), `RFRC` (71) and bits `4096..32768` | - | no clash possible |
+| DCVBF construct codes | `lang_id` high byte `0x13..0x20` with items `0x20..0x27` | yes (language items `0x20+` are per language, DCVBF 24 Section 8) | no existing language uses `lang_id` 19 to 32 |
+| error enum and band | `GpuTranslateError`, `E1-1100..E1-1139` (Section 38.3) | yes (slot of `PolyglotError` is `E1-1000..E1-1079`; the first free 100-aligned block is `E1-1100`) | Section 28.5 slot rule |
+
+Pending convention ids introduced (add-only to Section 28.6): **R15-POLY-09** (`lang_id` 19..32, `tool_id` 23..51), **R15-POLY-10** (VBF kind 21 `GPUM`, feature `GPUX`, `FPAY` kinds 8..15, `fkind` 16 and 17, `PGLM` flag bit 3, namespace `0x47505501`, rules `V19.37..V19.44`), **R15-POLY-11** (`GpuTranslateError` band).
+
+## 38.2 The `GPUM` section (kind 21), `fdevptr` and `fdevview`, device payload rows
+
+**`GPUM` (kind 21)**, core, required when `GPUX` is set, exactly one per module, requires `PGLM`. Payload (all `ULEB` unless a width is given):
+
+| Field | Encoding | Rule |
+| :--- | :--- | :--- |
+| `version` | `u8` | `1` |
+| `nkernels` | `ULEB` | 1 to `2^16` |
+| kernel rows | strictly ascending by `uid` | below |
+
+Kernel row: `uid` (delta coded; an entity of kind function in a `PGLM` block range, at least level L0 `abi_stub`: **a payload-only kernel still has an entity** whose signature is its stub); `kflags` `u16` (bit 0 `CPU_OK` the kernel also exists as a lowered VBF body, bit 1 `BOUNDS_UNCHECKED`, bit 2 `COOP_LAUNCH`, bit 3 `USES_CLUSTER`, bit 4 `SECRET_PARAMS`, bit 5 `DYN_SHARED`, bits 6 to 15 zero); `numerics` `u8` (`0` fast, `1` reproducible, `2` exact); `class_bits` (the annotation bits of vvm 32 Section 1); `rank` `u8` (1 to 3); `block_hint` 3 values (0 = any); `reqd_block` `u8` (1 = the block size is fixed by the source); `shared_static`; `max_regs` (0 none); `min_blocks`; `nparams` (at most 255); parameter rows: `kind` `u8` (`0` scalar, `1` view read, `2` view write, `3` view read-write, `4` by-value struct), `type_id`, `space` `u8`, `align`; `nbind` and binding rows (`set`, `binding`, `param index`) for the shader flavour; `npay` (at most 16) and payload rows: `fpay_index`, `target_id` (the `BackendTargetId` of vvm 30 Section 1, `0` portable), `isa_level` (sm number, gfx number, Xe generation, shader model times ten, SPIR-V version code, `0` portable), `arch_exact` `u8`, `fmt` `u8` (the `FPAY` kind), `isa_ver` `u16` (PTX `.version` major times ten plus minor, SPIR-V version word high half, or zero).
+
+**`FTYP` `fkind` 16 `fdevptr`:** `space` `u8` (`0` generic, `1` global, `2` shared, `3` local, `4` constant, `5` param), `elem` (type id), `align`, `access` `u8` (`0` read-write, `1` read-only, `2` write-only); lowers to `ptr` tier `1` (spaces `2`/`3`: tier `0`). **`fkind` 17 `fdevview`:** `elem`, `rank` `u8` (1 to 3), `layout` `u8` (`0` contiguous, `1` strided); lowers to `struct { u64 extent_id, u64 offset, u64 length }` (the view the launch layer turns into an extent triple).
+
+**Verifier rules `V19.37` to `V19.44`** (each failure is `ERR_INTERP_BYTECODE_VERIFY` with a `GpuTranslateError` cause where one exists):
+
+| Rule | Check | Cause |
+| :--- | :--- | :--- |
+| V19.37 | `GPUX` declared iff kind 21 present or an `FPAY` kind 8..15 present or `fkind` 16/17 used; `GPUX` requires `POLY` | - |
+| V19.38 | `GPUM` rows ascending; every `uid` is a function entity inside a `PGLM` block; `npay <= 16`; `rank` in 1..3; reserved `kflags` bits zero | - |
+| V19.39 | every `fpay_index` is below the `FPAY` row count; the `FPAY` row has `kind = fmt` in 8..15 and `lang_id` in 19..32; `target_id` and `isa_level` are consistent with `fmt` (PTX payload: NVIDIA target; SPIR-V: Intel/Vulkan rows; HSACO: AMD rows; metallib: Apple; wgsl: WebGPU; dxil: DirectX) | `ERR_TRANSLATE_GPU_PAYLOAD_ARCH_MISMATCH` |
+| V19.40 | parameter rows match the entity's function type (count, scalar types, view kinds map to `fdevptr`/`fdevview`) | `ERR_TRANSLATE_GPU_KERNEL_SIGNATURE` |
+| V19.41 | a kernel function body (when lowered at L1) contains no `vmem.*`, `async.*`, `chan.*`, `routine.*`, `invoke`, indirect call to a non-device function, and calls only functions reachable inside the device call-depth bound (8) | `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` |
+| V19.42 | `dev_*` imports (namespace `0x47505501`) occur only in functions reachable from a kernel; `rt_id` in 1..16 | `ERR_TRANSLATE_LOWERING_RUNTIME_IMPORT_UNKNOWN` |
+| V19.43 | `numerics` consistent: `exact` kernels have no float operation in their body and no `FPAY` row whose bytes the engine cannot scan (`fmt` 9, 13, 14) | `ERR_TRANSLATE_GPU_NUMERICS_MODE` |
+| V19.44 | pointer parameters have an `fdevptr` row; no pointer crosses a space without a cast operation; `BOUNDS_UNCHECKED` is set iff the kernel has an L3 payload and no L1 body | `ERR_TRANSLATE_GPU_ADDRESS_SPACE` |
+
+Limits (add-only to VBF 32 Section 12): kernels per module `2^16`; parameters per kernel 255; payloads per kernel 16; `GPUM` size `2^26`; `FPAY` limits unchanged (the `2^26` per payload and `2^28` total apply to device payloads too).
+
+**`PGLM` language and block rows** for GPU languages: `dialect` `u16` per Section 31.3 words (PTX: `.version` major times ten plus minor; SPIR-V: version word high half times 256 plus low; others: the pinned standard code); `npins` rows use the `role` registry (`0` front end, `1` compiler, `2` runtime, `3` linker, `4` assembler, `5` standard library, `6` header set) with GPU additions in the rows: `ptxas` role `4`, `spirv_val` role `0` (validator, recorded as front end role for lack of a role value: add-only `role 7` **validator** and `role 8` **inspector** are claimed here as part of R15-POLY-10).
+
+## 38.3 Error codes (add-only to Section 28.4): the enum `GpuTranslateError`
+
+The `PolyglotError` slot rule (Section 28.4, `max(20, ceil(2 x N / 10) x 10)` for `N` variants) is already at its limit with the 39/40 existing variants, so **widening `PolyglotError` with 20 more variants would break the rule**. The 20 variants of this part therefore form a **second enum** `GpuTranslateError` (underlying `uint64`, namespace 1) in the next free 100-aligned block: `@error_band("E1-1100..E1-1139")` (width `max(20, ceil(2 x 20 / 10) x 10)` = 40; 20 used; offsets `E1-1120..E1-1139` free). Docs only, no registry or code change (as Section 28.5); pending id R15-POLY-11. Existing `PolyglotError` rows used by this part stay as they are (`ERR_TRANSLATE_FRONTEND_MISSING` and the other presence rows, `ERR_TRANSLATE_OFFLINE_ARTIFACT_MISSING`, `ERR_TRANSLATE_LOWERING_*`, `ERR_TRANSLATE_MARSHAL_*`, `ERR_TRANSLATE_EMIT_*`, `ERR_TRANSLATE_SANDBOX_REQUIRED`, `ERR_TRN_BLOCK_TYPE_ERROR`).
+
+| Code | Variant | Raised by | Condition |
+| :-: | :--- | :-: | :--- |
+| `E1-1100` | `ERR_TRANSLATE_GPU_ARCH_UNSUPPORTED` | 32, 33 | the pinned provider or the engine cannot target the requested architecture |
+| `E1-1101` | `ERR_TRANSLATE_GPU_PIN_ARCH` | 32 | architecture not in the pin `arch` row |
+| `E1-1102` | `ERR_TRANSLATE_GPU_ISA_VERSION_UNSUPPORTED` | 33 | PTX `.version`, SPIR-V version, shader model or MSL version above the pin or device |
+| `E1-1103` | `ERR_TRANSLATE_GPU_KERNEL_SIGNATURE` | 33, 38 | kernel entry signature not representable or disagreeing with `GPUM` |
+| `E1-1104` | `ERR_TRANSLATE_GPU_ADDRESS_SPACE` | 33, 36 | pointer space mismatch or illegal cast |
+| `E1-1105` | `ERR_TRANSLATE_GPU_CONSTRUCT_FORBIDDEN` | 33, 37 | construct not allowed in device code (device launch, recursion, exceptions, divergent barrier, persistent kernel) |
+| `E1-1106` | `ERR_TRANSLATE_GPU_RESOURCE_LIMIT` | 33 | registers, shared bytes, parameter bytes, workgroup size or grid above the row limit |
+| `E1-1107` | `ERR_TRANSLATE_GPU_MODULE_VERIFY` | 33, 35 | `spirv_val`, `ptxas`, the DXIL validator or the engine's reader rejected a module |
+| `E1-1108` | `ERR_TRANSLATE_GPU_MODULE_LOAD` | 35 | the driver refused the module at probe/test load |
+| `E1-1109` | `ERR_TRANSLATE_GPU_SASS_ASSEMBLER_FORBIDDEN` | 33.3 | assemble, lower or emit of SASS requested |
+| `E1-1110` | `ERR_TRANSLATE_GPU_NUMERICS_MODE` | 33, 37 | instruction or option not allowed in the declared determinism mode |
+| `E1-1111` | `ERR_TRANSLATE_GPU_MEMORY_MODEL` | 33, 36 | (order, scope) pair not expressible in the language, or a missing proxy fence |
+| `E1-1112` | `ERR_TRANSLATE_GPU_HOST_DEVICE_SPLIT` | 33 | single-source host/device cut ambiguous or a device function reaching host-only state |
+| `E1-1113` | `ERR_TRANSLATE_GPU_LAUNCH_CONFIG` | 33, 37 | block or grid conflicts with a fixed source requirement or a cooperative-launch limit |
+| `E1-1114` | `ERR_TRANSLATE_GPU_PAYLOAD_ARCH_MISMATCH` | 33, 38 | payload target does not match the architecture or the device |
+| `E1-1115` | `ERR_TRANSLATE_GPU_FLOW_FALLBACK_REFUSED` | 31, 35 | a flow or provider substitution was requested or would be needed |
+| `E1-1116` | `ERR_TRANSLATE_GPU_SOURCE_MODEL_UNSUPPORTED` | 33 | graphics stages, textures, buffer-owner models, device-side enqueue |
+| `E1-1117` | `ERR_TRANSLATE_GPU_JIT_DENIED` | 35 | `$jit: deny` and no native module for the architecture |
+| `E1-1118` | `ERR_TRANSLATE_GPU_RUNTIME_COMPILE_REFUSED` | 32.4, 33 | source text compiled at run time (NVRTC, `clBuildProgram`, `makeLibrary`, `vkCreateShaderModule` from text) |
+| `E1-1119` | `ERR_TRANSLATE_GPU_CAPABILITY_BIT` | 33, 35 | a feature the module needs (cluster, wave size, `a`/`f` target, int64/float64 atomics, fp8) is absent from the target row |
+
+Relation to the run-time bands (Section 35.7): `UnifiedComputeError` (`E9900..E9979`, PENDING UC-02) keeps launch, device-lost, OOM, signature and determinism faults; this enum is the **translation and build time** side. Verifier failures surface as `ERR_INTERP_BYTECODE_VERIFY` (`E9467`) with the variant above as cause (as Section 28.4 says for `PolyglotError`).
+
+## 38.4 DCVBF items (add-only to DCVBF 24 Section 8)
+
+No new DCVBF kind, recovery bit or text segment: GPU blocks are `RFBL` rows of `PGLM` blocks like any foreign block; spans in `RFMP`; spellings in `RFNM`. New per-language construct items for `RFRC` (`u16` code = `lang_id << 8 | item`, items `0x20` and above, DCVBF 24 Section 8), identical item meanings for all of `lang_id` 19 to 32:
+
+| Item | Name | Arguments |
+| :-: | :--- | :--- |
+| `0x20` | `kernel_qualifier` | text index of the spelling (`__global__`, `kernel`, `__kernel`, `@compute`, `[numthreads]`, `@triton.jit`, `#[spirv(compute)]`, `.entry`) |
+| `0x21` | `launch_bounds_text` | text of `__launch_bounds__`, `reqd_work_group_size`, `local_size`, `@workgroup_size`, `numthreads` as written |
+| `0x22` | `address_space_spelling` | per parameter: text of the qualifier (`__global`, `device`, `var<storage, read_write>`, `StorageBuffer`) |
+| `0x23` | `sync_scope_spelling` | text of the barrier/fence call and scope as written |
+| `0x24` | `target_arch_text` | the architecture options as written (`-arch=sm_80`, `--offload-arch=gfx942`, `.target sm_80`, `-fsycl-targets`) |
+| `0x25` | `provider_flags` | compile flags used by the provider (text), for the recompile check |
+| `0x26` | `intrinsic_spelling` | builtin names used, for idiom-preserving emission |
+| `0x27` | `shared_decl_form` | `0` static, `1` dynamic (`extern __shared__`, `threadgroup` argument, override size) |
+
+Recovery rule: the recompile check of DCVBF 24 Section 7 for a GPU block needs the **provider** (presence rule applies; absent: `dcvbf_foreign_recompile_tool_absent`-style refusal); without it recovery returns the stored text and the sealed payload bytes, which never need a tool to be *read*.
+
+## 38.5 Security summary: GPU exploit-class rules `GPX-n` (extend Section 24.8)
+
+| Rule | Statement | Closes |
+| :-: | :--- | :--- |
+| GPX-1 | no source text is compiled at run time (NVRTC, OpenCL online build, shaderc, `makeLibrary(source:)`, `D3DCompile`); the single recorded exception is WebGPU, which has no binary format (33.10.6), and only for sealed payload text | PGX-1 class |
+| GPX-2 | kernels are looked up by **static index** from `GPUM`; no `cuModuleGetFunction`/`zeKernelCreate`/`clCreateKernel` by a runtime string | PGX-2 |
+| GPX-3 | device modules arrive only as sealed payloads (`E9905`, `E9906`); no module path or bytes from user data | PGX-3, PGX-5 |
+| GPX-4 | **the driver is not a validator**: every module is validated by the engine's reader plus `spirv_val`/`ptxas`/DXIL validator before sealing | driver compiler crash/exploit class |
+| GPX-5 | the device intrinsic set is closed (`dev_*`); no device-initiated launch, no device-side dynamic loading, no device `printf` in release | PGX-3 |
+| GPX-6 | no stale data: shared/local zeroed for `$secret` parameters, `$zero_on_free` extents zeroized by a device fill before release, secrets never in migrating managed memory or compressed tiers | information-leak class (uninitialised GPU memory) |
+| GPX-7 | resource bounds are checked **before** launch (grid, block, shared, registers, parameter bytes, workgroup storage) and kernels carry a run-time budget; since GPUs generally cannot preempt, an untrusted payload runs only in `$isolate: process` with a device time-slice limit (UC-09 measurement open) | PGX-8, denial of service |
+| GPX-8 | no unofficial or reverse-engineered assembler, patcher or binary rewriter is a provider (the closed table has none; a test checks it) | PGX-4 |
+| GPX-9 | co-tenancy side channels (timing, caches, shared device memory residue): secret workloads need an **exclusive device or partition** (row capability `exclusive`), else placement is refused | cross-tenant leakage |
+| GPX-10 | vendor environment variables (`CUDA_*`, `NVCC_*`, `HIP_*`, `ROCM_*`, `HSA_*`, `ZE_*`, `ONEAPI_*`, `SYCL_*`, `OCL_*`, `VK_*`, `MESA_*`, `MTL_*`, `DXC_*`) are inert strings (MSX-7); the device layer sets none and trusts none | PGX-6, MSX-7 |
+
+## 38.6 Presence and conformance additions (add-only to Sections 24.9 and 28.2)
+
+| Test id | Setup | Expected |
+| :--- | :--- | :--- |
+| `presence_gpu_host_toolchains` | on the dev host | `clang` with `gpu_target_nvptx64`, `gpu_target_spirv64`, `gpu_target_amdgcn` true (**real**); absent: `nvcc`, `ptxas`, `cuobjdump`, `nvdisasm`, `hipcc`, `glslangValidator`, `dxc`, `naga`, `tint`, `spirv-as`, `spirv-val`, `spirv-dis`, `spirv-opt`, `llvm-spirv`, `ocloc`, `xcrun`; absent libraries: `libcuda`, `libOpenCL`, `libamdhip64`, `libze_loader`; `libvulkan` present as a file without a compute device |
+| `presence_gpu_missing_provider_errors` | pin names `nvcc`, hidden | `ERR_TRANSLATE_FRONTEND_MISSING` |
+| `presence_gpu_no_flow_fallback` | CUDA block pinned to `nvcc`, `nvcc` hidden, F1 table present | `ERR_TRANSLATE_FRONTEND_MISSING` (F1 is not substituted) |
+| `presence_gpu_ptxas_spawn_failure_form` | clang CUDA full compile without `ptxas` (**real** on the host) | the engine reports `ERR_TRANSLATE_FRONTEND_MISSING` naming `ptxas`, not the driver's `posix_spawn` text |
+| `presence_gpu_library_by_static_name` | pin gives `cuda_driver` a path from a unit | `ERR_TRANSLATE_PIN_FILE_INVALID` (a unit cannot name a library) |
+| `presence_gpu_arch_not_in_pin` | build for `sm_100` with pin `sm_80 sm_90` | `ERR_TRANSLATE_GPU_PIN_ARCH` |
+| `presence_gpu_sass_has_no_assembler` | scan of the closed table | no provider with role assembler for `sass`; `ptxas` is the only assembler (PTX only) |
+| `presence_gpu_env_ignored` | `CUDA_PATH=/tmp/evil`, `HIP_PATH`, `VK_ICD_FILENAMES` set | inert; discovery unchanged |
+
+## 38.7 Sources (plain queries only; no personal data was sent)
+
+Research was done on 2026-11-21 with plain web searches; items marked (local) are the dev-host runs of Section 32.3.
+
+| Topic | Source | What it supplied |
+| :--- | :--- | :--- |
+| PTX ISA, CUDA releases | NVIDIA CUDA Features Archive (`docs.nvidia.com/cuda/cuda-features-archive/`), CUDA Toolkit 13.4 developer-preview release notes (`docs.nvidia.com/cuda/developer-preview/13.4/cuda-toolkit-release-notes/`), PTX ISA 9.1 and 8.7 PDFs (`docs.nvidia.com/cuda/archive/13.1.1/pdf/ptx_isa_9.1.pdf`, `.../12.8.0/pdf/ptx_isa_8.7.pdf`), LLVM commit adding PTX ISA 8.8 (`lists.llvm.org/pipermail/llvm-commits/Week-of-Mon-20250421/1615281.html`) | PTX ISA 9.5 named as current in the features archive; Blackwell `sm_100`/`sm_101`/`sm_120` arrived with PTX 8.7 and CUDA 12.8; family-specific `sm_100f`/`sm_120f` and `sm_103`/`sm_121` targets |
+| CUDA driver API and NVRTC | NVIDIA CUDA Programming Guide, The CUDA Driver API (`docs.nvidia.com/cuda/cuda-programming-guide/03-advanced/driver-api.html`), NVRTC user guide (`docs.nvidia.com/cuda/archive/12.1.0/nvrtc/index.html`) | `cuModuleLoad`/`cuModuleLoadDataEx`/`cuModuleGetFunction`/`cuLaunchKernel`; NVRTC PTX handed to `cuModuleLoadData` |
+| ROCm, HIP | ROCm release notes and changelog (`rocm.docs.amd.com/en/latest/release/changelog.html`, Core SDK 7.13 preview notes, Core SDK 10.2.0 notes dated 2026-11-18) | `gfx942` (MI300X/MI325X/MI300A) and `gfx950` (MI350/MI355) supported targets; TheRock build system from 7.14 |
+| cuda-oxide | NVIDIA developer page and blog "Introducing CUDA Rust" (`developer.nvidia.com/cuda/rust`), `github.com/NVlabs/cuda-oxide`, Phoronix news on cuda-oxide 0.1 | experimental Rust-to-PTX compiler, version 0.1 (May 2026), pipeline MIR -> Pliron -> LLVM IR -> PTX, pinned nightly and custom LLVM |
+| rust-gpu | `rust-gpu.github.io/rust-gpu/book`, `docs.rs/crate/rustc_codegen_spirv` | codegen backend to SPIR-V used through `spirv-builder`; crate versions to 0.9.0 |
+| SPIR-V, Vulkan, OpenCL, SYCL | Khronos SPIR-V registry (`registry.khronos.org/SPIR-V/`), Khronos news "OpenCL 3.1 is here" (`khronos.org/news/permalink/opencl-3.1-is-here`), HPCwire on OpenCL 3.1, Khronos SYCL 2020 Revision 9/10 items | SPIR-V 1.6 revision 7 (spec updated 2026-03-12); OpenCL 3.1 (May 2026: SPIR-V ingestion required, subgroups and dot products core); SYCL 2020 Revision 10 (April 2025); Vulkan 1.4 exists |
+| Level Zero | `spec.oneapi.io/level-zero/` SPIR-V programming guide, Intel article "Using the oneAPI Level Zero Interface", LLVM offload Level Zero plugin sources | `zeModuleCreate` with IL SPIR-V or native binary; `ocloc` for AOT |
+| WGSL, WebGPU | W3C publication notices (`lists.w3.org/Archives/Public/public-review-announce/2025Jul/0007.html`), W3C GPU WG activity 2025, Dawn/Tint (`dawn.googlesource.com/tint/`), naga on docs.rs | WGSL Candidate Recommendation Draft (14 July 2025); implementations Tint and Naga |
+| MSL | Apple Metal Shading Language Specification (`developer.apple.com/metal/Metal-Shading-Language-Specification.pdf`), Metal shader converter page, "Using the Metal 4 compilation API" | MSL 4.1 dated 2026-06-04, MSL 4 dated 2025-10-23; `xcrun metal` and `xcrun metallib` flow (secondary source for the commands) |
+| HLSL, DXC | Microsoft DirectX blog "Shader Model 6.9 retail and more" (`devblogs.microsoft.com/directx/shader-model-6-9-retail-and-more/`), DXC releases `v1.9.2602` and `v1.9.2607`, DXIL design document in the DXC repository | SM 6.9 retail (Agility SDK 1.619, DXC 1.9.2602, long vectors up to 1024); SM 7.0 announced to adopt SPIR-V |
+| Triton | PyTorch blog "Triton kernel compilation stages" (`pytorch.org/blog/triton-kernel-compilation-stages/`), `github.com/triton-lang/triton` and its releases | Python AST -> TTIR -> TTGIR -> LLVM -> PTX/AMDGCN; release line 3.x (3.9.0 listed) |
+| Mojo | Modular release notes v26.5 (`docs.modular.com/releases/v26.5/`), Oak Ridge study (arXiv 2509.21039) | Mojo 1.0 in 26.5; GPU APIs moved to the `max` package; basis of the "not primary" judgement |
+| Futhark | **no source found** in this session's searches | judgement rests on the documented compile-to-C/CUDA/OpenCL design; to be confirmed |
+| dev host | (local) `clang 21.1.8` runs, `rustc --print target-list`, file listings, Section 32.3 | real outputs |
+| in-repo | `docs/vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`, `docs/platform/vvm/30` to `35` and `40`, `docs/engines/memory-safety.md`, `docs/platform/vbf/3`, `14`, `27`, `29`, `32`, `34`, `docs/platform/dcvbf/24`, `docs/std/graphs/std-graphs-vgr-format.md` | design inputs |
+
+## 38.8 Open owner questions (add-only to Section 30.1; none is decided by this document)
+
+| Id | Question |
+| :-: | :--- |
+| OQ-G1 | confirm `lang_id` 19..32 and `tool_id` 23..51 (R15-POLY-09) |
+| OQ-G2 | confirm VBF kind 21 `GPUM`, feature bit 19 `GPUX` (implies `POLY`), `FPAY` kinds 8..15, `fkind` 16 and 17, `PGLM` flag bit 3, `role` values 7 and 8, namespace `0x47505501`, rules `V19.37..V19.44` (R15-POLY-10) |
+| OQ-G3 | confirm the second error enum `GpuTranslateError` in `E1-1100..E1-1139` instead of widening `PolyglotError` (R15-POLY-11); also note that Section 28.4 counts 39 variants while its table lists `E1-1000` to `E1-1039` (40 rows): the count needs a check |
+| OQ-G4 | assign an explicit **scope** operand to VBF atomics and fences (VBF 27 has orderings but no scope byte): required by Section 36.4 |
+| OQ-G5 | assign the `KERNEL` bit of the `ENTY` `ext` word (R14-VBF2-13) |
+| OQ-G6 | surface syntax of the kernel marker and of `$determinism(...)` (UC-04); this part writes `@place(gpu)` as vvm 32 does and adds no keyword |
+| OQ-G7 | license position: NVIDIA (`nvcc`, `ptxas`, `nvrtc`, CUDA headers, `libdevice`), Apple (`xcrun metal`) and Microsoft DXIL validator toolchains are used **only as user-installed providers, never vendored**: confirm |
+| OQ-G8 | SASS inspect-only and no `nvidia_sass` AOT emission (vvm UC-08): confirm; forbids any unofficial assembler |
+| OQ-G9 | confirm the single WebGPU text-module exception (33.10.6, GPX-1) |
+| OQ-G10 | confirm Mojo and Futhark are **not** primary (Section 31.4); promote on request through Part 27 |
+| OQ-G11 | own DXIL reader versus DXC-and-SPIR-V only (33.12.3); plan for Shader Model 7 adopting SPIR-V |
+| OQ-G12 | cross-check the PTX version map: real clang minimum for `sm_100` is `.version 8.6` (32.3 item 3) while the bootstrap document Section 1.1 attributes `sm_100` to PTX 8.7 |
+| OQ-G13 | may experimental providers (cuda-oxide, rust-gpu backend, Triton) be used in release builds (they are flagged `experimental` in `PGLM`) |
+| OQ-G14 | run-time `COMPILE` with pinned providers: default **off** here; confirm |
+| OQ-G15 | treat a software Vulkan device (Mesa `lvp`) as a device row for testing on hosts without a GPU |
+| OQ-G16 | confirm refusal of dynamic parallelism, device-side enqueue and persistent kernels in this version |
+| OQ-G17 | default `$jit` policy per platform (`allow` on desktop, `deny` on iOS and hardened builds) |
+| OQ-G18 | GPU certification corpus for `exact` kernels per target row (vvm UC-10) and the run-time slice limit (UC-09) |
+
+---
+
+# 39. GPU CONFORMANCE PLAN, GLOSSARY, CROSS-REFERENCES AND BACKLOG DELTA
+
+## 39.1 Test classes and the conformance groups (add-only to Section 28.2)
+
+Test classes (every test id below is named without digits or hyphens): **R** real, runnable on the dev host (no GPU: engine readers/writers/emitters, `clang` device-only compiles, presence errors, file facts); **T** needs a provider that is absent on the dev host (expected by reasoning here; runnable on a host with the tool); **G** needs a physical device (NVIDIA, AMD, Intel, Apple, DirectX, or a software Vulkan device); **M** needs macOS or Windows. Hosts without the needed tool or device mark the row "expected by reasoning" and the language stays `experimental` (Part 27 rule 4); a GPU language moves to `base` status only when its **R and T rows pass on a host with the providers and its G rows pass on one device of each vendor class** (owner decision).
+
+| Group | Tests | Content | Class | Expected |
+| :--- | :--- | :--- | :-: | :--- |
+| GPU presence | `presence_gpu_*` of Section 38.6 and `presence_<lang>_missing_error` per absent GPU language | error and diagnostic form | R | Section 38.6 |
+| Readers | `ptx_reader_accepts_clang_output`, `spirv_reader_header_of_clang_module`, `spirv_writer_roundtrip_bytes`, `amdgcn_assemble_roundtrip`, `wgsl_reader_vector_add`, `glsl_reader_vector_add` | the engine's own readers on real provider output (the three clang PTX files, the clang SPIR-V module, the clang AMDGCN assembly) | R | per 33.k.9 |
+| Emission structure | `ptx_emit_vector_add_text`, `emit_vector_add_all_targets_structure` (nine targets of Section 34.5), `emit_relooper_shader_flavour`, `emit_deterministic_twice`, `emit_ptx_version_minimum_rule` | table-driven emission, structure checks against real clang output where it exists | R | structure equal; bytes deterministic |
+| Provider device-only compiles | `cuda_vector_add_entry_emitted`, `hip_amdgcn_device_only_compile`, `hip_code_object_is_elf`, `opencl_c_compiles_to_spirv`, `opencl_c_standard_flags_accepted` | the real findings of Section 32.3 (clang only) | R | per Section 32.3 |
+| Refusals | `cuda_dynamic_parallelism_refused`, `cuda_runtime_string_module_refused`, `opencl_c_online_build_refused`, `ptx_approx_refused_exact`, `opencl_c_native_math_refused_exact`, `wgsl_atomic_acquire_refused`, `wgsl_barrier_device_scope_refused`, `sass_assemble_refused`, `sass_provider_table_has_no_assembler`, `msl_float64_refused`, `triton_runtime_jit_refused`, `rust_gpu_alloc_refused`, `rust_gpu_build_script_refused`, `glsl_compute_graphics_stage_refused` | PGX/GPX rules and language limits | R | `ERR_TRANSLATE_GPU_*` or `ERR_TRANSLATE_LOWERING_FORBIDDEN` |
+| Provider path | `cuda_no_flow_fallback`, `cuda_ptxas_absent_error`, `opencl_c_validate_step_absent`, `spirv_validator_absent_error` | presence rule on GPU providers | R | `ERR_TRANSLATE_FRONTEND_MISSING` |
+| Provider runs | `cuda_float_contract_off_reproducible`, `hip_math_without_device_library`, `glsl_compute_vector_add_to_spirv_shader_flavour`, `hlsl_cbuffer_packing_float3_float`, `wgsl_vector_add_text_emitted`, `msl_vector_add_text_emitted` | the pinned providers on a host that has them | T / M | expected by reasoning |
+| Format | `vbf_gpum_roundtrip`, `vbf_fdevptr_roundtrip`, `vbf_fpay_device_kinds_roundtrip`, `vbf_verifier_check_gpu_negative_cases` (one per rule `V19.37` to `V19.44`), `dcvbf_gpu_items_roundtrip` | Section 38.2 and 38.4 | R | per rule |
+| Memory and scheduling | `launch_args_are_extent_triples`, `secret_extent_refused_on_managed_row`, `zero_on_free_issues_device_fill`, `peer_copy_without_flag_staged`, `kernel_infeasible_without_payload_e9921`, `sealed_payload_no_cpu_body`, `fallback_taken_warning_e9926` | Parts 35 and 36, vvm 32 and 33 packets (simulated device layer) | R | per rule |
+| Numerics | `numerics_mode_scanner_flags_approx`, `exact_integer_dot_limbs_equal_cpu` (the integer kernel run on the VBF interpreter oracle, then on devices), `reproducible_tree_shape_fixed`, `float_add_bit_identical_across_targets` | Section 37.5 | R (oracle), G (devices) | oracle equal; device bit-equal |
+| Device end to end | `gpu_vector_add_each_vendor`, `gpu_reduce_reproducible_twice`, `gpu_launch_completion_interrupt`, `gpu_module_load_refused_wrong_arch`, `gpu_peer_copy`, `gpu_secret_zeroize` | real launches (unified scheduler, bootstrap-document launch contract) | G / M | per row; run in the final rigorous pass |
+
+Fast-build policy (project rule): items are built with **small real tests first**; the G and M rows belong to the final rigorous end-to-end pass.
+
+## 39.2 Glossary (add-only to Section 28.3)
+
+| Term | Definition |
+| :--- | :--- |
+| GPU language | one of the 14 base languages `lang_id` 19 to 32 (Section 31.3) |
+| source / target / inspect role | what the engine does with a GPU language: read it, emit it, or only read reports from it |
+| F1 / F2 / F3 | own emission; provider path; own source lowering (Section 31.2) |
+| no flow fallback | rule: a missing provider never switches to another flow, provider, language or architecture |
+| kernel | a device entry function (VBF marker `KERNEL` and a `GPUM` row) |
+| `GPUM` | VBF section kind 21: kernel table (signature, launch bounds, numerics mode, payloads per target and architecture) |
+| device payload | an `FPAY` row of kind 8 to 15 holding PTX, cubin, SPIR-V, HSACO, MSL source, metallib, DXIL or WGSL |
+| fat module | one portable payload plus per-architecture native payloads for one kernel (Section 35.4) |
+| `dev_*` | the closed device intrinsic set (Section 37.2) |
+| `fdevptr`, `fdevview` | `FTYP` kinds for device pointers (with space) and for extent views |
+| address space | `generic`, `global`, `shared`, `local`, `constant`, `param` (33.0) |
+| lockstep unit | warp, wavefront, subgroup, SIMD-group, wave: width is a target-row constant |
+| kernel flavour / shader flavour | the two SPIR-V dialects (OpenCL memory model vs Vulkan memory model) |
+| `$jit` policy | `allow`, `prefer_aot`, `deny` (Section 35.3) |
+| library provider | a provider that is a runtime library (driver, ICD, loader), probed through `vetrac provider probe` and loaded only by the device layer (Section 32.1) |
+| `GPX-n` | GPU exploit-class rules (Section 38.5) |
+| inspect-only | SASS status: disassembly reports as data, no assembler (Section 33.3) |
+| `GpuTranslateError` | the translation-time error enum of GPU languages, band `E1-1100..E1-1139` (Section 38.3) |
+
+## 39.3 Cross-references of Parts 31 to 39
+
+| Topic | Document |
+| :--- | :--- |
+| GPU architectures, PTX/GCN/Xe facts, launch contract, `$vmem` tier mapping on GPUs | [`../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) |
+| backend targets, capability descriptor, lowering tables, tile shapes | [`../platform/vvm/30-unified-compute-and-memory-backend-targets.md`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) |
+| unified memory model (extents, residency, coherence) | [`../platform/vvm/31-unified-compute-and-memory-model.md`](../platform/vvm/31-unified-compute-and-memory-model.md) |
+| unified scheduler (work items, placement, fallback, determinism modes) | [`../platform/vvm/32-unified-compute-and-memory-scheduler.md`](../platform/vvm/32-unified-compute-and-memory-scheduler.md) |
+| command packets, queues, security, `UnifiedComputeError` | [`../platform/vvm/33-unified-compute-and-memory-command-routing.md`](../platform/vvm/33-unified-compute-and-memory-command-routing.md) |
+| worked example and gaps (UC-01 to UC-17) | [`../platform/vvm/34-unified-compute-and-memory-worked-example.md`](../platform/vvm/34-unified-compute-and-memory-worked-example.md), [`../platform/vvm/35-unified-compute-and-memory-gaps.md`](../platform/vvm/35-unified-compute-and-memory-gaps.md) |
+| exact integer numerics (the determinism contract) | [`../platform/vvm/40-neural-large-model-class.md`](../platform/vvm/40-neural-large-model-class.md) Section 8 and 14 |
+| `$vmem` tiers and exploit classes | [`memory-safety.md`](memory-safety.md) Section 1.3, 18.11 |
+| VBF polyglot sections (GPU addendum, Section 15 of that file) | [`../platform/vbf/32-polyglot-sections-and-foreign-lowering.md`](../platform/vbf/32-polyglot-sections-and-foreign-lowering.md) |
+| DCVBF foreign records (GPU addendum, Section 11 of that file) | [`../platform/dcvbf/24-foreign-recovery-records.md`](../platform/dcvbf/24-foreign-recovery-records.md) |
+| graph file format (device arrays are ordinary extents) | [`../std/graphs/std-graphs-vgr-format.md`](../std/graphs/std-graphs-vgr-format.md) |
+| tensor engine | [`tensor-engine.md`](tensor-engine.md) |

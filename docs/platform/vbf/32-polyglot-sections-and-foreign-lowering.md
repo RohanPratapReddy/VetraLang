@@ -20,6 +20,7 @@
 12. [Limits](#12-limits)
 13. [Errors](#13-errors)
 14. [Cross-Links](#14-cross-links)
+15. [GPU Device Addenda (add-only)](#15-gpu-device-addenda-add-only-pending-convention-r15-poly-09-r15-poly-10)
 
 ---
 
@@ -262,3 +263,26 @@ No new numeric code is introduced by this file: structural failures are `ERR_INT
 # 14. Cross-Links
 
 [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`6-operation-set.md`](6-operation-set.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md) · [`33-polyglot-worked-example.md`](33-polyglot-worked-example.md) · [`34-emission-tables-and-structured-control-flow.md`](34-emission-tables-and-structured-control-flow.md) · [`../dcvbf/24-foreign-recovery-records.md`](../dcvbf/24-foreign-recovery-records.md) · [`../../engines/translational-engine.md`](../../engines/translational-engine.md) · [`../../engines/memory-safety.md`](../../engines/memory-safety.md) Section 18.11
+
+---
+
+# 15. GPU Device Addenda (add-only; PENDING CONVENTION R15-POLY-09, R15-POLY-10)
+
+- **NOTE**: added for the GPU base languages of the translational engine (Parts 31 to 39 of [`../../engines/translational-engine.md`](../../engines/translational-engine.md), owner decision 2026-11-21). Nothing above changes for a module without a device payload. Byte-level definitions of `GPUM`, `fdevptr`, `fdevview` and the rules `V19.37` to `V19.44` are in Part 38.2 of that document and are summarised here so that this file lists every number it owns. Status **DESIGN**; the owner confirms the numbers (checked free on 2026-11-21: nothing else in `docs/` claims them).
+
+| Item | Value | Core | Notes |
+| :--- | :--- | :-: | :--- |
+| `lang_id` | `19` `cuda`, `20` `ptx`, `21` `sass`, `22` `hip`, `23` `amdgcn`, `24` `opencl_c`, `25` `sycl`, `26` `spirv`, `27` `glsl_compute`, `28` `wgsl`, `29` `msl`, `30` `hlsl`, `31` `triton`, `32` `rust_gpu` | - | from the range `19..63` of Section 2.1; `33..63` stay reserved |
+| `tool_id` | `23` `nvcc`, `24` `nvrtc`, `25` `ptxas`, `26` `cuobjdump`, `27` `nvdisasm`, `28` `cuda_driver`, `29` `hipcc`, `30` `hip_runtime`, `31` `icpx`, `32` `level_zero_loader`, `33` `opencl_icd`, `34` `glslang`, `35` `spirv_as`, `36` `spirv_val`, `37` `spirv_dis`, `38` `spirv_opt`, `39` `naga`, `40` `tint`, `41` `dxc`, `42` `metal_tool`, `43` `metallib_tool`, `44` `metal_framework`, `45` `vulkan_loader`, `46` `webgpu_impl`, `47` `llvm_spirv`, `48` `ocloc`, `49` `triton_compiler`, `50` `rust_gpu_backend`, `51` `cuda_oxide` | - | from `23..127`; `52..127` stay reserved; library providers are probed by the toolchain (engine Part 32.1) |
+| `role` (Section 2.3) | add `7` validator, `8` inspector | - | `spirv_val` is a validator; `cuobjdump`, `nvdisasm`, `spirv_dis` are inspectors |
+| section kind `21` `GPUM` | GPU kernel table (signature, launch bounds, numerics mode, payload rows per target and architecture) | yes | from the reserved core range `21..30` of [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) Section 5; `22..30` stay reserved |
+| required feature bit `19` `GPUX` | device payloads or `GPUM` or `fdevptr`/`fdevview` present; **implies `POLY`** (bit 18) | - | bits `20..31` stay reserved |
+| `FPAY` `kind` (Section 6) | `8` ptx text, `9` cubin, `10` spirv words, `11` hsaco, `12` msl source, `13` metallib, `14` dxil container, `15` wgsl text | yes | `V19.24` reads "kind above 7" for modules without `GPUX`, "above 15" with `GPUX`; kinds `8..15` require `GPUX` |
+| `FTYP` `fkind` (Section 4) | `16` `fdevptr` (space, elem, align, access), `17` `fdevview` (elem, rank, layout) | yes | `V19.14` reads "not in 1 to 15" without `GPUX`, "not in 1 to 17" with it |
+| `PGLM` `flags` (Section 3) | bit `3` `HAS_GPU` | yes | bits `4..7` stay zero |
+| native namespace ids | `0x46525400 + lang_id` for `lang_id` 19 to 32 (`0x46525413..0x46525420`), and `0x47505501` for the common device intrinsics `dev_*` (`rt_id` 1 to 16) | - | inside the reserved `0x46525401..0x4652543F` for the first; `0x4750....` is unused elsewhere |
+| extension opcodes | **none claimed**: `1F0..1F4` are taken by Section 8, and `1E9..1FF` is reserved for the math family in [`29-float-math-number-theory-and-complex-operations.md`](29-float-math-number-theory-and-complex-operations.md); device work is expressed by `NATIVE` imports and existing operations | - | avoids a third claimant of that range |
+| verifier rules | `V19.37` to `V19.44` (feature coherence, `GPUM` structure, payload/target consistency, parameter/type match, kernel-body restrictions, `dev_*` placement, numerics consistency, pointer spaces) | - | causes are `GpuTranslateError` members (`E1-1100..E1-1139`) under `ERR_INTERP_BYTECODE_VERIFY` (`E9467`) |
+| limits | kernels per module `2^16`; parameters per kernel 255; payloads per kernel 16; `GPUM` size `2^26`; `FPAY` limits of Section 12 apply unchanged to device payloads | - | |
+
+Canonical form and hashing (Section 10) extend as follows: `GPUM` rows are in `uid` order, payload rows ascending by `(target_id, isa_level)`, a module with device payloads hashes them like any `FPAY` row; the **seal** (vvm 33 Section 8) binds payload bytes and the pins of the producing providers.
