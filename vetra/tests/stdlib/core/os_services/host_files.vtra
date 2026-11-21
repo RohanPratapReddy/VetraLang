@@ -1,0 +1,153 @@
+$lang: 1;
+# host_files : stat family, times, truncation, links, directory listing, working directory, descriptors and fifo/event files against the kernel. Oracles are kernel behaviour:
+# sizes written are sizes read, exact nanosecond times round trip, errno values are the Linux numbers (ENOENT 2, ENOTEMPTY 39, EAGAIN 11, EACCES 13), a forked child proves record locks.
+# The files live in a directory below $TMPDIR (else /var/tmp), removed at the end.
+$import: $tk::testkit;
+$import: $sc::os_services;
+$buf[uint8:4096] lb;
+$buf[uint8:256] base;
+$static: uint64 base_len;
+$buf[uint8:65536] envtext;
+$buf[uint64:1024] envptrs;
+$fn:"setup_base"() {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 j <- 0;
+    $var: str dflt <- "/var/tmp";
+    $var: str key <- "TMPDIR=";
+    $var: bool hit <- false;
+    $var: int64 n <- os_env_build(envtext[0:65536], envptrs[0:1024]);
+    $if (n > 0) {
+        $while (s < 65535 && !hit) {
+            e <- s;
+            $while (e < 65535 && envtext[e] != 0) { e += 1; }
+            $if (e == s) { $break; }
+            $if (e - s > 7) {
+                j <- 0;
+                $while (j < 7 && envtext[s + j] == key[j]) { j += 1; }
+                $if (j == 7 && e - s - 7 < 200) {
+                    $while (i + 7 < e - s) { base[i] <- envtext[s + 7 + i]; i += 1; }
+                    hit <- true;
+                }
+            }
+            s <- e + 1;
+        }
+    }
+    $if (!hit) { i <- 0; $while (i < dflt.len) { base[i] <- dflt[i]; i += 1; } }
+    $while (i > 1 && base[i - 1] == '/') { i -= 1; }
+    base_len <- i;
+    $ret;
+}
+# the NUL terminated path: a leading "/tmp" of s is replaced by the base directory
+$fn:"z"(str s, &[uint8] out) -> &[uint8] {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $if (s.len >= 4 && s[0] == '/' && s[1] == 't' && s[2] == 'm' && s[3] == 'p') {
+        $while (i < base_len) { out[i] <- base[i]; i += 1; }
+        j <- 4;
+    }
+    $while (j < s.len) { out[i] <- s[j]; i += 1; j += 1; }
+    out[i] <- 0;
+    $ret out[0:i + 1];
+}
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:300] a; $var: Arr[uint8:300] b; $var: Arr[uint8:16] io; $var: Arr[uint8:16] fds; $var: StatResult s; $var: StatResult t; $var: StatvfsResult v;
+    $var: int64 fd <- 0; $var: int64 r <- 0; $var: int64 k <- 0; $var: int64 st <- 0; $var: uint64 pos <- 0; $var: uint64 ino <- 0; $var: uint64 kind <- 0; $var: uint64 ns <- 0; $var: uint64 ne <- 0; $var: uint64 seen <- 0; $var: uint64 mask <- 0; $var: uint64 tm <- 0;
+    tk_init();
+    setup_base();
+    os_sys_unlink(z("/tmp/vt_hf/f", a[0:300])); os_sys_unlink(z("/tmp/vt_hf/l", a[0:300])); os_sys_unlink(z("/tmp/vt_hf/h", a[0:300])); os_sys_unlink(z("/tmp/vt_hf/g", a[0:300])); os_sys_unlink(z("/tmp/vt_hf/fifo", a[0:300]));
+    os_sys_rmdir(z("/tmp/vt_hf", a[0:300]));
+    tk_check("mkdir", os_sys_mkdir(z("/tmp/vt_hf", a[0:300]), 0x1ED) == 0 && os_sys_chmod(z("/tmp/vt_hf", a[0:300]), 0x1ED) == 0);
+    tk_check("stat dir", os_sys_stat(z("/tmp/vt_hf", a[0:300]), &s) == 0 && (s.st_mode & 0xF000) == 0x4000 && (s.st_mode & 0xFFF) == 0x1ED && s.st_nlink >= 2 && s.st_uid == os_sys_getuid() as uint64);
+    fd <- os_sys_open(z("/tmp/vt_hf/f", a[0:300]), 0x42, 0x180);
+    io[0] <- 'h'; io[1] <- 'e'; io[2] <- 'l'; io[3] <- 'l'; io[4] <- 'o';
+    tk_check("create", fd >= 0 && os_sys_write(fd, io[0:5]) == 5);
+    tk_check("fstat", os_sys_fstat(fd, &s) == 0 && (s.st_mode & 0xF000) == 0x8000 && s.st_size == 5 && s.st_nlink == 1);
+    tk_check("utime", os_sys_utime_ns(z("/tmp/vt_hf/f", a[0:300]), 1700000000123456789, 1600000000987654321, false) == 0);
+    tk_check("exact times", os_sys_stat(z("/tmp/vt_hf/f", a[0:300]), &s) == 0 && s.st_atime_ns == 1700000000123456789 && s.st_mtime_ns == 1600000000987654321 && s.st_ctime_ns > s.st_mtime_ns);
+    tk_check("tuple index", os_tuple_index(&s, 8) == 1600000000 && os_tuple_index(&s, 6) == 5);
+    tk_check("ftruncate grow", os_sys_ftruncate(fd, 4096) == 0 && os_sys_fstat(fd, &s) == 0 && s.st_size == 4096 && s.st_blksize >= 512);
+    tk_check("truncate shrink", os_sys_truncate(z("/tmp/vt_hf/f", a[0:300]), 2) == 0 && os_sys_stat(z("/tmp/vt_hf/f", a[0:300]), &s) == 0 && s.st_size == 2);
+    tk_check("path predicates", os_path_exists(z("/tmp/vt_hf/f", a[0:300])) && os_path_isfile(z("/tmp/vt_hf/f", a[0:300])) && !os_path_isdir(z("/tmp/vt_hf/f", a[0:300])) && os_path_isdir(z("/tmp/vt_hf", a[0:300])) && !os_path_exists(z("/tmp/vt_hf/none", a[0:300])) && os_path_getsize(z("/tmp/vt_hf/f", a[0:300])) == 2);
+    os_sys_utime_ns(z("/tmp/vt_hf/f", a[0:300]), 1700000000123456789, 1600000000987654321, false);
+    tk_check("mtime", os_path_getmtime_ns(z("/tmp/vt_hf/f", a[0:300]), &tm) == 0 && tm == 1600000000987654321 && os_path_getmtime_ns(z("/tmp/vt_hf/none", a[0:300]), &tm) == 0 - 2);
+    tk_check("access", os_sys_access(z("/tmp/vt_hf/f", a[0:300]), 4) == 0 && os_sys_access(z("/tmp/vt_hf/none", a[0:300]), 0) == 0 - 2);
+    tk_check("stat missing", os_sys_stat(z("/tmp/vt_hf/none", a[0:300]), &s) == 0 - 2 && os_sys_lstat(z("/tmp/vt_hf/none", a[0:300]), &s) == 0 - 2);
+    tk_check("symlink", os_sys_symlink(z("/tmp/vt_hf/f", a[0:300]), z("/tmp/vt_hf/l", b[0:300])) == 0);
+    tk_check("lstat link", os_path_islink(z("/tmp/vt_hf/l", a[0:300])) && os_sys_lstat(z("/tmp/vt_hf/l", a[0:300]), &s) == 0 && s.st_size == base_len + 8 && os_sys_stat(z("/tmp/vt_hf/l", a[0:300]), &t) == 0 && t.st_size == 2);
+    r <- os_sys_realpath(z("/tmp/vt_hf/l", a[0:300]), lb[0:4096]);
+    tk_check("realpath", r > 8 && lb[0] == '/' && lb[r as uint64 - 1] == 'f' && lb[r as uint64 - 2] == '/');
+    tk_check("realpath missing", os_sys_realpath(z("/tmp/vt_hf/none", a[0:300]), lb[0:4096]) == 0 - 2);
+    tk_check("samefile", os_path_samefile(z("/tmp/vt_hf/l", a[0:300]), z("/tmp/vt_hf/f", b[0:300])) == 1 && os_path_samefile(z("/tmp/vt_hf/f", a[0:300]), z("/tmp/vt_hf", b[0:300])) == 0 && os_path_samefile(z("/tmp/vt_hf/f", a[0:300]), z("/tmp/vt_hf/none", b[0:300])) == 0 - 2);
+    tk_check("hard link", os_sys_link(z("/tmp/vt_hf/f", a[0:300]), z("/tmp/vt_hf/h", b[0:300])) == 0 && os_sys_stat(z("/tmp/vt_hf/f", a[0:300]), &s) == 0 && s.st_nlink == 2);
+    tk_check("rmdir full", os_sys_rmdir(z("/tmp/vt_hf", a[0:300])) == 0 - 39);
+    tk_check("mkfifo", os_sys_mkfifo(z("/tmp/vt_hf/fifo", a[0:300]), 0x180) == 0 && os_sys_stat(z("/tmp/vt_hf/fifo", a[0:300]), &s) == 0 && (s.st_mode & 0xF000) == 0x1000);
+    k <- os_sys_open(z("/tmp/vt_hf", a[0:300]), 0x10000, 0);
+    r <- os_sys_getdents(k, lb[0:4096]);
+    tk_check("getdents", k >= 0 && r > 0);
+    pos <- 0; seen <- 0; mask <- 0;
+    $while (os_dirent_next(lb[0:4096], r as uint64, &pos, &ino, &kind, &ns, &ne)) {
+        seen += 1;
+        $if (ne - ns == 1 && lb[ns] == 'f') { mask |= 1; $if (kind == 8) { mask |= 16; } }
+        $if (ne - ns == 1 && lb[ns] == 'l') { mask |= 2; $if (kind == 10) { mask |= 32; } }
+        $if (ne - ns == 1 && lb[ns] == 'h') { mask |= 4; }
+        $if (ne - ns == 4 && lb[ns] == 'f' && lb[ns + 3] == 'o') { mask |= 8; $if (kind == 1) { mask |= 64; } }
+        $if (ne - ns == 1 && lb[ns] == '.') { mask |= 128; $if (kind == 4) { mask |= 256; } }
+    }
+    tk_check("dirents", seen == 6 && mask == 511 && os_sys_close(k) == 0);
+    tk_check("getdents not dir", os_sys_getdents(fd, lb[0:4096]) == 0 - 20);
+    tk_check("chdir", os_sys_chdir(z("/tmp/vt_hf", a[0:300])) == 0);
+    r <- os_sys_getcwd(lb[0:4096]);
+    tk_check("getcwd", r > 6 && lb[0] == '/' && lb[r as uint64 - 1] == 'f' && os_sys_getcwd(lb[0:4]) == 0 - 34);
+    tk_check("chdir bad", os_sys_chdir(z("/tmp/vt_hf/f", a[0:300])) == 0 - 20 && os_sys_chdir(z("/nonexistent_vt", a[0:300])) == 0 - 2);
+    tk_check("chdir back", os_sys_chdir(z("/", a[0:300])) == 0 && os_sys_getcwd(lb[0:4096]) == 1);
+    tk_check("makedirs", os_sys_makedirs(z("/tmp/vt_hf/x/y/z", a[0:300]), 0x1ED) == 0 && os_path_isdir(z("/tmp/vt_hf/x/y/z", a[0:300])) && os_sys_makedirs(z("/tmp/vt_hf/x/y/z", a[0:300]), 0x1ED) == 0);
+    tk_check("makedirs over file", os_sys_makedirs(z("/tmp/vt_hf/f/q", a[0:300]), 0x1ED) == 0 - 17);
+    tk_check("renames", os_sys_renames(z("/tmp/vt_hf/x/y/z", a[0:300]), z("/tmp/vt_hf/m/n/z", b[0:300])) == 0 && os_path_isdir(z("/tmp/vt_hf/m/n/z", a[0:300])) && !os_path_exists(z("/tmp/vt_hf/x", a[0:300])));
+    tk_check("removedirs", os_sys_removedirs(z("/tmp/vt_hf/m/n/z", a[0:300])) == 0 && !os_path_exists(z("/tmp/vt_hf/m", a[0:300])) && os_path_isdir(z("/tmp/vt_hf", a[0:300])));
+    tk_check("ismount", os_path_ismount(z("/", a[0:300])) && !os_path_ismount(z("/tmp/vt_hf", a[0:300])) && !os_path_ismount(z("/tmp/vt_hf/f", a[0:300])) && !os_path_ismount(z("/no_such_vt", a[0:300])));
+    tk_check("statvfs", os_sys_statvfs(z("/tmp/vt_hf", a[0:300]), &v) == 0 && v.f_bsize >= 512 && v.f_namemax == 255 && v.f_blocks >= v.f_bfree && v.f_bfree >= v.f_bavail && v.f_files > 0);
+    tk_check("pathconf", os_sys_pathconf(z("/tmp/vt_hf", a[0:300]), 3) == 255 && os_sys_pathconf(z("/tmp/vt_hf", a[0:300]), 4) == 4096 && os_sys_pathconf(z("/tmp/vt_hf", a[0:300]), 999) == 0 - 22);
+    k <- os_sys_dup(fd);
+    tk_check("dup", k > fd && os_sys_lseek(k, 0, 0) == 0 && os_sys_read(k, io[0:16]) == 2 && io[0] == 'h' && io[1] == 'e');
+    tk_check("dup2", os_sys_dup_onto(fd, 200) == 200 && os_sys_close(200) == 0 && os_sys_dup_onto_flags(fd, 201, 0x80000) == 201);
+    tk_check("inheritable", os_sys_get_inheritable(201) == 0 && os_sys_get_inheritable(fd) == 1 && os_sys_set_inheritable(201, true) == 0 && os_sys_get_inheritable(201) == 1 && os_sys_set_inheritable(fd, false) == 0 && os_sys_get_inheritable(fd) == 0);
+    tk_check("dup3 same", os_sys_dup_onto_flags(fd, fd, 0) == 0 - 22);
+    os_sys_close(201); os_sys_close(k);
+    tk_check("pipe blocking", os_sys_pipe(fds[0:8]) == 0 && os_sys_get_blocking(fds[0] as int64) == 1);
+    tk_check("nonblocking", os_sys_set_blocking(fds[0] as int64, false) == 0 && os_sys_get_blocking(fds[0] as int64) == 0 && os_sys_read(fds[0] as int64, io[0:4]) == 0 - 11 && os_sys_set_blocking(fds[0] as int64, true) == 0 && os_sys_get_blocking(fds[0] as int64) == 1);
+    tk_check("bad fd", os_sys_get_blocking(999) == 0 - 9 && os_sys_fstat(999, &s) == 0 - 9 && os_sys_dup(999) == 0 - 9);
+    tk_check("isatty", !os_sys_isatty(fds[0] as int64) && !os_sys_isatty(fd));
+    k <- os_sys_open(z("/tmp/vt_hf/g", a[0:300]), 0x241, 0x180);
+    tk_check("sendfile", k >= 0 && os_sys_lseek(fd, 0, 0) == 0 && os_sys_sendfile(k, fd, 2) == 2 && os_sys_stat(z("/tmp/vt_hf/g", a[0:300]), &s) == 0 && s.st_size == 2);
+    tk_check("fallocate", os_sys_fallocate(k, 0, 8192) == 0 && os_sys_stat(z("/tmp/vt_hf/g", a[0:300]), &s) == 0 && s.st_size == 8192);
+    os_sys_close(k);
+    tk_check("sync", os_sys_sync() == 0 && os_sys_fdatasync(fd) == 0);
+    k <- os_sys_eventfd(5, 0);
+    tk_check("eventfd", k >= 0 && os_sys_read(k, io[0:8]) == 8 && io[0] == 5 && io[1] == 0);
+    os_sys_close(k);
+    k <- os_sys_memfd_create(z("vt", a[0:300]), 0);
+    tk_check("memfd", k >= 0 && os_sys_write(k, io[0:4]) == 4 && os_sys_fstat(k, &s) == 0 && s.st_size == 4);
+    os_sys_close(k);
+    k <- os_sys_timerfd_create(1, 0);
+    tk_check("timerfd", k >= 0);
+    os_sys_close(k);
+    k <- os_sys_pidfd_open(os_sys_getpid(), 0);
+    tk_check("pidfd", k >= 0 && os_sys_pidfd_open(0 - 1, 0) < 0);
+    os_sys_close(k);
+    tk_check("lockf lock", os_sys_lseek(fd, 0, 0) == 0 && os_sys_lockf(fd, 2, 0) == 0 && os_sys_lockf(fd, 3, 0) == 0);
+    k <- os_sys_fork();
+    $if (k == 0) {
+        r <- os_sys_lockf(fd, 3, 0);
+        $if (r == 0 - 13 || r == 0 - 11) { os_sys_exit(0); }
+        os_sys_exit(1);
+    }
+    os_sys_wait(k, &st, 0);
+    tk_check("lockf child sees lock", ((st >&s 8) & 0xFF) == 0);
+    tk_check("lockf unlock", os_sys_lockf(fd, 0, 0) == 0 && os_sys_lockf(fd, 9, 0) == 0 - 22);
+    os_sys_close(fd);
+    os_sys_unlink(z("/tmp/vt_hf/f", a[0:300])); os_sys_unlink(z("/tmp/vt_hf/l", a[0:300])); os_sys_unlink(z("/tmp/vt_hf/h", a[0:300])); os_sys_unlink(z("/tmp/vt_hf/g", a[0:300])); os_sys_unlink(z("/tmp/vt_hf/fifo", a[0:300]));
+    tk_check("cleanup", os_sys_rmdir(z("/tmp/vt_hf", a[0:300])) == 0 && !os_path_exists(z("/tmp/vt_hf", a[0:300])));
+    $ret tk_finish();
+}

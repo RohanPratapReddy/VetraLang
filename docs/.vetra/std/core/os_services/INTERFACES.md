@@ -1,6 +1,6 @@
 # os_services: interfaces and conventions
 
-Facade `../os_services.vtra`; import `$import: $sc::os_services;`. Parts: `consts`, `errors`, `path`, `proc`.
+Facade `../os_services.vtra`; import `$import: $sc::os_services;`. Parts: `consts`, `errors`, `path`, `proc`, `sys_linux`, `sys_files`, `sys_info`, `sys_paths` (host calls; results are a count or handle >= 0 or the negated Linux errno).
 
 | Document spelling | Spelling here | Removal condition |
 | :--- | :--- | :--- |

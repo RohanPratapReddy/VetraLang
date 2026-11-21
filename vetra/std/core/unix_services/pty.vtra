@@ -1,7 +1,344 @@
 $lang: 1;
-# pty.vtra : pty constants and stubs (doc 6). The device calls need the process and os planes.
+# pty.vtra : pseudo terminals over /dev/ptmx and /dev/pts (doc 6): openpty, fork, spawn (Linux x86_64 host calls through os_services::sys_linux).
+#   pty_openpty(&int64 master, &int64 slave) -> int64         0 or a status of errors.vtra (errno band)
+#   pty_fork(&uint64 pid, &int64 master) -> int64             0; *pid is the child pid in the parent and CHILD (0) in the child, which has the slave as controlling
+#                                                             terminal and as descriptors 0, 1 and 2 (login_tty rule); the fork-safety rule of os fork applies
+#   pty_spawn(&[uint8] argv_lines) -> int64                   runs the command (arguments separated by line feeds, the program found through PATH when it has no
+#                                                             slash) on a pty, copies standard input to the pty and the pty to standard output until the pty
+#                                                             closes, and returns the wait status (>= 0) or a negative status; a failed exec is exit status 127
+#   pty_spawn_capture(&[uint8] argv_lines, &[uint8] cap, &uint64 caplen, &int64 status) -> int64   same, without standard input, output collected in cap
 $import: ./errors;
+$import: $sc::os_services;
+$import: ./termios;
 $const: int64 STDIN_FILENO <- 0; $const: int64 STDOUT_FILENO <- 1; $const: int64 STDERR_FILENO <- 2; $const: uint64 CHILD <- 0;
-$fn:"pty_openpty"(&int64 master, &int64 slave) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
-$fn:"pty_fork"(&uint64 pid, &int64 master) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
-$fn:"pty_spawn"(&[uint8] argv_lines) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+$const: uint64 PTY_TIOCGPTN <- 0x80045430;
+$const: uint64 PTY_TIOCSPTLCK <- 0x40045431;
+$const: uint64 PTY_TIOCSCTTY <- 0x540E;
+$const: uint64 PTY_O_RDWR_NOCTTY <- 0x102;
+$const: uint64 PTY_MAX_ARGS <- 63;
+$buf[uint8:4096] pty_argv_text;
+$buf[uint8:65536] pty_env_text;
+$buf[uint8:4096] pty_path_text;
+$buf[uint8:4096] pty_copy_buffer;
+$buf[uint64:64] pty_argv_ptrs;
+$buf[uint64:2048] pty_env_ptrs;
+
+$fn:"pty_openpty"(&int64 master, &int64 slave) -> int64 {
+    $var: Arr[uint8:32] name;
+    $var: Arr[uint8:8] cell;
+    $var: int64 m <- 0;
+    $var: int64 s <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 i <- 0;
+    $var: str dev <- "/dev/ptmx";
+    $var: str pts <- "/dev/pts/";
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $while (i < dev.len) { name[i] <- dev[i]; i += 1; }
+    name[i] <- 0;
+    m <- os_sys_open(name[0:i + 1], PTY_O_RDWR_NOCTTY, 0);
+    $if (m < 0) { $ret unix_status_from_sys(m); }
+    i <- 0;
+    $while (i < 8) { cell[i] <- 0; i += 1; }
+    r <- os_sys_ioctl_ptr(m, PTY_TIOCSPTLCK, &cell[0]);
+    $if (r < 0) { os_sys_close(m); $ret unix_status_from_sys(r); }
+    r <- os_sys_ioctl_ptr(m, PTY_TIOCGPTN, &cell[0]);
+    $if (r < 0) { os_sys_close(m); $ret unix_status_from_sys(r); }
+    n <- (cell[0] as uint64) | ((cell[1] as uint64) <&s 8) | ((cell[2] as uint64) <&s 16) | ((cell[3] as uint64) <&s 24);
+    i <- 0;
+    $while (i < pts.len) { name[i] <- pts[i]; i += 1; }
+    digits <- 1;
+    $while (digits < 10 && n >= pty_power_of_ten(digits)) { digits += 1; }
+    $var: uint64 k <- digits;
+    $var: uint64 v <- n;
+    $while (k > 0) { name[i + k - 1] <- (48 + v % 10) as uint8; v <- v // 10; k -= 1; }
+    i += digits;
+    name[i] <- 0;
+    s <- os_sys_open(name[0:i + 1], PTY_O_RDWR_NOCTTY, 0);
+    $if (s < 0) { os_sys_close(m); $ret unix_status_from_sys(s); }
+    *master <- m; *slave <- s;
+    $ret 0;
+}
+$fn:"pty_power_of_ten"(uint64 k) -> uint64 {
+    $var: uint64 r <- 1;
+    $while (k > 0) { r *= 10; k -= 1; }
+    $ret r;
+}
+
+$fn:"pty_fork"(&uint64 pid, &int64 master) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 s <- 0;
+    $var: int64 r <- pty_openpty(&m, &s);
+    $var: int64 p <- 0;
+    $if (r != 0) { $ret r; }
+    p <- os_sys_fork();
+    $if (p < 0) { os_sys_close(m); os_sys_close(s); $ret unix_status_from_sys(p); }
+    $if (p == 0) {
+        # child: new session, the slave becomes the controlling terminal and descriptors 0, 1, 2
+        os_sys_close(m);
+        os_sys_setsid();
+        os_sys_ioctl(s, PTY_TIOCSCTTY, 0);
+        os_sys_dup_onto(s, 0); os_sys_dup_onto(s, 1); os_sys_dup_onto(s, 2);
+        $if (s > 2) { os_sys_close(s); }
+        *pid <- 0; *master <- 0 - 1;
+        $ret 0;
+    }
+    os_sys_close(s);
+    *pid <- p as uint64; *master <- m;
+    $ret 0;
+}
+
+# split argv_lines into NUL terminated words in pty_argv_text and their addresses in pty_argv_ptrs; the count, or 0 - ERR_UNIX_INVALID_ARGUMENT
+$fn:"pty_argv_build"(&[uint8] lines) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 start <- 0;
+    $if (lines.len == 0 || lines.len >= 4095) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    $while (i < lines.len) {
+        $if (lines[i] == 0) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+        pty_argv_text[i] <- lines[i];
+        i += 1;
+    }
+    pty_argv_text[i] <- 10;
+    i <- 0;
+    start <- 0;
+    $while (i <= lines.len) {
+        $if (pty_argv_text[i] == 10) {
+            $if (i > start || n == 0) {
+                $if (n >= PTY_MAX_ARGS) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+                pty_argv_ptrs[n] <- (pty_argv_text.ptr as uint64) + start;
+                n += 1;
+            }
+            pty_argv_text[i] <- 0;
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $if (pty_argv_text[0] == 0) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    pty_argv_ptrs[n] <- 0;
+    $ret n as int64;
+}
+
+# the environment of this process from /proc/self/environ into pty_env_text and pty_env_ptrs; the record count or a status
+$fn:"pty_env_build"() -> int64 {
+    $var: Arr[uint8:24] path;
+    $var: str text <- "/proc/self/environ";
+    $var: uint64 i <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 start <- 0;
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $while (i < text.len) { path[i] <- text[i]; i += 1; }
+    path[i] <- 0;
+    fd <- os_sys_open(path[0:i + 1], 0x80000, 0);
+    $if (fd < 0) { $ret unix_status_from_sys(fd); }
+    $loop {
+        $if (got >= 65535) { $break; }
+        r <- os_sys_read(fd, pty_env_text[got:65535]);
+        $if (r == 0 - 4) { $continue; }
+        $if (r <= 0) { $break; }
+        got += r as uint64;
+    }
+    os_sys_close(fd);
+    $if (r < 0) { $ret unix_status_from_sys(r); }
+    pty_env_text[got] <- 0;
+    i <- 0;
+    start <- 0;
+    $while (i < got) {
+        $if (pty_env_text[i] == 0) {
+            $if (i > start && n < 2047) { pty_env_ptrs[n] <- (pty_env_text.ptr as uint64) + start; n += 1; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    pty_env_ptrs[n] <- 0;
+    $ret n as int64;
+}
+
+# value of PATH in the environment text (view into pty_env_text), or a default
+$fn:"pty_path_value"(&uint64 start, &uint64 end) {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $while (i < 65536) {
+        s <- i;
+        e <- i;
+        $while (e < 65536 && pty_env_text[e] != 0) { e += 1; }
+        $if (e == s) { $break; }
+        $if (e - s >= 5 && pty_env_text[s] == 'P' && pty_env_text[s + 1] == 'A' && pty_env_text[s + 2] == 'T' && pty_env_text[s + 3] == 'H' && pty_env_text[s + 4] == '=') {
+            *start <- s + 5; *end <- e;
+            $ret;
+        }
+        i <- e + 1;
+    }
+    *start <- 0; *end <- 0;
+    $ret;
+}
+
+# the child side of spawn: execvp rule; never returns (exit status 127)
+$fn:"pty_exec_child"() {
+    $var: uint64 ps <- 0;
+    $var: uint64 pe <- 0;
+    $var: uint64 arg_len <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 de <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 w <- 0;
+    $var: bool slash <- false;
+    $var: int64 r <- 0;
+    $while (pty_argv_text[arg_len] != 0) { $if (pty_argv_text[arg_len] == '/') { slash <- true; } arg_len += 1; }
+    $if (slash) {
+        os_sys_exec(pty_argv_text[0:arg_len + 1], &pty_argv_ptrs[0], &pty_env_ptrs[0]);
+        os_sys_exit(127);
+    }
+    pty_path_value(&ps, &pe);
+    $if (pe <= ps) {
+        # default search path when PATH is unset
+        $var: str dflt <- "/usr/local/bin:/usr/bin:/bin";
+        k <- 0;
+        $while (k < dflt.len) { pty_path_text[2048 + k] <- dflt[k]; k += 1; }
+        $while (d <= dflt.len) {
+            de <- d;
+            $while (de < dflt.len && dflt[de] != ':') { de += 1; }
+            w <- 0;
+            $while (d + w < de) { pty_path_text[w] <- dflt[d + w]; w += 1; }
+            pty_path_text[w] <- '/'; w += 1;
+            k <- 0;
+            $while (k < arg_len && w < 4000) { pty_path_text[w] <- pty_argv_text[k]; w += 1; k += 1; }
+            pty_path_text[w] <- 0;
+            r <- os_sys_exec(pty_path_text[0:w + 1], &pty_argv_ptrs[0], &pty_env_ptrs[0]);
+            d <- de + 1;
+        }
+        os_sys_exit(127);
+    }
+    d <- ps;
+    $while (d <= pe) {
+        de <- d;
+        $while (de < pe && pty_env_text[de] != ':') { de += 1; }
+        w <- 0;
+        $if (de == d) { pty_path_text[w] <- '.'; w += 1; }
+        $while (d + w < de && w < 3000) { pty_path_text[w] <- pty_env_text[d + w]; w += 1; }
+        $if (pty_path_text[w - 1] != '/') { pty_path_text[w] <- '/'; w += 1; }
+        k <- 0;
+        $while (k < arg_len && w < 4000) { pty_path_text[w] <- pty_argv_text[k]; w += 1; k += 1; }
+        pty_path_text[w] <- 0;
+        r <- os_sys_exec(pty_path_text[0:w + 1], &pty_argv_ptrs[0], &pty_env_ptrs[0]);
+        d <- de + 1;
+    }
+    os_sys_exit(127);
+    $ret;
+}
+
+# write all of data to fd; false on error
+$fn:"pty_write_all"(int64 fd, &[uint8] data) -> bool {
+    $var: uint64 off <- 0;
+    $var: int64 r <- 0;
+    $while (off < data.len) {
+        r <- os_sys_write(fd, data[off:data.len]);
+        $if (r == 0 - 4) { $continue; }
+        $if (r <= 0) { $ret false; }
+        off += r as uint64;
+    }
+    $ret true;
+}
+
+# the common run: cap.len == 0 sends the output to standard output, otherwise it is collected in cap (extra output is read and dropped)
+$fn:"pty_run"(&[uint8] argv_lines, &[uint8] cap, &uint64 caplen, bool copy_stdin, &int64 status) -> int64 {
+    $var: Arr[uint8:16] pfd;
+    $var: uint64 pid <- 0;
+    $var: int64 master <- 0;
+    $var: int64 r <- 0;
+    $var: int64 st <- 0;
+    $var: int64 w <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 i <- 0;
+    $var: bool stdin_open <- copy_stdin;
+    $var: bool saved <- false;
+    $var: TermiosAttrs old;
+    $var: WinSize ws;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    r <- pty_argv_build(argv_lines);
+    $if (r < 0) { $ret r; }
+    r <- pty_env_build();
+    $if (r < 0) { $ret r; }
+    r <- pty_fork(&pid, &master);
+    $if (r != 0) { $ret r; }
+    $if (pid == 0) {
+        pty_exec_child();
+        os_sys_exit(127);
+    }
+    $if (copy_stdin) {
+        $if (termios_tcgetwinsize(0, &ws) == 0) { termios_tcsetwinsize(master, &ws); }
+        $if (tty_setraw(0, TCSAFLUSH, &old) == 0) { saved <- true; }
+    }
+    *caplen <- 0;
+    $loop {
+        i <- 0;
+        $while (i < 16) { pfd[i] <- 0; i += 1; }
+        # entry 0: standard input (fd -1 once closed or when not copied), entry 1: the master; events POLLIN = 1
+        $if (stdin_open) { pty_pollfd(&pfd[0], 0, 1); } $else { pty_pollfd(&pfd[0], 0 - 1, 0); }
+        pty_pollfd(&pfd[8], master, 1);
+        r <- os_sys_poll(&pfd[0], 2, 0 - 1);
+        $if (r == 0 - 4) { $continue; }
+        $if (r < 0) { $break; }
+        $if (pfd[14] != 0 || pfd[15] != 0) {
+            w <- os_sys_read(master, pty_copy_buffer[0:4096]);
+            $if (w == 0 - 4) { $continue; }
+            $if (w <= 0) { $break; }
+            $if (cap.len == 0) { pty_write_all(1, pty_copy_buffer[0:w as uint64]); }
+            $else {
+                got <- 0;
+                $while (got < w as uint64 && *caplen < cap.len) { cap[*caplen] <- pty_copy_buffer[got]; *caplen += 1; got += 1; }
+            }
+        }
+        $if (stdin_open && (pfd[6] != 0 || pfd[7] != 0)) {
+            w <- os_sys_read(0, pty_copy_buffer[0:4096]);
+            $if (w <= 0 && w != 0 - 4) { stdin_open <- false; }
+            $if (w > 0) { pty_write_all(master, pty_copy_buffer[0:w as uint64]); }
+        }
+    }
+    $if (saved) { termios_tcsetattr(0, TCSAFLUSH, &old); }
+    $loop {
+        st <- 0;
+        r <- os_sys_wait(pid as int64, &st, 0);
+        $if (r == 0 - 4) { $continue; }
+        $break;
+    }
+    # the child is gone: take what the line discipline still holds for the master
+    $loop {
+        pty_pollfd(&pfd[8], master, 1);
+        $if (os_sys_poll(&pfd[8], 1, 0) <= 0) { $break; }
+        $if (pfd[14] == 0 && pfd[15] == 0) { $break; }
+        w <- os_sys_read(master, pty_copy_buffer[0:4096]);
+        $if (w <= 0) { $break; }
+        $if (cap.len == 0) { pty_write_all(1, pty_copy_buffer[0:w as uint64]); }
+        $else {
+            got <- 0;
+            $while (got < w as uint64 && *caplen < cap.len) { cap[*caplen] <- pty_copy_buffer[got]; *caplen += 1; got += 1; }
+        }
+    }
+    os_sys_close(master);
+    $if (r < 0) { $ret unix_status_from_sys(r); }
+    *status <- st & 0xFFFF;
+    $ret 0;
+}
+# poll record: int32 fd, int16 events, int16 revents
+$fn:"pty_pollfd"(&uint8 rec, int64 fd, uint64 events) {
+    *(rec + 0) <- (fd & 0xFF) as uint8; *(rec + 1) <- ((fd >&s 8) & 0xFF) as uint8; *(rec + 2) <- ((fd >&s 16) & 0xFF) as uint8; *(rec + 3) <- ((fd >&s 24) & 0xFF) as uint8;
+    *(rec + 4) <- events as uint8; *(rec + 5) <- 0; *(rec + 6) <- 0; *(rec + 7) <- 0;
+    $ret;
+}
+$fn:"pty_spawn"(&[uint8] argv_lines) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 n <- 0;
+    $var: Arr[uint8:1] none;
+    $var: int64 r <- pty_run(argv_lines, none[0:0], &n, true, &st);
+    $if (r != 0) { $ret r; }
+    $ret st;
+}
+$fn:"pty_spawn_capture"(&[uint8] argv_lines, &[uint8] cap, &uint64 caplen, &int64 status) -> int64 {
+    $if (cap.len == 0) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    $ret pty_run(argv_lines, cap, caplen, false, status);
+}

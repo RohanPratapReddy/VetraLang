@@ -1,0 +1,338 @@
+$lang: 1;
+# sys_paths.vtra : path predicates, real paths, descriptor tests, record locks, command execution and configuration values of os_services, over the host calls of sys_linux, sys_files and sys_info.
+#   os_path_exists / lexists / isfile / isdir / islink(path0) -> bool (false on any error, as os.path), os_path_getsize(path0) -> int64, os_path_getmtime_ns(path0, &uint64) -> int64
+#   os_path_samefile(a0, b0) -> int64 (1, 0 or the negated errno), os_path_ismount(path0) -> bool (device of the path differs from its parent, or the path is its parent)
+#   os_sys_realpath(path0, &[uint8] out) -> int64    length of the canonical absolute path (symbolic links resolved by the kernel through /proc/self/fd); the path must exist
+#   os_sys_isatty(fd) -> bool, os_sys_lockf(fd, cmd, len) -> int64 (F_ULOCK 0, F_LOCK 1, F_TLOCK 2, F_TEST 3)
+#   os_env_build(&[uint8] store, &[uint64] ptrs) -> int64   the environment of this process as NAME=VALUE records and a NULL terminated pointer table; the record count
+#   os_sys_spawn(path0, &[uint64] argv, &[uint64] envp, &int64 pid) -> int64   fork and exec (no search path); a failed exec is the child's exit status 127
+#   os_sys_system(&[uint8] command) -> int64         runs `/bin/sh -c command`, returns the wait status (>= 0) or the negated errno; the environment is inherited
+#   os_sys_sysconf(name) -> int64, os_sys_pathconf(path0, name) -> int64, os_sys_confstr_path(&[uint8] out) -> int64    Linux values of the names listed in the function body
+#   os_sys_getlogin_uid() -> int64                   the login uid of the session (/proc/self/loginuid), ENXIO (negated) when unset
+$import: ./proc;
+$import: ./sys_linux;
+$import: ./sys_files;
+$import: ./sys_info;
+$import: ./errors;
+
+$const: uint64 OS_S_IFMT <- 0xF000;
+$const: uint64 OS_S_IFREG <- 0x8000;
+$const: uint64 OS_S_IFDIR <- 0x4000;
+$const: uint64 OS_S_IFLNK <- 0xA000;
+$buf[uint8:4200] os_path_scratch;
+$buf[uint8:65536] os_environ_text;
+
+$fn:"os_path_exists"(&[uint8] p0) -> bool { $var: StatResult s; $ret os_sys_stat(p0, &s) == 0; }
+$fn:"os_path_lexists"(&[uint8] p0) -> bool { $var: StatResult s; $ret os_sys_lstat(p0, &s) == 0; }
+$fn:"os_path_isfile"(&[uint8] p0) -> bool { $var: StatResult s; $ret os_sys_stat(p0, &s) == 0 && (s.st_mode & OS_S_IFMT) == OS_S_IFREG; }
+$fn:"os_path_isdir"(&[uint8] p0) -> bool { $var: StatResult s; $ret os_sys_stat(p0, &s) == 0 && (s.st_mode & OS_S_IFMT) == OS_S_IFDIR; }
+$fn:"os_path_islink"(&[uint8] p0) -> bool { $var: StatResult s; $ret os_sys_lstat(p0, &s) == 0 && (s.st_mode & OS_S_IFMT) == OS_S_IFLNK; }
+$fn:"os_path_getsize"(&[uint8] p0) -> int64 {
+    $var: StatResult s;
+    $var: int64 r <- os_sys_stat(p0, &s);
+    $if (r < 0) { $ret r; }
+    $ret s.st_size as int64;
+}
+$fn:"os_path_getmtime_ns"(&[uint8] p0, &uint64 ns) -> int64 {
+    $var: StatResult s;
+    $var: int64 r <- os_sys_stat(p0, &s);
+    $if (r < 0) { $ret r; }
+    *ns <- s.st_mtime_ns;
+    $ret 0;
+}
+$fn:"os_path_samefile"(&[uint8] a0, &[uint8] b0) -> int64 {
+    $var: StatResult a;
+    $var: StatResult b;
+    $var: int64 r <- os_sys_stat(a0, &a);
+    $if (r < 0) { $ret r; }
+    r <- os_sys_stat(b0, &b);
+    $if (r < 0) { $ret r; }
+    $if (a.st_dev == b.st_dev && a.st_ino == b.st_ino) { $ret 1; }
+    $ret 0;
+}
+$fn:"os_path_ismount"(&[uint8] p0) -> bool {
+    $var: StatResult s;
+    $var: StatResult t;
+    $var: uint64 n <- 0;
+    $if (os_sys_lstat(p0, &s) != 0) { $ret false; }
+    $if ((s.st_mode & OS_S_IFMT) != OS_S_IFDIR) { $ret false; }
+    $while (n + 1 < p0.len && p0[n] != 0 && n < 4090) { os_path_scratch[n] <- p0[n]; n += 1; }
+    os_path_scratch[n] <- '/'; os_path_scratch[n + 1] <- '.'; os_path_scratch[n + 2] <- '.'; os_path_scratch[n + 3] <- 0;
+    $if (os_sys_lstat(os_path_scratch[0:n + 4], &t) != 0) { $ret false; }
+    $ret s.st_dev != t.st_dev || s.st_ino == t.st_ino;
+}
+$fn:"os_sys_realpath"(&[uint8] p0, &[uint8] out) -> int64 {
+    $var: int64 fd <- os_sys_open(p0, 0x280000, 0);
+    $var: Arr[uint8:40] link;
+    $var: str pre <- "/proc/self/fd/";
+    $var: uint64 i <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 v <- 0;
+    $var: Arr[uint8:12] dg;
+    $var: int64 r <- 0;
+    $if (fd < 0) { $ret fd; }
+    $while (i < pre.len) { link[i] <- pre[i]; i += 1; }
+    v <- fd as uint64;
+    $if (v == 0) { dg[0] <- '0'; d <- 1; }
+    $while (v > 0) { dg[d] <- (48 + v % 10) as uint8; v <- v // 10; d += 1; }
+    $while (d > 0) { d -= 1; link[i] <- dg[d]; i += 1; }
+    link[i] <- 0;
+    r <- os_sys_readlink(link[0:i + 1], out);
+    os_sys_close(fd);
+    $ret r;
+}
+$fn:"os_sys_isatty"(int64 fd) -> bool {
+    $var: Arr[uint8:64] b;
+    $ret os_sys_ioctl_ptr(fd, 0x5401, &b[0]) == 0;
+}
+# lockf over fcntl record locks: the region starts at the current offset and spans len bytes (0: to the end of the file)
+$fn:"os_sys_lockf"(int64 fd, uint64 cmd, int64 len) -> int64 {
+    $var: Arr[uint8:32] fl;
+    $var: uint64 i <- 0;
+    $var: uint64 op <- 6;
+    $var: int64 r <- 0;
+    $while (i < 32) { fl[i] <- 0; i += 1; }
+    fl[2] <- 1;
+    $if (cmd > 3) { $ret 0 - 22; }
+    fl[0] <- 1;
+    $if (cmd == 0) { fl[0] <- 2; }
+    os_put_word(fl[0:32], 16, len);
+    $if (cmd == 1) { op <- 7; }
+    $if (cmd == 3) { op <- 5; }
+    r <- $sys_call(72, fd, op, &fl[0]);
+    $if (cmd == 3) {
+        $if (r < 0) { $ret r; }
+        $if (fl[0] == 2) { $ret 0; }
+        $ret 0 - 13;
+    }
+    $ret r;
+}
+$fn:"os_put_word"(&[uint8] b, uint64 at, int64 v) {
+    $var: uint64 u <- v as uint64;
+    $var: uint64 i <- 0;
+    $while (i < 8) { b[at + i] <- (u & 0xFF) as uint8; u <- u >&s 8; i += 1; }
+    $ret;
+}
+$fn:"os_env_build"(&[uint8] store, &[uint64] ptrs) -> int64 {
+    $var: Arr[uint8:24] path;
+    $var: str text <- "/proc/self/environ";
+    $var: uint64 i <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 start <- 0;
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $while (i < text.len) { path[i] <- text[i]; i += 1; }
+    path[i] <- 0;
+    fd <- os_sys_open(path[0:i + 1], 0x80000, 0);
+    $if (fd < 0) { $ret fd; }
+    $loop {
+        $if (got + 1 >= store.len) { $break; }
+        r <- os_sys_read(fd, store[got:store.len - 1]);
+        $if (r == 0 - 4) { $continue; }
+        $if (r <= 0) { $break; }
+        got += r as uint64;
+    }
+    os_sys_close(fd);
+    $if (r < 0) { $ret r; }
+    store[got] <- 0;
+    i <- 0;
+    start <- 0;
+    $while (i < got) {
+        $if (store[i] == 0) {
+            $if (i > start && n + 1 < ptrs.len) { ptrs[n] <- (store.ptr as uint64) + start; n += 1; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    ptrs[n] <- 0;
+    $ret n as int64;
+}
+$fn:"os_sys_spawn"(&[uint8] path0, &[uint64] argv, &[uint64] envp, &int64 pid) -> int64 {
+    $var: int64 p <- os_sys_fork();
+    $if (p < 0) { $ret p; }
+    $if (p == 0) {
+        os_sys_exec(path0, &argv[0], &envp[0]);
+        os_sys_exit(127);
+    }
+    *pid <- p;
+    $ret 0;
+}
+$fn:"os_sys_system"(&[uint8] command) -> int64 {
+    $var: Arr[uint64:4] argv;
+    $var: Arr[uint64:512] envp;
+    $var: Arr[uint8:8] sh;
+    $var: Arr[uint8:4] dash_c;
+    $var: Arr[uint8:12] shpath;
+    $var: str prog <- "/bin/sh";
+    $var: uint64 i <- 0;
+    $var: int64 pid <- 0;
+    $var: int64 st <- 0;
+    $var: int64 r <- 0;
+    $var: Arr[uint8:4097] cmd;
+    $if (command.len > 4095) { $ret 0 - 7; }
+    $while (i < command.len) { $if (command[i] == 0) { $ret 0 - 22; } cmd[i] <- command[i]; i += 1; }
+    cmd[i] <- 0;
+    i <- 0;
+    $while (i < prog.len) { shpath[i] <- prog[i]; i += 1; }
+    shpath[i] <- 0;
+    sh[0] <- 's'; sh[1] <- 'h'; sh[2] <- 0; dash_c[0] <- '-'; dash_c[1] <- 'c'; dash_c[2] <- 0;
+    r <- os_env_build(os_environ_text[0:65536], envp[0:512]);
+    $if (r < 0) { $ret r; }
+    argv[0] <- sh.ptr as uint64; argv[1] <- dash_c.ptr as uint64; argv[2] <- cmd.ptr as uint64; argv[3] <- 0;
+    r <- os_sys_spawn(shpath[0:i + 1], argv[0:4], envp[0:512], &pid);
+    $if (r < 0) { $ret r; }
+    $loop {
+        st <- 0;
+        r <- os_sys_wait(pid, &st, 0);
+        $if (r == 0 - 4) { $continue; }
+        $break;
+    }
+    $if (r < 0) { $ret r; }
+    $ret st & 0xFFFF;
+}
+# sysconf names (glibc numbering): 0 ARG_MAX (stack limit / 4, at least 131072, at most 6 MiB... the kernel rule), 2 CLK_TCK, 3 NGROUPS_MAX, 4 OPEN_MAX, 30 PAGESIZE,
+# 43 LINE_MAX, 71 LOGIN_NAME_MAX, 83 NPROCESSORS_CONF, 84 NPROCESSORS_ONLN, 85 PHYS_PAGES, 86 AVPHYS_PAGES, 180 HOST_NAME_MAX; other names are EINVAL
+$fn:"os_sys_sysconf"(int64 name) -> int64 {
+    $var: Arr[int64:2] lim;
+    $var: Arr[uint64:14] si;
+    $var: int64 r <- 0;
+    $var: uint64 i <- 0;
+    $if (name == 2) { $ret 100; }
+    $if (name == 3) { $ret 65536; }
+    $if (name == 30) { $ret 4096; }
+    $if (name == 43) { $ret 2048; }
+    $if (name == 71) { $ret 256; }
+    $if (name == 180) { $ret 64; }
+    $if (name == 83 || name == 84) { $ret os_sys_cpu_count(); }
+    $if (name == 4) {
+        r <- os_sys_getrlimit(7, &lim[0]);
+        $if (r < 0) { $ret r; }
+        $ret lim[0];
+    }
+    $if (name == 0) {
+        r <- os_sys_getrlimit(3, &lim[0]);
+        $if (r < 0) { $ret r; }
+        $if (lim[0] < 0 || lim[0] > 25165824) { $ret 6291456; }
+        $if (lim[0] // 4 < 131072) { $ret 131072; }
+        $ret lim[0] // 4;
+    }
+    $if (name == 85 || name == 86) {
+        $while (i < 14) { si[i] <- 0; i += 1; }
+        r <- $sys_call(99, &si[0]);
+        $if (r < 0) { $ret r; }
+        # struct sysinfo: uptime, loads x3, totalram, freeram, ... mem_unit (32 bit, at byte 104)
+        $var: uint64 unit <- (si[13] >&s 32) & 0xFFFFFFFF;
+        $if (unit == 0) { unit <- 1; }
+        $if (name == 85) { $ret (si[4] * unit // 4096) as int64; }
+        $ret (si[5] * unit // 4096) as int64;
+    }
+    $ret 0 - 22;
+}
+# pathconf names: 3 NAME_MAX (file system limit), 4 PATH_MAX, 5 PIPE_BUF
+$fn:"os_sys_pathconf"(&[uint8] path0, int64 name) -> int64 {
+    $var: StatvfsResult v;
+    $var: int64 r <- 0;
+    $if (name == 4) { $ret 4096; }
+    $if (name == 5) { $ret 4096; }
+    $if (name == 3) {
+        r <- os_sys_statvfs(path0, &v);
+        $if (r < 0) { $ret r; }
+        $ret v.f_namemax as int64;
+    }
+    $ret 0 - 22;
+}
+$fn:"os_sys_confstr_path"(&[uint8] out) -> int64 { $ret os_put_text("/bin:/usr/bin", out); }
+$fn:"os_sys_getlogin_uid"() -> int64 {
+    $var: Arr[uint8:32] path;
+    $var: Arr[uint8:16] b;
+    $var: str text <- "/proc/self/loginuid";
+    $var: uint64 i <- 0;
+    $var: int64 fd <- 0;
+    $var: int64 n <- 0;
+    $var: uint64 v <- 0;
+    $while (i < text.len) { path[i] <- text[i]; i += 1; }
+    path[i] <- 0;
+    fd <- os_sys_open(path[0:i + 1], 0, 0);
+    $if (fd < 0) { $ret fd; }
+    n <- os_sys_read(fd, b[0:16]);
+    os_sys_close(fd);
+    $if (n <= 0) { $ret 0 - 6; }
+    i <- 0;
+    $while (i < n as uint64 && b[i] >= '0' && b[i] <= '9') { v <- v * 10 + (b[i] - '0') as uint64; i += 1; }
+    $if (i == 0 || v == 4294967295) { $ret 0 - 6; }
+    $ret v as int64;
+}
+# makedirs: create every missing component with mode (EEXIST of a component that is a directory is fine); 0 or the negated errno
+$fn:"os_sys_makedirs"(&[uint8] path0, uint64 mode) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 1;
+    $var: int64 r <- 0;
+    $var: StatResult s;
+    $while (n < path0.len && path0[n] != 0 && n < 4090) { os_path_scratch[n] <- path0[n]; n += 1; }
+    $if (n == 0) { $ret 0 - 2; }
+    $while (i <= n) {
+        $if (i == n || os_path_scratch[i] == '/') {
+            $if (os_path_scratch[i - 1] != '/') {
+                $var: uint8 keep <- 0;
+                $if (i < n) { keep <- os_path_scratch[i]; }
+                os_path_scratch[i] <- 0;
+                r <- os_sys_mkdir(os_path_scratch[0:i + 1], mode);
+                $if (r < 0 && r != 0 - 17) { $ret r; }
+                $if (r == 0 - 17 && !os_path_isdir(os_path_scratch[0:i + 1])) { $ret r; }
+                $if (i < n) { os_path_scratch[i] <- keep; }
+            }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+# removedirs: rmdir the path, then each parent in turn until one fails (the failure of a parent is not an error)
+$fn:"os_sys_removedirs"(&[uint8] path0) -> int64 {
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 k <- 0;
+    $while (n < path0.len && path0[n] != 0 && n < 4090) { os_path_scratch[n] <- path0[n]; n += 1; }
+    $while (n > 0 && os_path_scratch[n - 1] == '/') { n -= 1; }
+    os_path_scratch[n] <- 0;
+    r <- os_sys_rmdir(os_path_scratch[0:n + 1]);
+    $if (r < 0) { $ret r; }
+    $loop {
+        k <- n;
+        $while (k > 0 && os_path_scratch[k - 1] != '/') { k -= 1; }
+        $while (k > 0 && os_path_scratch[k - 1] == '/') { k -= 1; }
+        $if (k == 0) { $break; }
+        os_path_scratch[k] <- 0;
+        n <- k;
+        $if (os_sys_rmdir(os_path_scratch[0:n + 1]) < 0) { $break; }
+    }
+    $ret 0;
+}
+# renames: create the missing parents of the target, rename, then prune the empty parents of the source
+$fn:"os_sys_renames"(&[uint8] from0, &[uint8] to0) -> int64 {
+    $var: Arr[uint8:4100] parent;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 r <- 0;
+    $while (n < to0.len && to0[n] != 0 && n < 4090) { parent[n] <- to0[n]; n += 1; }
+    k <- n;
+    $while (k > 0 && parent[k - 1] != '/') { k -= 1; }
+    $if (k > 1) {
+        $while (k > 1 && parent[k - 1] == '/') { k -= 1; }
+        parent[k] <- 0;
+        r <- os_sys_makedirs(parent[0:k + 1], 0x1FF);
+        $if (r < 0) { $ret r; }
+    }
+    r <- os_sys_rename(from0, to0);
+    $if (r < 0) { $ret r; }
+    n <- 0;
+    $while (n < from0.len && from0[n] != 0 && n < 4090) { parent[n] <- from0[n]; n += 1; }
+    k <- n;
+    $while (k > 0 && parent[k - 1] != '/') { k -= 1; }
+    $if (k > 1) {
+        $while (k > 1 && parent[k - 1] == '/') { k -= 1; }
+        parent[k] <- 0;
+        os_sys_removedirs(parent[0:k + 1]);
+    }
+    $ret 0;
+}

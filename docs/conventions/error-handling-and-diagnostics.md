@@ -1874,7 +1874,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 93 | `std/core/data_structures/tree` | 21 | 20 | 8180-8199 |
 | 94 | `std/core/debug` | 1 | 0 | 14599-14599 |
 | 95 | `std/core/encoding` | 14 | 14 | 14000-14013 |
-| 96 | `std/core/fs` | 8 | 2 | 1-1003 |
+| 96 | `std/core/fs` | 7 | 2 | 1-1003 |
 | 97 | `std/core/future_typing_annotations` | 10 | 10 | 14040-14049 |
 | 98 | `std/core/generic_programming` | 22 | 22 | 3800-13378 |
 | 99 | `std/core/higher_order_functions` | 25 | 25 | 14020-14065 |
@@ -1903,11 +1903,11 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 122 | `std/core/streams` | 10 | 10 | 14220-14229 |
 | 123 | `std/core/string/methods` | 1 | 1 | 13332-13332 |
 | 124 | `std/core/strings_format` | 12 | 11 | 13321-13332 |
-| 125 | `std/core/sys_runtime` | 13 | 0 | 1-13 |
+| 125 | `std/core/sys_runtime` | 14 | 0 | 1-14 |
 | 126 | `std/core/testing` | 2 | 0 | 9203-9211 |
 | 127 | `std/core/text_locale` | 9 | 0 | 1-9 |
 | 128 | `std/core/time` | 19 | 19 | 13920-13938 |
-| 129 | `std/core/unix_services` | 7 | 0 | 1-7 |
+| 129 | `std/core/unix_services` | 6 | 0 | 1-6 |
 | 130 | `std/core/url_tools` | 27 | 0 | 7800-7826 |
 | 131 | `std/core/value_container/base` | 22 | 22 | 14900-14921 |
 | 132 | `std/core/zoneinfo` | 1 | 0 | 1-1 |
@@ -2042,16 +2042,17 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 261 | `std/net/web_platform` | 8 | 0 | 1-8 |
 | 262 | `std/science/physics/base` | 17 | 17 | 12420-12559 |
 | 263 | `std/science/physics/float` | 2 | 1 | 12480-12481 |
-| 264 | `std/systems/bus` | 34 | 34 | 10280-10313 |
-| 265 | `std/systems/container_images` | 3 | 0 | 1-3 |
-| 266 | `std/systems/daemon` | 30 | 30 | 10330-10359 |
-| 267 | `std/systems/driver` | 30 | 30 | 10230-10259 |
-| 268 | `std/systems/engine` | 20 | 20 | 10360-10379 |
-| 269 | `std/systems/firmware` | 20 | 20 | 10260-10279 |
-| 270 | `std/systems/interrupts` | 20 | 20 | 8240-8259 |
-| 271 | `std/systems/kernel` | 30 | 30 | 10200-10229 |
-| 272 | `std/systems/process` | 30 | 30 | 10101-10130 |
-| 273 | `std/systems/simd` | 16 | 16 | 10980-10995 |
+| 264 | `std/science/units/base` | 16 | 0 | 12980-12995 |
+| 265 | `std/systems/bus` | 34 | 34 | 10280-10313 |
+| 266 | `std/systems/container_images` | 3 | 0 | 1-3 |
+| 267 | `std/systems/daemon` | 30 | 30 | 10330-10359 |
+| 268 | `std/systems/driver` | 30 | 30 | 10230-10259 |
+| 269 | `std/systems/engine` | 20 | 20 | 10360-10379 |
+| 270 | `std/systems/firmware` | 20 | 20 | 10260-10279 |
+| 271 | `std/systems/interrupts` | 20 | 20 | 8240-8259 |
+| 272 | `std/systems/kernel` | 30 | 30 | 10200-10229 |
+| 273 | `std/systems/process` | 30 | 30 | 10101-10130 |
+| 274 | `std/systems/simd` | 16 | 16 | 10980-10995 |
 <!-- err.vrg table: end -->
 
 ---

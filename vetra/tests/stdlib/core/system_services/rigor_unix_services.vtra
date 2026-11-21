@@ -1,7 +1,7 @@
 $lang: 9;
 # rigor_unix_services : unix_services against the host resource, termios, tty and syslog modules: every constant the host defines (values compared one by one),
 # tty.cfmakeraw and tty.cfmakecbreak over ten pseudo random attribute sets, passwd and group line parsing (expected from a split on colons), the syslog
-# mask macros and filter state, the resource limit checks and the error returns of the stubs.
+# mask macros and filter state, the resource limit checks and the error returns of the host calls.
 $import: $tk::testkit;
 $import: $sc::unix_services;
 $buf[uint8:512] ob;
@@ -383,7 +383,7 @@ $fn:"main"() -> int64 {
     gi("cc wrap", termios_cc_get(&a, 31) as int64, 44);
     gi("field six", termios_attrs_field(&a, 6, &v) as int64, 0);
     gi("field five", termios_attrs_field(&a, 5, &v) as int64, 1);
-    gi("tcgetattr", termios_tcgetattr(0, &a), 0 - ERR_UNIX_NOT_IMPLEMENTED);
+    gi("tcgetattr bad fd", unix_status_errno(termios_tcgetattr(999, &a)), 9);
     gdone("tty state");
     i <- 0;
     $while (i < 8) {
@@ -399,7 +399,6 @@ $fn:"main"() -> int64 {
     gi("filter debug", syslog_check(LOG_DEBUG, "x"), 1);
     gi("facility bits", syslog_check(LOG_USER + LOG_ERR, "x"), 0);
     gi("nul", syslog_check(LOG_ERR, "a\x00b"), 0 - ERR_UNIX_INVALID_ARGUMENT);
-    gi("send", syslog_send(LOG_ERR, "x"), 0 - ERR_UNIX_NOT_IMPLEMENTED);
     gi("send filtered", syslog_send(LOG_DEBUG, "x"), 1);
     syslog_setlogmask(255);
     gi("closed", syslog_is_open() as int64, 0);
@@ -431,13 +430,12 @@ $fn:"main"() -> int64 {
     $while (i < 16) { m <- m + (resource_supported(i) as int64); i += 1; }
     gi("supported", m, 15);
     gi("page", resource_getpagesize() as int64, 4096);
-    gi("getrlimit", resource_getrlimit(0, &r), 0 - ERR_UNIX_NOT_IMPLEMENTED);
+    gi("getrlimit", resource_getrlimit(0, &r), 0);
     gi("name nul", unix_name_valid("a\x00b") as int64, 0);
     gi("name ok", unix_name_valid("alice") as int64, 1);
     gi("name empty", unix_name_valid("") as int64, 1);
     gi("id max", unix_id_valid(4294967295) as int64, 1);
     gi("id over", unix_id_valid(4294967296) as int64, 0);
-    gi("pwnam", unix_getpwnam("root"), 0 - ERR_UNIX_NOT_IMPLEMENTED);
     gi("spwd", unix_getspnam("root"), 0 - ERR_UNIX_REMOVED_MODULE);
     gi("nis", unix_nis_maps(), 0 - ERR_UNIX_REMOVED_MODULE);
     gdone("limits");

@@ -137,3 +137,31 @@ $fn:"os_sys_sigmask"(uint64 how, uint64 set, &uint64 old) -> int64 {
 $fn:"os_sys_raise"(uint64 sig) -> int64 { $ret os_sys_kill(os_sys_getpid(), sig); }
 
 $fn:"os_sys_getrandom"(&[uint8] buf, uint64 flags) -> int64 { $ret $sys_call(OS_SYS_NR_GETRANDOM, buf.ptr, buf.len, flags); }
+
+# ---- terminal, descriptors, limits and sessions (Linux x86_64 numbers) ----
+$const: uint64 OS_SYS_NR_IOCTL <- 16;
+$const: uint64 OS_SYS_NR_POLL <- 7;
+$const: uint64 OS_SYS_NR_DUP <- 32;
+$const: uint64 OS_SYS_NR_DUP_ONTO <- 33;
+$const: uint64 OS_SYS_NR_SETSID <- 112;
+$const: uint64 OS_SYS_NR_GETRLIMIT <- 97;
+$const: uint64 OS_SYS_NR_GETRUSAGE <- 98;
+$const: uint64 OS_SYS_NR_SETRLIMIT <- 160;
+$const: uint64 OS_SYS_NR_PRLIMIT <- 302;
+
+# ioctl(fd, request, arg): arg is an integer or the address of the request's record; the result is >= 0 or the negated errno
+$fn:"os_sys_ioctl"(int64 fd, uint64 request, uint64 arg) -> int64 { $ret $sys_call(OS_SYS_NR_IOCTL, fd, request, arg); }
+# ioctl with the address of a record as argument
+$fn:"os_sys_ioctl_ptr"(int64 fd, uint64 request, ptr arg) -> int64 { $ret $sys_call(OS_SYS_NR_IOCTL, fd, request, arg); }
+$fn:"os_sys_dup"(int64 fd) -> int64 { $ret $sys_call(OS_SYS_NR_DUP, fd); }
+$fn:"os_sys_dup_onto"(int64 fd, int64 target) -> int64 { $ret $sys_call(OS_SYS_NR_DUP_ONTO, fd, target); }
+$fn:"os_sys_setsid"() -> int64 { $ret $sys_call(OS_SYS_NR_SETSID); }
+# poll(fds, count, timeout_ms): fds points at count records of 8 bytes (int32 fd, int16 events, int16 revents)
+$fn:"os_sys_poll"(ptr fds, uint64 count, int64 timeout_ms) -> int64 { $ret $sys_call(OS_SYS_NR_POLL, fds, count, timeout_ms); }
+# limits: lim points at two int64 (soft, hard); -1 is RLIM_INFINITY
+$fn:"os_sys_getrlimit"(uint64 resource, ptr lim) -> int64 { $ret $sys_call(OS_SYS_NR_GETRLIMIT, resource, lim); }
+$fn:"os_sys_setrlimit"(uint64 resource, ptr lim) -> int64 { $ret $sys_call(OS_SYS_NR_SETRLIMIT, resource, lim); }
+# prlimit(pid, resource, new, old): new and old are 0 or the address of two int64
+$fn:"os_sys_prlimit"(int64 pid, uint64 resource, ptr new_lim, ptr old_lim) -> int64 { $ret $sys_call(OS_SYS_NR_PRLIMIT, pid, resource, new_lim, old_lim); }
+# getrusage(who, buf): buf points at 18 int64 words (the kernel struct rusage: two timevals then 14 counters)
+$fn:"os_sys_getrusage"(int64 who, ptr buf) -> int64 { $ret $sys_call(OS_SYS_NR_GETRUSAGE, who, buf); }

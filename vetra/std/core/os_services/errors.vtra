@@ -1,7 +1,8 @@
 $lang: 1;
-# errors.vtra : the OsErrorKind statuses of os_services (doc section 9) and the platform stub (doc section 10).
-#   os_stub_status(&[uint8] name) -> int64     ERR_OS_UNSUPPORTED_PLATFORM for every name of os_function_names() (the functions that need a kernel or a live process), 0 for an unknown name
-#   os_function_names() -> &[uint8]            newline separated names of the stubbed functions
+# errors.vtra : the OsErrorKind statuses of os_services (doc section 9) and the availability of the documented function names on this target (doc section 10).
+#   os_function_status(&[uint8] name) -> int64   ERR_OS_UNSUPPORTED_PLATFORM for a name of os_function_names() (functions this target cannot provide, reasons in os_function_reason), 0 for every other name
+#   os_function_names() -> &[uint8]              newline separated names that are not available: walk fwalk (generators), popen (stream class), add_dll_directory startfile (Windows only), chflags (BSD only), plock (not provided by Linux)
+#   os_function_reason(&[uint8] name, &[uint8] out) -> int64   the reason text of an unavailable name (length), 0 for an available one
 #   os_strerror(int64 code, &[uint8] out) -> int64    the Linux text of the common errno values, length or -1
 # Values are registered in the module namespace of err.vrg (the document says PENDING).
 
@@ -14,10 +15,10 @@ $const: int64 ERR_OS_ENV_LOCKED <- 5;
 $const: int64 ERR_OS_PATH_MIXED_STYLE <- 6;
 
 $fn:"os_function_names"() -> &[uint8] {
-    $ret "getenv\nputenv\nunsetenv\nuname\nconfstr\nsysconf\npathconf\ngetlogin\nurandom\ngetrandom\ntimes\ngetloadavg\ncpu_count\nabort\nexit_now\nkill\nkillpg\nfork\nexec\nspawn_mode\nposix_spawn\nsystem\npopen\nwait_any\nwaitpid\nwaitid\nnice\nsched_yield\npidfd_open\ntimerfd_create\neventfd\nmemfd_create\nchroot\nchdir\ngetcwd\nadd_dll_directory\nstartfile\nunshare\nsetns\nplock\nlockf\naccess\nchmod\nchown\nchflags\nlink\nlistdir\nscandir\nstat\nlstat\nfstat\nmkdir\nmakedirs\nmkfifo\nmknod\nreadlink\nremove\nunlink\nremovedirs\nrmdir\nrename\nrenames\nreplace\nsymlink\ntruncate\nsync\nfsync\nutime\nwalk\nfwalk\nstatvfs\ngetxattr\nsetxattr\nposix_fallocate\ncopy_file_range\nsendfile\nsplice\nget_blocking\nset_blocking\nget_inheritable\nset_inheritable\nopen_fd\nclose\ndup\ndup_to\nfdopen\nlseek\nread\nwrite\npipe\ntcgetpgrp\ntcsetpgrp\ndevice_encoding\nexists\nlexists\nisfile\nisdir\nislink\nismount\nrealpath\nsamefile\ngetsize\ngetmtime\nexpanduser\nexpandvars\n";
+    $ret "walk\nfwalk\npopen\nadd_dll_directory\nstartfile\nchflags\nplock\n";
 }
 
-$fn:"os_stub_status"(&[uint8] name) -> int64 {
+$fn:"os_function_status"(&[uint8] name) -> int64 {
     $var: &[uint8] t <- os_function_names();
     $var: uint64 ls <- 0;
     $var: uint64 le <- 0;
@@ -59,4 +60,18 @@ $fn:"os_strerror"(int64 code, &[uint8] out) -> int64 {
     $if (code == 22) { $ret os_put_text("Invalid argument", out); }
     $if (code == 32) { $ret os_put_text("Broken pipe", out); }
     $ret -1;
+}
+$fn:"os_function_reason"(&[uint8] name, &[uint8] out) -> int64 {
+    $if (os_function_status(name) == 0) { $ret 0; }
+    $if (os_name_is(name, "walk") || os_name_is(name, "fwalk")) { $ret os_put_text("needs a generator over directory entries; the entries are available through os_sys_getdents and os_dirent_next", out); }
+    $if (os_name_is(name, "popen")) { $ret os_put_text("needs the PopenStream class; os_sys_spawn and os_sys_pipe give the parts", out); }
+    $if (os_name_is(name, "add_dll_directory") || os_name_is(name, "startfile")) { $ret os_put_text("Windows only; this target is not Windows", out); }
+    $if (os_name_is(name, "chflags")) { $ret os_put_text("BSD only; Linux has no file flags call", out); }
+    $ret os_put_text("not provided by the Linux kernel", out);
+}
+$fn:"os_name_is"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
 }

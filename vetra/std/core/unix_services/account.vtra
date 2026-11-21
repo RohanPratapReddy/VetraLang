@@ -1,7 +1,8 @@
 $lang: 1;
-# account.vtra : pwd and grp over text (doc 2). Parses passwd and group lines held in memory; the resolver lookups are stubs.
+# account.vtra : pwd and grp (doc 2): line parsing over text and the resolver lookups over the files source (/etc/passwd, /etc/group) of the host. NSS modules beyond files are not reachable (see GAPS).
 # Records hold byte ranges into the line, so no copy is made. Field order: passwd name:passwd:uid:gid:gecos:dir:shell, group name:passwd:gid:members.
 $import: ./errors;
+$import: $sc::os_services;
 $struct:Passwd {
     uint64 name_start; uint64 name_end; uint64 passwd_start; uint64 passwd_end; uint64 uid; uint64 gid;
     uint64 gecos_start; uint64 gecos_end; uint64 dir_start; uint64 dir_end; uint64 shell_start; uint64 shell_end;
@@ -85,13 +86,214 @@ $fn:"unix_name_valid"(&[uint8] name) -> bool {
 }
 # the id fits the 32 bit uid/gid width
 $fn:"unix_id_valid"(uint64 id) -> bool { $ret id <= 0xFFFFFFFF; }
-# resolver lookups and the removed spwd/nis modules
-$fn:"unix_getpwuid"(uint64 uid) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
-$fn:"unix_getpwnam"(&[uint8] name) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
-$fn:"unix_getpwall"() -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
-$fn:"unix_getgrgid"(uint64 gid) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
-$fn:"unix_getgrnam"(&[uint8] name) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
-$fn:"unix_getgrall"() -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+# ---- resolver lookups over the files source ----
+#   unix_getpwuid(uid, &[uint8] line, &Passwd p) -> int64    0 and the matching line copied into `line` (p holds byte ranges into it), ERR_UNIX_KEY_NOT_FOUND
+#   unix_getpwnam(name, line, p), unix_getgrgid(gid, line, g), unix_getgrnam(name, line, g)    same for the other keys
+#   unix_getpwall(&[uint8] db, &uint64 used) -> int64        the number of valid entries; the database text is copied into db (used bytes);
+#                                                            ERR_UNIX_OUT_OF_RANGE when it does not fit; walk it with unix_passwd_next / unix_group_next
+#   unix_passwd_next(&[uint8] db, uint64 used, &uint64 pos, &uint64 ls, &uint64 le, &Passwd p) -> int64   0 with the entry line db[ls:le], 1 at the end
+# Other statuses: ERR_UNIX_INVALID_ARGUMENT (NUL in a name, a line longer than the buffer holds is skipped), ERR_UNIX_OUT_OF_RANGE (id above 32 bits), the errno band (open, read).
+$const: int64 UNIX_KIND_PASSWD <- 0;
+$const: int64 UNIX_KIND_GROUP <- 1;
+$buf[uint8:4096] unix_chunk_text;
+$fn:"unix_bytes_equal"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# a database path: out gets the NUL terminated path of /etc/passwd (kind 0) or /etc/group (kind 1)
+$fn:"unix_db_path"(int64 kind, &[uint8] out) -> uint64 {
+    $var: str p <- "/etc/passwd";
+    $var: str g <- "/etc/group";
+    $var: uint64 i <- 0;
+    $if (kind == UNIX_KIND_PASSWD) { $while (i < p.len) { out[i] <- p[i]; i += 1; } }
+    $else { $while (i < g.len) { out[i] <- g[i]; i += 1; } }
+    out[i] <- 0;
+    $ret i + 1;
+}
+# comment and blank lines are not entries
+$fn:"unix_line_entry"(&[uint8] line) -> bool {
+    $if (line.len == 0) { $ret false; }
+    $if (line[0] == '#') { $ret false; }
+    $ret true;
+}
+$fn:"unix_line_matches"(&[uint8] line, int64 kind, uint64 key_num, &[uint8] key_name, bool by_name) -> bool {
+    $var: Passwd p;
+    $var: Group g;
+    $if (!unix_line_entry(line)) { $ret false; }
+    $if (kind == UNIX_KIND_PASSWD) {
+        $if (unix_passwd_parse(line, &p) != 0) { $ret false; }
+        $if (by_name) { $ret unix_bytes_equal(line[p.name_start:p.name_end], key_name); }
+        $ret p.uid == key_num;
+    }
+    $if (unix_group_parse(line, &g) != 0) { $ret false; }
+    $if (by_name) { $ret unix_bytes_equal(line[g.name_start:g.name_end], key_name); }
+    $ret g.gid == key_num;
+}
+# stream the file in 4096 byte chunks, assemble lines (longer than line_out: dropped) and stop at the first match
+$fn:"unix_db_scan"(int64 kind, uint64 key_num, &[uint8] key_name, bool by_name, &[uint8] line_out, &uint64 line_len) -> int64 {
+    $var: Arr[uint8:16] path;
+    $var: int64 fd <- 0;
+    $var: int64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: bool over <- false;
+    $var: bool end_line <- false;
+    $var: bool eof <- false;
+    $var: uint8 c <- 0;
+    $var: uint64 pl <- unix_db_path(kind, path[0:16]);
+    fd <- os_sys_open(path[0:pl], 0x80000, 0);
+    $if (fd < 0) { $ret unix_status_from_sys(fd); }
+    $while (!eof) {
+        n <- os_sys_read(fd, unix_chunk_text[0:4096]);
+        $if (n == 0 - 4) { $continue; }
+        $if (n < 0) { os_sys_close(fd); $ret unix_status_from_sys(n); }
+        $if (n == 0) { eof <- true; }
+        i <- 0;
+        $while (i < n as uint64 || (eof && i == 0)) {
+
+            end_line <- false;
+            $if (i < n as uint64) {
+                c <- unix_chunk_text[i];
+                i += 1;
+                $if (c == 10) { end_line <- true; }
+                $else {
+                    $if (at < line_out.len) { line_out[at] <- c; at += 1; } $else { over <- true; }
+                }
+            } $else {
+                # end of file: a last line without a line feed
+                end_line <- true;
+                i <- 1;
+            }
+            $if (end_line) {
+                $if (!over && unix_line_matches(line_out[0:at], kind, key_num, key_name, by_name)) {
+                    os_sys_close(fd);
+                    *line_len <- at;
+                    $ret 0;
+                }
+                at <- 0; over <- false;
+                $if (eof) { $break; }
+            }
+        }
+    }
+    os_sys_close(fd);
+    $ret 0 - ERR_UNIX_KEY_NOT_FOUND;
+}
+$fn:"unix_getpwuid"(uint64 uid, &[uint8] line, &Passwd p) -> int64 {
+    $var: uint64 len <- 0;
+    $var: int64 r <- 0;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (!unix_id_valid(uid)) { $ret 0 - ERR_UNIX_OUT_OF_RANGE; }
+    r <- unix_db_scan(UNIX_KIND_PASSWD, uid, line[0:0], false, line, &len);
+    $if (r != 0) { $ret r; }
+    $ret unix_passwd_parse(line[0:len], p);
+}
+$fn:"unix_getpwnam"(&[uint8] name, &[uint8] line, &Passwd p) -> int64 {
+    $var: uint64 len <- 0;
+    $var: int64 r <- 0;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (!unix_name_valid(name) || name.len == 0) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    r <- unix_db_scan(UNIX_KIND_PASSWD, 0, name, true, line, &len);
+    $if (r != 0) { $ret r; }
+    $ret unix_passwd_parse(line[0:len], p);
+}
+$fn:"unix_getgrgid"(uint64 gid, &[uint8] line, &Group g) -> int64 {
+    $var: uint64 len <- 0;
+    $var: int64 r <- 0;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (!unix_id_valid(gid)) { $ret 0 - ERR_UNIX_OUT_OF_RANGE; }
+    r <- unix_db_scan(UNIX_KIND_GROUP, gid, line[0:0], false, line, &len);
+    $if (r != 0) { $ret r; }
+    $ret unix_group_parse(line[0:len], g);
+}
+$fn:"unix_getgrnam"(&[uint8] name, &[uint8] line, &Group g) -> int64 {
+    $var: uint64 len <- 0;
+    $var: int64 r <- 0;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (!unix_name_valid(name) || name.len == 0) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    r <- unix_db_scan(UNIX_KIND_GROUP, 0, name, true, line, &len);
+    $if (r != 0) { $ret r; }
+    $ret unix_group_parse(line[0:len], g);
+}
+# copy the whole database file into db; the byte count, or a status
+$fn:"unix_db_load"(int64 kind, &[uint8] db) -> int64 {
+    $var: Arr[uint8:16] path;
+    $var: int64 fd <- 0;
+    $var: int64 n <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 pl <- unix_db_path(kind, path[0:16]);
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    fd <- os_sys_open(path[0:pl], 0x80000, 0);
+    $if (fd < 0) { $ret unix_status_from_sys(fd); }
+    $loop {
+        $if (got >= db.len) {
+            # full: more data means the buffer is too small
+            n <- os_sys_read(fd, unix_chunk_text[0:1]);
+            os_sys_close(fd);
+            $if (n > 0) { $ret 0 - ERR_UNIX_OUT_OF_RANGE; }
+            $ret got as int64;
+        }
+        n <- os_sys_read(fd, db[got:db.len]);
+        $if (n == 0 - 4) { $continue; }
+        $if (n < 0) { os_sys_close(fd); $ret unix_status_from_sys(n); }
+        $if (n == 0) { $break; }
+        got += n as uint64;
+    }
+    os_sys_close(fd);
+    $ret got as int64;
+}
+# next entry line of a loaded database: pos is the scan position (start at 0)
+$fn:"unix_db_next_line"(&[uint8] db, uint64 used, &uint64 pos, &uint64 ls, &uint64 le) -> bool {
+    $var: uint64 s <- *pos;
+    $var: uint64 e <- 0;
+    $while (s < used) {
+        e <- s;
+        $while (e < used && db[e] != 10) { e += 1; }
+        *pos <- e + 1;
+        $if (unix_line_entry(db[s:e])) { *ls <- s; *le <- e; $ret true; }
+        s <- e + 1;
+    }
+    *pos <- used;
+    $ret false;
+}
+$fn:"unix_passwd_next"(&[uint8] db, uint64 used, &uint64 pos, &uint64 ls, &uint64 le, &Passwd p) -> int64 {
+    $while (unix_db_next_line(db, used, pos, ls, le)) {
+        $if (unix_passwd_parse(db[*ls:*le], p) == 0) { $ret 0; }
+    }
+    $ret 1;
+}
+$fn:"unix_group_next"(&[uint8] db, uint64 used, &uint64 pos, &uint64 ls, &uint64 le, &Group g) -> int64 {
+    $while (unix_db_next_line(db, used, pos, ls, le)) {
+        $if (unix_group_parse(db[*ls:*le], g) == 0) { $ret 0; }
+    }
+    $ret 1;
+}
+$fn:"unix_getpwall"(&[uint8] db, &uint64 used) -> int64 {
+    $var: int64 n <- unix_db_load(UNIX_KIND_PASSWD, db);
+    $var: uint64 pos <- 0;
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $var: int64 count <- 0;
+    $var: Passwd p;
+    $if (n < 0) { $ret n; }
+    *used <- n as uint64;
+    $while (unix_passwd_next(db, n as uint64, &pos, &ls, &le, &p) == 0) { count += 1; }
+    $ret count;
+}
+$fn:"unix_getgrall"(&[uint8] db, &uint64 used) -> int64 {
+    $var: int64 n <- unix_db_load(UNIX_KIND_GROUP, db);
+    $var: uint64 pos <- 0;
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $var: int64 count <- 0;
+    $var: Group g;
+    $if (n < 0) { $ret n; }
+    *used <- n as uint64;
+    $while (unix_group_next(db, n as uint64, &pos, &ls, &le, &g) == 0) { count += 1; }
+    $ret count;
+}
+# the removed spwd and nis modules (document decision: removed upstream, password hashes stay with the credentials library)
 $fn:"unix_getspnam"(&[uint8] name) -> int64 { $ret 0 - ERR_UNIX_REMOVED_MODULE; }
 $fn:"unix_getspall"() -> int64 { $ret 0 - ERR_UNIX_REMOVED_MODULE; }
 $fn:"unix_nis_match"(&[uint8] key, &[uint8] map) -> int64 { $ret 0 - ERR_UNIX_REMOVED_MODULE; }

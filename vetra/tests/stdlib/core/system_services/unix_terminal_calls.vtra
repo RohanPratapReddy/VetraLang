@@ -1,0 +1,71 @@
+$lang: 1;
+# unix_terminal_calls : openpty, tcgetattr / tcsetattr, setraw, setcbreak, window size, flush, flow, break, drain on a pseudo terminal pair. Oracles are line discipline
+# behaviour of the kernel: in cooked mode the master write of CR reads back as LF on the slave and the typed text is echoed to the master; in raw mode neither happens.
+$import: $tk::testkit;
+$import: $sc::unix_services;
+$import: $sc::os_services;
+$buf[uint8:64] tb;
+$fn:"main"() -> int64 {
+    $var: int64 m <- 0; $var: int64 s <- 0; $var: int64 n <- 0; $var: int64 p <- 0;
+    $var: TermiosAttrs a; $var: TermiosAttrs b; $var: TermiosAttrs old; $var: WinSize w; $var: WinSize x;
+    $var: Arr[int64:2] pipe_fds; $var: Arr[uint8:8] raw; $var: Arr[uint8:8] pfd;
+    tk_init();
+    tk_check("openpty", pty_openpty(&m, &s) == 0 && m >= 3 && s >= 3 && m != s);
+    tk_check("get", termios_tcgetattr(s, &a) == 0);
+    tk_check("default cooked", (a.lflag & (ICANON | ECHO | ISIG)) == (ICANON | ECHO | ISIG) && (a.cflag & CSIZE) == CS8 && (a.iflag & ICRNL) != 0 && (a.oflag & OPOST) != 0);
+    tk_check("default chars", termios_cc_get(&a, VINTR) == 3 && termios_cc_get(&a, VEOF) == 4 && termios_cc_get(&a, VERASE) == 127 && termios_cc_get(&a, VMIN) == 1 && termios_cc_get(&a, VTIME) == 0 && termios_cc_get(&a, 20) == 0);
+    tk_check("speed codes", a.ospeed == (a.cflag & (CBAUD | CBAUDEX)) && a.ispeed == a.ospeed);
+    # cooked: CR from the master becomes LF, the master sees the echo
+    tb[0] <- 'h'; tb[1] <- 'i'; tb[2] <- 13;
+    tk_check("master write", os_sys_write(m, tb[0:3]) == 3);
+    tk_check("cooked read", os_sys_read(s, tb[8:16]) == 3 && tb[8] == 'h' && tb[9] == 'i' && tb[10] == 10);
+    n <- os_sys_read(m, tb[16:32]);
+    tk_check("cooked echo", n == 4 && tb[16] == 'h' && tb[17] == 'i' && tb[18] == 13 && tb[19] == 10);
+    # window size round trip through the pair
+    w.rows <- 24; w.cols <- 80; w.xpixel <- 640; w.ypixel <- 480;
+    tk_check("set winsize", termios_tcsetwinsize(m, &w) == 0);
+    tk_check("get winsize", termios_tcgetwinsize(s, &x) == 0 && x.rows == 24 && x.cols == 80 && x.xpixel == 640 && x.ypixel == 480);
+    w.rows <- 65535; w.cols <- 1; w.xpixel <- 0; w.ypixel <- 0;
+    tk_check("winsize limits", termios_tcsetwinsize(m, &w) == 0 && termios_tcgetwinsize(m, &x) == 0 && x.rows == 65535 && x.cols == 1);
+    w.rows <- 65536;
+    tk_check("winsize range", termios_tcsetwinsize(m, &w) == 0 - ERR_UNIX_OUT_OF_RANGE);
+    # setraw on the slave: attribute edits as the pure function and the kernel behaviour (no CR mapping, no echo)
+    tk_check("setraw", tty_setraw(s, TCSAFLUSH, &old) == 0 && old.lflag == a.lflag && old.iflag == a.iflag && old.cflag == a.cflag);
+    termios_copy(&a, &b); tty_cfmakeraw(&b);
+    tk_check("raw attrs", termios_tcgetattr(s, &a) == 0 && a.iflag == b.iflag && a.oflag == b.oflag && a.lflag == b.lflag && termios_mask_off(a.cflag, CBAUD | CBAUDEX | CIBAUD) == termios_mask_off(b.cflag, CBAUD | CBAUDEX | CIBAUD) && termios_cc_get(&a, VMIN) == 1 && termios_cc_get(&a, VTIME) == 0);
+    tk_check("raw flags", (a.lflag & (ICANON | ECHO | ISIG | IEXTEN)) == 0 && (a.oflag & OPOST) == 0 && (a.cflag & CSIZE) == CS8 && (a.iflag & (ICRNL | IXON | ISTRIP)) == 0);
+    tb[0] <- 'x'; tb[1] <- 13;
+    tk_check("raw write", os_sys_write(m, tb[0:2]) == 2);
+    tk_check("raw read", os_sys_read(s, tb[8:16]) == 2 && tb[8] == 'x' && tb[9] == 13);
+    pfd[0] <- m as uint8; pfd[1] <- 0; pfd[2] <- 0; pfd[3] <- 0; pfd[4] <- 1; pfd[5] <- 0; pfd[6] <- 0; pfd[7] <- 0;
+    tk_check("raw no echo", os_sys_poll(&pfd[0], 1, 0) == 0 && pfd[6] == 0);
+    # restore the previous attributes, then cbreak keeps signals and output processing but not canonical input or echo
+    tk_check("restore", termios_tcsetattr(s, TCSADRAIN, &old) == 0 && termios_tcgetattr(s, &a) == 0 && a.lflag == old.lflag && a.iflag == old.iflag && a.oflag == old.oflag);
+    tk_check("setcbreak", tty_setcbreak(s, TCSANOW, &b) == 0 && b.lflag == old.lflag);
+    tk_check("cbreak attrs", termios_tcgetattr(s, &a) == 0 && (a.lflag & (ICANON | ECHO)) == 0 && (a.lflag & ISIG) != 0 && (a.oflag & OPOST) != 0 && (a.iflag & ICRNL) != 0);
+    tk_check("restore again", termios_tcsetattr(s, TCSAFLUSH, &old) == 0);
+    # speed fields travel through the record: set a different output speed and read it back
+    termios_copy(&old, &b); b.ospeed <- B9600; b.ispeed <- B9600;
+    tk_check("speed set", termios_tcsetattr(s, TCSANOW, &b) == 0 && termios_tcgetattr(s, &a) == 0);
+    tk_check("speed kept", a.ospeed == B9600 && a.ispeed == B9600 && (a.cflag & CBAUD) == B9600);
+    b.ospeed <- B115200; b.ispeed <- B57600;
+    tk_check("speed split", termios_tcsetattr(s, TCSANOW, &b) == 0 && termios_tcgetattr(s, &a) == 0 && a.ospeed == B115200 && a.ispeed == B57600);
+    # flush, flow, break, drain
+    tk_check("flush in", termios_tcflush(s, TCIFLUSH) == 0);
+    tk_check("flush out", termios_tcflush(s, TCOFLUSH) == 0 && termios_tcflush(s, TCIOFLUSH) == 0);
+    tk_check("flow", termios_tcflow(s, TCOOFF) == 0 && termios_tcflow(s, TCOON) == 0);
+    tk_check("break", termios_tcsendbreak(s, 0) == 0);
+    tk_check("drain", termios_tcdrain(s) == 0);
+    # hostile arguments
+    tk_check("bad when", termios_tcsetattr(s, 3, &old) == 0 - ERR_UNIX_INVALID_ARGUMENT);
+    tk_check("bad queue", termios_tcflush(s, 3) == 0 - ERR_UNIX_INVALID_ARGUMENT);
+    tk_check("bad action", termios_tcflow(s, 4) == 0 - ERR_UNIX_INVALID_ARGUMENT);
+    # not a terminal: a pipe and a regular device
+    tk_check("pipe", os_sys_pipe(raw[0:8]) == 0);
+    p <- (raw[0] as int64);
+    tk_check("pipe notty", termios_tcgetattr(p, &a) == 0 - ERR_UNIX_NOT_A_TTY && termios_tcgetwinsize(p, &x) == 0 - ERR_UNIX_NOT_A_TTY && tty_setraw(p, TCSAFLUSH, &b) == 0 - ERR_UNIX_NOT_A_TTY && termios_tcdrain(p) == 0 - ERR_UNIX_NOT_A_TTY);
+    tk_check("bad fd", termios_tcgetattr(999, &a) == unix_status_from_sys(0 - 9) && unix_status_errno(termios_tcgetattr(999, &a)) == 9);
+    tk_check("closed", os_sys_close(m) == 0 && termios_tcgetattr(m, &a) == unix_status_from_sys(0 - 9));
+    tk_check("close slave", os_sys_close(s) == 0);
+    $ret tk_finish();
+}

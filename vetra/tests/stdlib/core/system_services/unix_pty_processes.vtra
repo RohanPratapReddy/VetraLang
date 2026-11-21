@@ -1,0 +1,50 @@
+$lang: 1;
+# unix_pty_processes : pty_fork and pty_spawn_capture. Oracles: the programs run are standard tools whose output is known (echo, printf, tty, sh exit codes); the line
+# discipline turns LF into CR LF on the pty; a missing program is exit status 127; the child of pty_fork has the slave as controlling terminal and descriptors 0 to 2.
+$import: $tk::testkit;
+$import: $sc::unix_services;
+$import: $sc::os_services;
+$buf[uint8:512] cap;
+$fn:"run"(str lines, &int64 status, &uint64 got) -> int64 {
+    $ret pty_spawn_capture(lines, cap[0:512], got, status);
+}
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: uint64 got <- 0; $var: int64 r <- 0; $var: uint64 pid <- 0; $var: int64 m <- 0; $var: Arr[uint8:64] b; $var: int64 n <- 0; $var: int64 ws <- 0;
+    tk_init();
+    r <- run("echo\nhi there", &st, &got);
+    tk_check("echo", r == 0 && st == 0 && got == 10 && cap[0] == 'h' && cap[1] == 'i' && cap[8] == 13 && cap[9] == 10);
+    r <- run("printf\na\\nb", &st, &got);
+    tk_check("crlf", r == 0 && st == 0 && got == 4 && cap[0] == 'a' && cap[1] == 13 && cap[2] == 10 && cap[3] == 'b');
+    r <- run("sh\n-c\nexit 3", &st, &got);
+    tk_check("exit code", r == 0 && st == 768 && got == 0 && os_wifexited(st) && os_wexitstatus(st) == 3);
+    r <- run("sh\n-c\nkill -9 $$", &st, &got);
+    tk_check("killed", r == 0 && os_wifsignaled(st) && os_wtermsig(st) == 9);
+    r <- run("no_such_program_vetra", &st, &got);
+    tk_check("not found", r == 0 && os_wexitstatus(st) == 127 && got == 0);
+    r <- run("/bin/echo\nabs", &st, &got);
+    tk_check("absolute path", r == 0 && st == 0 && got == 5 && cap[0] == 'a');
+    r <- run("/no/such/dir/prog", &st, &got);
+    tk_check("absolute missing", r == 0 && os_wexitstatus(st) == 127);
+    r <- run("tty", &st, &got);
+    tk_check("tty name", r == 0 && st == 0 && got >= 10 && cap[0] == '/' && cap[1] == 'd' && cap[5] == 'p' && cap[6] == 't' && cap[7] == 's' && cap[8] == '/');
+    r <- run("sh\n-c\nfor f in 0 1 2; do test -t $f || exit 9; done; exit 0", &st, &got);
+    tk_check("fd zero to two", r == 0 && st == 0);
+    r <- run("", &st, &got);
+    tk_check("empty argv", r == 0 - ERR_UNIX_INVALID_ARGUMENT);
+    r <- pty_spawn_capture("echo", cap[0:0], &got, &st);
+    tk_check("zero capture", r == 0 - ERR_UNIX_INVALID_ARGUMENT);
+    # pty_fork: the child writes through descriptor 1, the parent reads the master
+    r <- pty_fork(&pid, &m);
+    $if (pid == CHILD) {
+        b[0] <- 'o'; b[1] <- 'k'; b[2] <- 10;
+        os_sys_write(1, b[0:3]);
+        os_sys_exit(5);
+    }
+    tk_check("fork", r == 0 && pid > 0 && m >= 3);
+    n <- os_sys_read(m, b[0:16]);
+    tk_check("fork read", n == 4 && b[0] == 'o' && b[1] == 'k' && b[2] == 13 && b[3] == 10);
+    tk_check("fork wait", os_sys_wait(pid as int64, &ws, 0) == pid as int64 && os_wexitstatus(ws) == 5);
+    tk_check("fork eof", os_sys_read(m, b[0:16]) == 0 - 5);
+    os_sys_close(m);
+    $ret tk_finish();
+}

@@ -1,6 +1,8 @@
 $lang: 1;
-# resource.vtra : resource limit constants (Linux x86_64 values) and pure checks (doc 3). System calls are stubs.
+# resource.vtra : resource limit constants (Linux x86_64 values), pure checks and the real calls getrlimit, setrlimit, prlimit, getrusage (doc 3).
+# Statuses: 0, or 0 - ERR_UNIX_INVALID_ARGUMENT (unknown resource id, soft > hard), or the errno band of errors.vtra (EPERM, ESRCH, EFAULT); other targets answer ERR_UNIX_UNSUPPORTED_PLATFORM.
 $import: ./errors;
+$import: $sc::os_services;
 $const: int64 RLIM_INFINITY <- -1;
 $const: int64 RLIMIT_CPU <- 0; $const: int64 RLIMIT_FSIZE <- 1; $const: int64 RLIMIT_DATA <- 2; $const: int64 RLIMIT_STACK <- 3; $const: int64 RLIMIT_CORE <- 4;
 $const: int64 RLIMIT_RSS <- 5; $const: int64 RLIMIT_NPROC <- 6; $const: int64 RLIMIT_NOFILE <- 7; $const: int64 RLIMIT_OFILE <- 7; $const: int64 RLIMIT_MEMLOCK <- 8;
@@ -26,7 +28,46 @@ $fn:"resource_setrlimit_check"(int64 r, &Rlimit v) -> int64 {
     $ret 0;
 }
 $fn:"resource_getpagesize"() -> uint64 { $ret 4096; }
-$fn:"resource_getrlimit"(int64 r, &Rlimit out) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
-$fn:"resource_setrlimit"(int64 r, &Rlimit v) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
-$fn:"resource_prlimit"(uint64 pid, int64 r, &Rlimit out) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
-$fn:"resource_getrusage"(int64 who, &Rusage out) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+$fn:"resource_getrlimit"(int64 r, &Rlimit out) -> int64 {
+    $var: int64 x <- 0;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (!resource_supported(r)) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    x <- os_sys_getrlimit(r as uint64, out);
+    $ret unix_status_from_sys(x);
+}
+$fn:"resource_setrlimit"(int64 r, &Rlimit v) -> int64 {
+    $var: int64 c <- resource_setrlimit_check(r, v);
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (c != 0) { $ret c; }
+    $ret unix_status_from_sys(os_sys_setrlimit(r as uint64, v));
+}
+# prlimit(pid, resource, out): reads the limits of pid (0 = this process) into out
+$fn:"resource_prlimit"(uint64 pid, int64 r, &Rlimit out) -> int64 {
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (!resource_supported(r) || pid > 0x7FFFFFFF) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    $ret unix_status_from_sys(os_sys_prlimit(pid as int64, r as uint64, 0, out));
+}
+# prlimit with a new pair: sets v on pid and stores the previous pair in old
+$fn:"resource_prlimit_set"(uint64 pid, int64 r, &Rlimit v, &Rlimit old) -> int64 {
+    $var: int64 c <- resource_setrlimit_check(r, v);
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (c != 0) { $ret c; }
+    $if (pid > 0x7FFFFFFF) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    $ret unix_status_from_sys(os_sys_prlimit(pid as int64, r as uint64, v, old));
+}
+$fn:"resource_getrusage"(int64 who, &Rusage out) -> int64 {
+    $var: Arr[int64:18] w;
+    $var: int64 x <- 0;
+    $var: uint64 i <- 0;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (who != RUSAGE_SELF && who != RUSAGE_CHILDREN && who != RUSAGE_THREAD) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    $while (i < 18) { w[i] <- 0; i += 1; }
+    x <- os_sys_getrusage(who, &w[0]);
+    $if (x < 0) { $ret unix_status_from_sys(x); }
+    out.ru_utime_us <- (w[0] * 1000000 + w[1]) as uint64;
+    out.ru_stime_us <- (w[2] * 1000000 + w[3]) as uint64;
+    out.ru_maxrss <- w[4]; out.ru_ixrss <- w[5]; out.ru_idrss <- w[6]; out.ru_isrss <- w[7]; out.ru_minflt <- w[8]; out.ru_majflt <- w[9];
+    out.ru_nswap <- w[10]; out.ru_inblock <- w[11]; out.ru_oublock <- w[12]; out.ru_msgsnd <- w[13]; out.ru_msgrcv <- w[14];
+    out.ru_nsignals <- w[15]; out.ru_nvcsw <- w[16]; out.ru_nivcsw <- w[17];
+    $ret 0;
+}

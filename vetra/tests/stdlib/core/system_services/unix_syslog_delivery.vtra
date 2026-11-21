@@ -1,0 +1,95 @@
+$lang: 1;
+# unix_syslog_delivery : syslog_send to a unix datagram sink (abstract socket), the RFC 3164 text, the time stamp against known epochs (`date -u -d @N`), mask and option rules.
+$import: $tk::testkit;
+$import: $sc::unix_services;
+$import: $sc::os_services;
+$buf[uint8:2048] rx;
+$buf[uint8:64] st;
+$buf[uint8:1536] big;
+$fn:"stamp_is"(uint64 secs, str want) -> bool {
+    $var: uint64 n <- syslog_put_stamp(st[0:64], 0, secs);
+    $var: uint64 i <- 0;
+    $if (n != want.len) { $ret false; }
+    $while (i < n) { $if (st[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"rx_is"(int64 n, str want) -> bool {
+    $var: int64 i <- 0;
+    $if (n != want.len as int64) { $ret false; }
+    $while (i < n) { $if (rx[i as uint64] != want[i as uint64]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:112] addr; $var: uint64 i <- 0; $var: int64 fd <- 0; $var: int64 n <- 0; $var: Arr[uint8:20] sink; $var: Arr[uint8:2] one;
+    tk_init();
+    tk_check("stamp epoch", stamp_is(0, "Jan  1 00:00:00"));
+    tk_check("stamp leap day", stamp_is(951782400, "Feb 29 00:00:00") && stamp_is(1709251199, "Feb 29 23:59:59") && stamp_is(1078012800, "Feb 29 00:00:00"));
+    tk_check("stamp year ends", stamp_is(1735689599, "Dec 31 23:59:59") && stamp_is(4102444800, "Jan  1 00:00:00"));
+    tk_check("stamp mid", stamp_is(1700000000, "Nov 14 22:13:20"));
+    # sink: abstract unix datagram socket "\0vetra_syslog_sink"
+    sink[0] <- 0; i <- 0;
+    $var: str nm <- "vetra_syslog_sink";
+    $while (i < 17) { sink[1 + i] <- nm[i]; i += 1; }
+    i <- 0;
+    $while (i < 112) { addr[i] <- 0; i += 1; }
+    addr[0] <- 1;
+    i <- 0;
+    $while (i < 18) { addr[2 + i] <- sink[i]; i += 1; }
+    fd <- os_sys_socket(1, 2, 0);
+    tk_check("sink socket", fd >= 0 && os_sys_bind(fd, &addr[0], 20) == 0);
+    tk_check("set sink", syslog_set_sink(sink[0:18]) == 0 && syslog_set_ident("vetra_test") == 0);
+    tk_check("closed state", syslog_openlog(0, LOG_USER) == 0);
+    tk_check("send", syslog_send(LOG_INFO, "hello world") == 0);
+    n <- os_sys_recv(fd, rx[0:2048]);
+    tk_check("pri and ident", n > 30 && rx[0] == '<' && rx[1] == '1' && rx[2] == '4' && rx[3] == '>');
+    tk_check("text", rx_ends(n, "vetra_test: hello world"));
+    tk_check("stamp shape", rx[7] == ' ' && rx[10] == ' ' && rx[13] == ':' && rx[16] == ':' && rx[19] == ' ');
+    # facility ORed into the priority; LOG_PID adds [pid]
+    tk_check("pid option", syslog_openlog(LOG_PID, LOG_MAIL) == 0 && syslog_send(LOG_ERR, "boom") == 0);
+    n <- os_sys_recv(fd, rx[0:2048]);
+    tk_check("mail err", rx[0] == '<' && rx[1] == '1' && rx[2] == '9' && rx[3] == '>' && rx_has_pid(n));
+    tk_check("explicit facility", syslog_send(LOG_LOCAL3 | LOG_NOTICE, "x") == 0);
+    n <- os_sys_recv(fd, rx[0:2048]);
+    tk_check("local3 notice", rx[0] == '<' && rx[1] == '1' && rx[2] == '5' && rx[3] == '7' && rx[4] == '>');
+    # mask: filtered priorities are not delivered and answer 1
+    tk_check("mask", syslog_setlogmask(syslog_log_upto(LOG_WARNING)) == 255);
+    tk_check("filtered", syslog_send(LOG_INFO, "dropped") == 1 && syslog_send(LOG_WARNING, "kept") == 0);
+    n <- os_sys_recv(fd, rx[0:2048]);
+    tk_check("kept text", rx_ends(n, ": kept"));
+    syslog_setlogmask(255);
+    # hostile input
+    tk_check("nul text", syslog_send(LOG_ERR, "a\0b") == 0 - ERR_UNIX_INVALID_ARGUMENT);
+    tk_check("bad priority", syslog_send(1024, "x") == 0 - ERR_UNIX_INVALID_ARGUMENT);
+    i <- 0;
+    $while (i < 1500) { big[i] <- 97; i += 1; }
+    tk_check("long text cut", syslog_send(LOG_ERR, big[0:1500]) == 0);
+    n <- os_sys_recv(fd, rx[0:2048]);
+    tk_check("long cut", n > 1030 && n < 1100);
+    # no listener: a real connect error (ECONNREFUSED or ENOENT), not a canned answer
+    one[0] <- 0; one[1] <- 'n';
+    tk_check("sink path", syslog_set_sink(one[0:2]) == 0);
+    n <- syslog_send(LOG_ERR, "x");
+    tk_check("no listener", unix_status_errno(n) == 111 || unix_status_errno(n) == 2);
+    tk_check("closelog", syslog_set_sink(one[0:0]) == 0);
+    syslog_closelog();
+    tk_check("closed", !syslog_is_open());
+    os_sys_close(fd);
+    $ret tk_finish();
+}
+$fn:"rx_ends"(int64 n, str want) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $if (n < want.len as int64) { $ret false; }
+    s <- (n as uint64) - want.len;
+    $while (i < want.len) { $if (rx[s + i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# "[<digits>]: " after the ident
+$fn:"rx_has_pid"(int64 n) -> bool {
+    $var: int64 i <- 20;
+    $while (i < n) {
+        $if (rx[i as uint64] == '[' && rx[i as uint64 + 1] >= '1' && rx[i as uint64 + 1] <= '9') { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}

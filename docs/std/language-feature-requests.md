@@ -161,3 +161,11 @@ Each section lists the asks of that agent with the number of rows the feature un
 * Reflection and dynamic loading rows stay out of scope unless the owner reverses the exploit-class rule; the counts above show what that costs.
 * The rows of the projection class `other` need a reason in the module GAPS.md files before they can be planned.
 * The projection of unmapped rows is heuristic; the documented rows are the measured blockers. Writing GAPS.md rows for more units turns projected rows into documented ones.
+
+## Requests recorded by the host access wave (os_services, unix_services)
+
+* **user signal handlers on Linux x86_64**: `os_sys_sigaction` offers default and ignore only; a handler needs the `SA_RESTORER` trampoline (a `rt_sigreturn` stub the compiler can emit). Blocks window size change forwarding (SIGWINCH) in `pty_spawn` and handler-based `signal` of os_services.
+* **generators or iterators over directory entries**: `os.walk` and `os.fwalk` (names `walk`, `fwalk` of `os_function_names`); the entries themselves are available through `os_sys_getdents` and `os_dirent_next`.
+* **stream class over a child process**: `os.popen` (`PopenStream`); `os_sys_spawn`, `os_sys_pipe` and `os_sys_system` give the parts.
+* **dynamic loading of resolver modules**: `getpwnam` and friends over NSS sources beyond the files source (sssd, ldap, nscd sockets); the files source is built.
+* **local time zone for syslog stamps**: the datagram stamp is UTC until `zoneinfo` can answer the local offset.
