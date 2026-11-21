@@ -1,0 +1,428 @@
+# PART callable_expander
+# LEVEL L0
+# OWNER bootstrap-callables
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,generic_table,generic_expander,async_expander
+# PROVIDES cb_*
+# callable_expander.vtra : the lowering of language level 11 (spec/level_eleven_callables.md). One pass over the token region before the machine, async,
+# trait and generic expanders. `$callable` types become function pointer types (`$fn(float64) -> float64` for an inferred signature, the written
+# signature of `$callable[(types) -> type]`), the name of a function of the unit used as a value becomes its address, `$obj` references become
+# pointers to the struct (`&T` as a type, `&name` as a value) and `$ins` references become the address of one generated data block per class
+# (`ins__Name`, type `ptr`). Calls through a callable are the indirect calls of level 1. A stream without these words is left unchanged.
+
+$buf[uint8:CB_STATE_BYTES] cb_state;
+
+$fn:"cb_get"(int64 slot) -> int64 {
+    $ret load_i64(cb_state + slot * 8);
+}
+
+$fn:"cb_put"(int64 slot, int64 val) -> int64 {
+    store_i64(cb_state + slot * 8, val);
+    $ret val;
+}
+
+# cb_hash(rec) -> the hash of the text of an identifier or string token.
+$fn:"cb_hash"(int64 rec) -> int64 {
+    $ret hs_fnv(gt_text(rec), gt_tlen(rec));
+}
+
+# cb_has(tab, count, hash, stride) -> 1 when an entry of the table starts with the hash.
+$fn:"cb_has"(int64 tab, int64 count, int64 hash, int64 stride) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < count) {
+        $if (load_i64(tab + k * stride) == hash) {
+            $ret 1;
+        }
+        k <- k + 1;
+    }
+    $ret 0;
+}
+
+# cb_add(slot, count, max, hash, rec) -> 0; appends the pair (hash, rec) to the table in slot; the table is full: the limit is ignored (the name is then
+# treated as unknown, which the later passes report).
+$fn:"cb_add"(int64 slot, int64 count, int64 max, int64 hash, int64 rec) -> int64 {
+    $var: int64 n <- cb_get(count);
+    $if (n >= max || cb_has(cb_get(slot), n, hash, 16) != 0) {
+        $ret 0;
+    }
+    store_i64(cb_get(slot) + n * 16, hash);
+    store_i64(cb_get(slot) + n * 16 + 8, rec);
+    cb_put(count, n + 1);
+    $ret 0;
+}
+
+# cb_prescan(first, last) -> 0; the names of the functions and structs of the unit.
+$fn:"cb_prescan"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $var: int64 q <- 0;
+    $while (p < last) {
+        $if (gt_kind(p) == TK_KW_FN && gt_kind(p + TOK_BYTES) == TK_OP_COLON && gt_kind(p + 2 * TOK_BYTES) == TK_STR) {
+            cb_add(CBS_TFN, CBS_NFN, CB_FN_MAX, cb_hash(p + 2 * TOK_BYTES), p);
+        }
+        $if (gt_kind(p) == TK_KW_STRUCT) {
+            q <- p + TOK_BYTES;
+            $if (gt_kind(q) == TK_OP_COLON) {
+                q <- q + TOK_BYTES;
+            }
+            $if (gt_kind(q) == TK_IDENT) {
+                cb_add(CBS_TSTRUCT, CBS_NSTRUCT, CB_STRUCT_MAX, cb_hash(q), q);
+            }
+        }
+        p <- p + TOK_BYTES;
+    }
+    $ret 0;
+}
+
+# cb_args(open) -> the number of arguments of the call whose parenthesis opens at the record open.
+$fn:"cb_args"(int64 open) -> int64 {
+    $var: int64 end <- gt_balanced(open) - TOK_BYTES;
+    $var: int64 q <- open + TOK_BYTES;
+    $var: int64 cnt <- 1;
+    $var: int64 depth <- 0;
+    $if (q == end) {
+        $ret 0;
+    }
+    $while (q < end) {
+        $if (gt_kind(q) == TK_OP_LPAREN || gt_kind(q) == TK_OP_LBRACK || gt_kind(q) == TK_OP_LBRACE) {
+            depth <- depth + 1;
+        }
+        $if (gt_kind(q) == TK_OP_RPAREN || gt_kind(q) == TK_OP_RBRACK || gt_kind(q) == TK_OP_RBRACE) {
+            depth <- depth - 1;
+        }
+        $if (gt_kind(q) == TK_OP_COMMA && depth == 0) {
+            cnt <- cnt + 1;
+        }
+        q <- q + TOK_BYTES;
+    }
+    $ret cnt;
+}
+
+# cb_arity(name) -> the argument count of the calls `name(...)` in the body of the current function, -1 without a call; two calls with different
+# counts are the signature error at the second call.
+$fn:"cb_arity"(int64 name) -> int64 {
+    $var: int64 q <- cb_get(CBS_FSTART);
+    $var: int64 end <- cb_get(CBS_FEND);
+    $var: int64 hash <- cb_hash(name);
+    $var: int64 found <- -1;
+    $var: int64 cnt <- 0;
+    $while (q < end) {
+        $if (gt_kind(q) == TK_IDENT && gt_kind(q + TOK_BYTES) == TK_OP_LPAREN && gt_val(q) == gt_val(name) && cb_hash(q) == hash
+            && gt_kind(q - TOK_BYTES) != TK_OP_DOT && gt_kind(q - TOK_BYTES) != TK_OP_AMP) {
+            cnt <- cb_args(q + TOK_BYTES);
+            $if (found >= 0 && cnt != found) {
+                gt_fail(MSG_CALLABLE_SIGNATURE, q);
+            }
+            found <- cnt;
+        }
+        q <- q + TOK_BYTES;
+    }
+    $ret found;
+}
+
+# cb_sig(arity) -> 0; the default signature as text: `$fn(float64, ...) -> float64` with arity parameters (one when the arity is unknown).
+$fn:"cb_sig"(int64 arity) -> int64 {
+    $var: int64 k <- 0;
+    $if (arity < 0) {
+        arity <- 1;
+    }
+    $if (arity > CB_ARG_MAX) {
+        arity <- CB_ARG_MAX;
+    }
+    ay_text("$fn(");
+    $while (k < arity) {
+        $if (k > 0) {
+            ay_text(", ");
+        }
+        ay_text("float64");
+        k <- k + 1;
+    }
+    ay_text(") -> float64 ");
+    $ret 0;
+}
+
+# cb_callable(p) -> the address after the `$callable` type at p: the written signature `[(types) -> type]` becomes `$fn(types) -> type`, a bare
+# `$callable` takes its signature from the calls of the name that follows it (default one float64 argument and result). The name is remembered.
+$fn:"cb_callable"(int64 p) -> int64 {
+    $var: int64 q <- p + TOK_BYTES;
+    $var: int64 grp <- 0;
+    $var: int64 inner <- 0;
+    $var: int64 arrow <- 0;
+    $var: int64 arity <- -1;
+    ay_put(AYS_REF, p);
+    $if (gt_kind(q) == TK_OP_LBRACK) {
+        grp <- gt_balanced(q);
+        inner <- q + TOK_BYTES;
+        $if (gt_kind(inner) != TK_OP_LPAREN) {
+            gt_fail(MSG_CALLABLE_SYNTAX, q);
+        }
+        arrow <- gt_balanced(inner);
+        $if (gt_kind(arrow) != TK_OP_ARROW || arrow + 2 * TOK_BYTES >= grp) {
+            gt_fail(MSG_CALLABLE_SYNTAX, q);
+        }
+        ay_text("$fn");
+        ay_raw(inner, grp - TOK_BYTES);
+        $if (gt_kind(grp) == TK_IDENT) {
+            cb_add(CBS_TNAME, CBS_NNAME, CB_NAME_MAX, cb_hash(grp), grp);
+        }
+        $ret grp;
+    }
+    $if (gt_kind(q) == TK_IDENT) {
+        arity <- cb_arity(q);
+        cb_add(CBS_TNAME, CBS_NNAME, CB_NAME_MAX, cb_hash(q), q);
+    }
+    cb_sig(arity);
+    ay_flush();
+    $ret q;
+}
+
+# cb_class_text(rec) -> 0; checks the class or object name at rec (an identifier, or a string that spells one) and writes it as text.
+$fn:"cb_class_text"(int64 rec, int64 id) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 len <- gt_tlen(rec);
+    $if (gt_kind(rec) != TK_IDENT && gt_kind(rec) != TK_STR) {
+        gt_fail(id, rec);
+    }
+    $if (len == 0) {
+        gt_fail(id, rec);
+    }
+    $while (k < len) {
+        $if (lv_idc(load_u8(gt_text(rec) + k)) == 0) {
+            gt_fail(id, rec);
+        }
+        k <- k + 1;
+    }
+    $ret ay_name(rec);
+}
+
+# cb_tctx(p) -> 1 when the record p stands where a type is written: in the parameter list of a function, in the body of a struct, after `$var:`.
+$fn:"cb_tctx"(int64 p) -> int64 {
+    $if (p >= cb_get(CBS_HST) && p < cb_get(CBS_HDR)) {
+        $ret 1;
+    }
+    $if (p < cb_get(CBS_STRUCTEND)) {
+        $ret 1;
+    }
+    $ret gt_kind(p - TOK_BYTES) == TK_OP_COLON && gt_kind(p - 2 * TOK_BYTES) == TK_KW_VAR;
+}
+
+# cb_operand(p) -> the record of the name after the word at p (`::"name"`, or an identifier); the quoted form needs a string.
+$fn:"cb_operand"(int64 p) -> int64 {
+    $var: int64 q <- p + TOK_BYTES;
+    $if (gt_kind(q) == TK_OP_SCOPE) {
+        $if (gt_kind(q + TOK_BYTES) != TK_STR) {
+            gt_fail(MSG_OBJREF_SYNTAX, q);
+        }
+        $ret q + TOK_BYTES;
+    }
+    $if (gt_kind(q) != TK_IDENT) {
+        gt_fail(MSG_OBJREF_SYNTAX, q);
+    }
+    $ret q;
+}
+
+# cb_typed(next) -> 1 when the record after the operand of `$obj` or `$ins` shows that the word is a type: a parameter or field name, an array
+# length, a generic argument end.
+$fn:"cb_typed"(int64 next) -> int64 {
+    $var: int64 kind <- gt_kind(next);
+    $ret kind == TK_IDENT || kind == TK_OP_COLON || kind == TK_OP_RBRACK;
+}
+
+# cb_obj(p) -> the address after the `$obj` reference at p: a type `$obj T name` becomes `&T name`, a value `$obj name` becomes `&name`.
+$fn:"cb_obj"(int64 p) -> int64 {
+    $var: int64 nm <- cb_operand(p);
+    $var: int64 next <- nm + TOK_BYTES;
+    ay_put(AYS_REF, p);
+    $if (cb_typed(next) != 0 && cb_has(cb_get(CBS_TSTRUCT), cb_get(CBS_NSTRUCT), cb_hash(nm), 16) == 0) {
+        gt_fail(MSG_OBJREF_STRUCT, nm);
+    }
+    ay_text("&");
+    cb_class_text(nm, MSG_OBJREF_SYNTAX);
+    ay_text(" ");
+    ay_flush();
+    $ret next;
+}
+
+# cb_ins(p) -> the address after the `$ins` reference at p: a type becomes `ptr`; a value `$ins Class` becomes the data block `ins__Class`.
+$fn:"cb_ins"(int64 p) -> int64 {
+    $var: int64 nm <- cb_operand(p);
+    $var: int64 next <- nm + TOK_BYTES;
+    $var: int64 known <- cb_has(cb_get(CBS_TSTRUCT), cb_get(CBS_NSTRUCT), cb_hash(nm), 16);
+    ay_put(AYS_REF, p);
+    $if (cb_typed(next) != 0) {
+        $if (known == 0) {
+            gt_fail(MSG_INSREF_TABLE, nm);
+        }
+        ay_text("ptr ");
+        ay_flush();
+        $ret next;
+    }
+    $if (known == 0 && gt_kind(nm) == TK_IDENT && cb_tctx(p) != 0) {
+        ay_text("ptr ");
+        ay_name(nm);
+        ay_text(" ");
+        ay_flush();
+        $ret next;
+    }
+    $if (known == 0) {
+        gt_fail(MSG_INSREF_TABLE, nm);
+    }
+    cb_add(CBS_TCLASS, CBS_NCLASS, CB_CLASS_MAX, cb_hash(nm), nm);
+    ay_text("ins__");
+    cb_class_text(nm, MSG_OBJREF_SYNTAX);
+    ay_text(" ");
+    ay_flush();
+    $ret next;
+}
+
+# cb_function(p) -> 0; the record p is the `$fn` of a declaration: the header and the body of the function are remembered, the callable names of the
+# previous function are forgotten.
+$fn:"cb_function"(int64 p) -> int64 {
+    $var: int64 q <- p + 3 * TOK_BYTES;
+    cb_put(CBS_NNAME, 0);
+    $while (gt_kind(q) != TK_OP_LPAREN && gt_kind(q) != TK_EOF) {
+        q <- q + TOK_BYTES;
+    }
+    cb_put(CBS_HST, q);
+    q <- gt_balanced(q);
+    cb_put(CBS_HDR, q);
+    $while (gt_kind(q) != TK_OP_LBRACE && gt_kind(q) != TK_OP_SEMI && gt_kind(q) != TK_EOF) {
+        q <- q + TOK_BYTES;
+    }
+    cb_put(CBS_FSTART, q);
+    cb_put(CBS_FEND, q);
+    $if (gt_kind(q) == TK_OP_LBRACE) {
+        cb_put(CBS_FEND, gt_balanced(q));
+    }
+    $ret 0;
+}
+
+# cb_value(p) -> 1 when the identifier at p names a function of the unit and is used as a value (no call, no field, no address-of, no declaration).
+$fn:"cb_value"(int64 p) -> int64 {
+    $var: int64 prev <- gt_kind(p - TOK_BYTES);
+    $var: int64 next <- gt_kind(p + TOK_BYTES);
+    $if (cb_has(cb_get(CBS_TFN), cb_get(CBS_NFN), cb_hash(p), 16) == 0) {
+        $ret 0;
+    }
+    $if (next == TK_OP_LPAREN || next == TK_OP_LBRACK || next == TK_OP_ASSIGN) {
+        $ret 0;
+    }
+    $if (prev == TK_OP_AMP || prev == TK_OP_DOT || prev == TK_OP_COLON || prev == TK_OP_SCOPE) {
+        $ret 0;
+    }
+    $ret p >= cb_get(CBS_FSTART) && p < cb_get(CBS_FEND);
+}
+
+# cb_cmpop(kind) -> 1 for the six comparison operators.
+$fn:"cb_cmpop"(int64 kind) -> int64 {
+    $ret kind >= TK_OP_EQ && kind <= TK_OP_GE;
+}
+
+# cb_compare(p) -> 0; a callable name next to a comparison operator is the compare error.
+$fn:"cb_compare"(int64 p) -> int64 {
+    $if (gt_kind(p - TOK_BYTES) == TK_OP_DOT || cb_has(cb_get(CBS_TNAME), cb_get(CBS_NNAME), cb_hash(p), 16) == 0) {
+        $ret 0;
+    }
+    $if (cb_cmpop(gt_kind(p - TOK_BYTES)) != 0 || cb_cmpop(gt_kind(p + TOK_BYTES)) != 0) {
+        gt_fail(MSG_CALLABLE_COMPARE, p);
+    }
+    $ret 0;
+}
+
+# cb_blobs(last) -> 0; one data block per class reference that the unit uses as a value.
+$fn:"cb_blobs"(int64 last) -> int64 {
+    $var: int64 k <- 0;
+    ay_put(AYS_REF, last);
+    $while (k < cb_get(CBS_NCLASS)) {
+        ay_text("$buf[uint8:8] ins__");
+        ay_name(load_i64(cb_get(CBS_TCLASS) + k * 16 + 8));
+        ay_text(";\n");
+        k <- k + 1;
+    }
+    ay_flush();
+    $ret 0;
+}
+
+# cb_is(rec, text) -> 1 when the record is spelled text.
+$fn:"cb_is"(int64 rec, ptr text) -> int64 {
+    $ret sr_eq_slice(gt_text(rec), gt_tlen(rec), text, sr_len(text)) != 0;
+}
+
+# cb_struct(p) -> 0; the record p is `$struct`: the end of its body is remembered.
+$fn:"cb_struct"(int64 p) -> int64 {
+    $var: int64 q <- p;
+    cb_put(CBS_STRUCTEND, 0);
+    $while (gt_kind(q) != TK_OP_LBRACE && gt_kind(q) != TK_OP_SEMI && gt_kind(q) != TK_EOF) {
+        q <- q + TOK_BYTES;
+    }
+    $if (gt_kind(q) == TK_OP_LBRACE) {
+        cb_put(CBS_STRUCTEND, gt_balanced(q));
+    }
+    $ret 0;
+}
+
+# cb_step(p) -> the address after the token or construct at p, written to the output.
+$fn:"cb_step"(int64 p) -> int64 {
+    $var: int64 kind <- gt_kind(p);
+    $if (kind == TK_CB_WORD) {
+        cb_put(CBS_USED, cb_get(CBS_USED) + 1);
+        $if (cb_is(p, "$callable") != 0) {
+            $ret cb_callable(p);
+        }
+        $if (cb_is(p, "$obj") != 0) {
+            $ret cb_obj(p);
+        }
+        $ret cb_ins(p);
+    }
+    $if (kind == TK_KW_FN && gt_kind(p + TOK_BYTES) == TK_OP_COLON) {
+        cb_function(p);
+    }
+    $if (kind == TK_KW_STRUCT) {
+        cb_struct(p);
+    }
+    $if (kind == TK_IDENT) {
+        cb_compare(p);
+        $if (cb_value(p) != 0) {
+            ay_put(AYS_REF, p);
+            ay_text("&");
+            ay_flush();
+        }
+    }
+    gx_emit(p);
+    $ret p + TOK_BYTES;
+}
+
+# cb_run() -> 0; the pass over the token region of the unit: with a callable or reference word in it a new token run is appended and becomes the unit.
+$fn:"cb_run"() -> int64 {
+    $var: int64 first <- ar_at(RG_TOK, st_get(SL_LX_UFIRST) * TOK_BYTES);
+    $var: int64 last <- first + (st_get(SL_LX_UCOUNT) - 1) * TOK_BYTES;
+    $var: int64 p <- first;
+    $var: int64 start <- 0;
+    $var: int64 any <- 0;
+    gt_init();
+    $while (p < last) {
+        $if (gt_kind(p) == TK_CB_WORD) {
+            any <- 1;
+        }
+        p <- p + TOK_BYTES;
+    }
+    $if (any == 0) {
+        $ret 0;
+    }
+    sr_set(cb_state, 0, CB_STATE_BYTES);
+    sr_set(ay_state, 0, AY_STATE_BYTES);
+    cb_put(CBS_TFN, ar_alloc(RG_PERM, CB_FN_MAX * 16));
+    cb_put(CBS_TSTRUCT, ar_alloc(RG_PERM, CB_STRUCT_MAX * 16));
+    cb_put(CBS_TCLASS, ar_alloc(RG_PERM, CB_CLASS_MAX * 16));
+    cb_put(CBS_TNAME, ar_alloc(RG_PERM, CB_NAME_MAX * 16));
+    cb_prescan(first, last);
+    ay_put(AYS_REF, first);
+    start <- ar_used(RG_TOK) // TOK_BYTES;
+    p <- first;
+    $while (p < last) {
+        p <- cb_step(p);
+    }
+    cb_blobs(last);
+    gx_emit(last);
+    st_set(SL_LX_UFIRST, start);
+    st_set(SL_LX_UCOUNT, ar_used(RG_TOK) // TOK_BYTES - start);
+    $ret 0;
+}

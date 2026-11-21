@@ -1,0 +1,14 @@
+$fn:"sin_like"(float64 x) -> float64 { $ret x * 2.0; }
+$fn:"cos_like"(float64 x) -> float64 { $ret x + 1.0; }
+$fn:"affine"(float64 y, float64 slope) -> float64 { $ret y * 10.0 + slope; }
+$fn: "chain_rule"($callable *func, $var *args, $var **kwargs){
+    $var out <- func[0](*args[0], **kwargs[0]);
+    func.pop($idx:0); args.pop($idx:0); kwargs.pop($idx:0);
+    for ({f, ag, kag} <- {*func, *args, **kwargs}){ out <- f(out); }
+    $ret out;
+}
+$fn:"main"() -> int64 {
+    $var x <- 4.0;
+    $var c <- chain_rule({sin_like, cos_like, sin_like}, {{x}, {}, {}}, {{}, {}, {}});
+    $ret c as int64;
+}

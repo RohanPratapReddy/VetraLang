@@ -1,0 +1,13 @@
+$fn:"sin_like"(float64 x) -> float64 { $ret x * 2.0; }
+$fn:"cos_like"(float64 x) -> float64 { $ret x + 1.0; }
+$fn:"affine"(float64 y, float64 slope) -> float64 { $ret y * 10.0 + slope; }
+$fn: "superposition_rule"($var *const, $callable *func, $var *args, $var **kwargs){
+    $var out <- 0;
+    for ({c, f, ag, kag} <- {*const, *func, *args, **kwargs}){ out <- out + c * f(*ag, **kag); }
+    $ret out;
+}
+$fn:"main"() -> int64 {
+    $var x <- 2.0;
+    $var a <- superposition_rule({1.0}, {sin_like}, {{superposition_rule({1.0}, {cos_like}, {{x}}, {{}})}}, {{}});
+    $ret a as int64;
+}

@@ -1,0 +1,8 @@
+$fn:"sin_like"(float64 x) -> float64 { $ret x * 2.0; }
+$fn:"affine"(float64 y, float64 slope) -> float64 { $ret y * 10.0 + slope; }
+$fn:"f"($callable *func, $var *args, $var **kwargs){
+    $var out <- 0;
+    for ({g, a, k} <- {*func, *args, **kwargs}) { out <- out + g(*a, **k); }
+    $ret out;
+}
+$fn:"main"() -> int64 { $var x <- 1.0; $ret f({affine}, {{x}}, {{nope <- x}}) as int64; }

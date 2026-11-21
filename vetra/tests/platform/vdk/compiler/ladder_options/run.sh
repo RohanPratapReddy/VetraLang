@@ -68,7 +68,7 @@ reject() {
 usage lang_without_value ok.vtra -o o --lang
 usage lang_word ok.vtra -o o --lang x
 accept lang_two ok.vtra 7 --lang 2
-usage lang_four ok.vtra -o o --lang 11
+usage lang_four ok.vtra -o o --lang 13
 usage lang_negative ok.vtra -o o --lang -1
 usage lang_empty ok.vtra -o o --lang ""
 usage lang_fraction ok.vtra -o o --lang 1.0
@@ -77,13 +77,13 @@ usage lang_leading_blank ok.vtra -o o --lang " 1"
 usage lang_trailing_blank ok.vtra -o o --lang "1 "
 usage lang_plus ok.vtra -o o --lang +1
 usage lang_huge ok.vtra -o o --lang 99999999999999999999
-usage lang_last_value_wins_and_is_bad ok.vtra -o o --lang 1 --lang 11
+usage lang_last_value_wins_and_is_bad ok.vtra -o o --lang 1 --lang 13
 usage lang_value_looks_like_an_option ok.vtra -o o --lang --dump-tokens
 usage feat_without_value ok.vtra -o o --feat
 usage feat_zero ok.vtra -o o --feat F1.00
 usage feat_thirteen ok.vtra -o o --feat F1.13
 usage feat_one_digit ok.vtra -o o --feat F1.1
-usage feat_other_family ok.vtra -o o --feat F11.01
+usage feat_other_family ok.vtra -o o --feat F13.01
 usage feat_level_two_unknown_id ok.vtra -o o --feat F2.08
 usage feat_level_two_zero ok.vtra -o o --feat F2.00
 usage feat_level_three_unknown_id ok.vtra -o o --feat F3.08
@@ -256,7 +256,7 @@ dumpcase() {
     if [ "$dq" = 0 ] && cmp -s d2.out d2.want; then t_pass "dump.$dn"; else t_fail "dump.$dn" "exit $dq, $(head -c 150 d2.out | tr '\n' '|') $(head -c 100 d2.err)"; fi
 }
 printf '$lang: 2;\n$fn:"main"() -> int64 { $ret 7; }\n' > ok_pragma2.vtra
-printf '$lang: 11;\n$fn:"main"() -> int64 { $ret 7; }\n' > p4.vtra
+printf '$lang: 13;\n$fn:"main"() -> int64 { $ret 7; }\n' > p4.vtra
 printf '$lang: 1;\n$fn:"main"() -> int64 {\n    $match: 1 { _ => { } }\n    $ret 7;\n}\n' > p1m.vtra
 printf '$lang: 2;\n$fn:"main"() -> int64 { $ret 65; }\n' > p2.vtra
 accept pragma_two_alone p2.vtra 65

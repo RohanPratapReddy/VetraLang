@@ -1,0 +1,14 @@
+$fn:"sin_like"(float64 x) -> float64 { $ret x * 2.0; }
+$fn:"cos_like"(float64 x) -> float64 { $ret x + 1.0; }
+$fn:"affine"(float64 y, float64 slope) -> float64 { $ret y * 10.0 + slope; }
+$fn: "multivariate_product_rule"($callable *func, $var *args, $var **kwargs){
+    $var out = 1;
+    for ({f, ag, kag} <- {*func, *args, **kwargs}){ out <- out * f(*ag, **kag); }
+    $ret out;
+}
+$fn:"main"() -> int64 {
+    $var x <- 1.0;
+    $var y <- 2.0;
+    $var b <- multivariate_product_rule({sin_like, cos_like, affine}, {{x}, {x}, {y}}, {{}, {}, {slope <- x}});
+    $ret b as int64;
+}

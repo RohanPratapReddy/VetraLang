@@ -1,0 +1,1302 @@
+# PART pack_expander
+# LEVEL L0
+# OWNER bootstrap-packs
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,generic_table,generic_expander,async_expander
+# PROVIDES pk_*
+# pack_expander.vtra : the lowering of language level 12 (spec/level_twelve_packs.md), the port of the front end expander platform/vdk/frontend/packs to the
+# token stream of the compiler. A function with a pack parameter (`$var *name`, `$callable *name`, `$var **name`) is a template: every call with a distinct
+# pack shape (counts, callee names, keyword names) gets one instance function `<function>__<shape>` with ordinary parameters, the body unrolled (lockstep `for`
+# over packs, `pop($idx:n)`, `pack[n]`, splat calls). Call syntax: one brace group per pack parameter, in parameter order. Rounds repeat until no template call is
+# left (innermost calls first); the last pass removes the templates and rewrites the untyped declarations `$var x <- v` (feature varinit). The pass runs before
+# the callable pass, so callable variables of an instance are `$callable` parameters that level 11 lowers. A stream without packs is left unchanged.
+
+$buf[uint8:PK_STATE_BYTES] pk_state;
+$buf[uint8:32] pk_numbuf;
+$buf[uint8:1100] pk_namebuf;
+
+$fn:"pk_get"(int64 slot) -> int64 {
+    $ret load_i64(pk_state + slot * 8);
+}
+
+$fn:"pk_put"(int64 slot, int64 val) -> int64 {
+    store_i64(pk_state + slot * 8, val);
+    $ret val;
+}
+
+# pk_w(slot, i) -> word i of the table whose address is in slot; pk_s stores it.
+$fn:"pk_w"(int64 slot, int64 i) -> int64 {
+    $ret load_i64(pk_get(slot) + i * 8);
+}
+
+$fn:"pk_s"(int64 slot, int64 i, int64 val) -> int64 {
+    store_i64(pk_get(slot) + i * 8, val);
+    $ret val;
+}
+
+# pk_fail(code, rec) -> never returns; the pack diagnostic of the front end code (1 .. 9, 11) at the record.
+$fn:"pk_fail"(int64 code, int64 rec) -> int64 {
+    $if (code == 1) { gt_fail(MSG_PACK_LENGTH, rec); }
+    $if (code == 2) { gt_fail(MSG_PACK_POSITION, rec); }
+    $if (code == 3) { gt_fail(MSG_PACK_CALLABLE, rec); }
+    $if (code == 4) { gt_fail(MSG_PACK_SHAPE, rec); }
+    $if (code == 5) { gt_fail(MSG_PACK_KEYWORD, rec); }
+    $if (code == 6) { gt_fail(MSG_PACK_VALUE, rec); }
+    $if (code == 7) { gt_fail(MSG_PACK_LOCKSTEP, rec); }
+    $if (code == 8) { gt_fail(MSG_PACK_NAME, rec); }
+    $if (code == 9) { gt_fail(MSG_PACK_LIMIT, rec); }
+    $ret gt_fail(MSG_PACK_KIND, rec);
+}
+
+# pk_blame(code) -> never returns; the diagnostic at the call or template that is being worked on.
+$fn:"pk_blame"(int64 code) -> int64 {
+    $ret pk_fail(code, pk_get(PKS_BLAME));
+}
+
+# pk_text(rec, text) -> 1 when the identifier or word record is spelled text.
+$fn:"pk_text"(int64 rec, ptr text) -> int64 {
+    $ret sr_eq_slice(gt_text(rec), gt_tlen(rec), text, sr_len(text)) != 0;
+}
+
+# pk_same(a, b) -> 1 when two identifier records are spelled alike.
+$fn:"pk_same"(int64 a, int64 b) -> int64 {
+    $ret gt_kind(a) == TK_IDENT && gt_kind(b) == TK_IDENT && sr_eq_slice(gt_text(a), gt_tlen(a), gt_text(b), gt_tlen(b)) != 0;
+}
+
+# pk_close(open) -> the record of the bracket that closes the group opening at the record open.
+$fn:"pk_close"(int64 open) -> int64 {
+    $ret gt_balanced(open) - TOK_BYTES;
+}
+
+# pk_comma(a, to) -> the first record of a top level comma in a .. to, or to.
+$fn:"pk_comma"(int64 a, int64 to) -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 kind <- 0;
+    $while (a < to) {
+        kind <- gt_kind(a);
+        $if (kind == TK_OP_LPAREN || kind == TK_OP_LBRACK || kind == TK_OP_LBRACE) {
+            depth <- depth + 1;
+        }
+        $if (kind == TK_OP_RPAREN || kind == TK_OP_RBRACK || kind == TK_OP_RBRACE) {
+            depth <- depth - 1;
+        }
+        $if (kind == TK_OP_COMMA && depth == 0) {
+            $ret a;
+        }
+        a <- a + TOK_BYTES;
+    }
+    $ret to;
+}
+
+# pk_stars(rec) -> the number of star tokens (0, 1 or 2) that start at the record.
+$fn:"pk_stars"(int64 rec) -> int64 {
+    $if (gt_kind(rec) != TK_OP_STAR) {
+        $ret 0;
+    }
+    $if (gt_kind(rec + TOK_BYTES) == TK_OP_STAR) {
+        $ret 2;
+    }
+    $ret 1;
+}
+
+# ---- output text
+
+# pk_num(n) -> 0; the decimal number n as text.
+$fn:"pk_num"(int64 n) -> int64 {
+    $var: int64 len <- 0;
+    $var: int64 k <- 0;
+    $var: int64 tmp <- n;
+    $if (n == 0) {
+        store_u8(pk_numbuf, CH_0);
+        len <- 1;
+    }
+    $while (tmp > 0) {
+        len <- len + 1;
+        tmp <- tmp // 10;
+    }
+    tmp <- n;
+    k <- len;
+    $while (tmp > 0) {
+        k <- k - 1;
+        store_u8(pk_numbuf + k, CH_0 + tmp % 10);
+        tmp <- tmp // 10;
+    }
+    $ret ay_put_bytes(pk_numbuf, len);
+}
+
+# pk_wname(t) -> 0; `template__shape` as text. A name longer than the 60 bytes of an identifier keeps its first 40 bytes and ends in `__h` and the 16 hex digits of
+# the hash of the whole name, so equal shapes still give equal names.
+$fn:"pk_wname"(int64 t) -> int64 {
+    $var: int64 nm <- pk_tw(t, 0);
+    $var: int64 n <- gt_tlen(nm);
+    $var: int64 len <- 0;
+    $var: int64 h <- 0;
+    $var: int64 k <- 0;
+    $var: int64 d <- 0;
+    sr_copy(pk_namebuf, gt_text(nm), n);
+    store_u8(pk_namebuf + n, CH_UNDERSCORE);
+    store_u8(pk_namebuf + n + 1, CH_UNDERSCORE);
+    sr_copy(pk_namebuf + n + 2, pk_get(PKS_SH), pk_get(PKS_SHL));
+    len <- n + 2 + pk_get(PKS_SHL);
+    $if (len <= 60) {
+        $ret ay_put_bytes(pk_namebuf, len);
+    }
+    h <- hs_fnv(pk_namebuf, len);
+    ay_put_bytes(pk_namebuf, 40);
+    ay_text("__h");
+    k <- 60;
+    $while (k > 0) {
+        k <- k - 4;
+        d <- (h >&s k) & 15;
+        $if (d < 10) {
+            store_u8(pk_numbuf, CH_0 + d);
+        } $else {
+            store_u8(pk_numbuf, 87 + d);
+        }
+        ay_put_bytes(pk_numbuf, 1);
+    }
+    $ret 0;
+}
+
+# pk_wparam(t, k, orig, j, cd) -> 0; the parameter of value j of element orig of pack k: `pack_orig_j`, or `pack_orig_name` for a keyword pack.
+$fn:"pk_wparam"(int64 t, int64 k, int64 orig, int64 j, int64 cd) -> int64 {
+    $var: int64 x <- load_i64(cd + (PKC_X + k * PK_EMAX + orig) * 8) + j;
+    ay_name(pk_w(PKS_TT, t * PK_TREC + 8 + k * 3 + 2) - TOK_BYTES);
+    ay_text("_");
+    pk_num(orig);
+    ay_text("_");
+    $if (pk_w(PKS_TT, t * PK_TREC + 8 + k * 3) == 3) {
+        ay_name(load_i64(cd + (PKC_XS + x * 3 + 2) * 8));
+    } $else {
+        pk_num(j);
+    }
+    ay_text(" ");
+    $ret ay_flush();
+}
+
+# pk_wcvar(t, k, orig) -> 0; the parameter of a callable variable element: `pack_orig`.
+$fn:"pk_wcvar"(int64 t, int64 k, int64 orig) -> int64 {
+    ay_name(pk_w(PKS_TT, t * PK_TREC + 8 + k * 3 + 2) - TOK_BYTES);
+    ay_text("_");
+    pk_num(orig);
+    ay_text(" ");
+    $ret ay_flush();
+}
+
+# ---- templates
+
+# pk_classify(s, e) -> the kind of the parameter in the records s .. e: 1 `$var *name`, 2 `$callable *name`, 3 `$var **name`, 99 `$callable **name`, 0 ordinary.
+$fn:"pk_classify"(int64 s, int64 e) -> int64 {
+    $var: int64 st <- 0;
+    $if (e == s + 3 * TOK_BYTES || e == s + 4 * TOK_BYTES) {
+        st <- pk_stars(s + TOK_BYTES);
+        $if (st == 0 || e != s + (2 + st) * TOK_BYTES || gt_kind(e - TOK_BYTES) != TK_IDENT) {
+            $ret 0;
+        }
+        $if (gt_kind(s) == TK_KW_VAR) {
+            $if (st == 1) {
+                $ret 1;
+            }
+            $ret 3;
+        }
+        $if (gt_kind(s) == TK_CB_WORD && pk_text(s, "$callable") != 0) {
+            $if (st == 1) {
+                $ret 2;
+            }
+            $ret 99;
+        }
+    }
+    $ret 0;
+}
+
+# pk_param(t, k) -> the address of the three words of parameter k of template t: kind, first record, end record.
+$fn:"pk_param"(int64 t, int64 k) -> int64 {
+    $ret pk_get(PKS_TT) + (t * PK_TREC + 8 + k * 3) * 8;
+}
+
+# pk_tw(t, i) -> word i of the header of template t: 0 name, 1 `$fn`, 2 open, 3 close, 4 body, 5 end, 6 parameters, 7 ordinary parameters.
+$fn:"pk_tw"(int64 t, int64 i) -> int64 {
+    $ret pk_w(PKS_TT, t * PK_TREC + i);
+}
+
+# pk_header(p, last) -> 0 when the `$fn` at p is no template, else 1 and the template is entered (the classified parameters, the body).
+$fn:"pk_header"(int64 p, int64 last) -> int64 {
+    $var: int64 open <- p + 3 * TOK_BYTES;
+    $var: int64 close <- pk_close(open);
+    $var: int64 body <- close + TOK_BYTES;
+    $var: int64 s <- open + TOK_BYTES;
+    $var: int64 ce <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 k <- 0;
+    $var: int64 packs <- 0;
+    $var: int64 seen <- 0;
+    $var: int64 t <- pk_get(PKS_NT);
+    $var: int64 at <- 0;
+    $while (gt_kind(body) != TK_OP_LBRACE && gt_kind(body) != TK_OP_SEMI && body < last) {
+        body <- body + TOK_BYTES;
+    }
+    $if (gt_kind(body) != TK_OP_LBRACE) {
+        $ret 0;
+    }
+    pk_put(PKS_BLAME, p);
+    at <- pk_get(PKS_TT) + t * PK_TREC * 8;
+    $while (s < close) {
+        ce <- pk_comma(s, close);
+        kind <- pk_classify(s, ce);
+        $if (kind == 99 || (kind == 0 && seen != 0)) {
+            pk_blame(11);
+        }
+        $if (kind != 0) {
+            packs <- 1;
+            seen <- 1;
+        }
+        $if (k >= PK_PMAX) {
+            pk_blame(9);
+        }
+        store_i64(at + (8 + k * 3) * 8, kind);
+        store_i64(at + (8 + k * 3 + 1) * 8, s);
+        store_i64(at + (8 + k * 3 + 2) * 8, ce);
+        k <- k + 1;
+        s <- ce + TOK_BYTES;
+    }
+    $if (packs == 0) {
+        $ret 0;
+    }
+    $if (t >= PK_TMAX) {
+        pk_blame(9);
+    }
+    store_i64(at, p + 2 * TOK_BYTES);
+    store_i64(at + 8, p);
+    store_i64(at + 16, open);
+    store_i64(at + 24, close);
+    store_i64(at + 32, body);
+    store_i64(at + 40, pk_close(body));
+    store_i64(at + 48, k);
+    k <- 0;
+    $while (k < load_i64(at + 48) && load_i64(at + (8 + k * 3) * 8) == 0) {
+        k <- k + 1;
+    }
+    store_i64(at + 56, k);
+    pk_put(PKS_NT, t + 1);
+    $ret 1;
+}
+
+# pk_scan(first, last) -> the number of templates of the stream: top level functions with a pack parameter.
+$fn:"pk_scan"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $var: int64 depth <- 0;
+    pk_put(PKS_NT, 0);
+    $while (p < last) {
+        $if (gt_kind(p) == TK_OP_LBRACE) {
+            depth <- depth + 1;
+        }
+        $if (gt_kind(p) == TK_OP_RBRACE) {
+            depth <- depth - 1;
+        }
+        $if (depth == 0 && gt_kind(p) == TK_KW_FN && gt_kind(p + TOK_BYTES) == TK_OP_COLON && gt_kind(p + 2 * TOK_BYTES) == TK_STR
+            && gt_kind(p + 3 * TOK_BYTES) == TK_OP_LPAREN) {
+            $if (pk_header(p, last) != 0) {
+                p <- pk_tw(pk_get(PKS_NT) - 1, 5);
+            }
+        }
+        p <- p + TOK_BYTES;
+    }
+    $ret pk_get(PKS_NT);
+}
+
+# pk_name_is(str, id) -> 1 when the string record spells the identifier record.
+$fn:"pk_name_is"(int64 str, int64 id) -> int64 {
+    $ret gt_kind(str) == TK_STR && gt_kind(id) == TK_IDENT && sr_eq_slice(gt_text(str), gt_tlen(str), gt_text(id), gt_tlen(id)) != 0;
+}
+
+# pk_tfind(id) -> the template named by the identifier record, or -1.
+$fn:"pk_tfind"(int64 id) -> int64 {
+    $var: int64 t <- 0;
+    $while (t < pk_get(PKS_NT)) {
+        $if (pk_name_is(pk_tw(t, 0), id) != 0) {
+            $ret t;
+        }
+        t <- t + 1;
+    }
+    $ret -1;
+}
+
+# pk_find_fn(id, first, last) -> the record of the parenthesis of the parameter list of the function named by the identifier, or 0.
+$fn:"pk_find_fn"(int64 id, int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $while (p + 3 * TOK_BYTES < last) {
+        $if (gt_kind(p) == TK_KW_FN && gt_kind(p + TOK_BYTES) == TK_OP_COLON && pk_name_is(p + 2 * TOK_BYTES, id) != 0
+            && gt_kind(p + 3 * TOK_BYTES) == TK_OP_LPAREN) {
+            $ret p + 3 * TOK_BYTES;
+        }
+        p <- p + TOK_BYTES;
+    }
+    $ret 0;
+}
+
+# pk_callee(id) -> the parenthesis of the parameter list of the function of the stream named by the identifier, or 0.
+$fn:"pk_callee"(int64 id) -> int64 {
+    $ret pk_find_fn(id, pk_get(PKS_FIRST), pk_get(PKS_LAST));
+}
+
+# pk_param_name(open, want) -> the identifier record of parameter number want of the list that opens at the record open, or 0.
+$fn:"pk_param_name"(int64 open, int64 want) -> int64 {
+    $var: int64 close <- pk_close(open);
+    $var: int64 s <- open + TOK_BYTES;
+    $var: int64 ce <- 0;
+    $var: int64 k <- 0;
+    $var: int64 nm <- 0;
+    $while (s < close) {
+        ce <- pk_comma(s, close);
+        $if (k == want) {
+            $while (s < ce && gt_kind(s) != TK_OP_ASSIGN) {
+                $if (gt_kind(s) == TK_IDENT) {
+                    nm <- s;
+                }
+                s <- s + TOK_BYTES;
+            }
+            $ret nm;
+        }
+        k <- k + 1;
+        s <- ce + TOK_BYTES;
+    }
+    $ret 0;
+}
+
+# ---- the shapes of the calls
+
+# pk_add_x(cd, s, e, nm) -> 0; registers an expression of the call (its records s .. e and the keyword name record nm, or 0).
+$fn:"pk_add_x"(int64 cd, int64 s, int64 e, int64 nm) -> int64 {
+    $var: int64 x <- load_i64(cd + PKC_XN * 8);
+    $if (x >= PK_XMAX) {
+        pk_blame(9);
+    }
+    store_i64(cd + (PKC_XS + x * 3) * 8, s);
+    store_i64(cd + (PKC_XS + x * 3 + 1) * 8, e);
+    store_i64(cd + (PKC_XS + x * 3 + 2) * 8, nm);
+    store_i64(cd + PKC_XN * 8, x + 1);
+    $ret 0;
+}
+
+# pk_elem(cd, k, idx, s, e) -> 0; the element idx of pack k in the records s .. e: a group `{ ... }` or one bare expression (a function name for a callable pack).
+$fn:"pk_elem"(int64 cd, int64 k, int64 idx, int64 s, int64 e) -> int64 {
+    $var: int64 kind <- load_i64(pk_param(load_i64(cd), k));
+    $var: int64 group <- 0;
+    $var: int64 m <- 0;
+    $var: int64 a <- 0;
+    $var: int64 ce <- 0;
+    $var: int64 hi <- e - TOK_BYTES;
+    $var: int64 at <- k * PK_EMAX + idx;
+    store_i64(cd + (PKC_X + at) * 8, load_i64(cd + PKC_XN * 8));
+    $if (e > s + TOK_BYTES && gt_kind(s) == TK_OP_LBRACE && pk_close(s) == hi) {
+        group <- 1;
+    }
+    $if (kind == 2) {
+        $if (group != 0 || e != s + TOK_BYTES || gt_kind(s) != TK_IDENT) {
+            pk_blame(3);
+        }
+        pk_add_x(cd, s, e, 0);
+        store_i64(cd + (PKC_M + at) * 8, 1);
+        store_i64(cd + (PKC_V + at) * 8, pk_callee(s) == 0);
+        $ret 0;
+    }
+    $if (kind == 3 && group == 0) {
+        pk_blame(11);
+    }
+    $if (group == 0) {
+        pk_add_x(cd, s, e, 0);
+        store_i64(cd + (PKC_M + at) * 8, 1);
+        $ret 0;
+    }
+    a <- s + TOK_BYTES;
+    $while (a < hi) {
+        ce <- pk_comma(a, hi);
+        $if (kind == 3) {
+            $if (ce <= a + 2 * TOK_BYTES || gt_kind(a) != TK_IDENT || gt_kind(a + TOK_BYTES) != TK_OP_ASSIGN) {
+                pk_blame(11);
+            }
+            pk_add_x(cd, a + 2 * TOK_BYTES, ce, a);
+        } $else {
+            $if (ce == a) {
+                pk_blame(11);
+            }
+            pk_add_x(cd, a, ce, 0);
+        }
+        m <- m + 1;
+        a <- ce + TOK_BYTES;
+    }
+    store_i64(cd + (PKC_M + at) * 8, m);
+    $ret 0;
+}
+
+# pk_parse(t, cd, o) -> 0; the call of template t whose parenthesis opens at the record o is read into the descriptor cd; the fixed arguments are kept in the
+# table PKS_FIX (first and end record per parameter).
+$fn:"pk_parse"(int64 t, int64 cd, int64 o) -> int64 {
+    $var: int64 c <- pk_close(o);
+    $var: int64 np <- pk_tw(t, 6);
+    $var: int64 nf <- pk_tw(t, 7);
+    $var: int64 a <- o + TOK_BYTES;
+    $var: int64 ce <- 0;
+    $var: int64 k <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 es <- 0;
+    $var: int64 ee <- 0;
+    $var: int64 q <- 0;
+    sr_set(cd, 0, PKC_XS * 8);
+    store_i64(cd, t);
+    $while (a < c) {
+        ce <- pk_comma(a, c);
+        $if (k >= np) {
+            pk_blame(4);
+        }
+        $if (k < nf) {
+            pk_s(PKS_FIX, k * 2, a);
+            pk_s(PKS_FIX, k * 2 + 1, ce);
+        } $else {
+            $if (ce <= a + TOK_BYTES || gt_kind(a) != TK_OP_LBRACE || pk_close(a) != ce - TOK_BYTES) {
+                pk_blame(11);
+            }
+            idx <- 0;
+            es <- a + TOK_BYTES;
+            q <- ce - TOK_BYTES;
+            $while (es < q) {
+                ee <- pk_comma(es, q);
+                $if (idx >= PK_EMAX) {
+                    pk_blame(9);
+                }
+                pk_elem(cd, k, idx, es, ee);
+                idx <- idx + 1;
+                es <- ee + TOK_BYTES;
+            }
+            store_i64(cd + (PKC_PN + k) * 8, idx);
+        }
+        k <- k + 1;
+        a <- ce + TOK_BYTES;
+    }
+    $if (k != np) {
+        pk_blame(4);
+    }
+    $ret 0;
+}
+
+# pk_shb(b) -> 0; appends a byte to the shape text of the call.
+$fn:"pk_shb"(int64 b) -> int64 {
+    $if (pk_get(PKS_SHL) >= PK_SHMAX) {
+        pk_blame(9);
+    }
+    store_u8(pk_get(PKS_SH) + pk_get(PKS_SHL), b);
+    pk_put(PKS_SHL, pk_get(PKS_SHL) + 1);
+    $ret 0;
+}
+
+$fn:"pk_shtok"(int64 rec) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < gt_tlen(rec)) {
+        pk_shb(load_u8(gt_text(rec) + k));
+        k <- k + 1;
+    }
+    $ret 0;
+}
+
+# pk_shape(t, cd) -> 0; the shape text: per pack a count letter, then per element the group size letter (keyword packs add `_` and every entry name), the callee name
+# of a callable element or `_var` for a callable variable, each element followed by `_`.
+$fn:"pk_shape"(int64 t, int64 cd) -> int64 {
+    $var: int64 k <- pk_tw(t, 7);
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 x <- 0;
+    $var: int64 m <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 at <- 0;
+    pk_put(PKS_SHL, 0);
+    $while (k < pk_tw(t, 6)) {
+        kind <- load_i64(pk_param(t, k));
+        pk_shb(97 + load_i64(cd + (PKC_PN + k) * 8));
+        pk_shb(CH_UNDERSCORE);
+        i <- 0;
+        $while (i < load_i64(cd + (PKC_PN + k) * 8)) {
+            at <- k * PK_EMAX + i;
+            m <- load_i64(cd + (PKC_M + at) * 8);
+            x <- load_i64(cd + (PKC_X + at) * 8);
+            $if (kind == 2) {
+                $if (load_i64(cd + (PKC_V + at) * 8) == 1) {
+                    pk_shb(CH_UNDERSCORE);
+                    pk_shb(118);
+                    pk_shb(97);
+                    pk_shb(114);
+                } $else {
+                    pk_shtok(load_i64(cd + (PKC_XS + x * 3) * 8));
+                }
+            } $else {
+                pk_shb(97 + m);
+                $if (kind == 3) {
+                    j <- 0;
+                    $while (j < m) {
+                        pk_shb(CH_UNDERSCORE);
+                        pk_shtok(load_i64(cd + (PKC_XS + (x + j) * 3 + 2) * 8));
+                        j <- j + 1;
+                    }
+                }
+            }
+            pk_shb(CH_UNDERSCORE);
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    $ret 0;
+}
+
+# pk_instance(t) -> the index of the instance of template t with the current shape; PKS_ISNEW tells whether it was appended.
+$fn:"pk_instance"(int64 t) -> int64 {
+    $var: int64 j <- 0;
+    $var: int64 at <- 0;
+    $var: int64 off <- pk_get(PKS_SHN);
+    $var: int64 len <- pk_get(PKS_SHL);
+    pk_put(PKS_ISNEW, 0);
+    $while (j < pk_get(PKS_NI)) {
+        at <- pk_get(PKS_TI) + j * 24;
+        $if (load_i64(at) == t && load_i64(at + 16) == len && sr_eq(pk_get(PKS_SHS) + load_i64(at + 8), pk_get(PKS_SH), len) != 0) {
+            $ret j;
+        }
+        j <- j + 1;
+    }
+    $if (j >= PK_IMAX || off + len > PK_SHS_BYTES) {
+        pk_blame(9);
+    }
+    at <- pk_get(PKS_TI) + j * 24;
+    store_i64(at, t);
+    store_i64(at + 8, off);
+    store_i64(at + 16, len);
+    sr_copy(pk_get(PKS_SHS) + off, pk_get(PKS_SH), len);
+    pk_put(PKS_SHN, off + len);
+    pk_put(PKS_NI, j + 1);
+    pk_put(PKS_ISNEW, 1);
+    $ret j;
+}
+
+# ---- bodies
+
+# pk_pack_of(t, id) -> the pack parameter of template t named by the identifier record, or -1.
+$fn:"pk_pack_of"(int64 t, int64 id) -> int64 {
+    $var: int64 k <- pk_tw(t, 7);
+    $while (k < pk_tw(t, 6)) {
+        $if (pk_same(load_i64(pk_param(t, k) + 16) - TOK_BYTES, id) != 0) {
+            $ret k;
+        }
+        k <- k + 1;
+    }
+    $ret -1;
+}
+
+# pk_bound(id) -> the newest loop variable binding of that name, or -1.
+$fn:"pk_bound"(int64 id) -> int64 {
+    $var: int64 b <- pk_get(PKS_NB);
+    $while (b > 0) {
+        b <- b - 1;
+        $if (pk_same(pk_w(PKS_BIND, b * 3), id) != 0) {
+            $ret b;
+        }
+    }
+    $ret -1;
+}
+
+# pk_ref(t, id) -> 1 when the identifier names an element (a loop variable, or `pack[n]` with a literal n); PKS_R0 .. PKS_R2 are the pack, the original
+# element and the record after the reference. A dynamic index or a position outside the current pack is an error.
+$fn:"pk_ref"(int64 t, int64 id) -> int64 {
+    $var: int64 b <- 0;
+    $var: int64 k <- 0;
+    $var: int64 j <- 0;
+    $if (gt_kind(id) != TK_IDENT) {
+        $ret 0;
+    }
+    b <- pk_bound(id);
+    $if (b >= 0) {
+        pk_put(PKS_R0, pk_w(PKS_BIND, b * 3 + 1));
+        pk_put(PKS_R1, pk_w(PKS_BIND, b * 3 + 2));
+        pk_put(PKS_R2, id + TOK_BYTES);
+        $ret 1;
+    }
+    k <- pk_pack_of(t, id);
+    $if (k < 0 || gt_kind(id + TOK_BYTES) != TK_OP_LBRACK) {
+        $ret 0;
+    }
+    $if (gt_kind(id + 2 * TOK_BYTES) != TK_INT || gt_kind(id + 3 * TOK_BYTES) != TK_OP_RBRACK) {
+        pk_fail(2, id);
+    }
+    j <- gt_val(id + 2 * TOK_BYTES);
+    $if (j >= pk_w(PKS_PC, k)) {
+        pk_fail(2, id);
+    }
+    pk_put(PKS_R0, k);
+    pk_put(PKS_R1, pk_w(PKS_PL, k * PK_EMAX + j));
+    pk_put(PKS_R2, id + 4 * TOK_BYTES);
+    $ret 1;
+}
+
+# pk_splat(t, cd, star, nstar, ref) -> 0; the values of the group of a reference written after a star: positional values separated by commas, or
+# `name <- value` entries for a keyword group.
+$fn:"pk_splat"(int64 t, int64 cd, int64 nstar, int64 k, int64 orig) -> int64 {
+    $var: int64 m <- load_i64(cd + (PKC_M + k * PK_EMAX + orig) * 8);
+    $var: int64 j <- 0;
+    $var: int64 kind <- load_i64(pk_param(t, k));
+    $if ((nstar == 1 && kind != 1) || (nstar == 2 && kind != 3)) {
+        pk_blame(6);
+    }
+    $while (j < m) {
+        $if (j > 0) {
+            ay_text(", ");
+        }
+        $if (nstar == 2) {
+            ay_emit(load_i64(cd + (PKC_XS + (load_i64(cd + (PKC_X + k * PK_EMAX + orig) * 8) + j) * 3 + 2) * 8));
+            ay_text(" <- ");
+        }
+        pk_wparam(t, k, orig, j, cd);
+        j <- j + 1;
+    }
+    ay_text(" ");
+    $ret ay_flush();
+}
+
+# pk_call(t, cd, cal, o, k, orig) -> the record after the call `callee(args)` of a callable element: the callee identifier cal (or the callable variable
+# parameter), the parenthesis o. A positional group and a keyword group splat into the arguments; keyword entries fill the next parameters of the callee by name.
+$fn:"pk_call"(int64 t, int64 cd, int64 cal, int64 o, int64 k) -> int64 {
+    $var: int64 c <- pk_close(o);
+    $var: int64 a <- o + TOK_BYTES;
+    $var: int64 ce <- 0;
+    $var: int64 first <- 1;
+    $var: int64 np <- 0;
+    $var: int64 kwn <- 0;
+    $var: int64 kn <- 0;
+    $var: int64 q <- 0;
+    $var: int64 found <- 0;
+    $var: int64 fo <- 0;
+    $var: int64 nm <- 0;
+    $var: int64 ns <- 0;
+    $var: int64 m <- 0;
+    $var: int64 orig <- pk_get(PKS_R1);
+    $var: int64 save0 <- pk_get(PKS_R0);
+    $var: int64 save2 <- pk_get(PKS_R2);
+    $var: int64 x <- 0;
+    $if (load_i64(cd + (PKC_V + k * PK_EMAX + orig) * 8) == 1) {
+        pk_wcvar(t, k, orig);
+    } $else {
+        ay_emit(cal);
+    }
+    ay_text("(");
+    $while (a < c) {
+        ce <- pk_comma(a, c);
+        ns <- pk_stars(a);
+        $if (ns != 0 && pk_ref(t, a + ns * TOK_BYTES) != 0 && pk_get(PKS_R2) == ce) {
+            m <- pk_get(PKS_R0);
+            $if (ns == 1) {
+                $if (first == 0) {
+                    ay_text(", ");
+                }
+                first <- 0;
+                pk_splat(t, cd, 1, m, pk_get(PKS_R1));
+                np <- np + load_i64(cd + (PKC_M + m * PK_EMAX + pk_get(PKS_R1)) * 8);
+            } $else {
+                x <- load_i64(cd + (PKC_X + m * PK_EMAX + pk_get(PKS_R1)) * 8);
+                $if (load_i64(pk_param(t, m)) != 3) {
+                    pk_blame(6);
+                }
+                q <- 0;
+                $while (q < load_i64(cd + (PKC_M + m * PK_EMAX + pk_get(PKS_R1)) * 8)) {
+                    $if (kwn >= 32) {
+                        pk_blame(9);
+                    }
+                    pk_s(PKS_KWT, kwn * 3, x + q);
+                    pk_s(PKS_KWT, kwn * 3 + 1, m);
+                    pk_s(PKS_KWT, kwn * 3 + 2, pk_get(PKS_R1));
+                    kwn <- kwn + 1;
+                    q <- q + 1;
+                }
+            }
+        } $else {
+            $if (first == 0) {
+                ay_text(", ");
+            }
+            first <- 0;
+            pk_emit(t, cd, a, ce);
+            np <- np + 1;
+        }
+        a <- ce + TOK_BYTES;
+    }
+    $if (kwn > 0) {
+        $if (load_i64(cd + (PKC_V + k * PK_EMAX + orig) * 8) == 0) {
+            fo <- pk_callee(cal);
+        }
+        $if (fo == 0) {
+            pk_blame(5);
+        }
+        kn <- 0;
+        $while (kn < kwn) {
+            found <- 0;
+            nm <- pk_param_name(fo, np + kn);
+            q <- 0;
+            $while (q < kwn) {
+                $if (nm != 0 && pk_same(nm, load_i64(cd + (PKC_XS + pk_w(PKS_KWT, q * 3) * 3 + 2) * 8)) != 0) {
+                    found <- q + 1;
+                }
+                q <- q + 1;
+            }
+            $if (found == 0) {
+                pk_blame(5);
+            }
+            $if (first == 0) {
+                ay_text(", ");
+            }
+            first <- 0;
+            q <- found - 1;
+            pk_wparam(t, pk_w(PKS_KWT, q * 3 + 1), pk_w(PKS_KWT, q * 3 + 2), pk_w(PKS_KWT, q * 3) - load_i64(cd + (PKC_X + pk_w(PKS_KWT, q * 3 + 1) * PK_EMAX + pk_w(PKS_KWT, q * 3 + 2)) * 8), cd);
+            kn <- kn + 1;
+        }
+    }
+    ay_text(") ");
+    ay_flush();
+    pk_put(PKS_R0, save0);
+    pk_put(PKS_R2, save2);
+    $ret c + TOK_BYTES;
+}
+
+# pk_zip(t, cd, i) -> the record after the lockstep loop `for ({a, b} <- {*p, **q}) { body }` that starts at i; the body is unrolled once per element, each copy in its own block.
+$fn:"pk_zip"(int64 t, int64 cd, int64 i) -> int64 {
+    $var: int64 p <- i + TOK_BYTES;
+    $var: int64 pe <- pk_close(p);
+    $var: int64 hb <- p + TOK_BYTES;
+    $var: int64 he <- pk_close(hb);
+    $var: int64 ob <- he + 2 * TOK_BYTES;
+    $var: int64 oe <- 0;
+    $var: int64 body <- pe + TOK_BYTES;
+    $var: int64 bend <- 0;
+    $var: int64 n <- 0;
+    $var: int64 q <- 0;
+    $var: int64 a <- 0;
+    $var: int64 ce <- 0;
+    $var: int64 nb <- pk_get(PKS_NB);
+    $var: int64 len <- 0;
+    $var: int64 it <- 0;
+    $var: int64 k <- 0;
+    $var: int64 ns <- 0;
+    $if (gt_kind(he + TOK_BYTES) != TK_OP_ASSIGN || gt_kind(ob) != TK_OP_LBRACE || gt_kind(body) != TK_OP_LBRACE) {
+        pk_fail(7, i);
+    }
+    oe <- pk_close(ob);
+    $if (oe + TOK_BYTES != pe) {
+        pk_fail(7, i);
+    }
+    bend <- pk_close(body);
+    a <- hb + TOK_BYTES;
+    $while (a < he) {
+        ce <- pk_comma(a, he);
+        $if (ce != a + TOK_BYTES || gt_kind(a) != TK_IDENT || nb + n >= PK_BMAX) {
+            pk_fail(7, i);
+        }
+        pk_s(PKS_BIND, (nb + n) * 3, a);
+        n <- n + 1;
+        a <- ce + TOK_BYTES;
+    }
+    a <- ob + TOK_BYTES;
+    $while (a < oe) {
+        ce <- pk_comma(a, oe);
+        ns <- pk_stars(a);
+        $if (ns == 0 || ce != a + (ns + 1) * TOK_BYTES || gt_kind(a + ns * TOK_BYTES) != TK_IDENT || q >= n) {
+            pk_fail(7, i);
+        }
+        k <- pk_pack_of(t, a + ns * TOK_BYTES);
+        $if (k < 0) {
+            pk_fail(8, i);
+        }
+        pk_s(PKS_BIND, (nb + q) * 3 + 1, k);
+        q <- q + 1;
+        a <- ce + TOK_BYTES;
+    }
+    $if (q != n || n == 0) {
+        pk_fail(7, i);
+    }
+    len <- pk_w(PKS_PC, pk_w(PKS_BIND, nb * 3 + 1));
+    q <- 1;
+    $while (q < n) {
+        $if (pk_w(PKS_PC, pk_w(PKS_BIND, (nb + q) * 3 + 1)) != len) {
+            pk_fail(1, i);
+        }
+        q <- q + 1;
+    }
+    $while (it < len) {
+        q <- 0;
+        $while (q < n) {
+            pk_s(PKS_BIND, (nb + q) * 3 + 2, pk_w(PKS_PL, pk_w(PKS_BIND, (nb + q) * 3 + 1) * PK_EMAX + it));
+            q <- q + 1;
+        }
+        pk_put(PKS_NB, nb + n);
+        ay_put(AYS_REF, i);
+        ay_text("$if (1) { ");
+        pk_emit(t, cd, body + TOK_BYTES, bend);
+        ay_text(" }");
+        ay_flush();
+        pk_put(PKS_NB, nb);
+        it <- it + 1;
+    }
+    $ret bend + TOK_BYTES;
+}
+
+# pk_pop(t, i) -> the record after the statement `pack.pop($idx:n);` at i: element n leaves the pack for the rest of the body.
+$fn:"pk_pop"(int64 t, int64 i) -> int64 {
+    $var: int64 k <- pk_pack_of(t, i);
+    $var: int64 j <- 0;
+    $var: int64 m <- 0;
+    $var: int64 nxt <- i + 8 * TOK_BYTES;
+    $if (gt_kind(i + 5 * TOK_BYTES) != TK_OP_COLON || gt_kind(i + 6 * TOK_BYTES) != TK_INT || gt_kind(i + 7 * TOK_BYTES) != TK_OP_RPAREN) {
+        pk_fail(2, i);
+    }
+    j <- gt_val(i + 6 * TOK_BYTES);
+    $if (j >= pk_w(PKS_PC, k)) {
+        pk_fail(2, i);
+    }
+    m <- j;
+    $while (m + 1 < pk_w(PKS_PC, k)) {
+        pk_s(PKS_PL, k * PK_EMAX + m, pk_w(PKS_PL, k * PK_EMAX + m + 1));
+        m <- m + 1;
+    }
+    pk_s(PKS_PC, k, pk_w(PKS_PC, k) - 1);
+    $if (gt_kind(nxt) == TK_OP_SEMI) {
+        nxt <- nxt + TOK_BYTES;
+    }
+    $ret nxt;
+}
+
+# pk_use(t, cd, i) -> the record after the element reference at i (pk_ref succeeded): a callable element is called or named, a value pack of one value is that value.
+$fn:"pk_use"(int64 t, int64 cd, int64 i) -> int64 {
+    $var: int64 k <- pk_get(PKS_R0);
+    $var: int64 orig <- pk_get(PKS_R1);
+    $var: int64 nxt <- pk_get(PKS_R2);
+    $var: int64 kind <- load_i64(pk_param(t, k));
+    $var: int64 at <- k * PK_EMAX + orig;
+    $var: int64 callee <- 0;
+    $if (kind == 2) {
+        callee <- load_i64(cd + (PKC_XS + load_i64(cd + (PKC_X + at) * 8) * 3) * 8);
+        $if (gt_kind(nxt) == TK_OP_LPAREN) {
+            $ret pk_call(t, cd, callee, nxt, k);
+        }
+        $if (load_i64(cd + (PKC_V + at) * 8) == 1) {
+            pk_wcvar(t, k, orig);
+        } $else {
+            ay_emit(callee);
+        }
+        $ret nxt;
+    }
+    $if (kind == 1 && load_i64(cd + (PKC_M + at) * 8) == 1) {
+        pk_wparam(t, k, orig, 0, cd);
+        $ret nxt;
+    }
+    $ret pk_fail(6, i);
+}
+
+# pk_step(t, cd, i) -> the record after the token or construct at i of an instance body, written to the output.
+$fn:"pk_step"(int64 t, int64 cd, int64 i) -> int64 {
+    $var: int64 kind <- gt_kind(i);
+    $var: int64 prev <- gt_kind(i - TOK_BYTES);
+    $var: int64 ns <- 0;
+    $if ((kind == TK_KW_FOR || (kind == TK_IDENT && pk_text(i, "for") != 0)) && gt_kind(i + TOK_BYTES) == TK_OP_LPAREN
+        && gt_kind(i + 2 * TOK_BYTES) == TK_OP_LBRACE) {
+        $ret pk_zip(t, cd, i);
+    }
+    $if (kind == TK_IDENT && gt_kind(i + TOK_BYTES) == TK_OP_DOT && pk_text(i + 2 * TOK_BYTES, "pop") != 0
+        && gt_kind(i + 3 * TOK_BYTES) == TK_OP_LPAREN && gt_kind(i + 4 * TOK_BYTES) == TK_PK_WORD && pk_bound(i) < 0 && pk_pack_of(t, i) >= 0) {
+        $ret pk_pop(t, i);
+    }
+    $if (pk_ref(t, i) != 0) {
+        $ret pk_use(t, cd, i);
+    }
+    ns <- pk_stars(i);
+    $if (ns != 0 && (prev == TK_OP_LPAREN || prev == TK_OP_COMMA || prev == TK_OP_LBRACE) && pk_ref(t, i + ns * TOK_BYTES) != 0) {
+        pk_splat(t, cd, ns, pk_get(PKS_R0), pk_get(PKS_R1));
+        $ret pk_get(PKS_R2);
+    }
+    $if (kind == TK_IDENT && pk_pack_of(t, i) >= 0 && pk_bound(i) < 0 && gt_kind(i - TOK_BYTES) != TK_OP_DOT) {
+        pk_fail(6, i);
+    }
+    ay_emit(i);
+    $ret i + TOK_BYTES;
+}
+
+# pk_emit(t, cd, s, e) -> 0; the records s .. e of the template body written with the packs substituted and the loops unrolled.
+$fn:"pk_emit"(int64 t, int64 cd, int64 s, int64 e) -> int64 {
+    $var: int64 i <- s;
+    $while (i < e) {
+        i <- pk_step(t, cd, i);
+    }
+    $ret 0;
+}
+
+# pk_gen(t, cd) -> 0; one instance function of template t for the shape of the descriptor cd: the fixed parameters, one parameter per value, the result type
+# (declared, else float64 when the body returns a value) and the unrolled body.
+$fn:"pk_gen"(int64 t, int64 cd) -> int64 {
+    $var: int64 np <- pk_tw(t, 6);
+    $var: int64 k <- 0;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 first <- 1;
+    $var: int64 at <- 0;
+    $var: int64 val <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 pn <- 0;
+    pk_put(PKS_BLAME, pk_tw(t, 1));
+    ay_put(AYS_REF, pk_tw(t, 1));
+    pk_put(PKS_NB, 0);
+    k <- 0;
+    $while (k < np) {
+        pn <- load_i64(cd + (PKC_PN + k) * 8);
+        i <- 0;
+        $while (i < pn) {
+            pk_s(PKS_PL, k * PK_EMAX + i, i);
+            i <- i + 1;
+        }
+        pk_s(PKS_PC, k, pn);
+        k <- k + 1;
+    }
+    ay_text("$fn:\"");
+    pk_wname(t);
+    ay_text("\"(");
+    k <- 0;
+    $while (k < pk_tw(t, 7)) {
+        $if (first == 0) {
+            ay_text(", ");
+        }
+        first <- 0;
+        ay_raw(load_i64(pk_param(t, k) + 8), load_i64(pk_param(t, k) + 16));
+        k <- k + 1;
+    }
+    k <- pk_tw(t, 7);
+    $while (k < np) {
+        kind <- load_i64(pk_param(t, k));
+        i <- 0;
+        $while (i < load_i64(cd + (PKC_PN + k) * 8)) {
+            at <- k * PK_EMAX + i;
+            $if (kind != 2) {
+                j <- 0;
+                $while (j < load_i64(cd + (PKC_M + at) * 8)) {
+                    $if (first == 0) {
+                        ay_text(", ");
+                    }
+                    first <- 0;
+                    ay_text("float64 ");
+                    pk_wparam(t, k, i, j, cd);
+                    j <- j + 1;
+                }
+            } $else {
+                $if (load_i64(cd + (PKC_V + at) * 8) == 1) {
+                    $if (first == 0) {
+                        ay_text(", ");
+                    }
+                    first <- 0;
+                    ay_text("$callable ");
+                    pk_wcvar(t, k, i);
+                }
+            }
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    ay_text(") ");
+    $if (pk_tw(t, 3) + TOK_BYTES < pk_tw(t, 4)) {
+        ay_raw(pk_tw(t, 3) + TOK_BYTES, pk_tw(t, 4));
+    } $else {
+        i <- pk_tw(t, 4);
+        $while (i + TOK_BYTES < pk_tw(t, 5)) {
+            $if (gt_kind(i) == TK_KW_RET && gt_kind(i + TOK_BYTES) != TK_OP_SEMI) {
+                val <- 1;
+            }
+            i <- i + TOK_BYTES;
+        }
+        $if (val != 0) {
+            ay_text("-> float64 ");
+        }
+    }
+    ay_text("{ ");
+    pk_emit(t, cd, pk_tw(t, 4) + TOK_BYTES, pk_tw(t, 5));
+    ay_text(" }");
+    ay_flush();
+    $ret 0;
+}
+
+# pk_has_tcall(a, b) -> 1 when a call of a template is among the records a .. b.
+$fn:"pk_has_tcall"(int64 a, int64 b) -> int64 {
+    $while (a < b) {
+        $if (gt_kind(a) == TK_IDENT && gt_kind(a + TOK_BYTES) == TK_OP_LPAREN && gt_kind(a - TOK_BYTES) != TK_OP_DOT && gt_kind(a - TOK_BYTES) != TK_OP_SCOPE
+            && pk_tfind(a) >= 0) {
+            $ret 1;
+        }
+        a <- a + TOK_BYTES;
+    }
+    $ret 0;
+}
+
+# pk_save(cd) -> the address of a permanent copy of the descriptor cd; the new instance is queued with its template.
+$fn:"pk_save"(int64 t, int64 cd, int64 inst) -> int64 {
+    $var: int64 words <- PKC_XS + load_i64(cd + PKC_XN * 8) * 3;
+    $var: int64 copy <- ar_alloc(RG_PERM, words * 8);
+    $var: int64 at <- pk_get(PKS_PEND) + pk_get(PKS_NPEND) * 24;
+    sr_copy(copy, cd, words * 8);
+    store_i64(at, inst);
+    store_i64(at + 8, t);
+    store_i64(at + 16, copy);
+    pk_put(PKS_NPEND, pk_get(PKS_NPEND) + 1);
+    $ret 0;
+}
+
+# pk_values(t, cd) -> 0; the flattened arguments of the instance call: the fixed arguments, then the values of the value and keyword packs in order and the callable
+# variables of the callable packs.
+$fn:"pk_values"(int64 t, int64 cd) -> int64 {
+    $var: int64 first <- 1;
+    $var: int64 k <- 0;
+    $var: int64 j <- 0;
+    $var: int64 q <- 0;
+    $var: int64 x <- 0;
+    $var: int64 at <- 0;
+    $var: int64 kind <- 0;
+    $while (k < pk_tw(t, 7)) {
+        $if (first == 0) {
+            ay_text(", ");
+        }
+        first <- 0;
+        ay_raw(pk_w(PKS_FIX, k * 2), pk_w(PKS_FIX, k * 2 + 1));
+        k <- k + 1;
+    }
+    $while (k < pk_tw(t, 6)) {
+        kind <- load_i64(pk_param(t, k));
+        j <- 0;
+        $while (j < load_i64(cd + (PKC_PN + k) * 8)) {
+            at <- k * PK_EMAX + j;
+            x <- load_i64(cd + (PKC_X + at) * 8);
+            q <- 0;
+            $while (q < load_i64(cd + (PKC_M + at) * 8)) {
+                $if (kind != 2 || load_i64(cd + (PKC_V + at) * 8) == 1) {
+                    $if (first == 0) {
+                        ay_text(", ");
+                    }
+                    first <- 0;
+                    ay_raw(load_i64(cd + (PKC_XS + (x + q) * 3) * 8), load_i64(cd + (PKC_XS + (x + q) * 3 + 1) * 8));
+                }
+                q <- q + 1;
+            }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $ret 0;
+}
+
+# pk_call_site(p) -> the record after the template call at p, rewritten to the call of its instance; a new shape queues its instance.
+$fn:"pk_call_site"(int64 p, int64 t) -> int64 {
+    $var: int64 c <- pk_close(p + TOK_BYTES);
+    $var: int64 cd <- pk_get(PKS_CD);
+    $var: int64 inst <- 0;
+    pk_put(PKS_BLAME, p);
+    ay_put(AYS_REF, p);
+    pk_parse(t, cd, p + TOK_BYTES);
+    pk_shape(t, cd);
+    inst <- pk_instance(t);
+    pk_wname(t);
+    ay_text("(");
+    pk_values(t, cd);
+    ay_text(")");
+    ay_flush();
+    $if (pk_get(PKS_ISNEW) != 0) {
+        pk_save(t, cd, inst);
+        pk_put(PKS_NEWI, pk_get(PKS_NEWI) + 1);
+    }
+    $ret c + TOK_BYTES;
+}
+
+# pk_var(p) -> the record after the untyped declaration or parameter `$var name` at p (feature varinit), written as a typed one; p itself when the form does not apply.
+# A parameter is `float64 name`; `$var x <- 3;` is `$var: float64 x <- 3.0;`; any other initializer gives `$var: x <- e;` (the type of the initializer); `$var x;` is float64.
+$fn:"pk_var"(int64 p) -> int64 {
+    $var: int64 nm <- p + TOK_BYTES;
+    $var: int64 nxt <- gt_kind(p + 2 * TOK_BYTES);
+    $var: int64 e <- p + 3 * TOK_BYTES;
+    $if (gt_kind(p) != TK_KW_VAR || gt_kind(nm) != TK_IDENT) {
+        $ret p;
+    }
+    ay_put(AYS_REF, p);
+    $if (nxt == TK_OP_COMMA || nxt == TK_OP_RPAREN) {
+        ay_text("float64 ");
+        ay_flush();
+        $ret nm;
+    }
+    $if (nxt == TK_OP_SEMI) {
+        ay_text("$var: float64 ");
+        ay_name(nm);
+        ay_text(" ");
+        ay_flush();
+        $ret p + 2 * TOK_BYTES;
+    }
+    $if (nxt != TK_OP_ASSIGN) {
+        $ret p;
+    }
+    $if (gt_kind(e) == TK_INT && gt_kind(e + TOK_BYTES) == TK_OP_SEMI) {
+        ay_text("$var: float64 ");
+        ay_name(nm);
+        ay_text(" <- ");
+        pk_num(gt_val(e));
+        ay_text(".0 ");
+        ay_flush();
+        $ret e + TOK_BYTES;
+    }
+    $if (gt_kind(e) == TK_OP_MINUS && gt_kind(e + TOK_BYTES) == TK_INT && gt_kind(e + 2 * TOK_BYTES) == TK_OP_SEMI) {
+        ay_text("$var: float64 ");
+        ay_name(nm);
+        ay_text(" <- -");
+        pk_num(gt_val(e + TOK_BYTES));
+        ay_text(".0 ");
+        ay_flush();
+        $ret e + 2 * TOK_BYTES;
+    }
+    ay_text("$var: ");
+    ay_name(nm);
+    ay_text(" <- ");
+    ay_flush();
+    $ret e;
+}
+
+# pk_pass(first, last, drop) -> 0; one pass over the records first .. last: calls of templates become calls of instances (a call that holds a template call in an
+# argument waits for the next round), the definitions are copied or, with drop, removed and the untyped declarations are typed; the queued instances are generated
+# after the stream.
+$fn:"pk_pass"(int64 first, int64 last, int64 drop) -> int64 {
+    $var: int64 p <- first;
+    $var: int64 t <- 0;
+    $var: int64 q <- 0;
+    $var: int64 at <- 0;
+    $var: int64 hit <- 0;
+    pk_put(PKS_NPEND, 0);
+    pk_put(PKS_NEWI, 0);
+    pk_put(PKS_DEFER, 0);
+    $while (p < last) {
+        hit <- -1;
+        t <- 0;
+        $while (t < pk_get(PKS_NT)) {
+            $if (pk_tw(t, 1) == p) {
+                hit <- t;
+            }
+            t <- t + 1;
+        }
+        $if (hit >= 0) {
+            $if (drop == 0) {
+                ay_raw(p, pk_tw(hit, 5) + TOK_BYTES);
+            }
+            p <- pk_tw(hit, 5) + TOK_BYTES;
+        } $else $if (gt_kind(p) == TK_IDENT && gt_kind(p + TOK_BYTES) == TK_OP_LPAREN && gt_kind(p - TOK_BYTES) != TK_OP_DOT
+            && gt_kind(p - TOK_BYTES) != TK_OP_SCOPE && pk_tfind(p) >= 0) {
+            t <- pk_tfind(p);
+            $if (pk_has_tcall(p + 2 * TOK_BYTES, pk_close(p + TOK_BYTES)) != 0) {
+                pk_put(PKS_DEFER, pk_get(PKS_DEFER) + 1);
+                gx_emit(p);
+                p <- p + TOK_BYTES;
+            } $else {
+                p <- pk_call_site(p, t);
+            }
+        } $else {
+            q <- p;
+            $if (drop != 0 && lv_on_twelve(FT_VARINIT) != 0) {
+                q <- pk_var(p);
+            }
+            $if (q == p) {
+                gx_emit(p);
+                p <- p + TOK_BYTES;
+            } $else {
+                p <- q;
+            }
+        }
+    }
+    at <- 0;
+    $while (at < pk_get(PKS_NPEND)) {
+        hit <- pk_get(PKS_TI) + pk_w(PKS_PEND, at * 3) * 24;
+        pk_put(PKS_SHL, load_i64(hit + 16));
+        sr_copy(pk_get(PKS_SH), pk_get(PKS_SHS) + load_i64(hit + 8), load_i64(hit + 16));
+        pk_gen(pk_w(PKS_PEND, at * 3 + 1), pk_w(PKS_PEND, at * 3 + 2));
+        at <- at + 1;
+    }
+    $ret 0;
+}
+
+# pk_wanted(first, last) -> 1 when the stream holds a pack parameter (`$var *name`, `$callable *name`) or, with the feature varinit, an untyped `$var name`.
+$fn:"pk_wanted"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $while (p + 2 * TOK_BYTES < last) {
+        $if (gt_kind(p) == TK_KW_VAR && gt_kind(p + TOK_BYTES) == TK_OP_STAR && lv_on_twelve(FT_PACKS) != 0) {
+            $ret 1;
+        }
+        $if (gt_kind(p) == TK_CB_WORD && pk_text(p, "$callable") != 0 && gt_kind(p + TOK_BYTES) == TK_OP_STAR && lv_on_twelve(FT_PACKS) != 0) {
+            $ret 1;
+        }
+        $if (gt_kind(p) == TK_KW_VAR && gt_kind(p + TOK_BYTES) == TK_IDENT && lv_on_twelve(FT_VARINIT) != 0) {
+            $ret 1;
+        }
+        p <- p + TOK_BYTES;
+    }
+    $ret 0;
+}
+
+# pk_unit(start) -> 0; the records appended since start become the unit.
+$fn:"pk_unit"(int64 start) -> int64 {
+    st_set(SL_LX_UFIRST, start);
+    st_set(SL_LX_UCOUNT, ar_used(RG_TOK) // TOK_BYTES - start);
+    $ret 0;
+}
+
+# pk_run() -> 0; the pass over the token region of the unit: with packs or untyped declarations in it, rounds of expansion append new token runs, the last one
+# without the templates becomes the unit.
+$fn:"pk_run"() -> int64 {
+    $var: int64 first <- ar_at(RG_TOK, st_get(SL_LX_UFIRST) * TOK_BYTES);
+    $var: int64 last <- first + (st_get(SL_LX_UCOUNT) - 1) * TOK_BYTES;
+    $var: int64 start <- 0;
+    $var: int64 round <- 0;
+    gt_init();
+    $if (pk_wanted(first, last) == 0) {
+        $ret 0;
+    }
+    sr_set(pk_state, 0, PK_STATE_BYTES);
+    sr_set(ay_state, 0, AY_STATE_BYTES);
+    pk_put(PKS_TT, ar_alloc_zero(RG_PERM, PK_TMAX * PK_TREC * 8));
+    pk_put(PKS_TI, ar_alloc_zero(RG_PERM, PK_IMAX * 24));
+    pk_put(PKS_SHS, ar_alloc_zero(RG_PERM, PK_SHS_BYTES));
+    pk_put(PKS_SH, ar_alloc_zero(RG_PERM, PK_SHMAX + 8));
+    pk_put(PKS_CD, ar_alloc_zero(RG_PERM, (PKC_XS + PK_XMAX * 3) * 8));
+    pk_put(PKS_PEND, ar_alloc_zero(RG_PERM, PK_IMAX * 24));
+    pk_put(PKS_PC, ar_alloc_zero(RG_PERM, PK_PMAX * 8));
+    pk_put(PKS_PL, ar_alloc_zero(RG_PERM, PK_PMAX * PK_EMAX * 8));
+    pk_put(PKS_BIND, ar_alloc_zero(RG_PERM, PK_BMAX * 24));
+    pk_put(PKS_FIX, ar_alloc_zero(RG_PERM, PK_PMAX * 16));
+    pk_put(PKS_KWT, ar_alloc_zero(RG_PERM, 32 * 24));
+    ay_put(AYS_REF, first);
+    pk_put(PKS_BLAME, first);
+    $while (round < PK_ROUNDS) {
+        pk_put(PKS_FIRST, first);
+        pk_put(PKS_LAST, last);
+        $if (pk_scan(first, last) == 0) {
+            round <- PK_ROUNDS + 1;
+        } $else {
+            start <- ar_used(RG_TOK) // TOK_BYTES;
+            pk_pass(first, last, 0);
+            gx_emit(last);
+            pk_unit(start);
+            first <- ar_at(RG_TOK, start * TOK_BYTES);
+            last <- first + (st_get(SL_LX_UCOUNT) - 1) * TOK_BYTES;
+            $if (pk_get(PKS_NEWI) == 0 && pk_get(PKS_DEFER) == 0) {
+                round <- PK_ROUNDS + 1;
+            } $else {
+                round <- round + 1;
+            }
+        }
+    }
+    $if (round == PK_ROUNDS) {
+        pk_fail(9, first);
+    }
+    pk_put(PKS_FIRST, first);
+    pk_put(PKS_LAST, last);
+    pk_scan(first, last);
+    start <- ar_used(RG_TOK) // TOK_BYTES;
+    pk_pass(first, last, 1);
+    gx_emit(last);
+    pk_unit(start);
+    $ret 0;
+}

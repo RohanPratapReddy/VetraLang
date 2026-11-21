@@ -421,8 +421,24 @@ MSG_STMAC_UNREACHABLE 285
 MSG_STMAC_RULE 286
 MSG_STMAC_UNSUPPORTED 287
 MSG_STMAC_LIMIT 288
+MSG_CALLABLE_SYNTAX 289
+MSG_CALLABLE_SIGNATURE 290
+MSG_CALLABLE_COMPARE 291
+MSG_OBJREF_SYNTAX 292
+MSG_OBJREF_STRUCT 293
+MSG_INSREF_TABLE 294
+MSG_PACK_LENGTH 295
+MSG_PACK_POSITION 296
+MSG_PACK_CALLABLE 297
+MSG_PACK_SHAPE 298
+MSG_PACK_KEYWORD 299
+MSG_PACK_VALUE 300
+MSG_PACK_LOCKSTEP 301
+MSG_PACK_NAME 302
+MSG_PACK_LIMIT 303
+MSG_PACK_KIND 304
 @end
-MSG_COUNT 288
+MSG_COUNT 304
 # ==== section messages end
 
 # ==== section lexer begin
@@ -905,7 +921,7 @@ FT_MANYPARAMS 11
 FT_TRAPS 12
 @end
 # ---- limits
-LV_MAX 10                      # highest language level this compiler implements
+LV_MAX 12                      # highest language level this compiler implements
 MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
 MAX_IMPORT_DEPTH 64
 MAX_UNITS 4096
@@ -919,7 +935,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 72057594037927934    # feature bits 1 .. 55
+LV_ALL_FEATURES 1152921504606846974  # feature bits 1 .. 59
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -1929,3 +1945,97 @@ QMS_NFINAL 25
 QMS_USED 26                    # machines lowered so far
 @end
 # ==== section machines end
+# ==== section callables begin
+# (owner: callables author; LADDER_INTERFACES_M.md section 2)
+@group callable_features
+FT_CALLABLE 56
+FT_OBJREF 57
+@end
+@group callable_token_kinds
+TK_CB_WORD 187
+@end
+CB_FN_MAX 2048                 # function names of one unit
+CB_STRUCT_MAX 1024             # struct names of one unit
+CB_CLASS_MAX 256               # distinct class references of one unit
+CB_NAME_MAX 128                # callable names of one function
+CB_ARG_MAX 16                  # arguments of a callable with an inferred signature
+CB_STATE_BYTES 256
+@group callable_state_slots
+CBS_TFN 0                      # table of function name hashes
+CBS_NFN 1
+CBS_TSTRUCT 2                  # table of struct name hashes
+CBS_NSTRUCT 3
+CBS_TCLASS 4                   # table of class records (hash, name record) used as values
+CBS_NCLASS 5
+CBS_TNAME 6                    # callable names of the current function (hash, arity)
+CBS_NNAME 7
+CBS_FSTART 8                   # body of the current function: first and end record
+CBS_FEND 9
+CBS_HDR 10                     # end of the header parenthesis of the function being copied, or 0
+CBS_STRUCTEND 11               # end of the struct body being copied, or 0
+CBS_HST 12                     # first record of the header parenthesis of the function being copied
+CBS_USED 13                    # rewrites made
+@end
+# ==== section callables end
+# ==== section packs begin
+# (owner: packs author; LADDER_INTERFACES_N.md section 2)
+@group pack_features
+FT_PACKS 58
+FT_VARINIT 59
+@end
+@group pack_token_kinds
+TK_PK_WORD 188
+@end
+PK_TMAX 16                     # pack templates of one unit
+PK_PMAX 8                      # parameters of a template
+PK_EMAX 32                     # elements of one pack
+PK_XMAX 1024                   # expressions of one call
+PK_IMAX 128                    # instances of one unit
+PK_BMAX 64                     # loop variable bindings
+PK_ROUNDS 16                   # rounds of expansion
+PK_SHMAX 1000                  # bytes of one shape text
+PK_SHS_BYTES 65536             # bytes of all shape texts
+PK_TREC 32                     # words of one template record (8 header words and 3 words per parameter)
+PK_STATE_BYTES 512
+@group pack_descriptor_words
+PKC_T 0                        # call descriptor: template
+PKC_XN 1                       # expressions
+PKC_PN 2                       # elements of each pack (PK_PMAX words)
+PKC_M 10                       # values of each element (PK_PMAX * PK_EMAX words)
+PKC_V 266                      # callable variable flag of each element
+PKC_X 522                      # first expression of each element
+PKC_XS 778                     # then three words per expression: first record, end record, keyword name record
+@end
+@group pack_state_slots
+PKS_NT 0
+PKS_TT 1
+PKS_NI 2
+PKS_TI 3
+PKS_SHS 4
+PKS_SHN 5
+PKS_SH 6
+PKS_SHL 7
+PKS_CD 8
+PKS_PEND 9
+PKS_NPEND 10
+PKS_PC 11
+PKS_PL 12
+PKS_BIND 13
+PKS_NB 14
+PKS_DEFER 15
+PKS_NEWI 16
+PKS_FIX 17
+PKS_KWT 18
+PKS_KWN 19
+PKS_R0 20
+PKS_R1 21
+PKS_R2 22
+PKS_ISNEW 23
+PKS_BLAME 24
+PKS_NUM 25
+PKS_USED 26
+PKS_FIRST 27
+PKS_LAST 28
+PKS_DROP 29
+@end
+# ==== section packs end

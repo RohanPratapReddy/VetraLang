@@ -109,12 +109,18 @@ All parts listed in `order.txt` exist, are tested and are joined into the commit
 | `closure_expander` | `cx_` | 8 | closures: closure types to structs, closures to generated functions plus environment structs built before the statement, closure calls to `f.code(f.env, ...)` |
 | `async_expander` | `ay_` | 9 | async functions: `$async $fn` to a state machine struct, constructor, `poll` and `take`; `$await` to blocks that poll a child future; loops and branches with an await to blocks (contract `LADDER_INTERFACES_K.md`) |
 | `machine_expander` | `qm_` | 10 | state machines: `$stmac` blocks parsed and checked, lowered to constants, a struct, the transition table `name_next`, the dispatch switch, `name_step`, hooks and one `name_fire_<event>` per event (contract `LADDER_INTERFACES_L.md`) |
+| `callable_expander` | `cb_` | 11 | callable values and references: `$callable` to function pointer types, function names as values to `&name`, `$obj` to `&T` and `&name`, `$ins` to `ptr` and one data block per class (contract `LADDER_INTERFACES_M.md`) |
+| `pack_expander` | `pk_` | 12 | packs: the token port of the front end expander (templates, call shapes, instances `<fn>__<shape>`, lockstep `for`, pop, index, splat calls) and the untyped `$var` (contract `LADDER_INTERFACES_N.md`) |
 
 The unit main is appended by `../../tools/amalgam.sh` (`$fn:"main"(...) { $ret dr_run(argc, argv); }`, option `--entry`): a part cannot provide `main` because the part header grammar needs a prefix. The symbol budget printed by `amalgam.sh` (ceiling 16,384 live symbols at the default arena, 32,768 from `--arena-mb 34`) is 3,110 of 32,768 for the whole compiler with both rungs; the tests build it with `--arena-mb 24` and the chain primitive compiler, first, second and third generation is `../../build_chain.sh`. Features of later language levels land in new part files named for the feature, with a one-line hook in the base part.
 
 ## Language levels at the command line
 
 `--lang 9` and `$lang: 9;` select level 9, async functions and await (`LADDER_INTERFACES_K.md`; the two features `F9.01` .. `F9.02` `asyncfn await` take the feature bits 53 and 54; the part `async_expander`, called by the driver before `tx_run`).
+
+`--lang 12` and `$lang: 12;` select level 12, packs and untyped declarations (`LADDER_INTERFACES_N.md`; the features `F12.01` `F12.02` `packs varinit` take the feature bits 58 and 59; the part `pack_expander`, called by the driver before `cb_run`).
+
+`--lang 11` and `$lang: 11;` select level 11, callable values and object and class references (`LADDER_INTERFACES_M.md`; the features `F11.01` `F11.02` `callables objrefs` take the feature bits 56 and 57; the part `callable_expander`, called by the driver before `qm_run`).
 
 `--lang 10` and `$lang: 10;` select level 10, state machines (`LADDER_INTERFACES_L.md`; the feature `F10.01` `machines` takes the feature bit 55; the part `machine_expander`, called by the driver before `ay_run`).
 

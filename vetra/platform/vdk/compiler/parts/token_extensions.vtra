@@ -158,6 +158,24 @@ $fn:"xk_stword"(ptr text, int64 len) -> int64 {
     $ret 0;
 }
 
+# xk_cbword(text, len) -> TK_CB_WORD when the $-lexeme (with the dollar) is `$callable` (language level 11 with its feature on) or `$obj` or `$ins`
+# (level 11 with the object reference feature on), else 0.
+$fn:"xk_cbword"(ptr text, int64 len) -> int64 {
+    $if (len == 9 && sr_eq(text, "$callable", 9) != 0 && lv_on_eleven(FT_CALLABLE) != 0) {
+        $ret TK_CB_WORD;
+    }
+    $if (len == 4 && sr_eq(text, "$obj", 4) != 0 && lv_on_eleven(FT_OBJREF) != 0) {
+        $ret TK_CB_WORD;
+    }
+    $if (len == 4 && sr_eq(text, "$ins", 4) != 0 && lv_on_eleven(FT_OBJREF) != 0) {
+        $ret TK_CB_WORD;
+    }
+    $if (len == 4 && sr_eq(text, "$idx", 4) != 0 && lv_on_twelve(FT_PACKS) != 0) {
+        $ret TK_PK_WORD;
+    }
+    $ret 0;
+}
+
 # xk_lookup(hash, text, len) -> the keyword kind of the lexeme ($-lexemes with the dollar, as and in without), 0 when it is none, when the
 # level is 0 or when the feature of the keyword is off.
 $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
@@ -256,6 +274,8 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == TK_KW_ASYNC) { $ret "KW_ASYNC"; }
     $if (kind == TK_KW_AWAIT) { $ret "KW_AWAIT"; }
     $if (kind == TK_ST_WORD) { $ret "ST_WORD"; }
+    $if (kind == TK_CB_WORD) { $ret "CB_WORD"; }
+    $if (kind == TK_PK_WORD) { $ret "PK_WORD"; }
     $if (kind == TK_OP_FATARROW) { $ret "OP_FATARROW"; }
     $if (kind == TK_OP_AT) { $ret "OP_AT"; }
     $if (kind == TK_OP_SCOPE) { $ret "OP_SCOPE"; }
@@ -316,6 +336,8 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == TK_KW_ASYNC) { $ret "'$async'"; }
     $if (kind == TK_KW_AWAIT) { $ret "'$await'"; }
     $if (kind == TK_ST_WORD) { $ret "a state machine word"; }
+    $if (kind == TK_CB_WORD) { $ret "a callable or reference word"; }
+    $if (kind == TK_PK_WORD) { $ret "the pack index word"; }
     $if (kind == TK_OP_FATARROW) { $ret "'=>'"; }
     $if (kind == TK_OP_AT) { $ret "'@'"; }
     $if (kind == TK_OP_SCOPE) { $ret "'::'"; }

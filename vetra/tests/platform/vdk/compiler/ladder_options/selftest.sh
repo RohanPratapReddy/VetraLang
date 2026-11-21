@@ -35,12 +35,12 @@ eval exec "$CANDIDATE" \$a
 WEOF
 cat > "$W/badlang.sh" <<WEOF
 #!/bin/sh
-# accepts --lang 11 by dropping it
+# accepts --lang 13 by dropping it
 a=; skip=0
 for x in "\$@"; do
     if [ "\$skip" = 1 ]; then skip=0; continue; fi
     if [ "\$x" = "--lang" ]; then
-        case " \$* " in *" --lang 11 "*) skip=1; continue ;; esac
+        case " \$* " in *" --lang 13 "*) skip=1; continue ;; esac
     fi
     a="\$a '\$x'"
 done
