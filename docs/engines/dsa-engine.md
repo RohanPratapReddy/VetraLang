@@ -40,7 +40,7 @@ __dsae_work_steal_pool__  <- "chase_lev_per_core";      # Per-worker Chase-Lev w
 
 ## 2. Asymptotic & Hardware-Realized Complexity Matrix
 
-`DsaEngine` resolves the core hardware bottlenecks identified in [`dsa.pdf`](../../.dmp/.oth/dsa.pdf) (64-byte cache-line streaming vs `50–100 ns` pointer chasing for $N \approx 1,000\text{–}10,000$, per-allocation `16 B` malloc metadata/lock contention, tombstone buildup, and hash-flooding attacks):
+`DsaEngine` resolves the core hardware bottlenecks identified in [`dsa.pdf`](../../.dmp/.oth/.docs/dsa.pdf) (64-byte cache-line streaming vs `50–100 ns` pointer chasing for $N \approx 1,000\text{–}10,000$, per-allocation `16 B` malloc metadata/lock contention, tombstone buildup, and hash-flooding attacks):
 
 | Subsystem / Container / Algorithm | Conventional Bottleneck | `DsaEngine` Kernel & Hardware Mechanism | Realized Time | Realized Space |
 | :--- | :--- | :--- | :---: | :--- |

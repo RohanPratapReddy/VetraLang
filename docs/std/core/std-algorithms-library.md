@@ -1129,7 +1129,7 @@ $test: "radix_matches_pdq_on_random_u64" {
 
 # 14. STANDARD `std::dsa` ALGORITHMS & STL `<algorithm>`/`<numeric>` LIBRARY SPECIFICATION (`$std::dsa::algorithms`)
 
-- **NOTE**: Member #3 of the **`std::dsa`** package ([`std-data-structures-library.md`](std-data-structures-library.md)). Provides complete, exhaustive Vetra APIs (`$struct` + `$impl` + `$cls` stateful engines and `$fn` pure kernels), asymptotic time/space complexities, and `COMPUTE` / `ASYNC` Hyper-Async variants for every algorithm, design paradigm, mathematical/number-theoretic method, geometry solver, and C++ STL `<algorithm>`/`<numeric>` primitive in [`dsa.pdf`](../../../.dmp/.oth/dsa.pdf).
+- **NOTE**: Member #3 of the **`std::dsa`** package ([`std-data-structures-library.md`](std-data-structures-library.md)). Provides complete, exhaustive Vetra APIs (`$struct` + `$impl` + `$cls` stateful engines and `$fn` pure kernels), asymptotic time/space complexities, and `COMPUTE` / `ASYNC` Hyper-Async variants for every algorithm, design paradigm, mathematical/number-theoretic method, geometry solver, and C++ STL `<algorithm>`/`<numeric>` primitive in [`dsa.pdf`](../../../.dmp/.oth/.docs/dsa.pdf).
 - **NOTE**: All methods adhere to Rule `R3-1` (implicit `$cslf` receiver inside `$impl`), strict weak ordering (`Ord`) / IEEE-754 `totalOrder` for floats (`NaN` rejected on graph/heap weights with `ERR_DATA_STRUCTURE_NAN_WEIGHT`), cooperative `$yield` every `2^14` element-steps in long sequential `COMPUTE` calls, and `$deque[work_steal]` execution for `*_async` / parallel variants.
 
 ---

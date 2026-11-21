@@ -5,7 +5,7 @@
 - **NOTE (execution classes)**: every API is `COMPUTE` (inline, never parks) or `ASYNC` (returns `$handle[T]`) as labelled; this library adds **no** `SYNC-GATE`. The only gates reached through it are the engine's (trap top half, patch commit, constant-time zeroisation of redacted values; engine 24.4).
 - **NOTE (errors)**: library failures are values of `DebugLibError` (band `E14570..E14589`, 18 variants, [Section 14](#14-error-enum-debugliberror-e14570e14587)); engine failures keep `DebugError` (`ERR_DEBUG_*`, `E9400..E9418`) and are reused unchanged.
 - **NOTE (what is built)**: no part of `$std::debug` is built. What exists in the repository is the **interpreter debugger monitor** (`vmtool debug`, `vetra/platform/vvm/interpreter`): command-driven stepping, breakpoints, a register watch, backtrace, and **reverse execution by restart-and-replay**. Section 17 states precisely what it does and does not implement; everything else here is design.
-- **NOTE (survey source)**: the library was designed against a saved LLM survey of Python debugging tools (`.dmp/.oth/pylib.pdf`), checked critically on a host with Python 3.14.4 using only the standard library plus the `rich` package that happened to be present; nothing was installed. Section 1.4 lists the errors and omissions found.
+- **NOTE (survey source)**: the library was designed against a saved LLM survey of Python debugging tools (`.dmp/.oth/.docs/pylib.pdf`), checked critically on a host with Python 3.14.4 using only the standard library plus the `rich` package that happened to be present; nothing was installed. Section 1.4 lists the errors and omissions found.
 
 ## Table of Contents
 
