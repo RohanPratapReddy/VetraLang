@@ -704,8 +704,8 @@ $async $fn:"copy_with_checked_arith"(string src, string dst) -> Result[u64, Clib
 $test: "strtol_boundaries_and_errors" {
     assert_eq(strtol_checked("9223372036854775807", 10).unwrap().0, INT64_MAX);
     assert_eq(strtol_checked("9223372036854775808", 10).unwrap_err().kind, ClibErrorKind::ERR_CLIB_STRTOX_RANGE);
-    assert_eq(strtol_checked("0x7f", 0).unwrap().0, 127i64);
-    assert_eq(strtol_checked("zz", 36).unwrap().0, 1295i64);
+    assert_eq(strtol_checked("0x7f", 0).unwrap().0, 127I64);
+    assert_eq(strtol_checked("zz", 36).unwrap().0, 1295I64);
     assert_eq(strtol_checked("12", 1).unwrap_err().kind, ClibErrorKind::ERR_CLIB_INVALID_BASE);
 }
 

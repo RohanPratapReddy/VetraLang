@@ -55,10 +55,10 @@ $enum: AccessElevationKind : u16 {
 $struct: LoomSecurityVaultEnforcerConfig {
     AuthPolicyEngine mode;
     AccessElevationKind policy;
-    AuthPolicyEngine policy_mode; // Authorization policy evaluation engine
-    AccessElevationKind elevation; // Privilege elevation category
-    bool forbid_tofu; // Reject Trust-On-First-Use; mandate pre-seeded keys
-    bool reject_internal_hosts_at_edge; // Block spoofed internal hostnames cleanly
+    AuthPolicyEngine policy_mode; # Authorization policy evaluation engine
+    AccessElevationKind elevation; # Privilege elevation category
+    bool forbid_tofu; # Reject Trust-On-First-Use; mandate pre-seeded keys
+    bool reject_internal_hosts_at_edge; # Block spoofed internal hostnames cleanly
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -266,10 +266,10 @@ $enum: NameResolutionView : u16 {
 $struct: LoomIdentityNamespaceResolverConfig {
     SemanticIdKind mode;
     NameResolutionView policy;
-    u8 node_type_8; // Level-1 8-bit archetype family code
-    u8 node_kind_8; // Level-2 8-bit engine/implementation kind
-    u8 node_scope_8; // Level-3 8-bit canonical scope identifier
-    u8 node_level_8; // Level-4 8-bit scalar capability tier (0-255)
+    u8 node_type_8; # Level-1 8-bit archetype family code
+    u8 node_kind_8; # Level-2 8-bit engine/implementation kind
+    u8 node_scope_8; # Level-3 8-bit canonical scope identifier
+    u8 node_level_8; # Level-4 8-bit scalar capability tier (0-255)
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -475,10 +475,10 @@ $enum: RevocationMechanism : u16 {
 $struct: LoomPkiAttestationEngineConfig {
     CertAuthorityTier mode;
     RevocationMechanism policy;
-    CertAuthorityTier ca_tier; // Hierarchy level in CA chain
-    u64 clock_uncertainty_limit_ms; // Fence cert issuance if |offset| exceeds cap
-    bool enable_rfc6962_ct_log; // Record code-signing & SVID certs in log
-    bool require_tpm_attestation; // Gate node leaf issuance on verified TPM quote
+    CertAuthorityTier ca_tier; # Hierarchy level in CA chain
+    u64 clock_uncertainty_limit_ms; # Fence cert issuance if |offset| exceeds cap
+    bool enable_rfc6962_ct_log; # Record code-signing & SVID certs in log
+    bool require_tpm_attestation; # Gate node leaf issuance on verified TPM quote
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -686,10 +686,10 @@ $enum: KeyCustodyClass : u16 {
 $struct: LoomKmsHsmCeremonyVaultConfig {
     VaultSealState mode;
     KeyCustodyClass policy;
-    VaultSealState seal_state; // Current enclave seal & custody state
-    u8 quorum_m; // Required custodian hardware confirmations (M-of-N)
-    u64 key_destroy_cooldown_ms; // Mandatory pending-delete wait before shred
-    bool strict_custody_db_split; // Keep raw key bytes strictly outside relational DB
+    VaultSealState seal_state; # Current enclave seal & custody state
+    u8 quorum_m; # Required custodian hardware confirmations (M-of-N)
+    u64 key_destroy_cooldown_ms; # Mandatory pending-delete wait before shred
+    bool strict_custody_db_split; # Keep raw key bytes strictly outside relational DB
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -898,10 +898,10 @@ $enum: TenantLifecycleStatus : u16 {
 $struct: LoomTenancyHierarchyEngineConfig {
     OrgNodeTier mode;
     TenantLifecycleStatus policy;
-    OrgNodeTier tier; // Canonical organization hierarchy rank
-    u8 max_tree_depth; // Static structural nesting depth guard
-    bool narrow_only_inheritance; // Block child policies from widening parent bounds
-    bool derive_owner_from_cert; // Bind caller tenant solely from verified mTLS claim
+    OrgNodeTier tier; # Canonical organization hierarchy rank
+    u8 max_tree_depth; # Static structural nesting depth guard
+    bool narrow_only_inheritance; # Block child policies from widening parent bounds
+    bool derive_owner_from_cert; # Bind caller tenant solely from verified mTLS claim
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1110,10 +1110,10 @@ $enum: DelegationAttenuation : u16 {
 $struct: LoomIamPolicyGraphEngineConfig {
     IamVocabularyClass mode;
     DelegationAttenuation policy;
-    bool forbid_grant_escalation; // Trigger blocking grant >= grantor privileges
-    bool default_deny_all; // Closed-world denial unless explicit rule allows
-    u64 jit_max_activation_ms; // Ceiling for eligible JIT role activations
-    u64 policy_bundle_epoch; // Monotonically compiled local decision table version
+    bool forbid_grant_escalation; # Trigger blocking grant >= grantor privileges
+    bool default_deny_all; # Closed-world denial unless explicit rule allows
+    u64 jit_max_activation_ms; # Ceiling for eligible JIT role activations
+    u64 policy_bundle_epoch; # Monotonically compiled local decision table version
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1321,10 +1321,10 @@ $enum: AccountLockoutTier : u16 {
 $struct: LoomUserCredentialSessionMgrConfig {
     MfaFactorKind mode;
     AccountLockoutTier policy;
-    MfaFactorKind primary_mfa; // Enforced second factor class
-    u32 max_concurrent_sessions; // Cap per principal account
-    u64 session_idle_ttl_ms; // Inactivity revocation timeout
-    bool zero_hash_projection_enforced; // Structurally strip hashes & MFA seeds on reads
+    MfaFactorKind primary_mfa; # Enforced second factor class
+    u32 max_concurrent_sessions; # Cap per principal account
+    u64 session_idle_ttl_ms; # Inactivity revocation timeout
+    bool zero_hash_projection_enforced; # Structurally strip hashes & MFA seeds on reads
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1529,10 +1529,10 @@ $enum: BastionHostKeyPolicy : u16 {
 $struct: LoomBastionSessionGatewayConfig {
     BastionGrantKind mode;
     BastionHostKeyPolicy policy;
-    BastionGrantKind grant_kind; // Access admission tier
-    BastionHostKeyPolicy host_key_policy; // Zero-TOFU strict pre-seeded validation
-    bool require_live_worm_recording; // Capture 100% terminal/HTTP onto encrypted vault
-    bool block_agent_and_port_forward; // Disable SSH -L/-R/-X/-A by default
+    BastionGrantKind grant_kind; # Access admission tier
+    BastionHostKeyPolicy host_key_policy; # Zero-TOFU strict pre-seeded validation
+    bool require_live_worm_recording; # Capture 100% terminal/HTTP onto encrypted vault
+    bool block_agent_and_port_forward; # Disable SSH -L/-R/-X/-A by default
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1742,10 +1742,10 @@ $enum: KeyVersionLifecycle : u16 {
 $struct: LoomKeyRingMetadataCatalogConfig {
     ManagedKeyPurpose mode;
     KeyVersionLifecycle policy;
-    ManagedKeyPurpose purpose; // Enforced operation allowlist per key version
-    bool forbid_raw_key_bytes_in_db; // Metadata-only catalog; raw bits live in HSM
-    u64 pending_destroy_window_ms; // Mandatory recoverable cooldown before shred
-    bool enforce_wrap_lineage_audit; // Track dependent buckets/DBs prior to destroy
+    ManagedKeyPurpose purpose; # Enforced operation allowlist per key version
+    bool forbid_raw_key_bytes_in_db; # Metadata-only catalog; raw bits live in HSM
+    u64 pending_destroy_window_ms; # Mandatory recoverable cooldown before shred
+    bool enforce_wrap_lineage_audit; # Track dependent buckets/DBs prior to destroy
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1951,10 +1951,10 @@ $enum: TpmPcrProfile : u16 {
 $struct: LoomMeasuredBootTrustLoaderConfig {
     OsConfigPlaneClass mode;
     TpmPcrProfile policy;
-    OsConfigPlaneClass config_class; // 3-class immutable OS config lane
-    TpmPcrProfile pcr_profile; // Bound TPM2 PCR mask for LUKS unseal
-    bool disable_swap_and_coredumps; // Mandatory vm.swappiness=0 & LimitCORE=0
-    bool strict_noexec_mutable_mounts; // Enforce nodev,nosuid,noexec on state vols
+    OsConfigPlaneClass config_class; # 3-class immutable OS config lane
+    TpmPcrProfile pcr_profile; # Bound TPM2 PCR mask for LUKS unseal
+    bool disable_swap_and_coredumps; # Mandatory vm.swappiness=0 & LimitCORE=0
+    bool strict_noexec_mutable_mounts; # Enforce nodev,nosuid,noexec on state vols
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -2160,10 +2160,10 @@ $enum: RuntimeSensorMode : u16 {
 $struct: LoomEbpfRuntimeSensorConfig {
     EbpfEnforcementAction mode;
     RuntimeSensorMode policy;
-    EbpfEnforcementAction default_action; // In-kernel response upon policy trigger
-    RuntimeSensorMode sensor_mode; // Host kernel vs. nested safe fallback
-    bool zero_drop_security_alerts; // Reserve lossless lane for high-severity events
-    u32 seccomp_syscall_count; // Compiled per-workload allowlist cardinality
+    EbpfEnforcementAction default_action; # In-kernel response upon policy trigger
+    RuntimeSensorMode sensor_mode; # Host kernel vs. nested safe fallback
+    bool zero_drop_security_alerts; # Reserve lossless lane for high-severity events
+    u32 seccomp_syscall_count; # Compiled per-workload allowlist cardinality
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

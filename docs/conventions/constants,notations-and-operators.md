@@ -20,6 +20,7 @@
 12. First-class algebraic containers & polynomial conventions
 13. `!==`, ranges, `<=>`, compound-assignment matrix, 13.5 the `[...]` operator (indexing, slicing, generic arguments, array literals)
 14. Operator precedence, cross-language inventory, edge cases (14.1-14.4)
+15. Closed lexical and statement grammar (15.1 compound assignment and `++`/`--`, 15.2 reserved `true`/`false`, 15.3 the closed literal suffix table, 15.4 field separators, 15.5 closed forms of the formerly lenient constructs)
 
 ---
 
@@ -425,7 +426,7 @@ Vetra provides distinct operators differentiating scalar bit manipulation from v
 | **Left Direction** | `<&s` (bit-shift left) | `<<&s` (shift elements left in buffer) | `<&r` (bit-rotate left) | `<<&r` (rotate elements left in buffer) |
 | **Right Direction** | `>&s` (bit-shift right) | `>>&s` (shift elements right in buffer) | `>&r` (bit-rotate right) | `>>&r` (rotate elements right in buffer) |
 
-```vetra
+```vetra fragment
 # Scalar bit shifts
 uint32 mask = 0x01 <&s 4;            # bit shift yields 0x10
 uint32 rotated = 0x80000001 <&r 1;   # bit rotate yields 0x00000003
@@ -546,7 +547,7 @@ Arr[int32:2, 2] matrix <--- [[1, 2], [3, 4]];
 | `<&->` | Left Address Reference | Left variable holds an address reference binding to the right variable |
 | `<-&>` | Right Address Reference | Right variable holds an address reference binding to the left variable |
 
-```vetra
+```vetra fragment
 int64 target_node = 999;
 int64* ptr_a;
 int64* ptr_b;
@@ -1190,7 +1191,7 @@ Every binary arithmetic, scalar/buffer bitwise-shift, and tensor/algebraic opera
   2. **Precedence & Associativity**: All compound-assignment operators sit at **Precedence Level 18** (lowest, alongside `<-` and `=`) with **Right-to-Left** associativity.
   3. **Borrow & Mutability**: `lhs` must be a mutable binding (`$var`, `&mut`, or non-`$const`); mutating a `$const` or immutably borrowed place triggers `E2000`-range borrow-checker failure.
 
-```vetra
+```vetra fragment
 $use: $std::core::Ordering;
 
 $fn: "conv10_operator_showcase"(Arr[uint8:8] &mut buf, float64 a, float64 b) -> Ordering {
@@ -1387,3 +1388,177 @@ Golden precedence tests (each line: source, then the fully parenthesised parse t
 > **RESOLVED (owner decision 2026-11-19): non-atomic dtype layout.** `$cmplx`, `$byte`, `$frac`, `$decimal`, `$str` and `$stack` are specified by [`complex-dtype-and-operations.md`](complex-dtype-and-operations.md), [`byte-dtype-and-operations.md`](byte-dtype-and-operations.md), [`fraction-and-decimal-dtypes-and-operations.md`](fraction-and-decimal-dtypes-and-operations.md), [`string-dtype-and-operations.md`](string-dtype-and-operations.md) and [`stack-container-and-operations.md`](stack-container-and-operations.md); summary of layout and dynamic allocation rules (empty never allocates, geometric growth, owned vs borrowed, `$vmem` elastic and SoA storage) in `.dmp/.fmt/vetra-dtypes.md` §7 and `.dmp/.fmt/vetra-containers.md` §9. Where this file omits or differs, those files win until the owner decides.
 
 > **Decision (owner, 2026-11-19)**: small strings follow `string-dtype-and-operations.md` (no 23-byte small-string optimisation; empty never allocates); minimum capacity `str` 16, `$list` 8, `$stack` 8; `$stack` header 32 bytes (`top`, `limit` and the buffer fields), `$list` header 24 bytes, each per its own spec; scalar dtypes (`$cmplx`, `$byte`, `$frac`, `$decimal`), `$stack` and `$str` live in `std/core` (`std/dsa` re-exports `$stack`); VBF and DCVBF tags `0xB_` for `$frac` and `0xC_` for `$decimal` (`$decimal` moves to the next free block if it clashes with the `float256` .. `float16k` family); `byte` alignment 1, owned buffers 8-aligned at allocation.
+
+---
+
+# 15. CLOSED LEXICAL AND STATEMENT GRAMMAR (OWNER ITEM 11, 2026-11-21): COMPOUND ASSIGNMENT, RESERVED BOOLEANS, THE CLOSED LITERAL SUFFIX TABLE, FIELD SEPARATORS, CLOSED FORMS
+
+This section is add-only and **normative**; where it differs from an earlier section the later text wins (it narrows, it never widens). Every rule below is checked by the front end (`platform/vdk/frontend`), the L1 compiler (levels that have the construct) and the tools of `tests/platform/vdk/frontend`; the machine-readable form of 15.3 is `platform/vdk/frontend/lexer/suffix_spec.table` (the closed table is generated from it, nothing else defines a suffix).
+
+## 15.1 Compound assignment and increment: exactly `a <- a OP b;`
+
+The compound assignment operators are a **closed set of 20**, each defined **exactly** as the plain assignment of the binary operator on the same place:
+
+| compound | is exactly | compound | is exactly |
+| :--- | :--- | :--- | :--- |
+| `a += b;` | `a <- a + b;` | `a <&s= b;` | `a <- a <&s b;` |
+| `a -= b;` | `a <- a - b;` | `a <<&s= b;` | `a <- a <<&s b;` |
+| `a *= b;` | `a <- a * b;` | `a >&s= b;` | `a <- a >&s b;` |
+| `a /= b;` | `a <- a / b;` | `a >>&s= b;` | `a <- a >>&s b;` |
+| `a %= b;` | `a <- a % b;` | `a <&r= b;` | `a <- a <&r b;` |
+| `a **= b;` | `a <- a ** b;` | `a <<&r= b;` | `a <- a <<&r b;` |
+| `a //= b;` | `a <- a // b;` | `a >&r= b;` | `a <- a >&r b;` |
+| `a \|= b;` | `a <- a \| b;` | `a >>&r= b;` | `a <- a >>&r b;` |
+| `a \|\|= b;` | `a <- a \|\| b;` | `a ^= b;` | `a <- a ^ b;` |
+| `a &= b;` | `a <- a & b;` | `a ^^= b;` | `a <- a ^^ b;` |
+| `a &&= b;` | `a <- a && b;` | | |
+
+`a++;` is exactly `a <- a + 1;` and `a--;` is exactly `a <- a - 1;`. The two are **statements** (a postfix `++` or `--` directly before the `;`); there is no prefix form, no value form (`b <- a++` is a syntax error) and no `a ++ b` form (the accumulator reading of 2.1 is not part of the closed statement grammar).
+
+Rules (all binding on every tool that reads source):
+1. **Right operand is the whole right side.** `a *= b + c;` is `a <- a * (b + c);` (the compound operator has the precedence of `<-`, 14.1 level 18, so the right side is one full expression).
+2. **Same meaning, same bytes.** A tool must treat the compound statement as a rewriting to the `<-` form, not as a new construct: type rules, overflow policy, short-circuit behaviour of `&&=`/`||=` (the right operand is not evaluated when `a <- a && b` would not evaluate it), traps and diagnostics are those of `a <- a OP b;`. For a scalar variable target the VBF produced for `x OP= e;` is **byte identical** to the VBF produced for `x <- x OP e;`; for a place target (`xs[i]`, `p.f`) the compound form computes the address once (rule 3) and its VBF is the single-evaluation form, which is equal in behaviour to the double-evaluating text and may be smaller (the converter does not merge the two address computations of the plain form) (the front end converter, the L1 compiler ladder and the lowering all share this test: `x += 1` against `x <- x + 1`, both through the `$lang` ladder, with the same `$overflow_checks` setting).
+3. **The place is evaluated once.** For a name, a field of a name (`s.f`) or an index or slice of a place (`xs[i]`, `m[r, c]`, `p.items[k]`) the address operands (the index expressions, the field path, every call inside the place) are evaluated **exactly once**, left to right, before the old value is read and before the right operand is evaluated; the old value is read once; the store goes to the same address. Equivalent rewriting for a place with an effect: `xs[f()] += g();` is `$let: t <- f(); xs[t] <- xs[t] + g();` with `t` a hidden temporary that is not visible to the program. For a place without an effect (names, constant or name indexes, field paths) the two readings coincide and rule 2 gives the byte identity test.
+4. **Operator availability is that of the binary operator.** `a OP= b` is accepted exactly when `a OP b` is accepted for those operand types (`&&=`, `||=`, `^^=` need `bool`; `<<&s=` and its three siblings need a `$mut` buffer; `//=` and `%=` trap on a zero divisor for integers). There is no `a ++= b`, no `@=`, `@*=` or `@@=` in the closed set of this item: the tensor compounds of 13.4 keep their own section and are not part of the byte identity guarantee until the tensor operators are lowered.
+5. **Lexing.** Each compound operator is one token (longest match): `<<&s=` is never `<<` `&s=`, `||=` is never `||` `=`, `**=` is never `**` `=`; `a ** = b` (space) is a syntax error. `++` and `--` are the two character tokens (`+++` and `---` stay the prefix scans of 2.2: the lexer reads `+++` as `++` followed by `+` only in the statement position `a++ +b` which is a syntax error, so write `a++;`).
+6. **Targets.** The target is an lvalue (14.1): a name, `place.field`, `place[index]`, `place[a:b]` of a mutable buffer, `*p`. A literal, a call result, a ternary or an immutable binding is rejected (`E1000`-range or `E2000`-range as for `<-`).
+
+Closed grammar: `assign_stmt := place assign_op expr ";"`, `incdec_stmt := place ("++" | "--") ";"`, `assign_op := "<-" | "=" | the 20 operators above`; the legacy aliases of 5.1 (`<--`, `-->`, ...) are not compound operators.
+
+## 15.2 `true` and `false`: reserved words
+
+`true` (the `bool` value 1) and `false` (the `bool` value 0) are **reserved words**; so are `$true` and `$false`. They cannot be declared as any name: a variable, constant, parameter, field, function, type, enum variant, label, import alias, macro or loop counter named `true` or `false` is a syntax error (`a keyword is not a name`), and so is `r#true` only when it would declare (`r#true` as a plain reference to an outer identifier stays legal for FFI names). `1b` and `0b` are the boolean literals of 15.3 and are equal to `true` and `false`.
+
+## 15.3 The CLOSED literal suffix table
+
+A numeric literal is a **body** followed by **at most one suffix**. The suffix is the maximal run of identifier characters (`A-Z a-z 0-9 _`) that follows the body with no whitespace; it must be **exactly one spelling of this table**. Matching is **strict**: exact spelling, **case sensitive** (no case folding of any kind), **type sensitive** (a spelling is legal only on the body kinds listed for its class), and by the **longest token rule**: the run is taken as a whole and is looked up as a whole, never split (`12ms` is the suffix `ms`, not `m` then `s`; `5usize` is `usize`, not `u` then `size`; `1u8u8` is the run `u8u8` and is an error). A run that is not in the table, or is legal only on other body kinds, is a **lexical error** (`E0001`-range, message `unknown numeric suffix`); there is no recovery and no warning mode. A suffix is never an identifier: `5 ms` is a literal followed by a name.
+
+**Bodies.** `dec` decimal integer (`1_000`), `flt` decimal float (`2.5`, `1e-3`, `6.0`), `bin`, `oct`, `hex` radix integers, `hflt` hexadecimal float (`0x1.8p1`), `frac` the fraction body `digits D digits` (`2D3`). In a `hex` literal every hex digit belongs to the body, so a suffix there cannot begin with `a-f` or `A-F`: only the `u` and `I` families are legal on `hex`. `bin` bodies take `0 1 _` and `oct` bodies `0-7 _`; a digit outside the radix ends the body and the rest is the suffix run (`0b12`: suffix `2`, error).
+
+**Classes** (`bodies` = legal body kinds):
+
+| class | spellings | meaning | bodies |
+| :--- | :--- | :--- | :--- |
+| uint | `u` = `uint32`; `u4 u8 u16 u32 u64 u128 u256 u512 u1k u2k u4k u8k u16k` = `uint{n}`; `usize` | unsigned dtype of that width; range checked (`ERR_CONST_OVERFLOW`) | dec bin oct hex |
+| int | `I` = `int32`; `I4 I8 I16 I32 I64 I128 I256 I512 I1k I2k I4k I8k` = `int{n}`; `Isize` | signed dtype; `-5I8` is unary minus on `5I8` with the `-(2^(W-1))` special case of 2.7 | dec bin oct hex |
+| float | `f` = `float32`; `f16 f32 f64 f128 f256 f512 f1k f2k f4k f8k f16k` = `float{n}`; `f4`, `f8` (the micro-float formats of datatypes 1.3: the plain `f4`/`f8` need a default format, GAP OQ-F1 below) and the explicit `f4e2m1 f8e3m4 f8e4m3` = `float4-2e1m`, `float8-3e4m`, `float8-4e3m` (digit after `f` is the width, then `e` exponent bits, `m` mantissa bits) | float of that format, correctly rounded; an integer body is converted exactly | dec flt hflt |
+| imaginary | `i`, `j` | imaginary literal (1.4); `1i` and `1j` equal | dec flt |
+| fraction | none (the `D` of the body) | `a D b` is the exact `$frac` constant a/b; `b = 0` is a lexical error | frac |
+| bool | `b` | `0b` is `false`, `1b` is `true` (body exactly `0` or `1`) | dec |
+| byte | `B` | `$byte` value, 0 to 255 | dec |
+| char | `c` = ascii `char8` code point 0 to 127; `c8` = `char8` (UTF-8 code unit 0 to 255), `c16`, `c32` = `char16`, `char32` code point | character constant built from the integer | dec bin oct |
+| string | `S` | the `str` constant that holds the canonical decimal text of the number (`42S` is `"42"`, `1.50S` is `"1.50"`; the source spelling without `_`) | dec flt |
+| container | `Mat`, `Vec`, `Tn` | **not numeric suffixes**: a postfix on a bracket list literal with no space (`[[1, 2], [3, 4]]Mat`, `[1, 2, 3]Vec`, `[[[1]]]Tn`) selecting `$mat`, `$vec`, `$tensor`; a number followed by them is an error | list literal |
+| identity | `Iden{n}`, `Iden{n, m, ...}` | **not a suffix**: a literal form (`Iden` immediately followed by `{`), the identity matrix (two extents) or tensor (more); extents are positive integer literals or `$const` names; `Iden{n}` is the `n` by `n` identity; replaces the `I{n, n}` spelling of the item (which now means nothing) | primary expression |
+| unit | see the unit families below | the exact decimal value scaled to the family base unit (`scale` column of the table), kept as an unevaluated number of that family: it coerces to a float or integer destination by the usual literal rules (an integer destination needs an exactly integral scaled value, else `ERR_CONST_OVERFLOW`); mixing families (`1ms + 1Km`) is a type error | dec flt |
+
+**Unit families.** One spelling per unit, written once. An SI family takes the **SI prefix set** `P`: `y`(1e-24) `z`(1e-21) `a`(1e-18) `f`(1e-15) `p`(1e-12) `n`(1e-9) `u`(1e-6, micro) `m`(1e-3) `K`(1e3, kilo) `M`(1e6) `G`(1e9) `T`(1e12) `P`(1e15) `E`(1e18) `Z`(1e21) `Y`(1e24), written directly before the unit spelling (`ms`, `Ms`, `ns`, `us`, `Ys`, `Kg`, `MJ`, `uV`, `GHz`); there is no `c`, `d`, `da`, `h` prefix except the two rows `cmts` and `dmts` below, and the kilo prefix is always the capital `K`. Kilometre is `Km` (not `Kmts`).
+
+| family (base unit) | spellings (`P*x` = every prefix of `P` followed by `x`) | other units (scale to the base) |
+| :--- | :--- | :--- |
+| time (s) | `P*s` (`ys ... ms ... Ys`) | `Min` 60, `Hr` 3600, `Day` 86400, `Wk` 604800 |
+| distance (mts) | `mts`, `ymts zmts amts fmts pmts nmts umts mmts cmts dmts`, `Mmts Gmts Tmts Pmts Emts Zmts Ymts` | `Km` 1000, `Ml` (mile) 1609.344, `Yd` 0.9144, `Ft` 0.3048, `In` 0.0254, `Nmi` 1852, `Au` 149597870700, `Ly` 9460730472580800, `Pc` 30856775814913673 |
+| mass (g) | `P*g` (`Kg` is kilogram) | `Lb` 453.59237, `Oz` 28.349523125, `Ton` 1e6 |
+| energy (J) | `P*J` | `Ev` 1.602176634e-19, `KEv MEv GEv TEv` (10^3 .. 10^12 `Ev`), `Cal` 4.184, `Kcal` 4184, `Wh` 3600, `KWh MWh GWh` |
+| power (W) | `P*W` | `Hp` 745.69987158227022 |
+| force (N) | `P*N` | `Lbf` 4.4482216152605 |
+| pressure (Pa) | `P*Pa` | `Bar` 1e5, `mBar` 100, `Atm` 101325, `Psi` 6894.757293168361, `Torr` 133.32236842105263 |
+| frequency (Hz) | `P*Hz` | `Rpm` 1/60 |
+| voltage (V), current (A), charge (C), capacitance (Fd), resistance (Ohm), inductance (Hn), magnetic flux (Wb), flux density (Tsl), conductance (Sie), amount (mol), luminous intensity (cdl; **candela is `cdl`, never `c`**), luminous flux (Lm), illuminance (Lx), activity (Bq), dose (Gy, Sv), catalytic activity (Kat), volume (L) | `P*V`, `P*A`, `P*C`, `P*Fd`, `P*Ohm`, `P*Hn`, `P*Wb`, `P*Tsl`, `P*Sie`, `P*mol`, `P*cdl`, `P*Lm`, `P*Lx`, `P*Bq`, `P*Gy`, `P*Sv`, `P*Kat`, `P*L` | `Gal` (US gallon) 3.785411784 L |
+| temperature (K) | `K`, `yK zK aK fK pK nK uK mK` | `Cel` (offset 273.15), `Fah` (offset, scale 5/9): affine, legal on `dec flt` and not combinable with `+`/`-` of other families without `$convert` |
+| angle (rad) | `rad`, `mrad urad nrad`, `deg` (pi/180), `turn` (2 pi), `Grad` (pi/200) | |
+| size, bytes (B) | `B` (also the `$byte` of the class above), `KB MB GB TB PB EB ZB YB` (powers of 1000), `KiB MiB GiB TiB PiB EiB ZiB YiB` (powers of 1024) | |
+| size, bits (bit) | `bit`, `Kbit Mbit Gbit Tbit Pbit Ebit Zbit Ybit`, `Kibit Mibit Gibit Tibit Pibit Eibit Zibit Yibit` | |
+
+The expanded closed table is `suffix_spec.table` expanded by `gen_suffixes.sh` into `suffix.table` (spelling, class, bodies, family, scale) and the generated lookup `lexer/suffixes.vtra`; the generator fails on a duplicate spelling, so the table is unambiguous by construction. Anything not derivable from the rows above is not a suffix.
+
+**Clashes and the rule that resolves each** (case-sensitivity and whole-run lookup resolve all but the three marked rules):
+- `u` (uint32) / `us` (microseconds) / `u8` / `usize` / `umts` / `uV` ...: distinct whole runs; `u` alone is `uint32`.
+- `I` (int32) / `i` (imaginary) / `Iden`: case; `Iden` is not a numeric suffix. `i8`, `i64`, `isize`, `u` with uppercase (`U8`) and every other unlisted spelling are errors; **migration**: the old signed spellings `i8 i16 i32 i64 i128 isize` became `I8 I16 I32 I64 I128 Isize` (the unsigned `u..` spellings and `f32 f64` are unchanged).
+- `J` (joule) / `j` (imaginary): case.
+- `s` (second) / `S` (string): case. `D` (fraction) / `d`: `d` alone is not a suffix (deci exists only as `dmts`; the day is `Day`).
+- `b` (bool) / `0b` binary prefix (**rule A**): `0b` followed by `0`, `1` or `_` and a binary digit is the radix prefix (`0b101`); otherwise `0b` is the boolean `false`; `1b` is `true`; `2b`, `10b`, `0b2` and `0bu8` are errors. A digit after the prefix always makes it binary (`0b1` is binary one, write `1b` for true).
+- `B` (byte) / `KB`.. (kilobytes): whole run. In a `hex` literal `B` is a digit (`0x1B`); there is no `B` suffix on `hex`.
+- `D` / hex digit `D`: in a `hex` literal `D` is a digit; elsewhere `digits D digit` is the fraction and a `D` that does not sit between digits is an error (**rule B**).
+- `e` / `E` (exponent) and exa/`E`-prefixed units: an `e` or `E` followed by digits or a sign and digits is the exponent of a float body; `1E` alone is an error (no unit is spelled `E`; `Es` is exaseconds).
+- `f` (float32) / `fs` (femtoseconds) / `fmts` / `fJ` ... / `f16`: whole run; a hex float literal ends its body at the exponent digits after `p` (`0x1p3f32`).
+- `c` (ascii char) / `cmts` (centimetres) / `cdl` (candela) / `c8`: whole run (candela is `cdl` so that `c` is only the char).
+- `m`, `M`, `T`, `V`, `A`, `K` alone: `m` and `M` and `T` are **not** suffixes (prefix only: `ms`, `Ms`, `Ts`; matrix is `Mat`, tensor is `Tn`, minute is `Min`); `V` is volt (vector is `Vec`); `A` is ampere; `K` is kelvin and never kilo; kilo is `K` only **in front of** a unit.
+- `Ml` (mile) / `ML` (megalitre) / `mL` (millilitre) / `ml` (not defined): case; a mistyped case is a lexical error, never silently another unit.
+- `Min` (minute) / `Mmts`: whole run; `Ms` (mega-seconds) / `ms` / `MS`: `MS` is not defined.
+- `as` (attoseconds) is the keyword `as` only when it stands as a word: `1as` is a literal with the suffix `as`; `1 as x` is a cast; no literal-adjacent keyword reading exists.
+- `P` (peta) / `p` (pico) / `Pa` / `Ps` / `ps` / `pc`: whole run, case.
+- **rule C (value scale types)**: `Cel` and `Fah` are affine; every other unit is linear.
+
+**Open question for the owner (recorded in `docs/.vetra/platform/vdk/frontend/GAPS.md`)**: OQ-F1: the plain suffixes `f4` and `f8` name a width with two or three formats (`float8-3e4m`, `float8-4e3m`): the lexer accepts them, the compilers reject them with `float format needs an explicit variant (f8e3m4 or f8e4m3)` until the owner picks a default. OQ-F2: the item text lists `KiB MiB ...` under *bits* and `KB MB ...` under *bytes*; the IEC meaning of `KiB` is bytes (1024), so this table makes both families byte sizes and spells bits `bit`, `Kibit` ...; confirm. OQ-F3: the typed result of a unit literal (quantity dtype versus a scaled `float64`/integer) is given above as an unevaluated family-tagged exact number; a first-class quantity dtype is not defined.
+
+Examples that must lex (positive) and must not (negative; each is a case of the front end negative suite): positive `5u`, `5u8`, `5I64`, `255B`, `1b`, `0b`, `0b101`, `2D3`, `1.5f`, `3i`, `2.5j`, `10ms`, `4KiB`, `250us`, `0xFFu8`, `65c`, `7S`, `[1, 2]Vec`, `Iden{3, 3}`; negative `5i64` (old spelling), `5q`, `5U8`, `1u7`, `5ms2`, `5 Ms` is fine but `5MS` is not, `0x1B` followed by `b`, `2D0`, `2D`, `10b`, `5m`, `5T`, `5d`, `5isize`, `0x10i`, `2.0_f64`.
+
+## 15.4 Struct and aggregate fields: a separator is REQUIRED
+
+In the body of `$struct`, `$union`, `$flags`, `$bitfield` and `$enum` (and `$class` field lists) every member except the last is followed by `;` or `,` (the two are interchangeable; a mixture is allowed). The last member may omit it. A member that ends with a block body (`$mtd: $init(...) { ... }`, a variant with a `{ }` payload, a nested `$fn`) needs no separator after its `}`; a `;` after it is allowed. A missing separator between two members, on the same line or on different lines, is the syntax error `expected ; or , between fields`. The compiler ladder case `typing_struct_field_no_semicolon` is the same rule.
+
+Member forms (closed): `type name [<- expr] sep` or `name ":" type [<- expr] sep` (field, with an optional default; a `= expr` default is accepted as an alias of `<-`); `$word ":" value sep` (a typed attribute such as `$id: 0;`, `$name: "x";`, `$_dtype real;` is the spelling `$word value` with no colon: both are one member whose value is a single expression, a type or a name); `$mtd`, `$fn` and `$operator` members with a signature and a block or `;`; enum variants `Name`, `Name = expr`, `Name <- expr`, `Name(type, ...)`, `Name { fields }`, `Name @attr(...)`; annotations `@name(...)` before any member.
+
+## 15.5 Closed grammars of the forms that were lenient (doc 19 section 19.9)
+
+Notation: `kvlist := "(" [ kv { sep kv } [ sep ] ] ")"`, `sep := ";" | ","`, `kv := key ( "<-" | ":" ) expr`, `key := DOLLAR | IDENT`; `names := "{" IDENT { sep IDENT } [ sep ] "}"`; `block := "{" { statement } "}"`. Every form below is a closed grammar: a token that no alternative accepts is a syntax error, nothing is skipped as a balanced group any more except inside an `expr`, a `type` or a foreign body.
+
+1. **`$stmac`** (state machines, `state-machines.md`, `state-machine-v2-format.md`): definition `"$stmac" ":" ( STRING | kvlist ) "{" { smember } "}"`; reference `"$stmac" ":" names [ ";" ]`; invocation `"$stmac" "::" path [ "(" [ expr { "," expr } ] ")" ] ";"`. `smember := ( DOLLAR | IDENT ) ":" ( kvlist | "[" [ expr { "," expr } ] "]" | "&" DOLLAR | expr | type ) ( ";" | block ) | "$struct" ":" ...` (nested aggregates) `| statement`; e.g. `$states: [$struct:$state_a, $struct:$state_b];`, `$init: $struct:$state_a;`, `$transition: (from: $a, to: $b, on: trigger);`, `$transition: ($from <- &$a, $to <- &$b, $guard <- (x == true)) { ... }`.
+2. **Aggregate headers.** `"$struct" ":" head`, `"$enum" ":" head`, `"$union"`, `"$flags"`, `"$bitfield"`: `head := ( NAME | DOLLAR ) [ generics ] [ ":" type ] [ "<-" expr ] { "@" IDENT [ "(" args ")" ] }` where `generics := "[" gparam { "," gparam } "]"` (gparam: `IDENT`, `IDENT ":" bound { "+" bound }`, `IDENT "<-" type`, `DOLLAR ":" IDENT`) and a macro-style parenthesised attribute list `"(" ( kv | expr ) { sep ... } ")"` as in `$struct: $byte($_width = uint8)`; the body is `"{" members "}"` of 15.4 or `";"` (forward declaration).
+3. **`$class`** `"$class" ":" NAME [ generics ] { clause } ( block | ";" )` with `clause := DOLLAR type { "+" type }` (the `$`-words that continue a class header: `$inherit`, `$impl`, `$extends`, any `$word` of the catalog) or `":" bound { "+" bound }`; **`$extern`**: `"$extern" ":" ( STRING | IDENT ) ( "{" { annotation* extern_item } "}" | ";" )`, `extern_item := "$fn" ":" STRING signature ";"`, and the template form `"$extern_template" "$struct" ":" type ";"`.
+4. **`$fn` names.** `"$fn" ":" name signature ( block | ";" )` with `name := STRING | IDENT | DOLLAR ":" qname` where `qname := IDENT { "::" IDENT }` (for example `$fn: $micro_routine:$name <- "x"(...)` is `"$fn" ":" "$micro_routine" ":" "$name" "<-" STRING`): the closed set of routine kinds is the construct words of the catalog that start with `$` and end the name part at the first `(`.
+5. **Index and slice groups** (13.5): `postfix := expr "[" index { "," index } "]"`, `index := expr | [ expr ] ":" [ expr ] [ ":" expr ] | [ expr ] ( ".." | "..=" ) [ expr ] | ".."`; an empty group `a[]` is a syntax error; the ellipsis `..` alone is one index (`T[b, c, .., ..]`).
+6. **`$var` / `$let` / `$const` / `$val` / `$static` headers**: `("$var" | "$let" | "$const" | "$val" | "$static" | "$set") ":" ( type declarator | declarator [ ":" type ] ) [ "<-" expr ] ";"` where `declarator := IDENT | "(" IDENT { "," IDENT } ")"` (tuple destructuring) and a type is the `type` production of 19.9; a missing declarator, a keyword used as the name, or two names are errors; an untyped `$var: x <- e;` takes the type of `e`.
+7. **Command statements.** `$select`: `"$select" "{" { "case" ( pattern "<-" expr | "$timeout" "(" expr ")" | "_" "<-" expr ) ":" ( block | statement ) } [ "else" ":" block ] "}"`; `$pl` and `$ppl`: `("$pl" | "$ppl") ":" ( kvlist | "(" IDENT { sep IDENT } ")" | names ) ( block | ";" )` with `block` members `"$stage" ":" ( STRING | INT ) [ "<-" expr ] ( block | ";" )`, `"$tc" ":" STRING ";"` and the kv members of `smember`; `$intr_cycle`: `"$intr_cycle" ":" name ( signature block | block )` (the block member `"$intr" ":" INT ";"`); `$par_for`: `"$par_for" ":" "(" DOLLAR "in" expr { sep kv } ")" block`.
+8. **Foreign bodies** `$lang_block` and `$asm`: `("$lang_block" | "$asm") ":" kvlist ( "{" RAW "}" | "$fence" STRING RAW )`. The body is **opaque**: the lexer reads it as one `RAW` token and never tokenizes it. Delimiter rule: (a) brace form: the body starts after the `{` and ends at the first `}` for which the count of `{` minus `}` since the start is zero, where braces inside a double quoted or single quoted literal (with backslash escapes) and inside a `//` line comment of the body do not count; (b) fence form: the body starts on the line after `$fence "TAG"` and ends on the line whose trimmed text is exactly `TAG`; braces are not counted at all; `TAG` is a non-empty string of `A-Z 0-9 _`. An unterminated body is the lexical error `unterminated foreign body`.
+9. **Top level.** A line at the top level that starts with a plain name is a syntax error (`expected a declaration`) **except** the directive forms of the catalog (`"name" ":" value ";"` string-named configuration rows, and `NAME "<-" expr ";"` for `$const`-less module constants are not part of the language): the old reading of `a + b;` at top level is removed. Only declarations, annotations, `;`, and the string-led directive rows `"key": value;` (document `directives-and-build-profiles.md`) are accepted.
+
+**Notes to 14.1 and 15.5 (clarifications, add-only).** The `++` and `--` entries of levels 1 and 2 in 14.1 denote the **statement** forms of 15.1 only; there is no prefix or value `++`/`--` in expressions. `+++` and `---` are single tokens (the prefix scans of 2.2). In the foreign body delimiter rule of 15.5 item 8 only `//` line comments (not `#`) are skipped when counting braces, because `#` is a selector or directive character in several embedded languages. The numeric suffix error is reported at the literal as `unknown numeric suffix` (lexical), a malformed body (`0x` without digits, a trailing `_`, `2D0`) as the generic `invalid character or unterminated literal`.
+
+### 15.6 Accepted forms (the positive cases of this section, parsed by the doc census)
+
+```vetra
+$struct: ClosedFields {
+    int64 first;
+    second: int64,
+    int64 third <- 3;
+    $id: 1; $name: "closed";
+}
+
+$enum: ClosedVariants : u8 {
+    Low,
+    High = 2;
+    Unset
+}
+
+$fn: "closed_grammar_positive_cases"(&[int64] xs, int64 i, bool p, bool q, float64 w) -> int64 {
+    $var: int64 x <- 1;
+    x += 2; x -= 1; x *= 3; x /= 1; x %= 7; x **= 2; x //= 2;
+    x |= 4; x &= 12; x ^= 5;
+    x <&s= 1; x >&s= 1; x <&r= 1; x >&r= 1;
+    xs[i] += 1; xs[i]++; xs[i + 1]--;
+    $var: bool flag <- p;
+    flag ||= q; flag &&= q; flag ^^= q;
+    x++; x--;
+    $var: uint32 a <- 5u;
+    $var: uint8 b <- 250u8;
+    $var: int64 c <- 5I64 + 7I;
+    $var: float32 d <- 1.5f;
+    $var: float64 e <- 2.5f64 + 0x1p3f64;
+    $var: uint64 g <- 4KiB + 250us;
+    $var: uint64 h <- 10ms;
+    $var: uint8 k <- 255B;
+    $var: bool t <- 1b;
+    $var: bool u <- 0b;
+    $var: uint8 m <- 0b101u8;
+    $var: uint8 n <- 0xFFu8;
+    $var: uint8 o <- 65c;
+    $var: str s <- 7S;
+    $var: int64 z <- 0x7F;
+    $lang_block: ($lang <- "c", $mode <- native_transpile, $out <- [z]) {
+        int s = 0; if (s == 1) { s = '}'; }
+    }
+    $ret x;
+}
+```

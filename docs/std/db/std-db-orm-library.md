@@ -1299,7 +1299,7 @@ $cls: "SaForeignKeyConstraint" { $static $method: "new"(&$list[str] columns, &$l
 $cls: "SaUniqueConstraint"     { $static $method: "new"(&$list[str] cols, Option[str] name <- None) -> SaUniqueConstraint; }
 $cls: "SaCheckConstraint"      { $static $method: "new"(str sqltext, Option[str] name <- None) -> SaCheckConstraint; }
 $cls: "SaIndex"                { $static $method: "new"(str name, &$list[SaColumn] cols, bool unique <- false) -> SaIndex; }
-$cls: "SaSequence"             { $static $method: "new"(str name, i64 start <- 1i64, i64 increment <- 1i64) -> SaSequence; }
+$cls: "SaSequence"             { $static $method: "new"(str name, i64 start <- 1I64, i64 increment <- 1I64) -> SaSequence; }
 
 $cls: "SaTable" {
     $field: str name;
@@ -1739,7 +1739,7 @@ $fn:"sa_drop_schema"(str name, bool cascade <- false) -> SaDDLElement;
 $fn:"sa_create_sequence"(SaSequence s) -> SaDDLElement;
 $fn:"sa_ddl"(str statement) -> SaDDLElement;
 $cls: "SaComputed"   { $static $method: "new"(str sqltext, bool persisted <- true) -> SaComputed; }     # GENERATED ALWAYS AS (...) STORED|VIRTUAL
-$cls: "SaIdentity"   { $static $method: "new"(bool always <- false, i64 start <- 1i64, i64 increment <- 1i64, Option[i64] minvalue <- None, Option[i64] maxvalue <- None, bool cycle <- false) -> SaIdentity; }
+$cls: "SaIdentity"   { $static $method: "new"(bool always <- false, i64 start <- 1I64, i64 increment <- 1I64, Option[i64] minvalue <- None, Option[i64] maxvalue <- None, bool cycle <- false) -> SaIdentity; }
 $cls: "SaServerDefault" { $static $method: "new"(str sqltext) -> SaServerDefault; }
 $cls: "SaTypeDecorator" {                                                                               # user-defined column types
     $field: SaType impl_type;
@@ -1943,7 +1943,7 @@ $async $fn:"top_orders_per_customer"(&AsyncSaEngine engine) -> Result[u64, DbErr
     $var: SaWindow w <- sa_window().partition_by([sa_column("customer_id", None)]).order_by([sa_desc(sa_column("total", None))]);
     $var: SaCTE ranked <- sa_select([sa_column("id", None), sa_column("customer_id", None), sa_column("total", None),
                                    sa_func("rank", []).over(Some(w)).label("rk")]).select_from(sa_table("orders", ["id", "customer_id", "total"])).cte(Some("ranked"), false);
-    $var: SaSelect stmt <- sa_select([ranked.c["id"], ranked.c["total"]]).where(ranked.c["rk"].op("<=", sa_literal(3i64, None)));
+    $var: SaSelect stmt <- sa_select([ranked.c["id"], ranked.c["total"]]).where(ranked.c["rk"].op("<=", sa_literal(3I64, None)));
     $var: SaExecutionOptions opts <- SaExecutionOptions { stream_results: true, yield_per: Some(500u32), compiled_cache_enabled: true, compiled_cache_size: 500u32 };
     $var: u64 n <- 0u64;
     for ($var: Result[SaRow, DbError] row in session.stream(stmt.execution_options(&opts), None).await) {

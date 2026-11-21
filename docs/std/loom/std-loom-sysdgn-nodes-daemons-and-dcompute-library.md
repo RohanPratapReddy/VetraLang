@@ -13,37 +13,37 @@
 
 ```vetra
 $enum: HubNodeRole : uint8 {
-    // Control & Placement (6)
+    # Control & Placement (6)
     ROLE_ORCHESTRATOR = 1;  ROLE_DIRECTORY   = 2;  ROLE_RECONCILER  = 3;
     ROLE_SCHEDULER    = 4;  ROLE_OPERATIONS  = 5;  ROLE_WITNESS     = 6;
-    // Compute & AI Execution (7)
+    # Compute & AI Execution (7)
     ROLE_WORKER       = 7;  ROLE_COMPUTE     = 8;  ROLE_BUILDER     = 9;
     ROLE_APP          = 10; ROLE_AGENTS      = 11; ROLE_INFERENCE   = 12; ROLE_DEVICES = 13;
-    // Network Edge & Connectivity (7)
+    # Network Edge & Connectivity (7)
     ROLE_EDGE         = 14; ROLE_EGRESS      = 15; ROLE_RELAY       = 16;
     ROLE_CDN          = 17; ROLE_DNS         = 18; ROLE_ORACLE      = 19; ROLE_CLIENT  = 20;
-    // Security, Identity & Compliance (6)
+    # Security, Identity & Compliance (6)
     ROLE_IDENTITY     = 21; ROLE_KMS         = 22; ROLE_VAULT       = 23;
     ROLE_BASTION      = 24; ROLE_AUDIT       = 25; ROLE_DECOY       = 26;
-    // State, Messaging & Catalog (7)
+    # State, Messaging & Catalog (7)
     ROLE_STORAGE      = 27; ROLE_CACHE       = 28; ROLE_BROKER      = 29;
     ROLE_REGISTRY     = 30; ROLE_RELEASE     = 31; ROLE_SEARCH      = 32; ROLE_STANDBY = 33;
-    // Platform, Seed & Operations (7)
+    # Platform, Seed & Operations (7)
     ROLE_TELEMETRY    = 34; ROLE_TIME        = 35; ROLE_SEED        = 36;
     ROLE_SERVICES     = 37; ROLE_INVENTORY   = 38; ROLE_CLOUD       = 39; ROLE_BILLING = 40;
 }
 
 @vmem($tier1_ram)
 $struct: HubNodeDescriptorData {
-    $pub: node_id         : $str; // NODE-ID (UUIDv7)
+    $pub: node_id         : $str; # NODE-ID (UUIDv7)
     $pub: role            : HubNodeRole;
-    $pub: short_name      : $str; // Canonical name ("Edge", "Oracle", "Broker", ...)
-    $pub: spiffe_uri      : $str; // spiffe://<swarm>/node/<id>/<role>
-    $pub: wg0_ip          : $str; // WireGuard wg0 :7443 overlay IP
-    $pub: role_daemon     : $str; // e.g., "swarm-orchestratord", "swarm-workerd", "swarm-cdnd", ...
-    $pub: mesh_daemon     : $str; // "swarm-mesh-agentd" (universal)
-    $pub: operator_daemon : $str; // "swarm-operator-agentd" (universal)
-    $pub: sentinel_bridges : $vec[$str]; // e.g., ["sendbd-pg", "snetd", "senvpud"]
+    $pub: short_name      : $str; # Canonical name ("Edge", "Oracle", "Broker", ...)
+    $pub: spiffe_uri      : $str; # spiffe://<swarm>/node/<id>/<role>
+    $pub: wg0_ip          : $str; # WireGuard wg0 :7443 overlay IP
+    $pub: role_daemon     : $str; # e.g., "swarm-orchestratord", "swarm-workerd", "swarm-cdnd", ...
+    $pub: mesh_daemon     : $str; # "swarm-mesh-agentd" (universal)
+    $pub: operator_daemon : $str; # "swarm-operator-agentd" (universal)
+    $pub: sentinel_bridges : $vec[$str]; # e.g., ["sendbd-pg", "snetd", "senvpud"]
 }
 
 $impl: HubNodeDescriptorData {
@@ -54,11 +54,11 @@ $impl: HubNodeDescriptorData {
         $if $cslf.role == HubNodeRole.ROLE_TELEMETRY { $ret 9464; }
         $if $cslf.role == HubNodeRole.ROLE_CDN       { $ret 8444; }
         $if $cslf.role == HubNodeRole.ROLE_EDGE      { $ret 9443; }
-        $ret 7443; // Default WireGuard wg0 mTLS gRPC port
+        $ret 7443; # Default WireGuard wg0 mTLS gRPC port
     };
 
     ASYNC $fn reconcile_host_daemons() -> $handle[$res[bool, uint32]] {
-        // Verifies swarm-mesh-agentd + swarm-operator-agentd + role_daemon + sentinel_bridges
+        # Verifies swarm-mesh-agentd + swarm-operator-agentd + role_daemon + sentinel_bridges
         $ret $async_ready($ok($cslf.mesh_daemon == "swarm-mesh-agentd" &&
                               $cslf.operator_daemon == "swarm-operator-agentd" &&
                               $cslf.role_daemon != ""));
@@ -85,13 +85,13 @@ $cls: HubNodeDescriptor {
 ```vetra
 @vmem($tier1_ram)
 $struct: ProcessControlPlaneData {
-    $pub: pg_schema           : $str; // "process" (189 tables) + "process_link" (6 tables)
-    $pub: pg_role             : $str; // "process_rw"
-    $pub: redis_key_prefix    : $str; // "mp:proc:*"
-    $pub: redis_stream_fmt    : $str; // "mp:proc:queue:{shard}"
-    $pub: mongo_mirror_coll   : $str; // "process_layer.workflow_def" / "workflow_run" (TTL 90d)
+    $pub: pg_schema           : $str; # "process" (189 tables) + "process_link" (6 tables)
+    $pub: pg_role             : $str; # "process_rw"
+    $pub: redis_key_prefix    : $str; # "mp:proc:*"
+    $pub: redis_stream_fmt    : $str; # "mp:proc:queue:{shard}"
+    $pub: mongo_mirror_coll   : $str; # "process_layer.workflow_def" / "workflow_run" (TTL 90d)
     $pub: leader_epoch        : uint64;
-    $pub: closed_enum_count   : uint8; // 19 closed enums
+    $pub: closed_enum_count   : uint8; # 19 closed enums
 }
 
 $impl: ProcessControlPlaneData {
@@ -104,13 +104,13 @@ $impl: ProcessControlPlaneData {
         attempt_number   : uint32,
         tenant_scope     : ScopeKind
     ) -> $handle[$res[uint64, uint32]] {
-        $if def_version_id == "" { $ret $async_ready($err(0x00F0_0002)); } // ERR_RUN_ORPHAN (FR-086)
-        $if tenant_scope == ScopeKind.SCOPE_NEUTRAL { $ret $async_ready($err(0x00F0_0003)); } // ERR_CROSS_TENANT
+        $if def_version_id == "" { $ret $async_ready($err(0x00F0_0002)); } # ERR_RUN_ORPHAN (FR-086)
+        $if tenant_scope == ScopeKind.SCOPE_NEUTRAL { $ret $async_ready($err(0x00F0_0003)); } # ERR_CROSS_TENANT
         $ret $async_ready($ok(expected_version + 1));
     };
 
     SYNC-GATE $fn append_state_history(execution_id : $str, seq : uint64, next_state : $str) -> $res[uint64, uint32] {
-        // UNIQUE(execution_id, sequence) invariant (FR-089)
+        # UNIQUE(execution_id, sequence) invariant (FR-089)
         $ret $ok(seq + 1);
     };
 }
@@ -133,12 +133,12 @@ $enum: EntityClass9 : uint8 {
 
 @vmem($tier0_cache)
 $struct: FabricFrameCodecData {
-    $pub: magic_sw       : Arr[uint8:2]; // [0x53, 0x57]
-    $pub: version        : uint8;        // 0x01
-    $pub: flags          : uint8;        // ZSTD/LZ4/SIGNED/PRIORITY/FIN/RST/ACK/EXT
-    $pub: hop_limit      : uint8;        // default 16
-    $pub: max_drift_ms   : uint64;       // DEFAULT_MAX_DRIFT_MS = 500
-    $pub: replay_skew_s  : int64;        // +/- 30s
+    $pub: magic_sw       : Arr[uint8:2]; # [0x53, 0x57]
+    $pub: version        : uint8;        # 0x01
+    $pub: flags          : uint8;        # ZSTD/LZ4/SIGNED/PRIORITY/FIN/RST/ACK/EXT
+    $pub: hop_limit      : uint8;        # default 16
+    $pub: max_drift_ms   : uint64;       # DEFAULT_MAX_DRIFT_MS = 500
+    $pub: replay_skew_s  : int64;        # +/- 30s
     $pub: hlc_wall_ms    : uint64;
     $pub: hlc_logical    : uint32;
     $pub: hlc_node_hash  : uint32;
@@ -164,7 +164,7 @@ $impl: FabricFrameCodecData {
     COMPUTE $fn check_hlc_and_replay(remote_wall_ms : uint64, local_wall_ms : uint64) -> $res[bool, uint32] {
         $let delta : int64 = (remote_wall_ms : int64) - (local_wall_ms : int64);
         $if delta > ($cslf.replay_skew_s * 1000) || delta < -($cslf.replay_skew_s * 1000) {
-            $ret $err(0x00F0_0006); // ERR_REPLAY_SKEW
+            $ret $err(0x00F0_0006); # ERR_REPLAY_SKEW
         }
         $ret $ok(true);
     };
@@ -178,12 +178,12 @@ $cls: FabricFrameCodec {
 
 @vmem($tier1_ram)
 $struct: PairwiseInteractionSpecData {
-    $pub: interaction_type    : $str;         // "<src>-><dst>" across all 9x9 pairs
-    $pub: source              : EntityClass9; // agent..model
-    $pub: destination         : EntityClass9; // agent..model
-    $pub: direction           : $str;         // "UNI" | "BI"
-    $pub: transport_protocol  : $str;         // "QUIC/7700" | "gRPC-WG/7443" | "UDS/hub-ipc" | "SHM-memfd"
-    $pub: execution_engine    : $str;         // "agent.Runtime" | "flow.Engine" | "pipe.Manager" | "dcompute.Scheduler" | "model.Registry"
+    $pub: interaction_type    : $str;         # "<src>-><dst>" across all 9x9 pairs
+    $pub: source              : EntityClass9; # agent..model
+    $pub: destination         : EntityClass9; # agent..model
+    $pub: direction           : $str;         # "UNI" | "BI"
+    $pub: transport_protocol  : $str;         # "QUIC/7700" | "gRPC-WG/7443" | "UDS/hub-ipc" | "SHM-memfd"
+    $pub: execution_engine    : $str;         # "agent.Runtime" | "flow.Engine" | "pipe.Manager" | "dcompute.Scheduler" | "model.Registry"
     $pub: async_support       : bool;
     $pub: sync_support        : bool;
     $pub: parallel_support    : bool;
@@ -209,26 +209,26 @@ $cls: PairwiseInteractionSpec {
 
 ```vetra
 $enum: DComputeMsgType : uint8 {
-    MSG_01_SUBMIT          = 1;  // 01-submit (TaskSubmit)
-    MSG_02_ACK             = 2;  // 02-ack (TaskAck)
-    MSG_03_HEARTBEAT       = 3;  // 03-heartbeat (LeaseHeartbeat)
-    MSG_04_CHECKPOINT      = 4;  // 04-checkpoint (CheckpointCommit)
-    MSG_05_HANDOFF_PROPOSE = 5;  // 05-handoff-propose (HandoffPropose)
-    MSG_06_HANDOFF_READY   = 6;  // 06-handoff-ready (HandoffReady)
-    MSG_07_HANDOFF_COMMIT  = 7;  // 07-handoff-commit (HandoffCommit)
-    MSG_08_RESULT          = 8;  // 08-result (TaskResult)
-    MSG_09_ERROR           = 9;  // 09-error (TaskError)
-    MSG_10_CANCEL          = 10; // 10-cancel (TaskCancel)
-    MSG_11_LEASE_CLAIM     = 11; // 11-lease-claim (LeaseClaim)
-    MSG_12_LEASE_VOTE      = 12; // 12-lease-vote (LeaseVote)
-    MSG_13_HANDSHAKE       = 13; // 13-handshake (NodeHandshake)
-    MSG_14_NODE_STATUS     = 14; // 14-node-status (NodeStatus)
+    MSG_01_SUBMIT          = 1;  # 01-submit (TaskSubmit)
+    MSG_02_ACK             = 2;  # 02-ack (TaskAck)
+    MSG_03_HEARTBEAT       = 3;  # 03-heartbeat (LeaseHeartbeat)
+    MSG_04_CHECKPOINT      = 4;  # 04-checkpoint (CheckpointCommit)
+    MSG_05_HANDOFF_PROPOSE = 5;  # 05-handoff-propose (HandoffPropose)
+    MSG_06_HANDOFF_READY   = 6;  # 06-handoff-ready (HandoffReady)
+    MSG_07_HANDOFF_COMMIT  = 7;  # 07-handoff-commit (HandoffCommit)
+    MSG_08_RESULT          = 8;  # 08-result (TaskResult)
+    MSG_09_ERROR           = 9;  # 09-error (TaskError)
+    MSG_10_CANCEL          = 10; # 10-cancel (TaskCancel)
+    MSG_11_LEASE_CLAIM     = 11; # 11-lease-claim (LeaseClaim)
+    MSG_12_LEASE_VOTE      = 12; # 12-lease-vote (LeaseVote)
+    MSG_13_HANDSHAKE       = 13; # 13-handshake (NodeHandshake)
+    MSG_14_NODE_STATUS     = 14; # 14-node-status (NodeStatus)
 }
 
 $enum: LeaseAuthorityMode : uint8 {
     LEASE_AUTH_CENTRAL    = 1;
     LEASE_AUTH_SHARD_RAFT = 2;
-    LEASE_AUTH_QUORUM     = 3; // SWIM + HRW electorate
+    LEASE_AUTH_QUORUM     = 3; # SWIM + HRW electorate
 }
 
 $enum: HandoffKind : uint8 {
@@ -241,7 +241,7 @@ $enum: HandoffKind : uint8 {
 @vmem($tier2_vram)
 $struct: FatBinaryBundleData {
     $pub: task_id      : $str;
-    $pub: targets      : $vec[$str]; // "wasm32-wasi", "python-wheel", "container-oci", "llvm-bitcode", "native-elf-x86_64", "native-elf-aarch64", "cuda-ptx", "rocm-hsaco"
+    $pub: targets      : $vec[$str]; # "wasm32-wasi", "python-wheel", "container-oci", "llvm-bitcode", "native-elf-x86_64", "native-elf-aarch64", "cuda-ptx", "rocm-hsaco"
     $pub: jcs_sha256   : Arr[uint8:32];
     $pub: ed25519_sig  : Arr[uint8:64];
 }
@@ -266,7 +266,7 @@ $struct: DComputeCoordinatorData {
     $pub: lease_mode       : LeaseAuthorityMode;
     $pub: current_epoch    : uint64;
     $pub: criu_enabled     : bool;
-    $pub: cuda_ckpt_enabled : bool; // cuda-checkpoint for GPU state
+    $pub: cuda_ckpt_enabled : bool; # cuda-checkpoint for GPU state
 }
 
 $impl: DComputeCoordinatorData {
@@ -278,7 +278,7 @@ $impl: DComputeCoordinatorData {
         incoming_epoch : uint64
     ) -> $handle[$res[uint64, uint32]] {
         $if incoming_epoch < $cslf.current_epoch {
-            $ret $async_ready($err(0x00F0_0004)); // ERR_FENCED_EPOCH
+            $ret $async_ready($err(0x00F0_0004)); # ERR_FENCED_EPOCH
         }
         $cslf.current_epoch = incoming_epoch + 1;
         $ret $async_ready($ok($cslf.current_epoch));
@@ -302,8 +302,8 @@ $cls: DComputeCoordinator {
 ```vetra
 @vmem($tier4_cxl)
 $struct: HubIpcClientData {
-    $pub: uds_path      : $str;   // "/run/swarm/hub-ipc.sock"
-    $pub: memfd_bytes   : uint64; // Zero-copy memfd arena across Rust/Go/Python lanes
+    $pub: uds_path      : $str;   # "/run/swarm/hub-ipc.sock"
+    $pub: memfd_bytes   : uint64; # Zero-copy memfd arena across Rust/Go/Python lanes
 }
 
 $impl: HubIpcClientData {
@@ -318,8 +318,8 @@ $cls: HubIpcClient { $compose: [HubIpcClientData]; }
 
 @vmem($tier1_ram)
 $struct: SwarmTemplateEngineData {
-    $pub: askama_hot_path : bool; // compile-time typed Rust templates
-    $pub: tera_runtime_ok : bool; // runtime operator/config templates
+    $pub: askama_hot_path : bool; # compile-time typed Rust templates
+    $pub: tera_runtime_ok : bool; # runtime operator/config templates
 }
 
 $impl: SwarmTemplateEngineData {

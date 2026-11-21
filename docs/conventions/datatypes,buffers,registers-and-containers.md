@@ -556,7 +556,7 @@ BUF[Universal:uint32:32] universal_shifter;
   - `<<&r`: **Value Left Rotate**. Circularly rotates elements left across the buffer boundary.
   - `>>&r`: **Value Right Rotate**. Circularly rotates elements right across the buffer boundary.
 
-```vetra
+```vetra fragment
 packet_stream_fifo <<&s 1;           # Advance FIFO left by 1 element
 universal_shifter >>&s 4;            # Shift universal buffer right by 4 slots
 bus_latch <<&r 2;                    # Circularly rotate elements left by 2
@@ -1002,7 +1002,7 @@ $test: "set_algebra_and_dict_lookup" {
   - `<&->`: **Left Address Reference to Right**. Assigns the memory address of the left variable to the right variable.
   - `<-&>`: **Right Address Reference to Left**. Assigns the memory address of the right variable to the left variable.
 
-```vetra
+```vetra fragment
 int32 target_val <- 42;
 int32 ptr_val;
 

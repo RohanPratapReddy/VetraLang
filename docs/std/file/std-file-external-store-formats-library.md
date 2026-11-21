@@ -698,7 +698,7 @@ $test: "zip_slip_and_ratio_guards" {
 $test: "avro_roundtrip_all_codecs" {
     for (codec in ["null", "deflate", "snappy", "zstandard"]) {
         $var: str schema <- "{\"type\":\"record\",\"name\":\"R\",\"fields\":[{\"name\":\"a\",\"type\":\"long\"}]}";
-        AvroContainerFile::write("/tmp/t.avro", schema, &[{ "a": 1i64 }, { "a": -2i64 }], codec)?;
+        AvroContainerFile::write("/tmp/t.avro", schema, &[{ "a": 1I64 }, { "a": -2I64 }], codec)?;
         assert_eq(AvroContainerFile::open("/tmp/t.avro")?.iter_records().len(), 2usize);
     }
 }

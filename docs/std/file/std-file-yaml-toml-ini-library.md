@@ -852,9 +852,9 @@ $test: "yaml_core_schema_resolution" {
     $var: YamlSafetyLimits lim <- YamlSafetyLimits::default();
     $var: ConfigValue v <- YamlCodec::safe_load("a: yes\nb: 0o14\nc: 0x1F\nd: 012\ne: 1_000\nf: .inf\ng: ~\nh: 1.5e3\n", &lim)?;
     assert_eq(ConfigValueOps::get_str(&v, "a")?, "yes");
-    assert_eq(ConfigValueOps::get_int(&v, "b")?, 12i64);
-    assert_eq(ConfigValueOps::get_int(&v, "c")?, 31i64);
-    assert_eq(ConfigValueOps::get_int(&v, "d")?, 12i64);
+    assert_eq(ConfigValueOps::get_int(&v, "b")?, 12I64);
+    assert_eq(ConfigValueOps::get_int(&v, "c")?, 31I64);
+    assert_eq(ConfigValueOps::get_int(&v, "d")?, 12I64);
     assert_eq(ConfigValueOps::get_str(&v, "e")?, "1_000");
     assert_true(ConfigValueOps::get_float(&v, "f")?.is_infinite());
     assert_eq(ConfigValueOps::get_float(&v, "h")?, 1500.0f64);
@@ -871,15 +871,15 @@ $test: "yaml_roundtrip_is_byte_exact_with_comments" {
     $var: str src <- "# top\na: 1   # keep\n\nb:\n  - x\n  - 'y'\n";
     $var: YamlRtDoc d <- YamlRoundTrip::parse(src, &YamlSafetyLimits::default())?;
     assert_eq(d.to_string(), src);
-    d.set("a", ConfigValue::Int(2i64))?;
+    d.set("a", ConfigValue::Int(2I64))?;
     assert_eq(d.to_string(), "# top\na: 2   # keep\n\nb:\n  - x\n  - 'y'\n");
 }
 
 $test: "toml_values_and_rules" {
     $var: ConfigValue v <- Tomllib::loads("a.b.c = 1\nh = 0xDEAD_BEEF\no = 0o755\ns = \"\"\"\nfoo\"\"\"\nt = 1979-05-27T07:32:00Z\n")?;
-    assert_eq(ConfigValueOps::get_int(&v, "a.b.c")?, 1i64);
-    assert_eq(ConfigValueOps::get_int(&v, "h")?, 3735928559i64);
-    assert_eq(ConfigValueOps::get_int(&v, "o")?, 493i64);
+    assert_eq(ConfigValueOps::get_int(&v, "a.b.c")?, 1I64);
+    assert_eq(ConfigValueOps::get_int(&v, "h")?, 3735928559I64);
+    assert_eq(ConfigValueOps::get_int(&v, "o")?, 493I64);
     assert_eq(ConfigValueOps::get_str(&v, "s")?, "foo");
     assert_eq(Tomllib::loads("a = 1\na = 2\n").unwrap_err().kind, ConfigFormatError::ERR_CFG_TOML_DUPLICATE_KEY);
     assert_eq(Tomllib::loads("n = 0777\n").unwrap_err().kind, ConfigFormatError::ERR_CFG_TOML_PARSE);
@@ -923,7 +923,7 @@ $test: "schema_validation_and_layer_precedence" {
     l.add("file", Tomllib::loads("[db]\nhost = \"a\"\nport = 1\n")?);
     l.add("env", Tomllib::loads("[db]\nport = 2\n")?);
     $var: ConfigValue m <- l.resolve(&MergePolicy { sequences: SeqMerge::Replace, null_removes_key: false, deep_maps: true });
-    assert_eq(ConfigValueOps::get_int(&m, "db.port")?, 2i64);
+    assert_eq(ConfigValueOps::get_int(&m, "db.port")?, 2I64);
     assert_eq(ConfigValueOps::get_str(&m, "db.host")?, "a");
 }
 

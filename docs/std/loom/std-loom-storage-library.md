@@ -55,10 +55,10 @@ $enum: WalDurabilityTier : u16 {
 $struct: LoomWalCacheStoreConfig {
     CacheEvictionPolicy mode;
     WalDurabilityTier policy;
-    CacheEvictionPolicy eviction; // Cache admission & eviction policy
-    WalDurabilityTier durability; // Persistence & crash-safety tier
-    u64 min_read_generation; // Reject stale values below commit epoch
-    bool enable_anti_stale_tombstones; // Block concurrent read-through race overwrite
+    CacheEvictionPolicy eviction; # Cache admission & eviction policy
+    WalDurabilityTier durability; # Persistence & crash-safety tier
+    u64 min_read_generation; # Reject stale values below commit epoch
+    bool enable_anti_stale_tombstones; # Block concurrent read-through race overwrite
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -269,10 +269,10 @@ $enum: ObjectLockMode : u16 {
 $struct: LoomVfsBlockObjectEngineConfig {
     VfsStorageBackend mode;
     ObjectLockMode policy;
-    VfsStorageBackend backend; // Underlying VFS/block/object driver
-    ObjectLockMode worm_lock; // Immutable WORM retention mode
-    bool enable_delete_burst_breaker; // Pause tenant mutations on mass delete spike
-    u64 block_volume_generation; // Fence stale hosts on block re-attach
+    VfsStorageBackend backend; # Underlying VFS/block/object driver
+    ObjectLockMode worm_lock; # Immutable WORM retention mode
+    bool enable_delete_burst_breaker; # Pause tenant mutations on mass delete spike
+    u64 block_volume_generation; # Fence stale hosts on block re-attach
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -480,10 +480,10 @@ $enum: HashDigestAlg : u16 {
 $struct: LoomErasureIntegrityEngineConfig {
     ErasureProfileKind mode;
     HashDigestAlg policy;
-    ErasureProfileKind ec_profile; // Redundancy coding scheme
-    HashDigestAlg digest_alg; // Integrity checksum / hash algorithm
-    f64 max_decompression_ratio; // Zip-bomb protection expansion ceiling
-    bool strict_rack_zone_shard_spread; // Never place 2 RS shards on same host/rack
+    ErasureProfileKind ec_profile; # Redundancy coding scheme
+    HashDigestAlg digest_alg; # Integrity checksum / hash algorithm
+    f64 max_decompression_ratio; # Zip-bomb protection expansion ceiling
+    bool strict_rack_zone_shard_spread; # Never place 2 RS shards on same host/rack
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -688,10 +688,10 @@ $enum: ArchiveStorageTier : u16 {
 $struct: LoomSnapshotArchiveManagerConfig {
     SnapshotPullDirection mode;
     ArchiveStorageTier policy;
-    SnapshotPullDirection direction; // Enforce vault-initiated pull over prod push
-    ArchiveStorageTier target_tier; // Destination archive tier
-    u64 rpo_sla_seconds; // Max allowable recovery-point age
-    bool require_dual_approval_inplace_restore; // Guard prod overwrite restores strictly
+    SnapshotPullDirection direction; # Enforce vault-initiated pull over prod push
+    ArchiveStorageTier target_tier; # Destination archive tier
+    u64 rpo_sla_seconds; # Max allowable recovery-point age
+    bool require_dual_approval_inplace_restore; # Guard prod overwrite restores strictly
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -900,10 +900,10 @@ $enum: PersistenceEngineKind : u16 {
 $struct: LoomPolyglotCoherenceCoordConfig {
     CoherenceEngineTier mode;
     PersistenceEngineKind policy;
-    PersistenceEngineKind engine_kind; // Managed polyglot database runtime
-    bool unidirectional_truth_enforced; // Block derived caches writing back to truth
-    u64 max_allowed_sync_lag_ms; // Trigger rebuild alert if projection falls behind
-    str schema_migration_sha256; // Pinned hash of authoritative DDL
+    PersistenceEngineKind engine_kind; # Managed polyglot database runtime
+    bool unidirectional_truth_enforced; # Block derived caches writing back to truth
+    u64 max_allowed_sync_lag_ms; # Trigger rebuild alert if projection falls behind
+    str schema_migration_sha256; # Pinned hash of authoritative DDL
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1108,10 +1108,10 @@ $enum: HandoffOwnerPattern : u16 {
 $struct: LoomRedundancyTakeoverEngineConfig {
     TakeoverActivationMode mode;
     HandoffOwnerPattern policy;
-    TakeoverActivationMode takeover_mode; // Central grant vs. autonomous peer quorum
-    HandoffOwnerPattern handoff_kind; // Unified 3-owner identity/state handoff mode
-    bool require_preauth_charter; // Only signed standby charters may claim takeover
-    u64 recycle_bin_retention_ms; // Mandatory soft-delete recovery floor window
+    TakeoverActivationMode takeover_mode; # Central grant vs. autonomous peer quorum
+    HandoffOwnerPattern handoff_kind; # Unified 3-owner identity/state handoff mode
+    bool require_preauth_charter; # Only signed standby charters may claim takeover
+    u64 recycle_bin_retention_ms; # Mandatory soft-delete recovery floor window
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1320,10 +1320,10 @@ $enum: VolumeFenceState : u16 {
 $struct: LoomDistributedClusterStorageConfig {
     StorageDataClass mode;
     VolumeFenceState policy;
-    StorageDataClass data_class; // Clustered storage data abstraction
-    VolumeFenceState vol_state; // Block volume attachment & fence state
-    u64 osd_map_epoch; // Placement epoch blocking zombie OSD writers
-    u64 delete_pause_burst_rate; // Max deletes/sec before tenant lock freezes
+    StorageDataClass data_class; # Clustered storage data abstraction
+    VolumeFenceState vol_state; # Block volume attachment & fence state
+    u64 osd_map_epoch; # Placement epoch blocking zombie OSD writers
+    u64 delete_pause_burst_rate; # Max deletes/sec before tenant lock freezes
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1531,10 +1531,10 @@ $enum: FileTierClass : u16 {
 $struct: LoomFileManagementCatalogConfig {
     FileLockGrantKind mode;
     FileTierClass policy;
-    FileLockGrantKind lock_kind; // Distributed filesystem lock/lease mode
-    FileTierClass tier_class; // Storage allocation tier classification
-    u64 packed_bitfield_flags; // Dense perms, WORM, checksum & tier bits
-    bool metadata_only_zero_blobs; // Enforce zero file payload bytes in DB
+    FileLockGrantKind lock_kind; # Distributed filesystem lock/lease mode
+    FileTierClass tier_class; # Storage allocation tier classification
+    u64 packed_bitfield_flags; # Dense perms, WORM, checksum & tier bits
+    bool metadata_only_zero_blobs; # Enforce zero file payload bytes in DB
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1741,10 +1741,10 @@ $enum: MirroredRoleSlice : u16 {
 $struct: LoomFleetMainSubMirrorPlaneConfig {
     MirrorSchemaLayer mode;
     MirroredRoleSlice policy;
-    MirrorSchemaLayer layer; // Position in 3-schema truth hierarchy
-    MirroredRoleSlice role_slice; // 1-of-12 role-scoped derived projection slice
-    bool forbid_reverse_sub_to_main; // Structural block on local mirrors pushing back
-    u64 writer_leader_epoch; // Fences master mutation cutovers cleanly
+    MirrorSchemaLayer layer; # Position in 3-schema truth hierarchy
+    MirroredRoleSlice role_slice; # 1-of-12 role-scoped derived projection slice
+    bool forbid_reverse_sub_to_main; # Structural block on local mirrors pushing back
+    u64 writer_leader_epoch; # Fences master mutation cutovers cleanly
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1932,7 +1932,7 @@ $ppl: (
 
 ### 8.10.2 Vetra Standard Library Utilities (`$std::loom::volatile_cache`)
 
-```vetra invalid
+```vetra
 $mod <- "$std::loom::volatile_cache";
 
 $enum: KeyspaceValueClass : u16 {
@@ -1948,20 +1948,20 @@ $enum: CacheKeyspaceFailMode : u16 {
     SHORTTTLDEGRADED = 2
 };
 
-// Typed configuration blueprint for LoomVolatileKeyspaceCache (pinned in $tier0_cache)
+# Typed configuration blueprint for LoomVolatileKeyspaceCache (pinned in $tier0_cache)
 $struct: LoomVolatileKeyspaceCacheConfig {
     KeyspaceValueClass mode;
     CacheKeyspaceFailMode policy;
-    KeyspaceValueClass val_class; // Allowed object class & TTL cap tier
-    str hash_tag_prefix; // Cluster-slot pinning `{tag}` key grammar
-    bool counter_only_restricted_acl; // Isolate incr users from general read/write
-    u64 max_ttl_ceiling_s; // Hard TTL upper limit per namespace
+    KeyspaceValueClass val_class; # Allowed object class & TTL cap tier
+    str hash_tag_prefix; # Cluster-slot pinning `{tag}` key grammar
+    bool counter_only_restricted_acl; # Isolate incr users from general read/write
+    u64 max_ttl_ceiling_s; # Hard TTL upper limit per namespace
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
 };
 
-// Linear correlation lease, fencing token & completion ticket for LoomVolatileKeyspaceCache
+# Linear correlation lease, fencing token & completion ticket for LoomVolatileKeyspaceCache
 $struct: LoomVolatileKeyspaceCacheTicket {
     u128 correlation_id;
     u64 fencing_epoch;
@@ -1970,7 +1970,7 @@ $struct: LoomVolatileKeyspaceCacheTicket {
     SpanId trace_parent;
 };
 
-// Zero-allocation ring-buffered metrics & SLO counters ($tier0_cache / $tier0_cache atomic slice)
+# Zero-allocation ring-buffered metrics & SLO counters ($tier0_cache / $tier0_cache atomic slice)
 $struct: LoomVolatileKeyspaceCacheTelemetry {
     AtomicU64 ops_submitted;
     AtomicU64 ops_succeeded;
@@ -2007,17 +2007,17 @@ $sig: loom_vkc_sig {
     bool urgent_drain;
 };
 
-// Composable policy/storage/transport hook trait for LoomVolatileKeyspaceCache
+# Composable policy/storage/transport hook trait for LoomVolatileKeyspaceCache
 $trait: VolatileKeyspaceCacheExtension {
-    // Compile canonical versioned key grammar
+    # Compile canonical versioned key grammar
     $fn: format_tagged_physical_key(str ns, str cls, str tag, str id) -> Result[str, LoomError];
-    // Write anti-stale tombstone & delete key
+    # Write anti-stale tombstone & delete key
     $async $fn: on_consume_bust_stream(Bytes bust_notice, u64 gen, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[void, LoomError]];
-    // Reject unauthorized class writes
+    # Reject unauthorized class writes
     $fn: eval_namespace_acl_class(str user, KeyspaceValueClass cls) -> bool;
 };
 
-// Primary stdlib orchestrable component implementing 12 capability pillars
+# Primary stdlib orchestrable component implementing 12 capability pillars
 $class: "LoomVolatileKeyspaceCache" {
     $field: LoomVolatileKeyspaceCacheConfig config;
     $field: LoomVolatileKeyspaceCacheTelemetry metrics;
@@ -2025,7 +2025,7 @@ $class: "LoomVolatileKeyspaceCache" {
     $field: u64 active_epoch;
     $field: Option[Box[VolatileKeyspaceCacheExtension]] extension;
 
-    // Construct & pre-warm arenas ($tier0_cache); COMPUTE validation prior to network I/O
+    # Construct & pre-warm arenas ($tier0_cache); COMPUTE validation prior to network I/O
     $fn: new(LoomVolatileKeyspaceCacheConfig cfg, Option[Box[VolatileKeyspaceCacheExtension]] ext) -> Result[LoomVolatileKeyspaceCache, LoomError] {
         $cslf.config = loom_vkc_validate_spec(cfg)?;
         $cslf.extension = ext;
@@ -2046,18 +2046,18 @@ $class: "LoomVolatileKeyspaceCache" {
     $fn: telemetry() -> LoomVolatileKeyspaceCacheTelemetry { $ret $cslf.metrics; };
 };
 
-// [COMPUTE] Pure deterministic invariant & configuration validator for LoomVolatileKeyspaceCacheConfig
+# [COMPUTE] Pure deterministic invariant & configuration validator for LoomVolatileKeyspaceCacheConfig
 $fn: loom_vkc_validate_spec(LoomVolatileKeyspaceCacheConfig cfg) -> Result[LoomVolatileKeyspaceCacheConfig, LoomError] {
     $if (cfg.max_inflight_permits == 0) { $ret Err(LoomError::ERR_LOOM_INVALID_CONFIG); };
     $ret Ok(cfg);
 };
 
-// [COMPUTE] Pure routing / placement affinity explainer for observability
+# [COMPUTE] Pure routing / placement affinity explainer for observability
 $fn: loom_vkc_route_hint(LoomVolatileKeyspaceCacheConfig cfg, LoomVolatileKeyspaceCacheTicket ticket) -> str {
     $ret $fmt("loom.vkc.epoch={}:corr={}", ticket.fencing_epoch, ticket.correlation_id);
 };
 
-// Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
+# Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
 $dec: "LoomVolatileKeyspaceCacheAttr"(
     CacheKeyspaceFailMode policy = CacheKeyspaceFailMode::HITTHROUGHNORMAL,
     Duration timeout_ms = 5000,
@@ -2080,7 +2080,7 @@ $dec: "LoomVolatileKeyspaceCacheAttr"(
     };
 };
 
-// Strict E4001 compile-time-verified finite state machine
+# Strict E4001 compile-time-verified finite state machine
 $stmac: (
     $name <- "loom_vkc_fsm";
     $model <- finite-state-machines;
@@ -2095,7 +2095,7 @@ $stmac: (
     ];
 );
 
-// Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
+# Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
 $pl: (
     $name <- "loom_vkc_pl";
     $threading <- "SISE";
@@ -2109,7 +2109,7 @@ $pl: (
     $on_sig(loom_vkc_sig) -> checkpoint_and_quiesce;
 );
 
-// Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
+# Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
 $ppl: (
     $name <- "loom_vkc_ppl";
     $schedule <- "adaptive";
@@ -2162,10 +2162,10 @@ $enum: VaultCopyTier : u16 {
 $struct: LoomBackupVaultArchiveConfig {
     VaultArchiveFormat mode;
     VaultCopyTier policy;
-    VaultArchiveFormat format; // Content-addressed deduplicated chunk layout
-    bool refuse_unsolicited_prod_push; // Strict inversion-of-control pull windows only
-    bool require_dual_admin_lower_retention; // Never shrink retention or drop hold alone
-    u64 weekly_merkle_verify_interval_s; // Periodic external-witnessed full-log audit
+    VaultArchiveFormat format; # Content-addressed deduplicated chunk layout
+    bool refuse_unsolicited_prod_push; # Strict inversion-of-control pull windows only
+    bool require_dual_admin_lower_retention; # Never shrink retention or drop hold alone
+    u64 weekly_merkle_verify_interval_s; # Periodic external-witnessed full-log audit
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -2373,10 +2373,10 @@ $enum: RecoveryVerificationStatus : u16 {
 $struct: LoomDataRecoveryDrPlaneConfig {
     RecoveryObjectiveClass mode;
     RecoveryVerificationStatus policy;
-    RecoveryObjectiveClass obj_class; // Target durability/RPO tier
-    RecoveryVerificationStatus proof_status; // Recovery chain trustworthiness state
-    i64 pitr_contiguous_start_utc; // Earliest gap-free WAL timestamp
-    i64 pitr_contiguous_end_utc; // Latest gap-free WAL timestamp
+    RecoveryObjectiveClass obj_class; # Target durability/RPO tier
+    RecoveryVerificationStatus proof_status; # Recovery chain trustworthiness state
+    i64 pitr_contiguous_start_utc; # Earliest gap-free WAL timestamp
+    i64 pitr_contiguous_end_utc; # Latest gap-free WAL timestamp
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -2584,10 +2584,10 @@ $enum: CacheLayerState : u16 {
 $struct: LoomLazyImageSnapshotterConfig {
     SnapshotterDriverKind mode;
     CacheLayerState policy;
-    SnapshotterDriverKind driver; // Container/microVM rootfs mount backend
-    bool require_sigstore_before_mount; // Refuse unsigned/unpinned layer mounts
-    bool ro_immutable_verity_base; // Prevent guest escapes writing shared read-only layers
-    bool crypto_wipe_cow_on_exit; // Shred writable CoW delta layer after task finishes
+    SnapshotterDriverKind driver; # Container/microVM rootfs mount backend
+    bool require_sigstore_before_mount; # Refuse unsigned/unpinned layer mounts
+    bool ro_immutable_verity_base; # Prevent guest escapes writing shared read-only layers
+    bool crypto_wipe_cow_on_exit; # Shred writable CoW delta layer after task finishes
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -2794,10 +2794,10 @@ $enum: MigrationTransferPhase : u16 {
 $struct: LoomProcessCheckpointHandoffConfig {
     CheckpointCaptureLevel mode;
     MigrationTransferPhase policy;
-    CheckpointCaptureLevel level; // Process/application/VRAM capture depth
-    bool encrypt_in_transit_and_rest; // Seal heap/VRAM dumps under ephemeral task key
-    bool retain_frozen_source_for_rollback; // Keep frozen source until target heartbeat passes
-    u64 max_freeze_downtime_ms; // Pre-copy iterations until dirty set fits SLA
+    CheckpointCaptureLevel level; # Process/application/VRAM capture depth
+    bool encrypt_in_transit_and_rest; # Seal heap/VRAM dumps under ephemeral task key
+    bool retain_frozen_source_for_rollback; # Keep frozen source until target heartbeat passes
+    u64 max_freeze_downtime_ms; # Pre-copy iterations until dirty set fits SLA
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

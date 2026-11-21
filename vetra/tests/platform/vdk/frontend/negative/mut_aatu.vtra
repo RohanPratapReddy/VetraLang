@@ -21,21 +21,19 @@ $fn:"put_i64"(int64 v) -> int64 {
         v <- q;
     }
     $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
-    $Ã(ret $sys_write(1, numbuf + i + 1, 31 - i);
+    $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
 $fn:"put_nl"() -> int64 {
-    $ret $sys_write(1, "\n", 1);
+    $ret $sys_write(1, "\n", 1;
 }
-$buf[uint8:16] m;
+$fn:"is_pos"(int64 v) -> bool { $ret v > 0; }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    store_u8(m, 511);
-    put_i64(load_u8(m)); put_nl();
-    store_u8(m + 1, -1);
-    put_i64(load_u8(m + 1)); put_nl();
-    store_u8(m + 2, 65);
-    put_i64(load_u8(m + 2)); put_nl();
-    store_u8(m + 3, 256);
-    put_i64(load_u8(m + 3)); put_nl();
-    put_i64(load_u8(m + 4)); put_nl();
+    $var: bool t <- true;
+    $var: bool f <- false;
+    $var: bool c <- 3 > 2;
+    put_i64(t); put_i64(f); put_i64(c); put_i64(is_pos(5)); put_i64(is_pos(-5));
+    put_nl();
+    $if (t) { put_i64(11); put_nl(); }
+    $if (f) { put_i64(22); put_nl(); } $else { put_i64(33); put_nl(); }
     $ret 0;
 }

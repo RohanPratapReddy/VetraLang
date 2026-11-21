@@ -54,10 +54,10 @@ $enum: PolicyApplyDecision : u16 {
 $struct: LoomConfigPolicyFlagEngineConfig {
     ConfigSourcePrecedence mode;
     PolicyApplyDecision policy;
-    ConfigSourcePrecedence precedence; // Layered resolution priority order
-    bool forbid_baseline_widening; // Reject policy bundles expanding trust without quorum
-    bool require_24h_dry_run_replay; // Simulate route/auth history prior to activation
-    bool stamp_sha256_foreign_guard; // Detect out-of-band manual edits on config files
+    ConfigSourcePrecedence precedence; # Layered resolution priority order
+    bool forbid_baseline_widening; # Reject policy bundles expanding trust without quorum
+    bool require_24h_dry_run_replay; # Simulate route/auth history prior to activation
+    bool stamp_sha256_foreign_guard; # Detect out-of-band manual edits on config files
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -244,7 +244,7 @@ $ppl: (
 
 ### 10.2.2 Vetra Standard Library Utilities (`$std::loom::sim`)
 
-```vetra invalid
+```vetra
 $mod <- "$std::loom::sim";
 
 $enum: FaultInjectionMatrix : u16 {
@@ -260,20 +260,20 @@ $enum: PropertyOraclePillar : u16 {
     SCOPETENANTNONINTERFERENCE = 2
 };
 
-// Typed configuration blueprint for LoomFaultSimVerifierHarness (pinned in $tier2_dram)
+# Typed configuration blueprint for LoomFaultSimVerifierHarness (pinned in $tier2_dram)
 $struct: LoomFaultSimVerifierHarnessConfig {
     FaultInjectionMatrix mode;
     PropertyOraclePillar policy;
-    u64 rng_seed; // Deterministic PRNG seed for bit-exact replay
-    FaultInjectionMatrix fault_mode; // Virtual chaos matrix under test
-    PropertyOraclePillar oracle_pillar; // 3-pillar correctness invariant family
-    bool check_parse_render_roundtrip; // Verify `render(parse(x)) == x` on configs
+    u64 rng_seed; # Deterministic PRNG seed for bit-exact replay
+    FaultInjectionMatrix fault_mode; # Virtual chaos matrix under test
+    PropertyOraclePillar oracle_pillar; # 3-pillar correctness invariant family
+    bool check_parse_render_roundtrip; # Verify `render(parse(x)) == x` on configs
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
 };
 
-// Linear correlation lease, fencing token & completion ticket for LoomFaultSimVerifierHarness
+# Linear correlation lease, fencing token & completion ticket for LoomFaultSimVerifierHarness
 $struct: LoomFaultSimVerifierHarnessTicket {
     u128 correlation_id;
     u64 fencing_epoch;
@@ -282,7 +282,7 @@ $struct: LoomFaultSimVerifierHarnessTicket {
     SpanId trace_parent;
 };
 
-// Zero-allocation ring-buffered metrics & SLO counters ($tier2_dram / $tier0_cache atomic slice)
+# Zero-allocation ring-buffered metrics & SLO counters ($tier2_dram / $tier0_cache atomic slice)
 $struct: LoomFaultSimVerifierHarnessTelemetry {
     AtomicU64 ops_submitted;
     AtomicU64 ops_succeeded;
@@ -318,17 +318,17 @@ $sig: loom_sim_sig {
     bool urgent_drain;
 };
 
-// Composable policy/storage/transport hook trait for LoomFaultSimVerifierHarness
+# Composable policy/storage/transport hook trait for LoomFaultSimVerifierHarness
 $trait: FaultSimVerifierHarnessExtension {
-    // Advance seeded net, disk, and clock tasks
+    # Advance seeded net, disk, and clock tasks
     $fn: step_virtual_world_tick(u64 virtual_now_ms) -> Result[bool, LoomError];
-    // Assert conservation, idempotency & isolation
+    # Assert conservation, idempotency & isolation
     $fn: check_three_pillar_oracle(&Bytes world_state) -> Result[bool, LoomError];
-    // Verify cross-language parity against vectors
+    # Verify cross-language parity against vectors
     $fn: run_golden_vector_file(Bytes json_vectors) -> Result[u32, LoomError];
 };
 
-// Primary stdlib orchestrable component implementing 13 capability pillars
+# Primary stdlib orchestrable component implementing 13 capability pillars
 $class: "LoomFaultSimVerifierHarness" {
     $field: LoomFaultSimVerifierHarnessConfig config;
     $field: LoomFaultSimVerifierHarnessTelemetry metrics;
@@ -336,7 +336,7 @@ $class: "LoomFaultSimVerifierHarness" {
     $field: u64 active_epoch;
     $field: Option[Box[FaultSimVerifierHarnessExtension]] extension;
 
-    // Construct & pre-warm arenas ($tier2_dram); COMPUTE validation prior to network I/O
+    # Construct & pre-warm arenas ($tier2_dram); COMPUTE validation prior to network I/O
     $fn: new(LoomFaultSimVerifierHarnessConfig cfg, Option[Box[FaultSimVerifierHarnessExtension]] ext) -> Result[LoomFaultSimVerifierHarness, LoomError] {
         $cslf.config = loom_sim_validate_spec(cfg)?;
         $cslf.extension = ext;
@@ -357,18 +357,18 @@ $class: "LoomFaultSimVerifierHarness" {
     $fn: telemetry() -> LoomFaultSimVerifierHarnessTelemetry { $ret $cslf.metrics; };
 };
 
-// [COMPUTE] Pure deterministic invariant & configuration validator for LoomFaultSimVerifierHarnessConfig
+# [COMPUTE] Pure deterministic invariant & configuration validator for LoomFaultSimVerifierHarnessConfig
 $fn: loom_sim_validate_spec(LoomFaultSimVerifierHarnessConfig cfg) -> Result[LoomFaultSimVerifierHarnessConfig, LoomError] {
     $if (cfg.max_inflight_permits == 0) { $ret Err(LoomError::ERR_LOOM_INVALID_CONFIG); };
     $ret Ok(cfg);
 };
 
-// [COMPUTE] Pure routing / placement affinity explainer for observability
+# [COMPUTE] Pure routing / placement affinity explainer for observability
 $fn: loom_sim_route_hint(LoomFaultSimVerifierHarnessConfig cfg, LoomFaultSimVerifierHarnessTicket ticket) -> str {
     $ret $fmt("loom.sim.epoch={}:corr={}", ticket.fencing_epoch, ticket.correlation_id);
 };
 
-// Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
+# Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
 $dec: "LoomFaultSimVerifierHarnessAttr"(
     PropertyOraclePillar policy = PropertyOraclePillar::CONSERVATIONZEROSUM,
     Duration timeout_ms = 5000,
@@ -391,7 +391,7 @@ $dec: "LoomFaultSimVerifierHarnessAttr"(
     };
 };
 
-// Strict E4001 compile-time-verified finite state machine
+# Strict E4001 compile-time-verified finite state machine
 $stmac: (
     $name <- "loom_sim_fsm";
     $model <- finite-state-machines;
@@ -406,7 +406,7 @@ $stmac: (
     ];
 );
 
-// Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
+# Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
 $pl: (
     $name <- "loom_sim_pl";
     $threading <- "SISE";
@@ -420,7 +420,7 @@ $pl: (
     $on_sig(loom_sim_sig) -> checkpoint_and_quiesce;
 );
 
-// Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
+# Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
 $ppl: (
     $name <- "loom_sim_ppl";
     $schedule <- "adaptive";
@@ -473,10 +473,10 @@ $enum: PluginContractClass : u16 {
 $struct: LoomPluginDynamicFfiBridgeConfig {
     PluginRuntimeFormat mode;
     PluginContractClass policy;
-    PluginRuntimeFormat format; // Binary or sandboxed guest format
-    PluginContractClass contract_class; // Pure determinism vs. isolated I/O scanner
-    Bytes pinned_sha256_digest; // Mandatory pre-load cryptographic signature/hash
-    u64 per_call_fuel_cap; // Compute/time bound for untrusted guests
+    PluginRuntimeFormat format; # Binary or sandboxed guest format
+    PluginContractClass contract_class; # Pure determinism vs. isolated I/O scanner
+    Bytes pinned_sha256_digest; # Mandatory pre-load cryptographic signature/hash
+    u64 per_call_fuel_cap; # Compute/time bound for untrusted guests
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -684,10 +684,10 @@ $enum: DiagnosticCaptureKind : u16 {
 $struct: LoomLiveRuntimeInspectorConfig {
     InspectorAccessMode mode;
     DiagnosticCaptureKind policy;
-    InspectorAccessMode access_mode; // RBAC-gated inspection authority level
-    DiagnosticCaptureKind capture_kind; // On-demand profiling or forensic signal
-    bool congestion_immune_apc; // Bypass congested data-plane queues cleanly
-    u64 heavy_dump_cooldown_ms; // Rate-limit expensive heap/flamegraph pulls
+    InspectorAccessMode access_mode; # RBAC-gated inspection authority level
+    DiagnosticCaptureKind capture_kind; # On-demand profiling or forensic signal
+    bool congestion_immune_apc; # Bypass congested data-plane queues cleanly
+    u64 heavy_dump_cooldown_ms; # Rate-limit expensive heap/flamegraph pulls
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -893,10 +893,10 @@ $enum: ExecutableMemPolicy : u16 {
 $struct: LoomRuntimeJitCodeCacheConfig {
     JitTierStage mode;
     ExecutableMemPolicy policy;
-    JitTierStage tier; // Compilation & optimization level
-    ExecutableMemPolicy wx_policy; // Enforce W->RX flip & isolate non-sandbox daemons
-    u64 code_cache_max_bytes; // Ceiling triggering cold code eviction
-    bool emit_perf_dwarf_jitdump; // Register unwind tables & symbols for profilers
+    JitTierStage tier; # Compilation & optimization level
+    ExecutableMemPolicy wx_policy; # Enforce W->RX flip & isolate non-sandbox daemons
+    u64 code_cache_max_bytes; # Ceiling triggering cold code eviction
+    bool emit_perf_dwarf_jitdump; # Register unwind tables & symbols for profilers
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1105,10 +1105,10 @@ $enum: TrapDispatchSafety : u16 {
 $struct: LoomTrapSignalDispatcherConfig {
     TrapEventKind mode;
     TrapDispatchSafety policy;
-    TrapEventKind trap_kind; // Intercepted signal, hardware fault or tripwire
-    TrapDispatchSafety safety_mode; // Lock-free defer or alternate overflow stack
-    bool enable_deadman_fw_rollback; // Restore LKG firewall if control keepalive drops
-    bool enable_duress_silent_trap; // Intercept duress code without alerting adversary
+    TrapEventKind trap_kind; # Intercepted signal, hardware fault or tripwire
+    TrapDispatchSafety safety_mode; # Lock-free defer or alternate overflow stack
+    bool enable_deadman_fw_rollback; # Restore LKG firewall if control keepalive drops
+    bool enable_duress_silent_trap; # Intercept duress code without alerting adversary
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1317,10 +1317,10 @@ $enum: InjectionScope : u16 {
 $struct: LoomLifecycleDiBooterConfig {
     BootLifecyclePhase mode;
     InjectionScope policy;
-    BootLifecyclePhase phase; // Cold-boot progression gate
-    InjectionScope scope; // Dependency instance lifetime scope
-    bool require_clean_migration_ledger; // Refuse serving if schema violations > 0
-    u64 per_component_watchdog_ms; // Fail fast pinning exact hanging component
+    BootLifecyclePhase phase; # Cold-boot progression gate
+    InjectionScope scope; # Dependency instance lifetime scope
+    bool require_clean_migration_ledger; # Refuse serving if schema violations > 0
+    u64 per_component_watchdog_ms; # Fail fast pinning exact hanging component
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1529,10 +1529,10 @@ $enum: SchemaCompatPolicy : u16 {
 $struct: LoomSchemaSerializerRegistryConfig {
     WireCodecFormat mode;
     SchemaCompatPolicy policy;
-    WireCodecFormat format; // Target encoding/serialization format
-    SchemaCompatPolicy compat; // Evolution & breaking-change policy
-    u16 max_nesting_depth; // Protect parsers against JSON/XML nesting bombs
-    bool forbid_unspecified_enum_persist; // Reject zero-unspecified closed enums on write
+    WireCodecFormat format; # Target encoding/serialization format
+    SchemaCompatPolicy compat; # Evolution & breaking-change policy
+    u16 max_nesting_depth; # Protect parsers against JSON/XML nesting bombs
+    bool forbid_unspecified_enum_persist; # Reject zero-unspecified closed enums on write
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1739,10 +1739,10 @@ $enum: OracleFailureClass : u16 {
 $struct: LoomFuzzerPropertyVerifierConfig {
     VerificationMethodKind mode;
     OracleFailureClass policy;
-    VerificationMethodKind method; // Active automated verification engine
-    OracleFailureClass oracle; // Targeted formal invariant property
-    u64 fuzz_exec_budget_ms; // Time cap per fuzzing/property campaign
-    bool strip_ghost_contracts_release; // Zero runtime cost in production release builds
+    VerificationMethodKind method; # Active automated verification engine
+    OracleFailureClass oracle; # Targeted formal invariant property
+    u64 fuzz_exec_budget_ms; # Time cap per fuzzing/property campaign
+    bool strip_ghost_contracts_release; # Zero runtime cost in production release builds
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1946,10 +1946,10 @@ $enum: ApplyTriggerMode : u16 {
 $struct: LoomTemplateConfigApplierConfig {
     ForeignEditPolicy mode;
     ApplyTriggerMode policy;
-    ForeignEditPolicy foreign_policy; // Behavior when out-of-band file change found
-    ApplyTriggerMode apply_mode; // Execution environment & staging mode
-    bool enforce_roundtrip_property; // Verify render(parse(x)) == x on build
-    bool delegate_root_via_audited_ipc; // Render unprivileged, swap root via IPC
+    ForeignEditPolicy foreign_policy; # Behavior when out-of-band file change found
+    ApplyTriggerMode apply_mode; # Execution environment & staging mode
+    bool enforce_roundtrip_property; # Verify render(parse(x)) == x on build
+    bool delegate_root_via_audited_ipc; # Render unprivileged, swap root via IPC
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -2157,10 +2157,10 @@ $enum: MigrationSafetyClass : u16 {
 $struct: LoomSqlInvariantGuardEngineConfig {
     SqlGuardTriggerFamily mode;
     MigrationSafetyClass policy;
-    SqlGuardTriggerFamily guard_family; // Structural database trigger invariant
-    MigrationSafetyClass mig_safety; // DDL evolution classification
-    bool append_only_history_locked; // Trigger fails all UPDATE/DELETE on audit/history
-    bool freeze_progress_on_non_empty_view; // Halt migrations if any v_*_check returns rows
+    SqlGuardTriggerFamily guard_family; # Structural database trigger invariant
+    MigrationSafetyClass mig_safety; # DDL evolution classification
+    bool append_only_history_locked; # Trigger fails all UPDATE/DELETE on audit/history
+    bool freeze_progress_on_non_empty_view; # Halt migrations if any v_*_check returns rows
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

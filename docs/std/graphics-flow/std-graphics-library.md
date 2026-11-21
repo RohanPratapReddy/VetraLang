@@ -558,7 +558,7 @@ iso_mesh.save_gltf("metaball_sculpture.glb")?;
 ```
 
 ## 10.3 Example 2 — Binned SAH BVH + SIME/MIME `$pipeline` Monte Carlo Path Tracer -> SVGF Denoiser + AgX -> PNG
-```vetra
+```vetra fragment
 at $env:$path::$default <- "std.graphics" get .
 at $env:$path::$default <- "std.$file:media" get .
 

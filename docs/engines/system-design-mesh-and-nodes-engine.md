@@ -19,7 +19,7 @@ $engine:: SystemDesignMeshEngine {
         $tier3_nvme, $tier4_cxl, $tier5_storage
     ];
 
-    $prv: $_snowflake_epoch_ms_$   : uint64 = 1767225600000; // 2026-01-01T00:00:00Z
+    $prv: $_snowflake_epoch_ms_$   : uint64 = 1767225600000; # 2026-01-01T00:00:00Z
     $prv: $_valkey_slot_count_$    : uint16 = 16384;
     $prv: $_cdn_shield_port_$      : uint16 = 9443;
     $prv: $_cdn_pop_port_$         : uint16 = 8444;
@@ -62,7 +62,7 @@ $engine:: SwarmProcessControlEngine {
     __hardware_targets__ : Arr[$str:3] = ["x86_64", "aarch64", "pg18-patroni-cluster"];
     __memory_tiers__     : Arr[$vmem_tier:4] = [$tier0_cache, $tier1_ram, $tier3_nvme, $tier5_storage];
 
-    $prv: $_pg_schema_name_$       : $str   = "process";         // 189 tables + process_link (6 tables)
+    $prv: $_pg_schema_name_$       : $str   = "process";         # 189 tables + process_link (6 tables)
     $prv: $_pg_role_rw_$           : $str   = "process_rw";
     $prv: $_redis_proc_prefix_$    : $str   = "mp:proc:*";
     $prv: $_mongo_mirror_ttl_d_$   : uint16 = 90;
@@ -177,11 +177,11 @@ The Orchestrator separates networking from workflow execution into two strictly 
 ```vetra
 $stmac:: SwarmNodeLifecycleFSM {
     $state:: $struct: {
-        current_phase     : $str;    // "BOOTING" | "ENROLLING" | "PENDING" | "ACTIVE" | "SUSPECT" | "DRAINING" | "DEREGISTERED" | "QUARANTINED" | "EVICTED"
+        current_phase     : $str;    # "BOOTING" | "ENROLLING" | "PENDING" | "ACTIVE" | "SUSPECT" | "DRAINING" | "DEREGISTERED" | "QUARANTINED" | "EVICTED"
         node_id           : $str;
         role_id           : uint8;
         spiffe_id         : $str;
-        scope             : $str;    // one of 7 isolation scopes
+        scope             : $str;    # one of 7 isolation scopes
         lease_epoch       : uint64;
         wg0_ip            : $str;
         missed_heartbeats : uint8;

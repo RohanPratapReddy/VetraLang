@@ -867,16 +867,16 @@ To prevent script and dynamic execution errors when callers or dependent classes
 $test: "forward_reference_resolves_with_par_dep_on" {
     $var: Session s <- Session::new(SessionConfig::default());      # __par_dep__ default "on"
     $var: Value v <- ($await s.eval_async("""
-        $var: i64 r <- later(20i64);
-        $fn:"later"(i64 x) -> i64 { $ret x + 1i64; }
+        $var: i64 r <- later(20I64);
+        $fn:"later"(i64 x) -> i64 { $ret x + 1I64; }
         r
     """))?;
-    assert_eq(v.as_i64(), 21i64);
+    assert_eq(v.as_i64(), 21I64);
 }
 
 $test: "forward_reference_is_error_with_par_dep_off" {
     $var: Session s <- Session::new(SessionConfig { par_dep: false, ..SessionConfig::default() });
-    $var: Result[Value, InterpError] r <- ($await s.eval_async("later(1i64); $fn:\"later\"(i64 x) -> i64 { $ret x; }"));
+    $var: Result[Value, InterpError] r <- ($await s.eval_async("later(1I64); $fn:\"later\"(i64 x) -> i64 { $ret x; }"));
     assert_eq(r.err().unwrap(), InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
 }
 ```

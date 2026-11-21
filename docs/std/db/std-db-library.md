@@ -540,7 +540,7 @@ $cls: "OdbcConnection" $impl DbApiConnection {
     $mtd:"close"() -> void;
 }
 
-$fn:"pyodbc_connect"(str connection_string, bool autocommit <- false, i64 timeout <- 0i64, bool ansi <- false) -> Result[OdbcConnection, DbOperationalError];
+$fn:"pyodbc_connect"(str connection_string, bool autocommit <- false, i64 timeout <- 0I64, bool ansi <- false) -> Result[OdbcConnection, DbOperationalError];
 $fn:"odbc_drivers"() -> $list[str];
 $fn:"odbc_data_sources"() -> $dict[str, str];
 $fn:"pyodbc_set_pooling"(bool enabled) -> void;
@@ -859,7 +859,7 @@ $async $fn:"transfer_funds"(&mut PsycopgConnection conn, i64 from_id, i64 to_id,
     };
     $async $fn:"transfer_tx"(&mut dyn DbApiConnection c) -> Result[void, DbError] {     # multi-line body: named $fn bound by name (best practice, no brace lambda)
         $var: PsycopgCursor cur <- c.execute("UPDATE accounts SET balance = balance - %s WHERE id = %s AND balance >= %s", Some([cents, from_id, cents])).await?;
-        $if (cur.rowcount != 1i64) {
+        $if (cur.rowcount != 1I64) {
             $ret Err(DbIntegrityError { code: 8007u, error_id: "E8007", sqlstate: "23514", constraint: "balance_nonneg", message: "insufficient funds" });
         }
         c.execute("UPDATE accounts SET balance = balance + %s WHERE id = %s", Some([cents, to_id])).await?;
@@ -1098,7 +1098,7 @@ $test: "empty_executemany_is_a_noop" {
     $var: PsycopgConnection c <- $std::testing::pgwire_fixture().connect().await.unwrap();
     $var: PsycopgCursor cur <- c.execute("CREATE TEMP TABLE t(x int)", None).await.unwrap();
     $var: PsycopgCursor cur2 <- cur.executemany("INSERT INTO t VALUES (%s)", &[], false).await.unwrap().clone();
-    assert_eq(cur2.rowcount, 0i64);
+    assert_eq(cur2.rowcount, 0I64);
 }
 
 $bench: "pg_prepared_statement_batch_insert"(iterations: 5, warmup: 1) {

@@ -47,6 +47,7 @@ $fn:"fp_hash_from"(str t, uint64 from) -> uint64 {
 }
 
 $fn:"fp_alias_ok"() -> bool {
+    $if (fp_kn(1) == FL_T_PUNCT && !fp_isp_at(1, "(") && !fp_isp_at(1, "{") && !fp_isp_at(1, ":") && !fp_isp_at(1, "@") && !fp_isp_at(1, "&") && !fp_isp_at(1, "!") && !fp_isp_at(1, "~") && !fp_isp_at(1, "&&") && !fp_isp_at(1, "\\")) { $ret false; }
     $if (fp_isp_at(1, ".") || fp_isp_at(1, "<-") || fp_isp_at(1, ")") || fp_isp_at(1, ",") || fp_isp_at(1, ";") || fp_isp_at(1, "=") || fp_isp_at(1, "[") || fp_isp_at(1, "]") || fp_isp_at(1, "+=") || fp_isp_at(1, "-=") || fp_isp_at(1, "::") || fp_isp_at(1, "?") || fp_isp_at(1, "}") || fp_isp_at(1, "==") || fp_isp_at(1, "!=") || fp_isp_at(1, "+") || fp_isp_at(1, "-") || fp_isp_at(1, "*") || fp_isp_at(1, "<") || fp_isp_at(1, ">") || fp_isp_at(1, "&&") || fp_isp_at(1, "||")) { $ret false; }
     $ret true;
 }
@@ -62,6 +63,7 @@ $fn:"fp_isd"(str t) -> bool {
     $ret false;
 }
 $fn:"fp_isi"(str t) -> bool { $ret fp_k() == FL_T_IDENT && (fp_th[fp_st[0]] as uint64) == fp_hash_str(t) && fp_text_eq(fp_st[0], t, 0); }
+$fn:"fp_isi_at"(uint64 n, str t) -> bool { $var: uint64 i <- fp_st[0] + n; $if (i >= fp_st[3]) { $ret false; } $ret fl_tk_kind[i] == FL_T_IDENT && (fp_th[i] as uint64) == fp_hash_str(t) && fp_text_eq(i, t, 0); }
 $fn:"fp_adv"() { $if (fp_k() != FL_T_EOF) { fp_st[0] += 1; } $ret; }
 
 $fn:"fp_err"(str msg) {
@@ -251,7 +253,7 @@ $fn:"fp_param"() {
 $fn:"fp_params"() {
     fp_adv();
     $while (!fp_isp(")") && fp_k() != FL_T_EOF) {
-        fp_param();
+        fp_ban_names(); fp_param();
         $if (fp_isp(",")) { fp_adv(); } $else { $break; }
     }
     $if (fp_isp(")")) { fp_adv(); } $else { fp_err("expected )"); }
@@ -484,7 +486,7 @@ $fn:"fp_skip_pipe"() {
 
 $fn:"fp_unary"(bool nst) {
     $var: uint64 id <- 0;
-    $if (fp_isp("-") || fp_isp("!") || fp_isp("~") || fp_isp("&") || fp_isp("*") || fp_isp("**") || fp_isp("&&") || fp_isp("+") || fp_isp("++") || fp_isp("--") || fp_isp("~>") || fp_isp("*@")) {
+    $if (fp_isp("-") || fp_isp("!") || fp_isp("~") || fp_isp("&") || fp_isp("*") || fp_isp("**") || fp_isp("&&") || fp_isp("+") || fp_isp("+++") || fp_isp("---") || fp_isp("~>") || fp_isp("*@")) {
         $if (!fp_enter()) { fp_leave(); $ret; }
         id <- fp_open(0x7002); fp_adv();
         $if (fp_isd("$mut") || fp_isd("$ref") || fp_isd("$mut_ref")) { fp_adv(); }
@@ -496,12 +498,12 @@ $fn:"fp_unary"(bool nst) {
         $if (fp_isp("(")) { id <- fp_open(0x7003); fp_args(); fp_close(id); }
         $else { $if (fp_isp("::") && (fp_kn(1) == FL_T_IDENT || fp_kn(1) == FL_T_DOLLAR || fp_kn(1) == FL_T_STRING)) { fp_adv(); fp_adv(); }
         $else { $if (fp_isp("::") && fp_ispn(1, "<")) { fp_adv(); fp_skip_angle(); }
-        $else { $if (fp_isp("[")) { id <- fp_open(0x7004); fp_skip_group(); $if (!nst && fp_brace_literal()) { fp_group(); } fp_close(id); }
+        $else { $if (fp_isp("[")) { id <- fp_open(0x7004); $if (fp_ispn(1, "]")) { fp_err("an index or slice group is not empty"); } fp_skip_group(); $if (!nst && fp_brace_literal()) { fp_group(); } fp_close(id); }
         $else { $if ((fp_isp(".") || fp_isp("?.")) && (fp_kn(1) == FL_T_IDENT || fp_kn(1) == FL_T_INT || fp_kn(1) == FL_T_DOLLAR || fp_kn(1) == FL_T_FLOAT || fp_ispn(1, "*"))) {
             id <- fp_open(0x7005); fp_adv(); fp_adv(); fp_close(id);
         }
         $else { $if (fp_try_mark()) { fp_adv(); }
-        $else { $if (fp_isp("++") || fp_isp("--")) { fp_adv(); }
+        $else { $if (false) { fp_adv(); }
         $else { $if (fp_isd("$as") || (fp_k() == FL_T_IDENT && fp_th[fp_st[0]] as uint64 == fp_hash_str("as"))) {
             id <- fp_open(0x7006); fp_adv(); fp_type(); fp_close(id);
         }
@@ -535,7 +537,7 @@ $fn:"fp_expr"(bool nst) {
 
 $fn:"fp_isassign"() -> bool {
     $ret fp_isp("<-") || fp_isp("=") || fp_isp("+=") || fp_isp("-=") || fp_isp("*=") || fp_isp("//=") || fp_isp("%=") || fp_isp("&=") || fp_isp("|=") || fp_isp("^=") || fp_isp("<&s=") || fp_isp(">&s=") || fp_isp("/=") || fp_isp("<<=") || fp_isp(">>=")
-        || fp_isp("<--") || fp_isp("<---") || fp_isp("-->") || fp_isp("--->") || fp_isp("<-=>") || fp_isp("<=->") || fp_isp("<==>") || fp_isp("<&->") || fp_isp("<-&>") || fp_isp("<&>") || fp_isp(":=") || fp_isp("<<&s=") || fp_isp(">>&s=") || fp_isp("<<&r=") || fp_isp(">>&r=") || fp_isp("<&r=") || fp_isp(">&r=");
+        || fp_isp("<--") || fp_isp("<---") || fp_isp("-->") || fp_isp("--->") || fp_isp("<-=>") || fp_isp("<=->") || fp_isp("<==>") || fp_isp("<&->") || fp_isp("<-&>") || fp_isp("<&>") || fp_isp(":=") || fp_isp("<<&s=") || fp_isp(">>&s=") || fp_isp("<<&r=") || fp_isp(">>&r=") || fp_isp("<&r=") || fp_isp(">&r=") || fp_isp("**=") || fp_isp("||=") || fp_isp("&&=") || fp_isp("^^=");
 }
 
 # ---- patterns (docs/conventions/conditional,control-and-loops.md sections 4 and 14.3)
@@ -810,6 +812,37 @@ $fn:"fp_type_header"() {
     $ret;
 }
 
+# aggregate members (constants,notations-and-operators.md 15.4): every member but the last ends with `;` or `,`; a member that ends with a block needs none
+$fn:"fp_operand_end"(uint64 i) -> bool {
+    $var: uint64 k <- fl_tk_kind[i] as uint64;
+    $if (k == FL_T_IDENT || k == FL_T_INT || k == FL_T_FLOAT || k == FL_T_STRING || k == FL_T_CHAR) { $ret true; }
+    $if (k == FL_T_PUNCT) { $ret (fp_th[i] as uint64) == fp_hash_str(")") || (fp_th[i] as uint64) == fp_hash_str("]"); }
+    $ret false;
+}
+
+$fn:"fp_field_item"() {
+    $var: uint64 start <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 n <- 0;
+    $var: bool stop <- false;
+    $while (fp_isp("@") || (fp_k() == FL_T_DOLLAR && fp_ispn(1, "@") && fp_th[fp_st[0]] as uint64 == fp_hash_str("$"))) { fp_annot(); }
+    $if (fp_isp("}") || fp_k() == FL_T_EOF) { $ret; }
+    start <- fp_st[0]; prev <- start;
+    $if (fp_kn(0) == FL_T_IDENT && fp_ispn(1, ":") && !fp_ispn(1, "::")) {
+        n <- fp_scan_type(2);
+        $if (n != 0 && (fp_kn(n) == FL_T_IDENT || fp_kn(n) == FL_T_STRING) && !fp_isi_at(n, "where") && !fp_isi_at(n, "impl")) { fp_error_at(n, "expected ; or , between fields"); }
+    }
+    $loop {
+        $if (fp_k() == FL_T_EOF || fp_isp("}") || fp_isp(",") || fp_isp(";")) { $break; }
+        $if (fp_st[0] > start && fl_tk_line[fp_st[0]] > fl_tk_line[prev] && fp_operand_end(prev) && ((fp_k() == FL_T_IDENT || fp_k() == FL_T_DOLLAR || fp_isp("@")) && !fp_isd("$requires") && !fp_isd("$ensures") && !fp_isd("$where") && !fp_isd("$comptime"))) { n <- fp_st[0]; fp_st[0] <- prev; fp_err("expected ; or , between fields"); fp_st[0] <- n; $break; }
+        $if (fp_isp("(") || fp_isp("[")) { $if (!fp_skip_group()) { $break; } prev <- fp_st[0] - 1; }
+        $else { $if (fp_isp("{")) { $if (!fp_skip_group()) { $break; } stop <- true; $break; }
+        $else { prev <- fp_st[0]; fp_adv(); } }
+    }
+    $if (fp_isp(",") || fp_isp(";")) { fp_adv(); }
+    $ret;
+}
+
 $fn:"fp_aggregate"(bool fields) {
     $var: uint64 id <- fp_open(fp_construct_code(fp_th[fp_st[0]] as uint64));
     $var: bool th <- fp_isd("$impl") || fp_isd("$trait");
@@ -819,10 +852,7 @@ $fn:"fp_aggregate"(bool fields) {
         fp_adv();
         $while (!fp_isp("}") && fp_k() != FL_T_EOF) {
             $if (fields) {
-                $while (fp_k() != FL_T_EOF && !fp_isp(",") && !fp_isp(";") && !fp_isp("}")) {
-                    $if (fp_isp("(") || fp_isp("[") || fp_isp("{")) { $if (!fp_skip_group()) { $break; } } $else { fp_adv(); }
-                }
-                $if (fp_isp(",") || fp_isp(";")) { fp_adv(); }
+                fp_field_item();
             } $else { fp_item(); }
         }
         $if (fp_isp("}")) { fp_adv(); } $else { fp_err("expected }"); }
@@ -860,6 +890,16 @@ $fn:"fp_directive"() {
     $ret;
 }
 
+# a top level line that starts with a plain name (15.5 item 9): accepted only when the name path is followed by a token that starts a declaration, a call, an assignment or a type (`:`, `<-`, `=`, `(`, `[`, `{`, `;`, `,`, a name, a `$` word, `*`, `&`); an operator after the name (`a + b;`) is refused
+$fn:"fp_top_name_ok"() -> bool {
+    $var: uint64 n <- 1;
+    $while ((fp_ispn(n, "::") || fp_ispn(n, ".")) && (fp_kn(n + 1) == FL_T_IDENT || fp_kn(n + 1) == FL_T_DOLLAR)) { n += 2; }
+    $if (fp_kn(n) == FL_T_EOF) { $ret true; }
+    $if (fp_kn(n) == FL_T_IDENT || fp_kn(n) == FL_T_DOLLAR || fp_kn(n) == FL_T_STRING || fp_kn(n) == FL_T_INT || fp_kn(n) == FL_T_LABEL) { $ret true; }
+    $if (fp_ispn(n, ":") || fp_ispn(n, "<-") || fp_ispn(n, "<--") || fp_ispn(n, "<---") || fp_ispn(n, "=") || fp_ispn(n, "(") || fp_ispn(n, "[") || fp_ispn(n, "{") || fp_ispn(n, ";") || fp_ispn(n, ",") || fp_ispn(n, "*") || fp_ispn(n, "&") || fp_ispn(n, ".") || fp_ispn(n, "-") || fp_ispn(n, "->") || fp_ispn(n, "=>")) { $ret true; }
+    $ret false;
+}
+
 $fn:"fp_item"() {
     $while (fp_isp("@") || (fp_k() == FL_T_DOLLAR && fp_ispn(1, "@") && fp_th[fp_st[0]] as uint64 == fp_hash_str("$"))) { fp_annot(); }
     $if (fp_isp("-:") || fp_isp("-?")) { fp_edge(); $ret; }
@@ -870,10 +910,11 @@ $fn:"fp_item"() {
     $if ((fp_isd("$operator") || fp_isd("$op")) && (fp_ispn(1, ":") || fp_kn(1) == FL_T_STRING)) { fp_operator(); $ret; }
     $if (fp_isd("$impl") || fp_isd("$trait") || fp_isd("$class") || fp_isd("$extern")) { fp_aggregate(false); $ret; }
     $if (fp_isi("at") && fp_kn(1) == FL_T_DOLLAR) { fp_at_directive(); $ret; }
+    $if (fp_k() == FL_T_DOLLAR && fp_closed_command()) { $ret; }
     $if (fp_k() == FL_T_DOLLAR) { fp_directive(); $ret; }
     $if (fp_k() == FL_T_BAD) { fp_err("invalid character or unterminated literal"); fp_adv(); $ret; }
     $if (fp_isp(";")) { fp_adv(); $ret; }
-    $if (fp_k() == FL_T_IDENT) { fp_directive(); $ret; }
+    $if (fp_k() == FL_T_IDENT) { $if (!fp_top_name_ok()) { fp_err("expected a declaration"); } fp_directive(); $ret; }
     fp_err("expected a declaration");
     fp_adv();
     $ret;
@@ -914,7 +955,7 @@ $fn:"fp_scan_type"(uint64 n0) -> uint64 {
 $fn:"fp_decl_ahead"() -> uint64 {
     $var: uint64 n <- fp_scan_type(0);
     $if (n == 0 || fp_kn(n) != FL_T_IDENT) { $ret 0; }
-    $if (fp_ispn(n + 1, "=") || fp_ispn(n + 1, "<-") || fp_ispn(n + 1, ";") || fp_ispn(n + 1, "<--") || fp_ispn(n + 1, "<---")) { $ret n; }
+    $if (fp_ispn(n + 1, "=") || fp_ispn(n + 1, "<-") || fp_ispn(n + 1, ";") || fp_ispn(n + 1, "<--") || fp_ispn(n + 1, "<---") || fp_ispn(n + 1, "<&->") || fp_ispn(n + 1, "<-&>") || fp_ispn(n + 1, "<&>") || fp_ispn(n + 1, "<-=>") || fp_ispn(n + 1, "<=->") || fp_ispn(n + 1, "<==>")) { $ret n; }
     $ret 0;
 }
 
@@ -943,12 +984,76 @@ $fn:"fp_annot"() {
 $fn:"fp_dollar_command"() -> bool {
     $if (fp_k() != FL_T_DOLLAR) { $ret false; }
     $if (fp_ispn(1, "{")) { $ret true; }
+    $if (fp_ispn(1, ":") && fp_ispn(2, "[") && !fp_isd("$states")) { $ret true; }
     $if (fp_ispn(1, "(") || fp_ispn(1, ".") || fp_ispn(1, "[") || fp_ispn(1, "<-") || fp_ispn(1, "=") || fp_ispn(1, "::") || fp_ispn(1, ",") || fp_ispn(1, ")")) { $ret fp_isd("$catch") || fp_isd("$for") || fp_isd("$elif"); }
     $if (fp_isd("$await") || fp_isd("$move") || fp_isd("$try") && !fp_ispn(1, ":")) { $ret false; }
-    $ret fp_construct_code(fp_th[fp_st[0]] as uint64) != 65535 || fp_isd("$select") || fp_isd("$pl") || fp_isd("$ppl") || fp_isd("$intr_cycle") || fp_isd("$yld") || fp_isd("$catch") || fp_isd("$finally") || fp_isd("$unsafe") || fp_isd("$async") || fp_isd("$fenv") || fp_isd("$comptime") || fp_isd("$lang_block") || fp_isd("$handle") || fp_isd("$try");
+    $ret fp_construct_code(fp_th[fp_st[0]] as uint64) != 65535 || fp_isd("$select") || fp_isd("$pl") || fp_isd("$ppl") || fp_isd("$intr_cycle") || fp_isd("$yld") || fp_isd("$catch") || fp_isd("$finally") || fp_isd("$unsafe") || fp_isd("$async") || fp_isd("$fenv") || fp_isd("$comptime") || fp_isd("$lang_block") || fp_isd("$handle") || fp_isd("$try") || fp_isd("$tc");
+}
+
+# closed list form (constants,notations-and-operators.md 15.5): "(" [ elem { sep elem } [ sep ] ] ")" with elem := key ( "<-" | ":" ) expr | DOLLAR "in" expr | expr and sep := ";" | ","; the cursor is at "("
+$fn:"fp_kvlist"() -> bool {
+    fp_adv();
+    $loop {
+        $if (fp_isp(")")) { fp_adv(); $ret true; }
+        $if (fp_k() == FL_T_EOF || fp_isp("{") || fp_isp("}")) { fp_err("expected ) after the list"); $ret false; }
+        $if ((fp_k() == FL_T_DOLLAR || fp_k() == FL_T_IDENT) && (fp_ispn(1, "<-") || (fp_ispn(1, ":") && !fp_ispn(1, "::")))) { fp_adv(); fp_adv(); fp_expr(false); }
+        $else { $if (fp_k() == FL_T_DOLLAR && fp_isi_at(1, "in")) { fp_adv(); fp_adv(); fp_expr(false); }
+        $else { fp_expr(false); $if (fp_isp("->") && fp_starts_operand(1)) { fp_adv(); fp_expr(false); } } }
+        $if (fp_isp(";") || fp_isp(",")) { fp_adv(); }
+        $else { $if (!fp_isp(")")) { fp_err("expected ; or , or ) in the list"); $ret false; } }
+    }
+    $ret false;
+}
+
+# opaque foreign body (15.5 item 8): "{" [ RAW ] "}" or "$fence" STRING RAW; the lexer produced the RAW token
+$fn:"fp_foreign_body"() {
+    $if (fp_isp("{")) {
+        fp_adv();
+        $if (fp_k() == FL_T_RAW) { fp_adv(); }
+        $if (fp_isp("}")) { fp_adv(); } $else { fp_err("a foreign body is one opaque block"); }
+        $ret;
+    }
+    $if (fp_isd("$fence")) {
+        fp_adv();
+        $if (fp_k() == FL_T_STRING) { fp_adv(); } $else { fp_err("expected a fence tag string"); $ret; }
+        $if (fp_k() == FL_T_RAW) { fp_adv(); } $else { fp_err("expected the fenced foreign body"); }
+        $ret;
+    }
+    fp_err("expected a foreign body { or $fence");
+    $ret;
+}
+
+# command words with a closed header (15.5 items 1, 7, 8): `$word ":" list ...`; false when the cursor is not at such a command
+$fn:"fp_closed_command"() -> bool {
+    $if (fp_k() == FL_T_DOLLAR && fp_ispn(1, ":") && fp_ispn(2, "[") && !fp_isd("$states")) {
+        $var: uint64 lid <- fp_open(0x7201);
+        fp_adv(); fp_adv();
+        $if (fp_skip_group()) { $if (fp_isp(";")) { fp_adv(); } $else { fp_err("expected ;"); } }
+        fp_close(lid);
+        $ret true;
+    }
+    $if (fp_isd("$tc") && fp_ispn(1, ":") && fp_kn(2) == FL_T_STRING && fp_ispn(3, "(")) {
+        $var: uint64 tid <- fp_open(0x7201);
+        fp_adv(); fp_adv(); fp_adv();
+        $if (fp_kvlist()) { $if (fp_isp(";")) { fp_adv(); } $else { fp_err("expected ;"); } }
+        fp_close(tid);
+        $ret true;
+    }
+    $var: bool foreign <- fp_isd("$lang_block") || fp_isd("$asm");
+    $var: bool lst <- fp_isd("$pl") || fp_isd("$ppl") || fp_isd("$par_for") || fp_isd("$stmac");
+    $if (!foreign && !lst) { $ret false; }
+    $if (!fp_ispn(1, ":") || !(fp_ispn(2, "(") || (foreign && false))) { $ret false; }
+    $var: uint64 id <- fp_open(0x7201);
+    fp_adv(); fp_adv();
+    $if (!fp_kvlist()) { fp_close(id); $ret true; }
+    $if (foreign) { fp_foreign_body(); }
+    $else { $if (fp_isp("{")) { fp_block(); } $else { $if (fp_isp(";")) { fp_adv(); } $else { fp_err("expected { or ; after the header"); } } }
+    fp_close(id);
+    $ret true;
 }
 
 $fn:"fp_command"() {
+    $if (fp_closed_command()) { $ret; }
     $var: uint64 id <- fp_open(0x7201);
     $var: bool foreign <- fp_isd("$lang_block") || fp_isd("$asm") || fp_isd("$ptx") || fp_isd("$foreign");
     fp_adv();
@@ -1014,6 +1119,24 @@ $fn:"fp_hw_stmt"() {
 }
 
 # in the end-of-line mode a statement that ends with a closing brace may be followed directly by the closing brace of its block
+# reserved words true and false (constants,notations-and-operators.md 15.2): the tokens from the cursor to the first top level `<-`, `=`, `,`, `;`, `{`, `}` or closer must not contain one (a declared name)
+$fn:"fp_ban_names"() {
+    $var: uint64 n <- 0;
+    $var: uint64 d <- 0;
+    $loop {
+        $var: uint64 i <- fp_st[0] + n;
+        $if (i >= fp_st[3] || fl_tk_kind[i] == FL_T_EOF) { $ret; }
+        $if (fl_tk_kind[i] == FL_T_PUNCT) {
+            $if (fp_ispn(n, "(") || fp_ispn(n, "[")) { d += 1; }
+            $else { $if (fp_ispn(n, ")") || fp_ispn(n, "]")) { $if (d == 0) { $ret; } d -= 1; }
+            $else { $if (d == 0 && (fp_ispn(n, "<-") || fp_ispn(n, "<--") || fp_ispn(n, "<---") || fp_ispn(n, "=") || fp_ispn(n, ",") || fp_ispn(n, ";") || fp_ispn(n, "{") || fp_ispn(n, "}"))) { $ret; } } }
+        }
+        $if (fl_tk_kind[i] == FL_T_IDENT && fl_tk_kw[i] != 0) { fp_error_at(n, "a keyword is not a name"); }
+        n += 1;
+    }
+    $ret;
+}
+
 $fn:"fp_semi_opt"() -> bool {
     $if (fl_opt[0] == 0 || !fp_isp("}") || fp_st[0] == 0) { $ret false; }
     $ret fl_tk_kind[fp_st[0] - 1] == FL_T_PUNCT && (fp_th[fp_st[0] - 1] as uint64) == fp_hash_str("}");
@@ -1050,7 +1173,7 @@ $fn:"fp_stmt"() {
     }
     $else { $if (fp_isd("$var") || fp_isd("$val") || fp_isd("$const") || fp_isd("$static") || fp_isd("$let") || fp_isd("$set")) {
         id <- fp_open(fp_construct_code(fp_th[fp_st[0]] as uint64)); fp_adv();
-        fp_header(true);
+        fp_ban_names(); fp_header(true);
         $if (fp_isassign()) { fp_adv(); fp_expr(false); $while (fp_isassign()) { fp_adv(); fp_expr(false); } }
         $if (fp_isp(";")) { fp_adv(); } $else { $if (!fp_semi_opt()) { fp_err("expected ;"); } }
         fp_close(id);
@@ -1064,7 +1187,7 @@ $fn:"fp_stmt"() {
     $else { $if (fp_isi("try") && fp_ispn(1, "{")) { fp_command(); }
     $else { $if (fp_dollar_command()) { fp_command(); }
     $else { $if (fp_decl_ahead() != 0) {
-        dn <- fp_decl_ahead();
+        dn <- fp_decl_ahead(); $if (fl_tk_kw[fp_st[0] + dn] != 0 && fl_tk_kind[fp_st[0] + dn] == FL_T_IDENT) { fp_error_at(dn, "a keyword is not a name"); }
         id <- fp_open(0x7101);
         $while (dn > 0) { fp_adv(); dn -= 1; }
         fp_adv();
@@ -1075,6 +1198,7 @@ $fn:"fp_stmt"() {
     $else {
         id <- fp_open(0x7100);
         fp_expr(false);
+        $if (fp_isp("++") || fp_isp("--")) { fp_adv(); }
         $if (fp_isassign()) {
             fp_adv(); fp_expr(false);
         }
@@ -1104,7 +1228,7 @@ $fn:"fp_parse"(&[uint8] s) -> uint64 {
         $while (a < (fl_tk_b[i] as uint64)) { h <- (h * 131 + (s[a] as uint64)) % 2147483647; a += 1; }
         $if (fl_tk_kind[i] == FL_T_PUNCT && fl_tk_a[i] == fl_tk_b[i]) { h <- fp_hash_str(";"); }
         fp_th[i] <- h as uint32;
-        $if (fl_tk_kind[i] == FL_T_BAD) { fp_st[0] <- i; fp_err("invalid character or unterminated literal"); }
+        $if (fl_tk_kind[i] == FL_T_BAD) { fp_st[0] <- i; $if (fl_tk_kw[i] == 1) { fp_err("unknown numeric suffix"); } $else { fp_err("invalid character or unterminated literal"); } }
         $if (fl_tk_kind[i] == FL_T_LONG) { fp_st[0] <- i; fp_err("token too long"); }
         i += 1;
     }

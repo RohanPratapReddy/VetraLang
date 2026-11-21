@@ -55,10 +55,10 @@ $enum: SecureMemClass : u16 {
 $struct: LoomAllocatorConfig {
     AllocatorStrategy mode;
     SecureMemClass policy;
-    AllocatorStrategy strategy; // Backing heap / region strategy
-    SecureMemClass mem_class; // Security, DMA, or VRAM residency class
-    bool scrub_vram_between_tenants; // Zero HBM/VRAM & check ECC before reuse
-    u64 thin_pool_scratch_cap_bytes; // Ephemeral CoW scratch cap per task
+    AllocatorStrategy strategy; # Backing heap / region strategy
+    SecureMemClass mem_class; # Security, DMA, or VRAM residency class
+    bool scrub_vram_between_tenants; # Zero HBM/VRAM & check ECC before reuse
+    u64 thin_pool_scratch_cap_bytes; # Ephemeral CoW scratch cap per task
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -268,10 +268,10 @@ $enum: HardwareFaultSeverity : u16 {
 $struct: LoomAcceleratorManagerConfig {
     DeviceBackendKind mode;
     HardwareFaultSeverity policy;
-    DeviceBackendKind backend; // Compute/offload driver backend
-    HardwareFaultSeverity health_state; // Real-time ECC/XID/thermal status
-    bool require_operator_approval; // Hold newly discovered hardware pending auth
-    u8 advertised_level; // Re-computed 0-255 device tier contribution
+    DeviceBackendKind backend; # Compute/offload driver backend
+    HardwareFaultSeverity health_state; # Real-time ECC/XID/thermal status
+    bool require_operator_approval; # Hold newly discovered hardware pending auth
+    u8 advertised_level; # Re-computed 0-255 device tier contribution
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -481,10 +481,10 @@ $enum: LeakWatchdogAction : u16 {
 $struct: LoomResourcePoolLeaseConfig {
     PoolQueueDiscipline mode;
     LeakWatchdogAction policy;
-    PoolQueueDiscipline queue_policy; // Idle reuse & waiter dequeue ordering
-    u32 min_idle; // Pre-warmed ready resource count
-    u32 max_total; // Hard pool saturation bound
-    u64 parent_lease_id; // Parent lease for 2-tier nested holdover
+    PoolQueueDiscipline queue_policy; # Idle reuse & waiter dequeue ordering
+    u32 min_idle; # Pre-warmed ready resource count
+    u32 max_total; # Hard pool saturation bound
+    u64 parent_lease_id; # Parent lease for 2-tier nested holdover
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -694,10 +694,10 @@ $enum: StalledThreadPolicy : u16 {
 $struct: LoomLifetimeReclaimerConfig {
     ReclamationParadigm mode;
     StalledThreadPolicy policy;
-    ReclamationParadigm paradigm; // Memory/object reclamation algorithm
-    bool enable_soft_delete_bin; // Move deletes to recoverable recycle bin first
-    bool enforce_legal_hold_pin; // Block physical purge if legal hold active
-    bool dry_run_plan_before_gc; // Require reachable-closure plan prior to sweep
+    ReclamationParadigm paradigm; # Memory/object reclamation algorithm
+    bool enable_soft_delete_bin; # Move deletes to recoverable recycle bin first
+    bool enforce_legal_hold_pin; # Block physical purge if legal hold active
+    bool dry_run_plan_before_gc; # Require reachable-closure plan prior to sweep
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -906,10 +906,10 @@ $enum: FabricInterconnectKind : u16 {
 $struct: LoomDsmRdmaEngineConfig {
     RdmaConsistencyModel mode;
     FabricInterconnectKind policy;
-    RdmaConsistencyModel consistency; // Memory visibility ordering guarantee
-    FabricInterconnectKind fabric; // Physical interconnect transport
-    u32 protection_domain_id; // Per-job/tenant MR protection domain
-    bool enable_pooled_kv_sharding; // Share HBM context slices across peers
+    RdmaConsistencyModel consistency; # Memory visibility ordering guarantee
+    FabricInterconnectKind fabric; # Physical interconnect transport
+    u32 protection_domain_id; # Per-job/tenant MR protection domain
+    bool enable_pooled_kv_sharding; # Share HBM context slices across peers
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1116,10 +1116,10 @@ $enum: ProbabilisticSketchKind : u16 {
 $struct: LoomConcurrentSketchSuiteConfig {
     ConcurrentMapKind mode;
     ProbabilisticSketchKind policy;
-    ConcurrentMapKind map_kind; // Non-blocking concurrent map topology
-    ProbabilisticSketchKind sketch_kind; // Bounded-memory streaming sketch family
-    u64 cardinality_cap; // Max unique label series before rejecting metric DoS
-    bool enable_rfc6962_merkle; // Maintain append-only verifiable Merkle log
+    ConcurrentMapKind map_kind; # Non-blocking concurrent map topology
+    ProbabilisticSketchKind sketch_kind; # Bounded-memory streaming sketch family
+    u64 cardinality_cap; # Max unique label series before rejecting metric DoS
+    bool enable_rfc6962_merkle; # Maintain append-only verifiable Merkle log
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1322,10 +1322,10 @@ $enum: EmergencyPowerState : u16 {
 $struct: LoomPowerThermalGovernorConfig {
     PowerScalingPolicy mode;
     EmergencyPowerState policy;
-    PowerScalingPolicy policy; // DVFS P-state & core packing policy
-    EmergencyPowerState state; // Current thermal/UPS safety regime
-    u32 tdp_cap_watts; // Enforced package power ceiling
-    f64 die_temp_critical_c; // Threshold triggering pre-emptive checkpoint drain
+    PowerScalingPolicy policy; # DVFS P-state & core packing policy
+    EmergencyPowerState state; # Current thermal/UPS safety regime
+    u32 tdp_cap_watts; # Enforced package power ceiling
+    f64 die_temp_critical_c; # Threshold triggering pre-emptive checkpoint drain
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

@@ -2614,14 +2614,14 @@ $test: "urllib3_backoff_schedule_and_allowed_methods" {
 $test: "cache_age_and_freshness_arithmetic" {
     $var: HttpCache cache <- HttpCache::new(HttpCacheConfig { shared: false, max_memory_bytes: 1_048_576usize, disk_path: None, max_disk_bytes: 0usize, max_entry_bytes: 65_536usize, heuristic_freshness: true, heuristic_fraction: 0.1, serve_stale_on_error: false });
     $var: HttpResponse resp <- test_response(200u16, [("date", "Mon, 01 Jan 2024 00:00:00 GMT"), ("age", "10"), ("cache-control", "max-age=30")]);
-    $var: i64 t <- 1704067200i64;                                                # 2024-01-01T00:00:00Z
-    assert_eq(cache.current_age(&resp, t + 1i64, t + 3i64, t + 13i64), 22i64);
-    assert_eq(cache.freshness_lifetime(&resp), Some(30i64));
+    $var: i64 t <- 1704067200I64;                                                # 2024-01-01T00:00:00Z
+    assert_eq(cache.current_age(&resp, t + 1I64, t + 3I64, t + 13I64), 22I64);
+    assert_eq(cache.freshness_lifetime(&resp), Some(30I64));
 }
 
 $test: "cookie_domain_path_and_prefix_rules" {
     $var: CookieStore s <- CookieStore::new(CookiePolicy { use_public_suffix_list: true, enforce_prefixes: true, max_per_domain: 50usize, max_total: 3000usize, max_cookie_bytes: 4096usize, block_third_party: false });
-    $var: $list[Result[$void, HttpClientError]] r <- s.store_response_cookies("https://www.example.com/x/", ["a=1; Path=/x", "b=2; Domain=com", "__Host-c=3; Secure; Path=/", "__Host-d=4; Domain=example.com; Secure; Path=/"], 0i64);
+    $var: $list[Result[$void, HttpClientError]] r <- s.store_response_cookies("https://www.example.com/x/", ["a=1; Path=/x", "b=2; Domain=com", "__Host-c=3; Secure; Path=/", "__Host-d=4; Domain=example.com; Secure; Path=/"], 0I64);
     assert_true(r[0].is_ok());
     assert_eq(r[1].unwrap_err(), HttpClientError::ERR_HTTP_COOKIE_REJECTED);     # public suffix
     assert_true(r[2].is_ok());

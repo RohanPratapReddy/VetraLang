@@ -3017,8 +3017,8 @@ $test: "stable_sort_preserves_equal_key_order" {
 }
 
 $test: "scan_matches_sequential_for_all_policies" {
-    $var: Vector[i64] d <- Vector[i64]::from_iter(1i64..=5000i64);
-    $var: Vector[i64] s1 <- Vector[i64]::with_capacity(5000u); s1.resize(5000u, 0i64);
+    $var: Vector[i64] d <- Vector[i64]::from_iter(1I64..=5000I64);
+    $var: Vector[i64] s1 <- Vector[i64]::with_capacity(5000u); s1.resize(5000u, 0I64);
     $var: Vector[i64] s2 <- s1.clone();
     inclusive_scan(seq, d.begin(), d.end(), s1.begin());
     inclusive_scan(par_unseq, d.begin(), d.end(), s2.begin()).await_blocking_in_test();
@@ -3026,8 +3026,8 @@ $test: "scan_matches_sequential_for_all_policies" {
 }
 
 $test: "midpoint_no_overflow_and_gcd_zero" {
-    $assert(midpoint(i64::MAX, i64::MAX - 2i64) == i64::MAX - 1i64);
-    $assert(gcd(0i64, 0i64) == 0i64);
+    $assert(midpoint(i64::MAX, i64::MAX - 2I64) == i64::MAX - 1I64);
+    $assert(gcd(0I64, 0I64) == 0I64);
     $assert(lcm(0u32, 7u32) == 0u32);
 }
 
@@ -3038,7 +3038,7 @@ $test: "par_panic_surfaces_as_worker_fault" {
 }
 
 $bench: "inclusive_scan_par_unseq_64mi"(iterations: 20, warmup: 3) {
-    $var: Vector[i64] d <- Vector[i64]::with_capacity(1u << 26); d.resize(1u << 26, 1i64);
+    $var: Vector[i64] d <- Vector[i64]::with_capacity(1u << 26); d.resize(1u << 26, 1I64);
     $var: Vector[i64] o <- d.clone();
     inclusive_scan(par_unseq, d.begin(), d.end(), o.begin()).await_blocking_in_test();
     black_box(&o);

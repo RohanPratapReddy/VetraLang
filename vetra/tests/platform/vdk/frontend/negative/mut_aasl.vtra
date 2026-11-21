@@ -26,7 +26,15 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
+$buf[uint8:16] m;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    put_i64($sys_write(1, "zzz", 0)); put_nl();
-    1e  $ret 0;
+    $var: int64 i <- 0;
+    store_i64(m, 0x0102030405060708);
+"    $while (i < 8) { put_i64(load_u8(m + i)); $sys_write(1, " ", 1); i <- i + 1; }
+    put_nl();
+    store_u8(m, 0xAA);
+    store_u8(m + 7, 0x11);
+    put_i64(load_i64(m) >&s 56); put_nl();
+    put_i64(load_i64(m) & 255); put_nl();
+    $ret 0;
 }

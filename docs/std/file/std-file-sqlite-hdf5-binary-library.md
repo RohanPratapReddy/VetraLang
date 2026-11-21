@@ -155,7 +155,7 @@ $cls: ($name <- "SqliteRow") {
 $cls: ($name <- "SqliteBlob") {
     $method: "read"(Option[usize] length <- None) -> $handle[Result[Vec[uint8], BinaryStoreError]];
     $method: "write"(const &[uint8] data) -> $handle[Result[usize, BinaryStoreError]];            # cannot change blob size (SQLite incremental blob I/O)
-    $method: "seek"(int64 offset, int32 origin <- 0i32) -> Result[usize, BinaryStoreError];
+    $method: "seek"(int64 offset, int32 origin <- 0I32) -> Result[usize, BinaryStoreError];
     $method: "tell"() -> usize;
     $method: "len"() -> usize;
     $method: "close"() -> void;
@@ -277,7 +277,7 @@ $cls: ($name <- "DbfilenameShelf") { $field: Shelf base; }
 
 $fn:"dbm_open"(str file, str flag <- "c", u32 mode <- 0o666u32) -> $handle[Result[DbmDatabase, BinaryStoreError]];
 $fn:"dbm_whichdb"(str filename) -> Option[DbmBackendKind];
-$fn:"shelve_open"(str filename, str flag <- "c", i32 protocol <- 5i32, bool writeback <- false) -> $handle[Result[DbfilenameShelf, BinaryStoreError]];
+$fn:"shelve_open"(str filename, str flag <- "c", i32 protocol <- 5I32, bool writeback <- false) -> $handle[Result[DbfilenameShelf, BinaryStoreError]];
 ```
 
 `DbmDatabase` and `ShelfStore` hold values as bytes; `shelve`'s object values are stored with `$std::serialize` (`.vobj`), never `pickle`; reading a foreign pickled shelf requires `PickleCodec::loads_restricted` explicitly. `dbm` I/O methods marked `Result` (non-async) operate on the already-memory-resident page set of the small key-value file and perform a background write-behind flush; `sync` is the `ASYNC` durability point.
@@ -776,8 +776,8 @@ $test: "tfrecord_masked_crc_known_answer" {
 $test: "struct_roundtrip_and_varint" {
     $var: StructCodec s <- StructCodec::compile("<HIq?3s")?;
     assert_eq(s.size, 2usize + 4usize + 8usize + 1usize + 3usize);                              # '<' = no padding
-    $var: Vec[uint8] b <- s.pack(&[StructValue::UInt(7u64), StructValue::UInt(9u64), StructValue::Int(-1i64), StructValue::Bool(true), StructValue::Bytes(b"abc")])?;
-    assert_eq(s.unpack(&b)?[2], StructValue::Int(-1i64));
+    $var: Vec[uint8] b <- s.pack(&[StructValue::UInt(7u64), StructValue::UInt(9u64), StructValue::Int(-1I64), StructValue::Bool(true), StructValue::Bytes(b"abc")])?;
+    assert_eq(s.unpack(&b)?[2], StructValue::Int(-1I64));
     $var: BinReader r <- BinReader::from_bytes(&[0xE5u8, 0x8Eu8, 0x26u8], Endianness::LittleEndian);
     assert_eq(r.read_varint_u64()?, 624485u64);                                                # LEB128 canonical example
 }

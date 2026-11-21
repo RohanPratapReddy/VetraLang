@@ -19,33 +19,25 @@ $fn:"put_i64"(int64 v) -> int64 {
         store_u8(numbuf + i, 48 + r);
         i <- i - 1;
         v <- q;
-    }
     $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
     $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$struct: Rec {
-    int64 f0;
-    int64 f1;
-}
-$fn:"fill"(Rec r) -> int64 {
-    r.f0 <- 0 * 0 + 1;
-    r.f1 <- 1 * 1 + 1;
-    $ret 0;
-}
-$fn:"sum"(Rec r) -> int64 {
-    $var: int64 s <- 0;
-    s <- s + r.f0;
-    s <- s + r.f1;
-    $ret s;
-}
+$buf[uint8:64] b;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: Rec r <- $sys_mmap(4096);
-    fill(r);
-    put_i64(sum(r)); put_nl();
-  "  put_i64(load_i64(r + 8 * 1)); put_nl();
-    put_i64(r.f0); put_nl();
+    $var: int64 fd <- $sys_open("t.dat", 577, 420);
+    $var: int64 n <- 0;
+    $if (fd < 0) { $ret 1; }
+    put_i64($sys_write(fd, "hello file\n", 11)); put_nl();
+    put_i64($sys_close(fd)); put_nl();
+    fd <- $sys_open("t.dat", 0, 0);
+    $if (fd < 0) { $ret 2; }
+    n <- $sys_read(fd, b, 64);
+    put_i64(n); put_nl();
+    $sys_write(1, b, n);
+    put_i64($sys_read(fd, b, 64)); put_nl();
+    $sys_close(fd);
     $ret 0;
 }

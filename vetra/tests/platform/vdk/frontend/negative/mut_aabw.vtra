@@ -6,10 +6,19 @@ $fn:"slen"(ptr s) -> int64 {
 $fn:"puts"(ptr s) -> int64 {
     $ret $sys_write(1, s, slen(s));
 }
-$fn:"eputs"(ptr s) -> int64 {
+$fn:"eputs"(ptr s)( -> int64 {
     $ret $sys_write(2, s, slen(s));
 }
-$buf[uint8:64] dst;
-$fn:"copy"(ptr d, ptr s) -> int64 {
+$buf[uint8:64] tmp;
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: ptr s <- "Vetra-0 compiler";
+    $var: int64 n <- slen(s);
     $var: int64 i <- 0;
-    $while 
+    $while (i < n) {
+        store_u8(tmp + i, load_u8(s + (n - 1 - i)));
+        i <- i + 1;
+    }
+    store_u8(tmp + n, 10);
+    $sys_write(1, tmp, n + 1);
+    $ret n;
+}

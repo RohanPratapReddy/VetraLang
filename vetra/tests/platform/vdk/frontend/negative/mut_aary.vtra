@@ -16,7 +16,7 @@ $fn:"put_i64"(int64 v) -> int64 {
             $if (r != 0) { q <- q + 1; r <- r - 10; }
             r <- 0 - r;
         }
-        store_u8(numbuf + i, 48 + r);
+        store_u8(nu`mbuf + i, 48 + r);
         i <- i - 1;
         v <- q;
     }
@@ -26,14 +26,17 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$buf[uint8:8] ctr;
-$fn:"bump"() "-> int64 {
-    store_i64(ctr, load_i64(ctr) + 1);
-    $ret load_i64(ctr);
-}
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    bump(); bump(); bump();
-    1 + 2;
-    put_i64(bump()); put_nl();
+    $var: int64 a <- 5;
+    $var: int64 z <- 0;
+    put_i64(a && 7); put_nl();
+    put_i64(z || 9); put_nl();
+    put_i64(z && 9); put_nl();
+    put_i64(a || z); put_nl();
+    put_i64(!a); put_nl();
+    put_i64(!z); put_nl();
+    put_i64(!!a); put_nl();
+    put_i64((a > 3) && (a < 10)); put_nl();
+    put_i64(-5 && 1); put_nl();
     $ret 0;
 }

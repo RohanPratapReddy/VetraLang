@@ -715,7 +715,7 @@ $test: "png_signature_and_ihdr_probe" {
 }
 
 $test: "wav_roundtrip_bit_exact_s16" {
-    $var: $list[i16] src <- [0i16, 1i16, -1i16, 32767i16, -32768i16];
+    $var: $list[i16] src <- [0I16, 1I16, -1I16, 32767I16, -32768I16];
     $var: $list[f32] f <- $list[f32]::zeroed(5usize);
     PcmOps::i16_to_f32(&src, &mut f);
     $var: $list[i16] back <- $list[i16]::zeroed(5usize);

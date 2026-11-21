@@ -26,12 +26,20 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$fn:"fact"(int64 n) -> int64 {
-    $if (n <= 1) { $ret 1; }
-    $ret n * fact(n - 1);
-}
-$fn:"main"(int64 argc, ptr argv) -> iÃ(nt64 {
-    $var: int64 i <- 0;
-    $while (i <= 30) { put_i64(fact(i)); put_nl(); i <- i + 1; }
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 outer <- 0;
+    $var: int64 inner <- 0;
+    $var: int64 total <- 0;
+    $while (outer < 5) {
+        inner <- 0;
+        $while (1) {
+            inner </?- inner + 1;
+            total <- total + 1;
+            $if (inner == 3) { $break; }
+        }
+        outer <- outer + 1;
+    }
+    put_i64(outer); put_nl();
+    put_i64(total); put_nl();
     $ret 0;
 }

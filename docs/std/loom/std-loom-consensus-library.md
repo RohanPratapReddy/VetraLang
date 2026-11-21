@@ -54,10 +54,10 @@ $enum: MissedTickPolicy : u16 {
 $struct: LoomClockTimerTickerConfig {
     ClockTimeDomain mode;
     MissedTickPolicy policy;
-    ClockTimeDomain domain; // Clock monotonicity & calendar model
-    MissedTickPolicy missed_policy; // Ticker behavior under CPU starvation
-    i64 fencing_max_offset_ms; // Hard gate refusal threshold (e.g. 250ms)
-    bool enable_mock_virtual_warp; // Allow deterministic virtual clock injection
+    ClockTimeDomain domain; # Clock monotonicity & calendar model
+    MissedTickPolicy missed_policy; # Ticker behavior under CPU starvation
+    i64 fencing_max_offset_ms; # Hard gate refusal threshold (e.g. 250ms)
+    bool enable_mock_virtual_warp; # Allow deterministic virtual clock injection
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -269,10 +269,10 @@ $enum: ReadConsistencyMode : u16 {
 $struct: LoomConsensusMembershipConfig {
     ReplicationAlgorithm mode;
     ReadConsistencyMode policy;
-    ReplicationAlgorithm algorithm; // State-machine or conflict-free replication
-    ReadConsistencyMode read_mode; // Read freshness guarantee
-    bool use_watch_coalescing_proxy; // Offload read-only fans via proxy cache
-    bool enable_witness_quorum_math; // Include log-less arbiters in voting set
+    ReplicationAlgorithm algorithm; # State-machine or conflict-free replication
+    ReadConsistencyMode read_mode; # Read freshness guarantee
+    bool use_watch_coalescing_proxy; # Offload read-only fans via proxy cache
+    bool enable_witness_quorum_math; # Include log-less arbiters in voting set
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -483,10 +483,10 @@ $enum: MaintenanceDrainMode : u16 {
 $struct: LoomShardPartitionManagerConfig {
     ShardingPlacementStrategy mode;
     MaintenanceDrainMode policy;
-    ShardingPlacementStrategy strategy; // Partition assignment solver
-    MaintenanceDrainMode drain_mode; // Controlled rebalance suppression flag
-    u64 placement_epoch; // Monotonic epoch rejecting stale shard writes
-    bool anti_affinity_rack_zone; // Guarantee replicas span failure domains
+    ShardingPlacementStrategy strategy; # Partition assignment solver
+    MaintenanceDrainMode drain_mode; # Controlled rebalance suppression flag
+    u64 placement_epoch; # Monotonic epoch rejecting stale shard writes
+    bool anti_affinity_rack_zone; # Guarantee replicas span failure domains
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -694,10 +694,10 @@ $enum: ClockSafetyGateStatus : u16 {
 $struct: LoomAuthenticatedTimeOracleConfig {
     TimeReferenceTier mode;
     ClockSafetyGateStatus policy;
-    TimeReferenceTier primary_ref; // Preferred hardware/network time source
-    ClockSafetyGateStatus gate_status; // Downstream signing/voting permission gate
-    i64 hard_fence_threshold_ms; // Max allowed dispersion/offset (e.g. 250ms/50ms)
-    f64 crystal_drift_ppm; // Measured holdover drift rate per second
+    TimeReferenceTier primary_ref; # Preferred hardware/network time source
+    ClockSafetyGateStatus gate_status; # Downstream signing/voting permission gate
+    i64 hard_fence_threshold_ms; # Max allowed dispersion/offset (e.g. 250ms/50ms)
+    f64 crystal_drift_ppm; # Measured holdover drift rate per second
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -903,10 +903,10 @@ $enum: SeedHttpFrontKind : u16 {
 $struct: LoomBootstrapSeedRelayConfig {
     TufMetadataRole mode;
     SeedHttpFrontKind policy;
-    u64 map_revision; // Monotonically increasing signed topology version
-    bool stateless_joiner_relay; // Relay enrollment without storing credentials
-    u32 ip_handshake_rate_cap; // DoS early-drop handshake limit per source IP
-    bool dual_signed_overlap_active; // Serve old+new root during key rotation
+    u64 map_revision; # Monotonically increasing signed topology version
+    bool stateless_joiner_relay; # Relay enrollment without storing credentials
+    u32 ip_handshake_rate_cap; # DoS early-drop handshake limit per source IP
+    bool dual_signed_overlap_active; # Serve old+new root during key rotation
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1112,10 +1112,10 @@ $enum: WitnessVoteOutcome : u16 {
 $struct: LoomConsensusWitnessArbiterConfig {
     WitnessArbiterMode mode;
     WitnessVoteOutcome policy;
-    WitnessArbiterMode mode; // Non-data consensus member vs. stateless vote log
-    bool forbid_leader_promotion; // Ensure witness never holds R/W data leadership
-    i64 leader_lease_expiry_ms; // Tracked active master bound blocking contenders
-    bool require_fsync_log_on_boot; // Self-test storage durability before voting
+    WitnessArbiterMode mode; # Non-data consensus member vs. stateless vote log
+    bool forbid_leader_promotion; # Ensure witness never holds R/W data leadership
+    i64 leader_lease_expiry_ms; # Tracked active master bound blocking contenders
+    bool require_fsync_log_on_boot; # Self-test storage durability before voting
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

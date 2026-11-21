@@ -1689,7 +1689,7 @@ $fn:"example_wallclock_timestamps"() -> Result[void, DataFrameError] {
     Series dsts   <- events["event_ny"].dt.dst;        # [true (EDT), false (JST)]
     Arr[uint64] be_words <- events["event_utc"].dt.to_wallclock_be();
     $std::io::println("NY DST flag={}, first BE word=0x{:016X}, tz_count={}",
-        dsts.iat.get(0i64, None)?, be_words[0], IanaTzDatabase::count());
+        dsts.iat.get(0I64, None)?, be_words[0], IanaTzDatabase::count());
     $ret Ok(());
 }
 ```
@@ -2230,7 +2230,7 @@ $struct: PlanCost { u64 est_rows_out; u64 est_bytes_scanned; u64 peak_tier2_byte
 ```vetra
 $fn:"example_lazy_pipeline"() -> Result[$void, DataFrameError] {
     $var: LazyFrame lf <- LazyFrame::scan_parquet("events/*.parquet", ParquetReadOptions {})
-        .filter(&Expr::col("ts").ge(&Expr::lit(&Timestamp::from_ymd_hms(2024u16, 6u8, 1u8, 0u8, 0u8, 0u8, 0i64, Some("UTC")).into())))
+        .filter(&Expr::col("ts").ge(&Expr::lit(&Timestamp::from_ymd_hms(2024u16, 6u8, 1u8, 0u8, 0u8, 0u8, 0I64, Some("UTC")).into())))
         .with_columns(&[Expr::col("price").mul(&Expr::col("qty")).alias("notional")])
         .group_by(&[Expr::col("symbol")], false)
         .agg(&[
@@ -2387,7 +2387,7 @@ $impl: FromError[DataFrameError] for DataFrameIoError { $fn:"from_err"(DataFrame
 
 ```vetra
 $test: "dataframe_cow_and_ml_bridge_smoke" {
-    $var: DataFrame df <- DataFrame::new({ "x": [1.0, 2.0, 3.0], "y": [0i64, 1i64, 0i64] }, None, None, None, false);
+    $var: DataFrame df <- DataFrame::new({ "x": [1.0, 2.0, 3.0], "y": [0I64, 1I64, 0I64] }, None, None, None, false);
     $var: MlFeatureTargetSplit split <- to_feature_matrix_target(&df, "y", false)?;
     assert_eq(split.feature_names_in.len(), 1usize);
 }
@@ -2395,8 +2395,8 @@ $test: "dataframe_cow_and_ml_bridge_smoke" {
 $test: "dataframe_cow_detaches_only_written_column" {
     $var: DataFrame a <- DataFrame::new({ "p": [1.0, 2.0], "q": [3.0, 4.0] }, None, None, None, false);
     $var: DataFrame b <- a.copy(false);                                 # shares both columns (refcount 2)
-    b.at.set(0i64, Some("p"), 9.0)?;                                     # detaches only column "p"
-    assert_eq(a.at.get(0i64, Some("p"))?, 1.0);                          # parent unchanged
+    b.at.set(0I64, Some("p"), 9.0)?;                                     # detaches only column "p"
+    assert_eq(a.at.get(0I64, Some("p"))?, 1.0);                          # parent unchanged
     assert_eq(a.get_column("q")?.buffer_refcount(), 2u32);              # column q is still shared; p was detached
 }
 
@@ -2404,7 +2404,7 @@ $test: "dataframe_errors_are_registered_codes" {
     $var: DataFrame df <- DataFrame::new({ "a": [1, 2] }, None, None, None, false);
     assert_eq(df.get_column("zz").unwrap_err(), DataFrameError::ERR_DF_KEY_NOT_FOUND);
     assert_eq(df.query("a >", false).unwrap_err(), DataFrameError::ERR_DF_QUERY_SYNTAX);
-    assert_eq(try_date_range(Some(Timestamp::from_ymd_hms(2024u16, 1u8, 1u8, 0u8, 0u8, 0u8, 0i64, None)), None, Some(3usize), Some("M"), None, false, None, "both", TimeUnit.Milli).unwrap_err(), DataFrameError::ERR_DF_FREQ_INVALID);
+    assert_eq(try_date_range(Some(Timestamp::from_ymd_hms(2024u16, 1u8, 1u8, 0u8, 0u8, 0u8, 0I64, None)), None, Some(3usize), Some("M"), None, false, None, "both", TimeUnit.Milli).unwrap_err(), DataFrameError::ERR_DF_FREQ_INVALID);
 }
 
 $test: "dataframe_deterministic_float_sum_across_worker_counts" {
@@ -2417,11 +2417,11 @@ $test: "dataframe_deterministic_float_sum_across_worker_counts" {
 }
 
 $test: "dataframe_groupby_sum_exact" {
-    $var: DataFrame df <- DataFrame::new({ "k": [1i64, 2i64, 1i64, 2i64], "v": [10.0, 20.0, 30.0, 40.0] }, None, None, None, false);
+    $var: DataFrame df <- DataFrame::new({ "k": [1I64, 2I64, 1I64, 2I64], "v": [10.0, 20.0, 30.0, 40.0] }, None, None, None, false);
     $var: DataFrame g <- df.groupby(["k"], 0u8, None, true, true, false, true).sum(false, 0usize);
     assert_eq(g.shape, (2usize, 1usize));
-    assert_eq(g.at.get(1i64, Some("v"))?, 40.0);
-    assert_eq(g.at.get(2i64, Some("v"))?, 60.0);
+    assert_eq(g.at.get(1I64, Some("v"))?, 40.0);
+    assert_eq(g.at.get(2I64, Some("v"))?, 60.0);
 }
 
 $bench: "dataframe_groupby_sum_1m_rows" {
@@ -2434,7 +2434,7 @@ $bench: "dataframe_groupby_sum_1m_rows" {
 
 $bench: "dataframe_lazy_parquet_pushdown" {
     $var: DataFrame top <- LazyFrame::scan_parquet("bench/events.parquet", ParquetReadOptions {})
-        .filter(&Expr::col("a").gt(&Expr::lit(&100i64.into())))
+        .filter(&Expr::col("a").gt(&Expr::lit(&100I64.into())))
         .select(&[Expr::col("a"), Expr::col("b")])
         .collect(ExecEngine::Streaming, None).await?;
 }

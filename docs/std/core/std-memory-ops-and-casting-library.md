@@ -747,12 +747,12 @@ $fn:"checked_index_from_wire"(u32 wire_idx, usize len) -> Result[usize, CastErro
 }
 
 $test: "cast_matrix_corners" {
-    $assert(checked_cast[i8](127i32) == Ok(127i8) && checked_cast[i8](128i32).is_err());
-    $assert(saturating_cast[u8](-5i32) == 0u8 && saturating_cast[u8](300i32) == 255u8);
-    $assert(wrapping_cast[u8](300i32) == 44u8);
-    $assert(saturating_cast[i32](f64::NAN) == 0i32 && checked_cast[i32](f64::NAN).unwrap_err().kind == CastErrorKind::NanOrInfinity);
-    $assert(checked_cast[u32](-1i32).unwrap_err().kind == CastErrorKind::SignLoss);
-    $assert(in_range[u16](65535i64) && !in_range[u16](65536i64));
+    $assert(checked_cast[i8](127I32) == Ok(127I8) && checked_cast[i8](128I32).is_err());
+    $assert(saturating_cast[u8](-5I32) == 0u8 && saturating_cast[u8](300I32) == 255u8);
+    $assert(wrapping_cast[u8](300I32) == 44u8);
+    $assert(saturating_cast[i32](f64::NAN) == 0I32 && checked_cast[i32](f64::NAN).unwrap_err().kind == CastErrorKind::NanOrInfinity);
+    $assert(checked_cast[u32](-1I32).unwrap_err().kind == CastErrorKind::SignLoss);
+    $assert(in_range[u16](65535I64) && !in_range[u16](65536I64));
 }
 ```
 
@@ -1116,7 +1116,7 @@ $test: "pod_cast_alignment_and_size_checks" {
 }
 
 $test: "refcell_conflicts" {
-    $var: RefCell[i32] c <- RefCell::new(1i32);
+    $var: RefCell[i32] c <- RefCell::new(1I32);
     $var: Ref[i32] r <- c.borrow();
     $assert(c.try_borrow_mut().is_err() && c.try_borrow().is_ok());
 }

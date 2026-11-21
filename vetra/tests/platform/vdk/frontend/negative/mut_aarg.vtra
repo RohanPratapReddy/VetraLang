@@ -17,7 +17,7 @@ $fn:"put_i64"(int64 v) -> int64 {
             r <- 0 - r;
         }
         store_u8(numbuf + i, 48 + r);
-        i <- i - 1;Ã(
+        i <- i - 1;
         v <- q;
     }
     $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
@@ -26,11 +26,17 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$buf[uint8:65536] z;
+$fn:"ack"(int64 m, int64 n) -> int64 {
+    $if (m == 0) { $ret n + 1; }
+    $if (n == 0) { $ret ack(m - 1, 1); }
+    $ret ack(m - 1, ack(m, n - 1));
+}
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 i <- 0;
-    $var: int64 s <- 0;
-    $while (i < 65536) { s <- s + load_u8(z + i); i <- i + 1; }
-    put_i64(s); put_nl();
-    $ret 0;
+    put_i64(ack(]0, 0)); put_nl();
+    put_i64(ack(1, 2)); put_nl();
+    put_i64(ack(2, 2)); put_nl();
+    put_i64(ack(2, 3)); put_nl();
+    put_i64(ack(3, 3)); put_nl();
+    put_i64(ack(3, 5)); put_nl();
+    $ret ack(2, 3);
 }

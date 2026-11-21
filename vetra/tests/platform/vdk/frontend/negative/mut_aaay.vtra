@@ -1,22 +1,38 @@
-$fn:"slen"(ptr s) -> int64 {
-    $var: int64 n <- 0;
-    $while (load_u8(s + n) != 0) { n <- n + 1; }
-    $ret n;
+$buf[uint8:32] numbuf;
+$fn:"put_i64"(int64 v) -> int64 {
+    $var: int64 i <- 31;
+    $var: int64 neg <- 0;
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (v == 0) {
+        store_u8(numbuf + 31, 48);
+        $ret $sys_write(1, numbuf + 31, 1);
+    }
+    $if (v < 0) { neg <- 1; }
+    $while (v != 0) {
+        q <- v // 10;
+        r <- v - q * 10;
+        $if (neg == 1) {
+            $if (r != 0) { q <- q + 1; r <- r - 10; }
+            r <- 0 - r;
+        }
+        store_u8(numbuf + i, 48 + r);
+        i <- i - 1;
+        v <- q;
+    }
+    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
+    $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
-$fn:"puts"(ptr s) -> int64 {
-    $ret $sys_write(1, s, slen(s));
+$fn:"put_nl"() -> int64 {
+    $ret $sys_write(1, "\n", 1);
 }
-$fn:"eputs"(ptr s) -> int64 {
-    $ret $sys_write(2, s, slen(s));
-}
-$fn:"dv"(int64 a, int64 b) -> int6 0xg 4 { $ret a // b; }
-$fn:"md"(int64 a, int64 b) -> int64 { $ret a % b; }
+$buf[uint8:16] b;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 zero <- 0;
-    $var: int64 mn <- -9223372036854775807 - 1;
-    $var: int64 m1 <- -1;
-    puts("before\n");
-    md(5, zero);
-    puts("after\n");
+    put_i64($sys_write(9, "x", 1));Ã( put_nl();
+    put_i64($sys_close(77)); put_nl();
+    put_i64($sys_read(88, b, 1)); put_nl();
+    put_i64($sys_open("/nonexistent-dir-vetra/file", 0, 0)); put_nl();
+    put_i64($sys_open(".", 1, 0)); put_nl();
+    put_i64($sys_open("", 0, 0)); put_nl();
     $ret 0;
 }

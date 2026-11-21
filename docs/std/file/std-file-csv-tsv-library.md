@@ -216,7 +216,7 @@ $cls: ($name <- "TsvReader"; $parent <- "CsvReader") {
 $cls: ($name <- "CsvWriter") {
     $attr: dialect: CsvDialect;
 
-    $static $method: "create"(str path, CsvDialect cfg) -> $handle[Result[CsvWriter, CsvError]];                // ASYNC: opens staging temp file
+    $static $method: "create"(str path, CsvDialect cfg) -> $handle[Result[CsvWriter, CsvError]];                # ASYNC: opens staging temp file
     $static $method: "from_writer"[W: Writer](W stream, CsvDialect cfg) -> CsvWriter;
     $static $method: "from_buffer"(CsvDialect cfg) -> CsvWriter;                                                 # COMPUTE: in-memory, `into_bytes()`
     $method: "write_header"(const &[&str] cols) -> Result[void, CsvError];                    # COMPUTE: appends to the buffer; flushes are async (below)

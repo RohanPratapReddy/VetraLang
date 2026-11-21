@@ -42,36 +42,36 @@
 
 ```vetra
 $enum: ScopeKind : uint8 {
-    SCOPE_GLOBAL             = 1; // "global"
-    SCOPE_GLOBAL_ISOLATED    = 2; // "global-isolated"
-    SCOPE_SWARM              = 3; // "swarm"
-    SCOPE_SWARM_ISOLATED     = 4; // "swarm-isolated"
-    SCOPE_SUB_SWARM          = 5; // "sub-swarm"
-    SCOPE_SUB_SWARM_ISOLATED = 6; // "sub-swarm-isolated"
-    SCOPE_NEUTRAL            = 7; // "neutral"
+    SCOPE_GLOBAL             = 1; # "global"
+    SCOPE_GLOBAL_ISOLATED    = 2; # "global-isolated"
+    SCOPE_SWARM              = 3; # "swarm"
+    SCOPE_SWARM_ISOLATED     = 4; # "swarm-isolated"
+    SCOPE_SUB_SWARM          = 5; # "sub-swarm"
+    SCOPE_SUB_SWARM_ISOLATED = 6; # "sub-swarm-isolated"
+    SCOPE_NEUTRAL            = 7; # "neutral"
 }
 
 $enum: UniversalIdKind : uint8 {
-    ID_COMMAND_ID       = 1;  // "COMMAND-ID"
-    ID_NODE_ID          = 2;  // "NODE-ID"
-    ID_TOKEN_ID         = 3;  // "TOKEN-ID"
-    ID_API_ID           = 4;  // "API-ID"
-    ID_GATHER_ID        = 5;  // "GATHER-ID"
-    ID_QUEUE_ID         = 6;  // "QUEUE-ID"
-    ID_AGENT_ID         = 7;  // "AGENT-ID"
-    ID_MCP_ID           = 8;  // "MCP-ID"
-    ID_CHECKPOINT_ID    = 9;  // "CHECKPOINT-ID"
-    ID_DATASET_ID       = 10; // "DATASET-ID"
-    ID_PIPELINE_ID      = 11; // "PIPELINE-ID"
-    ID_SECRET_ID        = 12; // "SECRET-ID"
-    ID_CONTEXT_ID       = 13; // "CONTEXT-ID"
-    ID_STORAGE_ID       = 14; // "STORAGE-ID"
-    ID_HARDWARE_ID      = 15; // "HARDWARE-ID"
-    ID_NUMA_BIND_ID     = 16; // "NUMA-BIND-ID"
-    ID_PORT_ID          = 17; // "PORT-ID"
-    ID_SENTINEL_PORT_ID = 18; // "SENTINEL-PORT-ID"
-    ID_COMMUNICATE_ID   = 19; // "COMMUNICATE-ID"
-    ID_FILE_ID          = 20; // "FILE-ID"
+    ID_COMMAND_ID       = 1;  # "COMMAND-ID"
+    ID_NODE_ID          = 2;  # "NODE-ID"
+    ID_TOKEN_ID         = 3;  # "TOKEN-ID"
+    ID_API_ID           = 4;  # "API-ID"
+    ID_GATHER_ID        = 5;  # "GATHER-ID"
+    ID_QUEUE_ID         = 6;  # "QUEUE-ID"
+    ID_AGENT_ID         = 7;  # "AGENT-ID"
+    ID_MCP_ID           = 8;  # "MCP-ID"
+    ID_CHECKPOINT_ID    = 9;  # "CHECKPOINT-ID"
+    ID_DATASET_ID       = 10; # "DATASET-ID"
+    ID_PIPELINE_ID      = 11; # "PIPELINE-ID"
+    ID_SECRET_ID        = 12; # "SECRET-ID"
+    ID_CONTEXT_ID       = 13; # "CONTEXT-ID"
+    ID_STORAGE_ID       = 14; # "STORAGE-ID"
+    ID_HARDWARE_ID      = 15; # "HARDWARE-ID"
+    ID_NUMA_BIND_ID     = 16; # "NUMA-BIND-ID"
+    ID_PORT_ID          = 17; # "PORT-ID"
+    ID_SENTINEL_PORT_ID = 18; # "SENTINEL-PORT-ID"
+    ID_COMMUNICATE_ID   = 19; # "COMMUNICATE-ID"
+    ID_FILE_ID          = 20; # "FILE-ID"
 }
 ```
 
@@ -83,19 +83,19 @@ $struct: UniversalIdRecordData {
     $pub: kind      : UniversalIdKind;
     $pub: scope     : ScopeKind;
     $pub: raw_u128  : Arr[uint8:16];
-    $pub: canonical : $str; // e.g., "swarm::NODE-ID::0195f2c0-7a1b-7d22-9100-001122334455"
+    $pub: canonical : $str; # e.g., "swarm::NODE-ID::0195f2c0-7a1b-7d22-9100-001122334455"
     $pub: tenant_id : $str;
 }
 
 $impl: UniversalIdRecordData {
     @vmem($tier0_cache)
     COMPUTE $fn validate_scope_crossing(dst_scope : ScopeKind, dst_tenant : $str) -> $res[bool, uint32] {
-        // Isolated scopes ("global-isolated", "swarm-isolated", "sub-swarm-isolated") reject cross-tenant access
+        # Isolated scopes ("global-isolated", "swarm-isolated", "sub-swarm-isolated") reject cross-tenant access
         $if (($cslf.scope == ScopeKind.SCOPE_GLOBAL_ISOLATED ||
               $cslf.scope == ScopeKind.SCOPE_SWARM_ISOLATED ||
               $cslf.scope == ScopeKind.SCOPE_SUB_SWARM_ISOLATED) &&
              ($cslf.tenant_id != dst_tenant)) {
-            $ret $err(0x00F0_0003); // ERR_CROSS_TENANT
+            $ret $err(0x00F0_0003); # ERR_CROSS_TENANT
         }
         $ret $ok(true);
     };
@@ -113,9 +113,9 @@ $cls: UniversalIdRecord {
 
 @vmem($tier0_cache)
 $struct: UuidV7AndSnowflakeData {
-    $pub: snowflake_epoch_ms : uint64; // 2026-01-01T00:00:00Z = 1767225600000
-    $pub: worker_id_10bit    : uint16; // leased via etcd (/swarm/<level>/leases/snowflake/<worker>)
-    $prv: sequence_12bit     : uint16; // 0..4095 per millisecond
+    $pub: snowflake_epoch_ms : uint64; # 2026-01-01T00:00:00Z = 1767225600000
+    $pub: worker_id_10bit    : uint16; # leased via etcd (/swarm/<level>/leases/snowflake/<worker>)
+    $prv: sequence_12bit     : uint16; # 0..4095 per millisecond
     $prv: last_ts_ms         : uint64;
     $prv: csprng_seed        : Arr[uint8:16];
 }
@@ -125,12 +125,12 @@ $impl: UuidV7AndSnowflakeData {
     @vmem($tier0_cache)
     COMPUTE $fn next_snowflake64(now_ms : uint64) -> $res[uint64, uint32] {
         $if (now_ms < $cslf.last_ts_ms) {
-            $ret $err(0x00F0_0010); // ERR_CLOCK_SKEW_BACKWARD
+            $ret $err(0x00F0_0010); # ERR_CLOCK_SKEW_BACKWARD
         }
         $if (now_ms == $cslf.last_ts_ms) {
             $cslf.sequence_12bit = ($cslf.sequence_12bit + 1) & 0x0FFF;
             $if ($cslf.sequence_12bit == 0) {
-                $ret $err(0x00F0_0011); // ERR_SNOWFLAKE_SEQ_EXHAUSTED
+                $ret $err(0x00F0_0011); # ERR_SNOWFLAKE_SEQ_EXHAUSTED
             }
         } $else {
             $cslf.sequence_12bit = 0;
@@ -153,8 +153,8 @@ $impl: UuidV7AndSnowflakeData {
         out[3] = ((now_ms >> 16) & 0xFF) : uint8;
         out[4] = ((now_ms >> 8)  & 0xFF) : uint8;
         out[5] = (now_ms & 0xFF)         : uint8;
-        out[6] = (out[6] & 0x0F) | 0x70; // version 7
-        out[8] = (out[8] & 0x3F) | 0x80; // variant RFC 4122/9562
+        out[6] = (out[6] & 0x0F) | 0x70; # version 7
+        out[8] = (out[8] & 0x3F) | 0x80; # variant RFC 4122/9562
         $ret out;
     };
 
@@ -205,7 +205,7 @@ $cls: UniversalIdGenerator {
 ```vetra
 $stmac:: SysDesignStackOrchestratorFSM {
     $state:: $struct: {
-        stack_phase       : $str;    // "UNINITIALIZED" | "FABRIC_UP" | "ID_LEASE_READY" | "DATA_COMPONENTS_UP" | "MESH_ACTIVE" | "DEGRADED" | "DRAINING"
+        stack_phase       : $str;    # "UNINITIALIZED" | "FABRIC_UP" | "ID_LEASE_READY" | "DATA_COMPONENTS_UP" | "MESH_ACTIVE" | "DEGRADED" | "DRAINING"
         active_nodes      : uint32;
         active_daemons    : uint32;
         snowflake_worker  : uint16;

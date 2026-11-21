@@ -493,7 +493,7 @@ $fn:"xs_var"(int64 line) -> int64 {
 
 # xs_is_assop(kind) -> 1 for the ten compound assignment operator kinds.
 $fn:"xs_is_assop"(int64 kind) -> int64 {
-    $ret kind >= TK_OP_PLUSEQ && kind <= TK_OP_SHREQ;
+    $ret (kind >= TK_OP_PLUSEQ && kind <= TK_OP_SHREQ) || (kind >= TK_OP_SLASHEQ && kind <= TK_OP_OROREQ);
 }
 
 # xs_assop_binary(kind) -> the binary operator kind of a compound assignment operator kind (+= gives +, <&s= gives <&s, ...).
@@ -507,7 +507,28 @@ $fn:"xs_assop_binary"(int64 kind) -> int64 {
     $if (kind == TK_OP_PIPEEQ) { $ret TK_OP_PIPE; }
     $if (kind == TK_OP_CARETEQ) { $ret TK_OP_CARET; }
     $if (kind == TK_OP_SHLEQ) { $ret TK_OP_SHL; }
+    $if (kind == TK_OP_SLASHEQ) { $ret TK_OP_SLASH; }
+    $if (kind == TK_OP_ANDANDEQ) { $ret TK_OP_ANDAND; }
+    $if (kind == TK_OP_OROREQ) { $ret TK_OP_OROR; }
     $ret TK_OP_SHR;
+}
+
+# xs_incdec_ahead() -> 1 when the tokens at the cursor are  ++ ;  or  -- ;  (two plus or two minus signs and the semicolon); the cursor is put back.
+$fn:"xs_incdec_ahead"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 k <- tc_kind();
+    $var: int64 res <- 0;
+    $if (k == TK_OP_PLUS || k == TK_OP_MINUS) {
+        tc_next();
+        $if (tc_kind() == k) {
+            tc_next();
+            $if (tc_kind() == TK_OP_SEMI) {
+                res <- 1;
+            }
+        }
+    }
+    tc_reset(mark);
+    $ret res;
 }
 
 # xs_assign_op_form() -> 3 when the tokens at the cursor are  IDENT assop , 4 for  IDENT . IDENT assop , else 0 (the cursor is put back).
@@ -520,13 +541,13 @@ $fn:"xs_assign_op_form"() -> int64 {
     }
     mark <- tc_mark();
     tc_next();
-    $if (xs_is_assop(tc_kind()) != 0) {
+    $if (xs_is_assop(tc_kind()) != 0 || xs_incdec_ahead() != 0) {
         form <- 3;
     } $else $if (tc_kind() == TK_OP_DOT) {
         tc_next();
         $if (tc_kind() == TK_IDENT) {
             tc_next();
-            $if (xs_is_assop(tc_kind()) != 0) {
+            $if (xs_is_assop(tc_kind()) != 0 || xs_incdec_ahead() != 0) {
                 form <- 4;
             }
         }
@@ -566,13 +587,30 @@ $fn:"xs_assign_op"(int64 form, int64 rec, int64 line) -> int64 {
     } $else {
         left <- nd_new_full(ND_LOCAL, line, tw, slot, 0, 0);
     }
-    op <- xs_assop_binary(tc_kind());
-    oline <- tc_line();
-    tc_next();
-    right <- pe_expr();
-    tc_expect(TK_OP_SEMI);
-    bin <- nd_new_full(ND_BINARY, oline, xr_binary_type(op, left, right, oline), left, right, op);
-    nd_set(bin, NF_D, at_flags(tw, nd_get(right, NF_TYPE)));
+    $if (xs_incdec_ahead() != 0) {
+        op <- tc_kind();
+        oline <- tc_line();
+        tc_next();
+        tc_next();
+        right <- nd_new_full(ND_INT, oline, TY_LIT, 1, 0, 0);
+        tc_expect(TK_OP_SEMI);
+    } $else {
+        op <- xs_assop_binary(tc_kind());
+        oline <- tc_line();
+        tc_next();
+        right <- pe_expr();
+        tc_expect(TK_OP_SEMI);
+    }
+    $if (op == TK_OP_ANDAND) {
+        aq_logical_check(left, right, oline);
+        bin <- nd_new_full(ND_AND, oline, TY_BOOL, left, right, 0);
+    } $else $if (op == TK_OP_OROR) {
+        aq_logical_check(left, right, oline);
+        bin <- nd_new_full(ND_OR, oline, TY_BOOL, left, right, 0);
+    } $else {
+        bin <- nd_new_full(ND_BINARY, oline, xr_binary_type(op, left, right, oline), left, right, op);
+        nd_set(bin, NF_D, at_flags(tw, nd_get(right, NF_TYPE)));
+    }
     $if (form == 4) {
         $ret nd_new_full(ND_FIELDSET, line, tw, slot, bin, off);
     }

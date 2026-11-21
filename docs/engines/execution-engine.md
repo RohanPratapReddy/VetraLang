@@ -1017,18 +1017,18 @@ $test: "hook_attach_detach_is_semantics_preserving" {
     $var: u64 calls <- 0u64;
     $var: RemovableHandle h <- register_fn_hook("square", FnHookPoint::PreCall,
         $lambda(ctx, args): calls <- calls + 1u64; $ret None, HookPriority { level: 0 })?;
-    assert_eq(square(12i64), 144i64);
+    assert_eq(square(12I64), 144I64);
     assert_eq(calls, 1u64);
 
     h.remove();
-    assert_eq(square(12i64), 144i64);                 # chain retired, fast path restored
+    assert_eq(square(12I64), 144I64);                 # chain retired, fast path restored
     assert_eq(calls, 1u64);                           # hook no longer runs
 }
 
 $bench: "hook_probe_overhead" {
     $measure: ["ipc", "branch_misses", "ns_per_call"];
     # Compare the same loop with active_count == 0 and with one PreCall hook attached.
-    $iter: square(7i64);
+    $iter: square(7I64);
 }
 ```
 

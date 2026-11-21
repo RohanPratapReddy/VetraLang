@@ -345,7 +345,7 @@ use std::cache::disk::DiskCache;
 with DiskCache::open("./my_disk_cache") as cache {
     cache.set("user:42", $dict { "name": "Ada" }, expire <- 300.0f64, tag <- "profiles");
     with cache.transact() {
-        cache.incr("login_count", delta <- 1i64);
+        cache.incr("login_count", delta <- 1I64);
     }
     $var: uint64 removed_count = cache.evict(tag <- "profiles");
 }

@@ -824,7 +824,7 @@ $test: "patch_roundtrip_strict_and_reverse" {
     $var: str patch <- compute_unified_diff("a", "b", &a, &b);
     assert_eq(apply_unified_patch(&a, &patch)?, b);
     $var: $list[FilePatch] fps <- PatchTool::parse(&patch)?;
-    $var: ApplyOptions rev <- ApplyOptions { fuzz: 0u8, reverse: true, ignore_whitespace: false, strip: 0i32 };
+    $var: ApplyOptions rev <- ApplyOptions { fuzz: 0u8, reverse: true, ignore_whitespace: false, strip: 0I32 };
     assert_eq(PatchTool::apply(&b, &fps[0], &rev)?.result, a);
 }
 

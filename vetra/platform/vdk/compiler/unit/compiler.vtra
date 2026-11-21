@@ -2491,6 +2491,9 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 160) { $ret "OP_DOTDOT"; }
     $if (kind == 161) { $ret "OP_DOTDOTEQ"; }
     $if (kind == 166) { $ret "OP_PLUSEQ"; }
+    $if (kind == 176) { $ret "OP_SLASHEQ"; }
+    $if (kind == 177) { $ret "OP_ANDANDEQ"; }
+    $if (kind == 178) { $ret "OP_OROREQ"; }
     $if (kind == 167) { $ret "OP_MINUSEQ"; }
     $if (kind == 168) { $ret "OP_STAREQ"; }
     $if (kind == 169) { $ret "OP_FLOORDIVEQ"; }
@@ -2555,6 +2558,9 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 160) { $ret "'..'"; }
     $if (kind == 161) { $ret "'..='"; }
     $if (kind == 166) { $ret "'+='"; }
+    $if (kind == 176) { $ret "'/='"; }
+    $if (kind == 177) { $ret "'&&='"; }
+    $if (kind == 178) { $ret "'||='"; }
     $if (kind == 167) { $ret "'-='"; }
     $if (kind == 168) { $ret "'*='"; }
     $if (kind == 169) { $ret "'//='"; }
@@ -2575,7 +2581,7 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
 
 # xk_suffix_names() -> the NUL-separated suffix spellings in code order (code 1 first).
 $fn:"xk_suffix_names"() -> ptr {
-    $ret "u8\0i8\0u16\0i16\0u32\0i32\0u64\0i64\0usize\0isize\0";
+    $ret "u8\0I8\0u16\0I16\0u32\0I32\0u64\0I64\0usize\0Isize\0";
 }
 
 # xk_suffix(text, len) -> the suffix code (SFX_*) of an identifier run that is exactly one of the ten suffixes, else 0.
@@ -3545,6 +3551,9 @@ $fn:"xl_note"(int64 kind) -> int64 {
 
 # xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none. The fat arrow (feature matches) and the at sign (feature preludes) are tested first; the scanner reaches this only at the start of a token, so the second byte of == or <= never starts an arrow.
 $fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
+    $if (c == 47 && c2 == 61 && lv_on_six(44) != 0 && lv_on(7) != 0) {
+        $ret 176 + 512;
+    }
     $if (c == 47 && c2 != 47 && lv_on_six(44) != 0) {
         $ret 186 + 256;
     }
@@ -3577,6 +3586,12 @@ $fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
     }
     $if (c == 62 && c2 == 38 && c3 == 115 && c4 == 61) {
         $ret 175 + 1024;
+    }
+    $if (c == 38 && c2 == 38 && c3 == 61) {
+        $ret 177 + 768;
+    }
+    $if (c == 124 && c2 == 124 && c3 == 61) {
+        $ret 178 + 768;
     }
     $if (c2 != 61) {
         $ret 0;
@@ -13453,7 +13468,7 @@ $fn:"xs_var"(int64 line) -> int64 {
 
 # xs_is_assop(kind) -> 1 for the ten compound assignment operator kinds.
 $fn:"xs_is_assop"(int64 kind) -> int64 {
-    $ret kind >= 166 && kind <= 175;
+    $ret (kind >= 166 && kind <= 175) || (kind >= 176 && kind <= 178);
 }
 
 # xs_assop_binary(kind) -> the binary operator kind of a compound assignment operator kind (+= gives +, <&s= gives <&s, ...).
@@ -13467,7 +13482,28 @@ $fn:"xs_assop_binary"(int64 kind) -> int64 {
     $if (kind == 172) { $ret 70; }
     $if (kind == 173) { $ret 71; }
     $if (kind == 174) { $ret 73; }
+    $if (kind == 176) { $ret 186; }
+    $if (kind == 177) { $ret 81; }
+    $if (kind == 178) { $ret 82; }
     $ret 74;
+}
+
+# xs_incdec_ahead() -> 1 when the tokens at the cursor are  ++ ;  or  -- ;  (two plus or two minus signs and the semicolon); the cursor is put back.
+$fn:"xs_incdec_ahead"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 k <- tc_kind();
+    $var: int64 res <- 0;
+    $if (k == 64 || k == 65) {
+        tc_next();
+        $if (tc_kind() == k) {
+            tc_next();
+            $if (tc_kind() == 93) {
+                res <- 1;
+            }
+        }
+    }
+    tc_reset(mark);
+    $ret res;
 }
 
 # xs_assign_op_form() -> 3 when the tokens at the cursor are  IDENT assop , 4 for  IDENT . IDENT assop , else 0 (the cursor is put back).
@@ -13480,13 +13516,13 @@ $fn:"xs_assign_op_form"() -> int64 {
     }
     mark <- tc_mark();
     tc_next();
-    $if (xs_is_assop(tc_kind()) != 0) {
+    $if (xs_is_assop(tc_kind()) != 0 || xs_incdec_ahead() != 0) {
         form <- 3;
     } $else $if (tc_kind() == 95) {
         tc_next();
         $if (tc_kind() == 1) {
             tc_next();
-            $if (xs_is_assop(tc_kind()) != 0) {
+            $if (xs_is_assop(tc_kind()) != 0 || xs_incdec_ahead() != 0) {
                 form <- 4;
             }
         }
@@ -13526,13 +13562,30 @@ $fn:"xs_assign_op"(int64 form, int64 rec, int64 line) -> int64 {
     } $else {
         left <- nd_new_full(4, line, tw, slot, 0, 0);
     }
-    op <- xs_assop_binary(tc_kind());
-    oline <- tc_line();
-    tc_next();
-    right <- pe_expr();
-    tc_expect(93);
-    bin <- nd_new_full(8, oline, xr_binary_type(op, left, right, oline), left, right, op);
-    nd_set(bin, 6, at_flags(tw, nd_get(right, 1)));
+    $if (xs_incdec_ahead() != 0) {
+        op <- tc_kind();
+        oline <- tc_line();
+        tc_next();
+        tc_next();
+        right <- nd_new_full(1, oline, 8, 1, 0, 0);
+        tc_expect(93);
+    } $else {
+        op <- xs_assop_binary(tc_kind());
+        oline <- tc_line();
+        tc_next();
+        right <- pe_expr();
+        tc_expect(93);
+    }
+    $if (op == 81) {
+        aq_logical_check(left, right, oline);
+        bin <- nd_new_full(9, oline, 4, left, right, 0);
+    } $else $if (op == 82) {
+        aq_logical_check(left, right, oline);
+        bin <- nd_new_full(10, oline, 4, left, right, 0);
+    } $else {
+        bin <- nd_new_full(8, oline, xr_binary_type(op, left, right, oline), left, right, op);
+        nd_set(bin, 6, at_flags(tw, nd_get(right, 1)));
+    }
     $if (form == 4) {
         $ret nd_new_full(22, line, tw, slot, bin, off);
     }

@@ -19,12 +19,12 @@ $engine:: SwarmFabricEngine {
         $tier3_nvme, $tier4_cxl, $tier5_storage
     ];
 
-    $prv: $_fabric_magic_$       : Arr[uint8:2] = [0x53, 0x57]; // "SW"
+    $prv: $_fabric_magic_$       : Arr[uint8:2] = [0x53, 0x57]; # "SW"
     $prv: $_fabric_proto_ver_$   : uint8  = 0x01;
     $prv: $_default_hop_limit_$  : uint8  = 16;
-    $prv: $_hlc_max_drift_ms_$   : uint64 = 500;                  // DEFAULT_MAX_DRIFT_MS
-    $prv: $_replay_skew_sec_$    : int64  = 30;                   // +/- 30s envelope replay window
-    $prv: $_dedup_capacity_$     : uint64 = 1048576;              // DedupWindow capacity
+    $prv: $_hlc_max_drift_ms_$   : uint64 = 500;                  # DEFAULT_MAX_DRIFT_MS
+    $prv: $_replay_skew_sec_$    : int64  = 30;                   # +/- 30s envelope replay window
+    $prv: $_dedup_capacity_$     : uint64 = 1048576;              # DedupWindow capacity
     $prv: $_quic_udp_port_$      : uint16 = 7700;
     $prv: $_wg_hub_grpc_port_$   : uint16 = 7443;
     $prv: $_etcd_port_$          : uint16 = 23790;
@@ -71,7 +71,7 @@ $engine:: DComputeEngine {
     ];
 
     $prv: $_dcompute_proto_tag_$ : $str = "dcompute.v1";
-    $prv: $_default_quorum_f_$   : uint8 = 1;                     // 2f+1 = 3 voters
+    $prv: $_default_quorum_f_$   : uint8 = 1;                     # 2f+1 = 3 voters
     $prv: $_lease_ttl_ms_$       : uint64 = 15000;
     $prv: $_heartbeat_ms_$       : uint64 = 3000;
     $prv: $_criu_bin_path_$      : $str = "/usr/sbin/criu";
@@ -130,11 +130,11 @@ $engine:: DComputeEngine {
 
 @vmem($tier0_cache)
 $struct: $_RawFabricHeader_$ {
-    $pub: magic    : Arr[uint8:2]; // [0x53, 0x57] ("SW")
-    $pub: ver      : uint8;        // 0x01
+    $pub: magic    : Arr[uint8:2]; # [0x53, 0x57] ("SW")
+    $pub: ver      : uint8;        # 0x01
     $pub: flags    : uint8;
-    $pub: hdr_len  : uint16;       // big-endian Envelope protobuf length
-    $pub: body_len : uint32;       // big-endian payload length
+    $pub: hdr_len  : uint16;       # big-endian Envelope protobuf length
+    $pub: body_len : uint32;       # big-endian payload length
 }
 
 @vmem($tier0_cache)
@@ -166,18 +166,18 @@ Every communication edge in `swarm.common.v1` is compiled into a validated descr
 
 ```vetra
 $struct: $_PairwiseInteractionKernel_$ {
-    $pub: interaction_type    : $str; // e.g., "agent->model", "pipeline->distributed"
-    $pub: source_kind         : $str; // one of 9 classes
-    $pub: destination_kind    : $str; // one of 9 classes
-    $pub: direction           : $str; // "UNI" | "BI" | "FAN_OUT" | "FAN_IN"
-    $pub: transport_protocol  : $str; // "QUIC/7700" | "gRPC-WG/7443" | "UDS/hub-ipc" | "SHM-memfd"
-    $pub: execution_engine    : $str; // "agent.Runtime" | "flow.Engine" | "pipe.Manager" | "dcompute.Scheduler" | "model.Registry"
+    $pub: interaction_type    : $str; # e.g., "agent->model", "pipeline->distributed"
+    $pub: source_kind         : $str; # one of 9 classes
+    $pub: destination_kind    : $str; # one of 9 classes
+    $pub: direction           : $str; # "UNI" | "BI" | "FAN_OUT" | "FAN_IN"
+    $pub: transport_protocol  : $str; # "QUIC/7700" | "gRPC-WG/7443" | "UDS/hub-ipc" | "SHM-memfd"
+    $pub: execution_engine    : $str; # "agent.Runtime" | "flow.Engine" | "pipe.Manager" | "dcompute.Scheduler" | "model.Registry"
     $pub: async_support       : bool;
     $pub: sync_support        : bool;
     $pub: parallel_support    : bool;
     $pub: concurrent_support  : bool;
     $pub: distributed_support : bool;
-    $pub: threading_model     : $str; // "ASYNC_REACTOR" | "WORKER_POOL" | "ACTOR_MAILBOX" | "GANG_SIMD"
+    $pub: threading_model     : $str; # "ASYNC_REACTOR" | "WORKER_POOL" | "ACTOR_MAILBOX" | "GANG_SIMD"
 }
 ```
 
@@ -236,12 +236,12 @@ $struct: $_PairwiseInteractionKernel_$ {
 ```vetra
 $stmac:: DComputeTaskLeaseLifecycleFSM {
     $state:: $struct: {
-        current_phase     : $str;    // "IDLE" | "SUBMITTED" | "LEASE_ELECTING" | "RUNNING" | "CHECKPOINTING" | "HANDOFF_PROPOSED" | "HANDOFF_READY" | "STOLEN" | "SUCCEEDED" | "FAILED" | "CANCELLED"
+        current_phase     : $str;    # "IDLE" | "SUBMITTED" | "LEASE_ELECTING" | "RUNNING" | "CHECKPOINTING" | "HANDOFF_PROPOSED" | "HANDOFF_READY" | "STOLEN" | "SUCCEEDED" | "FAILED" | "CANCELLED"
         task_id           : $str;
         lease_epoch       : uint64;
         holder_node_id    : $str;
-        lease_mode        : $str;    // "CENTRAL" | "SHARD_RAFT" | "QUORUM"
-        handoff_kind      : $str;    // "NONE" | "PLANNED" | "FAILURE" | "STEAL" | "GANG"
+        lease_mode        : $str;    # "CENTRAL" | "SHARD_RAFT" | "QUORUM"
+        handoff_kind      : $str;    # "NONE" | "PLANNED" | "FAILURE" | "STEAL" | "GANG"
         checkpoint_seq    : uint64;
         last_heartbeat_ms : uint64;
         quorum_votes      : uint16;
@@ -249,19 +249,19 @@ $stmac:: DComputeTaskLeaseLifecycleFSM {
     };
 
     $events:: [
-        "EV_TASK_SUBMIT",          // 01-submit
-        "EV_TASK_ACK",             // 02-ack
-        "EV_LEASE_CLAIM",          // 11-lease-claim
-        "EV_LEASE_QUORUM_GRANTED", // 12-lease-vote quorum met
-        "EV_HEARTBEAT_OK",         // 03-heartbeat
+        "EV_TASK_SUBMIT",          # 01-submit
+        "EV_TASK_ACK",             # 02-ack
+        "EV_LEASE_CLAIM",          # 11-lease-claim
+        "EV_LEASE_QUORUM_GRANTED", # 12-lease-vote quorum met
+        "EV_HEARTBEAT_OK",         # 03-heartbeat
         "EV_CHECKPOINT_START",
-        "EV_CHECKPOINT_COMMIT",    // 04-checkpoint
-        "EV_HANDOFF_PROPOSE",      // 05-handoff-propose
-        "EV_HANDOFF_READY",        // 06-handoff-ready
-        "EV_HANDOFF_COMMIT",       // 07-handoff-commit
-        "EV_TASK_RESULT",          // 08-result
-        "EV_TASK_ERROR",           // 09-error
-        "EV_TASK_CANCEL",          // 10-cancel
+        "EV_CHECKPOINT_COMMIT",    # 04-checkpoint
+        "EV_HANDOFF_PROPOSE",      # 05-handoff-propose
+        "EV_HANDOFF_READY",        # 06-handoff-ready
+        "EV_HANDOFF_COMMIT",       # 07-handoff-commit
+        "EV_TASK_RESULT",          # 08-result
+        "EV_TASK_ERROR",           # 09-error
+        "EV_TASK_CANCEL",          # 10-cancel
         "EV_LEASE_EXPIRED"
     ];
 

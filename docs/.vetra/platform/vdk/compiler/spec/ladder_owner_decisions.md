@@ -14,7 +14,7 @@ Every row names a default that is already implemented in the specification; the 
 | OD-08 | Parameter and argument limit | 255 | smaller or larger | grammar 5 |
 | OD-09 | Unary `-` and `~` typing | operand `bool uint8 uint16 uint32` gives `int64`, signed narrow kinds keep their type | all narrow kinds give `int64` | `typ1.unary` |
 | OD-10 | Implicit conversion rule | the rule of `typ1.convert` (same signedness and not narrower, level-0 set permissive, literals free, bool to any integer); call arguments checked | allow unsigned to wider signed; no check on arguments (needs no parameter type table) | `typ1.convert` |
-| OD-11 | Suffixed signed literal range | up to 2^(W-1)-1 (write `0x80 as int8` for the minimum) | allow 2^(W-1) so `-128i8` works | `lex1.suffix` |
+| OD-11 | Suffixed signed literal range | up to 2^(W-1)-1 (write `0x80 as int8` for the minimum) | allow 2^(W-1) so `-128I8` works | `lex1.suffix` |
 | OD-12 | Loop spellings | `$loop`, `$for (i in a..b)`, `..=` | Conv: `loop {}` and `for i from a to b [step s]` | language_ladder section 6 |
 | OD-13 | Switch spellings | `$switch (e) { $case a, b..c: { } else: { } }`, braces mandatory, inclusive ranges, no fall through | Conv: sigil-less `switch/case`, `|` or stacked cases, `fallthrough;` | same |
 | OD-14 | `$for` loop variable | an ordinary local the body may assign | read-only | semantics 5.2 |

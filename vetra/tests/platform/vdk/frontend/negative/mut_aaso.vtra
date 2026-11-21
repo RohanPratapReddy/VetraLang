@@ -26,23 +26,20 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
+$struct: Acc {
+    int64 total;
+    int64 count;
+}
+$fn:"add"(Acc a, int64 v) -> int64 {
+    a.total <- a.total + v;
+    a.count <- a.count +Ã( 1;
+    $ret a.count;
+}
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 mx <- 9223372036854775807;
-    $var: int64 mn <- -9223372036854775807 - 1;
-    $var: int64 two <- 2;
-    $var: int64 m1 <- -1;
-    $var: int64 b <- 3037000500;
-    put_i64(mx + 1); put_nl();
-    put_i64(mn - 1); put_nl();
-    put_i64(mx * two); put_nl();
-    put_i64(mn * m1); put_nl();
-    put_i64(mx * mx); put_nl();
-    put_i64(0 - mn); put_nl();
-    put_i64(-mn); put_nl();
-    put_i64(b * b); put_nl();
-    put_i64(mn + mn); put_nl();
-    put_i64(mx + mx); put_nl();
-    put_i64(mn * mn); put_nl();
-    put_i64(mn - mx) put_nl();
+    $var: Acc a <- $sys_mmap(4096);
+    $var: int64 i <- 1;
+    $while (i <= 10) { add(a, i * i); i <- i + 1; }
+    put_i64(a.total); put_nl();
+    put_i64(a.count); put_nl();
     $ret 0;
 }

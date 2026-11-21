@@ -54,20 +54,21 @@ $fn:"cv_set"(uint64 kind, uint64 val, uint64 ty) { cv_c[8] <- kind; cv_c[9] <- v
 $fn:"cv_binprec"() -> uint64 {
     $if (cv_tk() != FL_T_PUNCT) { $ret 0; }
     $if (cv_is("||")) { $ret 1; }
-    $if (cv_is("&&")) { $ret 2; }
-    $if (cv_is("==") || cv_is("!=") || cv_is("<") || cv_is("<=") || cv_is(">") || cv_is(">=")) { $ret 3; }
-    $if (cv_is("|")) { $ret 4; }
-    $if (cv_is("^")) { $ret 5; }
-    $if (cv_is("&")) { $ret 6; }
-    $if (cv_is("<&s") || cv_is(">&s")) { $ret 7; }
-    $if (cv_is("+") || cv_is("-")) { $ret 8; }
-    $if (cv_is("*") || cv_is("//") || cv_is("%") || cv_is("/")) { $ret 9; }
-    $if (cv_is("**")) { $ret 10; }
+    $if (cv_is("^^")) { $ret 2; }
+    $if (cv_is("&&")) { $ret 3; }
+    $if (cv_is("==") || cv_is("!=") || cv_is("<") || cv_is("<=") || cv_is(">") || cv_is(">=")) { $ret 4; }
+    $if (cv_is("|")) { $ret 5; }
+    $if (cv_is("^")) { $ret 6; }
+    $if (cv_is("&")) { $ret 7; }
+    $if (cv_is("<&s") || cv_is(">&s")) { $ret 8; }
+    $if (cv_is("+") || cv_is("-")) { $ret 9; }
+    $if (cv_is("*") || cv_is("//") || cv_is("%") || cv_is("/")) { $ret 10; }
+    $if (cv_is("**")) { $ret 11; }
     $ret 0;
 }
 $fn:"cv_binop_id"() -> uint64 {
     $if (cv_is("==")) { $ret 12; } $if (cv_is("!=")) { $ret 13; } $if (cv_is("<")) { $ret 14; } $if (cv_is("<=")) { $ret 15; } $if (cv_is(">")) { $ret 16; } $if (cv_is(">=")) { $ret 17; }
-    $if (cv_is("&&")) { $ret 18; } $if (cv_is("||")) { $ret 19; }
+    $if (cv_is("&&")) { $ret 18; } $if (cv_is("||")) { $ret 19; } $if (cv_is("^^")) { $ret 21; }
     $if (cv_is("+")) { $ret 1; } $if (cv_is("-")) { $ret 2; } $if (cv_is("*")) { $ret 3; } $if (cv_is("&")) { $ret 4; } $if (cv_is("|")) { $ret 5; }
     $if (cv_is("^")) { $ret 6; } $if (cv_is("<&s")) { $ret 7; } $if (cv_is(">&s")) { $ret 8; } $if (cv_is("//")) { $ret 9; } $if (cv_is("/")) { $ret 11; } $if (cv_is("**")) { $ret 20; } $ret 10;
 }
@@ -101,10 +102,10 @@ $fn:"cv_apply_cmp"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
     $if (lk >= 3 || rk >= 3) { cv_fail("comparison of slice or str values not in the converted subset"); $ret; }
     $if (op >= 18) {
         $if (cv_ty_bits(lt) != 8 || cv_ty_bits(rt) != 8 || (lk == 0 && cv_lk[cv_ty_lt(lt)] != 0) || (rk == 0 && cv_lk[cv_ty_lt(rt)] != 0)) { cv_fail("operand of a logical operator is not a bool"); $ret; }
-        $if (lk == 1 && rk == 1) { $if (op == 18) { cv_set(1, lv & rv, bt); } $else { cv_set(1, lv | rv, bt); } $ret; }
-        $if (lk == 0 && rk == 0) { $if (op == 18) { id <- cv_op2(lv, rv, bt, "and"); } $else { id <- cv_op2(lv, rv, bt, "or"); } cv_nd(51, parent); cv_set(0, id, bt); $ret; }
+        $if (lk == 1 && rk == 1) { $if (op == 18) { cv_set(1, lv & rv, bt); } $else { $if (op == 21) { cv_set(1, lv ^ rv, bt); } $else { cv_set(1, lv | rv, bt); } } $ret; }
+        $if (lk == 0 && rk == 0) { $if (op == 18) { id <- cv_op2(lv, rv, bt, "and"); } $else { $if (op == 21) { id <- cv_op2(lv, rv, bt, "xor"); } $else { id <- cv_op2(lv, rv, bt, "or"); } } cv_nd(51, parent); cv_set(0, id, bt); $ret; }
         $if (lk == 1) { val <- rv; imm <- lv; } $else { val <- lv; imm <- rv; }
-        $if (op == 18) { id <- cv_op2i(val, imm as int64, bt, "and.i"); } $else { id <- cv_op2i(val, imm as int64, bt, "or.i"); }
+        $if (op == 18) { id <- cv_op2i(val, imm as int64, bt, "and.i"); } $else { $if (op == 21) { id <- cv_op2i(val, imm as int64, bt, "xor.i"); } $else { id <- cv_op2i(val, imm as int64, bt, "or.i"); } }
         cv_nd(51, parent); cv_set(0, id, bt); $ret;
     }
     $switch (code) {
@@ -348,13 +349,13 @@ $fn:"cv_unary_base"(uint64 want, uint64 parent) {
 $fn:"cv_cond"(uint64 parent) {
     $var: uint64 lk <- 0; $var: uint64 lv <- 0; $var: uint64 lt <- 0; $var: uint64 code <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 sg <- 0; $var: bool cmp <- false;
     cv_cc[3] <- 0;
-    cv_expr(4, 0, parent);
+    cv_expr(5, 0, parent);
     lk <- cv_c[8]; lv <- cv_c[9]; lt <- cv_c[10];
     $if (cv_tk() == FL_T_PUNCT && (cv_is("==") || cv_is("!=") || cv_is("<") || cv_is("<=") || cv_is(">") || cv_is(">="))) {
         $if (cv_is("==")) { code <- 0; } $if (cv_is("!=")) { code <- 1; } $if (cv_is("<")) { code <- 2; } $if (cv_is("<=")) { code <- 3; }
         $if (cv_is(">")) { code <- 4; } $if (cv_is(">=")) { code <- 5; }
         cmp <- true; cv_adv();
-        $if (lk == 0) { cv_expr(4, lt, parent); } $else { cv_expr(4, 0, parent); }
+        $if (lk == 0) { cv_expr(5, lt, parent); } $else { cv_expr(5, 0, parent); }
     } $else { code <- 1; cv_set(1, 0, lt); }
     $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10];
     $if (rk == 2) { cv_fail("a void value is used"); $ret; }

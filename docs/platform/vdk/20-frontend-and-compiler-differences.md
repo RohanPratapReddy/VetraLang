@@ -36,3 +36,7 @@ No compiler-side bug was found. Observations for the compiler owner: (1) `c"\0"`
 ## 20.3 Converter hang (not a compiler bug; fixed with a small hunk)
 
 Input `$fn:"m"() -> int64 { $ret 1;) }` (a stray `)` or `]` after a terminated block) made the front end converter loop forever: `cv_skip_dead` in `platform/vdk/frontend/statements/flow.vtra` stopped on a closer at depth zero without advancing. It now fails with `unmatched closing delimiter`. Same behaviour at HEAD before the change.
+
+## 20.4 Closed grammar round (owner item 11, 2026-11-21)
+
+Compiler side: the signed literal suffix spellings are `I8 I16 I32 I64 Isize` (the lowercase signed spellings are now the ordinary error `malformed integer literal`); new compound assignment tokens `/=` (from the float level), `&&=` and `||=` (token kinds 176 to 178) and the statements `x++;` and `x--;` (two plus or two minus tokens before the semicolon; the tokens need not touch, a known difference with the front end which reads one `++` token) for names and fields; every one is exactly `x <- x OP e;` (ladder cases `assignops/*` with a level-0 twin: identical binaries). The compiler still has no `**`, `^^`, rotate or buffer shift operators, so `**=`, `^^=` and the rotate and buffer forms are front end only. `token_levels.table` gained `**=`, `^^=`, `+++`, `---` and four file exceptions that the sampling shift of the differential exposed (alias spellings and string prefixes that were never in the sample before). Result: differential tokens files 3,315, unexplained differences 0.

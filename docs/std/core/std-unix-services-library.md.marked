@@ -1,0 +1,108 @@
+# UNIX SERVICES STANDARD LIBRARY SPECIFICATION ($std::unix)
+
+- **NOTE**: Scope is the public variables/constants, functions and classes (with methods and attributes) of `pwd`, `grp`, `resource`, `termios`, `tty`, `pty`, `syslog`, plus decision entries for the removed `spwd` and `nis`. Behaviour reference, idiomatic Vetra result.
+- **NOTE (execution classes)**: single non-blocking syscalls (`getrlimit`, `tcgetattr`, `setraw`, `openlog`, ...) are `COMPUTE`; database scans (`getpwall`, `getgrall` may read files/NSS/network) and anything that waits (`pty::spawn`, `tcdrain`) are `ASYNC` returning `$handle[Result[T, UnixError]]`. No `SYNC-GATE`.
+- **NOTE (float gate)**: `getrusage` times and `resource` are integer microseconds; `f64` seconds forms are marked `[float gate]`.
+- **NOTE (platform)**: the whole library is POSIX. On Windows every function returns `ERR_UNIX_UNSUPPORTED_PLATFORM` (the module-not-importable behaviour of the reference is mapped to a registered not-implemented error), except `syslog` which maps to the Windows event log through the daemon library.
+
+## Table of contents
+
+1. Purpose, dependencies, layout
+2. `pwd` and `grp`
+3. `resource`
+4. `termios`
+5. `tty`
+6. `pty`
+7. `syslog`
+8. Error model
+9. Decisions (incl. `spwd`, `nis`)
+10. Examples
+11. Test list
+
+---
+
+# 1. PURPOSE, DEPENDENCIES, LAYOUT
+
+| Sub-namespace | Python | Backing library |
+| :--- | :--- | :--- |
+| `$std::unix::pwd` | `pwd` | `$std::process::info` credentials; NSS adapter |
+| `$std::unix::grp` | `grp` | same |
+| `$std::unix::resource` | `resource` | `$std::process::rlimit` (Section 5.3 of the process library) |
+| `$std::unix::termios` | `termios` | `$std::io` terminal control (`TermMode`) |
+| `$std::unix::tty` | `tty` | `termios` |
+| `$std::unix::pty` | `pty` | `$std::process`, `$std::os` (`openpty`, `forkpty`) |
+| `$std::unix::syslog` | `syslog` | [`std-daemon-library.md`](../systems/std-daemon-library.md) logging sink |
+
+Dependencies: [`std-process-library.md`](../systems/std-process-library.md) Sections 5.3, 8; [`std-io-library.md`](std-io-library.md) Section 6.2; [`std-os-services-library.md`](std-os-services-library.md); [`std-daemon-library.md`](../systems/std-daemon-library.md).
+
+---
+
+# 2. `pwd` AND `grp`
+
+```vetra
+$struct: Passwd {                       # pwd.struct_passwd (index view 0..6 via `index(u32)`)
+    str pw_name; str pw_passwd; u32 pw_uid; u32 pw_gid; str pw_gecos; str pw_dir; str pw_shell;
+}
+$struct: Group {                        # grp.struct_group
+    str gr_name; str gr_passwd; u32 gr_gid; $list[str] gr_mem;
+}
+$fn:"getpwuid"(u32 uid) -> $handle[Result[Passwd, UnixError]];       # ERR_UNIX_KEY_NOT_FOUND (KeyError)
+$fn:"getpwnam"(str name) -> $handle[Result[Passwd, UnixError]];
+$fn:"getpwall"() -> $handle[Result[$list[Passwd], UnixError]];       # order unspecified; may include NSS sources
+$fn:"getgrgid"(u32 gid) -> $handle[Result[Group, UnixError]];
+$fn:"getgrnam"(str name) -> $handle[Result[Group, UnixError]];
+$fn:"getgrall"() -> $handle[Result[$list[Group], UnixError]];
+```
+
+Rules: lookups go through the system resolver order (files, then NSS modules) of the target; names containing NUL are `ERR_UNIX_INVALID_ARGUMENT`; `pw_passwd` is `"x"` or `"*"` on shadow systems (never the hash). Integer overflow of ids (Python `OverflowError`) is `ERR_UNIX_OUT_OF_RANGE`.
+
+---
+
+# 3. `resource`
+
+```vetra
+$const: i64 RLIM_INFINITY;
+$enum:  RlimitResource : i32 {          # RLIMIT_* values; aliases to process::RlimitResource
+    RLIMIT_CPU, RLIMIT_FSIZE, RLIMIT_DATA, RLIMIT_STACK, RLIMIT_CORE, RLIMIT_NOFILE, RLIMIT_OFILE, RLIMIT_AS, RLIMIT_RSS, RLIMIT_NPROC,
+    RLIMIT_MEMLOCK, RLIMIT_MSGQUEUE, RLIMIT_NICE, RLIMIT_RTPRIO, RLIMIT_RTTIME, RLIMIT_SIGPENDING, RLIMIT_SWAP, RLIMIT_SBSIZE, RLIMIT_NPTS, RLIMIT_KQUEUES
+}                                       # members the OS lacks are absent from the enum; `supported()` lists them
+$enum:  RusageWho : i32 { RUSAGE_SELF, RUSAGE_CHILDREN, RUSAGE_BOTH, RUSAGE_THREAD }
+$struct: Rlimit { i64 soft; i64 hard; }
+$struct: Rusage {                       # resource.struct_rusage (all field names kept)
+    u64 ru_utime_us; u64 ru_stime_us;                     # microseconds primary; `ru_utime`/`ru_stime` f64 [float gate]
+    i64 ru_maxrss; i64 ru_ixrss; i64 ru_idrss; i64 ru_isrss; i64 ru_minflt; i64 ru_majflt; i64 ru_nswap;
+    i64 ru_inblock; i64 ru_oublock; i64 ru_msgsnd; i64 ru_msgrcv; i64 ru_nsignals; i64 ru_nvcsw; i64 ru_nivcsw;
+}
+$fn:"getrlimit"(RlimitResource r) -> Result[Rlimit, UnixError];                          # COMPUTE
+$fn:"setrlimit"(RlimitResource r, Rlimit v) -> Result[$void, UnixError];                 # ERR_UNIX_INVALID_ARGUMENT when soft > hard; EPERM = Errc
+$fn:"prlimit"(u32 pid, RlimitResource r, Option[Rlimit] new <- $none) -> Result[Rlimit, UnixError];     # Linux/FreeBSD
+$fn:"getrusage"(RusageWho who) -> Result[Rusage, UnixError];
+$fn:"getpagesize"() -> u64;             # COMPUTE; same as sysconf page size
+$alias: error <- UnixError;             # resource.error
+```
+
+`resource.RLIM_INFINITY` is `-1` on Linux (`RLIM_INFINITY` kept as an `i64` sentinel; conversion to unsigned only at the syscall boundary). Existing process-library names (`rlimit_get`, `rlimit_set`, `rlimit_get_for`, `RlimitResource`, `Rlimit`) are the single implementation; this module is the Python-name facade over them.
+
+---
+
+# 4. `termios`
+
+```vetra
+$struct: TermiosAttrs {                 # the 7-list [iflag, oflag, cflag, lflag, ispeed, ospeed, cc] as a typed struct
+    u32 iflag; u32 oflag; u32 cflag; u32 lflag; u32 ispeed; u32 ospeed; $list[u8] cc;
+    $fn:"to_list"() -> $list[u64];  $fn:"from_list"(&$list[u64] l) -> Result[TermiosAttrs, UnixError];
+}
+$struct: WinSize { u16 rows; u16 cols; u16 xpixel; u16 ypixel; }
+$fn:"tcgetattr"(i32 fd) -> Result[TermiosAttrs, UnixError];                                        # COMPUTE
+$fn:"tcsetattr"(i32 fd, i32 when, &TermiosAttrs attrs) -> Result[$void, UnixError];                # when: TCSANOW TCSADRAIN TCSAFLUSH (TCSASOFT where defined)
+$fn:"tcsendbreak"(i32 fd, i32 duration) -> Result[$void, UnixError];
+$fn:"tcdrain"(i32 fd) -> $handle[Result[$void, UnixError]];                                        # ASYNC: waits until output transmitted
+$fn:"tcflush"(i32 fd, i32 queue) -> Result[$void, UnixError];                                      # TCIFLUSH TCOFLUSH TCIOFLUSH
+$fn:"tcflow"(i32 fd, i32 action) -> Result[$void, UnixError];                                      # TCOOFF TCOON TCIOFF TCION
+$fn:"tcgetwinsize"(i32 fd) -> Result[WinSize, UnixError];
+$fn:"tcsetwinsize"(i32 fd, WinSize w) -> Result[$void, UnixError];
+$alias: error <- UnixError;
+```
+
+Constants (all `u32` unless noted; absent on a platform = `0` and listed absent in `supported_names()`):
+

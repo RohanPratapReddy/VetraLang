@@ -1214,16 +1214,16 @@ $fn:"purge"() -> void;                           # clears the 512-entry cache (R
 
 ```vetra
 $test: "pyre_matches_cpython_dollar_and_empty_matches" {
-    assert_eq(pyre.search("a$", "a\n").unwrap().unwrap().span(0), (0i64, 1i64));       # TV-Y001: `$` before a final newline
+    assert_eq(pyre.search("a$", "a\n").unwrap().unwrap().span(0), (0I64, 1I64));       # TV-Y001: `$` before a final newline
     assert_eq(pyre.sub("x*", "-", "abxd", 0u32).unwrap(), "-a-b--d-");                  # TV-Y042-class: adjacent empty match reported
     assert_eq(pyre.escape("a b.c-d_e"), "a\\ b\\.c\\-d_e");                           # 3.7+ escape set
 }
 
 $test: "pyre_conditional_is_rm" {
     $var: pyre.Pattern p <- pyre.compile(r"(a)?(?(1)b|c)", 0u32).unwrap();
-    assert(p.search("ab", 0i64).is_some());
-    assert(p.search("c", 0i64).is_some());
-    assert_eq(p.search("ac", 0i64).unwrap().span(0), (1i64, 2i64));                    # CPython: matches `c` at 1
+    assert(p.search("ab", 0I64).is_some());
+    assert(p.search("c", 0I64).is_some());
+    assert_eq(p.search("ac", 0I64).unwrap().span(0), (1I64, 2I64));                    # CPython: matches `c` at 1
 }
 ```
 

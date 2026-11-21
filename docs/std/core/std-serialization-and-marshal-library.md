@@ -623,7 +623,7 @@ $test: "canonical_encoding_is_bit_identical" {
 }
 
 $test: "vzbuf_forged_relptr_rejected" {
-    $var: Vector[u8] arena <- build_arena_with_relptr_delta(0x7FFF_FFFF_FFFFi64);
+    $var: Vector[u8] arena <- build_arena_with_relptr_delta(0x7FFF_FFFF_FFFFI64);
     $assert(validate_arena[SessionSnapshot](&arena, 0u64).unwrap_err().kind == SerializeErrorKind::ERR_SER_018);
 }
 

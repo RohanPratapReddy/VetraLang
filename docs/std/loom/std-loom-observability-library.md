@@ -56,10 +56,10 @@ $enum: TelemetrySamplingMode : u16 {
 $struct: LoomTelemetryTracerLoggerConfig {
     TelemetrySignalPillar mode;
     TelemetrySamplingMode policy;
-    TelemetrySignalPillar pillar; // Signal type captured on hot path
-    TelemetrySamplingMode sampling; // Adaptive tail/head capture filter
-    bool drop_telemetry_never_block_app; // Never stall worker threads on sink backpressure
-    bool four_surface_split_enforced; // Reconcile logs, metrics, netmon & health clean
+    TelemetrySignalPillar pillar; # Signal type captured on hot path
+    TelemetrySamplingMode sampling; # Adaptive tail/head capture filter
+    bool drop_telemetry_never_block_app; # Never stall worker threads on sink backpressure
+    bool four_surface_split_enforced; # Reconcile logs, metrics, netmon & health clean
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -270,10 +270,10 @@ $enum: AccountQuotaAction : u16 {
 $struct: LoomMeterQuotaAccountantConfig {
     MeterResourceDim mode;
     AccountQuotaAction policy;
-    MeterResourceDim dimension; // Attributed multi-dimensional resource unit
-    AccountQuotaAction quota_action; // Real-time budget/quota interlock behavior
-    bool double_entry_zero_imbalance; // Append-only ledger balance must sum identically to 0
-    bool reconcile_against_os_cgroups; // Verify ledger totals match kernel/GPU counters
+    MeterResourceDim dimension; # Attributed multi-dimensional resource unit
+    AccountQuotaAction quota_action; # Real-time budget/quota interlock behavior
+    bool double_entry_zero_imbalance; # Append-only ledger balance must sum identically to 0
+    bool reconcile_against_os_cgroups; # Verify ledger totals match kernel/GPU counters
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -481,10 +481,10 @@ $enum: AuditFindingTriageState : u16 {
 $struct: LoomComplianceAuditCmdbEngineConfig {
     AuditControlStandard mode;
     AuditFindingTriageState policy;
-    AuditControlStandard standard; // Mapped regulatory compliance framework
-    AuditFindingTriageState triage_state; // Compliance issue remediation workflow
-    bool independent_verify_external_sig; // Allow proof verification without trusting auditor
-    bool enable_silent_node_forensic_watch; // Trigger investigation if node heartbeats vanish
+    AuditControlStandard standard; # Mapped regulatory compliance framework
+    AuditFindingTriageState triage_state; # Compliance issue remediation workflow
+    bool independent_verify_external_sig; # Allow proof verification without trusting auditor
+    bool enable_silent_node_forensic_watch; # Trigger investigation if node heartbeats vanish
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -692,10 +692,10 @@ $enum: NotificationChannelKind : u16 {
 $struct: LoomOperationsItsmSloEngineConfig {
     ItsmRecordDomainKind mode;
     NotificationChannelKind policy;
-    ItsmRecordDomainKind record_kind; // Explicitly separated ITIL domain record
-    bool forbid_cab_self_approval; // Block change approval if requester == approver
-    bool enforce_receipt_confirmed_notify; // Never mark alert notified until carrier receipts ACK
-    bool require_postmortem_on_crit_close; // Block Sev-1 incident resolve lacking postmortem
+    ItsmRecordDomainKind record_kind; # Explicitly separated ITIL domain record
+    bool forbid_cab_self_approval; # Block change approval if requester == approver
+    bool enforce_receipt_confirmed_notify; # Never mark alert notified until carrier receipts ACK
+    bool require_postmortem_on_crit_close; # Block Sev-1 incident resolve lacking postmortem
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -903,10 +903,10 @@ $enum: ComplianceGateStatus : u16 {
 $struct: LoomCommercialBillingLedgerConfig {
     BillingSettlementRail mode;
     ComplianceGateStatus policy;
-    BillingSettlementRail rail; // Financial payment or payout clearing network
-    ComplianceGateStatus kyc_status; // Mandatory KYC/AML/sanctions gate state
-    bool zero_float_strict_decimal; // Mandate fixed-point arbitrary-precision Decimal
-    bool forbid_ledger_update_compensate; // Errors corrected solely via balanced reversals
+    BillingSettlementRail rail; # Financial payment or payout clearing network
+    ComplianceGateStatus kyc_status; # Mandatory KYC/AML/sanctions gate state
+    bool zero_float_strict_decimal; # Mandate fixed-point arbitrary-precision Decimal
+    bool forbid_ledger_update_compensate; # Errors corrected solely via balanced reversals
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1114,10 +1114,10 @@ $enum: QuotaRaiseRequestState : u16 {
 $struct: LoomResourceGovernanceManagerConfig {
     ResourceLockMode mode;
     QuotaRaiseRequestState policy;
-    ResourceLockMode lock_mode; // Mutation protection on critical resources
-    QuotaRaiseRequestState quota_req; // Capacity raise approval workflow status
-    bool require_tag_compliance_on_create; // Reject untagged or non-standard creations
-    bool separate_honest_usage_from_alarm; // Keep raw usage observations uncorrupted
+    ResourceLockMode lock_mode; # Mutation protection on critical resources
+    QuotaRaiseRequestState quota_req; # Capacity raise approval workflow status
+    bool require_tag_compliance_on_create; # Reject untagged or non-standard creations
+    bool separate_honest_usage_from_alarm; # Keep raw usage observations uncorrupted
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1326,10 +1326,10 @@ $enum: TelemetryAnalyticsPlane : u16 {
 $struct: LoomTelemetryFourLaneCollectorConfig {
     ObservabilityLaneKind mode;
     TelemetryAnalyticsPlane policy;
-    ObservabilityLaneKind lane; // Isolated 4-lane priority ingress channel
-    bool pin_audit_security_drop_zero; // Shed metrics/logs so Audit & Security never drop
-    bool strict_operational_only_no_tenant; // Forbid multi-tenant search payloads in ops cluster
-    u64 cardinality_reject_limit; // Per-metric distinct label series DoS ceiling
+    ObservabilityLaneKind lane; # Isolated 4-lane priority ingress channel
+    bool pin_audit_security_drop_zero; # Shed metrics/logs so Audit & Security never drop
+    bool strict_operational_only_no_tenant; # Forbid multi-tenant search payloads in ops cluster
+    u64 cardinality_reject_limit; # Per-metric distinct label series DoS ceiling
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1537,10 +1537,10 @@ $enum: HealthHealVerdict : u16 {
 $struct: LoomObservabilityDomainReconcilerConfig {
     ObsDataDomainKind mode;
     HealthHealVerdict policy;
-    ObsDataDomainKind domain; // One of the four reconciled observability domains
-    HealthHealVerdict verdict; // Computed liveness status
-    bool separate_eval_vs_heal_execution; // Assess health without self-executing destructive restarts
-    bool hourly_merkle_segment_seal; // Anchor log/netmon segments cleanly every hour
+    ObsDataDomainKind domain; # One of the four reconciled observability domains
+    HealthHealVerdict verdict; # Computed liveness status
+    bool separate_eval_vs_heal_execution; # Assess health without self-executing destructive restarts
+    bool hourly_merkle_segment_seal; # Anchor log/netmon segments cleanly every hour
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1752,10 +1752,10 @@ $enum: ResourcePlanActualState : u16 {
 $struct: LoomCloudOfferingFacadeConfig {
     CloudVerticalCategory mode;
     ResourcePlanActualState policy;
-    CloudVerticalCategory vertical; // Crosswalk ontology category across 8 verticals
-    ResourcePlanActualState actual_state; // Reconciler-owned ground truth state
-    bool guarantee_explain_equals_plan; // Side-effect-free explain renders byte-identical plan
-    bool zero_data_path_interception; // Facade outage never stops already-running workloads
+    CloudVerticalCategory vertical; # Crosswalk ontology category across 8 verticals
+    ResourcePlanActualState actual_state; # Reconciler-owned ground truth state
+    bool guarantee_explain_equals_plan; # Side-effect-free explain renders byte-identical plan
+    bool zero_data_path_interception; # Facade outage never stops already-running workloads
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1970,10 +1970,10 @@ $enum: FoundationVerificationMode : u16 {
 $struct: LoomUniversalFoundationConfig {
     LoomArchitecturalLaw mode;
     FoundationVerificationMode policy;
-    LoomArchitecturalLaw active_law; // Cross-cutting architectural standard enforced
-    FoundationVerificationMode verify_mode; // Static, runtime, or oracle enforcement tier
-    bool enforce_all_18_laws; // Strict cross-library compliance mode
-    u64 global_policy_epoch; // Monotonic epoch unifying all subsystems
+    LoomArchitecturalLaw active_law; # Cross-cutting architectural standard enforced
+    FoundationVerificationMode verify_mode; # Static, runtime, or oracle enforcement tier
+    bool enforce_all_18_laws; # Strict cross-library compliance mode
+    u64 global_policy_epoch; # Monotonic epoch unifying all subsystems
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

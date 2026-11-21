@@ -38,7 +38,7 @@
 ```vetra
 @vmem($tier0_cache)
 $struct: ConsistentHashData {
-    $pub: xxh64_seed    : uint64;      // 0 per BIN/utils/fabric/vectors
+    $pub: xxh64_seed    : uint64;      # 0 per BIN/utils/fabric/vectors
     $pub: bucket_count  : uint32;
     $pub: bloom_bits    : $vec[uint64];
     $pub: bloom_k       : uint8;
@@ -64,7 +64,7 @@ $impl: ConsistentHashData {
         $while j < (num_buckets : int64) {
             b = j;
             k = k * 2862933555777941757 + 1;
-            j = (((b + 1) : float64) * ((1_u64 << 31) : float64) / (((k >> 33) + 1) : float64)) : int64;
+            j = (((b + 1) : float64) * ((1u64 << 31) : float64) / (((k >> 33) + 1) : float64)) : int64;
         }
         $ret b : int32;
     };
@@ -95,7 +95,7 @@ $impl: ConsistentHashData {
         $for i $in 0..$cslf.bloom_k {
             $let bit_idx : uint64 = (h1 + (i : uint64) * h2) % m;
             $let word : uint64 = $cslf.bloom_bits[(bit_idx / 64) : usize];
-            $if (word & (1_u64 << (bit_idx % 64))) == 0 { $ret false; }
+            $if (word & (1u64 << (bit_idx % 64))) == 0 { $ret false; }
         }
         $ret true;
     };
@@ -112,8 +112,8 @@ $cls: ConsistentHashRing {
 
 ```vetra
 $enum: BrokerEngineKind : uint8 {
-    BROKER_NATS_JETSTREAM = 1; // senbrd-any
-    BROKER_KAFKA          = 2; // senbrd-kafka
+    BROKER_NATS_JETSTREAM = 1; # senbrd-any
+    BROKER_KAFKA          = 2; # senbrd-kafka
 }
 
 @vmem($tier1_ram)
@@ -121,7 +121,7 @@ $struct: MessageQueueBrokerData {
     $pub: kind             : BrokerEngineKind;
     $pub: stream_name      : $str;
     $pub: partition_count  : uint32;
-    $pub: schema_registry  : $str; // sendbd-avro (Apicurio) URI
+    $pub: schema_registry  : $str; # sendbd-avro (Apicurio) URI
     $pub: dlq_subject      : $str;
     $pub: ack_wait_ms      : uint64;
 }
@@ -135,7 +135,7 @@ $impl: MessageQueueBrokerData {
     ) -> $handle[$res[uint32, uint32]] {
         $let kh   : uint64 = hasher.xxh64(routing_key);
         $let part : int32  = hasher.jump_consistent_hash(kh, $cslf.partition_count : int32);
-        // Routes over WireGuard :7443 -> Broker node (senbrd-any / senbrd-kafka)
+        # Routes over WireGuard :7443 -> Broker node (senbrd-any / senbrd-kafka)
         $ret $async_ready($ok(part : uint32));
     };
 
@@ -152,9 +152,9 @@ $cls: MessageQueueBroker {
 
 @vmem($tier1_ram)
 $struct: VolatileCacheClusterData {
-    $pub: backend_daemon  : $str;    // "sendbd-redis" (Valkey)
-    $pub: total_slots     : uint16;  // 16384 slots
-    $pub: persistence_on  : bool;    // MUST be false per Hub Cache invariant
+    $pub: backend_daemon  : $str;    # "sendbd-redis" (Valkey)
+    $pub: total_slots     : uint16;  # 16384 slots
+    $pub: persistence_on  : bool;    # MUST be false per Hub Cache invariant
     $pub: default_ttl_sec : uint32;
     $pub: singleflight_map : $map[$str, uint64];
 }
@@ -162,7 +162,7 @@ $struct: VolatileCacheClusterData {
 $impl: VolatileCacheClusterData {
     @vmem($tier0_cache)
     COMPUTE $fn slot_for_key(key : $slice[uint8]) -> uint16 {
-        // CRC16 mod 16384 slot mapping compatible with Valkey Cluster
+        # CRC16 mod 16384 slot mapping compatible with Valkey Cluster
         $let acc : uint32 = 0;
         $for b $in key { acc = ((acc << 5) - acc) + (b : uint32); }
         $ret (acc % ($cslf.total_slots : uint32)) : uint16;
@@ -171,7 +171,7 @@ $impl: VolatileCacheClusterData {
     @vmem($tier1_ram)
     ASYNC $fn get_or_coalesce(key : $str, ttl_sec : uint32) -> $handle[$res[$opt[$vec[uint8]], uint32]] {
         $if $cslf.persistence_on {
-            $ret $async_ready($err(0x00F0_0020)); // ERR_CACHE_PERSISTENCE_FORBIDDEN
+            $ret $async_ready($err(0x00F0_0020)); # ERR_CACHE_PERSISTENCE_FORBIDDEN
         }
         $ret $async_ready($ok($none));
     };
@@ -189,7 +189,7 @@ $cls: VolatileCacheCluster {
 ```vetra
 @vmem($tier1_ram)
 $struct: DistributedTaskSchedulerData {
-    $pub: owner_daemon    : $str; // "swarm-managerd"
+    $pub: owner_daemon    : $str; # "swarm-managerd"
     $pub: cron_expr       : $str;
     $pub: priority_lanes  : uint8;
     $pub: dag_deps        : $map[$str, $vec[$str]];
@@ -210,7 +210,7 @@ $cls: DistributedTaskScheduler {
 
 @vmem($tier1_ram)
 $struct: PoolAutoscalingServicerData {
-    $pub: reconciler_daemon : $str;    // "swarm-operatord" / senvirtd
+    $pub: reconciler_daemon : $str;    # "swarm-operatord" / senvirtd
     $pub: min_replicas      : uint32;
     $pub: max_replicas      : uint32;
     $pub: target_cpu_pct    : float32;
@@ -238,9 +238,9 @@ $cls: PoolAutoscalingServicer {
 
 @vmem($tier3_nvme)
 $struct: CdnEdgeServiceData {
-    $pub: cdn_daemon         : $str;    // "swarm-cdnd" (ROLE_CDN_NODE=28, CDN_EDGE=24)
-    $pub: origin_shield_port : uint16;  // 9443 on Edge
-    $pub: pop_internal_port  : uint16;  // 8444 inside PoP
+    $pub: cdn_daemon         : $str;    # "swarm-cdnd" (ROLE_CDN_NODE=28, CDN_EDGE=24)
+    $pub: origin_shield_port : uint16;  # 9443 on Edge
+    $pub: pop_internal_port  : uint16;  # 8444 inside PoP
     $pub: signing_key_id     : $str;
 }
 
@@ -271,8 +271,8 @@ $cls: CdnEdgeService {
 ```vetra
 @vmem($tier1_ram)
 $struct: ServiceRegistryData {
-    $pub: etcd_prefix    : $str; // "/swarm/<level-path>/services/"
-    $pub: etcd_port      : uint16; // 23790
+    $pub: etcd_prefix    : $str; # "/swarm/<level-path>/services/"
+    $pub: etcd_port      : uint16; # 23790
     $pub: crdt_orset_rev : uint64;
 }
 
@@ -288,10 +288,10 @@ $cls: ServiceRegistryManager { $compose: [ServiceRegistryData]; }
 
 @vmem($tier0_cache)
 $struct: SplitDnsResolverData {
-    $pub: local_stub_ip       : $str; // "127.0.0.53" (swarm-mesh-agentd)
-    $pub: internal_domain     : $str; // ".swarm.internal" (CoreDNS)
-    $pub: egress_unbound_pool : $str; // Egress external allow-listed resolver
-    $pub: public_dnssec_zone  : $str; // DNS/Registrar Knot DNS
+    $pub: local_stub_ip       : $str; # "127.0.0.53" (swarm-mesh-agentd)
+    $pub: internal_domain     : $str; # ".swarm.internal" (CoreDNS)
+    $pub: egress_unbound_pool : $str; # Egress external allow-listed resolver
+    $pub: public_dnssec_zone  : $str; # DNS/Registrar Knot DNS
 }
 
 $impl: SplitDnsResolverData {
@@ -307,7 +307,7 @@ $cls: SplitDnsResolver { $compose: [SplitDnsResolverData]; }
 # -----------------------------------------------------------------------------
 
 $enum: LbAlgorithm : uint8 {
-    LB_P2C_LEAST_REQUEST = 1; // Power-of-Two Choices (default internal client-side)
+    LB_P2C_LEAST_REQUEST = 1; # Power-of-Two Choices (default internal client-side)
     LB_WEIGHTED_RR       = 2;
     LB_HRW_AFFINITY      = 3;
     LB_ENVOY_EDGE_L4_L7  = 4;
@@ -338,7 +338,7 @@ $cls: LoadBalancerSuite { $compose: [LoadBalancerSuiteData]; }
 
 @vmem($tier1_ram)
 $struct: ApiGatewayControllerData {
-    $pub: ingress_daemon : $str; // "swarm-ingress-xd" + Envoy + snetd
+    $pub: ingress_daemon : $str; # "swarm-ingress-xd" + Envoy + snetd
     $pub: api_version    : $str;
     $pub: require_api_key : bool;
 }
@@ -360,9 +360,9 @@ $cls: ApiGatewayController { $compose: [ApiGatewayControllerData]; }
 ```vetra
 @vmem($tier5_storage)
 $struct: DistributedRelationalDbData {
-    $pub: engine_driver : $str; // "sendbd-pg (PG18/Patroni)" | "YugabyteDB"
+    $pub: engine_driver : $str; # "sendbd-pg (PG18/Patroni)" | "YugabyteDB"
     $pub: sync_standby  : bool;
-    $pub: owner_schema  : $str; // e.g., "process" for PROCESS-LAYER
+    $pub: owner_schema  : $str; # e.g., "process" for PROCESS-LAYER
 }
 
 $impl: DistributedRelationalDbData {
@@ -377,8 +377,8 @@ $cls: DistributedRelationalDb { $compose: [DistributedRelationalDbData]; }
 
 @vmem($tier5_storage)
 $struct: ObjectStorageClusterData {
-    $pub: backend        : $str; // "Ceph RGW S3"
-    $pub: redundancy     : $str; // "3x-rep" | "EC-4+2" | "EC-8+3"
+    $pub: backend        : $str; # "Ceph RGW S3"
+    $pub: redundancy     : $str; # "3x-rep" | "EC-4+2" | "EC-8+3"
     $pub: crush_ruleset  : $str;
 }
 
@@ -394,7 +394,7 @@ $cls: ObjectStorageCluster { $compose: [ObjectStorageClusterData]; }
 
 @vmem($tier1_ram)
 $struct: DataShardingControllerData {
-    $pub: shard_scheme : $str; // "CRUSH_PG" | "YUGABYTE_TABLET" | "VALKEY_16384" | "JUMP_HASH" | "HRW"
+    $pub: shard_scheme : $str; # "CRUSH_PG" | "YUGABYTE_TABLET" | "VALKEY_16384" | "JUMP_HASH" | "HRW"
     $pub: shard_count  : uint32;
 }
 
@@ -411,7 +411,7 @@ $cls: DataShardingController { $compose: [DataShardingControllerData]; }
 
 @vmem($tier1_ram)
 $struct: ReplicationCoordinatorData {
-    $pub: store_kind      : $str; // "PG_PATRONI" | "YUGABYTE_RAFT" | "CEPH_OSD" | "KAFKA_ISR" | "VALKEY_ASYNC"
+    $pub: store_kind      : $str; # "PG_PATRONI" | "YUGABYTE_RAFT" | "CEPH_OSD" | "KAFKA_ISR" | "VALKEY_ASYNC"
     $pub: min_insync      : uint8;
     $pub: is_volatile_cache : bool;
 }
@@ -435,10 +435,10 @@ $cls: ReplicationCoordinator { $compose: [ReplicationCoordinatorData]; }
 ```vetra
 @vmem($tier1_ram)
 $struct: ObservabilityTelemetryHubData {
-    $pub: otlp_grpc_port : uint16; // 9464
-    $pub: otlp_http_port : uint16; // 9465
-    $pub: tsdb_backend   : $str;   // "Prometheus+Thanos"
-    $pub: billing_sink   : $str;   // "senbilld"
+    $pub: otlp_grpc_port : uint16; # 9464
+    $pub: otlp_http_port : uint16; # 9465
+    $pub: tsdb_backend   : $str;   # "Prometheus+Thanos"
+    $pub: billing_sink   : $str;   # "senbilld"
 }
 
 $impl: ObservabilityTelemetryHubData {
@@ -452,9 +452,9 @@ $cls: ObservabilityTelemetryHub { $compose: [ObservabilityTelemetryHubData]; }
 # -----------------------------------------------------------------------------
 
 $enum: KvStoreTier : uint8 {
-    KV_TIER1_ETCD_CP       = 1; // Orchestrator Raft control plane
-    KV_TIER2_VALKEY_CACHE  = 2; // Cache volatile TTL-bound
-    KV_TIER3_PG_JSONB      = 3; // Storage durable PG jsonb / Yugabyte
+    KV_TIER1_ETCD_CP       = 1; # Orchestrator Raft control plane
+    KV_TIER2_VALKEY_CACHE  = 2; # Cache volatile TTL-bound
+    KV_TIER3_PG_JSONB      = 3; # Storage durable PG jsonb / Yugabyte
 }
 
 @vmem($tier1_ram)
@@ -474,9 +474,9 @@ $cls: ThreeTierKeyValueStore { $compose: [ThreeTierKeyValueStoreData]; }
 # -----------------------------------------------------------------------------
 
 $enum: RateLimitLayer : uint8 {
-    RL_LAYER1_EDGE_ENVOY_VALKEY = 1; // Public Edge sliding-window
-    RL_LAYER2_RUNTIME_GOVERNOR  = 2; // Internal swarm-node-runtime::ratelimit token bucket
-    RL_LAYER3_ENGINE_QUOTA      = 3; // App / Agents / Inference tenant quotas
+    RL_LAYER1_EDGE_ENVOY_VALKEY = 1; # Public Edge sliding-window
+    RL_LAYER2_RUNTIME_GOVERNOR  = 2; # Internal swarm-node-runtime::ratelimit token bucket
+    RL_LAYER3_ENGINE_QUOTA      = 3; # App / Agents / Inference tenant quotas
 }
 
 @vmem($tier0_cache)
@@ -491,7 +491,7 @@ $impl: ThreeLayerRateLimiterData {
     @vmem($tier0_cache)
     COMPUTE $fn try_consume(cost : uint64, retry_after_sec : uint32) -> $res[bool, uint32] {
         $if $cslf.tokens < cost {
-            // Maps to ERR_RATE_LIMITED / HTTP 429 Retry-After
+            # Maps to ERR_RATE_LIMITED / HTTP 429 Retry-After
             $ret $err(0x00F0_0001);
         }
         $cslf.tokens = $cslf.tokens - cost;
@@ -528,9 +528,9 @@ $cls: UniversalIdService { $compose: [UniversalIdServiceData]; }
 ```vetra
 @vmem($tier2_vram)
 $struct: SearchIndexServiceData {
-    $pub: daemon_name   : $str; // "swarm-searchd" (ROLE_SEARCH_INDEX_NODE=27)
-    $pub: index_kind    : $str; // "HYBRID_BM25_HNSW"
-    $pub: cdc_topic     : $str; // fed by Broker CDC
+    $pub: daemon_name   : $str; # "swarm-searchd" (ROLE_SEARCH_INDEX_NODE=27)
+    $pub: index_kind    : $str; # "HYBRID_BM25_HNSW"
+    $pub: cdc_topic     : $str; # fed by Broker CDC
     $pub: dim           : uint32;
 }
 
@@ -547,7 +547,7 @@ $cls: SearchIndexService { $compose: [SearchIndexServiceData]; }
 
 @vmem($tier3_nvme)
 $struct: StructuredLoggingPipelineData {
-    $pub: shipper_daemon : $str; // "swarm-telemetryd" -> OpenSearch
+    $pub: shipper_daemon : $str; # "swarm-telemetryd" -> OpenSearch
     $pub: retention_days : uint16;
 }
 
@@ -562,10 +562,10 @@ $cls: StructuredLoggingPipeline { $compose: [StructuredLoggingPipelineData]; }
 # -----------------------------------------------------------------------------
 
 $enum: ProxyMode : uint8 {
-    PROXY_EDGE_REVERSE      = 1; // Edge (swarm-ingress-xd)
-    PROXY_EGRESS_FORWARD    = 2; // Egress (swarm-egress-policyd + snatd)
-    PROXY_CDN_CACHE         = 3; // CDN (swarm-cdnd)
-    RELAY_CIPHERTEXT_BOUNCE = 4; // Relay_Neutral (swarm-derp-relayd STUN/TURN/DERP - NEVER decrypts!)
+    PROXY_EDGE_REVERSE      = 1; # Edge (swarm-ingress-xd)
+    PROXY_EGRESS_FORWARD    = 2; # Egress (swarm-egress-policyd + snatd)
+    PROXY_CDN_CACHE         = 3; # CDN (swarm-cdnd)
+    RELAY_CIPHERTEXT_BOUNCE = 4; # Relay_Neutral (swarm-derp-relayd STUN/TURN/DERP - NEVER decrypts!)
 }
 
 @vmem($tier0_cache)
@@ -577,9 +577,9 @@ $struct: ProxyAndRelaySuiteData {
 $impl: ProxyAndRelaySuiteData {
     @vmem($tier0_cache)
     COMPUTE $fn forward_frame(encrypted_len : uint32) -> $res[uint32, uint32] {
-        // Relay_Neutral must NEVER decrypt or terminate TLS
+        # Relay_Neutral must NEVER decrypt or terminate TLS
         $if $cslf.mode == ProxyMode.RELAY_CIPHERTEXT_BOUNCE && $cslf.inspect_tls {
-            $ret $err(0x00F0_0022); // ERR_RELAY_DECRYPTION_FORBIDDEN
+            $ret $err(0x00F0_0022); # ERR_RELAY_DECRYPTION_FORBIDDEN
         }
         $ret $ok(encrypted_len);
     };

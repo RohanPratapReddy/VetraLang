@@ -697,7 +697,7 @@ $test: "rfc4648_vectors" {
 $test: "json_number_edge_cases" {
     $assert(JsonParser.parse("01").is_err());
     $assert(JsonParser.parse("1e400").is_err());
-    $assert(JsonParser.parse("9223372036854775807").unwrap().as_i64() == Some(9223372036854775807i64));
+    $assert(JsonParser.parse("9223372036854775807").unwrap().as_i64() == Some(9223372036854775807I64));
     $assert(JsonParser.parse("-0").unwrap().as_f64() == Some(-0.0));
     $assert(JsonParser.parse("[1,]").is_err());
 }

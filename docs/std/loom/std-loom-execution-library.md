@@ -56,10 +56,10 @@ $enum: WorkerIsolationMode : u16 {
 $struct: LoomWorkerConfig {
     WorkerSandboxTier mode;
     WorkerIsolationMode policy;
-    u8 capability_level; // Dynamic 0-255 compute capability score
-    WorkerSandboxTier sandbox_tier; // Active runtime isolation backend
-    u64 fencing_epoch; // Monotonic coordinator lease fencing epoch
-    u64 wasm_fuel_budget; // Deterministic cycle/fuel cap per quantum
+    u8 capability_level; # Dynamic 0-255 compute capability score
+    WorkerSandboxTier sandbox_tier; # Active runtime isolation backend
+    u64 fencing_epoch; # Monotonic coordinator lease fencing epoch
+    u64 wasm_fuel_budget; # Deterministic cycle/fuel cap per quantum
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -271,10 +271,10 @@ $enum: RoutineEffectClass : u16 {
 $struct: LoomRoutineConfig {
     RoutineExecMode mode;
     RoutineEffectClass policy;
-    u64 cycle_budget; // Max CPU cycles before safepoint yield
-    u32 turn_limit; // Max async turn iterations allowed
-    RoutineExecMode exec_mode; // Suspension and reentrancy discipline
-    RoutineEffectClass effect_class; // Declared purity & idempotency class
+    u64 cycle_budget; # Max CPU cycles before safepoint yield
+    u32 turn_limit; # Max async turn iterations allowed
+    RoutineExecMode exec_mode; # Suspension and reentrancy discipline
+    RoutineEffectClass effect_class; # Declared purity & idempotency class
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -487,10 +487,10 @@ $enum: CoLocationVerdict : u16 {
 $struct: LoomSupervisorConfig {
     RestartStrategy mode;
     CoLocationVerdict policy;
-    RestartStrategy restart_policy; // Child crash escalation strategy
-    u32 warm_pool_target; // Pre-initialized standby sandbox count
-    bool forbid_execve_parsers; // Strict zero-shell ban in parsers
-    u64 ticket_ttl_ms; // Single-use launch ticket lifetime
+    RestartStrategy restart_policy; # Child crash escalation strategy
+    u32 warm_pool_target; # Pre-initialized standby sandbox count
+    bool forbid_execve_parsers; # Strict zero-shell ban in parsers
+    u64 ticket_ttl_ms; # Single-use launch ticket lifetime
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -702,10 +702,10 @@ $enum: ControllerDegradeMode : u16 {
 $struct: LoomControllerConfig {
     ControlLawKind mode;
     ControllerDegradeMode policy;
-    ControlLawKind law_kind; // Active actuation control law
-    u64 loop_period_ms; // Target control loop cadence
-    bool invariant_freeze_enabled; // Halt forward writes when invariant view non-empty
-    bool freeze_calendar_active; // Suppress mutating campaigns during blackout
+    ControlLawKind law_kind; # Active actuation control law
+    u64 loop_period_ms; # Target control loop cadence
+    bool invariant_freeze_enabled; # Halt forward writes when invariant view non-empty
+    bool freeze_calendar_active; # Suppress mutating campaigns during blackout
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -918,10 +918,10 @@ $enum: LbDrainPhase : u16 {
 $struct: LoomLoadBalancerConfig {
     LbSelectionPolicy mode;
     LbDrainPhase policy;
-    LbSelectionPolicy policy; // Endpoint selection algorithm
-    bool hard_residency_filter; // Enforce hard geo/residency boundaries
-    f64 outlier_5xx_threshold; // Passive 5xx ejection error ratio
-    u32 origin_shield_fanout; // Max concurrent miss coalesces per shield
+    LbSelectionPolicy policy; # Endpoint selection algorithm
+    bool hard_residency_filter; # Enforce hard geo/residency boundaries
+    f64 outlier_5xx_threshold; # Passive 5xx ejection error ratio
+    u32 origin_shield_fanout; # Max concurrent miss coalesces per shield
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1133,10 +1133,10 @@ $enum: PreemptionMode : u16 {
 $struct: LoomArbiterConfig {
     ArbitrationPolicy mode;
     PreemptionMode policy;
-    ArbitrationPolicy policy; // Contention & grant arbitration policy
-    u64 leader_term; // SQL/Consensus term fencing every bind
-    u8 min_capability_level; // Minimum 0-255 node level filter
-    bool enable_demand_signals; // Emit unschedulable resource demand
+    ArbitrationPolicy policy; # Contention & grant arbitration policy
+    u64 leader_term; # SQL/Consensus term fencing every bind
+    u8 min_capability_level; # Minimum 0-255 node level filter
+    bool enable_demand_signals; # Emit unschedulable resource demand
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1348,10 +1348,10 @@ $enum: ExposureLevel : u16 {
 $struct: LoomExecutorConfig {
     RuntimeThreadingModel mode;
     ExposureLevel policy;
-    RuntimeThreadingModel model; // Task scheduling & lane topology
-    ExposureLevel exposure; // Active surface visibility gate
-    u64 poll_budget_us; // Cooperative task poll time ceiling
-    bool deterministic_sim_clock; // Swap real clock/RNG for seeded sim
+    RuntimeThreadingModel model; # Task scheduling & lane topology
+    ExposureLevel exposure; # Active surface visibility gate
+    u64 poll_budget_us; # Cooperative task poll time ceiling
+    bool deterministic_sim_clock; # Swap real clock/RNG for seeded sim
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1561,10 +1561,10 @@ $enum: ChildTerminationEscalation : u16 {
 $struct: LoomProcessRunnerConfig {
     SubprocessConfinement mode;
     ChildTerminationEscalation policy;
-    SubprocessConfinement confinement; // Isolation floor for child binary
-    bool forbid_shell_spawn_in_parsers; // Hard compile/runtime parser ban
-    bool no_new_privileges; // Enforce PR_SET_NO_NEW_PRIVS & W^X
-    u64 output_cap_bytes; // Stdout/stderr ring truncation bound
+    SubprocessConfinement confinement; # Isolation floor for child binary
+    bool forbid_shell_spawn_in_parsers; # Hard compile/runtime parser ban
+    bool no_new_privileges; # Enforce PR_SET_NO_NEW_PRIVS & W^X
+    u64 output_cap_bytes; # Stdout/stderr ring truncation bound
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1775,10 +1775,10 @@ $enum: CronOverlapPolicy : u16 {
 $struct: LoomCronSchedulerConfig {
     MisfirePolicy mode;
     CronOverlapPolicy policy;
-    MisfirePolicy misfire_policy; // Behavior when leader lagged past slot
-    CronOverlapPolicy overlap_policy; // Concurrency rule across overlapping slots
-    bool respect_freeze_calendars; // Pause triggering during blackout windows
-    u64 jitter_window_ms; // Deterministic hash-seeded anti-stampede spread
+    MisfirePolicy misfire_policy; # Behavior when leader lagged past slot
+    CronOverlapPolicy overlap_policy; # Concurrency rule across overlapping slots
+    bool respect_freeze_calendars; # Pause triggering during blackout windows
+    u64 jitter_window_ms; # Deterministic hash-seeded anti-stampede spread
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1987,10 +1987,10 @@ $enum: JobLifecyclePhase : u16 {
 $struct: LoomJobManagerConfig {
     QueueAdmissionTier mode;
     JobLifecyclePhase policy;
-    u64 leader_term; // SQL term protecting WHERE leader_term <= term
-    QueueAdmissionTier tier; // Tenant queue guarantee vs. borrow class
-    bool enable_cron_dag_unified; // Allow time + DAG dependency triggers
-    u16 leased_worker_slice_id; // 10-bit Snowflake generator worker slice
+    u64 leader_term; # SQL term protecting WHERE leader_term <= term
+    QueueAdmissionTier tier; # Tenant queue guarantee vs. borrow class
+    bool enable_cron_dag_unified; # Allow time + DAG dependency triggers
+    u16 leased_worker_slice_id; # 10-bit Snowflake generator worker slice
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -2198,10 +2198,10 @@ $enum: AcceleratorShareMode : u16 {
 $struct: LoomDistributedComputeCellConfig {
     CellCoordMode mode;
     AcceleratorShareMode policy;
-    CellCoordMode coord_mode; // Operating coordination topology
-    u8 scalar_compute_level; // Unified 0-255 cell capability score
-    u64 gather_id; // Scope-local GATHER-ID gang handle
-    AcceleratorShareMode share_mode; // Multi-tenant GPU/VPU slice mode
+    CellCoordMode coord_mode; # Operating coordination topology
+    u8 scalar_compute_level; # Unified 0-255 cell capability score
+    u64 gather_id; # Scope-local GATHER-ID gang handle
+    AcceleratorShareMode share_mode; # Multi-tenant GPU/VPU slice mode
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

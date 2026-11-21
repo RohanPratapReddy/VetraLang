@@ -1,4 +1,4 @@
-$buf"[uint8:32] numbuf;
+$buf[uint8:32] numbuf;
 $fn:"put_i64"(int64 v) -> int64 {
     $var: int64 i <- 31;
     $var: int64 neg <- 0;
@@ -26,11 +26,14 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
+$buf[uint8:16] b;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 a <- 0;
-    $var: int64 b <- 1;
-    $var: int64 t <- 0;
-    $var: int64 i <- 0;
-    $while (i <= 120) { put_i64(a); put_nl(); t <- a + b; a <- b; b <- t; i <- i + 1; }
+    $var: int64 n <- $sys_read(0, b, 2;)
+    put_i64(n); put_nl();
+    $sys_write(1, b, n); put_nl();
+    n <- $sys_read(0, b, 16);
+    put_i64(n); put_nl();
+    $sys_write(1, b, n);
+    put_i64($sys_read(0, b, 16)); put_nl();
     $ret 0;
 }

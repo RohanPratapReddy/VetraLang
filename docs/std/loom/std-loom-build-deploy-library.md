@@ -52,10 +52,10 @@ $enum: DeployGateVerdict : u16 {
 $struct: LoomRolloutUpgradeDeployerConfig {
     RolloutProgressionKind mode;
     DeployGateVerdict policy;
-    RolloutProgressionKind strategy; // Fleet upgrade orchestration mode
-    DeployGateVerdict gate_status; // Pre-rollout safety verdict
-    bool enforce_compat_matrix_skew; // Check min/max protocol compat prior to push
-    bool enable_zero_downtime_fd_pass; // Preserve listening sockets via UDS handoff
+    RolloutProgressionKind strategy; # Fleet upgrade orchestration mode
+    DeployGateVerdict gate_status; # Pre-rollout safety verdict
+    bool enforce_compat_matrix_skew; # Check min/max protocol compat prior to push
+    bool enable_zero_downtime_fd_pass; # Preserve listening sockets via UDS handoff
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -262,10 +262,10 @@ $enum: SupplyChainAttestation : u16 {
 $struct: LoomHermeticBuildFactoryConfig {
     BuildIsolationSandbox mode;
     SupplyChainAttestation policy;
-    BuildIsolationSandbox sandbox; // Build runner network & VM isolation
-    SupplyChainAttestation attest_kind; // Emitted supply-chain cryptographic proof
-    bool require_immutable_commit_pin; // Refuse floating branch builds cleanly
-    bool pin_digest_before_worker_pull; // Never let downstream workers pull mutable tags
+    BuildIsolationSandbox sandbox; # Build runner network & VM isolation
+    SupplyChainAttestation attest_kind; # Emitted supply-chain cryptographic proof
+    bool require_immutable_commit_pin; # Refuse floating branch builds cleanly
+    bool pin_digest_before_worker_pull; # Never let downstream workers pull mutable tags
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -473,10 +473,10 @@ $enum: ModelRouteWeightMode : u16 {
 $struct: LoomModelServingFloorConfig {
     InferenceEndpointSurface mode;
     ModelRouteWeightMode policy;
-    InferenceEndpointSurface surface; // Model execution API surface
-    ModelRouteWeightMode route_mode; // Version splitting & shadow strategy
-    u64 kv_context_id; // Paged CONTEXT-ID for HBM prefix caching
-    bool enable_lora_hot_multiplex; // Serve adapters dynamically over frozen base
+    InferenceEndpointSurface surface; # Model execution API surface
+    ModelRouteWeightMode route_mode; # Version splitting & shadow strategy
+    u64 kv_context_id; # Paged CONTEXT-ID for HBM prefix caching
+    bool enable_lora_hot_multiplex; # Serve adapters dynamically over frozen base
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -685,10 +685,10 @@ $enum: ToolCallSafetyTier : u16 {
 $struct: LoomAgentMcpSessionHostConfig {
     AgentSessionPhase mode;
     ToolCallSafetyTier policy;
-    AgentSessionPhase session_phase; // Multi-turn agent session FSM state
-    ToolCallSafetyTier tool_safety; // MCP tool gate & taint classification
-    u32 max_turns_budget; // Hard cap on reasoning iterations per session
-    u64 token_and_cost_ceiling; // Non-bypassable token/cost exhaustion limit
+    AgentSessionPhase session_phase; # Multi-turn agent session FSM state
+    ToolCallSafetyTier tool_safety; # MCP tool gate & taint classification
+    u32 max_turns_budget; # Hard cap on reasoning iterations per session
+    u64 token_and_cost_ceiling; # Non-bypassable token/cost exhaustion limit
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -895,10 +895,10 @@ $enum: InterfaceProductTier : u16 {
 $struct: LoomApplicationPaasIfaceHostConfig {
     AppExposureTier mode;
     InterfaceProductTier policy;
-    AppExposureTier exposure; // Front-door ingress visibility level
-    InterfaceProductTier product_tier; // API product subscription enforcement
-    bool require_attested_release_before_run; // Verify Deployment signature ahead of spawn
-    bool forbid_unguarded_iface_migration; // Reject breaking DB/iface drops lacking guard
+    AppExposureTier exposure; # Front-door ingress visibility level
+    InterfaceProductTier product_tier; # API product subscription enforcement
+    bool require_attested_release_before_run; # Verify Deployment signature ahead of spawn
+    bool forbid_unguarded_iface_migration; # Reject breaking DB/iface drops lacking guard
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1104,10 +1104,10 @@ $enum: ServiceHostEngine : u16 {
 $struct: LoomServiceRuntimeHostConfig {
     ServiceRolloutMode mode;
     ServiceHostEngine policy;
-    ServiceRolloutMode rollout_mode; // Zero-downtime service replacement strategy
-    ServiceHostEngine upstream_engine; // Local typed framework execution plane
-    bool require_dual_approval_public; // Block single-admin public exposure escalation
-    bool never_expose_secret_values_inspect; // Show token expiry timestamps only, never raw keys
+    ServiceRolloutMode rollout_mode; # Zero-downtime service replacement strategy
+    ServiceHostEngine upstream_engine; # Local typed framework execution plane
+    bool require_dual_approval_public; # Block single-admin public exposure escalation
+    bool never_expose_secret_values_inspect; # Show token expiry timestamps only, never raw keys
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1316,10 +1316,10 @@ $enum: ArtifactKindTag : u16 {
 $struct: LoomArtifactRegistryP2pStoreConfig {
     ArtifactAdmissionState mode;
     ArtifactKindTag policy;
-    ArtifactAdmissionState admit_state; // Two-phase staged admission lifecycle
-    ArtifactKindTag kind; // Stored content-addressed payload class
-    bool enable_p2p_seed_tree; // Supervise P2P chunk distribution for multi-GB pulls
-    bool readmit_on_cross_scope_replicate; // Never bypass full verify/scan during replication
+    ArtifactAdmissionState admit_state; # Two-phase staged admission lifecycle
+    ArtifactKindTag kind; # Stored content-addressed payload class
+    bool enable_p2p_seed_tree; # Supervise P2P chunk distribution for multi-GB pulls
+    bool readmit_on_cross_scope_replicate; # Never bypass full verify/scan during replication
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1528,10 +1528,10 @@ $enum: DeliveryPromotionEnv : u16 {
 $struct: LoomReleaseDeliveryVerifierConfig {
     ReleaseLifecyclePhase mode;
     DeliveryPromotionEnv policy;
-    ReleaseLifecyclePhase phase; // Segregated delivery-layer release state
-    DeliveryPromotionEnv env_ladder; // No-skip environment ladder tier
-    bool enforce_no_skip_ladder_guard; // Block Prod deploy unless Staging verified
-    bool isolate_9_scanners_in_sandbox; // Execute all pre-flight checks inside jail
+    ReleaseLifecyclePhase phase; # Segregated delivery-layer release state
+    DeliveryPromotionEnv env_ladder; # No-skip environment ladder tier
+    bool enforce_no_skip_ladder_guard; # Block Prod deploy unless Staging verified
+    bool isolate_9_scanners_in_sandbox; # Execute all pre-flight checks inside jail
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1739,10 +1739,10 @@ $enum: AutoscalingTriggerKind : u16 {
 $struct: LoomFleetOperatorProvisionerConfig {
     ProvisionTargetDriver mode;
     AutoscalingTriggerKind policy;
-    ProvisionTargetDriver driver; // Bare-metal or VM infrastructure driver
-    AutoscalingTriggerKind autoscale_mode; // Tri-modal scaling evaluator
-    bool isolate_oob_maintenance_net; // Segregate IPMI/PXE onto dedicated maintenance link
-    bool require_drain_proof_decommission; // Block host destroy until scheduler+storage drained
+    ProvisionTargetDriver driver; # Bare-metal or VM infrastructure driver
+    AutoscalingTriggerKind autoscale_mode; # Tri-modal scaling evaluator
+    bool isolate_oob_maintenance_net; # Segregate IPMI/PXE onto dedicated maintenance link
+    bool require_drain_proof_decommission; # Block host destroy until scheduler+storage drained
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

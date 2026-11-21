@@ -693,20 +693,20 @@ Not provided (with reason): **`std::declval` / `decltype`** (no unevaluated-cont
 at $env:$path::$default <- "std.util" get { "Optional", "Any", "any_cast", "cmp_less", "in_range" }
 
 $fn:"verify_util_vocab_and_cmp"() -> $void {
-    assert_true(cmp_less(-5_i32, 2_u32));
-    assert_true(!in_range[u8, i32](-1_i32));
+    assert_true(cmp_less(-5I32, 2u32));
+    assert_true(!in_range[u8, i32](-1I32));
 
-    Any boxed <- make_any[i64](42_i64);
+    Any boxed <- make_any[i64](42I64);
     assert_true(boxed.has_value());
     $var: Result[&i64, UtilError] unboxed <- any_cast[i64](&boxed);
     assert_true(unboxed.is_ok());
 }
 
 $test: "any_cast_wrong_type_is_error" {
-    $var: Any boxed <- make_any[i64](7_i64);
+    $var: Any boxed <- make_any[i64](7I64);
     assert_eq(any_cast[f64](&boxed), Err(UtilError::ERR_UTIL_BAD_ANY_CAST));
     assert_true(boxed.is[i64]());
-    assert_eq(boxed.downcast_ref[i64](), Option::Some(&7_i64));
+    assert_eq(boxed.downcast_ref[i64](), Option::Some(&7I64));
 }
 
 $test: "optional_monadic_chain_and_option_roundtrip" {
@@ -719,7 +719,7 @@ $test: "optional_monadic_chain_and_option_roundtrip" {
 }
 
 $test: "variant_visit_is_exhaustive_and_index_ordered" {
-    $var: Variant[i64, str] v <- Variant::from_alternative[0](3_i64);
+    $var: Variant[i64, str] v <- Variant::from_alternative[0](3I64);
     assert_eq(v.index(), 0u);
     assert_true(holds_alternative[i64, i64, str](&v));
     assert_eq(variant_get[str, i64, str](&v), Err(UtilError::ERR_UTIL_BAD_VARIANT_ACCESS));

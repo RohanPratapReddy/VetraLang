@@ -54,10 +54,10 @@ $enum: ChannelOverflowPolicy : u16 {
 $struct: LoomChannelBusConfig {
     ChannelPlaneKind mode;
     ChannelOverflowPolicy policy;
-    ChannelPlaneKind plane_kind; // Unified 3-plane channel class
-    ChannelOverflowPolicy overflow; // Backpressure saturation rule
-    bool require_dlq_guard; // Reject creation if DLQ missing or self-loop
-    bool require_delivery_token; // Issue single-use settlement tokens
+    ChannelPlaneKind plane_kind; # Unified 3-plane channel class
+    ChannelOverflowPolicy overflow; # Backpressure saturation rule
+    bool require_dlq_guard; # Reject creation if DLQ missing or self-loop
+    bool require_delivery_token; # Issue single-use settlement tokens
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -267,10 +267,10 @@ $enum: ReactorIdleStrategy : u16 {
 $struct: LoomEventReactorConfig {
     ReactorBackendKind mode;
     ReactorIdleStrategy policy;
-    ReactorBackendKind backend; // OS/hardware completion or readiness engine
-    bool strict_hot_data_split; // Isolate reader loop from control/compile threads
-    u32 max_events_per_tick; // Bound tick batch to prevent starvation
-    u32 irq_affinity_core; // Pinned NIC queue / RPS / XPS CPU core
+    ReactorBackendKind backend; # OS/hardware completion or readiness engine
+    bool strict_hot_data_split; # Isolate reader loop from control/compile threads
+    u32 max_events_per_tick; # Bound tick batch to prevent starvation
+    u32 irq_affinity_core; # Pinned NIC queue / RPS / XPS CPU core
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -481,10 +481,10 @@ $enum: DeadlockDefense : u16 {
 $struct: LoomSynchronizerConfig {
     SyncPrimitiveKind mode;
     DeadlockDefense policy;
-    SyncPrimitiveKind kind; // Lock / rendezvous mechanism
-    DeadlockDefense defense; // Deadlock & inversion shield
-    u64 fencing_generation; // Monotonic write-fencing epoch passed downstream
-    bool poison_on_holder_panic; // Mark lock poisoned on holder unwind
+    SyncPrimitiveKind kind; # Lock / rendezvous mechanism
+    DeadlockDefense defense; # Deadlock & inversion shield
+    u64 fencing_generation; # Monotonic write-fencing epoch passed downstream
+    bool poison_on_holder_panic; # Mark lock poisoned on holder unwind
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -694,10 +694,10 @@ $enum: ErrorDemuxPolicy : u16 {
 $struct: LoomBatcherCoalescerConfig {
     FlushTriggerPolicy mode;
     ErrorDemuxPolicy policy;
-    FlushTriggerPolicy trigger; // Primary batch release trigger
-    u32 max_batch_items; // Upper count bound per flush
-    u64 linger_window_us; // Max tail coalesce wait budget
-    bool origin_shield_collapse; // Deduplicate misses across shield tier
+    FlushTriggerPolicy trigger; # Primary batch release trigger
+    u32 max_batch_items; # Upper count bound per flush
+    u64 linger_window_us; # Max tail coalesce wait budget
+    bool origin_shield_collapse; # Deduplicate misses across shield tier
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -906,10 +906,10 @@ $enum: WindowShapeKind : u16 {
 $struct: LoomStreamCepEngineConfig {
     StreamTimeDomain mode;
     WindowShapeKind policy;
-    StreamTimeDomain time_domain; // Timestamp & watermark progression clock
-    WindowShapeKind window_kind; // Aggregation windowing topology
-    u64 allowed_lateness_ms; // Bounds before side-output late routing
-    bool decimal_exact_rating; // Zero float drift for financial rollups
+    StreamTimeDomain time_domain; # Timestamp & watermark progression clock
+    WindowShapeKind window_kind; # Aggregation windowing topology
+    u64 allowed_lateness_ms; # Bounds before side-output late routing
+    bool decimal_exact_rating; # Zero float drift for financial rollups
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1123,10 +1123,10 @@ $enum: CancelPropagationMode : u16 {
 $struct: LoomContextScopeTreeConfig {
     ReachScopeTier mode;
     CancelPropagationMode policy;
-    ReachScopeTier scope_tier; // 7-tier reach & isolation label
-    CancelPropagationMode cancel_mode; // Destruction & propagation behavior
-    u64 clamped_deadline_ms; // Earliest-wins deadline across ancestor path
-    bool forbid_cross_scope_gang; // Hard ban spanning collectives across isolation
+    ReachScopeTier scope_tier; # 7-tier reach & isolation label
+    CancelPropagationMode cancel_mode; # Destruction & propagation behavior
+    u64 clamped_deadline_ms; # Earliest-wins deadline across ancestor path
+    bool forbid_cross_scope_gang; # Hard ban spanning collectives across isolation
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1334,10 +1334,10 @@ $enum: FloatingAssociativityMode : u16 {
 $struct: LoomCollectiveSimdEngineConfig {
     CollectiveTopologyAlg mode;
     FloatingAssociativityMode policy;
-    CollectiveTopologyAlg algorithm; // Selected intra/inter-node collective tree
-    FloatingAssociativityMode fp_mode; // Determinism contract for reductions
-    u32 simd_lane_width; // Fixed or scalable portable SIMD lane width
-    u64 gather_cluster_id; // Scope-locked gang communicator ID
+    CollectiveTopologyAlg algorithm; # Selected intra/inter-node collective tree
+    FloatingAssociativityMode fp_mode; # Determinism contract for reductions
+    u32 simd_lane_width; # Fixed or scalable portable SIMD lane width
+    u64 gather_cluster_id; # Scope-locked gang communicator ID
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1547,10 +1547,10 @@ $enum: BlackboardOpKind : u16 {
 $struct: LoomReactiveBlackboardConfig {
     BackpressureConflation mode;
     BlackboardOpKind policy;
-    BackpressureConflation conflation; // Slow-subscriber conflation behavior
-    u64 current_revision; // Monotonically increasing state version
-    u64 compacted_floor_rev; // Oldest revision retained before resync needed
-    bool strict_desired_actual_split; // Isolate caller writes vs. reconciler status
+    BackpressureConflation conflation; # Slow-subscriber conflation behavior
+    u64 current_revision; # Monotonically increasing state version
+    u64 compacted_floor_rev; # Oldest revision retained before resync needed
+    bool strict_desired_actual_split; # Isolate caller writes vs. reconciler status
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

@@ -57,3 +57,7 @@ Block symbols in the function listing are the marker byte one followed by two by
 ## Memory bound
 
 One function (values 16384, blocks 4000, variables 500, node arena 1048576, function listing 1 MiB, module buffers 16 MiB) plus function table 4096, type table 1000, extern table 4096 functions; `cv_stat[5]` is independent of the function count.
+
+## Addendum of owner item 11 (2026-11-21)
+
+Token kinds: 9 RAW (opaque foreign body, never tokenized; `fl_tk_a`/`fl_tk_b` give the byte range); a BAD token (99) carries a reason in `fl_tk_kw` (1 unknown numeric suffix, 2 malformed number or unterminated foreign body, 0 other). New PUNCT spellings: `**=` `||=` `&&=` `^^=` `+++` `---`. Converter: `cv_compound` (statements/flow) lowers every `x OP= e;` of docs/conventions/constants,notations-and-operators.md 15.1 as `x <- x OP e` (address of a place computed once), `x++;`/`x--;` as `x <- x +/- 1`; operator ids 18 `&&`, 19 `||`, 20 `**`, 21 `^^` (precedence numbering of `cv_binprec`: `||` 1, `^^` 2, `&&` 3, comparison 4, `|` 5, `^` 6, `&` 7, shifts 8, additive 9, multiplicative 10, `**` 11). Compiler: token kinds 176 `/=`, 177 `&&=`, 178 `||=` (constants.tbl), signed suffix spellings `I8 I16 I32 I64 Isize`.

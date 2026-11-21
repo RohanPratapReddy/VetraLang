@@ -54,10 +54,10 @@ $enum: DeviceEnrollmentState : u16 {
 $struct: LoomHardwareFieldbusBridgeConfig {
     PeripheralBusTransport mode;
     DeviceEnrollmentState policy;
-    PeripheralBusTransport transport; // Physical peripheral or bus driver
-    DeviceEnrollmentState enrollment; // Mandatory discovery -> approval gate
-    bool require_actuation_approval; // Gate state-mutating writes/flashes behind policy
-    u64 offline_spool_max_bytes; // Local store-and-forward disk spool cap
+    PeripheralBusTransport transport; # Physical peripheral or bus driver
+    DeviceEnrollmentState enrollment; # Mandatory discovery -> approval gate
+    bool require_actuation_approval; # Gate state-mutating writes/flashes behind policy
+    u64 offline_spool_max_bytes; # Local store-and-forward disk spool cap
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -265,10 +265,10 @@ $enum: OracleSignatureScheme : u16 {
 $struct: LoomOracleQuorumBridgeConfig {
     OracleAggregationMath mode;
     OracleSignatureScheme policy;
-    OracleAggregationMath agg_math; // Byzantine-resistant source combiner
-    OracleSignatureScheme sig_scheme; // Quorum/threshold attestation mode
-    f64 max_round_jump_pct; // Deviation circuit breaker halting extreme spikes
-    u64 max_fact_staleness_ms; // Reject stale observations at sign/consume gate
+    OracleAggregationMath agg_math; # Byzantine-resistant source combiner
+    OracleSignatureScheme sig_scheme; # Quorum/threshold attestation mode
+    f64 max_round_jump_pct; # Deviation circuit breaker halting extreme spikes
+    u64 max_fact_staleness_ms; # Reject stale observations at sign/consume gate
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -478,10 +478,10 @@ $enum: IndexAliasState : u16 {
 $struct: LoomHybridSearchIndexEngineConfig {
     HybridRetrievalMode mode;
     IndexAliasState policy;
-    HybridRetrievalMode retrieval_mode; // Lexical, dense/sparse ANN, or RRF fusion
-    u32 fixed_shards; // Jump-hash shard count across cluster
-    bool cdc_freshness_fencing; // Fence out-of-order CDC docs by doc version
-    u64 query_timeout_ms; // Tenant query-complexity execution bound
+    HybridRetrievalMode retrieval_mode; # Lexical, dense/sparse ANN, or RRF fusion
+    u32 fixed_shards; # Jump-hash shard count across cluster
+    bool cdc_freshness_fencing; # Fence out-of-order CDC docs by doc version
+    u64 query_timeout_ms; # Tenant query-complexity execution bound
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -687,10 +687,10 @@ $enum: MessageFlowControl : u16 {
 $struct: LoomMessageBrokerBridgeConfig {
     BrokerEngineBackend mode;
     MessageFlowControl policy;
-    BrokerEngineBackend backend; // Pluggable broker runtime adapter
-    MessageFlowControl flow_state; // Per-topic/scope backpressure status
-    bool require_schema_registry_subject; // Validate payloads before commit
-    bool strict_delivery_token_identity; // Reject settlement by non-fetching worker
+    BrokerEngineBackend backend; # Pluggable broker runtime adapter
+    MessageFlowControl flow_state; # Per-topic/scope backpressure status
+    bool require_schema_registry_subject; # Validate payloads before commit
+    bool strict_delivery_token_identity; # Reject settlement by non-fetching worker
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -895,10 +895,10 @@ $enum: BounceOutcomeKind : u16 {
 $struct: LoomTransactionalMailGatewayConfig {
     MailLaneKind mode;
     BounceOutcomeKind policy;
-    MailLaneKind lane_kind; // Segregated outbound vs. inbound pipeline
-    bool forbid_execve_mime_parser; // Sandboxed pure MIME/HTML extraction
-    bool enforce_dkim_spf_dmarc; // Rotate vault DKIM keys & verify DMARC
-    bool redact_body_from_audit_meta; // Keep delivery proofs distinct from PII body
+    MailLaneKind lane_kind; # Segregated outbound vs. inbound pipeline
+    bool forbid_execve_mime_parser; # Sandboxed pure MIME/HTML extraction
+    bool enforce_dkim_spf_dmarc; # Rotate vault DKIM keys & verify DMARC
+    bool redact_body_from_audit_meta; # Keep delivery proofs distinct from PII body
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1103,10 +1103,10 @@ $enum: WebhookSubStatus : u16 {
 $struct: LoomWebhookDispatchEngineConfig {
     WebhookSigAlg mode;
     WebhookSubStatus policy;
-    WebhookSigAlg sig_alg; // Signing scheme for canonical envelopes
-    WebhookSubStatus sub_status; // Subscription breaker & disable state
-    bool block_ssrf_rfc1918_loopback; // Deny private, link-local & overlay targets
-    u64 replay_skew_window_ms; // Max clock skew & event ID dedup window
+    WebhookSigAlg sig_alg; # Signing scheme for canonical envelopes
+    WebhookSubStatus sub_status; # Subscription breaker & disable state
+    bool block_ssrf_rfc1918_loopback; # Deny private, link-local & overlay targets
+    u64 replay_skew_window_ms; # Max clock skew & event ID dedup window
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

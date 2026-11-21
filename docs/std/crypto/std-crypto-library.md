@@ -818,7 +818,7 @@ $test: "sodium_compat_vectors" {
     assert_true(ct_is_zero(&n));
     $var: $buf[u8, 4] a <- [1u8, 0u8, 0u8, 0u8];
     $var: $buf[u8, 4] b <- [2u8, 0u8, 0u8, 0u8];
-    assert_true(ct_compare(&a, &b) == -1i8);
+    assert_true(ct_compare(&a, &b) == -1I8);
     assert_true(ct_eq_u8(7u8, 7u8) == 1u8);
 }
 

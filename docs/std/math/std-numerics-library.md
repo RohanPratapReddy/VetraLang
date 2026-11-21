@@ -837,9 +837,9 @@ $test: "numerics_cmath_c23_and_complex_edges" {
 $test: "numerics_rational_distributions_and_valarray" {
     assert_eq(Rational[i64]::new(1, 3).unwrap().add(&Rational[i64]::new(1, 6).unwrap()).unwrap(), Rational[i64]::new(1, 2).unwrap());
     $var: Rational[i64] r <- Rational[i64]::from_f64_exact(0.1).unwrap();
-    assert_eq(r.num, 3602879701896397i64);
-    assert_eq(r.den, 36028797018963968i64);
-    assert_eq(Rational[i64]::from_f64_exact(3.141592653589793).unwrap().limit_denominator(1000i64), Rational[i64]::new(355, 113).unwrap());
+    assert_eq(r.num, 3602879701896397I64);
+    assert_eq(r.den, 36028797018963968I64);
+    assert_eq(Rational[i64]::from_f64_exact(3.141592653589793).unwrap().limit_denominator(1000I64), Rational[i64]::new(355, 113).unwrap());
     assert_eq(ValArray[i32]::from([1, 2, 3, 4]).shift(1).to_vec(), [2, 3, 4, 0]);
     assert_eq(ValArray[i32]::from([1, 2, 3, 4]).cshift(1).to_vec(), [2, 3, 4, 1]);
 

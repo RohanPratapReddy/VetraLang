@@ -413,7 +413,7 @@ $cls: "AsyncRedisPubSub" {
 $cls: "RedisPipeline" {
     $mtd:"set"(str name, Any value, Option[u64] ex <- None) -> &$cslf;
     $mtd:"get"(str name) -> &$cslf;
-    $mtd:"incr"(str name, i64 amount <- 1i64) -> &$cslf;
+    $mtd:"incr"(str name, i64 amount <- 1I64) -> &$cslf;
     $mtd:"hset"(str name, &$dict[str, Any] mapping) -> &$cslf;
     $mtd:"zadd"(str name, &$dict[str, f64] mapping) -> &$cslf;
     $mtd:"watch"(&$list[str] names) -> Result[$void, RedisError];
@@ -437,7 +437,7 @@ $cls: "Redis" {
     $mtd:"set"(str name, Any value, Option[u64] ex <- None, Option[u64] px <- None, bool nx <- false, bool xx <- false) -> Result[bool, RedisError];
     $mtd:"delete"(&$list[str] names) -> Result[u64, RedisError];
     $mtd:"expire"(str name, u64 time) -> Result[bool, RedisError];
-    $mtd:"incrby"(str name, i64 amount <- 1i64) -> Result[i64, RedisError];
+    $mtd:"incrby"(str name, i64 amount <- 1I64) -> Result[i64, RedisError];
     $mtd:"hset"(str name, &$dict[str, Any] mapping) -> Result[u64, RedisError];
     $mtd:"hgetall"(str name) -> Result[$dict[str, Any], RedisError];
     $mtd:"lpush"(str name, &$list[Any] values) -> Result[u64, RedisError];
@@ -1013,11 +1013,11 @@ $bench: "redis_pipeline_1000_set_commands" {
 
 ```vetra
 $test: "nosql_bson_roundtrip_and_limits" {
-    $var: $dict[str, Any] doc <- { "_id": Bson::object_id_new(), "n": 42i32, "big": 5_000_000_000i64, "tags": ["a", "b"] };
+    $var: $dict[str, Any] doc <- { "_id": Bson::object_id_new(), "n": 42I32, "big": 5_000_000_000I64, "tags": ["a", "b"] };
     $var: $buf[u8] raw <- Bson::encode(&doc, &CodecOptions { tz_awareness: "utc", uuid_representation: "standard" })?;
     $var: $dict[str, Any] back <- Bson::decode(&raw, &CodecOptions { tz_awareness: "utc", uuid_representation: "standard" })?;
-    assert_eq(back["n"], 42i32);
-    assert_eq(back["big"], 5_000_000_000i64);              # stays int64: driver keeps the narrowest type that fits at encode time
+    assert_eq(back["n"], 42I32);
+    assert_eq(back["big"], 5_000_000_000I64);              # stays int64: driver keeps the narrowest type that fits at encode time
     assert_eq(RedisClusterExt::keyslot_of(b"{user1000}.following"), RedisClusterExt::keyslot_of(b"{user1000}.followers"));   # hash tag
 }
 

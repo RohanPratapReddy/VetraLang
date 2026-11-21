@@ -2804,7 +2804,7 @@ $fn: train_tree_ensembles(&Mat[float64] X_tr, &$arr[i64] y_tr, &Mat[float64] X_t
     assert_true(rf.oob_score_.is_some());
 
     # 2. Histogram GBDT with L2 regularization, monotone constraint on feature 0 and early stopping
-    $var: $arr[i8] mono <- [1i8, 0i8, 0i8, 0i8];
+    $var: $arr[i8] mono <- [1I8, 0I8, 0I8, 0I8];
     $var: HistGradientBoostingClassifier hgb <- HistGradientBoostingClassifier::new("log_loss", 0.1, 500u, 31u, None, 20u, 1.0, 255u, None, Some(mono), None, Some(true), "loss", 0.1, 10u, 1e-7, None, Some(7u64));
     hgb.fit_async(&X_tr, &y_tr, None).await?;
     $var: Mat[float64] probs <- hgb.predict_proba(&X_te)?;
@@ -2897,7 +2897,7 @@ $test: "rf_predict_proba_rows_sum_to_one" {
 }
 
 $test: "hgb_monotone_constraint_holds" {
-    $var: $arr[i8] mono <- [1i8, 0i8];
+    $var: $arr[i8] mono <- [1I8, 0I8];
     $var: HistGradientBoostingRegressor m <- HistGradientBoostingRegressor::new("squared_error", 0.1, 100u, 31u, None, 20u, 0.0, 255u, 0.5, None, Some(mono), None, 10u, Some(2u64));
     m.fit(&X_syn, &y_syn, None)?;
     $var: $arr[float64] grid <- m.predict(&sweep_feature0_grid)?;
@@ -4576,7 +4576,7 @@ $fn: tune_and_evaluate() -> Result[float64, MlError] {
 
 ```vetra
 $test: "metrics_roc_auc_single_class_is_typed_error" {
-    $match: MlMetrics::roc_auc_score(&[1i64, 1i64, 1i64], &Mat[float64]::from_col([0.2, 0.5, 0.9]), "raise") {
+    $match: MlMetrics::roc_auc_score(&[1I64, 1I64, 1I64], &Mat[float64]::from_col([0.2, 0.5, 0.9]), "raise") {
         Err(e) => assert_eq(e, MlEvalError::ERR_MLEVAL_UNDEFINED_METRIC),
         Ok(_)  => $fail("single-class roc_auc must fail"),
     }
@@ -4584,8 +4584,8 @@ $test: "metrics_roc_auc_single_class_is_typed_error" {
 
 $test: "metrics_f1_zero_division_policy" {
     # no positive predictions: precision undefined -> zero_division decides
-    assert_eq(MlMetrics::precision_score_with(&[1i64, 0i64], &[0i64, 0i64], "binary", ZeroDivision::One), 1.0);
-    assert_eq(MlMetrics::precision_score_with(&[1i64, 0i64], &[0i64, 0i64], "binary", ZeroDivision::Zero), 0.0);
+    assert_eq(MlMetrics::precision_score_with(&[1I64, 0I64], &[0I64, 0I64], "binary", ZeroDivision::One), 1.0);
+    assert_eq(MlMetrics::precision_score_with(&[1I64, 0I64], &[0I64, 0I64], "binary", ZeroDivision::Zero), 0.0);
 }
 
 $test: "splitters_time_series_no_leakage" {

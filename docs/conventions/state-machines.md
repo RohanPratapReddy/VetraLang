@@ -575,7 +575,7 @@ $struct: $name <- "LinearMotionState"{
     float64 dt <- 0.001;                              # Simulation time step delta
 }
 
-$stmac: ($name <- "ballistic_linear_system"; $model <- non-finite continuous linear state systems){
+$stmac: ($name <- "ballistic_linear_system"; $model <- "non-finite continuous linear state systems"){
     $states: [$struct:LinearMotionState];
     $init: $struct:LinearMotionState;
 
@@ -607,7 +607,7 @@ $struct: $name <- "VanDerPolState"{
     float64 dt <- 0.0005;
 }
 
-$stmac: ($name <- "vanderpol_oscillator"; $model <- non-finite continuous non-linear state systems){
+$stmac: ($name <- "vanderpol_oscillator"; $model <- "non-finite continuous non-linear state systems"){
     $states: [$struct:VanDerPolState];
     $init: $struct:VanDerPolState;
 
@@ -742,7 +742,7 @@ $struct: $name <- "FluidQueueState"{
     float64 dt <- 0.01;
 }
 
-$stmac: ($name <- "queue_fluid_approximator"; $model <- continuously approximated non finite state systems){
+$stmac: ($name <- "queue_fluid_approximator"; $model <- "continuously approximated non finite state systems"){
     $states: [$struct:FluidQueueState];
     $init: $struct:FluidQueueState;
 
@@ -772,7 +772,7 @@ $struct: $name <- "ThermalGridCell"{
     float64 dt <- 0.001;
 }
 
-$stmac: ($name <- "heat_diffusion_mesh"; $model <- local space-time approximated non finite state systems){
+$stmac: ($name <- "heat_diffusion_mesh"; $model <- "local space-time approximated non finite state systems"){
     $states: [$struct:ThermalGridCell];
     $init: $struct:ThermalGridCell;
 
@@ -857,7 +857,7 @@ $struct: $name <- "LorenzChaoticState"{
     int64 step_count <- 0;
 }
 
-$stmac: ($name <- "lorenz_attractor"; $model <- non-linear chaotic state systems){
+$stmac: ($name <- "lorenz_attractor"; $model <- "non-linear chaotic state systems"){
     $states: [$struct:LorenzChaoticState];
     $init: $struct:LorenzChaoticState;
 

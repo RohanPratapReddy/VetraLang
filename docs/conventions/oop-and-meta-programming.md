@@ -666,7 +666,7 @@ $var: f64 e <- M[1, 2];                                            # multi-axis 
 
 # Inference without turbofish (rule 5)
 $fn:"larger"[T: Ord](T a, T b) -> T { $ret a > b ? a : b; }
-$var: i64 m <- larger(3i64, 9i64);                                 # T inferred
+$var: i64 m <- larger(3I64, 9I64);                                 # T inferred
 $var: i64 n <- larger[i64](3, 9);                                  # T explicit
 
 # Statement start (rule 3)

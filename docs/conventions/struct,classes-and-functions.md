@@ -1332,7 +1332,7 @@ $buf: $name <- "univ_buf" <- BUF[Universal:2048];
 
 ## 13.3 Buffer Shift, Rotate, and Clock Operations
 
-```vetra
+```vetra fragment
 # Buffer shift operators
 rx_stream <&s 1;        # bitwise left shift
 rx_stream <<&s 2;       # value left shift inside buffer

@@ -465,9 +465,9 @@ at $env:$path::$default <- "std.file.columnar" get { "ArrowTable", "ParquetWrite
 
 $async $fn:"events_roundtrip"(ArrowTable events) -> Result[u64, ParquetArrowError] {
     $var: ParquetWriteOptions po <- ParquetWriteOptions {
-        codec: ParquetCompression::Zstd, compression_level: Some(5i32),
+        codec: ParquetCompression::Zstd, compression_level: Some(5I32),
         row_group_rows: 500_000usize, write_bloom_filter: true, bloom_filter_fpp: 0.01,
-        sorting_columns: Some([SortingColumn { column_idx: 0i32, descending: false, nulls_first: false }])
+        sorting_columns: Some([SortingColumn { column_idx: 0I32, descending: false, nulls_first: false }])
     };
     $var: $list[string] files <- $await DatasetScanner::write_dataset(&events, "out/events",
         DatasetWriteOptions { partitioning: PartitionFlavor::Hive, partition_cols: ["year", "month"], parquet: po,

@@ -539,10 +539,10 @@ $test: "float_roundtrip_shortest" {
 }
 
 $test: "from_chars_rejects_plus_and_whitespace" {
-    $var: i32 v <- 7i32;
+    $var: i32 v <- 7I32;
     $var: $arr[u8, 3] txt <- [0x2Bu8, 0x31u8, 0x32u8];             # "+12"
     $var: FromCharsResult r <- from_chars_int(&txt[0], &txt[3], &mut v, 10);
-    $assert(!r.ok && v == 7i32);
+    $assert(!r.ok && v == 7I32);
 }
 
 $test: "mid_codepoint_slice_is_error" {

@@ -26,23 +26,16 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
+$buf[uint8:4096] iobuf;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 i <- 0;
-    $var: int64 j <- 0;
-    $var: int64 s <- 0;
-    $while (i < 10) {
-        j <- 0;
-        $while (j < 10) {
-            j <- j + 1;
-            $if (j % 2 == 0) { $continue; }
-            $if (j > 7) { $break; }
-            s <- s + i * j;
-        }
-        i" <- i + 1;
-        $if (i == 8) { $break; }
+    $var: int64 total <- 0;
+    $var: int64 n <- 0;
+    $while (1)] {
+        n <- $sys_read(0, iobuf, 4096);
+        $if (n <= 0) { $break; }
+        total <- total + n;
     }
-    put_i64(s); put_nl();
-    put_i64(i); put_nl();
-    put_i64(j); put_nl();
+    put_i64(total);
+    put_nl();
     $ret 0;
 }

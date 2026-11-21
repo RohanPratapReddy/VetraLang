@@ -2422,7 +2422,7 @@ $fn:"example_ckks_encrypted_dot_product"() -> Result[$void, FheError] {
     $var: OsCsprng rng <- OsCsprng::new();
     $var: CkksContext ctx <- CkksContext::with_params(RlweParams::preset_ckks_16384())?;
     $var: (RlweSecretKey sk, RlwePublicKey pk, RlweRelinKeys rk) <-- ctx.keygen(&mut rng).await?;
-    $var: RlweGaloisKeys gk <- RlweKeyChain::gen_galois_keys(&sk, &[1i32, 2i32, 4i32, 8i32], &mut rng).await?;
+    $var: RlweGaloisKeys gk <- RlweKeyChain::gen_galois_keys(&sk, &[1I32, 2I32, 4I32, 8I32], &mut rng).await?;
 
     $var: $list[f64] x <- [0.5, -1.25, 2.0, 3.5, 0.0, 1.0, -0.75, 4.0];
     $var: $list[f64] w <- [1.0, 2.0, -1.0, 0.5, 9.0, 0.25, 4.0, -2.0];       # model weights kept by the server (plaintext)
@@ -2435,7 +2435,7 @@ $fn:"example_ckks_encrypted_dot_product"() -> Result[$void, FheError] {
     # sum the 8 slots with log2(8) = 3 rotate+add steps
     $var: RlweCiphertext acc <- prod_r;
     for step from 0 to 3 {
-        $var: RlweCiphertext rot <- ctx.rotate(&gk, &acc, (1i32 << step)).await?;
+        $var: RlweCiphertext rot <- ctx.rotate(&gk, &acc, (1I32 << step)).await?;
         acc <- ctx.eval_add(&acc, &rot)?;
     }
 
@@ -2584,18 +2584,18 @@ $test: "groth16_and_bfv_roundtrip_smoke" {
     $var: OsCsprng rng <- OsCsprng::new();
     $var: BfvContext bfv <- BfvContext::new(4096u, 65537u64)?;
     $var: (RlweSecretKey sk, RlwePublicKey pk, RlweRelinKeys rk) <-- bfv.keygen(&mut rng).await?;
-    $var: RlweCiphertext ct_a <- bfv.encrypt_i64(&pk, &[10i64, 20i64], &mut rng).await?;
-    $var: RlweCiphertext ct_b <- bfv.encrypt_i64(&pk, &[32i64, 22i64], &mut rng).await?;
+    $var: RlweCiphertext ct_a <- bfv.encrypt_i64(&pk, &[10I64, 20I64], &mut rng).await?;
+    $var: RlweCiphertext ct_b <- bfv.encrypt_i64(&pk, &[32I64, 22I64], &mut rng).await?;
     $var: RlweCiphertext ct_sum <- bfv.add_ct(&ct_a, &ct_b)?;
     $var: $list[i64] out <- bfv.decrypt_i64(&sk, &ct_sum)?;
-    assert_eq(out[0], 42i64);
-    assert_eq(out[1], 42i64);
+    assert_eq(out[0], 42I64);
+    assert_eq(out[1], 42I64);
     # multiplication needs relinearization before the next operation
     $var: RlweCiphertext prod <- bfv.mul_relin(&rk, &ct_a, &ct_b).await?;
     $var: $list[i64] pout <- bfv.decrypt_i64(&sk, &prod)?;
-    assert_eq(pout[0], 320i64);
-    assert_eq(pout[1], 440i64);
-    assert_true(bfv.noise_budget_bits(&sk, &prod)? > 0i32);
+    assert_eq(pout[0], 320I64);
+    assert_eq(pout[1], 440I64);
+    assert_true(bfv.noise_budget_bits(&sk, &prod)? > 0I32);
 }
 
 $test: "garbled_and_gate_two_party" {

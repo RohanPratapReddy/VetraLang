@@ -1425,7 +1425,7 @@ $flowchart: "deploy_workflow"(ReleaseArtifact art) -> DeployStatus {
     } -?[security_ok === false]->> $jump(@abort_deploy);
 
     # Suspend execution cleanly until operator signals resume
-    @security_checks ->> $gate: "prod_approval"($timeout <- 30min) {
+    @security_checks ->> $gate: "prod_approval"($timeout <- 30Min) {
         $on_approved: ->> @rollout_k8s { k8s.apply(art); } ->> $ret(DeployStatus::Succeeded);
         $on_timeout:  ->> $jump(@abort_deploy);
     };
@@ -1650,7 +1650,7 @@ $var: RemovableHandle h_sw <- fc_hooks.register_switch_variant_hook("adaptive_ro
 | LangGraph | `StateGraph(S).add_node(...).add_conditional_edges(...)` | `$flowchart` with `-?[guard]->>` edges; `FlowchartBuilder` for programmatic construction |
 | Airflow | `a >> [b, c] >> d` | `@a ++>> (@b, @c) >>++ @d` |
 | AWS Step Functions | `"Retry":[{"ErrorEquals":["States.TaskFailed"],"MaxAttempts":3}]` | `-!>[TransientNetErr] ->> $retry($attempts <- 3; $backoff_ms <- 25)` |
-| Camunda / BPMN | user task awaiting approval | `$gate: "prod_approval"($timeout <- 30min)` + `resume_gate` |
+| Camunda / BPMN | user task awaiting approval | `$gate: "prod_approval"($timeout <- 30Min)` + `resume_gate` |
 | Feature-flag rollout (LaunchDarkly, Argo Rollouts canary) | weighted canary | `$weights: { "simd_fast": 95%, "canary_ml": 5% }` |
 | C++ Taskflow | `tf::Taskflow; A.precede(B)` | `@A ->> @B` compiled to `$pl` |
 | Rust `dagrs` / Java `CompletableFuture.allOf` | fan-out/join | `++>>` / `>>++ $join(JoinMode::WaitAll)` |

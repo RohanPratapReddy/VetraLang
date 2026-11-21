@@ -723,7 +723,7 @@ Every buffer container operates either asynchronously on events or synchronously
 | **8** | **`FILO`** | First In Last Out | Bottom element retained until all newer items drain | Scoped stack frames, nested transactions |
 | **9** | **`Universal`** | Bidirectional Universal | Runtime-switchable SISO/SIPO/PIPO/PISO + left/right shift/rotate | General SIMD staging, protocol adapters |
 
-```vetra
+```vetra fragment
 BUF[SISO:float32:64]  delay_line;
 BUF[SIPO:uint8:8]     spi_rx_deser;
 BUF[PIPO:bool:32]     lane_valid_latch;

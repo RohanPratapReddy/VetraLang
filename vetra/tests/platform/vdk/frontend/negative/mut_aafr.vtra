@@ -1,12 +1,22 @@
-$buf[uint8:4096] iobuf;
-$fn:"main"(int64 argc, ptr argv) -> int64 {
+$fn:"slen"(ptr s) -> int64 {
     $var: int64 n <- 0;
-    $var: int64 off <- 0;
-    $var: int64 w <- 0;
-    $while (1) {
-        n <- $sys_read(0, iobuf, 4096);
-        $if (n <= 0) { $break; }
-        off <- 0;
-        $while (off < n) {
-            w <- $sys_write(1, iobuf + off, n - off);
-            $if (w
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $ret n
+}
+$fn:"puts"(ptr s) -> int64 {
+    $ret $sys_write(1, s, slen(s));
+}
+$fn:"eputs"(ptr s) -> int64 {
+    $ret $sys_write(2, s, slen(s));
+}
+$fn:"dv"(int64 a, int64 b) -> int64 { $ret a // b; }
+$fn:"md"(int64 a, int64 b) -> int64 { $ret a % b; }
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 zero <- 0;
+    $var: int64 mn <- -9223372036854775807 - 1;
+    $var: int64 m1 <- -1;
+    puts("before\n");
+    dv(-5, zero);
+    puts("after\n");
+    $ret 0;
+}

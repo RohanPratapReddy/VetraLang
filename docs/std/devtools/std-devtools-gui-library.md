@@ -628,11 +628,11 @@ $struct: Counter { i64 value; bool loading; }
 $enum: CounterMsg { Inc, Dec, LoadSaved, Loaded(i64) }
 
 $impl: UiProgram[CounterMsg] for Counter {
-    $fn:"init"() -> (Counter, Cmd[CounterMsg]) { $ret (Counter { value: 0i64, loading: false }, Cmd::perform(load_saved_async().map(CounterMsg::Loaded))); }
+    $fn:"init"() -> (Counter, Cmd[CounterMsg]) { $ret (Counter { value: 0I64, loading: false }, Cmd::perform(load_saved_async().map(CounterMsg::Loaded))); }
     $fn:"update"(CounterMsg msg) -> Cmd[CounterMsg] {
         $match (msg) {
-            CounterMsg::Inc       => { $cslf.value += 1i64; },
-            CounterMsg::Dec       => { $cslf.value -= 1i64; },
+            CounterMsg::Inc       => { $cslf.value += 1I64; },
+            CounterMsg::Dec       => { $cslf.value -= 1I64; },
             CounterMsg::LoadSaved => { $cslf.loading = true; $ret Cmd::perform(load_saved_async().map(CounterMsg::Loaded)); },
             CounterMsg::Loaded(v) => { $cslf.value = v; $cslf.loading = false; }
         }

@@ -55,10 +55,10 @@ $enum: BreakerTripState : u16 {
 $struct: LoomGatekeeperLimiterConfig {
     RateLimitAlgorithm mode;
     BreakerTripState policy;
-    RateLimitAlgorithm algorithm; // Admission shaping algorithm
-    BreakerTripState breaker_state; // Circuit isolation FSM state
-    bool hierarchical_strict_min; // Take min limit across Global->Org->Scope->Caller
-    bool separate_honest_counter_vs_alarm; // Never distort usage counts when throttled
+    RateLimitAlgorithm algorithm; # Admission shaping algorithm
+    BreakerTripState breaker_state; # Circuit isolation FSM state
+    bool hierarchical_strict_min; # Take min limit across Global->Org->Scope->Caller
+    bool separate_honest_counter_vs_alarm; # Never distort usage counts when throttled
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -269,10 +269,10 @@ $enum: DiscoveryConsistency : u16 {
 $struct: LoomServiceRegistryRouterConfig {
     RouteMatchKind mode;
     DiscoveryConsistency policy;
-    RouteMatchKind match_kind; // Dispatch matching semantics
-    DiscoveryConsistency consistency; // Control vs. local snapshot backing store
-    bool separate_phonebook_vs_auth; // Discovery never overrides signed policy
-    bool hide_internal_topology; // Map external URL <-> internal coordinate invisibly
+    RouteMatchKind match_kind; # Dispatch matching semantics
+    DiscoveryConsistency consistency; # Control vs. local snapshot backing store
+    bool separate_phonebook_vs_auth; # Discovery never overrides signed policy
+    bool hide_internal_topology; # Map external URL <-> internal coordinate invisibly
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -482,10 +482,10 @@ $enum: AuthPopulationMode : u16 {
 $struct: LoomGatewayProxyRelayConfig {
     ProxyRoleKind mode;
     AuthPopulationMode policy;
-    ProxyRoleKind role_kind; // Gateway/relay structural posture
-    AuthPopulationMode auth_mode; // Incoming client identity model
-    bool zero_knowledge_blind_relay; // Relay ciphertext only without decryption keys
-    bool audit_loopback_listeners; // Reject accidental wildcard 0.0.0.0 binds
+    ProxyRoleKind role_kind; # Gateway/relay structural posture
+    AuthPopulationMode auth_mode; # Incoming client identity model
+    bool zero_knowledge_blind_relay; # Relay ciphertext only without decryption keys
+    bool audit_loopback_listeners; # Reject accidental wildcard 0.0.0.0 binds
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -696,10 +696,10 @@ $enum: WireHandshakeSuite : u16 {
 $struct: LoomWireTransportCodecConfig {
     WireTransportMedia mode;
     WireHandshakeSuite policy;
-    WireTransportMedia media; // Physical/logical transport carrier
-    WireHandshakeSuite suite; // Cryptographic handshake & pinning mode
-    u32 max_frame_bytes; // Hard cap defending against memory exhaustion
-    bool jcs_protobuf_canonical_parity; // Mandate identical digest across JCS & Proto
+    WireTransportMedia media; # Physical/logical transport carrier
+    WireHandshakeSuite suite; # Cryptographic handshake & pinning mode
+    u32 max_frame_bytes; # Hard cap defending against memory exhaustion
+    bool jcs_protobuf_canonical_parity; # Mandate identical digest across JCS & Proto
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -910,10 +910,10 @@ $enum: LocalIpcBypassMode : u16 {
 $struct: LoomRpcIpcContractLayerConfig {
     RpcCallPattern mode;
     LocalIpcBypassMode policy;
-    RpcCallPattern pattern; // Call interaction topology
-    LocalIpcBypassMode ipc_mode; // Forbid-direct-dial routed kernel IPC
-    u64 blobref_externalize_bytes; // Control envelope limit pushing bulk to data plane
-    bool embedded_proto_descriptors; // Bundle compiled descriptors for reflection/lint
+    RpcCallPattern pattern; # Call interaction topology
+    LocalIpcBypassMode ipc_mode; # Forbid-direct-dial routed kernel IPC
+    u64 blobref_externalize_bytes; # Control envelope limit pushing bulk to data plane
+    bool embedded_proto_descriptors; # Bundle compiled descriptors for reflection/lint
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1122,10 +1122,10 @@ $enum: OverlayPathPriority : u16 {
 $struct: LoomMeshTopologyManagerConfig {
     TopologyFamilyKind mode;
     OverlayPathPriority policy;
-    TopologyFamilyKind family; // Chosen graph family across A1-E6 catalog
-    OverlayPathPriority preferred_path; // Transport priority order
-    bool isolate_mgmt_vs_workload_wg; // Separate wg-mgmt from workload overlay
-    bool allow_dynamic_nft_sets; // Enable atomic netfilter peer allowlisting
+    TopologyFamilyKind family; # Chosen graph family across A1-E6 catalog
+    OverlayPathPriority preferred_path; # Transport priority order
+    bool isolate_mgmt_vs_workload_wg; # Separate wg-mgmt from workload overlay
+    bool allow_dynamic_nft_sets; # Enable atomic netfilter peer allowlisting
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1333,10 +1333,10 @@ $enum: DnssecRolloverPhase : u16 {
 $struct: LoomAuthorityDnsSteeringConfig {
     DnsSteeringFilterKind mode;
     DnssecRolloverPhase policy;
-    DnssecRolloverPhase dnssec_phase; // Automated 90-day ZSK pre-publish stage
-    bool enable_lkg_signed_boot; // Boot cold from last-known-good signed snapshot
-    bool split_horizon_internal_vs_edge; // Separate internal mesh names from public
-    u32 rrl_responses_per_sec; // Amplification rate-limit token rate
+    DnssecRolloverPhase dnssec_phase; # Automated 90-day ZSK pre-publish stage
+    bool enable_lkg_signed_boot; # Boot cold from last-known-good signed snapshot
+    bool split_horizon_internal_vs_edge; # Separate internal mesh names from public
+    u32 rrl_responses_per_sec; # Amplification rate-limit token rate
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1546,10 +1546,10 @@ $enum: PurgeSelectorKind : u16 {
 $struct: LoomCdnOriginShieldEngineConfig {
     CdnRevalidationMode mode;
     PurgeSelectorKind policy;
-    CdnRevalidationMode reval_mode; // Fail-safe origin check posture
-    u64 purge_generation; // Monotonic gap-checked purge sequence
-    bool enable_origin_shield_collapse; // Singleflight cache misses through shield tier
-    bool tenant_scoped_cache_keys; // Prevent cross-tenant poisoning/side-channels
+    CdnRevalidationMode reval_mode; # Fail-safe origin check posture
+    u64 purge_generation; # Monotonic gap-checked purge sequence
+    bool enable_origin_shield_collapse; # Singleflight cache misses through shield tier
+    bool tenant_scoped_cache_keys; # Prevent cross-tenant poisoning/side-channels
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1756,10 +1756,10 @@ $enum: ResolverGateState : u16 {
 $struct: LoomEgressDlpPolicyGuardConfig {
     EgressRuleDefault mode;
     ResolverGateState policy;
-    EgressRuleDefault default_rule; // Hard kernel nftables outbound posture
-    ResolverGateState resolver_gate; // HA external DNS health gate
-    bool enforce_dns_to_connect_pin; // Block raw IP connect skipping audited DNS
-    bool enable_inline_dlp_canary_scan; // Inspect outbound streams for secrets/canaries
+    EgressRuleDefault default_rule; # Hard kernel nftables outbound posture
+    ResolverGateState resolver_gate; # HA external DNS health gate
+    bool enforce_dns_to_connect_pin; # Block raw IP connect skipping audited DNS
+    bool enable_inline_dlp_canary_scan; # Inspect outbound streams for secrets/canaries
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -1965,10 +1965,10 @@ $enum: CanaryArtifactKind : u16 {
 $struct: LoomDecoyDeceptionTripwireConfig {
     DecoyInteractionTier mode;
     CanaryArtifactKind policy;
-    DecoyInteractionTier interaction; // Deception realism & sandbox isolation depth
-    bool hard_egress_blackhole; // Verify zero outbound/lateral escape packets
-    bool first_packet_immediate_alert; // Bypass statistical windows -> immediate SEV_CRITICAL
-    u8 containment_probes_required; // 5 automated breakout probes prior to arm
+    DecoyInteractionTier interaction; # Deception realism & sandbox isolation depth
+    bool hard_egress_blackhole; # Verify zero outbound/lateral escape packets
+    bool first_packet_immediate_alert; # Bypass statistical windows -> immediate SEV_CRITICAL
+    u8 containment_probes_required; # 5 automated breakout probes prior to arm
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -2173,10 +2173,10 @@ $enum: ResilientUploadMode : u16 {
 $struct: LoomResilientClientSdkConfig {
     ClientCredentialFlow mode;
     ResilientUploadMode policy;
-    ClientCredentialFlow auth_flow; // Dual client population auth workflow
-    str single_public_origin; // One external origin hiding all internal nodes
-    u64 webhook_skew_tolerance_ms; // Max clock skew when checking webhook signatures
-    bool zero_secret_local_keyring; // Store credentials in OS keyring / 0600 cache
+    ClientCredentialFlow auth_flow; # Dual client population auth workflow
+    str single_public_origin; # One external origin hiding all internal nodes
+    u64 webhook_skew_tolerance_ms; # Max clock skew when checking webhook signatures
+    bool zero_secret_local_keyring; # Store credentials in OS keyring / 0600 cache
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -2381,10 +2381,10 @@ $enum: CoLocationIsolationTier : u16 {
 $struct: LoomMultiPlaneIpcBridgeConfig {
     PolyglotLaneRole mode;
     CoLocationIsolationTier policy;
-    PolyglotLaneRole lane_role; // 4-lane runtime separation posture
-    bool forbid_direct_cross_lane_dial; // Enforce 100% traffic via audited IPC kernel
-    u32 socket_mode_octal; // 0660/0750 strict tmpfs UNIX socket permissions
-    bool forbid_parser_subprocess_exec; // Zero-tolerance no-execve rule in decoders
+    PolyglotLaneRole lane_role; # 4-lane runtime separation posture
+    bool forbid_direct_cross_lane_dial; # Enforce 100% traffic via audited IPC kernel
+    u32 socket_mode_octal; # 0660/0750 strict tmpfs UNIX socket permissions
+    bool forbid_parser_subprocess_exec; # Zero-tolerance no-execve rule in decoders
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -2592,10 +2592,10 @@ $enum: FirewallChainType : u16 {
 $struct: LoomNetworkServicesDataPlaneConfig {
     NetworkMigrationClass mode;
     FirewallChainType policy;
-    NetworkMigrationClass mig_class; // DB network schema evolution risk tier
-    bool forbid_unsanctioned_cross_scope; // Assert no route bridges isolated enclaves
-    bool use_outbox_cdc_sync; // Propagate net changes to cache & projection feed
-    str sole_writer_schema; // Locked schema namespace rejecting peer writes
+    NetworkMigrationClass mig_class; # DB network schema evolution risk tier
+    bool forbid_unsanctioned_cross_scope; # Assert no route bridges isolated enclaves
+    bool use_outbox_cdc_sync; # Propagate net changes to cache & projection feed
+    str sole_writer_schema; # Locked schema namespace rejecting peer writes
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -2802,10 +2802,10 @@ $enum: UridTierBand : u16 {
 $struct: LoomNetworkRegistrarDataPlaneConfig {
     RegistrarStorageMode mode;
     UridTierBand policy;
-    RegistrarStorageMode storage_mode; // Local WAL autonomy vs. HA consensus KV
-    UridTierBand urid_band; // Tier-banded numeric allocation pool
-    bool hmac_chain_elevation_ledger; // Seal role/privilege promotions monotonically
-    u64 plan_revision; // Contiguous routing plan rollback version
+    RegistrarStorageMode storage_mode; # Local WAL autonomy vs. HA consensus KV
+    UridTierBand urid_band; # Tier-banded numeric allocation pool
+    bool hmac_chain_elevation_ledger; # Seal role/privilege promotions monotonically
+    u64 plan_revision; # Contiguous routing plan rollback version
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -3012,10 +3012,10 @@ $enum: EdgeExposureRouteState : u16 {
 $struct: LoomEdgeIngressXdsGatewayConfig {
     WafInspectionMode mode;
     EdgeExposureRouteState policy;
-    WafInspectionMode waf_mode; // Embedded L7 WAF inspection posture
-    u64 xds_snapshot_version; // Compiled Envoy/proxy xDS revision
-    bool strip_spoofed_internal_hdrs; // Drop untrusted X-Internal/routing headers
-    bool enable_two_tier_ratelimit; // Combine local token bucket + global cache
+    WafInspectionMode waf_mode; # Embedded L7 WAF inspection posture
+    u64 xds_snapshot_version; # Compiled Envoy/proxy xDS revision
+    bool strip_spoofed_internal_hdrs; # Drop untrusted X-Internal/routing headers
+    bool enable_two_tier_ratelimit; # Combine local token bucket + global cache
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -3225,10 +3225,10 @@ $enum: PromotionSandboxState : u16 {
 $struct: LoomNatRelayPromotionEngineConfig {
     RelayWireFraming mode;
     PromotionSandboxState policy;
-    RelayWireFraming framing; // Active external relay transport protocol
-    PromotionSandboxState promotion_state; // Neutral promotion lifecycle state
-    bool enable_xdp_fast_path; // Use XDP/BPF UDP packet redirect with userspace fallback
-    u64 per_alloc_bps_cap; // Strict token bucket bandwidth limit per tunnel
+    RelayWireFraming framing; # Active external relay transport protocol
+    PromotionSandboxState promotion_state; # Neutral promotion lifecycle state
+    bool enable_xdp_fast_path; # Use XDP/BPF UDP packet redirect with userspace fallback
+    u64 per_alloc_bps_cap; # Strict token bucket bandwidth limit per tunnel
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -3436,10 +3436,10 @@ $enum: SidecarLocalDnsAction : u16 {
 $struct: LoomWireGuardMeshSidecarConfig {
     OverlayPathState mode;
     SidecarLocalDnsAction policy;
-    OverlayPathState path_state; // Current encrypted overlay transport posture
-    SidecarLocalDnsAction dns_mode; // Per-host stub DNS split-horizon policy
-    str overlay_iface_name; // Workload interface name separated from mgmt
-    i64 clock_offset_threshold_ms; // Host clock drift alert & fencing threshold
+    OverlayPathState path_state; # Current encrypted overlay transport posture
+    SidecarLocalDnsAction dns_mode; # Per-host stub DNS split-horizon policy
+    str overlay_iface_name; # Workload interface name separated from mgmt
+    i64 clock_offset_threshold_ms; # Host clock drift alert & fencing threshold
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -3645,10 +3645,10 @@ $enum: AnycastDrainSequence : u16 {
 $struct: LoomBgpAnycastSpeakerConfig {
     AnycastSpeakerEngine mode;
     AnycastDrainSequence policy;
-    AnycastSpeakerEngine speaker_kind; // Supervised BGP routing speaker daemon
-    bool require_rpki_roa_prefix_guard; // Block announcement of unowned/private prefixes
-    bool enable_bfd_subsecond; // Use hardware BFD for peer link loss detection
-    u64 ecmp_graceful_restart_ms; // Keep forwarding plane alive across daemon reload
+    AnycastSpeakerEngine speaker_kind; # Supervised BGP routing speaker daemon
+    bool require_rpki_roa_prefix_guard; # Block announcement of unowned/private prefixes
+    bool enable_bfd_subsecond; # Use hardware BFD for peer link loss detection
+    u64 ecmp_graceful_restart_ms; # Keep forwarding plane alive across daemon reload
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

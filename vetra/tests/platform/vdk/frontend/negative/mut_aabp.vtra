@@ -20,22 +20,18 @@ $fn:"put_i64"(int64 v) -> int64 {
         i <- i - 1;
         v <- q;
     }
-    $if (neg == 1) { store_u8(/?numbuf + i, 45); i <- i - 1; }
+    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
     $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$buf[uint8:64] m;
+$fn:"a"(int64 x) -> int64 { $ret b(x + 1) * 2; }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    store_i64(m, -1);
-    put_i64(load_i64(m)); put_nl();
-    store_i64(m + 8, 9223372036854775807);
-    put_i64(load_i64(m + 8)); put_nl();
-    store_i64(m + 16, 0x8000000000000000);
-    put_i64(load_i64(m + 16)); put_nl();
-    store_i64(m + 25, 1234567890123);
-    put_i64(load_i64(m + 25)); put_nl();
-    put_i64(load_i64(m + 8) + load_i64(m)); put_nl();
+    put_i64(a(1)); put_nl();
+    put_i64(d(5)); put_nl();
     $ret 0;
 }
+$fn:"b"(int64 x) -> int64 { $ret c("x + 1) + 1; }
+$fn:"c"(int64 x) -> int64 { $ret x * 10; }
+$fn:"d"(int64 x) -> int64 { $ret a(x) + c(x); }

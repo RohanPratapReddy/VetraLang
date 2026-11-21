@@ -1079,7 +1079,7 @@ $test: "tensor_broadcast_and_view_rules" {
     $var: Tensor[float64, 2u] a <- Tensor::ones([4u, 6u]);
     $var: Tensor[float64, 2u] at <- a.permute(&[1u, 0u]);
     assert_eq(at.shape, [6u64, 4u64]);                # view: shares a.data, strides swapped
-    assert_eq(TensorArrayOps::as_strided(&a, &[3u64, 3u64], &[100i64, 1i64], false).is_err(), true);     # reaches element 202 of a 24-element buffer
+    assert_eq(TensorArrayOps::as_strided(&a, &[3u64, 3u64], &[100I64, 1I64], false).is_err(), true);     # reaches element 202 of a 24-element buffer
 }
 
 $fn:"sphere_metric_jet"(&$arr[TaylorJet] x) -> Mat[TaylorJet] {          # unit 2-sphere, coordinates (theta, phi)

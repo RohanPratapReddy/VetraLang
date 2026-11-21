@@ -235,6 +235,7 @@ $fn:"cv_asg_pos"() -> int64 {
             $else { $if (d == 0) {
                 $if (cv_teq_at(j, ";")) { $ret 0 - 1; }
                 $if (cv_teq_at(j, "<-")) { $ret j as int64; }
+                $if ((cv_teq_at(j, "++") || cv_teq_at(j, "--")) && j + 1 < fl_stat[0] && cv_teq_at(j + 1, ";")) { $ret j as int64; }
                 cv_c[0] <- j; op <- cv_assign_op(); cv_c[0] <- old;
                 $if (op != 0) { $ret j as int64; }
             } } }
@@ -272,15 +273,21 @@ $fn:"cv_mem_assign"(uint64 parent) -> bool {
     $if (cv_is("<-")) {
         cv_adv(); cv_expr(1, vt, node);
         cv_store_result(addr, vt);
+    } $else { $if (cv_is("++") || cv_is("--")) {
+        op <- 1; $if (cv_is("--")) { op <- 2; }
+        cv_adv();
+        old <- cv_op1(addr, vt, "load.n");
+        cv_set(1, 1, vt);
+        cv_apply(op, 0, old, vt, node);
+        cv_store_result(addr, vt);
     } $else {
         op <- cv_assign_op();
         $if (op == 0) { cv_fail("assignment form not in the converted subset"); $ret true; }
         cv_adv();
         old <- cv_op1(addr, vt, "load.n");
-        cv_expr(1, vt, node);
-        cv_apply(op, 0, old, vt, node);
+        cv_compound(op, old, vt, node, 0);
         cv_store_result(addr, vt);
-    }
+    } }
     cv_expect(";");
     $ret true;
 }

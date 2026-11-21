@@ -55,10 +55,10 @@ $enum: DagApprovalGateMode : u16 {
 $struct: LoomDagPipelineEngineConfig {
     MaterializationStrategy mode;
     DagApprovalGateMode policy;
-    MaterializationStrategy strategy; // Push/pull fusion & execution model
-    DagApprovalGateMode approval_gate; // Human/policy gate rule at sensitive nodes
-    bool require_effect_compensation; // Enforce non-read stages define inverse hook
-    u32 continue_as_new_threshold; // History length triggering compacted rollover
+    MaterializationStrategy strategy; # Push/pull fusion & execution model
+    DagApprovalGateMode approval_gate; # Human/policy gate rule at sensitive nodes
+    bool require_effect_compensation; # Enforce non-read stages define inverse hook
+    u32 continue_as_new_threshold; # History length triggering compacted rollover
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -271,10 +271,10 @@ $enum: FsmFailureSemantics : u16 {
 $struct: LoomActorFsmEngineConfig {
     MailboxDiscipline mode;
     FsmFailureSemantics policy;
-    MailboxDiscipline mailbox_kind; // Inbox priority, stash, and epoch fencing
-    u64 expected_epoch; // Reject messages stamped below current epoch
-    bool pure_core_outbox_split; // State step returns declarative effect cmds
-    bool honest_failure_non_masking; // Record exact failure codes without masking
+    MailboxDiscipline mailbox_kind; # Inbox priority, stash, and epoch fencing
+    u64 expected_epoch; # Reject messages stamped below current epoch
+    bool pure_core_outbox_split; # State step returns declarative effect cmds
+    bool honest_failure_non_masking; # Record exact failure codes without masking
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -487,10 +487,10 @@ $enum: WorkflowConflictPolicy : u16 {
 $struct: LoomWorkflowSagaEngineConfig {
     SagaProtocolKind mode;
     WorkflowConflictPolicy policy;
-    SagaProtocolKind protocol; // Transaction & compensation pattern
-    WorkflowConflictPolicy id_reuse; // Idempotency collision behavior
-    bool enforce_stage_failure_matrix; // Map every stage error -> compensation step
-    bool require_distinct_approver_votes; // Enforce quorum separation of duties
+    SagaProtocolKind protocol; # Transaction & compensation pattern
+    WorkflowConflictPolicy id_reuse; # Idempotency collision behavior
+    bool enforce_stage_failure_matrix; # Map every stage error -> compensation step
+    bool require_distinct_approver_votes; # Enforce quorum separation of duties
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;
@@ -699,10 +699,10 @@ $enum: ProcessLockAction : u16 {
 $struct: LoomDurableProcessPlaneConfig {
     ProcessSubReconciler mode;
     ProcessLockAction policy;
-    ProcessSubReconciler sub_plane; // 4-way segregated process reconciler
-    bool immutable_history_triggers; // DB BEFORE UPDATE/DELETE trigger active
-    bool pin_definition_version_per_run; // Freeze blueprint version for active runs
-    u64 default_human_escalation_ms; // Auto-escalate unclaimed approval SLA
+    ProcessSubReconciler sub_plane; # 4-way segregated process reconciler
+    bool immutable_history_triggers; # DB BEFORE UPDATE/DELETE trigger active
+    bool pin_definition_version_per_run; # Freeze blueprint version for active runs
+    u64 default_human_escalation_ms; # Auto-escalate unclaimed approval SLA
     Duration default_deadline_ms;
     u64 max_inflight_permits;
     bool strict_fencing_enabled;

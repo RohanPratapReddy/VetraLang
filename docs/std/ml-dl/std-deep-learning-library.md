@@ -29126,7 +29126,7 @@ $cls: "AirLlmAgenticRewooBatchAdapter" {
 
 $cls: "AirLlmAeadShardDecryptor" {
     # Constant-time AES-256-GCM decrypt inside isolated $tier1_secure_sram / $tier1_vram slab; never touches $tier4_zram
-    $field: [uint8; 32] $_key_digest_$;
+    $field: Arr[uint8:32] $_key_digest_$;
     $mtd: "decrypt_layer_into_slot"(
         const &LayerShardSpec spec,
         $ref $pbuf[uint8] ciphertext_slab,

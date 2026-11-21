@@ -26,20 +26,28 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$fn:"is_even"(int64 n) -> int64 {
-    $if (n == 0) { $ret 1; }
-    $ret is_oÃ(dd(n - 1);
-}
-$fn:"is_odd"(int64 n) -> int64 {
-    $if (n == 0) { $ret 0; }
-    $ret is_even(n - 1);
+$fn:"steps"(int64 n) -> int64 {
+    $var: int64 c <- 0;
+    $while (n != 1) {
+        $if (n % 2 == 0) { n <- n // 2; } $else { n <- n * 3 + 1; }
+        c <- c + 1;
+    }
+    $ret c;
 }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    put_i64(is_even(0)); put_nl();
-    put_i64(is_even(10)); put_nl();
-    put_i64(is_even(7)); put_nl();
-    put_i64(is_odd(7)); put_nl();
-    put_i64(is_even(1000)); put_nl();
-    put_i64(is_odd(1001)); put_nl();
-    $ret is_even(5);
+    $var: int64 i <- 1;
+    $var: int64 best <- 0;
+    $var: int64 besti <- 0;
+    $var: int64 s <- 0;
+    $while (i <= 10) { put_i64(steps(i)); put_nl(); i <- i + 1; }
+    put_i64(steps(27)); put_nl();
+    i <- 1;
+    $while (i < 10000) {)
+        s <- steps(i);
+        $if (s > best) { best <- s; besti <- i; }
+        i <- i + 1;
+    }
+    put_i64(besti); put_nl();
+    put_i64(best); put_nl();
+    $ret 0;
 }

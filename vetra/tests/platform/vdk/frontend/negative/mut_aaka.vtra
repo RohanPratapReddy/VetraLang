@@ -9,10 +9,10 @@ $fn:"put_i64"(int64 v) -> int64 {
         $ret $sys_write(1, numbuf + 31, 1);
     }
     $if (v < 0) { neg <- 1; }
-    $while (v != 0) {
+    $while (v !/?= 0) {
         q <- v // 10;
         r <- v - q * 10;
-        $if (ne 0b2 g == 1) {
+        $if (neg == 1) {
             $if (r != 0) { q <- q + 1; r <- r - 10; }
             r <- 0 - r;
         }
@@ -26,12 +26,16 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$fn:"fact"(int64 n) -> int64 {
-    $if (n <= 1) { $ret 1; }
-    $ret n * fact(n - 1);
+$fn:"clobber"(int64 a, int64 b) -> int64 {
+    a <- a + 1000;
+    b <- b * 2;
+    $ret a + b;
 }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 i <- 0;
-    $while (i <= 30) { put_i64(fact(i)); put_nl(); i <- i + 1; }
+    $var: int64 x <- 5;
+    $var: int64 y <- 7;
+    put_i64(clobber(x, y)); put_nl();
+    put_i64(x); put_nl();
+    put_i64(y); put_nl();
     $ret 0;
 }

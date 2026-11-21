@@ -283,9 +283,9 @@ $use $std::strmethods::pystr::*;
 
 $test: "python_empty_needle_edges" {
     $assert(count("abc", "", py_bounds::all()) == 4u64);
-    $assert(count("abc", "", py_bounds { start: some(4i64), end: none }) == 0u64);
-    $assert(find("abc", "", py_bounds { start: some(3i64), end: none }) == some(3u64));
-    $assert(find("abc", "", py_bounds { start: some(4i64), end: none }).is_none());
+    $assert(count("abc", "", py_bounds { start: some(4I64), end: none }) == 0u64);
+    $assert(find("abc", "", py_bounds { start: some(3I64), end: none }) == some(3u64));
+    $assert(find("abc", "", py_bounds { start: some(4I64), end: none }).is_none());
     $assert(rfind("abc", "", py_bounds::all()) == some(3u64));
     $assert(index("abc", "x", py_bounds::all()).is_err());                  # ERR_STR_012
     $assert(startswith("abc", ["", "zz"], py_bounds::all()));
@@ -309,9 +309,9 @@ $test: "python_empty_needle_edges" {
 $use $std::strmethods::pystr::*;
 
 $test: "python_split_families" {
-    $assert(split("a,b,,", some(","), -1i64).collect().len() == 4u64);           # trailing empties kept with a separator
-    $assert(split(" a  b ", none, -1i64).collect().len() == 2u64);               # runs collapse without one
-    $assert(rsplit("aaa", some("aa"), -1i64).collect()[1] == "");                # 'aaa'.rsplit('aa') = ['a', '']
+    $assert(split("a,b,,", some(","), -1I64).collect().len() == 4u64);           # trailing empties kept with a separator
+    $assert(split(" a  b ", none, -1I64).collect().len() == 2u64);               # runs collapse without one
+    $assert(rsplit("aaa", some("aa"), -1I64).collect()[1] == "");                # 'aaa'.rsplit('aa') = ['a', '']
     $assert(splitlines("a\n\r", true).collect().len() == 2u64);
     $var: partition_result p <- partition("abc", "=");
     $assert(!p.found && p.head == "abc" && p.tail == "");
@@ -345,7 +345,7 @@ $test: "python_pad_and_strip" {
     $assert(center("ab", 5u64, '*', width_unit::code_points) == "**ab*");
     $assert(center("abc", 6u64, '*', width_unit::code_points) == "*abc**");
     $assert(zfill("--1", 5u64) == "-00-1" && zfill("+", 3u64) == "+00");
-    $assert(expandtabs("a\tb", 4i64) == "a   b" && expandtabs("a\tb", 0i64) == "ab");
+    $assert(expandtabs("a\tb", 4I64) == "a   b" && expandtabs("a\tb", 0I64) == "ab");
     $assert(strip("\x1f a \x1f", none) == "a");                                  # U+001F is Python whitespace
     $assert(lstrip("abc", some("cba")) == "");                                   # a set, not a prefix
     $assert(removeprefix("aa", "aa") == "");
@@ -371,9 +371,9 @@ $test: "python_translate_and_replace" {
     t.insert('b', translate_to::delete);
     t.insert('c', translate_to::scalar('C'));
     $assert(translate("abcd", &t) == "AACd");
-    $assert(replace("abc", "", "-", -1i64) == "-a-b-c-");
-    $assert(replace("abc", "", "-", 2i64) == "-a-bc");
-    $assert(replace("aaa", "aa", "b", -1i64) == "ba");
+    $assert(replace("abc", "", "-", -1I64) == "-a-b-c-");
+    $assert(replace("abc", "", "-", 2I64) == "-a-bc");
+    $assert(replace("aaa", "aa", "b", -1I64) == "ba");
 }
 ```
 
@@ -416,7 +416,7 @@ $use $std::strmethods::pystr::*;
 $test: "python_format_map_missing_hook" {
     $var: Result[String, StrError] ok <- format_map("{a}-{b}", &fill_dict(["a"], ["1"]));
     $assert(ok.is_err());                                                         # ERR_STR_011: no missing hook
-    $var: Result[String, StrError] r <- pyformat("{:{w}.{p}f}|{!r}", [fmt_arg::f64(3.14159f64), fmt_arg::text("\U{00E9}")], [("w", fmt_arg::i64(8i64)), ("p", fmt_arg::i64(2i64))]);
+    $var: Result[String, StrError] r <- pyformat("{:{w}.{p}f}|{!r}", [fmt_arg::f64(3.14159f64), fmt_arg::text("\U{00E9}")], [("w", fmt_arg::i64(8I64)), ("p", fmt_arg::i64(2I64))]);
     $assert(r == Ok("    3.14|'\U{00E9}'"));
 }
 ```
@@ -463,8 +463,8 @@ $test: "python_repr_and_slice" {
     $assert(py_repr("a'b\"c") == "'a\\'b\"c'");
     $assert(py_repr("\x00\x7f\U{00A0}") == "'\\x00\\x7f\\xa0'");
     $assert(py_ascii("\U{00E9}\U{1F600}") == "'\\xe9\\U0001f600'");
-    $assert(py_slice("abcdef", py_slice_spec { start: none, stop: none, step: some(-2i64) }) == Ok("fdb"));
-    $assert(py_slice("abcdef", py_slice_spec { start: none, stop: none, step: some(0i64) }).is_err());
+    $assert(py_slice("abcdef", py_slice_spec { start: none, stop: none, step: some(-2I64) }) == Ok("fdb"));
+    $assert(py_slice("abcdef", py_slice_spec { start: none, stop: none, step: some(0I64) }).is_err());
     $assert(chr(0xD800u32).is_err() && chr(0x110000u32).is_err());
     $assert(repr_float(1e16f64) == "1e+16" && repr_float(-0.0f64) == "-0.0");
 }
@@ -596,7 +596,7 @@ $test: "python_bytes_ascii_semantics" {
     $assert(upper([0xE9u8, 0x61u8]) == [0xE9u8, 0x41u8]);                    # b'\xe9a'.upper(): non-ASCII byte untouched
     $assert(!isspace([0x20u8, 0x1Cu8]));                                      # 0x1C is not bytes whitespace
     $assert(splitlines([0x61u8, 0x85u8, 0x62u8], false).collect().len() == 1u64);
-    $assert(hex([1u8, 2u8, 3u8], some(hex_sep { sep: 0x2Du8, bytes_per_sep: 2i32 })) == "01-0203");
+    $assert(hex([1u8, 2u8, 3u8], some(hex_sep { sep: 0x2Du8, bytes_per_sep: 2I32 })) == "01-0203");
     $assert(from_hex("de ad BE ef") == Ok([0xDEu8, 0xADu8, 0xBEu8, 0xEFu8]));
     $assert(from_hex("de ad b").is_err() && from_hex("d e").is_err());
 }
@@ -1190,15 +1190,15 @@ $use $std::strmethods::cstdlib::*;
 
 $test: "c_strto_family_quirks" {
     $var: strto_result[i64] a <- strtol("  -0x1fz", 0u32);
-    $assert(a.value == -31i64 && a.consumed == 7u64 && a.status == strto_status::ok);
+    $assert(a.value == -31I64 && a.consumed == 7u64 && a.status == strto_status::ok);
     $assert(strtol("99999999999999999999", 10u32).status == strto_status::out_of_range);
     $assert(strtol("1", 37u32).status == strto_status::bad_base);
-    $assert(strtol("0b101", 0u32).value == 5i64);                              # C23 binary prefix, always on in Vetra
+    $assert(strtol("0b101", 0u32).value == 5I64);                              # C23 binary prefix, always on in Vetra
     $assert(strtoul("-1", 10u32).value == 18446744073709551615u64 && strtoul("-1", 10u32).status == strto_status::negated);
     $assert(strtod("0x1.8p1").value == 3.0f64 && strtod("0x1p").consumed == 3u64);
     $assert(strtod("nan(0x1f)x").consumed == 9u64 && strtod("1e+").consumed == 1u64);
     $assert(strtod("9007199254740993").value == 9007199254740992.0f64);        # round half to even
-    $assert(parse_i32_lossy("99999999999") == 1215752191i32);                  # atoi wraps to the low 32 bits
+    $assert(parse_i32_lossy("99999999999") == 1215752191I32);                  # atoi wraps to the low 32 bits
 }
 ```
 
@@ -1592,8 +1592,8 @@ $test: "golden_python_whitespace_and_boundaries" {
 }
 
 $test: "golden_c_conversion_vectors" {
-    $assert(strtol("  -0x1fz", 0u32).value == -31i64);
-    $assert(strtol("0x", 16u32).consumed == 1u64 && strtol("0x", 16u32).value == 0i64);
+    $assert(strtol("  -0x1fz", 0u32).value == -31I64);
+    $assert(strtol("0x", 16u32).consumed == 1u64 && strtol("0x", 16u32).value == 0I64);
     $assert(strtol("abc", 10u32).status == strto_status::no_digits);
     $assert(strtol("- 5", 10u32).status == strto_status::no_digits);
     $assert(strtod("-INFINITY!").consumed == 9u64 && strtod("infin").consumed == 3u64);
@@ -1623,7 +1623,7 @@ $bench: "pystr_lower_unicode_final_sigma_1mib"(iterations: 50, warmup: 5) {
 
 $bench: "pystr_split_whitespace_1mib"(iterations: 100, warmup: 5) {
     $var: String s <- String::repeat("alpha  beta\tgamma\n", 58254u64);
-    black_box(split(s.as_view(), none, -1i64).count());
+    black_box(split(s.as_view(), none, -1I64).count());
 }
 
 $bench: "pystr_find_two_way_worst_1mib"(iterations: 100, warmup: 5) {

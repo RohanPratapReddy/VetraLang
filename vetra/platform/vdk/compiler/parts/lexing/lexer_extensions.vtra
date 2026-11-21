@@ -46,6 +46,9 @@ $fn:"xl_note"(int64 kind) -> int64 {
 
 # xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none. The fat arrow (feature matches) and the at sign (feature preludes) are tested first; the scanner reaches this only at the start of a token, so the second byte of == or <= never starts an arrow.
 $fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
+    $if (c == CH_SLASH && c2 == CH_EQ && lv_on_six(FT_FLOATS) != 0 && lv_on(FT_ASSIGNOPS) != 0) {
+        $ret TK_OP_SLASHEQ + 512;
+    }
     $if (c == CH_SLASH && c2 != CH_SLASH && lv_on_six(FT_FLOATS) != 0) {
         $ret TK_OP_SLASH + 256;
     }
@@ -78,6 +81,12 @@ $fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
     }
     $if (c == CH_GT && c2 == CH_AMP && c3 == CH_SMALL_S && c4 == CH_EQ) {
         $ret TK_OP_SHREQ + 1024;
+    }
+    $if (c == CH_AMP && c2 == CH_AMP && c3 == CH_EQ) {
+        $ret TK_OP_ANDANDEQ + 768;
+    }
+    $if (c == CH_PIPE && c2 == CH_PIPE && c3 == CH_EQ) {
+        $ret TK_OP_OROREQ + 768;
     }
     $if (c2 != CH_EQ) {
         $ret 0;

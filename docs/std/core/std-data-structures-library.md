@@ -105,8 +105,8 @@ $impl: DynamicArray {
 
     $mtd: "_check_bounds"(int64 index) -> Result[uint64, DataStructureError] {
         $var: int64 idx = index;
-        if (idx < 0i64) { idx = idx + ($cslf.size_len $as int64); }
-        if (idx < 0i64 || (idx $as uint64) >= $cslf.size_len) {
+        if (idx < 0I64) { idx = idx + ($cslf.size_len $as int64); }
+        if (idx < 0I64 || (idx $as uint64) >= $cslf.size_len) {
             $ret Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
         }
         $ret Ok(idx $as uint64);
@@ -135,7 +135,7 @@ $impl: DynamicArray {
 
     $mtd: "insert"(int64 index, $_dtype value) -> Result[void, DataStructureError] {
         $var: int64 s = $cslf.size_len $as int64;
-        $var: uint64 pos = (index < 0i64 ? max(0i64, index + s) : min(index, s)) $as uint64;
+        $var: uint64 pos = (index < 0I64 ? max(0I64, index + s) : min(index, s)) $as uint64;
         if ($cslf.size_len == $cslf.cap_len) {
             $cslf._resize($cslf.cap_len == 0u64 ? 8u64 : $cslf.cap_len * 2u64)?;
         }
@@ -148,7 +148,7 @@ $impl: DynamicArray {
         $ret Ok(void);
     }
 
-    $mtd: "pop"(int64 index <- -1i64) -> Result[$_dtype, DataStructureError] {
+    $mtd: "pop"(int64 index <- -1I64) -> Result[$_dtype, DataStructureError] {
         $var: uint64 idx = $cslf._check_bounds(index)?;
         $var: $_dtype val = $mem::move_read($cslf.data_ptr + idx);
         for (uint64 i in idx .. ($cslf.size_len - 1u64)) {
@@ -292,11 +292,11 @@ $impl: RobinHoodHashMap {
         $var: uint64 mask = $cslf.cap_pow2 - 1u64;
         $var: $_ktype ck  = $move(key);
         $var: $_vtype cv  = $move(value);
-        $var: int64   cd  = 0i64;
+        $var: int64   cd  = 0I64;
 
         while (true) {
             $var: &mut _RhSlot[$_ktype, $_vtype] slot = &$cslf.table_ptr[idx];
-            if (slot.dist == -1i64) {
+            if (slot.dist == -1I64) {
                 slot.key   = $move(ck);
                 slot.value = $move(cv);
                 slot.dist  = cd;
@@ -313,23 +313,23 @@ $impl: RobinHoodHashMap {
                 swap(cd, slot.dist);
             }
             idx = (idx + 1u64) & mask;
-            cd += 1i64;
+            cd += 1I64;
         }
     }
 
     $mtd: "erase"(&$_ktype key) -> bool {
         $var: int64 found = $cslf._find_slot(key);
-        if (found == -1i64) { $ret false; }
+        if (found == -1I64) { $ret false; }
         $var: uint64 slot      = found $as uint64;
         $var: uint64 mask      = $cslf.cap_pow2 - 1u64;
         $var: uint64 next_slot = (slot + 1u64) & mask;
-        while ($cslf.table_ptr[next_slot].dist > 0i64) {
+        while ($cslf.table_ptr[next_slot].dist > 0I64) {
             $cslf.table_ptr[slot] = $move($cslf.table_ptr[next_slot]);
-            $cslf.table_ptr[slot].dist -= 1i64;
+            $cslf.table_ptr[slot].dist -= 1I64;
             slot      = next_slot;
             next_slot = (slot + 1u64) & mask;
         }
-        $cslf.table_ptr[slot].dist = -1i64;
+        $cslf.table_ptr[slot].dist = -1I64;
         $cslf.size_len -= 1u64;
         $ret true;
     }
@@ -2404,8 +2404,8 @@ at $env:$path::$default <- "std.tree" get { "LinkCutTree", "WaveletTree", "Merkl
 
 $fn:"tree_showcase"() -> Result[u64, MerkleProofVerificationError] {
     $var: LinkCutTree[i64] lct <- LinkCutTree[i64]::with_nodes(8u64);
-    lct.set_node_value(0u32, 10i64);
-    lct.set_node_value(3u32, 25i64);
+    lct.set_node_value(0u32, 10I64);
+    lct.set_node_value(3u32, 25I64);
     lct.link(0u32, 1u32).unwrap();
     lct.link(1u32, 3u32).unwrap();
     $var: i64 path_sum <- lct.path_aggregate(0u32, 3u32);
@@ -2531,7 +2531,7 @@ $test: "radix_heap_rejects_non_monotone_push" {
 }
 
 $bench: "interval_tree_stab_1e6"(iterations: 50, warmup: 5) {
-    black_box(itree_1e6.stab(&500_000i64));
+    black_box(itree_1e6.stab(&500_000I64));
 }
 ```
 

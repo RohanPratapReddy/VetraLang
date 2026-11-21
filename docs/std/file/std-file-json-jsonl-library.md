@@ -546,19 +546,19 @@ I/O failures (`ENOENT`, `EIO`, ...) are `IoError` ([`std-io-library.md`](../core
 $test: "json_pointer_resolve_and_escape_order" {
     $var: JsonValue doc <- JSONDecoder::new(JsonReadOptions::default()).decode("{\"a/b\":{\"m~n\":[10,20]}}").unwrap();
     $var: JsonPointer p <- JsonPointer::parse("/a~1b/m~0n/1").unwrap();
-    assert_eq(p.resolve(&doc).unwrap().as_i64(), Some(20i64));
+    assert_eq(p.resolve(&doc).unwrap().as_i64(), Some(20I64));
     assert_eq(JsonPointer::parse("/a~2").unwrap().resolve(&doc).unwrap_err(), JsonError::ERR_JSON_POINTER_NOT_FOUND);
 }
 
 $test: "rfc6902_patch_is_atomic" {
     $var: JsonValue doc <- JSONDecoder::new(JsonReadOptions::default()).decode("{\"a\":1}").unwrap();
     $var: $list[JsonPatchOp] ops <- [
-        JsonPatchOp { op: JsonPatchOpKind::Replace, path: "/a", from_path: None, value: Some(JsonValue::from(2i64)) },
-        JsonPatchOp { op: JsonPatchOpKind::Test, path: "/a", from_path: None, value: Some(JsonValue::from(99i64)) }
+        JsonPatchOp { op: JsonPatchOpKind::Replace, path: "/a", from_path: None, value: Some(JsonValue::from(2I64)) },
+        JsonPatchOp { op: JsonPatchOpKind::Test, path: "/a", from_path: None, value: Some(JsonValue::from(99I64)) }
     ];
     $var: JsonDocument d <- JsonDocument::from_value(doc.clone());
     assert_eq(d.apply_patch(&ops).unwrap_err(), JsonError::ERR_JSON_PATCH_TEST_FAILED);
-    assert_eq(d.pointer("/a").unwrap().as_i64(), Some(1i64));        # unchanged
+    assert_eq(d.pointer("/a").unwrap().as_i64(), Some(1I64));        # unchanged
 }
 
 $test: "float_roundtrip_is_bit_exact" {

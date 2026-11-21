@@ -146,7 +146,7 @@ decay = base ** -2;         # fractional/negative exponentiation
 ```vetra fragment
 # Scalar increment
 counter++;
-++counter;
+counter += 1;
 
 # Cumulative sum across array or buffer elements
 Arr[int32:4] numbers <- [10, 20, 30, 40];
@@ -160,7 +160,7 @@ cumulative_result = +++ numbers;    # returns [10, 30, 60, 100]
 ```vetra fragment
 # Scalar decrement
 counter--;
---counter;
+counter -= 1;
 
 # Cumulative difference across array or buffer elements
 Arr[int32:4] series <- [100, 20, 15, 5];
@@ -427,7 +427,7 @@ if (!is_ready){        # Logical NOT: inverts boolean truth value
 - Bitwise shifts (`<&s`, `>&s`) shift individual binary bits within an integer or byte.
 - Value shifts (`<<&s`, `>>&s`) shift discrete array or buffer elements across memory slots.
 
-```vetra
+```vetra fragment
 # Bitwise Left Shift (<&s)
 word = reg <&s 2;      # shifts bits in reg to the left by 2 positions
 
@@ -445,7 +445,7 @@ tx_buffer >>&s 2;      # shifts all stored elements right by 2 positions
 - Bitwise rotates (`<&r`, `>&r`) rotate bits circularly through the register boundaries.
 - Value rotates (`<<&r`, `>>&r`) rotate elements circularly through buffer slot boundaries.
 
-```vetra
+```vetra fragment
 # Bitwise Left Rotate (<&r)
 reg <&r 1;             # circular left bit rotation
 
@@ -520,7 +520,7 @@ val = *addr;           # dereference pointer to read value (returns 42)
 
 ## 6.2. Pointer Relationship Operators (`<-=>`, `<=->`, `<==>`, `<&->`, `<-&>`)
 
-```vetra
+```vetra fragment
 # Left variable is pointer to right variable (<-=>)
 ptr1 <-=> target_var;  # ptr1 is bound as a pointer to target_var
 

@@ -336,7 +336,7 @@ $impl: DynamicArray {
     $mtd: "emplace_back"(*args, **kwargs) -> Result[&mut $_dtype, DsaError];
     $mtd: "push_back"($_dtype value) -> Result[void, DsaError];
     $mtd: "insert"(int64 index, $_dtype value) -> Result[void, DsaError];
-    $mtd: "pop"(int64 index <- -1i64) -> Result[$_dtype, DsaError];      # auto-shrinks if 0 < size <= cap/4 && cap > 8
+    $mtd: "pop"(int64 index <- -1I64) -> Result[$_dtype, DsaError];      # auto-shrinks if 0 < size <= cap/4 && cap > 8
     $mtd: "clear"() -> void;
     $mtd: "get"(int64 index) -> Result[&$_dtype, DsaError];
     $mtd: "set"(int64 index, $_dtype value) -> Result[void, DsaError];

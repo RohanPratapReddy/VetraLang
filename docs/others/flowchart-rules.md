@@ -1269,7 +1269,7 @@ $routine:"fetch_body"(str url) -> Result[Bytes, NetError] {
 ### X06 Wait node with timeout, `$await` suspension (FLW-VAL-32, FLW-PL-17)
 ```text
 $pl: "deploy" <- $flowchart(Release rel) -> DeployStatus {
-    @verify("Verify") ->> $gate: "approve"($timeout <- 30min) {
+    @verify("Verify") ->> $gate: "approve"($timeout <- 30Min) {
         $on_approved: ->> @rollout("Rollout") ->> $ret(DeployStatus::Succeeded);
         $on_timeout:  ->> $ret(DeployStatus::Aborted);
     };
@@ -1287,7 +1287,7 @@ $pl: ($name <- "deploy"; $deps <- [$std::flowchart]; $threading <- SISE; $pipeli
 $routine:"approve_gate"(Release rel) -> Result[ApprovalToken, GateErr] {
     $select {
         case tok <- approval_ch(rel.id): { $ret Ok(tok); }                       # the $on_approved edge
-        case $timeout(30min): { $ret Err(GateErr::Timeout); }                    # the $on_timeout edge
+        case $timeout(30Min): { $ret Err(GateErr::Timeout); }                    # the $on_timeout edge
     }
 }
 ```

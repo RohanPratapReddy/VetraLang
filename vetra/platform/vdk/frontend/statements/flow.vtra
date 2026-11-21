@@ -408,8 +408,34 @@ $fn:"cv_fit"(uint64 want) {
 $fn:"cv_assign_op"() -> uint64 {
     $if (cv_is("+=")) { $ret 1; } $if (cv_is("-=")) { $ret 2; } $if (cv_is("*=")) { $ret 3; } $if (cv_is("&=")) { $ret 4; } $if (cv_is("|=")) { $ret 5; }
     $if (cv_is("^=")) { $ret 6; } $if (cv_is("<&s=")) { $ret 7; } $if (cv_is(">&s=")) { $ret 8; } $if (cv_is("//=")) { $ret 9; } $if (cv_is("%=")) { $ret 10; }
+    $if (cv_is("/=")) { $ret 11; } $if (cv_is("**=")) { $ret 20; } $if (cv_is("&&=")) { $ret 18; } $if (cv_is("||=")) { $ret 19; } $if (cv_is("^^=")) { $ret 21; }
     $ret 0;
 }
+# compound assignment (constants,notations-and-operators.md 15.1): `x OP= e;` is exactly `x <- x OP e;`. oldv is the value read from the place (read once), the cursor is after the operator.
+# fimm: 1 when the right operand is fixed to the target type with cv_fimm (scalar variables)
+$fn:"cv_compound"(uint64 op, uint64 oldv, uint64 vt, uint64 node, uint64 fimm) {
+    $if (fimm == 1) { cv_nd(57, node); }
+    $if (op == 18 || op == 19) {
+        $if (!cv_sc_safe()) { cv_set(0, oldv, vt); cv_sc_value(op, 0, node); $ret; }
+    }
+    $if (op == 20) {
+        $if (cv_is_float(vt)) { cv_expr(1, vt, node); } $else { cv_expr(1, 0, node); }
+        cv_pow_apply(0, oldv, vt, node);
+        $ret;
+    }
+    cv_expr(1, vt, node);
+    $if (fimm == 1) { cv_fimm(vt); }
+    cv_apply(op, 0, oldv, vt, node);
+    $ret;
+}
+
+# `x++;` and `x--;` : exactly `x <- x + 1;` and `x <- x - 1;`; true when the tokens at the cursor are  NAME ++ ;  or  NAME -- ; (the operator is the second token)
+$fn:"cv_is_incdec"() -> bool {
+    $if (cv_tk() != FL_T_IDENT) { $ret false; }
+    $if (!(cv_tkn(1) == FL_T_PUNCT && (cv_isn(1, "++") || cv_isn(1, "--")))) { $ret false; }
+    $ret cv_tkn(2) == FL_T_PUNCT && cv_isn(2, ";");
+}
+
 
 
 # $switch (selector) { $case v, w: { } ... else: { } }: a chain of equality tests on an integer selector; the arms that fall out of their block join with the assigned variables as parameters
@@ -641,7 +667,15 @@ $fn:"cv_stmt"(uint64 parent) {
             op <- cv_assign_op();
             $if (op != 0) {
                 cv_adv();
-                cv_expr(1, cv_vt[vi], node);
+                cv_compound(op, cv_vcur[vi], cv_vt[vi], node, 1);
+                a <- cv_mat(); cv_expect(";");
+                cv_vcur[vi] <- a; $ret;
+            }
+            $if (cv_is("++") || cv_is("--")) {
+                op <- 1; $if (cv_is("--")) { op <- 2; }
+                cv_adv();
+                cv_nd(57, node); cv_nd(54, node);
+                cv_set(1, 1, cv_vt[vi]);
                 cv_fimm(cv_vt[vi]);
                 cv_apply(op, 0, cv_vcur[vi], cv_vt[vi], node);
                 a <- cv_mat(); cv_expect(";");
