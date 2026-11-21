@@ -1894,8 +1894,8 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 113 | `std/core/regex` | 20 | 20 | 14200-14219 |
 | 114 | `std/core/routines` | 20 | 18 | 22-13997 |
 | 115 | `std/core/scalar_dtypes/byte` | 7 | 0 | 1-7 |
-| 116 | `std/core/scalar_dtypes/complex` | 7 | 0 | 8-14 |
-| 117 | `std/core/scalar_dtypes/decimal` | 7 | 0 | 15-21 |
+| 116 | `std/core/scalar_dtypes/complex` | 6 | 0 | 8-14 |
+| 117 | `std/core/scalar_dtypes/decimal` | 6 | 0 | 15-20 |
 | 118 | `std/core/scalar_dtypes/fraction` | 7 | 0 | 22-28 |
 | 119 | `std/core/sched` | 3 | 0 | 1-3 |
 | 120 | `std/core/schema_rules` | 3 | 0 | 1-3 |
