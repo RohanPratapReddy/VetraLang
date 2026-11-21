@@ -1,6 +1,6 @@
 # Derivative catalog regex patterns
 
-Regex patterns for every entry of [derivatives.csv](derivatives.csv) (48,961 entries), written for the shadow-tree engine ([gradient-shadow-tree-engine.md](gradient-shadow-tree-engine.md), the regex-matching section) and constrained to the Vetra regex dialect ([regex-rules.md](../../../others/regex-rules.md), [regex-parser-engine.md](../../../engines/regex-parser-engine.md), [std-regex-library.md](../../../std/core/std-regex-library.md)).
+Regex patterns for every entry of [derivatives-unified.csv](derivatives-unified.csv) (48,961 entries), written for the shadow-tree engine ([gradient-shadow-tree-engine.md](gradient-shadow-tree-engine.md), the regex-matching section) and constrained to the Vetra regex dialect ([regex-rules.md](../../../others/regex-rules.md), [regex-parser-engine.md](../../../engines/regex-parser-engine.md), [std-regex-library.md](../../../std/core/std-regex-library.md)).
 
 ## Files
 
@@ -8,8 +8,8 @@ Regex patterns for every entry of [derivatives.csv](derivatives.csv) (48,961 ent
 
 | File | Content |
 |---|---|
-| `derivatives-regex.csv` | one row per catalog entry: `pid_hex, ordinal, domain, kind, pattern_kind, confidence, head, arity, flat_regex, flat_chain, text_regex, name_regex, sample, selftests` |
-| `derivatives-regex-sets.csv` | deduplicated patterns, sharded for `PatternSet`: `set_id, kind, index, to_class, regex, pids` (pids = space-separated ids sharing the regex) |
+| `derivatives-unified.csv` (entry rows) | the pattern columns of each catalog entry row: `pid_hex, ordinal, domain, kind, pattern_kind, confidence, head, arity, flat_regex, flat_chain, text_regex, name_regex, sample, selftests` |
+| `derivatives-unified.csv` (`@set` rows, after the entry rows) | deduplicated patterns, sharded for `PatternSet`: column 1 `@set`, column 2 `set_id`, column 8 `index`, column 15 `kind`, column 16 `regex`, column 17 `to_class`, column 18 `pids` (space-separated ids sharing the regex) |
 
 Every entry has a `name_regex`. Entries whose expression is a formula additionally have `flat_regex` / `flat_chain` (structure) and `text_regex` (source text).
 
@@ -77,6 +77,6 @@ Ambiguity (sample of 4,000 flat lines, each tested against all flat regexes with
 
 ## Regeneration
 
-The generator scripts (`derivatives_regex_gen.py`, `derivatives_regex_out.py`, `derivatives_unify.py`) were removed from the tree; recover them from git history (parent of the removal commit) if the regex files must be regenerated from `derivatives.csv`. Ids are permanent, so unchanged entries keep their rows.
+The generator scripts (`derivatives_regex_gen.py`, `derivatives_regex_out.py`, `derivatives_unify.py`) were removed from the tree; recover them from git history (parent of the removal commit) if the regex files must be regenerated from `derivatives-unified.csv`. Ids are permanent, so unchanged entries keep their rows.
 
 > Add-only note: `derivatives-unified.csv` carries four more columns after the 40 described above (`vetra_segments`, `vetra_derivative_segment`, `vbf_hex_segments`, `vbf_hex_derivative`); see section 7 of [derivatives-id-map.md](./derivatives-id-map.md).

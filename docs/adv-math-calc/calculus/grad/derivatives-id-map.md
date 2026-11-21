@@ -1,6 +1,6 @@
 # Derivatives Catalog — 16-bit Pattern Id Map
 
-> Every pattern in [derivatives.md](./derivatives.md) has a permanent **16-bit id** (2 bytes). The id lives in the **low 2 bytes of a 4-byte channel word**; the **high 2 bytes are a bank number** that is `0x0000` for this catalog and is the extension mechanism for patterns that appear in the future. This file defines the layout, the domain blocks, the reserved ranges and the rules for adding patterns. It is generated together with the catalog; the registry itself is [derivatives.csv](./derivatives.csv) and the block table is [derivatives-domains.csv](./derivatives-domains.csv).
+> Every pattern in [derivatives.md](./derivatives.md) has a permanent **16-bit id** (2 bytes). The id lives in the **low 2 bytes of a 4-byte channel word**; the **high 2 bytes are a bank number** that is `0x0000` for this catalog and is the extension mechanism for patterns that appear in the future. This file defines the layout, the domain blocks, the reserved ranges and the rules for adding patterns. It is generated together with the catalog; the registry itself is [derivatives-unified.csv](./derivatives-unified.csv); its trailing `@domain` rows are the block table.
 
 ## 1. Word layout
 
@@ -83,12 +83,12 @@ Totals: **48,961** patterns; **47,536** in their domain blocks, **1,425** in the
 1. **Ids are permanent.** Once assigned an id is never changed and never reused. Correcting the text of an entry keeps its id.
 2. **Retirement.** An entry that is withdrawn keeps its id as a tombstone (the registry row stays, `kind` = `Retired`); the id is not reassigned.
 3. **New patterns** take the next free id in the block range of their domain (`first_pid` upward). Ids inside a domain are therefore ordered by arrival, not by topic.
-4. **Overflow.** When a domain is full, new patterns of that domain take the next free id in the reserved range `0xF000`-`0xF7FF` (ids are never moved: published ids stay valid). The logical domain of an overflow id is the `domain` column of the registry (`derivatives.csv`); consumers that decode the domain from `pid >> 8` must treat `0xF0`-`0xF7` as 'look up in the registry'. Alternatively a later bank (`bank + 1`) may re-lay-out the blocks.
+4. **Overflow.** When a domain is full, new patterns of that domain take the next free id in the reserved range `0xF000`-`0xF7FF` (ids are never moved: published ids stay valid). The logical domain of an overflow id is the `domain` column of the registry (`derivatives-unified.csv`); consumers that decode the domain from `pid >> 8` must treat `0xF0`-`0xF7` as 'look up in the registry'. Alternatively a later bank (`bank + 1`) may re-lay-out the blocks.
 5. **Aliases.** A second name for an existing pattern gets no new id; it is recorded as a row in the registry pointing at the canonical id (system range `0xFF00`+ is for alias markers when a distinct id is needed).
 6. **Domain of a pattern** is the domain of its primary subject. Cross-domain patterns are stored once and cross-referenced from the other chapters.
 7. **Bank changes.** A new bank is created only by adding a new registry file with the same schema; ids in bank 0 are not touched.
 
-## 5. Registry schema (`derivatives.csv`)
+## 5. Registry schema (`derivatives-unified.csv`)
 
 | Column | Meaning |
 |:---|:---|
@@ -106,7 +106,7 @@ Totals: **48,961** patterns; **47,536** in their domain blocks, **1,425** in the
 ## 6. Adding patterns (procedure)
 
 1. Write the new entries in the catalog format under a part whose first line carries the domain tag, `==================== [DOMAIN] Title ====================` (for example `[NT]`).
-2. Run the catalog build: it assigns each new entry the next free id of its domain, rewrites `derivatives.md` (with the `ID` column), `derivatives.csv`, `derivatives-domains.csv` and this file, and fails if a domain is full.
+2. Run the catalog build: it assigns each new entry the next free id of its domain, rewrites `derivatives.md` (with the `ID` column), `derivatives-unified.csv` (rows and `@domain` rows) and this file, and fails if a domain is full.
 3. Never edit the `ID` column by hand.
 
 ## 7. Generated Vetra columns of `derivatives-unified.csv` (columns 41-44)

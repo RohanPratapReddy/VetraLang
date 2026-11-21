@@ -19,6 +19,7 @@ NR == 1 { next }
     rest = $0
     for (i = 1; i <= 44; i++) col[i] = cell()
     if (i != 45) { print "extract_forms: bad row " NR > "/dev/stderr"; bad++; next }
+    if (col[1] ~ /^@/) next   # domain and regex set rows carry no forms
     # prose rows (catalog-bound form pat_p<hex>) are identified by their pattern columns, never by hash
     if (col[41] ~ /pat_p[0-9a-f]+/) { prose++; next }
     hl = col[43]; sub(/^\[/, "", hl); sub(/\]$/, "", hl)

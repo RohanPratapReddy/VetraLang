@@ -1482,7 +1482,7 @@ An intrinsic with **no** binding and no shape match is `Opaque` (§4.6).
 
 ## 6.8 Catalog pattern sets and permanent ids
 
-The regex patterns for every catalog entry are generated, not hand-written, and live beside this spec: [`derivatives-regex.csv`](./derivatives-regex.csv) (one row per entry), [`derivatives-regex-sets.csv`](./derivatives-regex-sets.csv) (deduplicated `PatternSet` shards of at most 4,000 regexes) and [`derivatives-regex.md`](./derivatives-regex.md) (schema, dialect compliance, limits). They follow the Vetra regex dialect ([`regex-rules.md`](../../../others/regex-rules.md), [`regex-parser-engine.md`](../../../engines/regex-parser-engine.md), [`std-regex-library.md`](../../../std/core/std-regex-library.md)): linear FSA only, no look-around, back-references or counted repetition.
+The regex patterns for every catalog entry are generated, not hand-written, and live beside this spec: [`derivatives-unified.csv`](./derivatives-unified.csv) (the pattern columns of each entry row, and the trailing `@set` rows: deduplicated `PatternSet` shards of at most 4,000 regexes) and [`derivatives-regex.md`](./derivatives-regex.md) (schema, dialect compliance, limits). They follow the Vetra regex dialect ([`regex-rules.md`](../../../others/regex-rules.md), [`regex-parser-engine.md`](../../../engines/regex-parser-engine.md), [`std-regex-library.md`](../../../std/core/std-regex-library.md)): linear FSA only, no look-around, back-references or counted repetition.
 
 | Shard kind | Input | Output | Used by |
 | :--- | :--- | :--- | :--- |

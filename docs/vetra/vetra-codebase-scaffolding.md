@@ -125,7 +125,7 @@ vetra/
 │   │   ├── lowering.vtra                        # AST -> VIR lowering ($fn, $cls, $stmac, $pl, $ppl)
 │   │   ├── async_lowering.vtra                  # asynchronous compilation passes, non-blocking pipeline lowering & deterministic codegen
 │   │   ├── passes.vtra                          # Fold, DCE, CSE, LICM, SIME vectorization, memory barriers
-│   │   └── autograd_ir.vtra                     # Differentiable $ppl lowering for WUBE
+│   │   └── autograd_ir.vtra                     # Differentiable $ppl lowering for the autograd engine
 │   ├── backends/
 │   │   ├── x86_64/src/                          # CISC x86-64 (SysV + Win64 ABI, AVX-512, AMX, encoder + asm); targets 1 and 9 (x86_64-apple-darwin = INTEL_APPLE_CHIP, Mach-O + T2 SEP hooks)
 │   │   ├── aarch64/src/                         # RISC ARM64 (AAPCS64, NEON/SVE2/SME, 32-bit encoder + asm); targets 2, 8 (Oryon host) and 10 (Apple, 16 KiB pages)
@@ -192,7 +192,7 @@ vetra/
 │   ├── hw_control/                          # Process descriptors, NUMA pinning, CPU/GPU/MPU affinity
 │   │   └── mpu_prearm_controller.vtra           # Multi-step lookahead $spec_predict MPU tile pre-arming & zero-loss cache
 │   ├── security/                            # Hardware enclave attestation, capability tokens, audit log
-│   ├── backprop_wube/                       # Weights Update & Backpropagation Engine (WUBE, E6004..E6007), async gradients
+│   ├── autograd_engine/                       # Weights Update & Backpropagation Engine (autograd engine, E6004..E6007), async gradients
 │   ├── tensor/                              # Fused tensor engine, $diagconv, $einsum, zero-copy DMA, async contractions
 │   └── testing_bench/                       # `$test`, `$bench`, fuzzing, property testing & coverage runner
 │
@@ -336,7 +336,7 @@ vetra/
 ├── data/                                        # Read-only inputs embedded by generators (never hand-edited, hash-checked)
 │   └── adv_math_calc/                           # generated from docs/adv-math-calc and .dmp/.oth/adv-math-calc
 │       ├── catalogs/                            # 23 `<name>.cat` embeds of the owner catalogs (formula tables; source of truth stays in docs/)
-│       ├── aux/                                 # embeds of the grad support tables: derivatives-id-map, derivatives.csv, derivatives-domains.csv
+│       ├── aux/                                 # embeds of the grad support tables: derivatives-id-map, derivatives-unified.csv
 │       ├── trees/                               # 23 built frozen containers `<name>.<ext>` (.vgt .vit .vlim .vres .vcrl .vdiv .vode .vpde .vfex .vsol .veig .vmat
 │       │                                        #+ .vpfe .vseq .vser .vft .vift .vlt .vilt .vzt .vizt .vmel .vhnk), each with its perfect-hash index
 │       └── lookup/                              # PROVISIONAL (not built): 4 table images `trig.vlut hyperbolic.vlut inv_trig.vlut inv_hyperbolic.vlut`
@@ -481,7 +481,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`tensor-engine.md`](../engines/tensor-engine.md) | `engines/tensor/*.vtra` (asynchronous tensor contractions, zero-wait streaming DMA, non-blocking `$diagconv` / `$einsum` pipelines) |
 | [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) | `engines/testing_bench/*.vtra`, `vetra/tests/` (asynchronous test harness, non-blocking fuzzing worker pools, micro-architectural benchmark timers) |
 | [`translational-engine.md`](../engines/translational-engine.md) | `platform/vdk/translational/*.vtra` (asynchronous polyglot FFI dispatch, non-blocking model store deserialization, cross-language async future mapping) |
-| [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) | `engines/backprop_wube/*.vtra`, `compiler/vir/src/autograd_ir.vtra` (asynchronous reverse-mode autodiff, non-blocking parameter updates, `$async_shadow_ring` gradient synchronization) |
+| [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) | `engines/autograd_engine/*.vtra`, `compiler/vir/src/autograd_ir.vtra` (asynchronous reverse-mode autodiff, non-blocking parameter updates, `$async_shadow_ring` gradient synchronization) |
 | [`agentic-chain-and-graph-engine.md`](../engines/agentic-chain-and-graph-engine.md) | `engines/agentic_chain_and_graph/*.vtra` (agentic chain and graph execution) |
 | [`cache-engine.md`](../engines/cache-engine.md) | `engines/cache/*.vtra` (unified caching and AI model-state execution) |
 | [`dsa-engine.md`](../engines/dsa-engine.md) | `engines/dsa/*.vtra` (DSA container and algorithm execution) |
@@ -974,8 +974,7 @@ Implemented as members of the `std-graph-tree` package ([`../std/core/std-data-s
 | Source file (`docs/adv-math-calc/calculus/grad/`) | What it is | Target in `vetra/` |
 | :--- | :--- | :--- |
 | [`derivatives-id-map.md`](../adv-math-calc/calculus/grad/derivatives-id-map.md) | permanent 16-bit pattern id map (low 2 bytes of a 4-byte channel word; high 2 bytes are a bank number, `0x0000` for this catalog) | `std/graphs/tree/grad.vtra` (id layout) and `data/adv_math_calc/aux/derivatives-id-map` |
-| [`derivatives.csv`](../adv-math-calc/calculus/grad/derivatives.csv) | one row per pattern: `pid_hex, pid, word32_hex, domain, ordinal, part, chapter, group, kind, expression, derivative, key32, source_line` | `data/adv_math_calc/aux/derivatives.csv` (embedded; read by `gen_tree.vtra` to fill the `grad` hash index with `key32`) |
-| [`derivatives-domains.csv`](../adv-math-calc/calculus/grad/derivatives-domains.csv) | id-space domains: `domain, name, first_block, blocks, first_pid_hex, last_pid_hex, capacity, assigned, free` | `data/adv_math_calc/aux/derivatives-domains.csv` |
+| [`derivatives-unified.csv`](../adv-math-calc/calculus/grad/derivatives-unified.csv) | one row per pattern: `pid_hex, pid, word32_hex, domain, ordinal, part, chapter, group, kind, expression, derivative, key32, source_line` | `data/adv_math_calc/aux/derivatives-unified.csv` (embedded; read by `gen_tree.vtra` to fill the `grad` hash index with `key32`) |
 | [`gradient-shadow-tree-engine.md`](../adv-math-calc/calculus/grad/gradient-shadow-tree-engine.md) | Gradient Shadow Tree: a second tree index-aligned with the AST for derivative traversal and backpropagation-plan compilation | `std/graphs/shadow/gst.vtra` (PROVISIONAL) |
 
 ### 3.6.2 Hash tables: one perfect-hash index per rule tree
@@ -1038,7 +1037,7 @@ The shared `lookup_index.vtra` holds the exponent-bit index, the interpolation s
 2. **Layer 1 (`compiler/{diagnostics,lexer,ast,parser}`)**: Tokenize and build typed ASTs with `@cfg` pruning.
 3. **Layer 2 (`compiler/{sema,vir}`)**: Enforce `$stmac` `$state_*` (`E4001`), anti-dunder (`E0809`/`E0810`), `$export` (`ERR_MOD_501`), `$borrow_checker` (`E0382`), and lower to SSA VIR.
 4. **Layer 3 (`compiler/{backends,obj,driver}`)**: Emit `x86_64`, `aarch64`, `riscv64`, `gpu_ptx_spirv`, `gpu_amdgcn`, `tpu_soc`, `neuron`, `npu_mpu` + ELF64/PE32+/Mach-O/HSACO/SPIR-V/PTX/TPU-Bin/NEFF/Hexagon/metallib images (`vetrac`), link and seal them (Section 4.4).
-5. **Layer 4 (`engines/*`)**: Build `$vmem` host singleton, `vetragot`, async clones, ECC/checkpointing, `$borrow_checker`, `$vm`, `$dbg`, parsers, translational, database, network, backprop/WUBE.
+5. **Layer 4 (`engines/*`)**: Build `$vmem` host singleton, `vetragot`, async clones, ECC/checkpointing, `$borrow_checker`, `$vm`, `$dbg`, parsers, translational, database, network, backprop/autograd engine.
 6. **Layer 5 (`std/core/` -> remaining `std/*` -> `non_std/*`)**: Compile `std/core` first (`$default` prelude), then all remaining 12 `std/*` domains and 3 `non_std/*` domains in parallel; `std/graphs/tree/*` after `std/math` (they consume `$std::linalg`/`$std::transforms` numerics).
 7. **Layer 6 (`platform/vdk/` & `tests/`)**: Run Stage 0 -> Stage 1 -> Stage 2 -> Stage 3 self-hosting and verify `sha256(stage2_vetrac) == sha256(stage3_vetrac)` using the Pre-Bootstrap & Full-Stack Conversion Tables in [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md), its architecture specifications ([`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md), [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md), [`vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](vetra-bootstrap-arch-gpu-ptx-cdna-xe.md), [`vetra-bootstrap-arch-tpu-soc.md`](vetra-bootstrap-arch-tpu-soc.md)), and its exhaustive tables ([`vetra-bootstrap-tables-std-core-file.md`](vetra-bootstrap-tables-std-core-file.md), [`vetra-bootstrap-tables-std-math-mldl.md`](vetra-bootstrap-tables-std-math-mldl.md), [`vetra-bootstrap-tables-std-sys-net-db-sci.md`](vetra-bootstrap-tables-std-sys-net-db-sci.md), [`vetra-bootstrap-tables-std-backend-dev-graph.md`](vetra-bootstrap-tables-std-backend-dev-graph.md), [`vetra-bootstrap-tables-cli-conv-eng-nonstd.md`](vetra-bootstrap-tables-cli-conv-eng-nonstd.md)).
 
@@ -1176,7 +1175,7 @@ The commands of 4.1 and 4.3 (`vetra make`, `vetrac build`, `vetra bootstrap`, `v
 
 Vetra is architected from the silicon abstraction boundary up as a **Hyper-Async Programming Language with Minimal Internal/Backend Synchronous Gates**. Running literally 100% of every operation asynchronously breaks low-level hardware invariants (top-half trap handling, page-table/TLB commits, Ring-0 capability checks, cryptographic zeroization, and checkpoint barriers). Therefore:
 - **Minimal Synchronous Core (Strictly Vetra-Internal & Backend-Necessary Only):** Only required, necessary, and important Vetra-internal runtime and backend-necessary tasks execute synchronously—solely where asynchronous deferral would corrupt memory, race hardware interrupts, break ABI/FFI invariants, or destabilize recovery.
-- **Everything Else Runs Asynchronously:** All userland code, stdlib I/O, memory tier migrations, tensor/WUBE compute, compilation passes, DB/network/file operations, worker scheduling, and bottom-half interrupt handlers execute **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking calls (`$async`, `$handle[T]`)** for super hyperspeed, memory safety, and stability. Synchronous blocking in userland is prohibited; deterministic full-system synchronous serialization is reserved exclusively as a fallback during catastrophic hardware failures.
+- **Everything Else Runs Asynchronously:** All userland code, stdlib I/O, memory tier migrations, tensor/autograd engine compute, compilation passes, DB/network/file operations, worker scheduling, and bottom-half interrupt handlers execute **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking calls (`$async`, `$handle[T]`)** for super hyperspeed, memory safety, and stability. Synchronous blocking in userland is prohibited; deterministic full-system synchronous serialization is reserved exclusively as a fallback during catastrophic hardware failures.
 
 ```
        ┌─────────────────────────────────────────────────────────────┐

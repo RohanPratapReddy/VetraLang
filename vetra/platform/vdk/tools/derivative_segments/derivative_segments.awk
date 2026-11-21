@@ -598,6 +598,7 @@ NR == 1 { print trunc40($0) ",vetra_segments,vetra_derivative_segment,vbf_hex_se
 {
     rec = $0
     while (gsub(/"/, "&", rec) % 2 == 1) { if ((getline more) <= 0) break; rec = rec "\n" more }
+    if (rec ~ /^@/) { print trunc40(rec) ",,,,"; next }   # domain and regex set rows: copied through
     print process(rec)
 }
 END {

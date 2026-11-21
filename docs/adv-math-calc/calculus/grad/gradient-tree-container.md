@@ -208,8 +208,8 @@ $struct: GradLeafCold {           # logical row; physically 6 parallel arrays
     u32 src_line;                 # line in derivatives.md (traceability)
     u32 next_deriv;               # leaf whose *function* equals this leaf's derivative (n-th derivative chain), 0xFFFFFFFF = none
     u16 domain_guard;             # DomainGuard id or 0xFFFF
-    u32 pid_word;                 # permanent catalog id: (bank << 16) | pid  (derivatives.csv word32_hex); see 4.1
-    u32 ptn_row;                  # row in derivatives-regex.csv / the shadow-tree PatternSet shard tables (u32 0xFFFFFFFF = none)
+    u32 pid_word;                 # permanent catalog id: (bank << 16) | pid  (derivatives-unified.csv word32_hex); see 4.1
+    u32 ptn_row;                  # row in derivatives-unified.csv / the shadow-tree PatternSet shard tables (u32 0xFFFFFFFF = none)
 }
 
 ### 4.1 Pattern id side tables (keeps `GradLeafHot` at 8 bytes)

@@ -2,6 +2,8 @@
 
 Generator of the four columns that follow the original 40 columns of `docs/adv-math-calc/calculus/grad/derivatives-unified.csv` (awk and sh only).
 
+The file also carries trailing `@domain` rows (id-space domain table) and `@set` rows (regex pattern sets) in the same 44 columns; the generator copies them through unchanged.
+
 | Column | Name | Content |
 | :--- | :--- | :--- |
 | 41 | `vetra_segments` | `[form, form, ...]`: up to 10 equivalent Vetra code segments of the row's `expression`, one line each, statements separated by `;`. |

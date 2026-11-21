@@ -2,7 +2,7 @@
 
 - **NOTE**: Status **IMPLEMENTED** in `vetra/platform/vbf/function_catalog` (VBF side) and `vetra/platform/dcvbf/catalog` (DCVBF side); tests `tests/platform/vbf/check_catalog`, `tests/platform/dcvbf/check_catalog`, and the self check in `tests/platform/vbf/run.sh`. Companion of [`29-float-math-number-theory-and-complex-operations.md`](29-float-math-number-theory-and-complex-operations.md) (Sections 8 to 12) and [`../dcvbf/22-alternative-source-forms.md`](../dcvbf/22-alternative-source-forms.md).
 - **NOTE (purpose)**: given a VBF or DCVBF module, name the registry rows of `docs/adv-math-calc` whose function it computes. A function is identified by its semantic hash (`canonical_dataflow`, document 29 Section 9): the index maps hash to row, so every form of a function (library call, inline, temporaries, definition plus call) reaches the same rows.
-- **NOTE (scope decision)**: about 45,700 of the 48,961 registry rows are prose or pattern rows with no concrete function. They are **not** identified by a hash: their identity is the name and text pattern columns (`pattern_kind`, `head`, `arity`, `flat_regex`, `flat_chain`, `text_regex`, `name_regex`, ...) of `derivatives-regex.csv` as designed in `derivatives-regex.md` and the shadow-tree documents. Only rows with a converted form (hex present in column 43 or 44 of `derivatives-unified.csv`) are in the hash index; the pattern kind of such a row is stored with it.
+- **NOTE (scope decision)**: about 45,700 of the 48,961 registry rows are prose or pattern rows with no concrete function. They are **not** identified by a hash: their identity is the name and text pattern columns (`pattern_kind`, `head`, `arity`, `flat_regex`, `flat_chain`, `text_regex`, `name_regex`, ...) of `derivatives-unified.csv` as designed in `derivatives-regex.md` and the shadow-tree documents. Only rows with a converted form (hex present in column 43 or 44 of `derivatives-unified.csv`) are in the hash index; the pattern kind of such a row is stored with it.
 
 ## Table of Contents
 
@@ -67,8 +67,7 @@ State of the committed CSV (2026-11-21, after the front end learned callables an
 | File | Content | Hash index |
 | :--- | :--- | :--- |
 | `calculus/grad/derivatives-unified.csv` | 44 columns, expression, derivative, forms, hex | built (prose rows excluded) |
-| `calculus/grad/derivatives.csv` | the 16 source columns of the same rows, no hex | the same rows (same pids); nothing to add |
-| `calculus/grad/derivatives-regex.csv`, `derivatives-regex-sets.csv`, `derivatives-domains.csv` | pattern columns, pattern sets, domain table | the identification path of prose rows; no functions |
+| `calculus/grad/derivatives-unified.csv` trailing rows | `@domain` rows (domain table) and `@set` rows (regex pattern sets) | no forms: the identification path of prose rows; skipped by `extract_forms.awk` |
 | `limits`, `residues`, `vector-calc`, `transforms`, `discrete` (md catalogs and tree containers) | markdown tables of limits, residues, transforms, vector calculus and discrete mathematics | no CSV, no function expressions in a converted form: not indexable by this pipeline today |
 
 There is no integral, series or inverse-function table in `docs/adv-math-calc`. The pipeline is column based (`extract_forms.awk` reads columns 2, 7, 15, 26, 42, 43 and 44) and indexes any CSV with the 44 column layout; a catalog of another domain needs a table with converted forms first (the converter `derivative_segments` or an equivalent), then `build_index.sh -c <csv> -o <index>`.
