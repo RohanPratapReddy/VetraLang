@@ -1,0 +1,35 @@
+$lang: 1;
+# span.vtra (module extract): the demand paged extraction span of a byte range of a routed block set.
+#   $struct:CmpTbSpan { first, last, count, head_skip, total, stored_bytes, decode_bytes, block_len }
+#   cmp_tb_span_range(&[uint8] f, off, len, &CmpTbSpan p) -> int64
+#       f: a routed block set (block_router frame, fully validated). The range [off, off + len) must lie inside the original bytes (ERR_CMP_OUT_OF_RANGE, ERR_CMP_BAD_PARAMS for len zero); p.first .. p.last are the blocks that must be decoded, p.head_skip the offset of the range inside block first, p.stored_bytes the bytes to read from the tier, p.decode_bytes the bytes produced by decoding those blocks.
+#   cmp_tb_piece(&CmpTbSpan p, block, &CmpRes r)      the part of block that belongs to the range: r.n = offset inside the block, r.aux = length (zero for a block outside first .. last)
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::block_router;
+
+$struct:CmpTbSpan { uint64 first; uint64 last; uint64 count; uint64 head_skip; uint64 total; uint64 stored_bytes; uint64 decode_bytes; uint64 block_len; }
+
+$fn:"cmp_tb_span_range"(&[uint8] f, uint64 off, uint64 len, &CmpTbSpan p) -> int64 {
+    $var: CmpBrDir d; $var: int64 st <- 0; $var: uint64 b <- 0; $var: CmpBrEntry e;
+    $if (len == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    st <- cmp_br_dir_open(f, &d);
+    $if (st != 0) { $ret st; }
+    $if (off >= d.total_orig || len > d.total_orig - off) { $ret ERR_CMP_OUT_OF_RANGE; }
+    p.block_len <- d.block_len; p.total <- len; p.head_skip <- off % d.block_len;
+    p.first <- off // d.block_len; p.last <- (off + len - 1) // d.block_len; p.count <- p.last - p.first + 1;
+    p.stored_bytes <- 0; p.decode_bytes <- 0;
+    b <- p.first;
+    $while (b <= p.last) { cmp_br_entry_get(f, b, &e); p.stored_bytes += e.stored_len; p.decode_bytes += e.orig_len; b += 1; }
+    $ret 0;
+}
+$fn:"cmp_tb_piece"(&CmpTbSpan p, uint64 block, &CmpRes r) {
+    $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 start <- p.first * p.block_len + p.head_skip; $var: uint64 end <- start + p.total;
+    r.n <- 0; r.aux <- 0;
+    $if (block < p.first || block > p.last) { $ret; }
+    lo <- block * p.block_len; hi <- lo + p.block_len;
+    $if (start > lo) { lo <- start; }
+    $if (end < hi) { hi <- end; }
+    r.n <- lo - block * p.block_len; r.aux <- hi - lo;
+    $ret;
+}

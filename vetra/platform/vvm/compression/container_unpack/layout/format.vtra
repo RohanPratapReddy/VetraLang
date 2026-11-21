@@ -1,0 +1,78 @@
+$lang: 1;
+# format.vtra (module layout): the unpacked container. Header 40 bytes (little endian): magic u32 0x4B4E5055 @0, version u8 1 @4, kind u8 @5 (0 none, 1 zip, 2 pdf), flags u8 0 @6, reserved u8 0 @7, orig_len u32 @8, orig_crc u32 @12 (crc32c of the original bytes), seg_count u32 @16 (1..16384), body_len u32 @20, reserved zero @24..35, header crc u32 @36 (crc32c of bytes 0..35). Then seg_count entries of 16 bytes, then a table crc u32 (crc32c of header and entries), then the body.
+#   entry: type u8 @0 (0 raw bytes, 1 raw DEFLATE stream, 2 zlib stream), level u8 @1 (0..9), strategy u8 @2 (0..4), reserved u8 @3, zhdr u16 @4 (the two zlib header bytes, type 2 only), reserved u16 @6, comp_len u32 @8 (bytes in the original), plain_len u32 @12 (bytes in the body). Raw: comp_len = plain_len and level, strategy, zhdr zero. Deflate types: plain_len 1 .. 1032 * comp_len (the ratio rule of the catalog), comp_len at least 2 (type 1) or 8 (type 2).
+#   body: the segments back to back (raw bytes verbatim, deflate segments inflated).
+#   cmp_up_head_size(count) -> uint64                  40 + 16 * count + 4
+#   cmp_up_entry_put(&[uint8] f, i, type, level, strategy, zhdr, comp_len, plain_len)   cmp_up_entry_get(&[uint8] f, i, &CmpUpEntry e)
+#   cmp_up_zhdr_ok(zhdr) -> bool                       method 8, window at most 32 KiB, check bits divisible by 31, no preset dictionary
+#   cmp_up_open(&[uint8] f, &CmpUpHead h) -> int64     full validation (ERR_CMP_BAD_FRAME, ERR_CMP_CHECKSUM_MISMATCH, ERR_CMP_OUTPUT_LIMIT); h.body_off = start of the body
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::foundation::registry;
+
+$const: uint64 CMP_UP_MAGIC <- 0x4B4E5055;
+$const: uint64 CMP_UP_HEAD <- 40;
+$const: uint64 CMP_UP_ENTRY <- 16;
+$const: uint64 CMP_UP_SEG_MAX <- 16384;
+$const: uint64 CMP_UP_RATIO <- 1032;
+$const: uint64 CMP_UP_KIND_NONE <- 0;
+$const: uint64 CMP_UP_KIND_ZIP <- 1;
+$const: uint64 CMP_UP_KIND_PDF <- 2;
+$const: uint64 CMP_UP_T_RAW <- 0;
+$const: uint64 CMP_UP_T_DEFLATE <- 1;
+$const: uint64 CMP_UP_T_ZLIB <- 2;
+
+$struct:CmpUpEntry { uint64 type; uint64 level; uint64 strategy; uint64 zhdr; uint64 comp_len; uint64 plain_len; }
+$struct:CmpUpHead { uint64 kind; uint64 orig_len; uint64 orig_crc; uint64 count; uint64 body_len; uint64 body_off; }
+
+$fn:"cmp_up_head_size"(uint64 count) -> uint64 { $ret CMP_UP_HEAD + CMP_UP_ENTRY * count + 4; }
+$fn:"cmp_up_entry_put"(&[uint8] f, uint64 i, uint64 type, uint64 level, uint64 strategy, uint64 zhdr, uint64 comp_len, uint64 plain_len) {
+    $var: uint64 at <- CMP_UP_HEAD + CMP_UP_ENTRY * i;
+    cmp_put8(f, at, type); cmp_put8(f, at + 1, level); cmp_put8(f, at + 2, strategy); cmp_put8(f, at + 3, 0);
+    cmp_put16(f, at + 4, zhdr); cmp_put16(f, at + 6, 0); cmp_put32(f, at + 8, comp_len); cmp_put32(f, at + 12, plain_len);
+    $ret;
+}
+$fn:"cmp_up_entry_get"(&[uint8] f, uint64 i, &CmpUpEntry e) {
+    $var: uint64 at <- CMP_UP_HEAD + CMP_UP_ENTRY * i;
+    e.type <- cmp_get8(f, at); e.level <- cmp_get8(f, at + 1); e.strategy <- cmp_get8(f, at + 2); e.zhdr <- cmp_get16(f, at + 4);
+    e.comp_len <- cmp_get32(f, at + 8); e.plain_len <- cmp_get32(f, at + 12);
+    $ret;
+}
+$fn:"cmp_up_zhdr_ok"(uint64 zhdr) -> bool {
+    $var: uint64 cmf <- zhdr & 255; $var: uint64 flg <- zhdr >&s 8;
+    $if ((cmf & 15) != 8 || (cmf >&s 4) > 7 || (flg & 32) != 0) { $ret false; }
+    $ret (cmf * 256 + flg) % 31 == 0;
+}
+$fn:"cmp_up_open"(&[uint8] f, &CmpUpHead h) -> int64 {
+    $var: uint64 count <- 0; $var: uint64 i <- 0; $var: uint64 end <- 0; $var: uint64 sc <- 0; $var: uint64 sp <- 0; $var: CmpUpEntry e; $var: uint64 j <- 0;
+    $if (f.len < CMP_UP_HEAD + CMP_UP_ENTRY + 4) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cmp_get32(f, 0) != CMP_UP_MAGIC || cmp_get8(f, 4) != 1 || cmp_get8(f, 6) != 0 || cmp_get8(f, 7) != 0) { $ret ERR_CMP_BAD_FRAME; }
+    j <- 24;
+    $while (j < 36) { $if (f[j] != 0) { $ret ERR_CMP_BAD_FRAME; } j += 1; }
+    $if (cmp_get32(f, 36) != cmp_crc(f[0:36])) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    h.kind <- cmp_get8(f, 5); h.orig_len <- cmp_get32(f, 8); h.orig_crc <- cmp_get32(f, 12); count <- cmp_get32(f, 16); h.body_len <- cmp_get32(f, 20);
+    $if (h.kind > 2 || count < 1 || count > CMP_UP_SEG_MAX) { $ret ERR_CMP_BAD_FRAME; }
+    $if (h.orig_len == 0 || h.orig_len > CMP_MAX_RAW || h.body_len > CMP_MAX_RAW) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    end <- cmp_up_head_size(count);
+    $if (f.len < end || f.len - end != h.body_len) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cmp_get32(f, end - 4) != cmp_crc(f[0:end - 4])) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    i <- 0;
+    $while (i < count) {
+        cmp_up_entry_get(f, i, &e);
+        $if (f[CMP_UP_HEAD + CMP_UP_ENTRY * i + 3] != 0 || cmp_get16(f, CMP_UP_HEAD + CMP_UP_ENTRY * i + 6) != 0) { $ret ERR_CMP_BAD_FRAME; }
+        $if (e.comp_len == 0 || e.type > 2) { $ret ERR_CMP_BAD_FRAME; }
+        $if (e.type == CMP_UP_T_RAW) {
+            $if (e.plain_len != e.comp_len || e.level != 0 || e.strategy != 0 || e.zhdr != 0) { $ret ERR_CMP_BAD_FRAME; }
+        } $else {
+            $if (e.level > 9 || e.strategy > 4 || e.plain_len < 1 || e.plain_len > CMP_UP_RATIO * e.comp_len) { $ret ERR_CMP_BAD_FRAME; }
+            $if (e.type == CMP_UP_T_DEFLATE) { $if (e.comp_len < 2 || e.zhdr != 0) { $ret ERR_CMP_BAD_FRAME; } }
+            $else { $if (e.comp_len < 8 || cmp_up_zhdr_ok(e.zhdr) == false) { $ret ERR_CMP_BAD_FRAME; } }
+        }
+        sc += e.comp_len; sp += e.plain_len;
+        $if (sc > h.orig_len || sp > h.body_len) { $ret ERR_CMP_BAD_FRAME; }
+        i += 1;
+    }
+    $if (sc != h.orig_len || sp != h.body_len) { $ret ERR_CMP_BAD_FRAME; }
+    h.count <- count; h.body_off <- end;
+    $ret 0;
+}

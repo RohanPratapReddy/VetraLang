@@ -1,0 +1,41 @@
+$lang: 1;
+# rewrap.vtra (module driver): restores the original bytes from an unpacked container.
+#   cmp_up_rewrap(&CmpCtx cx, &[uint8] f, &[uint8] dst, &CmpRes r) -> int64
+#       validates the container (layout/format.vtra), copies raw segments and recompresses inflated ones with the recorded level and strategy (zlib segments get their recorded two header bytes and a big endian Adler-32 trailer); every recompressed stream must have exactly the recorded compressed length (ERR_CMP_BAD_FRAME otherwise) and the result must match the stored crc32c of the original (ERR_CMP_CHECKSUM_MISMATCH). dst.len >= orig_len (ERR_CMP_DST_TOO_SMALL); r.n = orig_len, r.aux = number of recompressed segments. Nothing is written past orig_len.
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $sc::compress::support::checksum;
+$import: $sc::compress::flate::deflate;
+$import: ../layout/format;
+
+$fn:"cmp_up_rewrap"(&CmpCtx cx, &[uint8] f, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: CmpUpHead h; $var: CmpUpEntry e; $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 pos <- 0; $var: uint64 at <- 0; $var: uint64 j <- 0; $var: uint64 hh <- 0; $var: uint64 tail <- 0;
+    $var: uint64 tl <- 0; $var: uint64 ad <- 0; $var: uint64 cnt <- 0;
+    st <- cmp_up_open(f, &h);
+    $if (st != 0) { $ret st; }
+    $if (dst.len < h.orig_len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    at <- h.body_off;
+    $while (i < h.count) {
+        cmp_up_entry_get(f, i, &e);
+        $if (e.type == CMP_UP_T_RAW) {
+            j <- 0;
+            $while (j < e.comp_len) { dst[pos + j] <- f[at + j]; j += 1; }
+        } $else {
+            hh <- 0; tail <- 0;
+            $if (e.type == CMP_UP_T_ZLIB) { hh <- 2; tail <- 4; dst[pos] <- (e.zhdr & 255) as uint8; dst[pos + 1] <- (e.zhdr >&s 8) as uint8; }
+            st <- compress_deflate_raw(&cx.dfl_ws, f[at:at + e.plain_len], dst[pos + hh:pos + e.comp_len - tail], e.level as int64, e.strategy, &tl);
+            $if (st != 0 || tl != e.comp_len - hh - tail) { $ret ERR_CMP_BAD_FRAME; }
+            $if (e.type == CMP_UP_T_ZLIB) {
+                ad <- compress_adler32(1, f[at:at + e.plain_len]);
+                dst[pos + e.comp_len - 4] <- (ad >&s 24) as uint8; dst[pos + e.comp_len - 3] <- (ad >&s 16) as uint8;
+                dst[pos + e.comp_len - 2] <- (ad >&s 8) as uint8; dst[pos + e.comp_len - 1] <- ad as uint8;
+            }
+            cnt += 1;
+        }
+        pos += e.comp_len; at += e.plain_len; i += 1;
+    }
+    $if (cmp_crc(dst[0:h.orig_len]) != h.orig_crc) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    r.n <- h.orig_len; r.aux <- cnt;
+    $ret 0;
+}

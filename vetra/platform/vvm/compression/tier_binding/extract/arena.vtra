@@ -1,0 +1,87 @@
+$lang: 1;
+# arena.vtra (module extract): the hot arena of decoded blocks. Slots of block_len bytes in a caller buffer (slot s at s * block_len), least recently used replacement, pinned slots never replaced; a block is decoded only when it is not resident (lazy extraction).
+#   $struct:CmpTbArena { slots, block_len, clock, hits, misses, block[16], stamp[16], flags[16] }      flags: bit 0 in use, bit 1 pinned
+#   cmp_tb_arena_init(&CmpTbArena a, slots, block_len) -> int64    1 .. 16 slots, block_len 16 .. 65000 (ERR_CMP_BAD_PARAMS)
+#   cmp_tb_arena_find(&CmpTbArena a, block) -> uint64              the slot holding the block, or 16 when it is not resident
+#   cmp_tb_arena_resident(&CmpTbArena a, block) -> bool            cmp_tb_arena_pin(&CmpTbArena a, block) -> int64, cmp_tb_arena_unpin: ERR_CMP_NOT_FOUND when not resident
+#   cmp_tb_arena_get(&CmpTbArena a, &[uint8] buf, &CmpTf t, &CmpCtx cx, &[uint8] f, block, &[uint8] scratch, &CmpRes r) -> int64
+#       r.n = slot, r.aux = 1 on a hit, 0 when the block was decoded now (cmp_br_decode_block into the slot of a free slot or of the least recently used unpinned slot; the old content stays valid when the decode fails). ERR_CMP_QUOTA_EXCEEDED when every slot is pinned, ERR_CMP_BAD_PARAMS when the arena block length differs from the set's or buf is shorter than the slots, plus every decode error.
+#   cmp_tb_read_range(&CmpTbArena a, &[uint8] buf, &CmpTf t, &CmpCtx cx, &[uint8] f, off, len, &[uint8] out, &[uint8] scratch, &CmpRes r) -> int64
+#       copies the bytes [off, off + len) of the original into out (len bytes), decoding only the blocks of the span that are not resident; the range may touch more blocks than the arena has slots (earlier blocks are replaced after their piece is copied). r.n = len, r.aux = blocks decoded now.
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::neural::transformer;
+$import: $vvm::compression::block_router;
+$import: ./span;
+
+$struct:CmpTbArena { uint64 slots; uint64 block_len; uint64 clock; uint64 hits; uint64 misses; Arr[uint64:16] block; Arr[uint64:16] stamp; Arr[uint64:16] flags; }
+
+$fn:"cmp_tb_arena_init"(&CmpTbArena a, uint64 slots, uint64 block_len) -> int64 {
+    $var: uint64 i <- 0;
+    $if (slots < 1 || slots > 16 || block_len < 16 || block_len > 65000) { $ret ERR_CMP_BAD_PARAMS; }
+    a.slots <- slots; a.block_len <- block_len; a.clock <- 0; a.hits <- 0; a.misses <- 0;
+    $while (i < 16) { a.block[i] <- 0; a.stamp[i] <- 0; a.flags[i] <- 0; i += 1; }
+    $ret 0;
+}
+$fn:"cmp_tb_arena_find"(&CmpTbArena a, uint64 block) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < a.slots) { $if ((a.flags[i] & 1) != 0 && a.block[i] == block) { $ret i; } i += 1; }
+    $ret 16;
+}
+$fn:"cmp_tb_arena_resident"(&CmpTbArena a, uint64 block) -> bool { $ret cmp_tb_arena_find(a, block) != 16; }
+$fn:"cmp_tb_arena_pin"(&CmpTbArena a, uint64 block) -> int64 {
+    $var: uint64 s <- cmp_tb_arena_find(a, block);
+    $if (s == 16) { $ret ERR_CMP_NOT_FOUND; }
+    a.flags[s] <- a.flags[s] | 2;
+    $ret 0;
+}
+$fn:"cmp_tb_arena_unpin"(&CmpTbArena a, uint64 block) -> int64 {
+    $var: uint64 s <- cmp_tb_arena_find(a, block);
+    $if (s == 16) { $ret ERR_CMP_NOT_FOUND; }
+    a.flags[s] <- a.flags[s] & 1;
+    $ret 0;
+}
+$fn:"cmp_tb_arena_victim"(&CmpTbArena a) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 best <- 16;
+    $while (i < a.slots) {
+        $if ((a.flags[i] & 1) == 0) { $ret i; }
+        $if ((a.flags[i] & 2) == 0 && (best == 16 || a.stamp[i] < a.stamp[best])) { best <- i; }
+        i += 1;
+    }
+    $ret best;
+}
+$fn:"cmp_tb_arena_get"(&CmpTbArena a, &[uint8] buf, &CmpTf t, &CmpCtx cx, &[uint8] f, uint64 block, &[uint8] scratch, &CmpRes r) -> int64 {
+    $var: uint64 s <- cmp_tb_arena_find(a, block); $var: CmpBrDir d; $var: int64 st <- 0; $var: CmpRes q; $var: uint64 bl <- a.block_len;
+    $if (buf.len < a.slots * bl) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (s != 16) { a.clock += 1; a.stamp[s] <- a.clock; a.hits += 1; r.n <- s; r.aux <- 1; $ret 0; }
+    st <- cmp_br_dir_open(f, &d);
+    $if (st != 0) { $ret st; }
+    $if (d.block_len != bl) { $ret ERR_CMP_BAD_PARAMS; }
+    s <- cmp_tb_arena_victim(a);
+    $if (s == 16) { $ret ERR_CMP_QUOTA_EXCEEDED; }
+    st <- cmp_br_decode_block(t, cx, f, block, buf[s * bl:s * bl + bl], scratch, &q);
+    $if (st != 0) { $ret st; }
+    a.clock += 1; a.stamp[s] <- a.clock; a.flags[s] <- (a.flags[s] & 2) | 1; a.block[s] <- block; a.misses += 1;
+    r.n <- s; r.aux <- 0;
+    $ret 0;
+}
+$fn:"cmp_tb_read_range"(&CmpTbArena a, &[uint8] buf, &CmpTf t, &CmpCtx cx, &[uint8] f, uint64 off, uint64 len, &[uint8] out, &[uint8] scratch, &CmpRes r) -> int64 {
+    $var: CmpTbSpan p; $var: int64 st <- 0; $var: uint64 b <- 0; $var: CmpRes g; $var: CmpRes pc; $var: uint64 j <- 0; $var: uint64 done <- 0; $var: uint64 bl <- a.block_len; $var: uint64 dec <- 0;
+    $if (out.len < len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_tb_span_range(f, off, len, &p);
+    $if (st != 0) { $ret st; }
+    $if (p.block_len != bl) { $ret ERR_CMP_BAD_PARAMS; }
+    b <- p.first;
+    $while (b <= p.last) {
+        st <- cmp_tb_arena_get(a, buf, t, cx, f, b, scratch, &g);
+        $if (st != 0) { $ret st; }
+        $if (g.aux == 0) { dec += 1; }
+        cmp_tb_piece(&p, b, &pc);
+        j <- 0;
+        $while (j < pc.aux) { out[done + j] <- buf[g.n * bl + pc.n + j]; j += 1; }
+        done += pc.aux; b += 1;
+    }
+    r.n <- done; r.aux <- dec;
+    $ret 0;
+}

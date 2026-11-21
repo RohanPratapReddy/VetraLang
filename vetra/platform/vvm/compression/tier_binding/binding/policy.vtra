@@ -1,0 +1,81 @@
+$lang: 1;
+# policy.vtra (module binding): temperature classes with hysteresis and cooldown, and the binding of a class to a tier and a codec.
+#   classes: CMP_TB_HOT 0, CMP_TB_WARM 1, CMP_TB_COLD 2. Tier numbers are those of vmem_tiers (cache 0, vram 1, dram 2, cxl 3, zram 4, storage 5).
+#   $struct:CmpTbPolicy { hot_up, hot_down, warm_up, warm_down, cooldown_ms, gate_q16, neural_min }     cmp_tb_policy_default(&CmpTbPolicy p): 8192, 4096, 1024, 256, 1000, 514457, 256
+#   cmp_tb_policy_ok(&CmpTbPolicy p) -> bool          warm_down < warm_up <= hot_down < hot_up (a real hysteresis band at both edges), gate at most 8 bits per byte in Q16, neural_min at least 1
+#   cmp_tb_class_next(&CmpTbPolicy p, cur, score, since_move_ms, pinned) -> uint64
+#       hot to warm below hot_down (to cold below warm_down), warm to hot from hot_up and to cold below warm_down, cold to hot from hot_up and to warm from warm_up; a change waits for since_move_ms >= cooldown_ms; a pinned block never moves to a colder class
+#   cmp_tb_bind(&CmpTbPolicy p, class, entropy_q16, size, &CmpTbBind b)      b.tier, b.codec
+#       entropy above the gate (incompressible): raw (codec 0) in the tier of the class. Hot: tier 2, raw. Warm: tier 4, the stock zstd (17) from 64 bytes, else raw. Cold: tier 5, neural_ac (56) from neural_min bytes, zstd below that, raw below 64 bytes.
+#   cmp_tb_decide(&CmpTbPolicy p, cur_class, cur_codec, hits, idle_windows, entropy_q16, size, since_move_ms, pinned, &CmpTbOut o) -> int64
+#       o.class, o.tier, o.codec, o.move (0 stay, 1 move), o.why (CMP_TB_WHY_STAY 0, PROMOTE 1, DEMOTE 2, RECODE 3). A class that stays keeps its codec until the cooldown has passed. ERR_CMP_BAD_PARAMS for an invalid policy, class above 2, size zero.
+$import: $vvm::compression::base::errors;
+$import: ../hotness/score;
+
+$const: uint64 CMP_TB_HOT <- 0;
+$const: uint64 CMP_TB_WARM <- 1;
+$const: uint64 CMP_TB_COLD <- 2;
+$const: uint64 CMP_TB_WHY_STAY <- 0;
+$const: uint64 CMP_TB_WHY_PROMOTE <- 1;
+$const: uint64 CMP_TB_WHY_DEMOTE <- 2;
+$const: uint64 CMP_TB_WHY_RECODE <- 3;
+$const: uint64 CMP_TB_CODEC_RAW <- 0;
+$const: uint64 CMP_TB_CODEC_ZSTD <- 17;
+$const: uint64 CMP_TB_CODEC_NEURAL <- 56;
+
+$struct:CmpTbPolicy { uint64 hot_up; uint64 hot_down; uint64 warm_up; uint64 warm_down; uint64 cooldown_ms; uint64 gate_q16; uint64 neural_min; }
+$struct:CmpTbBind { uint64 tier; uint64 codec; }
+$struct:CmpTbOut { uint64 class; uint64 tier; uint64 codec; uint64 move; uint64 why; }
+
+$fn:"cmp_tb_policy_default"(&CmpTbPolicy p) {
+    p.hot_up <- 8192; p.hot_down <- 4096; p.warm_up <- 1024; p.warm_down <- 256; p.cooldown_ms <- 1000; p.gate_q16 <- 514457; p.neural_min <- 256;
+    $ret;
+}
+$fn:"cmp_tb_policy_ok"(&CmpTbPolicy p) -> bool {
+    $ret p.warm_down < p.warm_up && p.warm_up <= p.hot_down && p.hot_down < p.hot_up && p.gate_q16 <= 524288 && p.neural_min >= 1;
+}
+$fn:"cmp_tb_class_next"(&CmpTbPolicy p, uint64 cur, uint64 score, uint64 since_move_ms, uint64 pinned) -> uint64 {
+    $var: uint64 want <- cur;
+    $if (cur == CMP_TB_HOT) {
+        $if (score < p.hot_down) { want <- CMP_TB_WARM; $if (score < p.warm_down) { want <- CMP_TB_COLD; } }
+    }
+    $if (cur == CMP_TB_WARM) {
+        $if (score >= p.hot_up) { want <- CMP_TB_HOT; } $else { $if (score < p.warm_down) { want <- CMP_TB_COLD; } }
+    }
+    $if (cur == CMP_TB_COLD) {
+        $if (score >= p.hot_up) { want <- CMP_TB_HOT; } $else { $if (score >= p.warm_up) { want <- CMP_TB_WARM; } }
+    }
+    $if (want == cur) { $ret cur; }
+    $if (since_move_ms < p.cooldown_ms) { $ret cur; }
+    $if (pinned != 0 && want > cur) { $ret cur; }
+    $ret want;
+}
+$fn:"cmp_tb_bind"(&CmpTbPolicy p, uint64 class, uint64 entropy_q16, uint64 size, &CmpTbBind b) {
+    b.codec <- CMP_TB_CODEC_RAW;
+    $if (class == CMP_TB_HOT) { b.tier <- 2; $ret; }
+    $if (class == CMP_TB_WARM) {
+        b.tier <- 4;
+        $if (entropy_q16 <= p.gate_q16 && size >= 64) { b.codec <- CMP_TB_CODEC_ZSTD; }
+        $ret;
+    }
+    b.tier <- 5;
+    $if (entropy_q16 <= p.gate_q16 && size >= 64) {
+        b.codec <- CMP_TB_CODEC_ZSTD;
+        $if (size >= p.neural_min) { b.codec <- CMP_TB_CODEC_NEURAL; }
+    }
+    $ret;
+}
+$fn:"cmp_tb_decide"(&CmpTbPolicy p, uint64 cur_class, uint64 cur_codec, uint64 hits, uint64 idle, uint64 entropy_q16, uint64 size, uint64 since_move_ms, uint64 pinned, &CmpTbOut o) -> int64 {
+    $var: uint64 nc <- 0; $var: CmpTbBind b;
+    $if (cmp_tb_policy_ok(p) == false || cur_class > 2 || size == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    nc <- cmp_tb_class_next(p, cur_class, cmp_tb_hotness(hits, idle), since_move_ms, pinned);
+    cmp_tb_bind(p, nc, entropy_q16, size, &b);
+    o.class <- nc; o.tier <- b.tier; o.codec <- b.codec; o.move <- 0; o.why <- CMP_TB_WHY_STAY;
+    $if (nc < cur_class) { o.move <- 1; o.why <- CMP_TB_WHY_PROMOTE; $ret 0; }
+    $if (nc > cur_class) { o.move <- 1; o.why <- CMP_TB_WHY_DEMOTE; $ret 0; }
+    $if (b.codec != cur_codec) {
+        $if (since_move_ms >= p.cooldown_ms && (pinned == 0 || b.codec == CMP_TB_CODEC_RAW)) { o.move <- 1; o.why <- CMP_TB_WHY_RECODE; }
+        $else { o.codec <- cur_codec; }
+    }
+    $ret 0;
+}

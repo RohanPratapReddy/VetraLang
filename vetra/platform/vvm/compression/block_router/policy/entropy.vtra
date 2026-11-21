@@ -1,0 +1,21 @@
+$lang: 1;
+# entropy.vtra (module policy): the order zero entropy of a block in Q16 bits per byte and the gate of the router.
+#   cmp_br_entropy_q16(&[uint8] b) -> uint64     sum over byte values of count * (log2(n) - log2(count)) / n in Q16 (8 bits per byte = 524288); 0 for an empty block; the same integer formula as cmp_neural_gate
+#   cmp_br_gate(&[uint8] b) -> bool              true above 7.85 bits per byte (514457): the block is stored raw without trying a coder; only the first 65536 bytes are measured
+$import: $vvm::compression::base::neural::ac;
+
+$const: uint64 CMP_BR_GATE_Q16 <- 514457;
+$const: uint64 CMP_BR_GATE_SCAN <- 65536;
+
+$fn:"cmp_br_entropy_q16"(&[uint8] b) -> uint64 {
+    $var: Arr[uint64:256] cnt; $var: uint64 i <- 0; $var: uint64 acc <- 0; $var: uint64 ln <- 0; $var: uint64 n <- b.len;
+    $if (n == 0) { $ret 0; }
+    $if (n > CMP_BR_GATE_SCAN) { n <- CMP_BR_GATE_SCAN; }
+    $while (i < 256) { cnt[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) { cnt[b[i] as uint64] += 1; i += 1; }
+    ln <- cmp_nn_log2(n); i <- 0;
+    $while (i < 256) { $if (cnt[i] != 0) { acc += (cnt[i] * (ln - cmp_nn_log2(cnt[i]))) // n; } i += 1; }
+    $ret acc;
+}
+$fn:"cmp_br_gate"(&[uint8] b) -> bool { $ret cmp_br_entropy_q16(b) > CMP_BR_GATE_Q16; }

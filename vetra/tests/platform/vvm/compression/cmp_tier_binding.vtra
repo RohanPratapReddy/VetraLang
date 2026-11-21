@@ -1,0 +1,267 @@
+$lang: 9;
+# cmp_tier_binding : tier_binding (docs/platform/vvm/41 section 3). Decision tables derived by hand from the default policy (recency table, hysteresis edges one below and exactly at each threshold, cooldown, pinned), a simulated oscillation with hand traced move count (18 moves in 200 windows) and a band test with no move at all, watermark spill lists with hand computed orders, prefetch order and coalescing through the async_io queue, range spans of a routed block set, the hot arena (LRU, pin, failed decode leaves it unchanged); hostile metadata and policies.
+$import: $tk::testkit;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::foundation::async_io;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::neural;
+$import: $vvm::compression::block_router;
+$import: $vvm::compression::tier_binding;
+
+$buf[uint8:16384] t_src;
+$buf[uint8:16384] t_out;
+$buf[uint8:65536] t_set;
+$buf[uint8:65536] t_cpy;
+$buf[uint8:16384] t_arena;
+$buf[uint8:65536] t_scr;
+$buf[uint8:32] t_res;
+$static: CmpCtx t_cx;
+$static: CmpTf t_tn;
+$static: CmpRes t_r;
+$static: CmpAq t_q;
+$static: CmpTbPolicy t_p;
+$static: CmpTbOut t_o;
+$static: CmpTbBind t_b;
+$static: CmpTbSpan t_span;
+$static: CmpTbArena t_a;
+$static: Arr[uint64:16] t_score;
+$static: Arr[uint64:16] t_size;
+$static: Arr[uint64:16] t_flags;
+$static: Arr[uint64:16] t_order;
+$static: uint64 t_seed;
+
+$fn:"t_same"(&[uint8] x, &[uint8] y, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (x[i] != y[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"t_text"(&[uint8] b, uint64 at, uint64 n, uint64 seed) {
+    $var: uint64 i <- 0; $var: uint64 v <- 0;
+    $while (i < n) {
+        v <- (i * 7 + seed * 13 + (i // 9) * (seed + 3)) % 23;
+        $if (v < 17) { b[at + i] <- (97 + v) as uint8; } $else { $if (v < 21) { b[at + i] <- 32; } $else { b[at + i] <- 10; } }
+        i += 1;
+    }
+    $ret;
+}
+$fn:"t_noise"(&[uint8] b, uint64 at, uint64 n) { $var: uint64 i <- 0; $while (i < n) { t_seed <- tk_lcg(t_seed); b[at + i] <- (((t_seed >&s 16) & 0xFFFFFFFF) & 255) as uint8; i += 1; } $ret; }
+$fn:"t_next"(uint64 cur, uint64 hits, uint64 since) -> uint64 {
+    $var: uint64 s <- cmp_tb_hotness(hits, 0);
+    $ret cmp_tb_class_next(&t_p, cur, s, since, 0);
+}
+$fn:"t_set_reset"() { t_score[0] <- 0; $ret; }
+$fn:"t_spill"(uint64 used, uint64 cap, uint64 count) -> int64 {
+    $ret cmp_tb_spill_pick(used, cap, 850, 820, t_score[0:16], t_size[0:16], t_flags[0:16], count, t_order[0:16], &t_r);
+}
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: uint64 w <- 0; $var: uint64 cur <- 0; $var: uint64 since <- 0; $var: uint64 moves <- 0; $var: uint64 hits <- 0; $var: int64 st <- 0; $var: uint64 good <- 0;
+    $var: uint64 fl <- 0; $var: CmpBrEntry e; $var: uint64 sb <- 0; $var: CmpRes g; $var: uint64 a <- 0; $var: uint64 b <- 0;
+    tk_init();
+    cmp_provider_register(&t_cx, 17);
+    # ---- hotness: recency table of Q10 halving
+    tk_check("recency_table", cmp_tb_recency(0) == 1024 && cmp_tb_recency(1) == 512 && cmp_tb_recency(2) == 256 && cmp_tb_recency(3) == 128 && cmp_tb_recency(5) == 32 && cmp_tb_recency(9) == 2 && cmp_tb_recency(10) == 1 && cmp_tb_recency(11) == 0 && cmp_tb_recency(1000000) == 0);
+    tk_check("hotness_products", cmp_tb_hotness(8, 0) == 8192 && cmp_tb_hotness(8, 2) == 2048 && cmp_tb_hotness(1, 10) == 1 && cmp_tb_hotness(5, 11) == 0 && cmp_tb_hotness(0, 0) == 0);
+    tk_check("hotness_hit_cap", cmp_tb_hotness(1099511627776, 0) == 1073741824 && cmp_tb_hotness(1048576, 0) == 1073741824);
+    # ---- policy
+    cmp_tb_policy_default(&t_p);
+    tk_check("default_policy_values", t_p.hot_up == 8192 && t_p.hot_down == 4096 && t_p.warm_up == 1024 && t_p.warm_down == 256 && t_p.cooldown_ms == 1000 && t_p.gate_q16 == 514457 && t_p.neural_min == 256 && cmp_tb_policy_ok(&t_p));
+    t_p.warm_down <- 1024;
+    tk_check("policy_without_band_rejected", cmp_tb_policy_ok(&t_p) == false);
+    cmp_tb_policy_default(&t_p); t_p.hot_down <- 8192;
+    tk_check("policy_without_hot_band_rejected", cmp_tb_policy_ok(&t_p) == false);
+    cmp_tb_policy_default(&t_p); t_p.hot_down <- 512;
+    tk_check("policy_with_warm_up_above_hot_down_rejected", cmp_tb_policy_ok(&t_p) == false);
+    cmp_tb_policy_default(&t_p); t_p.gate_q16 <- 524289;
+    tk_check("policy_gate_above_eight_bits_rejected", cmp_tb_policy_ok(&t_p) == false);
+    cmp_tb_policy_default(&t_p); t_p.neural_min <- 0;
+    tk_check("policy_neural_min_zero_rejected", cmp_tb_policy_ok(&t_p) == false);
+    cmp_tb_policy_default(&t_p);
+    # ---- class decisions (score = hits * 1024)
+    tk_check("hot_stays_at_hot_down", t_next(0, 4, 5000) == 0 && t_next(0, 8, 5000) == 0);
+    tk_check("hot_to_warm_one_below_hot_down", cmp_tb_class_next(&t_p, 0, 4095, 5000, 0) == 1 && cmp_tb_class_next(&t_p, 0, 4096, 5000, 0) == 0);
+    tk_check("hot_to_cold_below_warm_down", cmp_tb_class_next(&t_p, 0, 255, 5000, 0) == 2 && cmp_tb_class_next(&t_p, 0, 256, 5000, 0) == 1);
+    tk_check("warm_to_hot_at_hot_up", cmp_tb_class_next(&t_p, 1, 8192, 5000, 0) == 0 && cmp_tb_class_next(&t_p, 1, 8191, 5000, 0) == 1);
+    tk_check("warm_to_cold_below_warm_down", cmp_tb_class_next(&t_p, 1, 255, 5000, 0) == 2 && cmp_tb_class_next(&t_p, 1, 256, 5000, 0) == 1);
+    tk_check("cold_to_warm_at_warm_up", cmp_tb_class_next(&t_p, 2, 1024, 5000, 0) == 1 && cmp_tb_class_next(&t_p, 2, 1023, 5000, 0) == 2);
+    tk_check("cold_to_hot_at_hot_up", cmp_tb_class_next(&t_p, 2, 8192, 5000, 0) == 0 && cmp_tb_class_next(&t_p, 2, 8191, 5000, 0) == 1);
+    tk_check("hysteresis_band_keeps_the_class", cmp_tb_class_next(&t_p, 0, 5000, 5000, 0) == 0 && cmp_tb_class_next(&t_p, 1, 5000, 5000, 0) == 1 && cmp_tb_class_next(&t_p, 1, 300, 5000, 0) == 1 && cmp_tb_class_next(&t_p, 2, 500, 5000, 0) == 2);
+    tk_check("cooldown_blocks_a_change", cmp_tb_class_next(&t_p, 0, 0, 999, 0) == 0 && cmp_tb_class_next(&t_p, 0, 0, 1000, 0) == 2 && cmp_tb_class_next(&t_p, 2, 9000, 999, 0) == 2);
+    tk_check("pinned_never_moves_colder", cmp_tb_class_next(&t_p, 0, 0, 5000, 1) == 0 && cmp_tb_class_next(&t_p, 1, 0, 5000, 1) == 1 && cmp_tb_class_next(&t_p, 2, 9000, 5000, 1) == 0);
+    # ---- class to tier and codec
+    cmp_tb_bind(&t_p, 0, 300000, 4096, &t_b);
+    tk_check("bind_hot_is_raw_in_dram", t_b.tier == 2 && t_b.codec == 0);
+    cmp_tb_bind(&t_p, 1, 300000, 100, &t_b);
+    tk_check("bind_warm_is_the_stock_frame_in_zram", t_b.tier == 4 && t_b.codec == 17);
+    cmp_tb_bind(&t_p, 1, 300000, 63, &t_b);
+    tk_check("bind_warm_tiny_is_raw", t_b.tier == 4 && t_b.codec == 0);
+    cmp_tb_bind(&t_p, 2, 300000, 4096, &t_b);
+    tk_check("bind_cold_is_neural_in_storage", t_b.tier == 5 && t_b.codec == 56);
+    cmp_tb_bind(&t_p, 2, 300000, 100, &t_b);
+    tk_check("bind_cold_below_neural_min_is_the_stock_frame", t_b.tier == 5 && t_b.codec == 17);
+    cmp_tb_bind(&t_p, 2, 300000, 63, &t_b);
+    tk_check("bind_cold_tiny_is_raw", t_b.codec == 0);
+    cmp_tb_bind(&t_p, 2, 514457, 4096, &t_b); a <- t_b.codec;
+    cmp_tb_bind(&t_p, 2, 514458, 4096, &t_b);
+    tk_check("bind_incompressible_is_raw_at_the_gate", a == 56 && t_b.codec == 0 && t_b.tier == 5);
+    cmp_tb_bind(&t_p, 1, 524288, 4096, &t_b);
+    tk_check("bind_incompressible_warm_is_raw", t_b.codec == 0 && t_b.tier == 4);
+    # ---- full decision
+    st <- cmp_tb_decide(&t_p, 0, 0, 0, 0, 300000, 4096, 5000, 0, &t_o);
+    tk_check("decide_hot_to_cold", st == 0 && t_o.class == 2 && t_o.tier == 5 && t_o.codec == 56 && t_o.move == 1 && t_o.why == 2);
+    st <- cmp_tb_decide(&t_p, 2, 56, 9, 0, 300000, 4096, 5000, 0, &t_o);
+    tk_check("decide_cold_to_hot", st == 0 && t_o.class == 0 && t_o.tier == 2 && t_o.codec == 0 && t_o.move == 1 && t_o.why == 1);
+    st <- cmp_tb_decide(&t_p, 1, 17, 2, 0, 300000, 4096, 5000, 0, &t_o);
+    tk_check("decide_stay", st == 0 && t_o.class == 1 && t_o.move == 0 && t_o.why == 0 && t_o.codec == 17 && t_o.tier == 4);
+    st <- cmp_tb_decide(&t_p, 1, 17, 2, 0, 520000, 4096, 5000, 0, &t_o);
+    tk_check("decide_recode_when_entropy_rises", st == 0 && t_o.class == 1 && t_o.codec == 0 && t_o.move == 1 && t_o.why == 3);
+    st <- cmp_tb_decide(&t_p, 1, 17, 2, 0, 520000, 4096, 500, 0, &t_o);
+    tk_check("decide_recode_waits_for_the_cooldown", st == 0 && t_o.move == 0 && t_o.codec == 17);
+    st <- cmp_tb_decide(&t_p, 0, 0, 0, 11, 300000, 4096, 5000, 1, &t_o);
+    tk_check("decide_pinned_stays_hot", st == 0 && t_o.class == 0 && t_o.move == 0);
+    tk_check("decide_hostile_arguments", cmp_tb_decide(&t_p, 3, 0, 0, 0, 0, 100, 0, 0, &t_o) == ERR_CMP_BAD_PARAMS && cmp_tb_decide(&t_p, 0, 0, 0, 0, 0, 0, 0, 0, &t_o) == ERR_CMP_BAD_PARAMS);
+    t_p.hot_down <- 8192;
+    tk_check("decide_with_a_bad_policy", cmp_tb_decide(&t_p, 0, 0, 0, 0, 0, 100, 0, 0, &t_o) == ERR_CMP_BAD_PARAMS);
+    cmp_tb_policy_default(&t_p);
+    # ---- no thrash: oscillating hotness
+    cur <- 1; since <- 0; moves <- 0; w <- 0; b <- 17;
+    $while (w < 200) {
+        since += 100;
+        hits <- 3; $if (w % 2 == 0) { hits <- 9; }
+        st <- cmp_tb_decide(&t_p, cur, b, hits, 0, 300000, 4096, since, 0, &t_o);
+        $if (t_o.move == 1) { cur <- t_o.class; b <- t_o.codec; since <- 0; moves += 1; }
+        w += 1;
+    }
+    tk_check("oscillation_with_cooldown_moves_eighteen_times", moves == 18 && cur == 1);
+    t_p.cooldown_ms <- 0;
+    cur <- 1; moves <- 0; w <- 0;
+    $while (w < 200) {
+        hits <- 5; $if (w % 2 == 0) { hits <- 7; }
+        st <- cmp_tb_decide(&t_p, cur, 17, hits, 0, 300000, 4096, 0, 0, &t_o);
+        $if (t_o.move == 1) { cur <- t_o.class; moves += 1; }
+        w += 1;
+    }
+    tk_check("oscillation_inside_the_band_never_moves", moves == 0 && cur == 1);
+    cur <- 0; moves <- 0; w <- 0;
+    $while (w < 200) {
+        hits <- 5; $if (w % 2 == 0) { hits <- 7; }
+        st <- cmp_tb_decide(&t_p, cur, 0, hits, 0, 300000, 4096, 0, 0, &t_o);
+        $if (t_o.move == 1) { cur <- t_o.class; moves += 1; }
+        w += 1;
+    }
+    tk_check("hot_block_in_the_band_stays_hot", moves == 0 && cur == 0);
+    cmp_tb_policy_default(&t_p);
+    # ---- watermark spill
+    i <- 0; $while (i < 9) { t_size[i] <- 100; t_flags[i] <- 0; i += 1; }
+    t_score[0] <- 5; t_score[1] <- 3; t_score[2] <- 9; t_score[3] <- 1; t_score[4] <- 7; t_score[5] <- 2; t_score[6] <- 8; t_score[7] <- 4; t_score[8] <- 6;
+    st <- t_spill(900, 1000, 9);
+    tk_check("spill_one_block_by_lowest_score", st == 0 && t_r.n == 1 && t_order[0] == 3 && t_r.aux == 100);
+    tk_check("no_spill_below_the_high_watermark", t_spill(849, 1000, 9) == 0 && t_r.n == 0 && t_r.aux == 0);
+    st <- t_spill(850, 1000, 9);
+    tk_check("spill_starts_at_the_high_watermark", st == 0 && t_r.n == 1 && t_order[0] == 3);
+    st <- t_spill(1000, 1000, 9);
+    tk_check("spill_two_blocks_to_reach_the_low_watermark", st == 0 && t_r.n == 2 && t_order[0] == 3 && t_order[1] == 5 && t_r.aux == 200);
+    t_flags[3] <- 1;
+    st <- t_spill(900, 1000, 9);
+    tk_check("pinned_block_is_skipped", st == 0 && t_r.n == 1 && t_order[0] == 5 && t_flags[3] == 1 && t_flags[5] == 0);
+    t_score[1] <- 2; t_flags[3] <- 0; t_score[3] <- 2;
+    st <- t_spill(1000, 1000, 9);
+    tk_check("ties_go_to_the_lowest_index", st == 0 && t_order[0] == 1 && t_order[1] == 3);
+    i <- 0; $while (i < 9) { t_flags[i] <- 1; i += 1; }
+    st <- t_spill(900, 1000, 9);
+    tk_check("all_pinned_is_quota_exceeded_with_nothing_chosen", st == ERR_CMP_QUOTA_EXCEEDED && t_r.n == 0 && t_r.aux == 0);
+    i <- 0; $while (i < 9) { t_flags[i] <- 0; i += 1; }
+    t_flags[0] <- 1; t_flags[1] <- 1; t_flags[2] <- 1; t_flags[3] <- 1; t_flags[4] <- 1; t_flags[5] <- 1; t_flags[6] <- 1; t_flags[7] <- 1;
+    st <- t_spill(1000, 1000, 9);
+    tk_check("pinned_blocks_make_the_target_unreachable", st == ERR_CMP_QUOTA_EXCEEDED && t_r.n == 1 && t_r.aux == 100 && t_order[0] == 8 && t_flags[8] == 0 && t_flags[0] == 1);
+    i <- 0; $while (i < 9) { t_flags[i] <- 0; i += 1; }
+    tk_check("spill_hostile_arguments", cmp_tb_spill_pick(10, 0, 850, 820, t_score[0:16], t_size[0:16], t_flags[0:16], 4, t_order[0:16], &t_r) == ERR_CMP_BAD_PARAMS && cmp_tb_spill_pick(10, 1000, 820, 850, t_score[0:16], t_size[0:16], t_flags[0:16], 4, t_order[0:16], &t_r) == ERR_CMP_BAD_PARAMS && cmp_tb_spill_pick(10, 1000, 1001, 820, t_score[0:16], t_size[0:16], t_flags[0:16], 4, t_order[0:16], &t_r) == ERR_CMP_BAD_PARAMS && cmp_tb_spill_pick(10, 1000, 850, 820, t_score[0:16], t_size[0:16], t_flags[0:16], 17, t_order[0:16], &t_r) == ERR_CMP_BAD_PARAMS && cmp_tb_spill_pick(18446744073709551615, 1000, 850, 820, t_score[0:16], t_size[0:16], t_flags[0:16], 4, t_order[0:16], &t_r) == ERR_CMP_BAD_PARAMS);
+    t_size[0] <- 5000; t_score[0] <- 0;
+    st <- cmp_tb_spill_pick(900, 1000, 850, 820, t_score[0:16], t_size[0:16], t_flags[0:16], 9, t_order[0:16], &t_r);
+    tk_check("block_larger_than_used_does_not_underflow", st == 0 && t_r.n == 1 && t_order[0] == 0 && t_r.aux == 900);
+    # ---- prefetch
+    cmp_aq_init(&t_q); i <- 0; $while (i < 32) { t_res[i] <- 0; i += 1; }
+    tk_check("direction_detection", cmp_tb_direction(4, 5) == 1 && cmp_tb_direction(5, 4) == 2 && cmp_tb_direction(5, 5) == 0 && cmp_tb_direction(2, 9) == 0 && cmp_tb_direction(0, 0) == 0);
+    st <- cmp_tb_prefetch(&t_q, t_res[0:32], 10, 4, 5, 3, &t_r);
+    tk_check("prefetch_forward_submits_three", st == 0 && t_r.n == 3 && t_r.aux == 0 && cmp_aq_pending(&t_q) == 3);
+    cmp_aq_next(&t_q, &g); a <- g.aux; cmp_aq_next(&t_q, &g); b <- g.aux;
+    tk_check("prefetch_order_is_nearest_first", a == 6 && b == 7 && cmp_aq_next(&t_q, &g) == 0 && g.aux == 8);
+    cmp_aq_init(&t_q); t_res[7] <- 1;
+    st <- cmp_tb_prefetch(&t_q, t_res[0:32], 10, 4, 5, 3, &t_r);
+    tk_check("resident_blocks_are_skipped", st == 0 && t_r.n == 2 && cmp_aq_next(&t_q, &g) == 0 && g.aux == 6 && cmp_aq_next(&t_q, &g) == 0 && g.aux == 8);
+    cmp_aq_init(&t_q); t_res[7] <- 0;
+    st <- cmp_tb_prefetch(&t_q, t_res[0:32], 10, 5, 4, 3, &t_r);
+    cmp_aq_next(&t_q, &g); a <- g.aux; cmp_aq_next(&t_q, &g); b <- g.aux;
+    tk_check("prefetch_backward", st == 0 && t_r.n == 3 && a == 3 && b == 2 && cmp_aq_next(&t_q, &g) == 0 && g.aux == 1);
+    cmp_aq_init(&t_q);
+    st <- cmp_tb_prefetch(&t_q, t_res[0:32], 10, 7, 8, 5, &t_r);
+    tk_check("prefetch_clipped_at_the_end", st == 0 && t_r.n == 1 && cmp_aq_next(&t_q, &g) == 0 && g.aux == 9);
+    cmp_aq_init(&t_q);
+    st <- cmp_tb_prefetch(&t_q, t_res[0:32], 10, 1, 0, 5, &t_r);
+    tk_check("prefetch_backward_clipped_at_the_start", st == 0 && t_r.n == 0 && cmp_aq_pending(&t_q) == 0);
+    st <- cmp_tb_prefetch(&t_q, t_res[0:32], 10, 2, 7, 5, &t_r);
+    tk_check("random_access_prefetches_nothing", st == 0 && t_r.n == 0 && cmp_aq_pending(&t_q) == 0);
+    st <- cmp_tb_prefetch(&t_q, t_res[0:32], 10, 4, 5, 3, &t_r);
+    st <- cmp_tb_prefetch(&t_q, t_res[0:32], 10, 4, 5, 3, &t_r);
+    tk_check("repeated_prefetch_coalesces", st == 0 && t_r.n == 3 && t_r.aux == 3 && cmp_aq_pending(&t_q) == 3);
+    st <- cmp_tb_demand(&t_q, 9, &t_r);
+    cmp_aq_next(&t_q, &g);
+    tk_check("demand_runs_before_earlier_prefetch", st == 0 && g.aux == 9);
+    cmp_aq_init(&t_q); i <- 0; $while (i < 64) { cmp_aq_submit(&t_q, 100 + i, 2, 0, 1, &g); i += 1; }
+    st <- cmp_tb_prefetch(&t_q, t_res[0:32], 10, 4, 5, 3, &t_r);
+    tk_check("full_queue_is_quota_exceeded", st == ERR_CMP_QUOTA_EXCEEDED && t_r.n == 0);
+    tk_check("prefetch_hostile_arguments", cmp_tb_prefetch(&t_q, t_res[0:32], 10, 4, 5, 0, &t_r) == ERR_CMP_BAD_PARAMS && cmp_tb_prefetch(&t_q, t_res[0:32], 10, 4, 5, 17, &t_r) == ERR_CMP_BAD_PARAMS && cmp_tb_prefetch(&t_q, t_res[0:32], 10, 4, 10, 3, &t_r) == ERR_CMP_BAD_PARAMS && cmp_tb_prefetch(&t_q, t_res[0:32], 10, 10, 5, 3, &t_r) == ERR_CMP_BAD_PARAMS && cmp_tb_prefetch(&t_q, t_res[0:8], 10, 4, 5, 3, &t_r) == ERR_CMP_BAD_PARAMS);
+    # ---- a routed block set of five blocks (1000 bytes each, the last 500), stock frames only
+    t_seed <- 7;
+    t_text(t_src[0:16384], 0, 1000, 1); t_noise(t_src[0:16384], 1000, 1000); t_text(t_src[0:16384], 2000, 1000, 2); t_noise(t_src[0:16384], 3000, 1000); t_text(t_src[0:16384], 4000, 500, 3);
+    st <- cmp_br_encode(&t_tn, &t_cx, t_src[0:4500], t_set[0:65536], t_scr[0:65536], 1000 | (1 <&s 33), &t_r);
+    fl <- t_r.n;
+    tk_check("block_set_built", st == 0 && t_r.aux == 5 && fl < 65536);
+    st <- cmp_tb_span_range(t_set[0:fl], 1500, 2000, &t_span);
+    sb <- 0; i <- 1; $while (i <= 3) { cmp_br_entry_get(t_set[0:fl], i, &e); sb += e.stored_len; i += 1; }
+    tk_check("span_blocks_and_skip", st == 0 && t_span.first == 1 && t_span.last == 3 && t_span.count == 3 && t_span.head_skip == 500 && t_span.total == 2000 && t_span.block_len == 1000);
+    tk_check("span_byte_counts", t_span.stored_bytes == sb && t_span.decode_bytes == 3000);
+    cmp_tb_piece(&t_span, 1, &t_r); a <- t_r.n * 10000 + t_r.aux;
+    cmp_tb_piece(&t_span, 2, &t_r); b <- t_r.n * 10000 + t_r.aux;
+    tk_check("span_pieces", a == 5000500 && b == 1000 && cmp_tb_piece(&t_span, 3, &t_r) == 0 && t_r.n == 0 && t_r.aux == 500);
+    cmp_tb_piece(&t_span, 0, &t_r); a <- t_r.aux; cmp_tb_piece(&t_span, 4, &t_r);
+    tk_check("span_pieces_outside_the_range_are_empty", a == 0 && t_r.aux == 0);
+    st <- cmp_tb_span_range(t_set[0:fl], 0, 4500, &t_span);
+    tk_check("span_whole_set", st == 0 && t_span.first == 0 && t_span.last == 4 && t_span.count == 5 && t_span.decode_bytes == 4500);
+    st <- cmp_tb_span_range(t_set[0:fl], 4499, 1, &t_span);
+    tk_check("span_last_byte", st == 0 && t_span.first == 4 && t_span.last == 4 && t_span.head_skip == 499);
+    tk_check("span_hostile_ranges", cmp_tb_span_range(t_set[0:fl], 4500, 1, &t_span) == ERR_CMP_OUT_OF_RANGE && cmp_tb_span_range(t_set[0:fl], 1, 18446744073709551615, &t_span) == ERR_CMP_OUT_OF_RANGE && cmp_tb_span_range(t_set[0:fl], 0, 4501, &t_span) == ERR_CMP_OUT_OF_RANGE && cmp_tb_span_range(t_set[0:fl], 0, 0, &t_span) == ERR_CMP_BAD_PARAMS && cmp_tb_span_range(t_set[0:fl - 1], 0, 10, &t_span) != 0);
+    # ---- the hot arena: two slots
+    tk_check("arena_init_bounds", cmp_tb_arena_init(&t_a, 0, 1000) == ERR_CMP_BAD_PARAMS && cmp_tb_arena_init(&t_a, 17, 1000) == ERR_CMP_BAD_PARAMS && cmp_tb_arena_init(&t_a, 2, 15) == ERR_CMP_BAD_PARAMS && cmp_tb_arena_init(&t_a, 2, 65001) == ERR_CMP_BAD_PARAMS && cmp_tb_arena_init(&t_a, 2, 1000) == 0);
+    st <- cmp_tb_read_range(&t_a, t_arena[0:2000], &t_tn, &t_cx, t_set[0:fl], 1500, 2000, t_out[0:16384], t_scr[0:65536], &t_r);
+    tk_check("read_range_across_three_blocks_with_two_slots", st == 0 && t_r.n == 2000 && t_r.aux == 3 && t_same(t_out[0:2000], t_src[1500:3500], 2000) && t_a.misses == 3 && t_a.hits == 0);
+    tk_check("lru_keeps_the_newest_two", cmp_tb_arena_resident(&t_a, 2) && cmp_tb_arena_resident(&t_a, 3) && cmp_tb_arena_resident(&t_a, 1) == false);
+    st <- cmp_tb_read_range(&t_a, t_arena[0:2000], &t_tn, &t_cx, t_set[0:fl], 2500, 1000, t_out[0:16384], t_scr[0:65536], &t_r);
+    tk_check("resident_blocks_are_not_decoded_again", st == 0 && t_r.aux == 0 && t_a.hits == 2 && t_a.misses == 3 && t_same(t_out[0:1000], t_src[2500:3500], 1000));
+    st <- cmp_tb_arena_pin(&t_a, 2);
+    tk_check("pinned_block_survives_a_new_block", st == 0 && cmp_tb_arena_get(&t_a, t_arena[0:2000], &t_tn, &t_cx, t_set[0:fl], 0, t_scr[0:65536], &t_r) == 0 && t_r.aux == 0 && cmp_tb_arena_resident(&t_a, 2) && cmp_tb_arena_resident(&t_a, 0) && cmp_tb_arena_resident(&t_a, 3) == false);
+    cmp_tb_arena_pin(&t_a, 0);
+    tk_check("all_slots_pinned_is_quota_exceeded", cmp_tb_arena_get(&t_a, t_arena[0:2000], &t_tn, &t_cx, t_set[0:fl], 4, t_scr[0:65536], &t_r) == ERR_CMP_QUOTA_EXCEEDED);
+    tk_check("hit_on_a_pinned_block_still_works", cmp_tb_arena_get(&t_a, t_arena[0:2000], &t_tn, &t_cx, t_set[0:fl], 0, t_scr[0:65536], &t_r) == 0 && t_r.aux == 1);
+    st <- cmp_tb_arena_unpin(&t_a, 0);
+    tk_check("unpin_and_not_found", st == 0 && cmp_tb_arena_unpin(&t_a, 4) == ERR_CMP_NOT_FOUND && cmp_tb_arena_pin(&t_a, 4) == ERR_CMP_NOT_FOUND);
+    # a corrupted stored block: the decode fails and the arena is unchanged
+    t_cpy[0] <- 0; i <- 0; $while (i < fl) { t_cpy[i] <- t_set[i]; i += 1; }
+    cmp_br_entry_get(t_cpy[0:fl], 4, &e);
+    t_cpy[cmp_br_dir_size(5) + e.offset + 3] <- (t_cpy[cmp_br_dir_size(5) + e.offset + 3] ^ 0x55) as uint8;
+    st <- cmp_tb_arena_get(&t_a, t_arena[0:2000], &t_tn, &t_cx, t_cpy[0:fl], 4, t_scr[0:65536], &t_r);
+    tk_check("failed_decode_leaves_the_arena_unchanged", st == ERR_CMP_CHECKSUM_MISMATCH && cmp_tb_arena_resident(&t_a, 4) == false && cmp_tb_arena_resident(&t_a, 0) && cmp_tb_arena_resident(&t_a, 2) && t_a.misses == 4);
+    st <- cmp_tb_read_range(&t_a, t_arena[0:2000], &t_tn, &t_cx, t_cpy[0:fl], 3500, 1000, t_out[0:16384], t_scr[0:65536], &t_r);
+    tk_check("read_range_over_a_corrupt_block_fails", st == ERR_CMP_CHECKSUM_MISMATCH);
+    cmp_tb_arena_init(&t_a, 2, 500);
+    tk_check("arena_block_length_must_match_the_set", cmp_tb_arena_get(&t_a, t_arena[0:1000], &t_tn, &t_cx, t_set[0:fl], 0, t_scr[0:65536], &t_r) == ERR_CMP_BAD_PARAMS);
+    cmp_tb_arena_init(&t_a, 2, 1000);
+    tk_check("arena_buffer_too_short", cmp_tb_arena_get(&t_a, t_arena[0:1999], &t_tn, &t_cx, t_set[0:fl], 0, t_scr[0:65536], &t_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("read_range_output_too_small", cmp_tb_read_range(&t_a, t_arena[0:2000], &t_tn, &t_cx, t_set[0:fl], 0, 100, t_out[0:99], t_scr[0:65536], &t_r) == ERR_CMP_DST_TOO_SMALL);
+    st <- cmp_tb_read_range(&t_a, t_arena[0:2000], &t_tn, &t_cx, t_set[0:fl], 0, 4500, t_out[0:16384], t_scr[0:65536], &t_r);
+    tk_check("whole_set_through_a_two_slot_arena", st == 0 && t_r.n == 4500 && t_r.aux == 5 && t_same(t_out[0:4500], t_src[0:4500], 4500));
+    st <- cmp_tb_read_range(&t_a, t_arena[0:2000], &t_tn, &t_cx, t_set[0:fl], 4499, 2, t_out[0:16384], t_scr[0:65536], &t_r);
+    tk_check("range_past_the_end_is_out_of_range", st == ERR_CMP_OUT_OF_RANGE);
+    tk_check("read_every_single_byte_boundary", cmp_tb_read_range(&t_a, t_arena[0:2000], &t_tn, &t_cx, t_set[0:fl], 999, 2, t_out[0:16384], t_scr[0:65536], &t_r) == 0 && t_out[0] == t_src[999] && t_out[1] == t_src[1000]);
+    $ret tk_finish();
+}

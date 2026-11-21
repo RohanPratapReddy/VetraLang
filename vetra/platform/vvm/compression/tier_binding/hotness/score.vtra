@@ -1,0 +1,15 @@
+$lang: 1;
+# score.vtra (module hotness): hotness of a block as frequency times recency in integers.
+#   cmp_tb_recency(idle_windows) -> uint64         1024 >> idle_windows (Q10, 1024 for a block touched in the current window), zero from 11 idle windows on
+#   cmp_tb_hotness(hits, idle_windows) -> uint64   min(hits, 1048576) * recency: a block with 8 hits this window scores 8192, with 8 hits two windows ago 2048
+$const: uint64 CMP_TB_HITS_MAX <- 1048576;
+
+$fn:"cmp_tb_recency"(uint64 idle) -> uint64 {
+    $if (idle > 10) { $ret 0; }
+    $ret 1024 >&s idle;
+}
+$fn:"cmp_tb_hotness"(uint64 hits, uint64 idle) -> uint64 {
+    $var: uint64 h <- hits;
+    $if (h > CMP_TB_HITS_MAX) { h <- CMP_TB_HITS_MAX; }
+    $ret h * cmp_tb_recency(idle);
+}

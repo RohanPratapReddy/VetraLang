@@ -1,0 +1,36 @@
+$lang: 1;
+# requests.vtra (module prefetch): request generation for the async_io queue; the host runtime runs the jobs.
+#   cmp_tb_direction(prev, cur) -> uint64          1 forward when cur = prev + 1, 2 backward when cur + 1 = prev, else 0 (no sequential pattern: nothing is prefetched)
+#   cmp_tb_demand(&CmpAq q, block, &CmpRes r) -> int64      a fault: CMP_AK_PROMOTE on the demand lane (cmp_aq_submit result: r.n handle, r.aux 1 when it coalesced)
+#   cmp_tb_prefetch(&CmpAq q, &[uint8] resident, count, prev, cur, window, &CmpRes r) -> int64
+#       resident: one byte per block (nonzero = already in the hot tier). After an access to block cur following block prev, the next window blocks in the detected direction (1 .. 16, clipped at both ends of the 0 .. count range) that are not resident become CMP_AK_PROMOTE requests on the promote lane, nearest first (the order of submission is the order of distance). r.n = submitted, r.aux = coalesced into an existing job. A full queue stops the run: ERR_CMP_QUOTA_EXCEEDED with r.n the requests already queued. ERR_CMP_BAD_PARAMS: window outside 1 .. 16, count above the resident length, cur or prev not below count.
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::foundation::async_io;
+
+$fn:"cmp_tb_direction"(uint64 prev, uint64 cur) -> uint64 {
+    $if (cur == prev + 1) { $ret 1; }
+    $if (cur + 1 == prev) { $ret 2; }
+    $ret 0;
+}
+$fn:"cmp_tb_demand"(&CmpAq q, uint64 block, &CmpRes r) -> int64 { $ret cmp_aq_submit(q, block, CMP_AK_PROMOTE, 0, CMP_LANE_DEMAND, r); }
+$fn:"cmp_tb_prefetch"(&CmpAq q, &[uint8] resident, uint64 count, uint64 prev, uint64 cur, uint64 window, &CmpRes r) -> int64 {
+    $var: uint64 dir <- cmp_tb_direction(prev, cur); $var: uint64 k <- 1; $var: uint64 blk <- 0; $var: uint64 sent <- 0; $var: uint64 co <- 0; $var: int64 st <- 0; $var: CmpRes q2;
+    r.n <- 0; r.aux <- 0;
+    $if (window < 1 || window > 16 || count > resident.len || prev >= count || cur >= count) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (dir == 0) { $ret 0; }
+    $while (k <= window) {
+        $if (dir == 1) { $if (cur + k >= count) { k <- window + 1; } $else { blk <- cur + k; } }
+        $else { $if (k > cur) { k <- window + 1; } $else { blk <- cur - k; } }
+        $if (k <= window) {
+            $if (resident[blk] == 0) {
+                st <- cmp_aq_submit(q, blk, CMP_AK_PROMOTE, 0, CMP_LANE_PROMOTE, &q2);
+                $if (st != 0) { r.n <- sent; r.aux <- co; $ret st; }
+                sent += 1; co += q2.aux;
+            }
+        }
+        k += 1;
+    }
+    r.n <- sent; r.aux <- co;
+    $ret 0;
+}

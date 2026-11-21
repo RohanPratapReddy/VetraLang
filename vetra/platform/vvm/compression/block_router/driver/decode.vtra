@@ -1,0 +1,59 @@
+$lang: 1;
+# decode.vtra (module driver): dual route decode of the routed block set.
+#   cmp_br_decode_need(block_len) -> uint64        block_len + 20, the scratch every decode call needs
+#   cmp_br_decode(&CmpTf t, &CmpCtx cx, &[uint8] f, &[uint8] out, &[uint8] scratch, &CmpRes r) -> int64
+#       validates the directory, then every block through cmp_br_block_decode (route dispatch, stored crc, filtered crc, restored crc); out.len >= total_orig (ERR_CMP_DST_TOO_SMALL); r.n = total_orig, r.aux = block count. A block set with neural blocks needs the predictor of its header (model id and snap bits): ERR_CMP_MODEL_MISMATCH before any decode.
+#   cmp_br_decode_block(&CmpTf t, &CmpCtx cx, &[uint8] f, uint64 index, &[uint8] out, &[uint8] scratch, &CmpRes r) -> int64
+#       one block by index (ERR_CMP_OUT_OF_RANGE past the count); r.n = block length, r.aux = the route
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::neural::transformer;
+$import: ../frame/entry;
+$import: ../frame/header;
+$import: ../coder/block;
+
+$fn:"cmp_br_decode_need"(uint64 block_len) -> uint64 { $ret block_len + 20; }
+$fn:"cmp_br_model_check"(&CmpTf t, &[uint8] f, &CmpBrDir d) -> int64 {
+    $var: uint64 i <- 0; $var: CmpBrEntry e; $var: uint64 used <- 0;
+    $while (i < d.count) { cmp_br_entry_get(f, i, &e); $if (e.route == CMP_BR_ROUTE_NEURAL) { used <- 1; } i += 1; }
+    $if (used == 0) { $ret 0; }
+    $if (t.ready == 0 || d.snap != t.snap || cmp_tf_digest_equal(t, f, 32) == false) { $ret ERR_CMP_MODEL_MISMATCH; }
+    $ret 0;
+}
+$fn:"cmp_br_decode_at"(&CmpTf t, &CmpCtx cx, &[uint8] f, &CmpBrDir d, uint64 bi, &[uint8] out, &[uint8] scratch) -> int64 {
+    $var: CmpBrEntry e;
+    cmp_br_entry_get(f, bi, &e);
+    $ret cmp_br_block_decode(t, cx, &e, f[d.data_off + e.offset:d.data_off + e.offset + e.stored_len], out, scratch);
+}
+$fn:"cmp_br_decode"(&CmpTf t, &CmpCtx cx, &[uint8] f, &[uint8] out, &[uint8] scratch, &CmpRes r) -> int64 {
+    $var: CmpBrDir d; $var: int64 st <- 0; $var: uint64 bi <- 0; $var: CmpBrEntry e;
+    st <- cmp_br_dir_open(f, &d);
+    $if (st != 0) { $ret st; }
+    $if (out.len < d.total_orig) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (scratch.len < cmp_br_decode_need(d.block_len)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_br_model_check(t, f, &d);
+    $if (st != 0) { $ret st; }
+    $while (bi < d.count) {
+        cmp_br_entry_get(f, bi, &e);
+        st <- cmp_br_decode_at(t, cx, f, &d, bi, out[bi * d.block_len:bi * d.block_len + e.orig_len], scratch);
+        $if (st != 0) { $ret st; }
+        bi += 1;
+    }
+    r.n <- d.total_orig; r.aux <- d.count;
+    $ret 0;
+}
+$fn:"cmp_br_decode_block"(&CmpTf t, &CmpCtx cx, &[uint8] f, uint64 index, &[uint8] out, &[uint8] scratch, &CmpRes r) -> int64 {
+    $var: CmpBrDir d; $var: CmpBrEntry e; $var: int64 st <- 0;
+    st <- cmp_br_dir_open(f, &d);
+    $if (st != 0) { $ret st; }
+    $if (index >= d.count) { $ret ERR_CMP_OUT_OF_RANGE; }
+    cmp_br_entry_get(f, index, &e);
+    $if (out.len < e.orig_len || scratch.len < cmp_br_decode_need(d.block_len)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_br_model_check(t, f, &d);
+    $if (st != 0) { $ret st; }
+    st <- cmp_br_decode_at(t, cx, f, &d, index, out[0:e.orig_len], scratch);
+    $if (st != 0) { $ret st; }
+    r.n <- e.orig_len; r.aux <- e.route;
+    $ret 0;
+}

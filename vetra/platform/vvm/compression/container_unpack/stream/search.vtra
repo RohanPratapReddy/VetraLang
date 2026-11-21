@@ -1,0 +1,73 @@
+$lang: 1;
+# search.vtra (module stream): inflate one candidate and look for the DEFLATE encoder parameters that reproduce its bytes exactly.
+#   $struct:CmpUpTry { level, strategy, zhdr, comp_len, plain_len }
+#   cmp_up_work_plain(work_len) -> uint64              the largest plain size a work slice supports: work_len / 2 - 2048 (zero below 4096 bytes of work)
+#   cmp_up_try(&CmpCtx cx, &[uint8] s, uint64 type, uint64 exact_len, &[uint8] work, &CmpUpTry t) -> int64
+#       s: bytes that start at the candidate (any length beyond the stream is allowed), type 1 raw DEFLATE or 2 zlib, exact_len the compressed length the container declares (0 when unknown: the stream end decides). work: the inflated bytes go to work[0:plain_len], trial streams to the second half.
+#       0: the stream inflates (checksums of the zlib form verified), the length matches exact_len, and one of the candidate parameter pairs reproduces the stream byte for byte: t is filled and work[0:plain_len] holds the plain bytes. ERR_CMP_NOT_FOUND: inflates but no parameter pair reproduces it (the caller stores it raw). ERR_CMP_BAD_FRAME: does not inflate, wrong length, empty, or larger than the work slice allows.
+#   Parameter order (first match wins, deterministic): default strategy at levels 6, 9, 1, 2, 3, 4, 5, 7, 8, 0, then level 6 with strategies filtered, huffman only, run length, fixed.
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $sc::compress::errors;
+$import: $sc::compress::flate::inflate;
+$import: $sc::compress::flate::deflate;
+$import: $sc::compress::flate::zlib_gzip;
+$import: ../layout/format;
+
+$struct:CmpUpTry { uint64 level; uint64 strategy; uint64 zhdr; uint64 comp_len; uint64 plain_len; }
+$const: uint64 CMP_UP_TRIES <- 14;
+
+$fn:"cmp_up_work_plain"(uint64 work_len) -> uint64 {
+    $if (work_len < 4096 + 4096) { $ret 0; }
+    $ret work_len // 2 - 2048;
+}
+$fn:"cmp_up_try_level"(uint64 i) -> uint64 {
+    $switch (i) {
+        $case 0: { $ret 6; }
+        $case 1: { $ret 9; }
+        $case 2: { $ret 1; }
+        $case 3: { $ret 2; }
+        $case 4: { $ret 3; }
+        $case 5: { $ret 4; }
+        $case 6: { $ret 5; }
+        $case 7: { $ret 7; }
+        $case 8: { $ret 8; }
+        $case 9: { $ret 0; }
+        else: { $ret 6; }
+    }
+    $ret 6;
+}
+$fn:"cmp_up_try_strategy"(uint64 i) -> uint64 { $if (i >= 10) { $ret i - 9; } $ret 0; }
+$fn:"cmp_up_same"(&[uint8] a, &[uint8] b, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"cmp_up_try"(&CmpCtx cx, &[uint8] s, uint64 type, uint64 exact_len, &[uint8] work, &CmpUpTry t) -> int64 {
+    $var: uint64 cap <- cmp_up_work_plain(work.len); $var: uint64 ie <- 0; $var: uint64 ol <- 0; $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 tl <- 0;
+    $var: uint64 rs <- 0; $var: uint64 re <- 0; $var: uint64 half <- work.len // 2;
+    $if (cap == 0 || (type != 1 && type != 2)) { $ret ERR_CMP_BAD_FRAME; }
+    $if (exact_len != 0 && exact_len < s.len) { s <- s[0:exact_len]; }
+    $if (type == 1) { st <- compress_inflate_raw(s, 0, work[0:cap], "", cap, &ie, &ol); rs <- 0; re <- ie; }
+    $else {
+        $if (s.len < 8) { $ret ERR_CMP_BAD_FRAME; }
+        st <- compress_zlib_decompress(s, work[0:cap], "", cap, &ie, &ol); rs <- 2; re <- ie - 4;
+        t.zhdr <- cmp_get8(s, 0) | (cmp_get8(s, 1) <&s 8);
+    }
+    $if (st != 0 || ol == 0) { $ret ERR_CMP_BAD_FRAME; }
+    $if (exact_len != 0 && ie != exact_len) { $ret ERR_CMP_BAD_FRAME; }
+    $if (ol > CMP_UP_RATIO * ie) { $ret ERR_CMP_BAD_FRAME; }
+    $if (type == 1) { t.zhdr <- 0; }
+    t.comp_len <- ie; t.plain_len <- ol;
+    i <- 0;
+    $while (i < CMP_UP_TRIES) {
+        st <- compress_deflate_raw(&cx.dfl_ws, work[0:ol], work[half:work.len], cmp_up_try_level(i) as int64, cmp_up_try_strategy(i), &tl);
+        $if (st == 0 && tl == re - rs && cmp_up_same(work[half:half + tl], s[rs:re], tl)) {
+            t.level <- cmp_up_try_level(i); t.strategy <- cmp_up_try_strategy(i);
+            $ret 0;
+        }
+        i += 1;
+    }
+    $ret ERR_CMP_NOT_FOUND;
+}

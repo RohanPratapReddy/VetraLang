@@ -1,0 +1,44 @@
+$lang: 1;
+# entry.vtra (module frame): the 32 byte entry of the routed block set (little endian), entry i at 64 + 32 * i.
+#   offset u64 @0 (from the start of the data area), stored_len u32 @8, orig_len u32 @12, orig_crc u32 @16 (crc32c of the restored block), stored_crc u32 @20 (crc32c of the stored bytes), route u8 @24, filter_id u8 @25, filter_param u8 @26, class_mode u8 @27 (bits 0..3 content class 0..8, bit 4 = 1 byte tokens, 0 BPE tokens, bits 5..7 zero), filt_crc u32 @28 (crc32c of the filtered bytes the coder saw; equals orig_crc without a filter)
+#   routes: CMP_BR_ROUTE_RAW 0 (stored bytes are the block), CMP_BR_ROUTE_NEURAL 1 (one neural_blocks block payload of the filtered bytes), CMP_BR_ROUTE_ZSTD 2 (a complete catalog frame, codec 17, of the filtered bytes)
+#   filters: CMP_BR_F_NONE 0, CMP_BR_F_BRANCH_X86 1, CMP_BR_F_BRANCH_ARM 2, CMP_BR_F_DELTA 3 (param = stride 1..255), CMP_BR_F_PLANE_VARIABLE 4, CMP_BR_F_PLANE_FIXED 5 (the last two grow the block by 20 bytes)
+#   cmp_br_entry_put(&[uint8] f, i, &CmpBrEntry e)   cmp_br_entry_get(&[uint8] f, i, &CmpBrEntry e)   cmp_br_filt_len(filter, orig_len) -> uint64   cmp_br_put64, cmp_br_get64
+$import: $vvm::compression::base::foundation::frame;
+
+$const: uint64 CMP_BR_HEAD <- 64;
+$const: uint64 CMP_BR_ENTRY <- 32;
+$const: uint64 CMP_BR_ROUTE_RAW <- 0;
+$const: uint64 CMP_BR_ROUTE_NEURAL <- 1;
+$const: uint64 CMP_BR_ROUTE_ZSTD <- 2;
+$const: uint64 CMP_BR_F_NONE <- 0;
+$const: uint64 CMP_BR_F_BRANCH_X86 <- 1;
+$const: uint64 CMP_BR_F_BRANCH_ARM <- 2;
+$const: uint64 CMP_BR_F_DELTA <- 3;
+$const: uint64 CMP_BR_F_PLANE_VARIABLE <- 4;
+$const: uint64 CMP_BR_F_PLANE_FIXED <- 5;
+$const: uint64 CMP_BR_TOK_BYTE <- 1;
+$const: uint64 CMP_BR_TOK_BPE <- 0;
+
+$struct:CmpBrEntry { uint64 offset; uint64 stored_len; uint64 orig_len; uint64 orig_crc; uint64 stored_crc; uint64 route; uint64 filter_id; uint64 filter_param; uint64 class; uint64 tok_mode; uint64 filt_crc; }
+
+$fn:"cmp_br_put64"(&[uint8] b, uint64 off, uint64 v) { cmp_put32(b, off, v & 0xFFFFFFFF); cmp_put32(b, off + 4, v >&s 32); $ret; }
+$fn:"cmp_br_get64"(&[uint8] b, uint64 off) -> uint64 { $ret cmp_get32(b, off) | (cmp_get32(b, off + 4) <&s 32); }
+$fn:"cmp_br_filt_len"(uint64 filter, uint64 orig_len) -> uint64 {
+    $if (filter == CMP_BR_F_PLANE_VARIABLE || filter == CMP_BR_F_PLANE_FIXED) { $ret orig_len + 20; }
+    $ret orig_len;
+}
+$fn:"cmp_br_entry_put"(&[uint8] f, uint64 i, &CmpBrEntry e) {
+    $var: uint64 at <- CMP_BR_HEAD + CMP_BR_ENTRY * i;
+    cmp_br_put64(f, at, e.offset); cmp_put32(f, at + 8, e.stored_len); cmp_put32(f, at + 12, e.orig_len); cmp_put32(f, at + 16, e.orig_crc); cmp_put32(f, at + 20, e.stored_crc);
+    cmp_put8(f, at + 24, e.route); cmp_put8(f, at + 25, e.filter_id); cmp_put8(f, at + 26, e.filter_param); cmp_put8(f, at + 27, e.class | (e.tok_mode <&s 4));
+    cmp_put32(f, at + 28, e.filt_crc);
+    $ret;
+}
+$fn:"cmp_br_entry_get"(&[uint8] f, uint64 i, &CmpBrEntry e) {
+    $var: uint64 at <- CMP_BR_HEAD + CMP_BR_ENTRY * i; $var: uint64 cm <- cmp_get8(f, at + 27);
+    e.offset <- cmp_br_get64(f, at); e.stored_len <- cmp_get32(f, at + 8); e.orig_len <- cmp_get32(f, at + 12); e.orig_crc <- cmp_get32(f, at + 16); e.stored_crc <- cmp_get32(f, at + 20);
+    e.route <- cmp_get8(f, at + 24); e.filter_id <- cmp_get8(f, at + 25); e.filter_param <- cmp_get8(f, at + 26); e.class <- cm & 15; e.tok_mode <- (cm >&s 4) & 1;
+    e.filt_crc <- cmp_get32(f, at + 28);
+    $ret;
+}
