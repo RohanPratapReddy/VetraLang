@@ -15,3 +15,7 @@ Conventions: pure functions over caller buffers; every filter is a bijection tha
 | `select/dispatch` | `MpSpec`, `MP_FILTER_BASE` (64), `MP_KIND_*` (1..7), `mp_spec_valid`, `mp_apply`, `mp_restore`, `mp_spec_pack`, `mp_spec_unpack` | one entry point; unused spec fields must be zero; 16 byte parameter record (byte 0 kind, 1 mode, 2 order, 3 shift, 4 channels, 5..7 zero, 8..11 width, 12..15 height) |
 
 Filter id block: `MP_FILTER_BASE + kind` (65..71), block 64..95 reserved for media filters. Tests: `tests/platform/vvm/compression/media_predict/{cmp_media_known,cmp_media_round}` (33 + 37 checks).
+
+## Gap closure round additions
+
+`mp_audio_lpc_search(channels, max_order, src, coefs, &MpLpc out)` (order, shift, cost, fixed baseline cost), `mp_restore_inplace(&MpSpec, coefs, buf, work)`; the filter ids 65..71 of codec 56 through `cmp_neural_encode_ext` (see `base/neural/filter_ext.vtra`). Test `cmp_filter_open`.

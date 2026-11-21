@@ -3,6 +3,7 @@ $lang: 1;
 #   entry: type u8 @0 (0 raw bytes, 1 raw DEFLATE stream, 2 zlib stream), level u8 @1 (0..9), strategy u8 @2 (0..4), reserved u8 @3, zhdr u16 @4 (the two zlib header bytes, type 2 only), reserved u16 @6, comp_len u32 @8 (bytes in the original), plain_len u32 @12 (bytes in the body). Raw: comp_len = plain_len and level, strategy, zhdr zero. Deflate types: plain_len 1 .. 1032 * comp_len (the ratio rule of the catalog), comp_len at least 2 (type 1) or 8 (type 2).
 #   body: the segments back to back (raw bytes verbatim, deflate segments inflated).
 #   cmp_up_head_size(count) -> uint64                  40 + 16 * count + 4
+#   cmp_up_entry_put_engine(&[uint8] f, i, engine, mem, wbits)   engine byte @3 (0 stock encoder, 1 zlib port), memLevel @6 and windowBits @7 of the zlib port (zero for the stock encoder)
 #   cmp_up_entry_put(&[uint8] f, i, type, level, strategy, zhdr, comp_len, plain_len)   cmp_up_entry_get(&[uint8] f, i, &CmpUpEntry e)
 #   cmp_up_zhdr_ok(zhdr) -> bool                       method 8, window at most 32 KiB, check bits divisible by 31, no preset dictionary
 #   cmp_up_open(&[uint8] f, &CmpUpHead h) -> int64     full validation (ERR_CMP_BAD_FRAME, ERR_CMP_CHECKSUM_MISMATCH, ERR_CMP_OUTPUT_LIMIT); h.body_off = start of the body
@@ -22,7 +23,7 @@ $const: uint64 CMP_UP_T_RAW <- 0;
 $const: uint64 CMP_UP_T_DEFLATE <- 1;
 $const: uint64 CMP_UP_T_ZLIB <- 2;
 
-$struct:CmpUpEntry { uint64 type; uint64 level; uint64 strategy; uint64 zhdr; uint64 comp_len; uint64 plain_len; }
+$struct:CmpUpEntry { uint64 type; uint64 level; uint64 strategy; uint64 zhdr; uint64 comp_len; uint64 plain_len; uint64 engine; uint64 mem; uint64 wbits; }
 $struct:CmpUpHead { uint64 kind; uint64 orig_len; uint64 orig_crc; uint64 count; uint64 body_len; uint64 body_off; }
 
 $fn:"cmp_up_head_size"(uint64 count) -> uint64 { $ret CMP_UP_HEAD + CMP_UP_ENTRY * count + 4; }
@@ -36,6 +37,7 @@ $fn:"cmp_up_entry_get"(&[uint8] f, uint64 i, &CmpUpEntry e) {
     $var: uint64 at <- CMP_UP_HEAD + CMP_UP_ENTRY * i;
     e.type <- cmp_get8(f, at); e.level <- cmp_get8(f, at + 1); e.strategy <- cmp_get8(f, at + 2); e.zhdr <- cmp_get16(f, at + 4);
     e.comp_len <- cmp_get32(f, at + 8); e.plain_len <- cmp_get32(f, at + 12);
+    e.engine <- cmp_get8(f, at + 3); e.mem <- cmp_get8(f, at + 6); e.wbits <- cmp_get8(f, at + 7);
     $ret;
 }
 $fn:"cmp_up_zhdr_ok"(uint64 zhdr) -> bool {
@@ -59,7 +61,9 @@ $fn:"cmp_up_open"(&[uint8] f, &CmpUpHead h) -> int64 {
     i <- 0;
     $while (i < count) {
         cmp_up_entry_get(f, i, &e);
-        $if (f[CMP_UP_HEAD + CMP_UP_ENTRY * i + 3] != 0 || cmp_get16(f, CMP_UP_HEAD + CMP_UP_ENTRY * i + 6) != 0) { $ret ERR_CMP_BAD_FRAME; }
+        $if (e.engine > 1 || (e.engine == 0 && (e.mem != 0 || e.wbits != 0)) || (e.engine == 1 && (e.mem < 1 || e.mem > 9 || e.wbits < 9 || e.wbits > 15))) { $ret ERR_CMP_BAD_FRAME; }
+        $if (e.type == CMP_UP_T_RAW && e.engine != 0) { $ret ERR_CMP_BAD_FRAME; }
+        $if (e.engine == 1 && e.type == CMP_UP_T_ZLIB && (e.zhdr & 15) == 8 && (((e.zhdr & 255) >&s 4) + 8) != e.wbits) { $ret ERR_CMP_BAD_FRAME; }
         $if (e.comp_len == 0 || e.type > 2) { $ret ERR_CMP_BAD_FRAME; }
         $if (e.type == CMP_UP_T_RAW) {
             $if (e.plain_len != e.comp_len || e.level != 0 || e.strategy != 0 || e.zhdr != 0) { $ret ERR_CMP_BAD_FRAME; }
@@ -75,4 +79,10 @@ $fn:"cmp_up_open"(&[uint8] f, &CmpUpHead h) -> int64 {
     $if (sc != h.orig_len || sp != h.body_len) { $ret ERR_CMP_BAD_FRAME; }
     h.count <- count; h.body_off <- end;
     $ret 0;
+}
+# the encoder engine of a deflate entry: engine 0 the stock encoder (mem and wbits zero), engine 1 the zlib port of zlib_exact (mem 1..9 = memLevel, wbits 9..15 = windowBits; byte @3 engine, @6 mem, @7 wbits)
+$fn:"cmp_up_entry_put_engine"(&[uint8] f, uint64 i, uint64 engine, uint64 mem, uint64 wbits) {
+    $var: uint64 at <- CMP_UP_HEAD + CMP_UP_ENTRY * i;
+    cmp_put8(f, at + 3, engine); cmp_put8(f, at + 6, mem); cmp_put8(f, at + 7, wbits);
+    $ret;
 }

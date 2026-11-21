@@ -1,0 +1,189 @@
+$lang: 9;
+# cmp_filter_open : the open filter table of neural_ac (plane filters 4 and 5, media filters 64 + kind) with the frame extension, in place restore of media_predict and the coefficient search. Oracles: the payload of a filtered frame equals the payload of a frame of the independently filtered stream coded with filter 0, hostile extension fields, in place restore equals the two buffer restore.
+$import: $tk::testkit;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::codecs;
+$import: $vvm::compression::base::neural;
+$import: $vvm::compression::media_predict;
+$import: $vvm::compression::content_classify;
+
+$buf[uint8:65536] g_src;
+$buf[uint8:65536] g_flt;
+$buf[uint8:65536] g_f1;
+$buf[uint8:65536] g_f2;
+$buf[uint8:65536] g_out;
+$buf[uint8:65536] g_wk;
+$buf[uint8:65536] g_tmp;
+$buf[uint8:16] g_rec;
+$buf[uint8:16] g_coef;
+$static: CmpCtx g_cx;
+$static: CmpRes g_r;
+$static: CmpRes g_r2;
+$static: MpSpec g_sp;
+$static: MpLpc g_lpc;
+$static: uint64 g_seed;
+
+$fn:"g_next"() -> uint64 { g_seed <- tk_lcg(g_seed); $ret (g_seed >&s 16) & 0xFFFFFFFF; }
+$fn:"g_eq"(&[uint8] x, &[uint8] y, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (x[i] != y[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# instruction like bytes: repeated short patterns, E8 calls, mov forms
+$fn:"g_code"(&[uint8] b, uint64 n, uint64 salt) {
+    $var: uint64 i <- 0; $var: uint64 v <- 0;
+    g_seed <- 4242 + salt;
+    $while (i < n) {
+        v <- g_next() & 255;
+        $if ((v & 7) < 3) { b[i] <- 0x48; } $else $if ((v & 7) == 3) { b[i] <- 0x89; } $else $if ((v & 7) == 4) { b[i] <- 0xE8; } $else { b[i] <- (v & 0x1F) as uint8; }
+        i += 1;
+    }
+    $ret;
+}
+# smooth 16 bit stereo: a slow ramp plus small noise
+$fn:"g_audio"(&[uint8] b, uint64 frames) {
+    $var: uint64 t <- 0; $var: uint64 l <- 0; $var: uint64 r <- 0;
+    g_seed <- 99;
+    $while (t < frames) {
+        l <- (1000 + t * 7 + (g_next() & 7)) & 0xFFFF; r <- (l + 40 + (g_next() & 3)) & 0xFFFF;
+        cmp_put16(b, 4 * t, l); cmp_put16(b, 4 * t + 2, r);
+        t += 1;
+    }
+    $ret;
+}
+$fn:"g_rec_set"(uint64 kind, uint64 mode, uint64 order, uint64 shift, uint64 ch, uint64 w, uint64 h) {
+    g_sp.kind <- kind; g_sp.mode <- mode; g_sp.order <- order; g_sp.shift <- shift; g_sp.channels <- ch; g_sp.width <- w; g_sp.height <- h;
+    mp_spec_pack(&g_sp, g_rec[0:16]);
+    $ret;
+}
+# round trip of a media kind through the codec frame: returns true when the decode equals the input and the payload equals the payload of the independently filtered stream coded with filter 0
+$fn:"g_media_case"(uint64 filter, uint64 n, uint64 coef_len) -> bool {
+    $var: int64 st <- 0; $var: uint64 fl <- 0; $var: uint64 pl <- 44 + 8 + 16 + coef_len;
+    st <- cmp_neural_encode_ext(cmp_nn_ready(&g_cx), &g_cx.tf, g_src[0:n], g_f1[0:65536], 16384 | (filter <&s 32), g_rec[0:16], g_coef[0:coef_len], g_wk[0:65536], &g_r);
+    $if (st != 0) { $ret false; }
+    fl <- g_r.n;
+    # independent: filter with the media dispatcher, code with filter 0
+    $if (mp_apply(&g_sp, g_coef[0:coef_len], g_src[0:n], g_flt[0:65536]) != 0) { $ret false; }
+    $if (cmp_encode_ctx(&g_cx, 56, 255, 16384, g_flt[0:n], g_f2[0:65536], &g_r2) != 0) { $ret false; }
+    $if (g_r.n != g_r2.n + 8 + 16 + coef_len) { $ret false; }
+    $if (g_eq(g_f1[24 + pl:fl - 4], g_f2[24 + 44:g_r2.n - 4], g_r2.n - 4 - 24 - 44) == false) { $ret false; }
+    st <- cmp_decode_ctx(&g_cx, g_f1[0:fl], g_out[0:65536], &g_r);
+    $ret st == 0 && g_r.n == n && g_eq(g_out[0:65536], g_src[0:65536], n);
+}
+# apply, restore two buffer and in place; both restored buffers must equal the input
+$fn:"g_inplace_case"(uint64 coef_len, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $if (mp_apply(&g_sp, g_coef[0:coef_len], g_src[0:n], g_flt[0:65536]) != 0) { $ret false; }
+    $if (mp_restore(&g_sp, g_coef[0:coef_len], g_flt[0:n], g_out[0:65536]) != 0) { $ret false; }
+    $while (i < n) { g_tmp[i] <- g_flt[i]; i += 1; }
+    $if (mp_restore_inplace(&g_sp, g_coef[0:coef_len], g_tmp[0:n], g_wk[0:65536]) != 0) { $ret false; }
+    $ret g_eq(g_tmp[0:65536], g_src[0:65536], n) && g_eq(g_out[0:65536], g_src[0:65536], n);
+}
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: uint64 n <- 0; $var: uint64 fl <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 pl <- 0; $var: bool ok <- true; $var: uint64 flt <- 0;
+    tk_init();
+    # ---- plane filters
+    g_code(g_src[0:65536], 6000, 1);
+    st <- cmp_encode_ctx(&g_cx, 56, 255, 16384 | (4 <&s 32), g_src[0:6000], g_f1[0:65536], &g_r);
+    fl <- g_r.n;
+    tk_check("plane_variable_encodes", st == 0);
+    tk_check("plane_variable_frame_fields", cmp_get8(g_f1[0:65536], 24 + 42) == 4 && cmp_get8(g_f1[0:65536], 24 + 43) == 0 && cmp_get16(g_f1[0:65536], 16) == 52 && cmp_get32(g_f1[0:65536], 8) == 6000 && cmp_get32(g_f1[0:65536], 24 + 44) == 6020 && cmp_get16(g_f1[0:65536], 24 + 48) == 0);
+    st <- cmp_decode_ctx(&g_cx, g_f1[0:fl], g_out[0:65536], &g_r);
+    tk_check("plane_variable_round_trip", st == 0 && g_r.n == 6000 && g_eq(g_out[0:65536], g_src[0:65536], 6000));
+    # oracle: the container written by the plane module, coded with filter 0
+    cmp_cc_plane_apply(1, g_src[0:6000], g_flt[0:65536], &g_r2);
+    cmp_encode_ctx(&g_cx, 56, 255, 16384, g_flt[0:6020], g_f2[0:65536], &g_r2);
+    tk_check("plane_variable_payload_equals_independent_stream", g_eq(g_f1[24 + 52:fl - 4], g_f2[24 + 44:g_r2.n - 4], g_r2.n - 4 - 24 - 44) && fl == g_r2.n + 8);
+    g_code(g_src[0:65536], 6000, 2);
+    i <- 0; $while (i < 6000) { g_src[i] <- (g_src[i] as uint64 & 0x3F) as uint8; i += 1; }
+    st <- cmp_encode_ctx(&g_cx, 56, 255, 16384 | (5 <&s 32), g_src[0:6000], g_f1[0:65536], &g_r);
+    fl <- g_r.n;
+    tk_check("plane_fixed_encodes_and_round_trips", st == 0 && cmp_decode_ctx(&g_cx, g_f1[0:fl], g_out[0:65536], &g_r) == 0 && g_r.n == 6000 && g_eq(g_out[0:65536], g_src[0:65536], 6000));
+    tk_check("plane_work_need_counts_header", cmp_work_need(56, 6000, 16384 | (4 <&s 32)) == 6020 && cmp_work_need(56, 6000, 16384 | (3 <&s 32)) == 6000);
+    tk_check("plane_needs_work_slice", cmp_encode_work(&g_cx, 56, 255, 16384 | (4 <&s 32), g_src[0:6000], g_f1[0:65536], g_wk[0:6000], &g_r) == ERR_CMP_OUTPUT_LIMIT);
+    # decode with a work slice that is too small
+    cmp_encode_ctx(&g_cx, 56, 255, 16384 | (4 <&s 32), g_src[0:6000], g_f1[0:65536], &g_r); fl <- g_r.n;
+    tk_check("plane_decode_needs_work_slice", cmp_decode_work(&g_cx, g_f1[0:fl], g_out[0:65536], g_wk[0:6000], &g_r) == ERR_CMP_OUTPUT_LIMIT);
+    # hostile extension fields (each with a valid frame checksum)
+    pl <- 24;
+    g_f1[pl + 43] <- 3; cmp_put32(g_f1[0:fl], fl - 4, cmp_crc(g_f1[0:fl - 4]));
+    tk_check("plane_argument_byte_refused", cmp_decode_ctx(&g_cx, g_f1[0:fl], g_out[0:65536], &g_r) == ERR_CMP_BAD_PARAMS);
+    g_f1[pl + 43] <- 0; cmp_put32(g_f1[0:65536], pl + 44, 6019); cmp_put32(g_f1[0:fl], fl - 4, cmp_crc(g_f1[0:fl - 4]));
+    tk_check("plane_coded_length_lie_refused", cmp_decode_ctx(&g_cx, g_f1[0:fl], g_out[0:65536], &g_r) == ERR_CMP_BAD_FRAME);
+    cmp_put32(g_f1[0:65536], pl + 44, 6020); cmp_put16(g_f1[0:65536], pl + 50, 1); cmp_put32(g_f1[0:fl], fl - 4, cmp_crc(g_f1[0:fl - 4]));
+    tk_check("plane_reserved_bytes_refused", cmp_decode_ctx(&g_cx, g_f1[0:fl], g_out[0:65536], &g_r) == ERR_CMP_BAD_FRAME);
+    cmp_put16(g_f1[0:65536], pl + 50, 0); g_f1[pl + 42] <- 5; cmp_put32(g_f1[0:fl], fl - 4, cmp_crc(g_f1[0:fl - 4]));
+    st <- cmp_decode_ctx(&g_cx, g_f1[0:fl], g_out[0:65536], &g_r);
+    tk_check("plane_kind_swapped_refused", st == ERR_CMP_BAD_FRAME);
+    g_f1[pl + 42] <- 4; g_f1[pl + 42] <- 10; cmp_put32(g_f1[0:fl], fl - 4, cmp_crc(g_f1[0:fl - 4]));
+    tk_check("unknown_filter_id_refused", cmp_decode_ctx(&g_cx, g_f1[0:fl], g_out[0:65536], &g_r) == ERR_CMP_BAD_PARAMS);
+    # ---- media filters through the codec frame
+    g_audio(g_src[0:65536], 1500);
+    g_rec_set(3, 1, 0, 0, 0, 0, 0);
+    tk_check("media_stereo_frame", g_media_case(67, 6000, 0));
+    g_rec_set(4, 0, 2, 0, 2, 0, 0);
+    tk_check("media_fixed_frame", g_media_case(68, 6000, 0));
+    g_coef[0] <- 0x00; g_coef[1] <- 0x20; g_coef[2] <- 0x00; g_coef[3] <- 0xF0;
+    g_rec_set(5, 0, 2, 12, 2, 0, 0);
+    tk_check("media_linear_frame_with_coefficients", g_media_case(69, 6000, 4));
+    g_rec_set(1, 4, 0, 0, 1, 100, 60);
+    tk_check("media_image_frame", g_media_case(65, 6000, 0));
+    g_rec_set(2, 1, 0, 0, 1, 100, 60);
+    tk_check("media_hilbert_frame", g_media_case(66, 6000, 0));
+    g_rec_set(6, 1, 0, 0, 0, 1000, 0);
+    tk_check("media_video_frame", g_media_case(70, 6000, 0));
+    g_rec_set(7, 0, 2, 0, 0, 0, 0);
+    tk_check("media_residual_frame", g_media_case(71, 6000, 0));
+    # record rules
+    g_rec_set(3, 1, 0, 0, 0, 0, 0);
+    tk_check("media_record_kind_must_match_id", cmp_neural_encode_ext(cmp_nn_ready(&g_cx), &g_cx.tf, g_src[0:6000], g_f1[0:65536], 16384 | (68 <&s 32), g_rec[0:16], g_coef[0:0], g_wk[0:65536], &g_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("media_geometry_checked", cmp_neural_encode_ext(cmp_nn_ready(&g_cx), &g_cx.tf, g_src[0:6002], g_f1[0:65536], 16384 | (67 <&s 32), g_rec[0:16], g_coef[0:0], g_wk[0:65536], &g_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("media_id_above_block_refused", cmp_neural_encode_ext(cmp_nn_ready(&g_cx), &g_cx.tf, g_src[0:6000], g_f1[0:65536], 16384 | (72 <&s 32), g_rec[0:16], g_coef[0:0], g_wk[0:65536], &g_r) == ERR_CMP_BAD_PARAMS);
+    cmp_neural_encode_ext(cmp_nn_ready(&g_cx), &g_cx.tf, g_src[0:6000], g_f1[0:65536], 16384 | (67 <&s 32), g_rec[0:16], g_coef[0:0], g_wk[0:65536], &g_r); fl <- g_r.n;
+    pl <- 24;
+    cmp_put32(g_f1[0:65536], pl + 44, 5999); cmp_put32(g_f1[0:fl], fl - 4, cmp_crc(g_f1[0:fl - 4]));
+    tk_check("media_coded_length_lie_refused", cmp_decode_ctx(&g_cx, g_f1[0:fl], g_out[0:65536], &g_r) == ERR_CMP_BAD_FRAME);
+    cmp_put32(g_f1[0:65536], pl + 44, 6000); g_f1[pl + 52 + 5] <- 9; cmp_put32(g_f1[0:fl], fl - 4, cmp_crc(g_f1[0:fl - 4]));
+    tk_check("media_record_reserved_byte_refused", cmp_decode_ctx(&g_cx, g_f1[0:fl], g_out[0:65536], &g_r) == ERR_CMP_BAD_PARAMS);
+    # ---- in place restore equals the two buffer restore for every kind
+    g_audio(g_src[0:65536], 1000);
+    g_coef[0] <- 0x00; g_coef[1] <- 0x20; g_coef[2] <- 0x00; g_coef[3] <- 0xF0;
+    g_rec_set(1, 4, 0, 0, 2, 50, 40);
+    tk_check("inplace_image", g_inplace_case(0, 4000));
+    g_rec_set(2, 1, 0, 0, 2, 50, 40);
+    tk_check("inplace_hilbert_needs_scratch", g_inplace_case(0, 4000) && mp_restore_inplace(&g_sp, g_coef[0:0], g_tmp[0:4000], g_wk[0:100]) == ERR_CMP_DST_TOO_SMALL);
+    g_rec_set(3, 2, 0, 0, 0, 0, 0);
+    tk_check("inplace_stereo", g_inplace_case(0, 4000));
+    g_rec_set(4, 0, 3, 0, 2, 0, 0);
+    tk_check("inplace_fixed", g_inplace_case(0, 4000));
+    g_rec_set(5, 0, 2, 12, 2, 0, 0);
+    tk_check("inplace_linear", g_inplace_case(4, 4000));
+    g_rec_set(6, 1, 0, 0, 0, 400, 0);
+    tk_check("inplace_video", g_inplace_case(0, 4000));
+    g_rec_set(7, 0, 4, 0, 0, 0, 0);
+    tk_check("inplace_residual_split", g_inplace_case(0, 4000));
+    g_rec_set(1, 4, 0, 0, 2, 50, 40);
+    tk_check("inplace_refuses_bad_geometry", mp_restore_inplace(&g_sp, g_coef[0:0], g_tmp[0:3999], g_wk[0:65536]) == ERR_CMP_BAD_PARAMS);
+    # ---- coefficient search
+    # known signal: first order autoregressive, x[t] = 0.875 x[t-1] + noise (hand set noise bits), single channel
+    g_seed <- 5;
+    i <- 0; k <- 20000;
+    $while (i < 4000) {
+        k <- ((k * 7) // 8 + (g_next() & 255)) & 0x7FFF;
+        cmp_put16(g_src[0:65536], 2 * i, (k + 65536 - 600) & 0xFFFF);
+        i += 1;
+    }
+    st <- mp_audio_lpc_search(1, 4, g_src[0:8000], g_coef[0:16], &g_lpc);
+    tk_check("lpc_search_runs", st == 0 && g_lpc.order >= 1 && g_lpc.order <= 4 && g_lpc.shift >= 9 && g_lpc.shift <= 15);
+    tk_check("lpc_beats_fixed_on_autoregressive_signal", g_lpc.cost < g_lpc.base_cost);
+    k <- cmp_get16(g_coef[0:16], 0); k <- (k * 1000) // (1 <&s g_lpc.shift);
+    tk_check("lpc_first_coefficient_near_truth", k > 780 && k < 960);
+    g_rec_set(5, 0, g_lpc.order, g_lpc.shift, 1, 0, 0);
+    tk_check("lpc_found_predictor_round_trips", mp_apply(&g_sp, g_coef[0:2 * g_lpc.order], g_src[0:8000], g_flt[0:65536]) == 0 && mp_restore(&g_sp, g_coef[0:2 * g_lpc.order], g_flt[0:8000], g_out[0:65536]) == 0 && g_eq(g_out[0:65536], g_src[0:65536], 8000));
+    tk_check("lpc_rejects_bad_input", mp_audio_lpc_search(1, 9, g_src[0:8000], g_coef[0:16], &g_lpc) == ERR_CMP_BAD_PARAMS && mp_audio_lpc_search(2, 4, g_src[0:7998], g_coef[0:16], &g_lpc) == ERR_CMP_BAD_PARAMS && mp_audio_lpc_search(1, 4, g_src[0:8000], g_coef[0:8], &g_lpc) == ERR_CMP_DST_TOO_SMALL);
+    i <- 0; $while (i < 400) { cmp_put16(g_tmp[0:65536], 2 * i, 0); i += 1; }
+    tk_check("lpc_silence_gives_zero_prediction", mp_audio_lpc_search(1, 4, g_tmp[0:800], g_coef[0:16], &g_lpc) == 0 && g_lpc.order == 0);
+    $ret tk_finish();
+}

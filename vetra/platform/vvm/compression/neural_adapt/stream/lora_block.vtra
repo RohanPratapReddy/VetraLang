@@ -1,0 +1,50 @@
+$lang: 1;
+# lora_block.vtra (module block): one block of byte tokens coded with the transformer and the low rank adaptation of the output projection. Per token, in this fixed order, in encoder and decoder alike: cmp_tf_predict, cmp_lo_apply, code, cmp_lo_learn, cmp_tf_update. The snapshot reset (cmp_lo_reset) happens at the start of every block.
+#   cmp_lo_encode(&CmpLora l, &CmpTf t, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64    src 1 .. 65536; r.n = coded bytes, r.aux = tokens; ERR_CMP_BAD_PARAMS when the predictor dimension differs from l.dim; ERR_CMP_MODEL_MISMATCH (no predictor)
+#   cmp_lo_decode(&CmpLora l, &CmpTf t, &[uint8] coded, uint64 count, &[uint8] out) -> int64   count tokens (1 .. 65536, out.len >= count); the exact fit rule (ERR_CMP_BAD_FRAME)
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::neural::transformer;
+$import: $vvm::compression::base::neural::token_coder;
+$import: ../lora/state;
+$import: ../lora/apply;
+$import: ../lora/learn;
+
+$fn:"cmp_lo_encode"(&CmpLora l, &CmpTf t, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: CmpTac ta; $var: uint64 i <- 0; $var: uint64 byte <- 0; $var: int64 st <- 0; $var: uint64 n <- src.len;
+    $if (n < 1 || n > 65536) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (t.ready == 0) { $ret ERR_CMP_MODEL_MISMATCH; }
+    $if (t.dim != l.dim) { $ret ERR_CMP_BAD_PARAMS; }
+    cmp_tf_reset(t); cmp_lo_reset(l); cmp_tac_enc_init(&ta);
+    $while (i < n) {
+        byte <- src[i] as uint64;
+        cmp_tf_predict(t); cmp_lo_apply(l, t);
+        st <- cmp_tac_encode(&ta, dst, t.cdf[byte], t.cdf[byte + 1]);
+        $if (st != 0) { $ret st; }
+        cmp_lo_learn(l, t, byte); cmp_tf_update(t, byte);
+        i += 1;
+    }
+    st <- cmp_tac_enc_flush(&ta, dst);
+    $if (st != 0) { $ret st; }
+    r.n <- (ta.bits + 7) >&s 3; r.aux <- n;
+    $ret 0;
+}
+$fn:"cmp_lo_decode"(&CmpLora l, &CmpTf t, &[uint8] coded, uint64 count, &[uint8] out) -> int64 {
+    $var: CmpTac ta; $var: uint64 j <- 0; $var: uint64 tg <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 mid <- 0;
+    $if (count < 1 || count > 65536 || out.len < count || coded.len < 1) { $ret ERR_CMP_BAD_FRAME; }
+    $if (t.ready == 0) { $ret ERR_CMP_MODEL_MISMATCH; }
+    $if (t.dim != l.dim) { $ret ERR_CMP_BAD_PARAMS; }
+    cmp_tf_reset(t); cmp_lo_reset(l); cmp_tac_dec_init(&ta, coded);
+    $while (j < count) {
+        cmp_tf_predict(t); cmp_lo_apply(l, t);
+        tg <- cmp_tac_target(&ta);
+        $if (tg >= 16777216) { $ret ERR_CMP_BAD_FRAME; }
+        lo <- 0; hi <- 256;
+        $while (hi - lo > 1) { mid <- (lo + hi) >&s 1; $if (t.cdf[mid] <= tg) { lo <- mid; } $else { hi <- mid; } }
+        cmp_tac_decode(&ta, coded, t.cdf[lo], t.cdf[lo + 1]);
+        cmp_lo_learn(l, t, lo); cmp_tf_update(t, lo);
+        out[j] <- lo as uint8; j += 1;
+    }
+    $if (cmp_tac_exact(&ta, coded) == false) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}

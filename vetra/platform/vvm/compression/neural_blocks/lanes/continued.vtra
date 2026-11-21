@@ -1,0 +1,77 @@
+$lang: 1;
+# continued.vtra (module lanes): the directory with predictor continuity: block 0 is coded as an independent block (mode 0, or raw), every later block as a continued block (mode 5, see block/continued.vtra) whose window starts with the tail of the block before it. The encoder knows the original bytes, so it needs no sequence; the decoder restores the blocks in order.
+#   cmp_nb_encode_continued(&CmpTf t, &[uint8] src, &[uint8] dst, &[uint8] scratch, uint64 opt, &CmpRes r) -> int64     opt as cmp_nb_encode (block_len, allow_raw << 48; lanes and order must be 1 and 0), scratch >= 3 * block_len + 8
+#   cmp_nb_decode_continued(&CmpTf t, &[uint8] f, &[uint8] out, &CmpRes r) -> int64      the directory of cmp_nb_encode_continued (any mix of modes 0, 1 and 5)
+#   cmp_nb_decode_block_continued(&CmpTf t, &[uint8] f, uint64 index, &[uint8] prev, &[uint8] out, &CmpRes r) -> int64    one block when the caller holds the bytes before it (prev: the original bytes of the block before, at least win - 1 of them or all of them)
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::neural::transformer;
+$import: ../directory/entry;
+$import: ../directory/header;
+$import: ../block/encode;
+$import: ../block/continued;
+$import: ./driver;
+
+$fn:"cmp_nb_encode_continued"(&CmpTf t, &[uint8] src, &[uint8] dst, &[uint8] scratch, uint64 opt, &CmpRes r) -> int64 {
+    $var: uint64 bl <- opt & 0xFFFFFFFF; $var: uint64 lanes <- (opt >&s 32) & 255; $var: uint64 order <- (opt >&s 40) & 255; $var: uint64 raw <- (opt >&s 48) & 255;
+    $var: uint64 n <- src.len; $var: uint64 count <- 0; $var: uint64 i <- 0; $var: uint64 cnt <- 0; $var: uint64 dsz <- 0; $var: uint64 used <- 0; $var: uint64 k <- 0; $var: int64 st <- 0; $var: CmpNbEntry e; $var: uint64 from <- 0;
+    $if ((opt >&s 56) != 0 || raw > 1 || lanes != 1 || order != 0 || bl < CMP_NB_BLOCK_MIN || bl > CMP_NB_BLOCK_MAX || n == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (t.ready == 0) { $ret ERR_CMP_MODEL_MISMATCH; }
+    count <- (n + bl - 1) // bl;
+    $if (count > CMP_NB_COUNT_MAX) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (scratch.len < 3 * bl + 8) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_nb_dir_begin(dst, count, bl, n, t.snap, t.digest[0:32]);
+    $if (st != 0) { $ret st; }
+    dsz <- cmp_nb_dir_size(count);
+    i <- 0;
+    $while (i < count) {
+        cnt <- n - i * bl; $if (cnt > bl) { cnt <- bl; }
+        $if (i == 0) { st <- cmp_nb_block_encode(t, src[0:cnt], scratch, raw, &e); }
+        $else {
+            from <- t.win - 1; $if (from > i * bl) { from <- i * bl; }
+            st <- cmp_nb_block_encode_cont(t, src[i * bl - from:i * bl], src[i * bl:i * bl + cnt], scratch, raw, &e);
+        }
+        $if (st != 0) { $ret st; }
+        $if (dsz + used + e.stored_len > dst.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+        e.offset <- used;
+        k <- 0; $while (k < e.stored_len) { dst[dsz + used + k] <- scratch[k]; k += 1; }
+        cmp_nb_entry_put(dst, i, &e);
+        used += e.stored_len; i += 1;
+    }
+    cmp_nb_dir_seal(dst, count, used);
+    r.n <- dsz + used; r.aux <- count;
+    $ret 0;
+}
+$fn:"cmp_nb_decode_continued"(&CmpTf t, &[uint8] f, &[uint8] out, &CmpRes r) -> int64 {
+    $var: CmpNbDir d; $var: CmpNbEntry e; $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 from <- 0; $var: uint64 at <- 0;
+    st <- cmp_nb_dir_open(f, &d);
+    $if (st != 0) { $ret st; }
+    st <- cmp_nb_model_check(t, f, &d);
+    $if (st != 0) { $ret st; }
+    $if (out.len < d.total_orig) { $ret ERR_CMP_DST_TOO_SMALL; }
+    i <- 0;
+    $while (i < d.count) {
+        cmp_nb_entry_get(f, i, &e);
+        at <- d.data_off + e.offset;
+        from <- i * d.block_len; $if (from > t.win - 1) { from <- t.win - 1; }
+        st <- cmp_nb_block_decode_cont(t, out[i * d.block_len - from:i * d.block_len], &e, f[at:at + e.stored_len], out[i * d.block_len:i * d.block_len + e.orig_len]);
+        $if (st != 0) { $ret st; }
+        i += 1;
+    }
+    r.n <- d.total_orig; r.aux <- d.count;
+    $ret 0;
+}
+$fn:"cmp_nb_decode_block_continued"(&CmpTf t, &[uint8] f, uint64 index, &[uint8] prev, &[uint8] out, &CmpRes r) -> int64 {
+    $var: CmpNbDir d; $var: CmpNbEntry e; $var: int64 st <- 0;
+    st <- cmp_nb_dir_open(f, &d);
+    $if (st != 0) { $ret st; }
+    st <- cmp_nb_model_check(t, f, &d);
+    $if (st != 0) { $ret st; }
+    $if (index >= d.count) { $ret ERR_CMP_OUT_OF_RANGE; }
+    cmp_nb_entry_get(f, index, &e);
+    $if (out.len < e.orig_len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_nb_block_decode_cont(t, prev, &e, f[d.data_off + e.offset:d.data_off + e.offset + e.stored_len], out[0:e.orig_len]);
+    $if (st != 0) { $ret st; }
+    r.n <- e.orig_len; r.aux <- index;
+    $ret 0;
+}

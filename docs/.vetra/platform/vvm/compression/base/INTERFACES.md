@@ -52,3 +52,7 @@ Added parts: `bit_util` (bit and unit helpers), `pack_more` (delta_pack, codeboo
 - `stubs` is removed. `stores/` (`$vvm::compression::base::stores`): `common`, `lanes`, `record`, `tensor_tile`, `map_store`, `graph_image`; `store_image/paging` (`CmpPager`, `cmp_pager_*`). Doc: `stores/INTERFACES.md`.
 - `soft_float` additions: `CMP_RND_EVEN/ZERO/UP/DOWN/AWAY`, `cmp_f32_add_m/sub_m/mul_m/div_m(a, b, mode)`, `cmp_f32_from_int_m`, `cmp_f32_to_int_m`, `cmp_f16_from_f32_m`; the level six path with modes and `cmpf_quant_block_encode`: `docs/.vetra/platform/vvm/compression/float/INTERFACES.md`.
 - Tests: `cmp_dictionary_entropy`, `cmp_balanced_parens_codec`, `cmp_hook_context`, `cmp_neural_loader`, `cmp_float_modes`, `cmp_stores`, `cmp_mount_paging`; known answer bytes in `cmp_edict_data` (dictionary and frames made by the system zstd tool); `run.sh` runs the whole suite and `cmp_match_cross.sh`.
+
+## Gap closure round additions (neural filters)
+
+`neural/filter_ext.vtra`: `cmp_nfx_class`, `cmp_nfx_ext_len`, `cmp_nfx_coded_len`, `cmp_nfx_valid`, `cmp_nfx_apply`, `cmp_nfx_invert`; `neural/ac.vtra`: `cmp_neural_encode_ext(m, t, s, d, opt, rec, coefs, work, r)` (record and coefficients for the media ids), `cmp_neural_decode_work(m, t, f, fr, out, work)`; `cmp_work_need(56, n, opt)` counts the plane header. Test `cmp_filter_open` (39 checks).

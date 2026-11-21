@@ -7,6 +7,7 @@ $import: $vvm::compression::base::foundation::frame;
 $import: $vvm::compression::base::runtime::ctx;
 $import: $sc::compress::support::checksum;
 $import: $sc::compress::flate::deflate;
+$import: ../zlib_exact;
 $import: ../layout/format;
 
 $fn:"cmp_up_rewrap"(&CmpCtx cx, &[uint8] f, &[uint8] dst, &CmpRes r) -> int64 {
@@ -24,7 +25,8 @@ $fn:"cmp_up_rewrap"(&CmpCtx cx, &[uint8] f, &[uint8] dst, &CmpRes r) -> int64 {
         } $else {
             hh <- 0; tail <- 0;
             $if (e.type == CMP_UP_T_ZLIB) { hh <- 2; tail <- 4; dst[pos] <- (e.zhdr & 255) as uint8; dst[pos + 1] <- (e.zhdr >&s 8) as uint8; }
-            st <- compress_deflate_raw(&cx.dfl_ws, f[at:at + e.plain_len], dst[pos + hh:pos + e.comp_len - tail], e.level as int64, e.strategy, &tl);
+            $if (e.engine == 1) { st <- cmp_zx_deflate(&cmp_zx_shared, f[at:at + e.plain_len], e.level as int64, e.strategy, e.mem, e.wbits, dst[pos + hh:pos + e.comp_len - tail], &tl); }
+            $else { st <- compress_deflate_raw(&cx.dfl_ws, f[at:at + e.plain_len], dst[pos + hh:pos + e.comp_len - tail], e.level as int64, e.strategy, &tl); }
             $if (st != 0 || tl != e.comp_len - hh - tail) { $ret ERR_CMP_BAD_FRAME; }
             $if (e.type == CMP_UP_T_ZLIB) {
                 ad <- compress_adler32(1, f[at:at + e.plain_len]);

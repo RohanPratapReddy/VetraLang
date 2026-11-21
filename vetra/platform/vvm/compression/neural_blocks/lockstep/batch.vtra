@@ -1,0 +1,195 @@
+$lang: 1;
+# batch.vtra (module lockstep): the batched lockstep predictor: up to 16 lanes (blocks) advance one token position per step together, every weight of the predictor is read once per step for all lanes and all window positions instead of once per lane and position (cs:115, cs:138). Every lane computes exactly the integer arithmetic of cmp_tf_predict (same products, same fixed reduction order, same shifts, same CDF rule), so the CDF of a lane is bit for bit the one the scalar predictor gives for that lane's token history; the batch only reorders loops (weight element outermost, rows of lanes and positions innermost).
+#   $struct:CmpBatch                      state of up to 16 lanes (about 600 KiB); declare it `$static:`
+#   cmp_bt_reset(&CmpBatch b, uint64 lanes)    lanes 1..16 start at the BOS context; every lane active
+#   cmp_bt_active(&CmpBatch b, uint64 lane, uint64 on)    a lane that has ended is switched off (it costs nothing and keeps its last CDF)
+#   cmp_bt_predict(&CmpTf t, &CmpBatch b)   the CDF of every active lane: b.cdf[lane * 257 + i], b.freq[lane * 256 + i]
+#   cmp_bt_update(&CmpTf t, &CmpBatch b, uint64 lane, uint64 tok)    the lane's window takes the token (as cmp_tf_update)
+#   cmp_bt_weight_reads(&CmpTf t, uint64 lanes, uint64 window) -> uint64    weight elements read by one predict step: batched (the projection and logit weights once) -- the scalar predictor reads lanes times window times more for the three projections
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::neural::transformer;
+
+$struct:CmpBatch {
+    uint64 lanes;
+    Arr[uint64:16] on; Arr[uint64:16] wn; Arr[uint64:544] tok;
+    Arr[int64:16384] x; Arr[int64:16384] kk; Arr[int64:16384] vv;
+    Arr[int64:512] q; Arr[int64:512] att; Arr[int64:512] h;
+    Arr[int64:4096] lg; Arr[uint64:4096] freq; Arr[uint64:4112] cdf;
+    Arr[uint64:544] aw;
+}
+
+$fn:"cmp_bt_reset"(&CmpBatch b, uint64 lanes) {
+    $var: uint64 l <- 0;
+    b.lanes <- lanes;
+    $while (l < 16) { b.on[l] <- 1; b.wn[l] <- 1; b.tok[l * 34] <- 0; l += 1; }
+    $ret;
+}
+$fn:"cmp_bt_active"(&CmpBatch b, uint64 lane, uint64 on) { b.on[lane] <- on & 1; $ret; }
+$fn:"cmp_bt_update"(&CmpTf t, &CmpBatch b, uint64 lane, uint64 tk) {
+    $var: uint64 i <- 0; $var: uint64 base <- lane * 34; $var: uint64 wn <- b.wn[lane];
+    $if (wn == t.win) {
+        $while (i + 1 < wn) { b.tok[base + i] <- b.tok[base + i + 1]; i += 1; }
+        b.tok[base + wn - 1] <- tk;
+    } $else { b.tok[base + wn] <- tk; b.wn[lane] <- wn + 1; }
+    $ret;
+}
+$fn:"cmp_bt_weight_reads"(&CmpTf t, uint64 lanes, uint64 window) -> uint64 { $ret 3 * t.dim * t.dim + t.dim * t.dim + 256 * t.dim; }
+# the weight loop of one projection: rows are (lane, position) pairs listed in order, y[row][b] = (sum over a of x[row][a] * W[off + a * dim + b]) >> sh; the weight element is read once (outermost loops a and b) and used by every row
+$fn:"cmp_bt_proj"(&CmpTf t, &CmpBatch b, uint64 which, uint64 off, uint64 sh) {
+    $var: uint64 d <- t.dim; $var: uint64 a <- 0; $var: uint64 c <- 0; $var: uint64 l <- 0; $var: uint64 j <- 0; $var: int64 w <- 0; $var: Arr[int64:512] acc; $var: uint64 row <- 0; $var: uint64 m <- 0;
+    c <- 0;
+    $while (c < d) {
+        l <- 0;
+        $while (l < b.lanes) { j <- 0; $while (j < 32) { acc[l * 32 + j] <- 0; j += 1; } l += 1; }
+        a <- 0;
+        $while (a < d) {
+            w <- cmp_tf_w(t, off + a * d + c);
+            l <- 0;
+            $while (l < b.lanes) {
+                $if (b.on[l] == 1) {
+                    m <- b.wn[l]; j <- 0;
+                    $while (j < m) { acc[l * 32 + j] <- acc[l * 32 + j] + b.x[(l * 32 + j) * d + a] * w; j += 1; }
+                }
+                l += 1;
+            }
+            a += 1;
+        }
+        l <- 0;
+        $while (l < b.lanes) {
+            $if (b.on[l] == 1) {
+                m <- b.wn[l]; j <- 0;
+                $while (j < m) {
+                    row <- (l * 32 + j) * d + c;
+                    $if (which == 1) { b.kk[row] <- acc[l * 32 + j] >&s sh; }
+                    $if (which == 2) { b.vv[row] <- acc[l * 32 + j] >&s sh; }
+                    $if (which == 0 && j + 1 == m) { b.q[l * 32 + c] <- acc[l * 32 + j] >&s sh; }
+                    j += 1;
+                }
+            }
+            l += 1;
+        }
+        c += 1;
+    }
+    $ret;
+}
+$fn:"cmp_bt_predict"(&CmpTf t, &CmpBatch b) {
+    $var: uint64 d <- t.dim; $var: uint64 l <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0; $var: uint64 m <- 0; $var: int64 s <- 0; $var: int64 mx <- 0; $var: uint64 sum <- 0; $var: int64 dl <- 0;
+    $var: uint64 i <- 0; $var: uint64 c <- 0; $var: int64 w <- 0; $var: uint64 ws <- 0; $var: uint64 big <- 0; $var: uint64 bw <- 0; $var: uint64 tot <- 0; $var: uint64 fr <- 0;
+    $var: Arr[uint64:256] wgt; $var: Arr[int64:512] acc;
+    l <- 0;
+    $while (l < b.lanes) {
+        $if (b.on[l] == 1) {
+            m <- b.wn[l]; j <- 0;
+            $while (j < m) {
+                k <- 0;
+                $while (k < d) { b.x[(l * 32 + j) * d + k] <- cmp_tf_w(t, t.off_e + b.tok[l * 34 + j] * d + k) + cmp_tf_w(t, t.off_p + j * d + k); k += 1; }
+                j += 1;
+            }
+        }
+        l += 1;
+    }
+    cmp_bt_proj(t, b, 1, t.off_k, t.shk);
+    cmp_bt_proj(t, b, 2, t.off_v, t.shv);
+    # the query: the projection of the last position only, same weights
+    c <- 0;
+    $while (c < d) {
+        l <- 0;
+        $while (l < b.lanes) { acc[l] <- 0; l += 1; }
+        k <- 0;
+        $while (k < d) {
+            w <- cmp_tf_w(t, t.off_q + k * d + c);
+            l <- 0;
+            $while (l < b.lanes) { $if (b.on[l] == 1) { acc[l] <- acc[l] + b.x[(l * 32 + b.wn[l] - 1) * d + k] * w; } l += 1; }
+            k += 1;
+        }
+        l <- 0;
+        $while (l < b.lanes) { b.q[l * 32 + c] <- acc[l] >&s t.shq; l += 1; }
+        c += 1;
+    }
+    l <- 0;
+    $while (l < b.lanes) {
+        $if (b.on[l] == 1) {
+            m <- b.wn[l]; j <- 0; mx <- 0;
+            $while (j < m) {
+                s <- 0; k <- 0;
+                $while (k < d) { s <- s + b.q[l * 32 + k] * b.kk[(l * 32 + j) * d + k]; k += 1; }
+                b.lg[l * 256 + j] <- s >&s t.shs;
+                $if (j == 0 || b.lg[l * 256 + j] > mx) { mx <- b.lg[l * 256 + j]; }
+                j += 1;
+            }
+            j <- 0; sum <- 0;
+            $while (j < m) {
+                dl <- mx - b.lg[l * 256 + j];
+                $if (dl > 1023) { dl <- 1023; }
+                b.aw[l * 34 + j] <- t.expt[dl as uint64] as uint64;
+                sum += b.aw[l * 34 + j]; j += 1;
+            }
+            j <- 0;
+            $while (j < m) { b.aw[l * 34 + j] <- (b.aw[l * 34 + j] <&s 8) // sum; j += 1; }
+            k <- 0;
+            $while (k < d) {
+                s <- 0; j <- 0;
+                $while (j < m) { s <- s + (b.aw[l * 34 + j] as int64) * b.vv[(l * 32 + j) * d + k]; j += 1; }
+                b.att[l * 32 + k] <- s >&s 8;
+                k += 1;
+            }
+        }
+        l += 1;
+    }
+    # the output projection of the attention vector and the residual (one row per lane, weights read once)
+    c <- 0;
+    $while (c < d) {
+        l <- 0;
+        $while (l < b.lanes) { acc[l] <- 0; l += 1; }
+        k <- 0;
+        $while (k < d) {
+            w <- cmp_tf_w(t, t.off_o + k * d + c);
+            l <- 0;
+            $while (l < b.lanes) { $if (b.on[l] == 1) { acc[l] <- acc[l] + b.att[l * 32 + k] * w; } l += 1; }
+            k += 1;
+        }
+        l <- 0;
+        $while (l < b.lanes) { $if (b.on[l] == 1) { b.h[l * 32 + c] <- (acc[l] >&s t.sho) + b.x[(l * 32 + b.wn[l] - 1) * d + c]; } l += 1; }
+        c += 1;
+    }
+    # logits: the tied embedding row i is read once for all lanes
+    i <- 0;
+    $while (i < 256) {
+        l <- 0;
+        $while (l < b.lanes) { acc[l] <- 0; l += 1; }
+        k <- 0;
+        $while (k < d) {
+            w <- cmp_tf_w(t, t.off_e + i * d + k);
+            l <- 0;
+            $while (l < b.lanes) { $if (b.on[l] == 1) { acc[l] <- acc[l] + b.h[l * 32 + k] * w; } l += 1; }
+            k += 1;
+        }
+        l <- 0;
+        $while (l < b.lanes) { b.lg[l * 256 + i] <- acc[l] >&s t.shl; l += 1; }
+        i += 1;
+    }
+    l <- 0;
+    $while (l < b.lanes) {
+        $if (b.on[l] == 1) {
+            j <- 0; mx <- 0;
+            $while (j < 256) { $if (j == 0 || b.lg[l * 256 + j] > mx) { mx <- b.lg[l * 256 + j]; } j += 1; }
+            j <- 0; ws <- 0; bw <- 0; big <- 0;
+            $while (j < 256) {
+                dl <- ((mx - b.lg[l * 256 + j]) * 16) >&s t.snap;
+                $if (dl > 1023) { dl <- 1023; }
+                wgt[j] <- t.expt[dl as uint64] as uint64;
+                ws += wgt[j];
+                $if (j == 0 || wgt[j] > bw) { bw <- wgt[j]; big <- j; }
+                j += 1;
+            }
+            j <- 0; tot <- 0;
+            $while (j < 256) { fr <- 1 + (wgt[j] * (CMP_TF_TOTAL - 256)) // ws; b.freq[l * 256 + j] <- fr; tot += fr; j += 1; }
+            b.freq[l * 256 + big] <- b.freq[l * 256 + big] + (CMP_TF_TOTAL - tot);
+            b.cdf[l * 257] <- 0; j <- 0;
+            $while (j < 256) { b.cdf[l * 257 + j + 1] <- b.cdf[l * 257 + j] + b.freq[l * 256 + j]; j += 1; }
+        }
+        l += 1;
+    }
+    $ret;
+}

@@ -53,7 +53,7 @@ $fn:"cmp_nb_dir_open"(&[uint8] f, &CmpNbDir d) -> int64 {
     i <- 0;
     $while (i < count) {
         cmp_nb_entry_get(f, i, &e);
-        $if (e.flags != 0 || e.mode > 1 || e.offset != off || e.stored_len == 0 || e.stored_len > dl - off) { $ret ERR_CMP_BAD_FRAME; }
+        $if (cmp_nb_mode_ok(e.mode, e.flags, e.filter_param) == false || e.offset != off || e.stored_len == 0 || e.stored_len > dl - off) { $ret ERR_CMP_BAD_FRAME; }
         $if (i + 1 < count) { $if (e.orig_len != bl) { $ret ERR_CMP_BAD_FRAME; } }
         $else { $if (e.orig_len != total - bl * (count - 1)) { $ret ERR_CMP_BAD_FRAME; } }
         $if (e.token_count != e.orig_len) { $ret ERR_CMP_BAD_FRAME; }

@@ -3,6 +3,7 @@ $lang: 1;
 #   cmp_cc_classify(&[uint8] b, &CmpRes r) -> int64     r.n = class, r.aux = architecture (executables only); order: compressed magics, executables, then the text test: printable ASCII (0x20 .. 0x7E) plus tab, line feed, carriage return, over the first 65536 bytes, at least 85 percent; ERR_CMP_BAD_PARAMS for an empty block
 #   cmp_cc_bypass(uint64 class) -> bool                 true for the compressed classes 5 .. 8 (store them, a model cannot gain)
 #   cmp_cc_filter_for(uint64 class, uint64 arch) -> uint64   plane filter kind (CMP_CC_KIND_VARIABLE 1, CMP_CC_KIND_FIXED 2) for an executable of a known instruction set, else 0
+#   cmp_cc_filter_best(uint64 class, uint64 arch) -> uint64   the instruction set aware kind: 1 (x86-64), 3 (ARM64 classes), 4 (RISC-V); 0 otherwise
 $import: $vvm::compression::base::errors;
 $import: $vvm::compression::base::foundation::frame;
 $import: ./magic;
@@ -10,11 +11,17 @@ $import: ./magic;
 $const: uint64 CMP_CC_TEXT_SCAN <- 65536;
 $const: uint64 CMP_CC_KIND_VARIABLE <- 1;
 $const: uint64 CMP_CC_KIND_FIXED <- 2;
+$const: uint64 CMP_CC_KIND_ARM_CLASS <- 3;
+$const: uint64 CMP_CC_KIND_RISC <- 4;
+$const: uint64 CMP_CC_KIND_PDF <- 5;
+$const: uint64 CMP_CC_KIND_MARKUP <- 6;
 
 $fn:"cmp_cc_classify"(&[uint8] b, &CmpRes r) -> int64 {
     $var: uint64 c <- 0; $var: uint64 n <- b.len; $var: uint64 i <- 0; $var: uint64 ok <- 0; $var: uint64 v <- 0;
     $if (n == 0) { $ret ERR_CMP_BAD_PARAMS; }
     r.n <- 0; r.aux <- CMP_CC_ARCH_NONE;
+    $if (cmp_cc_magic_epub(b)) { r.n <- CMP_CC_CLASS_EPUB; $ret 0; }
+    $if (cmp_cc_magic_pdf(b)) { r.n <- CMP_CC_CLASS_PDF; $ret 0; }
     c <- cmp_cc_magic_compressed(b);
     $if (c != 0) { r.n <- c; $ret 0; }
     c <- cmp_cc_magic_executable(b, r);
@@ -26,7 +33,7 @@ $fn:"cmp_cc_classify"(&[uint8] b, &CmpRes r) -> int64 {
         i += 1;
     }
     r.aux <- CMP_CC_ARCH_NONE;
-    $if (ok * 100 >= 85 * n) { r.n <- CMP_CC_CLASS_TEXT; } $else { r.n <- CMP_CC_CLASS_UNKNOWN; }
+    $if (ok * 100 >= 85 * n) { r.n <- CMP_CC_CLASS_TEXT; $if (cmp_cc_magic_markup(b)) { r.n <- CMP_CC_CLASS_MARKUP; } } $else { r.n <- CMP_CC_CLASS_UNKNOWN; }
     $ret 0;
 }
 $fn:"cmp_cc_bypass"(uint64 class) -> bool { $ret class >= CMP_CC_CLASS_ZSTD && class <= CMP_CC_CLASS_PNG; }
@@ -34,5 +41,19 @@ $fn:"cmp_cc_filter_for"(uint64 class, uint64 arch) -> uint64 {
     $if (class < CMP_CC_CLASS_ELF || class > CMP_CC_CLASS_PE) { $ret 0; }
     $if (arch == CMP_CC_ARCH_VARIABLE) { $ret CMP_CC_KIND_VARIABLE; }
     $if (arch == CMP_CC_ARCH_FIXED) { $ret CMP_CC_KIND_FIXED; }
+    $ret 0;
+}
+# the best plane filter kind for an executable of a known instruction set: 1 x86 family (64 bit decoder), 3 ARM64 (field classes), 4 RISC-V (parcels); 0 for the others. cmp_cc_filter_for keeps kind 2 for the ARM64 word split.
+$fn:"cmp_cc_filter_best"(uint64 class, uint64 arch) -> uint64 {
+    $if (class < CMP_CC_CLASS_ELF || class > CMP_CC_CLASS_PE) { $ret 0; }
+    $if (arch == CMP_CC_ARCH_VARIABLE) { $ret CMP_CC_KIND_VARIABLE; }
+    $if (arch == CMP_CC_ARCH_FIXED) { $ret CMP_CC_KIND_ARM_CLASS; }
+    $if (arch == CMP_CC_ARCH_RISC) { $ret CMP_CC_KIND_RISC; }
+    $ret 0;
+}
+# the structural plane kind of a document class: 5 for a PDF, 6 for markup (and for the content documents of an unpacked EPUB), 0 otherwise
+$fn:"cmp_cc_filter_document"(uint64 class) -> uint64 {
+    $if (class == CMP_CC_CLASS_PDF) { $ret CMP_CC_KIND_PDF; }
+    $if (class == CMP_CC_CLASS_MARKUP) { $ret CMP_CC_KIND_MARKUP; }
     $ret 0;
 }

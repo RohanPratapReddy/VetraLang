@@ -1,0 +1,124 @@
+$lang: 9;
+# cmp_continued : predictor continuity across blocks (entry mode 5) in neural_blocks: the continued block payload equals an independent token loop that primes the window with the previous bytes, the directory round trips for every block length, the continued stream differs from the independent one (the context is used) and is not larger on text with structure across the block boundaries, a single block decodes with the caller supplied previous bytes, a wrong previous tail is refused or decodes to different bytes never the input, hostile entries.
+$import: $tk::testkit;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::neural;
+$import: $vvm::compression::neural_blocks;
+
+$buf[uint8:8192] k_blob;
+$buf[uint8:65536] k_src;
+$buf[uint8:65536] k_out;
+$buf[uint8:131072] k_a;
+$buf[uint8:131072] k_b;
+$buf[uint8:400000] k_scr;
+$static: CmpTf k_t;
+
+$static: CmpRes k_r;
+$static: CmpRes k_r2;
+$static: CmpNbEntry k_e2;
+$static: uint64 k_seed;
+
+$fn:"k_m"(&[uint8] b, uint64 at, uint64 dim, uint64 c1, uint64 c2, uint64 c3, uint64 m, uint64 o) -> uint64 {
+    $var: uint64 a <- 0; $var: uint64 j <- 0;
+    $while (a < dim) { j <- 0; $while (j < dim) { b[at + a * dim + j] <- ((((a * c1 + j * c2 + c3) % m) + 256 - o) & 255) as uint8; j += 1; } a += 1; }
+    $ret at + dim * dim;
+}
+$fn:"k_formula"(&[uint8] b, uint64 dim, uint64 win) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 at <- 16;
+    cmp_put32(b, 0, 0x57465456); b[4] <- 1; b[5] <- dim as uint8; b[6] <- win as uint8; b[7] <- 6; b[8] <- 4; b[9] <- 4; b[10] <- 4; b[11] <- 4; b[12] <- 6; b[13] <- 2; b[14] <- 0; b[15] <- 0;
+    i <- 0;
+    $while (i < 256) { j <- 0; $while (j < dim) { b[at] <- ((((i * 7 + j * 13 + 3) % 21) + 256 - 10) & 255) as uint8; at += 1; j += 1; } i += 1; }
+    i <- 0;
+    $while (i < win) { j <- 0; $while (j < dim) { b[at] <- ((((i * 5 + j * 3 + 1) % 9) + 256 - 4) & 255) as uint8; at += 1; j += 1; } i += 1; }
+    at <- k_m(b, at, dim, 3, 5, 2, 7, 3);
+    at <- k_m(b, at, dim, 5, 3, 1, 7, 3);
+    at <- k_m(b, at, dim, 2, 7, 4, 9, 4);
+    at <- k_m(b, at, dim, 4, 3, 5, 5, 2);
+    $ret at;
+}
+$fn:"k_same"(&[uint8] x, &[uint8] y, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (x[i] != y[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"k_fill"(uint64 n, uint64 salt) {
+    $var: uint64 i <- 0; $var: uint64 v <- 0;
+    k_seed <- 99 + salt;
+    $while (i < n) {
+        k_seed <- tk_lcg(k_seed); v <- (k_seed >&s 16) & 255;
+        $if ((i // 64) % 3 == 0) { k_src[i] <- (97 + (i % 7)) as uint8; }
+        $else $if ((i // 64) % 3 == 1) { k_src[i] <- v as uint8; }
+        $else { k_src[i] <- (65 + ((i * i) % 11)) as uint8; }
+        i += 1;
+    }
+    $ret;
+}
+# scalar against lockstep for one configuration
+# independent loop: the window primed by hand (cmp_tf_update of the tail bytes after a reset)
+$fn:"k_oracle"(&[uint8] prev, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: CmpTac ta; $var: uint64 i <- 0; $var: uint64 b <- 0; $var: int64 st <- 0; $var: uint64 take <- k_t.win - 1; $var: uint64 j <- 0;
+    $if (take > prev.len) { take <- prev.len; }
+    cmp_tf_reset(&k_t);
+    j <- prev.len - take; $while (j < prev.len) { cmp_tf_update(&k_t, prev[j] as uint64); j += 1; }
+    cmp_tac_enc_init(&ta);
+    $while (i < src.len) {
+        b <- src[i] as uint64;
+        cmp_tf_predict(&k_t);
+        st <- cmp_tac_encode(&ta, dst, k_t.cdf[b], k_t.cdf[b + 1]);
+        $if (st != 0) { $ret st; }
+        cmp_tf_update(&k_t, b); i += 1;
+    }
+    st <- cmp_tac_enc_flush(&ta, dst);
+    r.n <- (ta.bits + 7) >&s 3;
+    $ret st;
+}
+# text whose structure runs across block boundaries: a long cycle of words
+$fn:"k_text"(uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < n) { k_src[i] <- (97 + ((i * 7 + i // 13) % 9)) as uint8; i += 1; }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 bn <- 0; $var: uint64 n <- 2400; $var: uint64 i <- 0; $var: int64 st <- 0; $var: uint64 fl <- 0; $var: uint64 ok <- 0; $var: CmpNbEntry e; $var: CmpNbDir d; $var: uint64 bl <- 0; $var: uint64 plain <- 0;
+    tk_init();
+    bn <- k_formula(k_blob[0:8192], 16, 8);
+    tk_check("predictor_registered", cmp_tf_register(&k_t, k_blob[0:bn]) == 0);
+    k_text(n);
+    # block payload equals the independent loop (second block of 300 bytes, previous 300 bytes available)
+    st <- cmp_nb_block_encode_cont(&k_t, k_src[0:300], k_src[300:600], k_a[0:131072], 0, &e);
+    tk_check("continued_block_equals_the_independent_loop", st == 0 && e.mode == 5 && k_oracle(k_src[0:300], k_src[300:600], k_b[0:131072], &k_r) == 0 && e.stored_len == k_r.n && k_same(k_a[0:131072], k_b[0:131072], k_r.n));
+    tk_check("tail_is_win_minus_one_bytes", k_oracle(k_src[293:300], k_src[300:600], k_a[0:131072], &k_r) == 0 && k_oracle(k_src[0:300], k_src[300:600], k_b[0:131072], &k_r2) == 0 && k_r.n == k_r2.n && k_same(k_a[0:131072], k_b[0:131072], k_r.n));
+    tk_check("empty_previous_block_is_the_independent_block", cmp_nb_block_encode_cont(&k_t, k_src[0:0], k_src[0:300], k_a[0:131072], 0, &e) == 0 && cmp_nb_block_encode(&k_t, k_src[0:300], k_b[0:131072], 0, &k_e2) == 0 && e.stored_len == k_e2.stored_len && k_same(k_a[0:131072], k_b[0:131072], e.stored_len));
+    # the block decodes with the previous bytes and not without them
+    cmp_nb_block_encode_cont(&k_t, k_src[0:300], k_src[300:600], k_a[0:131072], 0, &e);
+    tk_check("continued_block_decodes_with_its_previous_bytes", cmp_nb_block_decode_cont(&k_t, k_src[0:300], &e, k_a[0:e.stored_len], k_out[0:65536]) == 0 && k_same(k_out[0:65536], k_src[300:65536], 300));
+    tk_check("wrong_previous_bytes_never_give_the_input", cmp_nb_block_decode_cont(&k_t, k_src[1000:1300], &e, k_a[0:e.stored_len], k_out[0:65536]) != 0 || k_same(k_out[0:65536], k_src[300:65536], 300) == false);
+    tk_check("plain_block_decoder_refuses_a_continued_block", cmp_nb_block_decode(&k_t, &e, k_a[0:e.stored_len], k_out[0:65536]) == ERR_CMP_MODEL_MISMATCH);
+    # directories
+    bl <- 16; ok <- 1;
+    $while (bl <= 2400) {
+        st <- cmp_nb_encode_continued(&k_t, k_src[0:n], k_a[0:131072], k_scr[0:400000], bl | (1 <&s 32) | (1 <&s 48), &k_r);
+        $if (st != 0) { ok <- 0; }
+        $else { fl <- k_r.n; $if (cmp_nb_decode_continued(&k_t, k_a[0:fl], k_out[0:65536], &k_r2) != 0 || k_r2.n != n || k_same(k_out[0:65536], k_src[0:65536], n) == false) { ok <- 0; } }
+        bl <- bl * 3 + 1;
+    }
+    tk_check("directory_round_trips_for_many_block_lengths", ok == 1);
+    cmp_nb_encode_continued(&k_t, k_src[0:n], k_a[0:131072], k_scr[0:400000], 200 | (1 <&s 32), &k_r); fl <- k_r.n;
+    tk_check("first_block_independent_later_blocks_continued", cmp_nb_dir_open(k_a[0:fl], &d) == 0 && cmp_get8(k_a[0:131072], 64 + 27) != 5 && cmp_get8(k_a[0:131072], 64 + 32 + 27) == 5 && cmp_get8(k_a[0:131072], 64 + 32 * 11 + 27) == 5);
+    cmp_nb_encode(&k_t, k_src[0:n], k_b[0:131072], k_scr[0:400000], 200 | (1 <&s 32), &k_r2); plain <- k_r2.n;
+    tk_check("continued_directory_not_larger_than_independent_blocks_on_structured_text", fl <= plain);
+    tk_check("continued_directory_differs_from_the_independent_one", fl != plain || k_same(k_a[0:131072], k_b[0:131072], fl) == false);
+    # the plain and mixed decoders refuse a continued directory
+    tk_check("plain_and_mode_decoders_refuse_continued_blocks", cmp_nb_decode(&k_t, k_a[0:fl], k_out[0:65536], 0, &k_r2) == ERR_CMP_MODEL_MISMATCH);
+    tk_check("single_block_by_index_with_the_previous_bytes", cmp_nb_decode_block_continued(&k_t, k_a[0:fl], 4, k_src[800 - 7:800], k_out[0:65536], &k_r2) == 0 && k_r2.n == 200 && k_same(k_out[0:65536], k_src[800:65536], 200) && cmp_nb_decode_block_continued(&k_t, k_a[0:fl], 12, k_src[0:7], k_out[0:65536], &k_r2) == ERR_CMP_OUT_OF_RANGE);
+    # hostile: a payload flip, a mode flip to independent (the payload no longer decodes) with valid directory checksum
+    i <- 0; $while (i < fl) { k_b[i] <- k_a[i]; i += 1; }
+    k_b[fl - 4] <- (k_b[fl - 4] as uint64 ^ 1) as uint8;
+    tk_check("payload_flip_refused", cmp_nb_decode_continued(&k_t, k_b[0:fl], k_out[0:65536], &k_r2) != 0);
+    i <- 0; $while (i < fl) { k_b[i] <- k_a[i]; i += 1; }
+    k_b[64 + 32 + 27] <- 0; cmp_put32(k_b[0:fl], cmp_nb_dir_size(12) - 4, cmp_crc(k_b[0:cmp_nb_dir_size(12) - 4]));
+    tk_check("mode_relabelled_independent_never_gives_the_input", cmp_nb_decode_continued(&k_t, k_b[0:fl], k_out[0:65536], &k_r2) != 0 || k_same(k_out[0:65536], k_src[0:65536], n) == false);
+    tk_check("parameter_rules", cmp_nb_encode_continued(&k_t, k_src[0:n], k_a[0:131072], k_scr[0:400000], 200 | (2 <&s 32), &k_r) == ERR_CMP_BAD_PARAMS && cmp_nb_encode_continued(&k_t, k_src[0:n], k_a[0:131072], k_scr[0:400000], 200 | (1 <&s 32) | (1 <&s 40), &k_r) == ERR_CMP_BAD_PARAMS && cmp_nb_encode_continued(&k_t, k_src[0:n], k_a[0:131072], k_scr[0:100], 200 | (1 <&s 32), &k_r) == ERR_CMP_DST_TOO_SMALL);
+    $ret tk_finish();
+}

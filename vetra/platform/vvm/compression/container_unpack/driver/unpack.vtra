@@ -30,7 +30,7 @@ $fn:"cmp_up_segs_raw"(&CmpUpSegs p, uint64 len) {
 }
 $fn:"cmp_up_segs_deflate"(&CmpUpSegs p, &CmpUpTry t, uint64 type) {
     $var: uint64 c <- p.count;
-    p.pack[c] <- type | (t.level <&s 8) | (t.strategy <&s 16) | (t.zhdr <&s 24); p.comp[c] <- t.comp_len; p.plain[c] <- t.plain_len;
+    p.pack[c] <- type | (t.level <&s 8) | (t.strategy <&s 16) | (t.zhdr <&s 24) | (t.engine <&s 40) | (t.mem <&s 48) | (t.wbits <&s 56); p.comp[c] <- t.comp_len; p.plain[c] <- t.plain_len;
     p.count <- c + 1; p.body += t.plain_len; p.deflated += 1;
     $ret;
 }
@@ -93,6 +93,7 @@ $fn:"cmp_up_unpack"(&CmpCtx cx, &CmpUpList l, &CmpUpSegs p, &[uint8] src, &[uint
     $while (i < p.count) {
         pk <- p.pack[i]; ty <- pk & 255;
         cmp_up_entry_put(dst, i, ty, (pk >&s 8) & 255, (pk >&s 16) & 255, (pk >&s 24) & 65535, p.comp[i], p.plain[i]);
+        cmp_up_entry_put_engine(dst, i, (pk >&s 40) & 255, (pk >&s 48) & 255, (pk >&s 56) & 255);
         $if (ty == 0) {
             j <- 0;
             $while (j < p.comp[i]) { dst[at + j] <- src[pos + j]; j += 1; }

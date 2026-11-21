@@ -2,13 +2,14 @@ $lang: 1;
 # scan.vtra (module zip): locates the DEFLATE entries of a ZIP archive through the end record and the central directory (no local header is trusted for sizes).
 #   $struct:CmpUpList { count, start[4096], len[4096], crc[4096], usize[4096] }    candidates sorted by start, non overlapping
 #   cmp_up_zip_scan(&[uint8] s, &CmpUpList l) -> int64
-#       0 and l filled (possibly zero candidates) when the end record and the whole central directory parse exactly; any other shape (no end record, entry counts that disagree, multi disk, 64 bit fields, directory outside the file, a record that does not parse, trailing bytes inside the directory, more than 4096 entries) is ERR_CMP_BAD_FRAME and l.count is zero: the caller then treats the file as opaque bytes.
+#       0 and l filled (possibly zero candidates) when the end record and the whole central directory parse exactly (ZIP64 included: the locator and the ZIP64 end record of one disk archives, the 64 bit extra field of the records whose fields are 0xFFFFFFFF; values must fit 32 bits here); any other shape (no end record, entry counts that disagree, multi disk, directory outside the file, a record that does not parse, trailing bytes inside the directory, more than 4096 entries) is ERR_CMP_BAD_FRAME and l.count is zero: the caller then treats the file as opaque bytes.
 #       A candidate: method 8, not encrypted, compressed size at least 1 and not the 64 bit marker, local header present with signature, method 8 and the data inside the file before the directory. A candidate that overlaps an earlier one is dropped.
 $import: $vvm::compression::base::errors;
 $import: $vvm::compression::base::foundation::frame;
 
 $const: uint64 CMP_UP_ZIP_MAX <- 4096;
 $struct:CmpUpList { uint64 count; Arr[uint64:4096] start; Arr[uint64:4096] len; Arr[uint64:4096] crc; Arr[uint64:4096] usize; }
+$struct:CmpUpZipLarge { uint64 u; uint64 c; uint64 o; }
 
 $fn:"cmp_up_zip_find_end"(&[uint8] s) -> uint64 {
     $var: uint64 n <- s.len; $var: uint64 p <- 0; $var: uint64 lo <- 0;
@@ -34,28 +35,67 @@ $fn:"cmp_up_zip_sort"(&CmpUpList l) {
     }
     $ret;
 }
+# the 64 bit extra field (id 1) of a central record at p: the values of the fields that are 0xFFFFFFFF in the record, in the order uncompressed size, compressed size, local header offset (disk start is refused); returns false for a malformed field
+$fn:"cmp_up_zip_large_extra"(&[uint8] s, uint64 p, uint64 nl, uint64 el, &CmpUpZipLarge v, uint64 want_u, uint64 want_c, uint64 want_o) -> bool {
+    $var: uint64 q <- p + 46 + nl; $var: uint64 end <- p + 46 + nl + el; $var: uint64 id <- 0; $var: uint64 sz <- 0; $var: uint64 at <- 0; $var: uint64 need <- 0;
+    need <- 8 * (want_u + want_c + want_o);
+    $while (q + 4 <= end) {
+        id <- cmp_get16(s, q); sz <- cmp_get16(s, q + 2);
+        $if (q + 4 + sz > end) { $ret false; }
+        $if (id == 1) {
+            $if (sz < need) { $ret false; }
+            at <- q + 4;
+            $if (want_u == 1) { $if (cmp_get32(s, at + 4) != 0) { $ret false; } v.u <- cmp_get32(s, at); at += 8; }
+            $if (want_c == 1) { $if (cmp_get32(s, at + 4) != 0) { $ret false; } v.c <- cmp_get32(s, at); at += 8; }
+            $if (want_o == 1) { $if (cmp_get32(s, at + 4) != 0) { $ret false; } v.o <- cmp_get32(s, at); at += 8; }
+            $ret true;
+        }
+        q += 4 + sz;
+    }
+    $ret need == 0;
+}
 $fn:"cmp_up_zip_scan"(&[uint8] s, &CmpUpList l) -> int64 {
-    $var: uint64 e <- cmp_up_zip_find_end(s); $var: uint64 total <- 0; $var: uint64 cd_size <- 0; $var: uint64 cd_off <- 0; $var: uint64 p <- 0; $var: uint64 k <- 0;
-    $var: uint64 nl <- 0; $var: uint64 el <- 0; $var: uint64 cl <- 0; $var: uint64 lho <- 0; $var: uint64 cs <- 0; $var: uint64 ds <- 0; $var: uint64 fl <- 0; $var: uint64 m <- 0;
-    $var: uint64 cnt <- 0; $var: uint64 w <- 0; $var: uint64 pe <- 0;
+    $var: uint64 e <- cmp_up_zip_find_end(s); $var: uint64 total <- 0; $var: uint64 cd_size <- 0; $var: uint64 cd_off <- 0; $var: uint64 p <- 0; $var: uint64 k <- 0; $var: uint64 end64 <- 0;
+    $var: uint64 nl <- 0; $var: uint64 el <- 0; $var: uint64 cl <- 0; $var: uint64 lho <- 0; $var: uint64 cs <- 0; $var: uint64 us <- 0; $var: uint64 ds <- 0; $var: uint64 fl <- 0; $var: uint64 m <- 0; $var: CmpUpZipLarge z;
+    $var: uint64 cnt <- 0; $var: uint64 w <- 0; $var: uint64 pe <- 0; $var: uint64 zrec <- 0; $var: uint64 wu <- 0; $var: uint64 wc <- 0; $var: uint64 wo <- 0; $var: bool ok <- true;
     l.count <- 0;
     $if (e >= s.len) { $ret ERR_CMP_BAD_FRAME; }
+    end64 <- e;
     $if (cmp_get16(s, e + 4) != 0 || cmp_get16(s, e + 6) != 0) { $ret ERR_CMP_BAD_FRAME; }
-    total <- cmp_get16(s, e + 10);
-    $if (cmp_get16(s, e + 8) != total || total > CMP_UP_ZIP_MAX || total == 0xFFFF) { $ret ERR_CMP_BAD_FRAME; }
-    cd_size <- cmp_get32(s, e + 12); cd_off <- cmp_get32(s, e + 16);
-    $if (cd_size == 0xFFFFFFFF || cd_off == 0xFFFFFFFF || cd_off > e || cd_size > e - cd_off) { $ret ERR_CMP_BAD_FRAME; }
+    total <- cmp_get16(s, e + 10); cd_size <- cmp_get32(s, e + 12); cd_off <- cmp_get32(s, e + 16);
+    $if (total == 0xFFFF || cd_size == 0xFFFFFFFF || cd_off == 0xFFFFFFFF) {
+        # ZIP64: the locator in front of the end record names the ZIP64 end record (a single disk archive; every value must fit this build)
+        $if (e < 76 || cmp_get32(s, e - 20) != 0x07064B50 || cmp_get32(s, e - 16) != 0 || cmp_get32(s, e - 8) != 0 || cmp_get32(s, e - 4) != 1) { $ret ERR_CMP_BAD_FRAME; }
+        zrec <- cmp_get32(s, e - 12);
+        $if (zrec + 56 > e - 20) { $ret ERR_CMP_BAD_FRAME; }
+        $if (cmp_get32(s, zrec) != 0x06064B50 || cmp_get32(s, zrec + 4) != 44 || cmp_get32(s, zrec + 8) != 0 || cmp_get32(s, zrec + 16) != 0 || cmp_get32(s, zrec + 20) != 0) { $ret ERR_CMP_BAD_FRAME; }
+        $if (cmp_get32(s, zrec + 28) != 0 || cmp_get32(s, zrec + 36) != 0 || cmp_get32(s, zrec + 44) != 0 || cmp_get32(s, zrec + 52) != 0) { $ret ERR_CMP_BAD_FRAME; }
+        total <- cmp_get32(s, zrec + 24);
+        $if (cmp_get32(s, zrec + 32) != total) { $ret ERR_CMP_BAD_FRAME; }
+        cd_size <- cmp_get32(s, zrec + 40); cd_off <- cmp_get32(s, zrec + 48);
+        end64 <- zrec;
+    } $else {
+        $if (cmp_get16(s, e + 8) != total) { $ret ERR_CMP_BAD_FRAME; }
+    }
+    $if (total > CMP_UP_ZIP_MAX || total == 0) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cd_off > end64 || cd_size > end64 - cd_off) { $ret ERR_CMP_BAD_FRAME; }
     p <- cd_off;
     $while (k < total) {
         $if (p + 46 > cd_off + cd_size || cmp_get32(s, p) != 0x02014B50) { l.count <- 0; $ret ERR_CMP_BAD_FRAME; }
-        fl <- cmp_get16(s, p + 8); m <- cmp_get16(s, p + 10); cs <- cmp_get32(s, p + 20);
+        fl <- cmp_get16(s, p + 8); m <- cmp_get16(s, p + 10); cs <- cmp_get32(s, p + 20); us <- cmp_get32(s, p + 24);
         nl <- cmp_get16(s, p + 28); el <- cmp_get16(s, p + 30); cl <- cmp_get16(s, p + 32); lho <- cmp_get32(s, p + 42);
         $if (p + 46 + nl + el + cl > cd_off + cd_size) { l.count <- 0; $ret ERR_CMP_BAD_FRAME; }
-        $if (m == 8 && (fl & 1) == 0 && cs >= 1 && cs != 0xFFFFFFFF && lho != 0xFFFFFFFF && lho + 30 <= cd_off) {
-            $if (cmp_get32(s, lho) == 0x04034B50 && cmp_get16(s, lho + 8) == 8) {
-                ds <- lho + 30 + cmp_get16(s, lho + 26) + cmp_get16(s, lho + 28);
-                $if (ds + cs <= cd_off && cnt < CMP_UP_ZIP_MAX) {
-                    l.start[cnt] <- ds; l.len[cnt] <- cs; l.crc[cnt] <- cmp_get32(s, p + 16); l.usize[cnt] <- cmp_get32(s, p + 24); cnt += 1;
+        wu <- 0; wc <- 0; wo <- 0;
+        $if (us == 0xFFFFFFFF) { wu <- 1; }
+        $if (cs == 0xFFFFFFFF) { wc <- 1; }
+        $if (lho == 0xFFFFFFFF) { wo <- 1; }
+        ok <- true; z.u <- us; z.c <- cs; z.o <- lho;
+        $if (wu + wc + wo != 0) { ok <- zrec != 0 && cmp_up_zip_large_extra(s, p, nl, el, &z, wu, wc, wo); }
+        $if (ok && m == 8 && (fl & 1) == 0 && z.c >= 1 && z.o + 30 <= cd_off) {
+            $if (cmp_get32(s, z.o) == 0x04034B50 && cmp_get16(s, z.o + 8) == 8) {
+                ds <- z.o + 30 + cmp_get16(s, z.o + 26) + cmp_get16(s, z.o + 28);
+                $if (ds + z.c <= cd_off && cnt < CMP_UP_ZIP_MAX) {
+                    l.start[cnt] <- ds; l.len[cnt] <- z.c; l.crc[cnt] <- cmp_get32(s, p + 16); l.usize[cnt] <- z.u; cnt += 1;
                 }
             }
         }

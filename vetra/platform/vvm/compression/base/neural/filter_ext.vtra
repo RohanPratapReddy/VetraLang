@@ -1,0 +1,73 @@
+$lang: 1;
+# filter_ext.vtra (module neural): the open part of the neural_ac filter table. The closed ids 0..3 live in filters.vtra (length preserving, one argument byte). This module adds two more classes of filter id, each carried by a frame extension that follows the 44 byte params:
+#   class plane (ids 4 to 9 = plane kind + 3): the plane container of content_classify (4 x86-64 instruction layout, 5 fixed 32 bit word split, 6 ARM64 classes, 7 RISC-V parcels, 8 PDF skeleton and stream bodies, 9 markup text and tags). The coded stream is the container (original length + 20 bytes), so it is NOT length preserving: the frame keeps raw_len = original length and the extension records the coded length.
+#   class media (ids 64 + kind, kind 1..7, the block 64..95 of media_predict): the 16 byte parameter record of media_predict (mp_spec_pack) and, for kind 5 only, the coefficient bytes; length preserving.
+#   Frame extension (after the 44 params bytes): coded_len u32, coef_len u16, zero u16; media: then the 16 byte record and coef_len coefficient bytes; plane: nothing else and coef_len 0. The filter_arg byte (params byte 43) is zero for both classes. params_len = 44 + 8 (plane) or 44 + 8 + 16 + coef_len (media), at most 65535.
+#   cmp_nfx_class(filter) -> uint64                 0 closed table (0..3), 1 plane, 2 media, 255 not a filter id
+#   cmp_nfx_ext_len(filter, coef_len) -> uint64     bytes of the extension (0 for the closed ids)
+#   cmp_nfx_coded_len(filter, n) -> uint64          length of the filtered stream for an input of n bytes
+#   cmp_nfx_valid(filter, &[uint8] rec, &[uint8] coefs, uint64 n) -> bool    rec is the 16 byte record (ignored for plane), the filter rules of the class for an input of n bytes
+#   cmp_nfx_apply(filter, &[uint8] rec, &[uint8] coefs, &[uint8] src, &[uint8] dst) -> int64     dst.len >= coded length (ERR_CMP_DST_TOO_SMALL), ERR_CMP_BAD_PARAMS for an invalid filter
+#   cmp_nfx_invert(filter, &[uint8] rec, &[uint8] coefs, &[uint8] coded, &[uint8] out, &[uint8] work, uint64 n) -> int64
+#       coded: the filtered stream in the front of a buffer; media: coded is out itself (restored in place, work only for the permutation kinds), plane: coded is a separate buffer and out receives n bytes. ERR_CMP_BAD_FRAME for a plane container that is not canonical.
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::media_predict::select::dispatch;
+$import: $vvm::compression::content_classify::planes::container;
+
+$const: uint64 CMP_NFX_PLANE_VARIABLE <- 4;
+$const: uint64 CMP_NFX_PLANE_FIXED <- 5;
+$const: uint64 CMP_NFX_PLANE_ARM_CLASS <- 6;
+$const: uint64 CMP_NFX_PLANE_RISC <- 7;
+$const: uint64 CMP_NFX_PLANE_PDF <- 8;
+$const: uint64 CMP_NFX_PLANE_MARKUP <- 9;
+$const: uint64 CMP_NFX_HEAD <- 8;
+
+$fn:"cmp_nfx_class"(uint64 filter) -> uint64 {
+    $if (filter <= 3) { $ret 0; }
+    $if (filter >= CMP_NFX_PLANE_VARIABLE && filter <= CMP_NFX_PLANE_MARKUP) { $ret 1; }
+    $if (filter > MP_FILTER_BASE && filter <= MP_FILTER_BASE + 7) { $ret 2; }
+    $ret 255;
+}
+$fn:"cmp_nfx_ext_len"(uint64 filter, uint64 coef_len) -> uint64 {
+    $var: uint64 c <- cmp_nfx_class(filter);
+    $if (c == 1) { $ret CMP_NFX_HEAD; }
+    $if (c == 2) { $ret CMP_NFX_HEAD + 16 + coef_len; }
+    $ret 0;
+}
+$fn:"cmp_nfx_coded_len"(uint64 filter, uint64 n) -> uint64 {
+    $if (cmp_nfx_class(filter) == 1) { $ret n + 20; }
+    $ret n;
+}
+$fn:"cmp_nfx_valid"(uint64 filter, &[uint8] rec, &[uint8] coefs, uint64 n) -> bool {
+    $var: MpSpec s; $var: uint64 c <- cmp_nfx_class(filter);
+    $if (c == 1) { $ret n >= 1 && n <= 16777216; }
+    $if (c != 2) { $ret false; }
+    $if (rec.len != 16 || mp_spec_unpack(rec, &s) != 0) { $ret false; }
+    $if (s.kind + MP_FILTER_BASE != filter) { $ret false; }
+    $ret mp_spec_valid(&s, n, coefs.len);
+}
+$fn:"cmp_nfx_apply"(uint64 filter, &[uint8] rec, &[uint8] coefs, &[uint8] src, &[uint8] dst) -> int64 {
+    $var: MpSpec s; $var: CmpRes r; $var: uint64 c <- cmp_nfx_class(filter); $var: uint64 kind <- filter - 3;
+    $if (cmp_nfx_valid(filter, rec, coefs, src.len) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (dst.len < cmp_nfx_coded_len(filter, src.len)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (c == 1) {
+        $ret cmp_cc_plane_apply(kind, src, dst, &r);
+    }
+    mp_spec_unpack(rec, &s);
+    $ret mp_apply(&s, coefs, src, dst);
+}
+$fn:"cmp_nfx_invert"(uint64 filter, &[uint8] rec, &[uint8] coefs, &[uint8] coded, &[uint8] out, &[uint8] work, uint64 n) -> int64 {
+    $var: MpSpec s; $var: CmpRes r; $var: uint64 c <- cmp_nfx_class(filter); $var: int64 st <- 0;
+    $if (cmp_nfx_valid(filter, rec, coefs, n) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (out.len < n) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (c == 1) {
+        $if (coded.len != n + 20) { $ret ERR_CMP_BAD_FRAME; }
+        st <- cmp_cc_plane_invert(coded, out, &r);
+        $if (st != 0) { $ret st; }
+        $if (cmp_get8(coded, 0) + 3 != filter || r.n != n) { $ret ERR_CMP_BAD_FRAME; }
+        $ret 0;
+    }
+    mp_spec_unpack(rec, &s);
+    $ret mp_restore_inplace(&s, coefs, out[0:n], work);
+}

@@ -6,6 +6,7 @@ $lang: 1;
 #       s: bytes that start at the candidate (any length beyond the stream is allowed), type 1 raw DEFLATE or 2 zlib, exact_len the compressed length the container declares (0 when unknown: the stream end decides). work: the inflated bytes go to work[0:plain_len], trial streams to the second half.
 #       0: the stream inflates (checksums of the zlib form verified), the length matches exact_len, and one of the candidate parameter pairs reproduces the stream byte for byte: t is filled and work[0:plain_len] holds the plain bytes. ERR_CMP_NOT_FOUND: inflates but no parameter pair reproduces it (the caller stores it raw). ERR_CMP_BAD_FRAME: does not inflate, wrong length, empty, or larger than the work slice allows.
 #   Parameter order (first match wins, deterministic): default strategy at levels 6, 9, 1, 2, 3, 4, 5, 7, 8, 0, then level 6 with strategies filtered, huffman only, run length, fixed.
+#   Then the zlib port (engine 1, zlib_exact) with windowBits from the zlib header (15 for raw streams): levels 6, 9, 1, 2, 3, 4, 5, 7, 8 at memLevel 8, memLevel 9 at levels 6, 9 and 1, then level 6 with strategies filtered, huffman only, run length, fixed (17 candidates). An output longer than the stream stops a candidate early.
 $import: $vvm::compression::base::errors;
 $import: $vvm::compression::base::foundation::frame;
 $import: $vvm::compression::base::runtime::ctx;
@@ -13,10 +14,12 @@ $import: $sc::compress::errors;
 $import: $sc::compress::flate::inflate;
 $import: $sc::compress::flate::deflate;
 $import: $sc::compress::flate::zlib_gzip;
+$import: ../zlib_exact;
 $import: ../layout/format;
 
-$struct:CmpUpTry { uint64 level; uint64 strategy; uint64 zhdr; uint64 comp_len; uint64 plain_len; }
+$struct:CmpUpTry { uint64 level; uint64 strategy; uint64 zhdr; uint64 comp_len; uint64 plain_len; uint64 engine; uint64 mem; uint64 wbits; }
 $const: uint64 CMP_UP_TRIES <- 14;
+$const: uint64 CMP_UP_ZX_TRIES <- 17;
 
 $fn:"cmp_up_work_plain"(uint64 work_len) -> uint64 {
     $if (work_len < 4096 + 4096) { $ret 0; }
@@ -64,7 +67,31 @@ $fn:"cmp_up_try"(&CmpCtx cx, &[uint8] s, uint64 type, uint64 exact_len, &[uint8]
     $while (i < CMP_UP_TRIES) {
         st <- compress_deflate_raw(&cx.dfl_ws, work[0:ol], work[half:work.len], cmp_up_try_level(i) as int64, cmp_up_try_strategy(i), &tl);
         $if (st == 0 && tl == re - rs && cmp_up_same(work[half:half + tl], s[rs:re], tl)) {
-            t.level <- cmp_up_try_level(i); t.strategy <- cmp_up_try_strategy(i);
+            t.level <- cmp_up_try_level(i); t.strategy <- cmp_up_try_strategy(i); t.engine <- 0; t.mem <- 0; t.wbits <- 0;
+            $ret 0;
+        }
+        i += 1;
+    }
+    $ret cmp_up_try_zx(cx, s, rs, re, ol, type, work, t);
+}
+# the parameter triple of the i-th zlib port candidate: level, strategy, memLevel packed as level | strategy << 8 | mem << 16
+$fn:"cmp_up_zx_params"(uint64 i) -> uint64 {
+    $if (i < 9) { $ret cmp_up_try_level(i) | (8 <&s 16); }
+    $if (i == 9) { $ret 6 | (9 <&s 16); }
+    $if (i == 10) { $ret 9 | (9 <&s 16); }
+    $if (i == 11) { $ret 1 | (9 <&s 16); }
+    $ret 6 | ((i - 11) <&s 8) | (8 <&s 16);
+}
+# try the zlib port candidates on the inflated bytes work[0:ol]; the stream bytes s[rs:re]; trial output goes to work[half:]
+$fn:"cmp_up_try_zx"(&CmpCtx cx, &[uint8] s, uint64 rs, uint64 re, uint64 ol, uint64 type, &[uint8] work, &CmpUpTry t) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 pm <- 0; $var: uint64 tl <- 0; $var: uint64 half <- work.len // 2; $var: uint64 wb <- 15; $var: int64 st <- 0;
+    $if (type == 2) { wb <- ((t.zhdr & 255) >&s 4) + 8; }
+    $if (wb < 9 || wb > 15) { $ret ERR_CMP_NOT_FOUND; }
+    $while (i < CMP_UP_ZX_TRIES) {
+        pm <- cmp_up_zx_params(i);
+        st <- cmp_zx_deflate(&cmp_zx_shared, work[0:ol], (pm & 255) as int64, (pm >&s 8) & 255, (pm >&s 16) & 255, wb, work[half:half + (re - rs) + 1], &tl);
+        $if (st == 0 && tl == re - rs && cmp_up_same(work[half:half + tl], s[rs:re], tl)) {
+            t.level <- pm & 255; t.strategy <- (pm >&s 8) & 255; t.engine <- 1; t.mem <- (pm >&s 16) & 255; t.wbits <- wb;
             $ret 0;
         }
         i += 1;

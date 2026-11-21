@@ -1,0 +1,65 @@
+$lang: 1;
+# learn.vtra (module lora): after the token is coded (t.freq is the distribution that coded it): g[i] = (onehot(i == token) << 16) - (freq[i] >> 8) is the negative logit gradient in 2^-16 units, gh[k] = sum over i of g[i] * E[i][k] the gradient of the hidden vector, and per token cb[r][k] += gh[k] * z[r], ca[a][r] += att[a] * (sum over k of B[r][k] * gh[k]) (the gradient of A uses the B of the moment). Every `interval` tokens A and B take the clamped step: B[r][k] += clamp(cb[r][k] >> SB, +-STEP_B) and A[a][r] += clamp(ca[a][r] >> SA, +-STEP_A), both held within +-BOUND, and the accumulators are cleared.
+#   cmp_lo_learn(&CmpLora l, &CmpTf t, uint64 tok)
+$import: $vvm::compression::base::neural::transformer;
+$import: ./state;
+
+$fn:"cmp_lo_clamp"(int64 v, int64 lim) -> int64 {
+    $if (v > lim) { $ret lim; }
+    $if (v < 0 - lim) { $ret 0 - lim; }
+    $ret v;
+}
+$fn:"cmp_lo_step"(&CmpLora l) {
+    $var: uint64 d <- l.dim; $var: uint64 r <- 0; $var: uint64 k <- 0; $var: uint64 a <- 0; $var: int64 nv <- 0;
+    r <- 0;
+    $while (r < l.rank) {
+        k <- 0;
+        $while (k < d) {
+            nv <- cmp_lo_clamp((l.b[r * d + k] as int64) + cmp_lo_clamp(l.cb[r * d + k] >&s l.sb, l.stepb), l.bound);
+            l.b[r * d + k] <- nv as int32; l.cb[r * d + k] <- 0;
+            k += 1;
+        }
+        r += 1;
+    }
+    a <- 0;
+    $while (a < d) {
+        r <- 0;
+        $while (r < l.rank) {
+            nv <- cmp_lo_clamp((l.a[a * l.rank + r] as int64) + cmp_lo_clamp(l.ca[a * l.rank + r] >&s l.sa, l.stepa), l.bound);
+            l.a[a * l.rank + r] <- nv as int32; l.ca[a * l.rank + r] <- 0;
+            r += 1;
+        }
+        a += 1;
+    }
+    l.n <- 0; l.steps += 1;
+    $ret;
+}
+$fn:"cmp_lo_learn"(&CmpLora l, &CmpTf t, uint64 tok) {
+    $var: uint64 d <- l.dim; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 r <- 0; $var: uint64 a <- 0; $var: int64 g <- 0; $var: int64 s <- 0; $var: Arr[int64:8] gz;
+    $if (l.on == 0 || t.ready == 0 || t.dim != d) { $ret; }
+    k <- 0; $while (k < d) { l.gh[k] <- 0; k += 1; }
+    i <- 0;
+    $while (i < 256) {
+        g <- 0 - ((t.freq[i] >&s 8) as int64);
+        $if (i == tok) { g <- g + 65536; }
+        k <- 0;
+        $while (k < d) { l.gh[k] <- l.gh[k] + g * cmp_tf_w(t, t.off_e + i * d + k); k += 1; }
+        i += 1;
+    }
+    r <- 0;
+    $while (r < l.rank) {
+        s <- 0; k <- 0;
+        $while (k < d) { s <- s + (l.b[r * d + k] as int64) * l.gh[k]; l.cb[r * d + k] <- l.cb[r * d + k] + l.gh[k] * l.z[r]; k += 1; }
+        gz[r] <- s;
+        r += 1;
+    }
+    a <- 0;
+    $while (a < d) {
+        r <- 0;
+        $while (r < l.rank) { l.ca[a * l.rank + r] <- l.ca[a * l.rank + r] + t.att[a] * gz[r]; r += 1; }
+        a += 1;
+    }
+    l.n += 1;
+    $if (l.n == l.interval) { cmp_lo_step(l); }
+    $ret;
+}

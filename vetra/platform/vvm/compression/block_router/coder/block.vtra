@@ -37,6 +37,7 @@ $fn:"cmp_br_filter_apply"(uint64 filter, uint64 param, &[uint8] src, &[uint8] ds
     $if (filter >= CMP_BR_F_BRANCH_X86 && filter <= CMP_BR_F_DELTA) { $ret cmp_nf_apply(filter, param, src, dst[0:src.len]); }
     $if (filter == CMP_BR_F_PLANE_VARIABLE) { $ret cmp_cc_plane_apply(CMP_CC_KIND_VARIABLE, src, dst, r); }
     $if (filter == CMP_BR_F_PLANE_FIXED) { $ret cmp_cc_plane_apply(CMP_CC_KIND_FIXED, src, dst, r); }
+    $if (filter >= CMP_BR_F_PLANE_ARM && filter <= CMP_BR_F_PLANE_MARKUP) { $ret cmp_cc_plane_apply(filter - 3, src, dst, r); }
     $ret ERR_CMP_BAD_PARAMS;
 }
 $fn:"cmp_br_copy"(&[uint8] dst, &[uint8] src, uint64 n) { $var: uint64 i <- 0; $while (i < n) { dst[i] <- src[i]; i += 1; } $ret; }
@@ -107,10 +108,10 @@ $fn:"cmp_br_block_decode"(&CmpTf t, &CmpCtx cx, &CmpBrEntry e, &[uint8] stored, 
     }
     $if (e.route != CMP_BR_ROUTE_RAW) {
         $if (cmp_crc(scratch[0:fl]) != e.filt_crc) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
-        $if (e.filter_id == CMP_BR_F_PLANE_VARIABLE || e.filter_id == CMP_BR_F_PLANE_FIXED) {
+        $if (e.filter_id >= CMP_BR_F_PLANE_VARIABLE) {
             st <- cmp_cc_plane_invert(scratch[0:fl], out[0:n], &r);
             $if (st != 0 || r.n != n) { $ret ERR_CMP_BAD_FRAME; }
-            $if ((e.filter_id == CMP_BR_F_PLANE_VARIABLE) != (r.aux == CMP_CC_KIND_VARIABLE)) { $ret ERR_CMP_BAD_FRAME; }
+            $if (e.filter_id != r.aux + 3) { $ret ERR_CMP_BAD_FRAME; }
         } $else {
             cmp_br_copy(out, scratch, n);
             cmp_nf_invert(e.filter_id, e.filter_param, out[0:n]);

@@ -13,6 +13,7 @@ sh "$VETRA/tests/tools/vtest.sh" "$HERE" "$@"
 rc=$?
 # package suites (own run.sh each; only when no case names were given)
 if [ "$#" -eq 0 ]; then
+    command -v git > /dev/null 2>&1 && { sh "$HERE/cmp_zlib_cross.sh" || rc=1; }
     for sub in media_predict wide_units harness; do
         [ -f "$HERE/$sub/run.sh" ] && { sh "$HERE/$sub/run.sh" || rc=1; }
     done

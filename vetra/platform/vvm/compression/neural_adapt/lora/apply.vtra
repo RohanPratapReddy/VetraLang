@@ -1,0 +1,42 @@
+$lang: 1;
+# apply.vtra (module lora): after cmp_tf_predict(t): z = (A^T att) >> SHA is computed (the learning step needs it), and once a step has changed B the logits change by dl[i] = ((sum over r, k of B[r][k] z[r] E[i][k]) with dh = (B^T z) >> SHB first) >> shl, clamped to +-(8 << snap) like the delta table, lg[i] += dl[i], and the CDF is rebuilt.
+#   cmp_lo_apply(&CmpLora l, &CmpTf t) -> uint64     1 when the logits were changed
+$import: $vvm::compression::base::neural::transformer;
+$import: ../delta/rebuild;
+$import: ./state;
+
+$fn:"cmp_lo_apply"(&CmpLora l, &CmpTf t) -> uint64 {
+    $var: uint64 d <- l.dim; $var: uint64 r <- 0; $var: uint64 a <- 0; $var: uint64 k <- 0; $var: uint64 i <- 0; $var: int64 s <- 0; $var: Arr[int64:32] dh; $var: uint64 any <- 0;
+    $if (l.on == 0 || t.ready == 0 || t.dim != d) { $ret 0; }
+    r <- 0;
+    $while (r < l.rank) {
+        s <- 0; a <- 0;
+        $while (a < d) { s <- s + (l.a[a * l.rank + r] as int64) * t.att[a]; a += 1; }
+        l.z[r] <- s >&s l.sha;
+        r += 1;
+    }
+    $if (l.steps == 0) { $ret 0; }
+    k <- 0;
+    $while (k < d) {
+        s <- 0; r <- 0;
+        $while (r < l.rank) { s <- s + (l.b[r * d + k] as int64) * l.z[r]; r += 1; }
+        dh[k] <- s >&s l.shb;
+        k += 1;
+    }
+    i <- 0;
+    $while (i < 256) {
+        s <- 0; k <- 0;
+        $while (k < d) { s <- s + dh[k] * cmp_tf_w(t, t.off_e + i * d + k); k += 1; }
+        s <- s >&s t.shl;
+        $if (s > (8 <&s t.snap)) { s <- 8 <&s t.snap; }
+        $if (s < 0 - (8 <&s t.snap)) { s <- 0 - (8 <&s t.snap); }
+        l.dl[i] <- s;
+        $if (s != 0) { any <- 1; }
+        i += 1;
+    }
+    $if (any == 0) { $ret 0; }
+    i <- 0;
+    $while (i < 256) { t.lg[i] <- t.lg[i] + l.dl[i]; i += 1; }
+    cmp_ad_rebuild_cdf(t);
+    $ret 1;
+}

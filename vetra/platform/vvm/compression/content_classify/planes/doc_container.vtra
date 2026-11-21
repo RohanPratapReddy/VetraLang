@@ -1,0 +1,45 @@
+$lang: 1;
+# doc_container.vtra (module planes): the plane container of the document kinds, 5 (PDF) and 6 (markup): the 20 byte header (kind u8, mode u8 (kind 5: 0 split, 1 plain; kind 6: 0), two zero bytes, orig_len u32, plane lengths A, B, C in bytes as u32), the planes of structure.vtra back to back, always orig_len + 20 bytes. Decode checks the lengths, the mode and that both planes are consumed exactly.
+#   cmp_cc_plane_apply_doc(kind, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64      kind 5 or 6 (the caller checked limits and dst.len >= src.len + 20)
+#   cmp_cc_plane_invert_doc(&[uint8] src, &[uint8] dst, &CmpRes r) -> int64
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: ./structure;
+
+$fn:"cmp_cc_plane_apply_doc"(uint64 kind, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: CmpRes s; $var: int64 st <- 0; $var: uint64 n <- src.len; $var: uint64 mode <- 0; $var: uint64 la <- 0; $var: uint64 lb <- 0; $var: uint64 lc <- 0;
+    $if (kind == 5) {
+        st <- cmp_cc_pdf_split(src, dst[20:20 + n], &s);
+        $if (st < 0) { $ret st; }
+        mode <- st as uint64; la <- s.n; lc <- s.aux;
+    } $else {
+        st <- cmp_cc_markup_split(src, dst[20:20 + n], &s);
+        $if (st != 0) { $ret st; }
+        la <- s.n; lb <- s.aux;
+    }
+    cmp_put8(dst, 0, kind); cmp_put8(dst, 1, mode); cmp_put16(dst, 2, 0); cmp_put32(dst, 4, n); cmp_put32(dst, 8, la); cmp_put32(dst, 12, lb); cmp_put32(dst, 16, lc);
+    r.n <- n + 20; r.aux <- kind;
+    $ret 0;
+}
+$fn:"cmp_cc_plane_invert_doc"(&[uint8] src, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: uint64 kind <- cmp_get8(src, 0); $var: uint64 mode <- cmp_get8(src, 1); $var: uint64 n <- cmp_get32(src, 4); $var: uint64 la <- cmp_get32(src, 8); $var: uint64 lb <- cmp_get32(src, 12); $var: uint64 lc <- cmp_get32(src, 16);
+    $var: int64 st <- 0; $var: uint64 i <- 0;
+    $if (cmp_get16(src, 2) != 0 || la > n || lb > n || lc > n || la + lb + lc != n || src.len != n + 20) { $ret ERR_CMP_BAD_FRAME; }
+    $if (dst.len < n) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (kind == 5) {
+        $if (mode > 1 || lb != 0) { $ret ERR_CMP_BAD_FRAME; }
+        $if (mode == 1) {
+            $if (lc != 0) { $ret ERR_CMP_BAD_FRAME; }
+            $while (i < n) { dst[i] <- src[20 + i]; i += 1; }
+        } $else {
+            st <- cmp_cc_pdf_join(src[20:20 + la], src[20 + la:20 + la + lc], dst[0:n]);
+            $if (st != 0) { $ret st; }
+        }
+    } $else {
+        $if (mode != 0 || lc != 0) { $ret ERR_CMP_BAD_FRAME; }
+        st <- cmp_cc_markup_join(src[20:20 + la], src[20 + la:20 + la + lb], dst[0:n]);
+        $if (st != 0) { $ret st; }
+    }
+    r.n <- n; r.aux <- kind;
+    $ret 0;
+}

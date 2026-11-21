@@ -1,0 +1,109 @@
+$lang: 1;
+# bit_masks.vtra (module planes): the field masks of the instruction set aware plane splits, kind 3 (ARM64 words) and kind 4 (RISC-V parcels), docs/platform/vvm/25 section 5. A mask says which bits of one instruction word go to plane B (register fields) and plane C (immediate and offset fields); every other bit goes to plane A (fixed encoding bits, the opcode plane). The masks are functions of key bits that always live in plane A, so the inverse can read them back first.
+#   ARM64: the key is bits 31..21 (always plane A). The 21 low bits are split by encoding class (bits 28..25 and refinements): data processing immediate (PC relative, move wide, extract and the add, logical, bitfield forms), branches (B and BL, compare and test and conditional branches, register branches and system), loads and stores (single register unsigned and unscaled, register offset and atomics, pairs, literal, exclusive), data processing register (shifted, extended, carry, conditional, one, two and three source), SIMD and floating point, the rest by the default split (registers 9..0, the remaining 11 bits immediate).
+#   RISC-V 32 bit: the key is bits 6..0 (the opcode); R, R4, I, S, B, U, J formats by opcode (AMO, OP-FP and the vector OP-V are R). 16 bit parcels: the key is bits 1..0 and 15..13 plus, for the quadrant 1 ALU group, bits 11..10 (and 12, 6..5 when 11..10 is 11) and for the quadrant 2 register group bit 12; the formats CI, CSS, CIW, CL, CS, CA, CB, CJ, CR by quadrant and funct3. Instructions of 48 bits and more and the reserved long forms are plane A only.
+#   cmp_cc_arm_masks(w, &CmpRes r)            r.n = mask B, r.aux = mask C over the 21 low bits (disjoint, the union is 0x1FFFFF)
+#   cmp_cc_rv_length(w) -> uint64              instruction length in bytes from the first parcel (2, 4, 6, 8; the reserved longer forms count 4)
+#   cmp_cc_rv_masks(w, len, &CmpRes r)         r.n = mask B, r.aux = mask C over the instruction word (key bits only are read)
+#   cmp_cc_pext(w, mask) -> uint64             the bits of w under mask, highest first (a value of popcount(mask) bits)
+#   cmp_cc_pdep(v, mask) -> uint64             the inverse: the bits of v placed under the mask, highest first
+#   cmp_cc_popcount(m) -> uint64
+$import: $vvm::compression::base::foundation::frame;
+
+$fn:"cmp_cc_popcount"(uint64 m) -> uint64 {
+    $var: uint64 c <- 0; $var: uint64 x <- m;
+    $while (x != 0) { c += x & 1; x <- x >&s 1; }
+    $ret c;
+}
+$fn:"cmp_cc_pext"(uint64 w, uint64 mask) -> uint64 {
+    $var: uint64 i <- 64; $var: uint64 v <- 0;
+    $while (i > 0) {
+        i -= 1;
+        $if (((mask >&s i) & 1) != 0) { v <- (v <&s 1) | ((w >&s i) & 1); }
+    }
+    $ret v;
+}
+$fn:"cmp_cc_pdep"(uint64 v, uint64 mask) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 w <- 0; $var: uint64 v2 <- v;
+    $while (i < 64) {
+        $if (((mask >&s i) & 1) != 0) { w <- w | ((v2 & 1) <&s i); v2 <- v2 >&s 1; }
+        i += 1;
+    }
+    $ret w;
+}
+$fn:"cmp_cc_arm_masks"(uint64 w, &CmpRes r) {
+    $var: uint64 op0 <- (w >&s 25) & 15; $var: uint64 sub <- 0; $var: uint64 g <- 0; $var: uint64 t <- 0;
+    r.n <- 0x3FF; r.aux <- 0x1FFC00;
+    $if (op0 == 8 || op0 == 9) {
+        sub <- (w >&s 23) & 7;
+        $if (sub <= 1 || sub == 5) { r.n <- 0x1F; r.aux <- 0x1FFFE0; }
+        $if (sub == 7) { r.n <- 0x1F03FF; r.aux <- 0xFC00; }
+        $ret;
+    }
+    $if (op0 == 10 || op0 == 11) {
+        $if (((w >&s 26) & 7) == 5) {
+            t <- (w >&s 29) & 3;
+            $if (t == 0) { r.n <- 0; r.aux <- 0x1FFFFF; $ret; }
+            $if ((w >&s 31) == 0) { r.n <- 0x1F; r.aux <- 0x1FFFE0; }
+        }
+        $ret;
+    }
+    $if (op0 == 4 || op0 == 6 || op0 == 12 || op0 == 14) {
+        g <- (w >&s 27) & 7;
+        $if (g == 7) {
+            $if (((w >&s 24) & 1) == 0 && ((w >&s 21) & 1) == 1) { r.n <- 0x1F03FF; r.aux <- 0xFC00; }
+            $ret;
+        }
+        $if (g == 5) { r.n <- 0x7FFF; r.aux <- 0x1F8000; $ret; }
+        $if (g == 3) { r.n <- 0x1F; r.aux <- 0x1FFFE0; $ret; }
+        $if (g == 1) { r.n <- 0x1F7FFF; r.aux <- 0x8000; $ret; }
+        $ret;
+    }
+    $if (op0 == 5 || op0 == 13) {
+        $if (((w >&s 24) & 31) == 27) { r.n <- 0x1F7FFF; r.aux <- 0x8000; $ret; }
+        r.n <- 0x1F03FF; r.aux <- 0xFC00;
+        $ret;
+    }
+    $if (op0 == 7 || op0 == 15) { r.n <- 0x1F03FF; r.aux <- 0xFC00; }
+    $ret;
+}
+$fn:"cmp_cc_rv_length"(uint64 w) -> uint64 {
+    $if ((w & 3) != 3) { $ret 2; }
+    $if ((w & 0x1C) != 0x1C) { $ret 4; }
+    $if ((w & 0x3F) == 0x1F) { $ret 6; }
+    $if ((w & 0x7F) == 0x3F) { $ret 8; }
+    $ret 4;
+}
+$fn:"cmp_cc_rv_masks"(uint64 w, uint64 len, &CmpRes r) {
+    $var: uint64 op <- w & 0x7F; $var: uint64 q <- w & 3; $var: uint64 f3 <- (w >&s 13) & 7; $var: uint64 g <- 0;
+    r.n <- 0; r.aux <- 0;
+    $if (len == 4) {
+        $if (op == 0x37 || op == 0x17 || op == 0x6F) { r.n <- 0xF80; r.aux <- 0xFFFFF000; $ret; }
+        $if (op == 0x13 || op == 0x03 || op == 0x67 || op == 0x1B || op == 0x07 || op == 0x0F || op == 0x73) { r.n <- 0xF80 | 0xF8000; r.aux <- 0xFFF00000; $ret; }
+        $if (op == 0x23 || op == 0x27 || op == 0x63) { r.n <- 0xF8000 | 0x1F00000; r.aux <- 0xFE000F80; $ret; }
+        $if (op == 0x33 || op == 0x3B || op == 0x53 || op == 0x2F || op == 0x57) { r.n <- 0xF80 | 0xF8000 | 0x1F00000; $ret; }
+        $if (op == 0x43 || op == 0x47 || op == 0x4B || op == 0x4F) { r.n <- 0xF80 | 0xF8000 | 0x1F00000 | 0xF8000000; $ret; }
+        $ret;
+    }
+    $if (len != 2) { $ret; }
+    $if (q == 0) {
+        $if (f3 == 0) { r.n <- 0x1C; r.aux <- 0x1FE0; $ret; }
+        r.n <- 0x39C; r.aux <- 0x1C60;
+        $ret;
+    }
+    $if (q == 1) {
+        $if (f3 <= 3) { r.n <- 0xF80; r.aux <- 0x107C; $ret; }
+        $if (f3 == 4) {
+            g <- (w >&s 10) & 3;
+            $if (g != 3) { r.n <- 0x380; r.aux <- 0x107C; } $else { r.n <- 0x39C; r.aux <- 0; }
+            $ret;
+        }
+        $if (f3 == 5) { r.aux <- 0x1FFC; $ret; }
+        r.n <- 0x380; r.aux <- 0x1C7C;
+        $ret;
+    }
+    $if (f3 <= 3) { r.n <- 0xF80; r.aux <- 0x107C; $ret; }
+    $if (f3 == 4) { r.n <- 0xFFC; $ret; }
+    r.n <- 0x7C; r.aux <- 0x1F80;
+    $ret;
+}

@@ -1,0 +1,36 @@
+$lang: 1;
+# bit_container.vtra (module planes): the plane container of the bit level kinds, 3 (ARM64 classes) and 4 (RISC-V): the same 20 byte header (kind u8, three zero bytes, orig_len u32, then the plane lengths in BITS: A, B, C as u32), the single bit string of the planes (la + lb + lc bits, a whole number of bytes), then the verbatim tail (the bytes after the last whole instruction); the output is always orig_len + 20 bytes. Decode is canonical: the bit counts must be exactly those the instructions read from the planes give, and the tail must not hold a whole instruction.
+#   cmp_cc_plane_apply_bits(kind, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64      kind 3 or 4 (the caller checked size limits and dst.len >= src.len + 20)
+#   cmp_cc_plane_invert_bits(&[uint8] src, &[uint8] dst, &CmpRes r) -> int64
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: ./bit_split;
+
+$fn:"cmp_cc_plane_apply_bits"(uint64 kind, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: CmpCcBits m; $var: uint64 n <- src.len; $var: uint64 body <- 0; $var: uint64 i <- 0;
+    cmp_cc_bit_measure(kind, src, &m);
+    body <- (m.la + m.lb + m.lc) // 8;
+    cmp_cc_bit_write(kind, src, &m, dst[20:20 + body]);
+    i <- m.cons;
+    $while (i < n) { dst[20 + body + i - m.cons] <- src[i]; i += 1; }
+    cmp_put8(dst, 0, kind); cmp_put8(dst, 1, 0); cmp_put16(dst, 2, 0); cmp_put32(dst, 4, n); cmp_put32(dst, 8, m.la); cmp_put32(dst, 12, m.lb); cmp_put32(dst, 16, m.lc);
+    r.n <- n + 20; r.aux <- kind;
+    $ret 0;
+}
+$fn:"cmp_cc_plane_invert_bits"(&[uint8] src, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: CmpCcBits m; $var: CmpCcBits t; $var: uint64 kind <- cmp_get8(src, 0); $var: uint64 n <- cmp_get32(src, 4); $var: uint64 tail <- 0; $var: uint64 i <- 0; $var: int64 st <- 0;
+    $var: uint64 body <- 0;
+    m.la <- cmp_get32(src, 8); m.lb <- cmp_get32(src, 12); m.lc <- cmp_get32(src, 16);
+    $if (m.la > 8 * n || m.lb > 8 * n || m.lc > 8 * n || (m.la + m.lb + m.lc) % 8 != 0 || (m.la + m.lb + m.lc) // 8 > n || src.len != n + 20) { $ret ERR_CMP_BAD_FRAME; }
+    $if (dst.len < n) { $ret ERR_CMP_DST_TOO_SMALL; }
+    body <- (m.la + m.lb + m.lc) // 8; m.cons <- body; tail <- n - body;
+    st <- cmp_cc_bit_read(kind, src[20:20 + body], &m, dst[0:n]);
+    $if (st != 0) { $ret st; }
+    i <- 0;
+    $while (i < tail) { dst[body + i] <- src[20 + body + i]; i += 1; }
+    # the tail must not hold a whole instruction
+    cmp_cc_bit_measure(kind, dst[body:n], &t);
+    $if (t.cons != 0) { $ret ERR_CMP_BAD_FRAME; }
+    r.n <- n; r.aux <- kind;
+    $ret 0;
+}

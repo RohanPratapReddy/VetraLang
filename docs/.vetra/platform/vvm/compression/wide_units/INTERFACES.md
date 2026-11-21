@@ -15,3 +15,7 @@ Errors are existing ones (`ERR_CMP_BAD_PARAMS`, `ERR_CMP_DST_TOO_SMALL`, `ERR_CM
 - `pipeline/tokens_frame`: `wv_tokens_pack`, `wv_tokens_restore` (vocabulary tokens through a wide rank_pack frame and back).
 
 Tests: `tests/platform/vvm/compression/wide_units/{cmp_wide_units,cmp_byte_vocab}` (26 + 43 checks).
+
+## Gap closure round additions
+
+`bpe/`: `wu_bpe_work_need`, `wu_bpe_train(corpus, vocab, work, merges, &r)`, `wu_bpe_table_size`, `wu_bpe_open`, `wu_bpe_encode(tab, count, src, work, unit, dst, &r)`, `wu_bpe_unit(count)`, `wu_bpe_list(merges, count, offs, list, &r)` (list for `wv_build`); `pipeline/auto.vtra`: `wu_auto_choice`, `wu_auto_encode`, `wv_tokens_pack_auto`. Test `cmp_bpe` (30 checks, data from `cmp_bpe_data.vtra` made by `cmp_bpe_gen.sh`, an awk model).

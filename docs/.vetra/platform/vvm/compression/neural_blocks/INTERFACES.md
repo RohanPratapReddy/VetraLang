@@ -14,3 +14,18 @@ Layout (little endian): header 64 bytes (magic `0x52444256`, version 1, flags 0,
 | `cmp_nb_decode(&CmpTf, f, out, order, &CmpRes)`, `cmp_nb_decode_block(&CmpTf, f, index, out, &CmpRes)` | whole input, or one block by directory (`ERR_CMP_OUT_OF_RANGE` past the count) |
 
 Guarantees: the bytes do not depend on lane count or on the order in which the lanes of a wave run (tested for 1..16 lanes and three orders); every truncation and every bit flip of a directory frame is rejected; model id or snap mismatch is `ERR_CMP_MODEL_MISMATCH` before any decode. No thread is started: a host that runs lanes concurrently calls the per block functions with one predictor context per lane and merges in block order.
+
+## Gap closure round additions (design: docs/platform/vvm/43)
+
+| Function | Purpose |
+| :-- | :-- |
+| `cmp_nb_mode_ok(mode, flags, fparam)` | entry mode rules (0 and 1 zero parameters; 2 mixer bits 8..16; 3 interval log 0..16; 4 both; 5 continued) |
+| `cmp_nb_block_encode_mode`, `cmp_nb_block_decode_mode`, `cmp_nb_both_encode`, `cmp_nb_both_decode` | one block of mode 0 to 4 with the mixer and adaptation state (`block/modes.vtra`) |
+| `cmp_nb_encode_modes`, `cmp_nb_decode_modes`, `cmp_nb_decode_block_modes` | whole directory of one mode, decode of any mix of modes 0 to 4 (`lanes/modes.vtra`) |
+| `cmp_tf_prime`, `cmp_nb_block_encode_cont`, `cmp_nb_block_decode_cont` | continued block (mode 5) |
+| `cmp_nb_encode_continued`, `cmp_nb_decode_continued`, `cmp_nb_decode_block_continued` | directory with predictor continuity |
+| `CmpBatch`, `cmp_bt_reset/active/predict/update`, `cmp_bt_weight_reads` | batched lockstep predictor (`lockstep/batch.vtra`) |
+| `cmp_nb_encode_lockstep`, `cmp_nb_decode_lockstep`, `cmp_bt_scratch_need` | lockstep directory encoder and decoder (bytes of `cmp_nb_encode`) |
+| `CmpPipeLog`, `cmp_pp_encode`, `cmp_pp_scratch_need` | triple stage pipeline over the async queue with a cancel tick |
+
+Tests: `cmp_block_modes` (21 checks), `cmp_lockstep` (10), `cmp_pipeline` (11), `cmp_continued` (16).

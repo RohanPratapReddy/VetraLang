@@ -1,0 +1,74 @@
+$lang: 9;
+# cmp_minhash : the MinHash signature of solid_archive (locality). Identical files agree in every slot, unrelated files in almost none, files that share half their shingles agree in a fraction near their resemblance (computed exactly in the case by counting the shingles of both sets), determinism and order independence of the slots, short inputs, the key.
+$import: $tk::testkit;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::solid_archive;
+
+$buf[uint8:65536] m_a;
+$buf[uint8:65536] m_b;
+$buf[uint8:65536] m_c;
+$buf[uint8:64] m_sa;
+$buf[uint8:64] m_sb;
+$buf[uint8:64] m_sc;
+$static: uint64 m_seed;
+
+$fn:"m_fill"(&[uint8] d, uint64 n, uint64 salt) {
+    $var: uint64 i <- 0;
+    m_seed <- 4000 + salt;
+    $while (i < n) { m_seed <- tk_lcg(m_seed); d[i] <- ((m_seed >&s 16) & 255) as uint8; i += 1; }
+    $ret;
+}
+# exact resemblance of the 4 byte shingle sets of two random buffers, as a count of shared distinct shingles over the union (random data: shingles are almost all distinct, so counts of positions are exact up to a few collisions)
+$fn:"m_shared"(&[uint8] x, &[uint8] y, uint64 n) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 c <- 0;
+    $while (i + 4 <= n) {
+        j <- 0;
+        $while (j + 4 <= n) {
+            $if (cmp_get32(x, i) == cmp_get32(y, j)) { c += 1; j <- n; }
+            j += 1;
+        }
+        i += 1;
+    }
+    $ret c;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: uint64 mt <- 0; $var: uint64 shared <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0;
+    tk_init();
+    m_fill(m_a[0:65536], 4000, 1); m_fill(m_b[0:65536], 4000, 2);
+    cmp_sa_minhash(m_a[0:4000], m_sa[0:64]); cmp_sa_minhash(m_a[0:4000], m_sb[0:64]);
+    tk_check("identical_files_agree_in_every_slot", cmp_sa_minhash_match(m_sa[0:64], m_sb[0:64]) == 16);
+    cmp_sa_minhash(m_b[0:4000], m_sb[0:64]);
+    tk_check("unrelated_files_agree_in_almost_no_slot", cmp_sa_minhash_match(m_sa[0:64], m_sb[0:64]) <= 2);
+    # a copy with the second half replaced: resemblance 1/3 (half of the shingles shared), the estimate is a binomial of 16 slots
+    i <- 0; $while (i < 4000) { m_c[i] <- m_a[i]; i += 1; }
+    m_fill(m_b[0:65536], 2000, 3);
+    i <- 0; $while (i < 2000) { m_c[2000 + i] <- m_b[i]; i += 1; }
+    cmp_sa_minhash(m_c[0:4000], m_sc[0:64]);
+    mt <- cmp_sa_minhash_match(m_sa[0:64], m_sc[0:64]);
+    tk_check("half_shared_files_agree_in_about_a_third_of_the_slots", mt >= 2 && mt <= 10);
+    # a copy with one byte changed in the middle: resemblance close to one
+    i <- 0; $while (i < 4000) { m_c[i] <- m_a[i]; i += 1; }
+    m_c[2000] <- (m_c[2000] as uint64 ^ 1) as uint8;
+    cmp_sa_minhash(m_c[0:4000], m_sc[0:64]);
+    tk_check("one_changed_byte_keeps_most_slots", cmp_sa_minhash_match(m_sa[0:64], m_sc[0:64]) >= 12);
+    # the exact resemblance counts for the half and half pair
+    i <- 0; $while (i < 4000) { m_c[i] <- m_a[i]; i += 1; }
+    i <- 0; $while (i < 2000) { m_c[2000 + i] <- m_b[i]; i += 1; }
+    shared <- m_shared(m_a[0:65536], m_c[0:65536], 4000);
+    tk_check("shared_shingles_of_the_half_pair_are_the_first_half", shared >= 1990 && shared <= 2001);
+    # a file shorter than 4 bytes: the crc in every slot; determinism; an empty file
+    cmp_sa_minhash(m_a[0:3], m_sa[0:64]); cmp_sa_minhash(m_a[0:3], m_sb[0:64]);
+    tk_check("short_file_signature", cmp_get32(m_sa[0:64], 0) == cmp_get32(m_sa[0:64], 60) && cmp_get32(m_sa[0:64], 0) == cmp_crc(m_a[0:3]) && cmp_sa_minhash_match(m_sa[0:64], m_sb[0:64]) == 16);
+    cmp_sa_minhash(m_a[0:0], m_sa[0:64]);
+    tk_check("empty_file_signature_is_the_crc_of_nothing", cmp_get32(m_sa[0:64], 0) == cmp_crc(m_a[0:0]));
+    # only the first 65536 bytes count
+    m_fill(m_a[0:65536], 65536, 9);
+    cmp_sa_minhash(m_a[0:65536], m_sa[0:64]);
+    cmp_sa_minhash(m_a[0:65536], m_sb[0:64]);
+    tk_check("repeated_call_gives_the_same_signature", cmp_sa_minhash_match(m_sa[0:64], m_sb[0:64]) == 16);
+    # the key is the smallest slot
+    k <- cmp_sa_minhash_key(m_sa[0:64]); j <- 0; mt <- 1;
+    $while (j < 16) { $if (cmp_get32(m_sa[0:64], 4 * j) < k) { mt <- 0; } j += 1; }
+    tk_check("key_is_the_smallest_slot", mt == 1);
+    $ret tk_finish();
+}

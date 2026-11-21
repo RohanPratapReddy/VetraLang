@@ -1,0 +1,93 @@
+$lang: 9;
+# cmp_router_bpe : the BPE tokens route of block_router (route 3), the document and instruction set classes in the routing table, entry validation of the new route. The vocabulary comes from the independent awk model of wide_units (cmp_bpe_data); the byte routes keep their behaviour.
+$import: $tk::testkit;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::codecs;
+$import: $vvm::compression::base::neural;
+$import: $vvm::compression::content_classify;
+$import: $vvm::compression::wide_units;
+$import: $vvm::compression::block_router;
+$import: $ex::wide_units::cmp_bpe_data;
+
+$buf[uint8:8192] q_merges;
+$buf[uint8:8192] q_text;
+$buf[uint8:8192] q_ids;
+$buf[uint8:8192] q_corpus;
+$buf[uint8:262144] q_tab;
+$buf[uint8:262144] q_list;
+$buf[uint8:65536] q_offs;
+$buf[uint8:262144] q_img;
+$buf[uint8:65536] q_dst;
+$buf[uint8:65536] q_out;
+$buf[uint8:1048576] q_scr;
+$static: CmpCtx q_cx;
+$static: CmpTf q_t;
+$static: CmpRes q_r;
+$static: WvView q_v;
+$static: CmpBrEntry q_e;
+$static: CmpBrChain q_c;
+
+$fn:"q_same"(&[uint8] x, &[uint8] y, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (x[i] != y[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 nm <- 0; $var: uint64 nt <- 0; $var: uint64 n <- 0; $var: int64 st <- 0; $var: uint64 raw_best <- 0; $var: uint64 i <- 0;
+    tk_init();
+    bd_corpus(q_corpus[0:8192]); nm <- bd_merges(q_merges[0:8192]); nt <- bd_text(q_text[0:8192]);
+    st <- wu_bpe_open(q_merges[0:nm], nm // 8, q_tab[0:262144]);
+    tk_check("vocabulary_pair_table", st == 0);
+    st <- wu_bpe_list(q_merges[0:nm], nm // 8, q_offs[0:65536], q_list[0:262144], &q_r);
+    st <- wv_build(q_list[0:q_r.n], q_r.aux, q_img[0:262144], &q_r);
+    tk_check("vocabulary_image", st == 0 && wv_open(q_img[0:q_r.n], &q_v) == 0 && q_v.unit == 2);
+    tk_check("scratch_need_grows", cmp_br_scratch_need_bpe(1500) > cmp_br_scratch_need(1500) + 33 * 1500);
+    # only the BPE route enabled: raw against BPE
+    st <- cmp_br_block_encode_bpe(&q_t, &q_cx, q_tab[0:262144], nm // 8, q_text[0:nt], q_dst[0:65536], q_scr[0:1048576], 281474976710656, &q_e);
+    tk_check("bpe_route_wins_over_raw_on_pseudo_text", st == 0 && q_e.route == 3 && q_e.tok_mode == 0 && q_e.filter_id == 0 && q_e.stored_len < nt // 2 && q_e.orig_len == nt);
+    tk_check("bpe_block_decodes", cmp_br_block_decode_bpe(&q_t, &q_cx, q_img[0:262144], &q_v, &q_e, q_dst[0:q_e.stored_len], q_out[0:65536], q_scr[0:1048576]) == 0 && q_same(q_out[0:65536], q_text[0:8192], nt));
+    # without the BPE bit nothing changes: raw
+    st <- cmp_br_block_encode_bpe(&q_t, &q_cx, q_tab[0:262144], nm // 8, q_text[0:nt], q_dst[0:65536], q_scr[0:1048576], 0, &q_e);
+    tk_check("without_the_bpe_bit_the_byte_routes_apply", st == 0 && q_e.route == 0 && q_e.tok_mode == 1);
+    # with the stock zstd route too: the strictly smallest wins and the block always decodes
+    st <- cmp_br_block_encode_bpe(&q_t, &q_cx, q_tab[0:262144], nm // 8, q_text[0:nt], q_dst[0:65536], q_scr[0:1048576], 281474976710656 | 8589934592, &q_e);
+    raw_best <- q_e.stored_len;
+    tk_check("bpe_with_zstd_candidate_round_trips", st == 0 && q_e.stored_len <= nt && (q_e.route == 2 || q_e.route == 3) && cmp_br_block_decode_bpe(&q_t, &q_cx, q_img[0:262144], &q_v, &q_e, q_dst[0:q_e.stored_len], q_out[0:65536], q_scr[0:1048576]) == 0 && q_same(q_out[0:65536], q_text[0:8192], nt));
+    # hostile: each change to the entry or the stored bytes is refused
+    st <- cmp_br_block_encode_bpe(&q_t, &q_cx, q_tab[0:262144], nm // 8, q_text[0:nt], q_dst[0:65536], q_scr[0:1048576], 281474976710656, &q_e);
+    q_e.tok_mode <- 1;
+    tk_check("bpe_route_with_byte_mode_refused", cmp_br_block_decode_bpe(&q_t, &q_cx, q_img[0:262144], &q_v, &q_e, q_dst[0:q_e.stored_len], q_out[0:65536], q_scr[0:1048576]) == ERR_CMP_BAD_FRAME);
+    q_e.tok_mode <- 0; q_e.orig_crc <- q_e.orig_crc ^ 1;
+    tk_check("bpe_wrong_restored_crc_refused", cmp_br_block_decode_bpe(&q_t, &q_cx, q_img[0:262144], &q_v, &q_e, q_dst[0:q_e.stored_len], q_out[0:65536], q_scr[0:1048576]) == ERR_CMP_CHECKSUM_MISMATCH);
+    q_e.orig_crc <- q_e.orig_crc ^ 1; q_dst[40] <- (q_dst[40] as uint64 ^ 1) as uint8;
+    tk_check("bpe_stored_bit_flip_refused", cmp_br_block_decode_bpe(&q_t, &q_cx, q_img[0:262144], &q_v, &q_e, q_dst[0:q_e.stored_len], q_out[0:65536], q_scr[0:1048576]) == ERR_CMP_CHECKSUM_MISMATCH);
+    q_dst[40] <- (q_dst[40] as uint64 ^ 1) as uint8;
+    q_v.count <- 0;
+    tk_check("bpe_block_without_vocabulary_refused", cmp_br_block_decode_bpe(&q_t, &q_cx, q_img[0:262144], &q_v, &q_e, q_dst[0:q_e.stored_len], q_out[0:65536], q_scr[0:1048576]) == ERR_CMP_MODEL_MISMATCH);
+    wv_open(q_img[0:262144], &q_v);
+    tk_check("bpe_scratch_too_small_refused", cmp_br_block_decode_bpe(&q_t, &q_cx, q_img[0:262144], &q_v, &q_e, q_dst[0:q_e.stored_len], q_out[0:65536], q_scr[0:100]) == ERR_CMP_BAD_FRAME);
+    tk_check("plain_encoder_still_refuses_the_bpe_bit", cmp_br_block_encode(&q_t, &q_cx, q_text[0:nt], q_dst[0:65536], q_scr[0:1048576], 281474976710656, &q_e) == ERR_CMP_NOT_IMPLEMENTED);
+    # the class table
+    cmp_br_chain(9, 0, 0, &q_c);
+    tk_check("pdf_chain", q_c.count == 2 && q_c.filter[0] == 8 && q_c.filter[1] == 0 && q_c.bypass == 0);
+    cmp_br_chain(10, 0, 0, &q_c);
+    tk_check("markup_chain", q_c.count == 2 && q_c.filter[0] == 9);
+    cmp_br_chain(11, 0, 0, &q_c);
+    tk_check("epub_is_bypass_with_unpack", q_c.count == 0 && q_c.bypass == 1 && q_c.unpack == 1);
+    cmp_br_chain(2, 4, 0, &q_c);
+    tk_check("riscv_chain", q_c.count == 2 && q_c.filter[0] == 7 && q_c.filter[1] == 0);
+    cmp_br_chain(2, 2, 0, &q_c);
+    tk_check("arm_chain_has_the_field_class_split", q_c.count == 4 && q_c.filter[0] == 2 && q_c.filter[1] == 5 && q_c.filter[2] == 6 && q_c.filter[3] == 0);
+    tk_check("filter_growth_for_all_plane_filters", cmp_br_filt_len(3, 100) == 100 && cmp_br_filt_len(4, 100) == 120 && cmp_br_filt_len(9, 100) == 120 && cmp_br_filt_len(10, 100) == 100);
+    # a PDF like block through the byte routes: the plane filter chain applies and the block decodes exactly
+    n <- 0;
+    $while (n < 3000) {
+        $if (n % 100 < 60) { q_text[n] <- (97 + (n * 7) % 13) as uint8; } $else { q_text[n] <- (32 + (n * 3) % 40) as uint8; }
+        n += 1;
+    }
+    st <- cmp_br_block_encode(&q_t, &q_cx, q_text[0:600], q_dst[0:65536], q_scr[0:1048576], 8589934592, &q_e);
+    tk_check("byte_route_block_round_trips_after_class_changes", st == 0 && cmp_br_block_decode(&q_t, &q_cx, &q_e, q_dst[0:q_e.stored_len], q_out[0:65536], q_scr[0:1048576]) == 0 && q_same(q_out[0:65536], q_text[0:8192], 600));
+    $ret tk_finish();
+}

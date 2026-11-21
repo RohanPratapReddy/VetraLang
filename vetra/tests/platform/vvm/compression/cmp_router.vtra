@@ -136,7 +136,7 @@ $fn:"main"() -> int64 {
     cmp_br_chain(CMP_CC_CLASS_ELF, CMP_CC_ARCH_VARIABLE, 4, &r_chain);
     tk_check("chain_executable_variable", r_chain.count == 3 && r_chain.filter[0] == 1 && r_chain.filter[1] == 4 && r_chain.filter[2] == 0);
     cmp_br_chain(CMP_CC_CLASS_MACHO, CMP_CC_ARCH_FIXED, 0, &r_chain);
-    tk_check("chain_executable_fixed", r_chain.count == 3 && r_chain.filter[0] == 2 && r_chain.filter[1] == 5 && r_chain.filter[2] == 0);
+    tk_check("chain_executable_fixed", r_chain.count == 4 && r_chain.filter[0] == 2 && r_chain.filter[1] == 5 && r_chain.filter[2] == 6 && r_chain.filter[3] == 0);
     cmp_br_chain(CMP_CC_CLASS_PE, CMP_CC_ARCH_OTHER, 0, &r_chain);
     tk_check("chain_executable_other", r_chain.count == 1 && r_chain.filter[0] == 0);
     cmp_br_chain(CMP_CC_CLASS_ZIP, 0, 0, &r_chain);
@@ -272,7 +272,7 @@ $fn:"main"() -> int64 {
     tk_check("forged_filter_parameter_without_delta", cmp_br_decode(&r_t, &r_cx, r_dst[0:fl], r_out[0:32768], r_scr[0:262144], &r_r) == ERR_CMP_BAD_FRAME);
     cmp_put8(r_dst[0:fl], 64 + 32 * 1 + 26, 0); cmp_put8(r_dst[0:fl], 64 + 32 * 1 + 25, 1); r_reseal(r_dst[0:fl], 3);
     tk_check("forged_filter_on_a_raw_block", cmp_br_decode(&r_t, &r_cx, r_dst[0:fl], r_out[0:32768], r_scr[0:262144], &r_r) == ERR_CMP_BAD_FRAME);
-    cmp_put8(r_dst[0:fl], 64 + 32 * 1 + 25, 0); cmp_put8(r_dst[0:fl], 64 + 32 * 1 + 27, 9 | 16); r_reseal(r_dst[0:fl], 3);
+    cmp_put8(r_dst[0:fl], 64 + 32 * 1 + 25, 0); cmp_put8(r_dst[0:fl], 64 + 32 * 1 + 27, 12 | 16); r_reseal(r_dst[0:fl], 3);
     tk_check("forged_class_out_of_range", cmp_br_decode(&r_t, &r_cx, r_dst[0:fl], r_out[0:32768], r_scr[0:262144], &r_r) == ERR_CMP_BAD_FRAME);
     cmp_put8(r_dst[0:fl], 64 + 32 * 1 + 27, 0 | 16); r_reseal(r_dst[0:fl], 3);
     tk_check("forged_raw_route_restored_decodes", cmp_br_decode(&r_t, &r_cx, r_dst[0:fl], r_out[0:32768], r_scr[0:262144], &r_r) == 0);
@@ -285,7 +285,7 @@ $fn:"main"() -> int64 {
     fl <- r_r.n; cmp_br_entry_get(r_dst[0:fl], 0, &e);
     tk_check("neural_only_block_set", st == 0 && e.route == 1 && cmp_br_decode(&r_t, &r_cx, r_dst[0:fl], r_out[0:32768], r_scr[0:262144], &r_r) == 0);
     cmp_put8(r_dst[0:fl], 64 + 27, cmp_get8(r_dst[0:fl], 64 + 27) & 15); r_reseal(r_dst[0:fl], 1);
-    tk_check("bpe_neural_block_is_not_implemented", cmp_br_decode(&r_t, &r_cx, r_dst[0:fl], r_out[0:32768], r_scr[0:262144], &r_r) == ERR_CMP_NOT_IMPLEMENTED);
+    tk_check("neural_route_with_bpe_flag_refused_at_validation", cmp_br_decode(&r_t, &r_cx, r_dst[0:fl], r_out[0:32768], r_scr[0:262144], &r_r) == ERR_CMP_BAD_FRAME);
     cmp_put8(r_dst[0:fl], 64 + 27, cmp_get8(r_dst[0:fl], 64 + 27) | 16); r_reseal(r_dst[0:fl], 1);
     cmp_put8(r_dst[0:fl], 5, 0); r_reseal(r_dst[0:fl], 1);
     tk_check("neural_route_without_declared_model_rejected", cmp_br_decode(&r_t, &r_cx, r_dst[0:fl], r_out[0:32768], r_scr[0:262144], &r_r) == ERR_CMP_BAD_FRAME);

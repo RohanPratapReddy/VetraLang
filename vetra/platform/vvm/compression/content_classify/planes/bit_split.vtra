@@ -1,0 +1,156 @@
+$lang: 1;
+# bit_split.vtra (module planes): the bit level plane splits of kind 3 (ARM64 words) and kind 4 (RISC-V parcels). The body is one bit string: plane A (la bits), plane B (lb bits), plane C (lc bits), most significant bit first inside every byte, la + lb + lc = 8 * (bytes of whole instructions), so the coded stream stays exactly as long as the input (plus the 20 byte header). Per instruction: plane A gets the bits outside the masks of bit_masks.vtra, the key bits first (ARM64: bits 31..21; RISC-V 32 bit: bits 6..0 then the rest; RISC-V 16 bit: bits 1, 0, 15, 14, 13 then 11, 10 (quadrant 1 ALU group) and 12, 6, 5 or 12 (quadrant 2 register group) when they are fields of the format), planes B and C get the bits of their masks, highest bit first.
+#   $struct:CmpCcBits { la, lb, lc, cons }                 bit lengths of the three planes and the bytes of whole instructions
+#   cmp_cc_bit_measure(kind, &[uint8] src, &CmpCcBits m)   kind 3 or 4
+#   cmp_cc_bit_write(kind, &[uint8] src, &CmpCcBits m, &[uint8] body)       body of (la + lb + lc) / 8 bytes, zeroed by the callee
+#   cmp_cc_bit_read(kind, &[uint8] body, &CmpCcBits m, &[uint8] dst) -> int64   dst gets m.cons bytes; 0, or ERR_CMP_BAD_FRAME when a plane is exhausted early, a plane has bits left over or the bit counts are not those of the instructions read
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: ./fixed;
+$import: ./bit_masks;
+
+$struct:CmpCcBits { uint64 la; uint64 lb; uint64 lc; uint64 cons; }
+
+$fn:"cmp_cc_rv_word"(&[uint8] src, uint64 p, uint64 len) -> uint64 {
+    $var: uint64 w <- 0;
+    $if (len == 2) { $ret cmp_get16(src, p); }
+    w <- cmp_get32(src, p);
+    $if (len == 6) { w <- w | (cmp_get16(src, p + 4) <&s 32); }
+    $if (len == 8) { w <- w | (cmp_get32(src, p + 4) <&s 32); }
+    $ret w;
+}
+# number of A bits of a sixteen bit parcel: the key bits, the extra field bits of the format
+$fn:"cmp_cc_rv16_extra"(uint64 w) -> uint64 {
+    $var: uint64 q <- w & 3; $var: uint64 f3 <- (w >&s 13) & 7;
+    $if (q == 1 && f3 == 4) { $if (((w >&s 10) & 3) == 3) { $ret 5; } $ret 2; }
+    $if (q == 2 && f3 == 4) { $ret 1; }
+    $ret 0;
+}
+# one instruction: kind, word w (all of the instruction), length len, sizes of the planes in bits
+$fn:"cmp_cc_bit_sizes"(uint64 kind, uint64 w, uint64 len, &CmpRes r) -> uint64 {
+    $var: CmpRes k; $var: uint64 a <- 0;
+    $if (kind == 3) {
+        cmp_cc_arm_masks(w, &k);
+        r.n <- cmp_cc_popcount(k.n); r.aux <- cmp_cc_popcount(k.aux);
+        $ret 11;
+    }
+    cmp_cc_rv_masks(w, len, &k);
+    r.n <- cmp_cc_popcount(k.n); r.aux <- cmp_cc_popcount(k.aux);
+    a <- 8 * len - r.n - r.aux;
+    $ret a;
+}
+$fn:"cmp_cc_bit_measure"(uint64 kind, &[uint8] src, &CmpCcBits m) {
+    $var: uint64 p <- 0; $var: uint64 n <- src.len; $var: uint64 w <- 0; $var: uint64 len <- 4; $var: CmpRes r; $var: uint64 a <- 0;
+    m.la <- 0; m.lb <- 0; m.lc <- 0; m.cons <- 0;
+    $while (true) {
+        $if (kind == 3) { len <- 4; $if (p + 4 > n) { m.cons <- p; $ret; } }
+        $else {
+            $if (p + 2 > n) { m.cons <- p; $ret; }
+            len <- cmp_cc_rv_length(cmp_get16(src, p));
+            $if (p + len > n) { m.cons <- p; $ret; }
+        }
+        $if (kind == 3) { w <- cmp_get32(src, p); } $else { w <- cmp_cc_rv_word(src, p, len); }
+        a <- cmp_cc_bit_sizes(kind, w, len, &r);
+        m.la += a; m.lb += r.n; m.lc += r.aux;
+        p += len;
+    }
+    $ret;
+}
+$fn:"cmp_cc_bit_write"(uint64 kind, &[uint8] src, &CmpCcBits m, &[uint8] body) {
+    $var: uint64 p <- 0; $var: uint64 w <- 0; $var: uint64 len <- 4; $var: CmpRes k; $var: uint64 pa <- 0; $var: uint64 pb <- m.la; $var: uint64 pc <- m.la + m.lb; $var: uint64 i <- 0;
+    $var: uint64 nb <- 0; $var: uint64 nc <- 0; $var: uint64 am <- 0; $var: uint64 rest <- 0; $var: uint64 cnt <- 0;
+    $while (i < (m.la + m.lb + m.lc) // 8) { body[i] <- 0; i += 1; }
+    $while (p < m.cons) {
+        $if (kind == 3) { w <- cmp_get32(src, p); len <- 4; cmp_cc_arm_masks(w, &k); }
+        $else { len <- cmp_cc_rv_length(cmp_get16(src, p)); w <- cmp_cc_rv_word(src, p, len); cmp_cc_rv_masks(w, len, &k); }
+        nb <- cmp_cc_popcount(k.n); nc <- cmp_cc_popcount(k.aux);
+        $if (kind == 3) {
+            cmp_cc_bits_put(body, pa, 11, w >&s 21); pa += 11;
+        } $else $if (len == 2) {
+            cnt <- cmp_cc_rv16_extra(w);
+            cmp_cc_bits_put(body, pa, 1, (w >&s 1) & 1); cmp_cc_bits_put(body, pa + 1, 1, w & 1); pa += 2;
+            cmp_cc_bits_put(body, pa, 3, (w >&s 13) & 7); pa += 3;
+            $if ((w & 3) == 1 && ((w >&s 13) & 7) == 4) {
+                cmp_cc_bits_put(body, pa, 2, (w >&s 10) & 3); pa += 2;
+                $if (cnt == 5) { cmp_cc_bits_put(body, pa, 1, (w >&s 12) & 1); cmp_cc_bits_put(body, pa + 1, 2, (w >&s 5) & 3); pa += 3; }
+            }
+            $if ((w & 3) == 2 && ((w >&s 13) & 7) == 4) { cmp_cc_bits_put(body, pa, 1, (w >&s 12) & 1); pa += 1; }
+        } $else {
+            cmp_cc_bits_put(body, pa, 2, w & 3); cmp_cc_bits_put(body, pa + 2, 5, (w >&s 2) & 31); pa += 7;
+            am <- (0xFFFFFFFFFFFFFFFF ^ (k.n | k.aux)) & 0xFFFFFFFFFFFFFF80;
+            $if (len < 8) { am <- am & ((1 <&s (8 * len)) - 1); }
+            rest <- 8 * len - 7 - nb - nc;
+            $if (rest > 0) { cmp_cc_bits_put(body, pa, rest, cmp_cc_pext(w, am)); pa += rest; }
+        }
+        $if (nb > 0) { cmp_cc_bits_put(body, pb, nb, cmp_cc_pext(w, k.n)); pb += nb; }
+        $if (nc > 0) { cmp_cc_bits_put(body, pc, nc, cmp_cc_pext(w, k.aux)); pc += nc; }
+        p += len;
+    }
+    $ret;
+}
+# reads nbits (at most 64) of the bit string at pos, failing when they pass the plane end
+$fn:"cmp_cc_bit_take"(&[uint8] body, uint64 pos, uint64 end, uint64 nbits, &CmpRes r) -> uint64 {
+    $if (pos + nbits > end) { r.n <- 1; $ret 0; }
+    $if (nbits == 0) { $ret 0; }
+    $ret cmp_cc_bits_get(body, pos, nbits);
+}
+$fn:"cmp_cc_bit_read"(uint64 kind, &[uint8] body, &CmpCcBits m, &[uint8] dst) -> int64 {
+    $var: uint64 pa <- 0; $var: uint64 pb <- m.la; $var: uint64 pc <- m.la + m.lb; $var: uint64 ea <- m.la; $var: uint64 eb <- m.la + m.lb; $var: uint64 ec <- m.la + m.lb + m.lc;
+    $var: uint64 w <- 0; $var: uint64 len <- 4; $var: CmpRes k; $var: CmpRes f; $var: uint64 out <- 0; $var: uint64 nb <- 0; $var: uint64 nc <- 0; $var: uint64 q <- 0; $var: uint64 f3 <- 0; $var: uint64 v <- 0;
+    $var: uint64 am <- 0; $var: uint64 rest <- 0; $var: uint64 i <- 0; $var: uint64 g <- 0;
+    f.n <- 0; f.aux <- 0;
+    $if (m.la + m.lb + m.lc != 8 * m.cons || dst.len < m.cons) { $ret ERR_CMP_BAD_FRAME; }
+    $while (pa < ea) {
+        w <- 0;
+        $if (kind == 3) {
+            len <- 4;
+            v <- cmp_cc_bit_take(body, pa, ea, 11, &f); pa += 11;
+            w <- v <&s 21;
+            cmp_cc_arm_masks(w, &k);
+        } $else {
+            v <- cmp_cc_bit_take(body, pa, ea, 2, &f); pa += 2;
+            w <- v;
+            $if ((w & 3) == 3) {
+                v <- cmp_cc_bit_take(body, pa, ea, 5, &f); pa += 5;
+                w <- w | (v <&s 2);
+                len <- cmp_cc_rv_length(w);
+                v <- cmp_cc_bit_take(body, pa, ea, 0, &f);
+            } $else {
+                len <- 2;
+                v <- cmp_cc_bit_take(body, pa, ea, 3, &f); pa += 3;
+                w <- w | (v <&s 13);
+                q <- w & 3; f3 <- (w >&s 13) & 7;
+                $if (q == 1 && f3 == 4) {
+                    v <- cmp_cc_bit_take(body, pa, ea, 2, &f); pa += 2;
+                    w <- w | (v <&s 10);
+                    $if (((w >&s 10) & 3) == 3) {
+                        v <- cmp_cc_bit_take(body, pa, ea, 1, &f); pa += 1;
+                        w <- w | (v <&s 12);
+                        v <- cmp_cc_bit_take(body, pa, ea, 2, &f); pa += 2;
+                        w <- w | (v <&s 5);
+                    }
+                }
+                $if (q == 2 && f3 == 4) {
+                    v <- cmp_cc_bit_take(body, pa, ea, 1, &f); pa += 1;
+                    w <- w | (v <&s 12);
+                }
+            }
+            cmp_cc_rv_masks(w, len, &k);
+            $if (len >= 4) {
+                am <- (0xFFFFFFFFFFFFFFFF ^ (k.n | k.aux)) & 0xFFFFFFFFFFFFFF80;
+                $if (len < 8) { am <- am & ((1 <&s (8 * len)) - 1); }
+                rest <- 8 * len - 7 - cmp_cc_popcount(k.n) - cmp_cc_popcount(k.aux);
+                $if (rest > 0) { v <- cmp_cc_bit_take(body, pa, ea, rest, &f); pa += rest; w <- w | cmp_cc_pdep(v, am); }
+            }
+        }
+        nb <- cmp_cc_popcount(k.n); nc <- cmp_cc_popcount(k.aux);
+        $if (nb > 0) { v <- cmp_cc_bit_take(body, pb, eb, nb, &f); pb += nb; w <- w | cmp_cc_pdep(v, k.n); }
+        $if (nc > 0) { v <- cmp_cc_bit_take(body, pc, ec, nc, &f); pc += nc; w <- w | cmp_cc_pdep(v, k.aux); }
+        $if (f.n != 0 || out + len > m.cons) { $ret ERR_CMP_BAD_FRAME; }
+        i <- 0;
+        $while (i < len) { dst[out + i] <- ((w >&s (8 * i)) & 255) as uint8; i += 1; }
+        out += len;
+    }
+    $if (pa != ea || pb != eb || pc != ec || out != m.cons) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}

@@ -1,0 +1,91 @@
+$lang: 1;
+# steps.vtra (module pipeline): the triple step software pipeline of the directory encoder (cs:139, cs:143, cs:285): step 0 prefetches the input blocks of wave w into a slot of a ring of three, step 1 runs the batched lockstep forward and codes wave w - 1, step 2 merges and flushes wave w - 2 (offsets assigned at merge, entries written to the directory). The three steps of one tick always work on three different slots, so a host runtime can run them concurrently; this driver runs them in the order 2, 1, 0 of every tick, which is the same schedule one thread at a time. The prefetch is an asynchronous request: step 0 submits a job of the async queue (async_io, kind PROMOTE, segment = the wave) and executes it the way the host runtime would (next, copy, complete); step 1 starts a wave only when the job of its slot is polled DONE, so a request that was cancelled or failed stops the pipeline before any wave is coded from a missing slot. The bytes are exactly those of cmp_nb_encode (and cmp_nb_encode_lockstep): the pipeline changes when things happen, never what is written.
+#   $struct:CmpPipeLog { ticks, w0[256], w1[256], w2[256] }    per tick the wave each step worked on (0xFFFF for an idle step); only the first 256 ticks are recorded
+#   cmp_pp_scratch_need(block_len, lanes) -> uint64      ring of three: input slots, coded slots and entry tables
+#   cmp_pp_encode(&CmpTf t, &CmpBatch b, &CmpAq q, &[uint8] src, &[uint8] dst, &[uint8] scratch, uint64 opt, uint64 stop_tick, &CmpPipeLog log, &CmpRes r) -> int64
+#       opt as cmp_nb_encode (block_len, lanes, allow_raw; the order bits must be zero); stop_tick 0xFFFFFFFFFFFFFFFF runs to the end, a smaller value cancels the run at the start of that tick (the queue jobs are cancelled, the directory is left unsealed and ERR_CMP_ASYNC_CANCELLED returned: cmp_nb_dir_open refuses it)
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::foundation::async_io;
+$import: $vvm::compression::base::neural::transformer;
+$import: ../directory/entry;
+$import: ../directory/header;
+$import: ../lockstep/batch;
+$import: ../lockstep/encode;
+
+$struct:CmpPipeLog { uint64 ticks; Arr[uint64:256] w0; Arr[uint64:256] w1; Arr[uint64:256] w2; }
+
+$fn:"cmp_pp_scratch_need"(uint64 bl, uint64 lanes) -> uint64 { $ret 3 * (lanes * bl + lanes * (3 * bl + 8) + 64 + 32 * 16); }
+$fn:"cmp_pp_encode"(&CmpTf t, &CmpBatch b, &CmpAq q, &[uint8] src, &[uint8] dst, &[uint8] scratch, uint64 opt, uint64 stop_tick, &CmpPipeLog log, &CmpRes r) -> int64 {
+    $var: uint64 bl <- opt & 0xFFFFFFFF; $var: uint64 lanes <- (opt >&s 32) & 255; $var: uint64 raw <- (opt >&s 48) & 255; $var: uint64 n <- src.len; $var: uint64 count <- 0; $var: uint64 waves <- 0; $var: uint64 tk <- 0;
+    $var: uint64 in_sz <- 0; $var: uint64 co_sz <- 0; $var: uint64 en_sz <- 0; $var: uint64 ring <- 0; $var: uint64 w <- 0; $var: uint64 s <- 0; $var: uint64 nl <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0;
+    $var: uint64 dsz <- 0; $var: uint64 used <- 0; $var: int64 st <- 0; $var: CmpNbEntry e; $var: CmpRes qr; $var: Arr[uint64:3] job; $var: uint64 from <- 0; $var: uint64 to <- 0; $var: uint64 base <- 0;
+    $if (((opt >&s 40) & 255) != 0 || (opt >&s 56) != 0 || raw > 1 || lanes < 1 || lanes > 16 || bl < CMP_NB_BLOCK_MIN || bl > CMP_NB_BLOCK_MAX || n == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (t.ready == 0) { $ret ERR_CMP_MODEL_MISMATCH; }
+    count <- (n + bl - 1) // bl;
+    $if (count > CMP_NB_COUNT_MAX) { $ret ERR_CMP_BAD_PARAMS; }
+    in_sz <- lanes * bl; co_sz <- lanes * (3 * bl + 8); en_sz <- 64 + 32 * 16; ring <- in_sz + co_sz + en_sz;
+    $if (scratch.len < 3 * ring) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_nb_dir_begin(dst, count, bl, n, t.snap, t.digest[0:32]);
+    $if (st != 0) { $ret st; }
+    dsz <- cmp_nb_dir_size(count);
+    waves <- (count + lanes - 1) // lanes;
+    cmp_aq_init(q);
+    log.ticks <- 0; i <- 0;
+    $while (i < 256) { log.w0[i] <- 0xFFFF; log.w1[i] <- 0xFFFF; log.w2[i] <- 0xFFFF; i += 1; }
+    job[0] <- 0; job[1] <- 0; job[2] <- 0;
+    tk <- 0;
+    $while (tk < waves + 2) {
+        $if (tk == stop_tick) {
+            i <- 0; $while (i < 3) { $if (job[i] != 0) { cmp_aq_cancel(q, job[i]); } i += 1; }
+            $ret ERR_CMP_ASYNC_CANCELLED;
+        }
+        $if (tk < 256) { log.ticks <- tk + 1; }
+        # step 2: merge and flush wave tk - 2
+        $if (tk >= 2 && tk - 2 < waves) {
+            w <- tk - 2; s <- w % 3; nl <- count - w * lanes; $if (nl > lanes) { nl <- lanes; }
+            base <- s * ring;
+            j <- 0;
+            $while (j < nl) {
+                cmp_nb_entry_get(scratch[base + in_sz + co_sz:base + ring], j, &e);
+                $if (dsz + used + e.stored_len > dst.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+                e.offset <- used;
+                k <- 0;
+                $while (k < e.stored_len) { dst[dsz + used + k] <- scratch[base + in_sz + j * (3 * bl + 8) + k]; k += 1; }
+                cmp_nb_entry_put(dst, w * lanes + j, &e);
+                used += e.stored_len; j += 1;
+            }
+            $if (tk < 256) { log.w2[tk] <- w; }
+        }
+        # step 1: batched forward and coding of wave tk - 1 (its prefetch job must be DONE)
+        $if (tk >= 1 && tk - 1 < waves) {
+            w <- tk - 1; s <- w % 3; nl <- count - w * lanes; $if (nl > lanes) { nl <- lanes; }
+            base <- s * ring;
+            st <- cmp_aq_poll(q, job[s], &qr);
+            $if (st != 0 || qr.n != CMP_AS_DONE) { $ret ERR_CMP_ASYNC_CANCELLED; }
+            cmp_aq_reap(q, job[s]); job[s] <- 0;
+            to <- (w * lanes + nl) * bl; $if (to > n) { to <- n; }
+            st <- cmp_bt_wave_encode_local(t, b, scratch[base:base + (to - w * lanes * bl)], scratch[base + in_sz + co_sz:base + ring], scratch[base + in_sz:base + in_sz + co_sz], bl, 0, nl, raw, 3 * bl + 8);
+            $if (st != 0) { $ret st; }
+            $if (tk < 256) { log.w1[tk] <- w; }
+        }
+        # step 0: prefetch wave tk as an asynchronous request that the host executes
+        $if (tk < waves) {
+            w <- tk; s <- w % 3; base <- s * ring;
+            st <- cmp_aq_submit(q, w, CMP_AK_PROMOTE, 0, CMP_LANE_PROMOTE, &qr);
+            $if (st != 0) { $ret st; }
+            job[s] <- qr.n;
+            st <- cmp_aq_next(q, &qr);
+            $if (st != 0) { $ret st; }
+            from <- w * lanes * bl; to <- from + lanes * bl; $if (to > n) { to <- n; }
+            i <- 0;
+            $while (i < to - from) { scratch[base + i] <- src[from + i]; i += 1; }
+            cmp_aq_complete(q, qr.n, 0);
+            $if (tk < 256) { log.w0[tk] <- w; }
+        }
+        tk += 1;
+    }
+    cmp_nb_dir_seal(dst, count, used);
+    r.n <- dsz + used; r.aux <- count;
+    $ret 0;
+}

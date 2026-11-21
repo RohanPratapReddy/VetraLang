@@ -6,6 +6,9 @@ $import: $vvm::compression::base::errors;
 $import: $vvm::compression::base::foundation::frame;
 $import: ../detect/classify;
 $import: ./variable;
+$import: ./x86_length;
+$import: ./bit_container;
+$import: ./doc_container;
 $import: ./fixed;
 
 $const: uint64 CMP_CC_HEAD <- 20;
@@ -40,8 +43,10 @@ $fn:"cmp_cc_variable_write"(&[uint8] src, &[uint8] dst, uint64 la, uint64 lb) {
 }
 $fn:"cmp_cc_plane_apply"(uint64 kind, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64 {
     $var: uint64 n <- src.len; $var: uint64 la <- 0; $var: uint64 lb <- 0; $var: uint64 lc <- 0; $var: CmpRes m; $var: uint64 g <- 0; $var: uint64 i <- 0;
-    $if ((kind != CMP_CC_KIND_VARIABLE && kind != CMP_CC_KIND_FIXED) || n > CMP_CC_LEN_MAX) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (kind < CMP_CC_KIND_VARIABLE || kind > CMP_CC_KIND_MARKUP || n > CMP_CC_LEN_MAX) { $ret ERR_CMP_BAD_PARAMS; }
     $if (dst.len < n + CMP_CC_HEAD) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (kind >= CMP_CC_KIND_PDF) { $ret cmp_cc_plane_apply_doc(kind, src, dst, r); }
+    $if (kind >= CMP_CC_KIND_ARM_CLASS) { $ret cmp_cc_plane_apply_bits(kind, src, dst, r); }
     $if (kind == CMP_CC_KIND_VARIABLE) {
         lc <- cmp_cc_variable_measure(src, &m); la <- m.n; lb <- m.aux;
         cmp_cc_variable_write(src, dst, la, lb);
@@ -60,7 +65,9 @@ $fn:"cmp_cc_plane_invert"(&[uint8] src, &[uint8] dst, &CmpRes r) -> int64 {
     $var: uint64 ob <- 0; $var: uint64 oc <- 0; $var: uint64 ot <- 0;
     $if (src.len < CMP_CC_HEAD) { $ret ERR_CMP_BAD_FRAME; }
     kind <- cmp_get8(src, 0);
-    $if ((kind != CMP_CC_KIND_VARIABLE && kind != CMP_CC_KIND_FIXED) || cmp_get8(src, 1) != 0 || cmp_get16(src, 2) != 0) { $ret ERR_CMP_BAD_FRAME; }
+    $if (kind < CMP_CC_KIND_VARIABLE || kind > CMP_CC_KIND_MARKUP || cmp_get8(src, 1) != 0 || cmp_get16(src, 2) != 0) { $ret ERR_CMP_BAD_FRAME; }
+    $if (kind >= CMP_CC_KIND_PDF) { $ret cmp_cc_plane_invert_doc(src, dst, r); }
+    $if (kind >= CMP_CC_KIND_ARM_CLASS) { $ret cmp_cc_plane_invert_bits(src, dst, r); }
     n <- cmp_get32(src, 4); la <- cmp_get32(src, 8); lb <- cmp_get32(src, 12); lc <- cmp_get32(src, 16);
     $if (n > CMP_CC_LEN_MAX || la > n || lb > n || lc > n || la + lb + lc > n || src.len != n + CMP_CC_HEAD) { $ret ERR_CMP_BAD_FRAME; }
     $if (dst.len < n) { $ret ERR_CMP_DST_TOO_SMALL; }

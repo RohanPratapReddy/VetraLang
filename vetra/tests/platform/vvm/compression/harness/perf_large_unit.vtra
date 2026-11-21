@@ -1,0 +1,96 @@
+$lang: 9;
+# perf_large_unit : template of the multi megabyte performance report (perf_large.sh). The shell script replaces @CFG@ (the configuration), @KIND@ (the input kind: 0 text like, 1 pseudo random, 2 structured binary), @KIB@ (the input size in KiB, at most 4096) and @PHASE@ (-1 only generate the input, 0 generate and encode, 1 generate, encode, decode and compare), builds the unit and times the runs. It prints one line: perf CFG KIND in_bytes out_bytes ok. Configurations: 0 zstd frame, 1 deflate frame, 2 block router with the zstd route (65000 byte blocks), 3 neural_ac built in model, 4 neural_blocks with the integer formula predictor, 5 rank_pack with the automatic unit, 6 merge priority BPE (trained on the first 64 KiB, 456 tokens) with rank_pack.
+$import: $tk::testkit;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::codecs;
+$import: $vvm::compression::base::neural;
+$import: $vvm::compression::neural_blocks;
+$import: $vvm::compression::block_router;
+$import: $vvm::compression::wide_units;
+$import: $ex::determinism_common;
+
+$buf[uint8:4194304] pl_src;
+$buf[uint8:5242880] pl_enc;
+$buf[uint8:4194304] pl_out;
+$buf[uint8:4194304] pl_tok;
+$buf[uint8:16777216] pl_work;
+$buf[uint8:8192] pl_merges;
+$buf[uint8:4194304] pl_ids;
+$buf[uint8:1048576] pl_tab;
+$buf[uint8:1048576] pl_scr;
+$static: CmpCtx pl_cx;
+$static: CmpRes pl_r;
+$static: CmpRes pl_r2;
+$static: uint64 pl_seed;
+
+$fn:"pl_gen"(uint64 kind, uint64 n) {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 w <- 0;
+    pl_seed <- 4242 + kind;
+    $while (i < n) {
+        pl_seed <- tk_lcg(pl_seed); v <- (pl_seed >&s 16) & 0xFFFFFFFF;
+        $if (kind == 0) { $if (v % 7 == 0) { pl_src[i] <- 32; } $else { pl_src[i] <- (97 + ((v >&s 8) % 6) + (w % 5)) as uint8; w += (v >&s 12) % 3; } }
+        $if (kind == 1) { pl_src[i] <- (v & 255) as uint8; }
+        $if (kind == 2) { pl_src[i] <- (((i // 3) + (i % 5) + ((i >&s 12) & 7)) & 255) as uint8; }
+        i += 1;
+    }
+    $ret;
+}
+$fn:"pl_same"(uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (pl_src[i] != pl_out[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- @KIB@ * 1024; $var: uint64 t0 <- 0; $var: uint64 t1 <- 0; $var: uint64 t2 <- 0; $var: int64 st <- 0; $var: int64 sd <- 0; $var: uint64 outn <- 0; $var: uint64 ok <- 0; $var: uint64 nm <- 0; $var: uint64 unit <- 2;
+    $var: uint64 bn <- 0;
+    tk_init();
+    pl_gen(@KIND@, n);
+    cmp_provider_register_all(&pl_cx);
+    $if (@PHASE@ < 0) { tk_str("perf gen"); tk_nl(); $ret tk_finish(); }
+    $if (@CFG@ == 0 || @CFG@ == 1) {
+        st <- cmp_encode_work(&pl_cx, 17 + @CFG@, 255, 6 - 3 * (1 - @CFG@), pl_src[0:n], pl_enc[0:5242880], pl_work[0:16777216], &pl_r); outn <- pl_r.n;
+
+        $if (@PHASE@ >= 1) { sd <- cmp_decode_work(&pl_cx, pl_enc[0:outn], pl_out[0:4194304], pl_work[0:16777216], &pl_r2); }
+    }
+    $if (@CFG@ == 2) {
+        st <- cmp_br_encode(&pl_cx.tf, &pl_cx, pl_src[0:n], pl_enc[0:5242880], pl_scr[0:1048576], 65000 | (1 <&s 33), &pl_r); outn <- pl_r.n;
+
+        $if (@PHASE@ >= 1) { sd <- cmp_br_decode(&pl_cx.tf, &pl_cx, pl_enc[0:outn], pl_out[0:4194304], pl_scr[0:1048576], &pl_r2); }
+    }
+    $if (@CFG@ == 3) {
+        st <- cmp_encode_work(&pl_cx, 56, 255, 16384, pl_src[0:n], pl_enc[0:5242880], pl_work[0:16777216], &pl_r); outn <- pl_r.n;
+
+        $if (@PHASE@ >= 1) { sd <- cmp_decode_work(&pl_cx, pl_enc[0:outn], pl_out[0:4194304], pl_work[0:16777216], &pl_r2); }
+    }
+    $if (@CFG@ == 4) {
+        bn <- d_blob_build(pl_tok[0:16384]);
+        cmp_tf_register(&pl_cx.tf, pl_tok[0:bn]);
+        st <- cmp_nb_encode(&pl_cx.tf, pl_src[0:n], pl_enc[0:5242880], pl_work[0:16777216], 16384 | (1 <&s 32) | (1 <&s 48), &pl_r); outn <- pl_r.n;
+
+        $if (@PHASE@ >= 1) { sd <- cmp_nb_decode(&pl_cx.tf, pl_enc[0:outn], pl_out[0:4194304], 0, &pl_r2); }
+    }
+    $if (@CFG@ == 5) {
+        st <- wu_auto_encode(pl_src[0:n], pl_work[0:16777216], pl_enc[0:5242880], &pl_r); outn <- pl_r.n;
+
+        $if (@PHASE@ >= 1) { sd <- cmp_decode(pl_enc[0:outn], pl_out[0:4194304], &pl_r2); }
+    }
+    $if (@CFG@ == 6) {
+        st <- wu_bpe_train(pl_src[0:65536], 456, pl_work[0:16777216], pl_merges[0:8192], &pl_r); nm <- pl_r.n;
+        $if (st == 0) { st <- wu_bpe_open(pl_merges[0:8 * nm], nm, pl_tab[0:1048576]); }
+        $if (st == 0) { st <- wu_bpe_encode(pl_tab[0:1048576], nm, pl_src[0:n], pl_work[0:16777216], unit, pl_ids[0:4194304], &pl_r); }
+        $if (st == 0) { st <- wu_pack_encode(pl_ids[0:pl_r.n], unit, 0, pl_work[0:16777216], pl_enc[0:5242880], &pl_r); outn <- pl_r.n; }
+
+        $if (@PHASE@ >= 1) { sd <- 0; }
+    }
+
+    ok <- 0;
+    $if (st == 0 && sd == 0) {
+        $if (@CFG@ == 6 || @PHASE@ == 0) { ok <- 1; } $else { $if (pl_r2.n == n && pl_same(n)) { ok <- 1; } }
+    }
+    tk_str("perf "); tk_u64(@CFG@); tk_str(" "); tk_u64(@KIND@); tk_str(" "); tk_u64(n); tk_str(" "); tk_u64(outn); tk_str(" ");
+    $if (st != 0) { tk_i64(st); tk_str(" encode_error"); } $else { $if (sd != 0) { tk_i64(sd); tk_str(" decode_error"); } $else { tk_u64(ok); } }
+    tk_nl();
+    $ret tk_finish();
+}

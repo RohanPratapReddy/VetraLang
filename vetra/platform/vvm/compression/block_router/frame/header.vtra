@@ -41,8 +41,8 @@ $fn:"cmp_br_dir_seal"(&[uint8] f, uint64 count, uint64 data_len) {
 }
 $fn:"cmp_br_entry_ok"(&CmpBrEntry e, &CmpBrDir d, uint64 expect_len, uint64 off, uint64 dl) -> bool {
     $var: uint64 fl <- cmp_br_filt_len(e.filter_id, e.orig_len);
-    $if (e.offset != off || e.stored_len == 0 || e.stored_len > dl - off || e.orig_len != expect_len || e.class > 8 || e.route > 2) { $ret false; }
-    $if (e.filter_id > 5) { $ret false; }
+    $if (e.offset != off || e.stored_len == 0 || e.stored_len > dl - off || e.orig_len != expect_len || e.class > 11 || e.route > 3) { $ret false; }
+    $if (e.filter_id > 9) { $ret false; }
     $if (e.filter_id == CMP_BR_F_DELTA) { $if (e.filter_param < 1 || e.filter_param > 255) { $ret false; } }
     $else { $if (e.filter_param != 0) { $ret false; } }
     $if (e.route == CMP_BR_ROUTE_RAW) {
@@ -50,6 +50,8 @@ $fn:"cmp_br_entry_ok"(&CmpBrEntry e, &CmpBrDir d, uint64 expect_len, uint64 off,
     }
     $if (e.route == CMP_BR_ROUTE_NEURAL) { $if (d.neural != 1 || e.stored_len > 3 * fl + 8) { $ret false; } }
     $if (e.route == CMP_BR_ROUTE_ZSTD) { $if (e.stored_len < 28 || e.stored_len > 3 * fl + 256 || e.tok_mode != CMP_BR_TOK_BYTE) { $ret false; } }
+    $if (e.route == CMP_BR_ROUTE_BPE) { $if (e.stored_len < 28 || e.stored_len > 3 * fl + 256 || e.tok_mode != CMP_BR_TOK_BPE || e.filter_id != 0) { $ret false; } }
+    $if (e.route != CMP_BR_ROUTE_BPE && e.tok_mode != CMP_BR_TOK_BYTE) { $ret false; }
     $if (e.filter_id == 0 && e.filt_crc != e.orig_crc) { $ret false; }
     $ret true;
 }

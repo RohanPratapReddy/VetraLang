@@ -12,3 +12,7 @@ Seek table: header 32 bytes (magic `0x4B454553`, version, interval, count, token
 | `cmp_sk_build_block(&CmpTf, f, block, interval, dst, &CmpRes)`, `cmp_sk_fetch_block(...)` | the same through a `neural_blocks` directory frame (raw blocks are fetched directly) |
 
 Tested: decode from every checkpoint equals the tail of the full decode; random ranges equal slices; every truncation and bit flip of the table is rejected; resealed field attacks are rejected; corrupt stored bytes are rejected by the stored crc.
+
+## Gap closure round additions (table version 2)
+
+`cmp_sk_build_ids(t, stored, token_count, interval, file_id, stream_id, state_len, states, dst, &r)`, `cmp_sk_fetch_ids(t, stored, tab, file_id, stream_id, start, count, out)` (`ERR_CMP_NOT_FOUND` for other ids), `cmp_sk_state_copy(tab, k, dst)`, `cmp_sk_size_state(count, state_len)`; the header is 48 bytes, the record 80 bytes plus the state image. `cmp_sk_fetch` verifies the interval crc and the next checkpoint (registers, bit position, window) of every interval it decodes. Directory blocks of modes 2 to 5: `ERR_CMP_NOT_SCAN_CAPABLE`. Test `cmp_seek` (50 checks).

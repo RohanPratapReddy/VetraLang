@@ -1,6 +1,7 @@
 $lang: 1;
 # directory.vtra (module fetch): seek tables for the blocks of a neural_blocks directory frame.
 #   cmp_sk_build_block(&CmpTf t, &[uint8] f, uint64 block, uint64 interval, &[uint8] dst, &CmpRes r) -> int64     table of one coded block (mode 0) of the directory frame f (validated, model checked); raw blocks need no table (ERR_CMP_BAD_PARAMS)
+#   (a block of mode 2, 3 or 4 is ERR_CMP_NOT_SCAN_CAPABLE: the mixer counts and the adaptation table have no checkpoint; the stream id of a directory table is the block index, the file id 0)
 #   cmp_sk_fetch_block(&CmpTf t, &[uint8] f, uint64 block, &[uint8] tab, uint64 start, uint64 count, &[uint8] out) -> int64   tokens start .. start + count of that block; the table must have been built from the same stored bytes (its crc is compared with the block's stored crc of the directory)
 $import: $vvm::compression::base::errors;
 $import: $vvm::compression::base::foundation::frame;
@@ -23,13 +24,15 @@ $fn:"cmp_sk_build_block"(&CmpTf t, &[uint8] f, uint64 block, uint64 interval, &[
     $var: CmpNbDir d; $var: CmpNbEntry e; $var: int64 st <- 0;
     st <- cmp_sk_locate(t, f, block, &d, &e);
     $if (st != 0) { $ret st; }
+    $if (e.mode >= 2) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
     $if (e.mode != 0) { $ret ERR_CMP_BAD_PARAMS; }
-    $ret cmp_sk_build(t, f[d.data_off + e.offset:d.data_off + e.offset + e.stored_len], e.token_count, interval, dst, r);
+    $ret cmp_sk_build_ids(t, f[d.data_off + e.offset:d.data_off + e.offset + e.stored_len], e.token_count, interval, 0, block, 0, f[0:0], dst, r);
 }
 $fn:"cmp_sk_fetch_block"(&CmpTf t, &[uint8] f, uint64 block, &[uint8] tab, uint64 start, uint64 count, &[uint8] out) -> int64 {
     $var: CmpNbDir d; $var: CmpNbEntry e; $var: int64 st <- 0;
     st <- cmp_sk_locate(t, f, block, &d, &e);
     $if (st != 0) { $ret st; }
+    $if (e.mode >= 2) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
     $if (e.mode == 1) {
         $if (start >= e.orig_len || count < 1 || count > e.orig_len - start) { $ret ERR_CMP_OUT_OF_RANGE; }
         $if (out.len < count) { $ret ERR_CMP_DST_TOO_SMALL; }

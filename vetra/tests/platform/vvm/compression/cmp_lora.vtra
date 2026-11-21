@@ -1,0 +1,87 @@
+$lang: 9;
+# cmp_lora : the low rank adaptation of the output projection (neural_adapt/lora) with the real small trained predictor (dim 32, window 32, torch training outside the repository, cmp_lora_data) and held out text: round trip and determinism, the stream equals the plain predictor stream until the first step, the gain on windows of the held out text that the tuning never saw (the measured numbers are in docs/.vetra/platform/vvm/compression/neural_adapt/LORA_TUNING.md), hostile constants and parameters.
+$import: $tk::testkit;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::neural;
+$import: $vvm::compression::neural_adapt;
+$import: $vvm::compression::neural_blocks;
+$import: $ex::cmp_lora_data;
+
+$buf[uint8:16384] l_blob;
+$buf[uint8:16384] l_text;
+$buf[uint8:16384] l_out;
+$buf[uint8:65536] l_a;
+$buf[uint8:65536] l_b;
+$static: CmpTf l_t;
+$static: CmpLora l_l;
+$static: CmpAd l_ad;
+$static: CmpRes l_r;
+$static: CmpRes l_r2;
+$static: CmpNbEntry l_e;
+
+$fn:"l_same"(&[uint8] x, &[uint8] y, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (x[i] != y[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 bn <- 0; $var: uint64 nt <- 0; $var: int64 st <- 0; $var: uint64 plain1 <- 0; $var: uint64 plain2 <- 0; $var: uint64 lora1 <- 0; $var: uint64 lora2 <- 0; $var: uint64 lora1w <- 0; $var: uint64 i <- 0; $var: uint64 nz <- 0;
+    tk_init();
+    bn <- ld_blob(l_blob[0:16384]); nt <- ld_text(l_text[0:16384]);
+    tk_check("data_loaded", bn == 13328 && nt == 8192);
+    tk_check("trained_predictor_registered", cmp_tf_register(&l_t, l_blob[0:bn]) == 0 && l_t.dim == 32 && l_t.win == 32);
+    tk_check("init_parameter_rules", cmp_lo_init(&l_l, 0, 32, 32) == ERR_CMP_BAD_PARAMS && cmp_lo_init(&l_l, 9, 32, 32) == ERR_CMP_BAD_PARAMS && cmp_lo_init(&l_l, 4, 0, 32) == ERR_CMP_BAD_PARAMS && cmp_lo_init(&l_l, 4, 65537, 32) == ERR_CMP_BAD_PARAMS && cmp_lo_init(&l_l, 4, 32, 0) == ERR_CMP_BAD_PARAMS && cmp_lo_init(&l_l, 4, 32, 33) == ERR_CMP_BAD_PARAMS && cmp_lo_init(&l_l, 8, 65536, 32) == 0);
+    tk_check("tune_hook_rules", cmp_lo_init(&l_l, 4, 32, 32) == 0 && cmp_lo_tune(&l_l, 41, 14, 20, 22, 16, 4, 4095, 4) == ERR_CMP_BAD_PARAMS && cmp_lo_tune(&l_l, 2, 14, 20, 22, 0, 4, 4095, 4) == ERR_CMP_BAD_PARAMS && cmp_lo_tune(&l_l, 2, 14, 20, 22, 16, 4, 0, 4) == ERR_CMP_BAD_PARAMS && cmp_lo_tune(&l_l, 2, 14, 20, 22, 16, 4, 4095, 4) == 0);
+    # until the first step nothing changes: with an interval above the block length the stream is the plain predictor stream
+    cmp_lo_init(&l_l, 4, 4000, 32);
+    st <- cmp_lo_encode(&l_l, &l_t, l_text[0:1500], l_a[0:65536], &l_r);
+    tk_check("no_step_means_the_plain_stream", st == 0 && cmp_nb_block_encode(&l_t, l_text[0:1500], l_b[0:65536], 0, &l_e) == 0 && l_e.stored_len == l_r.n && l_same(l_a[0:65536], l_b[0:65536], l_r.n) && l_l.steps == 0);
+    # the gain windows: the tuning used bytes 0..3072; windows 3072..6144 and 5120..8192 were never seen
+    cmp_nb_block_encode(&l_t, l_text[3072:6144], l_b[0:65536], 0, &l_e); plain1 <- l_e.stored_len;
+    cmp_lo_init(&l_l, 4, 32, 32);
+    st <- cmp_lo_encode(&l_l, &l_t, l_text[3072:6144], l_a[0:65536], &l_r); lora1 <- l_r.n; lora1w <- l_r.n;
+    tk_check("plain_size_equals_the_independent_python_integer_model", plain1 == 1662);
+    tk_check("steps_happened_and_b_moved", st == 0 && l_l.steps == 96);
+    i <- 0; nz <- 0; $while (i < 128) { $if (l_l.b[i] != 0) { nz += 1; } i += 1; }
+    tk_check("b_matrix_is_non_zero_after_the_steps", nz > 8);
+    tk_check("lora_stream_smaller_than_the_plain_stream_on_a_window_the_tuning_never_saw", lora1 < plain1);
+    tk_check("lora_round_trip", cmp_lo_init(&l_l, 4, 32, 32) == 0 && cmp_lo_decode(&l_l, &l_t, l_a[0:lora1], 3072, l_out[0:16384]) == 0 && l_same(l_out[0:16384], l_text[3072:16384], 3072));
+    cmp_lo_init(&l_l, 4, 32, 32); cmp_lo_encode(&l_l, &l_t, l_text[3072:6144], l_b[0:65536], &l_r2);
+    tk_check("encoding_is_deterministic", l_r2.n == lora1 && l_same(l_a[0:65536], l_b[0:65536], lora1));
+    cmp_nb_block_encode(&l_t, l_text[5120:8192], l_b[0:65536], 0, &l_e); plain2 <- l_e.stored_len;
+    cmp_lo_init(&l_l, 4, 32, 32);
+    st <- cmp_lo_encode(&l_l, &l_t, l_text[5120:8192], l_a[0:65536], &l_r); lora2 <- l_r.n;
+    tk_check("lora_smaller_on_the_second_unseen_window", st == 0 && lora2 < plain2);
+    cmp_lo_init(&l_l, 4, 32, 32);
+    # hostile: a decoder with other constants or another rank never restores the input
+    cmp_lo_init(&l_l, 4, 32, 32);
+    cmp_lo_encode(&l_l, &l_t, l_text[3072:5120], l_a[0:65536], &l_r); lora1 <- l_r.n;
+    cmp_lo_init(&l_l, 4, 32, 32); cmp_lo_tune(&l_l, 2, 14, 19, 22, 16, 4, 4095, 4);
+    st <- cmp_lo_decode(&l_l, &l_t, l_a[0:lora1], 2048, l_out[0:16384]);
+    tk_check("decoder_with_another_shift_never_restores_the_input", st != 0 || l_same(l_out[0:16384], l_text[3072:16384], 2048) == false);
+    cmp_lo_init(&l_l, 3, 32, 32);
+    st <- cmp_lo_decode(&l_l, &l_t, l_a[0:lora1], 2048, l_out[0:16384]);
+    tk_check("decoder_with_another_rank_never_restores_the_input", st != 0 || l_same(l_out[0:16384], l_text[3072:16384], 2048) == false);
+    cmp_lo_init(&l_l, 4, 32, 32);
+    l_a[lora1 // 2] <- (l_a[lora1 // 2] as uint64 ^ 1) as uint8;
+    st <- cmp_lo_decode(&l_l, &l_t, l_a[0:lora1], 2048, l_out[0:16384]);
+    tk_check("payload_flip_never_restores_the_input", st != 0 || l_same(l_out[0:16384], l_text[3072:16384], 2048) == false);
+    # dimension mismatch and no predictor
+    cmp_lo_init(&l_l, 4, 32, 16);
+    tk_check("dimension_mismatch_refused", cmp_lo_encode(&l_l, &l_t, l_text[0:100], l_a[0:65536], &l_r) == ERR_CMP_BAD_PARAMS && cmp_lo_decode(&l_l, &l_t, l_a[0:10], 100, l_out[0:16384]) == ERR_CMP_BAD_PARAMS);
+    cmp_lo_init(&l_l, 4, 32, 32); cmp_lo_enable(&l_l, 0);
+    st <- cmp_lo_encode(&l_l, &l_t, l_text[0:1500], l_a[0:65536], &l_r);
+    tk_check("disabled_adaptation_is_the_plain_stream", st == 0 && cmp_nb_block_encode(&l_t, l_text[0:1500], l_b[0:65536], 0, &l_e) == 0 && l_e.stored_len == l_r.n && l_same(l_a[0:65536], l_b[0:65536], l_r.n));
+    # the measured numbers (bytes for 3072 tokens of each unseen window): plain predictor, delta table adaptation (interval 512), LoRA
+    cmp_ad_init(&l_ad, 512, 32); cmp_tf_register(&l_t, l_blob[0:bn]);
+    cmp_ad_encode(&l_ad, &l_t, l_text[3072:6144], l_a[0:65536], &l_r);
+    tk_str("measure window one plain "); tk_u64(plain1); tk_str(" delta table "); tk_u64(l_r.n); tk_str(" lora "); tk_u64(lora1w); tk_nl();
+    cmp_ad_encode(&l_ad, &l_t, l_text[5120:8192], l_a[0:65536], &l_r);
+    tk_str("measure window two plain "); tk_u64(plain2); tk_str(" delta table "); tk_u64(l_r.n); tk_str(" lora "); tk_u64(lora2); tk_nl();
+    cmp_tf_unregister(&l_t);
+    cmp_lo_init(&l_l, 4, 32, 32);
+    tk_check("needs_predictor", cmp_lo_encode(&l_l, &l_t, l_text[0:100], l_a[0:65536], &l_r) == ERR_CMP_MODEL_MISMATCH);
+    # the measured numbers go to the report (first line each)
+    $ret tk_finish();
+}

@@ -14,3 +14,7 @@ Layout: see the header comments of `frame/entry.vtra` and `frame/header.vtra` (h
 | `cmp_br_dir_open/size/begin/seal`, `cmp_br_entry_get/put` | layout |
 
 Tests: entropy by hand (8 bits, 1 bit, 0), the class table, noise and a zstd magic block routed raw, text routed to a coder and equal to the independent size oracle, neural alone, stock alone and both (the combined choice is the minimum), executable and delta blocks pick the filter an independent oracle (base filter and codec functions) picks, mixed block set of three classes, per block decode, determinism, stock only sets decode without a predictor, model mismatch, every length 1..40 never expands, every byte flip and truncation rejected, forged entries with a valid trailer (route, filter, parameter, class, BPE flag, undeclared model, foreign frame codec), options.
+
+## Gap closure round additions
+
+`coder/bpe_route.vtra`: `cmp_br_scratch_need_bpe`, `cmp_br_block_encode_bpe(t, cx, tab, count, src, dst, scratch, opt, &e)` (option bit 48 tries the BPE route), `cmp_br_block_decode_bpe(t, cx, img, &WvView, &e, stored, out, scratch)`; route `CMP_BR_ROUTE_BPE` 3; filters 6..9 (`CMP_BR_F_PLANE_ARM/RISC/PDF/MARKUP`); the class table has classes 9, 10, 11 and architecture 4. Test `cmp_router_bpe` (20 checks), `cmp_router`.

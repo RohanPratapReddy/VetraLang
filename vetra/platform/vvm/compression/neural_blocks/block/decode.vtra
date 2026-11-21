@@ -16,6 +16,7 @@ $fn:"cmp_nb_block_decode"(&CmpTf t, &CmpNbEntry e, &[uint8] stored, &[uint8] out
         $if (e.stored_len != n) { $ret ERR_CMP_BAD_FRAME; }
         $while (j < n) { out[j] <- stored[j]; j += 1; }
     } $else {
+        $if (e.mode >= 2 && e.mode <= 5 && cmp_nb_mode_ok(e.mode, e.flags, e.filter_param)) { $ret ERR_CMP_MODEL_MISMATCH; }
         $if (e.mode != CMP_NB_MODE_CODED) { $ret ERR_CMP_BAD_FRAME; }
         $if (t.ready == 0) { $ret ERR_CMP_MODEL_MISMATCH; }
         cmp_tf_reset(t); cmp_tac_dec_init(&ta, stored);
