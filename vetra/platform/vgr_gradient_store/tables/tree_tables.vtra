@@ -1,0 +1,158 @@
+$lang: 8;
+# tree_tables.vtra : gradient tree node tables (section 13 of the document) from cells 9 to 14.
+#   $struct:GsTree { branches parts chapters groups lo hi par fc cc rep }   declare `$static:` (six arrays of 65536 words)
+#   gs_tree_measure(&GsStage s, &GsTree t) -> status     contiguity, unique numbers, consistent titles; assigns branch ids level by level
+#   gs_tree_branch_put(&GsImgW w, &GsTree t) -> status   tree_branch(18)
+#   gs_tree_names_put(&GsImgW w, &GsStage s, &GsTree t) -> status    tree_names(19): strings 2b and 2b+1 = number text and title of branch b (root: two empty strings)
+#   gs_tree_leaf_put(&GsImgW w, &GsStage s, &GsTree t) -> status     tree_leaf(20): group branch id of every entry row
+$import: ../layout;
+$import: ../csv;
+$import: ./text;
+$import: ./sort_rows;
+
+$struct:GsTree {
+    uint64 branches; uint64 parts; uint64 chapters; uint64 groups;
+    Arr[uint64:65536] lo; Arr[uint64:65536] hi; Arr[uint64:65536] par; Arr[uint64:65536] fc; Arr[uint64:65536] cc; Arr[uint64:65536] rep;
+    Arr[uint64:65536] hashes; Arr[uint64:65536] tmp;
+}
+
+# true when the decoded cell of (row, col) equals that of (other, col)
+$fn:"gs_cells_equal"(&GsStage s, uint64 ra, uint64 rb, uint64 col) -> bool {
+    $ret gs_cmp_rows_cell(s, col, ra, rb) == 1;
+}
+
+$fn:"gs_tree_hash"(&GsStage s, uint64 row, uint64 col) -> uint64 {
+    $var: uint64 n <- gs_stage_get(s, row, col);
+    $ret gs_fnv_update(GS_FNV_BASIS, s.t1[0:n]);
+}
+
+$fn:"gs_tree_measure"(&GsStage s, &GsTree t) -> int64 {
+    $var: uint64 r <- 0;
+    $var: uint64 np <- 0;
+    $var: uint64 nc <- 0;
+    $var: uint64 ng <- 0;
+    $var: uint64 pi <- 0;
+    $var: uint64 ci <- 0;
+    $var: uint64 gi <- 0;
+    $var: uint64 pid <- 0;
+    $var: uint64 cid <- 0;
+    $var: uint64 gid <- 0;
+    $var: bool newp <- false;
+    $var: bool newc <- false;
+    $var: bool newg <- false;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 level <- 0;
+    # pass one: count nodes of each level
+    $while (r < s.rows_entry) {
+        newp <- r == 0 || gs_cells_equal(s, r - 1, r, GS_COL_PART_NO) == false;
+        newc <- r == 0 || gs_cells_equal(s, r - 1, r, GS_COL_CHAPTER_NO) == false;
+        newg <- r == 0 || gs_cells_equal(s, r - 1, r, GS_COL_GROUP_NO) == false;
+        $if ((newp && newc == false) || (newc && newg == false)) { $ret ERR_GS_CSV_SHAPE; }
+        $if (newp) { np += 1; }
+        $if (newc) { nc += 1; }
+        $if (newg) { ng += 1; }
+        r += 1;
+    }
+    t.parts <- np; t.chapters <- nc; t.groups <- ng; t.branches <- 1 + np + nc + ng;
+    $if (t.branches > GS_MAX_BRANCHES) { $ret ERR_GS_LIMIT; }
+    # pass two: records
+    t.lo[0] <- 0; t.hi[0] <- s.rows_entry; t.par[0] <- 0; t.fc[0] <- 1; t.cc[0] <- np; t.rep[0] <- 0;
+    r <- 0; pi <- 0; ci <- 0; gi <- 0;
+    $while (r < s.rows_entry) {
+        newp <- r == 0 || gs_cells_equal(s, r - 1, r, GS_COL_PART_NO) == false;
+        newc <- r == 0 || gs_cells_equal(s, r - 1, r, GS_COL_CHAPTER_NO) == false;
+        newg <- r == 0 || gs_cells_equal(s, r - 1, r, GS_COL_GROUP_NO) == false;
+        $if (newp) { pid <- 1 + pi; pi += 1; t.lo[pid] <- r; t.par[pid] <- 0; t.fc[pid] <- 1 + np + ci; t.cc[pid] <- 0; t.rep[pid] <- r; }
+        $if (newc) { cid <- 1 + np + ci; ci += 1; t.lo[cid] <- r; t.par[cid] <- pid; t.fc[cid] <- 1 + np + nc + gi; t.cc[cid] <- 0; t.rep[cid] <- r; t.cc[pid] += 1; }
+        $if (newg) { gid <- 1 + np + nc + gi; gi += 1; t.lo[gid] <- r; t.par[gid] <- cid; t.fc[gid] <- 0; t.cc[gid] <- 0; t.rep[gid] <- r; t.cc[cid] += 1; }
+        t.hi[pid] <- r + 1; t.hi[cid] <- r + 1; t.hi[gid] <- r + 1;
+        $if (gs_cells_equal(s, t.rep[pid], r, GS_COL_PART) == false || gs_cells_equal(s, t.rep[cid], r, GS_COL_CHAPTER) == false || gs_cells_equal(s, t.rep[gid], r, GS_COL_GROUP) == false) { $ret ERR_GS_CSV_VALUE; }
+        r += 1;
+    }
+    # unique numbers per level: sort the hashes of the number texts and compare neighbours
+    level <- 0;
+    $while (level < 3) {
+        i <- 0;
+        k <- 0;
+        $if (level == 0) { i <- 1; k <- np; }
+        $if (level == 1) { i <- 1 + np; k <- nc; }
+        $if (level == 2) { i <- 1 + np + nc; k <- ng; }
+        r <- 0;
+        $while (r < k) { t.hashes[r] <- gs_tree_hash(s, t.rep[i + r], GS_COL_PART_NO + 2 * level); r += 1; }
+        gs_sort_words(t.hashes[0:65536], t.tmp[0:65536], k);
+        r <- 1;
+        $while (r < k) { $if (t.hashes[r] == t.hashes[r - 1]) { $ret ERR_GS_CSV_SHAPE; } r += 1; }
+        level += 1;
+    }
+    $ret 0;
+}
+
+$fn:"gs_tree_branch_put"(&GsImgW w, &GsTree t) -> int64 {
+    $var: uint64 po <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 at <- 0;
+    $var: int64 st <- gs_img_frame_begin(w, GS_SEC_TREE_BRANCH, t.branches, GS_BRANCH_BYTES * t.branches, &po);
+    $if (st != 0) { $ret st; }
+    $while (b < t.branches) {
+        at <- po + GS_BRANCH_BYTES * b;
+        gs_put_word(w.dst, at, t.lo[b]); gs_put_word(w.dst, at + 4, t.hi[b]); gs_put_half(w.dst, at + 8, t.par[b]);
+        gs_put_half(w.dst, at + 10, t.fc[b]); gs_put_half(w.dst, at + 12, t.cc[b]); gs_put_half(w.dst, at + 14, 0);
+        b += 1;
+    }
+    $ret gs_img_frame_end(w);
+}
+
+$fn:"gs_tree_level_col"(&GsTree t, uint64 b) -> uint64 {
+    $if (b <= t.parts) { $ret GS_COL_PART_NO; }
+    $if (b <= t.parts + t.chapters) { $ret GS_COL_CHAPTER_NO; }
+    $ret GS_COL_GROUP_NO;
+}
+
+$fn:"gs_tree_names_put"(&GsImgW w, &GsStage s, &GsTree t) -> int64 {
+    $var: uint64 b <- 1;
+    $var: uint64 total <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 po <- 0;
+    $var: uint64 col <- 0;
+    $var: uint64 head <- gs_strtab_head(2 * t.branches);
+    $var: int64 st <- 0;
+    $while (b < t.branches) {
+        col <- gs_tree_level_col(t, b);
+        total += gs_stage_get(s, t.rep[b], col) + gs_stage_get(s, t.rep[b], col + 1);
+        b += 1;
+    }
+    st <- gs_img_frame_begin(w, GS_SEC_TREE_NAMES, 2 * t.branches, head + total, &po);
+    $if (st != 0) { $ret st; }
+    gs_strtab_begin(w.dst, po, 2 * t.branches);
+    gs_strtab_set(w.dst, po, 2 * t.branches, 0, 0);
+    gs_strtab_set(w.dst, po, 2 * t.branches, 1, 0);
+    total <- 0; b <- 1;
+    $while (b < t.branches) {
+        col <- gs_tree_level_col(t, b);
+        n <- gs_stage_get(s, t.rep[b], col);
+        gs_copy(w.dst, po + head + total, s.t1[0:20000], 0, n);
+        total += n;
+        gs_strtab_set(w.dst, po, 2 * t.branches, 2 * b, total);
+        n <- gs_stage_get(s, t.rep[b], col + 1);
+        gs_copy(w.dst, po + head + total, s.t1[0:20000], 0, n);
+        total += n;
+        gs_strtab_set(w.dst, po, 2 * t.branches, 2 * b + 1, total);
+        b += 1;
+    }
+    $ret gs_img_frame_end(w);
+}
+
+$fn:"gs_tree_leaf_put"(&GsImgW w, &GsStage s, &GsTree t) -> int64 {
+    $var: uint64 po <- 0;
+    $var: uint64 b <- 1 + t.parts + t.chapters;
+    $var: uint64 r <- 0;
+    $var: int64 st <- gs_img_frame_begin(w, GS_SEC_TREE_LEAF, s.rows_entry, 4 * s.rows_entry, &po);
+    $if (st != 0) { $ret st; }
+    $while (b < t.branches) {
+        r <- t.lo[b];
+        $while (r < t.hi[b]) { gs_put_word(w.dst, po + 4 * r, b); r += 1; }
+        b += 1;
+    }
+    $ret gs_img_frame_end(w);
+}

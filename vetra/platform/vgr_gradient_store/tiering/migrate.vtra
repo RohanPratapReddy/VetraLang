@@ -1,0 +1,288 @@
+$lang: 8;
+# migrate.vtra : hot <-> cold migration of group frames in a mutable hot image (sections 15 and 16 of the document).
+# The hot image is a buffer with free room after its last byte (flag appendable); the mount is updated in place after every step. Not reentrant (three module scratch buffers).
+#   gs_hot_free(&[uint8] img, &GsMount m) -> free bytes after the blob
+#   gs_hot_seal(&[uint8] img, &GsMount m) -> status           rewrites the CRC of the directory frame (call after gs_touch / gs_decay batches and before saving)
+#   gs_demote_group(&[uint8] img, &GsMount m, &GsMount cold, uint64 col, uint64 g, uint64 to_level) -> status
+#       to_level packed (2): a raw group is re-encoded (ERR_GS_TIER_STATE when it does not compress); swapped (3): the group leaves the image after its decoded bytes are proven equal to the cold store (cold mount required, ERR_GS_INCONSISTENT otherwise); the old frame bytes are zeroed
+#   gs_promote_group(&[uint8] img, &GsMount m, &GsMount cold, uint64 col, uint64 g, uint64 to_level) -> status    swapped to raw or packed (from the cold store), packed to raw; ERR_GS_DST_TOO_SMALL when the image has no room
+#   gs_hot_compact(&[uint8] src, &GsMount m, &[uint8] dst, &uint64 len) -> status    a fresh image with the live frames in directory order (deterministic); dst needs blob_off + live bytes
+#   gs_sweep(&[uint8] img, &GsMount m, &GsMount cold, bool have_cold, &CmpTierPolicy pol, uint64 window, uint64 window_ms, uint64 pressure_pm, &[uint64] stats) -> status
+#       stats[0] demoted to packed, [1] demoted to swapped, [2] promoted, [3] kept; heat and idle time come from the directory entries (gs_touch)
+$import: $vvm::compression;
+$import: ../layout;
+$import: ../grid;
+$import: ../mount;
+$import: ../lookup;
+$import: ./policy;
+
+$buf[uint8:1050112] gs_mig_a;
+$buf[uint8:1050112] gs_mig_b;
+$buf[uint8:1050112] gs_mig_c;
+
+$fn:"gs_round64"(uint64 v) -> uint64 { $ret ((v + 63) >&s 6) <&s 6; }
+
+$fn:"gs_hot_free"(&[uint8] img, &GsMount m) -> uint64 {
+    $var: uint64 end <- m.blob_off + m.blob_len;
+    $if (end >= img.len) { $ret 0; }
+    $ret img.len - end;
+}
+
+$fn:"gs_hot_seal"(&[uint8] img, &GsMount m) -> int64 {
+    $var: uint64 start <- m.dir_off - GS_FRAME_HEAD;
+    $var: uint64 plen <- m.sec_len[GS_SEC_GRID_DIRECTORY];
+    $var: CmpRes r;
+    $ret cmp_frame_seal(img[start:start + GS_FRAME_HEAD + plen + GS_FRAME_TAIL], 0, 255, 1, plen, m.sec_count[GS_SEC_GRID_DIRECTORY], 0, plen, &r);
+}
+
+# new blob length (unpadded) into table entry, header and mount
+$fn:"gs_hot_blob_commit"(&[uint8] img, &GsMount m, uint64 blob_len) -> int64 {
+    $var: uint64 padded <- gs_round64(blob_len);
+    $var: uint64 cnt <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 tl <- 0;
+    $if (m.blob_off + padded > img.len) { $ret ERR_GS_DST_TOO_SMALL; }
+    gs_zero(img, m.blob_off + blob_len, padded - blob_len);
+    cnt <- gs_get_half(img, 26);
+    at <- gs_get_quad(img, 32) + GS_SECTION_ENTRY * (cnt - 1);
+    $if (gs_get_half(img, at) != GS_SEC_GRID_BLOB) { $ret ERR_GS_BAD_TABLE; }
+    gs_put_quad(img, at + 16, padded);
+    tl <- GS_SECTION_ENTRY * cnt;
+    gs_put_word(img, gs_get_quad(img, 32) + tl, gs_checksum(img[gs_get_quad(img, 32):gs_get_quad(img, 32) + tl]));
+    gs_put_quad(img, 48, m.blob_off + padded);
+    gs_put_word(img, 124, gs_checksum(img[0:124]));
+    m.blob_len <- padded; m.total_len <- m.blob_off + padded;
+    m.image <- img[0:m.total_len];
+    m.sec_len[GS_SEC_GRID_BLOB] <- padded;
+    $ret 0;
+}
+
+$fn:"gs_entry_at"(&GsMount m, uint64 col, uint64 g) -> uint64 {
+    $ret m.dir_off + GS_DIR_BYTES * gs_dir_index(gs_col_slot(m.colmask, col) - 1, m.grid_groups, g);
+}
+
+# appends a frame to the blob; returns its blob relative position
+$fn:"gs_append_frame"(&[uint8] img, &GsMount m, &[uint8] frame, &uint64 rel) -> int64 {
+    $var: uint64 at <- gs_round64(m.blob_len);
+    $if (m.blob_off + at + frame.len + 64 > img.len) { $ret ERR_GS_DST_TOO_SMALL; }
+    gs_copy(img, m.blob_off + at, frame, 0, frame.len);
+    gs_zero(img, m.blob_off + m.blob_len, at - m.blob_len);
+    *rel <- at;
+    $ret gs_hot_blob_commit(img, m, at + frame.len);
+}
+
+# raw payload of the first `take` rows of a decoded group (buf, view) into out[off..]; returns the payload length
+$fn:"gs_prefix_payload"(&[uint8] buf, &GsGroupView v, uint64 take, &[uint8] out, uint64 off) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 bytes <- gs_get_word(buf, v.base + 4 * (take - 1));
+    $while (i < take) { gs_put_word(out, off + 4 * i, gs_get_word(buf, v.base + 4 * i)); i += 1; }
+    gs_copy(out, off + 4 * take, buf, v.base + 4 * v.n, bytes);
+    $ret 4 * take + bytes;
+}
+
+$fn:"gs_prefix_equal"(&[uint8] ba, &GsGroupView va, &[uint8] bb, &GsGroupView vb, uint64 take) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 bytes <- 0;
+    $if (va.n < take || vb.n < take) { $ret false; }
+    $while (i < take) { $if (gs_get_word(ba, va.base + 4 * i) != gs_get_word(bb, vb.base + 4 * i)) { $ret false; } i += 1; }
+    bytes <- gs_get_word(ba, va.base + 4 * (take - 1));
+    $ret gs_same(ba, va.base + 4 * va.n, bb, vb.base + 4 * vb.n, bytes);
+}
+
+$fn:"gs_paired"(&GsMount m, &GsMount cold) -> bool {
+    $ret m.kind == GS_KIND_HOT && cold.kind == GS_KIND_COLD && m.source_fnv == cold.source_fnv && m.source_len == cold.source_len && m.rows_entry == cold.rows_entry && m.domains == cold.domains && m.sets == cold.sets;
+}
+
+# the decoded view of a group of a mount: buffer selection by view.in_scratch
+$fn:"gs_load_frame"(&GsMount m, uint64 col, uint64 g, &[uint8] scratch, &GsGroupView v, &uint64 foff, &uint64 flen) -> int64 {
+    $var: int64 st <- gs_group_frame(m, col, g, foff, flen);
+    $if (st != 0) { $ret st; }
+    $ret gs_group_load(m.image[*foff:*foff + *flen], scratch, gs_group_rows_of(m, g), v);
+}
+
+$fn:"gs_install_frame"(&[uint8] img, &GsMount m, uint64 at, &[uint8] frame, uint64 level, uint64 codec, uint64 raw_len) -> int64 {
+    $var: uint64 rel <- 0;
+    $var: int64 st <- gs_append_frame(img, m, frame, &rel);
+    $if (st != 0) { $ret st; }
+    gs_dir_set(img, at, rel, gs_dir_field(img, at, 1) + 1, level, gs_dir_field(img, at, 3) & 7, codec, raw_len, frame.len, gs_dir_field(img, at, 7), gs_dir_field(img, at, 8));
+    $ret gs_hot_seal(img, m);
+}
+
+$fn:"gs_demote_group"(&[uint8] img, &GsMount m, &GsMount cold, uint64 col, uint64 g, uint64 to_level) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 level <- 0;
+    $var: uint64 foff <- 0;
+    $var: uint64 flen <- 0;
+    $var: uint64 coff <- 0;
+    $var: uint64 clen <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 raw <- 0;
+    $var: GsGroupView vh;
+    $var: GsGroupView vc;
+    $var: CmpRes r;
+    $var: int64 st <- 0;
+    $if (m.kind != GS_KIND_HOT || (m.flags & GS_FLAG_APPENDABLE) == 0) { $ret ERR_GS_WRONG_KIND; }
+    $if (gs_col_slot(m.colmask, col) == 0 || g >= m.grid_groups) { $ret ERR_GS_RANGE; }
+    at <- gs_entry_at(m, col, g);
+    level <- gs_dir_field(img, at, 2);
+    n <- gs_group_rows_of(m, g);
+    $if (to_level == GS_LEVEL_PACKED) {
+        $if (level != GS_LEVEL_RAW) { $ret ERR_GS_TIER_STATE; }
+        st <- gs_load_frame(m, col, g, gs_mig_b[0:1050112], &vh, &foff, &flen);
+        $if (st != 0) { $ret st; }
+        st <- gs_group_pack(m.image[foff:foff + flen], gs_mig_a[0:1050112], &r);
+        $if (st != 0) { $ret st; }
+        $if (r.aux == 0) { $ret ERR_GS_TIER_STATE; }
+        raw <- gs_dir_field(img, at, 5);
+        gs_zero(img, foff, flen);
+        st <- gs_install_frame(img, m, at, gs_mig_a[0:r.n], GS_LEVEL_PACKED, r.aux, raw);
+        $ret st;
+    }
+    $if (to_level != GS_LEVEL_SWAPPED || level == GS_LEVEL_SWAPPED) { $ret ERR_GS_TIER_STATE; }
+    $if (gs_paired(m, cold) == false) { $ret ERR_GS_INCONSISTENT; }
+    st <- gs_load_frame(m, col, g, gs_mig_b[0:1050112], &vh, &foff, &flen);
+    $if (st != 0) { $ret st; }
+    st <- gs_load_frame(cold, col, g, gs_mig_c[0:1050112], &vc, &coff, &clen);
+    $if (st != 0) { $ret st; }
+    $var: bool same <- false;
+    $if (vh.in_scratch == 1 && vc.in_scratch == 1) { same <- gs_prefix_equal(gs_mig_b[0:1050112], &vh, gs_mig_c[0:1050112], &vc, n); }
+    $if (vh.in_scratch == 1 && vc.in_scratch == 0) { same <- gs_prefix_equal(gs_mig_b[0:1050112], &vh, cold.image[coff:coff + clen], &vc, n); }
+    $if (vh.in_scratch == 0 && vc.in_scratch == 1) { same <- gs_prefix_equal(m.image[foff:foff + flen], &vh, gs_mig_c[0:1050112], &vc, n); }
+    $if (vh.in_scratch == 0 && vc.in_scratch == 0) { same <- gs_prefix_equal(m.image[foff:foff + flen], &vh, cold.image[coff:coff + clen], &vc, n); }
+    $if (same == false) { $ret ERR_GS_INCONSISTENT; }
+    gs_zero(img, foff, flen);
+    gs_dir_set(img, at, 0, gs_dir_field(img, at, 1) + 1, GS_LEVEL_SWAPPED, (gs_dir_field(img, at, 3) & 7) | GS_DF_SCRUBBED, 0, gs_dir_field(img, at, 5), 0, gs_dir_field(img, at, 7), gs_dir_field(img, at, 8));
+    $ret gs_hot_seal(img, m);
+}
+
+$fn:"gs_promote_group"(&[uint8] img, &GsMount m, &GsMount cold, uint64 col, uint64 g, uint64 to_level) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 level <- 0;
+    $var: uint64 foff <- 0;
+    $var: uint64 flen <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 plen <- 0;
+    $var: uint64 total <- 0;
+    $var: GsGroupView v;
+    $var: CmpRes r;
+    $var: int64 st <- 0;
+    $if (m.kind != GS_KIND_HOT || (m.flags & GS_FLAG_APPENDABLE) == 0) { $ret ERR_GS_WRONG_KIND; }
+    $if (gs_col_slot(m.colmask, col) == 0 || g >= m.grid_groups) { $ret ERR_GS_RANGE; }
+    $if (to_level != GS_LEVEL_RAW && to_level != GS_LEVEL_PACKED) { $ret ERR_GS_TIER_STATE; }
+    at <- gs_entry_at(m, col, g);
+    level <- gs_dir_field(img, at, 2);
+    n <- gs_group_rows_of(m, g);
+    $if (level == GS_LEVEL_SWAPPED) {
+        $if (gs_paired(m, cold) == false) { $ret ERR_GS_INCONSISTENT; }
+        st <- gs_load_frame(cold, col, g, gs_mig_c[0:1050112], &v, &foff, &flen);
+        $if (st != 0) { $ret st; }
+        $if (v.in_scratch == 1) { plen <- gs_prefix_payload(gs_mig_c[0:1050112], &v, n, gs_mig_a[0:1050112], GS_FRAME_HEAD); }
+        $else { plen <- gs_prefix_payload(cold.image[foff:foff + flen], &v, n, gs_mig_a[0:1050112], GS_FRAME_HEAD); }
+    } $else $if (level == GS_LEVEL_PACKED && to_level == GS_LEVEL_RAW) {
+        st <- gs_load_frame(m, col, g, gs_mig_c[0:1050112], &v, &foff, &flen);
+        $if (st != 0) { $ret st; }
+        plen <- gs_prefix_payload(gs_mig_c[0:1050112], &v, n, gs_mig_a[0:1050112], GS_FRAME_HEAD);
+        gs_zero(img, foff, flen);
+    } $else { $ret ERR_GS_TIER_STATE; }
+    total <- GS_FRAME_HEAD + plen + GS_FRAME_TAIL;
+    st <- cmp_frame_seal(gs_mig_a[0:total], 0, 255, 1, plen, n, 0, plen, &r);
+    $if (st != 0) { $ret st; }
+    $if (to_level == GS_LEVEL_PACKED) {
+        st <- gs_group_pack(gs_mig_a[0:total], gs_mig_b[0:1050112], &r);
+        $if (st != 0) { $ret st; }
+        $if (r.aux != 0) { $ret gs_install_frame(img, m, at, gs_mig_b[0:r.n], GS_LEVEL_PACKED, r.aux, plen); }
+    }
+    $ret gs_install_frame(img, m, at, gs_mig_a[0:total], GS_LEVEL_RAW, 0, plen);
+}
+
+$fn:"gs_hot_compact"(&[uint8] src, &GsMount m, &[uint8] dst, &uint64 len) -> int64 {
+    $var: uint64 e <- 0;
+    $var: uint64 total <- m.grid_cols * m.grid_groups;
+    $var: uint64 at <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 fr <- 0;
+    $var: uint64 fl <- 0;
+    $var: uint64 cnt <- gs_get_half(src, 26);
+    $var: uint64 tb <- gs_get_quad(src, 32);
+    $var: uint64 start <- 0;
+    $var: uint64 plen <- 0;
+    $var: CmpRes r;
+    $var: int64 st <- 0;
+    $if (m.kind != GS_KIND_HOT) { $ret ERR_GS_WRONG_KIND; }
+    $if (dst.len < m.blob_off) { $ret ERR_GS_DST_TOO_SMALL; }
+    gs_copy(dst, 0, src, 0, m.blob_off);
+    $while (e < total) {
+        at <- m.dir_off + GS_DIR_BYTES * e;
+        $if (gs_dir_field(src, at, 2) != GS_LEVEL_SWAPPED) {
+            fr <- gs_dir_field(src, at, 0); fl <- gs_dir_field(src, at, 6);
+            $if (m.blob_off + pos + fl + 64 > dst.len) { $ret ERR_GS_DST_TOO_SMALL; }
+            gs_copy(dst, m.blob_off + pos, src, m.blob_off + fr, fl);
+            gs_dir_set(dst, at, pos, gs_dir_field(src, at, 1), gs_dir_field(src, at, 2), gs_dir_field(src, at, 3), gs_dir_field(src, at, 4), gs_dir_field(src, at, 5), fl, gs_dir_field(src, at, 7), gs_dir_field(src, at, 8));
+            pos <- gs_round64(pos + fl);
+        }
+        e += 1;
+    }
+    # padding between frames is zero: clear the gaps
+    e <- 0;
+    $while (e < total) {
+        at <- m.dir_off + GS_DIR_BYTES * e;
+        $if (gs_dir_field(dst, at, 2) != GS_LEVEL_SWAPPED) {
+            fr <- gs_dir_field(dst, at, 0); fl <- gs_dir_field(dst, at, 6);
+            gs_zero(dst, m.blob_off + fr + fl, gs_round64(fl) - fl);
+        }
+        e += 1;
+    }
+    gs_put_quad(dst, tb + GS_SECTION_ENTRY * (cnt - 1) + 16, pos);
+    gs_put_word(dst, tb + GS_SECTION_ENTRY * cnt, gs_checksum(dst[tb:tb + GS_SECTION_ENTRY * cnt]));
+    gs_put_quad(dst, 48, m.blob_off + pos);
+    gs_put_word(dst, 124, gs_checksum(dst[0:124]));
+
+    start <- m.dir_off - GS_FRAME_HEAD;
+    plen <- m.sec_len[GS_SEC_GRID_DIRECTORY];
+    st <- cmp_frame_seal(dst[start:start + GS_FRAME_HEAD + plen + GS_FRAME_TAIL], 0, 255, 1, plen, m.sec_count[GS_SEC_GRID_DIRECTORY], 0, plen, &r);
+    $if (st != 0) { $ret st; }
+    *len <- m.blob_off + pos;
+    $ret 0;
+}
+
+$fn:"gs_sweep"(&[uint8] img, &GsMount m, &GsMount cold, bool have_cold, &CmpTierPolicy pol, uint64 window, uint64 window_ms, uint64 pressure_pm, &[uint64] stats) -> int64 {
+    $var: uint64 col <- 1;
+    $var: uint64 g <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 level <- 0;
+    $var: uint64 target <- 0;
+    $var: uint64 idle <- 0;
+    $var: uint64 heat <- 0;
+    $var: uint64 hw <- 0;
+    $var: int64 st <- 0;
+    stats[0] <- 0; stats[1] <- 0; stats[2] <- 0; stats[3] <- 0;
+    $while (col <= GS_NCOLS) {
+        $if (gs_col_in(m.colmask, col)) {
+            g <- 0;
+            $while (g < m.grid_groups) {
+                at <- gs_entry_at(m, col, g);
+                level <- gs_dir_field(img, at, 2);
+                heat <- gs_dir_field(img, at, 7);
+                idle <- ((window - gs_dir_field(img, at, 8)) & 0xFFFF) * window_ms;
+                hw <- 0;
+                $if (heat > 0 && idle <= window_ms) { hw <- 2; }
+                target <- gs_decide_level(pol, level, gs_dir_field(img, at, 3), pressure_pm, idle, heat, hw, gs_hot_free(img, m) > 1100000);
+                $if (target == GS_LEVEL_SWAPPED && have_cold == false) { target <- level; }
+                $if (level == GS_LEVEL_SWAPPED && have_cold == false) { target <- level; }
+                st <- 0;
+                $if (target == level) { stats[3] += 1; }
+                $else $if (target == GS_LEVEL_SWAPPED) {
+                    $if (level == GS_LEVEL_RAW) { st <- gs_demote_group(img, m, cold, col, g, GS_LEVEL_PACKED); $if (st == 0) { stats[0] += 1; } }
+                    st <- gs_demote_group(img, m, cold, col, g, GS_LEVEL_SWAPPED);
+                    $if (st == 0) { stats[1] += 1; }
+                }
+                $else $if (target == GS_LEVEL_PACKED && level == GS_LEVEL_RAW) { st <- gs_demote_group(img, m, cold, col, g, GS_LEVEL_PACKED); $if (st == 0) { stats[0] += 1; } }
+                $else { st <- gs_promote_group(img, m, cold, col, g, target); $if (st == 0) { stats[2] += 1; } }
+                $if (st != 0 && st != ERR_GS_TIER_STATE) { $ret st; }
+                g += 1;
+            }
+        }
+        col += 1;
+    }
+    $ret gs_hot_seal(img, m);
+}

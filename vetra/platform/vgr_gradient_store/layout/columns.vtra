@@ -1,0 +1,31 @@
+$lang: 8;
+# columns.vtra : the 44 columns of the source and the masks of the grids.
+#   gs_header_line_ok(&[uint8] line) -> bool       the line equals the expected header of the source (names of section 2 of the document)
+#   gs_col_slot(colmask, col) -> rank of the column (1 based) among the set bits of colmask, 0 when the column is not in the mask
+#   gs_col_in(colmask, col) -> bool                 gs_col_hot(col) -> bool: the column is in the hot grid mask
+$import: ./codes;
+$import: ./bytes;
+
+$fn:"gs_header_text"() -> str {
+    $ret "pid_hex,pid,word32_hex,bank,block,in_overflow,domain,ordinal,part_no,part,chapter_no,chapter,group_no,group,kind,expression,derivative,key32,source_line,domain_name,domain_first_block,domain_blocks,domain_capacity,domain_assigned,domain_free,pattern_kind,confidence,head,arity,flat_regex,flat_chain,text_regex,name_regex,sample,selftests,set_flat,set_chain,set_text,set_name,set_name_weak,vetra_segments,vetra_derivative_segment,vbf_hex_segments,vbf_hex_derivative";
+}
+
+$fn:"gs_header_line_ok"(&[uint8] line) -> bool {
+    $var: str t <- gs_header_text();
+    $var: uint64 i <- 0;
+    $if (line.len != t.len) { $ret false; }
+    $while (i < t.len) { $if (line[i] != t[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"gs_col_in"(uint64 colmask, uint64 col) -> bool {
+    $if (col < 1 || col > GS_NCOLS) { $ret false; }
+    $ret ((colmask >&s (col - 1)) & 1) != 0;
+}
+
+$fn:"gs_col_slot"(uint64 colmask, uint64 col) -> uint64 {
+    $if (gs_col_in(colmask, col) == false) { $ret 0; }
+    $ret gs_popcount(colmask & ((1 <&s (col - 1)) - 1)) + 1;
+}
+
+$fn:"gs_col_hot"(uint64 col) -> bool { $ret gs_col_in(GS_HOT_COLMASK, col); }

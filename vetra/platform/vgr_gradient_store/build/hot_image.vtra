@@ -1,0 +1,115 @@
+$lang: 8;
+# hot_image.vtra and cold_image.vtra functions: the two store builders (sections 7 and 8 of the document).
+#   gs_build_hot(&GsBuild b, &[uint8] dst, &CmpRes r) -> status                 r.n = image length; gs_build_prepare must have succeeded
+#   gs_build_cold(&GsBuild b, &[uint8] dst, bool pack, &CmpRes r) -> status     pack: use packed group frames when smaller
+#   gs_build_size_hint(uint64 source_len) -> bytes that always suffice for either image
+$import: $vvm::compression;
+$import: ../layout;
+$import: ../csv;
+$import: ../tables;
+$import: ../grid;
+$import: ./grid_blob;
+
+$fn:"gs_build_size_hint"(uint64 source_len) -> uint64 { $ret source_len + 16777216; }
+
+$fn:"gs_header_line_put"(&GsImgW w, &GsStage s) -> int64 {
+    $var: uint64 po <- 0;
+    $var: int64 st <- gs_img_frame_begin(w, GS_SEC_HEADER_LINE, 1, s.header_len, &po);
+    $if (st != 0) { $ret st; }
+    gs_copy(w.dst, po, s.src, 0, s.header_len);
+    $ret gs_img_frame_end(w);
+}
+
+$fn:"gs_header_fill"(&GsHeader h, &GsBuild b, uint64 kind, uint64 colmask, uint64 grid_rows, bool packed) {
+    h.kind <- kind; h.flags <- 0;
+    $if (b.st.canonical == 1) { h.flags <- h.flags | GS_FLAG_CANONICAL_QUOTE; }
+    $if (packed) { h.flags <- h.flags | GS_FLAG_PACKED; }
+    h.rows_entry <- b.st.rows_entry; h.domains <- b.st.domains; h.sets <- b.st.sets;
+    h.rows_total <- b.st.rows_entry;
+    $if (kind == GS_KIND_COLD) { h.rows_total <- b.st.rows_entry + b.st.domains + b.st.sets; h.align <- GS_ALIGN_COLD; }
+    $if (kind == GS_KIND_HOT) { h.flags <- h.flags | GS_FLAG_APPENDABLE; h.align <- GS_ALIGN_HOT; }
+    h.source_len <- b.st.src.len; h.source_fnv <- b.st.source_fnv; h.quote_mask <- b.st.quote_mask;
+    h.colmask <- colmask; h.grid_cols <- gs_popcount(colmask); h.grid_groups <- (grid_rows + GS_GROUP_ROWS - 1) // GS_GROUP_ROWS;
+    $ret;
+}
+
+$fn:"gs_build_hot"(&GsBuild b, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: GsImgW w;
+    $var: GsHeader h;
+    $var: uint64 groups <- (b.st.rows_entry + GS_GROUP_ROWS - 1) // GS_GROUP_ROWS;
+    $var: uint64 dir_po <- 0;
+    $var: uint64 dir_index <- 0;
+    $var: uint64 packed <- 0;
+    $var: int64 st <- gs_img_begin(&w, dst, GS_ALIGN_HOT, 19);
+    $if (st != 0) { $ret st; }
+    st <- gs_header_line_put(&w, &b.st);
+    $if (st != 0) { $ret st; }
+    st <- gs_img_frame_begin(&w, GS_SEC_GRID_DIRECTORY, groups * gs_popcount(GS_HOT_COLMASK), GS_DIR_BYTES * groups * gs_popcount(GS_HOT_COLMASK), &dir_po);
+    $if (st != 0) { $ret st; }
+    dir_index <- w.nsec - 1;
+    st <- gs_rows_put(&w, &b.st, &b.dm, &b.wk, b.patbits[0:8192]);
+    $if (st != 0) { $ret st; }
+    st <- gs_pid_tables_put(&w, &b.wk, b.st.rows_entry);
+    $if (st != 0) { $ret st; }
+    st <- gs_domains_put(&w, &b.dm, b.wk.domid, b.st.rows_entry);
+    $if (st != 0) { $ret st; }
+    st <- gs_key_index_put(&w, &b.wk, b.st.rows_entry);
+    $if (st != 0) { $ret st; }
+    st <- gs_heads_put(&w, &b.st, &b.wk);
+    $if (st != 0) { $ret st; }
+    st <- gs_enums_put(&w, &b.st, &b.wk);
+    $if (st != 0) { $ret st; }
+    st <- gs_shards_put(&w, &b.si);
+    $if (st != 0) { $ret st; }
+    st <- gs_sets_put(&w, &b.st, &b.si);
+    $if (st != 0) { $ret st; }
+    st <- gs_tree_branch_put(&w, &b.tr);
+    $if (st != 0) { $ret st; }
+    st <- gs_tree_leaf_put(&w, &b.st, &b.tr);
+    $if (st != 0) { $ret st; }
+    st <- gs_grid_put(b, &w, GS_HOT_COLMASK, b.st.rows_entry, dir_index, dir_po, false, &packed);
+    $if (st != 0) { $ret st; }
+    gs_header_fill(&h, b, GS_KIND_HOT, GS_HOT_COLMASK, b.st.rows_entry, false);
+    st <- gs_img_finish(&w, &h);
+    $if (st != 0) { $ret st; }
+    r.n <- w.pos; r.aux <- 0;
+    $ret 0;
+}
+
+$fn:"gs_build_cold"(&GsBuild b, &[uint8] dst, bool pack, &CmpRes r) -> int64 {
+    $var: GsImgW w;
+    $var: GsHeader h;
+    $var: uint64 rows <- b.st.rows_entry + b.st.domains + b.st.sets;
+    $var: uint64 groups <- (rows + GS_GROUP_ROWS - 1) // GS_GROUP_ROWS;
+    $var: uint64 dir_po <- 0;
+    $var: uint64 dir_index <- 0;
+    $var: uint64 packed <- 0;
+    $var: int64 st <- gs_img_begin(&w, dst, GS_ALIGN_COLD, 13);
+    $if (st != 0) { $ret st; }
+    st <- gs_header_line_put(&w, &b.st);
+    $if (st != 0) { $ret st; }
+    st <- gs_img_frame_begin(&w, GS_SEC_GRID_DIRECTORY, groups * GS_NCOLS, GS_DIR_BYTES * groups * GS_NCOLS, &dir_po);
+    $if (st != 0) { $ret st; }
+    dir_index <- w.nsec - 1;
+    st <- gs_pid_tables_put(&w, &b.wk, b.st.rows_entry);
+    $if (st != 0) { $ret st; }
+    st <- gs_domains_put(&w, &b.dm, b.wk.domid, b.st.rows_entry);
+    $if (st != 0) { $ret st; }
+    st <- gs_key_index_put(&w, &b.wk, b.st.rows_entry);
+    $if (st != 0) { $ret st; }
+    st <- gs_shards_put(&w, &b.si);
+    $if (st != 0) { $ret st; }
+    st <- gs_tree_branch_put(&w, &b.tr);
+    $if (st != 0) { $ret st; }
+    st <- gs_tree_names_put(&w, &b.st, &b.tr);
+    $if (st != 0) { $ret st; }
+    st <- gs_tree_leaf_put(&w, &b.st, &b.tr);
+    $if (st != 0) { $ret st; }
+    st <- gs_grid_put(b, &w, GS_COLD_COLMASK, rows, dir_index, dir_po, pack, &packed);
+    $if (st != 0) { $ret st; }
+    gs_header_fill(&h, b, GS_KIND_COLD, GS_COLD_COLMASK, rows, packed == 1);
+    st <- gs_img_finish(&w, &h);
+    $if (st != 0) { $ret st; }
+    r.n <- w.pos; r.aux <- 0;
+    $ret 0;
+}

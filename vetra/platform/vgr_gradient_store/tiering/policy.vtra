@@ -1,0 +1,43 @@
+$lang: 8;
+# policy.vtra : heat, pressure and the group level decision (section 15 of the document), over the policy of the compression engine.
+#   gs_pressure(used, budget) -> permille (0..1000, a zero budget is 1000)
+#   gs_touch(&[uint8] img, uint64 entry_at, uint64 window)        heat + 1 (saturating) and last_touch = window (mod 65536); the entry CRC is rewritten
+#   gs_decay(&[uint8] img, uint64 entry_at, uint64 window)        heat halved once per idle window (cmp_heat_decay) and last_touch = window
+#   gs_decide_level(&CmpTierPolicy p, uint64 level, uint64 flags, uint64 pressure_pm, uint64 idle_ms, uint64 heat, uint64 hot_windows, bool capacity_ok) -> target level (0 raw, 2 packed, 3 swapped)
+#   A swapped group with heat comes back (to raw when the pressure is below the begin threshold, else packed); the scan level of the engine does not exist for text groups and maps to packed or raw
+$import: $vvm::compression;
+$import: ../layout;
+$import: ../grid;
+
+$fn:"gs_pressure"(uint64 used, uint64 budget) -> uint64 {
+    $if (budget == 0 || used >= budget) { $ret 1000; }
+    $ret used * 1000 // budget;
+}
+
+$fn:"gs_touch"(&[uint8] img, uint64 at, uint64 window) {
+    gs_dir_set(img, at, gs_dir_field(img, at, 0), gs_dir_field(img, at, 1), gs_dir_field(img, at, 2), gs_dir_field(img, at, 3), gs_dir_field(img, at, 4), gs_dir_field(img, at, 5), gs_dir_field(img, at, 6), cmp_heat_hit(gs_dir_field(img, at, 7)), window & 0xFFFF);
+    $ret;
+}
+
+$fn:"gs_decay"(&[uint8] img, uint64 at, uint64 window) {
+    $var: uint64 idle <- (window - gs_dir_field(img, at, 8)) & 0xFFFF;
+    gs_dir_set(img, at, gs_dir_field(img, at, 0), gs_dir_field(img, at, 1), gs_dir_field(img, at, 2), gs_dir_field(img, at, 3), gs_dir_field(img, at, 4), gs_dir_field(img, at, 5), gs_dir_field(img, at, 6), cmp_heat_decay(gs_dir_field(img, at, 7), idle), window & 0xFFFF);
+    $ret;
+}
+
+$fn:"gs_decide_level"(&CmpTierPolicy p, uint64 level, uint64 flags, uint64 pressure_pm, uint64 idle_ms, uint64 heat, uint64 hot_windows, bool capacity_ok) -> uint64 {
+    $var: CmpRes r;
+    $var: uint64 t <- level;
+    $if (level == GS_LEVEL_SWAPPED) {
+        $if (heat > 0 && capacity_ok) {
+            $if (pressure_pm < p.begin_pm) { $ret GS_LEVEL_RAW; }
+            $ret GS_LEVEL_PACKED;
+        }
+        $ret GS_LEVEL_SWAPPED;
+    }
+    cmp_tier_decide(p, level, flags, pressure_pm, idle_ms, heat, hot_windows, 1000000000, false, capacity_ok, &r);
+    t <- r.n;
+    $if (level == GS_LEVEL_RAW && t == 1) { t <- GS_LEVEL_PACKED; }
+    $if (level == GS_LEVEL_PACKED && t == 1) { t <- GS_LEVEL_RAW; }
+    $ret t;
+}

@@ -1,0 +1,83 @@
+$lang: 8;
+# grid_blob.vtra : the shared state of a build and the grid writer (grid directory and grid blob of both stores).
+#   $struct:GsBuild { st dm wk si tr patbits fa fb }   declare `$static:`; gs_build_prepare fills it from the source
+#   gs_build_prepare(&GsBuild b, &[uint8] src, &[uint64] cells, &[uint64] mem) -> status   cells: rows * 44 words, mem: gs_work_words(rows_entry) words (rows from gs_stage_count_rows)
+#   gs_grid_put(&GsBuild b, &GsImgW w, uint64 colmask, uint64 grid_rows, uint64 dir_index, uint64 dir_po, bool pack, &uint64 packed) -> status
+#       builds every (column, group) frame, packs when asked (keeps the packed frame when it is smaller by the rule of 5.1), appends it to the blob, writes the directory entry, closes the blob and seals the directory section
+$import: $vvm::compression;
+$import: ../layout;
+$import: ../csv;
+$import: ../tables;
+$import: ../grid;
+
+$struct:GsBuild {
+    GsStage st; GsDomains dm; GsWork wk; GsSetsInfo si; GsTree tr; Arr[uint8:8192] patbits; Arr[uint8:1050112] fa; Arr[uint8:1050112] fb;
+}
+
+$fn:"gs_build_prepare"(&GsBuild b, &[uint8] src, &[uint64] cells, &[uint64] mem) -> int64 {
+    $var: int64 st <- 0;
+    gs_zero(b.patbits[0:8192], 0, 8192);
+    st <- gs_stage_build(&b.st, src, cells);
+    $if (st != 0) { $ret st; }
+    st <- gs_domains_parse(&b.st, &b.dm);
+    $if (st != 0) { $ret st; }
+    st <- gs_work_init(&b.wk, mem, b.st.rows_entry);
+    $if (st != 0) { $ret st; }
+    st <- gs_rows_derive(&b.st, &b.dm, &b.wk);
+    $if (st != 0) { $ret st; }
+    st <- gs_prepare_symbols(&b.st, &b.wk);
+    $if (st != 0) { $ret st; }
+    st <- gs_sets_measure(&b.st, &b.si, b.patbits[0:8192]);
+    $if (st != 0) { $ret st; }
+    $ret gs_tree_measure(&b.st, &b.tr);
+}
+
+$fn:"gs_grid_put"(&GsBuild b, &GsImgW w, uint64 colmask, uint64 grid_rows, uint64 dir_index, uint64 dir_po, bool pack, &uint64 packed) -> int64 {
+    $var: uint64 groups <- (grid_rows + GS_GROUP_ROWS - 1) // GS_GROUP_ROWS;
+    $var: uint64 col <- 1;
+    $var: uint64 slot <- 0;
+    $var: uint64 g <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 rel <- 0;
+    $var: uint64 raw_len <- 0;
+    $var: CmpRes r;
+    $var: CmpRes pr;
+    $var: int64 st <- gs_img_blob_begin(w, groups * gs_popcount(colmask));
+    $if (st != 0) { $ret st; }
+    gs_group_register_codecs();
+    *packed <- 0;
+    $while (col <= GS_NCOLS) {
+        $if (gs_col_in(colmask, col)) {
+            g <- 0;
+            $while (g < groups) {
+                n <- GS_GROUP_ROWS;
+                $if (grid_rows - g * GS_GROUP_ROWS < n) { n <- grid_rows - g * GS_GROUP_ROWS; }
+                st <- gs_group_build(&b.st, col, g * GS_GROUP_ROWS, n, b.fa[0:1050112], &r);
+                $if (st != 0) { $ret st; }
+                raw_len <- r.n - GS_FRAME_HEAD - GS_FRAME_TAIL;
+                rel <- ((w.blob_len + 63) >&s 6) <&s 6;
+                pr.n <- 0; pr.aux <- 0;
+                $if (pack) {
+                    st <- gs_group_pack(b.fa[0:r.n], b.fb[0:1050112], &pr);
+                    $if (st != 0) { $ret st; }
+                }
+                $if (pr.aux != 0) {
+                    st <- gs_img_blob_put(w, b.fb[0:pr.n]);
+                    $if (st != 0) { $ret st; }
+                    gs_dir_set(w.dst, dir_po + GS_DIR_BYTES * gs_dir_index(slot, groups, g), rel, 1, GS_LEVEL_PACKED, 0, pr.aux, raw_len, pr.n, 0, 0);
+                    *packed <- 1;
+                } $else {
+                    st <- gs_img_blob_put(w, b.fa[0:r.n]);
+                    $if (st != 0) { $ret st; }
+                    gs_dir_set(w.dst, dir_po + GS_DIR_BYTES * gs_dir_index(slot, groups, g), rel, 1, GS_LEVEL_RAW, 0, 0, raw_len, r.n, 0, 0);
+                }
+                g += 1;
+            }
+            slot += 1;
+        }
+        col += 1;
+    }
+    st <- gs_img_blob_end(w);
+    $if (st != 0) { $ret st; }
+    $ret gs_img_seal(w, dir_index);
+}

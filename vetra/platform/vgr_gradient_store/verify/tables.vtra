@@ -1,0 +1,294 @@
+$lang: 8;
+# tables.vtra : typed table checks of a mounted image (section 22 of the document).
+#   gs_verify_tables(&GsMount m, &[uint8] scratch, &[uint8] work) -> status      hot: every typed table against the rows and against each other; cold: id tables, key index and tree tables against the cells
+#   gs_verify_deep(&GsMount m, &[uint8] scratch, &[uint8] work) -> status        gs_verify_sections then gs_verify_tables
+#   work: gs_verify_work_bytes(m) bytes; scratch: 1,049,088 bytes
+$import: ../layout;
+$import: ../tables;
+$import: ../mount;
+$import: ../lookup;
+
+$fn:"gs_str_less"(&GsMount m, uint64 secid, uint64 i, uint64 j) -> bool {
+    $var: uint64 oa <- 0;
+    $var: uint64 la <- 0;
+    $var: uint64 ob <- 0;
+    $var: uint64 lb <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    gs_strtab_get(m.image, m.sec_off[secid], m.sec_len[secid], i, &oa, &la);
+    gs_strtab_get(m.image, m.sec_off[secid], m.sec_len[secid], j, &ob, &lb);
+    n <- la;
+    $if (lb < n) { n <- lb; }
+    $while (k < n) {
+        $if (m.image[oa + k] < m.image[ob + k]) { $ret true; }
+        $if (m.image[oa + k] > m.image[ob + k]) { $ret false; }
+        k += 1;
+    }
+    $ret la < lb;
+}
+
+$fn:"gs_verify_hot_rows"(&GsMount m, &[uint8] work) -> int64 {
+    $var: uint64 R <- m.rows_entry;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 word <- 0;
+    $var: uint64 pid <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 flags <- 0;
+    $var: uint64 ov <- 0;
+    $var: uint64 tag <- 0;
+    $var: uint64 enums <- m.sec_count[GS_SEC_ENUMS];
+    $var: GsRowRec a;
+    $var: int64 st <- 0;
+    $while (i < R) {
+        st <- gs_row_get(m, i, &a);
+        $if (st != 0) { $ret st; }
+        at <- m.sec_off[GS_SEC_ROWS] + GS_ROW_BYTES * i;
+        pid <- a.word & 0xFFFF;
+        ov <- 0;
+        $if (pid >= 0xF000) { ov <- 1; }
+        $if (a.ordinal != i || a.pid != pid || (a.word >&s 16) == 0xFFFF || a.head_sym >= m.heads || a.domain >= m.domains || a.kind > 1 || a.pattern_kind >= enums || a.confidence > 2) { $ret ERR_GS_INCONSISTENT; }
+        $if (a.block != (pid >&s 8) || a.flags > 15 || (a.flags & 1) != ov) { $ret ERR_GS_INCONSISTENT; }
+        $if (!(a.tag <= 4 || a.tag == 255) || gs_is_zero(m.image, at + 28, 4) == false) { $ret ERR_GS_INCONSISTENT; }
+        st <- gs_find_word(m, a.word, &row);
+        $if (st != 0 || row != i) { $ret ERR_GS_INCONSISTENT; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"gs_verify_indexes"(&GsMount m, &[uint8] work) -> int64 {
+    $var: uint64 R <- m.rows_entry;
+    $var: uint64 i <- 0;
+    $var: uint64 key <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 pk <- 0;
+    $var: uint64 pr <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 pw <- 0;
+    $var: GsRowRec a;
+    $var: int64 st <- 0;
+    gs_zero(work, 0, R // 8 + 1);
+    $while (i < R) {
+        gs_key_at(m, i, &key, &row);
+        $if (row >= R) { $ret ERR_GS_INCONSISTENT; }
+        $if (i > 0 && (key < pk || (key == pk && row <= pr))) { $ret ERR_GS_INCONSISTENT; }
+        $if ((((work[row >&s 3] as uint64) >&s (row & 7)) & 1) != 0) { $ret ERR_GS_INCONSISTENT; }
+        work[row >&s 3] <- ((work[row >&s 3] as uint64) | (1 <&s (row & 7))) as uint8;
+        $if (m.kind == GS_KIND_HOT) {
+            st <- gs_row_get(m, row, &a);
+            $if (st != 0 || a.key != key) { $ret ERR_GS_INCONSISTENT; }
+        }
+        pk <- key; pr <- row;
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 65536) {
+        v <- gs_get_word(m.image, m.sec_off[GS_SEC_PID_ROW] + 4 * i);
+        $if (v != GS_NONE) {
+            $if (v >= R) { $ret ERR_GS_INCONSISTENT; }
+            $if (m.kind == GS_KIND_HOT) {
+                st <- gs_row_get(m, v, &a);
+                $if (st != 0 || a.word != i) { $ret ERR_GS_INCONSISTENT; }
+            }
+        }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < m.sec_count[GS_SEC_PID_OVER]) {
+        w <- gs_get_word(m.image, m.sec_off[GS_SEC_PID_OVER] + 8 * i);
+        v <- gs_get_word(m.image, m.sec_off[GS_SEC_PID_OVER] + 8 * i + 4);
+        $if ((w >&s 16) == 0 || (w >&s 16) == 0xFFFF || v >= R || (i > 0 && w <= pw)) { $ret ERR_GS_INCONSISTENT; }
+        $if (m.kind == GS_KIND_HOT) {
+            st <- gs_row_get(m, v, &a);
+            $if (st != 0 || a.word != w) { $ret ERR_GS_INCONSISTENT; }
+        }
+        pw <- w;
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"gs_verify_runs"(&GsMount m, uint64 secid, uint64 groups, bool by_head, &[uint8] scratch) -> int64 {
+    $var: Arr[uint8:64] cellbuf;
+    $var: Arr[uint8:16] codebuf;
+    $var: uint64 cl <- 0;
+    $var: uint64 dl <- 0;
+    $var: uint64 base <- m.sec_off[secid];
+    $var: uint64 R <- m.rows_entry;
+    $var: uint64 g <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 want <- 0;
+    $var: GsRowRec rec;
+    $var: int64 st <- 0;
+    $if (gs_get_word(m.image, base) != 0 || gs_get_word(m.image, base + 4 * groups) != R) { $ret ERR_GS_INCONSISTENT; }
+    $while (g < groups) {
+        a <- gs_get_word(m.image, base + 4 * g); b <- gs_get_word(m.image, base + 4 * (g + 1));
+        $if (b < a || b > R) { $ret ERR_GS_INCONSISTENT; }
+        k <- a;
+        $while (k < b) {
+            row <- gs_get_word(m.image, base + 4 * (groups + 1) + 4 * k);
+            $if (row >= R || (k > a && row <= prev)) { $ret ERR_GS_INCONSISTENT; }
+            $if (m.kind == GS_KIND_HOT) {
+                st <- gs_row_get(m, row, &rec);
+                $if (st != 0) { $ret st; }
+                want <- rec.domain;
+                $if (by_head) { want <- rec.head_sym; }
+                $if (want != g) { $ret ERR_GS_INCONSISTENT; }
+            } $else {
+                st <- gs_cell_copy(m, row, GS_COL_DOMAIN, scratch, cellbuf[0:64], &cl);
+                $if (st != 0) { $ret st; }
+                st <- gs_domain_code(m, g, codebuf[0:16], &dl);
+                $if (st != 0 || cl != dl || gs_same(cellbuf[0:64], 0, codebuf[0:16], 0, cl) == false) { $ret ERR_GS_INCONSISTENT; }
+            }
+            prev <- row;
+            k += 1;
+        }
+        g += 1;
+    }
+    $ret 0;
+}
+
+$fn:"gs_verify_domains"(&GsMount m, &[uint8] scratch) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 sum <- 0;
+    $var: GsDomainRec d;
+    $var: int64 st <- 0;
+    $while (i < m.domains) {
+        st <- gs_domain_get(m, i, &d);
+        $if (st != 0) { $ret st; }
+        $if (d.rows_start != sum || d.code_len == 0 || d.code_len > 15) { $ret ERR_GS_INCONSISTENT; }
+        $if (gs_is_zero(m.image, m.sec_off[GS_SEC_DOMAINS] + GS_DOMAIN_BYTES * i + 48, 16) == false) { $ret ERR_GS_INCONSISTENT; }
+        sum += d.entries;
+        i += 1;
+    }
+    $if (sum != m.rows_entry) { $ret ERR_GS_INCONSISTENT; }
+    $ret gs_verify_runs(m, GS_SEC_DOMAIN_ROWS, m.domains, false, scratch);
+}
+
+$fn:"gs_verify_sets"(&GsMount m) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 pidsum <- 0;
+    $var: uint64 pid <- 0;
+    $var: GsShardRec sh;
+    $var: GsSetRec s;
+    $var: Arr[uint8:16] nm;
+    $var: int64 st <- 0;
+    $while (i < m.sec_count[GS_SEC_SHARDS]) {
+        st <- gs_shard_get(m, i, &sh, nm[0:16]);
+        $if (st != 0) { $ret st; }
+        $if (sh.first_set != sum || sh.kind > 4 || sh.first_row != m.rows_entry + m.domains + sh.first_set || sh.count == 0 || sh.count > GS_MAX_SHARD_SETS) { $ret ERR_GS_INCONSISTENT; }
+        sum += sh.count;
+        i += 1;
+    }
+    $if (sum != m.sets) { $ret ERR_GS_INCONSISTENT; }
+    $if (m.kind == GS_KIND_COLD) { $ret 0; }
+    i <- 0;
+    $var: uint64 shard <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 begin <- 0;
+    $while (i < m.sets) {
+        st <- gs_set_get(m, i, &s);
+        $if (st != 0) { $ret st; }
+        gs_shard_get(m, s.shard, &sh, nm[0:16]);
+        $if (i < sh.first_set || i >= sh.first_set + sh.count || s.pid_first != pidsum) { $ret ERR_GS_INCONSISTENT; }
+        pidsum += s.pid_count;
+        i += 1;
+    }
+    $if (pidsum != m.sec_count[GS_SEC_SET_PIDS]) { $ret ERR_GS_INCONSISTENT; }
+    $ret 0;
+}
+
+$fn:"gs_verify_tree"(&GsMount m) -> int64 {
+    $var: uint64 b <- 0;
+    $var: uint64 expect <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 lb <- 0;
+    $var: GsBranchRec x;
+    $var: GsBranchRec p;
+    $var: int64 st <- gs_branch_get(m, 0, &x);
+    $if (st != 0 || x.leaf_lo != 0 || x.leaf_hi != m.rows_entry || x.parent != 0 || x.first_child != 1) { $ret ERR_GS_INCONSISTENT; }
+    b <- 1;
+    $while (b < m.branches) {
+        st <- gs_branch_get(m, b, &x);
+        $if (st != 0) { $ret st; }
+        $if (x.parent >= b || x.leaf_lo > x.leaf_hi || x.leaf_hi > m.rows_entry || x.meta_id != 0) { $ret ERR_GS_INCONSISTENT; }
+        gs_branch_get(m, x.parent, &p);
+        $if (x.leaf_lo < p.leaf_lo || x.leaf_hi > p.leaf_hi) { $ret ERR_GS_INCONSISTENT; }
+        $if (x.child_count != 0 && (x.first_child <= b || x.first_child + x.child_count > m.branches)) { $ret ERR_GS_INCONSISTENT; }
+        $if (x.child_count == 0) {
+            $if (x.leaf_lo != expect || x.leaf_hi <= x.leaf_lo) { $ret ERR_GS_INCONSISTENT; }
+            r <- x.leaf_lo;
+            $while (r < x.leaf_hi) {
+                st <- gs_leaf_branch(m, r, &lb);
+                $if (st != 0 || lb != b) { $ret ERR_GS_INCONSISTENT; }
+                r += 1;
+            }
+            expect <- x.leaf_hi;
+        }
+        b += 1;
+    }
+    $if (expect != m.rows_entry) { $ret ERR_GS_INCONSISTENT; }
+    $ret 0;
+}
+
+$fn:"gs_verify_cold_cells"(&GsMount m, &[uint8] scratch) -> int64 {
+    $var: uint64 row <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 key <- 0;
+    $var: uint64 r2 <- 0;
+    $var: Arr[uint8:64] cell;
+    $var: int64 st <- 0;
+    $while (row < m.rows_entry) {
+        st <- gs_cell_copy(m, row, GS_COL_WORD, scratch, cell[0:64], &len);
+        $if (st != 0) { $ret st; }
+        $if (gs_parse_hex(cell[0:64], 0, len, true, true, 8, &v) == false) { $ret ERR_GS_INCONSISTENT; }
+        st <- gs_find_word(m, v, &r2);
+        $if (st != 0 || r2 != row) { $ret ERR_GS_INCONSISTENT; }
+        st <- gs_cell_copy(m, row, GS_COL_KEY, scratch, cell[0:64], &len);
+        $if (st != 0 || gs_parse_hex(cell[0:64], 0, len, false, false, 8, &key) == false) { $ret ERR_GS_INCONSISTENT; }
+        st <- gs_find_key(m, key, &p, &len);
+        $if (st != 0) { $ret ERR_GS_INCONSISTENT; }
+        row += 1;
+    }
+    $ret 0;
+}
+
+$fn:"gs_verify_tables"(&GsMount m, &[uint8] scratch, &[uint8] work) -> int64 {
+    $var: int64 st <- 0;
+    $if (work.len < gs_verify_work_bytes(m)) { $ret ERR_GS_DST_TOO_SMALL; }
+    st <- gs_verify_indexes(m, work);
+    $if (st != 0) { $ret st; }
+    st <- gs_verify_domains(m, scratch);
+    $if (st != 0) { $ret st; }
+    st <- gs_verify_sets(m);
+    $if (st != 0) { $ret st; }
+    st <- gs_verify_tree(m);
+    $if (st != 0) { $ret st; }
+    $if (m.kind == GS_KIND_HOT) {
+        st <- gs_verify_hot_rows(m, work);
+        $if (st != 0) { $ret st; }
+        st <- gs_verify_runs(m, GS_SEC_HEAD_ROWS, m.heads, true, scratch);
+        $if (st != 0) { $ret st; }
+        $var: uint64 i <- 1;
+        $while (i < m.heads) { $if (gs_str_less(m, GS_SEC_HEADS, i - 1, i) == false) { $ret ERR_GS_INCONSISTENT; } i += 1; }
+        i <- 1;
+        $while (i < m.sec_count[GS_SEC_ENUMS]) { $if (gs_str_less(m, GS_SEC_ENUMS, i - 1, i) == false) { $ret ERR_GS_INCONSISTENT; } i += 1; }
+        $ret 0;
+    }
+    $ret gs_verify_cold_cells(m, scratch);
+}
+
+$fn:"gs_verify_deep"(&GsMount m, &[uint8] scratch, &[uint8] work) -> int64 {
+    $var: int64 st <- gs_verify_sections(m, scratch, work);
+    $if (st != 0) { $ret st; }
+    $ret gs_verify_tables(m, scratch, work);
+}

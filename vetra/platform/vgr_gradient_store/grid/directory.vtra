@@ -1,0 +1,36 @@
+$lang: 8;
+# directory.vtra : the grid directory (section 5.2 of the document), entries of the compression engine (cmp_dir_put, cmp_dir_ok).
+#   gs_dir_index(slot, groups, g) -> entry index (column major; slot is 0 based here)
+#   gs_dir_set(&[uint8] img, uint64 at, frame_ref, epoch, level, flags, codec, raw_len, frame_len, heat, last_touch)   writes and seals the entry at the absolute offset `at`
+#   gs_dir_check(&[uint8] img, uint64 at, uint64 blob_len, bool cold) -> status    rules of 5.2 for one entry (the frame alignment and bounds; the frame itself is not read)
+#   gs_dir_field(&[uint8] img, uint64 at, field)    fields of cmp_dir_field: 0 frame_ref 1 epoch 2 level 3 flags 4 codec 5 raw_len 6 frame_len 7 heat 8 last_touch
+$import: $vvm::compression;
+$import: ../layout;
+
+$fn:"gs_dir_index"(uint64 slot, uint64 groups, uint64 g) -> uint64 { $ret slot * groups + g; }
+
+$fn:"gs_dir_set"(&[uint8] img, uint64 at, uint64 frame_ref, uint64 epoch, uint64 level, uint64 flags, uint64 codec, uint64 raw_len, uint64 frame_len, uint64 heat, uint64 last_touch) {
+    cmp_dir_put(img, at, frame_ref, epoch, level, flags, codec, raw_len, frame_len, heat, last_touch);
+    $ret;
+}
+
+$fn:"gs_dir_field"(&[uint8] img, uint64 at, uint64 field) -> uint64 { $ret cmp_dir_field(img, at, field); }
+
+$fn:"gs_dir_check"(&[uint8] img, uint64 at, uint64 blob_len, bool cold) -> int64 {
+    $var: uint64 level <- 0;
+    $var: uint64 codec <- 0;
+    $var: uint64 fr <- 0;
+    $var: uint64 fl <- 0;
+    $if (cmp_dir_ok(img, at) == false) { $ret ERR_GS_BAD_DIRECTORY; }
+    level <- cmp_dir_field(img, at, 2); codec <- cmp_dir_field(img, at, 4);
+    fr <- cmp_dir_field(img, at, 0); fl <- cmp_dir_field(img, at, 6);
+    $if (level == GS_LEVEL_SWAPPED) {
+        $if (cold || fr != 0 || fl != 0) { $ret ERR_GS_BAD_DIRECTORY; }
+        $ret 0;
+    }
+    $if (level != GS_LEVEL_RAW && level != GS_LEVEL_PACKED) { $ret ERR_GS_BAD_DIRECTORY; }
+    $if ((level == GS_LEVEL_RAW) != (codec == 0)) { $ret ERR_GS_BAD_DIRECTORY; }
+    $if (fl < 28 || (fr & 63) != 0 || gs_bounded(fr, fl, blob_len) == false) { $ret ERR_GS_BAD_DIRECTORY; }
+    $if (cmp_dir_field(img, at, 5) > GS_MAX_GROUP_RAW) { $ret ERR_GS_BAD_DIRECTORY; }
+    $ret 0;
+}

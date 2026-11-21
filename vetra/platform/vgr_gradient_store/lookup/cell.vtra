@@ -1,0 +1,110 @@
+$lang: 8;
+# cell.vtra : reading cells of the grid of a mounted image (section 5.3 of the document).
+#   $struct:GsCellRef { src off len }   src 0: bytes of the image at off; src 1: bytes of the caller's scratch at off; src 2: bytes of the mount cache (gs_set_cache)
+#   gs_grid_rows_of(&GsMount m) -> rows of the grid    gs_group_rows_of(&GsMount m, g) -> rows in group g
+#   gs_group_frame(&GsMount m, col, g, &uint64 off, &uint64 len) -> status    absolute position of the frame in the image; ERR_GS_NOT_RESIDENT when swapped out, ERR_GS_RANGE for a column outside the grid or a group past the end
+#   gs_cell_get(&GsMount m, row, col, &[uint8] scratch, &GsCellRef c) -> status    scratch must hold the raw length of a packed group (up to 1,049,088 bytes)
+#   gs_cell_copy(&GsMount m, row, col, &[uint8] scratch, &[uint8] out, &uint64 len) -> status    ERR_GS_DST_TOO_SMALL when out is shorter than the cell
+#   gs_cell_bytes(&GsMount m, &[uint8] scratch, &GsCellRef c) -> the slice the reference points into (image or scratch)
+$import: ../layout;
+$import: ../grid;
+$import: ../mount;
+
+$struct:GsCellRef { uint64 src; uint64 off; uint64 len; }
+
+$fn:"gs_grid_rows_of"(&GsMount m) -> uint64 {
+    $if (m.kind == GS_KIND_HOT) { $ret m.rows_entry; }
+    $ret m.rows_total;
+}
+
+$fn:"gs_group_rows_of"(&GsMount m, uint64 g) -> uint64 {
+    $var: uint64 rows <- gs_grid_rows_of(m);
+    $if (g * GS_GROUP_ROWS >= rows) { $ret 0; }
+    $if (rows - g * GS_GROUP_ROWS < GS_GROUP_ROWS) { $ret rows - g * GS_GROUP_ROWS; }
+    $ret GS_GROUP_ROWS;
+}
+
+$fn:"gs_group_frame"(&GsMount m, uint64 col, uint64 g, &uint64 off, &uint64 len) -> int64 {
+    $var: uint64 slot <- gs_col_slot(m.colmask, col);
+    $var: uint64 at <- 0;
+    $if (slot == 0 || g >= m.grid_groups) { $ret ERR_GS_RANGE; }
+    at <- m.dir_off + GS_DIR_BYTES * gs_dir_index(slot - 1, m.grid_groups, g);
+    $if (gs_dir_field(m.image, at, 2) == GS_LEVEL_SWAPPED) { $ret ERR_GS_NOT_RESIDENT; }
+    *off <- m.blob_off + gs_dir_field(m.image, at, 0);
+    *len <- gs_dir_field(m.image, at, 6);
+    $ret 0;
+}
+
+$fn:"gs_cell_bytes"(&GsMount m, &[uint8] scratch, &GsCellRef c) -> &[uint8] {
+    $if (c.src == 1) { $ret scratch[c.off:c.off + c.len]; }
+    $if (c.src == 2) { $ret m.cache[c.off:c.off + c.len]; }
+    $ret m.image[c.off:c.off + c.len];
+}
+
+$fn:"gs_cell_get"(&GsMount m, uint64 row, uint64 col, &[uint8] scratch, &GsCellRef c) -> int64 {
+    $var: uint64 g <- row // GS_GROUP_ROWS;
+    $var: uint64 i <- row % GS_GROUP_ROWS;
+    $var: uint64 foff <- 0;
+    $var: uint64 flen <- 0;
+    $var: uint64 slot <- gs_col_slot(m.colmask, col);
+    $var: uint64 idx <- 0;
+    $var: uint64 coff <- 0;
+    $var: uint64 clen <- 0;
+    $var: uint64 level <- 0;
+    $var: bool cached <- false;
+    $var: GsGroupView v;
+    $var: int64 st <- 0;
+    $if (row >= gs_grid_rows_of(m) || slot == 0) { $ret ERR_GS_RANGE; }
+    st <- gs_group_frame(m, col, g, &foff, &flen);
+    $if (st != 0) { $ret st; }
+    idx <- gs_dir_index(slot - 1, m.grid_groups, g);
+    level <- gs_dir_field(m.image, m.dir_off + GS_DIR_BYTES * idx, 2);
+    $if (level == GS_LEVEL_RAW && m.use_verified == 1 && m.verified[idx] == 1) {
+        v.in_scratch <- 0; v.base <- GS_FRAME_HEAD; v.n <- gs_group_rows_of(m, g);
+        v.raw_len <- gs_dir_field(m.image, m.dir_off + GS_DIR_BYTES * idx, 5);
+    } $else $if (level == GS_LEVEL_PACKED && m.cache.len >= GS_MAX_GROUP_RAW) {
+        cached <- true;
+        $if (m.cache_idx != idx + 1) {
+            m.cache_idx <- 0;
+            st <- gs_group_load(m.image[foff:foff + flen], m.cache, gs_group_rows_of(m, g), &v);
+            $if (st != 0) { $ret st; }
+            m.cache_idx <- idx + 1;
+        } $else { v.in_scratch <- 1; v.base <- 0; v.n <- gs_group_rows_of(m, g); v.raw_len <- gs_dir_field(m.image, m.dir_off + GS_DIR_BYTES * idx, 5); }
+    } $else {
+        st <- gs_group_load(m.image[foff:foff + flen], scratch, gs_group_rows_of(m, g), &v);
+        $if (st != 0) { $ret st; }
+        $if (m.use_verified == 1) { m.verified[idx] <- 1; }
+    }
+    $if (cached) {
+        st <- gs_group_cell(m.cache, &v, i, &coff, &clen);
+        $if (st != 0) { $ret st; }
+        c.src <- 2; c.off <- coff; c.len <- clen;
+        $ret 0;
+    }
+    $if (v.in_scratch == 1) {
+        st <- gs_group_cell(scratch, &v, i, &coff, &clen);
+        $if (st != 0) { $ret st; }
+        c.src <- 1; c.off <- coff; c.len <- clen;
+        $ret 0;
+    }
+    st <- gs_group_cell(m.image[foff:foff + flen], &v, i, &coff, &clen);
+    $if (st != 0) { $ret st; }
+    c.src <- 0; c.off <- foff + coff; c.len <- clen;
+    $ret 0;
+}
+
+$fn:"gs_cell_copy"(&GsMount m, uint64 row, uint64 col, &[uint8] scratch, &[uint8] out, &uint64 len) -> int64 {
+    $var: GsCellRef c;
+    $var: uint64 i <- 0;
+    $var: int64 st <- gs_cell_get(m, row, col, scratch, &c);
+    $if (st != 0) { $ret st; }
+    $if (c.len > out.len) { $ret ERR_GS_DST_TOO_SMALL; }
+    $while (i < c.len) {
+        $if (c.src == 1) { out[i] <- scratch[c.off + i]; }
+        $else $if (c.src == 2) { out[i] <- m.cache[c.off + i]; }
+        $else { out[i] <- m.image[c.off + i]; }
+        i += 1;
+    }
+    *len <- c.len;
+    $ret 0;
+}

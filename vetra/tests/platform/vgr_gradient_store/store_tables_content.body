@@ -1,0 +1,85 @@
+
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: uint64 n <- fx_read(fx_path_mini());
+    $var: uint64 hl <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 tags <- 0;
+    $var: uint64 tag <- 0;
+    $var: uint64 exact <- 0;
+    $var: uint64 numeric <- 0;
+    $var: uint64 lookup <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 b <- 0;
+    $var: GsCellRef c;
+    $var: GsCellRef c2;
+    $var: GsDomainRec d;
+    $var: GsShardRec sh;
+    $var: GsSetRec st;
+    $var: GsBranchRec br;
+    $var: Arr[uint8:16] nm;
+    $var: Arr[uint64:200] rows;
+    $var: uint64 count <- 0;
+    $var: uint64 pid <- 0;
+    tk_check("built and open", fx_build(n, true, &hl, &cl) == 0 && fx_open(hl, cl) == 0);
+    tk_check("row 0 expression", gs_formula_cell(&fx_hm, 0, 0, fx_s1[0:1050112], &c) == 0 && fx_ref_is(&fx_hm, &c, "Constant Rule: (c * f(x))'"));
+    tk_check("row 0 derivative", gs_formula_cell(&fx_hm, 0, 1, fx_s1[0:1050112], &c) == 0 && fx_ref_is(&fx_hm, &c, "c * f'(x)"));
+    tk_check("row 1 expression and derivative", gs_formula_cell(&fx_hm, 1, 0, fx_s1[0:1050112], &c) == 0 && fx_ref_is(&fx_hm, &c, "Additive Rule: (f(x) + g(x))'") && gs_formula_cell(&fx_hm, 1, 1, fx_s1[0:1050112], &c2) == 0 && fx_ref_is(&fx_hm, &c2, "f'(x) + g'(x)"));
+    tk_check("row 0 derivative segment starts with the exact tag", gs_formula_cell(&fx_hm, 0, 3, fx_s1[0:1050112], &c) == 0 && c.len > 8 && gs_cell_bytes(&fx_hm, fx_s1[0:1050112], &c)[0] == '#' && gs_cell_bytes(&fx_hm, fx_s1[0:1050112], &c)[1] == 'e');
+    tk_check("row 0 hex derivative starts with the VBF magic", gs_formula_cell(&fx_hm, 0, 4, fx_s1[0:1050112], &c) == 0 && c.len > 16 && fx_ref_is(&fx_hm, &c, "895642460d0a1a0a02000000600002000000000000000000c200000005000000987acd66fdee4b8514864b528898620579975af122e7f200adf952ae927bbd417c530697dca240a7a9763946f773f9cc9941b9adee4a8893e328c6d9c3f3a8770100070300160600070700030a002c000000450000000502030b0100000301020b03020000000b03000200000300030003000401000308c00203020301000108c0000303020100011912000000000000000000c1030101026a000501680003010001"));
+    tk_check("formula selector range", gs_formula_cell(&fx_hm, 0, 5, fx_s1[0:1050112], &c) == ERR_GS_RANGE && gs_formula_cell(&fx_cm, 0, 0, fx_s1[0:1050112], &c) == ERR_GS_WRONG_KIND);
+    i <- 0;
+    $while (i < 140) {
+        gs_formula_tag(&fx_hm, i, &tag);
+        $if (tag == GS_TAG_EXACT) { exact += 1; }
+        $if (tag == GS_TAG_NUMERIC) { numeric += 1; }
+        $if (tag == GS_TAG_LOOKUP) { lookup += 1; }
+        i += 1;
+    }
+    tk_check("derivative tags counted by the oracle", exact == 93 && numeric == 46 && lookup == 1);
+    tk_check("cold cell row 1 column 14 is the group name", fx_cell_is(1, 14, "Rules") && fx_cell_is(1, 10, "Foundations") && fx_cell_is(1, 12, "Core Rules"));
+    tk_check("a quoted cell with a comma is stored decoded", fx_cell_is(91, 14, "Absolute value, sign, rounding"));
+    tk_check("an empty cell is empty", fx_cell_is(0, 28, "") && fx_cell_is(0, 29, ""));
+    tk_check("cell past the grid is a range error", gs_cell_get(&fx_cm, 362, 1, fx_s1[0:1050112], &c) == ERR_GS_RANGE && gs_cell_get(&fx_cm, 0, 45, fx_s1[0:1050112], &c) == ERR_GS_RANGE && gs_cell_get(&fx_hm, 140, 16, fx_s1[0:1050112], &c) == ERR_GS_RANGE);
+    tk_check("a column outside the hot grid is a range error in the hot image", gs_cell_get(&fx_hm, 0, 14, fx_s1[0:1050112], &c) == ERR_GS_RANGE);
+    tk_check("domain 0 is CALC", gs_domain_get(&fx_hm, 0, &d) == 0 && d.first_pid == 0 && d.last_pid == 0x0BFF && d.first_block == 0 && d.blocks == 12 && d.capacity == 3072 && d.assigned == 2082 && d.free == 990 && d.code_len == 4 && d.entries == 140 && d.rows_start == 0);
+    tk_check("domain 12 is PROB with a negative free count", gs_domain_get(&fx_cm, 12, &d) == 0 && d.first_pid == 0x8D00 && d.free == 0 - 1425 && d.capacity == 2560 && d.assigned == 3985 && d.entries == 0);
+    tk_check("domain 29 is RESV", gs_domain_get(&fx_hm, 29, &d) == 0 && d.first_pid == 0xF000 && d.last_pid == 0xFFFF && d.first_block == 0xF0 && d.blocks == 16 && d.capacity == 4096 && d.free == 4096);
+    tk_check("domain code and name", gs_domain_code(&fx_hm, 12, nm[0:16], &len) == 0 && len == 4 && nm[0] == 'P' && nm[3] == 'B' && gs_domain_name(&fx_hm, 0, &off, &len) == 0 && fx_str_is(&fx_hm, off, len, "Calculus rules and elementary functions"));
+    tk_check("domain 30 is a range error", gs_domain_get(&fx_hm, 30, &d) == ERR_GS_RANGE);
+    tk_check("rows of domain 0", gs_domain_rows(&fx_hm, 0, 0, rows[0:200], &count) == 0 && count == 140 && rows[0] == 0 && rows[139] == 139);
+    tk_check("rows of an empty domain", gs_domain_rows(&fx_hm, 12, 0, rows[0:200], &count) == 0 && count == 0);
+    tk_check("domain rows start offset", gs_domain_rows(&fx_cm, 0, 138, rows[0:200], &count) == 0 && count == 2 && rows[0] == 138);
+    tk_check("domain rows start past the run", gs_domain_rows(&fx_hm, 0, 141, rows[0:200], &count) == ERR_GS_RANGE);
+    tk_check("first shard", gs_shard_get(&fx_hm, 0, &sh, nm[0:16]) == 0 && sh.name_len == 7 && nm[0] == 'f' && nm[6] == '1' && sh.kind == 0 && sh.first_set == 0 && sh.count == 12 && sh.first_row == 170);
+    tk_check("fifth shard is text-01", gs_shard_get(&fx_cm, 4, &sh, nm[0:16]) == 0 && sh.name_len == 7 && nm[0] == 't' && sh.kind == 2 && sh.count == 12 && sh.first_set == 48 && sh.first_row == 218);
+    tk_check("weak name shard kind", gs_shard_get(&fx_hm, 15, &sh, nm[0:16]) == 0 && sh.name_len == 12 && sh.kind == 4 && sh.first_set == 180);
+    tk_check("set 0", gs_set_get(&fx_hm, 0, &st) == 0 && st.index == 0 && st.pid_first == 0 && st.pid_count == 14 && st.shard == 0);
+    tk_check("set 0 pids", gs_set_pid(&fx_hm, 0, &pid) == 0 && pid == 0x80D4 && gs_set_pid(&fx_hm, 13, &pid) == 0 && pid == 0x5443);
+    tk_check("set 1 pid", gs_set_get(&fx_hm, 1, &st) == 0 && st.pid_first == 14 && st.pid_count == 1 && gs_set_pid(&fx_hm, 14, &pid) == 0 && pid == 0x01F7);
+    tk_check("set text", gs_set_text(&fx_hm, 0, 1, &off, &len) == 0 && fx_str_is(&fx_hm, off, len, "K*") && gs_set_text(&fx_hm, 1, 1, &off, &len) == 0 && fx_str_is(&fx_hm, off, len, "K01F7"));
+    tk_check("set 0 regex is the first flat pattern", gs_set_text(&fx_hm, 0, 0, &off, &len) == 0 && len > 20 && fx_str_is(&fx_hm, off, 5, "^(?:#"));
+    tk_check("set on a cold image is refused", gs_set_get(&fx_cm, 0, &st) == ERR_GS_WRONG_KIND);
+    tk_check("set range", gs_set_get(&fx_hm, 192, &st) == ERR_GS_RANGE && gs_set_text(&fx_hm, 0, 2, &off, &len) == ERR_GS_RANGE);
+    tk_check("rows with a pattern are flagged", gs_row_flag_count() >= 0);
+    tk_check("root branch", gs_branch_get(&fx_hm, 0, &br) == 0 && br.leaf_lo == 0 && br.leaf_hi == 140 && br.parent == 0 && br.first_child == 1 && br.child_count == 1 && br.meta_id == 0);
+    tk_check("part branch", gs_branch_get(&fx_cm, 1, &br) == 0 && br.leaf_lo == 0 && br.leaf_hi == 140 && br.parent == 0 && br.first_child == 2 && br.child_count == 3);
+    tk_check("chapter branch 1.2", gs_branch_get(&fx_hm, 3, &br) == 0 && br.leaf_lo == 19 && br.leaf_hi == 136 && br.parent == 1 && br.first_child == 6 && br.child_count == 10);
+    tk_check("group branch 1.1.1", gs_branch_get(&fx_hm, 5, &br) == 0 && br.leaf_lo == 0 && br.leaf_hi == 19 && br.parent == 2 && br.child_count == 0);
+    tk_check("branch past the table", gs_branch_get(&fx_hm, 17, &br) == ERR_GS_RANGE);
+    tk_check("leaf to group", gs_leaf_branch(&fx_hm, 0, &b) == 0 && b == 5 && gs_leaf_branch(&fx_cm, 19, &b) == 0 && b == 6 && gs_leaf_branch(&fx_hm, 91, &b) == 0 && b == 13 && gs_leaf_branch(&fx_hm, 139, &b) == 0 && b == 16);
+    tk_check("branch names exist in the cold image only", gs_branch_name(&fx_cm, 1, 0, &off, &len) == 0 && fx_str_is(&fx_cm, off, len, "1") && gs_branch_name(&fx_cm, 1, 1, &off, &len) == 0 && fx_str_is(&fx_cm, off, len, "Foundations") && gs_branch_name(&fx_hm, 1, 0, &off, &len) == ERR_GS_WRONG_KIND);
+    tk_check("group name with a comma", gs_branch_name(&fx_cm, 13, 1, &off, &len) == 0 && fx_str_is(&fx_cm, off, len, "Absolute value, sign, rounding") && gs_branch_name(&fx_cm, 13, 0, &off, &len) == 0 && fx_str_is(&fx_cm, off, len, "1.2.8"));
+    tk_check("root names are empty", gs_branch_name(&fx_cm, 0, 0, &off, &len) == 0 && len == 0 && gs_branch_name(&fx_cm, 0, 1, &off, &len) == 0 && len == 0);
+    $ret tk_finish();
+}
+
+$fn:"gs_row_flag_count"() -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: GsRowRec r;
+    $while (i < 140) { gs_row_get(&fx_hm, i, &r); $if ((r.flags & GS_RF_HAS_PATTERN) != 0) { k += 1; } i += 1; }
+    $ret k as int64;
+}

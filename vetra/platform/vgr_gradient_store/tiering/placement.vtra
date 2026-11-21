@@ -1,0 +1,69 @@
+$lang: 8;
+# placement.vtra : the placement result of the stores from a capability record (section 14 of the document). A pure function of the record and the sizes; a missing capability falls back along the chain.
+#   $struct:GsPlacement { core_tier text_tier cold_tier cold_class core_bytes text_bytes cold_bytes device_image gpu_cache read_unit prefetch_groups prefer_packed }
+#   gs_place_sections(&[uint64] caps, uint64 core_bytes, uint64 text_bytes, uint64 cold_bytes, uint64 cache_budget, bool want_device, uint64 storage_class, &GsPlacement p) -> status
+#       caps: the record of platform/vvm/memory/capability (probed or injected; all zero is a valid "nothing known" host: everything goes to CPU RAM and the file); cache_budget: bytes of cache the caller allows the core (0 unknown)
+#   gs_tier_present(&[uint64] caps, tier) -> bool    tier 2 (CPU RAM) is always present
+#   gs_core_sizes(&GsMount m, &uint64 core_bytes, &uint64 text_bytes)    section sizes of a mounted hot image
+$import: $vvm::memory::capability;
+$import: ../layout;
+$import: ../mount;
+$import: ./probe;
+
+$struct:GsPlacement {
+    uint64 core_tier; uint64 text_tier; uint64 cold_tier; uint64 cold_class; uint64 core_bytes; uint64 text_bytes; uint64 cold_bytes; uint64 device_image; uint64 gpu_cache;
+    uint64 read_unit; uint64 prefetch_groups; uint64 prefer_packed;
+}
+
+$fn:"gs_tier_present"(&[uint64] caps, uint64 tier) -> bool {
+    $if (tier == 2) { $ret true; }
+    $if (caps.len <= CAP_TIER_MASK || tier > 5) { $ret false; }
+    $ret ((caps[CAP_TIER_MASK] >&s tier) & 1) != 0;
+}
+
+$fn:"gs_core_sizes"(&GsMount m, &uint64 core_bytes, &uint64 text_bytes) {
+    $var: uint64 id <- 1;
+    $var: uint64 c <- 0;
+    $var: uint64 t <- 0;
+    $while (id <= GS_SEC_LAST) {
+        $if (gs_sec_has(m, id)) {
+            $if (id == GS_SEC_GRID_BLOB || id == GS_SEC_GRID_DIRECTORY || id == GS_SEC_SETS || id == GS_SEC_SET_TEXT || id == GS_SEC_SET_PIDS) { t += m.sec_len[id]; }
+            $else { c += m.sec_len[id]; }
+        }
+        id += 1;
+    }
+    *core_bytes <- c; *text_bytes <- t;
+    $ret;
+}
+
+$fn:"gs_place_sections"(&[uint64] caps, uint64 core_bytes, uint64 text_bytes, uint64 cold_bytes, uint64 cache_budget, bool want_device, uint64 storage_class, &GsPlacement p) -> int64 {
+    $var: GsAccessRule ap;
+    $var: uint64 limit <- 0;
+    $var: uint64 gpus <- 0;
+    $var: uint64 zram <- 0;
+    $if (storage_class > 4) { $ret ERR_GS_RANGE; }
+    $if (caps.len > CAP_LIMIT_BYTES) { limit <- caps[CAP_LIMIT_BYTES]; }
+    $if (caps.len > CAP_GPU) { gpus <- caps[CAP_GPU]; }
+    $if (caps.len > CAP_ZRAM) { zram <- caps[CAP_ZRAM]; }
+    p.core_bytes <- core_bytes; p.text_bytes <- text_bytes; p.cold_bytes <- cold_bytes; p.cold_class <- storage_class;
+    p.device_image <- 0; p.gpu_cache <- 0;
+    # core: cache when it fits a quarter of the cache budget, device RAM for a device image, else CPU RAM
+    p.core_tier <- 2;
+    $if (cache_budget > 0 && core_bytes * 4 <= cache_budget && gs_tier_present(caps, 0)) { p.core_tier <- 0; }
+    $if (want_device && gpus > 0 && gs_tier_present(caps, 1)) {
+        p.device_image <- 1;
+        p.core_tier <- 1;
+        $if (cache_budget > 0 && core_bytes * 4 <= cache_budget) { p.gpu_cache <- 1; }
+    }
+    # text: CPU RAM unless the memory limit is below core plus text
+    p.text_tier <- 2;
+    $if (limit != 0 && limit != CAP_UNLIMITED && core_bytes + text_bytes > limit) {
+        $if (zram > 0 || gs_tier_present(caps, 4)) { p.text_tier <- 4; } $else { p.text_tier <- 5; }
+    }
+    # cold: cold RAM when the capability exists and the image fits 5 percent of the memory limit, else storage
+    p.cold_tier <- 5;
+    $if ((zram > 0 || gs_tier_present(caps, 4)) && limit != 0 && limit != CAP_UNLIMITED && cold_bytes * 20 <= limit) { p.cold_tier <- 4; p.cold_class <- 4; }
+    gs_class_rule(p.cold_class, &ap);
+    p.read_unit <- ap.read_unit; p.prefetch_groups <- ap.prefetch_groups; p.prefer_packed <- ap.prefer_packed;
+    $ret 0;
+}

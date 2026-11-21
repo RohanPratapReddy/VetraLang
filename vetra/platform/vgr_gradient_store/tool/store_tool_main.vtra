@@ -1,0 +1,37 @@
+$lang: 8;
+# store_tool_main.vtra : entry point of the gradient store tool. The command is the first argument (see commands.vtra); build with tool/gradient_store.sh.
+$import: $ps::vgr_gradient_store;
+$import: ./io_util;
+$import: ./commands;
+
+$buf[uint8:65536] gt_cmdline;
+
+$fn:"gt_is"(&[uint8] a, uint64 off, uint64 len, str w) -> bool {
+    $var: uint64 i <- 0;
+    $if (len != w.len) { $ret false; }
+    $while (i < len) { $if (a[off + i] != w[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 n <- gt_args(gt_cmdline[0:65536]);
+    $var: uint64 off <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 o2 <- 0;
+    $var: uint64 l2 <- 0;
+    $if (gt_arg(gt_cmdline[0:65536], n, 1, &off, &len) == false) { gt_say("usage: gradient_store COMMAND\n"); $ret 2; }
+    $if (gt_is(gt_cmdline[0:65536], off, len, "build-both")) {
+        $if (gt_arg(gt_cmdline[0:65536], n, 2, &o2, &l2) && gt_is(gt_cmdline[0:65536], o2, l2, "raw")) { $ret gt_cmd_build(false); }
+        $ret gt_cmd_build(true);
+    }
+    $if (gt_is(gt_cmdline[0:65536], off, len, "verify")) { $ret gt_cmd_verify(); }
+    $if (gt_is(gt_cmdline[0:65536], off, len, "export-csv")) { $ret gt_cmd_export(0); }
+    $if (gt_is(gt_cmdline[0:65536], off, len, "dump-cold")) { $ret gt_cmd_export(1); }
+    $if (gt_is(gt_cmdline[0:65536], off, len, "dump-hot")) { $ret gt_cmd_dump_hot(); }
+    $if (gt_is(gt_cmdline[0:65536], off, len, "lookup")) { $ret gt_cmd_lookup(gt_cmdline[0:65536], n); }
+    $if (gt_is(gt_cmdline[0:65536], off, len, "stats")) { $ret gt_cmd_stats(); }
+    $if (gt_is(gt_cmdline[0:65536], off, len, "migrate-check")) { $ret gt_cmd_migrate(); }
+    $if (gt_is(gt_cmdline[0:65536], off, len, "probe")) { $ret gt_cmd_probe(gt_cmdline[0:65536], n); }
+    gt_say("unknown command\n");
+    $ret 2;
+}

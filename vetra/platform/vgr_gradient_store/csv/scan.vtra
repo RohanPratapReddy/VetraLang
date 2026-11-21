@@ -1,0 +1,92 @@
+$lang: 8;
+# scan.vtra : strict scanner of the source rows (section 2 of the document) into a cell index and cell decoding.
+# Cell word (one uint64 per cell, row * 44 + col - 1): start (bits 0..31, first byte of the interior), raw length (bits 32..47), quoted (bit 48), escapes (bit 49).
+#   gs_scan_row(&[uint8] src, uint64 pos, &[uint64] cells, uint64 base, &uint64 next) -> status    one line of exactly 44 cells; ERR_GS_CSV_SHAPE for a quote left open, a stray quote, CR, NUL, a wrong count
+#   gs_cell_start(w), gs_cell_rawlen(w), gs_cell_quoted(w), gs_cell_escaped(w)
+#   gs_cell_decode(&[uint8] src, uint64 w, &[uint8] out) -> decoded length (quotes removed, doubled quote one quote); out must hold the raw length
+#   gs_cell_needs_quote(&[uint8] b, uint64 n) -> bool     the cell holds a comma or a quote
+$import: ../layout;
+
+$fn:"gs_cell_start"(uint64 w) -> uint64 { $ret w & 0xFFFFFFFF; }
+$fn:"gs_cell_rawlen"(uint64 w) -> uint64 { $ret (w >&s 32) & 0xFFFF; }
+$fn:"gs_cell_quoted"(uint64 w) -> bool { $ret ((w >&s 48) & 1) != 0; }
+$fn:"gs_cell_escaped"(uint64 w) -> bool { $ret ((w >&s 49) & 1) != 0; }
+
+$fn:"gs_cell_decode"(&[uint8] src, uint64 w, &[uint8] out) -> uint64 {
+    $var: uint64 s <- gs_cell_start(w);
+    $var: uint64 n <- gs_cell_rawlen(w);
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $if (gs_cell_escaped(w) == false) {
+        $while (i < n) { out[i] <- src[s + i]; i += 1; }
+        $ret n;
+    }
+    $while (i < n) {
+        out[k] <- src[s + i];
+        k += 1;
+        $if (src[s + i] == '"') { i += 2; } $else { i += 1; }
+    }
+    $ret k;
+}
+
+$fn:"gs_cell_needs_quote"(&[uint8] b, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (b[i] == ',' || b[i] == '"') { $ret true; } i += 1; }
+    $ret false;
+}
+
+$fn:"gs_scan_row"(&[uint8] src, uint64 pos, &[uint64] cells, uint64 base, &uint64 next) -> int64 {
+    $var: uint64 col <- 0;
+    $var: uint64 p <- pos;
+    $var: uint64 j <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 esc <- 0;
+    $var: uint64 quoted <- 0;
+    $var: uint64 dec <- 0;
+    $var: uint64 b <- 0;
+    $var: bool closed <- false;
+    $if (src.len > GS_MAX_IMAGE - 1) { $ret ERR_GS_LIMIT; }
+    $while (col < GS_NCOLS) {
+        quoted <- 0; esc <- 0; dec <- 0;
+        $if (p >= src.len) { $ret ERR_GS_CSV_SHAPE; }
+        $if (src[p] == '"') {
+            quoted <- 1;
+            st <- p + 1;
+            j <- st;
+            closed <- false;
+            $while (closed == false) {
+                $if (j >= src.len) { $ret ERR_GS_CSV_SHAPE; }
+                b <- src[j] as uint64;
+                $if (b == 0 || b == 13 || b == 10) { $ret ERR_GS_CSV_SHAPE; }
+                $if (b == 34) {
+                    $if (j + 1 < src.len && src[j + 1] == '"') { esc <- 1; j += 2; dec += 1; } $else { closed <- true; }
+                } $else { j += 1; dec += 1; }
+            }
+            $if (j - st > 65535) { $ret ERR_GS_LIMIT; }
+            p <- j + 1;
+        } $else {
+            st <- p;
+            j <- p;
+            $while (j < src.len && src[j] != ',' && src[j] != '\n') {
+                b <- src[j] as uint64;
+                $if (b == 0 || b == 13 || b == 34) { $ret ERR_GS_CSV_SHAPE; }
+                j += 1;
+            }
+            $if (j >= src.len) { $ret ERR_GS_CSV_SHAPE; }
+            $if (j - st > 65535) { $ret ERR_GS_LIMIT; }
+            dec <- j - st;
+            p <- j;
+        }
+        $if (dec > GS_MAX_CELL) { $ret ERR_GS_LIMIT; }
+        $if (col < GS_NCOLS - 1) {
+            $if (p >= src.len || src[p] != ',') { $ret ERR_GS_CSV_SHAPE; }
+        } $else {
+            $if (p >= src.len || src[p] != '\n') { $ret ERR_GS_CSV_SHAPE; }
+        }
+        cells[base + col] <- st | ((j - st) <&s 32) | (quoted <&s 48) | (esc <&s 49);
+        p += 1;
+        col += 1;
+    }
+    *next <- p;
+    $ret 0;
+}

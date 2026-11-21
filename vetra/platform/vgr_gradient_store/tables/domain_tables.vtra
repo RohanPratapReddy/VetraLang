@@ -1,0 +1,134 @@
+$lang: 8;
+# domain_tables.vtra : the domain table (section 12 of the document) from the @domain rows; sections domains, domain_text and domain_rows.
+#   $struct:GsDomains { count rec names names_len name_off }      declare `$static:`
+#   gs_domains_parse(&GsStage s, &GsDomains d) -> status          every cell checked for its canonical text; codes unique
+#   gs_domain_find(&GsDomains d, &[uint8] code, uint64 n) -> domain id, or 0xFFFF
+#   gs_domains_put(&GsImgW w, &GsDomains d, &[uint64] domid, uint64 rows_entry) -> status    domains(7), domain_text(8), domain_rows(9); domid[row] = domain id of every entry row
+$import: ../layout;
+$import: ../csv;
+$import: ./text;
+
+$struct:GsDomains { uint64 count; Arr[uint8:16320] rec; Arr[uint8:32768] names; uint64 names_len; Arr[uint64:256] name_off; Arr[uint64:256] entries; }
+
+$fn:"gs_domains_parse"(&GsStage s, &GsDomains d) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 sv <- 0;
+    $if (s.domains == 0) { $ret ERR_GS_CSV_SHAPE; }
+    d.count <- s.domains; d.names_len <- 0;
+    $while (i < s.domains) {
+        row <- s.rows_entry + i;
+        at <- 64 * i;
+        gs_zero(d.rec[0:16320], at, 64);
+        n <- gs_stage_get(s, row, GS_COL_PID);
+        $if (gs_parse_hex(s.t1[0:20000], 0, n, true, true, 4, &v) == false) { $ret ERR_GS_CSV_VALUE; }
+        gs_put_half(d.rec[0:16320], at, v);
+        n <- gs_stage_get(s, row, GS_COL_WORD);
+        $if (gs_parse_hex(s.t1[0:20000], 0, n, true, true, 4, &v) == false) { $ret ERR_GS_CSV_VALUE; }
+        gs_put_half(d.rec[0:16320], at + 2, v);
+        n <- gs_stage_get(s, row, GS_COL_DOMAIN_FIRST_BLOCK);
+        $if (gs_parse_hex(s.t1[0:20000], 0, n, true, true, 2, &v) == false) { $ret ERR_GS_CSV_VALUE; }
+        gs_put_byte(d.rec[0:16320], at + 4, v);
+        n <- gs_stage_get(s, row, GS_COL_DOMAIN_BLOCKS);
+        $if (gs_parse_dec(s.t1[0:20000], 0, n, &v) == false || v > 255) { $ret ERR_GS_CSV_VALUE; }
+        gs_put_byte(d.rec[0:16320], at + 5, v);
+        n <- gs_stage_get(s, row, GS_COL_DOMAIN_CAPACITY);
+        $if (gs_parse_dec(s.t1[0:20000], 0, n, &v) == false || v > 65535) { $ret ERR_GS_CSV_VALUE; }
+        gs_put_half(d.rec[0:16320], at + 6, v);
+        n <- gs_stage_get(s, row, GS_COL_DOMAIN_ASSIGNED);
+        $if (gs_parse_dec(s.t1[0:20000], 0, n, &v) == false || v > 65535) { $ret ERR_GS_CSV_VALUE; }
+        gs_put_half(d.rec[0:16320], at + 8, v);
+        n <- gs_stage_get(s, row, GS_COL_DOMAIN_FREE);
+        $if (gs_parse_sdec(s.t1[0:20000], 0, n, &sv) == false || sv > 2147483647 || sv < 0 - 2147483647) { $ret ERR_GS_CSV_VALUE; }
+        gs_put_word(d.rec[0:16320], at + 12, (sv as uint64) & 0xFFFFFFFF);
+        n <- gs_stage_get(s, row, GS_COL_DOMAIN);
+        $if (n == 0 || n > 15) { $ret ERR_GS_CSV_VALUE; }
+        gs_put_byte(d.rec[0:16320], at + 16, n);
+        k <- 0;
+        $while (k < n) { d.rec[at + 17 + k] <- s.t1[k]; k += 1; }
+        $if (gs_domain_find_before(d, i, s.t1[0:20000], n) != 0xFFFF) { $ret ERR_GS_CSV_VALUE; }
+        n <- gs_stage_get(s, row, GS_COL_DOMAIN_NAME);
+        $if (d.names_len + n > 32768) { $ret ERR_GS_LIMIT; }
+        k <- 0;
+        $while (k < n) { d.names[d.names_len + k] <- s.t1[k]; k += 1; }
+        d.name_off[i] <- d.names_len;
+        gs_put_word(d.rec[0:16320], at + 32, d.names_len);
+        gs_put_word(d.rec[0:16320], at + 36, n);
+        d.names_len += n;
+        d.entries[i] <- 0;
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"gs_domain_find_before"(&GsDomains d, uint64 limit, &[uint8] code, uint64 n) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool same <- true;
+    $while (i < limit) {
+        $if (gs_get_byte(d.rec[0:16320], 64 * i + 16) == n) {
+            same <- true; k <- 0;
+            $while (k < n) { $if (d.rec[64 * i + 17 + k] != code[k]) { same <- false; } k += 1; }
+            $if (same) { $ret i; }
+        }
+        i += 1;
+    }
+    $ret 0xFFFF;
+}
+
+$fn:"gs_domain_find"(&GsDomains d, &[uint8] code, uint64 n) -> uint64 { $ret gs_domain_find_before(d, d.count, code, n); }
+
+$fn:"gs_domains_put"(&GsImgW w, &GsDomains d, &[uint64] domid, uint64 rows_entry) -> int64 {
+    $var: uint64 po <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 at <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 head <- gs_strtab_head(d.count);
+    # entries per domain
+    i <- 0;
+    $while (i < d.count) { d.entries[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < rows_entry) { d.entries[domid[i]] += 1; i += 1; }
+    pos <- 0; i <- 0;
+    $while (i < d.count) {
+        gs_put_word(d.rec[0:16320], 64 * i + 40, d.entries[i]);
+        gs_put_word(d.rec[0:16320], 64 * i + 44, pos);
+        pos += d.entries[i];
+        i += 1;
+    }
+    st <- gs_img_frame_begin(w, GS_SEC_DOMAINS, d.count, 64 * d.count, &po);
+    $if (st != 0) { $ret st; }
+    gs_copy(w.dst, po, d.rec[0:16320], 0, 64 * d.count);
+    st <- gs_img_frame_end(w);
+    $if (st != 0) { $ret st; }
+    st <- gs_img_frame_begin(w, GS_SEC_DOMAIN_TEXT, d.count, head + d.names_len, &po);
+    $if (st != 0) { $ret st; }
+    gs_strtab_begin(w.dst, po, d.count);
+    i <- 0;
+    $while (i < d.count) { gs_strtab_set(w.dst, po, d.count, i, d.name_off[i] + gs_get_word(d.rec[0:16320], 64 * i + 36)); i += 1; }
+    gs_copy(w.dst, po + head, d.names[0:32768], 0, d.names_len);
+    st <- gs_img_frame_end(w);
+    $if (st != 0) { $ret st; }
+    st <- gs_img_frame_begin(w, GS_SEC_DOMAIN_ROWS, rows_entry, 4 * (d.count + 1) + 4 * rows_entry, &po);
+    $if (st != 0) { $ret st; }
+    pos <- 0; i <- 0;
+    $while (i < d.count) { gs_put_word(w.dst, po + 4 * i, pos); pos += d.entries[i]; i += 1; }
+    gs_put_word(w.dst, po + 4 * d.count, pos);
+    # counting placement: next free slot per domain kept in the entries array copy
+    i <- 0;
+    $while (i < d.count) { d.entries[i] <- gs_get_word(w.dst, po + 4 * i); i += 1; }
+    i <- 0;
+    $while (i < rows_entry) {
+        at <- d.entries[domid[i]];
+        gs_put_word(w.dst, po + 4 * (d.count + 1) + 4 * at, i);
+        d.entries[domid[i]] <- at + 1;
+        i += 1;
+    }
+    $ret gs_img_frame_end(w);
+}

@@ -1,0 +1,93 @@
+$lang: 8;
+# pair.vtra : agreement of a hot and a cold image of one source (sections 17 and 22 of the document).
+#   gs_verify_pair(&GsMount hot, &GsMount cold, &[uint8] s1, &[uint8] s2) -> status
+#     headers pair (source, counts), shared tables byte equal (pid_row, pid_over, domains, domain_text, domain_rows, key_index, shards, tree_branch, tree_leaf), every hot covered cell of every entry,
+#     domain and set row equals the cold cell; s1 and s2 are 1,049,088 byte scratch slices
+#   gs_cell_equal_text(&GsMount cold, row, col, &[uint8] s2, &[uint8] text, uint64 n) -> bool
+$import: ../layout;
+$import: ../mount;
+$import: ../lookup;
+
+$fn:"gs_sections_equal"(&GsMount a, &GsMount b, uint64 id) -> bool {
+    $if (gs_sec_has(a, id) == false || gs_sec_has(b, id) == false || a.sec_len[id] != b.sec_len[id] || a.sec_count[id] != b.sec_count[id]) { $ret false; }
+    $ret gs_same(a.image, a.sec_off[id], b.image, b.sec_off[id], a.sec_len[id]);
+}
+
+$fn:"gs_cell_equal_text"(&GsMount cold, uint64 row, uint64 col, &[uint8] s2, &[uint8] text, uint64 n) -> bool {
+    $var: GsCellRef c;
+    $var: uint64 i <- 0;
+    $var: int64 st <- gs_cell_get(cold, row, col, s2, &c);
+    $if (st != 0 || c.len != n) { $ret false; }
+    $while (i < n) {
+        $if (c.src == 1) { $if (s2[c.off + i] != text[i]) { $ret false; } }
+        $else $if (c.src == 2) { $if (cold.cache[c.off + i] != text[i]) { $ret false; } }
+        $else { $if (cold.image[c.off + i] != text[i]) { $ret false; } }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"gs_verify_pair"(&GsMount hot, &GsMount cold, &[uint8] s1, &[uint8] s2) -> int64 {
+    $var: Arr[uint8:20000] t;
+    $var: uint64 len <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 col <- 0;
+    $var: int64 st <- 0;
+    $if (hot.kind != GS_KIND_HOT || cold.kind != GS_KIND_COLD) { $ret ERR_GS_WRONG_KIND; }
+    $if (hot.source_fnv != cold.source_fnv || hot.source_len != cold.source_len || hot.rows_entry != cold.rows_entry || hot.domains != cold.domains || hot.sets != cold.sets || hot.quote_mask != cold.quote_mask) { $ret ERR_GS_INCONSISTENT; }
+    k <- 0;
+    $while (k < 9) {
+        $var: uint64 id <- GS_SEC_PID_ROW;
+        $if (k == 1) { id <- GS_SEC_PID_OVER; }
+        $if (k == 2) { id <- GS_SEC_DOMAINS; }
+        $if (k == 3) { id <- GS_SEC_DOMAIN_TEXT; }
+        $if (k == 4) { id <- GS_SEC_DOMAIN_ROWS; }
+        $if (k == 5) { id <- GS_SEC_KEY_INDEX; }
+        $if (k == 6) { id <- GS_SEC_SHARDS; }
+        $if (k == 7) { id <- GS_SEC_TREE_BRANCH; }
+        $if (k == 8) { id <- GS_SEC_TREE_LEAF; }
+        $if (gs_sections_equal(hot, cold, id) == false) { $ret ERR_GS_INCONSISTENT; }
+        k += 1;
+    }
+    col <- 1;
+    $while (col <= GS_NCOLS) {
+        $if (col <= 8 || (col >= 15 && col <= 19) || (col >= 26 && col <= 29) || col == 41 || col == 42 || col == 44) {
+            row <- 0;
+            $while (row < hot.rows_entry) {
+                st <- gs_hot_cell_text(hot, row, col, s1, t[0:20000], &len);
+                $if (st != 0) { $ret st; }
+                $if (gs_cell_equal_text(cold, row, col, s2, t[0:20000], len) == false) { $ret ERR_GS_INCONSISTENT; }
+                row += 1;
+            }
+        }
+        col += 1;
+    }
+    row <- 0;
+    $while (row < hot.domains) {
+        col <- 1;
+        $while (col <= GS_NCOLS) {
+            $if (col <= 3 || col == 7 || (col >= 20 && col <= 25)) {
+                st <- gs_hot_domain_text(hot, row, col, t[0:20000], &len);
+                $if (st != 0) { $ret st; }
+                $if (gs_cell_equal_text(cold, hot.rows_entry + row, col, s2, t[0:20000], len) == false) { $ret ERR_GS_INCONSISTENT; }
+            }
+            col += 1;
+        }
+        row += 1;
+    }
+    col <- 1;
+    $while (col <= 18) {
+        $if (col == 1 || col == 2 || col == 8 || (col >= 15 && col <= 18)) {
+            row <- 0;
+            $while (row < hot.sets) {
+                st <- gs_hot_set_text(hot, row, col, t[0:20000], &len);
+                $if (st != 0) { $ret st; }
+                $if (gs_cell_equal_text(cold, hot.rows_entry + hot.domains + row, col, s2, t[0:20000], len) == false) { $ret ERR_GS_INCONSISTENT; }
+                row += 1;
+            }
+        }
+        col += 1;
+    }
+    $ret 0;
+}

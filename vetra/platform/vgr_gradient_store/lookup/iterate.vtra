@@ -1,0 +1,153 @@
+$lang: 8;
+# iterate.vtra : domains, scans, pattern sets and tree tables of a mounted image (sections 11 to 13 of the document).
+#   $struct:GsDomainRec { first_pid last_pid first_block blocks capacity assigned free code_len code0 name_off name_len entries rows_start }  (free is signed: stored in an int64)
+#   gs_domain_get(&GsMount m, uint64 i, &GsDomainRec d) -> status    gs_domain_code(&GsMount m, uint64 i, &[uint8] out, &uint64 len) -> status    gs_domain_name(&GsMount m, uint64 i, &uint64 off, &uint64 len) -> status (offset in the image)
+#   gs_domain_rows(&GsMount m, uint64 i, uint64 start, &[uint64] out, &uint64 count) -> status    up to out.len rows of domain i from the start-th row of it, ascending ordinal
+#   gs_scan_pids(&GsMount m, uint64 lo, uint64 hi, uint64 start, &[uint64] out, &uint64 count) -> status    rows of bank 0 ids in [lo, hi) ascending by id, skipping the first `start` hits
+#   gs_scan_ordinals(&GsMount m, uint64 lo, uint64 hi, &[uint64] out, &uint64 count) -> status    rows lo .. hi-1 (clipped to the rows), at most out.len
+#   $struct:GsShardRec { name_len kind first_set count first_row }   gs_shard_get(&GsMount m, uint64 i, &GsShardRec s, &[uint8] name) -> status
+#   $struct:GsSetRec { index pid_first pid_count shard }   gs_set_get(&GsMount m, uint64 i, &GsSetRec s) -> status   gs_set_text(&GsMount m, uint64 i, uint64 which, &uint64 off, &uint64 len) -> status (0 regex, 1 to_class)   gs_set_pid(&GsMount m, uint64 k, &uint64 pid) -> status
+#   $struct:GsBranchRec { leaf_lo leaf_hi parent first_child child_count meta_id }   gs_branch_get(&GsMount m, uint64 b, &GsBranchRec r) -> status   gs_branch_name(&GsMount m, uint64 b, uint64 which, &uint64 off, &uint64 len) -> status (cold: 0 number, 1 title)   gs_leaf_branch(&GsMount m, uint64 row, &uint64 b) -> status
+$import: ../layout;
+$import: ../tables;
+$import: ../mount;
+$import: ./by_id;
+
+$struct:GsDomainRec { uint64 first_pid; uint64 last_pid; uint64 first_block; uint64 blocks; uint64 capacity; uint64 assigned; int64 free; uint64 code_len; uint64 name_off; uint64 name_len; uint64 entries; uint64 rows_start; }
+
+$fn:"gs_domain_get"(&GsMount m, uint64 i, &GsDomainRec d) -> int64 {
+    $var: uint64 at <- m.sec_off[GS_SEC_DOMAINS] + GS_DOMAIN_BYTES * i;
+    $var: uint64 fr <- 0;
+    $if (i >= m.domains) { $ret ERR_GS_RANGE; }
+    d.first_pid <- gs_get_half(m.image, at); d.last_pid <- gs_get_half(m.image, at + 2); d.first_block <- gs_get_byte(m.image, at + 4); d.blocks <- gs_get_byte(m.image, at + 5);
+    d.capacity <- gs_get_half(m.image, at + 6); d.assigned <- gs_get_half(m.image, at + 8);
+    fr <- gs_get_word(m.image, at + 12);
+    $if (fr >= 2147483648) { d.free <- (fr as int64) - 4294967296; } $else { d.free <- fr as int64; }
+    d.code_len <- gs_get_byte(m.image, at + 16); d.name_off <- gs_get_word(m.image, at + 32); d.name_len <- gs_get_word(m.image, at + 36);
+    d.entries <- gs_get_word(m.image, at + 40); d.rows_start <- gs_get_word(m.image, at + 44);
+    $ret 0;
+}
+
+$fn:"gs_domain_code"(&GsMount m, uint64 i, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 at <- m.sec_off[GS_SEC_DOMAINS] + GS_DOMAIN_BYTES * i;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $if (i >= m.domains) { $ret ERR_GS_RANGE; }
+    n <- gs_get_byte(m.image, at + 16);
+    $if (n > 15 || n > out.len) { $ret ERR_GS_DST_TOO_SMALL; }
+    $while (k < n) { out[k] <- m.image[at + 17 + k]; k += 1; }
+    *len <- n;
+    $ret 0;
+}
+
+$fn:"gs_domain_name"(&GsMount m, uint64 i, &uint64 off, &uint64 len) -> int64 {
+    $ret gs_strtab_get(m.image, m.sec_off[GS_SEC_DOMAIN_TEXT], m.sec_len[GS_SEC_DOMAIN_TEXT], i, off, len);
+}
+
+$fn:"gs_domain_rows"(&GsMount m, uint64 i, uint64 start, &[uint64] out, &uint64 count) -> int64 {
+    $var: GsDomainRec d;
+    $var: uint64 k <- 0;
+    $var: uint64 base <- m.sec_off[GS_SEC_DOMAIN_ROWS] + 4 * (m.domains + 1);
+    $var: uint64 v <- 0;
+    $var: int64 st <- gs_domain_get(m, i, &d);
+    $if (st != 0) { $ret st; }
+    $if (start > d.entries) { $ret ERR_GS_RANGE; }
+    $while (k < out.len && start + k < d.entries) {
+        v <- gs_get_word(m.image, base + 4 * (d.rows_start + start + k));
+        $if (v >= m.rows_entry) { $ret ERR_GS_INCONSISTENT; }
+        out[k] <- v;
+        k += 1;
+    }
+    *count <- k;
+    $ret 0;
+}
+
+$fn:"gs_scan_pids"(&GsMount m, uint64 lo, uint64 hi, uint64 start, &[uint64] out, &uint64 count) -> int64 {
+    $var: uint64 p <- lo;
+    $var: uint64 skipped <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $if (hi > 65536 || lo > hi) { $ret ERR_GS_RANGE; }
+    $while (p < hi && k < out.len) {
+        v <- gs_get_word(m.image, m.sec_off[GS_SEC_PID_ROW] + 4 * p);
+        $if (v != GS_NONE) {
+            $if (v >= m.rows_entry) { $ret ERR_GS_INCONSISTENT; }
+            $if (skipped < start) { skipped += 1; } $else { out[k] <- v; k += 1; }
+        }
+        p += 1;
+    }
+    *count <- k;
+    $ret 0;
+}
+
+$fn:"gs_scan_ordinals"(&GsMount m, uint64 lo, uint64 hi, &[uint64] out, &uint64 count) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 r <- lo;
+    $if (lo > hi) { $ret ERR_GS_RANGE; }
+    $while (r < hi && r < m.rows_entry && k < out.len) { out[k] <- r; k += 1; r += 1; }
+    *count <- k;
+    $ret 0;
+}
+
+$struct:GsShardRec { uint64 name_len; uint64 kind; uint64 first_set; uint64 count; uint64 first_row; }
+
+$fn:"gs_shard_get"(&GsMount m, uint64 i, &GsShardRec s, &[uint8] name) -> int64 {
+    $var: uint64 at <- m.sec_off[GS_SEC_SHARDS] + GS_SHARD_BYTES * i;
+    $var: uint64 k <- 0;
+    $if (i >= m.sec_count[GS_SEC_SHARDS]) { $ret ERR_GS_RANGE; }
+    s.name_len <- gs_get_byte(m.image, at); s.kind <- gs_get_byte(m.image, at + 1); s.first_set <- gs_get_word(m.image, at + 4);
+    s.count <- gs_get_word(m.image, at + 8); s.first_row <- gs_get_word(m.image, at + 12);
+    $if (s.name_len == 0 || s.name_len > 15) { $ret ERR_GS_INCONSISTENT; }
+    $if (name.len < s.name_len) { $ret ERR_GS_DST_TOO_SMALL; }
+    $while (k < s.name_len) { name[k] <- m.image[at + 16 + k]; k += 1; }
+    $ret 0;
+}
+
+$struct:GsSetRec { uint64 index; uint64 pid_first; uint64 pid_count; uint64 shard; }
+
+$fn:"gs_set_get"(&GsMount m, uint64 i, &GsSetRec s) -> int64 {
+    $var: uint64 at <- m.sec_off[GS_SEC_SETS] + GS_SET_BYTES * i;
+    $if (m.kind != GS_KIND_HOT) { $ret ERR_GS_WRONG_KIND; }
+    $if (i >= m.sets) { $ret ERR_GS_RANGE; }
+    s.index <- gs_get_word(m.image, at); s.pid_first <- gs_get_word(m.image, at + 4); s.pid_count <- gs_get_word(m.image, at + 8); s.shard <- gs_get_half(m.image, at + 12);
+    $if (s.pid_first > m.sec_count[GS_SEC_SET_PIDS] || s.pid_count > m.sec_count[GS_SEC_SET_PIDS] - s.pid_first) { $ret ERR_GS_INCONSISTENT; }
+    $ret 0;
+}
+
+$fn:"gs_set_text"(&GsMount m, uint64 i, uint64 which, &uint64 off, &uint64 len) -> int64 {
+    $if (m.kind != GS_KIND_HOT) { $ret ERR_GS_WRONG_KIND; }
+    $if (i >= m.sets || which > 1) { $ret ERR_GS_RANGE; }
+    $ret gs_strtab_get(m.image, m.sec_off[GS_SEC_SET_TEXT], m.sec_len[GS_SEC_SET_TEXT], 2 * i + which, off, len);
+}
+
+$fn:"gs_set_pid"(&GsMount m, uint64 k, &uint64 pid) -> int64 {
+    $if (m.kind != GS_KIND_HOT) { $ret ERR_GS_WRONG_KIND; }
+    $if (k >= m.sec_count[GS_SEC_SET_PIDS]) { $ret ERR_GS_RANGE; }
+    *pid <- gs_get_half(m.image, m.sec_off[GS_SEC_SET_PIDS] + 2 * k);
+    $ret 0;
+}
+
+$struct:GsBranchRec { uint64 leaf_lo; uint64 leaf_hi; uint64 parent; uint64 first_child; uint64 child_count; uint64 meta_id; }
+
+$fn:"gs_branch_get"(&GsMount m, uint64 b, &GsBranchRec r) -> int64 {
+    $var: uint64 at <- m.sec_off[GS_SEC_TREE_BRANCH] + GS_BRANCH_BYTES * b;
+    $if (b >= m.branches) { $ret ERR_GS_RANGE; }
+    r.leaf_lo <- gs_get_word(m.image, at); r.leaf_hi <- gs_get_word(m.image, at + 4); r.parent <- gs_get_half(m.image, at + 8);
+    r.first_child <- gs_get_half(m.image, at + 10); r.child_count <- gs_get_half(m.image, at + 12); r.meta_id <- gs_get_half(m.image, at + 14);
+    $ret 0;
+}
+
+$fn:"gs_branch_name"(&GsMount m, uint64 b, uint64 which, &uint64 off, &uint64 len) -> int64 {
+    $if (m.kind != GS_KIND_COLD) { $ret ERR_GS_WRONG_KIND; }
+    $if (b >= m.branches || which > 1) { $ret ERR_GS_RANGE; }
+    $ret gs_strtab_get(m.image, m.sec_off[GS_SEC_TREE_NAMES], m.sec_len[GS_SEC_TREE_NAMES], 2 * b + which, off, len);
+}
+
+$fn:"gs_leaf_branch"(&GsMount m, uint64 row, &uint64 b) -> int64 {
+    $var: uint64 v <- 0;
+    $if (row >= m.rows_entry) { $ret ERR_GS_RANGE; }
+    v <- gs_get_word(m.image, m.sec_off[GS_SEC_TREE_LEAF] + 4 * row);
+    $if (v >= m.branches) { $ret ERR_GS_INCONSISTENT; }
+    *b <- v;
+    $ret 0;
+}

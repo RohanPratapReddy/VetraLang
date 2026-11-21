@@ -1,0 +1,36 @@
+
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: uint64 n <- fx_read(fx_path_mini());
+    $var: uint64 hl <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    tk_check("fixture read", n == 517322);
+    tk_check("both images built", fx_build(n, true, &hl, &cl) == 0);
+    tk_check("both images open", fx_open(hl, cl) == 0);
+    tk_check("hot kind and rows", fx_hm.kind == GS_KIND_HOT && fx_hm.rows_entry == 140 && fx_hm.rows_total == 140);
+    tk_check("cold kind and rows", fx_cm.kind == GS_KIND_COLD && fx_cm.rows_entry == 140 && fx_cm.rows_total == 362);
+    tk_check("domain and set counts", fx_hm.domains == 30 && fx_hm.sets == 192 && fx_cm.domains == 30 && fx_cm.sets == 192);
+    tk_check("hot grid has five columns in two groups", fx_hm.grid_cols == 5 && fx_hm.grid_groups == 2 && fx_hm.colmask == GS_HOT_COLMASK);
+    tk_check("cold grid has 44 columns in three groups", fx_cm.grid_cols == 44 && fx_cm.grid_groups == 3 && fx_cm.colmask == GS_COLD_COLMASK);
+    tk_check("canonical quote flag on both", (fx_hm.flags & GS_FLAG_CANONICAL_QUOTE) != 0 && (fx_cm.flags & GS_FLAG_CANONICAL_QUOTE) != 0);
+    tk_check("hot image is appendable and raw", (fx_hm.flags & GS_FLAG_APPENDABLE) != 0 && (fx_hm.flags & GS_FLAG_PACKED) == 0);
+    tk_check("cold image has packed groups", (fx_cm.flags & GS_FLAG_PACKED) != 0);
+    tk_check("quote mask is cells 41 42 43", fx_hm.quote_mask == 0x70000000000 && fx_cm.quote_mask == 0x70000000000);
+    tk_check("heads and branches counted by the oracle", fx_hm.heads == 50 && fx_hm.branches == 17 && fx_cm.branches == 17);
+    tk_check("pattern kinds counted by the oracle", gs_sec_items(&fx_hm, GS_SEC_ENUMS) == 7);
+    tk_check("shards", gs_sec_items(&fx_hm, GS_SEC_SHARDS) == 16 && gs_sec_items(&fx_cm, GS_SEC_SHARDS) == 16);
+    tk_check("source binding", gs_verify_source(&fx_hm, fx_src[0:n]) == 0 && gs_verify_source(&fx_cm, fx_src[0:n]) == 0);
+    fx_src[1000] <- ((fx_src[1000] as uint64) ^ 1) as uint8;
+    tk_check("a changed source is stale", gs_verify_source(&fx_hm, fx_src[0:n]) == ERR_GS_INCONSISTENT);
+    fx_src[1000] <- ((fx_src[1000] as uint64) ^ 1) as uint8;
+    tk_check("all section frames start on a payload boundary", (fx_hm.sec_off[GS_SEC_ROWS] % 64) == 0 && (fx_cm.sec_off[GS_SEC_PID_ROW] % 4096) == 0 && (fx_cm.sec_off[GS_SEC_GRID_BLOB] % 4096) == 4096 - 24);
+    tk_check("hot has no tree names, cold has no rows", gs_sec_has(&fx_hm, GS_SEC_TREE_NAMES) == false && gs_sec_has(&fx_cm, GS_SEC_ROWS) == false);
+    tk_check("deep verify hot", gs_verify_deep(&fx_hm, fx_s1[0:1050112], fx_work[0:262144]) == 0);
+    tk_check("deep verify cold", gs_verify_deep(&fx_cm, fx_s1[0:1050112], fx_work[0:262144]) == 0);
+    tk_check("pair verify", gs_verify_pair(&fx_hm, &fx_cm, fx_s1[0:1050112], fx_s2[0:1050112]) == 0);
+    tk_check("hot opened as cold is refused", gs_open(fx_hot[0:hl], GS_KIND_COLD, fx_vh[0:65536], &fx_cm) == ERR_GS_WRONG_KIND);
+    tk_check("work too small is refused", gs_verify_deep(&fx_hm, fx_s1[0:1050112], fx_work[0:16]) == ERR_GS_DST_TOO_SMALL);
+    $ret tk_finish();
+}

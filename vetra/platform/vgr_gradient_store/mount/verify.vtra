@@ -1,0 +1,84 @@
+$lang: 8;
+# verify.vtra : deep verification and pairing of mounted images (sections 15, 17 and 22 of the document).
+#   gs_verify_work_bytes(&GsMount m) -> bytes of work the verifier needs
+#   gs_verify_sections(&GsMount m, &[uint8] scratch, &[uint8] work) -> status    every group frame loaded (CRC32C, decode, end offsets), directory against the frames, no frame overlap
+#   gs_verify_tables(&GsMount m, &[uint8] scratch, &[uint8] work) -> status      typed tables against each other (hot: rows against pid_row, key_index, heads, domains, sets, tree; cold: tables against the cells)
+#   gs_verify_deep(&GsMount m, &[uint8] scratch, &[uint8] work) -> status        both
+#   gs_verify_pair(&GsMount hot, &GsMount cold, &[uint8] s1, &[uint8] s2) -> status   a hot and a cold image of one source agree on every hot covered cell, on the domain, set and tree tables
+#   gs_verify_source(&GsMount m, &[uint8] src) -> status                         length and FNV-1a 64 of the source (ERR_GS_INCONSISTENT when stale)
+$import: $vvm::compression;
+$import: ../layout;
+$import: ../tables;
+$import: ../grid;
+$import: ./open;
+
+$fn:"gs_verify_work_bytes"(&GsMount m) -> uint64 {
+    $var: uint64 a <- m.blob_len // 64 + 8;
+    $var: uint64 b <- m.rows_entry // 8 + 8;
+    $if (b > a) { $ret b; }
+    $ret a;
+}
+
+$fn:"gs_verify_source"(&GsMount m, &[uint8] src) -> int64 {
+    $if (src.len != m.source_len || gs_fnv_update(GS_FNV_BASIS, src) != m.source_fnv) { $ret ERR_GS_INCONSISTENT; }
+    $ret 0;
+}
+
+$fn:"gs_verify_sections"(&GsMount m, &[uint8] scratch, &[uint8] work) -> int64 {
+    $var: uint64 groups <- m.grid_groups;
+    $var: uint64 rows <- m.rows_entry;
+    $var: uint64 slot <- 0;
+    $var: uint64 col <- 1;
+    $var: uint64 g <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 level <- 0;
+    $var: uint64 fr <- 0;
+    $var: uint64 fl <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 first <- 0;
+    $var: uint64 last <- 0;
+    $var: GsGroupView v;
+    $var: CmpFrame cf;
+    $var: int64 st <- 0;
+    $if (m.kind == GS_KIND_COLD) { rows <- m.rows_total; }
+    $if (work.len < gs_verify_work_bytes(m)) { $ret ERR_GS_DST_TOO_SMALL; }
+    gs_zero(work, 0, m.blob_len // 64 + 1);
+    $while (col <= GS_NCOLS) {
+        $if (gs_col_in(m.colmask, col)) {
+            g <- 0;
+            $while (g < groups) {
+                n <- GS_GROUP_ROWS;
+                $if (rows - g * GS_GROUP_ROWS < n) { n <- rows - g * GS_GROUP_ROWS; }
+                at <- m.dir_off + GS_DIR_BYTES * gs_dir_index(slot, groups, g);
+                level <- gs_dir_field(m.image, at, 2);
+                $if (level != GS_LEVEL_SWAPPED) {
+                    fr <- gs_dir_field(m.image, at, 0); fl <- gs_dir_field(m.image, at, 6);
+                    st <- gs_group_load(m.image[m.blob_off + fr:m.blob_off + fr + fl], scratch, n, &v);
+                    $if (st != 0) { $ret st; }
+                    $if (v.raw_len != gs_dir_field(m.image, at, 5)) { $ret ERR_GS_BAD_DIRECTORY; }
+                    st <- cmp_frame_read(m.image[m.blob_off + fr:m.blob_off + fr + fl], GS_MAX_GROUP_RAW, &cf);
+                    $if (cf.codec != gs_dir_field(m.image, at, 4)) { $ret ERR_GS_BAD_DIRECTORY; }
+                    first <- fr // 64; last <- (fr + fl + 63) // 64;
+                    b <- first;
+                    $while (b < last) {
+                        $if (work[b] != 0) { $ret ERR_GS_BAD_DIRECTORY; }
+                        work[b] <- 1;
+                        b += 1;
+                    }
+                    $if (gs_is_zero(m.image, m.blob_off + fr + fl, last * 64 - fr - fl) == false) { $ret ERR_GS_BAD_DIRECTORY; }
+                }
+                g += 1;
+            }
+            slot += 1;
+        }
+        col += 1;
+    }
+    # blocks that no frame owns are padding or scrubbed frames: all zero
+    b <- 0;
+    $while (b < m.blob_len // 64) {
+        $if (work[b] == 0 && gs_is_zero(m.image, m.blob_off + b * 64, 64) == false) { $ret ERR_GS_BAD_DIRECTORY; }
+        b += 1;
+    }
+    $ret 0;
+}

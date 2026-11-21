@@ -1,0 +1,89 @@
+$lang: 8;
+# writer.vtra : appends sections to an image buffer (frames with payload alignment, the grid blob) and finishes header and table.
+#   $struct:GsImgW { dst pos align count nsec blob_off blob_len cur_start cur_id cur_count cur_plen secs }
+#   gs_img_begin(&GsImgW w, &[uint8] dst, uint64 align, uint64 section_count) -> status     reserves header and table (the section count is fixed up front)
+#   gs_img_frame_begin(&GsImgW w, id, count, plen, &uint64 payload_off) -> status           the caller fills dst[payload_off .. payload_off + plen]
+#   gs_img_frame_end(&GsImgW w) -> status      seals the frame begun last (CRC32C); gs_img_seal(&GsImgW w, i) seals section i of the table later (payload filled after other sections)
+#   gs_img_blob_begin(&GsImgW w, count) -> status, w.blob_off = blob start    gs_img_blob_put(&GsImgW w, &[uint8] frame) -> status (appended at a 64 multiple, returns via w.blob_len)    gs_img_blob_end(&GsImgW w)
+#   gs_img_finish(&GsImgW w, &GsHeader h) -> status    fills the table, the header; h.total_len, section_count, table fields are set here
+$import: $vvm::compression;
+$import: ./codes;
+$import: ./bytes;
+$import: ./header;
+
+$struct:GsImgW {
+    &[uint8] dst; uint64 pos; uint64 align; uint64 count; uint64 nsec; uint64 blob_off; uint64 blob_len; uint64 blob_count;
+    uint64 cur_start; uint64 cur_id; uint64 cur_count; uint64 cur_plen; uint64 cur_index; Arr[uint64:160] secs;
+}
+
+$fn:"gs_img_begin"(&GsImgW w, &[uint8] dst, uint64 align, uint64 section_count) -> int64 {
+    $var: uint64 base <- GS_HEADER_LEN + GS_SECTION_ENTRY * section_count + 4;
+    $if (section_count == 0 || section_count > GS_SECTION_MAX || dst.len < base) { $ret ERR_GS_DST_TOO_SMALL; }
+    w.dst <- dst; w.pos <- base; w.align <- align; w.count <- section_count; w.nsec <- 0; w.blob_off <- 0; w.blob_len <- 0; w.blob_count <- 0;
+    gs_zero(dst, 0, base);
+    $ret 0;
+}
+
+$fn:"gs_img_frame_begin"(&GsImgW w, uint64 id, uint64 count, uint64 plen, &uint64 payload_off) -> int64 {
+    $var: uint64 start <- gs_frame_start(w.pos, w.align);
+    $var: uint64 total <- GS_FRAME_HEAD + plen + GS_FRAME_TAIL;
+    $if (w.nsec >= w.count || plen > 4294967295) { $ret ERR_GS_LIMIT; }
+    $if (gs_bounded(start, total, w.dst.len) == false) { $ret ERR_GS_DST_TOO_SMALL; }
+    gs_zero(w.dst, w.pos, start - w.pos);
+    w.cur_start <- start; w.cur_id <- id; w.cur_count <- count; w.cur_plen <- plen;
+    *payload_off <- start + GS_FRAME_HEAD;
+    w.secs[5 * w.nsec] <- id; w.secs[5 * w.nsec + 1] <- count; w.secs[5 * w.nsec + 2] <- start; w.secs[5 * w.nsec + 3] <- total; w.secs[5 * w.nsec + 4] <- 1;
+    w.cur_index <- w.nsec;
+    w.nsec += 1;
+    w.pos <- start + total;
+    $ret 0;
+}
+
+# seals the section with the given index in the table (payload already in place)
+$fn:"gs_img_seal"(&GsImgW w, uint64 i) -> int64 {
+    $var: uint64 start <- w.secs[5 * i + 2];
+    $var: uint64 total <- w.secs[5 * i + 3];
+    $var: CmpRes r;
+    $if (i >= w.nsec || w.secs[5 * i + 4] != 1) { $ret ERR_GS_RANGE; }
+    $ret cmp_frame_seal(w.dst[start:start + total], 0, 255, 1, total - GS_FRAME_HEAD - GS_FRAME_TAIL, w.secs[5 * i + 1], 0, total - GS_FRAME_HEAD - GS_FRAME_TAIL, &r);
+}
+
+# seals the frame that was begun last
+$fn:"gs_img_frame_end"(&GsImgW w) -> int64 { $ret gs_img_seal(w, w.cur_index); }
+
+$fn:"gs_img_blob_begin"(&GsImgW w, uint64 count) -> int64 {
+    $var: uint64 start <- gs_frame_start(w.pos, w.align);
+    $if (w.nsec >= w.count || start > w.dst.len) { $ret ERR_GS_DST_TOO_SMALL; }
+    gs_zero(w.dst, w.pos, start - w.pos);
+    w.blob_off <- start; w.blob_len <- 0; w.blob_count <- count;
+    $ret 0;
+}
+
+# appends a sealed frame at the next multiple of 64 inside the blob; the position of the frame is the previous blob_len rounded up
+$fn:"gs_img_blob_put"(&GsImgW w, &[uint8] frame) -> int64 {
+    $var: uint64 rel <- ((w.blob_len + 63) >&s 6) <&s 6;
+    $if (gs_bounded(w.blob_off + rel, frame.len, w.dst.len) == false) { $ret ERR_GS_DST_TOO_SMALL; }
+    gs_zero(w.dst, w.blob_off + w.blob_len, rel - w.blob_len);
+    gs_copy(w.dst, w.blob_off + rel, frame, 0, frame.len);
+    w.blob_len <- rel + frame.len;
+    $ret 0;
+}
+
+$fn:"gs_img_blob_end"(&GsImgW w) -> int64 {
+    $var: uint64 padded <- ((w.blob_len + 63) >&s 6) <&s 6;
+    $if (w.blob_off + padded > w.dst.len) { $ret ERR_GS_DST_TOO_SMALL; }
+    gs_zero(w.dst, w.blob_off + w.blob_len, padded - w.blob_len);
+    w.secs[5 * w.nsec] <- GS_SEC_GRID_BLOB; w.secs[5 * w.nsec + 1] <- w.blob_count; w.secs[5 * w.nsec + 2] <- w.blob_off; w.secs[5 * w.nsec + 3] <- padded; w.secs[5 * w.nsec + 4] <- 0;
+    w.nsec += 1;
+    w.pos <- w.blob_off + padded;
+    $ret 0;
+}
+
+$fn:"gs_img_finish"(&GsImgW w, &GsHeader h) -> int64 {
+    $if (w.nsec != w.count) { $ret ERR_GS_BAD_TABLE; }
+    h.section_count <- w.count; h.align <- w.align; h.table_off <- GS_HEADER_LEN; h.table_len <- GS_SECTION_ENTRY * w.count + 4; h.total_len <- w.pos;
+    h.ncols <- GS_NCOLS; h.group_rows <- GS_GROUP_ROWS;
+    gs_table_put(w.dst, GS_HEADER_LEN, w.secs[0:160], w.count);
+    gs_header_put(w.dst, h);
+    $ret 0;
+}

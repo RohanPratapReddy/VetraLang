@@ -1,0 +1,147 @@
+$lang: 8;
+# by_id.vtra : id to row, row records, key and head lookups (sections 7.3, 9 of the document).
+#   $struct:GsRowRec { word ordinal key line pid head_sym domain kind pattern_kind confidence arity block flags tag }
+#   gs_find_word(&GsMount m, uint64 word, &uint64 row) -> status    ERR_GS_NOT_FOUND, ERR_GS_RANGE for bank 0xFFFF, ERR_GS_INCONSISTENT for a table entry outside the rows
+#   gs_find_pid(&GsMount m, uint64 pid, &uint64 row) -> status      bank 0
+#   gs_row_get(&GsMount m, uint64 row, &GsRowRec rec) -> status     hot images only (ERR_GS_WRONG_KIND)
+#   gs_find_key(&GsMount m, uint64 key, &uint64 first, &uint64 count) -> status     first index in the key index and the run length (ERR_GS_NOT_FOUND when empty)
+#   gs_key_at(&GsMount m, uint64 index, &uint64 key, &uint64 row) -> status
+#   gs_head_find(&GsMount m, &[uint8] text, &uint64 sym) -> status    hot only; binary search over the sorted heads
+#   gs_head_run(&GsMount m, uint64 sym, &uint64 first, &uint64 count) -> status    gs_head_row_at(&GsMount m, uint64 k, &uint64 row) -> status (k over the whole head_rows array)
+$import: ../layout;
+$import: ../tables;
+$import: ../mount;
+
+$struct:GsRowRec { uint64 word; uint64 ordinal; uint64 key; uint64 line; uint64 pid; uint64 head_sym; uint64 domain; uint64 kind; uint64 pattern_kind; uint64 confidence; uint64 arity; uint64 block; uint64 flags; uint64 tag; }
+
+$fn:"gs_find_word"(&GsMount m, uint64 word, &uint64 row) -> int64 {
+    $var: uint64 bank <- word >&s 16;
+    $var: uint64 base <- m.sec_off[GS_SEC_PID_ROW];
+    $var: uint64 v <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- m.sec_count[GS_SEC_PID_OVER];
+    $var: uint64 mid <- 0;
+    $var: uint64 w <- 0;
+    $if (word > 0xFFFFFFFF || bank == 0xFFFF) { $ret ERR_GS_RANGE; }
+    $if (bank == 0) {
+        v <- gs_get_word(m.image, base + 4 * (word & 0xFFFF));
+        $if (v == GS_NONE) { $ret ERR_GS_NOT_FOUND; }
+        $if (v >= m.rows_entry) { $ret ERR_GS_INCONSISTENT; }
+        *row <- v;
+        $ret 0;
+    }
+    base <- m.sec_off[GS_SEC_PID_OVER];
+    $while (lo < hi) {
+        mid <- (lo + hi) >&s 1;
+        w <- gs_get_word(m.image, base + 8 * mid);
+        $if (w == word) {
+            v <- gs_get_word(m.image, base + 8 * mid + 4);
+            $if (v >= m.rows_entry) { $ret ERR_GS_INCONSISTENT; }
+            *row <- v;
+            $ret 0;
+        }
+        $if (w < word) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret ERR_GS_NOT_FOUND;
+}
+
+$fn:"gs_find_pid"(&GsMount m, uint64 pid, &uint64 row) -> int64 {
+    $if (pid > 0xFFFF) { $ret ERR_GS_RANGE; }
+    $ret gs_find_word(m, pid, row);
+}
+
+$fn:"gs_row_get"(&GsMount m, uint64 row, &GsRowRec rec) -> int64 {
+    $var: uint64 at <- m.sec_off[GS_SEC_ROWS] + GS_ROW_BYTES * row;
+    $if (m.kind != GS_KIND_HOT) { $ret ERR_GS_WRONG_KIND; }
+    $if (row >= m.rows_entry) { $ret ERR_GS_RANGE; }
+    rec.word <- gs_get_word(m.image, at); rec.ordinal <- gs_get_word(m.image, at + 4); rec.key <- gs_get_word(m.image, at + 8); rec.line <- gs_get_word(m.image, at + 12);
+    rec.pid <- gs_get_half(m.image, at + 16); rec.head_sym <- gs_get_half(m.image, at + 18); rec.domain <- gs_get_byte(m.image, at + 20);
+    rec.kind <- gs_get_byte(m.image, at + 21); rec.pattern_kind <- gs_get_byte(m.image, at + 22); rec.confidence <- gs_get_byte(m.image, at + 23);
+    rec.arity <- gs_get_byte(m.image, at + 24); rec.block <- gs_get_byte(m.image, at + 25); rec.flags <- gs_get_byte(m.image, at + 26); rec.tag <- gs_get_byte(m.image, at + 27);
+    $ret 0;
+}
+
+$fn:"gs_key_at"(&GsMount m, uint64 index, &uint64 key, &uint64 row) -> int64 {
+    $var: uint64 at <- m.sec_off[GS_SEC_KEY_INDEX] + 8 * index;
+    $if (index >= m.rows_entry) { $ret ERR_GS_RANGE; }
+    *key <- gs_get_word(m.image, at);
+    *row <- gs_get_word(m.image, at + 4);
+    $ret 0;
+}
+
+$fn:"gs_find_key"(&GsMount m, uint64 key, &uint64 first, &uint64 count) -> int64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- m.rows_entry;
+    $var: uint64 mid <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 end <- 0;
+    $while (lo < hi) {
+        mid <- (lo + hi) >&s 1;
+        gs_key_at(m, mid, &k, &r);
+        $if (k < key) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    end <- lo;
+    $while (end < m.rows_entry) {
+        gs_key_at(m, end, &k, &r);
+        $if (k != key) { $break; }
+        end += 1;
+    }
+    $if (end == lo) { $ret ERR_GS_NOT_FOUND; }
+    *first <- lo; *count <- end - lo;
+    $ret 0;
+}
+
+$fn:"gs_head_cmp"(&GsMount m, uint64 sym, &[uint8] text) -> uint64 {
+    $var: uint64 off <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- text.len;
+    gs_strtab_get(m.image, m.sec_off[GS_SEC_HEADS], m.sec_len[GS_SEC_HEADS], sym, &off, &len);
+    $if (len < n) { n <- len; }
+    $while (i < n) {
+        $if (m.image[off + i] < text[i]) { $ret 0; }
+        $if (m.image[off + i] > text[i]) { $ret 2; }
+        i += 1;
+    }
+    $if (len < text.len) { $ret 0; }
+    $if (len > text.len) { $ret 2; }
+    $ret 1;
+}
+
+$fn:"gs_head_find"(&GsMount m, &[uint8] text, &uint64 sym) -> int64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- m.heads;
+    $var: uint64 mid <- 0;
+    $var: uint64 c <- 0;
+    $if (m.kind != GS_KIND_HOT) { $ret ERR_GS_WRONG_KIND; }
+    $while (lo < hi) {
+        mid <- (lo + hi) >&s 1;
+        c <- gs_head_cmp(m, mid, text);
+        $if (c == 1) { *sym <- mid; $ret 0; }
+        $if (c == 0) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret ERR_GS_NOT_FOUND;
+}
+
+$fn:"gs_head_run"(&GsMount m, uint64 sym, &uint64 first, &uint64 count) -> int64 {
+    $var: uint64 base <- m.sec_off[GS_SEC_HEAD_ROWS];
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $if (m.kind != GS_KIND_HOT) { $ret ERR_GS_WRONG_KIND; }
+    $if (sym >= m.heads) { $ret ERR_GS_RANGE; }
+    a <- gs_get_word(m.image, base + 4 * sym); b <- gs_get_word(m.image, base + 4 * (sym + 1));
+    $if (b < a || b > m.rows_entry) { $ret ERR_GS_INCONSISTENT; }
+    *first <- a; *count <- b - a;
+    $ret 0;
+}
+
+$fn:"gs_head_row_at"(&GsMount m, uint64 k, &uint64 row) -> int64 {
+    $var: uint64 v <- 0;
+    $if (m.kind != GS_KIND_HOT) { $ret ERR_GS_WRONG_KIND; }
+    $if (k >= m.rows_entry) { $ret ERR_GS_RANGE; }
+    v <- gs_get_word(m.image, m.sec_off[GS_SEC_HEAD_ROWS] + 4 * (m.heads + 1) + 4 * k);
+    $if (v >= m.rows_entry) { $ret ERR_GS_INCONSISTENT; }
+    *row <- v;
+    $ret 0;
+}

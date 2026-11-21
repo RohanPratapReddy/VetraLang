@@ -1,0 +1,66 @@
+$lang: 8;
+# bytes.vtra : little endian accessors and alignment rules of the gradient stores (names without digits over the cmp_* helpers of the frame module).
+#   gs_get_byte, gs_get_half, gs_get_word, gs_get_quad (offset in bytes, value zero extended to uint64)    gs_put_byte, gs_put_half, gs_put_word, gs_put_quad
+#   gs_frame_start(pos, align) -> smallest start at or above pos whose payload (start + 24) is a multiple of align
+#   gs_popcount(v) -> number of set bits    gs_checksum(&[uint8] b) -> CRC32C    gs_fnv_update(h, &[uint8] b) -> FNV-1a 64 continued over b
+#   gs_bounded(off, len, limit) -> bool: off <= limit and len <= limit - off (the subtraction form)
+$import: $vvm::compression;
+
+$const: uint64 GS_FNV_BASIS <- 0xCBF29CE484222325;
+$const: uint64 GS_FNV_PRIME <- 0x100000001B3;
+
+$fn:"gs_get_byte"(&[uint8] b, uint64 o) -> uint64 { $ret b[o] as uint64; }
+$fn:"gs_get_half"(&[uint8] b, uint64 o) -> uint64 { $ret cmp_get16(b, o); }
+$fn:"gs_get_word"(&[uint8] b, uint64 o) -> uint64 { $ret cmp_get32(b, o); }
+$fn:"gs_get_quad"(&[uint8] b, uint64 o) -> uint64 { $ret cmp_get32(b, o) | (cmp_get32(b, o + 4) <&s 32); }
+$fn:"gs_put_byte"(&[uint8] b, uint64 o, uint64 v) { b[o] <- (v & 255) as uint8; $ret; }
+$fn:"gs_put_half"(&[uint8] b, uint64 o, uint64 v) { cmp_put16(b, o, v & 0xFFFF); $ret; }
+$fn:"gs_put_word"(&[uint8] b, uint64 o, uint64 v) { cmp_put32(b, o, v & 0xFFFFFFFF); $ret; }
+$fn:"gs_put_quad"(&[uint8] b, uint64 o, uint64 v) { cmp_put32(b, o, v & 0xFFFFFFFF); cmp_put32(b, o + 4, v >&s 32); $ret; }
+
+$fn:"gs_frame_start"(uint64 pos, uint64 align) -> uint64 {
+    $ret ((pos + 24 + align - 1) // align) * align - 24;
+}
+
+$fn:"gs_popcount"(uint64 v) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 x <- v;
+    $while (x != 0) { n += x & 1; x <- x >&s 1; }
+    $ret n;
+}
+
+$fn:"gs_checksum"(&[uint8] b) -> uint64 { $ret cmp_crc(b); }
+
+$fn:"gs_fnv_update"(uint64 h, &[uint8] b) -> uint64 {
+    $var: uint64 x <- h;
+    $var: uint64 i <- 0;
+    $while (i < b.len) { x <- (x ^ (b[i] as uint64)) * GS_FNV_PRIME; i += 1; }
+    $ret x;
+}
+
+$fn:"gs_bounded"(uint64 off, uint64 len, uint64 limit) -> bool {
+    $if (off > limit) { $ret false; }
+    $ret len <= limit - off;
+}
+
+# copy n bytes from a to b at offsets
+$fn:"gs_copy"(&[uint8] dst, uint64 doff, &[uint8] src, uint64 soff, uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < n) { dst[doff + i] <- src[soff + i]; i += 1; }
+    $ret;
+}
+$fn:"gs_same"(&[uint8] a, uint64 aoff, &[uint8] b, uint64 boff, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (a[aoff + i] != b[boff + i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"gs_zero"(&[uint8] b, uint64 off, uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < n) { b[off + i] <- 0; i += 1; }
+    $ret;
+}
+$fn:"gs_is_zero"(&[uint8] b, uint64 off, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (b[off + i] != 0) { $ret false; } i += 1; }
+    $ret true;
+}

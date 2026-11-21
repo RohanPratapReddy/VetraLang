@@ -1,0 +1,94 @@
+$lang: 8;
+# group.vtra : the group frame of the grid (section 5.1 of the document): build from staged cells, pack, load, read a cell.
+#   gs_group_build(&GsStage s, uint64 col, uint64 first_row, uint64 n, &[uint8] dst, &CmpRes r) -> status      raw frame (codec 0) into dst; r.n = frame length
+#   gs_group_pack(&[uint8] raw_frame, &[uint8] dst, &CmpRes r) -> status      zstd (codec 17, level 3) when it saves at least 6.25 percent and the group is at least 64 bytes; r.n = frame length, r.aux = 17, or 0 when the raw frame stays
+#   $struct:GsGroupView { in_scratch base raw_len n }
+#   gs_group_load(&[uint8] frame, &[uint8] scratch, uint64 rows, &GsGroupView v) -> status   rows = rows of the group from the grid geometry; checks the frame (CRC32C included), decodes a packed one into scratch, checks the end offsets
+#   gs_group_cell(&[uint8] buf, &GsGroupView v, uint64 i, &uint64 off, &uint64 len) -> status    range of cell i inside buf (the frame for a raw group, the scratch for a packed one)
+#   gs_group_register_codecs()   registers the extension codecs used by packed frames on the default context (idempotent)
+$import: $vvm::compression;
+$import: ../layout;
+$import: ../csv;
+
+$struct:GsGroupView { uint64 in_scratch; uint64 base; uint64 raw_len; uint64 n; }
+
+$fn:"gs_group_register_codecs"() {
+    cmp_codec_provider_register(17);
+    cmp_codec_provider_register(19);
+    $ret;
+}
+
+$fn:"gs_group_build"(&GsStage s, uint64 col, uint64 first_row, uint64 n, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 cell <- 0;
+    $var: uint64 head <- GS_FRAME_HEAD + 4 * n;
+    $if (n == 0 || n > GS_GROUP_ROWS || dst.len < head + GS_FRAME_TAIL) { $ret ERR_GS_DST_TOO_SMALL; }
+    $while (i < n) {
+        cell <- gs_stage_word(s, first_row + i, col);
+        $if (head + total + gs_cell_rawlen(cell) + GS_FRAME_TAIL > dst.len) { $ret ERR_GS_DST_TOO_SMALL; }
+        total += gs_cell_decode(s.src, cell, dst[head + total:dst.len]);
+        gs_put_word(dst, GS_FRAME_HEAD + 4 * i, total);
+        i += 1;
+    }
+    $if (4 * n + total > GS_MAX_GROUP_RAW) { $ret ERR_GS_LIMIT; }
+    $ret cmp_frame_seal(dst[0:head + total + GS_FRAME_TAIL], 0, 255, 1, 4 * n + total, n, 0, 4 * n + total, r);
+}
+
+$fn:"gs_group_pack"(&[uint8] raw_frame, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: CmpFrame fr;
+    $var: CmpRes rr;
+    $var: int64 st <- cmp_frame_read(raw_frame, GS_MAX_GROUP_RAW, &fr);
+    $if (st != 0) { $ret st; }
+    r.n <- 0; r.aux <- 0;
+    $if (fr.raw_len < 64) { $ret 0; }
+    st <- cmp_encode(17, 255, 3, raw_frame[GS_FRAME_HEAD:GS_FRAME_HEAD + fr.raw_len], dst, &rr);
+    $if (st != 0 || rr.n + fr.raw_len // 16 > fr.raw_len) { $ret 0; }
+    r.n <- rr.n; r.aux <- 17;
+    $ret 0;
+}
+
+$fn:"gs_group_load"(&[uint8] frame, &[uint8] scratch, uint64 rows, &GsGroupView v) -> int64 {
+    $var: CmpFrame fr;
+    $var: CmpRes r;
+    $var: uint64 i <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- cmp_frame_read(frame, GS_MAX_GROUP_RAW, &fr);
+    $if (st != 0) { $ret ERR_GS_SECTION_CHECK; }
+    n <- rows;
+    $if (n == 0 || n > GS_GROUP_ROWS || fr.raw_len < 4 * n || fr.raw_len > GS_MAX_GROUP_RAW || (fr.codec == 0 && fr.elem_count != n)) { $ret ERR_GS_BAD_GROUP; }
+    $if (fr.codec == 0) {
+        $if (fr.payload_len != fr.raw_len) { $ret ERR_GS_BAD_GROUP; }
+        v.in_scratch <- 0; v.base <- fr.payload_off;
+    } $else {
+        $if (scratch.len < fr.raw_len) { $ret ERR_GS_DST_TOO_SMALL; }
+        st <- cmp_decode(frame, scratch, &r);
+        $if (st != 0 || r.n != fr.raw_len) { $ret ERR_GS_SECTION_CHECK; }
+        v.in_scratch <- 1; v.base <- 0;
+    }
+    v.raw_len <- fr.raw_len; v.n <- n;
+    $var: &[uint8] b <- frame;
+    $if (v.in_scratch == 1) { b <- scratch; }
+    $while (i < n) {
+        e <- gs_get_word(b, v.base + 4 * i);
+        $if (e < prev) { $ret ERR_GS_BAD_GROUP; }
+        prev <- e;
+        i += 1;
+    }
+    $if (prev != fr.raw_len - 4 * n) { $ret ERR_GS_BAD_GROUP; }
+    $ret 0;
+}
+
+$fn:"gs_group_cell"(&[uint8] buf, &GsGroupView v, uint64 i, &uint64 off, &uint64 len) -> int64 {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $if (i >= v.n) { $ret ERR_GS_RANGE; }
+    $if (i > 0) { a <- gs_get_word(buf, v.base + 4 * (i - 1)); }
+    b <- gs_get_word(buf, v.base + 4 * i);
+    $if (b < a || v.base + 4 * v.n + b > buf.len) { $ret ERR_GS_BAD_GROUP; }
+    *off <- v.base + 4 * v.n + a;
+    *len <- b - a;
+    $ret 0;
+}

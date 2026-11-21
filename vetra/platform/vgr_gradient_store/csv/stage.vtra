@@ -1,0 +1,109 @@
+$lang: 8;
+# stage.vtra : the staged source: every row scanned into the cell index, row classes counted, quote canonicality decided (section 2 of the document).
+#   $struct:GsStage { src cells rows rows_entry domains sets header_len quote_mask canonical source_fnv t1 t2 }   declare it `$static:` (two 20000 byte scratch cells)
+#   gs_stage_count_rows(&[uint8] src) -> number of lines after the header (0 for a source that is not LF terminated)
+#   gs_stage_build(&GsStage s, &[uint8] src, &[uint64] cells) -> status    cells must hold (rows) * 44 words; rows = gs_stage_count_rows(src)
+#   gs_stage_get(&GsStage s, uint64 row, uint64 col) -> decoded length of the cell, text in s.t1;   gs_stage_get_other(...) the same into s.t2
+#   gs_stage_word(&GsStage s, row, col) -> cell word    gs_stage_class(&GsStage s, row) -> 0 entry, 1 domain, 2 set
+$import: ../layout;
+$import: ./scan;
+
+$struct:GsStage {
+    &[uint8] src; &[uint64] cells; uint64 rows; uint64 rows_entry; uint64 domains; uint64 sets; uint64 header_len; uint64 quote_mask; uint64 canonical; uint64 source_fnv;
+    Arr[uint8:20000] t1; Arr[uint8:20000] t2;
+}
+
+$fn:"gs_stage_count_rows"(&[uint8] src) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $if (src.len == 0 || src[src.len - 1] != '\n') { $ret 0; }
+    $while (i < src.len) { $if (src[i] == '\n') { n += 1; } i += 1; }
+    $if (n == 0) { $ret 0; }
+    $ret n - 1;
+}
+
+$fn:"gs_stage_word"(&GsStage s, uint64 row, uint64 col) -> uint64 { $ret s.cells[row * GS_NCOLS + col - 1]; }
+
+$fn:"gs_stage_get"(&GsStage s, uint64 row, uint64 col) -> uint64 {
+    $ret gs_cell_decode(s.src, gs_stage_word(s, row, col), s.t1[0:20000]);
+}
+$fn:"gs_stage_get_other"(&GsStage s, uint64 row, uint64 col) -> uint64 {
+    $ret gs_cell_decode(s.src, gs_stage_word(s, row, col), s.t2[0:20000]);
+}
+
+# class of the row from its first cell: 0 entry ("0x" start), 1 "@domain", 2 "@set", 3 unknown
+$fn:"gs_stage_class"(&GsStage s, uint64 row) -> uint64 {
+    $var: uint64 w <- gs_stage_word(s, row, 1);
+    $var: uint64 n <- gs_cell_rawlen(w);
+    $var: uint64 b <- gs_cell_start(w);
+    $var: str d <- "@domain";
+    $var: str t <- "@set";
+    $var: uint64 i <- 0;
+    $var: bool ok <- true;
+    $if (n == 6 && s.src[b] == '0' && s.src[b + 1] == 'x') { $ret 0; }
+    $if (n == d.len) { ok <- true; i <- 0; $while (i < n) { $if (s.src[b + i] != d[i]) { ok <- false; } i += 1; } $if (ok) { $ret 1; } }
+    $if (n == t.len) { ok <- true; i <- 0; $while (i < n) { $if (s.src[b + i] != t[i]) { ok <- false; } i += 1; } $if (ok) { $ret 2; } }
+    $ret 3;
+}
+
+$fn:"gs_stage_build"(&GsStage s, &[uint8] src, &[uint64] cells) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 cls <- 0;
+    $var: uint64 state <- 0;
+    $var: uint64 col <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 mask <- 0;
+    $var: uint64 want <- 0;
+    $var: bool needs <- false;
+    $var: int64 r <- 0;
+    $if (src.len < 2 || src[src.len - 1] != '\n') { $ret ERR_GS_CSV_SHAPE; }
+    s.src <- src; s.cells <- cells;
+    s.rows <- gs_stage_count_rows(src);
+    $if (s.rows == 0) { $ret ERR_GS_CSV_SHAPE; }
+    $if (s.rows > GS_MAX_ROWS * 2 || cells.len < s.rows * GS_NCOLS) { $ret ERR_GS_LIMIT; }
+    $while (pos < src.len && src[pos] != '\n') { pos += 1; }
+    s.header_len <- pos;
+    $if (gs_header_line_ok(src[0:pos]) == false) { $ret ERR_GS_CSV_SHAPE; }
+    pos += 1;
+    s.source_fnv <- gs_fnv_update(GS_FNV_BASIS, src);
+    s.rows_entry <- 0; s.domains <- 0; s.sets <- 0;
+    mask <- 0x00000FFFFFFFFFFF;
+    $while (row < s.rows) {
+        r <- gs_scan_row(src, pos, cells, row * GS_NCOLS, &pos);
+        $if (r != 0) { $ret r; }
+        cls <- gs_stage_class(s, row);
+        $if (cls == 3 || cls < state) { $ret ERR_GS_CSV_SHAPE; }
+        state <- cls;
+        $if (cls == 0) {
+            s.rows_entry += 1;
+            col <- 1;
+            $while (col <= GS_NCOLS) {
+                $if (gs_cell_quoted(gs_stage_word(s, row, col)) == false) { mask <- mask & ((0x00000FFFFFFFFFFF) ^ (1 <&s (col - 1))); }
+                col += 1;
+            }
+        }
+        $if (cls == 1) { s.domains += 1; }
+        $if (cls == 2) { s.sets += 1; }
+        row += 1;
+    }
+    $if (pos != src.len) { $ret ERR_GS_CSV_SHAPE; }
+    $if (s.rows_entry == 0 || s.rows_entry > GS_MAX_ROWS || s.sets > GS_MAX_ROWS || s.domains > GS_MAX_DOMAINS) { $ret ERR_GS_LIMIT; }
+    s.quote_mask <- mask;
+    s.canonical <- 1;
+    row <- 0;
+    $while (row < s.rows && s.canonical == 1) {
+        col <- 1;
+        $while (col <= GS_NCOLS) {
+            w <- gs_stage_word(s, row, col);
+            n <- gs_stage_get(s, row, col);
+            needs <- gs_cell_needs_quote(s.t1[0:20000], n);
+            $if (row < s.rows_entry && ((mask >&s (col - 1)) & 1) != 0) { needs <- true; }
+            $if (needs != gs_cell_quoted(w)) { s.canonical <- 0; }
+            col += 1;
+        }
+        row += 1;
+    }
+    $ret 0;
+}
