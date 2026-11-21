@@ -24,6 +24,7 @@ Vetra provides high-performance, zero-overhead object-oriented programming compi
 - `$cslf`: the instance reference (the role `self` plays in Python and `this` plays in C++/Java) inside instance methods and constructors; it is an implicit name, never a parameter.
 - All member access to encapsulated attributes and sibling methods is resolved through `$cslf`.
 - `$cslf` is the only spelling of the instance reference. The former `$ins` is not a keyword (it was removed from the keyword table, decided 2026-11-13); the lexer rejects it with `E0815` `E_LEGACY_RECEIVER_KEYWORD` and the fix-it suggests `$cslf`.
+  Superseded for the keyword itself (owner decision 2026-11-21): `$ins` is the class-reference keyword of `struct,classes-and-functions.md` Section 30.4 (`$ins::"Class"`, `$ins Class`). `E0815` `E_LEGACY_RECEIVER_KEYWORD` keeps its meaning for the OLD receiver use only: `$ins` written as an instance receiver parameter or as the receiver of a method body is still rejected with `E0815` (use `$cslf`); `$ins` as a class reference is valid.
 - Whether a method only reads or also mutates the object is not written in the signature. It is stated in the method's contract text, and the borrow checker classifies the method by how its body uses `$cslf` (read-only access versus mutating access through `$cslf`); callers need exclusive access to the object for a mutating method and shared access for a read-only one.
 
 - Returning the instance from a method uses `-> &$cslf` (reference to the same instance, in-place chaining) or `-> $cslf` (the instance by value, moved or copied); `-> Self` is a fresh value. Normative text: [`struct,classes-and-functions.md`](struct,classes-and-functions.md) Section 4.5.1 (R3-RECV-03; the owner's `&$clsf` is read as `&$cslf`).
@@ -687,7 +688,7 @@ Indexing and slicing semantics (bounds checks, `[a:b]` versus `[a..b]` ranges, e
 
 Vetra's type system provides algebraic traits and compile-time reflection for first-class mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
 
-```vetra
+```vetra eol
 # Defining the LinearSpace Trait
 $trait: LinearSpace[T] {
     $fn: "zero"() -> Self;

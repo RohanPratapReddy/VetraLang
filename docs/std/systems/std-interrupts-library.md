@@ -520,7 +520,7 @@ $class: "InterruptSimulator" {          # Deterministic HIL/software test harnes
 
 ## 6.2 Declarative `$@` Interrupt Decorators
 
-```vetra
+```vetra fragment
 # Registers decorated function into IDT/IVT at compile/init time + enforces $noexcept + EOI
 $@ InterruptHandler(vector <- 0x40, priority <- 32, ist <- 1, auto_eoi <- true)
 

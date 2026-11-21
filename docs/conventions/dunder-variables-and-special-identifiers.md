@@ -474,7 +474,7 @@ $main {
    - `r#self`, `r#Self`, `r#super`, and `r#_` are rejected by the lexer (`E0001`–`E0999`).
    - `r#` cannot prefix `$`-sigils (`r#$fn`) or bypass dunder bans (`r#__init__` still triggers `E0805`/`E0807`).
 
-```vetra
+```vetra eol
 # File: src/net/fast_path.vtra (module-local __comp_opt__ is valid; __vmem_tiers__ here would raise E0804)
 __comp_opt__ <- { $level: "O3"; $inline_budget: 512; };
 

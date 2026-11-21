@@ -1932,7 +1932,7 @@ $ppl: (
 
 ### 8.10.2 Vetra Standard Library Utilities (`$std::loom::volatile_cache`)
 
-```vetra
+```vetra invalid
 $mod <- "$std::loom::volatile_cache";
 
 $enum: KeyspaceValueClass : u16 {

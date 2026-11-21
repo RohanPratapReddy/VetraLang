@@ -1,5 +1,6 @@
 $lang: 1;
 $import: ../lexer;
+$import: ../parser;
 $import: ../diagnostics;
 $import: ../cursor;
 $import: ../types;
@@ -184,9 +185,20 @@ $fn:"cv_pack_message"(uint64 e) {
     }
     $ret;
 }
+# a unit with packs is parsed as written (real token positions) before the instantiation step; a syntax error is reported from the parse, never from the expanded text
+$fn:"cv_syntax_gate"(&[uint8] src) -> bool {
+    $var: uint64 k <- 0;
+    $if (fp_parse(src) == 0) { $ret true; }
+    cv_c[11] <- 1; cv_stat[2] += 1;
+    $while (k < (fp_dg_len[0] as uint64) && k < 250) { cv_msg[k] <- fp_dg_msg[k]; k += 1; }
+    cv_stat[7] <- k;
+    cv_stat[8] <- fp_dg_line[0] as uint64;
+    $ret false;
+}
 $fn:"cv_convert"(&[uint8] src) -> int64 {
     $var: int64 pl <- pk_expand(src);
     $if (pl == 0) { $ret cv_convert_text(src); }
+    $if (!cv_syntax_gate(src)) { cv_c[0] <- 0; $ret 1; }
     $if (pl < 0) { cv_c[0] <- 0; cv_c[11] <- 0; cv_pack_message((0 - pl) as uint64); $ret 1; }
     $ret cv_convert_text(pk_final[0:pl as uint64]);
 }

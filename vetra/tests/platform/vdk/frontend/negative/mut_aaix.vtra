@@ -1,0 +1,18 @@
+$buf[uint8:4096] iobuf;
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 off <- 0;
+    $var: int64 w <- 0;
+    $while (1) {
+        n <- $sys_read(0, iobuf, 4096);
+        $if (n <= 0) { $break; }
+        off <- 0;
+        $while (off < n) {
+            w <- $sys_write(1, iobuf + off, n - off);
+            $if (w <= 0) { $ret 1; }
+            off <- off + w;
+        }
+    }
+    $ret 0;
+}

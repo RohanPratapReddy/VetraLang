@@ -12,10 +12,12 @@ $fn:"main"() -> int64 {
     $var: uint64 errs <- 0;
     tk_init();
     $loop {
+        $if (n >= 4194304) { $break; }
         got <- $sys_read(0, &pf_src[n], 4194304 - n);
         $if (got <= 0) { $break; }
         n += got as uint64;
     }
+    $if (n >= 4194304) { tk_str("err 1 1 source too large at "); tk_nl(); tk_finish(); $ret 1; }
     errs <- fp_parse(pf_src[0:n]);
     $if (errs == 0) { tk_str("ok "); tk_u64(fl_stat[0]); tk_str(" "); tk_u64(fp_st[2]); tk_nl(); tk_finish(); $ret 0; }
     tk_str("err "); tk_u64(errs); tk_str(" "); tk_u64(fp_dg_line[0] as uint64); tk_str(" ");

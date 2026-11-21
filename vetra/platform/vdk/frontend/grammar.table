@@ -20,6 +20,25 @@ P|stmt_match|DOLLAR($match) [ ":" ] expr "{" { pattern_tokens "=>" ( block | exp
 P|stmt_jump|( DOLLAR($ret) | DOLLAR($break) | DOLLAR($continue) ) [ LABEL | expr ] ";"
 P|stmt_decl|( DOLLAR($var) | DOLLAR($val) | DOLLAR($const) | DOLLAR($static) | DOLLAR($let) ) header [ "<-" expr ] ";"
 P|stmt_expr|expr [ assign_op expr ] ";"
+P|stmt_decl_typed|[ modifier_word ] type_tokens IDENT [ assign_op expr ] ";"   (Type name <- v; with a generic group and pointer marks)
+P|stmt_right_assign|expr ( "->" | "-->" | "--->" ) ( type_tokens IDENT | expr ) ";"
+P|stmt_annotation|( "@" | "$" "@" ) IDENT { "::" IDENT | "." IDENT | ":" operand | group | "<-" expr } [ block_group ] [ ";" ]
+P|stmt_command|DOLLAR(word) { any_token | group } ( block { ( DOLLAR(catch) | DOLLAR(finally) | DOLLAR(else) | DOLLAR(elif) ) { any_token | group } block } | ";" )
+P|stmt_at_import|IDENT(at) DOLLAR { any_token | group } ( ";" | line end )
+P|expr_ternary|expr "?" expr ":" expr
+P|expr_lambda|DOLLAR(lambda) [ group ] ( ":" expr | "->" type block | block )
+P|expr_prefix_word|( DOLLAR(await) | IDENT(await) | DOLLAR(obj) | DOLLAR(ins) | DOLLAR(own) | DOLLAR(ref) | DOLLAR(yld) ) operand
+P|expr_literal_group|"{" [ ( expr | group ) [ ( ":" | "<-" | "=" ) ( expr | group ) ] { ( "," | ";" ) ... } ] "}"
+P|expr_named_arg|expr ( ":" | "<-" | "=" ) expr   (inside call arguments)
+P|stmt_while_do|DOLLAR(while) [ ":" ] [ "let" pattern_tokens "<-" ] expr block [ ( IDENT(do) | DOLLAR(do) ) block ]
+P|stmt_if_let|DOLLAR(if) [ ":" ] [ "let" pattern_tokens "<-" ] expr block { else_branch }
+P|stmt_case_arm|IDENT(case) pattern_tokens ":" { stmt }   (in a match or a select block)
+P|stmt_edge|( "-:" | "-?" | "-!>" ) { any_token | group } ";"   (state machine edge chains, also after "@" IDENT)
+P|stmt_hw|( IDENT(start) | IDENT(pause) | IDENT(restart) | IDENT(trigger) | IDENT(hlt) | IDENT(cmp) | IDENT(ack) | IDENT(count) | IDENT(en) | IDENT(dis) "-" IDENT(en) ) [ expr { "," expr } ] ";"
+P|pack_param|( DOLLAR(var) | DOLLAR(callable) ) ( "*" | "**" ) IDENT   (a fixed parameter after a pack parameter is an error; DOLLAR(callable) "**" is refused)
+P|stmt_for_lockstep_parse|( DOLLAR(for) | IDENT(for) ) "(" "{" IDENT { "," IDENT } "}" "<-" "{" ( "*" | "**" ) IDENT [ group ] { "," ( "*" | "**" ) IDENT [ group ] } "}" ")" block
+P|expr_group_update|"{" { ".." [ expr ] } "}"   (struct update inside a literal group)
+P|eol_terminator|virtual ";" at a line end when ( ) and [ ] are balanced and the last token ends a statement (mode fl_opt[0])
 P|assign_op|"<-" | "=" | "+=" | "-=" | "*=" | "//=" | "%=" | "&=" | "|=" | "^=" | "<&s=" | ">&s=" | "/=" | "<<=" | ">>="
 P|expr|unary { binary_op unary } [ ( ".." | "..=" ) [ expr ] ]
 P|binary_op|"||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "|" | "^" | "&" | "<&s" | ">&s" | "+" | "-" | "*" | "//" | "%" (aliases "<<" ">>" "/" "**" "??" "|>" "<>")

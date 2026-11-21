@@ -698,7 +698,7 @@ Complementing `@cfg(...)` architectural/feature gating, Vetra provides a complet
 1. **Ahead-of-Line Discovery**: When Phase-0 `__par_dep__` is enabled (default `"on"`), Worker 1 scans ahead by $\Delta$ (or completes the current module pass on directive fence hit) so `$iffn(helper_later)` / `$ifcls(DriverImpl)` evaluates to **`true` even if `helper_later` or `DriverImpl` is declared further down in the file**. When `__par_dep__ <- "off"`, only symbols defined strictly *above* the directive evaluate `true`.
 2. **Zero AST Leakage in Untaken Branches**: Tokens inside an untaken `$if*` branch are skipped at lexical/pre-AST level after brace/directive matching—referencing missing types/headers inside the disabled branch emits **zero compilation errors**, zero interpreter overhead, and zero binary bloat.
 
-```vetra
+```vetra eol
 # Kind-aware symbol-existence conditional blocks ($iffn, $ifcls, $ifstruct, $elif, $else, $endif)
 $iffn(fast_avx512_matmul) {
     $var: bool has_fast_gemm <- true;
@@ -825,7 +825,7 @@ Vetra defines build directives and pragmas governing the execution of `$vec`, `$
 | **`@linalg_backend("accelerator")`** | `$mat`, `$solve`, `$eigval` | Routes matrix decompositions (LU, QR, SVD, Cholesky) to hardware matrix accelerator engines or optimized BLAS/LAPACK kernels. |
 | **`@tensor_layout("contiguous")`** | `$tensor` slices | Coalesces non-contiguous strided tensor slices into contiguous scratchpad memory prior to compute-intensive contraction passes. |
 
-```vetra
+```vetra eol
 @simd_align(64)
 @poly_opt("fft_threshold: 64")
 @linalg_backend("accelerator")

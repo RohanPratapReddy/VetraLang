@@ -93,7 +93,7 @@ The compiler supports four distinct hardware instruction and execution topology 
 
 ### Architecture Dispatch Example:
 
-```vetra
+```vetra fragment
 # Dispatching parallel instruction execution
 @execution_mode: MIME {
     $threads: 16;
@@ -282,7 +282,7 @@ The core language grammar is driven by an authoritative set of native keywords (
 
 > **v2 layout pointer:** the canonical `$stmac: "<Name>" { ... }` block (twelve components, trackers, execution order) is defined in [`state-machine-v2-format.md`](state-machine-v2-format.md); the `$stmac` example in this block predates it.
 
-```vetra
+```vetra eol
 # Control Flow & Branching (if, else, switch, case, loop, while, for)
 $fn:"demo_control_flow"(i32 val) -> void {
     if (val > 10) {

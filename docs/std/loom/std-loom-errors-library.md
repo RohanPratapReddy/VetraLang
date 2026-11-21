@@ -7,7 +7,7 @@
 
 Every fallible API in `$std::loom` returns `Result[T, LoomError]` (sync) or `$handle[Result[T, LoomError]]` (async) from the reserved error band **`E10700..E10899`** (zero overlap across all existing `docs/std/` packages).
 
-```vetra
+```vetra invalid
 @error_band("E10700..E10899")
 $enum: LoomError : u16 {
     ERR_LOOM_INVALID_CONFIG = 10700, // Typed configuration or invariant bounds check failed at construction/reconfigure.

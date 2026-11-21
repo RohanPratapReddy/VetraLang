@@ -43,10 +43,10 @@ $impl: $frac {
         $ret $frac(false, $cslf.num, $cslf.denom);
     }
 
-    $static $fn: "new"(sign: bool, num: $_dtype, denom: $_dtype = 1) -> $frac($_dtype) { /* ... */ }
-    $operator: "+"(other: $frac($_dtype)) -> $frac($_dtype) { /* ... */ }
+    $static $fn: "new"(sign: bool, num: $_dtype, denom: $_dtype = 1) -> $frac($_dtype) { ... }
+    $operator: "+"(other: $frac($_dtype)) -> $frac($_dtype) { ... }
     $operator: "*"(other: $frac($_dtype)) -> $frac($_dtype) { /* sign <- $cslf.sign ^^ other.sign; ... */ }
-    $operator: "<=>"(other: $frac($_dtype)) -> Ordering     { /* ... */ }
+    $operator: "<=>"(other: $frac($_dtype)) -> Ordering     { ... }
 }
 
 $cls: $frac(*args, **kwargs) {
@@ -133,9 +133,9 @@ $impl: $decimal {
     $mtd: abs() -> $decimal($_esize, $_msize)  { /* copy with sign <- false */ }
     $mtd: normalize() -> &$cslf                { /* shift out trailing mantissa zeros, adjust exp */ $ret $cslf; }
 
-    $static $fn: "from_str"(s: &str) -> Result[$decimal($_esize, $_msize), DecimalParseError] { /* ... */ }
-    $operator: "+"(other: $decimal) -> $decimal($_esize, $_msize) { /* ... */ }
-    $operator: "*"(other: $decimal) -> $decimal($_esize, $_msize) { /* ... */ }
+    $static $fn: "from_str"(s: &str) -> Result[$decimal($_esize, $_msize), DecimalParseError] { ... }
+    $operator: "+"(other: $decimal) -> $decimal($_esize, $_msize) { ... }
+    $operator: "*"(other: $decimal) -> $decimal($_esize, $_msize) { ... }
 }
 
 $cls: $decimal(*args, **kwargs) {

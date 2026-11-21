@@ -1207,7 +1207,7 @@ Execution class: all of these are inline pure operations. `Result`/`Option` are 
   - `@dict: "name".rm { "key"; };` (remove member)
 - **Versioned Overloading & Namespacing**:
 
-```vetra
+```vetra eol fragment
 @namespace: "HighSpeedTelemetry"
 $overload <- "0.0.2"                  # or $override:$name <- "0.0.2"
 @queue: "priority_rx_queue" {

@@ -526,7 +526,7 @@ $if ($profile.debug == true) {
 ## 4.4 Lexical Scoping & Namespace Isolation (@namespace)
 To prevent symbol shadowing and name collisions in complex codebases, imports can be encapsulated within lexical blocks or dedicated `@namespace` declarations:
 
-```vetra
+```vetra fragment
 @namespace: ($name <- "CryptoScope") {
     at $env:$path::$installed <- "crypto-v1" get "Hasher" alias "FastHasher"
 
@@ -833,7 +833,7 @@ A `$pub(pkg)` or `$pub(super)` symbol that is re-exported through a public `$exp
 
 ## 6.1 Global Wildcard Export ($export:$all)
 Exports every declared symbol across all 22 categories, excluding imported dependencies and private identifiers:
-```vetra
+```vetra eol
 # Exports every locally defined entity in the current module
 $export:$all
 ```
@@ -1270,7 +1270,7 @@ The native mathematical containers and algebraic operators ([`containers-vector,
 | **`$eigval`, `$eigvec`, `$diagconv`, `$einsum`** | Universal Prelude Keywords | Re-exportable via `$export` | Intrinsic spectral eigensolvers, virtual diagonal view, and Einstein summation. |
 | **`$deriv`, `$integ`, `$roots`** | Universal Prelude Keywords | Re-exportable via `$export` | Formal polynomial calculus and companion matrix root solvers. |
 
-```vetra
+```vetra eol
 # Consuming and re-exporting linear algebra and polynomial pipelines
 $module: quantum_simulation_pipeline
 

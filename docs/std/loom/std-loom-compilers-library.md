@@ -244,7 +244,7 @@ $ppl: (
 
 ### 10.2.2 Vetra Standard Library Utilities (`$std::loom::sim`)
 
-```vetra
+```vetra invalid
 $mod <- "$std::loom::sim";
 
 $enum: FaultInjectionMatrix : u16 {

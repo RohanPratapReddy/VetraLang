@@ -567,8 +567,8 @@ $fn:"setup_cluster_egress_nat"() -> void {
 
     $var: Result[NatBinding, NatError] binding_res <- nat.create_binding(fwd, "203.0.113.5", 10045, mask);
     $match (binding_res) {
-        Ok(binding) -> $std::io::println("Allocated NAT Binding #{binding.binding_id}"),
-        Err(err)    -> $std::io::println("NAT allocation error: {nat_error_message(err)}")
+        Ok(binding) => $std::io::println("Allocated NAT Binding #{binding.binding_id}"),
+        Err(err)    => $std::io::println("NAT allocation error: {nat_error_message(err)}")
     }
 }
 ```
@@ -611,11 +611,11 @@ $async $fn:"bring_up_egress_nat"() -> Result[StatefulNatEngine, NatError] {
 ```vetra
 $fn:"egress_packet"(&mut StatefulNatEngine nat, &mut $buf[u8] frame) -> bool {
     $match (nat.translate_forward(frame)) {
-        Ok(true)  -> { $ret true; },                                   # rewritten in place; forward to wire
-        Ok(false) -> { $ret false; },                                  # no binding, not an opener: drop
-        Err(NatError::ERR_NAT_SESSION_REVOKED(id)) -> { $ret false; }, # revoked mid-flight, never forward
-        Err(NatError::ERR_NAT_PORT_EXHAUSTED)      -> { $ret false; }, # surface via stats().port_exhaustion_events
-        Err(other) -> { $ret false; }
+        Ok(true)  => { $ret true; },                                   # rewritten in place; forward to wire
+        Ok(false) => { $ret false; },                                  # no binding, not an opener: drop
+        Err(NatError::ERR_NAT_SESSION_REVOKED(id)) => { $ret false; }, # revoked mid-flight, never forward
+        Err(NatError::ERR_NAT_PORT_EXHAUSTED)      => { $ret false; }, # surface via stats().port_exhaustion_events
+        Err(other) => { $ret false; }
     }
 }
 ```

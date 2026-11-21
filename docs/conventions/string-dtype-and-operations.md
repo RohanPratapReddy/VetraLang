@@ -29,9 +29,9 @@ $impl: $str {
     $mtd: is_empty() -> bool           { $ret $cslf.length == 0; }
     $mtd: push_str(&str rhs) -> &$cslf { /* ... */ $ret $cslf; }
 
-    $static $fn: "from_utf8"(bytes: &[uint8]) -> Result[&str, Utf8Error] { /* ... */ }
-    $operator: "+"(other: &str) -> $own str { /* ... */ }
-    $operator: "=="(other: &str) -> bool    { /* ... */ }
+    $static $fn: "from_utf8"(bytes: &[uint8]) -> Result[&str, Utf8Error] { ... }
+    $operator: "+"(other: &str) -> $own str { ... }
+    $operator: "=="(other: &str) -> bool    { ... }
 }
 
 $cls: $str(*args, **kwargs) {

@@ -477,8 +477,8 @@ $async $fn:"handle_http"(&$dict[string, string] headers, &$buf[u8] body, Distrib
     $var: Option[TraceContext] remote <- tracer.extract(headers)?;                   # COMPUTE; malformed header -> Err(ERR_SYS_SEC_INVALID_TRACE_CONTEXT)
     $var: TraceSpan span <- tracer.start_span("GET /orders", None);
     $match (remote) {
-        Some(ctx) -> { span <- tracer.start_span_from("GET /orders", &ctx, SpanKind.Server); },   # continue the caller's trace
-        None -> { }
+        Some(ctx) => { span <- tracer.start_span_from("GET /orders", &ctx, SpanKind.Server); },   # continue the caller's trace
+        None => { }
     }
     $var: u64 t0 <- span.start_time_ns;
 
@@ -503,8 +503,8 @@ $async $fn:"authorize_peer"(&$list[$buf[u8]] chain, $list[$buf[u8]] roots) -> Re
     ))?;
     $var: CertInfo cert <- await pki.verify_chain(chain, "orders.prod.example.org", now_unix())?;
     $match (pki.spiffe_id(&cert)) {
-        Some(id) -> { $ret Ok(id); },
-        None -> { $ret Err(SysSecError::ERR_SYS_SEC_SPIFFE_ID_MISMATCH("no spiffe URI SAN")); }
+        Some(id) => { $ret Ok(id); },
+        None => { $ret Err(SysSecError::ERR_SYS_SEC_SPIFFE_ID_MISMATCH("no spiffe URI SAN")); }
     }
 }
 ```

@@ -232,7 +232,7 @@ out.rm(x7)
 
 ### c. Reading and accessing struct fields
 
-```vetra
+```vetra fragment
 # direct field access
 val1 = out.x1;  # or
 val2 = out.x2;
@@ -334,7 +334,7 @@ $test: "endpoint_defaults_and_authority" {
 
 ## 3.1 Building a function for first time
 
-```vetra
+```vetra invalid
 # Standard function
 $fn: $name <- "{Function_Name}"(*args, **kwargs){
    # function body and function code
@@ -418,7 +418,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 
 ### c. with namespace
 
-```vetra fragment
+```vetra eol fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @fn: $name <- "{Function_Name}"
@@ -691,7 +691,7 @@ $overload <- "0.0.1"
 
 ### a. the class object
 
-```vetra
+```vetra invalid
 # Standard instantiation
 $obj:new::"{object_name}" <- $cls:$name::"{Class_Name}"(*args, **kwargs)   # or
 new_obj = "{Class_Name}"(*args, **kwargs)                                 # or
@@ -1074,7 +1074,7 @@ $const: uint32:CRC0 <- crc_table_entry(1u32);          # evaluated at compile ti
 
 ### a. Standard variable declarations
 
-```vetra
+```vetra fragment
 # Untyped / type-inferred variables
 $var: $name <- "counter" <- 0;
 $var: $name <- "label" <- "node-01";
@@ -1095,7 +1095,7 @@ a <- 10;               # Left single assignment
 
 ### b. Memory and Pointer Variables
 
-```vetra
+```vetra fragment
 # Address-of and pointer dereference
 int32 x <- 100;
 &x;                    # Memory address location of x

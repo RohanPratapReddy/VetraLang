@@ -1018,7 +1018,7 @@ $const: u32 EVENT_READ <- 1;  $const: u32 EVENT_WRITE <- 2;                     
 
 ### 8.6.3 `select`
 
-```vetra
+```vetra invalid
 $fn:"select"(&$list[i32] rlist, &$list[i32] wlist, &$list[i32] xlist, Option[u64] timeout_ns <- $none) -> $handle[Result[($list[i32], $list[i32], $list[i32]), IoError]];
 $class: "Poll" { $fn:"register"(i32 fd, u16 eventmask <- POLLIN | POLLPRI | POLLOUT) -> Result[$void, IoError]; $fn:"modify"(i32 fd, u16 eventmask) -> Result[$void, IoError]; $fn:"unregister"(i32 fd) -> Result[$void, IoError]; $fn:"poll"(Option[i64] timeout_ms <- $none) -> $handle[Result[$list[(i32, u16)], IoError]]; }     # select.poll()
 $class: "Epoll" { $fn:"new"(i32 sizehint <- -1, i32 flags <- 0) -> Result[Epoll, IoError]; $fn:"close"() -> void; $fn:"closed"() -> bool; $fn:"fileno"() -> i32; $fn:"fromfd"(i32 fd) -> Epoll; $fn:"register"(i32 fd, u32 eventmask <- EPOLLIN | EPOLLPRI | EPOLLOUT) -> Result[$void, IoError]; $fn:"modify"(i32 fd, u32 eventmask) -> Result[$void, IoError]; $fn:"unregister"(i32 fd) -> Result[$void, IoError]; $fn:"poll"(Option[u64] timeout_ns <- $none, i32 maxevents <- -1) -> $handle[Result[$list[(i32, u32)], IoError]]; }

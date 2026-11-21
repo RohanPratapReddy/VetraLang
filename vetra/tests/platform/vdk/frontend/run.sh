@@ -14,7 +14,16 @@ fi
 sh "$VETRA/platform/vdk/frontend/gen_codes.sh" > /dev/null
 sh "$VETRA/platform/vdk/frontend/check_grammar.sh" || exit 1
 sh "$HERE/build_unit.sh" "$HERE/parse_file.vtra" "$RUN/parse_file" || { echo "run.sh: driver build failed"; exit 1; }
-sh "$HERE/corpus.sh" "$RUN/parse_file" "$VETRA" "$DOCS" "${RESIDUE_LIST:-$RUN/residue.list}" || exit 1
+sh "$HERE/build_unit.sh" "$HERE/parse_file_eol.vtra" "$RUN/parse_file_eol" || { echo "run.sh: end of line driver build failed"; exit 1; }
+sh "$HERE/build_unit.sh" "$HERE/tokens_file.vtra" "$RUN/tokens_file" || { echo "run.sh: token driver build failed"; exit 1; }
+sh "$HERE/build_unit.sh" "$HERE/tree_file.vtra" "$RUN/tree_file" || { echo "run.sh: tree driver build failed"; exit 1; }
+# the corpus run fails (nonzero) when any valid file or doc block is rejected (residue must be 0) or a negative case differs
+sh "$HERE/corpus.sh" "$RUN/parse_file" "$VETRA" "$DOCS" "${RESIDUE_LIST:-$RUN/residue.list}" "${CLASS_REPORT:-$RUN/classes.tsv}" || exit 1
+sh "$HERE/token_roundtrip.sh" "$RUN/tokens_file" "$VETRA/platform/vdk/frontend" || exit 1
+sh "$HERE/tree_roundtrip.sh" "$RUN/tokens_file" "$RUN/tree_file" "$VETRA/platform/vdk/frontend" || exit 1
+find "$VETRA/tests/platform/vdk/seed" -name "*.vtra" | sort | head -400 > "$RUN/difflist"
+sh "$HERE/diff_tokens.sh" "$RUN/tokens_file" "$BOOT_COMPILER" "$RUN/difflist" || echo "run.sh: differential token findings listed above (reported, see docs)"
+sh "$HERE/mutate.sh" "$RUN/parse_file" "$VETRA/tests/platform/vdk/seed/end_to_end" "$RUN/mut" "${MUTANTS:-600}" 1 || exit 1
 sh "$HERE/build_unit.sh" "$HERE/convert_file.vtra" "$RUN/convert_file" || { echo "run.sh: converter build failed"; exit 1; }
 sh "$HERE/build_unit.sh" "$HERE/inode_flags.vtra" "$RUN/inode_flags" || { echo "run.sh: inode flags build failed"; exit 1; }
 sh "$HERE/convert.sh" "$RUN/convert_file" "$RUN/inode_flags" "$VETRA" || exit 1

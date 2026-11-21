@@ -179,7 +179,7 @@ St column: B built, S subset, T stub (`ERR_IMPORT_NOT_IMPLEMENTED`), O out of sc
 
 ## 3. Core types
 
-```vetra
+```vetra fragment
 $struct: "EnvOptions" { bool system_site_packages; bool clear; bool symlinks; bool with_pip; Option[str] prompt; bool upgrade_deps; bool scm_ignore_files }
 $struct: "BootstrapOptions" { Option[str] root; bool upgrade; bool user; bool altinstall; bool default_pip; uint8 verbosity }
 $struct: "EntryPointFilter" { Option[str] name; Option[str] value; Option[str] group; Option[str] module; Option[str] attr }

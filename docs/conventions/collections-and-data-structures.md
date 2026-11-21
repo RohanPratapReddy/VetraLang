@@ -123,7 +123,7 @@ Notation: `COMPUTE` = non-blocking, runs on the caller; `amort.` = amortized. "P
 ## 1.2 Heterogeneous Immutable Tuples ($tuple)
 - `$tuple`: A fixed-size, heterogeneous collection of values with compile-time verified types. It provides constant-time $O(1)$ unrolled indexing without dynamic heap overhead:
 
-```vetra
+```vetra fragment
 # Heterogeneous tuple declaration
 $tuple[int32, str, float64] telemetry_point = (101, "TEMP_HIGH", 98.6);
 
@@ -140,7 +140,7 @@ str label = telemetry_point.1;       # accesses 2nd element ("TEMP_HIGH")
 - `.0 .. .63` positional access is a compile-time constant; a non-constant index is rejected (`E1000`-range). For runtime-indexed homogeneous data use `Arr[T:N]` or `$list`.
 - Execution class: `COMPUTE`; destructuring never allocates.
 
-```vetra
+```vetra fragment
 $fn:"min_max_mean"(&[float64] xs) -> $tuple[float64, float64, float64] {
     $var: float64 lo <- xs[0];
     $var: float64 hi <- xs[0];
@@ -497,7 +497,7 @@ The core language grammar specifies native first-class container types for algeb
 | **`$tensor[T, [Dims...]]`** | $N$-D Strided Tensor | Arbitrary multi-axis slicing `T[b, c, .., ..]`, Ellipsis expansion `T[..., 0]`, zero-copy strided views. | `@` (batch matmul), `@*` (broadcast), `@@` (tensor product), `*@` (contraction), `$diagconv`, `$einsum` |
 | **`$poly[T, Deg]` / `$poly[T]`** | Algebraic Polynomial | Degree-indexed coefficient buffer `P[k]`, dual basis support (Monomial, Chebyshev, Legendre). | `+`, `-`, `*` (Cauchy/FFT product), `/` & `%` (Euclidean divmod), `/*` (GCD), `*/` (LCM), `$deriv`, `$integ`, `$roots` |
 
-```vetra
+```vetra eol
 # Vector, Matrix, and Tensor collection instantiation
 $var: v <- $vec[f64, 4][1.0, 2.0, 3.0, 4.0]
 $var: M <- $mat[f64, 2, 2][[1.0, 2.0], [3.0, 4.0]]

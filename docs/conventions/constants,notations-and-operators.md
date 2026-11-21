@@ -521,7 +521,7 @@ $test: "shift_rotate_semantics" {
 | `-->` | Right Group Assignment | Directs left tuple into right group of destination variables |
 | `--->` | Right Collection of Groups | Directs left collection into right multi-target array structure |
 
-```vetra
+```vetra fragment
 # Single assignment
 int32 a <- 10;
 20 -> int32 b;
@@ -707,7 +707,7 @@ The operator grammar integrates asynchronous routine spawning, lock-free channel
 | **`>>\|`** | Pipeline Data Forward | Binary Infix | Medium | Bypasses computed value across `$latch` boundaries directly to dependent downstream ALU/worker operand (`EX >>\| ID`). |
 
 ### Concurrency & Pipeline Operator Composition Example:
-```vetra
+```vetra fragment
 # 1. Async spawn at different scales onto $tc worker pool
 ~> $routine:"monitor_loop"(metrics_ch);
 ~> $micro_routine:"handle_conn"(sock_fd);
@@ -884,7 +884,7 @@ Across Vetra's **Compiler** ([compilation-engine.md](../engines/compilation-engi
 4. **Best-Practice Style Law**: Although omitting trailing `;` is 100% valid everywhere (compiler, REPL/interpreter, and debugger), **ending every standalone statement with an explicit semicolon (`;`) remains Vetra's strongly recommended Best Practice** for unambiguous visual diffs, strict industrial lint profiles (`--pedantic-semi` / `$pedantic_semi: true`), and polyglot C/Rust readability.
 5. **Lambda bodies (R3-4)**: the body of a `$lambda` after its `:` is the rest of the logical line. In it `;` separates the lambda's own statements (`$lambda(int32 x): total += x; $ret total;`), so a lambda that is an argument ends at the first `,` / `)` / `]` / `}` at depth 0, and a lambda bound to a variable ends at the EOL of the binding statement. A lambda that needs braces should be a `$fn` instead (best practice, [`struct,classes-and-functions.md`](struct,classes-and-functions.md) Section 30.1).
 
-```vetra
+```vetra eol
 # Valid in Compiler, Interpreter & Debugger (EOL acts as implicit statement boundary):
 $fn:"compute_sum"(i32 x, i32 y) -> i32 {
     $var: i32 total <- x +
@@ -1123,7 +1123,7 @@ In addition to scalar arithmetic and matrix operators, Vetra defines native math
 | **`$roots`** | Polynomial Root Solver | Solves roots of $P(x)$ via companion matrix eigenvalues: `$eigval($companion(P))`. |
 | **`P(A)`** | Matrix Polynomial Evaluation | Direct evaluation of polynomial on square matrix $A \in \$mat$ via Horner or Paterson-Stockmeyer algorithms. |
 
-```vetra
+```vetra eol
 # Vector cross product and dyadic outer product
 $var: u <- $vec[f64, 3][1.0, 0.0, 0.0]
 $var: v <- $vec[f64, 3][0.0, 1.0, 0.0]

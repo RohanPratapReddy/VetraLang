@@ -8803,10 +8803,10 @@ $fn: "execute_sentinel_universal_step_ppl"(
     &$dict[str, Any] batch
 ) -> Result[$dict[str, float64], DlTrainError] {
     $ppl: ($name <- "execute_sentinel_universal_step_ppl"; $schedule <- "1f1b") {
-        $stage: "pre_forward_constraints" { # PHASE_PRE_FORWARD hard projections over $param }
-        $stage: "algorithm_forward_and_dag" { # Paradigm forward + Mermaid LossPipeline compute }
-        $stage: "backward_preg_and_clip"    { # Scaled backward into $preg/$pslice + norm clip }
-        $stage: "optimizer_and_post_sync"   { # Step + PHASE_AFTER_STEP + EMA + scheduler }
+        $stage: "pre_forward_constraints" { } # PHASE_PRE_FORWARD hard projections over $param
+        $stage: "algorithm_forward_and_dag" { } # Paradigm forward + Mermaid LossPipeline compute
+        $stage: "backward_preg_and_clip"    { } # Scaled backward into $preg/$pslice + norm clip
+        $stage: "optimizer_and_post_sync"   { } # Step + PHASE_AFTER_STEP + EMA + scheduler
     }
     $ret trainer.train_step(batch, trainer.state.global_step);
 }
@@ -8816,10 +8816,10 @@ $fn: "execute_mactf_coopetition_epoch_pl"(
     uint64 epoch
 ) -> Result[EpochResult, DlTrainError] {
     $pl: (parallel, MIME) {
-        $stage: "collect_and_debate_episodes" { # Parallel peer rollout & critique in QEMU/Local sandbox }
-        $stage: "normative_score_and_calibrate" { # T0..T6 precedence, S0..S4, PointsEngine 37 guards, CohortNormalizer }
-        $stage: "codistill_and_local_rl_step" { # Contrastive InfoNCE + GAE/PPO/DPO + VoidAdvantageFloor }
-        $stage: "kappa_simplex_aggregate_ckpt" { # AdaptiveKappa + _project_bounded + MACTFWatchdog + SHA256 MACTFCheckpoint }
+        $stage: "collect_and_debate_episodes" { } # Parallel peer rollout & critique in QEMU/Local sandbox
+        $stage: "normative_score_and_calibrate" { } # T0..T6 precedence, S0..S4, PointsEngine 37 guards, CohortNormalizer
+        $stage: "codistill_and_local_rl_step" { } # Contrastive InfoNCE + GAE/PPO/DPO + VoidAdvantageFloor
+        $stage: "kappa_simplex_aggregate_ckpt" { } # AdaptiveKappa + _project_bounded + MACTFWatchdog + SHA256 MACTFCheckpoint
     }
     $ret trainer.run_epoch(epoch);
 }
@@ -28364,7 +28364,7 @@ Python AirLLM splits giant checkpoints on disk into individual layer files so pe
 3. **`SuccinctVmemStore[T]`** ([`vmem-compressed-succinct-store-note.md`](../../engines/vmem-compressed-succinct-store-note.md)) for demand-paged read-only embedding/codebook shards directly from `$tier5_storage`.
 4. **Hardware-verified integrity** (`CRC32C` + `SHA-256` prefix) and optional `AES-256-GCM` AEAD encryption ([`security-and-cryptography.md`](../../engines/security-and-cryptography.md)) with `$secret` exclusion from `$tier4_zram`.
 
-```vetra
+```vetra fragment
 @namespace: "std::dl::airllm::shards";
 
 $enum: LayerKind : uint8 {
@@ -28480,7 +28480,7 @@ Vetra's `AirLlmVmemRingArena` eliminates every single allocation/free pause:
 - Each slot moves cleanly across states `Free -> PrefetchingDma -> ReadyCompute -> InCompute -> DrainingEvict`.
 - When layer $l$ finishes, `__addr_trans_table__` + `__vetragot__` flips the logical active-layer view atomically to `Slot[(l + 1) mod K]` (`SYNC-GATE`, $< 50\text{ ns}$), while `__stackpointer__` reclaims any dead activation sub-slabs from layer $l-1$ contiguously with **zero Stop-The-World GC pause** and zero heap fragmentation.
 
-```vetra
+```vetra fragment
 @namespace: "std::dl::airllm::arena";
 
 $enum: RingSlotState : uint8 {
@@ -28595,7 +28595,7 @@ $impl: AirLlmVmemRingArena {
 
 Legacy AirLLM decompresses `4bit`/`8bit` weights into a temporary full-precision matrix or relies on `bitsandbytes` dynamic module replacement (`Linear4bit`). In Vetra's Tensor Engine ([`tensor-engine.md`](../../engines/tensor-engine.md) Section 80.8) + Quantization Library ([`std-deep-learning-library.md`](std-deep-learning-library.md)), compressed weights travel across NVMe/PCIe in compact block formats (`4.125–4.5` bits per weight) and are **dequantized strictly inside `$tier0_cache` registers/shared-memory tiles** during matrix multiplication—never materializing a dense FP16 weight matrix in `$tier1_vram`!
 
-```vetra
+```vetra fragment
 @namespace: "std::dl::airllm::compress";
 
 $struct: CompressedWeightBlock {
@@ -28682,7 +28682,7 @@ This section implements the heart of Vetra AirLLM using Vetra's native microproc
   $$T_{\text{step}}(l) = \max\Bigl(T_{\text{compute}}^{(l)}(\text{\$tier1\_vram}),\ T_{\text{DMA}}^{(l+1)}(\text{\$tier5} \to \text{\$tier2} \to \text{\$tier1}) + T_{\text{decomp}}^{(l+1)}\Bigr) + \epsilon_{\text{gate}}$$
   where $\epsilon_{\text{gate}} < 50\text{ ns}$ is the atomic Ring-0 `__pipeline__` / `__addr_trans_table__` commit.
 
-```vetra
+```vetra fragment
 @namespace: "std::dl::airllm::pipeline";
 
 $struct: LayerStreamPacket {
@@ -28924,7 +28924,7 @@ When streaming layers through a small 4 GB `$tier1_vram` GPU across a 32K–128K
   2. **Concurrent Mutation Exclusion / COW Fork** (`clone()` / `PagedStateCache`): Forbids unsynchronized in-place updates from parallel batch streams.
   3. **RoPE Tail-Only Crop & Recurrent `StateCheckpointRing`**: Forbids interior slicing of `RoPE`-tagged KV tensors while enabling $O(1)$ draft rollback (`crop(-k)`) for speculative decoding.
 
-```vetra
+```vetra fragment
 @namespace: "std::dl::airllm::state_cache";
 
 $enum: AirLlmKvTierPolicy : uint8 {
@@ -29004,7 +29004,7 @@ For scenarios where streaming every layer twice per step ($0 \to L-1$, then $L-1
 - **`ForwardForwardFF`**: Runs dual Positive vs Negative micro-batches in the same layer activation window, measures layer Goodness $\theta$, and commits local adapter/layer `@param.chg` updates **immediately before layer $l$ leaves `$tier1_vram`** (`LockingSemantics::BackpropFreeLocal`)—cutting NVMe I/O by **$2\times$**!
 - **`SyntheticGradientDNI` (`UpdateUnlocked`)**: Pairs each layer with a tiny local critic $\hat{\delta}_l = \psi_l(h_l)$ that predicts downstream error gradients on the fly so layer $l$ updates without waiting on downstream layers $l+1 \dots L-1$ (`E6007` safety bound monitored).
 
-```vetra
+```vetra fragment
 @namespace: "std::dl::airllm::training";
 
 $enum: AirLlmTrainMode : uint8 {
@@ -29083,7 +29083,7 @@ Vetra's AirLLM scales seamlessly beyond a single workstation via three built-in 
 2. **Stateful Agentic Orchestration Integration** ([`agentic-chain-and-graph-engine.md`](../../engines/agentic-chain-and-graph-engine.md), [`modern-agent-orchestration-engines.md`](../../engines/modern-agent-orchestration-engines.md)): Batches multiple ReWOO/LangGraph prompt branches through the same single pass of each streamed layer—amortizing 405B weight DMA bandwidth across batched tokens while reusing `AirLlmTieredStateCache` system prefixes.
 3. **ECC Fault Failover & Atomic Layer-Boundary Crash Resume** ([`memory-safety.md`](../../engines/memory-safety.md) `E8309`–`E8317`): Any uncorrectable DRAM/VRAM bit-flip (`DUE` `E8312`) triggers automatic layer shard re-read from `$tier5_storage` (`CRC32C`/`SHA-256` verified), and long generation or training jobs can issue atomic single-slot `.vckpt` snapshots inside `$boot_hot_ckpt_zone` at layer boundaries for instant crash resume.
 
-```vetra
+```vetra fragment
 @namespace: "std::dl::airllm::distributed";
 
 $struct: AirLlmSwarmStageLease {
@@ -29300,7 +29300,7 @@ $stmac: "AirLlmStreamingExecutionFSM" {
 | `E6176` | `ERR_AIRLLM_SWARM_PEER_DROPPED` | Remote peer in `AirLlmSwarmPipelineRing` failed heartbeat | Trigger circuit breaker failover to local NVMe shard streaming |
 | `E6177` | `ERR_AIRLLM_CHECKPOINT_FAULT` | Atomic `$boot_hot_ckpt_zone` `.vckpt` durability write failed | Inspect `$tier5_storage` free blocks / quota (`E8317`) |
 
-```vetra
+```vetra fragment
 @namespace: "std::dl::airllm";
 
 @error_band("E6160..E6199")
@@ -29617,7 +29617,7 @@ $pl: ($name <- "vllm_continuous_batch_pl"; $threading <- MIME; $pipelining <- pa
 
 Covers [`vllm_inference_reference.py`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/modules/models/api/skills/skills/deepstream-sop/references/vllm_inference_reference.py) (`VLLMInference`, `SafeThreadEventLoop`, `TimeMeasure`, `AsyncEngineArgs`, `AsyncLLMEngine`, `SamplingParams`, Qwen-VL pixel/frame preprocessing guards) and [`llm_models.py`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/modules/models/deep_learning/llm/llm_models.py) (`LLMModule`).
 
-```vetra
+```vetra fragment
 @namespace: "std::dl::vllm::engine";
 
 $enum: VllmSchedulingPolicy : uint8 {
@@ -35287,7 +35287,7 @@ MACTF runs multiple heterogeneous policy/critic peers (`PeerTree`, `PeerAdapter`
 | **Bounded Streaming API & SSE Server** | [`mactf/contrib/api/management/commands/serve.py`](file:///root/projects/Multi-Agent-Coopetition-Training-Framework/mactf/contrib/api/management/commands/serve.py), `views/{streams,evaluations,peers,runs}.py` | Replaced blocking WSGI sockets with Vetra `NetEngine` non-blocking `$chan[VllmRequestOutput]` SSE streams and OpenAI-compatible endpoints. |
 | **Rollout Watchdog & Void Floor** | `mactf/components/guards/*`, `training/*` | Enforces MACTF `voided` advantage clamping (`VOID_ADVANTAGE_FLOOR = -1.0`) and compliance checks atomically before publishing rollout scorecards. |
 
-```vetra
+```vetra fragment
 @namespace: "std::dl::vllm::mactf";
 
 $struct: VllmMactfPeerRolloutSpec {
@@ -41566,7 +41566,7 @@ $stmac: "VllmEngineLifecycleFSM" {
 | `E9670` | `ERR_VLLM_PREFIX_COW_VIOLATION` | Unforked concurrent write attempted against shared APC block | Call `fork_sequence_cow` before mutating shared prefix block |
 | `E9671` | `ERR_VLLM_MACTF_KAPPA_DIVERGED` | Coopetition temperature `kappa` or rollout weights became non-finite | Clamp to `[kappa_min, kappa_max]` and emit watchdog warning |
 
-```vetra
+```vetra fragment
 @namespace: "std::dl::vllm";
 
 @error_band("E9660..E9699")
@@ -42191,10 +42191,10 @@ $fn: "execute_five_plane_pipeline_ppl"(
     &TorchTensor[Any] payload
 ) -> Result[TorchTensor[Any], DlPipelineError] {
     $ppl: ($name <- "execute_five_plane_pipeline_ppl"; $schedule <- "1f1b") {
-        $stage: "decode_flag_and_siggen_gates" { # FlagRegistry::decode + apply_siggen_recv_ctl }
-        $stage: "check_cross_plane_permissions" { # permissions::can_access across 6 tiers }
-        $stage: "topological_node_dispatch"     { # Kahn order + domain *NodeAdapter::pick_verb }
-        $stage: "emit_outbound_intr_and_signals"{ # intr_word_out (0x00FC) + siggen_bus (0x4000) }
+        $stage: "decode_flag_and_siggen_gates" { } # FlagRegistry::decode + apply_siggen_recv_ctl
+        $stage: "check_cross_plane_permissions" { } # permissions::can_access across 6 tiers
+        $stage: "topological_node_dispatch"     { } # Kahn order + domain *NodeAdapter::pick_verb
+        $stage: "emit_outbound_intr_and_signals"{ } # intr_word_out (0x00FC) + siggen_bus (0x4000)
     }
     $ret Ok(pipe.$fw(payload, None, None, None));
 }

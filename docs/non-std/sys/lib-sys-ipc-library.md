@@ -484,8 +484,8 @@ $async $fn:"invoke_worker_task"() -> Result[$void, SysIpcError] {
 
     $var: Result[ControlResponse, SysIpcError] res <- await broker.send_request("workers", req);   # ASYNC
     $match (res) {
-        Ok(reply) -> { $std::io::println("Worker response: {reply.status_code}"); },
-        Err(err)  -> { $std::io::println("IPC error: {sys_ipc_error_message(err)}"); }
+        Ok(reply) => { $std::io::println("Worker response: {reply.status_code}"); },
+        Err(err)  => { $std::io::println("IPC error: {sys_ipc_error_message(err)}"); }
     }
     $ret Ok($void);
 }
@@ -529,12 +529,12 @@ $async $fn:"run_control_plane"(&$arr[u8, 32] issuer_seed) -> Result[$void, SysIp
 ```vetra
 $fn:"publish_frame"(&mut ShmRing ring, &$buf[u8] body, &FrameHeader hdr) -> bool {
     $match (ring.claim(body.len() as u32)) {
-        Some(lease) -> {
+        Some(lease) => {
             copy_into_lease(&mut ring, &lease, body);             # direct write into the mapped ring, no intermediate buffer
             ring.commit(lease, hdr);                              # release-store publishes the record
             $ret true;
         },
-        None -> { $ret false; }                                   # ring full: caller applies backpressure
+        None => { $ret false; }                                   # ring full: caller applies backpressure
     }
 }
 ```

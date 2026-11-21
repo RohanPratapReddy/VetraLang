@@ -326,7 +326,7 @@ $comptime_if: ($TARGET_HAS_AVX512 === true) {
 
 ## 4.2 Inbuilt Loops (`$for`, `$while`, `$until`, `$loop`, `$par_for`, `$fc_break`, `$fc_continue`)
 - Cycles are expressed either through **structured loop nodes** or **explicit feedback back-edges (`<<-`)** guarded by `$max_iters` to guarantee termination and prevent livelock inside `$pipeline`:
-```vetra
+```vetra fragment
 # 1. Structured $for node inside flowchart + break/continue flow nodes
 $for: "batch_loop"($var: u32 i <- 0; i < batch.len; i++) {
     @rect("load_item") ->> $if: "skip_disabled"(batch[i].active === false) {
@@ -351,7 +351,7 @@ $node: "refine" @hex("IterativeSolver") { err_delta <- solver.step(state); }
   2. **RAII & `$defer` Auto-Unwinding**: When a `$jump` exits any `$subgraph`, `$for`, or `$try` scope, the compiler automatically injects destructors (`drop`) and registered `$defer` blocks along that specific jump edge in strict LIFO order.
   3. **Aliasing XOR Mutability Preservation**: No two concurrently reachable `++>>` parallel branches may capture overlapping `$mut_ref` borrows; merges at `>>++` unify lifetimes cleanly.
 
-```vetra
+```vetra fragment
 $label: "retry_ingress";
 @decrypt_step -?[auth_stale === true]->> $jump(@refresh_keys) ->> $jump(@retry_ingress);
 ```

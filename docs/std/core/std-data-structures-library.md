@@ -3647,7 +3647,7 @@ Multi-scope layered mapping view without copying underlying dictionaries:
 - **Properties & Methods**: `new_child(m: Optional[MutableMapping[K, V]] = $none, **kwargs) -> ChainMap[K, V]`, `parents -> ChainMap[K, V]`. Reads search `maps[0] -> maps[1] -> ...` in priority order; writes/deletes affect **only `maps[0]`**. `len()` is the size of the union of key sets; iteration order is the reverse of `maps` order of first appearance (Python semantics).
 
 ## 59.5 `namedtuple` Factory
-```vetra
+```vetra eol
 $fn: namedtuple(
     typename: string,
     field_names: Union[string, Sequence[string]],

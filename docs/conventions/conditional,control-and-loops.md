@@ -144,7 +144,7 @@ if (system_load > 0.90){
 ## 2.2 Directional & Inline Conditional Assignments
 Conditional branching can be combined directly with directional assignments (`<-` and `->`):
 
-```vetra
+```vetra fragment
 # 1. Inline ternary conditional assignment
 target_speed <- (overheated) ? safe_speed : maximum_speed;
 
@@ -600,7 +600,7 @@ $cl: $name <- "ingress_traffic_rules"{
 ## 8.2 Modifying a Conditional Logic Container
 
 ### a. Adding rules or cases
-```vetra
+```vetra fragment
 @cl: "ingress_traffic_rules".add{
     case 3:
         $ret "BACKGROUND_TELEMETRY";
@@ -608,7 +608,7 @@ $cl: $name <- "ingress_traffic_rules"{
 ```
 
 ### b. Changing rule evaluations
-```vetra
+```vetra fragment
 @cl: "ingress_traffic_rules".chg{
     switch (packet.priority){
         case 0: $ret "ULTRA_LOW_LATENCY_PATH";
@@ -617,7 +617,7 @@ $cl: $name <- "ingress_traffic_rules"{
 ```
 
 ### c. Removing a rule
-```vetra
+```vetra fragment
 @cl: "ingress_traffic_rules".rm{
     case 3;
 }
@@ -632,7 +632,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 ```
 
 ### e. with namespace
-```vetra
+```vetra eol fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @cl: "ingress_traffic_rules"{
@@ -893,7 +893,7 @@ Numerical algorithms across the first-class algebraic containers ([`containers-v
 ## 13.1 Power Iteration Eigensolver Loop on `$mat` and `$vec`
 Instead of unoptimized elementwise iterations, matrix-vector multiplications (`@`) and Euclidean vector normalizations (`norm()`) execute directly in hardware registers:
 
-```vetra
+```vetra eol
 $fn: "power_iteration"( $mat[f64, 4, 4] A, u32 max_iters, f64 tol ) -> ($vec[f64, 4], f64) {
     $var: v <- $vec[f64, 4]::ones().normalized()
     $var: lambda_prev <- 0.0
@@ -916,7 +916,7 @@ $fn: "power_iteration"( $mat[f64, 4, 4] A, u32 max_iters, f64 tol ) -> ($vec[f64
 ## 13.2 Aberth-Ehrlich Polynomial Root Convergence Loop on `$poly` and `$vec`
 Iterative root refinement evaluates polynomial values $P(z_i)$ and formal derivatives $P'(z_i)$ ($`$deriv(P)`) simultaneously across all root candidates using vectorized SIMD updates:
 
-```vetra
+```vetra eol
 $fn: "solve_polynomial_roots"($poly[f64] P, u32 max_iters, f64 tol) -> $vec[cmplx-f64] {
     $var: deg <- P.degree()
     $var: dP  <- $deriv(P)                         # Formal polynomial derivative

@@ -453,12 +453,12 @@ $fn: $micro_routine:$name <- "watch_memory_events"(CgroupEventStream ev) -> void
     while (true) {
         $var: Result[CgroupEvent, CgroupError] r <- await ev.next();      # ASYNC
         $match (r) {
-            Ok(e) -> {
+            Ok(e) => {
                 if (e.kind == CgroupEventKind.MemoryHigh && e.count > 100) {
                     $std::io::eprintln("vm group under sustained memory.high pressure");
                 }
             },
-            Err(_) -> { $ret; }
+            Err(_) => { $ret; }
         }
     }
 }

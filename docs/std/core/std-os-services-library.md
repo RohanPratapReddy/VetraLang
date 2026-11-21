@@ -38,7 +38,7 @@ Dependencies: [`std-fs-library.md`](std-fs-library.md) Sections 3-7 (metadata, d
 
 # 2. CONSTANTS AND VARIABLES
 
-```vetra
+```vetra invalid
 # os / posix: separators and path variables (os.path mirrors them)
 $const: str curdir <- ".";   $const: str pardir <- "..";   $const: str extsep <- ".";
 $const: str sep;  $const: Option[str] altsep;  $const: str pathsep;  $const: str defpath;  $const: str linesep;  $const: str devnull;
@@ -77,7 +77,7 @@ EFD_* SPLICE_* MFD_* POSIX_* are plain `i32`/`u32` `$const`s, `UPPER_SNAKE` is k
 
 # 3. ENVIRONMENT AND SYSTEM INFORMATION
 
-```vetra
+```vetra invalid
 $class: "Environ" {                      # os.environ (MutableMapping[str,str]); live, not a snapshot
     $fn:"get"(str key) -> Option[str];   $fn:"set"(str key, str value) -> Result[$void, OsError];   $fn:"remove"(str key) -> Result[$void, OsError];
     $fn:"contains"(str key) -> bool;     $fn:"len"() -> u64;    $fn:"keys"() -> $list[str];   $fn:"values"() -> $list[str];   $fn:"items"() -> $list[(str, str)];
@@ -313,7 +313,7 @@ $enum: OsErrorKind : u16 {
 
 # 11. EXAMPLES
 
-```vetra
+```vetra eol
 $var: Result[$list[str], OsError] names <- listdir("/etc").await()
 $var: str p <- join("/usr", ["local", "bin"])            # "/usr/local/bin"
 $var: (str, str) se <- splitext("a/b.tar.gz")            # ("a/b.tar", ".gz")

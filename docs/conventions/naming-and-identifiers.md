@@ -411,7 +411,7 @@ Each lint has a rule id (`NAME-Lnn`), a lint name (the id used in `@warn.allow(.
 
 ## 10.4 Examples
 
-```vetra
+```vetra fragment
 @warn.allow(non_snake_case)
 $fn:"legacy_shim"(int32 x) -> int32 { $ret x; }
 

@@ -106,7 +106,7 @@ $alias: error <- UnixError;
 
 Constants (all `u32` unless noted; absent on a platform = `0` and listed absent in `supported_names()`):
 
-```vetra
+```vetra eol
 # tcsetattr / flush / flow
 TCSANOW TCSADRAIN TCSAFLUSH TCSASOFT   TCIFLUSH TCOFLUSH TCIOFLUSH   TCOOFF TCOON TCIOFF TCION
 # iflag
@@ -213,7 +213,7 @@ $enum: UnixErrorKind : u16 {
 
 # 10. EXAMPLES
 
-```vetra
+```vetra eol
 $var: Passwd me <- getpwuid(1000u).await().unwrap()
 $var: Rlimit l <- getrlimit(RLIMIT_NOFILE).unwrap()
 setrlimit(RLIMIT_NOFILE, Rlimit { soft: l.hard, hard: l.hard }).unwrap()

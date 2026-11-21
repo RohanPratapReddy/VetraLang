@@ -261,7 +261,7 @@ The historical transition `retrying -> dlq_failed` on `max_retries_exceeded` is 
 
 ## 5.2 Client and definition API
 
-```vetra
+```vetra invalid
 $struct: WorkflowOptions {
     Option[string] workflow_id;                          # business key; start is idempotent per id
     WorkflowIdReusePolicy id_reuse;

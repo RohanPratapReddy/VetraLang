@@ -741,7 +741,7 @@ The language core defines native mathematical container types ([`containers-vect
 
 Tier and sharing: an `Arr` larger than `$stack_limit` (default `64 KiB`) is placed in `$vmem.$tier2_dram` automatically; sharing across `$routine`s follows the borrow rules (`&` shared reads; one `&mut` writer; data-parallel splitting with `split_at_mut`/`chunks_mut`).
 
-```vetra
+```vetra invalid
 # Windowed moving average with a SIMD-friendly fixed array
 $fn:"moving_average"(Arr[float32:4096] &samples, uint64 w) -> Arr[float32:4096] {
     $var: Arr[float32:4096] out;
@@ -813,7 +813,7 @@ Arr[int32:5]       squares    <- Arr::from_fn($lambda(idx): (idx * idx) as int32
   - `-->`: Right flat group assignment.
   - `--->`: Right nested collection of groups assignment.
 
-```vetra
+```vetra fragment
 # Left single and group assignment
 $var: x <- 100;
 (a, b, c) <-- (10, 20, 30);
@@ -843,7 +843,7 @@ session = active_sessions.pop();
 
 - Immutable fixed-length heterogeneous collection:
 
-```vetra
+```vetra fragment
 $tuple: point_3d <- (10, 25, -4);
 (x, y, z) = point_3d;                # Destructuring unpacking
 ```
@@ -1057,7 +1057,7 @@ vpage virtual_mapping <- {
   - `vmalloc(size)`: High-capacity virtual memory address space reservation.
   - `vcalloc(num, size)`: Zero-initialized virtual page allocation.
 
-```vetra
+```vetra fragment
 # Standard heap allocation
 &buffer = alloc(65536);
 dealloc(&buffer);
@@ -1111,7 +1111,7 @@ dfrag(fast_nvme_arena);              # compact persistent arena
 
 ## 9.1. Dynamic In-Place Modification (@container.add, @container.chg, @container.rm)
 
-```vetra
+```vetra fragment
 # Adding elements
 @list: "active_sessions".add{
     "session_05";
@@ -1139,7 +1139,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 
 ## 9.3. Namespacing Containers (@namespace)
 
-```vetra
+```vetra eol fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @queue: "priority_rx_queue"{

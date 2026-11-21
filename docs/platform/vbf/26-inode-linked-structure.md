@@ -543,7 +543,7 @@ State graph (tree form): `2 -> 4` label `6`, `4 -> 2` label `7`; it equals the `
 
 ## 13.5 Macro expansion (kset `entity`)
 
-```vetra
+```vetra eol
 $build: make_getter(name, ty) { /* generates one accessor function */ }
 $struct: s { int32 a; }
 make_getter(a, int32)

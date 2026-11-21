@@ -527,8 +527,8 @@ $async $fn:"produce_order_events"(string order_id, $buf[u8] order_data) -> Resul
 
     $var: Result[u64, MqError] append_res <- await orders_stream.append(order_id, order_data);       # ASYNC: completes after the default acks
     $match (append_res) {
-        Ok(offset) -> { $std::io::println("Appended order event at log offset: {offset}"); },
-        Err(err)   -> { $std::io::println("Failed to append event: {mq_error_message(err)}"); }
+        Ok(offset) => { $std::io::println("Appended order event at log offset: {offset}"); },
+        Err(err)   => { $std::io::println("Failed to append event: {mq_error_message(err)}"); }
     }
     $ret Ok($void);
 }

@@ -91,7 +91,7 @@ $class: "Structure" {                                 # ctypes.Structure; Vetra 
     $fn:"get"(str field) -> Result[Value, FfiError];   $fn:"set"(str field, Value v) -> Result[$void, FfiError];
     $fn:"field_offset"(str field) -> Result[u64, FfiError];  $fn:"field_size"(str field) -> Result[u64, FfiError];
 }
-$class: "Union" { /* same surface; all fields at offset 0 */ }
+$class: "Union" { }   # same surface; all fields at offset 0
 $struct: FieldDecl  { $field: str name; $field: CType ctype; $field: Option[u8] bit_width; }                    # _fields_ entry; bit_width = bit field
 $struct: LayoutOpts { $field: Option[u8] pack; $field: $arr[str] anonymous; $field: ByteOrder order; $field: bool swapped; }   # _pack_, _anonymous_, byte order
 $enum: ByteOrder : u8 { Native = 0, Little = 1, Big = 2 }

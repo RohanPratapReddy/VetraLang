@@ -2979,8 +2979,8 @@ $import: $std::diagnostics;
 $fn:"main"() -> Result[$void, DiagnosticsError] {
     simplefilter("error", DeprecationWarning, 0u, false)?;
     $match warn("old api", DeprecationWarning, 1u, Option::None, []) {
-        Err(e) -> { $var: str text <- format_exc(Option::None, true); },
-        Ok(_) -> {}
+        Err(e) => { $var: str text <- format_exc(Option::None, true); },
+        Ok(_) => {}
     }
     $ret Ok($void);
 }

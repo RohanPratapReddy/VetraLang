@@ -1,0 +1,22 @@
+$buf[uint8:32] hexbuf;
+$fn:"put_hex"(int64 v) -> int64 {
+$fn:"put_hex"(int64 v) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 d <- 0;
+    $while (i < 16) {
+        d <- (v >&s ((15 - i) * 4)) & 15;
+        $if (d < 10) { store_u8(hexbuf + i, 48 + d); } $else { store_u8(hexbuf + i, 87 + d); }
+        i <- i + 1;
+    }
+    $ret $sys_write(1, hexbuf, 16);
+}
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 v <- 1;
+    $var: int64 i <- 0;
+    $while (i < 16) {
+        put_hex(v * 0x1111 + i); $sys_write(1, "\n", 1);
+        v <- v * 16 + 3;
+        i <- i + 1;
+    }
+    $ret 0;
+}

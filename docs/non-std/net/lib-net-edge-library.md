@@ -197,8 +197,8 @@ $async $fn:"resolve_origin_pool"(string host) -> Result[$list[string], EdgeError
     $var: DnsResolver resolver <- DnsResolver.with_config(cfg)?;
     $var: $list[string] addrs <- await resolver.resolve_dual_stack(host, 443)?;   # ASYNC, Happy-Eyeballs ordered
     $match (resolver.lookup_cached(host, DnsRecordType.AAAA)) {
-        Some(records) -> $std::io::println("cached AAAA records: {records.len()}"),
-        None -> $std::io::println("no AAAA cached (A-only origin)")
+        Some(records) => $std::io::println("cached AAAA records: {records.len()}"),
+        None => $std::io::println("no AAAA cached (A-only origin)")
     }
     $ret addrs;
 }
@@ -809,13 +809,13 @@ $fn:"build_orders_gateway"() -> Result[ApiGateway, EdgeError] {
 $async $fn:"serve_cached"($std::net::HttpRequest req, EdgeCache cache, ApiGateway gw) -> Result[$std::net::HttpResponse, EdgeError] {
     $var: CacheLookup hit <- cache.lookup(&req);                      # COMPUTE
     $match (hit.outcome) {
-        CacheOutcome.Hit -> { $ret Ok(hit.response.unwrap()); },
-        CacheOutcome.Stale -> {
+        CacheOutcome.Hit => { $ret Ok(hit.response.unwrap()); },
+        CacheOutcome.Stale => {
             # serve stale now, revalidate in the background (stale-while-revalidate)
             $var: $handle[Result[$std::net::HttpResponse, EdgeError]] bg <- cache.fetch_or_fill(&req, &mut gw);
             $ret Ok(hit.response.unwrap());
         },
-        other -> { $ret await cache.fetch_or_fill(&req, &mut gw); }   # ASYNC, coalesced across concurrent misses
+        other => { $ret await cache.fetch_or_fill(&req, &mut gw); }   # ASYNC, coalesced across concurrent misses
     }
 }
 ```

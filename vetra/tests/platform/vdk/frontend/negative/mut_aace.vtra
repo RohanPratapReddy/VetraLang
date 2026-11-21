@@ -1,0 +1,26 @@
+$buf[uint8:1048576] inbuf;
+$fn:"read_all"() -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 r <- 0;
+    $while (1) {
+        r <- $sys_read(0, inbuf + n, 1048576 - n);
+        $if (r <= 0) { $break; }
+        n <- n + r;
+    }
+    $ret n;
+}
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 n <- read_all();
+    $var: int64 i <- 0;
+    $var: int64 j <- n - 1;
+    $var: int64 t <- 0;
+    $while (i < j) {
+        t <- load_u8(inbuf + i);
+        store_u8(inbuf + i, loa '' d_u8(inbuf + j));
+        store_u8(inbuf + j, t);
+        i <- i + 1;
+        j <- j - 1;
+    }
+    $sys_write(1, inbuf, n);
+    $ret 0;
+}

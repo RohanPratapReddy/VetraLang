@@ -933,7 +933,7 @@ $test: "lorenz_largest_lyapunov_exponent" {
 - **NOTE**: use `$` only when building state machine for the first time and `@` for modifying it.
 
 ## 7.1 Adding States and Transitions (@stmac.add)
-```vetra
+```vetra fragment
 # Define new state struct
 $struct: $name <- "MaintenanceState"{
     int32 id <- 5;
@@ -949,14 +949,14 @@ $struct: $name <- "MaintenanceState"{
 ```
 
 ## 7.2 Modifying Transitions and Actions (@stmac.chg)
-```vetra
+```vetra fragment
 @stmac: "power_sequencer".chg{
     $transition: (from: FsmBootState, to: FsmReadyState, on: clock, if: boot_progress >= 90);
 }
 ```
 
 ## 7.3 Removing States and Transitions (@stmac.rm)
-```vetra
+```vetra fragment
 @stmac: "power_sequencer".rm{
     $state: $struct:MaintenanceState;
 }
@@ -971,7 +971,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 ```
 
 ## 7.5 Namespacing State Machines (@namespace)
-```vetra
+```vetra eol fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @stmac: "power_sequencer"{
@@ -1003,7 +1003,7 @@ Rules:
 
 **Mutation via `$@`.** A decorator on the `$stmac` header (Section 10) is applied once at declaration; mutation of a decorated machine re-applies decorators to the *new* table, so supervisory FSMs and `$on_transition` hooks survive `@stmac.add`.
 
-```vetra
+```vetra fragment
 # Hot-patch a running machine in one validated transaction
 $struct: $name <- "ThermalThrottleState"{ int32 id <- 6; str status <- "THROTTLE"; float32 duty_cycle <- 0.5; }
 

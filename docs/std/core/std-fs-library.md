@@ -1091,7 +1091,7 @@ Dependencies: [`std-fs-library.md`](std-fs-library.md), [`std-os-services-librar
 
 ## 15.1 Constants
 
-```vetra
+```vetra eol
 # index constants of the 10-tuple view (StatResult::index)
 ST_MODE ST_INO ST_DEV ST_NLINK ST_UID ST_GID ST_SIZE ST_ATIME ST_MTIME ST_CTIME          # u32 0..9
 # file type bits
@@ -1242,7 +1242,7 @@ $enum: FsUtilsErrorKind : u16 {
 
 # 21. EXAMPLES
 
-```vetra
+```vetra eol
 $var: str m <- filemode(0o100755u32)                        # "-rwxr-xr-x"
 $var: bool same <- cmp("a.bin", "b.bin", false).await().unwrap()
 $var: DirCmp d <- DirCmp::new("old", "new")

@@ -44,7 +44,7 @@ label <- "worker-node-01";
 ## 1.2. Left Group Assignment (`<--`)
 Unpacks and assigns a flat group of values on the right-hand side to a matching group of target variables on the left-hand side:
 
-```vetra
+```vetra fragment
 # Unpacking 3 values simultaneously
 (a, b, c) <-- (10, 20, 30);
 
@@ -55,7 +55,7 @@ Unpacks and assigns a flat group of values on the right-hand side to a matching 
 ## 1.3. Left Collection of Groups Assignment (`<---`)
 Unpacks nested collections / hierarchies of groups in a single multi-dimensional assignment operation:
 
-```vetra
+```vetra fragment
 # Matrix / coordinate group collection unpacking
 ((x1, y1), (x2, y2)) <--- ((0, 0), (1920, 1080));
 
@@ -66,7 +66,7 @@ Unpacks nested collections / hierarchies of groups in a single multi-dimensional
 ## 1.4. Right Single Assignment (`->`)
 Evaluates the expression on the left-hand side and writes the result into the target variable on the right-hand side:
 
-```vetra
+```vetra fragment
 # Data flow style assignment
 calculate_metric() -> current_metric;
 500 -> max_threshold;
@@ -75,7 +75,7 @@ calculate_metric() -> current_metric;
 ## 1.5. Right Group Assignment (`-->`)
 Transfers and unpacks a group of values from left to right into a group of target variables:
 
-```vetra
+```vetra fragment
 # Multi-variable rightward distribution
 (100, 200, 300) --> (x, y, z);
 ("admin", 0xFF, true) --> (role, mask, enabled);
@@ -84,7 +84,7 @@ Transfers and unpacks a group of values from left to right into a group of targe
 ## 1.6. Right Collection of Groups Assignment (`--->`)
 Transfers nested collections of groups from left to right into nested target variable collections:
 
-```vetra
+```vetra fragment
 ((1, 2), (3, 4)) ---> ((a, b), (c, d));
 ```
 
@@ -143,7 +143,7 @@ decay = base ** -2;         # fractional/negative exponentiation
 - `++`: Scalar increment / accumulation.
 - `+++`: Cumulative streaming sum across an array, buffer, or collection.
 
-```vetra
+```vetra fragment
 # Scalar increment
 counter++;
 ++counter;
@@ -157,7 +157,7 @@ cumulative_result = +++ numbers;    # returns [10, 30, 60, 100]
 - `--`: Scalar decrement / accumulation.
 - `---`: Cumulative streaming difference across an array, buffer, or collection.
 
-```vetra
+```vetra fragment
 # Scalar decrement
 counter--;
 --counter;
@@ -511,7 +511,7 @@ All are **pure inline compute**; buffer forms on ring-backed topologies are poin
 - `&{var}`: Returns the raw physical/virtual memory address of `{var}`.
 - `*{var}`: Dereferences a pointer to access or mutate the underlying memory value.
 
-```vetra
+```vetra fragment
 int32 sensor_val <- 42;
 addr = &sensor_val;    # address location of sensor_val
 val = *addr;           # dereference pointer to read value (returns 42)
@@ -1161,7 +1161,7 @@ $traffic_controller: $name <- "global_mesh_tc"{
 
 ### a. Adding a queue or route
 
-```vetra
+```vetra fragment
 @traffic_controller: "global_mesh_tc".add{
     $p3: $queue: ($name <- "telemetry_queue"; $capacity <- 16384);
 }
@@ -1169,7 +1169,7 @@ $traffic_controller: $name <- "global_mesh_tc"{
 
 ### b. Changing routing policy or thresholds
 
-```vetra
+```vetra fragment
 @traffic_controller: "global_mesh_tc".chg{
     $policy: weighted_fair;
     $backpressure: {
@@ -1180,7 +1180,7 @@ $traffic_controller: $name <- "global_mesh_tc"{
 
 ### c. Removing a queue
 
-```vetra
+```vetra fragment
 @traffic_controller: "global_mesh_tc".rm{
     $p3;
 }
@@ -1197,7 +1197,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 
 ### e. with namespace
 
-```vetra
+```vetra eol fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @traffic_controller: "global_mesh_tc"{
@@ -1765,7 +1765,7 @@ Backends: x86-64 AMX tiles (`TDPBF16PS`, `TDPBSSD`) and AVX-512 FMA; AArch64 SVE
 | `np.einsum`, `torch.einsum`, `jnp.einsum`, `opt_einsum` | `$einsum` |
 | `np.trace`, `np.outer`, `np.inner` | `$einsum("ii->", A)`, `u @@ v`, `u *@ v` |
 
-```vetra
+```vetra invalid
 $fn:"attention_scores"(Tensor[float16:4] Q, Tensor[float16:4] K) -> Tensor[float32:4] {
     # (B, H, S, D) x (B, H, L, D) -> (B, H, S, L); float16 inputs accumulate in float32
     $var: Tensor[float32:4] scores <- $einsum("bhsd,bhld->bhsl", Q, K);
@@ -1795,7 +1795,7 @@ Building upon the basic language operational conventions (directional assignment
 - **Group Unpacking (`<--` / `-->`)**: Destructures vectors into scalars `(x, y, z) <-- v`, or slices a matrix into row vectors `(r0, r1) <-- M`.
 - **Collection of Groups Unpacking (`<---` / `--->`)**: Tensors and matrices unpack into sub-blocks (e.g. block matrices $\begin{bmatrix} A_{11} & A_{12} \ A_{21} & A_{22} \end{bmatrix}$):
 
-```vetra
+```vetra eol
 $var: v <- $vec[f64, 3][1.0, 2.0, 3.0]
 $var: (x, y, z) <-- v                      # Vector coordinate destructuring
 
@@ -1819,7 +1819,7 @@ $var: (batch0, batch1) <-- T4              # Tensor leading axis destructuring
   - `+++v`: Computes cumulative prefix sum vector.
   - `---v`: Computes cumulative prefix difference vector.
 
-```vetra
+```vetra eol
 $var: u <- $vec[f64, 3][1.0, 0.0, 0.0]
 $var: v <- $vec[f64, 3][0.0, 1.0, 0.0]
 $var: w <- u %* v                          # Cross product yields [0.0, 0.0, 1.0]
@@ -1837,7 +1837,7 @@ $var: v_roll   <- v_stream <<&r 1          # [2, 3, 4, 1]
 - **Matrix Powers & Exponential**: $A^k$ via repeated squaring (`A ** k`), and matrix exponential `$expm(A)$`.
 - **System Solving (`$solve`)**: Direct linear solving $A x = b$ using LU/Cholesky without computing explicit inverse.
 
-```vetra
+```vetra eol
 $var: A <- $mat[f64, 3, 3][[4.0, 1.0, 0.0], [1.0, 4.0, 1.0], [0.0, 1.0, 4.0]]
 $var: b <- $vec[f64, 3][1.0, 2.0, 3.0]
 $var: x <- $solve(A, b)                    # Exact solution vector
@@ -1859,7 +1859,7 @@ $var: exp_A <- $expm(A)                    # Matrix exponential
   - Evaluates polynomial directly on a square matrix $A \in \$mat$: $P(A) = \sum_{k=0}^n c_k A^k$.
   - Characteristic polynomial `$charpoly(A) = \det(\lambda I - A)` satisfies the Cayley-Hamilton theorem: `charpoly(A) == 0`.
 
-```vetra
+```vetra eol
 $var: p1 <- $poly[f64][2.0, -3.0, 1.0]     # x^2 - 3x + 2
 $var: p2 <- $poly[f64][-1.0, 1.0]          # x - 1
 

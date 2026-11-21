@@ -445,7 +445,7 @@ Formatting limits for large tensors: `to_string` elides the middle of any axis l
 
 The string subsystem provides native serialization, pretty-printing, and algebraic equation parsing for mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
 
-```vetra
+```vetra eol
 # 1. Vector Formatting
 $var: v <- $vec[f64, 3][1.5, -2.25, 0.0]
 $var: str_v <- v.to_string(precision: 2)           # "[1.50, -2.25, 0.00]"
