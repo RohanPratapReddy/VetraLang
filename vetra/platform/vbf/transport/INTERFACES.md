@@ -21,3 +21,4 @@ Status `int64` (0 success, else the registered number `E14930..E14959`, codec st
 * The receiver mode is a policy; any other protection is refused before a key is used. Mode 3 clears and restores one header bit of the input buffer (the buffer is writable).
 * Replay counters move only after authentication. Encrypted messages are bounded by the profile chunk limit.
 * Sender and receiver must use the same `chunk_bits`.
+Callable arguments (docs/platform/vvm/36): `vbf_transport_arg_put`, `vbf_transport_args_scan`, `VBF_TRANSPORT_JOB_CALLABLES`, `ERR_VBF_TRANSPORT_RAW_ADDRESS` (14951).

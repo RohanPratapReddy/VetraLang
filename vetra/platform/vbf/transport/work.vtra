@@ -29,6 +29,75 @@ $const: uint64 VBF_TRANSPORT_CAP_SEALED <- 4;
 $const: uint64 VBF_TRANSPORT_CAP_ENCRYPTED <- 8;
 $const: uint64 VBF_TRANSPORT_CAP_BLOB <- 16;
 
+# Callable arguments (docs/platform/vvm/36): a function address never crosses hosts. A job whose flags carry bit 1 (VBF_TRANSPORT_JOB_CALLABLES) has an argument payload made of tagged
+# records; a callable is named by the closed table of the receiver, by catalog name or by hash, and the sender never writes an address:
+#   tag 0 plain      2 bytes big endian length, the bytes
+#   tag 1 callable   one byte length 1 to 64, the catalog name (identifier bytes)
+#   tag 2 callable   32 bytes, the semantic hash of the function (catalog hash)
+#   tag 3 raw address  8 bytes: the form of a function address taken with faddr; refused whenever it appears (ERR_VBF_TRANSPORT_RAW_ADDRESS)
+# Any other tag, a short record or bytes after the last record are ERR_VBF_TRANSPORT_BAD_JOB. The scan runs before send and after receive, before any byte reaches the executor.
+$const: uint64 VBF_TRANSPORT_JOB_CALLABLES <- 2;
+$const: uint64 VBF_TRANSPORT_ARG_PLAIN <- 0;
+$const: uint64 VBF_TRANSPORT_ARG_NAME <- 1;
+$const: uint64 VBF_TRANSPORT_ARG_HASH <- 2;
+$const: uint64 VBF_TRANSPORT_ARG_RAW <- 3;
+
+# append one argument record to out at p: tag and data; returns the new position, or 0xFFFFFFFF when out is too small or the record is malformed (a name outside 1 to 64 bytes, a hash that is not 32 bytes)
+$fn:"vbf_transport_arg_put"(&[uint8] out, uint64 p, uint64 tag, &[uint8] data) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 hdr <- 1;
+    $if (tag == VBF_TRANSPORT_ARG_PLAIN) { hdr <- 3; }
+    $if (tag == VBF_TRANSPORT_ARG_NAME) { hdr <- 2; }
+    $if (tag > 3 || (tag == 0 && data.len > 65535) || (tag == 1 && (data.len == 0 || data.len > 64)) || (tag == 2 && data.len != 32) || (tag == 3 && data.len != 8)) { $ret 0xFFFFFFFF; }
+    $if (p + hdr + data.len > out.len) { $ret 0xFFFFFFFF; }
+    out[p] <- tag as uint8;
+    $if (tag == 0) { out[p + 1] <- (data.len >&s 8) as uint8; out[p + 2] <- (data.len & 255) as uint8; }
+    $if (tag == 1) { out[p + 1] <- data.len as uint8; }
+    $while (k < data.len) { out[p + hdr + k] <- data[k]; k += 1; }
+    $ret p + hdr + data.len;
+}
+
+# scan a tagged argument payload; ncall receives the number of callable records
+$fn:"vbf_transport_args_scan"(&[uint8] args, &uint64 ncall) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 tag <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 cnt <- 0;
+    $while (p < args.len) {
+        tag <- args[p] as uint64;
+        $if (tag == VBF_TRANSPORT_ARG_RAW) { $ret ERR_VBF_TRANSPORT_RAW_ADDRESS; }
+        $if (tag > 3) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+        $if (tag == VBF_TRANSPORT_ARG_PLAIN) {
+            $if (p + 3 > args.len) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+            len <- (args[p + 1] as uint64) * 256 + (args[p + 2] as uint64);
+            $if (p + 3 + len > args.len) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+            p += 3 + len;
+        }
+        $if (tag == VBF_TRANSPORT_ARG_NAME) {
+            $if (p + 2 > args.len) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+            len <- args[p + 1] as uint64;
+            $if (len == 0 || len > 64 || p + 2 + len > args.len) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+            k <- 0;
+            $while (k < len) {
+                c <- args[p + 2 + k] as uint64;
+                $if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95)) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+                k += 1;
+            }
+            cnt += 1;
+            p += 2 + len;
+        }
+        $if (tag == VBF_TRANSPORT_ARG_HASH) {
+            $if (p + 33 > args.len) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+            cnt += 1;
+            p += 33;
+        }
+    }
+    *ncall <- cnt;
+    $ret VBF_TRANSPORT_OK;
+}
+
 $fn:"vbf_transport_error_registered"(uint64 code) -> bool {
     $if (code >= 14900 && code <= 14959) { $ret true; }
     $if (code >= 9344 && code <= 9351) { $ret true; }
@@ -49,7 +118,13 @@ $fn:"vbf_transport_job_send"(&ValueLimits lim, &VbfTransportKeys keys, &VbfTrans
     $var: VbfTransportMsg m;
     $var: Arr[uint8:41] rec;
     $var: uint64 k <- 0;
+    $var: uint64 ncall <- 0;
+    $var: int64 sr <- 0;
     $if (j.triple_len == 0 || j.triple_len > 128 || j.kit_len == 0 || j.kit_len > 128 || j.module_size == 0 || j.form > VBF_TRANSPORT_FORM_BLOB) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+    $if ((j.flags & VBF_TRANSPORT_JOB_CALLABLES) != 0) {
+        sr <- vbf_transport_args_scan(args, &ncall);
+        $if (sr != 0) { $ret sr; }
+    }
     rec[0] <- 1;
     $while (k < 32) { rec[1 + k] <- j.module_hash[k]; k += 1; }
     k <- 0;
@@ -66,6 +141,10 @@ $fn:"vbf_transport_job_receive"(&VbfTransportRx rx, &VbfTransportKeys keys, &Val
     $if (m.nrefs != 1 || m.text_a_len == 0 || m.text_a_len > 128 || m.text_b_len == 0 || m.text_b_len > 128 || m.part_kind > VBF_TRANSPORT_FORM_BLOB || b.refs[0] != 1) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
     j.job <- m.stream; j.entry <- m.seq; j.flags <- m.total; j.module_size <- m.offset; j.form <- m.part_kind; j.minor <- m.aux_a; j.memory_mib <- m.aux_b; j.deadline_ms <- m.total_bytes;
     $if (j.module_size == 0 || j.module_size != vbf_transport_rec_len(b.refs, 0)) { $ret ERR_VBF_TRANSPORT_BAD_JOB; }
+    $if ((j.flags & VBF_TRANSPORT_JOB_CALLABLES) != 0) {
+        r <- vbf_transport_args_scan(b.payload[0:m.payload_len], &k);
+        $if (r != 0) { $ret r; }
+    }
     $while (k < 32) { j.module_hash[k] <- b.refs[1 + k]; k += 1; }
     j.triple_len <- m.text_a_len; j.kit_len <- m.text_b_len;
     k <- 0;

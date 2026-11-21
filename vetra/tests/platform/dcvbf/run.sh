@@ -53,6 +53,12 @@ BUILD_RIGOR "$HERE/check_alt.vtra" "$RUN/check_alt" || { echo "run.sh: alt build
 grep -v '^ok ' "$RUN/alt.out"
 [ "$ST" -eq 0 ] || { echo "run.sh: alt checks failed"; exit 1; }
 echo "check_alt ok: $(grep -c '^ok ' "$RUN/alt.out") checks"
+# instantiation provenance and the class descriptor table (RINS)
+BUILD_RIGOR "$HERE/check_ins.vtra" "$RUN/check_ins" || { echo "run.sh: ins build failed"; exit 1; }
+(cd "$HERE" && "$RUN/check_ins" < /dev/null) > "$RUN/ins.out"; ST=$?
+grep -v '^ok ' "$RUN/ins.out"
+[ "$ST" -eq 0 ] || { echo "run.sh: ins checks failed"; exit 1; }
+echo "check_ins ok: $(grep -c '^ok ' "$RUN/ins.out") checks"
 # the function catalog on DCVBF modules (platform/dcvbf/catalog): identification, alternatives, derivative source
 BUILD_RIGOR "$HERE/check_catalog.vtra" "$RUN/check_catalog" || { echo "run.sh: catalog build failed"; exit 1; }
 (cd "$HERE" && "$RUN/check_catalog" < /dev/null) > "$RUN/catalog.out"; ST=$?

@@ -422,6 +422,10 @@ $fn:"t_work"(uint64 n) {
     $var: uint64 len <- 0;
     $var: uint64 k <- 0;
     $var: VbfTransportMsg m2;
+    $var: uint64 wpos <- 0;
+    $var: uint64 wcall <- 0;
+    $var: Arr[uint8:41] wrec;
+    $var: int64 wst <- 0;
     $var: int64 r <- 0;
     ct_keys_set(3, 1);
     ct_fresh(51);
@@ -440,6 +444,37 @@ $fn:"t_work"(uint64 n) {
     ct_job.module_size <- 0;
     tk_check("a job without module size is refused at the sender", vbf_transport_job_send(&ct_lim, &ct_keys, &ct_tx, &ct_job, ct_work[0:2], ct_scr[0:16384], ct_msg[0:16384], &len) == ERR_VBF_TRANSPORT_BAD_JOB);
     ct_job.module_size <- n;
+    # callable arguments: names and hashes travel through the closed table, a raw function address never crosses hosts (docs/platform/vvm/36)
+    ct_job.flags <- 2;
+    wpos <- vbf_transport_arg_put(ct_work[0:256], 0, 0, ct_img[0:4]);
+    wpos <- vbf_transport_arg_put(ct_work[0:256], wpos, 1, "sin_like");
+    wpos <- vbf_transport_arg_put(ct_work[0:256], wpos, 2, ct_img[32:64]);
+    tk_check("callable records pack (plain, name, hash)", wpos == 7 + 10 + 33);
+    tk_check("callable arguments scan and count two callables", vbf_transport_args_scan(ct_work[0:wpos], &wcall) == 0 && wcall == 2);
+    tk_check("a callable job is sent", vbf_transport_job_send(&ct_lim, &ct_keys, &ct_tx, &ct_job, ct_work[0:wpos], ct_scr[0:16384], ct_msg[0:16384], &len) == 0);
+    r <- vbf_transport_job_receive(&ct_rx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], &ct_job2, &ct_m);
+    tk_check("a callable job is received with its flag", r == 0 && ct_job2.flags == 2 && ct_m.payload_len == wpos);
+    tk_check("a raw address record cannot be written (tag 3 packs as data, the scan refuses it)", vbf_transport_arg_put(ct_work[0:256], 0, 3, ct_img[0:7]) == 0xFFFFFFFF);
+    wpos <- vbf_transport_arg_put(ct_work[0:256], 0, 3, ct_img[0:8]);
+    tk_check("a raw address record is refused by the scan", vbf_transport_args_scan(ct_work[0:wpos], &wcall) == ERR_VBF_TRANSPORT_RAW_ADDRESS);
+    tk_check("a raw address is refused at the sender", vbf_transport_job_send(&ct_lim, &ct_keys, &ct_tx, &ct_job, ct_work[0:wpos], ct_scr[0:16384], ct_msg[0:16384], &len) == ERR_VBF_TRANSPORT_RAW_ADDRESS);
+    # a hostile sender that skips the scan: the same bytes in a message packed by hand are refused by the receiver
+    vbf_transport_msg_begin(&m2, &ct_tx, VBF_TRANSPORT_KIND_JOB);
+    m2.stream <- 5; m2.seq <- 2; m2.total <- 2; m2.offset <- n; m2.part_kind <- 0; m2.aux_a <- 0; m2.aux_b <- 64; m2.total_bytes <- 1000; m2.nrefs <- 1;
+    wrec[0] <- 1;
+    k <- 0;
+    $while (k < 32) { wrec[1 + k] <- ct_img[32 + k]; k += 1; }
+    k <- 0;
+    $while (k < 8) { wrec[33 + k] <- ((n >&s (56 - 8 * k)) & 255) as uint8; k += 1; }
+    wst <- vbf_transport_pack(&ct_lim, &ct_keys, &m2, wrec[0:41], ct_job.triple[0:ct_job.triple_len], ct_job.kit[0:ct_job.kit_len], ct_work[0:wpos], ct_scr[0:16384], ct_msg[0:16384], &len);
+    tk_check("a hand packed job with a raw address is built", wst == 0);
+    tk_check("a raw address in a received job is refused", vbf_transport_job_receive(&ct_rx2, &ct_keys, &ct_lim, &ct_b, ct_msg[0:len], &ct_job2, &ct_m) == ERR_VBF_TRANSPORT_RAW_ADDRESS);
+    ct_work[0] <- 7;
+    tk_check("an unknown tag is a bad job", vbf_transport_args_scan(ct_work[0:1], &wcall) == ERR_VBF_TRANSPORT_BAD_JOB);
+    ct_work[0] <- 1; ct_work[1] <- 3; ct_work[2] <- 'a'; ct_work[3] <- '-'; ct_work[4] <- 'b';
+    tk_check("a callable name outside the identifier alphabet is a bad job", vbf_transport_args_scan(ct_work[0:5], &wcall) == ERR_VBF_TRANSPORT_BAD_JOB);
+    tk_check("a truncated hash record is a bad job", vbf_transport_args_scan(ct_img[0:0], &wcall) == 0 && vbf_transport_arg_put(ct_work[0:256], 0, 2, ct_img[0:31]) == 0xFFFFFFFF);
+    ct_job.flags <- 1;
     # result: the result bytes are bound to their address
     tk_fill_pattern(ct_work[0:20]);
     tk_check("result is built", vbf_transport_result_send(&ct_lim, &ct_keys, &ct_tx, 5, 0, 1, ct_work[0:20], ct_scr[0:16384], ct_msg[0:16384], &len) == 0);

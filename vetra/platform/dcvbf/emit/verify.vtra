@@ -36,7 +36,7 @@ $fn:"dcv_vf_has_row"(&DcvModel m, uint64 uid) -> bool {
     $ret false;
 }
 
-# the uid of a RALT or RDER row names a local function of the module
+# the uid of a RALT, RDER or RINS row names a local function of the module
 $fn:"dcv_vf_is_fn"(uint64 uid) -> bool {
     $var: uint64 j <- 0;
     $while (j < dcv_vf_vm.nfn) { $if (dcv_vf_vm.fn_uid[j] == uid) { $ret true; } j += 1; }
@@ -61,6 +61,8 @@ $fn:"dcv_vf_checks"(&DcvModel m) -> int64 {
     $while (k < m.alt.n) { $if (!dcv_vf_is_fn(m.alt.uid[k])) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
     k <- 0;
     $while (k < m.alt.nder) { $if (!dcv_vf_is_fn(m.alt.duid[k])) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
+    k <- 0;
+    $while (k < m.ins.n) { $if (!dcv_vf_is_fn(m.ins.uid[k])) { $ret ERR_DCV_SOURCE_INVALID; } k += 1; }
     k <- 0;
     $while (k < m.nmf) {
         found <- false;
@@ -133,6 +135,11 @@ $fn:"dcv_load"(&DcvModel m, &[uint8] data, &VbfDiag d) -> int64 {
     $if (i >= 0) {
         st <- dcv_der_decode(vbf_cont_payload(&dcv_vf_vc, data, i as uint64), &m.alt);
         $if (st != 0) { m.alt.nder <- 0; $ret st; }
+    }
+    i <- dcv_vf_section(DCV_KIND_RINS);
+    $if (i >= 0) {
+        st <- dcv_ins_decode(vbf_cont_payload(&dcv_vf_vc, data, i as uint64), &m.ins);
+        $if (st != 0) { dcv_ins_clear(&m.ins); $ret st; }
     }
     i <- dcv_vf_section(DCV_KIND_RTX_ONE);
     st <- dcv_vlz_unpack(vbf_cont_payload(&dcv_vf_vc, data, i as uint64), 1, dcv_vf_one[0:0], dcv_vf_one[0:32768], &n1);

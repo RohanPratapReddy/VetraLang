@@ -1770,7 +1770,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | `E12600`-`E12979` | - | 1 | reserved |
 | `E12980`-`E12999` | - | 1 | reserved |
 | `E13000`-`E13999` | Core std runtime: Errc (offset mode), channel/scan/cast/collection/iter/str/mem-op/exception/algo/sync/tim | 86 | assigned |
-| `E14000`-`E14999` | Core-std overflow (real band): std/core libraries beyond the exhausted E13000–E13999 block | 209 | assigned |
+| `E14000`-`E14999` | Core-std overflow (real band): std/core libraries beyond the exhausted E13000–E13999 block | 210 | assigned |
 | `E15000`-`E18999` | - | 1 | reserved |
 | `E19000`-`E19999` | - | 1 | reserved |
 | `E20000`-`E59999` | Compact (classic-spelling) package bands, allocated per package by the registrar (error_band key of regist | 0 | assigned |
@@ -1821,7 +1821,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 40 | `platform/seal/design` | 20 | 20 | 7640-7659 |
 | 41 | `platform/vbf/function_catalog` | 12 | 12 | 14960-14971 |
 | 42 | `platform/vbf/stream` | 1 | 1 | 9467-9467 |
-| 43 | `platform/vbf/transport` | 21 | 21 | 14930-14950 |
+| 43 | `platform/vbf/transport` | 22 | 22 | 14930-14951 |
 | 44 | `platform/vc/errors` | 20 | 20 | 7660-7679 |
 | 45 | `platform/vdk/backends/formats` | 2 | 2 | 9906-9913 |
 | 46 | `platform/vdk/backends/targets` | 8 | 5 | 9900-9982 |
